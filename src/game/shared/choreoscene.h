@@ -95,11 +95,12 @@ public:
 	static void		ParseEdgeInfo( ISceneTokenProcessor *tokenizer, EdgeInfo_t *edgeinfo );
 
 	// Debugging
-	void			SceneMsg( const char *pFormat, ... );
+	void			SceneMsg( PRINTF_FORMAT_STRING const char *pFormat, ... );
 	void			Print( void );
 
 	// Sound system needs to have sounds pre-queued by this much time
 	void			SetSoundFileStartupLatency( float time );
+	float			GetSoundFileStartupLatency() const;
 
 	// Simulation
 	void			Think( float curtime );
@@ -265,7 +266,7 @@ private:
 						bool playing_forward, PROCESSING_TYPE& disposition );
 
 	// Prints to debug console, etc
-	void			choreoprintf( int level, const char *fmt, ... );
+	void			choreoprintf( int level, PRINTF_FORMAT_STRING const char *fmt, ... );
 
 	// Initialize scene
 	void			Init( IChoreoEventCallback *callback );
@@ -296,7 +297,7 @@ private:
 
 	// File I/O
 public:
-	static void		FilePrintf( CUtlBuffer& buf, int level, const char *fmt, ... );
+	static void		FilePrintf( CUtlBuffer& buf, int level, PRINTF_FORMAT_STRING const char *fmt, ... );
 private:
 	void			FileSaveEvent( CUtlBuffer& buf, int level, CChoreoEvent *e );
 	void			FileSaveChannel( CUtlBuffer& buf, int level, CChoreoChannel *c );
@@ -331,6 +332,7 @@ private:
 	float			m_flStartTime;
 	float			m_flEndTime;
 
+	bool			m_bRecalculateSceneTimes;
 	float			m_flEarliestTime;
 	float			m_flLatestTime;
 	int				m_nActiveEvents;
@@ -343,7 +345,7 @@ private:
 	float			m_flLastActiveTime;
 
 	// Print callback function
-	void ( *m_pfnPrint )( const char *fmt, ... );
+	void ( *m_pfnPrint )( PRINTF_FORMAT_STRING const char *fmt, ... );
 
 	IChoreoEventCallback			*m_pIChoreoEventCallback;
 
@@ -401,7 +403,7 @@ CChoreoScene *ChoreoLoadScene(
 	char const *filename,
 	IChoreoEventCallback *callback, 
 	ISceneTokenProcessor *tokenizer,
-	void ( *pfn ) ( const char *fmt, ... ) );
+	void ( *pfn ) ( PRINTF_FORMAT_STRING const char *fmt, ... ) );
 
 bool IsBufferBinaryVCD( char *pBuffer, int bufferSize );
 
