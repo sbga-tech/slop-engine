@@ -27,11 +27,8 @@ public:
 	DECLARE_DATADESC();
 	DECLARE_SERVERCLASS();
 
-	virtual void	Spawn( void );
-	virtual void	Activate( void );
-	virtual int		UpdateTransmitState( void );
-	void			SetControllerState( DOFControlSettings_t setting );
-
+	void	Spawn( void );
+	int		UpdateTransmitState( void );
 	void	UpdateParamBlend( void );
 
 	// Inputs
@@ -41,16 +38,13 @@ public:
 	void	InputSetFarBlurDepth( inputdata_t &inputdata );
 	void	InputSetNearBlurRadius( inputdata_t &inputdata );
 	void	InputSetFarBlurRadius( inputdata_t &inputdata );
-	void	InputBlendDOFScale( inputdata_t &inputdata );
-	
-	void	InputSetFocusTarget( inputdata_t &inputdata );
-	void	InputSetFocusTargetRange( inputdata_t &inputdata );
+	//void	InputBlendTonemapScale( inputdata_t &inputdata );
+
+	void	SetControllerState( DOFControlSettings_t setting );
 
 private:
-	float	m_flFocusTargetRange;
-
-	string_t	m_strFocusTargetName;	// Name of the entity to focus on
-	EHANDLE		m_hFocusTarget;
+	float	m_flBlendEndTime;			// Time at which the blend ends
+	float	m_flBlendStartTime;			// Time at which the blend started
 
 	CNetworkVar( bool, m_bDOFEnabled );
 	CNetworkVar( float, m_flNearBlurDepth );

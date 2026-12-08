@@ -33,7 +33,7 @@ AI_BEHAVIOR_METHOD_1( bool, CanRunAScriptedNPCInteraction, bool );
 AI_BEHAVIOR_METHOD_2( Activity, GetFlinchActivity, bool, bool );
 AI_BEHAVIOR_METHOD_3( bool, OnCalcBaseMove, AILocalMoveGoal_t *, float, AIMoveResult_t * );
 AI_BEHAVIOR_METHOD_1V( ModifyOrAppendCriteria, AI_CriteriaSet& );
-AI_BEHAVIOR_METHOD_4V( Teleport, const Vector *, const QAngle *, const Vector *, bool );
+AI_BEHAVIOR_METHOD_3V( Teleport, const Vector *, const QAngle *, const Vector * );
 AI_BEHAVIOR_METHOD_1V( HandleAnimEvent, animevent_t * );
 AI_BEHAVIOR_METHOD_1( bool, FValidateHintType, CAI_Hint * );
 AI_BEHAVIOR_METHOD_0( bool, ShouldAlwaysThink );

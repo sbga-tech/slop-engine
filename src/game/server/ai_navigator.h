@@ -43,7 +43,7 @@ extern ConVar ai_debug_nav;
 	do \
 	{ \
 		if (DbgNav()) \
-			DevMsg( pAI, "[Nav] %s", static_cast<const char *>(pszMsg) ); \
+			DevMsg( pAI, CFmtStr( "[Nav] %s", static_cast<const char *>(pszMsg) ) ); \
 	} while (0)
 #define DbgNavMsg1( pAI, pszMsg, a ) DbgNavMsg( pAI, CFmtStr(static_cast<const char *>(pszMsg), (a) ) )
 #define DbgNavMsg2( pAI, pszMsg, a, b ) DbgNavMsg( pAI, CFmtStr(static_cast<const char *>(pszMsg), (a), (b) ) )
@@ -106,9 +106,6 @@ enum AI_NavGoalFlags_t
 
 	// Skip local navigation
 	AIN_NO_LOCAL_NAVIGATION	= 0x10,
-
-	// Path can be an unlimited distance away
-	AIN_UNLIMITED_DISTANCE = 0x20,
 
 	AIN_DEF_FLAGS			= 0,
 };

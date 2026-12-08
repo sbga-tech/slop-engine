@@ -15,7 +15,6 @@
 #include "networkvar.h"
 #include "delegates.h"
 #include "tier1/utlvector.h"
-#include "generic_classmap.h"
 
 #ifdef DEBUG
 #pragma warning(push)
@@ -72,11 +71,7 @@ public:
 	 : 	CAI_Component(pOuter),
 	 	m_pBackBridge(NULL)
 	{
-		m_bAllocated = false;
 	}
-
-	void	SetAllocated( ) { m_bAllocated = true; }
-	bool	IsAllocated( ) { return m_bAllocated; }
 
 	#define AI_GENERATE_BEHAVIOR_BRIDGES
 	#include "ai_behavior_template.h"
@@ -84,10 +79,9 @@ public:
 	#define AI_GENERATE_BASE_METHODS
 	#include "ai_behavior_template.h"
 
-	virtual const char *GetClassNameV() { return ""; }
 	virtual const char *GetName() = 0;
 
-	virtual bool DeleteOnHostDestroy() { return m_bAllocated; } // @QUESTION: should switch to reference count?
+	virtual bool DeleteOnHostDestroy() { return false; } // @QUESTION: should switch to reference count?
 
 	virtual bool KeyValue( const char *szKeyName, const char *szValue ) 
 	{
@@ -261,50 +255,11 @@ protected:
 
 	bool 				 m_fOverrode;
 	IAI_BehaviorBridge *m_pBackBridge;
-
-	bool				m_bAllocated;
-
-public:
-	static CGenericClassmap< CAI_BehaviorBase > *GetBehaviorClasses();
-private:
-	static CGenericClassmap< CAI_BehaviorBase > *GetBehaviorClassesInternal();
-
+	
 private:
 	
 	DECLARE_DATADESC();
 };
-
-#define LINK_BEHAVIOR_TO_CLASS( localName, className )													\
-	static CAI_BehaviorBase *C##className##Factory( void )												\
-	{																									\
-		return static_cast< CAI_BehaviorBase * >( new className );										\
-	};																									\
-	class C##localName##Foo																				\
-	{																									\
-	public:																								\
-		C##localName##Foo( void )																		\
-		{																								\
-			CAI_BehaviorBase::GetBehaviorClasses()->Add( #localName, #className,							\
-				sizeof( className ),&C##className##Factory );											\
-		}																								\
-	};																									\
-	static C##localName##Foo g_C##localName##Foo;
-
-#define LINK_BEHAVIOR_TO_CLASSNAME( className )															\
-	static CAI_BehaviorBase *C##className##Factory( void )												\
-	{																									\
-		return static_cast< CAI_BehaviorBase * >( new className );										\
-	};																									\
-	class C##className##Foo																				\
-	{																									\
-	public:																								\
-		C##className##Foo( void )																		\
-		{																								\
-		CAI_BehaviorBase::GetBehaviorClasses()->Add( className::GetClassName(), #className,				\
-				sizeof( className ),&C##className##Factory );											\
-		}																								\
-	};																									\
-	static C##className##Foo g_C##className##Foo;
 
 //-----------------------------------------------------------------------------
 // Purpose: Template provides provides back bridge to owning class and 

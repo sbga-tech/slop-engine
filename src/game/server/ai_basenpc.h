@@ -30,7 +30,8 @@
 #include "utlvector.h"
 #include "activitylist.h"
 #include "bitstring.h"
-#include "ai_navgoaltype.h" //GoalType_t enum
+#include "ai_basenpc.h"
+#include "ai_navgoaltype.h" //goaltype_t enum
 #include "eventlist.h"
 #include "soundent.h"
 #include "ai_navigator.h"
@@ -63,9 +64,8 @@ class CBaseGrenade;
 class CBaseDoor;
 class CBasePropDoor;
 struct AI_Waypoint_t;
-//class AI_Response;
+class AI_Response;
 class CBaseFilter;
-class CGlobalEvent;
 
 typedef CBitVec<MAX_CONDITIONS> CAI_ScheduleBits;
 
@@ -401,10 +401,8 @@ struct ScriptedNPCInteraction_t
 	int			iTriggerMethod;
 	int			iLoopBreakTriggerMethod;
 	Vector		vecRelativeOrigin;			// (forward, right, up)
-	QAngle		angRelativeAngles;
+	QAngle		angRelativeAngles;				
 	Vector		vecRelativeVelocity;		// Desired relative velocity of the other NPC
-	float		flCameraDistance;
-	QAngle		angCameraAngles;
 	float		flDelay;					// Delay before interaction can be used again
 	float		flDistSqr;					// Max distance sqr from the relative origin the NPC is allowed to be to trigger
 	string_t	iszMyWeapon;				// Classname of the weapon I'm holding, if any
@@ -602,7 +600,6 @@ public:
 
 	// Notification that the current schedule, if any, is ending and a new one is being selected
 	virtual void		OnScheduleChange( void );
-	virtual void		OnSetSchedule( void ){};
 
 	// Notification that a new schedule is about to run its first task
 	virtual void		OnStartSchedule( int scheduleType ) {};
@@ -661,7 +658,7 @@ protected:
 
 	virtual void		PostRunStopMoving();
 
-	virtual bool		CheckPVSCondition();
+	bool				CheckPVSCondition();
 
 private:
 	bool				CanThinkRebalance();
@@ -696,11 +693,11 @@ public:
 	
 	void				ClearSchedule( const char *szReason );
 	
-	inline CAI_Schedule *GetCurSchedule() const { return m_pSchedule; }
+	CAI_Schedule *		GetCurSchedule()							{ return m_pSchedule; }
 	bool				IsCurSchedule( int schedId, bool fIdeal = true );
 	virtual CAI_Schedule *GetSchedule(int localScheduleID);
-	virtual int			GetLocalScheduleId( int globalScheduleID ) 	{ return AI_IdIsLocal( globalScheduleID ) ? globalScheduleID : GetClassScheduleIdSpace()->ScheduleGlobalToLocal( globalScheduleID ); }
-	virtual int			GetGlobalScheduleId( int localScheduleID ) 	{ return AI_IdIsGlobal( localScheduleID ) ? localScheduleID : GetClassScheduleIdSpace()->ScheduleLocalToGlobal( localScheduleID ); }
+	virtual int			GetLocalScheduleId( int globalScheduleID )	{ return AI_IdIsLocal( globalScheduleID ) ? globalScheduleID : GetClassScheduleIdSpace()->ScheduleGlobalToLocal( globalScheduleID ); }
+	virtual int			GetGlobalScheduleId( int localScheduleID )	{ return AI_IdIsGlobal( localScheduleID ) ? localScheduleID : GetClassScheduleIdSpace()->ScheduleLocalToGlobal( localScheduleID ); }
 
 	float				GetTimeScheduleStarted() const				{ return m_ScheduleState.timeStarted; }
 	
@@ -754,7 +751,7 @@ protected:
 	// outside UpdateEfficiency() will result in your changes being lost.
 	bool				m_bInChoreo;	
 
-protected:
+private:
 	// This function maps the type through TranslateSchedule() and then retrieves the pointer
 	// to the actual CAI_Schedule from the database of schedules available to this class.
 	CAI_Schedule *		GetScheduleOfType( int scheduleType );
@@ -780,7 +777,7 @@ protected:
 	int					SelectAlertSchedule();
 	int					SelectCombatSchedule();
 	virtual int			SelectDeadSchedule();
-	virtual int			SelectScriptSchedule();
+	int					SelectScriptSchedule();
 	int					SelectInteractionSchedule();
 
 	void				OnStartTask( void ) 					{ SetTaskStatus( TASKSTATUS_RUN_MOVE_AND_TASK ); }
@@ -804,8 +801,6 @@ protected:
 	static int			gm_iNextThinkRebalanceTick;
 	static float		gm_flTimeLastSpawn;
 	static int			gm_nSpawnedThisFrame;
-
-	CGlobalEvent		*m_pScheduleEvent;
 
 protected: // pose parameters
 	int					m_poseAim_Pitch;
@@ -905,11 +900,6 @@ public:
 	bool				IsCustomInterruptConditionSet( int nCondition );
 	void				ClearCustomInterruptCondition( int nCondition );
 	void				ClearCustomInterruptConditions( void );
-
-	virtual	void		OnConditionSet( int nCondition ) { };
-	virtual void		OnConditionCleared( int nCondition ) { };
-
-
 
 	bool				ConditionsGathered() const		{ return m_bConditionsGathered; }
 	const CAI_ScheduleBits &AccessConditionBits() const { return m_Conditions; }
@@ -1083,9 +1073,8 @@ public:
 	CBaseEntity*		GetEnemy() const					{ return m_hEnemy.Get(); }
 	float				GetTimeEnemyAcquired()				{ return m_flTimeEnemyAcquired; }
 	void				SetEnemy( CBaseEntity *pEnemy, bool bSetCondNewEnemy = true );
-	virtual void		OnEnemyChanged( CBaseEntity *pOldEnemy, CBaseEntity *pNewEnemy ) { }
 
-	virtual const Vector &		GetEnemyLKP() const;
+	const Vector &		GetEnemyLKP() const;
 	float				GetEnemyLastTimeSeen() const;
 	void				MarkEnemyAsEluded();
 	void				ClearEnemyMemory();
@@ -1264,7 +1253,7 @@ public:
 
 	//---------------------------------
 
-	virtual CAI_Expresser *GetExpresser() { AssertMsg(false, "Called GetExpresser() on something that has no expresser!\n"); return NULL; }
+	virtual CAI_Expresser *GetExpresser() { return NULL; }
 	const CAI_Expresser *GetExpresser() const { return const_cast<CAI_BaseNPC *>(this)->GetExpresser(); }
 
 	//---------------------------------
@@ -1345,7 +1334,7 @@ public:
 	//  Turning
 	virtual	float		CalcIdealYaw( const Vector &vecTarget );
 	virtual float		MaxYawSpeed( void );		// Get max yaw speed
-	bool				FacingIdeal( float flTolerance = 0.0f );
+	bool				FacingIdeal( void );
 	void				SetUpdatedYaw()	{ m_ScheduleState.bTaskUpdatedYaw = true; }
 
 	//   Add multiple facing goals while moving/standing still.
@@ -1394,7 +1383,7 @@ public:
 
 	//---------------------------------
 
-	virtual bool		FindNearestValidGoalPos( const Vector &vTestPoint, Vector *pResult );
+	bool				FindNearestValidGoalPos( const Vector &vTestPoint, Vector *pResult );
 
 	void				RememberUnreachable( CBaseEntity* pEntity, float duration = -1 );	// Remember that entity is unreachable
 	virtual bool		IsUnreachable( CBaseEntity* pEntity );			// Is entity is unreachable?
@@ -1514,7 +1503,6 @@ private:
 	float				m_flHeadPitch;			 // Current head pitch
 protected:
 	float				m_flOriginalYaw;		 // This is the direction facing when the level designer placed the NPC in the level.
-	float				m_flFaceEnemyTolerance;	 // min. angle difference required when running TASK_FACE_ENEMY
 
 public:
 	//-----------------------------------------------------
@@ -1566,7 +1554,7 @@ public:
 	bool				ExitScriptedSequence();
 	bool				CineCleanup();
 
-	virtual void		Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity, bool bUseSlowHighAccuracyContacts = true );
+	virtual void		Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity );
 
 	// forces movement and sets a new schedule
 	virtual bool		ScheduledMoveToGoalEntity( int scheduleType, CBaseEntity *pGoalEntity, Activity movementActivity );
@@ -1610,8 +1598,6 @@ public:
 
 	virtual CAI_Enemies *GetEnemies( void );
 	virtual void		RemoveMemory( void );
-
-	virtual void		ChangeFaction( int nNewFaction );
 
 	virtual bool		UpdateEnemyMemory( CBaseEntity *pEnemy, const Vector &position, CBaseEntity *pInformer = NULL );
 	virtual float		GetReactionDelay( CBaseEntity *pEnemy );
@@ -1716,7 +1702,6 @@ public:
 	virtual bool		IsCoverPosition( const Vector &vecThreat, const Vector &vecPosition );
 	virtual float		CoverRadius( void ) { return 1024; } // Default cover radius
 	virtual float		GetMaxTacticalLateralMovement( void ) { return MAXTACLAT_IGNORE; }
-			bool		FindCoverFromEnemy( bool bNodesOnly = false, float flMinDistance = 0, float flMaxDistance = FLT_MAX );
 
 protected:
 	virtual void		OnChangeHintGroup( string_t oldGroup, string_t newGroup ) {}
@@ -1842,10 +1827,12 @@ public:
 	virtual void		Event_Killed( const CTakeDamageInfo &info );
 
 	virtual Vector		GetShootEnemyDir( const Vector &shootOrigin, bool bNoisy = true );
+#if defined(HL2_DLL) || defined(TERROR)
 	virtual Vector		GetActualShootPosition( const Vector &shootOrigin );
 	virtual Vector		GetActualShootTrajectory( const Vector &shootOrigin );
 	virtual	Vector		GetAttackSpread( CBaseCombatWeapon *pWeapon, CBaseEntity *pTarget = NULL );
 	virtual	float		GetSpreadBias( CBaseCombatWeapon *pWeapon, CBaseEntity *pTarget );
+#endif //HL2_DLL
 	virtual void		CollectShotStats( const Vector &vecShootOrigin, const Vector &vecShootDir );
 	virtual Vector		BodyTarget( const Vector &posSrc, bool bNoisy = true );
 	virtual Vector		GetAutoAimCenter() { return BodyTarget(vec3_origin, false); }
@@ -1854,7 +1841,7 @@ public:
 	// OLD VERSION! Use the struct version
 	void FireBullets( int cShots, const Vector &vecSrc, const Vector &vecDirShooting, 
 		const Vector &vecSpread, float flDistance, int iAmmoType, int iTracerFreq = 4, 
-		int firingEntID = -1, int attachmentID = -1, float flDamage = 0, 
+		int firingEntID = -1, int attachmentID = -1, int iDamage = 0, 
 		CBaseEntity *pAttacker = NULL, bool bFirstShotAccurate = false );
 
 	virtual	bool		ShouldMoveAndShoot( void );
@@ -2006,16 +1993,17 @@ protected:
 private:
 	// Task implementation helpers
 	void StartTurn( float flDeltaYaw );
+	bool FindCoverFromEnemy( bool bNodesOnly = false, float flMinDistance = 0, float flMaxDistance = FLT_MAX );
 	bool FindCoverFromBestSound( Vector *pCoverPos );
 	void StartScriptMoveToTargetTask( int task );
-		
+	
+	void RunDieTask();
 	void RunAttackTask( int task );
 
 protected:
 	virtual float CalcReasonableFacing( bool bIgnoreOriginalFacing = false );
 	virtual bool IsValidReasonableFacing( const Vector &vecSightDir, float sightDist ) { return true; }
 	virtual float GetReasonableFacingDist( void );
-	virtual void RunDieTask();
 
 public:
 	inline int UsableNPCObjectCaps( int baseCaps )
@@ -2144,7 +2132,6 @@ public:
 
 	void				ToggleFreeze(void);
 	virtual void		Freeze( float flFreezeAmount = -1.0f, CBaseEntity *pFreezer = NULL, Ray_t *pFreezeRay = NULL );
-	virtual bool		ShouldBecomeStatue();
 	virtual bool		IsMovementFrozen( void ) { return m_flMovementFrozen > m_flFrozenMoveBlock; }
 	virtual bool		IsAttackFrozen( void ) { return m_flAttackFrozen > 0.0f; }
 	virtual void		Unfreeze();
@@ -2250,7 +2237,7 @@ inline bool CAI_BaseNPC::IsActivityStarted(void)
 inline void CAI_BaseNPC::FireBullets( int cShots, const Vector &vecSrc, 
 	const Vector &vecDirShooting, const Vector &vecSpread, float flDistance, 
 	int iAmmoType, int iTracerFreq, int firingEntID, int attachmentID,
-	float flDamage, CBaseEntity *pAttacker, bool bFirstShotAccurate )
+	int iDamage, CBaseEntity *pAttacker, bool bFirstShotAccurate )
 {
 	FireBulletsInfo_t info;
 	info.m_iShots = cShots;
@@ -2260,7 +2247,7 @@ inline void CAI_BaseNPC::FireBullets( int cShots, const Vector &vecSrc,
 	info.m_flDistance = flDistance;
 	info.m_iAmmoType = iAmmoType;
 	info.m_iTracerFreq = iTracerFreq;
-	info.m_flDamage = flDamage;
+	info.m_iDamage = iDamage;
 	info.m_pAttacker = pAttacker;
 	info.m_nFlags = bFirstShotAccurate ? FIRE_BULLETS_FIRST_SHOT_ACCURATE : 0;
 
@@ -2648,6 +2635,7 @@ struct AI_SchedLoadStatus_t
 	int  signature;
 };
 
+#if 0
 // Load schedules pulled out to support stepping through with debugger
 inline bool AI_DoLoadSchedules( bool (*pfnBaseLoad)(), void (*pfnInitCustomSchedules)(),
 								AI_SchedLoadStatus_t *pLoadStatus )
@@ -2662,6 +2650,7 @@ inline bool AI_DoLoadSchedules( bool (*pfnBaseLoad)(), void (*pfnInitCustomSched
 	}
 	return pLoadStatus->fValid;
 }
+#endif
 
 //-------------------------------------
 

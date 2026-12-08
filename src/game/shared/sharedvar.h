@@ -40,7 +40,7 @@
 	{
 		if ( iIn == INVALID_NETWORKED_EHANDLE_VALUE )
 		{
-			return INVALID_EHANDLE;
+			return (EHANDLE)INVALID_EHANDLE_INDEX;
 		}
 		else
 		{
@@ -105,14 +105,14 @@ TEMPLATE_STATIC void SharedVar_MakeEmpty( Type *pValue, int iCount = 1 )
 
 // EHANDLE Save/Restore specializations
 template<>
-SELECTOR TEMPLATE_SPEC_STATIC void SharedVar_Save<EHANDLE>( ISave *pSave, EHANDLE *pValue, int iCount )
+SELECTOR TEMPLATE_STATIC void SharedVar_Save<EHANDLE>( ISave *pSave, EHANDLE *pValue, int iCount )
 {
 	pSave->WriteInt( &iCount );
 	pSave->WriteEHandle( pValue, iCount );
 }
 
 template<>
-SELECTOR TEMPLATE_SPEC_STATIC void SharedVar_Restore<EHANDLE>( IRestore *pRestore, EHANDLE *pValue )
+SELECTOR TEMPLATE_STATIC void SharedVar_Restore<EHANDLE>( IRestore *pRestore, EHANDLE *pValue )
 {
 	int iCount = pRestore->ReadInt();
 	pRestore->ReadEHandle( pValue, iCount );
@@ -177,11 +177,8 @@ public:
 
 	~CSharedVarBase( void )
 	{
-		if ( m_pSharedMemory )
-		{
-			m_pSharedMemory->Release();
-			m_pSharedMemory = NULL;
-		}
+		m_pSharedMemory->Release();
+		m_pSharedMemory = NULL;
 		m_pValue = NULL;
 	}
 
@@ -569,11 +566,8 @@ public:
 
 	~CSharedVarBase( void )
 	{
-		if ( m_pSharedMemory )
-		{
-			m_pSharedMemory->Release();
-			m_pSharedMemory = NULL;
-		}
+		m_pSharedMemory->Release();
+		m_pSharedMemory = NULL;
 		m_pValue = NULL;
 	}
 
@@ -598,11 +592,8 @@ public:
 
 	~CSharedVarBase( void )
 	{
-		if ( m_pSharedMemory )
-		{
-			m_pSharedMemory->Release();
-			m_pSharedMemory = NULL;
-		}
+		m_pSharedMemory->Release();
+		m_pSharedMemory = NULL;
 		m_pValue = NULL;
 	}
 
@@ -919,11 +910,8 @@ public:
 
 	~CSharedVarBase( void )
 	{
-		if ( m_pSharedMemory )
-		{
-			m_pSharedMemory->Release();
-			m_pSharedMemory = NULL;
-		}
+		m_pSharedMemory->Release();
+		m_pSharedMemory = NULL;
 		m_pValue = NULL;
 	}
 
@@ -1155,7 +1143,7 @@ static CSharedVarSaveDataOps g_SharedVarSaveDataOps;
 
 
 #define DEFINE_SHARED_FIELD(name)	\
-	{ FIELD_CUSTOM, #name, offsetof(classNameTypedef, name), 1, FTYPEDESC_SAVE, NULL, &g_SharedVarSaveDataOps, NULL }
+	{ FIELD_CUSTOM, #name, { offsetof(classNameTypedef, name), 0 }, 1, FTYPEDESC_SAVE, NULL, &g_SharedVarSaveDataOps, NULL }
 
 
 #endif // SHAREDVAR_H
