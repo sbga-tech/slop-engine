@@ -512,7 +512,6 @@ $Project
 			$File	"$SRCDIR\public\vphysics\stats.h"
 			$File	"$SRCDIR\public\steam\steam_api.h"
 			$file	"$srcdir\public\stringregistry.h"
-			$File	"$SRCDIR\game\shared\studio_shared.cpp"
 			$File	"subs.cpp"
 			$File	"sun.cpp"
 			$File	"$SRCDIR\game\shared\takedamageinfo.cpp"
