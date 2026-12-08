@@ -21,7 +21,7 @@
 #include "const.h"
 #include "inetchannel.h"
 #include "netmessages.h"
-#include "steamnetworkingsockets/steamnetworkingtypes.h"
+#include "steam/steamnetworkingtypes.h"
 
 // How fast to converge flow estimates
 #define FLOW_AVG ( 3.0 / 4.0 )

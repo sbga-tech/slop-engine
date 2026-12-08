@@ -11,7 +11,7 @@
 #include "tier1/utlvector.h"
 #include "tier1/utlpriorityqueue.h"
 
-#include <steamnetworkingsockets/isteamnetworkingsockets.h>
+#include <steam/isteamnetworkingsockets.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -31,7 +31,7 @@ public:
 	virtual bool IsRunning() { return CThread::IsAlive(); }
 
 	virtual void ClearQueuedPacketsForChannel( INetChannel *pChan ) OVERRIDE;
-	virtual void QueuePacketToSteamNetConnection( INetChannel *pChan, HSteamNetConnection hConn, const void *buf, int len, uint32 msecDelay ) OVERRIDE;
+	virtual void QueuePacketToSteamNetConnection( INetChannel *pChan, ISteamNetworkingSockets *pSockets, HSteamNetConnection hConn, const void *buf, int len, uint32 msecDelay ) OVERRIDE;
 	virtual void QueuePacketToNetAdr( INetChannel *pChan, const netadr_t &to, SOCKET s, const void *buf, int len, uint32 msecDelay ) OVERRIDE;
 	virtual bool HasQueuedPackets( const INetChannel *pChan ) const OVERRIDE;
 private:
@@ -50,6 +50,7 @@ private:
 		CUtlVector<char>	buf;
 
 		HSteamNetConnection	m_hSteamNetConn;
+		ISteamNetworkingSockets *m_pSockets;
 
 		netadr_t			m_netadr;
 		SOCKET				m_netadrSocket;
@@ -170,11 +171,12 @@ bool CQueuedPacketSender::HasQueuedPackets( const INetChannel *pChan ) const
 	return false;
 }
 
-void CQueuedPacketSender::QueuePacketToSteamNetConnection( INetChannel *pChan, HSteamNetConnection hConn, const void *buf, int len, uint32 msecDelay )
+void CQueuedPacketSender::QueuePacketToSteamNetConnection( INetChannel *pChan, ISteamNetworkingSockets *pSockets, HSteamNetConnection hConn, const void *buf, int len, uint32 msecDelay )
 {
 	CQueuedPacket *pPacket = new CQueuedPacket;
 	Assert( hConn != k_HSteamNetConnection_Invalid );
 	pPacket->m_hSteamNetConn = hConn;
+	pPacket->m_pSockets = pSockets;
 	pPacket->m_netadrSocket = (SOCKET)-1;
 	QueuePacketInternal( pPacket, pChan, buf, len, msecDelay );
 }
@@ -183,6 +185,7 @@ void CQueuedPacketSender::QueuePacketToNetAdr( INetChannel *pChan, const netadr_
 {
 	CQueuedPacket *pPacket = new CQueuedPacket;
 	pPacket->m_hSteamNetConn = k_HSteamNetConnection_Invalid;
+	pPacket->m_pSockets = nullptr;
 	pPacket->m_netadrSocket = s;
 	pPacket->m_netadr = to;
 	QueuePacketInternal( pPacket, pChan, buf, len, msecDelay );
@@ -264,7 +267,7 @@ int CQueuedPacketSender::Run()
 
 				if ( pPacket->m_hSteamNetConn != k_HSteamNetConnection_Invalid )
 				{
-					SteamNetworkingSockets()->SendMessageToConnection( pPacket->m_hSteamNetConn, pPacket->buf.Base(), pPacket->buf.Count(), k_ESteamNetworkingSendType_UnreliableNoDelay );
+					pPacket->m_pSockets->SendMessageToConnection( pPacket->m_hSteamNetConn, pPacket->buf.Base(), pPacket->buf.Count(), k_nSteamNetworkingSend_UnreliableNoDelay, nullptr );
 				}
 				else if ( pPacket->m_netadr.GetType() == NA_NULL )
 				{

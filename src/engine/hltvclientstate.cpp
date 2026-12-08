@@ -27,8 +27,16 @@
 #include "utllinkedlist.h"
 #include "cl_demo.h"
 #include "sv_steamauth.h"
-#include <steamnetworkingsockets/isteamnetworkingsockets.h>
-#include <steamnetworkingsockets/steamdatagram_tickets.h>
+#include <steam/isteamnetworkingsockets.h>
+
+// The Steamworks SDK only forward declares this type (the layout is the public
+// GameNetworkingSockets one), and the routing blob is passed through to the GOTV
+// upstream connection as text.
+struct SteamDatagramHostedAddress
+{
+	int m_cbSize;
+	char m_data[ 512 ];
+};
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -1138,7 +1146,7 @@ void CHLTVClientState::SetLocalInfoConvarsForUpstreamConnection( CMsg_CVars &cva
 	NetMsgSetCVarUsingDictionary( cvars.add_cvars(), "hltv_addr", va( "%s:%u", netAdrHltvRelay.ToString( true ), m_pHLTV->GetUDPPort() ) );
 
 	SteamDatagramHostedAddress sdrRouting;
-	if ( serverGameDLL->IsValveDS() && SteamNetworkingSocketsGameServer()->GetHostedDedicatedServerAddress( &sdrRouting ) )
+	if ( serverGameDLL->IsValveDS() && SteamGameServerNetworkingSockets()->GetHostedDedicatedServerAddress( &sdrRouting ) == k_EResultOK )
 	{
 		ns_address nsadrsdr;
 		nsadrsdr.SetAddrType( NSAT_PROXIED_GAMESERVER );

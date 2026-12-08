@@ -18,9 +18,10 @@
 #include "netadr.h"
 #include "inetchannel.h"
 #include "networksystem/inetworksystem.h"
-#include <steamnetworkingsockets/steamnetworkingtypes.h>
+#include <steam/steamnetworkingtypes.h>
 
 class ISteamDatagramTransportClient;
+class ISteamNetworkingSockets;
 
 // Flow control bytes per second limits:
 // 16,000 bytes per second = 128kbps
@@ -183,8 +184,12 @@ bool NET_GetPublicAdr( netadr_t &adr );
 /// Start listening for Steam datagram, if the convar tells us to
 void NET_SteamDatagramServerListen( int sock, int nVirtualPort );
 
+/// The SDK instance that owns this connection: the game server instance owns the ones
+/// accepted on the hosted SDR listen socket, the process' own instance owns the rest.
+ISteamNetworkingSockets *NET_GetSteamNetSocketsForConnection( HSteamNetConnection hConn );
+
 /// Close steam networking sockets connection
-void NET_CloseSteamNetConnection( HSteamNetConnection hSteamNetConn, int nReason, const char *pszDebug );
+void NET_CloseSteamNetConnection( HSteamNetConnection hSteamNetConn, int nReason, const char *pszDebug, ISteamNetworkingSockets *pSockets );
 
 /// Called when we receive a ticket to play on a particular gameserver
 #ifndef DEDICATED

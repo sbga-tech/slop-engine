@@ -18,9 +18,9 @@
 #include "ienginetoolinternal.h"
 #include "server.h"
 #include "mathlib/IceKey.H"
-#include "steamnetworkingsockets/isteamnetworkingsockets.h"
-#include "steamnetworkingsockets/isteamnetworkingutils.h"
-#include "steamnetworkingsockets/steamdatagram_tickets.h"
+#include "steam/isteamnetworking.h"
+#include "steam/isteamnetworkingsockets.h"
+#include "steam/isteamnetworkingutils.h"
 #include "engine/inetsupport.h"
 
 #if !defined( _X360 ) && !defined( NO_STEAM )
@@ -136,6 +136,7 @@ struct netsocket_t
 		hUDP = 0;
 		//m_hSteamListenSocketDirectUDP = k_HSteamListenSocket_Invalid;
 		m_hSteamListenSocketHostedSDR = k_HSteamListenSocket_Invalid;
+		m_hSteamNetPollGroup = k_HSteamNetPollGroup_Invalid;
 		m_hSteamNetConnectionBoundPeer = k_HSteamNetConnection_Invalid;
 	}
 
@@ -144,6 +145,7 @@ struct netsocket_t
 
 	//HSteamListenSocket m_hSteamListenSocketDirectUDP;
 	HSteamListenSocket m_hSteamListenSocketHostedSDR;
+	HSteamNetPollGroup m_hSteamNetPollGroup;	// connections accepted on the hosted SDR listen socket
 	HSteamNetConnection m_hSteamNetConnectionBoundPeer;
 	ns_address m_adrBoundPeer;
 
@@ -304,6 +306,9 @@ static CUtlLinkedList<CNetChan *,int> s_listNetChansWithSteamNetConnections;
 struct SteamNetConnection_t
 {
 	HSteamNetConnection m_hSteamNetConn;
+	// The Steamworks SDK has a client and a game server instance; a connection handle is
+	// only valid on the instance that created it.
+	ISteamNetworkingSockets *m_pSockets;
 	SteamNetworkingMicroseconds m_usecTimeStarted;
 	ns_address m_adrRemote;
 
@@ -341,25 +346,46 @@ static CUtlLinkedList<SteamNetConnection_t,int> s_listSteamNetConnections;
 static CUtlMap<ns_address,int,int,SteamNetConnection_t::ns_address_less> s_mapSteamNetConnectionsByAdr;
 static CUtlMap<HSteamNetConnection,int,int,CDefLess<HSteamNetConnection> > s_mapSteamNetConnectionsByConnHandle;
 
+// The engine's own connections live on the client instance of the SDK, except on a
+// dedicated server, which only has the game server instance.
+static inline ISteamNetworkingSockets *NET_SteamNetSockets()
+{
+#ifdef DEDICATED
+	return SteamGameServerNetworkingSockets();
+#else
+	return SteamNetworkingSockets();
+#endif
+}
+
+// A connection handle belongs to the instance that created it: the game server instance
+// owns everything accepted on the hosted SDR listen socket.
+ISteamNetworkingSockets *NET_GetSteamNetSocketsForConnection( HSteamNetConnection hConn )
+{
+	int idxMap = s_mapSteamNetConnectionsByConnHandle.Find( hConn );
+	if ( idxMap != s_mapSteamNetConnectionsByConnHandle.InvalidIndex() )
+		return s_listSteamNetConnections[ s_mapSteamNetConnectionsByConnHandle[ idxMap ] ].m_pSockets;
+	return NET_SteamNetSockets();
+}
+
 struct ConnectionStats_t
 {
 	SteamNetConnectionInfo_t m_info;
 	CCopyableUtlVector<char> m_sStats;
 
-	bool Populate( HSteamNetConnection hConn )
+	bool Populate( HSteamNetConnection hConn, ISteamNetworkingSockets *pSockets )
 	{
-		if ( !SteamNetworkingSockets()->GetConnectionInfo( hConn, &m_info ) )
+		if ( !pSockets->GetConnectionInfo( hConn, &m_info ) )
 			return false;
 
 		m_sStats.EnsureCapacity( 16*1024 );
 
-		int r = SteamNetworkingSockets()->GetDetailedConnectionStatus( hConn, m_sStats.Base(), m_sStats.NumAllocated() );
+		int r = pSockets->GetDetailedConnectionStatus( hConn, m_sStats.Base(), m_sStats.NumAllocated() );
 		if ( r < 0 )
 			return false;
 		if ( r > 0 )
 		{
 			m_sStats.EnsureCapacity( r );
-			r = SteamNetworkingSockets()->GetDetailedConnectionStatus( hConn, m_sStats.Base(), m_sStats.NumAllocated() );
+			r = pSockets->GetDetailedConnectionStatus( hConn, m_sStats.Base(), m_sStats.NumAllocated() );
 			if ( r < 0 )
 				return false;
 			Assert( r == 0 );
@@ -386,18 +412,20 @@ struct ConnectionStats_t
 	CUtlString GetRemoteSummary() const
 	{
 		CUtlString sResult;
-		if ( m_info.m_unIPRemote )
+		CSteamID steamIDRemote = m_info.m_identityRemote.GetSteamID();
+		uint32 unIPRemote = m_info.m_addrRemote.GetIPv4();
+		if ( unIPRemote )
 		{
-			if ( m_info.m_steamIDRemote.IsValid() )
-				sResult.Format( "%s at %s", m_info.m_steamIDRemote.Render(), CUtlNetAdrRender( m_info.m_unIPRemote, m_info.m_unPortRemote ).String() );
+			if ( steamIDRemote.IsValid() )
+				sResult.Format( "%s at %s", steamIDRemote.Render(), CUtlNetAdrRender( unIPRemote, m_info.m_addrRemote.m_port ).String() );
 			else
-				sResult = CUtlNetAdrRender( m_info.m_unIPRemote, m_info.m_unPortRemote ).String();
+				sResult = CUtlNetAdrRender( unIPRemote, m_info.m_addrRemote.m_port ).String();
 		}
 		else
 		{
-			if ( m_info.m_steamIDRemote.IsValid() )
+			if ( steamIDRemote.IsValid() )
 			{
-				sResult = m_info.m_steamIDRemote.Render();
+				sResult = steamIDRemote.Render();
 			}
 			else
 			{
@@ -437,10 +465,11 @@ static void RemoveSteamNetConnectionByHandle( HSteamNetConnection hSteamNetConn 
 static void SetNetChanSteamConnection( CNetChan *pChannel, HSteamNetConnection hSteamNetConn )
 {
 	Assert( hSteamNetConn != k_HSteamNetConnection_Invalid );
-	Assert( SteamNetworkingSockets()->GetConnectionUserData( hSteamNetConn ) == -1 );
+	ISteamNetworkingSockets *pSockets = NET_GetSteamNetSocketsForConnection( hSteamNetConn );
+	Assert( pSockets->GetConnectionUserData( hSteamNetConn ) == -1 );
 	pChannel->SetSteamNetConnection( hSteamNetConn );
 	int idx = s_listNetChansWithSteamNetConnections.AddToTail( pChannel );
-	DbgVerify( SteamNetworkingSockets()->SetConnectionUserData( hSteamNetConn, (int64)idx ) );
+	DbgVerify( pSockets->SetConnectionUserData( hSteamNetConn, (int64)idx ) );
 
 	Log_Detailed( LOG_NETWORKING_STEAMCONNECTIONS, "Associating NetChan %s (%s) with Steam Net Connection handle %x\n", pChannel->GetName(), pChannel->GetAddress(), hSteamNetConn );
 
@@ -460,8 +489,9 @@ static void ClearNetChanSteamConnection( CNetChan *pChannel )
 
 	Log_Detailed( LOG_NETWORKING_STEAMCONNECTIONS, "Disassociating NetChan %s (%s) from Steam Net Connection handle %x\n", pChannel->GetName(), pChannel->GetAddress(), hSteamNetConn );
 
+	ISteamNetworkingSockets *pSockets = NET_GetSteamNetSocketsForConnection( hSteamNetConn );
 	pChannel->SetSteamNetConnection( k_HSteamNetConnection_Invalid );
-	int64 nUserData = SteamNetworkingSockets()->GetConnectionUserData( hSteamNetConn );
+	int64 nUserData = pSockets->GetConnectionUserData( hSteamNetConn );
 	int idx = (int)nUserData;
 
 	if ( s_listNetChansWithSteamNetConnections.IsValidIndex( idx ) && s_listNetChansWithSteamNetConnections[ idx ] == pChannel )
@@ -475,7 +505,7 @@ static void ClearNetChanSteamConnection( CNetChan *pChannel )
 	}
 
 	// Clear the association
-	SteamNetworkingSockets()->SetConnectionUserData( hSteamNetConn, -1 );
+	pSockets->SetConnectionUserData( hSteamNetConn, -1 );
 }
 
 static CNetChan *FindNetChanBySteamConnectionUserData( int64 nUserData, HSteamNetConnection hSteamNetConn )
@@ -502,10 +532,10 @@ static CNetChan *FindNetChanBySteamConnection( HSteamNetConnection hSteamNetConn
 {
 	if ( hSteamNetConn == k_HSteamListenSocket_Invalid )
 		return nullptr;
-	return FindNetChanBySteamConnectionUserData( SteamNetworkingSockets()->GetConnectionUserData( hSteamNetConn ), hSteamNetConn );
+	return FindNetChanBySteamConnectionUserData( NET_GetSteamNetSocketsForConnection( hSteamNetConn )->GetConnectionUserData( hSteamNetConn ), hSteamNetConn );
 }
 
-void NET_CloseSteamNetConnection( HSteamNetConnection hSteamNetConn, int nReason, const char *pszDebug )
+void NET_CloseSteamNetConnection( HSteamNetConnection hSteamNetConn, int nReason, const char *pszDebug, ISteamNetworkingSockets *pSockets )
 {
 	if ( hSteamNetConn == k_HSteamNetConnection_Invalid )
 		return;
@@ -527,23 +557,23 @@ void NET_CloseSteamNetConnection( HSteamNetConnection hSteamNetConn, int nReason
 	if ( pChan )
 		ClearNetChanSteamConnection( pChan );
 	else
-		SteamNetworkingSockets()->SetConnectionUserData( hSteamNetConn, -1 );
+		pSockets->SetConnectionUserData( hSteamNetConn, -1 );
 
 	// Dump stats when we close the connection
 	ConnectionStats_t stats;
-	if ( stats.Populate( hSteamNetConn ) )
+	if ( stats.Populate( hSteamNetConn, pSockets ) )
 	{
 		Log_Msg( LOG_NETWORKING, "Summary of connection to %s:\n", stats.GetRemoteSummary().String() );
 		stats.Print( "    " );
 	}
 
-	SteamNetworkingSockets()->CloseConnection( hSteamNetConn, nReason, pszDebug, true );
+	pSockets->CloseConnection( hSteamNetConn, nReason, pszDebug, true );
 
 	// Make sure we don't have it in our list of connections
 	RemoveSteamNetConnectionByHandle( hSteamNetConn );
 }
 
-int NET_AddSteamNetConnection( HSteamNetConnection hConn, const SteamNetConnectionInfo_t &info )
+int NET_AddSteamNetConnection( HSteamNetConnection hConn, const SteamNetConnectionInfo_t &info, ISteamNetworkingSockets *pSockets )
 {
 
 	int idxList = s_listSteamNetConnections.AddToTail();
@@ -551,6 +581,7 @@ int NET_AddSteamNetConnection( HSteamNetConnection hConn, const SteamNetConnecti
 	SteamNetConnection_t *p = &s_listSteamNetConnections[ idxList ];
 	p->m_usecTimeStarted = SteamNetworkingUtils()->GetLocalTimestamp();
 	p->m_hSteamNetConn = hConn;
+	p->m_pSockets = pSockets;
 
 	// Determine the ns_address for this connection
 	bool bGotAddr = false;
@@ -566,8 +597,8 @@ int NET_AddSteamNetConnection( HSteamNetConnection hConn, const SteamNetConnecti
 		{
 			if ( info.m_hListenSocket == s.m_hSteamListenSocketHostedSDR )
 			{
-				//p->m_adrRemote.SetFromSteamID( info.m_steamIDRemote, s.m_nSteamChannelRemote );
-				p->m_adrRemote.SetFromSteamID( info.m_steamIDRemote, (int)p->m_hSteamNetConn ); // !KLUDGE! Use the connection handle as part of the "address"
+				//p->m_adrRemote.SetFromSteamID( info.m_identityRemote.GetSteamID(), s.m_nSteamChannelRemote );
+				p->m_adrRemote.SetFromSteamID( info.m_identityRemote.GetSteamID(), (int)p->m_hSteamNetConn ); // !KLUDGE! Use the connection handle as part of the "address"
 				p->m_adrRemote.m_AddrType = NSAT_PROXIED_CLIENT;
 				bGotAddr = true;
 				break;
@@ -587,7 +618,7 @@ int NET_AddSteamNetConnection( HSteamNetConnection hConn, const SteamNetConnecti
 	{
 		// must be an ordinary IP connection?
 		AssertMsg( false, "Cannot map steam net connection to ns_address??" );
-		NET_CloseSteamNetConnection( hConn, k_ESteamNetConnectionEnd_AppException_Generic, "invalid_address" );
+		NET_CloseSteamNetConnection( hConn, k_ESteamNetConnectionEnd_AppException_Generic, "invalid_address", pSockets );
 		return -1;
 	}
 
@@ -631,15 +662,15 @@ int NET_AddSteamNetConnection( HSteamNetConnection hConn, const SteamNetConnecti
 	return idxList;
 }
 
-int InternalAddSteamNetConnection( HSteamNetConnection hConn )
+int InternalAddSteamNetConnection( HSteamNetConnection hConn, ISteamNetworkingSockets *pSockets )
 {
 	SteamNetConnectionInfo_t info;
-	if ( !SteamNetworkingSockets()->GetConnectionInfo( hConn, &info ) )
+	if ( !pSockets->GetConnectionInfo( hConn, &info ) )
 	{
 		AssertMsg( false, "GetConnectioInfo failed?" );
 		return -1;
 	}
-	return NET_AddSteamNetConnection( hConn, info );
+	return NET_AddSteamNetConnection( hConn, info, pSockets );
 }
 
 //============================================================================
@@ -1149,11 +1180,25 @@ const char *GetNetworkDisconnectReasonFromSteamNetConnectionInfo( const SteamNet
 	return "#GameUI_Disconnect_Unusual";
 }
 
-struct SourceSteamNetworkingSocketsCallbacks : ISteamNetworkingSocketsCallbacks
+static ESteamNetworkingAvailability s_eLastRelayNetworkStatus = k_ESteamNetworkingAvailability_Unknown;
+
+// Steamworks 1.65 no longer has ISteamNetworkingSocketsCallbacks::RunCallbacks().
+// Connection status changes are queued Steam callbacks, dispatched by
+// SteamAPI_RunCallbacks() and SteamGameServer_RunCallbacks().
+// NET_InitSteamNetworkingCallbacks() registers them before the pump runs, so the
+// handlers execute on the main thread, exactly like the old RunCallbacks() call.
+class CNetSteamCallbacks
 {
-	virtual void OnSteamNetConnectionStatusChanged( SteamNetConnectionStatusChangedCallback_t *pInfo ) OVERRIDE
+public:
+	void OnSteamNetConnectionStatusChanged( SteamNetConnectionStatusChangedCallback_t *pInfo )
 	{
 		AUTO_LOCK_FM( s_NetChannels );
+
+		// Connections accepted on the hosted SDR listen socket belong to the game server
+		// instance; everything else is our own connection.
+		ISteamNetworkingSockets *pSockets = ( pInfo->m_info.m_hListenSocket != k_HSteamListenSocket_Invalid )
+			? SteamGameServerNetworkingSockets() : NET_SteamNetSockets();
+		CSteamID steamIDRemote = pInfo->m_info.m_identityRemote.GetSteamID();
 
 		int idxMap = s_mapSteamNetConnectionsByConnHandle.Find( pInfo->m_hConn );
 
@@ -1166,7 +1211,7 @@ struct SourceSteamNetworkingSocketsCallbacks : ISteamNetworkingSocketsCallbacks
 			case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
 
 				Log_Detailed( LOG_NETWORKING_STEAMCONNECTIONS, "Steam Net connection %x (%s) %s, reason %d: %s\n",
-					pInfo->m_hConn, pInfo->m_info.m_steamIDRemote.Render(),
+					pInfo->m_hConn, steamIDRemote.Render(),
 					( pInfo->m_info.m_eState == k_ESteamNetworkingConnectionState_ClosedByPeer ? "closed by peer" : "problem detected locally" ),
 					pInfo->m_info.m_eEndReason,
 					pInfo->m_info.m_szEndDebug
@@ -1179,7 +1224,7 @@ struct SourceSteamNetworkingSocketsCallbacks : ISteamNetworkingSocketsCallbacks
 					Assert( pChan->GetSteamNetConnection() == pInfo->m_hConn );
 
 					// Go ahead and Clean up the connection
-					NET_CloseSteamNetConnection( pInfo->m_hConn, 0, nullptr );
+					NET_CloseSteamNetConnection( pInfo->m_hConn, 0, nullptr, pSockets );
 
 					// That should have disassociated the connection from the channel
 					Assert( pChan->GetSteamNetConnection() == k_HSteamNetConnection_Invalid );
@@ -1205,7 +1250,7 @@ struct SourceSteamNetworkingSocketsCallbacks : ISteamNetworkingSocketsCallbacks
 				// Not associated with a socket or a netchan.  This is probably
 				// a connection we accepted on a listen socket but hasn't finished
 				// connecting.  Just clean it up.
-				NET_CloseSteamNetConnection( pInfo->m_hConn, 0, nullptr );
+				NET_CloseSteamNetConnection( pInfo->m_hConn, 0, nullptr, pSockets );
 				break;
 
 			case k_ESteamNetworkingConnectionState_None:
@@ -1229,8 +1274,19 @@ struct SourceSteamNetworkingSocketsCallbacks : ISteamNetworkingSocketsCallbacks
 				Assert( idxMap == s_mapSteamNetConnectionsByConnHandle.InvalidIndex() );
 
 				// Somebody's knocking
-				Log_Detailed( LOG_NETWORKING_STEAMCONNECTIONS, "Accepting Steam Net connection %x (%s)\n", pInfo->m_hConn, pInfo->m_info.m_steamIDRemote.Render() );
-				SteamNetworkingSockets()->AcceptConnection( pInfo->m_hConn );
+				Log_Detailed( LOG_NETWORKING_STEAMCONNECTIONS, "Accepting Steam Net connection %x (%s)\n", pInfo->m_hConn, steamIDRemote.Render() );
+				pSockets->AcceptConnection( pInfo->m_hConn );
+
+				// Received messages for this connection are read through the listen socket's
+				// poll group; the socket's receive path has no single-connection receive for it.
+				for ( netsocket_t &s: net_sockets )
+				{
+					if ( s.m_hSteamListenSocketHostedSDR != pInfo->m_info.m_hListenSocket )
+						continue;
+					if ( s.m_hSteamNetPollGroup != k_HSteamNetPollGroup_Invalid )
+						DbgVerify( pSockets->SetConnectionPollGroup( pInfo->m_hConn, s.m_hSteamNetPollGroup ) );
+					break;
+				}
 				// |
 				// |
 				// V
@@ -1241,42 +1297,73 @@ struct SourceSteamNetworkingSocketsCallbacks : ISteamNetworkingSocketsCallbacks
 				if ( idxMap != s_mapSteamNetConnectionsByConnHandle.InvalidIndex() )
 					break;
 
-				NET_AddSteamNetConnection( pInfo->m_hConn, pInfo->m_info );
+				NET_AddSteamNetConnection( pInfo->m_hConn, pInfo->m_info, pSockets );
 			}
 			break;
 		}
 	}
 
-	virtual void OnP2PSessionRequest( P2PSessionRequest_t *pInfo ) OVERRIDE
+	void OnP2PSessionRequest( P2PSessionRequest_t *pInfo )
 	{
 		if ( g_pMatchFramework )
 			g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( new KeyValues( "OnP2PSessionRequest", "steamid", CFmtStr( "%llu", pInfo->m_steamIDRemote.ConvertToUint64() ).String() ) );
-		#ifdef STEAMSOCKETMGR_USE_NEW_STEAMNETWORKINGP2P
-			if ( g_pSteamSocketMgr )
-				g_pSteamSocketMgr->SteamNetworkingP2PSessionRequest( pInfo );
-		#endif
 	}
 
-	virtual void OnP2PSessionConnectFail( P2PSessionConnectFail_t *pInfo ) OVERRIDE
+	void OnRelayNetworkStatus( SteamRelayNetworkStatus_t *pInfo )
 	{
-		#ifdef STEAMSOCKETMGR_USE_NEW_STEAMNETWORKINGP2P
-			if ( g_pSteamSocketMgr )
-				g_pSteamSocketMgr->SteamNetworkingP2PSessionConnectFail( pInfo );
-		#endif
+		if ( pInfo->m_eAvail == s_eLastRelayNetworkStatus )
+			return;
+		s_eLastRelayNetworkStatus = pInfo->m_eAvail;
+
+		if ( pInfo->m_eAvail == k_ESteamNetworkingAvailability_Current )
+			Msg( "Steam relay network ready (%s)\n", pInfo->m_debugMsg );
+		else
+			Warning( "Steam relay network %d (%s)\n", pInfo->m_eAvail, pInfo->m_debugMsg );
 	}
 
+	void Register( bool bGameServer )
+	{
+		if ( bGameServer )
+		{
+			m_cbConnectionStatusChanged.SetGameserverFlag();
+			m_cbP2PSessionRequest.SetGameserverFlag();
+			m_cbRelayNetworkStatus.SetGameserverFlag();
+		}
+
+		m_cbConnectionStatusChanged.Register( this, &CNetSteamCallbacks::OnSteamNetConnectionStatusChanged );
+		m_cbP2PSessionRequest.Register( this, &CNetSteamCallbacks::OnP2PSessionRequest );
+		m_cbRelayNetworkStatus.Register( this, &CNetSteamCallbacks::OnRelayNetworkStatus );
+	}
+
+	CCallbackManual< CNetSteamCallbacks, SteamNetConnectionStatusChangedCallback_t > m_cbConnectionStatusChanged;
+	CCallbackManual< CNetSteamCallbacks, P2PSessionRequest_t > m_cbP2PSessionRequest;
+	CCallbackManual< CNetSteamCallbacks, SteamRelayNetworkStatus_t > m_cbRelayNetworkStatus;
 };
 
-void NET_RunSteamNetworkingCallbacksUser()
-{
-	 SourceSteamNetworkingSocketsCallbacks callbacks;
-	 SteamNetworkingSockets()->RunCallbacks( &callbacks );
-}
+static CNetSteamCallbacks s_NetSteamCallbacksUser;
+static CNetSteamCallbacks s_NetSteamCallbacksGameServer;
 
-void NET_RunSteamNetworkingCallbacksGameServer()
+void NET_InitSteamNetworkingCallbacks( bool bGameServer )
 {
-	 SourceSteamNetworkingSocketsCallbacks callbacks;
-	 SteamNetworkingSocketsGameServer()->RunCallbacks( &callbacks );
+	// Called every frame by the Steam callback pumps, before they dispatch.
+	static bool s_bUserRegistered = false;
+	static bool s_bGameServerRegistered = false;
+
+	if ( bGameServer )
+	{
+		if ( !s_bGameServerRegistered )
+		{
+			s_bGameServerRegistered = true;
+			s_NetSteamCallbacksGameServer.Register( true );
+		}
+		return;
+	}
+
+	if ( !s_bUserRegistered )
+	{
+		s_bUserRegistered = true;
+		s_NetSteamCallbacksUser.Register( false );
+	}
 }
 
 
@@ -1874,11 +1961,18 @@ static int NET_ReceiveRawPacket( int sock, void *buf, int len, ns_address *from 
 retry:
 
 	// Do we have a connection on this socket bound to a particular peer?
-	ISteamNetworkingMessage *pMsg = nullptr;
+	SteamNetworkingMessage_t *pMsg = nullptr;
+	ISteamNetworkingSockets *pSockets = nullptr;
 	if ( s.m_hSteamNetConnectionBoundPeer != k_HSteamNetConnection_Invalid )
-		SteamNetworkingSockets()->ReceiveMessagesOnConnection( s.m_hSteamNetConnectionBoundPeer, &pMsg, 1 );
-	if ( pMsg == nullptr && s.m_hSteamListenSocketHostedSDR != k_HSteamListenSocket_Invalid )
-		SteamNetworkingSockets()->ReceiveMessagesOnListenSocket( s.m_hSteamListenSocketHostedSDR, &pMsg, 1 );
+	{
+		pSockets = NET_GetSteamNetSocketsForConnection( s.m_hSteamNetConnectionBoundPeer );
+		pSockets->ReceiveMessagesOnConnection( s.m_hSteamNetConnectionBoundPeer, &pMsg, 1 );
+	}
+	if ( pMsg == nullptr && s.m_hSteamNetPollGroup != k_HSteamNetPollGroup_Invalid )
+	{
+		pSockets = SteamGameServerNetworkingSockets();
+		pSockets->ReceiveMessagesOnPollGroup( s.m_hSteamNetPollGroup, &pMsg, 1 );
+	}
 
 	if ( pMsg )
 	{
@@ -1894,7 +1988,7 @@ retry:
 		int idxMap = s_mapSteamNetConnectionsByConnHandle.Find( pMsg->GetConnection() );
 		if ( idxMap == s_mapSteamNetConnectionsByConnHandle.InvalidIndex() )
 		{
-			int idxList = InternalAddSteamNetConnection( pMsg->GetConnection() );
+			int idxList = InternalAddSteamNetConnection( pMsg->GetConnection(), pSockets );
 			if ( idxList < 0 )
 			{
 				pMsg->Release();
@@ -2562,7 +2656,7 @@ int NET_SendNetChanPacketRaw( INetChannel *iNetChan, const void *pvData, int len
 	// Do we have a steam net connection associated with this netchan?
 	if ( chan->GetSteamNetConnection() != k_HSteamNetConnection_Invalid )
 	{
-		SteamNetworkingSockets()->SendMessageToConnection( chan->GetSteamNetConnection(), pvData, length, k_ESteamNetworkingSendType_UnreliableNoDelay );
+		NET_GetSteamNetSocketsForConnection( chan->GetSteamNetConnection() )->SendMessageToConnection( chan->GetSteamNetConnection(), pvData, length, k_nSteamNetworkingSend_UnreliableNoDelay, nullptr );
 		// Ignore error!
 		return length;
 	}
@@ -2653,7 +2747,7 @@ static int NET_SendLongPacketToNetChan( CNetChan *netchan, const void * buf, int
 			// Do we have a steam net connection associated with this netchan?
 			if ( netchan->GetSteamNetConnection() != k_HSteamNetConnection_Invalid )
 			{
-				g_pQueuedPackedSender->QueuePacketToSteamNetConnection( netchan, netchan->GetSteamNetConnection(), packet, size + sizeof(SPLITPACKET), delay );
+				g_pQueuedPackedSender->QueuePacketToSteamNetConnection( netchan, NET_GetSteamNetSocketsForConnection( netchan->GetSteamNetConnection() ), netchan->GetSteamNetConnection(), packet, size + sizeof(SPLITPACKET), delay );
 			}
 			else
 			{
@@ -2984,14 +3078,14 @@ int NET_SendPacketToNsAddress( int sock, const ns_address &to, const void *pvDat
 	if ( idxNetConn != s_mapSteamNetConnectionsByAdr.InvalidIndex() )
 	{
 		int idxList = s_mapSteamNetConnectionsByAdr[ idxNetConn ];
-		HSteamNetConnection hConn = s_listSteamNetConnections[ idxList ].m_hSteamNetConn;
+		SteamNetConnection_t &conn = s_listSteamNetConnections[ idxList ];
 		if ( unMillisecondsDelay != 0u )
 		{
-			g_pQueuedPackedSender->QueuePacketToSteamNetConnection( nullptr, hConn, data, length, unMillisecondsDelay );
+			g_pQueuedPackedSender->QueuePacketToSteamNetConnection( nullptr, conn.m_pSockets, conn.m_hSteamNetConn, data, length, unMillisecondsDelay );
 		}
 		else
 		{
-			SteamNetworkingSockets()->SendMessageToConnection( hConn, data, length, k_ESteamNetworkingSendType_UnreliableNoDelay );
+			conn.m_pSockets->SendMessageToConnection( conn.m_hSteamNetConn, data, length, k_nSteamNetworkingSend_UnreliableNoDelay, nullptr );
 		}
 		return length;
 	}
@@ -3061,7 +3155,7 @@ static void NET_CloseSocket( int idxSock )
 		s.hUDP = 0;
 	}
 
-	NET_CloseSteamNetConnection( s.m_hSteamNetConnectionBoundPeer, k_ESteamNetConnectionEnd_App_Generic, "CloseSocket" );
+	NET_CloseSteamNetConnection( s.m_hSteamNetConnectionBoundPeer, k_ESteamNetConnectionEnd_App_Generic, "CloseSocket", NET_SteamNetSockets() );
 	Assert( s.m_hSteamNetConnectionBoundPeer == k_HSteamNetConnection_Invalid );
 
 	//if ( s.m_hSteamListenSocketDirectUDP != k_HSteamListenSocket_Invalid )
@@ -3069,11 +3163,19 @@ static void NET_CloseSocket( int idxSock )
 	//	SteamNetworkingSockets()->CloseListenSocket( s.m_hSteamListenSocketDirectUDP, "CloseSocket" );
 	//	s.m_hSteamListenSocketDirectUDP = k_HSteamListenSocket_Invalid;
 	//}
+	ISteamNetworkingSockets *pGameServerSockets = SteamGameServerNetworkingSockets();
+	if ( !pGameServerSockets )
+		return;
 	if ( s.m_hSteamListenSocketHostedSDR != k_HSteamListenSocket_Invalid )
 	{
 		Log_Msg( LOG_NETWORKING, "Closing SDR listen socket on '%s'\n", s.m_sSocketName.String() );
-		SteamNetworkingSockets()->CloseListenSocket( s.m_hSteamListenSocketHostedSDR, "CloseSocket" );
+		pGameServerSockets->CloseListenSocket( s.m_hSteamListenSocketHostedSDR );
 		s.m_hSteamListenSocketHostedSDR = k_HSteamListenSocket_Invalid;
+	}
+	if ( s.m_hSteamNetPollGroup != k_HSteamNetPollGroup_Invalid )
+	{
+		pGameServerSockets->DestroyPollGroup( s.m_hSteamNetPollGroup );
+		s.m_hSteamNetPollGroup = k_HSteamNetPollGroup_Invalid;
 	}
 }
 
@@ -3109,7 +3211,8 @@ void NET_CloseAllSockets (void)
 	// that didn't get closed above, close them
 	FOR_EACH_MAP_FAST( s_mapSteamNetConnectionsByConnHandle, idx )
 	{
-		NET_CloseSteamNetConnection( s_mapSteamNetConnectionsByConnHandle.Key( idx ), k_ESteamNetConnectionEnd_App_Generic, "CloseAllSockets" );
+		NET_CloseSteamNetConnection( s_mapSteamNetConnectionsByConnHandle.Key( idx ), k_ESteamNetConnectionEnd_App_Generic, "CloseAllSockets",
+			s_listSteamNetConnections[ s_mapSteamNetConnectionsByConnHandle[ idx ] ].m_pSockets );
 		Assert( !s_mapSteamNetConnectionsByConnHandle.IsValidIndex( idx ) );
 	}
 }
@@ -3118,17 +3221,24 @@ void NET_SteamGameServer_Shutdown()
 {
 	Msg( "NET_SteamGameServer_Shutdown\n" );
 
-	for ( netsocket_t &s: net_sockets )
+	ISteamNetworkingSockets *pGameServerSockets = SteamGameServerNetworkingSockets();
+	if ( pGameServerSockets )
 	{
-		if ( s.m_hSteamListenSocketHostedSDR != k_HSteamListenSocket_Invalid )
+		for ( netsocket_t &s: net_sockets )
 		{
-			Log_Msg( LOG_NETWORKING, "Closing SDR listen socket on '%s'\n", s.m_sSocketName.String() );
-			SteamNetworkingSockets()->CloseListenSocket( s.m_hSteamListenSocketHostedSDR, "SteamGameServer_Shutdown" );
-			s.m_hSteamListenSocketHostedSDR = k_HSteamListenSocket_Invalid;
+			if ( s.m_hSteamListenSocketHostedSDR != k_HSteamListenSocket_Invalid )
+			{
+				Log_Msg( LOG_NETWORKING, "Closing SDR listen socket on '%s'\n", s.m_sSocketName.String() );
+				pGameServerSockets->CloseListenSocket( s.m_hSteamListenSocketHostedSDR );
+				s.m_hSteamListenSocketHostedSDR = k_HSteamListenSocket_Invalid;
+			}
+			if ( s.m_hSteamNetPollGroup != k_HSteamNetPollGroup_Invalid )
+			{
+				pGameServerSockets->DestroyPollGroup( s.m_hSteamNetPollGroup );
+				s.m_hSteamNetPollGroup = k_HSteamNetPollGroup_Invalid;
+			}
 		}
 	}
-
-	SteamDatagramServer_Kill();
 }
 
 /*
@@ -3227,9 +3337,9 @@ static void sdr_spew_level_changed( IConVar *var, const char *pOldValue, float f
 
 static ConVar sdr_spew_level( "sdr_spew_level", "5", FCVAR_RELEASE, "verbosity level for SteamNetSockets spew", sdr_spew_level_changed );
 
-static void SteamDatagramDebugOutputFunc( int nType, const char *pszMsg )
+static void SteamDatagramDebugOutputFunc( ESteamNetworkingSocketsDebugOutputType eType, const char *pszMsg )
 {
-	switch ( nType )
+	switch ( eType )
 	{
 		case k_ESteamNetworkingSocketsDebugOutputType_Error: 
 		case k_ESteamNetworkingSocketsDebugOutputType_Warning:
@@ -3252,38 +3362,44 @@ static void SteamDatagramDebugOutputFunc( int nType, const char *pszMsg )
 
 static void RegisterSdrSpewFunc()
 {
-	SteamNetworkingSockets_SetDebugOutputFunction( sdr_spew_level.GetInt(), SteamDatagramDebugOutputFunc );
+	ISteamNetworkingUtils *pUtils = SteamNetworkingUtils();
+	if ( !pUtils )
+		return;
+	pUtils->SetDebugOutputFunction( ( ESteamNetworkingSocketsDebugOutputType )sdr_spew_level.GetInt(), SteamDatagramDebugOutputFunc );
 }
 
-#ifndef DEDICATED
-
-// Initialize steam client datagram lib if we haven't already
-static bool CheckInitSteamDatagramClientLib()
+// Ask the relay network for the network config and start measuring ping to the relays.
+// The SteamRelayNetworkStatus_t callback reports when it is ready.
+static bool CheckInitSteamRelayNetworkAccess()
 {
 	static bool bInittedNetwork = false;
 	if ( bInittedNetwork )
 		return true;
 
-	// Init steam datagram config
-	SteamDatagramErrMsg errMsg;
-	if ( !SteamDatagramClient_Init( errMsg ) )
+	ISteamNetworkingUtils *pUtils = SteamNetworkingUtils();
+	if ( !pUtils )
 	{
-		Warning( "Can't initialize steam datagram client.  %s\n", errMsg );
+		Warning( "Can't initialize the steam relay network: no networking utils interface\n" );
+		return false;
 	}
+	pUtils->InitRelayNetworkAccess();
 	bInittedNetwork = true;
-	Msg( "SteamDatagramClient_Init succeeded\n" );
+	Msg( "Steam relay network access requested\n" );
 
 	RegisterSdrSpewFunc();
 
 	return true;
 }
 
+#ifndef DEDICATED
+
 typedef CUtlMap< HSteamNetConnection, ConnectionStats_t, int, CDefLess<HSteamNetConnection> > StatsByConnHandle;
 
 static void PrintListenSocketStats( const netsocket_t &sock, const char *pszDescription, HSteamListenSocket hListenSock, StatsByConnHandle &mapStats )
 {
-	uint16 nPort;
-	if ( !SteamNetworkingSockets()->GetListenSocketInfo( hListenSock, nullptr, &nPort ) )
+	ISteamNetworkingSockets *pGameServerSockets = SteamGameServerNetworkingSockets();
+	uint16 nPort = pGameServerSockets ? pGameServerSockets->GetHostedDedicatedServerPort() : 0;
+	if ( !nPort )
 		return;
 	Log_Msg( LOG_NETWORKING, "Socket '%s' listening for %s on port %d:\n", sock.m_sSocketName.String(), pszDescription, nPort );
 
@@ -3311,7 +3427,7 @@ void NET_ShowNetConnectionStats()
 	{
 		HSteamNetConnection hConn = s_mapSteamNetConnectionsByConnHandle.Key( idx );
 		ConnectionStats_t stats;
-		if ( stats.Populate( hConn ) )
+		if ( stats.Populate( hConn, s_listSteamNetConnections[ s_mapSteamNetConnectionsByConnHandle[ idx ] ].m_pSockets ) )
 			mapStatsByHandle.Insert( hConn, stats );
 	}
 
@@ -3373,7 +3489,7 @@ void NET_CheckReservationFailedOrAborted( int sock, int eState )
 			break;
 	}		
 
-	NET_CloseSteamNetConnection( s.m_hSteamNetConnectionBoundPeer, nReason, pszDebug );
+	NET_CloseSteamNetConnection( s.m_hSteamNetConnectionBoundPeer, nReason, pszDebug, NET_SteamNetSockets() );
 	s.m_hSteamNetConnectionBoundPeer = k_HSteamNetConnection_Invalid;
 }
 
@@ -3404,18 +3520,20 @@ bool NET_InitSteamDatagramProxiedGameserverConnection( int sock, const ns_addres
 	}
 #endif
 
-	NET_CloseSteamNetConnection( s.m_hSteamNetConnectionBoundPeer, k_ESteamNetConnectionEnd_App_Generic, "Changing target server" );
+	NET_CloseSteamNetConnection( s.m_hSteamNetConnectionBoundPeer, k_ESteamNetConnectionEnd_App_Generic, "Changing target server", NET_SteamNetSockets() );
 	Assert( s.m_hSteamNetConnectionBoundPeer == k_HSteamNetConnection_Invalid );
 	Assert( !s.m_adrBoundPeer.IsValid() );
 
-	s.m_hSteamNetConnectionBoundPeer = SteamNetworkingSockets()->ConnectToHostedDedicatedServer( adr.m_steamID.GetSteamID(), adr.m_steamID.GetSteamChannel() );
+	SteamNetworkingIdentity identityTarget;
+	identityTarget.SetSteamID( adr.m_steamID.GetSteamID() );
+	s.m_hSteamNetConnectionBoundPeer = SteamNetworkingSockets()->ConnectToHostedDedicatedServer( identityTarget, adr.m_steamID.GetSteamChannel(), 0, nullptr );
 	if ( s.m_hSteamNetConnectionBoundPeer == k_HSteamNetConnection_Invalid )
 		return false;
 
 	s.m_adrBoundPeer = adr;
-	if ( InternalAddSteamNetConnection( s.m_hSteamNetConnectionBoundPeer ) < 0 )
+	if ( InternalAddSteamNetConnection( s.m_hSteamNetConnectionBoundPeer, NET_SteamNetSockets() ) < 0 )
 	{
-		NET_CloseSteamNetConnection( s.m_hSteamNetConnectionBoundPeer, k_ESteamNetConnectionEnd_AppException_Generic, "InternalAddSteamNetConnection failed" );
+		NET_CloseSteamNetConnection( s.m_hSteamNetConnectionBoundPeer, k_ESteamNetConnectionEnd_AppException_Generic, "InternalAddSteamNetConnection failed", NET_SteamNetSockets() );
 		Assert( !s.m_adrBoundPeer.IsValid() );
 		s.m_adrBoundPeer.Clear();
 		return false;
@@ -3509,7 +3627,7 @@ static void OpenSocketInternal( int nModule, int nSetPort, int nDefaultPort, con
 	}
 	#ifndef DEDICATED
 		if ( nModule == NS_CLIENT )
-			CheckInitSteamDatagramClientLib();
+			CheckInitSteamRelayNetworkAccess();
 	#endif
 }
 
@@ -4450,16 +4568,18 @@ void NET_Init( bool bIsDedicated )
 	// We are using SteamnetworkingSockets only for datagram transport (for the relays).
 	// We aren't using it for the reliability layer or fragmentation and reassembly.
 	// So make sure the rate limits don't kick in.
-	::SteamNetworkingSockets()->SetConfigurationValue( k_ESteamNetworkingConfigurationValue_MinRate, 1024*1024 );
-	::SteamNetworkingSockets()->SetConfigurationValue( k_ESteamNetworkingConfigurationValue_MaxRate, 1024*1024 );
+	ISteamNetworkingUtils *pNetUtils = SteamNetworkingUtils();
+	if ( pNetUtils )
+	{
+		int32 nRate = 1024*1024;
+		pNetUtils->SetConfigValue( k_ESteamNetworkingConfig_SendRateMin, k_ESteamNetworkingConfig_Global, 0, k_ESteamNetworkingConfig_Int32, &nRate );
+		pNetUtils->SetConfigValue( k_ESteamNetworkingConfig_SendRateMax, k_ESteamNetworkingConfig_Global, 0, k_ESteamNetworkingConfig_Int32, &nRate );
+	}
 
 	// Go ahead and create steam datagram client, and start measuring pings to data centers
 	#ifndef DEDICATED
-	if ( CheckInitSteamDatagramClientLib() )
-	{
-		if ( ::SteamNetworkingUtils() )
-			::SteamNetworkingUtils()->CheckPingDataUpToDate( 0.0f );
-	}
+	if ( CheckInitSteamRelayNetworkAccess() && ::SteamNetworkingUtils() )
+		::SteamNetworkingUtils()->CheckPingDataUpToDate( 0.0f );
 	#endif
 }
 
@@ -4486,8 +4606,6 @@ void NET_Shutdown (void)
 
 	NET_CloseAllSockets();
 	NET_ConfigLoopbackBuffers( false );
-	SteamDatagramClient_Kill();
-	SteamDatagramServer_Kill();
 
 #if defined(_WIN32)
 	if ( !net_noip )
@@ -4747,19 +4865,19 @@ void NET_SteamDatagramServerListen( int sock, int nVirtualPort )
 	static bool bOnce = false;
 	if ( !bOnce )
 	{
-		RegisterSdrSpewFunc();
-
-		SteamDatagramErrMsg errMsg;
-		if ( !SteamDatagramServer_Init( errMsg ) )
-			Plat_FatalError( "SteamDatagramServer_Init failed.  %s\n", errMsg );
-		Msg( "SteamDatagramServer_Init succeeded\n" );
+		if ( !CheckInitSteamRelayNetworkAccess() )
+			Plat_FatalError( "Can't initialize the steam relay network for a hosted SDR listen socket\n" );
 		bOnce = true;
 	}
+
+	ISteamNetworkingSockets *pSockets = SteamGameServerNetworkingSockets();
+	if ( !pSockets )
+		return;
 
 	// Receiving on steam datagram transport?
 	// We only open one interface object (corresponding to one UDP port).
 	// The other "sockets" are different channels on this interface
-	uint16 nPort = SteamNetworkingSocketsGameServer()->GetHostedDedicatedServerPort();
+	uint16 nPort = pSockets->GetHostedDedicatedServerPort();
 	if ( !nPort )
 		return;
 
@@ -4767,9 +4885,16 @@ void NET_SteamDatagramServerListen( int sock, int nVirtualPort )
 	if ( s.m_hSteamListenSocketHostedSDR != k_HSteamListenSocket_Invalid )
 		return; // Already listening
 
-	s.m_hSteamListenSocketHostedSDR = SteamNetworkingSocketsGameServer()->CreateHostedDedicatedServerListenSocket( nVirtualPort );
+	s.m_hSteamListenSocketHostedSDR = pSockets->CreateHostedDedicatedServerListenSocket( nVirtualPort, 0, nullptr );
 	if ( s.m_hSteamListenSocketHostedSDR == k_HSteamListenSocket_Invalid )
 		Plat_FatalError( "CreateHostedDedicatedServerListenSocket for socket '%s' failed /+/ port %u vport %d\n", s.m_sSocketName.String(), nPort, nVirtualPort );
+
+	// 1.65 has no ReceiveMessagesOnListenSocket(): connections accepted on the listen
+	// socket are read through a poll group.
+	s.m_hSteamNetPollGroup = pSockets->CreatePollGroup();
+	if ( s.m_hSteamNetPollGroup == k_HSteamNetPollGroup_Invalid )
+		Plat_FatalError( "CreatePollGroup for socket '%s' failed\n", s.m_sSocketName.String() );
+
 	Msg( "Socket '%s' listening for Steam datagram transport on UDP port %d, vport %d\n", s.m_sSocketName.String(), nPort, nVirtualPort );
 }
 
@@ -5437,33 +5562,51 @@ CON_COMMAND( net_encrypt_key_make_clusters, "Generate certificates and their sig
 }
 #endif
 
+static const char *SDRConfigValueTypeName( ESteamNetworkingConfigDataType eDataType )
+{
+	switch ( eDataType )
+	{
+		case k_ESteamNetworkingConfig_Int32:	return "int32";
+		case k_ESteamNetworkingConfig_Int64:	return "int64";
+		case k_ESteamNetworkingConfig_Float:	return "float";
+		case k_ESteamNetworkingConfig_String:	return "string";
+		case k_ESteamNetworkingConfig_Ptr:		return "ptr";
+		default:								return "unknown";
+	}
+}
+
+// The 1.65 config API has no names or enumeration of its own: names come from
+// GetConfigValueInfo(), and the list of settings from IterateGenericEditableConfigValues().
+static ESteamNetworkingConfigValue SDRFindConfigValue( ISteamNetworkingUtils *pUtils, const char *pszName )
+{
+	for ( ESteamNetworkingConfigValue eValue = pUtils->IterateGenericEditableConfigValues( k_ESteamNetworkingConfig_Invalid, true );
+		eValue != k_ESteamNetworkingConfig_Invalid;
+		eValue = pUtils->IterateGenericEditableConfigValues( eValue, true ) )
+	{
+		const char *pszValueName = pUtils->GetConfigValueInfo( eValue, nullptr, nullptr );
+		if ( pszValueName && Q_stricmp( pszValueName, pszName ) == 0 )
+			return eValue;
+	}
+	return k_ESteamNetworkingConfig_Invalid;
+}
+
 int SDRCommandsAutocomplete( char const *cmdline, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] )
 {
 	const char *commandName = "sdr";
 
+	ISteamNetworkingUtils *pUtils = SteamNetworkingUtils();
+	if ( !pUtils )
+		return 0;
+
 	CUtlString partial = cmdline + Q_strlen( commandName ) + 1;
 	partial.TrimRight();
 	int nOutItems = 0;
-	
-	// Check values
-	for ( int i = 0; i < k_ESteamNetworkingConfigurationValue_Count; i++ )
+
+	for ( ESteamNetworkingConfigValue eValue = pUtils->IterateGenericEditableConfigValues( k_ESteamNetworkingConfig_Invalid, true );
+		eValue != k_ESteamNetworkingConfig_Invalid;
+		eValue = pUtils->IterateGenericEditableConfigValues( eValue, true ) )
 	{
-		const char *pszName = SteamNetworkingSockets()->GetConfigurationValueName( static_cast< ESteamNetworkingConfigurationValue >( i ) );
-		if ( !pszName )
-			continue;
-
-		if ( partial.IsEmpty() || Q_stristr( pszName, partial ) )
-			V_sprintf_safe( commands[ nOutItems++ ], "%s %s", commandName, pszName );
-
-		// Make sure we don't try to return too many place names
-		if ( nOutItems == COMMAND_COMPLETION_MAXITEMS )
-			return nOutItems;
-	}
-
-	// check strings
-	for ( int i = 0; i < k_ESteamNetworkingConfigurationString_Count; i++ )
-	{
-		const char *pszName = SteamNetworkingSockets()->GetConfigurationStringName( static_cast< ESteamNetworkingConfigurationString >( i ) );
+		const char *pszName = pUtils->GetConfigValueInfo( eValue, nullptr, nullptr );
 		if ( !pszName )
 			continue;
 
@@ -5482,67 +5625,107 @@ CON_COMMAND_F_COMPLETION( sdr, "SteamDatagram Network Configuration", 0, SDRComm
 {
 	const char *commandName = "sdr";
 
+	ISteamNetworkingUtils *pUtils = SteamNetworkingUtils();
+	if ( !pUtils )
+	{
+		Msg( "sdr: no steam networking utils interface\n" );
+		return;
+	}
+
 	if ( args.ArgC() == 1 )
 	{
 		// Some useful help text and a way to see what the available settings are, without auto completion
 		Msg( "Usage: sdr <setting> [<value>]\n" );
 		Msg( "Available settings:\n" );
-		for ( int i = 0; i < k_ESteamNetworkingConfigurationValue_Count; i++ )
+		for ( ESteamNetworkingConfigValue eValue = pUtils->IterateGenericEditableConfigValues( k_ESteamNetworkingConfig_Invalid, true );
+			eValue != k_ESteamNetworkingConfig_Invalid;
+			eValue = pUtils->IterateGenericEditableConfigValues( eValue, true ) )
 		{
-			const char *pszName = SteamNetworkingSockets()->GetConfigurationValueName( static_cast< ESteamNetworkingConfigurationValue >( i ) );
+			ESteamNetworkingConfigDataType eDataType;
+			const char *pszName = pUtils->GetConfigValueInfo( eValue, &eDataType, nullptr );
 			if ( pszName )
-				Msg( "\t%s\n", pszName );
-		}
-		for ( int i = 0; i < k_ESteamNetworkingConfigurationString_Count; i++ )
-		{
-			const char *pszName = SteamNetworkingSockets()->GetConfigurationStringName( static_cast< ESteamNetworkingConfigurationString >( i ) );
-			if ( pszName )
-				Msg( "\t%s\n", pszName );
+				Msg( "\t%s (%s)\n", pszName, SDRConfigValueTypeName( eDataType ) );
 		}
 
 		return;
 	}
 
-	// Check values
-	for ( int i = 0; i < k_ESteamNetworkingConfigurationValue_Count; i++ )
+	ESteamNetworkingConfigValue eConfigValue = SDRFindConfigValue( pUtils, args[1] );
+	if ( eConfigValue == k_ESteamNetworkingConfig_Invalid )
 	{
-		const char *pszName = SteamNetworkingSockets()->GetConfigurationValueName( static_cast< ESteamNetworkingConfigurationValue >( i ) );
-		if ( pszName && Q_stricmp( pszName, args[1] ) == 0 )
-		{
-			if ( args.ArgC() > 2 )
-			{
-				int32 value = atoi( args[2] );
-				SteamNetworkingSockets()->SetConfigurationValue( static_cast< ESteamNetworkingConfigurationValue >( i ), value );
-			}
-			else
-			{
-				int32 value = SteamNetworkingSockets()->GetConfigurationValue( static_cast< ESteamNetworkingConfigurationValue >( i ) );
-				Msg( "%s %s = %d\n", commandName, pszName, value );
-			}
-			return;
-		}
+		Msg( "sdr config option not found\n" );
+		return;
 	}
 
-	// Check strings
-	for ( int i = 0; i < k_ESteamNetworkingConfigurationString_Count; i++ )
+	ESteamNetworkingConfigDataType eDataType;
+	const char *pszName = pUtils->GetConfigValueInfo( eConfigValue, &eDataType, nullptr );
+	if ( !pszName )
 	{
-		const char *pszName = SteamNetworkingSockets()->GetConfigurationStringName( static_cast< ESteamNetworkingConfigurationString >( i ) );
-		if ( pszName && Q_stricmp( pszName, args[1] ) == 0 )
-		{
-			if ( args.ArgC() > 2 )
-			{
-				SteamNetworkingSockets()->SetConfigurationString( static_cast< ESteamNetworkingConfigurationString >( i ), args[ 2 ] );
-			}
-			else
-			{
-				char sString[4096];
-				SteamNetworkingSockets()->GetConfigurationString( static_cast< ESteamNetworkingConfigurationString >( i ), sString, 4096 );
-				Msg( "%s %s = %s\n", commandName, pszName, sString );
-			}
-			return;
-		}
+		Msg( "sdr config option not found\n" );
+		return;
 	}
 
-	Msg("sdr config option not found\n");
+	if ( args.ArgC() > 2 )
+	{
+		bool bSet = false;
+		switch ( eDataType )
+		{
+			case k_ESteamNetworkingConfig_Int32:
+			{
+				int32 nValue = atoi( args[2] );
+				bSet = pUtils->SetConfigValue( eConfigValue, k_ESteamNetworkingConfig_Global, 0, eDataType, &nValue );
+				break;
+			}
+			case k_ESteamNetworkingConfig_Int64:
+			{
+				int64 nValue = V_atoi64( args[2] );
+				bSet = pUtils->SetConfigValue( eConfigValue, k_ESteamNetworkingConfig_Global, 0, eDataType, &nValue );
+				break;
+			}
+			case k_ESteamNetworkingConfig_Float:
+			{
+				float flValue = atof( args[2] );
+				bSet = pUtils->SetConfigValue( eConfigValue, k_ESteamNetworkingConfig_Global, 0, eDataType, &flValue );
+				break;
+			}
+			case k_ESteamNetworkingConfig_String:
+				bSet = pUtils->SetConfigValue( eConfigValue, k_ESteamNetworkingConfig_Global, 0, eDataType, args[2] );
+				break;
+			default:
+				Msg( "%s %s: %s values cannot be set from the console\n", commandName, pszName, SDRConfigValueTypeName( eDataType ) );
+				return;
+		}
+
+		if ( !bSet )
+			Msg( "%s %s: failed to set value\n", commandName, pszName );
+		return;
+	}
+
+	uint64 rgValue[ 128 ];
+	size_t cbValue = sizeof( rgValue );
+	if ( pUtils->GetConfigValue( eConfigValue, k_ESteamNetworkingConfig_Global, 0, &eDataType, rgValue, &cbValue ) != k_ESteamNetworkingGetConfigValue_OK )
+	{
+		Msg( "%s %s: not set\n", commandName, pszName );
+		return;
+	}
+
+	switch ( eDataType )
+	{
+		case k_ESteamNetworkingConfig_Int32:
+			Msg( "%s %s = %d\n", commandName, pszName, *(int32 *)rgValue );
+			break;
+		case k_ESteamNetworkingConfig_Int64:
+			Msg( "%s %s = %lld\n", commandName, pszName, (long long)*(int64 *)rgValue );
+			break;
+		case k_ESteamNetworkingConfig_Float:
+			Msg( "%s %s = %f\n", commandName, pszName, *(float *)rgValue );
+			break;
+		case k_ESteamNetworkingConfig_String:
+			Msg( "%s %s = %s\n", commandName, pszName, (const char *)rgValue );
+			break;
+		default:
+			Msg( "%s %s: %s values cannot be displayed\n", commandName, pszName, SDRConfigValueTypeName( eDataType ) );
+			break;
+	}
 }
 
