@@ -19,6 +19,9 @@ $Project "nvngx_forwarder_dx12"
 {
     $Folder "Source Files"
     {
+        // The base adds these to every Windows DLL; this one must stay free of tier0 (see the header comment).
+        -$File "$SRCDIR\public\tier0\memoverride.cpp"
+        -$File "$SRCDIR\public\tier0\pointeroverride.asm"
         $File "nvngx_forwarder_dx12.cpp"
     }
     $Folder "Link Libraries"
