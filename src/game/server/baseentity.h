@@ -1842,7 +1842,8 @@ private:
 	int				m_nPushEnumCount;
 
 	Vector			m_vecAbsOrigin;
-	CNetworkVectorForDerived( m_vecVelocity );
+	// 2019 sends the three velocity elements as SendPropFloat, which requires the XYZ flag (dt_send.cpp:402).
+	CNetworkVectorXYZForDerived( m_vecVelocity );
 	
 	//Adrian
 	CNetworkVar( unsigned char, m_iTextureFrameIndex );
@@ -1881,12 +1882,15 @@ private:
 	CNetworkVar( int, m_cellY );
 	CNetworkVar( int, m_cellZ );
 
-	CNetworkVector( m_vecOrigin );
+	// 2019 sends origin elements as SendPropFloat in places (infected.cpp, te_particlesystem.cpp); dt_send.cpp:402
+	// requires the XYZ or XY_SeparateZ flag, and 2019's CBaseEntity uses XY_SeparateZ.
+	CNetworkVectorXY_SeparateZ( m_vecOrigin );
 	CNetworkQAngle( m_angRotation );
 	CBaseHandle m_RefEHandle;
 
 	// was pev->view_ofs ( FIXME:  Move somewhere up the hierarch, CBaseAnimating, etc. )
-	CNetworkVectorForDerived( m_vecViewOffset );
+	// baseflex.cpp sends the three view-offset elements as SendPropFloat, which needs the XYZ flag.
+	CNetworkVectorXYZForDerived( m_vecViewOffset );
 
 #if !defined( NO_ENTITY_PREDICTION )
 	CNetworkVar( bool, m_bIsPlayerSimulated );

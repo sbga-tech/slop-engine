@@ -26,7 +26,8 @@ public:
 		m_vecOrigin.GetForModify().Init();
 	}
 
-	CNetworkVector( m_vecOrigin );
+	// te_particlesystem.cpp sends the origin elements as SendPropFloat, which needs the XYZ flag.
+	CNetworkVectorXYZ( m_vecOrigin );
 };
 
 
