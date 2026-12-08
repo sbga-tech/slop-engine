@@ -379,4 +379,15 @@ void CMatRenderContext::DrawScreenSpaceRectangle( IMaterial *material, int x, in
 	}
 	builder.End( false, true );
 }
+
+void CMatRenderContext::DrawScreenSpaceRectangle( IMaterial *material, float dstX, float dstY, float width, float height,
+    float u0, float v0, float u1, float v1, void *proxy )
+{
+	// 2019's float overload: the rectangle is in pixels, the texture coordinates are its full frame.
+	int rtWidth, rtHeight;
+	GetRenderTargetDimensions( rtWidth, rtHeight );
+	DrawScreenSpaceRectangle( material, RoundFloatToInt( dstX ), RoundFloatToInt( dstY ),
+	    RoundFloatToInt( width ), RoundFloatToInt( height ), u0 * rtWidth, v0 * rtHeight, u1 * rtWidth,
+	    v1 * rtHeight, rtWidth, rtHeight, proxy );
+}
 } // namespace materialsystem_mod

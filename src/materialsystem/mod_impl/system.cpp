@@ -8,7 +8,9 @@
 #include "filesystem.h"
 #include "materialsystem/materialsystem_config.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
+#include "materialsystem/imaterialproxyfactory.h"
 #include "shaderapi/IShaderDevice.h"
+#include "shaderapi/gpumemorystats.h"
 #include "shaderapi/ishadershadow.h"
 #include "tier0/icommandline.h"
 #include "tier0/tslist.h"
@@ -62,6 +64,48 @@ IMaterialSystemHardwareConfig *s_HardwareCaps;
 IMaterialProxyFactory *s_ProxyFactory;
 CUtlVector<MaterialBufferReleaseFunc_t> s_ReleaseCallbacks;
 CUtlVector<MaterialBufferRestoreFunc_t> s_RestoreCallbacks;
+CUtlVector<EndFrameCleanupFunc_t> s_EndFrameCleanupFuncs;
+CUtlVector<EndFramePriorToNextContextFunc_t> s_EndFramePriorToNextContextFuncs;
+
+struct OnLevelShutdownCallback
+{
+	OnLevelShutdownFunc_t m_Func;
+	void *m_pUserData;
+};
+CUtlVector<OnLevelShutdownCallback> s_OnLevelShutdownFuncs;
+
+int FindOnLevelShutdownCallback( OnLevelShutdownFunc_t func, void *userData )
+{
+	for ( int i = 0; i < s_OnLevelShutdownFuncs.Count(); ++i )
+	{
+		const OnLevelShutdownCallback &callback = s_OnLevelShutdownFuncs[i];
+		if ( callback.m_Func == func && callback.m_pUserData == userData )
+			return i;
+	}
+	return -1;
+}
+
+void RunEndFramePriorToNextContextFuncs()
+{
+	for ( int i = 0; i < s_EndFramePriorToNextContextFuncs.Count(); ++i )
+		s_EndFramePriorToNextContextFuncs[i]();
+}
+
+void RunEndFrameCleanupFuncs()
+{
+	for ( int i = 0; i < s_EndFrameCleanupFuncs.Count(); ++i )
+		s_EndFrameCleanupFuncs[i]();
+}
+
+// Paintmap texturing is off: the engine's manager stays registered, nothing drives it.
+IPaintmapDataManager *s_PaintmapManager;
+IClientMaterialSystem *s_ClientMaterialSystem;
+// The 2019 consumer (async temp-exclude updates) does not exist here; the callbacks define the state.
+bool s_LevelLoadingComplete;
+// Recomputed when the back buffer changes, as 2019 does in SetPresentParameters.
+AspectRatioInfo_t s_AspectRatioInfo;
+int s_AspectRatioWidth;
+int s_AspectRatioHeight;
 uint32 s_ShaderRestoreGeneration;
 CTSQueue<uint32> s_ThreadEvents; // Device callbacks can come from any thread; main consumes at quiescence.
 MaterialAdapterInfo_t s_AdapterInfo;
@@ -704,9 +748,6 @@ void CMaterialSystem::SetShaderAPI( const char *name )
 	}
 	if ( !name || !*name )
 		name = "shaderapidx12.dll";
-	// The 2019 launcher names its DX9 backend by default; this build only ships the DX12 one.
-	if ( !V_stricmp( name, "shaderapidx9.dll" ) || !V_stricmp( name, "shaderapidx9" ) )
-		name = "shaderapidx12.dll";
 	V_strncpy( s_ShaderAPIName, name, sizeof( s_ShaderAPIName ) );
 	s_SoftwareBackend = !V_stricmp( name, "shaderapiempty.dll" ) || !V_stricmp( name, "shaderapiempty" );
 }
@@ -729,6 +770,7 @@ void CMaterialSystem::ModShutdown()
 	// The engine may already have disconnected its client proxy delegate when it calls ModShutdown.
 	// As in the SDK, stop using the factory without invoking it. Explicit replacement clears live proxies.
 	s_ProxyFactory = nullptr;
+	s_ClientMaterialSystem = nullptr;
 }
 
 bool CMaterialSystem::UpdateConfig( bool forceUpdate )
@@ -858,6 +900,28 @@ void CMaterialSystem::GetBackBufferDimensions( int &width, int &height ) const
 ImageFormat CMaterialSystem::GetBackBufferFormat() const
 {
 	return g_pShaderDevice->GetBackBufferFormat();
+}
+
+const AspectRatioInfo_t &CMaterialSystem::GetAspectRatioInfo() const
+{
+	int width = 0, height = 0;
+	if ( g_pShaderDevice )
+		g_pShaderDevice->GetBackBufferDimensions( width, height );
+	if ( width <= 0 || height <= 0 )
+		return s_AspectRatioInfo;
+	if ( s_AspectRatioInfo.m_bInitialized && width == s_AspectRatioWidth && height == s_AspectRatioHeight )
+		return s_AspectRatioInfo;
+
+	s_AspectRatioWidth = width;
+	s_AspectRatioHeight = height;
+	s_AspectRatioInfo.m_flFrameBufferAspectRatio = static_cast<float>( width ) / static_cast<float>( height );
+	s_AspectRatioInfo.m_flPhysicalAspectRatio = s_AspectRatioInfo.m_flFrameBufferAspectRatio;
+	s_AspectRatioInfo.m_flFrameBuffertoPhysicalScalar = 1.0f;
+	s_AspectRatioInfo.m_flPhysicalToFrameBufferScalar = 1.0f;
+	s_AspectRatioInfo.m_bIsWidescreen = s_AspectRatioInfo.m_flPhysicalAspectRatio >= 1.5999f;
+	s_AspectRatioInfo.m_bIsHidef = height >= 720;
+	s_AspectRatioInfo.m_bInitialized = true;
+	return s_AspectRatioInfo;
 }
 
 bool CMaterialSystem::SupportsHDRMode( HDRType_t mode )
@@ -993,7 +1057,6 @@ IMatRenderContext *CMaterialSystem::SetRenderContext( IMatRenderContext *context
 
 void ReplayBeginFrame( float frameTime )
 {
-	++g_FrameNum;
 	g_nDebugVarsSignature =
 	    ( static_cast<uint32>( g_config.UseSpecular() ) | ( static_cast<uint32>( g_config.bShowNormalMap ) << 1 ) |
 	        ( static_cast<uint32>( g_config.nFullbright ) << 2 ) |
@@ -1007,6 +1070,9 @@ void ReplayBeginFrame( float frameTime )
 void ReplayEndFrame()
 {
 	g_pShaderAPI->EndFrame();
+	// 2019 runs these on the render thread in queued mode and on main when immediate; here the replay
+	// owns the frame either way, so the cleanup happens after the shader frame closes.
+	RunEndFrameCleanupFuncs();
 }
 
 void ReplayPresent()
@@ -1068,9 +1134,18 @@ void CMaterialSystem::EndFrame()
 	{
 		AppendPacket( ProducerFrame(), PacketTag::EndFrame, 0 );
 		SealQueuedFrame();
+		if ( !s_EndFramePriorToNextContextFuncs.IsEmpty() )
+		{
+			// 2019 runs these on main before the queued frame executes; joining it first is the same point.
+			CMaterialTransaction transaction;
+			RunEndFramePriorToNextContextFuncs();
+		}
 	}
 	else
+	{
+		RunEndFramePriorToNextContextFuncs();
 		ReplayEndFrame();
+	}
 	s_InFrame = false;
 }
 
@@ -1084,11 +1159,20 @@ void CMaterialSystem::Flush( bool hardware )
 	CurrentContext()->Flush( hardware );
 }
 
+void CMaterialSystem::RefreshFrontBufferNonInteractive()
+{
+	if ( !ThreadInMainThread() )
+		return;
+	if ( IMatRenderContext *context = CurrentContext() )
+		context->RefreshFrontBufferNonInteractive();
+}
+
 void CMaterialSystem::SwapBuffers()
 {
 	if ( s_ActualMode != MATERIAL_QUEUED_THREADED || IsRenderOwner() )
 	{
 		ReplayPresent();
+		++g_FrameNum;
 		return;
 	}
 	QueuePresent();
@@ -1097,6 +1181,7 @@ void CMaterialSystem::SwapBuffers()
 		// Loading-screen presents must not wait for the first game frame.
 		CMaterialTransaction transaction;
 	}
+	++g_FrameNum;
 }
 
 void CMaterialSystem::ClearBuffers( bool color, bool depth, bool stencil )
@@ -1203,6 +1288,194 @@ void CMaterialSystem::AddRestoreFunc( MaterialBufferRestoreFunc_t func )
 void CMaterialSystem::RemoveRestoreFunc( MaterialBufferRestoreFunc_t func )
 {
 	s_RestoreCallbacks.FindAndRemove( func );
+}
+
+void CMaterialSystem::AddEndFrameCleanupFunc( EndFrameCleanupFunc_t func )
+{
+	Assert( s_EndFrameCleanupFuncs.Find( func ) == s_EndFrameCleanupFuncs.InvalidIndex() );
+	s_EndFrameCleanupFuncs.AddToTail( func );
+}
+
+void CMaterialSystem::RemoveEndFrameCleanupFunc( EndFrameCleanupFunc_t func )
+{
+	s_EndFrameCleanupFuncs.FindAndRemove( func );
+}
+
+void CMaterialSystem::AddEndFramePriorToNextContextFunc( EndFramePriorToNextContextFunc_t func )
+{
+	Assert( s_EndFramePriorToNextContextFuncs.Find( func ) == s_EndFramePriorToNextContextFuncs.InvalidIndex() );
+	s_EndFramePriorToNextContextFuncs.AddToTail( func );
+}
+
+void CMaterialSystem::RemoveEndFramePriorToNextContextFunc( EndFramePriorToNextContextFunc_t func )
+{
+	s_EndFramePriorToNextContextFuncs.FindAndRemove( func );
+}
+
+void CMaterialSystem::OnLevelShutdown()
+{
+	s_LevelLoadingComplete = false;
+	// A callback may remove itself while it runs, so copy the entry before invoking it.
+	for ( int i = 0; i < s_OnLevelShutdownFuncs.Count(); ++i )
+	{
+		const OnLevelShutdownCallback callback = s_OnLevelShutdownFuncs[i];
+		callback.m_Func( callback.m_pUserData );
+	}
+}
+
+bool CMaterialSystem::AddOnLevelShutdownFunc( OnLevelShutdownFunc_t func, void *userData )
+{
+	if ( FindOnLevelShutdownCallback( func, userData ) != -1 )
+		return false;
+	s_OnLevelShutdownFuncs.AddToTail( { func, userData } );
+	return true;
+}
+
+bool CMaterialSystem::RemoveOnLevelShutdownFunc( OnLevelShutdownFunc_t func, void *userData )
+{
+	const int index = FindOnLevelShutdownCallback( func, userData );
+	if ( index == -1 )
+		return false;
+	s_OnLevelShutdownFuncs.Remove( index );
+	return true;
+}
+
+void CMaterialSystem::OnLevelLoadingComplete()
+{
+	s_LevelLoadingComplete = true;
+}
+
+void CMaterialSystem::EnableGBuffers()
+{
+	// The DX12 renderer has no G-buffer or editor-material configuration path; 2019 only records the request.
+}
+
+uint32 CMaterialSystem::GetCurrentFrameCount()
+{
+	return static_cast<uint32>( g_FrameNum );
+}
+
+bool CMaterialSystem::CanDownloadTextures() const
+{
+	return g_pShaderAPI->CanDownloadTextures();
+}
+
+bool CMaterialSystem::IsStereoSupported()
+{
+	// 2019 answers from the DX9 stereo pair; the DX12 backend has no stereo output.
+	return false;
+}
+
+bool CMaterialSystem::IsStereoActiveThisFrame() const
+{
+	return false;
+}
+
+void CMaterialSystem::NVStereoUpdate()
+{
+	// Nothing drives the stereo parameter texture: IsStereoSupported is false, so 2019 never calls this.
+}
+
+void CMaterialSystem::SpinPresent( uint frames )
+{
+	CMaterialTransaction transaction;
+	for ( uint i = 0; i < frames; ++i )
+	{
+		g_pShaderAPI->ClearColor3ub( 0, 0, 0 );
+		g_pShaderAPI->ClearBuffers( true, true, true, -1, -1 );
+		g_pShaderDevice->Present();
+	}
+}
+
+uint32 CMaterialSystem::GetFrameTimestamps( ApplicationPerformanceCountersInfo_t &, ApplicationInstantCountersInfo_t & )
+{
+	// 2019 collects these only with the GCM/X360 timestamp paths.
+	return 0;
+}
+
+void CMaterialSystem::GetGPUMemoryStats( GPUMemoryStats &stats )
+{
+	// 2019's PC shader API has no GPU accounting; the DX12 backend reports through its own interface.
+	stats = {};
+}
+
+bool CMaterialSystem::GetRecommendedVideoConfig( KeyValues * )
+{
+	// The tree ships no cfg/moddefaults.txt, and the DX12 device manager has no video-config recommender.
+	return false;
+}
+
+IClientMaterialSystem *CMaterialSystem::GetClientMaterialSystemInterface()
+{
+	if ( s_ClientMaterialSystem )
+		return s_ClientMaterialSystem;
+	if ( !s_ProxyFactory )
+		return nullptr;
+	const CreateInterfaceFn factory = s_ProxyFactory->GetFactory();
+	if ( !factory )
+		return nullptr;
+	s_ClientMaterialSystem =
+	    static_cast<IClientMaterialSystem *>( factory( VCLIENTMATERIALSYSTEM_INTERFACE_VERSION, nullptr ) );
+	return s_ClientMaterialSystem;
+}
+
+// Paintmap texturing is off: the engine registers its data manager, and nothing drives it.
+void CMaterialSystem::RegisterPaintmapDataManager( IPaintmapDataManager *manager )
+{
+	s_PaintmapManager = manager;
+}
+
+void CMaterialSystem::BeginUpdatePaintmaps() {}
+
+void CMaterialSystem::EndUpdatePaintmaps() {}
+
+void CMaterialSystem::UpdatePaintmap( int, BYTE *, int, Rect_t * ) {}
+
+ICustomMaterialManager *CMaterialSystem::GetCustomMaterialManager()
+{
+	return nullptr;
+}
+
+ICompositeTextureGenerator *CMaterialSystem::GetCompositeTextureGenerator()
+{
+	return nullptr;
+}
+
+// Panorama is not built on Windows (PANORAMA_ENABLE is undefined); these follow the feature.
+ITexture *CMaterialSystem::CreatePanoramaAlphaTexture( const char *, const char *, int, int, int )
+{
+	return nullptr;
+}
+
+bool CMaterialSystem::UpdatePanoramaAlphaTexture( ITexture *, int, int, int, int, void * )
+{
+	return false;
+}
+
+void *CMaterialSystem::GetPanormaTexturePtr( ITexture * )
+{
+	return nullptr;
+}
+
+void CMaterialSystem::ResetPanoramaRenderState() {}
+
+// 2019 hands tools the DX9 backend's compiled shader objects and immediate state; DX12 has neither.
+void *CMaterialSystem::GetOSVertexShader( const char *, int )
+{
+	return nullptr;
+}
+
+void *CMaterialSystem::GetOSPixelShader( const char *, int )
+{
+	return nullptr;
+}
+
+void CMaterialSystem::GetShaderApiDynamicState( uint32 **ppRenderStates, SamplerStateCopy_t **ppSamplerStates,
+    bool *srgbWrite )
+{
+	*ppRenderStates = nullptr;
+	*ppSamplerStates = nullptr;
+	*srgbWrite = false;
 }
 
 void CMaterialSystem::ResetTempHWMemory( bool exitingLevel )

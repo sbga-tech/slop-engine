@@ -5,6 +5,7 @@
 #include "materialsystem/materialsystem_config.h"
 #include "shaderapi/ishaderapi.h"
 #include "../shaderapidx12/matsys_backend_dx12.h"
+#include "tier0/icommandline.h"
 #include "tier1/convar.h"
 
 namespace materialsystem_mod
@@ -13,6 +14,7 @@ namespace
 {
 // Main owns the allocation phase; external standards are retained at quiescence.
 bool s_Allocating;
+bool s_DisableAllocation;
 CTexture *s_FullScreen;
 ITexture *s_FrameCopy[2]{};
 ITexture *s_FullFrameDepth;
@@ -367,6 +369,11 @@ void ResetTempRenderTargets()
 
 void CMaterialSystem::BeginRenderTargetAllocation()
 {
+	if ( s_DisableAllocation )
+	{
+		Warning( "MaterialSystem: render-target allocation was closed for the session\n" );
+		return;
+	}
 	MaterialTransaction transaction;
 	if ( g_pShaderAPI )
 		g_pShaderAPI->FlushBufferedPrimitives();
@@ -375,12 +382,27 @@ void CMaterialSystem::BeginRenderTargetAllocation()
 
 void CMaterialSystem::EndRenderTargetAllocation()
 {
+	if ( s_DisableAllocation )
+		return;
 	MaterialTransaction transaction;
 	if ( g_pShaderAPI )
 		g_pShaderAPI->FlushBufferedPrimitives();
 	s_Allocating = false;
 	if ( g_pShaderAPI )
 		CacheStandardRenderTargets();
+}
+
+void CMaterialSystem::FinishRenderTargetAllocation( void )
+{
+	// As in 2019: game startup closes the phase for good, unless a tool or editor needs it.
+	if ( CommandLine()->CheckParm( "-tools" ) || InEditorMode() )
+		return;
+	s_DisableAllocation = true;
+}
+
+void CMaterialSystem::ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly( void )
+{
+	s_DisableAllocation = false;
 }
 
 void CMaterialSystem::OverrideRenderTargetAllocation( bool allocating )
@@ -429,6 +451,13 @@ ITexture *CMaterialSystem::CreateRenderTarget( const RenderTargetDescDX12 &desc 
 	Assert( s_Allocating );
 	MaterialTransaction transaction;
 	return CreateTarget( desc.name, { desc.width, desc.height, desc.sizeMode, desc.format, desc.depthMode, desc.textureFlags, desc.renderTargetFlags, desc.flags, true }, false );
+}
+
+ITexture *CMaterialSystem::CreateNamedMultiRenderTargetTexture( const char *, int, int, RenderTargetSizeMode_t,
+    ImageFormat, MaterialRenderTargetDepth_t, uint32, uint32 )
+{
+	// Multi-surface render targets are the compositing family the DX12 renderer does not build.
+	return nullptr;
 }
 
 void CMaterialSystem::GetRenderTargetFrameBufferDimensions( int &w, int &h )

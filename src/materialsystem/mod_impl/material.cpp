@@ -1686,6 +1686,12 @@ IMaterial *CMaterialSystem::FindMaterialEx( const char *name, const char *group,
 	return &ErrorMaterial();
 }
 
+bool CMaterialSystem::LoadKeyValuesFromVMTFile( KeyValues &keys, const char *name, bool usesUNCPath )
+{
+	// Raw VMT parameters for datacache's VTF combiner; includes and patches are settled, as in LoadVMTFile.
+	return LoadVmtKeyValues( keys, name, usesUNCPath );
+}
+
 MaterialHandle_t CMaterialSystem::FirstMaterial() const
 {
 	return s_Materials.First();

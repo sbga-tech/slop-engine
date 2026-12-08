@@ -31,6 +31,7 @@ struct VmtCaps
 bool NormalizeMaterialName( const char *name, char ( &out )[kMaterialNameLength] );
 const char *FormatMaterialAssetPath( const char *name, const char *extension, char *out, int capacity );
 KeyValues *LoadVmt( IFileSystem &fs, const char *name, VmtFiles &files, KeyValues *definition = nullptr );
+bool LoadVmtKeyValues( KeyValues &keys, const char *name, bool absolutePath );
 KeyValues *FindVmtBlock( KeyValues &root, const char *name );
 KeyValues *VmtFallbackBlock( KeyValues &root, const char *shader, const VmtCaps &caps );
 const char *VmtParameterName( const char *key, const VmtCaps &caps );

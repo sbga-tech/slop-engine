@@ -357,6 +357,18 @@ void CMaterialSystem::GetLightmapPageSize( int page, int *width, int *height ) c
 	*height = view.height;
 }
 
+int CMaterialSystem::GetNumLightmapPages() const
+{
+	return s_Pages.Count();
+}
+
+void CMaterialSystem::CleanupLightmaps()
+{
+	CLightmapTransaction transaction;
+	DeletePages();
+	s_Pages.RemoveAll();
+}
+
 void CMaterialSystem::ResetMaterialLightmapPageInfo()
 {
 	s_Packer.ResetRanges();

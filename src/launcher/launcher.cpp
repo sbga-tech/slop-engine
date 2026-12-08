@@ -918,7 +918,7 @@ bool CSourceAppSystemGroup::Create()
 
 	// Load up the appropriate shader DLL
 	// This has to be done before connection.
-	char const *pDLLName = "shaderapidx9" DLL_EXT_STRING;
+	char const *pDLLName = "shaderapidx12" DLL_EXT_STRING;
 	const char* pArg = NULL;
 	if ( CommandLine()->FindParm( "-noshaderapi" ) )
 	{

@@ -281,6 +281,41 @@ KeyValues *LoadVmt( IFileSystem &fs, const char *name, VmtFiles &files, KeyValue
 	return ResolveVmt( tracked, name, nullptr, definition );
 }
 
+bool LoadVmtKeyValues( KeyValues &keys, const char *name, bool absolutePath )
+{
+	if ( !g_pFullFileSystem || !name || !*name )
+		return false;
+
+	// 2019's LoadVMTFile: an absolute name already carries its path, a relative one is under materials/.
+	char path[kMaterialNameLength + 16];
+	const char *pathId;
+	if ( absolutePath )
+	{
+		pathId = HasMountQualifier( name ) ? nullptr : "GAME";
+		V_snprintf( path, sizeof( path ), "%s.vmt", name );
+	}
+	else
+		pathId = FormatMaterialAssetPath( name, "vmt", path, sizeof( path ) );
+
+	VmtFiles files;
+	CVmtFilesystem fs( *g_pFullFileSystem, files );
+	KeyValues *definition = new KeyValues( "" );
+	if ( !definition->LoadFromFile( &fs, path, pathId ) || fs.Failed() )
+	{
+		definition->deleteThis();
+		return false;
+	}
+	KeyValues *resolved = ResolveVmt( fs, name, nullptr, definition );
+	definition->deleteThis();
+	if ( !resolved )
+		return false;
+
+	KeyValuesAD guard( resolved );
+	keys.Clear();
+	resolved->CopySubkeys( &keys );
+	return true;
+}
+
 KeyValues *FindVmtBlock( KeyValues &root, const char *name )
 {
 	KeyValues *block = root.FindKey( name );

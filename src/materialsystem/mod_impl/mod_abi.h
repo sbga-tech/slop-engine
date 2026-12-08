@@ -188,7 +188,6 @@ public:
 	// Ours: no 2019 counterpart, used by our own subsystems.
 	bool IsInStubMode() const;
 	bool InEditorMode() const;
-	void SetAsyncTextureLoadCache( void *hFileCache );
 	void AsyncFindTexture( const char *pFilename, const char *pTextureGroupName,
 	    IAsyncTextureOperationReceiver *pRecipient, void *pExtraArgs, bool bComplain = true,
 	    int nAdditionalCreationFlags = 0 );
