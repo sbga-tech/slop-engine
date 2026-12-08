@@ -1,6 +1,6 @@
-//========= Copyright (c) 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright Valve Corporation, All rights reserved. ============//
 //
-// Purpose: 
+// Purpose: CBaseShader, the shared base all stdshader implementations derive from.
 //
 //===========================================================================//
 
@@ -8,46 +8,29 @@
 #include "shaderlib/ShaderDLL.h"
 #include "tier0/dbg.h"
 #include "shaderDLL_Global.h"
-#include "materialsystem/ishadersystem.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/itexture.h"
-#include "materialsystem/ishaderapi.h"
 #include "materialsystem/materialsystem_config.h"
+#include "materialsystem/ishadersystem_declarations.h"
 #include "shaderlib/cshader.h"
-#include "shaderlib/commandbuilder.h"
-#include "renderparm.h"
 #include "mathlib/vmatrix.h"
 #include "tier1/strtools.h"
 #include "convar.h"
 #include "tier0/vprof.h"
-#include "shaderapifast.h"
 
 // NOTE: This must be the last include file in a .cpp file!
 #include "tier0/memdbgon.h"
 
-
 //-----------------------------------------------------------------------------
-// Storage buffer used for instance command buffers
+// Modulation bits. Slot in the material system's snapshot variant array is the bit mask.
 //-----------------------------------------------------------------------------
-class CPerInstanceContextData : public CBasePerInstanceContextData
+enum
 {
-public:
-	CPerInstanceContextData() : m_pCommandBuffer( NULL ), m_nSize( 0 ) {}
-	virtual ~CPerInstanceContextData()
-	{ 
-		if ( m_pCommandBuffer )
-		{
-			delete m_pCommandBuffer; 
-		}
-	}
-
-	virtual unsigned char* GetInstanceCommandBuffer()
-	{
-		return m_pCommandBuffer;
-	}
-
-	unsigned char *m_pCommandBuffer;
-	int m_nSize;
+	MODULATION_COLOR = 0x01,
+	MODULATION_ALPHA = 0x02,
+	MODULATION_FLASHLIGHT = 0x04,
+	MODULATION_BAKED_LIGHTING = 0x08,
+	MODULATION_EDITOR = 0x10,
 };
 
 
@@ -60,13 +43,9 @@ IShaderShadow *CBaseShader::s_pShaderShadow;
 IShaderDynamicAPI *CBaseShader::s_pShaderAPI;
 IShaderInit *CBaseShader::s_pShaderInit;
 int CBaseShader::s_nModulationFlags;
-int CBaseShader::s_nPassCount = 0;
-CPerInstanceContextData** CBaseShader::s_pInstanceDataPtr = NULL;
-static bool s_bBuildingInstanceCommandBuffer = false;
-static CInstanceCommandBufferBuilder< CFixedCommandStorageBuffer< 512 > > s_InstanceCommandBuffer;
+CMeshBuilder *CBaseShader::s_pMeshBuilder;
 
-bool g_shaderConfigDumpEnable = false; //true;		//DO NOT CHECK IN ENABLED FIXME
-	
+
 //-----------------------------------------------------------------------------
 // constructor
 //-----------------------------------------------------------------------------
@@ -100,18 +79,41 @@ static ShaderParamInfo_t s_StandardParams[NUM_SHADER_MATERIAL_VARS] =
 
 
 //-----------------------------------------------------------------------------
-// Gets the standard shader parameter names
-// FIXME: Turn this into one function?
+// Gets the standard shader parameters
 //-----------------------------------------------------------------------------
-int CBaseShader::GetParamCount( ) const
-{ 
-	return NUM_SHADER_MATERIAL_VARS; 
+int CBaseShader::GetNumParams( ) const
+{
+	return NUM_SHADER_MATERIAL_VARS;
 }
 
-const ShaderParamInfo_t &CBaseShader::GetParamInfo( int nParamIndex ) const
+char const *CBaseShader::GetParamName( int nParamIndex ) const
 {
-	Assert( nParamIndex < NUM_SHADER_MATERIAL_VARS );
-	return s_StandardParams[nParamIndex];
+	Assert( nParamIndex >= 0 && nParamIndex < NUM_SHADER_MATERIAL_VARS );
+	return s_StandardParams[nParamIndex].m_pName;
+}
+
+char const *CBaseShader::GetParamHelp( int nParamIndex ) const
+{
+	Assert( nParamIndex >= 0 && nParamIndex < NUM_SHADER_MATERIAL_VARS );
+	return s_StandardParams[nParamIndex].m_pHelp;
+}
+
+ShaderParamType_t CBaseShader::GetParamType( int nParamIndex ) const
+{
+	Assert( nParamIndex >= 0 && nParamIndex < NUM_SHADER_MATERIAL_VARS );
+	return s_StandardParams[nParamIndex].m_Type;
+}
+
+char const *CBaseShader::GetParamDefault( int nParamIndex ) const
+{
+	Assert( nParamIndex >= 0 && nParamIndex < NUM_SHADER_MATERIAL_VARS );
+	return s_StandardParams[nParamIndex].m_pDefaultValue;
+}
+
+int CBaseShader::GetParamFlags( int nParamIndex ) const
+{
+	Assert( nParamIndex >= 0 && nParamIndex < NUM_SHADER_MATERIAL_VARS );
+	return s_StandardParams[nParamIndex].m_nFlags;
 }
 
 
@@ -147,9 +149,9 @@ void CBaseShader::InitShaderInstance( IMaterialVar** ppParams, IShaderInit *pSha
 }
 
 void CBaseShader::DrawElements( IMaterialVar **ppParams, int nModulationFlags,
-	IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr, CBasePerInstanceContextData** pInstanceDataPtr )
+	IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr )
 {
-	VPROF("CBaseShader::DrawElements");
+	VPROF( "CBaseShader::DrawElements" );
 	// Re-entrancy check
 	Assert( !s_ppParams );
 
@@ -157,8 +159,6 @@ void CBaseShader::DrawElements( IMaterialVar **ppParams, int nModulationFlags,
 	s_pShaderAPI = pShaderAPI;
 	s_pShaderShadow = pShaderShadow;
 	s_nModulationFlags = nModulationFlags;
-	s_pInstanceDataPtr = (CPerInstanceContextData**)( pInstanceDataPtr );
-	s_nPassCount = 0;
 
 	if ( IsSnapshotting() )
 	{
@@ -168,8 +168,6 @@ void CBaseShader::DrawElements( IMaterialVar **ppParams, int nModulationFlags,
 
 	OnDrawElements( ppParams, pShaderShadow, pShaderAPI, vertexCompression, pContextDataPtr );
 
-	s_pInstanceDataPtr = NULL;
-	s_nPassCount = 0;
 	s_nModulationFlags = 0;
 	s_ppParams = NULL;
 	s_pShaderAPI = NULL;
@@ -187,37 +185,36 @@ void CBaseShader::SetInitialShadowState( )
 
 	// Init the standard states...
 	int flags = s_ppParams[FLAGS]->GetIntValue();
-	if (flags & MATERIAL_VAR_IGNOREZ)
+	if ( flags & MATERIAL_VAR_IGNOREZ )
 	{
 		s_pShaderShadow->EnableDepthTest( false );
 		s_pShaderShadow->EnableDepthWrites( false );
 	}
 
-	if (flags & MATERIAL_VAR_DECAL)
+	if ( flags & MATERIAL_VAR_DECAL )
 	{
 		s_pShaderShadow->EnablePolyOffset( SHADER_POLYOFFSET_DECAL );
 		s_pShaderShadow->EnableDepthWrites( false );
 	}
 
-	if (flags & MATERIAL_VAR_NOCULL)
+	if ( flags & MATERIAL_VAR_NOCULL )
 	{
 		s_pShaderShadow->EnableCulling( false );
 	}
 
-	if (flags & MATERIAL_VAR_ZNEARER)
+	if ( flags & MATERIAL_VAR_ZNEARER )
 	{
 		s_pShaderShadow->DepthFunc( SHADER_DEPTHFUNC_NEARER );
 	}
 
-	if (flags & MATERIAL_VAR_WIREFRAME)
+	if ( flags & MATERIAL_VAR_WIREFRAME )
 	{
 		s_pShaderShadow->PolyMode( SHADER_POLYMODEFACE_FRONT_AND_BACK, SHADER_POLYMODE_LINE );
 	}
 
 	// Set alpha to coverage
-	if (flags & MATERIAL_VAR_ALLOWALPHATOCOVERAGE)
+	if ( flags & MATERIAL_VAR_ALLOWALPHATOCOVERAGE )
 	{
-		// Force the bit on and then check against alpha blend and test states in CShaderShadowDX8::ComputeAggregateShadowState()
 		s_pShaderShadow->EnableAlphaToCoverage( true );
 	}
 }
@@ -228,220 +225,34 @@ void CBaseShader::SetInitialShadowState( )
 //-----------------------------------------------------------------------------
 void CBaseShader::Draw( bool bMakeActualDrawCall )
 {
-	// You forgot to call PI_EndCommandBuffer
-	Assert( !s_bBuildingInstanceCommandBuffer );
-
 	if ( IsSnapshotting() )
 	{
 		// Turn off transparency if we're asked to....
-		if (g_pConfig->bNoTransparency && 
-			((s_ppParams[FLAGS]->GetIntValue() & MATERIAL_VAR_NO_DEBUG_OVERRIDE) == 0))
+		if ( g_pConfig->bNoTransparency &&
+			( ( s_ppParams[FLAGS]->GetIntValue() & MATERIAL_VAR_NO_DEBUG_OVERRIDE ) == 0 ) )
 		{
 			s_pShaderShadow->EnableDepthWrites( true );
- 			s_pShaderShadow->EnableBlending( false );
+			s_pShaderShadow->EnableBlending( false );
 		}
 
 		GetShaderSystem()->TakeSnapshot();
-
-		// Automagically add skinning + vertex lighting
-		if ( !s_pInstanceDataPtr[s_nPassCount] )
-		{
-			bool bIsSkinning = CShader_IsFlag2Set( s_ppParams, MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
-			bool bIsVertexLit = CShader_IsFlag2Set( s_ppParams, MATERIAL_VAR2_LIGHTING_VERTEX_LIT );
-			if ( bIsSkinning || bIsVertexLit )
-			{
-				PI_BeginCommandBuffer();
-				
-				// NOTE: EndCommandBuffer will insert the appropriate commands
-				PI_EndCommandBuffer();
-			}
-		}
 	}
 	else
 	{
-		//SNPROF("CBaseShader::Draw");
-
-		GetShaderSystem()->DrawSnapshot( s_pInstanceDataPtr[s_nPassCount] ? 
-			s_pInstanceDataPtr[s_nPassCount]->m_pCommandBuffer : NULL, bMakeActualDrawCall );
-	}
-
-	++s_nPassCount;
-}
-
-
-//-----------------------------------------------------------------------------
-// Methods related to building per-instance command buffers
-//-----------------------------------------------------------------------------
-void CBaseShader::PI_BeginCommandBuffer()
-{
-	// NOTE: This assertion is here because the memory allocation strategy
-	// is perhaps not the best if this is used in dynamic states; we should
-	// rethink in that case.
-	Assert( IsSnapshotting() );
-
-	Assert( !s_bBuildingInstanceCommandBuffer );
-	s_bBuildingInstanceCommandBuffer = true;
-	s_InstanceCommandBuffer.Reset();
-}
-
-void CBaseShader::PI_EndCommandBuffer()
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-
-	// Automagically add skinning
-	if ( CShader_IsFlag2Set( s_ppParams, MATERIAL_VAR2_SUPPORTS_HW_SKINNING ) )
-	{
-		PI_SetSkinningMatrices();
-	}
-
-	if ( CShader_IsFlag2Set( s_ppParams, MATERIAL_VAR2_LIGHTING_VERTEX_LIT ) )
-	{
-		PI_SetVertexShaderLocalLighting();
-	}
-
-	s_bBuildingInstanceCommandBuffer = false;
-	s_InstanceCommandBuffer.End();
-	int nSize = s_InstanceCommandBuffer.Size();
-	if ( nSize > 0 )
-	{
-		CPerInstanceContextData *pContextData = s_pInstanceDataPtr[ s_nPassCount ];
-		if ( !pContextData )
-		{
-			pContextData = new CPerInstanceContextData;
-			s_pInstanceDataPtr[ s_nPassCount ] = pContextData;
-		}
-		unsigned char *pBuf = pContextData->m_pCommandBuffer;
-		if ( pContextData->m_nSize < nSize )
-		{
-			if ( pContextData->m_pCommandBuffer )
-			{
-				delete pContextData->m_pCommandBuffer;
-			}
-			pBuf = new unsigned char[nSize];
-			pContextData->m_pCommandBuffer = pBuf;
-			pContextData->m_nSize = nSize;
-		}
-		memcpy( pBuf, s_InstanceCommandBuffer.Base(), nSize );
+		GetShaderSystem()->DrawSnapshot( bMakeActualDrawCall );
 	}
 }
 
-
-//-----------------------------------------------------------------------------
-// Queues commands onto the instance command buffer
-//-----------------------------------------------------------------------------
-void CBaseShader::PI_SetPixelShaderAmbientLightCube( int nFirstRegister )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	s_InstanceCommandBuffer.SetPixelShaderAmbientLightCube( nFirstRegister );
-}
-
-void CBaseShader::PI_SetPixelShaderLocalLighting( int nFirstRegister )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	s_InstanceCommandBuffer.SetPixelShaderLocalLighting( nFirstRegister );
-}
-
-void CBaseShader::PI_SetVertexShaderAmbientLightCube( /*int nFirstRegister*/ )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	s_InstanceCommandBuffer.SetVertexShaderAmbientLightCube( /*nFirstRegister*/ );
-}
-
-void CBaseShader::PI_SetVertexShaderLocalLighting()
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	s_InstanceCommandBuffer.SetVertexShaderLocalLighting( );
-}
-
-void CBaseShader::PI_SetSkinningMatrices()
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	s_InstanceCommandBuffer.SetSkinningMatrices();
-}
-
-void CBaseShader::PI_SetPixelShaderAmbientLightCubeLuminance( int nFirstRegister )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	s_InstanceCommandBuffer.SetPixelShaderAmbientLightCubeLuminance( nFirstRegister );
-}
-
-void CBaseShader::PI_SetPixelShaderGlintDamping( int nFirstRegister )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	s_InstanceCommandBuffer.SetPixelShaderGlintDamping( nFirstRegister );
-}
-
-void CBaseShader::PI_SetModulationPixelShaderDynamicState_LinearColorSpace_LinearScale( int nRegister, float scale )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	Vector color2( 1.0f, 1.0f, 1.0f );
-	ApplyColor2Factor( color2.Base(), true );
-	s_InstanceCommandBuffer.SetModulationPixelShaderDynamicState_LinearColorSpace_LinearScale( nRegister, color2, scale );
-}
-
-void CBaseShader::PI_SetModulationPixelShaderDynamicState_LinearScale( int nRegister, float scale )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	Vector color2( 1.0f, 1.0f, 1.0f );
-	ApplyColor2Factor( color2.Base() );
-	s_InstanceCommandBuffer.SetModulationPixelShaderDynamicState_LinearScale( nRegister, color2, scale );
-}
-
-void CBaseShader::PI_SetModulationPixelShaderDynamicState_LinearScale_ScaleInW( int nRegister, float scale )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	Vector color2( 1.0f, 1.0f, 1.0f );
-	ApplyColor2Factor( color2.Base() );
-	s_InstanceCommandBuffer.SetModulationPixelShaderDynamicState_LinearScale_ScaleInW( nRegister, color2, scale );
-}
-
-void CBaseShader::PI_SetModulationPixelShaderDynamicState_LinearColorSpace( int nRegister )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	Vector color2( 1.0f, 1.0f, 1.0f );
-	ApplyColor2Factor( color2.Base(), true );
-	s_InstanceCommandBuffer.SetModulationPixelShaderDynamicState_LinearColorSpace( nRegister, color2 );
-}
-
-void CBaseShader::PI_SetModulationPixelShaderDynamicState( int nRegister )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	Vector color2( 1.0f, 1.0f, 1.0f );
-	ApplyColor2Factor( color2.Base() );
-	s_InstanceCommandBuffer.SetModulationPixelShaderDynamicState( nRegister, color2 );
-}
-
-void CBaseShader::PI_SetModulationVertexShaderDynamicState()
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	Vector color2( 1.0f, 1.0f, 1.0f );
-	ApplyColor2Factor( color2.Base() );
-	s_InstanceCommandBuffer.SetModulationVertexShaderDynamicState( VERTEX_SHADER_MODULATION_COLOR, color2 );
-}
-
-void CBaseShader::PI_SetModulationVertexShaderDynamicState_LinearScale( float flScale )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	Vector color2( 1.0f, 1.0f, 1.0f );
-	ApplyColor2Factor( color2.Base() );
-	s_InstanceCommandBuffer.SetModulationVertexShaderDynamicState_LinearScale( VERTEX_SHADER_MODULATION_COLOR, color2, flScale );
-}
-
-void CBaseShader::PI_SetModulationPixelShaderDynamicState_Identity( int nRegister )
-{
-	Assert( s_bBuildingInstanceCommandBuffer );
-	s_InstanceCommandBuffer.SetModulationPixelShaderDynamicState_Identity( nRegister );
-}
 
 //-----------------------------------------------------------------------------
 // Finds a particular parameter	(works because the lowest parameters match the shader)
 //-----------------------------------------------------------------------------
 int CBaseShader::FindParamIndex( const char *pName ) const
 {
-	int numParams = GetParamCount();
-	for( int i = 0; i < numParams; i++ )
+	int numParams = GetNumParams();
+	for ( int i = 0; i < numParams; i++ )
 	{
-		if( Q_strnicmp( GetParamInfo( i ).m_pName, pName, 64 ) == 0 )
+		if ( Q_strnicmp( GetParamName( i ), pName, 64 ) == 0 )
 		{
 			return i;
 		}
@@ -451,20 +262,25 @@ int CBaseShader::FindParamIndex( const char *pName ) const
 
 
 //-----------------------------------------------------------------------------
-// Are we using graphics?
+// Are we using graphics / editor materials?
 //-----------------------------------------------------------------------------
 bool CBaseShader::IsUsingGraphics()
 {
 	return GetShaderSystem()->IsUsingGraphics();
 }
 
-
-//-----------------------------------------------------------------------------
-// Are we using graphics?
-//-----------------------------------------------------------------------------
-bool CBaseShader::CanUseEditorMaterials() const
+bool CBaseShader::CanUseEditorMaterials()
 {
 	return GetShaderSystem()->CanUseEditorMaterials();
+}
+
+
+//-----------------------------------------------------------------------------
+// The mesh builder is only valid inside a draw
+//-----------------------------------------------------------------------------
+CMeshBuilder *CBaseShader::MeshBuilder()
+{
+	return s_pMeshBuilder;
 }
 
 
@@ -473,11 +289,11 @@ bool CBaseShader::CanUseEditorMaterials() const
 //-----------------------------------------------------------------------------
 void CBaseShader::LoadTexture( int nTextureVar, int nAdditionalCreationFlags /* = 0 */ )
 {
-	if ((!s_ppParams) || (nTextureVar == -1))
+	if ( ( !s_ppParams ) || ( nTextureVar == -1 ) )
 		return;
 
 	IMaterialVar* pNameVar = s_ppParams[nTextureVar];
-	if( pNameVar && pNameVar->IsDefined() )
+	if ( pNameVar && pNameVar->IsDefined() )
 	{
 		s_pShaderInit->LoadTexture( pNameVar, s_pTextureGroupName, nAdditionalCreationFlags );
 	}
@@ -487,15 +303,15 @@ void CBaseShader::LoadTexture( int nTextureVar, int nAdditionalCreationFlags /* 
 //-----------------------------------------------------------------------------
 // Loads a bumpmap
 //-----------------------------------------------------------------------------
-void CBaseShader::LoadBumpMap( int nTextureVar, int nAdditionalCreationFlags )
+void CBaseShader::LoadBumpMap( int nTextureVar )
 {
-	if ((!s_ppParams) || (nTextureVar == -1))
+	if ( ( !s_ppParams ) || ( nTextureVar == -1 ) )
 		return;
 
 	IMaterialVar* pNameVar = s_ppParams[nTextureVar];
-	if( pNameVar && pNameVar->IsDefined() )
+	if ( pNameVar && pNameVar->IsDefined() )
 	{
-		s_pShaderInit->LoadBumpMap( pNameVar, s_pTextureGroupName, nAdditionalCreationFlags );
+		s_pShaderInit->LoadBumpMap( pNameVar, s_pTextureGroupName );
 	}
 }
 
@@ -505,11 +321,11 @@ void CBaseShader::LoadBumpMap( int nTextureVar, int nAdditionalCreationFlags )
 //-----------------------------------------------------------------------------
 void CBaseShader::LoadCubeMap( int nTextureVar, int nAdditionalCreationFlags /* = 0 */ )
 {
-	if ((!s_ppParams) || (nTextureVar == -1))
+	if ( ( !s_ppParams ) || ( nTextureVar == -1 ) )
 		return;
 
 	IMaterialVar* pNameVar = s_ppParams[nTextureVar];
-	if( pNameVar && pNameVar->IsDefined() )
+	if ( pNameVar && pNameVar->IsDefined() )
 	{
 		s_pShaderInit->LoadCubeMap( s_ppParams, pNameVar, nAdditionalCreationFlags );
 	}
@@ -520,122 +336,120 @@ ShaderAPITextureHandle_t CBaseShader::GetShaderAPITextureBindHandle( int nTextur
 {
 	Assert( !IsSnapshotting() );
 	Assert( nTextureVar != -1 );
-	Assert ( s_ppParams );
+	Assert( s_ppParams );
 
 	IMaterialVar* pTextureVar = s_ppParams[nTextureVar];
-	IMaterialVar* pFrameVar = (nFrameVar != -1) ? s_ppParams[nFrameVar] : NULL;
+	IMaterialVar* pFrameVar = ( nFrameVar != -1 ) ? s_ppParams[nFrameVar] : NULL;
 	int nFrame = pFrameVar ? pFrameVar->GetIntValue() : 0;
 	return GetShaderSystem()->GetShaderAPITextureBindHandle( pTextureVar->GetTextureValue(), nFrame, nTextureChannel );
 }
 
-void CBaseShader::BindVertexTexture( VertexTextureSampler_t vtSampler, int nTextureVar, int nFrame /* = 0  */)
-{
-	Assert( !IsSnapshotting() );
-
-	IMaterialVar* pTextureVar = s_ppParams[nTextureVar];
-	if ( !pTextureVar )
-		return;
-
-	GetShaderSystem()->BindVertexTexture( vtSampler, pTextureVar->GetTextureValue() );
-}
-
-ShaderAPITextureHandle_t CBaseShader::GetShaderAPITextureBindHandle( ITexture *pTexture, int nFrame, int nTextureChannel )
-{
-	return GetShaderSystem()->GetShaderAPITextureBindHandle( pTexture, nFrame, nTextureChannel );
-}
 
 //-----------------------------------------------------------------------------
 // Four different flavors of BindTexture(), handling the two-sampler
 // case as well as ITexture* versus textureVar forms
 //-----------------------------------------------------------------------------
-
-void CBaseShader::BindTexture( Sampler_t sampler1, TextureBindFlags_t nBindFlags,  int nTextureVar, int nFrameVar /* = -1 */ )
+void CBaseShader::BindTexture( Sampler_t sampler1, int nTextureVar, int nFrameVar /* = -1 */ )
 {
-	BindTexture( sampler1, SHADER_SAMPLER_INVALID, nBindFlags, nTextureVar, nFrameVar );
+	BindTexture( sampler1, SHADER_SAMPLER_INVALID, nTextureVar, nFrameVar );
 }
 
-
-void CBaseShader::BindTexture( Sampler_t sampler1, Sampler_t sampler2, TextureBindFlags_t nBindFlags, int nTextureVar, int nFrameVar /* = -1 */ )
+void CBaseShader::BindTexture( Sampler_t sampler1, Sampler_t sampler2, int nTextureVar, int nFrameVar /* = -1 */ )
 {
 	Assert( !IsSnapshotting() );
 	Assert( nTextureVar != -1 );
-	Assert ( s_ppParams );
+	Assert( s_ppParams );
 
 	IMaterialVar* pTextureVar = s_ppParams[nTextureVar];
-	IMaterialVar* pFrameVar = (nFrameVar != -1) ? s_ppParams[nFrameVar] : NULL;
-	if (pTextureVar)
+	IMaterialVar* pFrameVar = ( nFrameVar != -1 ) ? s_ppParams[nFrameVar] : NULL;
+	if ( pTextureVar )
 	{
 		int nFrame = pFrameVar ? pFrameVar->GetIntValue() : 0;
 
-		if ( sampler2 == -1 )
+		if ( sampler2 == SHADER_SAMPLER_INVALID )
 		{
-			GetShaderSystem()->BindTexture( sampler1, nBindFlags, pTextureVar->GetTextureValue(), nFrame );
+			GetShaderSystem()->BindTexture( sampler1, pTextureVar->GetTextureValue(), nFrame );
 		}
 		else
 		{
-			GetShaderSystem()->BindTexture( sampler1, sampler2, nBindFlags, pTextureVar->GetTextureValue(), nFrame );
+			GetShaderSystem()->BindTexture( sampler1, sampler2, pTextureVar->GetTextureValue(), nFrame );
 		}
 	}
 }
 
-
-void CBaseShader::BindTexture( Sampler_t sampler1, TextureBindFlags_t nBindFlags, ITexture *pTexture, int nFrame /* = 0 */ )
+void CBaseShader::BindTexture( Sampler_t sampler1, ITexture *pTexture, int nFrame /* = 0 */ )
 {
-	BindTexture( sampler1, SHADER_SAMPLER_INVALID, nBindFlags, pTexture, nFrame );
+	BindTexture( sampler1, SHADER_SAMPLER_INVALID, pTexture, nFrame );
 }
 
-void CBaseShader::BindTexture( Sampler_t sampler1, Sampler_t sampler2, TextureBindFlags_t nBindFlags, ITexture *pTexture, int nFrame /* = 0 */ )
+void CBaseShader::BindTexture( Sampler_t sampler1, Sampler_t sampler2, ITexture *pTexture, int nFrame /* = 0 */ )
 {
 	Assert( !IsSnapshotting() );
 
-	if ( sampler2 == -1 )
+	if ( sampler2 == SHADER_SAMPLER_INVALID )
 	{
-		GetShaderSystem()->BindTexture( sampler1, nBindFlags, pTexture, nFrame );
+		GetShaderSystem()->BindTexture( sampler1, pTexture, nFrame );
 	}
 	else
 	{
-		GetShaderSystem()->BindTexture( sampler1, sampler2, nBindFlags, pTexture, nFrame );
+		GetShaderSystem()->BindTexture( sampler1, sampler2, pTexture, nFrame );
 	}
 }
 
 
 //-----------------------------------------------------------------------------
-// Does the texture store translucency in its alpha channel?
+// Texture dimensions and translucency
 //-----------------------------------------------------------------------------
+void CBaseShader::GetTextureDimensions( float* pOutWidth, float* pOutHeight, int nTextureVar )
+{
+	Assert( nTextureVar != -1 );
+	Assert( s_ppParams );
+
+	IMaterialVar *pTextureVar = s_ppParams[nTextureVar];
+	Assert( pTextureVar->GetType() == MATERIAL_VAR_TYPE_TEXTURE );
+
+	ITexture *pTexture = pTextureVar->GetTextureValue();
+	if ( pTexture )
+	{
+		*pOutWidth = ( float )pTexture->GetActualWidth();
+		*pOutHeight = ( float )pTexture->GetActualHeight();
+	}
+	else
+	{
+		*pOutWidth = *pOutHeight = 0.0f;
+	}
+}
+
 bool CBaseShader::TextureIsTranslucent( int textureVar, bool isBaseTexture )
 {
-	if (textureVar < 0)
+	if ( textureVar < 0 )
 		return false;
 
 	IMaterialVar** params = s_ppParams;
-	if (params[textureVar]->GetType() == MATERIAL_VAR_TYPE_TEXTURE)
+	if ( params[textureVar]->GetType() == MATERIAL_VAR_TYPE_TEXTURE )
 	{
-		if (!isBaseTexture)
+		if ( !isBaseTexture )
 		{
 			return params[textureVar]->GetTextureValue()->IsTranslucent();
 		}
-		else
+
+		// Override translucency settings if this flag is set.
+		if ( IS_FLAG_SET( MATERIAL_VAR_OPAQUETEXTURE ) )
+			return false;
+
+		bool bHasSelfIllum				= ( ( CurrentMaterialVarFlags() & MATERIAL_VAR_SELFILLUM ) != 0 );
+		bool bHasSelfIllumMask			= ( ( params[FLAGS2]->GetIntValue() & MATERIAL_VAR2_SELFILLUMMASK ) != 0 );
+		bool bHasBaseAlphaEnvmapMask	= ( ( CurrentMaterialVarFlags() & MATERIAL_VAR_BASEALPHAENVMAPMASK ) != 0 );
+		bool bUsingBaseTextureAlphaForSelfIllum = bHasSelfIllum && !bHasSelfIllumMask;
+		// Check if we are using base texture alpha for something other than translucency.
+		if ( !bUsingBaseTextureAlphaForSelfIllum && !bHasBaseAlphaEnvmapMask )
 		{
-			// Override translucency settings if this flag is set.
-			if (IS_FLAG_SET(MATERIAL_VAR_OPAQUETEXTURE))
-				return false;
-
-			bool bHasSelfIllum				= ( ( CurrentMaterialVarFlags() & MATERIAL_VAR_SELFILLUM ) != 0 );
-			bool bHasSelfIllumMask			= ( ( CurrentMaterialVarFlags2() & MATERIAL_VAR2_SELFILLUMMASK ) != 0 );
-			bool bHasBaseAlphaEnvmapMask	= ( ( CurrentMaterialVarFlags() & MATERIAL_VAR_BASEALPHAENVMAPMASK ) != 0 );
-			bool bUsingBaseTextureAlphaForSelfIllum = bHasSelfIllum && !bHasSelfIllumMask;
-			// Check if we are using base texture alpha for something other than translucency.
-			if ( !bUsingBaseTextureAlphaForSelfIllum && !bHasBaseAlphaEnvmapMask )
+			// check if the material is marked as translucent or alpha test.
+			if ( ( CurrentMaterialVarFlags() & MATERIAL_VAR_TRANSLUCENT ) ||
+				( CurrentMaterialVarFlags() & MATERIAL_VAR_ALPHATEST ) )
 			{
-				// We aren't using base alpha for anything other than trancluceny.
-
-				// check if the material is marked as translucent or alpha test.
-				if ((CurrentMaterialVarFlags() & MATERIAL_VAR_TRANSLUCENT) ||
-					(CurrentMaterialVarFlags() & MATERIAL_VAR_ALPHATEST))
-				{
-					// Make sure the texture has an alpha channel.
-					return params[textureVar]->GetTextureValue()->IsTranslucent();
-				}
+				// Make sure the texture has an alpha channel.
+				return params[textureVar]->GetTextureValue()->IsTranslucent();
 			}
 		}
 	}
@@ -645,145 +459,188 @@ bool CBaseShader::TextureIsTranslucent( int textureVar, bool isBaseTexture )
 
 
 //-----------------------------------------------------------------------------
-//
-// Helper methods for color modulation
-//
-//-----------------------------------------------------------------------------
-
-//-----------------------------------------------------------------------------
-// Are we alpha or color modulating?
+// Color modulation
 //-----------------------------------------------------------------------------
 bool CBaseShader::IsAlphaModulating()
 {
-	return (s_nModulationFlags & SHADER_USING_ALPHA_MODULATION) != 0;
+	return ( s_nModulationFlags & MODULATION_ALPHA ) != 0;
 }
 
-
-//-----------------------------------------------------------------------------
-// FIXME: Figure out a better way to do this?
-//-----------------------------------------------------------------------------
-int CBaseShader::ComputeModulationFlags( IMaterialVar** params, IShaderDynamicAPI* pShaderAPI )
+bool CBaseShader::IsColorModulating()
 {
- 	s_pShaderAPI = pShaderAPI;
+	return ( s_nModulationFlags & MODULATION_COLOR ) != 0;
+}
 
-	int mod = 0;
-	if ( UsingFlashlight(params) )
+float CBaseShader::GetAlpha( IMaterialVar** params /* = NULL */ )
+{
+	if ( !params )
+		params = s_ppParams;
+	if ( !params )
+		return 1.0f;
+
+	if ( params[FLAGS]->GetIntValue() & MATERIAL_VAR_NOALPHAMOD )
+		return 1.0f;
+
+	float alpha = params[ALPHA]->GetFloatValue();
+	alpha = clamp( alpha, 0.0f, 1.0f );
+	return alpha;
+}
+
+void CBaseShader::ComputeModulationColor( float* color )
+{
+	Assert( s_ppParams );
+	if ( !s_ppParams )
 	{
-		mod |= SHADER_USING_FLASHLIGHT;
-	}
-	
-	if ( UsingEditor(params) )
-	{
-		mod |= SHADER_USING_EDITOR;
+		color[3] = 1.0f;
+		return;
 	}
 
-	if ( IsRenderingPaint(params) )
+	if ( s_ppParams[COLOR]->GetType() == MATERIAL_VAR_TYPE_VECTOR )
 	{
-		mod |= SHADER_USING_PAINT;
-	}
-
-	if ( IsSnapshotting() )
-	{
-		if ( IS_FLAG2_SET( MATERIAL_VAR2_USE_GBUFFER0 ) )
-			mod |= SHADER_USING_GBUFFER0;
-		if ( IS_FLAG2_SET( MATERIAL_VAR2_USE_GBUFFER1 ) )
-			mod |= SHADER_USING_GBUFFER1;
+		s_ppParams[COLOR]->GetVecValue( color, 3 );
 	}
 	else
 	{
-		int nFixedLightingMode = ShaderApiFast( pShaderAPI )->GetIntRenderingParameter( INT_RENDERPARM_ENABLE_FIXED_LIGHTING );
-		if ( nFixedLightingMode & 1 )
-			mod |= SHADER_USING_GBUFFER0;
-		if ( nFixedLightingMode & 2 )
-			mod |= SHADER_USING_GBUFFER1;
+		color[0] = color[1] = color[2] = s_ppParams[COLOR]->GetFloatValue();
 	}
+
+	ApplyColor2Factor( color );
+
+	if ( !g_pConfig->bShowDiffuse )
+	{
+		color[0] = color[1] = color[2] = 0.0f;
+	}
+
+	static ConVarRef mat_fullbright( "mat_fullbright" );
+	if ( mat_fullbright.GetInt() == 2 )
+	{
+		color[0] = color[1] = color[2] = 1.0f;
+	}
+
+	color[3] = GetAlpha();
+}
+
+int CBaseShader::ComputeModulationFlags( IMaterialVar** params, IShaderDynamicAPI* pShaderAPI )
+{
+	s_pShaderAPI = pShaderAPI;
+
+	int mod = 0;
+
+	// Alpha modulation: a non-opaque $alpha, unless the material opts out.
+	if ( params && !( params[FLAGS]->GetIntValue() & MATERIAL_VAR_NOALPHAMOD ) )
+	{
+		const float alpha = clamp( params[ALPHA]->GetFloatValue(), 0.0f, 1.0f );
+		if ( alpha < 1.0f )
+			mod |= MODULATION_ALPHA;
+	}
+
+	// Color modulation: the effective modulation color is not white.
+	if ( params )
+	{
+		float color[3] = { 1.0f, 1.0f, 1.0f };
+		if ( params[COLOR]->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+			params[COLOR]->GetVecValue( color, 3 );
+
+		if ( params[COLOR2]->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+		{
+			float color2[3];
+			params[COLOR2]->GetVecValue( color2, 3 );
+			color[0] *= color2[0];
+			color[1] *= color2[1];
+			color[2] *= color2[2];
+		}
+
+		if ( g_pHardwareConfig->UsesSRGBCorrectBlending() && params[SRGBTINT]->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+		{
+			float tint[3];
+			params[SRGBTINT]->GetVecValue( tint, 3 );
+			color[0] *= tint[0];
+			color[1] *= tint[1];
+			color[2] *= tint[2];
+		}
+
+		if ( color[0] != 1.0f || color[1] != 1.0f || color[2] != 1.0f )
+			mod |= MODULATION_COLOR;
+	}
+
+	if ( UsingFlashlight( params ) )
+		mod |= MODULATION_FLASHLIGHT;
+
+	if ( UsingEditor( params ) )
+		mod |= MODULATION_EDITOR;
+
+	// Baked lighting snapshots exist only for vertex-lit materials that asked for them.
+	if ( params )
+	{
+		const int flags2 = params[FLAGS2]->GetIntValue();
+		const int baked = MATERIAL_VAR2_LIGHTING_VERTEX_LIT | MATERIAL_VAR2_NEEDS_BAKED_LIGHTING_SNAPSHOTS;
+		if ( ( flags2 & baked ) == baked )
+			mod |= MODULATION_BAKED_LIGHTING;
+	}
+
 	s_pShaderAPI = NULL;
 	return mod;
 }
 
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
-bool CBaseShader::NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
-{ 
-	return CShader_IsFlag2Set( params, MATERIAL_VAR2_NEEDS_POWER_OF_TWO_FRAME_BUFFER_TEXTURE ); 
-}
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CBaseShader::NeedsFullFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const 
-{ 
-	return CShader_IsFlag2Set( params, MATERIAL_VAR2_NEEDS_FULL_FRAME_BUFFER_TEXTURE ); 
+bool CBaseShader::NeedsPowerOfTwoFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const
+{
+	return CShader_IsFlag2Set( params, MATERIAL_VAR2_NEEDS_POWER_OF_TWO_FRAME_BUFFER_TEXTURE );
 }
 
-//-----------------------------------------------------------------------------
-// 
-//-----------------------------------------------------------------------------
+bool CBaseShader::NeedsFullFrameBufferTexture( IMaterialVar **params, bool bCheckSpecificToThisFrame ) const
+{
+	return CShader_IsFlag2Set( params, MATERIAL_VAR2_NEEDS_FULL_FRAME_BUFFER_TEXTURE );
+}
+
 bool CBaseShader::IsTranslucent( IMaterialVar **params ) const
 {
 	return IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
 }
 
+
 //-----------------------------------------------------------------------------
 // Returns the translucency...
 //-----------------------------------------------------------------------------
-void CBaseShader::ApplyColor2Factor( float *pColorOut, bool isLinearSpace ) const // (*pColorOut) *= COLOR2
+void CBaseShader::ApplyColor2Factor( float *pColorOut ) const // (*pColorOut) *= COLOR2
 {
-	if ( !g_pConfig->bShowDiffuse )
-	{
-		pColorOut[0] = pColorOut[1] = pColorOut[2] = 0.0f;
-		return;
-	}
-
-	IMaterialVar* pColor2Var = s_ppParams[COLOR2];
-	if ( pColor2Var->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+	if ( s_ppParams[COLOR2]->GetType() == MATERIAL_VAR_TYPE_VECTOR )
 	{
 		float flColor2[3];
-		pColor2Var->GetVecValue( flColor2, 3 );
-		
+		s_ppParams[COLOR2]->GetVecValue( flColor2, 3 );
+
 		pColorOut[0] *= flColor2[0];
 		pColorOut[1] *= flColor2[1];
 		pColorOut[2] *= flColor2[2];
 	}
-#ifndef _PS3
+
 	if ( g_pHardwareConfig->UsesSRGBCorrectBlending() )
 	{
-		IMaterialVar* pSRGBVar = s_ppParams[SRGBTINT];
-		if (pSRGBVar->GetType() == MATERIAL_VAR_TYPE_VECTOR)
+		if ( s_ppParams[SRGBTINT]->GetType() == MATERIAL_VAR_TYPE_VECTOR )
 		{
 			float flSRGB[3];
-			pSRGBVar->GetVecValue( flSRGB, 3 );
-			
-			if ( isLinearSpace )
-			{
-				pColorOut[0] *= flSRGB[0];
-				pColorOut[1] *= flSRGB[1];
-				pColorOut[2] *= flSRGB[2];
-			}
-			else
-			{
-				pColorOut[0] *= GammaToLinearFullRange( flSRGB[0] );
-				pColorOut[1] *= GammaToLinearFullRange( flSRGB[1] );
-				pColorOut[2] *= GammaToLinearFullRange( flSRGB[2] );
-			}
+			s_ppParams[SRGBTINT]->GetVecValue( flSRGB, 3 );
+
+			pColorOut[0] *= flSRGB[0];
+			pColorOut[1] *= flSRGB[1];
+			pColorOut[2] *= flSRGB[2];
 		}
 	}
-#endif
 }
 
 
 //-----------------------------------------------------------------------------
-//
-// Helper methods for alpha blending....
-//
+// Helper methods for alpha blending
 //-----------------------------------------------------------------------------
 void CBaseShader::EnableAlphaBlending( ShaderBlendFactor_t src, ShaderBlendFactor_t dst )
 {
 	Assert( IsSnapshotting() );
 	s_pShaderShadow->EnableBlending( true );
 	s_pShaderShadow->BlendFunc( src, dst );
-	s_pShaderShadow->EnableDepthWrites(false);
+	s_pShaderShadow->EnableDepthWrites( false );
 }
 
 void CBaseShader::DisableAlphaBlending()
@@ -800,13 +657,13 @@ void CBaseShader::SetNormalBlendingShadowState( int textureVar, bool isBaseTextu
 	bool isTranslucent = IsAlphaModulating();
 
 	// Or we've got a vertex alpha
-	isTranslucent = isTranslucent || (CurrentMaterialVarFlags() & MATERIAL_VAR_VERTEXALPHA);
+	isTranslucent = isTranslucent || ( CurrentMaterialVarFlags() & MATERIAL_VAR_VERTEXALPHA );
 
 	// Or we've got a texture alpha
 	isTranslucent = isTranslucent || ( TextureIsTranslucent( textureVar, isBaseTexture ) &&
-		                               !(CurrentMaterialVarFlags() & MATERIAL_VAR_ALPHATEST ) );
+		!( CurrentMaterialVarFlags() & MATERIAL_VAR_ALPHATEST ) );
 
-	if (isTranslucent)
+	if ( isTranslucent )
 	{
 		EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
 	}
@@ -816,7 +673,6 @@ void CBaseShader::SetNormalBlendingShadowState( int textureVar, bool isBaseTextu
 	}
 }
 
-//ConVar mat_debug_flashlight_only( "mat_debug_flashlight_only", "0" );
 void CBaseShader::SetAdditiveBlendingShadowState( int textureVar, bool isBaseTexture )
 {
 	Assert( IsSnapshotting() );
@@ -825,41 +681,23 @@ void CBaseShader::SetAdditiveBlendingShadowState( int textureVar, bool isBaseTex
 	bool isTranslucent = IsAlphaModulating();
 
 	// Or we've got a vertex alpha
-	isTranslucent = isTranslucent || (CurrentMaterialVarFlags() & MATERIAL_VAR_VERTEXALPHA);
+	isTranslucent = isTranslucent || ( CurrentMaterialVarFlags() & MATERIAL_VAR_VERTEXALPHA );
 
 	// Or we've got a texture alpha
 	isTranslucent = isTranslucent || ( TextureIsTranslucent( textureVar, isBaseTexture ) &&
-		                               !(CurrentMaterialVarFlags() & MATERIAL_VAR_ALPHATEST ) );
+		!( CurrentMaterialVarFlags() & MATERIAL_VAR_ALPHATEST ) );
 
-	/*
-	if ( mat_debug_flashlight_only.GetBool() )
+	if ( isTranslucent )
 	{
-		if (isTranslucent)
-		{
-			EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA);
-			//s_pShaderShadow->EnableAlphaTest( true );
-			//s_pShaderShadow->AlphaFunc( SHADER_ALPHAFUNC_GREATER, 0.99f );
-		}
-		else
-		{
-			EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ZERO);
-		}
+		EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE );
 	}
 	else
-	*/
 	{
-		if (isTranslucent)
-		{
-			EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE );
-		}
-		else
-		{
-			EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
-		}
+		EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
 	}
 }
 
-void CBaseShader::SetDefaultBlendingShadowState( int textureVar, bool isBaseTexture ) 
+void CBaseShader::SetDefaultBlendingShadowState( int textureVar, bool isBaseTexture )
 {
 	if ( CurrentMaterialVarFlags() & MATERIAL_VAR_ADDITIVE )
 	{
@@ -875,24 +713,23 @@ void CBaseShader::SetBlendingShadowState( BlendType_t nMode )
 {
 	switch ( nMode )
 	{
-		case BT_NONE:
-			DisableAlphaBlending();
-			break;
+	case BT_NONE:
+		DisableAlphaBlending();
+		break;
 
-		case BT_BLEND:
-			EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
-			break;
+	case BT_BLEND:
+		EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+		break;
 
-		case BT_ADD:
-			EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
-			break;
+	case BT_ADD:
+		EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
+		break;
 
-		case BT_BLENDADD:
-			EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE );
-			break;
+	case BT_BLENDADD:
+		EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE );
+		break;
 	}
 }
-
 
 
 //-----------------------------------------------------------------------------
@@ -906,58 +743,44 @@ void CBaseShader::SingleTextureLightmapBlendMode( )
 	s_pShaderShadow->BlendFunc( SHADER_BLEND_DST_COLOR, SHADER_BLEND_SRC_COLOR );
 }
 
-FORCEINLINE void CBaseShader::SetFogMode( ShaderFogMode_t fogMode )
-{
-	bool bVertexFog = ((CurrentMaterialVarFlags() & MATERIAL_VAR_VERTEXFOG) != 0);
-
-	if (( CurrentMaterialVarFlags() & MATERIAL_VAR_NOFOG ) == 0)
-	{
-		s_pShaderShadow->FogMode( fogMode, bVertexFog );
-	}
-	else
-	{
-		s_pShaderShadow->FogMode( SHADER_FOGMODE_DISABLED, bVertexFog );
-	}
-}
 
 //-----------------------------------------------------------------------------
-//
 // Helper methods for fog
-//
 //-----------------------------------------------------------------------------
 void CBaseShader::FogToOOOverbright( void )
 {
 	Assert( IsSnapshotting() );
-	SetFogMode( SHADER_FOGMODE_OO_OVERBRIGHT );
+	s_pShaderShadow->FogMode( SHADER_FOGMODE_OO_OVERBRIGHT );
 }
 
 void CBaseShader::FogToWhite( void )
 {
 	Assert( IsSnapshotting() );
-	SetFogMode( SHADER_FOGMODE_WHITE );
+	s_pShaderShadow->FogMode( SHADER_FOGMODE_WHITE );
 }
+
 void CBaseShader::FogToBlack( void )
 {
 	Assert( IsSnapshotting() );
-	SetFogMode( SHADER_FOGMODE_BLACK );
+	s_pShaderShadow->FogMode( SHADER_FOGMODE_BLACK );
 }
 
 void CBaseShader::FogToGrey( void )
 {
 	Assert( IsSnapshotting() );
-	SetFogMode( SHADER_FOGMODE_GREY );
+	s_pShaderShadow->FogMode( SHADER_FOGMODE_GREY );
 }
 
 void CBaseShader::FogToFogColor( void )
 {
 	Assert( IsSnapshotting() );
-	SetFogMode( SHADER_FOGMODE_FOGCOLOR );
+	s_pShaderShadow->FogMode( SHADER_FOGMODE_FOGCOLOR );
 }
 
 void CBaseShader::DisableFog( void )
 {
 	Assert( IsSnapshotting() );
-	s_pShaderShadow->FogMode( SHADER_FOGMODE_DISABLED, false );
+	s_pShaderShadow->FogMode( SHADER_FOGMODE_DISABLED );
 }
 
 void CBaseShader::DefaultFog( void )
@@ -972,55 +795,30 @@ void CBaseShader::DefaultFog( void )
 	}
 }
 
+
+//-----------------------------------------------------------------------------
+// Dynamic state queries
+//-----------------------------------------------------------------------------
 bool CBaseShader::UsingFlashlight( IMaterialVar **params ) const
 {
-	if( IsSnapshotting() )
+	if ( IsSnapshotting() )
 	{
 		return CShader_IsFlag2Set( params, MATERIAL_VAR2_USE_FLASHLIGHT );
 	}
-	else
-	{
-		return s_pShaderAPI->InFlashlightMode();
-	}
+	return s_pShaderAPI->InFlashlightMode();
 }
 
 bool CBaseShader::UsingEditor( IMaterialVar **params ) const
 {
-	if( IsSnapshotting() )
+	if ( IsSnapshotting() )
 	{
 		return CShader_IsFlag2Set( params, MATERIAL_VAR2_USE_EDITOR );
 	}
-	else
-	{
-		return s_pShaderAPI->InEditorMode();
-	}
-}
-
-bool CBaseShader::IsRenderingPaint( IMaterialVar **params ) const
-{
-	if( IsSnapshotting() )
-	{
-		// NOTE: This only works because IsRenderingPaint
-		// really only affects lightmappedgeneric in a specific way.
-		// If we make it used more generally, then we'll need a pattern
-		// more similar to UsingEditor or UsingFlashlight
-		return CShader_IsFlag2Set( params, MATERIAL_VAR2_USE_PAINT );
-	}
-	else
-	{
-		if ( !g_pConfig->m_bPaintInGame || !g_pConfig->m_bPaintInMap )
-			return false;
-		return s_pShaderAPI->IsRenderingPaint();
-	}
+	return s_pShaderAPI->InEditorMode();
 }
 
 bool CBaseShader::IsHDREnabled( void )
 {
-#ifdef _PS3
-	return true;
-#else
-	// HDRFIXME!  Need to fix this for vgui materials
 	HDRType_t hdr_mode = g_pHardwareConfig->GetHDRType();
 	return ( hdr_mode == HDR_TYPE_INTEGER ) || ( hdr_mode == HDR_TYPE_FLOAT );
-#endif
 }

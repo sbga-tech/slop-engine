@@ -14,12 +14,28 @@
 #endif
 
 #include <materialsystem/IShader.h>
+#include <tier1/interface.h>
 
 //-----------------------------------------------------------------------------
 // forward declarations
 //-----------------------------------------------------------------------------
 class IShader;
 class ICvar;
+
+//-----------------------------------------------------------------------------
+// The interface the material system connects to in a shader DLL. Slot order is the
+// module contract: materialsystem/mod_impl/mod_abi.h declares the same four entries.
+//-----------------------------------------------------------------------------
+#define SHADER_DLL_INTERFACE_VERSION "ShaderDLL004"
+
+class IShaderDLLInternal
+{
+public:
+	virtual bool Connect( CreateInterfaceFn factory, bool bIsMaterialSystem ) = 0;
+	virtual void Disconnect( bool bIsMaterialSystem ) = 0;
+	virtual int ShaderCount() const = 0;
+	virtual IShader *GetShader( int nShader ) = 0;
+};
 
 //-----------------------------------------------------------------------------
 // The standard implementation of CShaderDLL

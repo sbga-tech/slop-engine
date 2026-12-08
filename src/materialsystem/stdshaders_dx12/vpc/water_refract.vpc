@@ -1,5 +1,3 @@
-$Project "stdshader_dx12"
-{
     $Folder "Source Files"
     {
         $File "cpp\cloak.cpp"
@@ -19,4 +17,3 @@ $Project "stdshader_dx12"
         $File "cpp\portal_refract_helper.h"
         $File "cpp\refract_dx9_helper.h"
     }
-}

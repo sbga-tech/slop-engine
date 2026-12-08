@@ -19,8 +19,6 @@ $Project "nvngx_forwarder_dx12"
 {
     $Folder "Source Files"
     {
-        -$File "$SRCDIR\public\tier0\memoverride.cpp"
-        -$File "$SRCDIR\public\tier0\pointeroverride.asm"
         $File "nvngx_forwarder_dx12.cpp"
     }
     $Folder "Link Libraries"

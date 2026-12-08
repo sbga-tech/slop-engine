@@ -1,5 +1,3 @@
-$Project "stdshader_dx12"
-{
     $Folder "Source Files"
     {
         $File "cpp\cloud_dx12.cpp"
@@ -17,4 +15,3 @@ $Project "stdshader_dx12"
         $File "cpp\particlelitgeneric_dx9_helper.h"
         $File "cpp\volume_clouds_helper.h"
     }
-}

@@ -1,5 +1,3 @@
-$Project "stdshader_dx12"
-{
     $Folder "Source Files"
     {
         $File "cpp\emissive_scroll_blended_pass_helper.cpp"
@@ -12,4 +10,3 @@ $Project "stdshader_dx12"
         $File "cpp\flesh_interior_blended_pass_helper.h"
         $File "cpp\weapon_sheen_pass_helper.h"
     }
-}

@@ -1,5 +1,3 @@
-$Project "stdshader_dx12"
-{
     $Folder "Source Files"
     {
 		$File "cpp\dx12_stage_test.cpp"
@@ -7,4 +5,3 @@ $Project "stdshader_dx12"
         $File "cpp\morphaccumulate_dx12.cpp"
         $File "cpp\morphweight_dx12.cpp"
     }
-}

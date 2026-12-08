@@ -1,10 +1,8 @@
-//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright Valve Corporation, All rights reserved. ============//
 //
-// Purpose: 
+// Purpose: shaderlib's view of the material system's shader-system interface.
 //
-// $Header: $
-// $NoKeywords: $
-//=============================================================================//
+//===========================================================================//
 
 #ifndef SHADERDLL_GLOBAL_H
 #define SHADERDLL_GLOBAL_H
@@ -13,32 +11,36 @@
 #pragma once
 #endif
 
-#ifdef _PS3
+#include "shaderapi/shareddefs.h"
+#include <stdint.h>
 
-class CPs3NonVirt_IShaderSystem;
-inline CPs3NonVirt_IShaderSystem *GetShaderSystem()
+class ITexture;
+typedef intp ShaderAPITextureHandle_t;
+
+//-----------------------------------------------------------------------------
+// The shader system the material system hands to a shader DLL. Slot order is the
+// module contract: materialsystem/mod_impl/mod_abi.h declares the same entries.
+//-----------------------------------------------------------------------------
+class IShaderSystem
 {
-	return NULL;
-}
-
-#else
+public:
+	virtual ShaderAPITextureHandle_t GetShaderAPITextureBindHandle( ITexture *texture, int frame,
+	    int channel = 0 ) = 0;
+	virtual void BindTexture( Sampler_t sampler, ITexture *texture, int frame = 0 ) = 0;
+	virtual void BindTexture( Sampler_t first, Sampler_t second, ITexture *texture, int frame = 0 ) = 0;
+	virtual void TakeSnapshot() = 0;
+	virtual void DrawSnapshot( bool draw = true ) = 0;
+	virtual bool IsUsingGraphics() const = 0;
+	virtual bool CanUseEditorMaterials() const = 0;
+};
 
 //-----------------------------------------------------------------------------
-// forward declarations
-//-----------------------------------------------------------------------------
-class IShaderSystem;
-
-
-//-----------------------------------------------------------------------------
-// forward declarations
+// Global accessor
 //-----------------------------------------------------------------------------
 inline IShaderSystem *GetShaderSystem()
 {
-	extern IShaderSystem* g_pSLShaderSystem;
+	extern IShaderSystem *g_pSLShaderSystem;
 	return g_pSLShaderSystem;
 }
 
-#endif
-
-
-#endif	// SHADERDLL_GLOBAL_H
+#endif // SHADERDLL_GLOBAL_H

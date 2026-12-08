@@ -65,7 +65,6 @@ $Project "stdshader_dx12"
         $Lib tier2
         $Lib tier1
     }
-}
 
 $Include "vpc\postfx.vpc"
 $Include "vpc\screenspace.vpc"
@@ -78,3 +77,5 @@ $Include "vpc\world_misc.vpc"
 $Include "vpc\effects_misc.vpc"
 $Include "vpc\morph_debug.vpc"
 $Include "vpc\l4d2_game.vpc"
+}
+
