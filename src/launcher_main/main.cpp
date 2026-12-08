@@ -922,7 +922,7 @@ void VerifyGameInstall()
 				L"AdminServer.dll", L"bsppack.dll", L"bugreporter_filequeue.dll", L"bugreporter_public.dll", L"crashhandler.dll", L"datacache.dll", L"dedicated.dll", L"dtlibwrapper.dll", L"engine.dll", L"engine_xlsp.dll",
 				L"FileSystemOpenDialog.dll", L"FileSystem_Stdio.dll", L"FileSystem_Steam.dll", L"g15.dll", L"hammer_dll.dll", L"hlsl_to_glsl.dll", L"inputsystem.dll", L"launcher.dll", L"libcairo-2.dll", L"libfbxsdk.dll",
 				L"libglib-2.0-0.dll", L"libgmodule-2.0-0.dll", L"libgobject-2.0-0.dll", L"libmySQL.dll", L"libmysqlr.dll", L"libpango-1.0-0.dll", L"libpangocairo-1.0-0.dll", L"libpangoft2-1.0-0.dll", L"libpangowin32-1.0-0.dll",
-				L"libpng12-0.dll", L"localize.dll", L"MaterialSystem.dll", L"materialsystem2.dll", L"mdllib.dll", L"meshsystem.dll", L"missionchooser.dll", L"Mss32.dll", L"mysql_wrapper.dll", L"networksystem.dll",
+				L"libpng12-0.dll", L"localize.dll", L"MaterialSystem.dll", L"materialsystem2.dll", L"mdllib.dll", L"meshsystem.dll", L"missionchooser.dll", L"mysql_wrapper.dll", L"networksystem.dll",
 				L"p4lib.dll", L"parsifal.dll", L"phonon3d.dll", L"python25v.dll", L"QtAssistantClient4.dll", L"QtAssistantClientd4.dll", L"QtCLucene4.dll", L"QtCLucened4.dll", L"QtCore4.dll", L"QtCored4.dll", L"QtDesigner4.dll",
 				L"QtDesignerComponents4.dll", L"QtDesignerComponentsd4.dll", L"QtDesignerd4.dll", L"QtGui4.dll", L"QtGuid4.dll", L"QtHelp4.dll", L"QtHelpd4.dll", L"QtMultimedia4.dll", L"QtMultimediad4.dll", L"QtNetwork4.dll",
 				L"QtNetworkd4.dll", L"QtOpenGL4.dll", L"QtOpenGLd4.dll", L"QtScript4.dll", L"QtScriptd4.dll", L"QtScriptTools4.dll", L"QtScriptToolsd4.dll", L"QtSolutions_MFCMigrationFramework-2.8.dll", L"QtSolutions_MFCMigrationFramework-2.8d.dll",
@@ -930,7 +930,7 @@ void VerifyGameInstall()
 				L"resourcesystem.dll", L"scaleformui.dll", L"scenefilecache.dll", L"scenesystem.dll", L"ServerBrowser.dll", L"serverplugin_empty.dll", L"shaderapidx9.dll", L"shaderapiempty.dll", L"shadercompile_dll.dll",
 				L"sixense.dll", L"sixense_utils.dll", L"SoundEmitterSystem.dll", L"soundsystem.dll", L"sqlwrapper.dll", L"stdshader_dbg.dll", L"stdshader_dx9.dll", L"Steam.dll", L"steamclient.dll", L"steamclient64.dll",
 				L"steam_api.dll", L"steam_api64.dll", L"StudioRender.dll", L"telemetry32.dll", L"telemetry32c.dll", L"telemetry64.dll", L"telemetry64c.dll", L"texturecompile_dll.dll", L"tier0.dll", L"tier0_s.dll",
-				L"tier0_s64.dll", L"tier0_s_cygwin.dll", L"unitlib.dll", L"valveaddin.dll", L"valve_avi.dll", L"vaudio_celt.dll", L"vaudio_miles.dll", L"vaudio_speex.dll", L"verifyn.dll", L"vgui2.dll", L"vguimatsurface.dll",
+				L"tier0_s64.dll", L"tier0_s_cygwin.dll", L"unitlib.dll", L"valveaddin.dll", L"valve_avi.dll", L"vaudio_celt.dll", L"vaudio_minimp3.dll", L"vaudio_speex.dll", L"verifyn.dll", L"vgui2.dll", L"vguimatsurface.dll",
 				L"vguirendersurface.dll", L"vjobs.dll", L"vphysics.dll", L"vrad_dll.dll", L"vscript.dll", L"vscript_python.dll", L"vstdlib.dll", L"vstdlib_s.dll", L"vstdlib_s64.dll", L"vtex_dll.dll", L"vvis_dll.dll",
 				L"vwatch_service.dll", L"worldrenderer.dll", L"xinput1_3.dll", L"zlib1.dll"
 			};

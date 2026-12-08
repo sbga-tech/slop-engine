@@ -883,8 +883,7 @@ bool Voice_Init(const char *pCodecName, int iVersion )
 	// See security issue disclosed 12-Jan-2016
 	//
 	if (   !V_strcmp( pCodecName, "vaudio_celt" )
-		|| !V_strcmp( pCodecName, "vaudio_speex" )
-		|| !V_strcmp( pCodecName, "vaudio_miles" ) )
+		|| !V_strcmp( pCodecName, "vaudio_speex" ) )
 	{
 		g_hVoiceCodecDLL = FileSystem_LoadModule( pCodecName );
 	}
