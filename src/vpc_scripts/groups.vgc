@@ -197,6 +197,8 @@ $Group "l4d2"
 	"vfont_decompiler"
 	"libmad"
 	"cryptlib"
+	"vphysics"
+	"vaudio_minimp3"
 }
 
 $Group "csgo_partner_linux_dedicated"

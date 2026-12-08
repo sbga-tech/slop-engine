@@ -1,7 +1,9 @@
 # Installs the stock SDK 2013 MP physics binaries into game/bin/x64/sdk2013/, untouched. The vphysics
 # shim of stage 1 is built against exactly these builds, so sdk2013_physics.sha256 records them and both
 # the install and the copy are verified: a Steam update that changes either fails here, loudly, instead
-# of pairing a new DLL with a shim built for the old one.
+# of pairing a new DLL with a shim built for the old one. It also writes the private assembly
+# manifest beside them: the shim loads the stock physics inside an activation context, and that
+# manifest is what binds it to this tier0.dll while the engine's own tier0.dll is already loaded.
 #
 #	.tools/setup_physics.ps1
 
@@ -118,4 +120,29 @@ foreach ( $file in $Files )
 	Copy-Item -LiteralPath $source -Destination $target -Force
 	Assert-Sha256 $target $recorded
 	"copied $file"
+}
+
+# The activation context's private assembly: one file named tier0.dll in a directory the shim points
+# the loader at. Content-checked so a re-run leaves an identical file alone and a wrong one is fixed.
+$Tier0AssemblyManifest = @(
+	'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+	'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">'
+	'  <assemblyIdentity type="win32" name="tier0" version="1.0.0.0" processorArchitecture="amd64"/>'
+	'  <file name="tier0.dll"/>'
+	'</assembly>'
+)
+$manifestPath = Join-Path $Destination 'tier0.manifest'
+$existingManifest = @()
+if ( Test-Path -LiteralPath $manifestPath -PathType Leaf )
+{
+	$existingManifest = @( Get-Content -LiteralPath $manifestPath )
+}
+if ( ( $existingManifest -join "`n" ) -ne ( $Tier0AssemblyManifest -join "`n" ) )
+{
+	Set-Content -LiteralPath $manifestPath -Value $Tier0AssemblyManifest -Encoding ASCII
+	"wrote tier0.manifest"
+}
+else
+{
+	"tier0.manifest already in place"
 }

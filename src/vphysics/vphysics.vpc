@@ -1,0 +1,76 @@
+//-----------------------------------------------------------------------------
+//	VPHYSICS.VPC
+//
+//	Shim in front of the stock SDK 2013 MP vphysics binary (plan 5.3).
+//-----------------------------------------------------------------------------
+
+$Macro SRCDIR		".."
+$Macro OUTBINDIR	"$SRCDIR\..\game\bin"
+
+$Include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
+
+$Configuration
+{
+	$Compiler
+	{
+		$AdditionalIncludeDirectories	"$BASE;$SRCDIR\vphysics"
+		$PreprocessorDefinitions		"$BASE;VPHYSICS_SHIM"
+	}
+
+	$Linker
+	{
+		$AdditionalDependencies			"$BASE psapi.lib"
+	}
+}
+
+$Project "vphysics"
+{
+	$Folder "Source Files"
+	{
+		$File	"vphysics_shim.cpp"
+		$File	"shim_callbacks.cpp"
+		$File	"shim_collision.cpp"
+		$File	"shim_environment.cpp"
+		$File	"shim_object.cpp"
+		$File	"shim_surfaceprops.cpp"
+		$File	"shim_wrappers.cpp"
+	}
+
+	$Folder "Header Files"
+	{
+		$File	"vphysics_shim.h"
+		$File	"shim_callbacks.h"
+		$File	"shim_collision.h"
+		$File	"shim_common.h"
+		$File	"shim_environment.h"
+		$File	"shim_object.h"
+		$File	"shim_surfaceprops.h"
+		$File	"shim_wrappers.h"
+	}
+
+	$Folder "Stock SDK 2013 headers"
+	{
+		$File	"stock/stock_trace.h"
+		$File	"stock/IAppSystem.h"
+		$File	"stock/vcollide.h"
+		$File	"stock/vcollide_parse.h"
+		$File	"stock/vphysics_interface.h"
+		$File	"stock/vphysics/collision_set.h"
+		$File	"stock/vphysics/constraints.h"
+		$File	"stock/vphysics/friction.h"
+		$File	"stock/vphysics/object_hash.h"
+		$File	"stock/vphysics/performance.h"
+		$File	"stock/vphysics/player_controller.h"
+		$File	"stock/vphysics/stats.h"
+		$File	"stock/vphysics/vehicles.h"
+		$File	"stock/vphysics/virtualmesh.h"
+	}
+
+	$Folder "Link Libraries"
+	{
+		$Lib "tier0"
+		$Lib "tier1"
+		$Lib "vstdlib"
+		$Lib "mathlib"
+	}
+}
