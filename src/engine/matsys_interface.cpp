@@ -5,6 +5,7 @@
 //===========================================================================//
 
 #include "render_pch.h"
+#include "hlight_engine.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "materialsystem/materialsystem_config.h"
 #include "materialsystem/MaterialSystemUtil.h"
@@ -1316,6 +1317,12 @@ void InitMaterialSystem( void )
 {
 	materials->AddReleaseFunc( ReleaseMaterialSystemObjects );
 	materials->AddRestoreFunc( RestoreMaterialSystemObjects );
+
+	// §5.5 high-resolution lightmaps: registered after the engine's own pair (release and restore run in
+	// registration order), so the renderer retires its pages before the engine destroys them and observes the rebuilt
+	// world and its restored pages rather than the ones being replaced.
+	materials->AddReleaseFunc( hlight_engine::ReleaseResources );
+	materials->AddRestoreFunc( hlight_engine::RestoreResources );
 
 	r_fastzreject.SetValue( g_pMaterialSystemHardwareConfig->PreferZPrepass() );
 

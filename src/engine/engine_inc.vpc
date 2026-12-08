@@ -187,6 +187,7 @@ $Project $EPROJ
 				"$ESRCDIR\gl_screen.cpp"			[!$DEDICATED]\
 				"$ESRCDIR\gl_warp.cpp"				[!$DEDICATED]\
 				"$ESRCDIR\l_studio.cpp"				\
+				"$ESRCDIR\hlight_engine.cpp"			\
 				"$ESRCDIR\matsys_interface.cpp"		\
 				"$ESRCDIR\modelloader.cpp"			\
 				"$ESRCDIR\Overlay.cpp"				[!$DEDICATED]\
@@ -810,6 +811,7 @@ $Project $EPROJ
 		$File	"$ESRCDIR\brushbatchrender.h"
 		$File	"$ESRCDIR\gl_shader.h"
 		$File	"$ESRCDIR\gl_water.h"
+		$File	"$ESRCDIR\hlight_engine.h"
 		$File	"$ESRCDIR\hltvclient.h"
 		$File	"$ESRCDIR\hltvclientstate.h"
 		$File	"$ESRCDIR\hltvdemo.h"

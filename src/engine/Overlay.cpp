@@ -198,6 +198,10 @@ public:
 
 	virtual void	UpdateOverlayRenderLevels( int nCPULevel, int nGPULevel );
 
+	// High-resolution lightmaps (plan §5.5)
+	void			CollectLightmapFragments( CUtlVector<HlightOverlayFragment> &fragments, CUtlVector<HlightOverlayVertex> &vertices );
+	void			ApplyLightmapFragments( const CUtlVector<HlightOverlayFragment> &fragments );
+
 private:
 
 	void				RenderOverlaysBatch( IMatRenderContext *pRenderContext, int nSortGroup );
@@ -3104,4 +3108,99 @@ void Overlay_OverlayPlaneToWorld( const Vector &vecBasisNormal, SurfaceHandle_t 
 	}
 
 	vecWorldPoint = vecPlanePoint - ( vecBasisNormal * flDistance );
+}
+
+//-----------------------------------------------------------------------------
+// High-resolution lightmaps (plan §5.5): copy the overlay mesh's native lightmap coordinates out, and write the
+// renderer's corrected coordinates back into the vertices it names by fragment handle.
+//-----------------------------------------------------------------------------
+void COverlayMgr::CollectLightmapFragments( CUtlVector<HlightOverlayFragment> &fragments,
+    CUtlVector<HlightOverlayVertex> &vertices )
+{
+	fragments.RemoveAll();
+	vertices.RemoveAll();
+	int total = 0;
+	for ( OverlayFragmentHandle_t h = m_aFragments.Head(); h != m_aFragments.InvalidIndex(); h = m_aFragments.Next( h ) )
+		total += m_aFragments[h].m_aPrimVerts.Count();
+	vertices.SetCount( total );
+	fragments.EnsureCapacity( m_aFragments.Count() );
+	int first = 0;
+	for ( OverlayFragmentHandle_t h = m_aFragments.Head(); h != m_aFragments.InvalidIndex(); h = m_aFragments.Next( h ) )
+	{
+		const moverlayfragment_t &fragment = m_aFragments[h];
+		const int count = fragment.m_aPrimVerts.Count();
+		if ( !count || !IS_SURF_VALID( fragment.m_SurfId ) )
+			continue;
+		HlightOverlayFragment out = {};
+		out.overlay = uint32( fragment.m_iOverlay );
+		out.fragment = uint32( h );
+		out.face = uint32( MSurf_Index( fragment.m_SurfId ) );
+		out.vertices = &vertices[first];
+		out.vertexCount = uint32( count );
+		const mtexinfo_t *pTexInfo = MSurf_TexInfo( fragment.m_SurfId );
+		out.projectable = !SurfaceHasDispInfo( fragment.m_SurfId ) && pTexInfo;
+		if ( out.projectable )
+		{
+			for ( int a = 0; a != 2; ++a )
+			{
+				const Vector4D &vec = pTexInfo->lightmapVecsLuxelsPerWorldUnits[a];
+				out.luxelsPerWorldUnits[a][0] = vec.x;
+				out.luxelsPerWorldUnits[a][1] = vec.y;
+				out.luxelsPerWorldUnits[a][2] = vec.z;
+				out.luxelsPerWorldUnits[a][3] = vec.w;
+			}
+		}
+		for ( int v = 0; v < count; ++v, ++first )
+		{
+			const overlayvert_t &native = fragment.m_aPrimVerts[v];
+			HlightOverlayVertex &vertex = vertices[first];
+			for ( int a = 0; a != 3; ++a )
+			{
+				vertex.position[a] = native.pos[a];
+				vertex.normal[a] = native.normal[a];
+			}
+			for ( int a = 0; a != 2; ++a )
+			{
+				vertex.texCoord[a][0] = native.texCoord[a].x;
+				vertex.texCoord[a][1] = native.texCoord[a].y;
+			}
+			vertex.dispUV[0] = native.tmpDispUV.x;
+			vertex.dispUV[1] = native.tmpDispUV.y;
+			vertex.lightCoord[0] = native.lightCoord[0];
+			vertex.lightCoord[1] = native.lightCoord[1];
+			vertex.packedColor = uint32( native.packedColor );
+		}
+		fragments.AddToTail( out );
+	}
+	vertices.SetCount( first );
+}
+
+void COverlayMgr::ApplyLightmapFragments( const CUtlVector<HlightOverlayFragment> &fragments )
+{
+	for ( int i = 0; i < fragments.Count(); ++i )
+	{
+		const HlightOverlayFragment &in = fragments[i];
+		const OverlayFragmentHandle_t h = OverlayFragmentHandle_t( in.fragment );
+		if ( !m_aFragments.IsValidIndex( h ) || !in.vertices )
+			continue;
+		moverlayfragment_t &fragment = m_aFragments[h];
+		if ( uint32( fragment.m_aPrimVerts.Count() ) != in.vertexCount )
+			continue;
+		for ( uint32 v = 0; v < in.vertexCount; ++v )
+		{
+			fragment.m_aPrimVerts[v].lightCoord[0] = in.vertices[v].lightCoord[0];
+			fragment.m_aPrimVerts[v].lightCoord[1] = in.vertices[v].lightCoord[1];
+		}
+	}
+}
+
+void Overlay_CollectLightmapFragments( CUtlVector<HlightOverlayFragment> &fragments,
+    CUtlVector<HlightOverlayVertex> &vertices )
+{
+	g_OverlayMgr.CollectLightmapFragments( fragments, vertices );
+}
+
+void Overlay_ApplyLightmapFragments( const CUtlVector<HlightOverlayFragment> &fragments )
+{
+	g_OverlayMgr.ApplyLightmapFragments( fragments );
 }

@@ -6,6 +6,7 @@
 #endif
 
 #include "hlight_bsp.h"
+#include "materialsystem/imaterialsystemhlight_dx12.h"
 #include "shaderapi/ishaderapi.h"
 #include <array>
 #include <memory>
@@ -20,14 +21,6 @@ class IMaterialSystemDX12Host;
 
 namespace shaderapidx12
 {
-struct HlightNativeFace
-{
-	int32 mins[2] = {};
-	uint32 extents[2] = {};
-	uint8 styles[4] = {};
-	uint32 flags = 0; // hlight::kFaceBumped / kFaceDisplacement only; not arbitrary native flags
-};
-
 struct HlightNativeDomain
 {
 	uint64 mapGeneration = 0;
@@ -42,18 +35,6 @@ struct HlightNativePage
 {
 	ShaderAPITextureHandle_t handle = (ShaderAPITextureHandle_t)-1;
 	uint32 width = 0, height = 0;
-};
-
-struct HlightNativePlacement
-{
-	int32 page = -1;       // negative native special pages are explicit, never fabricated owners
-	uint32 origin[2] = {}; // native interior origin, excluding the one-texel border
-	uint32 planeCount = 0; // 1 or 4 for allocated pages; native stride = extentS + 3
-};
-
-struct HlightNativeModelRange
-{
-	uint32 firstFace = 0, faceCount = 0;
 };
 
 struct HlightNativeAtlas
@@ -109,8 +90,8 @@ public:
 
 namespace HlightEngineBridge
 {
-// Unsupported profiles return false and expose a reason; ordinary maps remain operational.
-// Install before the first map load. Hook enable/disable is all-or-nothing.
+// Called by the renderer once its device and host exist, before the first map load. The engine reaches the renderer
+// through the versioned material-system interface (imaterialsystemhlight_dx12.h) and finds nothing until then.
 bool Initialize( IMaterialSystem *materials, materialsystem_mod::IMaterialSystemDX12Host *host, IHlightNativeSink *sink );
 void Shutdown();
 bool Supported();

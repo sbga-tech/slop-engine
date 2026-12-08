@@ -12,6 +12,9 @@
 #pragma once
 #endif
 
+#include "materialsystem/imaterialsystemhlight_dx12.h"
+#include "tier1/utlvector.h"
+
 
 // This is a workaround for the fact that we get massive decal flicker
 // when looking at a decal at a glancing angle while standing right next to it.
@@ -64,5 +67,14 @@ public:
 // Overlay manager singleton
 //-----------------------------------------------------------------------------
 IOverlayMgr *OverlayMgr();
+
+//-----------------------------------------------------------------------------
+// High-resolution lightmaps (plan §5.5): the overlay vertices whose native lightmap coordinate the renderer may
+// correct. Collect copies every fragment's vertices and names the parent brush face; Apply writes the coordinates the
+// renderer corrected back into the same native vertices.
+//-----------------------------------------------------------------------------
+void Overlay_CollectLightmapFragments( CUtlVector<HlightOverlayFragment> &fragments,
+    CUtlVector<HlightOverlayVertex> &vertices );
+void Overlay_ApplyLightmapFragments( const CUtlVector<HlightOverlayFragment> &fragments );
 
 #endif // OVERLAY_H

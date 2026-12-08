@@ -6,6 +6,8 @@
 
 #include "tier2/fileutils.h"
 #include "tier2/tier2.h"
+#include "materialsystem/imaterialsystem.h"
+#include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "videocfg.h"
 #include "tier1/tier1.h"
 #include "tier1/strtools.h"

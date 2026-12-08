@@ -8,6 +8,7 @@
 
 
 #include "render_pch.h"
+#include "hlight_engine.h"
 #include "gl_lightmap.h"
 #include "view.h"
 #include "gl_cvars.h"
@@ -128,6 +129,9 @@ bool R_CanUseVisibleDLight( int dlight )
 //-----------------------------------------------------------------------------
 static bool AddSingleDynamicLight( dlight_t& dl, SurfaceHandle_t surfID, const Vector &lightOrigin, float perpDistSq, float lightRadiusSq )
 {
+	// §5.5 high-resolution lightmaps: this face accumulated a dynamic light into its native planes.
+	hlight_engine::DynamicLightApplied( MSurf_Index( surfID ) );
+
 	// transform the light into brush local space
 	Vector local;
 	// Spotlight early outs...
@@ -208,6 +212,9 @@ static bool AddSingleDynamicLight( dlight_t& dl, SurfaceHandle_t surfID, const V
 static void AddSingleDynamicLightToBumpLighting( dlight_t& dl, SurfaceHandle_t surfID, 
 	const Vector &lightOrigin, float perpDistSq, float lightRadiusSq, Vector* pBumpBasis, const Vector& luxelBasePosition )
 {
+	// §5.5 high-resolution lightmaps: this face accumulated a dynamic light into its native planes.
+	hlight_engine::DynamicLightApplied( MSurf_Index( surfID ) );
+
 	Vector local;
 	// FIXME: For now, only elights can be spotlights
 	// the lightmap computation could get expensive for spotlights...
@@ -1707,10 +1714,14 @@ void R_BuildLightMapGuts( dlight_t *pLights, SurfaceHandle_t surfID, const matri
 	}
 
 	// add all the dynamic lights
+	// §5.5 high-resolution lightmaps: one native accumulation scope per face; a face that executes no light
+	// publishes zero instead of leaving stale data behind.
+	const bool hlightDynamic = hlight_engine::BeginDynamicFace( surfID, needsLightmap, needsBumpmap );
 	if ( dlightMask && (needsLightmap || needsBumpmap) )
 	{
 		R_AddDynamicLights( pLights, surfID, entityToWorld, needsBumpmap, dlightMask );
 	}
+	hlight_engine::EndDynamicFace( hlightDynamic );
 
 	// Update the texture state
 	UpdateLightmapTextures( surfID, needsBumpmap );

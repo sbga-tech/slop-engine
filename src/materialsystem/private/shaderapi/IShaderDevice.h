@@ -31,22 +31,9 @@ class KeyValues;
 
 //-----------------------------------------------------------------------------
 // Describes how to set the mode
-//-----------------------------------------------------------------------------
-#define SHADER_DISPLAY_MODE_VERSION 1
+// ShaderDisplayMode_t and SHADER_DISPLAY_MODE_VERSION are declared in shaderapi/shareddefs.h, which this file
+// includes through shaderapi/ishaderdynamic.h: the video config the engine and appframework read needs them too.
 
-struct ShaderDisplayMode_t
-{
-	ShaderDisplayMode_t() { memset( this, 0, sizeof(ShaderDisplayMode_t) ); m_nVersion = SHADER_DISPLAY_MODE_VERSION; }
-
-	int m_nVersion;
-	int m_nWidth;					// 0 when running windowed means use desktop resolution
-	int m_nHeight;
-	ImageFormat m_Format;			// use ImageFormats (ignored for windowed mode)
-	int m_nRefreshRateNumerator;	// Refresh rate. Use 0 in numerator + denominator for a default setting.
-	int m_nRefreshRateDenominator;	// Refresh rate = numerator / denominator.
-};
-
-	
 //-----------------------------------------------------------------------------
 // Describes how to set the device
 //-----------------------------------------------------------------------------
