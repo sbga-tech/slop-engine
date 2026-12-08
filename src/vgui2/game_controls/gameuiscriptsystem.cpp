@@ -17,7 +17,8 @@ IScriptVM *GameUIScriptSystemCreate( )
 {
 	IScriptVM	*pScriptVM = NULL;
 
-	ScriptLanguage_t scriptLanguage = SL_LUA;
+	// L4D2's vscript has no Lua or Python VM; its default is Squirrel.
+	ScriptLanguage_t scriptLanguage = SL_DEFAULT;
 
 	if( scriptLanguage != SL_NONE )
 	{
@@ -48,8 +49,6 @@ HSCRIPT GameUIScriptSystemCompile( IScriptVM *pScriptVM, const char *pszScriptNa
 		"",		// SL_NONE
 		".gm",	// SL_GAMEMONKEY
 		".nut",	// SL_SQUIRREL
-		".lua", // SL_LUA
-		".py",  // SL_PYTHON
 	};
 
 	const char *pszVMExtension = pszExtensions[ pScriptVM->GetLanguage() ];
@@ -73,26 +72,19 @@ HSCRIPT GameUIScriptSystemCompile( IScriptVM *pScriptVM, const char *pszScriptNa
 	const char *pBase;
 	CUtlBuffer bufferScript;
 
-	if ( pScriptVM->GetLanguage() == SL_PYTHON )
+	// L4D2 has no Python VM, so the script source is always read from disk.
+	bool bResult = g_pFullFileSystem->ReadFile( scriptPath, "GAME", bufferScript );
+
+	if( !bResult )
 	{
-		// python auto-loads raw or precompiled modules - don't load data here
-		pBase = NULL;
+		Warning( "Script not found (%s) \n", scriptPath.operator const char *() );
 	}
-	else
+
+	pBase = (const char *) bufferScript.Base();
+
+	if ( !pBase || !*pBase )
 	{
-		bool bResult = g_pFullFileSystem->ReadFile( scriptPath, "GAME", bufferScript );
-
-		if( !bResult )
-		{
-			Warning( "Script not found (%s) \n", scriptPath.operator const char *() );
-		}
-
-		pBase = (const char *) bufferScript.Base();
-
-		if ( !pBase || !*pBase )
-		{
-			return NULL;
-		}
+		return NULL;
 	}
 
 	const char *pszFilename = V_strrchr( scriptPath, '/' );

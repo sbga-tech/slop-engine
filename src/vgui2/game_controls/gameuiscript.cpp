@@ -118,7 +118,7 @@ bool CGameUIScript::SetScript( const char *pszFileName, CGameUIDefinition *pDef 
 		return false;
 	}
 
-	m_Scope = Value.m_hScript;
+	m_Scope = ( HSCRIPT ) Value;
 	// we don't release Value as that would kill m_Scope.
 	
 
@@ -152,7 +152,7 @@ bool CGameUIScript::GetScriptName( )
 
 	m_pScriptVM->Call( ExecuteFuncProc, m_Scope, true, &Return );
 
-	m_Name = Return.m_pszString;
+	m_Name = ( const char * ) Return;
 
 	m_pScriptVM->ReleaseFunction( ExecuteFuncProc );
 	m_pScriptVM->ReleaseValue( Return );
@@ -175,13 +175,13 @@ bool CGameUIScript::GetScriptVersion( )
 
 	m_pScriptVM->Call( ExecuteFuncProc, m_Scope, true, &Return );
 
-	if ( Return.m_type == FIELD_FLOAT )
+	if ( Return.GetType() == FIELD_FLOAT )
 	{
-		m_Version = ( int )Return.m_float;
+		m_Version = ( int )( float ) Return;
 	}
 	else
 	{
-		m_Version = Return.m_int;
+		m_Version = ( int ) Return;
 	}
 
 	m_pScriptVM->ReleaseFunction( ExecuteFuncProc );
@@ -212,7 +212,7 @@ bool CGameUIScript::Execute( KeyValues *pData, KeyValues **ppResult )
 	{
 		m_pScriptVM->ReleaseValue( varParams );
 	}
-	if ( ret == SCRIPT_DONE && varResult.m_type == FIELD_HSCRIPT && ppResult )
+	if ( ret == SCRIPT_DONE && varResult.GetType() == FIELD_HSCRIPT && ppResult )
 	{
 		Assert( !*ppResult );	// storing return value, might overwrite caller's keyvalues
 		*ppResult = CGameUIScriptInterface::ScriptVmKeyValueFromVariant( m_pScriptVM, varResult );

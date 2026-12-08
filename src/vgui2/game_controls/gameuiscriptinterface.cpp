@@ -437,25 +437,25 @@ bool CGameUIScriptInterface::ScriptVmKeyValueToVariant( IScriptVM *pVM, KeyValue
 
 bool CGameUIScriptInterface::ScriptVmStringFromVariant( ScriptVariant_t &varValue, char chScratchBuffer[KV_VARIANT_SCRATCH_BUF_SIZE] )
 {
-	switch ( varValue.m_type )
+	switch ( varValue.GetType() )
 	{
 	case FIELD_INTEGER:
-		Q_snprintf( chScratchBuffer, KV_VARIANT_SCRATCH_BUF_SIZE, "%d", varValue.m_int );
+		Q_snprintf( chScratchBuffer, KV_VARIANT_SCRATCH_BUF_SIZE, "%d", ( int ) varValue );
 		return true;
 	case FIELD_FLOAT:
-		Q_snprintf( chScratchBuffer, KV_VARIANT_SCRATCH_BUF_SIZE, "%f", varValue.m_float );
+		Q_snprintf( chScratchBuffer, KV_VARIANT_SCRATCH_BUF_SIZE, "%f", ( float ) varValue );
 		return true;
 	case FIELD_BOOLEAN:
-		Q_snprintf( chScratchBuffer, KV_VARIANT_SCRATCH_BUF_SIZE, "%d", varValue.m_bool );
+		Q_snprintf( chScratchBuffer, KV_VARIANT_SCRATCH_BUF_SIZE, "%d", ( ( bool ) varValue ) ? 1 : 0 );
 		return true;
 	case FIELD_CHARACTER:
-		Q_snprintf( chScratchBuffer, KV_VARIANT_SCRATCH_BUF_SIZE, "%c", varValue.m_char );
+		Q_snprintf( chScratchBuffer, KV_VARIANT_SCRATCH_BUF_SIZE, "%c", ( char ) varValue );
 		return true;
 	case FIELD_CSTRING:
-		Q_snprintf( chScratchBuffer, KV_VARIANT_SCRATCH_BUF_SIZE, "%s", varValue.m_pszString ? varValue.m_pszString : "" );
+		Q_snprintf( chScratchBuffer, KV_VARIANT_SCRATCH_BUF_SIZE, "%s", ( ( const char * ) varValue ) ? ( const char * ) varValue : "" );
 		return true;
 	default:
-		Warning( "ScriptVmStringFromVariant failed to unpack parameter variant type %d\n", varValue.m_type );
+		Warning( "ScriptVmStringFromVariant failed to unpack parameter variant type %d\n", varValue.GetType() );
 		return false;
 	}
 }
@@ -464,32 +464,32 @@ KeyValues * CGameUIScriptInterface::ScriptVmKeyValueFromVariant( IScriptVM *pVM,
 {
 	KeyValues *val = NULL;
 
-	switch ( varValue.m_type )
+	switch ( varValue.GetType() )
 	{
 	case FIELD_INTEGER:
 		val = new KeyValues( "" );
-		val->SetInt( NULL, varValue.m_int );
+		val->SetInt( NULL, ( int ) varValue );
 		return val;
 	case FIELD_FLOAT:
 		val = new KeyValues( "" );
-		val->SetFloat( NULL, varValue.m_float );
+		val->SetFloat( NULL, ( float ) varValue );
 		return val;
 	case FIELD_BOOLEAN:
 		val = new KeyValues( "" );
-		val->SetInt( NULL, varValue.m_bool ? 1 : 0 );
+		val->SetInt( NULL, ( ( bool ) varValue ) ? 1 : 0 );
 		return val;
 	case FIELD_CHARACTER:
 		val = new KeyValues( "" );
-		val->SetString( NULL, CFmtStr( "%c", varValue.m_char ) );
+		val->SetString( NULL, CFmtStr( "%c", ( char ) varValue ) );
 		return val;
 	case FIELD_CSTRING:
 		val = new KeyValues( "" );
-		val->SetString( NULL, varValue.m_pszString ? varValue.m_pszString : "" );
+		val->SetString( NULL, ( ( const char * ) varValue ) ? ( const char * ) varValue : "" );
 		return val;
 	case FIELD_HSCRIPT:
-		return ScriptTableToKeyValues( pVM, "", varValue.m_hScript );
+		return ScriptTableToKeyValues( pVM, "", ( HSCRIPT ) varValue );
 	default:
-		Warning( "ScriptVmKeyValueFromVariant failed to unpack parameter variant type %d\n", varValue.m_type );
+		Warning( "ScriptVmKeyValueFromVariant failed to unpack parameter variant type %d\n", varValue.GetType() );
 		return NULL;
 	}
 }
@@ -557,9 +557,9 @@ HSCRIPT CGameUIScriptInterface::ScriptTableFromKeyValues( IScriptVM *pVM, KeyVal
 		char const *chNameBuffer = val->GetName();
 #endif
 
-		pVM->SetValue( varTable.m_hScript, chNameBuffer, varValue );
+		pVM->SetValue( ( HSCRIPT ) varTable, chNameBuffer, varValue );
 	}
 
-	return varTable.m_hScript;
+	return ( HSCRIPT ) varTable;
 }
 
