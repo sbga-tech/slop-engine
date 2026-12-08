@@ -1583,6 +1583,12 @@ extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 	CommandLine()->CreateCmdLine( argc, argv );
 #endif
 
+	// Our game directory, unless the caller named one; DetermineDefaultMod keeps its generic default.
+	if ( !CommandLine()->FindParm( "-game" ) )
+	{
+		CommandLine()->AppendParm( "-game", "left4slop2" );
+	}
+
 #if defined (PLATFORM_OSX) || defined (WIN32)
 	// No -dxlevel or +mat_hdr_level allowed in CSGO
 	CommandLine()->RemoveParm( "-dxlevel" );
