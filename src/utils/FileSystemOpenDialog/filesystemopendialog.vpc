@@ -78,6 +78,6 @@ $Project "FileSystemOpenDialog"
 
 	$Folder "Link Libraries"
 	{
-		$File	"$SRCDIR\lib\common\jpeglib.lib"
+		$File	"$SRCDIR\lib\common$PLATSUBDIR\jpeglib.lib"
 	}
 }

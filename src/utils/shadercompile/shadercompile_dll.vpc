@@ -57,9 +57,10 @@ $Project "Shadercompile_dll"
 
 	$Folder	"Link Libraries"
 	{
-		$File	"$SRCDIR\lib\public\tier2.lib"
-		$File	"$SRCDIR\lib\public\vmpi.lib"
+		$File	"$SRCDIR\lib\public$PLATSUBDIR\tier2.lib"
+		$File	"$SRCDIR\lib\public$PLATSUBDIR\vmpi.lib"
 		$File	"$SRCDIR\lib\common\vc8\lzma.lib"
-		$File	"$SRCDIR\thirdparty\libcurl\lib\win32\libcurl.lib"
+		$File	"$SRCDIR\thirdparty\libcurl\lib\win32\libcurl.lib"	[$WIN32]
+		$File	"$SRCDIR\thirdparty\libcurl\lib\win64\libcurl.lib"	[$WIN64]
 	}
 }

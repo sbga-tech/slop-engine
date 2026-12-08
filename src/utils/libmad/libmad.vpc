@@ -14,7 +14,8 @@ $Configuration
 	$Compiler
 	{
 		$AdditionalIncludeDirectories	"msvc++"
-		$PreprocessorDefinitions		"$BASE;FPM_INTEL;HAVE_CONFIG_H;ASO_ZEROCHECK"		
+		$PreprocessorDefinitions		"$BASE;FPM_INTEL;HAVE_CONFIG_H;ASO_ZEROCHECK"	[$WIN32]
+		$PreprocessorDefinitions		"$BASE;FPM_64BIT;HAVE_CONFIG_H;ASO_ZEROCHECK"	[$WIN64]
 		$FloatingPointModel				"Precise (/fp:precise)"
 		$Detect64bitPortabilityIssues	"No"
 		$CompileAs						"Compile as C Code (/TC)"

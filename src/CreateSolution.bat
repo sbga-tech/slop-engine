@@ -1,2 +1,2 @@
-devtools\bin\vpc.exe /csgo +csgo_partner /nop4add /mksln csgo_partner.sln
+devtools\bin\vpc.exe /l4d2 /win64 +l4d2 /mksln l4d2.sln
 pause

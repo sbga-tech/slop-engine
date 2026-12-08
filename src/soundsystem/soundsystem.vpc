@@ -59,9 +59,7 @@ $Project "Soundsystem"
 	$Folder	"Link Libraries"
 	{
 		$Lib	soundsystem_lowlevel	[$WIN32]
-		$File	"$SRCDIR\dx9sdk\lib\dsound.lib"
-		$File	"$SRCDIR\dx9sdk\lib\dxguid.lib"
-		$File	"$SRCDIR\lib\public\mathlib.lib"
-		$File	"$SRCDIR\lib\public\tier2.lib"
+		$File	"$SRCDIR\lib\public$PLATSUBDIR\mathlib.lib"
+		$File	"$SRCDIR\lib\public$PLATSUBDIR\tier2.lib"
 	}
 }

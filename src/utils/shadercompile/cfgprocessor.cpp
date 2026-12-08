@@ -78,8 +78,7 @@ void OutputF( FILE *f, char const *szFmt, ... )
 //
 //////////////////////////////////////////////////////////////////////////
 
-#define _SILENCE_STDEXT_HASH_DEPRECATION_WARNINGS
-#include <hash_map>
+#include <unordered_map>
 #include <map>
 #include <set>
 #include <vector>
@@ -145,7 +144,7 @@ V const & QuickMap< K, V >::GetLessOrEq( K &k, V const &v ) const
 	return it->second;
 }
 
-class QuickStrIdx : private stdext::hash_map < std::string, int >
+class QuickStrIdx : private std::unordered_map < std::string, int >
 {
 public:
 	void Append( char const *szName, int idx ) { insert( value_type( szName, idx ) ); };

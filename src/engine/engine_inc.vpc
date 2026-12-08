@@ -1267,8 +1267,6 @@ $Project $EPROJ
 		$Lib	"$LIBCOMMON\bzip2"					[$POSIX]
 		$Lib	"$LIBCOMMON\jpeglib" [$WINDOWS || $OSXALL || ($LINUX && !$DEDICATED)]
 
-		$File	"$SRCDIR\dx9sdk\Lib$PLATSUBDIR\dsound.lib"		[$WINDOWS]
-		$File	"$SRCDIR\dx9sdk\Lib$PLATSUBDIR\dxguid.lib"		[$WINDOWS]
 
 		$LibExternal	libprotobuf [!$VS2013 && !$VS2015]
 		$LibExternal	$LIBPUBLIC\2013\libprotobuf [$VS2013]

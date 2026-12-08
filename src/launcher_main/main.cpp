@@ -1007,6 +1007,15 @@ int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdL
 	if ( strstr( lpCmdLine, "-perfectworld" ) )
 		g_bRunningPerfectWorld = true;
 
+	// Our game directory, unless the caller named one: launcher.dll keeps its generic default (§5.7, §11.13).
+	static char szGameCmdLine[ 4096 ];
+	if ( !strstr( lpCmdLine, "-game" ) )
+	{
+		_snprintf( szGameCmdLine, sizeof( szGameCmdLine ), "%s -game left4slop2", lpCmdLine );
+		szGameCmdLine[ sizeof( szGameCmdLine ) - 1 ] = '\0';
+		lpCmdLine = szGameCmdLine;
+	}
+
 	// Use the .EXE name to determine the root directory (Unicode only!)
 	wchar_t wchModuleName[ MAX_PATH ] = {};
 	DWORD dwModuleFileNameResult = GetModuleFileNameW( hInstance, wchModuleName, MAX_PATH );

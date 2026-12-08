@@ -11,7 +11,7 @@ $Macro OUTBINDIR	"$SRCDIR\..\game"
 // Renames will not work.
 $Macro OUTBINNAME	"default"
 $Macro OUTBINNAME	"csgo"	[$WIN32]
-$Macro OUTBINNAME	"csgo_win64"	[$WIN64]
+$Macro OUTBINNAME	"left4slop2_win64"	[$WIN64]
 $Macro OUTBINNAME	"csgo_osx" [$OSX32]
 $Macro OUTBINNAME	"csgo_osx64" [$OSX64]
 $Macro OUTBINNAME	"csgo_linux" [$LINUX32]
@@ -117,7 +117,7 @@ $Configuration
 									"if exist $(TargetDir)$(TargetName).map copy $(TargetDir)$(TargetName).map $OUTBINDIR\$OUTBINNAME.map" "\n" \
 									"if exist $(TargetDir)$(TargetName).pdb copy $(TargetDir)$(TargetName).pdb $OUTBINDIR\$OUTBINNAME.pdb" "\n" \
 									"call $SRCDIR\vpc_scripts\valve_p4_edit.cmd $OUTBINDIR\$OUTBINNAME.dat $SRCDIR" "\n"								\
-									"$OUTBINDIR\bin\newdat $OUTBINDIR\$OUTBINNAME.exe" "\n"					\
+									"$OUTBINDIR\bin$PLATSUBDIR\newdat $OUTBINDIR\$OUTBINNAME.exe" "\n"					\
 									"goto BuildEventOK" "\n" \
 									":BuildEventFailed" "\n" \
 									"echo *** ERROR! PostBuildStep FAILED for $(ProjectName)! EXE or DLL is probably running. ***" "\n" \

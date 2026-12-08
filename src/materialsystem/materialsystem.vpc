@@ -140,7 +140,6 @@ $Configuration "Release"
 	$Linker [$WINDOWS]
 	{
 		$AdditionalDependencies			"$BASE"
-		$AdditionalDependencies			"$BASE d3dx9.lib"			[!$GL]
 	}
 
 	$Linker [$X360]

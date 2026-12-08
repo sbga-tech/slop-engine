@@ -727,7 +727,7 @@ static void FlushCombos( size_t *pnTotalFlushedSize, CUtlBuffer *pDynamicComboBu
 		// Nothing to do here
 		return;
 
-	size_t nCompressedSize;
+	unsigned int nCompressedSize;
 	uint8 *pCompressedShader = LZMA_Compress( reinterpret_cast<uint8 *> ( pDynamicComboBuffer->Base() ),
 											  pDynamicComboBuffer->TellPut(),
 											  &nCompressedSize );
@@ -1530,7 +1530,7 @@ void CWorkerAccumState < TMutexType > ::PrepareSubProcess( SubProcess **ppSp, Su
 		pSp = new SubProcess;
 		m_lpSubProcessInfo.Set( pSp );
 
-		pSp->dwSvcThreadId = ThreadGetCurrentId();
+		pSp->dwSvcThreadId = ( DWORD )ThreadGetCurrentId();
 
 		char chBaseNameBuffer[0x30];
 		sprintf( chBaseNameBuffer, "SHCMPL_SUB_%08X_%I64X_%08X", pSp->dwSvcThreadId, time( NULL ), GetCurrentProcessId() );

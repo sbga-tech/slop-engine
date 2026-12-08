@@ -18,6 +18,10 @@
 #include "color.h"
 
 #include <ctype.h>
+#ifdef __cplusplus
+// Parsed before the is* names are poisoned further down, so that a later <cctype> include still finds them.
+#include <cctype>
+#endif
 #if POSIX
 #include <wchar.h>
 #include <math.h>
