@@ -216,12 +216,12 @@ void CBaseAchievement::IncrementCount()
 		}
 
 		// if this achievement's progress should be stored in Steam, set the steam stat for it
-		if ( StoreProgressInSteam() && steamapicontext->SteamUserStats() )
+		if ( StoreProgressInSteam() && SteamUserStats() )
 		{
 			// Set the Steam stat with the same name as the achievement.  Only cached locally until we upload it.
 			char pszProgressName[1024];
 			Q_snprintf( pszProgressName, 1024, "%s_STAT", GetName() );
-			bool bRet = steamapicontext->SteamUserStats()->SetStat( pszProgressName, m_iCount );
+			bool bRet = SteamUserStats()->SetStat( pszProgressName, m_iCount );
 			if ( !bRet )
 			{
 				DevMsg( "ISteamUserStats::GetStat failed to set progress value in Steam for achievement %s\n", pszProgressName );
@@ -335,7 +335,7 @@ void CBaseAchievement::EvaluateIsAlreadyAchieved()
 	// Check platform specific data to determine status of completed achievements.
 #if !defined(NO_STEAM)
 	bool bAchieved;
-	steamapicontext->SteamUserStats()->GetAchievement( GetName(), &bAchieved );
+	SteamUserStats()->GetAchievement( GetName(), &bAchieved );
 	SetAchieved( bAchieved );
 	// Handled in CAchievementMgr::UserConnected on X360
 #endif

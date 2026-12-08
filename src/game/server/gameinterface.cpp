@@ -144,16 +144,6 @@ extern IParticleSystemQuery *g_pParticleSystemQuery;
 
 extern ConVar commentary;
 
-// this context is not available on dedicated servers
-// WARNING! always check if interfaces are available before using
-static CSteamAPIContext s_SteamAPIContext;	
-CSteamAPIContext *steamapicontext = &s_SteamAPIContext;
-
-// this context is not available on a pure client connected to a remote server.
-// WARNING! always check if interfaces are available before using
-static CSteamGameServerAPIContext s_SteamGameServerAPIContext;
-CSteamGameServerAPIContext *steamgameserverapicontext = &s_SteamGameServerAPIContext;
-
 
 IUploadGameStats *gamestatsuploader = NULL;
 
@@ -726,13 +716,7 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 	if ( cvar == NULL )
 		return false;
 
-#if !defined( SWDS ) && !defined( _X360 )
-	SteamAPI_InitSafe();
-	s_SteamAPIContext.Init();
-#endif
-#ifndef _X360
-	s_SteamGameServerAPIContext.Init();
-#endif
+	// Steam (client and game server) is brought up by the engine; the game DLL only uses the accessors.
 
 	COM_TimestampedLog( "Factories - Start" );
 
@@ -1013,8 +997,6 @@ void CServerGameDLL::DLLShutdown( void )
 
 	ServerDemoSystem_Shutdown();
 
-	s_SteamAPIContext.Clear(); // Steam API context shutdown
-	s_SteamGameServerAPIContext.Clear();
 #ifndef NO_STEAM	
 	// SteamAPI_Shutdown(); << Steam shutdown is controlled by engine
 #endif

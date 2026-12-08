@@ -27,11 +27,12 @@ class CServerGameClients : public IServerGameClients
 public:
 	virtual bool			ClientConnect( edict_t *pEntity, char const* pszName, char const* pszAddress, char *reject, int maxrejectlen );
 	virtual void			ClientActive( edict_t *pEntity, bool bLoadGame );
+	virtual void			ClientFullyConnect( edict_t *pEntity );
 	virtual void			ClientDisconnect( edict_t *pEntity );
 	virtual void			ClientPutInServer( edict_t *pEntity, const char *playername );
 	virtual void			ClientCommand( edict_t *pEntity, const CCommand &args );
 	virtual void			ClientSettingsChanged( edict_t *pEntity );
-	virtual void			ClientSetupVisibility( edict_t *pViewEntity, edict_t *pClient, unsigned char *pvs, int pvssize );
+	virtual void			ClientSetupVisibility( EnginePVSContext_t *pEnginePVSContext, edict_t *pViewEntity, edict_t *pClient, unsigned char *pvs, int pvssize );
 	virtual float			ProcessUsercmds( edict_t *player, bf_read *buf, int numcmds, int totalcmds,
 								int dropped_packets, bool ignore, bool paused );
 	// Player is running a command
@@ -51,12 +52,17 @@ public:
 	// TERROR: A player sent a voice packet
 	virtual void			ClientVoice( edict_t *pEdict );
 
-	virtual void			NetworkIDValidated( const char *pszUserName, const char *pszNetworkID );
+	virtual void			NetworkIDValidated( const char *pszUserName, const char *pszNetworkID, CSteamID steamID );
 	virtual int				GetMaxSplitscreenPlayers();
 	virtual int				GetMaxHumanPlayers();
 
 	// The client has submitted a keyvalues command
 	virtual void			ClientCommandKeyValues( edict_t *pEntity, KeyValues *pKeyValues );
+
+	// 2019 slots this game has no use for: replay is off, tournament names and svc user messages are CS-specific
+	virtual bool			ClientReplayEvent( edict_t *pEntity, const ClientReplayEventParams_t &params );
+	virtual const char		*ClientNameHandler( uint64 xuid, const char *pchName );
+	virtual void			ClientSvcUserMessage( edict_t *pEntity, int nType, int nPassthrough, uint32 cbSize, const void *pvBuffer );
 };
 
 
@@ -119,7 +125,7 @@ public:
 	virtual void			InvalidateMdlCache();
 
 	// Called to apply lobby settings to a dedicated server
-	virtual void			ApplyGameSettings( KeyValues *pKV );
+	virtual bool			ApplyGameSettings( KeyValues *pKV );
 
 	virtual void			GetMatchmakingTags( char *buf, size_t bufSize );
 
@@ -128,6 +134,30 @@ public:
 	virtual void			GenerateLumpFileName( const char *bspfilename, char *lumpfilename, int iBufferSize, int iIndex );
 
 	virtual void			GetMatchmakingGameData( char *buf, size_t bufSize );
+
+	// 2019 slots: Steam auth, GC, UGC and GOTV. The two that carry real work are ported; the rest are inert.
+	virtual bool			ShouldPreferSteamAuth( void );
+	virtual bool			ShouldAllowDirectConnect( void );
+	virtual bool			FriendsReqdForDirectConnect( void );
+	virtual bool			IsLoadTestServer( void );
+	virtual bool			IsValveDS( void );
+	virtual KeyValues		*GetExtendedServerInfoForNewClient( void );
+	virtual void			UpdateGCInformation( void );
+	virtual bool			ReportGCQueuedMatchStart( int32 iReservationStage, uint32 *puiConfirmedAccounts, int numConfirmedAccounts );
+	virtual PublishedFileId_t GetUGCMapFileID( const char *szMapPath );
+	virtual bool			HasPendingMapDownloads( void ) const;
+	virtual void			UpdateUGCMap( PublishedFileId_t id );
+	virtual EncryptedMessageKeyType_t GetMessageEncryptionKey( INetMessage *pMessage );
+	virtual bool			ShouldHoldGameServerReservation( float flTimeElapsedWithoutClients );
+	virtual void			OnPureServerFileValidationFailure( edict_t *edictClient, const char *path, const char *fileName, uint32 crc, int32 hashType, int32 len, int packNumber, int packFileID );
+	virtual void			PrecacheParticleSystemFile( const char *pParticleSystemFile );
+	virtual void			GameServerSteamAPIActivated( bool bActive );
+	virtual char const		*ClientConnectionValidatePreNetChan( bool bGameServer, char const *adr, int nAuthProtocol, uint64 ullSteamID );
+	virtual void			OnEngineClientNetworkEvent( edict_t *edictClient, uint64 ullSteamID, int nEventType, void *pvParam );
+	virtual void			EngineGotvSyncPacket( const CEngineGotvSyncPacket *pPkt );
+	virtual bool			OnEngineClientProxiedRedirect( uint64 ullClient, const char *adrProxiedRedirect, const char *adrRegular );
+	virtual bool			LogForHTTPListeners( const char *szLogLine );
+	virtual bool			ValidateAndAddActiveCaster( const CSteamID &steamID, bool bAdd );
 
 			void			LoadMessageOfTheDay();
 
@@ -208,14 +238,15 @@ EXPOSE_SINGLE_INTERFACE( CServerGameTags, IServerGameTags, INTERFACEVERSION_SERV
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CSteam3Server : public CSteamGameServerAPIContext
+// The Steamworks game server interfaces are global accessors in SDK 1.65; this only tracks whether
+// the game server side has been brought up for this level.
+class CSteam3Server
 {
 public:
 	CSteam3Server();
 
 	void Shutdown( void )
 	{
-		Clear();
 		m_bInitialized = false;
 	}
 
@@ -223,13 +254,16 @@ public:
 	{
 		if ( !m_bInitialized )
 		{
-			Init();
 			m_bInitialized = true;
 			return true;
 		}
 
 		return false;
 	}
+
+	ISteamGameServer *SteamGameServer( void )				{ return ::SteamGameServer(); }
+	ISteamGameServerStats *SteamGameServerStats( void )	{ return ::SteamGameServerStats(); }
+	ISteamUtils *SteamGameServerUtils( void )				{ return ::SteamGameServerUtils(); }
 
 private:
 	bool	m_bInitialized;

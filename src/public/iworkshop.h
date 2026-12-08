@@ -10,7 +10,7 @@
 #pragma once
 #endif
 
-#include "../engine/ugc_workshop_manager.h" // FIXME: Clean this up!
+class IWorkshopManager; // the engine side lives in engine/workshop.h, which includes this header
 #include "appframework/iappsystem.h"
 
 #define NUM_SERVER_WORKSHOP_ITEMS	4	// FIXME: Move

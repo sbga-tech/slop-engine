@@ -40,7 +40,6 @@ extern IFileSystem	*filesystem;
 #define THUMBNAIL_SMALL_HEIGHT 144
 
 #if !defined( NO_STEAM )
-extern CSteamAPIContext	*steamapicontext; // available on game clients
 #endif // !NO_STEAM
 
 #if !defined( NO_STEAM ) && !defined ( _PS3 )
@@ -58,7 +57,7 @@ ConVar cl_remove_old_ugc_downloads( "cl_remove_old_ugc_downloads", "1", FCVAR_RE
 //-----------------------------------------------------------------------------
 ISteamRemoteStorage *GetISteamRemoteStorage()
 {
-	return ( steamapicontext != NULL ) ? steamapicontext->SteamRemoteStorage() : NULL;
+	return SteamRemoteStorage();
 }
 
 //-----------------------------------------------------------------------------

@@ -4672,7 +4672,7 @@ protected:
 		static const char *s_szEvents[] = { "finale_win" };
 		m_pszEventNames = s_szEvents;
 		m_iNumEvents = ARRAYSIZE( s_szEvents );
-		m_bSubscribedFromFreeWeekend = steamapicontext && steamapicontext->SteamApps() && steamapicontext->SteamApps()->BIsSubscribedFromFreeWeekend();
+		m_bSubscribedFromFreeWeekend = SteamApps() && SteamApps()->BIsSubscribedFromFreeWeekend();
 	}
 
 	//-----------------------------------------------------------------------------
@@ -4731,7 +4731,7 @@ protected:
 		m_iNumEvents = ARRAYSIZE( s_szEvents );
 
 		// Check for ownership of the appid assigned to the free Christmas download
-		m_bFreeChristmasPlayer = steamapicontext && steamapicontext->SteamApps() && steamapicontext->SteamApps()->BIsSubscribedApp( 271840 );
+		m_bFreeChristmasPlayer = SteamApps() && SteamApps()->BIsSubscribedApp( 271840 );
 
 		// for testing
 		if ( m_bFreeChristmasPlayer )

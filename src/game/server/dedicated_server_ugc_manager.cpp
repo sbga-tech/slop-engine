@@ -24,11 +24,11 @@ const char* GetApiBaseUrl( void )
 {
 	return "https://api.steampowered.com";
 	/*
-	if ( steamapicontext && steamapicontext->SteamUtils() )
+	if ( SteamUtils() )
 	{
-		if ( steamapicontext->SteamUtils()->GetConnectedUniverse() == k_EUniverseBeta )
+		if ( SteamUtils()->GetConnectedUniverse() == k_EUniverseBeta )
 			return "https://api-beta.steampowered.com";
-		else if ( steamapicontext->SteamUtils()->GetConnectedUniverse() == k_EUniversePublic )
+		else if ( SteamUtils()->GetConnectedUniverse() == k_EUniversePublic )
 			return "https://api.steampowered.com";
 	}
 
@@ -91,7 +91,7 @@ CON_COMMAND( host_workshop_map, "Get the latest version of the map and host it o
 
 	// HACK: Need to load a map for steam server api to be available and download maps... peeling out the init code 
 	// would be better, but loading dust works for now.
-	if ( !steamgameserverapicontext || !steamgameserverapicontext->SteamHTTP() )
+	if ( !SteamGameServer() || !SteamGameServerHTTP() )
 		engine->ServerCommand( CFmtStr( "map de_dust server_is_unavailable\n" ).Access() );
 
 	DedicatedServerWorkshop().HostWorkshopMap( id );
@@ -117,7 +117,7 @@ CON_COMMAND( host_workshop_collection, "Get the latest version of maps in a work
 
 	// HACK: Need to load a map for steam server api to be available and download maps... peeling out the init code 
 	// would be better, but loading dust works for now.
-	if ( !steamgameserverapicontext || !steamgameserverapicontext->SteamHTTP() )
+	if ( !SteamGameServer() || !SteamGameServerHTTP() )
 		engine->ServerCommand( CFmtStr( "map de_dust server_is_unavailable\n" ).Access() );
 
 	DedicatedServerWorkshop().HostWorkshopMapCollection( id );
@@ -431,7 +431,7 @@ void CDedicatedServerWorkshopManager::Update( void )
 	if ( !m_bFoundAuthKey )
 		return;
 
-	if ( steamgameserverapicontext == NULL )
+	if ( SteamGameServer() == NULL )
 		return;
 
 	UpdatePublishedFileInfoRequests();
@@ -910,7 +910,7 @@ void CDedicatedServerWorkshopManager::OnFileDownloaded( const DedicatedServerUGC
 
 bool CDedicatedServerWorkshopManager::HasPendingMapDownloads( void ) const
 {
-	if ( !steamgameserverapicontext || !steamgameserverapicontext->SteamHTTP() || !steamgameserverapicontext->SteamGameServer() || !steamgameserverapicontext->SteamGameServer()->BLoggedOn() || (engine->GetGameServerSteamID() && engine->GetGameServerSteamID()->GetEAccountType() == k_EAccountTypeInvalid) )
+	if ( !SteamGameServer() || !SteamGameServerHTTP() || !SteamGameServer() || !SteamGameServer()->BLoggedOn() || (engine->GetGameServerSteamID() && engine->GetGameServerSteamID()->GetEAccountType() == k_EAccountTypeInvalid) )
 		return false;
 	
 	// TODO: Timeouts, errors 
@@ -1064,9 +1064,9 @@ void CStreamingUGCDownloader::Cleanup( void )
 		filesystem->RemoveFile( m_szTempFileName );
 	}
 
-	if ( steamgameserverapicontext )
+	if ( SteamGameServer() )
 	{
-		ISteamHTTP *pHTTP = steamgameserverapicontext->SteamHTTP();
+		ISteamHTTP *pHTTP = SteamGameServerHTTP();
 		if ( pHTTP && m_bHTTPRequestPending )
 		{
 			if ( sv_debug_ugc_downloads.GetBool() )
@@ -1125,11 +1125,11 @@ void CStreamingUGCDownloader::StartFileDownload( const DedicatedServerUGCFileInf
 
 void CStreamingUGCDownloader::HTTPRequestPartialContent( uint32 rangeStart, uint32 rangeEnd )
 {
-	Assert( steamgameserverapicontext );
-	if ( steamgameserverapicontext == NULL )
+	Assert( SteamGameServer() );
+	if ( SteamGameServer() == NULL )
 		return;
 
-	ISteamHTTP *pHTTP = steamgameserverapicontext->SteamHTTP();
+	ISteamHTTP *pHTTP = SteamGameServerHTTP();
 	Assert( pHTTP );
 	if ( !pHTTP ) 
 		return;
@@ -1152,11 +1152,11 @@ void CStreamingUGCDownloader::HTTPRequestPartialContent( uint32 rangeStart, uint
 
 void CStreamingUGCDownloader::OnHTTPRequestComplete( HTTPRequestCompleted_t *arg, bool bFailed )
 {
-	Assert( steamgameserverapicontext );
-	if ( steamgameserverapicontext == NULL )
+	Assert( SteamGameServer() );
+	if ( SteamGameServer() == NULL )
 		return;
 
-	ISteamHTTP *pHTTP = steamgameserverapicontext->SteamHTTP();
+	ISteamHTTP *pHTTP = SteamGameServerHTTP();
 	Assert( pHTTP );
 	if ( !pHTTP ) 
 		return;
@@ -1191,11 +1191,11 @@ void CStreamingUGCDownloader::OnHTTPRequestComplete( HTTPRequestCompleted_t *arg
 
 void CStreamingUGCDownloader::Update( void )
 {
-	Assert( steamgameserverapicontext );
-	if ( steamgameserverapicontext == NULL )
+	Assert( SteamGameServer() );
+	if ( SteamGameServer() == NULL )
 		return;
 
-	ISteamHTTP *pHTTP = steamgameserverapicontext->SteamHTTP();
+	ISteamHTTP *pHTTP = SteamGameServerHTTP();
 	Assert( pHTTP );
 	if ( !pHTTP ) 
 		return;
@@ -1327,9 +1327,9 @@ CBaseWorkshopHTTPRequest::CBaseWorkshopHTTPRequest( const CUtlVector<PublishedFi
 
 CBaseWorkshopHTTPRequest::~CBaseWorkshopHTTPRequest()
 {
-	if ( steamgameserverapicontext )
+	if ( SteamGameServer() )
 	{
-		ISteamHTTP *pHTTP = steamgameserverapicontext->SteamHTTP();
+		ISteamHTTP *pHTTP = SteamGameServerHTTP();
 		if ( pHTTP && m_handle != INVALID_HTTPREQUEST_HANDLE )
 		{
 			pHTTP->ReleaseHTTPRequest( m_handle );
@@ -1344,7 +1344,7 @@ void CBaseWorkshopHTTPRequest::OnHTTPRequestComplete( HTTPRequestCompleted_t *ar
 	m_bFinished = true;
 	m_lastHTTPResult = arg->m_eStatusCode;
 
-	ISteamHTTP *pHTTP = steamgameserverapicontext->SteamHTTP();
+	ISteamHTTP *pHTTP = SteamGameServerHTTP();
 
 	if ( arg->m_bRequestSuccessful == false )
 	{
@@ -1406,11 +1406,11 @@ CPublishedFileInfoHTTPRequest::~CPublishedFileInfoHTTPRequest()
 
 HTTPRequestHandle CPublishedFileInfoHTTPRequest::CreateHTTPRequest( const char* szAuthKey ) 
 {
-	if ( steamgameserverapicontext && steamgameserverapicontext->SteamHTTP() )
+	if ( SteamHTTP() )
 	{
 		CFmtStr strItemCount( "%d", m_vecItemsQueried.Count() ); 
 		CFmtStr strUrl( "%s/Service/PublishedFile/GetDetails/v1/", GetApiBaseUrl() );
-		ISteamHTTP *pHTTP = steamgameserverapicontext->SteamHTTP();
+		ISteamHTTP *pHTTP = SteamGameServerHTTP();
 		m_handle = pHTTP->CreateHTTPRequest( k_EHTTPMethodGET, strUrl.Get() );
 		pHTTP->SetHTTPRequestGetOrPostParameter( m_handle, "format", "vdf" );
 		FOR_EACH_VEC( m_vecItemsQueried, i )
@@ -1468,11 +1468,11 @@ CCollectionInfoHTTPRequest::~CCollectionInfoHTTPRequest()
 
 HTTPRequestHandle CCollectionInfoHTTPRequest::CreateHTTPRequest( const char* szAuthKey /*= NULL */ ) 
 {
-	if ( steamgameserverapicontext && steamgameserverapicontext->SteamHTTP() )
+	if ( SteamHTTP() )
 	{
 		CFmtStr strItemCount( "%d", m_vecItemsQueried.Count() ); 
 		CFmtStr strUrl( "%s/ISteamRemoteStorage/GetCollectionDetails/v0001/", GetApiBaseUrl() );
-		ISteamHTTP *pHTTP = steamgameserverapicontext->SteamHTTP();
+		ISteamHTTP *pHTTP = SteamGameServerHTTP();
 		m_handle = pHTTP->CreateHTTPRequest( k_EHTTPMethodPOST, strUrl );
 		pHTTP->SetHTTPRequestGetOrPostParameter( m_handle, "format", "vdf" );
 		pHTTP->SetHTTPRequestGetOrPostParameter( m_handle, "collectioncount", strItemCount.Access() );

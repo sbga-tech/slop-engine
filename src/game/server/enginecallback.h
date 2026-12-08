@@ -52,8 +52,6 @@ extern IServerEngineTools		*serverenginetools;
 extern IServerFoundry			*serverfoundry;
 extern IXboxSystem				*xboxsystem; // 360 only
 extern IScriptManager			*scriptmanager;
-extern CSteamAPIContext			*steamapicontext; // available on game clients
-extern CSteamGameServerAPIContext *steamgameserverapicontext; //available on game servers
 
 #ifdef INFESTED_DLL
 class IASW_Mission_Chooser;

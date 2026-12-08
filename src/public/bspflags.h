@@ -155,4 +155,24 @@
 // UNDONE: Not used yet / may be deleted
 #define	MASK_DEADSOLID				(CONTENTS_SOLID|CONTENTS_PLAYERCLIP|CONTENTS_WINDOW|CONTENTS_GRATE)
 
+// L4D2 contents bits. 2019 reuses the same bits for its own names; the game only ever tests these.
+#define	CONTENTS_CURRENT_0		0x40000
+#define	CONTENTS_CURRENT_90		0x80000
+#define	CONTENTS_CURRENT_180	0x100000
+#define	CONTENTS_CURRENT_270	0x200000
+#define	CONTENTS_CURRENT_UP		0x400000
+#define	CONTENTS_CURRENT_DOWN	0x800000
+#define CONTENTS_PZ				0x80000000	// this is a player controlled zombie
+
+// -----------------------------------------------------
+// spatial content masks - used for spatial queries (traceline,etc.)
+// -----------------------------------------------------
+// L4D: different teams have different solid masks, so renaming this mask keeps a merge from picking the wrong one
+#define	MASK_DEFAULTPLAYERSOLID			(CONTENTS_SOLID|CONTENTS_MOVEABLE|CONTENTS_PLAYERCLIP|CONTENTS_WINDOW|CONTENTS_MONSTER|CONTENTS_GRATE)
+// everything normally solid for player movement, except monsters (world+brush only)
+#define MASK_DEFAULTPLAYERSOLID_BRUSHONLY	(CONTENTS_SOLID|CONTENTS_MOVEABLE|CONTENTS_WINDOW|CONTENTS_PLAYERCLIP|CONTENTS_GRATE)
+// UNDONE: This is untested, any moving water
+// HACK: We need another CONTENTS_ type but cannot increase the bitmask size.  We're leaning on CONTENTS_CURRENT_UP and so removing from this mask
+#define MASK_CURRENT				(CONTENTS_CURRENT_0|CONTENTS_CURRENT_90|CONTENTS_CURRENT_180|CONTENTS_CURRENT_270|/*CONTENTS_CURRENT_UP|*/CONTENTS_CURRENT_DOWN)
+
 #endif // BSPFLAGS_H

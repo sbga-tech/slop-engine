@@ -511,10 +511,10 @@ void CAchievementMgr::UserConnected( int nUserSlot )
 	if ( IsPC() )
 	{
 		// ASSERT( STEAM_PLAYER_SLOT == nUserSlot )
-		if ( steamapicontext->SteamUserStats() )
+		if ( SteamUserStats() )
 		{
 			// request stat download; will get called back at OnUserStatsReceived when complete
-			steamapicontext->SteamUserStats()->RequestCurrentStats();
+			SteamUserStats()->RequestCurrentStats();
 		}
 
 		m_bUserSlotActive[STEAM_PLAYER_SLOT] = true;
@@ -630,11 +630,11 @@ void CAchievementMgr::UploadUserData( int nUserSlot )
 #ifdef CLIENT_DLL
 	if ( IsPC() && ( nUserSlot == STEAM_PLAYER_SLOT ) )
 	{
-		if ( steamapicontext->SteamUserStats() )
+		if ( SteamUserStats() )
 		{
 			// Upload current Steam client achievements & stats state to Steam.  Will get called back at OnUserStatsStored when complete.
 			// Only values previously set via SteamUserStats() get uploaded
-			steamapicontext->SteamUserStats()->StoreStats();
+			SteamUserStats()->StoreStats();
 			m_flTimeLastUpload = Plat_FloatTime();
 		}
 	}
@@ -751,11 +751,11 @@ void CAchievementMgr::AwardAchievement( int iAchievementID, int nUserSlot )
 
 	if ( IsPC() )
 	{		
-		if ( steamapicontext->SteamUserStats() )
+		if ( SteamUserStats() )
 		{
 			VPROF_BUDGET( "AwardAchievement", VPROF_BUDGETGROUP_STEAM );
 			// set this achieved in the Steam client
-			bool bRet = steamapicontext->SteamUserStats()->SetAchievement( pAchievement->GetName() );
+			bool bRet = SteamUserStats()->SetAchievement( pAchievement->GetName() );
 			if ( bRet )
 			{
 				// upload achievement to steam
@@ -919,7 +919,7 @@ bool CAchievementMgr::CheckAchievementsEnabled( )
 			// Cheats get turned on automatically if you run with -dev which many people do internally, so allow cheats if developer is turned on and we're not running
 			// on Steam public
 #ifdef CLIENT_DLL
-			if ( ( developer.GetInt() == 0 ) || !steamapicontext->SteamUtils() || ( k_EUniversePublic == steamapicontext->SteamUtils()->GetConnectedUniverse() ) )
+			if ( ( developer.GetInt() == 0 ) || !SteamUtils() || ( k_EUniversePublic == SteamUtils()->GetConnectedUniverse() ) )
 #else
 			if ( developer.GetInt() == 0 )
 #endif
@@ -960,7 +960,7 @@ bool CalcPlayersOnFriendsList( int iMinFriends )
 
 	if ( IsPC() )
 	{
-		if ( !steamapicontext->SteamFriends() || !steamapicontext->SteamUtils() || !g_pGameRules->IsMultiplayer() )
+		if ( !SteamFriends() || !SteamUtils() || !g_pGameRules->IsMultiplayer() )
 			return false;
 	}
 	else if ( IsX360() )
@@ -993,7 +993,7 @@ bool CalcPlayersOnFriendsList( int iMinFriends )
 				continue;
 #else
 			// check and see if they're on the local player's friends list
-			if ( !steamapicontext->SteamFriends()->HasFriend( pi.xuid, /*k_EFriendFlagImmediate*/ 0x04 ) )
+			if ( !SteamFriends()->HasFriend( pi.xuid, /*k_EFriendFlagImmediate*/ 0x04 ) )
 				continue;
 #endif
 
@@ -1020,16 +1020,16 @@ bool CalcHasNumClanPlayers( int iClanTeammates )
 		if ( CalcPlayerCount()-1 < iClanTeammates )
 			return false;
 
-		if ( !steamapicontext->SteamFriends() || !steamapicontext->SteamUtils() || !g_pGameRules->IsMultiplayer() )
+		if ( !SteamFriends() || !SteamUtils() || !g_pGameRules->IsMultiplayer() )
 			return false;
 
 		// determine local player team
 		int iLocalPlayerIndex =  GetLocalPlayerIndex();
 
-		for ( int iClan = 0; iClan < steamapicontext->SteamFriends()->GetClanCount(); iClan++ )
+		for ( int iClan = 0; iClan < SteamFriends()->GetClanCount(); iClan++ )
 		{
 			int iClanMembersOnTeam = 0;
-			CSteamID clanID = steamapicontext->SteamFriends()->GetClanByIndex( iClan );
+			CSteamID clanID = SteamFriends()->GetClanByIndex( iClan );
 			// enumerate all players
 			for( int iPlayerIndex = 1 ; iPlayerIndex <= MAX_PLAYERS; iPlayerIndex++ )
 			{
@@ -1039,8 +1039,8 @@ bool CalcHasNumClanPlayers( int iClanTeammates )
 					if ( engine->GetPlayerInfo( iPlayerIndex, &pi ) && ( pi.friendsID ) )
 					{	
 						// check and see if they're on the local player's friends list
-						CSteamID steamID( pi.friendsID, 1, steamapicontext->SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
-						if ( steamapicontext->SteamFriends()->IsUserInSource( steamID, clanID ) )
+						CSteamID steamID( pi.friendsID, 1, SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
+						if ( SteamFriends()->IsUserInSource( steamID, clanID ) )
 						{
 							iClanMembersOnTeam++;
 							if ( iClanMembersOnTeam == iClanTeammates )
@@ -1130,10 +1130,10 @@ void CAchievementMgr::ResetAchievements()
 		CBaseAchievement *pAchievement = m_mapAchievement[STEAM_PLAYER_SLOT][i];
 		ResetAchievement_Internal( pAchievement );
 	}
-	steamapicontext->SteamUserStats()->ResetAllStats( true );
-	if ( steamapicontext->SteamUserStats() )
+	SteamUserStats()->ResetAllStats( true );
+	if ( SteamUserStats() )
 	{
-		steamapicontext->SteamUserStats()->StoreStats();
+		SteamUserStats()->StoreStats();
 	}
 	SaveGlobalState();
 #endif // CLIENT_DLL
@@ -1159,9 +1159,9 @@ void CAchievementMgr::ResetAchievement( int iAchievementID )
 	if ( pAchievement )
 	{
 		ResetAchievement_Internal( pAchievement );
-		if ( steamapicontext->SteamUserStats() )
+		if ( SteamUserStats() )
 		{
-			steamapicontext->SteamUserStats()->StoreStats();
+			SteamUserStats()->StoreStats();
 		}
 		SaveGlobalState();
 	}
@@ -1619,9 +1619,9 @@ void CAchievementMgr::ResetAchievement_Internal( CBaseAchievement *pAchievement 
 #ifdef CLIENT_DLL
 	Assert( pAchievement );
 
-	if ( steamapicontext->SteamUserStats() )
+	if ( SteamUserStats() )
 	{
-		steamapicontext->SteamUserStats()->ClearAchievement( pAchievement->GetName() );		
+		SteamUserStats()->ClearAchievement( pAchievement->GetName() );		
 	}
 
 	pAchievement->SetAchieved( false );
