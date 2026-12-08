@@ -753,7 +753,7 @@ public:
 		return captured;
 	}
 
-	void OnLevelInit( IMaterialSystem *materials ) override
+	void OnLevelInit( IMaterialSystem *pMaterials ) override
 	{
 		if ( !Ready() )
 			return;
@@ -779,7 +779,7 @@ public:
 		}
 		OwnedWork( [&]
 		    {
-			    g.sink->OnNativeLevelInit( materials );
+			    g.sink->OnNativeLevelInit( pMaterials );
 			    return true;
 		    } );
 		EndTransaction();
