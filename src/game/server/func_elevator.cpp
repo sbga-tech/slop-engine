@@ -141,7 +141,7 @@ void CFuncElevator::Spawn( void )
 				typedescription_t *dataDesc = &dmap->dataDesc[i];
 				if ( ( dataDesc->fieldType == FIELD_CUSTOM ) && ( dataDesc->flags & FTYPEDESC_OUTPUT ) )
 				{
-					CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((int)inputSource + (int)dataDesc->fieldOffset);
+					CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((intp)inputSource + (intp)dataDesc->fieldOffset);
 					const CEventAction *action = pOutput->GetActionForTarget( GetEntityName() );
 					if ( action )
 					{
