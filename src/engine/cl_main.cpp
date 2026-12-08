@@ -294,12 +294,12 @@ void CL_InitHL2DemoFlag()
 	if ( !initialized )
 	{
 #ifndef NO_STEAM
-		if ( Steam3Client().SteamApps() && !Q_stricmp( COM_GetModDirectory(), "hl2" ) && g_pFileSystem->IsSteam() )
+		if ( SteamApps() && !Q_stricmp( COM_GetModDirectory(), "hl2" ) && g_pFileSystem->IsSteam() )
 		{
 			initialized = true;
 
 			// if user didn't buy HL2 yet, this must be the free demo
-			s_bIsHL2Demo = !Steam3Client().SteamApps()->BIsSubscribedApp( GetAppSteamAppId( k_App_HL2 ) );
+			s_bIsHL2Demo = !SteamApps()->BIsSubscribedApp( GetAppSteamAppId( k_App_HL2 ) );
 		}
 #endif
 
@@ -329,12 +329,12 @@ void CL_InitPortalDemoFlag()
 	static bool initialized = false;
 	if ( !initialized )
 	{
-		if ( Steam3Client().SteamApps() && !Q_stricmp( COM_GetModDirectory(), "portal" ) && g_pFileSystem->IsSteam() )
+		if ( SteamApps() && !Q_stricmp( COM_GetModDirectory(), "portal" ) && g_pFileSystem->IsSteam() )
 		{
 			initialized = true;
 		
 			// if user didn't buy Portal yet, this must be the free demo
-			s_bIsPortalDemo = !Steam3Client().SteamApps()->BIsSubscribedApp( GetAppSteamAppId( k_App_PORTAL ) );
+			s_bIsPortalDemo = !SteamApps()->BIsSubscribedApp( GetAppSteamAppId( k_App_PORTAL ) );
 		}
 		
 		if ( !Q_stricmp( COM_GetModDirectory(), "portal" ) && CommandLine()->CheckParm( "-demo" ) ) 
@@ -1572,7 +1572,7 @@ void CL_RegisterResources( void )
 class CEngineReliableAvatarCallback_t
 {
 public:
-	CEngineReliableAvatarCallback_t() : m_steamID( Steam3Client().SteamUser()->GetSteamID() )
+	CEngineReliableAvatarCallback_t() : m_steamID( SteamUser()->GetSteamID() )
 		, m_CallbackPersonaStateChanged( this, &CEngineReliableAvatarCallback_t::Steam_OnPersonaStateChanged )
 		, m_CallbackAvatarImageLoaded( this, &CEngineReliableAvatarCallback_t::Steam_OnAvatarImageLoaded )
 	{
@@ -3483,7 +3483,7 @@ void CL_InitLanguageCvar()
 			}
 #elif defined(OSX) || defined(LINUX)
 
-			ISteamUtils *pUtils = Steam3Client().SteamUtils();
+			ISteamUtils *pUtils = SteamUtils();
 			if (pUtils)
 			{
 				const char *pSteamLanguage = pUtils->GetSteamUILanguage();
@@ -3493,7 +3493,7 @@ void CL_InitLanguageCvar()
 				}
 			}
 
-			ISteamApps *pApps = Steam3Client().SteamApps();
+			ISteamApps *pApps = SteamApps();
 			if (pApps)
 			{
 				const char *pSteamLanguage = pApps->GetCurrentGameLanguage();
@@ -3516,11 +3516,11 @@ void CL_InitLanguageCvar()
 void CL_ChangeCloudSettingsCvar( IConVar *var, const char *pOldValue, float flOldValue )
 {
 	// !! bug do i need to do something linux-wise here.
-	if ( IsPC() && Steam3Client().SteamUtils() )
+	if ( IsPC() && SteamUtils() )
 	{
 #ifdef PLATFORM_WINDOWS
 		char szRegistryKeyLocation[ 256 ];
-		Q_snprintf( szRegistryKeyLocation, sizeof( szRegistryKeyLocation ), "HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\%d\\Cloud", Steam3Client().SteamUtils()->GetAppID() );
+		Q_snprintf( szRegistryKeyLocation, sizeof( szRegistryKeyLocation ), "HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\%d\\Cloud", SteamUtils()->GetAppID() );
 
 		ConVarRef ref( var->GetName() );
 		vgui::system()->SetRegistryInteger( szRegistryKeyLocation, ref.GetInt() );
@@ -3531,12 +3531,12 @@ void CL_ChangeCloudSettingsCvar( IConVar *var, const char *pOldValue, float flOl
 ConVar cl_cloud_settings( "cl_cloud_settings", "-1", FCVAR_HIDDEN, "Cloud enabled from (from HKCU\\Software\\Valve\\Steam\\Apps\\appid\\Cloud)", CL_ChangeCloudSettingsCvar );
 void CL_InitCloudSettingsCvar()
 {
-	if ( IsPC()	&& Steam3Client().SteamUtils() )
+	if ( IsPC()	&& SteamUtils() )
 	{
 		int iCloudSettings = -1;
 #ifdef PLATFORM_WINDOWS
 		char szRegistryKeyLocation[ 256 ];
-		Q_snprintf( szRegistryKeyLocation, sizeof( szRegistryKeyLocation ), "HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\%d\\Cloud", Steam3Client().SteamUtils()->GetAppID() );
+		Q_snprintf( szRegistryKeyLocation, sizeof( szRegistryKeyLocation ), "HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\%d\\Cloud", SteamUtils()->GetAppID() );
 
 		bool bFound = vgui::system()->GetRegistryInteger( szRegistryKeyLocation, iCloudSettings );
 

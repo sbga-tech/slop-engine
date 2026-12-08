@@ -759,10 +759,10 @@ void CEngineVGui::Init()
 	VGui_InitMatSysInterfacesList( "BaseUI", &g_AppSystemFactory, 1 );
 	
 #ifdef OSX
-	if ( Steam3Client().SteamApps() )
+	if ( SteamApps() )
 	{
 		// just follow the language steam wants you to be
-		const char *lang = Steam3Client().SteamApps()->GetCurrentGameLanguage();
+		const char *lang = SteamApps()->GetCurrentGameLanguage();
 		if ( lang && Q_strlen(lang) )
 			vgui::system()->SetRegistryString( "HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Language", lang );
 	}

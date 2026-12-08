@@ -100,7 +100,7 @@ class HTMLPopup : public vgui::Frame
 	{
 		DECLARE_CLASS_SIMPLE( PopupHTML, vgui::HTML );
 	public:
-		PopupHTML( Frame *parent, const char *pchName, bool allowJavaScript , bool bPopupWindow, HHTMLBrowser unBrowserHandleToDelete  ) : HTML( parent, pchName, allowJavaScript, bPopupWindow, unBrowserHandleToDelete ) { m_pParent = parent; }
+		PopupHTML( Frame *parent, const char *pchName, bool allowJavaScript , bool bPopupWindow ) : HTML( parent, pchName, allowJavaScript, bPopupWindow ) { m_pParent = parent; }
 
 		virtual void OnSetHTMLTitle( const char *pchTitle )
 		{
@@ -111,9 +111,9 @@ class HTMLPopup : public vgui::Frame
 		Frame *m_pParent;
 	};
 public:
-	HTMLPopup( Panel *parent, HHTMLBrowser unBrowserHandleToDelete, const char *pchURL, const char *pchTitle ) : Frame( NULL, "HtmlPopup", true )
+	HTMLPopup( Panel *parent, const char *pchURL, const char *pchTitle ) : Frame( NULL, "HtmlPopup", true )
 	{
-		m_pHTML = new PopupHTML( this, "htmlpopupchild", true, true, unBrowserHandleToDelete );
+		m_pHTML = new PopupHTML( this, "htmlpopupchild", true, true );
 		m_pHTML->OpenURL( pchURL, NULL );
 		SetTitle( pchTitle, true );
 
@@ -159,11 +159,10 @@ private:
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
-HTML::HTML( Panel *parent, const char *name, bool allowJavaScript /*= false*/, bool bPopupWindow /*= false*/, HHTMLBrowser unBrowserHandleToDelete /*= INVALID_HTMLBROWSER*/ ) 
+HTML::HTML( Panel *parent, const char *name, bool allowJavaScript /*= false*/, bool bPopupWindow /*= false*/ ) 
 :
 Panel( parent, name ),
 m_unBrowserHandle( INVALID_HTMLBROWSER ),
-m_unBrowserHandleToDelete( unBrowserHandleToDelete ),
 m_bPopupWindow( bPopupWindow ),
 m_NeedsPaint( this, &HTML::BrowserNeedsPaint ),
 m_StartRequest( this, &HTML::BrowserStartRequest ),
@@ -199,12 +198,12 @@ m_NewWindow( this, &HTML::BrowserPopupHTMLWindow )
 	SetPostChildPaintEnabled( true );
 
 	// Initialize the HTML surface and create the browser instance
-	m_SteamAPIContext.Init();
-	if ( m_SteamAPIContext.SteamHTMLSurface() )
+	ISteamHTMLSurface *pHTMLSurface = SteamHTMLSurface();
+	if ( pHTMLSurface )
 	{
-		m_SteamAPIContext.SteamHTMLSurface()->Init();
+		pHTMLSurface->Init();
 
-		SteamAPICall_t hSteamAPICall = m_SteamAPIContext.SteamHTMLSurface()->CreateBrowser( surface()->GetWebkitHTMLUserAgentString(), "::-webkit-scrollbar { background-color: #000000; } ::-webkit-scrollbar-track { border: 1px solid #7f7f7f; background: #000000; } ::-webkit-scrollbar-thumb{ border: 1px solid #7f7f7f; background: #000000; } ::-webkit-scrollbar-button{ border: 1px solid #7f7f7f; background: #000000; }" );
+		SteamAPICall_t hSteamAPICall = pHTMLSurface->CreateBrowser( surface()->GetWebkitHTMLUserAgentString(), "::-webkit-scrollbar { background-color: #000000; } ::-webkit-scrollbar-track { border: 1px solid #7f7f7f; background: #000000; } ::-webkit-scrollbar-thumb{ border: 1px solid #7f7f7f; background: #000000; } ::-webkit-scrollbar-button{ border: 1px solid #7f7f7f; background: #000000; }" );
 		m_SteamCallResultBrowserReady.Set( hSteamAPICall, this, &HTML::OnBrowserReady );
 	}
 	else
@@ -260,9 +259,9 @@ HTML::~HTML()
 {
 	m_pContextMenu->MarkForDeletion();
 
-	if ( m_SteamAPIContext.SteamHTMLSurface() )
+	if ( SteamHTMLSurface() )
 	{
-		m_SteamAPIContext.SteamHTMLSurface()->RemoveBrowser ( m_unBrowserHandle );
+		SteamHTMLSurface()->RemoveBrowser ( m_unBrowserHandle );
 	}
 
 	FOR_EACH_VEC( m_vecHCursor, i )
@@ -549,9 +548,9 @@ void HTML::PostURL(const char *URL, const char *pchPostData )
 	}
 
 	if ( pchPostData && Q_strlen( pchPostData ) > 0 )
-		m_SteamAPIContext.SteamHTMLSurface()->LoadURL( m_unBrowserHandle, URL, pchPostData );
+		SteamHTMLSurface()->LoadURL( m_unBrowserHandle, URL, pchPostData );
 	else
-		m_SteamAPIContext.SteamHTMLSurface()->LoadURL( m_unBrowserHandle, URL, NULL );
+		SteamHTMLSurface()->LoadURL( m_unBrowserHandle, URL, NULL );
 }
 
 
@@ -563,7 +562,7 @@ bool HTML::StopLoading()
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return false;
 
-	m_SteamAPIContext.SteamHTMLSurface()->StopLoad( m_unBrowserHandle );
+	SteamHTMLSurface()->StopLoad( m_unBrowserHandle );
 	return true;
 }
 
@@ -576,7 +575,7 @@ bool HTML::Refresh()
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return false;
 
-	m_SteamAPIContext.SteamHTMLSurface()->Reload( m_unBrowserHandle );
+	SteamHTMLSurface()->Reload( m_unBrowserHandle );
 	return true;
 }
 
@@ -589,7 +588,7 @@ void HTML::GoBack()
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->GoBack( m_unBrowserHandle );
+	SteamHTMLSurface()->GoBack( m_unBrowserHandle );
 }
 
 
@@ -601,7 +600,7 @@ void HTML::GoForward()
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->GoForward( m_unBrowserHandle );
+	SteamHTMLSurface()->GoForward( m_unBrowserHandle );
 }
 
 
@@ -643,7 +642,7 @@ void HTML::RunJavascript( const char *pchScript )
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->ExecuteJavascript( m_unBrowserHandle, pchScript );
+	SteamHTMLSurface()->ExecuteJavascript( m_unBrowserHandle, pchScript );
 }
 
 
@@ -705,7 +704,7 @@ void HTML::OnMousePressed( MouseCode code )
 		if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 			return;
 
-		m_SteamAPIContext.SteamHTMLSurface()->MouseDown( m_unBrowserHandle, (ISteamHTMLSurface::EHTMLMouseButton)ConvertMouseCodeToCEFCode( code ) );
+		SteamHTMLSurface()->MouseDown( m_unBrowserHandle, (ISteamHTMLSurface::EHTMLMouseButton)ConvertMouseCodeToCEFCode( code ) );
 	}
 
 	if ( code == MOUSE_LEFT )
@@ -753,7 +752,7 @@ void HTML::OnMouseReleased( MouseCode code )
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->MouseUp( m_unBrowserHandle, (ISteamHTMLSurface::EHTMLMouseButton)ConvertMouseCodeToCEFCode( code ) );
+	SteamHTMLSurface()->MouseUp( m_unBrowserHandle, (ISteamHTMLSurface::EHTMLMouseButton)ConvertMouseCodeToCEFCode( code ) );
 }
 
 
@@ -771,7 +770,7 @@ void HTML::OnCursorMoved(int x,int y)
 		if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 			return;
 
-		m_SteamAPIContext.SteamHTMLSurface()->MouseMove( m_unBrowserHandle, m_iMouseX, m_iMouseY );
+		SteamHTMLSurface()->MouseMove( m_unBrowserHandle, m_iMouseX, m_iMouseY );
 	}
 	else if ( !m_sDragURL.IsEmpty() )
 	{
@@ -805,7 +804,7 @@ void HTML::OnMouseDoublePressed( MouseCode code )
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->MouseDoubleClick( m_unBrowserHandle, (ISteamHTMLSurface::EHTMLMouseButton)ConvertMouseCodeToCEFCode( code ) );
+	SteamHTMLSurface()->MouseDoubleClick( m_unBrowserHandle, (ISteamHTMLSurface::EHTMLMouseButton)ConvertMouseCodeToCEFCode( code ) );
 }
 
 //-----------------------------------------------------------------------------
@@ -851,7 +850,7 @@ void HTML::OnKeyTyped(wchar_t unichar)
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->KeyChar( m_unBrowserHandle, unichar, (ISteamHTMLSurface::EHTMLKeyModifiers)TranslateKeyModifiers() );
+	SteamHTMLSurface()->KeyChar( m_unBrowserHandle, unichar, (ISteamHTMLSurface::EHTMLKeyModifiers)TranslateKeyModifiers() );
 }
 
 
@@ -1013,7 +1012,7 @@ void HTML::OnKeyCodeTyped(KeyCode code)
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->KeyDown( m_unBrowserHandle, KeyCode_VGUIToVirtualKey( code ), (ISteamHTMLSurface::EHTMLKeyModifiers)GetKeyModifiers() );
+	SteamHTMLSurface()->KeyDown( m_unBrowserHandle, KeyCode_VGUIToVirtualKey( code ), (ISteamHTMLSurface::EHTMLKeyModifiers)GetKeyModifiers() );
 }
 
 
@@ -1025,7 +1024,7 @@ void HTML::OnKeyCodeReleased(KeyCode code)
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->KeyUp( m_unBrowserHandle, KeyCode_VGUIToVirtualKey( code ), (ISteamHTMLSurface::EHTMLKeyModifiers)GetKeyModifiers() );
+	SteamHTMLSurface()->KeyUp( m_unBrowserHandle, KeyCode_VGUIToVirtualKey( code ), (ISteamHTMLSurface::EHTMLKeyModifiers)GetKeyModifiers() );
 }
 
 
@@ -1044,7 +1043,7 @@ void HTML::OnMouseWheeled(int delta)
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->MouseWheel( m_unBrowserHandle, delta );
+	SteamHTMLSurface()->MouseWheel( m_unBrowserHandle, delta );
 }
 
 
@@ -1087,15 +1086,15 @@ void HTML::BrowserResize()
 			m_iTalLastHTMLSize = 64 - bottom;
 		}
 
-		m_SteamAPIContext.SteamHTMLSurface()->SetSize( m_unBrowserHandle, m_iWideLastHTMLSize, m_iTalLastHTMLSize );
+		SteamHTMLSurface()->SetSize( m_unBrowserHandle, m_iWideLastHTMLSize, m_iTalLastHTMLSize );
 
 		// webkit forgets the scroll offset when you resize (it saves the scroll in a DC and a resize throws away the DC)
 		// so just tell it after the resize
 		int scrollV = _vbar->GetValue();
 		int scrollH = _hbar->GetValue();
 
-		m_SteamAPIContext.SteamHTMLSurface()->SetHorizontalScroll( m_unBrowserHandle, scrollH );
-		m_SteamAPIContext.SteamHTMLSurface()->SetVerticalScroll( m_unBrowserHandle, scrollV );
+		SteamHTMLSurface()->SetHorizontalScroll( m_unBrowserHandle, scrollH );
+		SteamHTMLSurface()->SetVerticalScroll( m_unBrowserHandle, scrollV );
 	}
 
 }
@@ -1112,7 +1111,7 @@ void HTML::OnSliderMoved()
 			return;
 
 		int scrollX =_hbar->GetValue();
-		m_SteamAPIContext.SteamHTMLSurface()->SetHorizontalScroll( m_unBrowserHandle, scrollX );
+		SteamHTMLSurface()->SetHorizontalScroll( m_unBrowserHandle, scrollX );
 	}
 
 	if(_vbar->IsVisible())
@@ -1121,7 +1120,7 @@ void HTML::OnSliderMoved()
 			return;
 
 		int scrollY=_vbar->GetValue();
-		m_SteamAPIContext.SteamHTMLSurface()->SetVerticalScroll( m_unBrowserHandle, scrollY );
+		SteamHTMLSurface()->SetVerticalScroll( m_unBrowserHandle, scrollY );
 	}
 	
 	// post a message that the slider has moved
@@ -1205,7 +1204,7 @@ void HTML::AddHeader( const char *pchHeader, const char *pchValue )
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->AddHeader( m_unBrowserHandle, pchHeader, pchValue );
+	SteamHTMLSurface()->AddHeader( m_unBrowserHandle, pchHeader, pchValue );
 }
 
 
@@ -1219,7 +1218,7 @@ void HTML::OnSetFocus()
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->SetKeyFocus( m_unBrowserHandle, true );
+	SteamHTMLSurface()->SetKeyFocus( m_unBrowserHandle, true );
 }
 
 
@@ -1237,7 +1236,7 @@ void HTML::OnKillFocus()
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->SetKeyFocus( m_unBrowserHandle, false );
+	SteamHTMLSurface()->SetKeyFocus( m_unBrowserHandle, false );
 }
 
 
@@ -1267,21 +1266,21 @@ void HTML::OnCommand( const char *pchCommand )
 		if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 			return;
 
-		m_SteamAPIContext.SteamHTMLSurface()->ViewSource( m_unBrowserHandle );
+		SteamHTMLSurface()->ViewSource( m_unBrowserHandle );
 	}
 	else if ( !Q_stricmp( pchCommand, "copy" ) )
 	{
 		if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 			return;
 
-		m_SteamAPIContext.SteamHTMLSurface()->CopyToClipboard( m_unBrowserHandle );
+		SteamHTMLSurface()->CopyToClipboard( m_unBrowserHandle );
 	}
 	else if ( !Q_stricmp( pchCommand, "paste" ) )
 	{
 		if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 			return;
 
-		m_SteamAPIContext.SteamHTMLSurface()->PasteFromClipboard( m_unBrowserHandle );
+		SteamHTMLSurface()->PasteFromClipboard( m_unBrowserHandle );
 	}
 	else if ( !Q_stricmp( pchCommand, "copyurl" ) )
 	{
@@ -1311,7 +1310,7 @@ void HTML::OnFileSelected( const char *pchSelectedFile )
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->FileLoadDialogResponse( m_unBrowserHandle, &pchSelectedFile );
+	SteamHTMLSurface()->FileLoadDialogResponse( m_unBrowserHandle, &pchSelectedFile );
 	m_hFileOpenDialog->Close();
 }
 
@@ -1323,7 +1322,7 @@ void HTML::OnFileSelectionCancelled()
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->FileLoadDialogResponse( m_unBrowserHandle, NULL );
+	SteamHTMLSurface()->FileLoadDialogResponse( m_unBrowserHandle, NULL );
 	m_hFileOpenDialog->Close();
 }
 
@@ -1341,7 +1340,7 @@ void HTML::Find( const char *pchSubStr )
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->Find( m_unBrowserHandle, pchSubStr, m_bInFind, false );
+	SteamHTMLSurface()->Find( m_unBrowserHandle, pchSubStr, m_bInFind, false );
 }
 
 
@@ -1353,7 +1352,7 @@ void HTML::FindPrevious()
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->Find( m_unBrowserHandle, m_sLastSearchString, m_bInFind, true );
+	SteamHTMLSurface()->Find( m_unBrowserHandle, m_sLastSearchString, m_bInFind, true );
 }
 
 
@@ -1374,7 +1373,7 @@ void HTML::StopFind( )
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->StopFind( m_unBrowserHandle );
+	SteamHTMLSurface()->StopFind( m_unBrowserHandle );
 	m_bInFind = false;
 }
 
@@ -1453,13 +1452,6 @@ void HTML::OnBrowserReady( HTML_BrowserReady_t *pBrowserReady, bool bIOFailure )
 		m_sPendingURLLoad.Clear();
 	}
 
-	// Remove browser corresponding to BrowserPopupHTMLWindow (cf BrowserPopupHTMLWindow)
-	if ( m_SteamAPIContext.SteamHTMLSurface() && ( m_unBrowserHandleToDelete != INVALID_HTMLBROWSER ) )
-	{
-		Assert( m_unBrowserHandleToDelete != m_unBrowserHandle );
-		m_SteamAPIContext.SteamHTMLSurface()->RemoveBrowser( m_unBrowserHandleToDelete );
-		m_unBrowserHandleToDelete = INVALID_HTMLBROWSER;
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -1566,18 +1558,11 @@ bool HTML::OnStartRequest( const char *url, const char *target, const char *pchP
 //-----------------------------------------------------------------------------
 void HTML::BrowserStartRequest( HTML_StartRequest_t *pCmd )
 {
-	// In the case of a popup, CEF will create a new browser handle that we will manually remove
-	// (cf HTML::BrowserPopupHTMLWindow). However we must still reply to the HTML_StartRequest_t callback
-	// in order not to hang the browser.
-	if ( m_unBrowserHandleToDelete && ( pCmd->unBrowserHandle == m_unBrowserHandleToDelete ) )
-	{
-		m_SteamAPIContext.SteamHTMLSurface()->AllowStartRequest( pCmd->unBrowserHandle, false );
-	}
-	else if ( pCmd->unBrowserHandle == m_unBrowserHandle )
+	if ( pCmd->unBrowserHandle == m_unBrowserHandle )
 	{
 		bool bRes = OnStartRequest( pCmd->pchURL, pCmd->pchTarget, pCmd->pchPostData, pCmd->bIsRedirect );
 
-		m_SteamAPIContext.SteamHTMLSurface()->AllowStartRequest( m_unBrowserHandle, bRes );
+		SteamHTMLSurface()->AllowStartRequest( m_unBrowserHandle, bRes );
 	}
 }
 
@@ -1629,18 +1614,12 @@ void HTML::BrowserPopupHTMLWindow( HTML_NewWindow_t *pCmd )
 	// Do not open a popup from a popup window
 	if (m_bPopupWindow)
 	{
-		if (m_SteamAPIContext.SteamHTMLSurface())
-		{
-			Assert( pCmd->unNewWindow_BrowserHandle != m_unBrowserHandle );
-			m_SteamAPIContext.SteamHTMLSurface()->RemoveBrowser( pCmd->unNewWindow_BrowserHandle );
-		}
-
 		return;
 	} 
 
 	// Allow more than one popup to be active for now. For some reason, we are not getting HTML_NewWindow_t
 	// messages after trying to have more than one popup active. (Suspect that the browser is not getting destroyed on the Steam side,
-	// even though we request it via m_SteamAPIContext.SteamHTMLSurface()->RemoveBrowser( pCmd->unNewWindow_BrowserHandle )
+	// even though we request it via SteamHTMLSurface()->RemoveBrowser( pCmd->unNewWindow_BrowserHandle )
 	/*
 	if ( gMOTDPopupWindowActive )
 	{
@@ -1649,28 +1628,17 @@ void HTML::BrowserPopupHTMLWindow( HTML_NewWindow_t *pCmd )
 
 		Msg( "Only one popup active at any time. Dropping request to open a new window for %s\n", pCmd->pchURL );
 
-		if ( m_SteamAPIContext.SteamHTMLSurface() )
+		if ( SteamHTMLSurface() )
 		{
-			m_SteamAPIContext.SteamHTMLSurface()->RemoveBrowser( pCmd->unNewWindow_BrowserHandle );
+			SteamHTMLSurface()->RemoveBrowser( pCmd->unNewWindow_BrowserHandle );
 		}
 		return;
 	}
 	*/
 
-	// HACK - Do not pass the browser handle created by CEF
-	// For some reason, we are not getting the paint messages anymore (might be related
-	// to some changes to htmlsurface.cpp (steam code)
-	// As a workaround, we are killing the supplied popup browser and create a new one
-	// Defer killing the supllied popup browser until the new one is fully created (HTML_BrowserReady_t
-	// message received) to work around a timing issue 
-	// Note that we must also send a response to the HTML_StartRequest_t callback (with the browser handle 
-	// created by CEF). If we do not reply to the callback, the browser may appear to hang (for 20 seconds)
-	// instead of navigating to the new page in the popup
-	
-	// Create popup
-	// pCmd->unNewWindow_BrowserHandle getting removed once HTML_BrowserReady_t message received
-
-	HTMLPopup *p = new HTMLPopup( this, pCmd->unNewWindow_BrowserHandle, pCmd->pchURL, "" );
+	// The browser the HTML surface created for the popup is already gone by the time this
+	// callback is delivered, so we open the popup with a browser of our own.
+	HTMLPopup *p = new HTMLPopup( this, pCmd->pchURL, "" );
 	int wide = pCmd->unWide;
 	int tall = pCmd->unTall;
 	if ( wide == 0 || tall == 0 )
@@ -1964,7 +1932,7 @@ void HTML::GetLinkAtPosition( int x, int y )
 	if ( m_unBrowserHandle == INVALID_HTMLBROWSER )
 		return;
 
-	m_SteamAPIContext.SteamHTMLSurface()->GetLinkAtPosition( m_unBrowserHandle, x, y );
+	SteamHTMLSurface()->GetLinkAtPosition( m_unBrowserHandle, x, y );
 }
 
 

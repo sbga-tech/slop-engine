@@ -211,7 +211,7 @@ void CClientState::SendClientInfo( void )
 	info.set_is_hltv( false );
 
 #if !defined( NO_STEAM )
-	info.set_friends_id( Steam3Client().SteamUser() ? Steam3Client().SteamUser()->GetSteamID().GetAccountID() : 0 );
+	info.set_friends_id( SteamUser() ? SteamUser()->GetSteamID().GetAccountID() : 0 );
 #else
 	info.set_friends_id( 0 );
 #endif
@@ -2029,7 +2029,7 @@ void CClientState::FinishSignonState_New()
 	}
 
 	// Don't load the client if we don't own the game
-	if ( NET_IsMultiplayer() && Steam3Client().SteamApps() && !Steam3Client().SteamApps()->BIsSubscribed() )
+	if ( NET_IsMultiplayer() && SteamApps() && !SteamApps()->BIsSubscribed() )
 	{
 		Host_Error( "Steam ownership check failed.\n" );
 		return;

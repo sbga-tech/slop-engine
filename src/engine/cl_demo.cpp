@@ -3645,7 +3645,7 @@ void CL_PlayDemo_f( const CCommand &passed_args )
 		CSteamID steamID;
 		if ( bSteamID_self )
 		{
-			if ( ISteamUser* pSteamUser = Steam3Client().SteamUser() )
+			if ( ISteamUser* pSteamUser = SteamUser() )
 			{
 				steamID = pSteamUser->GetSteamID();
 			}

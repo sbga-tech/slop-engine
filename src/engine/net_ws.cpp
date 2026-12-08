@@ -272,9 +272,9 @@ static inline bool Helper_UserOwnsFullMultiplayerLicense()
 			s_dblLastTimeMultiplayerLicenseChecked = dblTimeNow;
 
 			static bool bPerfectWorld = !!CommandLine()->FindParm( "-perfectworld" );
-			s_bMultiplayerLicenseFound = Steam3Client().IsInitialized() && Steam3Client().SteamApps()
-				&& ( Steam3Client().SteamApps()->BIsSubscribedApp( nPublicSteamApp ) ||
-				( bPerfectWorld && Steam3Client().SteamApps()->BIsSubscribedApp( nPublicPwApp ) ) );
+			s_bMultiplayerLicenseFound = Steam3Client().IsInitialized() && SteamApps()
+				&& ( SteamApps()->BIsSubscribedApp( nPublicSteamApp ) ||
+				( bPerfectWorld && SteamApps()->BIsSubscribedApp( nPublicPwApp ) ) );
 		}
 
 		return s_bMultiplayerLicenseFound;
@@ -4732,11 +4732,11 @@ bool NET_GetPublicAdr( netadr_t &adr )
 	}
 #if !defined( _X360 ) && !defined( NO_STEAM )
 	else if ( NET_IsDedicated() &&
-		Steam3Server().SteamGameServer()->GetPublicIP() != 0u )
+		SteamIPAddressToIPv4( SteamGameServer()->GetPublicIP() ) != 0u )
 	{
 		bRet = true;
 		adr.SetType( NA_IP );
-		adr.SetIPAndPort( Steam3Server().SteamGameServer()->GetPublicIP(), port );
+		adr.SetIPAndPort( SteamIPAddressToIPv4( SteamGameServer()->GetPublicIP() ), port );
 	}
 #endif
 	return bRet;

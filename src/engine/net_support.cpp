@@ -337,7 +337,7 @@ CSteamID CNetSupportImpl::GetSteamIdForRemoteNetworkAddress( ns_address &netAdrR
 		if ( netAdrRemote.m_adr.IsLoopback() || netAdrRemote.m_adr.IsLocalhost() )
 		{
 #ifndef DEDICATED
-			static CSteamID s_mySteamID( Steam3Client().SteamUser()->GetSteamID() );
+			static CSteamID s_mySteamID( SteamUser()->GetSteamID() );
 			s_mySteamID.SetAccountInstance( 0 );
 			return s_mySteamID;
 #endif

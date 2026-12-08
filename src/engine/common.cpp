@@ -920,10 +920,10 @@ void COM_InitFilesystem( const char *pFullModPath )
 		{
 			// get Steam client language
 			memset( language, 0, sizeof( language ) );
-			if ( Steam3Client().SteamApps() )
+			if ( SteamApps() )
 			{
 				// just follow the language steam wants you to be
-				const char *lang = Steam3Client().SteamApps()->GetCurrentGameLanguage();
+				const char *lang = SteamApps()->GetCurrentGameLanguage();
 				if ( lang && Q_strlen(lang) )
 				{
 					Q_strncpy( language, lang, sizeof(language) );

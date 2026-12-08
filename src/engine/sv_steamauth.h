@@ -17,7 +17,14 @@
 
 #include "steam/steam_gameserver.h"
 
-class CSteam3Server : public CSteamGameServerAPIContext
+// Steamworks 1.65 returns a SteamIPAddress_t from GetPublicIP(); the engine's network
+// code deals in host-order IPv4 addresses.
+inline uint32 SteamIPAddressToIPv4( const SteamIPAddress_t &adr )
+{
+	return adr.m_eType == k_ESteamIPTypeIPv4 ? adr.m_unIPv4 : 0;
+}
+
+class CSteam3Server
 {
 public:
 	CSteam3Server();
@@ -57,7 +64,7 @@ public:
 	uint16 GetQueryPort() const	{ return m_QueryPort; }
 
 	// Fetch public IP.  Might return 0 if we don't know
-	uint32 GetPublicIP() { return SteamGameServer() ? SteamGameServer()->GetPublicIP() : 0; }
+	uint32 GetPublicIP() { return SteamGameServer() ? SteamIPAddressToIPv4( SteamGameServer()->GetPublicIP() ) : 0; }
 	
 	bool IsMasterServerUpdaterSharingGameSocket();
 

@@ -49,10 +49,7 @@ void Heartbeat_f()
 {
 	if ( g_nForkID != FORK_ID_PARENT_PROCESS )								// if we are the process parent, we won't advertise ourself to steam / xlsp
 	{
-		if( Steam3Server().SteamGameServer() )
-		{
-			Steam3Server().SteamGameServer()->ForceHeartbeat();
-		}
+		// Steamworks 1.65 no longer lets a server force a master server heartbeat.
 	}
 }
 

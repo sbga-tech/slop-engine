@@ -1027,7 +1027,7 @@ void SV_InitGameDLL( void )
 
     // check permissions
 
-    if ( Steam3Client().SteamApps() && g_pFileSystem->IsSteam() && !CL_IsHL2Demo() && !CL_IsPortalDemo() )
+    if ( SteamApps() && g_pFileSystem->IsSteam() && !CL_IsHL2Demo() && !CL_IsPortalDemo() )
     {
         bool bVerifiedMod = false;
 
@@ -1037,7 +1037,7 @@ void SV_InitGameDLL( void )
             if ( !Q_stricmp( COM_GetModDirectory(), g_ModDirPermissions[i].m_pchGameDir ) )
             {
                 // we've found the mod, make sure we own the app
-                if (  Steam3Client().SteamApps()->BIsSubscribedApp( g_ModDirPermissions[i].m_iAppID ) )
+                if (  SteamApps()->BIsSubscribedApp( g_ModDirPermissions[i].m_iAppID ) )
                 {
                     bVerifiedMod = true;
                 }
@@ -1054,7 +1054,7 @@ void SV_InitGameDLL( void )
         if ( !bVerifiedMod )
         {
             // make sure they can run the Source engine
-            if ( ! Steam3Client().SteamApps()->BIsSubscribedApp( 215  ) )
+            if ( ! SteamApps()->BIsSubscribedApp( 215  ) )
             {
                 Error( "A Source engine game is required to run mods\n" );
                 return;
@@ -2876,12 +2876,6 @@ bool SV_ActivateServer()
 
     // Heartbeat the master server in case we turned SrcTV on or off.
     Steam3Server().SendUpdatedServerDetails();
-	#if !defined( NO_STEAM )
-	{
-        if ( Steam3Server().SteamGameServer() )
-            Steam3Server().SteamGameServer()->ForceHeartbeat();
-	}
-	#endif
 
 	if ( serverGameDLL && Steam3Server().GetGSSteamID().IsValid() )
 		serverGameDLL->UpdateGCInformation();
@@ -3420,7 +3414,7 @@ bool CGameServer::SpawnServer( char *mapname, char * mapGroupName, char *startsp
 
 void CGameServer::UpdateMasterServerPlayers()
 {
-    if ( !Steam3Server().SteamGameServer() )
+    if ( !SteamGameServer() )
         return;
 
     for ( int i=0; i < GetClientCount() ; i++ )
@@ -3441,7 +3435,7 @@ void CGameServer::UpdateMasterServerPlayers()
 		if ( client->IsHLTV() && !CanShowHostTvStatus() )
 			continue;
 
-        Steam3Server().SteamGameServer()->BUpdateUserData( client->m_SteamID, client->GetClientName(), pl->score );
+        SteamGameServer()->BUpdateUserData( client->m_SteamID, client->GetClientName(), pl->score );
     }
 }
 

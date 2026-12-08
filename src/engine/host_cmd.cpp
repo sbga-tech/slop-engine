@@ -167,12 +167,12 @@ ConVar voice_inputfromfile("voice_inputfromfile", "0",FCVAR_RELEASE, "Get voice 
 uint GetSteamAppID()
 {
 #ifndef DEDICATED
-	if ( Steam3Client().SteamUtils() )
-		return Steam3Client().SteamUtils()->GetAppID();
+	if ( SteamUtils() )
+		return SteamUtils()->GetAppID();
 #endif
 
-	if ( Steam3Server().SteamGameServerUtils() )
-		return Steam3Server().SteamGameServerUtils()->GetAppID();
+	if ( SteamGameServerUtils() )
+		return SteamGameServerUtils()->GetAppID();
 
 	return 215;	// defaults to Source SDK Base (215) if no steam.inf can be found.
 }
@@ -180,12 +180,12 @@ uint GetSteamAppID()
 EUniverse GetSteamUniverse()
 {
 #ifndef DEDICATED
-	if ( Steam3Client().SteamUtils() )
-		return Steam3Client().SteamUtils()->GetConnectedUniverse();
+	if ( SteamUtils() )
+		return SteamUtils()->GetConnectedUniverse();
 #endif
 
-	if ( Steam3Server().SteamGameServerUtils() )
-		return Steam3Server().SteamGameServerUtils()->GetConnectedUniverse();
+	if ( SteamGameServerUtils() )
+		return SteamGameServerUtils()->GetConnectedUniverse();
 
 	return k_EUniverseInvalid;
 }
@@ -351,8 +351,6 @@ void Quit_gameconsole_f( bool bWarmRestart, bool bUnused )
 		extern bool SaveUtilV2_CanShutdown();
 		if ( !SaveUtilV2_CanShutdown() )
 			szSystems[kSysSaveUtilV2] = "SaveUtilV2";
-		if ( Steam3Client().SteamUtils() && !Steam3Client().SteamUtils()->BIsReadyToShutdown() )
-			szSystems[kSysSteamClient] = "steamclient";
 		if ( ( ps3_host_quit_debugpause.GetFloat() > 0 ) && ( Plat_FloatTime() < flTimeStampStart + ps3_host_quit_debugpause.GetFloat() ) )
 			szSystems[kSysDebugPause] = "debugpause";
 

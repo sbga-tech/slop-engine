@@ -263,10 +263,9 @@ void CSteam3Server::Activate()
 	if ( !SteamGameServer_Init( &g_EngineSteamPS3Params,
 	#else
 	SteamAPI_SetTryCatchCallbacks( false ); // We don't use exceptions, so tell steam not to use try/catch in callback handlers
-	if ( !SteamGameServer_InitSafe( 
+	if ( !SteamGameServer_Init(
 	#endif
 				m_unIP, 
-				m_usPort+1,	// Steam lives on -steamport + 1, master server updater lives on -steamport.
 				usGamePort, 
 				usMasterServerUpdaterPort,
 				m_eServerMode, 
@@ -292,7 +291,6 @@ steam_no_good:
 		SteamAPI_SetBreakpadAppID( g_nDedicatedServerAppIdBreakpad );
 
 	// Steam API context init
-	Init();
 	if ( SteamGameServer() == NULL )
 	{
 		Assert( false );
@@ -379,10 +377,6 @@ void CSteam3Server::Shutdown()
 	m_bLogOnResult = false;
 	m_SteamIDGS = k_steamIDNotInitYetGS;
 	m_eServerMode = eServerModeInvalid;
-
-#if !defined( NO_STEAM )
-	Clear(); // Steam API context shutdown
-#endif
 }
 
 
@@ -510,7 +504,7 @@ void CSteam3Server::OnLogonSuccess( SteamServersConnected_t *pLogonSuccess )
 		Msg( "Connection to Steam servers successful.\n" );
 		if ( SteamGameServer() && ( cl_hideserverip.GetInt()<=0 ) )
 		{			
-			uint32 ip = SteamGameServer()->GetPublicIP();
+			uint32 ip = SteamIPAddressToIPv4( SteamGameServer()->GetPublicIP() );
 			Msg( "   Public IP is %d.%d.%d.%d.\n", (ip >> 24) & 255, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255 );
 
 			static bool s_bAddressCertificateVerified = !!CommandLine()->FindParm( "-ignore_certificate_address" );
@@ -585,7 +579,7 @@ void CSteam3Server::OnLogonSuccess( SteamServersConnected_t *pLogonSuccess )
 
 	if ( SteamGameServer() )
 	{
-		uint32 ip = SteamGameServer()->GetPublicIP();
+		uint32 ip = SteamIPAddressToIPv4( SteamGameServer()->GetPublicIP() );
 		sv.OnSteamServerLogonSuccess( ip );
 	}
 }
@@ -715,8 +709,8 @@ void CSteam3Server::OnValidateAuthTicketResponse( ValidateAuthTicketResponse_t *
 #ifndef DEDICATED
 	if ( !NET_IsDedicated()
 		&& ( pValidateAuthTicketResponse->m_eAuthSessionResponse == k_EAuthSessionResponseNoLicenseOrExpired ) && pValidateAuthTicketResponse->m_SteamID.IsValid()
-		&& Steam3Client().IsInitialized() && Steam3Client().SteamUser()
-		&& ( Steam3Client().SteamUser()->GetSteamID() == pValidateAuthTicketResponse->m_SteamID ) )
+		&& Steam3Client().IsInitialized() && SteamUser()
+		&& ( SteamUser()->GetSteamID() == pValidateAuthTicketResponse->m_SteamID ) )
 	{
 #if DEVELOPMENT_ONLY
 		DevMsg( "Debug spew: allowing local user to play without a license or expired license!\n" );
@@ -882,7 +876,7 @@ CBaseClient *CSteam3Server::ClientFindFromSteamID( CSteamID & steamIDFind )
 
 		USERID_t id = cl->GetNetworkID();
 		CSteamID steamIDClient;
-		steamIDClient.SetFromSteam2( &id.uid.steamid, steamIDFind.GetEUniverse() );
+		steamIDClient = SteamIDFromSteam2UserID( &id.uid.steamid, steamIDFind.GetEUniverse() );
 		if (steamIDClient == steamIDFind )
 		{
 			return cl;
@@ -1012,7 +1006,7 @@ void CSteam3Server::NotifyClientDisconnect( CBaseClient *client )
 		extern bool CanShowHostTvStatus();
 		if ( !client->IsHLTV() || CanShowHostTvStatus() )
 		{
-			SteamGameServer()->SendUserDisconnect( client->m_SteamID );
+			SteamGameServer()->EndAuthSession( client->m_SteamID );
 		}
 
 		// Clear the steam ID, as it was a dummy one that should not be used again
@@ -1179,7 +1173,7 @@ bool CSteam3Server::IsMasterServerUpdaterSharingGameSocket()
 //-----------------------------------------------------------------------------
 void sv_setsteamaccount_f( const CCommand &args )
 {
-	if ( Steam3Server( ).SteamGameServer( ) && Steam3Server( ).SteamGameServer( )->BLoggedOn( ) )
+	if ( SteamGameServer() && SteamGameServer()->BLoggedOn( ) )
 	{
 		Warning( "Warning: Game server already logged into steam.  You need to use the sv_setsteamaccount command earlier.\n" );
 		return;

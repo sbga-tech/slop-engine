@@ -375,9 +375,9 @@ bool CEngineVoiceSteam::IsHeadsetPresent( int iController )
 bool CEngineVoiceSteam::IsLocalPlayerTalking( int iController )
 {
 #ifdef _PS3
-	EVoiceResult res = Steam3Client().SteamUser()->GetAvailableVoice( NULL, NULL );
+	EVoiceResult res = SteamUser()->GetAvailableVoice( NULL, NULL );
 #else
-	EVoiceResult res = Steam3Client().SteamUser()->GetAvailableVoice( NULL, NULL, 0 );
+	EVoiceResult res = SteamUser()->GetAvailableVoice( NULL, NULL, 0 );
 #endif
 	switch ( res )
 	{
@@ -417,7 +417,7 @@ void CEngineVoiceSteam::AddPlayerToVoiceList( XUID xPlayer, int iController, uin
 #if defined( PS3_CROSS_PLAY ) || defined ( _PS3 )		
 			m_bVoiceForPs3 = (snd_voice_echo.GetInt() == 2);
 #endif
-			Steam3Client().SteamUser()->StartVoiceRecording();
+			SteamUser()->StartVoiceRecording();
 		}
 	}
 
@@ -431,7 +431,7 @@ void CEngineVoiceSteam::AddPlayerToVoiceList( XUID xPlayer, int iController, uin
 			m_bVoiceForPs3 = !!(uiFlags & ENGINE_VOICE_FLAG_PS3);
 #endif
 			AudioInitializationUpdate();
-			// Steam3Client().SteamUser()->StartVoiceRecording();
+			// SteamUser()->StartVoiceRecording();
 		}
 	}
 }
@@ -443,7 +443,7 @@ void CEngineVoiceSteam::RemovePlayerFromVoiceList( XUID xPlayer, int iController
 		// Remove local player
 		m_bLocalVoice[ iController ] = false;
 		AudioInitializationUpdate();
-		Steam3Client().SteamUser()->StopVoiceRecording();
+		SteamUser()->StopVoiceRecording();
 	}
 
 	if ( xPlayer )
@@ -480,9 +480,9 @@ bool CEngineVoiceSteam::VoiceUpdateData( int iController )
 #endif // SND_VOICE_LOG_DEBUG
 
 #ifdef _PS3
-	EVoiceResult res = Steam3Client().SteamUser()->GetAvailableVoice( NULL, NULL );
+	EVoiceResult res = SteamUser()->GetAvailableVoice( NULL, NULL );
 #else
-	EVoiceResult res = Steam3Client().SteamUser()->GetAvailableVoice( NULL, NULL, 0 );
+	EVoiceResult res = SteamUser()->GetAvailableVoice( NULL, NULL, 0 );
 #endif
 	bool bResult = ( res == k_EVoiceResultOK );
 	if ( bResult )
@@ -559,18 +559,18 @@ void CEngineVoiceSteam::GetVoiceData( int iController, const byte **ppvVoiceData
 	if ( !m_bVoiceForPs3 )
 	{
 #ifdef _PS3
-		res = Steam3Client().SteamUser()->GetVoice( true, pbVoiceData, size, pnumVoiceDataBytes, false, NULL, 0, NULL );
+		res = SteamUser()->GetVoice( true, pbVoiceData, size, pnumVoiceDataBytes, false, NULL, 0, NULL );
 #else
-		res = Steam3Client().SteamUser()->GetVoice( true, pbVoiceData, size, pnumVoiceDataBytes, false, NULL, 0, NULL, 0 );
+		res = SteamUser()->GetVoice( true, pbVoiceData, size, pnumVoiceDataBytes, false, NULL, 0, NULL, 0 );
 #endif
 	}
 #if defined( PS3_CROSS_PLAY ) || defined ( _PS3 )	
 	else
 	{
 #ifdef _PS3
-		res = Steam3Client().SteamUser()->GetVoice( true, pbVoiceData, size, pnumVoiceDataBytes, false, NULL, 0, NULL );
+		res = SteamUser()->GetVoice( true, pbVoiceData, size, pnumVoiceDataBytes, false, NULL, 0, NULL );
 #else
-		res = Steam3Client().SteamUser()->GetVoice( true, pbVoiceData, size, pnumVoiceDataBytes, false, NULL, 0, NULL, 0 );
+		res = SteamUser()->GetVoice( true, pbVoiceData, size, pnumVoiceDataBytes, false, NULL, 0, NULL, 0 );
 #endif
 
 #if defined( SOUND_PC_CELP_ENABLED )
@@ -583,9 +583,9 @@ void CEngineVoiceSteam::GetVoiceData( int iController, const byte **ppvVoiceData
 		if ( res == k_EVoiceResultOK )
 		{
 #ifdef _PS3
-			res = Steam3Client().SteamUser()->DecompressVoice( pbVoiceData, *pnumVoiceDataBytes, pbUncompressedVoiceData, numUncompressedVoiceBytes, &numUncompressedVoiceBytes );
+			res = SteamUser()->DecompressVoice( pbVoiceData, *pnumVoiceDataBytes, pbUncompressedVoiceData, numUncompressedVoiceBytes, &numUncompressedVoiceBytes );
 #else
-			res = Steam3Client().SteamUser()->DecompressVoice( pbVoiceData, *pnumVoiceDataBytes, pbUncompressedVoiceData, numUncompressedVoiceBytes, &numUncompressedVoiceBytes, 11025 );
+			res = SteamUser()->DecompressVoice( pbVoiceData, *pnumVoiceDataBytes, pbUncompressedVoiceData, numUncompressedVoiceBytes, &numUncompressedVoiceBytes, 11025 );
 #endif
 		}
 

@@ -36,9 +36,6 @@ extern IVEngineClient *engineClient;
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-static CSteamAPIContext g_SteamAPIContext;
-static CSteamAPIContext *steamapicontext = NULL;
-
 void Voice_EndChannel( int iChannel );
 void VoiceTweak_EndVoiceTweakMode();
 void EngineTool_OverrideSampleRate( int& rate );
@@ -106,8 +103,8 @@ ConVar voice_showincoming( "voice_showincoming", "0" );	// show incoming voice d
 
 int Voice_SamplesPerSec()
 {
-	if ( voice_record_steam.GetBool() && steamapicontext && steamapicontext->SteamUser()  )
-		return steamapicontext->SteamUser()->GetVoiceOptimalSampleRate();
+	if ( voice_record_steam.GetBool() && SteamUser()  )
+		return SteamUser()->GetVoiceOptimalSampleRate();
 
 	int rate = ( g_bIsSpeex ? VOICE_OUTPUT_SAMPLE_RATE_SPEEX : VOICE_OUTPUT_SAMPLE_RATE ); //g_VoiceSampleFormat.nSamplesPerSec;
 	EngineTool_OverrideSampleRate( rate );
@@ -311,9 +308,9 @@ static bool VoiceRecord_Start()
 	VoiceRecord_ForceAdvanceSampleOffsetUsingPlatTime();
 	VoiceRecord_MarkSectionBoundary();
 
-	if ( voice_record_steam.GetBool() && steamapicontext && steamapicontext->SteamUser() )
+	if ( voice_record_steam.GetBool() && SteamUser() )
 	{
-		steamapicontext->SteamUser()->StartVoiceRecording();
+		SteamUser()->StartVoiceRecording();
 		return true;
 	}
 	else if ( g_pVoiceRecord )
@@ -329,9 +326,9 @@ static void VoiceRecord_Stop()
 	VoiceRecord_ForceAdvanceSampleOffsetUsingPlatTime();
 	VoiceRecord_MarkSectionBoundary();
 
-	if ( voice_record_steam.GetBool() && steamapicontext && steamapicontext->SteamUser() )
+	if ( voice_record_steam.GetBool() && SteamUser() )
 	{
-		steamapicontext->SteamUser()->StopVoiceRecording();
+		SteamUser()->StopVoiceRecording();
 	}
 	else if ( g_pVoiceRecord )
 	{
@@ -866,12 +863,6 @@ bool Voice_Init(const char *pCodecName, int iVersion )
 	{
 		Msg( "Unable to initialize DirectSoundCapture. You won't be able to speak to other players." );
 	}
-
-	if ( steamapicontext == NULL )
-	{
-		steamapicontext = &g_SteamAPIContext;
-		steamapicontext->Init();
-	}
 	
 	EngineVGui()->UpdateProgressBar( PROGRESS_DEFAULT );
 
@@ -1320,15 +1311,15 @@ int Voice_GetCompressedData(char *pchDest, int nCount, bool bFinal, VoiceFormat_
 	if ( pnOutUncompressedSampleOffset )
 		*pnOutUncompressedSampleOffset = 0;
 
-	if ( voice_record_steam.GetBool() && steamapicontext && steamapicontext->SteamUser() )
+	if ( voice_record_steam.GetBool() && SteamUser() )
 	{
 		uint32 cbCompressedWritten = 0;
 		uint32 cbCompressed = 0;
 //		uint32 cbUncompressed = 0;
-		EVoiceResult result = steamapicontext->SteamUser()->GetAvailableVoice( &cbCompressed, NULL, 0 );
+		EVoiceResult result = SteamUser()->GetAvailableVoice( &cbCompressed, NULL, 0 );
 		if ( result == k_EVoiceResultOK )
 		{
-			result = steamapicontext->SteamUser()->GetVoice( true, pchDest, nCount, &cbCompressedWritten, false, NULL, 0, NULL, 0 );
+			result = SteamUser()->GetVoice( true, pchDest, nCount, &cbCompressedWritten, false, NULL, 0, NULL, 0 );
 
 			g_pSoundServices->OnChangeVoiceStatus( -3, GET_ACTIVE_SPLITSCREEN_SLOT(), true );
 		}
@@ -1718,7 +1709,7 @@ void Voice_AddIncomingData(
 	if ( format == VoiceFormat_Steam )
 	{
 		uint32 nBytesWritten = 0;
-		EVoiceResult result = steamapicontext->SteamUser()->DecompressVoice( pchData, nCount, decompressedBuffer, sizeof(decompressedBuffer), &nBytesWritten, nDesiredSampleRate );
+		EVoiceResult result = SteamUser()->DecompressVoice( pchData, nCount, decompressedBuffer, sizeof(decompressedBuffer), &nBytesWritten, nDesiredSampleRate );
 
 		if ( result == k_EVoiceResultOK )
 		{

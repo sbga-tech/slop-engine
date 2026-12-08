@@ -13,9 +13,6 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
 
-static CSteamAPIContext s_SteamAPIContext;	
-CSteamAPIContext *steamapicontext = &s_SteamAPIContext;
-
 ConVar sc_joystick_map( "sc_joystick_map", "1", FCVAR_ARCHIVE, "How to map the analog joystick deadzone and extents 0 = Scaled Cross, 1 = Concentric Mapping to Square." );
 
 bool CInputSystem::InitializeSteamControllers()
@@ -27,13 +24,12 @@ bool CInputSystem::InitializeSteamControllers()
 		s_bSteamControllerInitAttempted = true;
 
 		SteamAPI_InitSafe();
-		s_SteamAPIContext.Init();
 
-		if( s_SteamAPIContext.SteamController() )
+		if( SteamController() )
 		{
 			m_flLastSteamControllerInput = -FLT_MAX;
 
-			s_bSteamControllerInitSucceeded = steamapicontext->SteamController()->Init();
+			s_bSteamControllerInitSucceeded = SteamController()->Init();
 			if ( s_bSteamControllerInitSucceeded )
 			{
 				DevMsg( "Successfully Initialized Steam Controller Configuration." );
@@ -44,7 +40,7 @@ bool CInputSystem::InitializeSteamControllers()
 			}
 
 			m_nJoystickBaseline = m_nJoystickCount;
-			s_SteamAPIContext.SteamController()->ActivateActionSet( STEAM_CONTROLLER_HANDLE_ALL_CONTROLLERS, s_SteamAPIContext.SteamController()->GetActionSetHandle( "MenuControls" ) );
+			SteamController()->ActivateActionSet( STEAM_CONTROLLER_HANDLE_ALL_CONTROLLERS, SteamController()->GetActionSetHandle( "MenuControls" ) );
 		}
 	}
 
@@ -78,7 +74,7 @@ static void InitDigitalMenuActions()
 {
 	for ( int i = 0; i != ARRAYSIZE( g_DigitalMenuActions ); ++i )
 	{
-		g_DigitalMenuActions[i].handle = steamapicontext->SteamController()->GetDigitalActionHandle( g_DigitalMenuActions[i].strName );
+		g_DigitalMenuActions[i].handle = SteamController()->GetDigitalActionHandle( g_DigitalMenuActions[i].strName );
 	}
 }
 
@@ -89,7 +85,7 @@ bool CInputSystem::PollSteamControllers( void )
 	unsigned int unNumConnected = 0;
 	if ( InitializeSteamControllers() )
 	{
-		ISteamController& ctrl = *s_SteamAPIContext.SteamController();
+		ISteamController& ctrl = *SteamController();
 		ctrl.RunFrame();
 
 		ControllerHandle_t handles[MAX_STEAM_CONTROLLERS];
@@ -116,7 +112,7 @@ bool CInputSystem::PollSteamControllers( void )
 				bool bNewActive = false;
 				for ( uint64 j = 0; j < nControllers; ++j )
 				{
-					ControllerDigitalActionData_t data = steamapicontext->SteamController()->GetDigitalActionData( handles[ j ], action.handle );
+					ControllerDigitalActionData_t data = SteamController()->GetDigitalActionData( handles[ j ], action.handle );
 
 					if ( data.bActive )
 					{
@@ -157,10 +153,10 @@ bool CInputSystem::PollSteamControllers( void )
 
 bool CInputSystem::IsSteamControllerActive() const
 {
-	if ( steamapicontext && steamapicontext->SteamController() )
+	if ( SteamController() )
 	{
 		uint64 nControllerHandles[STEAM_CONTROLLER_MAX_COUNT]; 
-		return steamapicontext->SteamController()->GetConnectedControllers( nControllerHandles ) > 0; 
+		return SteamController()->GetConnectedControllers( nControllerHandles ) > 0; 
 	}
 
 	return false;
@@ -185,7 +181,7 @@ static const char *GetCurrentSteamControllerMode()
 
 void CInputSystem::SetSteamControllerMode( const char *pSteamControllerMode, const void *obj )
 {
-	if ( !s_SteamAPIContext.SteamController() )
+	if ( !SteamController() )
 	{
 		return;
 	}
@@ -239,32 +235,32 @@ void CInputSystem::SetSteamControllerMode( const char *pSteamControllerMode, con
 
 	g_pSteamControllerMode = pNewMode;
 
-	s_SteamAPIContext.SteamController()->ActivateActionSet( STEAM_CONTROLLER_HANDLE_ALL_CONTROLLERS, s_SteamAPIContext.SteamController()->GetActionSetHandle( pNewMode ) );
+	SteamController()->ActivateActionSet( STEAM_CONTROLLER_HANDLE_ALL_CONTROLLERS, SteamController()->GetActionSetHandle( pNewMode ) );
 
 }
 
 CON_COMMAND( steam_controller_status, "Spew report of steam controller status" )
 {
-	if ( !s_SteamAPIContext.SteamController() )
+	if ( !SteamController() )
 	{
 		Msg( "Steam controller API is unavailable" );
 		return;
 	}
 
-	ControllerDigitalActionHandle_t handleAction = s_SteamAPIContext.SteamController()->GetActionSetHandle( GetCurrentSteamControllerMode() );
+	ControllerDigitalActionHandle_t handleAction = SteamController()->GetActionSetHandle( GetCurrentSteamControllerMode() );
 
 	Msg( "Steam controller mode: %s (%d)\n", GetCurrentSteamControllerMode(), (int)handleAction );
 
 	ControllerHandle_t handles[MAX_STEAM_CONTROLLERS];
-	int nControllers = s_SteamAPIContext.SteamController()->GetConnectedControllers( handles );
+	int nControllers = SteamController()->GetConnectedControllers( handles );
 
 	Msg( "Controllers connected: %d\n", nControllers );
 	for ( int i = 0; i < nControllers; ++i )
 	{
-		Msg( "  Controller %d, action set = %d\n", i, (int)s_SteamAPIContext.SteamController()->GetCurrentActionSet( handles[ i ] ) );
+		Msg( "  Controller %d, action set = %d\n", i, (int)SteamController()->GetCurrentActionSet( handles[ i ] ) );
 		for ( int j = 0; j < STEAM_CONTROLLER_MAX_DIGITAL_ACTIONS; ++j )
 		{
-			ControllerDigitalActionData_t data = s_SteamAPIContext.SteamController()->GetDigitalActionData( handles[ i ], (int)j );
+			ControllerDigitalActionData_t data = SteamController()->GetDigitalActionData( handles[ i ], (int)j );
 			if ( data.bState && data.bActive )
 			{
 				Msg( "    active action: %d\n", j );

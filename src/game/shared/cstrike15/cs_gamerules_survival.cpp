@@ -833,9 +833,9 @@ void CSurvivalGameRules::HandleMsgSurvivalStats( const CCSUsrMsg_SurvivalStats& 
 
 	// when watching GOTV replays, use steamid of current client
 	CSteamID localSteamId;
-	if ( pPlayer->IsHLTV() && engine->GetSteamAPIContext() && engine->GetSteamAPIContext()->SteamUser() )
+	if ( pPlayer->IsHLTV() && SteamUser() )
 	{
-		localPlayerXuid = engine->GetSteamAPIContext()->SteamUser()->GetSteamID().ConvertToUint64();
+		localPlayerXuid = SteamUser()->GetSteamID().ConvertToUint64();
 	}
 	else if ( pPlayer->GetSteamID( &localSteamId ) )
 	{

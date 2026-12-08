@@ -42,7 +42,7 @@ class HTML: public Panel
 	//DECLARE_STYLE_BASE( "HTML" );
 public:
 
-	HTML( Panel *parent,const char *name, bool allowJavaScript = false, bool bPopupWindow = false, HHTMLBrowser unBrowserHandleToDelete = INVALID_HTMLBROWSER );
+	HTML( Panel *parent,const char *name, bool allowJavaScript = false, bool bPopupWindow = false );
 	~HTML();
 
 	// IHTML pass through functions
@@ -157,7 +157,7 @@ protected:
 private:
 
 	// IHTMLResponses callbacks from the browser engine
-	ISteamHTMLSurface *SteamHTMLSurface() { return m_SteamAPIContext.SteamHTMLSurface(); }
+	ISteamHTMLSurface *SteamHTMLSurface() { return ::SteamHTMLSurface(); }
 
 	STEAM_CALLBACK( HTML, BrowserNeedsPaint, HTML_NeedsPaint_t, m_NeedsPaint );
 	STEAM_CALLBACK( HTML, BrowserStartRequest, HTML_StartRequest_t, m_StartRequest );
@@ -325,9 +325,7 @@ private:
 	CUtlVector<CustomCursorCache_t> m_vecHCursor;
 
 public:
-	CSteamAPIContext 						m_SteamAPIContext;
 	HHTMLBrowser 							m_unBrowserHandle;
-	HHTMLBrowser 							m_unBrowserHandleToDelete;	// Keep track of the browser to delete, cf comments in BrowserPopupHTMLWindow
 	bool									m_bPopupWindow;
 	CCallResult< HTML, HTML_BrowserReady_t > m_SteamCallResultBrowserReady;
 };

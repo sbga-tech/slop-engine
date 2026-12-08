@@ -168,10 +168,10 @@ public:
 		// Local player changing state
 		if ( iSsSlot >= 0 )
 		{
-			if ( Steam3Client().SteamFriends() && Steam3Client().SteamUser() )
+			if ( SteamFriends() && SteamUser() )
 			{
 				// Tell Friends' Voice chat that the local user is speaking!!!
-				Steam3Client().SteamFriends()->SetInGameVoiceSpeaking( Steam3Client().SteamUser()->GetSteamID(), status );
+				SteamFriends()->SetInGameVoiceSpeaking( SteamUser()->GetSteamID(), status );
 			}
 		}
 		ClientDLL_VoiceStatus( entity, iSsSlot, status );

@@ -513,10 +513,10 @@ bool CHLTVClient::NETMsg_SetConVar(const CNETMsg_SetConVar& msg)
 			// if client stays here, check the normal password
 			// additionally if the first variable is client accountid then use that to validate personalized password
 			CSteamID steamUserAccountID;
-			if ( Steam3Server().SteamGameServerUtils() &&
+			if ( SteamGameServerUtils() &&
 				( msg.convars().cvars_size() > 1 ) &&
 				!Q_strcmp( NetMsgGetCVarUsingDictionary( msg.convars().cvars( 0 ) ), "accountid" ) )
-				steamUserAccountID = CSteamID( Q_atoi( msg.convars().cvars( 0 ).value().c_str() ), Steam3Server().SteamGameServerUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
+				steamUserAccountID = CSteamID( Q_atoi( msg.convars().cvars( 0 ).value().c_str() ), SteamGameServerUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
 			
 			if ( !m_pHLTV->CheckHltvPasswordMatch( m_szPassword, m_pHLTV->GetPassword(), steamUserAccountID ) )
 			{

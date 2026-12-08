@@ -658,7 +658,6 @@ protected:
 	bool						AddFileToZip( char const *relative );
 	bool						AddBugTextToZip( char const *textfilename, char const *text, int textlen );
 
-	void						CheckContinueQueryingSteamForCSERList();
 
 	struct includedfile
 	{
@@ -733,7 +732,6 @@ protected:
 	float						m_flPauseTime;
 	TSteamGlobalUserID			m_SteamID;
 	netadr_t					m_cserIP;
-	bool						m_bQueryingSteamForCSER;
 	bool						m_bIsPublic;
 	CUtlString					m_sDllName;
 
@@ -761,17 +759,11 @@ CBugUIPanel::CBugUIPanel( bool bIsPublic, vgui::Panel *parent ) :
 	m_hFileOpenDialog = NULL;
 	m_pBugReporter = NULL;
 	m_hBugReporter = 0;
-	m_bQueryingSteamForCSER = false;
-
 	memset( &m_SteamID, 0x00, sizeof(m_SteamID) );
 	
 	// Default server address (hardcoded in case not running on steam)
 	char const *cserIP = "67.132.200.140:27013";
 
-	// !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-	// NOTE:  If you need to override the CSER Ip, make sure you tweak the code in
-	//  CheckContinueQueryingSteamForCSERList!!!!!!!!!!
-	// !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 	NET_StringToAdr( cserIP, &m_cserIP );
 
 	m_bValidated = false;
@@ -965,7 +957,6 @@ void CBugUIPanel::Init()
 		m_pSubmitter->SetVisible( true );
 		m_pSubmitterLabel->SetVisible( false );
 
-		m_bQueryingSteamForCSER = true;
 	}
 	else
 	{
@@ -1006,8 +997,6 @@ CBugUIPanel::~CBugUIPanel()
 void CBugUIPanel::OnTick()
 {
 	BaseClass::OnTick();
-
-	CheckContinueQueryingSteamForCSERList();
 
 	if ( !IsVisible() )
 	{
@@ -2930,9 +2919,9 @@ char const *CBugUIPanel::GetSubmitter()
 		{	
 			if ( m_bIsPublic )
 			{
-				if ( Steam3Client().SteamUser() )
+				if ( SteamUser() )
 				{
-					pUsername = Steam3Client().SteamUser()->GetSteamID().Render();
+					pUsername = SteamUser()->GetSteamID().Render();
 				}
 				else
 				{
@@ -3170,23 +3159,6 @@ bool CBugUIPanel::AutoFillToken( char const *token, bool partial )
 	}
 
 	return false;
-}
-
-void CBugUIPanel::CheckContinueQueryingSteamForCSERList()
-{
-	if ( !m_bQueryingSteamForCSER || !Steam3Client().SteamUtils() )
-	{
-		return;
-	}
-	
-	uint32 unIP;
-	uint16 usPort;
-	Steam3Client().SteamUtils()->GetCSERIPPort( &unIP, &usPort );
-	if ( unIP )
-	{
-		m_cserIP.SetIPAndPort( unIP, usPort );
-		m_bQueryingSteamForCSER = false;
-	}
 }
 
 // Get the bug submission count. Called every map transition

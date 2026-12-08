@@ -71,20 +71,20 @@ void CL_NotifyRPTOfDisconnect( );
 void UpdateNameFromSteamID( IConVar *pConVar, CSteamID *pSteamID )
 {
 #if !defined( DEDICATED )   
-	if ( !pConVar || !pSteamID || !Steam3Client().SteamFriends() )
+	if ( !pConVar || !pSteamID || !SteamFriends() )
 		return;
 
 #if defined( _PS3 )
-	CSteamID sPsnId = Steam3Client().SteamUser()->GetConsoleSteamID();
+	CSteamID sPsnId = SteamUser()->GetConsoleSteamID();
 	if ( sPsnId.IsValid() )
 	{
-		const char *pszName = Steam3Client().SteamFriends()->GetFriendPersonaName( sPsnId );
+		const char *pszName = SteamFriends()->GetFriendPersonaName( sPsnId );
 		pConVar->SetValue( pszName );
 	}
 #else
 
 	Assert( pSteamID->GetAccountID() != 0 || CommandLine()->FindParm( "-ignoreSteamAsserts" ) );
-	const char *pszName = Steam3Client().SteamFriends()->GetFriendPersonaName( *pSteamID );
+	const char *pszName = SteamFriends()->GetFriendPersonaName( *pSteamID );
 	pConVar->SetValue( pszName );
 
 #endif  // _PS3
@@ -94,9 +94,9 @@ void UpdateNameFromSteamID( IConVar *pConVar, CSteamID *pSteamID )
 void SetNameToSteamIDName( IConVar *pConVar )
 {
 #if !defined( DEDICATED )
-	if ( Steam3Client().SteamUtils() && Steam3Client().SteamFriends() && Steam3Client().SteamUser() )
+	if ( SteamUtils() && SteamFriends() && SteamUser() )
 	{
-		CSteamID steamID = Steam3Client().SteamUser()->GetSteamID();
+		CSteamID steamID = SteamUser()->GetSteamID();
 		UpdateNameFromSteamID( pConVar, &steamID );
 	}
 #endif
@@ -177,7 +177,7 @@ void CL_ClanIdChanged( IConVar *pConVar, const char *pOldString, float flOldValu
 
 #if !defined( NO_STEAM )
 	// Make sure this player is actually part of the desired clan
-	ISteamFriends *pFriends = Steam3Client().SteamFriends();
+	ISteamFriends *pFriends = SteamFriends();
 	if ( pFriends )
 	{
 		int iGroupCount = pFriends->GetClanCount();
@@ -186,7 +186,7 @@ void CL_ClanIdChanged( IConVar *pConVar, const char *pOldString, float flOldValu
 			CSteamID clanID = pFriends->GetClanByIndex( k );
 			if ( clanID.GetAccountID() == newId )
 			{
-				CSteamID clanID2( newId, Steam3Client().SteamUtils()->GetConnectedUniverse(), k_EAccountTypeClan );
+				CSteamID clanID2( newId, SteamUtils()->GetConnectedUniverse(), k_EAccountTypeClan );
 				// valid clan, accept the change
 				const char *szClanTag = pFriends->GetClanTag( clanID2 );
 				char chLimitedTag[ MAX_CLAN_TAG_LENGTH ];
@@ -381,7 +381,7 @@ void CServerMsg_CheckReservation::SendMsg( const ns_address &serverAdr, int sock
 	msg.WriteLong( m_uiReservationStage );
 	msg.WriteLongLong( m_reservationCookie );
 #ifndef SWDS
-	msg.WriteLongLong( Steam3Client().SteamUser()->GetSteamID().ConvertToUint64() );
+	msg.WriteLongLong( SteamUser()->GetSteamID().ConvertToUint64() );
 #else
 	msg.WriteLongLong( 0 );
 #endif
@@ -981,7 +981,7 @@ bool CBaseClientState::PrepareSteamConnectResponse( uint64 unGSSteamID, bool bGS
 	}
 
 #if !defined( NO_STEAM ) && !defined( DEDICATED )
-	if ( !Steam3Client().SteamUser() )
+	if ( !SteamUser() )
 	{
 		COM_ExplainDisconnection( true, "The server requires that you be running Steam.\n" );
 		Disconnect();
@@ -2530,18 +2530,18 @@ CNETMsg_PlayerAvatarData_t * CBaseClientState::AllocOwnPlayerAvatarData() const
 		&& m_NetChannel && IsConnected()
 		&& sv_reliableavatardata.GetBool() )
 	{
-		CSteamID steamID = Steam3Client().SteamUser()->GetSteamID();
-		int iAvatar = Steam3Client().SteamFriends()->GetMediumFriendAvatar( steamID );
+		CSteamID steamID = SteamUser()->GetSteamID();
+		int iAvatar = SteamFriends()->GetMediumFriendAvatar( steamID );
 		if ( ( iAvatar != -1 ) && ( iAvatar != 0 ) )
 		{
 			uint32 wide = 0, tall = 0;
-			if ( Steam3Client().SteamUtils()->GetImageSize( iAvatar, &wide, &tall ) && ( wide == 64 ) && ( tall == 64 ) )
+			if ( SteamUtils()->GetImageSize( iAvatar, &wide, &tall ) && ( wide == 64 ) && ( tall == 64 ) )
 			{
 				CUtlVector< byte > memAvatarData;
 				memAvatarData.SetCount( 64 * 64 * 4 );
 				memset( memAvatarData.Base(), 0xFF, memAvatarData.Count() );
 
-				Steam3Client().SteamUtils()->GetImageRGBA( iAvatar, memAvatarData.Base(), memAvatarData.Count() );
+				SteamUtils()->GetImageRGBA( iAvatar, memAvatarData.Base(), memAvatarData.Count() );
 				// trim alpha for size
 				for ( int y = 0; y < 64; ++y ) for ( int x = 0; x < 64; ++x )
 				{
@@ -2553,7 +2553,7 @@ CNETMsg_PlayerAvatarData_t * CBaseClientState::AllocOwnPlayerAvatarData() const
 		}
 
 		// If we got here then we failed to obtain our own medium avatar, ping Steam rack and hope for an avatar changed callback
-		if ( !Steam3Client().SteamFriends()->RequestUserInformation( steamID, false ) )
+		if ( !SteamFriends()->RequestUserInformation( steamID, false ) )
 		{
 			static bool s_bReentrantGuard = false;
 			if ( !s_bReentrantGuard )

@@ -468,9 +468,9 @@ static const tokenset_t< ESocketIndex_t > s_SocketIndexMap[] =
 static const tokenset_t< EP2PSessionError > s_EP2PSessionErrorIndexMap[] =
 {
 	{ "None", k_EP2PSessionErrorNone },
-	{ "Not running app", k_EP2PSessionErrorNotRunningApp },					// target is not running the same game
+	{ "Not running app", k_EP2PSessionErrorNotRunningApp_DELETED },					// target is not running the same game
 	{ "No rights to app", k_EP2PSessionErrorNoRightsToApp },				// local user doesn't own the app that is running
-	{ "User not logged in", k_EP2PSessionErrorDestinationNotLoggedIn },		// target user isn't connected to Steam
+	{ "User not logged in", k_EP2PSessionErrorDestinationNotLoggedIn_DELETED },		// target user isn't connected to Steam
 	{ "Timeout", k_EP2PSessionErrorTimeout }
 };
 
@@ -573,7 +573,7 @@ private:
 
 	bool IsValid() const
 	{
-		return m_bInitialized && Steam3Client().SteamNetworking();
+		return m_bInitialized && SteamNetworking();
 	}
 
 	// For Remote clients
@@ -602,8 +602,8 @@ CSteamSocketMgr::~CSteamSocketMgr()
 void CSteamSocketMgr::Init()
 {
 	m_bInitialized = true;
-	if ( Steam3Client().SteamNetworking() )
-		Steam3Client().SteamNetworking()->AllowP2PPacketRelay( net_steamcnx_allowrelay.GetBool() );
+	if ( SteamNetworking() )
+		SteamNetworking()->AllowP2PPacketRelay( net_steamcnx_allowrelay.GetBool() );
 }
 
 void CSteamSocketMgr::Shutdown()
@@ -703,7 +703,7 @@ CSteamSocket *CSteamSocketMgr::InitiateConnection( ESocketIndex_t eSocketTypeFro
 		return NULL;
 
 	// don't have to wait for a connection to be established.. just send the packet
-	if ( !Steam3Client().SteamNetworking()->SendP2PPacket( pSocket->GetSteamID(), data, len, k_EP2PSendReliable, pSocket->GetRemoteChannel() ) )
+	if ( !SteamNetworking()->SendP2PPacket( pSocket->GetSteamID(), data, len, k_EP2PSendReliable, pSocket->GetRemoteChannel() ) )
 	{
 		DestroyConnection( eSocketTypeFrom, steamID );
 		return NULL;
@@ -749,8 +749,8 @@ void CSteamSocketMgr::DestroyConnection( CSteamSocket *pSocket )
 
 	// we can close both channels with this user, as we can only talk to his server or client. If their client is talking to our server,
 	// our client shouldn't be talking to their server
-	Steam3Client().SteamNetworking()->CloseP2PChannelWithUser( pSocket->GetSteamID(), pSocket->GetLocalChannel() );
-	Steam3Client().SteamNetworking()->CloseP2PChannelWithUser( pSocket->GetSteamID(), pSocket->GetRemoteChannel() );
+	SteamNetworking()->CloseP2PChannelWithUser( pSocket->GetSteamID(), pSocket->GetLocalChannel() );
+	SteamNetworking()->CloseP2PChannelWithUser( pSocket->GetSteamID(), pSocket->GetRemoteChannel() );
 
 	// log
 	if ( net_steamcnx_debug.GetBool() )
@@ -810,7 +810,7 @@ void CSteamSocketMgr::OnP2PSessionRequest( P2PSessionRequest_t *pParam )
 #endif
 
 	// accept all connections
-	Steam3Client().SteamNetworking()->AcceptP2PSessionWithUser( pParam->m_steamIDRemote );
+	SteamNetworking()->AcceptP2PSessionWithUser( pParam->m_steamIDRemote );
 
 	if ( net_steamcnx_debug.GetBool() )
 	{
@@ -845,12 +845,12 @@ int CSteamSocketMgr::sendto( int s, const char * buf, int len, int flags, const 
 		CSteamSocket *pSteamSocket = FindSocketForAddress( to );
 		if ( pSteamSocket )
 		{
-			Steam3Client().SteamNetworking()->SendP2PPacket( pSteamSocket->GetSteamID(), buf, len, k_EP2PSendUnreliable, pSteamSocket->GetRemoteChannel() );
+			SteamNetworking()->SendP2PPacket( pSteamSocket->GetSteamID(), buf, len, k_EP2PSendUnreliable, pSteamSocket->GetRemoteChannel() );
 			if ( net_steamcnx_debug.GetInt() >= 3 )
 			{
 				P2PSessionState_t p2pSessionState;
 				Q_memset( &p2pSessionState, 0, sizeof( p2pSessionState ) );
-				bool bSuccess = Steam3Client().SteamNetworking()->GetP2PSessionState( pSteamSocket->GetSteamID(), &p2pSessionState );
+				bool bSuccess = SteamNetworking()->GetP2PSessionState( pSteamSocket->GetSteamID(), &p2pSessionState );
 
 				ESocketIndex_t eType = NS_INVALID;
 				GetTypeForSocket( s, &eType );
@@ -992,7 +992,7 @@ int CSteamSocketMgr::recvfrom( int s, char * buf, int len, int flags, ns_address
 	CSteamID steamIDRemote;
 
 	// if no data to read, will return false
-	if ( !Steam3Client().SteamNetworking()->ReadP2PPacket( buf, len, &cubMsg, &steamIDRemote, GetChannelForSocketType( eSocketType ) ) || cubMsg == 0 )
+	if ( !SteamNetworking()->ReadP2PPacket( buf, len, &cubMsg, &steamIDRemote, GetChannelForSocketType( eSocketType ) ) || cubMsg == 0 )
 		return 0;
 
 	// We have the SteamID for a user who sent us a packet on the channel, but we dont know on what channel the sender is waiting for a response.
@@ -1056,7 +1056,7 @@ void CSteamSocketMgr::PrintStatus()
 		CSteamSocket *pSocket = m_vecRemoteSockets[i];
 
 		P2PSessionState_t p2pSessionState;
-		if ( !Steam3Client().SteamNetworking()->GetP2PSessionState( pSocket->GetSteamID(), &p2pSessionState ) )
+		if ( !SteamNetworking()->GetP2PSessionState( pSocket->GetSteamID(), &p2pSessionState ) )
 		{
 			ConColorMsg( STEAM_CNX_COLOR, " %d %llx, failed to get session state\n", i, pSocket->GetSteamID().ConvertToUint64() );
 			continue;

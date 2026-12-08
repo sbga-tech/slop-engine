@@ -109,7 +109,6 @@ void CSteam3Client::Shutdown()
 		SteamAPI_Shutdown();
 		m_bInitialized = false;
 	}
-	Clear(); // Steam API context shutdown
 #endif
 }
 
@@ -135,7 +134,7 @@ void CSteam3Client::Activate()
 	SteamAPI_Init( &g_EngineSteamPS3Params );
 	#endif
 
-	m_bInitialized = Init(); // Steam API context init
+	m_bInitialized = ( SteamUser() != NULL ); // Steam API context init
 
 	if ( m_bInitialized )
 	{
@@ -182,7 +181,7 @@ void CSteam3Client::GetAuthSessionTicket( void *pTicket, int cbMaxTicket, uint32
 	buffer.PutInt64( LittleQWord( ulSteamID ) );
 	Assert( buffer.TellPut() == sizeof( uint64 ));
 	pTicket = (uint8 *)buffer.PeekPut();
-	m_hAuthTicket = SteamUser()->GetAuthSessionTicket( pTicket, cbMaxTicket-sizeof(uint64), pcbTicket );
+	m_hAuthTicket = SteamUser()->GetAuthSessionTicket( pTicket, cbMaxTicket-sizeof(uint64), pcbTicket, NULL );
 	// include the size of the steamID
 	(*pcbTicket) = (*pcbTicket) + sizeof(uint64);
 

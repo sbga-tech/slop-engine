@@ -139,7 +139,7 @@ void CInternetGames::ServerResponded( HServerListRequest hReq, int iServer )
 void CInternetGames::ServerFailedToRespond( HServerListRequest hReq, int iServer )
 {
 	m_bDirty = true;
-	gameserveritem_t *pServer = steamapicontext->SteamMatchmakingServers()->GetServerDetails( hReq, iServer );
+	gameserveritem_t *pServer = SteamMatchmakingServers()->GetServerDetails( hReq, iServer );
 	Assert( pServer );
 
 	if ( pServer->m_bHadSuccessfulResponse )

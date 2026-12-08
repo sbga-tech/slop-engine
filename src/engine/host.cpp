@@ -1639,13 +1639,13 @@ void Host_WriteConfiguration( const int iController, const char *filename )
 #ifdef _PS3
 			::SteamRemoteStorage();
 #else
-			Steam3Client().SteamClient() ? (ISteamRemoteStorage *) Steam3Client().SteamClient()->GetISteamGenericInterface(
+			SteamClient() ? (ISteamRemoteStorage *) SteamClient()->GetISteamGenericInterface(
 			SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
 #endif
 
 		if ( pRemoteStorage )
 		{
-			int32 availableBytes, totalBytes = 0;
+			uint64 availableBytes, totalBytes = 0;
 			if ( pRemoteStorage->GetQuota( &totalBytes, &availableBytes ) )
 			{
 				if ( totalBytes > 0 )
@@ -2020,7 +2020,7 @@ void Host_ReadConfiguration( const int iController, const bool readDefault )
 #else
 	bool saveconfig = false;
 
-	ISteamRemoteStorage *pRemoteStorage = Steam3Client().SteamClient() ? (ISteamRemoteStorage *)Steam3Client().SteamClient()->GetISteamGenericInterface(
+	ISteamRemoteStorage *pRemoteStorage = SteamClient() ? (ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
 		SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
 
 	if ( pRemoteStorage )
@@ -2663,11 +2663,11 @@ void Host_BuildUserInfoUpdateMessage( int nSplitScreenSlot, CMsg_CVars *rCvarLis
 
 #if !defined( _GAMECONSOLE ) && !defined( DEDICATED )
 	// Add local user SteamID
-	if ( Steam3Client().SteamUser() && Steam3Client().SteamUser()->GetSteamID().GetAccountID() )
+	if ( SteamUser() && SteamUser()->GetSteamID().GetAccountID() )
 	{
 		++ count;
 		NetMsgSetCVarUsingDictionary( rCvarList->add_cvars(), "accountid",
-			CFmtStr( "%u", Steam3Client().SteamUser()->GetSteamID().GetAccountID() ) );
+			CFmtStr( "%u", SteamUser()->GetSteamID().GetAccountID() ) );
 	}
 #endif
 
@@ -3761,9 +3761,9 @@ void Host_ShowIPCCallCount()
 #ifndef NO_STEAM
 		ISteamClient *pSteamClient =
 #ifdef DEDICATED
-			Steam3Server().SteamClient()
+			SteamClient()
 #else
-			Steam3Client().SteamClient()
+			SteamClient()
 #endif
 			;
 		if ( pSteamClient )
@@ -4698,10 +4698,10 @@ bool IsLowViolence_CommandLine()
 bool IsLowViolence_Secure()
 {
 #ifndef _GAMECONSOLE
-	if ( IsPC() && Steam3Client().SteamApps() )
+	if ( IsPC() && SteamApps() )
 	{
 		// let Steam determine current violence settings 		
-		return Steam3Client().SteamApps()->BIsLowViolence();
+		return SteamApps()->BIsLowViolence();
 	}
 #endif
 
@@ -5122,11 +5122,11 @@ static bool Host_IsValidSignature( const char *pFilename, bool bAllowUnknown )
 #if defined( DEDICATED ) || defined( _GAMECONSOLE )
 	return true;
 #else
-	if ( Steam3Client().SteamUtils() )
+	if ( SteamUtils() )
 	{
-		SteamAPICall_t hAPICall = Steam3Client().SteamUtils()->CheckFileSignature( pFilename );
+		SteamAPICall_t hAPICall = SteamUtils()->CheckFileSignature( pFilename );
 		bool bAPICallFailed = true;
-		while ( !Steam3Client().SteamUtils()->IsAPICallCompleted(hAPICall, &bAPICallFailed) )
+		while ( !SteamUtils()->IsAPICallCompleted(hAPICall, &bAPICallFailed) )
 		{
 			SteamAPI_RunCallbacks();
 			ThreadSleep( 1 );
@@ -5139,7 +5139,7 @@ static bool Host_IsValidSignature( const char *pFilename, bool bAllowUnknown )
 		else
 		{
 			CheckFileSignature_t result;
-			Steam3Client().SteamUtils()->GetAPICallResult( hAPICall, &result, sizeof(result), result.k_iCallback, &bAPICallFailed );
+			SteamUtils()->GetAPICallResult( hAPICall, &result, sizeof(result), result.k_iCallback, &bAPICallFailed );
 			if( bAPICallFailed )
 			{
 				SignatureWarning( "CheckFileSignature API call on %s failed\n", pFilename );
@@ -5181,7 +5181,7 @@ bool Host_AllowLoadModule( const char *pFilename, const char *pPathID, bool bAll
 	// check signature
 	bool bSignatureIsValid = false;
 
-	if ( g_bAllowSecureServers && Steam3Client().SteamUtils() )
+	if ( g_bAllowSecureServers && SteamUtils() )
 	{
 		char szDllname[512];
 
@@ -6618,11 +6618,11 @@ void Host_EnsureHostNameSet()
 		const char *szHostName = "";
 #ifndef DEDICATED
 		// if this is a PC listen server and there is a logged-on Steam user, use the user's Steam name as the host name
-		if ( IsPC() && !sv.IsDedicated() && Steam3Client().SteamUser() )
+		if ( IsPC() && !sv.IsDedicated() && SteamUser() )
 		{
-			if ( Steam3Client().SteamUser()->BLoggedOn() )
+			if ( SteamUser()->BLoggedOn() )
 			{
-				szHostName = Steam3Client().SteamFriends()->GetPersonaName();
+				szHostName = SteamFriends()->GetPersonaName();
 			}
 		}
 #endif

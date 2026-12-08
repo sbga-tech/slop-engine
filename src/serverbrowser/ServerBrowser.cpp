@@ -24,8 +24,6 @@ IRunGameEngine *g_pRunGameEngine = NULL;
 IGameUI *pGameUI = NULL;
 IVEngineClient *engine = NULL;
 
-static CSteamAPIContext g_SteamAPIContext;
-CSteamAPIContext *steamapicontext = &g_SteamAPIContext;
 
 ConVar sb_firstopentime( "sb_firstopentime", "0", FCVAR_DEVELOPMENTONLY, "Indicates the time the server browser was first opened." );
 ConVar sb_numtimesopened( "sb_numtimesopened", "0", FCVAR_DEVELOPMENTONLY, "Indicates the number of times the server browser was opened this session." );
@@ -72,7 +70,6 @@ bool CServerBrowser::Initialize(CreateInterfaceFn *factorylist, int factoryCount
 	
 	SteamAPI_InitSafe();
 	SteamAPI_SetTryCatchCallbacks( false ); // We don't use exceptions, so tell steam not to use try/catch in callback handlers
-	steamapicontext->Init();
 
 	for (int i = 0; i < factoryCount; i++)
 	{
@@ -271,10 +268,10 @@ bool CServerBrowser::OpenGameInfoDialog( uint64 ulSteamIDFriend )
 
 		// none yet, create a new dialog
 		FriendGameInfo_t friendGameInfo;
-		if ( steamapicontext->SteamFriends()->GetFriendGamePlayed( ulSteamIDFriend, &friendGameInfo ) )
+		if ( SteamFriends()->GetFriendGamePlayed( ulSteamIDFriend, &friendGameInfo ) )
 		{
 			uint16 usConnPort = friendGameInfo.m_usGamePort;
-			if ( friendGameInfo.m_usQueryPort < QUERY_PORT_ERROR )
+			if ( friendGameInfo.m_usQueryPort < k_usFriendGameInfoQueryPort_Error )
 				usConnPort = friendGameInfo.m_usQueryPort;
 			CDialogGameInfo *pDialogGameInfo = m_hInternetDlg->OpenGameInfoDialog( friendGameInfo.m_unGameIP, friendGameInfo.m_usGamePort, usConnPort );
 			pDialogGameInfo->SetFriend( ulSteamIDFriend );

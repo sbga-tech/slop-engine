@@ -242,8 +242,8 @@ extern void AbortLoadingUpdatesDueToShutdown();
 extern bool SaveUtilV2_CanShutdown();
 void PS3_sysutil_callback_forwarder( uint64 uiStatus, uint64 uiParam )
 {
-	if ( Steam3Client().SteamUtils() )
-		Steam3Client().SteamUtils()->PostPS3SysutilCallback( uiStatus, uiParam, NULL );
+	if ( SteamUtils() )
+		SteamUtils()->PostPS3SysutilCallback( uiStatus, uiParam, NULL );
 	
 	if ( uiStatus == CELL_SYSUTIL_REQUEST_EXITGAME )
 	{
@@ -1992,9 +1992,9 @@ inline bool ShouldUseCaptioning( void )
 
 #if !defined( NO_STEAM ) && !defined( DEDICATED )
 	// When Steam isn't running we can't get the language info... 
-	if ( Steam3Client().SteamApps() )
+	if ( SteamApps() )
 	{
-		V_strncpy( language, Steam3Client().SteamApps()->GetCurrentGameLanguage(), sizeof(language) );
+		V_strncpy( language, SteamApps()->GetCurrentGameLanguage(), sizeof(language) );
 	}
 #endif
 

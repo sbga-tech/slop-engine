@@ -293,46 +293,9 @@ public:
 	void UpdateConnection( void )
 	{
 #ifndef DEDICATED
-		if ( m_bConnected )
-			return;
-
-		// try getting client SteamUtils interface
-		ISteamUtils *pSteamUtils = NULL;
-#if !defined( DEDICATED )
-		pSteamUtils = Steam3Client().SteamUtils();
-#endif
-		// if that fails, try the game server SteamUtils interface
-		if ( !pSteamUtils )
-		{
-			pSteamUtils = Steam3Server().SteamGameServerUtils();
-		}
-
-		// can't determine CSER if Steam not running
-		if ( !pSteamUtils )
-			return;
-
-		float curTime = Sys_FloatTime();
-
-		if ( curTime < m_flNextConnectAttempt )
-			return;
-
-		uint32 unIP = 0;
-		uint16 usPort = 0;
-
-		pSteamUtils->GetCSERIPPort( &unIP, &usPort );
-
-		if ( unIP == 0 )
-		{
-			m_flNextConnectAttempt = curTime + GAMESTATSUPLOADER_CONNECT_RETRY_TIME;
-			return; 
-		}
-		else
-		{
-			m_Adr.SetIP( unIP );
-			m_Adr.SetPort( usPort );
-			m_Adr.SetType( NA_IP );
-			m_bConnected = true;
-		}
+		// Steamworks 1.65 no longer reports the CSER address that game stats
+		// uploads connect to, so the uploader never connects.
+		m_bConnected = false;
 #endif	// DEDICATED
 	}
 	virtual bool UploadGameStats( char const *mapname,
@@ -404,7 +367,7 @@ public:
 		Q_strncpy( buf, "unknown", bufsize );
 #ifndef DEDICATED
 		// If running at Valve, copy in the users name here
-		if ( Steam3Client().SteamUtils() && ( Steam3Client().SteamUser()->BLoggedOn() ) && ( k_EUniverseBeta == Steam3Client().SteamUtils()->GetConnectedUniverse() ) )
+		if ( SteamUtils() && ( SteamUser()->BLoggedOn() ) && ( k_EUniverseBeta == SteamUtils()->GetConnectedUniverse() ) )
 		{
 			bool bOk = true;
 			char username[ 64 ] = {0};

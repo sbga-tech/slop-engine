@@ -692,7 +692,7 @@ static INT_PTR CALLBACK DialogProcMessageBoxPrompt(
 		{
 			bool bWorldwide = true;
 			char chUserLocalDataFolder[ MAX_PATH ] = {};
-			if ( Steam3Client().SteamUser()->GetUserDataFolder( chUserLocalDataFolder, sizeof( chUserLocalDataFolder ) ) && chUserLocalDataFolder[ 0 ] )
+			if ( SteamUser()->GetUserDataFolder( chUserLocalDataFolder, sizeof( chUserLocalDataFolder ) ) && chUserLocalDataFolder[ 0 ] )
 			{
 				V_strcat_safe( chUserLocalDataFolder, "\\cnlauncher.txt" );
 				CUtlBuffer bufPreference;
@@ -747,7 +747,7 @@ static INT_PTR CALLBACK DialogProcMessageBoxPrompt(
 			{
 				// Save what is selected
 				char chUserLocalDataFolder[ MAX_PATH ] = {};
-				if ( Steam3Client().SteamUser()->GetUserDataFolder( chUserLocalDataFolder, sizeof( chUserLocalDataFolder ) ) && chUserLocalDataFolder[ 0 ] )
+				if ( SteamUser()->GetUserDataFolder( chUserLocalDataFolder, sizeof( chUserLocalDataFolder ) ) && chUserLocalDataFolder[ 0 ] )
 				{
 					V_strcat_safe( chUserLocalDataFolder, "\\cnlauncher.txt" );
 					CUtlBuffer bufPreference;
@@ -1015,8 +1015,8 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 		}
 	}
 
-	if ( !Steam3Client().IsInitialized() || !Steam3Client().SteamUser() || !Steam3Client().SteamApps() ||
-		!Steam3Client().SteamUser()->GetSteamID().IsValid() || !Steam3Client().SteamUser()->GetSteamID().BIndividualAccount() || !Steam3Client().SteamUser()->GetSteamID().GetAccountID() )
+	if ( !Steam3Client().IsInitialized() || !SteamUser() || !SteamApps() ||
+		!SteamUser()->GetSteamID().IsValid() || !SteamUser()->GetSteamID().BIndividualAccount() || !SteamUser()->GetSteamID().GetAccountID() )
 	{
 		Error( "FATAL ERROR: Failed to connect with local Steam Client process!\n\nPlease make sure that you are running latest version of Steam Client.\nYou can check for Steam Client updates using Steam main menu:\n             Steam > Check for Steam Client Updates..." );
 		return false;
@@ -1025,7 +1025,7 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 	//
 	// CS:GO by default in China launches in "Perfect World" mode, and allows for users to override
 	//
-	char const *szIpCountryCode = Steam3Client().SteamUtils() ? Steam3Client().SteamUtils()->GetIPCountry() : NULL;
+	char const *szIpCountryCode = SteamUtils() ? SteamUtils()->GetIPCountry() : NULL;
 	if ( ( !V_stricmp( szIpCountryCode, "CN" ) || CommandLine()->HasParm( "-promptperfectworld" ) )
 		&& !CommandLine()->HasParm( "-worldwide" ) && !CommandLine()->HasParm( "-ww" ) && !CommandLine()->HasParm( "-noperfectworld" ) && !CommandLine()->HasParm( "-perfectworld" ) )
 	{	// We are going to make a decision now about whether we should extend
@@ -1037,8 +1037,8 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 		bool bUserSelectedToUsePerfectWorld = true;
 		int nPublicSteamApp = 624820;
 		// int nPublicPwApp = 624821;
-		if ( Steam3Client().SteamApps()->BIsSubscribedApp( nPublicSteamApp )
-			// || Steam3Client().SteamApps()->BIsSubscribedApp( nPublicPwApp )
+		if ( SteamApps()->BIsSubscribedApp( nPublicSteamApp )
+			// || SteamApps()->BIsSubscribedApp( nPublicPwApp )
 			)
 		{
 #if IS_WINDOWS_PC
@@ -1080,7 +1080,7 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 			Msg( "USRLOCAL path using environment setting '%s':\n%s\n", "USRLOCAL" DLLExtTokenPaste2( VPCGAMECAPS ), pszLocalOverride );
 			g_pFileSystem->AddSearchPath( pszLocalOverride, "USRLOCAL" );
 		}
-		else if ( Steam3Client().SteamUser()->GetUserDataFolder( chUserLocalDataFolder, sizeof( chUserLocalDataFolder ) ) )
+		else if ( SteamUser()->GetUserDataFolder( chUserLocalDataFolder, sizeof( chUserLocalDataFolder ) ) )
 		{
 			Msg( "USRLOCAL path using Steam profile data folder:\n%s\n", chUserLocalDataFolder );
 			g_pFileSystem->AddSearchPath( chUserLocalDataFolder, "USRLOCAL" );
@@ -1141,10 +1141,10 @@ InitReturnVal_t CEngineAPI::Init()
     // font manager and made a bunch of language-related decisions.
     // on windows, the code sniffs the registry directly (slightly evil) and doesn't have
     // this problem.
-    if ( Steam3Client().SteamApps() )
+    if ( SteamApps() )
     {
         extern ConVar cl_language;
-        cl_language.SetValue( Steam3Client().SteamApps()->GetCurrentGameLanguage() );
+        cl_language.SetValue( SteamApps()->GetCurrentGameLanguage() );
     }
 #endif
 	return INIT_OK; 
@@ -1737,7 +1737,7 @@ CON_COMMAND( bigalloc, "huge alloc crash" )
 #if defined( _PS3 ) && !defined(NO_STEAM) && !defined(_CERT)
 CON_COMMAND_F( steam_login_new_acct, "logs in and creates a new account if necessary", FCVAR_DEVELOPMENTONLY )
 {
-	Steam3Client().SteamUser()->LogOnAndCreateNewSteamAccountIfNeeded( false );
+	SteamUser()->LogOnAndCreateNewSteamAccountIfNeeded( false );
 }
 
 CON_COMMAND_F( steam_login_link_acct, "<username> <password>", FCVAR_DEVELOPMENTONLY )
@@ -1745,12 +1745,12 @@ CON_COMMAND_F( steam_login_link_acct, "<username> <password>", FCVAR_DEVELOPMENT
 	if ( args.ArgC() != 3 )
 		return;
 
-	Steam3Client().SteamUser()->LogOnAndLinkSteamAccountToPSN( false, args[1], args[2] );
+	SteamUser()->LogOnAndLinkSteamAccountToPSN( false, args[1], args[2] );
 }
 
 CON_COMMAND_F( steam_login, "log into steam with an already linked account", FCVAR_DEVELOPMENTONLY )
 {
-	Steam3Client().SteamUser()->LogOn( false );
+	SteamUser()->LogOn( false );
 }
 #endif
 

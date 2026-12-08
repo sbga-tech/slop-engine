@@ -753,8 +753,6 @@ public:
 
 	virtual void SetConnectionPassword( char const *pchCurrentPW ) = 0;
 
-	virtual CSteamAPIContext* GetSteamAPIContext() = 0;
-
 	virtual void SubmitStatRecord( char const *szMapName, uint uiBlobVersion, uint uiBlobSize, const void *pvBlob ) = 0;
 
 	// Sends a key values server command, not allowed from scripts execution

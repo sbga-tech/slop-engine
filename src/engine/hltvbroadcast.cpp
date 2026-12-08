@@ -83,11 +83,11 @@ void CHLTVBroadcast::StartRecording( const char *pBroadcastUrl )
 {
 	StopRecording();	// stop if we're already recording
 #ifndef DEDICATED
-	s_pSteamHTTP = Steam3Client().SteamHTTP();
+	s_pSteamHTTP = SteamHTTP();
 #endif
 
 	if ( !s_pSteamHTTP )
-		s_pSteamHTTP = Steam3Server().SteamHTTP();
+		s_pSteamHTTP = SteamGameServerHTTP();
 
 	ConMsg( "Recording Broadcast\n" );
 

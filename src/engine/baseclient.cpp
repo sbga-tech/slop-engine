@@ -933,8 +933,8 @@ bool CBaseClient::SendServerInfo( void )
 	if ( g_pMatchFramework && !sv.GetReservationCookie() )
 	{
 		KeyValues *kvUpdate = new KeyValues( "OnEngineListenServerStarted" );
-		if ( Steam3Server().SteamGameServer() )
-			kvUpdate->SetInt( "externalIP", Steam3Server().SteamGameServer()->GetPublicIP() );
+		if ( SteamGameServer() )
+			kvUpdate->SetInt( "externalIP", SteamIPAddressToIPv4( SteamGameServer()->GetPublicIP() ) );
 		g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( kvUpdate );
 	}
 
@@ -1958,7 +1958,7 @@ const USERID_t CBaseClient::GetNetworkID() const
 {
 	USERID_t userID;
 
-	m_SteamID.ConvertToSteam2( &userID.uid.steamid );
+	userID.uid.steamid = SteamIDToSteam2UserID( m_SteamID );
 
 	userID.idtype = IDTYPE_STEAM; 
 	userID.uid.steamid.m_SteamInstanceID = 1;

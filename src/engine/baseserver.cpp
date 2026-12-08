@@ -283,7 +283,7 @@ static void ServerNotifyVarChangeCallback( IConVar *pConVar, const char *pOldVal
 	if ( !g_pKVrulesConvars->GetBool( pConVar->GetName() ) )
 		return;
 
-	ISteamGameServer *pGameServer = Steam3Server().SteamGameServer();
+	ISteamGameServer *pGameServer = SteamGameServer();
 	if ( !pGameServer )
 	{
 		// This will force it to send all the rules whenever the master server updater is there.
@@ -1441,10 +1441,10 @@ bool CBaseServer::ProcessConnectionlessPacket(netpacket_t * packet)
 			steam3server_oob_packet_handler:
 
 			// We don't understand it, let the master server updater at it.
-			if ( packet->from.IsType< netadr_t >() && Steam3Server().SteamGameServer() && Steam3Server().IsMasterServerUpdaterSharingGameSocket() )
+			if ( packet->from.IsType< netadr_t >() && SteamGameServer() && Steam3Server().IsMasterServerUpdaterSharingGameSocket() )
 			{
 				const netadr_t &adr = packet->from.AsType< netadr_t>();
-				Steam3Server().SteamGameServer()->HandleIncomingPacket( 
+				SteamGameServer()->HandleIncomingPacket( 
 					packet->message.GetBasePointer(), 
 					packet->message.TotalBytesAvailable(),
 					adr.GetIPHostByteOrder(),
@@ -1644,10 +1644,10 @@ void CBaseServer::FillServerInfo(CSVCMsg_ServerInfo &serverinfo)
 	serverinfo.set_ugc_map_id( serverGameDLL->GetUGCMapFileID( szMapPath ) );
 
 // Don't expose server public IP in the server info, the client is already connected, so there's no reason to store it either
-// 	if( Steam3Server().SteamGameServer() == NULL )
+// 	if( SteamGameServer() == NULL )
 // 		serverinfo.set_public_ip( NULL );
 // 	else
-// 		serverinfo.set_public_ip( Steam3Server().SteamGameServer()->GetPublicIP() );
+// 		serverinfo.set_public_ip( SteamGameServer()->GetPublicIP() );
 }
 
 /*
@@ -2385,7 +2385,7 @@ bool UseCDKeyAuth()
 
 #ifndef DEDICATED
 	// for listen servers, if the Steam interface is not available (Steam not running), OK to not require Steam auth
-	if ( !sv.IsDedicated() && !Steam3Client().SteamUser() )
+	if ( !sv.IsDedicated() && !SteamUser() )
 		return true;
 #endif
 
@@ -3164,7 +3164,7 @@ void CBaseServer::CheckMasterServerRequestRestart()
 {
 	if ( !( CommandLine()->FindParm( "-fake_stale_server" ) ) )
 	{
-		if ( !Steam3Server().SteamGameServer() || !Steam3Server().SteamGameServer()->WasRestartRequested() )
+		if ( !SteamGameServer() || !SteamGameServer()->WasRestartRequested() )
 		return;
 	}
 
@@ -3211,7 +3211,7 @@ void CBaseServer::UpdateMasterServer()
 	if ( !ShouldUpdateMasterServer() )
 		return;
 
-	if ( !Steam3Server().SteamGameServer() )
+	if ( !SteamGameServer() )
 		return;
 	
 	// Call this every frame
@@ -3248,7 +3248,7 @@ void CBaseServer::UpdateMasterServer()
 			bActive = false;
 
 		g_bSteamMasterHeartbeatsEnabled = bActive;
-		Steam3Server().SteamGameServer()->EnableHeartbeats( bActive );
+		SteamGameServer()->SetAdvertiseServerActive( bActive );
 
 		if ( bActive )
 		{
@@ -3268,7 +3268,7 @@ void CBaseServer::UpdateMasterServerRules()
 	if ( !m_bMasterServerRulesDirty )
 		return;
 
-	ISteamGameServer *pGameServer = Steam3Server().SteamGameServer();
+	ISteamGameServer *pGameServer = SteamGameServer();
 	if ( !pGameServer )
 		return;
 		
@@ -3294,7 +3294,7 @@ void CBaseServer::UpdateMasterServerRules()
 		SetMasterServerKeyValue( pGameServer, pConVar );
 	}
 
-	if (  Steam3Server().SteamGameServer() )
+	if (  SteamGameServer() )
 	{
 		RecalculateTags();
 	}
@@ -3306,7 +3306,7 @@ void CBaseServer::UpdateMasterServerRules()
 
 void CBaseServer::ForwardPacketsFromMasterServerUpdater()
 {
-	ISteamGameServer *p = Steam3Server().SteamGameServer();
+	ISteamGameServer *p = SteamGameServer();
 	if ( !p )
 		return;
 	
@@ -4425,9 +4425,9 @@ void CBaseServer::UpdateGameType()
 // 		AddTagString( va( "*sv_search_key_%s%d", sv_search_key.GetString(), GetHostVersion() ) );
 // 	}
 
-	if ( Steam3Server().SteamGameServer() )
+	if ( SteamGameServer() )
 	{
-		Steam3Server().SteamGameServer()->SetGameTags( m_GameType.String() );
+		SteamGameServer()->SetGameTags( m_GameType.String() );
 	}
 }
 
@@ -4502,9 +4502,9 @@ void CBaseServer::UpdateGameData()
 		utlKey.Get() );
 
 	// Always update Steam
-	if ( Steam3Server().SteamGameServer() )
+	if ( SteamGameServer() )
 	{
-		Steam3Server().SteamGameServer()->SetGameData( m_GameData.Base() );
+		SteamGameServer()->SetGameData( m_GameData.Base() );
 	}
 
 	// Increment data version if changed

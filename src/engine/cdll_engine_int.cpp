@@ -645,7 +645,6 @@ public:
 	virtual void	SearchPathsChangedAfterInstall();
 	virtual void ConfigureSystemLevel( int nCPULevel, int nGPULevel );
 	virtual void SetConnectionPassword( char const *pchCurrentPW );
-	virtual CSteamAPIContext* GetSteamAPIContext();
 	virtual void SubmitStatRecord( char const *szMapName, uint uiBlobVersion, uint uiBlobSize, const void *pvBlob );
 
 	virtual void ServerCmdKeyValues( KeyValues *pKeyValues );
@@ -2381,11 +2380,6 @@ void CEngineClient::ConfigureSystemLevel( int nCPULevel, int nGPULevel )
 void CEngineClient::SetConnectionPassword( char const *pchCurrentPW )
 {
 	GetBaseLocalClient().SetConnectionPassword( pchCurrentPW );
-}
-
-CSteamAPIContext* CEngineClient::GetSteamAPIContext()
-{
-	return &Steam3Client();
 }
 
 void CEngineClient::SubmitStatRecord( char const *szMapName, uint uiBlobVersion, uint uiBlobSize, const void *pvBlob )

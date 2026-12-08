@@ -493,7 +493,7 @@ USERID_t *Filter_Steam64bitIdToUserID( uint64 uiAccountID )
 	if ( uiAccountID )
 	{
 		CSteamID steamID( uiAccountID );
-		steamID.ConvertToSteam2( &id.uid.steamid );
+		id.uid.steamid = SteamIDToSteam2UserID( steamID );
 		
 		id.idtype = IDTYPE_STEAM;
 		id.uid.steamid.m_SteamInstanceID = 1;
