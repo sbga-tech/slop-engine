@@ -178,6 +178,11 @@ $Project "classcheck"
 	"utils/classcheck/classcheck.vpc" [$WINDOWS]
 }
 
+$Project "cryptlib"
+{
+	"external/crypto++-5.61/cryptlib.vpc" [$WINDOWS]
+}
+
 $Project "client"
 {
 //	"game/client/client_episodic.vpc"	[($WINDOWS) && $EPISODIC]

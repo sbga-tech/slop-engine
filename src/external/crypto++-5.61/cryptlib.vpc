@@ -1,0 +1,189 @@
+//-----------------------------------------------------------------------------
+//	cryptlib.vpc
+//
+//	Builds Crypto++ 5.61 as a static library. The engine links it from
+//	lib/win64/2015/{debug,release}/cryptlib.lib through external_cryptopp.vpc.
+//-----------------------------------------------------------------------------
+
+$Macro SRCDIR		"..\.."
+$Macro OUTLIBNAME	"cryptlib"
+$Macro OUTLIBDIR	"$SRCDIR\lib\win64\2015"
+
+$include "$SRCDIR\vpc_scripts\source_lib_base.vpc"
+
+// The engine links the per-configuration library names from external_cryptopp.vpc.
+$Configuration "Debug"
+{
+	$General
+	{
+		$OutputDirectory	"$SRCDIR\lib\win64\2015\debug"
+	}
+	$Librarian
+	{
+		$OutputFile			"$SRCDIR\lib\win64\2015\debug\cryptlib.lib"
+	}
+}
+
+$Configuration "Release"
+{
+	$General
+	{
+		$OutputDirectory	"$SRCDIR\lib\win64\2015\release"
+	}
+	$Librarian
+	{
+		$OutputFile			"$SRCDIR\lib\win64\2015\release\cryptlib.lib"
+	}
+}
+
+$Configuration
+{
+	$Compiler
+	{
+		$AdditionalIncludeDirectories	"$BASE;$SRCDIR\external\crypto++-5.61"
+		$PreprocessorDefinitions		"$BASE;_CRT_SECURE_NO_WARNINGS;_CRT_SECURE_NO_DEPRECATE;NOMINMAX"
+		// Crypto++ 5.61 was written for /W3 and is not /W4 clean.
+		$WarningLevel					"Level 3 (/W3)"
+	}
+}
+
+// The x64 SIMD code (keystreams, Rijndael, GCM, SHA-256) lives in the two .asm files and has no
+// C++ fallback under MSVC x64, so their objects belong in the library.
+$CustomBuildStep "asm"
+{
+	$CommandLine	"ml64.exe /c /nologo /Fo$QUOTE$(IntDir)%(Filename).obj$QUOTE $QUOTE%(FullPath)$QUOTE"
+	$Description	"Assembling %(Filename).asm"
+	$Outputs		"$(IntDir)%(Filename).obj"
+}
+
+$Configuration
+{
+	$Librarian
+	{
+		$AdditionalDependencies	"$(IntDir)x64dll.obj;$(IntDir)x64masm.obj" [$WIN64]
+	}
+}
+
+$Project "cryptlib"
+{
+	$Folder	"Source Files"
+	{
+		$File "3way.cpp"
+		$File "adler32.cpp"
+		$File "algparam.cpp"
+		$File "arc4.cpp"
+		$File "asn.cpp"
+		$File "authenc.cpp"
+		$File "base32.cpp"
+		$File "base64.cpp"
+		$File "basecode.cpp"
+		$File "bfinit.cpp"
+		$File "blowfish.cpp"
+		$File "blumshub.cpp"
+		$File "camellia.cpp"
+		$File "cast.cpp"
+		$File "casts.cpp"
+		$File "cbcmac.cpp"
+		$File "ccm.cpp"
+		$File "channels.cpp"
+		$File "cmac.cpp"
+		$File "cpu.cpp"
+		$File "crc.cpp"
+		$File "cryptlib.cpp"
+		$File "default.cpp"
+		$File "des.cpp"
+		$File "dessp.cpp"
+		$File "dh.cpp"
+		$File "dh2.cpp"
+		$File "dll.cpp"
+		$File "dsa.cpp"
+		$File "eax.cpp"
+		$File "ec2n.cpp"
+		$File "ecp.cpp"
+		$File "elgamal.cpp"
+		$File "emsa2.cpp"
+		$File "esign.cpp"
+		$File "files.cpp"
+		$File "filters.cpp"
+		$File "fips140.cpp"
+		$File "fipstest.cpp"
+		$File "gcm.cpp"
+		$File "gf256.cpp"
+		$File "gf2_32.cpp"
+		$File "gf2n.cpp"
+		$File "gfpcrypt.cpp"
+		$File "gost.cpp"
+		$File "gzip.cpp"
+		$File "hex.cpp"
+		$File "hmac.cpp"
+		$File "hrtimer.cpp"
+		$File "ida.cpp"
+		$File "idea.cpp"
+		$File "integer.cpp"
+		$File "iterhash.cpp"
+		$File "luc.cpp"
+		$File "mars.cpp"
+		$File "marss.cpp"
+		$File "md2.cpp"
+		$File "md4.cpp"
+		$File "md5.cpp"
+		$File "misc.cpp"
+		$File "modes.cpp"
+		$File "mqueue.cpp"
+		$File "mqv.cpp"
+		$File "nbtheory.cpp"
+		$File "network.cpp"
+		$File "oaep.cpp"
+		$File "osrng.cpp"
+		$File "panama.cpp"
+		$File "pch.cpp"
+		$File "pkcspad.cpp"
+		$File "pssr.cpp"
+		$File "pubkey.cpp"
+		$File "queue.cpp"
+		$File "rabin.cpp"
+		$File "randpool.cpp"
+		$File "rc2.cpp"
+		$File "rc5.cpp"
+		$File "rc6.cpp"
+		$File "rdtables.cpp"
+		$File "rijndael.cpp"
+		$File "ripemd.cpp"
+		$File "rng.cpp"
+		$File "rsa.cpp"
+		$File "rw.cpp"
+		$File "safer.cpp"
+		$File "salsa.cpp"
+		$File "seal.cpp"
+		$File "seed.cpp"
+		$File "serpent.cpp"
+		$File "sha.cpp"
+		$File "shacal2.cpp"
+		$File "shark.cpp"
+		$File "sharkbox.cpp"
+		$File "skipjack.cpp"
+		$File "socketft.cpp"
+		$File "sosemanuk.cpp"
+		$File "square.cpp"
+		$File "squaretb.cpp"
+		$File "tea.cpp"
+		$File "tftables.cpp"
+		$File "tiger.cpp"
+		$File "tigertab.cpp"
+		$File "trdlocal.cpp"
+		$File "ttmac.cpp"
+		$File "twofish.cpp"
+		$File "vmac.cpp"
+		$File "wait.cpp"
+		$File "wake.cpp"
+		$File "whrlpool.cpp"
+		$File "winpipes.cpp"
+		$File "xtr.cpp"
+		$File "xtrcrypt.cpp"
+		$File "zdeflate.cpp"
+		$File "zinflate.cpp"
+		$File "zlib.cpp"
+		$File "x64dll.asm" [$WIN64]
+		$File "x64masm.asm" [$WIN64]
+	}
+}
