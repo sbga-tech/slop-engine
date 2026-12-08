@@ -42,12 +42,14 @@
 		SearchPaths
 		{
 			Game				|gameinfo_path|.
-			Game				update
-			Game				left4dead2_dlc3
-			Game				left4dead2_dlc2
-			Game				left4dead2_dlc1
-			Game				left4dead2
-			Game				hl2
+			Game				|appid_550|update
+			Game				|appid_550|left4dead2_dlc3
+			Game				|appid_550|left4dead2_dlc2
+			Game				|appid_550|left4dead2_dlc1
+			Game				|appid_550|left4dead2
+			Game				|appid_550|hl2
+			Game				|appid_550|platform
+			Platform			|appid_550|platform
 		}
 	}
 }

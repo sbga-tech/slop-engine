@@ -4,14 +4,7 @@
 /.tmp/
 /RULES.md
 
-# retail install, mounted by .tools/setup_game.ps1 (junctions)
-/game/left4dead2/
-/game/left4dead2_dlc1/
-/game/left4dead2_dlc2/
-/game/left4dead2_dlc3/
-/game/update/
-/game/hl2/
-/game/platform/
+# retail install mounted by gameinfo.txt through |appid_550| search paths
 /game/steam_appid.txt
 
 # published binaries

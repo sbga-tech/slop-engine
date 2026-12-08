@@ -28,6 +28,8 @@
 #include "keyvalues.h"
 #include "appframework/IAppSystemGroup.h"
 #include "tier1/smartptr.h"
+#include "tier1/utlmap.h"
+#include "tier1/utlstring.h"
 #if defined( _X360 )
 #include "xbox\xbox_win32stubs.h"
 #endif
@@ -315,7 +317,7 @@ void AddGameBinDir( IFileSystem *pFileSystem, const char *pLocation, bool bForce
 	pFileSystem->AddSearchPath( temp, "GAMEBIN", bForceHead ? PATH_ADD_TO_HEAD : PATH_ADD_TO_TAIL );
 }
 
-KeyValues* ReadKeyValuesFile( const char *pFilename )
+static KeyValues* ReadKeyValuesFileInternal( const char *pFilename, bool bEscapeSequences )
 {
 	MEM_ALLOC_CREDIT();
 	// Read in the gameinfo.txt file and null-terminate it.
@@ -331,6 +333,7 @@ KeyValues* ReadKeyValuesFile( const char *pFilename )
 	buf[buf.Count()-1] = 0;
 
 	KeyValues *kv = new KeyValues( "" );
+	kv->UsesEscapeSequences( bEscapeSequences );
 	if ( !kv->LoadFromBuffer( pFilename, buf.Base() ) )
 	{
 		kv->deleteThis();
@@ -339,6 +342,189 @@ KeyValues* ReadKeyValuesFile( const char *pFilename )
 	
 	return kv;
 }
+
+KeyValues* ReadKeyValuesFile( const char *pFilename )
+{
+	return ReadKeyValuesFileInternal( pFilename, false );
+}
+
+#if defined( _WIN32 ) && !defined( _X360 )
+
+// Steam writes its .vdf and .acf files with escaped backslashes, unlike gameinfo.txt.
+static KeyValues* ReadSteamVdfFile( const char *pFilename )
+{
+	return ReadKeyValuesFileInternal( pFilename, true );
+}
+
+// Steam's install path and its app installs are read from Steam's own registry key and files:
+// the search paths for retail apps are built before SteamAPI_Init runs.
+static bool ReadRegistryString( HKEY hRoot, const char *pSubKey, const char *pValueName, char *pOut, int nOutSize )
+{
+	HKEY hKey;
+	if ( RegOpenKeyEx( hRoot, pSubKey, 0, KEY_READ, &hKey ) != ERROR_SUCCESS )
+		return false;
+
+	DWORD nType = 0;
+	DWORD nSize = (DWORD)nOutSize;
+	LONG lResult = RegQueryValueEx( hKey, pValueName, NULL, &nType, (unsigned char *)pOut, &nSize );
+	RegCloseKey( hKey );
+
+	if ( lResult != ERROR_SUCCESS || ( nType != REG_SZ && nType != REG_EXPAND_SZ ) )
+		return false;
+
+	pOut[nOutSize - 1] = 0;
+	return pOut[0] != 0;
+}
+
+static bool GetSteamRootPath( char *pOut, int nOutSize )
+{
+	if ( !ReadRegistryString( HKEY_CURRENT_USER, "Software\\Valve\\Steam", "SteamPath", pOut, nOutSize ) &&
+		 !ReadRegistryString( HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath", pOut, nOutSize ) )
+	{
+		return false;
+	}
+
+	V_FixSlashes( pOut );
+	V_StripTrailingSlash( pOut );
+	return true;
+}
+
+enum SteamAppStatus_t
+{
+	STEAM_APP_INSTALLED,
+	STEAM_APP_NO_STEAM,
+	STEAM_APP_NOT_IN_LIBRARY,
+	STEAM_APP_NO_MANIFEST,
+	STEAM_APP_BAD_MANIFEST,
+	STEAM_APP_NOT_FULLY_INSTALLED,
+	STEAM_APP_INSTALL_DIR_MISSING,
+};
+
+// k_EStateFullyInstalled. Steam clears it while an update is pending, and a half-updated install
+// must not be mounted.
+const int kSteamStateFullyInstalled = 4;
+
+// Finds <library>/steamapps/common/<installdir> of an installed app. The Steam root is a library of
+// its own; libraryfolders.vdf lists the others together with the apps each one holds.
+static SteamAppStatus_t FindSteamAppInstallDir( int nAppId, char *pOut, int nOutSize )
+{
+	char steamRoot[MAX_PATH];
+	if ( !GetSteamRootPath( steamRoot, sizeof( steamRoot ) ) )
+		return STEAM_APP_NO_STEAM;
+
+	char appIdString[16];
+	V_snprintf( appIdString, sizeof( appIdString ), "%d", nAppId );
+
+	CUtlVector<CUtlString> libraries;
+	libraries.AddToTail( CUtlString( steamRoot ) );
+
+	bool bHasAppTables = false;
+	bool bListed = false;
+
+	char vdfPath[MAX_PATH];
+	V_snprintf( vdfPath, sizeof( vdfPath ), "%s/steamapps/libraryfolders.vdf", steamRoot );
+	KeyValues *pLibraryFolders = ReadSteamVdfFile( vdfPath );
+	if ( pLibraryFolders )
+	{
+		KeyValues *pRoot = pLibraryFolders->FindKey( "libraryfolders" );
+		if ( !pRoot )
+			pRoot = pLibraryFolders;
+
+		for ( KeyValues *pEntry = pRoot->GetFirstSubKey(); pEntry; pEntry = pEntry->GetNextKey() )
+		{
+			// Current Steam stores the path and an apps table; older versions store the path as the value.
+			const char *pLibraryPath = pEntry->GetString( "path", NULL );
+			if ( !pLibraryPath )
+				pLibraryPath = pEntry->GetString();
+			if ( !pLibraryPath || !pLibraryPath[0] )
+				continue;
+
+			KeyValues *pApps = pEntry->FindKey( "apps" );
+			if ( pApps )
+			{
+				bHasAppTables = true;
+				if ( pApps->FindKey( appIdString ) )
+					bListed = true;
+				else
+					continue;
+			}
+
+			CUtlString library( pLibraryPath );
+			library.FixSlashes();
+			library.StripTrailingSlash();
+
+			bool bKnownLibrary = false;
+			for ( int i = 0; i < libraries.Count(); i++ )
+			{
+				if ( !V_stricmp( libraries[i].Get(), library.Get() ) )
+				{
+					bKnownLibrary = true;
+					break;
+				}
+			}
+			if ( !bKnownLibrary )
+				libraries.AddToTail( library );
+		}
+
+		pLibraryFolders->deleteThis();
+	}
+
+	bool bManifestFound = false;
+	bool bBadManifest = false;
+	bool bFullyInstalled = false;
+
+	for ( int i = 0; i < libraries.Count(); i++ )
+	{
+		char manifestPath[MAX_PATH];
+		V_snprintf( manifestPath, sizeof( manifestPath ), "%s/steamapps/appmanifest_%s.acf",
+			libraries[i].Get(), appIdString );
+
+		KeyValues *pManifest = ReadSteamVdfFile( manifestPath );
+		if ( !pManifest )
+		{
+			if ( _access( manifestPath, 0 ) == 0 )
+				bBadManifest = true;
+			continue;
+		}
+
+		bManifestFound = true;
+		// LoadFromBuffer makes the first section the root, so the manifest may be the AppState itself.
+		KeyValues *pAppState = pManifest->FindKey( "AppState" );
+		if ( !pAppState )
+			pAppState = pManifest;
+		const char *pInstallDir = pAppState->GetString( "installdir", NULL );
+		const char *pStateFlags = pAppState->GetString( "StateFlags", NULL );
+		if ( pInstallDir && pInstallDir[0] &&
+			( V_atoi( pStateFlags ? pStateFlags : "" ) & kSteamStateFullyInstalled ) )
+		{
+			bFullyInstalled = true;
+			char installPath[MAX_PATH];
+			V_snprintf( installPath, sizeof( installPath ), "%s/steamapps/common/%s", libraries[i].Get(), pInstallDir );
+
+			struct _stat installStat;
+			if ( _stat( installPath, &installStat ) == 0 && ( installStat.st_mode & _S_IFDIR ) )
+			{
+				Q_strncpy( pOut, installPath, nOutSize );
+				pManifest->deleteThis();
+				return STEAM_APP_INSTALLED;
+			}
+		}
+
+		pManifest->deleteThis();
+	}
+
+	if ( bBadManifest && !bManifestFound )
+		return STEAM_APP_BAD_MANIFEST;
+	if ( bHasAppTables && !bListed && !bManifestFound )
+		return STEAM_APP_NOT_IN_LIBRARY;
+	if ( !bManifestFound )
+		return STEAM_APP_NO_MANIFEST;
+	if ( !bFullyInstalled )
+		return STEAM_APP_NOT_FULLY_INSTALLED;
+	return STEAM_APP_INSTALL_DIR_MISSING;
+}
+
+#endif // _WIN32
 
 static bool Sys_GetExecutableName( char *out, int len )
 {
@@ -637,6 +823,96 @@ bool IsLowViolenceBuild( void )
 #endif
 }
 
+#if defined( _WIN32 ) && !defined( _X360 )
+
+// |appid_<N>|<subdir>: a directory of the Steam install of app N. Resolved once per app id; a missing
+// or incomplete install is fatal because the mounted content would otherwise silently change.
+static void FileSystem_ResolveAppIdSearchPath( const char *pLocation, const char *pPathID, const char *pGameInfoFile,
+	char *pOut, int nOutSize )
+{
+	const char *pAppId = pLocation + V_strlen( "|appid_" );
+	int nAppId = 0;
+	while ( *pAppId >= '0' && *pAppId <= '9' )
+	{
+		nAppId = nAppId * 10 + ( *pAppId - '0' );
+		pAppId++;
+	}
+
+	if ( nAppId <= 0 || *pAppId != '|' )
+	{
+		Error( "FileSystem_LoadSearchPaths: %s: search path '%s' '%s' is not |appid_<N>|<subdir>.\n",
+			pGameInfoFile, pPathID, pLocation );
+		return;
+	}
+
+	const char *pSubDir = pAppId + 1;
+
+	// The search paths are set up on the main thread; this cache is only touched there.
+	static CUtlMap<int, CUtlString> s_InstallDirs( DefLessFunc( int ) );
+
+	char installDir[MAX_PATH];
+	int iCached = s_InstallDirs.Find( nAppId );
+	if ( s_InstallDirs.IsValidIndex( iCached ) )
+	{
+		Q_strncpy( installDir, s_InstallDirs[iCached].Get(), sizeof( installDir ) );
+	}
+	else
+	{
+		SteamAppStatus_t status = FindSteamAppInstallDir( nAppId, installDir, sizeof( installDir ) );
+		switch ( status )
+		{
+		case STEAM_APP_INSTALLED:
+			break;
+		case STEAM_APP_NO_STEAM:
+			Error( "FileSystem_LoadSearchPaths: %s: search path '%s' '%s' needs Steam app %d, "
+				"but Steam was not found in the registry.\n", pGameInfoFile, pPathID, pLocation, nAppId );
+			return;
+		case STEAM_APP_NOT_IN_LIBRARY:
+			Error( "FileSystem_LoadSearchPaths: %s: search path '%s' '%s' needs Steam app %d, "
+				"which is not installed in any Steam library.\n", pGameInfoFile, pPathID, pLocation, nAppId );
+			return;
+		case STEAM_APP_NO_MANIFEST:
+			Error( "FileSystem_LoadSearchPaths: %s: search path '%s' '%s' needs Steam app %d, "
+				"which is listed in a library but has no appmanifest_%d.acf.\n",
+				pGameInfoFile, pPathID, pLocation, nAppId, nAppId );
+			return;
+		case STEAM_APP_BAD_MANIFEST:
+			Error( "FileSystem_LoadSearchPaths: %s: search path '%s' '%s' needs Steam app %d, "
+				"whose appmanifest_%d.acf cannot be read.\n", pGameInfoFile, pPathID, pLocation, nAppId, nAppId );
+			return;
+		case STEAM_APP_NOT_FULLY_INSTALLED:
+			Error( "FileSystem_LoadSearchPaths: %s: search path '%s' '%s' needs Steam app %d, "
+				"which is not fully installed (StateFlags lacks k_EStateFullyInstalled); an update may be pending.\n",
+				pGameInfoFile, pPathID, pLocation, nAppId );
+			return;
+		case STEAM_APP_INSTALL_DIR_MISSING:
+			Error( "FileSystem_LoadSearchPaths: %s: search path '%s' '%s' needs Steam app %d, "
+				"but its steamapps/common directory is missing.\n", pGameInfoFile, pPathID, pLocation, nAppId );
+			return;
+		}
+
+		s_InstallDirs.Insert( nAppId, CUtlString( installDir ) );
+	}
+
+	if ( pSubDir[0] )
+		V_snprintf( pOut, nOutSize, "%s/%s", installDir, pSubDir );
+	else
+		Q_strncpy( pOut, installDir, nOutSize );
+}
+
+#else
+
+static void FileSystem_ResolveAppIdSearchPath( const char *pLocation, const char *pPathID, const char *pGameInfoFile,
+	char *pOut, int nOutSize )
+{
+	(void)pOut;
+	(void)nOutSize;
+	Error( "FileSystem_LoadSearchPaths: %s: search path '%s' '%s' needs a Steam install, "
+		"which this build cannot read.\n", pGameInfoFile, pPathID, pLocation );
+}
+
+#endif // _WIN32
+
 static void FileSystem_AddLoadedSearchPath( 
 	CFSSearchPathsInit &initInfo, 
 	const char *pPathID, 
@@ -744,6 +1020,12 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 
 	#define GAMEINFOPATH_TOKEN		"|gameinfo_path|"
 	#define BASESOURCEPATHS_TOKEN	"|all_source_engine_paths|"
+	#define APPID_TOKEN				"|appid_"
+
+	char gameInfoFile[MAX_PATH];
+	Q_strncpy( gameInfoFile, initInfo.m_pDirectoryName, sizeof( gameInfoFile ) );
+	Q_AppendSlash( gameInfoFile, sizeof( gameInfoFile ) );
+	Q_strncat( gameInfoFile, GAMEINFO_FILENAME, sizeof( gameInfoFile ), COPY_ALL_CHARACTERS );
 
 	bool bLowViolence = IsLowViolenceBuild();
 	bool bFirstGamePath = true;
@@ -785,6 +1067,12 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 				FileSystem_AddLoadedSearchPath( initInfo, pPathID, &bFirstGamePath, baseDir, ep1EraPath, bLowViolence );
 			}
 		}
+		else if ( Q_stristr( pLocation, APPID_TOKEN ) == pLocation )
+		{
+			char appIdPath[MAX_PATH];
+			FileSystem_ResolveAppIdSearchPath( pLocation, pPathID, gameInfoFile, appIdPath, sizeof( appIdPath ) );
+			FileSystem_AddLoadedSearchPath( initInfo, pPathID, &bFirstGamePath, baseDir, appIdPath, bLowViolence );
+		}
 		else
 		{
 			FileSystem_AddLoadedSearchPath( initInfo, pPathID, &bFirstGamePath, baseDir, pLocation, bLowViolence );
@@ -819,11 +1107,15 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 #endif
 	}
 
-	// Add the "platform" directory as a game searchable path
+	// Add the "platform" directory as a game searchable path. A gameinfo that takes platform from a
+	// retail install through |appid_<N>|platform has no directory of its own here.
 	char pPlatformPath[MAX_PATH];
 	V_ComposeFileName( baseDir, "platform", pPlatformPath, sizeof(pPlatformPath) );
-	initInfo.m_pFileSystem->AddSearchPath( pPlatformPath, "GAME", PATH_ADD_TO_TAIL );
-	initInfo.m_pFileSystem->AddSearchPath( pPlatformPath, "PLATFORM", PATH_ADD_TO_TAIL );
+	if ( initInfo.m_pFileSystem->IsDirectory( pPlatformPath ) )
+	{
+		initInfo.m_pFileSystem->AddSearchPath( pPlatformPath, "GAME", PATH_ADD_TO_TAIL );
+		initInfo.m_pFileSystem->AddSearchPath( pPlatformPath, "PLATFORM", PATH_ADD_TO_TAIL );
+	}
 
 	// these specialized tool paths are not used on 360 and cause a costly constant perf tax, so inhibited
 	if ( IsPC() )
