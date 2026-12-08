@@ -16,6 +16,7 @@
 #include "mathlib/vector4d.h"
 #include "shaderapi/ishaderdynamic.h"
 #include "shaderapi/IShaderDevice.h"
+#include "shaderapi/ishadershadow.h"	// ShaderStencilOp_t / ShaderStencilFunc_t, used by ShaderStencilState_t below
 #include "materialsystem/deformations.h"
 
 
