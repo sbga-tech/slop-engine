@@ -459,7 +459,9 @@ private:
 
 	EHANDLE m_hDoor;
 
-#if defined( POSIX )
+#if defined( PLATFORM_64BITS )
+	byte m_padToCacheLine[104]; // m_hDoor ends at 536; brings to 640 (5 cache lines)
+#elif defined( POSIX )
 	byte m_padToCacheLine[6]; // Brings to 384
 #else
 	byte m_padToCacheLine[14]; // Brings to 384

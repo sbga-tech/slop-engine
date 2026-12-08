@@ -2774,8 +2774,8 @@ static TerrorNavArea *s_pNextPreallocatedLimit;
 
 void TerrorNavMesh::PreLoadAreas( int nAreas )
 {
-	// TerrorNavArea's 128 byte cache line alignment was a 32-bit layout property; pointers widened
-	// on x64, so the size is checked at runtime below instead.
+	// The preallocated area array is 128 byte aligned, so every area must span whole cache lines.
+	COMPILE_TIME_ASSERT( IsDebug() || sizeof( TerrorNavArea ) % 128 == 0 );
 
 	if ( !IsDebug() )
 	{
