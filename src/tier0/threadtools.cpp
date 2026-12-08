@@ -63,6 +63,7 @@
 #endif
 
 #include <map>
+#include <memory>
 
 #include "tier0/vprof_telemetry.h"
 

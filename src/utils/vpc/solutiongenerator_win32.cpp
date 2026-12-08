@@ -23,6 +23,12 @@ class CSolutionGenerator_Win32 : public IBaseSolutionGenerator
 public:
 	void GetVCPROJSolutionGUID( const char *szProjectExtension, char (&szSolutionGUID)[256] )
 	{
+		// 2017 and later all use the same registered C++ project type, so no registry lookup is needed for them.
+		if ( g_pVPC->Is2017() || g_pVPC->Is2022() || g_pVPC->Is2026() )
+		{
+			V_strncpy( szSolutionGUID, "{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}", ARRAYSIZE( szSolutionGUID ) );
+			return;
+		}
 #if defined( PLATFORM_WINDOWS )
 		HKEY hKey;
 		int firstVer = 8;
@@ -165,7 +171,22 @@ public:
 		if ( !fp )
 			g_pVPC->VPCError( "Can't open %s for writing.", pSolutionFilename );
 
-		if ( g_pVPC->Is2015() )
+		if ( g_pVPC->Is2026() )
+		{
+			fprintf( fp, "\xef\xbb\xbf\nMicrosoft Visual Studio Solution File, Format Version 12.00\n" );
+			fprintf( fp, "# Visual Studio Version 18\n" );
+		}
+		else if ( g_pVPC->Is2022() )
+		{
+			fprintf( fp, "\xef\xbb\xbf\nMicrosoft Visual Studio Solution File, Format Version 12.00\n" );
+			fprintf( fp, "# Visual Studio Version 17\n" );
+		}
+		else if ( g_pVPC->Is2017() )
+		{
+			fprintf( fp, "\xef\xbb\xbf\nMicrosoft Visual Studio Solution File, Format Version 12.00\n" );
+			fprintf( fp, "# Visual Studio 15\n" );
+		}
+		else if ( g_pVPC->Is2015() )
 		{
 			fprintf( fp, "\xef\xbb\xbf\nMicrosoft Visual Studio Solution File, Format Version 14.00\n" );
 			fprintf( fp, "# Visual Studio 2015\n" );

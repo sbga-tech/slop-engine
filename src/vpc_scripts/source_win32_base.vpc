@@ -1,6 +1,9 @@
 $Include "$SRCDIR\vpc_scripts\source_lowest_base.vpc"
 
-$Conditional	$AT_LEAST_VS2015	"true"	[$VS2015]
+$Conditional	$AT_LEAST_VS2026	"true"	[$VS2026]
+$Conditional	$AT_LEAST_VS2022	"true"	[$VS2022 || $AT_LEAST_VS2026]
+$Conditional	$AT_LEAST_VS2017	"true"	[$VS2017 || $AT_LEAST_VS2022]
+$Conditional	$AT_LEAST_VS2015	"true"	[$VS2015 || $AT_LEAST_VS2017]
 $Conditional	$AT_LEAST_VS2013	"true"	[$VS2013 || $AT_LEAST_VS2015]
 
 $Configuration
@@ -12,8 +15,15 @@ $Configuration
 		$PlatformToolset "v110"		[$VS2012 && $ANALYZE]	// VS 2012 for /analyze
 		$PlatformToolset "v120_xp"	[$VS2013 && !$ANALYZE]	// VS 2013 targeting Windows XP - http://msdn.microsoft.com/en-us/library/vstudio/jj851139.aspx
 		$PlatformToolset "v120"		[$VS2013 && $ANALYZE]	// VS 2013 for /analyze
-		$PlatformToolset "v140_xp"	[$VS2015 && !$ANALYZE]	// VS 2015 targeting Windows XP - http://msdn.microsoft.com/en-us/library/vstudio/jj851139.aspx
-		$PlatformToolset "v140"		[$VS2015 && $ANALYZE]	// VS 2015 for /analyze
+		$PlatformToolset "v140_xp"	[$VS2015 && !$ANALYZE && !$AT_LEAST_VS2017]	// VS 2015 targeting Windows XP - http://msdn.microsoft.com/en-us/library/vstudio/jj851139.aspx
+		$PlatformToolset "v140"		[$VS2015 && $ANALYZE && !$AT_LEAST_VS2017]	// VS 2015 for /analyze
+		$PlatformToolset "v141"		[$VS2017]
+		$PlatformToolset "v143"		[$VS2022]
+		$PlatformToolset "v145"		[$VS2026]
+
+		// The v141 toolset does not accept "10.0" for the SDK version and falls back to the 8.1 SDK.
+		$WindowsTargetPlatformVersion "10.0.26100.0"	[$VS2017]
+		$WindowsTargetPlatformVersion "10.0"			[$AT_LEAST_VS2022]
 	}
 
 	$General

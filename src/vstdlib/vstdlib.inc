@@ -27,7 +27,7 @@ $Project
 				$CustomBuildStep
 				{
 					// General
-					$CommandLine			"$QUOTE$(VCInstallDir)bin\x86_amd64\ml64.exe$QUOTE /nologo /c /Fo$QUOTE$(IntDir)\$(InputName).obj$QUOTE $QUOTE$(InputPath)$QUOTE"
+					$CommandLine			"$QUOTE$(VCToolsInstallDir)bin\Hostx64\x64\ml64.exe$QUOTE /nologo /c /Fo$QUOTE$(IntDir)\$(InputName).obj$QUOTE $QUOTE$(InputPath)$QUOTE"
 					$Description			"Compiling GetStackPtr64.masm"
 					$Outputs			"$(IntDir)\$(InputName).obj"
 				}

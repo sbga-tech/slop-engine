@@ -100,6 +100,11 @@
 			"type"	"string"
 		}
 
+		"$WindowsTargetPlatformVersion"
+		{
+			"type"	"string"
+		}
+
 		"$PreferredToolArchitecture"
 		{
 			"type"	"string"

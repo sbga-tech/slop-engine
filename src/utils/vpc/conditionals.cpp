@@ -301,6 +301,18 @@ void CVPC::SetConditional( const char *pString, bool bSet, conditionalType_e con
 		{
 			m_bPreferVS2015 = bSet;
 		}
+		else if ( !V_strcmp( pConditional->m_UpperCaseName.Get(), "PREFER_VS2017" ) )
+		{
+			m_bPreferVS2017 = bSet;
+		}
+		else if ( !V_strcmp( pConditional->m_UpperCaseName.Get(), "PREFER_VS2022" ) )
+		{
+			m_bPreferVS2022 = bSet;
+		}
+		else if ( !V_strcmp( pConditional->m_UpperCaseName.Get(), "PREFER_VS2026" ) )
+		{
+			m_bPreferVS2026 = bSet;
+		}
 		else if ( !V_strcmp( pConditional->m_UpperCaseName.Get(), "ALLOW_QT" ) )
 		{
 			m_bAllowQt = bSet;

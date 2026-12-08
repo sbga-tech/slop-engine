@@ -2123,13 +2123,14 @@ const char *V_GetFileExtension( const char *path )
 	const char *src = path + len - 1;
 
 	//
-	// back up until a . or the start
+	// back up until a . or the start, stopping at a path separator so that a dot in a
+	// directory name is not mistaken for an extension
 	//
-	while (src != path && *(src-1) != '.' )
+	while (src != path && *(src-1) != '.' && !PATHSEPARATOR(*(src-1)) )
 		src--;
 
 	// check to see if the '.' is part of a pathname
-	if (src == path || PATHSEPARATOR( *src ) )
+	if (src == path || *(src-1) != '.' )
 	{		
 		return NULL;  // no extension
 	}

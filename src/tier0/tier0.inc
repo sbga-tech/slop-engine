@@ -146,9 +146,7 @@ $Project
 	$Folder	"DESKey" [$WIN32||$WIN64]
 	{
 		$File	"DESKey\ALGO.H"
-		$File	"DESKey\ALGO32.LIB"
 		$File	"DESKey\DK2WIN32.H"
-		$File	"DESKey\DK2WIN32.LIB"
 	}
 
 	$Folder "Xbox" [$X360]

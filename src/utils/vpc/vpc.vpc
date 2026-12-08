@@ -11,7 +11,7 @@ $Macro VPCNAME		"vpcs_test"					[$VPC_STATIC_LINK_TEST]
 //$Macro NO_HARD_LINKS 1
 
 $Macro SRCDIR					"..\.."
-$Macro OUTBINDIR				"$SRCDIR\devtools\bin"		[$WIN32]
+$Macro OUTBINDIR				"$SRCDIR\devtools\bin"		[$WIN32 || $WIN64]
 $Macro OUTBINDIR				"$SRCDIR\devtools\bin\linux64"	[$LINUX64]
 $Macro OUTBINDIR				"$SRCDIR\devtools\bin\osx"	[$OSX32]
 $Macro RPATH_TO_STANDARD_BINS	"$ORIGIN/../../../../game/bin$PLATSUBDIR"
@@ -69,16 +69,15 @@ $Configuration
 	{
 		// Copy dlls over from the game bin directory, to insulate vpc from changes in those dlls
 		// tier0, vstdlib, p4lib, filesystem_stdio
+		// p4lib and filesystem_stdio are optional; not every tree builds them.
 
 		$CommandLine		"$BASE" "\n" \
 							"call $SRCDIR\vpc_scripts\valve_p4_edit.cmd $SRCDIR\devtools\bin\vstdlib.dll $SRCDIR $QUOTEVPC Auto Checkout$QUOTE" "\n" \
-							"copy $SRCDIR\..\game\bin\vstdlib.dll $SRCDIR\devtools\bin" "\n" \
+							"copy $SRCDIR\..\game\bin$PLATSUBDIR\vstdlib.dll $SRCDIR\devtools\bin" "\n" \
 							"call $SRCDIR\vpc_scripts\valve_p4_edit.cmd $SRCDIR\devtools\bin\tier0.dll $SRCDIR $QUOTEVPC Auto Checkout$QUOTE" "\n" \
-							"copy $SRCDIR\..\game\bin\tier0.dll $SRCDIR\devtools\bin" "\n" \
-							"call $SRCDIR\vpc_scripts\valve_p4_edit.cmd $SRCDIR\devtools\bin\filesystem_stdio.dll $SRCDIR $QUOTEVPC Auto Checkout$QUOTE" "\n" \
-							"copy $SRCDIR\..\game\bin\filesystem_stdio.dll $SRCDIR\devtools\bin" "\n" \
-							"call $SRCDIR\vpc_scripts\valve_p4_edit.cmd $SRCDIR\devtools\bin\p4lib.dll $SRCDIR $QUOTEVPC Auto Checkout$QUOTE" "\n" \
-							"copy $SRCDIR\..\game\bin\p4lib.dll $SRCDIR\devtools\bin" "\n" \
+							"copy $SRCDIR\..\game\bin$PLATSUBDIR\tier0.dll $SRCDIR\devtools\bin" "\n" \
+							"if exist $SRCDIR\..\game\bin$PLATSUBDIR\filesystem_stdio.dll copy $SRCDIR\..\game\bin$PLATSUBDIR\filesystem_stdio.dll $SRCDIR\devtools\bin" "\n" \
+							"if exist $SRCDIR\..\game\bin$PLATSUBDIR\p4lib.dll copy $SRCDIR\..\game\bin$PLATSUBDIR\p4lib.dll $SRCDIR\devtools\bin" "\n" \
 							"echo Check in contents of changelist $QUOTEVPC Auto Checkout$QUOTE"
 	}
 }
