@@ -1,7 +1,8 @@
 # Adds .wt/<task> from master and fills it with the prebuilt devtools binaries, which git ignores.
 # A fresh worktree has neither vpc.exe nor the DLLs vpc and tier0 tools load, so it can neither generate
 # projects nor build. Re-running on an existing worktree only refreshes those binaries.
-# -Remove drops the worktree, its branch when merged into master, and .tmp/<task>.
+# -Remove drops the worktree with its build output, its branch and .tmp/<task>. Run it only once the work is
+# squash-merged or abandoned: squash merges leave the branch unmerged in git's eyes, so it is deleted regardless.
 #
 #	.tools/wt_new.ps1 mytask
 #	.tools/wt_new.ps1 mytask -Remove
@@ -116,7 +117,8 @@ if ( $Remove )
 			}
 		}
 
-		Invoke-Git @( 'worktree', 'remove', $worktreePath ) | Out-Null
+		# --force: build output and setup files are untracked by design.
+		Invoke-Git @( 'worktree', 'remove', '--force', $worktreePath ) | Out-Null
 		if ( Test-Path -LiteralPath $worktreePath )
 		{
 			throw "git removed $worktreePath from its list but left files behind"
@@ -130,15 +132,8 @@ if ( $Remove )
 
 	if ( @( Invoke-Git @( 'branch', '--list', $Task ) ).Count -gt 0 )
 	{
-		if ( @( Invoke-Git @( 'branch', '--merged', 'master', '--list', $Task ) ).Count -gt 0 )
-		{
-			Invoke-Git @( 'branch', '-D', $Task ) | Out-Null
-			"deleted branch $Task"
-		}
-		else
-		{
-			"kept branch $Task (not merged into master)"
-		}
+		Invoke-Git @( 'branch', '-D', $Task ) | Out-Null
+		"deleted branch $Task"
 	}
 
 	if ( Test-Path -LiteralPath $tmpPath )
