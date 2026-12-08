@@ -224,6 +224,13 @@ CEngine::~CEngine( void )
 //-----------------------------------------------------------------------------
 void CEngine::Unload( void )
 {
+	// An engine whose Load never started has nothing to shut down. The dedicated server reaches this
+	// with no server.dll; the shutdown would take the client path and block in the vgui message loop.
+	if ( m_nDLLState == DLL_INACTIVE )
+	{
+		return;
+	}
+
 	Sys_ShutdownGame();
 
 	m_nDLLState			= DLL_INACTIVE;
@@ -251,6 +258,11 @@ bool CEngine::Load( bool bDedicated, const char *rootdir )
 		success = true;
 
 		UpdateMaterialSystemConfig();
+	}
+	else
+	{
+		// Nothing started, so Unload has nothing to shut down.
+		m_nDLLState = m_nNextDLLState = DLL_INACTIVE;
 	}
 
 	return success;
