@@ -77,9 +77,32 @@
 // is baked: its whole direct term is in the lightmap and the probes.
 #define SHADOWMAP_LIGHT_CASTS_SHADOWS	0x1u	// runtime light with a static shadow chart; clear for `_shadowmap 2`
 
+// The SDK 2013 in-memory worldlight (88 bytes). 2019's dworldlight_t carries shadow_cast_offset, the extra three
+// floats of the v21 disk record that Bsp21WorldLightToSdk strips on conversion, so it cannot describe this record.
+struct ShadowMapWorldLight_t				// 88 bytes
+{
+	Vector			origin;
+	Vector			intensity;
+	Vector			normal;				// for surfaces and spotlights
+	int				cluster;
+	emittype_t		type;
+	int				style;
+	float			stopdot;			// start of penumbra for emit_spotlight
+	float			stopdot2;			// end of penumbra for emit_spotlight
+	float			exponent;
+	float			radius;				// cutoff distance
+	// falloff for emit_spotlight + emit_point: 1 / ( constant_attn + linear_attn * dist + quadratic_attn * dist^2 )
+	float			constant_attn;
+	float			linear_attn;
+	float			quadratic_attn;
+	int				flags;				// DWL_FLAGS_*
+	int				texinfo;
+	int				owner;				// entity that this light is relative to
+};
+
 struct ShadowMapLightDiskV7					// 128 bytes
 {
-	dworldlight_t	light;
+	ShadowMapWorldLight_t	light;
 	int32			sourceEntity;
 	float			shadowSunAngularRadius;
 	float			shadowSourceRadius;
@@ -109,7 +132,7 @@ struct ShadowMapReceiverTriangleDisk		// 60 bytes
 
 #pragma pack( pop )
 
-COMPILE_TIME_ASSERT( sizeof( dworldlight_t ) == 88 );
+COMPILE_TIME_ASSERT( sizeof( ShadowMapWorldLight_t ) == 88 );
 COMPILE_TIME_ASSERT( sizeof( ShadowMapReceiverFaceDisk ) == 96 );
 COMPILE_TIME_ASSERT( sizeof( ShadowMapReceiverTriangleDisk ) == 60 );
 COMPILE_TIME_ASSERT( sizeof( ShadowMapLightDiskV7 ) == 128 );
@@ -209,24 +232,28 @@ inline bool ShadowMap_ReadBspDirectory( ShadowMapBspReadFn read, void *context, 
 {
 	rshdOffset = rshdBytes = rshdVersion = levelFlags = 0;
 	compressed = false;
-	dheader_t header;
+	BSPHeader_t header;
 	if ( !read || !read( context, 0, sizeof( header ), &header ) )
 		return false;
-	const dheader_t *h = &header;
-	if ( h->ident != IDBSPHEADER || h->version < 19 || h->version > 21 )
+	const BSPHeader_t *h = &header;
+	if ( h->ident != IDBSPHEADER || h->m_nVersion < 19 || h->m_nVersion > 21 )
 		return false;
 	for ( int i = 0; i < HEADER_LUMPS; ++i )
 	{
 		// Version 21 (Left 4 Dead 2) stores each lump header as version, fileofs, filelen.
 		const lump_t &lump = h->lumps[i];
-		const int fileofs = h->version == 21 ? lump.filelen : lump.fileofs;
-		const int filelen = h->version == 21 ? lump.version : lump.filelen;
-		const int version = h->version == 21 ? lump.fileofs : lump.version;
+		const int fileofs = h->m_nVersion == 21 ? lump.filelen : lump.fileofs;
+		const int filelen = h->m_nVersion == 21 ? lump.version : lump.filelen;
+		const int version = h->m_nVersion == 21 ? lump.fileofs : lump.version;
+		// 2019 keeps the fourth word as fourCC (engine/modelloader.cpp reads it the same way: the uncompressed size
+		// of a compressed lump). Version 21 stores the uncompressed length there.
+		uint32 uncompressedSize;
+		memcpy( &uncompressedSize, lump.fourCC, sizeof( uncompressedSize ) );
 		if ( fileofs < 0 || filelen < 0 || (uint64)fileofs + filelen > 0xFFFFFFFFu ) return false;
 		lumps[i].fileofs = fileofs;
 		lumps[i].filelen = filelen;
 		lumps[i].version = version;
-		lumps[i].uncompressedSize = (uint32)lump.uncompressedSize;
+		lumps[i].uncompressedSize = uncompressedSize;
 	}
 	if ( ShadowMap_NeedsLdrStandIns( lumps[LUMP_FACES_HDR].filelen, lumps[LUMP_LIGHTING_HDR].filelen, lumps[LUMP_LIGHTING].filelen ) )
 	{

@@ -226,6 +226,10 @@ inline wchar_t*	V_wcslower(wchar_t *start)							{ return _wcslwr( start ); }
 
 #endif
 
+// Portable strchr. The 2019 tree dropped it; the shared renderer headers use it.
+inline const char* V_strchr( const char *s, char c )	{ return ::strchr( s, c ); }
+inline char* V_strchr( char *s, char c )				{ return ::strchr( s, c ); }
+
 
 int			V_strncmp (const char *s1, const char *s2, int count);
 int			V_strcasecmp (const char *s1, const char *s2);

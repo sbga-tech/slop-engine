@@ -75,7 +75,7 @@ inline bool ReadDirectory( ShadowMapBspReadFn read, void *context, const ShadowM
 		const bool face = r.id == LUMP_FACES || r.id == LUMP_FACES_HDR;
 		const auto &l = table[r.id];
 		if ( r.version != ( face ? uint32( LUMP_FACES_VERSION ) : 0u ) || ( face && r.bytes != r.originalBytes ) ||
-			l.version != r.version || l.filelen != r.bytes || l.uncompressedSize || l.fileofs < sizeof( dheader_t ) || ( l.fileofs & 3 ) ) return false;
+			l.version != r.version || l.filelen != r.bytes || l.uncompressedSize || l.fileofs < sizeof( BSPHeader_t ) || ( l.fileofs & 3 ) ) return false;
 		for ( uint32 j = 0; j < HEADER_LUMPS; ++j )
 		{
 			const auto &other = table[j];

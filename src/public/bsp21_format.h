@@ -7,7 +7,7 @@
 #include "bspfile.h"
 #include "tier1/utlvector.h"
 
-// Left 4 Dead 2's BSP21 header keeps the same byte size as dheader_t, but
+// Left 4 Dead 2's BSP21 header keeps the same byte size as BSPHeader_t, but
 // stores each lump as { version, file offset, stored length, uncompressed length }.
 static const uint32_t BSP21_VERSION = 21;
 static const uint32_t BSP21_IDENT = 0x50534256;

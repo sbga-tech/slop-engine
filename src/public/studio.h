@@ -1880,6 +1880,7 @@ inline mstudiovertex_t *mstudio_meshvertexdata_t::Vertex( int i ) const
 // a group of studio model data
 enum studiomeshgroupflags_t
 {
+	MESHGROUP_IS_FLEXED			= 0x1,	// SDK 2013 bit; the VTX strip-group row uses the same value
 	MESHGROUP_IS_HWSKINNED		= 0x2,
 	MESHGROUP_IS_DELTA_FLEXED	= 0x4
 };
@@ -1897,7 +1898,7 @@ struct studiomeshgroup_t
 	OptimizedModel::StripHeader_t	*m_pStripData;
 	unsigned short	*m_pGroupIndexToMeshIndex;
 	int				m_NumVertices;
-	int				*m_pUniqueFaces;	// for performance measurements
+	int				*m_pUniqueTris;		// for performance measurements
 	unsigned short	*m_pIndices;
 	unsigned short	*m_pTopologyIndices;
 	bool			m_MeshNeedsRestore;

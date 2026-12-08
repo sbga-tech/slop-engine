@@ -438,7 +438,7 @@ inline bool ValidateFile(const void *bytes, uint32 count, FileViewV7 &out, char 
     if (cursor != count) return ValidationError(error,errorBytes,"trailing file bytes");
     out = candidate; return true;
 }
-inline bool ValidWorldLight(const dworldlight_t &w)
+inline bool ValidWorldLight(const ShadowMapWorldLight_t &w)
 {
     return ShadowMap_FiniteVector(w.origin) && ShadowMap_FiniteVector(w.intensity) &&
         ShadowMap_FiniteVector(w.normal) && w.intensity.x >= 0 && w.intensity.y >= 0 && w.intensity.z >= 0 &&
@@ -576,7 +576,7 @@ inline bool ValidateManifestAs(const void *bytes, uint32 count, uint32 levelFlag
         cursor += uint64(m.lightCount)*sizeof(ShadowMapLightDiskV7);
         for (uint32 i = 0; i < m.lightCount; ++i)
         {
-            const ShadowMapLightDiskV7 &l = v.lights[i]; const dworldlight_t &w = l.light;
+            const ShadowMapLightDiskV7 &l = v.lights[i]; const ShadowMapWorldLight_t &w = l.light;
             const bool sun = int32(i) == m.sunLightIndex;
             if (!ValidWorldLight(w) || w.flags || w.style < 0 || w.style >= int32(kLightstyleCount) || l.sourceEntity < -1 ||
                 l.reserved || !ShadowMap_IsFiniteFloat(l.startFade) || !ShadowMap_IsFiniteFloat(l.endFade) ||
