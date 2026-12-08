@@ -1,4 +1,4 @@
-//========== Copyright (c) 2008, Valve Corporation, All rights reserved. ========
+//========== Copyright © 2008, Valve Corporation, All rights reserved. ========
 //
 // Purpose:
 //
@@ -61,7 +61,18 @@ FUNC_GENERATE_ALL( DEFINE_MEMBER_FUNC_TYPE_DEDUCER );
 
 FUNC_GENERATE_ALL( DEFINE_CONST_MEMBER_FUNC_TYPE_DEDUCER );
 
+#define DEFINE_MEMBER_FUNC_TYPE_DEDUCER_SIGNATURE(N) \
+	template <typename OBJECT_TYPE_PTR, typename FUNCTION_CLASS, typename FUNCTION_RETTYPE FUNC_TEMPLATE_FUNC_PARAMS_##N> \
+	inline void ScriptDeduceFunctionSignatureInternal(ScriptFuncDescriptor_t *pDesc, OBJECT_TYPE_PTR pObject, FUNCTION_RETTYPE ( FUNCTION_CLASS::*pfnProxied )( FUNC_BASE_TEMPLATE_FUNC_PARAMS_##N ) ) \
+	{ \
+		pDesc->m_ReturnType = ScriptDeduceType(FUNCTION_RETTYPE); \
+		FUNC_APPEND_PARAMS_##N \
+	}
+
+FUNC_GENERATE_ALL( DEFINE_MEMBER_FUNC_TYPE_DEDUCER_SIGNATURE );
+
 #define ScriptInitMemberFuncDescriptor_( pDesc, class, func, scriptName )	if ( 0 ) {} else { (pDesc)->m_pszScriptName = scriptName; (pDesc)->m_pszFunction = #func; ScriptDeduceFunctionSignature( pDesc, (class *)(0), &class::func ); }
+#define ScriptInitMemberFuncDescriptorSignature( pDesc, class, func, scriptName, ... )	if ( 0 ) {} else { (pDesc)->m_pszScriptName = scriptName; (pDesc)->m_pszFunction = #func; ScriptDeduceFunctionSignatureInternal< class *, class, __VA_ARGS__ >( pDesc, (class *)(0), &class::func ); }
 
 #define ScriptInitFuncDescriptorNamed( pDesc, func, scriptName )						if ( 0 ) {} else { (pDesc)->m_pszScriptName = scriptName; (pDesc)->m_pszFunction = #func; ScriptDeduceFunctionSignature( pDesc, &func ); }
 #define ScriptInitFuncDescriptor( pDesc, func )											ScriptInitFuncDescriptorNamed( pDesc, func, #func )
@@ -73,107 +84,10 @@ FUNC_GENERATE_ALL( DEFINE_CONST_MEMBER_FUNC_TYPE_DEDUCER );
 //-----------------------------------------------------------------------------
 
 template <typename FUNCPTR_TYPE>
-inline ScriptFunctionBindingStorageType_t ScriptConvertFreeFuncPtrToVoid( FUNCPTR_TYPE pFunc )
+inline void *ScriptConvertFuncPtrToVoid( FUNCPTR_TYPE pFunc )
 {
-#if defined(_PS3) || defined(POSIX)
-	COMPILE_TIME_ASSERT( sizeof( FUNCPTR_TYPE ) == sizeof( void* ) * 2 || sizeof( FUNCPTR_TYPE ) == sizeof( void* ) );
-	
-	if ( sizeof( FUNCPTR_TYPE ) == 4 )
-	{
-		union FuncPtrConvertMI
-		{
-			FUNCPTR_TYPE pFunc;
-			ScriptFunctionBindingStorageType_t stype;
-		};
-
-		FuncPtrConvertMI convert;
-		convert.pFunc = pFunc;
-		return convert.stype;
-	}
-	else
-	{
-		union FuncPtrConvertMI
-		{
-			FUNCPTR_TYPE pFunc;
-			struct
-			{
-				ScriptFunctionBindingStorageType_t stype;
-				intptr_t iToc;
-			} fn8;
-		};
-
-		FuncPtrConvertMI convert;
-		convert.fn8.iToc = 0;
-		convert.pFunc = pFunc;
-		if ( !convert.fn8.iToc )
-			return convert.fn8.stype;
-		
-		Assert( 0 );
-		DebuggerBreak();
-		return 0;
-	}
-#else
-	return ( ScriptFunctionBindingStorageType_t ) pFunc;
-#endif
-}
-
-template <typename FUNCPTR_TYPE>
-inline FUNCPTR_TYPE ScriptConvertFreeFuncPtrFromVoid( ScriptFunctionBindingStorageType_t p )
-{
-#if defined(_PS3) || defined(POSIX)
-	COMPILE_TIME_ASSERT( sizeof( FUNCPTR_TYPE ) == sizeof(void*)*2 || sizeof( FUNCPTR_TYPE ) == sizeof(void*) );
-
-	if ( sizeof( FUNCPTR_TYPE ) == 4 )
-	{
-		union FuncPtrConvertMI
-		{
-			FUNCPTR_TYPE pFunc;
-			ScriptFunctionBindingStorageType_t stype;
-		};
-
-		FuncPtrConvertMI convert;
-		convert.pFunc = 0;
-		convert.stype = p;
-		return convert.pFunc;
-	}
-	else
-	{
-		union FuncPtrConvertMI
-		{
-			FUNCPTR_TYPE pFunc;
-			struct
-			{
-				ScriptFunctionBindingStorageType_t stype;
-				intptr_t iToc;
-			} fn8;
-		};
-
-		FuncPtrConvertMI convert;
-		convert.pFunc = 0;
-		convert.fn8.stype = p;
-		convert.fn8.iToc = 0;
-		return convert.pFunc;
-	}
-
-
-#else
-	return (FUNCPTR_TYPE) p;
-#endif
-}
-
-template <typename FUNCPTR_TYPE>
-inline ScriptFunctionBindingStorageType_t ScriptConvertFuncPtrToVoid( FUNCPTR_TYPE pFunc )
-{
-	typedef FUNCPTR_TYPE FuncPtr_t;
-	size_t funcPtrSize = sizeof( FuncPtr_t ); funcPtrSize;
-
-#if defined(_PS3) || defined(POSIX)
-	return ScriptConvertFreeFuncPtrToVoid<FUNCPTR_TYPE>( pFunc );
-#else
-
 	if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) ) )
 	{
-		// simple inheritance
 		union FuncPtrConvert
 		{
 			void *p;
@@ -185,11 +99,10 @@ inline ScriptFunctionBindingStorageType_t ScriptConvertFuncPtrToVoid( FUNCPTR_TY
 		return convert.p;
 	}
 #if MSVC
-	else if ( ( IsPlatformWindowsPC32() && ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + sizeof( int ) ) ) ||
-	          ( IsPlatformWindowsPC64() && ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + sizeof( int ) * 2 ) ) )
+#ifndef PLATFORM_WINDOWS_PC64
+	else if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + sizeof( int ) ) )
 	{
-		// multiple and virtual inheritance
-		struct MicrosoftUnknownMFP
+		struct MicrosoftMIMFP
 		{
 			void *p;
 			int m_delta;
@@ -197,7 +110,7 @@ inline ScriptFunctionBindingStorageType_t ScriptConvertFuncPtrToVoid( FUNCPTR_TY
 	
 		union FuncPtrConvertMI
 		{
-			MicrosoftUnknownMFP mfp;
+			MicrosoftMIMFP mfp;
 			FUNCPTR_TYPE pFunc;
 		};
 
@@ -209,10 +122,32 @@ inline ScriptFunctionBindingStorageType_t ScriptConvertFuncPtrToVoid( FUNCPTR_TY
 		}
 		AssertMsg( 0, "Function pointer must be from primary vtable" );
 	}
-	else if ( ( IsPlatformWindowsPC32() && ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + ( sizeof( int ) * 3 ) ) ) || 
-	          ( IsPlatformWindowsPC64() && ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + ( sizeof( int ) * 4 ) ) ) )
+	else if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + ( sizeof( int ) * 2 ) ) )
 	{
-		// unknown_inheritance case
+		AssertMsg( 0, "Member function pointer not supported. Why on earth are you using virtual inheritance!?" );
+		struct MicrosoftVirtualMFP
+		{
+			void *p;
+			int m_delta;
+			int m_vtable_index;
+		};
+
+		union FuncPtrConvertMI
+		{
+			MicrosoftVirtualMFP mfp;
+			FUNCPTR_TYPE pFunc;
+		};
+
+		FuncPtrConvertMI convert;
+		convert.pFunc = pFunc;
+		if ( convert.mfp.m_delta == 0 )
+		{
+			return convert.mfp.p;
+		}
+		AssertMsg( 0, "Function pointer must be from primary vtable" );
+	}
+	else if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + ( sizeof( int ) * 3 ) ) )
+	{
 		struct MicrosoftUnknownMFP
 		{
 			void *p;
@@ -235,32 +170,68 @@ inline ScriptFunctionBindingStorageType_t ScriptConvertFuncPtrToVoid( FUNCPTR_TY
 		}
 		AssertMsg( 0, "Function pointer must be from primary vtable" );
 	}
+#else // PLATFORM_WINDOWS_PC64
+	// @NOTE: Virtual inheritance is not supported under 64 bit in this code. If you have some
+	// problem and a virtual inheritance case is involved, you're fired, because you shouldn't
+	// be using virtual inheritance [8/12/2011 tom]. If it's 16 or 24 bytes, just support non-virtual 
+	// multiple inheritence
+	else if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + sizeof( int ) * 2 ) || ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + sizeof( int ) * 4 ) )
+	{
+		struct MicrosoftMIMFP
+		{
+			void *p;
+			int m_delta;
+			int m_ignored;
+		};
+
+		union FuncPtrConvertMI
+		{
+			MicrosoftMIMFP mfp;
+			FUNCPTR_TYPE pFunc;
+		};
+
+		FuncPtrConvertMI convert;
+		convert.pFunc = pFunc;
+		if ( convert.mfp.m_delta == 0 )
+		{
+			return convert.mfp.p;
+		}
+		AssertMsg( 0, "Function pointer must be from primary vtable" );
+	}
+#endif
 #elif defined( GNUC )
 	else if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + sizeof( int ) ) )
 	{
-		AssertMsg( 0, "Note: This path has not been verified yet. See comments below in #else case." );
-	
 		struct GnuMFP
 		{
 			union
 			{
 				void *funcadr;		// If vtable_index_2 is even, then this is the function pointer.
-				int vtable_index_2;		// If vtable_index_2 is odd, then this = vindex*2+1.
+				int vtable_index_2;	// If vtable_index_2 is odd, then this = vindex*2+1.
 			};
 			int delta;
 		};
-	
+
 		GnuMFP *p = (GnuMFP*)&pFunc;
+
 		if ( p->vtable_index_2 & 1 )
 		{
+#ifdef DBGFLAG_ASSERT
 			char **delta = (char**)p->delta;
-			char *pCur = *delta + (p->vtable_index_2+1)/2;
-			return (void*)( pCur + 4 );
+			if ( delta )
+			{
+				// If delta is not NULL, then we need to do something like this:
+				//   char *pCur = *delta + (p->vtable_index_2+1)/2;
+				//   return (void*)( pCur + 4 );
+				// Can't do this without more than void* space to store things though, so assert and die.
+
+				AssertMsg( 0, "Function pointer must be from primary vtable" );
+				DebuggerBreak();
+			}
+#endif // DBGFLAG_ASSERT
 		}
-		else
-		{
-			return p->funcadr;
-		}
+
+		return p->funcadr;
 	}
 #else
 #error "Need to implement code to crack non-offset member function pointer case"
@@ -299,16 +270,11 @@ inline ScriptFunctionBindingStorageType_t ScriptConvertFuncPtrToVoid( FUNCPTR_TY
 	else
 		AssertMsg( 0, "Member function pointer not supported. Why on earth are you using virtual inheritance!?" );
 	return NULL;
-#endif
 }
 
 template <typename FUNCPTR_TYPE>
-inline FUNCPTR_TYPE ScriptConvertFuncPtrFromVoid( ScriptFunctionBindingStorageType_t p )
+inline FUNCPTR_TYPE ScriptConvertFuncPtrFromVoid( void *p )
 {
-#if defined(_PS3) || defined(POSIX)
-	return ScriptConvertFreeFuncPtrFromVoid<FUNCPTR_TYPE>( p );
-#else
-
 	if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) ) )
 	{
 		union FuncPtrConvert
@@ -342,7 +308,30 @@ inline FUNCPTR_TYPE ScriptConvertFuncPtrFromVoid( ScriptFunctionBindingStorageTy
 		convert.mfp.m_delta = 0;
 		return convert.pFunc;
 	}
-	if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + ( sizeof( int ) * 3 ) ) )
+#ifndef PLATFORM_WINDOWS_PC64
+	else if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + ( sizeof( int ) * 2 ) ) )
+	{
+		AssertMsg( 0, "Member function pointer not supported. Why on earth are you using virtual inheritance!?" );
+		struct MicrosoftVirtualMFP
+		{
+			void *p;
+			int m_delta;
+			int m_vtable_index;
+		};
+
+		union FuncPtrConvertMI
+		{
+			MicrosoftVirtualMFP mfp;
+			FUNCPTR_TYPE pFunc;
+		};
+
+		FuncPtrConvertMI convert;
+		convert.mfp.p = p;
+		convert.mfp.m_delta = 0;
+		convert.mfp.m_vtable_index = 0;
+		return convert.pFunc;
+	}
+	else if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + ( sizeof( int ) * 3 ) ) )
 	{
 		struct MicrosoftUnknownMFP
 		{
@@ -363,19 +352,98 @@ inline FUNCPTR_TYPE ScriptConvertFuncPtrFromVoid( ScriptFunctionBindingStorageTy
 		convert.mfp.m_delta = 0;
 		return convert.pFunc;
 	}
+#else // PLATFORM_WINDOWS_PC64
+	else if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + ( sizeof( int ) * 2 ) ) )
+	{
+		struct MicrosoftMIMFP
+		{
+			void *p;
+			int m_delta;
+			int m_unused;
+		};
+
+		union FuncPtrConvertMI
+		{
+			MicrosoftMIMFP mfp;
+			FUNCPTR_TYPE pFunc;
+		};
+
+		FuncPtrConvertMI convert;
+		convert.mfp.p = p;
+		convert.mfp.m_delta = 0;
+		convert.mfp.m_unused = 0;
+		return convert.pFunc;
+	}
+	else if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + ( sizeof( int ) * 4 ) ) )
+	{
+		struct MicrosoftUnknownMFP
+		{
+			void *p;
+			int m_delta;
+			int m_vtordisp;
+			int m_vtable_index;
+			int m_ignored;
+		};
+
+		union FuncPtrConvertMI
+		{
+			MicrosoftUnknownMFP mfp;
+			FUNCPTR_TYPE pFunc;
+		};
+
+		FuncPtrConvertMI convert;
+		convert.mfp.p = p;
+		convert.mfp.m_delta = 0;
+		convert.mfp.m_vtordisp = 0;
+		convert.mfp.m_vtable_index = 0;
+		convert.mfp.m_ignored = 0;
+		return convert.pFunc;
+	}
+#endif
 #elif defined( POSIX )
-	AssertMsg( 0, "Note: This path has not been implemented yet." );
+	else if ( ( sizeof( FUNCPTR_TYPE ) == sizeof( void * ) + sizeof( int ) ) )
+	{	
+		struct GnuUnknownMFP
+		{
+			union
+			{
+				void *funcadr;			// If vtable_index_2 is even, then this is the function pointer.
+				int vtable_index_2;		// If vtable_index_2 is odd, then this = vindex*2+1.
+			};
+			int delta;
+		}; 
+
+		union FuncPtrConvertMI
+		{
+			GnuUnknownMFP mfp;
+			FUNCPTR_TYPE pFunc;
+		};
+
+		FuncPtrConvertMI convert;
+
+		convert.mfp.funcadr = p;
+		convert.mfp.delta = 0;
+		return convert.pFunc;
+	}
 #else
 #error "Need to implement code to crack non-offset member function pointer case"
 #endif
 	Assert( 0 );
 	return NULL;
-#endif
 }
 
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
+
+#if !defined( OSX )
+#define SCRIPT_SET_RESULT( pResult, expectedExpressionResultType, expression ) *(pResult) = ( expression )
+#else
+//for some reason, on OSX only, storing a "Vector" (not a "const Vector &") in a CVariantBase<> causes the compiler to think that there's an ambiguity in CVariantBase<>::operator=() where it can't decide
+//	to use the "const Vector &" version or the "const CVariantBase<CVariantDefaultAllocator> &" version. It's really not ambiguous at all.
+//	Storing the result in a local variable first works around this for some unknown reason, and seems preferable over adding a non-reference Vector operator= to CVariantBase<>
+#define SCRIPT_SET_RESULT( pResult, expectedExpressionResultType, expression ) { expectedExpressionResultType __tempResult = (expression); *(pResult) = __tempResult; }
+#endif
 
 #define FUNC_BASE_TEMPLATE_FUNC_PARAMS_PASSTHRU_0
 #define FUNC_BASE_TEMPLATE_FUNC_PARAMS_PASSTHRU_1 , FUNC_BASE_TEMPLATE_FUNC_PARAMS_1
@@ -415,7 +483,7 @@ inline FUNCPTR_TYPE ScriptConvertFuncPtrFromVoid( ScriptFunctionBindingStorageTy
 	class CNonMemberScriptBinding##N \
 	{ \
 	public: \
- 		static bool Call( ScriptFunctionBindingStorageType_t pFunction, void *pContext, ScriptVariant_t *pArguments, int nArguments, ScriptVariant_t *pReturn ) \
+ 		static bool Call( void *pFunction, void *pContext, ScriptVariant_t *pArguments, int nArguments, ScriptVariant_t *pReturn ) \
  		{ \
 			Assert( nArguments == N ); \
 			Assert( pReturn ); \
@@ -425,9 +493,9 @@ inline FUNCPTR_TYPE ScriptConvertFuncPtrFromVoid( ScriptFunctionBindingStorageTy
 			{ \
 				return false; \
 			} \
-			*pReturn = (ScriptConvertFreeFuncPtrFromVoid<FUNC_TYPE>(pFunction))( SCRIPT_BINDING_ARGS_##N ); \
-			if ( pReturn->m_type == FIELD_VECTOR ) \
-				pReturn->m_pVector = new Vector(*pReturn->m_pVector); \
+			SCRIPT_SET_RESULT( pReturn, FUNCTION_RETTYPE, ((FUNC_TYPE)pFunction)( SCRIPT_BINDING_ARGS_##N ) ); \
+			if ( pReturn->GetType() == FIELD_VECTOR2D || pReturn->GetType() == FIELD_VECTOR || /*pReturn->GetType() == FIELD_VECTOR4D ||*/ pReturn->GetType() == FIELD_QANGLE || pReturn->GetType() == FIELD_QUATERNION ) \
+				pReturn->ConvertToCopiedData(); \
  			return true; \
  		} \
 	}; \
@@ -436,7 +504,7 @@ inline FUNCPTR_TYPE ScriptConvertFuncPtrFromVoid( ScriptFunctionBindingStorageTy
 	class CNonMemberScriptBinding##N<FUNC_TYPE, void FUNC_BASE_TEMPLATE_FUNC_PARAMS_PASSTHRU_##N> \
 	{ \
 	public: \
-		static bool Call( ScriptFunctionBindingStorageType_t pFunction, void *pContext, ScriptVariant_t *pArguments, int nArguments, ScriptVariant_t *pReturn ) \
+		static bool Call( void *pFunction, void *pContext, ScriptVariant_t *pArguments, int nArguments, ScriptVariant_t *pReturn ) \
 		{ \
 			Assert( nArguments == N ); \
 			Assert( !pReturn ); \
@@ -446,7 +514,7 @@ inline FUNCPTR_TYPE ScriptConvertFuncPtrFromVoid( ScriptFunctionBindingStorageTy
 			{ \
 				return false; \
 			} \
-			(ScriptConvertFreeFuncPtrFromVoid<FUNC_TYPE>(pFunction))( SCRIPT_BINDING_ARGS_##N ); \
+			((FUNC_TYPE)pFunction)( SCRIPT_BINDING_ARGS_##N ); \
 			return true; \
 		} \
 	}; \
@@ -455,7 +523,7 @@ inline FUNCPTR_TYPE ScriptConvertFuncPtrFromVoid( ScriptFunctionBindingStorageTy
 	class CMemberScriptBinding##N \
 	{ \
 	public: \
- 		static bool Call( ScriptFunctionBindingStorageType_t pFunction, void *pContext, ScriptVariant_t *pArguments, int nArguments, ScriptVariant_t *pReturn ) \
+ 		static bool Call( void *pFunction, void *pContext, ScriptVariant_t *pArguments, int nArguments, ScriptVariant_t *pReturn ) \
  		{ \
 			Assert( nArguments == N ); \
 			Assert( pReturn ); \
@@ -465,9 +533,9 @@ inline FUNCPTR_TYPE ScriptConvertFuncPtrFromVoid( ScriptFunctionBindingStorageTy
 			{ \
 				return false; \
 			} \
-			*pReturn = (((OBJECT_TYPE_PTR)(pContext))->*ScriptConvertFuncPtrFromVoid<FUNC_TYPE>(pFunction))( SCRIPT_BINDING_ARGS_##N ); \
-			if ( pReturn->m_type == FIELD_VECTOR ) \
-				pReturn->m_pVector = new Vector(*pReturn->m_pVector); \
+			SCRIPT_SET_RESULT( pReturn, FUNCTION_RETTYPE, (((OBJECT_TYPE_PTR)(pContext))->*ScriptConvertFuncPtrFromVoid<FUNC_TYPE>(pFunction))( SCRIPT_BINDING_ARGS_##N ) ); \
+			if ( pReturn->GetType() == FIELD_VECTOR2D || pReturn->GetType() == FIELD_VECTOR || /*pReturn->GetType() == FIELD_VECTOR4D ||*/ pReturn->GetType() == FIELD_QANGLE || pReturn->GetType() == FIELD_QUATERNION ) \
+				pReturn->ConvertToCopiedData(); \
  			return true; \
  		} \
 	}; \
@@ -476,7 +544,7 @@ inline FUNCPTR_TYPE ScriptConvertFuncPtrFromVoid( ScriptFunctionBindingStorageTy
 	class CMemberScriptBinding##N<OBJECT_TYPE_PTR, FUNC_TYPE, void FUNC_BASE_TEMPLATE_FUNC_PARAMS_PASSTHRU_##N> \
 	{ \
 	public: \
-		static bool Call( ScriptFunctionBindingStorageType_t pFunction, void *pContext, ScriptVariant_t *pArguments, int nArguments, ScriptVariant_t *pReturn ) \
+		static bool Call( void *pFunction, void *pContext, ScriptVariant_t *pArguments, int nArguments, ScriptVariant_t *pReturn ) \
 		{ \
 			Assert( nArguments == N ); \
 			Assert( !pReturn ); \
