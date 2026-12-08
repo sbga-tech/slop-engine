@@ -169,11 +169,12 @@ void DrawStudioDepth( IMatRenderContext &ctx, const CStudioPacket &draw, CStudio
 		return;
 
 	IStudioDrawDX12 *backend = StudioDrawDX12();
-	const matrix3x4_t *pBones = draw.m_pBones;
 	bool pushedModelMatrix = false;
-	for ( int instance = 0; instance < draw.m_InstanceCount; ++instance, pBones += draw.m_BoneCount )
+	for ( int instance = 0; instance < draw.m_InstanceCount; ++instance )
 	{
-		BuildPose( model, draw.m_List.m_Lod, pBones, scratch.m_Pose.Base() );
+		// Every instance of an array draw has its own pose and flex weights.
+		const CStudioPacket view = InstancePacket( draw, instance );
+		BuildPose( model, draw.m_List.m_Lod, view.m_pBones, scratch.m_Pose.Base() );
 		BeginFaceDraw( draw, scratch );
 		for ( int part = 0; part < model.m_BodyParts.Count(); ++part )
 		{
@@ -195,14 +196,14 @@ void DrawStudioDepth( IMatRenderContext &ctx, const CStudioPacket &draw, CStudio
 				}
 				if ( !caster.m_pDepthMaterial )
 					continue;
-				if ( lastMesh != strip.m_Mesh && ( strip.m_Flags & ( MESHGROUP_IS_FLEXED | MESHGROUP_IS_DELTA_FLEXED ) ) )
+				if ( lastMesh != strip.m_Mesh && ( strip.m_Flags & MESHGROUP_IS_DELTA_FLEXED ) )
 				{
 					lastMesh = strip.m_Mesh;
-					FlexMesh( draw, lastMesh, scratch, false );
+					FlexMesh( view, lastMesh, scratch, false );
 				}
 				if ( backend && !draw.m_State.m_Config.bNoHardware &&
 				    strip.m_pMesh && strip.m_Primitive == MATERIAL_TRIANGLES &&
-				    !StudioDepthNeedsDynamicGeometry( draw, strip, scratch, *caster.m_pDepthMaterial ) )
+				    !StudioDepthNeedsDynamicGeometry( view, strip, scratch, *caster.m_pDepthMaterial ) )
 				{
 					const int count = strip.m_BoneWeights ? strip.m_Palette.m_Count : 1;
 					const auto *palette = strip.m_Palette.m_Count ? &model.m_Palettes[strip.m_Palette.m_First] : nullptr;

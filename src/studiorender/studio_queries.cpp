@@ -20,7 +20,7 @@ int AppendMaterial( IMaterial *pMaterial, int found, IMaterial **ppMaterials )
 	return found + 1;
 }
 
-constexpr int kQueryBones = GetTriangles_Output_t::kPoseToWorldCount;
+constexpr int kQueryBones = MAXSTUDIOBONES;
 
 bool UsesHighBones( const CPreparedVertex &src )
 {
@@ -226,7 +226,7 @@ void GetPerfStats( DrawModelResults_t &out, const CPreparedList &list, CUtlBuffe
 			++out.m_NumBatches;
 			if ( pSpew )
 				pSpew->Printf( "        %s%s: %d tris, %d palette slots\n",
-				    strip.m_Flags & ( MESHGROUP_IS_FLEXED | MESHGROUP_IS_DELTA_FLEXED ) ? "flexed " : "",
+				    strip.m_Flags & MESHGROUP_IS_DELTA_FLEXED ? "flexed " : "",
 				    strip.m_Flags & MESHGROUP_IS_HWSKINNED ? "hwskinned" : "swskinned", tris,
 				    strip.m_Palette.m_Count );
 			for ( int p = strip.m_Palette.m_First; p < strip.m_Palette.m_First + strip.m_Palette.m_Count; ++p )

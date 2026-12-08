@@ -6,6 +6,10 @@
 
 namespace studio
 {
+// v7 VTX disk flag for a triangle strip (2019 renames the same bit STRIP_IS_QUADLIST_REG). Model files
+// written for L4D2 use it for strips, which the loader unrolls into triangle lists.
+constexpr unsigned char kStripIsTriStrip = 0x02;
+
 class CStudioBytes
 {
 public:

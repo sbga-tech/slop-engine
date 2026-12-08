@@ -7,9 +7,11 @@ namespace
 {
 using namespace OptimizedModel;
 
-constexpr CVtxLayout kSdk{ sizeof( StripGroupHeader_t ), sizeof( StripHeader_t ) };
+// The disk layouts are fixed: the base strip group and strip headers are 25 and 27 bytes, and the extended
+// variant that carries topology indices adds 8 to each. 2019's in-memory structs are larger than the file.
+constexpr CVtxLayout kSdk{ 25, 27 };
 constexpr CVtxLayout kExtended{ kSdk.m_GroupStride + 8, kSdk.m_StripStride + 8 };
-static_assert( sizeof( Vertex_t ) == 9 && kSdk.m_GroupStride == 25 && kSdk.m_StripStride == 27 );
+static_assert( sizeof( Vertex_t ) == 9 );
 
 bool Covers( int first, int count, int limit )
 {
@@ -44,8 +46,8 @@ bool ValidateGroup( const studiohdr_t &hdr, const mstudiomesh_t &mesh, int lod, 
 		if ( !Covers( strip.indexOffset, strip.numIndices, group.numIndices ) ||
 		    !Covers( strip.vertOffset, strip.numVerts, group.numVerts ) || strip.numBones < 0 ||
 		    ( strip.numIndices && strip.flags != 0 && strip.flags != STRIP_IS_TRILIST &&
-		        strip.flags != STRIP_IS_TRISTRIP ) ||
-		    ( strip.flags != STRIP_IS_TRISTRIP && strip.numIndices % 3 != 0 ) ||
+		        strip.flags != kStripIsTriStrip ) ||
+		    ( strip.flags != kStripIsTriStrip && strip.numIndices % 3 != 0 ) ||
 		    !bytes.Array<BoneStateChangeHeader_t>( &strip, strip.boneStateChangeOffset, strip.numBoneStateChanges ) )
 			return false;
 

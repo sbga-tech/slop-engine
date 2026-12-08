@@ -5,6 +5,7 @@
 #include "filesystem.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "materialsystem/imaterialvar.h"
+#include "materialsystem/imesh.h"
 #include "tier1/tier1.h"
 #include "tier1/utlmap.h"
 
@@ -51,10 +52,6 @@ public:
 	void SetAmbientLightColors( const Vector *pColors ) override;
 	void SetLocalLights( int count, const LightDesc_t *pLights ) override;
 	void SetViewState( const Vector &origin, const Vector &right, const Vector &up, const Vector &normal ) override;
-	void LockFlexWeights( int count, float **ppWeights, float **ppDelayed ) override;
-	void UnlockFlexWeights() override;
-	matrix3x4_t *LockBoneMatrices( int count ) override;
-	void UnlockBoneMatrices() override;
 	int GetNumLODs( const studiohwdata_t &hw ) const override;
 	float GetLODSwitchValue( const studiohwdata_t &hw, int lod ) const override;
 	void SetLODSwitchValue( studiohwdata_t &hw, int lod, float value ) override;
@@ -65,11 +62,13 @@ public:
 	void DrawModelStaticProp( const DrawModelInfo_t &info, const matrix3x4_t &modelToWorld, int flags ) override;
 	void DrawStaticPropDecals( const DrawModelInfo_t &info, const matrix3x4_t &modelToWorld ) override;
 	void DrawStaticPropShadows( const DrawModelInfo_t &info, const matrix3x4_t &modelToWorld, int flags ) override;
-	void ForcedMaterialOverride( IMaterial *pMaterial, OverrideType_t type ) override;
+	void ForcedMaterialOverride( IMaterial *pMaterial, OverrideType_t type, int materialIndex ) override;
+	bool IsForcedMaterialOverride() override;
 	StudioDecalHandle_t CreateDecalList( studiohwdata_t *pHW ) override;
 	void DestroyDecalList( StudioDecalHandle_t handle ) override;
 	void AddDecal( StudioDecalHandle_t handle, studiohdr_t *, matrix3x4_t *pBones, const Ray_t &ray,
-	    const Vector &up, IMaterial *pMaterial, float radius, int body, bool noPokethru, int maxLOD ) override;
+	    const Vector &up, IMaterial *pMaterial, float radius, int body, bool noPokethru, int maxLOD,
+	    void *pProxyUserData, int additionalFlags ) override;
 	void ComputeLighting( const Vector *pAmbient, int count, LightDesc_t *pLights,
 	    const Vector &point, const Vector &normal, Vector &lighting ) override;
 	void ComputeLightingConstDirectional( const Vector *pAmbient, int count, LightDesc_t *pLights,
@@ -83,9 +82,14 @@ public:
 	int GetMaterialList( studiohdr_t *pHdr, int count, IMaterial **ppMaterials ) override;
 	int GetMaterialListFromBodyAndSkin( MDLHandle_t handle, int skin, int body, int count,
 	    IMaterial **ppMaterials ) override;
-	void DrawModelArray( const DrawModelInfo_t &info, int count, model_array_instance_t *pInstances,
-	    int stride, int flags ) override;
-	void GetMaterialOverride( IMaterial **ppMaterial, OverrideType_t *pType ) override;
+	void DrawModelArrayStaticProp( const DrawModelInfo_t &info, int count, const MeshInstanceData_t *pInstances,
+	    ColorMeshInfo_t **pColorMeshes ) override;
+	void DrawModelArray( const StudioModelArrayInfo_t &info, int count, StudioArrayInstanceData_t *pInstances,
+	    int instanceStride, int flags ) override;
+	void DrawModelShadowArray( int count, StudioArrayData_t *pArrayData, int instanceStride, int flags ) override;
+	void DrawModelArray( const StudioModelArrayInfo2_t &info, int count, StudioArrayData_t *pArrayData,
+	    int instanceStride, int flags ) override;
+	void GatherRenderedFaceInfo( FaceInfoCallbackFunc_t pFunc ) override;
 
 private:
 	CPreparedModel *FindModel( const studiohwdata_t *pHW ) const;
@@ -96,12 +100,13 @@ private:
 	void SubmitProp( const DrawModelInfo_t &info, const matrix3x4_t &matrix, int flags, StudioOp op );
 	void ApplyAmbient();
 	void ApplyProxies( const CPreparedList &list, void *pEntity ) const;
-	void *LockData( IMatRenderContext &ctx, int bytes );
+	// Shared producer-side walk of StudioArrayData_t groups; the instance type is the shadow subset or the full one.
+	void SubmitArray( StudioOp op, studiohwdata_t *pHW, int count, const StudioArrayInstanceData_t *pInstances,
+	    int instanceStride, int flags );
 
 	// The MDL cache publishes and withdraws hardware on the producer. Replay uses only retained generations.
 	CUtlMap<const studiohwdata_t *, CPreparedModel *, int> m_Models;
 	CStudioState m_State;
-	CMatRenderDataReference m_ImmediateRenderData;
 };
 
 CStudioRender s_StudioRender;
@@ -123,19 +128,6 @@ void ResetResults( DrawModelResults_t &out )
 	out.m_ActualTriCount = out.m_TextureMemoryBytes = out.m_NumHardwareBones = out.m_NumBatches = out.m_NumMaterials = 0;
 	out.m_nLODUsed = out.m_flLODMetric = 0;
 	out.m_Materials.RemoveAll();
-}
-
-void GetDecalLighting( CStudioPacket &draw, const DrawModelInfo_t &info, CStudioDecalLighting &lighting )
-{
-	if ( !draw.m_pDecals || !draw.m_StaticLighting ||
-	    ( draw.m_Flags & ( STUDIORENDER_SHADOWDEPTHTEXTURE | STUDIORENDER_SSAODEPTHTEXTURE ) ) )
-		return;
-	for ( int i = 0; i < kAmbientFaces; ++i )
-		lighting.m_AmbientCube[i] = info.m_vecAmbientCube[i];
-	lighting.m_LocalLightCount = clamp( info.m_nLocalLightCount, 0, kLocalLights );
-	for ( int i = 0; i < lighting.m_LocalLightCount; ++i )
-		lighting.m_LocalLights[i] = info.m_LocalLightDescs[i];
-	draw.m_pDecalLighting = &lighting;
 }
 
 bool CStudioRender::Connect( CreateInterfaceFn factory )
@@ -191,7 +183,6 @@ InitReturnVal_t CStudioRender::Init()
 
 void CStudioRender::Shutdown()
 {
-	m_ImmediateRenderData.Release();
 	Materials().AllowThreading( false, -1 );
 	const MaterialLock_t lock = Materials().Lock();
 	SubmitClearStudioShadows();
@@ -218,14 +209,12 @@ void CStudioRender::BeginFrame()
 void CStudioRender::EndFrame()
 {
 	SubmitStudioFrame( false );
-	m_ImmediateRenderData.Release();
 }
 
 void CStudioRender::Mat_Stub( IMaterialSystem *pMatSys )
 {
 	if ( pMatSys == s_pMaterials )
 		return;
-	m_ImmediateRenderData.Release();
 	const bool allowed = Materials().AllowThreading( false, -1 );
 	SubmitClearStudioShadows();
 	UnbindCallbacks();
@@ -338,11 +327,7 @@ void CStudioRender::SetLocalLights( int count, const LightDesc_t *pLights )
 	if ( m_State.m_Config.bSoftwareLighting || !m_State.m_LocalLightCount )
 		ctx->DisableAllLocalLights();
 	else
-	{
-		const int slots = MIN( kLocalLights, HardwareConfig().MaxNumLights() );
-		for ( int i = 0; i < slots; ++i )
-			ctx->SetLight( i, m_State.m_LocalLights[i] );
-	}
+		ctx->SetLights( MIN( kLocalLights, HardwareConfig().MaxNumLights() ), m_State.m_LocalLights );
 }
 
 void CStudioRender::SetViewState( const Vector &origin, const Vector &right, const Vector &up, const Vector &normal )
@@ -352,47 +337,6 @@ void CStudioRender::SetViewState( const Vector &origin, const Vector &right, con
 	m_State.m_ViewUp = up;
 	m_State.m_ViewNormal = normal;
 }
-
-void *CStudioRender::LockData( IMatRenderContext &ctx, int bytes )
-{
-	if ( !ctx.GetCallQueue() )
-		m_ImmediateRenderData.Lock( &ctx );
-	void *pData = ctx.LockRenderData( bytes );
-	if ( !pData )
-		Error( "Studio frame render-data pool exhausted\n" );
-	ctx.UnlockRenderData( pData );
-	return pData;
-}
-
-void CStudioRender::LockFlexWeights( int count, float **ppWeights, float **ppDelayed )
-{
-	if ( !count )
-	{
-		*ppWeights = nullptr;
-		if ( ppDelayed )
-			*ppDelayed = nullptr;
-		return;
-	}
-	CMatRenderContextPtr ctx( &Materials() );
-	const int bytes = count * static_cast<int>( sizeof( float ) );
-	const int total = ppDelayed ? 2 * bytes : bytes;
-	float *pWeights = static_cast<float *>( LockData( *ctx, total ) );
-	V_memset( pWeights, 0, total );
-	*ppWeights = pWeights;
-	if ( ppDelayed )
-		*ppDelayed = pWeights + count;
-}
-
-// The caller's writes end here. The material frame owns the spans, including the draw following the unlock.
-void CStudioRender::UnlockFlexWeights() {}
-
-matrix3x4_t *CStudioRender::LockBoneMatrices( int count )
-{
-	CMatRenderContextPtr ctx( &Materials() );
-	return static_cast<matrix3x4_t *>( LockData( *ctx, count * static_cast<int>( sizeof( matrix3x4_t ) ) ) );
-}
-
-void CStudioRender::UnlockBoneMatrices() {}
 
 int CStudioRender::GetNumLODs( const studiohwdata_t &hw ) const
 {
@@ -458,12 +402,13 @@ CStudioPacket CStudioRender::DrawPacket( const CPreparedList &list, StudioOp op,
 	return draw;
 }
 
+// Proxies bind on the producer, where their data is live, so no call queue is handed to the material.
 void CStudioRender::ApplyProxies( const CPreparedList &list, void *pEntity ) const
 {
 	if ( IMaterial *pOverride = m_State.m_pForcedMaterial )
 	{
 		if ( m_State.m_OverrideType == OVERRIDE_NORMAL && pOverride->HasProxy() )
-			pOverride->CallBindProxy( pEntity );
+			pOverride->CallBindProxy( pEntity, nullptr );
 		return;
 	}
 
@@ -484,7 +429,7 @@ void CStudioRender::ApplyProxies( const CPreparedList &list, void *pEntity ) con
 			if ( j == seenCount )
 			{
 				ppSeen[seenCount++] = pMaterial;
-				pMaterial->CallBindProxy( pEntity );
+				pMaterial->CallBindProxy( pEntity, nullptr );
 			}
 		}
 	}
@@ -522,13 +467,13 @@ void CStudioRender::DrawModel( DrawModelResults_t *pResults, const DrawModelInfo
 	draw.m_FlexCount = pModel->m_FlexCount;
 	draw.m_pDecals = reinterpret_cast<CStudioDecalHandle *>( info.m_Decals );
 	draw.m_StaticLighting = info.m_bStaticLighting;
-	CStudioDecalLighting decalLighting{};
-	GetDecalLighting( draw, info, decalLighting );
+	if ( info.m_bStaticLighting )
+		draw.m_pDecalLightingState = &info.m_LightingState;
 	if ( ctx->GetCallQueue() || ( accurate && Materials().GetThreadMode() != MATERIAL_SINGLE_THREADED ) )
 		ApplyProxies( list, info.m_pClientEntity );
 	else
 		draw.m_pImmediateProxyData = info.m_pClientEntity;
-	SubmitDraw( *ctx, draw, info.m_pColorMeshes, 0 );
+	SubmitDraw( *ctx, draw, info.m_pColorMeshes );
 
 	if ( accurate )
 	{
@@ -539,7 +484,7 @@ void CStudioRender::DrawModel( DrawModelResults_t *pResults, const DrawModelInfo
 	if ( pResults )
 	{
 		pResults->m_RenderTime.End();
-		if ( flags & ( STUDIORENDER_DRAW_GET_PERF_STATS | STUDIORENDER_GENERATE_STATS ) )
+		if ( flags & STUDIORENDER_DRAW_GET_PERF_STATS )
 			studio::GetPerfStats( *pResults, list, nullptr, m_State.m_pForcedMaterial );
 		pResults->m_nLODUsed = list.m_Lod;
 		pResults->m_flLODMetric = static_cast<int>( metric );
@@ -560,17 +505,17 @@ void CStudioRender::SubmitProp( const DrawModelInfo_t &info, const matrix3x4_t &
 	auto draw = DrawPacket( list, op, flags, &matrix, 1, 1, origin, pixels );
 	if ( op != StudioOp::DrawShadows )
 		draw.m_pDecals = reinterpret_cast<CStudioDecalHandle *>( info.m_Decals );
-	CStudioDecalLighting decalLighting{};
 	if ( op == StudioOp::DrawStaticProp )
 	{
 		draw.m_StaticLighting = info.m_bStaticLighting;
-		GetDecalLighting( draw, info, decalLighting );
+		if ( info.m_bStaticLighting )
+			draw.m_pDecalLightingState = &info.m_LightingState;
 		if ( ctx->GetCallQueue() )
 			ApplyProxies( list, info.m_pClientEntity );
 		else
 			draw.m_pImmediateProxyData = info.m_pClientEntity;
 	}
-	SubmitDraw( *ctx, draw, info.m_pColorMeshes, 0 );
+	SubmitDraw( *ctx, draw, info.m_pColorMeshes );
 }
 
 void CStudioRender::DrawModelStaticProp( const DrawModelInfo_t &info, const matrix3x4_t &modelToWorld, int flags )
@@ -588,10 +533,18 @@ void CStudioRender::DrawStaticPropShadows( const DrawModelInfo_t &info, const ma
 	SubmitProp( info, modelToWorld, flags, StudioOp::DrawShadows );
 }
 
-void CStudioRender::ForcedMaterialOverride( IMaterial *pMaterial, OverrideType_t type )
+void CStudioRender::ForcedMaterialOverride( IMaterial *pMaterial, OverrideType_t type, int )
 {
+	// 2019 keys OVERRIDE_SELECTIVE overrides by material index for CS:GO custom materials. L4D2's
+	// client never asks for one, so an indexed override applies to every material of the model.
 	m_State.m_pForcedMaterial = pMaterial;
 	m_State.m_OverrideType = type;
+}
+
+bool CStudioRender::IsForcedMaterialOverride()
+{
+	return m_State.m_pForcedMaterial || m_State.m_OverrideType == OVERRIDE_DEPTH_WRITE ||
+	    m_State.m_OverrideType == OVERRIDE_SSAO_DEPTH_WRITE;
 }
 
 StudioDecalHandle_t CStudioRender::CreateDecalList( studiohwdata_t *pHW )
@@ -612,8 +565,9 @@ void CStudioRender::DestroyDecalList( StudioDecalHandle_t handle )
 		SubmitDestroyDecalList( *reinterpret_cast<CStudioDecalHandle *>( handle ) );
 }
 
+// pvProxyUserData and nAdditionalDecalFlags describe 2019's player-spray decals, which L4D2 never creates.
 void CStudioRender::AddDecal( StudioDecalHandle_t handle, studiohdr_t *, matrix3x4_t *pBones, const Ray_t &ray,
-    const Vector &up, IMaterial *pMaterial, float radius, int body, bool noPokethru, int maxLOD )
+    const Vector &up, IMaterial *pMaterial, float radius, int body, bool noPokethru, int maxLOD, void *, int )
 {
 	if ( handle == STUDIORENDER_DECAL_INVALID )
 		return;
@@ -715,36 +669,100 @@ int CStudioRender::GetMaterialListFromBodyAndSkin( MDLHandle_t handle, int skin,
 	return 0;
 }
 
-void CStudioRender::DrawModelArray( const DrawModelInfo_t &info, int count, model_array_instance_t *pInstances,
-    int stride, int flags )
+static const StudioArrayInstanceData_t *AtInstance( const StudioArrayInstanceData_t *pInstances, int stride,
+    int index )
+{
+	return reinterpret_cast<const StudioArrayInstanceData_t *>(
+	    reinterpret_cast<const byte *>( pInstances ) + index * stride );
+}
+
+// One packet per run of instances that select the same prepared list (LOD, body, skin).
+void CStudioRender::SubmitArray( StudioOp op, studiohwdata_t *pHW, int count,
+    const StudioArrayInstanceData_t *pInstances, int instanceStride, int flags )
+{
+	const CPreparedModel *pModel = FindModel( pHW );
+	if ( !pModel || count <= 0 || instanceStride < static_cast<int>( sizeof( StudioArrayInstanceData_t ) ) )
+		return;
+	CMatRenderContextPtr ctx( &Materials() );
+	const int boneCount = pModel->m_InverseBinds.Count();
+	for ( int first = 0; first < count; )
+	{
+		const StudioArrayInstanceData_t *pRun = AtInstance( pInstances, instanceStride, first );
+		int last = first + 1;
+		for ( ; last < count; ++last )
+		{
+			const StudioArrayInstanceData_t *pNext = AtInstance( pInstances, instanceStride, last );
+			if ( pNext->m_nLOD != pRun->m_nLOD || pNext->m_nBody != pRun->m_nBody || pNext->m_nSkin != pRun->m_nSkin )
+				break;
+		}
+		Vector origin;
+		MatrixGetColumn( *pRun->m_pPoseToWorld, 3, origin );
+		const float pixels = ctx->ComputePixelWidthOfSphere( origin, 0.5f );
+		const auto list = SelectList( *pModel, pRun->m_nLOD, pRun->m_nBody, Skin( pRun->m_nSkin ) );
+		auto draw = DrawPacket( list, op, flags, nullptr, boneCount, last - first, origin, pixels );
+		draw.m_FlexCount = pModel->m_FlexCount;
+		draw.m_StaticLighting = pRun->m_pLightingState != nullptr;
+		SubmitArrayDraw( *ctx, draw, pRun, instanceStride );
+		first = last;
+	}
+}
+
+void CStudioRender::DrawModelArrayStaticProp( const DrawModelInfo_t &info, int count,
+    const MeshInstanceData_t *pInstances, ColorMeshInfo_t **pColorMeshes )
 {
 	const CPreparedModel *pModel = FindModel( info.m_pHardwareData );
-	if ( !pModel || count <= 0 )
+	if ( !pModel || count <= 0 || !pInstances[0].m_pPoseToWorld || pInstances[0].m_nBoneCount <= 0 )
 		return;
-	const int bones = pModel->m_InverseBinds.Count();
-	if ( stride < bones * static_cast<int>( sizeof( matrix3x4_t ) ) )
-	{
-		AssertMsg( false, "Studio array stride does not cover the model pose" );
-		return;
-	}
 	CMatRenderContextPtr ctx( &Materials() );
 	Vector origin;
-	MatrixGetColumn( pInstances->modelToWorld, 3, origin );
+	MatrixGetColumn( *pInstances[0].m_pPoseToWorld, 3, origin );
 	const float pixels = ctx->ComputePixelWidthOfSphere( origin, 0.5f );
 	float metric;
 	const auto list = SelectDrawList( *pModel, info, pixels, metric );
-	auto draw = DrawPacket( list, StudioOp::DrawArray, flags, &pInstances->modelToWorld, bones, count, origin, pixels );
+	auto draw = DrawPacket( list, StudioOp::DrawArray, 0, nullptr, pInstances[0].m_nBoneCount, count, origin, pixels );
+	// 2019's fast path never flexes or wireframes, whatever the studio config says.
+	draw.m_State.m_Config.bFlex = false;
+	draw.m_State.m_Config.bWireframe = false;
+	draw.m_pDecals = reinterpret_cast<CStudioDecalHandle *>( info.m_Decals );
+	draw.m_StaticLighting = info.m_bStaticLighting;
 	if ( ctx->GetCallQueue() )
 		ApplyProxies( list, info.m_pClientEntity );
 	else
 		draw.m_pImmediateProxyData = info.m_pClientEntity;
-	SubmitDraw( *ctx, draw, nullptr, static_cast<size_t>( stride ) );
+	SubmitStaticPropArrayDraw( *ctx, draw, pInstances, pColorMeshes );
 }
 
-void CStudioRender::GetMaterialOverride( IMaterial **ppMaterial, OverrideType_t *pType )
+void CStudioRender::DrawModelArray( const StudioModelArrayInfo_t &info, int count,
+    StudioArrayInstanceData_t *pInstances, int instanceStride, int flags )
 {
-	*ppMaterial = m_State.m_pForcedMaterial;
-	*pType = m_State.m_OverrideType;
+	SubmitArray( StudioOp::DrawArray, info.m_pHardwareData, count, pInstances, instanceStride, flags );
+}
+
+void CStudioRender::DrawModelShadowArray( int count, StudioArrayData_t *pArrayData, int instanceStride, int flags )
+{
+	for ( int group = 0; group < count; ++group )
+	{
+		const StudioArrayData_t &arrayData = pArrayData[group];
+		SubmitArray( StudioOp::DrawShadows, arrayData.m_pHardwareData, arrayData.m_nCount,
+		    static_cast<const StudioArrayInstanceData_t *>( arrayData.m_pInstanceData ), instanceStride, flags );
+	}
+}
+
+void CStudioRender::DrawModelArray( const StudioModelArrayInfo2_t &, int count, StudioArrayData_t *pArrayData,
+    int instanceStride, int flags )
+{
+	for ( int group = 0; group < count; ++group )
+	{
+		const StudioArrayData_t &arrayData = pArrayData[group];
+		SubmitArray( StudioOp::DrawArray, arrayData.m_pHardwareData, arrayData.m_nCount,
+		    static_cast<const StudioArrayInstanceData_t *>( arrayData.m_pInstanceData ), instanceStride, flags );
+	}
+}
+
+void CStudioRender::GatherRenderedFaceInfo( FaceInfoCallbackFunc_t )
+{
+	// 2019 gates this spew on mat_print_top_model_vert_counts, a convar only its deleted studiorender
+	// declared. Our renderer keeps no per-model face counters, so the callback stays uninvoked.
 }
 
 } // namespace

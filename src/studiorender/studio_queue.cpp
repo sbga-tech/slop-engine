@@ -1,6 +1,7 @@
 // Publish immutable draws and ordered changes to the material call queue.
 #include "studio_internal.h"
 
+#include "materialsystem/imesh.h"
 #include "materialsystem/itexture.h"
 #include "tier1/callqueue.h"
 #include "winlite.h"
@@ -192,29 +193,27 @@ struct CDrawCommand
 	explicit CDrawCommand( const CStudioPacket &draw ) : m_Draw( draw )
 	{
 		AddModelRef( *m_Draw.m_List.m_pModel );
-		if ( m_Draw.m_pDecals )
-			++m_Draw.m_pDecals->m_Refs;
+		for ( int i = 0; i < m_Draw.m_InstanceCount; ++i )
+		{
+			if ( CStudioDecalHandle *pDecals = InstanceDecals( m_Draw, i ) )
+				++pDecals->m_Refs;
+			Retain( InstanceCubemap( m_Draw, i ) );
+		}
 		Retain( m_Draw.m_State.m_pForcedMaterial );
 		if ( m_Draw.m_pProjection )
 			Retain( m_Draw.m_pProjection->m_pMaterial );
-		if ( m_Draw.m_pColors )
-		{
-			for ( int i = 0; i < m_Draw.m_List.m_pModel->m_ColorMeshCount; ++i )
-				Retain( m_Draw.m_pColors[i].m_pLightmap );
-		}
 	}
 
 	~CDrawCommand()
 	{
-		if ( m_Draw.m_pColors )
-		{
-			for ( int i = 0; i < m_Draw.m_List.m_pModel->m_ColorMeshCount; ++i )
-				Release( m_Draw.m_pColors[i].m_pLightmap );
-		}
 		if ( m_Draw.m_pProjection )
 			Release( m_Draw.m_pProjection->m_pMaterial );
 		Release( m_Draw.m_State.m_pForcedMaterial );
-		ReleaseDecal( m_Draw.m_pDecals );
+		for ( int i = 0; i < m_Draw.m_InstanceCount; ++i )
+		{
+			Release( InstanceCubemap( m_Draw, i ) );
+			ReleaseDecal( InstanceDecals( m_Draw, i ) );
+		}
 		ReleaseModel( *m_Draw.m_List.m_pModel );
 	}
 
@@ -344,6 +343,8 @@ void CopyColors( const CPreparedList &list, CStudioColorMesh *pOut, const ColorM
 {
 	const auto &model = *list.m_pModel;
 	V_memset( pOut, 0, sizeof( *pOut ) * model.m_ColorMeshCount );
+	if ( !pSource )
+		return;
 	for ( int i = 0; i < model.m_BodyParts.Count(); ++i )
 	{
 		const auto range = list.Strips( i );
@@ -354,11 +355,77 @@ void CopyColors( const CPreparedList &list, CStudioColorMesh *pOut, const ColorM
 			if ( id >= 0 && id != copied )
 			{
 				const ColorMeshInfo_t &color = pSource[id];
-				pOut[id] = { color.m_pMesh, color.m_nVertOffsetInBytes, color.m_nNumVerts, color.m_pLightmap };
+				pOut[id] = { color.m_pMesh, color.m_nVertOffsetInBytes, color.m_nNumVerts };
 				copied = id;
 			}
 		}
 	}
+}
+
+// Copies the caller's per-instance records and pose rows into packet storage. Lighting and decal pointers
+// inside a record stay borrowed for the lifetime of a queued draw, as in 2019.
+template <typename TSource, typename TConvert>
+void SubmitArray( IMatRenderContext &ctx, CStudioPacket &draw, const TSource *pSource, int stride, TConvert convert )
+{
+	ICallQueue *pQueue = ctx.GetCallQueue();
+	Assert( !pQueue || !draw.m_pImmediateProxyData );
+	CMatRenderDataReference immediateReference;
+	if ( !pQueue )
+		immediateReference.Lock( &ctx );
+
+	const auto &model = *draw.m_List.m_pModel;
+	const int count = draw.m_InstanceCount;
+	const int flexBytes = draw.m_FlexCount * static_cast<int>( sizeof( float ) );
+	const int colorCount = model.m_ColorMeshCount ? model.m_ColorMeshCount * count : 0;
+
+	size_t size = pQueue ? sizeof( CStudioFunctor<CDrawCommand> ) : 0;
+	const size_t records = Reserve<CStudioInstance>( size, size_t( count ) );
+	const size_t bones = Reserve<matrix3x4_t>( size, size_t( draw.m_BoneCount ) * count );
+	const size_t flex = flexBytes ? Reserve<float>( size, size_t( draw.m_FlexCount ) * count ) : 0;
+	const size_t delayed = flexBytes ? Reserve<float>( size, size_t( draw.m_FlexCount ) * count ) : 0;
+	const size_t colors = colorCount ? Reserve<CStudioColorMesh>( size, colorCount ) : 0;
+
+	if ( pQueue )
+		ctx.Flush( false );
+	CPacketStorage storage( size );
+	auto *pRecords = storage.At<CStudioInstance>( records );
+	auto *pPoses = storage.At<matrix3x4_t>( bones );
+	auto *pFlex = flexBytes ? storage.At<float>( flex ) : nullptr;
+	auto *pDelayed = flexBytes ? storage.At<float>( delayed ) : nullptr;
+	auto *pColors = colorCount ? storage.At<CStudioColorMesh>( colors ) : nullptr;
+	const int poseBytes = draw.m_BoneCount * static_cast<int>( sizeof( matrix3x4_t ) );
+	for ( int i = 0; i < count; ++i )
+	{
+		pRecords[i] = convert( pSource, stride, i );
+		V_memcpy( pPoses + i * draw.m_BoneCount, pRecords[i].m_pPose, poseBytes );
+		pRecords[i].m_pPose = pPoses + i * draw.m_BoneCount;
+		if ( flexBytes )
+		{
+			float *pRow = pFlex + i * draw.m_FlexCount;
+			float *pLate = pDelayed + i * draw.m_FlexCount;
+			if ( pRecords[i].m_pFlexWeights )
+				V_memcpy( pRow, pRecords[i].m_pFlexWeights, flexBytes );
+			else
+				V_memset( pRow, 0, flexBytes );
+			if ( pRecords[i].m_pFlexDelayedWeights && pRecords[i].m_pFlexDelayedWeights != pRecords[i].m_pFlexWeights )
+				V_memcpy( pLate, pRecords[i].m_pFlexDelayedWeights, flexBytes );
+			else
+				V_memcpy( pLate, pRow, flexBytes );
+			pRecords[i].m_pFlexWeights = pRow;
+			pRecords[i].m_pFlexDelayedWeights = pLate;
+		}
+		if ( colorCount )
+			CopyColors( draw.m_List, pColors + i * model.m_ColorMeshCount, pRecords[i].m_pColors );
+	}
+	draw.m_pInstanceData = pRecords;
+	draw.m_pBones = pPoses;
+	draw.m_pFlexWeights = pFlex;
+	draw.m_pFlexDelayedWeights = pDelayed;
+	draw.m_pColors = pColors;
+	if ( pQueue )
+		storage.Enqueue<CDrawCommand>( *pQueue, draw );
+	else
+		ReplayDraw( ctx, draw );
 }
 } // namespace
 
@@ -403,46 +470,37 @@ void SubmitDraw( const CStudioPacket &packet )
 {
 	CMatRenderContextPtr ctx( &Materials() );
 	CStudioPacket draw = packet;
-	SubmitDraw( *ctx, draw, nullptr, sizeof( matrix3x4_t ) * draw.m_BoneCount );
+	SubmitDraw( *ctx, draw, nullptr );
 }
 
-void SubmitDraw( IMatRenderContext &ctx, CStudioPacket &draw, const ColorMeshInfo_t *pColors, size_t stride )
+void SubmitDraw( IMatRenderContext &ctx, CStudioPacket &draw, const ColorMeshInfo_t *pColors )
 {
 	ICallQueue *pQueue = ctx.GetCallQueue();
 	Assert( !pQueue || !draw.m_pImmediateProxyData );
+	Assert( !draw.m_pInstanceData );
 	CMatRenderDataReference immediateReference;
 	if ( !pQueue )
 		immediateReference.Lock( &ctx );
-	const size_t boneSize = sizeof( matrix3x4_t ) * draw.m_BoneCount;
-	const size_t boneStride = draw.m_InstanceCount == 1 ? boneSize : stride;
-	const bool copyBones = boneStride != boneSize || ( pQueue && !ctx.IsRenderData( draw.m_pBones ) );
+	const bool copyBones = pQueue && !ctx.IsRenderData( draw.m_pBones );
 	const bool copyFlex = pQueue && draw.m_pFlexWeights && !ctx.IsRenderData( draw.m_pFlexWeights );
 	const bool aliasDelayed = !draw.m_pFlexDelayedWeights || draw.m_pFlexDelayedWeights == draw.m_pFlexWeights;
 	const bool copyDelayed = pQueue && !aliasDelayed && !ctx.IsRenderData( draw.m_pFlexDelayedWeights );
 	const int colorCount = pColors ? draw.m_List.m_pModel->m_ColorMeshCount : 0;
 
 	size_t size = pQueue ? sizeof( CStudioFunctor<CDrawCommand> ) : 0;
-	const size_t bones = copyBones ? Reserve<matrix3x4_t>( size, size_t( draw.m_BoneCount ) * draw.m_InstanceCount ) : 0;
+	const size_t bones = copyBones ? Reserve<matrix3x4_t>( size, size_t( draw.m_BoneCount ) ) : 0;
 	const size_t flex = copyFlex ? Reserve<float>( size, draw.m_FlexCount ) : 0;
 	const size_t delayed = copyDelayed ? Reserve<float>( size, draw.m_FlexCount ) : 0;
 	const size_t colors = colorCount ? Reserve<CStudioColorMesh>( size, colorCount ) : 0;
 	const size_t projection = pQueue && draw.m_pProjection ? Reserve<CStudioDecalProjection>( size ) : 0;
-	const size_t decalLights = pQueue && draw.m_pDecalLighting ? Reserve<CStudioDecalLighting>( size ) : 0;
 
 	if ( pQueue )
 		ctx.Flush( false );
 	CPacketStorage storage( size );
 	if ( copyBones )
 	{
-		byte *pDst = storage.At<byte>( bones );
-		const byte *pSrc = reinterpret_cast<const byte *>( draw.m_pBones );
-		if ( boneStride == boneSize )
-			V_memcpy( pDst, pSrc, static_cast<int>( boneSize * draw.m_InstanceCount ) );
-		else
-		{
-			for ( int i = 0; i < draw.m_InstanceCount; ++i )
-				V_memcpy( pDst + boneSize * i, pSrc + boneStride * i, static_cast<int>( boneSize ) );
-		}
+		V_memcpy( storage.At<byte>( bones ), draw.m_pBones,
+		    static_cast<int>( sizeof( matrix3x4_t ) * draw.m_BoneCount ) );
 		draw.m_pBones = storage.At<matrix3x4_t>( bones );
 	}
 	if ( copyFlex )
@@ -468,13 +526,48 @@ void SubmitDraw( IMatRenderContext &ctx, CStudioPacket &draw, const ColorMeshInf
 	if ( projection )
 		draw.m_pProjection = new ( storage.At<CStudioDecalProjection>( projection ) )
 		    CStudioDecalProjection( *draw.m_pProjection );
-	if ( decalLights )
-		draw.m_pDecalLighting = new ( storage.At<CStudioDecalLighting>( decalLights ) )
-		    CStudioDecalLighting( *draw.m_pDecalLighting );
 	if ( pQueue )
 		storage.Enqueue<CDrawCommand>( *pQueue, draw );
 	else
 		ReplayDraw( ctx, draw );
+}
+
+void SubmitArrayDraw( IMatRenderContext &ctx, CStudioPacket &draw, const StudioArrayInstanceData_t *pInstances,
+    int instanceStride )
+{
+	SubmitArray( ctx, draw, pInstances, instanceStride,
+	    []( const StudioArrayInstanceData_t *pSource, int stride, int index )
+	    {
+		    const auto &src = *reinterpret_cast<const StudioArrayInstanceData_t *>(
+		        reinterpret_cast<const byte *>( pSource ) + index * stride );
+		    CStudioInstance instance{};
+		    instance.m_pPose = src.m_pPoseToWorld;
+		    instance.m_pFlexWeights = src.m_pFlexWeights;
+		    instance.m_pFlexDelayedWeights = src.m_pDelayedFlexWeights;
+		    instance.m_pColors = src.m_pColorMeshInfo;
+		    instance.m_pDecals = reinterpret_cast<CStudioDecalHandle *>( src.m_Decals );
+		    instance.m_pLightingState = src.m_pLightingState;
+		    instance.m_pDecalLightingState = src.m_pDecalLightingState;
+		    instance.m_pEnvCubemap = src.m_pEnvCubemapTexture;
+		    instance.m_DiffuseModulation = src.m_DiffuseModulation;
+		    return instance;
+	    } );
+}
+
+void SubmitStaticPropArrayDraw( IMatRenderContext &ctx, CStudioPacket &draw, const MeshInstanceData_t *pInstances,
+    ColorMeshInfo_t **ppColorMeshes )
+{
+	SubmitArray( ctx, draw, pInstances, int( sizeof( MeshInstanceData_t ) ),
+	    [ppColorMeshes]( const MeshInstanceData_t *pSource, int, int index )
+	    {
+		    const MeshInstanceData_t &src = pSource[index];
+		    CStudioInstance instance{};
+		    instance.m_pPose = src.m_pPoseToWorld;
+		    instance.m_pColors = ppColorMeshes ? ppColorMeshes[index] : nullptr;
+		    instance.m_pEnvCubemap = const_cast<ITexture *>( src.m_pEnvCubemap );
+		    instance.m_DiffuseModulation = src.m_DiffuseModulation;
+		    return instance;
+	    } );
 }
 
 void SubmitStudioFrame( bool begin )
@@ -487,8 +580,9 @@ void SubmitStudioShadow( CStudioShadow &shadow, void *pProxyData )
 	CMatRenderContextPtr ctx( &Materials() );
 	if ( ICallQueue *pQueue = ctx->GetCallQueue() )
 	{
+		// The proxy binds on the producer, before the shadow is queued.
 		if ( shadow.m_pMaterial && shadow.m_pMaterial->HasProxy() )
-			shadow.m_pMaterial->CallBindProxy( pProxyData );
+			shadow.m_pMaterial->CallBindProxy( pProxyData, nullptr );
 		ctx->Flush( false );
 		CPacketStorage storage( sizeof( CStudioFunctor<CShadowCommand> ) );
 		storage.Enqueue<CShadowCommand>( *pQueue, shadow );

@@ -15,24 +15,43 @@ bool AllowNativeProps( const CStudioPacket &draw )
 	const auto &state = draw.m_State;
 	const auto &config = state.m_Config;
 	const auto &model = *draw.m_List.m_pModel;
-	return model.m_pNativeDraw && ( model.m_Flags & STUDIOHDR_FLAGS_STATIC_PROP ) &&
-	    model.m_Eyes.IsEmpty() && model.m_Mouth.m_Bone < 0 && draw.m_BoneCount == 1 &&
-	    state.m_OverrideType == OVERRIDE_NORMAL && !state.m_pForcedMaterial &&
-	    !( draw.m_Flags & ( STUDIORENDER_DRAW_WIREFRAME | STUDIORENDER_SSAODEPTHTEXTURE ) ) &&
-	    !config.bNoHardware && !config.bSoftwareSkin && !config.bSoftwareLighting && !config.bWireframe &&
-	    !config.bDrawNormals && !config.bDrawTangentFrame && !config.bShowEnvCubemapOnly;
+	if ( !model.m_pNativeDraw || !( model.m_Flags & STUDIOHDR_FLAGS_STATIC_PROP ) || !model.m_Eyes.IsEmpty() ||
+	    model.m_Mouth.m_Bone >= 0 || draw.m_BoneCount != 1 )
+		return false;
+	for ( int i = 0; i < draw.m_InstanceCount; ++i )
+	{
+		// The DX12 batch path lights a whole range from the context, not per instance.
+		if ( draw.m_pInstanceData && draw.m_pInstanceData[i].m_pLightingState )
+			return false;
+	}
+	return state.m_OverrideType == OVERRIDE_NORMAL && !state.m_pForcedMaterial &&
+	    !( draw.m_Flags & ( STUDIORENDER_DRAW_WIREFRAME | STUDIORENDER_SSAODEPTHTEXTURE ) ) && !config.bNoHardware &&
+	    !config.bSoftwareSkin && !config.bSoftwareLighting && !config.bWireframe && !config.bDrawNormals &&
+	    !config.bDrawTangentFrame && !config.bShowEnvCubemapOnly;
 }
 
-const CStudioColorMesh *PropColors( const CStudioPacket &draw, const CPreparedStrip &strip )
+bool SameRun( const CStudioPacket &draw, int a, int b, int colorMeshID )
 {
-	if ( !draw.m_pColors || strip.m_ColorMeshID < 0 || !HardwareConfig().SupportsColorOnSecondStream() )
-		return nullptr;
-	return &draw.m_pColors[strip.m_ColorMeshID];
+	if ( a == b )
+		return true;
+	const CStudioColorMesh *pFirst = InstanceColor( draw, a, colorMeshID );
+	const CStudioColorMesh *pNext = InstanceColor( draw, b, colorMeshID );
+	if ( ( pFirst != nullptr ) != ( pNext != nullptr ) )
+		return false;
+	if ( !draw.m_pInstanceData )
+		return true;
+	const CStudioInstance &first = draw.m_pInstanceData[a];
+	const CStudioInstance &next = draw.m_pInstanceData[b];
+	if ( first.m_DiffuseModulation != next.m_DiffuseModulation )
+		return false;
+	if ( ( first.m_pLightingState != nullptr ) != ( next.m_pLightingState != nullptr ) )
+		return false;
+	return true;
 }
 
 template <int Capacity>
 bool DrawNativeRange( IMatRenderContext &ctx, const CStudioPacket &draw, const CPreparedStrip &strip,
-    int stripIndex, IMaterial &material, const CStudioColorMesh *pColor, int first, int count )
+    int stripIndex, IMaterial &material, int first, int count )
 {
 	CStudioPropInstance instances[Capacity];
 	float maxError;
@@ -41,10 +60,12 @@ bool DrawNativeRange( IMatRenderContext &ctx, const CStudioPacket &draw, const C
 	for ( int i = 0; i < count; ++i )
 	{
 		auto &instance = instances[i];
+		const CStudioColorMesh *pColor = InstanceColor( draw, first + i, strip.m_ColorMeshID );
 		instance.m_ModelToWorld = draw.m_pBones[first + i];
 		instance.m_pColorMesh = pColor ? pColor->m_pMesh : nullptr;
 		instance.m_ColorOffsetInBytes = pColor ? pColor->m_OffsetInBytes : 0;
-		instance.m_pLightmap = pColor ? pColor->m_pLightmap : nullptr;
+		instance.m_pLightmap = nullptr;
+		instance.m_pLocalCubemap = InstanceCubemap( draw, first + i );
 		instance.m_pIndexRange = pLods ? SelectPropLod( ctx, *pLods, maxError, instance.m_ModelToWorld, pixels ) : nullptr;
 	}
 	const CStudioPropRange range{
@@ -62,19 +83,15 @@ void DrawPropGroup( IMatRenderContext &ctx, const CStudioPacket &draw, int submo
 	auto &scratch = model.m_Scratch;
 	const auto *pStrips = model.m_Strips.Base();
 	IMaterial *pMaterial = nullptr;
-	const CStudioColorMesh *pColors = nullptr;
 	if ( native && endStrip == firstStrip + 1 && IsRigidPropRange( pStrips[firstStrip] ) )
 	{
 		const auto &strip = pStrips[firstStrip];
-		pColors = PropColors( draw, strip );
-		const bool hasColor = pColors && pColors->m_pMesh;
+		const bool hasColor = InstanceColor( draw, 0, strip.m_ColorMeshID ) != nullptr;
 		IMaterial *pSource = draw.m_List.Material( strip.m_MaterialSlot );
 		if ( !pSource->HasProxy() && !pSource->NeedsSoftwareSkinning() &&
-		    ( hasColor || !pSource->NeedsSoftwareLighting() ) &&
-		    ( !hasColor || ( strip.m_OriginalColorLayout && strip.m_VertexRemap.m_Count <= pColors->m_VertexCount ) ) )
+		    !( draw.m_pInstanceData && draw.m_pInstanceData[0].m_pLightingState ) &&
+		    ( hasColor || !pSource->NeedsSoftwareLighting() ) )
 		{
-			pSource->AlphaModulate( draw.m_State.m_Alpha );
-			pSource->ColorModulate( draw.m_State.m_Color.x, draw.m_State.m_Color.y, draw.m_State.m_Color.z );
 			const bool translucent = pSource->IsTranslucent();
 			const bool translucentGroup =
 			    ( draw.m_Flags & STUDIORENDER_DRAW_GROUP_MASK ) == STUDIORENDER_DRAW_TRANSLUCENT_ONLY;
@@ -89,20 +106,29 @@ void DrawPropGroup( IMatRenderContext &ctx, const CStudioPacket &draw, int submo
 	{
 		if ( pMaterial )
 		{
-			const int count = MIN( kPropRun, draw.m_InstanceCount - i );
-			const bool nativeDrawn = count == 1 ?
-			    DrawNativeRange<1>( ctx, draw, pStrips[firstStrip], firstStrip, *pMaterial, pColors, i, count ) :
-			    DrawNativeRange<kPropRun>( ctx, draw, pStrips[firstStrip], firstStrip, *pMaterial, pColors, i, count );
-			if ( nativeDrawn )
+			// One material pass carries one colour and alpha modulation, so a run ends where it changes.
+			const int colorMeshID = pStrips[firstStrip].m_ColorMeshID;
+			int runEnd = i + 1;
+			while ( runEnd < draw.m_InstanceCount && SameRun( draw, i, runEnd, colorMeshID ) )
+				++runEnd;
+			const CStudioPacket first = InstancePacket( draw, i );
+			pMaterial->AlphaModulate( first.m_State.m_Alpha );
+			pMaterial->ColorModulate( first.m_State.m_Color.x, first.m_State.m_Color.y, first.m_State.m_Color.z );
+			while ( i < runEnd )
 			{
+				const int count = MIN( kPropRun, runEnd - i );
+				const bool nativeDrawn = count == 1 ?
+				    DrawNativeRange<1>( ctx, draw, pStrips[firstStrip], firstStrip, *pMaterial, i, count ) :
+				    DrawNativeRange<kPropRun>( ctx, draw, pStrips[firstStrip], firstStrip, *pMaterial, i, count );
+				if ( !nativeDrawn )
+					break;
 				i += count;
-				continue;
 			}
+			if ( i >= runEnd )
+				continue;
 			pMaterial = nullptr;
 		}
-		CStudioPacket instance = draw;
-		instance.m_pBones += i * draw.m_BoneCount;
-		instance.m_InstanceCount = 1;
+		CStudioPacket instance = InstancePacket( draw, i );
 		if ( draw.m_Op == StudioOp::DrawArray )
 			MatrixGetColumn( instance.m_pBones[0], 3, instance.m_Origin );
 		if ( draw.m_Op == StudioOp::DrawStaticProp )

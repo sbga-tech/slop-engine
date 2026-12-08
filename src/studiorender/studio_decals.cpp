@@ -269,7 +269,7 @@ bool ProjectTriangle( const CDecalBasis &basis, const CStudioFlexVertex ( &trian
 
 bool FlexedStrip( const CPreparedStrip &strip )
 {
-	return ( strip.m_Flags & ( MESHGROUP_IS_FLEXED | MESHGROUP_IS_DELTA_FLEXED ) ) != 0;
+	return ( strip.m_Flags & MESHGROUP_IS_DELTA_FLEXED ) != 0;
 }
 
 bool DecalReceiver( const CPreparedList &list, IMaterial &material )
@@ -680,15 +680,18 @@ void DrawDecals( IMatRenderContext &ctx, const CStudioPacket &draw, CStudioScrat
 	if ( !list.m_Head )
 		return;
 
-	if ( draw.m_StaticLighting && draw.m_pDecalLighting )
+	if ( draw.m_StaticLighting && draw.m_pDecalLightingState )
 	{
 		CStudioState decalState = draw.m_State;
-		const auto &lighting = *draw.m_pDecalLighting;
+		const MaterialLightingState_t &lighting = *draw.m_pDecalLightingState;
 		for ( int i = 0; i < kAmbientFaces; ++i )
-			decalState.m_AmbientCube[i].AsVector3D() = lighting.m_AmbientCube[i];
-		decalState.m_LocalLightCount = lighting.m_LocalLightCount;
-		for ( int i = 0; i < lighting.m_LocalLightCount; ++i )
-			decalState.m_LocalLights[i] = lighting.m_LocalLights[i];
+		{
+			const Vector &color = lighting.m_vecAmbientCube[i];
+			decalState.m_AmbientCube[i].Init( color.x, color.y, color.z, 1 );
+		}
+		decalState.m_LocalLightCount = clamp( lighting.m_nLocalLightCount, 0, kLocalLights );
+		for ( int i = 0; i < decalState.m_LocalLightCount; ++i )
+			decalState.m_LocalLights[i] = lighting.m_pLocalLightDesc[i];
 		ApplyStudioLighting( ctx, decalState );
 	}
 	ctx.MatrixMode( MATERIAL_MODEL );
@@ -733,7 +736,7 @@ void DrawDecals( IMatRenderContext &ctx, const CStudioPacket &draw, CStudioScrat
 	scratch.m_LoadedBoneWeights = -1;
 	scratch.m_LoadedPaletteFirst = scratch.m_LoadedPaletteCount = -1;
 	scratch.m_LoadedRigidBone = -1;
-	if ( draw.m_StaticLighting && draw.m_pDecalLighting )
+	if ( draw.m_StaticLighting && draw.m_pDecalLightingState )
 		ApplyStudioLighting( ctx, draw.m_State );
 }
 } // namespace studio

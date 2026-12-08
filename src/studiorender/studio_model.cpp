@@ -539,7 +539,7 @@ int ExpandIndices( CUtlVector<unsigned short> &indices, const unsigned short *pG
 {
 	const auto *pIndices = pGroup + strip.indexOffset;
 	// Older compilers left the trilist bit unset; the stock draw still used triangles.
-	if ( strip.flags != STRIP_IS_TRISTRIP )
+	if ( strip.flags != kStripIsTriStrip )
 	{
 		indices.AddMultipleToTail( strip.numIndices, pIndices );
 		return strip.numIndices / 3;
@@ -692,11 +692,11 @@ bool CGroupBuilder::Build( const StripGroupHeader_t &group, studiomeshgroup_t &h
 	if ( m_Model.m_ColorMeshCount > SHRT_MAX )
 		return false;
 	hw.m_ColorMeshID = static_cast<short>( m_Model.m_ColorMeshCount++ );
-	hw.m_Flags = group.flags & ( MESHGROUP_IS_FLEXED | MESHGROUP_IS_HWSKINNED | MESHGROUP_IS_DELTA_FLEXED );
+	hw.m_Flags = group.flags & ( MESHGROUP_IS_HWSKINNED | MESHGROUP_IS_DELTA_FLEXED );
 	hw.m_NumVertices = group.numVerts;
 	hw.m_pGroupIndexToMeshIndex = new unsigned short[group.numVerts];
 	hw.m_pIndices = new unsigned short[group.numIndices];
-	hw.m_pUniqueTris = new int[group.numStrips];
+	hw.m_pUniqueFaces = new int[group.numStrips];
 	if ( group.numIndices )
 		memcpy( hw.m_pIndices, group.pIndex( 0 ), sizeof( *hw.m_pIndices ) * group.numIndices );
 	CopyStripMetadata( group, m_Layout, hw );
@@ -741,7 +741,7 @@ bool CGroupBuilder::Build( const StripGroupHeader_t &group, studiomeshgroup_t &h
 			map[change.hardwareID] = static_cast<short>( change.newBoneID );
 		}
 		const int cpuFirst = m_Model.m_SourceIndices.Count();
-		hw.m_pUniqueTris[s] = ExpandIndices( m_Model.m_SourceIndices, hw.m_pIndices, src );
+		hw.m_pUniqueFaces[s] = ExpandIndices( m_Model.m_SourceIndices, hw.m_pIndices, src );
 		if ( src.numIndices == 0 )
 			continue;
 		unsigned char palette[kPaletteBones]{};
@@ -775,7 +775,7 @@ bool CGroupBuilder::Build( const StripGroupHeader_t &group, studiomeshgroup_t &h
 		}
 		CPreparedStrip strip{ hw.m_pMesh,
 		    format,
-		    src.flags == STRIP_IS_TRISTRIP ? MATERIAL_TRIANGLE_STRIP : MATERIAL_TRIANGLES,
+		    src.flags == kStripIsTriStrip ? MATERIAL_TRIANGLE_STRIP : MATERIAL_TRIANGLES,
 		    src.indexOffset,
 		    src.numIndices,
 		    mesh,
@@ -873,8 +873,7 @@ bool BuildLod( IMatRenderContext &ctx, const studiohdr_t &hdr, const FileHeader_
 IMaterial *FindModelMaterial( const studiohdr_t &hdr, const char *pName )
 {
 	if ( hdr.flags & STUDIOHDR_FLAGS_OBSOLETE )
-		return Materials().FindMaterialEx( "models/obsolete/obsolete", TEXTURE_GROUP_MODEL,
-		    MATERIAL_FINDCONTEXT_ISONAMODEL, false );
+		return Materials().FindMaterial( "models/obsolete/obsolete", TEXTURE_GROUP_MODEL, false );
 	while ( *pName && ( *pName == '/' || *pName == '\\' ) )
 		++pName;
 	IMaterial *pMaterial = nullptr;
@@ -885,12 +884,11 @@ IMaterial *FindModelMaterial( const studiohdr_t &hdr, const char *pName )
 			++pDir;
 		char path[MAX_PATH];
 		V_ComposeFileName( pDir, pName, path, sizeof( path ) );
-		pMaterial = Materials().FindMaterialEx( path, TEXTURE_GROUP_MODEL, MATERIAL_FINDCONTEXT_ISONAMODEL, false );
+		pMaterial = Materials().FindMaterial( path, TEXTURE_GROUP_MODEL, false );
 		if ( !IsErrorMaterial( pMaterial ) )
 			return pMaterial;
 	}
-	return pMaterial ? pMaterial :
-	                   Materials().FindMaterialEx( pName, TEXTURE_GROUP_MODEL, MATERIAL_FINDCONTEXT_ISONAMODEL, false );
+	return pMaterial ? pMaterial : Materials().FindMaterial( pName, TEXTURE_GROUP_MODEL, false );
 }
 
 bool BuildModel( studiohdr_t &hdr, const void *pVtx, studiohwdata_t &hw, CPreparedModel &out )
@@ -985,7 +983,7 @@ CPreparedModel::~CPreparedModel()
 						ctx->DestroyStaticMesh( group.m_pMesh );
 					delete[] reinterpret_cast<byte *>( group.m_pStripData );
 					delete[] group.m_pGroupIndexToMeshIndex;
-					delete[] group.m_pUniqueTris;
+					delete[] group.m_pUniqueFaces;
 					delete[] group.m_pIndices;
 				}
 				delete[] mesh.m_pMeshGroup;

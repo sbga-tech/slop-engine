@@ -16,7 +16,7 @@ namespace studio
 namespace
 {
 constexpr int kDepthFlags = STUDIORENDER_SHADOWDEPTHTEXTURE | STUDIORENDER_SSAODEPTHTEXTURE;
-constexpr int kFlexFlags = MESHGROUP_IS_FLEXED | MESHGROUP_IS_DELTA_FLEXED;
+constexpr int kFlexFlags = MESHGROUP_IS_DELTA_FLEXED;
 // The engine's model-shadow association list is indexed by unsigned short, with 0xffff invalid.
 constexpr int kShadowCapacity = 0xffff;
 ConVar r_flashlightscissor( "r_flashlightscissor", "1", 0 );
@@ -105,9 +105,7 @@ bool SoftwareSkin( const CStudioPacket &draw, const CPreparedStrip &strip, IMate
 
 const CStudioColorMesh *SurfaceColor( const CStudioPacket &draw, const CPreparedStrip &strip )
 {
-	if ( !draw.m_pColors || strip.m_ColorMeshID < 0 || !HardwareConfig().SupportsColorOnSecondStream() )
-		return nullptr;
-	return &draw.m_pColors[strip.m_ColorMeshID];
+	return InstanceColor( draw, 0, strip.m_ColorMeshID );
 }
 
 struct CColorBinding
@@ -153,7 +151,8 @@ CColorBinding BindableColors( IMatRenderContext &ctx, const CPreparedModel &mode
 	}
 
 	ctx.SetNumBoneWeights( 0 );
-	IMesh *pColors = ctx.GetDynamicMeshEx( MATERIAL_VERTEX_FORMAT_COLOR, false );
+	// Colour-only rows: a colour mesh is four baked-lighting bytes per vertex.
+	IMesh *pColors = ctx.GetDynamicMeshEx( (VertexFormat_t)VERTEX_SPECULAR, false );
 	MeshDesc_t dst{};
 	pColors->LockMesh( count, -1, dst );
 	const unsigned char *pSrc = src.m_pSpecular + bytes;
@@ -536,14 +535,16 @@ bool DrawSurfaceGroup( IMatRenderContext &ctx, const CStudioPacket &draw, const 
 		return false;
 	}
 
+	// An instance of an array draw carries its own baked lighting and local cubemap; a plain model draw
+	// leaves the caller's context state alone.
+	if ( draw.m_pLightingState )
+		ctx.SetLightingState( *draw.m_pLightingState );
+	if ( draw.m_pEnvCubemap )
+		ctx.BindLocalCubemap( draw.m_pEnvCubemap );
 	const CStudioColorMesh *pColor = SurfaceColor( draw, strip );
+	// ColorMeshInfo_t carries no lightmap, so a model draw never binds one.
 	if ( IMaterialVar *pVar = FindStudioLightmapVar( *pMaterial ) )
-	{
-		if ( pColor && pColor->m_pLightmap )
-			pVar->SetTextureValue( pColor->m_pLightmap );
-		else
-			pVar->SetUndefined();
-	}
+		pVar->SetUndefined();
 
 	// Each material issues its own shader passes; the SDK translucency query chooses its model draw group.
 	const bool debug = pMaterial == s_pWireframe[0] || pMaterial == s_pWireframe[1] || pMaterial == s_pEnvCubemap;
@@ -691,13 +692,13 @@ void DrawFlashlights( IMatRenderContext &ctx, const CStudioPacket &draw, CStudio
 		ctx.SetFlashlightStateEx( state, shadow.m_WorldToTexture, shadow.m_pDepthTexture );
 		const bool scissor = r_flashlightscissor.GetBool() && state.DoScissor() && !ctx.GetRenderTarget();
 		if ( scissor )
-			ctx.SetScissorRect( state.GetLeft(), state.GetTop(), state.GetRight(), state.GetBottom(), true );
+			ctx.PushScissorRect( state.GetLeft(), state.GetTop(), state.GetRight(), state.GetBottom() );
 		if ( decals )
 			DrawDecals( ctx, draw, scratch );
 		else
 			DrawModelSurfaces( ctx, draw, scratch );
 		if ( scissor )
-			ctx.SetScissorRect( -1, -1, -1, -1, false );
+			ctx.PopScissorRect();
 	}
 	if ( flashlight )
 		ctx.SetFlashlightMode( false );
@@ -746,11 +747,11 @@ void InitStudioResources()
 void ShutdownStudioResources()
 {
 	ShutdownFaceResources();
-	ReleaseStudioResources();
+	ReleaseStudioResources( 0 );
 	s_Shadows.Purge();
 }
 
-void ReleaseStudioResources()
+void ReleaseStudioResources( int )
 {
 	ClearShadowList();
 	// Restore may be omitted on shutdown after a device release.
@@ -837,8 +838,6 @@ void ReplayDraw( IMatRenderContext &ctx, const CStudioPacket &draw )
 		ProjectDecal( ctx, draw, scratch );
 		return;
 	}
-	if ( draw.m_Flags & STUDIORENDER_GENERATE_STATS )
-		return;
 	if ( draw.m_Flags & STUDIORENDER_SHADOWDEPTHTEXTURE )
 	{
 		DrawStudioDepth( ctx, draw, scratch );

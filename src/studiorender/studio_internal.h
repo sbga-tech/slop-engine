@@ -111,8 +111,7 @@ struct CPreparedStrip
 
 inline bool IsRigidPropRange( const CPreparedStrip &strip )
 {
-	return ( strip.m_Flags & MESHGROUP_IS_HWSKINNED ) &&
-	    !( strip.m_Flags & ( MESHGROUP_IS_FLEXED | MESHGROUP_IS_DELTA_FLEXED ) ) &&
+	return ( strip.m_Flags & MESHGROUP_IS_HWSKINNED ) && !( strip.m_Flags & MESHGROUP_IS_DELTA_FLEXED ) &&
 	    strip.m_BoneWeights == 0 && strip.m_Primitive == MATERIAL_TRIANGLES;
 }
 
@@ -241,7 +240,6 @@ struct CStudioColorMesh
 {
 	IMesh *m_pMesh;
 	int m_OffsetInBytes, m_VertexCount;
-	ITexture *m_pLightmap;
 };
 
 struct CStudioDecalList;
@@ -261,13 +259,6 @@ struct CStudioDecalProjection
 	float m_Radius;
 	int m_MaxLOD;
 	bool m_NoPokethru;
-};
-
-struct CStudioDecalLighting
-{
-	Vector m_AmbientCube[kAmbientFaces];
-	LightDesc_t m_LocalLights[kLocalLights];
-	int m_LocalLightCount;
 };
 
 struct CStudioShadow
@@ -290,6 +281,19 @@ enum class StudioOp : unsigned char
 	AddDecal,
 };
 
+// One model of an array draw. Null members fall back to the packet's own state.
+struct CStudioInstance
+{
+	const matrix3x4_t *m_pPose; // m_BoneCount rows
+	const float *m_pFlexWeights, *m_pFlexDelayedWeights;
+	const ColorMeshInfo_t *m_pColors; // table indexed by the strip's colour mesh id
+	CStudioDecalHandle *m_pDecals;
+	const MaterialLightingState_t *m_pLightingState;
+	const MaterialLightingState_t *m_pDecalLightingState;
+	ITexture *m_pEnvCubemap;
+	Vector4D m_DiffuseModulation;
+};
+
 struct CStudioPacket
 {
 	StudioOp m_Op;
@@ -303,12 +307,60 @@ struct CStudioPacket
 	CStudioDecalHandle *m_pDecals;
 	const CStudioColorMesh *m_pColors; // indexed by selected strip's m_ColorMeshID; other entries are empty
 	const CStudioDecalProjection *m_pProjection;
-	const CStudioDecalLighting *m_pDecalLighting;
 	void *m_pImmediateProxyData; // synchronous bind only; queued packets always store null
 	Vector m_Origin;
 	float m_PixelWidth; // submitting view; arrays compute per-instance width from current view on replay
 	bool m_StaticLighting;
+	// Array draws only: m_InstanceCount records that override the packet's own state per instance.
+	// Their lighting, decal-handle and colour pointers must outlive a queued draw, as in 2019.
+	const CStudioInstance *m_pInstanceData;
+	// Current instance's baked lighting: null leaves the caller's context lighting in place.
+	const MaterialLightingState_t *m_pLightingState;
+	const MaterialLightingState_t *m_pDecalLightingState;
+	ITexture *m_pEnvCubemap; // local cubemap of the instance being replayed
 };
+
+// A packet reduced to one of its instances. Poses, colour tables and per-instance overrides move with it.
+inline CStudioPacket InstancePacket( const CStudioPacket &draw, int index )
+{
+	CStudioPacket view = draw;
+	view.m_InstanceCount = 1;
+	view.m_pInstanceData = nullptr;
+	view.m_pBones += index * draw.m_BoneCount;
+	if ( draw.m_pInstanceData )
+	{
+		const CStudioInstance &instance = draw.m_pInstanceData[index];
+		view.m_State.m_Color = instance.m_DiffuseModulation.AsVector3D();
+		view.m_State.m_Alpha = instance.m_DiffuseModulation.w;
+		view.m_pFlexWeights = instance.m_pFlexWeights;
+		view.m_pFlexDelayedWeights = instance.m_pFlexDelayedWeights;
+		view.m_pDecals = instance.m_pDecals;
+		view.m_pLightingState = instance.m_pLightingState;
+		view.m_pDecalLightingState = instance.m_pDecalLightingState;
+		view.m_pEnvCubemap = instance.m_pEnvCubemap;
+	}
+	if ( draw.m_pColors )
+		view.m_pColors += index * draw.m_List.m_pModel->m_ColorMeshCount;
+	return view;
+}
+
+inline CStudioDecalHandle *InstanceDecals( const CStudioPacket &draw, int index )
+{
+	return draw.m_pInstanceData ? draw.m_pInstanceData[index].m_pDecals : draw.m_pDecals;
+}
+
+inline ITexture *InstanceCubemap( const CStudioPacket &draw, int index )
+{
+	return draw.m_pInstanceData ? draw.m_pInstanceData[index].m_pEnvCubemap : draw.m_pEnvCubemap;
+}
+
+// Colour tables are stored instance-major, so the packet's own pointer names the current instance's table.
+inline const CStudioColorMesh *InstanceColor( const CStudioPacket &draw, int index, int colorMeshID )
+{
+	if ( !draw.m_pColors || colorMeshID < 0 )
+		return nullptr;
+	return &draw.m_pColors[index * draw.m_List.m_pModel->m_ColorMeshCount + colorMeshID];
+}
 
 // App-system dependencies; access on the producer or current recording owner only.
 IMaterialSystem &Materials();
@@ -343,7 +395,12 @@ void AddModelRef( const CPreparedModel &model );
 void ReleaseModel( const CPreparedModel &model );
 void RetireModel( CPreparedModel &model );
 void SubmitDraw( const CStudioPacket &packet );
-void SubmitDraw( IMatRenderContext &ctx, CStudioPacket &draw, const ColorMeshInfo_t *pColors, size_t stride );
+void SubmitDraw( IMatRenderContext &ctx, CStudioPacket &draw, const ColorMeshInfo_t *pColors = nullptr );
+// Array draws take the caller's per-instance records; the packet's instance array and poses are copied in.
+void SubmitArrayDraw( IMatRenderContext &ctx, CStudioPacket &draw, const StudioArrayInstanceData_t *pInstances,
+    int instanceStride );
+void SubmitStaticPropArrayDraw( IMatRenderContext &ctx, CStudioPacket &draw, const MeshInstanceData_t *pInstances,
+    ColorMeshInfo_t **ppColorMeshes );
 void ReplayDraw( IMatRenderContext &ctx, const CStudioPacket &draw );
 void SubmitStudioFrame( bool begin );
 void SubmitStudioShadow( CStudioShadow &shadow, void *pProxyData );
@@ -374,7 +431,7 @@ void DestroyDecalStorage( CStudioDecalList *pList );
 void ProjectDecal( IMatRenderContext &ctx, const CStudioPacket &draw, CStudioScratch &scratch );
 void InitStudioResources();
 void ShutdownStudioResources();
-void ReleaseStudioResources();
+void ReleaseStudioResources( int );
 void RestoreStudioResources( int changeFlags );
 void ReplayStudioFrame( IMatRenderContext &ctx, bool begin );
 void ReplayStudioShadow( IMatRenderContext &ctx, const CStudioShadow &shadow );

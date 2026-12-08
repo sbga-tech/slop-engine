@@ -18,14 +18,7 @@ void ApplyStudioLighting( IMatRenderContext &ctx, const CStudioState &state )
 		return;
 	}
 
-	const int maxLights = HardwareConfig().MaxNumLights();
-	const int count = MIN( state.m_LocalLightCount, maxLights );
-	int i = 0;
-	for ( ; i < count; ++i )
-		ctx.SetLight( i, state.m_LocalLights[i] );
-	const LightDesc_t disabled{};
-	for ( ; i < maxLights; ++i )
-		ctx.SetLight( i, disabled );
+	ctx.SetLights( MIN( state.m_LocalLightCount, HardwareConfig().MaxNumLights() ), state.m_LocalLights );
 }
 
 namespace
