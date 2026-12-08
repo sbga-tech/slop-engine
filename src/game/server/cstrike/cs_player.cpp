@@ -1472,13 +1472,13 @@ int CCSPlayer::ShouldTransmit( const CCheckTransmitInfo *pInfo )
 }
 
 ConVar VisDebug( "vis_debug", "0", FCVAR_CHEAT );
-void CCSPlayer::SetupVisibility( CBaseEntity *pViewEntity, unsigned char *pvs, int pvssize )
+void CCSPlayer::SetupVisibility( EnginePVSContext_t *pEnginePVSContext, CBaseEntity *pViewEntity, unsigned char *pvs, int pvssize )
 {
-	BaseClass::SetupVisibility( pViewEntity, pvs, pvssize );
+	BaseClass::SetupVisibility( pEnginePVSContext, pViewEntity, pvs, pvssize );
 
 #ifndef TERROR
 	int area = pViewEntity ? pViewEntity->NetworkProp()->AreaNum() : NetworkProp()->AreaNum();
-	PointCameraSetupVisibility( this, area, pvs, pvssize );
+	PointCameraSetupVisibility( pEnginePVSContext, this, area, pvs, pvssize );
 #endif
 
 	if ( VisDebug.GetBool() )

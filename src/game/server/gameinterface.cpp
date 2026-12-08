@@ -2005,10 +2005,10 @@ static KeyValues * FindLaunchOptionByValue( KeyValues *pLaunchOptions, char cons
 //-----------------------------------------------------------------------------
 // Purpose: Called to apply lobby settings to a dedicated server
 //-----------------------------------------------------------------------------
-void CServerGameDLL::ApplyGameSettings( KeyValues *pKV )
+bool CServerGameDLL::ApplyGameSettings( KeyValues *pKV )
 {
 	if ( !pKV )
-		return;
+		return false;
 
 #ifdef TERROR
 	extern ConVar ZombieDifficulty;
@@ -2024,19 +2024,19 @@ void CServerGameDLL::ApplyGameSettings( KeyValues *pKV )
 	if ( !Q_stricmp( pKV->GetName(), "::ExecGameTypeCfg" ) )
 	{
 		if ( !engine )
-			return;
+			return false;
 
 		char const *szNewMap = pKV->GetString( "map/mapname", "" );
 		if ( !szNewMap || !*szNewMap )
-			return;
+			return false;
 
 		KeyValues *pLaunchOptions = engine->GetLaunchOptions();
 		if ( !pLaunchOptions )
-			return;
+			return false;
 
 		if ( FindLaunchOptionByValue( pLaunchOptions, "changelevel" ) ||
 			 FindLaunchOptionByValue( pLaunchOptions, "changelevel2" ) )
-			return;
+			return false;
 
 		if ( FindLaunchOptionByValue( pLaunchOptions, "map_background" ) )
 		{
@@ -2044,7 +2044,7 @@ void CServerGameDLL::ApplyGameSettings( KeyValues *pKV )
 			mp_gamemode.SetValue( "coop" );
 			ZombieDifficulty.SetValue( "normal" );
 			DirectorMinStartPlayers.SetValue( 0 );
-			return;
+			return true;
 		}
 
 		bAlreadyLoadingMap = true;
@@ -2056,7 +2056,7 @@ void CServerGameDLL::ApplyGameSettings( KeyValues *pKV )
 			// baseserver know how many human slots to allocate
 			int numSlots = !CTerrorGameRules::HasPlayerControlledZombies() ? 4 : 8;
 			pKV->SetInt( "Members/numSlots", numSlots );
-			return;
+			return true;
 		}
 
 		bool bFound = false;
@@ -2102,7 +2102,7 @@ void CServerGameDLL::ApplyGameSettings( KeyValues *pKV )
 
 #ifdef TERROR
 	if ( Q_stricmp( pKV->GetName(), "left4dead2" ) )
-		return;
+		return false;
 
 	KeyValues *pInfoMission = NULL;
 	KeyValues *pInfoChapter = g_pMatchExtL4D->GetMapInfo( pKV, &pInfoMission );
@@ -2214,6 +2214,8 @@ void CServerGameDLL::ApplyGameSettings( KeyValues *pKV )
 			szBspName ) );
 	}
 #endif 
+
+	return true;
 }
 
 void CServerGameDLL::GetMatchmakingTags( char *buf, size_t bufSize )
@@ -2683,6 +2685,7 @@ public:
 	virtual CBaseEntity*	EdictToBaseEntity( edict_t *pEdict );
 	virtual void			CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned short *pEdictIndices, int nEdicts );
 	virtual void			PrepareForFullUpdate( edict_t *pEdict );
+	virtual void			PreparePVSInfo_Parallel( const unsigned short *pEdictIndices, int nEdicts, volatile uint32 *pCounter );
 };
 EXPOSE_SINGLE_INTERFACE(CServerGameEnts, IServerGameEnts, INTERFACEVERSION_SERVERGAMEENTS);
 
@@ -2742,6 +2745,37 @@ inline void CServerNetworkProperty::CheckTransmit( CCheckTransmitInfo *pInfo )
 		m_pOuter->SetTransmit( pInfo );
 	}
 } */
+
+class CRecomputePVSInfoIterator
+{
+	const unsigned short *m_pEdictIndices;
+	edict_t *m_pBaseEdict;
+public:
+	CRecomputePVSInfoIterator( const unsigned short *pEdictIndices ) :
+		m_pEdictIndices( pEdictIndices )
+	{
+		m_pBaseEdict = gpGlobals->pEdicts;
+	}
+
+	void ProcessEdict( uint i )
+	{
+		int iEdict = m_pEdictIndices[ i ];
+		edict_t *pEdict = &m_pBaseEdict[ iEdict ];
+		int nFlags = pEdict->m_fStateFlags;
+		if ( nFlags & ( FL_EDICT_DONTSEND | FL_EDICT_ALWAYS ) )
+			return;
+		if ( !( nFlags & FL_EDICT_PVSCHECK ) )
+			return;
+		CServerNetworkProperty *netProp = static_cast< CServerNetworkProperty* >( pEdict->GetNetworkable() );
+		netProp->RecomputePVSInformation(); // this will temporarily lock the edict in this thread; another thread may run far ahead sometimes and attempt to lock it, too, which may cause ThreadSleep() to be called and that thread will stall for up to 1ms or more. But it shouldn't happen often.
+	}
+};
+
+void CServerGameEnts::PreparePVSInfo_Parallel( const unsigned short *pEdictIndices, int nEdicts, volatile uint32 *pCounter )
+{
+	CRecomputePVSInfoIterator iterator( pEdictIndices );
+	InterlockedIterate( pCounter, nEdicts, &iterator, &CRecomputePVSInfoIterator::ProcessEdict );
+}
 
 void CServerGameEnts::CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned short *pEdictIndices, int nEdicts )
 {
@@ -3276,12 +3310,12 @@ int TestAreaPortalVisibilityThroughPortals ( CFuncAreaPortalBase* pAreaPortal, e
 //			**pvs - 
 //			**pas - 
 //-----------------------------------------------------------------------------
-void CServerGameClients::ClientSetupVisibility( edict_t *pViewEntity, edict_t *pClient, unsigned char *pvs, int pvssize )
+void CServerGameClients::ClientSetupVisibility( EnginePVSContext_t *pEnginePVSContext, edict_t *pViewEntity, edict_t *pClient, unsigned char *pvs, int pvssize )
 {
 	Vector org;
 
 	// Reset the PVS!!!
-	engine->ResetPVS( pvs, pvssize );
+	engine->ResetPVS( pEnginePVSContext, pvs, pvssize );
 
 	g_pToolFrameworkServer->PreSetupVisibility();
 
@@ -3294,7 +3328,7 @@ void CServerGameClients::ClientSetupVisibility( edict_t *pViewEntity, edict_t *p
 		if ( pVE )
 		{
 			org = pVE->EyePosition();
-			engine->AddOriginToPVS( org );
+			engine->AddOriginToPVS( pEnginePVSContext, org );
 		}
 	}
 
@@ -3309,7 +3343,7 @@ void CServerGameClients::ClientSetupVisibility( edict_t *pViewEntity, edict_t *p
 		{
 			org = pPlayer->EyePosition();
 		}
-		pPlayer->SetupVisibility( pVE, pvs, pvssize );
+		pPlayer->SetupVisibility( pEnginePVSContext, pVE, pvs, pvssize );
 		UTIL_SetClientVisibilityPVS( pClient, pvs, pvssize );
 		fovDistanceAdjustFactor = pPlayer->GetFOVDistanceAdjustFactorForNetworking();
 
@@ -3335,7 +3369,7 @@ void CServerGameClients::ClientSetupVisibility( edict_t *pViewEntity, edict_t *p
 	memset( portalBits, 0, sizeof( portalBits ) );
 	
 	int portalNums[512];
-	int isOpen[512];
+	bool isOpen[512];
 	int iOutPortal = 0;
 
 	for( unsigned short i = g_AreaPortals.Head(); i != g_AreaPortals.InvalidIndex(); i = g_AreaPortals.Next(i) )
@@ -3346,7 +3380,7 @@ void CServerGameClients::ClientSetupVisibility( edict_t *pViewEntity, edict_t *p
 		
 		// Update our array of which portals are open and flush it if necessary.		
 		portalNums[iOutPortal] = pCur->m_portalNumber;
-		isOpen[iOutPortal] = pCur->UpdateVisibility( areaPortalOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
+		isOpen[iOutPortal] = pCur->UpdateVisibility( pEnginePVSContext, areaPortalOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
 
 #ifdef PORTAL
 		// If the client doesn't need this open, test if portals might need this area portal open
@@ -3359,7 +3393,7 @@ void CServerGameClients::ClientSetupVisibility( edict_t *pViewEntity, edict_t *p
 		++iOutPortal;
 		if ( iOutPortal >= ARRAYSIZE( portalNums ) )
 		{
-			engine->SetAreaPortalStates( portalNums, isOpen, iOutPortal );
+			engine->SetAreaPortalStates( pEnginePVSContext, portalNums, isOpen, iOutPortal );
 			iOutPortal = 0;
 		}
 
@@ -3380,13 +3414,13 @@ void CServerGameClients::ClientSetupVisibility( edict_t *pViewEntity, edict_t *p
 	}
 
 	// Flush the remaining areaportal states.
-	engine->SetAreaPortalStates( portalNums, isOpen, iOutPortal );
+	engine->SetAreaPortalStates( pEnginePVSContext, portalNums, isOpen, iOutPortal );
 
 	// Update the area bits that get sent to the client.
 	Assert( pPlayer );
 	if ( pPlayer )
 	{
-		pPlayer->m_Local.UpdateAreaBits( pPlayer, portalBits );
+		pPlayer->m_Local.UpdateAreaBits( pEnginePVSContext, pPlayer, portalBits );
 	}
 
 #ifdef PORTAL 
@@ -3645,7 +3679,7 @@ void CServerGameClients::ClientVoice( edict_t *pEdict )
 //-----------------------------------------------------------------------------
 // Purpose: A user has had their network id setup and validated 
 //-----------------------------------------------------------------------------
-void CServerGameClients::NetworkIDValidated( const char *pszUserName, const char *pszNetworkID )
+void CServerGameClients::NetworkIDValidated( const char *pszUserName, const char *pszNetworkID, CSteamID steamID )
 {
 }
 

@@ -19,14 +19,14 @@ public:
 	DECLARE_CLASS( CCSHLTVDirector, CHLTVDirector );
 
 	const char** GetModEvents();
-	void SetHLTVServer( IHLTVServer *hltv );
+	void AddHLTVServer( IHLTVServer *hltv );
 	void CreateShotFromEvent( CGameEvent *event );
 
 };
 
-void CCSHLTVDirector::SetHLTVServer( IHLTVServer *hltv )
+void CCSHLTVDirector::AddHLTVServer( IHLTVServer *hltv )
 {
-	BaseClass::SetHLTVServer( hltv );
+	BaseClass::AddHLTVServer( hltv );
 
 	if ( m_pHLTVServer )
 	{

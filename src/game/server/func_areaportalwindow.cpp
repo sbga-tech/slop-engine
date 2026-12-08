@@ -108,11 +108,11 @@ bool CFuncAreaPortalWindow::IsWindowOpen( const CUtlVector< Vector > &vecOrigins
 }
 
 
-bool CFuncAreaPortalWindow::UpdateVisibility( const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
+bool CFuncAreaPortalWindow::UpdateVisibility( EnginePVSContext_t *pEnginePVSContext, const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
 {
 	if ( IsWindowOpen( vecOrigins, fovDistanceAdjustFactor ) )
 	{
-		return BaseClass::UpdateVisibility( vecOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
+		return BaseClass::UpdateVisibility( pEnginePVSContext, vecOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
 	}
 	else
 	{

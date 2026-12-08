@@ -168,6 +168,11 @@ bool CGameEvent::IsReliable() const
 	return m_pDescriptor->reliable;
 }
 
+KeyValues *CGameEvent::GetDataKeys( void )
+{
+	return m_pDataKeys;
+}
+
 bool CGameEvent::ForEventData( IGameEventVisitor2* visitor ) const
 {
 	CGameEventDescriptor *descriptor = m_pDescriptor;

@@ -686,7 +686,7 @@ void CBasePlayer::UpdateOnRemove( void )
 //			**pas - 
 //-----------------------------------------------------------------------------
 ConVar VisForce( "vis_force", "0", FCVAR_CHEAT );
-void CBasePlayer::SetupVisibility( CBaseEntity *pViewEntity, unsigned char *pvs, int pvssize )
+void CBasePlayer::SetupVisibility( EnginePVSContext_t *pEnginePVSContext, CBaseEntity *pViewEntity, unsigned char *pvs, int pvssize )
 {
 	Vector org;
 
@@ -694,7 +694,7 @@ void CBasePlayer::SetupVisibility( CBaseEntity *pViewEntity, unsigned char *pvs,
 	if ( !pViewEntity || VisForce.GetBool() )
 	{
 		org = EyePosition();
-		engine->AddOriginToPVS( org );
+		engine->AddOriginToPVS( pEnginePVSContext, org );
 	}
 
 	// Merge in PVS from split screen players
@@ -704,7 +704,7 @@ void CBasePlayer::SetupVisibility( CBaseEntity *pViewEntity, unsigned char *pvs,
 		if ( !pl )
 			continue;
 		org = pl->EyePosition();
-		engine->AddOriginToPVS( org );
+		engine->AddOriginToPVS( pEnginePVSContext, org );
 	}
 }
 
@@ -7342,43 +7342,7 @@ void CBasePlayer::GetAutoaimVector( autoaim_params_t &params )
 		m_fOnTarget = false;
 	}
 
-	if ( !IsLeft4Dead() )
-	{
-		if (angles.x > 180)
-			angles.x -= 360;
-		if (angles.x < -180)
-			angles.x += 360;
-		if (angles.y > 180)
-			angles.y -= 360;
-		if (angles.y < -180)
-			angles.y += 360;
-
-		if (angles.x > 25)
-			angles.x = 25;
-		if (angles.x < -25)
-			angles.x = -25;
-		if (angles.y > 12)
-			angles.y = 12;
-		if (angles.y < -12)
-			angles.y = -12;
-
-		m_vecAutoAim.Init( 0.0f, 0.0f, 0.0f );
-		Vector	forward;
-
-		if ( ( IsInAVehicle() && g_pGameRules->GetAutoAimMode() == AUTOAIM_ON_CONSOLE ) )
-		{
-			m_vecAutoAim = angles;
-			AngleVectors( EyeAngles() + m_vecAutoAim, &forward );
-		}
-		else
-		{
-			// always use non-sticky autoaim
-			m_vecAutoAim = angles * 0.9f;
-			AngleVectors( EyeAngles() + m_Local.m_vecPunchAngle + m_vecAutoAim, &forward );
-		}
-		params.m_vecAutoAimDir = forward;
-	}
-	else if ( !params.m_hAutoAimEntity )
+	if ( !params.m_hAutoAimEntity )
 	{
 		Vector	forward;
 		AngleVectors( EyeAngles() + m_Local.m_vecPunchAngle, &forward );

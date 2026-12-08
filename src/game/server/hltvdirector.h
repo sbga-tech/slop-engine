@@ -45,8 +45,10 @@ public:
 	CHLTVDirector();
 	virtual ~CHLTVDirector();
 
-	virtual void SetHLTVServer( IHLTVServer *hltv ); // give the director an HLTV interface 
-	IHLTVServer* GetHLTVServer( void ); 
+	virtual void AddHLTVServer( IHLTVServer *hltv ); // give the director an HLTV interface 
+	virtual void RemoveHLTVServer( IHLTVServer *hltv );
+	virtual IHLTVServer* GetHLTVServer( int nIndex );
+	virtual int GetHLTVServerCount();
 	int		GetDirectorTick( void );	// get current broadcast tick from director
 	int		GetPVSEntity( void ); // get current view entity (PVS)
 	Vector	GetPVSOrigin( void ); // get current PVS origin, if PVS entity is 0

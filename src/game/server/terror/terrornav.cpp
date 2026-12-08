@@ -130,9 +130,10 @@ public:
 
 	unsigned int operator()( const TerrorNavVisPair_t &item ) const
 	{
-		COMPILE_TIME_ASSERT( sizeof(TerrorNavArea *) == 4 );
-		int key[2] = { (int)item.pAreas[0] + item.pAreas[1]->GetID(), (int)item.pAreas[1] + item.pAreas[0]->GetID() };
-		return Hash8( key );	
+		// The pair is ordered by area pointer, so the two 32-bit nav area IDs identify it.
+		COMPILE_TIME_ASSERT( sizeof( ((TerrorNavArea*)0)->GetID() ) == 4 );
+		unsigned int key[2] = { item.pAreas[0]->GetID(), item.pAreas[1]->GetID() };
+		return Hash8( key );
 	}
 };
 
@@ -1449,13 +1450,14 @@ TerrorNavArea *TerrorNavArea::GetNextEscapeStep( NavTraverseType *nextDir ) cons
 //--------------------------------------------------------------------------------------------------------
 static byte m_PVS[PAD_NUMBER( MAX_MAP_CLUSTERS,8 ) / 8];
 static int m_nPVSSize;		// PVS size in bytes
+static EnginePVSContext_t m_PVSContext;	// owns the accumulated m_PVS between ResetPVS and the last AddOriginToPVS
 
 
 //--------------------------------------------------------------------------------------------------------
 void TerrorNavArea::SetupPVS( void ) const
 {
 	m_nPVSSize = sizeof( m_PVS );
-	engine->ResetPVS( m_PVS, m_nPVSSize );
+	engine->ResetPVS( &m_PVSContext, m_PVS, m_nPVSSize );
 
 	const float margin = GenerationStepSize/2.0f;
 	Vector eye( 0, 0, 0.75f * HumanHeight );
@@ -1472,7 +1474,7 @@ void TerrorNavArea::SetupPVS( void ) const
 			Vector testPos( GetCorner( NORTH_WEST ) + shift );
 			testPos.z = GetZ( testPos ) + eye.z;
 
-			engine->AddOriginToPVS( testPos );
+			engine->AddOriginToPVS( &m_PVSContext, testPos );
 		}
 	}
 }
@@ -1797,7 +1799,7 @@ void TerrorNavArea::CustomAnalysis( bool isIncremental )
 	SetupPVS();
 
 	g_pCurVisArea = this;
-	ParallelProcess( "ComputeVisToArea", collector.m_area.Base(), collector.m_area.Count(), &ComputeVisToArea );
+	ParallelProcess( collector.m_area.Base(), collector.m_area.Count(), &ComputeVisToArea );
 
 	m_potentiallyVisibleAreas.EnsureCapacity( g_ComputedVis.Count() );
 	Assert( g_ComputedVis.Count() <=  collector.m_area.Count() );
@@ -2772,11 +2774,8 @@ static TerrorNavArea *s_pNextPreallocatedLimit;
 
 void TerrorNavMesh::PreLoadAreas( int nAreas )
 {
-#ifndef _LINUX																			  // need to fix this sizeof. for now, let it compile because i need a working server.
-//	switch (0) { case 0: case (IsDebug() || ( ( sizeof(TerrorNavArea) % 128 ) == 0 )):; } // Compile time assert (even in release)
-	switch (0) { case 0: case (IsDebug() || ( sizeof(CNavAreaCriticalData) - sizeof( CFuncElevator * ) - sizeof(NavConnectVector) == 128 ) ):; } // Compile time assert (even in release)
-//	switch (0) { case 0: case (IsDebug() || ( offsetof( TerrorNavArea, m_elevator ) == 128 ) ):; } // Compile time assert (even in release)
-#endif
+	// TerrorNavArea's 128 byte cache line alignment was a 32-bit layout property; pointers widened
+	// on x64, so the size is checked at runtime below instead.
 
 	if ( !IsDebug() )
 	{

@@ -133,12 +133,27 @@ void CHLTVDirector::FireGameEvent( IGameEvent * event )
 	m_EventHistory.Insert( gameevent );
 }
 
-IHLTVServer* CHLTVDirector::GetHLTVServer( void )
+// L4D2 runs at most one HLTV/GOTV server; the interface is indexed to match 2019.
+IHLTVServer* CHLTVDirector::GetHLTVServer( int nIndex )
 {
-	return m_pHLTVServer;
+	return ( nIndex == 0 ) ? m_pHLTVServer : NULL;
 }
 
-void CHLTVDirector::SetHLTVServer( IHLTVServer *hltv )
+int CHLTVDirector::GetHLTVServerCount()
+{
+	return m_pHLTVServer ? 1 : 0;
+}
+
+void CHLTVDirector::RemoveHLTVServer( IHLTVServer *hltv )
+{
+	if ( m_pHLTVServer != hltv )
+		return;
+
+	RemoveEventsFromHistory( -1 ); // all
+	m_pHLTVServer = NULL;
+}
+
+void CHLTVDirector::AddHLTVServer( IHLTVServer *hltv )
 {
 	RemoveEventsFromHistory(-1); // all
 

@@ -61,9 +61,6 @@ SendProp SendPropEHandle(
 	int sizeofVar,
 	SendVarProxyFn proxyFn )
 {
-	if ( proxyFn == SendProxy_EHandleToInt )
-		flags |= SPROP_DOESNT_SIGNAL_ENTITY_STATE_CHANGE;
-
 	return SendPropInt( pVarName, offset, sizeofVar, NUM_NETWORKED_EHANDLE_BITS, SPROP_UNSIGNED|flags, proxyFn );
 }
 

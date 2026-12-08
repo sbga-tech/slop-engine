@@ -106,6 +106,9 @@ public:
 
 	// returns true if iteration aborted normally, false if it was aborted by the visitor callback
 	virtual bool ForEventData( IGameEventVisitor2* event ) const = 0;
+
+	// L4D2: the event's data bag, for script exposure
+	virtual KeyValues *GetDataKeys() = 0;
 };
 
 #define EVENT_DEBUG_ID_INIT			42

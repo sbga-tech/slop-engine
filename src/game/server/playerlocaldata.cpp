@@ -212,7 +212,7 @@ static Vector GetPlayerViewPosition( CBasePlayer *pl )
 	return pView->EyePosition();
 }
 
-void CPlayerLocalData::UpdateAreaBits( CBasePlayer *pl, unsigned char chAreaPortalBits[MAX_AREA_PORTAL_STATE_BYTES] )
+void CPlayerLocalData::UpdateAreaBits( EnginePVSContext_t *pEnginePVSContext, CBasePlayer *pl, unsigned char chAreaPortalBits[MAX_AREA_PORTAL_STATE_BYTES] )
 {
 	Vector origin = GetPlayerViewPosition(pl);
 
@@ -226,7 +226,7 @@ void CPlayerLocalData::UpdateAreaBits( CBasePlayer *pl, unsigned char chAreaPort
 
 	int i;
 	int area = engine->GetArea( origin );
-	engine->GetAreaBits( area, tempBits, sizeof( tempBits ) );
+	engine->GetAreaBits( pEnginePVSContext, area, tempBits, sizeof( tempBits ) );
 
 	CUtlVector< int > vecAreasSeen;
 	vecAreasSeen.AddToTail( area );
@@ -247,7 +247,7 @@ void CPlayerLocalData::UpdateAreaBits( CBasePlayer *pl, unsigned char chAreaPort
 			continue;
 
 		vecAreasSeen.AddToTail( area2 );
-		engine->GetAreaBits( area2, tempBits2, sizeof( tempBits2 ) );
+		engine->GetAreaBits( pEnginePVSContext, area2, tempBits2, sizeof( tempBits2 ) );
 
 		unsigned int *pBase = (unsigned int *)tempBits;
 		unsigned int *pAdd = (unsigned int *)tempBits2;

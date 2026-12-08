@@ -64,6 +64,7 @@ public:
 	virtual bool RespawnEntitiesWithEdits( CEntityRespawnInfo *pInfos, int nInfos );
 	virtual void MoveEngineViewTo( const Vector &vPos, const QAngle &vAngles );
 	virtual void RemoveEntity( int nHammerID );
+	virtual void *CreateItemEntityByName( const char *szItemDefName );
 };
 
 
@@ -243,6 +244,12 @@ void *CServerTools::CreateEntityByName( const char *szClassName )
 	return ::CreateEntityByName( szClassName );
 }
 
+// L4D2 has no item schema, so there are no item definitions to spawn from.
+void *CServerTools::CreateItemEntityByName( const char * )
+{
+	return NULL;
+}
+
 void CServerTools::DispatchSpawn( void *pEntity )
 {
 	::DispatchSpawn( (CBaseEntity *)pEntity );
@@ -374,7 +381,10 @@ void CServerTools::ReloadParticleDefintions( const char *pFileName, const void *
 
 void CServerTools::AddOriginToPVS( const Vector &org )
 {
-	engine->AddOriginToPVS( org );
+	// Tools add their camera origin outside any client's PVS context, so they keep the
+	// accumulated PVS in their own.
+	static EnginePVSContext_t s_EnginePVSContext;
+	engine->AddOriginToPVS( &s_EnginePVSContext, org );
 }
 
 

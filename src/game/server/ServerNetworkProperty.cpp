@@ -228,7 +228,7 @@ bool CServerNetworkProperty::IsInPVS( const CCheckTransmitInfo *pInfo )
 		for ( i=0; i< pInfo->m_AreasNetworked; i++ )
 		{
 			int clientArea = pInfo->m_Areas[i];
-			if ( clientArea == m_PVSInfo.m_nAreaNum || engine->CheckAreasConnected( clientArea, m_PVSInfo.m_nAreaNum ) )
+			if ( clientArea == m_PVSInfo.m_nAreaNum || engine->CheckAreasConnected( pInfo->m_pEnginePVSContext, clientArea, m_PVSInfo.m_nAreaNum ) )
 				break;
 		}
 	}
@@ -242,10 +242,10 @@ bool CServerNetworkProperty::IsInPVS( const CCheckTransmitInfo *pInfo )
 			if ( clientArea == m_PVSInfo.m_nAreaNum || clientArea == m_PVSInfo.m_nAreaNum2 )
 				break;
 
-			if ( engine->CheckAreasConnected( clientArea, m_PVSInfo.m_nAreaNum ) )
+			if ( engine->CheckAreasConnected( pInfo->m_pEnginePVSContext, clientArea, m_PVSInfo.m_nAreaNum ) )
 				break;
 
-			if ( engine->CheckAreasConnected( clientArea, m_PVSInfo.m_nAreaNum2 ) )
+			if ( engine->CheckAreasConnected( pInfo->m_pEnginePVSContext, clientArea, m_PVSInfo.m_nAreaNum2 ) )
 				break;
 		}
 	}

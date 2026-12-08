@@ -264,7 +264,7 @@ public:
 	virtual bool IsFootstepAudible( float speed, bool jumping ) const;
 
 	// from CBasePlayer
-	virtual void		SetupVisibility( CBaseEntity *pViewEntity, unsigned char *pvs, int pvssize );
+	virtual void		SetupVisibility( EnginePVSContext_t *pEnginePVSContext, CBaseEntity *pViewEntity, unsigned char *pvs, int pvssize );
 	virtual int			ShouldTransmit( const CCheckTransmitInfo *pInfo );
 
 	// We need a custom sound origin because our eye pos is above our maxs

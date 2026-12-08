@@ -32,7 +32,7 @@ public:
 
 	CPlayerLocalData();
 
-	void UpdateAreaBits( CBasePlayer *pl, unsigned char chAreaPortalBits[MAX_AREA_PORTAL_STATE_BYTES] );
+	void UpdateAreaBits( EnginePVSContext_t *pEnginePVSContext, CBasePlayer *pl, unsigned char chAreaPortalBits[MAX_AREA_PORTAL_STATE_BYTES] );
 
 
 public:

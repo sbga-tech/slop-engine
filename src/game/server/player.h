@@ -282,7 +282,7 @@ public:
 	virtual void			DrawDebugGeometryOverlays(void);
 	
 	// Networking is about to update this entity, let it override and specify it's own pvs
-	virtual void			SetupVisibility( CBaseEntity *pViewEntity, unsigned char *pvs, int pvssize );
+	virtual void			SetupVisibility( EnginePVSContext_t *pEnginePVSContext, CBaseEntity *pViewEntity, unsigned char *pvs, int pvssize );
 	virtual int				UpdateTransmitState();
 	virtual int				ShouldTransmit( const CCheckTransmitInfo *pInfo );
 

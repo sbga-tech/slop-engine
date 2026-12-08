@@ -323,7 +323,7 @@ public:
 		LoadServerCaptions();
 #endif // !defined( CLIENT_DLL )
 
-		return soundemitterbase->ModInit();
+		return true;
 	}
 
 #if !defined( CLIENT_DLL )
@@ -373,7 +373,6 @@ public:
 #if !defined( CLIENT_DLL )
 		FinishLog();
 #endif
-		soundemitterbase->ModShutdown();
 	}
 
 	void Flush()
@@ -671,9 +670,12 @@ public:
 			filter, 
 			entindex, 
 			params.channel, 
-			params.soundname,
+			ep.m_pSoundName,		// sound script
+			handle,					// sound script handle
+			params.soundname,		// sound file
 			params.volume,
 			(soundlevel_t)params.soundlevel,
+			params.m_nRandomSeed,
 			ep.m_nFlags,
 			params.pitch,
 			ep.m_pOrigin,
@@ -778,8 +780,11 @@ public:
 				entindex, 
 				ep.m_nChannel, 
 				ep.m_pSoundName, 
+				ep.m_hSoundScriptHandle, 
+				ep.m_pSoundName, 
 				ep.m_flVolume, 
 				ep.m_SoundLevel, 
+				0, 
 				ep.m_nFlags, 
 				ep.m_nPitch, 
 				ep.m_pOrigin,
@@ -1250,17 +1255,11 @@ IGameSystem *SoundEmitterSystem()
 #if defined( CLIENT_DLL )
 CON_COMMAND( cl_soundemitter_reload, "Flushes the sounds.txt system" )
 {
-	// Extra call here
-	soundemitterbase->ModShutdown();
-
 	// kill the system
 	g_SoundEmitterSystem.Shutdown();
 
 	// restart the system
 	g_SoundEmitterSystem.Init();
-
-	// Extra call here
-	soundemitterbase->ModInit();
 }
 #endif
 
