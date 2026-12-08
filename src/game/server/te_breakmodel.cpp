@@ -30,7 +30,7 @@ public:
 	CNetworkVector( m_vecOrigin );
 	CNetworkVector( m_vecSize );
 	CNetworkVector( m_vecVelocity );
-	CNetworkQAngle( m_angRotation );
+	CNetworkQAngleXYZ( m_angRotation );
 	CNetworkVar( int, m_nRandomization );
 	CNetworkVar( int, m_nModelIndex );
 	CNetworkVar( int, m_nCount );

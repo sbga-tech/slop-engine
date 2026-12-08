@@ -27,7 +27,7 @@ public:
 
 public:
 	CNetworkVector( m_vecOrigin );
-	CNetworkQAngle( m_angRotation );
+	CNetworkQAngleXYZ( m_angRotation );
 	CNetworkVector( m_vecVelocity );
 	CNetworkVar( int, m_nModelIndex );
 	CNetworkVar( int, m_nSkin );

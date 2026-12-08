@@ -1885,7 +1885,8 @@ private:
 	// 2019 sends origin elements as SendPropFloat in places (infected.cpp, te_particlesystem.cpp); dt_send.cpp:402
 	// requires the XYZ or XY_SeparateZ flag, and 2019's CBaseEntity uses XY_SeparateZ.
 	CNetworkVectorXY_SeparateZ( m_vecOrigin );
-	CNetworkQAngle( m_angRotation );
+	// Sent element-wise as SendPropFloat/angle (testtraceline.cpp, bmodels.cpp, infected.cpp); 2019 uses XYZ.
+	CNetworkQAngleXYZ( m_angRotation );
 	CBaseHandle m_RefEHandle;
 
 	// was pev->view_ofs ( FIXME:  Move somewhere up the hierarch, CBaseAnimating, etc. )

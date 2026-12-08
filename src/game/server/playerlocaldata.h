@@ -66,8 +66,8 @@ public:
 	// Base velocity that was passed in to server physics so 
 	//  client can predict conveyors correctly.  Server zeroes it, so we need to store here, too.
 	// auto-decaying view angle adjustment
-	CNetworkQAngle( m_vecPunchAngle );		
-	CNetworkQAngle( m_vecPunchAngleVel );
+	CNetworkQAngleXYZ( m_vecPunchAngle );		
+	CNetworkQAngleXYZ( m_vecPunchAngleVel );
 	// Draw view model for the player
 	CNetworkVar( bool, m_bDrawViewmodel );
 

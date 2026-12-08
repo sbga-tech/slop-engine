@@ -25,7 +25,7 @@ public:
 public:
 	CNetworkVar( int, m_iPlayer );
 	CNetworkVector( m_vecOrigin );
-	CNetworkQAngle( m_vecAngles );
+	CNetworkQAngleXYZ( m_vecAngles );
 	CNetworkVar( int, m_iWeaponID );
 	CNetworkVar( int, m_iMode );
 	CNetworkVar( int, m_iSeed );
