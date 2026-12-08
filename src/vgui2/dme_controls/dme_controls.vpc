@@ -14,9 +14,9 @@ $Configuration
 	{
 		$PreprocessorDefinitions			"$BASE;DMECONTROLS_LIB"
 		$PrecompiledHeaderFile				"Debug/dme_controls.pch"
-		// AttributeShaderPickerPanel lists IShader, and IShader is a private shader-facing interface (plan §7.2):
-		// public/materialsystem/IShader.h pulls shaderapi/ishadershadow.h, which only lives under this directory.
-		$AdditionalIncludeDirectories		"$BASE;$SRCDIR\materialsystem\private"
+		// AttributeShaderPickerPanel lists IShader, a private shader-facing interface (plan §7.2) that
+		// lives in this directory now that public/materialsystem/IShader.h is gone.
+		$AdditionalIncludeDirectories		"$SRCDIR\materialsystem\private;$BASE"
 	}
 }
 

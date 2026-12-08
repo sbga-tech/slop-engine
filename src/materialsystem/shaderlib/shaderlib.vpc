@@ -1,4 +1,4 @@
-//-----------------------------------------------------------------------------
+﻿//-----------------------------------------------------------------------------
 //	SHADERLIB.VPC
 //
 //	Project Script
@@ -35,8 +35,8 @@ $Project "shaderlib"
 		$File	"$SRCDIR\public\materialsystem\imaterialsystemhardwareconfig.h"
 		$File	"$SRCDIR\public\materialsystem\imaterialvar.h"
 		$File	"$SRCDIR\public\materialsystem\imesh.h"
-		$File	"$SRCDIR\public\materialsystem\IShader.h"
-		$File	"$SRCDIR\public\materialsystem\ishaderapi.h"
+		$File	"$SRCDIR\materialsystem\private\materialsystem\IShader.h"
+		$File	"$SRCDIR\materialsystem\private\materialsystem\ishaderapi.h"
 		$File	"$SRCDIR\public\materialsystem\itexture.h"
 		$File	"$SRCDIR\public\materialsystem\materialsystem_config.h"
 		$File	"$SRCDIR\public\tier0\memdbgoff.h"

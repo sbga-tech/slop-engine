@@ -432,11 +432,11 @@ CDmElement* CVMTDoc::ExtractDefaultParameters( )
 		continue;
 
 		// Remove parameters which match the default value
-		nCount = m_pCurrentIShader->GetParamCount();
+		nCount = m_pCurrentIShader->GetNumParams();
 		for ( i = 0; i < nCount; ++i )
 		{
 			// FIXME: Check type matches
-			if ( Q_stricmp( pShaderParam, m_pCurrentIShader->GetParamInfo( i ).m_pName ) )
+			if ( Q_stricmp( pShaderParam, m_pCurrentIShader->GetParamName( i ) ) )
 				continue;
 
 			// NOTE: This isn't particularly efficient. Too bad!
@@ -446,7 +446,7 @@ CDmElement* CVMTDoc::ExtractDefaultParameters( )
 			CUtlBuffer buf( temp, sizeof(temp), CUtlBuffer::TEXT_BUFFER | CUtlBuffer::EXTERNAL_GROWABLE );
 			CUtlBuffer buf2( temp2, sizeof(temp2), CUtlBuffer::TEXT_BUFFER | CUtlBuffer::EXTERNAL_GROWABLE );
 			pAttribute->Serialize( buf );
-			SetAttributeValueFromDefault( pMaterial, pAttribute, m_pCurrentIShader->GetParamInfo( i ).m_pDefaultValue );
+			SetAttributeValueFromDefault( pMaterial, pAttribute, m_pCurrentIShader->GetParamDefault( i ) );
 			pAttribute->Serialize( buf2 );
 
 			if ( ( buf.TellMaxPut() == buf2.TellMaxPut() ) && !memcmp( buf.Base(), buf2.Base(), buf.TellMaxPut() ) )
@@ -590,11 +590,11 @@ void CVMTDoc::RemoveUnusedShaderParams( CDmElement *pMaterial, IShader *pShader,
 		const char *pShaderParam = pAttribute->GetName();
 
 		// Remove parameters we've currently got but which don't exist in the new shader
-		nCount = pShader->GetParamCount();
+		nCount = pShader->GetNumParams();
 		for ( i = 0; i < nCount; ++i )
 		{
 			// FIXME: Check type matches
-			if ( !Q_stricmp( pShaderParam, pShader->GetParamInfo( i ).m_pName ) )
+			if ( !Q_stricmp( pShaderParam, pShader->GetParamName( i ) ) )
 				break;
 		}
 
@@ -610,13 +610,11 @@ void CVMTDoc::RemoveUnusedShaderParams( CDmElement *pMaterial, IShader *pShader,
 		// This will make the default values update to the new shader's defaults
 		if ( pOldShader )
 		{
-			nCount = pOldShader->GetParamCount();
+			nCount = pOldShader->GetNumParams();
 			for ( i = 0; i < nCount; ++i )
 			{
-				const ShaderParamInfo_t& info = pOldShader->GetParamInfo( i );
-
 				// FIXME: Check type matches
-				if ( Q_stricmp( pShaderParam, info.m_pName ) )
+				if ( Q_stricmp( pShaderParam, pOldShader->GetParamName( i ) ) )
 					continue;
 
 				// NOTE: This isn't particularly efficient. Too bad!
@@ -626,7 +624,7 @@ void CVMTDoc::RemoveUnusedShaderParams( CDmElement *pMaterial, IShader *pShader,
 				CUtlBuffer buf1( temp1, sizeof(temp1), CUtlBuffer::TEXT_BUFFER | CUtlBuffer::EXTERNAL_GROWABLE );
 				CUtlBuffer buf2( temp2, sizeof(temp2), CUtlBuffer::TEXT_BUFFER | CUtlBuffer::EXTERNAL_GROWABLE );
 				pAttribute->Serialize( buf1 );
-				SetAttributeValueFromDefault( pMaterial, pAttribute, info.m_pDefaultValue );
+				SetAttributeValueFromDefault( pMaterial, pAttribute, pOldShader->GetParamDefault( i ) );
 				pAttribute->Serialize( buf2 );
 
 				if ( ( buf1.TellMaxPut() == buf2.TellMaxPut() ) && !memcmp( buf1.Base(), buf2.Base(), buf1.TellMaxPut() ) )
@@ -947,18 +945,17 @@ void CVMTDoc::AddNewShaderParams( CDmElement *pMaterial, IShader *pShader )
 	}
 
 	// Next add all shader-specific parameters
-	nCount = pShader->GetParamCount();
+	nCount = pShader->GetNumParams();
 	for ( i = 0; i < nCount; ++i )
 	{
-		const ShaderParamInfo_t &info = pShader->GetParamInfo( i );
-		const char *pParamName = info.m_pName;
+		const char *pParamName = pShader->GetParamName( i );
 
 		// Don't add parameters that don't want to be editable
-		if ( info.m_nFlags & SHADER_PARAM_NOT_EDITABLE )
+		if ( pShader->GetParamFlags( i ) & SHADER_PARAM_NOT_EDITABLE )
 			continue;
 
-		ShaderParamType_t paramType = info.m_Type;
-		const char *pDefault = info.m_pDefaultValue;
+		ShaderParamType_t paramType = pShader->GetParamType( i );
+		const char *pDefault = pShader->GetParamDefault( i );
 		AddNewShaderParam( pMaterial, pParamName, paramType, pDefault );
 	}
 }
@@ -973,14 +970,13 @@ void CVMTDoc::SetParamsToDefault()
 	CAppUndoScopeGuard guard( 0, "Set Params to Default", "Set Params to Default" );
 
 	// Next add all shader-specific parameters
-	int nCount = m_pCurrentIShader->GetParamCount();
+	int nCount = m_pCurrentIShader->GetNumParams();
 	for ( int i = 0; i < nCount; ++i )
 	{
-		const ShaderParamInfo_t &info = m_pCurrentIShader->GetParamInfo( i );
-		const char *pParamName = info.m_pName;
+		const char *pParamName = m_pCurrentIShader->GetParamName( i );
 
 		// Don't set parameters that don't want to be editable
-		if ( info.m_nFlags & SHADER_PARAM_NOT_EDITABLE )
+		if ( m_pCurrentIShader->GetParamFlags( i ) & SHADER_PARAM_NOT_EDITABLE )
 			continue;
 
 		char pAttributeName[512];
@@ -991,7 +987,7 @@ void CVMTDoc::SetParamsToDefault()
 			continue;
 
 		CDmAttribute *pAttribute = m_hRoot->GetAttribute( pAttributeName );
-		const char *pDefault = info.m_pDefaultValue;
+		const char *pDefault = m_pCurrentIShader->GetParamDefault( i );
 		SetAttributeValueFromDefault( m_hRoot, pAttribute, pDefault );
 	}
 }

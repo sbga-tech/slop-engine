@@ -13,7 +13,7 @@ $Configuration
 {
 	$Compiler
 	{
-		$AdditionalIncludeDirectories		"$BASE,../common"
+		$AdditionalIncludeDirectories		"$SRCDIR\materialsystem\private;$BASE,../common"
 	}
 
 	$Linker
