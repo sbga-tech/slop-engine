@@ -279,8 +279,8 @@ void CMatchSearcher::Steam_OnLobbyDataReceived( LobbyDataUpdate_t *pLobbyDataUpd
 	else
 	{
 		// Get num players
-		const char *numPlayers = steamapicontext->SteamMatchmaking()->GetLobbyData( 
-			pRes->m_uiLobbyId, "members:numPlayers" );
+		const char *numPlayers = SteamMatchmaking()->GetLobbyData( 
+			pRes->m_uiLobbyId, LobbyDataKey( "members:numPlayers" ) );
 		if ( !numPlayers )
 		{
 			DevMsg( "[MM] Unable to get num players for lobby (%llx)\n", 
@@ -295,8 +295,8 @@ void CMatchSearcher::Steam_OnLobbyDataReceived( LobbyDataUpdate_t *pLobbyDataUpd
 		}
 
 		// Get the address of the server
-		const char* pServerAdr = steamapicontext->SteamMatchmaking()->GetLobbyData( 
-			pRes->m_uiLobbyId, "server:adronline" );
+		const char* pServerAdr = SteamMatchmaking()->GetLobbyData( 
+			pRes->m_uiLobbyId, LobbyDataKey( "server:adronline" ) );
 
 		if ( !pServerAdr )
 		{
@@ -546,7 +546,7 @@ void CMatchSearcher::Steam_OnLobbyMatchListReceived( LobbyMatchList_t *pLobbyMat
 	// Walk through search results and request lobby data
 	for ( int iLobby = 0; iLobby < (int) ( bError ? 0 : pLobbyMatchList->m_nLobbiesMatching ); ++ iLobby )
 	{		
-		uint64 uiLobbyId = steamapicontext->SteamMatchmaking()->GetLobbyByIndex( iLobby ).ConvertToUint64();
+		uint64 uiLobbyId = SteamMatchmaking()->GetLobbyByIndex( iLobby ).ConvertToUint64();
 
 		SearchResult_t sr = { uiLobbyId };
 		sr.m_pGameDetails = NULL;
@@ -556,7 +556,7 @@ void CMatchSearcher::Steam_OnLobbyMatchListReceived( LobbyMatchList_t *pLobbyMat
 		sr.m_pAsyncOperationPingWeakRef = NULL;
 		m_arrSearchResults.AddToTail( sr );
 
-		steamapicontext->SteamMatchmaking()->RequestLobbyData( sr.m_uiLobbyId );
+		SteamMatchmaking()->RequestLobbyData( sr.m_uiLobbyId );
 	}
 
 	m_eState = STATE_WAITING_LOBBY_DATA_AND_PING;		// Waiting for lobby data
@@ -692,7 +692,7 @@ void CMatchSearcher::StartSearchPass( KeyValues *pSearchPass )
 
 #elif !defined( NO_STEAM )
 
-	ISteamMatchmaking *mm = steamapicontext->SteamMatchmaking();
+	ISteamMatchmaking *mm = SteamMatchmaking();
 
 	// Configure filters
 	DWORD dwNumSlotsRequired = pSearchParams->GetInt( "numPlayers" );
@@ -709,11 +709,13 @@ void CMatchSearcher::StartSearchPass( KeyValues *pSearchPass )
 			{
 				if ( val->GetDataType() == KeyValues::TYPE_STRING )
 				{
-					mm->AddRequestLobbyListStringFilter( val->GetName(), val->GetString(), nValueCmp[k] );
+					mm->AddRequestLobbyListStringFilter( LobbyDataKey( val->GetName() ),
+						val->GetString(), nValueCmp[k] );
 				}
 				else if ( val->GetDataType() == KeyValues::TYPE_INT )
 				{
-					mm->AddRequestLobbyListNumericalFilter( val->GetName(), val->GetInt(), nValueCmp[k] );
+					mm->AddRequestLobbyListNumericalFilter( LobbyDataKey( val->GetName() ),
+						val->GetInt(), nValueCmp[k] );
 				}
 			}
 		}
@@ -726,7 +728,7 @@ void CMatchSearcher::StartSearchPass( KeyValues *pSearchPass )
 		{
 			if ( val->GetDataType() == KeyValues::TYPE_INT )
 			{
-				mm->AddRequestLobbyListNearValueFilter( val->GetName(), val->GetInt() );
+				mm->AddRequestLobbyListNearValueFilter( LobbyDataKey( val->GetName() ), val->GetInt() );
 			}
 			else
 			{

@@ -21,9 +21,8 @@
 #include "host_cmd.h"
 #include "net.h"
 #include "proto_oob.h"
-#include "steamnetworkingsockets/isteamnetworkingsockets.h"
-#include "steamnetworkingsockets/isteamnetworkingutils.h"
-#include "steamnetworkingsockets/steamdatagram_tickets.h"
+#include "steam/isteamnetworkingsockets.h"
+#include "steam/isteamnetworkingutils.h"
 #include "sv_log.h"
 #include "sv_steamauth.h"
 
@@ -166,7 +165,7 @@ void CNetSupportImpl::GetServerInfo( ServerInfo_t *pServerInfo )
 	pServerInfo->m_numMaxHumanPlayers = sv.GetMaxHumanPlayers();
 	pServerInfo->m_numHumanPlayers = sv.GetNumHumanPlayers();
 
-	pServerInfo->m_nSDRPort = SteamNetworkingSocketsGameServer()->GetHostedDedicatedServerPort();
+	pServerInfo->m_nSDRPort = SteamGameServerNetworkingSockets()->GetHostedDedicatedServerPort();
 }
 
 void CNetSupportImpl::GetClientInfo( ClientInfo_t *pClientInfo )
@@ -312,7 +311,7 @@ ISteamNetworkingSockets *CNetSupportImpl::GetSteamNetworkingSockets()
 
 ISteamNetworkingSockets *CNetSupportImpl::GetSteamNetworkingSocketsGameServer()
 {
-	return ::SteamNetworkingSocketsGameServer();
+	return ::SteamGameServerNetworkingSockets();
 }
 
 CRC64_t CNetSupportImpl::BuildServerInstanceCRCToken()

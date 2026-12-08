@@ -1257,7 +1257,6 @@ $Project $EPROJ
 		$Lib    videocfg							[$WINDOWS||$OSXALL||($LINUXALL&&!$DEDICATED)]
 		$Lib	vtf
 		$Lib	vgui_controls						[!$DEDICATED]
-		$ImplibExternal	"steamnetworkingsockets"
 
 		$Lib	"$SRCDIR\lib\common\vc7\bzip2"		[!$POSIX && !$WIN64 && !$VS2015]
 		$Lib	"$SRCDIR\lib\common\x64\bzip2"		[!$POSIX &&  $WIN64 && !$VS2015]

@@ -10,9 +10,10 @@
 #pragma once
 #endif
 
-#include <steamnetworkingsockets/steamnetworkingtypes.h>
+#include <steam/steamnetworkingtypes.h>
 
 class INetChannel;
+class ISteamNetworkingSockets;
 
 class IQueuedPacketSender
 {
@@ -21,7 +22,7 @@ public:
 	virtual void Shutdown() = 0;
 	virtual bool IsRunning() = 0;
 	virtual void ClearQueuedPacketsForChannel( INetChannel *pChan ) =  0;
-	virtual void QueuePacketToSteamNetConnection( INetChannel *pChan, HSteamNetConnection hConn, const void *buf, int len, uint32 msecDelay ) = 0;
+	virtual void QueuePacketToSteamNetConnection( INetChannel *pChan, ISteamNetworkingSockets *pSockets, HSteamNetConnection hConn, const void *buf, int len, uint32 msecDelay ) = 0;
 	virtual void QueuePacketToNetAdr( INetChannel *pChan, const netadr_t &to, SOCKET s, const void *buf, int len, uint32 msecDelay ) = 0;
 	virtual bool HasQueuedPackets( const INetChannel *pChan ) const = 0;
 };

@@ -3,8 +3,8 @@
 # phonon.dll is the binary built for this tree. The 129 MB SDK archive is cached in %TEMP% and only
 # the one DLL is extracted; runtime_dlls.sha256 records the DLL and is checked before use.
 #
-# steamnetworkingsockets.dll and steamdatagram_ticketgen.dll are not fetched here: no Valve
-# repository publishes a build whose exports match the 2019 import libraries.
+# steam_api64.dll is not fetched here either: networking runs on the Steamworks SDK 1.65
+# import library, and its DLL is the one in that SDK's redistributable_bin/win64.
 #
 #	.tools/fetch_runtime.ps1
 #	.tools/fetch_runtime.ps1 -Destination C:\tmp\bin -Archive D:\steamaudio_api_2.0-beta.9.zip

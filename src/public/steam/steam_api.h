@@ -42,9 +42,9 @@
 #include "isteamparentalsettings.h"
 #include "isteaminput.h"
 #include "isteamremoteplay.h"
-// The engine networks through the standalone GameNetworkingSockets library, whose
-// headers (public/steamnetworkingsockets) define these interfaces and their types
-// themselves. Including the Steam client versions here would collide with them.
+#include "isteamnetworkingmessages.h"
+#include "isteamnetworkingsockets.h"
+#include "isteamnetworkingutils.h"
 
 
 //----------------------------------------------------------------------------------------------------------------------------------------------------------//
@@ -231,6 +231,7 @@ inline ESteamAPIInitResult SteamAPI_InitEx( SteamErrMsg *pOutErrMsg )
 {
 	const char *pszInternalCheckInterfaceVersions = 
 		STEAMUTILS_INTERFACE_VERSION "\0"
+		STEAMNETWORKINGUTILS_INTERFACE_VERSION "\0"
 		STEAMAPPS_INTERFACE_VERSION "\0"
 		STEAMCONTROLLER_INTERFACE_VERSION "\0"
 		STEAMFRIENDS_INTERFACE_VERSION "\0"
@@ -241,6 +242,8 @@ inline ESteamAPIInitResult SteamAPI_InitEx( SteamErrMsg *pOutErrMsg )
 		STEAMMATCHMAKINGSERVERS_INTERFACE_VERSION "\0"
 		STEAMMATCHMAKING_INTERFACE_VERSION "\0"
 		STEAMMUSIC_INTERFACE_VERSION "\0"
+		STEAMNETWORKINGMESSAGES_INTERFACE_VERSION "\0"
+		STEAMNETWORKINGSOCKETS_INTERFACE_VERSION "\0"
 		STEAMNETWORKING_INTERFACE_VERSION "\0"
 		STEAMPARENTALSETTINGS_INTERFACE_VERSION "\0"
 		STEAMPARTIES_INTERFACE_VERSION "\0"

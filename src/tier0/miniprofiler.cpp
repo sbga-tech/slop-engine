@@ -56,6 +56,7 @@ extern "C"
 	MINIPROFILER_DLL_LINKAGE CMiniProfiler *g_pRootMiniProfiler = &g_rootMiniProfiler;
 	MINIPROFILER_DLL_LINKAGE CLinkedMiniProfiler *g_pGlobalMiniProfilers = NULL;
 	MINIPROFILER_DLL_LINKAGE CLinkedMiniProfiler *g_pAssertMiniProfilers = NULL;
+	MINIPROFILER_DLL_LINKAGE CLinkedMiniProfiler *g_pPhysicsMiniProfilers = NULL;
 	MINIPROFILER_DLL_LINKAGE CMiniProfiler *g_pLastMiniProfiler = &g_rootMiniProfiler;
 	MINIPROFILER_DLL_LINKAGE uint32 g_nMiniProfilerFrame = 0;
 #if defined( STATIC_LINK ) || defined( _LINUX )

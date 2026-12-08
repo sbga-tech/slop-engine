@@ -633,7 +633,7 @@ void PlayerFriend::UpdateFriendInfo( FriendInfo_t const *pFriendInfo )
 		m_pPublishedPresence = NULL;
 	}
 
-	ISteamFriends *pf = steamapicontext->SteamFriends();
+	ISteamFriends *pf = SteamFriends();
 	if ( pf && ( g_pMatchFramework->GetMatchTitle()->GetTitleID() == m_uiTitleID ) )
 	{
 		pf->RequestFriendRichPresence( GetXUID() ); // refresh friend's rich presence
@@ -756,9 +756,9 @@ void PlayerFriend::StartSearchForSessionInfoImpl()
 
 #elif !defined( NO_STEAM )
 
-		if ( steamapicontext->SteamMatchmaking() &&
+		if ( SteamMatchmaking() &&
 			( const uint64 & ) m_xSessionID &&
-			steamapicontext->SteamMatchmaking()->RequestLobbyData( ( const uint64 & ) m_xSessionID ) )
+			SteamMatchmaking()->RequestLobbyData( ( const uint64 & ) m_xSessionID ) )
 		{
 			// Enable the callback
 			m_CallbackOnLobbyDataUpdate.Register( this, &PlayerFriend::Steam_OnLobbyDataUpdate );
@@ -824,10 +824,10 @@ PlayerLocal::PlayerLocal( int iController ) :
 	DetectOnlineState();
 #elif !defined( NO_STEAM )
 	CSteamID steamIDPlayer;
-	if ( steamapicontext->SteamUser() )
+	if ( SteamUser() )
 	{
-		m_eOnlineState = steamapicontext->SteamUser()->BLoggedOn() ? IPlayer::STATE_ONLINE : IPlayer::STATE_OFFLINE;
-		steamIDPlayer = steamapicontext->SteamUser()->GetSteamID();
+		m_eOnlineState = SteamUser()->BLoggedOn() ? IPlayer::STATE_ONLINE : IPlayer::STATE_OFFLINE;
+		steamIDPlayer = SteamUser()->GetSteamID();
 		m_xuid = steamIDPlayer.IsValid() ? steamIDPlayer.ConvertToUint64() : 0;
 	}
 	else
@@ -859,9 +859,9 @@ PlayerLocal::PlayerLocal( int iController ) :
 	Q_strncpy( m_szName, pPlayerName, ARRAYSIZE( m_szName ) );
 #elif !defined( NO_STEAM )
 	// Get user name from Steam
-	if ( steamIDPlayer.IsValid() && steamapicontext->SteamUser() && steamapicontext->SteamFriends() )
+	if ( steamIDPlayer.IsValid() && SteamUser() && SteamFriends() )
 	{
-		const char *pszName = steamapicontext->SteamFriends()->GetFriendPersonaName( steamIDPlayer );
+		const char *pszName = SteamFriends()->GetFriendPersonaName( steamIDPlayer );
 		if ( pszName )
 		{
 			Q_strncpy( m_szName, pszName, ARRAYSIZE( m_szName ) );
@@ -1070,11 +1070,10 @@ void PlayerLocal::LoadTitleData()
 #elif !defined ( NO_STEAM )
 
 	// Always request user stats from Steam
-	if ( steamapicontext->SteamUserStats() )
+	if ( SteamUserStats() )
 	{
 		m_eLoadedTitleData = GetAssumedSigninState();
 		m_CallbackOnUserStatsReceived.Register( this, &PlayerLocal::Steam_OnUserStatsReceived );
-		steamapicontext->SteamUserStats()->RequestCurrentStats();
 
 		s_flSteamStatsRequestTime = Plat_FloatTime();
 		if ( !s_bSteamStatsRequestFailed )
@@ -1108,13 +1107,13 @@ ConVar mm_cfgdebug_mode( "mm_cfgdebug_mode", "0", FCVAR_DEVELOPMENTONLY );
 static bool SetSteamStatWithPotentialOverride( char const *szField, int32 iValue )
 {
 	char const *szStatFieldSteamDB = szField;
-	return steamapicontext->SteamUserStats() ? steamapicontext->SteamUserStats()->SetStat( szStatFieldSteamDB, iValue ) : false;
+	return SteamUserStats() ? SteamUserStats()->SetStat( szStatFieldSteamDB, iValue ) : false;
 }
 
 static bool SetSteamStatWithPotentialOverride( char const *szField, float fValue )
 {
 	char const *szStatFieldSteamDB = szField;
-	return steamapicontext->SteamUserStats() ? steamapicontext->SteamUserStats()->SetStat( szStatFieldSteamDB, fValue ) : false;
+	return SteamUserStats() ? SteamUserStats()->SetStat( szStatFieldSteamDB, fValue ) : false;
 }
 
 template < typename T >
@@ -1170,14 +1169,14 @@ static inline bool ApplySteamStatPotentialOverride( char const *szField, T *pVal
 static bool GetSteamStatWithPotentialOverride( char const *szField, int32 *pValue )
 {
 	char const *szStatFieldSteamDB = szField;
-	bool bResult = steamapicontext->SteamUserStats()->GetStat( szStatFieldSteamDB, pValue );
+	bool bResult = SteamUserStats()->GetStat( szStatFieldSteamDB, pValue );
 	return ApplySteamStatPotentialOverride<int32>( szField, pValue, bResult, &KeyValues::GetInt );
 }
 
 static bool GetSteamStatWithPotentialOverride( char const *szField, float *pValue )
 {
 	char const *szStatFieldSteamDB = szField;
-	bool bResult = steamapicontext->SteamUserStats()->GetStat( szStatFieldSteamDB, pValue );
+	bool bResult = SteamUserStats()->GetStat( szStatFieldSteamDB, pValue );
 	return ApplySteamStatPotentialOverride<float>( szField, pValue, bResult, &KeyValues::GetFloat );
 }
 
@@ -1212,7 +1211,7 @@ void PlayerLocal::Steam_OnUserStatsReceived( UserStatsReceived_t *pParam )
 		pAchievement && pAchievement->m_szAchievementName; ++ pAchievement )
 	{
 		bool bAchieved;
-		if ( steamapicontext->SteamUserStats()->GetAchievement( pAchievement->m_szAchievementName, &bAchieved ) && bAchieved )
+		if ( SteamUserStats()->GetAchievement( pAchievement->m_szAchievementName, &bAchieved ) && bAchieved )
 		{
 			m_arrAchievementsEarned.FindAndFastRemove( pAchievement->m_idAchievement );
 			m_arrAchievementsEarned.AddToTail( pAchievement->m_idAchievement );
@@ -1350,7 +1349,7 @@ void PlayerLocal::Steam_OnUserStatsReceived( UserStatsReceived_t *pParam )
 
 	// Flush stats if we are clearing for debugging
 	if ( mm_cfgoverride_commit.GetBool() )
-		steamapicontext->SteamUserStats()->StoreStats();
+		SteamUserStats()->StoreStats();
 
 	//
 	// Finished reading stats
@@ -1375,10 +1374,9 @@ void PlayerLocal::Steam_OnUserStatsReceived( UserStatsReceived_t *pParam )
 
 void PlayerLocal::Steam_OnPersonaStateChange( PersonaStateChange_t *pParam )
 {
-	if ( !steamapicontext ||
-		!steamapicontext->SteamUtils() ||
-		!steamapicontext->SteamFriends() ||
-		!steamapicontext->SteamUser() ||
+	if ( !SteamUtils() ||
+		!SteamFriends() ||
+		!SteamUser() ||
 		!pParam ||
 		!m_xuid )
 		return;
@@ -1391,7 +1389,7 @@ void PlayerLocal::Steam_OnPersonaStateChange( PersonaStateChange_t *pParam )
 			CSteamID steamID;
 			steamID.SetFromUint64( m_xuid );
 
-			if ( char const *szName = steamapicontext->SteamFriends()->GetFriendPersonaName( steamID ) )
+			if ( char const *szName = SteamFriends()->GetFriendPersonaName( steamID ) )
 			{
 				Q_strncpy( m_szName, szName, ARRAYSIZE( m_szName ) );
 			}
@@ -1406,18 +1404,18 @@ void PlayerLocal::Steam_OnPersonaStateChange( PersonaStateChange_t *pParam )
 
 void PlayerLocal::UpdatePlayersSteamLogon()
 {
-	if ( !steamapicontext->SteamUser() )
+	if ( !SteamUser() )
 		return;
 
-	IPlayer::OnlineState_t eState = steamapicontext->SteamUser()->BLoggedOn() ? IPlayer::STATE_ONLINE : IPlayer::STATE_OFFLINE;
+	IPlayer::OnlineState_t eState = SteamUser()->BLoggedOn() ? IPlayer::STATE_ONLINE : IPlayer::STATE_OFFLINE;
 
 	m_eOnlineState = eState;
 
 	// Update XUID on PS3:
-	CSteamID cSteamId = steamapicontext->SteamUser()->GetSteamID();
+	CSteamID cSteamId = SteamUser()->GetSteamID();
 	if ( !m_xuid && cSteamId.IsValid() )
 	{
-		m_xuid = steamapicontext->SteamUser()->GetSteamID().ConvertToUint64();
+		m_xuid = SteamUser()->GetSteamID().ConvertToUint64();
 	}
 }
 
@@ -1705,8 +1703,8 @@ void PlayerLocal::Update()
 	if ( s_flSteamStatsRequestTime && ( Plat_FloatTime() - s_flSteamStatsRequestTime > 10.0 ) && s_bSteamStatsRequestFailed )
 	{
 		DevWarning( "=========== Failed to retrieve Steam stats (%2.2f sec) =================\n", Plat_FloatTime() - s_flSteamStatsRequestTime );
-		steamapicontext->SteamUserStats()->RequestCurrentStats();
-		s_flSteamStatsRequestTime = Plat_FloatTime();
+		// Steamworks 1.65 requests the user's stats itself and has no re-request; stop retrying.
+		s_flSteamStatsRequestTime = 0;
 	}
 #endif
 }
@@ -1930,7 +1928,11 @@ void PlayerLocal::LoadPlayerProfileData()
 
 MatchmakingData* PlayerLocal::GetPlayerMatchmakingData( void )
 {
+#if defined( LEFT4DEAD )
+	return NULL;
+#else
 	return &m_MatchmakingData;
+#endif
 }
 
 void PlayerLocal::UpdatePlayerMatchmakingData( int mmDataType )
@@ -2028,7 +2030,7 @@ void PlayerLocal::UpdatePlayerTitleData( TitleDataFieldsDescription_t const *fdK
 		return;
 
 #if !defined( NO_STEAM ) && !defined( _CERT )
-	if ( steamapicontext->SteamUtils() && steamapicontext->SteamUtils()->GetConnectedUniverse() == k_EUniverseBeta )
+	if ( SteamUtils() && SteamUtils()->GetConnectedUniverse() == k_EUniverseBeta )
 #endif
 	{
 #if ( defined( _GAMECONSOLE ) && !defined( _CERT ) )
@@ -2595,7 +2597,7 @@ void PlayerLocal::UpdateAwardsData( KeyValues *pAwardsData )
 							"OnProfileUnavailable", "iController", m_iController ) );
 					}
 #elif !defined( NO_STEAM )
-					bool bSteamResult = steamapicontext->SteamUserStats()->SetAchievement( pAchievement->m_szAchievementName );
+					bool bSteamResult = SteamUserStats()->SetAchievement( pAchievement->m_szAchievementName );
 					if ( bSteamResult )
 					{
 						m_bSaveTitleData[0] = true; // signal that stats must be stored
@@ -2868,7 +2870,7 @@ XUSER_SIGNIN_STATE PlayerLocal::GetAssumedSigninState()
 #ifdef _X360
 	return ( GetOnlineState() != STATE_OFFLINE ) ? ( eXUserSigninState_SignedInToLive ) : ( eXUserSigninState_SignedInLocally );
 #elif !defined( NO_STEAM )
-	if ( steamapicontext->SteamUser() && steamapicontext->SteamUser()->BLoggedOn() )
+	if ( SteamUser() && SteamUser()->BLoggedOn() )
 		return eXUserSigninState_SignedInToLive;
 	else
 		return eXUserSigninState_SignedInLocally;
@@ -2977,14 +2979,14 @@ CON_COMMAND_F( ms_player_unaward, "UnAwards the current player an award", FCVAR_
 
 	if ( !V_stricmp( "everything", args.FindArg( "unaward" ) ) )
 	{
-		steamapicontext->SteamUserStats()->ResetAllStats( false );
-		steamapicontext->SteamUserStats()->ResetAllStats( true );
-		while ( steamapicontext->SteamRemoteStorage()->GetFileCount() > 0 )
+		SteamUserStats()->ResetAllStats( false );
+		SteamUserStats()->ResetAllStats( true );
+		while ( SteamRemoteStorage()->GetFileCount() > 0 )
 		{
 			int nUnused;
-			steamapicontext->SteamRemoteStorage()->FileDelete( steamapicontext->SteamRemoteStorage()->GetFileNameAndSize( 0, &nUnused ) );
+			SteamRemoteStorage()->FileDelete( SteamRemoteStorage()->GetFileNameAndSize( 0, &nUnused ) );
 		}
-		steamapicontext->SteamUserStats()->StoreStats();
+		SteamUserStats()->StoreStats();
 		Msg( "Everything was reset!\n" );
 		if ( !IsGameConsole() )
 		{
@@ -2993,9 +2995,9 @@ CON_COMMAND_F( ms_player_unaward, "UnAwards the current player an award", FCVAR_
 		return;
 	}
 
-	if ( steamapicontext->SteamUserStats()->ClearAchievement( args.FindArg( "unaward" ) ) )
+	if ( SteamUserStats()->ClearAchievement( args.FindArg( "unaward" ) ) )
 	{
-		steamapicontext->SteamUserStats()->StoreStats();
+		SteamUserStats()->StoreStats();
 		Msg( "%s unawarded!\n", args.FindArg( "unaward" ) );
 	}
 	else

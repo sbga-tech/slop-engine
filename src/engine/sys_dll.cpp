@@ -1364,6 +1364,12 @@ void LoadEntityDLLs( const char *szBaseDir, bool bServerOnly )
 	{
 		Msg("Game.dll loaded for \"%s\"\n", (char *)serverGameDLL->GetGameDescription());
 	}
+	else
+	{
+		// This runs before Con_Init, so the ConMsg that LoadThisDll writes for the missing module is
+		// dropped. Report it through tier0, which the dedicated server's console already listens to.
+		Warning( "Unable to load the server game DLL (server.dll)\n" );
+	}
 }
 
 //-----------------------------------------------------------------------------

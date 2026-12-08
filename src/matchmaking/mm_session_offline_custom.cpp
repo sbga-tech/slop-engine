@@ -372,7 +372,7 @@ void CMatchSessionOfflineCustom::OnEvent( KeyValues *pEvent )
 			// Migrate the host session into the client to support correct re-migration into host and fully setting up the Steam lobby object
 			KeyValues *kvMigrateCommand = new KeyValues( "makeonline", "migrate", "host>client", "event", "suppressed" );
 			KeyValues::AutoDelete autodelete_kvMigrateCommand( kvMigrateCommand );
-			kvMigrateCommand->SetUint64( "xuid", steamapicontext->SteamUser()->GetSteamID().ConvertToUint64() );
+			kvMigrateCommand->SetUint64( "xuid", SteamUser()->GetSteamID().ConvertToUint64() );
 			pSysSessionHost->Migrate( kvMigrateCommand );
 			CSysSessionClient *pSysSessionClient = new CSysSessionClient( pSysSessionHost, pOriginalSessionSettings );
 			

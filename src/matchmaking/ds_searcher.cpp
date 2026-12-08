@@ -650,7 +650,7 @@ CDsSearcher::CServerListListener::CServerListListener( CDsSearcher *pDsSearcher,
 	{
 		DevMsg("Filter %d: %s=%s\n", i, filters.Element(i).m_szKey, filters.Element(i).m_szValue);
 	}
-	m_hRequest = steamapicontext->SteamMatchmakingServers()->RequestInternetServerList(
+	m_hRequest = SteamMatchmakingServers()->RequestInternetServerList(
 		( AppId_t ) g_pMatchFramework->GetMatchTitle()->GetTitleID(), &pFilter,
 		filters.Count(), this );
 }
@@ -660,7 +660,7 @@ void CDsSearcher::CServerListListener::Destroy()
 	m_pOuter = NULL;
 	
 	if ( m_hRequest )
-		steamapicontext->SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
+		SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
 	m_hRequest = NULL;
 
 	delete this;
@@ -668,7 +668,7 @@ void CDsSearcher::CServerListListener::Destroy()
 
 void CDsSearcher::CServerListListener::ServerResponded( HServerListRequest hReq, int iServer )
 {
-	gameserveritem_t *pServer = steamapicontext->SteamMatchmakingServers()
+	gameserveritem_t *pServer = SteamMatchmakingServers()
 		->GetServerDetails( hReq, iServer );
 
 	Msg( "[MM] Server responded '%s', dist %d\n",
@@ -726,7 +726,7 @@ void CDsSearcher::CServerListListener::ServerResponded( HServerListRequest hReq,
 			if ( m_pOuter->m_arrServerList.Count() > mm_dedicated_search_maxresults.GetInt() ||
 				 Plat_FloatTime() > m_pOuter->m_flTimeout )
 			{
-				steamapicontext->SteamMatchmakingServers()->CancelQuery( hReq );
+				SteamMatchmakingServers()->CancelQuery( hReq );
 			}
 		}
 	}

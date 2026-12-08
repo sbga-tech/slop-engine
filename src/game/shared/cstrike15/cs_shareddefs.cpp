@@ -8,7 +8,7 @@
 #include "cs_shareddefs.h"
 #include "gametypes/igametypes.h"
 #include <tier1/netadr.h>
-#include <steamnetworkingsockets/steamnetworkingtypes.h>
+#include <steam/steamnetworkingtypes.h>
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"

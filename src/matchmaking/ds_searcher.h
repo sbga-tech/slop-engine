@@ -94,7 +94,7 @@ protected:
 		// Server has failed to respond
 		virtual void ServerFailedToRespond( HServerListRequest hReq, int iServer ) 
 		{
-			gameserveritem_t *pServer = steamapicontext->SteamMatchmakingServers()
+			gameserveritem_t *pServer = SteamMatchmakingServers()
 				->GetServerDetails( hReq, iServer );
 
 			DevMsg( " server failed to respond '%s'\n",

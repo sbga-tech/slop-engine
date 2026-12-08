@@ -554,7 +554,7 @@ void CMatchSessionOnlineClient::InitializeGameSettings()
 
 			pMachine->SetUint64( "id", machineid );
 #if defined( _PS3 ) && !defined( NO_STEAM )
-			pMachine->SetUint64( "psnid", steamapicontext->SteamUser()->GetConsoleSteamID().ConvertToUint64() );
+			pMachine->SetUint64( "psnid", SteamUser()->GetConsoleSteamID().ConvertToUint64() );
 #endif
 			pMachine->SetUint64( "flags", MatchSession_GetMachineFlags() );
 			pMachine->SetInt( "numPlayers", numPlayers );
