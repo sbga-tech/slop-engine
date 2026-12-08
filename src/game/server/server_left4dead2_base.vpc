@@ -599,6 +599,7 @@ $Project
 					"$SRCDIR\public\simple_physics.cpp"					\
 					"$srcdir\public\stringregistry.cpp"					\
 					"$SRCDIR\public\studio.cpp"							\
+					"$SRCDIR\public\vgui_controls\vgui_controls.cpp"	\
 					"gamestats_basicstatsfunctions.cpp"
 			{
 				$Configuration

@@ -327,6 +327,14 @@ bool IsPressDemoMode( void )
 }
 
 //-----------------------------------------------------------------------------
+// Also in cdll so linked libs can extern it
+//-----------------------------------------------------------------------------
+bool UTIL_IsDedicatedServer( void )
+{
+	return engine->IsDedicatedServer();
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: 
 // Output : int
 //-----------------------------------------------------------------------------
@@ -2296,6 +2304,123 @@ void CServerGameDLL::GetMatchmakingGameData( char *buf, size_t bufSize )
 		buf[ -1 ] = 0;
 }
 
+void PrecacheParticleFileAndSystems( const char *pParticleSystemFile );
+
+//-----------------------------------------------------------------------------
+// 2019's server slots for Steam auth, GC, UGC, GOTV and SDR. L4D2 has no
+// server-side feature behind them, so the answers are 2019's with those
+// features off; where a 2019 facility is named, L4D2's tree has no counterpart.
+//-----------------------------------------------------------------------------
+bool CServerGameDLL::ShouldPreferSteamAuth()
+{
+	return true;
+}
+
+bool CServerGameDLL::ShouldAllowDirectConnect()
+{
+	return true;
+}
+
+bool CServerGameDLL::FriendsReqdForDirectConnect()
+{
+	// 2019 reads sv_dc_friends_reqd, whose default is 0; L4D2 has no such convar.
+	return false;
+}
+
+bool CServerGameDLL::IsLoadTestServer()
+{
+	return CommandLine()->FindParm( "-sv_load_test" ) != 0;
+}
+
+bool CServerGameDLL::IsValveDS()
+{
+	return IsValveDedicated();
+}
+
+KeyValues *CServerGameDLL::GetExtendedServerInfoForNewClient()
+{
+	// 2019 builds this from its game-type table; L4D2 advertises through GetMatchmakingGameData instead.
+	return NULL;
+}
+
+void CServerGameDLL::UpdateGCInformation()
+{
+}
+
+bool CServerGameDLL::ReportGCQueuedMatchStart( int32 iReservationStage, uint32 *puiConfirmedAccounts, int numConfirmedAccounts )
+{
+	return true;
+}
+
+PublishedFileId_t CServerGameDLL::GetUGCMapFileID( const char *szMapPath )
+{
+	return 0;
+}
+
+bool CServerGameDLL::HasPendingMapDownloads( void ) const
+{
+	return false;
+}
+
+void CServerGameDLL::UpdateUGCMap( PublishedFileId_t id )
+{
+}
+
+EncryptedMessageKeyType_t CServerGameDLL::GetMessageEncryptionKey( INetMessage *pMessage )
+{
+	// 2019 keys GOTV voice and public chat per caster account; L4D2 has neither casters nor a GOTV relay.
+	return kEncryptedMessageKeyType_None;
+}
+
+bool CServerGameDLL::ShouldHoldGameServerReservation( float flTimeElapsedWithoutClients )
+{
+	return false;	// let the server get unreserved
+}
+
+void CServerGameDLL::OnPureServerFileValidationFailure( edict_t *edictClient, const char *path, const char *fileName, uint32 crc, int32 hashType, int32 len, int packNumber, int packFileID )
+{
+}
+
+char const *CServerGameDLL::ClientConnectionValidatePreNetChan( bool bGameServer, char const *adr, int nAuthProtocol, uint64 ullSteamID )
+{
+	return NULL;	// allow connections by default
+}
+
+void CServerGameDLL::OnEngineClientNetworkEvent( edict_t *edictClient, uint64 ullSteamID, int nEventType, void *pvParam )
+{
+}
+
+void CServerGameDLL::EngineGotvSyncPacket( const CEngineGotvSyncPacket *pPkt )
+{
+}
+
+bool CServerGameDLL::OnEngineClientProxiedRedirect( uint64 ullClient, const char *adrProxiedRedirect, const char *adrRegular )
+{
+	return false;
+}
+
+bool CServerGameDLL::LogForHTTPListeners( const char *szLogLine )
+{
+	// 2019 owns a ServerLogHTTPDispatcher; L4D2's server has no HTTP log listeners.
+	return false;
+}
+
+bool CServerGameDLL::ValidateAndAddActiveCaster( const CSteamID &steamID, bool bAdd )
+{
+	return false;	// L4D2 has no tournament caster list
+}
+
+void CServerGameDLL::GameServerSteamAPIActivated( bool bActive )
+{
+	// 2019 inits steamgameserverapicontext and activates GCClientSystem here; L4D2 owns
+	// neither (the engine activates the game server, L4D2's Steam work waits for GameFrame).
+}
+
+void CServerGameDLL::PrecacheParticleSystemFile( const char *pParticleSystemFile )
+{
+	PrecacheParticleFileAndSystems( pParticleSystemFile );
+}
+
 void CServerGameDLL::ServerHibernationUpdate( bool bHibernating )
 {
 	m_bIsHibernating = bHibernating;
@@ -2592,6 +2717,23 @@ int PrecacheParticleSystem( const char *pParticleSystemName )
 {
 	Assert( pParticleSystemName && pParticleSystemName[0] );
 	return g_pStringTableParticleEffectNames->AddString( CBaseEntity::IsServer(), pParticleSystemName );
+}
+
+// 2019's ExtraParticleFilesTable has no L4D2 producer or consumer; the file is loaded
+// here and its systems reach clients through ParticleEffectNames.
+void PrecacheParticleFileAndSystems( const char *pParticleSystemFile )
+{
+	g_pParticleSystemMgr->ShouldLoadSheets( true );
+	g_pParticleSystemMgr->ReadParticleConfigFile( pParticleSystemFile, true, false );
+	g_pParticleSystemMgr->DecommitTempMemory();
+
+	CUtlVector<CUtlString> systems;
+	g_pParticleSystemMgr->GetParticleSystemsInFile( pParticleSystemFile, &systems );
+
+	for ( int i = 0; i < systems.Count(); ++i )
+	{
+		PrecacheParticleSystem( systems[i] );
+	}
 }
 
 
@@ -3751,6 +3893,27 @@ void CServerGameClients::ClientCommandKeyValues( edict_t *pEntity, KeyValues *pK
 		WRITE_SHORT( ACHIEVEMENT_L4D_HELP_FREE_CHRISTMAS_PLAYER_SURVIVE );
 		MessageEnd();
 	}
+}
+
+void CServerGameClients::ClientFullyConnect( edict_t *pEdict )
+{
+	// 2019's ::ClientFullyConnect (game/server/cstrike15/cs_client.cpp) runs its CS:GO
+	// auth-complete stage; L4D2 completes the connection in ClientPutInServer/ClientActive.
+}
+
+bool CServerGameClients::ClientReplayEvent( edict_t *pEntity, const ClientReplayEventParams_t &params )
+{
+	return false;	// replay is off
+}
+
+const char *CServerGameClients::ClientNameHandler( uint64 xuid, const char *pchName )
+{
+	return pchName;	// account not resolved here, use whatever name they provided
+}
+
+void CServerGameClients::ClientSvcUserMessage( edict_t *pEntity, int nType, int nPassthrough, uint32 cbSize, const void *pvBuffer )
+{
+	// 2019 parses CS:GO protobuf user messages here; L4D2 has none of those message types.
 }
 
 //-----------------------------------------------------------------------------
