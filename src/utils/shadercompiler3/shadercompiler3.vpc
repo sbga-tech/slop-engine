@@ -1,0 +1,72 @@
+$Macro SRCDIR "..\.."
+$Macro OUTBINDIR "$SRCDIR\devtools\bin\x64"
+$Macro OUTBINNAME "ShaderCompiler3"
+$Include "$SRCDIR\vpc_scripts\source_exe_con_base.vpc"
+$Configuration
+{
+    $General
+    {
+        $AdditionalProjectDependencies "tier1"
+    }
+    // The shared exe publish step copies into $OUTBINDIR without creating it; devtools\bin\x64 is not in the tree.
+    $PreBuildEvent
+    {
+        $CommandLine "$BASE" "\n" "if not exist $QUOTE$OUTBINDIR$QUOTE mkdir $QUOTE$OUTBINDIR$QUOTE" "\n"
+    }
+    $Compiler
+    {
+        $AdditionalIncludeDirectories "$BASE;$SRCDIR;$SRCDIR\materialsystem\shaderapidx12"
+        $AdditionalOptions "$BASE /std:c++17"
+        $EnableC++Exceptions "Yes (/EHsc)"
+        $Create/UsePrecompiledHeader "Not Using Precompiled Headers"
+        $ForceIncludes " "
+        $PreprocessorDefinitions "$BASE;NOMINMAX"
+    }
+    $Linker
+    {
+        $AdditionalDependencies "$BASE d3dcompiler.lib bcrypt.lib"
+    }
+// dxcompiler.dll compiles and reflects the SM 6.0 shaders; dxil.dll validates and signs them. Both sit beside the exe.
+$PostBuildEvent
+{
+    $CommandLine "$BASE" "\n" \
+        "if not exist $QUOTE$OUTBINDIR$QUOTE mkdir $QUOTE$OUTBINDIR$QUOTE" "\n" \
+        "copy /y $QUOTE$SRCDIR\\thirdparty\\dxc\\dxcompiler.dll$QUOTE $QUOTE$OUTBINDIR\\dxcompiler.dll$QUOTE" "\n" \
+        "if errorlevel 1 exit /b 1" "\n" \
+        "copy /y $QUOTE$SRCDIR\\thirdparty\\dxc\\dxil.dll$QUOTE $QUOTE$OUTBINDIR\\dxil.dll$QUOTE" "\n" \
+        "if errorlevel 1 exit /b 1" "\n" \
+        "copy /y $QUOTE$SRCDIR\\..\\game\\bin$PLATSUBDIR\\tier0.dll$QUOTE $QUOTE$OUTBINDIR\\tier0.dll$QUOTE" "\n" \
+        "copy /y $QUOTE$SRCDIR\\..\\game\\bin$PLATSUBDIR\\vstdlib.dll$QUOTE $QUOTE$OUTBINDIR\\vstdlib.dll$QUOTE" "\n"
+}
+}
+$Project "shadercompiler3"
+{
+    $Folder "Source Files"
+    {
+        $File "shadercompiler3.cpp"
+        $File "packer.cpp"
+        $File "$SRCDIR\materialsystem\shaderapidx12\shader_vcs_dx12.cpp"
+        $File "$SRCDIR\materialsystem\shaderapidx12\shader_reflect_dx12.cpp"
+    }
+    // VCS blocks are zstd frames: the full single-file zstd library (encoder + decoder for the shared VCS reader).
+    $Folder "zstd"
+    {
+        $File "$SRCDIR\thirdparty\zstd\zstd.c"
+        {
+            $Configuration
+            {
+                $Compiler
+                {
+                    $CompileAs "Compile as C Code (/TC)"
+                    $AdditionalOptions "/std:c11"
+                }
+            }
+        }
+    }
+    $Folder "Link Libraries"
+    {
+        $Lib "$SRCDIR\lib\common\vc14\x64\bzip2"
+        $Lib tier1
+        $Lib tier2
+    }
+}

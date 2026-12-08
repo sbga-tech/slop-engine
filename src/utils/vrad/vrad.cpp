@@ -12,9 +12,7 @@
 #include "physdll.h"
 #include "lightmap.h"
 #include "tier1/strtools.h"
-#include "vmpi.h"
 #include "macro_texture.h"
-#include "vmpi_tools_shared.h"
 #include "leaf_ambient_lighting.h"
 #include "tools_minidump.h"
 #include "loadcmdline.h"
@@ -2075,22 +2073,11 @@ bool RadWorld_Go()
 	}
 
 	// build initial facelights
-	if (g_bUseMPI) 
+	RunThreadsOnIndividual( numfaces, true, BuildFacelights );
+	if ( g_bStaticPropBounce )
 	{
-		// RunThreadsOnIndividual (numfaces, true, BuildFacelights);
-		RunMPIBuildFacelights();
-		if ( g_bStaticPropBounce )
-		{
-			RunThreadsOnIndividual( g_Patches.Count(), true, BuildStaticPropPatchlights );
-		}
+		RunThreadsOnIndividual( g_Patches.Count(), true, BuildStaticPropPatchlights );
 	}
-	else 
-	{
-		RunThreadsOnIndividual( numfaces, true, BuildFacelights );
-		if ( g_bStaticPropBounce )
-		{
-			RunThreadsOnIndividual( g_Patches.Count(), true, BuildStaticPropPatchlights );
-		}
 #if 0
 		IScratchPad3D *pPad = ScratchPad3D_Create();
 		pPad->SetAutoFlush( false );
@@ -2117,7 +2104,6 @@ bool RadWorld_Go()
 		}
 		pPad->Release();
 #endif
-	}
 
 	// Was the process interrupted?
 	if( g_pIncremental && (g_iCurFace != numfaces) )
@@ -2169,13 +2155,8 @@ bool RadWorld_Go()
 		StaticDispMgr()->EndTimer();
 
 		// blend bounced light into direct light and save
-		VMPI_SetCurrentStage( "FinalLightFace" );
-		if ( !g_bUseMPI || g_bMPIMaster )
-			RunThreadsOnIndividual (numfaces, true, FinalLightFace);
+		RunThreadsOnIndividual (numfaces, true, FinalLightFace);
 		
-		// Distribute the lighting data to workers.
-		VMPI_DistributeLightData();
-			
 		Msg("FinalLightFace Done\n"); fflush(stdout);
 	}
 
@@ -2227,17 +2208,12 @@ void VRAD_LoadBSP( char const *pFilename )
 	if ( g_bDumpPatches )
 		InitDumpPatchesFiles();
 
-	// This part is just for VMPI. VMPI's file system needs the basedir in front of all filenames,
-	// so we prepend qdir here.
 	strcpy( source, ExpandPath( source ) );
 
-	if ( !g_bUseMPI )
-	{
-		// Setup the logfile.
-		char logFile[512];
-		_snprintf( logFile, sizeof(logFile), "%s.log", source );
-		g_CmdLibFileLoggingListener.Open( logFile );
-	}
+	// Setup the logfile.
+	char logFile[512];
+	_snprintf( logFile, sizeof(logFile), "%s.log", source );
+	g_CmdLibFileLoggingListener.Open( logFile );
 
 	LoadPhysicsDLL();
 
@@ -2271,7 +2247,6 @@ void VRAD_LoadBSP( char const *pFilename )
 	GetPlatformMapPath( source, platformPath, 0, MAX_PATH );
 
 	Msg( "Loading %s\n", platformPath );
-	VMPI_SetCurrentStage( "LoadBSPFile" );
 	LoadBSPFile (platformPath);
 	
 	// now, set whether or not static prop lighting is present
@@ -2414,7 +2389,6 @@ void VRAD_Finish()
 	}
 
 	Msg( "Writing %s\n", platformPath );
-	VMPI_SetCurrentStage( "WriteBSPFile" );
 	WriteBSPFile(platformPath);
 
 	if ( g_bDumpPatches )
@@ -2941,18 +2915,6 @@ int ParseCommandLine( int argc, char **argv, bool *onlydetail )
 		{
 			// ... Do nothing, just let this pass to the filesystem
 		}
-		// NOTE: the -mpi checks must come last here because they allow the previous argument 
-		// to be -mpi as well. If it game before something else like -game, then if the previous
-		// argument was -mpi and the current argument was something valid like -game, it would skip it.
-		else if ( !Q_strncasecmp( argv[i], "-mpi", 4 ) || !Q_strncasecmp( argv[i-1], "-mpi", 4 ) )
-		{
-			if ( stricmp( argv[i], "-mpi" ) == 0 )
-				g_bUseMPI = true;
-		
-			// Any other args that start with -mpi are ok too.
-			if ( i == argc - 1 && V_stricmp( argv[i], "-mpi_ListParams" ) != 0 )
-				break;
-		}
 		else if ( !Q_stricmp( argv[i], "-processheap" ) )
 		{
 			// ... Do nothing, just let this pass to the mem system
@@ -2996,7 +2958,6 @@ void PrintUsage( int argc, char **argv )
 		"  -finitefalloff  : use an alternative falloff model that falls off to exactly zero at the zero_percent_distance.\n"
 		"  -extrasky n     : trace N times as many rays for indirect light and sky ambient.\n"
 		"  -low            : Run as an idle-priority process.\n"
-		"  -mpi            : Use VMPI to distribute computations.\n"
 		"  -rederror       : Show errors in red.\n"
 		"\n"
 		"  -vproject <directory> : Override the VPROJECT environment variable.\n"
@@ -3021,7 +2982,6 @@ void PrintUsage( int argc, char **argv )
 		"  -dlightmap      : Force direct lighting into different lightmap than\n"
 		"                    radiosity.\n"
 		"  -stoponexit	   : Wait for a keypress on exit.\n"
-		"  -mpi_pw <pw>    : Use a password to choose a specific set of VMPI workers.\n"
 		"  -nodetaillight  : Don't light detail props.\n"
 		"  -centersamples  : Move sample centers.\n"
 		"  -luxeldensity # : Rescale all luxels by the specified amount (default: 1.0).\n"
@@ -3044,39 +3004,12 @@ void PrintUsage( int argc, char **argv )
         "  -StaticPropPolys   : Perform shadow tests of static props at polygon precision\n"
         "  -OnlyStaticProps   : Only perform direct static prop lighting (vrad debug option)\n"
 		"  -StaticPropNormals : when lighting static props, just show their normal vector\n"
-		"  -StaticPropBounce  : Enable static props to bounce light. Experimental option, doesn't work with VMPI right now.\n"
+		"  -StaticPropBounce  : Enable static props to bounce light. Experimental option.\n"
 		"  -textureshadows : Allows texture alpha channels to block light - rays intersecting alpha surfaces will sample the texture\n"
 		"  -noskyboxrecurse : Turn off recursion into 3d skybox (skybox shadows on world)\n"
 		"  -nossprops      : Globally disable self-shadowing on static props\n"
 		"\n"
-#if 1 // Disabled for the initial SDK release with VMPI so we can get feedback from selected users.
 		);
-#else
-		"  -mpi_ListParams : Show a list of VMPI parameters.\n"
-		"\n"
-		);
-
-	// Show VMPI parameters?
-	for ( int i=1; i < argc; i++ )
-	{
-		if ( V_stricmp( argv[i], "-mpi_ListParams" ) == 0 )
-		{
-			Warning( "VMPI-specific options:\n\n" );
-
-			bool bIsSDKMode = VMPI_IsSDKMode();
-			for ( int i=k_eVMPICmdLineParam_FirstParam+1; i < k_eVMPICmdLineParam_LastParam; i++ )
-			{
-				if ( (VMPI_GetParamFlags( (EVMPICmdLineParam)i ) & VMPI_PARAM_SDK_HIDDEN) && bIsSDKMode )
-					continue;
-					
-				Warning( "[%s]\n", VMPI_GetParamString( (EVMPICmdLineParam)i ) );
-				Warning( VMPI_GetParamHelpString( (EVMPICmdLineParam)i ) );
-				Warning( "\n\n" );
-			}
-			break;
-		}
-	}
-#endif
 }
 
 
@@ -3112,8 +3045,6 @@ int RunVRAD( int argc, char **argv )
 
 	VRAD_Finish();
 
-	VMPI_SetCurrentStage( "master done" );
-
 	DeleteCmdLine( argc, argv );
 	CmdLib_Cleanup();
 	return 0;
@@ -3126,25 +3057,13 @@ int VRAD_Main(int argc, char **argv)
 
 	VRAD_Init();
 
-	// This must come first.
-	VRAD_SetupMPI( argc, argv );
-
 	// Initialize the filesystem, so additional commandline options can be loaded
 	Q_StripExtension( argv[ argc - 1 ], source, sizeof( source ) );
 	CmdLib_InitFileSystem( argv[ argc - 1 ] );
 	Q_FileBase( source, source, sizeof( source ) );
 
-#if !defined( _DEBUG )
-	if ( g_bUseMPI && !g_bMPIMaster )
-	{
-		SetupToolsMinidumpHandler( VMPI_ExceptionFilter );
-	}
-	else
-#endif
-	{
-		LoadCmdLineFromFile( argc, argv, source, "vrad" ); // Don't do this if we're a VMPI worker..
-		SetupDefaultToolsMinidumpHandler();
-	}
+	LoadCmdLineFromFile( argc, argv, source, "vrad" );
+	SetupDefaultToolsMinidumpHandler();
 	
 	return RunVRAD( argc, argv );
 }

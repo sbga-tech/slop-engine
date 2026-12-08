@@ -28,15 +28,11 @@
 #include "materialsystem/imaterial.h"
 #include "materialsystem/hardwareverts.h"
 #include "byteswap.h"
-#include "mpivrad.h"
 #include "vtf/vtf.h"
 #include "tier1/utldict.h"
 #include "tier1/utlsymbol.h"
 #include "tier3/tier3.h"
 
-#include "messbuf.h"
-#include "vmpi.h"
-#include "vmpi_distribute_work.h"
 #include "iscratchpad3d.h"
 //#include "glview_buffer.h"
 
@@ -277,12 +273,6 @@ public:
 	virtual void MakePatches() override;
 
 private:
-	// VMPI stuff.
-	static void VMPI_ProcessStaticProp_Static( int iThread, uint64 iStaticProp, MessageBuffer *pBuf );
-	static void VMPI_ReceiveStaticPropResults_Static( uint64 iStaticProp, MessageBuffer *pBuf, int iWorker );
-	void VMPI_ProcessStaticProp( int iThread, int iStaticProp, MessageBuffer *pBuf );
-	void VMPI_ReceiveStaticPropResults( int iStaticProp, MessageBuffer *pBuf, int iWorker );
-	
 	// local thread version
 	static void ThreadComputeStaticPropLighting( int iThread, void *pUserData );
 	void ComputeLightingForProp( int iThread, int iStaticProp );
@@ -1775,8 +1765,6 @@ void CVradStaticPropMgr::ComputeLighting( CStaticProp &prop, int iThread, int pr
 
 	nGatherFlags |= GATHERLFLAGS_STATICPROP;
 
-	VMPI_SetCurrentStage( "ComputeLighting" );
-
 	int numSampleNormals = (g_numVradStaticPropsLightingStreams > 1) ? (NUM_BUMP_VECTS + 1) : 1;
 	bool bCanUseTangents = dict.m_bHasBumpmap;
 	bool bSkipDirectSkylight = true;		// Only computing indirect GI for all static props now. Direct sunlight applied in shader.
@@ -2185,68 +2173,6 @@ void CVradStaticPropMgr::SerializeLighting()
 	}
 }
 
-void CVradStaticPropMgr::VMPI_ProcessStaticProp_Static( int iThread, uint64 iStaticProp, MessageBuffer *pBuf )
-{
-	g_StaticPropMgr.VMPI_ProcessStaticProp( iThread, iStaticProp, pBuf );
-}
-
-void CVradStaticPropMgr::VMPI_ReceiveStaticPropResults_Static( uint64 iStaticProp, MessageBuffer *pBuf, int iWorker )
-{
-	g_StaticPropMgr.VMPI_ReceiveStaticPropResults( iStaticProp, pBuf, iWorker );
-}
-	
-//-----------------------------------------------------------------------------
-// Called on workers to do the computation for a static prop and send
-// it to the master.
-//-----------------------------------------------------------------------------
-void CVradStaticPropMgr::VMPI_ProcessStaticProp( int iThread, int iStaticProp, MessageBuffer *pBuf )
-{
-	// Compute the lighting.
-	CComputeStaticPropLightingResults results;
-	ComputeLighting( m_StaticProps[iStaticProp], iThread, iStaticProp, &results );
-
-	VMPI_SetCurrentStage( "EncodeLightingResults" );
-	
-	// Encode the results.
-	int nLists = results.m_ColorVertsArrays.Count();
-	pBuf->write( &nLists, sizeof( nLists ) );
-	
-	for ( int i=0; i < nLists; i++ )
-	{
-		CUtlVector<colorVertex_t> &curList = *results.m_ColorVertsArrays[i];
-		int count = curList.Count();
-		pBuf->write( &count, sizeof( count ) );
-		pBuf->write( curList.Base(), curList.Count() * sizeof( colorVertex_t ) );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Called on the master when a worker finishes processing a static prop.
-//-----------------------------------------------------------------------------
-void CVradStaticPropMgr::VMPI_ReceiveStaticPropResults( int iStaticProp, MessageBuffer *pBuf, int iWorker )
-{
-	// Read in the results.
-	CComputeStaticPropLightingResults results;
-	
-	int nLists;
-	pBuf->read( &nLists, sizeof( nLists ) );
-	
-	for ( int i=0; i < nLists; i++ )
-	{
-		CUtlVector<colorVertex_t> *pList = new CUtlVector<colorVertex_t>;
-		results.m_ColorVertsArrays.AddToTail( pList );
-		
-		int count;
-		pBuf->read( &count, sizeof( count ) );
-		pList->SetSize( count );
-		pBuf->read( pList->Base(), count * sizeof( colorVertex_t ) );
-	}
-	
-	// Apply the results.
-	ApplyLightingToStaticProp( m_StaticProps[iStaticProp], &results );
-}
-
-
 void CVradStaticPropMgr::ComputeLightingForProp( int iThread, int iStaticProp )
 {
 	// Compute the lighting.
@@ -2294,20 +2220,7 @@ void CVradStaticPropMgr::ComputeLighting( int iThread )
 	// ensure any traces against us are ignored because we have no inherit lighting contribution
 	m_bIgnoreStaticPropTrace = true;
 
-	if ( g_bUseMPI )
-	{
-		// Distribute the work among the workers.
-		VMPI_SetCurrentStage( "CVradStaticPropMgr::ComputeLighting" );
-		
-		DistributeWork( 
-			count, 
-			&CVradStaticPropMgr::VMPI_ProcessStaticProp_Static, 
-			&CVradStaticPropMgr::VMPI_ReceiveStaticPropResults_Static );
-	}
-	else
-	{
-		RunThreadsOn(count, true, ThreadComputeStaticPropLighting);
-	}
+	RunThreadsOn(count, true, ThreadComputeStaticPropLighting);
 
 	// restore default
 	m_bIgnoreStaticPropTrace = false;

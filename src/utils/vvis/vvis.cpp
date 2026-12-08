@@ -12,12 +12,9 @@
 #include "threads.h"
 #include "stdlib.h"
 #include "pacifier.h"
-#include "vmpi.h"
-#include "mpivis.h"
 #include "tier1/strtools.h"
 #include "collisionutils.h"
 #include "tier0/icommandline.h"
-#include "vmpi_tools_shared.h"
 #include "ilaunchabledll.h"
 #include "tools_minidump.h"
 #include "loadcmdline.h"
@@ -302,14 +299,7 @@ void CalcPortalVis (void)
 	}
 
 
-    if (g_bUseMPI) 
-	{
- 		RunMPIPortalFlow();
-	}
-	else 
-	{
-		RunThreadsOnIndividual (g_numportals*2, true, PortalFlow);
-	}
+	RunThreadsOnIndividual (g_numportals*2, true, PortalFlow);
 }
 
 
@@ -331,14 +321,7 @@ void CalcVis (void)
 {
 	int		i;
 
-	if (g_bUseMPI) 
-	{
-		RunMPIBasePortalVis();
-	}
-	else 
-	{
-	    RunThreadsOnIndividual (g_numportals*2, true, BasePortalVis);
-	}
+	RunThreadsOnIndividual (g_numportals*2, true, BasePortalVis);
 
 	SortPortals ();
 
@@ -414,43 +397,7 @@ void LoadPortals (char *name)
 	FILE *f;
 
 	// Open the portal file.
-	if ( g_bUseMPI )
-	{
-		// If we're using MPI, copy off the file to a temporary first. This will download the file
-		// from the MPI master, then we get to use nice functions like fscanf on it.
-		char tempPath[MAX_PATH], tempFile[MAX_PATH];
-		if ( GetTempPath( sizeof( tempPath ), tempPath ) == 0 )
-		{
-			Error( "LoadPortals: GetTempPath failed.\n" );
-		}
-
-		if ( GetTempFileName( tempPath, "vvis_portal_", 0, tempFile ) == 0 )
-		{
-			Error( "LoadPortals: GetTempFileName failed.\n" );
-		}
-
-		// Read all the data from the network file into memory.
-		FileHandle_t hFile = g_pFileSystem->Open(name, "r");
-		if ( hFile == FILESYSTEM_INVALID_HANDLE )
-			Error( "LoadPortals( %s ): couldn't get file from master.\n", name );
-
-		CUtlVector<char> data;
-		data.SetSize( g_pFileSystem->Size( hFile ) );
-		g_pFileSystem->Read( data.Base(), data.Count(), hFile );
-		g_pFileSystem->Close( hFile );
-
-		// Dump it into a temp file.
-		f = fopen( tempFile, "wt" );
-		fwrite( data.Base(), 1, data.Count(), f );
-		fclose( f );
-
-		// Open the temp file up.
-		f = fopen( tempFile, "rSTD" ); // read only, sequential, temporary, delete on close
-	}
-	else
-	{
-		f = fopen( name, "r" );
-	}
+	f = fopen( name, "r" );
 
 	if ( !f )
 		Error ("LoadPortals: couldn't read %s\n",name);
@@ -963,18 +910,6 @@ int ParseCommandLine( int argc, char **argv )
 		{
 			// nothing to do here, but don't bail on this option
 		}
-		// NOTE: the -mpi checks must come last here because they allow the previous argument 
-		// to be -mpi as well. If it game before something else like -game, then if the previous
-		// argument was -mpi and the current argument was something valid like -game, it would skip it.
-		else if ( !Q_strncasecmp( argv[i], "-mpi", 4 ) || !Q_strncasecmp( argv[i-1], "-mpi", 4 ) )
-		{
-			if ( stricmp( argv[i], "-mpi" ) == 0 )
-				g_bUseMPI = true;
-		
-			// Any other args that start with -mpi are ok too.
-			if ( i == argc - 1 )
-				break;
-		}
 		else if ( !Q_stricmp( argv[i], "-tempcontent" ) )
 		{
 			// ... Do nothing, just let this pass to the filesystem
@@ -1015,7 +950,6 @@ void PrintUsage( int argc, char **argv )
 		"\n"
 		"  -v (or -verbose): Turn on verbose output (also shows more command\n"
 		"  -fast           : Only do first quick pass on vis calculations.\n"
-		"  -mpi            : Use VMPI to distribute computations.\n"
 		"  -low            : Run as an idle-priority process.\n"
 		"                    env_fog_controller specifies one.\n"
 		"\n"
@@ -1025,7 +959,6 @@ void PrintUsage( int argc, char **argv )
 		"Other options:\n"
 		"  -novconfig      : Don't bring up graphical UI on vproject errors.\n"
 		"  -radius_override: Force a vis radius, regardless of whether an\n"
-		"  -mpi_pw <pw>    : Use a password to choose a specific set of VMPI workers.\n"
 		"  -threads        : Control the number of threads vbsp uses (defaults to the #\n"
 		"                    or processors on your machine).\n"
 		"  -nosort         : Don't sort portals (sorting is an optimization).\n"
@@ -1036,34 +969,7 @@ void PrintUsage( int argc, char **argv )
 		"  -x360		   : Generate Xbox360 version of vsp\n"
 		"  -nox360		   : Disable generation Xbox360 version of vsp (default)\n"
 		"\n"
-#if 1 // Disabled for the initial SDK release with VMPI so we can get feedback from selected users.
 		);
-#else
-		"  -mpi_ListParams : Show a list of VMPI parameters.\n"
-		"\n"
-		);
-
-	// Show VMPI parameters?
-	for ( int i=1; i < argc; i++ )
-	{
-		if ( V_stricmp( argv[i], "-mpi_ListParams" ) == 0 )
-		{
-			Warning( "VMPI-specific options:\n\n" );
-
-			bool bIsSDKMode = VMPI_IsSDKMode();
-			for ( int i=k_eVMPICmdLineParam_FirstParam+1; i < k_eVMPICmdLineParam_LastParam; i++ )
-			{
-				if ( (VMPI_GetParamFlags( (EVMPICmdLineParam)i ) & VMPI_PARAM_SDK_HIDDEN) && bIsSDKMode )
-					continue;
-					
-				Warning( "[%s]\n", VMPI_GetParamString( (EVMPICmdLineParam)i ) );
-				Warning( VMPI_GetParamHelpString( (EVMPICmdLineParam)i ) );
-				Warning( "\n\n" );
-			}
-			break;
-		}
-	}
-#endif
 }
 
 
@@ -1086,8 +992,6 @@ int RunVVis( int argc, char **argv )
 	LoadCmdLineFromFile( argc, argv, source, "vvis" );
 	int i = ParseCommandLine( argc, argv );
 
-	// This part is just for VMPI. VMPI's file system needs the basedir in front of all filenames,
-	// so we prepend qdir here.
 	strcpy( source, ExpandPath( source ) );
 
 	if (i != argc - 1)
@@ -1100,13 +1004,10 @@ int RunVVis( int argc, char **argv )
 	start = Plat_FloatTime();
 
 
-	if (!g_bUseMPI)
-	{
-		// Setup the logfile.
-		char logFile[512];
-		_snprintf( logFile, sizeof(logFile), "%s.log", source );
-		g_CmdLibFileLoggingListener.Open( logFile );
-	}
+	// Setup the logfile.
+	char logFile[512];
+	_snprintf( logFile, sizeof(logFile), "%s.log", source );
+	g_CmdLibFileLoggingListener.Open( logFile );
 
 	// Run in the background?
 	if( g_bLowPriority )
@@ -1179,10 +1080,6 @@ int RunVVis( int argc, char **argv )
 		{
 			Error("Invalid cluster trace: %d to %d, valid range is 0 to %d\n", g_TraceClusterStart, g_TraceClusterStop, portalclusters-1 );
 		}
-		if ( g_bUseMPI )
-		{
-			Warning("Can't compile trace in MPI mode\n");
-		}
 		CalcVisTrace ();
 		WritePortalTrace(source);
 	}
@@ -1213,19 +1110,14 @@ int main (int argc, char **argv)
 	InstallAllocationFunctions();
 	InstallSpewFunction();
 
-	VVIS_SetupMPI( argc, argv );
-
 	// Install an exception handler.
-	if ( g_bUseMPI && !g_bMPIMaster )
-		SetupToolsMinidumpHandler( VMPI_ExceptionFilter );
-	else
-		SetupDefaultToolsMinidumpHandler();
+	SetupDefaultToolsMinidumpHandler();
 
 	return RunVVis( argc, argv );
 }
 
 
-// When VVIS is used as a DLL (makes debugging vmpi vvis a lot easier), this is used to
+// When VVIS is used as a DLL (makes debugging vvis a lot easier), this is used to
 // get it going.
 class CVVisDLL : public ILaunchableDLL
 {

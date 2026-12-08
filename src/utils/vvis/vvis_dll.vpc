@@ -13,8 +13,8 @@ $Configuration
 {
 	$Compiler
 	{
-		$AdditionalIncludeDirectories		"$BASE,..\common,..\vmpi,..\vmpi\mysql\include"
-		$PreprocessorDefinitions			"$BASE;MPI;PROTECTED_THINGS_DISABLE"
+		$AdditionalIncludeDirectories		"$BASE,..\common"
+		$PreprocessorDefinitions			"$BASE;PROTECTED_THINGS_DISABLE"
 	}
 
 	$Linker
@@ -35,12 +35,11 @@ $Project "Vvis_dll"
 		$File	"..\common\cmdlib.cpp"
 		$File	"$SRCDIR\public\collisionutils.cpp"
 		$File	"$SRCDIR\public\filesystem_helpers.cpp"
+		$File	"..\common\filesystem_tools.cpp"
+		$File	"$SRCDIR\public\filesystem_init.cpp"
 		$File	"flow.cpp"
 		$File	"$SRCDIR\public\loadcmdline.cpp"
 		$File	"$SRCDIR\public\lumpfiles.cpp"
-		$File	"..\common\mpi_stats.cpp"
-		$File	"mpivis.cpp"
-		$File	"..\common\MySqlDatabase.cpp"
 		$File	"..\common\pacifier.cpp"
 		$File	"$SRCDIR\public\scratchpad3d.cpp"
 		$File	"..\common\scratchpad_helpers.cpp"
@@ -48,7 +47,6 @@ $Project "Vvis_dll"
 		$File	"..\common\threads.cpp"
 		$File	"..\common\tools_minidump.cpp"
 		$File	"..\common\tools_minidump.h"
-		$File	"..\common\vmpi_tools_shared.cpp"
 		$File	"vvis.cpp"
 		$File	"WaterDist.cpp"
 		$File	"$SRCDIR\public\zip_utils.cpp"
@@ -68,10 +66,7 @@ $Project "Vvis_dll"
 		$File	"..\common\cmdlib.h"
 		$File	"$SRCDIR\public\cmodel.h"
 		$File	"$SRCDIR\public\gamebspfile.h"
-		$File	"..\common\ISQLDBReplyTarget.h"
 		$File	"$SRCDIR\public\mathlib\mathlib.h"
-		$File	"mpivis.h"
-		$File	"..\common\MySqlDatabase.h"
 		$File	"..\common\pacifier.h"
 		$File	"..\common\scriplib.h"
 		$File	"$SRCDIR\public\tier1\strtools.h"
@@ -86,8 +81,6 @@ $Project "Vvis_dll"
 		$File	"$SRCDIR\public\mathlib\vector.h"
 		$File	"$SRCDIR\public\mathlib\vector2d.h"
 		$File	"vis.h"
-		$File	"..\vmpi\vmpi_distribute_work.h"
-		$File	"..\common\vmpi_tools_shared.h"
 		$File	"$SRCDIR\public\vstdlib\vstdlib.h"
 		$File	"$SRCDIR\public\wadtypes.h"
 	}
@@ -96,7 +89,6 @@ $Project "Vvis_dll"
 	{
 		$File	"$LIBPUBLIC\mathlib.lib"
 		$File	"$LIBPUBLIC\tier2.lib"
-		$File	"$LIBPUBLIC\vmpi.lib"
 		$File	"$LIBPUBLIC\libz.lib" [$WIN64]
 		$File	"$SRCDIR\thirdparty\libcurl\lib\win32\libcurl.lib" [$WIN32]
 		$File	"$SRCDIR\thirdparty\libcurl\lib\win64\libcurl.lib" [$WIN64]

@@ -16,16 +16,14 @@
 void BuildVisLeafs( int threadnum );
 
 
-// MPI uses these.
+// Per-thread row transfer buffers, built while the vis matrix is generated.
 struct transfer_t;
 transfer_t* BuildVisLeafs_Start();
 
-// If PatchCB is non-null, it is called after each row is generated (used by MPI).
 void BuildVisLeafs_Cluster(
 	int threadnum, 
 	transfer_t *transfers,
-	int iCluster, 
-	void (*PatchCB)(int iThread, int patchnum, CPatch *patch) );
+	int iCluster );
 
 void BuildVisLeafs_End( transfer_t *transfers );
 

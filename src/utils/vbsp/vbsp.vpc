@@ -181,7 +181,7 @@ $Project "Vbsp"
 		$File	"$LIBPUBLIC\mathlib.lib"
 		$File	"$LIBPUBLIC\tier2.lib"
 		$File	"$LIBPUBLIC\vtf.lib"
-		$File	"$SRCDIR\lib\common\vc8\lzma.lib"
+		$File	"$LIBCOMMON\lzma.lib"
 		$File	"$SRCDIR\lib\common\vc8\libmad.lib"
 	}
 

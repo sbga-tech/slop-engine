@@ -326,8 +326,6 @@ extern RayTracingEnvironment g_RtEnv;
 extern RayTracingEnvironment g_RtEnv_LightBlockers;
 extern RayTracingEnvironment g_RtEnv_RadiosityPatches;	// Contains patches for final gather of indirect light for static prop lighting.
 
-#include "mpivrad.h"
-
 void MakeShadowSplits (void);
 
 //==============================================
@@ -359,8 +357,6 @@ extern	directlight_t	*freelights;
 extern dface_t *g_pFaces;
 
 extern float g_flLeafAmbientSampleReduction;
-
-extern bool g_bMPIProps;
 
 extern	byte	nodehit[MAX_MAP_NODES];
 extern  float	gamma;

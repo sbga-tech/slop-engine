@@ -1350,6 +1350,11 @@ $Project "remoteshadercompile"
 	"utils/remoteshadercompile/remoteshadercompile.vpc" [$WINDOWS]
 }
 
+$Project "shadercompiler3"
+{
+	"utils/shadercompiler3/shadercompiler3.vpc" [$WIN64]
+}
+
 $Project "shaderapidx9"
 {
 	"materialsystem/shaderapidx9/shaderapidx9.vpc" [$WINDOWS||$X360||$LINUX]
