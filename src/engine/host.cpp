@@ -6529,8 +6529,6 @@ void Host_Shutdown(void)
 
 	TRACESHUTDOWN( g_Log.Shutdown() );
 	
-	TRACESHUTDOWN( g_GameEventManager.Shutdown() );
-
 #if !defined( DEDICATED )
 	if ( !sv.IsDedicated() )
 	{
@@ -6539,6 +6537,9 @@ void Host_Shutdown(void)
 #endif
 
 	TRACESHUTDOWN( sv.Shutdown() );
+
+	// After sv.Shutdown, as in L4D2: CGameServer::Shutdown fires server_pre_shutdown/server_shutdown.
+	TRACESHUTDOWN( g_GameEventManager.Shutdown() );
 
 	TRACESHUTDOWN( NET_Shutdown() );
 
