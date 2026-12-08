@@ -3,10 +3,6 @@
 // Used by launcher_main.rc
 //
 #define IDI_LAUNCHER                    101
-#define IDD_DIALOG_LAUNCH_PROMPT        103
-#define IDB_BITMAP_BKGND                1002
-#define IDC_RADIO_PERFECTWORLD          1000
-#define IDC_RADIO_WORLDWIDE             1001
 
 // Next default values for new objects
 // 

@@ -183,6 +183,5 @@ $Project "launcher_main"
 	{
 		$File	"launcher_main.rc"
 		$File	"$SRCDIR\launcher\res\launcher.ico"
-		$File	"$SRCDIR\launcher\res\bitmapbkgnd.bmp"
 	}
 }
