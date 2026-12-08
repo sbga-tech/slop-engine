@@ -55,6 +55,19 @@ struct ContextOverride
 	bool m_Enabled = false, m_Value = true;
 };
 
+// 2019 splits the depth override into a write half and a test half.
+struct ContextDepthOverride
+{
+	bool m_Enabled = false, m_Write = true, m_Test = true;
+};
+
+// 2019's scissor stack intersects with its top before pushing, so the top always bounds every entry.
+struct ContextScissor
+{
+	int m_Left = -1, m_Top = -1, m_Right = -1, m_Bottom = -1;
+	bool m_Enabled = false;
+};
+
 // Each recording owner has its own copy. Pointer values are borrowed; ownership of bound
 // resources, render-data pins, and pending packet references is outside this value type.
 struct ContextState
@@ -63,6 +76,8 @@ struct ContextState
 	VMatrix &ChangeMatrix( int mode );
 	void UpdateView();
 	void UpdateViewProjection();
+	ContextScissor PushScissor( const ContextScissor &rect );
+	ContextScissor PopScissor();
 
 	ContextTargets m_Targets;
 	CCopyableFixedGrowableVector<ContextTargets, 8> m_TargetStack;
@@ -106,9 +121,11 @@ struct ContextState
 	VMatrix m_ClipTransform;
 	CCopyableFixedGrowableVector<Vector4D, 8> m_ClipPlanes;
 	ContextStencil m_Stencil;
-	ContextOverride m_OverrideDepth, m_OverrideColor, m_OverrideAlpha;
+	ContextDepthOverride m_OverrideDepth;
+	ContextOverride m_OverrideColor, m_OverrideAlpha;
 	Rect_t m_Scissor{}; // x/y/width/height, not right/bottom.
 	bool m_ScissorEnabled = false;
+	CCopyableFixedGrowableVector<ContextScissor, 16> m_ScissorStack;
 	float m_SlopeDepthBias = 0.0f, m_DepthBias = 0.0f;
 	unsigned char m_ClearColor[4]{ 0, 0, 0, 255 };
 
@@ -118,6 +135,15 @@ struct ContextState
 	float m_FrameTime = 0.0f, m_ToneCurrent = 1.0f, m_ToneGoal = 1.0f;
 	Vector m_ToneScale{ 1, 1, 1 };
 	bool m_ColorCorrectionEnabled = false;
+
+	// 2019 keeps these as context state only; nothing in our renderer consumes them while the
+	// cascaded-shadow, single-pass-flashlight and paint features are off.
+	float m_GameTime = 0.0f;
+	bool m_FlipCulling = false;
+	bool m_RenderingPaint = false;
+	bool m_CascadedShadowMapping = false;
+	CascadedShadowMappingState_t m_CascadedShadowMappingState{};
+	bool m_SinglePassFlashlight = false, m_SinglePassFlashlightCulling = false;
 
 	ITexture *m_Pacifier = nullptr;
 	ITexture *m_NonInteractiveTargets[MATERIAL_NON_INTERACTIVE_MODE_COUNT]{};
@@ -129,6 +155,19 @@ struct ContextState
 	IMesh *m_BatchIndices = nullptr, *m_BatchMesh = nullptr;
 	int m_RenderDepth = 0;
 };
+
+// ShaderStencilState_t and the internal enums the shader API takes share their numeric order (1..8).
+inline void MapStencilState( ContextStencil &stencil, const ShaderStencilState_t &state )
+{
+	stencil.m_Enabled = state.m_bEnable;
+	stencil.m_Fail = static_cast<StencilOperation_t>( state.m_FailOp );
+	stencil.m_DepthFail = static_cast<StencilOperation_t>( state.m_ZFailOp );
+	stencil.m_Pass = static_cast<StencilOperation_t>( state.m_PassOp );
+	stencil.m_Compare = static_cast<StencilComparisonFunction_t>( state.m_CompareFunc );
+	stencil.m_Reference = state.m_nReferenceValue;
+	stencil.m_TestMask = state.m_nTestMask;
+	stencil.m_WriteMask = state.m_nWriteMask;
+}
 
 struct ContextAccess
 {

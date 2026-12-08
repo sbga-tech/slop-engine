@@ -73,9 +73,8 @@ enum class PacketTag : uint16
 	FogColor,
 	FogMaxDensity,
 	FogRadial,
-	AmbientLight,
 	AmbientCube,
-	LocalLight,
+	AmbientLight,
 	LightingOrigin,
 	BoneWeights,
 	FlashlightMode,
@@ -88,11 +87,14 @@ enum class PacketTag : uint16
 	StencilRef,
 	StencilTestMask,
 	StencilWriteMask,
+	StencilState,
 	FullScreenStencil,
 	DepthOverride,
 	AlphaOverride,
 	ColorOverride,
 	Scissor,
+	PushScissor,
+	PopScissor,
 	DepthBias,
 	ResetToneMapping,
 	GoalToneMapping,
@@ -101,6 +103,16 @@ enum class PacketTag : uint16
 	FloatParam,
 	IntParam,
 	VectorParam,
+	Lights,
+	LightingState,
+	FlipCulling,
+	CascadedShadowMapping,
+	CascadedShadowMappingState,
+	SinglePassFlashlight,
+	SinglePassFlashlightCulling,
+	RenderingPaint,
+	GameTime,
+	DrawInstances,
 	BeginQuery,
 	EndQuery,
 	ResetQuery,
@@ -235,6 +247,48 @@ struct Override
 	bool enabled, value;
 };
 
+// 2019's depth override carries a write half and a test half.
+struct DepthOverride
+{
+	bool enabled, write, test;
+};
+
+struct Lights
+{
+	int count;
+	FrameSpan descriptions;
+};
+
+struct LightingState
+{
+	MaterialLightingState_t state;
+};
+
+// Instances name buffers that may be queued meshes; builds holds the translation beside the copy.
+struct DrawInstances
+{
+	int count;
+	FrameSpan instances; // MeshInstanceData_t[count]
+	FrameSpan builds;    // InstanceBuffers[count]
+};
+
+struct InstanceBuffers
+{
+	MeshBuildId vertex, index, color;
+};
+
+struct CascadedShadowMapping
+{
+	CascadedShadowMappingState_t state;
+	ITexture *atlas;
+};
+
+struct ScissorRect
+{
+	int left, top, right, bottom;
+	bool enabled;
+};
+
 struct Query
 {
 	OcclusionQueryObjectHandle_t handle;
@@ -312,12 +366,6 @@ struct CopyTarget
 struct Clear
 {
 	bool color, alpha, depth, stencil, obeyStencil;
-};
-
-struct Light
-{
-	int index;
-	FrameSpan description;
 };
 
 struct Flashlight

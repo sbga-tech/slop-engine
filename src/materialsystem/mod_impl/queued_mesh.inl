@@ -79,6 +79,19 @@ struct StagedStream
 	}
 };
 
+// A cached build is replayed on a fresh queued mesh in the same frame. The spans still belong to that
+// frame slot; reconstruction copies them into the new build before re-emitting the unlock.
+class CCachedQueuedMesh final : public ICachedPerFrameMeshData
+{
+public:
+	void Free() override { delete this; }
+
+	packet::MeshUnlock m_Mesh{};
+	packet::MeshRef m_VertexRef{}, m_IndexRef{};
+	IMesh *m_VertexOverride = nullptr, *m_IndexOverride = nullptr;
+	int m_Stride = 0;
+};
+
 class CQueuedMesh final : public IMesh
 {
 public:
@@ -109,6 +122,8 @@ public:
 
 	bool IsDynamic() const override { return true; }
 
+	IMesh *GetMesh() override { return this; }
+
 	void SetPrimitiveType( MaterialPrimitiveType_t primitive ) override
 	{
 		m_Primitive = primitive;
@@ -138,6 +153,54 @@ public:
 	void DisableFlexMesh() override { SetFlexMesh( nullptr, 0 ); }
 
 	void MarkAsDrawn() override { Emit( m_Slot, Tag::MeshMarkDrawn, Ref() ); }
+
+	// DX12 has no per-draw diffuse modulation: the draw itself is unchanged.
+	void DrawModulated( const Vector4D &modulation, int first, int count ) override
+	{
+		(void)modulation;
+		Draw( first, count );
+	}
+
+	void *AccessRawHardwareDataStream( uint8, uint32, uint32, void * ) override
+	{
+		return nullptr; // No DX12 consumer for raw stream access.
+	}
+
+	ICachedPerFrameMeshData *GetCachedPerFrameMeshData() override
+	{
+		if ( !m_Vertices.m_Count && !m_VertexOverride )
+			return nullptr;
+		auto *cached = new CCachedQueuedMesh;
+		cached->m_Mesh = { Ref().build, m_Format, m_Primitive, m_IndexFormat, m_VertexRef.mesh, m_IndexRef.mesh,
+			m_Vertices.m_Count, m_Indices.m_Count, 0, 0, m_Stride, m_Vertices.m_Written, m_Indices.m_Written };
+		cached->m_VertexRef = m_VertexRef;
+		cached->m_IndexRef = m_IndexRef;
+		cached->m_VertexOverride = m_VertexOverride;
+		cached->m_IndexOverride = m_IndexOverride;
+		cached->m_Stride = m_Stride;
+		return cached;
+	}
+
+	void ReconstructFromCachedPerFrameMeshData( ICachedPerFrameMeshData *data ) override
+	{
+		auto *cached = static_cast<CCachedQueuedMesh *>( data );
+		if ( !cached )
+			return;
+		const packet::MeshUnlock &mesh = cached->m_Mesh;
+		m_VertexRef = cached->m_VertexRef;
+		m_IndexRef = cached->m_IndexRef;
+		m_VertexOverride = cached->m_VertexOverride;
+		m_IndexOverride = cached->m_IndexOverride;
+		m_Format = mesh.format;
+		m_IndexFormat = mesh.indexFormat;
+		m_Primitive = mesh.primitive;
+		m_Stride = cached->m_Stride;
+		m_Vertices.m_Count = mesh.vertexCount;
+		m_Vertices.m_Written = CopyFrameBytes( m_Slot, mesh.vertices.data, mesh.vertices.size, kPacketAlignment );
+		m_Indices.m_Count = mesh.indexCount;
+		m_Indices.m_Written = CopyFrameBytes( m_Slot, mesh.indices.data, mesh.indices.size, kPacketAlignment );
+		Upload();
+	}
 
 	unsigned ComputeMemoryUsed() override
 	{
@@ -195,8 +258,9 @@ public:
 		Upload();
 	}
 
-	void LockMesh( int vertices, int indices, MeshDesc_t &desc ) override
+	void LockMesh( int vertices, int indices, MeshDesc_t &desc, MeshBuffersAllocationSettings_t *settings ) override
 	{
+		(void)settings; // The producer spans are already sized exactly; no alternate allocation policy is needed.
 		if ( m_VertexOverride )
 			DescribeVertices( 0, nullptr, 0, desc );
 		else
@@ -414,9 +478,9 @@ IVertexBuffer *CQueuedContext::GetDynamicVertexBuffer( int, VertexFormat_t forma
 	return NewMesh( Frame(), format, MATERIAL_INDEX_FORMAT_UNKNOWN );
 }
 
-IIndexBuffer *CQueuedContext::GetDynamicIndexBuffer( MaterialIndexFormat_t format, bool )
+IIndexBuffer *CQueuedContext::GetDynamicIndexBuffer()
 {
-	return NewMesh( Frame(), 0, format );
+	return NewMesh( Frame(), 0, MATERIAL_INDEX_FORMAT_16BIT );
 }
 
 void CQueuedContext::BindVertexBuffer( int stream, IVertexBuffer *buffer, int offset, int first, int count,
@@ -456,9 +520,34 @@ void CQueuedContext::BindBatch( IMesh *vertices, IMaterial *material )
 	Queue( Tag::BindBatch, MeshReference( Frame(), batch ) );
 }
 
-void CQueuedContext::DrawBatch( int first, int count )
+void CQueuedContext::DrawBatch( MaterialPrimitiveType_t primitive, int first, int count )
 {
-	Queue( Tag::DrawBatch, packet::MeshDraw{ {}, first, count } );
+	Queue( Tag::DrawBatch, packet::BufferDraw{ primitive, first, count } );
+}
+
+void CQueuedContext::DrawInstances( int count, const MeshInstanceData_t *instances )
+{
+	if ( count <= 0 || !instances )
+		return;
+	auto &frame = Frame();
+	for ( int i = 0; i < count; ++i )
+		RetainPacketTexture( frame, const_cast<ITexture *>( instances[i].m_pEnvCubemap ) );
+	const size_t bytes = count * sizeof( packet::InstanceBuffers );
+	auto *builds = static_cast<packet::InstanceBuffers *>( AllocateGeometry( frame, bytes,
+	    alignof( packet::InstanceBuffers ) ) );
+	const auto build = [&frame]( const void *buffer )
+	{
+		return frame.m_Meshes.Contains( buffer, 1 ) ? static_cast<const CQueuedMesh *>( buffer )->Ref().build
+		                                           : MeshBuildId( 0 );
+	};
+	for ( int i = 0; i < count; ++i )
+	{
+		builds[i] = { build( instances[i].m_pVertexBuffer ), build( instances[i].m_pIndexBuffer ),
+			build( instances[i].m_pColorBuffer ) };
+	}
+	Queue( Tag::DrawInstances, packet::DrawInstances{ count,
+		CopyFrameBytes( frame, instances, count * sizeof( MeshInstanceData_t ), alignof( MeshInstanceData_t ) ),
+		{ builds, bytes } } );
 }
 
 void CQueuedContext::EndBatch()
@@ -541,8 +630,28 @@ void ReplayGeometryPacket( const PacketHeader &header, CMatRenderContext &contex
 		break;
 	case Tag::DrawBatch:
 	{
-		const auto &p = Read<packet::MeshDraw>( header );
-		context.DrawBatch( p.firstIndex, p.indexCount );
+		const auto &p = Read<packet::BufferDraw>( header );
+		context.DrawBatch( p.primitive, p.firstIndex, p.indexCount );
+		break;
+	}
+	case Tag::DrawInstances:
+	{
+		const auto &p = Read<packet::DrawInstances>( header );
+		auto *instances = static_cast<MeshInstanceData_t *>( const_cast<void *>( p.instances.data ) );
+		const auto *builds = static_cast<const packet::InstanceBuffers *>( p.builds.data );
+		for ( int i = 0; i < p.count; ++i )
+		{
+			if ( !builds[i].vertex && !builds[i].index && !builds[i].color )
+				continue;
+			MeshInstanceData_t &instance = instances[i];
+			if ( builds[i].vertex )
+				instance.m_pVertexBuffer = Geometry().VertexBuffer( *ResolveMesh( { nullptr, builds[i].vertex } ) );
+			if ( builds[i].index )
+				instance.m_pIndexBuffer = Geometry().IndexBuffer( *ResolveMesh( { nullptr, builds[i].index } ) );
+			if ( builds[i].color )
+				instance.m_pColorBuffer = Geometry().VertexBuffer( *ResolveMesh( { nullptr, builds[i].color } ) );
+		}
+		context.DrawInstances( p.count, instances );
 		break;
 	}
 	case Tag::EndBatch:

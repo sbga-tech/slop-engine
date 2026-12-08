@@ -42,12 +42,6 @@ struct TextureVector
 	Vector value;
 };
 
-struct Scissor
-{
-	int left, top, right, bottom;
-	bool enabled;
-};
-
 struct StencilRect
 {
 	int x0, y0, x1, y1, value;
@@ -102,6 +96,9 @@ public:
 	~CImmediateAccess() { EndMaterialTransaction(); }
 
 	IMatRenderContext *operator->() const { return ImmediateContext(); }
+
+	// Ours-only entry points are declared on CMatRenderContext, not on the interface.
+	CMatRenderContext &Immediate() const { return static_cast<CMatRenderContext &>( *ImmediateContext() ); }
 };
 
 void ReplaceMirrorTexture( ITexture *&target, ITexture *texture )
@@ -154,6 +151,13 @@ public:
 		State().field = value;              \
 		Queue( Tag::tag, value );           \
 	}
+// Ours-only setters: 2019 removed them from IMatRenderContext, but the engine still calls them.
+#define Q_OURS( tag, method, type, field ) \
+	void method( type value )               \
+	{                                       \
+		State().field = value;              \
+		Queue( Tag::tag, value );           \
+	}
 #define Q_ARG( tag, method, type ) \
 	void method( type value ) override { Queue( Tag::tag, value ); }
 #define Q_EMPTY( tag, method ) \
@@ -161,6 +165,7 @@ public:
 #include "queued_setters.inl"
 #undef Q_EMPTY
 #undef Q_ARG
+#undef Q_OURS
 #undef Q_VALUE
 
 	void SetGeometryReplay( const GeometryReplayDX12 &replay ) override
@@ -318,19 +323,26 @@ public:
 	void PopCustomClipPlane() override;
 	bool EnableClipping( bool enabled ) override;
 	void FogColor3ub( unsigned char r, unsigned char g, unsigned char b ) override;
-	void SetAmbientLight( float r, float g, float b ) override;
+	void SetLightingState( const MaterialLightingState_t &state ) override;
+	void SetLights( int count, const LightDesc_t *lights ) override;
+	void SetStencilState( const ShaderStencilState_t &state ) override;
+	void PushScissorRect( int left, int top, int right, int bottom ) override;
+	void PopScissorRect() override;
+	void SetCascadedShadowMappingState( const CascadedShadowMappingState_t &state, ITexture *depthAtlas ) override;
+	void DrawInstances( int count, const MeshInstanceData_t *instances ) override;
+	void SetAmbientLight( float r, float g, float b );
 	void SetAmbientLightCube( Vector4D cube[6] ) override;
-	void SetLight( int index, const LightDesc_t &light ) override;
+	void SetLight( int index, const LightDesc_t &light );
 	void DisableAllLocalLights() override;
 	void SetLightingOrigin( Vector origin ) override;
 	void SetFlashlightStateEx( const FlashlightState_t &state, const VMatrix &matrix, ITexture *depth ) override;
-	void OverrideDepthEnable( bool enabled, bool value ) override;
+	void OverrideDepthEnable( bool enabled, bool write, bool test ) override;
 	void OverrideAlphaWriteEnable( bool enabled, bool value ) override;
 	void OverrideColorWriteEnable( bool enabled, bool value ) override;
-	void SetScissorRect( int left, int top, int right, int bottom, bool enabled ) override;
+	void SetScissorRect( int left, int top, int right, int bottom, bool enabled );
 	void SetShadowDepthBiasFactors( float slope, float constant ) override;
-	void ResetToneMappingScale( float scale ) override;
-	void TurnOnToneMapping() override;
+	void ResetToneMappingScale( float scale );
+	void TurnOnToneMapping();
 	void SetToneMappingScaleLinear( const Vector &scale ) override;
 	void SetFloatRenderingParameter( int index, float value ) override;
 	void SetIntRenderingParameter( int index, int value ) override;
@@ -359,17 +371,21 @@ public:
 	    IMaterial *autoBind ) override;
 	IMesh *GetFlexMesh() override;
 	IVertexBuffer *GetDynamicVertexBuffer( int stream, VertexFormat_t format, bool buffered ) override;
-	IIndexBuffer *GetDynamicIndexBuffer( MaterialIndexFormat_t format, bool buffered ) override;
+	IIndexBuffer *GetDynamicIndexBuffer() override;
 	void BindVertexBuffer( int stream, IVertexBuffer *buffer, int offset, int first, int count, VertexFormat_t format,
 	    int repetitions ) override;
 	void BindIndexBuffer( IIndexBuffer *buffer, int offset ) override;
 	void Draw( MaterialPrimitiveType_t primitive, int first, int count ) override;
 	void BeginBatch( IMesh *indices ) override;
 	void BindBatch( IMesh *vertices, IMaterial *material ) override;
-	void DrawBatch( int first, int count ) override;
+	void DrawBatch( MaterialPrimitiveType_t primitive, int first, int count ) override;
 	void EndBatch() override;
 
-	void ReadPixels( int x, int y, int w, int h, unsigned char *data, ImageFormat format ) override;
+	void ReadPixels( int x, int y, int w, int h, unsigned char *data, ImageFormat format, ITexture *renderTarget ) override;
+	void ReadPixelsAsync( int x, int y, int w, int h, unsigned char *data, ImageFormat format,
+	    ITexture *renderTarget, CThreadEvent *readEvent ) override;
+	void ReadPixelsAsyncGetResult( int x, int y, int w, int h, unsigned char *data, ImageFormat format,
+	    CThreadEvent *resultEvent ) override;
 	void ReadPixelsAndStretch( Rect_t *src, Rect_t *dst, unsigned char *data, ImageFormat format, int stride ) override;
 	OcclusionQueryObjectHandle_t CreateOcclusionQueryObject() override;
 	void DestroyOcclusionQueryObject( OcclusionQueryObjectHandle_t query ) override;
@@ -377,7 +393,7 @@ public:
 	int SelectionMode( bool enabled ) override;
 	void SelectionBuffer( unsigned int *buffer, int size ) override;
 	void AsyncCreateTextureFromRenderTarget( ITexture *source, const char *name, ImageFormat format, bool genMips,
-	    int flags, IAsyncTextureOperationReceiver *receiver, void *args ) override;
+	    int flags, IAsyncTextureOperationReceiver *receiver, void *args );
 	void *LockRenderData( int bytes ) override;
 	void UnlockRenderData( void *data ) override;
 
@@ -764,7 +780,36 @@ void CQueuedContext::SetLight( int index, const LightDesc_t &light )
 		stored.m_Type = MATERIAL_LIGHT_DISABLE;
 	else
 		stored = light;
-	Queue( Tag::LocalLight, packet::Light{ index, CopyFrameBytes( Frame(), &stored, sizeof( stored ), alignof( LightDesc_t ) ) } );
+	// The ordered set writes all slots, which is what the immediate setter does for one slot.
+	Queue( Tag::Lights, packet::Lights{ kContextLocalLights, CopyFrameBytes( Frame(), State().m_Lights,
+	                                                                sizeof( State().m_Lights ), alignof( LightDesc_t ) ) } );
+}
+
+void CQueuedContext::SetLights( int count, const LightDesc_t *lights )
+{
+	Assert( count >= 0 && ( count || !lights ) );
+	auto &mirror = State();
+	const int used = clamp( count, 0, kContextLocalLights );
+	for ( int i = 0; i < kContextLocalLights; ++i )
+	{
+		if ( i < used )
+			mirror.m_Lights[i] = lights[i];
+		else
+			mirror.m_Lights[i].m_Type = MATERIAL_LIGHT_DISABLE; // Same as SetLight's disable handling.
+	}
+	Queue( Tag::Lights, packet::Lights{ used, CopyFrameBytes( Frame(), mirror.m_Lights,
+	                                                    used * sizeof( LightDesc_t ), alignof( LightDesc_t ) ) } );
+}
+
+void CQueuedContext::SetLightingState( const MaterialLightingState_t &state )
+{
+	auto &mirror = State();
+	for ( int i = 0; i < 6; ++i )
+		mirror.m_AmbientCube[i].Init( state.m_vecAmbientCube[i].x, state.m_vecAmbientCube[i].y,
+		    state.m_vecAmbientCube[i].z, 1.0f );
+	mirror.m_LightingOrigin = state.m_vecLightingOrigin;
+	SetLights( state.m_nLocalLightCount, state.m_pLocalLightDesc );
+	Queue( Tag::LightingState, packet::LightingState{ state } );
 }
 
 void CQueuedContext::DisableAllLocalLights()
@@ -794,10 +839,10 @@ void CQueuedContext::SetFlashlightStateEx( const FlashlightState_t &state, const
 	Queue( Tag::FlashlightState, payload );
 }
 
-void CQueuedContext::OverrideDepthEnable( bool enabled, bool value )
+void CQueuedContext::OverrideDepthEnable( bool enabled, bool write, bool test )
 {
-	State().m_OverrideDepth = { enabled, value };
-	Queue( Tag::DepthOverride, packet::Override{ enabled, value } );
+	State().m_OverrideDepth = { enabled, write, test };
+	Queue( Tag::DepthOverride, packet::DepthOverride{ enabled, write, test } );
 }
 
 void CQueuedContext::OverrideAlphaWriteEnable( bool enabled, bool value )
@@ -812,11 +857,38 @@ void CQueuedContext::OverrideColorWriteEnable( bool enabled, bool value )
 	Queue( Tag::ColorOverride, packet::Override{ enabled, value } );
 }
 
+void CQueuedContext::SetStencilState( const ShaderStencilState_t &state )
+{
+	MapStencilState( State().m_Stencil, state );
+	Queue( Tag::StencilState, state );
+}
+
 void CQueuedContext::SetScissorRect( int left, int top, int right, int bottom, bool enabled )
 {
 	State().m_Scissor = { left, top, right - left, bottom - top };
 	State().m_ScissorEnabled = enabled;
-	Queue( Tag::Scissor, Scissor{ left, top, right, bottom, enabled } );
+	Queue( Tag::Scissor, packet::ScissorRect{ left, top, right, bottom, enabled } );
+}
+
+void CQueuedContext::PushScissorRect( int left, int top, int right, int bottom )
+{
+	// The mirror intersects exactly like the immediate stack does, so replay can push the raw rect.
+	State().PushScissor( { left, top, right, bottom, true } );
+	Queue( Tag::PushScissor, packet::ScissorRect{ left, top, right, bottom, true } );
+}
+
+void CQueuedContext::PopScissorRect()
+{
+	State().PopScissor();
+	Queue( Tag::PopScissor );
+}
+
+void CQueuedContext::SetCascadedShadowMappingState( const CascadedShadowMappingState_t &state,
+    ITexture *depthAtlas )
+{
+	State().m_CascadedShadowMappingState = state;
+	RetainPacketTexture( Frame(), depthAtlas );
+	Queue( Tag::CascadedShadowMappingState, packet::CascadedShadowMapping{ state, depthAtlas } );
 }
 
 void CQueuedContext::SetShadowDepthBiasFactors( float slope, float constant )
@@ -944,9 +1016,22 @@ float CQueuedContext::Knob( char *name, float *value )
 	return CImmediateAccess()->Knob( name, value );
 }
 
-void CQueuedContext::ReadPixels( int x, int y, int w, int h, unsigned char *data, ImageFormat format )
+void CQueuedContext::ReadPixels( int x, int y, int w, int h, unsigned char *data, ImageFormat format,
+    ITexture *renderTarget )
 {
-	CImmediateAccess()->ReadPixels( x, y, w, h, data, format );
+	CImmediateAccess()->ReadPixels( x, y, w, h, data, format, renderTarget );
+}
+
+void CQueuedContext::ReadPixelsAsync( int x, int y, int w, int h, unsigned char *data, ImageFormat format,
+    ITexture *renderTarget, CThreadEvent *readEvent )
+{
+	CImmediateAccess()->ReadPixelsAsync( x, y, w, h, data, format, renderTarget, readEvent );
+}
+
+void CQueuedContext::ReadPixelsAsyncGetResult( int x, int y, int w, int h, unsigned char *data,
+    ImageFormat format, CThreadEvent *resultEvent )
+{
+	CImmediateAccess()->ReadPixelsAsyncGetResult( x, y, w, h, data, format, resultEvent );
 }
 
 void CQueuedContext::ReadPixelsAndStretch( Rect_t *src, Rect_t *dst, unsigned char *data, ImageFormat format,
@@ -987,7 +1072,8 @@ void CQueuedContext::AsyncCreateTextureFromRenderTarget( ITexture *source, const
     bool genMips, int flags,
     IAsyncTextureOperationReceiver *receiver, void *args )
 {
-	CImmediateAccess()->AsyncCreateTextureFromRenderTarget( source, name, format, genMips, flags, receiver, args );
+	CImmediateAccess access;
+	access.Immediate().AsyncCreateTextureFromRenderTarget( source, name, format, genMips, flags, receiver, args );
 }
 
 void *CQueuedContext::LockRenderData( int bytes )

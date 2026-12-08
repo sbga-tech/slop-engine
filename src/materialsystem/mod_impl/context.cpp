@@ -171,6 +171,22 @@ void ReplaceTextureReference( ITexture *&slot, ITexture *texture )
 	slot = texture;
 }
 
+// A mirror support view flips the winding without changing the logical cull mode the game set.
+MaterialCullMode_t EffectiveCull( const ContextState &state )
+{
+	if ( !state.m_FlipCulling )
+		return state.m_Cull;
+	switch ( state.m_Cull )
+	{
+	case MATERIAL_CULLMODE_CCW:
+		return MATERIAL_CULLMODE_CW;
+	case MATERIAL_CULLMODE_CW:
+		return MATERIAL_CULLMODE_CCW;
+	default:
+		return state.m_Cull;
+	}
+}
+
 void SetTarget( const ContextTargets &state, int index )
 {
 	ITexture *color = state.m_Color[index];
@@ -298,6 +314,37 @@ void ContextState::UpdateViewProjection()
 	MatrixMultiply( m_Matrices[MATERIAL_PROJECTION], m_Matrices[MATERIAL_VIEW], m_ViewProjection );
 }
 
+// Intersect with the top before pushing, so the top always bounds every entry and popping is a pop to top.
+ContextScissor ContextState::PushScissor( const ContextScissor &rect )
+{
+	ContextScissor element = rect;
+	element.m_Enabled = true;
+	if ( m_ScissorStack.Count() )
+	{
+		const ContextScissor &top = m_ScissorStack.Tail();
+		element.m_Left = Max( top.m_Left, rect.m_Left );
+		element.m_Top = Max( top.m_Top, rect.m_Top );
+		element.m_Right = Min( top.m_Right, rect.m_Right );
+		element.m_Bottom = Min( top.m_Bottom, rect.m_Bottom );
+	}
+	element.m_Left = Min( element.m_Left, element.m_Right );
+	element.m_Top = Min( element.m_Top, element.m_Bottom );
+	m_ScissorStack.AddToTail( element );
+	return element;
+}
+
+ContextScissor ContextState::PopScissor()
+{
+	ContextScissor element{};
+	if ( m_ScissorStack.Count() )
+	{
+		m_ScissorStack.RemoveMultipleFromTail( 1 );
+		if ( m_ScissorStack.Count() )
+			element = m_ScissorStack.Tail();
+	}
+	return element; // Empty stack disables the scissor.
+}
+
 struct CMatRenderContext::State
 {
 	explicit State( MaterialContextType_t type ) : m_Type( type )
@@ -350,6 +397,10 @@ struct CMatRenderContext::State
 	CUtlMap<uint32, ComputeBufferView> m_NamedBuffers{ 0, 16, DefLessFunc( uint32 ) };
 	CUtlMap<uint32, SceneConstants> m_NamedConstants{ 0, 8, DefLessFunc( uint32 ) };
 	ITexture *m_DepthPage = nullptr;
+	// 2019's PC async readback stages the surface on the first call and converts it on the result call.
+	CUtlMemory<unsigned char> m_ReadbackBytes;
+	ImageFormat m_ReadbackFormat = IMAGE_FORMAT_UNKNOWN;
+	int m_ReadbackWidth = 0, m_ReadbackHeight = 0;
 };
 
 void ContextAccess::PublishSceneView( CMatRenderContext &context, int width, int height )
@@ -717,7 +768,7 @@ void ResetImmediateState()
 	g_pShaderAPI->FogEnd( state.m_FogEnd );
 	g_pShaderAPI->SetFogZ( state.m_FogZ );
 	g_pShaderAPI->FogMaxDensity( state.m_FogDensity );
-	g_pShaderAPI->CullMode( state.m_Cull );
+	g_pShaderAPI->CullMode( EffectiveCull( state ) );
 	g_pShaderAPI->SetHeightClipZ( state.m_ClipHeight );
 	g_pShaderAPI->EnableUserClipTransformOverride( state.m_ClipTransformOverride );
 	g_pShaderAPI->UserClipTransform( state.m_ClipTransform );
@@ -731,7 +782,7 @@ void ResetImmediateState()
 	g_pShaderAPI->SetStencilReferenceValue( stencil.m_Reference );
 	g_pShaderAPI->SetStencilTestMask( stencil.m_TestMask );
 	g_pShaderAPI->SetStencilWriteMask( stencil.m_WriteMask );
-	g_pShaderAPI->OverrideDepthEnable( state.m_OverrideDepth.m_Enabled, state.m_OverrideDepth.m_Value );
+	g_pShaderAPI->OverrideDepthEnable( state.m_OverrideDepth.m_Enabled && !state.m_OverrideDepth.m_Test, false );
 	g_pShaderAPI->OverrideColorWriteEnable( state.m_OverrideColor.m_Enabled, state.m_OverrideColor.m_Value );
 	g_pShaderAPI->OverrideAlphaWriteEnable( state.m_OverrideAlpha.m_Enabled, state.m_OverrideAlpha.m_Value );
 	const Rect_t &scissor = state.m_Scissor;
@@ -1024,10 +1075,67 @@ void CMatRenderContext::GetWindowSize( int &width, int &height ) const
 	g_pShaderDevice->GetWindowSize( width, height );
 }
 
-void CMatRenderContext::ReadPixels( int x, int y, int width, int height, unsigned char *data, ImageFormat format )
+void CMatRenderContext::ReadPixels( int x, int y, int width, int height, unsigned char *data, ImageFormat format,
+    ITexture *renderTarget )
 {
 	Flush();
-	g_pShaderAPI->ReadPixels( x, y, width, height, data, format );
+	// Our shader API reads the bound target, so 2019's source-target argument selects it first.
+	if ( renderTarget )
+	{
+		PushRenderTargetAndViewport( renderTarget );
+		g_pShaderAPI->ReadPixels( x, y, width, height, data, format );
+		PopRenderTargetAndViewport();
+	}
+	else
+		g_pShaderAPI->ReadPixels( x, y, width, height, data, format );
+}
+
+void CMatRenderContext::ReadPixelsAsync( int x, int y, int width, int height, unsigned char *data,
+    ImageFormat format, ITexture *renderTarget, CThreadEvent *readEvent )
+{
+	(void)data; // The result call supplies the destination, as on 2019's PC path.
+	State &state = *m_State;
+	const int bytes = ImageLoader::GetMemRequired( width, height, 1, format, false );
+	Assert( bytes > 0 );
+	if ( bytes > 0 )
+	{
+		state.m_ReadbackBytes.EnsureCapacity( bytes );
+		state.m_ReadbackFormat = format;
+		state.m_ReadbackWidth = width;
+		state.m_ReadbackHeight = height;
+		Flush();
+		if ( renderTarget )
+		{
+			PushRenderTargetAndViewport( renderTarget );
+			g_pShaderAPI->ReadPixels( x, y, width, height, state.m_ReadbackBytes.Base(), format );
+			PopRenderTargetAndViewport();
+		}
+		else
+			g_pShaderAPI->ReadPixels( x, y, width, height, state.m_ReadbackBytes.Base(), format );
+	}
+	if ( readEvent )
+		readEvent->Set();
+}
+
+void CMatRenderContext::ReadPixelsAsyncGetResult( int x, int y, int width, int height, unsigned char *data,
+    ImageFormat format, CThreadEvent *resultEvent )
+{
+	(void)x;
+	(void)y;
+	State &state = *m_State;
+	if ( state.m_ReadbackBytes.Base() && state.m_ReadbackWidth == width && state.m_ReadbackHeight == height )
+	{
+		if ( state.m_ReadbackFormat == format )
+			memcpy( data, state.m_ReadbackBytes.Base(), ImageLoader::GetMemRequired( width, height, 1, format, false ) );
+		else
+			ImageLoader::ConvertImageFormat( state.m_ReadbackBytes.Base(), state.m_ReadbackFormat, data, format,
+			    width, height );
+	}
+	state.m_ReadbackBytes.Purge();
+	state.m_ReadbackFormat = IMAGE_FORMAT_UNKNOWN;
+	state.m_ReadbackWidth = state.m_ReadbackHeight = 0;
+	if ( resultEvent )
+		resultEvent->Set();
 }
 
 void CMatRenderContext::ReadPixelsAndStretch( Rect_t *source, Rect_t *destination, unsigned char *data,
@@ -1271,6 +1379,30 @@ float CMatRenderContext::ComputePixelWidthOfSphere( const Vector &origin, float 
 	return 2.0f * ComputePixelDiameterOfSphere( origin, radius );
 }
 
+void CMatRenderContext::SetLightingState( const MaterialLightingState_t &state )
+{
+	Vector4D cube[6];
+	for ( int i = 0; i < 6; ++i )
+		cube[i].Init( state.m_vecAmbientCube[i].x, state.m_vecAmbientCube[i].y, state.m_vecAmbientCube[i].z, 1.0f );
+	SetAmbientLightCube( cube );
+	SetLightingOrigin( state.m_vecLightingOrigin );
+	SetLights( state.m_nLocalLightCount, state.m_pLocalLightDesc );
+}
+
+void CMatRenderContext::SetLights( int count, const LightDesc_t *lights )
+{
+	Assert( count >= 0 && ( count || !lights ) );
+	const int used = clamp( count, 0, kContextLocalLights );
+	for ( int i = 0; i < kContextLocalLights; ++i )
+	{
+		LightDesc_t light{};
+		light.m_Type = MATERIAL_LIGHT_DISABLE;
+		if ( i < used )
+			light = lights[i];
+		SetLight( i, light );
+	}
+}
+
 void CMatRenderContext::SetAmbientLight( float r, float g, float b )
 {
 	m_State->m_Logical.m_Ambient.Init( r, g, b );
@@ -1348,10 +1480,104 @@ void CMatRenderContext::SetFlashlightStateEx( const FlashlightState_t &state, co
 	g_pShaderAPI->SetFlashlightStateEx( state, matrix, depth );
 }
 
+void CMatRenderContext::EnableSinglePassFlashlightMode( bool enable )
+{
+	// The feature is off: 2019's PC shader API keeps the flag and nothing renders it.
+	m_State->m_Logical.m_SinglePassFlashlight = enable;
+}
+
+bool CMatRenderContext::SinglePassFlashlightModeEnabled() const
+{
+	return m_State->m_Logical.m_SinglePassFlashlight;
+}
+
+bool CMatRenderContext::IsCullingEnabledForSinglePassFlashlight() const
+{
+	return m_State->m_Logical.m_SinglePassFlashlightCulling;
+}
+
+void CMatRenderContext::EnableCullingForSinglePassFlashlight( bool enable )
+{
+	m_State->m_Logical.m_SinglePassFlashlightCulling = enable;
+}
+
+bool CMatRenderContext::IsCascadedShadowMapping() const
+{
+	return m_State->m_Logical.m_CascadedShadowMapping;
+}
+
+void CMatRenderContext::SetCascadedShadowMapping( bool enable )
+{
+	m_State->m_Logical.m_CascadedShadowMapping = enable;
+}
+
+void CMatRenderContext::SetCascadedShadowMappingState( const CascadedShadowMappingState_t &state,
+    ITexture *depthAtlas )
+{
+	// Our DX12 shadow pass reads its cascades from its own constants; keep 2019's state for the getters.
+	m_State->m_Logical.m_CascadedShadowMappingState = state;
+}
+
+void CMatRenderContext::BeginGeneratingCSMs()
+{
+	m_State->m_Logical.m_CascadedShadowMapping = true;
+}
+
+void CMatRenderContext::EndGeneratingCSMs()
+{
+	m_State->m_Logical.m_CascadedShadowMapping = false;
+}
+
+void CMatRenderContext::PerpareForCascadeDraw( int cascade, float slopeScaleDepthBias, float depthBias )
+{
+	(void)cascade; // 2019 sets the per-cascade bias here; our shadow pass owns its own cascade uniforms.
+	SetShadowDepthBiasFactors( slopeScaleDepthBias, depthBias );
+}
+
+void CMatRenderContext::SetRenderingPaint( bool enable )
+{
+	m_State->m_Logical.m_RenderingPaint = enable;
+}
+
+void CMatRenderContext::UpdateGameTime( float time )
+{
+	// Stored only: our shader clock is Plat_FloatTime, not a per-frame material-system value.
+	m_State->m_Logical.m_GameTime = time;
+}
+
+void CMatRenderContext::AntiAliasingHint( int hint )
+{
+	(void)hint; // 2019's PC shader API ignores the hint; DX12 derives its sample count from the target.
+}
+
+void CMatRenderContext::SetTextureRenderingParameter( int index, ITexture *texture )
+{
+	(void)index;
+	(void)texture; // No DX12 consumer for 2019's texture-valued render parameters.
+}
+
 void CMatRenderContext::CullMode( MaterialCullMode_t mode )
 {
-	m_State->m_Logical.m_Cull = mode;
-	g_pShaderAPI->CullMode( mode );
+	ContextState &state = m_State->m_Logical;
+	state.m_Cull = mode;
+	g_pShaderAPI->CullMode( EffectiveCull( state ) );
+}
+
+void CMatRenderContext::FlipCulling( bool flip )
+{
+	ContextState &state = m_State->m_Logical;
+	state.m_FlipCulling = flip;
+	g_pShaderAPI->CullMode( EffectiveCull( state ) );
+}
+
+void CMatRenderContext::FlipCullMode()
+{
+	// 2019 toggles the winding of the current mode; the game's logical mode follows the toggle.
+	ContextState &state = m_State->m_Logical;
+	if ( state.m_Cull == MATERIAL_CULLMODE_CCW )
+		CullMode( MATERIAL_CULLMODE_CW );
+	else if ( state.m_Cull == MATERIAL_CULLMODE_CW )
+		CullMode( MATERIAL_CULLMODE_CCW );
 }
 
 void CMatRenderContext::SetHeightClipMode( MaterialHeightClipMode_t mode )
@@ -1466,11 +1692,6 @@ void CMatRenderContext::FogRadial( bool radial )
 	g_pShaderAPI->SceneFogRadial( radial );
 }
 
-bool CMatRenderContext::GetFogRadial()
-{
-	return m_State->m_Logical.m_FogRadial;
-}
-
 void CMatRenderContext::FogColor3f( float r, float g, float b )
 {
 	FogColor3ub( static_cast<unsigned char>( clamp( r, 0.0f, 1.0f ) * 255.0f ),
@@ -1550,15 +1771,30 @@ void CMatRenderContext::SetStencilWriteMask( uint32 mask )
 	g_pShaderAPI->SetStencilWriteMask( mask );
 }
 
+void CMatRenderContext::SetStencilState( const ShaderStencilState_t &state )
+{
+	MapStencilState( m_State->m_Logical.m_Stencil, state );
+	SetStencilEnable( state.m_bEnable );
+	SetStencilFailOperation( m_State->m_Logical.m_Stencil.m_Fail );
+	SetStencilZFailOperation( m_State->m_Logical.m_Stencil.m_DepthFail );
+	SetStencilPassOperation( m_State->m_Logical.m_Stencil.m_Pass );
+	SetStencilCompareFunction( m_State->m_Logical.m_Stencil.m_Compare );
+	SetStencilReferenceValue( state.m_nReferenceValue );
+	SetStencilTestMask( state.m_nTestMask );
+	SetStencilWriteMask( state.m_nWriteMask );
+}
+
 void CMatRenderContext::PerformFullScreenStencilOperation()
 {
 	g_pShaderAPI->PerformFullScreenStencilOperation();
 }
 
-void CMatRenderContext::OverrideDepthEnable( bool enabled, bool value )
+void CMatRenderContext::OverrideDepthEnable( bool enabled, bool write, bool test )
 {
-	m_State->m_Logical.m_OverrideDepth = { enabled, value };
-	g_pShaderAPI->OverrideDepthEnable( enabled, value );
+	m_State->m_Logical.m_OverrideDepth = { enabled, write, test };
+	// 2019 turns depth testing off by forcing ALWAYS; our shader API can only disable the test, and it
+	// has no per-material depth-write override, so the write half is not applied.
+	g_pShaderAPI->OverrideDepthEnable( enabled && !test, false );
 }
 
 void CMatRenderContext::OverrideAlphaWriteEnable( bool enabled, bool value )
@@ -1579,6 +1815,23 @@ void CMatRenderContext::SetScissorRect( int left, int top, int right, int bottom
 	state.m_Scissor = { left, top, right - left, bottom - top };
 	state.m_ScissorEnabled = enabled;
 	g_pShaderAPI->SetScissorRect( left, top, right, bottom, enabled );
+}
+
+void CMatRenderContext::PushScissorRect( int left, int top, int right, int bottom )
+{
+	const ContextScissor element = m_State->m_Logical.PushScissor( { left, top, right, bottom, true } );
+	SetScissorRect( element.m_Left, element.m_Top, element.m_Right, element.m_Bottom, element.m_Enabled );
+}
+
+void CMatRenderContext::PopScissorRect()
+{
+	const ContextScissor element = m_State->m_Logical.PopScissor();
+	SetScissorRect( element.m_Left, element.m_Top, element.m_Right, element.m_Bottom, element.m_Enabled );
+}
+
+void CMatRenderContext::ForceCommitScissorRect()
+{
+	// DX12 applies the scissor at draw time, so there is nothing deferred to commit.
 }
 
 void CMatRenderContext::SetShadowDepthBiasFactors( float slope, float constant )
@@ -1839,9 +2092,70 @@ bool CMatRenderContext::GetMorphAccumulatorTexCoord( Vector2D *, IMorph *, int )
 	return false;
 }
 
+// Subdivision surfaces are not compiled in (2019 without FEATURE_SUBD_SUPPORT).
+int CMatRenderContext::GetSubDBufferWidth()
+{
+	Assert( false );
+	return 0;
+}
+
+float *CMatRenderContext::LockSubDBuffer( int rows )
+{
+	(void)rows;
+	Assert( false );
+	return nullptr;
+}
+
+void CMatRenderContext::UnlockSubDBuffer()
+{
+	Assert( false );
+}
+
 void CMatRenderContext::SetFlexWeights( int first, int count, const MorphWeight_t *weights )
 {
 	g_pShaderAPI->SetFlexWeights( first, count, weights );
+}
+
+void CMatRenderContext::DrawInstances( int count, const MeshInstanceData_t *instances )
+{
+	if ( count <= 0 || !instances )
+		return;
+	Flush();
+	// DX12 has no instanced draw path: replay each instance through the stream and index bindings.
+	// Instances never carry a color stream or a diffuse modulation in this engine; both are dropped.
+	for ( int i = 0; i < count; ++i )
+	{
+		const MeshInstanceData_t &instance = instances[i];
+		Assert( instance.m_nPrimType != MATERIAL_POINTS );
+		if ( instance.m_pStencilState )
+			SetStencilState( *instance.m_pStencilState );
+		if ( instance.m_pLightingState )
+			SetLightingState( *instance.m_pLightingState );
+		if ( instance.m_pEnvCubemap )
+			BindLocalCubemap( const_cast<ITexture *>( instance.m_pEnvCubemap ) );
+		if ( instance.m_nLightmapPageId != MATERIAL_SYSTEM_LIGHTMAP_PAGE_INVALID )
+			BindLightmapPage( instance.m_nLightmapPageId );
+		if ( instance.m_pBoneRemap )
+		{
+			for ( int bone = 0; bone < instance.m_nBoneCount; ++bone )
+			{
+				const MeshBoneRemap_t &remap = instance.m_pBoneRemap[bone];
+				LoadBoneMatrix( remap.m_nActualBoneIndex, instance.m_pPoseToWorld[remap.m_nSrcBoneIndex] );
+			}
+		}
+		else if ( instance.m_pPoseToWorld )
+		{
+			for ( int bone = 0; bone < Max( 1, instance.m_nBoneCount ); ++bone )
+				LoadBoneMatrix( bone, instance.m_pPoseToWorld[bone] );
+		}
+		IVertexBuffer *vertices = const_cast<IVertexBuffer *>( instance.m_pVertexBuffer );
+		if ( !vertices )
+			continue;
+		BindVertexBuffer( 0, vertices, instance.m_nVertexOffsetInBytes, 0, vertices->VertexCount(),
+		    vertices->GetVertexFormat() );
+		BindIndexBuffer( const_cast<IIndexBuffer *>( instance.m_pIndexBuffer ), 0 );
+		Draw( instance.m_nPrimType, instance.m_nIndexOffset, instance.m_nIndexCount );
+	}
 }
 
 void CMatRenderContext::EnableColorCorrection( bool enabled )
@@ -1853,6 +2167,11 @@ void CMatRenderContext::EnableColorCorrection( bool enabled )
 ColorCorrectionHandle_t CMatRenderContext::AddLookup( const char *name )
 {
 	return ColorCorrectionInterface().AddLookup( name );
+}
+
+ColorCorrectionHandle_t CMatRenderContext::FindLookup( const char *name )
+{
+	return ColorCorrectionInterface().FindLookup( name );
 }
 
 bool CMatRenderContext::RemoveLookup( ColorCorrectionHandle_t handle )
@@ -1897,6 +2216,17 @@ void CMatRenderContext::SetNonInteractivePacifierTexture( ITexture *texture, flo
 	state.m_PacifierRect.Init( x, y, size );
 }
 
+void CMatRenderContext::SetNonInteractiveLogoTexture( ITexture *texture, float x, float y, float width,
+    float height )
+{
+	// 2019's PC path stores this for its 360 front-buffer tick; DX12 has no consumer.
+	(void)texture;
+	(void)x;
+	(void)y;
+	(void)width;
+	(void)height;
+}
+
 void CMatRenderContext::SetNonInteractiveTempFullscreenBuffer( ITexture *texture, MaterialNonInteractiveMode_t mode )
 {
 	if ( mode != MATERIAL_NON_INTERACTIVE_MODE_NONE )
@@ -1935,6 +2265,16 @@ void CMatRenderContext::RefreshFrontBufferNonInteractive()
 ICallQueue *CMatRenderContext::GetCallQueue()
 {
 	return nullptr; // Only a producer context exposes a call queue.
+}
+
+void CMatRenderContext::SetClientRenderStateBufferState( ClientRenderStateBuffer_t buffer,
+    const void *data, int bytes )
+{
+	// 2019's DX9 shader API stores client state buffers for its instanced path; DX12 draws the same
+	// geometry through DrawInstances' per-instance bindings instead.
+	(void)buffer;
+	(void)data;
+	(void)bytes;
 }
 
 void *CMatRenderContext::LockRenderData( int size )
@@ -1976,7 +2316,7 @@ void CMatRenderContext::AsyncCreateTextureFromRenderTarget( ITexture *source, co
 	{
 		const int width = source->GetActualWidth(), height = source->GetActualHeight();
 		const int bytes = ShaderUtil()->GetMemRequired( width, height, 1, format, genMips );
-		if ( bytes > 0 && !ShaderUtil()->ImageFormatInfo( format ).m_IsCompressed )
+		if ( bytes > 0 && !ShaderUtil()->ImageFormatInfo( format ).m_bIsCompressed )
 		{
 			CUtlMemory<unsigned char> output( 0, bytes );
 			int mips = 1;
@@ -2021,16 +2361,69 @@ void CMatRenderContext::SyncToken( const char *token )
 	g_pShaderAPI->SyncToken( token );
 }
 
+// Scaleform and Panorama are not compiled into this tree (INCLUDE_SCALEFORM / PANORAMA_ENABLE undefined),
+// matching 2019's empty bodies in that configuration.
+void CMatRenderContext::SetScaleformSlotViewport( int slot, int x, int y, int width, int height )
+{
+	(void)slot;
+	(void)x;
+	(void)y;
+	(void)width;
+	(void)height;
+}
+
+void CMatRenderContext::RenderScaleformSlot( int slot )
+{
+	(void)slot;
+}
+
+void CMatRenderContext::ForkRenderScaleformSlot( int slot )
+{
+	(void)slot;
+}
+
+void CMatRenderContext::JoinRenderScaleformSlot( int slot )
+{
+	(void)slot;
+}
+
+void CMatRenderContext::SetScaleformCursorViewport( int x, int y, int width, int height )
+{
+	(void)x;
+	(void)y;
+	(void)width;
+	(void)height;
+}
+
+void CMatRenderContext::RenderScaleformCursor() {}
+
+void CMatRenderContext::AdvanceAndRenderScaleformSlot( int slot )
+{
+	(void)slot;
+}
+
+void CMatRenderContext::AdvanceAndRenderScaleformCursor() {}
+
+void CMatRenderContext::PanoramaRunFrame( int slot )
+{
+	(void)slot;
+}
+
+void CMatRenderContext::PanoramaRenderFrame( int slot )
+{
+	(void)slot;
+}
+
 void CMatRenderContext::PrintfVA( char *format, va_list args )
 {
 	g_pShaderAPI->PrintfVA( format, args );
 }
 
-void CMatRenderContext::Printf( const char *format, ... )
+void CMatRenderContext::Printf( char *format, ... )
 {
 	va_list args;
 	va_start( args, format );
-	PrintfVA( const_cast<char *>( format ), args );
+	PrintfVA( format, args );
 	va_end( args );
 }
 

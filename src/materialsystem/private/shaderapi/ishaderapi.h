@@ -118,6 +118,31 @@ struct ShaderRasterState_t
 
 
 //-----------------------------------------------------------------------------
+// 2019 defines this in public/shaderapi/ishaderapi.h, which this header shadows for the
+// materialsystem module. ShaderStencilOp_t/ShaderStencilFunc_t come from ishadershadow.h.
+//-----------------------------------------------------------------------------
+struct ShaderStencilState_t
+{
+	bool m_bEnable;
+	ShaderStencilOp_t m_FailOp;
+	ShaderStencilOp_t m_ZFailOp;
+	ShaderStencilOp_t m_PassOp;
+	ShaderStencilFunc_t m_CompareFunc;
+	int m_nReferenceValue;
+	uint32 m_nTestMask;
+	uint32 m_nWriteMask;
+
+	ShaderStencilState_t()
+	{
+		m_bEnable = false;
+		m_PassOp = m_FailOp = m_ZFailOp = SHADER_STENCILOP_KEEP;
+		m_CompareFunc = SHADER_STENCILFUNC_ALWAYS;
+		m_nReferenceValue = 0;
+		m_nTestMask = m_nWriteMask = 0xFFFFFFFF;
+	}
+};
+
+//-----------------------------------------------------------------------------
 // Used for occlusion queries
 //-----------------------------------------------------------------------------
 DECLARE_POINTER_HANDLE( ShaderAPIOcclusionQuery_t );

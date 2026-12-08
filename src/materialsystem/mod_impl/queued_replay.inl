@@ -11,12 +11,14 @@ void ReplayPacket( const PacketHeader &header, void *immediate )
 		context.method( Read<type>( header ) ); \
 		break;
 #define Q_ARG( tag, method, type ) Q_VALUE( tag, method, type, unused )
+#define Q_OURS( tag, method, type, field ) Q_VALUE( tag, method, type, field )
 #define Q_EMPTY( tag, method ) \
 	case Tag::tag:             \
 		context.method();      \
 		break;
 #include "queued_setters.inl"
 #undef Q_EMPTY
+#undef Q_OURS
 #undef Q_ARG
 #undef Q_VALUE
 	case Tag::BeginFrame:
@@ -262,12 +264,24 @@ void ReplayPacket( const PacketHeader &header, void *immediate )
 	case Tag::AmbientCube:
 		context.SetAmbientLightCube( static_cast<Vector4D *>( const_cast<void *>( Read<FrameSpan>( header ).data ) ) );
 		break;
-	case Tag::LocalLight:
+	case Tag::Lights:
 	{
-		const auto &p = Read<packet::Light>( header );
-		context.SetLight( p.index, *static_cast<const LightDesc_t *>( p.description.data ) );
+		const auto &p = Read<packet::Lights>( header );
+		context.SetLights( p.count, static_cast<const LightDesc_t *>( p.descriptions.data ) );
 		break;
 	}
+	case Tag::LightingState:
+		context.SetLightingState( Read<packet::LightingState>( header ).state );
+		break;
+	case Tag::CascadedShadowMappingState:
+	{
+		const auto &p = Read<packet::CascadedShadowMapping>( header );
+		context.SetCascadedShadowMappingState( p.state, p.atlas );
+		break;
+	}
+	case Tag::StencilState:
+		context.SetStencilState( Read<ShaderStencilState_t>( header ) );
+		break;
 	case Tag::DisableLocalLights:
 		context.DisableAllLocalLights();
 		break;
@@ -284,13 +298,16 @@ void ReplayPacket( const PacketHeader &header, void *immediate )
 		break;
 	}
 	case Tag::DepthOverride:
+	{
+		const auto &p = Read<packet::DepthOverride>( header );
+		context.OverrideDepthEnable( p.enabled, p.write, p.test );
+		break;
+	}
 	case Tag::AlphaOverride:
 	case Tag::ColorOverride:
 	{
 		const auto &p = Read<packet::Override>( header );
-		if ( header.tag == Tag::DepthOverride )
-			context.OverrideDepthEnable( p.enabled, p.value );
-		else if ( header.tag == Tag::AlphaOverride )
+		if ( header.tag == Tag::AlphaOverride )
 			context.OverrideAlphaWriteEnable( p.enabled, p.value );
 		else
 			context.OverrideColorWriteEnable( p.enabled, p.value );
@@ -298,10 +315,19 @@ void ReplayPacket( const PacketHeader &header, void *immediate )
 	}
 	case Tag::Scissor:
 	{
-		const auto &p = Read<Scissor>( header );
+		const auto &p = Read<packet::ScissorRect>( header );
 		context.SetScissorRect( p.left, p.top, p.right, p.bottom, p.enabled );
 		break;
 	}
+	case Tag::PushScissor:
+	{
+		const auto &p = Read<packet::ScissorRect>( header );
+		context.PushScissorRect( p.left, p.top, p.right, p.bottom );
+		break;
+	}
+	case Tag::PopScissor:
+		context.PopScissorRect();
+		break;
 	case Tag::DepthBias:
 	{
 		const auto &p = Read<packet::Range>( header );
@@ -410,6 +436,7 @@ void ReplayPacket( const PacketHeader &header, void *immediate )
 	case Tag::BindBatch:
 	case Tag::DrawBatch:
 	case Tag::EndBatch:
+	case Tag::DrawInstances:
 		ReplayGeometryPacket( header, context );
 		break;
 	default:
