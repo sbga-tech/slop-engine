@@ -1898,7 +1898,7 @@ struct studiomeshgroup_t
 	OptimizedModel::StripHeader_t	*m_pStripData;
 	unsigned short	*m_pGroupIndexToMeshIndex;
 	int				m_NumVertices;
-	int				*m_pUniqueTris;		// for performance measurements
+	int				*m_pUniqueFaces;	// for performance measurements
 	unsigned short	*m_pIndices;
 	unsigned short	*m_pTopologyIndices;
 	bool			m_MeshNeedsRestore;
