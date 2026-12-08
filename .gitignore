@@ -2,6 +2,7 @@
 /.slop/
 /.wt/
 /.tmp/
+/RULES.md
 
 # published binaries
 /game/**/*.dll
