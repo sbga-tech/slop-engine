@@ -5,8 +5,8 @@
 
 #include "cbase.h"
 
-#include "NextBotInterface.h"
-#include "NextBotComponentInterface.h"
+#include "nextbotinterface.h"
+#include "nextbotcomponentinterface.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"

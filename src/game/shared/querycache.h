@@ -27,7 +27,8 @@ enum EQueryType_t
 {
 	EQUERY_INVALID = 0,									// an invalid or unused entry
 	EQUERY_TRACELINE,
-	EQUERY_ENTITY_LOS_CHECK,
+	EQUERY_ENTITY_LOS_CHECK,							// a line-of-sight test between the exact specified points on the given entities
+	EQUERY_ENTITY_LOS_CHECK_EXCLUDE_DESTINATION,		// a rough line-of-sight test which excludes the destination entity itself
 
 };
 
@@ -35,6 +36,7 @@ enum EEntityOffsetMode_t
 {
 	EOFFSET_MODE_WORLDSPACE_CENTER,
 	EOFFSET_MODE_EYEPOSITION,
+	EOFFSET_MODE_EYE_OR_DEATH_POSITION,						// Use eye position if alive, death position if dead
 	EOFFSET_MODE_NONE,										// nop
 };
 
@@ -75,7 +77,7 @@ struct QueryCacheEntry_t
 
 };
 
-
+void CalculateOffsettedPosition( const CBaseEntity *pEntity, EEntityOffsetMode_t nMode, Vector *pVecOut );
 
 bool IsLineOfSightBetweenTwoEntitiesClear( CBaseEntity *pSrcEntity,
 										   EEntityOffsetMode_t nSrcOffsetMode,
@@ -85,7 +87,8 @@ bool IsLineOfSightBetweenTwoEntitiesClear( CBaseEntity *pSrcEntity,
 										   int nCollisionGroup,
 										   unsigned int nTraceMask,
 										   ShouldHitFunc_t pTraceFilterCallback,
-										   float flMinimumUpdateInterval = 0.2
+										   float flMinimumUpdateInterval = 0.2,
+										   bool bSkipDestinationEntity = false			// If true, when a trace hits the destination entity, we still report the line of sight as clear.  If false, the trace must not hit anything that passes the trace filter.
 	);
 
 

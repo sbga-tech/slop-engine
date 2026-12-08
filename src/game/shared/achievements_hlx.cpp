@@ -11,7 +11,6 @@
 // this gets compiled in for HL2 + Ep(X) only
 #if ( defined( HL2_DLL ) || defined( HL2_EPISODIC ) ) && ( !defined ( PORTAL ) )
 
-#include "matchmaking/imatchframework.h"
 #include "baseachievement.h"
 #include "prop_combine_ball.h"
 #include "combine_mine.h"

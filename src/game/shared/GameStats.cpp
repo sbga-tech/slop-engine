@@ -7,13 +7,12 @@
 #include "cbase.h"
 
 #include "igamesystem.h"
-#include "GameStats.h"
+#include "gamestats.h"
 #include "tier1/utlstring.h"
 #include "filesystem.h"
 #include "tier1/utlbuffer.h"
 #include "fmtstr.h"
 #include "tier2/tier2.h"
-#include "tier0/cpumonitoring.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 
 #ifndef DEDICATED
@@ -22,7 +21,6 @@
 
 #include "tier1/utldict.h"
 #include "tier0/icommandline.h"
-#include "tier0/perfstats.h"
 #include <time.h>
 #ifdef GAME_DLL
 #include "vehicle_base.h"
@@ -34,7 +32,7 @@
 #include "voice_status.h"
 extern const ConVar *sv_cheats;
 #ifndef NO_STEAM
-#include "steamworks_gamestats_client.h"
+#include "steamworks_gamestats.h"
 #endif
 #include "materialsystem/materialsystem_config.h"
 #endif
@@ -45,7 +43,6 @@ extern const ConVar *sv_cheats;
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
-
 
 
 #define GAMESTATS_LOG_FILE "gamestats.log"
@@ -96,10 +93,7 @@ public:
 	void AllocData()
 	{
 		FreeData();
-		char buffer[ 128 ];
-		Q_snprintf( buffer, sizeof( buffer ), "gamestats_" );
-		UTIL_GetModDir( buffer + 10, sizeof( buffer ) - 10 );
-		m_pKVData = new KeyValues( buffer );
+		m_pKVData = new KeyValues( "gamestats" );
 	}
 	void FreeData()
 	{
@@ -146,25 +140,11 @@ public:
 	StatsBufferRecord_t m_StatsBuffer[STATS_WINDOW_SIZE];
 	bool m_bBufferFull;
 	int m_nWriteIndex;
-	double m_flLastRealTime;
-	double m_flLastSampleTime;
+	float m_flLastRealTime;
+	float m_flLastSampleTime;
 	float m_flTotalTimeInLevels;
 	int m_iNumLevels;
 	bool m_bDidVoiceChat;	// Did the player use voice chat at ALL this map?
-
-	// Track how often the CPU is reported as running at full speed (above kCPUMonitoringWarning1),
-	// medium speed (above kCPUMonitoringWarning2) or low speed (other).
-	int m_nCPUUnthrottledCount;
-	int m_nCPUThrottle1Count;
-	int m_nCPUThrottle2Count;
-	// Track when we last received data.
-	double m_lastCPUFrequencyTimestamp;
-
-	// Generate a buffer that will keep trailing observations prior to adding them to the main m_StatsBuffer array
-	StatsBufferRecord_t m_TrailingStatsBuffer[STATS_TRAILING_WINDOW_SIZE];
-	int m_nTrailingWriteIndex;
-	int m_nTrailingSamplesWritten;	
-	
 
 	template<class T> T AverageStat( T StatsBufferRecord_t::*field ) const
 	{
@@ -172,7 +152,7 @@ public:
 		int iMax = m_bBufferFull ? ARRAYSIZE( m_StatsBuffer ) : m_nWriteIndex;
 		for( int i = 0; i < iMax; i++ )
 			sum += m_StatsBuffer[i].*field;
-		return sum / iMax;
+		return sum / STATS_WINDOW_SIZE;
 	}
 
 	template<class T> T MaxStat( T StatsBufferRecord_t::*field ) const
@@ -193,45 +173,6 @@ public:
 		return minsofar;
 	}
 
-	template<class T> T StdDevStat( T StatsBufferRecord_t::*field, T average ) const
-	{
-		T flDeviationsquared = 0;
-		int iMax = m_bBufferFull ? ARRAYSIZE( m_StatsBuffer ) : m_nWriteIndex;
-
-		// Compute std deviation
-		for (int i = 0; i < iMax; i++)
-		{
-			T val = m_StatsBuffer[i].*field - average;
-			flDeviationsquared += (val * val);
-		}
-
-		return ( ( iMax > 1 ) ? sqrt( (flDeviationsquared / T(iMax - 1) ) ) : 0 );
-	}
-
-	void SortFramerate()
-	{
-		int iMax = ( ( m_bBufferFull ) ? ARRAYSIZE( m_StatsBuffer ) : m_nWriteIndex ) - 1;
-
-		// Sort members of m_StatsBuffer
-		std::sort(&m_StatsBuffer[0],&m_StatsBuffer[iMax]);
-	}
-
-	float PercentileFramerate( int nPercent )  const
-	{
-	    int iMax = ( ( m_bBufferFull ) ? ARRAYSIZE( m_StatsBuffer ) : m_nWriteIndex ) - 1;
-
-		// Return the first or last member if nPercent is out of bounds
-		if ( nPercent >= 100 )
-			return m_StatsBuffer[iMax].m_flFrameRate;
-		if ( nPercent <= 0 )
-			return m_StatsBuffer[0].m_flFrameRate;
-
-		// Otherwise determine the desired index and return its field.	
-		// NOTE: nPercent = 50 is close to (but is NEVER) the median - special code would be needed to handle odd-item arrays, or averaging two elements for even-item arrays.
-		int nIdx = (iMax * nPercent) / 100;
-		return m_StatsBuffer[nIdx].m_flFrameRate;
-	}
-
 	inline void AdvanceIndex( void )
 	{
 		m_nWriteIndex++;
@@ -244,52 +185,16 @@ public:
 
 	void UpdatePerfStats( void )
 	{
-		double flCurTime = Plat_FloatTime();
-
-		if ( ( m_flLastRealTime > 0.0f ) &&
-				( flCurTime > m_flLastRealTime ) )
-		{				
-			float flFps = 1.0 / ( flCurTime - m_flLastRealTime );
-			float flCpuWait = g_PerfStats.m_Slots[ PERF_STATS_SLOT_END_FRAME ].m_PrevFrameTime.GetMillisecondsF();
-			if ( g_pGameRules ) // are we in the game? if not, it's not worth collecting histogram info
-			{
-				uint8 nBin = m_FpsHistory.Update( flFps, flCpuWait );
-				m_FpsHistogram.Update( nBin );
-				for ( int nEvent = 0; nEvent < PERF_STATS_EVENT_COUNT; ++nEvent )
-				{
-					m_FpsHistogramGame[ nEvent ].Update( nBin );
-				}
-			}
-
-			m_TrailingStatsBuffer[m_nTrailingWriteIndex].m_flFrameRate = flFps;
-
-			m_nTrailingWriteIndex++;
-			if ( m_nTrailingWriteIndex == STATS_TRAILING_WINDOW_SIZE )
-				m_nTrailingWriteIndex = 0;
-				
-			if ( m_nTrailingSamplesWritten < STATS_TRAILING_WINDOW_SIZE )
-				m_nTrailingSamplesWritten++;
-		}
-
-		if ( ( m_flLastSampleTime >= 0.0f ) && 
+		float flCurTime = Plat_FloatTime();
+		if (
+			( m_flLastSampleTime == -1 ) || 
 			( flCurTime - m_flLastSampleTime >= STATS_RECORD_INTERVAL ) )
 		{
 			if ( ( m_flLastRealTime > 0 ) && ( flCurTime > m_flLastRealTime ) )
 			{
-			
+				float flFrameRate = 1.0 / ( flCurTime - m_flLastRealTime );
 				StatsBufferRecord_t &stat = m_StatsBuffer[m_nWriteIndex];
-
-				float flSumFrameRate = 0;
-				for ( int i = 0; i < m_nTrailingSamplesWritten; i++ )
-				{
-					flSumFrameRate += m_TrailingStatsBuffer[i].m_flFrameRate;
-				}
-				float flFrameRate = flSumFrameRate / m_nTrailingSamplesWritten; 
 				stat.m_flFrameRate = flFrameRate;
-
-				m_nTrailingSamplesWritten = 0;
-				m_nTrailingWriteIndex = 0;
-
 #ifdef CLIENT_DLL
 				// The stat system isn't designed to handle split screen players. Until it get's 
 				// redesigned, let's take the first player's split screen ping, since all other stats
@@ -303,19 +208,9 @@ public:
 				}
 				stat.m_flServerPing = ping;
 #endif
-
-				stat.m_flMainThreadTimeMS		= g_PerfStats.m_Slots[PERF_STATS_SLOT_MAINTHREAD].m_PrevFrameTime.GetMillisecondsF();
-				stat.m_flMainThreadWaitTimeMS	= g_PerfStats.m_Slots[PERF_STATS_SLOT_END_FRAME].m_PrevFrameTime.GetMillisecondsF();
-				stat.m_flRenderThreadTimeMS		= g_PerfStats.m_Slots[PERF_STATS_SLOT_RENDERTHREAD].m_PrevFrameTime.GetMillisecondsF();
-				stat.m_flRenderThreadWaitTimeMS	= g_PerfStats.m_Slots[PERF_STATS_SLOT_FORCE_HARDWARE_SYNC].m_PrevFrameTime.GetMillisecondsF();
-
 				AdvanceIndex();
 				m_flLastSampleTime = flCurTime;
 			}
-		}
-		if ( m_flLastSampleTime == -1 )
-		{
-			m_flLastSampleTime = flCurTime;
 		}
 		m_flLastRealTime = flCurTime;
 
@@ -325,25 +220,6 @@ public:
 			m_bDidVoiceChat |= GetClientVoiceMgr()->IsLocalPlayerSpeaking( FirstValidSplitScreenSlot() );
 		}
 #endif
-
-		const CPUFrequencyResults results = GetCPUFrequencyResults( true );
-		if ( results.m_timeStamp > m_lastCPUFrequencyTimestamp )
-		{
-			m_lastCPUFrequencyTimestamp = results.m_timeStamp;
-			// Increment the appropriate counter for how much the CPU is throttled (if at all)
-			if ( results.m_percentage > kCPUMonitoringWarning1 )
-				++m_nCPUUnthrottledCount;
-			else if ( results.m_percentage > kCPUMonitoringWarning2 )
-				++m_nCPUThrottle1Count;
-			else
-				++m_nCPUThrottle2Count;
-		}
-	}
-
-
-	void FirePerfStatsEvent( PerfStatsEventEnum_t nEvent, int nLookAhead = CFpsHistory::HISTORY_BUF_SIZE, int nLookBack = CFpsHistory::HISTORY_BUF_SIZE )
-	{
-		m_FpsHistogramGame[ nEvent ].Fire( nLookAhead, nLookBack, m_FpsHistory );
 	}
 
 	CUtlString		m_PrevMapName; //used to track "OnMapChange" events
@@ -365,10 +241,6 @@ public:
 	float			m_flPauseStartTime;
 
 	CGamestatsData	*m_pGamestatsData;
-
-	CFpsHistory m_FpsHistory;
-	CFpsHistogram m_FpsHistogram;
-	CFpsSelectiveHistogram m_FpsHistogramGame[ PERF_STATS_EVENT_COUNT ];
 };
 static CBaseGameStats_Driver CBGSDriver;
 
@@ -376,104 +248,6 @@ void UpdatePerfStats( void )
 {
 	CBGSDriver.UpdatePerfStats();
 }
-
-void FirePerfStatsEvent( PerfStatsEventEnum_t nEvent, int nLookAhead, int nLookBack )
-{
-	CBGSDriver.FirePerfStatsEvent( nEvent, nLookAhead, nLookBack );
-}
-
-uint8 CFpsHistory::Update( float flFps, float flCpuWait )
-{
-	uint8 nBin = 0;
-	if ( flFps >= 45 )
-	{
-		if ( flFps >= 90 )
-		{
-			if ( flFps >= 120 )
-			{
-				nBin = FPS_120;
-			}
-			else
-			{
-				nBin = FPS_90;
-			}
-		}
-		else
-		{
-			if ( flFps >= 60 )
-			{
-				nBin = FPS_60;
-			}
-			else
-			{
-				nBin = FPS_45;
-			}
-		}
-	}
-	else
-	{
-		if ( flFps >= 20 )
-		{
-			if ( flFps >= 30 )
-			{
-				nBin = FPS_30;
-			}
-			else
-			{
-				nBin = FPS_20;
-			}
-		}
-		else
-		{
-			if ( flFps >= 10 )
-			{
-				nBin = FPS_10;
-			}
-			else
-			{
-				nBin = FPS_LOW;
-			}
-		}
-	}
-
-	if ( flCpuWait > 0.5f )
-	{
-		nBin |= 0x80;
-	}
-
-	return nBin;
-}
-
-int64 CFpsHistogram::Encode()const
-{
-	uint nMaxBin = 0;
-	for ( int i = 0; i < FPS_BIN_COUNT; ++i )
-	{
-		nMaxBin = Max( nMaxBin, m_nFps[ i ] );
-	}
-
-	if ( nMaxBin == 0 )
-		return 0;
-
-	int64 nEncode = 0;
-	for ( int i = 0; i < FPS_BIN_COUNT / 2; ++i )
-	{
-		nEncode <<= 4;
-		if ( uint nDenominator = m_nFps[ i * 2 ] + m_nFps[ i * 2 + 1 ] )
-		{
-			uint nNormalized = ( 15ll * ( m_nCpuWaits[ i * 2 ] + m_nCpuWaits[ i * 2 + 1 ] ) + nDenominator / 2 ) / nDenominator;
-			nEncode |= nNormalized;
-		}
-	}
-	for ( int i = 0; i < FPS_BIN_COUNT; ++i )
-	{
-		nEncode <<= 6;
-		uint nNormalized = ( ( 0x3Fll * m_nFps[ i ] + nMaxBin / 2 ) / nMaxBin ); // round to nearest
-		nEncode |= nNormalized;
-	}
-	return nEncode;
-}
-
 
 CBaseGameStats_Driver::CBaseGameStats_Driver( void ) :
 	BaseClass( "CGameStats" ),
@@ -493,11 +267,10 @@ CBaseGameStats_Driver::CBaseGameStats_Driver( void ) :
 	m_flLastSampleTime( -1 ),
 	m_flTotalTimeInLevels( 0 ),
 	m_iNumLevels( 0 ),
-	m_bDidVoiceChat( false ),
-	m_nTrailingWriteIndex( 0 ),
-	m_nTrailingSamplesWritten( 0 )
+	m_bDidVoiceChat( false )
+
 {
-	m_szLoadedUserID[0] = 0;
+	m_szLoadedUserID[0] = 0;;
 	m_tLastUpload = 0;
 	m_LastUserCmd.Reset();
 }
@@ -817,7 +590,7 @@ void CBaseGameStats::Event_PlayerConnected( CBasePlayer *pBasePlayer )
 
 void CBaseGameStats::Event_PlayerDisconnected( CBasePlayer *pBasePlayer )
 {
-	StatsLog( "CBaseGameStats::Event_PlayerDisconnected [%s]\n", pBasePlayer->GetPlayerName() );
+	StatsLog( "CBaseGameStats::Event_PlayerDisconnected\n", pBasePlayer->GetPlayerName() );
 }
 
 void CBaseGameStats::Event_PlayerDamage( CBasePlayer *pBasePlayer, const CTakeDamageInfo &info )
@@ -858,12 +631,6 @@ void CBaseGameStats::Event_DecrementPlayerEnteredNoClip( CBasePlayer *pBasePlaye
 void CBaseGameStats::Event_IncrementCountedStatistic( const Vector& vecAbsOrigin, char const *pchStatisticName, float flIncrementAmount )
 {
 	StatsLog( "Incrementing %s by %f at pos (%d, %d, %d)\n", pchStatisticName, flIncrementAmount, (int)vecAbsOrigin.x, (int)vecAbsOrigin.y, (int)vecAbsOrigin.z );
-}
-
-// [dwenger] Needed for CS window-breaking stat
-void CBaseGameStats::Event_WindowShattered( CBasePlayer *pPlayer )
-{
-	StatsLog( "In Event_WindowShattered\n" );
 }
 
 bool CBaseGameStats::UploadStatsFileNOW( void )
@@ -1269,13 +1036,7 @@ void CBaseGameStats_Driver::CollectData( StatSendType_t sendType )
 #else
 	pGamestatsData = m_pGamestatsData;
 #endif
-	Assert( pGamestatsData || //valid stats
-			(!gpGlobals->IsClient() && (sendType == STATSEND_APPSHUTDOWN) && gamestats->ShouldSendDataOnLevelShutdown()) ); //or already sent off stats during level shutdown (now in app shutdown)
-    
-    // If a server is told to send stats on STATSEND_APPSHUTDOWN, we need to check to make sure we still have a valid object.
-	if ( !pGamestatsData )
-		return;
-
+	Assert( pGamestatsData );
 	KeyValues *pKV = pGamestatsData->m_pKVData;
 
 	int iAppID = engine->GetAppID();
@@ -1294,7 +1055,15 @@ void CBaseGameStats_Driver::CollectData( StatSendType_t sendType )
 #endif // CLIENT_DLL
 			if ( !szMap[0] )
 			{
+#ifdef CLIENT_DLL
+				// L4D doesn't have a background.bsp or another pre-game bsp so this broke the default logic here.
+				// This happens when the player is exiting a game session. At this point, the client still have unsent
+				// stats for the last map it played and we want to send that. We are grabbing MapName(), because it has
+				// the name of the last map we just played.
 				Q_FileBase( MapName(), szMap, ARRAYSIZE( szMap ) );
+#else
+				return;
+#endif				
 			}
 
 			KeyValues *pKVMap = new KeyValues( "map" );
@@ -1314,44 +1083,19 @@ void CBaseGameStats_Driver::CollectData( StatSendType_t sendType )
 
 	// add common data
 	pGamestatsData->m_bHaveData |= AddBaseDataForSend( pKV, sendType );
-    
+
 #if defined(CLIENT_DLL) && !defined(NO_STEAM)
-#if !defined( _GAMECONSOLE )
 	// At the end of every map, clients submit their perfdata for the map
-	if ( sendType == STATSEND_LEVELSHUTDOWN && pGamestatsData && pGamestatsData->m_bHaveData )
+	if ( sendType == STATSEND_LEVELSHUTDOWN && pGamestatsData )
 	{
-		// dgoodenough - Remove this for now, since this fails on PS3
-		// PS3_BUILDFIX
-		GetSteamWorksGameStatsClient().AddClientPerfData( pGamestatsData->m_pKVData );
-	}
-	// Time to reset ClientPerfData so we're ready for future recording. We clear the data
-	// whether we submitted or not so that perf data has a clear meaning.
-	ResetData();
-    // The ResetData call realloced m_pGamestatsData. Need to point pGamestatsData to the new m_pGamestatsData !
-    pGamestatsData = m_pGamestatsData;
-#endif
-	if ( sendType == STATSEND_LEVELSHUTDOWN )
-	{
-#if !defined( _GAMECONSOLE )
-		KeyValues *pKVFileStats = new KeyValues( "FileSystemStats" );
-		filesystem->GetVPKFileStatisticsKV( pKVFileStats );
-		GetSteamWorksGameStatsClient().AddVPKLoadStats( pKVFileStats );
-		GetSteamWorksGameStatsClient().AddVPKFileLoadErrorData( pKVFileStats );
-		pKVFileStats->deleteThis();
-		
-		// On Server Disconnect, session is ended later than when a match restarts. This allows ClientPerfData and VPK stats to report properly
-		// Alternately you could place ClientPerfData and VPK in the cs_game_disconnected event, but this event may fire more frequently than we want for CPD/VPK.
-		GetSteamWorksGameStatsClient().EndSession();
-		GetSteamWorksGameStatsClient().ResetServerState();
-#endif
+		GetSteamWorksSGameStatsUploader().AddClientPerfData( pGamestatsData->m_pKVData );
 	}
 #endif
 	// add game-specific data
-	pGamestatsData->m_bHaveData |= gamestats->AddDataForSend( pKV, sendType );
+	pGamestatsData->m_bHaveData |= gamestats->AddDataForSend( pKV, sendType );	
 }
-#ifndef CLIENT_DLL
-ConVar gamestats_file_output_directory( "gamestats_file_output_directory", "", FCVAR_NONE, "When -gamestatsfileoutputonly is specified, file will be emitted here instead of to modpath\n" );
-#endif
+
+
 void CBaseGameStats_Driver::SendData()
 {
 	// if we don't own the data container or there's no valid data, nothing to do
@@ -1362,40 +1106,11 @@ void CBaseGameStats_Driver::SendData()
 	CUtlBuffer buf( 0, 0, CUtlBuffer::TEXT_BUFFER );
 	m_pGamestatsData->m_pKVData->RecursiveSaveToFile( buf, 0 );
 
-#ifdef CLIENT_DLL
-	const bool bOutDirOverriden = false;
-	const char *szOverrideDirectory = NULL;
-#else
-	const bool bOutDirOverriden = gamestats_file_output_directory.GetRawValue().m_StringLength > 1;
-	const char *szOverrideDirectory = gamestats_file_output_directory.GetString();
-#endif
-	if ( CommandLine()->FindParm( "-gamestatsfileoutputonly" ) || bOutDirOverriden )
+	if ( CommandLine()->FindParm( "-gamestatsfileoutputonly" ) )
 	{
 		// write file for debugging
-		if ( !bOutDirOverriden ) // if there isn't an override path, put it in the game dir.
-		{
-			const char szFileName[] = "gamestats.dat";
-			filesystem->WriteFile( szFileName, GAMESTATS_PATHID, buf );
-		}
-		else
-		{
-			char szPathName[MAX_PATH] = {0};
-			V_strncat( szPathName, szOverrideDirectory, MAX_PATH );
-			V_AppendSlash( szPathName, MAX_PATH );
-			int pathLen = V_strlen( szPathName );
-			
-			char szFileName[MAX_PATH] = {0};
-			struct tm timeinfo;
-			Plat_GetLocalTime( &timeinfo );
-			int fileLen = V_snprintf( szFileName, MAX_PATH, "%s__%2d_%3d_%2d_%2d_%2d.txt", s_szPseudoUniqueID, 
-				timeinfo.tm_year % 100, timeinfo.tm_yday, timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec );
-
-			Assert( pathLen + fileLen < MAX_PATH );	fileLen;
-
-			V_strncat( szPathName + pathLen, szFileName, MAX_PATH - pathLen );
-
-			filesystem->WriteFile( szPathName, NULL, buf );
-		}
+		const char szFileName[] = "gamestats.dat";
+		filesystem->WriteFile( szFileName, GAMESTATS_PATHID, buf );
 	}
 	else
 	{
@@ -1432,81 +1147,17 @@ bool CBaseGameStats_Driver::AddBaseDataForSend( KeyValues *pKV, StatSendType_t s
 		{
 			// add perf data
 			KeyValues *pKVPerf = new KeyValues( "perfdata" );
-
-			SortFramerate();
-
 			float flAverageFrameRate = AverageStat( &StatsBufferRecord_t::m_flFrameRate );
-			float flMinFrameRate =	PercentileFramerate( 20 ); 
-			float flMaxFrameRate =	PercentileFramerate( 80 ); 
-			float flStandardDeviationFrameRate = StdDevStat( &StatsBufferRecord_t::m_flFrameRate, flAverageFrameRate );
+			float flMinFrameRate = MinStat( &StatsBufferRecord_t::m_flFrameRate );
+			float flMaxFrameRate = MaxStat( &StatsBufferRecord_t::m_flFrameRate );
 
 			pKVPerf->SetFloat( "AvgFPS", flAverageFrameRate );
 			pKVPerf->SetFloat( "MinFPS", flMinFrameRate );
 			pKVPerf->SetFloat( "MaxFPS", flMaxFrameRate );
-			pKVPerf->SetFloat( "StdDevFPS", flStandardDeviationFrameRate );
-			// if encoded histogram is 0, it just means we have no samples, so we don't really need to report it (save on bandwidth)
-			if ( uint64 nHist = m_FpsHistogram.Encode() )
-			{
-				pKVPerf->SetUint64( "FrameHistAll", nHist );
-			}
-			if ( uint64 nHistSmoke = m_FpsHistogramGame[ PERF_STATS_SMOKE ].Encode() )
-			{
-				pKVPerf->SetUint64( "FrameHistGame1", nHistSmoke );
-			}
-			if ( uint64 nHistBullet = m_FpsHistogramGame[ PERF_STATS_BULLET ].Encode() )
-			{
-				pKVPerf->SetUint64( "FrameHistGame2", nHistBullet );
-			}
-			if ( uint64 nHistPlayer = m_FpsHistogramGame[ PERF_STATS_PLAYER ].Encode() )
-			{
-				pKVPerf->SetUint64( "FrameHistGame3", nHistPlayer );
-			}
-			if ( uint64 nHistPlayerSpawn = m_FpsHistogramGame[ PERF_STATS_PLAYER_SPAWN ].Encode() )
-			{
-				pKVPerf->SetUint64( "FrameHistGame4", nHistPlayerSpawn );
-			}
-			m_FpsHistogram.Reset();
-			m_FpsHistogramGame[ PERF_STATS_SMOKE ].Reset();
-			m_FpsHistogramGame[ PERF_STATS_BULLET ].Reset();
-			m_FpsHistogramGame[ PERF_STATS_PLAYER ].Reset();
-			m_FpsHistogramGame[ PERF_STATS_PLAYER_SPAWN ].Reset();
 
 			// Determine the min/avg/max Server Ping and store the results 
 			float flAverageServerPing = AverageStat( &StatsBufferRecord_t::m_flServerPing );
 			pKVPerf->SetFloat( "AvgServerPing", flAverageServerPing );
-
-			// Avg/StdDev main thread time
-			float flAvgMainThreadTime = AverageStat( &StatsBufferRecord_t::m_flMainThreadTimeMS );
-			float flStdDevMainThreadTime = StdDevStat( &StatsBufferRecord_t::m_flMainThreadTimeMS, flAvgMainThreadTime );
-			pKVPerf->SetFloat( "AvgMainThreadTime", flAvgMainThreadTime );
-			pKVPerf->SetFloat( "StdDevMainThreadTime", flStdDevMainThreadTime );
-
-			// Avg/StdDev main thread wait time (time waiting for the render thread)
-			float flAvgMainThreadWaitTime = AverageStat( &StatsBufferRecord_t::m_flMainThreadWaitTimeMS );
-			float flStdDevMainThreadWaitTime = StdDevStat( &StatsBufferRecord_t::m_flMainThreadWaitTimeMS, flAvgMainThreadWaitTime );
-			pKVPerf->SetFloat( "AvgMainThreadWaitTime", flAvgMainThreadWaitTime );
-			pKVPerf->SetFloat( "StdDevMainThreadWaitTime", flStdDevMainThreadWaitTime );
-
-			// Avg/StdDev render thread time
-			float flAvgRenderThreadTime = AverageStat( &StatsBufferRecord_t::m_flRenderThreadTimeMS );
-			float flStdDevRenderThreadTime = StdDevStat( &StatsBufferRecord_t::m_flRenderThreadTimeMS, flAvgRenderThreadTime );
-			pKVPerf->SetFloat( "AvgRenderThreadTime", flAvgRenderThreadTime );
-			pKVPerf->SetFloat( "StdDevRenderThreadTime", flStdDevRenderThreadTime );
-
-			// Avg/StdDev render thread wait time (time waiting for the gpu, ForceHardwareSync)
-			float flAvgRenderThreadWaitTime = AverageStat( &StatsBufferRecord_t::m_flRenderThreadWaitTimeMS );
-			float flStdDevRenderThreadWaitTime = StdDevStat( &StatsBufferRecord_t::m_flRenderThreadWaitTimeMS, flAvgRenderThreadWaitTime );
-			pKVPerf->SetFloat( "AvgRenderThreadWaitTime", flAvgRenderThreadWaitTime );
-			pKVPerf->SetFloat( "StdDevRenderThreadWaitTime", flStdDevRenderThreadWaitTime );
-
-			int nCPUThrottlingSamples = m_nCPUUnthrottledCount + m_nCPUThrottle1Count + m_nCPUThrottle2Count;
-			if ( nCPUThrottlingSamples )
-			{
-				float fThrottledToLevel1 = m_nCPUThrottle1Count * 100.0f / nCPUThrottlingSamples;
-				float fThrottledToLevel2 = m_nCPUThrottle2Count * 100.0f / nCPUThrottlingSamples;
-				pKVPerf->SetFloat( "PercentageCPUThrottledToLevel1", fThrottledToLevel1 );
-				pKVPerf->SetFloat( "PercentageCPUThrottledToLevel2", fThrottledToLevel2 );
-			}
 
 			pKV->AddSubKey( pKVPerf );
 		}
@@ -1537,24 +1188,20 @@ bool CBaseGameStats_Driver::AddBaseDataForSend( KeyValues *pKV, StatSendType_t s
 			pKV->SetBool( "WindowedNoBorder", config.NoWindowBorder() );
 		}
 
-		// We want to know if a user is running with cheats on so that we can filter out their data
-		// depending on what we're looking for.
-		if ( NULL != sv_cheats  )
+		// We need to filter out client side dev work from playtest work for the stat reporting.
+		// The simplest way is to check for sv_cheats, since we also do NOT want client stat reports
+		// where the player has cheated.
+		if ( NULL != sv_cheats && false == sv_cheats->GetBool() )
 		{
-			pKV->SetInt( "Cheats", sv_cheats->GetInt() );			
+			int mapTime = gpGlobals->realtime - m_flLevelStartTime;
+			const int IdleTimeLimit = 14400; // 4 hours 
+			if ( mapTime < IdleTimeLimit )
+				pKV->SetInt( "MapTime", mapTime );
 		}
 
-		
-		int mapTime = gpGlobals->realtime - m_flLevelStartTime;
-		pKV->SetInt( "MapTime", mapTime );
-
-		// reset buffer for next level. This is also done by ResetData().
+		// reset buffer for next level
 		m_bBufferFull = false;
 		m_nWriteIndex = 0;
-		// Reset last realtime timestamp so that we don't compute the fps 
-		// the first time we re-enter UpdatePerfStats
-		m_flLastRealTime	= -1.0f;
-		m_flLastSampleTime	= -1.0f;
 
 		return bSend;
 #endif
@@ -1585,13 +1232,6 @@ void CBaseGameStats_Driver::ResetData()
 	m_nWriteIndex = 0;
 	m_bDidVoiceChat = false;
 
-	// Reset the CPU throttling statistics.
-	m_nCPUUnthrottledCount = 0;
-	m_nCPUThrottle1Count = 0;
-	m_nCPUThrottle2Count = 0;
-	// Track when we last received data.
-	m_lastCPUFrequencyTimestamp = 0.0;
-
 	m_pGamestatsData = new CGamestatsData();
 	KeyValues *pKV = m_pGamestatsData->m_pKVData;
 	pKV->SetInt( "IsPc", IsPC() );
@@ -1599,14 +1239,10 @@ void CBaseGameStats_Driver::ResetData()
 	pKV->SetString( "srcid", s_szPseudoUniqueID );
 
 #ifdef CLIENT_DLL
-	const CPUInformation &cpu = GetCPUInformation();
+	const CPUInformation &cpu = *GetCPUInformation();
 	OverWriteCharsWeHate( cpu.m_szProcessorID );
 	pKV->SetString( "CPUID", cpu.m_szProcessorID );
 	pKV->SetFloat( "CPUGhz", cpu.m_Speed * ( 1.0 / 1.0e9 ) );
-	pKV->SetUint64( "CPUModel", cpu.m_nModel );
-	pKV->SetUint64( "CPUFeatures0", cpu.m_nFeatures[ 0 ] );
-	pKV->SetUint64( "CPUFeatures1", cpu.m_nFeatures[ 1 ] );
-	pKV->SetUint64( "CPUFeatures2", cpu.m_nFeatures[ 2 ] );
 	pKV->SetInt( "NumCores", cpu.m_nPhysicalProcessors );
 
 	MaterialAdapterInfo_t gpu;
@@ -1897,4 +1533,3 @@ void CPointGamestatsCounter::InputDisable( inputdata_t &inputdata )
 }
 
 #endif // GAME_DLL
-

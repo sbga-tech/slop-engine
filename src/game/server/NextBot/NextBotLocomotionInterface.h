@@ -6,7 +6,7 @@
 #ifndef _NEXT_BOT_LOCOMOTION_INTERFACE_H_
 #define _NEXT_BOT_LOCOMOTION_INTERFACE_H_
 
-#include "NextBotComponentInterface.h"
+#include "nextbotcomponentinterface.h"
 
 class Path;
 class INextBot;
@@ -87,9 +87,6 @@ public:
 	//
 	// Locomotion information
 	//
-	virtual bool IsAbleToJumpAcrossGaps( void ) const;		// return true if this bot can jump across gaps in its path
-	virtual bool IsAbleToClimb( void ) const;				// return true if this bot can climb arbitrary geometry it encounters
-
 	virtual const Vector &GetFeet( void ) const;			// return position of "feet" - the driving point where the bot contacts the ground
 
 	virtual float GetStepHeight( void ) const;				// if delta Z is greater than this, we have to jump to get up
@@ -98,9 +95,6 @@ public:
 
 	virtual float GetRunSpeed( void ) const;				// get maximum running speed
 	virtual float GetWalkSpeed( void ) const;				// get maximum walking speed
-
-	virtual float GetMaxAcceleration( void ) const;			// return maximum acceleration of locomotor
-	virtual float GetMaxDeceleration( void ) const;			// return maximum deceleration of locomotor
 
 	virtual const Vector &GetVelocity( void ) const;		// return current world space velocity
 	virtual float GetSpeed( void ) const;					// return current world space speed (magnitude of velocity)
@@ -143,12 +137,12 @@ public:
 	virtual void ClearStuckStatus( const char *reason = "" );	// reset stuck status to un-stuck
 
 	virtual bool IsAttemptingToMove( void ) const;	// return true if we have tried to Approach() or DriveTo() very recently
+	virtual const Vector &GetLastApproachPosition( void ) const;	// return the last (composited) position this locomotor was asked to Approach()
 
 	void TraceHull( const Vector& start, const Vector& end, const Vector &mins, const Vector &maxs, unsigned int fMask, ITraceFilter *pFilter, trace_t *pTrace ) const;
 
 protected:
 	virtual void AdjustPosture( const Vector &moveGoal );
-	virtual void StuckMonitor( void );
 
 private:
 	Vector m_motionVector;
@@ -161,18 +155,14 @@ private:
 	IntervalTimer m_stuckTimer;						// how long we've been stuck
 	CountdownTimer m_stillStuckTimer;				// for resending stuck events
 	Vector m_stuckPos;								// where we got stuck
+	void StuckMonitor( void );
 	IntervalTimer m_moveRequestTimer;
+	Vector m_lastApproachPos;
 };
 
-
-inline bool ILocomotion::IsAbleToJumpAcrossGaps( void ) const
+inline const Vector &ILocomotion::GetLastApproachPosition( void ) const
 {
-	return true;
-}
-
-inline bool ILocomotion::IsAbleToClimb( void ) const
-{
-	return true;
+	return m_lastApproachPos;
 }
 
 inline bool ILocomotion::IsAttemptingToMove( void ) const
@@ -280,16 +270,6 @@ inline float ILocomotion::GetWalkSpeed( void ) const
 	return 0.0f;
 }
 
-inline float ILocomotion::GetMaxAcceleration( void ) const
-{
-	return 0.0f;
-}
-
-inline float ILocomotion::GetMaxDeceleration( void ) const
-{
-	return 0.0f;
-}
-
 inline const Vector &ILocomotion::GetVelocity( void ) const
 {
 	return vec3_origin;
@@ -303,6 +283,11 @@ inline float ILocomotion::GetSpeed( void ) const
 inline const Vector & ILocomotion::GetMotionVector( void ) const
 {
 	return m_motionVector;
+}
+
+inline bool ILocomotion::IsAreaTraversable( const CNavArea *baseArea ) const
+{ 
+	return true;
 }
 
 inline float ILocomotion::GetTraversableSlopeLimit( void ) const	

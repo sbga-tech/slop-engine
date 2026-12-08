@@ -70,11 +70,6 @@ public:
 		}
 		m_masterSequence = src.m_masterSequence;
 		m_masterCycle = src.m_masterCycle;
-
-		for( int i=0; i<MAXSTUDIOPOSEPARAM; i++ )
-		{
-			m_flPoseParameters[i] = src.m_flPoseParameters[i];
-		}
 	}
 
 	void Clear()
@@ -90,11 +85,6 @@ public:
 		for( int layerIndex = 0; layerIndex < MAX_LAYER_RECORDS; ++layerIndex )
 		{
 			m_layerRecords[layerIndex].Clear();
-		}
-
-		for( int i=0; i<MAXSTUDIOPOSEPARAM; i++ )
-		{
-			m_flPoseParameters[i] = 0;
 		}
 	}
 
@@ -113,8 +103,6 @@ public:
 	LayerRecord				m_layerRecords[MAX_LAYER_RECORDS];
 	int						m_masterSequence;
 	float					m_masterCycle;
-
-	float					m_flPoseParameters[MAXSTUDIOPOSEPARAM];
 };
 
 typedef CUtlFixedLinkedList< LagRecord > LagRecordList;

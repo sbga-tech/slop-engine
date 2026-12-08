@@ -13,7 +13,7 @@
 #pragma once
 #endif
 
-#include "ai_hull.h"	// For num hulls
+#include "ai_hull.h"	// for num hulls
 
 enum Link_Info_t
 {
@@ -21,11 +21,8 @@ enum Link_Info_t
 	bits_LINK_OFF				=	0x02,		// This link has been turned off
 	bits_LINK_PRECISE_MOVEMENT	=	0x04,		// This link requires precise movement near it (for moving through doors for NPCs w/ sloppy movement)
 	bits_PREFER_AVOID			=	0x08,		// This link has been marked as to prefer not to use it
-	bits_LINK_ASW_BASHABLE		=   0x10,		// This link is marked as blocked by a door that certain NPCs can break down
 };
 
-// for most purposes a bashable door link is considered impassable (only special case NPCs can break them down and they
-// need custom behaviors)
 
 //=============================================================================
 //	>> CAI_Link
@@ -41,7 +38,7 @@ public:
 	short	m_iSrcID;							// the node that 'owns' this link
 	short	m_iDestID;							// the node on the other end of the link. 
 	
-	inline int	DestNodeID( int srcID );			// Given the source node ID, returns the destination ID
+	int		DestNodeID( int srcID );			// Given the source node ID, returns the destination ID
 
 	byte 	m_iAcceptedMoveTypes[NUM_HULLS];	// Capability_T of motions acceptable for each hull type
 
@@ -56,18 +53,5 @@ private:
 	friend class CAI_Network;
 	CAI_Link(void);
 };
-
-
-//-----------------------------------------------------------------------------
-// Purpose:	Given the source node ID, returns the destination ID
-// Input  :
-// Output :
-//-----------------------------------------------------------------------------	
-inline int	CAI_Link::DestNodeID(int srcID)
-{
-	// hardware op for ( srcID==m_iSrcID ? m_iDestID : m_iSrcID )
-	return ieqsel( srcID, m_iSrcID, m_iDestID, m_iSrcID ); 
-}
-
 
 #endif // AI_LINK_H

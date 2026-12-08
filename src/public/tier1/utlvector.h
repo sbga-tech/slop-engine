@@ -72,6 +72,9 @@ public:
 	// Copy the array.
 	CUtlVector<T, A>& operator=( const CUtlVector<T, A> &other );
 
+	// L4D2's name for Count(); only the L4D2 game code uses it
+	int Size() const { return Count(); }
+
 	// element access
 	T& operator[]( int i );
 	const T& operator[]( int i ) const;

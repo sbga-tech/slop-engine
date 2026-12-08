@@ -6,12 +6,14 @@
 
 #include "cbase.h"
 
-#include "NextBotChasePath.h"
+#include "nextbotchasepath.h"
 #include "tier1/fmtstr.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+
+ConVar DirectChaseNavCheck( "nb_direct_chase_nav_check", "1", FCVAR_GAMEDLL | FCVAR_CHEAT, "Set to zero to stop bots that use the direct chase path follower from performing a 2D check through the nav to validate a direct chase." );
 
 //----------------------------------------------------------------------------------------------
 /**
@@ -77,8 +79,6 @@ Vector ChasePath::PredictSubjectPosition( INextBot *bot, CBaseEntity *subject ) 
 
 	// don't lead over cliffs
 	CNavArea *leadArea = NULL;
-
-#ifdef NEED_GPGLOBALS_SERVERCOUNT_TO_DO_THIS
 	CBaseCombatCharacter *pBCC = subject->MyCombatCharacterPointer();
 	if ( pBCC && CloseEnough( pathTarget, subjectPos, 3.0 ) )
 	{
@@ -133,11 +133,7 @@ Vector ChasePath::PredictSubjectPosition( INextBot *bot, CBaseEntity *subject ) 
 			}
 		}
 	}
-#else
-	leadArea = TheNavMesh->GetNearestNavArea( pathTarget );
-#endif
-
-
+	
 	if ( !leadArea || leadArea->GetZ( pathTarget.x, pathTarget.y ) < pathTarget.z - mover->GetMaxJumpHeight() )
 	{
 		// would fall off a cliff

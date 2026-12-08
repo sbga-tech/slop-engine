@@ -6,7 +6,7 @@
 #ifndef _NEXT_BOT_PLAYER_BODY_H_
 #define _NEXT_BOT_PLAYER_BODY_H_
 
-#include "NextBotBodyInterface.h"
+#include "nextbotbodyinterface.h"
 
 
 //----------------------------------------------------------------------------------------------------------------
@@ -67,13 +67,17 @@ public:
 								 LookAtPriorityType priority = BORING, 
 								 float duration = 0.0f,
 								 INextBotReply *replyWhenAimed = NULL,
-								 const char *reason = NULL );		// aim the bot's head towards the given goal
+								 const char *reason = NULL,
+								 bool bWaitForSteady = true,
+								 float flEaseInTime = 0.25f );		// aim the bot's head towards the given goal
 
 	virtual void AimHeadTowards( CBaseEntity *subject,
 								 LookAtPriorityType priority = BORING, 
 								 float duration = 0.0f,
 								 INextBotReply *replyWhenAimed = NULL,
-								 const char *reason = NULL );		// continually aim the bot's head towards the given subject
+								 const char *reason = NULL,
+								 bool bWaitForSteady = true,
+								 float flEaseInTime = 0.25f );		// continually aim the bot's head towards the given subject
 
 	virtual bool IsHeadAimingOnTarget( void ) const;				// return true if the bot's head has achieved its most recent lookat target
 	virtual bool IsHeadSteady( void ) const;						// return true if head is not rapidly turning to look somewhere else
@@ -111,6 +115,10 @@ public:
 	virtual unsigned int GetSolidMask( void ) const;				// return the bot's collision mask (hack until we get a general hull trace abstraction here or in the locomotion interface)
 
 	virtual CBaseEntity *GetEntity( void );					// get the entity
+
+	Vector GetLookAtPos() { return m_lookAtPos; }					// if m_lookAtSubject is non-NULL, it continually overwrites this position with its own
+
+
 private:
 	CBasePlayer *m_player;
 	
@@ -133,6 +141,8 @@ private:
 	bool m_hasBeenSightedIn;			// true if we have hit the current lookat target
 	float m_yawRate;
 	float m_pitchRate;
+
+	float m_flHeadEaseInTime;
 
 	IntervalTimer m_headSteadyTimer;
 	QAngle m_priorAngles;				// last update's head angles

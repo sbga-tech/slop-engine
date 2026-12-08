@@ -79,7 +79,7 @@ void CSoundscapeSystem::AddSoundscapeFile( const char *filename )
 				}
 				m_soundscapes.AddString( pKeys->GetName(), m_soundscapeCount );
 
-				if ( IsGameConsole() )
+				if ( IsX360() )
 				{
 					AddSoundscapeSounds( pKeys, m_soundscapeCount );
 				}
@@ -111,9 +111,15 @@ void CSoundscapeSystem::PrintDebugInfo()
 		Msg( "- %d: %s\n", id, pName );
 	}
 	Msg( "-------- SOUNDSCAPE ENTITIES -----\n" );
-	for( int entityIndex = 0; entityIndex < m_soundscapeEntities.Count(); ++entityIndex )
+	for( int entityIndex = 0; entityIndex < m_soundscapeEntities.Size(); ++entityIndex )
 	{
 		CEnvSoundscape *currentSoundscape = m_soundscapeEntities[entityIndex];
+		if ( !currentSoundscape )
+		{
+			Msg( "- %d: REMOVED\n", entityIndex );
+			continue;
+		}
+
 		Msg("- %d: %s x:%.4f y:%.4f z:%.4f\n", 
 			entityIndex, 
 			STRING(currentSoundscape->GetSoundscapeName()), 
@@ -133,13 +139,10 @@ bool CSoundscapeSystem::Init()
 	const char *mapSoundscapeFilename = NULL;
 	if ( mapname && *mapname )
 	{
-		mapSoundscapeFilename = UTIL_VarArgs("scripts/soundscapes_%s.vsc", V_GetFileName(mapname));
-		if ( !filesystem->FileExists( mapSoundscapeFilename ) )
-		{
-			mapSoundscapeFilename = UTIL_VarArgs( "scripts/soundscapes_%s.txt", V_GetFileName( mapname ) );
-		}
+		mapSoundscapeFilename = UTIL_VarArgs( "scripts/soundscapes_%s.txt", mapname );
 	}
 
+	MEM_ALLOC_CREDIT();
 	KeyValues *manifest = new KeyValues( SOUNDSCAPE_MANIFEST_FILE );
 	if ( filesystem->LoadKeyValues( *manifest, IFileSystem::TYPE_SOUNDSCAPE, SOUNDSCAPE_MANIFEST_FILE, "GAME" ) )
 	{
@@ -187,7 +190,7 @@ void CSoundscapeSystem::Shutdown()
 	m_soundscapeEntities.RemoveAll();
 	m_activeIndex = 0;
 
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
 		m_soundscapeSounds.Purge();
 	}
@@ -201,7 +204,7 @@ void CSoundscapeSystem::LevelInitPreEntity()
 
 void CSoundscapeSystem::LevelInitPostEntity()
 {
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
 		m_soundscapeSounds.Purge();
 	}
@@ -223,6 +226,9 @@ void CSoundscapeSystem::LevelInitPostEntity()
 	// add this soundscape to the list of soundscapes for that cluster, clip cluster bounds to radius
 	for ( int i = 0; i < m_soundscapeEntities.Count(); i++ )
 	{
+		if ( !m_soundscapeEntities[i] )
+			continue;
+
 		Vector position = m_soundscapeEntities[i]->GetAbsOrigin();
 		float radius = m_soundscapeEntities[i]->m_flRadius;
 		float radiusSq = radius * radius;
@@ -290,7 +296,12 @@ void CSoundscapeSystem::AddSoundscapeEntity( CEnvSoundscape *pSoundscape )
 
 void CSoundscapeSystem::RemoveSoundscapeEntity( CEnvSoundscape *pSoundscape )
 {
-	m_soundscapeEntities.FindAndRemove( pSoundscape );
+	// Need to leave the pointers in the list, becuase other lists reference these by index
+	int idx = m_soundscapeEntities.Find( pSoundscape );
+	if ( m_soundscapeEntities.IsValidIndex( idx ) )
+	{
+		m_soundscapeEntities[ idx ] = NULL;
+	}
 	pSoundscape->m_soundscapeEntityId = -1;
 }
 
@@ -352,7 +363,7 @@ void CSoundscapeSystem::FrameUpdatePostEntityThink()
 					for ( int j = 0; j < m_soundscapesInCluster[clusterIndex].soundscapeCount; j++ )
 					{
 						int ssIndex = m_soundscapeIndexList[m_soundscapesInCluster[clusterIndex].firstSoundscape + j];
-						if ( m_soundscapeEntities[ssIndex] == update.pCurrentSoundscape )
+						if ( !m_soundscapeEntities[ssIndex] || ( m_soundscapeEntities[ssIndex] == update.pCurrentSoundscape ) )
 							continue;
 						m_soundscapeEntities[ssIndex]->UpdateForPlayer( update );
 					}
@@ -366,7 +377,7 @@ void CSoundscapeSystem::FrameUpdatePostEntityThink()
 
 void CSoundscapeSystem::AddSoundscapeSounds( KeyValues *pSoundscape, int soundscapeIndex )
 {
-	if ( !IsGameConsole() )
+	if ( !IsX360() )
 	{
 		return;
 	}
@@ -430,7 +441,7 @@ void CSoundscapeSystem::AddSoundscapeSounds( KeyValues *pSoundscape, int soundsc
 
 void CSoundscapeSystem::PrecacheSounds( int soundscapeIndex )
 {
-	if ( !IsGameConsole() )
+	if ( !IsX360() )
 	{
 		return;
 	}

@@ -15,49 +15,63 @@
 #include "utlvector.h"
 #include "baseplayer_shared.h"
 #include "shared_classnames.h"
-#include "ihasowner.h"
 
-#ifdef CSTRIKE15
-#include "cs_shareddefs.h"
+#if defined( CLIENT_DLL )
+#define CTerrorWeapon C_TerrorWeapon
 #endif
 
 class CBaseCombatWeapon;
+class CTerrorWeapon;
 class CBaseCombatCharacter;
 class CVGuiScreen;
 
 #if defined( CLIENT_DLL )
-class C_ViewmodelAttachmentModel;
-class C_CSPlayer;
 #define CBaseViewModel C_BaseViewModel
 #undef CBaseCombatWeapon
 #define CBaseCombatWeapon C_BaseCombatWeapon
-#define NUM_UID_CHARS 20
-
-class C_BaseViewModel;
-
-//--------------------------------------------------------------------------------------------------------
-class C_ViewmodelAttachmentModel : public C_BaseAnimating
-{
-	DECLARE_CLASS( C_ViewmodelAttachmentModel, C_BaseAnimating );
-public:
-
-	bool InitializeAsClientEntity( const char *pszModelName, bool bRenderWithViewModels );
-
-	void SetViewmodel( C_BaseViewModel *pVM );
-	virtual int InternalDrawModel( int flags, const RenderableInstance_t &instance );
-
-private:
-	CHandle< C_BaseViewModel > m_hViewmodel;
-};
-
 #endif
 
-#define VIEWMODEL_INDEX_BITS 2
+#define VIEWMODEL_INDEX_BITS 1
 
-class CBaseViewModel : public CBaseAnimating, public IHasOwner
+// TERROR:
+enum
 {
-	DECLARE_CLASS( CBaseViewModel, CBaseAnimating );
+	VIEWMODEL_FIRE_LAYER = 0,
+	VIEWMODEL_FIREFADE_LAYER,
+	VIEWMODEL_FIDGET_LAYER,
+	VIEWMODEL_MELEE_LAYER,
+	VIEWMODEL_NUM_LAYERS
+};
+#define VIEWMODEL_LAYER_BITS 2
+
+#ifdef CLIENT_DLL
+class C_ViewmodelWeapon : public C_BaseAnimating
+{
 public:
+	DECLARE_CLASS( C_ViewmodelWeapon, C_BaseAnimating );
+
+	void SetWorldModel( const char *worldModel )
+	{
+		m_worldModel = worldModel;
+	}
+
+	const char *GetWorldModel( void ) const
+	{
+		return m_worldModel;
+	}
+
+	virtual bool ShouldDraw( void );
+
+private:
+	const char *m_worldModel;
+};
+#endif
+
+class CBaseViewModel : public CBaseAnimatingOverlay
+{
+	DECLARE_CLASS( CBaseViewModel, CBaseAnimatingOverlay );
+public:
+	typedef CHandle< CBaseCombatWeapon > CBaseCombatWeaponHandle;
 
 	DECLARE_NETWORKCLASS();
 	DECLARE_PREDICTABLE();
@@ -83,13 +97,12 @@ public:
 								const QAngle& eyeAngles );
 	virtual void			AddViewModelBob( CBasePlayer *owner, Vector& eyePosition, QAngle& eyeAngles ) {};
 
-	void					CalcViewModelUnzoom( CBasePlayer *owner, Vector& origin, QAngle& angles );
-
 	// Initializes the viewmodel for use							
 	void					SetOwner( CBaseEntity *pEntity );
 	void					SetIndex( int nIndex );
 	// Returns which viewmodel it is
 	int						ViewModelIndex( ) const;
+	virtual int				ObjectCaps() { return 0; }
 
 	virtual void			Precache( void );
 
@@ -106,8 +119,6 @@ public:
 	void					ShowControlPanells( bool show );
 
 	virtual CBaseCombatWeapon *GetOwningWeapon( void );
-	
-	virtual CBaseEntity	*GetOwnerViaInterface( void ) { return GetOwner(); }
 
 	virtual bool			IsSelfAnimating()
 	{
@@ -117,26 +128,6 @@ public:
 	Vector					m_vecLastFacing;
 
 	virtual bool			IsViewModel() const { return true; }
-	virtual bool			IsViewModelOrAttachment() const { return true; }
-
-#if defined ( CLIENT_DLL )
-	void					UpdateAllViewmodelAddons( void );
-
-	C_ViewmodelAttachmentModel *AddViewmodelArmModel( const char *pszModel, int nSkintoneIndex = -1 );
-	C_ViewmodelAttachmentModel* FindArmModelForLoadoutPosition( loadout_positions_t nPosition ) const;
-	void					AddViewmodelLabel( CEconItemView *pItem );
-	void					AddViewmodelStatTrak( CEconItemView *pItem, int nStatTrakType, CSWeaponID pWeapon, AccountID_t holderAcctId );
-	void					AddViewmodelStickers( CEconItemView *pItem, CSWeaponID pWeapon );
-	bool					ViewmodelStickersAreValid( CSWeaponID pWeapon );
-
-	void					RemoveViewmodelArmModels( void );
-	void					RemoveViewmodelLabel( void );
-	void					RemoveViewmodelStatTrak( void );
-	void					RemoveViewmodelStickers( void );
-#endif
-
-	CNetworkVar(bool, m_bShouldIgnoreOffsetAndAccuracy );
-	virtual void			SetShouldIgnoreOffsetAndAccuracy( bool bIgnore ) { m_bShouldIgnoreOffsetAndAccuracy = bIgnore; }
 
 #if !defined( CLIENT_DLL )
 	virtual int				UpdateTransmitState( void );
@@ -144,32 +135,31 @@ public:
 	virtual void			SetTransmit( CCheckTransmitInfo *pInfo, bool bAlways );
 #else
 
+	virtual CStudioHdr *	OnNewModel( void );
+
+	virtual void ProcessMuzzleFlashEvent();
+
 	virtual void			FireEvent( const Vector& origin, const QAngle& angles, int event, const char *options );
 
 	virtual void			OnDataChanged( DataUpdateType_t updateType );
 	virtual void			PostDataUpdate( DataUpdateType_t updateType );
-
+#ifdef CLIENT_DLL
 	virtual C_BasePlayer	*GetPredictionOwner( void );
+#endif
 
 	virtual bool			Interpolate( float currentTime );
 
-	virtual bool			ShouldFlipModel( void );
+	bool					ShouldFlipViewModel();
 	void					UpdateAnimationParity( void );
-
-	virtual void			PostBuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[] );
-	Vector m_vecCamDriverLastPos;
-	QAngle m_angCamDriverLastAng;
-	float m_flCamDriverAppliedTime;
-	float m_flCamDriverWeight;
 
 	virtual void			ApplyBoneMatrixTransform( matrix3x4_t& transform );
 
 	virtual bool			ShouldDraw();
-	virtual bool			ShouldSuppressForSplitScreenPlayer( int nSlot );
 	virtual int				DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual int				DrawOverriddenViewmodel( C_BaseViewModel *pViewmodel, int flags, const RenderableInstance_t &instance );
+	int						DrawOverriddenViewmodel( int flags, const RenderableInstance_t &instance );
 	virtual uint8			OverrideAlphaModulation( uint8 nAlpha );
 	RenderableTranslucencyType_t ComputeTranslucencyType( void );
+	float					ComputeElapsedTime( C_BasePlayer *pPlayer, float flGameTime, float flBaseTime );
 
 	// Should this object cast shadows?
 	virtual ShadowType_t	ShadowCastType() { return SHADOWS_NONE; }
@@ -190,6 +180,7 @@ public:
 
 	CBaseCombatWeapon		*GetWeapon() const { return m_hWeapon.Get(); }
 
+	int						GetLayerSequence( void ) const { return m_nLayerSequence; }
 
 	virtual bool			ShouldResetSequenceOnNewModel( void ) { return false; }
 
@@ -199,32 +190,29 @@ public:
 	virtual bool			GetAttachment( int number, Vector &origin );
 	virtual	bool			GetAttachment( int number, Vector &origin, QAngle &angles );
 	virtual bool			GetAttachmentVelocity( int number, Vector &originVel, Quaternion &angleVel );
+	void					OnLayerStartTimeReceived( float newTime );
 
-	virtual bool 			Simulate( void );
+#ifdef CLIENT_DLL
+	virtual void			ModifyPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov );
+
+	// Turn this into a generic query for attachment points we've previously looked up by name
+	virtual int				GetMuzzleAttachment( bool bDualWielding, bool bFiringRightSide ) { return 0; }
+#endif
+
 
 private:
 	CBaseViewModel( const CBaseViewModel & ); // not defined, not accessible
 
-	void					UpdateParticles( int nSlot );
-
-	virtual void 			OnNewParticleEffect( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect );
-	virtual void 			OnParticleEffectDeleted( CNewParticleEffect *pParticleEffect );
-
-	CUtlReference<CNewParticleEffect> m_viewmodelParticleEffect;
-
 #endif
 
-#ifdef PORTAL2
-	// We need to always transition because we handle our transition volumes in a different manner
-	virtual int				ObjectCaps( void ) { return BaseClass::ObjectCaps() | FCAP_FORCE_TRANSITION; }
-#endif // PORTAL2
-
 private:
-	typedef CHandle< CBaseCombatWeapon > CBaseCombatWeaponHandle;
 // FTYPEDESC_INSENDTABLE STUFF
 	CNetworkVar( int, m_nViewModelIndex );		// Which viewmodel is it?
 	// Used to force restart on client, only needs a few bits
 	CNetworkVar( int, m_nAnimationParity );
+	CNetworkVar( int, m_nLayerSequence );
+	CNetworkVar( int, m_nLayer );
+	CNetworkVar( float, m_flLayerStartTime );		// For when we cycle spectators
 	CNetworkVar( CBaseCombatWeaponHandle, m_hWeapon );
 // FTYPEDESC_INSENDTABLE STUFF (end)
 
@@ -242,44 +230,20 @@ private:
 #if defined( CLIENT_DLL )
 	int						m_nOldAnimationParity;
 
-public:
-	float					m_fCycleOffset;
+	float					m_previousElapsedTime;	// original cycle interp couldn't handle pose params affecting cycle rate
+	float					m_previousCycle;		// original cycle interp couldn't handle pose params affecting cycle rate
+	bool					m_checkForLayerRestart;	// PostDataUpdate should check if m_flLayerStartTime can start a new layer, for when we cycle spectators
 
-	void					UpdateStatTrakGlow( void );
-	void					SetStatTrakGlowMultiplier( float flNewIdealGlow ) { m_flStatTrakGlowMultiplierIdeal = flNewIdealGlow; }
-	const float				GetStatTrakGlowMultiplier( void ){ return m_flStatTrakGlowMultiplier; }
-
-#ifdef IRONSIGHT
-	void					SetScopeStencilMaskMode( bool bEnabled ) { m_bScopeStencilMaskModeEnabled = bEnabled; }
-	bool					GetScopeStencilMaskMode( void ) { return m_bScopeStencilMaskModeEnabled; }
+	int						m_oldLayerSequence;
+	int						m_oldLayer;
+	float					m_oldLayerStartTime;
 #endif
 
-private:
 
-#ifdef IRONSIGHT
-	bool					m_bScopeStencilMaskModeEnabled;
-	CHandle< C_ViewmodelAttachmentModel > m_viewmodelScopeStencilMask;
-#endif
-
-	CUtlVector< CHandle< C_ViewmodelAttachmentModel > > m_vecViewmodelArmModels; // gloves, sleeves, etc
-	CHandle< C_ViewmodelAttachmentModel > m_viewmodelStatTrakAddon;
-	CHandle< C_ViewmodelAttachmentModel > m_viewmodelUidAddon;
-	int						m_iAddOnPlayerClass;
-	int						m_iAddOnWeaponID;
-	float					m_flStatTrakGlowMultiplierIdeal;
-	float					m_flStatTrakGlowMultiplier;
-
-	//stickers
-	typedef CHandle<C_ViewmodelAttachmentModel>	StickerHandle_t;
-	CUtlVector<StickerHandle_t>	m_hStickerModelAddons;
-	CBaseAnimating* m_pMaterialPreviewShape;
-
-	char					m_szLastSound[64];
-	float					m_flLastSoundTime;
-	bool					IsSoundSameAsPreviousSound( const char* soundName, float flPastTimeThreshold ) { return ( gpGlobals->curtime - m_flLastSoundTime < flPastTimeThreshold ) && !V_strcmp( soundName, m_szLastSound ); }
-	void					ResetTimeSincePreviousSound( void ) { m_flLastSoundTime = gpGlobals->curtime; }
-	void					SetPreviousSoundStr( const char* soundName ) { V_strcpy( m_szLastSound, soundName ); }
-		
+#ifdef CLIENT_DLL
+	CHandle< C_ViewmodelWeapon > m_hWeaponModel;
+	int	m_iCameraAttachment;
+	QAngle m_vecLastCameraAngles;
 #endif
 
 	// Control panel

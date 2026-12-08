@@ -1,0 +1,550 @@
+// Award.cpp
+// Gathering of functions related to awardtemplates
+// Author: Graham Smallwood: April 2006
+// Copyright (c) Turtle Rock Studios: Inc.
+
+// cbase must be the first include in a .cpp file!!!
+#include "cbase.h"
+
+#include "award.h"
+#ifdef CLIENT_DLL
+#include <vgui/ilocalize.h>
+#include "tier3/tier3.h"
+#else
+#include "util.h"
+#endif
+
+#include "terrorshared.h"
+
+// memdbgon must be the last include file in a .cpp file!!!
+#include "tier0/memdbgon.h"
+
+ConVar ZombieAwardDebug("z_award_debug", "0", FCVAR_CHEAT | FCVAR_REPLICATED, "Get debugging info on all award calcs to the console. (0|1|2|3 for none|yes-no thoughts|every thought|every spammy calc)");
+
+void TerrorAward::TerrorAwardLog( int level, const char *logMessage )
+{
+	if( ZombieAwardDebug.GetInt() < level )
+		return;
+
+	DevMsg(2, "(AWARD) %s", logMessage);
+#ifndef CLIENT_DLL
+	UTIL_LogPrintf("(AWARD) %s", logMessage);
+#endif
+}
+
+
+int TerrorAward::GetTeamNumberFromType( AwardType type )
+{
+	switch( type )
+	{
+		case AWARD_NO_SURVIVORS:
+		case AWARD_TONGUE_PULL:
+		case AWARD_TONGUE_PULL_FULL:
+		case AWARD_POUNCE:
+		case AWARD_POUNCE_LONG_DISTANCE:
+		case AWARD_POUNCE_FULL:
+		case AWARD_TONGUE_CHOKE:
+		case AWARD_TONGUE_CHOKE_LVL_2:
+		case AWARD_TONGUE_CHOKE_LVL_3:
+		case AWARD_TONGUE_CHOKE_LVL_4:
+		case AWARD_TONGUE_CHOKE_LVL_5:
+		case AWARD_TONGUE_CHOKE_FULL:
+		case AWARD_FALL_CAUSER:
+		case AWARD_FALL_CAUSER_FULL:
+		case AWARD_BOOMER_CLAW_HIT:
+		case AWARD_BOOMER_CLAW_HIT_FULL:
+		case AWARD_SMOKER_CLAW_HIT:
+		case AWARD_SMOKER_CLAW_HIT_FULL:
+		case AWARD_HUNTER_CLAW_HIT:
+		case AWARD_HUNTER_CLAW_HIT_FULL:
+		case AWARD_SURVIVOR_KILL:
+		case AWARD_HULK_PHYSICS:
+		case AWARD_HULK_PHYSICS_FULL:
+		case AWARD_HULK_ROCK:
+		case AWARD_HULK_ROCK_FULL:
+		case AWARD_HULK_PUNCH:
+		case AWARD_HULK_PUNCH_FULL:
+		case AWARD_HULK_SMASH:
+		case AWARD_HULK_SMASH_FULL:
+		case AWARD_VOMIT_HIT:
+		case AWARD_VOMIT_HIT_LVL_2:
+		case AWARD_VOMIT_HIT_LVL_3:
+		case AWARD_VOMIT_HIT_LVL_4:
+		case AWARD_VOMIT_HIT_LVL_5:
+		case AWARD_VOMIT_HIT_FULL:
+		case AWARD_EXPLOSION:
+		case AWARD_EXPLOSION_FULL:
+		case AWARD_HIT_EVERYBODY:
+		case AWARD_HIT_AND_RUN:
+		case AWARD_HIT_AND_RUN_LVL_2:
+		case AWARD_HIT_AND_RUN_LVL_3:
+		case AWARD_HIT_AND_RUN_LVL_4:
+		case AWARD_HIT_AND_RUN_LVL_5:
+		case AWARD_MOST_HITS:
+		case AWARD_DOOMSDAY:
+		case AWARD_REDECORATOR:
+		case AWARD_GOTCHA_ZOMBIE:
+			return TEAM_ZOMBIE;
+	}
+
+	return TEAM_SURVIVOR;
+}
+
+const char *TerrorAward::GetResponseNameFromType( AwardType type )
+{
+	switch( type )
+	{
+		case AWARD_REVIVE_FRIEND :
+			return "ReviveFriend";
+		case AWARD_PROTECTOR :
+			return "Protector";
+		case AWARD_SHARING :
+			return "Sharing";
+		case AWARD_MEDIC :
+			return "Medic";
+		case AWARD_TEAM_ALIVE :
+			return "TeamAlive";
+		case AWARD_TEAM_SURVIVAL :
+			return "TeamSurvival";
+		case AWARD_TEAM_UNTOUCHABLE:
+			return "TeamUntouchable";
+		case AWARD_GOOD_TEAMMATE:
+			return "GoodTeammate";
+		case AWARD_HELPING_HAND:
+			return "HelpingHand";
+		case AWARD_SAVIOR:
+			return "Savior";
+		case AWARD_TEAM_NARROW_ESCAPE:
+			return "TeamNarrowEscape";
+		case AWARD_PERFECT_TEAM:
+			return "PerfectTeam";
+		case AWARD_HERO:
+			return "Hero";
+		case AWARD_RESCUER:
+			return "Rescuer";
+		case AWARD_HULK_SHUT_OUT:
+			return "HulkShutOut";
+		case AWARD_TEAM_FAULTLESS_MISSION:
+			return "TeamFaultlessMission";
+		case AWARD_TEAM_TOUGH_GUY:
+			return "TeamToughGuy";
+
+		case AWARD_MURDER:
+			return "Murder";
+		case AWARD_KNOCKDOWN:
+			return "Knockdown";
+		case AWARD_ABANDONMENT:
+			return "Abandonment";
+		case AWARD_FRIENDLY_FIRE:
+			return "FriendlyFire";
+		case AWARD_RECKLESS:
+			return "Reckless";
+		case AWARD_BOOMER_BLUNDER:
+			return "BoomerBlunder";
+		case AWARD_GRENADE_BLUNDER:
+			return "GrenadeBlunder";
+		case AWARD_GREED:
+			return "Greed";
+		case AWARD_HINDERING_ESCAPE:
+			return "HinderingEscape";
+		case AWARD_ABUSIVE_BEHAVIOR:
+			return "AbusiveBehavior";
+		case AWARD_WITCH_HARASSMENT:
+			return "WitchHarassment";
+		case AWARD_SECURITY_FAILURE:
+			return "SecurityFailure";
+		case AWARD_KICKED:
+			return "Kicked";
+		case AWARD_FORGETFUL:
+			return "Forgetful";
+		case AWARD_EARLY_MOURNING:
+			return "EarlyMourning";
+		case AWARD_LEFT_FOR_DEAD:
+			return "Left4Dead";
+		case AWARD_LEFT_BEHIND:
+			return "LeftBehind";
+		case AWARD_GOTCHA_SURVIVOR:
+			return "Gotcha";
+		}
+
+	return "";
+}
+
+AwardCategory TerrorAward::GetCategoryFromType( AwardType type )
+{
+	switch( type )
+	{
+		case AWARD_ESCAPED_ALIVE:
+		case AWARD_ESCAPED_SURVIVOR:
+		case AWARD_ESCAPED_UNTOUCHABLE:
+		case AWARD_TEAM_ESCAPED_ALIVE:
+		case AWARD_TEAM_ESCAPED_SURVIVOR:
+		case AWARD_TEAM_ESCAPED_UNTOUCHABLE:
+		case AWARD_DARK_MISSION:
+		case AWARD_ALIVE:
+		case AWARD_SURVIVOR:
+		case AWARD_UNTOUCHABLE:
+		case AWARD_SHARPSHOOTER:
+		case AWARD_IT_SURVIVOR:
+		case AWARD_GRENADIER:
+		case AWARD_BOOMER_COMBO:
+		case AWARD_EXPERT_SHARPSHOOTER:
+		case AWARD_HULK_SLAYER:
+		case AWARD_WITCH_SLAYER:
+		case AWARD_WITCH_EXECUTIONER:
+		case AWARD_SKEET_SHOOT:
+		case AWARD_PARRY:
+		case AWARD_AMBUSH:
+		case AWARD_MUGGER:
+		case AWARD_ASSASSIN:
+		case AWARD_VOMIT_STOP:
+		case AWARD_WHIPLASH:
+		case AWARD_BRONZE_HOSPITAL_WIN:
+		case AWARD_SILVER_HOSPITAL_WIN:
+		case AWARD_GOLD_HOSPITAL_WIN:
+		case AWARD_DIAMOND_HOSPITAL_WIN:
+		case AWARD_BRONZE_AIRPORT_WIN:
+		case AWARD_SILVER_AIRPORT_WIN:
+		case AWARD_GOLD_AIRPORT_WIN:
+		case AWARD_DIAMOND_AIRPORT_WIN:
+		case AWARD_BRONZE_FARMHOUSE_WIN:
+		case AWARD_SILVER_FARMHOUSE_WIN:
+		case AWARD_GOLD_FARMHOUSE_WIN:
+		case AWARD_DIAMOND_FARMHOUSE_WIN:
+		case AWARD_BRONZE_BOAT_WIN:
+		case AWARD_SILVER_BOAT_WIN:
+		case AWARD_GOLD_BOAT_WIN:
+		case AWARD_DIAMOND_BOAT_WIN:
+		case AWARD_MVP:
+		case AWARD_FAULTLESS_MISSION:
+		case AWARD_SNIPER:
+		case AWARD_EXPERT_SNIPER:
+		case AWARD_MISSION_SNIPER:
+		case AWARD_MISSION_EXPERT_SNIPER:
+		case AWARD_HEADHUNTER:
+		case AWARD_EXPERT_HEADHUNTER:
+		case AWARD_MISSION_HEADHUNTER:
+		case AWARD_MISSION_EXPERT_HEADHUNTER:
+		case AWARD_MISSION_SHARPSHOOTER:
+		case AWARD_MISSION_EXPERT_SHARPSHOOTER:
+		case AWARD_BOMBER:
+		case AWARD_PYROMANIAC:
+		case AWARD_WITCH_HUNTER:
+		case AWARD_TOUGH_GUY:
+		case AWARD_PISTOL_EXPERT:
+		case AWARD_DUAL_PISTOL_EXPERT:
+		case AWARD_PUMPSHOTGUN_EXPERT:
+		case AWARD_SMG_EXPERT:
+		case AWARD_ASSAULT_RIFLE_EXPERT:
+		case AWARD_HUNTING_RIFLE_EXPERT:
+		case AWARD_AUTOSHOTGUN_EXPERT:
+		case AWARD_HURDLE:
+			return AWARD_CATEGORY_ACHIEVEMENT;
+
+		case AWARD_REVIVE_FRIEND:
+		case AWARD_PROTECTOR:
+		case AWARD_SHARING:
+		case AWARD_MEDIC:
+		case AWARD_TEAM_ALIVE:
+		case AWARD_TEAM_SURVIVAL:
+		case AWARD_TEAM_UNTOUCHABLE:
+		case AWARD_GOOD_TEAMMATE:
+		case AWARD_HELPING_HAND:
+		case AWARD_SAVIOR:
+		case AWARD_NARROW_ESCAPE:
+		case AWARD_TEAM_NARROW_ESCAPE:
+		case AWARD_PERFECT_TEAM:
+		case AWARD_HERO:
+		case AWARD_RESCUER:
+		case AWARD_HULK_SHUT_OUT:
+		case AWARD_TEAM_FAULTLESS_MISSION:
+		case AWARD_TEAM_TOUGH_GUY:
+			return AWARD_CATEGORY_HONOR;
+
+		case AWARD_MURDER:
+		case AWARD_KNOCKDOWN:
+		case AWARD_ABANDONMENT:
+		case AWARD_FRIENDLY_FIRE:
+		case AWARD_RECKLESS:
+		case AWARD_BOOMER_BLUNDER:
+		case AWARD_GRENADE_BLUNDER:
+		case AWARD_GREED:
+		case AWARD_HINDERING_ESCAPE:
+		case AWARD_ABUSIVE_BEHAVIOR:
+		case AWARD_WITCH_HARASSMENT:
+		case AWARD_SECURITY_FAILURE:
+		case AWARD_KICKED:
+		case AWARD_FORGETFUL:
+		case AWARD_EARLY_MOURNING:
+		case AWARD_LEFT_FOR_DEAD:
+		case AWARD_LEFT_BEHIND:
+		case AWARD_GOTCHA_SURVIVOR:
+			return AWARD_CATEGORY_FAULT;
+
+
+		case AWARD_NO_SURVIVORS:
+		case AWARD_TONGUE_PULL_FULL:
+		case AWARD_POUNCE_FULL:
+		case AWARD_TONGUE_CHOKE_FULL:
+		case AWARD_FALL_CAUSER_FULL:
+		case AWARD_SURVIVOR_KILL:
+		case AWARD_HULK_PHYSICS_FULL:
+		case AWARD_HULK_ROCK_FULL:
+		case AWARD_HULK_PUNCH_FULL:
+		case AWARD_HULK_SMASH_FULL:
+		case AWARD_VOMIT_HIT_FULL:
+		case AWARD_EXPLOSION_FULL:
+		case AWARD_HIT_EVERYBODY:
+		case AWARD_BOOMER_CLAW_HIT_FULL:
+		case AWARD_HUNTER_CLAW_HIT_FULL:
+		case AWARD_SMOKER_CLAW_HIT_FULL:
+		case AWARD_MOST_HITS:
+		case AWARD_DOOMSDAY:
+			return AWARD_CATEGORY_ACHIEVEMENT;
+
+		case AWARD_TONGUE_PULL:
+		case AWARD_POUNCE:
+		case AWARD_POUNCE_LONG_DISTANCE:
+		case AWARD_TONGUE_CHOKE:
+		case AWARD_TONGUE_CHOKE_LVL_2:
+		case AWARD_TONGUE_CHOKE_LVL_3:
+		case AWARD_TONGUE_CHOKE_LVL_4:
+		case AWARD_TONGUE_CHOKE_LVL_5:
+		case AWARD_FALL_CAUSER:
+		case AWARD_HULK_PHYSICS:
+		case AWARD_HULK_ROCK:
+		case AWARD_HULK_PUNCH:
+		case AWARD_HULK_SMASH:
+		case AWARD_VOMIT_HIT:
+		case AWARD_VOMIT_HIT_LVL_2:
+		case AWARD_VOMIT_HIT_LVL_3:
+		case AWARD_VOMIT_HIT_LVL_4:
+		case AWARD_VOMIT_HIT_LVL_5:
+		case AWARD_EXPLOSION:
+		case AWARD_HIT_AND_RUN:
+		case AWARD_HIT_AND_RUN_LVL_2:
+		case AWARD_HIT_AND_RUN_LVL_3:
+		case AWARD_HIT_AND_RUN_LVL_4:
+		case AWARD_HIT_AND_RUN_LVL_5:
+		case AWARD_BOOMER_CLAW_HIT:
+		case AWARD_SMOKER_CLAW_HIT:
+		case AWARD_HUNTER_CLAW_HIT:
+		case AWARD_REDECORATOR:
+		case AWARD_GOTCHA_ZOMBIE:
+			return AWARD_CATEGORY_HONOR;
+	}
+
+	return AWARD_CATEGORY_ACHIEVEMENT;
+}
+
+AwardDisplayStyle TerrorAward::GetDisplayStyleFromType( AwardType type )
+{
+	switch( type )
+	{
+	case AWARD_ESCAPED_ALIVE:
+	case AWARD_ESCAPED_SURVIVOR:
+	case AWARD_ESCAPED_UNTOUCHABLE:
+	case AWARD_TEAM_ESCAPED_ALIVE:
+	case AWARD_TEAM_ESCAPED_SURVIVOR:
+	case AWARD_TEAM_ESCAPED_UNTOUCHABLE:
+	case AWARD_DARK_MISSION:
+	case AWARD_BRONZE_HOSPITAL_WIN:
+	case AWARD_SILVER_HOSPITAL_WIN:
+	case AWARD_GOLD_HOSPITAL_WIN:
+	case AWARD_DIAMOND_HOSPITAL_WIN:
+	case AWARD_BRONZE_AIRPORT_WIN:
+	case AWARD_SILVER_AIRPORT_WIN:
+	case AWARD_GOLD_AIRPORT_WIN:
+	case AWARD_DIAMOND_AIRPORT_WIN:
+	case AWARD_BRONZE_FARMHOUSE_WIN:
+	case AWARD_SILVER_FARMHOUSE_WIN:
+	case AWARD_GOLD_FARMHOUSE_WIN:
+	case AWARD_DIAMOND_FARMHOUSE_WIN:
+	case AWARD_BRONZE_BOAT_WIN:
+	case AWARD_SILVER_BOAT_WIN:
+	case AWARD_GOLD_BOAT_WIN:
+	case AWARD_DIAMOND_BOAT_WIN:
+	case AWARD_MVP:
+	case AWARD_KICKED:
+	case AWARD_ASSASSIN:
+	case AWARD_FAULTLESS_MISSION:
+	case AWARD_TEAM_FAULTLESS_MISSION:
+	case AWARD_MISSION_SNIPER:
+	case AWARD_MISSION_EXPERT_SNIPER:
+	case AWARD_MISSION_HEADHUNTER:
+	case AWARD_MISSION_EXPERT_HEADHUNTER:
+	case AWARD_MISSION_SHARPSHOOTER:
+	case AWARD_MISSION_EXPERT_SHARPSHOOTER:
+	case AWARD_BOMBER:
+	case AWARD_PYROMANIAC:
+	case AWARD_WITCH_HUNTER:
+	case AWARD_TOUGH_GUY:
+	case AWARD_TEAM_TOUGH_GUY:
+	case AWARD_LEFT_FOR_DEAD:
+	case AWARD_PISTOL_EXPERT:
+	case AWARD_DUAL_PISTOL_EXPERT:
+	case AWARD_PUMPSHOTGUN_EXPERT:
+	case AWARD_SMG_EXPERT:
+	case AWARD_ASSAULT_RIFLE_EXPERT:
+	case AWARD_HUNTING_RIFLE_EXPERT:
+	case AWARD_AUTOSHOTGUN_EXPERT:
+	case AWARD_MEDIC:
+		return AWARD_DISPLAY_PER_MISSION;
+
+	case AWARD_ALIVE:
+	case AWARD_SURVIVOR:
+	case AWARD_UNTOUCHABLE:
+	case AWARD_SHARPSHOOTER:
+	case AWARD_TEAM_ALIVE:
+	case AWARD_TEAM_SURVIVAL:
+	case AWARD_TEAM_UNTOUCHABLE:
+	case AWARD_GOOD_TEAMMATE:
+	case AWARD_EXPERT_SHARPSHOOTER:
+	case AWARD_NARROW_ESCAPE:
+	case AWARD_TEAM_NARROW_ESCAPE:
+	case AWARD_PERFECT_TEAM:
+	case AWARD_HERO:
+	case AWARD_HULK_SHUT_OUT:
+	case AWARD_MUGGER:
+	case AWARD_SNIPER:
+	case AWARD_EXPERT_SNIPER:
+	case AWARD_HEADHUNTER:
+	case AWARD_EXPERT_HEADHUNTER:
+	case AWARD_GOTCHA_SURVIVOR:
+		return AWARD_DISPLAY_PER_CHECKPOINT;
+
+	case AWARD_REVIVE_FRIEND:
+	case AWARD_PROTECTOR:
+	case AWARD_SHARING:
+	case AWARD_SHARING_ADRENALINE:
+	case AWARD_IT_SURVIVOR:
+	case AWARD_GRENADIER:
+	case AWARD_BOOMER_COMBO:
+	case AWARD_MURDER:
+	case AWARD_KNOCKDOWN:
+	case AWARD_ABANDONMENT:
+	case AWARD_FRIENDLY_FIRE:
+	case AWARD_RECKLESS:
+	case AWARD_BOOMER_BLUNDER:
+	case AWARD_GRENADE_BLUNDER:
+	case AWARD_GREED:
+	case AWARD_HINDERING_ESCAPE:
+	case AWARD_ABUSIVE_BEHAVIOR:
+	case AWARD_WITCH_HARASSMENT:
+	case AWARD_HULK_SLAYER:
+	case AWARD_WITCH_SLAYER:
+	case AWARD_WITCH_EXECUTIONER:
+	case AWARD_SKEET_SHOOT:
+	case AWARD_PARRY:
+	case AWARD_AMBUSH:
+	case AWARD_VOMIT_STOP:
+	case AWARD_WHIPLASH:
+	case AWARD_HELPING_HAND:
+	case AWARD_SAVIOR:
+	case AWARD_RESCUER:
+	case AWARD_SECURITY_FAILURE:
+	case AWARD_FORGETFUL:
+	case AWARD_EARLY_MOURNING:
+	case AWARD_HURDLE:
+	case AWARD_LEFT_BEHIND:
+		return AWARD_DISPLAY_PER_UNIT_TIME;
+
+
+	case AWARD_NO_SURVIVORS:
+	case AWARD_DOOMSDAY:
+		return AWARD_DISPLAY_PER_MISSION;
+
+	case AWARD_MOST_HITS:
+	case AWARD_GOTCHA_ZOMBIE:
+		return AWARD_DISPLAY_PER_CHECKPOINT;
+
+	case AWARD_TONGUE_PULL:
+	case AWARD_TONGUE_PULL_FULL:
+	case AWARD_POUNCE:
+	case AWARD_POUNCE_LONG_DISTANCE:
+	case AWARD_POUNCE_FULL:
+	case AWARD_TONGUE_CHOKE:
+	case AWARD_TONGUE_CHOKE_LVL_2:
+	case AWARD_TONGUE_CHOKE_LVL_3:
+	case AWARD_TONGUE_CHOKE_LVL_4:
+	case AWARD_TONGUE_CHOKE_LVL_5:
+	case AWARD_TONGUE_CHOKE_FULL:
+	case AWARD_FALL_CAUSER:
+	case AWARD_FALL_CAUSER_FULL:
+	case AWARD_SURVIVOR_KILL:
+	case AWARD_HULK_PHYSICS:
+	case AWARD_HULK_PHYSICS_FULL:
+	case AWARD_HULK_ROCK:
+	case AWARD_HULK_ROCK_FULL:
+	case AWARD_HULK_PUNCH:
+	case AWARD_HULK_PUNCH_FULL:
+	case AWARD_HULK_SMASH:
+	case AWARD_HULK_SMASH_FULL:
+	case AWARD_VOMIT_HIT:
+	case AWARD_VOMIT_HIT_LVL_2:
+	case AWARD_VOMIT_HIT_LVL_3:
+	case AWARD_VOMIT_HIT_LVL_4:
+	case AWARD_VOMIT_HIT_LVL_5:
+	case AWARD_VOMIT_HIT_FULL:
+	case AWARD_EXPLOSION:
+	case AWARD_EXPLOSION_FULL:
+	case AWARD_HIT_EVERYBODY:
+	case AWARD_HIT_AND_RUN:
+	case AWARD_HIT_AND_RUN_LVL_2:
+	case AWARD_HIT_AND_RUN_LVL_3:
+	case AWARD_HIT_AND_RUN_LVL_4:
+	case AWARD_HIT_AND_RUN_LVL_5:
+	case AWARD_BOOMER_CLAW_HIT:
+	case AWARD_BOOMER_CLAW_HIT_FULL:
+	case AWARD_HUNTER_CLAW_HIT:
+	case AWARD_HUNTER_CLAW_HIT_FULL:
+	case AWARD_SMOKER_CLAW_HIT:
+	case AWARD_SMOKER_CLAW_HIT_FULL:
+	case AWARD_REDECORATOR:
+		return AWARD_DISPLAY_PER_UNIT_TIME;
+	}
+
+	return AWARD_DISPLAY_COUNT;
+}
+
+const char *TerrorAward::GetGuiSoundFromType( AwardType type )
+{
+	const int SOUND_NAME_SIZE = 32;
+	static char sound[SOUND_NAME_SIZE] = "";
+	// See if there is a specific sound for this one.
+	switch( type ) 
+	{
+		case AWARD_ESCAPED_ALIVE:
+		case AWARD_ESCAPED_SURVIVOR:
+		case AWARD_ESCAPED_UNTOUCHABLE:
+		case AWARD_TEAM_ESCAPED_ALIVE:
+		case AWARD_TEAM_ESCAPED_SURVIVOR:
+		case AWARD_TEAM_ESCAPED_UNTOUCHABLE:
+		{
+			Q_strncpy(sound, "AwardEarned.Escaped", SOUND_NAME_SIZE);
+			break;
+		}
+		default:
+		{
+			// Otherwise: you get the generic one for the category
+			AwardCategory category = TerrorAward::GetCategoryFromType(type);
+			switch( category )
+			{
+			case AWARD_CATEGORY_ACHIEVEMENT:
+				Q_strncpy(sound, "AwardEarned.Achievement", SOUND_NAME_SIZE);
+				break;
+			case AWARD_CATEGORY_HONOR:
+				Q_strncpy(sound, "AwardEarned.Honor", SOUND_NAME_SIZE);
+				break;
+			case AWARD_CATEGORY_FAULT:
+				Q_strncpy(sound, "AwardEarned.Fault", SOUND_NAME_SIZE);
+				break;
+			}
+		}
+	}
+
+
+	return sound;
+}
+
+

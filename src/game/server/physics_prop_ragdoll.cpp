@@ -11,15 +11,18 @@
 #include "physics_saverestore.h"
 #include "ai_basenpc.h"
 #include "vphysics/constraints.h"
+#include "vphysics2_interface.h"
+#include "vphysics2/actor_interface.h"
 #include "datacache/imdlcache.h"
 #include "bone_setup.h"
 #include "physics_prop_ragdoll.h"
 #include "keyvalues.h"
 #include "props.h"
-#include "RagdollBoogie.h"
+#include "ragdollboogie.h"
 #include "ai_criteria.h"
 #include "ragdoll_shared.h"
 #include "hierarchy.h"
+#include "vphysics2/actor_array.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -700,7 +703,6 @@ void CRagdollProp::InitRagdoll( const Vector &forceVector, int forceBone, const 
 	params.pCurrentBones = pBoneToWorld;
 	params.jointFrictionScale = 1.0;
 	params.allowStretch = HasSpawnFlags(SF_RAGDOLLPROP_ALLOW_STRETCH);
-	params.fixedConstraints = false;
 	RagdollCreate( m_ragdoll, params, physenv );
 	RagdollApplyAnimationAsVelocity( m_ragdoll, pPrevBones, pBoneToWorld, dt );
 	if ( m_anglesOverrideString != NULL_STRING && Q_strlen(m_anglesOverrideString.ToCStr()) > 0 )
@@ -747,14 +749,27 @@ void CRagdollProp::InitRagdoll( const Vector &forceVector, int forceBone, const 
 	if ( activateRagdoll )
 	{
 		MEM_ALLOC_CREDIT();
-		RagdollActivate( m_ragdoll, params.pCollide, GetModelIndex(), bWakeRagdoll );
+		RagdollActivate( m_ragdoll, params.pCollide, GetModelIndex(), NULL, bWakeRagdoll );
 	}
 
 	for ( int i = 0; i < m_ragdoll.listCount; i++ )
 	{
-		UpdateNetworkDataFromVPhysics( m_ragdoll.list[i].pObject, i );
-		g_pPhysSaveRestoreManager->AssociateModel( m_ragdoll.list[i].pObject, GetModelIndex() );
-		physcollision->CollideGetAABB( &m_ragdollMins[i], &m_ragdollMaxs[i], m_ragdoll.list[i].pObject->GetCollide(), vec3_origin, vec3_angle );
+		if( m_ragdoll.list[i].pObject )
+		{
+			UpdateNetworkDataFromVPhysics( m_ragdoll.list[i].pObject, i );
+			g_pPhysSaveRestoreManager->AssociateModel( m_ragdoll.list[i].pObject, GetModelIndex() );
+			if( m_ragdoll.list[i].pActor )
+			{
+				Physics2::Bbox_t bbox;
+				m_ragdoll.list[i].pActor->GetLocalBbox( bbox );
+				m_ragdollMins[i] = bbox.mins.AsVector3D();
+				m_ragdollMaxs[i] = bbox.maxs.AsVector3D();
+			}
+			else
+			{
+				physcollision->CollideGetAABB( &m_ragdollMins[i], &m_ragdollMaxs[i], m_ragdoll.list[i].pObject->GetCollide(), vec3_origin, vec3_angle );
+			}
+		}
 	}
 	VPhysicsSetObject( m_ragdoll.list[0].pObject );
 
@@ -869,6 +884,7 @@ void CRagdollProp::SetupBones( matrix3x4a_t *pBoneToWorld, int boneMask )
 	}
 }
 
+
 bool CRagdollProp::TestCollision( const Ray_t &ray, unsigned int mask, trace_t& trace )
 {
 #if 0
@@ -919,8 +935,13 @@ bool CRagdollProp::TestCollision( const Ray_t &ray, unsigned int mask, trace_t& 
 }
 
 
-void CRagdollProp::Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity, bool bUseSlowHighAccuracyContacts )
+void CRagdollProp::Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity )
 {
+	if( !m_ragdoll.list[0].pObject )
+	{
+		ExecuteOnce( Warning("CRagdollProp::Teleport( ) for ragdoll without root object\n" ) );
+		return;
+	}
 	// newAngles is a relative transform for the entity
 	// But a ragdoll entity has identity orientation by design
 	// so we compute a relative transform here based on the previous transform
@@ -950,15 +971,18 @@ void CRagdollProp::Teleport( const Vector *newPosition, const QAngle *newAngles,
 	Vector obj0Pos;
 	QAngle obj0Angles;
 	MatrixAngles( obj0Target, obj0Angles, obj0Pos );
-	BaseClass::Teleport( &obj0Pos, &obj0Angles, newVelocity, bUseSlowHighAccuracyContacts );
+	BaseClass::Teleport( &obj0Pos, &obj0Angles, newVelocity );
 	
 	for ( int i = 1; i < m_ragdoll.listCount; i++ )
 	{
 		matrix3x4_t matrix, newMatrix;
-		m_ragdoll.list[i].pObject->GetPositionMatrix( &matrix );
-		ConcatTransforms( xform, matrix, newMatrix );
-		m_ragdoll.list[i].pObject->SetPositionMatrix( newMatrix, true );
-		UpdateNetworkDataFromVPhysics( m_ragdoll.list[i].pObject, i );
+		if( m_ragdoll.list[i].pObject )
+		{
+			m_ragdoll.list[i].pObject->GetPositionMatrix( &matrix );
+			ConcatTransforms( xform, matrix, newMatrix );
+			m_ragdoll.list[i].pObject->SetPositionMatrix( newMatrix, true );
+			UpdateNetworkDataFromVPhysics( m_ragdoll.list[i].pObject, i );
+		}
 	}
 	// fixup/relink object 0
 	UpdateNetworkDataFromVPhysics( m_ragdoll.list[0].pObject, 0 );
@@ -969,6 +993,10 @@ void CRagdollProp::VPhysicsUpdate( IPhysicsObject *pPhysics )
 	if ( m_lastUpdateTickCount == (unsigned int)gpGlobals->tickcount )
 		return;
 
+	for ( int i = 0; i < m_ragdoll.listCount; i++ )
+	{
+		m_ragdoll.list[i].pObject->GetPositionMatrix( &m_ragdoll.list[i].m_xform );
+	}
 	m_lastUpdateTickCount = gpGlobals->tickcount;
 	//NetworkStateChanged();
 
@@ -976,8 +1004,7 @@ void CRagdollProp::VPhysicsUpdate( IPhysicsObject *pPhysics )
 	QAngle angles;
 	Vector surroundingMins, surroundingMaxs;
 
-	int i;
-	for ( i = 0; i < m_ragdoll.listCount; i++ )
+	for ( int i = 0; i < m_ragdoll.listCount; i++ )
 	{
 		CBoneAccessor boneaccessor( boneToWorld );
 		if ( RagdollGetBoneMatrix( m_ragdoll, boneaccessor, i ) )
@@ -1004,7 +1031,7 @@ void CRagdollProp::VPhysicsUpdate( IPhysicsObject *pPhysics )
 	}
 	else
 	{
-		if ( m_ragdoll.pGroup->IsInErrorState() )
+		if ( m_ragdoll.pGroup && m_ragdoll.pGroup->IsInErrorState() )
 		{
 			RagdollSolveSeparation( m_ragdoll, this );
 		}
@@ -1021,7 +1048,7 @@ void CRagdollProp::VPhysicsUpdate( IPhysicsObject *pPhysics )
 	Vector vecFullMins, vecFullMaxs;
 	vecFullMins = m_ragPos[0];
 	vecFullMaxs = m_ragPos[0];
-	for ( i = 0; i < m_ragdoll.listCount; i++ )
+	for ( int i = 0; i < m_ragdoll.listCount; i++ )
 	{
 		Vector mins, maxs;
 		matrix3x4_t update;
@@ -1031,8 +1058,7 @@ void CRagdollProp::VPhysicsUpdate( IPhysicsObject *pPhysics )
 			m_ragdollMaxs[i].Init();
 			continue;
 		}
-		m_ragdoll.list[i].pObject->GetPositionMatrix( &update );
-		TransformAABB( update, m_ragdollMins[i], m_ragdollMaxs[i], mins, maxs );
+		TransformAABB( m_ragdoll.list[i].m_xform, m_ragdollMins[i], m_ragdollMaxs[i], mins, maxs );
 		for ( int j = 0; j < 3; j++ )
 		{
 			if ( mins[j] < vecFullMins[j] )
@@ -1059,15 +1085,16 @@ void CRagdollProp::VPhysicsUpdate( IPhysicsObject *pPhysics )
 
 int CRagdollProp::VPhysicsGetObjectList( IPhysicsObject **pList, int listMax )
 {
-	for ( int i = 0; i < m_ragdoll.listCount; i++ )
+	int nCount = MIN( listMax, m_ragdoll.listCount ), nTotal = 0;
+	for ( int i = 0; i < nCount; i++ )
 	{
-		if ( i < listMax )
+		if( IPhysicsObject *pObject = m_ragdoll.list[i].pObject )		
 		{
-			pList[i] = m_ragdoll.list[i].pObject;
+			pList[nTotal++] = pObject;
 		}
 	}
 
-	return m_ragdoll.listCount;
+	return nTotal;
 }
 
 void CRagdollProp::UpdateNetworkDataFromVPhysics( IPhysicsObject *pPhysics, int index )
@@ -1076,15 +1103,18 @@ void CRagdollProp::UpdateNetworkDataFromVPhysics( IPhysicsObject *pPhysics, int 
 
 	QAngle angles;
 	Vector vPos;
-	m_ragdoll.list[index].pObject->GetPosition( &vPos, &angles );
-	m_ragPos.Set( index, vPos );
-	m_ragAngles.Set( index, angles );
-
-	// move/relink if root moved
-	if ( index == 0 )
+	if( m_ragdoll.list[index].pObject )
 	{
-		SetAbsOrigin( m_ragPos[0] );
-		PhysicsTouchTriggers();
+		m_ragdoll.list[index].pObject->GetPosition( &vPos, &angles );
+		m_ragPos.Set( index, vPos );
+		m_ragAngles.Set( index, angles );
+
+		// move/relink if root moved
+		if ( index == 0 )
+		{
+			SetAbsOrigin( m_ragPos[0] );
+			PhysicsTouchTriggers();
+		}
 	}
 }
 
@@ -1276,8 +1306,7 @@ CBaseAnimating *CreateServerRagdollSubmodel( CBaseAnimating *pOwner, const char 
 	CRagdollProp *pRagdoll = (CRagdollProp *)CBaseEntity::CreateNoSpawn( "prop_ragdoll", position, angles, pOwner );
 	pRagdoll->SetModelName( AllocPooledString( pModelName ) );
 	pRagdoll->SetModel( STRING(pRagdoll->GetModelName()) );
-	matrix3x4a_t pBoneToWorld[MAXSTUDIOBONES];
-	matrix3x4a_t pBoneToWorldNext[MAXSTUDIOBONES];
+	matrix3x4a_t pBoneToWorld[MAXSTUDIOBONES], pBoneToWorldNext[MAXSTUDIOBONES];
 	pRagdoll->ResetSequence( 0 );
 
 	// let bone merging do the work of copying everything over for us
@@ -1305,8 +1334,7 @@ CBaseEntity *CreateServerRagdoll( CBaseAnimating *pAnimating, int forceBone, con
 	pRagdoll->SetOwnerEntity( pAnimating );
 
 	pRagdoll->InitRagdollAnimation();
-	matrix3x4a_t pBoneToWorld[MAXSTUDIOBONES];
-	matrix3x4a_t pBoneToWorldNext[MAXSTUDIOBONES];
+	matrix3x4a_t pBoneToWorld[MAXSTUDIOBONES], pBoneToWorldNext[MAXSTUDIOBONES];
 	
 	float dt = 0.1f;
 
@@ -1550,7 +1578,7 @@ void CRagdollPropAttached::InitRagdollAttached(
 	SetParent( pFollow );
 	SetOwnerEntity( pFollow );
 
-	RagdollActivate( m_ragdoll, modelinfo->GetVCollide( GetModelIndex() ), GetModelIndex() );
+	RagdollActivate( m_ragdoll, modelinfo->GetVCollide( GetModelIndex() ), GetModelIndex(), NULL );
 
 	// add a bunch of dampening to the ragdoll
 	for ( int i = 0; i < m_ragdoll.listCount; i++ )

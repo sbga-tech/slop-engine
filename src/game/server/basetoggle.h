@@ -9,7 +9,7 @@
 #define BASETOGGLE_H
 #pragma once
 
-class CBaseEntity;
+#include "baseentity.h"
 
 
 class CBaseToggle : public CBaseEntity
@@ -29,6 +29,8 @@ public:
 	float				m_flWait;
 	float				m_flLip;
 
+	bool				m_bAlwaysFireBlockedOutputs; 
+
 	Vector				m_vecPosition1;
 	Vector				m_vecPosition2;
 
@@ -38,12 +40,10 @@ public:
 
 	float				m_flHeight;
 	EHANDLE				m_hActivator;
-	CNetworkVector(	m_vecFinalDest );
+	Vector				m_vecFinalDest;
 	QAngle				m_vecFinalAngle;
 
-	CNetworkVar( int, m_movementType );
-
-	CNetworkVar( float, m_flMoveTargetTime ); //absolute time, not local time
+	int					m_movementType;
 
 	DECLARE_DATADESC();
 

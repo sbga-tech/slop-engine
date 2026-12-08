@@ -5,9 +5,11 @@
 
 #include "cbase.h"
 
-#include "NextBot.h"
-#include "NextBotPlayerBody.h"
-#include "NextBotPlayer.h"
+#include "nextbot.h"
+#include "nextbotplayerbody.h"
+#include "nextbotplayer.h"
+
+#include "weapons/mountedgunserver.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -85,6 +87,7 @@ PlayerBody::~PlayerBody()
 void PlayerBody::Reset( void )
 {
 	m_posture = STAND;
+	m_arousal = NEUTRAL;
 
 	m_lookAtPos = vec3_origin;
 	m_lookAtSubject = NULL;
@@ -99,9 +102,10 @@ void PlayerBody::Reset( void )
 	m_yawRate = 0.0f;
 	m_pitchRate = 0.0f;
 	m_priorAngles = vec3_angle;
+
+	m_flHeadEaseInTime = 0.25f;
 }
 
-static ConVar bot_mimic( "bot_mimic", "0", 0, "Bot uses usercmd of player by index." );
 
 //-----------------------------------------------------------------------------------------------
 /**
@@ -111,8 +115,8 @@ static ConVar bot_mimic( "bot_mimic", "0", 0, "Bot uses usercmd of player by ind
 void PlayerBody::Upkeep( void )
 {
 	// If mimicking the player, don't modify the view angles.
-	static ConVarRef bot_mimic( "bot_mimic" );
-	if ( bot_mimic.IsValid() && bot_mimic.GetBool() )
+	extern ConVar bot_mimic;
+	if ( bot_mimic.GetBool() )
 		return;
 
 	const float deltaT = gpGlobals->frametime;
@@ -124,7 +128,7 @@ void PlayerBody::Upkeep( void )
 	CBasePlayer *player = ( CBasePlayer * )GetBot()->GetEntity();
 
 	// get current view angles
-	QAngle currentAngles = player->EyeAngles() + player->GetPunchAngle();
+	QAngle currentAngles = player->EyeAngles();
 
 
 	// track when our head is "steady"
@@ -177,6 +181,10 @@ void PlayerBody::Upkeep( void )
 		return;
 	}
 
+	if ( GetEntity()->GetFlags() & FL_FROZEN )
+	{
+		return;
+	}
 
 	// if we have a subject, update lookat point
 	CBaseEntity *subject = m_lookAtSubject;
@@ -191,7 +199,8 @@ void PlayerBody::Upkeep( void )
 			m_lookAtPos = subject->WorldSpaceCenter();
 		}
 
-		m_lookAtPos += GetHeadAimSubjectLeadTime() * subject->GetAbsVelocity();
+		const float leadTime = 0.15f; // 0.05f;
+		m_lookAtPos += leadTime * subject->GetAbsVelocity();
 	}
 
 	// aim view towards last look at point
@@ -201,17 +210,38 @@ void PlayerBody::Upkeep( void )
 	QAngle desiredAngles;
 	VectorAngles( to, desiredAngles );
 
+	// clamp if their view is restricted by being on a minigun
+	CTerrorPlayer *pTerrorPlayer = ToTerrorPlayer( GetEntity() );
+	if ( pTerrorPlayer )
+	{
+		CPropMountedGun *pMountedGun = pTerrorPlayer->GetMountedGun();
+		if ( pMountedGun )
+		{
+			QAngle gunAngles;
+			float flMinYaw, flMaxYaw, flMinPitch, flMaxPitch;
+			pMountedGun->GetAngleConstraints( gunAngles, flMinYaw, flMaxYaw, flMinPitch, flMaxPitch );
+
+			QAngle angleDiff = desiredAngles - gunAngles;
+
+			angleDiff[YAW] = AngleNormalize( angleDiff[YAW] );
+			angleDiff[PITCH] = AngleNormalize( angleDiff[PITCH] );
+			angleDiff[ROLL] = 0.0f;
+
+			angleDiff[YAW] = clamp( angleDiff[YAW], flMinYaw, flMaxYaw );
+			angleDiff[PITCH] = clamp( angleDiff[PITCH], flMinPitch, flMaxPitch );
+
+			desiredAngles = gunAngles + angleDiff;
+		}		
+	}
+
 	QAngle angles;
 
 	const Vector &forward = GetViewVector();
 
 	if ( GetBot()->IsDebugging( NEXTBOT_LOOK_AT ) )
 	{
-		NDebugOverlay::Line( GetEyePosition(), GetEyePosition() + 100.0f * forward, 255, 255, 0, false, 2.0f * deltaT );
-
-		float thickness = isSteady ? 2.0f : 3.0f;
-		int g = subject ? 255 : 0;
-		NDebugOverlay::HorzArrow( GetEyePosition(), m_lookAtPos, thickness, 0, g, 255, 255, false, 2.0f * deltaT );
+		NDebugOverlay::Line( GetEyePosition(), GetEyePosition() + 100.0f * forward, 255, 255, 0, false, deltaT );
+		NDebugOverlay::Line( GetEyePosition(), m_lookAtPos, 0, 255, 0, false, deltaT );
 	}
 
 	
@@ -249,11 +279,27 @@ void PlayerBody::Upkeep( void )
 		approachRate *= sin( halfPI * t );
 	}
 
-	const float easeInTime = 0.25f;
-	if ( m_lookAtDurationTimer.GetElapsedTime() < easeInTime )
+	if ( m_lookAtDurationTimer.GetElapsedTime() < m_flHeadEaseInTime )
 	{
-		approachRate *= m_lookAtDurationTimer.GetElapsedTime() / easeInTime;
+		approachRate *= m_lookAtDurationTimer.GetElapsedTime() / m_flHeadEaseInTime;
 	}
+
+#if defined( TERROR )
+	if( m_player->GetFlags() & FL_FROZEN )
+	{
+		CTerrorPlayer *pTerrorPlayer = ToTerrorPlayer( m_player );
+
+		if( pTerrorPlayer && pTerrorPlayer->IsA(ZOMBIE_CHARGER) )
+		{
+			// This is a very specific hack that allows chargers to steer.
+			approachRate *= 0.0f;
+		}
+		else
+		{
+			approachRate = 0.0f;
+		}
+	}
+#endif
 
 	angles.y = ApproachAngle( desiredAngles.y, currentAngles.y, approachRate * deltaT );
 	angles.x = ApproachAngle( desiredAngles.x, currentAngles.x, approachRate * deltaT );
@@ -261,9 +307,6 @@ void PlayerBody::Upkeep( void )
 
 	// back out "punch angle"
 	angles -= player->GetPunchAngle();
-
-	angles.x = AngleNormalize( angles.x );
-	angles.y = AngleNormalize( angles.y );
 
 	player->SnapEyeAngles( angles );
 }
@@ -308,15 +351,26 @@ const Vector &PlayerBody::GetViewVector( void ) const
 /**
  * Aim the bot's head towards the given goal
  */
-void PlayerBody::AimHeadTowards( const Vector &lookAtPos, LookAtPriorityType priority, float duration, INextBotReply *replyWhenAimed, const char *reason )
+void PlayerBody::AimHeadTowards( const Vector &lookAtPos, LookAtPriorityType priority, float duration, INextBotReply *replyWhenAimed, const char *reason, bool bWaitForSteady, float flEaseInTime )
 {
+	if ( GetEntity()->GetFlags() & FL_FROZEN )
+	{
+		if ( GetBot()->IsDebugging( NEXTBOT_LOOK_AT ) )
+		{
+			ConColorMsg( Color( 255, 0, 0, 255 ), "%3.2f: %s Look At rejected - bot is FL_FROZEN\n",
+				gpGlobals->curtime,
+				m_player->GetPlayerName() );
+		}
+		return;
+	}
+
 	if ( duration <= 0.0f )
 	{
 		duration = 0.1f;
 	}
 
 	// don't spaz our aim around
-	if ( m_lookAtPriority == priority )
+	if ( ( m_lookAtPriority == priority ) && bWaitForSteady )
 	{
 		if ( !IsHeadSteady() || GetHeadSteadyDuration() < NextBotHeadAimSettleDuration.GetFloat() )
 		{
@@ -380,6 +434,7 @@ void PlayerBody::AimHeadTowards( const Vector &lookAtPos, LookAtPriorityType pri
 	m_lookAtDurationTimer.Start();
 	m_isSightedIn = false;
 	m_hasBeenSightedIn = false;
+	m_flHeadEaseInTime = flEaseInTime;
 
 	if ( GetBot()->IsDebugging( NEXTBOT_LOOK_AT ) )
 	{
@@ -394,11 +449,10 @@ void PlayerBody::AimHeadTowards( const Vector &lookAtPos, LookAtPriorityType pri
 			case CRITICAL:		priName = "CRITICAL"; break;		
 		}
 		
-		ConColorMsg( Color( 255, 100, 0, 255 ), "%3.2f: %s Look At ( %g, %g, %g ) for %3.2f s, Pri = %s, Reason = %s\n",
+		ConColorMsg( Color( 255, 100, 0, 255 ), "%3.2f: %s Look At ( %g, %g, %g ), Pri = %s, Reason = %s\n",
 						gpGlobals->curtime,
 						m_player->GetPlayerName(),
 						lookAtPos.x, lookAtPos.y, lookAtPos.z,
-						duration,
 						priName,
 						( reason ) ? reason : "" );	
 	}
@@ -409,7 +463,7 @@ void PlayerBody::AimHeadTowards( const Vector &lookAtPos, LookAtPriorityType pri
 /**
  * Aim the bot's head towards the given goal
  */
-void PlayerBody::AimHeadTowards( CBaseEntity *subject, LookAtPriorityType priority, float duration, INextBotReply *replyWhenAimed, const char *reason )
+void PlayerBody::AimHeadTowards( CBaseEntity *subject, LookAtPriorityType priority, float duration, INextBotReply *replyWhenAimed, const char *reason, bool bWaitForSteady, float flEaseInTime )
 {
 	if ( duration <= 0.0f )
 	{
@@ -422,7 +476,7 @@ void PlayerBody::AimHeadTowards( CBaseEntity *subject, LookAtPriorityType priori
 	}
 
 	// don't spaz our aim around
-	if ( m_lookAtPriority == priority )
+	if ( ( m_lookAtPriority == priority ) && bWaitForSteady )
 	{
 		if ( !IsHeadSteady() || GetHeadSteadyDuration() < NextBotHeadAimSettleDuration.GetFloat() )
 		{
@@ -477,14 +531,12 @@ void PlayerBody::AimHeadTowards( CBaseEntity *subject, LookAtPriorityType priori
 	}
 
 	// new subject
+	CTerrorPlayer *pMyPlayer = ToTerrorPlayer( GetEntity() );
 	m_lookAtSubject = subject;
-
-#ifdef REFACTOR_FOR_CLIENT_SIDE_EYE_TRACKING
-	CBasePlayer *pMyPlayer = static_cast< CBasePlayer * >( GetEntity() );
-	if ( subject->IsPlayer() )
+	if (subject->IsPlayer())
 	{
 		// looking at a player, look at their eye position
-		TerrorPlayer *pMyTarget = ToTerrorPlayer( subject );
+		CTerrorPlayer *pMyTarget = ToTerrorPlayer( subject );
 		m_lookAtPos = subject->EyePosition();
 		if(pMyPlayer)
 		{
@@ -500,12 +552,12 @@ void PlayerBody::AimHeadTowards( CBaseEntity *subject, LookAtPriorityType priori
 			pMyPlayer->SetLookatPlayer( NULL );
 		}
 	}
-#endif
 
 	m_lookAtPriority = priority;
 	m_lookAtDurationTimer.Start();
 	m_isSightedIn = false;
 	m_hasBeenSightedIn = false;
+	m_flHeadEaseInTime = flEaseInTime;
 
 	if ( GetBot()->IsDebugging( NEXTBOT_LOOK_AT ) )
 	{
@@ -520,11 +572,10 @@ void PlayerBody::AimHeadTowards( CBaseEntity *subject, LookAtPriorityType priori
 			case CRITICAL:		priName = "CRITICAL"; break;		
 		}
 		
-		ConColorMsg( Color( 255, 100, 0, 255 ), "%3.2f: %s Look At subject %s for %3.2f s, Pri = %s, Reason = %s\n",
+		ConColorMsg( Color( 255, 100, 0, 255 ), "%3.2f: %s Look At subject %s, Pri = %s, Reason = %s\n",
 						gpGlobals->curtime,
 						m_player->GetPlayerName(),
 						subject->GetClassname(),
-						duration,
 						priName,
 						( reason ) ? reason : "" );	
 	}
@@ -796,7 +847,7 @@ const Vector &PlayerBody::GetHullMaxs( void ) const
  */
 unsigned int PlayerBody::GetSolidMask( void ) const
 {
-	return ( m_player ) ? m_player->PlayerSolidMask() : MASK_PLAYERSOLID;
+	return (m_player) ? m_player->PlayerSolidMask() : MASK_DEFAULTPLAYERSOLID;
 }
 
 

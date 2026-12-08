@@ -8,7 +8,7 @@
 #include "entitylist.h"
 #include "mapentities_shared.h"
 #include "soundent.h"
-#include "TemplateEntities.h"
+#include "templateentities.h"
 #include "point_template.h"
 #include "ai_initutils.h"
 #include "lights.h"
@@ -18,11 +18,6 @@
 #include "datacache/imdlcache.h"
 #include "world.h"
 #include "toolframework/iserverenginetools.h"
-#if defined( CSTRIKE15 )
-#include "cs_gamerules.h"
-#include "weapon_csbase.h"
-#include "econ_entity_creation.h"
-#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -30,10 +25,6 @@
 
 static CStringRegistry *g_pClassnameSpawnPriority = NULL;
 extern edict_t *g_pForceAttachEdict;
-
-#if defined( CSTRIKE15 )
-extern ConVar mp_weapons_allow_map_placed;
-#endif
 
 // creates an entity by string name, but does not spawn it
 CBaseEntity *CreateEntityByName( const char *className, int iForceEdictIndex, bool bNotify )
@@ -276,9 +267,7 @@ void SpawnAllEntities( int nEntities, HierarchicalSpawn_t *pSpawnList, bool bAct
 		{
 			if (DispatchSpawn(pEntity) < 0)
 			{
-				// Walk through all entities in this list in case spawning an entity
-				// resulted in another one being UTIL_Remove'd
-				for ( int i = 0; i < nEntities; i++ )
+				for ( int i = nEntity+1; i < nEntities; i++ )
 				{
 					// this is a child object that will be deleted now
 					if ( pSpawnList[i].m_pEntity && pSpawnList[i].m_pEntity->IsMarkedForDeletion() )
@@ -344,7 +333,7 @@ void CMapEntitySpawner::AddEntity( CBaseEntity *pEntity, const char *pCurMapData
 
 		// Remove the template entity so that it does not show up in FindEntityXXX searches.
 		UTIL_Remove(pEntity);
-		PurgeRemovedEntities();
+		gEntList.CleanupDeleteList();
 		return;
 	}
 
@@ -360,6 +349,8 @@ void CMapEntitySpawner::AddEntity( CBaseEntity *pEntity, const char *pCurMapData
 		return;
 	}
 			
+#ifndef TERROR
+	// this dynamic cast won't even link under gcc in terror, because there is no reference to the cnodeent constructor.
 	CNodeEnt *pNode = dynamic_cast<CNodeEnt*>(pEntity);
 	if ( pNode )
 	{
@@ -375,10 +366,11 @@ void CMapEntitySpawner::AddEntity( CBaseEntity *pEntity, const char *pCurMapData
 		//		 node spawn function.
 		if ( pNode->Spawn( pCurMapData ) < 0 )
 		{
-			PurgeRemovedEntities();
+			gEntList.CleanupDeleteList();
 		}
 		return;
 	}
+#endif
 
 	if ( dynamic_cast<CLight*>(pEntity) )
 	{
@@ -390,7 +382,7 @@ void CMapEntitySpawner::AddEntity( CBaseEntity *pEntity, const char *pCurMapData
 		// NOTE: This solution prevents nodes & lights from being used inside point_templates.
 		if (DispatchSpawn(pEntity) < 0)
 		{
-			PurgeRemovedEntities();
+			gEntList.CleanupDeleteList();
 		}
 		return;
 	}
@@ -475,7 +467,8 @@ void CMapEntitySpawner::HandleTemplates()
 		pSpawnedEntities[i] = m_pSpawnList[i].m_pEntity;
 	}
 
-	PurgeRemovedEntities();
+	Templates_RemoveAll();
+
 	MapEntity_ParseAllEntites_SpawnTemplates( m_PointTemplates.Base(), m_PointTemplates.Count(), pSpawnedEntities, m_pSpawnMapData, m_nEntities );
 
 	//copy the entity list back since some entities may have been removed and nulled out
@@ -489,27 +482,6 @@ void CMapEntitySpawner::HandleTemplates()
 void CMapEntitySpawner::SpawnAndActivate( bool bActivateEntities )
 {
 	SpawnHierarchicalList( m_nEntities, m_pSpawnList, bActivateEntities );
-}
-
-void CMapEntitySpawner::PurgeRemovedEntities()
-{
-	// Walk through spawn list and NULL out any soon-to-be-stale pointers
-	for ( int i = 0; i < m_nEntities; ++ i )
-	{
-		if ( m_pSpawnList[i].m_pEntity && m_pSpawnList[i].m_pEntity->IsMarkedForDeletion() )
-		{
-#ifdef _DEBUG
-			// Catch a specific error that bit us
-			if ( dynamic_cast< CGameRulesProxy * >( m_pSpawnList[i].m_pEntity ) != NULL )
-			{
-				Warning( "Map-placed game rules entity is being deleted; does the map contain more than one?\n" );
-			}
-#endif
-			m_pSpawnList[i].m_pEntity = NULL;
-		}
-	}
-
-	gEntList.CleanupDeleteList();
 }
 
 
@@ -635,23 +607,17 @@ const char *MapEntity_ParseEntity(CBaseEntity *&pEntity, const char *pEntData, I
 	{
 		Error( "classname missing from entity!\n" );
 	}
-	
-	bool skipForGameType = false;
 
 	pEntity = NULL;
-	if ( !pFilter || ( pFilter->ShouldCreateEntity( className ) && !skipForGameType ) )
+	if ( !pFilter || pFilter->ShouldCreateEntity( className ) )
 	{
 		//
 		// Construct via the LINK_ENTITY_TO_CLASS factory.
 		//
 		if ( pFilter )
-		{
 			pEntity = pFilter->CreateNextEntity( className );
-		}
 		else
-		{
 			pEntity = CreateEntityByName(className);
-		}
 
 		//
 		// Set up keyvalues.
@@ -662,7 +628,7 @@ const char *MapEntity_ParseEntity(CBaseEntity *&pEntity, const char *pEntData, I
 		}
 		else
 		{
-			Warning("Can't init %s\n", className);
+			DevWarning("Can't init %s\n", className);
 		}
 	}
 	else

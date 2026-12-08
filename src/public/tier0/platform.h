@@ -438,9 +438,11 @@
 	#endif
 	#define IsPC()		0
 	#define IsGameConsole() 1
+	#define IsConsole()	1
 #else
 	#define IsPC()		1
 	#define IsGameConsole() 0
+	#define IsConsole()	0
 #endif
 
 

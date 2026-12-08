@@ -236,14 +236,14 @@ void CWorkshopManager::Steam_OnDeletePublishedFile( RemoteStorageDeletePublished
 //-----------------------------------------------------------------------------
 bool CWorkshopManager::DeletePublishedFile( PublishedFileId_t nID )
 {
-	if ( steamapicontext == NULL || steamapicontext->SteamRemoteStorage() == NULL )
+	if ( SteamRemoteStorage() == NULL )
 	{
 		Log_Warning( LOG_WORKSHOP, "[WorkshopManager] Unable to delete the file (%llu) from Steam! (Not Connected)", nID );
 		return false;
 	}
 
 	// Make the call and we'll wait
-	SteamAPICall_t hSteamAPICall = steamapicontext->SteamRemoteStorage()->DeletePublishedFile( nID );
+	SteamAPICall_t hSteamAPICall = SteamRemoteStorage()->DeletePublishedFile( nID );
 	if ( hSteamAPICall == k_uAPICallInvalid )
 	{
 		Log_Warning( LOG_WORKSHOP, "[WorkshopManager] Unable to delete the file (%llu) from Steam!", nID );
@@ -287,7 +287,7 @@ void CWorkshopManager::UpdatePublishedItemVote( PublishedFileId_t nFileID, bool 
 {
 #if !defined( _GAMECONSOLE )
 	// TODO: Figure out how to track this call through the update
-	SteamAPICall_t hSteamAPICall = steamapicontext->SteamRemoteStorage()->UpdateUserPublishedItemVote( nFileID, bVoteUp );
+	SteamAPICall_t hSteamAPICall = SteamRemoteStorage()->UpdateUserPublishedItemVote( nFileID, bVoteUp );
 	if ( hSteamAPICall == k_uAPICallInvalid )
 	{
 		Assert(0);

@@ -9,13 +9,13 @@
 #include "mp_shareddefs.h"
 #include "basemultiplayerplayer.h"
 #include "cdll_int.h"
-#include "gameinterface.h"
-#include "usermessages.h"
 
-ConVar sv_allchat("sv_allchat", "1", FCVAR_NOTIFY | FCVAR_RELEASE, "Players can receive all other players' text chat, team restrictions apply");
+#include "gameinterface.h"
+
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
+
 
 CBaseMultiplayerPlayer::CBaseMultiplayerPlayer()
 {
@@ -36,10 +36,6 @@ CBaseMultiplayerPlayer::~CBaseMultiplayerPlayer()
 	m_pAchievementKV->deleteThis();
 	delete m_pExpresser;
 }
-
-BEGIN_ENT_SCRIPTDESC( CBaseMultiplayerPlayer, CBasePlayer, "Player" )
-END_SCRIPTDESC();
-
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -86,6 +82,16 @@ bool CBaseMultiplayerPlayer::SpeakIfAllowed( AIConcept_t concept, SpeechPriority
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+IResponseSystem *CBaseMultiplayerPlayer::GetResponseSystem()
+{
+	return BaseClass::GetResponseSystem();
+	// NOTE: This is where you would hook your custom responses.
+//	return <*>GameRules()->m_ResponseRules[iIndex].m_ResponseSystems[m_iCurrentConcept];
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Fill out given response with the appropriate one for this concept
 //-----------------------------------------------------------------------------
 void CBaseMultiplayerPlayer::SpeakConcept( AI_Response &outResponse, int iConcept )
@@ -111,20 +117,16 @@ bool CBaseMultiplayerPlayer::SpeakConceptIfAllowed( int iConcept, const char *mo
 //-----------------------------------------------------------------------------
 bool CBaseMultiplayerPlayer::CanHearAndReadChatFrom( CBasePlayer *pPlayer )
 {
-	// can always hear the console unless we're ignoring every chat
+	// can always hear the console unless we're ignoring all chat
 	if ( !pPlayer )
-		return m_iIgnoreGlobalChat != CHAT_IGNORE_EVERYTHING;
+		return m_iIgnoreGlobalChat != CHAT_IGNORE_ALL;
 
 	// check if we're ignoring all chat
-	if ( m_iIgnoreGlobalChat == CHAT_IGNORE_BROADCAST_AND_TEAM )
+	if ( m_iIgnoreGlobalChat == CHAT_IGNORE_ALL )
 		return false;
 
 	// check if we're ignoring all but teammates
-	if ( m_iIgnoreGlobalChat == CHAT_IGNORE_BROADCAST && g_pGameRules->PlayerRelationship( this, pPlayer ) != GR_TEAMMATE )
-		return false;
-
-	// can't hear dead players if we're alive
-	if ( pPlayer->m_lifeState != LIFE_ALIVE && m_lifeState == LIFE_ALIVE )
+	if ( m_iIgnoreGlobalChat == CHAT_IGNORE_TEAM && g_pGameRules->PlayerRelationship( this, pPlayer ) != GR_TEAMMATE )
 		return false;
 
 	return true;
@@ -136,20 +138,17 @@ bool CBaseMultiplayerPlayer::ClientCommand( const CCommand &args )
 
 	if ( FStrEq( pcmd, "ignoremsg" ) )
 	{
-		m_iIgnoreGlobalChat = (m_iIgnoreGlobalChat + 1) % 4;
+		m_iIgnoreGlobalChat = (m_iIgnoreGlobalChat + 1) % 3;
 		switch( m_iIgnoreGlobalChat )
 		{
 		case CHAT_IGNORE_NONE:
 			ClientPrint( this, HUD_PRINTTALK, "#Accept_All_Messages" );
 			break;
-		case CHAT_IGNORE_BROADCAST:
+		case CHAT_IGNORE_ALL:
 			ClientPrint( this, HUD_PRINTTALK, "#Ignore_Broadcast_Messages" );
 			break;
-		case CHAT_IGNORE_BROADCAST_AND_TEAM:
+		case CHAT_IGNORE_TEAM:
 			ClientPrint( this, HUD_PRINTTALK, "#Ignore_Broadcast_Team_Messages" );
-			break;
-		case CHAT_IGNORE_EVERYTHING:
-			ClientPrint( this, HUD_PRINTTALK, "#Ignore_All_Messages" );
 			break;
 		default:
 			break;
@@ -190,19 +189,15 @@ void CBaseMultiplayerPlayer::Spawn( void )
 	BaseClass::Spawn();
 }
 
-void CBaseMultiplayerPlayer::AwardAchievement( int iAchievement, int iCount )
+void CBaseMultiplayerPlayer::AwardAchievement( int iAchievement )
 {
 	Assert( iAchievement >= 0 && iAchievement < 0xFFFF );		// must fit in short
 
 	CSingleUserRecipientFilter filter( this );
 
-	int userID = GetPlayerInfo()->GetUserID();
-
-	CCSUsrMsg_AchievementEvent msg;
-	msg.set_achievement( iAchievement );
-	msg.set_count( iCount );
-	msg.set_user_id( userID );
-	SendUserMessage( filter, CS_UM_AchievementEvent, msg );
+	UserMessageBegin( filter, "AchievementEvent" );
+		WRITE_SHORT( iAchievement );
+	MessageEnd();
 }
 
 #ifdef _DEBUG
@@ -258,9 +253,7 @@ void CBaseMultiplayerPlayer::ResetPerLifeCounters( void )
 }
 
 
-#ifndef CSTRIKE_DLL
 ConVar tf_escort_score_rate( "tf_escort_score_rate", "1", FCVAR_CHEAT, "Score for escorting the train, in points per second" );
-#endif
 
 #define ESCORT_SCORE_CONTEXT		"AreaScoreContext"
 #define ESCORT_SCORE_INTERVAL		0.1
@@ -321,7 +314,7 @@ void CBaseMultiplayerPlayer::StopScoringEscortPoints( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CBaseMultiplayerPlayer::GetSteamID( CSteamID *pID ) const
+bool CBaseMultiplayerPlayer::GetSteamID( CSteamID *pID )
 {
 	const CSteamID *pClientID = engine->GetClientSteamID( edict() );
 	if ( pClientID )
@@ -336,7 +329,7 @@ bool CBaseMultiplayerPlayer::GetSteamID( CSteamID *pID ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-uint64 CBaseMultiplayerPlayer::GetSteamIDAsUInt64( void ) const
+uint64 CBaseMultiplayerPlayer::GetSteamIDAsUInt64( void )
 {
 	CSteamID steamIDForPlayer;
 	if ( GetSteamID( &steamIDForPlayer ) )

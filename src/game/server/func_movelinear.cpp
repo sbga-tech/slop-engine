@@ -10,8 +10,11 @@
 #include "entitylist.h"
 #include "locksounds.h"
 #include "ndebugoverlay.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "physics_saverestore.h"
+#ifdef TERROR
+#include "terrorshared.h"
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -46,6 +49,8 @@ BEGIN_DATADESC( CFuncMoveLinear )
 	DEFINE_INPUTFUNC( FIELD_VOID,  "Close", InputClose ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetPosition", InputSetPosition ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetSpeed", InputSetSpeed ),
+	DEFINE_INPUTFUNC( FIELD_STRING, "TeleportToTarget", InputTeleportToTarget ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "ResetPosition", InputResetPosition ),
 
 	// Outputs
 	DEFINE_OUTPUT( m_OnFullyOpen, "OnFullyOpen" ),
@@ -104,8 +109,7 @@ void CFuncMoveLinear::Spawn( void )
 
 	Precache();
 
-	// Disabling this flag, since it seems to just make the player move twice as fast when on one of these. -Brett
-	//AddFlag( FL_CONVEYOR );
+	AddFlag( FL_CONVEYOR );
 
 	// It is solid?
 	SetSolid( SOLID_VPHYSICS );
@@ -204,7 +208,7 @@ void CFuncMoveLinear::MoveTo(Vector vPosition, float flSpeed)
 			{
 				StopSound(entindex(), CHAN_BODY, (char*)STRING(m_soundStop));
 			}
-			
+			else
 			{
 				m_currentSound = m_soundStart;
 				CPASAttenuationFilter filter( this );
@@ -347,6 +351,37 @@ void CFuncMoveLinear::InputSetPosition( inputdata_t &inputdata )
 	SetPosition( inputdata.value.Float() );
 }
 
+//------------------------------------------------------------------------------
+// Purpose: Input handler for setting the new start position at this location
+// Input  : Float position.
+//-----------------------------------------------------------------------------
+void CFuncMoveLinear::InputResetPosition( inputdata_t &inputdata )
+{
+	m_flStartPosition = inputdata.value.Float();
+	m_vecPosition1 = GetLocalOrigin() - (m_vecMoveDir * m_flMoveDistance * m_flStartPosition);
+	m_vecPosition2 = m_vecPosition1 + (m_vecMoveDir * m_flMoveDistance);
+	m_vecFinalDest = GetLocalOrigin();
+}
+
+//------------------------------------------------------------------------------
+// Purpose: Input handler for setting the position from [0..1].
+// Input  : Float position.
+//-----------------------------------------------------------------------------
+void CFuncMoveLinear::InputTeleportToTarget( inputdata_t &inputdata )
+{
+	CBaseEntity *entity = gEntList.FindEntityByName( NULL, inputdata.value.String() );
+
+	if( entity )
+	{
+		UTIL_SetOrigin( this, entity->GetAbsOrigin() );
+
+		m_flStartPosition = 0;
+		m_vecPosition1 = GetLocalOrigin() - (m_vecMoveDir * m_flMoveDistance * m_flStartPosition);
+		m_vecPosition2 = m_vecPosition1 + (m_vecMoveDir * m_flMoveDistance);
+		m_vecFinalDest = GetLocalOrigin();
+	}
+}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Called every frame when the bruch is blocked while moving
@@ -357,13 +392,18 @@ void CFuncMoveLinear::Blocked( CBaseEntity *pOther )
 	// Hurt the blocker 
 	if ( m_flBlockDamage )
 	{
-		if ( pOther->m_takedamage == DAMAGE_EVENTS_ONLY )
+#ifdef TERROR
+		if ( IsASurvivorTeam( pOther->GetTeamNumber() ) )
 		{
-			if ( FClassnameIs( pOther, "gib" ) )
-				UTIL_Remove( pOther );
+			// realistically, we still want to kill them if they're blocked against something not in our move hierarchy.
+			const trace_t &touchTrace = GetTouchTrace();
+			if ( touchTrace.DidHitNonWorldEntity() )
+			{
+				return;
+			}
 		}
-		else
-			pOther->TakeDamage( CTakeDamageInfo( this, this, m_flBlockDamage, DMG_CRUSH ) );
+#endif
+		pOther->TakeDamage( CTakeDamageInfo( this, this, m_flBlockDamage, DMG_CRUSH ) );
 	}
 }
 
@@ -387,7 +427,7 @@ void CFuncMoveLinear::InputSetSpeed( inputdata_t &inputdata )
 		}
 		else
 		{
-			// If we set our speed to 0, just move to the current position to stop.
+			// TERROR: If we set our speed to 0, just move to the current position to stop.
 			m_flSpeed = 1.0f;
 			LinearMove( GetLocalOrigin(), m_flSpeed );
 		}

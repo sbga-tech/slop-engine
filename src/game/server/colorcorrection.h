@@ -13,7 +13,7 @@
 
 #include <string.h>
 #include "cbase.h"
-#include "GameEventListener.h"
+#include "gameeventlistener.h"
 
 // Spawn Flags
 #define SF_COLORCORRECTION_MASTER		0x0001

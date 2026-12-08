@@ -25,6 +25,13 @@ public:
 	bool KeyValue( const char *szKeyName, const char *szValue );
 	int DrawDebugTextOverlays();
 
+	virtual unsigned int PhysicsSolidMaskForEntity( void ) const
+	{
+		return BaseClass::PhysicsSolidMaskForEntity() | CONTENTS_IGNORE_GHOSTS;
+	}
+
+	virtual CBaseEntity *GetGlowEntity( void );
+
 protected:
 
 	void ButtonActivate( );
@@ -86,6 +93,10 @@ protected:
 	COutputEvent m_OnOut;
 
 	int		m_nState;
+
+	string_t m_sGlowEntity;
+	CNetworkVar( EHANDLE, m_glowEntity );
+	CNetworkVar( bool, m_usable );
 };
 
 
@@ -196,14 +207,16 @@ public:
 		return (base_flags | FCAP_CONTINUOUS_USE | FCAP_USE_IN_RADIUS);
 	}
 
-	void StopUse( void );
+	virtual void StopUse( void );
+	virtual void OnUseFinished( void );
 
 	void InputEnable( inputdata_t &inputdata );
 	void InputDisable( inputdata_t &inputdata );
-	void Enable( void );
-	void Disable( void );
 
-private:
+	virtual void Enable( void );
+	virtual void Disable( void );
+
+protected:
 	CNetworkVar( string_t, m_sUseString);
 	CNetworkVar( string_t, m_sUseSubString);
 

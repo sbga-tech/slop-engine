@@ -551,6 +551,14 @@ public:
 	virtual void SetFixupTarget( int edict ) = 0;
 
 	virtual float GetGameTimescale() = 0; // Just the getter for SetGameTimescale; use GetTimescale() to get the actual scale with all modifiers applied
+
+	// Appended for the L4D2 game code, which 2019's interface has no equivalent for.
+	virtual bf_write *UserMessageBegin( IRecipientFilter *filter, int msg_type, const char *pchMsgName ) = 0;
+	virtual bool GetLightForPointListenServerOnly( const Vector &pos, bool bClamp, Vector *ambientColor ) = 0;
+	virtual bool TraceLightingListenServerOnly( const Vector &start, const Vector &end, Vector *diffuseLightColor, Vector *baseColor ) = 0;
+	virtual void SetTimescale( float flTimescale ) = 0;
+	virtual void *AllocLevelStaticDataName( size_t bytes, const char *pszName ) = 0;
+	virtual void ManageAddonsForActiveSession( bool bIsVanilla, const char *pMissionName, const char *pGameMode ) = 0;
 };
 
 #define INTERFACEVERSION_SERVERGAMEDLL				"ServerGameDLL005"
@@ -731,6 +739,10 @@ public:
 	virtual bool LogForHTTPListeners( const char* szLogLine ) = 0;
 
 	virtual bool ValidateAndAddActiveCaster( const CSteamID &steamID, bool bAdd ) = 0;
+
+	// Appended for the L4D2 game code, which 2019's interface has no equivalent for.
+	virtual bool GetUserMessageInfo( int msg_type, char *name, int maxnamelength, int &size ) = 0;
+	virtual void GenerateLumpFileName( const char *bspfilename, char *lumpfilename, int iBufferSize, int iIndex ) = 0;
 };
 
 //-----------------------------------------------------------------------------

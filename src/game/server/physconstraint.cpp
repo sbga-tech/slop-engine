@@ -1,4 +1,4 @@
-//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright c 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: Physics constraint entities
 //
@@ -8,7 +8,7 @@
 #include "cbase.h"
 #include "physics.h"
 #include "entityoutput.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "vphysics/constraints.h"
 #include "igamesystem.h"
 #include "physics_saverestore.h"
@@ -16,6 +16,7 @@
 #include "positionwatcher.h"
 #include "fmtstr.h"
 #include "physics_prop_ragdoll.h"
+#include "vphysics2_interface.h"
 
 #define HINGE_NOTIFY HL2_EPISODIC
 #if HINGE_NOTIFY
@@ -310,7 +311,7 @@ public:
 		Deactivate();
 		if ( m_breakSound != NULL_STRING )
 		{
-			CBroadcastRecipientFilter filter;
+			CPASAttenuationFilter filter( this, ATTN_STATIC );
 
 			Vector origin = GetAbsOrigin();
 			Vector refPos = origin, attachPos = origin;
@@ -488,7 +489,13 @@ CPhysConstraint::CPhysConstraint( void )
 CPhysConstraint::~CPhysConstraint()
 {
 	Deactivate();
-	physenv->DestroyConstraint( m_pConstraint );
+	if( m_pConstraint )
+	{
+		if( physenv )
+		{
+			physenv->DestroyConstraint( m_pConstraint );
+		}
+	}
 }
 
 void CPhysConstraint::Precache( void )
@@ -714,20 +721,13 @@ bool CPhysConstraint::ActivateConstraint( void )
 	}
 
 	GetConstraintObjects( info );
-	if ( !info.pObjects[0] && !info.pObjects[1] )
-		return false;
 
-	if ( info.pObjects[0]->IsStatic() && info.pObjects[1]->IsStatic() )
+	if ( (!info.pObjects[0] || info.pObjects[0]->IsStatic() || info.pObjects[0]->GetShadowController() ) && (!info.pObjects[1] || info.pObjects[1]->IsStatic() || info.pObjects[1]->GetShadowController() ) )
 	{
-		Warning("Constraint (%s) attached to two static objects (%s and %s)!!!\n", STRING(GetEntityName()), STRING(m_nameAttach1), m_nameAttach2 == NULL_STRING ? "world" : STRING(m_nameAttach2) );
+		Warning("Constraint (%s) attached to two static or shadow objects (%s and %s)!!!\n", STRING(GetEntityName()), STRING(m_nameAttach1), m_nameAttach2 == NULL_STRING ? "world" : STRING(m_nameAttach2) );
 		return false;
 	}
 
-	if ( info.pObjects[0]->GetShadowController() && info.pObjects[1]->GetShadowController() )
-	{
-		Warning("Constraint (%s) attached to two shadow objects (%s and %s)!!!\n", STRING(GetEntityName()), STRING(m_nameAttach1), m_nameAttach2 == NULL_STRING ? "world" : STRING(m_nameAttach2) );
-		return false;
-	}
 	IPhysicsConstraintGroup *pGroup = GetConstraintGroup( m_nameSystem );
 	if ( !pGroup )
 	{
@@ -787,7 +787,7 @@ public:
 		// than HL units (kg * in^2 / s ^2)
 		m_hinge.hingeAxis.SetAxisFriction( 0, 0, m_hingeFriction * 1000 );
 
-		int hingeAxis = 0;
+		int hingeAxis;
 		if ( IsWorldHinge( info, &hingeAxis ) )
 		{
 			info.pObjects[1]->BecomeHinged( hingeAxis );
@@ -1686,14 +1686,29 @@ IPhysicsConstraint *CRagdollConstraint::CreateConstraint( IPhysicsConstraintGrou
 	constraint_ragdollparams_t ragdoll;
 	ragdoll.Defaults();
 
-	matrix3x4_t entityToWorld, worldToEntity;
-	info.pObjects[0]->GetPositionMatrix( &entityToWorld );
-	MatrixInvert( entityToWorld, worldToEntity );
-	ConcatTransforms( worldToEntity, EntityToWorldTransform(), ragdoll.constraintToReference );
-
-	info.pObjects[1]->GetPositionMatrix( &entityToWorld );
-	MatrixInvert( entityToWorld, worldToEntity );
-	ConcatTransforms( worldToEntity, EntityToWorldTransform(), ragdoll.constraintToAttached );
+	if( info.pObjects[0] )
+	{
+		matrix3x4_t entityToWorld, worldToEntity;
+		info.pObjects[0]->GetPositionMatrix( &entityToWorld );
+		MatrixInvert( entityToWorld, worldToEntity );
+		ConcatTransforms( worldToEntity, EntityToWorldTransform(), ragdoll.constraintToReference );
+	}
+	else
+	{
+		SetIdentityMatrix( ragdoll.constraintToReference );
+	}
+	
+	if( info.pObjects[1] )
+	{
+		matrix3x4_t entityToWorld, worldToEntity;
+		info.pObjects[1]->GetPositionMatrix( &entityToWorld );
+		MatrixInvert( entityToWorld, worldToEntity );
+		ConcatTransforms( worldToEntity, EntityToWorldTransform(), ragdoll.constraintToAttached );
+	}
+	else
+	{
+		SetIdentityMatrix( ragdoll.constraintToAttached );
+	}
 
 	ragdoll.onlyAngularLimits = HasSpawnFlags( SF_RAGDOLL_FREEMOVEMENT ) ? true : false;
 
@@ -1706,7 +1721,8 @@ IPhysicsConstraint *CRagdollConstraint::CreateConstraint( IPhysicsConstraintGrou
 	{
 		ragdoll.isActive = false;
 	}
-	return physenv->CreateRagdollConstraint( info.pObjects[0], info.pObjects[1], pGroup, ragdoll );
+
+	return physenv ? physenv->CreateRagdollConstraint( info.pObjects[0], info.pObjects[1], pGroup, ragdoll ) : NULL;
 }
 
 
@@ -1942,7 +1958,7 @@ void ConstraintSoundInfo::OnThink( CPhysConstraint *pOuter, const Vector &relati
 				bool travellingForward = relativeVelocity.Dot(m_forwardAxis) > 0;
 
 				CSoundEnvelopeController &controller = CSoundEnvelopeController::GetController();
-				CBroadcastRecipientFilter filter;
+				CPASAttenuationFilter filter( pChildEntity );
 				m_pTravelSound = controller.SoundCreate( filter, pChildEntity->entindex(), 
 					(travellingForward ? m_iszTravelSoundFwd : m_iszTravelSoundBack).ToCStr() );
 				controller.Play( m_pTravelSound, soundVol, 100 );

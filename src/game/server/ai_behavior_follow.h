@@ -12,7 +12,6 @@
 #include "ai_goalentity.h"
 #include "ai_utils.h"
 #include "ai_moveshoot.h"
-#include "tier0/platform.h"
 
 #ifdef HL2_EPISODIC
 	#include "hl2_gamerules.h"
@@ -102,7 +101,7 @@ struct AI_FollowGroup_t;
 struct AI_FollowManagerInfoHandle_t
 {
 	AI_FollowGroup_t *m_pGroup;
-	intp m_hFollower;
+	int m_hFollower;
 };
 
 //-------------------------------------

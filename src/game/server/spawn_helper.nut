@@ -23,10 +23,6 @@ function __ExecutePreSpawn( entity )
 						break;
 					}
 				case "integer":
-					{
-						entity.__KeyValueFromInt( key, value );
-						break;
-					}
 				case "float":
 				case "bool":
 					{
@@ -48,7 +44,7 @@ function __ExecutePreSpawn( entity )
 			}
 		}
 		
-		if ( type == "bool" )
+		if ( type == "bool" || type == "integer" )
 		{
 			return overrides;
 		}

@@ -26,158 +26,15 @@ struct StatsBufferRecord_t
 {
 	float m_flFrameRate;									// fps
 	float m_flServerPing;									// client ping to server
-	float m_flMainThreadTimeMS;								// time in ms taken by the main thread
-	float m_flMainThreadWaitTimeMS;							// time in ms the main thread is waiting for the render thread (cf EndFrame)
-	float m_flRenderThreadTimeMS;							// time in ms taken by the render thread
-	float m_flRenderThreadWaitTimeMS;						// time in ms waiting for the gpu (time spent in ForceHardwareSync)
 
-	bool operator< ( const StatsBufferRecord_t &a) const
-	{
-		return m_flFrameRate < a.m_flFrameRate;
-	}
-};
-
-
-
-class CFpsHistory
-{
-public:
-	enum FpsEnum_t 
-	{
-		FPS_120,
-		FPS_90,
-		FPS_60,
-		FPS_45,
-		FPS_30,
-		FPS_20,
-		FPS_10,
-		FPS_LOW,
-		FPS_BIN_COUNT
-	};
-
-	enum HistoryBufSizeEnum_t { HISTORY_BUF_SIZE = 32 };
-	struct Rec_t
-	{
-		float m_flFps;
-		float m_flCpuWait;
-	};
-
-	CFpsHistory()
-	{
-		V_memset( this, 0, sizeof( *this ) );
-	}
-
-	uint8 Update( float flFps, float flCpuWait );
-
-	uint8 operator []( int i ) const 
-	{
-		return m_History[ ( m_nNext + HISTORY_BUF_SIZE - 1 - i ) % HISTORY_BUF_SIZE ];
-	}
-
-
-	int m_nNext;
-	uint8 m_History[ HISTORY_BUF_SIZE ];
-
-};
-
-
-class CFpsHistogram
-{
-public:
-	enum FpsEnum_t
-	{
-		FPS_BIN_COUNT = CFpsHistory::FPS_BIN_COUNT
-	};
-
-	CFpsHistogram()
-	{
-		Reset();
-	}
-	void Reset()
-	{
-		V_memset( this, 0, sizeof( *this ) );
-	}
-	void Update( uint8 nBin )
-	{
-		m_nFps[ nBin & ( FPS_BIN_COUNT - 1 ) ]++;
-		m_nCpuWaits[ nBin & ( FPS_BIN_COUNT - 1 ) ] += ( nBin >> 7 );
-	}
-	int64 Encode()const;
-protected:
-	uint32 m_nFps[ FPS_BIN_COUNT ];
-	uint32 m_nCpuWaits[ FPS_BIN_COUNT ];
-};
-
-
-class CFpsSelectiveHistogram: public CFpsHistogram
-{
-public:
-	CFpsSelectiveHistogram()
-	{
-		m_nLookAhead = 0;
-		m_nLookBack = 0;
-	}
-
-	void Reset()
-	{
-		V_memset( this, 0, sizeof( *this ) );
-	}
-
-	void Fire( int nLookAhead, int nLookBack, const CFpsHistory &history )
-	{
-		// get the prerecorded stats
-		if ( m_nLookAhead < nLookAhead )
-		{
-			m_nLookAhead = nLookAhead;
-		}
-		int nCatchUp = MIN( nLookBack, m_nLookBack );
-		// exhaust back-stats buffer
-		for ( int i = 0; i < nCatchUp; ++i )
-		{
-			CFpsHistogram::Update( history[ i ] );
-		}
-
-		m_nLookBack = 0;
-	}
-
-	void Update( uint8 nBin )
-	{
-		if ( m_nLookAhead > 0 )
-		{
-			m_nLookAhead--;
-			CFpsHistogram::Update( nBin );
-		}
-		else
-		{
-			++m_nLookBack;
-		}
-	}
-	int GetInactiveCount() const { return m_nLookBack; }
-	void ResetInactiveCount() { m_nLookBack = 0; }
-
-protected:
-	int m_nLookAhead; // this is how many more frames we need to collect statistics (stay active)
-	int m_nLookBack; // this is how many frames we skipped (did not collect statistics)
-};
-
-
-enum PerfStatsEventEnum_t
-{
-	PERF_STATS_SMOKE,
-	PERF_STATS_BULLET,
-	PERF_STATS_PLAYER,
-	PERF_STATS_PLAYER_SPAWN,
-	PERF_STATS_EVENT_COUNT
 };
 
 #define STATS_WINDOW_SIZE ( 60 * 10 )						// # of records to hold
-#define STATS_TRAILING_WINDOW_SIZE ( 30 )					// # of records to hold in trailing window prior to stat recording
 #define STATS_RECORD_INTERVAL 1								// # of seconds between data grabs. 2 * 300 = every 10 minutes
 
 class CGameStats;
 
 void UpdatePerfStats( void );
-void FirePerfStatsEvent( PerfStatsEventEnum_t nEvent, int nLookAhead = CFpsHistory::HISTORY_BUF_SIZE, int nLookBack = CFpsHistory::HISTORY_BUF_SIZE );
 void SetGameStatsHandler( CGameStats *pGameStats );
 
 class CBasePlayer;
@@ -310,7 +167,7 @@ public:
 	virtual void Event_SaveGame( void );
 	virtual void Event_LoadGame( void );
 
-	void StatsLog( PRINTF_FORMAT_STRING char const *fmt, ... );
+	void StatsLog( char const *fmt, ... );
 	
 	// This is the first call made, so that we can "subclass" the CBaseGameStats based on gamedir as needed (e.g., ep2 vs. episodic)
 	virtual CBaseGameStats *OnInit( CBaseGameStats *pCurrentGameStats, char const *gamedir ) { return pCurrentGameStats; }
@@ -350,8 +207,6 @@ public:
 	virtual void Event_PlayerEnteredNoClip( CBasePlayer *pBasePlayer );
 	virtual void Event_DecrementPlayerEnteredNoClip( CBasePlayer *pBasePlayer );
 	virtual void Event_IncrementCountedStatistic( const Vector& vecAbsOrigin, char const *pchStatisticName, float flIncrementAmount );	
-	virtual void Event_WindowShattered( CBasePlayer *pPlayer );
-
 	//custom data to tack onto existing stats if you're not doing a complete overhaul
 	virtual void AppendCustomDataToSaveBuffer( CUtlBuffer &SaveBuffer ) { } //custom data you want thrown into the default save and upload path
 	virtual void LoadCustomDataFromBuffer( CUtlBuffer &LoadBuffer ) { }; //when loading the saved stats file, this will point to where you started saving data to the save buffer

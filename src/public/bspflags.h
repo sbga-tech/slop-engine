@@ -37,6 +37,7 @@
 
 #define CONTENTS_TESTFOGVOLUME	0x100
 #define CONTENTS_UNUSED			0x200	
+#define CONTENTS_IGNORE_GHOSTS	0x200	// L4D2; 2019 calls the same bit CONTENTS_UNUSED
 
 // unused 
 // NOTE: If it's visible, grab from the top + update LAST_VISIBLE_CONTENTS
@@ -120,6 +121,7 @@
 #define MASK_BLOCKLOS				(CONTENTS_SOLID|CONTENTS_MOVEABLE|CONTENTS_BLOCKLOS)
 // everything that blocks line of sight for AI plus NPCs
 #define MASK_BLOCKLOS_AND_NPCS		(MASK_BLOCKLOS|CONTENTS_MONSTER)
+#define MASK_L4D_VISION				(MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE)
 // everything that blocks line of sight for players
 #define	MASK_VISIBLE					(MASK_OPAQUE|CONTENTS_IGNORE_NODRAW_OPAQUE)
 // everything that blocks line of sight for players, but with monsters added.
@@ -152,5 +154,25 @@
 // everything that blocks corpse movement
 // UNDONE: Not used yet / may be deleted
 #define	MASK_DEADSOLID				(CONTENTS_SOLID|CONTENTS_PLAYERCLIP|CONTENTS_WINDOW|CONTENTS_GRATE)
+
+// L4D2 contents bits. 2019 reuses the same bits for its own names; the game only ever tests these.
+#define	CONTENTS_CURRENT_0		0x40000
+#define	CONTENTS_CURRENT_90		0x80000
+#define	CONTENTS_CURRENT_180	0x100000
+#define	CONTENTS_CURRENT_270	0x200000
+#define	CONTENTS_CURRENT_UP		0x400000
+#define	CONTENTS_CURRENT_DOWN	0x800000
+#define CONTENTS_PZ				0x80000000	// this is a player controlled zombie
+
+// -----------------------------------------------------
+// spatial content masks - used for spatial queries (traceline,etc.)
+// -----------------------------------------------------
+// L4D: different teams have different solid masks, so renaming this mask keeps a merge from picking the wrong one
+#define	MASK_DEFAULTPLAYERSOLID			(CONTENTS_SOLID|CONTENTS_MOVEABLE|CONTENTS_PLAYERCLIP|CONTENTS_WINDOW|CONTENTS_MONSTER|CONTENTS_GRATE)
+// everything normally solid for player movement, except monsters (world+brush only)
+#define MASK_DEFAULTPLAYERSOLID_BRUSHONLY	(CONTENTS_SOLID|CONTENTS_MOVEABLE|CONTENTS_WINDOW|CONTENTS_PLAYERCLIP|CONTENTS_GRATE)
+// UNDONE: This is untested, any moving water
+// HACK: We need another CONTENTS_ type but cannot increase the bitmask size.  We're leaning on CONTENTS_CURRENT_UP and so removing from this mask
+#define MASK_CURRENT				(CONTENTS_CURRENT_0|CONTENTS_CURRENT_90|CONTENTS_CURRENT_180|CONTENTS_CURRENT_270|/*CONTENTS_CURRENT_UP|*/CONTENTS_CURRENT_DOWN)
 
 #endif // BSPFLAGS_H

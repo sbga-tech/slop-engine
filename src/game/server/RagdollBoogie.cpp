@@ -10,11 +10,11 @@
 //===========================================================================//
 
 #include "cbase.h"
-#include "RagdollBoogie.h"
+#include "ragdollboogie.h"
 #include "physics_prop_ragdoll.h"
 #include "effect_dispatch_data.h"
 #include "te_effect_dispatch.h"
-#include "IEffects.h"
+#include "ieffects.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"

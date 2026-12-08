@@ -11,8 +11,6 @@
 #pragma once
 #endif
 
-#include "positionwatcher.h"
-
 //!! replace this with generic start enabled/disabled
 #define SF_WALL_START_OFF		0x0001
 #define SF_IGNORE_PLAYERUSE		0x0002
@@ -28,7 +26,6 @@ public:
 	DECLARE_CLASS( CFuncBrush, CBaseEntity );
 
 	virtual void Spawn( void );
-	virtual void Activate( void );
 	bool CreateVPhysics( void );
 
 	virtual int	ObjectCaps( void ) { return HasSpawnFlags(SF_IGNORE_PLAYERUSE) ? BaseClass::ObjectCaps() : BaseClass::ObjectCaps() | FCAP_IMPULSE_USE; }
@@ -53,8 +50,8 @@ public:
 
 	BrushSolidities_e m_iSolidity;
 	int m_iDisabled;
-	string_t m_iszExcludedClass;
 	bool m_bSolidBsp;
+	string_t m_iszExcludedClass;
 	bool m_bInvertExclusion;
 
 	DECLARE_DATADESC();

@@ -41,8 +41,6 @@ extern IPhysicsCollisionSolver * const g_pCollisionSolver;
 extern IPhysicsCollisionEvent * const g_pCollisionEventHandler;
 extern IPhysicsObjectEvent * const g_pObjectEventHandler;
 
-extern ConVar sv_phys_props_block_movers;
-
 // HACKHACK: We treat anything >= 500kg as a special "large mass" that does more impact damage
 // and has special recovery on crushing/killing other objects
 // also causes screen shakes on impact with static/world objects
@@ -183,6 +181,7 @@ struct masscenteroverride_t
 void PhysSetMassCenterOverride( masscenteroverride_t &override );
 // NOTE: this removes the entry from the table as well as retrieving it
 void PhysGetMassCenterOverride( CBaseEntity *pEntity, vcollide_t *pCollide, solid_t &solidOut );
+float PhysGetEntityMass( CBaseEntity *pEntity );
 void PhysSetEntityGameFlags( CBaseEntity *pEntity, unsigned short flags );
 
 void DebugDrawContactPoints(IPhysicsObject *pPhysics);

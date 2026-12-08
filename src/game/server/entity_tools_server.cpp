@@ -15,21 +15,12 @@
 #include "sceneentity.h"
 #include "particles/particles.h"
 #include "mapentities_shared.h"
-#include "TemplateEntities.h"
+#include "templateentities.h"
 #include "mapentities.h"
 #include "point_template.h"
 
-#ifdef CSTRIKE15
-#include "cs_player.h"
-#endif
-
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
-
-
-// REI: Some code I wrote for letting plugins do stuff with player inventory econ items.
-// Not shipped because it doesn't seem like custom servers want this feature right now, but leaving it in for now.
-#define SERVER_TOOLS_ECON_ITEMS 0
 
 
 class CFoundryEntitySpawnRecord
@@ -52,32 +43,28 @@ class CServerTools : public IServerTools
 {
 public:
 	// Inherited from IServerTools
-	virtual IServerEntity *GetIServerEntity( IClientEntity *pClientEntity ) OVERRIDE;
-	virtual bool GetPlayerPosition( Vector &org, QAngle &ang, IClientEntity *pClientPlayer = NULL ) OVERRIDE;
-	virtual bool SnapPlayerToPosition( const Vector &org, const QAngle &ang, IClientEntity *pClientPlayer = NULL ) OVERRIDE;
-	virtual int GetPlayerFOV( IClientEntity *pClientPlayer = NULL ) OVERRIDE;
-	virtual bool SetPlayerFOV( int fov, IClientEntity *pClientPlayer = NULL ) OVERRIDE;
-	virtual bool IsInNoClipMode( IClientEntity *pClientPlayer = NULL ) OVERRIDE;
-	virtual void *FirstEntity( void ) OVERRIDE;
-	virtual void *NextEntity( void *pEntity ) OVERRIDE;
-	virtual void *FindEntityByHammerID( int iHammerID ) OVERRIDE;
-	virtual bool GetKeyValue( void *pEntity, const char *szField, char *szValue, int iMaxLen ) OVERRIDE;
-	virtual bool SetKeyValue( void *pEntity, const char *szField, const char *szValue ) OVERRIDE;
-	virtual bool SetKeyValue( void *pEntity, const char *szField, float flValue ) OVERRIDE;
-	virtual bool SetKeyValue( void *pEntity, const char *szField, const Vector &vecValue ) OVERRIDE;
-	virtual void *CreateEntityByName( const char *szClassName ) OVERRIDE;
-	virtual void DispatchSpawn( void *pEntity ) OVERRIDE;
-	virtual void ReloadParticleDefintions( const char *pFileName, const void *pBufData, int nLen ) OVERRIDE;
-	virtual void AddOriginToPVS( const Vector &org ) OVERRIDE;
-	virtual bool DestroyEntityByHammerId( int iHammerID ) OVERRIDE;
-	virtual bool RespawnEntitiesWithEdits( CEntityRespawnInfo *pInfos, int nInfos ) OVERRIDE;
-	virtual void MoveEngineViewTo( const Vector &vPos, const QAngle &vAngles ) OVERRIDE;
-	virtual void RemoveEntity( int nHammerID ) OVERRIDE;
-	virtual void *CreateItemEntityByName( const char* szItemDefName ) OVERRIDE;
-#if SERVER_TOOLS_ECON_ITEMS
-	virtual const char* GetItemNameFromPlayerLoadout( int team, int loadoutSlot, IClientEntity* pClientPlayer = NULL ) OVERRIDE;
-	virtual void *GiveItemToPlayer( const char* szItemDefName, IClientEntity* pClientPlayer = NULL ) OVERRIDE;
-#endif
+	virtual IServerEntity *GetIServerEntity( IClientEntity *pClientEntity );
+	virtual bool GetPlayerPosition( Vector &org, QAngle &ang, IClientEntity *pClientPlayer = NULL );
+	virtual bool SnapPlayerToPosition( const Vector &org, const QAngle &ang, IClientEntity *pClientPlayer = NULL );
+	virtual int GetPlayerFOV( IClientEntity *pClientPlayer = NULL );
+	virtual bool SetPlayerFOV( int fov, IClientEntity *pClientPlayer = NULL );
+	virtual bool IsInNoClipMode( IClientEntity *pClientPlayer = NULL );
+	virtual void *FirstEntity( void );
+	virtual void *NextEntity( void *pEntity );
+	virtual void *FindEntityByHammerID( int iHammerID );
+	virtual bool GetKeyValue( void *pEntity, const char *szField, char *szValue, int iMaxLen );
+	virtual bool SetKeyValue( void *pEntity, const char *szField, const char *szValue );
+	virtual bool SetKeyValue( void *pEntity, const char *szField, float flValue );
+	virtual bool SetKeyValue( void *pEntity, const char *szField, const Vector &vecValue );
+	virtual void *CreateEntityByName( const char *szClassName );
+	virtual void DispatchSpawn( void *pEntity );
+	virtual void ReloadParticleDefintions( const char *pFileName, const void *pBufData, int nLen );
+	virtual void AddOriginToPVS( const Vector &org );
+	virtual bool DestroyEntityByHammerId( int iHammerID );
+	virtual bool RespawnEntitiesWithEdits( CEntityRespawnInfo *pInfos, int nInfos );
+	virtual void MoveEngineViewTo( const Vector &vPos, const QAngle &vAngles );
+	virtual void RemoveEntity( int nHammerID );
+	virtual void *CreateItemEntityByName( const char *szItemDefName );
 };
 
 
@@ -254,87 +241,14 @@ bool CServerTools::SetKeyValue( void *pEntity, const char *szField, const Vector
 //-----------------------------------------------------------------------------
 void *CServerTools::CreateEntityByName( const char *szClassName )
 {
-	if ( !szClassName )
-		return nullptr;
-
 	return ::CreateEntityByName( szClassName );
 }
 
-void *CServerTools::CreateItemEntityByName( const char *szItemDefName )
+// L4D2 has no item schema, so there are no item definitions to spawn from.
+void *CServerTools::CreateItemEntityByName( const char * )
 {
-	if ( !szItemDefName )
-		return nullptr;
-
-	const CEconItemDefinition* pItemDef = GetItemSchema()->GetItemDefinitionByName( szItemDefName );
-	if ( !pItemDef )
-		return nullptr;
-	
-	// Only let gameservers create base items (no custom knives)
-	if ( pItemDef->GetDefinitionIndex() >= SCHEMA_BASE_ITEM_MAX )
-		return nullptr;
-
-	// Create the entity
-	const char* szClassName = pItemDef->GetItemClass();
-	CBaseEntity* pEntity = ::CreateEntityByName( szClassName );
-
-	// Initialize its CEconItemView to point at this item
-	IHasAttributes* pEntityAttrs = dynamic_cast< IHasAttributes* >( pEntity );
-	if ( pEntityAttrs )
-	{
-		pEntityAttrs->GetAttributeContainer()->GetItem()->Init(
-			pItemDef->GetDefinitionIndex(), AE_UNIQUE, 1 /*itemlevel*/ );
-	}
-
-	return pEntity;
+	return NULL;
 }
-
-#if SERVER_TOOLS_ECON_ITEMS
-const char* CServerTools::GetItemNameFromPlayerLoadout( int team, int loadoutSlot, IClientEntity* pClientPlayer /* = NULL */ )
-{
-	IServerEntity *pServerPlayer = GetIServerEntity( pClientPlayer );
-	CCSPlayer* pCSPlayer = dynamic_cast< CCSPlayer* >( pServerPlayer );
-	if ( !pCSPlayer )
-		return nullptr;
-
-	const CCSPlayerInventory* pInventory = pCSPlayer->Inventory();
-	if ( !pInventory )
-		return nullptr;
-
-	const CEconItemView* pItemView = pInventory->GetItemInLoadout( team, loadoutSlot );
-	if ( !pItemView || !pItemView->IsValid() || !pItemView->GetStaticData() )
-		return nullptr;
-
-	const CEconItemDefinition* pItemDef = pItemView->GetStaticData();
-
-	// special case for knives
-	// $$$REI TODO add 'base item' to items
-	if ( !V_strcmp( pItemDef->GetItemClass(), "weapon_knife" ) )
-		return "weapon_knife";
-
-	if ( pItemDef->GetDefinitionIndex() > SCHEMA_BASE_ITEM_MAX )
-		return nullptr;
-
-	return pItemView->GetStaticData()->GetDefinitionName();
-}
-
-void *CServerTools::GiveItemToPlayer( const char* szItemDefName, IClientEntity* pClientPlayer /* = NULL */ )
-{
-	IServerEntity *pServerPlayer = GetIServerEntity( pClientPlayer );
-	CCSPlayer* pCSPlayer = dynamic_cast< CCSPlayer* >( pServerPlayer );
-	if ( !pCSPlayer )
-		return nullptr;
-
-	const CEconItemDefinition* pItemDef = GetItemSchema()->GetItemDefinitionByName( szItemDefName );
-	if ( !pItemDef )
-		return nullptr;
-
-	if ( pItemDef->GetDefinitionIndex() >= SCHEMA_BASE_ITEM_MAX )
-		return nullptr;
-
-	CBaseEntity* pEntity = pCSPlayer->GiveNamedItem( szItemDefName );
-	return pEntity;
-}
-#endif
 
 void CServerTools::DispatchSpawn( void *pEntity )
 {
@@ -356,8 +270,6 @@ void HandleFoundryEntitySpawnRecords()
 {
 	if ( g_FoundryEntitySpawnRecords.Count() == 0 )
 		return;
-
-	VPROF("HandleFoundryEntitySpawnRecords");
 
 	// Create all the entities.
 	CUtlVector<CBaseEntity*> newEnts;
@@ -469,7 +381,10 @@ void CServerTools::ReloadParticleDefintions( const char *pFileName, const void *
 
 void CServerTools::AddOriginToPVS( const Vector &org )
 {
-	engine->AddOriginToPVS( &CNavArea::s_EnginePVSContext, org );
+	// Tools add their camera origin outside any client's PVS context, so they keep the
+	// accumulated PVS in their own.
+	static EnginePVSContext_t s_EnginePVSContext;
+	engine->AddOriginToPVS( &s_EnginePVSContext, org );
 }
 
 
@@ -514,7 +429,7 @@ void CC_Ent_Keyvalue( const CCommand &args )
 	void *pEnt = g_ServerTools.FindEntityByHammerID( nID );
 	if ( !pEnt )
 	{
-		Msg( "Entity ID %d not found.\n", nID );
+		Msg( "Entity ID %d not found.\n" );
 		return;
 	}
 

@@ -1091,6 +1091,7 @@ protected:
 	FileHandle_t				FindFileInSearchPaths( const char *pFileName, const char *pOptions, const char *pathID, unsigned flags, char **ppszResolvedFilename = NULL, bool bTrackCRCs=false );
 
 	bool						HandleOpenFromZipFile( CFileOpenInfo &openInfo );
+	bool						HandleOpenFromVPKFile( CFileOpenInfo &openInfo );
 	void		 				HandleOpenFromPackFile( CPackFile *pPackFile, CFileOpenInfo &openInfo );
 	void						HandleOpenRegularFile( CFileOpenInfo &openInfo, bool bIsAbsolutePath );
 

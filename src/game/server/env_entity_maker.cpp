@@ -8,7 +8,7 @@
 
 #include "cbase.h"
 #include "entityoutput.h"
-#include "TemplateEntities.h"
+#include "templateentities.h"
 #include "point_template.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -22,7 +22,6 @@
 
 //extern ScriptClassDesc_t * GetScriptDesc( CBaseEntity * );
 
-ConVar sv_env_entity_makers_enabled( "sv_env_entity_makers_enabled", "1", FCVAR_RELEASE | FCVAR_REPLICATED );
 
 //-----------------------------------------------------------------------------
 // Purpose: An entity that mapmakers can use to ensure there's a required entity never runs out.
@@ -133,9 +132,6 @@ void CEnvEntityMaker::Activate( void )
 		UTIL_Remove( this );
 		return;
 	}
-
-	if ( !sv_env_entity_makers_enabled.GetBool() )
-		return;
 
 	// Spawn an instance
 	if ( m_spawnflags & SF_ENTMAKER_AUTOSPAWN )

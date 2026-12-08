@@ -76,7 +76,7 @@ public:
 	virtual void DynamicLight( IRecipientFilter& filer, float delay,
 		const Vector* org, int r, int g, int b, int exponent, float radius, float time, float decay ) = 0;
 	virtual void Explosion( IRecipientFilter& filer, float delay,
-		const Vector& pos, int modelindex, float scale, int framerate, int flags, int radius, int magnitude, const Vector* normal = NULL, unsigned char materialType = 'C' ) = 0;
+		const Vector* pos, int modelindex, float scale, int framerate, int flags, int radius, int magnitude, const Vector* normal = NULL, unsigned char materialType = 'C' ) = 0;
 	virtual void ShatterSurface( IRecipientFilter& filer, float delay,
 		const Vector* pos, const QAngle* angle, const Vector* vForce, const Vector* vForcePos, 
 		float width, float height, float shardsize, ShatterSurface_t surfacetype,
@@ -96,7 +96,7 @@ public:
 	virtual void EnergySplash( IRecipientFilter& filer, float delay,
 		const Vector* pos, const Vector* dir, bool bExplosive ) = 0;
 	virtual void PlayerDecal( IRecipientFilter& filer, float delay,
-		const Vector* pos, const Vector* start, const Vector* right, int player, int entity, int hitbox ) = 0;
+		const Vector* pos, int player, int entity ) = 0;
 	virtual void ShowLine( IRecipientFilter& filer, float delay,
 		const Vector* start, const Vector* end ) = 0;
 	virtual void Smoke( IRecipientFilter& filer, float delay,
@@ -116,7 +116,7 @@ public:
 	virtual void GaussExplosion( IRecipientFilter& filer, float delay,
 				const Vector &pos, const Vector &dir, int type ) = 0;
 	virtual void PhysicsProp( IRecipientFilter& filter, float delay, int modelindex, int skin, 
-		const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects, color24 renderColor ) = 0;
+		const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects, int r = 255, int g = 255, int b = 255 ) = 0;
 
 	// For playback from external tools
 	virtual void TriggerTempEntity( KeyValues *pKeyValues ) = 0;

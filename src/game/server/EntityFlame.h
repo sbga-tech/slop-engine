@@ -60,6 +60,9 @@ public:
 	void	SetAttacker( CBaseEntity *pAttacker ) { m_hAttacker = pAttacker; }
 	CBaseEntity *GetAttacker( void ) const;
 
+	// TERROR:
+	void	SetDamageCustom( int iCustomDamageType ) { m_iCustomDamageType = iCustomDamageType; }
+
 protected:
 	void	FlameThink( void );
 
@@ -72,14 +75,21 @@ protected:
 	CNetworkVar( float, m_flHitboxFireScale );
 
 	CNetworkVar( float, m_flLifetime );
-	string_t	m_iszPlayingSound;	// Track the sound so we can StopSound later
+	string_t	m_iszPlayingSound;	// TERROR: track the sound so we can StopSound later
 
-	EHANDLE m_hAttacker;
+	EHANDLE m_hAttacker;	// TERROR
 
 	int m_iDangerSound;
 	bool m_bPlayingSound;
 	CUtlVector< CAI_Link * > m_DangerLinks;
 	Obstacle_t m_hObstacle;
+	float m_flDirectDamagePerSecond;
+	int m_iCustomDamageType;
 };
+
+inline CBaseEntity *CEntityFlame::GetAttacker( void ) const
+{
+	return m_hAttacker.Get();
+}
 
 #endif // ENTITYFLAME_H

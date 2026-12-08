@@ -24,6 +24,12 @@
 #define DEBUG 1
 #endif
 
+#ifdef EXTERNAL_ART_BUILD
+#define IsExternalArtBuild() true
+#else
+#define IsExternalArtBuild() false
+#endif
+
 // Misc C-runtime library headers
 #include <math.h>
 
@@ -60,12 +66,15 @@
 
 #include "dt_send.h"
 
+// L4D2's form of the struct-element macro; 2019's SENDINFO_STRUCTELEM is the NetworkVar one.
+#define SENDINFO_STRUCTELEM_PLAIN(varName)		#varName, offsetof(currentSendDTClass, varName), sizeof(((currentSendDTClass*)0)->varName.m_Value)
+
 // Shared header between the client DLL and the game DLLs
 #include "shareddefs.h"
 #include "ehandle.h"
 
 // app
-#if defined(_GAMECONSOLE)
+#if defined(_X360)
 #define DISABLE_DEBUG_HISTORY 1
 #endif
 
@@ -152,7 +161,14 @@ class CSound;
 #include "physics.h"
 #include "ndebugoverlay.h"
 #include "recipientfilter.h"
-#include "npcevent.h"
-#include "vprof.h"
+
+#if !defined( _X360 )
+#include "xbox/xboxstubs.h"
+#endif
+
+// FIXME:  This is a hack, since it seems that the server shouldn't assume there is only one xbl userid playing in the game!!!  Works in single player, but not otherwise
+inline int XBX_GetActiveUserId() { return XBX_GetUserId( 0 ); }
+
+#define XBX_GetPrimaryUserId() _Use_XBX_GetActiveUserId_Instead
 
 #endif // CBASE_H

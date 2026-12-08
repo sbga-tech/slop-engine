@@ -7,10 +7,10 @@
 
 
 #include "cbase.h"
-#include "props.h"
+#include "basepropdoor.h"
 #include "ai_basenpc.h"
 #include "npcevent.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "locksounds.h"
 #include "filters.h"
 #include "physics.h"
@@ -28,7 +28,7 @@
 #include "scriptevent.h"
 #include "entityblocker.h"
 #include "soundent.h"
-#include "EntityFlame.h"
+#include "entityflame.h"
 #include "game.h"
 #include "physics_prop_ragdoll.h"
 #include "decals.h"
@@ -36,31 +36,56 @@
 #include "shareddefs.h"
 #include "physobj.h"
 #include "physics_npc_solver.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "datacache/imdlcache.h"
 #include "doors.h"
-#include "physics_collisionevent.h"
-#include "GameStats.h"
-#include "vehicle_base.h"
-#include "tier0/icommandline.h"
-#include "pushentity.h"
+#include "effects/inferno.h"	// terror
+#include "hegrenade_projectile.h"	// terror
+#include "terrorplayer.h"	// terror
+#include "weapons/pipebombprojectile.h" // terror
+#include "terrorammodef.h"	// terror
+#include "director.h"
+#include "datacache/imdlcache.h"
+#include "in_buttons.h"
+#include "terroractivities.h"
+#include "eventlog.h"
+#include "nav_mesh.h"
+#include "nextbotinterface.h"
+#include "nextbotbodyinterface.h"
+#include "zombiebot/infected/infected.h"
 #include "cvisibilitymonitor.h"
-#include "usermessages.h"
-#include "particle_parse.h"
-#include "collisionutils.h"
-#include "BasePropDoor.h"
-#include "phys_controller.h"
-#include "cs_gamerules.h"
+#include "ai_speechqueue.h"
+#include "team.h"
+#include "vphysics2/actor_array_drivers.h"
+#include "director_session.h"
+
+#ifdef TERROR
+#include "weapons/terrorweapon.h"
+#include "terrorgamerules.h"
+#endif
+
+#include "tier0/icommandline.h"
+
+#include "physics_collisionevent.h"
+#include "gamestats.h"
+#include "vehicle_base.h"
+#include "igamemovement.h"
+#include "l4d_gamestats.h"
+#include "vphysics2_interface.h"
 
 #ifdef PORTAL2
-	#include "portal_base2d_shared.h"
-	#include "portal_grabcontroller_shared.h"
+#include "prop_portal.h"
+#include "triggers.h"
 #endif // PORTAL2
 
 #include "vstdlib/ikeyvaluessystem.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+#ifndef _X360 //tmauer
+#include <ctype.h>
+#endif
 
 #define DOOR_HARDWARE_GROUP 1
 
@@ -71,6 +96,22 @@
 // (displayed when the supply crate is picked up)
 #define NUM_SUPPLY_CRATE_HUD_HINTS		3
 
+// How many close attempts should a base door have?
+ConVar maxCloseAttempts( "sv_prop_door_max_close_attempts", "8", FCVAR_CHEAT, "Number of times blocked doors will try to close before becoming non-solid and forcing a close." );
+extern ConVar force_disablex360; 
+
+extern CBaseEntity *FindPickerEntity( CBasePlayer *pPlayer );
+bool TestEntityPosition ( CBaseEntity *pEntity, unsigned int mask );
+// a way to find someplace to solidify a noclipped player (not for runtime, contains delay loops:)
+bool FindEmptySpace( CBaseEntity *pEntity, unsigned int mask, const Vector &forward, const Vector &right, const Vector &up, Vector *testOrigin );
+extern IGameMovement *g_pGameMovement;
+
+
+ConVar ZombieDoorRetryInterval( "z_door_retry_interval", "1", FCVAR_CHEAT, "Interval at which blocked doors will try to reopen" );
+ConVar ZombieDoorReopenInterval( "z_door_reopen_interval", "0.5", FCVAR_CHEAT, "Closed doors can be re-opened after this amount of time" );
+ConVar DisableDynamicPropLoading( "disable_dynamic_prop_loading", "0", FCVAR_CHEAT, "If non-zero when a map loads, dynamic props won't be loaded" );
+
+extern ConVar DebugZombieBreakables;
 
 ConVar g_debug_doors( "g_debug_doors", "0" );
 ConVar breakable_disable_gib_limit( "breakable_disable_gib_limit", "0" );
@@ -81,25 +122,21 @@ int g_interactionHitByPlayerThrownPhysObj = 0;
 int	g_interactionPlayerPuntedHeavyObject = 0;
 
 int g_ActiveGibCount = 0;
-ConVar prop_active_gib_limit( "prop_active_gib_limit", IsGameConsole() ? "32" : "64" );
-ConVar prop_active_gib_max_fade_time( "prop_active_gib_max_fade_time", "12" );
+ConVar prop_active_gib_limit( "prop_active_gib_limit", "999999" );
+ConVar prop_active_gib_max_fade_time( "prop_active_gib_max_fade_time", "999999" );
 #define ACTIVE_GIB_LIMIT prop_active_gib_limit.GetInt()
 #define ACTIVE_GIB_FADE prop_active_gib_max_fade_time.GetInt()
+
 
 // Damage type modifiers for breakable objects.
 ConVar func_breakdmg_bullet( "func_breakdmg_bullet", "0.5" );
 ConVar func_breakdmg_club( "func_breakdmg_club", "1.5" );
 ConVar func_breakdmg_explosive( "func_breakdmg_explosive", "1.25" );
 
-ConVar sv_turbophysics( "sv_turbophysics", "0", FCVAR_REPLICATED, "Turns on turbo physics" );
-
-#ifdef PORTAL2
-	ConVar	sv_props_funnel_into_portals( "sv_props_funnel_into_portals", "1", FCVAR_CHEAT );
-	ConVar	sv_props_funnel_into_portals_deceleration( "sv_props_funnel_into_portals_deceleration", "2.0f", FCVAR_CHEAT, "When a funneling prop is leaving a portal, decelerate any velocity that is in opposition to funneling by this amount per second" );
-	ConVar prop_break_disable_float( "prop_break_disable_float", "1" );
-#else
-	ConVar prop_break_disable_float( "prop_break_disable_float", "0" );
-#endif // PORTAL2
+// TERROR: turbophysics is ON
+ConVar sv_turbophysics( "sv_turbophysics", "1", FCVAR_REPLICATED, "Turns on turbo physics" );
+extern ConVar DirectorTransitionTimeout;
+extern bool IsPlayerAbleToLockOrUnlockDoor( CBaseAnimating *door, CBasePlayer *player );
 
 #ifdef HL2_EPISODIC
 	#define PROP_FLARE_LIFETIME 30.0f
@@ -107,6 +144,19 @@ ConVar sv_turbophysics( "sv_turbophysics", "0", FCVAR_REPLICATED, "Turns on turb
 	CBaseEntity *CreateFlare( Vector vOrigin, QAngle Angles, CBaseEntity *pOwner, float flDuration );
 	void KillFlare( CBaseEntity *pOwnerEntity, CBaseEntity *pEntity, float flKillTime );
 #endif
+
+//--------------------------------------------------------------------------------------------------------
+// Scale damage force by mass to get a velocity the damage should impart to the physics object
+Vector GetVelocityFromDamageForce( const CTakeDamageInfo &info, const CBaseEntity *pEntity )
+{
+	if ( !pEntity || pEntity->VPhysicsGetNonShadowMass() <= 0.0f )
+		return vec3_origin;
+
+	Vector force = info.GetDamageForce();
+	float invMass = 1 / pEntity->VPhysicsGetNonShadowMass();
+	return force * invMass;
+}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Breakable objects take different levels of damage based upon the damage type.
@@ -120,29 +170,36 @@ float GetBreakableDamage( const CTakeDamageInfo &inputInfo, IBreakableWithPropDa
 	// Bullet damage?
 	if ( iDmgType & DMG_BULLET )
 	{
-		// Buckshot does double damage to breakables
-		if ( iDmgType & DMG_BUCKSHOT )
+		if ( DebugZombieBreakables.GetBool() )
 		{
-			if ( pProp )
-			{
-				flDamage *= (pProp->GetDmgModBullet() * 2);
-			}
-			else
-			{
-				// Bullets do little damage to breakables
-				flDamage *= (func_breakdmg_bullet.GetFloat() * 2);
-			}
+			// Don't weaken bullets
 		}
 		else
 		{
-			if ( pProp )
+			// Buckshot does double damage to breakables
+			if ( iDmgType & DMG_BUCKSHOT )
 			{
-				flDamage *= pProp->GetDmgModBullet();
+				if ( pProp )
+				{
+					flDamage *= (pProp->GetDmgModBullet() * 2);
+				}
+				else
+				{
+					// Bullets do little damage to breakables
+					flDamage *= (func_breakdmg_bullet.GetFloat() * 2);
+				}
 			}
 			else
 			{
-				// Bullets do little damage to breakables
-				flDamage *= func_breakdmg_bullet.GetFloat();
+				if ( pProp )
+				{
+					flDamage *= pProp->GetDmgModBullet();
+				}
+				else
+				{
+					// Bullets do little damage to breakables
+					flDamage *= func_breakdmg_bullet.GetFloat();
+				}
 			}
 		}
 	}
@@ -207,6 +264,27 @@ float GetBreakableDamage( const CTakeDamageInfo &inputInfo, IBreakableWithPropDa
 //-----------------------------------------------------------------------------
 void CBaseProp::Spawn( void )
 {
+	// Remove on x360?
+	if ( ( IsX360() || force_disablex360.GetBool() ) && m_bDisableX360 )
+	{
+		UTIL_Remove( this );
+		return;
+	}
+
+	// See if we should ignore dynamic props.
+	// Hack - Always load doors because some scripts depend
+	//        on them and the game would crash otherwise
+	if( DisableDynamicPropLoading.GetBool() )
+	{
+		const char *szModel = GetBaseEntity()->GetModelName().ToCStr();
+		if( Q_stristr(szModel, "door") == NULL )
+		{
+			UTIL_Remove( this );
+			Msg( " Skipped %s", szModel );
+			return;
+		}
+	}
+
 	char *szModel = (char *)STRING( GetModelName() );
 	if (!szModel || !*szModel)
 	{
@@ -356,19 +434,26 @@ void CBaseProp::CalculateBlockLOS( void )
 //-----------------------------------------------------------------------------
 int CBaseProp::ParsePropData( void )
 {
-	KeyValues *pModelKV = modelinfo->GetModelKeyValues( GetModel() );
-
-	if ( !pModelKV )
+	MEM_ALLOC_CREDIT();
+	KeyValues *modelKeyValues = new KeyValues("");
+	if ( !modelKeyValues->LoadFromBuffer( modelinfo->GetModelName( GetModel() ), modelinfo->GetModelKeyValueText( GetModel() ) ) )
+	{
+		modelKeyValues->deleteThis();
 		return PARSE_FAILED_NO_DATA;
+	}
 
 	static int keyPropData = KeyValuesSystem()->GetSymbolForString( "prop_data" );
 
 	// Do we have a props section?
-	KeyValues *pkvPropData = pModelKV->FindKey( keyPropData );
+	KeyValues *pkvPropData = modelKeyValues->FindKey( keyPropData );
 	if ( !pkvPropData )
+	{
+		modelKeyValues->deleteThis();
 		return PARSE_FAILED_NO_DATA;
+	}
 
-	int iResult = g_PropDataSystem.ParsePropFromKV( this, dynamic_cast<IBreakableWithPropData *>(this), pkvPropData, pModelKV );
+	int iResult = g_PropDataSystem.ParsePropFromKV( this, dynamic_cast<IBreakableWithPropData *>(this), pkvPropData, modelKeyValues );
+	modelKeyValues->deleteThis();
 	return iResult;
 }
 
@@ -399,6 +484,31 @@ void CBaseProp::DrawDebugGeometryOverlays( void )
 	}
 }
 
+//-----------------------------------------------------------------------------
+// Force the highlight glow on this object
+//-----------------------------------------------------------------------------
+void CBaseProp::ForceStartGlowing( void )
+{
+	GlowProp()->SetGlowState( GLOWSTATE_ON );
+}
+
+//-----------------------------------------------------------------------------
+// Remove the highlight glow from this object
+//-----------------------------------------------------------------------------
+void CBaseProp::ForceStopGlowing( void )
+{
+	GlowProp()->SetGlowState( GLOWSTATE_OFF );
+}
+
+void CBaseProp::SetGlowOverrideColor( const Vector &vGlowCol )
+{
+	GlowProp()->SetGlowColorOverride( Color( vGlowCol[0], vGlowCol[1], vGlowCol[2]) );
+}
+
+void CBaseProp::SetGlowRange( const int nRange )
+{
+	GlowProp()->SetGlowRange( nRange );
+}
 
 class CEnableMotionFixup : public CBaseEntity
 {
@@ -663,6 +773,7 @@ void CPhysicsProp::HandleAnyCollisionInteractions( int index, gamevcollisioneven
 			}
 		}
 	}
+	
 }
 
 
@@ -752,19 +863,11 @@ void CC_Prop_Debug( void )
 }
 static ConCommand prop_debug("prop_debug", CC_Prop_Debug, "Toggle prop debug mode. If on, props will show colorcoded bounding boxes. Red means ignore all damage. White means respond physically to damage but never break. Green maps health in the range of 100 down to 1.", FCVAR_CHEAT);
 
-void SendProxy_UnmodifiedQAngles( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID )
-{
-	QAngle *v = (QAngle*)pData;
-	pOut->m_Vector[0] = v->x;
-	pOut->m_Vector[1] = v->y;
-	pOut->m_Vector[2] = v->z;
-}
-
 //=============================================================================================================
 // BREAKABLE PROPS
 //=============================================================================================================
 IMPLEMENT_SERVERCLASS_ST(CBreakableProp, DT_BreakableProp)
-	SendPropQAngles( SENDINFO( m_qPreferredPlayerCarryAngles ), 0, SPROP_NOSCALE, SendProxy_UnmodifiedQAngles ),
+	SendPropBool( SENDINFO( m_noGhostCollision ) ),
 	SendPropBool( SENDINFO( m_bClientPhysics ) ),
 END_SEND_TABLE()
 
@@ -849,12 +952,12 @@ CBreakableProp::CBreakableProp()
 	SetGlobalFadeScale( 1.0f );
 	m_flDefaultFadeScale = 1;
 	m_mpBreakMode = MULTIPLAYER_BREAK_DEFAULT;
-	// this is the default unless we are a prop_physics_multiplayer
-	SetPhysicsMode( PHYSICS_MULTIPLAYER_SOLID );
-
+	
 	// This defaults to on. Most times mapmakers won't specify a punt sound to play.
 	m_bUsePuntSound = true;
-	m_qPreferredPlayerCarryAngles.GetForModify().Init( FLT_MAX, FLT_MAX, FLT_MAX );
+	m_explosionType = EXPLOSION_DEFAULT;
+
+	m_noGhostCollision = false;
 }
 
 //-----------------------------------------------------------------------------
@@ -955,12 +1058,38 @@ void CBreakableProp::Spawn()
 	m_hBreaker = NULL;
 
 	SetTouch( &CBreakableProp::BreakablePropTouch );
+
+	const float maxBumpDamage = 20.0f;
+	if ( m_takedamage == DAMAGE_YES && GetHealth() <= maxBumpDamage )
+	{
+		if ( GetParent() && (GetParent()->PhysicsSolidMaskForEntity() & CONTENTS_IGNORE_GHOSTS) != 0 )
+		{
+			m_noGhostCollision = true;
+		}
+
+		if ( HasInteraction( PROPINTER_BREAK_TANK_ONLY ) || HasInteraction( PROPINTER_BREAK_MOB_ONLY ) )
+		{
+			// let ghosts walk through tank walls and mob walls
+			m_noGhostCollision = true;
+		}
+	}
+
+	if ( HasInteraction( PROPINTER_FORBIDDEN_TARGET ) )
+	{
+		TheDirector->RegisterForbiddenTarget( this );
+	}
 }
+
 
 void CBreakableProp::UpdateOnRemove()
 {
+	if ( HasInteraction( PROPINTER_FORBIDDEN_TARGET ) )
+	{
+		TheDirector->UnregisterForbiddenTarget( this );
+	}
 	BaseClass::UpdateOnRemove();
 }
+
 
 //-----------------------------------------------------------------------------
 // Disable auto fading under dx7 or when level fades are specified
@@ -1076,7 +1205,35 @@ int CBreakableProp::OnTakeDamage( const CTakeDamageInfo &inputInfo )
 {
 	CTakeDamageInfo info = inputInfo;
 
-	// If attacker can't do at least the MIN required damage to us, don't take any damage from them
+	// TERROR: if we're a gas can or propane tank, don't explode when being held or thrown by survivors
+	if ( m_explosionType != EXPLOSION_DEFAULT )
+	{
+		if( info.GetAttacker() != NULL )
+		{
+			CTerrorPlayer *pPlayer = ToTerrorPlayer( info.GetAttacker() );
+			if( pPlayer != NULL && pPlayer->IsBot() )
+			{
+				// Prevent bots from shooting explosive objects
+				info.SetDamage( 0 );
+			}
+		}
+
+		const float SafeDuration = 1.0f;
+		CBaseEntity *physicsAttacker = HasPhysicsAttacker( SafeDuration );
+		if ( physicsAttacker )
+		{
+			IPhysicsObject *pPhysicsObject = VPhysicsGetObject();
+			if ( pPhysicsObject != NULL )
+			{
+				if ( !pPhysicsObject->IsAsleep() )
+				{
+					return 0;
+				}
+			}
+		}
+	}
+
+	// If attacker can't do at least the min required damage to us, don't take any damage from them
  	if ( info.GetDamage() < m_iMinHealthDmg )
 		return 0;
 
@@ -1102,7 +1259,8 @@ int CBreakableProp::OnTakeDamage( const CTakeDamageInfo &inputInfo )
 	float flPropDamage = GetBreakableDamage( info, assert_cast<IBreakableWithPropData*>(this) );
 	info.SetDamage( flPropDamage );
 
-	// If attacker can't do at least the MIN required damage to us, don't take any damage from them
+	// TERROR: re-check this after damage filters
+	// If attacker can't do at least the min required damage to us, don't take any damage from them
 	if ( info.GetDamage() < m_iMinHealthDmg )
 		return 0;
 
@@ -1136,6 +1294,20 @@ int CBreakableProp::OnTakeDamage( const CTakeDamageInfo &inputInfo )
 		return 0;
 	}
 
+	if ( !TheDirector->IsFinale() && info.GetAttacker() && info.GetAttacker()->GetTeamNumber() == TEAM_ZOMBIE )
+	{
+		// Finale breakable immunity is anti-cheese, so it's restricted to the cheesy human players.
+		CTerrorPlayer *attackingPlayer = ToTerrorPlayer( info.GetAttacker() );
+		if ( attackingPlayer && !attackingPlayer->IsBot() && !attackingPlayer->IsA( ZOMBIE_TANK ) )
+		{
+			TerrorNavArea *area = (TerrorNavArea *)TheNavMesh->GetNearestNavArea( GetAbsOrigin() );
+			if ( area && area->HasSpawnAttributes( TerrorNavArea::SPAWN_FINALE ) && !DebugZombieBreakables.GetBool() )
+			{
+				return 0;
+			}
+		}
+	}
+
 	bool bDeadly = info.GetDamage() >= m_iHealth;
 
 	// Handle melee attack immunity
@@ -1147,8 +1319,24 @@ int CBreakableProp::OnTakeDamage( const CTakeDamageInfo &inputInfo )
 		m_takedamage = saveFlags;
 		return ret;
 	}
+	else if ( bDeadly && m_explosionDelay > 0.0f && m_pfnThink != (void (CBaseEntity::*)())&CBreakableProp::BreakThink )
+	{
+		if ( m_explosionBuildupSound != NULL_STRING )
+		{
+			EmitSound( STRING( m_explosionBuildupSound ) );
+		}
 
-	if( bDeadly && (info.GetDamageType() & DMG_BLAST) && HasInteraction( PROPINTER_FIRE_EXPLOSIVE_RESIST ) && info.GetInflictor() )
+		m_hBreaker = info.GetInflictor();
+		m_iMaxHealth = 100;
+		m_iHealth = m_iMaxHealth;
+		info.SetDamage( 1 );
+
+		SetThink( &CBreakableProp::BreakThink );
+
+		// Add optional delay 
+		SetNextThink( gpGlobals->curtime + m_explosionDelay );
+	}
+	else if ( bDeadly && (info.GetDamageType() & DMG_BLAST) && HasInteraction( PROPINTER_FIRE_EXPLOSIVE_RESIST ) && info.GetInflictor() )
 	{
 		// This explosion would kill me, but I have a special interaction with explosions.
 
@@ -1218,7 +1406,7 @@ int CBreakableProp::OnTakeDamage( const CTakeDamageInfo &inputInfo )
 
 	int ret = BaseClass::OnTakeDamage( info );
 
-	// Output the new health as a percentage of MAX health [0..1]
+	// Output the new health as a percentage of max health [0..1]
 	float flRatio = clamp( (float)m_iHealth / (float)m_iMaxHealth, 0, 1 );
 	m_OnHealthChanged.Set( flRatio, info.GetAttacker(), this );
 	m_OnTakeDamage.FireOutput( info.GetAttacker(), this );
@@ -1298,7 +1486,7 @@ bool CBreakableProp::UpdateHealth( int iNewHealth, CBaseEntity *pActivator )
 			m_iMaxHealth = 1;
 		}
 
-		// Output the new health as a percentage of MAX health [0..1]
+		// Output the new health as a percentage of max health [0..1]
 		float flRatio = clamp( (float)m_iHealth / (float)m_iMaxHealth, 0, 1 );
 		m_OnHealthChanged.Set( flRatio, pActivator, this );
 
@@ -1477,10 +1665,6 @@ void CBreakableProp::ForceFadeScaleToAlwaysVisible()
 
 void CBreakableProp::RampToDefaultFadeScale()
 {
-	// This fade scale ramp is performed automatically any time props such as weighted cubes
-	// are picked up, dropped, or launched by catapults. On low-end PC, this turns weighted
-	// cube fade distance back on, which we don't want. Don't do this for Portal 2.
-#if !defined( PORTAL2 )
 	SetGlobalFadeScale( GetGlobalFadeScale() + m_flDefaultFadeScale * TICK_INTERVAL / 2.0f );
 	if ( GetGlobalFadeScale() >= m_flDefaultFadeScale )
 	{
@@ -1491,7 +1675,6 @@ void CBreakableProp::RampToDefaultFadeScale()
 	{
 		SetContextThink( &CBreakableProp::RampToDefaultFadeScale, gpGlobals->curtime + TICK_INTERVAL, s_pFadeScaleThink );
 	}
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -1509,24 +1692,12 @@ void CBreakableProp::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t
 		SetContextThink( &CBreakableProp::RampToDefaultFadeScale, gpGlobals->curtime + 2.0f, s_pFadeScaleThink );
 	}
 
-#ifdef PORTAL
-	if ( reason == PICKED_UP_BY_CANNON || reason == PICKED_UP_BY_PLAYER )
-	{
-		// Steal from another player if they were holding the object
-		CBasePlayer* pOtherPlayer = GetPlayerHoldingEntity( this );
-		if ( pOtherPlayer )
-		{
-			pOtherPlayer->ForceDropOfCarriedPhysObjects();
-		}
-	}
-#endif
-
 	if( reason == PUNTED_BY_CANNON )
 	{
 		PlayPuntSound(); 
 	}
 
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
 		if( reason != PUNTED_BY_CANNON && (pPhysGunUser->m_nNumCrateHudHints < NUM_SUPPLY_CRATE_HUD_HINTS) )
 		{
@@ -1668,6 +1839,11 @@ void CBreakableProp::Precache()
 		PrecacheScriptSound( STRING(m_iszPuntSound) );
 	}
 
+	if ( m_explosionBuildupSound != NULL_STRING )
+	{
+		PrecacheScriptSound( STRING( m_explosionBuildupSound ) );
+	}
+
 	BaseClass::Precache();
 }
 
@@ -1704,9 +1880,7 @@ void CBreakableProp::Break( CBaseEntity *pBreaker, const CTakeDamageInfo &info )
 		}
 		if ( bSmashed )
 		{
-			#ifndef _GAMECONSOLE
 			gamestats->Event_CrateSmashed();
-			#endif
 		}
 	}
 
@@ -1773,35 +1947,149 @@ void CBreakableProp::Break( CBaseEntity *pBreaker, const CTakeDamageInfo &info )
 		}
 	}
 
-	if ( m_explodeDamage > 0 || m_explodeRadius > 0 )
+	switch ( m_explosionType )
 	{
-		if( HasInteraction( PROPINTER_PHYSGUN_BREAK_EXPLODE ) )
+	case EXPLOSION_GRENADE:
 		{
-			ExplosionCreate( WorldSpaceCenter(), angles, pAttacker, m_explodeDamage, m_explodeRadius, 
-				SF_ENVEXPLOSION_NOSPARKS | SF_ENVEXPLOSION_NODLIGHTS | SF_ENVEXPLOSION_NOSMOKE | SF_ENVEXPLOSION_SURFACEONLY | SF_ENVEXPLOSION_NOSOUND,
-				0.0f, this );
+			if ( m_explosionBuildupSound != NULL_STRING )
+			{
+				StopSound( STRING( m_explosionBuildupSound ) );
+			}
+			CPipeBombProjectile *projectile = CPipeBombProjectile::Create( WorldSpaceCenter(), GetAbsAngles(), GetAbsVelocity(), vec3_origin, (pAttacker)?pAttacker->MyCombatCharacterPointer():NULL, 0.1f );
+			if ( projectile )
+			{
+				projectile->Detonate();
+			}
 			EmitSound("PropaneTank.Burst");
-		}
-		else if( HasInteraction( PROPINTER_PHYSGUN_BREAK_EXPLODE_ICE ) )
-		{
-			ExplosionCreate( WorldSpaceCenter(), angles, pAttacker, m_explodeDamage, m_explodeRadius, 
-				SF_ENVEXPLOSION_NODAMAGE | SF_ENVEXPLOSION_NOSPARKS | SF_ENVEXPLOSION_NODLIGHTS | SF_ENVEXPLOSION_NOSMOKE | SF_ENVEXPLOSION_SURFACEONLY | SF_ENVEXPLOSION_NOSOUND | SF_ENVEXPLOSION_ICE,
-				0.0f, this );
-			EmitSound("PropaneTank.Burst");
-		}
-		else
-		{
-#ifdef PORTAL2
-			float flScale = GetModelHierarchyScale();
-#else
-			float flScale = 1.0f;
-#endif // PORTAL2
-			ExplosionCreate( WorldSpaceCenter(), angles, pAttacker, m_explodeDamage * flScale, m_explodeRadius * flScale,
-				SF_ENVEXPLOSION_NOSPARKS | SF_ENVEXPLOSION_NODLIGHTS | SF_ENVEXPLOSION_NOSMOKE | SF_ENVEXPLOSION_SURFACEONLY,
-				0.0f, this );
-		}
 
-		bExploded = true;
+			bExploded = true;
+
+			// speech concept
+			if ( CTerrorPlayer *ptPlayer = ToTerrorPlayer(pBreaker) ) 
+			{
+				AI_CriteriaSet crit;
+				crit.AppendCriteria( "Subject", SurvivorCharacterName( ptPlayer->GetCharacter() ) );
+				crit.AppendCriteria( "ExplosionType", "Grenade" );
+				g_ResponseQueueManager.GetQueue()->Add( "PropExplosion", &crit, 0.0f, kDRT_ALL, NULL );
+			}
+
+			char breakerDetails[CEventLog::PLAYER_LOGINFO_SIZE] = "";
+			if( pBreaker )
+				TheLog()->FormatPlayer( pBreaker, breakerDetails, sizeof( breakerDetails ) );
+			char attackerDetails[CEventLog::PLAYER_LOGINFO_SIZE] = "";
+			if( pAttacker )
+				TheLog()->FormatPlayer( pAttacker, attackerDetails, sizeof( attackerDetails ) );
+			UTIL_LogPrintf("Explosion prop detonated %.0f,%.0f,%.0f.  Breaker:%s. Attacker:%s.\n", WorldSpaceCenter().x, WorldSpaceCenter().y, WorldSpaceCenter().z, breakerDetails, attackerDetails);
+		}
+		break;
+	case EXPLOSION_MOLOTOV:
+		{
+			// find the ground and surface normal
+			trace_t tr;
+			UTIL_TraceLine( GetAbsOrigin() + Vector( 0, 0, 10 ), GetAbsOrigin() + Vector( 0, 0, -999999.9f ), MASK_DEFAULTPLAYERSOLID_BRUSHONLY, this, COLLISION_GROUP_NONE, &tr );
+
+			if ( !(tr.surface.flags & SURF_SKY) )
+			{
+				CInferno *inferno = (CInferno *)CBaseEntity::Create( "inferno", tr.endpos, QAngle( 0, 0, 0 ), pAttacker );
+				inferno->StartBurning( tr.endpos, tr.plane.normal, vec3_origin );
+			}
+
+			bExploded = true;
+
+			// speech concept
+			if ( CTerrorPlayer *ptPlayer = ToTerrorPlayer(pBreaker) ) 
+			{
+				AI_CriteriaSet crit;
+				crit.AppendCriteria( "Subject", SurvivorCharacterName( ptPlayer->GetCharacter() ) );
+				crit.AppendCriteria( "ExplosionType", "Molotov" );
+				g_ResponseQueueManager.GetQueue()->Add( "PropExplosion", &crit, 0.0f, kDRT_ALL, NULL );
+			}
+
+			char breakerDetails[CEventLog::PLAYER_LOGINFO_SIZE] = "";
+			if( pBreaker )
+				TheLog()->FormatPlayer( pBreaker, breakerDetails, sizeof( breakerDetails ) );
+			char attackerDetails[CEventLog::PLAYER_LOGINFO_SIZE] = "";
+			if( pAttacker )
+				TheLog()->FormatPlayer( pAttacker, attackerDetails, sizeof( attackerDetails ) );
+			UTIL_LogPrintf("Fire prop detonated %.0f,%.0f,%.0f.  Breaker:%s. Attacker:%s.\n", tr.endpos.x, tr.endpos.y, tr.endpos.z, breakerDetails, attackerDetails);
+		}
+		break;
+	case EXPLOSION_FIREWORKS:
+		{
+			// find the ground and surface normal
+			trace_t tr;
+			UTIL_TraceLine( GetAbsOrigin() + Vector( 0, 0, 10 ), GetAbsOrigin() + ( MAX_TRACE_LENGTH * Vector( 0, 0, -1.f ) ), MASK_DEFAULTPLAYERSOLID_BRUSHONLY, this, COLLISION_GROUP_NONE, &tr );
+
+			if ( !(tr.surface.flags & SURF_SKY) )
+			{
+				CInferno *inferno = (CInferno *)CBaseEntity::Create( "fire_cracker_blast", tr.endpos, QAngle( 0, 0, 0 ), pAttacker );
+				inferno->StartBurning( tr.endpos, tr.plane.normal, vec3_origin );
+			}
+
+			bExploded = true;
+
+			// speech concept
+			if ( CTerrorPlayer *ptPlayer = ToTerrorPlayer(pBreaker) ) 
+			{
+				AI_CriteriaSet crit;
+				crit.AppendCriteria( "Subject", SurvivorCharacterName( ptPlayer->GetCharacter() ) );
+				crit.AppendCriteria( "ExplosionType", "Fireworks" );
+				g_ResponseQueueManager.GetQueue()->Add( "PropExplosion", &crit, 0.0f, kDRT_ALL, NULL );
+			}
+
+			char breakerDetails[CEventLog::PLAYER_LOGINFO_SIZE] = "";
+			if( pBreaker )
+				TheLog()->FormatPlayer( pBreaker, breakerDetails, sizeof( breakerDetails ) );
+			char attackerDetails[CEventLog::PLAYER_LOGINFO_SIZE] = "";
+			if( pAttacker )
+				TheLog()->FormatPlayer( pAttacker, attackerDetails, sizeof( attackerDetails ) );
+			UTIL_LogPrintf("Fire prop detonated %.0f,%.0f,%.0f.  Breaker:%s. Attacker:%s.\n", tr.endpos.x, tr.endpos.y, tr.endpos.z, breakerDetails, attackerDetails);
+		}
+		break;
+	default:
+		if ( m_explodeDamage > 0 || m_explodeRadius > 0 )
+		{
+#ifdef TERROR
+			// Everything explosive is a pipe_bomb by default
+			CPipeBombProjectile *projectile = CPipeBombProjectile::Create( WorldSpaceCenter(), GetAbsAngles(), GetAbsVelocity(), vec3_origin, (pAttacker)?pAttacker->MyCombatCharacterPointer():NULL, 0.1f );
+			if ( projectile )
+			{
+				projectile->Detonate();
+			}
+			EmitSound("PropaneTank.Burst");
+
+			bExploded = true;
+
+			// speech concept
+			if ( CTerrorPlayer *ptPlayer = ToTerrorPlayer(pBreaker) ) 
+			{
+				AI_CriteriaSet crit;
+				crit.AppendCriteria( "Subject", SurvivorCharacterName( ptPlayer->GetCharacter() ) );
+				crit.AppendCriteria( "ExplosionType", "Default" );
+				g_ResponseQueueManager.GetQueue()->Add( "PropExplosion", &crit, 0.0f, kDRT_ALL, NULL );
+			}
+
+			char breakerDetails[CEventLog::PLAYER_LOGINFO_SIZE] = "";
+			if( pBreaker )
+				TheLog()->FormatPlayer( pBreaker, breakerDetails, sizeof( breakerDetails ) );
+			char attackerDetails[CEventLog::PLAYER_LOGINFO_SIZE] = "";
+			if( pAttacker )
+				TheLog()->FormatPlayer( pAttacker, attackerDetails, sizeof( attackerDetails ) );
+			UTIL_LogPrintf("Explosion prop detonated %.0f,%.0f,%.0f.  Breaker:%s. Attacker:%s.\n", WorldSpaceCenter().x, WorldSpaceCenter().y, WorldSpaceCenter().z, breakerDetails, attackerDetails);
+#else
+			if( HasInteraction( PROPINTER_PHYSGUN_BREAK_EXPLODE ) )
+			{
+				ExplosionCreate( WorldSpaceCenter(), angles, pAttacker, m_explodeDamage, m_explodeRadius, true, 0.0f, true, true );
+				EmitSound("PropaneTank.Burst");
+			}
+			else
+			{
+				ExplosionCreate( WorldSpaceCenter(), angles, pAttacker, m_explodeDamage, m_explodeRadius, true, 0.0f, true );
+			}
+
+			bExploded = true;
+#endif
+		}
 	}
 
 	// Allow derived classes to emit special things
@@ -1832,7 +2120,16 @@ void CBreakableProp::Break( CBaseEntity *pBreaker, const CTakeDamageInfo &info )
 		{
 		case MULTIPLAYER_BREAK_DEFAULT:		// default is to break client-side
 		case MULTIPLAYER_BREAK_CLIENTSIDE:
-			te->PhysicsProp( filter, -1, GetModelIndex(), m_nSkin, GetAbsOrigin(), GetAbsAngles(), velocity, true, GetEffects(), GetRenderColor() );
+			{
+#if TERROR
+				// NGH: We want broken props to retain some velocity of what broke them
+				Vector addedVelocity = GetVelocityFromDamageForce( info, this );
+				color24 color = GetRenderColor();
+				te->PhysicsProp( filter, -1, GetModelIndex(), m_nSkin, GetAbsOrigin(), GetAbsAngles(), velocity + addedVelocity, true, GetEffects(), color.r, color.g, color.b );
+#else
+				te->PhysicsProp( filter, -1, GetModelIndex(), m_nSkin, GetAbsOrigin(), GetAbsAngles(), velocity, true, GetEffects() );
+#endif
+			}
 			break;
 		case MULTIPLAYER_BREAK_SERVERSIDE:	// server-side break
 			if ( m_PerformanceMode != PM_NO_GIBS || breakable_disable_gib_limit.GetBool() )
@@ -1841,10 +2138,13 @@ void CBreakableProp::Break( CBaseEntity *pBreaker, const CTakeDamageInfo &info )
 			}
 			break;
 		case MULTIPLAYER_BREAK_BOTH:	// pieces break from both dlls
-			te->PhysicsProp( filter, -1, GetModelIndex(), m_nSkin, GetAbsOrigin(), GetAbsAngles(), velocity, true, GetEffects(), GetRenderColor() );
-			if ( m_PerformanceMode != PM_NO_GIBS || breakable_disable_gib_limit.GetBool() )
 			{
-				PropBreakableCreateAll( GetModelIndex(), pPhysics, params, this, -1, ( m_PerformanceMode == PM_FULL_GIBS ), false );
+				color24 color = GetRenderColor();
+				te->PhysicsProp( filter, -1, GetModelIndex(), m_nSkin, GetAbsOrigin(), GetAbsAngles(), velocity, true, GetEffects(), color.r, color.g, color.b );
+				if ( m_PerformanceMode != PM_NO_GIBS || breakable_disable_gib_limit.GetBool() )
+				{
+					PropBreakableCreateAll( GetModelIndex(), pPhysics, params, this, -1, ( m_PerformanceMode == PM_FULL_GIBS ), false );
+				}
 			}
 			break;
 		}
@@ -1865,14 +2165,17 @@ void CBreakableProp::Break( CBaseEntity *pBreaker, const CTakeDamageInfo &info )
 
 		// Find and ignite all NPC's within the radius
 		CBaseEntity *pEntity = NULL;
-		for ( CEntitySphereQuery sphere( origin, m_explodeRadius ); ( pEntity = sphere.GetCurrentEntity() ) != NULL; sphere.NextEntity() )
+		if ( m_explodeRadius > 0.0f )
 		{
-			if( pEntity && pEntity->MyCombatCharacterPointer() )
+			for ( CEntitySphereQuery sphere( origin, m_explodeRadius ); ( pEntity = sphere.GetCurrentEntity() ) != NULL; sphere.NextEntity() )
 			{
-				// Check damage filters so we don't ignite friendlies
-				if ( pEntity->PassesDamageFilter( info ) )
+				if( pEntity && pEntity->MyCombatCharacterPointer() )
 				{
-					pEntity->MyCombatCharacterPointer()->Ignite( 30 );
+					// Check damage filters so we don't ignite friendlies
+					if ( pEntity->PassesDamageFilter( info ) )
+					{
+						pEntity->MyCombatCharacterPointer()->Ignite( 30 );
+					}
 				}
 			}
 		}
@@ -1886,6 +2189,7 @@ void CBreakableProp::Break( CBaseEntity *pBreaker, const CTakeDamageInfo &info )
 				SF_ENVEXPLOSION_NOSPARKS | SF_ENVEXPLOSION_NODLIGHTS | SF_ENVEXPLOSION_NOSMOKE | SF_ENVEXPLOSION_ICE, 0.0f, this );			
 		}
 
+#ifndef TERROR
 		// Find and freeze all NPC's within the radius
 		CBaseEntity *pEntity = NULL;
 		for ( CEntitySphereQuery sphere( origin, m_explodeRadius ); ( pEntity = sphere.GetCurrentEntity() ) != NULL; sphere.NextEntity() )
@@ -1903,6 +2207,7 @@ void CBreakableProp::Break( CBaseEntity *pBreaker, const CTakeDamageInfo &info )
 				}
 			}
 		}
+#endif
 	}
 
 	UTIL_Remove( this );
@@ -1916,7 +2221,6 @@ void CBreakableProp::Break( CBaseEntity *pBreaker, const CTakeDamageInfo &info )
 LINK_ENTITY_TO_CLASS( dynamic_prop, CDynamicProp );
 LINK_ENTITY_TO_CLASS( prop_dynamic, CDynamicProp );	
 LINK_ENTITY_TO_CLASS( prop_dynamic_override, CDynamicProp );	
-LINK_ENTITY_TO_CLASS( prop_dynamic_glow, CDynamicProp );	
 #endif
 
 BEGIN_DATADESC( CDynamicProp )
@@ -1932,19 +2236,15 @@ BEGIN_DATADESC( CDynamicProp )
 	DEFINE_KEYFIELD( m_bStartDisabled, FIELD_BOOLEAN, "StartDisabled" ),
 	DEFINE_FIELD(	 m_bUseHitboxesForRenderBox, FIELD_BOOLEAN ),
 	DEFINE_FIELD(	m_nPendingSequence, FIELD_SHORT ),
-	DEFINE_KEYFIELD( m_bDisableBoneFollowers, FIELD_BOOLEAN, "DisableBoneFollowers" ),
-	DEFINE_FIELD(	m_bAnimationDone, FIELD_BOOLEAN ),
-	DEFINE_KEYFIELD( m_bHoldAnimation, FIELD_BOOLEAN, "HoldAnimation" ),
-	DEFINE_KEYFIELD( m_bAnimateEveryFrame, FIELD_BOOLEAN, "AnimateEveryFrame" ),
-	
-	DEFINE_KEYFIELD( m_flGlowMaxDist, FIELD_FLOAT, "glowdist" ),
-	DEFINE_KEYFIELD( m_bShouldGlow, FIELD_BOOLEAN, "glowenabled" ),
-	DEFINE_KEYFIELD( m_clrGlow, FIELD_COLOR32, "glowcolor" ),
-	DEFINE_KEYFIELD( m_nGlowStyle, FIELD_INTEGER, "glowstyle" ),
+	DEFINE_KEYFIELD( m_bUpdateAttachedChildren, FIELD_BOOLEAN, "updatechildren" ),
 
+	DEFINE_KEYFIELD( m_iInitialGlowState, FIELD_INTEGER, "glowstate" ),
+	DEFINE_KEYFIELD( m_nGlowRange, FIELD_INTEGER, "glowrange" ),
+	DEFINE_KEYFIELD( m_nGlowRangeMin, FIELD_INTEGER, "glowrangemin" ),
+	DEFINE_KEYFIELD( m_glowColor, FIELD_COLOR32, "glowcolor" ),
+		
 	// Inputs
 	DEFINE_INPUTFUNC( FIELD_STRING,	"SetAnimation",	InputSetAnimation ),
-	DEFINE_INPUTFUNC( FIELD_STRING,	"SetAnimationNoReset",	InputSetAnimationNoReset ),
 	DEFINE_INPUTFUNC( FIELD_STRING,	"SetDefaultAnimation",	InputSetDefaultAnimation ),
 	DEFINE_INPUTFUNC( FIELD_VOID,	"TurnOn",		InputTurnOn ),
 	DEFINE_INPUTFUNC( FIELD_VOID,	"TurnOff",		InputTurnOff ),
@@ -1953,15 +2253,10 @@ BEGIN_DATADESC( CDynamicProp )
 	DEFINE_INPUTFUNC( FIELD_VOID,	"EnableCollision",	InputEnableCollision ),
 	DEFINE_INPUTFUNC( FIELD_VOID,	"DisableCollision",	InputDisableCollision ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT,	"SetPlaybackRate",	InputSetPlaybackRate ),
-	DEFINE_INPUTFUNC( FIELD_VOID,	"BecomeRagdoll", InputBecomeRagdoll ),
-	DEFINE_INPUTFUNC( FIELD_VOID,	"FadeAndKill", InputFadeAndKill ),
-
-	DEFINE_INPUTFUNC( FIELD_VOID,	"SetGlowEnabled",		InputSetGlowEnabled ),
-	DEFINE_INPUTFUNC( FIELD_VOID,	"SetGlowDisabled",		InputSetGlowDisabled ),
-	DEFINE_INPUTFUNC( FIELD_COLOR32,	"SetGlowColor",		InputSetGlowColor ),
-	DEFINE_INPUTFUNC( FIELD_FLOAT, "GlowColorRedValue",		InputGlowColorRedValue ),
-	DEFINE_INPUTFUNC( FIELD_FLOAT, "GlowColorGreenValue",	InputGlowColorGreenValue ),
-	DEFINE_INPUTFUNC( FIELD_FLOAT, "GlowColorBlueValue",	InputGlowColorBlueValue ),
+	DEFINE_INPUTFUNC( FIELD_VOID,	"StartGlowing",	InputStartGlowing ),
+	DEFINE_INPUTFUNC( FIELD_VOID,	"StopGlowing",	InputStopGlowing ),
+	DEFINE_INPUTFUNC( FIELD_VECTOR, "SetGlowOverride", InputSetGlowOverride ),
+	DEFINE_INPUTFUNC( FIELD_INTEGER,"SetGlowRange", InputSetGlowRange ),
 
 	// Outputs
 	DEFINE_OUTPUT( m_pOutputAnimBegun, "OnAnimationBegun" ),
@@ -1975,11 +2270,7 @@ BEGIN_DATADESC( CDynamicProp )
 END_DATADESC()
 
 IMPLEMENT_SERVERCLASS_ST(CDynamicProp, DT_DynamicProp)
-	SendPropBool(	SENDINFO( m_bUseHitboxesForRenderBox ) ),
-	SendPropFloat( SENDINFO( m_flGlowMaxDist ) ),
-	SendPropBool(	SENDINFO( m_bShouldGlow ) ),
-	SendPropInt(	SENDINFO(m_clrGlow),	32, SPROP_UNSIGNED, SendProxy_Color32ToInt32 ),
-	SendPropInt(	SENDINFO( m_nGlowStyle ) ),
+	SendPropBool( SENDINFO( m_bUseHitboxesForRenderBox ) ),
 END_SEND_TABLE()
 
 //-----------------------------------------------------------------------------
@@ -1993,9 +2284,9 @@ CDynamicProp::CDynamicProp()
 		UseClientSideAnimation();
 	}
 	m_iGoalSequence = -1;
-	m_bShouldGlow = false;
-	m_clrGlow.Init( 255, 255, 255, 0 );
-	//m_nGlowStyle = 0;
+
+	m_iInitialGlowState = GLOWSTATE_OFF;
+	m_nGlowRangeMin = 0;
 }
 
 
@@ -2020,10 +2311,6 @@ void CDynamicProp::Spawn( )
 	}
 
 	BaseClass::Spawn();
-
-#ifdef PORTAL2
-	AddFlag( FL_UNPAINTABLE );
-#endif
 
 	if ( IsMarkedForDeletion() )
 		return;
@@ -2073,10 +2360,10 @@ void CDynamicProp::Spawn( )
 		AddSolidFlags( FSOLID_NOT_SOLID );
 	}
 
-	if( m_bAnimateEveryFrame )
-	{
-		SetAnimatedEveryTick( true );
-	}
+	GlowProp()->SetGlowState( m_iInitialGlowState );
+	GlowProp()->SetGlowRange( m_nGlowRange );
+	GlowProp()->SetGlowRangeMin( m_nGlowRangeMin );
+	GlowProp()->SetGlowColorOverride( m_glowColor );
 
 	//m_debugOverlays |= OVERLAY_ABSBOX_BIT;
 }
@@ -2123,10 +2410,7 @@ bool CDynamicProp::CreateVPhysics( void )
 	if ( GetSolid() == SOLID_NONE || ((GetSolidFlags() & FSOLID_NOT_SOLID) && HasSpawnFlags(SF_DYNAMICPROP_NO_VPHYSICS)))
 		return true;
 
-	if ( m_bDisableBoneFollowers == false )
-	{
-		CreateBoneFollowers();
-	}
+	CreateBoneFollowers();
 
 	if ( m_BoneFollowerManager.GetNumBoneFollowers() )
 	{
@@ -2153,6 +2437,7 @@ bool CDynamicProp::CreateVPhysics( void )
 	}
 	else
 	{
+		AddSolidFlags( FSOLID_PHYSICS2 );
 		VPhysicsInitStatic();
 	}
 	return true;
@@ -2164,11 +2449,12 @@ void CDynamicProp::CreateBoneFollowers()
 	if ( m_BoneFollowerManager.GetNumBoneFollowers() )
 		return;
 
-	KeyValues *pModelKV = modelinfo->GetModelKeyValues( GetModel() );
-	if ( pModelKV )
+	MEM_ALLOC_CREDIT();
+	KeyValues *modelKeyValues = new KeyValues("");
+	if ( modelKeyValues->LoadFromBuffer( modelinfo->GetModelName( GetModel() ), modelinfo->GetModelKeyValueText( GetModel() ) ) )
 	{
 		// Do we have a bone follower section?
-		KeyValues *pkvBoneFollowers = pModelKV->FindKey("bone_followers");
+		KeyValues *pkvBoneFollowers = modelKeyValues->FindKey("bone_followers");
 		if ( pkvBoneFollowers )
 		{
 			// Loop through the list and create the bone followers
@@ -2183,6 +2469,7 @@ void CDynamicProp::CreateBoneFollowers()
 			}
 		}
 	}
+	modelKeyValues->deleteThis();
 
 	// if we got here, we don't have a bone follower section, but if we have a ragdoll
 	// go ahead and create default bone followers for it
@@ -2247,7 +2534,7 @@ void CDynamicProp::UpdateOnRemove( void )
 //-----------------------------------------------------------------------------
 void CDynamicProp::HandleAnimEvent( animevent_t *pEvent )
 { 
-	switch( pEvent->Event() )
+	switch( pEvent->event )
 	{
 		case SCRIPT_EVENT_FIRE_INPUT:
 		{
@@ -2271,14 +2558,6 @@ void CDynamicProp::HandleAnimEvent( animevent_t *pEvent )
 	BaseClass::HandleAnimEvent( pEvent ); 
 }
 
-int CDynamicProp::ShouldTransmit( const CCheckTransmitInfo *pInfo )
-{
-	// If we're glowing through walls, we need to always transmit
-	if ( m_bShouldGlow )
-		return FL_EDICT_ALWAYS;
-
-	return BaseClass::ShouldTransmit( pInfo );
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2286,7 +2565,7 @@ int CDynamicProp::ShouldTransmit( const CCheckTransmitInfo *pInfo )
 void CDynamicProp::NotifyPositionChanged( CBaseEntity *pEntity )
 {
 	Assert(pEntity==this);
-	UpdateBoneFollowers();
+	m_BoneFollowerManager.UpdateBoneFollowers(this);
 }
 
 //------------------------------------------------------------------------------
@@ -2311,30 +2590,17 @@ void CDynamicProp::AnimThink( void )
 		m_flNextRandAnim = gpGlobals->curtime + random->RandomFloat( m_flMinRandAnimTime, m_flMaxRandAnimTime );
 	}
 
-	float flPlaybackRate = GetPlaybackRate();
-	bool bPlayingForward = (flPlaybackRate >= 0.0f);
-	
-	// if transition is negative, assert that playbackrate is also negative
-	Assert( ((m_iTransitionDirection > 0) && (flPlaybackRate >= 0)) || ((m_iTransitionDirection < 0) && (flPlaybackRate <= 0)) );
-
-	bool bPropFinished = ((bPlayingForward && GetCycle() >= 0.999f) || (!bPlayingForward && GetCycle() <= 0.0f)) && !SequenceLoops();
-
-	if ( bPropFinished )
+	if ( ((m_iTransitionDirection > 0 && GetCycle() >= 0.999f) || (m_iTransitionDirection < 0 && GetCycle() <= 0.0f)) && !SequenceLoops() )
 	{
 		Assert( m_iGoalSequence >= 0 );
 		if (GetSequence() != m_iGoalSequence)
 		{
 			PropSetSequence( m_iGoalSequence );
-			bPropFinished = false;
 		}
 		else
 		{
 			// Fire output
-			if ( !m_bAnimationDone )
-			{
-				m_bAnimationDone = true;
-				m_pOutputAnimOver.FireOutput(NULL,this);
-			}
+			m_pOutputAnimOver.FireOutput(NULL,this);
 
 			// If I'm a random animator, think again when it's time to change sequence
 			if ( m_bRandomAnimator )
@@ -2343,56 +2609,32 @@ void CDynamicProp::AnimThink( void )
 			}
 			else 
 			{
-				if ( m_iszDefaultAnim != NULL_STRING && m_bHoldAnimation == false )
+				if (m_iszDefaultAnim != NULL_STRING)
 				{
 					PropSetAnim( STRING( m_iszDefaultAnim ) );
-					bPropFinished = false;
-				}
-
-				// We need to wait for an animation change to come in
-				if ( m_bHoldAnimation )
-				{
-					SetNextThink( gpGlobals->curtime + 0.1f );
-				}
+				}	
 			}
 		}
 	}
 	else
 	{
-		m_bAnimationDone = false;
 		SetNextThink( gpGlobals->curtime + 0.1f );
-	}
-
-	if( m_bAnimateEveryFrame )
-	{
-		SetNextThink( gpGlobals->curtime );
-	}
-
-	// if we've already stopped animating and have nothing left to do, skip the rest
-	if ( bPropFinished && m_nPendingSequence == -1 && IsSequenceFinished() )
-	{
-		// DevMsg("%6.2f (%d) : paused\n", gpGlobals->curtime, entindex() );
-		return;
 	}
 
 	StudioFrameAdvance();
 	DispatchAnimEvents(this);
-	UpdateBoneFollowers();
+	m_BoneFollowerManager.UpdateBoneFollowers(this);
 
-	// Queue any SetParentAttached children to update at the end of the frame
-	for ( CBaseEntity *pChild = FirstMoveChild(); pChild; pChild = pChild->NextMovePeer() )
+	// Update any SetParentAttached children
+	if ( m_bUpdateAttachedChildren )
 	{
-		g_pPushedEntities->QueueChildUpdate( pChild );
-	}		
+		for ( CBaseEntity *pChild = FirstMoveChild(); pChild; pChild = pChild->NextMovePeer() )
+		{
+			pChild->PhysicsTouchTriggers();
+		}		
+	}
 }
 
-//------------------------------------------------------------------------------
-// Purpose: Cause our bone followers to follow us
-//------------------------------------------------------------------------------
-void CDynamicProp::UpdateBoneFollowers( void )
-{
-	m_BoneFollowerManager.UpdateBoneFollowers( this );
-}
 
 //------------------------------------------------------------------------------
 // Purpose: Sets an animation by sequence name or activity name.
@@ -2402,12 +2644,7 @@ void CDynamicProp::PropSetAnim( const char *szAnim )
 	if ( !szAnim )
 		return;
 
-	// short circuit looking up sequence name
-	int nSequence = GetSequence();
-	if ( V_stricmp( szAnim, GetSequenceName( nSequence ) ) )
-	{
-		nSequence = LookupSequence( szAnim );
-	}
+	int nSequence = LookupSequence( szAnim );
 
 	// Set to the desired anim, or default anim if the desired is not present
 	if ( nSequence > ACTIVITY_NOT_AVAILABLE )
@@ -2425,18 +2662,6 @@ void CDynamicProp::PropSetAnim( const char *szAnim )
 	}
 }
 
-inline void CDynamicProp::SetGlowColor( int r, int g, int b )		
-{ 
-	m_clrGlow.SetR( r );
-	m_clrGlow.SetG( g );
-	m_clrGlow.SetB( b );
-}
-
-inline const color24 CDynamicProp::GetGlowColor() const
-{
-	color24 c = { m_clrGlow->r, m_clrGlow->g, m_clrGlow->b }; 
-	return c;
-}
 
 //------------------------------------------------------------------------------
 // Purpose:
@@ -2444,17 +2669,12 @@ inline const color24 CDynamicProp::GetGlowColor() const
 void CDynamicProp::InputSetAnimation( inputdata_t &inputdata )
 {
 	PropSetAnim( inputdata.value.String() );
-}
 
-//------------------------------------------------------------------------------
-// Purpose: Set the animation unless the prop is already set to this particular animation
-//------------------------------------------------------------------------------
-void CDynamicProp::InputSetAnimationNoReset( inputdata_t &inputdata )
-{
-	if ( GetSequence() != LookupSequence( inputdata.value.String() ) )
-	{
-		PropSetAnim( inputdata.value.String() );
-	}
+	// Part of the airplane spawning multiple times - HACK FIX!
+ 	if ( ShouldSetCreateTime( inputdata ) )
+ 	{
+ 		SetCreateTime( gpGlobals->curtime );
+ 	}
 }
 
 //------------------------------------------------------------------------------
@@ -2470,17 +2690,32 @@ void CDynamicProp::InputSetDefaultAnimation( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 void CDynamicProp::InputSetPlaybackRate( inputdata_t &inputdata )
 {
-	float flPlaybackRate = inputdata.value.Float();
-	if ( GetPlaybackRate() != flPlaybackRate )
-	{
-		SetPlaybackRate( flPlaybackRate );
+	SetPlaybackRate( inputdata.value.Float() );
+}
 
-		if ( GetNextThink() <= gpGlobals->curtime )
-		{
-			SetThink( &CDynamicProp::AnimThink );
-			SetNextThink( gpGlobals->curtime );
-		}
-	}
+//-----------------------------------------------------------------------------
+// Force the highlight glow on this object
+//-----------------------------------------------------------------------------
+void CDynamicProp::InputStartGlowing( inputdata_t &inputdata )
+{
+	BaseClass::ForceStartGlowing();
+}
+
+void CDynamicProp::InputStopGlowing( inputdata_t &inputdata )
+{
+	BaseClass::ForceStopGlowing();
+}
+
+void CDynamicProp::InputSetGlowOverride( inputdata_t &inputdata )
+{
+	Vector tmpColor;
+	inputdata.value.Vector3D(tmpColor);
+	BaseClass::SetGlowOverrideColor( tmpColor );
+}
+
+void CDynamicProp::InputSetGlowRange( inputdata_t &inputdata )
+{
+	BaseClass::SetGlowRange( inputdata.value.Int() );
 }
 
 //-----------------------------------------------------------------------------
@@ -2537,66 +2772,69 @@ void CDynamicProp::InputTurnOff( inputdata_t &inputdata )
 
 void CDynamicProp::InputDisableCollision( inputdata_t &inputdata )
 {
-	AddSolidFlags( FSOLID_NOT_SOLID );
+	if ( m_BoneFollowerManager.GetNumBoneFollowers() )
+	{
+		for ( int i = 0; i < m_BoneFollowerManager.GetNumBoneFollowers(); i++ )
+		{
+			CBaseEntity *pFollower = m_BoneFollowerManager.GetBoneFollower(i)->hFollower;
+			if ( pFollower )
+			{
+				pFollower->AddSolidFlags(FSOLID_NOT_SOLID);
+			}
+		}
+	}
+	else
+	{
+		AddSolidFlags( FSOLID_NOT_SOLID );
+	}
 }
 
 void CDynamicProp::InputEnableCollision( inputdata_t &inputdata )
 {
-	RemoveSolidFlags( FSOLID_NOT_SOLID );
+	if ( m_BoneFollowerManager.GetNumBoneFollowers() )
+	{
+		for ( int i = 0; i < m_BoneFollowerManager.GetNumBoneFollowers(); i++ )
+		{
+			CBaseEntity *pFollower = m_BoneFollowerManager.GetBoneFollower(i)->hFollower;
+			if ( pFollower )
+			{
+				pFollower->RemoveSolidFlags(FSOLID_NOT_SOLID);
+			}
+		}
+	}
+	else
+	{
+		RemoveSolidFlags( FSOLID_NOT_SOLID );
+	}
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
+// Purpose: This is currently used for the airplane spawning multiple times, fix - HACK.
+//	This should eventually be a flag that is set on animating dynamic props and the time
+//  based on an "event" time. (suprafiend)
 //-----------------------------------------------------------------------------
-void CDynamicProp::InputBecomeRagdoll( inputdata_t &inputdata )
+bool CDynamicProp::ShouldSetCreateTime( inputdata_t &inputdata )
 {
-	BecomeRagdollOnClient( vec3_origin );
-}
+	bool bAirplaneHack = false;
+	if ( !strcmpi( STRING( gpGlobals->mapname ), "l4d_airport05_runway" ) )
+	{
+		if ( inputdata.pCaller )
+		{
+			if ( !strcmpi( inputdata.pCaller->GetClassname(), "logic_relay" ) )
+			{
+				CStudioHdr *pStudioHdr = GetModelPtr();
+				if ( pStudioHdr )
+				{
+					if ( V_strstr( pStudioHdr->name(), "airliner" ) != NULL )
+					{
+						bAirplaneHack = true;
+					}
+				}
+			}
+		}
+	}
 
-void CDynamicProp::InputFadeAndKill( inputdata_t &inputdata )
-{
-	SUB_StartFadeOutInstant();
-}
-
-void CDynamicProp::InputSetGlowEnabled( inputdata_t &inputdata )
-{
-	m_bShouldGlow = true;
-}
-
-void CDynamicProp::InputSetGlowDisabled( inputdata_t &inputdata )
-{
-	m_bShouldGlow = false;
-
-	CReliableBroadcastRecipientFilter filter;
-	filter.MakeReliable();
-
-	CCSUsrMsg_GlowPropTurnOff msg;
-	msg.set_entidx( entindex() );	// this prop
-	SendUserMessage( filter, CS_UM_GlowPropTurnOff, msg );	
-}
-
-void CDynamicProp::InputSetGlowColor(inputdata_t &inputdata)
-{
-	color32 color = inputdata.value.Color32();
-	SetGlowColor( color.r, color.g, color.b );
-}
-
-void CDynamicProp::InputGlowColorRedValue( inputdata_t &inputdata )
-{
-	int nNewColor = clamp( inputdata.value.Float(), 0, 255 );
-	SetGlowColor( nNewColor, m_clrGlow->g, m_clrGlow->b );
-}
-
-void CDynamicProp::InputGlowColorGreenValue( inputdata_t &inputdata )
-{
-	int nNewColor = clamp( inputdata.value.Float(), 0, 255 );
-	SetGlowColor( m_clrGlow->r, nNewColor, m_clrGlow->b );
-}
-
-void CDynamicProp::InputGlowColorBlueValue( inputdata_t &inputdata )
-{
-	int nNewColor = clamp( inputdata.value.Float(), 0, 255 );
-	SetGlowColor( m_clrGlow->r, m_clrGlow->g, nNewColor );
+	return bAirplaneHack;	
 }
 
 //-----------------------------------------------------------------------------
@@ -2694,6 +2932,10 @@ BEGIN_DATADESC( CPhysicsProp )
 	DEFINE_INPUTFUNC( FIELD_VOID, "Wake", InputWake ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "Sleep", InputSleep ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "DisableFloating", InputDisableFloating ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "StartGlowing", InputStartGlowing ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "StopGlowing", InputStopGlowing ),
+	DEFINE_INPUTFUNC( FIELD_VECTOR, "SetGlowOverride", InputSetGlowOverride ),
+	DEFINE_INPUTFUNC( FIELD_INTEGER,"SetGlowRange", InputSetGlowRange ),
 
 	DEFINE_FIELD( m_bAwake, FIELD_BOOLEAN ),
 
@@ -2702,9 +2944,12 @@ BEGIN_DATADESC( CPhysicsProp )
 	DEFINE_KEYFIELD( m_damageType, FIELD_INTEGER, "Damagetype" ),
 	DEFINE_KEYFIELD( m_iszOverrideScript, FIELD_STRING, "overridescript" ),
 
-#ifdef PORTAL2
-	DEFINE_KEYFIELD( m_bAllowPortalFunnel, FIELD_BOOLEAN, "allowfunnel" ),
-#endif // PORTAL2
+	DEFINE_KEYFIELD( m_breakableType, FIELD_INTEGER, "BreakableType" ),
+
+	DEFINE_KEYFIELD( m_iInitialGlowState, FIELD_INTEGER, "glowstate" ),
+	DEFINE_KEYFIELD( m_nGlowRange, FIELD_INTEGER, "glowrange" ),
+	DEFINE_KEYFIELD( m_nGlowRangeMin, FIELD_INTEGER, "glowrangemin" ),
+	DEFINE_KEYFIELD( m_glowColor, FIELD_COLOR32, "glowcolor" ),
 
 	DEFINE_KEYFIELD( m_damageToEnableMotion, FIELD_INTEGER, "damagetoenablemotion" ), 
 	DEFINE_KEYFIELD( m_flForceToEnableMotion, FIELD_FLOAT, "forcetoenablemotion" ), 
@@ -2717,18 +2962,20 @@ BEGIN_DATADESC( CPhysicsProp )
 	DEFINE_OUTPUT( m_OnPlayerUse, "OnPlayerUse" ),
 	DEFINE_OUTPUT( m_OnPlayerPickup, "OnPlayerPickup" ),
 	DEFINE_OUTPUT( m_OnOutOfWorld, "OnOutOfWorld" ),
+	DEFINE_OUTPUT( m_OnHitByTank, "OnHitByTank" ),
 
 	DEFINE_FIELD( m_bThrownByPlayer, FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_bFirstCollisionAfterLaunch, FIELD_BOOLEAN ),
 	DEFINE_KEYFIELD( m_iExploitableByPlayer, FIELD_INTEGER, "ExploitableByPlayer" ),
 
 	DEFINE_THINKFUNC( ClearFlagsThink ),
+	DEFINE_THINKFUNC( NavThink ),
 
 END_DATADESC()
 
 IMPLEMENT_SERVERCLASS_ST( CPhysicsProp, DT_PhysicsProp )
 	//--------------------------------------------------------------------------------------------------------
-	// Datatable reduction
+	// TERROR: datatable reduction
 	SendPropExclude( "DT_BaseAnimating", "m_flPoseParameter" ),
 	SendPropExclude( "DT_BaseAnimating", "m_flPlaybackRate" ),	
 	//SendPropExclude( "DT_BaseAnimating", "m_nSequence" ),
@@ -2744,14 +2991,14 @@ IMPLEMENT_SERVERCLASS_ST( CPhysicsProp, DT_PhysicsProp )
 	//SendPropExclude( "DT_CollisionProperty", "m_vecMins" ),
 	//SendPropExclude( "DT_CollisionProperty", "m_vecMaxs" ),
 
-	//SendPropExclude( "DT_ServerAnimationData" , "m_flCycle" ),
-#ifdef TERROR
+	//SendPropExclude( "DT_ServerAnimationData" , "m_flCycle" ),	
 	SendPropExclude( "DT_AnimTimeMustBeFirst" , "m_flAnimTime" ),
-#endif
 	//--------------------------------------------------------------------------------------------------------
 
 	SendPropBool( SENDINFO( m_bAwake ) ),
-	//SendPropInt( SENDINFO(m_spawnflags), 16, SPROP_UNSIGNED ),	// Undone: L4D didn't need these bits, but other games do!
+	SendPropBool( SENDINFO( m_hasTankGlow ) ),
+	SendPropBool( SENDINFO( m_isCarryable ) ),
+	SendPropInt( SENDINFO(m_spawnflags), 16, SPROP_UNSIGNED ),
 END_SEND_TABLE()
 
 // external function to tell if this entity is a gib physics prop
@@ -2765,23 +3012,22 @@ bool PropIsGib( CBaseEntity *pEntity )
 	return false;
 }
 
-CPhysicsProp::CPhysicsProp( void ) : 
-	m_bHasBeenAwakened( false ), 
-	m_fNextCheckDisableMotionContactsTime( 0 )
+CPhysicsProp::CPhysicsProp( void ) 
 {
-#ifdef PORTAL2
-	m_bAllowPortalFunnel = true;
-#endif // PORTAL2
+	m_bHasBeenAwakened = false;
+	m_fNextCheckDisableMotionContactsTime = 0;
+	m_iInitialGlowState = GLOWSTATE_OFF;
+	m_nGlowRangeMin = 0;
 }
 
 CPhysicsProp::~CPhysicsProp()
 {
-	TheNavMesh->UnregisterAvoidanceObstacle( this );
-
 	if (HasSpawnFlags(SF_PHYSPROP_IS_GIB))
 	{
 		g_ActiveGibCount--;
 	}
+
+	TheNavMesh->UnregisterAvoidanceObstacle( this );
 }
 
 bool CPhysicsProp::IsGib()
@@ -2794,6 +3040,7 @@ bool CPhysicsProp::IsGib()
 //-----------------------------------------------------------------------------
 void CPhysicsProp::Spawn( )
 {
+	MEM_ALLOC_CREDIT();
 	SetNetworkQuantizeOriginAngAngles( true );
 
 	if (HasSpawnFlags(SF_PHYSPROP_IS_GIB))
@@ -2812,6 +3059,23 @@ void CPhysicsProp::Spawn( )
 		return;
 
 	m_flFrozenThawRate = 0.1f;
+#ifdef TERROR
+	// Don't fade out anything that can be picked up
+	const char *pPropName = GetModelName().ToCStr();
+	for ( int i=0; i<WEAPON_MAX; ++i )
+	{
+		CTerrorWeaponInfo *info = CTerrorWeaponInfo::GetWeaponInfo( (CSWeaponID)i );
+		if ( !info )
+			continue;
+
+		if ( FStrEq( info->szWorldModel, pPropName ) )
+		{
+			SetGlobalFadeScale( 0.0f );
+			VisibilityMonitor_AddEntity( this, 400.0f, NULL, NULL );
+			break;
+		}
+	}
+#endif
 
 	// Now condense all classnames to one
 	if ( FClassnameIs( this, "prop_physics_override") )
@@ -2822,6 +3086,10 @@ void CPhysicsProp::Spawn( )
 	if ( HasSpawnFlags( SF_PHYSPROP_DEBRIS ) || HasInteraction( PROPINTER_PHYSGUN_CREATE_FLARE ) )
 	{
 		SetCollisionGroup( HasSpawnFlags( SF_PHYSPROP_FORCE_TOUCH_TRIGGERS ) ? COLLISION_GROUP_DEBRIS_TRIGGER : COLLISION_GROUP_DEBRIS );
+	}
+	else if ( HasInteraction( PROPINTER_GAME_WEAPON_COLLISION ) )
+	{
+		SetCollisionGroup( COLLISION_GROUP_WEAPON );	// TERROR spawns some weapons as prop_physics
 	}
 
 	if ( HasSpawnFlags( SF_PHYSPROP_NO_ROTORWASH_PUSH ) )
@@ -2836,22 +3104,20 @@ void CPhysicsProp::Spawn( )
 		CalculateBlockLOS();
 	}
 
-	//Episode 1 change:
-	//Hi, since we're trying to ship this game we'll just go ahead and make all these doors not fade out instead of changing all the levels.
-	if ( Q_strcmp( STRING( GetModelName() ), "models/props_c17/door01_left.mdl" ) == 0 )
-	{
-		SetFadeDistance( -1, 0 );
-		DisableAutoFade();
-	}
-	
+	GlowProp()->SetGlowState( m_iInitialGlowState );
+	GlowProp()->SetGlowRange( m_nGlowRange );
+	GlowProp()->SetGlowRangeMin( m_nGlowRangeMin );
+	GlowProp()->SetGlowColorOverride( m_glowColor );
+
 	// Set the AI AddOn from the QC key values
-	KeyValues *pModelKV = modelinfo->GetModelKeyValues( GetModel() );
-	if ( pModelKV )
+	KeyValues *modelKeyValues = new KeyValues("");
+	if ( modelKeyValues->LoadFromBuffer( modelinfo->GetModelName( GetModel() ), modelinfo->GetModelKeyValueText( GetModel() ) ) )
 	{
-		KeyValues *pkvPropData = pModelKV->FindKey( "ai_addon" );
+		KeyValues *pkvPropData = modelKeyValues->FindKey( "ai_addon" );
 		if ( pkvPropData )
 		{
 			SetAIAddOn( AllocPooledString( pkvPropData->GetString() ) );
+			modelKeyValues->deleteThis();
 			return;
 		}
 		else
@@ -2864,7 +3130,9 @@ void CPhysicsProp::Spawn( )
 		}
 	}
 
-	// Do prop_physics_multiplayer stuff here
+	modelKeyValues->deleteThis();
+
+	// TERROR: do prop_physics_multiplayer stuff here
 	// if no physicsmode was defined by .QC or propdata.txt, 
 	// use auto detect based on size & mass
 	if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_AUTODETECT )
@@ -2907,16 +3175,57 @@ void CPhysicsProp::Spawn( )
 		}
 	}
 
+	if ( !DebugZombieBreakables.GetBool() )
+	{
+		if ( m_breakableType == 2 )
+		{
+			SetInteraction( PROPINTER_BREAK_TANK_ONLY );
+		}
+		else if ( m_breakableType == 1 )
+		{
+			SetInteraction( PROPINTER_BREAK_MOB_ONLY );
+		}
+	}
+
+	if ( HasInteraction( PROPINTER_BREAK_TANK_ONLY ) )
+	{
+		m_hasTankGlow = true;
+		m_spawnflags |= SF_BREAK_HULK_ONLY;
+		SetAIWalkable( false );
+		//DevMsg( "Adding SF_BREAK_HULK_ONLY to ent %d\n", entindex() );
+
+		// tell the navigation mesh about this breakable, in case it blocks sections of the mesh
+		TheNavMesh->OnBreakableCreated( this );
+	}
+
+	if ( HasInteraction( PROPINTER_BREAK_MOB_ONLY ) )
+	{
+		m_spawnflags |= SF_BREAK_MOB_ONLY;
+		SetAIWalkable( false );
+
+		// tell the navigation mesh about this breakable, in case it blocks sections of the mesh
+		TheNavMesh->OnBreakableCreated( this );
+	}
+
+	m_isCarryable = (ObjectCaps() & FCAP_USE_IN_RADIUS) != 0;
+
+	// Movable props that are big enough and heavy enough glow for the tank
+	if ( !HasSpawnFlags( SF_PHYSPROP_MOTIONDISABLED ) )
+	{
+		const float TankPropMass = 100.0f;
+		const float TankPropSize = 100.0f;
+		if ( GetMass() >= TankPropMass && CollisionProp()->OBBSize().IsLengthGreaterThan( TankPropSize ) )
+		{
+			m_hasTankGlow = true;
+		}
+	}
+
 	if ( IsPotentiallyAbleToObstructNavAreas() )
 	{
 		TheNavMesh->RegisterAvoidanceObstacle( this );
 	}
 
-	QAngle qPreffered;
-	if( GetPropDataAngles( "preferred_carryangles", qPreffered ) )
-	{
-		m_qPreferredPlayerCarryAngles = qPreffered;
-	}
+	SetNoGhostCollisions( true );
 }
 
 //-----------------------------------------------------------------------------
@@ -2926,7 +3235,7 @@ void CPhysicsProp::Precache( void )
 {
 	if ( GetModelName() == NULL_STRING )
 	{
-		DevMsg( "%s at (%.3f, %.3f, %.3f) has no model name!\n", GetClassname(), GetAbsOrigin().x, GetAbsOrigin().y, GetAbsOrigin().z );
+		Msg( "%s at (%.3f, %.3f, %.3f) has no model name!\n", GetClassname(), GetAbsOrigin().x, GetAbsOrigin().y, GetAbsOrigin().z );
 	}
 	else
 	{
@@ -2966,7 +3275,8 @@ bool CPhysicsProp::CreateVPhysics()
 	}
 	PhysSolidOverride( tmpSolid, m_iszOverrideScript );
 
-	IPhysicsObject *pPhysicsObject = VPhysicsInitNormal( SOLID_VPHYSICS, 0, asleep, &tmpSolid );
+	IPhysicsObject *pPhysicsObject = VPhysicsInitNormal( SOLID_VPHYSICS, FSOLID_PHYSICS2, asleep, &tmpSolid );
+	//DevMsg("Made prop_physics %s -> 0x%p\n", STRING( GetModelName() ) , GetPhysics2Actor(pPhysicsObject) );
 
 	if ( !pPhysicsObject )
 	{
@@ -2983,10 +3293,6 @@ bool CPhysicsProp::CreateVPhysics()
 	if ( HasSpawnFlags( SF_PHYSPROP_MOTIONDISABLED ) || m_damageToEnableMotion > 0 || m_flForceToEnableMotion > 0 )
 	{
 		pPhysicsObject->EnableMotion( false );
-		if ( m_damageToEnableMotion <= 0 && m_flForceToEnableMotion <= 0 )
-		{
-			AddSolidFlags(FSOLID_NOT_MOVEABLE);
-		}
 	}
 
 	// fix up any noncompliant blades.
@@ -3101,6 +3407,31 @@ void CPhysicsProp::InputDisableFloating( inputdata_t &inputdata )
 }
 
 //-----------------------------------------------------------------------------
+// Force the highlight glow on this object
+//-----------------------------------------------------------------------------
+void CPhysicsProp::InputStartGlowing( inputdata_t &inputdata )
+{
+	BaseClass::ForceStartGlowing();
+}
+
+void CPhysicsProp::InputStopGlowing( inputdata_t &inputdata )
+{
+	BaseClass::ForceStopGlowing();
+}
+
+void CPhysicsProp::InputSetGlowOverride( inputdata_t &inputdata )
+{
+	Vector tmpColor;
+	inputdata.value.Vector3D(tmpColor);
+	BaseClass::SetGlowOverrideColor( tmpColor );
+}
+
+void CPhysicsProp::InputSetGlowRange( inputdata_t &inputdata )
+{
+	BaseClass::SetGlowRange( inputdata.value.Int() );
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 void CPhysicsProp::EnableMotion( void )
@@ -3193,17 +3524,10 @@ void CPhysicsProp::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reaso
 	{
 		// Remember the player threw us for NPC response purposes
 		m_bThrownByPlayer = true;
+		SetCollisionGroup( COLLISION_GROUP_PUSHAWAY );	// TERROR
 	}
 
 	m_OnPhysGunDrop.FireOutput( pPhysGunUser, this );
-
-	IGameEvent *event = gameeventmanager->CreateEvent( "player_drop" );
-	if ( event )
-	{
-		event->SetInt( "userid", pPhysGunUser ? pPhysGunUser->GetUserID() : 0 );
-		event->SetInt( "entity", entindex() );
-		gameeventmanager->FireEvent( event );
-	}
 	
 	if ( HasInteraction( PROPINTER_PHYSGUN_NOTIFY_CHILDREN ) )
 	{
@@ -3223,12 +3547,81 @@ void CPhysicsProp::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t Reaso
 }
 
 //-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+void CPhysicsProp::OnHitByTank( void )
+{
+	m_OnHitByTank.FireOutput( this, this );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Get the specified key's angles for this prop from the QC's physgun_interactions
+//-----------------------------------------------------------------------------
+bool CPhysicsProp::GetPropDataAngles( const char *pKeyName, QAngle &vecAngles )
+{
+	MEM_ALLOC_CREDIT();
+	KeyValues *modelKeyValues = new KeyValues("");
+	if ( modelKeyValues->LoadFromBuffer( modelinfo->GetModelName( GetModel() ), modelinfo->GetModelKeyValueText( GetModel() ) ) )
+	{
+		KeyValues *pkvPropData = modelKeyValues->FindKey( "physgun_interactions" );
+		if ( pkvPropData )
+		{
+			char const *pszBase = pkvPropData->GetString( pKeyName );
+			if ( pszBase && pszBase[0] )
+			{
+				UTIL_StringToVector( vecAngles.Base(), pszBase );
+				modelKeyValues->deleteThis();
+				return true;
+			}
+		}
+	}
+
+	modelKeyValues->deleteThis();
+	return false;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+float CPhysicsProp::GetCarryDistanceOffset( void )
+{
+	MEM_ALLOC_CREDIT();
+	KeyValues *modelKeyValues = new KeyValues("");
+	if ( modelKeyValues->LoadFromBuffer( modelinfo->GetModelName( GetModel() ), modelinfo->GetModelKeyValueText( GetModel() ) ) )
+	{
+		KeyValues *pkvPropData = modelKeyValues->FindKey( "physgun_interactions" );
+		if ( pkvPropData )
+		{
+			float flDistance = pkvPropData->GetFloat( "carry_distance_offset", 0 );
+			modelKeyValues->deleteThis();
+			return flDistance;
+		}
+	}
+
+	modelKeyValues->deleteThis();
+	return 0;
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 int CPhysicsProp::ObjectCaps()
 { 
 	int caps = BaseClass::ObjectCaps() | FCAP_WCEDIT_POSITION;
 
+#ifdef TERROR
+	if ( CBasePlayer::CanPickupObject( this, 35, 128 ) )
+	{
+		if ( GetCollisionGroup() != COLLISION_GROUP_DEBRIS )
+		{
+			caps |= FCAP_IMPULSE_USE | FCAP_USE_IN_RADIUS;
+		}
+	}
+	if ( HasSpawnFlags( SF_PHYSPROP_ENABLE_GLOW ) )
+	{
+		caps |= FCAP_ENABLE_GLOW;
+	}
+#else
 	if ( HasSpawnFlags( SF_PHYSPROP_ENABLE_PICKUP_OUTPUT ) )
 	{
 		caps |= FCAP_IMPULSE_USE;
@@ -3236,17 +3629,19 @@ int CPhysicsProp::ObjectCaps()
 	else if ( CBasePlayer::CanPickupObject( this, 35, 128 ) )
 	{
 		caps |= FCAP_IMPULSE_USE;
-
+#ifndef TERROR
 		if( hl2_episodic.GetBool() && HasInteraction( PROPINTER_PHYSGUN_CREATE_FLARE )  )
 		{
 			caps |= FCAP_USE_IN_RADIUS;
 		}
+#endif
 	}
 
 	if( HasSpawnFlags( SF_PHYSPROP_RADIUS_PICKUP ) )
 	{
 		caps |= FCAP_USE_IN_RADIUS;
 	}
+#endif
 
 	return caps;
 }
@@ -3263,9 +3658,16 @@ void CPhysicsProp::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE 
 	CBasePlayer *pPlayer = ToBasePlayer( pActivator );
 	if ( pPlayer )
 	{
+		// Don't pickup objects if we are on the ladder.
+ 		if ( pPlayer->GetMoveType() == MOVETYPE_LADDER )
+ 			return;
+
 		if ( HasSpawnFlags( SF_PHYSPROP_ENABLE_PICKUP_OUTPUT ) )
 		{
 			m_OnPlayerUse.FireOutput( this, this );
+#ifdef TERROR
+			m_OnPlayerPickup.FireOutput( pPlayer, this );
+#endif//TERROR
 		}
 
 		pPlayer->PickupObject( this );
@@ -3311,6 +3713,7 @@ bool CPhysicsProp::ShouldDisableMotionOnFreeze( void )
 //-----------------------------------------------------------------------------
 void CPhysicsProp::VPhysicsUpdate( IPhysicsObject *pPhysics )
 {
+	bool wasAwake = m_bAwake;
 	BaseClass::VPhysicsUpdate( pPhysics );
 	m_bAwake = !pPhysics->IsAsleep();
 	IPhysicsObject *pPhysicsObject = VPhysicsGetObject();
@@ -3333,13 +3736,13 @@ void CPhysicsProp::VPhysicsUpdate( IPhysicsObject *pPhysics )
 	if ( m_bThrownByPlayer && !m_bAwake )
 	{
 		m_bThrownByPlayer = false;
+		SetCollisionGroup( COLLISION_GROUP_NONE );	// TERROR
 	}
 
 	if ( !IsInWorld() )
 	{
 		m_OnOutOfWorld.FireOutput( this, this );
 	}
-
 	// consider disabling motion
 	bool bAwake = ( m_bAwake && pPhysicsObject && pPhysicsObject->IsMoveable() );
 	if ( !bAwake && m_bHasBeenAwakened && HasSpawnFlags(SF_PHYSPROP_DISABLE_MOTION_ON_FREEZE) )		// prop has been woken at least once and is now asleep
@@ -3352,145 +3755,10 @@ void CPhysicsProp::VPhysicsUpdate( IPhysicsObject *pPhysics )
 		}
 	}
 
-#ifdef PORTAL2
-
-	const float	FUNNEL_MIN_VELOCITY_THRESHOLD = 64.0f;
-	const float FUNNEL_MIN_DIST_THRESHOLD = 128.0f;
-
-	static float g_flLastPropFunnelTime = 0.0f;
-
-	// Allow props to funnel toward a portal they're falling into
-	if ( sv_props_funnel_into_portals.GetBool() && m_bAllowPortalFunnel )
+	if ( m_bAwake != wasAwake && m_breakableType == 0 )	// tank walls have a different behavior
 	{
-		Vector vVelocity;
-		pPhysics->GetVelocity( &vVelocity, NULL );
-
-		// Make sure we're mostly going straight up or straight down
-		bool bFallingStraightDown = ( vVelocity.Length2DSqr() < Square(FUNNEL_MIN_VELOCITY_THRESHOLD) );
-		bool bFalling = vVelocity[2] < 0.0f;
-
-		if ( (fabs( vVelocity[2] ) >= 1.0f) && bFallingStraightDown )
-		{
-			float flSpeedSqr = vVelocity.Length2DSqr();
-			float flRampPerc = RemapValClamped( flSpeedSqr, Square(FUNNEL_MIN_VELOCITY_THRESHOLD*2), 0.0f, 0.0f, 1.0f );
-
-			Vector vPropOrigin;
-			pPhysics->GetPosition( &vPropOrigin, NULL );
-
-			int iPortalCount = CPortal_Base2D_Shared::AllPortals.Count();
-			if( iPortalCount != 0 )
-			{
-				CPortal_Base2D *pFunnelInto = NULL;
-				Vector vPropToFunnelPortal;
-				float fClosestFunnelPortalDistSqr = FLT_MAX;
-
-				CPortal_Base2D **pPortals = CPortal_Base2D_Shared::AllPortals.Base();
-				for( int i = 0; i != iPortalCount; ++i )
-				{
-					CPortal_Base2D *pTempPortal = pPortals[i];
-					if( pTempPortal->IsActivedAndLinked() )
-					{
-						// Make sure it's a floor or ceiling portal
-						if ( !pTempPortal->IsFloorPortal() )
-							continue;
-
-						Vector vPropToPortal = pTempPortal->m_ptOrigin - vPropOrigin;
-
-						// make sure that the portal isn't too far away and we aren't past it.
-						if ( ( vPropToPortal.z < -1024.0f) || (vPropToPortal.z >= 0.0f) )
-							continue;
-
-						Vector vPortalRight = pTempPortal->m_PortalSimulator.GetInternalData().Placement.vRight;
-						vPortalRight.z = 0.0f;						
-						VectorNormalize( vPortalRight );						
-
-						float fTestDist = pTempPortal->GetHalfWidth() * 1.5f;
-						fTestDist *= fTestDist;
-						// Make sure we're in the 2D portal rectangle
-						if ( ( vPropToPortal.Dot( vPortalRight ) * vPortalRight ).LengthSqr() > fTestDist )
-							continue;
-
-						Vector vPortalUp = pTempPortal->m_PortalSimulator.GetInternalData().Placement.vUp;
-						vPortalUp.z = 0.0f;
-						VectorNormalize( vPortalUp );
-
-						fTestDist = pTempPortal->GetHalfHeight() * 1.5f;
-						fTestDist *= fTestDist;
-						if ( ( vPropToPortal.Dot( vPortalUp ) * vPortalUp ).LengthSqr() > fTestDist )
-							continue;
-
-						float fDistSqr = vPropToPortal.LengthSqr();
-						if( fDistSqr < fClosestFunnelPortalDistSqr )
-						{
-							fClosestFunnelPortalDistSqr = fDistSqr;
-							pFunnelInto = pTempPortal;
-							vPropToFunnelPortal = vPropToPortal;
-						}
-					}
-				}
-
-				if ( pFunnelInto )
-				{
-					
-					if( bFalling )
-					{
-						// Funnel toward the portal
-						float fFunnelX = vPropToFunnelPortal.x - vVelocity[ 0 ];
-						float fFunnelY = vPropToFunnelPortal.y - vVelocity[ 1 ];
-
-						// Ramp out as we get near the portal
-						float flDistRamp = RemapValClamped( vPropToFunnelPortal.z, -FUNNEL_MIN_DIST_THRESHOLD, -FUNNEL_MIN_DIST_THRESHOLD*2.0f, 0.0f, 1.0f );
-
-						vVelocity.x += fFunnelX * ( flRampPerc * flDistRamp );
-						vVelocity.y += fFunnelY * ( flRampPerc * flDistRamp );
-
-						// Take the new velocity
-						pPhysics->SetVelocity( &vVelocity, NULL );
-					}
-					else //shave off outward velocity while the object is going up
-					{
-						const float fMaxDeceleration = sv_props_funnel_into_portals_deceleration.GetFloat();
-						if( fMaxDeceleration > 0.0f )
-						{
-							const VPlane &portalPlane = pFunnelInto->m_PortalSimulator.GetInternalData().Placement.PortalPlane;
-							float fVelocityInPlaneDirection = portalPlane.m_Normal.Dot( vVelocity );
-							Vector vPlanarVelocity = (vVelocity - (portalPlane.m_Normal * fVelocityInPlaneDirection));
-							//to cancel all movement in the plane we would just subtract vPlanarVelocity. But we want to be pickier, and only cancel movement heading away from the portal
-
-							Vector vDistOnPlane = vPropToFunnelPortal - (vPropToFunnelPortal.Dot( portalPlane.m_Normal ) * portalPlane.m_Normal);
-							float fCancelDot = vPlanarVelocity.Dot( vDistOnPlane );
-
-							if( fCancelDot < 0.0f ) //less than zero because the distance vector is prop to portal instead of portal to prop
-							{
-								fCancelDot /= -(vDistOnPlane.Length());
-
-								if( fCancelDot > (fMaxDeceleration * TICK_INTERVAL) )
-								{
-									fCancelDot = (fMaxDeceleration * TICK_INTERVAL);
-								}
-								
-								Vector vCancel = fCancelDot * vDistOnPlane; //project existing velocity onto position offset vector, which is the direction we want to cancel outward movement on
-
-								pPhysics->AddVelocity( &vCancel, NULL ); 
-							}
-						}
-					}
-
-					if ( g_flLastPropFunnelTime < gpGlobals->curtime )
-					{
-						// Msg( "Attempted to funnel physics prop towards approaching portal\n" );
-						g_flLastPropFunnelTime = gpGlobals->curtime + 2.0f;
-					}
-				}
-			}
-		}
-		else
-		{
-			// Reset the counter so we can warn again later
-			g_flLastPropFunnelTime = 0.0f;
-		}
+		SetContextThink( &CPhysicsProp::NavThink, gpGlobals->curtime, "NavContext" );
 	}
-#endif // PORTAL2
 }
 
 //-----------------------------------------------------------------------------
@@ -3522,12 +3790,13 @@ float CPhysicsProp::GetNavObstructionHeight( void ) const
 	CollisionProp()->WorldSpaceAABB( &extent.lo, &extent.hi );
 	return extent.hi.z - extent.lo.z;
 }
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 bool CPhysicsProp::CanObstructNavAreas( void ) const
 {
-	if (m_bAwake )
+	if (m_bAwake || m_breakableType != 0 )
 		return false;
 
 	const float MinObstructingMass = 100.0f;
@@ -3552,12 +3821,13 @@ bool CPhysicsProp::CanObstructNavAreas( void ) const
 
 	return true;
 }
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 void CPhysicsProp::OnNavMeshLoaded( void )
 {
-	if ( !m_bAwake )	// tank walls have a different behavior
+	if ( !m_bAwake && m_breakableType == 0 )	// tank walls have a different behavior
 	{
 		SetContextThink( &CPhysicsProp::NavThink, gpGlobals->curtime, "NavContext" );
 	}
@@ -3726,6 +3996,44 @@ void CPhysicsProp::VPhysicsCollision( int index, gamevcollisionevent_t *pEvent )
 		RegisterThinkContext( "PROP_CLEARFLAGS" );
 		SetContextThink( &CPhysicsProp::ClearFlagsThink, gpGlobals->curtime, "PROP_CLEARFLAGS" );
 	}
+
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Used to determine if this object should interact with 
+// the world differently when it's hit by the tank. 
+//-----------------------------------------------------------------------------
+bool CPhysicsProp::IsPotentialTankProjectile()
+{
+	return HasInteraction(PROPINTER_TANK_PHYS_PROJECTILE);	
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: Returns true if this object was recently hit by a tank
+//-----------------------------------------------------------------------------
+bool CPhysicsProp::WasHitByTank() const
+{
+	return ( m_tankHitTimer.HasStarted() && m_tankHitTimer.IsLessThen(2.0f) );
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: Passes on tank-hit status to spawned children
+//-----------------------------------------------------------------------------
+void CPhysicsProp::OnSpawnBreakProp(CBreakableProp *pSpawnedProp)
+{
+	// If we were broken and recently hit by a tank, 
+	if ( WasHitByTank() )
+	{
+		// Pass that along to our spawned pieces
+		if ( CPhysicsProp *pSpawnedPhysicsProp = dynamic_cast<CPhysicsProp *>(pSpawnedProp)  )
+		{
+			pSpawnedPhysicsProp->m_tankHitTimer.StartFromTime( m_tankHitTimer.GetStartTime() );
+		}
+	}
+
+	BaseClass::OnSpawnBreakProp(pSpawnedProp);
 }
 
 
@@ -3734,8 +4042,86 @@ void CPhysicsProp::VPhysicsCollision( int index, gamevcollisionevent_t *pEvent )
 //-----------------------------------------------------------------------------
 int CPhysicsProp::OnTakeDamage( const CTakeDamageInfo &info )
 {
+	CTakeDamageInfo subInfo( info );
+
+	if ( !DebugZombieBreakables.GetBool() )
+	{
+		if ( m_breakableType == 2 )
+		{
+			// Tank only
+			if ( info.GetAttacker() == NULL )
+				return 0;
+
+			if ( !info.GetAttacker()->IsPlayer() )
+				return 0;
+
+			CBaseEntity *inflictor = info.GetInflictor();
+			if ( !inflictor )
+				return 0;
+
+			if ( !inflictor->ClassMatches( "weapon_tank_claw" ) && !inflictor->ClassMatches( "tank_rock" ) )
+				return 0;
+
+			subInfo.SetDamage( m_iHealth * 10 );	// break it for sure
+		}
+		else if ( m_breakableType == 1 )
+		{
+			// Infected mob only
+			if ( info.GetAttacker() == NULL || info.GetAttacker()->GetTeamNumber() != TEAM_ZOMBIE )
+				return 0;
+
+			// NextBot check 
+			INextBot *bot = dynamic_cast< INextBot * >( info.GetAttacker() );
+			if ( bot )
+			{
+				IBody *body = bot->GetBodyInterface();
+				if ( !body || body->IsArousal( IBody::NEUTRAL ) )
+				{
+					// only hyped-up Infected can break mob walls
+					return 0;
+				}
+			}
+			else if ( info.GetAttacker()->IsPlayer() )
+			{
+				// a player attacked us
+				CBasePlayer *player = (CBasePlayer *)info.GetAttacker();
+				if ( player->GetTeamNumber() != TEAM_ZOMBIE )
+					return 0;
+			}
+
+			subInfo.SetDamage( m_iHealth * 10 );	// break it for sure
+		}
+	}
+
+	if ( IsPotentialTankProjectile() )
+	{
+		if ( CBaseEntity *inflictor = info.GetInflictor() )
+		{
+			if ( inflictor->ClassMatches( "weapon_tank_claw" ) || inflictor->ClassMatches( "tank_rock" ) )
+			{
+				m_tankHitTimer.Start();
+			}
+		}
+		else if ( CTerrorPlayer *pPlayerTank = ToTerrorPlayer(info.GetAttacker()) )
+		{
+			if ( pPlayerTank->GetTeamNumber() == TEAM_ZOMBIE && pPlayerTank->GetClass() == ZOMBIE_TANK)
+			{
+				m_tankHitTimer.Start();
+			}
+		}
+	}
+
 	// note: if motion is disabled, OnTakeDamage can't apply physics force
-	int ret = BaseClass::OnTakeDamage( info );
+	int ret = BaseClass::OnTakeDamage( subInfo );
+
+	if ( !DebugZombieBreakables.GetBool() )
+	{
+		if ( m_breakableType > 0 && !IsAlive() )
+		{
+			// allow the navigation mesh to update itself due to this breakable breaking
+			TheNavMesh->OnBreakableBroken( this );
+		}
+	}
 
 	if( IsOnFire() )
 	{
@@ -3881,7 +4267,7 @@ int CPhysicsProp::DrawDebugTextOverlays(void)
 			EntityText( text_offset, tempstr, 0,r,g,b);
 			text_offset++;
 
-			Q_snprintf(tempstr, sizeof(tempstr),"Health: %d, collision group %d", GetHealth(), GetCollisionGroup() );
+			Q_snprintf(tempstr, sizeof(tempstr),"Health: %d, collision group %d %s", GetHealth(), GetCollisionGroup(), m_bAwake ? "Awake" : "Asleep" );
 			EntityText( text_offset, tempstr, 0,r,g,b);
 			text_offset++;
 		}
@@ -3930,15 +4316,16 @@ static CBreakableProp *BreakModelCreate_Prop( CBaseEntity *pOwner, breakmodel_t 
 		{
 			pEntity->AddSpawnFlags( SF_PHYSPROP_IS_GIB );
 		}
+
 		pEntity->Spawn();
-		
-		if ( prop_break_disable_float.GetBool() )
+
+		if ( pBreakableOwner )
 		{
-			PhysEnableFloating( pEntity->VPhysicsGetObject(), false );
+			pBreakableOwner->OnSpawnBreakProp(pEntity);
 		}
 
 		// If we're burning, break into burning pieces
-		CBaseAnimating *pAnimating = pOwner ? pOwner->GetBaseAnimating() : NULL;
+		CBaseAnimating *pAnimating = dynamic_cast<CBreakableProp *>(pOwner);
 		if ( pAnimating && pAnimating->IsOnFire() )
 		{
 			CEntityFlame *pOwnerFlame = dynamic_cast<CEntityFlame*>( pAnimating->GetEffectEntity() );
@@ -3987,6 +4374,13 @@ CBaseEntity *BreakModelCreateSingle( CBaseEntity *pOwner, breakmodel_t *pModel, 
 	{
 		pEntity->m_nSkin = nSkin;
 		pEntity->m_iHealth = pModel->health;
+
+		if ( pOwner )
+		{
+			color24 color = pOwner->GetRenderColor();
+			pEntity->SetRenderColor( color.r, color.g, color.b );
+		}
+
 		if ( g_ActiveGibCount >= ACTIVE_GIB_FADE )
 		{
 			pModel->fadeTime = MIN( 3, pModel->fadeTime );
@@ -4110,12 +4504,14 @@ int PropBreakablePrecacheAll( string_t modelName )
 	return iBreakables;
 }
 
-bool PropBreakableCapEdictsOnCreateAll( CUtlVector<breakmodel_t> &list, IPhysicsObject *pPhysics, const breakablepropparams_t &params, CBaseEntity *pEntity, int iPrecomputedBreakableCount = -1 )
+bool PropBreakableCapEdictsOnCreateAll(int modelindex, IPhysicsObject *pPhysics, const breakablepropparams_t &params, CBaseEntity *pEntity, int iPrecomputedBreakableCount = -1 )
 {
 	// @Note (toml 10-07-03): this is stop-gap to prevent this function from crashing the engine
 	const int BREATHING_ROOM = 64;
-	int nCurrentEntityCount = engine->GetEntityCount();
 
+	CUtlVector<breakmodel_t> list;
+	BreakModelList( list, modelindex, params.defBurstScale, params.defCollisionGroup );
+	
 	int numToCreate = 0;
 
 	if ( iPrecomputedBreakableCount != -1 )
@@ -4126,21 +4522,12 @@ bool PropBreakableCapEdictsOnCreateAll( CUtlVector<breakmodel_t> &list, IPhysics
 	{
 		if ( list.Count() ) 
 		{
-			// if there are enough don't bother checking each piece
-			int nCurrentAvailable = MAX_EDICTS - (nCurrentEntityCount + BREATHING_ROOM);
-			if ( nCurrentAvailable > list.Count() )
+			for ( int i = 0; i < list.Count(); i++ )
 			{
-				numToCreate = list.Count();
-			}
-			else
-			{
-				for ( int i = 0; i < list.Count(); i++ )
-				{
-					int modelIndex = modelinfo->GetModelIndex( list[i].modelName );
-					if ( modelIndex <= 0 )
-						continue;
-					numToCreate++;
-				}
+				int modelIndex = modelinfo->GetModelIndex( list[i].modelName );
+				if ( modelIndex <= 0 )
+					continue;
+				numToCreate++;
 			}
 		}
 		// Then see if the propdata specifies any breakable pieces
@@ -4154,18 +4541,275 @@ bool PropBreakableCapEdictsOnCreateAll( CUtlVector<breakmodel_t> &list, IPhysics
 		}
 	}
 
-	return ( !numToCreate || ( nCurrentEntityCount + numToCreate + BREATHING_ROOM < MAX_EDICTS ) );
+	return ( !numToCreate || ( engine->GetEntityCount() + numToCreate + BREATHING_ROOM < MAX_EDICTS ) );
 }
 
+#ifdef PORTAL2
+
+//
+// Placement query
+//
+
+
+
+//
+// TODO: Cache all this off, it won't change!
+// 
+
+bool UTIL_GetPropPlacementData( const char *lpszModelName, CPhysicsProp::CPhotoPlacementQuery::PropPlacementData_t &propData )
+{
+	int nModelIndex = modelinfo->GetModelIndex( lpszModelName );
+	const model_t *model = modelinfo->GetModel( nModelIndex );
+
+	// FIXME: Cache this off!
+	MEM_ALLOC_CREDIT();
+	KeyValues *modelKeyValues = new KeyValues("");
+	if ( modelKeyValues->LoadFromBuffer( lpszModelName, modelinfo->GetModelKeyValueText( model ) ) == false )
+		return false;
+
+	KeyValues *pkvPropData = modelKeyValues->FindKey( "prop_alignment" );
+	if ( pkvPropData == NULL )
+		return false;
+	
+	// Parse the origin offset
+	char const *pszBase = pkvPropData->GetString( "offset" );
+	if ( pszBase == NULL || pszBase[0] == NULL )
+	{
+		propData.vecOffset = vec3_origin;
+	}
+	else
+	{ 
+		UTIL_StringToVector( propData.vecOffset.Base(), pszBase );
+	}
+
+	// Parse our the alignment angles
+	pszBase = pkvPropData->GetString( "orientation" );
+	if ( pszBase == NULL || pszBase[0] == NULL )
+	{
+		propData.qAlignAngles = QAngle( 90, 0, 0 );
+	}
+	else
+	{
+		UTIL_StringToVector( propData.qAlignAngles.Base(), pszBase );
+	}
+
+	// Start with no restrictions
+	propData.bAlignOnlyHorizontal = false;
+	propData.bAlignOnlyVertical = false;
+	propData.bPinned = false;
+
+	// Parse any surface normal restrictions
+	pszBase = pkvPropData->GetString( "restrictsurface" );
+	if ( pszBase  )
+	{
+		if ( FStrEq( pszBase, "vertical" ) )
+		{
+			propData.bAlignOnlyVertical = true;
+		}
+		else if ( FStrEq( pszBase, "horizontal" ) )
+		{
+			propData.bAlignOnlyHorizontal = true;
+		}
+	}
+	
+	// Parse any surface normal restrictions
+	pszBase = pkvPropData->GetString( "pinned" );
+	if ( pszBase  )
+	{
+		propData.bPinned = ( atoi(pszBase) != 0 );
+	}
+
+	// Done
+	modelKeyValues->deleteThis();
+	return true;
+}
+
+extern void UTIL_FailurePlacement( const Vector &vecEndPoint, Vector *pOriginOut, QAngle *pAnglesOut );
+
+bool CPhysicsProp::CPhotoPlacementQuery::ValidSurface( const Vector &vecNormal, PropPlacementData_t &propData )
+{
+	// Never valid
+	if ( vecNormal == vec3_origin )
+		return false;
+
+	// Must be a veritcal surface (wall)
+	if ( propData.bAlignOnlyVertical && (fabs( vecNormal[2] ) > 0.05f) )
+		return false;
+
+	// Must be a horizontal surface (floor)
+	if ( propData.bAlignOnlyHorizontal && (vecNormal.z < 0.95f) )
+		return false;
+
+	return true;
+}
+
+bool CPhysicsProp::CPhotoPlacementQuery::GetPropPosition( PropPlacementData_t &propData,
+														 CaptureInfo_t &captureInfo,
+														 CheckPlacementData_t &placementData,
+														 Vector &positionOut,
+														 QAngle &anglesOut )
+{
+	Vector vecNormal = placementData.Trace.plane.normal;
+	Vector vecPoint = placementData.Trace.endpos;
+
+	if ( ValidSurface( vecNormal, propData ) )
+	{
+		// If we have a valid origin, align to it
+		matrix3x4_t matSurface;
+		QAngle vecEndAngles;
+		VectorAngles( vecNormal, vecEndAngles );
+		AngleMatrix( vecEndAngles, vecPoint, matSurface );
+
+		QAngle vecFinalAngles = TransformAnglesToWorldSpace( propData.qAlignAngles, matSurface );
+
+		positionOut = vecPoint;
+		anglesOut = vecFinalAngles;
+	}
+	else if ( propData.bPinned )
+	{		
+		// If we're meant to be pinned, we're invalid
+		return false;
+	}
+
+	return true;
+}
+
+bool CPhysicsProp::CPhotoPlacementQuery::FindPlacementPosition( const Vector &vecEndPos, float flAxisLength, float flCounterAxisLength, const Vector &vecDirection, Vector *vecOut )
+{
+	Vector vecStart;
+	Ray_t ray;
+	trace_t tr;
+
+	// Trace from the center, up
+	vecStart = vecEndPos + ( vecDirection * flAxisLength );
+	ray.Init( vecEndPos, vecStart );
+	UTIL_Portal_TraceRay( ray, MASK_SOLID, NULL, COLLISION_GROUP_NONE, &tr );
+
+	// NDebugOverlay::VertArrow( tr.startpos, tr.endpos, 4.0f, 0, 255, 0, 8, true, 0.05f );
+
+	// Find how far we would have moved to bump away from the surface
+	float flPosOffset = (( vecDirection * flAxisLength ) * ( 1.0f - tr.fraction )).Length();
+
+	// Find our new center after that bump
+	Vector vecPostOffset;
+
+	if ( tr.fraction <= 1.0f-FLT_EPSILON )
+	{
+		vecPostOffset = vecEndPos - (vecDirection*(flPosOffset+flCounterAxisLength));
+
+		// Now trace that distance for a result
+		ray.Init( vecEndPos, vecPostOffset );
+		UTIL_Portal_TraceRay( ray, MASK_SOLID, NULL, COLLISION_GROUP_NONE, &tr );
+
+		// NDebugOverlay::VertArrow( tr.startpos, tr.endpos, 2.0f, 255, 255, 255, 8, true, 0.05f );
+
+		if ( tr.fraction < 1.0f )
+			return false;
+		
+		// Give them an offset if they've requested it
+		if ( vecOut )
+		{
+			*vecOut -= (vecDirection*flPosOffset);
+		}
+		
+		return true;
+	}
+
+	// No movement, so it fits with no offset
+	return true;
+}
+
+bool CPhysicsProp::CPhotoPlacementQuery::GetPlacementPosition_NoHelper( CaptureInfo_t &captureInfo,
+																	   CheckPlacementData_t &placementData,
+																	   Vector &positionOut,
+																	   QAngle &anglesOut )
+{
+	// Must have mark-up data to care about this step
+	PropPlacementData_t propData;
+	if ( UTIL_GetPropPlacementData( STRING( captureInfo.hCapturedEnt->GetModelName() ), propData ) )
+	{
+		return GetPropPosition( propData, captureInfo, placementData, positionOut, anglesOut );
+	}
+
+	anglesOut = vec3_angle;
+	anglesOut[YAW] = UTIL_VecToYaw( -placementData.vTraceDirection );
+
+	if( SpacePlacement( captureInfo, placementData, anglesOut, MASK_SOLID, positionOut ) )
+	{
+		
+		return true;
+	}
+	else
+	{
+		//fall back on older (more tested) code
+		CBaseAnimating *pAnim = (CBaseAnimating *) (captureInfo.hCapturedEnt->GetBaseAnimating());
+		if ( pAnim == NULL )
+		{
+			Assert( pAnim != NULL );
+			return false;
+		}
+
+		Vector vecForward, vecRight, vecUp;
+		pAnim->GetVectors( &vecForward, &vecRight, &vecUp );
+
+		// Six cardinal directions we'll look in
+		Vector vecDirections[6];
+		vecDirections[0] =  vecForward;
+		vecDirections[1] = -vecForward;
+		vecDirections[2] =  vecRight;
+		vecDirections[3] = -vecRight;
+		vecDirections[4] =  vecUp;
+		vecDirections[5] = -vecUp;
+		
+		// FIXME: Temp
+		pAnim->SetAbsAngles( vec3_angle );
+
+		// Blah, just approximate some things here
+		Vector vecMins, vecMaxs;
+		pAnim->CollisionProp()->WorldSpaceSurroundingBounds( &vecMins, &vecMaxs );
+		vecMaxs -= pAnim->GetAbsOrigin();
+		vecMins -= pAnim->GetAbsOrigin();
+
+		vecMaxs *= placementData.fScale / pAnim->GetModelScale();
+		vecMins *= placementData.fScale / pAnim->GetModelScale();
+
+		// NDebugOverlay::Box( vecEndPoint, vecMins, vecMaxs, 0, 255, 0, 0, 0.05f );
+
+		Vector vecOffset = vec3_origin;
+		Vector vecNormal = ( placementData.Trace.plane.normal == vec3_origin ) ? Vector(0,0,1) : placementData.Trace.plane.normal;
+		Vector vecTargetPos = placementData.Trace.endpos + ( vecNormal * 1.0f );
+
+		bool bFits = true;
+		
+		// Account for our scaled size
+		for ( int i = 0; i < ARRAYSIZE(vecDirections); i++ )
+		{
+			float flLength = ( i % 2 ) ? vecMins[i/2] : vecMaxs[i/2];
+			float flCounterLength = ( i % 2 ) ? vecMaxs[i/2] : vecMins[i/2];
+			if ( FindPlacementPosition( vecTargetPos, fabs(flLength), fabs(flCounterLength), vecDirections[i], &vecOffset ) == false )
+			{
+				bFits = false;
+				break;
+			}
+		}
+		
+		positionOut = vecTargetPos + vecOffset;
+
+		anglesOut = vec3_angle;
+		anglesOut[YAW] = UTIL_VecToYaw( -placementData.vTraceDirection );
+		
+
+		return bFits;
+	}
+}
+
+#endif // PORTAL2
 
 //=============================================================================================================
 // BASE PROP DOOR
 //=============================================================================================================
-//
-// Private activities.
-//
-static int ACT_DOOR_OPEN = 0;
-static int ACT_DOOR_LOCKED = 0;
+
+// TERROR: activities are in TerrorActivities.h
 
 //
 // Anim events.
@@ -4204,6 +4848,8 @@ BEGIN_DATADESC(CBasePropDoor)
 	DEFINE_KEYFIELD(m_SoundClose, FIELD_SOUNDNAME, "soundcloseoverride"),
 	DEFINE_KEYFIELD(m_ls.sLockedSound, FIELD_SOUNDNAME, "soundlockedoverride"),
 	DEFINE_KEYFIELD(m_ls.sUnlockedSound, FIELD_SOUNDNAME, "soundunlockedoverride"),
+	DEFINE_KEYFIELD(m_SoundLock, FIELD_SOUNDNAME, "soundsetlockedoverride"),
+	DEFINE_KEYFIELD(m_SoundUnlock, FIELD_SOUNDNAME, "soundsetunlockedoverride"),
 	DEFINE_KEYFIELD(m_SlaveName, FIELD_STRING, "slavename" ),
 	DEFINE_FIELD(m_bLocked, FIELD_BOOLEAN),
 	//DEFINE_KEYFIELD(m_flBlockDamage, FIELD_FLOAT, "dmg"),
@@ -4220,6 +4866,8 @@ BEGIN_DATADESC(CBasePropDoor)
 	DEFINE_INPUTFUNC(FIELD_VOID, "Toggle", InputToggle),
 	DEFINE_INPUTFUNC(FIELD_VOID, "Lock", InputLock),
 	DEFINE_INPUTFUNC(FIELD_VOID, "Unlock", InputUnlock),
+	DEFINE_INPUTFUNC(FIELD_VOID, "PlayerOpen", InputPlayerOpen),
+	DEFINE_INPUTFUNC(FIELD_VOID, "PlayerClose", InputPlayerClose),
 
 	DEFINE_OUTPUT(m_OnBlockedOpening, "OnBlockedOpening"),
 	DEFINE_OUTPUT(m_OnBlockedClosing, "OnBlockedClosing"),
@@ -4239,9 +4887,16 @@ BEGIN_DATADESC(CBasePropDoor)
 	DEFINE_THINKFUNC(DisableAreaPortalThink),
 END_DATADESC()
 
+
+void SendProxy_DoorSpawnFlags( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID)
+{
+	unsigned int nSpawnFlags = *((unsigned int*)pData);
+	pOut->m_Int = nSpawnFlags & ( ( 1 << SF_DOOR_NETWORK_BITS ) - 1 ); // currently 16 bits, so 65535 is max set if all bits set
+}
+
 IMPLEMENT_SERVERCLASS_ST(CBasePropDoor, DT_BasePropDoor)
 	//--------------------------------------------------------------------------------------------------------
-	// Datatable reduction
+	// TERROR: datatable reduction
 	SendPropExclude( "DT_BaseAnimating", "m_flPoseParameter" ),
 	SendPropExclude( "DT_BaseAnimating", "m_flPlaybackRate" ),	
 	//SendPropExclude( "DT_BaseAnimating", "m_nSequence" ),
@@ -4258,25 +4913,31 @@ IMPLEMENT_SERVERCLASS_ST(CBasePropDoor, DT_BasePropDoor)
 	//SendPropExclude( "DT_CollisionProperty", "m_vecMaxs" ),
 
 	//SendPropExclude( "DT_ServerAnimationData" , "m_flCycle" ),	
-
-#ifdef TERROR
 	SendPropExclude( "DT_AnimTimeMustBeFirst" , "m_flAnimTime" ),
-#endif
 	//--------------------------------------------------------------------------------------------------------
 
-//	SendPropInt( SENDINFO(m_spawnflags), 16, SPROP_UNSIGNED ),
+	SendPropInt( SENDINFO(m_spawnflags), SF_DOOR_NETWORK_BITS, SPROP_UNSIGNED, SendProxy_DoorSpawnFlags ),
+	SendPropInt( SENDINFO(m_eDoorState), 3, SPROP_UNSIGNED ),
+
+	// TERROR:
+	SendPropBool( SENDINFO( m_bLocked ) ),
+	SendPropBool( SENDINFO( m_isRescueDoor ) ),
+	SendPropEHandle( SENDINFO( m_hMaster ) ),
 END_SEND_TABLE()
 
 CBasePropDoor::CBasePropDoor( void )
 {
 	m_hMaster = NULL;
-	m_nPhysicsMaterial = -1;
+	m_numCloseAttempts = 0;
+}
+
+CBasePropDoor::~CBasePropDoor()
+{
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-ConVar sv_prop_door_open_speed_scale( "sv_prop_door_open_speed_scale", "1", FCVAR_REPLICATED | FCVAR_RELEASE );
 void CBasePropDoor::Spawn()
 {
 	BaseClass::Spawn();
@@ -4298,20 +4959,21 @@ void CBasePropDoor::Spawn()
 		m_flSpeed = 100;
 	}
 	
-	m_flSpeed *= sv_prop_door_open_speed_scale.GetFloat();
-
 	RemoveFlag(FL_STATICPROP);
 
 	SetSolid(SOLID_VPHYSICS);
+	AddSolidFlags( FSOLID_PHYSICS2 );
 	VPhysicsInitShadow(false, false);
 	AddSolidFlags( FSOLID_CUSTOMRAYTEST | FSOLID_CUSTOMBOXTEST );
 
+#ifndef TERROR
 	SetBodygroup( DOOR_HARDWARE_GROUP, m_nHardwareType );
 	if ((m_nHardwareType == 0) && (!HasSpawnFlags(SF_DOOR_LOCKED)))
 	{
 		// Doors with no hardware must always be locked.
 		DevWarning(1, "Unlocked prop_door '%s' at (%.0f %.0f %.0f) has no hardware. All openable doors must have hardware!\n", GetDebugName(), GetAbsOrigin().x, GetAbsOrigin().y, GetAbsOrigin().z);
 	}
+#endif
 
 	if ( !PropDataOverrodeBlockLOS() )
 	{
@@ -4322,19 +4984,125 @@ void CBasePropDoor::Spawn()
 
 	// Fills out the m_Soundxxx members.
 	CalcDoorSounds();
+
+	// TERROR:
+	m_isRescueDoor = false;
+	m_disabledByCheckpoint = false;
 }
 
 
+//-----------------------------------------------------------------------------
+// TERROR:
+//-----------------------------------------------------------------------------
+bool CBasePropDoor::IsDisabledByRescue( void ) const
+{
+	return m_isRescueDoor; 
+}
+
+
+//-----------------------------------------------------------------------------
+// TERROR:
+//-----------------------------------------------------------------------------
+bool CBasePropDoor::IsDisabledByCheckpoint( void ) const
+{
+	return m_disabledByCheckpoint; 
+}
+
+
+//-----------------------------------------------------------------------------
+// TERROR:
+//-----------------------------------------------------------------------------
+bool CBasePropDoor::IsCheckpointDoor( void ) const
+{
+	return false; 
+}
+
+
+//-----------------------------------------------------------------------------
+// TERROR:
 //-----------------------------------------------------------------------------
 bool CBasePropDoor::IsAbleToCloseAreaPortals( void ) const
 {
 	return true; 
 }
+
+
+//-----------------------------------------------------------------------------
+// TERROR:
+//-----------------------------------------------------------------------------
+void CBasePropDoor::RescueDisable( bool state ) 
+{
+	if ( m_isRescueDoor == state )
+		return;
+
+	m_isRescueDoor = state; 
+	if( state == true )
+	{
+		m_takedamage = DAMAGE_EVENTS_ONLY;
+
+		if ( IsDoorClosed() )
+		{
+			OnDoorClosed();
+		}
+
+		ListenForGameEvent( "finale_start" );
+	}
+	else
+	{
+		m_takedamage = DAMAGE_YES;
+	}
+}
+
+
+//-----------------------------------------------------------------------------
+// TERROR:
+//-----------------------------------------------------------------------------
+void CBasePropDoor::FireGameEvent( IGameEvent *event )
+{
+	if ( FStrEq( event->GetName(), "finale_start" ) )
+	{
+		RescueDisable( false );
+	}
+}
+
+
+//-----------------------------------------------------------------------------
+// TERROR:
+//-----------------------------------------------------------------------------
+void CBasePropDoor::CheckpointDisable( bool state ) 
+{ 
+	m_disabledByCheckpoint = state; 
+	if( state == true )
+	{
+		if ( IsCheckpointDoor() )
+		{
+			m_takedamage = DAMAGE_EVENTS_ONLY;
+		}
+
+		if ( IsDoorClosed() )
+		{
+			OnDoorClosed();
+		}
+	}
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void CBasePropDoor::OnDoorClosed( void )
+{
+	m_closedTimer.Start( ZombieDoorReopenInterval.GetFloat() );
+}
+
+
+//-----------------------------------------------------------------------------
 // Purpose: Returns our capabilities mask.
 //-----------------------------------------------------------------------------
 int	CBasePropDoor::ObjectCaps()
 {
-	return BaseClass::ObjectCaps() | ( HasSpawnFlags( SF_DOOR_IGNORE_USE ) ? 0 : (FCAP_IMPULSE_USE|FCAP_USE_IN_RADIUS) );
+	return BaseClass::ObjectCaps() | ( HasSpawnFlags( SF_DOOR_IGNORE_USE ) ? 0 : 
+		(FCAP_IMPULSE_USE | FCAP_USE_IN_RADIUS) );
 };
 
 
@@ -4359,8 +5127,12 @@ void CBasePropDoor::RegisterPrivateActivities(void)
 	if (bRegistered)
 		return;
 
+	/* TERROR: activities are in TerrorActivities.h
 	REGISTER_PRIVATE_ACTIVITY( ACT_DOOR_OPEN );
-	REGISTER_PRIVATE_ACTIVITY( ACT_DOOR_LOCKED );
+	REGISTER_PRIVATE_ACTIVITY( ACT_DOOR_OPENFAIL );
+	REGISTER_PRIVATE_ACTIVITY( ACT_DOOR_ANIMTOLOCK );
+	REGISTER_PRIVATE_ACTIVITY( ACT_DOOR_ANIMTOUNLOCK );
+	*/
 }
 
 
@@ -4416,7 +5188,7 @@ void CBasePropDoor::HandleAnimEvent(animevent_t *pEvent)
 {
 	// Opening is called here via an animation event if the open sequence has one,
 	// otherwise it is called immediately when the open sequence is set.
-	if ( pEvent->Event() == AE_DOOR_OPEN )
+	if (pEvent->event == AE_DOOR_OPEN)
 	{
 		DoorActivate();
 		return;
@@ -4435,6 +5207,7 @@ void CBasePropDoor::HandleAnimEvent(animevent_t *pEvent)
 //-----------------------------------------------------------------------------
 void CBasePropDoor::CalcDoorSounds()
 {
+	MEM_ALLOC_CREDIT();
 	ErrorIfNot( GetModel() != NULL, ( "prop_door with no model at %.2f %.2f %.2f\n", GetAbsOrigin().x, GetAbsOrigin().y, GetAbsOrigin().z ) );
 
 	string_t strSoundOpen = NULL_STRING;
@@ -4442,13 +5215,17 @@ void CBasePropDoor::CalcDoorSounds()
 	string_t strSoundMoving = NULL_STRING;
 	string_t strSoundLocked = NULL_STRING;
 	string_t strSoundUnlocked = NULL_STRING;
+	string_t strSoundLock = NULL_STRING;
+	string_t strSoundUnlock = NULL_STRING;
+	string_t strSoundPound = NULL_STRING;
 
+	bool bFoundSkin = false;
 	// Otherwise, use the sounds specified by the model keyvalues. These are looked up
 	// based on skin and hardware.
-	KeyValues *pModelKV = modelinfo->GetModelKeyValues( GetModel() );
-	if ( pModelKV )
+	KeyValues *modelKeyValues = new KeyValues("");
+	if ( modelKeyValues->LoadFromBuffer( modelinfo->GetModelName( GetModel() ), modelinfo->GetModelKeyValueText( GetModel() ) ) )
 	{
-		KeyValues *pkvDoorSounds = pModelKV->FindKey("door_options");
+		KeyValues *pkvDoorSounds = modelKeyValues->FindKey("door_options");
 		if ( pkvDoorSounds )
 		{
 			// Open / close / move sounds are looked up by skin index.
@@ -4461,14 +5238,12 @@ void CBasePropDoor::CalcDoorSounds()
 				strSoundOpen = AllocPooledString( pkvSkinData->GetString( "open" ) );
 				strSoundClose = AllocPooledString( pkvSkinData->GetString( "close" ) );
 				strSoundMoving = AllocPooledString( pkvSkinData->GetString( "move" ) );
-
-				if ( m_nPhysicsMaterial == -1 )
+				strSoundPound = AllocPooledString( pkvSkinData->GetString( "pound" ) );
+				const char *pSurfaceprop = pkvSkinData->GetString( "surfaceprop" );
+				if ( pSurfaceprop && VPhysicsGetObject() )
 				{
-					const char *pSurfaceprop = pkvSkinData->GetString( "surfaceprop" );
-					if ( pSurfaceprop && VPhysicsGetObject() )
-					{
-						m_nPhysicsMaterial = physprops->GetSurfaceIndex( pSurfaceprop );
-					}
+					bFoundSkin = true;
+					VPhysicsGetObject()->SetMaterialIndex( physprops->GetSurfaceIndex( pSurfaceprop ) );
 				}
 			}
 
@@ -4480,49 +5255,54 @@ void CBasePropDoor::CalcDoorSounds()
 			{
 				strSoundLocked = AllocPooledString( pkvHardwareData->GetString( "locked" ) );
 				strSoundUnlocked = AllocPooledString( pkvHardwareData->GetString( "unlocked" ) );
+				strSoundLock = AllocPooledString( pkvHardwareData->GetString( "lock" ) );
+				strSoundUnlock = AllocPooledString( pkvHardwareData->GetString( "unlock" ) );
 			}
 
 			// If any sounds were missing, try the "defaults" block.
 			if ( ( strSoundOpen == NULL_STRING ) || ( strSoundClose == NULL_STRING ) || ( strSoundMoving == NULL_STRING ) ||
-				 ( strSoundLocked == NULL_STRING ) || ( strSoundUnlocked == NULL_STRING ) )
+				 ( strSoundLocked == NULL_STRING ) || ( strSoundUnlocked == NULL_STRING ) || ( strSoundPound == NULL_STRING ) )
 			{
 				KeyValues *pkvDefaults = pkvDoorSounds->FindKey( "defaults" );
 				if ( pkvDefaults )
 				{
+					bFoundSkin = true;
 					ASSIGN_STRING_IF_NULL( strSoundOpen, AllocPooledString( pkvDefaults->GetString( "open" ) ) );
 					ASSIGN_STRING_IF_NULL( strSoundClose, AllocPooledString( pkvDefaults->GetString( "close" ) ) );
 					ASSIGN_STRING_IF_NULL( strSoundMoving, AllocPooledString( pkvDefaults->GetString( "move" ) ) );
 					ASSIGN_STRING_IF_NULL( strSoundLocked, AllocPooledString( pkvDefaults->GetString( "locked" ) ) );
 					ASSIGN_STRING_IF_NULL( strSoundUnlocked, AllocPooledString( pkvDefaults->GetString( "unlocked" ) ) );
-					
-					// The model should already have a surfaceprop, which is authoritative. But in the event it doesn't, we may as well populate it here
-					// instead of give up and assign the hardcoded "wood" property later.
-					if ( m_nPhysicsMaterial == -1 )
+					ASSIGN_STRING_IF_NULL( strSoundLock, AllocPooledString( pkvDefaults->GetString( "lock" ) ) );
+					ASSIGN_STRING_IF_NULL( strSoundUnlock, AllocPooledString( pkvDefaults->GetString( "unlock" ) ) );
+					ASSIGN_STRING_IF_NULL( strSoundPound, AllocPooledString( pkvDefaults->GetString( "pound" ) ) );
+					const char *pSurfaceprop = pkvDefaults->GetString( "surfaceprop" );
+					if ( pSurfaceprop && VPhysicsGetObject() )
 					{
-						const char *pSurfaceprop = pkvDefaults->GetString( "surfaceprop" );
-						if ( pSurfaceprop && VPhysicsGetObject() )
-						{
-							m_nPhysicsMaterial = physprops->GetSurfaceIndex( pSurfaceprop );
-						}
+						VPhysicsGetObject()->SetMaterialIndex( physprops->GetSurfaceIndex( pSurfaceprop ) );
 					}
-
 				}
 			}
 		}
 	}
-	if ( VPhysicsGetObject() )
+	modelKeyValues->deleteThis();
+	modelKeyValues = NULL;
+	if ( !bFoundSkin && VPhysicsGetObject() )
 	{
-		if ( m_nPhysicsMaterial == -1 )
-		{
-			DevWarning( "%s has Door model (%s) with no door_options or m_nPhysicsMaterial specified! Verify that SKIN is valid, and has a corresponding options block in the model QC file\n", GetDebugName(), modelinfo->GetModelName( GetModel() ) );
-			VPhysicsGetObject()->SetMaterialIndex( physprops->GetSurfaceIndex("wood") );
-		}
-		else
-		{
-			VPhysicsGetObject()->SetMaterialIndex( m_nPhysicsMaterial );
-		}
+		Warning( "%s has Door model (%s) with no door_options! Verify that SKIN is valid, and has a corresponding options block in the model QC file\n", GetDebugName(), modelinfo->GetModelName( GetModel() ) );
+		VPhysicsGetObject()->SetMaterialIndex( physprops->GetSurfaceIndex("wood") );
 	}
 
+#ifdef TERROR
+	// We're ignoring sounds placed in the map.
+	m_SoundOpen = strSoundOpen;
+	m_SoundClose = strSoundClose;
+	m_SoundMoving = strSoundMoving;
+	m_ls.sLockedSound = strSoundLocked;
+	m_ls.sUnlockedSound = strSoundUnlocked;
+	m_SoundLock = strSoundLock;
+	m_SoundUnlock = strSoundUnlock;
+	m_SoundPound = strSoundPound;
+#else
 	// Any sound data members that are already filled out were specified as level designer overrides,
 	// so they should not be overwritten.
 	ASSIGN_STRING_IF_NULL( m_SoundOpen, strSoundOpen );
@@ -4530,6 +5310,10 @@ void CBasePropDoor::CalcDoorSounds()
 	ASSIGN_STRING_IF_NULL( m_SoundMoving, strSoundMoving );
 	ASSIGN_STRING_IF_NULL( m_ls.sLockedSound, strSoundLocked );
 	ASSIGN_STRING_IF_NULL( m_ls.sUnlockedSound, strSoundUnlocked );
+	ASSIGN_STRING_IF_NULL( m_SoundLock, strSoundLock );
+	ASSIGN_STRING_IF_NULL( m_SoundUnlock, strSoundUnlock );
+	ASSIGN_STRING_IF_NULL( m_SoundPound, strSoundPound );
+#endif
 
 	// Make sure we have real, precachable sound names in all cases.
 	UTIL_ValidateSoundName( m_SoundMoving, "DoorSound.Null" );
@@ -4537,13 +5321,21 @@ void CBasePropDoor::CalcDoorSounds()
 	UTIL_ValidateSoundName( m_SoundClose, "DoorSound.Null" );
 	UTIL_ValidateSoundName( m_ls.sLockedSound, "DoorSound.Null" );
 	UTIL_ValidateSoundName( m_ls.sUnlockedSound, "DoorSound.Null" );
+	UTIL_ValidateSoundName( m_SoundLock, "WoodenDoor.Lock" );
+	UTIL_ValidateSoundName( m_SoundUnlock, "WoodenDoor.Lock" );
+	UTIL_ValidateSoundName( m_SoundPound, "WoodenDoor.Pound" );
 
 	PrecacheScriptSound( STRING( m_SoundMoving ) );
 	PrecacheScriptSound( STRING( m_SoundOpen ) );
 	PrecacheScriptSound( STRING( m_SoundClose ) );
 	PrecacheScriptSound( STRING( m_ls.sLockedSound ) );
 	PrecacheScriptSound( STRING( m_ls.sUnlockedSound ) );
+	PrecacheScriptSound( STRING( m_SoundLock ) );
+	PrecacheScriptSound( STRING( m_SoundUnlock ) );
+	PrecacheScriptSound( STRING( m_SoundPound ) );
 }
+
+
 //-----------------------------------------------------------------------------
 // Purpose: Delay closing of area portals
 //-----------------------------------------------------------------------------
@@ -4593,6 +5385,45 @@ void CBasePropDoor::SetDoorBlocker( CBaseEntity *pBlocker )
 		m_bFirstBlocked = false;
 	}
 }
+
+//-----------------------------------------------------------------------------
+// Purpose: Opens the door if it is not already open.
+//-----------------------------------------------------------------------------
+void CBasePropDoor::InputPlayerOpen(inputdata_t &inputdata)
+{
+	if( HasSpawnFlags( SF_DOOR_IGNORE_USE ) )
+		return;
+
+	if ( GetMaster() != NULL )
+	{
+		// Tell our owner we've been used
+		GetMaster()->InputPlayerOpen( inputdata );
+	}
+	else
+	{
+		TryOpenClose( inputdata.pActivator, inputdata.pCaller, ACTION_OPEN );
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Closes the door if it is not already closed.
+//-----------------------------------------------------------------------------
+void CBasePropDoor::InputPlayerClose(inputdata_t &inputdata)
+{
+	if( HasSpawnFlags( SF_DOOR_IGNORE_USE ) )
+		return;
+
+	if ( GetMaster() != NULL )
+	{
+		// Tell our owner we've been used
+		GetMaster()->InputPlayerClose( inputdata );
+	}
+	else
+	{
+		TryOpenClose( inputdata.pActivator, inputdata.pCaller, ACTION_CLOSE );
+	}
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Called when the player uses the door.
 // Input  : pActivator - 
@@ -4602,6 +5433,14 @@ void CBasePropDoor::SetDoorBlocker( CBaseEntity *pBlocker )
 //-----------------------------------------------------------------------------
 void CBasePropDoor::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value)
 {
+	// TERROR: sanity check in case someone calls Use directly
+	if( HasSpawnFlags( SF_DOOR_IGNORE_USE ) )
+		return;
+
+	CBasePlayer *player = ToBasePlayer( pActivator );
+	if ( player && player->IsNetClient() )
+		return;
+
 	if ( GetMaster() != NULL )
 	{
 		// Tell our owner we've been used
@@ -4615,38 +5454,150 @@ void CBasePropDoor::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pActivator - 
-//			*pCaller - 
-//			useType - 
-//			value - 
+// Purpose: Opens and closes the door.
 //-----------------------------------------------------------------------------
-void CBasePropDoor::OnUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
+bool CBasePropDoor::TryOpenClose( CBaseEntity *pActivator, CBaseEntity *pCaller, int actions )
 {
-	// If we're blocked while closing, open away from our blocker. This will
-	// liberate whatever bit of detritus is stuck in us.
-	if ( IsDoorBlocked() && IsDoorClosing() )
+	// It will auto-close in a second anyway
+	if ( IsDoorBlocked() )
 	{
-		m_hActivator = pActivator;
-		DoorOpen( m_hBlocker );
-		return;
+		return false;
 	}
-	else if ( IsDoorBlocked() && IsDoorOpening() )
+
+	CTerrorPlayer *playerActivator = ToTerrorPlayer( pActivator );
+	bool isInCheckpoint = ( playerActivator && playerActivator->GetLastKnownArea() && playerActivator->GetLastKnownArea()->HasSpawnAttributes( TerrorNavArea::SPAWN_CHECKPOINT ) );
+
+	// TERROR: zombies can't open doors that checkpoints are holding shut
+	if ( !isInCheckpoint && IsCheckpointDoor() && pActivator && pActivator->GetTeamNumber() == TEAM_ZOMBIE && !IsUsableByTeam( TEAM_ZOMBIE ) )
 	{
-		m_hActivator = pActivator;
-		DoorClose();
-		return;
+		if ( ToTerrorPlayer( pActivator ) )
+		{
+			ToTerrorPlayer( pActivator )->HintMessage( "#L4D_Hint_pz_no_break_saferoom_doors", false );
+		}
+		PlayLockSounds(this, &m_ls, TRUE, FALSE);
+		return false;
+	}
+
+	// TERROR: zombies can't open doors that rescue spots are holding shut
+	if ( IsDisabledByRescue() && pActivator && pActivator->GetTeamNumber() == TEAM_ZOMBIE )
+	{
+		if ( ToTerrorPlayer( pActivator ) )
+		{
+			ToTerrorPlayer( pActivator )->HintMessage( "#L4D_Hint_pz_no_break_rescue_doors", false );
+		}
+		PlayLockSounds(this, &m_ls, TRUE, FALSE );
+		return false;
+	}
+
+	// TERROR: Survivors can't open checkpoint doors while a transition is finishing
+	if ( TheDirector->GetSessionManager()->IsWaitingForTeamReady() && IsDoorClosed() && IsCheckpointDoor() )
+	{
+		CBasePlayer *pPlayer = ToBasePlayer( pActivator );
+
+		IGameEvent * event = NULL;
+		
+		if ( CTerrorGameRules::IsVersusMode() )
+		{
+			event = gameeventmanager->CreateEvent( "waiting_door_used_versus" );
+		}
+		else
+		{
+			event = gameeventmanager->CreateEvent( "waiting_checkpoint_door_used" );
+		}
+
+		if( event )
+		{
+			event->SetInt( "userid", pPlayer ? pPlayer->GetUserID() : 0 );
+			event->SetInt( "entindex", entindex() );
+			gameeventmanager->FireEvent( event );
+		}
+
+		PlayLockSounds(this, &m_ls, TRUE, FALSE);
+		return false;
 	}
 
 	if (IsDoorClosed() || (IsDoorOpen() && HasSpawnFlags(SF_DOOR_USE_CLOSES)))
 	{
-		// Ready to be opened or closed.
+		if ( IsDoorOpen() && !(actions & ACTION_CLOSE) )
+		{
+			if ( actions == ACTION_OPEN && IsDoorOpen() && playerActivator && playerActivator->IsOnASurvivorTeam() )
+			{
+				if ( HasSlaves() )
+				{
+					// Open all linked doors
+					int	numDoors = m_hDoorList.Count();
+					for ( int i = 0; i < numDoors; i++ )
+					{
+						CBasePropDoor *pLinkedDoor = m_hDoorList[i];
+
+						if ( pLinkedDoor != NULL )
+						{
+							// If the door isn't already moving, get it moving
+							pLinkedDoor->m_hActivator = playerActivator;
+							pLinkedDoor->DoorOpen( playerActivator );
+						}
+					}
+				}
+			}
+			return true;
+		}
+
+		if ( !IsDoorOpen() && !(actions & ACTION_OPEN) )
+		{
+			if ( actions == ACTION_CLOSE && IsDoorClosed() && playerActivator && playerActivator->IsOnASurvivorTeam() )
+			{
+				if ( HasSlaves() )
+				{
+					// Close all linked doors
+					int	numDoors = m_hDoorList.Count();
+					for ( int i = 0; i < numDoors; i++ )
+					{
+						CBasePropDoor *pLinkedDoor = m_hDoorList[i];
+
+						if ( pLinkedDoor != NULL )
+						{
+							// If the door isn't already moving, get it moving
+							pLinkedDoor->m_hActivator = playerActivator;
+							pLinkedDoor->DoorClose();
+						}
+					}
+				}
+			}
+			return true;
+		}
+
 		if ( IsDoorLocked() )
 		{
-			int nSequence = SelectWeightedSequence((Activity)ACT_DOOR_LOCKED);
-			if ( nSequence >= 0 )
-				PropSetSequence( SelectWeightedSequence((Activity)ACT_DOOR_LOCKED) );
+			if ( pActivator && IsASurvivorTeam( pActivator->GetTeamNumber() ) )
+			{
+				if ( IsCheckpointDoor() )
+				{
+					if ( TheDirector->GetSessionManager()->IsWaitingForTeamReady() )
+					{
+						return true;
+					}
 
+					OnCheckpointDoorUnlocked( pActivator );
+				}
+				else
+				{
+					PlayLockSounds(this, &m_ls, TRUE, FALSE);
+					m_OnLockedUse.FireOutput( pActivator, pCaller );
+					return false;
+				}
+
+				return true;
+			}
+		}
+
+		// Ready to be opened or closed.
+		if ( m_bLocked || ( pActivator && pActivator->GetTeamNumber() == TEAM_ZOMBIE ) )
+		{
+			int nSequence = SelectWeightedSequence(ACT_DOOR_OPENFAIL); // TERROR: better activity name
+			if ( !IsCheckpointDoor() && nSequence >= 0 )	// TERROR: checkpoint doors don't have an ACT_DOOR_OPENFAIL sequence, so let's not spam Asserts and Warnings
+			{
+				PropSetSequence(nSequence);
+			}
 			PlayLockSounds(this, &m_ls, TRUE, FALSE);
 			m_OnLockedUse.FireOutput( pActivator, pCaller );
 		}
@@ -4655,8 +5606,11 @@ void CBasePropDoor::OnUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TY
 			m_hActivator = pActivator;
 
 			PlayLockSounds(this, &m_ls, FALSE, FALSE);
-			int nSequence = SelectWeightedSequence((Activity)ACT_DOOR_OPEN);
-			PropSetSequence( (nSequence >= 0 ) ? nSequence : GetSequence() );
+			int nSequence = SelectWeightedSequence(ACT_DOOR_OPEN);
+			if ( !IsCheckpointDoor() && nSequence >= 0 )	// TERROR: checkpoint doors don't have an ACT_DOOR_OPEN sequence, so let's not spam Asserts and Warnings
+			{
+				PropSetSequence(nSequence);
+			}
 
 			if ((nSequence == -1) || !HasAnimEvent(nSequence, AE_DOOR_OPEN))
 			{
@@ -4665,23 +5619,43 @@ void CBasePropDoor::OnUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TY
 			}
 		}
 	}
-	else if ( IsDoorOpening() && HasSpawnFlags(SF_DOOR_USE_CLOSES) )
+	else if ( (IsDoorOpening() && m_bFirstBlocked) ) // TERROR: wait until the opening door is blocked before closing
 	{
-		if ( IsDoorLocked( ) == false )
+		// We've been used while opening, close.
+		if ( actions & ACTION_CLOSE )
 		{
-			// We've been used while opening, close.
-			m_hActivator = pActivator;
-			DoorClose();
+			if ( !IsDoorLocked() )
+			{
+				m_hActivator = pActivator;
+				DoorClose();
+			}
 		}
 	}
-	else if ( IsDoorClosing() || IsDoorAjar() )
+	else if ( (IsDoorClosing() && m_bFirstBlocked) || IsDoorAjar() ) // TERROR: wait until the closing door is blocked before opening
 	{
-		if ( IsDoorLocked( ) == false )
+		if ( actions & ACTION_OPEN )
 		{
-			m_hActivator = pActivator;
-			DoorOpen( m_hActivator );
+			if ( !IsDoorLocked() )
+			{
+				m_hActivator = pActivator;
+				DoorOpen( m_hActivator );
+			}
 		}
 	}
+
+	return true;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : *pActivator - 
+//			*pCaller - 
+//			useType - 
+//			value - 
+//-----------------------------------------------------------------------------
+void CBasePropDoor::OnUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
+{
+	TryOpenClose( pActivator, pCaller, ACTION_OPEN | ACTION_CLOSE );
 }
 
 //-----------------------------------------------------------------------------
@@ -4736,7 +5710,7 @@ void CBasePropDoor::InputOpenAwayFrom(inputdata_t &inputdata)
 void CBasePropDoor::OpenIfUnlocked(CBaseEntity *pActivator, CBaseEntity *pOpenAwayFrom)
 {
 	// I'm locked, can't open
-	if ( IsDoorLocked() )
+	if (m_bLocked)
 		return; 
 
 	if (!IsDoorOpen() && !IsDoorOpening())
@@ -4757,7 +5731,7 @@ void CBasePropDoor::InputToggle(inputdata_t &inputdata)
 	if (IsDoorClosed())
 	{	
 		// I'm locked, can't open
-		if ( IsDoorLocked() )
+		if (m_bLocked)
 			return; 
 
 		DoorOpen(NULL);
@@ -4781,32 +5755,88 @@ void CBasePropDoor::InputUnlock(inputdata_t &inputdata)
 //-----------------------------------------------------------------------------
 // Purpose: Locks the door so that it cannot be opened.
 //-----------------------------------------------------------------------------
-void CBasePropDoor::Lock(void)
+void CBasePropDoor::Lock(bool bPlaySound)
 {
 	m_bLocked = true;
+	if ( !bPlaySound )
+		return;
+
+	EmitSound( STRING( m_SoundLock ) );
+
+	if ( HasSlaves() )
+	{
+		int	numDoors = m_hDoorList.Count();
+		CBasePropDoor *pLinkedDoor = NULL;
+		for ( int i = 0; i < numDoors; i++ )
+		{
+			pLinkedDoor = m_hDoorList[i];
+
+			if ( pLinkedDoor != NULL )
+			{
+				pLinkedDoor->EmitSound( STRING( m_SoundLock ) );
+			}
+		}
+	}
 }
 
 
 //-----------------------------------------------------------------------------
 // Purpose: Unlocks the door so that it can be opened.
 //-----------------------------------------------------------------------------
-void CBasePropDoor::Unlock(void)
+void CBasePropDoor::Unlock(bool bPlaySound)
 {
+#ifndef TERROR
 	if (!m_nHardwareType)
 	{
 		// Doors with no hardware must always be locked.
 		DevWarning(1, "Unlocking prop_door '%s' at (%.0f %.0f %.0f) with no hardware. All openable doors must have hardware!\n", GetDebugName(), GetAbsOrigin().x, GetAbsOrigin().y, GetAbsOrigin().z);
 	}
+#endif
 
 	m_bLocked = false;
+	if ( !bPlaySound )
+		return;
+
+	EmitSound( STRING( m_SoundUnlock ) );
+
+	if ( HasSlaves() )
+	{
+		int	numDoors = m_hDoorList.Count();
+		CBasePropDoor *pLinkedDoor = NULL;
+		for ( int i = 0; i < numDoors; i++ )
+		{
+			pLinkedDoor = m_hDoorList[i];
+
+			if ( pLinkedDoor != NULL )
+			{
+				pLinkedDoor->EmitSound( STRING( m_SoundUnlock ) );
+			}
+		}
+	}
 }
+
+//-----------------------------------------------------------------------------
+// Purpose: Unlocks a legacy checkpoint door so that it can be opened. (TERROR)
+//-----------------------------------------------------------------------------
+void CBasePropDoor::OnCheckpointDoorUnlocked( CBaseEntity *pActivator )
+{
+	Unlock();
+}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Causes the door to "do its thing", i.e. start moving, and cascade activation.
 //-----------------------------------------------------------------------------
 bool CBasePropDoor::DoorActivate( void )
 {
-	if ( IsDoorOpen() && DoorCanClose( false ) )
+	// rate-limit open after close
+	if ( m_closedTimer.HasStarted() && !m_closedTimer.IsElapsed() )
+	{
+		return false;
+	}
+
+	// TERROR: always try to close an open door
+	if ( IsDoorOpen() /*&& DoorCanClose( false )*/ )
 	{
 		DoorClose();
 	}
@@ -4827,10 +5857,31 @@ void CBasePropDoor::DoorOpen(CBaseEntity *pOpenAwayFrom)
 	if ( IsDoorOpen() || IsDoorOpening() )
 		return;
 
+	// TERROR:
+	if ( TheDirector->GetSessionManager()->IsWaitingForTeamReady() )
+		return;
+
+	if ( IsDisabledByRescue() )
+	{
+		IGameEvent * event = gameeventmanager->CreateEvent( "rescue_door_open" );
+		if( event )
+		{
+			CBasePlayer *player = ToBasePlayer( m_hActivator );
+			event->SetInt( "userid", player ? player->GetUserID() : 0 );
+			event->SetInt( "entindex", entindex() );
+			gameeventmanager->FireEvent( event );
+		}
+	}
+
+	m_disabledByCheckpoint = false;
+	RescueDisable( false );
+
 	UpdateAreaPortals(true);
 
 	// It could be going-down, if blocked.
 	ASSERT( IsDoorClosed() || IsDoorClosing() || IsDoorAjar() );
+
+	bool wasClosed = IsDoorClosed();
 
 	// Emit door moving and stop sounds on CHAN_STATIC so that the multicast doesn't
 	// filter them out and leave a client stuck with looping door sounds!
@@ -4850,6 +5901,16 @@ void CBasePropDoor::DoorOpen(CBaseEntity *pOpenAwayFrom)
 
 	// Virtual function that starts the door moving for whatever type of door this is.
 	BeginOpening(pOpenAwayFrom);
+
+	IGameEvent * event = gameeventmanager->CreateEvent( "door_open" );
+	if( event )
+	{
+		CBasePlayer *player = ToBasePlayer( m_hActivator );
+		event->SetInt( "userid", player ? player->GetUserID() : 0 );
+		event->SetInt( "checkpoint", IsCheckpointDoor() );
+		event->SetBool( "closed", wasClosed );
+		gameeventmanager->FireEvent( event );
+	}
 
 	m_OnOpen.FireOutput(this, this);
 
@@ -4903,18 +5964,25 @@ void CBasePropDoor::DoorOpenMoveDone(void)
 		}
 	}
 
+#ifndef TERROR
 	CAI_BaseNPC *pNPC = dynamic_cast<CAI_BaseNPC *>(m_hActivator.Get());
 	if (pNPC)
 	{
 		// Notify the NPC that opened us.
 		pNPC->OnDoorFullyOpen(this);
 	}
+#endif
 
 	m_OnFullyOpen.FireOutput(this, this);
 
 	// Let the leaf class do its thing.
 	OnDoorOpened();
 
+	if ( m_numCloseAttempts > 0 )
+	{
+		RemoveSolidFlags( FSOLID_NOT_SOLID );
+		m_numCloseAttempts = 0;
+	}
 	m_hActivator = NULL;
 }
 
@@ -4974,6 +6042,15 @@ void CBasePropDoor::DoorClose(void)
 	// This will set the movedone time.
 	BeginClosing();
 
+	IGameEvent * event = gameeventmanager->CreateEvent( "door_close" );
+	if( event )
+	{
+		CBasePlayer *player = ToBasePlayer( m_hActivator );
+		event->SetInt( "userid", player ? player->GetUserID() : 0 );
+		event->SetInt( "checkpoint", IsCheckpointDoor() );
+		gameeventmanager->FireEvent( event );
+	}
+
 	m_OnClose.FireOutput(this, this);
 
 	// Tell all the slaves
@@ -5021,6 +6098,11 @@ void CBasePropDoor::DoorCloseMoveDone(void)
 	// Let the leaf class do its thing.
 	OnDoorClosed();
 
+	if ( m_numCloseAttempts > 0 )
+	{
+		RemoveSolidFlags( FSOLID_NOT_SOLID );
+		m_numCloseAttempts = 0;
+	}
 	m_hActivator = NULL;
 }
 
@@ -5094,21 +6176,24 @@ void CBasePropDoor::OnStartBlocked( CBaseEntity *pOther )
 	//
 	if (IsDoorClosing())
 	{
-		// Closed into an NPC, open.
-		if ( pOther->MyNPCPointer() )
+		// Closed into an NPC or player, open.
+		if ( pOther->MyNPCPointer() || pOther->IsPlayer() || pOther->MyCombatCharacterPointer() )
 		{
-			DoorOpen( pOther );
+			// Don't react immediately - let it try to sort itself out
+			m_blockedRetryTimer.Start( ZombieDoorRetryInterval.GetFloat() );
 		}
 		m_OnBlockedClosing.FireOutput(pOther, this);
 	}
 	else
 	{
-		// Opened into an NPC, close.
-		if ( pOther->MyNPCPointer() )
+		// Opened into an NPC or player, close.
+		if ( pOther->MyNPCPointer() || pOther->IsPlayer() || pOther->MyCombatCharacterPointer() )
 		{
-			DoorClose();
+			// Don't react immediately - let it try to sort itself out
+			m_blockedRetryTimer.Start( ZombieDoorRetryInterval.GetFloat() );
 		}
 
+#ifndef TERROR
 		CAI_BaseNPC *pNPC = dynamic_cast<CAI_BaseNPC *>(m_hActivator.Get());
 		
 		if ( pNPC != NULL )
@@ -5116,6 +6201,7 @@ void CBasePropDoor::OnStartBlocked( CBaseEntity *pOther )
 			// Notify the NPC that tried to open us.
 			pNPC->OnDoorBlocked( this );
 		}
+#endif
 
 		m_OnBlockedOpening.FireOutput( pOther, this );
 	}
@@ -5144,73 +6230,62 @@ void CBasePropDoor::Blocked(CBaseEntity *pOther)
 		pOther->TakeDamage( CTakeDamageInfo( this, this, pOther->GetHealth(), DMG_CRUSH ) );
 	}
 
+	// Don't force the door closed if closing on a zombie or survivor
+	bool bBlockedByPlayerOrBot = false;
+	
+	Infected *infected = pOther->MyInfectedPointer();
+	if ( infected )
+	{
+		bBlockedByPlayerOrBot = true;
+		infected->OnShoved( this );
+		if ( IsCheckpointDoor() && IsDoorClosing() )
+		{
+			pOther->TakeDamage( CTakeDamageInfo( this, this, 25, DMG_CRUSH ) );
+		}
+	}
+	else if ( pOther->IsPlayer() )
+	{
+		bBlockedByPlayerOrBot = true;
+		
+		if ( pOther->GetTeamNumber() == TEAM_ZOMBIE )
+		{
+			CTerrorPlayer *player = ToTerrorPlayer( pOther );
+			if ( player )
+			{
+				player->OnStaggered( this );
+			}
+		}
+	}
+
 	// If we're set to force ourselves closed, keep going
-	if ( m_bForceClosed )
+	if ( m_bForceClosed && !bBlockedByPlayerOrBot )
 		return;
 
-	// If a door has a negative wait, it would never come back if blocked,
-	// so let it just squash the object to death real fast.
-//	if (m_flAutoReturnDelay >= 0)
-//	{
-//		if (IsDoorClosing())
-//		{
-//			DoorOpen();
-//		}
-//		else
-//		{
-//			DoorClose();
-//		}
-//	}
+	if ( m_blockedRetryTimer.IsElapsed() )
+	{
+		m_blockedRetryTimer.Start( ZombieDoorRetryInterval.GetFloat() );
 
-	// Block all door pieces with the same targetname here.
-//	if (GetEntityName() != NULL_STRING)
-//	{
-//		CBaseEntity pTarget = NULL;
-//		for (;;)
-//		{
-//			pTarget = gEntList.FindEntityByName(pTarget, GetEntityName() );
-//
-//			if (pTarget != this)
-//			{
-//				if (!pTarget)
-//					break;
-//
-//				if (FClassnameIs(pTarget, "prop_door_rotating"))
-//				{
-//					CPropDoorRotating *pDoor = (CPropDoorRotating *)pTarget;
-//
-//					if (pDoor->m_fAutoReturnDelay >= 0)
-//					{
-//						if (pDoor->GetAbsVelocity() == GetAbsVelocity() && pDoor->GetLocalAngularVelocity() == GetLocalAngularVelocity())
-//						{
-//							// this is the most hacked, evil, bastardized thing I've ever seen. kjb
-//							if (FClassnameIs(pTarget, "prop_door_rotating"))
-//							{
-//								// set angles to realign rotating doors
-//								pDoor->SetLocalAngles(GetLocalAngles());
-//								pDoor->SetLocalAngularVelocity(vec3_angle);
-//							}
-//							else
-//							//{
-//							//	// set origin to realign normal doors
-//							//	pDoor->SetLocalOrigin(GetLocalOrigin());
-//							//	pDoor->SetAbsVelocity(vec3_origin);// stop!
-//							//}
-//						}
-//
-//						if (IsDoorClosing())
-//						{
-//							pDoor->DoorOpen();
-//						}
-//						else
-//						{
-//							pDoor->DoorClose();
-//						}
-//					}
-//				}
-//			}
-//		}
-//	}
+		if ( IsDoorClosing() )
+		{
+			if ( bBlockedByPlayerOrBot )
+			{
+				++m_numCloseAttempts;
+				if ( m_numCloseAttempts >= maxCloseAttempts.GetInt() )
+				{
+					// We bounced back and forth MAX_CLOSE_ATTEMPTS times!
+					// Pinned between two bots, or a bot and a player, or two players.
+					AddSolidFlags( FSOLID_NOT_SOLID );
+					return;
+				}
+			}
+
+			DoorOpen( pOther );
+		}
+		else
+		{
+			DoorClose();
+		}
+	}
 }
 
 
@@ -5284,6 +6359,9 @@ void CBasePropDoor::OnEndBlocked( void )
 //-----------------------------------------------------------------------------
 bool CBasePropDoor::NPCOpenDoor( CAI_BaseNPC *pNPC )
 {
+#ifdef TERROR
+	AssertMsg( false, "BaseNPCs do not exist in Left4Dead.\n" );
+#endif
 	// dvs: TODO: use activator filter here
 	// dvs: TODO: outboard entity containing rules for whether door is operable?
 	
@@ -5309,7 +6387,8 @@ bool CBasePropDoor::TestCollision( const Ray_t &ray, unsigned int mask, trace_t&
 	if ( !( pStudioHdr->contents() & mask ) )
 		return false;
 
-	physcollision->TraceBox( ray, VPhysicsGetObject()->GetCollide(), GetAbsOrigin(), GetAbsAngles(), &trace );
+	IPhysicsObject *pPhysicsObject = VPhysicsGetObject();
+	physcollision->TraceBox( ray, pPhysicsObject->GetCollide(), GetAbsOrigin(), GetAbsAngles(), &trace );
 
 	if ( trace.DidHit() )
 	{
@@ -5322,6 +6401,13 @@ bool CBasePropDoor::TestCollision( const Ray_t &ray, unsigned int mask, trace_t&
 	}
 
 	return false;
+}
+
+//--------------------------------------------------------------------------------------------------------
+// TERROR: door pounding sound
+void CBasePropDoor::OnInfectedAttack( void )
+{
+	EmitSound( STRING( m_SoundPound ) );
 }
 
 
@@ -5364,9 +6450,12 @@ public:
 		
 		if ( pEntity )
 		{
-			// If this entity is parented to the door, then we don't want to collide with it.
-			const CBaseEntity *pDoorEntity = EntityFromEntityHandle( m_pDoor );
-			if ( pEntity->GetMoveParent() == pDoorEntity )
+			// TERROR: we're not blocked by things that are parented to us
+			if ( pEntity->GetParent() == m_pDoor )
+				return false;
+
+			// TERROR: don't count players/infected as blocking
+			if ( pEntity->MyCombatCharacterPointer() != NULL )
 				return false;
 
 			if ( !pEntity->ShouldCollide( m_collisionGroup, contentsMask ) )
@@ -5408,12 +6497,123 @@ inline void TraceHull_Door( const CBasePropDoor *pDoor, const Vector &vecAbsStar
 {
 	Ray_t ray;
 	ray.Init( vecAbsStart, vecAbsEnd, hullMin, hullMax );
-	CTraceFilterDoor traceFilter( pDoor, ignore, collisionGroup );
+	CTraceFilterDoor traceFilter( pDoor, ignore, collisionGroup | CONTENTS_IGNORE_GHOSTS );
 	enginetrace->TraceRay( ray, mask, &traceFilter, ptr );
 }
 
+// Check directions for door movement
+enum doorCheck_e
+{
+	DOOR_CHECK_FORWARD,		// Door's forward opening direction
+	DOOR_CHECK_BACKWARD,	// Door's backward opening direction
+	DOOR_CHECK_FULL,		// Door's complete movement volume
+};
 
 
+enum PropDoorRotatingSpawnPos_t
+{
+	DOOR_SPAWN_CLOSED = 0,
+	DOOR_SPAWN_OPEN_FORWARD,
+	DOOR_SPAWN_OPEN_BACK,
+	DOOR_SPAWN_AJAR,
+};
+
+enum PropDoorRotatingOpenDirection_e
+{
+	DOOR_ROTATING_OPEN_BOTH_WAYS = 0,
+	DOOR_ROTATING_OPEN_FORWARD,
+	DOOR_ROTATING_OPEN_BACKWARD,
+};
+
+//===============================================
+// Rotating prop door
+//===============================================
+
+class CPropDoorRotating : public CBasePropDoor
+{
+	DECLARE_CLASS( CPropDoorRotating, CBasePropDoor );
+
+public:
+
+	~CPropDoorRotating();
+
+	int		DrawDebugTextOverlays(void);
+
+	void	Spawn( void );
+	void	MoveDone( void );
+	void	BeginOpening(CBaseEntity *pOpenAwayFrom);
+	void	BeginClosing( void );
+	void	OnRestore( void );
+
+	virtual unsigned int PhysicsSolidMaskForEntity( void ) const
+	{
+		return BaseClass::PhysicsSolidMaskForEntity() | CONTENTS_IGNORE_GHOSTS;
+	}
+
+	void	DoorTeleportToSpawnPosition();
+	void	SetSpawnPosition( PropDoorRotatingSpawnPos_t spawnPos ) { m_eSpawnPosition = spawnPos; }	// TERROR
+	PropDoorRotatingSpawnPos_t GetSpawnPosition( void ) const
+	{
+		return m_eSpawnPosition;
+	}
+
+	void	GetNPCOpenData(CAI_BaseNPC *pNPC, opendata_t &opendata);
+
+	void	DoorClose( void );
+	bool	DoorCanClose( bool bAutoClose );
+	void	DoorOpen( CBaseEntity *pOpenAwayFrom );
+
+	virtual void	OnDoorOpened();
+	virtual void	OnDoorClosed();
+
+	void	DoorResume( void );
+	void	DoorStop( void );
+
+	float	GetOpenInterval();
+
+	bool	OverridePropdata() { return true; }
+
+	void	InputSetSpeed(inputdata_t &inputdata);
+
+	virtual void ComputeDoorExtent( Extent *extent, unsigned int extentType );	// extent contains the volume encompassing open + closed states
+
+	DECLARE_DATADESC();
+
+private:
+
+	bool	IsHingeOnLeft();
+
+	void	AngularMove(const QAngle &vecDestAngle, float flSpeed);
+	void	CalculateDoorVolume( QAngle closedAngles, QAngle openAngles, Vector *destMins, Vector *destMaxs );
+
+	bool	CheckDoorClear( doorCheck_e state );
+	
+	doorCheck_e	GetOpenState( void );
+
+	void	InputSetRotationDistance ( inputdata_t &inputdata );			// Set the degree difference between open and closed
+
+	void	CalcOpenAngles ( void );		// Subroutine to setup the m_angRotation QAngles based on the m_flDistance variable
+
+	Vector	m_vecAxis;					// The axis of rotation.
+	float	m_flDistance;				// How many degrees we rotate between open and closed.
+
+	PropDoorRotatingSpawnPos_t m_eSpawnPosition;
+	PropDoorRotatingOpenDirection_e m_eOpenDirection;
+
+	QAngle	m_angRotationAjar;			// Angles to spawn at if we are set to spawn ajar.
+	QAngle	m_angRotationClosed;		// Our angles when we are fully closed.
+	QAngle	m_angRotationOpenForward;	// Our angles when we are fully open towards our forward vector.
+	QAngle	m_angRotationOpenBack;		// Our angles when we are fully open away from our forward vector.
+
+	QAngle	m_angGoal;
+
+	Vector	m_vecForwardBoundsMin;
+	Vector	m_vecForwardBoundsMax;
+	Vector	m_vecBackBoundsMin;
+	Vector	m_vecBackBoundsMax;
+
+	CHandle<CEntityBlocker>	m_hDoorBlocker;
+};
 
 
 BEGIN_DATADESC(CPropDoorRotating)
@@ -5428,20 +6628,16 @@ BEGIN_DATADESC(CPropDoorRotating)
 	DEFINE_FIELD( m_angGoal, FIELD_VECTOR ),
 	DEFINE_FIELD( m_hDoorBlocker, FIELD_EHANDLE ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetRotationDistance", InputSetRotationDistance ),
-	DEFINE_INPUTFUNC( FIELD_FLOAT, "MoveToRotationDistance", InputMoveToRotationDistance ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetSpeed", InputSetSpeed ),
-	DEFINE_OUTPUT( m_OnRotationDone, "OnRotationDone" ),
 	//m_vecForwardBoundsMin
 	//m_vecForwardBoundsMax
 	//m_vecBackBoundsMin
 	//m_vecBackBoundsMax
 END_DATADESC()
 
-IMPLEMENT_SERVERCLASS_ST( CPropDoorRotating, DT_PropDoorRotating )
-END_SEND_TABLE()
-
-// Experimenting with CPropDoorRotatingBreakable from L4D (KWD)
-//LINK_ENTITY_TO_CLASS(prop_door_rotating, CPropDoorRotating);
+#ifndef TERROR
+LINK_ENTITY_TO_CLASS(prop_door_rotating, CPropDoorRotating);
+#endif
 
 //-----------------------------------------------------------------------------
 // Destructor
@@ -5481,10 +6677,12 @@ bool DoorUnlockedFilter( CBaseEntity *pVisibleEntity, CBasePlayer *pViewingPlaye
 {
 	CBasePropDoor *pDoor = static_cast<CBasePropDoor*>( pVisibleEntity );
 
-	if ( pDoor )
-		return !pDoor->IsDoorLocked();
+	if ( Q_strcmp( pDoor->GetEntityName().ToCStr(), "checkpoint_exit" ) == 0 )
+	{
+		return true;
+	}
 
-	return false;
+	return !pDoor->IsDoorLocked();
 }
 
 //-----------------------------------------------------------------------------
@@ -5515,7 +6713,20 @@ void CPropDoorRotating::Spawn()
 	CalculateDoorVolume( GetLocalAngles(), m_angRotationOpenForward, &m_vecForwardBoundsMin, &m_vecForwardBoundsMax );
 	CalculateDoorVolume( GetLocalAngles(), m_angRotationOpenBack, &m_vecBackBoundsMin, &m_vecBackBoundsMax );
 
-	VisibilityMonitor_AddEntity( this, 600.0f, NULL, &DoorUnlockedFilter );
+	// Doors get added to the visibility monitor
+	VisibilityMonitor_AddEntity( this, 100 * 12, NULL, &DoorUnlockedFilter );
+
+	TheTerrorNavMesh()->OnDoorCreated( this );
+
+	// Please don't merge this anywhere - L4D2 should instead make metal doors immune to fire in the prop data
+	if ( CTerrorGameRules::IsSurvivalMode() )
+	{
+		IBreakableWithPropData *pBreakableInterface = dynamic_cast< IBreakableWithPropData * >( this );
+		if ( pBreakableInterface )
+		{
+			pBreakableInterface->SetDmgModFire( 0.f );
+		}
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -5659,14 +6870,22 @@ bool CPropDoorRotating::DoorCanClose( bool bAutoClose )
 
 			if ( pLinkedDoor != NULL )
 			{
+#ifdef TERROR
+				if ( !pLinkedDoor->CheckDoorClear( pLinkedDoor->GetOpenState() ) )
+#else
 				if ( !pLinkedDoor->CheckDoorClear( bAutoClose ? DOOR_CHECK_FULL : pLinkedDoor->GetOpenState() ) )
+#endif
 					return false;
 			}
 		}
 	}
 	
 	// See if our path of movement is clear to allow us to shut
+#ifdef TERROR
+	return CheckDoorClear( GetOpenState() );
+#else
 	return CheckDoorClear( bAutoClose ? DOOR_CHECK_FULL : GetOpenState() );
+#endif
 }
 
 
@@ -5743,6 +6962,7 @@ void CPropDoorRotating::ComputeDoorExtent( Extent *extent, unsigned int extentTy
 	extent->hi += GetAbsOrigin();
 }
 
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : forward - 
@@ -5772,19 +6992,10 @@ bool CPropDoorRotating::CheckDoorClear( doorCheck_e state )
 		break;
 	}
 
-	CBaseEntity *m_pActivator = GetActivator();
-
-	// If this is a slave door, use our master's activator
-	if ( GetMaster() && m_pActivator == NULL )
-	{
-		CPropDoorRotating *m_pMasterDoor = dynamic_cast<CPropDoorRotating *>(GetMaster());
-		if ( m_pMasterDoor )
-			m_pActivator = m_pMasterDoor->GetActivator();
-	}
-
+	// TERROR: not ignoring the ent that is opening us
 	// Look for blocking entities, ignoring ourselves and the entity that opened us.
 	trace_t	tr;
-	TraceHull_Door( this, GetAbsOrigin(), GetAbsOrigin(), moveMins, moveMaxs, MASK_SOLID, m_pActivator, COLLISION_GROUP_NONE, &tr );
+	TraceHull_Door( this, GetAbsOrigin(), GetAbsOrigin(), moveMins, moveMaxs, MASK_SOLID | CONTENTS_IGNORE_GHOSTS, NULL, COLLISION_GROUP_NONE, &tr );
 	if ( tr.allsolid || tr.startsolid )
 	{
 		if ( g_debug_doors.GetBool() )
@@ -5860,8 +7071,6 @@ void CPropDoorRotating::MoveDone()
 	SetLocalAngularVelocity(vec3_angle);
 	SetMoveDoneTime(-1);
 	BaseClass::MoveDone();
-
-	m_OnRotationDone.FireOutput(this, this);
 }
 
 
@@ -5921,7 +7130,7 @@ void CPropDoorRotating::BeginOpening(CBaseEntity *pOpenAwayFrom)
 	{
 		if (pOpenAwayFrom != NULL)
 		{
-			// Using cross product to determine which side the player is on,
+			// TERROR: using cross product to determine which side the player is on,
 			// as well as which side "open forward" is on, so we can always try to
 			// open away from the player.
 
@@ -5966,7 +7175,8 @@ void CPropDoorRotating::BeginOpening(CBaseEntity *pOpenAwayFrom)
 
 		// If player is opening us and we're opening away from them, and we'll be
 		// blocked if we open away from them, open toward them.
-		if (IsPlayerOpening() && (pOpenAwayFrom && pOpenAwayFrom->IsPlayer()) && !CheckDoorClear(eDirCheck))
+		// TERROR: don't do this if the door is blocked - we need to open away from the player still then.
+		if (!IsDoorBlocked() && IsPlayerOpening() && (pOpenAwayFrom && pOpenAwayFrom->IsPlayer()) && !CheckDoorClear(eDirCheck))
 		{
 			if (eDirCheck == DOOR_CHECK_FORWARD)
 			{
@@ -5977,6 +7187,21 @@ void CPropDoorRotating::BeginOpening(CBaseEntity *pOpenAwayFrom)
 			{
 				angOpen = m_angRotationOpenForward;
 				eDirCheck = DOOR_CHECK_FORWARD;
+			}
+
+			// If we can't open away, but we can't open into the player either, still try to open away.
+			if ( !CheckDoorClear( eDirCheck ) )
+			{
+				if (eDirCheck == DOOR_CHECK_FORWARD)
+				{
+					angOpen = m_angRotationOpenBack;
+					eDirCheck = DOOR_CHECK_BACKWARD;
+				}
+				else
+				{
+					angOpen = m_angRotationOpenForward;
+					eDirCheck = DOOR_CHECK_FORWARD;
+				}
 			}
 		}
 	}
@@ -6065,6 +7290,34 @@ void CPropDoorRotating::BeginClosing( void )
 	CollisionProp()->WorldSpaceAABB( &vecAbsMins, &vecAbsMaxs );
 	AngularMove(m_angRotationClosed, m_flSpeed);
 }
+
+//-----------------------------------------------------------------------------------------------------------
+// This filter just tries to find the first checkpoint door it can
+class DoorBlockerScan : public IPartitionEnumerator
+{
+public:
+	DoorBlockerScan()
+	{
+	}
+
+	virtual IterationRetval_t EnumElement( IHandleEntity *pHandleEntity )
+	{
+		CBaseEntity *item = gEntList.GetBaseEntity( pHandleEntity->GetRefEHandle() );
+
+		if( item == NULL )
+			return ITERATION_CONTINUE;
+
+		CBaseCombatCharacter *character = item->MyCombatCharacterPointer();
+		if ( !character )
+			return ITERATION_CONTINUE;
+
+		m_blockers.AddToTail( character );
+		return ITERATION_CONTINUE;
+	}
+
+	CUtlVector< CBaseCombatCharacter * > m_blockers;
+};
+
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -6178,10 +7431,116 @@ int CPropDoorRotating::DrawDebugTextOverlays(void)
 		}
 		EntityText( text_offset, tempstr, 0);
 		text_offset++;
+
+		if ( IsCheckpointDoor() )
+		{
+			EntityText( text_offset, "CHECKPOINT DOOR", 0);
+			text_offset++;
+
+			if ( IsDisabledByCheckpoint() )
+			{
+				EntityText( text_offset, "DISABLED BY CHECKPOINT", 0);
+				text_offset++;
+			}
+		}
+
+		if ( IsDisabledByRescue() )
+		{
+			EntityText( text_offset, "RESCUE DOOR", 0);
+			text_offset++;
+		}
 	}
 
 	return text_offset;
 }
+
+//--------------------------------------------------------------------------------------------------------
+class CPropDoorRotatingBreakable : public CPropDoorRotating
+{
+	DECLARE_CLASS( CPropDoorRotatingBreakable, CPropDoorRotating );
+
+public:
+
+	DECLARE_DATADESC();
+
+	virtual void Spawn( void );
+	virtual void Precache( void );
+	void PrecacheBreakables( void );
+	virtual int OnTakeDamage( const CTakeDamageInfo &info );
+	virtual void Event_Killed( const CTakeDamageInfo &info );
+	void InputSetRotationDistance( inputdata_t &inputdata );
+	void InputSetUnbreakable( inputdata_t &inputdata );
+	void InputSetBreakable( inputdata_t &inputdata );
+	virtual bool IsAbleToCloseAreaPortals( void ) const;
+	virtual int DrawDebugTextOverlays(void);
+
+	virtual void OnDoorOpened( void )
+	{
+		BaseClass::OnDoorOpened();
+		if ( IsCheckpointDoor() )
+		{
+			BlockNavArea( false );
+		}
+	}
+
+	virtual void OnDoorClosed( void )
+	{
+		BaseClass::OnDoorClosed();
+		if ( IsCheckpointDoor() )
+		{
+			BlockNavArea( true );
+		}
+	}
+
+private:
+
+	void BlockNavArea( bool blocked )
+	{
+		/**
+		 * MSB: I'm commenting this out, because we can't use BLOCKED for this,
+		 * since *nothing* can path thru a blocked area - SurvivorBots, population
+		 * algorithms, etc.
+		 * However, something like "closed door" might be useful to flag here
+		 * in the future.
+		 *
+		 
+		if ( blocked )
+		{
+			CNavArea *area = TheNavMesh->GetNavArea( WorldSpaceCenter() );
+			if ( area )
+			{
+				area->Block();
+				m_blockedNavAreaID = area->GetID();
+			}
+		}
+		else
+		{
+			if ( m_blockedNavAreaID > 0 )
+			{
+				CNavArea *area = TheNavMesh->GetNavAreaByID( m_blockedNavAreaID );
+				if ( area )
+				{
+					area->UpdateBlocked( true ); // give it a chance to stay blocked by something else
+				}
+			}
+		}
+		*/
+	}
+
+	int m_blockedNavAreaID;
+
+	bool m_bBreakable;
+	bool m_isAbleToCloseAreaPortals;
+	int m_currentDamageState;
+	CUtlVector< string_t > m_damageStates;
+};
+
+BEGIN_DATADESC(CPropDoorRotatingBreakable)
+	DEFINE_INPUTFUNC( FIELD_VOID, "SetUnbreakable", InputSetUnbreakable ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "SetBreakable", InputSetBreakable ),
+END_DATADESC()
+
+LINK_ENTITY_TO_CLASS(prop_door_rotating, CPropDoorRotatingBreakable);
 
 //-----------------------------------------------------------------------------
 // Purpose: Change this door's distance (in degrees) between open and closed
@@ -6196,296 +7555,11 @@ void CPropDoorRotating::InputSetRotationDistance( inputdata_t &inputdata )
 	CalculateDoorVolume( GetLocalAngles(), m_angRotationOpenBack, &m_vecBackBoundsMin, &m_vecBackBoundsMax );
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Change this door's distance (in degrees) between open and closed and moves to the open position
-//-----------------------------------------------------------------------------
-void CPropDoorRotating::InputMoveToRotationDistance( inputdata_t &inputdata )
-{
-	InputSetRotationDistance( inputdata );
-
-	BeginOpening(NULL);
-}
-
-// Debug sphere
-class CPhysSphere : public CPhysicsProp
-{
-	DECLARE_CLASS( CPhysSphere, CPhysicsProp );
-public:
-	virtual bool OverridePropdata() { return true; }
-	bool CreateVPhysics()
-	{
-		SetSolid( SOLID_BBOX );
-		SetCollisionBounds( -Vector(12,12,12), Vector(12,12,12) );
-		objectparams_t params = g_PhysDefaultObjectParams;
-		params.pGameData = static_cast<void *>(this);
-		IPhysicsObject *pPhysicsObject = physenv->CreateSphereObject( 12, 0, GetAbsOrigin(), GetAbsAngles(), &params, false );
-		if ( pPhysicsObject )
-		{
-			VPhysicsSetObject( pPhysicsObject );
-			SetMoveType( MOVETYPE_VPHYSICS );
-			pPhysicsObject->Wake();
-		}
-	
-		return true;
-	}
-};
-
-void CPropDoorRotating::InputSetSpeed(inputdata_t &inputdata)
-{
-	AssertMsg1(inputdata.value.Float() > 0.0f, "InputSetSpeed on %s called with negative parameter!", GetDebugName() );
-	m_flSpeed = inputdata.value.Float();
-	DoorResume();
-}
-
-
-
-BEGIN_DATADESC(CCSPropExplodingBarrel)
-DEFINE_THINKFUNC( FadeOut ),
-DEFINE_THINKFUNC( StopParticle ),
-END_DATADESC()
-
-
-IMPLEMENT_AUTO_LIST( ICCSPropExplodingBarrel )
-LINK_ENTITY_TO_CLASS(prop_exploding_barrel, CCSPropExplodingBarrel);
-
-#define EXPLODING_BARREL_MODEL_WHOLE "models/props/coop_cementplant/exloding_barrel/exploding_barrel.mdl"
-#define EXPLODING_BARREL_MODEL_TOP "models/props/coop_cementplant/exloding_barrel/exploding_barrel_top.mdl"
-#define EXPLODING_BARREL_MODEL_BOTTOM "models/props/coop_cementplant/exloding_barrel/exploding_barrel_bottom.mdl"
-#define EXPLODING_BARREL_EXPLODE_SND1 "BaseGrenade.Explode"
-#define EXPLODING_BARREL_EXPLODE_SND2 "Inferno.Start_IncGrenade"
-
-//--------------------------------------------------------------------------------------------------------
-void CCSPropExplodingBarrel::Precache( void )
-{
-	BaseClass::Precache();
-
-	PrecacheModel( EXPLODING_BARREL_MODEL_WHOLE );
-	PrecacheModel( EXPLODING_BARREL_MODEL_TOP );
-	PrecacheModel( EXPLODING_BARREL_MODEL_BOTTOM );
-	PrecacheScriptSound( EXPLODING_BARREL_EXPLODE_SND1 );
-	PrecacheScriptSound( EXPLODING_BARREL_EXPLODE_SND2 );
-	PrecacheParticleSystem( "explosion_hegrenade_interior" );
-	PrecacheParticleSystem( "barrel_burning_trail" );
-}
-
-//--------------------------------------------------------------------------------------------------------
-void CCSPropExplodingBarrel::Spawn( void )
-{
-	SetModelName( MAKE_STRING(EXPLODING_BARREL_MODEL_WHOLE) );
-	BaseClass::Spawn();
-	SetModel( EXPLODING_BARREL_MODEL_WHOLE );
-	
-	m_bExploded = false;
-	
-	//PrecacheBreakables();
-
-	m_bAwake = true;
-	IPhysicsObject *pPhysics = VPhysicsGetObject();
-	if ( pPhysics )
-	{
-		pPhysics->EnableMotion( false );
-	}
-
-	m_iHealth = 10;
-
-	m_nAccumulatedDamage = 0;
-}
-
-//--------------------------------------------------------------------------------------------------------
-void CCSPropExplodingBarrel::Event_Killed( const CTakeDamageInfo &info )
-{
-	BaseClass::Event_Killed( info );
-	m_OnBreak.FireOutput( this, this );
-}
-
-//--------------------------------------------------------------------------------------------------------
-int CCSPropExplodingBarrel::OnTakeDamage( const CTakeDamageInfo &info )
-{
-	if ( m_bExploded )
-		return 0;
-
-	CTakeDamageInfo subInfo = info;
-	bool bDamageToExplode = false;
-
-	if ( CSGameRules() && CSGameRules()->IsPlayingSurvival() )
-	{
-		if ( (info.GetDamageType() & DMG_SLASH) || (info.GetDamageType() & DMG_CLUB) )
-		{
-			if ( RandomInt( 0, 5 ) == 0 )
-			{
-				bDamageToExplode = true;
-			}
-			else
-			{
-				return 0;
-			}
-		}
-	}
-	else
-	{
-		if ( (info.GetDamageType() & DMG_SLASH) )
-			return 0;
-
-		if ( (info.GetDamageType() & DMG_CLUB) && info.GetDamage() < 50 )
-			return 0;
-	}
-
-	if ( (info.GetDamageType() & DMG_CRUSH) && info.GetDamage() < 50 )
-		return 0;
-
-	m_nAccumulatedDamage += info.GetDamage();
-
-	if ( !bDamageToExplode )
-		bDamageToExplode = info.GetDamage() >= 10;
-
-	if ( !bDamageToExplode && CSGameRules() && CSGameRules()->IsPlayingSurvival() )
-	{
-		bDamageToExplode = m_nAccumulatedDamage > 32;
-	}
-
-	if ( (info.GetDamageType() & DMG_BLAST) || bDamageToExplode || (info.GetDamageType() & DMG_BLAST_SURFACE) )
-	{
-		m_bExploded = true;
-
-//		subInfo.SetDamage( m_iMaxHealth );
-
-		SetModel( EXPLODING_BARREL_MODEL_BOTTOM );
-		SetCollisionGroup( COLLISION_GROUP_NONE );
-
-		// create the top of the barrel
-		MDLHandle_t h = mdlcache->FindMDL( EXPLODING_BARREL_MODEL_TOP );
-		if ( h == MDLHANDLE_INVALID )
-			return 0;
-		// Must have vphysics to place as a physics prop
-		studiohdr_t *pStudioHdr = mdlcache->GetStudioHdr( h );
-		if ( !pStudioHdr )
-			return 0;
-		// Must have vphysics to place as a physics prop
-		if ( !mdlcache->GetVCollide( h ) )
-			return 0;
-
-		// Try to create entity
-		CPhysicsProp *pBarrelTop = dynamic_cast< CPhysicsProp * >( CreateEntityByName( "physics_prop" ) );
-		if ( pBarrelTop )
-		{
-			char buf[512];
-			// Pass in standard key values
-			Q_snprintf( buf, sizeof( buf ), "%.10f %.10f %.10f", GetAbsOrigin().x, GetAbsOrigin().y, GetAbsOrigin().z );
-			pBarrelTop->KeyValue( "origin", buf );
-			Q_snprintf( buf, sizeof( buf ), "%.10f %.10f %.10f", GetAbsAngles().x, GetAbsAngles().y, GetAbsAngles().z );
-			pBarrelTop->KeyValue( "angles", buf );
-			pBarrelTop->KeyValue( "model", EXPLODING_BARREL_MODEL_TOP );
-			Q_snprintf( buf, sizeof( buf ), "%d", 1792 );
-			pBarrelTop->KeyValue( "spawnflags", buf );
-			pBarrelTop->Precache();
-			DispatchSpawn( pBarrelTop );
-			pBarrelTop->Activate();
-
-			m_hBarrelTop = pBarrelTop;
-		}
-
-		Vector vecSpot = GetAbsOrigin() + Vector( RandomFloat( -4, -4 ), RandomFloat( -4, -4 ), 16 );
-		QAngle angThrust = QAngle( RandomFloat( -84, -98 ), 0, 0 );
-		//		CBaseEntity *pThruster = 
-		int nFlagsThrust = SF_THRUST_FORCE | SF_THRUST_LOCAL_ORIENTATION | SF_THRUST_MASS_INDEPENDENT;
-
-		CreatePhysThruster( vecSpot, angThrust, pBarrelTop, 15000, 0.15, true, nFlagsThrust );
-
-		int nExplosionForce = 0.0f;
-		if ( CSGameRules() && CSGameRules()->IsPlayingSurvival() )
-		{
-			nExplosionForce = 30000.0f; // in survival, explosive barrels throw players really far
-		}
-
-		// For E3, no sparks
-		int nFlags = SF_ENVEXPLOSION_NOSPARKS | SF_ENVEXPLOSION_NODLIGHTS | SF_ENVEXPLOSION_NOSMOKE | SF_ENVEXPLOSION_NOSOUND | SF_ENVEXPLOSION_NOFIREBALL;
-		ExplosionCreate( WorldSpaceCenter(), GetAbsAngles(), info.GetAttacker(), 2600, 420, nFlags, nExplosionForce, this, CLASS_NONE );
-
-		EmitSound( EXPLODING_BARREL_EXPLODE_SND1 );
-		EmitSound( EXPLODING_BARREL_EXPLODE_SND2 );
-
-		DispatchParticleEffect( "explosion_hegrenade_interior", vecSpot, GetAbsAngles() );
-		DispatchParticleEffect( "barrel_burning_trail", GetAbsOrigin(), GetAbsAngles(), PATTACH_ABSORIGIN_FOLLOW, pBarrelTop );
-
-		SetThink( &CCSPropExplodingBarrel::StopParticle );
-		SetNextThink( gpGlobals->curtime + 2 );
-	}
-
-	return BaseClass::OnTakeDamage( info );
-}
-
-void CCSPropExplodingBarrel::StopParticle( void )
-{
-	StopParticleEffects( m_hBarrelTop.Get() );
-	//DispatchParticleEffect( "", PATTACH_ABSORIGIN, m_hBarrelTop.Get(), 0, true );
-
-	SetThink( &CCSPropExplodingBarrel::FadeOut );
-	SetNextThink( gpGlobals->curtime + 4 );
-	SetRenderAlpha( 255 );
-	m_nRenderMode = kRenderNormal;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Fade out slowly
-//-----------------------------------------------------------------------------
-void CCSPropExplodingBarrel::FadeOut( void )
-{
-	float dt = gpGlobals->frametime;
-	if ( dt > 0.1f )
-		dt = 0.1f;
-
-	m_hBarrelTop.Get()->m_nRenderMode = kRenderTransTexture;
-	int speed = MAX( 2, 256 * dt ); // fade out
-	m_hBarrelTop.Get()->SetRenderAlpha( UTIL_Approach( 0, m_hBarrelTop.Get()->m_clrRender->a, speed ) );
-
-	if ( m_hBarrelTop.Get()->m_clrRender->a == 0 )
-	{
-		UTIL_Remove( m_hBarrelTop.Get() );
-		m_hBarrelTop = NULL;
-	}
-	else
-	{
-		SetNextThink( gpGlobals->curtime );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Draw any debug text overlays
-// Output : Current text offset from the top
-//-----------------------------------------------------------------------------
-int CCSPropExplodingBarrel::DrawDebugTextOverlays( void ) 
-{
-	return 0;
-}
-
-
-BEGIN_DATADESC(CPropDoorRotatingBreakable)
-	DEFINE_INPUTFUNC( FIELD_VOID, "SetUnbreakable", InputSetUnbreakable ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "SetBreakable", InputSetBreakable ),
-END_DATADESC()
-
-LINK_ENTITY_TO_CLASS(prop_door_rotating, CPropDoorRotatingBreakable);
-
-//--------------------------------------------------------------------------------------------------------
-// Scale damage force by mass to get a velocity the damage should impart to the physics object
-Vector GetVelocityFromDamageForce( const CTakeDamageInfo &info, const CBaseEntity *pEntity )
-{
-	if ( !pEntity || pEntity->VPhysicsGetNonShadowMass() <= 0.0f )
-		return vec3_origin;
-
- 	Vector force = info.GetDamageForce();
- 	float invMass = 1 / pEntity->VPhysicsGetNonShadowMass();
- 	return force * invMass;
-}
 
 //--------------------------------------------------------------------------------------------------------
 void CPropDoorRotatingBreakable::InputSetUnbreakable( inputdata_t &inputdata )
 {
 	m_bBreakable = false;
-	if ( IsDoorClosed() )
-	{
-		BlockNav();
-	}
 }
 
 
@@ -6493,7 +7567,6 @@ void CPropDoorRotatingBreakable::InputSetUnbreakable( inputdata_t &inputdata )
 void CPropDoorRotatingBreakable::InputSetBreakable( inputdata_t &inputdata )
 {
 	m_bBreakable = true;
-	UnblockNav();
 }
 
 
@@ -6568,7 +7641,6 @@ void CPropDoorRotatingBreakable::Spawn( void )
 
 	m_damageStates.RemoveAll();
 	m_currentDamageState = -1;
-	m_blockedTeamNumber = TEAM_ANY;
 
 	KeyValues *modelKeyValues = new KeyValues("");
 	if ( modelKeyValues->LoadFromBuffer( modelinfo->GetModelName( GetModel() ), modelinfo->GetModelKeyValueText( GetModel() ) ) )
@@ -6601,168 +7673,14 @@ void CPropDoorRotatingBreakable::Spawn( void )
 
 	modelKeyValues->deleteThis();
 
-	m_bBreakable = HasSpawnFlags( SF_DOOR_START_BREAKABLE ) ? true : false;
+	m_bBreakable = HasSpawnFlags( SF_DOOR_START_UNBREAKABLE ) ? false : true;
 
 	m_blockedNavAreaID = 0;
-//	if ( IsDoorClosed() )
-//	{
-//		BlockNavArea( true );
-//	}
-
-	for ( int i = 0; i < MAX_NAV_TEAMS; ++i )
+	if ( IsDoorClosed() && IsCheckpointDoor() )
 	{
-		m_isBlockingNav[i] = false;
-	}
-
-	if ( m_bBreakable )
-	{
-		UnblockNav();
-	}
-	else if ( IsDoorClosed() && m_bLocked )
-	{
-		Lock();
+		BlockNavArea( true );
 	}
 }
-
-//-----------------------------------------------------------------------------
-// Purpose: Locks the door so that it cannot be opened.
-//-----------------------------------------------------------------------------
-void CPropDoorRotatingBreakable::Lock( void )
-{
-	if ( IsDoorClosed() && m_bBreakable == false )
-	{
-		BlockNav();
-	}
-
-	BaseClass::Lock();
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: Unlocks the door so that it can be opened.
-//-----------------------------------------------------------------------------
-void CPropDoorRotatingBreakable::Unlock( void )
-{
-	UnblockNav();
-
-	BaseClass::Unlock();
-}
-
-//--------------------------------------------------------------------------------------------------------
-void CPropDoorRotatingBreakable::UpdateBlocked( bool bBlocked )
-{
-	NavAreaCollector collector( true );
-	Extent extent;
-	extent.Init( this );
-	TheNavMesh->ForAllAreasOverlappingExtent( collector, extent );
-
-	for ( int i = 0; i < collector.m_area.Count(); ++i )
-	{
-		CNavArea *area = collector.m_area[i];
-		if ( bBlocked )
-			area->MarkAsBlocked( TEAM_ANY, this, false );
-		else
-			area->MarkAsUnblocked( TEAM_ANY, false );
-	}
-}
-
-//--------------------------------------------------------------------------------------------------------
-// Forces nav areas to unblock when the nav blocker is deleted (round restart) so flow can compute properly
-void CPropDoorRotatingBreakable::UpdateOnRemove( void )
-{
-	UnblockNav();
-
-	//gm_NavBlockers.FindAndRemove( this );
-
-	BaseClass::UpdateOnRemove();
-}
-
-//--------------------------------------------------------------------------------------------------------
-void CPropDoorRotatingBreakable::BlockNav( void )
-{
-	if ( m_blockedTeamNumber == TEAM_ANY )
-	{
-		for ( int i = 0; i < MAX_NAV_TEAMS; ++i )
-		{
-			m_isBlockingNav[i] = true;
-		}
-	}
-	else
-	{
-		int teamNumber = m_blockedTeamNumber % MAX_NAV_TEAMS;
-		m_isBlockingNav[teamNumber] = true;
-	}
-
-	UpdateBlocked( true );
-}
-
-//--------------------------------------------------------------------------------------------------------
-void CPropDoorRotatingBreakable::UnblockNav( void )
-{
-	if ( m_blockedTeamNumber == TEAM_ANY )
-	{
-		for ( int i = 0; i < MAX_NAV_TEAMS; ++i )
-		{
-			m_isBlockingNav[i] = false;
-		}
-	}
-	else
-	{
-		int teamNumber = m_blockedTeamNumber % MAX_NAV_TEAMS;
-		m_isBlockingNav[teamNumber] = false;
-	}
-
-	UpdateBlocked( false );
-}
-
-//--------------------------------------------------------------------------------------------------------
-// functor that blocks areas in our extent
-bool CPropDoorRotatingBreakable::operator()( CNavArea *area )
-{
-	area->MarkAsBlocked( m_blockedTeamNumber, this );
-	return true;
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-// bool CPropDoorRotatingBreakable::CalculateBlocked( bool *pResultByTeam, const Vector &vecMins, const Vector &vecMaxs )
-// {
-// 	int nTeamsBlocked = 0;
-// 	int i;
-// 	bool bBlocked = false;
-// 	for ( i = 0; i < MAX_NAV_TEAMS; ++i )
-// 	{
-// 		pResultByTeam[i] = false;
-// 	}
-// 
-// 	bool bIsIntersecting = false;
-// 
-// 	for ( i = 0; i < MAX_NAV_TEAMS; ++i )
-// 	{
-// 		if ( !pResultByTeam[i] )
-// 		{
-// 			//const CCollisionProperty *pCollide = CollisionProp();
-// 			//BoxAngles( pCollide->GetCollisionOrigin(), pCollide->OBBMins(), pCollide->OBBMaxs(), pCollide->GetCollisionAngles(), r, g, b, a, flDuration );
-// 
-// 			Vector vecMinsDoor;
-// 			Vector vecMaxsDoor;
-// 			VPhysicsGetObject()->GetCollide()->CollisionProp()->WorldSpaceAABB( &vecMinsDoor, &vecMaxsDoor );
-// 
-// 			if ( IsBoxIntersectingBox( CollisionProp()->OBBMins(),  CollisionProp()->OBBMaxs(), vecMins, vecMaxs ) )
-// 			{
-// 				bBlocked = true;
-// 				pResultByTeam[i] = true;
-// 				nTeamsBlocked++;
-// 			}
-// 			else
-// 			{
-// 				continue;
-// 			}
-// 		}
-// 	}
-// 
-// 	return bBlocked;
-// }
 
 //--------------------------------------------------------------------------------------------------------
 void CPropDoorRotatingBreakable::Event_Killed( const CTakeDamageInfo &info )
@@ -6784,7 +7702,7 @@ void CPropDoorRotatingBreakable::Event_Killed( const CTakeDamageInfo &info )
 				force *= MIN( forceLen, 300.0f ); // cap the damage force so pieces don't go spinning off
 
 				color24 color = GetRenderColor();
-				te->PhysicsProp( filter, -1, GetModelIndex(), m_nSkin, GetAbsOrigin() + offset, GetAbsAngles(), force, 1, GetEffects(), color );
+				te->PhysicsProp( filter, -1, GetModelIndex(), m_nSkin, GetAbsOrigin() + offset, GetAbsAngles(), force, 1, GetEffects(), color.r, color.g, color.b );
 
 				++m_currentDamageState;
 				CFmtStrN<80> str;
@@ -6802,19 +7720,19 @@ void CPropDoorRotatingBreakable::Event_Killed( const CTakeDamageInfo &info )
 	}
 
 	// do dialogue
-// 	{
-// 		AI_CriteriaSet contexts;
-// 		CBaseEntity *attacker = info.GetAttacker();
-// 		if (attacker)
-// 		{
-// 			CTeam *team = attacker->GetTeam();
-// 			if (team)
-// 			{
-// 				contexts.AppendCriteria("brokenby",team->GetName());
-// 			}
-// 		}
-// 		g_ResponseQueueManager.GetQueue()->Add( "DoorBroken", &contexts, 0.0f, kDRT_ANY, this );
-// 	}
+	{
+		AI_CriteriaSet contexts;
+		CBaseEntity *attacker = info.GetAttacker();
+		if (attacker)
+		{
+			CTeam *team = attacker->GetTeam();
+			if (team)
+			{
+				contexts.AppendCriteria("brokenby",team->GetName());
+			}
+		}
+		g_ResponseQueueManager.GetQueue()->Add( "DoorBroken", &contexts, 0.0f, kDRT_ANY, this );
+	}
 
 
 	m_OnBreak.FireOutput( this, this );
@@ -6837,31 +7755,18 @@ int CPropDoorRotatingBreakable::OnTakeDamage( const CTakeDamageInfo &info )
 	if ( !m_bBreakable )
 		return 0;
 
-	int nReplacedDoorHealth = 0;
-	
-	if ( CSGameRules() && CSGameRules()->IsPlayingSurvival() )
+#ifdef TERROR
+	if ( HasInteraction( PROPINTER_BREAK_TANK_ONLY ) )
 	{
-		// if a door is not at the last damage state, c4 takes it to that last damage state
-		if ( m_iHealth > 10 && m_currentDamageState < m_damageStates.Count() - 1 )
+		CTerrorPlayer *player = ToTerrorPlayer( info.GetAttacker() );
+		if ( player == NULL || !player->IsA( ZOMBIE_TANK ) )
 		{
-			CBaseEntity *pAttackerEnt = info.GetInflictor();
-			if ( pAttackerEnt && pAttackerEnt->ClassMatches( "planted_c4*" ) )
-			{
-				int healthPerDamageState = m_iMaxHealth / (m_damageStates.Count() + 1);
-				nReplacedDoorHealth = healthPerDamageState - 1;
-
-				subInfo.SetDamage( 1 );
-			}
+			return 0;
 		}
 	}
+#endif//TERROR
 
 	int ret = BaseClass::OnTakeDamage( subInfo );
-
-	if ( nReplacedDoorHealth > 0 )
-	{
-		m_iHealth = nReplacedDoorHealth;
-	}
-
 	int newHealth = m_iHealth;
 
 	if ( oldHealth != newHealth && newHealth > 0 && m_damageStates.Count() > 0 )
@@ -6892,16 +7797,10 @@ int CPropDoorRotatingBreakable::OnTakeDamage( const CTakeDamageInfo &info )
 			CPASFilter filter( WorldSpaceCenter() );
 			while ( targetDamageState > m_currentDamageState )
 			{
-
-				// remember our physics material index, so we can reapply it after our damage model changes.
-				int nPhysMaterial = -1;
-				if ( VPhysicsGetObject() )
-					nPhysMaterial = VPhysicsGetObject()->GetMaterialIndex();
-
 				// NGH: Transfer the velocity of the projectile into the chunk
 				Vector addedVelocity = GetVelocityFromDamageForce( info, this );
 				color24 color = GetRenderColor();
-				te->PhysicsProp( filter, -1, GetModelIndex(), m_nSkin, GetAbsOrigin(), GetAbsAngles(), addedVelocity, 1, GetEffects(), color );
+				te->PhysicsProp( filter, -1, GetModelIndex(), m_nSkin, GetAbsOrigin(), GetAbsAngles(), addedVelocity, 1, GetEffects(), color.r, color.g, color.b );
 
 				++m_currentDamageState;
 				CFmtStrN<80> str;
@@ -6937,21 +7836,13 @@ int CPropDoorRotatingBreakable::OnTakeDamage( const CTakeDamageInfo &info )
 					}
 					modelKeyValues->deleteThis();
 				}
-
-				// reapply the physics damage material
-				if ( VPhysicsGetObject() && nPhysMaterial != -1 )
-					VPhysicsGetObject()->SetMaterialIndex( nPhysMaterial );
-
 			}
-			
-			if ( mainActivity != ACT_INVALID )
+
+			int mainSequence = SelectWeightedSequence(mainActivity);
+			if ( mainSequence >= 0 )
 			{
-				int mainSequence = SelectWeightedSequence( mainActivity );
-				if ( mainSequence >= 0 )
-				{
-					SetSequence( mainSequence );
-					SetCycle( mainCycle );
-				}
+				SetSequence( mainSequence );
+				SetCycle( mainCycle );
 			}
 
 			m_OnBreak.FireOutput( this, this );
@@ -6982,37 +7873,358 @@ int CPropDoorRotatingBreakable::DrawDebugTextOverlays( void )
 		}
 		EntityText( text_offset, tempstr, 0 );
 		text_offset++;
-
-		CFmtStr str;
-
-		// FIRST_GAME_TEAM skips TEAM_SPECTATOR and TEAM_UNASSIGNED, so we can print
-		// useful team names in a non-game-specific fashion.
-		for ( int i = FIRST_GAME_TEAM; i < FIRST_GAME_TEAM + MAX_NAV_TEAMS; ++i )
-		{
-			if ( m_isBlockingNav[i] == true )
-			{
-				EntityText( text_offset++, str.sprintf( "blocking team %d", i ), 0 );
-			}
-		}
-
-		NavAreaCollector collector( true );
-		Extent extent;
-		extent.Init( this );
-		TheNavMesh->ForAllAreasOverlappingExtent( collector, extent );
-
-		for ( int i = 0; i < collector.m_area.Count(); ++i )
-		{
-			CNavArea *area = collector.m_area[i];
-			Extent areaExtent;
-			area->GetExtent( &areaExtent );
-			debugoverlay->AddBoxOverlay( vec3_origin, areaExtent.lo, areaExtent.hi, vec3_angle, 0, 255, 0, 10, NDEBUG_PERSIST_TILL_NEXT_SERVER );
-		}
 	}
 
 	return text_offset;
 }
 
+//--------------------------------------------------------------------------------------------------------
+/**
+* This sub-type of door is used to create static breakable walls.  It's a little ugly that it inherits
+* from the door class, but it's just easier given the door-breaking logic elsewhere in the codebase.
+*/
 
+class CPropBreakableWall : public CPropDoorRotatingBreakable
+{
+	DECLARE_CLASS( CPropBreakableWall, CPropDoorRotatingBreakable );
+
+public:
+
+	virtual void Spawn();
+	virtual void Think();
+	virtual void Event_Killed( const CTakeDamageInfo &info );
+
+	virtual void Unlock( bool bPlaySound );
+
+private:
+
+	int m_NavAreaID;
+
+};
+
+LINK_ENTITY_TO_CLASS(prop_wall_breakable, CPropBreakableWall);
+
+void CPropBreakableWall::Spawn( void )
+{
+	BaseClass::Spawn();
+
+	// Force the door to locked and immobile
+	Lock( false );
+
+	// Wait a second then mark the ground underneath you in the Think method
+	SetNextThink( gpGlobals->curtime + 1.0f ); 
+}
+
+void CPropBreakableWall::Think()
+{
+	if ( !TheNavMesh->IsLoaded() )
+	{
+		// not loaded yet, try again in a second
+		SetNextThink( gpGlobals->curtime + 1.0f );
+		return;
+	}
+	
+	CNavArea *pNavArea = TheNavMesh->GetNearestNavArea( WorldSpaceCenter() );
+	if ( pNavArea )
+	{
+		pNavArea->SetAttributes( pNavArea->GetAttributes() | TerrorNavArea::NAV_BREAKABLEWALL );
+		m_NavAreaID = pNavArea->GetID();
+	}
+	else
+	{
+		m_NavAreaID = -1;
+	}
+	SetNextThink( TICK_NEVER_THINK );
+
+	BaseClass::Think();
+}
+
+void CPropBreakableWall::Event_Killed( const CTakeDamageInfo &info )
+{
+	if ( m_NavAreaID >= 0 )
+	{
+		CNavArea *pNavArea = TheNavMesh->GetNavAreaByID( m_NavAreaID );
+		if( pNavArea )
+		{
+			pNavArea->RemoveAttributes( TerrorNavArea::NAV_BREAKABLEWALL );
+		}
+	}
+
+	BaseClass::Event_Killed( info );
+}
+
+void CPropBreakableWall::Unlock(bool bPlaySound)
+{
+	// Not possible to unlock
+}
+
+//--------------------------------------------------------------------------------------------------------
+/**
+ * This sub-type of door is used to bar the far side of checkpoints.  The first time you try to open it,
+ * it goes through an animation of being unlocked.  Only after that is done does a further use command open it.
+ * The unlocking bit has been absorbed by the base door.  So the only unique thing that we do is make the un-barred debris.
+ */
+class CPropDoorRotatingCheckpoint : public CPropDoorRotating
+{
+	DECLARE_CLASS( CPropDoorRotatingCheckpoint, CPropDoorRotating );
+
+public:
+
+	DECLARE_DATADESC();
+	DECLARE_SERVERCLASS();
+
+	virtual void Spawn( void );
+	virtual bool IsCheckpointDoor( void ) const { return true; }			// Yup, we are a checkpoint door
+	virtual int OnTakeDamage( const CTakeDamageInfo &info );				// We don't take damage, except from the tank (and then only after unlocking the door)
+	virtual void Precache( void );
+	virtual bool IsUsableByTeam( int teamNumber ) const
+	{
+		return teamNumber == TEAM_SURVIVOR;
+	}
+
+	virtual void OnCheckpointDoorUnlocked( CBaseEntity *pActivator );		// Called when a survivor +uses a locked checkpoint door
+	void UnlockThink( void );
+
+	virtual bool TryOpenClose( CBaseEntity *pActivator, CBaseEntity *pCaller, int actions );
+	virtual void OnDoorOpened( void );
+	virtual void OnDoorClosed( void );
+
+	virtual bool IsCheckpointExitDoor( void ) const
+	{
+		return m_hasUnlockSequence;
+	}
+
+	virtual UsePriorityType GetUsePriority( CBaseEntity *pActivator )
+	{
+		// A checkpoint door that is open is a high priority use item, since there can
+		// exist a crucial need to close the door. We don't want other high priority
+		// items (incapped survivors) preventing that.
+		if ( IsDoorOpen() )
+			return USE_PRIORITY_HIGH;
+	
+		return USE_PRIORITY_LOW;
+	}
+
+
+private:
+	void OnUnlockAnimFinished( void );										// When we're done unlocking, we make the debris for the opened bar
+
+	bool m_hasUnlockSequence;
+};
+
+BEGIN_DATADESC( CPropDoorRotatingCheckpoint )
+	DEFINE_FIELD( m_hasUnlockSequence, FIELD_BOOLEAN ),
+	DEFINE_THINKFUNC( UnlockThink ),
+END_DATADESC()
+
+IMPLEMENT_SERVERCLASS_ST( CPropDoorRotatingCheckpoint, DT_PropDoorRotatingCheckpoint )
+END_SEND_TABLE()
+
+#define UNLOCK_CONTEXT "UNLOCK_CONTEXT"
+
+LINK_ENTITY_TO_CLASS(prop_door_rotating_checkpoint, CPropDoorRotatingCheckpoint);
+
+//--------------------------------------------------------------------------------------------------------
+void CPropDoorRotatingCheckpoint::Precache( void )
+{
+	BaseClass::Precache();
+
+	MEM_ALLOC_CREDIT();
+	PrecacheScriptSound( "Doors.Checkpoint.Unlock" );
+
+	// Find our crossbar model and precache that if we have one
+	KeyValues *modelKeyValues = new KeyValues("");
+	if ( modelKeyValues->LoadFromBuffer( modelinfo->GetModelName( GetModel() ), modelinfo->GetModelKeyValueText( GetModel() ) ) )
+	{
+		KeyValues *pkvDoorOptions = modelKeyValues->FindKey("door_options");
+		if ( pkvDoorOptions )
+		{
+			KeyValues *pkvDefaults = pkvDoorOptions->FindKey("defaults");
+			if ( pkvDefaults )
+			{
+				const char *crossbarName = pkvDefaults->GetString( "crossbar", NULL );
+				if ( crossbarName )
+				{
+					PrecacheModel( crossbarName );
+				}
+			}
+		}
+	}
+	modelKeyValues->deleteThis();
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+void CPropDoorRotatingCheckpoint::Spawn( void )
+{
+	BaseClass::Spawn();
+
+	int unlockSequence = SelectWeightedSequence( ACT_DOOR_ANIMTOUNLOCK );
+	m_hasUnlockSequence = unlockSequence >= 0;
+	if ( m_hasUnlockSequence )
+	{
+		Lock( false );
+	}
+
+	m_takedamage = DAMAGE_EVENTS_ONLY;
+	m_bForceClosed = true;
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+void CPropDoorRotatingCheckpoint::OnCheckpointDoorUnlocked( CBaseEntity *pActivator )
+{
+	// If our unlocking anim is not playing, then play it
+	if( m_hasUnlockSequence )
+	{
+		if ( GetSequenceActivity( GetSequence() ) != ACT_DOOR_ANIMTOUNLOCK )
+		{
+			EmitSound( "Doors.Checkpoint.Unlock" );
+			PropSetSequence( SelectWeightedSequence(ACT_DOOR_ANIMTOUNLOCK) ); // An event at the end of the anim will actually call Unlock
+			SetContextThink( &CPropDoorRotatingCheckpoint::UnlockThink, gpGlobals->curtime, UNLOCK_CONTEXT );
+
+			IGameEvent * gameEvent = gameeventmanager->CreateEvent( "door_unlocked" );
+
+			if ( gameEvent )
+			{
+				gameEvent->SetBool( "checkpoint", true );
+				if ( pActivator && pActivator->IsPlayer() )
+				{
+					gameEvent->SetInt( "userid", ToBasePlayer( pActivator )->GetUserID() );
+				}
+				else
+				{
+					gameEvent->SetInt( "userid", 0 );
+				}
+				gameeventmanager->FireEvent( gameEvent );
+			}
+		}
+	}
+	else
+	{
+		Unlock();
+	}
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+// We don't take damage, except from the tank (and then only after unlocking the door)
+int CPropDoorRotatingCheckpoint::OnTakeDamage( const CTakeDamageInfo &info )
+{
+	if ( m_takedamage == DAMAGE_YES )
+	{
+		CTerrorPlayer *attackingPlayer = ToTerrorPlayer( info.GetAttacker() );
+		if ( ( attackingPlayer && attackingPlayer->IsA( ZOMBIE_TANK ) ) || DebugZombieBreakables.GetBool() )
+		{
+			CTakeDamageInfo subInfo( info );
+			subInfo.SetDamage( GetHealth() * 10 );
+			return BaseClass::OnTakeDamage( subInfo );
+		}
+	}
+	return 0;
+}
+
+bool CPropDoorRotatingCheckpoint::TryOpenClose( CBaseEntity *pActivator, CBaseEntity *pCaller, int actions )
+{
+	// survivors can't close the starting safe room door in versus mode
+	if ( CTerrorGameRules::IsVersusMode() && IsCheckpointExitDoor() && !IsDoorClosed() )
+		return false;
+
+	return BaseClass::TryOpenClose( pActivator, pCaller, actions );
+}
+
+//--------------------------------------------------------------------------------------------------------
+// HACK: support existing prop_door_rotating checkpoint doors
+bool CBasePropDoor::IsUsableByTeam( int teamNumber ) const
+{
+	if ( IsCheckpointDoor() )
+	{
+		return teamNumber == TEAM_SURVIVOR;
+	}
+
+	return true;
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+void CPropDoorRotatingCheckpoint::UnlockThink( void )
+{
+	// When we see the anim finish, we'll pop off the bar debris and hide the bar in the door.
+
+	if ( GetCycle() < 0.99f || !IsSequenceFinished() )
+	{
+		SetContextThink( &CPropDoorRotatingCheckpoint::UnlockThink, gpGlobals->curtime, UNLOCK_CONTEXT );
+		return;
+	}
+
+	SetContextThink( NULL, TICK_NEVER_THINK, UNLOCK_CONTEXT );
+
+	// Actually logically unlock
+	Unlock( false );
+	m_takedamage = DAMAGE_YES;
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+void CPropDoorRotatingCheckpoint::OnDoorClosed( void )
+{
+	BaseClass::OnDoorClosed();
+
+	CBaseEntity *changelevel = gEntList.FindEntityByClassnameNearest( "info_changelevel", WorldSpaceCenter(), 2000.0f );
+	if ( changelevel )
+	{
+		variant_t emptyVariant;
+		changelevel->AcceptInput( "CheckpointDoorClosed", GetActivator(), this, emptyVariant, 0 );
+	}
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+void CPropDoorRotatingCheckpoint::OnDoorOpened( void )
+{
+	BaseClass::OnDoorOpened();
+
+	CBaseEntity *changelevel = gEntList.FindEntityByClassnameNearest( "info_changelevel", WorldSpaceCenter(), 2000.0f );
+	if ( changelevel )
+	{
+		variant_t emptyVariant;
+		changelevel->AcceptInput( "CheckpointDoorOpened", GetActivator(), this, emptyVariant, 0 );
+	}
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+
+// Debug sphere
+class CPhysSphere : public CPhysicsProp
+{
+	DECLARE_CLASS( CPhysSphere, CPhysicsProp );
+public:
+	virtual bool OverridePropdata() { return true; }
+	bool CreateVPhysics()
+	{
+		SetSolid( SOLID_BBOX );
+		SetCollisionBounds( -Vector(12,12,12), Vector(12,12,12) );
+		objectparams_t params = g_PhysDefaultObjectParams;
+		params.pGameData = static_cast<void *>(this);
+		IPhysicsObject *pPhysicsObject = physenv->CreateSphereObject( 12, 0, GetAbsOrigin(), GetAbsAngles(), &params, false );
+		if ( pPhysicsObject )
+		{
+			VPhysicsSetObject( pPhysicsObject );
+			SetMoveType( MOVETYPE_VPHYSICS );
+			pPhysicsObject->Wake();
+		}
+	
+		return true;
+	}
+};
+
+void CPropDoorRotating::InputSetSpeed(inputdata_t &inputdata)
+{
+	AssertMsg1(inputdata.value.Float() > 0.0f, "InputSetSpeed on %s called with negative parameter!", GetDebugName() );
+	m_flSpeed = inputdata.value.Float();
+	DoorResume();
+}
 
 LINK_ENTITY_TO_CLASS( prop_sphere, CPhysSphere );
 
@@ -7066,118 +8278,150 @@ END_SEND_TABLE()
 
 
 
-CPhysicsPropMultiplayer::CPhysicsPropMultiplayer()
+/* TERROR: prop_physics_multiplayer is exactly prop_physics
+class CPhysicsPropMultiplayer : public CPhysicsProp, public IMultiplayerPhysics
 {
-	m_iPhysicsMode = PHYSICS_MULTIPLAYER_AUTODETECT;
-	m_usingCustomCollisionBounds = false;
-}
+	DECLARE_CLASS( CPhysicsPropMultiplayer, CPhysicsProp );
 
-void CPhysicsPropMultiplayer::VPhysicsUpdate( IPhysicsObject *pPhysics )
-{
-	BaseClass::VPhysicsUpdate( pPhysics );
+	CNetworkVar( int, m_iPhysicsMode );	// One of the PHYSICS_MULTIPLAYER_ defines.	
+	CNetworkVar( float, m_fMass );
 
-	if ( sv_turbophysics.GetBool() )
+	DECLARE_SERVERCLASS();
+	DECLARE_DATADESC();
+
+   	CPhysicsPropMultiplayer()
 	{
-		// If the object is set to debris, don't let turbo physics change it.
-		if ( IsDebris() )
-			return;
+		m_iPhysicsMode = PHYSICS_MULTIPLAYER_AUTODETECT;
+		m_usingCustomCollisionBounds = false;
+	}
 
-		if ( m_bAwake )
+// IBreakableWithPropData:
+	void SetPhysicsMode(int iMode)
+	{
+		m_iPhysicsMode = iMode;
+	}
+
+	int		GetPhysicsMode() { return m_iPhysicsMode; }
+
+// IMultiplayerPhysics:
+	int		GetMultiplayerPhysicsMode() { return m_iPhysicsMode; }
+	float	GetMass() { return m_fMass; }
+	bool	IsAsleep() { return !m_bAwake; }
+
+	bool	IsDebris( void )			{ return ( ( m_spawnflags & SF_PHYSPROP_DEBRIS ) != 0 ); }
+
+	virtual void VPhysicsUpdate( IPhysicsObject *pPhysics )
+	{
+		BaseClass::VPhysicsUpdate( pPhysics );
+
+		if ( sv_turbophysics.GetBool() )
 		{
-			SetCollisionGroup( COLLISION_GROUP_PUSHAWAY );
+			// If the object is set to debris, don't let turbo physics change it.
+			if ( IsDebris() )
+				return;
+
+			if ( m_bAwake )
+			{
+				SetCollisionGroup( COLLISION_GROUP_PUSHAWAY );
+			}
+			else if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_NON_SOLID )
+			{
+				SetCollisionGroup( COLLISION_GROUP_DEBRIS );
+			}
+			else
+			{
+				SetCollisionGroup( COLLISION_GROUP_NONE );
+			}
 		}
-		else if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_NON_SOLID )
+	}
+
+	virtual void Spawn( void )
+	{
+		BaseClass::Spawn();
+
+		// if no physicsmode was defined by .QC or propdata.txt, 
+		// use auto detect based on size & mass
+		if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_AUTODETECT )
+		{
+			if ( VPhysicsGetObject() )
+			{
+				m_iPhysicsMode = GetAutoMultiplayerPhysicsMode( 
+					CollisionProp()->OBBSize(), VPhysicsGetObject()->GetMass() );
+			}
+			else
+			{
+				UTIL_Remove( this );
+				return;
+			}
+		}
+
+		// check if map maker overrides physics mode to force a server-side entity
+		if ( GetSpawnFlags() & SF_PHYSPROP_FORCE_SERVER_SIDE )
+		{
+			SetPhysicsMode( PHYSICS_MULTIPLAYER_NON_SOLID );
+		}
+
+		if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_CLIENTSIDE )
+		{
+			if ( engine->IsInEditMode() )
+			{
+				// in map edit mode always spawn as server phys prop
+				SetPhysicsMode( PHYSICS_MULTIPLAYER_NON_SOLID );
+			}
+			else
+			{
+				// don't spawn clientside props on server
+				UTIL_Remove( this );
+				return;
+			}
+			
+		}
+
+		if ( GetCollisionGroup() == COLLISION_GROUP_NONE )
+			SetCollisionGroup( COLLISION_GROUP_PUSHAWAY );
+
+		// Items marked as debris should be set as such.
+		if ( IsDebris() )
 		{
 			SetCollisionGroup( COLLISION_GROUP_DEBRIS );
 		}
-		else
+
+		m_fMass = VPhysicsGetObject()->GetMass();
+
+		// VPhysicsGetObject() is NULL on the client, which prevents the client from finding a decent
+		// AABB surrounding the collision bounds.  If we've got a VPhysicsGetObject()->GetCollide(), we'll
+		// grab it's unrotated bounds and use it to calculate our collision surrounding bounds.  This
+		// can end up larger than the CollisionProp() would have calculated on its own, but it'll be
+		// identical on the client and the server.
+		m_usingCustomCollisionBounds = false;
+		if ( ( GetSolid() == SOLID_VPHYSICS ) && ( GetMoveType() == MOVETYPE_VPHYSICS ) )
 		{
-			SetCollisionGroup( COLLISION_GROUP_NONE );
+			IPhysicsObject *pPhysics = VPhysicsGetObject();
+			if ( pPhysics && pPhysics->GetCollide() )
+			{
+				physcollision->CollideGetAABB( &m_collisionMins.GetForModify(), &m_collisionMaxs.GetForModify(), pPhysics->GetCollide(), vec3_origin, vec3_angle );
+				CollisionProp()->SetSurroundingBoundsType( USE_GAME_CODE );
+				m_usingCustomCollisionBounds = true;
+			}
 		}
 	}
-}
 
-void CPhysicsPropMultiplayer::Spawn( void )
-{
-	BaseClass::Spawn();
-
-	// if no physicsmode was defined by .QC or propdata.txt, 
-	// use auto detect based on size & mass
-	if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_AUTODETECT )
+	virtual void ComputeWorldSpaceSurroundingBox( Vector *mins, Vector *maxs )
 	{
-		if ( VPhysicsGetObject() )
-		{
-			m_iPhysicsMode = GetAutoMultiplayerPhysicsMode(
-				CollisionProp()->OBBSize(), VPhysicsGetObject()->GetMass() );
-		}
-		else
-		{
-			UTIL_Remove( this );
+		Assert( m_usingCustomCollisionBounds );
+		Assert( mins != NULL && maxs != NULL );
+		if ( !mins || !maxs )
 			return;
-		}
+
+		// Take our saved collision bounds, and transform into world space
+		TransformAABB( EntityToWorldTransform(), m_collisionMins, m_collisionMaxs, *mins, *maxs );
 	}
 
-	// check if map maker overrides physics mode to force a server-side entity
-	if ( GetSpawnFlags() & SF_PHYSPROP_FORCE_SERVER_SIDE )
-	{
-		SetPhysicsMode( PHYSICS_MULTIPLAYER_NON_SOLID );
-	}
-
-	if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_CLIENTSIDE )
-	{
-		if ( engine->IsInEditMode() )
-		{
-			// in map edit mode always spawn as server phys prop
-			SetPhysicsMode( PHYSICS_MULTIPLAYER_NON_SOLID );
-		}
-		else
-		{
-			// don't spawn clientside props on server
-			UTIL_Remove( this );
-			return;
-		}
-
-	}
-
-	if ( GetCollisionGroup() == COLLISION_GROUP_NONE )
-		SetCollisionGroup( COLLISION_GROUP_PUSHAWAY );
-
-	// Items marked as debris should be set as such.
-	if ( IsDebris() )
-	{
-		SetCollisionGroup( COLLISION_GROUP_DEBRIS );
-	}
-
-	m_fMass = VPhysicsGetObject()->GetMass();
-
-	// VPhysicsGetObject() is NULL on the client, which prevents the client from finding a decent
-	// AABB surrounding the collision bounds.  If we've got a VPhysicsGetObject()->GetCollide(), we'll
-	// grab it's unrotated bounds and use it to calculate our collision surrounding bounds.  This
-	// can end up larger than the CollisionProp() would have calculated on its own, but it'll be
-	// identical on the client and the server.
-	m_usingCustomCollisionBounds = false;
-	if ( (GetSolid() == SOLID_VPHYSICS) && (GetMoveType() == MOVETYPE_VPHYSICS) )
-	{
-		IPhysicsObject *pPhysics = VPhysicsGetObject();
-		if ( pPhysics && pPhysics->GetCollide() )
-		{
-			physcollision->CollideGetAABB( &m_collisionMins.GetForModify(), &m_collisionMaxs.GetForModify(), pPhysics->GetCollide(), vec3_origin, vec3_angle );
-			CollisionProp()->SetSurroundingBoundsType( USE_GAME_CODE );
-			m_usingCustomCollisionBounds = true;
-		}
-	}
-}
-
-void CPhysicsPropMultiplayer::ComputeWorldSpaceSurroundingBox( Vector *mins, Vector *maxs )
-{
-	Assert( m_usingCustomCollisionBounds );
-	Assert( mins != NULL && maxs != NULL );
-	if ( !mins || !maxs )
-		return;
-
-	// Take our saved collision bounds, and transform into world space
-	TransformAABB( EntityToWorldTransform(), m_collisionMins, m_collisionMaxs, *mins, *maxs );
-}
+private:
+	bool m_usingCustomCollisionBounds;
+	CNetworkVector( m_collisionMins );
+	CNetworkVector( m_collisionMaxs );
+};
 
 LINK_ENTITY_TO_CLASS( prop_physics_multiplayer, CPhysicsPropMultiplayer );
 
@@ -7195,6 +8439,8 @@ IMPLEMENT_SERVERCLASS_ST( CPhysicsPropMultiplayer, DT_PhysicsPropMultiplayer )
 	SendPropVector( SENDINFO( m_collisionMins ), 0, SPROP_NOSCALE ),
 	SendPropVector( SENDINFO( m_collisionMaxs ), 0, SPROP_NOSCALE ),
 END_SEND_TABLE()
+*/
+LINK_ENTITY_TO_CLASS( prop_physics_multiplayer, CPhysicsProp );
 
 #define RESPAWNABLE_PROP_DEFAULT_TIME 60.0f
 
@@ -7294,7 +8540,7 @@ void CPhysicsPropRespawnable::Event_Killed( const CTakeDamageInfo &info )
 void CPhysicsPropRespawnable::Materialize( void )
 {
 	trace_t tr;
-	UTIL_TraceHull( m_vOriginalSpawnOrigin, m_vOriginalSpawnOrigin, m_vOriginalMins, m_vOriginalMaxs, MASK_SOLID, this, COLLISION_GROUP_NONE, &tr );
+	UTIL_TraceHull( m_vOriginalSpawnOrigin, m_vOriginalSpawnOrigin, m_vOriginalMins, m_vOriginalMaxs, MASK_SOLID | CONTENTS_IGNORE_GHOSTS, this, COLLISION_GROUP_NONE, &tr );
 
 	if ( tr.startsolid || tr.allsolid )
 	{
@@ -7307,6 +8553,314 @@ void CPhysicsPropRespawnable::Materialize( void )
 	Spawn();
 }
 
+
+ConVar car_alarm_distance( "car_alarm_distance", "750" );
+ConVar car_alarm_duration( "car_alarm_duration", "15" );
+ConVar car_alarm_chirp_distance( "car_alarm_chirp_distance", "350" );
+ConVar car_alarm_chirp_interval( "car_alarm_chirp_interval", "3" );
+ConVar car_alarm_chirp_duration( "car_alarm_chirp_duration", "1" );
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+class CCarProp : public CPhysicsProp, CGameEventListener
+{
+	DECLARE_CLASS( CCarProp, CPhysicsProp );
+	DECLARE_DATADESC();
+
+public:
+	CCarProp( void ) 
+	{
+		ListenForGameEvent( "weapon_fire" );
+		TheDirector->RegisterForbiddenTarget( this );
+
+		m_bDisabled = false;
+
+		m_bAlarmBrokenByTank = false;
+	}
+
+	virtual void UpdateOnRemove( void )
+	{
+		TheDirector->UnregisterForbiddenTarget( this );
+		BaseClass::UpdateOnRemove();
+	}
+
+	virtual bool IsPotentiallyAbleToObstructNavAreas( void ) const
+	{
+		return true;
+	}
+
+	virtual float GetNavObstructionHeight( void ) const
+	{
+		float height = BaseClass::GetNavObstructionHeight();
+		return MAX( height, JumpCrouchHeight );	// ensure a minimum obstruction
+	}
+
+	virtual bool CanObstructNavAreas( void ) const
+	{
+		if ( m_bAwake )
+			return false;
+
+		return true;
+	}
+
+	void InputEnable( inputdata_t &inputdata )	{ m_bDisabled = false; SetTouch( &CCarProp::AlarmTouch ); }
+	void InputDisable( inputdata_t &inputdata )	{ m_bDisabled = true; SetTouch( NULL ); }
+
+	// Taking damage from survivors can set off the car alarm
+	virtual int OnTakeDamage( const CTakeDamageInfo &info )
+	{
+		CBaseEntity *attacker = info.GetAttacker();
+
+		if ( attacker )
+		{
+			switch( attacker->GetTeamNumber() )
+			{
+			case TEAM_SURVIVOR:
+				{
+					// Damage custom is only true on first impact for a bullet - no shooting through something to set off the car.
+					// Also, fire damage doesn't set it off.
+					if ( info.GetDamageCustom() != TERROR_DMG_CUSTOM_SECONDARY_IMPACT && (info.GetDamageType() & DMG_BURN) == 0 )
+					{
+						TryAlarm( attacker );
+					}
+				}
+				break;
+
+			case TEAM_ZOMBIE:
+				{
+					// Damage from the tank causes the alarm to stop working, if it has not been fired yet
+					CTerrorPlayer *attackingPlayer = ToTerrorPlayer( attacker );
+					if ( attackingPlayer && attackingPlayer->IsA( ZOMBIE_TANK ) && !m_bHasFired )
+					{
+						m_bAlarmBrokenByTank = true;
+						
+						// At this point, we need to alert the game that the alarm should shut off (eg. lights, etc)
+						AlarmEndThink();
+					}
+				}
+				break;
+
+			default:
+				break;
+			}
+		}
+
+		return BaseClass::OnTakeDamage( info );
+	}
+
+	void TryAlarm( CBaseEntity *attacker )
+	{
+		if ( m_bAlarmBrokenByTank || m_bDisabled )
+		{
+			return;
+		}
+
+		if ( m_bHasFired || (m_carAlarmTimer.HasStarted() && !m_carAlarmTimer.IsElapsed()) )
+		{
+			return;
+		}
+
+		if ( !attacker || (attacker->GetAbsOrigin() - GetAbsOrigin()).IsLengthGreaterThan( car_alarm_distance.GetFloat() ) )
+		{
+			return;
+		}
+
+		CTerrorPlayer *pAttackerPlayer = ToTerrorPlayer( attacker );
+
+		if( pAttackerPlayer != NULL && pAttackerPlayer->IsBot() )
+		{
+			// Don't allow bots to set off car alarms.
+			return;
+		}
+
+		if ( TheDirector->OnMapInvokedPanicEvent( pAttackerPlayer, PANIC_EVENT_REASON_CAR_ALARM ) )
+		{
+			m_bHasFired = true;
+			TheDirector->UnregisterForbiddenTarget( this );
+			m_hasQueuedChirp = false;
+			if ( m_chirpTimer.HasStarted() )
+			{
+				ChirpEndThink();
+			}
+
+			CL4D_GameStats.Event_CarAlarm();
+			m_OnCarAlarmStart.FireOutput( this, this );
+			m_carAlarmTimer.Start( car_alarm_duration.GetFloat() );
+			SetContextThink( &CCarProp::AlarmEndThink, gpGlobals->curtime + car_alarm_duration.GetFloat(), "ContextAlarm" );
+
+			// dispatch a speech concept
+			if ( pAttackerPlayer )
+			{
+				AI_CriteriaSet crit;
+				crit.AppendCriteria( "Subject", SurvivorCharacterName( pAttackerPlayer->GetCharacter() ) );
+				crit.AppendCriteria( "PanicType", "CarAlarm" );
+				g_ResponseQueueManager.GetQueue()->Add( "PanicEvent", &crit, 0.0f, kDRT_ALL, NULL );
+			}
+
+			IGameEvent *event = gameeventmanager->CreateEvent( "triggered_car_alarm" );
+			if( event )
+			{
+				gameeventmanager->FireEvent( event );
+			}
+		}
+	}
+
+	// Nearby gunfire can cause the alarm to chirp if it isn't going off already
+	virtual void FireGameEvent( IGameEvent *gameEvent )
+	{
+		if ( m_bAlarmBrokenByTank )
+			return;
+
+		if ( m_bDisabled )
+			return;
+
+		if ( m_bHasFired )
+			return;
+
+		if ( m_hasQueuedChirp )
+			return;
+
+		if ( m_carAlarmTimer.HasStarted() && !m_carAlarmTimer.IsElapsed() )
+			return;
+
+		if ( m_chirpTimer.HasStarted() && !m_chirpTimer.IsElapsed() )
+			return;
+
+		CBasePlayer *player = UTIL_PlayerByUserId( gameEvent->GetInt( "userid" ) );
+		if ( !player )
+			return;
+
+		if ( (player->GetAbsOrigin() - GetAbsOrigin()).IsLengthLessThan( car_alarm_chirp_distance.GetFloat() ) )
+		{
+			SetContextThink( &CCarProp::ChirpStartThink, gpGlobals->curtime + 0.1, "ContextAlarm" );
+			m_hasQueuedChirp = true;
+		}
+	}
+
+	void AlarmEndThink( void )
+	{
+		SetContextThink( NULL, 0, "ContextAlarm" );
+		m_OnCarAlarmEnd.FireOutput( this, this );
+		
+		// car alarms can only go off once - too brutal otherwise (MSB)
+		// m_carAlarmTimer.Invalidate();
+
+		m_chirpTimer.Invalidate();
+
+		SetTouch( NULL );
+	}
+
+	void ChirpStartThink( void )
+	{
+		SetContextThink( NULL, 0, "ContextAlarm" );
+
+		m_hasQueuedChirp = false;
+		m_chirpTimer.Start( car_alarm_chirp_interval.GetFloat() );
+		m_OnCarAlarmChirpStart.FireOutput( this, this );
+		SetContextThink( &CCarProp::ChirpEndThink, gpGlobals->curtime + car_alarm_chirp_duration.GetFloat(), "ContextAlarm" );
+	}
+
+	void ChirpEndThink( void )
+	{
+		SetContextThink( NULL, 0, "ContextAlarm" );
+		m_OnCarAlarmChirpEnd.FireOutput( this, this );
+		m_chirpTimer.Invalidate();
+	}
+
+	void InputSurvivorStandingOnCar(inputdata_t &inputdata)
+	{
+		TryAlarm( inputdata.pActivator );
+	}
+
+	void AlarmTouch( CBaseEntity *pOther )
+	{
+		if( pOther->GetTeamNumber() == TEAM_SURVIVOR && CTerrorGameRules::HasPlayerControlledZombies() )
+		{
+			CTerrorPlayer *pSurvivor = ToTerrorPlayer( pOther );
+			if( pSurvivor && pSurvivor->IsDominatedBySpecialInfected() )
+			{
+				// In versus and scavenge, any special infected that rams/pulls/drives a 
+				// survivor into an alarm will trigger the alarm.
+				TryAlarm( pSurvivor );
+			}
+		}
+	}
+
+	COutputEvent m_OnCarAlarmStart;
+	COutputEvent m_OnCarAlarmEnd;
+	COutputEvent m_OnCarAlarmChirpStart;
+	COutputEvent m_OnCarAlarmChirpEnd;
+
+	bool m_hasQueuedChirp;
+	bool m_bHasFired;
+	CountdownTimer m_carAlarmTimer;
+	CountdownTimer m_chirpTimer;
+
+	bool m_bAlarmBrokenByTank;
+
+	bool m_bDisabled;
+};
+
+LINK_ENTITY_TO_CLASS( prop_car_alarm, CCarProp );	
+BEGIN_DATADESC( CCarProp )
+
+	DEFINE_KEYFIELD( m_bDisabled, FIELD_BOOLEAN, "startdisabled" ),
+
+	// Inputs
+	DEFINE_INPUTFUNC( FIELD_VOID, "Enable", InputEnable ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "Disable", InputDisable ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "SurvivorStandingOnCar", InputSurvivorStandingOnCar ),
+
+	// Outputs
+	DEFINE_OUTPUT( m_OnCarAlarmStart, "OnCarAlarmStart" ),
+	DEFINE_OUTPUT( m_OnCarAlarmEnd, "OnCarAlarmEnd" ),
+	DEFINE_OUTPUT( m_OnCarAlarmChirpStart, "OnCarAlarmChirpStart" ),
+	DEFINE_OUTPUT( m_OnCarAlarmChirpEnd, "OnCarAlarmChirpEnd" ),
+
+	// Think funcs
+	DEFINE_THINKFUNC( AlarmEndThink ),
+	DEFINE_THINKFUNC( ChirpStartThink ),
+	DEFINE_THINKFUNC( ChirpEndThink ),
+
+	// Touch funcs
+	DEFINE_ENTITYFUNC( AlarmTouch ),
+END_DATADESC()
+
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+class CCarGlassProp : public CDynamicProp
+{
+	DECLARE_CLASS( CCarGlassProp, CDynamicProp );
+
+public:
+	CCarGlassProp()
+	{
+	}
+
+	virtual int OnTakeDamage( const CTakeDamageInfo &info )
+	{
+		CBaseEntity *attacker = info.GetAttacker();
+		if ( attacker && IsASurvivorTeam( attacker->GetTeamNumber() ) )
+		{
+			// Damage custom is only true on first impact for a bullet - no shooting through something to set off the car.
+			// Also, fire damage doesn't set it off.
+			if ( info.GetDamageCustom() != TERROR_DMG_CUSTOM_SECONDARY_IMPACT && (info.GetDamageType() & DMG_BURN) == 0 )
+			{
+				CCarProp *car = dynamic_cast< CCarProp * >(GetParent());
+				if ( car )
+				{
+					car->TryAlarm( attacker );
+				}
+			}
+		}
+		return BaseClass::OnTakeDamage( info );
+	}
+};
+
+LINK_ENTITY_TO_CLASS( prop_car_glass, CCarGlassProp );	
 
 //------------------------------------------------------------------------------
 // Purpose: Create a prop of the given type
@@ -7479,9 +9033,7 @@ CPhysicsProp* CreatePhysicsProp( const char *pModelName, const Vector &vTraceSta
 void CC_Ent_Rotate( const CCommand &args )
 {
 	CBasePlayer* pPlayer = UTIL_GetCommandClient();
-	if ( !pPlayer )
-		return;
-	CBaseEntity* pEntity = pPlayer->FindPickerEntity();
+	CBaseEntity* pEntity = FindPickerEntity( pPlayer );
 	if ( !pEntity )
 		return;
 
@@ -7522,5 +9074,3 @@ void UTIL_SetPropMotionDisabled( CBaseEntity *pObject )
 }
 
 #endif // PORTAL2
-
-

@@ -12,6 +12,7 @@
 
 #include "locksounds.h"
 #include "entityoutput.h"
+#include "gameeventlistener.h"
 
 //Since I'm here, might as well explain how these work.  Base.fgd is the file that connects
 //flags to entities.  It is full of lines with this number, a label, and a default value.
@@ -35,8 +36,14 @@
 #define	SF_DOOR_USE_CLOSES			8192	// Door can be +used to close before its autoreturn delay has expired.
 #define SF_DOOR_SILENT_TO_NPCS		16384	// Does not alert NPC's when opened.
 #define SF_DOOR_IGNORE_USE			32768	// Completely ignores player +use commands.
+
+#define SF_DOOR_NETWORK_BITS		16		// since they are or'd together
+
+// These are not sent to clients
 #define SF_DOOR_NEW_USE_RULES		65536	// For func_door entities, behave more like prop_door_rotating with respect to +USE (changelist 242482)
-#define SF_DOOR_START_BREAKABLE		524288
+#define SF_DOOR_BLOCKS_INFECTED_NAV	131072
+#define SF_DOOR_BLOCKS_SURVIVOR_NAV	262144
+#define SF_DOOR_START_UNBREAKABLE	524288
 
 
 enum FuncDoorSpawnPos_t
@@ -46,18 +53,31 @@ enum FuncDoorSpawnPos_t
 };
 
 
-class CBaseDoor : public CBaseToggle
+class CBaseDoor : public CBaseToggle, public CGameEventListener
 {
 public:
 	DECLARE_CLASS( CBaseDoor, CBaseToggle );
 
 	DECLARE_SERVERCLASS();
 
+// TERROR
+	CBaseDoor();
+	~CBaseDoor();
+
 	void Spawn( void );
 	void Precache( void );
 	bool CreateVPhysics();
 	bool KeyValue( const char *szKeyName, const char *szValue );
 	virtual void Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
+	virtual void FireGameEvent( IGameEvent *event );
+	virtual unsigned int PhysicsSolidMaskForEntity( void ) const
+	{
+		return BaseClass::PhysicsSolidMaskForEntity() | CONTENTS_IGNORE_GHOSTS;
+	}
+
+#ifdef TERROR
+	virtual bool CanPushEntity( CBaseEntity *other ) const;
+#endif
 
 	virtual void StartBlocked( CBaseEntity *pOther );
 	virtual void Blocked( CBaseEntity *pOther );
@@ -152,6 +172,9 @@ private:
 	bool m_isChaining;
 
 	void CloseAreaPortalsThink( void );	///< Delays turning off area portals when closing doors to prevent visual artifacts
+
+	void BlockNavArea( bool blocked );
+	int m_blockedNavAreaID;
 };
 
 #endif // DOORS_H

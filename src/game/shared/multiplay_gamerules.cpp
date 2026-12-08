@@ -1,4 +1,4 @@
-//========= Copyright  1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: Contains the implementation of game rules for multiplayer.
 //
@@ -12,7 +12,6 @@
 #include <keyvalues.h>
 #include "filesystem.h"
 #include "mp_shareddefs.h"
-#include "gametypes/igametypes.h"
 
 #ifdef CLIENT_DLL
 
@@ -41,25 +40,16 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-extern ConVar mp_verbose_changelevel_spew;
-extern ConVar sv_kick_ban_duration;
-extern ConVar mp_autokick;
 
 REGISTER_GAMERULES_CLASS( CMultiplayRules );
 
-ConVar mp_match_restart_delay(
-		"mp_match_restart_delay", 
-		"15", 
-		FCVAR_REPLICATED | FCVAR_RELEASE,
-		"Time (in seconds) until a match restarts.",
+ConVar mp_chattime(
+		"mp_chattime", 
+		"10", 
+		FCVAR_REPLICATED,
+		"amount of time players can chat after the game is over",
 		true, 1,
-		true, 9999 );
-
-ConVar mapcycledisabled(
-				   "mapcycledisabled",
-				   "0",
-				   FCVAR_REPLICATED | FCVAR_RELEASE,
-				   "repeats the same map after each match instead of using the map cycle");
+		true, 120 );
 
 #ifdef GAME_DLL
 void MPTimeLimitCallback( IConVar *var, const char *pOldString, float flOldValue )
@@ -76,32 +66,17 @@ void MPTimeLimitCallback( IConVar *var, const char *pOldString, float flOldValue
 }
 #endif 
 
-ConVar mp_timelimit( "mp_timelimit", "5", FCVAR_NOTIFY | FCVAR_REPLICATED | FCVAR_RELEASE, "game time per map in minutes"
+ConVar mp_timelimit( "mp_timelimit", "0", FCVAR_NOTIFY|FCVAR_REPLICATED, "game time per map in minutes"
 #ifdef GAME_DLL
 					, MPTimeLimitCallback 
 #endif
 					);
 
-ConVar fraglimit( "mp_fraglimit","0", FCVAR_NOTIFY|FCVAR_REPLICATED, "The number of kills at which the map ends" );
-
 #ifdef GAME_DLL
 
-ConVar tv_delaymapchange( "tv_delaymapchange", "1", FCVAR_RELEASE, "Delays map change until broadcast is complete" );
+ConVar tv_delaymapchange( "tv_delaymapchange", "0", 0, "Delays map change until broadcast is complete" );
 
-ConVar mp_restartgame( "mp_restartgame", "0", FCVAR_GAMEDLL | FCVAR_RELEASE, "If non-zero, game will restart in the specified number of seconds" );
-
-void cc_SkipNextMapInCycle()
-{
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
-	if ( MultiplayRules() )
-	{
-		MultiplayRules()->SkipNextMapInCycle();
-	}
-}
-
-ConCommand skip_next_map( "skip_next_map", cc_SkipNextMapInCycle, "Skips the next map in the map rotation for the server." );
+ConVar mp_restartgame( "mp_restartgame", "0", FCVAR_GAMEDLL, "If non-zero, game will restart in the specified number of seconds" );
 
 #ifndef TF_DLL		// TF overrides the default value of this convar
 ConVar mp_waitingforplayers_time( "mp_waitingforplayers_time", "0", FCVAR_GAMEDLL, "WaitingForPlayers time length in seconds" );
@@ -112,27 +87,16 @@ ConVar mp_waitingforplayers_cancel( "mp_waitingforplayers_cancel", "0", FCVAR_GA
 ConVar mp_clan_readyrestart( "mp_clan_readyrestart", "0", FCVAR_GAMEDLL, "If non-zero, game will restart once someone from each team gives the ready signal" );
 ConVar mp_clan_ready_signal( "mp_clan_ready_signal", "ready", FCVAR_GAMEDLL, "Text that team leader from each team must speak for the match to begin" );
 
-#endif // GAME_DLL
-
-#ifdef GAME_DLL
-ConVar nextmap_print_enabled( "nextmap_print_enabled", "0", FCVAR_GAMEDLL | FCVAR_RELEASE, "When enabled prints next map to clients" );
-#endif
-
 ConVar nextlevel( "nextlevel", 
-	"", 
-	FCVAR_NOTIFY | FCVAR_RELEASE | FCVAR_REPLICATED,
+				  "", 
+				  FCVAR_GAMEDLL | FCVAR_NOTIFY,
 #if defined( CSTRIKE_DLL ) || defined( TF_DLL )
-	"If set to a valid map name, will trigger a changelevel to the specified map at the end of the round"
+				  "If set to a valid map name, will trigger a changelevel to the specified map at the end of the round" );
 #else
-	"If set to a valid map name, will change to this map during the next changelevel"
+				  "If set to a valid map name, will change to this map during the next changelevel" );
 #endif // CSTRIKE_DLL || TF_DLL
-	);
-
-ConVar nextmode( "nextmode",
-	"",
-	FCVAR_NOTIFY | FCVAR_RELEASE | FCVAR_REPLICATED,
-	"Sets the game mode to be played when the next level loads"
-	);
+					  					  
+#endif
 
 #ifndef CLIENT_DLL
 int CMultiplayRules::m_nMapCycleTimeStamp = 0;
@@ -201,7 +165,7 @@ int	CMultiplayRules::Damage_GetShouldNotBleed( void )
 bool CMultiplayRules::Damage_IsTimeBased( int iDmgType )
 {
 	// Damage types that are time-based.
-	return ( ( iDmgType & ( DMG_PARALYZE | DMG_NERVEGAS | DMG_POISON | DMG_RADIATION | DMG_DROWNRECOVER | DMG_ACID | DMG_SLOWBURN ) ) != 0 );
+	return ( ( iDmgType & Damage_GetTimeBased() ) != 0 );
 }
 
 //-----------------------------------------------------------------------------
@@ -212,7 +176,7 @@ bool CMultiplayRules::Damage_IsTimeBased( int iDmgType )
 bool CMultiplayRules::Damage_ShouldGibCorpse( int iDmgType )
 {
 	// Damage types that gib the corpse.
-	return ( ( iDmgType & ( DMG_CRUSH | DMG_FALL | DMG_BLAST | DMG_SONIC | DMG_CLUB ) ) != 0 );
+	return ( ( iDmgType & Damage_GetShouldGibCorpse() ) != 0 );
 }
 
 //-----------------------------------------------------------------------------
@@ -223,7 +187,7 @@ bool CMultiplayRules::Damage_ShouldGibCorpse( int iDmgType )
 bool CMultiplayRules::Damage_ShowOnHUD( int iDmgType )
 {
 	// Damage types that have client HUD art.
-	return ( ( iDmgType & ( DMG_POISON | DMG_ACID | DMG_DROWN | DMG_BURN | DMG_SLOWBURN | DMG_NERVEGAS | DMG_RADIATION | DMG_SHOCK ) ) != 0 );
+	return ( ( iDmgType & Damage_GetShowOnHud() ) != 0 );
 }
 
 //-----------------------------------------------------------------------------
@@ -234,8 +198,7 @@ bool CMultiplayRules::Damage_ShowOnHUD( int iDmgType )
 bool CMultiplayRules::Damage_NoPhysicsForce( int iDmgType )
 {
 	// Damage types that don't have to supply a physics force & position.
-	int iTimeBasedDamage = Damage_GetTimeBased();
-	return ( ( iDmgType & ( DMG_FALL | DMG_BURN | DMG_PLASMA | DMG_DROWN | iTimeBasedDamage | DMG_CRUSH | DMG_PHYSGUN | DMG_PREVENT_PHYSICS_FORCE ) ) != 0 );
+	return ( ( iDmgType & Damage_GetNoPhysicsForce() ) != 0 );
 }
 
 //-----------------------------------------------------------------------------
@@ -246,7 +209,7 @@ bool CMultiplayRules::Damage_NoPhysicsForce( int iDmgType )
 bool CMultiplayRules::Damage_ShouldNotBleed( int iDmgType )
 {
 	// Damage types that don't make the player bleed.
-	return ( ( iDmgType & ( DMG_POISON | DMG_ACID ) ) != 0 );
+	return ( ( iDmgType & Damage_GetShouldNotBleed() ) != 0 );
 }
 
 //*********************************************************
@@ -255,24 +218,7 @@ bool CMultiplayRules::Damage_ShouldNotBleed( int iDmgType )
 CMultiplayRules::CMultiplayRules()
 {
 #ifndef CLIENT_DLL
-#ifdef CSTRIKE15
-	// before we exec ANY cfg files or apply any convars, go through the bspconvar whitelist and set all convars in that list to their default value
-	KeyValues::AutoDelete pKV_wl( "convars" );
-	if ( pKV_wl->LoadFromFile( g_pFullFileSystem, "bspconvar_whitelist.txt", "GAME" ) )
-	{
-		for ( KeyValues *pKey = pKV_wl->GetFirstSubKey(); pKey != NULL; pKey = pKey->GetNextKey() )
-		{
-			//save the name of this outfit
-			const char *szConVarName = pKey->GetName();
-			ConVarRef convar( szConVarName );
-			if ( convar.IsValid() )
-			{
-				convar.SetValue( convar.GetDefault() );
-				Msg( "%s - %s\n", szConVarName, convar.GetDefault() );
-			}
-		}
-	}
-#endif
+	RefreshSkillData( true );
 
 	// 11/8/98
 	// Modified by YWB:  Server .cfg file is now a cvar, so that 
@@ -313,10 +259,21 @@ CMultiplayRules::CMultiplayRules()
 	}
 
 	nextlevel.SetValue( "" );
-	nextmode.SetValue( "" );
 #endif
 
 	LoadVoiceCommandScript();
+}
+
+bool CMultiplayRules::Init()
+{
+#ifdef GAME_DLL
+
+	// Initialize the custom response rule dictionaries.
+	InitCustomResponseRulesDicts();
+
+#endif
+
+	return BaseClass::Init();
 }
 
 
@@ -341,24 +298,16 @@ CMultiplayRules::CMultiplayRules()
 	// override some values for multiplay.
 
 		// suitcharger
-#if !defined( TF_DLL ) && !defined( CSTRIKE_DLL )
+#ifndef TF_DLL
+#ifndef TERROR
 		ConVarRef suitcharger( "sk_suitcharger" );
 		suitcharger.SetValue( 30 );
 #endif
+#endif
 	}
-
-	ConVar spec_replay_bot( "spec_replay_bot", "0", FCVAR_RELEASE, "Enable Spectator Hltv Replay when killed by bot" );
 
 
 	//=========================================================
-	//
-	// WARNING - this function is NOT called in CS:GO 
-	//
-	//  CCSGameRules (which has CMultiplayRules as a baseclass) ::Think() calls
-	//    CGameRules::Think() directly, bypassing CTeamplayRules::Think() and 
-	//    CMultiplayRules::Think()
-	//
-	//  Code placed in here is likely to NEVER be called
 	//=========================================================
 	void CMultiplayRules::Think ( void )
 	{
@@ -440,7 +389,7 @@ CMultiplayRules::CMultiplayRules()
 			return false;
 		}
 
-		if ( pWeapon->GetWeaponWeight() > pPlayer->GetActiveWeapon()->GetWeaponWeight() )
+		if ( pWeapon->GetWeight() > pPlayer->GetActiveWeapon()->GetWeight() )
 		{
 			return true;
 		}
@@ -471,7 +420,7 @@ CMultiplayRules::CMultiplayRules()
 				return NULL;
 			}
 
-			iCurrentWeight = pCurrentWeapon->GetWeaponWeight();
+			iCurrentWeight = pCurrentWeapon->GetWeight();
 		}
 
 		for ( int i = 0 ; i < pPlayer->WeaponCount(); ++i )
@@ -485,7 +434,7 @@ CMultiplayRules::CMultiplayRules()
 			if ( pCurrentWeapon && !pCheck->AllowsAutoSwitchTo() )
 				continue;
 
-			if ( pCheck->GetWeaponWeight() > -1 && pCheck->GetWeaponWeight() == iCurrentWeight && pCheck != pCurrentWeapon )
+			if ( pCheck->GetWeight() > -1 && pCheck->GetWeight() == iCurrentWeight && pCheck != pCurrentWeapon )
 			{
 				// this weapon is from the same category. 
 				if ( pCheck->HasAnyAmmo() )
@@ -496,7 +445,7 @@ CMultiplayRules::CMultiplayRules()
 					}
 				}
 			}
-			else if ( pCheck->GetWeaponWeight() > iBestWeight && pCheck != pCurrentWeapon )// don't reselect the weapon we're trying to get rid of
+			else if ( pCheck->GetWeight() > iBestWeight && pCheck != pCurrentWeapon )// don't reselect the weapon we're trying to get rid of
 			{
 				//Msg( "Considering %s\n", STRING( pCheck->GetClassname() );
 				// we keep updating the 'best' weapon just in case we can't find a weapon of the same weight
@@ -505,7 +454,7 @@ CMultiplayRules::CMultiplayRules()
 				if ( pCheck->HasAnyAmmo() )
 				{
 					// if this weapon is useable, flag it as the best
-					iBestWeight = pCheck->GetWeaponWeight();
+					iBestWeight = pCheck->GetWeight();
 					pBest = pCheck;
 				}
 			}
@@ -714,6 +663,7 @@ CMultiplayRules::CMultiplayRules()
 	//=========================================================
 	void CMultiplayRules::PlayerKilled( CBasePlayer *pVictim, const CTakeDamageInfo &info )
 	{
+		DeathNotice( pVictim, info );
 
 		// Find the killer & the scorer
 		CBaseEntity *pInflictor = info.GetInflictor();
@@ -721,7 +671,6 @@ CMultiplayRules::CMultiplayRules()
 		CBasePlayer *pScorer = GetDeathScorer( pKiller, pInflictor, pVictim );
 		
 		pVictim->IncrementDeathCount( 1 );
-		pVictim->RecordDeathInfo();
 
 		// dvsents2: uncomment when removing all FireTargets
 		// variant_t value;
@@ -740,19 +689,8 @@ CMultiplayRules::CMultiplayRules()
 		else if ( pScorer )
 		{
 			// if a player dies in a deathmatch game and the killer is a client, award the killer some points
-			int numPointsPerKill = IPointsForKill( pScorer, pVictim );
-			int numHeadshots = ( ( numPointsPerKill == 1 ) && ( info.GetDamageType() & /*DMG_HEADSHOT*/(DMG_LASTGENERICFLAG<<1) ) ) ? 1 : 0;
-			pScorer->IncrementFragCount( numPointsPerKill, numHeadshots );
-
-			if ( numHeadshots > 0 )
-			{
-				pVictim->m_iDeathPostEffect = 15; // POST_EFFECT_DEATH_CAM_HEADSHOT
-			}
-			else
-			{
-				pVictim->m_iDeathPostEffect = 14; // POST_EFFECT_DEATH_CAM_BODYSHOT
-			}
-
+			pScorer->IncrementFragCount( IPointsForKill( pScorer, pVictim ) );
+			
 			// Allow the scorer to immediately paint a decal
 			pScorer->AllowImmediateDecalPainting();
 
@@ -767,11 +705,8 @@ CMultiplayRules::CMultiplayRules()
 			{
 				// Players lose a frag for letting the world kill them			
 				pVictim->IncrementFragCount( -1 );
-			}		
+			}					
 		}
-
-		DeathNotice( pVictim, info );
-
 	}
 
 	//=========================================================
@@ -826,17 +761,17 @@ CMultiplayRules::CMultiplayRules()
 			}
 
 			// strip the NPC_* or weapon_* from the inflictor's classname
-			if ( IsWeaponClassname( killer_weapon_name ) )
+			if ( strncmp( killer_weapon_name, "weapon_", 7 ) == 0 )
 			{
-				killer_weapon_name += WEAPON_CLASSNAME_PREFIX_LENGTH;
+				killer_weapon_name += 7;
 			}
-			else if ( StringHasPrefixCaseSensitive( killer_weapon_name, "NPC_" ) )
+			else if ( strncmp( killer_weapon_name, "NPC_", 8 ) == 0 )
 			{
-				killer_weapon_name += V_strlen( "NPC_" );
+				killer_weapon_name += 8;
 			}
-			else if ( StringHasPrefixCaseSensitive( killer_weapon_name, "func_" ) )
+			else if ( strncmp( killer_weapon_name, "func_", 5 ) == 0 )
 			{
-				killer_weapon_name += V_strlen( "func_" );
+				killer_weapon_name += 5;
 			}
 		}
 
@@ -847,25 +782,10 @@ CMultiplayRules::CMultiplayRules()
 			event->SetInt("attacker", killer_ID );
 			event->SetInt("customkill", info.GetDamageCustom() );
 			event->SetInt("priority", 7 );	// HLTV event priority, not transmitted
-			if( !OnReplayPrompt( pVictim, pScorer ) )
-				event->SetBool( "noreplay", true );
+			
 			gameeventmanager->FireEvent( event );
 		}
 
-	}
-
-	bool CMultiplayRules::OnReplayPrompt( CBasePlayer *pVictim, CBasePlayer *pScorer )
-	{
-		if( !spec_replay_bot.GetBool() && pScorer && pScorer->IsBot() )
-		{
-			return false; // don't replay kills by bots if spec_replay_bot == 0 
-		}
-
-		if( !engine->HasHltvReplay( ) )
-			return false; // cannot replay if the engine doesn't have hltv replay working
-
-		// ok we are ready to replay. Let's replay it to other people, too!
-		return true;
 	}
 
 	//=========================================================
@@ -877,7 +797,7 @@ CMultiplayRules::CMultiplayRules()
 		if ( weaponstay.GetInt() > 0 )
 		{
 			// make sure it's only certain weapons
-			if ( !pWeapon->HasFlag( ITEM_FLAG_LIMITINWORLD ) )
+			if ( !(pWeapon->GetWeaponFlags() & ITEM_FLAG_LIMITINWORLD) )
 			{
 				return gpGlobals->curtime + 0;		// weapon respawns almost instantly
 			}
@@ -897,7 +817,7 @@ CMultiplayRules::CMultiplayRules()
 	//=========================================================
 	float CMultiplayRules::FlWeaponTryRespawn( CBaseCombatWeapon *pWeapon )
 	{
-		if ( pWeapon && pWeapon->HasFlag( ITEM_FLAG_LIMITINWORLD ) )
+		if ( pWeapon && (pWeapon->GetWeaponFlags() & ITEM_FLAG_LIMITINWORLD) )
 		{
 			if ( gEntList.NumberOfEntities() < (gpGlobals->maxEntities - ENTITY_INTOLERANCE) )
 				return 0;
@@ -940,7 +860,7 @@ CMultiplayRules::CMultiplayRules()
 	{
 		if ( weaponstay.GetInt() > 0 )
 		{
-			if ( pItem->HasFlag( ITEM_FLAG_LIMITINWORLD ) )
+			if ( pItem->GetWeaponFlags() & ITEM_FLAG_LIMITINWORLD )
 				return BaseClass::CanHavePlayerItem( pPlayer, pItem );
 
 			// check if the player already has this weapon
@@ -1069,9 +989,9 @@ CMultiplayRules::CMultiplayRules()
 
 	//=========================================================
 	//=========================================================
-	bool CMultiplayRules::PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly )
+	bool CMultiplayRules::PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker )
 	{
-		return !bTeamOnly || PlayerRelationship( pListener, pSpeaker ) == GR_TEAMMATE;
+		return ( PlayerRelationship( pListener, pSpeaker ) == GR_TEAMMATE );
 	}
 
 	int CMultiplayRules::PlayerRelationship( CBaseEntity *pPlayer, CBaseEntity *pTarget )
@@ -1107,41 +1027,22 @@ CMultiplayRules::CMultiplayRules()
 	//=========================================================
 	//======== CMultiplayRules private functions ===========
 
-	float CMultiplayRules::GetIntermissionDuration() const
-	{
-		float flWaitTime = mp_match_restart_delay.GetInt();
-
-		if ( tv_delaymapchange.GetBool() )
-		{
-			if ( HLTVDirector() && HLTVDirector()->IsActive() )
-			{
-				CEngineHltvInfo_t engineHltv;
-				if ( engine->GetEngineHltvInfo( engineHltv ) &&
-					 engineHltv.m_bBroadcastActive && ( engineHltv.m_numClients > 0 ) )
-				{
-					flWaitTime = MAX ( flWaitTime, HLTVDirector()->GetDelay() + 5.0f );
-				}
-			}
-		}
-
-		return flWaitTime;
-	}
-
 	void CMultiplayRules::GoToIntermission( void )
 	{
 		if ( g_fGameOver )
 			return;
 
 		g_fGameOver = true;
-		m_flIntermissionStartTime = gpGlobals->curtime;
 
-		IGameEvent * event = gameeventmanager->CreateEvent( "cs_intermission" );
-		if ( event )
+		float flWaitTime = mp_chattime.GetInt();
+
+		if ( tv_delaymapchange.GetBool() && HLTVDirector()->IsActive() )	
 		{
-			gameeventmanager->FireEvent( event );
+			flWaitTime = MAX( flWaitTime, HLTVDirector()->GetDelay() );
 		}
+				
+		m_flIntermissionEndTime = gpGlobals->curtime + flWaitTime;
 
-#if !defined( CSTRIKE15 )
 		for ( int i = 1; i <= MAX_PLAYERS; i++ )
 		{
 			CBasePlayer *pPlayer = UTIL_PlayerByIndex( i );
@@ -1151,7 +1052,6 @@ CMultiplayRules::CMultiplayRules()
 
 			pPlayer->ShowViewPortPanel( PANEL_SCOREBOARD );
 		}
-#endif
 	}
 
 	void StripChar(char *szBuffer, const char cWhiteSpace )
@@ -1166,65 +1066,6 @@ CMultiplayRules::CMultiplayRules()
 
 	void CMultiplayRules::GetNextLevelName( char *pszNextMap, int bufsize, bool bRandom /* = false */ )
 	{
-		const char *mapGroupName = NULL;	
-
-		mapGroupName = STRING( gpGlobals->mapGroupName );
-
-		if ( mp_verbose_changelevel_spew.GetBool() )
-		{
-			Msg( "CHANGELEVEL: Looking for next level in mapgroup '%s'\n", mapGroupName );
-		}
-
-		// If mapcycling is disabled, just return the same map name and bail.
-		if ( mapcycledisabled.GetBool() )
-		{
-			Q_strncpy( pszNextMap, STRING( gpGlobals->mapname ), bufsize );
-			if ( mp_verbose_changelevel_spew.GetBool() && pszNextMap )
-			{
-				Msg( "CHANGELEVEL: Map cycle disabled (due to convar '%s') -- not using map group, reloading current map '%s'\n", mapcycledisabled.GetName(), pszNextMap );
-			}
-			return;
-		}
-
-		const char* nextMapName = NULL;
-		if ( bRandom )
-		{	
-			nextMapName = g_pGameTypes->GetRandomMap( mapGroupName );
-			if ( mp_verbose_changelevel_spew.GetBool() && nextMapName )
-			{
-				Msg( "CHANGELEVEL: Random map request, choosing '%s'\n", nextMapName );
-			}
-		}
-		else
-		{
-			if ( m_szNextLevelName && m_szNextLevelName[0] )
-			{
-				nextMapName = m_szNextLevelName;
-				Assert( 0 ); // Suspect this is a dead code path... remove me if possible
-			}
-			else
-			{
-				const char* szPrevMap = STRING( gpGlobals->mapname );
-				nextMapName = g_pGameTypes->GetNextMap( mapGroupName, szPrevMap );
-				if ( mp_verbose_changelevel_spew.GetBool() )
-				{
-					if ( nextMapName && szPrevMap )
-						Msg( "CHANGELEVEL: Choosing map '%s' (previous was %s)\n", nextMapName, szPrevMap );
-					else
-						Msg( "CHANGELEVEL: GetNextMap failed for mapgroup '%s', map group invalid or empty\n", mapGroupName);
-				}
-			}		
-		}
-
-		if ( nextMapName )
-		{
-			// we have a valid map name from the mapgroup info
-			V_strncpy( pszNextMap, nextMapName, bufsize );
-			return;
-		}
-
-		// we were not given a mapgroup name or we were given a mapname that was not in the mapgroup, so we fall back to the old method of cycling maps
-
 		const char *mapcfile = mapcyclefile.GetString();
 		Assert( mapcfile != NULL );
 
@@ -1234,14 +1075,9 @@ CMultiplayRules::CMultiplayRules()
 		if ( 0 == nMapCycleTimeStamp )
 		{
 			// Map cycle file does not exist, make a list containing only the current map
-			char *szCurrentMapName = new char[MAX_PATH];
-			V_strncpy( szCurrentMapName, STRING(gpGlobals->mapname), MAX_PATH );
+			char *szCurrentMapName = new char[32];
+			Q_strncpy( szCurrentMapName, STRING(gpGlobals->mapname), 32 );
 			m_MapList.AddToTail( szCurrentMapName );
-
-			if ( mp_verbose_changelevel_spew.GetBool() && szCurrentMapName )
-			{
-				Msg( "CHANGELEVEL: No maycycle file, using current map '%s'\n", szCurrentMapName );
-			}
 		}
 		else
 		{
@@ -1282,7 +1118,7 @@ CMultiplayRules::CMultiplayRules()
 							// If the engine doesn't consider it a valid map remove it from the lists
 							Warning( "Invalid map '%s' included in map cycle file. Ignored.\n", m_MapList[i] );
 						}
-						else if ( StringHasPrefixCaseSensitive( m_MapList[i], "//" ) )
+						else if ( !Q_strncmp( m_MapList[i], "//", 2 ) )
 						{
 							bIgnore = true;
 						}
@@ -1297,30 +1133,15 @@ CMultiplayRules::CMultiplayRules()
 
 					UTIL_FreeFile( (byte *)aFileList );
 				}
-
-				// If the current map selection is in the list, set m_nMapCycleindex to the map that follows it.
-				for ( int i = 0; i < m_MapList.Count(); i++ )
-				{
-					if ( V_strcmp( STRING( gpGlobals->mapname ), m_MapList[i] ) == 0 )
-					{
-						m_nMapCycleindex = i;
-						IncrementMapCycleIndex();
-						break;
-					}
-				}
 			}
 		}
 
 		// If somehow we have no maps in the list then add the current one
 		if ( 0 == m_MapList.Count() )
 		{
-			char *szDefaultMapName = new char[MAX_PATH];
-			V_strncpy( szDefaultMapName, STRING(gpGlobals->mapname), MAX_PATH );
+			char *szDefaultMapName = new char[32];
+			Q_strncpy( szDefaultMapName, STRING(gpGlobals->mapname), 32 );
 			m_MapList.AddToTail( szDefaultMapName );
-			if ( mp_verbose_changelevel_spew.GetBool() && szDefaultMapName )
-			{
-				Msg( "CHANGELEVEL: Map list empty or failed to parse, using current map '%s'\n", szDefaultMapName );
-			}
 		}
 
 		if ( bRandom )
@@ -1334,7 +1155,7 @@ CMultiplayRules::CMultiplayRules()
 
 	void CMultiplayRules::ChangeLevel( void )
 	{
-		char szNextMap[MAX_PATH];
+		char szNextMap[32];
 
 		if ( nextlevel.GetString() && *nextlevel.GetString() && engine->IsMapValid( nextlevel.GetString() ) )
 		{
@@ -1346,22 +1167,11 @@ CMultiplayRules::CMultiplayRules()
 			IncrementMapCycleIndex();
 		}
 
-		// Apply next game mode if specified
-		const char* szGameType = nullptr;
-		const char* szGameMode = nextmode.GetString();
-		int iGameMode, iGameType;
-		if ( szGameMode && *szGameMode
-			&& g_pGameTypes->GetGameTypeFromMode( szGameMode, szGameType )
-			&& g_pGameTypes->GetGameModeAndTypeIntsFromStrings( szGameType, szGameMode, iGameType, iGameMode ) )
-		{
-			g_pGameTypes->SetGameTypeAndMode( iGameType, iGameMode );
-			Msg( "CHANGE MODE: %s\n", szGameMode );
-		}
-
 		g_fGameOver = true;
 		Msg( "CHANGE LEVEL: %s\n", szNextMap );
 		engine->ChangeLevel( szNextMap, NULL );
 	}
+
 #endif		
 
 
@@ -1419,24 +1229,6 @@ CMultiplayRules::CMultiplayRules()
 	}
 
 #ifndef CLIENT_DLL
-
-	void CMultiplayRules::SkipNextMapInCycle()
-	{
-		char szSkippedMap[MAX_PATH];
-		char szNextMap[MAX_PATH];
-
-		GetNextLevelName( szSkippedMap, sizeof( szSkippedMap ) );
-		IncrementMapCycleIndex();
-		GetNextLevelName( szNextMap, sizeof( szNextMap ) );
-
-		Msg( "Skipping: %s\tNext map: %s\n", szSkippedMap, szNextMap );
-
-		if ( nextlevel.GetString() && *nextlevel.GetString() && engine->IsMapValid( nextlevel.GetString() ) )
-		{
-			Msg( "Warning! \"nextlevel\" is set to \"%s\" and will override the next map to be played.\n", nextlevel.GetString() );
-		}
-	}
-
 	void CMultiplayRules::IncrementMapCycleIndex()
 	{
 		// Reset index if we've passed the end of the map list
@@ -1468,7 +1260,6 @@ CMultiplayRules::CMultiplayRules()
 
 			return true;
 		}
-#if 0	// disabled this in CS:GO due to exploit
 		else if ( FStrEq( pcmd, "achievement_earned" ) )
 		{
 			CBaseMultiplayerPlayer *pPlayer = static_cast<CBaseMultiplayerPlayer*>( pEdict );
@@ -1497,7 +1288,6 @@ CMultiplayRules::CMultiplayRules()
 
 			return true;
 		}
-#endif
 
 		return BaseClass::ClientCommand( pEdict, args );
 
@@ -1568,9 +1358,14 @@ CMultiplayRules::CMultiplayRules()
 					}
 
 					// Register this event in the mod-specific usermessages .cpp file if you hit this assert
-					// Gurjeets - Commented this Assert out when converting messages to protobuf. There is no instance in code
-					// of user message "VoiceSubtitle" ever being sent
-					// Assert( usermessages->LookupUserMessage( "VoiceSubtitle" ) != -1 );
+					Assert( usermessages->LookupUserMessage( "VoiceSubtitle" ) != -1 );
+
+					// Send a subtitle to anyone in the PAS
+					UserMessageBegin( filter, "VoiceSubtitle" );
+						WRITE_BYTE( pPlayer->entindex() );
+						WRITE_BYTE( iMenu );
+						WRITE_BYTE( iItem );
+					MessageEnd();
 				}
 
 				pPlayer->NoteSpokeVoiceCommand( szResponse );

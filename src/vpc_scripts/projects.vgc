@@ -1058,6 +1058,11 @@ $Project "particles"
 	"particles/particles.vpc" [$WINDOWS || $X360 || $DEDICATED || $OSX32 || $OSX64 || $LINUX || $PS3]
 }
 
+$Project "particles_server"
+{
+	"particles_server/particles_server.vpc" [$WIN64]
+}
+
 $Project "panorama"
 {
 	"panorama/panorama.vpc"	[$WIN32 || $POSIX]
@@ -1215,6 +1220,11 @@ $Project "remotebuild"
 //	"utils/remotemirror/remotemirror.vpc" [$WINDOWS]
 //}
 
+$Project "responselib"
+{
+	"responselib/responselib.vpc" [$WIN64]
+}
+
 $Project "responserules_runtime"
 {
 	"responserules/runtime/responserules_runtime.vpc" [$WINDOWS||$WIN64||$X360||$OSX32||$OSX64||$LINUX||$PS3]
@@ -1305,6 +1315,11 @@ $Project "server"
 //	"game/server/server_sob.vpc"		[($WINDOWS) && $SOB]
 //	"game/server/server_cstrike.vpc"	[($WINDOWS) && $CSTRIKE]
 	"game/server/server_cstrike15.vpc"	[($DEDICATED || $WINDOWS || $X360 || $PS3 || $OSXALL ||$POSIX))]
+}
+
+$Project "server_left4dead2"
+{
+	"game/server/server_left4dead2.vpc"	[$WIN64]
 }
 
 $Project "server_valve"
@@ -2045,7 +2060,6 @@ $Project "vsblendeditor_maya2011"
 $Project "vscript"
 {
 	"vscript/vscript.vpc"		[($WINDOWS || $X360 || $PS3 || $POSIX) && !$SOB]
-	"vscript/vscript_sob.vpc"	[($WINDOWS) && $SOB]
 }
 
 $Project "vsdmxio_maya2009"

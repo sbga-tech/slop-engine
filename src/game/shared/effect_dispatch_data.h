@@ -28,7 +28,6 @@
 
 #endif
 
-#define EFFECTDATA_SERVER_IGNOREPREDICTIONCULL 0x4
 // NOTE: These flags are specifically *not* networked; so it's placed above the max effect flag bits
 #define EFFECTDATA_NO_RECORD 0x80000000
 
@@ -58,12 +57,9 @@ public:
 	int		m_nMaterial;
 	int		m_nDamageType;
 	int		m_nHitBox;
-
-	int		m_nOtherEntIndex;
 	
 	unsigned char	m_nColor;
-
-	bool	m_bPositionsAreRelativeToEntity;
+	unsigned char	m_nEffectIndex;
 
 // Don't mess with stuff below here. DispatchEffect handles all of this.
 public:
@@ -76,7 +72,7 @@ public:
 
 		m_fFlags = 0;
 #ifdef CLIENT_DLL
-		m_hEntity = INVALID_EHANDLE;
+		m_hEntity = INVALID_EHANDLE_INDEX;
 #else
 		m_nEntIndex = 0;
 #endif
@@ -93,9 +89,7 @@ public:
 
 		m_nColor = 0;
 
-		m_nOtherEntIndex = 0;
-
-		m_bPositionsAreRelativeToEntity = false;
+		m_nEffectIndex = 0;
 	}
 
 	int GetEffectNameIndex() { return m_iEffectName; }

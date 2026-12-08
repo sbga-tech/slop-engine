@@ -6,30 +6,28 @@
 //=============================================================================//
 #include "cbase.h"
 #include "vote_controller.h"
+#include "eventlog.h"
+
 #include "shareddefs.h"
 #include "eiface.h"
+
 #include "team.h"
-#include "gameinterface.h"
-#include "cs_gamerules.h"
-#include "usermessages.h"
-
-#ifdef TF_DLL
-#include "tf/tf_gamerules.h"
-#endif
-
-#include "EventLog.h"
+#include "terrorgamerules.h"
+#include "l4d_gamestats.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 // Datatable
-IMPLEMENT_SERVERCLASS_ST( CVoteController, DT_VoteController )
-	SendPropInt( SENDINFO( m_iActiveIssueIndex ) ),
-	SendPropInt( SENDINFO( m_iOnlyTeamToVote ) ),
-	SendPropArray3( SENDINFO_ARRAY3( m_nVoteOptionCount ), SendPropInt( SENDINFO_ARRAY( m_nVoteOptionCount ), 8, SPROP_UNSIGNED ) ),
-	SendPropInt( SENDINFO( m_nPotentialVotes ) ),
-	SendPropBool( SENDINFO( m_bIsYesNoVote ) )
+IMPLEMENT_SERVERCLASS_ST(CVoteController, DT_VoteController)
+	SendPropInt( SENDINFO( m_activeIssueIndex ) ),
+	SendPropInt( SENDINFO( m_onlyTeamToVote ) ),
+
+	SendPropInt( SENDINFO( m_votesYes ) ),
+	SendPropInt( SENDINFO( m_votesNo ) ),
+	SendPropInt( SENDINFO( m_potentialVotes ) )
 END_SEND_TABLE()
+
 
 BEGIN_DATADESC( CVoteController )
 	DEFINE_THINKFUNC( VoteControllerThink ),
@@ -37,147 +35,85 @@ END_DATADESC()
 
 LINK_ENTITY_TO_CLASS( vote_controller, CVoteController );
 
-CVoteController *g_voteControllerGlobal = NULL;
-CVoteController *g_voteControllerCT = NULL;
-CVoteController *g_voteControllerT = NULL;
+CVoteController *g_voteController = NULL;
 
-ConVar sv_vote_timer_duration("sv_vote_timer_duration", "15", FCVAR_RELEASE, "How long to allow voting on an issue");
-ConVar sv_vote_command_delay("sv_vote_command_delay", "2", FCVAR_RELEASE, "How long after a vote passes until the action happens", false, 0, true, 4.5);
-ConVar sv_allow_votes("sv_allow_votes", "1", FCVAR_RELEASE, "Allow voting?");
-ConVar sv_vote_failure_timer("sv_vote_failure_timer", "300", FCVAR_RELEASE, "A vote that fails cannot be re-submitted for this long");
-ConVar sv_vote_creation_timer("sv_vote_creation_timer", "120", FCVAR_RELEASE, "How often someone can individually call a vote.");
-// default value of the sv_vote_quorum_ratio is 0.501 so on a 32 player server, you will still need 1 more than half, otherwise at 0.6, you would need 20 people to vote yes instead of 17
-ConVar sv_vote_quorum_ratio( "sv_vote_quorum_ratio", "0.501", FCVAR_RELEASE, "The minimum ratio of players needed to vote on an issue to resolve it.", true, 0.01, true, 1.0 );
-ConVar sv_vote_allow_spectators( "sv_vote_allow_spectators", "0", FCVAR_RELEASE, "Allow spectators to initiate votes?" );
-ConVar sv_vote_count_spectator_votes( "sv_vote_count_spectator_votes", "0", FCVAR_RELEASE, "Allow spectators to vote on issues?" );
-ConVar sv_vote_allow_in_warmup( "sv_vote_allow_in_warmup", "0", FCVAR_RELEASE, "Allow voting during warmup?" );
-ConVar sv_vote_disallow_kick_on_match_point( "sv_vote_disallow_kick_on_match_point", "0", FCVAR_RELEASE, "Disallow vote kicking on the match point round." );
+ConVar sv_vote_timer_duration("sv_vote_timer_duration", "15", FCVAR_DEVELOPMENTONLY, "How long to allow voting on an issue");
+ConVar sv_vote_command_delay("sv_vote_command_delay", "2", FCVAR_DEVELOPMENTONLY, "How long after a vote passes until the action happens", false, 0, true, 4.5);
+ConVar sv_allow_votes("sv_allow_votes", "1", 0, "Allow voting? (Requires mod's support first.)");
+ConVar sv_vote_failure_timer("sv_vote_failure_timer", "0", FCVAR_DEVELOPMENTONLY, "A vote that fails cannot be re-submitted for this long");
+ConVar sv_vote_creation_timer("sv_vote_creation_timer", "180", FCVAR_REPLICATED | FCVAR_CHEAT, "How often someone can individually call a vote.");
+ConVar sv_vote_show_caller("sv_vote_show_caller", "1", FCVAR_REPLICATED | FCVAR_CHEAT, "Show the name of the person that called the vote? (1: Yes, 0: No)");
+ConVar sv_vote_plr_map_limit("sv_vote_plr_map_limit", "3", FCVAR_REPLICATED | FCVAR_CHEAT, "Number of failed votes a user can call per map");
 
+extern ConVar sv_alltalk;
 
-
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
 void CommandListIssues( void )
 {
-	CBasePlayer *commandIssuer = UTIL_GetCommandClient() ;
-
-	if ( !commandIssuer )
-		return;
-
-	// list team-specific issues
-	if ( commandIssuer->GetTeamVoteController() )
-	{
-		commandIssuer->GetTeamVoteController()->ListIssues( commandIssuer );
-	}
-
-	// and always list global issues
-	if ( g_voteControllerGlobal )
-	{
-		g_voteControllerGlobal->ListIssues( commandIssuer );
-	}
-
+	CBasePlayer *commandIssuer = UTIL_GetCommandClient();
+	g_voteController->ListIssues(commandIssuer);
 }
+ConCommand ListIssues("listissues", CommandListIssues, "List all the issues that can be voted on.", 0);
 
 //-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-ConCommand ListIssues("listissues", CommandListIssues, "List all the issues that can be voted on.", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS );
-
-//-----------------------------------------------------------------------------
-// Purpose: This should eventually ask the player what team they are voting on
+// This should eventually ask the player what team they are voting on
 // to take into account different idle / spectator rules.
-//-----------------------------------------------------------------------------
 
 int GetVoterTeam( CBaseEntity *pEntity )
 {
 	if ( !pEntity )
 		return TEAM_UNASSIGNED;
 
-	CBasePlayer *pPlayer = ToBasePlayer( pEntity );
-	if ( !pPlayer )
-		return TEAM_UNASSIGNED;
+	int iTeam = pEntity->GetTeamNumber();
 
-	int iTeam = pPlayer->GetAssociatedTeamNumber( );
+#if defined( TERROR )
+
+	if ( iTeam == TEAM_SPECTATOR )
+		iTeam = TEAM_SURVIVOR;
+
+#endif
 
 	return iTeam;
-
 }
 
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-CON_COMMAND_F( callvote, "Start a vote on an issue.", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS )
+CON_COMMAND( callvote, "Start a vote on an issue." )
 {
-	if ( !g_voteControllerGlobal || !g_voteControllerCT || !g_voteControllerT )
-	{
-		DevMsg( "Vote Controllers Not Found!\n" );
-		return;
-	}
-
-	CBasePlayer *pVoteCaller = UTIL_GetCommandClient();
-	int iEntindex = 99;
-	if ( pVoteCaller )
-		iEntindex = pVoteCaller->entindex();
-
-	if ( !sv_vote_allow_spectators.GetBool() && pVoteCaller && pVoteCaller->IsSpectator() )
-	{
-		g_voteControllerGlobal->SendVoteFailedMessage( VOTE_FAILED_SPECTATOR, pVoteCaller );
-		return;
-
-	}
-
-	// Parameters
-	char szEmptyDetails[ MAX_VOTE_DETAILS_LENGTH ];
-	szEmptyDetails[ 0 ] = '\0';
-	const char *arg2 = args[ 1 ];
-	const char *arg3 = args.ArgC() >= 3 ? args[ 2 ] : szEmptyDetails;
-
-
-	CVoteController *pVoteController;
-	if ( pVoteCaller )
-	{
-		pVoteController = pVoteCaller->GetTeamVoteController();
-	}
-	else
-	{
-		pVoteController = g_voteControllerGlobal;
-	}
-
-	// If we don't have any arguments, invoke VoteSetup UI
+	Msg("Potential vote being called\n");
+	
 	if( args.ArgC() < 2 )
 	{
-		pVoteController->SetupVote( iEntindex );
-
+		CommandListIssues();// Show the usage of it
 		return;
 	}
 
-	if ( g_voteControllerGlobal->HasIssue( arg2 ) )
-	{
-		g_voteControllerGlobal->CreateVote( iEntindex, arg2, arg3 );
-	}
-	else if ( pVoteController->HasIssue( arg2 ) )
-	{
-		pVoteController->CreateVote( iEntindex, arg2, arg3 );
-	}
-	else
-	{
-		DevMsg( "Vote Issue Not Found!\n" );
+	CBasePlayer *commandIssuer = UTIL_GetCommandClient();
+
+	if( commandIssuer == NULL )
 		return;
-	}
+
+	// Brock H. - TRS - 11/01/2010
+	// Removed this since we're tracking it via the steam account in the vote controller,
+	// so people can't drop and re-join to vote spam.
+	//if( commandIssuer->GetLastHeldVoteTimer().HasStarted() && commandIssuer->GetLastHeldVoteTimer().GetElapsedTime() < sv_vote_creation_timer.GetFloat() )
+	//{
+	//	g_voteController->SendVoteFailedMessage( commandIssuer, VOTE_FAILED_RATE_EXCEEDED );
+	//	return; // You can't just spam vote calls
+	//}
+
+
+	char emptyDetails[MAX_VOTE_DETAILS_LENGTH];
+	emptyDetails[0] = '\0';
+
+	const char *arg2 = args[1];
+	const char *arg3 = args.ArgC() >= 3 ? args[2] : emptyDetails;
+	bool voteCreated = g_voteController->TryCreateVote(commandIssuer->entindex(), arg2, arg3);
+	if( voteCreated )
+		commandIssuer->GetLastHeldVoteTimer().Start();
 }
 
-
-//-----------------------------------------------------------------------------
-// Purpose:
 //-----------------------------------------------------------------------------
 CVoteController::~CVoteController()
 {
-	if ( g_voteControllerGlobal == this )	{	g_voteControllerGlobal = NULL; }
-	else if ( g_voteControllerCT == this )	{	g_voteControllerCT = NULL; }
-	else if ( g_voteControllerT == this ) 	{	g_voteControllerT = NULL; }
-
+	g_voteController = NULL;
 
 	for( int issueIndex = 0; issueIndex < m_potentialIssues.Count(); ++issueIndex )
 	{
@@ -186,33 +122,22 @@ CVoteController::~CVoteController()
 }
 
 //-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CVoteController::ResetData( void )
+void CVoteController::ResetData()
 {
-	m_iActiveIssueIndex = INVALID_ISSUE;
-
-	for ( int index = 0; index < m_nVoteOptionCount.Count(); index++ )
-	{
-		m_nVoteOptionCount.Set( index, 0 );
-	}
-
-	m_nPotentialVotes = 0;
+	m_activeIssueIndex = INVALID_ISSUE;
+	m_votesYes = 0;
+	m_votesNo = 0;
+	m_potentialVotes = 0;
 	m_acceptingVotesTimer.Invalidate();
 	m_executeCommandTimer.Invalidate();
-	m_iEntityHoldingVote = -1;
-	m_iOnlyTeamToVote = TEAM_INVALID;
-	m_bIsYesNoVote = true;
+	m_entityHoldingVote = -1;
+	m_onlyTeamToVote = TEAM_INVALID;
+	m_voteCallerSteamAccount = 0;
 
 	for( int voteIndex = 0; voteIndex < MAX_PLAYERS; ++voteIndex )
-	{
-		m_nVotesCast[voteIndex] = VOTE_UNCAST;
-	}
-	m_arrVotedUsers.RemoveAll();
+		m_votesCast[voteIndex] = VOTE_UNCAST;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose:
 //-----------------------------------------------------------------------------
 void CVoteController::Spawn( void )
 {
@@ -223,260 +148,179 @@ void CVoteController::Spawn( void )
 	SetThink( &CVoteController::VoteControllerThink );
 	SetNextThink( gpGlobals->curtime );
 
+	m_voteBlockCounter = 0;
+
+	g_voteController = this;
 }
 
 //-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-int CVoteController::UpdateTransmitState( void )
+int CVoteController::UpdateTransmitState()
 {
 	// ALWAYS transmit to all clients.
 	return SetTransmitState( FL_EDICT_ALWAYS );
 }
 
 //-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-bool CVoteController::CanTeamCastVote( int iTeam ) const
+bool CVoteController::CanTeamCastVote( int team ) const
 {
-	if ( m_iOnlyTeamToVote == TEAM_INVALID )
+	if ( m_onlyTeamToVote == TEAM_INVALID )
 		return true;
 
-	return iTeam == m_iOnlyTeamToVote;
+	return team == m_onlyTeamToVote;
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Handles menu-driven setup of Voting
-//-----------------------------------------------------------------------------
-bool CVoteController::SetupVote( int iEntIndex )
+void CVoteController::IncrementVoteBlock()
 {
-	CBasePlayer *pVoteCaller = UTIL_PlayerByIndex( iEntIndex );
-	if( !pVoteCaller )
-		return false;
+	++m_voteBlockCounter;
+}
 
-	bool bAllowVotes = sv_allow_votes.GetBool();
-	if ( bAllowVotes && m_potentialIssues.Count() )
+//-----------------------------------------------------------------------------
+void CVoteController::DecrementVoteBlock()
+{
+	--m_voteBlockCounter;
+}
+
+//-----------------------------------------------------------------------------
+void CVoteController::CancelCurrentVote()
+{
+	if( m_activeIssueIndex != INVALID_ISSUE )
 	{
-		CSingleUserRecipientFilter filter( pVoteCaller );
-		filter.MakeReliable();
-		
-		CCSUsrMsg_VoteSetup msg;
-		
-		for( int iIndex = 0; iIndex < m_potentialIssues.Count(); ++iIndex )
-		{
-			CBaseIssue *pCurrentIssue = m_potentialIssues[iIndex];
-			
-			if ( pCurrentIssue )
-			{
-				if ( pCurrentIssue->IsEnabled() )
-				{
-					msg.add_potential_issues( pCurrentIssue->GetTypeString() );
-				}
-				else
-				{
-					char szDisabledIssueStr[MAX_COMMAND_LENGTH + 12];
-					V_strcpy( szDisabledIssueStr, pCurrentIssue->GetTypeString() );
-					V_strcat( szDisabledIssueStr, " (Disabled on Server)", sizeof(szDisabledIssueStr) );
+		NotifyVoteFailed();
 
-					msg.add_potential_issues( szDisabledIssueStr );
-				}
-			}
-		}
+		m_potentialIssues[m_activeIssueIndex]->OnVoteFailed();
 
-		SendUserMessage( filter, CS_UM_VoteSetup, msg );
+		m_acceptingVotesTimer.Invalidate();
+		m_resetVoteTimer.Start( 5.0 );
 	}
-
-	return true;
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Handles console-driven setup of Voting
-//-----------------------------------------------------------------------------
-bool CVoteController::CreateVote( int iEntIndex, const char *pszTypeString, const char *pszDetailString )
+bool CVoteController::TryCreateVote(int entIndex, const char *typeString, const char *detailString)
 {
-	// Terrible Hack:  Dedicated servers pass 99 as the EntIndex
-	bool bDedicatedServer = ( iEntIndex == 99 ) ? true : false;
-
-	CBasePlayer *pVoteCaller = UTIL_PlayerByIndex( iEntIndex );
-
-	if ( !pVoteCaller && !bDedicatedServer )
-		return false;
-
 	if( !sv_allow_votes.GetBool() )
-	{
-		SendVoteFailedMessage( VOTE_FAILED_DISABLED, pVoteCaller );
+		return false;// Server disabled
 
-		return false;
+	if( m_activeIssueIndex != INVALID_ISSUE )
+		return false;// already running a vote
+
+	CBasePlayer *voteTryer = UTIL_PlayerByIndex(entIndex);
+	if( voteTryer == NULL )
+		return false;// Wait, whosezwha?
+
+	if( m_voteBlockCounter )
+	{
+		return false;  // voting is blocked
 	}
 
-	// Already running a vote?
-	if ( IsAVoteInProgress() )
-	{
-		// send a message to the user to who tried to vote that their vote failed and why
-		ClientPrint( pVoteCaller, HUD_PRINTCENTER, "#SFUI_vote_failed_vote_in_progress" );
-		return false;
-	}
+
 	
-	// Find the issue the user is asking for
-	for( int issueIndex = 0; issueIndex < m_potentialIssues.Count(); ++issueIndex )
-	{
-		CBaseIssue *pCurrentIssue = m_potentialIssues[issueIndex];
-		if ( !pCurrentIssue )
-			return false;
-		
-		if( FStrEq( pszTypeString, pCurrentIssue->GetTypeString() ) )
-		{
-			vote_create_failed_t nErrorCode = VOTE_FAILED_GENERIC;
-			int nTime = 0;
 
-			if( pCurrentIssue->CanCallVote( iEntIndex, pszTypeString, pszDetailString, nErrorCode, nTime ) )
-			{
-				// Prevent spamming commands
-#ifndef _DEBUG
-				if ( pVoteCaller && !pCurrentIssue->ShouldIgnoreCreationTimer() )
-				{
-					int nTimeLeft = sv_vote_creation_timer.GetFloat() - pVoteCaller->GetLastHeldVoteTimer().GetElapsedTime();
-					if( pVoteCaller->GetLastHeldVoteTimer().HasStarted() && nTimeLeft > 1 )
-					{
-						SendVoteFailedMessage( VOTE_FAILED_RATE_EXCEEDED, pVoteCaller, nTimeLeft );
-						return false;
-					}
-				}
+	// Brock H. - TRSD - 11/01/2010
+	// Limiting vote spam based on steam account ID. 
+#if !defined(NO_STEAM)
+
+	// fetch the account number of this player
+	int voteCallerSteamAccount = 0;
+	CTerrorPlayer *terrorPlayer = ToTerrorPlayer(voteTryer);
+	if ( terrorPlayer )
+	{
+		CSteamID steamID;
+		if ( terrorPlayer->GetSteamID(&steamID) )
+		{
+			voteCallerSteamAccount = steamID.GetAccountID();
+		}
+	}
+
+	// see if s/he can vote
+	if ( !SteamUserCanCallVote(voteCallerSteamAccount) )
+	{
+		// user can't vote
+		SendVoteFailedMessage( voteTryer, VOTE_FAILED_RATE_EXCEEDED );
+		return false;
+	}
+
+	// store it, we'll use it for tracking when the vote is completed
+	m_voteCallerSteamAccount = voteCallerSteamAccount;
+
 #endif
 
-				// if this is not an instant voting issue ( i.e. tournament pause match )
 
-				if (pCurrentIssue->GetVotesRequiredToPass() > 1 )
+
+
+	// Brock H. - TRS - 01/11/2010
+	// Send name person calling vote. 
+	// This lets us display the caller's name in the event that the caller 
+	// entity isn't available on the client. 
+	char voteCallerName[64];
+	if ( sv_vote_show_caller.GetBool() )
+	{
+		V_strncpy( voteCallerName, voteTryer->GetPlayerName(), sizeof(voteCallerName) );
+	}
+	else
+	{
+		voteCallerName[0] = 0;
+	}
+
+	
+	
+
+
+	for( int issueIndex = 0; issueIndex < m_potentialIssues.Count(); ++issueIndex )
+	{
+		CBaseIssue *currentIssue = m_potentialIssues[issueIndex];
+		if( FStrEq(typeString, currentIssue->GetTypeString()) )
+		{
+			char errorString[MAX_CREATE_ERROR_STRING];
+			errorString[0] = '\0';
+			if( currentIssue->CanCallVote(entIndex, detailString, errorString) )
+			{
+				// Create the vote
+				m_votesNo = m_votesYes = 0;
+				m_activeIssueIndex = issueIndex;
+				currentIssue->SetIssueDetails(detailString);
+				m_entityHoldingVote = entIndex;
+				if( currentIssue->IsAllyRestrictedVote() )
+					m_onlyTeamToVote = GetVoterTeam( voteTryer );
+				else
+					m_onlyTeamToVote = TEAM_INVALID;
+
+				m_potentialVotes = currentIssue->CountPotentialVoters();
+
+				m_acceptingVotesTimer.Start( sv_vote_timer_duration.GetFloat() );
+
+				CBroadcastRecipientFilter filter;
+				filter.MakeReliable();
+
+				UserMessageBegin( filter, "VoteStart" );
+					WRITE_BYTE( m_onlyTeamToVote );			// move into the filter
+					WRITE_BYTE( m_entityHoldingVote );
+					WRITE_STRING( currentIssue->GetDisplayString() );
+					WRITE_STRING( currentIssue->GetDetailsString() );
+					WRITE_STRING( voteCallerName );
+				MessageEnd();
+
+				char playerDetails[CEventLog::PLAYER_LOGINFO_SIZE];
+				TheLog()->FormatPlayer( voteTryer, playerDetails, sizeof( playerDetails ) );
+				if ( detailString && *detailString )
 				{
-					// can't call it if there's a global vote in progress.
-					if ( g_voteControllerGlobal && g_voteControllerGlobal->IsAVoteInProgress() )
-					{
-						// send a message to the user to who tried to vote that their vote failed and why
-						ClientPrint( pVoteCaller, HUD_PRINTCENTER, "#SFUI_vote_failed_vote_in_progress" );
-						return false;
-					}
-
-
-					// can't call it if this is a global vote and the other team is mid-vote.
-
-					CVoteController * pOtherTeamVoteController = g_voteControllerGlobal;
-
-					if ( pVoteCaller )
-					{
-						switch ( pVoteCaller->GetAssociatedTeamNumber() )
-						{
-							case TEAM_CT:
-								pOtherTeamVoteController = g_voteControllerT;
-								break;
-
-							case TEAM_TERRORIST:
-								pOtherTeamVoteController = g_voteControllerCT;
-								break;
-
-							default:
-								break;
-						}
-					}
-
-					if ( ( this == g_voteControllerGlobal ) && ( pOtherTeamVoteController && pOtherTeamVoteController->IsAVoteInProgress() ) )
-					{
-						// send a message to the user to who tried to vote that their vote failed and why
-						ClientPrint( pVoteCaller, HUD_PRINTCENTER, "#SFUI_vote_failed_vote_in_progress" );
-						return false;
-					}
-				}
-
-				// Establish a bunch of data on this particular issue
-				m_iEntityHoldingVote = iEntIndex;
-				pCurrentIssue->SetIssueDetails( pszDetailString );
-				m_bIsYesNoVote = pCurrentIssue->IsYesNoVote();
-				m_iActiveIssueIndex = issueIndex;
-				
-				m_iOnlyTeamToVote = TEAM_INVALID;
-				if ( !bDedicatedServer && pCurrentIssue->IsAllyRestrictedVote() )
-					m_iOnlyTeamToVote = GetVoterTeam( pVoteCaller );
-				
-				// Now get our choices
-				m_VoteOptions.RemoveAll();
-				pCurrentIssue->GetVoteOptions( m_VoteOptions );
-				int nNumVoteOptions = m_VoteOptions.Count();
-				if ( nNumVoteOptions >= 2 )
-				{
-					IGameEvent *event = gameeventmanager->CreateEvent( "vote_options" );
-					if ( event )
-					{
-						event->SetInt( "count", nNumVoteOptions );
-						for ( int iIndex = 0; iIndex < nNumVoteOptions; iIndex++ )
-						{
-							char szNumber[2];
-							Q_snprintf( szNumber, sizeof( szNumber ), "%i", iIndex + 1 );
-
-							char szOptionName[8] = "option";
-							Q_strncat( szOptionName, szNumber, sizeof( szOptionName ), COPY_ALL_CHARACTERS );
-
-							event->SetString( szOptionName, m_VoteOptions[iIndex] );
-						}
-						gameeventmanager->FireEvent( event );
-					}
+					UTIL_LogPrintf("%s called vote \"%s %s\"\n", playerDetails, typeString, detailString );
 				}
 				else
 				{
-					Assert( nNumVoteOptions >= 2 );
+					UTIL_LogPrintf("%s called vote \"%s\"\n", playerDetails, typeString );
 				}
 
-				// Get the data out to the client
-				for( int playerIndex = 1; playerIndex <= MAX_PLAYERS; ++playerIndex )
-				{
-					CBasePlayer *pPlayer = UTIL_PlayerByIndex( playerIndex );
+				TryCastVote(entIndex, "Yes");// Force vote holder to agree with the vote.
 
-					if ( pPlayer && pPlayer->GetTeamNumber() != TEAM_SPECTATOR )
-					{
-						CSingleUserRecipientFilter filter( pPlayer );					
-						filter.MakeReliable();
-						
-						CCSUsrMsg_VoteStart msg;
-						msg.set_team( m_iOnlyTeamToVote );			// move into the filter
-						msg.set_ent_idx( m_iEntityHoldingVote );
-						msg.set_vote_type( pCurrentIssue->GetVoteIssue() );
-						msg.set_disp_str( pCurrentIssue->GetDisplayString() );
-						msg.set_details_str( pCurrentIssue->GetDetailsString() );
-						msg.set_other_team_str( pCurrentIssue->GetOtherTeamDisplayString() );
-						msg.set_is_yes_no_vote( m_bIsYesNoVote );
-						SendUserMessage( filter, CS_UM_VoteStart, msg );
-					}
-				}
-
-				UTIL_LogPrintf( "Vote started \"%s %s\" from #%u %s\n",
-					pCurrentIssue->GetTypeString(),
-					pCurrentIssue->GetDetailsString(),
-					m_iEntityHoldingVote,
-					pVoteCaller ? GameLogSystem()->FormatPlayer( pVoteCaller ) : "n/a" );
-
-				m_nPotentialVotes = pCurrentIssue->CountPotentialVoters();
-				// FIX TO MAKE REMATCH ONLY
-				float flVoteDuration = CSGameRules()->IsQueuedMatchmaking() ? 45.0f : sv_vote_timer_duration.GetFloat();
-				m_acceptingVotesTimer.Start( flVoteDuration );
-				pCurrentIssue->OnVoteStarted();
-
-				// Force the vote holder to agree with a Yes/No vote
-				if ( m_bIsYesNoVote && !bDedicatedServer )
-				{
-					TryCastVote( iEntIndex, "Option1" );
-				}
-
-				if ( !bDedicatedServer )
-				{
-					pVoteCaller->GetLastHeldVoteTimer().Start();
-				}
-
+				currentIssue->OnVoteStarted();
 				return true;
 			}
 			else
 			{
-				if ( !bDedicatedServer )
-				{
-					SendVoteFailedMessage( pCurrentIssue->MakeVoteFailErrorCodeForClients( nErrorCode ), pVoteCaller, nTime );
-				}
+				// Tell them why we didn't create the vote
+				//ClientPrint( voteTryer, HUD_PRINTTALK, errorString );
+				return false;
 			}
 		}
 	}
@@ -484,298 +328,237 @@ bool CVoteController::CreateVote( int iEntIndex, const char *pszTypeString, cons
 	return false;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Sent to everyone, unless we pass a player pointer
-//-----------------------------------------------------------------------------
-void CVoteController::SendVoteFailedMessage( vote_create_failed_t nReason, CBasePlayer *pVoteCaller, int nTime )
+// for now this doesn't give a reason
+void CVoteController::SendVoteFailedMessage( CBasePlayer *pVoteCaller, vote_create_failed_t reason )
 {
-	// driller: need to merge all failure case stuff into a single path
-	if ( pVoteCaller ) 
-	{
-		CSingleUserRecipientFilter user( pVoteCaller );
-		user.MakeReliable();
+	if ( !pVoteCaller ) 
+		return;
+	
+	CSingleUserRecipientFilter user( pVoteCaller );
+	user.MakeReliable();
 
-		CCSUsrMsg_CallVoteFailed msg;
-		msg.set_reason( nReason );
-		msg.set_time( nTime );
-		SendUserMessage( user, CS_UM_CallVoteFailed, msg );
-	}
-	else
-	{
-		if ( ( m_iActiveIssueIndex != INVALID_ISSUE ) && m_potentialIssues.IsValidIndex( m_iActiveIssueIndex ) && m_potentialIssues[ m_iActiveIssueIndex ] )
-		{
-			UTIL_LogPrintf( "Vote failed \"%s %s\" \n",
-				m_potentialIssues[ m_iActiveIssueIndex ]->GetTypeString(),
-				m_potentialIssues[ m_iActiveIssueIndex ]->GetDetailsString() );
-		}
-		else
-		{
-			UTIL_LogPrintf( "Vote failed \"Unknown Reason: %d\" \n", nReason );
-			return;
-		}
-
-		CBroadcastRecipientFilter filter;
-		filter.MakeReliable();
-
-		CCSUsrMsg_VoteFailed msg;
-		msg.set_team( m_iOnlyTeamToVote );
-		msg.set_reason( nReason );
-		SendUserMessage( filter, CS_UM_VoteFailed, msg );
-	}
+	UserMessageBegin( user, "CallVoteFailed" );
+		WRITE_BYTE( reason );
+	MessageEnd();
 }
 
 //-----------------------------------------------------------------------------
-// Purpose:  Player generated a vote command.  i.e. /vote option1
-//-----------------------------------------------------------------------------
-CVoteController::TryCastVoteResult CVoteController::TryCastVote( int iEntIndex, const char *pszVoteString )
+CVoteController::TryCastVoteResult CVoteController::TryCastVote(int entIndex, const char *voteString)
 {
 	if( !sv_allow_votes.GetBool() )
 		return CAST_FAIL_SERVER_DISABLE;
 
-	if( iEntIndex > MAX_PLAYERS )
+	if( entIndex > MAX_PLAYERS )
 		return CAST_FAIL_SYSTEM_ERROR;
 
-	if( m_iActiveIssueIndex == INVALID_ISSUE )
+	if( m_activeIssueIndex == INVALID_ISSUE )
 		return CAST_FAIL_NO_ACTIVE_ISSUE;
 
 	if( m_executeCommandTimer.HasStarted() )
 		return CAST_FAIL_VOTE_CLOSED;
 
-	CBaseEntity *pVoter = UTIL_EntityByIndex( iEntIndex );
-	if ( !IsValidVoter( ToBasePlayer( pVoter ) ) )
-		return CAST_FAIL_TEAM_RESTRICTED;
-
-	if( m_potentialIssues[m_iActiveIssueIndex] && m_potentialIssues[m_iActiveIssueIndex]->IsAllyRestrictedVote() )
+	CBaseIssue *currentIssue = m_potentialIssues[m_activeIssueIndex];
+	if( currentIssue->IsAllyRestrictedVote() )
 	{
-		CBaseEntity *pVoteHolder = UTIL_EntityByIndex( m_iEntityHoldingVote );
+		CBaseEntity *voteHolder = UTIL_EntityByIndex(m_entityHoldingVote);
+		CBaseEntity *voter = UTIL_EntityByIndex(entIndex);
 
-		if( ( pVoteHolder == NULL ) || ( pVoter == NULL ) || ( GetVoterTeam( pVoteHolder ) != GetVoterTeam( pVoter ) ) )
+		if( (voteHolder == NULL) || (voter == NULL) || (GetVoterTeam(voteHolder) != GetVoterTeam(voter)) )
 		{
 			return CAST_FAIL_TEAM_RESTRICTED;
 		}
 	}
 
-	// Look for a previous vote
-	int nOldVote = VOTE_UNCAST;
-	if ( iEntIndex < MAX_PLAYERS )
-	{
-		nOldVote = m_nVotesCast[iEntIndex];
-	}
-#ifndef DEBUG
-	if( nOldVote != VOTE_UNCAST )
-	{
+	CastVote oldVote = m_votesCast[entIndex];
+
+	if( oldVote != VOTE_UNCAST )
 		return CAST_FAIL_NO_CHANGES;
-	}
-#endif // !DEBUG
 
-	// Which option are they voting for?
-	int nCurrentVote = VOTE_UNCAST;
-	if ( !StringHasPrefix( pszVoteString, "Option" ) )
-		return CAST_FAIL_SYSTEM_ERROR;
-
-	nCurrentVote = (CastVote)( atoi( pszVoteString + V_strlen( "Option" ) ) - 1 );
-
-	if ( nCurrentVote < VOTE_OPTION1 || nCurrentVote > VOTE_OPTION5 )
-		return CAST_FAIL_SYSTEM_ERROR;
-	
-	// They're changing their vote
-#ifdef DEBUG
-	if ( nOldVote != VOTE_UNCAST )
+	if( FStrEq( voteString, "Yes" ) )
 	{
-		if( nOldVote == nCurrentVote )
-		{
+		if( oldVote == VOTE_YES )
 			return CAST_FAIL_DUPLICATE;
-		}
-		VoteChoice_Decrement( nOldVote );
-	}
-#endif // DEBUG
+		if( oldVote == VOTE_NO )
+			m_votesNo--;
 
-	// With a Yes/No vote, slam anything past "No" to No
-	if ( m_potentialIssues[m_iActiveIssueIndex]->IsYesNoVote() )
-	{
-		if ( nCurrentVote > VOTE_OPTION2 )
-			nCurrentVote = VOTE_OPTION2;
-	}
-
-#ifndef DEBUG
-	if ( CBasePlayer *pBasePlayerVoter = ToBasePlayer( pVoter ) )
-	{
-		if ( uint64 uiSteamID = pBasePlayerVoter->GetSteamIDAsUInt64() )
+		IGameEvent *event = gameeventmanager->CreateEvent("vote_cast_yes");
+		if ( event )
 		{
-			if ( m_arrVotedUsers.Find( uiSteamID ) == m_arrVotedUsers.InvalidIndex() )
-			{
-				m_arrVotedUsers.AddToTail( uiSteamID );	// remember that this user already voted
-			}
-			else
-			{
-				return CAST_FAIL_NO_CHANGES;
-			}
+			event->SetInt( "team", m_onlyTeamToVote );
+			event->SetInt( "entityid", entIndex );
+			gameeventmanager->FireEvent( event );
 		}
+
+		m_votesCast[entIndex] = VOTE_YES;
+		m_votesYes++;
+		CheckForEarlyVoteClose();
+
+		CSingleUserRecipientFilter user( UTIL_PlayerByIndex(entIndex) );
+		user.MakeReliable();
+
+		UserMessageBegin( user, "VoteRegistered" );
+			WRITE_BYTE( 1 );
+		MessageEnd();
+
+		return CAST_OK;
 	}
-#endif
-
-	// Register and track this vote
-	VoteChoice_Increment( nCurrentVote );
-	m_nVotesCast[iEntIndex] = nCurrentVote;
-
-	// Tell the client-side UI
-	IGameEvent *event = gameeventmanager->CreateEvent( "vote_cast" );
-	if ( event )
+	else if( FStrEq( voteString, "No" ) )
 	{
-		event->SetInt( "vote_option", nCurrentVote );
-		event->SetInt( "team", m_iOnlyTeamToVote );
-		event->SetInt( "entityid", iEntIndex );
-		gameeventmanager->FireEvent( event );
+		if( oldVote == VOTE_NO )
+			return CAST_FAIL_DUPLICATE;
+		if( oldVote == VOTE_YES )
+			m_votesYes--;
+
+		IGameEvent *event = gameeventmanager->CreateEvent("vote_cast_no");
+		if ( event )
+		{
+			event->SetInt( "team", m_onlyTeamToVote );
+			event->SetInt( "entityid", entIndex );
+			gameeventmanager->FireEvent( event );
+		}
+
+		m_votesCast[entIndex] = VOTE_NO;
+		m_votesNo++;
+		CheckForEarlyVoteClose();
+
+		CSingleUserRecipientFilter user( UTIL_PlayerByIndex(entIndex) );
+		user.MakeReliable();
+
+		UserMessageBegin( user, "VoteRegistered" );
+			WRITE_BYTE( 0 );
+		MessageEnd();
+
+		return CAST_OK;
+	}
+	else
+	{
+		return CAST_FAIL_SYSTEM_ERROR;
 	}
 
-	UTIL_LogPrintf( "Vote cast \"%s %s\" from #%u %s option%d\n",
-		m_potentialIssues[m_iActiveIssueIndex]->GetTypeString(),
-		m_potentialIssues[m_iActiveIssueIndex]->GetDetailsString(),
-		iEntIndex,
-		pVoter ? GameLogSystem()->FormatPlayer( pVoter ) : "n/a",
-		nCurrentVote );
 
-	CheckForEarlyVoteClose();
-
-	return CAST_OK;
 }
 
 //-----------------------------------------------------------------------------
-// Purpose:  Increments the vote count for a particular vote option 
-//			 i.e. nVoteChoice = 0 might mean a Yes vote
-//-----------------------------------------------------------------------------
-void CVoteController::VoteChoice_Increment( int nVoteChoice )
+void CVoteController::VoteControllerThink()
 {
-	if ( nVoteChoice < VOTE_OPTION1 || nVoteChoice > VOTE_OPTION5 )
-		return;
-
-	int nValue = m_nVoteOptionCount.Get( nVoteChoice );
-	m_nVoteOptionCount.Set( nVoteChoice, ++nValue );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CVoteController::VoteChoice_Decrement( int nVoteChoice )
-{
-	if ( nVoteChoice < VOTE_OPTION1 || nVoteChoice > VOTE_OPTION5 )
-		return;
-
-	int nValue = m_nVoteOptionCount.Get( nVoteChoice );
-	m_nVoteOptionCount.Set( nVoteChoice, --nValue );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CVoteController::VoteControllerThink( void )
-{
-	if ( !m_potentialIssues.IsValidIndex( m_iActiveIssueIndex ) )
+	if ( !m_potentialIssues.IsValidIndex( m_activeIssueIndex ) )
 	{
 		SetNextThink( gpGlobals->curtime + 0.5f );
-
 		return;
 	}
 
-	CBaseIssue *pActiveIssue = m_potentialIssues[m_iActiveIssueIndex];
-
-	int nWinningVoteOption = GetWinningVoteOption();
-	if ( !pActiveIssue->IsYesNoVote() || nWinningVoteOption >= m_VoteOptions.Count() )
+	if( m_acceptingVotesTimer.HasStarted() && m_acceptingVotesTimer.IsElapsed() )
 	{
-		Assert( nWinningVoteOption >= 0 && nWinningVoteOption < m_VoteOptions.Count() );
-		Msg( "Trying to resolve a vote that is not a YES/NO vote, YES/NO votes aren't currently supported! \n");
-		return;
-	}
+		m_acceptingVotesTimer.Invalidate();
+		const char *pszVoteType = m_potentialIssues[m_activeIssueIndex]->GetTypeString();
+		
+		bool bSpecialVotePass = false;
+		bool bUseRawVoteCount = true;
 
-	bool bVoteHasFinished = false;
-	bool bVoteShouldBailOnNos = (pActiveIssue->GetVoteIssue() == VOTEISSUE_REMATCH);
-
-	// Vote time is up - process the result
-	if( m_acceptingVotesTimer.HasStarted() )
-	{	
-		int nNumVotesYES = m_nVoteOptionCount[VOTE_OPTION1];
-		int nNumVotesNO = m_nVoteOptionCount[VOTE_OPTION2];
-
-		//int nVoteTally = nNumVotesYES + nNumVotesNO;
-
-		bool bVotePassed = false;
-	
-		int nVotesToSucceed = pActiveIssue->GetVotesRequiredToPass();
-
-		// Have we exceeded the required ratio of Voted-vs-Abstained?
-		if ( nNumVotesYES >= nVotesToSucceed )
+		int iVoteNameLen = Q_strlen( pszVoteType );
+		bool bAllTalkVote = !Q_strncmp( pszVoteType, "ChangeAllTalk", iVoteNameLen );
+		bool bVersusLevelRestartVote = (TerrorGameRules()->IsVersusMode() && !Q_strncmp( pszVoteType, "RestartGame", iVoteNameLen ) );
+		
+		// Special vote handling for "ChangeAllTalk" since it has different voting criteria than other vote types and is also
+		// different if we're enabling/disabling the vote.
+		if ( bAllTalkVote || bVersusLevelRestartVote )
 		{
-			// bail early, we succeeded
-			bVotePassed = true;
-			bVoteHasFinished = true;
-		}
-		else if ( bVoteShouldBailOnNos && (m_nPotentialVotes - nNumVotesNO) < nVotesToSucceed )
-		{
-			// failed because too many no votes
-			SendVoteFailedMessage( pActiveIssue->MakeVoteFailErrorCodeForClients( VOTE_FAILED_YES_MUST_EXCEED_NO ) );
-			bVotePassed = false;
-			bVoteHasFinished = true;
-		}
-		else if ( m_acceptingVotesTimer.IsElapsed() )
-		{
-			// timed out, not enough people voted yes
-			SendVoteFailedMessage( pActiveIssue->MakeVoteFailErrorCodeForClients( VOTE_FAILED_QUORUM_FAILURE ) );
-			bVotePassed = false;
-			bVoteHasFinished = true;
-		}
+			bUseRawVoteCount = false;
+			// Determine the total number of possible votes per team and the number of yes votes per team.
+			// Uncast votes are considered "yes" to be consistent with other voting behaviour.
 
-		if ( bVoteHasFinished )
-		{
-			// for record-keeping
-			if ( pActiveIssue->IsYesNoVote() )
+			float survivorMaxVotes = 0, survivorVoteYes = 0, infectedMaxVotes = 0, infectedVoteYes = 0;
+			int maxVotes = ARRAYSIZE(m_votesCast);
+			for ( int hh = 0 ; hh < maxVotes ; ++hh )
 			{
-				pActiveIssue->SetYesNoVoteCount( m_nVoteOptionCount[VOTE_OPTION1],  m_nVoteOptionCount[VOTE_OPTION2], m_nPotentialVotes );
-			}
+				CTerrorPlayer *player = static_cast<CTerrorPlayer *>( UTIL_PlayerByIndex( hh ) );
 
-			m_acceptingVotesTimer.Invalidate();
-
-			if ( bVotePassed )
-			{
-				m_executeCommandTimer.Start( pActiveIssue->GetCommandDelay() );
-				m_resetVoteTimer.Start( 5.0 );
-
-				CBaseEntity *pVoteHolder = UTIL_EntityByIndex( m_iEntityHoldingVote );
-				CBasePlayer *pVoteHolderPlayer = ( pVoteHolder && pVoteHolder->IsPlayer() ) ? (CBasePlayer *)( pVoteHolder ) : NULL;
-				if( pVoteHolderPlayer )
+				// Filter out any invalid non-human connected players
+				if ( !player || FNullEnt( player->edict() ) || !player->IsPlayer() || !player->IsConnected() || player->IsBot() )
+					continue;
+				
+				// Update the active player cnt and vote cnt for the respective teams
+				if ( player->GetTeamNumber() == TEAM_SURVIVOR )
 				{
-					pVoteHolderPlayer->GetLastHeldVoteTimer().Invalidate();	// You can go ahead and make a new vote since yours passed.
+					++survivorMaxVotes;
+					if ( m_votesCast[hh] != VOTE_NO )
+					{
+						++survivorVoteYes;
+					}
 				}
-
-				UTIL_LogPrintf("Vote succeeded \"%s %s\" from #%u %s\n",
-					pActiveIssue->GetTypeString(),
-					pActiveIssue->GetDetailsString(),
-					m_iEntityHoldingVote,
-					pVoteHolderPlayer ? GameLogSystem()->FormatPlayer( pVoteHolderPlayer ) : "n/a" );
-
-				CBroadcastRecipientFilter filter;
-				filter.MakeReliable();
-
-				CCSUsrMsg_VotePass msg;
-				msg.set_team( m_iOnlyTeamToVote );
-				msg.set_vote_type( pActiveIssue->GetVoteIssue() );
-				msg.set_disp_str( pActiveIssue->GetVotePassedString() );
-				msg.set_details_str( pActiveIssue->GetDetailsString() );
-				SendUserMessage( filter, CS_UM_VotePass, msg );
+				else if ( player->GetTeamNumber() == TEAM_ZOMBIE )
+				{
+					++infectedMaxVotes;
+					if ( m_votesCast[hh] != VOTE_NO )
+					{
+						++infectedVoteYes;
+					}
+				}
 			}
-			else
+
+			// If we have a majority of votes
+			bool bHasSurvivorMajorityVoteYes = ( survivorVoteYes > (survivorMaxVotes *.5f) );
+			bool bHasInfectedMajorityVoteYes = ( infectedVoteYes > (infectedMaxVotes *.5f) );
+			
+			if ( bVersusLevelRestartVote )
 			{
-				pActiveIssue->OnVoteFailed();
-				m_resetVoteTimer.Start( 5.0 );
+				bSpecialVotePass = (bHasSurvivorMajorityVoteYes && bHasInfectedMajorityVoteYes);
 			}
+			else if ( bAllTalkVote )
+			{
+				// If we are disabling sv_alltalk, then we need one team to have simple majority.
+				// If we are enabling sv_alltalk, then we need both teams to independently have simple majority.
+				bSpecialVotePass = sv_alltalk.GetBool() ? (bHasSurvivorMajorityVoteYes || bHasInfectedMajorityVoteYes) : (bHasSurvivorMajorityVoteYes && bHasInfectedMajorityVoteYes);
+			}
+		}
+		if( (m_votesYes > m_votesNo && bUseRawVoteCount) || bSpecialVotePass )
+		{
+			RecordVoteCallerHistory( true );
+
+			// Vote passed
+			UTIL_LogPrintf("Vote succeeded \"%s %s\"\n",
+				m_potentialIssues[m_activeIssueIndex]->GetTypeString(),
+				m_potentialIssues[m_activeIssueIndex]->GetDetailsString() );
+
+			m_executeCommandTimer.Start(sv_vote_command_delay.GetFloat());
+			m_potentialIssues[m_activeIssueIndex]->OnVotePassed();
+
+			CBroadcastRecipientFilter filter;
+			filter.MakeReliable();
+
+			UserMessageBegin( filter, "VotePass" );
+				WRITE_BYTE( m_onlyTeamToVote );
+				WRITE_STRING( m_potentialIssues[m_activeIssueIndex]->GetVotePassedString() );
+				WRITE_STRING( m_potentialIssues[m_activeIssueIndex]->GetDetailsString() );
+			MessageEnd();
+
+			CBaseEntity *voteHolder = UTIL_EntityByIndex(m_entityHoldingVote);
+			CBasePlayer *voteHolderPlayer = ( voteHolder && voteHolder->IsPlayer() ) ? (CBasePlayer *)(voteHolder) : NULL;
+			if( voteHolderPlayer )
+			{
+				voteHolderPlayer->GetLastHeldVoteTimer().Invalidate();// You can go ahead and make a new vote since yours passed.
+			}
+
+			m_resetVoteTimer.Start( 5.0 );
+
+			CL4D_GameStats.HandleVotePassed( m_potentialIssues[m_activeIssueIndex]->GetVotePassedString() );
+		}
+		else
+		{
+			RecordVoteCallerHistory( false );
+			NotifyVoteFailed();
+
+			m_potentialIssues[m_activeIssueIndex]->OnVoteFailed();
+
+			m_resetVoteTimer.Start( 5.0 );
 		}
 	}
 
-	// Vote passed - execute the command
 	if( m_executeCommandTimer.HasStarted() && m_executeCommandTimer.IsElapsed() )
 	{
-
+		// Vote had already passed, and now is the time to execute the command
 		m_executeCommandTimer.Invalidate();
-		m_potentialIssues[m_iActiveIssueIndex]->ExecuteCommand();
+		m_potentialIssues[m_activeIssueIndex]->ExecuteCommand();
 	}
 
 	if ( m_resetVoteTimer.HasStarted() && m_resetVoteTimer.IsElapsed() )
@@ -784,510 +567,327 @@ void CVoteController::VoteControllerThink( void )
 		m_resetVoteTimer.Invalidate();
 	}
 
-	SetNextThink( gpGlobals->curtime + 0.1f );
+	SetNextThink( gpGlobals->curtime + 0.5f );
+
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: End the vote early if everyone's voted
-//-----------------------------------------------------------------------------
-void CVoteController::CheckForEarlyVoteClose( void )
+void CVoteController::RecordVoteCallerHistory(const bool voteResult)
 {
-	int nVoteTally = 0;
-	for ( int index = 0; index < MAX_VOTE_OPTIONS; index++ )
+	if ( 0 == m_voteCallerSteamAccount )	// no steam ID? Nothing to do here. 
+		return;
+
+	CallerRecord *pRecord = NULL;
+
+	for ( int i = 0; i < m_callerRecords.Count(); ++i )
 	{
-		nVoteTally += m_nVoteOptionCount.Get( index );
+		if ( m_callerRecords[i].m_voteCallerSteamAccount == m_voteCallerSteamAccount )
+		{
+			pRecord = &m_callerRecords[i];
+			break;
+		}
 	}
 
-	if( nVoteTally >= m_nPotentialVotes )
+	if ( NULL == pRecord )
 	{
-		m_acceptingVotesTimer.Start( 0 );	// Run the timer out right now
+		const int idx = m_callerRecords.AddToTail();
+		pRecord = &m_callerRecords[idx];
+
+		pRecord->m_voteCallerSteamAccount = m_voteCallerSteamAccount;
+		pRecord->m_passedThisMap = 0;
+		pRecord->m_failedThisMap = 0;
+	}
+
+
+	pRecord->m_lastCallTime = gpGlobals->realtime;
+	pRecord->m_passedThisMap += (voteResult == true);
+	pRecord->m_failedThisMap += (voteResult == false);
+	pRecord->m_lastIssueIndex = m_activeIssueIndex;
+	pRecord->m_lastVoteResult = voteResult;
+
+}
+
+//-----------------------------------------------------------------------------
+bool CVoteController::SteamUserCanCallVote(const int voteCallerSteamAccount)
+{
+	if ( 0 == voteCallerSteamAccount )	// no steam info?
+		return true;					// just allow for now... 
+
+	for ( int i = 0; i < m_callerRecords.Count(); ++i )
+	{
+		const CallerRecord &record = m_callerRecords[i];
+		
+		if ( record.m_voteCallerSteamAccount != voteCallerSteamAccount )
+			continue;
+
+		const float elapsed = gpGlobals->realtime - record.m_lastCallTime;
+		if ( elapsed < sv_vote_creation_timer.GetFloat() )	// too soon?
+		{
+			return false;
+		}
+
+		// Person has called too many failed votes?
+		if ( record.m_failedThisMap >= sv_vote_plr_map_limit.GetInt() )
+		{
+			// put a sock in it
+			return false;
+		}
+
+	}
+
+	return true;
+}
+
+//-----------------------------------------------------------------------------
+void CVoteController::NotifyVoteFailed( void )
+{
+	// Vote failed
+	UTIL_LogPrintf("Vote failed \"%s %s\"\n",
+		m_potentialIssues[m_activeIssueIndex]->GetTypeString(),
+		m_potentialIssues[m_activeIssueIndex]->GetDetailsString() );
+
+	CBroadcastRecipientFilter filter;
+	filter.MakeReliable();
+
+	UserMessageBegin( filter, "VoteFail" );
+		WRITE_BYTE( m_onlyTeamToVote );			// move into the filter
+	MessageEnd();
+}
+
+//-----------------------------------------------------------------------------
+void CVoteController::CheckForEarlyVoteClose()
+{
+	// If everybody has voted, and no required voter has been held up for any reason, then end it early.
+	if( ( m_votesNo + m_votesYes ) >= m_potentialVotes )
+	{
+		m_acceptingVotesTimer.Start(0);// Run the timer out right now
 	}
 }
 
-#define SV_VOTE_IGNORE_BOTS true
-
 //-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-bool CVoteController::IsValidVoter( CBasePlayer *pWhom )
+bool CVoteController::IsValidVoter( CBasePlayer *whom )
 {
-	if ( pWhom == NULL )
+	if( whom == NULL )
 		return false;
-
-	if ( !pWhom->IsConnected() )
+	if( !whom->IsConnected() )
 		return false;
-
-	if ( !sv_vote_allow_spectators.GetBool() || !sv_vote_count_spectator_votes.GetBool() )
-	{
-		if ( pWhom->GetTeamNumber() != TEAM_TERRORIST && pWhom->GetTeamNumber() != TEAM_CT )
-			return false;
-	}
-
-	if ( SV_VOTE_IGNORE_BOTS )  // Don't want to do this check for debug builds (so we can test with bots)
-	{
-		if ( pWhom->IsBot() )
-			return false;
-
-		if ( pWhom->IsFakeClient() )
-			return false;
-	}
-
-	if ( pWhom->IsHLTV() )
-		return false;
-
-	if ( pWhom->IsReplay() )
+	if( whom->IsBot() )
 		return false;
 
 	return true;
 }
 
 //-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CVoteController::RegisterIssue( CBaseIssue *pszNewIssue )
+void CVoteController::RegisterIssue(CBaseIssue *newIssue)
 {
-	m_potentialIssues.AddToTail( pszNewIssue );
+	m_potentialIssues.AddToTail(newIssue);
 }
 
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CVoteController::ListIssues( CBasePlayer *pForWhom )
+void CVoteController::ListIssues(CBasePlayer *forWhom)
 {
 	if( !sv_allow_votes.GetBool() )
 		return;
 
-	ClientPrint( pForWhom, HUD_PRINTCONSOLE, "---Vote commands---\n" );
+	ClientPrint(forWhom, HUD_PRINTCONSOLE, "---Vote commands---\n");
 
 	for( int issueIndex = 0; issueIndex < m_potentialIssues.Count(); ++issueIndex )
 	{
-		CBaseIssue *pCurrentIssue = m_potentialIssues[issueIndex];
-		pCurrentIssue->ListIssueDetails( pForWhom );
+		CBaseIssue *currentIssue = m_potentialIssues[issueIndex];
+		currentIssue->ListIssueDetails(forWhom);
 	}
-	ClientPrint( pForWhom, HUD_PRINTCONSOLE, "--- End Vote commands---\n" );
+	ClientPrint(forWhom, HUD_PRINTCONSOLE, "--- End Vote commands---\n");
 }
 
 //-----------------------------------------------------------------------------
-// Purpose:
 //-----------------------------------------------------------------------------
-int CVoteController::GetWinningVoteOption( void )
+//-----------------------------------------------------------------------------
+
+//-----------------------------------------------------------------------------
+CBaseIssue::CBaseIssue(const char *typeString)
 {
-	if ( m_potentialIssues[m_iActiveIssueIndex]->IsYesNoVote() )
-	{
-		return ( m_nVoteOptionCount[VOTE_OPTION1] > m_nVoteOptionCount[VOTE_OPTION2] ) ? VOTE_OPTION1 : VOTE_OPTION2;
-	}
-	else
-	{
-		CUtlVector <int> pVoteCounts;
+	Q_strcpy(m_typeString, typeString);
 
-		// Which option had the most votes?
-		// driller:  Need to handle ties
-		int nHighest = m_nVoteOptionCount[0];
-		for ( int iIndex = 0; iIndex < m_nVoteOptionCount.Count(); iIndex ++ )
-		{
-			nHighest = ( ( nHighest < m_nVoteOptionCount[iIndex] ) ? m_nVoteOptionCount[iIndex] : nHighest );
-			pVoteCounts.AddToTail( m_nVoteOptionCount[iIndex] );
-		}
-		
-		m_nHighestCountIndex = -1;
-		for ( int iIndex = 0; iIndex < m_nVoteOptionCount.Count(); iIndex++ )
-		{
-			if ( m_nVoteOptionCount[iIndex] == nHighest )
-			{
-				m_nHighestCountIndex = iIndex;
-				// henryg: break on first match, not last. this avoids a crash
-				// if we are all tied at zero and we pick something beyond the
-				// last vote option. this code really ought to ignore attempts
-				// to tally votes for options beyond the last valid one!
-				break;
-			}
-		}
-
-		return m_nHighestCountIndex;
-	}
-
-	return -1;
+	ASSERT(g_voteController);
+	g_voteController->RegisterIssue(this);
 }
 
-bool CVoteController::HasIssue( const char *pszIssue )
-{
-	for ( int issueIndex = 0; issueIndex < m_potentialIssues.Count( ); ++issueIndex )
-	{
-		CBaseIssue *pCurrentIssue = m_potentialIssues[ issueIndex ];
-		if ( !pCurrentIssue )
-			return false;
-
-		if ( FStrEq( pszIssue, pCurrentIssue->GetTypeString( ) ) )
-			return true;
-	}
-
-	return false;
-}
-
-void CVoteController::EndVoteImmediately( void )
-{
-	if ( !IsAVoteInProgress( ) )
-		return;
-
-	CBaseIssue *pActiveIssue = m_potentialIssues[ m_iActiveIssueIndex ];
-
-	// for record-keeping
-	if ( pActiveIssue->IsYesNoVote( ) )
-	{
-		pActiveIssue->SetYesNoVoteCount( m_nVoteOptionCount[ VOTE_OPTION1 ], m_nVoteOptionCount[ VOTE_OPTION2 ], m_nPotentialVotes );
-	}
-
-	SendVoteFailedMessage( pActiveIssue->MakeVoteFailErrorCodeForClients( VOTE_FAILED_QUORUM_FAILURE ) );
-	pActiveIssue->OnVoteFailed( );
-	m_resetVoteTimer.Start( 5.0 );
-
-	m_acceptingVotesTimer.Invalidate( );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: BaseIssue
-//-----------------------------------------------------------------------------
-CBaseIssue::CBaseIssue( const char *pszTypeString, CVoteController *pVoteController )
-{
-	V_strcpy_safe( m_szTypeString, pszTypeString );
-
-	m_iNumYesVotes = 0;
-	m_iNumNoVotes = 0;
-	m_iNumPotentialVotes = 0;
-
-	m_pVoteController = pVoteController;
-
-	ASSERT( pVoteController );
-	if ( pVoteController )
-	{
-		pVoteController->RegisterIssue( this );
-		
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
 CBaseIssue::~CBaseIssue()
 {
-	for ( int index = 0; index < m_FailedVotes.Count(); index++ )
+	/*
+	for( int failedIndex = 0; failedIndex < m_failedVoteDetails.Count(); ++failedIndex )
 	{
-		FailedVote *pFailedVote = m_FailedVotes[index];
-		delete pFailedVote;
+		FailedVote *currentFailure = m_failedVoteDetails[failedIndex];
+		delete currentFailure;
 	}
+	*/
 }
 
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-const char *CBaseIssue::GetTypeString( void )
+const char *CBaseIssue::GetTypeString()
 {
-	return m_szTypeString;
+	return m_typeString;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-const char *CBaseIssue::GetDetailsString( void )
+const char *CBaseIssue::GetDetailsString()
 {
-	return m_szDetailsString;
+	return m_detailsString;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CBaseIssue::SetIssueDetails( const char *pszDetails )
+void CBaseIssue::SetIssueDetails(const char *details)
 {
-	V_strcpy_safe( m_szDetailsString, pszDetails );
+	Q_strcpy(m_detailsString, details);
 }
 
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-bool CBaseIssue::IsAllyRestrictedVote( void )
+bool CBaseIssue::IsAllyRestrictedVote()
 {
 	return false;
 }
 
-int CBaseIssue::GetVotesRequiredToPass( void )
+const char *CBaseIssue::GetVotePassedString()
 {
-	// TODO: to reduce risk of new bugs, this logic was preserved as-is from VoteControllerThink. But it can/should be cleaned up for legibility.
-	int nPotentialVoters = CountPotentialVoters();
+	return "unknown vote passed.";
+}
+
+void CBaseIssue::OnVotePassed()
+{
+}
+
+void CBaseIssue::OnVoteFailed()
+{
+	/*
+	const float now = gpGlobals->curtime;
 	
-	// BUGBUG: disconnecting/reconnecting players during the vote can affect the final tally, so we will use the larger number here:
-	if ( m_pVoteController && ( m_pVoteController->GetPotentialVotes( ) > nPotentialVoters ) )
-		nPotentialVoters = m_pVoteController->GetPotentialVotes( );
-
-	int nVotesToSucceed = 0;
-
-	if ( CSGameRules() && CSGameRules()->IsQueuedMatchmaking() 
-		 && CSGameRules()->IsPlayingAnyCompetitiveStrictRuleset() && !IsAllyRestrictedVote() )
-	{	// in queued matchmaking must have 100% voting to succeed (unless kick vote)
-		nVotesToSucceed = CSGameRules()->m_numQueuedMatchmakingAccounts;
-	}
-	// Unanimous votes require all attending humans (which might be less than 10 players)
-	else if ( IsUnanimousVoteToPass() )
+	for( int failedIndex = 0; failedIndex < m_failedVoteDetails.Count(); ++failedIndex )
 	{
-		nVotesToSucceed = MAX( 1, nPotentialVoters );
-	}
-	else
-	{
-		float flnVotesToSucceed = ( CSGameRules() && CSGameRules()->IsPlayingAnyCompetitiveStrictRuleset() ) ? MAX( 1, nPotentialVoters - 1 ) : ( ( float )nPotentialVoters * sv_vote_quorum_ratio.GetFloat() );
-		nVotesToSucceed = ceil( flnVotesToSucceed );
-	}
-
-	return nVotesToSucceed;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-const char *CBaseIssue::GetVotePassedString( void )
-{
-	return "Unknown vote passed.";
-}
-
-float CBaseIssue::GetFailedVoteLockOutTime( void )
-{
-	return sv_vote_failure_timer.GetFloat();
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:  Store failures to prevent vote spam
-//-----------------------------------------------------------------------------
-void CBaseIssue::OnVoteFailed( void )
-{
-	// Check for an existing match
-	for ( int index = 0; index < m_FailedVotes.Count(); index++ )
-	{
-		FailedVote *pFailedVote = m_FailedVotes[index];
-		if ( Q_strncmp( pFailedVote->szFailedVoteParameter, GetDetailsString(), Q_ARRAYSIZE( pFailedVote->szFailedVoteParameter ) - 1 ) == 0 )
+		FailedVote *currentFailure = m_failedVoteDetails[failedIndex];
+		if( now > currentFailure->m_surpressVotesUntilTime )
 		{
-			pFailedVote->flLockoutTime = gpGlobals->curtime + GetFailedVoteLockOutTime();
-
+			// Reuse this one
+			currentFailure->m_surpressVotesUntilTime = now + sv_vote_failure_timer.GetFloat();
+			Q_strcpy(currentFailure->m_failureDetails, m_detailsString);
 			return;
 		}
 	}
 
-	// Need to create a new one
-	FailedVote *pNewFailedVote = new FailedVote;
-	int iIndex = m_FailedVotes.AddToTail( pNewFailedVote );
-	V_strcpy_safe( m_FailedVotes[iIndex]->szFailedVoteCommand, GetTypeString() );
-	V_strcpy_safe( m_FailedVotes[iIndex]->szFailedVoteParameter, GetDetailsString() );
-	m_FailedVotes[iIndex]->flLockoutTime = gpGlobals->curtime + GetFailedVoteLockOutTime();
+	// Need a new entry
+	FailedVote *newFailure = new FailedVote;
+	m_failedVoteDetails.AddToTail(newFailure);
+	newFailure->m_surpressVotesUntilTime = now + sv_vote_failure_timer.GetFloat();
+	Q_strcpy(newFailure->m_failureDetails, m_detailsString);
+	*/
 }
 
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-bool CBaseIssue::CanTeamCallVote( int iTeam ) const
+bool CBaseIssue::CanTeamCallVote( int team ) const
 {
 	return true;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-bool CBaseIssue::CanCallVote( int iEntIndex, const char *pszCommand, const char *pszDetails, vote_create_failed_t &nFailCode, int &nTime )
+bool CBaseIssue::CanCallVote(int entIndex, const char *details, char errorString[MAX_CREATE_ERROR_STRING])
 {
-	// Automated server vote - don't bother testing against it
-	if ( iEntIndex == 99 )
-		return true;
-
-	// Bogus player
-	if( iEntIndex == -1 )
+	if( entIndex == -1 )
 		return false;
 
-#ifdef TF_DLL
-	if ( TFGameRules() && TFGameRules()->IsInWaitingForPlayers() && !TFGameRules()->IsInTournamentMode() )
+	CBaseEntity *voteCaller = UTIL_EntityByIndex(entIndex);
+	if( voteCaller && !CanTeamCallVote( GetVoterTeam(voteCaller) ) )
 	{
-		nFailCode = VOTE_FAILED_WAITINGFORPLAYERS;
-		return false;
-	}
-#endif // TF_DLL
-
-	if ( !sv_vote_allow_in_warmup.GetBool() && CSGameRules() && CSGameRules()->IsWarmupPeriod() && !IsEnabledDuringWarmup() )
-	{
-		nFailCode = VOTE_FAILED_WAITINGFORPLAYERS;
-		return false;
-	}
-
-	CBaseEntity *pVoteCaller = UTIL_EntityByIndex( iEntIndex );
-	if( pVoteCaller && !CanTeamCallVote( GetVoterTeam( pVoteCaller ) ) )
-	{
-		nFailCode = VOTE_FAILED_TEAM_CANT_CALL;
-		return false;
-	}
-
-	if ( IsVoteCallExclusiveToSpectators( ) )
-	{
-		CBasePlayer *pVoteCallerPlayer = ToBasePlayer( pVoteCaller );
-
-		if ( !pVoteCallerPlayer || !pVoteCallerPlayer->IsSpectator( ) )
+		CTeam *team = voteCaller->GetTeam();
+		if ( team )
 		{
-			nFailCode = VOTE_FAILED_TEAM_CANT_CALL;
-			return false;
+			V_snprintf( errorString, MAX_CREATE_ERROR_STRING, "The %s team cannot call this vote.", team->GetName() );
 		}
-	}
-
-	// Only few votes are actually allowed in queue matchmaking mode
-	if ( CSGameRules() && CSGameRules()->IsQueuedMatchmaking() && !IsEnabledInQueuedMatchmaking() )
-	{
-		nFailCode = VOTE_FAILED_ISSUE_DISABLED;
-		return false;
-	}
-
-	// Disable all voting after rematch vote is initiated at the end of the match
-	if ( CSGameRules() && CSGameRules()->IsQueuedMatchmaking() && ( CSGameRules()->m_eQueuedMatchmakingRematchState >= CSGameRules()->k_EQueuedMatchmakingRematchState_VoteToRematchInProgress ) )
-	{
-		nFailCode = VOTE_FAILED_ISSUE_DISABLED;
-		return false;
-	}
-
-	// don't let kick votes happen on match point or last round
-	if ( CSGameRules() && (CSGameRules()->IsQueuedMatchmaking() || sv_vote_disallow_kick_on_match_point.GetBool()) && 
-		 CSGameRules()->IsLastRoundOfMatch() && CSGameRules()->IsMatchPoint() && FStrEq( VOTEISSUE_NAME_KICK, pszCommand ) )
-	{
-		nFailCode = VOTE_FAILED_ISSUE_DISABLED;
-		return false;
-	}
-
-	// Did this fail recently?
-	for( int iIndex = 0; iIndex < m_FailedVotes.Count(); iIndex++ )
-	{
-		FailedVote *pCurrentFailure = m_FailedVotes[iIndex];
-		int nTimeRemaining = pCurrentFailure->flLockoutTime - gpGlobals->curtime;
-		bool bFailed = false;
-
-		if ( nTimeRemaining > 1 )
+		else
 		{
-			if ( Q_strlen( pCurrentFailure->szFailedVoteCommand ) > 0 && FStrEq( pCurrentFailure->szFailedVoteCommand, pszCommand ) )
-			{
-				// If this issue requires a parameter, see if we're voting for the same one again (i.e. changelevel ctf_2fort)
-				if ( Q_strlen( pCurrentFailure->szFailedVoteParameter ) > 0 && FStrEq( pCurrentFailure->szFailedVoteParameter, pszDetails ) )
-				{
-					bFailed = true;
-					if ( FStrEq( VOTEISSUE_NAME_CHANGELEVEL, pszCommand ) )
-					{
-						nFailCode = VOTE_FAILED_FAILED_RECENT_CHANGEMAP;	
-					}
-					else if ( FStrEq( VOTEISSUE_NAME_KICK, pszCommand ) )
-					{
-						nFailCode = VOTE_FAILED_FAILED_RECENT_KICK;	
-					}
-					else
-					{
-						nFailCode = VOTE_FAILED_FAILED_RECENTLY;	
-					}
-				}
-				else
-				{
-					if ( FStrEq( VOTEISSUE_NAME_SWAPTEAMS, pszCommand ) )
-					{
-						nFailCode = VOTE_FAILED_FAILED_RECENT_SWAPTEAMS;	
-						bFailed = true;
-					}
-					else if ( FStrEq( VOTEISSUE_NAME_SCRAMBLE, pszCommand ) )
-					{
-						nFailCode = VOTE_FAILED_FAILED_RECENT_SCRAMBLETEAMS;	
-						bFailed = true;
-					}
-					else if ( FStrEq( VOTEISSUE_NAME_RESTARTGAME, pszCommand ) )
-					{
-						nFailCode = VOTE_FAILED_FAILED_RECENT_RESTART;	
-						bFailed = true;
-					}
-				}
-			}
-			// Otherwise we have a parameter-less vote, so just check the lockout timer (i.e. restartgame)
-			else
-			{
-				bFailed = true;
-				nFailCode = VOTE_FAILED_FAILED_RECENTLY;	
-			}
+			Q_strncpy(errorString, "Your team cannot call this vote.", MAX_CREATE_ERROR_STRING);
 		}
-
-		if ( bFailed )
-		{	
-			nTime = nTimeRemaining;
-			return false;
-		}
+		return false;
 	}
+
+//	float now = gpGlobals->curtime;
+	/*
+	for( int failedIndex = 0; failedIndex < m_failedVoteDetails.Count(); ++failedIndex )
+		{
+			FailedVote *currentFailure = m_failedVoteDetails[failedIndex];
+			if( now < currentFailure->m_surpressVotesUntilTime  &&  FStrEq(currentFailure->m_failureDetails, details) )
+			{
+				Q_strncpy(errorString, "That vote has failed recently.", MAX_CREATE_ERROR_STRING);
+				return false;
+			}
+		}*/
+	
+
+
+
 
 	return true;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
 int CBaseIssue::CountPotentialVoters( void )
 {
-	int nTotalPlayers = 0;
+	int totalPlayers = 0;
 
 	for( int playerIndex = 1; playerIndex <= MAX_PLAYERS; ++playerIndex )
 	{
-		CBasePlayer *pPlayer = UTIL_PlayerByIndex( playerIndex );
-		if ( m_pVoteController && m_pVoteController->IsValidVoter( pPlayer ) )
+		CBasePlayer *currentPlayer = UTIL_PlayerByIndex( playerIndex );
+		if( g_voteController->IsValidVoter(currentPlayer) )
 		{
-			if ( m_pVoteController->CanTeamCastVote( GetVoterTeam( pPlayer ) ) )
+			if ( g_voteController->CanTeamCastVote( GetVoterTeam(currentPlayer) ) )
 			{
-				nTotalPlayers++;
+				totalPlayers++;
 			}
 		}
 	}
 
-	return nTotalPlayers;
+	return totalPlayers;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-int CBaseIssue::GetNumberVoteOptions( void )
-{
-	return 2;  // The default issue is Yes/No (so 2), but it can be anywhere between 1 and MAX_VOTE_COUNT
-}
+//---------------------------------------------------------------------------
+//---------------------------------------------------------------------------
 
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-bool CBaseIssue::IsYesNoVote( void )
-{
-	return true;  // Default
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CBaseIssue::SetYesNoVoteCount( int iNumYesVotes, int iNumNoVotes, int iNumPotentialVotes )
-{
-	m_iNumYesVotes = iNumYesVotes;
-	m_iNumNoVotes = iNumNoVotes;
-	m_iNumPotentialVotes = iNumPotentialVotes;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
 void CBaseIssue::ListStandardNoArgCommand( CBasePlayer *forWhom, const char *issueString )
 {
-	char szBuffer[MAX_COMMAND_LENGTH];
-	Q_snprintf( szBuffer, MAX_COMMAND_LENGTH, "callvote %s\n", issueString );
-	ClientPrint( forWhom, HUD_PRINTCONSOLE, szBuffer );
+	ClientPrint(forWhom, HUD_PRINTCONSOLE, "callvote %s1\n", issueString);
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-bool CBaseIssue::GetVoteOptions( CUtlVector <const char*> &vecNames )
+void CBaseIssue::ListStandardOnCommand( CBasePlayer *forWhom, const char *issueString )
 {
-	// The default vote issue is a Yes/No vote
-	vecNames.AddToHead( "Yes" );
-	vecNames.AddToTail( "No" );
-
-	return true;
+	ClientPrint(forWhom, HUD_PRINTCONSOLE, "callvote %s1 On\n", issueString);
 }
 
-float CBaseIssue::GetCommandDelay( void )
+void CBaseIssue::ListStandardOffCommand( CBasePlayer *forWhom, const char *issueString )
 {
-	return sv_vote_command_delay.GetFloat();
+	ClientPrint(forWhom, HUD_PRINTCONSOLE, "callvote %s1 Off\n", issueString);
 }
+
+void CBaseIssue::ListStandardPlayerNameCommand( CBasePlayer *forWhom, const char *issueString )
+{
+	int playerIndex = 1;
+	CBasePlayer *currentPlayer = NULL;
+	while( playerIndex <= MAX_PLAYERS )
+	{
+		currentPlayer = UTIL_PlayerByIndex(playerIndex);
+		if( currentPlayer && !currentPlayer->IsBot() )
+		{
+			ClientPrint(forWhom, HUD_PRINTCONSOLE, "callvote %s1 %s2\n", issueString, currentPlayer->GetPlayerName());
+		}
+
+		playerIndex++;
+	}
+}
+
+void CBaseIssue::ListStandardMapNameCommand( CBasePlayer *forWhom, const char *issueString )
+{
+	// I am displeased that you cannot seem to get a list of valid maps from the server.  All of the required data and
+	// methods are static to engine's host_listmaps.  So I can only put the basic command in the display, 
+	// and force people to type in the map name themselves.
+	ClientPrint(forWhom, HUD_PRINTCONSOLE, "callvote %s1 *mapname*\n", issueString );
+}
+
+void CBaseIssue::ListStandardIntCommand( CBasePlayer *forWhom, const char *issueString, int start, int stop )
+{
+	for( int loopIndex = start; loopIndex <= stop; ++loopIndex )
+	{
+		char buffer[MAX_COMMAND_LENGTH];
+		Q_snprintf(buffer, MAX_COMMAND_LENGTH, "callvote %s %d\n", issueString, loopIndex );
+		ClientPrint(forWhom, HUD_PRINTCONSOLE, buffer );
+	}
+}
+

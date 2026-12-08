@@ -14,6 +14,7 @@
 #include "sheetsimulator.h"
 #include "edict.h"
 #include "collisionutils.h"
+#include <assert.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -87,7 +88,7 @@ void CSheetSimulator::AddSpring( int p1, int p2, float restLength )
 
 void CSheetSimulator::AddFixedPointSpring( int fixedPoint, int p, float restLength )
 {
-	Assert( fixedPoint < m_FixedPointCount );
+	assert( fixedPoint < m_FixedPointCount );
 	int spring = m_Springs.AddToTail();
 	m_Springs[spring].m_Particle1 = p;
 	m_Springs[spring].m_Particle2 = -(fixedPoint+1);
@@ -224,7 +225,7 @@ const Vector& CSheetSimulator::GetPoint( int i ) const
 // Fixed points
 Vector& CSheetSimulator::GetFixedPoint( int i )
 {
-	Assert( i < m_FixedPointCount );
+	assert( i < m_FixedPointCount );
 	return m_pFixedPoint[i];
 }
 
@@ -278,7 +279,7 @@ void CSheetSimulator::ComputeForces()
 
 	float springConstant;
 	int i;
-	for ( i = 0; i < m_Springs.Count(); ++i )
+	for ( i = 0; i < m_Springs.Size(); ++i )
 	{
 		// Hook's law for a damped spring:
 		// got two particles, a and b with positions xa and xb and velocities va and vb
@@ -320,7 +321,7 @@ void CSheetSimulator::ComputeForces()
 		if (m_Springs[i].m_Particle2 >= 0)
 			m_Particle[m_Springs[i].m_Particle2].m_Force -= force;
 
-		Assert( IsFinite( m_Particle[m_Springs[i].m_Particle1].m_Force.x ) &&
+		assert( IsFinite( m_Particle[m_Springs[i].m_Particle1].m_Force.x ) &&
 			IsFinite( m_Particle[m_Springs[i].m_Particle1].m_Force.y) &&
 			IsFinite( m_Particle[m_Springs[i].m_Particle1].m_Force.z) );
 	}
@@ -533,7 +534,7 @@ void CSheetSimulator::EulerStep( float dt )
 		m_Particle[i].m_Position += m_Particle[i].m_Velocity * dt; 
 		m_Particle[i].m_Velocity += m_Particle[i].m_Force * dt / m_Particle[i].m_Mass;
 
-		Assert( IsFinite( m_Particle[i].m_Velocity.x ) &&
+		assert( IsFinite( m_Particle[i].m_Velocity.x ) &&
 			IsFinite( m_Particle[i].m_Velocity.y) &&
 			IsFinite( m_Particle[i].m_Velocity.z) );
 
@@ -624,7 +625,7 @@ void CIterativeSheetSimulator::BeginSimulation( float dt, int steps, int substep
 
 bool CIterativeSheetSimulator::Think( )
 {
-	Assert( m_SimulationSteps >= 0 );
+	assert( m_SimulationSteps >= 0 );
 
 	// Need to iteratively perform collision detection
 	if (m_CurrentCollisionPt >= 0)

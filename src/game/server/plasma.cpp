@@ -88,6 +88,8 @@ void CPlasma::EnableSmoke( int state )
 //-----------------------------------------------------------------------------
 void CPlasma::Precache( void )
 {
+#ifndef TERROR
 	PrecacheModel( "sprites/plasma1.vmt" );
 	PrecacheModel( "sprites/fire_floor.vmt" );
+#endif
 }

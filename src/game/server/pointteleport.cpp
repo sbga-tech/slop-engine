@@ -11,11 +11,6 @@
 
 #include "in_buttons.h"
 
-#if defined ( PORTAL2 )
-	#include "portal_player.h"
-	#include "portal2/portal_grabcontroller_shared.h"
-#endif
-
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -31,11 +26,6 @@ public:
 	void InputTeleport( inputdata_t &inputdata );
 	void InputTeleportEntity( inputdata_t &inputdata );
 	void InputTeleportToCurrentPos( inputdata_t &inputdata );
-
-	int	ObjectCaps( void )
-	{ 
-		return (BaseClass::ObjectCaps() & ~FCAP_ACROSS_TRANSITION); 
-	}
 
 private:
 	
@@ -197,15 +187,6 @@ void CPointTeleport::DoTeleport( inputdata_t &inputdata, const Vector &vecOrigin
 			pPlayer->SetCollisionBounds( VEC_DUCK_HULL_MIN, VEC_DUCK_HULL_MAX );
 		}
 	}		
-#endif
-
-#if defined ( PORTAL2 )
-	// Force the player to drop the object when teleported by a map entity
-	CPortal_Player *pPlayer = (CPortal_Player*)GetPlayerHoldingEntity( pTarget ); 
-	if ( pPlayer && pPlayer->IsUsingVMGrab() )
-	{
-		pPlayer->ForceDropOfCarriedPhysObjects( pTarget );
-	}
 #endif
 
 	pTarget->Teleport( &vecOrigin, &angRotation, NULL );

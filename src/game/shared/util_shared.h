@@ -14,8 +14,8 @@
 #include "cmodel.h"
 #include "utlvector.h"
 #include "networkvar.h"
-#include "engine/IEngineTrace.h"
-#include "engine/IStaticPropMgr.h"
+#include "engine/ienginetrace.h"
+#include "engine/istaticpropmgr.h"
 #include "shared_classnames.h"
 
 #ifdef CLIENT_DLL
@@ -74,13 +74,6 @@ bool PassServerEntityFilter( const IHandleEntity *pTouch, const IHandleEntity *p
 bool StandardFilterRules( IHandleEntity *pHandleEntity, int fContentsMask );
 
 
-// "weapon_"
-#define WEAPON_CLASSNAME_PREFIX_LENGTH 7
-bool IsWeaponClassname( const char *pszClassName );
-
-#define ITEM_CLASSNAME_PREFIX_LENGTH 5
-bool IsItemClassname( const char *pszClassName );
-
 //-----------------------------------------------------------------------------
 // Converts an IHandleEntity to an CBaseEntity
 //-----------------------------------------------------------------------------
@@ -106,7 +99,7 @@ inline CBaseEntity *EntityFromEntityHandle( IHandleEntity *pHandleEntity )
 	IClientUnknown *pUnk = (IClientUnknown*)pHandleEntity;
 	return pUnk->GetBaseEntity();
 #else
-#ifndef _GAMECONSOLE
+#ifndef _X360
 	if ( staticpropmgr->IsStaticProp( pHandleEntity ) )
 		return NULL;
 #else
@@ -116,7 +109,7 @@ inline CBaseEntity *EntityFromEntityHandle( IHandleEntity *pHandleEntity )
 
 	IServerUnknown *pUnk = (IServerUnknown*)pHandleEntity;
 	Assert( !pUnk || pUnk->GetBaseEntity() );
-	return pUnk->GetBaseEntity();
+	return (CBaseEntity *)( pUnk );
 #endif
 }
 
@@ -138,26 +131,12 @@ public:
 	virtual void SetCollisionGroup( int iCollisionGroup ) { m_collisionGroup = iCollisionGroup; }
 
 	const IHandleEntity *GetPassEntity( void ){ return m_pPassEnt;}
-	int GetCollisionGroup( void ) const { return m_collisionGroup; }
 
 private:
 	const IHandleEntity *m_pPassEnt;
 	int m_collisionGroup;
 	ShouldHitFunc_t m_pExtraShouldHitCheckFunction;
 
-};
-
-class CTraceFilterForPlayerHeadCollision : public CTraceFilterSimple
-{
-public:
-	// It does have a base, but we'll never network anything below here..
-	DECLARE_CLASS( CTraceFilterForPlayerHeadCollision, CTraceFilterSimple );
-
-	CTraceFilterForPlayerHeadCollision( const CBasePlayer *pPlayer, int collisionGroup );
-	virtual bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask );
-
-private:
-	const CBasePlayer *m_pPlayer;
 };
 
 class CTraceFilterSkipTwoEntities : public CTraceFilterSimple
@@ -187,19 +166,6 @@ protected:
 	CUtlVector<IHandleEntity*>	m_PassEntities;
 };
 
-class CTraceFilterOnlyHitThis : public CTraceFilterEntitiesOnly
-{
-public:
-	// It does have a base, but we'll never network anything below here..
-	DECLARE_CLASS_NOBASE( CTraceFilterOnlyHitThis );
-
-	CTraceFilterOnlyHitThis( const IHandleEntity *hitentity );
-	virtual bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask );
-
-private:
-	const IHandleEntity *m_pHitEnt;
-};
-
 class CTraceFilterOnlyNPCsAndPlayer : public CTraceFilterSimple
 {
 public:
@@ -220,17 +186,6 @@ class CTraceFilterNoNPCsOrPlayer : public CTraceFilterSimple
 {
 public:
 	CTraceFilterNoNPCsOrPlayer( const IHandleEntity *passentity = NULL, int collisionGroup = COLLISION_GROUP_NONE )
-		: CTraceFilterSimple( passentity, collisionGroup )
-	{
-	}
-
-	virtual bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask );
-};
-
-class CTraceFilterNoPlayers : public CTraceFilterSimple
-{
-public:
-	CTraceFilterNoPlayers( const IHandleEntity *passentity = NULL, int collisionGroup = COLLISION_GROUP_NONE )
 		: CTraceFilterSimple( passentity, collisionGroup )
 	{
 	}
@@ -341,11 +296,11 @@ inline void UTIL_TraceLine( const Vector& vecAbsStart, const Vector& vecAbsEnd, 
 		{
 			ReportExpensiveTrace( false );
 			BeginDetectTraceSpike();
-			Ray_t raySpike;
-			raySpike.Init( vecAbsStart, vecAbsEnd );
-			CTraceFilterSimple traceFilterSpike( ignore, collisionGroup );
+			Ray_t ray;
+			ray.Init( vecAbsStart, vecAbsEnd );
+			CTraceFilterSimple traceFilter( ignore, collisionGroup );
 
-			enginetrace->TraceRay( raySpike, mask, &traceFilterSpike, ptr );
+			enginetrace->TraceRay( ray, mask, &traceFilter, ptr );
 			EndDetectTraceSpike();
 			if ( DidTraceSpike() )
 			{
@@ -372,10 +327,10 @@ inline void UTIL_TraceLine( const Vector& vecAbsStart, const Vector& vecAbsEnd, 
 		if ( DidTraceSpike() ) // Opimizer will remove this block
 		{
 			BeginDetectTraceSpike();
-			Ray_t raySpike;
-			raySpike.Init( vecAbsStart, vecAbsEnd );
+			Ray_t ray;
+			ray.Init( vecAbsStart, vecAbsEnd );
 
-			enginetrace->TraceRay( raySpike, mask, pFilter, ptr );
+			enginetrace->TraceRay( ray, mask, pFilter, ptr );
 			EndDetectTraceSpike();
 
 			if ( DidTraceSpike() )
@@ -405,11 +360,11 @@ inline void UTIL_TraceHull( const Vector &vecAbsStart, const Vector &vecAbsEnd, 
 		if ( DidTraceSpike() ) // Opimizer will remove this block
 		{
 			BeginDetectTraceSpike();
-			Ray_t raySpike;
-			raySpike.Init( vecAbsStart, vecAbsEnd, hullMin, hullMax );
-			CTraceFilterSimple traceFilterSpike( ignore, collisionGroup );
+			Ray_t ray;
+			ray.Init( vecAbsStart, vecAbsEnd, hullMin, hullMax );
+			CTraceFilterSimple traceFilter( ignore, collisionGroup );
 
-			enginetrace->TraceRay( raySpike, mask, &traceFilterSpike, ptr );
+			enginetrace->TraceRay( ray, mask, &traceFilter, ptr );
 			EndDetectTraceSpike();
 
 			if ( DidTraceSpike() )
@@ -437,10 +392,10 @@ inline void UTIL_TraceHull( const Vector &vecAbsStart, const Vector &vecAbsEnd, 
 		if ( DidTraceSpike() ) // Opimizer will remove this block
 		{
 			BeginDetectTraceSpike();
-			Ray_t raySpike;
-			raySpike.Init( vecAbsStart, vecAbsEnd, hullMin, hullMax );
+			Ray_t ray;
+			ray.Init( vecAbsStart, vecAbsEnd, hullMin, hullMax );
 
-			enginetrace->TraceRay( raySpike, mask, pFilter, ptr );
+			enginetrace->TraceRay( ray, mask, pFilter, ptr );
 
 			EndDetectTraceSpike();
 			if( DidTraceSpike() )
@@ -492,8 +447,7 @@ inline int UTIL_PointContents( const Vector &vec, int contentsMask )
 void UTIL_TraceModel( const Vector &vecStart, const Vector &vecEnd, const Vector &hullMin, 
 					  const Vector &hullMax, CBaseEntity *pentModel, int collisionGroup, trace_t *ptr );
 
-void UTIL_ClipTraceToPlayers( const Vector& vecAbsStart, const Vector& vecAbsEnd, unsigned int mask, ITraceFilter *filter, trace_t *tr, float flRangeMin = 0.0f, float flRangeMax = 60.0f );
-bool UTIL_BCheckSemiSolidTeammatesOnTopOfEachOtherHeadToBoots2( const CBaseEntity *pEntity, const CBaseEntity *pSelf );
+void UTIL_ClipTraceToPlayers( const Vector& vecAbsStart, const Vector& vecAbsEnd, unsigned int mask, ITraceFilter *filter, trace_t *tr );
 
 // Particle effect tracer
 void		UTIL_ParticleTracer( const char *pszTracerEffectName, const Vector &vecStart, const Vector &vecEnd, int iEntIndex = 0, int iAttachment = 0, bool bWhiz = false );
@@ -508,54 +462,27 @@ void		UTIL_BloodDrips( const Vector &origin, const Vector &direction, int color,
 void		UTIL_BloodImpact( const Vector &pos, const Vector &dir, int color, int amount );
 void		UTIL_BloodDecalTrace( trace_t *pTrace, int bloodColor );
 void		UTIL_DecalTrace( trace_t *pTrace, char const *decalName );
-bool		UTIL_IsSpaceEmpty( CBaseEntity *pMainEnt, const Vector &vMin, const Vector &vMax );
-bool		UTIL_IsSpaceEmpty( CBaseEntity *pMainEnt, const Vector &vMin, const Vector &vMax, unsigned int mask, ITraceFilter *pFilter );
 
-// Search for water transition along a vertical line
-float UTIL_WaterLevel( const Vector &position, float minz, float maxz );
+// Don't want to use this due to FP precision errors
+// bool		UTIL_IsSpaceEmpty( CBaseEntity *pMainEnt, const Vector &vMin, const Vector &vMax );
+// bool		UTIL_IsSpaceEmpty( CBaseEntity *pMainEnt, const Vector &vMin, const Vector &vMax, unsigned int mask, ITraceFilter *pFilter );
 
-// Like UTIL_WaterLevel, but *way* less expensive.
-// I didn't replace UTIL_WaterLevel everywhere to avoid breaking anything.
-float UTIL_FindWaterSurface( const Vector &position, float minz, float maxz );
-float UTIL_FindWaterSurface( const Vector &vecTraceStart, const Vector &vecTraceEnd );
+bool		UTIL_CanEntityFit( CBaseEntity *pMainEnt, const Vector &origin, const Vector &vMin, const Vector &vMax );
+bool		UTIL_CanEntityFit( CBaseEntity *pMainEnt, const Vector &origin, const Vector &vMin, const Vector &vMax, unsigned int mask, ITraceFilter *pFilter );
 
 void		UTIL_StringToVector( float *pVector, const char *pString );
 void		UTIL_StringToFloatArray( float *pVector, int count, const char *pString );
 
 CBasePlayer *UTIL_PlayerByIndex( int entindex );
 
-// decodes/encodes a buffer using a 64bit ICE key (inplace)
-void		UTIL_DecodeICE( unsigned char * buffer, int size, const unsigned char *key );
-void		UTIL_EncodeICE( unsigned char * buffer, unsigned int size, const unsigned char *key );
+// decodes a buffer using a 64bit ICE key (inplace)
+void		UTIL_DecodeICE( unsigned char * buffer, int size, const unsigned char *key);
 unsigned short UTIL_GetAchievementEventMask( void );	
 
 //assumes the object is already in a mostly passable space
-#define FL_AXIS_DIRECTION_NONE	( 0 )
-#define FL_AXIS_DIRECTION_X		( 1 << 0 )
-#define FL_AXIS_DIRECTION_NX	( 1 << 1 )
-#define FL_AXIS_DIRECTION_Y		( 1 << 2 )
-#define FL_AXIS_DIRECTION_NY	( 1 << 3 )
-#define FL_AXIS_DIRECTION_Z		( 1 << 4 )
-#define FL_AXIS_DIRECTION_NZ	( 1 << 5 )
-
-struct FindClosestPassableSpace_TraceAdapter_t;
-typedef void (*FN_RayTraceAdapterFunc)( const Ray_t &ray, trace_t *pResult, FindClosestPassableSpace_TraceAdapter_t *pTraceAdapter );
-typedef bool (*FN_PointIsOutsideWorld)( const Vector &vTest, FindClosestPassableSpace_TraceAdapter_t *pTraceAdapter );
-
-//derive from this to tack on additional data to your adapted functions
-struct FindClosestPassableSpace_TraceAdapter_t
-{
-	FN_RayTraceAdapterFunc pTraceFunc;
-	FN_PointIsOutsideWorld pPointOutsideWorldFunc;
-
-	ITraceFilter *pTraceFilter;
-	unsigned int fMask;
-};
-
-bool		UTIL_FindClosestPassableSpace( const Vector &vCenter, const Vector &vExtents, const Vector &vIndecisivePush, unsigned int iIterations, Vector &vCenterOut, int nAxisRestrictionFlags, FindClosestPassableSpace_TraceAdapter_t *pTraceAdapter );
-bool		UTIL_FindClosestPassableSpace( const Vector &vCenter, const Vector &vExtents, const Vector &vIndecisivePush, ITraceFilter *pTraceFilter, unsigned int fMask, unsigned int iIterations, Vector &vCenterOut, int nAxisRestrictionFlags = FL_AXIS_DIRECTION_NONE );
-bool		UTIL_FindClosestPassableSpace( CBaseEntity *pEntity, const Vector &vIndecisivePush, unsigned int fMask, unsigned int iIterations, Vector &vOriginOut, Vector *pStartingPosition = NULL, int nAxisRestrictionFlags = FL_AXIS_DIRECTION_NONE );
-bool		UTIL_FindClosestPassableSpace( CBaseEntity *pEntity, const Vector &vIndecisivePush, unsigned int fMask, Vector *pStartingPosition = NULL, int nAxisRestrictionFlags = FL_AXIS_DIRECTION_NONE );
+bool		UTIL_FindClosestPassableSpace( const Vector &vCenter, const Vector &vExtents, const Vector &vIndecisivePush, ITraceFilter *pTraceFilter, unsigned int fMask, unsigned int iIterations, Vector &vCenterOut );
+bool		UTIL_FindClosestPassableSpace( CBaseEntity *pEntity, const Vector &vIndecisivePush, unsigned int fMask, unsigned int iIterations, Vector &vOriginOut, Vector *pStartingPosition = NULL );
+bool		UTIL_FindClosestPassableSpace( CBaseEntity *pEntity, const Vector &vIndecisivePush, unsigned int fMask, Vector *pStartingPosition = NULL );
 
 
 //--------------------------------------------------------------------------------------------------------------
@@ -614,49 +541,6 @@ inline float DistanceToRay( const Vector &pos, const Vector &rayStart, const Vec
 
 //--------------------------------------------------------------------------------------------------------------
 /**
-* Macro for creating an interface that when inherited from automatically maintains a list of instances
-* that inherit from that interface.
-*/
-
-// interface for entities that want to a auto maintained global list
-#define DECLARE_AUTO_LIST( interfaceName ) \
-	class interfaceName; \
-	abstract_class interfaceName \
-	{ \
-	public: \
-		interfaceName( bool bAutoAdd = true ); \
-		virtual ~interfaceName(); \
-		virtual CBaseEntity* GetEntity( void ) = 0; \
-		static void Add( interfaceName *pElement ) { m_##interfaceName##AutoList.AddToTail( pElement ); } \
-		static void Remove( interfaceName *pElement ) { m_##interfaceName##AutoList.FindAndFastRemove( pElement ); } \
-		static const CUtlVector< interfaceName* >& AutoList( void ) { return m_##interfaceName##AutoList; } \
-	private: \
-	static CUtlVector< interfaceName* > m_##interfaceName##AutoList; \
-	};
-
-// Creates a simple function for accessing the higher level entity
-#define IMPLEMENT_AUTO_LIST_GET() \
-	virtual CBaseEntity* GetEntity( void ) { return this; }
-
-// Creates the auto add/remove constructor/destructor...
-// Pass false to the constructor to not auto add
-#define IMPLEMENT_AUTO_LIST( interfaceName ) \
-	CUtlVector< class interfaceName* > interfaceName::m_##interfaceName##AutoList; \
-	interfaceName::interfaceName( bool bAutoAdd ) \
-	{ \
-		if ( bAutoAdd ) \
-		{ \
-			Add( this ); \
-		} \
-	} \
-	interfaceName::~interfaceName() \
-	{ \
-		Remove( this ); \
-	}
-
-
-//--------------------------------------------------------------------------------------------------------------
-/**
  * Simple class for tracking intervals of game time.
  * Upon creation, the timer is invalidated.  To measure time intervals, start the timer via Start().
  */
@@ -666,7 +550,6 @@ public:
 #ifdef CLIENT_DLL
 	DECLARE_PREDICTABLE();
 #endif
-	DECLARE_DATADESC();
 	DECLARE_CLASS_NOBASE( IntervalTimer );
 	DECLARE_EMBEDDED_NETWORKVAR();
 
@@ -720,7 +603,7 @@ public:
 		return m_timestamp;
 	}
 
-protected:
+private:
 	CNetworkVar( float, m_timestamp );
 	float Now( void ) const;		// work-around since client header doesn't like inlined gpGlobals->curtime
 };
@@ -744,6 +627,13 @@ public:
 #endif
 	DECLARE_CLASS_NOBASE( CountdownTimer );
 	DECLARE_EMBEDDED_NETWORKVAR();
+
+	CountdownTimer& operator=(const CountdownTimer &src)
+	{
+		m_timestamp = src.m_timestamp;
+		m_duration = src.m_duration;
+		return (*this);
+	}
 
 	CountdownTimer( void ) : 
 		m_timestamp( -1.0f), m_duration( 0.0f )
@@ -779,7 +669,7 @@ public:
 
 	bool IsElapsed( void ) const
 	{
-		return (Now() > m_timestamp);
+		return (Now() >= m_timestamp);
 	}
 
 	float GetElapsedTime( void ) const
@@ -790,11 +680,6 @@ public:
 	float GetRemainingTime( void ) const
 	{
 		return (m_timestamp - Now());
-	}
-
-	float GetTargetTime() const
-	{
-		return m_timestamp;
 	}
 
 	/// return original countdown time
@@ -819,100 +704,6 @@ public:
 		return 0.0f;
 	}
 
-	float GetElapsedRatio() const
-	{
-		if ( HasStarted() )
-		{
-			float elapsed = GetElapsedTime() / m_duration;
-			if ( elapsed < 0.0f )
-				return 0.0f;
-			if ( elapsed > 1.0f )
-				return 1.0f;
-			return elapsed;
-		}
-
-		return 1.0f;
-	}
-
-	// Usage:
-	//    Declaration: CountdownTimer mTimer;
-	//    Think function:
-	//        while(mTimer.RunEvery( timerInterval ))
-	//        {
-	//			  do fixed-rate stuff
-	//        }
-	//
-	//        nextThinkTime = min(nextThinkTime, mTimer.GetTargetTime());
-	//
-	// This avoids 'losing' ticks on a repeating timer when
-	// the think rate is not a multiple of the timer duration,
-	// especially since SetNextThink rounds ticks up/down, causing
-	// even a timer that is running exactly at the think rate of
-	// the underlying class to not elapse correctly.
-	// 
-	// It also makes sure that ticks are never lost
-	bool RunEvery( float amount = -1.0f )
-	{
-		// First call starts the timer
-		if(!HasStarted())
-		{
-			if(amount > 0.0f)
-				Start( amount );
-
-			return false;
-		}
-
-		if( IsElapsed() )
-		{
-			if ( amount > 0.0f )
-				m_duration = amount;
-
-			m_timestamp += m_duration;
-			return true;
-		}
-
-		return false;
-	}
-
-	// Same as RunEvery() but only returns true once per 'tick', then guarantees being non-elapsed.
-	// Useful when "do fixed rate stuff" is idempotent, like updating something to match
-	// the current time.
-	bool Interval( float amount = -1.0f )
-	{
-		// First call starts the timer
-		if ( !HasStarted() )
-		{
-			if ( amount > 0.0f )
-				Start( amount );
-
-			return false;
-		}
-
-		if ( IsElapsed() )
-		{
-			if ( amount > 0.0f )
-				m_duration = amount;
-
-			m_timestamp += m_duration;
-
-			// If we are still expired, add a multiple of the interval 
-			// until we become non-elapsed
-			float remaining = GetRemainingTime();
-			if ( remaining < 0.0f)
-			{
-				float numIntervalsRequired = -floorf( remaining / m_duration );
-				m_timestamp += m_duration * numIntervalsRequired;
-			}
-
-			// We should no longer be elapsed
-			Assert( !IsElapsed() );
-
-			return true;
-		}
-
-		return false;
-	}
-
 private:
 	CNetworkVar( float, m_duration );
 	CNetworkVar( float, m_timestamp );
@@ -925,196 +716,14 @@ EXTERN_RECV_TABLE(DT_CountdownTimer);
 EXTERN_SEND_TABLE(DT_CountdownTimer);
 #endif
 
-
-//--------------------------------------------------------------------------------------------------------------
-/**
-* Simple class for tracking change in values over time.
-*/
-#define TIMELINE_ARRAY_SIZE 64
-#define TIMELINE_INTERVAL_START 0.25f
-
-enum TimelineCompression_t
-{
-	TIMELINE_COMPRESSION_SUM,
-	TIMELINE_COMPRESSION_COUNT_PER_INTERVAL,
-	TIMELINE_COMPRESSION_AVERAGE,
-	TIMELINE_COMPRESSION_AVERAGE_BLEND,
-
-	TIMELINE_COMPRESSION_TOTAL
-};
-
-class CTimeline : public IntervalTimer
-{
-public:
-	DECLARE_DATADESC();
-	DECLARE_CLASS( CTimeline, IntervalTimer );
-	DECLARE_EMBEDDED_NETWORKVAR();
-
-	CTimeline( void )
-	{
-		ClearValues();
-	}
-
-	void ClearValues( void );
-	void ClearAndStart( void ) { ClearValues(); Start(); }
-	void StopRecording( void ) { m_bStopped = true; }
-	void RecordValue( float flValue );
-	void RecordFinalValue( float flValue ) { RecordValue( flValue ); StopRecording(); }
-
-	int Count( void ) const
-	{
-		return m_nBucketCount;
-	}
-
-	float GetValue( int i ) const;
-
-	float GetValueAtInterp( float fInterp ) const;
-
-	float GetValueTime( int i ) const
-	{
-		Assert( i >= 0 && i < m_nBucketCount );
-		return static_cast<float>( i ) * m_flInterval;
-	}
-
-	float GetInterval( void ) const
-	{
-		return m_flInterval;
-	}
-
-	void SetCompressionType( TimelineCompression_t nCompressionType )
-	{
-		m_nCompressionType = nCompressionType;
-	}
-
-	TimelineCompression_t GetCompressionType( void ) const
-	{
-		return m_nCompressionType;
-	}
-
-private:
-	int GetCurrentBucket( void )
-	{
-		return static_cast<float>( Now() - m_timestamp ) / m_flInterval;
-	}
-
-	void Compress( void );
-
-	CNetworkArray( float, m_flValues, TIMELINE_ARRAY_SIZE );
-	CNetworkArray( int, m_nValueCounts, TIMELINE_ARRAY_SIZE );
-	CNetworkVar( int, m_nBucketCount );
-	CNetworkVar( float, m_flInterval );
-	CNetworkVar( float, m_flFinalValue );
-	CNetworkVar( TimelineCompression_t, m_nCompressionType );
-	CNetworkVar( bool, m_bStopped );
-};
-
-#ifdef CLIENT_DLL
-EXTERN_RECV_TABLE(DT_Timeline);
-#else
-EXTERN_SEND_TABLE(DT_Timeline);
-#endif
-
 char* ReadAndAllocStringValue( KeyValues *pSub, const char *pName, const char *pFilename = NULL );
 
 int UTIL_StringFieldToInt( const char *szValue, const char **pValueStrings, int iNumStrings );
 
-int UTIL_CountNumBitsSet( unsigned int nVar );
-int UTIL_CountNumBitsSet( uint64 nVar );
-
-bool UTIL_GetModDir( char *lpszTextOut, unsigned int nSize );
-
-/*UTIL_CalcFrustumThroughPolygon - Given a frustum and a polygon, calculate how the current frustum would clip the polygon, then generate a new frustum that runs along the edge of the clipped polygon.
--returns number of planes in the output frustum, 0 if the polygon was completely clipped by the input frustum
--vFrustumOrigin can be thought of as the camera origin if your frustum is a view frustum
--planes should face inward
--iPreserveCount will preserve N planes at the end of your input frustum and ensure they're at the end of your output frustum. Assuming your input frustum is of type "Frustum", a value of 2 would preserve your near and far planes
--to ensure that your output frustum can hold the entire complex frustum we generate. Make it of size (iPolyVertCount + iCurrentFrustumPlanes + iPreserveCount). Otherwise the output frustum will be simplified to fit your maximum output by eliminating bounding planes with the clipped area.
--a lack of input frustum is considered valid input*/
-int UTIL_CalcFrustumThroughConvexPolygon( const Vector *pPolyVertices, int iPolyVertCount, const Vector &vFrustumOrigin, const VPlane *pInputFrustumPlanes, int iInputFrustumPlanes, VPlane *pOutputFrustumPlanes, int iMaxOutputPlanes, int iPreserveCount );
-
-
-//-----------------------------------------------------------------------------
-// class CFlaggedEntitiesEnum
-//-----------------------------------------------------------------------------
-// enumerate entities that match a set of edict flags into a static array
-class CFlaggedEntitiesEnum : public IPartitionEnumerator
-{
-public:
-	CFlaggedEntitiesEnum( CBaseEntity **pList, int listMax, int flagMask );
-
-	// This gets called	by the enumeration methods with each element
-	// that passes the test.
-	virtual IterationRetval_t EnumElement( IHandleEntity *pHandleEntity );
-
-	int GetCount() { return m_count; }
-	bool AddToList( CBaseEntity *pEntity );
-
-private:
-	CBaseEntity		**m_pList;
-	int				m_listMax;
-	int				m_flagMask;
-	int				m_count;
-};
-
-class CHurtableEntitiesEnum : public IPartitionEnumerator
-{
-public:
-	CHurtableEntitiesEnum( CBaseEntity **pList, int listMax );
-
-	// This gets called	by the enumeration methods with each element
-	// that passes the test.
-	virtual IterationRetval_t EnumElement( IHandleEntity *pHandleEntity );
-
-	int GetCount() { return m_count; }
-	bool AddToList( CBaseEntity *pEntity );
-
-private:
-	CBaseEntity		**m_pList;
-	int				m_listMax;
-	int				m_count;
-};
-
-int			UTIL_EntitiesAlongRay( const Ray_t &ray, CFlaggedEntitiesEnum *pEnum  );
-
-inline int UTIL_EntitiesAlongRay( CBaseEntity **pList, int listMax, const Ray_t &ray, int flagMask )
-{
-	CFlaggedEntitiesEnum rayEnum( pList, listMax, flagMask );
-	return UTIL_EntitiesAlongRay( ray, &rayEnum );
-}
-
-
-#include "shareddefs.h"
-#if (PREDICTION_ERROR_CHECK_LEVEL > 0)
-
-extern void _Easy_DiffPrint( CBaseEntity *pEntity, PRINTF_FORMAT_STRING const char *szFormatSTring, ... );
-
-#if defined( CLIENT_DLL )
-extern bool _Easy_DiffPrint_InternalConditions( C_BaseEntity *pEntity );
-#define _EASY_DIFFPRINT_INTERNALCONDITIONS(entity) _Easy_DiffPrint_InternalConditions( entity )
-#else
-#define _EASY_DIFFPRINT_INTERNALCONDITIONS(entity) true
-#endif
-
-#define EASY_DIFFPRINT_CONDITIONAL( conditions, entity, szFormatString, ... ) if( (conditions) && _EASY_DIFFPRINT_INTERNALCONDITIONS( entity ) ) { _Easy_DiffPrint( entity, szFormatString, __VA_ARGS__ ); }
-#define EASY_DIFFPRINT( entity, szFormatString, ... ) EASY_DIFFPRINT_CONDITIONAL( true, entity, szFormatString, __VA_ARGS__ )
-
-#else //#if (PREDICTION_ERROR_CHECK_LEVEL > 0)
-
-#define EASY_DIFFPRINT_CONDITIONAL( conditions, entity, szFormatString, ... )
-#define EASY_DIFFPRINT( entity, szFormatString, ... )
-
-#endif //#if (PREDICTION_ERROR_CHECK_LEVEL > 0)
-
-void		UTIL_GetNextCommandLength( const char *pText, int nMaxLen, int *pCommandLength, int *pNextCommandOffset );
-
-//--------------------------------------------------------------------------------------------------------------
-/**
- *  remove double spaces and empty bold/italic HTML tags from a string
- */
-void UTIL_TrimEmptyWhitespaceFromHTML( OUT_Z_BYTECAP( descWriterByteSize ) wchar_t* pszDescWriter, size_t descWriterByteSize, const wchar_t* pszDescReader );
-void UTIL_TrimEmptyWhitespaceFromHTML( OUT_Z_BYTECAP( descWriterByteSize ) char* pszDescWriter, size_t descWriterByteSize, const char* pszDescReader );
-
-int UTIL_GetPlayersWithinRadius( const Vector& vecOrigin, float flRadius, CUtlVector< CBasePlayer* > &vecPlayers );
-CBasePlayer* UTIL_GetPlayerClosestTo( const Vector& vecPos );
+// Added for L4D2 DLC1 to save memory by conditionally loading particular weapons
+#define PRECACHE_WEAPON_REGISTER_CONDITIONAL( _className )	\
+	PRECACHE_REGISTER_BEGIN( GLOBAL, _className )	\
+	PRECACHE_CONDITIONAL( ENTITY, #_className, CTerrorGameRules::IsWeaponPrecacheAllowed( #_className ) )	\
+	PRECACHE_REGISTER_END()
 
 #endif // UTIL_SHARED_H

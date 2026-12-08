@@ -12,10 +12,10 @@
 
 #include "teamplay_gamerules.h"
 #include "teamplay_round_timer.h"
-extern ConVar mp_respawnwavetime;
 
 #ifdef GAME_DLL
 #include "team_control_point.h"
+	extern ConVar mp_respawnwavetime;
 	extern ConVar mp_showroundtransitions;
 	extern ConVar mp_enableroundwaittime;
 	extern ConVar mp_showcleanedupents;

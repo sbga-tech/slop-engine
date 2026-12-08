@@ -12,41 +12,28 @@
 #ifndef _NAV_H_
 #define _NAV_H_
 
-#include "modelentities.h"		// for CFuncBrush
+#include "modelentities.h"		// for cfuncbrush
 
 /**
  * Below are several constants used by the navigation system.
  * @todo Move these into TheNavMesh singleton.
  */
 const float GenerationStepSize = 25.0f;			// (30) was 20, but bots can't fit always fit
+const float StepHeight = 18.0f;					// if delta Z is greater than this, we have to jump to get up
 const float JumpHeight = 41.8f;					// if delta Z is less than this, we can jump up on it
-
-#if defined(CSTRIKE_DLL)
-const float JumpCrouchHeight = 58.0f;			// (48) if delta Z is less than or equal to this, we can jumpcrouch up on it
-#else
 const float JumpCrouchHeight = 64.0f;			// (48) if delta Z is less than or equal to this, we can jumpcrouch up on it
-#endif
 
 // There are 3 different definitions of StepHeight throughout the code, waiting to produce bugs if the 18.0 is ever changed.
 #ifdef INFESTED_DLL
 const float StepHeight = 24.0f;					///< if delta Z is greater than this, we have to jump to get up
 #else
-const float StepHeight = 18.0f;					// if delta Z is greater than this, we have to jump to get up
 #endif // INFESTED_DLL
 
+
+
 // TERROR: Increased DeathDrop from 200, since zombies don't take falling damage
-#if defined(CSTRIKE_DLL)
-const float DeathDrop = 200.0f;					// (300) distance at which we will die if we fall - should be about 600, and pay attention to fall damage during pathfind
-#else
 const float DeathDrop = 400.0f;					// (300) distance at which we will die if we fall - should be about 600, and pay attention to fall damage during pathfind
-#endif
-
-#if defined(CSTRIKE_DLL)
-const float ClimbUpHeight = JumpCrouchHeight;	// CSBots assume all jump up links are reachable
-#else
 const float ClimbUpHeight = 200.0f;				// height to check for climbing up
-#endif
-
 const float CliffHeight = 300.0f;				// height which we consider a significant cliff which we would not want to fall off of
 
 // TERROR: Converted these values to use the same numbers as the player bounding boxes etc
@@ -101,10 +88,14 @@ enum NavAttributeType
 	NAV_MESH_FIRST_CUSTOM	= 0x00010000,				// apps may define custom app-specific bits starting with this value
 	NAV_MESH_LAST_CUSTOM	= 0x04000000,				// apps must not define custom app-specific bits higher than with this value
 
-	NAV_MESH_BLOCKED_PROPDOOR	= 0x10000000,				// area is blocked by prop_door_rotating 
+	NAV_MESH_FLOW_BLOCKED   = 0x08000000,
 
+	NAV_MESH_OUTSIDE_WORLD	= 0x10000000,
+	NAV_MESH_MOSTLY_FLAT	= 0x20000000,				// The area is mostly a flat floor
 	NAV_MESH_HAS_ELEVATOR	= 0x40000000,				// area is in an elevator's path
-	NAV_MESH_NAV_BLOCKER	= 0x80000000				// area is blocked by nav blocker ( Alas, needed to hijack a bit in the attributes to get within a cache line [7/24/2008 tom])
+	NAV_MESH_NAV_BLOCKER	= 0x80000000,				// area is blocked by nav blocker ( Alas, needed to hijack a bit in the attributes to get within a cache line [7/24/2008 tom])
+
+	NAV_MESH_SAVED_ATTRIBUTES = ~( NAV_MESH_FLOW_BLOCKED | NAV_MESH_NAV_BLOCKER | NAV_MESH_OUTSIDE_WORLD )
 };
 
 extern NavAttributeType NameToNavAttribute( const char *name );
@@ -165,6 +156,12 @@ struct Extent
 {
 	Vector lo, hi;
 
+	void Init( const Vector &vMins, const Vector &vMaxs )
+	{
+		lo = vMins;
+		hi = vMaxs;
+	}
+
 	void Init( void )
 	{
 		lo.Init();
@@ -180,6 +177,7 @@ struct Extent
 	float SizeY( void ) const	{ return hi.y - lo.y; }
 	float SizeZ( void ) const	{ return hi.z - lo.z; }
 	float Area( void ) const	{ return SizeX() * SizeY(); }
+	float Size( int nAxis ) const	{ return hi[nAxis] - lo[nAxis]; }
 
 	// Increase bounds to contain the given point
 	void Encompass( const Vector &pos )
@@ -240,6 +238,7 @@ inline NavDirType OppositeDirection( NavDirType dir )
 		case SOUTH: return NORTH;
 		case EAST:	return WEST;
 		case WEST:	return EAST;
+		default: break;
 	}
 
 	return NORTH;
@@ -254,6 +253,7 @@ inline NavDirType DirectionLeft( NavDirType dir )
 		case SOUTH: return EAST;
 		case EAST:	return NORTH;
 		case WEST:	return SOUTH;
+		default: break;
 	}
 
 	return NORTH;
@@ -268,6 +268,7 @@ inline NavDirType DirectionRight( NavDirType dir )
 		case SOUTH: return WEST;
 		case EAST:	return SOUTH;
 		case WEST:	return NORTH;
+		default: break;
 	}
 
 	return NORTH;
@@ -282,6 +283,7 @@ inline void AddDirectionVector( Vector *v, NavDirType dir, float amount )
 		case SOUTH: v->y += amount; return;
 		case EAST:  v->x += amount; return;
 		case WEST:  v->x -= amount; return;
+		default: break;
 	}
 }
 
@@ -294,6 +296,7 @@ inline float DirectionToAngle( NavDirType dir )
 		case SOUTH:	return 90.0f;
 		case EAST:	return 0.0f;
 		case WEST:	return 180.0f;
+		default: break;
 	}
 
 	return 0.0f;
@@ -329,6 +332,7 @@ inline void DirectionToVector2D( NavDirType dir, Vector2D *v )
 		case SOUTH: v->x =  0.0f; v->y =  1.0f; break;
 		case EAST:  v->x =  1.0f; v->y =  0.0f; break;
 		case WEST:  v->x = -1.0f; v->y =  0.0f; break;
+		default: break;
 	}
 }
 
@@ -342,6 +346,7 @@ inline void CornerToVector2D( NavCornerType dir, Vector2D *v )
 		case NORTH_EAST: v->x =  1.0f; v->y = -1.0f; break;
 		case SOUTH_EAST: v->x =  1.0f; v->y =  1.0f; break;
 		case SOUTH_WEST: v->x = -1.0f; v->y =  1.0f; break;
+		default: break;
 	}
 
 	v->NormalizeInPlace();
@@ -369,6 +374,8 @@ inline void GetCornerTypesInDirection( NavDirType dir, NavCornerType *first, Nav
 	case WEST:
 		*first = NORTH_WEST;
 		*second = SOUTH_WEST;
+		break;
+	default:
 		break;
 	}
 }
@@ -468,6 +475,5 @@ private:
 
 
 extern bool IsWalkableTraceLineClear( const Vector &from, const Vector &to, unsigned int flags = 0 );
-extern bool IsWalkableTraceHullClear( const Vector &from, const Vector &to, const Vector &mins, const Vector &maxs, unsigned int flags );
 
 #endif // _NAV_H_

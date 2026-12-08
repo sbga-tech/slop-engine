@@ -62,7 +62,6 @@ public:
 	void AddEntity( CBaseEntity *pEntity, const char *pMapData, int iMapDataLength );
 	void HandleTemplates();
 	void SpawnAndActivate( bool bActivateEntities );
-	void PurgeRemovedEntities();
 
 public:
 	bool m_bFoundryMode;

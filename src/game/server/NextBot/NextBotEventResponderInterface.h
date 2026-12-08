@@ -9,11 +9,8 @@
 class Path;
 class CTakeDamageInfo;
 class CBaseEntity;
-class CDOTABaseAbility;
-
 struct CSoundParameters;
 struct animevent_t;
-
 #include "ai_speech.h"
 
 
@@ -43,6 +40,8 @@ public:
 	virtual INextBotEventResponder *FirstContainedResponder( void ) const  { return NULL; }
 	virtual INextBotEventResponder *NextContainedResponder( INextBotEventResponder *current ) const { return NULL; }
 	
+	virtual const char *GetDebugString( void ) const	{ return ""; }	// return string describing current internal state, for debugging
+
 	//
 	// Events.  All events must be 'extended' by calling the derived class explicitly to ensure propagation.
 	// Each event must implement its propagation in this interface class.
@@ -70,10 +69,10 @@ public:
 
 	virtual void OnSight( CBaseEntity *subject );			// when subject initially enters bot's visual awareness
 	virtual void OnLostSight( CBaseEntity *subject );		// when subject leaves enters bot's visual awareness
+	virtual void OnThreatChanged( CBaseEntity *threat );	// when bot's most dangerous visible threat changes
 
 	virtual void OnSound( CBaseEntity *source, const Vector &pos, KeyValues *keys );				// when an entity emits a sound. "pos" is world coordinates of sound. "keys" are from sound's GameData
 	virtual void OnSpokeConcept( CBaseCombatCharacter *who, AIConcept_t concept, AI_Response *response );	// when an Actor speaks a concept
-	virtual void OnWeaponFired( CBaseCombatCharacter *whoFired, CBaseCombatWeapon *weapon );		// when someone fires a weapon
 
 	virtual void OnNavAreaChanged( CNavArea *newArea, CNavArea *oldArea );	// when bot enters a new navigation area
 
@@ -82,7 +81,16 @@ public:
 	virtual void OnPickUp( CBaseEntity *item, CBaseCombatCharacter *giver );	// when something is added to our inventory
 	virtual void OnDrop( CBaseEntity *item );									// when something is removed from our inventory
 
+	//----------------------------------------------------------------------------------------------------
+	// @todo Allow for game-specific events like those that follow
+	//
+	virtual void OnShoved( CBaseEntity *pusher );			// 'pusher' has shoved me
+	virtual void OnBlinded( CBaseEntity *blinder );			// 'blinder' has blinded me with a flash of light
+	virtual void OnEnteredSpit( void );						// We've just walked into spit or spit has bloomed and engulfed us
+	virtual void OnHitByVomitJar( CBaseEntity *attacker );	// player threw a vomit jar on us
+
 	virtual void OnCommandAttack( CBaseEntity *victim );	// attack the given entity
+	virtual void OnCommandAssault( void );					// assault the survivors without regard for self-preservation
 	virtual void OnCommandApproach( const Vector &pos, float range = 0.0f );	// move to within range of the given position
 	virtual void OnCommandApproach( CBaseEntity *goal );	// follow the given leader
 	virtual void OnCommandRetreat( CBaseEntity *threat, float range = 0.0f );	// retreat from the threat at least range units away (0 == infinite)
@@ -90,35 +98,7 @@ public:
 	virtual void OnCommandResume( void );					// resume after a pause
 
 	virtual void OnCommandString( const char *command );	// for debugging: respond to an arbitrary string representing a generalized command
-
-	virtual void OnShoved( CBaseEntity *pusher );			// 'pusher' has shoved me
-	virtual void OnBlinded( CBaseEntity *blinder );			// 'blinder' has blinded me with a flash of light
-
-	virtual void OnTerritoryContested( int territoryID );	// territory has been invaded and is changing ownership
-	virtual void OnTerritoryCaptured( int territoryID );	// we have captured enemy territory
-	virtual void OnTerritoryLost( int territoryID );		// we have lost territory to the enemy
-
-	virtual void OnWin( void );
-	virtual void OnLose( void );
-
-#ifdef DOTA_SERVER_DLL
-	virtual void OnCommandMoveTo( const Vector &pos );
-	virtual void OnCommandMoveToAggressive( const Vector &pos );
-	virtual void OnCommandAttack( CBaseEntity *victim, bool bDeny );
-	virtual void OnCastAbilityNoTarget( CDOTABaseAbility *ability );
-	virtual void OnCastAbilityOnPosition( CDOTABaseAbility *ability, const Vector &pos );
-	virtual void OnCastAbilityOnTarget( CDOTABaseAbility *ability, CBaseEntity *target );
-	virtual void OnDropItem( const Vector &pos, CBaseEntity *item );
-	virtual void OnPickupItem( CBaseEntity *item );
-	virtual void OnPickupRune( CBaseEntity *item );
-	virtual void OnStop();
-	virtual void OnFriendThreatened( CBaseEntity *friendly, CBaseEntity *threat );
-	virtual void OnCancelAttack( CBaseEntity *pTarget );
-	virtual void OnDominated();
-	virtual void OnWarped( Vector vStartPos );
-#endif
 };
-
 
 inline void INextBotEventResponder::OnLeaveGround( CBaseEntity *ground )
 {
@@ -256,6 +236,14 @@ inline void INextBotEventResponder::OnLostSight( CBaseEntity *subject )
 	}	
 }
 
+inline void INextBotEventResponder::OnThreatChanged( CBaseEntity *threat )
+{
+	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
+	{
+		sub->OnThreatChanged( threat );
+	}	
+}
+
 inline void INextBotEventResponder::OnSound( CBaseEntity *source, const Vector &pos, KeyValues *keys )
 {
 	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
@@ -269,14 +257,6 @@ inline void INextBotEventResponder::OnSpokeConcept( CBaseCombatCharacter *who, A
 	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
 	{
 		sub->OnSpokeConcept( who, concept, response );
-	}	
-}
-
-inline void INextBotEventResponder::OnWeaponFired( CBaseCombatCharacter *whoFired, CBaseCombatWeapon *weapon )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnWeaponFired( whoFired, weapon );
 	}	
 }
 
@@ -328,11 +308,35 @@ inline void INextBotEventResponder::OnBlinded( CBaseEntity *blinder )
 	}	
 }
 
+inline void INextBotEventResponder::OnEnteredSpit( void )
+{
+	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
+	{
+		sub->OnEnteredSpit();
+	}	
+}
+
+inline void INextBotEventResponder::OnHitByVomitJar( CBaseEntity *attacker )
+{
+	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
+	{
+		sub->OnHitByVomitJar( attacker );
+	}	
+}
+
 inline void INextBotEventResponder::OnCommandAttack( CBaseEntity *victim )
 {
 	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
 	{
 		sub->OnCommandAttack( victim );
+	}	
+}
+
+inline void INextBotEventResponder::OnCommandAssault( void )
+{
+	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
+	{
+		sub->OnCommandAssault();
 	}	
 }
 
@@ -383,159 +387,5 @@ inline void INextBotEventResponder::OnCommandString( const char *command )
 		sub->OnCommandString( command );
 	}	
 }
-
-inline void INextBotEventResponder::OnTerritoryContested( int territoryID )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnTerritoryContested( territoryID );
-	}	
-}
-
-inline void INextBotEventResponder::OnTerritoryCaptured( int territoryID )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnTerritoryCaptured( territoryID );
-	}	
-}
-
-inline void INextBotEventResponder::OnTerritoryLost( int territoryID )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnTerritoryLost( territoryID );
-	}	
-}
-
-inline void INextBotEventResponder::OnWin( void )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnWin();
-	}	
-}
-
-inline void INextBotEventResponder::OnLose( void )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnLose();
-	}	
-}
-
-#ifdef DOTA_SERVER_DLL
-inline void INextBotEventResponder::OnCommandMoveTo( const Vector &pos )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnCommandMoveTo( pos );
-	}
-}
-
-inline void INextBotEventResponder::OnCommandMoveToAggressive( const Vector &pos )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnCommandMoveToAggressive( pos );
-	}
-}
-
-inline void INextBotEventResponder::OnCommandAttack( CBaseEntity *victim, bool bDeny )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnCommandAttack( victim, bDeny );
-	}	
-}
-
-inline void INextBotEventResponder::OnCastAbilityNoTarget( CDOTABaseAbility *ability )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnCastAbilityNoTarget( ability );
-	}	
-}
-
-inline void INextBotEventResponder::OnCastAbilityOnPosition( CDOTABaseAbility *ability, const Vector &pos )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnCastAbilityOnPosition( ability, pos );
-	}	
-}
-
-inline void INextBotEventResponder::OnCastAbilityOnTarget( CDOTABaseAbility *ability, CBaseEntity *target )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnCastAbilityOnTarget( ability, target );
-	}	
-}
-
-inline void INextBotEventResponder::OnDropItem( const Vector &pos, CBaseEntity *item )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnDropItem( pos, item );
-	}	
-}
-
-inline void INextBotEventResponder::OnPickupItem( CBaseEntity *item )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnPickupItem( item );
-	}	
-}
-
-inline void INextBotEventResponder::OnPickupRune( CBaseEntity *item )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnPickupRune( item );
-	}	
-}
-
-inline void INextBotEventResponder::OnStop()
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnStop();
-	}	
-}
-
-inline void INextBotEventResponder::OnFriendThreatened( CBaseEntity *friendly, CBaseEntity *threat )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnFriendThreatened( friendly, threat );
-	}	
-}
-
-inline void INextBotEventResponder::OnCancelAttack( CBaseEntity *pTarget )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnCancelAttack( pTarget );
-	}	
-}
-
-inline void INextBotEventResponder::OnDominated()
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnDominated();
-	}	
-}
-
-inline void INextBotEventResponder::OnWarped( Vector vStartPos )
-{
-	for ( INextBotEventResponder *sub = FirstContainedResponder(); sub; sub = NextContainedResponder( sub ) )
-	{
-		sub->OnWarped( vStartPos );
-	}	
-}
-#endif
 
 #endif // _NEXT_BOT_EVENT_RESPONDER_INTERFACE_H_

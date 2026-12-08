@@ -15,11 +15,9 @@
 extern void SendProxy_Origin( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID );
 extern void SendProxy_Angles( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID );
 
-
 // Stripped down CBaseEntity send table
 IMPLEMENT_SERVERCLASS_ST_NOBASE(CParticleSystem, DT_ParticleSystem)
 	SendPropVector	(SENDINFO(m_vecOrigin), -1,  SPROP_COORD|SPROP_CHANGES_OFTEN, 0.0f, HIGH_DEFAULT, SendProxy_Origin ),
-	SendPropInt		(SENDINFO(m_fEffects),		EF_MAX_BITS, SPROP_UNSIGNED), // need to network this so we get the appropriate render flags
 	SendPropEHandle (SENDINFO(m_hOwnerEntity)),
 	SendPropEHandle (SENDINFO_NAME(m_hMoveParent, moveparent)),
 	SendPropInt		(SENDINFO(m_iParentAttachment), NUM_PARENTATTACHMENT_BITS, SPROP_UNSIGNED),
@@ -27,9 +25,7 @@ IMPLEMENT_SERVERCLASS_ST_NOBASE(CParticleSystem, DT_ParticleSystem)
 
 	SendPropInt( SENDINFO(m_iEffectIndex), MAX_PARTICLESYSTEMS_STRING_BITS, SPROP_UNSIGNED ),
 	SendPropBool( SENDINFO(m_bActive) ),
-	SendPropInt( SENDINFO( m_nStopType ), Q_log2(CParticleSystem::NUM_STOP_TYPES)+1, SPROP_UNSIGNED ),
 	SendPropFloat( SENDINFO(m_flStartTime) ),
-	SendPropString( SENDINFO(m_szSnapshotFileName) ),
 	SendPropArray3( SENDINFO_ARRAY3(m_vServerControlPoints), SendPropVector(SENDINFO_ARRAY(m_vServerControlPoints)) ),
 	SendPropArray3( SENDINFO_ARRAY3(m_iServerControlPointAssignments), SendPropInt(SENDINFO_ARRAY(m_iServerControlPointAssignments), -1, SPROP_UNSIGNED ) ),
 
@@ -45,7 +41,6 @@ BEGIN_DATADESC( CParticleSystem )
 	DEFINE_ARRAY( m_iServerControlPointAssignments, FIELD_CHARACTER, CParticleSystem::kSERVERCONTROLLEDPOINTS ),
 	DEFINE_KEYFIELD( m_iszEffectName,	FIELD_STRING, "effect_name" ),
 	//DEFINE_FIELD( m_iEffectIndex, FIELD_INTEGER ),	// Don't save. Refind after loading.
-	DEFINE_AUTO_ARRAY_KEYFIELD( m_szSnapshotFileName, FIELD_CHARACTER, "snapshot_file" ),
 
 	DEFINE_KEYFIELD( m_iszControlPointNames[0], FIELD_STRING, "cpoint1" ),
 	DEFINE_KEYFIELD( m_iszControlPointNames[1], FIELD_STRING, "cpoint2" ),
@@ -123,9 +118,6 @@ BEGIN_DATADESC( CParticleSystem )
 
 	DEFINE_INPUTFUNC( FIELD_VOID, "Start", InputStart ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "Stop", InputStop ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "StopPlayEndCap", InputStopEndCap ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "DestroyImmediately", InputDestroy ),
-
 
 	DEFINE_THINKFUNC( StartParticleSystemThink ),
 
@@ -133,7 +125,7 @@ END_DATADESC()
 
 LINK_ENTITY_TO_CLASS( info_particle_system, CParticleSystem );
 
-CParticleSystem::CParticleSystem( void ) : m_bNoSave( false )
+CParticleSystem::CParticleSystem( void )
 {
 	for( int i = 0; i != kSERVERCONTROLLEDPOINTS; ++i )
 	{
@@ -151,8 +143,10 @@ void CParticleSystem::Precache( void )
 	{
 		Warning( "info_particle_system (%s) has no particle system name specified!\n", GetEntityName().ToCStr() );
 	}
-
-	PrecacheParticleSystem( pParticleSystemName );
+	else
+	{
+		PrecacheParticleSystem( pParticleSystemName );
+	}
 }
 
 
@@ -177,37 +171,11 @@ void CParticleSystem::Activate( void )
 	// Find our particle effect index
 	m_iEffectIndex = GetParticleSystemIndex( STRING(m_iszEffectName) );
 
-	if ( m_bStartActive && !m_bActive )
+	if ( m_bStartActive )
 	{
-		//m_bStartActive = false;
+		m_bStartActive = false;
 		StartParticleSystem();
 	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-bool CParticleSystem::KeyValue( const char *szKeyName, const char *szValue )
-{
-	if ( FStrEq( szKeyName, "snapshot_file" ) )
-	{
-		Q_strncpy( m_szSnapshotFileName.GetForModify(), szValue, MAX_PATH );
-		return true;
-	}
-	return BaseClass::KeyValue( szKeyName, szValue );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-bool CParticleSystem::GetKeyValue( const char *szKeyName, char *szValue, int iMaxLen )
-{
-	if ( FStrEq( szKeyName, "snapshot_file" ) )
-	{
-		Q_snprintf( szValue, iMaxLen, "%s", m_szSnapshotFileName.Get() );
-		return true;
-	}
-	return BaseClass::GetKeyValue( szKeyName, szValue, iMaxLen );
 }
 
 //-----------------------------------------------------------------------------
@@ -244,10 +212,9 @@ void CParticleSystem::StartParticleSystem( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CParticleSystem::StopParticleSystem( int nStopType )
+void CParticleSystem::StopParticleSystem( void )
 {
 	m_bActive = false;
-	m_nStopType = nStopType;
 }
 
 //-----------------------------------------------------------------------------
@@ -263,17 +230,7 @@ void CParticleSystem::InputStart( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 void CParticleSystem::InputStop( inputdata_t &inputdata )
 {
-	StopParticleSystem( STOP_NORMAL );
-}
-
-void CParticleSystem::InputDestroy( inputdata_t &inputdata )
-{
-	StopParticleSystem( STOP_DESTROY_IMMEDIATELY );
-}
-
-void CParticleSystem::InputStopEndCap( inputdata_t &inputdata )
-{
-	StopParticleSystem( STOP_PLAY_ENDCAP );
+	StopParticleSystem();
 }
 
 //-----------------------------------------------------------------------------
@@ -325,14 +282,3 @@ bool CParticleSystem::SetControlPointValue( int iControlPoint, const Vector &vVa
 	return false; //already using up all of our server control points
 }
 
-//-----------------------------------------------------------------------------
-// Inline methods 
-//-----------------------------------------------------------------------------
-int CParticleSystem::ObjectCaps( void )
-{ 
-	int flags = 0;
-	if ( m_bNoSave )
-		flags = FCAP_DONT_SAVE;
-	
-	return BaseClass::ObjectCaps() | flags; 
-}

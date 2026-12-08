@@ -18,11 +18,46 @@
 #include "networkstringtable_clientdll.h"
 #endif
 
+#include "tier1/fmtstr.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 extern void StartParticleEffect( const CEffectData &data, int nSplitScreenPlayerSlot = -1 );
 
+class COnlyWarnOnce
+{
+public:
+	COnlyWarnOnce() : m_Warnings( 0, 0, DefLessFunc( CRC32_t ) )
+	{
+	}
+
+	void Warn( char const *pMsg )
+	{
+		CRC32_t crc = CRC32_ProcessSingleBuffer( pMsg, Q_strlen( pMsg ) );
+		int nSlot = m_Warnings.Find( crc );
+		if ( nSlot == m_Warnings.InvalidIndex() )
+		{
+			m_Warnings.Insert( crc );
+			Warning( "%s", pMsg );
+		}
+	}
+private:
+	CUtlRBTree< CRC32_t > m_Warnings;
+};
+
+static COnlyWarnOnce g_OnlyWarnOnce;
+void ParticleAttachementMissingWarnOnce( CBaseAnimating *pAnimating, char const *pszAttachmentName, char const *pszParticleName )
+{
+	if ( !pAnimating )
+		return;
+
+	CFmtStr str( "%s Model '%s' doesn't have attachment '%s' to attach particle system '%s' to.\n",
+		pAnimating->GetClassname(),
+		modelinfo->GetModelName( pAnimating->GetModel() ), 
+		pszAttachmentName, 
+		pszParticleName );
+	g_OnlyWarnOnce.Warn( str );
+}
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -41,9 +76,6 @@ int GetAttachTypeFromString( const char *pszString )
 		"start_at_attachment",	// PATTACH_POINT,
 		"follow_attachment",	// PATTACH_POINT_FOLLOW,
 		"follow_eyes",			// PATTACH_EYES_FOLLOW,
-		"follow_overhead",		// PATTACH_OVERHEAD_FOLLOW
-		"world_origin",			// PATTACH_WORLDORIGIN
-		"follow_rootbone"		// PATTACH_ROOTBONE_FOLLOW
 	};
 
 	for ( int i = 0; i < MAX_PATTACH_TYPES; i++ )
@@ -78,6 +110,113 @@ void ParseParticleEffects( bool bLoadSheets )
 
 
 //-----------------------------------------------------------------------------
+// Purpose: load the campaign specific particles_manifest.txt file.
+//-----------------------------------------------------------------------------
+void ReloadParticleEffects( bool bLoadSheets )
+{
+	MEM_ALLOC_CREDIT();
+
+	g_pParticleSystemMgr->ShouldLoadSheets( bLoadSheets );
+
+	CUtlVector<CUtlString> files;
+	GetParticleManifest( files );
+
+	int nCount = files.Count();
+	for ( int i = 0; i < nCount; ++i )
+	{
+		g_pParticleSystemMgr->ReadParticleConfigFile( files[i], true, true );
+	}
+
+	g_pParticleSystemMgr->DecommitTempMemory();
+}
+
+
+
+//-----------------------------------------------------------------------------
+// Purpose: loads per-map manifest!
+//-----------------------------------------------------------------------------
+void ReloadParticleEffectsMap( bool bLoadSheets )
+{
+	MEM_ALLOC_CREDIT();
+
+	// Then check to see if we need to reload the map's particles
+	const char *pszMapName = NULL;
+#ifdef CLIENT_DLL
+	pszMapName = engine->GetLevelName();	
+#else
+	pszMapName = STRING( gpGlobals->mapname );
+#endif
+
+	// Nothing to do, no map name
+	if ( !pszMapName )
+		return;
+
+	char mapname[MAX_MAP_NAME];
+	Q_FileBase( pszMapName, mapname, sizeof( mapname ) );
+	Q_strlower( mapname );
+
+	CUtlVector<CUtlString> files;
+	char szMapManifestFilename[MAX_PATH];
+
+	szMapManifestFilename[0] = 0;
+
+	V_snprintf( szMapManifestFilename, sizeof( szMapManifestFilename ), "maps/%s_particles.txt", mapname );
+
+	// Open the manifest file, and read the particles specified inside it
+	KeyValues *manifest = new KeyValues( szMapManifestFilename );
+	if ( manifest->LoadFromFile( filesystem, szMapManifestFilename, "GAME" ) )
+	{
+		DevMsg( "Successfully loaded particle effects manifest '%s' for map '%s'\n", szMapManifestFilename, mapname );
+		for ( KeyValues *sub = manifest->GetFirstSubKey(); sub != NULL; sub = sub->GetNextKey() )
+		{
+			if ( !Q_stricmp( sub->GetName(), "file" ) )
+			{
+				// Ensure the particles are in the particles directory
+				char szPath[ 512 ];
+				Q_strncpy( szPath, sub->GetString(), sizeof( szPath ) );
+				Q_StripFilename( szPath );
+				char *pszPath = (szPath[0] == '!') ? &szPath[1] : &szPath[0];
+				if ( pszPath && pszPath[0] && !Q_stricmp( pszPath, "particles" ) )
+				{
+					files.AddToTail( sub->GetString() );
+					continue;
+				}
+				else
+				{
+					Warning( "CParticleMgr::LevelInit:  Manifest '%s' contains a particle file '%s' that's not under the particles directory. Custom particles must be placed in the particles directory.\n", szMapManifestFilename, sub->GetString() );
+				}
+			}
+			else
+			{
+				Warning( "CParticleMgr::LevelInit:  Manifest '%s' with bogus file type '%s', expecting 'file'\n", szMapManifestFilename, sub->GetName() );
+			}
+		}
+	}
+	else
+	{
+		// Don't print a warning, and don't proceed any further if the file doesn't exist!
+		return;
+	}
+
+	int nCount = files.Count();
+	if ( !nCount )
+	{
+		return;
+	}
+
+	g_pParticleSystemMgr->ShouldLoadSheets( bLoadSheets );
+
+	for ( int i = 0; i < nCount; ++i )
+	{
+		g_pParticleSystemMgr->ReadParticleConfigFile( files[i], true, true );
+	}
+
+	g_pParticleSystemMgr->DecommitTempMemory();
+}
+
+
+
+//-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 void PrecacheStandardParticleSystems( )
@@ -97,12 +236,10 @@ void PrecacheStandardParticleSystems( )
 #endif
 }
 
-
-
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void DispatchParticleEffect( const char *pszParticleName, ParticleAttachment_t iAttachType, CBaseEntity *pEntity, const char *pszAttachmentName, bool bResetAllParticlesOnEntity, int nSplitScreenPlayerSlot /*= -1*/, IRecipientFilter *filter /*= NULL*/ )
+void DispatchParticleEffect( const char *pszParticleName, ParticleAttachment_t iAttachType, CBaseEntity *pEntity, const char *pszAttachmentName, bool bResetAllParticlesOnEntity, int nSplitScreenPlayerSlot /*= -1*/ )
 {
 	int iAttachment = -1;
 	if ( pEntity && pEntity->GetBaseAnimating() )
@@ -111,25 +248,20 @@ void DispatchParticleEffect( const char *pszParticleName, ParticleAttachment_t i
 		iAttachment = pEntity->GetBaseAnimating()->LookupAttachment( pszAttachmentName );
 		if ( iAttachment == -1 )
 		{
-			Warning("Model '%s' doesn't have attachment '%s' to attach particle system '%s' to.\n", STRING(pEntity->GetBaseAnimating()->GetModelName()), pszAttachmentName, pszParticleName );
+			ParticleAttachementMissingWarnOnce( pEntity->GetBaseAnimating(), pszAttachmentName, pszParticleName );
 			return;
 		}
 	}
 
-	DispatchParticleEffect( pszParticleName, iAttachType, pEntity, iAttachment, bResetAllParticlesOnEntity, nSplitScreenPlayerSlot, filter );
+	DispatchParticleEffect( pszParticleName, iAttachType, pEntity, iAttachment, bResetAllParticlesOnEntity, nSplitScreenPlayerSlot );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void DispatchParticleEffect( const char *pszParticleName, ParticleAttachment_t iAttachType, CBaseEntity *pEntity, int iAttachmentPoint, bool bResetAllParticlesOnEntity, int nSplitScreenPlayerSlot /*= -1*/, IRecipientFilter *filter /*= NULL*/, bool bAllowDormantSpawn )
+void DispatchParticleEffect( const char *pszParticleName, ParticleAttachment_t iAttachType, CBaseEntity *pEntity, int iAttachmentPoint, bool bResetAllParticlesOnEntity, int nSplitScreenPlayerSlot /*= -1*/ )
 {
 	CEffectData	data;
-
-	if ( pEntity )
-	{
-		data.m_vOrigin = pEntity->GetAbsOrigin();
-	}
 
 	data.m_nHitBox = GetParticleSystemIndex( pszParticleName );
 	if ( pEntity )
@@ -140,53 +272,8 @@ void DispatchParticleEffect( const char *pszParticleName, ParticleAttachment_t i
 		data.m_nEntIndex = pEntity->entindex();
 #endif
 		data.m_fFlags |= PARTICLE_DISPATCH_FROM_ENTITY;
-	}
-	data.m_nDamageType = iAttachType;
-	data.m_nAttachmentIndex = iAttachmentPoint;
 
-	if ( bResetAllParticlesOnEntity )
-	{
-		data.m_fFlags |= PARTICLE_DISPATCH_RESET_PARTICLES;
-	}
-	if ( bAllowDormantSpawn )
-	{
-		data.m_fFlags |= PARTICLE_DISPATCH_ALLOW_DORMANT;
-	}
-
-	// Avoid an unnecessary string search, also behaves better w/ precache checks
-#ifndef CLIENT_DLL
-	if ( filter )
-		DispatchEffect( *filter, 0.0f, "ParticleEffect", data );
-	else
-		DispatchEffect( "ParticleEffect", data );
-#else
-	StartParticleEffect( data, nSplitScreenPlayerSlot );
-#endif
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void DispatchParticleEffectLink( const char *pszParticleName, ParticleAttachment_t iAttachType, CBaseEntity *pEntity, CBaseEntity *pOtherEntity, int iAttachmentPoint, bool bResetAllParticlesOnEntity, int nSplitScreenPlayerSlot /*= -1*/ )
-{
-	CEffectData	data;
-
-	if ( pEntity )
-	{
 		data.m_vOrigin = pEntity->GetAbsOrigin();
-	}
-
-	data.m_nHitBox = GetParticleSystemIndex( pszParticleName );
-	if ( pEntity && pOtherEntity )
-	{
-#ifdef CLIENT_DLL
-		data.m_hEntity = pEntity;
-#else
-		data.m_nEntIndex = pEntity->entindex();
-#endif
-		data.m_nOtherEntIndex = pOtherEntity->entindex();
-
-		data.m_fFlags |= PARTICLE_DISPATCH_FROM_ENTITY;
 	}
 	data.m_nDamageType = iAttachType;
 	data.m_nAttachmentIndex = iAttachmentPoint;
@@ -253,7 +340,7 @@ void DispatchParticleEffect( const char *pszParticleName, const Vector &vecOrigi
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void DispatchParticleEffect( int iEffectIndex, Vector vecOrigin, Vector vecStart, QAngle vecAngles, CBaseEntity *pEntity, int nSplitScreenPlayerSlot /*= -1*/, IRecipientFilter *filter /*= NULL*/ )
+void DispatchParticleEffect( int iEffectIndex, Vector vecOrigin, Vector vecStart, QAngle vecAngles, CBaseEntity *pEntity, bool bSwapAxes, int nSplitScreenPlayerSlot /*= -1*/ )
 {
 	CEffectData	data;
 
@@ -261,6 +348,11 @@ void DispatchParticleEffect( int iEffectIndex, Vector vecOrigin, Vector vecStart
 	data.m_vOrigin = vecOrigin;
 	data.m_vStart = vecStart;
 	data.m_vAngles = vecAngles;
+
+	if ( bSwapAxes )
+	{
+		data.m_fFlags |= PARTICLE_DISPATCH_SWAP_AXES;
+	}
 
 	if ( pEntity )
 	{
@@ -282,14 +374,7 @@ void DispatchParticleEffect( int iEffectIndex, Vector vecOrigin, Vector vecStart
 	}
 
 #ifndef CLIENT_DLL
-	if ( filter )
-	{
-		DispatchEffect( *filter, 0.0f, "ParticleEffect", data );
-	}
-	else
-	{
-		DispatchEffect( "ParticleEffect", data );
-	}
+	DispatchEffect( "ParticleEffect", data );
 #else
 	// Avoid an unnecessary search, also behaves better w/ precache checks...
 	StartParticleEffect( data, nSplitScreenPlayerSlot );
@@ -300,19 +385,19 @@ void DispatchParticleEffect( int iEffectIndex, Vector vecOrigin, Vector vecStart
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void DispatchParticleEffect( const char *pszParticleName, Vector vecOrigin, QAngle vecAngles, CBaseEntity *pEntity, int nSplitScreenPlayerSlot /*= -1*/, IRecipientFilter *filter /*= NULL*/ )
+void DispatchParticleEffect( const char *pszParticleName, Vector vecOrigin, QAngle vecAngles, CBaseEntity *pEntity, bool bSwapAxes, int nSplitScreenPlayerSlot /*= -1*/ )
 {
 	int iIndex = GetParticleSystemIndex( pszParticleName );
-	DispatchParticleEffect( iIndex, vecOrigin, vecOrigin, vecAngles, pEntity, nSplitScreenPlayerSlot, filter );
+	DispatchParticleEffect( iIndex, vecOrigin, vecOrigin, vecAngles, pEntity, bSwapAxes, nSplitScreenPlayerSlot );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Yet another overload, lets us supply vecStart
 //-----------------------------------------------------------------------------
-void DispatchParticleEffect( const char *pszParticleName, Vector vecOrigin, Vector vecStart, QAngle vecAngles, CBaseEntity *pEntity, int nSplitScreenPlayerSlot /*= -1*/, IRecipientFilter *filter /*= NULL*/ )
+void DispatchParticleEffect( const char *pszParticleName, Vector vecOrigin, Vector vecStart, QAngle vecAngles, CBaseEntity *pEntity, bool bSwapAxes, int nSplitScreenPlayerSlot /*= -1*/ )
 {
 	int iIndex = GetParticleSystemIndex( pszParticleName );
-	DispatchParticleEffect( iIndex, vecOrigin, vecStart, vecAngles, pEntity, nSplitScreenPlayerSlot, filter );
+	DispatchParticleEffect( iIndex, vecOrigin, vecStart, vecAngles, pEntity, bSwapAxes, nSplitScreenPlayerSlot );
 }
 
 //-----------------------------------------------------------------------------
@@ -333,28 +418,6 @@ void StopParticleEffects( CBaseEntity *pEntity )
 
 	DispatchEffect( "ParticleEffectStop", data );
 }
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void StopParticleEffect( CBaseEntity *pEntity, const char *pszParticleName )
-{
-	CEffectData	data;
-
-	if ( pEntity )
-	{
-#ifdef CLIENT_DLL
-		data.m_hEntity = pEntity;
-#else
-		data.m_nEntIndex = pEntity->entindex();
-#endif
-	}
-
-	data.m_nHitBox = GetParticleSystemIndex( pszParticleName );
-
-	DispatchEffect( "ParticleEffectStop", data );
-}
-
 
 #ifndef CLIENT_DLL
 

@@ -75,7 +75,7 @@ void CTargetCDAudioRep::InputChangeCDTrack( inputdata_t &inputdata )
 
 	if ( iTrack == -1 )
 	{
-		engine->ClientCommand( pClient, "cd pause\n");
+		engine->ClientCommand( pClient, "cd pause\n" );
 	}
 	else
 	{

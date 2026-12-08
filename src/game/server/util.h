@@ -18,7 +18,7 @@
 #include "tempentity.h"
 #include "string_t.h"
 #include "gamestringpool.h"
-#include "engine/IEngineTrace.h"
+#include "engine/ienginetrace.h"
 #include "worldsize.h"
 #include "dt_send.h"
 #include "server_class.h"
@@ -52,7 +52,6 @@ class IEntityFactory;
 template< class T >
 T *_CreateEntityTemplate( T *newEnt, const char *className )
 {
-	MEM_ALLOC_CREDIT_(MEM_ALLOC_CLASSNAME(T));
 	newEnt = new T; // this is the only place 'new' should be used!
 	newEnt->PostConstructor( className );
 	return newEnt;
@@ -60,13 +59,6 @@ T *_CreateEntityTemplate( T *newEnt, const char *className )
 
 #include "tier0/memdbgoff.h"
 
-
-enum EUtilSayTextMessageType_t
-{
-	kEUtilSayTextMessageType_Default,		// default text
-	kEUtilSayTextMessageType_TeamonlyChat,	// teamonly chat
-	kEUtilSayTextMessageType_AllChat,		// all chat
-};
 
 
 // This is the glue that hooks .MAP entity class names to our CPP classes
@@ -125,7 +117,7 @@ public:
 };
 
 #define LINK_ENTITY_TO_CLASS(mapClassName,DLLClassName) \
-	static CEntityFactory<DLLClassName> gEntityFactory_##mapClassName( #mapClassName );
+	static CEntityFactory<DLLClassName> mapClassName( #mapClassName );
 
 
 //
@@ -189,6 +181,8 @@ inline bool FStrEq( string_t str1, string_t str2 )
 }
 #endif
 
+const char *nexttoken(char *token, const char *str, char sep);
+
 // Misc. Prototypes
 void		UTIL_SetSize			(CBaseEntity *pEnt, const Vector &vecMin, const Vector &vecMax);
 void		UTIL_ClearTrace			( trace_t &trace );
@@ -237,7 +231,6 @@ inline CBasePlayer * UTIL_GetLocalPlayerOrListenServerHost( void )
 
 CBasePlayer* UTIL_PlayerByUserId( int userID );
 CBasePlayer* UTIL_PlayerByName( const char *name ); // not case sensitive
-CBasePlayer* UTIL_PlayerByAccountID( AccountID_t accountID );
 
 // Returns true if the command was issued by the listenserver host, or by the dedicated server, via rcon or the server console.
 // This is valid during ConCommand execution.
@@ -251,7 +244,7 @@ void		UTIL_SetClientVisibilityPVS( edict_t *pClient, const unsigned char *pvs, i
 bool		UTIL_ClientPVSIsExpanded();
 
 #if defined ( PORTAL )
-void		UTIL_SetClientCheckPVS( edict_t *pClient, const unsigned char *pvs, int pvssize );
+void		UTIL_SetClientCheckPVS( const unsigned char *pvs, int pvssize );
 #endif
 
 edict_t		*UTIL_FindClientInPVS( edict_t *pEdict );
@@ -264,14 +257,44 @@ CBaseEntity *UTIL_FindClientInPVS( const Vector &vecBoxMins, const Vector &vecBo
 
 CBaseEntity *UTIL_EntitiesInPVS( CBaseEntity *pPVSEntity, CBaseEntity *pStartingEntity );
 
+//-----------------------------------------------------------------------------
+// class CFlaggedEntitiesEnum
+//-----------------------------------------------------------------------------
+// enumerate entities that match a set of edict flags into a static array
+class CFlaggedEntitiesEnum : public IPartitionEnumerator
+{
+public:
+	CFlaggedEntitiesEnum( CBaseEntity **pList, int listMax, int flagMask );
+
+	// This gets called	by the enumeration methods with each element
+	// that passes the test.
+	virtual IterationRetval_t EnumElement( IHandleEntity *pHandleEntity );
+	
+	int GetCount() { return m_count; }
+	bool AddToList( CBaseEntity *pEntity );
+	
+private:
+	CBaseEntity		**m_pList;
+	int				m_listMax;
+	int				m_flagMask;
+	int				m_count;
+};
+
 // Pass in an array of pointers and an array size, it fills the array and returns the number inserted
 int			UTIL_EntitiesInBox( const Vector &mins, const Vector &maxs, CFlaggedEntitiesEnum *pEnum  );
+int			UTIL_EntitiesAlongRay( const Ray_t &ray, CFlaggedEntitiesEnum *pEnum  );
 int			UTIL_EntitiesInSphere( const Vector &center, float radius, CFlaggedEntitiesEnum *pEnum  );
 
 inline int UTIL_EntitiesInBox( CBaseEntity **pList, int listMax, const Vector &mins, const Vector &maxs, int flagMask )
 {
 	CFlaggedEntitiesEnum boxEnum( pList, listMax, flagMask );
 	return UTIL_EntitiesInBox( mins, maxs, &boxEnum );
+}
+
+inline int UTIL_EntitiesAlongRay( CBaseEntity **pList, int listMax, const Ray_t &ray, int flagMask )
+{
+	CFlaggedEntitiesEnum rayEnum( pList, listMax, flagMask );
+	return UTIL_EntitiesAlongRay( ray, &rayEnum );
 }
 
 inline int UTIL_EntitiesInSphere( CBaseEntity **pList, int listMax, const Vector &center, float radius, int flagMask )
@@ -317,9 +340,10 @@ bool		UTIL_CheckBottom( CBaseEntity *pEntity, ITraceFilter *pTraceFilter, float 
 
 void		UTIL_SetOrigin			( CBaseEntity *entity, const Vector &vecOrigin, bool bFireTriggers = false );
 void		UTIL_EmitAmbientSound	( int entindex, const Vector &vecOrigin, const char *samp, float vol, soundlevel_t soundlevel, int fFlags, int pitch, float soundtime = 0.0f, float *duration = NULL );
-void		UTIL_ParticleEffect		( const Vector &vecOrigin, const Vector &vecDirection, uint32 ulColor, int ulCount );
+void		UTIL_ParticleEffect		( const Vector &vecOrigin, const Vector &vecDirection, unsigned long ulColor, unsigned long ulCount );
 void		UTIL_ScreenShake		( const Vector &center, float amplitude, float frequency, float duration, float radius, ShakeCommand_t eCommand, bool bAirShake = false, CUtlVector<CBasePlayer *> *ignore = NULL );
 void		UTIL_ScreenShakeObject	( CBaseEntity *pEnt, const Vector &center, float amplitude, float frequency, float duration, float radius, ShakeCommand_t eCommand, bool bAirShake=false );
+void		UTIL_ScreenShakePlayer  ( CBasePlayer *pPlayer, float amplitude, float frequency, float duration, ShakeCommand_t eCommand );
 void		UTIL_ScreenTilt			( const Vector &center, const QAngle &tiltAngle, float duration, float radius, float tiltTime, ShakeCommand_t eCommand, bool bEaseInOut );
 void		UTIL_ViewPunch			( const Vector &center, QAngle angPunch, float radius, bool bInAir );
 void		UTIL_ShowMessage		( const char *pString, CBasePlayer *pPlayer );
@@ -337,7 +361,7 @@ void		UTIL_BloodSpray( const Vector &pos, const Vector &dir, int color, int amou
 void		UTIL_BloodSprayPrecache();
 Vector		UTIL_RandomBloodVector( void );
 void		UTIL_ImpactTrace( trace_t *pTrace, int iDamageType, char *pCustomImpactName = NULL );
-void		UTIL_PlayerDecalTrace( trace_t *pTrace, Vector const &right, int playernum );
+void		UTIL_PlayerDecalTrace( trace_t *pTrace, int playernum );
 void		UTIL_Smoke( const Vector &origin, const float scale, const float framerate );
 void		UTIL_AxisStringToPointDir( Vector &start, Vector &dir, const char *pString );
 void		UTIL_AxisStringToPointPoint( Vector &start, Vector &end, const char *pString );
@@ -348,7 +372,7 @@ void		UTIL_Beam( Vector &Start, Vector &End, int nModelIndex, int nHaloIndex, un
 				float Life, unsigned char Width, unsigned char EndWidth, unsigned char FadeLength, unsigned char Noise, unsigned char Red, unsigned char Green,
 				unsigned char Blue, unsigned char Brightness, unsigned char Speed);
 
-const char	*UTIL_VarArgs( PRINTF_FORMAT_STRING const char *format, ... ) FMTFUNCTION( 1, 2 );
+char		*UTIL_VarArgs( char *format, ... );
 bool		UTIL_IsValidEntity( CBaseEntity *pEnt );
 bool		UTIL_TeamsMatch( const char *pTeamName1, const char *pTeamName2 );
 
@@ -362,14 +386,18 @@ void UTIL_PointAtNamedEntity( CBaseEntity *pEnt, string_t strTarget );
 // Copy the pose parameter values from one entity to the other
 bool UTIL_TransferPoseParameters( CBaseEntity *pSourceEntity, CBaseEntity *pDestEntity );
 
+// Search for water transition along a vertical line
+float UTIL_WaterLevel( const Vector &position, float minz, float maxz );
+
+// Like UTIL_WaterLevel, but *way* less expensive.
+// I didn't replace UTIL_WaterLevel everywhere to avoid breaking anything.
+float UTIL_FindWaterSurface( const Vector &position, float minz, float maxz );
+
 void UTIL_Bubbles( const Vector& mins, const Vector& maxs, int count );
 void UTIL_BubbleTrail( const Vector& from, const Vector& to, int count );
 
 // allows precacheing of other entities
 void UTIL_PrecacheOther( const char *szClassname, const char *modelName = NULL );
-
-// Creates the netoworking baseline for this entity's serverclass if it doesn't yet exist in the engine's list.
-void UTIL_EnsureInstanceBaseline( const char *szClassname );
 
 // prints a message to each client
 void			UTIL_ClientPrintAll( int msg_dest, const char *msg_name, const char *param1 = NULL, const char *param2 = NULL, const char *param3 = NULL, const char *param4 = NULL );
@@ -387,9 +415,9 @@ void ClientPrint( CBasePlayer *player, int msg_dest, const char *msg_name, const
 
 // prints a message to the HUD say (chat)
 void		UTIL_SayText( const char *pText, CBasePlayer *pEntity );
-void		UTIL_SayTextAll( const char *pText, CBasePlayer *pEntity = NULL, EUtilSayTextMessageType_t eMessageType = kEUtilSayTextMessageType_Default );
-void		UTIL_SayTextFilter( IRecipientFilter& filter, const char *pText, CBasePlayer *pEntity, EUtilSayTextMessageType_t eMessageType );
-void		UTIL_SayText2Filter( IRecipientFilter& filter, CBasePlayer *pEntity, EUtilSayTextMessageType_t eMessageType, const char *msg_name, const char *param1 = NULL, const char *param2 = NULL, const char *param3 = NULL, const char *param4 = NULL );
+void		UTIL_SayTextAll( const char *pText, CBasePlayer *pEntity = NULL, bool bChat = false );
+void		UTIL_SayTextFilter( IRecipientFilter& filter, const char *pText, CBasePlayer *pEntity, bool bChat );
+void		UTIL_SayText2Filter( IRecipientFilter& filter, CBasePlayer *pEntity, bool bChat, const char *msg_name, const char *param1 = NULL, const char *param2 = NULL, const char *param3 = NULL, const char *param4 = NULL );
 
 byte		*UTIL_LoadFileForMe( const char *filename, int *pLength );
 void        UTIL_FreeFile( byte *buffer );
@@ -454,12 +482,12 @@ void			UTIL_HudMessage( CBasePlayer *pToPlayer, const hudtextparms_t &textparms,
 void			UTIL_HudHintText( CBaseEntity *pEntity, const char *pMessage );
 
 // Writes message to console with timestamp and FragLog header.
-void			UTIL_LogPrintf( PRINTF_FORMAT_STRING const char *fmt, ... ) FMTFUNCTION( 1, 2 );
+void			UTIL_LogPrintf( const char *fmt, ... );
 
 // Sorta like FInViewCone, but for nonNPCs. 
 float UTIL_DotPoints ( const Vector &vecSrc, const Vector &vecCheck, const Vector &vecDir );
 
-void UTIL_StripToken( const char *pKey, char *pDest, int nDestLength );// for redundant keynames
+void UTIL_StripToken( const char *pKey, char *pDest );// for redundant keynames
 
 // Misc functions
 int BuildChangeList( levellist_t *pLevelList, int maxList );
@@ -603,11 +631,12 @@ bool UTIL_IsFacingWithinTolerance( CBaseEntity *pViewer, CBaseEntity *pTarget, f
 void UTIL_GetDebugColorForRelationship( int nRelationship, int &r, int &g, int &b );
 
 struct datamap_t;
-extern const char	*UTIL_FunctionToName( datamap_t *pMap, inputfunc_t pFunction );
-extern void UTIL_FunctionFromName( datamap_t *pMap, const char *pName, inputfunc_t *ppFunction );
+extern const char	*UTIL_FunctionToName( datamap_t *pMap, void *function );
+extern inputfunc_t *UTIL_FunctionFromName( datamap_t *pMap, const char *pName );
 
 int UTIL_GetCommandClientIndex( void );
 CBasePlayer *UTIL_GetCommandClient( void );
+bool UTIL_GetModDir( char *lpszTextOut, unsigned int nSize );
 
 AngularImpulse WorldToLocalRotation( const VMatrix &localToWorld, const Vector &worldAxis, float rotation );
 void UTIL_WorldToParentSpace( CBaseEntity *pEntity, Vector &vecPosition, QAngle &vecAngles );
@@ -617,14 +646,11 @@ void UTIL_ParentToWorldSpace( CBaseEntity *pEntity, Vector &vecPosition, Quatern
 
 bool UTIL_LoadAndSpawnEntitiesFromScript( CUtlVector <CBaseEntity*> &entities, const char *pScriptFile, const char *pBlock, bool bActivate = true );
 
-// HudMessagePanel helpers
+// TERROR: HudMessagePanel helpers
 void UTIL_MessageTextAll( const char *text, Color color = Color( 0, 0, 0, 0 ) );	// Send a HudMessagePanel string to clients
 void UTIL_MessageText( CBasePlayer *player, const char *text, Color color = Color( 0, 0, 0, 0 ) );	// Send a HudMessagePanel string to a client
 void UTIL_ResetMessageTextAll( void );												// Reset clients' HudMessagePanel
 void UTIL_ResetMessageText( CBasePlayer *player );									// Reset a client's HudMessagePanel
-
-void UTIL_SendClientCommandKVToPlayer( KeyValues *pKV, CBasePlayer *pPlayer = NULL );
-void UTIL_RecordAchievementEvent( const char *pszAchievementname, CBasePlayer *pPlayer = NULL );
 
 //--------------------------------------------------------------------------------------------------------
 /**

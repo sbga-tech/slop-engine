@@ -13,8 +13,9 @@
 #pragma once
 #endif
 
-#include "GameEventListener.h"
+#include "gameeventlistener.h"
 #include <igamesystem.h>
+
 
 class CEventLog : public CGameEventListener, public CBaseGameSystem
 {
@@ -49,6 +50,8 @@ protected:
 	virtual bool PrintOtherEvent( IGameEvent * event );
 };
 
-extern CEventLog *GameLogSystem();
+extern IGameSystem* GameLogSystem();
+
+extern CEventLog *TheLog( void );
 
 #endif // EVENTLOG_H

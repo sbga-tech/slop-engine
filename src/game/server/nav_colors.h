@@ -40,8 +40,6 @@ enum NavEditColor
 	// Connector colors
 	NavConnectedTwoWaysColor,
 	NavConnectedOneWayColor,
-	NavConnectedContiguous,
-	NavConnectedNonContiguous,
 
 	// Editing colors
 	NavCursorColor,
@@ -61,6 +59,9 @@ enum NavEditColor
 	NavAttributeWalkColor,
 	NavAttributeAvoidColor,
 	NavAttributeStairColor,
+
+	// one-way connection from a selected area
+	NavOneWayFromSelectedColor,
 };
 
 //--------------------------------------------------------------------------------------------------------------

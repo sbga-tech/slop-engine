@@ -43,7 +43,6 @@
 #include "c_pixel_visibility.h"
 #endif
 
-// I've seen CBeams glitter in the dark near Tannhauser gate...
 class CBeam : public CBaseEntity
 {
 	DECLARE_CLASS( CBeam, CBaseEntity );
@@ -121,12 +120,10 @@ public:
 	virtual const Vector &WorldSpaceCenter( void ) const;
 
 	int GetTexture( void );
-	int GetHaloTexture( void ) const;
 	float GetWidth( void ) const;
 	float GetEndWidth( void ) const;
 	float GetFadeLength( void ) const;
 	float GetNoise( void ) const;
-	float GetHaloScale( void ) const;
 	int GetBrightness( void ) const;
 	float GetFrame( void ) const;
 	float GetScrollRate( void ) const;
@@ -159,21 +156,6 @@ public:
 
 	virtual const char *GetDecalName( void ) { return "BigShot"; }
 
-	// specify whether the beam should always go all the way to 
-	// the end point, or clip against geometry, or clip against
-	// geometry and NPCs. This is only used by env_beams at present, but
-	// need to be in this CBeam because of the way it affects drawing.
-	enum BeamClipStyle_t
-	{
-		kNOCLIP = 0, // don't clip (default)
-		kGEOCLIP = 1,
-		kMODELCLIP = 2,
-
-		kBEAMCLIPSTYLE_NUMBITS = 2, //< number of bits needed to represent this object
-	};
-
-	inline BeamClipStyle_t GetClipStyle() const { return m_nClipStyle; }
-
 #if defined( CLIENT_DLL )
 // IClientEntity overrides.
 public:
@@ -189,9 +171,6 @@ public:
 	{
 		return false;
 	}
-
-	virtual void					GetToolRecordingState( KeyValues *msg );
-	void RestoreToToolRecordedState( KeyValues *pKV );
 
 // Beam Data Elements
 private:
@@ -236,7 +215,6 @@ private:
 	CNetworkVar( float, m_fStartFrame );
 	CNetworkVar( float, m_fSpeed );
 	CNetworkVar( float, m_flFrame );
-	CNetworkVar( BeamClipStyle_t, m_nClipStyle );
 
 	CNetworkVector( m_vecEndPos );
 
@@ -245,6 +223,12 @@ private:
 #if !defined( CLIENT_DLL )
 	int			m_nDissolveType;
 #endif
+
+public:
+#ifdef PORTAL
+	CNetworkVar( bool, m_bDrawInMainRender );
+	CNetworkVar( bool, m_bDrawInPortalRender );
+#endif //#ifdef PORTAL
 };
 
 #if !defined( CLIENT_DLL )
@@ -396,11 +380,6 @@ inline int CBeam::GetTexture( void )
 	return GetModelIndex(); 
 }
 
-inline int CBeam::GetHaloTexture( void ) const
-{
-	return m_nHaloIndex;
-}
-
 inline float CBeam::GetWidth( void ) const		
 {
 	return m_fWidth; 
@@ -419,11 +398,6 @@ inline float CBeam::GetFadeLength( void ) const
 inline float CBeam::GetNoise( void ) const		
 { 
 	return m_fAmplitude; 
-}
-
-inline float CBeam::GetHaloScale( void ) const
-{
-	return m_fHaloScale;
 }
 
 inline int CBeam::GetBrightness( void ) const	

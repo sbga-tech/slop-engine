@@ -11,9 +11,7 @@
 #pragma once
 #endif
 
-#ifndef _PS3
 #include <memory.h>
-#endif
 #include "datamap.h"
 #include "ehandle.h"
 #include "tier1/utlstring.h"
@@ -52,7 +50,7 @@ struct datarun_t
 		for ( int i = 0 ; i < TD_OFFSET_COUNT; ++i )
 		{
 			m_nStartOffset[ i ] = 0;
-#ifdef _GAMECONSOLE
+#ifdef _X360
 			// These are the offsets of the next run, for priming the L1 cache
 			m_nPrefetchOffset[ i ] = 0;
 #endif
@@ -65,7 +63,7 @@ struct datarun_t
 
 	// Offsets for run in the packed/unpacked data (I think the run starts need to be properly aligned)
 	int m_nStartOffset[ TD_OFFSET_COUNT ];
-#ifdef _GAMECONSOLE
+#ifdef _X360
 	// These are the offsets of the next run, for priming the L1 cache
 	int m_nPrefetchOffset[ TD_OFFSET_COUNT ];
 #endif
@@ -134,8 +132,8 @@ private:
 
 
 	// Report function
-	void	ReportFieldsDiffer( const datamap_t *pCurrentMap, const typedescription_t *pField, PRINTF_FORMAT_STRING const char *fmt, ... );
-	void	OutputFieldDescription( const datamap_t *pCurrentMap, const typedescription_t *pField, difftype_t dt, PRINTF_FORMAT_STRING const char *fmt, ... );
+	void	ReportFieldsDiffer( const datamap_t *pCurrentMap, const typedescription_t *pField, const char *fmt, ... );
+	void	OutputFieldDescription( const datamap_t *pCurrentMap, const typedescription_t *pField, difftype_t dt, const char *fmt, ... );
 	
 	// Helper for TransferDataCopyOnly
 	void	CopyFlatFieldsUsingRuns( const datamap_t *pCurrentMap, int nPredictionCopyType );
@@ -161,7 +159,7 @@ private:
 
 	// Helpers for entity field watcher
 	void	DetermineWatchField( const char *operation, int entindex, const datamap_t *dmap );
-	void	WatchMsg( const typedescription_t *pField, PRINTF_FORMAT_STRING const char *fmt, ... );
+	void	WatchMsg( const typedescription_t *pField, const char *fmt, ... );
 	void	DumpWatchField( const typedescription_t *pField, const byte *outvalue, int count );
 	template< class T >
 	FORCEINLINE void WatchField( const typedescription_t *pField, const T *outvalue, int count );

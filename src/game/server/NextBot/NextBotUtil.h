@@ -6,7 +6,7 @@
 #ifndef _NEXT_BOT_UTIL_H_
 #define _NEXT_BOT_UTIL_H_
 
-#include "NextBotLocomotionInterface.h"
+#include "nextbotlocomotioninterface.h"
 
 //--------------------------------------------------------------------------------------------
 /**
@@ -21,9 +21,9 @@ public:
 
 
 // trace filter callback functions. needed for use with the querycache/optimization functionality
+
 bool VisionTraceFilterFunction( IHandleEntity *pServerEntity, int contentsMask );
 bool IgnoreActorsTraceFilterFunction( IHandleEntity *pServerEntity, int contentsMask );
-
 
 //--------------------------------------------------------------------------------------------
 /**
@@ -32,7 +32,8 @@ bool IgnoreActorsTraceFilterFunction( IHandleEntity *pServerEntity, int contents
 class NextBotTraceFilterIgnoreActors : public CTraceFilterSimple
 {
 public:
-	NextBotTraceFilterIgnoreActors( const IHandleEntity *passentity, int collisionGroup ) : CTraceFilterSimple( passentity, collisionGroup, IgnoreActorsTraceFilterFunction )
+	NextBotTraceFilterIgnoreActors( const IHandleEntity *passentity, int collisionGroup )
+		: CTraceFilterSimple( passentity, collisionGroup, IgnoreActorsTraceFilterFunction )
 	{
 	}
 };
@@ -45,7 +46,8 @@ public:
 class NextBotVisionTraceFilter : public CTraceFilterSimple
 {
 public:
-	NextBotVisionTraceFilter( const IHandleEntity *passentity, int collisionGroup )	: CTraceFilterSimple( passentity, collisionGroup, VisionTraceFilterFunction )
+	NextBotVisionTraceFilter( const IHandleEntity *passentity, int collisionGroup )
+		: CTraceFilterSimple( passentity, collisionGroup, VisionTraceFilterFunction )
 	{
 	}
 };
@@ -68,11 +70,9 @@ public:
 		if ( CTraceFilterSimple::ShouldHitEntity( pServerEntity, contentsMask ) )
 		{
 			CBaseEntity *entity = EntityFromEntityHandle( pServerEntity );
-#ifdef TERROR
 			CBasePlayer *player = ToBasePlayer( entity );
 			if ( player && player->IsGhost() )
 				return false;
-#endif // TERROR
 
 			return ( entity->MyNextBotPointer() == NULL );
 		}
@@ -100,11 +100,9 @@ public:
 		if ( CTraceFilterSimple::ShouldHitEntity( pServerEntity, contentsMask ) )
 		{
 			CBaseEntity *entity = EntityFromEntityHandle( pServerEntity );
-#ifdef TERROR
 			CBasePlayer *player = ToBasePlayer( entity );
 			if ( player && player->IsGhost() )
 				return false;
-#endif // TERROR
 
 			// Skip players on the same team - they're not solid to us, and we'll avoid them
 			if ( entity->IsPlayer() && m_passBot && m_passBot->GetEntity() &&
@@ -144,12 +142,9 @@ public:
 		if ( CTraceFilterSimple::ShouldHitEntity( pServerEntity, contentsMask ) )
 		{
 			CBaseEntity *entity = EntityFromEntityHandle( pServerEntity );
-
-#ifdef TERROR
 			CBasePlayer *player = ToBasePlayer( entity );
 			if ( player && player->IsGhost() )
 				return false;
-#endif // TERROR
 
 			return ( entity->MyNextBotPointer() || entity->IsPlayer() );
 		}
@@ -165,10 +160,11 @@ public:
  * glass that just breaks as we walk through it) or EVENTUALLY traversable (like a
  * breakable object that will take some time to break through)
  */
-class NextBotTraversableTraceFilter : public CTraceFilterSimple
+class NextBotTraversableTraceFilter : public NextBotTraceFilterIgnoreActors
 {
 public:
-	NextBotTraversableTraceFilter( INextBot *bot, ILocomotion::TraverseWhenType when = ILocomotion::EVENTUALLY ) : CTraceFilterSimple( bot->GetEntity(), COLLISION_GROUP_NONE )
+	NextBotTraversableTraceFilter( INextBot *bot, ILocomotion::TraverseWhenType when = ILocomotion::EVENTUALLY )
+		: NextBotTraceFilterIgnoreActors( bot->GetEntity(), COLLISION_GROUP_NONE )
 	{
 		m_bot = bot;
 		m_when = when;
@@ -176,15 +172,10 @@ public:
 
 	virtual bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
 	{
-		CBaseEntity *entity = EntityFromEntityHandle( pServerEntity );
-
-		if ( m_bot->IsSelf( entity ) )
+		if ( NextBotTraceFilterIgnoreActors::ShouldHitEntity( pServerEntity, contentsMask ) )
 		{
-			return false;
-		}
+			CBaseEntity *entity = EntityFromEntityHandle( pServerEntity );
 
-		if ( CTraceFilterSimple::ShouldHitEntity( pServerEntity, contentsMask ) )
-		{
 			return !m_bot->GetLocomotionInterface()->IsEntityTraversable( entity, m_when );
 		}
 
@@ -197,7 +188,6 @@ private:
 };
 
 
-#ifdef OBSOLETE
 //--------------------------------------------------------------------------------------------
 /**
  * Trace filter that skips "traversable" entities, but hits other Actors.
@@ -214,14 +204,11 @@ public:
 	virtual bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
 	{
 		CBaseEntity *entity = EntityFromEntityHandle( pServerEntity );
-
-#ifdef TERROR
 		CBasePlayer *player = ToBasePlayer( entity );
 		if ( player && player->IsGhost() )
 			return false;
-#endif // TERROR
 
-		if ( m_bot->IsSelf( entity ) )
+		if ( m_bot->IsSelf( entity->MyCombatCharacterPointer() ) )
 		{
 			return false;
 		}
@@ -237,7 +224,6 @@ public:
 private:
 	INextBot *m_bot;
 };
-#endif
 
 
 #endif // _NEXT_BOT_UTIL_H_

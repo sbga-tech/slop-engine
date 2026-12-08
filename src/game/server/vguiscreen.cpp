@@ -43,7 +43,6 @@ BEGIN_DATADESC( CVGuiScreen )
 	DEFINE_FIELD( m_fScreenFlags, FIELD_INTEGER ),
 	DEFINE_KEYFIELD( m_flWidth, FIELD_FLOAT, "width" ),
 	DEFINE_KEYFIELD( m_flHeight, FIELD_FLOAT, "height" ),
-	DEFINE_KEYFIELD( m_bIsTransparent, FIELD_BOOLEAN, "IsTransparent" ),
 	DEFINE_KEYFIELD( m_strOverlayMaterial, FIELD_STRING, "overlaymaterial" ),
 	DEFINE_FIELD( m_hPlayerOwner, FIELD_EHANDLE ),
 
@@ -59,8 +58,7 @@ END_DATADESC()
 CVGuiScreen::CVGuiScreen()
 {
 	m_nOverlayMaterial = OVERLAY_MATERIAL_INVALID_STRING;
-	m_hPlayerOwner = INVALID_EHANDLE;
-	m_bIsTransparent = true;
+	m_hPlayerOwner.Set( NULL );
 }
 
 
@@ -138,8 +136,6 @@ void CVGuiScreen::Spawn()
 
 	m_takedamage = DAMAGE_NO;
 	AddFlag( FL_NOTARGET );
-
-	SetTransparency( m_bIsTransparent );
 }
 
 //-----------------------------------------------------------------------------
@@ -157,7 +153,7 @@ void CVGuiScreen::Activate()
 
 void CVGuiScreen::OnRestore()
 {
-	DispatchUpdateTransmitState();
+	UpdateTransmitState();
 
 	BaseClass::OnRestore();
 }

@@ -134,5 +134,8 @@ private:
 	unsigned char _color[4];
 };
 
+// Zero the object -- necessary for CNetworkVar and possibly other cases.
+inline void EnsureValidValue( Color &x ) { x.SetRawColor( 0 ); }
+
 
 #endif // COLOR_H

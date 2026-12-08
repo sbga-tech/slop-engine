@@ -25,18 +25,23 @@
 //
 // ---------------------------------------------------------------------
 // Physbox Spawnflags. Start at 0x01000 to avoid collision with CBreakable's
-#define SF_PHYSBOX_ASLEEP					0x01000
-#define SF_PHYSBOX_IGNOREUSE				0x02000
+
 #define SF_PHYSBOX_DEBRIS					0x04000
 #define SF_PHYSBOX_MOTIONDISABLED			0x08000
 #define SF_PHYSBOX_USEPREFERRED				0x10000
 #define SF_PHYSBOX_ENABLE_ON_PHYSCANNON		0x20000
-#define SF_PHYSBOX_NO_ROTORWASH_PUSH		0x40000		// The rotorwash doesn't push these
+#define SF_PHYSBOX_IGNOREUSE				0x40000	
 #define SF_PHYSBOX_ENABLE_PICKUP_OUTPUT		0x80000
-#define SF_PHYSBOX_ALWAYS_PICK_UP		    0x100000		// Physcannon can always pick this up, no matter what mass or constraints may apply.
+#define SF_PHYSBOX_ASLEEP					0x100000		// Physcannon can always pick this up, no matter what mass or constraints may apply.
 #define SF_PHYSBOX_NEVER_PICK_UP			0x200000		// Physcannon will never be able to pick this up.
 #define SF_PHYSBOX_NEVER_PUNT				0x400000		// Physcannon will never be able to punt this object.
 #define SF_PHYSBOX_PREVENT_PLAYER_TOUCH_ENABLE 0x800000		// If set, the player will not cause the object to enable its motion when bumped into
+
+// NOTE: HAD TO REMOVE THESE IN L4D due to conflict!!!
+#if 0
+#define SF_PHYSBOX_NO_ROTORWASH_PUSH		0x40000		// The rotorwash doesn't push these
+#define SF_PHYSBOX_ALWAYS_PICK_UP		    0x100000		// Physcannon can always pick this up, no matter what mass or constraints may apply.
+#endif
 
 // UNDONE: Hook collisions into the physics system to generate touch functions and take damage on falls
 // UNDONE: Base class PhysBrush
@@ -76,11 +81,8 @@ public:
 	void InputSleep( inputdata_t &inputdata );
 	void InputEnableMotion( inputdata_t &inputdata );
 	void InputDisableMotion( inputdata_t &inputdata );
-	void InputEnable( inputdata_t &inputdata );
-	void InputDisable( inputdata_t &inputdata );
 	void InputForceDrop( inputdata_t &inputdata );
 	void InputDisableFloating( inputdata_t &inputdata );
-	void InputBecomeDebris( inputdata_t &inputdata );
 
 	DECLARE_DATADESC();
 	
@@ -112,12 +114,6 @@ protected:
 // CPhysExplosion -- physically simulated explosion
 //
 // ---------------------------------------------------------------------
-#define SF_PHYSEXPLOSION_NODAMAGE			0x0001
-#define SF_PHYSEXPLOSION_PUSH_PLAYER		0x0002
-#define SF_PHYSEXPLOSION_RADIAL				0x0004
-#define	SF_PHYSEXPLOSION_TEST_LOS			0x0008
-#define SF_PHYSEXPLOSION_DISORIENT_PLAYER	0x0010
-
 class CPhysExplosion : public CPointEntity
 {
 public:
@@ -125,7 +121,6 @@ public:
 
 	void	Spawn ( void );
 	void	Explode( CBaseEntity *pActivator, CBaseEntity *pCaller );
-	void	ExplodeAndRemove( CBaseEntity *pActivator, CBaseEntity *pCaller );
 
 	CBaseEntity *FindEntity( CBaseEntity *pEntity, CBaseEntity *pActivator, CBaseEntity *pCaller );
 
@@ -133,11 +128,12 @@ public:
 
 	// Input handlers
 	void InputExplode( inputdata_t &inputdata );
-	void InputExplodeAndRemove( inputdata_t &inputdata );
 
 	DECLARE_DATADESC();
+private:
 	
 	float		GetRadius( void );
+
 	float		m_damage;
 	float		m_radius;
 	string_t	m_targetEntityName;
@@ -146,7 +142,6 @@ public:
 	COutputEvent	m_OnPushedPlayer;	
 };
 
-void CreatePhysExplosion( Vector origin, float magnitude, float radius, string_t target, float innerRadius, int flags );
 
 //==================================================
 // CPhysImpact

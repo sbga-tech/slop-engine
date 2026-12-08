@@ -289,9 +289,9 @@ void CInventoryManager::DestroyPlayerInventoryObject( CPlayerInventory *pPlayerI
 //-----------------------------------------------------------------------------
 void CInventoryManager::UpdateLocalInventory( void )
 {
-	if ( steamapicontext->SteamUser() && GetLocalInventory() )
+	if ( SteamUser() && GetLocalInventory() )
 	{
-		CSteamID steamID = steamapicontext->SteamUser()->GetSteamID();
+		CSteamID steamID = SteamUser()->GetSteamID();
 		SteamRequestInventory( GetLocalInventory(), steamID );
 	}	
 }
@@ -2198,7 +2198,7 @@ void CPlayerInventory::GetMarketCraftCompletionLink( const CUtlVector< itemid_t 
 	}
 
 	V_snprintf( pchLink, nNumChars, "http://%ssteamcommunity.com/market/search?appid=730&lock_appid=730&q=",
-		( steamapicontext->SteamUtils()->GetConnectedUniverse() == k_EUniversePublic ) ? "" : "beta." );
+		( SteamUtils()->GetConnectedUniverse() == k_EUniversePublic ) ? "" : "beta." );
 
 	if ( nRarity >= 0 || bMatchCollection || bStatTrak )
 	{

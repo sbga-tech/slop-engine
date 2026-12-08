@@ -94,7 +94,7 @@ void GetCrosshairOrNamedEntities( const CCommand &args, CUtlVector<CBaseEntity*>
 }
 
 
-CON_COMMAND_F( foundry_update_entity, "Updates the entity's position/angles when in edit mode", FCVAR_CHEAT )
+CON_COMMAND( foundry_update_entity, "Updates the entity's position/angles when in edit mode" )
 {
 	if ( !CheckInFoundryMode() )
 		return;
@@ -109,7 +109,7 @@ CON_COMMAND_F( foundry_update_entity, "Updates the entity's position/angles when
 	}
 }
 
-CON_COMMAND_F( foundry_sync_hammer_view, "Move Hammer's 3D view to the same position as the engine's 3D view.", FCVAR_CHEAT )
+CON_COMMAND( foundry_sync_hammer_view, "Move Hammer's 3D view to the same position as the engine's 3D view." )
 {
 	CBasePlayer *pPlayer = CheckInFoundryMode();
 	if ( !pPlayer )
@@ -120,7 +120,7 @@ CON_COMMAND_F( foundry_sync_hammer_view, "Move Hammer's 3D view to the same posi
 	serverfoundry->MoveHammerViewTo( vPos, vAngles );
 }
 
-CON_COMMAND_F( foundry_engine_get_mouse_control, "Give the engine control of the mouse.", FCVAR_CHEAT )
+CON_COMMAND( foundry_engine_get_mouse_control, "Give the engine control of the mouse." )
 {
 	if ( !CheckInFoundryMode() )
 		return;
@@ -129,7 +129,7 @@ CON_COMMAND_F( foundry_engine_get_mouse_control, "Give the engine control of the
 }
 
 
-CON_COMMAND_F( foundry_engine_release_mouse_control, "Give the control of the mouse back to Hammer.", FCVAR_CHEAT )
+CON_COMMAND( foundry_engine_release_mouse_control, "Give the control of the mouse back to Hammer." )
 {
 	if ( !CheckInFoundryMode() )
 		return;
@@ -137,10 +137,9 @@ CON_COMMAND_F( foundry_engine_release_mouse_control, "Give the control of the mo
 	serverfoundry->EngineReleaseMouseControl();
 }
 
-CON_COMMAND_F( foundry_select_entity, "Select the entity under the crosshair or select entities with the specified name.", FCVAR_CHEAT )
+CON_COMMAND( foundry_select_entity, "Select the entity under the crosshair or select entities with the specified name." )
 {
-	CBasePlayer *pPlayer = CheckInFoundryMode();
-	if ( !pPlayer )
+	if ( !CheckInFoundryMode() )
 		return;
 
 	CUtlVector<CBaseEntity*> entities;
@@ -155,6 +154,10 @@ CON_COMMAND_F( foundry_select_entity, "Select the entity under the crosshair or 
 
 	if ( hammerIDs.Count() == 0 )
 	{
+		CBasePlayer *pPlayer = CheckInFoundryMode();
+		if ( !pPlayer )
+			return;
+
 		Vector vPos = pPlayer->EyePosition();
 		QAngle vAngles = pPlayer->pl.v_angle;
 		serverfoundry->SelectionClickInCenterOfView( vPos, vAngles );

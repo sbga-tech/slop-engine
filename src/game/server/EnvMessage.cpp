@@ -6,12 +6,15 @@
 //=============================================================================//
 
 #include "cbase.h"
-#include "EnvMessage.h"
-#include "engine/IEngineSound.h"
+#include "envmessage.h"
+#include "engine/ienginesound.h"
 #include "keyvalues.h"
 #include "filesystem.h"
 #include "color.h"
-#include "GameStats.h"
+#include "terrorplayer.h"
+#include "terrorgamerules.h"
+#include "playercollector.h"
+#include "vote_controller.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -95,11 +98,7 @@ void CMessage::InputShowMessage( inputdata_t &inputdata )
 
 	if ( m_spawnflags & SF_MESSAGE_ALL )
 	{
-#ifdef CSTRIKE15
-		UTIL_ClientPrintAll( HUD_PRINTCENTER, STRING( m_iszMessage ) );
-#else
 		UTIL_ShowMessageAll( STRING( m_iszMessage ) );
-#endif
 	}
 	else
 	{
@@ -114,15 +113,7 @@ void CMessage::InputShowMessage( inputdata_t &inputdata )
 
 		if ( pPlayer && pPlayer->IsPlayer() )
 		{
-#ifdef CSTRIKE15
-			CRecipientFilter filterPlayer;
-			filterPlayer.MakeReliable();
-			filterPlayer.AddRecipient( ToBasePlayer( pPlayer ) );
-			UTIL_ClientPrintFilter( filterPlayer, HUD_PRINTCENTER, STRING( m_iszMessage ) );
-			filterPlayer.RemoveAllRecipients();
-#else
 			UTIL_ShowMessage( STRING( m_iszMessage ), ToBasePlayer( pPlayer ) );
-#endif
 		}
 	}
 
@@ -159,6 +150,7 @@ void CMessage::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useT
 }
 
 
+#ifndef TERROR
 class CCredits : public CPointEntity
 {
 public:
@@ -201,8 +193,6 @@ void CCredits::Spawn( void )
 	SetMoveType( MOVETYPE_NONE );
 }
 
-#ifndef PORTAL
-
 static void CreditsDone_f( void )
 {
 	CCredits *pCredits = (CCredits*)gEntList.FindEntityByClassname( NULL, "env_credits" );
@@ -214,8 +204,6 @@ static void CreditsDone_f( void )
 }
 
 static ConCommand creditsdone("creditsdone", CreditsDone_f );
-
-#endif // PORTAL
 
 extern ConVar sv_unlockedchapters;
 
@@ -234,16 +222,15 @@ void CCredits::OnRestore()
 void CCredits::RollOutroCredits()
 {
 	sv_unlockedchapters.SetValue( "15" );
+	
+	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
 
-	// Gurjeets - Not used in CSGO
-	//CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+	CSingleUserRecipientFilter user( pPlayer );
+	user.MakeReliable();
 
-	//CSingleUserRecipientFilter user( pPlayer );
-	//user.MakeReliable();
-
-	//UserMessageBegin( user, "CreditsMsg" );
-	//	WRITE_BYTE( 3 );
-	//MessageEnd();
+	UserMessageBegin( user, "CreditsMsg" );
+		WRITE_BYTE( 3 );
+	MessageEnd();
 }
 
 void CCredits::InputRollOutroCredits( inputdata_t &inputdata )
@@ -253,33 +240,28 @@ void CCredits::InputRollOutroCredits( inputdata_t &inputdata )
 	// In case we save restore
 	m_bRolledOutroCredits = true;
 
-	#ifndef _GAMECONSOLE
 	gamestats->Event_Credits();
-	#endif
 }
 
 void CCredits::InputShowLogo( inputdata_t &inputdata )
 {
-	ASSERT(0);
+	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
 
-	// Gurjeets - Not used in CSGO
-	//CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+	CSingleUserRecipientFilter user( pPlayer );
+	user.MakeReliable();
 
-	//CSingleUserRecipientFilter user( pPlayer );
-	//user.MakeReliable();
-
-	//if ( m_flLogoLength )
-	//{
-	//	UserMessageBegin( user, "LogoTimeMsg" );
-	//		WRITE_FLOAT( m_flLogoLength );
-	//	MessageEnd();
-	//}
-	//else
-	//{
-	//	UserMessageBegin( user, "CreditsMsg" );
-	//		WRITE_BYTE( 1 );
-	//	MessageEnd();
-	//}
+	if ( m_flLogoLength )
+	{
+		UserMessageBegin( user, "LogoTimeMsg" );
+			WRITE_FLOAT( m_flLogoLength );
+		MessageEnd();
+	}
+	else
+	{
+		UserMessageBegin( user, "CreditsMsg" );
+			WRITE_BYTE( 1 );
+		MessageEnd();
+	}
 }
 
 void CCredits::InputSetLogoLength( inputdata_t &inputdata )
@@ -289,16 +271,16 @@ void CCredits::InputSetLogoLength( inputdata_t &inputdata )
 
 void CCredits::InputRollCredits( inputdata_t &inputdata )
 {
-	// Gurjeets - Not used in CSGO
-	//CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
 
-	//CSingleUserRecipientFilter user( pPlayer );
-	//user.MakeReliable();
+	CSingleUserRecipientFilter user( pPlayer );
+	user.MakeReliable();
 
-	//UserMessageBegin( user, "CreditsMsg" );
-	//	WRITE_BYTE( 2 );
-	//MessageEnd();
+	UserMessageBegin( user, "CreditsMsg" );
+		WRITE_BYTE( 2 );
+	MessageEnd();
 }
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Play the outtro stats at the end of the campaign
@@ -310,25 +292,50 @@ public:
 	DECLARE_DATADESC();
 
 	void Spawn( void );
+	void InputPZEndGame( inputdata_t &inputdata );
 	void InputRollCredits( inputdata_t &inputdata );
 	void InputRollStatsCrawl( inputdata_t &inputdata );
 	void InputSkipStateChanged( inputdata_t &inputdata );
 
 	void SkipThink( void );
+	void PZEndThink( void );
+	void CalcPZStats( SEndGameVoteStats &stats );
 	void CalcSkipState( int &skippingPlayers, int &totalPlayers );
 
+private:
+	void SendPZEndGameMessage( SEndGameVoteStats const &stats );
+
 	COutputEvent m_OnOuttroStatsDone;
+	CountdownTimer m_voteTimer;
+	CountdownTimer m_postVoteTimer;
+
+	struct sRematchVote
+	{
+		byte team;
+		byte vote;
+	};
+	sRematchVote m_votes[MAX_PLAYERS+1];
+
+	EPZEndGamePanelVote m_voteResult;
 };
+
+//-----------------------------------------------------------------------------
+extern ConVar sv_alltalk;
 
 //-----------------------------------------------------------------------------
 LINK_ENTITY_TO_CLASS( env_outtro_stats, COuttroStats );
 
 BEGIN_DATADESC( COuttroStats )
+	DEFINE_INPUTFUNC( FIELD_VOID, "PZEndGame", InputPZEndGame ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "RollStatsCrawl", InputRollStatsCrawl ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "RollCredits", InputRollCredits ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "SkipStateChanged", InputSkipStateChanged ),
 	DEFINE_OUTPUT( m_OnOuttroStatsDone, "OnOuttroStatsDone"),
 END_DATADESC()
+
+//-----------------------------------------------------------------------------
+ConVar sv_pz_endgame_vote_period( "sv_pz_endgame_vote_period", "12", 0, "How long players get to vote to play again in a game with player controlled zombies." );
+ConVar sv_pz_endgame_vote_post_period( "sv_pz_endgame_vote_post_period", "5", 0, "Post period after end game vote." );
 
 //-----------------------------------------------------------------------------
 void COuttroStats::Spawn( void )
@@ -338,29 +345,71 @@ void COuttroStats::Spawn( void )
 }
 
 //-----------------------------------------------------------------------------
+void COuttroStats::InputPZEndGame( inputdata_t &inputdata )
+{
+	if ( !CTerrorGameRules::HasPlayerControlledZombies() )
+	{
+		return;
+	}
+
+	if ( g_voteController )
+	{
+		g_voteController->CancelCurrentVote();
+		g_voteController->IncrementVoteBlock();
+	}
+
+	m_voteTimer.Start( sv_pz_endgame_vote_period.GetFloat() );
+	memset( &m_votes, 0, sizeof( m_votes ) );
+
+	m_voteResult = kPZEndGamePanelVote_None;
+
+	CReliableBroadcastRecipientFilter players;
+	UserMessageBegin( players, "PZEndGamePanelMsg" );
+		WRITE_BYTE( 1 ); // show
+	MessageEnd();
+
+	SetThink( &COuttroStats::PZEndThink );
+	SetNextThink( gpGlobals->curtime + 1.0 );
+
+	TheDirector->SetPlayingOuttroStatsCrawl( true );
+
+	SEndGameVoteStats stats;
+	CalcPZStats( stats );
+	SendPZEndGameMessage( stats );
+}
+
+//-----------------------------------------------------------------------------
 void COuttroStats::InputRollStatsCrawl( inputdata_t &inputdata )
 {
-	// Gurjeets - Not used in CSGO
-	//CReliableBroadcastRecipientFilter players;
-	//UserMessageBegin( players, "StatsCrawlMsg" );
-	//MessageEnd();
+	if ( CTerrorGameRules::IsVersusMode() )
+	{
+		return;
+	}
+
+	CReliableBroadcastRecipientFilter players;
+	UserMessageBegin( players, "StatsCrawlMsg" );
+	MessageEnd();
 
 	SetThink( &COuttroStats::SkipThink );
 	SetNextThink( gpGlobals->curtime + 1.0 );
+
+	TheDirector->SetPlayingOuttroStatsCrawl( true );
 }
 
 //-----------------------------------------------------------------------------
 void COuttroStats::InputRollCredits( inputdata_t &inputdata )
 {
-	ASSERT(0);
+	if ( CTerrorGameRules::IsVersusMode() )
+	{
+		return;
+	}
 
-	// Gurjeets - Not used in CSGO
-
-	//CReliableBroadcastRecipientFilter players;
-	//UserMessageBegin( players, "creditsMsg" );
-	//MessageEnd();
+	CReliableBroadcastRecipientFilter players;
+	UserMessageBegin( players, "creditsMsg" );
+	MessageEnd();
 }
 
+//-----------------------------------------------------------------------------
 void COuttroStats::SkipThink( void )
 {
 	// if all valid players are skipping, then end
@@ -370,37 +419,225 @@ void COuttroStats::SkipThink( void )
 
 	if ( iNumSkips >= iNumPlayers )
 	{
-//		TheDirector->StartScenarioExit();
+		TheDirector->StartScenarioExit();
 	}
 	else
 		SetNextThink( gpGlobals->curtime + 1.0 );
 }
+
+//-----------------------------------------------------------------------------
+void COuttroStats::PZEndThink( void )
+{
+	SEndGameVoteStats stats;
+	CalcPZStats( stats );
+
+	// Check to see if we should finish the vote
+	if ( m_voteTimer.IsElapsed() ||	( stats.m_voteFinished[0] && stats.m_voteFinished[1] ) )
+	{
+		if ( m_voteResult == kPZEndGamePanelVote_None )
+		{
+			// Figure out who won!
+			if ( ( !stats.m_numPlayers[0] || stats.m_votesYes[0] > stats.m_votesNo[0] ) &&
+				 ( !stats.m_numPlayers[1] || stats.m_votesYes[1] > stats.m_votesNo[1] ) )
+			{
+				m_voteResult = kPZEndGamePanelVote_Yes;
+			}
+			else
+			{
+				m_voteResult = kPZEndGamePanelVote_No;
+			}
+
+			m_postVoteTimer.Start( sv_pz_endgame_vote_post_period.GetFloat() );
+			SendPZEndGameMessage( stats );
+		}
+
+		if ( m_postVoteTimer.IsElapsed() )
+		{
+			if ( g_voteController )
+			{
+				g_voteController->DecrementVoteBlock();
+			}
+
+			TheDirector->HideScoreboard();
+
+			CReliableBroadcastRecipientFilter players;
+			UserMessageBegin( players, "PZEndGamePanelMsg" );
+				WRITE_BYTE( 0 ); // hide
+			MessageEnd();
+
+			// time's up see who won, tie breaker goes to lobby
+			if ( m_voteResult == kPZEndGamePanelVote_Yes )
+			{
+				TheDirector->Rematch();
+			}
+			else
+			{
+				// return to lobby
+				TheDirector->FinishScenarioExit();
+			}
+
+			// bypass next think below
+			return;
+		}
+	}
+
+	SetNextThink( gpGlobals->curtime + 1.0 );
+}
+
+//-----------------------------------------------------------------------------
+void COuttroStats::CalcPZStats( SEndGameVoteStats &stats )
+{
+	memset( &stats, 0 , sizeof( stats ) );
+
+	for ( int i=1;i<=gpGlobals->maxClients;i++ )
+	{
+		CTerrorPlayer *pTerrorPlayer = ToTerrorPlayer( UTIL_PlayerByIndex( i ) );
+
+		if ( !pTerrorPlayer )
+			continue;
+
+		if( !pTerrorPlayer->IsConnected() )
+			continue;
+
+		if ( pTerrorPlayer->IsBot() )
+			continue;
+
+		if ( pTerrorPlayer->GetTeamNumber() != TEAM_SURVIVOR && pTerrorPlayer->GetTeamNumber() != TEAM_ZOMBIE )
+			continue;
+
+		int team = ( pTerrorPlayer->GetTeamNumber() == TEAM_SURVIVOR ) ? 0 : 1;
+		++stats.m_numPlayers[ team ];
+
+		// i == pTerrorPlayer->entindex()
+		// If we have no vote registered yet for this player and they have voted OR if the team they are on is not the same as the vote we have, record the new state
+		if ( ( m_votes[i].vote == kPZEndGamePanelVote_None && pTerrorPlayer->GetPZEndGameVote() != kPZEndGamePanelVote_None ) || 
+			 ( m_votes[i].vote != kPZEndGamePanelVote_None && team != m_votes[i].team ) )
+		{
+			// It's a vote we don't know about yet
+			m_votes[i].vote = pTerrorPlayer->GetPZEndGameVote();
+			m_votes[i].team = team;
+		}
+
+		if ( m_votes[i].vote == kPZEndGamePanelVote_Yes )
+			++stats.m_votesYes[ m_votes[i].team ];
+		if ( m_votes[i].vote == kPZEndGamePanelVote_No )
+			++stats.m_votesNo[ m_votes[i].team ];
+	}
+
+	bool teamVotedNo = false;
+
+	for ( int i=0; i < 2; ++i )
+	{
+#ifdef _DEBUG
+		if ( stats.m_numPlayers[i] == 0 )
+			continue;
+#endif
+
+		// if the timer is up we are finished
+		if ( m_voteTimer.IsElapsed() || stats.m_votesYes[ i ] + stats.m_votesNo[ i ] == stats.m_numPlayers[ i ] )
+		{
+			stats.m_voteFinished[ i ] = true;
+			if ( !m_voteTimer.IsElapsed()  && stats.m_votesNo[ i ] >= stats.m_votesYes[ i ] )
+			{
+				teamVotedNo = true;
+			}
+		}
+	}
+
+	// If one team votes no, we're done (both teams have to vote yes)
+	if ( teamVotedNo )
+	{
+		stats.m_voteFinished[ 0 ] = true;
+		stats.m_voteFinished[ 1 ] = true;
+	}
+
+	Msg(">>>REMATCH Stats START\n");
+	for ( int i=0;i < 2; ++i )
+	{
+		Msg("Team %d: %s\n", i,	stats.m_voteFinished[ i ] ? "Finished" : "Still voting" );
+		Msg("    %d players\n", stats.m_numPlayers[i] );
+		Msg("    %d yes\n", stats.m_votesYes[i] );
+		Msg("    %d no\n", stats.m_votesNo[i] );
+	}
+	Msg(">>>>REMATCH Stats END\n");
+}
+
 
 void COuttroStats::CalcSkipState( int &skippingPlayers, int &totalPlayers )
 {
 	// calc skip state
 	skippingPlayers = 0;
 	totalPlayers = 0;
+
+#ifdef TERROR
+	for ( int i=1;i<=gpGlobals->maxClients;i++ )
+	{
+		CTerrorPlayer *pTerrorPlayer = ToTerrorPlayer( UTIL_PlayerByIndex( i ) );
+
+		if ( !pTerrorPlayer )
+			continue;
+
+		if( !pTerrorPlayer->IsConnected() )
+			continue;
+
+		if ( pTerrorPlayer->IsBot() )
+			continue;
+
+		if ( pTerrorPlayer->GetTeamNumber() != TEAM_SURVIVOR && 
+				pTerrorPlayer->GetTeamNumber() != TEAM_ZOMBIE && 
+				pTerrorPlayer->GetTeamNumber() != TEAM_SPECTATOR )	// idle players
+			continue;
+
+		totalPlayers++;
+
+		if ( pTerrorPlayer->IsSkippingOuttro() )
+		{
+			skippingPlayers++;
+		}
+	}
+
+#endif // TERROR
+}
+
+void COuttroStats::SendPZEndGameMessage( SEndGameVoteStats const &stats )
+{
+	CReliableBroadcastRecipientFilter players;
+	UserMessageBegin( players, "PZEndGameVoteStatsMsg" );
+		for ( int i = 0; i < 2; ++i )
+		{
+			WRITE_BYTE( stats.m_numPlayers[i] );
+			WRITE_BYTE( stats.m_votesYes[i] );
+			WRITE_BYTE( stats.m_votesNo[i] );
+			WRITE_BYTE( stats.m_voteFinished[i] );
+		}
+	MessageEnd();
 }
 
 void COuttroStats::InputSkipStateChanged( inputdata_t &inputdata )
 {
-	int iNumSkips = 0;
-	int iNumPlayers = 0;
-	CalcSkipState( iNumSkips, iNumPlayers );
-
-	DevMsg( "COuttroStats: Skip state changed. %d players, %d skips\n", iNumPlayers, iNumSkips );
+	if ( CTerrorGameRules::HasPlayerControlledZombies() )
+	{
+		SEndGameVoteStats stats;
+		CalcPZStats( stats );
+		SendPZEndGameMessage(stats);
+	}
+	else
+	{
+		int iNumSkips = 0;
+		int iNumPlayers = 0;
+		CalcSkipState( iNumSkips, iNumPlayers );
 	
-	// Gurjeets - Not used in CSGO
-	//// Don't send to players in singleplayer
-	//if ( iNumPlayers > 1 )
-	//{
-	//	CReliableBroadcastRecipientFilter players;
-	//	UserMessageBegin( players, "StatsSkipState" );
-	//		WRITE_BYTE( iNumSkips );
-	//		WRITE_BYTE( iNumPlayers );
-	//	MessageEnd();
-	//}
+		DevMsg( "COuttroStats: Skip state changed. %d players, %d skips\n", iNumPlayers, iNumSkips );
+		// Don't send to players in singleplayer
+		if ( iNumPlayers > 1 )
+		{
+			CReliableBroadcastRecipientFilter players;
+			UserMessageBegin( players, "StatsSkipState" );
+				WRITE_BYTE( iNumSkips );
+				WRITE_BYTE( iNumPlayers );
+			MessageEnd();
+		}
+	}
 }
 
 void CC_Test_Outtro_Stats( const CCommand& args )
@@ -413,3 +650,19 @@ void CC_Test_Outtro_Stats( const CCommand& args )
 	}
 }
 static ConCommand test_outtro_stats("test_outtro_stats", CC_Test_Outtro_Stats, 0, FCVAR_CHEAT);
+
+void CC_Test_Outtro_PZEndGame( const CCommand& args )
+{
+	CBaseEntity *pOuttro = gEntList.FindEntityByClassname( NULL, "env_outtro_stats" );
+	if ( !pOuttro )
+	{
+		pOuttro = CBaseEntity::Create( "env_outtro_stats", vec3_origin, vec3_angle );
+	}
+
+	if ( pOuttro )
+	{
+		variant_t emptyVariant;
+		pOuttro->AcceptInput( "PZEndGame", NULL, NULL, emptyVariant, 0 );
+	}
+}
+static ConCommand test_outtro_pzendgame("test_outtro_pzendgame", CC_Test_Outtro_PZEndGame, 0, FCVAR_CHEAT);

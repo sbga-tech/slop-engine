@@ -64,19 +64,7 @@ static CTEEffectDispatch g_TEEffectDispatch( "EffectDispatch" );
 //-----------------------------------------------------------------------------
 void DispatchEffect( const char *pName, const CEffectData &data )
 {
-	//Broadcast effects to all players. The potential for cheating
-	//seems minimal on the effects that are sent through this,
-	//and the overhead is minimal enough to make it worth sending to
-	//all players.
-	CReliableBroadcastRecipientFilter filter;
-	filter.AddAllPlayers();
-
-	if ( data.m_fFlags & EFFECTDATA_SERVER_IGNOREPREDICTIONCULL )
-	{
-		// remove prediction cull so it works on listen servers for the host
-		filter.SetIgnorePredictionCull( true );
-	}
-
+	CPASFilter filter( data.m_vOrigin );
 	if ( !te->SuppressTE( filter ) )
 	{
 		// Copy the supplied effect data.

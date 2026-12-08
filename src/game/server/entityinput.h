@@ -13,6 +13,7 @@
 #pragma once
 #endif
 
+#include "baseentity.h"
 #include "entitylist.h"
 
 //-----------------------------------------------------------------------------

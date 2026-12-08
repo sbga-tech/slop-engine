@@ -11,13 +11,13 @@
 #pragma once
 #endif
 
-#include "GameEventListener.h"
+#include "gameeventlistener.h"
 #include <igamesystem.h>
 #include <ihltvdirector.h>
 #include <ihltv.h>
 #include <utlrbtree.h>
 
-#define	HLTV_MIN_DIRECTOR_DELAY		3	// minimum delay if director is enabled
+#define	HLTV_MIN_DIRECTOR_DELAY		10	// minimum delay if director is enabled
 #define	HLTV_MAX_DELAY				120	// maximum delay
 
 
@@ -27,7 +27,7 @@
 #define MAX_SHOT_LENGTH				8.0f  // maximum time of a cut (seconds)
 #define DEF_SHOT_LENGTH				6.0f  // average time of a cut (seconds)
 
-class CHLTVGameEvent
+class CGameEvent
 {
 public:
 		int			m_Tick;		// tick of this command
@@ -45,10 +45,10 @@ public:
 	CHLTVDirector();
 	virtual ~CHLTVDirector();
 
-	virtual void AddHLTVServer( IHLTVServer *hltv )OVERRIDE; // give the director an HLTV interface 
-	virtual void RemoveHLTVServer( IHLTVServer *hltv ) OVERRIDE;
-	virtual IHLTVServer* GetHLTVServer( int nIndex ) OVERRIDE { return m_HltvServers[ nIndex ].m_pHLTVServer; }
-	virtual int GetHLTVServerCount() OVERRIDE { return m_HltvServers.Count(); }
+	virtual void AddHLTVServer( IHLTVServer *hltv ); // give the director an HLTV interface 
+	virtual void RemoveHLTVServer( IHLTVServer *hltv );
+	virtual IHLTVServer* GetHLTVServer( int nIndex );
+	virtual int GetHLTVServerCount();
 	int		GetDirectorTick( void );	// get current broadcast tick from director
 	int		GetPVSEntity( void ); // get current view entity (PVS)
 	Vector	GetPVSOrigin( void ); // get current PVS origin, if PVS entity is 0
@@ -58,9 +58,6 @@ public:
 	virtual const char** GetModEvents(); // returns list of event names forwarded to HLTV clients
 
 	void	BuildCameraList( void );
-
-	// Starts automatic recording of the current session
-	void	StartAutoRecording( void );
 		
 
 public: // IGameEventListener Interface
@@ -94,27 +91,20 @@ protected:
 	virtual void	StartInstantBroadcastShot();
 	virtual void	FinishCameraManShot();
 	virtual void	BuildActivePlayerList();
-	virtual CHLTVGameEvent *FindBestGameEvent();
-	virtual void	CreateShotFromEvent( CHLTVGameEvent *ge );
+	virtual CGameEvent *FindBestGameEvent();
+	virtual void	CreateShotFromEvent( CGameEvent *ge );
 
 	int		FindFirstEvent( int tick ); // finds first event >= tick
 	void	CheckHistory();
 	void	RemoveEventsFromHistory(int tick); // removes all commands < tick, or all if tick -1
-
-	void	BroadcastTvEventToTvViewers( IGameEvent *pTvEvent );
 	
-	struct HltvServerRecord_t
-	{
-		IHLTVServer		*m_pHLTVServer;	// interface to servers HLTV object
-		CBasePlayer		*m_pHLTVClient; // the HLTV fake client
-	};
-	CUtlVector< HltvServerRecord_t > m_HltvServers;
-
+	IHLTVServer		*m_pHLTVServer;	// interface to servers HLTV object
 	float			m_fDelay;	// hltv delay in seconds
 	int				m_nBroadcastTick; // world time that is currently "on the air"
 	int				m_iPVSEntity;	// entity for PVS center
 	Vector			m_vPVSOrigin;	// PVS origin if PVS entity is 0
 	int				m_iCameraMan;	//  >0 if current view entity is a cameraman
+	CBasePlayer		*m_pHLTVClient; // the HLTV fake client
 	int				m_nNextShotTick;	// time for the next scene cut
 	int				m_iLastPlayer;		// last player in random rotation
 
@@ -127,7 +117,7 @@ protected:
 	CBasePlayer		*m_pActivePlayers[MAX_PLAYERS]; // fixed cameras (point_viewcontrol)
 	int				m_iCameraManIndex;		// entity index of current camera man or 0
 	
-	CUtlRBTree<CHLTVGameEvent>	m_EventHistory;
+	CUtlRBTree<CGameEvent>	m_EventHistory;
 };
 
 extern IGameSystem* HLTVDirectorSystem();

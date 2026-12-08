@@ -66,32 +66,31 @@ void CFuncBrush::Spawn( void )
 	{
 		SetSolid( SOLID_BSP );
 	}
-}
 
-void CFuncBrush::Activate( void )
-{
-	BaseClass::Activate();
-
-	IPhysicsObject *pPhysObject = VPhysicsGetObject();
-	if( pPhysObject )
-	{
-		pPhysObject->Wake();
-	}
+	// Some brushes can be really large and tilted at an angle, causing prediction issues when standing at outer radius of object.
+	SetNetworkQuantizeOriginAngAngles( true );
+	NetworkQuantize();
 }
 
 //-----------------------------------------------------------------------------
 
 bool CFuncBrush::CreateVPhysics( void )
 {
+#ifdef TERROR
+	// Terror gets client-side efficiency here, doesn't need so much dynamic parenting
+	IPhysicsObject *pPhys = VPhysicsInitStatic();
+#else
 
 	// NOTE: Don't init this static.  It's pretty common for these to be constrained
 	// and dynamically parented.  Initing shadow avoids having to destroy the physics
 	// object later and lose the constraints.
 	IPhysicsObject *pPhys = VPhysicsInitShadow(false, false);
+#endif
+
 	if ( pPhys )
 	{
 		int contents = modelinfo->GetModelContents( GetModelIndex() );
-		if ( m_iDisabled || !(contents & (MASK_SOLID|MASK_PLAYERSOLID|MASK_NPCSOLID)) )
+		if ( ! (contents & (MASK_SOLID|MASK_DEFAULTPLAYERSOLID|MASK_NPCSOLID)) )
 		{
 			// leave the physics shadow there in case it has crap constrained to it
 			// but disable collisions with it
@@ -184,16 +183,6 @@ void CFuncBrush::TurnOff( void )
 	}
 
 	AddEffects( EF_NODRAW );
-
-	IPhysicsObject *pObject = VPhysicsGetObject();
-	if( pObject )
-	{
-		pObject->Wake();
-		pObject->EnableCollisions( false );
-	}
-
-	WakeRestingObjects();	
-
 	m_iDisabled = TRUE;
 }
 
@@ -212,18 +201,6 @@ void CFuncBrush::TurnOn( void )
 	}
 
 	RemoveEffects( EF_NODRAW );
-
-	IPhysicsObject *pObject = VPhysicsGetObject();
-	if( pObject )
-	{
-		pObject->EnableCollisions( true );
-		if( pObject->IsAsleep() )
-		{
-			pObject->Wake();
-		}		
-	}
-
-	m_iDisabled = FALSE;
 }
 
 

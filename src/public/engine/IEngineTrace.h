@@ -286,7 +286,41 @@ public:
 	};
 
 	virtual void FlushOcclusionQueries() = 0;
+
+	// L4D2 debug context: tags traces with the entity and state that issued them. The engine only
+	// reads it from its physics2 trace debug spew.
+	void SetDebugContext( class CBaseEntity *pEntity = NULL, const char *pContextString = NULL )
+	{
+		m_pDebugContextEntity = pEntity;
+		m_pDebugContextString = pContextString;
+	}
+	class CBaseEntity	*m_pDebugContextEntity;
+	const char			*m_pDebugContextString;
 };
+
+// Pushes a trace debug context for the rest of the enclosing scope and restores it afterwards.
+class CDebugContextAutoPush
+{
+public:
+	CDebugContextAutoPush( IEngineTrace *pTrace, class CBaseEntity *pEntity = NULL, const char *pContextString = NULL )
+	{
+		m_pTrace = pTrace;
+		m_pDebugContextEntity = pTrace->m_pDebugContextEntity;
+		m_pDebugContextString = pTrace->m_pDebugContextString;
+		pTrace->SetDebugContext( pEntity, pContextString );
+	}
+	~CDebugContextAutoPush()
+	{
+		m_pTrace->SetDebugContext( m_pDebugContextEntity, m_pDebugContextString );
+	}
+
+private:
+	IEngineTrace	*m_pTrace;
+	class CBaseEntity *m_pDebugContextEntity;
+	const char		*m_pDebugContextString;
+};
+
+#define ENGINE_TRACE_DEBUG_CONTEXT_PUSH(TRACE,ENTITY,STRING) CDebugContextAutoPush dcap##__LINE__( TRACE, ENTITY, STRING )
 
 /// IEngineTrace::GetSetDebugTraceCounter
 /// SET to a negative number to disable. SET to a positive number to reset the counter; it'll tick down by

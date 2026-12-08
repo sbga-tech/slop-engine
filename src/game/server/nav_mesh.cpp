@@ -12,14 +12,17 @@
 #include "cbase.h"
 #include "filesystem.h"
 #include "nav_mesh.h"
+#ifdef TERROR
+#include "terror/terrornav.h"
+#endif
 #include "nav_node.h"
 #include "fmtstr.h"
 #include "utlbuffer.h"
 #include "tier0/vprof.h"
-//#include "shared_util.h"
-#ifdef TERROR
+#include "terror/terrorshared.h"
+#include "shared_util.h"
 #include "func_simpleladder.h"
-#endif
+#include "func_elevator.h"
 #include "functorutils.h"
 
 // NOTE: This has to be the last file included!
@@ -35,21 +38,10 @@
 CNavMesh *TheNavMesh = NULL;
 
 ConVar nav_edit( "nav_edit", "0", FCVAR_GAMEDLL | FCVAR_CHEAT, "Set to one to interactively edit the Navigation Mesh. Set to zero to leave edit mode." );
-
-#ifdef CSTRIKE_DLL
-#define NAV_QUICKSAVE_DEFAULT "0"	// the CSBots need this data
-#else
-#define NAV_QUICKSAVE_DEFAULT "1"
-#endif
-
-ConVar nav_quicksave( "nav_quicksave", NAV_QUICKSAVE_DEFAULT, FCVAR_GAMEDLL | FCVAR_CHEAT, "Set to one to skip the time consuming phases of the analysis.  Useful for data collection and testing." );
-
+ConVar nav_quicksave( "nav_quicksave", "1", FCVAR_GAMEDLL | FCVAR_CHEAT, "Set to one to skip the time consuming phases of the analysis.  Useful for data collection and testing." );	// TERROR: defaulting to 1, since we don't need the other data
 ConVar nav_show_approach_points( "nav_show_approach_points", "0", FCVAR_GAMEDLL | FCVAR_CHEAT, "Show Approach Points in the Navigation Mesh." );
 ConVar nav_show_danger( "nav_show_danger", "0", FCVAR_GAMEDLL | FCVAR_CHEAT, "Show current 'danger' levels." );
 ConVar nav_show_player_counts( "nav_show_player_counts", "0", FCVAR_GAMEDLL | FCVAR_CHEAT, "Show current player counts in each area." );
-ConVar nav_max_vis_delta_list_length( "nav_max_vis_delta_list_length", "64", FCVAR_CHEAT );
-
-extern ConVar nav_show_potentially_visible;
 
 int g_DebugPathfindCounter = 0;
 
@@ -67,6 +59,9 @@ CNavMesh::CNavMesh( void )
 	m_hostThreadModeRestoreValue = 0;
 	m_placeCount = 0;
 	m_placeName = NULL;
+	m_bNavFilesEverWritable = false;
+	m_bRescueVehicleUnblockedByScript = false;
+	m_pNavData = NULL;
 
 	LoadPlaceDatabase();
 
@@ -74,7 +69,6 @@ CNavMesh::CNavMesh( void )
 	ListenForGameEvent( "round_start_pre_entity" );
 	ListenForGameEvent( "break_prop" );
 	ListenForGameEvent( "break_breakable" );
-	ListenForGameEvent( "teamplay_round_start" );
 		
 	Reset();
 }
@@ -122,8 +116,6 @@ void CNavMesh::Reset( void )
 	m_markedLadder = NULL;
 	m_selectedLadder = NULL;
 
-	m_updateBlockedAreasTimer.Invalidate();
-
 	if (m_spawnName)
 	{
 		delete [] m_spawnName;
@@ -160,7 +152,6 @@ void CNavMesh::DestroyNavigationMesh( bool incremental )
 {
 	m_blockedAreas.RemoveAll();
 	m_avoidanceObstacleAreas.RemoveAll();
-	m_transientAreas.RemoveAll();
 
 	if ( !incremental )
 	{
@@ -175,12 +166,10 @@ void CNavMesh::DestroyNavigationMesh( bool incremental )
 		}
 
 		// remove each element of the list and delete them
-		FOR_EACH_VEC( TheNavAreas, it )
+		while( TheNavAreas.Count() )
 		{
-			DestroyArea( TheNavAreas[ it ] );
+			DestroyArea( TheNavAreas[ 0 ] );
 		}
-
-		TheNavAreas.RemoveAll();
 
 		CNavArea::m_isReset = false;
 
@@ -237,6 +226,9 @@ void CNavMesh::DestroyNavigationMesh( bool incremental )
 	m_markedLadder = NULL;
 	m_selectedLadder = NULL;
 
+	m_bNavFilesEverWritable = false;
+	m_bRescueVehicleUnblockedByScript = false;
+
 	if ( !incremental )
 	{
 		m_isLoaded = false;
@@ -256,13 +248,6 @@ void CNavMesh::Update( void )
 	{
 		UpdateGeneration( 0.03 );
 		return; // don't bother trying to draw stuff while we're generating
-	}
-
-	// Test all of the areas for blocked status
-	if ( m_updateBlockedAreasTimer.HasStarted() && m_updateBlockedAreasTimer.IsElapsed() )
-	{
-		TestAllAreasForBlockedStatus();
-		m_updateBlockedAreasTimer.Invalidate();
 	}
 
 	UpdateBlockedAreas();
@@ -297,31 +282,6 @@ void CNavMesh::Update( void )
 		DrawPlayerCounts();
 	}
 
-	if ( nav_show_potentially_visible.GetBool() )
-	{
-		CBasePlayer *player = UTIL_GetListenServerHost();
-		if ( player && player->GetLastKnownArea() )
-		{
-			CNavArea *eyepointArea = player->GetLastKnownArea();
-			if ( eyepointArea )
-			{
-				FOR_EACH_VEC( TheNavAreas, it )
-				{
-					CNavArea *area = TheNavAreas[it];
-
-					if ( eyepointArea->IsCompletelyVisible( area ) )
-					{
-						area->DrawFilled( 100, 100, 200, 255 );
-					}
-					else if ( eyepointArea->IsPotentiallyVisible( area ) && nav_show_potentially_visible.GetInt() == 1 )
-					{
-						area->DrawFilled( 100, 200, 100, 255 );
-					}
-				}
-			}
-		}
-	}
-
 	// draw any walkable seeds that have been marked
 	for ( int it=0; it < m_walkableSeeds.Count(); ++it )
 	{
@@ -337,6 +297,18 @@ void CNavMesh::Update( void )
 	}
 }
 
+
+//--------------------------------------------------------------------------------------------------------------
+void CNavMesh::DestroyArea( CNavArea *pArea ) const
+{
+	int index = pArea->GetIndex();
+	TheNavAreas.FastRemove( index );
+	if ( index < TheNavAreas.Count() )
+	{
+		TheNavAreas[index]->SetIndex( index );
+	}
+	delete pArea;
+}
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -404,8 +376,7 @@ void CNavMesh::FireGameEvent( IGameEvent *gameEvent )
 		CheckAreasOverlappingBreakable collector( UTIL_EntityByIndex( gameEvent->GetInt( "entindex" ) ) );
 		ForAllAreas( collector );
 	}
-
-	if ( FStrEq( gameEvent->GetName(), "round_start" ) || FStrEq( gameEvent->GetName(), "teamplay_round_start" ) )
+	if ( FStrEq( gameEvent->GetName(), "round_start" ) )
 	{
 		OnRoundRestart();
 		
@@ -553,6 +524,36 @@ void CNavMesh::RemoveNavArea( CNavArea *area )
 
 //--------------------------------------------------------------------------------------------------------------
 /**
+ * Connect elevators with adjacent areas
+ */
+void CNavMesh::ConnectElevators()
+{
+	// connect elevators
+	CFuncElevator *elevator = NULL;
+	while( ( elevator = (CFuncElevator *)gEntList.FindEntityByClassname( elevator, "func_elevator" ) ) != NULL )
+	{
+		if ( elevator->GetNumFloors() < 2 )
+		{
+			// broken elevator
+			continue;
+		}
+
+		Extent elevatorExtent;
+		elevator->CollisionProp()->WorldSpaceSurroundingBounds( &elevatorExtent.lo, &elevatorExtent.hi );
+
+		FOR_EACH_VEC( TheNavAreas, pit )
+		{
+			CNavArea *area = TheNavAreas[ pit ];
+			if ( area->IsOverlapping( elevatorExtent ) )
+			{
+				area->ConnectElevator( elevator, elevatorExtent );
+			}
+		}
+	}
+}
+
+//--------------------------------------------------------------------------------------------------------------
+/**
  * Invoked when server loads a new map
  */
 void CNavMesh::OnServerActivate( void )
@@ -566,32 +567,13 @@ void CNavMesh::OnServerActivate( void )
 
 
 //--------------------------------------------------------------------------------------------------------------
-//--------------------------------------------------------------------------------------------------------------
 /**
-* Test all areas for blocked status
-*/
-void CNavMesh::TestAllAreasForBlockedStatus( void )
-{
-	FOR_EACH_VEC( TheNavAreas, pit )
-	{
-		CNavArea *area = TheNavAreas[ pit ];
-		area->UpdateBlocked( true );
-	}
-}
-
-//--------------------------------------------------------------------------------------------------------------
-/**
- * Invoked when a game round restarts
+ * Invoked when a game round starts
  */
 void CNavMesh::OnRoundRestart( void )
 {
-	m_updateBlockedAreasTimer.Start( 0.1 );
-
-	FOR_EACH_VEC( TheNavAreas, pit )
-	{
-		CNavArea *area = TheNavAreas[ pit ];
-		area->UpdateBlocked( true );
-	}
+	// need to redo this here since func_elevators are deleted and recreated at round restart
+	ConnectElevators();
 }
 
 
@@ -631,13 +613,12 @@ inline void CNavMesh::GridToWorld( int gridX, int gridY, Vector *pos ) const
 }
 
 
-//--------------------------------------------------------------------------------------------------------------
-/**
- * Given a position, return the nav area that IsOverlapping and is *immediately* beneath it
- */
-CNavArea *CNavMesh::GetNavArea( const Vector &pos, float beneathLimit, bool checkLOS ) const
+//-----------------------------------------------------------------------------
+// Given a position, return the nav area that IsOverlapping and is *immediately* beneath it
+//-----------------------------------------------------------------------------
+CNavArea *CNavMesh::GetNavArea( const Vector &pos, float beneathLimit ) const
 {
-	VPROF_BUDGET( "CNavMesh::GetNavArea", "NextBot"  );
+	VPROF( "CNavMesh::GetNavArea" );
 
 	if ( !m_grid.Count() )
 		return NULL;
@@ -657,44 +638,92 @@ CNavArea *CNavMesh::GetNavArea( const Vector &pos, float beneathLimit, bool chec
 		CNavArea *area = (*areaVector)[ it ];
 
 		// check if position is within 2D boundaries of this area
-		if (area->IsOverlapping( testPos ))
-		{
-			// project position onto area to get Z
-			float z = area->GetZ( testPos );
+		if ( !area->IsOverlapping( testPos ) )
+			continue;
 
-			// if area is above us, skip it
-			if (z > testPos.z)
-				continue;
+		// project position onto area to get Z
+		float z = area->GetZ( testPos );
 
-			// if area is too far below us, skip it
-			if (z < pos.z - beneathLimit)
-				continue;
+		// if area is above us, skip it
+		if (z > testPos.z)
+			continue;
 
-			// if area is higher than the one we have, use this instead
-			if (z > useZ)
-			{
-				bool isUsable = true;
+		// if area is too far below us, skip it
+		if (z < pos.z - beneathLimit)
+			continue;
 
-				if ( checkLOS )
-				{
-					trace_t result;
-					Vector groundPos( pos.x, pos.y, z + 0.1f );
+		// if area is higher than the one we have, use this instead
+		if ( z < useZ )
+			continue;
 
-					UTIL_TraceLine( pos, groundPos, MASK_NPCSOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+		use = area;
+		useZ = z;
+	}
 
-					if ( result.DidHit() && fabs( result.endpos.z - groundPos.z ) > StepHeight )
-					{
-						isUsable = false;
-					}
-				}
-				
-				if ( isUsable )
-				{
-					use = area;
-					useZ = z;
-				}
-			}
-		}
+	return use;
+}
+
+
+//----------------------------------------------------------------------------
+// Returns the nav area that has the largest portal to the specified area
+//----------------------------------------------------------------------------
+CNavArea *CNavMesh::GetNavAreaWithLargestPortal( const Vector &pos, CNavArea *pArea, NavDirType dir, float flBeneathLimit ) const
+{
+	VPROF( "CNavMesh::GetNavAreaWithLargestPortal" );
+
+	if ( !m_grid.Count() )
+		return NULL;
+
+	// get list in cell that contains position
+	int x = WorldToGridX( pos.x );
+	int y = WorldToGridY( pos.y );
+	NavAreaVector *areaVector = &m_grid[ x + y*m_gridSizeX ];
+
+	// search cell list to find correct area
+	CNavArea *use = NULL;
+	float useZ = -99999999.9f;
+	Vector testPos = pos + Vector( 0, 0, 5 );
+	Vector center;
+	float flHalfWidth;
+	float flUseHalfWidth = FLT_MIN;
+	FOR_EACH_VEC( (*areaVector), it )
+	{
+		CNavArea *area = (*areaVector)[ it ];
+
+		// check if position is within 2D boundaries of this area
+		if ( !area->IsOverlapping( testPos ) )
+			continue;
+
+		// project position onto area to get Z
+		float z = area->GetZ( testPos );
+
+		// if area is above us, skip it
+		if ( z > testPos.z )
+			continue;
+
+		// if area is too far below us, skip it
+		if ( z < pos.z - flBeneathLimit )
+			continue;
+
+		// if area is higher than the one we have, use this instead
+		if ( z < useZ )
+			continue;
+
+		// Overlapping areas are not allowed
+		if ( area->IsOverlapping( pArea ) )
+			continue;
+
+		pArea->ComputePortal( area, dir, &center, &flHalfWidth );
+		if ( flHalfWidth < 1.0f )
+			continue;
+
+		if ( flHalfWidth < flUseHalfWidth )
+			continue;
+
+		use = area;
+		useZ = z;
+		flUseHalfWidth = flHalfWidth;
+
 	}
 
 	return use;
@@ -774,7 +803,7 @@ CNavArea *CNavMesh::GetNavArea( CBaseEntity *pEntity, int nFlags, float flBeneat
 	{
 		// trace directly down to see if it's below us and unobstructed
 		trace_t result;
-		UTIL_TraceLine( testPos, Vector( testPos.x, testPos.y, useZ ), MASK_NPCSOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+		UTIL_TraceLine( testPos, Vector( testPos.x, testPos.y, useZ ), MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 		if ( ( result.fraction != 1.0f ) && ( fabs( result.endpos.z - useZ ) > flStepHeight ) )
 			return NULL;
 	}
@@ -789,14 +818,12 @@ CNavArea *CNavMesh::GetNavArea( CBaseEntity *pEntity, int nFlags, float flBeneat
  * Used to find initial area if we start off of the mesh.
  * @todo Make sure area is not on the other side of the wall from goal.
  */
-CNavArea *CNavMesh::GetNearestNavArea( const Vector &pos, bool anyZ, float maxDist, bool checkLOS, bool checkGround ) const
+CNavArea *CNavMesh::GetNearestNavArea( const Vector &pos, bool anyZ, float maxDist, bool checkLOS, bool checkGround, bool allowBlocked ) const
 {
-	SNPROF("GetNearestNavArea");
-	
-	VPROF_BUDGET( "CNavMesh::GetNearestNavArea", "NextBot" );
+	VPROF( "CNavMesh::GetNearestNavArea" );
 
 	if ( !m_grid.Count() )
-		return NULL;	
+		return NULL;
 
 	CNavArea *close = NULL;
 	float closeDistSq = maxDist * maxDist;
@@ -886,7 +913,7 @@ CNavArea *CNavMesh::GetNearestNavArea( const Vector &pos, bool anyZ, float maxDi
 						continue;
 
 					// don't consider blocked areas
-					if ( area->IsBlocked( TEAM_ANY ) )
+					if ( area->IsBlocked( TEAM_ANY, allowBlocked ) )
 						continue;
 
 					// mark as visited
@@ -914,7 +941,7 @@ CNavArea *CNavMesh::GetNearestNavArea( const Vector &pos, bool anyZ, float maxDi
 						// make sure 'pos' is not embedded in the world
 						Vector safePos;
 
-						UTIL_TraceLine( pos, pos + Vector( 0, 0, StepHeight ), MASK_NPCSOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+						UTIL_TraceLine( pos, pos + Vector( 0, 0, StepHeight ), MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 						if ( result.startsolid )
 						{
 							// it was embedded - move it out
@@ -930,7 +957,7 @@ CNavArea *CNavMesh::GetNearestNavArea( const Vector &pos, bool anyZ, float maxDi
 						if ( heightDelta > StepHeight )
 						{
 							// trace to the height of the original point
-							UTIL_TraceLine( areaPos + Vector( 0, 0, StepHeight ), Vector( areaPos.x, areaPos.y, safePos.z ), MASK_NPCSOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+							UTIL_TraceLine( areaPos + Vector( 0, 0, StepHeight ), Vector( areaPos.x, areaPos.y, safePos.z ), MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 							
 							if ( result.fraction != 1.0f )
 							{
@@ -939,7 +966,7 @@ CNavArea *CNavMesh::GetNearestNavArea( const Vector &pos, bool anyZ, float maxDi
 						}
 
 						// trace to the original point's height above the area
-						UTIL_TraceLine( safePos, Vector( areaPos.x, areaPos.y, safePos.z + StepHeight ), MASK_NPCSOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+						UTIL_TraceLine( safePos, Vector( areaPos.x, areaPos.y, safePos.z + StepHeight ), MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 
 						if ( result.fraction != 1.0f )
 						{
@@ -971,8 +998,6 @@ CNavArea *CNavMesh::GetNearestNavArea( CBaseEntity *pEntity, int nFlags, float m
 {
 	VPROF( "CNavMesh::GetNearestNavArea [ent]" );
 
-	SNPROF("CNavMesh::GetNearestNavArea [ent]");
-
 	if ( !m_grid.Count() )
 		return NULL;
 
@@ -984,6 +1009,37 @@ CNavArea *CNavMesh::GetNearestNavArea( CBaseEntity *pEntity, int nFlags, float m
 	bool bCheckLOS = ( nFlags & GETNAVAREA_CHECK_LOS ) != 0;
 	bool bCheckGround = ( nFlags & GETNAVAREA_CHECK_GROUND ) != 0;
 	return GetNearestNavArea( pEntity->GetAbsOrigin(), false, maxDist, bCheckLOS, bCheckGround );
+}
+
+
+void CNavMesh::GetNavAreasInBox( NavAreaVector &out, const Vector &vMins, const Vector &vMaxs )
+{
+	int nStartX = WorldToGridX( vMins.x );
+	int nStartY = WorldToGridY( vMins.y );
+	int nEndX = WorldToGridX( vMaxs.x );
+	int nEndY = WorldToGridY( vMaxs.y );
+
+	Extent extents;
+	extents.lo = vMins;
+	extents.hi = vMaxs;
+
+	if ( !m_grid.Count() )
+		return;
+
+	for( int y = nStartY; y <= nEndY; ++y )
+	{
+		for( int x = nStartX; x <= nEndX; ++x )
+		{
+			const NavAreaVector &list = m_grid[ x + y * m_gridSizeX ];
+			for ( int i = 0; i < list.Count(); i++ )
+			{
+				if ( list[i]->IsOverlapping( extents ) && out.Find( list[i] ) == -1 )
+				{
+					out.AddToTail( list[i] );
+				}
+			}
+		}
+	}
 }
 
 
@@ -1058,6 +1114,7 @@ void CNavMesh::LoadPlaceDatabase( void )
 	// TODO: LoadPlaceDatabase happens during the constructor, so we can't override it!
 	// Population.txt holds all the info we need for place names in Left4Dead, so let's not
 	// make Phil edit yet another text file.
+	MEM_ALLOC_CREDIT();
 	KeyValues *populationData = new KeyValues( "population" );
 	if ( populationData->LoadFromFile( filesystem, "scripts/population.txt" ) )
 	{
@@ -1109,7 +1166,7 @@ void CNavMesh::LoadPlaceDatabase( void )
 		int len = V_strlen( buffer );
 		if ( len >= 2 )
 		{
-			if ( buffer[len-1] == '\n' || buffer[len-1] == '\r' )
+			if ( buffer[len-1] == '\n' )
 				buffer[len-1] = 0;
 			
 			if ( buffer[len-2] == '\r' )
@@ -1296,8 +1353,37 @@ public:
 
 bool CNavMesh::GetGroundHeight( const Vector &pos, float *height, Vector *normal ) const
 {
+	VPROF( "CNavMesh::GetGroundHeight" );
+
+	const float flMaxOffset = 100.0f;
+
+	CTraceFilterGroundEntities filter( NULL, COLLISION_GROUP_NONE, WALK_THRU_EVERYTHING );
+
+	trace_t result;
+	Vector to( pos.x, pos.y, pos.z - 10000.0f );
 	Vector from( pos.x, pos.y, pos.z + HalfHumanHeight + 1e-3 );
-	return GetSimpleGroundHeight( from, height, normal );
+	while( to.z - pos.z < flMaxOffset ) 
+	{
+		UTIL_TraceLine( from, to, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &result );
+		if ( !result.startsolid && (( result.fraction == 1.0f ) || ( ( from.z - result.endpos.z ) >= HalfHumanHeight ) ) )
+		{
+			*height = result.endpos.z;
+			if ( normal )
+			{
+				*normal = !result.plane.normal.IsZero() ? result.plane.normal : Vector( 0, 0, 1 );
+			}
+			return true;
+		}	  
+		to.z = ( result.startsolid ) ? from.z : result.endpos.z;
+		from.z = to.z + HalfHumanHeight + 1e-3;
+	}
+
+	*height = 0.0f;
+	if ( normal )
+	{
+		normal->Init( 0.0f, 0.0f, 1.0f );
+	}
+	return false;
 }
 
 
@@ -1316,7 +1402,7 @@ bool CNavMesh::GetSimpleGroundHeight( const Vector &pos, float *height, Vector *
 
 	trace_t result;
 
-	UTIL_TraceLine( pos, to, MASK_NPCSOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+	UTIL_TraceLine( pos, to, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 
 	if (result.startsolid)
 		return false;
@@ -1409,9 +1495,9 @@ void CNavMesh::IncreaseDangerNearby( int teamID, float amount, CNavArea *startAr
 		finalDanger = dangerLimit - startArea->GetDanger( teamID );
 	}
 
+	float flMaxRadiusSq = maxRadius * maxRadius;
+	float flAmountOverMaxRadius = amount / maxRadius;
 	startArea->IncreaseDanger( teamID, finalDanger );
-
-	
 	while( !CNavArea::IsOpenListEmpty() )
 	{
 		// get next area to check
@@ -1425,27 +1511,29 @@ void CNavMesh::IncreaseDangerNearby( int teamID, float amount, CNavArea *startAr
 			{
 				CNavArea *adjArea = area->GetAdjacentArea( (NavDirType)dir, i );
 
-				if (!adjArea->IsMarked())
+				if ( adjArea->IsMarked() )
+					continue;
+
+				// compute distance from danger source
+				float flCostSq = pos.DistToSqr( adjArea->GetCenter() );
+				if ( flCostSq > flMaxRadiusSq )
+					continue;
+
+				float flCost = sqrt( flCostSq );
+
+				adjArea->SetTotalCost( flCost );
+				adjArea->AddToOpenListTail();
+				adjArea->Mark();
+
+				finalDanger = flCost * flAmountOverMaxRadius;
+
+				if ( dangerLimit > 0.0f && adjArea->GetDanger( teamID ) + finalDanger > dangerLimit )
 				{
-					// compute distance from danger source
-					float cost = (adjArea->GetCenter() - pos).Length();
-					if (cost <= maxRadius)
-					{
-						adjArea->AddToOpenList();
-						adjArea->SetTotalCost( cost );
-						adjArea->Mark();
-
-						finalDanger = amount * cost/maxRadius;
-
-						if ( dangerLimit > 0.0f && adjArea->GetDanger( teamID ) + finalDanger > dangerLimit )
-						{
-							// clamp danger to given limit
-							finalDanger = dangerLimit - adjArea->GetDanger( teamID );
-						}
-
-						adjArea->IncreaseDanger( teamID, finalDanger );
-					}
+					// clamp danger to given limit
+					finalDanger = dangerLimit - adjArea->GetDanger( teamID );
 				}
+
+				adjArea->IncreaseDanger( teamID, finalDanger );
 			}
 		}
 	}
@@ -1894,6 +1982,16 @@ void CommandNavEndArea( void )
 	TheNavMesh->CommandNavEndArea();
 }
 static ConCommand nav_end_area( "nav_end_area", CommandNavEndArea, "Defines the second corner of a new Area or Ladder and creates it.", FCVAR_GAMEDLL | FCVAR_CHEAT );
+
+void CommandAutoBuildOffGridAreas( void )
+{
+	if ( !UTIL_IsCommandIssuedByServerAdmin() )
+		return;
+
+	TheNavMesh->CommandAutoBuildOffGridAreas();
+}
+static ConCommand nav_auto_build_area( "nav_auto_build_area", CommandAutoBuildOffGridAreas, "Build out high-precision areas around the edit cursor and create them.", FCVAR_GAMEDLL | FCVAR_CHEAT );
+
 
 
 //--------------------------------------------------------------------------------------------------------------
@@ -2501,7 +2599,6 @@ static ConCommand nav_compress_id( "nav_compress_id", CommandNavCompressID, "Re-
 
 
 //--------------------------------------------------------------------------------------------------------------
-#ifdef TERROR
 void CommandNavShowLadderBounds( void )
 {
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
@@ -2517,7 +2614,7 @@ void CommandNavShowLadderBounds( void )
 	}
 }
 static ConCommand nav_show_ladder_bounds( "nav_show_ladder_bounds", CommandNavShowLadderBounds, "Draws the bounding boxes of all func_ladders in the map.", FCVAR_GAMEDLL | FCVAR_CHEAT );
-#endif
+
 
 //--------------------------------------------------------------------------------------------------------------
 void CommandNavBuildLadder( void )
@@ -2577,8 +2674,8 @@ NavAttributeLookup TheNavAttributeTable[] =
 	{ "OBSTACLE_TOP", NAV_MESH_OBSTACLE_TOP },
 	{ "CLIFF", NAV_MESH_CLIFF },
 #ifdef TERROR
-	{ "PLAYERCLIP", (NavAttributeType)CNavArea::NAV_PLAYERCLIP },
-	{ "BREAKABLEWALL", (NavAttributeType)CNavArea::NAV_BREAKABLEWALL },
+	{ "PLAYERCLIP", (NavAttributeType)TerrorNavArea::NAV_PLAYERCLIP },
+	{ "BREAKABLEWALL", (NavAttributeType)TerrorNavArea::NAV_BREAKABLEWALL },
 #endif
 	{ NULL, NAV_MESH_INVALID }
 };
@@ -2817,17 +2914,14 @@ HidingSpot::HidingSpot( void )
 	m_id = m_nextID++;
 	m_flags = 0;
 	m_area = NULL;
-	m_bIsSaved = true;
 
 	TheHidingSpots.AddToTail( this );
 }
 
+
 //--------------------------------------------------------------------------------------------------------------
 void HidingSpot::Save( CUtlBuffer &fileBuffer, unsigned int version ) const
 {
-	if ( !m_bIsSaved )
-		return;
-
 	fileBuffer.PutUnsignedInt( m_id );
 	fileBuffer.PutFloat( m_pos.x );
 	fileBuffer.PutFloat( m_pos.y );
@@ -2863,7 +2957,6 @@ NavErrorType HidingSpot::PostLoad( void )
 	if ( !m_area )
 	{
 		DevWarning( "A Hiding Spot is off of the Nav Mesh at setpos %.0f %.0f %.0f\n", m_pos.x, m_pos.y, m_pos.z );
-		AssertMsg(false, "This will cause crashes in the Bot Navigation code!");
 	}
 
 	return NAV_OK;
@@ -2887,10 +2980,19 @@ HidingSpot *GetHidingSpotByID( unsigned int id )
 	return NULL;
 }
 
+//--------------------------------------------------------------------------------------------------------
+void CNavMesh::UnblockRescueVehicleNav()
+{ 
+	m_bRescueVehicleUnblockedByScript = true;
+}
+BEGIN_SCRIPTDESC_ROOT( CNavMesh, "The nav mesh" )
+	DEFINE_SCRIPTFUNC( UnblockRescueVehicleNav, "Unblock the rescue vehicle nav areas so bots can path through them" )
+END_SCRIPTDESC();
+
 
 //--------------------------------------------------------------------------------------------------------
 // invoked when the area becomes blocked
-void CNavMesh::OnAreaBlocked( CNavArea *area )
+void CNavMesh::OnAreaBlocked( CNavArea *area, bool bRecomputeFlow )
 {
 	if ( !m_blockedAreas.HasElement( area ) )
 	{
@@ -2901,7 +3003,7 @@ void CNavMesh::OnAreaBlocked( CNavArea *area )
 
 //--------------------------------------------------------------------------------------------------------
 // invoked when the area becomes un-blocked
-void CNavMesh::OnAreaUnblocked( CNavArea *area )
+void CNavMesh::OnAreaUnblocked( CNavArea *area, bool bRecomputeFlow )
 {
 	m_blockedAreas.FindAndRemove( area );
 }
@@ -2965,117 +3067,120 @@ void CNavMesh::UpdateAvoidanceObstacleAreas( void )
 }
 
 
-
-extern CUtlHash< NavVisPair_t, CVisPairHashFuncs, CVisPairHashFuncs > *g_pNavVisPairHash;
-
 //--------------------------------------------------------------------------------------------------------
-void CNavMesh::BeginVisibilityComputations( void )
+// Tests whether a bot could potentially move straight from start to end and stay within the mesh.
+// NOTE: This test isn't perfect. Since it's a 2D test, it could go down the wrong path and fail to find
+//  the end point where multiple connections from a given nav area overlap in 2D space, such as a suspended
+//  ledge that bots can climb over or walk under. It could be made to exhaustively search possible branches,
+//  but the extra complexity and cost don't seem justified for the use case.
+bool CNavMesh::DoesRayStayWithinMesh( const Vector &vStart, const Vector &vEnd ) const
 {
-	if ( !g_pNavVisPairHash )
+	CNavArea* startArea = GetNavArea( vStart );
+	if ( !startArea )
+		return false;
+
+	CNavArea* endArea = GetNavArea( vEnd );
+	if ( !endArea )
+		return false;
+
+	if ( startArea == endArea )
+		return true;
+
+	bool bGoEast = ( vStart.x < vEnd.x );
+	bool bGoSouth = ( vStart.y < vEnd.y );
+
+	const Vector vSign(
+		( bGoEast ? 1.0f : -1.0f ),
+		( bGoSouth ? 1.0f : -1.0f ),
+		0.0f );
+
+	NavDirType primaryDirection; // secondary direction is CCW from primary (in 3D space, not using the directional language which is opposite)
+	if ( bGoEast )
 	{
-		g_pNavVisPairHash = new CUtlHash< NavVisPair_t, CVisPairHashFuncs, CVisPairHashFuncs >( 16*1024 );
+		primaryDirection = ( bGoSouth ? EAST : NORTH );
 	}
 	else
 	{
-		g_pNavVisPairHash->RemoveAll();
+		primaryDirection = ( bGoSouth ? SOUTH : WEST );
+	}
+	NavDirType secondaryDirection = DirectionRight( primaryDirection );
+
+	NavCornerType cornerID;
+	switch ( primaryDirection )
+	{
+	case EAST:
+		cornerID = SOUTH_EAST;
+		break;
+	case SOUTH:
+		cornerID = SOUTH_WEST;
+		break;
+	case WEST:
+		cornerID = NORTH_WEST;
+		break;
+	case NORTH: default:
+		cornerID = NORTH_EAST;
+		break;
 	}
 
-	FOR_EACH_VEC( TheNavAreas, it )
+	Vector vToEnd = vEnd - vStart;
+	vToEnd.z = 0.0f;
+	const Vector vToEndInv(
+		( vToEnd.x == 0.0f ? 0.0f : 1.0f / vToEnd.x ),
+		( vToEnd.y == 0.0f ? 0.0f : 1.0f / vToEnd.y ),
+		0.0f );
+	
+	startArea->MakeNewMarker();
+	CNavArea* curArea = startArea;
+
+	while ( 1 )
 	{
-		CNavArea *area = TheNavAreas[ it ];
-		area->ResetPotentiallyVisibleAreas();
-	}
-}
+		// decide which edge the ray will collide with next in the current nav area
+		curArea->Mark();
+		const Vector curAreaCorner = curArea->GetCorner( cornerID );
+		Vector toCurAreaCorner = curAreaCorner - vStart;
+		toCurAreaCorner.z = 0.0f;
+		const float flCross2D = toCurAreaCorner.x * vToEnd.y - toCurAreaCorner.y * vToEnd.x;
+		NavDirType curDirection = ( flCross2D <= 0.0f ? primaryDirection : secondaryDirection );
 
+		const int nMajor = ( ( curDirection == EAST || curDirection == WEST ) ? 0 : 1 ); // perpendicular to the edge, our major direction of travel
+		const int nMinor = 1 - nMajor;
 
-//--------------------------------------------------------------------------------------------------------
-/**
- * Invoked when custom analysis step is complete
- */
-void CNavMesh::EndVisibilityComputations( void )
-{
-	g_pNavVisPairHash->RemoveAll();
-
-	int avgVisLength = 0;
-	int maxVisLength = 0;
-	int minVisLength = 999999999;
-
-	// Optimize visibility storage of nav mesh by doing a kind of run-length encoding.
-	// Pick an "anchor" area and compare adjacent areas visibility lists to it. If the delta is
-	// small, point back to the anchor and just store the delta.
-	FOR_EACH_VEC( TheNavAreas, it )
-	{
-		CNavArea *area = (CNavArea *)TheNavAreas[ it ];
-
-		int visLength = area->m_potentiallyVisibleAreas.Count();
-		avgVisLength += visLength;
-		if ( visLength < minVisLength )
+		if ( toCurAreaCorner[ nMajor ] * vSign[ nMajor ] > vToEnd[ nMajor ] * vSign[ nMajor ] )
+			return false; // passed end position and haven't found the end nav area, likely ended up on a different level.
+			
+		// look for intersection with edge of connection areas
+		const NavConnectVector &connections = *curArea->GetAdjacentAreas( curDirection );
+		bool bFoundGoodConnection = false;
+		FOR_EACH_VEC( connections, i )
 		{
-			minVisLength = visLength;
-		}
-		if ( visLength > maxVisLength )
-		{
-			maxVisLength = visLength;
-		}
+			CNavArea &testArea = *connections[i].area;
+			if ( testArea.IsMarked() )
+				continue;
 
-		if ( area->m_isInheritedFrom )
-		{
-			// another area is inheriting from our vis data, we can't inherit
-			continue;
-		}
+			NavCornerType lowerCorner, upperCorner;
+			GetCornerTypesInDirection( OppositeDirection( curDirection ), &lowerCorner, &upperCorner );
+			const Vector vLowerCorner = testArea.GetCorner( lowerCorner );
+			const Vector vUpperCorner = testArea.GetCorner( upperCorner );
 
-		// find adjacent area with the smallest change from our visibility list
-		CNavArea::CAreaBindInfoArray bestDelta;
-		CNavArea *anchor = NULL;
+			const float flMult = ( ( vLowerCorner[ nMajor ] - vStart[ nMajor ] ) * vToEndInv[ nMajor ] );
+			const float flEdgePos = vStart[ nMinor ] + flMult * vToEnd[ nMinor ];
 
-		for( int dir = NORTH; dir < NUM_DIRECTIONS; ++dir )
-		{
-			int count = area->GetAdjacentCount( (NavDirType)dir );
-			for( int i=0; i<count; ++i )
+			if ( vLowerCorner[ nMinor ] <= flEdgePos && flEdgePos <= vUpperCorner[ nMinor ] )
 			{
-				CNavArea *adjArea = (CNavArea *)area->GetAdjacentArea( (NavDirType)dir, i );
+				bFoundGoodConnection = true;
+				curArea = &testArea;
 
-				// do not inherit from an area that is inheriting - use its ultimate source
-				if ( adjArea->m_inheritVisibilityFrom.area != NULL )
-				{
-					adjArea = adjArea->m_inheritVisibilityFrom.area;
-					if ( adjArea == area )
-						continue;	// don't try to inherit visibility from ourselves
-				}
+				if ( curArea == endArea )
+					return true; // successful traversal to end position through mesh
 
-				const CNavArea::CAreaBindInfoArray &delta = area->ComputeVisibilityDelta( adjArea );
-
-				// keep the smallest delta
-				if ( !anchor || ( anchor && delta.Count() < bestDelta.Count() ) )
-				{
-					bestDelta = delta;
-					anchor = adjArea;
-					Assert( anchor != area );
-				}
+				break;
 			}
 		}
 
-		// if best delta is small enough, inherit our data from this anchor
-		if ( anchor && bestDelta.Count() <= nav_max_vis_delta_list_length.GetInt() && anchor != area )
-		{
-			// inherit from anchor area's visibility list
-			area->m_inheritVisibilityFrom.area = anchor;
-			area->m_potentiallyVisibleAreas = bestDelta;
-
-			// mark inherited-from area so it doesn't later try to inherit
-			anchor->m_isInheritedFrom = true;
-		}
-		else
-		{
-			// retain full list of visible areas
-			area->m_inheritVisibilityFrom.area = NULL;
-		}
+		if ( !bFoundGoodConnection )
+			return false; // hit an edge in the mesh with no connection
 	}
 
-	if ( TheNavAreas.Count() )
-	{
-		avgVisLength /= TheNavAreas.Count();
-	}
-
-	Msg( "NavMesh Visibility List Lengths:  min = %d, avg = %d, max = %d\n", minVisLength, avgVisLength, maxVisLength );
+	return true; // this line never reached, for compiler
 }
+

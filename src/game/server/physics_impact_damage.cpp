@@ -12,10 +12,6 @@
 #include "vphysics/player_controller.h"
 #include "world.h"
 
-#ifdef PORTAL2
-	#include "portal_grabcontroller_shared.h"
-#endif
-
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -24,7 +20,7 @@
 //==============================================================================================
 static impactentry_t playerLinearTable[] =
 {
-	{ 150*150, 5 },
+	{ 175*175, 5 },	// TERROR: players are a little more resistant to low damages
 	{ 250*250, 10 },
 	{ 450*450, 20 },
 	{ 550*550, 50 },
@@ -254,6 +250,10 @@ float CalculatePhysicsImpactDamage( int index, gamevcollisionevent_t *pEvent, co
 {
 	damageType = DMG_CRUSH;
 	int otherIndex = !index;
+	if( !pEvent->pObjects[otherIndex] )
+	{
+		return 0; // 0 by default
+	}
 
 	// UNDONE: Expose a flag for self-inflicted damage?  Can't think of a valid case so far.
 	if ( pEvent->pEntities[0] == pEvent->pEntities[1] )
@@ -339,14 +339,11 @@ float CalculatePhysicsImpactDamage( int index, gamevcollisionevent_t *pEvent, co
 
 	if ( pEvent->pObjects[otherIndex]->GetGameFlags() & FVPHYSICS_PLAYER_HELD )
 	{
-		if ( gpGlobals->maxClients == 1 )
+		// if the player is holding the object, use it's real mass (player holding reduced the mass)
+		CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+		if ( pPlayer )
 		{
-			// if the player is holding the object, use it's real mass (player holding reduced the mass)
-			CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
-			if ( pPlayer )
-			{
-				otherMass = pPlayer->GetHeldObjectMass( pEvent->pObjects[otherIndex] );
-			}
+			otherMass = pPlayer->GetHeldObjectMass( pEvent->pObjects[otherIndex] );
 		}
 	}
 
@@ -442,14 +439,27 @@ float CalculatePhysicsImpactDamage( int index, gamevcollisionevent_t *pEvent, co
 	}
 	else if ( pEvent->pObjects[index]->GetGameFlags() & FVPHYSICS_PLAYER_HELD )
 	{
-		if ( gpGlobals->maxClients == 1 )
+		// if the player is holding the object, use it's real mass (player holding reduced the mass)
+		// TERROR: multiplayer fixup
+		if ( gpGlobals->maxClients > 1 )
 		{
-			// if the player is holding the object, use it's real mass (player holding reduced the mass)
-#ifdef PORTAL2
-			CBasePlayer *pPlayer = GetPlayerHoldingEntity( static_cast<CBaseEntity *>( pEvent->pObjects[index]->GetGameData() ) );
-#else
+			for ( int i=0; i<gpGlobals->maxClients; ++i )
+			{
+				CBasePlayer *pPlayer = UTIL_PlayerByIndex( i + 1 );
+				if ( pPlayer )
+				{
+					float mass = pPlayer->GetHeldObjectMass( pEvent->pObjects[index] );
+					if ( mass > 0 )
+					{
+						invMass = 1.0f / mass;
+						break;
+					}
+				}
+			}
+		}
+		else
+		{
 			CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
-#endif
 			if ( pPlayer )
 			{
 				float mass = pPlayer->GetHeldObjectMass( pEvent->pObjects[index] );
@@ -526,7 +536,7 @@ float CalculateObjectStress( IPhysicsObject *pObject, CBaseEntity *pInputOwnerEn
 
 	IPhysicsFrictionSnapshot *pSnapshot = pObject->CreateFrictionSnapshot();
 	float objMass = pObject->GetMass();
-	while ( pSnapshot->IsValid() )
+	while ( pSnapshot && pSnapshot->IsValid() )
 	{
 		float force = pSnapshot->GetNormalForce();
 		if ( force > 0.0f )

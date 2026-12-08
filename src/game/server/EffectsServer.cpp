@@ -9,7 +9,7 @@
 #include "te.h"
 #include "shake.h"
 #include "decals.h"
-#include "IEffects.h"
+#include "ieffects.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -41,6 +41,8 @@ public:
 	virtual void MetalSparks( const Vector &position, const Vector &direction ); 
 	virtual void EnergySplash( const Vector &position, const Vector &direction, bool bExplosive = false );
 	virtual void Ricochet( const Vector &position, const Vector &direction );
+	// TERROR
+	virtual void Scent( const Vector &position, const Vector &direction, int count );
 
 	// FIXME: Should these methods remain in this interface? Or go in some 
 	// other client-server neutral interface?
@@ -182,6 +184,11 @@ void CEffectsServer::Ricochet( const Vector &position, const Vector &direction )
 	}
 }
 
+// TERROR
+void CEffectsServer::Scent( const Vector &position, const Vector &direction, int count )
+{
+	// Nothing on server.
+}
 
 //-----------------------------------------------------------------------------
 // FIXME: Should these methods remain in this interface? Or go in some 

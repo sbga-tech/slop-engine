@@ -1,4 +1,4 @@
-//========= Copyright ï¿½ 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -11,31 +11,27 @@
 
 #include "cbase.h"
 #include "nav_mesh.h"
-#include "gamerules.h"
 #include "datacache/imdlcache.h"
-
-#ifdef TERROR
 #include "func_elevator.h"
-#endif
-
-#include "tier1/lzmaDecoder.h"
+#include "tier1/lzmadecoder.h"
+#include "filesystem/iqueuedloader.h"
 
 #ifdef CSTRIKE_DLL
 #include "cs_shareddefs.h"
 #include "nav_pathfind.h"
-#include "cs_nav_area.h"
 #endif
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
 
+ConVar nav_save_history("nav_save_history", "10", 0, "Keep this many backup copies of nav files.");
+
 //--------------------------------------------------------------------------------------------------------------
 /// The current version of the nav file format
 
 /// IMPORTANT: If this version changes, the swap function in makegamedata 
 /// must be updated to match. If not, this will break the Xbox 360.
-// TODO: Was changed from 15, update when latest 360 code is integrated (MSB 5/5/09)
 const int NavCurrentVersion = 16;
 
 //--------------------------------------------------------------------------------------------------------------
@@ -50,135 +46,160 @@ const int NavCurrentVersion = 16;
 // into that directory, or zero if no place has been assigned to 
 // that area.
 //
-PlaceDirectory::PlaceDirectory( void )
+class PlaceDirectory
 {
-	Reset();
-}
+public:
 
-void PlaceDirectory::Reset( void )
-{
-	m_directory.RemoveAll();
-	m_hasUnnamedAreas = false;
-}
+	typedef unsigned short IndexType;	// Loaded/Saved as UnsignedShort.  Change this and you'll have to version.
 
-/// return true if this place is already in the directory
-bool PlaceDirectory::IsKnown( Place place ) const
-{
-	return m_directory.HasElement( place );
-}
-
-/// return the directory index corresponding to this Place (0 = no entry)
-PlaceDirectory::IndexType PlaceDirectory::GetIndex( Place place ) const
-{
-	if (place == UNDEFINED_PLACE)
-		return 0;
-
-	int i = m_directory.Find( place );
-
-	if (i < 0)
+	PlaceDirectory( void )
 	{
-		AssertMsg( false, "PlaceDirectory::GetIndex failure" );
-		return 0;
+		Reset();
+	}
+	void Reset( void )
+	{
+		m_directory.RemoveAll();
+		m_hasUnnamedAreas = false;
 	}
 
-	return (IndexType)(i+1);
-}
-
-/// add the place to the directory if not already known
-void PlaceDirectory::AddPlace( Place place )
-{
-	if (place == UNDEFINED_PLACE)
+	/// return true if this place is already in the directory
+	bool IsKnown( Place place ) const
 	{
-		m_hasUnnamedAreas = true;
-		return;
+		return m_directory.HasElement( place );
 	}
 
-	Assert( place < 1000 );
-
-	if (IsKnown( place ))
-		return;
-
-	m_directory.AddToTail( place );
-}
-
-/// given an index, return the Place
-Place PlaceDirectory::IndexToPlace( IndexType entry ) const
-{
-	if (entry == 0)
-		return UNDEFINED_PLACE;
-
-	int i = entry-1;
-
-	if (i >= m_directory.Count())
+	/// return the directory index corresponding to this Place (0 = no entry)
+	IndexType GetIndex( Place place ) const
 	{
-		AssertMsg( false, "PlaceDirectory::IndexToPlace: Invalid entry" );
-		return UNDEFINED_PLACE;
+		if (place == UNDEFINED_PLACE)
+			return 0;
+
+		int i = m_directory.Find( place );
+
+		if (i < 0)
+		{
+			AssertMsg( false, "PlaceDirectory::GetIndex failure" );
+			return 0;
+		}
+
+		return (IndexType)(i+1);
 	}
 
-	return m_directory[ i ];
-}
-
-/// store the directory
-void PlaceDirectory::Save( CUtlBuffer &fileBuffer )
-{
-	// store number of entries in directory
-	IndexType count = (IndexType)m_directory.Count();
-	fileBuffer.PutUnsignedShort( count );
-
-	// store entries		
-	for( int i=0; i<m_directory.Count(); ++i )
+	/// add the place to the directory if not already known
+	void AddPlace( Place place )
 	{
-		const char *placeName = TheNavMesh->PlaceToName( m_directory[i] );
-
-		// store string length followed by string itself
-		unsigned short len = (unsigned short)(strlen( placeName ) + 1);
-		fileBuffer.PutUnsignedShort( len );
-		fileBuffer.Put( placeName, len );
-	}
-
-	fileBuffer.PutUnsignedChar( m_hasUnnamedAreas );
-}
-
-/// load the directory
-void PlaceDirectory::Load( CUtlBuffer &fileBuffer, int version )
-{
-	// read number of entries
-	IndexType count = fileBuffer.GetUnsignedShort();
-
-	m_directory.RemoveAll();
-
-	// read each entry
-	char placeName[256];
-	unsigned short len;
-	for( int i=0; i<count; ++i )
-	{
-		len = fileBuffer.GetUnsignedShort();
-		fileBuffer.Get( placeName, MIN( sizeof( placeName ), len ) );
-
-		Place place = TheNavMesh->NameToPlace( placeName );
 		if (place == UNDEFINED_PLACE)
 		{
-			Warning( "Warning: NavMesh place %s is undefined?\n", placeName );
+			m_hasUnnamedAreas = true;
+			return;
 		}
-		AddPlace( place );
+
+		Assert( place < 1000 );
+
+		if (IsKnown( place ))
+			return;
+
+		m_directory.AddToTail( place );
 	}
 
-	if ( version > 11 )
+	/// given an index, return the Place
+	Place IndexToPlace( IndexType entry ) const
 	{
-		m_hasUnnamedAreas = fileBuffer.GetUnsignedChar() != 0;
+		if (entry == 0)
+			return UNDEFINED_PLACE;
+
+		int i = entry-1;
+
+		if (i >= m_directory.Count())
+		{
+			AssertMsg( false, "PlaceDirectory::IndexToPlace: Invalid entry" );
+			return UNDEFINED_PLACE;
+		}
+
+		return m_directory[ i ];
 	}
-}
 
-PlaceDirectory placeDirectory;
+	/// store the directory
+	void Save( CUtlBuffer &fileBuffer )
+	{
+		// store number of entries in directory
+		IndexType count = (IndexType)m_directory.Count();
+		fileBuffer.PutUnsignedShort( count );
 
-#define FORMAT_BSPFILE "maps\\%s" PLATFORM_EXT ".bsp"
-#define FORMAT_NAVFILE "maps\\%s" PLATFORM_EXT ".nav"
+		// store entries		
+		for( int i=0; i<m_directory.Count(); ++i )
+		{
+			const char *placeName = TheNavMesh->PlaceToName( m_directory[i] );
+
+			// store string length followed by string itself
+			unsigned short len = (unsigned short)(strlen( placeName ) + 1);
+			fileBuffer.PutUnsignedShort( len );
+			fileBuffer.Put( placeName, len );
+		}
+
+		fileBuffer.PutUnsignedChar( m_hasUnnamedAreas );
+	}
+
+	/// load the directory
+	void Load( CUtlBuffer &fileBuffer, int version )
+	{
+		// read number of entries
+		IndexType count = fileBuffer.GetUnsignedShort();
+
+		m_directory.RemoveAll();
+
+		// read each entry
+		char placeName[256];
+		unsigned short len;
+		for( int i=0; i<count; ++i )
+		{
+			len = fileBuffer.GetUnsignedShort();
+			fileBuffer.Get( placeName, MIN( sizeof( placeName ), len ) );
+
+			Place place = TheNavMesh->NameToPlace( placeName );
+			if (place == UNDEFINED_PLACE)
+			{
+				Warning( "Warning: NavMesh place %s is undefined?\n", placeName );
+			}
+			AddPlace( place );
+		}
+
+		if ( version > 11 )
+		{
+			m_hasUnnamedAreas = fileBuffer.GetUnsignedChar() != 0;
+		}
+	}
+
+	const CUtlVector< Place > *GetPlaces( void ) const
+	{
+		return &m_directory;
+	}
+
+	bool HasUnnamedPlaces( void ) const
+	{
+		return m_hasUnnamedAreas;
+	}
+
+private:
+	CUtlVector< Place > m_directory;
+	bool m_hasUnnamedAreas;
+};
+
+static PlaceDirectory placeDirectory;
+
+#if defined( _X360 )
+	#define FORMAT_BSPFILE "maps\\%s.360.bsp"
+	#define FORMAT_NAVFILE "maps\\%s.360.nav"
+#else
+	#define FORMAT_BSPFILE "maps\\%s.bsp"
+	#define FORMAT_NAVFILE "maps\\%s.nav"
+#endif
 
 //--------------------------------------------------------------------------------------------------------------
 /**
  * Replace extension with "bsp"
  */
-char *GetBspFilename( const char *navFilename )
+char *GetBspFilename( void )
 {
 	static char bspFilename[256];
 
@@ -195,20 +216,6 @@ char *GetBspFilename( const char *navFilename )
 	return bspFilename;
 }
 
-unsigned char CNavArea::GetSavedHidingSpotCount( void ) const
-{
-	unsigned char count = 0;
-	FOR_EACH_VEC( m_hidingSpots, i )
-	{
-		if ( count == 0xff )
-			break;
-
-		if ( m_hidingSpots[ i ]->IsSaved() )
-			count++;
-	}
-	return count;
-}
-
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -220,7 +227,7 @@ void CNavArea::Save( CUtlBuffer &fileBuffer, unsigned int version ) const
 	fileBuffer.PutUnsignedInt( m_id );
 
 	// save attribute flags
-	fileBuffer.PutInt( m_attributeFlags );
+	fileBuffer.PutInt( m_attributeFlags & NAV_MESH_SAVED_ATTRIBUTES );
 
 	// save extent of area
 	fileBuffer.Put( &m_nwCorner, 3*sizeof(float) );
@@ -248,11 +255,15 @@ void CNavArea::Save( CUtlBuffer &fileBuffer, unsigned int version ) const
 	//
 	// Store hiding spots for this area
 	//
-	unsigned char count = GetSavedHidingSpotCount();
-	if ( count > 255 )
+	unsigned char count;
+	if (m_hidingSpots.Count() > 255)
 	{
 		count = 255;
 		Warning( "Warning: NavArea #%d: Truncated hiding spot list to 255\n", m_id );
+	}
+	else
+	{
+		count = (unsigned char)m_hidingSpots.Count();
 	}
 	fileBuffer.PutUnsignedChar( count );
 
@@ -364,26 +375,7 @@ void CNavArea::Save( CUtlBuffer &fileBuffer, unsigned int version ) const
 	{
 		fileBuffer.PutFloat( m_lightIntensity[i] );
 	}
-
-	// save visible area set
-	unsigned int visibleAreaCount = m_potentiallyVisibleAreas.Count();
-	fileBuffer.PutUnsignedInt( visibleAreaCount );
-
-	for ( int vit=0; vit<m_potentiallyVisibleAreas.Count(); ++vit )
-	{
-		CNavArea *area = m_potentiallyVisibleAreas[ vit ].area;
-
-		unsigned int id = area ? area->GetID() : 0;
-
-		fileBuffer.PutUnsignedInt( id );
-		fileBuffer.PutUnsignedChar( m_potentiallyVisibleAreas[ vit ].attributes );
-	}
-
-	// store area we inherit visibility from
-	unsigned int id = ( m_inheritVisibilityFrom.area ) ? m_inheritVisibilityFrom.area->GetID() : 0;
-	fileBuffer.PutUnsignedInt( id );
 }
-
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -409,12 +401,16 @@ NavErrorType CNavArea::Load( CUtlBuffer &fileBuffer, unsigned int version, unsig
 	}
 	else
 	{
-		m_attributeFlags = fileBuffer.GetInt();
+		m_attributeFlags = fileBuffer.GetInt() & NAV_MESH_SAVED_ATTRIBUTES;
 	}
 
 	// load extent of area
 	fileBuffer.Get( &m_nwCorner, 3*sizeof(float) );
 	fileBuffer.Get( &m_seCorner, 3*sizeof(float) );
+
+	m_center.x = (m_nwCorner.x + m_seCorner.x)/2.0f;
+	m_center.y = (m_nwCorner.y + m_seCorner.y)/2.0f;
+	m_center.z = (m_nwCorner.z + m_seCorner.z)/2.0f;
 
 	if ( ( m_seCorner.x - m_nwCorner.x ) > 0.0f && ( m_seCorner.y - m_nwCorner.y ) > 0.0f )
 	{
@@ -426,12 +422,23 @@ NavErrorType CNavArea::Load( CUtlBuffer &fileBuffer, unsigned int version, unsig
 		m_invDxCorners = m_invDyCorners = 0;
 
 		DevWarning( "Degenerate Navigation Area #%d at setpos %g %g %g\n", 
-			m_id, m_nwCorner.x, m_nwCorner.y, m_nwCorner.z );
+			m_id, m_center.x, m_center.y, m_center.z );
 	}
 
 	// load heights of implicit corners
 	m_neZ = fileBuffer.GetFloat();
 	m_swZ = fileBuffer.GetFloat();
+
+	ComputeMinMaxCornerZ();
+
+	if ( fabsf( m_neZ - m_seCorner.z ) < .05f && fabsf( m_swZ - m_seCorner.z ) < .05 )
+	{
+		m_attributeFlags |= NAV_MESH_MOSTLY_FLAT;
+	}
+	else
+	{
+		m_attributeFlags &= ~NAV_MESH_MOSTLY_FLAT;
+	}
 
 	CheckWaterLevel();
 
@@ -636,29 +643,10 @@ NavErrorType CNavArea::Load( CUtlBuffer &fileBuffer, unsigned int version, unsig
 		m_lightIntensity[i] = fileBuffer.GetFloat();
 	}
 
-	if ( version < 16 )
-		return NAV_OK;
-
-	// load visibility information
-	unsigned int visibleAreaCount = fileBuffer.GetUnsignedInt();
-
-	m_potentiallyVisibleAreas.EnsureCapacity( visibleAreaCount );
-
-	for( unsigned int j=0; j<visibleAreaCount; ++j )
-	{
-		AreaBindInfo info;
-		info.id = fileBuffer.GetUnsignedInt();
-		info.attributes = fileBuffer.GetUnsignedChar();
-
-		m_potentiallyVisibleAreas.AddToTail( info );
-	}
-
-	// read area from which we inherit visibility
-	m_inheritVisibilityFrom.id = fileBuffer.GetUnsignedInt();
+	RecomputeAverageLightIntensity();
 
 	return NAV_OK;
 }
-
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -667,6 +655,11 @@ NavErrorType CNavArea::Load( CUtlBuffer &fileBuffer, unsigned int version, unsig
  */
 NavErrorType CNavArea::PostLoad( void )
 {
+	if ( UTIL_PointContents( GetCenter() + Vector( 0, 0, HalfHumanHeight ), MASK_NPCWORLDSTATIC ) )
+	{
+		m_attributeFlags |= NAV_MESH_OUTSIDE_WORLD;
+	}
+
 	NavErrorType error = NAV_OK;
 
 	for ( int dir=0; dir<CNavLadder::NUM_LADDER_DIRECTIONS; ++dir )
@@ -755,25 +748,9 @@ NavErrorType CNavArea::PostLoad( void )
 		}
 	}
 
-	// convert visible ID's to pointers to actual areas
-	for ( int it=0; it<m_potentiallyVisibleAreas.Count(); ++it )
-	{
-		AreaBindInfo &info = m_potentiallyVisibleAreas[ it ];
-
-		info.area = TheNavMesh->GetNavAreaByID( info.id );
-		if ( info.area == NULL )
-		{
-			Warning( "Invalid area in visible set for area #%d\n", GetID() );
-		}		
-	}
-
-	m_inheritVisibilityFrom.area = TheNavMesh->GetNavAreaByID( m_inheritVisibilityFrom.id );
-	Assert( m_inheritVisibilityFrom.area != this );
-
-	// remove any invalid areas from the list
-	AreaBindInfo bad;
-	bad.area = NULL;
-	while( m_potentiallyVisibleAreas.FindAndRemove( bad ) );
+	// Call present on the loading UI on the 360 if a certain amount of time has elapsed.  This is to pass the 66ms frame time maximum TCR.
+	// TODO: Do we want to plum EngineVGui()->UpdateProgressBar() through to here?
+	g_pMaterialSystem->RefreshFrontBufferNonInteractive();
 
 	return error;
 }
@@ -795,7 +772,7 @@ float NavAreaTravelDistance( const Vector &startPos, const Vector &goalPos, Cost
 
 	// compute path between areas using given cost heuristic
 	CNavArea *goalArea = NULL;
-	if (NavAreaBuildPath( startArea, NULL, &goalPos, costFunc, &goalArea ) == false)
+	if (NavAreaBuildPath( startArea, NULL, &startPos, &goalPos, costFunc, &goalArea ) == false)
 	{
 		return -1.0f;
 	}
@@ -857,7 +834,7 @@ void CNavArea::ComputeEarliestOccupyTimes( void )
 		 spot;
 		 spot = gEntList.FindEntityByClassname( spot, "info_player_terrorist" ) )
 	{
-		float travelDistance = NavAreaTravelDistance( spot->GetAbsOrigin(), GetCenter(), cost );
+		float travelDistance = NavAreaTravelDistance( spot->GetAbsOrigin(), m_center, cost );
 		if (travelDistance < 0.0f)
 			continue;
 
@@ -875,7 +852,7 @@ void CNavArea::ComputeEarliestOccupyTimes( void )
 		 spot;
 		 spot = gEntList.FindEntityByClassname( spot, "info_player_counterterrorist" ) )
 	{
-		float travelDistance = NavAreaTravelDistance( spot->GetAbsOrigin(), GetCenter(), cost );
+		float travelDistance = NavAreaTravelDistance( spot->GetAbsOrigin(), m_center, cost );
 		if (travelDistance < 0.0f)
 			continue;
 
@@ -969,12 +946,19 @@ void CNavMesh::ComputeBattlefrontAreas( void )
 const char *CNavMesh::GetFilename( void ) const
 {
 	// filename is local to game dir for Steam, so we need to prepend game dir for regular file save
-	char gamePath[256];
-	engine->GetGameDir( gamePath, 256 );
+	const char *pMapName = GetBspFilename();
 
-	// persistant return value
-	static char filename[256];
-	Q_snprintf( filename, sizeof( filename ), "%s\\" FORMAT_NAVFILE, gamePath, STRING( gpGlobals->mapname ) );
+	static char filename[MAX_PATH];
+	filesystem->RelativePathToFullPath( pMapName, "GAME", filename, sizeof( filename ) );
+
+	// fix up the extension
+	int len = strlen( filename );
+	if ( len < 3 )
+		return NULL;
+
+	filename[ len-3 ] = 'n';
+	filename[ len-2 ] = 'a';
+	filename[ len-1 ] = 'v';
 
 	return filename;
 }
@@ -1006,40 +990,35 @@ inline void COM_FixSlashes( char *pname )
 #endif
 }
 
-static void WarnIfMeshNeedsAnalysis( int version )
+static void WarnIfMeshNeedsAnalysis( void )
 {
 	// Quick check to warn about needing to analyze: nav_strip, nav_delete, etc set
 	// every CNavArea's m_approachCount to 0, and delete their m_spotEncounterList.
 	// So, if no area has either, odds are good we need an analyze.
 
-	if ( version >= 14 )
+	if ( !TheNavMesh->IsAnalyzed() )
 	{
-		if ( !TheNavMesh->IsAnalyzed() )
-		{
-			Warning( "The nav mesh needs a full nav_analyze\n" );
-			return;
-		}
+		Warning( "The nav mesh needs a full nav_analyze\n" );
+		return;
 	}
-#ifdef CSTRIKE_DLL
-	else
+
+#ifndef TERROR
+	// no need for these in L4D
 	{
 		bool hasApproachAreas = false;
 		bool hasSpotEncounters = false;
 
 		FOR_EACH_VEC( TheNavAreas, it )
 		{
-			CCSNavArea *area = dynamic_cast< CCSNavArea * >( TheNavAreas[ it ] );
-			if ( area )
+			CNavArea *area = TheNavAreas[ it ];
+			if ( area->GetApproachInfoCount() )
 			{
-				if ( area->GetApproachInfoCount() )
-				{
-					hasApproachAreas = true;
-				}
+				hasApproachAreas = true;
+			}
 
-				if ( area->GetSpotEncounterCount() )
-				{
-					hasSpotEncounters = true;
-				}
+			if ( area->GetSpotEncounterCount() )
+			{
+				hasSpotEncounters = true;
 			}
 		}
 
@@ -1051,12 +1030,106 @@ static void WarnIfMeshNeedsAnalysis( int version )
 #endif
 }
 
+static void MakeHistoryFilename( char *pOut, int nOutSize, const char *pRootname, int nNumber )
+{
+	Q_snprintf( pOut, nOutSize, "%s%02d", pRootname, nNumber );
+}
+
+static void BumpFileHistory( const char *pFilename, int nHistoryCount )
+{
+	// since we're using a 2 digit format above (%02d) don't allow larger history counts.
+	nHistoryCount = MIN(99,nHistoryCount); 
+	char historyName[1024];
+	char historyNameNext[1024];
+	MakeHistoryFilename( historyName, sizeof(historyName), pFilename, nHistoryCount );
+	// remove last history file
+	if ( filesystem->FileExists( historyName ) )
+	{
+		filesystem->RemoveFile( historyName );
+	}
+
+	for ( int i = 0; i < nHistoryCount-1; i++ )
+	{
+		// now slide each history entry over by one
+		MakeHistoryFilename( historyName, sizeof(historyName), pFilename, (nHistoryCount - i) - 1 );
+		MakeHistoryFilename( historyNameNext, sizeof(historyNameNext), pFilename, nHistoryCount - i );
+		if ( filesystem->FileExists( historyName ) )
+		{
+			filesystem->RenameFile( historyName, historyNameNext );
+		}
+	}
+
+	// now slide over the old file to .nav01
+	if ( filesystem->FileExists( pFilename ) )
+	{
+		filesystem->RenameFile( pFilename, historyName );
+	}
+}
+
+bool CNavMesh::TestFilesWritable( )
+{
+	if ( m_bNavFilesEverWritable )
+		return true;
+
+	//Get nav file name
+	const char *navFileName = GetFilename();
+	if ( navFileName == NULL )
+	{
+		Warning( "Couldn't test if nav file was writable, file name pointer is null!" );
+		return false;
+	}
+	COM_FixSlashes( const_cast<char *>( navFileName ) );
+
+	//Get dump text file name
+	const int nNavFileNameLen = V_strlen( navFileName );
+	if ( nNavFileNameLen < 5 )
+	{
+		Warning( "Couldn't test if nav file was writable, file name too short!" );
+		return false;
+	}
+	char dumpFileName[MAX_PATH];
+	V_strcpy( dumpFileName, navFileName );
+	V_strcpy( dumpFileName + nNavFileNameLen - 4, "_nav.txt" );
+
+	//Test if the nav file exists and is not writable
+	if( filesystem->FileExists( navFileName ) && !filesystem->IsFileWritable( navFileName ) )
+	{
+		Warning( "*******************************************\n" );
+		Warning( "*******************************************\n" );
+		Warning( "** ERROR: .NAV FILE NOT WRITABLE!!!      **\n" );
+		Warning( "** YOU MUST CHECK IT OUT FROM PERFORCE!  **\n" );
+		Warning( "*******************************************\n" );
+		Warning( "*******************************************\n" );
+		return false;
+	}
+
+	//Test if nav test file exists and is not writable
+	if( filesystem->FileExists( dumpFileName ) && !filesystem->IsFileWritable( dumpFileName ) )
+	{
+		Warning( "*******************************************\n" );
+		Warning( "*******************************************\n" );
+		Warning( "** ERROR: _NAV.TXT FILE NOT WRITABLE!!!  **\n" );
+		Warning( "** YOU MUST CHECK IT OUT FROM PERFORCE!  **\n" );
+		Warning( "*******************************************\n" );
+		Warning( "*******************************************\n" );
+		return false;
+	}
+
+	//Both files are ok, they're either writable or don't exist yet. Cache this finding.
+	m_bNavFilesEverWritable = true;
+
+	return true;
+}
+
 /**
  * Store Navigation Mesh to a file
  */
-bool CNavMesh::Save( void ) const
+bool CNavMesh::Save( void )
 {
-	WarnIfMeshNeedsAnalysis( NavCurrentVersion );
+	if ( !TestFilesWritable( ) )
+		return false;
+
+	WarnIfMeshNeedsAnalysis();
 
 	const char *filename = GetFilename();
 	if (filename == NULL)
@@ -1069,16 +1142,11 @@ bool CNavMesh::Save( void ) const
 
 	// get size of source bsp file for later (before we open the nav file for writing, in
 	// case of failure)
-	char *bspFilename = GetBspFilename( filename );
+	char *bspFilename = GetBspFilename();
 	if (bspFilename == NULL)
 	{
 		return false;
 	}
-
-#if defined( PORTAL2 )
-	// Nav mesh unused in Portal2, don't want to allocate the 1MB fileBuffer.
-	return false;
-#endif
 
 	CUtlBuffer fileBuffer( 4096, 1024*1024 );
 
@@ -1104,7 +1172,7 @@ bool CNavMesh::Save( void ) const
 	// 13 - Widened NavArea attribute bits from unsigned short to int
 	// 14 - Added a bool for if the nav needs analysis
 	// 15 - removed approach areas
-	// 16 - Added visibility data to the base mesh
+	// 16 -
 	fileBuffer.PutUnsignedInt( NavCurrentVersion );
 
 	// The sub-version number is maintained and owned by classes derived from CNavMesh and CNavArea
@@ -1175,6 +1243,7 @@ bool CNavMesh::Save( void ) const
 	// Store derived class mesh info
 	//
 	SaveCustomData( fileBuffer );
+	BumpFileHistory( filename, nav_save_history.GetInt() );
 
 	if ( !filesystem->WriteFile( filename, "MOD", fileBuffer ) )
 	{
@@ -1184,6 +1253,108 @@ bool CNavMesh::Save( void ) const
 
 	unsigned int navSize = filesystem->Size( filename );
 	DevMsg( "Size of nav file '%s' is %u bytes.\n", filename, navSize );
+
+	bool bDumpResult = Dump( );
+	return bDumpResult;
+}
+
+
+static int NavAreaDumpSortFn( const int *pLeft, const int *pRight )
+{
+	CNavArea* pLeftArea = TheNavAreas[ *pLeft ];
+	CNavArea* pRightArea = TheNavAreas[ *pRight ];
+	const Vector& vLeftCenter = pLeftArea->GetCenter( );
+	const Vector& vRightCenter = pRightArea->GetCenter( );
+	
+	if ( vLeftCenter.x < vRightCenter.x )
+	{
+		return -1;
+	}
+	else if ( vLeftCenter.x > vRightCenter.x )
+	{
+		return 1;
+	}
+
+	if( vLeftCenter.y < vRightCenter.y )
+	{
+		return -1;
+	}
+	else if ( vLeftCenter.y > vRightCenter.y )
+	{
+		return 1;
+	}
+	
+	if ( vLeftCenter.z < vRightCenter.z )
+	{
+		return -1;
+	}
+	else if ( vLeftCenter.z > vRightCenter.z )
+	{
+		return 1;
+	}
+
+	return 0;
+}
+
+
+/**
+* Dump Navigation Mesh to a human-readable text file
+*/
+bool CNavMesh::Dump( void )
+{
+	const char *navFileName = GetFilename();
+	if ( navFileName == NULL )
+		return false;
+	
+	const int fileNameLen = V_strlen( navFileName );
+
+	if ( fileNameLen < 5 )
+	{
+		Warning( "Nav file name too short." );
+		return false;
+	}
+
+	char fileName[MAX_PATH];
+	V_strcpy( fileName, navFileName );
+
+	//Add _nav to filename and add .txt extension.
+	V_strcpy( fileName + fileNameLen - 4, "_nav.txt" );
+
+	CUtlBuffer fileBuffer( 0, 0, CUtlBuffer::TEXT_BUFFER );
+
+	fileBuffer.Printf( "----------------------------------------------\n" );
+	fileBuffer.Printf( "         Valve Nav Mesh Text Dump v1.0        \n" );
+	fileBuffer.Printf( "----------------------------------------------\n" );
+	fileBuffer.Printf( "\n" );
+
+	//Dump nav areas
+	int nNavAreaCount = TheNavAreas.Count();
+	fileBuffer.Printf( "Number of Nav Areas: %d\n", TheNavAreas.Count() );
+	fileBuffer.Printf( "\n" );
+
+	//Create a list of nav indices sorted by position in space
+	CUtlVector< int > navIndices;
+	navIndices.SetCount( nNavAreaCount );
+	for ( int i = 0; i < nNavAreaCount; ++i )
+	{
+		navIndices[ i ] = i;
+	}
+	navIndices.Sort( NavAreaDumpSortFn );
+
+	//Dump info for each nav mesh area
+	FOR_EACH_VEC( navIndices, it )
+	{
+		TheNavAreas[ navIndices[ it ] ]->Dump( fileBuffer );
+	}
+
+	if ( !filesystem->WriteFile( fileName, "MOD", fileBuffer ) )
+	{
+		Warning( "Unable to save %d bytes to %s\n", fileBuffer.Size(), fileName );
+		return false;
+	}
+
+	unsigned int navSize = filesystem->Size( fileName );
+	DevMsg( "Size of nav dump file '%s' is %u bytes.\n", fileName, navSize );
 
 	return true;
 }
@@ -1285,6 +1456,12 @@ void CommandNavCheckFileConsistency( void )
 }
 static ConCommand nav_check_file_consistency( "nav_check_file_consistency", CommandNavCheckFileConsistency, "Scans the maps directory and reports any missing/out-of-date navigation files.", FCVAR_GAMEDLL | FCVAR_CHEAT );
 
+void CNavMesh::ReleaseCachedNavData()
+{
+	// free
+	free( m_pNavData );
+	m_pNavData = NULL;
+}
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -1293,41 +1470,25 @@ static ConCommand nav_check_file_consistency( "nav_check_file_consistency", Comm
 const CUtlVector< Place > *CNavMesh::GetPlacesFromNavFile( bool *hasUnnamedPlaces )
 {
 	placeDirectory.Reset();
-	// nav filename is derived from map filename
-	char filename[256];
-	Q_snprintf( filename, sizeof( filename ), FORMAT_NAVFILE, STRING( gpGlobals->mapname ) );
 
-#if defined( PORTAL2 )
-	// Nav mesh unused in Portal2, don't want to allocate the 1MB fileBuffer.
-	return NULL;
-#endif
+	int nNavFileSize;
+	bool bNavIsInBsp;
+	void *pNavData = GetCachedOrLoadNavData( &nNavFileSize, &bNavIsInBsp );
+	if ( !pNavData )
+	{
+		ReleaseCachedNavData();
+		return NULL;
+	}
 
-	CUtlBuffer fileBuffer( 4096, 1024*1024, CUtlBuffer::READ_ONLY );
-	if ( !filesystem->ReadFile( filename, "GAME", fileBuffer ) )	// this ignores .nav files embedded in the .bsp ...
-	{
-		if ( !filesystem->ReadFile( filename, "BSP", fileBuffer ) )	// ... and this looks for one if it's the only one around.
-		{
-			return NULL;
-		}
-	}
-	
-	if ( IsGameConsole() )
-	{
-		// 360 has compressed NAVs
-		CLZMA lzma;
-		if ( lzma.IsCompressed( (unsigned char *)fileBuffer.Base() ) )
-		{
-			int originalSize = lzma.GetActualSize( (unsigned char *)fileBuffer.Base() );
-			unsigned char *pOriginalData = new unsigned char[originalSize];
-			lzma.Uncompress( (unsigned char *)fileBuffer.Base(), pOriginalData );
-			fileBuffer.AssumeMemory( pOriginalData, originalSize, originalSize, CUtlBuffer::READ_ONLY );
-		}
-	}
+	// nav appears as a standard buffer
+	CUtlBuffer fileBuffer( pNavData, nNavFileSize, CUtlBuffer::READ_ONLY );
+	fileBuffer.SeekPut( CUtlBuffer::SEEK_HEAD, nNavFileSize );
 
 	// check magic number
 	unsigned int magic = fileBuffer.GetUnsignedInt();
 	if ( !fileBuffer.IsValid() || magic != NAV_MAGIC_NUMBER )
 	{
+		ReleaseCachedNavData();
 		return NULL;	// Corrupt nav file?
 	}
 
@@ -1335,11 +1496,13 @@ const CUtlVector< Place > *CNavMesh::GetPlacesFromNavFile( bool *hasUnnamedPlace
 	unsigned int version = fileBuffer.GetUnsignedInt();
 	if ( !fileBuffer.IsValid() || version > NavCurrentVersion )
 	{
+		ReleaseCachedNavData();
 		return NULL;	// Unknown nav file version
 	}
 
 	if ( version < 5 )
 	{
+		ReleaseCachedNavData();
 		return NULL;	// Too old to have place names
 	}
 
@@ -1349,6 +1512,7 @@ const CUtlVector< Place > *CNavMesh::GetPlacesFromNavFile( bool *hasUnnamedPlace
 		subVersion = fileBuffer.GetUnsignedInt();
 		if ( !fileBuffer.IsValid() )
 		{
+			ReleaseCachedNavData();
 			return NULL;	// No sub-version
 		}
 	}
@@ -1371,6 +1535,88 @@ const CUtlVector< Place > *CNavMesh::GetPlacesFromNavFile( bool *hasUnnamedPlace
 	return placeDirectory.GetPlaces();
 }
 
+//--------------------------------------------------------------------------------------------------------------
+// Mount the nav buffer
+//--------------------------------------------------------------------------------------------------------------
+void *CNavMesh::GetCachedOrLoadNavData( int *pOutNavFileSize, bool *pOutNavIsInBsp )
+{
+	// nav filename is derived from map filename
+	char filename[256];
+	Q_snprintf( filename, sizeof( filename ), FORMAT_NAVFILE, STRING( gpGlobals->mapname ) );
+
+	// normalize for comparison correctness
+	// tighter binding, name should match
+	V_FixSlashes( filename );
+	if ( m_pNavData && !V_stricmp( filename, m_NavFilename.String() ) )
+	{
+		*pOutNavIsInBsp = m_bNavIsInBsp;
+		*pOutNavFileSize = m_nNavFileSize;
+		return m_pNavData;
+	}
+	
+	// should have already been freed, regardless ditch prior data
+	free( m_pNavData );
+	m_pNavData = NULL;
+	m_NavFilename = filename;
+
+	if ( IsX360() && g_pQueuedLoader->IsMapLoading() )
+	{
+		// the xbox should already have this nav i/o all done and fully decompressed 
+		// claim from the queued loader
+		void *pData;
+		int nDataSize;
+		if ( g_pQueuedLoader->ClaimAnonymousJob( filename, &pData, &nDataSize ) )
+		{
+			// we have it
+			if ( nDataSize != 0 )
+			{
+				m_bNavIsInBsp = false;
+				m_nNavFileSize = nDataSize;
+				m_pNavData = pData;
+
+				*pOutNavIsInBsp = m_bNavIsInBsp;
+				*pOutNavFileSize = m_nNavFileSize;
+				return m_pNavData;
+			}
+		}
+	}
+
+	// legacy load path - CUtlBuffer does a malloc(), not a new!
+	CUtlBuffer fileBuffer( 4096, 1024*1024, CUtlBuffer::READ_ONLY );
+	bool bNavIsInBsp = false;
+	if ( !filesystem->ReadFile( filename, "MOD", fileBuffer ) )	// this ignores .nav files embedded in the .bsp ...
+	{
+		bNavIsInBsp = true;
+		if ( !filesystem->ReadFile( filename, "GAME", fileBuffer ) )	// ... and this looks for one if it's the only one around.
+		{
+			return NULL;
+		}
+	}
+	
+	if ( IsX360() )
+	{
+		// 360 has compressed NAVs
+		CLZMA lzma;
+		if ( lzma.IsCompressed( (unsigned char *)fileBuffer.Base() ) )
+		{
+			int originalSize = lzma.GetActualSize( (unsigned char *)fileBuffer.Base() );
+			unsigned char *pOriginalData = new unsigned char[originalSize];
+			lzma.Uncompress( (unsigned char *)fileBuffer.Base(), pOriginalData );
+			fileBuffer.AssumeMemory( pOriginalData, originalSize, originalSize, CUtlBuffer::READ_ONLY );
+		}
+	}
+
+	// we now own the memory, and will hold onto it for other callers
+	// callers should not be deleting
+	// we ditch the memory at end of ALL nav loading
+	m_bNavIsInBsp = bNavIsInBsp;
+	m_nNavFileSize = fileBuffer.TellPut();
+	m_pNavData = fileBuffer.Detach();
+
+	*pOutNavIsInBsp = m_bNavIsInBsp;
+	*pOutNavFileSize = m_nNavFileSize;
+	return m_pNavData;
+}
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -1385,60 +1631,28 @@ NavErrorType CNavMesh::Load( void )
 	placeDirectory.Reset();
 	CNavVectorNoEditAllocator::Reset();
 
-	GameRules()->OnNavMeshLoad();
-
 	CNavArea::m_nextID = 1;
 
-	// nav filename is derived from map filename
-	char filename[256];
-	Q_snprintf( filename, sizeof( filename ), FORMAT_NAVFILE, STRING( gpGlobals->mapname ) );
-
-#if defined( PORTAL2 )
-	// Nav mesh unused in Portal2, don't want to allocate the 1MB fileBuffer.
-	return NAV_CANT_ACCESS_FILE;
-#endif
-
-	bool navIsInBsp = false;
-	CUtlBuffer fileBuffer( 4096, 1024*1024, CUtlBuffer::READ_ONLY );
-
-	if ( IsGameConsole() )
-	{	
-		if ( !filesystem->ReadFile( filename, "GAME", fileBuffer ) )	// this ignores .nav files embedded in the .bsp ...
-		{
-			navIsInBsp = true;
-			if ( !filesystem->ReadFile( filename, "BSP", fileBuffer ) )	// ... and this looks for one if it's the only one around.
-			{
-				return NAV_CANT_ACCESS_FILE;
-			}
-		}
-
-		// 360 has compressed NAVs
-		CLZMA lzma;
-		if ( lzma.IsCompressed( (unsigned char *)fileBuffer.Base() ) )
-		{
-			int originalSize = lzma.GetActualSize( (unsigned char *)fileBuffer.Base() );
-			unsigned char *pOriginalData = new unsigned char[originalSize];
-			lzma.Uncompress( (unsigned char *)fileBuffer.Base(), pOriginalData );
-			fileBuffer.AssumeMemory( pOriginalData, originalSize, originalSize, CUtlBuffer::READ_ONLY );
-		}
+	// isolates the expensive nav load
+	int nNavFileSize;
+	bool bNavIsInBsp;
+	void *pNavData = GetCachedOrLoadNavData( &nNavFileSize, &bNavIsInBsp );
+	if ( !pNavData )
+	{
+		ReleaseCachedNavData();
+		return NAV_CANT_ACCESS_FILE;
 	}
-	else
-	{		
-		if ( !filesystem->ReadFile( filename, "MOD", fileBuffer ) )	// this ignores .nav files embedded in the .bsp ...
-		{
-			navIsInBsp = true;
-			if ( !filesystem->ReadFile( filename, "BSP", fileBuffer ) )	// ... and this looks for one if it's the only one around.
-			{
-				return NAV_CANT_ACCESS_FILE;
-			}
-		}
-	}
+
+	// nav appears as a standard buffer
+	CUtlBuffer fileBuffer( pNavData, nNavFileSize, CUtlBuffer::READ_ONLY );
+	fileBuffer.SeekPut( CUtlBuffer::SEEK_HEAD, nNavFileSize );
 
 	// check magic number
 	unsigned int magic = fileBuffer.GetUnsignedInt();
 	if ( !fileBuffer.IsValid() || magic != NAV_MAGIC_NUMBER )
 	{
-		Msg( "Invalid navigation file '%s'.\n", filename );
+		Msg( "Invalid navigation file '%s'.\n", m_NavFilename.String() );
+		ReleaseCachedNavData();
 		return NAV_INVALID_FILE;
 	}
 
@@ -1447,6 +1661,7 @@ NavErrorType CNavMesh::Load( void )
 	if ( !fileBuffer.IsValid() || version > NavCurrentVersion )
 	{
 		Msg( "Unknown navigation file version.\n" );
+		ReleaseCachedNavData();
 		return NAV_BAD_FILE_VERSION;
 	}
 	
@@ -1457,6 +1672,7 @@ NavErrorType CNavMesh::Load( void )
 		if ( !fileBuffer.IsValid() )
 		{
 			Msg( "Error reading sub-version number.\n" );
+			ReleaseCachedNavData();
 			return NAV_INVALID_FILE;
 		}
 	}
@@ -1467,27 +1683,25 @@ NavErrorType CNavMesh::Load( void )
 		unsigned int saveBspSize = fileBuffer.GetUnsignedInt();
 
 		// verify size
-		char *bspFilename = GetBspFilename( filename );
+		char *bspFilename = GetBspFilename();
 		if ( bspFilename == NULL )
 		{
+			ReleaseCachedNavData();
 			return NAV_INVALID_FILE;
 		}
 
 		unsigned int bspSize = filesystem->Size( bspFilename );
-
-		if ( bspSize != saveBspSize && !navIsInBsp )
-		{     
-			if ( !IsGameConsole() )
+		if ( ( bspSize != saveBspSize && !bNavIsInBsp ) || version < 16 )
+		{
+			const char *pszMsg = ( version < 16 ) ? "The Navigation Mesh was built with an old server dll - reanalyze the mesh!\n" : "The Navigation Mesh was built using a different version of this map.\n";
+			if ( engine->IsDedicatedServer() )
 			{
-				if ( engine->IsDedicatedServer() )
-				{
-					// Warning doesn't print to the dedicated server console, so we'll use Msg instead
-					DevMsg( "The Navigation Mesh was built using a different version of this map.\n" );
-				}
-				else
-				{
-					DevWarning( "The Navigation Mesh was built using a different version of this map.\n" );
-				}
+				// Warning doesn't print to the dedicated server console, so we'll use Msg instead
+				DevMsg( "%s", pszMsg );
+			}
+			else
+			{
+				DevWarning( "%s", pszMsg );
 			}
 			m_isOutOfDate = true;
 		}
@@ -1516,6 +1730,7 @@ NavErrorType CNavMesh::Load( void )
 
 	if ( count == 0 )
 	{
+		ReleaseCachedNavData();
 		return NAV_INVALID_FILE;
 	}
 
@@ -1526,13 +1741,14 @@ NavErrorType CNavMesh::Load( void )
 	extent.hi.y = -9999999999.9f;
 
 	// load the areas and compute total extent
+	TheNavAreas.EnsureCapacity( count );
 	TheNavMesh->PreLoadAreas( count );
 	Extent areaExtent;
 	for( i=0; i<count; ++i )
 	{
 		CNavArea *area = TheNavMesh->CreateArea();
 		area->Load( fileBuffer, version, subVersion );
-		TheNavAreas.AddToTail( area );
+		area->SetIndex( TheNavAreas.AddToTail( area ) );
 
 		area->GetExtent( &areaExtent );
 
@@ -1553,7 +1769,6 @@ NavErrorType CNavMesh::Load( void )
 	{
 		AddNavArea( TheNavAreas[ it ] );
 	}
-
 
 	//
 	// Set up all the ladders
@@ -1589,7 +1804,7 @@ NavErrorType CNavMesh::Load( void )
 	//
 	NavErrorType loadResult = PostLoad( version );
 
-	WarnIfMeshNeedsAnalysis( version );
+	WarnIfMeshNeedsAnalysis();
 
 	return loadResult;
 }
@@ -1618,6 +1833,8 @@ struct OneWayLink_t
  */
 NavErrorType CNavMesh::PostLoad( unsigned int version )
 {
+	ReleaseCachedNavData();
+
 	// allow areas to connect to each other, etc
 	FOR_EACH_VEC( TheNavAreas, pit )
 	{
@@ -1655,8 +1872,37 @@ NavErrorType CNavMesh::PostLoad( unsigned int version )
 
 	FOR_EACH_VEC( TheNavAreas, oit )
 	{
-		oneWayLink.area = TheNavAreas[ oit ];
+		// Build overlapping area lists for each nav area
+		CNavArea *pThisArea = TheNavAreas[oit];
+		int loX = WorldToGridX( pThisArea->m_nwCorner.x );
+		int loY = WorldToGridY( pThisArea->m_nwCorner.y );
+		int hiX = WorldToGridX( pThisArea->m_seCorner.x );
+		int hiY = WorldToGridY( pThisArea->m_seCorner.y );
+
+		for( int y = loY; y <= hiY; ++y )
+		{
+			for( int x = loX; x <= hiX; ++x )
+			{
+				// Iterate through all nav areas overlapping this grid entry
+				CUtlVector< CNavArea * > *pGridCellAreas = &m_grid[ x + y*m_gridSizeX ];
+				int nCount = pGridCellAreas->Count();
+				CNavArea **pAreas = pGridCellAreas->Base();
+				for ( int i = 0; i < nCount; ++ i )
+				{
+					CNavArea *pOtherArea = pAreas[i];
+					if ( pOtherArea != pThisArea && pThisArea->IsOverlapping( pOtherArea ) )
+					{
+						if ( pThisArea->m_overlappingAreas.Find( pOtherArea ) == -1 )
+						{
+							pThisArea->m_overlappingAreas.AddToTail( pOtherArea );
+						}
+					}
+				}
+			}
+		}
 	
+		// Now build a list of all one-way connections
+		oneWayLink.area = TheNavAreas[ oit ];
 		for( int d=0; d<NUM_DIRECTIONS; d++ )
 		{
 			const NavConnectVector *connectList = oneWayLink.area->GetAdjacentAreas( (NavDirType)d );
@@ -1710,3 +1956,34 @@ NavErrorType CNavMesh::PostLoad( unsigned int version )
 	
 	return NAV_OK;
 }
+
+
+
+//--------------------------------------------------------------------------------------------------------
+void CNavArea::Dump( CUtlBuffer &fileBuffer ) const
+{
+	fileBuffer.Printf( "\n" );
+	fileBuffer.Printf( "NAV AREA\n" );
+	fileBuffer.Printf( "--------\n" );
+
+	const Vector& vCenter = GetCenter( );
+
+	fileBuffer.Printf( "Center Position: %f, %f, %f\n", vCenter.x, vCenter.y, vCenter.z );
+
+	const char dirNames[][16] = { "North", "East", "South", "West" };
+	for ( int i = 0; i < NUM_DIRECTIONS; ++i )
+	{
+		int nConnectionCount = m_connect[i].Count();
+		fileBuffer.Printf( "%s Connection Count: %d\n", dirNames[i], nConnectionCount );
+	}
+
+	const char ladderDirNames[][16] = { "Up", "Down" };
+	for ( int j = 0; j < CNavLadder::NUM_LADDER_DIRECTIONS; ++j )
+	{
+		int nLadderCount = m_ladder[j].Count();
+		fileBuffer.Printf( "%s Ladder Count: %d\n", ladderDirNames[j], nLadderCount );
+	}
+
+	fileBuffer.Printf( "Base Attribute Flags: 0x%08x\n", m_attributeFlags );
+}
+

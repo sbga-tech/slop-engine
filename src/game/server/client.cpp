@@ -1,8 +1,17 @@
-//======= Copyright (c) 1996-2009, Valve Corporation, All rights reserved. ======
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
-// Purpose: client/server game specific stuff
+// Purpose: 
 //
-//===============================================================================
+// $NoKeywords: $
+//
+//=============================================================================//
+/*
+
+===== client.cpp ========================================================
+
+  client/server game specific stuff
+
+*/
 
 #include "cbase.h"
 #include "player.h"
@@ -16,27 +25,27 @@
 #include "globalstate.h"
 #include "event_tempentity_tester.h"
 #include "ndebugoverlay.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include <ctype.h>
 #include "tier1/strtools.h"
 #include "te_effect_dispatch.h"
 #include "globals.h"
 #include "nav_mesh.h"
 #include "team.h"
-#include "EventLog.h"
+#include "eventlog.h"
 #include "datacache/imdlcache.h"
 #include "basemultiplayerplayer.h"
 #include "voice_gamemgr.h"
 #include "fmtstr.h"
 #include "videocfg/videocfg.h"
-
-#if defined( CSTRIKE15 )
-#include "cs_gamerules.h"
-#include "cs_team.h"
-#endif
+#include "director_challenge.h"
 
 #ifdef TF_DLL
 #include "tf_player.h"
+#endif
+
+#ifdef TERROR
+#include "terrorplayer.h"
 #endif
 
 #ifdef HL2_DLL
@@ -48,10 +57,12 @@
 
 extern int giPrecacheGrunt;
 
+// For not just using one big ai net
+extern CBaseEntity*	FindPickerEntity( CBasePlayer* pPlayer );
+
 extern bool IsInCommentaryMode( void );
 
 ConVar  *sv_cheats = NULL;
-static ConVar tv_relaytextchat( "tv_relaytextchat", "1", FCVAR_RELEASE, "Relay text chat data: 0=off, 1=say, 2=say+say_team" );
 
 void ClientKill( edict_t *pEdict, const Vector &vecForce, bool bExplode = false )
 {
@@ -135,7 +146,6 @@ void Host_Say( edict_t *pEdict, const CCommand &args, bool teamonly )
 	}
 
 	CBasePlayer *pPlayer = NULL;
-	int nSenderPlayerInReplay = 0;
 	if ( pEdict )
 	{
 		pPlayer = ((CBasePlayer *)CBaseEntity::Instance( pEdict ));
@@ -143,7 +153,6 @@ void Host_Say( edict_t *pEdict, const CCommand &args, bool teamonly )
 
 		// make sure the text has valid content
 		p = CheckChatText( pPlayer, p );
-		nSenderPlayerInReplay = engine->GetClientHltvReplayDelay( pPlayer->entindex() - 1 );
 	}
 
 	if ( !p )
@@ -208,6 +217,8 @@ void Host_Say( edict_t *pEdict, const CCommand &args, bool teamonly )
 	Q_strncat( text, p, sizeof( text ), COPY_ALL_CHARACTERS );
 	Q_strncat( text, "\n", sizeof( text ), COPY_ALL_CHARACTERS );
  
+	TheDirector->GetChallengeMode()->ScriptInterceptChat( pPlayer, text );
+
 	// loop through all players
 	// Start with the first player.
 	// This may return the world in single player if the client types something between levels or during spawn
@@ -226,52 +237,25 @@ void Host_Say( edict_t *pEdict, const CCommand &args, bool teamonly )
 		if ( !(client->IsNetClient()) )	// Not a client ? (should never be true)
 			continue;
 
-		if ( client->IsHLTV() )
-		{
-			if ( nSenderPlayerInReplay )
-				continue; // don't record messages from delayed client at all, just pass them through in real time to other delayed clients
-			if ( !tv_relaytextchat.GetInt() )
-				continue; // chat is not relayed to TV
-			else if ( teamonly && ( tv_relaytextchat.GetInt() < 2 ) )
-				continue; // team-only chat, in mode that TV doesn't relay
-		}
-		else
-		{
-			int nClientInReplay = engine->GetClientHltvReplayDelay( i - 1 );
-			if ( nSenderPlayerInReplay )
-			{
-				if ( !nClientInReplay )
-					continue; // do not send text messages to clients that are not in replay if the sending client is in replay
-			}
-			else
-			{
-				if ( nClientInReplay )
-					continue;
-			}
+		if ( teamonly && !g_pGameRules->PlayerCanHearChat( client, pPlayer ) )
+			continue;
 
-			if ( pPlayer && !g_pGameRules->PlayerCanHearChat( client, pPlayer, teamonly ) )
-				continue;
+		if ( pPlayer && !client->CanHearAndReadChatFrom( pPlayer ) )
+			continue;
 
-			if ( pPlayer && !client->CanHearAndReadChatFrom( pPlayer ) )
-				continue;
-
-			if ( pPlayer && GetVoiceGameMgr() && GetVoiceGameMgr()->IsPlayerIgnoringPlayer( pPlayer->entindex(), i ) )
-				continue;
-		}
+		if ( pPlayer && GetVoiceGameMgr() && GetVoiceGameMgr()->IsPlayerIgnoringPlayer( pPlayer->entindex(), i ) )
+			continue;
 
 		CSingleUserRecipientFilter user( client );
 		user.MakeReliable();
 
 		if ( pszFormat )
 		{
-			UTIL_SayText2Filter( user, pPlayer,
-				teamonly ? kEUtilSayTextMessageType_TeamonlyChat : kEUtilSayTextMessageType_AllChat,
-				pszFormat, pszPlayerName, p, pszLocation );
+			UTIL_SayText2Filter( user, pPlayer, true, pszFormat, pszPlayerName, p, pszLocation );
 		}
 		else
 		{
-			UTIL_SayTextFilter( user, text, pPlayer,
-				teamonly ? kEUtilSayTextMessageType_TeamonlyChat : kEUtilSayTextMessageType_AllChat );
+			UTIL_SayTextFilter( user, text, pPlayer, true );
 		}
 	}
 
@@ -283,14 +267,11 @@ void Host_Say( edict_t *pEdict, const CCommand &args, bool teamonly )
 
 		if ( pszFormat )
 		{
-			UTIL_SayText2Filter( user, pPlayer,
-				teamonly ? kEUtilSayTextMessageType_TeamonlyChat : kEUtilSayTextMessageType_AllChat,
-				pszFormat, pszPlayerName, p, pszLocation );
+			UTIL_SayText2Filter( user, pPlayer, true, pszFormat, pszPlayerName, p, pszLocation );
 		}
 		else
 		{
-			UTIL_SayTextFilter( user, text, pPlayer,
-				teamonly ? kEUtilSayTextMessageType_TeamonlyChat : kEUtilSayTextMessageType_AllChat );
+			UTIL_SayTextFilter( user, text, pPlayer, true );
 		}
 	}
 
@@ -316,65 +297,69 @@ void Host_Say( edict_t *pEdict, const CCommand &args, bool teamonly )
 			playerTeam = team->GetName();
 		}
 	}
-		
-	if ( teamonly )
-		UTIL_LogPrintf( "\"%s<%i><%s><%s>\" say_team \"%s\"\n", playerName, userid, networkID, playerTeam, p );
-	else
-		UTIL_LogPrintf( "\"%s<%i><%s><%s>\" say \"%s\"\n", playerName, userid, networkID, playerTeam, p );
 
-	
-// 	Vitaliy 1/24/2013 -- converting text chat and voice chat to encrypted data
-// 	for TV implies that no unencrypted messages would contain the same text/voice.
-// 	Even though nothing in CS:GO codebase listens for "player_say" event there
-//	are plugins that might want it. Broadcast the event if we are not encrypting
-//	text data (3/22/2013)
-	static ConVarRef tv_encryptdata_key( "tv_encryptdata_key" );
-	static ConVarRef tv_encryptdata_key_pub( "tv_encryptdata_key_pub" );
-	if ( *tv_encryptdata_key.GetString() || *tv_encryptdata_key_pub.GetString() )
+	if ( pPlayer )
 	{
-		// Do nothing, since we are encrypting text
+		char playerDetails[CEventLog::PLAYER_LOGINFO_SIZE];
+		TheLog()->FormatPlayer( pPlayer, playerDetails, sizeof( playerDetails ) );
+
+		if ( teamonly )
+			UTIL_LogPrintf( "%s say_team \"%s\"\n", playerDetails, p );
+		else
+			UTIL_LogPrintf( "%s say \"%s\"\n", playerDetails, p );
+
+#ifdef TERROR
+		CTerrorPlayer *terrorPlayer = ToTerrorPlayer( pPlayer );
+		if ( terrorPlayer )
+		{
+			terrorPlayer->m_flLastMovement = gpGlobals->curtime;
+		}
+#endif
 	}
-	else if ( IGameEvent * event = gameeventmanager->CreateEvent( "player_say" ) )	// will be null if there are no listeners!
+	else
+	{
+		if ( teamonly )
+			UTIL_LogPrintf( "\"Console<0>\" say_team \"%s\"\n", p );
+		else
+			UTIL_LogPrintf( "\"Console<0>\" say \"%s\"\n", p );
+	}
+
+	IGameEvent * event = gameeventmanager->CreateEvent( "player_say" );
+
+	if ( event )	// will be null if there are no listeners!
 	{
 		event->SetInt("userid", userid );
 		event->SetString("text", p );
-		event->SetInt( "priority", 1 );	// player_say
+		event->SetInt("priority", 1 );	// HLTV event priority, not transmitted
 		gameeventmanager->FireEvent( event );
 	}
 }
 
 PRECACHE_REGISTER_BEGIN( GLOBAL, ClientPrecache )
-#ifndef DOTA_DLL
 	// Precache cable textures.
-	PRECACHE( MODEL, "cable/phonecable.vmt" )
-	PRECACHE( MODEL, "cable/phonecable_red.vmt" )
 	PRECACHE( MODEL, "cable/cable.vmt" )
 	PRECACHE( MODEL, "cable/cable_lit.vmt" )
 	PRECACHE( MODEL, "cable/chain.vmt" )
 	PRECACHE( MODEL, "cable/rope.vmt" )
+#ifndef TERROR
 	PRECACHE( MODEL, "sprites/blueglow1.vmt" )
 	PRECACHE( MODEL, "sprites/purpleglow1.vmt" )
 	PRECACHE( MODEL, "sprites/purplelaser1.vmt" )
-
-#ifndef _WIN64 // TODO64: do we need to implement conditional precache in 64-bit?
-	PRECACHE_CONDITIONAL( MODEL, "models/germangibs.mdl", g_Language.GetInt() == LANGUAGE_GERMAN )
-	PRECACHE_CONDITIONAL( MODEL, "models/gibs/hgibs.mdl", g_Language.GetInt() != LANGUAGE_GERMAN )
 #endif
 
-	PRECACHE( GAMESOUND, "Error" )
-	PRECACHE( GAMESOUND, "Hud.Hint" )
-	PRECACHE( GAMESOUND, "Player.FallDamage" )
-	PRECACHE( GAMESOUND, "Player.PunchDamage" )
-	PRECACHE( GAMESOUND, "Player.PunchDisarm" )
-	PRECACHE( GAMESOUND, "Player.HitByThrownWeapon" )
+	PRECACHE_CONDITIONAL( MODEL, "models/germangibs.mdl", g_Language.GetInt() == LANGUAGE_GERMAN )
+	PRECACHE_CONDITIONAL( MODEL, "models/gibs/hgibs.mdl", g_Language.GetInt() != LANGUAGE_GERMAN )
 
+#ifndef TERROR
+	PRECACHE( GAMESOUND, "Hud.Hint" )
+#endif
+	PRECACHE( GAMESOUND, "Player.FallDamage" )
 	PRECACHE( GAMESOUND, "Player.Swim" )
 
 	// General HUD sounds
 	PRECACHE( GAMESOUND, "Player.PickupWeapon" )
 	PRECACHE( GAMESOUND, "Player.DenyWeaponSelection" )
-	PRECACHE( GAMESOUND, "Player.WeaponSelected_CT")
-	PRECACHE( GAMESOUND, "Player.WeaponSelected_T")
+	PRECACHE( GAMESOUND, "Player.WeaponSelected" )
 	PRECACHE( GAMESOUND, "Player.WeaponSelectionClose" )
 	PRECACHE( GAMESOUND, "Player.WeaponSelectionMoveSlot" )
 
@@ -390,28 +375,13 @@ PRECACHE_REGISTER_BEGIN( GLOBAL, ClientPrecache )
 
 	PRECACHE( GAMESOUND, "BaseEntity.EnterWater" )
 	PRECACHE( GAMESOUND, "BaseEntity.ExitWater" )
-#endif
-
-#ifdef PORTAL2
-	PRECACHE( GAMESOUND, "GameUI.UiCoopHudActivate" )
-	PRECACHE( GAMESOUND, "GameUI.UiCoopHudClick" )
-	PRECACHE( GAMESOUND, "GameUI.UiCoopHudClickLow" )
-	PRECACHE( GAMESOUND, "GameUI.UiCoopHudClickHigh" )
-	PRECACHE( GAMESOUND, "GameUI.UiCoopHudDeactivate" )
-	PRECACHE( GAMESOUND, "GameUI.UiCoopHudFocus" )
-	PRECACHE( GAMESOUND, "GameUI.UiCoopHudUnfocus" )
-#endif
-
-	// Game Instructor sounds
-	PRECACHE( GAMESOUND, "Instructor.LessonStart" )
-	PRECACHE( GAMESOUND, "Instructor.ImportantLessonStart" )
 PRECACHE_REGISTER_END()
 
 void ClientPrecache( void )
 {
 	ClientGamePrecache();
 
-	if ( !IsGameConsole() && !engine->IsDedicatedServerForXbox() )
+	if ( !IsX360() && !engine->IsDedicatedServerForXbox() )
 	{
 		// Force levels
 		char pBuf[MAX_PATH];
@@ -449,11 +419,31 @@ void ClientPrecache( void )
 		engine->ForceExactFile( "cfg/cpu_level_360.ekv" );
 		engine->ForceExactFile( "cfg/cpu_level_360_ss.ekv" );
 	}
-
-	// Game Instructor lessons - don't want people making simple scripted wall hacks
-	engine->ForceExactFile( "scripts/instructor_lessons.txt" );
-	engine->ForceExactFile( "scripts/mod_lessons.txt" );
 }
+
+CON_COMMAND_F( rangefinder, "Measures distance along a ray", FCVAR_CHEAT )
+{
+	CBasePlayer *pPlayer = UTIL_GetCommandClient();
+
+	Vector forward;
+	trace_t tr;
+
+	pPlayer->EyeVectors( &forward );
+	Vector start = pPlayer->EyePosition();
+	UTIL_TraceLine(start, start + forward * MAX_COORD_RANGE, MASK_SHOT, pPlayer, COLLISION_GROUP_NONE, &tr );
+
+	if ( tr.DidHit() )
+	{
+		float flDist = tr.startpos.DistTo( tr.endpos );
+		Msg("DISTANCE: %6.2f inches (%6.2f feet)\n", flDist, flDist / 12.0f );
+		NDebugOverlay::Cross( tr.endpos, 16, 255,0,255, false, 1.0f );
+	}
+	else
+	{
+		Msg("Rangefinder didn't hit anything\n");
+	}
+}
+
 
 CON_COMMAND_F( cast_ray, "Tests collision detection", FCVAR_CHEAT )
 {
@@ -519,7 +509,7 @@ CBaseEntity *GetNextCommandEntity( CBasePlayer *pPlayer, const char *name, CBase
 		if ( ent )
 			return NULL;
 
-		return pPlayer ? pPlayer->FindPickerEntity() : NULL;
+		return FindPickerEntity( pPlayer );
 	}
 
 	int index = atoi( name );
@@ -605,7 +595,7 @@ void ConsoleKillTarget( CBasePlayer *pPlayer, const char *name )
 	// If no name was given use the picker
 	if (FStrEq(name,"")) 
 	{
-		CBaseEntity *pEntity = pPlayer ? pPlayer->FindPickerEntity() : NULL;
+		CBaseEntity *pEntity = FindPickerEntity( pPlayer );
 		if ( pEntity )
 		{
 			UTIL_Remove( pEntity );
@@ -687,30 +677,6 @@ void CPointServerCommand::InputCommand( inputdata_t& inputdata )
 	if ( !inputdata.value.String()[0] )
 		return;
 
-#if defined( CSTRIKE15 )
-	CBasePlayer *player = UTIL_GetListenServerHost();
-	// if we're on a dedicated server or a non-listen server, only accept whitelisted commands
-	if ( engine->IsDedicatedServer() || player == NULL )
-	{
-		// Parse the text into distinct commands
-		const char *pCurrentCommand = inputdata.value.String();
-		int nOffsetToNextCommand;
-		int	nLen = Q_strlen( inputdata.value.String() );
-		for( ; nLen > 0; nLen -= nOffsetToNextCommand+1, pCurrentCommand += nOffsetToNextCommand+1 )
-		{
-			// find a \n or ; line break
-			int nCommandLength;
-			UTIL_GetNextCommandLength( pCurrentCommand, nLen, &nCommandLength, &nOffsetToNextCommand );
-			if ( nCommandLength <= 0 )
-				continue;
-
-			engine->ServerCommand( UTIL_VarArgs( "whitelistcmd %.*s\n", nCommandLength, pCurrentCommand ) );
-		}
-		return;
-	}
-
-#endif
-
 	engine->ServerCommand( UTIL_VarArgs( "%s\n", inputdata.value.String() ) );
 }
 
@@ -770,12 +736,12 @@ void CC_DrawLine( const CCommand &args )
 	Vector startPos;
 	Vector endPos;
 
-	startPos.x = clamp( atof(args[1]), MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-	startPos.y = clamp( atof(args[2]), MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-	startPos.z = clamp( atof(args[3]), MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-	endPos.x = clamp( atof(args[4]), MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-	endPos.y = clamp( atof(args[5]), MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-	endPos.z = clamp( atof(args[6]), MIN_COORD_FLOAT, MAX_COORD_FLOAT );
+	startPos.x = atof(args[1]);
+	startPos.y = atof(args[2]);
+	startPos.z = atof(args[3]);
+	endPos.x = atof(args[4]);
+	endPos.y = atof(args[5]);
+	endPos.z = atof(args[6]);
 
 	UTIL_AddDebugLine(startPos,endPos,true,true);
 }
@@ -790,9 +756,9 @@ void CC_DrawCross( const CCommand &args )
 {
 	Vector vPosition;
 
-	vPosition.x = clamp( atof(args[1]), MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-	vPosition.y = clamp( atof(args[2]), MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-	vPosition.z = clamp( atof(args[3]), MIN_COORD_FLOAT, MAX_COORD_FLOAT );
+	vPosition.x = atof(args[1]);
+	vPosition.y = atof(args[2]);
+	vPosition.z = atof(args[3]);
 
 	// Offset since min and max z in not about center
 	Vector mins = Vector(-5,-5,-5);
@@ -842,26 +808,10 @@ void kill_helper( const CCommand &args, bool bVector, bool bExplode )
 		pPlayer = UTIL_GetCommandClient();
 	}
 
-	if ( !pPlayer || g_pGameRules->IgnorePlayerKillCommand() )
-	{
+	if ( !pPlayer )
 		return;
-	}
 
-#if defined ( CSTRIKE15 )
-	// If we're doing global assassination targets, we have a known assassinate quest and the player who is the target is on the correct team
-	// then don't let them suicide. 
-	if ( CSGameRules() && CSGameRules()->GetActiveAssassinationQuest() )
-	{
-		CEconQuestDefinition *pQuest = CSGameRules()->GetActiveAssassinationQuest();
-		CCSPlayer *pCSPlayer = ToCSPlayer( pPlayer );
-		if ( pQuest && pCSPlayer 
-			&& ( int( pQuest->GetTargetTeam() ) == pPlayer->GetTeamNumber() )
-			&& ( pCSPlayer->IsAssassinationTarget() ) )
-			return;
-	}
-#endif
-
-	if ( bVector && sv_cheats->GetBool() )
+	if ( bVector )
 	{
 		int i = bKillOther ? 2 : 1;
 		Vector vecForce;
@@ -879,28 +829,28 @@ void kill_helper( const CCommand &args, bool bVector, bool bExplode )
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
-CON_COMMAND_F( kill, "Kills the player with generic damage", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS )
+CON_COMMAND_F( kill, "Kills the player with generic damage", FCVAR_CHEAT )
 {
 	kill_helper( args, false, false );
 }
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
-CON_COMMAND_F( explode, "Kills the player with explosive damage", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS )
+CON_COMMAND_F( explode, "Kills the player with explosive damage", FCVAR_CHEAT )
 {
 	kill_helper( args, false, true );
 }
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
-CON_COMMAND_F( killvector, "Kills a player applying force. Usage: killvector <player> <x value> <y value> <z value>", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS )
+CON_COMMAND_F( killvector, "Kills a player applying force. Usage: killvector <player> <x value> <y value> <z value>", FCVAR_CHEAT )
 {
 	kill_helper( args, true, false );
 }
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
-CON_COMMAND_F( explodevector, "Kills a player applying an explosive force. Usage: explodevector <player> <x value> <y value> <z value>", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS )
+CON_COMMAND_F( explodevector, "Kills a player applying an explosive force. Usage: explodevector <player> <x value> <y value> <z value>", FCVAR_CHEAT )
 {
 	kill_helper( args, true, true );
 }
@@ -908,29 +858,12 @@ CON_COMMAND_F( explodevector, "Kills a player applying an explosive force. Usage
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
-CON_COMMAND_F( buddha, "Toggle.  Player takes damage but won't die. (Shows red cross when health is zero)", FCVAR_CHEAT )
-{
-	CBasePlayer *pPlayer = ToBasePlayer( UTIL_GetCommandClient() ); 
-	if ( pPlayer )
-	{
-		if (pPlayer->m_debugOverlays & OVERLAY_BUDDHA_MODE)
-		{
-			pPlayer->m_debugOverlays &= ~OVERLAY_BUDDHA_MODE;
-			Msg("Buddha Mode off...\n");
-		}
-		else
-		{
-			pPlayer->m_debugOverlays |= OVERLAY_BUDDHA_MODE;
-			Msg("Buddha Mode on...\n");
-		}
-	}
-}
-
+// TERROR: buddha is a ConVar, and lives in player.cpp.  This enables easy reverting, etc.
 
 #define TALK_INTERVAL 0.66 // min time between say commands from a client
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
-CON_COMMAND_F( say, "Display player message", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS )
+CON_COMMAND( say, "Display player message" )
 {
 	CBasePlayer *pPlayer = ToBasePlayer( UTIL_GetCommandClient() ); 
 	if ( pPlayer )
@@ -941,7 +874,7 @@ CON_COMMAND_F( say, "Display player message", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS )
 			pPlayer->NotePlayerTalked();
 		}
 	}
-	else if ( UTIL_IsCommandIssuedByServerAdmin() )
+	else
 	{
 		Host_Say( NULL, args, 0 );
 	}
@@ -950,7 +883,7 @@ CON_COMMAND_F( say, "Display player message", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS )
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
-CON_COMMAND_F( say_team, "Display player message to team", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS )
+CON_COMMAND( say_team, "Display player message to team" )
 {
 	CBasePlayer *pPlayer = ToBasePlayer( UTIL_GetCommandClient() ); 
 	if (pPlayer)
@@ -966,7 +899,8 @@ CON_COMMAND_F( say_team, "Display player message to team", FCVAR_GAMEDLL_FOR_REM
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
-CON_COMMAND_F( give, "Give item to player.\n\tArguments: <item_name>", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS )
+#ifndef TERROR
+CON_COMMAND( give, "Give item to player.\n\tArguments: <item_name>" )
 {
 	CBasePlayer *pPlayer = ToBasePlayer( UTIL_GetCommandClient() ); 
 	if ( pPlayer 
@@ -988,6 +922,8 @@ CON_COMMAND_F( give, "Give item to player.\n\tArguments: <item_name>", FCVAR_GAM
 		pPlayer->GiveNamedItem( STRING(iszItem) );
 	}
 }
+
+#endif
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
@@ -1120,7 +1056,6 @@ void CC_Player_PhysSwap( void )
 static ConCommand physswap("phys_swap", CC_Player_PhysSwap, "Automatically swaps the current weapon for the physcannon and back again." );
 #endif
 
-#ifndef CSTRIKE15
 //-----------------------------------------------------------------------------
 // Purpose: Quickly switch to the bug bait, or back to previous item
 //-----------------------------------------------------------------------------
@@ -1151,7 +1086,6 @@ void CC_Player_BugBaitSwap( void )
 	}
 }
 static ConCommand bugswap("bug_swap", CC_Player_BugBaitSwap, "Automatically swaps the current weapon for the bug bait and back again.", FCVAR_CHEAT );
-#endif
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
@@ -1163,7 +1097,7 @@ void CC_Player_Use( const CCommand &args )
 		pPlayer->SelectItem((char *)args[1]);
 	}
 }
-static ConCommand use("use", CC_Player_Use, "Use a particular weapon\t\nArguments: <weapon_name>", FCVAR_GAMEDLL_FOR_REMOTE_CLIENTS );
+static ConCommand use("use", CC_Player_Use, "Use a particular weapon\t\nArguments: <weapon_name>");
 
 
 class SimplePhysicsTraceFilter : public IPhysicsTraceFilter
@@ -1275,11 +1209,8 @@ void EnableNoClip( CBasePlayer *pPlayer )
 	pPlayer->SetMoveType( MOVETYPE_NOCLIP );
 	ClientPrint( pPlayer, HUD_PRINTCONSOLE, "noclip ON\n");
 	pPlayer->AddEFlags( EFL_NOCLIP_ACTIVE );
-	pPlayer->NoClipStateChanged();
 
-	engine->SetNoClipEnabled( true );
-
-	UTIL_LogPrintf( "%s entered NOCLIP mode\n", GameLogSystem()->FormatPlayer( pPlayer ) );
+	UTIL_LogPrintf( "%s entered NOCLIP mode\n", TheLog()->FormatPlayer( pPlayer ) );
 }
 
 void DisableNoClip( CBasePlayer *pPlayer )
@@ -1292,7 +1223,7 @@ void DisableNoClip( CBasePlayer *pPlayer )
 
 	ClientPrint( pPlayer, HUD_PRINTCONSOLE, "noclip OFF\n");
 	Vector oldorigin = pPlayer->GetAbsOrigin();
-	unsigned int mask = MASK_PLAYERSOLID;
+	unsigned int mask = pPlayer->PlayerSolidMask();
 	if ( noclip_fixup.GetBool() && !TestEntityPosition( pPlayer, mask ) )
 	{
 		Vector forward, right, up;
@@ -1307,11 +1238,7 @@ void DisableNoClip( CBasePlayer *pPlayer )
 		pPlayer->SetAbsOrigin( oldorigin );
 	}
 
-	pPlayer->NoClipStateChanged();
-
-	engine->SetNoClipEnabled( false );
-
-	UTIL_LogPrintf( "%s left NOCLIP mode\n", GameLogSystem()->FormatPlayer( pPlayer ) );
+	UTIL_LogPrintf( "%s left NOCLIP mode\n", TheLog()->FormatPlayer( pPlayer ) );
 }
 
 CON_COMMAND_F( noclip, "Toggle. Player becomes non-solid and flies.  Optional argument of 0 or 1 to force enable/disable", FCVAR_CHEAT )
@@ -1349,6 +1276,7 @@ CON_COMMAND_F( noclip, "Toggle. Player becomes non-solid and flies.  Optional ar
 	}
 }
 
+#ifndef TERROR
 //------------------------------------------------------------------------------
 // Sets client to godmode
 //------------------------------------------------------------------------------
@@ -1361,8 +1289,8 @@ void CC_God_f (void)
 	if ( !pPlayer )
 		return;
 
-// 	if ( gpGlobals->deathmatch )
-// 		return;
+	if ( gpGlobals->deathmatch )
+		return;
 
 	pPlayer->ToggleFlag( FL_GODMODE );
 	if (!(pPlayer->GetFlags() & FL_GODMODE ) )
@@ -1371,39 +1299,8 @@ void CC_God_f (void)
 		ClientPrint( pPlayer, HUD_PRINTCONSOLE, "godmode ON\n");
 }
 
-//------------------------------------------------------------------------------
-// Sets all players to godmode
-//------------------------------------------------------------------------------
-void CC_Gods_f (void)
-{
-	if ( !sv_cheats->GetBool() )
-		return;
-	
-	// Decide how to toggle based on the state of the local player.
-	bool turnOn = false;
-	CBasePlayer *pLocalPlayer = ToBasePlayer( UTIL_GetCommandClient() );
-	if ( pLocalPlayer )
-	{
-		turnOn = !(pLocalPlayer->GetFlags() & FL_GODMODE);
-	}
-
-	for ( int i = 1; i <= gpGlobals->maxClients; ++i )
-	{
-		CBasePlayer *pPlayer = ToBasePlayer( UTIL_PlayerByIndex( i ) ); 
-		if ( !pPlayer )
-			continue;
-
-		if ( turnOn != ( ( pPlayer->GetFlags() & FL_GODMODE ) > 0 ) )
-		{
-			pPlayer->ToggleFlag( FL_GODMODE );
-		}
-	}
-
-	ClientPrint( pLocalPlayer, HUD_PRINTCONSOLE, turnOn ? "godsmode ON\n" : "godsmode OFF\n");
-}
-
 static ConCommand god("god", CC_God_f, "Toggle. Player becomes invulnerable.", FCVAR_CHEAT );
-static ConCommand gods("gods", CC_Gods_f, "Toggle. All players become invulnerable.", FCVAR_CHEAT );
+#endif
 
 CON_COMMAND_F( ent_setpos, "Move entity to position", FCVAR_CHEAT )
 {
@@ -1492,13 +1389,13 @@ CON_COMMAND_F( setpos, "Move player to specified origin (must have sv_cheats).",
 	Vector oldorigin = pPlayer->GetAbsOrigin();
 
 	Vector newpos;
-	newpos.x = clamp( atof( args[1] ), MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-	newpos.y = clamp( atof( args[2] ), MIN_COORD_FLOAT, MAX_COORD_FLOAT );
-	newpos.z = args.ArgC() == 4 ?  clamp( atof( args[3] ), MIN_COORD_FLOAT, MAX_COORD_FLOAT ) : oldorigin.z;
+	newpos.x = atof( args[1] );
+	newpos.y = atof( args[2] );
+	newpos.z = args.ArgC() == 4 ? atof( args[3] ) : oldorigin.z;
 
 	pPlayer->SetAbsOrigin( newpos );
 
-	if ( !TestEntityPosition( pPlayer, MASK_PLAYERSOLID ) )
+	if ( !TestEntityPosition( pPlayer, pPlayer->PlayerSolidMask() ) )
 	{
 		ClientPrint( pPlayer, HUD_PRINTCONSOLE, "setpos into world, use noclip to unstick yourself!\n");
 	}
@@ -1536,7 +1433,7 @@ CON_COMMAND_F( setpos_player, "Move specified player to specified origin (must h
 
 	pPlayer->SetAbsOrigin( newpos );
 
-	if ( !TestEntityPosition( pPlayer, MASK_PLAYERSOLID ) )
+	if ( !TestEntityPosition( pPlayer, pPlayer->PlayerSolidMask() ) )
 	{
 		ClientPrint( pPlayer, HUD_PRINTCONSOLE, "setpos into world, use noclip to unstick yourself!\n");
 	}
@@ -1573,6 +1470,16 @@ void CC_setang_f (const CCommand &args)
 
 static ConCommand setang("setang", CC_setang_f, "Snap player eyes to specified pitch yaw <roll:optional> (must have sv_cheats).", FCVAR_CHEAT );
 
+static float GetHexFloat( const char *pStr )
+{
+	if ( ( pStr[0] == '0' ) && ( pStr[1] == 'x' ) )
+	{
+		DWORD f = (DWORD)V_atoi64( pStr );
+		return *reinterpret_cast< const float * >( &f );
+	}
+	
+	return atof( pStr );
+}
 
 //------------------------------------------------------------------------------
 // Move position
@@ -1595,14 +1502,14 @@ CON_COMMAND_F( setpos_exact, "Move player to an exact specified origin (must hav
 	Vector oldorigin = pPlayer->GetAbsOrigin();
 
 	Vector newpos;
-	newpos.x = atof( args[1] );
-	newpos.y = atof( args[2] );
-	newpos.z = args.ArgC() == 4 ? atof( args[3] ) : oldorigin.z;
+	newpos.x = GetHexFloat( args[1] );
+	newpos.y = GetHexFloat( args[2] );
+	newpos.z = args.ArgC() == 4 ? GetHexFloat( args[3] ) : oldorigin.z;
 
 	pPlayer->Teleport( &newpos, NULL, NULL );
 
-
-	if ( !TestEntityPosition( pPlayer, MASK_PLAYERSOLID ) )
+#ifndef TERROR
+	if ( !TestEntityPosition( pPlayer, pPlayer->PlayerSolidMask() ) )
 	{
 		if ( pPlayer->GetMoveType() != MOVETYPE_NOCLIP )
 		{
@@ -1610,6 +1517,7 @@ CON_COMMAND_F( setpos_exact, "Move player to an exact specified origin (must hav
 			return;
 		}
 	}
+#endif
 }
 
 CON_COMMAND_F( setang_exact, "Snap player eyes and orientation to specified pitch yaw <roll:optional> (must have sv_cheats).", FCVAR_CHEAT )
@@ -1630,9 +1538,9 @@ CON_COMMAND_F( setang_exact, "Snap player eyes and orientation to specified pitc
 	QAngle oldang = pPlayer->GetAbsAngles();
 
 	QAngle newang;
-	newang.x = atof( args[1] );
-	newang.y = atof( args[2] );
-	newang.z = args.ArgC() == 4 ? atof( args[3] ) : oldang.z;
+	newang.x = GetHexFloat( args[1] );
+	newang.y = GetHexFloat( args[2] );
+	newang.z = args.ArgC() == 4 ? GetHexFloat( args[3] ) : oldang.z;
 
 	pPlayer->Teleport( NULL, &newang, NULL );
 	pPlayer->SnapEyeAngles( newang );
@@ -1685,26 +1593,10 @@ void CC_HurtMe_f(const CCommand &args)
 		iDamage = atoi( args[ 1 ] );
 	}
 
-	pPlayer->TakeDamage( CTakeDamageInfo( pPlayer, pPlayer, iDamage, DMG_PREVENT_PHYSICS_FORCE ) );
+	pPlayer->TakeDamage( CTakeDamageInfo( pPlayer, pPlayer, iDamage, DMG_GENERIC ) );
 }
 
 static ConCommand hurtme("hurtme", CC_HurtMe_f, "Hurts the player.\n\tArguments: <health to lose>", FCVAR_CHEAT);
-
-void CC_Parachute_f( const CCommand &args )
-{
-	if ( !sv_cheats->GetBool() )
-		return;
-
-	CBasePlayer *pPlayer = ToBasePlayer( UTIL_GetCommandClient() );
-	if ( !pPlayer )
-		return;
-	
-	CCSPlayer *pCSPlayer = ToCSPlayer( pPlayer );
-	if ( pCSPlayer )
-		pCSPlayer->GiveParachute();
-}
-
-static ConCommand parachute( "parachute", CC_Parachute_f, "equips parachute", FCVAR_CHEAT );
 
 static bool IsInGroundList( CBaseEntity *ent, CBaseEntity *ground )
 {
@@ -1803,7 +1695,7 @@ void CC_GroundList_f(const CCommand &args)
 	}
 }
 
-static ConCommand groundlist("groundlist", CC_GroundList_f, "Display ground entity list <index>" );
+static ConCommand groundlist("groundlist", CC_GroundList_f, "Display ground entity list <index>", FCVAR_CHEAT );
 
 //-----------------------------------------------------------------------------
 // Purpose: called each time a player uses a "cmd" command
@@ -1874,7 +1766,6 @@ void ClientCommand( CBasePlayer *pPlayer, const CCommand &args )
 			}
 		}
 	}
-#ifdef _DEBUG
 	else if ( FStrEq( pCmd, "bugpause" ) )
 	{
 		// bug reporter opening, pause all connected clients
@@ -1887,7 +1778,6 @@ void ClientCommand( CBasePlayer *pPlayer, const CCommand &args )
 		// bug reporter closing, unpause all connected clients
 		engine->Pause( false, true );
 	}
-#endif
 	else 
 	{
 		if ( !g_pGameRules->ClientCommand( pPlayer, args ) )

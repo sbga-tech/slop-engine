@@ -15,40 +15,34 @@
 #include "studio.h"
 #include "networkstringtable_gamedll.h"
 #include "ai_basenpc.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "ai_navigator.h"
 #include "saverestore_utlvector.h"
 #include "ai_baseactor.h"
 #include "ai_criteria.h"
 #include "tier1/strtools.h"
 #include "checksum_crc.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "utlbuffer.h"
 #include "tier0/icommandline.h"
 #include "sceneentity.h"
 #include "datacache/idatacache.h"
 #include "dt_utlvector_send.h"
 #include "ichoreoeventcallback.h"
-#include "scenefilecache/ISceneFileCache.h"
-#include "SceneCache.h"
+#include "scenefilecache/iscenefilecache.h"
+#include "scenecache.h"
 #include "scripted.h"
 #include "basemultiplayerplayer.h"
 #include "env_debughistory.h"
 #include "datacache/imdlcache.h"
-#include "recipientfilter.h"
-#include "team.h"
-#include "triggers.h"
-#include "mathlib/ssemath.h"
-#include "soundinfo.h"
-#include "eiface.h"
-#include "usermessages.h"
 
 #ifdef HL2_EPISODIC
 #include "npc_alyx_episodic.h"
 #endif // HL2_EPISODIC
 
-#ifdef PORTAL2
-#include "portal/weapon_physcannon.h"
+#ifdef TERROR
+#include "terrorplayer.h"
+#include "flex_expresser.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -56,7 +50,6 @@
 
 extern ISoundEmitterSystemBase *soundemitterbase;
 extern ISceneFileCache *scenefilecache;
-extern ConVar scene_print;
 
 // From SoundEmitterSystem.cpp
 bool GetCaptionHash( char const *pchStringName, bool bWarnIfMissing, unsigned int &hash );
@@ -143,9 +136,6 @@ public:
 			void			AddSceneEntity( CSceneEntity *scene );
 			void			RemoveSceneEntity( CSceneEntity *scene );
 
-			void			ActivateScene( CSceneEntity *scene );
-			void			DeactivateScene( CSceneEntity *scene );
-
 			void			QueueRestoredSound( CBaseFlex *actor, char const *soundname, soundlevel_t soundlevel, float time_in_past );
 
 			void			OnClientActive( CBasePlayer *player );
@@ -181,8 +171,6 @@ private:
 
 	CUtlVector< CHandle< CSceneEntity > >	m_ActiveScenes;
 
-	CUtlVector< CHandle< CSceneEntity > >	m_Scenes;
-
 	CUtlVector< CRestoreSceneSound >		m_QueuedSceneSounds;
 };
 
@@ -192,7 +180,6 @@ private:
 BEGIN_DATADESC( CSceneManager )
 
 	DEFINE_UTLVECTOR( m_ActiveScenes,	FIELD_EHANDLE ),
-	DEFINE_UTLVECTOR( m_Scenes,	FIELD_EHANDLE ),
 	// DEFINE_FIELD( m_QueuedSceneSounds, CUtlVector < CRestoreSceneSound > ),  // Don't save/restore this, it's created and used by OnRestore only
 
 END_DATADESC()
@@ -319,7 +306,6 @@ void SceneManager_ClientActive( CBasePlayer *player )
 class CSceneEntity : public CPointEntity, public IChoreoEventCallback
 {
 	friend class CInstancedSceneEntity;
-	friend class CSceneManager;
 public:
 
 	enum
@@ -342,8 +328,6 @@ public:
 
 	DECLARE_CLASS( CSceneEntity, CPointEntity );
 	DECLARE_SERVERCLASS();
-	// script description
-	DECLARE_ENT_SCRIPTDESC();
 
 							CSceneEntity( void );
 							~CSceneEntity( void );
@@ -493,14 +477,6 @@ public:
 
 	void					InputScriptPlayerDeath( inputdata_t &inputdata );
 
-	void					InputSetTarget1( inputdata_t &inputdata );
-	void					InputSetTarget2( inputdata_t &inputdata );
-	void					InputSetTarget3( inputdata_t &inputdata );
-	void					InputSetTarget4( inputdata_t &inputdata );
-
-	void					AddBroadcastTeamTarget( int nTeamIndex );
-	void					RemoveBroadcastTeamTarget( int nTeamIndex );
-
 // Data
 public:
 	string_t				m_iszSceneFile;
@@ -543,15 +519,14 @@ public:
 	float					m_flAutomationDelay;
 	float					m_flAutomationTime;
 
-	// A pause from an input require	s another input to unpause (it's a hard pause)
+	// A pause from an input requires another input to unpause (it's a hard pause)
 	bool					m_bPausedViaInput;
 
-// Moved for cache [9/22/2010 tom]
-// 	// Waiting for the actor to be able to speak.
-// 	bool					m_bWaitingForActor;
-// 
-// 	// Waiting for a point at which we can interrupt our actors
-// 	bool					m_bWaitingForInterrupt;
+	// Waiting for the actor to be able to speak.
+	bool					m_bWaitingForActor;
+
+	// Waiting for a point at which we can interrupt our actors
+	bool					m_bWaitingForInterrupt;
 	bool					m_bInterruptedActorsScenes;
 
 	bool					m_bBreakOnNonIdle;
@@ -563,8 +538,6 @@ public:
 	virtual CBaseEntity		*FindNamedEntity( const char *name, CBaseEntity *pActor = NULL, bool bBaseFlexOnly = false, bool bUseClear = false );
 	CBaseEntity				*FindNamedTarget( string_t iszTarget, bool bBaseFlexOnly = false );
 	virtual CBaseEntity		*FindNamedEntityClosest( const char *name, CBaseEntity *pActor = NULL, bool bBaseFlexOnly = false, bool bUseClear = false, const char *pszSecondary = NULL );
-	HSCRIPT					ScriptFindNamedEntity( const char *name );
-	bool					ScriptLoadSceneFromString( const char * pszFilename, const char *pszData );
 
 private:
 
@@ -595,9 +568,10 @@ private:
 	// Set if we tried to async the scene but the FS returned that the data was not loadable
 	bool					m_bSceneMissing;
 
-	// Moved for cache [9/22/2010 tom]
-	// 	CChoreoScene			*m_pScene;
+	CChoreoScene			*m_pScene;
 	CNetworkVar( int, m_nSceneStringIndex );
+
+	static const ConVar			*m_pcvSndMixahead;
 
 	COutputEvent			m_OnStart;
 	COutputEvent			m_OnCompletion;
@@ -618,14 +592,6 @@ private:
 	COutputEvent			m_OnTrigger14;
 	COutputEvent			m_OnTrigger15;
 	COutputEvent			m_OnTrigger16;
-
-	CChoreoScene			*m_pScene;
-
-	// Waiting for the actor to be able to speak.
-	bool					m_bWaitingForActor;
-
-	// Waiting for a point at which we can interrupt our actors
-	bool					m_bWaitingForInterrupt;
 
 	int						m_nInterruptCount;
 	bool					m_bInterrupted;
@@ -655,6 +621,8 @@ public:
 	void					SetBackground( bool bIsBackground );
 	bool					IsBackground( void );
 };
+
+const ConVar *CSceneEntity::m_pcvSndMixahead = NULL;
 
 LINK_ENTITY_TO_CLASS( logic_choreographed_scene, CSceneEntity );
 LINK_ENTITY_TO_CLASS( scripted_scene, CSceneEntity );
@@ -723,6 +691,7 @@ BEGIN_DATADESC( CSceneEntity )
 	// DEFINE_FIELD( m_pScene, FIELD_XXXX ) // Special processing used for this
 
 	// These are set up in the constructor
+	// DEFINE_FIELD( m_pcvSndMixahead, FIELD_XXXXX ),
 	// DEFINE_FIELD( m_bRestoring, FIELD_BOOLEAN ),
 
 	DEFINE_FIELD( m_nInterruptCount, FIELD_INTEGER ),
@@ -759,11 +728,6 @@ BEGIN_DATADESC( CSceneEntity )
 	DEFINE_KEYFIELD( m_iPlayerDeathBehavior, FIELD_INTEGER, "onplayerdeath" ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "ScriptPlayerDeath", InputScriptPlayerDeath ),
 
-	DEFINE_INPUTFUNC( FIELD_STRING, "SetTarget1", InputSetTarget1 ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "SetTarget2", InputSetTarget2 ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "SetTarget3", InputSetTarget3 ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "SetTarget4", InputSetTarget4 ),
-
 	// Outputs
 	DEFINE_OUTPUT( m_OnStart, "OnStart"),
 	DEFINE_OUTPUT( m_OnCompletion, "OnCompletion"),
@@ -785,17 +749,6 @@ BEGIN_DATADESC( CSceneEntity )
 	DEFINE_OUTPUT( m_OnTrigger15, "OnTrigger15"),
 	DEFINE_OUTPUT( m_OnTrigger16, "OnTrigger16"),
 END_DATADESC()
-
-
-BEGIN_ENT_SCRIPTDESC( CSceneEntity, CBaseEntity, "Choreographed scene which controls animation and/or dialog on one or more actors." )
-	DEFINE_SCRIPTFUNC( EstimateLength, "Returns length of this scene in seconds." )
-	DEFINE_SCRIPTFUNC( IsPlayingBack, "If this scene is currently playing." )
-	DEFINE_SCRIPTFUNC( IsPaused, "If this scene is currently paused." )
-	DEFINE_SCRIPTFUNC( AddBroadcastTeamTarget, "Adds a team (by index) to the broadcast list" )
-	DEFINE_SCRIPTFUNC( RemoveBroadcastTeamTarget, "Removes a team (by index) from the broadcast list" )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptFindNamedEntity, "FindNamedEntity", "given an entity reference, such as !target, get actual entity from scene object" )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptLoadSceneFromString, "LoadSceneFromString", "given a dummy scene name and a vcd string, load the scene" )
-END_SCRIPTDESC();
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -829,6 +782,14 @@ CSceneEntity::CSceneEntity( void )
 	m_bCompletedEarly	= false;
 
 	m_BusyActor			= SCENE_BUSYACTOR_DEFAULT;
+
+	// FindVar is a very slow operation, too slow even to tolerate in a
+	// constructor. We do it once and only once, and store the result in
+	// static space.
+	if (!m_pcvSndMixahead) 
+	{
+		m_pcvSndMixahead = cvar->FindVar( "snd_mixahead" );
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -948,10 +909,6 @@ void CSceneEntity::Activate()
 	if ( m_bGenerated && !m_pScene )
 	{
 		m_pScene = GenerateSceneForSound( m_hActor, STRING( m_iszSoundName ) );
-		if ( GetSceneManager() )
-		{
-			GetSceneManager()->ActivateScene( this );
-		}
 	}
 
 	BaseClass::Activate();
@@ -968,9 +925,15 @@ void CSceneEntity::Activate()
 //-----------------------------------------------------------------------------
 float CSceneEntity::GetSoundSystemLatency( void )
 {
-	return engine->GetLatencyForChoreoSounds();
+	if ( m_pcvSndMixahead )
+	{
+		return m_pcvSndMixahead->GetFloat();
+	}
+	
+	// Assume 100 msec sound system latency
+	return SOUND_SYSTEM_LATENCY_DEFAULT;
 }
-
+		
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : *scene - 
@@ -1136,11 +1099,6 @@ void CSceneEntity::OnRestore()
 			return;
 		}
 
-		if ( GetSceneManager() )
-		{
-			GetSceneManager()->ActivateScene( this );
-		}
-
 		OnLoaded();
 		
 		if ( ShouldNetwork() )
@@ -1149,13 +1107,6 @@ void CSceneEntity::OnRestore()
 		}
 
 		UpdateTransmitState();
-	}
-	else
-	{
-		if ( GetSceneManager() )
-		{
-			GetSceneManager()->ActivateScene( this );
-		}
 	}
 
 	m_bSceneMissing = false;
@@ -1487,7 +1438,7 @@ void CSceneEntity::DispatchEndInterrupt( CChoreoScene *scene, CChoreoEvent *even
 //-----------------------------------------------------------------------------
 void CSceneEntity::DispatchStartExpression( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
 {
-	actor->AddSceneEvent( scene, event, NULL, this );
+	actor->AddSceneEvent( scene, event );
 }
 
 //-----------------------------------------------------------------------------
@@ -1507,7 +1458,7 @@ void CSceneEntity::DispatchEndExpression( CChoreoScene *scene, CBaseFlex *actor,
 //-----------------------------------------------------------------------------
 void CSceneEntity::DispatchStartFlexAnimation( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
 {
-	actor->AddSceneEvent( scene, event, NULL, this );
+	actor->AddSceneEvent( scene, event );
 }
 
 //-----------------------------------------------------------------------------
@@ -1531,7 +1482,7 @@ void CSceneEntity::DispatchStartGesture( CChoreoScene *scene, CBaseFlex *actor, 
 	if ( !Q_stricmp( event->GetName(), "NULL" ) )
 		return;
 
-	actor->AddSceneEvent( scene, event, NULL, this ); 
+	actor->AddSceneEvent( scene, event); 
 }
 
 
@@ -1557,7 +1508,7 @@ void CSceneEntity::DispatchEndGesture( CChoreoScene *scene, CBaseFlex *actor, CC
 void CSceneEntity::DispatchStartGeneric( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
 {
 	CBaseEntity *pTarget = FindNamedEntity( event->GetParameters2( ) );
-	actor->AddSceneEvent( scene, event, pTarget, this );
+	actor->AddSceneEvent( scene, event, pTarget );
 }
 
 
@@ -1578,7 +1529,7 @@ void CSceneEntity::DispatchEndGeneric( CChoreoScene *scene, CBaseFlex *actor, CC
 //-----------------------------------------------------------------------------
 void CSceneEntity::DispatchStartLookAt( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event )
 {
-	actor->AddSceneEvent( scene, event, actor2, this );
+	actor->AddSceneEvent( scene, event, actor2 );
 }
 
 
@@ -1597,7 +1548,7 @@ void CSceneEntity::DispatchEndLookAt( CChoreoScene *scene, CBaseFlex *actor, CCh
 //-----------------------------------------------------------------------------
 void CSceneEntity::DispatchStartMoveTo( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event )
 {
-	actor->AddSceneEvent( scene, event, actor2, this );
+	actor->AddSceneEvent( scene, event, actor2 );
 }
 
 
@@ -1712,7 +1663,11 @@ bool CSceneEntity::GetSoundNameForPlayer( CChoreoEvent *event, CBasePlayer *play
 
 static CAI_BaseActor *ToBaseActor( CBaseFlex *actor )
 {
+#ifndef TERROR
 	return dynamic_cast<CAI_BaseActor*>( actor );
+#else
+	return NULL;
+#endif
 
 }
 
@@ -1726,15 +1681,7 @@ void CSceneEntity::DispatchStartSpeak( CChoreoScene *scene, CBaseFlex *actor, CC
 	// Emit sound
 	if ( actor )
 	{
-		CPASAttenuationFilter filter( actor, iSoundlevel );		
-
-		// Right now we need to broadcast GLaDOS to all players and then selectively mute the channels
-		// if she's only speaking with one player.  Because this isn't a general pattern, we've encased
-		// it here in an ifdef
-#ifdef PORTAL2
-		filter.AddAllPlayers();
-		filter.MakeReliable();
-#endif // PORTAL2
+		CPASAttenuationFilter filter( actor );
 
 		if ( m_pRecipientFilter )
 		{
@@ -1762,12 +1709,7 @@ void CSceneEntity::DispatchStartSpeak( CChoreoScene *scene, CBaseFlex *actor, CC
 			}			
 		}
 
-		// Compensate the sound time, so although we sent the sound later
-		// The sound time needs to take this in account or the first samples of the sound will be cut.
-		// However due to errors, this is not as important as choreo will start from beginning anyway,
-		// we had some issues where short sounds (like 0.2 s) would be played after 0.1s, or even completely skipped.
-		float fLatency = scene->GetSoundFileStartupLatency();
-		float time_in_past = ( m_flCurrentTime - event->GetStartTime() ) + fLatency;
+		float time_in_past = m_flCurrentTime - event->GetStartTime() ;
 
 		float soundtime = gpGlobals->curtime - time_in_past;
 
@@ -1775,7 +1717,7 @@ void CSceneEntity::DispatchStartSpeak( CChoreoScene *scene, CBaseFlex *actor, CC
 		{
 			// Need to queue sounds on restore because the player has not yet connected
 			GetSceneManager()->QueueRestoredSound( actor, event->GetParameters(), iSoundlevel, time_in_past );
-			actor->AddSceneEvent( scene, event, NULL, this );
+
 			return;
 		}
 
@@ -1783,15 +1725,14 @@ void CSceneEntity::DispatchStartSpeak( CChoreoScene *scene, CBaseFlex *actor, CC
 		// be continuing speaking with another scene.
 		float flDuration = event->GetDuration() - time_in_past;
 
-		float fPostSpeakDelay = GetPostSpeakDelay() - fLatency;
 		CAI_BaseActor *pBaseActor = ToBaseActor( actor );
 		if ( pBaseActor )
 		{
-			pBaseActor->NoteSpeaking( flDuration, fPostSpeakDelay );
+			pBaseActor->NoteSpeaking( flDuration, GetPostSpeakDelay() );
 		}
 		else if ( actor->IsNPC() )
 		{
-			GetSpeechSemaphore( actor->MyNPCPointer() )->Acquire( flDuration + fPostSpeakDelay, actor );
+			GetSpeechSemaphore( actor->MyNPCPointer() )->Acquire( flDuration + GetPostSpeakDelay(), actor );
 		}
 
 		EmitSound_t es;
@@ -1800,10 +1741,6 @@ void CSceneEntity::DispatchStartSpeak( CChoreoScene *scene, CBaseFlex *actor, CC
 		es.m_SoundLevel = iSoundlevel;
 		// Only specify exact delay in single player
 		es.m_flSoundTime = ( gpGlobals->maxClients == 1 ) ? soundtime : 0.0f;
-		es.m_nFlags = SND_UPDATE_DELAY_FOR_CHOREO;			// We want to track the delay, so we can adjust choreo accordingly
-															// This will also remove any delay when we play the sound.
-															// TODO: Consider using two different flags for the sound engine.
-
 		if ( scene->ShouldIgnorePhonemes() )
 		{
 			es.m_nFlags |= SND_IGNORE_PHONEMES;
@@ -1815,18 +1752,6 @@ void CSceneEntity::DispatchStartSpeak( CChoreoScene *scene, CBaseFlex *actor, CC
 
 		// Captions only route to host player (there is only one closecaptioning HUD)
 		filter.RemoveSplitScreenPlayers();
-
-		// set sound pitch
-		float fActorPitch = actor->GetSpeechPitch();
-		if ( m_fPitch != 1.0f || fActorPitch != 1.0f )
-		{
-			if ( es.m_nPitch )
-				es.m_nPitch = static_cast< float >( es.m_nPitch ) * m_fPitch * fActorPitch;
-			else
-				es.m_nPitch = 100.0f * m_fPitch * fActorPitch;
-
-			es.m_nFlags |= SND_CHANGE_PITCH;
-		}
 
 		int c = filter.GetRecipientCount();
 		for ( int i = 0; i < c; ++i )
@@ -1850,7 +1775,7 @@ void CSceneEntity::DispatchStartSpeak( CChoreoScene *scene, CBaseFlex *actor, CC
 			speechListSounds[ speechListIndex ].time = gpGlobals->curtime;
 			Q_strncpy( speechListSounds[ speechListIndex ].name, soundname, sizeof( speechListSounds[ 0 ].name ) );
 			Q_strncpy( speechListSounds[ speechListIndex ].sceneName, ( scene ) ? scene->GetFilename() : "", sizeof( speechListSounds[ 0 ].sceneName ) );
-
+			
 			speechListIndex++;
 			if ( speechListIndex >= SPEECH_LIST_MAX_SOUNDS )
 			{
@@ -1859,22 +1784,19 @@ void CSceneEntity::DispatchStartSpeak( CChoreoScene *scene, CBaseFlex *actor, CC
 
 			// Warning( "Speak %s\n", soundname );
 
-#if defined ( PORTAL2 )
-			if ( GameRules()->IsMultiplayer() == false && GetPlayerHoldingEntity( actor ) )
+			if ( m_fPitch != 1.0f )
 			{
-				// HACK: Don't attenuate player held object sounds
-				// This is to fix bugs when walking through portals with the sphere npc.
-				es.m_SoundLevel = SNDLVL_NONE;		
-			}
-#endif
+				if ( es.m_nPitch )
+					es.m_nPitch = static_cast<float>( es.m_nPitch ) * m_fPitch;
+				else
+					es.m_nPitch = 100.0f * m_fPitch;
 
-			int nGuid = EmitSound( filter2, actor->entindex(), es );
-			if ( nGuid == 0 )
-			{
-				Warning( "Could not play sound '%s'. Check that the sound exists.\n", soundname );
+				es.m_nFlags |= SND_CHANGE_PITCH;
 			}
 
-			actor->AddSceneEvent( scene, event, NULL, this );
+			EmitSound( filter2, actor->entindex(), es );
+
+			actor->AddSceneEvent( scene, event );
 		}
 	
 		// Close captioning only on master token no matter what...
@@ -1904,7 +1826,7 @@ void CSceneEntity::DispatchStartSpeak( CChoreoScene *scene, CBaseFlex *actor, CC
 
 						Vector playerOrigin = player->GetAbsOrigin();
 
-						if ( iSoundlevel != SNDLVL_NONE && AttenuateCaption( lowercase, playerOrigin, es.m_UtlVecSoundOrigin ) )
+						if ( AttenuateCaption( lowercase, playerOrigin, es.m_UtlVecSoundOrigin ) )
 						{
 							// If the player has a view entity, measure the distance to that
 							if ( !player->GetViewEntity() || AttenuateCaption( lowercase, player->GetViewEntity()->GetAbsOrigin(), es.m_UtlVecSoundOrigin ) )
@@ -1955,13 +1877,12 @@ void CSceneEntity::DispatchStartSpeak( CChoreoScene *scene, CBaseFlex *actor, CC
 					{
 						if ( CanEmitCaption( hash ) )
 						{
-							CCSUsrMsg_CloseCaption msg;
-							msg.set_hash( hash );
-							msg.set_duration( clamp( (int)( duration * 10.0f ), 0, 65535 ) );
-							msg.set_from_player( 0 );
-
 							// Send caption and duration hint down to client
-							SendUserMessage( filter, CS_UM_CloseCaption, msg );
+							UserMessageBegin( filter, "CloseCaption" );
+								WRITE_LONG( hash );
+								WRITE_UBITLONG( clamp( (int)( duration * 10.0f ), 0, 65535 ), 15 ),
+								WRITE_UBITLONG( 0, 1 ),
+							MessageEnd();
 						}
 					}
 				}
@@ -1983,7 +1904,7 @@ void CSceneEntity::DispatchEndSpeak( CChoreoScene *scene, CBaseFlex *actor, CCho
 //-----------------------------------------------------------------------------
 void CSceneEntity::DispatchStartFace( CChoreoScene *scene, CBaseFlex *actor, CBaseEntity *actor2, CChoreoEvent *event )
 {
-	actor->AddSceneEvent( scene, event, actor2, this );
+	actor->AddSceneEvent( scene, event, actor2 );
 }
 
 
@@ -2006,7 +1927,7 @@ void CSceneEntity::DispatchEndFace( CChoreoScene *scene, CBaseFlex *actor, CChor
 //-----------------------------------------------------------------------------
 void CSceneEntity::DispatchStartSequence( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )
 {
-	actor->AddSceneEvent( scene, event, NULL, this );
+	actor->AddSceneEvent( scene, event );
 }
 
 
@@ -2076,7 +1997,8 @@ bool CSceneEntity::InvolvesActor( CBaseEntity *pActor )
  	if ( !m_pScene )
 		return false;	
 
-	for ( int i = 0 ; i < m_pScene->GetNumActors(); i++ )
+	int i;
+	for ( i = 0 ; i < m_pScene->GetNumActors(); i++ )
 	{
 		CBaseFlex *pTestActor = FindNamedActor( i );
 		if ( !pTestActor )
@@ -2193,37 +2115,6 @@ void CSceneEntity::InputScriptPlayerDeath( inputdata_t &inputdata )
 	}
 }
 
-void CSceneEntity::InputSetTarget1( inputdata_t &inputdata )
-{
-	m_iszTarget1 = MAKE_STRING( inputdata.value.String() );
-	m_hActorList.Purge();
-	NetworkProp()->NetworkStateForceUpdate();
-	m_hTarget1 = FindNamedTarget( m_iszTarget1, false );
-}
-
-void CSceneEntity::InputSetTarget2( inputdata_t &inputdata )
-{
-	m_iszTarget2 = MAKE_STRING( inputdata.value.String() );
-	m_hActorList.Purge();
-	NetworkProp()->NetworkStateForceUpdate();
-	m_hTarget2 = FindNamedTarget( m_iszTarget2, false );
-}
-
-void CSceneEntity::InputSetTarget3( inputdata_t &inputdata )
-{
-	m_iszTarget3 = MAKE_STRING( inputdata.value.String() );
-	m_hActorList.Purge();
-	NetworkProp()->NetworkStateForceUpdate();
-	m_hTarget3 = FindNamedTarget( m_iszTarget3, false );
-}
-
-void CSceneEntity::InputSetTarget4( inputdata_t &inputdata )
-{
-	m_iszTarget4 = MAKE_STRING( inputdata.value.String() );
-	m_hActorList.Purge();
-	NetworkProp()->NetworkStateForceUpdate();
-	m_hTarget4 = FindNamedTarget( m_iszTarget4, false );
-}
 
 void CSceneEntity::InputCancelAtNextInterrupt( inputdata_t &inputdata )
 {
@@ -2426,7 +2317,8 @@ bool CSceneEntity::CheckActors()
 		return false;
 
 	int i;
-	for ( i = 0 ; i < m_pScene->GetNumActors(); i++ )
+	int numActors = m_pScene->GetNumActors();
+	for ( i = 0 ; i < numActors; i++ )
 	{
 		CBaseFlex *pTestActor = FindNamedActor( i );
 		if ( !pTestActor )
@@ -2436,7 +2328,31 @@ bool CSceneEntity::CheckActors()
 			continue;
 
 		if ( !pTestActor->MyCombatCharacterPointer()->IsAlive() )
+		{
+			// HACKHACK: We shipped all male vcd's with an empty gambler actor block,
+			// so if the gambler is dead then none of the male characters say anything.
+			// Since we can't re-ship the vcd's on 360, we're going to make an educated
+			// guess here about whether we can ignore the gambler as an actor in this vcd.
+			if ( numActors > 1 )
+			{
+				CChoreoActor *pDeadActor = m_pScene->GetActor( i );
+				if ( pDeadActor && FStrEq( pDeadActor->GetName(), "Gambler" ) )
+				{
+					int events = m_pScene->GetNumEvents();
+					for ( int ev = 0; ev < events; ++ev )
+					{
+						// If the gambler performs this event, we can't play this vcd.
+						CChoreoActor *pEventActor = m_pScene->GetEvent( ev )->GetActor();
+						if ( pDeadActor == pEventActor )
+							return false;
+					}
+
+					// None of the events are performed by the gambler, so let's ignore him
+					continue;
+				}
+			}
 			return false;
+		}
 
 		if ( m_BusyActor == SCENE_BUSYACTOR_WAIT )
 		{
@@ -2636,11 +2552,6 @@ void CSceneEntity::StartPlayback( void )
 			DevMsg( "%s missing from scenes.image\n", STRING( m_iszSceneFile ) );
 			m_bSceneMissing = true;
 			return;
-		}
-
-		if ( GetSceneManager() )
-		{
-			GetSceneManager()->ActivateScene( this );
 		}
 
 		OnLoaded();
@@ -2891,14 +2802,6 @@ void CSceneEntity::PitchShiftPlayback( float fPitch )
 			params.m_pSoundName = szBuff;
 			params.m_nPitch = 100.0f * fPitch;
 			params.m_nFlags = SND_CHANGE_PITCH;
-#if defined ( PORTAL2 )
-			if ( GameRules()->IsMultiplayer() == false && GetPlayerHoldingEntity( pTestActor ) )
-			{
-				// HACK: Don't attenuate player held object sounds
-				// This is to fix bugs when walking through portals with the sphere npc.
-				params.m_SoundLevel = SNDLVL_NONE;		
-			}
-#endif
 			pTestActor->EmitSound( filter, pTestActor->entindex(), params );
 		}
 	}
@@ -3013,8 +2916,7 @@ void CSceneEntity::StartEvent( float currenttime, CChoreoScene *scene, CChoreoEv
 
 	CBaseFlex *pActor = NULL;
 	CChoreoActor *actor = event->GetActor();
-
-	if ( actor && (event->GetType() != CChoreoEvent::SCRIPT) && (event->GetType() != CChoreoEvent::CAMERA) )
+	if ( actor )
 	{
 		pActor = FindNamedActor( actor );
 		if (pActor == NULL)
@@ -3080,6 +2982,8 @@ void CSceneEntity::StartEvent( float currenttime, CChoreoScene *scene, CChoreoEv
 				if (event->GetParameters2())
 				{
 					iSoundlevel = (soundlevel_t)atoi( event->GetParameters2() );
+					if (iSoundlevel == SNDLVL_NONE)
+						iSoundlevel = SNDLVL_TALKING;
 				}
 
 				DispatchStartSpeak( scene, pActor, event, iSoundlevel );
@@ -3144,7 +3048,7 @@ void CSceneEntity::StartEvent( float currenttime, CChoreoScene *scene, CChoreoEv
 	case CChoreoEvent::GENERIC:
 		{
 			// If the first token in the parameters is "debugtext", print the rest of the text
-			if ( event->GetParameters() && StringHasPrefixCaseSensitive( event->GetParameters(), "debugtext" ) )
+			if ( event->GetParameters() && !Q_strncmp( event->GetParameters(), "debugtext", 9 ) )
 			{
 				const char *pszText = event->GetParameters() + 10;
 
@@ -3175,79 +3079,6 @@ void CSceneEntity::StartEvent( float currenttime, CChoreoScene *scene, CChoreoEv
 			}
 		}
 		break;
-
-	case CChoreoEvent::CAMERA:
-		{
-			// begin the camera shot
-			const char *pszShotType = event->GetParameters();
-			
-			CBaseEntity *pActor1 = FindNamedEntity( event->GetParameters2( ), pActor );
-			CBaseEntity *pActor2 = FindNamedEntity( event->GetParameters3( ), pActor );
-			float duration = event->GetDuration();
-
-			// grab any camera we find in the map
-			// TODO: find camera that is nearest this scene entity?
-			CTriggerCamera *pCamera = (CTriggerCamera *)gEntList.FindEntityByClassname( NULL, "point_viewcontrol" );
-
-			if ( !pCamera )
-			{
-				Warning( "CSceneEntity %s unable to find a camera (point_viewcontrol) in this map!\n", STRING(GetEntityName()) );
-			}
-			else
-			{
-				pCamera->StartCameraShot( pszShotType, this, pActor1, pActor2, duration );
-			}
-		}
-		break;
-
-	case CChoreoEvent::SCRIPT:
-		{
-			// NOTE: this is only used by auto-generated vcds to embed script commands to map entities.
-
-			// vscript call - param1 is entity name, param2 is function name, param3 is function parameter string
-			// calls a vscript function defined on the scope of the named CBaseEntity object/actor.
-			// script call is of the format FunctionName(pActor, pThisSceneEntity, pszScriptParameters, duration)
-			const char *pszActorName = event->GetParameters();
-			const char *pszFunctionName = event->GetParameters2();
-			const char *pszScriptParameters = event->GetParameters3();
-
-			float duration = event->GetDuration();
-			
-			// TODO: should be new method CBaseEntity::CallScriptFunctionParams()
-			CBaseEntity *pEntity = (CBaseEntity *)gEntList.FindEntityByName( NULL, pszActorName );
-
-			//START_VMPROFILE
-			if ( !pEntity )
-			{
-				Warning( "CSceneEntity::SCRIPT event - unable to find entity named '%s' in this map!\n", pszActorName );
-			}
-			else
-			{
-			
-				if( !pEntity->ValidateScriptScope() )
-				{
-					DevMsg("\n***\nCChoreoEvent::SCRIPT - FAILED to create private ScriptScope. ABORTING script call\n***\n");
-					break;
-				}
-
-				HSCRIPT hFunc = pEntity->m_ScriptScope.LookupFunction( pszFunctionName );
-
-				if( hFunc )
-				{
-					pEntity->m_ScriptScope.Call( hFunc, NULL, ToHScript(this), pszScriptParameters, duration );
-					pEntity->m_ScriptScope.ReleaseFunction( hFunc );
-
-					//UPDATE_VMPROFILE
-				}
-				else
-				{
-					Warning("CSceneEntity::SCRIPT event - '%s' entity has no script function '%s' defined!\n", pszActorName,pszFunctionName);
-				}
-			}
-
-		}
-		break;
-
 	case CChoreoEvent::FIRETRIGGER:
 		{
 			// Don't re-fire triggers during restore, the entities should already reflect all such state...
@@ -3349,10 +3180,8 @@ void CSceneEntity::StartEvent( float currenttime, CChoreoScene *scene, CChoreoEv
 
 	case CChoreoEvent::STOPPOINT:
 		{
-#ifndef PORTAL2
 			if ( IsMultiplayer() )
 				break;
-#endif
 
 			DispatchStopPoint( scene, event->GetParameters() );
 		}
@@ -3368,7 +3197,7 @@ void CSceneEntity::StartEvent( float currenttime, CChoreoScene *scene, CChoreoEv
 		break;
 	default:
 		{
-			// FIXME: Unhandled event
+			// FIXME: Unhandeled event
 			// Assert(0);
 		}
 		break;
@@ -3446,7 +3275,7 @@ void CSceneEntity::EndEvent( float currenttime, CChoreoScene *scene, CChoreoEven
 	case CChoreoEvent::GENERIC:
 		{
 			// If the first token in the parameters is "debugtext", we printed it and we're done
-			if ( event->GetParameters() && StringHasPrefixCaseSensitive( event->GetParameters(), "debugtext" ) )
+			if ( event->GetParameters() && !Q_strncmp( event->GetParameters(), "debugtext", 9 ) )
 				break;
 
 			if ( pActor )
@@ -3455,19 +3284,6 @@ void CSceneEntity::EndEvent( float currenttime, CChoreoScene *scene, CChoreoEven
 			}
 		}
 		break;
-
-	case CChoreoEvent::CAMERA:
-		{
-			// call the end of camera or call a dispatch function
-		}
-		break;
-
-	case CChoreoEvent::SCRIPT:
-		{
-			// call the end of script or call a dispatch function
-		}
-		break;
-
 	case CChoreoEvent::SEQUENCE:
 		{
 			if ( pActor )
@@ -3580,9 +3396,7 @@ CChoreoScene *CSceneEntity::LoadScene( const char *filename, IChoreoEventCallbac
 
 	char loadfile[MAX_PATH];
 	Q_strncpy( loadfile, filename, sizeof( loadfile ) );
-	// Many vcd's in CSGO have a '.' in the filename, which breaks this call
-	// We're going to assume that all filenames have the correct extension
-//	Q_SetExtension( loadfile, ".vcd", sizeof( loadfile ) );
+	Q_SetExtension( loadfile, ".vcd", sizeof( loadfile ) );
 	Q_FixSlashes( loadfile );
 
 	// binary compiled vcd
@@ -3618,51 +3432,6 @@ CChoreoScene *BlockingLoadScene( const char *filename )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: vscript - create a scene directly from a buffer containing
-// a vcd description, and load it into the scene entity.
-//-----------------------------------------------------------------------------
-
-bool CSceneEntity::ScriptLoadSceneFromString( const char * pszFilename, const char *pszData )
-{
-	CChoreoScene *pScene = new CChoreoScene( NULL ); 
-	
-	// CSceneTokenProcessor SceneTokenProcessor;
-	// SceneTokenProcessor.SetBuffer( pszData );
-	g_TokenProcessor.SetBuffer( (char *)pszData );
-
-	if ( !pScene->ParseFromBuffer( pszFilename, &g_TokenProcessor ) ) //&SceneTokenProcessor ) )
-		{
-			Warning( "CSceneEntity::LoadSceneFromString: Unable to parse scene data '%s'\n", pszFilename );
-			delete pScene;
-			pScene = NULL;
-		}
-		else
-		{
-			pScene->SetPrintFunc( LocalScene_Printf );
-			pScene->SetEventCallbackInterface( this );
-
-			// precache all sounds for the newly constructed scene
-			PrecacheScene( pScene );
-		}
-
-	if ( pScene != NULL )
-	{
-		// release prior scene if present
-		UnloadScene();
-		m_pScene = pScene;
-		if ( GetSceneManager() )
-		{
-			GetSceneManager()->ActivateScene( this );
-		}
-		return true;
-	}
-	else
-	{
-		return false;
-	}
-}
-
-//-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 void CSceneEntity::UnloadScene( void )
@@ -3683,11 +3452,6 @@ void CSceneEntity::UnloadScene( void )
 	}
 	delete m_pScene;
 	m_pScene = NULL;
-	if ( GetSceneManager() )
-	{
-		GetSceneManager()->DeactivateScene( this );
-	}
-
 }
 
 //-----------------------------------------------------------------------------
@@ -3779,7 +3543,7 @@ CBaseFlex *CSceneEntity::FindNamedActor( int index )
 
 	if ( !m_hActorList.IsValidIndex( index ) )
 	{
-		DevWarning( "Scene %s has %d actors, but scene entity only has %d actors\n", m_pScene->GetFilename(), m_pScene->GetNumActors(), m_hActorList.Count() );
+		DevWarning( "Scene %s has %d actors, but scene entity only has %d actors\n", m_pScene->GetFilename(), m_pScene->GetNumActors(), m_hActorList.Size() );
 		return NULL;
 	}
 
@@ -4020,13 +3784,6 @@ private:
 	CBaseEntity *m_pNearestToActor;
 };
 
-
-HSCRIPT CSceneEntity::ScriptFindNamedEntity( const char *name )
-{
-	return ToHScript(FindNamedEntity( name, NULL, false, false ));
-}
-
-
 //-----------------------------------------------------------------------------
 // Purpose: Search for an actor by name, make sure it can do face poses
 // Input  : *name - 
@@ -4145,6 +3902,13 @@ CBaseEntity *CSceneEntity::FindNamedEntity( const char *name, CBaseEntity *pActo
 			entity = NULL;
 		}
 	}
+
+#ifdef TERROR
+	if ( !entity )
+	{
+		entity = CTerrorPlayer::GetPlayerByCharacter( GetCharacterFromName( name ) );
+	}
+#endif
 
 	return entity;
 }
@@ -4312,32 +4076,8 @@ void CSceneEntity::ClearSchedules( CChoreoScene *scene )
 	if ( !m_pScene )
 		return;
 
-	int i;
-	for ( i = 0 ; i < m_pScene->GetNumActors(); i++ )
-	{
-		CBaseFlex *pActor = FindNamedActor( i );
-		if ( !pActor )
-			continue;
-
-		CAI_BaseNPC *pNPC = pActor->MyNPCPointer();
-
-		if ( pNPC )
-		{
-			/*
-			if ( pNPC->IsCurSchedule( SCHED_SCENE_GENERIC ) )
-				pNPC->ClearSchedule( "Scene entity clearing all actor schedules" );
-			*/
-		}
-		else
-		{
-			pActor->ResetSequence( pActor->SelectWeightedSequence( ACT_IDLE ) );
-			pActor->SetCycle( 0 );
-		}
-		// Clear any existing expressions
-	}
-
 	// Iterate events and precache necessary resources
-	for ( i = 0; i < scene->GetNumEvents(); i++ )
+	for ( int i = 0; i < scene->GetNumEvents(); i++ )
 	{
 		CChoreoEvent *event = scene->GetEvent( i );
 		if ( !event )
@@ -4607,6 +4347,10 @@ void CSceneEntity::OnSceneFinished( bool canceled, bool fireoutput )
 				CAI_Expresser *pExpresser = pActor->GetExpresser();
 				pExpresser->OnSpeechFinished();
 			}
+			else if (CFlexExpresser *pOrator = dynamic_cast<CFlexExpresser *>(pFlex))
+			{
+				pOrator->GetExpresser()->OnSpeechFinished();
+			}
 		}
 	}
 
@@ -4629,7 +4373,6 @@ void CSceneEntity::OnSceneFinished( bool canceled, bool fireoutput )
 			QueueActorsScriptedScenesToResume( pTestActor, false );
 		}
 	}
-
 }
 
 //-----------------------------------------------------------------------------
@@ -4719,43 +4462,6 @@ int CSceneEntity::DrawDebugTextOverlays()
 	return nOffset;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Adds a player (by index) to the recipient filter
-//-----------------------------------------------------------------------------
-void CSceneEntity::AddBroadcastTeamTarget( int nTeamIndex )
-{
-	if ( m_pRecipientFilter == NULL )
-	{
-		CRecipientFilter filter;
-		SetRecipientFilter( &filter );
-	}
-
-	CTeam *pTeam = GetGlobalTeam( nTeamIndex );
-	Assert( pTeam );
-	if ( pTeam == NULL )
-		return;
-
-	m_pRecipientFilter->AddRecipientsByTeam( pTeam );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Removes a player (by index) from the recipient filter
-//-----------------------------------------------------------------------------
-void CSceneEntity::RemoveBroadcastTeamTarget( int nTeamIndex )
-{
-	if ( m_pRecipientFilter == NULL )
-	{
-		CRecipientFilter filter;
-		SetRecipientFilter( &filter );
-	}
-
-	CTeam *pTeam = GetGlobalTeam( nTeamIndex );
-	Assert( pTeam );
-	if ( pTeam == NULL )
-		return;
-
-	m_pRecipientFilter->RemoveRecipientsByTeam( pTeam );
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -4805,11 +4511,9 @@ public:
 								if (PassThrough( actor )) BaseClass::DispatchEndFace( scene, actor, event ); 
 							};
 
-#if !defined( PORTAL2 )
 	virtual void			DispatchStartSequence( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event )  { /* suppress */ };
 	virtual void			DispatchEndSequence( CChoreoScene *scene, CBaseFlex *actor, CChoreoEvent *event ) { /* suppress */ };
 	virtual void			DispatchPauseScene( CChoreoScene *scene, const char *parameters ) { /* suppress */ };
-#endif // !PORTAL2
 
 	void OnRestore();
 
@@ -4834,69 +4538,6 @@ BEGIN_DATADESC( CInstancedSceneEntity )
 	DEFINE_FIELD( m_bIsBackground,		FIELD_BOOLEAN ),
 
 END_DATADESC()
-
-int SceneNameAutocomplete( char const *partial, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] )
-{
-	// chop the command off the begining of the string
-	char *commandName = "scene_playvcd";
-	int numMatches = 0;
-	partial += Q_strlen( commandName ) + 1;
-	int partialLength = Q_strlen( partial );
-
-	// split the current path into the directory and the file.
-	char dirName[ 512 ];
-	Q_snprintf( dirName, sizeof( dirName ), "%sjunk", partial );
-	Q_ExtractFilePath( dirName, dirName, sizeof( dirName ) );
-	partial += Q_strlen( dirName );
-	partialLength = Q_strlen( partial );
-
-	// now rebuild our path so we can pick up any directory that might have been entered.
-	char path[ 512 ];
-	Q_snprintf( path, sizeof( path ), "scenes/%s%s*.*", dirName, partial );
-
-	FileFindHandle_t findHandle;
-	char txtFilenameNoExtension[ MAX_PATH ];
-	const char *txtFilename = filesystem->FindFirstEx( path, "MOD", &findHandle );
-	while ( txtFilename )
-	{
-		if ( txtFilename[0] != '.' ) // skip the parent and current directories "." and ".."
-		{
-			Q_FileBase( txtFilename, txtFilenameNoExtension, sizeof( txtFilenameNoExtension ) );
-			if ( !Q_strnicmp( txtFilenameNoExtension, partial, partialLength ) )
-			{
-				if ( filesystem->FindIsDirectory( findHandle ) )
-				{
-					// Add the directory name with a slash
-					Q_snprintf( commands[ numMatches++ ], COMMAND_COMPLETION_ITEM_LENGTH, "%s %s%s/", commandName, dirName, txtFilenameNoExtension );
-				}
-				else
-				{
-					// Add the file name to the autocomplete array
-					Q_snprintf( commands[ numMatches++ ], COMMAND_COMPLETION_ITEM_LENGTH, "%s %s%s", commandName, dirName, txtFilenameNoExtension );
-				}
-
-				if ( numMatches == COMMAND_COMPLETION_MAXITEMS )
-				{
-					filesystem->FindClose( findHandle );
-					return numMatches;
-				}
-			}
-		}
-
-		txtFilename = filesystem->FindNext( findHandle );
-	}
-	filesystem->FindClose( findHandle );
-
-	return numMatches;
-}
-
-CON_COMMAND_F_COMPLETION( scene_playvcd, "Play the given VCD as an instanced scripted scene.", FCVAR_CHEAT, SceneNameAutocomplete )
-{
-	char vcdPath[ 512 ];
-	Q_snprintf( vcdPath, sizeof( vcdPath ), "scenes/%s.vcd", args[1] );
-
-	InstancedScriptedScene( NULL, vcdPath );
-}
 
 
 //-----------------------------------------------------------------------------
@@ -4930,7 +4571,6 @@ float InstancedScriptedScene( CBaseFlex *pActor, const char *pszScene, EHANDLE *
 	pScene->m_bHadOwner = pActor != NULL;
 	pScene->m_bMultiplayer = bMultiplayer;
 	pScene->SetPostSpeakDelay( flPostDelay );
-	
 	DispatchSpawn( pScene );
 	pScene->Activate();
 	pScene->m_bIsBackground = bIsBackground;
@@ -5109,7 +4749,7 @@ void PrecacheInstancedScene( char const *pszScene )
 	{
 		// Scenes are sloppy and don't always exist.
 		// A scene that is not in the pre-built cache image, but on disk, is a true error.
-		if ( IsGameConsole() && ( g_pFullFileSystem->GetDVDMode() != DVDMODE_STRICT ) && g_pFullFileSystem->FileExists( pszScene, "GAME" ) )
+		if ( IsX360() && ( g_pFullFileSystem->GetDVDMode() != DVDMODE_STRICT ) && g_pFullFileSystem->FileExists( pszScene, "GAME" ) )
 		{
 			Warning( "PrecacheInstancedScene: Missing scene '%s' from scene image cache.\nRebuild scene image cache!\n", pszScene );
 		}
@@ -5124,26 +4764,6 @@ void PrecacheInstancedScene( char const *pszScene )
 	}
 
 	g_pStringTableClientSideChoreoScenes->AddString( CBaseEntity::IsServer(), pszScene );
-}
-
-HSCRIPT ScriptCreateSceneEntity( const char* pszScene )
-{
-	if ( IsEntityCreationAllowedInScripts() == false )
-	{
-		Warning( "VScript error: A script attempted to create a scene entity mid-game. Entity creation from scripts is only allowed during map init.\n" );
-		return NULL;
-	}
-
-	g_pScriptVM->RegisterClass( GetScriptDescForClass( CSceneEntity ) );
-	CSceneEntity *pScene = (CSceneEntity *)CBaseEntity::CreateNoSpawn( "logic_choreographed_scene", vec3_origin, vec3_angle );
-
-	if ( pScene )
-	{
-		pScene->m_iszSceneFile = AllocPooledString( pszScene );
-		DispatchSpawn( pScene );
-	}
-
-	return ToHScript( pScene );
 }
 
 //-----------------------------------------------------------------------------
@@ -5201,7 +4821,7 @@ void CInstancedSceneEntity::DoThink( float frametime )
 	SetCurrentTime( m_flCurrentTime + dt * m_fPitch, false );
 
 	// Did we get to the end
-	if ( m_pScene->SimulationFinished() || m_bCompletedEarly )
+	if ( m_pScene->SimulationFinished() )
 	{
 		OnSceneFinished( false, false );
 
@@ -5270,6 +4890,9 @@ CBaseEntity *CInstancedSceneEntity::FindNamedEntity( const char *name )
 
 bool CInstancedSceneEntity::PassThrough( CBaseFlex *actor )
 {
+#ifdef TERROR
+	return false;
+#else
 	if (!actor)
 		return false;
 
@@ -5297,6 +4920,7 @@ bool CInstancedSceneEntity::PassThrough( CBaseFlex *actor )
 	LocalScene_Printf( "%s : event suppressed\n", STRING( m_iszSceneFile ) );
 
 	return false;
+#endif
 }
 
 
@@ -5349,9 +4973,11 @@ void CSceneManager::Think()
 	float frameTime = ( gpGlobals->curtime - GetLastThink() );
 	frameTime = MIN( 0.1, frameTime );
 
-	// stop if AI is disabled
+	// stop if AI is diabled
+#ifndef TERROR
 	if (CAI_BaseNPC::m_nDebugBits & bits_debugDisableAI)
 		return;
+#endif
 
 	bool needCleanupPass = false;
 	int c = m_ActiveScenes.Count();
@@ -5364,13 +4990,6 @@ void CSceneManager::Think()
 			continue;
 		}
 
-		if ( IsX360() || IsPS3() )
-		{
-			if ( i+1 < c )
-			{
-				PREFETCH360( &scene->m_pScene, 0 );
-			}
-		}
 		scene->DoThink( frameTime );
 
 		if ( m_ActiveScenes.Count() < c )
@@ -5384,17 +5003,6 @@ void CSceneManager::Think()
 	// Now delete any invalid ones
 	if ( needCleanupPass )
 	{
-		for ( int i = c - 1; i >= 0; i-- )
-		{
-			CSceneEntity *scene = m_Scenes[ i ].Get();
-			if ( scene )
-				continue;
-
-			m_Scenes.Remove( i );
-		}
-
-		c = m_ActiveScenes.Count();
-
 		for ( int i = c - 1; i >= 0; i-- )
 		{
 			CSceneEntity *scene = m_ActiveScenes[ i ].Get();
@@ -5411,7 +5019,7 @@ void CSceneManager::Think()
 //-----------------------------------------------------------------------------
 void CSceneManager::ClearAllScenes()
 {
-	m_Scenes.RemoveAll();
+	m_ActiveScenes.RemoveAll();
 }
 
 //-----------------------------------------------------------------------------
@@ -5422,47 +5030,6 @@ void CSceneManager::AddSceneEntity( CSceneEntity *scene )
 {
 	CHandle< CSceneEntity > h;
 	
-	h = scene;
-
-	// Already added/activated
-	if ( m_Scenes.Find( h ) != m_Scenes.InvalidIndex() )
-	{
-		return;
-	}
-
-	m_Scenes.AddToTail( h );
-
-	if ( scene->m_pScene )
-	{
-		ActivateScene( scene );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *scene - 
-//-----------------------------------------------------------------------------
-void CSceneManager::RemoveSceneEntity( CSceneEntity *scene )
-{
-	DeactivateScene( scene );
-
-	CHandle< CSceneEntity > h;
-	
-	h = scene;
-
-	m_Scenes.FindAndRemove( h );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *scene - 
-//-----------------------------------------------------------------------------
-void CSceneManager::ActivateScene( CSceneEntity *scene )
-{
-	AddSceneEntity( scene );
-
-	CHandle< CSceneEntity > h;
-
 	h = scene;
 
 	// Already added/activated
@@ -5478,15 +5045,14 @@ void CSceneManager::ActivateScene( CSceneEntity *scene )
 // Purpose: 
 // Input  : *scene - 
 //-----------------------------------------------------------------------------
-void CSceneManager::DeactivateScene( CSceneEntity *scene )
+void CSceneManager::RemoveSceneEntity( CSceneEntity *scene )
 {
 	CHandle< CSceneEntity > h;
-
+	
 	h = scene;
 
 	m_ActiveScenes.FindAndRemove( h );
 }
-
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -5502,11 +5068,9 @@ void CSceneManager::OnClientActive( CBasePlayer *player )
 		if ( sound->actor == NULL )
 			continue;
 
-#if !SEND_SOUND_TIME
 		// Blow off sounds too far in past to encode over networking layer
 		if ( fabs( 1000.0f * sound->time_in_past ) > MAX_SOUND_DELAY_MSEC )
 			continue;
-#endif
 
 		CPASAttenuationFilter filter( sound->actor );
 		
@@ -5517,14 +5081,6 @@ void CSceneManager::OnClientActive( CBasePlayer *player )
 		es.m_SoundLevel = sound->soundlevel;
 		es.m_flSoundTime = gpGlobals->curtime - sound->time_in_past;
 
-#if defined ( PORTAL2 )
-		if ( GameRules()->IsMultiplayer() == false && GetPlayerHoldingEntity( sound->actor ) )
-		{
-			// HACK: Don't attenuate player held object sounds
-			// This is to fix bugs when walking through portals with the sphere npc.
-			es.m_SoundLevel = SNDLVL_NONE;		
-		}
-#endif
 		EmitSound( filter, sound->actor->entindex(), es );
 	}
 
@@ -5536,10 +5092,10 @@ void CSceneManager::OnClientActive( CBasePlayer *player )
 //-----------------------------------------------------------------------------
 void CSceneManager::RemoveActorFromScenes( CBaseFlex *pActor, bool bInstancedOnly, bool bNonIdleOnly, const char *pszThisSceneOnly )
 {
-	int c = m_Scenes.Count();
+	int c = m_ActiveScenes.Count();
 	for ( int i = 0; i < c; i++ )
 	{
-		CSceneEntity *pScene = m_Scenes[ i ].Get();
+		CSceneEntity *pScene = m_ActiveScenes[ i ].Get();
 		if ( !pScene )
 		{
 			continue;
@@ -5563,10 +5119,7 @@ void CSceneManager::RemoveActorFromScenes( CBaseFlex *pActor, bool bInstancedOnl
 					continue;
 			}
 
-			if ( scene_print.GetBool() )
-			{
-				LocalScene_Printf( "%s : removed for '%s'\n", STRING( pScene->m_iszSceneFile ), pActor ? pActor->GetDebugName() : "NULL" );
-			}
+			LocalScene_Printf( "%s : removed for '%s'\n", STRING( pScene->m_iszSceneFile ), pActor ? pActor->GetDebugName() : "NULL" );
 			pScene->CancelPlayback();
 		}
 
@@ -5578,10 +5131,10 @@ void CSceneManager::RemoveActorFromScenes( CBaseFlex *pActor, bool bInstancedOnl
 //-----------------------------------------------------------------------------
 void CSceneManager::PauseActorsScenes( CBaseFlex *pActor, bool bInstancedOnly  )
 {
-	int c = m_Scenes.Count();
+	int c = m_ActiveScenes.Count();
 	for ( int i = 0; i < c; i++ )
 	{
-		CSceneEntity *pScene = m_Scenes[ i ].Get();
+		CSceneEntity *pScene = m_ActiveScenes[ i ].Get();
 		if ( !pScene )
 		{
 			continue;
@@ -5609,10 +5162,10 @@ void CSceneManager::PauseActorsScenes( CBaseFlex *pActor, bool bInstancedOnly  )
 //-----------------------------------------------------------------------------
 bool CSceneManager::IsInInterruptableScenes( CBaseFlex *pActor )
 {
-	int c = m_Scenes.Count();
+	int c = m_ActiveScenes.Count();
 	for ( int i = 0; i < c; i++ )
 	{
-		CSceneEntity *pScene = m_Scenes[ i ].Get();
+		CSceneEntity *pScene = m_ActiveScenes[ i ].Get();
 		if ( !pScene )
 			continue;
 
@@ -5635,10 +5188,10 @@ bool CSceneManager::IsInInterruptableScenes( CBaseFlex *pActor )
 //-----------------------------------------------------------------------------
 void CSceneManager::ResumeActorsScenes( CBaseFlex *pActor, bool bInstancedOnly  )
 {
-	int c = m_Scenes.Count();
+	int c = m_ActiveScenes.Count();
 	for ( int i = 0; i < c; i++ )
 	{
-		CSceneEntity *pScene = m_Scenes[ i ].Get();
+		CSceneEntity *pScene = m_ActiveScenes[ i ].Get();
 		if ( !pScene )
 		{
 			continue;
@@ -5666,10 +5219,10 @@ void CSceneManager::ResumeActorsScenes( CBaseFlex *pActor, bool bInstancedOnly  
 //-----------------------------------------------------------------------------
 void CSceneManager::QueueActorsScenesToResume( CBaseFlex *pActor, bool bInstancedOnly  )
 {
-	int c = m_Scenes.Count();
+	int c = m_ActiveScenes.Count();
 	for ( int i = 0; i < c; i++ )
 	{
-		CSceneEntity *pScene = m_Scenes[ i ].Get();
+		CSceneEntity *pScene = m_ActiveScenes[ i ].Get();
 		if ( !pScene )
 		{
 			continue;
@@ -5694,10 +5247,10 @@ void CSceneManager::QueueActorsScenesToResume( CBaseFlex *pActor, bool bInstance
 //-----------------------------------------------------------------------------
 bool CSceneManager::IsRunningScriptedScene( CBaseFlex *pActor, bool bIgnoreInstancedScenes )
 {
-	int c = m_Scenes.Count();
+	int c = m_ActiveScenes.Count();
 	for ( int i = 0; i < c; i++ )
 	{
-		CSceneEntity *pScene = m_Scenes[ i ].Get();
+		CSceneEntity *pScene = m_ActiveScenes[ i ].Get();
 		if ( !pScene ||
 			 !pScene->IsPlayingBack() ||
 			 ( bIgnoreInstancedScenes && dynamic_cast<CInstancedSceneEntity *>(pScene) != NULL )
@@ -5716,10 +5269,10 @@ bool CSceneManager::IsRunningScriptedScene( CBaseFlex *pActor, bool bIgnoreInsta
 
 bool CSceneManager::IsRunningScriptedSceneAndNotPaused( CBaseFlex *pActor, bool bIgnoreInstancedScenes )
 {
-	int c = m_Scenes.Count();
+	int c = m_ActiveScenes.Count();
 	for ( int i = 0; i < c; i++ )
 	{
-		CSceneEntity *pScene = m_Scenes[ i ].Get();
+		CSceneEntity *pScene = m_ActiveScenes[ i ].Get();
 		if ( !pScene ||
 			 !pScene->IsPlayingBack() ||
 			 pScene->IsPaused() ||
@@ -5744,10 +5297,10 @@ bool CSceneManager::IsRunningScriptedSceneAndNotPaused( CBaseFlex *pActor, bool 
 //-----------------------------------------------------------------------------
 bool CSceneManager::IsRunningScriptedSceneWithSpeech( CBaseFlex *pActor, bool bIgnoreInstancedScenes )
 {
-	int c = m_Scenes.Count();
+	int c = m_ActiveScenes.Count();
 	for ( int i = 0; i < c; i++ )
 	{
-		CSceneEntity *pScene = m_Scenes[ i ].Get();
+		CSceneEntity *pScene = m_ActiveScenes[ i ].Get();
 		if ( !pScene ||
 			 !pScene->IsPlayingBack() ||
 			 ( bIgnoreInstancedScenes && dynamic_cast<CInstancedSceneEntity *>(pScene) != NULL )
@@ -5768,10 +5321,10 @@ bool CSceneManager::IsRunningScriptedSceneWithSpeech( CBaseFlex *pActor, bool bI
 
 bool CSceneManager::IsRunningScriptedSceneWithSpeechAndNotPaused( CBaseFlex *pActor, bool bIgnoreInstancedScenes )
 {
-	int c = m_Scenes.Count();
+	int c = m_ActiveScenes.Count();
 	for ( int i = 0; i < c; i++ )
 	{
-		CSceneEntity *pScene = m_Scenes[ i ].Get();
+		CSceneEntity *pScene = m_ActiveScenes[ i ].Get();
 		if ( !pScene ||
 			 !pScene->IsPlayingBack() ||
 			 pScene->IsPaused() ||
@@ -6132,9 +5685,6 @@ int GetRecentNPCSpeech( recentNPCSpeech_t speech[ SPEECH_LIST_MAX_SOUNDS ] )
 
 static void ListRecentNPCSpeech( void )
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	recentNPCSpeech_t speech[ SPEECH_LIST_MAX_SOUNDS ];
 	int  num;
 	int  i;
@@ -6153,9 +5703,6 @@ static ConCommand ListRecentNPCSpeechCmd( "listRecentNPCSpeech", ListRecentNPCSp
 
 CON_COMMAND( scene_flush, "Flush all .vcds from the cache and reload from disk." )
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	Msg( "Reloading\n" );
 	scenefilecache->Reload();
 	Msg( "   done\n" );

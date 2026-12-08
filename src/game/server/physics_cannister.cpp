@@ -16,7 +16,7 @@
 #include "steamjet.h"
 #include "eventqueue.h"
 #include "soundflags.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "props.h"
 #include "physics_cannister.h"
 #include "globals.h"
@@ -113,7 +113,7 @@ bool CPhysicsCannister::CreateVPhysics()
 {
 	bool asleep = HasSpawnFlags(SF_CANNISTER_ASLEEP);
 
-	VPhysicsInitNormal( SOLID_VPHYSICS, 0, asleep );
+	VPhysicsInitNormal( SOLID_VPHYSICS, FSOLID_PHYSICS2, asleep );
 	return true;
 }
 

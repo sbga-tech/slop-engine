@@ -1,0 +1,47 @@
+//-----------------------------------------------------------------------------
+//	RESPONSELIB.VPC
+//
+//	Project Script
+//-----------------------------------------------------------------------------
+
+$Macro SRCDIR		".."
+
+$include "$SRCDIR\vpc_scripts\source_lib_base.vpc"
+
+$Configuration
+{
+}
+
+$Project "responselib"
+{
+	$Folder	"Source Files"
+	{
+	    $File "responselib.cpp"
+	    $File "responsedb.cpp"
+		$File "responsequery.cpp"
+		$File "rule.cpp"
+	    $File "test_funcs.cpp"
+	}
+
+	$Folder	"Public Header Files"
+	{
+		$File	"$SRCDIR/public/responselib/responselib.h"
+	}
+
+	$Folder	"Header Files"
+	{
+		$File	"responselib_documentation.h"
+		$File	"criteria.h"
+		$File	"criteria_inlines.h"
+		$File	"responsedb.h"
+		$File	"responsequery.h"
+		$File	"rule.h"
+	    $File	"test_funcs.h"
+	}
+
+	$Folder	"Link Libraries"
+	{
+		//$Lib    responselib
+	}
+}
+

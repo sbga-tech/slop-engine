@@ -378,6 +378,11 @@ CSoundParametersInternal::~CSoundParametersInternal()
 		m_pOperatorsKV->deleteThis();
 		m_pOperatorsKV = NULL;
 	}
+	if ( m_pGameData )
+	{
+		m_pGameData->deleteThis();
+		m_pGameData = NULL;
+	}
 
 	m_pConvertedNames = NULL;
 	m_pSoundNames = NULL;
@@ -395,6 +400,18 @@ void CSoundParametersInternal::SetOperatorsKV( KeyValues *src )
 
 	m_pOperatorsKV = new KeyValues( "Operators" );
 	src->CopySubkeys( m_pOperatorsKV );
+}
+
+void CSoundParametersInternal::SetGameData( KeyValues *src )
+{
+	if ( m_pGameData )
+	{
+		m_pGameData->deleteThis();
+	}
+	m_pGameData = NULL;
+
+	m_pGameData = new KeyValues( "GameData" );
+	src->CopySubkeys( m_pGameData );
 }
 
 void CSoundParametersInternal::CopyFrom( const CSoundParametersInternal& src )
@@ -454,6 +471,10 @@ void CSoundParametersInternal::CopyFrom( const CSoundParametersInternal& src )
 	if ( src.m_pOperatorsKV )
 	{
 		SetOperatorsKV( src.m_pOperatorsKV );
+	}
+	if ( src.m_pGameData )
+	{
+		SetGameData( src.m_pGameData );
 	}
 
 	had_missing_wave_files = src.had_missing_wave_files;

@@ -153,9 +153,6 @@ END_DATADESC()
 
 
 IMPLEMENT_SERVERCLASS_ST(CBaseToggle, DT_BaseToggle)
-	SendPropVector( SENDINFO( m_vecFinalDest ) ),
-	SendPropInt( SENDINFO( m_movementType ) ),
-	SendPropFloat( SENDINFO( m_flMoveTargetTime ) ),
 END_SEND_TABLE()
 
 
@@ -170,6 +167,7 @@ CBaseToggle::CBaseToggle()
 	m_vecFinalDest.Init();
 	m_vecFinalAngle.Init();
 #endif
+	m_bAlwaysFireBlockedOutputs = false;
 }
 
 //-----------------------------------------------------------------------------
@@ -198,6 +196,10 @@ bool CBaseToggle::KeyValue( const char *szKeyName, const char *szValue )
 	{
 		m_flMoveDistance = atof(szValue);
 	}
+	else if (FStrEq(szKeyName, "always_fire_blocked_outputs"))
+	{
+		m_bAlwaysFireBlockedOutputs = atoi(szValue) != 0;
+	}
 	else
 		return BaseClass::KeyValue( szKeyName, szValue );
 
@@ -219,7 +221,7 @@ void CBaseToggle::LinearMove( const Vector &vecDest, float flSpeed )
 
 	m_movementType = MOVE_TOGGLE_LINEAR;
 	// Already there?
-	if (vecDest == GetLocalOrigin())
+	if (vecDest == GetLocalOrigin() && !m_bAlwaysFireBlockedOutputs )
 	{
 		MoveDone();
 		return;
@@ -232,8 +234,15 @@ void CBaseToggle::LinearMove( const Vector &vecDest, float flSpeed )
 	float flTravelTime = vecDestDelta.Length() / flSpeed;
 
 	// set m_flNextThink to trigger a call to LinearMoveDone when dest is reached
-	SetMoveDoneTime( flTravelTime );
-	m_flMoveTargetTime = gpGlobals->curtime + flTravelTime;
+	if ( flTravelTime < 0 )
+	{
+		// TERROR: func_elevator can have a negative speed briefly when changing directions
+		SetMoveDoneTime( -flTravelTime );
+	}
+	else
+	{
+		SetMoveDoneTime( flTravelTime );
+	}
 
 	// scale the destdelta vector by the time spent traveling to get velocity
 	SetLocalVelocity( vecDestDelta / flTravelTime );
@@ -288,8 +297,9 @@ void CBaseToggle::AngularMove( const QAngle &vecDestAngle, float flSpeed )
 	m_vecFinalAngle = vecDestAngle;
 
 	m_movementType = MOVE_TOGGLE_ANGULAR;
+
 	// Already there?
-	if (vecDestAngle == GetLocalAngles())
+	if (vecDestAngle == GetLocalAngles() && !m_bAlwaysFireBlockedOutputs )
 	{
 		MoveDone();
 		return;

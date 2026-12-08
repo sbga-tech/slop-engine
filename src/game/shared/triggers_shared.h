@@ -35,5 +35,6 @@ enum
 const int SF_TRIGGER_MOVE_AUTODISABLE				= 0x0080;	// Disable auto movement
 const int SF_TRIGGER_AUTO_DUCK						= 0x0800;	// Duck automatically
 const int SF_TRIGGER_AUTO_WALK						= 0x1000;	// Walk automatically
+const int SF_TRIGGER_DISABLE_JUMP					= 0x2000;	// Disable jumping
 
 #endif // TRIGGERS_SHARED_H

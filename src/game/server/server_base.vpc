@@ -676,7 +676,6 @@ $Project
 		$File	"$SRCDIR\public\steam\steam_api.h"
 		$File	"$SRCDIR\game\shared\steamworks_gamestats.cpp"
 		$File	"$SRCDIR\public\stringregistry.h"
-		$File	"$SRCDIR\game\shared\studio_shared.cpp"
 		$File	"$SRVSRCDIR\subs.cpp"
 		$File	"$SRVSRCDIR\sun.cpp"
 		$File	"$SRVSRCDIR\sunlightshadowcontrol.cpp"

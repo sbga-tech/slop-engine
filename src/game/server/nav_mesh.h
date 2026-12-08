@@ -21,12 +21,12 @@
 
 #include "utlbuffer.h"
 #include "filesystem.h"
-#include "GameEventListener.h"
+#include "gameeventlistener.h"
 
 #include "nav.h"
 #include "nav_area.h"
 #include "nav_colors.h"
-
+#include "nav_entities.h"
 
 class CNavArea;
 class CBaseEntity; 
@@ -168,95 +168,6 @@ enum GetNavAreaFlags_t
 	GETNAVAREA_CHECK_GROUND			= 0x4,
 };
 
-
-//--------------------------------------------------------------------------------------------------------
-// for nav mesh visibilty computation
-struct NavVisPair_t
-{
-	void SetPair( CNavArea *pArea1, CNavArea *pArea2 )
-	{
-		int iArea1 = (int)( pArea1 > pArea2 );
-		int iArea2 = ( iArea1 + 1 ) % 2;
-		pAreas[iArea1] = pArea1;
-		pAreas[iArea2] = pArea2;
-	}
-
-	CNavArea *pAreas[2];
-};
-
-
-// for nav mesh visibilty computation
-class CVisPairHashFuncs
-{
-public:
-	CVisPairHashFuncs( int ) {}
-
-	bool operator()( const NavVisPair_t &lhs, const NavVisPair_t &rhs ) const
-	{
-		return ( lhs.pAreas[0] == rhs.pAreas[0] && lhs.pAreas[1] == rhs.pAreas[1] );
-	}
-
-	unsigned int operator()( const NavVisPair_t &item ) const
-	{
-		COMPILE_TIME_ASSERT( sizeof(CNavArea *) == sizeof( intp ) );
-		intp key[2] = { (intp) ( (intp)item.pAreas[0] + item.pAreas[1]->GetID() ), (intp)( (intp)item.pAreas[1] + item.pAreas[0]->GetID() ) };
-		if ( sizeof( key ) >= 16 )
-		{
-			return Hash16( key );
-		}
-		else
-		{
-			return Hash8( key );
-		}
-	}
-};
-
-
-//--------------------------------------------------------------------------------------------------------------
-//
-// The 'place directory' is used to save and load places from
-// nav files in a size-efficient manner that also allows for the 
-// order of the place ID's to change without invalidating the
-// nav files.
-//
-// The place directory is stored in the nav file as a list of 
-// place name strings.  Each nav area then contains an index
-// into that directory, or zero if no place has been assigned to 
-// that area.
-//
-class PlaceDirectory
-{
-public:
-	typedef unsigned short IndexType;	// Loaded/Saved as UnsignedShort.  Change this and you'll have to version.
-
-	PlaceDirectory( void );
-	void Reset( void );
-	bool IsKnown( Place place ) const;						/// return true if this place is already in the directory
-	IndexType GetIndex( Place place ) const;				/// return the directory index corresponding to this Place (0 = no entry)
-	void AddPlace( Place place );							/// add the place to the directory if not already known
-	Place IndexToPlace( IndexType entry ) const;			/// given an index, return the Place
-	void Save( CUtlBuffer &fileBuffer );					/// store the directory
-	void Load( CUtlBuffer &fileBuffer, int version );		/// load the directory
-	const CUtlVector< Place > *GetPlaces( void ) const
-	{
-		return &m_directory;
-	}
-
-	bool HasUnnamedPlaces( void ) const 
-	{
-		return m_hasUnnamedAreas;
-	}
-
-
-private:
-	CUtlVector< Place > m_directory;
-	bool m_hasUnnamedAreas;
-};
-
-extern PlaceDirectory placeDirectory;
-
-
-
 //--------------------------------------------------------------------------------------------------------
 /**
  * The CNavMesh is the global interface to the Navigation Mesh.
@@ -275,6 +186,7 @@ public:
 
 	virtual void Reset( void );											// destroy Navigation Mesh data and revert to initial state
 	virtual void Update( void );										// invoked on each game frame
+	void ConnectElevators( void );
 
 	virtual void FireGameEvent( IGameEvent *event );					// incoming event processing
 
@@ -282,16 +194,12 @@ public:
 	virtual NavErrorType PostLoad( unsigned int version );				// (EXTEND) invoked after all areas have been loaded - for pointer binding, etc
 	bool IsLoaded( void ) const		{ return m_isLoaded; }				// return true if a Navigation Mesh has been loaded
 	bool IsAnalyzed( void ) const	{ return m_isAnalyzed; }			// return true if a Navigation Mesh has been analyzed
-
-	/**
-	 * Return true if nav mesh can be trusted for all climbing/jumping decisions because game environment is fairly simple.
-	 * Authoritative meshes mean path followers can skip CPU intensive realtime scanning of unpredictable geometry.
-	 */
-	virtual bool IsAuthoritative( void ) const { return false; }		
+	void *GetCachedOrLoadNavData( int *pOutFileSize, bool *pOutNavIsInBsp );
+	void ReleaseCachedNavData();
 
 	const CUtlVector< Place > *GetPlacesFromNavFile( bool *hasUnnamedPlaces );	// Reads the used place names from the nav file (can be used to selectively precache before the nav is loaded)
 
-	virtual bool Save( void ) const;									// store Navigation Mesh to a file
+	virtual bool Save( void );											// store Navigation Mesh to a file
 	bool IsOutOfDate( void ) const	{ return m_isOutOfDate; }			// return true if the Navigation Mesh is older than the current map version
 
 	virtual unsigned int GetSubVersionNumber( void ) const;										// returns sub-version number of data format used by derived classes
@@ -306,8 +214,8 @@ public:
 	virtual void OnRoundRestartPreEntity( void );						// invoked when a game round restarts, but before entities are deleted and recreated
 	virtual void OnBreakableCreated( CBaseEntity *breakable ) { }		// invoked when a breakable is created
 	virtual void OnBreakableBroken( CBaseEntity *broken ) { }			// invoked when a breakable is broken
-	virtual void OnAreaBlocked( CNavArea *area );						// invoked when the area becomes blocked
-	virtual void OnAreaUnblocked( CNavArea *area );						// invoked when the area becomes un-blocked
+	virtual void OnAreaBlocked( CNavArea *area, bool bRecomputeFlow );	// invoked when the area becomes blocked
+	virtual void OnAreaUnblocked( CNavArea *area, bool bRecomputeFlow );// invoked when the area becomes un-blocked
 	virtual void OnAvoidanceObstacleEnteredArea( CNavArea *area );					// invoked when the area becomes obstructed
 	virtual void OnAvoidanceObstacleLeftArea( CNavArea *area );					// invoked when the area becomes un-obstructed
 
@@ -324,11 +232,13 @@ public:
 	unsigned int GetNavAreaCount( void ) const	{ return m_areaCount; }	// return total number of nav areas
 
 	// See GetNavAreaFlags_t for flags
-	CNavArea *GetNavArea( const Vector &pos, float beneathLimt = 120.0f, bool checkLOS = false ) const;	// given a position, return the nav area that IsOverlapping and is *immediately* beneath it
+	CNavArea *GetNavArea( const Vector &pos, float beneathLimt = 120.0f ) const;	// given a position, return the nav area that IsOverlapping and is *immediately* beneath it
+	CNavArea *GetNavAreaWithLargestPortal( const Vector &pos, CNavArea *pArea, NavDirType dir, float flBeneathLimit = 120.0f ) const; // Returns the nav area that has the largest portal to the specified area
 	CNavArea *GetNavArea( CBaseEntity *pEntity, int nGetNavAreaFlags, float flBeneathLimit = 120.0f ) const;
 	CNavArea *GetNavAreaByID( unsigned int id ) const;
-	CNavArea *GetNearestNavArea( const Vector &pos, bool anyZ = false, float maxDist = 10000.0f, bool checkLOS = false, bool checkGround = true ) const;
+	CNavArea *GetNearestNavArea( const Vector &pos, bool anyZ = false, float maxDist = 10000.0f, bool checkLOS = false, bool checkGround = true, bool allowBlocked = false ) const;
 	CNavArea *GetNearestNavArea( CBaseEntity *pEntity, int nGetNavAreaFlags = GETNAVAREA_CHECK_GROUND, float maxDist = 10000.0f ) const;
+	void GetNavAreasInBox( NavAreaVector &out, const Vector &mins, const Vector &maxs );
 
 	Place GetPlace( const Vector &pos ) const;							// return Place at given coordinate
 	const char *PlaceToName( Place place ) const;						// given a place, return its name
@@ -347,6 +257,9 @@ public:
 
 	void DrawPlayerCounts( void ) const;								// draw the current player counts for each area
 
+	int GetConnectionBlockerCount()	{ return m_aConnectionBlockers.Count(); }
+	CFuncNavConnectionBlocker *GetConnectionBlocker( int nIndex )	{ return m_aConnectionBlockers[nIndex]; }
+
 	//-------------------------------------------------------------------------------------
 	// Auto-generation
 	//
@@ -361,9 +274,6 @@ public:
 	virtual void AddWalkableSeeds( void );								// adds walkable positions for any/all positions a mod specifies
 	void ClearWalkableSeeds( void )		{ m_walkableSeeds.RemoveAll(); }	// erase all walkable seed positions
 	void MarkStairAreas( void );
-
-	virtual unsigned int GetGenerationTraceMask( void ) const;			// return the mask used by traces when generating the mesh
-
 
 	//-------------------------------------------------------------------------------------
 	// Edit mode
@@ -412,7 +322,7 @@ public:
 
 	void CommandNavBeginArea( void );									// begin creating a new nav area
 	void CommandNavEndArea( void );										// end creation of the new nav area
-
+	void CommandAutoBuildOffGridAreas();										// auto build areas off the grid
 	void CommandNavBeginShiftXY( void );								// begin shifting selected set in the XY plane
 	void CommandNavEndShiftXY( void );									// end shifting selected set in the XY plane
 
@@ -441,6 +351,8 @@ public:
 	void CommandNavSaveSelected( const CCommand &args );				// Save selected set to disk
 	void CommandNavMergeMesh( const CCommand &args );					// Merge a saved selected set into the current mesh
 	void CommandNavMarkWalkable( void );
+
+	CNavArea *CreateNavArea( const Vector &vCorner0, const Vector &vCorner1 );	// Used to create a new nav area at given location
 
 	void AddToDragSelectionSet( CNavArea *pArea );
 	void RemoveFromDragSelectionSet( CNavArea *pArea );
@@ -471,7 +383,7 @@ public:
 	Vector SnapToGrid( const Vector& in, bool snapX = true, bool snapY = true, bool forceGrid = false ) const;	// snap given vector's X & Y coordinates to generation grid boundary
 
 	const Vector &GetEditCursorPosition( void ) const	{ return m_editCursorPos; }	// return position of edit cursor
-	void StripNavigationAreas( void );
+	virtual void StripNavigationAreas( void );
 	const char *GetFilename( void ) const;								// return the filename for this map's "nav" file
 
 	/// @todo Remove old select code and make all commands use this selected set
@@ -534,7 +446,11 @@ public:
 		return true;
 	}
 
-	// const version of the above
+	//-------------------------------------------------------------------------------------
+	/**
+	 * Apply the functor to all navigation areas.
+	 * If functor returns false, stop processing and return false.
+	 */
 	template < typename Functor >
 	bool ForAllAreas( Functor &func ) const
 	{
@@ -557,8 +473,6 @@ public:
 	template < typename Functor >
 	bool ForAllAreasOverlappingExtent( Functor &func, const Extent &extent )
 	{
-		VPROF_BUDGET( "CNavMesh::ForAllAreasOverlappingExtent", "NextBot" );
-
 		if ( !m_grid.Count() )
 		{
 #if _DEBUG
@@ -772,6 +686,13 @@ public:
 	void PostProcessCliffAreas();
 	void SimplifySelectedAreas( void );	// Simplifies the selected set by reducing to 1x1 areas and re-merging them up with loosened tolerances
 
+	bool TestFilesWritable();
+	
+	void UnblockRescueVehicleNav();
+	bool IsRescueVehicleUnblockedByScript() { return m_bRescueVehicleUnblockedByScript; }
+
+	bool DoesRayStayWithinMesh( const Vector &start, const Vector &end ) const; // tests whether a bot could potentially move straight from start to end and stay within the mesh
+
 protected:
 	virtual void PostCustomAnalysis( void ) { }					// invoked when custom analysis step is complete
 	bool FindActiveNavArea( void );								// Finds the area or ladder the local player is currently pointing at.  Returns true if a surface was hit by the traceline.
@@ -780,7 +701,8 @@ protected:
 	void GenerateNodes( const Extent &bounds );
 	void RemoveNodes( void );
 
-	virtual bool IsMeshVisibilityGenerated( void ) const	{ return true; }	// allow derived meshes to skip costly mesh visibility computation and storage
+	bool m_bNavFilesEverWritable;
+	bool m_bRescueVehicleUnblockedByScript;
 
 private:
 	friend class CNavArea;
@@ -794,6 +716,10 @@ private:
 	float m_minX;
 	float m_minY;
 	unsigned int m_areaCount;									// total number of nav areas
+
+	CUtlVector<CFuncNavConnectionBlocker*> m_aConnectionBlockers;
+	void InitConnectionBlockers();
+	void ShutdownConnectionBlockers();
 
 	bool m_isLoaded;											// true if a Navigation Mesh has been loaded
 	bool m_isOutOfDate;											// true if the Navigation Mesh is older than the actual BSP
@@ -814,6 +740,8 @@ private:
 	void DestroyHidingSpots( void );
 
 	void ComputeBattlefrontAreas( void );						// determine areas where rushing teams will first meet
+
+	bool Dump( void );											// dump a human-readable text version of the nav mesh
 
 	//----------------------------------------------------------------------------------
 	// Place directory
@@ -899,6 +827,7 @@ private:
 	void SquareUpAreas( void );
 	void MergeGeneratedAreas( void );
 	void ConnectGeneratedAreas( void );
+	void ConnectAreaEdge( CNavArea *pArea, NavDirType dir );
 	void FixUpGeneratedAreas( void );
 	void FixCornerOnCornerAreas( void );
 	void FixConnections( void );
@@ -922,7 +851,6 @@ private:
 		FIND_SNIPER_SPOTS,
 		FIND_EARLIEST_OCCUPY_TIMES,
 		FIND_LIGHT_INTENSITY,
-		COMPUTE_MESH_VISIBILITY,
 		CUSTOM,													// mod-specific generation step
 		SAVE_NAV_MESH,
 
@@ -969,11 +897,10 @@ private:
 
 	CUtlVector< int > m_storedSelectedSet;						// "Stored" selected set, so we can do some editing and then restore the old selected set.  Done by ID, so we don't have to worry about split/delete/etc.
 
-	void BeginVisibilityComputations( void );
-	void EndVisibilityComputations( void );
-
-	void TestAllAreasForBlockedStatus( void );					// Used to update blocked areas after a round restart. Need to delay so the map logic has all fired.
-	CountdownTimer m_updateBlockedAreasTimer;			
+	void		*m_pNavData;
+	CUtlString	m_NavFilename;
+	int			m_nNavFileSize;
+	bool		m_bNavIsInBsp;
 };
 
 // the global singleton interface
@@ -1012,12 +939,6 @@ inline CNavArea *CNavMesh::CreateArea( void ) const
 }
 
 //--------------------------------------------------------------------------------------------------------------
-inline void CNavMesh::DestroyArea( CNavArea *pArea ) const
-{
-	delete pArea;
-}
-
-//--------------------------------------------------------------------------------------------------------------
 inline int CNavMesh::ComputeHashKey( unsigned int id ) const
 {
 	return id & 0xFF;
@@ -1047,13 +968,6 @@ inline int CNavMesh::WorldToGridY( float wy ) const
 		y = m_gridSizeY-1;
 	
 	return y;
-}
-
-
-//--------------------------------------------------------------------------------------------------------------
-inline unsigned int CNavMesh::GetGenerationTraceMask( void ) const
-{
-	return MASK_NPCSOLID_BRUSHONLY;
 }
 
 

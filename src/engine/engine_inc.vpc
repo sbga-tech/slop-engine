@@ -406,6 +406,7 @@ $Project $EPROJ
 		$File	"$ESRCDIR\sys_getmodes.cpp" [!$DEDICATED]
 		$File	"$ESRCDIR\vgui_askconnectpanel.cpp" [!$DEDICATED]
 		$File	"$ESRCDIR\vgui_watermark.cpp" [!$DEDICATED]
+		$File	"$ESRCDIR\workshop.cpp"
 		$File	"$ESRCDIR\xboxsystem.cpp"
 		$File	"$SRCDIR\common\SourceAppInfo.cpp"
 		$File	"$ESRCDIR\ipc_console.cpp"					[$WINDOWS]
@@ -418,6 +419,18 @@ $Project $EPROJ
 
 		$File	"$ESRCDIR\panoramaenginehandler.cpp"		[$PANORAMA_ENABLE]
 		$File	"$ESRCDIR\panoramaenginehandler.h"			[$PANORAMA_ENABLE]
+	}
+	
+	$Folder "Workshop"
+	{
+		$File	"$ESRCDIR\ugc_utils.cpp"
+		$File	"$ESRCDIR\ugc_utils.h"
+		$File	"$ESRCDIR\ugc_request_manager.cpp"
+		$File	"$ESRCDIR\ugc_request_manager.h"
+		$File "$ESRCDIR\ugc_file_info_manager.cpp"
+		$File "$ESRCDIR\ugc_file_info_manager.h"
+		$File	"$ESRCDIR\ugc_workshop_manager.cpp"
+		$File	"$ESRCDIR\ugc_workshop_manager.h"
 	}
 	
 	$Folder	"Audio"

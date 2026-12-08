@@ -1,4 +1,4 @@
-//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright � 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: Implements shared baseplayer class functionality
 //
@@ -10,14 +10,6 @@
 #include "util_shared.h"
 #include "datacache/imdlcache.h"
 #include "collisionutils.h"
-#include "vphysics/player_controller.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
-
-#if defined CLIENT_DLL
-#define CPhysicsProp C_PhysicsProp
-#define CPhysBox C_PhysBox
-#define CCSPlayer C_CSPlayer
-#endif
 
 #if defined( CLIENT_DLL )
 
@@ -26,13 +18,6 @@
 	#include "c_basedoor.h"
 	#include "c_world.h"
 	#include "view.h"
-	#include "c_physicsprop.h"
-	#include "c_physbox.h"
-
-#if defined( CSTRIKE15 )
-	#include "weapon_selection.h"
-	#include "c_cs_player.h"
-#endif
 
 	#define CRecipientFilter C_RecipientFilter
 
@@ -45,117 +30,38 @@
 	#include "ai_basenpc.h"
 	#include "env_zoom.h"
 	#include "ammodef.h"
-	#include "props.h"
-	#include "physobj.h"
-
-#if defined( CSTRIKE15 )
-	#include "weapon_c4.h"
-	#include "cs_shareddefs.h"
-	#include "cs_gamerules.h"
-	#include "cs_player.h"
-	#include "cs_bot.h"
-	#include "weapon_breachcharge.h"
-#endif
-
-	#if defined( PORTAL )
-		#include "portal_player.h"
-		#include "physicsshadowclone.h"
-	#endif
+	#include "director_tactical.h"
 
 	extern int TrainSpeed(int iSpeed, int iMax);
 	
 #endif
 
+#if ( defined( TERROR ) && defined( GAME_DLL ) )
+#include "director.h"
+#include "terrorplayer.h"
+#include "pointscriptusetarget.h"
+#endif
+
 #include "in_buttons.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "tier0/vprof.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "decals.h"
 #include "obstacle_pushaway.h"
-#include "igamemovement.h"
-
-#ifdef SIXENSE
-#include "sixense/in_sixense.h"
-#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-//----------------------------------------------------
-// Player Physics Shadow
-//----------------------------------------------------
-#define VPHYS_MAX_DISTANCE		2.0
-#define VPHYS_MAX_VEL			10
-#define VPHYS_MAX_DISTSQR		(VPHYS_MAX_DISTANCE*VPHYS_MAX_DISTANCE)
-#define VPHYS_MAX_VELSQR		(VPHYS_MAX_VEL*VPHYS_MAX_VEL)
+// TERROR:
+ConVar ZombieUseTolerance( "z_use_tolerance", "0.82", FCVAR_REPLICATED | FCVAR_CHEAT );
 
-#if defined( DEBUG_MOTION_CONTROLLERS )
-#if defined( GAME_DLL )
-unsigned char g_uColorValue = 255;
-#else
-unsigned char g_uColorValue = 128;
-#endif
-Vector g_vLastPos = vec3_origin;
-Vector g_vShift = vec3_origin;
-ConVar dbg_motionlinetime( "dbg_motionlinetime", "30.0", FCVAR_REPLICATED );
+ConVar player_use_radius("player_use_radius", "96", FCVAR_REPLICATED | FCVAR_CHEAT );
+ConVar player_incap_use_radius("player_incap_use_radius", "96", FCVAR_REPLICATED | FCVAR_CHEAT );
 
-void DebugVelocity( const char *szString, const Vector &vStart, const Vector &vEnd, uint8 iRed, uint8 iGreen, uint8 iBlue )
-{
-	if( dbg_motionlinetime.GetFloat() < 0.0f )
-		return;
-
-	Vector vShift = g_vShift;
-#if defined( CLIENT_DLL )
-#	if defined( KEEP_COMMAND_REPREDICTION_COUNT )
-		vShift *= (1.0f + (float)prediction->GetRepredictionCount());
-#	else
-		vShift *= prediction->IsFirstTimePredicted() ? 1.0f : 2.0f;
-#	endif
-
-
-	iRed >>= 1;
-	iGreen >>= 1;
-	iBlue >>= 1;
-#endif
-	NDebugOverlay::Line( vStart + vShift, vEnd + vShift, iRed, iGreen, iBlue, true, dbg_motionlinetime.GetFloat() );
-}
-
-
-
-void DebugBox( const char *szString, const Vector &vPos, const Vector &vSize, uint8 iRed, uint8 iGreen, uint8 iBlue, uint8 iAlpha )
-{
-	if( dbg_motionlinetime.GetFloat() < 0.0f )
-		return;
-
-	Vector vShift = g_vShift;
-#if defined( CLIENT_DLL )
-#	if defined( KEEP_COMMAND_REPREDICTION_COUNT )
-		vShift *= (1.0f + (float)prediction->GetRepredictionCount());
-#	else
-		vShift *= prediction->IsFirstTimePredicted() ? 1.0f : 2.0f;
-#	endif
-
-	iRed >>= 1;
-	iGreen >>= 1;
-	iBlue >>= 1;
-#endif
-	NDebugOverlay::Box( vPos + vShift, -vSize, vSize, iRed, iGreen, iBlue, iAlpha, dbg_motionlinetime.GetFloat() );
-}
-#endif
-
-ConVar sv_infinite_ammo( "sv_infinite_ammo", "0", FCVAR_RELEASE | FCVAR_REPLICATED, "Player's active weapon will never run out of ammo. If set to 2 then player has infinite total ammo but still has to reload the magazine." );
-
-ConVar view_punch_decay( "view_punch_decay", "18", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "Decay factor exponent for view punch" );
-ConVar view_recoil_tracking( "view_recoil_tracking", "0.45", FCVAR_RELEASE | FCVAR_CHEAT | FCVAR_REPLICATED, "How closely the view tracks with the aim punch from weapon recoil" );
-
-ConVar sv_footstep_sound_frequency( "sv_footstep_sound_frequency", "0.97", FCVAR_CHEAT | FCVAR_REPLICATED, "How frequent to hear the player's step sound or how fast they appear to be running from first person." );
-
-ConVar sv_extract_ammo_from_dropped_weapons( "sv_extract_ammo_from_dropped_weapons", "0", FCVAR_RELEASE | FCVAR_REPLICATED );
-
+ConVar sv_infinite_ammo( "sv_infinite_ammo", "0", FCVAR_CHEAT | FCVAR_REPLICATED, "Player's active weapon will never run out of ammo" );
 #if defined(GAME_DLL) 
-	static ConVar physicsshadowupdate_render( "physicsshadowupdate_render", "0" );
-
 	extern ConVar sv_pushaway_max_force;
+	extern ConVar sv_pushaway_min_force;
 	extern ConVar sv_pushaway_force;
 	extern ConVar sv_turbophysics;
 
@@ -174,23 +80,20 @@ ConVar sv_extract_ammo_from_dropped_weapons( "sv_extract_ammo_from_dropped_weapo
 			if ( !pEntity->VPhysicsGetObject() )
 				return false;
 
-			return g_pGameRules->CanEntityBeUsePushed( pEntity );
+			if ( pEntity->GetMoveType() != MOVETYPE_VPHYSICS )
+				return false;
+
+			const float MassLimit = 35.0f;
+			const float SizeLimit = 128.0f;
+			return !CBasePlayer::CanPickupObject( pEntity, MassLimit, SizeLimit );
+//			return g_pGameRules->CanEntityBeUsePushed( pEntity );
 		}
 	};
-#else
-	static ConVar physicsshadowupdate_render( "cl_physicsshadowupdate_render", "0" );
-	ConVar cl_shadowupdatespacing( "cl_shadowupdatespacing", "10.0" );
-	ConVar cl_predict_motioncontrol( "cl_predict_motioncontrol", "0" );
 #endif
 
 #ifdef CLIENT_DLL
 ConVar mp_usehwmmodels( "mp_usehwmmodels", "0", NULL, "Enable the use of the hw morph models. (-1 = never, 1 = always, 0 = based upon GPU)" ); // -1 = never, 0 = if hasfastvertextextures, 1 = always
 #endif
-
-extern ConVar sv_turbophysics;
-extern CMoveData *g_pMoveData;
-
-extern ConVar sv_coaching_enabled;
 
 bool UseHWMorphModels()
 {
@@ -211,16 +114,6 @@ bool UseHWMorphModels()
 float CBasePlayer::GetTimeBase( void ) const
 {
 	return m_nTickBase * TICK_INTERVAL;
-}
-
-float CBasePlayer::GetPlayerMaxSpeed()
-{
-	// player max speed is the lower limit of m_flMaxSpeed and sv_maxspeed
-	float fMaxSpeed = sv_maxspeed.GetFloat();
-	if ( MaxSpeed() > 0.0f && MaxSpeed() < fMaxSpeed )
-		fMaxSpeed = MaxSpeed();
-
-	return fMaxSpeed;
 }
 
 //-----------------------------------------------------------------------------
@@ -329,6 +222,9 @@ void CBasePlayer::ItemPostFrame()
 #if !defined( CLIENT_DLL )
 		Assert( !IsInAVehicle() );
 		ImpulseCommands();// this will call playerUse
+#else
+		// 41501: Clear impulse at the end of the frame on the client, even if we have a use entity.
+		m_nImpulse = 0;	
 #endif
 		return;
 	}
@@ -355,46 +251,33 @@ void CBasePlayer::ItemPostFrame()
 		}
 	}
 
-#if defined( GAME_DLL )
+#if !defined( CLIENT_DLL )
 	ImpulseCommands();
+
+	CBaseCombatWeapon *pWeapon = GetActiveWeapon();
+	if ( pWeapon && WeaponHasInfiniteAmmo( pWeapon ) )
+	{		
+		pWeapon->m_iClip1 = pWeapon->GetMaxClip1();
+		int iPrimaryAmmoType = pWeapon->GetPrimaryAmmoType();
+		if( iPrimaryAmmoType >= 0 )
+		{
+			int iAmmoCount = GetAmmoDef()->MaxCarry( iPrimaryAmmoType, this );
+			if ( iAmmoCount > 0 )
+			{
+				SetAmmoCount( iAmmoCount, iPrimaryAmmoType );
+			}
+		}
+		
+		pWeapon->m_iClip2 = pWeapon->GetMaxClip2();
+		int iSecondaryAmmoType = pWeapon->GetSecondaryAmmoType();
+		if( iSecondaryAmmoType >= 0 )
+			SetAmmoCount( GetAmmoDef()->MaxCarry( iSecondaryAmmoType, this ), iSecondaryAmmoType );
+	}
 #else
 	// NOTE: If we ever support full impulse commands on the client,
 	// remove this line and call ImpulseCommands instead.
 	m_nImpulse = 0;
 #endif
-
-	extern ConVar sv_infinite_ammo;
-	if( ( sv_infinite_ammo.GetInt() == 1 ) && (GetActiveWeapon() != NULL) )
-	{
-		CBaseCombatWeapon *pWeapon = GetActiveWeapon();
-
-		pWeapon->m_iClip1 = pWeapon->GetMaxClip1();
-		pWeapon->m_iClip2 = pWeapon->GetMaxClip2();
-
-#if defined( GAME_DLL )
-
- 		if ( pWeapon->GetWpnData().HasFlag( pWeapon->GetEconItemView(), ITEM_FLAG_EXHAUSTIBLE ) )
-		{
-			int iPrimaryAmmoType = pWeapon->GetPrimaryAmmoType();
-			if ( iPrimaryAmmoType >= 0 )
-				SetAmmoCount( GetAmmoDef()->MaxCarry( iPrimaryAmmoType, this ), iPrimaryAmmoType );
-
-			int iSecondaryAmmoType = pWeapon->GetSecondaryAmmoType();
-			if ( iSecondaryAmmoType >= 0 )
-				SetAmmoCount( GetAmmoDef()->MaxCarry( iSecondaryAmmoType, this ), iSecondaryAmmoType );
-		}
-		else
-		{
-			pWeapon->SetReserveAmmoCount( AMMO_POSITION_PRIMARY, pWeapon->GetReserveAmmoMax( AMMO_POSITION_PRIMARY ), true );
-			pWeapon->SetReserveAmmoCount( AMMO_POSITION_SECONDARY, pWeapon->GetReserveAmmoMax( AMMO_POSITION_SECONDARY ), true );
-		}
-
-
-
-
-
-#endif
-	}
 }
 
 
@@ -403,16 +286,32 @@ void CBasePlayer::ItemPostFrame()
 //-----------------------------------------------------------------------------
 const QAngle &CBasePlayer::EyeAngles( )
 {
+#if ( defined( TERROR ) && defined( GAME_DLL ) )
+	// HACK: Left for dead: in finale and we have a View Entity - use its position.
+	if ( TheDirector->IsFinaleEscapeInProgress() && !g_bIsVisibleCallLock )
+	{
+		CBaseEntity *pViewEntity = GetViewEntity();
+		if ( pViewEntity )
+		{
+			return pViewEntity->GetAbsAngles();
+		}
+	}
+
+	// HACK: Jockey is attached, so he wants to use the EyeAngles of his victim
+	CTerrorPlayer *pTerrorPlayer = ToTerrorPlayer( this );
+	CTerrorPlayer *pJockeyVictim = pTerrorPlayer ? pTerrorPlayer->GetJockeyVictim() : NULL;
+	if ( pJockeyVictim )
+	{
+		return pJockeyVictim->EyeAngles();
+	}
+	
+#endif
+
 	// NOTE: Viewangles are measured *relative* to the parent's coordinate system
 	CBaseEntity *pMoveParent = const_cast<CBasePlayer*>(this)->GetMoveParent();
 
 	if ( !pMoveParent )
 	{
-		// if in camera mode, use that
-		if ( GetViewEntity() != NULL )
-		{
-			return GetViewEntity()->EyeAngles();
-		}
 		return pl.v_angle;
 	}
 
@@ -437,6 +336,18 @@ const QAngle &CBasePlayer::LocalEyeAngles()
 //-----------------------------------------------------------------------------
 Vector CBasePlayer::EyePosition( )
 {
+#if ( defined( TERROR ) && defined( GAME_DLL ) )
+	// HACK: Left for dead: in finale and we have a View Entity - use its position.
+	if ( TheDirector->IsFinaleEscapeInProgress() && !g_bIsVisibleCallLock )
+	{
+		CBaseEntity *pViewEntity = GetViewEntity();
+		if ( pViewEntity )
+		{
+			return pViewEntity->GetAbsOrigin();
+		}
+	}
+#endif
+
 	if ( GetVehicle() != NULL )
 	{
 		// Return the cached result
@@ -457,36 +368,7 @@ Vector CBasePlayer::EyePosition( )
 			}
 		}
 #endif
-		// if in camera mode, use that
-		if ( GetViewEntity() != NULL )
-		{
-			return GetViewEntity()->EyePosition();
-		}
-
-#ifdef CLIENT_DLL
-#if defined ( CSTRIKE15 )
-		CCSPlayer *pCSPlayer = static_cast< CCSPlayer* >( this );
-		if ( !IsLocalPlayer( this ) && (IsAlive() || ( pCSPlayer && pCSPlayer->IsPlayerGhost() )) )
-#else
-		if ( !IsLocalPlayer( this ) && IsAlive() )
-#endif	
-		{
-			if( ( GetFlags() & FL_DUCKING ) || m_Local.m_bDucked )
-			{
-				return GetAbsOrigin() + VEC_DUCK_VIEW;
-			}
-			else
-			{
-				return GetAbsOrigin() + VEC_VIEW;
-			}
-		}
-		else
-		{
-			return BaseClass::EyePosition();
-		}
-#else
 		return BaseClass::EyePosition();
-#endif
 	}
 }
 
@@ -538,23 +420,6 @@ const Vector CBasePlayer::GetPlayerMaxs( void ) const
 		}
 	}
 }
-
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CBasePlayer::UpdateCollisionBounds( void )
-{
-	if ( GetFlags() & FL_DUCKING )
-	{
-		SetCollisionBounds( VEC_DUCK_HULL_MIN, VEC_DUCK_HULL_MAX );
-	}
-	else
-	{
-		SetCollisionBounds( VEC_HULL_MIN, VEC_HULL_MAX );
-	}
-}
-
 
 //-----------------------------------------------------------------------------
 // Purpose: Update the vehicle view, or simply return the cached position and angles
@@ -617,7 +482,7 @@ void CBasePlayer::EyePositionAndVectors( Vector *pPosition, Vector *pForward,
 	}
 	else
 	{
-		VectorCopy( EyePosition(), *pPosition );
+		VectorCopy( BaseClass::EyePosition(), *pPosition );
 		AngleVectors( EyeAngles(), pForward, pRight, pUp );
 	}
 }
@@ -640,33 +505,15 @@ surfacedata_t *CBasePlayer::GetLadderSurface( const Vector &origin )
 
 void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOrigin, const Vector &vecVelocity )
 {
-	if ( CSGameRules() && CSGameRules()->IsPlayingSurvival() )
-	{
-		// This is a hack to play step sounds based on ground distance coverage, rather than time delay. It bashes m_flStepSoundTime.
-
-		float flIntervalFromSpeed = RemapValClamped( VectorLength( vecVelocity ), 30, 260, 64, 80 );
-		if ( m_flStepSoundTime <= 0 || vecOrigin.DistToSqr( m_vecLastStepSoundPosition ) > (flIntervalFromSpeed * flIntervalFromSpeed) )
-		{
-			m_vecLastStepSoundPosition = vecOrigin;
-			m_flStepSoundTime = 0;
-		}
-		else
-		{
-			m_flStepSoundTime = 999;
-			return;
-		}
-	}
-
-	float fvol = 1.0f;
-
 	bool bWalking;
+	float fvol;
 	Vector knee;
 	Vector feet;
 	float height;
 	float speed;
 	float velrun;
 	float velwalk;
-	bool fLadder;
+	int	fLadder;
 
 	if ( m_flStepSoundTime > 0 )
 	{
@@ -701,14 +548,12 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 	bool movingalongground = ( groundspeed > 0.0001f );
 	bool moving_fast_enough =  ( speed >= velwalk );
 
-	bWalking = speed < velrun;
-
-	if ( CSGameRules() && CSGameRules()->IsPlayingSurvival() )
-	{
-		// unset these
-		moving_fast_enough = true;
-		bWalking = false;
-	}
+#ifdef PORTAL
+	// In Portal we MUST play footstep sounds even when the player is moving very slowly
+	// This is used to count the number of footsteps they take in the challenge mode
+	// -Jeep
+	moving_fast_enough = true;
+#endif
 
 	// To hear step sounds you must be either on a ladder or moving along the ground AND
 	// You must be moving fast enough
@@ -717,6 +562,8 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 			return;
 
 //	MoveHelper()->PlayerSetAnimation( PLAYER_WALK );
+
+	bWalking = speed < velrun;		
 
 	VectorCopy( vecOrigin, knee );
 	VectorCopy( vecOrigin, feet );
@@ -729,14 +576,11 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 	if ( fLadder )
 	{
 		psurface = GetLadderSurface(vecOrigin);
+		fvol = 0.5;
 
 		SetStepSoundTime( STEPSOUNDTIME_ON_LADDER, bWalking );
 	}
-#ifdef CSTRIKE_DLL
-	else if ( enginetrace->GetPointContents( knee ) & MASK_WATER )  // we want to use the knee for Cstrike, not the waist
-#else
 	else if ( GetWaterLevel() == WL_Waist )
-#endif // CSTRIKE_DLL
 	{
 		static int iSkipStep = 0;
 
@@ -751,11 +595,13 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 			iSkipStep = 0;
 		}
 		psurface = physprops->GetSurfaceData( physprops->GetSurfaceIndex( "wade" ) );
+		fvol = 0.65;
 		SetStepSoundTime( STEPSOUNDTIME_WATER_KNEE, bWalking );
 	}
 	else if ( GetWaterLevel() == WL_Feet )
 	{
 		psurface = physprops->GetSurfaceData( physprops->GetSurfaceIndex( "water" ) );
+		fvol = bWalking ? 0.2 : 0.5;
 
 		SetStepSoundTime( STEPSOUNDTIME_WATER_FOOT, bWalking );
 	}
@@ -766,34 +612,48 @@ void CBasePlayer::UpdateStepSound( surfacedata_t *psurface, const Vector &vecOri
 
 		SetStepSoundTime( STEPSOUNDTIME_NORMAL, bWalking );
 
-	}
-
-	if ( CSGameRules() && CSGameRules()->IsPlayingSurvival() )
-	{
-		CCSPlayer *pCSPlayer = ToCSPlayer( this );
-		if ( pCSPlayer )
+		switch ( psurface->game.material )
 		{
-			// TODO: tie to encumbrance?
+		default:
+		case CHAR_TEX_CONCRETE:						
+			fvol = bWalking ? 0.2 : 0.5;
+			break;
 
-			bool bHasPrimaryWeapon = pCSPlayer->Weapon_GetSlot( GEAR_SLOT_RIFLE ) != NULL;
-			bool bHasSecondaryWeapon = pCSPlayer->Weapon_GetSlot( GEAR_SLOT_PISTOL ) != NULL;
+		case CHAR_TEX_METAL:	
+			fvol = bWalking ? 0.2 : 0.5;
+			break;
 
-			if ( !bHasPrimaryWeapon )
-			{
-				fvol *= 0.75f; // players without a primary weapon are quieter
+		case CHAR_TEX_DIRT:
+			fvol = bWalking ? 0.25 : 0.55;
+			break;
 
-				if ( !bHasSecondaryWeapon )
-				{
-					fvol *= 0.75f; // players without either a primary or secondary are quieter still
-				}
-			}
+		case CHAR_TEX_VENT:	
+			fvol = bWalking ? 0.4 : 0.7;
+			break;
+
+		case CHAR_TEX_GRATE:
+			fvol = bWalking ? 0.2 : 0.5;
+			break;
+
+		case CHAR_TEX_TILE:	
+			fvol = bWalking ? 0.2 : 0.5;
+			break;
+
+		case CHAR_TEX_SLOSH:
+			fvol = bWalking ? 0.2 : 0.5;
+			break;
 		}
+	}
+	
+	// play the sound
+	// 65% volume if ducking
+	if ( GetFlags() & FL_DUCKING )
+	{
+		fvol *= 0.65;
 	}
 
 	PlayStepSound( feet, psurface, fvol, false );
 }
-
-ConVar sv_max_distance_transmit_footsteps( "sv_max_distance_transmit_footsteps", "1250.0", FCVAR_REPLICATED, "Maximum distance to transmit footstep sound effects." );
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -801,33 +661,10 @@ ConVar sv_max_distance_transmit_footsteps( "sv_max_distance_transmit_footsteps",
 //			fvol - 
 //			force - force sound to play
 //-----------------------------------------------------------------------------
-void CBasePlayer::PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, float fvol, bool bForce, CUtlVector<CBasePlayer*> *pvecPlayersHearingFootstep /*= nullptr */ )
+void CBasePlayer::PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, float fvol, bool force )
 {
-	if ( pvecPlayersHearingFootstep )
-		pvecPlayersHearingFootstep->RemoveAll();
-
-	bool bSoundsPlayedOnServer = CSGameRules() != nullptr && CSGameRules()->GetPlayAllStepSoundsOnServer();
-
 	if ( gpGlobals->maxClients > 1 && !sv_footsteps.GetFloat() )
 		return;
-
-	bool bIsJump = bForce;
-
-	if ( bSoundsPlayedOnServer )
-	{
-		// the client will just return since we are relying on the server to broadcast footstep sounds,
-		// while the server will force the message go to all clients.
-#if defined( CLIENT_DLL )
-		if ( bIsJump == false )
-		{
-				return;
-		}
-
-
-#else
-		bForce = true;
-#endif
-	}
 
 #if defined( CLIENT_DLL )
 	// during prediction play footstep sounds only once
@@ -855,32 +692,8 @@ void CBasePlayer::PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, flo
 	}
 	else
 	{
-		IPhysicsSurfaceProps *pPhysProps = MoveHelper()->GetSurfaceProps();
-		
-// footstep sounds
-#if defined( CSTRIKE15 )
-		const char *pRawSoundName = pPhysProps->GetString( stepSoundName );
-		const char *pSoundName = NULL;
-		int const nStepCopyLen = V_strlen(pRawSoundName) + 4;
-		char *szStep = ( char * ) stackalloc( nStepCopyLen );
-		if ( GetTeamNumber() == TEAM_CT )
-		{
-			Q_snprintf(szStep, nStepCopyLen, "ct_%s", pRawSoundName);
-		}
-		else
-		{
-			Q_snprintf(szStep, nStepCopyLen, "t_%s", pRawSoundName);
-		}
-
-		pSoundName = szStep;
-		if ( !CBaseEntity::GetParametersForSound( pSoundName, params, NULL ) )
-		{
-			DevMsg( "Can't find specific footstep sound! (%s) - Using the default instead. (%s)\n", pSoundName, pRawSoundName );
-			pSoundName = pRawSoundName;
-		}
-#else
-		const char *pSoundName = pPhysProps->GetString( stepSoundName );
-#endif
+		IPhysicsSurfaceProps *physprops = MoveHelper()->GetSurfaceProps();
+		const char *pSoundName = physprops->GetString( stepSoundName );
 		if ( !CBaseEntity::GetParametersForSound( pSoundName, params, NULL ) )
 			return;
 
@@ -893,79 +706,15 @@ void CBasePlayer::PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, flo
 	}
 
 	CRecipientFilter filter;
-	
-#if defined( CLIENT_DLL )
-	// make sure we hear our own jump
-	filter.AddRecipient( this );
-	if ( prediction->InPrediction() && !bForce )
-	{
-		// Only use these rules when in prediction.
-		filter.UsePredictionRules();
-	}
-#endif
-
-	if( !bForce )
-	{
-		filter.AddRecipientsByPAS( vecOrigin );
-	}
+	filter.AddRecipientsByPAS( vecOrigin );
 
 #ifndef CLIENT_DLL
 	// in MP, server removes all players in the vecOrigin's PVS, these players generate the footsteps client side
-	if ( gpGlobals->maxClients > 1 && !bForce )
+	if ( gpGlobals->maxClients > 1 )
 	{
-		filter.RemoveRecipientsByPVSFromPlayer( this );
-	}
-	
-	if( bForce )
-	{
-		filter.AddAllPlayers();
-	}
-
-	if ( !bSoundsPlayedOnServer || bIsJump )
-	{
-		// the client plays it's own sound
-		filter.RemoveRecipient( this );
-	}
-
-	// Don't transmit footsteps if they are outside maximum footstep transmission range.
-	for ( int i = 0; i < filter.GetRecipientCount(); ++i )
-	{
-		bool bRemoved = false;
-		int entIndex = filter.GetRecipientIndex( i );
-		CBasePlayer* player = NULL;
-		if ( IHandleEntity* entity = gEntList.LookupEntityByNetworkIndex( entIndex ) )
-		{
-			player = dynamic_cast< CBasePlayer* >( gEntList.GetBaseEntity( entity->GetRefEHandle() ) );
-			if ( player )
-			{
-				bool bPerformDistanceQuickCullCheck = true;
-				if ( bSoundsPlayedOnServer && ( player->IsSpectator() || player->IsHLTV() ) )
-					bPerformDistanceQuickCullCheck = false;
-
-				if ( bPerformDistanceQuickCullCheck )
-				{
-					float dist = vecOrigin.DistTo( player->EyePosition() );
-					if ( dist > sv_max_distance_transmit_footsteps.GetFloat() )
-					{
-						filter.RemoveRecipient( player );
-						bRemoved = true;
-					}
-				}
-			}
-		}
-
-		if ( !bRemoved && player && pvecPlayersHearingFootstep )
-		{
-			pvecPlayersHearingFootstep->AddToTail( player );
-		}
+		filter.RemoveRecipientsByPVS( vecOrigin );
 	}
 #endif
-
-// #if defined( CLIENT_DLL )
-// 	Msg( "CLIENT_DLL: (PlayStepSound) filter recipients = %d\n", filter.GetRecipientCount() );
-// #else
-// 	Msg( "GAME_DLL: (PlayStepSound) filter recipients = %d\n", filter.GetRecipientCount() );
-// #endif
 
 	EmitSound_t ep;
 	ep.m_nChannel = CHAN_BODY;
@@ -975,107 +724,8 @@ void CBasePlayer::PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, flo
 	ep.m_nFlags = 0;
 	ep.m_nPitch = params.pitch;
 	ep.m_pOrigin = &vecOrigin;
-	ep.m_hSoundScriptHash = params.m_hSoundScriptHash;
-	ep.m_nSoundEntryVersion = params.m_nSoundEntryVersion;
 
 	EmitSound( filter, entindex(), ep );
-
-	bool hasHeavyArmor = false;
-
-	// Step Suit
-	if (CCSPlayer *pThisCsPlayer = dynamic_cast<CCSPlayer *>(this))
-	{
-		if ( pThisCsPlayer->HasHeavyAssaultSuit())
-		{
-			CSoundParameters paramsHeavySound;
-			if (CBaseEntity::GetParametersForSound("Heavy.Step", paramsHeavySound, NULL))
-			{
-				EmitSound_t opHeavySound;
-				opHeavySound.m_nChannel = CHAN_AUTO;
-				opHeavySound.m_pSoundName = paramsHeavySound.soundname;
-				opHeavySound.m_flVolume = fvol;
-				opHeavySound.m_SoundLevel = paramsHeavySound.soundlevel;
-				opHeavySound.m_nFlags = 0;
-				opHeavySound.m_nPitch = paramsHeavySound.pitch;
-				opHeavySound.m_pOrigin = &vecOrigin;
-				opHeavySound.m_hSoundScriptHash = paramsHeavySound.m_hSoundScriptHash;
-				opHeavySound.m_nSoundEntryVersion = paramsHeavySound.m_nSoundEntryVersion;
-
-				EmitSound(filter, entindex(), opHeavySound);
-			}
-			hasHeavyArmor = true;
-		}
-	}
-	CSoundParameters paramsSuitSound;
-	if (!CBaseEntity::GetParametersForSound((GetTeamNumber() == TEAM_CT) ? "CT_Default.Suit" : "T_Default.Suit", paramsSuitSound, NULL))
-		return;
-
-	EmitSound_t epSuitSound;
-	epSuitSound.m_nChannel = CHAN_STATIC;
-	epSuitSound.m_pSoundName = paramsSuitSound.soundname;
-	epSuitSound.m_flVolume = fvol * (hasHeavyArmor ? 0.3f : paramsSuitSound.volume); // if player has heavy armor equipped play a louder suit sound
-	epSuitSound.m_SoundLevel = paramsSuitSound.soundlevel;
-	epSuitSound.m_nFlags = 0;
-	epSuitSound.m_nPitch = paramsSuitSound.pitch;
-	epSuitSound.m_pOrigin = &vecOrigin;
-	epSuitSound.m_hSoundScriptHash = paramsSuitSound.m_hSoundScriptHash;
-	epSuitSound.m_nSoundEntryVersion = paramsSuitSound.m_nSoundEntryVersion;
-
-	EmitSound(filter, entindex(), epSuitSound);
-
-}
-
-void CBasePlayer::PlayJumpSound( Vector &vecOrigin, surfacedata_t *psurface )
-{
-	if ( gpGlobals->maxClients > 1 && !sv_footsteps.GetFloat() )
-		return;
-
-#if defined( CLIENT_DLL )
-	// during prediction play footstep sounds only once
-	if ( prediction->InPrediction() && !prediction->IsFirstTimePredicted() )
-		return;
-#endif
-
-	CRecipientFilter filter;
-	
-#if defined( CLIENT_DLL )
-	// make sure we hear our own jump
-	filter.AddRecipient( this );
-	if ( prediction->InPrediction() )
-	{
-		// Only use these rules when in prediction.
-		filter.UsePredictionRules();
-	}
-#endif
-
-	filter.AddRecipientsByPAS( vecOrigin );
-
-#ifndef CLIENT_DLL
-	
-	// the client plays it's own sound
-	filter.RemoveRecipient( this );
-
-	// Don't transmit footsteps if they are outside maximum footstep transmission range.
-	for ( int i = 0; i < filter.GetRecipientCount(); ++i )
-	{
-		int entIndex = filter.GetRecipientIndex( i );
-		IHandleEntity* entity = gEntList.LookupEntityByNetworkIndex( entIndex );
-		if ( entity )
-		{
-			CBasePlayer* player = dynamic_cast<CBasePlayer*>( gEntList.GetBaseEntity( entity->GetRefEHandle() ) );
-			if ( player != NULL )
-			{
-				float dist = vecOrigin.DistTo( player->EyePosition() );
-				if ( dist > sv_max_distance_transmit_footsteps.GetFloat() )
-				{
-					filter.RemoveRecipient( player );
-				}
-			}
-		}
-	}
-#endif
-
-	EmitSound(filter, entindex(), "Default.WalkJump");
 }
 
 void CBasePlayer::UpdateButtonState( int nUserCmdButtonMask )
@@ -1093,8 +743,6 @@ void CBasePlayer::UpdateButtonState( int nUserCmdButtonMask )
 	m_afButtonReleased = buttonsChanged & (~m_nButtons);	// The ones not down are "released"
 }
 
-
-
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -1111,15 +759,6 @@ void CBasePlayer::GetStepSoundVelocities( float *velwalk, float *velrun )
 		*velwalk = 90;
 		*velrun = 220;
 	}
-
-	if ( CCSPlayer *pThisCsPlayer = dynamic_cast< CCSPlayer * >( this ) )
-	{
-		if ( pThisCsPlayer->HasHeavyAssaultSuit() )
-		{
-			*velwalk *= 0.5f;
-			*velrun *= 0.5f;
-		}
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -1135,7 +774,7 @@ void CBasePlayer::SetStepSoundTime( stepsoundtimes_t iStepSoundTime, bool bWalki
 		break;
 
 	case STEPSOUNDTIME_ON_LADDER:
-		m_flStepSoundTime = 200;
+		m_flStepSoundTime = 350;
 		break;
 
 	case STEPSOUNDTIME_WATER_KNEE:
@@ -1146,8 +785,6 @@ void CBasePlayer::SetStepSoundTime( stepsoundtimes_t iStepSoundTime, bool bWalki
 		Assert(0);
 		break;
 	}
-
-	m_flStepSoundTime *= sv_footstep_sound_frequency.GetFloat();
 
 	// UNDONE: need defined numbers for run, walk, crouch, crouch run velocities!!!!	
 	if ( ( GetFlags() & FL_DUCKING) || ( GetMoveType() == MOVETYPE_LADDER ) )
@@ -1161,17 +798,10 @@ Vector CBasePlayer::Weapon_ShootPosition( )
 	return EyePosition();
 }
 
-bool CBasePlayer::Weapon_CanUse( CBaseCombatWeapon *pWeapon )
-{
-	return true;
-}
-
-/*
 void CBasePlayer::SetAnimationExtension( const char *pExtension )
 {
 	Q_strncpy( m_szAnimExtension, pExtension, sizeof(m_szAnimExtension) );
 }
-*/
 
 
 //-----------------------------------------------------------------------------
@@ -1180,41 +810,6 @@ void CBasePlayer::SetAnimationExtension( const char *pExtension )
 void CBasePlayer::Weapon_SetLast( CBaseCombatWeapon *pWeapon )
 {
 	m_hLastWeapon = pWeapon;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Override to clear dropped weapon from the hud
-//-----------------------------------------------------------------------------
-void CBasePlayer::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector *pvecTarget /* = NULL */, const Vector *pVelocity /* = NULL */ )
-{
-	bool bWasActiveWeapon = false;
-	if ( pWeapon == GetActiveWeapon() )
-	{
-		bWasActiveWeapon = true;
-	}
-
-	if ( pWeapon )
-	{
-		if ( bWasActiveWeapon )
-		{
-			pWeapon->SendWeaponAnim( ACT_VM_IDLE );
-		}
-	}
-#if defined( GAME_DLL )
-	BaseClass::Weapon_Drop( pWeapon, pvecTarget, pVelocity );
-#endif
-
-	if ( bWasActiveWeapon )
-	{
-		if (!SwitchToNextBestWeapon( NULL ))
-		{
-			CBaseViewModel *vm = GetViewModel();
-			if ( vm )
-			{
-				vm->AddEffects( EF_NODRAW );
-			}
-		}
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -1238,16 +833,6 @@ bool CBasePlayer::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmodelindex 
 		if ( pViewModel )
 			pViewModel->RemoveEffects( EF_NODRAW );
 		ResetAutoaim( );
-		OnSwitchWeapons( pWeapon );
-#if defined ( CLIENT_DLL )
-		if ( IGameEvent* pEvent = gameeventmanager->CreateEvent( "weaponhud_selection" ) )
-		{
-			pEvent->SetInt( "userid", GetUserID() );
-			pEvent->SetInt( "mode", kWeaponHud_Select_Switch );
-			pEvent->SetInt( "entindex", pWeapon ? pWeapon->entindex() : -1 );
-			gameeventmanager->FireEventClientSide( pEvent );
-		}
-#endif
 		return true;
 	}
 	return false;
@@ -1328,6 +913,12 @@ void CBasePlayer::SimulatePlayerSimulatedEntities( void )
 			continue;
 		}
 
+#if defined( CLIENT_DLL )
+		if ( e->IsClientCreated() && prediction->InPrediction() && !prediction->IsFirstTimePredicted() )
+		{
+			continue;
+		}
+#endif
 		Assert( e->IsPlayerSimulated() );
 		Assert( e->GetSimulatingPlayer() == this );
 
@@ -1350,6 +941,13 @@ void CBasePlayer::SimulatePlayerSimulatedEntities( void )
 			continue;
 		}
 
+#if defined( CLIENT_DLL )
+		if ( e->IsClientCreated() && prediction->InPrediction() && !prediction->IsFirstTimePredicted() )
+		{
+			continue;
+		}
+#endif
+
 		Assert( e->IsPlayerSimulated() );
 		Assert( e->GetSimulatingPlayer() == this );
 
@@ -1365,7 +963,7 @@ void CBasePlayer::SimulatePlayerSimulatedEntities( void )
 //-----------------------------------------------------------------------------
 void CBasePlayer::ClearPlayerSimulationList( void )
 {
-	int c = m_SimulatedByThisPlayer.Count();
+	int c = m_SimulatedByThisPlayer.Size();
 	int i;
 
 	for ( i = c - 1; i >= 0; i-- )
@@ -1404,10 +1002,9 @@ void CBasePlayer::SelectItem( const char *pstr, int iSubType )
 
 	if (!pItem)
 		return;
-	
-	// Observers can't select things.
+
 	if( GetObserverMode() != OBS_MODE_NONE )
-		return;
+		return;// Observers can't select things.
 
 	if ( !Weapon_ShouldSelectItem( pItem ) )
 		return;
@@ -1426,29 +1023,14 @@ void CBasePlayer::SelectItem( const char *pstr, int iSubType )
 }
 
 //-----------------------------------------------------------------------------
-void CBasePlayer::SelectItem( CBaseCombatWeapon* pItem )
+// Purpose: 
+//-----------------------------------------------------------------------------
+void CBasePlayer::SelectItem( CBaseCombatWeapon *pWeapon )
 {
-	if ( !pItem )
-		return;
+	if( GetObserverMode() != OBS_MODE_NONE )
+		return;// Observers can't select things.
 
-	bool bFound = false;
-	for ( int i = 0; i < WeaponCount(); i++ )
-	{
-		if ( GetWeapon(i) == pItem )
-		{
-			bFound = true;
-			break;
-		}
-	}
-
-	if ( !bFound )
-		return;
-
-	// Observers can't select things.
-	if ( GetObserverMode() != OBS_MODE_NONE )
-		return;
-
-	if ( !Weapon_ShouldSelectItem( pItem ) )
+	if ( !Weapon_ShouldSelectItem( pWeapon ) )
 		return;
 
 	// FIX, this needs to queue them up and delay
@@ -1458,16 +1040,19 @@ void CBasePlayer::SelectItem( CBaseCombatWeapon* pItem )
 		if ( !GetActiveWeapon()->CanHolster() )
 			return;
 
-		ResetAutoaim();
+		ResetAutoaim( );
 	}
 
-	Weapon_Switch( pItem );
+	Weapon_Switch( pWeapon );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 ConVar sv_debug_player_use( "sv_debug_player_use", "0", FCVAR_REPLICATED, "Visualizes +use logic. Green cross=trace success, Red cross=trace too far, Green box=radius success" );
+#ifdef CLIENT_DLL
+ConVar cl_debug_player_use( "cl_debug_player_use", "0", FCVAR_NONE, "Visualizes +use logic for the given range. Green cross=trace success, Red cross=trace too far, Green box=radius success" );
+#endif
 float IntervalDistance( float x, float x0, float x1 )
 {
 	// swap so x0 < x1
@@ -1485,12 +1070,22 @@ float IntervalDistance( float x, float x0, float x1 )
 	return 0;
 }
 
-
-CBaseEntity *CBasePlayer::FindUseEntity()
+CBaseEntity *CBasePlayer::FindUseEntity( float useRange, float flPreferredUseRange, float flTolerance, bool *pInPreferredRange, bool bPreferPlayerInteractions )
 {
+	// NOTE: only passing preferred down since l4d needs it
+	// this function is never called in l4d, so not implementing it here
+	if ( flPreferredUseRange <= 0.0f )
+	{
+		flPreferredUseRange = useRange;
+	}
+
+	if ( flTolerance <= 0.f )
+	{
+		flTolerance = ZombieUseTolerance.GetFloat(); // TERROR: tightening use radius
+	}
+
 	Vector forward, up;
-	// NOTE: This doesn't handle the case when the player is in a vehicle.
-	AngleVectors( GetFinalAimAngle(), &forward, NULL, &up );
+	EyeVectors( &forward, NULL, &up );
 
 	trace_t tr;
 	// Search for objects in a sphere (tests for entities that are not solid, yet still useable)
@@ -1501,96 +1096,70 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 	int useableContents = MASK_SOLID | CONTENTS_DEBRIS | CONTENTS_PLAYERCLIP;
 
 #ifdef CSTRIKE_DLL
-	useableContents = (MASK_NPCSOLID_BRUSHONLY | MASK_OPAQUE_AND_NPCS) & ~CONTENTS_OPAQUE;
+	useableContents = MASK_SOLID_BRUSHONLY | MASK_OPAQUE_AND_NPCS;
 #endif
 
-#ifndef CLIENT_DLL
-	CBaseEntity *pFoundByTrace = NULL;
+
+#ifdef TERROR
+	useableContents |= CONTENTS_IGNORE_NODRAW_OPAQUE;
 #endif
 
-	// UNDONE: Might be faster to just fold this range into the sphere query
-	CBaseEntity *pObject = NULL;
-
-	float nearestDist = FLT_MAX;
+	UTIL_TraceLine( searchCenter, searchCenter + forward * 1024, useableContents, this, COLLISION_GROUP_NONE, &tr );
 	// try the hit entity if there is one, or the ground entity if there isn't.
 	CBaseEntity *pNearest = NULL;
-
-	const int NUM_TANGENTS = 8;
-
-#if defined( CSTRIKE15 ) && defined( GAME_DLL )
-	const int NUM_TRACES = 1;
-#else
-	const int NUM_TRACES = NUM_TANGENTS;
-#endif
-	// trace a box at successive angles down
-	//							forward, 45 deg, 30 deg, 20 deg, 15 deg, 10 deg, -10, -15
-	const float tangents[NUM_TANGENTS] = { 0, 1, 0.57735026919f, 0.3639702342f, 0.267949192431f, 0.1763269807f, -0.1763269807f, -0.267949192431f };
-	for ( int i = 0; i < NUM_TRACES; i++ )
+	CBaseEntity *pObject = tr.m_pEnt;
+	/* TERROR: removing this messy code
+	int count = 0;
+	// UNDONE: Might be faster to just fold this range into the sphere query
+	const int NUM_TANGENTS = 7;
+	while ( !IsUseableEntity(pObject, 0) && count < NUM_TANGENTS)
 	{
-		if ( i == 0 )
-		{
-			UTIL_TraceLine( searchCenter, searchCenter + forward * 1024, useableContents, this, COLLISION_GROUP_NONE, &tr );
-		}
-		else
-		{
-			Vector down = forward - tangents[i]*up;
-			VectorNormalize(down);
-			UTIL_TraceHull( searchCenter, searchCenter + down * 72, -Vector(16,16,16), Vector(16,16,16), useableContents, this, COLLISION_GROUP_NONE, &tr );
-		}
+		// trace a box at successive angles down
+		//							45 deg, 30 deg, 20 deg, 15 deg, 10 deg, -10, -15
+		const float tangents[NUM_TANGENTS] = { 1, 0.57735026919f, 0.3639702342f, 0.267949192431f, 0.1763269807f, -0.1763269807f, -0.267949192431f };
+		Vector down = forward - tangents[count]*up;
+		VectorNormalize(down);
+		UTIL_TraceHull( searchCenter, searchCenter + down * 72, -Vector(16,16,16), Vector(16,16,16), useableContents, this, COLLISION_GROUP_NONE, &tr );
 		pObject = tr.m_pEnt;
-
-#ifndef CLIENT_DLL
-		pFoundByTrace = pObject;
-#endif
-		bool bUsable = IsUseableEntity(pObject, 0);
-		while ( pObject && !bUsable && pObject->GetMoveParent() )
+		count++;
+	}
+	*/
+	float nearestDot = CONE_90_DEGREES;
+	if ( IsUseableEntity(pObject, 0) )
+	{
+		Vector delta = tr.endpos - tr.startpos;
+		float centerZ = CollisionProp()->WorldSpaceCenter().z;
+		delta.z = IntervalDistance( tr.endpos.z, centerZ + CollisionProp()->OBBMins().z, centerZ + CollisionProp()->OBBMaxs().z );
+		float dist = delta.Length();
+		if ( dist < useRange )
 		{
-			pObject = pObject->GetMoveParent();
-			bUsable = IsUseableEntity(pObject, 0);
-		}
-
-		if ( bUsable )
-		{
-			Vector delta = tr.endpos - tr.startpos;
-			float centerZ = CollisionProp()->WorldSpaceCenter().z;
-			delta.z = IntervalDistance( tr.endpos.z, centerZ + CollisionProp()->OBBMins().z, centerZ + CollisionProp()->OBBMaxs().z );
-			float dist = delta.Length();
-#if defined( CSTRIKE15 )
-			CCSPlayer *pPlayer = dynamic_cast<CCSPlayer*>( pObject );
-			if ( (pPlayer && pPlayer->IsBot() && dist < PLAYER_USE_BOT_RADIUS) || dist < PLAYER_USE_RADIUS )
-			{
-#else
-			if ( dist < PLAYER_USE_RADIUS )
-			{
-#endif
 #ifndef CLIENT_DLL
 
-				if ( sv_debug_player_use.GetBool() )
-				{
-					NDebugOverlay::Line( searchCenter, tr.endpos, 0, 255, 0, true, 30 );
-					NDebugOverlay::Cross3D( tr.endpos, 16, 0, 255, 0, true, 30 );
-				}
+			if ( sv_debug_player_use.GetBool() )
+			{
+				NDebugOverlay::Line( searchCenter, tr.endpos, 0, 255, 0, true, 30 );
+				NDebugOverlay::Cross3D( tr.endpos, 16, 0, 255, 0, true, 30 );
+			}
 
-				if ( pObject->MyNPCPointer() && pObject->MyNPCPointer()->IsPlayerAlly( this ) )
-				{
-					// If about to select an NPC, do a more thorough check to ensure
-					// that we're selecting the right one from a group.
-					pObject = DoubleCheckUseNPC( pObject, searchCenter, forward );
-				}
+			if ( pObject->MyNPCPointer() && pObject->MyNPCPointer()->IsPlayerAlly( this ) )
+			{
+				// If about to select an NPC, do a more thorough check to ensure
+				// that we're selecting the right one from a group.
+				pObject = DoubleCheckUseNPC( pObject, searchCenter, forward );
+			}
 #endif
 				if ( sv_debug_player_use.GetBool() )
 				{
 					Msg( "Trace using: %s\n", pObject ? pObject->GetDebugName() : "no usable entity found" );
 				}
 
-				pNearest = pObject;
-				
-				// if this is directly under the cursor just return it now
-				if ( i == 0 )
-					return pObject;
-			}
+			return pObject;
 		}
 	}
+
+#ifndef CLIENT_DLL
+	CBaseEntity *pFoundByTrace = pObject;
+#endif
 
 	// check ground entity first
 	// if you've got a useable ground entity, then shrink the cone of this search to 45 degrees
@@ -1598,67 +1167,40 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 	if ( GetGroundEntity() && IsUseableEntity(GetGroundEntity(), FCAP_USE_ONGROUND) )
 	{
 		pNearest = GetGroundEntity();
-	}
-	if ( pNearest )
-	{
-		// estimate nearest object by distance from the view vector
-		Vector point;
-		pNearest->CollisionProp()->CalcNearestPoint( searchCenter, &point );
-		nearestDist = CalcDistanceToLine( point, searchCenter, forward );
-		if ( sv_debug_player_use.GetBool() )
-		{
-			Msg("Trace found %s, dist %.2f\n", pNearest->GetClassname(), nearestDist );
-		}
+		nearestDot = CONE_45_DEGREES;
 	}
 
-#if defined( CSTRIKE15 ) && defined( GAME_DLL )
-	CCSPlayer* pPlayer = ToCSPlayer( this );
-	const float MIN_DOT_FOR_WEAPONS = 0.98f;
-	const float MIN_DOT_FOR_WEAPON_NEW = 0.9f;
-#endif
-
-	for ( CEntitySphereQuery sphere( searchCenter, PLAYER_USE_RADIUS ); ( pObject = sphere.GetCurrentEntity() ) != NULL; sphere.NextEntity() )
+	for ( CEntitySphereQuery sphere( searchCenter, useRange ); ( pObject = sphere.GetCurrentEntity() ) != NULL; sphere.NextEntity() )
 	{
 		if ( !pObject )
 			continue;
+
+		if( pObject == this )
+			continue; // Can't use ourselves.
 
 		if ( !IsUseableEntity( pObject, FCAP_USE_IN_RADIUS ) )
 			continue;
 
 		// see if it's more roughly in front of the player than previous guess
+		Vector testPos;
 		Vector point;
-		pObject->CollisionProp()->CalcNearestPoint( searchCenter, &point );
-
-		float fMinimumDot = pObject->GetUseLookAtAngle();
-
-#if defined( CSTRIKE15 ) && defined( GAME_DLL )
-		CWeaponCSBase *pWeapon = dynamic_cast<CWeaponCSBase*>( pObject );
-		CSWeaponType nWepType = WEAPONTYPE_UNKNOWN;
-		if ( pWeapon )
+		trace_t trAABBPoint;
+		Vector objMins, objMaxs;
+		pObject->CollisionProp()->WorldSpaceAABB( &objMins, &objMaxs );
+		if ( IntersectRayWithBox( searchCenter, forward*useRange, objMins, objMaxs, 1.0f, &trAABBPoint ) )
 		{
-			// ghosts can't use weapons
-			if ( pPlayer->IsPlayerGhost() )
-				continue;
-
-			nWepType = pWeapon->GetWeaponType();
-
-			if ( pPlayer->IsPrimaryOrSecondaryWeapon( nWepType ) )
-			{
-				bool bHasPrimaryWeapon = pPlayer->Weapon_GetSlot( GEAR_SLOT_RIFLE ) != NULL;
-				bool bHasSecondaryWeapon = pPlayer->Weapon_GetSlot( GEAR_SLOT_PISTOL ) != NULL;
-
-				// if we're trying to pick up a rifle and don't have a rifle equipped, make our cone a bit bigger
-				// same if we don't have a pistol and we're trying to snag a pistol
-				if ( (nWepType == WEAPONTYPE_PISTOL && bHasSecondaryWeapon == false) || 
-					(nWepType != WEAPONTYPE_PISTOL && bHasPrimaryWeapon == false) )
-				{
-					fMinimumDot = MIN_DOT_FOR_WEAPON_NEW;
-				}
-				else
-				{
-					fMinimumDot = MIN_DOT_FOR_WEAPONS;
-				}			
-			}
+			testPos = trAABBPoint.endpos;
+		}
+		else
+		{
+			testPos = searchCenter + forward * useRange * 0.5f;
+		}
+		pObject->CollisionProp()->CalcNearestPoint( testPos, &point );	// TERROR: mucking with the near point
+#ifdef GAME_DLL
+		if ( sv_debug_player_use.GetBool() )
+		{
+			NDebugOverlay::Cross3D( testPos, 5, 0, 255, 0, true, 0.1f );
+			NDebugOverlay::Cross3D( point, 5, 0, 0, 255, true, 0.1f );
 		}
 #endif
 
@@ -1667,17 +1209,10 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 		float dot = DotProduct( dir, forward );
 
 		// Need to be looking at the object more or less
-		if ( dot < fMinimumDot )
+		if ( dot < flTolerance )
 			continue;
 
-		float dist = CalcDistanceToLine( point, searchCenter, forward );
-
-		if ( sv_debug_player_use.GetBool() )
-		{
-			Msg("Radius found %s, dist %.2f\n", pObject->GetClassname(), dist );
-		}
-
-		if ( dist < nearestDist )
+		if ( dot > nearestDot )
 		{
 			// Since this has purely been a radius search to this point, we now
 			// make sure the object isn't behind glass or a grate.
@@ -1687,7 +1222,16 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 			if ( trCheckOccluded.fraction == 1.0 || trCheckOccluded.m_pEnt == pObject )
 			{
 				pNearest = pObject;
-				nearestDist = dist;
+				nearestDot = dot;
+			}
+			else	// TERROR: point may be underground now, so look at the center of the object too
+			{
+				UTIL_TraceLine( searchCenter, pObject->WorldSpaceCenter(), useableContents, this, COLLISION_GROUP_NONE, &trCheckOccluded );
+				if ( trCheckOccluded.fraction == 1.0 || trCheckOccluded.m_pEnt == pObject )
+				{
+					pNearest = pObject;
+					nearestDot = dot;
+				}
 			}
 		}
 	}
@@ -1698,7 +1242,7 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 		// Haven't found anything near the player to use, nor any NPC's at distance.
 		// Check to see if the player is trying to select an NPC through a rail, fence, or other 'see-though' volume.
 		trace_t trAllies;
-		UTIL_TraceLine( searchCenter, searchCenter + forward * PLAYER_USE_RADIUS, MASK_OPAQUE_AND_NPCS, this, COLLISION_GROUP_NONE, &trAllies );
+		UTIL_TraceLine( searchCenter, searchCenter + forward * useRange, MASK_OPAQUE_AND_NPCS, this, COLLISION_GROUP_NONE, &trAllies );
 
 		if ( trAllies.m_pEnt && IsUseableEntity( trAllies.m_pEnt, 0 ) && trAllies.m_pEnt->MyNPCPointer() && trAllies.m_pEnt->MyNPCPointer()->IsPlayerAlly( this ) )
 		{
@@ -1742,24 +1286,12 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 //-----------------------------------------------------------------------------
 // Purpose: Handles USE keypress
 //-----------------------------------------------------------------------------
-void CBasePlayer::PlayerUse ( void )
+void CBasePlayer::PlayerUse ( CBaseEntity *pUseEntity )
 {
 #ifdef GAME_DLL
 	// Was use pressed or released?
-	if ( !((m_nButtons | m_afButtonPressed | m_afButtonReleased) & IN_USE) )
-	{
-		m_flTimeStartedHoldingUse = gpGlobals->curtime;
-
-		// clear any previous use notification
-		CCSPlayer *pCSPlayer = ToCSPlayer( this );
-		if ( pCSPlayer && pCSPlayer->m_iBlockingUseActionInProgress )
-		{
-			pCSPlayer->m_iBlockingUseActionInProgress = k_CSPlayerBlockingUseAction_None;
-			pCSPlayer->CloseProgressBar( k_EPlayerProgressBarReason_Incomplete );
-		}
-
+	if ( ! ((m_nButtons | m_afButtonPressed | m_afButtonReleased) & IN_USE) )
 		return;
-	}
 
 	if ( IsObserver() )
 	{
@@ -1770,43 +1302,6 @@ void CBasePlayer::PlayerUse ( void )
 			ObserverUse( false );
 		
 		return;
-	}
-
-	// push objects in turbo physics mode
-	if ( (m_nButtons & IN_USE) && sv_turbophysics.GetBool() )
-	{
-		Vector forward, up;
-		EyeVectors( &forward, NULL, &up );
-
-		trace_t tr;
-		// Search for objects in a sphere (tests for entities that are not solid, yet still useable)
-		Vector searchCenter = EyePosition();
-
-		CUsePushFilter filter;
-
-		UTIL_TraceLine( searchCenter, searchCenter + forward * 96.0f, MASK_SOLID, &filter, &tr );
-
-		// try the hit entity if there is one, or the ground entity if there isn't.
-		CBaseEntity *entity = tr.m_pEnt;
-
-		if ( entity )
-		{
-			IPhysicsObject *pObj = entity->VPhysicsGetObject();
-
-			if ( pObj )
-			{
-				Vector vPushAway = (entity->WorldSpaceCenter() - WorldSpaceCenter());
-				vPushAway.z = 0;
-
-				float flDist = VectorNormalize( vPushAway );
-				flDist = MAX( flDist, 1 );
-
-				float flForce = sv_pushaway_force.GetFloat() / flDist;
-				flForce = MIN( flForce, sv_pushaway_max_force.GetFloat() );
-
-				pObj->ApplyForceOffset( vPushAway * flForce, WorldSpaceCenter() );
-			}
-		}
 	}
 
 	if ( m_afButtonPressed & IN_USE )
@@ -1839,338 +1334,15 @@ void CBasePlayer::PlayerUse ( void )
 		}
 	}
 
-	CBaseEntity *pUseEntity = FindUseEntity();
-
-#if defined( CSTRIKE15 )
-	// in counterstrike 15, we need to allow the buy menu to open more easily
-	// The old code defaulted to using whatever you were pointing at.
-	// This code first checks to see if you're in a buy zone.  If that's true, 
-	// then it ignores any weapon you may be pointing at. (the planted c4 is
-	// not a weapon).
-
-	if ( m_afButtonPressed & IN_USE ) 
+	if ( !pUseEntity )
 	{
-		CCSPlayer* pPlayer = ToCSPlayer( this );
-		CWeaponCSBase *pWeapon = dynamic_cast<CWeaponCSBase*>( pUseEntity );
-		CSWeaponType nWepType = WEAPONTYPE_UNKNOWN;
-		if ( pWeapon )
-			nWepType = pWeapon->GetWeaponType();
-
-		bool bOpenBuyWithUse = true;
-		if ( pPlayer )
-		{
-			const char *cl_useopensbuymenu = engine->GetClientConVarValue( ENTINDEX( pPlayer->edict() ), "cl_use_opens_buy_menu" );
-			if ( cl_useopensbuymenu && atoi( cl_useopensbuymenu ) <= 0 )
-				bOpenBuyWithUse = false;
-		}
-
-		if ( pWeapon && pWeapon->CanBePickedUpBy( this, true ) )
-		{
-			bool bAllowed = pPlayer->CanAcquire( pWeapon->GetEconItemView(), AcquireMethod::PickUp ) == AcquireResult::Allowed;
-			bool bAlreadyOwned = pPlayer->CanAcquire( pWeapon->GetEconItemView(), AcquireMethod::PickUp ) == AcquireResult::AlreadyOwned;
-			bool bPrimaryOrSecondaryWeapon = pPlayer->IsPrimaryOrSecondaryWeapon( nWepType );
-			bool bTaser = nWepType == WEAPONTYPE_TASER;
-			// allow picking up all weapon types with +use in survival mode
-			bool bAllowWeaponType = bPrimaryOrSecondaryWeapon || bTaser || CSGameRules()->IsPlayingSurvival();
-
-			if ( ( bAllowed || bAlreadyOwned ) && bAllowWeaponType )
-			{
-
-				bool bDoDropAndTouch = true;
-
-				bool bPickupIsPrimary = IsPrimaryWeapon( pWeapon->GetEconItemView() );
-				bool bPickupIsSecondary = IsSecondaryWeapon( pWeapon->GetEconItemView() );
-				bool bPickupIsTaser = pWeapon->GetCSWeaponID() == WEAPON_TASER;
-
-				CWeaponCSBase *pActiveWeapon = pPlayer->GetActiveCSWeapon();
-
-				CBaseCombatWeapon *pPlayerWeapon = NULL;
-
-				if ( bPickupIsPrimary )
-				{
-					pPlayerWeapon = pPlayer->Weapon_GetSlot( GEAR_SLOT_RIFLE );
-				}
-				else if ( bPickupIsSecondary )
-				{
-					pPlayerWeapon = pPlayer->Weapon_GetSlot( GEAR_SLOT_PISTOL );
-				}
-				else if ( bPickupIsTaser )
-				{
-					pPlayerWeapon = pPlayer->Weapon_OwnsThisType( "weapon_taser" );
-				}
-
-				// allow exchanging tablets
-				if ( !pPlayerWeapon && pWeapon->GetCSWeaponID() == WEAPON_TABLET )
-				{
-					pPlayerWeapon = pPlayer->Weapon_OwnsThisType( "weapon_tablet" );
-				}
-
-				// allow exchanging knives and melee weapons
-				if ( !pPlayerWeapon && (pWeapon->GetCSWeaponID() == WEAPON_KNIFE || pWeapon->GetCSWeaponID() == WEAPON_MELEE) )
-				{
-					pPlayerWeapon = pPlayer->Weapon_OwnsThisType( "weapon_knife" );
-					if ( !pPlayerWeapon )
-					{
-						pPlayerWeapon = pPlayer->Weapon_OwnsThisType( "weapon_melee" );
-					}
-				}
-
-				// extract ammo from dropped breach charges
-				if ( pWeapon->IsA( WEAPON_BREACHCHARGE ) )
-				{
-					CBreachCharge* pDroppedCharge = dynamic_cast<CBreachCharge*>(pWeapon);
-					for ( int i = 0; i < MAX_WEAPONS; i++ )
-					{
-						CBreachCharge* pCarriedCharge = dynamic_cast<CBreachCharge*>(m_hMyWeapons[i].Get());
-						if ( pCarriedCharge )
-						{
-							bDoDropAndTouch = false;
-							if ( pCarriedCharge->ExtractAmmoFromOther( pDroppedCharge ) && !ShouldPickupItemSilently( this ) )
-							{
-								EmitSound( "Player.PickupWeapon" );
-							}
-							break;
-						}
-					}
-				}
-				else if ( pPlayer && sv_extract_ammo_from_dropped_weapons.GetBool() && pWeapon->GetWeaponType() != WEAPONTYPE_STACKABLEITEM && pWeapon->GetWeaponType() != WEAPONTYPE_GRENADE )
-				{
-					// Determine if player can extract ammo?
-					CWeaponCSBase *pMatchingOwnedWeapon = NULL;
-					switch ( pWeapon->GetGearSlot() )
-					{
-					case GEAR_SLOT_RIFLE:
-						pMatchingOwnedWeapon = dynamic_cast< CWeaponCSBase* >( pPlayer->Weapon_GetSlot( GEAR_SLOT_RIFLE ) );
-						break;
-					case GEAR_SLOT_PISTOL:
-						pMatchingOwnedWeapon = dynamic_cast< CWeaponCSBase* >( pPlayer->Weapon_GetSlot( GEAR_SLOT_PISTOL ) );
-						break;
-					}
-
-					if ( pMatchingOwnedWeapon && pWeapon->UsesPrimaryAmmo() && pMatchingOwnedWeapon->GetCSWeaponID() == pWeapon->GetCSWeaponID() && pMatchingOwnedWeapon->GetItemDefinitionIndex() == pWeapon->GetItemDefinitionIndex() )
-					{
-						bool bTookAmmo = false;
-
-						int nCurrentReserve = pMatchingOwnedWeapon->GetReserveAmmoCount( AMMO_POSITION_PRIMARY );
-						int nHaveSpaceFor = pMatchingOwnedWeapon->GetReserveAmmoMax( AMMO_POSITION_PRIMARY ) - nCurrentReserve;
-						int nTargetReserve = pWeapon->GetReserveAmmoCount( AMMO_POSITION_PRIMARY );
-						
-						bool bWeaponHasAmmoAtStart = ( nTargetReserve + pWeapon->m_iClip1 > 0 );
-						bool bOwnedWeaponCouldGetMoreAmmo = ( nHaveSpaceFor > 0 );
-
-						int nToTake = MIN( nHaveSpaceFor, nTargetReserve );
-
-						if ( nToTake )
-						{
-							// first take reserve ammo
-							pWeapon->SetReserveAmmoCount( AMMO_POSITION_PRIMARY, nTargetReserve - nToTake );
-							pMatchingOwnedWeapon->SetReserveAmmoCount( AMMO_POSITION_PRIMARY, nCurrentReserve + nToTake );
-							bTookAmmo = true;
-						}
-
-						nCurrentReserve = pMatchingOwnedWeapon->GetReserveAmmoCount( AMMO_POSITION_PRIMARY );
-						nHaveSpaceFor = pMatchingOwnedWeapon->GetReserveAmmoMax( AMMO_POSITION_PRIMARY ) - nCurrentReserve;
-						int nTargetClip = pWeapon->m_iClip1;
-
-						nToTake = MIN( nHaveSpaceFor, nTargetClip );
-
-						if ( nToTake )
-						{
-							// then take clip ammo
-							pWeapon->m_iClip1 -= nToTake;
-							pMatchingOwnedWeapon->SetReserveAmmoCount( AMMO_POSITION_PRIMARY, nCurrentReserve + nToTake );
-							bTookAmmo = true;
-						}
-
-						bool bPlayWeaponPickupAndToss = bTookAmmo || !bOwnedWeaponCouldGetMoreAmmo || !bWeaponHasAmmoAtStart;
-						if ( bPlayWeaponPickupAndToss )
-						{
-							// move the weapon onto the player
-							Vector vecNewPos = pPlayer->WorldSpaceCenter();
-							pWeapon->Teleport( &vecNewPos, NULL, NULL );
-
-							// nudge the other weapon
-							if ( pWeapon->VPhysicsGetObject() )
-							{
-								Vector vecVelToAdd = Vector( RandomFloat( -10, 10 ), RandomFloat( -10, 10 ), 0 );
-								pWeapon->VPhysicsGetObject()->AddVelocity( &vecVelToAdd, NULL );
-							}
-
-							EmitSound( "Player.PickupWeapon" );
-							bDoDropAndTouch = false;
-
-							if ( bTookAmmo )
-								ClientPrint( pPlayer, HUD_PRINTCENTER, "#SFUI_AmmoExtracted" );
-							else if ( !bOwnedWeaponCouldGetMoreAmmo )
-								ClientPrint( pPlayer, HUD_PRINTCENTER, "#SFUI_AmmoExtract_OwnFull" );
-							else if ( !bWeaponHasAmmoAtStart )
-								ClientPrint( pPlayer, HUD_PRINTCENTER, "#SFUI_AmmoExtract_Empty" );
-							else // unexpected
-								ClientPrint( pPlayer, HUD_PRINTCENTER, "#SFUI_AmmoExtract_Fail" );
-						}
-					}
-				}
-
-				if ( pPlayer && pWeapon->GetWeaponType() == WEAPONTYPE_GRENADE )
-				{
-
-					CBaseCombatWeapon *pHeldWeapon = pPlayer->Weapon_OwnsThisType( pWeapon->GetClassname() );
-
-					if ( pHeldWeapon )
-					{
-						// dropped grenades can only have 1 ammo. Give us one.
-						pPlayer->GiveAmmo( 1, pWeapon->GetPrimaryAmmoType() );
-
-						// destroy the donor
-						UTIL_Remove( pWeapon );
-
-						return;
-					}
-
-				}
-
-				// if the player has a weapon in the slot that occupies the weapon that they'd like to pick up
-				// AND they are able to drop it, pick up the new weapon
-				// OR if they don't have a weapon in that slot, go ahead and pick up the new weapon
-				if ( bDoDropAndTouch )
-				{
-					if ( ( pPlayerWeapon && pPlayer->HandleDropWeapon( pPlayerWeapon, true ) ) || !pPlayerWeapon )
-					{
-						// Since we are force-touching the weapon in "+use" flow we may need to clear the next touch
-						// if it was done via "+use" override
-						float flNextOwnerTouchTimeSaved;
-						bool bUseCanOverrideNextOwnerTouchTimeSaved;
-						pWeapon->GetNextOwnerTouchTime( flNextOwnerTouchTimeSaved, bUseCanOverrideNextOwnerTouchTimeSaved );
-						if ( bUseCanOverrideNextOwnerTouchTimeSaved )
-						{
-							pWeapon->SetNextOwnerTouchTime( 0.0f, false );
-						}
-
-						// Now do the touch
-						pWeapon->Touch( this );
-
-						// Now restore the previous weapon state in case the touch didn't go through weapon grant
-						if ( bUseCanOverrideNextOwnerTouchTimeSaved )
-						{
-							pWeapon->SetNextOwnerTouchTime( flNextOwnerTouchTimeSaved, bUseCanOverrideNextOwnerTouchTimeSaved );
-						}
-
-						if ( pActiveWeapon && pWeapon && CSGameRules() && CSGameRules()->IsPlayingSurvival() )
-						{
-							// when playing survival, the assumption is that when you exchange a weapon for one on the ground,
-							// AND specifically the weapon you dropped was active, you should end up holding the weapon you just picked up.
-							if ( pPlayerWeapon == pActiveWeapon )
-							{
-								Weapon_Switch( pWeapon );
-							}
-							else if ( pActiveWeapon && pActiveWeapon == pPlayer->Weapon_OwnsThisType( "weapon_fists" ) )
-							{
-								// always switch from fists
-								Weapon_Switch( pWeapon );
-							}
-						}
-					}
-				}
-			}
-		}
-		else if ( pPlayer && bOpenBuyWithUse && pPlayer->IsInBuyZone() && pPlayer->CanPlayerBuy( false ) && !CSGameRules()->IsPlayingGunGame() )
-		{
-			bool bItemIsNullOrWeapon = true;
-
-			if ( pUseEntity )
-			{
-				bItemIsNullOrWeapon = ( pWeapon != 0 );
-			}
-
-			if ( bItemIsNullOrWeapon )
-			{
-				engine->ClientCommand( edict(), "buymenu\n" );
-				return;
-			}
-		}
-		else if( !pUseEntity && pPlayer && pPlayer->HasC4() && pPlayer->GetActiveCSWeapon() )
-		{
-			if( pPlayer->m_bInBombZone && !( pPlayer->GetActiveCSWeapon()->IsA( WEAPON_C4 ) ) )
-			{
-				// we're in a bomb zone with C4, but it's not equipped.  Equip it.
-				CWeaponCSBase	*pC4Weapon = NULL;
-
-				//Search for the c4 weapon to use
-				for ( int i = 0; i < pPlayer->WeaponCount(); i++ )
-				{
-					CBaseCombatWeapon* pWeaponBase = pPlayer->GetWeapon(i);
-					CWeaponCSBase* pCheckC4Weapon = dynamic_cast< CWeaponCSBase* > ( pWeaponBase );
-
-					if ( pCheckC4Weapon == NULL )
-					{
-						continue;
-					}
-
-
-					if ( !pCheckC4Weapon->IsA( WEAPON_C4 ) )
-					{
-						continue;
-					}
-
-					// Must be eligible for switching to.
-					if ( !pPlayer->Weapon_CanSwitchTo( pCheckC4Weapon ) )
-					{
-						continue;
-					}
-
-					pC4Weapon = pCheckC4Weapon;
-				}
-
-				if ( pC4Weapon != NULL )
-				{
-					//pPlayer->SetLastWeaponBeforeAutoSwitchToC4( pPlayer->GetActiveCSWeapon() );
-					pPlayer->Weapon_Switch(pC4Weapon);
-
-					static_cast<CC4*>(pC4Weapon)->m_bIsPlantingViaUse = true;
-				}
-			}
-			else if( pPlayer->GetActiveCSWeapon()->IsA( WEAPON_C4 ) )
-			{
-				static_cast<CC4*>(pPlayer->GetActiveWeapon())->m_bIsPlantingViaUse = true;
-			}
-		}
-		else if ( pUseEntity && pUseEntity->IsPlayer() )
-		{
-			// Bots can give their C4 to the requesting human.
-
-			CCSPlayer* pBot = ToCSPlayer( pUseEntity );
-			CCSPlayer* pCSPlayer = ToCSPlayer( pPlayer );
-
-			if ( pPlayer && pBot && pBot->IsBot() && !pBot->IsOtherEnemy( pPlayer ) )
-			{
-				if ( pPlayer->IsAlive() && pBot->HasC4() )
-				{
-					//distance check is implicit in +use, but check it anyway
-					if ( ( pBot->WorldSpaceCenter() - pPlayer->WorldSpaceCenter() ).Length() < 200 )
-					{
-						CBaseCombatWeapon *pC4 = pBot->Weapon_OwnsThisType( "weapon_c4" );
-						if ( pC4 )
-						{
-							pBot->SetBombDroppedTime( gpGlobals->curtime );
-							pBot->CSWeaponDrop( pC4, WorldSpaceCenter(), false );
-							pBot->Radio( "Radio.YouTakeThePoint", "#Cstrike_TitlesTXT_Game_afk_bomb_drop" );
-						}
-					}
-				}	
-				else if ( pCSPlayer && pCSPlayer->IsPlayerGhost() && pCSPlayer->TakeControlOfBot( dynamic_cast<CCSBot*>(pBot) ) )
-				{
-					// take over the bot
-					pCSPlayer->EmitSound( "Player.BecomeGhost" );
-				}
-			}
-
-		}
+		pUseEntity = FindUseEntity();
 	}
 
-#endif
-
+	// Found an object
 	if ( pUseEntity )
 	{
+
 		//!!!UNDONE: traceline here to prevent +USEing buttons through walls			
 
 		int caps = pUseEntity->ObjectCaps();
@@ -2185,106 +1357,30 @@ void CBasePlayer::PlayerUse ( void )
 			if ( pUseEntity->ObjectCaps() & FCAP_ONOFF_USE )
 			{
 				pUseEntity->AcceptInput( "Use", this, this, emptyVariant, USE_ON );
+				OnUseEntity( pUseEntity, USE_ON );
 			}
 			else
 			{
 				pUseEntity->AcceptInput( "Use", this, this, emptyVariant, USE_TOGGLE );
+				OnUseEntity( pUseEntity, USE_TOGGLE );
 			}
 		}
 		// UNDONE: Send different USE codes for ON/OFF.  Cache last ONOFF_USE object to send 'off' if you turn away
 		else if ( (m_afButtonReleased & IN_USE) && (pUseEntity->ObjectCaps() & FCAP_ONOFF_USE) )	// BUGBUG This is an "off" use
 		{
 			pUseEntity->AcceptInput( "Use", this, this, emptyVariant, USE_OFF );
+			OnUseEntity( pUseEntity, USE_OFF );
+		}
+		else if ( pUseEntity->m_hScriptUseTarget )
+		{
+			pUseEntity->AcceptInput( "Use", this, this, emptyVariant, USE_OFF );
+			OnUseEntity( pUseEntity, USE_ON );
 		}
 	}
-#if !defined( CSTRIKE15 )
 	else if ( m_afButtonPressed & IN_USE )
 	{
-		// [sbodenbender] buymenu is mapped to use; bring up buy if nothing to use
-		engine->ClientCommand(edict(),"buymenu\n");
-		//PlayUseDenySound();
+		PlayUseDenySound();
 	}
-#endif
-
-	CCSPlayer *pCSPlayer = ToCSPlayer( this );
-	if ( pCSPlayer && !pUseEntity && CSGameRules() && CSGameRules()->IsPlayingSurvival() )
-	{
-		// if the player +uses a breakable window, switch to a weapon that can break it
-
-		if ( ( gpGlobals->curtime - m_flTimeLastUsedWindow > 0.5f ) // ratelimit
-			&& ( pCSPlayer->m_iBlockingUseActionInProgress == k_CSPlayerBlockingUseAction_None ) )
-		{
-			m_flTimeLastUsedWindow = gpGlobals->curtime;
-
-			Vector forward;
-			EyeVectors( &forward );
-			Vector vecEye = EyePosition();
-
-			trace_t trCheckBreakable;
-			UTIL_TraceLine( vecEye, vecEye + (forward * 64.0f), MASK_SOLID, this, COLLISION_GROUP_NONE, &trCheckBreakable );
-
-			if ( trCheckBreakable.DidHit() && trCheckBreakable.m_pEnt )
-			{
-				CBreakableProp *pBreakable = dynamic_cast<CBreakableProp*>(trCheckBreakable.m_pEnt);
-				if ( pBreakable && pBreakable->GetHealth() > 0 )
-				{
-					CStudioHdr *pStudioHdr = pBreakable->GetModelPtr();
-					if ( pStudioHdr && V_stristr( pStudioHdr->name(), "window" ) )
-					{
-						bool bSwitched = false;
-						CBaseCombatWeapon* pKnife = Weapon_OwnsThisType( "weapon_knife" );
-						if ( pKnife )
-						{
-							bSwitched = Weapon_Switch( pKnife );
-						}
-
-						if ( !bSwitched )
-						{
-							CBaseCombatWeapon* pMelee = Weapon_OwnsThisType( "weapon_melee" );
-							if ( pMelee )
-							{
-								bSwitched = Weapon_Switch( pMelee );
-							}
-						}
-
-						if ( !bSwitched )
-						{
-							CBaseCombatWeapon* pFists = Weapon_OwnsThisType( "weapon_fists" );
-							if ( pFists )
-							{
-								bSwitched = Weapon_Switch( pFists );
-							}
-						}
-					}
-				}
-			}
-		}
-		else
-		{
-			if ( ( pCSPlayer->m_hCarriedHostage != NULL ) &&
-				( pCSPlayer->m_iBlockingUseActionInProgress == k_CSPlayerBlockingUseAction_None ||
-				  pCSPlayer->m_iBlockingUseActionInProgress == k_CSPlayerBlockingUseAction_HostageDropping ) )
-			{
-				// maybe we want to drop our hostage?
-				pCSPlayer->AttemptToDropCarriedHostage( gpGlobals->curtime - m_flTimeStartedHoldingUse );
-			}
-			else if ( pCSPlayer->HasHeavyAssaultSuit() &&
-				( pCSPlayer->m_iBlockingUseActionInProgress == k_CSPlayerBlockingUseAction_None ||
-				  pCSPlayer->m_iBlockingUseActionInProgress == k_CSPlayerBlockingUseAction_TakingOffHeavyArmor ) )
-			{
-				// maybe we want to drop our heavy armor?
-				pCSPlayer->AttemptToDropHeavyArmor( gpGlobals->curtime - m_flTimeStartedHoldingUse );
-			}
-			else if ( pCSPlayer->m_bIsSpawnRappelling &&
-				(pCSPlayer->m_iBlockingUseActionInProgress == k_CSPlayerBlockingUseAction_None ||
-					pCSPlayer->m_iBlockingUseActionInProgress == k_CSPlayerBlockingUseAction_CancelingSpawnRappelling) )
-			{
-				// maybe we want to drop off the spawn rappelling rope early?
-				pCSPlayer->AttemptToStopSpawnRappelling( gpGlobals->curtime - m_flTimeStartedHoldingUse );
-			}
-		}
-	}
-
 #endif
 }
 
@@ -2303,7 +1399,7 @@ void CBasePlayer::ViewPunch( const QAngle &angleOffset )
 	if ( IsInAVehicle() )
 		return;
 
-	m_Local.m_viewPunchAngle += angleOffset;
+	m_Local.m_vecPunchAngleVel += angleOffset * 20;
 }
 
 //-----------------------------------------------------------------------------
@@ -2314,11 +1410,12 @@ void CBasePlayer::ViewPunchReset( float tolerance )
 	if ( tolerance != 0 )
 	{
 		tolerance *= tolerance;	// square
-		float check = m_Local.m_viewPunchAngle->LengthSqr();
+		float check = m_Local.m_vecPunchAngleVel->LengthSqr() + m_Local.m_vecPunchAngle->LengthSqr();
 		if ( check > tolerance )
 			return;
 	}
-	m_Local.m_viewPunchAngle = vec3_angle;
+	m_Local.m_vecPunchAngle = vec3_angle;
+	m_Local.m_vecPunchAngleVel = vec3_angle;
 }
 
 #if defined( CLIENT_DLL )
@@ -2338,19 +1435,6 @@ void CBasePlayer::SmoothViewOnStairs( Vector& eyeOrigin )
 	CBaseEntity *pGroundEntity = GetGroundEntity();
 	float flCurrentPlayerZ = GetLocalOrigin().z;
 	float flCurrentPlayerViewOffsetZ = GetViewOffset().z;
-
-#if defined( CLIENT_DLL )
-	{
-		matrix3x4_t matOriginDisontinuity;
-		if( GetOriginInterpolator().GetDiscontinuityTransform( GetEffectiveInterpolationCurTime( gpGlobals->curtime ), matOriginDisontinuity ) )
-		{
-			//if the origin has a discontinuity, assume that m_flOldPlayerZ is in the new space. Therefore, we need to transform the local origin into the new space for comparisons
-			Vector vCurrentSpaceLocalOrigin;
-			VectorITransform( GetLocalOrigin(), matOriginDisontinuity, vCurrentSpaceLocalOrigin ); //inverse transform because the matrix goes from new space to old space
-			flCurrentPlayerZ = vCurrentSpaceLocalOrigin.z;
-		}
-	}
-#endif
 
 	// Smooth out stair step ups
 	// NOTE: Don't want to do this when the ground entity is moving the player
@@ -2414,6 +1498,7 @@ static bool IsWaterContents( int contents )
 
 void CBasePlayer::ResetObserverMode()
 {
+
 	m_hObserverTarget.Set( 0 );
 	m_iObserverMode = (int)OBS_MODE_NONE;
 
@@ -2421,15 +1506,6 @@ void CBasePlayer::ResetObserverMode()
 	m_iObserverLastMode = OBS_MODE_ROAMING;
 	m_bForcedObserverMode = false;
 	m_afPhysicsFlags &= ~PFLAG_OBSERVER;
-	m_bIsSpecLerping = false;
-	m_vecSpecLerpIdealPos = Vector( 0, 0, 0 );
-	m_angSpecLerpIdealAng = QAngle( 0, 0, 0 );
-	m_vecSpecLerpOldPos = Vector( 0, 0, 0 );
-	m_angSpecLerpOldAng = QAngle( 0, 0, 0 );
-	m_flSpecLerpEndTime = 0.0f;
-	m_flSpecLerpTime = 1.0f;
-#else
-	UpdateVisibility();
 #endif
 }
 
@@ -2525,13 +1601,13 @@ void CBasePlayer::CalcPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& f
 	if ( IsHeadTrackingEnabled() )
 	{
 		VectorCopy( EyePosition() + GetEyeOffset(), eyeOrigin );
+		VectorCopy( EyeAngles() + GetEyeAngleOffset(), eyeAngles );
 	}
 	else
 	{
 		VectorCopy( EyePosition(), eyeOrigin );
+		VectorCopy( EyeAngles(), eyeAngles );
 	}
-	
-	VectorCopy( EyeAngles(), eyeAngles );
 
 #if defined( CLIENT_DLL )
 	if ( !prediction->InPrediction() )
@@ -2540,20 +1616,24 @@ void CBasePlayer::CalcPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& f
 		SmoothViewOnStairs( eyeOrigin );
 	}
 
+#if defined( CLIENT_DLL )
+	for ( int i = 0; i < MAX_VIEWMODELS; i++ )
+	{
+		CBaseViewModel *vm = GetViewModel( i );
+		if ( !vm )
+			continue;
+
+		vm->ModifyPlayerView( eyeOrigin, eyeAngles, fov );
+	}
+#endif
+
 	// Snack off the origin before bob + water offset are applied
 	Vector vecBaseEyePosition = eyeOrigin;
-	QAngle baseEyeAngles = eyeAngles;
 
-	CalcViewBob( eyeOrigin );
 	CalcViewRoll( eyeAngles );
 
-	CalcAddViewmodelCameraAnimation( eyeOrigin, eyeAngles );
-
-	// Apply punch angles
-	VectorAdd( eyeAngles, m_Local.m_viewPunchAngle, eyeAngles );
-
-	// TODO[pmf]: apply a scaling factor to this
-	VectorAdd( eyeAngles, GetAimPunchAngle() * view_recoil_tracking.GetFloat(), eyeAngles );
+	// Apply punch angle
+	VectorAdd( eyeAngles, m_Local.m_vecPunchAngle, eyeAngles );
 
 #if defined( CLIENT_DLL )
 	if ( !prediction->InPrediction() )
@@ -2561,8 +1641,6 @@ void CBasePlayer::CalcPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& f
 		// Shake it up baby!
 		GetViewEffects()->CalcShake();
 		GetViewEffects()->ApplyShake( eyeOrigin, eyeAngles, 1.0 );
-
-		// Tilting handled in CInput::AdjustAngles
 	}
 #endif
 
@@ -2572,6 +1650,7 @@ void CBasePlayer::CalcPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& f
 	GetPredictionErrorSmoothingVector( vSmoothOffset );
 	eyeOrigin += vSmoothOffset;
 	m_flObserverChaseDistance = 0.0;
+
 #endif
 
 	// calc current FOV
@@ -2600,6 +1679,7 @@ void CBasePlayer::CalcVehicleView(
 	// TrackIR
 	if ( IsHeadTrackingEnabled() )
 	{
+		eyeAngles += GetEyeAngleOffset();
 		eyeOrigin += GetEyeOffset();
 	}
 	// TrackIR 
@@ -2617,10 +1697,8 @@ void CBasePlayer::CalcVehicleView(
 
 	CalcViewRoll( eyeAngles );
 
-	CalcAddViewmodelCameraAnimation( eyeOrigin, eyeAngles );
-
 	// Apply punch angle
-	VectorAdd( eyeAngles, m_Local.m_viewPunchAngle, eyeAngles );
+	VectorAdd( eyeAngles, m_Local.m_vecPunchAngle, eyeAngles );
 
 #if defined( CLIENT_DLL )
 	if ( !prediction->InPrediction() )
@@ -2631,12 +1709,6 @@ void CBasePlayer::CalcVehicleView(
 	}
 #endif
 
-#if defined( CLIENT_DLL )
-	// Apply a smoothing offset to smooth out prediction errors.
-	Vector vSmoothOffset;
-	GetPredictionErrorSmoothingVector( vSmoothOffset );
-	eyeOrigin += vSmoothOffset;
-#endif
 }
 
 
@@ -2662,7 +1734,6 @@ void CBasePlayer::CalcObserverView( Vector& eyeOrigin, QAngle& eyeAngles, float&
 		case OBS_MODE_FREEZECAM	:	CalcFreezeCamView( eyeOrigin, eyeAngles, fov  );
 									break;
 	}
-
 #else
 	// on server just copy target postions, final view positions will be calculated on client
 	VectorCopy( EyePosition(), eyeOrigin );
@@ -2710,33 +1781,6 @@ float CBasePlayer::CalcRoll (const QAngle& angles, const Vector& velocity, float
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Allow the viewmodel to layer in artist-authored additive camera animation (to make some first-person anims 'punchier')
-//-----------------------------------------------------------------------------
-#define CAM_DRIVER_RETURN_TO_NORMAL 0.25f
-#define CAM_DRIVER_RETURN_TO_NORMAL_GAIN 0.8f
-void CBasePlayer::CalcAddViewmodelCameraAnimation( Vector& eyeOrigin, QAngle& eyeAngles )
-{
-#ifdef CLIENT_DLL
-	CBaseViewModel *vm = GetViewModel();
-	if ( vm && vm->GetModelPtr() )
-	{
-		float flTimeDelta = clamp( (gpGlobals->curtime - vm->m_flCamDriverAppliedTime), 0, CAM_DRIVER_RETURN_TO_NORMAL);
-		if ( flTimeDelta < CAM_DRIVER_RETURN_TO_NORMAL )
-		{
-			vm->m_flCamDriverWeight = clamp( Gain( RemapValClamped( flTimeDelta, 0.0f, CAM_DRIVER_RETURN_TO_NORMAL, 1.0f, 0.0f ), CAM_DRIVER_RETURN_TO_NORMAL_GAIN ), 0, 1 );
-
-			//eyeOrigin += (vm->m_vecCamDriverLastPos * vm->m_flCamDriverWeight);
-			eyeAngles += (vm->m_angCamDriverLastAng * vm->m_flCamDriverWeight);
-		}
-		else
-		{
-			vm->m_flCamDriverWeight = 0;
-		}
-	}
-#endif
-}
-
-//-----------------------------------------------------------------------------
 // Purpose: Determine view roll, including data kick
 //-----------------------------------------------------------------------------
 void CBasePlayer::CalcViewRoll( QAngle& eyeAngles )
@@ -2746,88 +1790,6 @@ void CBasePlayer::CalcViewRoll( QAngle& eyeAngles )
 
 	float side = CalcRoll( GetAbsAngles(), GetAbsVelocity(), sv_rollangle.GetFloat(), sv_rollspeed.GetFloat() );
 	eyeAngles[ROLL] += side;
-}
-
-#if defined( CSTRIKE15 )
-#if defined( CLIENT_DLL )
-extern ConVar cl_use_new_headbob;
-//ConVar cl_headbob_freq( "cl_headbob_freq", "12", FCVAR_CLIENTDLL );
-//ConVar cl_headbob_amp("cl_headbob_amp", "1.5", FCVAR_CLIENTDLL );
-ConVar cl_headbob_land_dip_amt("cl_headbob_land_dip_amt", "4", FCVAR_CLIENTDLL );
-#endif 
-#endif
-
-void CBasePlayer::CalcViewBob( Vector& eyeOrigin )
-{
-#if defined( CSTRIKE15 )
-#if defined( CLIENT_DLL )
-		if ( cl_use_new_headbob.GetBool() == false )
-			return;
-		
-		Vector vecBaseEyePosition = eyeOrigin;
-		
-		// if we just landed, dip the player's view
-		float flOldFallVel = m_Local.m_flOldFallVelocity;
-		float flFallVel = m_Local.m_flFallVelocity;
-		//Msg("Fall Velocity: %f\n", flFallVel );
-
-		if ( flFallVel <= 0.1f && flOldFallVel > 10.0f && flOldFallVel <= PLAYER_FATAL_FALL_SPEED && m_Local.m_bInLanding == false )
-		{
-			m_Local.m_bInLanding = true;
-			m_Local.m_flLandingTime = gpGlobals->curtime;
-		}
-
-		// don't bob the view right now
-		/*
-		const float flMaxSpeed = sv_maxspeed.GetFloat();
-		float flSpeedFactor;
-		*/
-
-		if ( m_Local.m_bInLanding == true )
-		{
-			float landseconds = MAX(gpGlobals->curtime - m_Local.m_flLandingTime, 0.0f);
-			float landFraction = SimpleSpline( landseconds / 0.25f );
-			clamp( landFraction, 0.0f, 1.0f );
-
-			float flDipAmount = (1 / flOldFallVel) * 0.1f;
-
-			int dipHighOffset = 64;
-			int dipLowOffset = dipHighOffset - cl_headbob_land_dip_amt.GetInt();
-			Vector temp = GetViewOffset();
-			temp.z = ( ( dipLowOffset - flDipAmount ) * landFraction ) +
-				( dipHighOffset * ( 1 - landFraction ) );
-
-			if ( temp.z > dipHighOffset )
-			{
-				temp.z = dipHighOffset;
-				m_Local.m_bInLanding = false;
-			}
-			eyeOrigin.z -= ( dipHighOffset - temp.z );
-			//SetViewOffset( temp );
-		}
-		else
-		{
-			// don't bob the view right now
-			/*
-			flSpeedFactor = GetAbsVelocity().Length() / flMaxSpeed; 
-			clamp( flSpeedFactor, 0.0f, 1.0f );
-			eyeOrigin.z += flSpeedFactor * (sin(gpGlobals->curtime * cl_headbob_freq.GetFloat() ) * cl_headbob_amp.GetFloat());
-			*/
-		}
-
-		// stop when our eyes get back to default
-		if ( m_Local.m_bInLanding == true && ( (eyeOrigin.z - 0.001f) >= vecBaseEyePosition.z )  )
-		{
-			m_Local.m_bInLanding = false;
-		}
-
-		if ( m_Local.m_bInLanding == false  )
-		{	
-			// Set the old velocity to the new velocity, we check next frame to see if we hit the ground
-			m_Local.m_flOldFallVelocity = m_Local.m_flFallVelocity;
-		}
-#endif
-#endif
 }
 
 void CBasePlayer::DoMuzzleFlash()
@@ -2869,6 +1831,15 @@ float CBasePlayer::GetFOVDistanceAdjustFactor()
 //-----------------------------------------------------------------------------
 void CBasePlayer::MakeTracer( const Vector &vecTracerSrc, const trace_t &tr, int iTracerType )
 {
+	// TERROR: tracer comes from the use ent (minigun) instead!
+	if ( m_hUseEntity != NULL )
+	{
+#ifndef GAME_DLL
+		UTIL_Tracer( vecTracerSrc, tr.endpos, m_hUseEntity->entindex(), TRACER_DONT_USE_ATTACHMENT, 0.0f, true, NULL );
+#endif
+		return;
+	}
+
 	if ( GetActiveWeapon() )
 	{
 		GetActiveWeapon()->MakeTracer( vecTracerSrc, tr, iTracerType );
@@ -2881,6 +1852,8 @@ void CBasePlayer::MakeTracer( const Vector &vecTracerSrc, const trace_t &tr, int
 
 void CBasePlayer::SharedSpawn()
 {
+	VPROF( "CBasePlayer::SharedSpawn" );
+
 	SetMoveType( MOVETYPE_WALK );
 	SetSolid( SOLID_BBOX );
 	AddSolidFlags( FSOLID_NOT_STANDABLE );
@@ -2900,12 +1873,9 @@ void CBasePlayer::SharedSpawn()
 	m_flMaxspeed		= 0.0f;
 
 	MDLCACHE_CRITICAL_SECTION();
-	int iIdleSequence = SelectWeightedSequence( ACT_IDLE );
-	if( iIdleSequence < 0 )
-	{
-		iIdleSequence = 0;
-	}
-	SetSequence( iIdleSequence );
+#ifndef TERROR
+	SetSequence( SelectWeightedSequence( ACT_IDLE ) );
+#endif
 
 	if ( GetFlags() & FL_DUCKING ) 
 		SetCollisionBounds( VEC_DUCK_HULL_MIN, VEC_DUCK_HULL_MAX );
@@ -2916,11 +1886,6 @@ void CBasePlayer::SharedSpawn()
 	m_Local.m_flFallVelocity = 0;
 
 	SetBloodColor( BLOOD_COLOR_RED );
-
-	m_hUseEntity = NULL;
-
-	m_flDuckAmount = 0;
-	m_flDuckSpeed = CS_PLAYER_DUCK_SPEED_IDEAL;
 }
 
 
@@ -3040,6 +2005,12 @@ bool CBasePlayer::SetFOV( CBaseEntity *pRequester, int FOV, float zoomRate, int 
 	return true;
 }
 
+//--------------------------------------------------------------------------------------------------------
+void CBasePlayer::PlayWadeSound( void )
+{
+	EmitSound( "Player.Wade" );
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -3059,17 +2030,14 @@ void CBasePlayer::UpdateUnderwaterState( void )
 		SetPlayerUnderwater( false );
 	}
 
-	if ( GetWaterLevel() == WL_NotInWater )
+	if ( GetWaterLevel() == 0 )
 	{
 		if ( GetFlags() & FL_INWATER )
 		{
 #ifndef CLIENT_DLL
 			if ( m_iHealth > 0 && IsAlive() )
 			{
-				if ( GetAbsVelocity().Length() >= 135 )
-				{
-					EmitSound( "Player.Wade" );
-				}				
+				PlayWadeSound();
 			}
 #endif
 			RemoveFlag( FL_INWATER );
@@ -3081,10 +2049,7 @@ void CBasePlayer::UpdateUnderwaterState( void )
 		// player enter water sound
 		if (GetWaterType() == CONTENTS_WATER)
 		{
-			if ( GetAbsVelocity().Length() >= 135 )
-			{
-				EmitSound( "Player.Wade" );
-			}	
+			PlayWadeSound();
 		}
 #endif
 
@@ -3122,6 +2087,34 @@ const Vector &CBasePlayer::GetPreviouslyPredictedOrigin() const
 	return m_vecPreviouslyPredictedOrigin;
 }
 
+fogparams_t::fogparams_t()
+{
+	color32 black;
+	black.r = black.g = black.b = black.a = 0;
+
+	// We must use SetDirect() to avoid CNetworkVars doing a comparison, which would
+	// annoy Valgrind because it'd be doing a conditional based on an uninitialized value.
+	dirPrimary.SetDirect( Vector( 1, 0, 0 ) );
+	colorPrimary.SetDirect( black );
+	colorSecondary.SetDirect( black );
+	colorPrimaryLerpTo.SetDirect( black );
+	colorSecondaryLerpTo.SetDirect( black );
+	start.SetDirect( 0 );
+	end.SetDirect( 0 );
+	farz.SetDirect( 0 );
+	maxdensity.SetDirect( 0 );
+	skyboxFogFactor.SetDirect( 0 );
+	skyboxFogFactorLerpTo.SetDirect( 0 );
+	startLerpTo.SetDirect( 0 );
+	endLerpTo.SetDirect( 0 );
+	maxdensityLerpTo.SetDirect( 0 );
+	lerptime.SetDirect( 0 );
+	duration.SetDirect( 0 );
+	enable.SetDirect( false );
+	blend.SetDirect( false );
+	HDRColorScale.SetDirect( 0 );
+}
+
 bool fogparams_t::operator !=( const fogparams_t& other ) const
 {
 	if ( this->enable != other.enable ||
@@ -3129,6 +2122,8 @@ bool fogparams_t::operator !=( const fogparams_t& other ) const
 		!VectorsAreEqual(this->dirPrimary, other.dirPrimary, 0.01f ) || 
 		this->colorPrimary.Get() != other.colorPrimary.Get() ||
 		this->colorSecondary.Get() != other.colorSecondary.Get() ||
+		this->skyboxFogFactor != other.skyboxFogFactor ||
+		this->skyboxFogFactorLerpTo != other.skyboxFogFactorLerpTo ||
 		this->start != other.start ||
 		this->end != other.end ||
 		this->farz != other.farz ||
@@ -3140,8 +2135,7 @@ bool fogparams_t::operator !=( const fogparams_t& other ) const
 		this->maxdensityLerpTo != other.maxdensityLerpTo ||
 		this->lerptime != other.lerptime ||
 		this->duration != other.duration ||
-		this->HDRColorScale != other.HDRColorScale ||
-		this->ZoomFogScale != other.ZoomFogScale)
+		this->HDRColorScale != other.HDRColorScale )
 		return true;
 
 	return false;
@@ -3168,8 +2162,6 @@ void CBasePlayer::AddSplitScreenPlayer( CBasePlayer *pOther )
 	{
 		m_hSplitScreenPlayers.AddToTail( h );
 	}
-
-	UpdateSplitScreenAndPictureInPicturePlayerList();
 }
 
 void CBasePlayer::RemoveSplitScreenPlayer( CBasePlayer *pOther )
@@ -3177,8 +2169,6 @@ void CBasePlayer::RemoveSplitScreenPlayer( CBasePlayer *pOther )
 	CHandle< CBasePlayer > h;
 	h = pOther;
 	m_hSplitScreenPlayers.FindAndRemove( h );
-
-	UpdateSplitScreenAndPictureInPicturePlayerList();
 }
 
 CUtlVector< CHandle< CBasePlayer > > &CBasePlayer::GetSplitScreenPlayers()
@@ -3186,60 +2176,24 @@ CUtlVector< CHandle< CBasePlayer > > &CBasePlayer::GetSplitScreenPlayers()
 	return m_hSplitScreenPlayers;
 }
 
-bool CBasePlayer::HasAttachedSplitScreenPlayers() const
+//-----------------------------------------------------------------------------
+// Purpose: Strips off IN_xxx flags from the player's input
+//-----------------------------------------------------------------------------
+void CBasePlayer::DisableButtons( int nButtons )
 {
-	return ( m_hSplitScreenPlayers.Count() > 0 );
-}
-
-void CBasePlayer::AddPictureInPicturePlayer( CBasePlayer *pOther )
-{
-	CHandle< CBasePlayer > h;
-	h = pOther;
-	if ( m_hPipPlayers.Find( h ) == m_hPipPlayers.InvalidIndex() )
-	{
-		m_hPipPlayers.AddToTail( h );
-	}
-
-	UpdateSplitScreenAndPictureInPicturePlayerList();
-}
-
-void CBasePlayer::RemovePictureInPicturePlayer( CBasePlayer *pOther )
-{
-	CHandle< CBasePlayer > h;
-	h = pOther;
-	m_hPipPlayers.FindAndRemove( h );
-
-	UpdateSplitScreenAndPictureInPicturePlayerList();
-}
-
-CUtlVector< CHandle< CBasePlayer > > &CBasePlayer::GetSplitScreenAndPictureInPicturePlayers()
-{
-	return m_hSplitScreenAndPipPlayers;
-}
-
-CUtlVector< CHandle< CBasePlayer > >& CBasePlayer::GetPictureInPicturePlayers( void )
-{
-	return m_hPipPlayers;
-}
-
-void CBasePlayer::UpdateSplitScreenAndPictureInPicturePlayerList()
-{
-	// Make m_hSplitScreenAndPipPlayers the union of m_hSplitScreenPlayers and m_hPipPlayers
-	m_hSplitScreenAndPipPlayers.RemoveAll();
-	m_hSplitScreenAndPipPlayers.AddVectorToTail( m_hSplitScreenPlayers );
-
-	for ( int i = 0; i < m_hPipPlayers.Count(); i++ )
-	{
-		CHandle< CBasePlayer > h = m_hPipPlayers[i];
-		if ( m_hSplitScreenAndPipPlayers.Find( h ) == m_hSplitScreenAndPipPlayers.InvalidIndex() )
-		{
-			m_hSplitScreenAndPipPlayers.AddToTail( h );
-		}
-	}
+	m_afButtonDisabled |= nButtons;
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Strips off IN_xxx flags from the player's input
+// Purpose: Re-enables stripped IN_xxx flags to the player's input
+//-----------------------------------------------------------------------------
+void CBasePlayer::EnableButtons( int nButtons )
+{
+	m_afButtonDisabled &= ~nButtons;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: adds IN_xxx flags to the player's input
 //-----------------------------------------------------------------------------
 void CBasePlayer::ForceButtons( int nButtons )
 {
@@ -3247,7 +2201,7 @@ void CBasePlayer::ForceButtons( int nButtons )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Re-enables stripped IN_xxx flags to the player's input
+// Purpose: stops adding IN_xxx flags to the player's input
 //-----------------------------------------------------------------------------
 void CBasePlayer::UnforceButtons( int nButtons )
 {
@@ -3259,760 +2213,10 @@ CBaseEntity* CBasePlayer::GetSoundscapeListener()
 	return this;
 }
 
-void CBasePlayer::SetUseEntity( CBaseEntity *pUseEntity ) 
-{ 
-	m_hUseEntity = pUseEntity; 
-}
-
-#if defined( PORTAL2 ) || !defined( CLIENT_DLL )
-
-bool CBasePlayer::ClearUseEntity()
-{
-	if ( m_hUseEntity != NULL )
-	{
-
-#if !defined( CLIENT_DLL )
-		if( !m_bDropEnabled )
-		{
-			return false;
-		}
-#endif
-
-		// Stop controlling the train/object
-		// TODO: Send HUD Update
-#if defined ( PORTAL2 )
-		CPlayerPickupController *pPickup = (CPlayerPickupController*)GetUseEntity();
-		Assert( pPickup );
-		if ( pPickup )
-		{
-			if ( pPickup->UsePickupController( this, this, USE_OFF, 0 ) )
-			{
-				m_hUseEntity = NULL;
-				return true;
-			}
-		}
-#else
-		GetUseEntity()->Use( this, this, USE_OFF, 0 );
-#endif // PORTAL2
-	}
-
-	return false;
-}
-
+extern ConVar sv_infinite_ammo;
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-bool CBasePlayer::CanPickupObject( CBaseEntity *pObject, float massLimit, float sizeLimit )
+bool CBasePlayer::WeaponHasInfiniteAmmo( CBaseCombatWeapon *pWeapon )
 {
-	// UNDONE: Make this virtual and move to HL2 player
-#if defined( HL2_DLL ) || defined( PORTAL2 )
-	//Must be valid
-	if ( pObject == NULL )
-		return false;
-
-	//Must move with physics
-	if ( pObject->GetMoveType() != MOVETYPE_VPHYSICS )
-		return false;
-
-	IPhysicsObject *pList[VPHYSICS_MAX_OBJECT_LIST_COUNT];
-	int count = pObject->VPhysicsGetObjectList( pList, ARRAYSIZE(pList) );
-
-	//Must have a physics object
-	if (!count)
-		return false;
-
-	float objectMass = 0;
-	bool checkEnable = false;
-	for ( int i = 0; i < count; i++ )
-	{
-		objectMass += pList[i]->GetMass();
-		if ( !pList[i]->IsMoveable() )
-		{
-			checkEnable = true;
-		}
-		if ( pList[i]->GetGameFlags() & FVPHYSICS_NO_PLAYER_PICKUP )
-			return false;
-		if ( pList[i]->IsHinged() )
-			return false;
-	}
-
-
-	//Msg( "Target mass: %f\n", pPhys->GetMass() );
-
-	//Must be under our threshold weight
-	if ( massLimit > 0 && objectMass > massLimit )
-		return false;
-
-	if ( checkEnable )
-	{
-		// Allow pickup of phys props that are motion enabled on player pickup
-		CPhysicsProp *pProp = dynamic_cast<CPhysicsProp*>(pObject);
-		CPhysBox *pBox = dynamic_cast<CPhysBox*>(pObject);
-		if ( !pProp && !pBox )
-			return false;
-
-#if !defined ( CLIENT_DLL )
-		if ( pProp && !(pProp->HasSpawnFlags( SF_PHYSPROP_ENABLE_ON_PHYSCANNON )) )
-			return false;
-
-		if ( pBox && !(pBox->HasSpawnFlags( SF_PHYSBOX_ENABLE_ON_PHYSCANNON )) )
-			return false;
-#endif 
-	}
-
-	if ( sizeLimit > 0 )
-	{
-		const Vector &size = pObject->CollisionProp()->OBBSize();
-		if ( size.x > sizeLimit || size.y > sizeLimit || size.z > sizeLimit )
-			return false;
-	}
-
-	return true;
-#else
-	return false;
-#endif
+	return sv_infinite_ammo.GetBool();
 }
-
-float CBasePlayer::GetHeldObjectMass( IPhysicsObject *pHeldObject )
-{
-	return 0;
-}
-
-#endif
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CBasePlayer::VPhysicsShadowUpdate( IPhysicsObject *pPhysics )
-{
-	if ( sv_turbophysics.GetBool() )
-		return;
-
-#if defined( DEBUG_MOTION_CONTROLLERS ) && defined( CLIENT_DLL ) 
-	GetVectors( NULL, &g_vShift, NULL );
-	g_vShift *= cl_shadowupdatespacing.GetFloat();
-#endif
-
-	Vector newPosition;
-
-	bool physicsUpdated = m_pPhysicsController->GetShadowPosition( &newPosition, NULL ) > 0 ? true : false;
-
-#if defined( GAME_DLL )
-	// UNDONE: If the player is penetrating, but the player's game collisions are not stuck, teleport the physics shadow to the game position
-	if ( pPhysics->GetGameFlags() & FVPHYSICS_PENETRATING )
-	{
-		CUtlVector<CBaseEntity *> list;
-		PhysGetListOfPenetratingEntities( this, list );
-		for ( int i = list.Count()-1; i >= 0; --i )
-		{
-			// filter out anything that isn't simulated by vphysics
-			// UNDONE: Filter out motion disabled objects?
-			if ( list[i]->GetMoveType() == MOVETYPE_VPHYSICS )
-			{
-				// I'm currently stuck inside a moving object, so allow vphysics to 
-				// apply velocity to the player in order to separate these objects
-				m_bTouchedPhysObject = true;
-			}
-
-			// if it's an NPC, tell them that the player is intersecting them
-			CAI_BaseNPC *pNPC = list[i]->MyNPCPointer();
-			if ( pNPC )
-			{
-				pNPC->PlayerPenetratingVPhysics();
-			}
-		}
-	}
-#endif
-
-	bool bCheckStuck = false;
-	if ( m_afPhysicsFlags & PFLAG_GAMEPHYSICS_ROTPUSH )
-	{
-		bCheckStuck = true;
-		m_afPhysicsFlags &= ~PFLAG_GAMEPHYSICS_ROTPUSH;
-	}
-	uint32 nContactState = m_pPhysicsController->GetContactState( FVPHYSICS_PUSH_PLAYER );
-	if ( (nContactState & PLAYER_CONTACT_PHYSICS) || (m_afPhysicsFlags & PFLAG_VPHYSICS_MOTIONCONTROLLER) )
-	{
-		m_bTouchedPhysObject = true;
-	}
-
-	if ( IsFollowingPhysics() )
-	{
-		m_bTouchedPhysObject = true;
-	}
-
-#if defined( CLIENT_DLL )
-	if( !cl_predict_motioncontrol.GetBool() )
-	{
-		m_bTouchedPhysObject = false;
-	}
-#endif
-
-
-	if ( GetMoveType() == MOVETYPE_NOCLIP || pl.deadflag )
-	{
-		m_oldOrigin = GetAbsOrigin();
-		return;
-	}
-
-#if defined( GAME_DLL )
-	if ( phys_timescale.GetFloat() == 0.0f )
-	{
-		physicsUpdated = false;
-	}
-#endif
-
-	if ( !physicsUpdated )
-		return;
-
-	IPhysicsObject *pPhysGround = GetGroundVPhysics();
-
-	Vector newVelocity;
-	pPhysics->GetPosition( &newPosition, 0 );
-	m_pPhysicsController->GetShadowVelocity( &newVelocity );
-	
-	// assume vphysics gave us back a position without penetration
-	Vector lastValidPosition = newPosition;
-
-	if ( physicsshadowupdate_render.GetBool() )
-	{
-#if defined( GAME_DLL )
-		NDebugOverlay::Box( GetAbsOrigin(), WorldAlignMins(), WorldAlignMaxs(), 255, 0, 0, 24, 15.0f );
-		NDebugOverlay::Box( newPosition, WorldAlignMins(), WorldAlignMaxs(), 0,0,255, 24, 15.0f);
-		//	NDebugOverlay::Box( newPosition, WorldAlignMins(), WorldAlignMaxs(), 0,0,255, 24, .01f);
-#else
-		NDebugOverlay::Box( GetAbsOrigin(), WorldAlignMins(), WorldAlignMaxs(), 255, 255, 0, 24, 15.0f );
-		NDebugOverlay::Box( newPosition, WorldAlignMins(), WorldAlignMaxs(), 0,255,255, 24, 15.0f);
-		//	NDebugOverlay::Box( newPosition, WorldAlignMins(), WorldAlignMaxs(), 0,255,255, 24, .01f);
-#endif
-	}
-
-	Vector tmp = GetAbsOrigin() - newPosition;
-	if ( !m_bTouchedPhysObject && !(GetFlags() & FL_ONGROUND) )
-	{
-		tmp.z *= 0.5f;	// don't care about z delta as much
-	}
-
-	float dist = tmp.LengthSqr();
-	float deltaV = (newVelocity - GetAbsVelocity()).LengthSqr();
-
-	float maxDistErrorSqr = VPHYS_MAX_DISTSQR;
-	float maxVelErrorSqr = VPHYS_MAX_VELSQR;
-	if ( IsRideablePhysics(pPhysGround) )
-	{
-		maxDistErrorSqr *= 0.25;
-		maxVelErrorSqr *= 0.25;
-	}
-
-	// player's physics was frozen, try moving to the game's simulated position if possible
-	if ( m_pPhysicsController->WasFrozen() )
-	{
-		m_bPhysicsWasFrozen = true;
-		// check my position (physics object could have simulated into my position
-		// physics is not very far away, check my position
-		trace_t trace;
-		UTIL_TraceEntity( this, GetAbsOrigin(), GetAbsOrigin(), PhysicsSolidMaskForEntity(), this, COLLISION_GROUP_PLAYER_MOVEMENT, &trace );
-		if ( !trace.startsolid )
-			return;
-
-		// The physics shadow position is probably not in solid, try to move from there to the desired position
-		UTIL_TraceEntity( this, newPosition, GetAbsOrigin(), PhysicsSolidMaskForEntity(), this, COLLISION_GROUP_PLAYER_MOVEMENT, &trace );
-		if ( !trace.startsolid )
-		{
-			// found a valid position between the two?  take it.
-			SetAbsOrigin( trace.endpos );
-			UpdateVPhysicsPosition(trace.endpos, vec3_origin, 0);
-			return;
-		}
-
-	}
-	if ( dist >= maxDistErrorSqr || deltaV >= maxVelErrorSqr || (pPhysGround && !m_bTouchedPhysObject) )
-	{
-		if ( m_bTouchedPhysObject || pPhysGround )
-		{
-			// BUGBUG: Rewrite this code using fixed timestep
-			if ( deltaV >= maxVelErrorSqr && !m_bPhysicsWasFrozen )
-			{
-				if ( !IsRideablePhysics(pPhysGround) )
-				{
-					Vector dir = GetAbsVelocity();
-					float len = VectorNormalize(dir);
-					float dot = DotProduct( newVelocity, dir );
-					if ( dot > len )
-					{
-						dot = len;
-					}
-					else if ( dot < -len )
-					{
-						dot = -len;
-					}
-
-					VectorMA( newVelocity, -dot, dir, newVelocity );
-
-					if ( m_afPhysicsFlags & PFLAG_VPHYSICS_MOTIONCONTROLLER )
-					{
-						float val = Lerp( 0.1f, len, dot );
-						VectorMA( newVelocity, val - len, dir, newVelocity );
-					}
-
-				
-					if ( !(m_afPhysicsFlags & PFLAG_VPHYSICS_MOTIONCONTROLLER ) && IsSimulatingOnAlternateTicks() )
-					{
-						newVelocity *= 0.5f;
-					}
-	
-					ApplyAbsVelocityImpulse( newVelocity );
-				}
-				else
-				{
-					Vector forward, right, up;
-
-					AngleVectors (g_pMoveData->m_vecViewAngles, &forward, &right, &up);  // Determine movement angles
-
-					// Copy movement amounts
-					float fmove = g_pMoveData->m_flForwardMove;
-					float smove = g_pMoveData->m_flSideMove;
-
-					// Keep movement vectors in our plane of movement
-					forward -= Vector(0,0,-1) * DotProduct( forward, Vector(0,0,-1) );
-					VectorNormalize( forward );
-
-					right -= Vector(0,0,-1) * DotProduct( right, Vector(0,0,-1) );
-					VectorNormalize( right );
-
-					// Determine velocity
-					Vector wishvel = fmove * forward + smove * right;
-
-					// HACK!:  This code let's the player walk around with a little more control when on a func_physbox.
-					//		   They still slide around more than physical objects, but at least you can actually
-					//		   control yourself.
-					// Trying to walk around
-					if( wishvel.Length2DSqr() )
-					{
-						Vector vVel = -newVelocity;
-						vVel += GetAbsVelocity() + wishvel;
-
-						// Clamp or else this can get wildy huge and I don't know why
-						for( int i=0; i<3; ++i )
-						{
-							vVel[i] = clamp( vVel[i], newVelocity[i] - 180, newVelocity[i] + 180 );
-						}
-
-						SetAbsVelocity( vVel );
-					}
-
-				}
-			}
-
-			trace_t trace;
-			UTIL_TraceEntity( this, newPosition, newPosition, PhysicsSolidMaskForEntity(), this, COLLISION_GROUP_PLAYER_MOVEMENT, &trace );
-			if ( !trace.allsolid && !trace.startsolid )
-			{
-				SetAbsOrigin( newPosition );
-			}
-		}
-		else
-		{
-#if defined( PORTAL ) && defined( GAME_DLL )
-			CPortal_Player *pPortalPlayer = (CPortal_Player *)this;
-			CPortal_Base2D *pPortalEnvironment = pPortalPlayer->m_hPortalEnvironment.Get();
-			if( pPortalEnvironment != NULL )
-			{
-				trace_t trace;
-
-				Ray_t ray;
-				ray.Init( GetAbsOrigin(), GetAbsOrigin(), WorldAlignMins(), WorldAlignMaxs() );
-
-				CTraceFilterSimple OriginalTraceFilter( this, COLLISION_GROUP_PLAYER_MOVEMENT );
-				CTraceFilterTranslateClones traceFilter( &OriginalTraceFilter );
-
-				enginetrace->TraceRay( ray, MASK_PLAYERSOLID, &traceFilter, &trace );
-
-				if( trace.startsolid )
-				{
-					UTIL_Portal_TraceRay_With( pPortalEnvironment, ray, MASK_PLAYERSOLID, &traceFilter, &trace );
-
-					// current position is not ok, fixup
-					if ( trace.allsolid || trace.startsolid )
-					{
-						//try again with new position
-						ray.Init( newPosition, newPosition, WorldAlignMins(), WorldAlignMaxs() );
-						UTIL_Portal_TraceRay_With( pPortalEnvironment, ray, MASK_PLAYERSOLID, &traceFilter, &trace );
-
-						if( trace.startsolid == false )
-						{
-							SetAbsOrigin( newPosition );
-						}
-						else
-						{
-							Vector vNewCenter = vec3_origin;
-							Vector vExtents = (pPortalPlayer->GetHullMaxs() - pPortalPlayer->GetHullMins()) * 0.5f;
-							Vector vOriginToCenter = (pPortalPlayer->GetHullMaxs() + pPortalPlayer->GetHullMins()) * 0.5f;
-							
-							if( UTIL_FindClosestPassableSpace_InPortal_CenterMustStayInFront( pPortalEnvironment, GetAbsOrigin() + vOriginToCenter, vExtents, pPortalEnvironment->m_plane_Origin.normal, &traceFilter, MASK_PLAYERSOLID, 100, vNewCenter ) &&
-								(pPortalEnvironment->m_plane_Origin.normal.Dot( vNewCenter ) - pPortalEnvironment->m_plane_Origin.dist) >= 0.0f )
-							{
-								SetAbsOrigin( vNewCenter - vOriginToCenter );
-							}
-							else 
-							{
-								VPlane stayInFrontOfPlane;
-								stayInFrontOfPlane.m_Normal = pPortalEnvironment->m_plane_Origin.normal;
-								stayInFrontOfPlane.m_Dist = pPortalEnvironment->m_plane_Origin.dist;
-								if( !(UTIL_FindClosestPassableSpace_CenterMustStayInFrontOfPlane( GetAbsOrigin() + vOriginToCenter, vExtents, newPosition - GetAbsOrigin(), &traceFilter, MASK_PLAYERSOLID, 100, vNewCenter, stayInFrontOfPlane ) &&
-									(pPortalEnvironment->m_plane_Origin.normal.Dot( vNewCenter ) - pPortalEnvironment->m_plane_Origin.dist) >= 0.0f) )
-								{
-									// Try moving the player closer to the center of the portal
-									newPosition += ( pPortalEnvironment->GetAbsOrigin() - WorldSpaceCenter() ) * 0.1f;
-									SetAbsOrigin( newPosition );
-
-									DevMsg( "Hurting the player for FindClosestPassableSpaceFailure!\n" );
-
-									// Deal 1 damage per frame... this will kill a player very fast, but allow for the above correction to fix some cases
-									CTakeDamageInfo info( this, this, vec3_origin, vec3_origin, 1, DMG_CRUSH );
-									OnTakeDamage( info );
-								}
-								else
-								{
-									SetAbsOrigin( vNewCenter - vOriginToCenter );
-								}
-							}
-						}
-						}
-					}
-				}
-			}
-			else
-#endif
-			{
-				bCheckStuck = true;
-			}
-		}
-	}
-	else
-	{
-		if ( m_bTouchedPhysObject || (nContactState & PLAYER_CONTACT_GAMEOBJECT) )
-		{
-			// check my position (physics object could have simulated into my position
-			// physics is not very far away, check my position
-			trace_t trace;
-			UTIL_TraceEntity( this, GetAbsOrigin(), GetAbsOrigin(),
-				PhysicsSolidMaskForEntity(), this, COLLISION_GROUP_PLAYER_MOVEMENT, &trace );
-
-			// is current position ok?
-			if ( trace.allsolid || trace.startsolid )
-			{
-				// no use the final stuck check to move back to old if this stuck fix didn't work
-				bCheckStuck = true;
-				lastValidPosition = m_oldOrigin;
-				SetAbsOrigin( newPosition );
-			}
-		}
-	}
-
-	if ( bCheckStuck )
-	{
-		trace_t trace;
-		UTIL_TraceEntity( this, GetAbsOrigin(), GetAbsOrigin(), PhysicsSolidMaskForEntity(), this, COLLISION_GROUP_PLAYER_MOVEMENT, &trace );
-
-		// current position is not ok, fixup
-		if ( trace.allsolid || trace.startsolid )
-		{
-			// STUCK!?!?!
-			//Warning( "Checkstuck failed.  Stuck on %s!!\n", trace.m_pEnt->GetClassname() );
-			SetAbsOrigin( lastValidPosition );
-		}
-	}
-	m_oldOrigin = GetAbsOrigin();
-	m_bPhysicsWasFrozen = false;
-
-#if defined( DEBUG_MOTION_CONTROLLERS )
-	g_vLastPos = newPosition;
-#endif
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CBasePlayer::PostThinkVPhysics( void )
-{
-	// Check to see if things are initialized!
-	if ( !m_pPhysicsController )
-	{
-#if defined( CLIENT_DLL )
-		if( !physenv->IsPredicted() )
-		{
-			if ( GetMoveType() == MOVETYPE_NOCLIP || GetMoveType() == MOVETYPE_OBSERVER )
-			{
-				m_vphysicsCollisionState = VPHYS_NOCLIP;
-			}
-			else if ( GetFlags() & FL_DUCKING )
-			{
-				m_vphysicsCollisionState = VPHYS_CROUCH;
-			}
-			else
-			{
-				m_vphysicsCollisionState = VPHYS_WALK;
-			}
-		}
-#endif
-		return;
-	}
-
-	Vector newPosition = GetAbsOrigin();
-	float frametime = gpGlobals->frametime;
-	if ( frametime <= 0 || frametime > 0.1f )
-		frametime = 0.1f;
-
-	IPhysicsObject *pPhysGround = GetGroundVPhysics();
-
-	if ( !pPhysGround && m_bTouchedPhysObject && g_pMoveData->m_outStepHeight <= 0.f && (GetFlags() & FL_ONGROUND) )
-	{
-		newPosition = m_oldOrigin + frametime * g_pMoveData->m_outWishVel;
-		newPosition = (GetAbsOrigin() * 0.5f) + (newPosition * 0.5f);
-	}
-
-	int collisionState = VPHYS_WALK;
-	if ( GetMoveType() == MOVETYPE_NOCLIP || GetMoveType() == MOVETYPE_OBSERVER )
-	{
-		collisionState = VPHYS_NOCLIP;
-	}
-	else if ( GetFlags() & FL_DUCKING )
-	{
-		collisionState = VPHYS_CROUCH;
-	}
-
-	if ( collisionState != m_vphysicsCollisionState )
-	{
-		SetVCollisionState( GetAbsOrigin(), GetAbsVelocity(), collisionState );
-	}
-
-	if ( !(TouchedPhysics() || pPhysGround) )
-	{
-		float maxSpeed = m_flMaxspeed > 0.0f ? m_flMaxspeed : sv_maxspeed.GetFloat();
-		g_pMoveData->m_outWishVel.Init( maxSpeed, maxSpeed, maxSpeed );
-	}
-
-	// teleport the physics object up by stepheight (game code does this - reflect in the physics)
-	if ( g_pMoveData->m_outStepHeight > 0.1f )
-	{
-		if ( g_pMoveData->m_outStepHeight > 4.0f )
-		{
-			VPhysicsGetObject()->SetPosition( GetAbsOrigin(), vec3_angle, true );
-		}
-		else
-		{
-			// don't ever teleport into solid
-			Vector position, end;
-			VPhysicsGetObject()->GetPosition( &position, NULL );
-			end = position;
-			end.z += g_pMoveData->m_outStepHeight;
-			trace_t trace;
-			UTIL_TraceEntity( this, position, end, PhysicsSolidMaskForEntity(), this, COLLISION_GROUP_PLAYER_MOVEMENT, &trace );
-			if ( trace.DidHit() )
-			{
-				g_pMoveData->m_outStepHeight = trace.endpos.z - position.z;
-			}
-			m_pPhysicsController->StepUp( g_pMoveData->m_outStepHeight );
-		}
-		m_pPhysicsController->Jump();
-	}
-	g_pMoveData->m_outStepHeight = 0.0f;
-
-	// Store these off because after running the usercmds, it'll pass them
-	// to UpdateVPhysicsPosition.	
-	m_vNewVPhysicsPosition = newPosition;
-	m_vNewVPhysicsVelocity = g_pMoveData->m_outWishVel;
-
-	m_oldOrigin = GetAbsOrigin();
-}
-
-
-IPhysicsObject *CBasePlayer::GetGroundVPhysics()
-{
-	CBaseEntity *pGroundEntity = GetGroundEntity();
-	if ( pGroundEntity && pGroundEntity->GetMoveType() == MOVETYPE_VPHYSICS )
-	{
-		IPhysicsObject *pPhysGround = pGroundEntity->VPhysicsGetObject();
-		if ( pPhysGround && pPhysGround->IsMoveable() )
-			return pPhysGround;
-	}
-	return NULL;
-}
-
-// UNDONE: Look and see if the ground entity is in hierarchy with a MOVETYPE_VPHYSICS?
-// Behavior in that case is not as good currently when the parent is rideable
-bool CBasePlayer::IsRideablePhysics( IPhysicsObject *pPhysics )
-{
-	if ( pPhysics )
-	{
-		if ( pPhysics->GetMass() > (VPhysicsGetObject()->GetMass()*2) )
-			return true;
-	}
-
-	return false;
-}
-
-void CBasePlayer::UpdateVPhysicsPosition( const Vector &position, const Vector &velocity, float secondsToArrival )
-{
-	if( !m_pPhysicsController )
-		return;
-
-	bool onground = (GetFlags() & FL_ONGROUND) ? true : false;
-	IPhysicsObject *pPhysGround = GetGroundVPhysics();
-
-	// if the object is much heavier than the player, treat it as a local coordinate system
-	// the player controller will solve movement differently in this case.
-	if ( !IsRideablePhysics(pPhysGround) )
-	{
-		pPhysGround = NULL;
-	}
-#if defined( DEBUG_MOTION_CONTROLLERS )
-	if( (GetFlags() & FL_ONGROUND) == 0 )
-	{
-		Vector vCurPos;
-		m_pPhysicsController->GetShadowPosition( &vCurPos, NULL );
-
-#	if defined( CLIENT_DLL )
-		DebugVelocity( "CBasePlayer::UpdateVPhysicsPosition", vCurPos, position, 255, prediction->IsFirstTimePredicted() ? 0 : 128, 0 );
-		DebugBox( "CBasePlayer::UpdateVPhysicsPosition", vCurPos, Vector( 0.1f, 0.1f, 0.1f ), 0, prediction->IsFirstTimePredicted() ? 0 : 128, 255, 100 ); 
-		DebugBox( "CBasePlayer::UpdateVPhysicsPosition", position, Vector( 0.1f, 0.1f, 0.1f ), 255, prediction->IsFirstTimePredicted() ? 0 : 128, 0, 100 ); 
-#	else
-		DebugVelocity( "CBasePlayer::UpdateVPhysicsPosition", vCurPos, position, 255, 0, 0 );
-		DebugBox( "CBasePlayer::UpdateVPhysicsPosition", vCurPos, Vector( 0.1f, 0.1f, 0.1f ), 0, 0, 255, 100 ); 
-		DebugBox( "CBasePlayer::UpdateVPhysicsPosition", position, Vector( 0.1f, 0.1f, 0.1f ), 255, 0, 0, 100 ); 
-#	endif
-	}
-#endif
-
-	m_pPhysicsController->Update( position, velocity, secondsToArrival, onground, pPhysGround );
-}
-
-// used by the physics gun and game physics... is there a better interface?
-void CBasePlayer::SetPhysicsFlag( int nFlag, bool bSet )
-{
-	if (bSet)
-		m_afPhysicsFlags |= nFlag;
-	else
-		m_afPhysicsFlags &= ~nFlag;
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-void CBasePlayer::SetVCollisionState( const Vector &vecAbsOrigin, const Vector &vecAbsVelocity, int collisionState )
-{
-	m_vphysicsCollisionState = collisionState;
-	if( m_pShadowStand == NULL )
-		return;
-
-	switch( collisionState )
-	{
-	case VPHYS_WALK:
-		m_pShadowStand->SetPosition( vecAbsOrigin, vec3_angle, true );
-		m_pShadowStand->SetVelocity( &vecAbsVelocity, NULL );
-		m_pShadowCrouch->EnableCollisions( false );
-		m_pPhysicsController->SetObject( m_pShadowStand );
-		VPhysicsSwapObject( m_pShadowStand );
-		m_pShadowStand->EnableCollisions( true );
-		break;
-
-	case VPHYS_CROUCH:
-		m_pShadowCrouch->SetPosition( vecAbsOrigin, vec3_angle, true );
-		m_pShadowCrouch->SetVelocity( &vecAbsVelocity, NULL );
-		m_pShadowStand->EnableCollisions( false );
-		m_pPhysicsController->SetObject( m_pShadowCrouch );
-		VPhysicsSwapObject( m_pShadowCrouch );
-		m_pShadowCrouch->EnableCollisions( true );
-		break;
-
-	case VPHYS_NOCLIP:
-		m_pShadowCrouch->EnableCollisions( false );
-		m_pShadowStand->EnableCollisions( false );
-		break;
-	}
-}
-
-void CBasePlayer::UpdatePhysicsShadowToCurrentPosition()
-{
-	UpdateVPhysicsPosition( GetAbsOrigin(), vec3_origin, gpGlobals->frametime );
-}
-
-void CBasePlayer::UpdatePhysicsShadowToPosition( const Vector &vecAbsOrigin )
-{
-	UpdateVPhysicsPosition( vecAbsOrigin, vec3_origin, gpGlobals->frametime );
-}
-
-const char *CBasePlayer::GetPlayerModelName( void )
-{
-	return "models/player.mdl";
-}
-
-float CBasePlayer::GetAirTime( void )
-{
-	return m_flTimeLastTouchedGround == 0.0f ? 0.0f : gpGlobals->curtime - m_flTimeLastTouchedGround;
-}
-
-
-const Vector& CBasePlayer::GetEyeOffset() const 
-{ 
-	return m_vecEyeOffset; 
-}
-
-void CBasePlayer::SetEyeOffset( const Vector& v ) 
-{ 
-	m_vecEyeOffset = v; 
-}
-
-const QAngle & CBasePlayer::GetEyeAngleOffset() const 
-{ 
-	return m_EyeAngleOffset; 
-}
-
-void CBasePlayer::SetEyeAngleOffset( const QAngle& qa ) 
-{ 
-	m_EyeAngleOffset = qa; 
-}
-
-const Vector & CBasePlayer::GetAimDirection() const
-{
-	return m_AimDirection;
-}
-
-void CBasePlayer::SetAimDirection( const Vector& v )
-{
-	m_AimDirection = v; 
-}
-
-bool CBasePlayer::IsCoach( void ) const
-{
-	return ( GetCoachingTeam() != 0 );
-}
-
-int CBasePlayer::GetCoachingTeam( void ) const
-{
-	if ( sv_coaching_enabled.GetBool() && ( GetTeamNumber() == TEAM_SPECTATOR ) )
-	{
-		return m_iCoachingTeam;
-	}
-	else
-	{ 
-		return 0;
-	}
-}
-
-// returns the player's team or, if coach, coaching team.
-int CBasePlayer::GetAssociatedTeamNumber( void ) const
-{
-	return ( IsCoach() ? GetCoachingTeam() : GetTeamNumber() ); 
-}
-
-// is a true spectator, i.e. NOT a team coach
-bool CBasePlayer::IsSpectator( void ) const
-{
-	return ( GetTeamNumber() == TEAM_SPECTATOR && !IsCoach() );
-}
-

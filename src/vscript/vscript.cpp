@@ -6,10 +6,7 @@
 
 #include "interface.h"
 #include "vscript/ivscript.h"
-#include "languages/gm/vgm/vgm.h"
-#include "languages/squirrel/vsquirrel/vsquirrel.h"
-#include "languages/lua/vlua/vlua.h" 
-#include "languages/python/vpython/vpython.h"
+#include "languages/squirrel3/vsquirrel3/vsquirrel3.h"
 #include "vstdlib/random.h"
 #include "tier1/tier1.h"
 
@@ -32,24 +29,6 @@ public:
 		{
 			pVM = ScriptCreateSquirrelVM();
 		}
-#if !defined( _GAMECONSOLE ) && !defined( LINUX )
-		else if ( language == SL_LUA )
-		{
-			pVM = ScriptCreateLuaVM();
-		}
-#endif
-#if VPYTHON_ENABLED
-		else if ( language == SL_PYTHON )
-		{
-			pVM = ScriptCreatePythonVM();
-		}
-#endif
-#if VGM_ENABLED
-		else if ( language == SL_GAMEMONKEY )
-		{
-			pVM = ScriptCreateGameMonkeyVM();
-		}
-#endif
 
 		AssertMsg( pVM, "Unknown script language\n" );
 		if ( pVM )
@@ -70,28 +49,11 @@ public:
 			{
 				ScriptDestroySquirrelVM( p );
 			}
-#if !defined( _GAMECONSOLE ) && !defined( LINUX )
-			else if ( p->GetLanguage() == SL_LUA )
-			{
-				ScriptDestroyLuaVM( p );
-			}
-#endif
-#if VPYTHON_ENABLED
-			else if ( p->GetLanguage() == SL_PYTHON )
-			{
-				ScriptDestroyPythonVM( p );
-			}
-#endif
-#if VGM_ENABLED
-			else if ( p->GetLanguage() == SL_GAMEMONKEY )
-			{
-				ScriptDestroyGameMonkeyVM( p );
-			}
-#endif
 			else
 				AssertMsg( 0, "Unknown script language\n" );
 		}
 	}
+
 };
 
 //-----------------------------------------------------------------------------

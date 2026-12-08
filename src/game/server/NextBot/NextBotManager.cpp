@@ -4,25 +4,24 @@
 
 #include "cbase.h"
 
-#include "NextBotManager.h"
-#include "NextBotInterface.h"
+#include "nextbotmanager.h"
+#include "nextbotinterface.h"
 
-#ifdef TERROR
-#include "ZombieBot/Infected/Infected.h"
-#include "ZombieBot/Witch/Witch.h"
-#include "ZombieManager.h"
-#endif
-
-#include "SharedFunctorUtils.h"
-//#include "../../common/blackbox_helper.h"
+#include "terrorplayer.h"
+#include "zombiebot/infected/infected.h"
+#include "zombiebot/witch/witch.h"
+#include "zombiemanager.h"
+#include "sharedfunctorutils.h"
+#include "../../common/blackbox_helper.h"
+#include "director_tactical.h"
+#include "director_scriptedevents.h"
+#include "director_challenge.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-extern ConVar ZombieMobMaxSize;
-
 ConVar nb_update_frequency( "nb_update_frequency", ".1", FCVAR_CHEAT );
-ConVar nb_update_framelimit( "nb_update_framelimit", ( IsDebug() ) ? "30" : "15", FCVAR_CHEAT );
+ConVar nb_update_framelimit( "nb_update_framelimit", ( IsDebug() ) ? "30" : ( IsX360() ) ? "10" : "15", FCVAR_CHEAT );
 ConVar nb_update_maxslide( "nb_update_maxslide", "2", FCVAR_CHEAT );
 ConVar nb_update_debug( "nb_update_debug", "0", FCVAR_CHEAT );
 
@@ -55,6 +54,41 @@ static const char *debugTypeName[] =
 	"ERRORS",
 	NULL
 };
+
+//--------------------------------------------------------------------------------------------------------
+int NBDebugAutocomplete( const char *partial, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] )
+{
+	char commandName[COMMAND_COMPLETION_ITEM_LENGTH];
+	const char *firstSpace = V_strstr( partial, " " );
+	if ( !firstSpace )
+	{
+		return 0;
+	}
+
+	int commandLength = firstSpace - partial;
+	V_StrSlice( partial, 0, commandLength, commandName, sizeof( commandName ) );
+
+	int numMatches = 0;
+	partial += commandLength + 1;
+	int partialLength = Q_strlen( partial );
+
+	int i = 0;
+	while ( debugTypeName[i] != NULL )
+	{
+		if ( !Q_strnicmp( debugTypeName[i], partial, partialLength ) )
+		{
+			// Add to the autocomplete array
+			Q_snprintf( commands[ numMatches++ ], COMMAND_COMPLETION_ITEM_LENGTH, "%s %s", commandName, debugTypeName[i] );
+
+			if ( numMatches == COMMAND_COMPLETION_MAXITEMS )
+				return numMatches;
+		}
+
+		i++;
+	}
+
+	return numMatches;
+}
 
 
 static void CC_SetDebug( const CCommand &args )
@@ -98,7 +132,7 @@ static void CC_SetDebug( const CCommand &args )
 	// enable debugging
 	TheNextBots().SetDebugTypes( ( NextBotDebugType ) debugType );
 }
-static ConCommand SetDebug( "nb_debug", CC_SetDebug, "Debug NextBots.  Categories are: BEHAVIOR, LOOK_AT, PATH, ANIMATION, LOCOMOTION, VISION, HEARING, EVENTS, ERRORS.", FCVAR_CHEAT );
+static ConCommand SetDebug( "nb_debug", CC_SetDebug, "Debug NextBots.  Categories are: BEHAVIOR, LOOK_AT, PATH, ANIMATION, LOCOMOTION, VISION, HEARING, EVENTS, ERRORS.", FCVAR_CHEAT, NBDebugAutocomplete );
 
 //---------------------------------------------------------------------------------------------
 static void CC_SetDebugFilter( const CCommand &args )
@@ -203,7 +237,7 @@ static ConCommand ForceLookAt( "nb_force_look_at", CC_ForceLookAt, "Force select
 //--------------------------------------------------------------------------------------------------------
 void CC_WarpSelectedHere( const CCommand &args )
 {
-	CBasePlayer *me = dynamic_cast< CBasePlayer * >( UTIL_GetCommandClient() ); 
+	CTerrorPlayer *me = ToTerrorPlayer( UTIL_GetCommandClient() ); 
 	INextBot *pick = TheNextBots().GetSelected();
 
 	if ( me == NULL || pick == NULL )
@@ -215,7 +249,7 @@ void CC_WarpSelectedHere( const CCommand &args )
 	me->EyeVectors( &forward );
 
 	trace_t result;
-	UTIL_TraceLine( me->EyePosition(), me->EyePosition() + 999999.9f * forward, MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE, me, COLLISION_GROUP_NONE, &result );
+	UTIL_TraceLine( me->EyePosition(), me->EyePosition() + 999999.9f * forward, MASK_L4D_VISION, me, COLLISION_GROUP_NONE, &result );
 	if ( result.DidHit() )
 	{
 		Vector spot = result.endpos + Vector( 0, 0, 10.0f );
@@ -288,6 +322,187 @@ inline bool IsDead( INextBot *pBot )
 	}
 	return false;
 }
+
+//----------------------------------------------------------------------------------------------------------------
+static char s_stuckDumpFilename[ _MAX_PATH ] = "";
+static CountdownTimer s_stuckDumpDelayTimer;
+
+ConVar nb_stuck_dump_filter_entindex( "nb_stuck_dump_filter_entindex", "0", FCVAR_CHEAT, "If nonzero, only display stuck data for entities with the given entindex" );
+ConVar nb_stuck_dump_filter_time_start( "nb_stuck_dump_filter_time_start", "0", FCVAR_CHEAT, "Do not display stuck data with a timestamp less than this value" );
+ConVar nb_stuck_dump_filter_time_end( "nb_stuck_dump_filter_time_end", "99999", FCVAR_CHEAT, "Do not display stuck data with a timestamp greater than this value" );
+ConVar nb_stuck_dump_filter_identifier( "nb_stuck_dump_filter_identifier", "", FCVAR_CHEAT, "Only display stuck data for entities whose identifier matches this substring" );
+ConVar nb_stuck_dump_filter_min_duration( "nb_stuck_dump_filter_min_duration", "0", FCVAR_CHEAT, "Only display stuck data for entities who were stuck longer than this duration" );
+ConVar nb_stuck_dump_show_details( "nb_stuck_dump_show_details", "0", FCVAR_CHEAT, "If nonzero, include more data in stuck display" );
+
+
+/**
+ * Parse a .stuck file and display its filtered contents via the debug overlay.
+ * Ugly hack because the singleplayer games are paused when the console is open
+ * which prevents the debug overlay from functioning. So, we have to do this 
+ * while the game is running.
+ */
+void DisplayStuckDump( void )
+{
+	if ( engine->IsPaused() )
+	{
+		// even using the debug overlay the frame after an unpause doesn't work, so we wait.
+		s_stuckDumpDelayTimer.Start( 1.0f );
+		return;
+	}
+
+	if ( !s_stuckDumpDelayTimer.IsElapsed() )
+		return;
+
+	if ( !s_stuckDumpFilename[0] )
+		return;
+
+	FileHandle_t handle = filesystem->Open( s_stuckDumpFilename, "r" );
+	if ( handle == NULL )
+	{
+		Msg( "Cannot open stuck dump file '%s'\n", s_stuckDumpFilename );
+		s_stuckDumpFilename[0] = 0;
+		return;
+	}
+
+	s_stuckDumpFilename[0] = 0;
+
+	struct StuckData
+	{
+		char identifier[256];
+		float duration;
+		int entindex;
+		Vector origin;
+		QAngle angles;
+		char behavior[1024];
+		Vector approach;
+		float time;
+
+		bool IsAllowed( void ) const
+		{
+			if ( time < nb_stuck_dump_filter_time_start.GetFloat() || time > nb_stuck_dump_filter_time_end.GetFloat() )
+				return false;
+			
+			if ( nb_stuck_dump_filter_entindex.GetInt() > 0 && entindex != nb_stuck_dump_filter_entindex.GetInt() )
+				return false;
+
+			if ( duration < nb_stuck_dump_filter_min_duration.GetFloat() )
+				return false;
+
+			const char *indentifierFilter = nb_stuck_dump_filter_identifier.GetString();
+			if ( indentifierFilter[0] && Q_strnicmp( indentifierFilter, identifier, Q_strlen( indentifierFilter ) ) )
+				return false;
+
+			return true;
+		}
+	};
+
+	char buffer[256];
+	StuckData data;
+	bool isSearching = true;
+
+	while( !filesystem->EndOfFile( handle ) )
+	{
+		filesystem->ReadLine( buffer, 256, handle );
+
+		char *token = strtok( buffer, " :" );
+
+		if ( !token )
+			continue;
+
+		if ( isSearching )
+		{
+			if ( !strcmp( token, "STUCK" ) )
+			{
+				token = strtok( NULL, " \n" );
+				V_strcpy( data.identifier, token );
+
+				// eat "for"
+				token = strtok( NULL, " " );
+
+				token = strtok( NULL, " \n" );
+				data.duration = atof( token );
+
+				isSearching = false;
+			}
+		}
+		else
+		{
+			if ( !strcmp( token, "Entindex" ) )
+			{
+				token = strtok( NULL, " :\n" );
+				data.entindex = atoi( token );
+			}
+			else if ( !strcmp( token, "Behavior" ) )
+			{
+				token = strtok( NULL, "\n" );
+				V_strcpy( data.behavior, token );
+			}
+			else if ( !strcmp( token, "Origin" ) )
+			{
+				token = strtok( NULL, " :\n" );
+				data.origin.x = atof( token );
+
+				token = strtok( NULL, " :\n" );
+				data.origin.y = atof( token );
+
+				token = strtok( NULL, " :\n" );
+				data.origin.z = atof( token );
+			}
+			else if ( !strcmp( token, "Angles" ) )
+			{
+				token = strtok( NULL, " :\n" );
+				data.angles[ROLL] = atof( token );
+
+				token = strtok( NULL, " :\n" );
+				data.angles[PITCH] = atof( token );
+
+				token = strtok( NULL, " :\n" );
+				data.angles[YAW] = atof( token );
+			}
+			else if ( !strcmp( token, "Approaching" ) )
+			{
+				token = strtok( NULL, " :\n" );
+				data.approach.x = atof( token );
+
+				token = strtok( NULL, " :\n" );
+				data.approach.y = atof( token );
+
+				token = strtok( NULL, " :\n" );
+				data.approach.z = atof( token );
+			}
+			else if ( !strcmp( token, "Time" ) )
+			{
+				token = strtok( NULL, " :\n" );
+				data.time = atof( token );
+
+				// last line of data chunk
+				isSearching = true;
+
+				if ( data.IsAllowed() )
+				{
+					// use clear_debug_overlays when done examining the data
+
+					if ( data.approach.IsZero() )
+					{
+						// approach was never set
+						data.approach = data.origin;
+					}
+
+					NDebugOverlay::HorzArrow( data.origin, data.approach, 3.0f, 255, 100, 0, 255, true, 9999.9f );
+
+					if ( nb_stuck_dump_show_details.GetBool() )
+					{
+						NDebugOverlay::Text( data.origin, CFmtStr( "%s:%s", data.identifier, data.behavior ), false, 9999.9f );
+					}
+				}
+			}
+		}
+	}
+
+	if ( handle != NULL )
+		filesystem->Close( handle );
+}
+
 
 //---------------------------------------------------------------------------------------------
 
@@ -401,6 +616,9 @@ void NextBotManager::Update( void )
 		}
 
 	}
+
+	// ugly hack
+	DisplayStuckDump();
 }
 
 //---------------------------------------------------------------------------------------------
@@ -515,13 +733,12 @@ void NextBotManager::UnRegister( INextBot *bot )
 
 
 //---------------------------------------------------------------------------------------------
-#ifdef TERROR
 extern ConVar ZombieNoticeItRange;
 
 class NextBotAttackTheIT
 {
 public:
-	NextBotAttackTheIT( CTerrorPlayer *victim, float range )
+	NextBotAttackTheIT( CBaseCombatCharacter *victim, float range )
 	{
 		m_victim = victim;
 		m_chaseCount = 0;
@@ -536,7 +753,7 @@ public:
 			{
 				// IT does not aggro Witches
 				Witch *witch = dynamic_cast< Witch * >( bot );
-				if ( !witch )
+				if ( !witch && bot->GetEntity() != m_victim )
 				{
 					// close enough to smell the blood - attack the "it"!
 					bot->OnCommandAttack( m_victim );
@@ -549,7 +766,7 @@ public:
 		return true;
 	}
 
-	CTerrorPlayer *m_victim;
+	CBaseCombatCharacter *m_victim;
 	int m_chaseCount;
 	float m_range;
 };
@@ -559,31 +776,47 @@ public:
 /**
  * When a Survivor has been hit by Boomer Vomit
  */
-void NextBotManager::OnSurvivorVomitedUpon( CTerrorPlayer *victim )
+void NextBotManager::OnCharacterVomitedUpon( CBaseCombatCharacter *pVictim )
 {
-	NextBotAttackTheIT attackIT( victim, ZombieNoticeItRange.GetFloat() );
-	ForEachBot( attackIT );
+	int iChaseCount = 0;
+	if ( pVictim )
+	{
+		NextBotAttackTheIT attackIT( pVictim, ZombieNoticeItRange.GetFloat() );
+		ForEachBot( attackIT );
+		iChaseCount = attackIT.m_chaseCount;
+	}
 	
 	// make sure a mob chases the IT victim
-	int desiredCount = ZombieMobMaxSize.GetFloat();
+	int desiredCount = TheDirector->GetMobMaxSize();
 
-	UTIL_LogPrintf( "(MOB) %d wanderers grabbed for an IT mob of desired size %d.\n", attackIT.m_chaseCount, desiredCount );
+	// Allow custom vomit mob size in custom finales
+	if ( TheDirector->GetScriptedEventManager()->IsCustomFinale() || TheDirector->GetChallengeMode()->IsChallengeModeActive() )
+	{
+		desiredCount = TheDirector->GetScriptValue( "BileMobSize", desiredCount );
+	}
 
-	if ( attackIT.m_chaseCount < desiredCount )
+	UTIL_LogPrintf( "(MOB) %d wanderers grabbed for an IT mob of desired size %d.\n", iChaseCount, desiredCount );
+
+	if ( iChaseCount < desiredCount )
 	{
 		// fill out the IT mob a bit
-		TheZombieManager->SpawnITMob( desiredCount - attackIT.m_chaseCount );
+		TheZombieManager->SpawnITMob( desiredCount - iChaseCount );
 	}
 
 	// either via wanderers or an explicit mob, there was a rush
 	TheDirector->OnMobRushStart();
 }
 
+void NextBotManager::RushVictim( CTerrorPlayer *pVictim, float fRange )
+{
+	NextBotAttackTheIT attackIT( pVictim, fRange == 0.0f ? ZombieNoticeItRange.GetFloat() : fRange );
+	ForEachBot( attackIT );
+}
 
 //---------------------------------------------------------------------------------------------
 CON_COMMAND_F( nb_rush, "Causes all infected to rush the survivors.", FCVAR_CHEAT )
 {
-	CTerrorPlayer *victim = TheDirector->GetRandomSurvivor();
+	CTerrorPlayer *victim = TheDirector->GetTacticalServices()->GetRandomSurvivor();
 	if ( !victim )
 		return;
 
@@ -591,7 +824,36 @@ CON_COMMAND_F( nb_rush, "Causes all infected to rush the survivors.", FCVAR_CHEA
 	NextBotAttackTheIT attackIT( victim, RushRange );
 	TheNextBots().ForEachBot( attackIT );
 }
-#endif // TERROR
+
+
+//--------------------------------------------------------------------------------------------------------
+class NextBotStartAssault
+{
+public:
+	bool operator() ( INextBot *bot )
+	{
+		if ( bot->GetEntity()->GetTeamNumber() == TEAM_ZOMBIE && bot->GetEntity()->IsAlive() )
+		{
+			bot->OnCommandAssault();
+		}
+		return true;
+	}
+};
+
+void NextBotManager::StartAssault( void )
+{
+	NextBotStartAssault assault;
+	ForEachBot( assault );
+}
+
+CON_COMMAND_F( nb_assault, "Tell all NextBots to assault", FCVAR_CHEAT )
+{
+	// Listenserver host or rcon access only!
+	if ( !UTIL_IsCommandIssuedByServerAdmin() )
+		return;
+
+	TheNextBots().StartAssault();
+}
 
 
 //--------------------------------------------------------------------------------------------------------
@@ -645,7 +907,7 @@ public:
 
 	bool operator() ( INextBot *bot )
 	{
-		if ( bot->GetEntity()->IsAlive() && !bot->IsSelf( m_source ) )
+		if ( bot->GetEntity()->IsAlive() && !bot->IsSelf( m_source->MyCombatCharacterPointer() ) )
 		{
 			bot->OnSound( m_source, m_pos, m_keys );
 		}
@@ -672,9 +934,9 @@ void NextBotManager::OnSound( CBaseEntity *source, const Vector &pos, KeyValues 
 		int r,g,b;
 		switch( source->GetTeamNumber() )
 		{
-			case FIRST_GAME_TEAM:		r = 0;   g = 255; b = 0; break;
-			case (FIRST_GAME_TEAM+1):	r = 255; g = 0;   b = 0; break;
-			default:					r = 255; g = 255; b = 0; break;
+			case TEAM_SURVIVOR: r = 0;   g = 255; b = 0; break;
+			case TEAM_ZOMBIE:	r = 255; g = 0;   b = 0; break;
+			default:			r = 255; g = 255; b = 0; break;
 		}
 		NDebugOverlay::Circle( pos, Vector( 1, 0, 0 ), Vector( 0, -1, 0 ), 5.0f, r, g, b, 255, true, 3.0f );
 	}
@@ -717,47 +979,35 @@ void NextBotManager::OnSpokeConcept( CBaseCombatCharacter *who, AIConcept_t conc
 	{
 		// const char *who = response->GetCriteria()->GetValue( response->GetCriteria()->FindCriterionIndex( "Who" ) );
 
-		// TODO: Need concept.GetStringConcept()
-		DevMsg( "%3.2f: OnSpokeConcept( %s, %s )\n", gpGlobals->curtime, who->GetDebugName(), "concept.GetStringConcept()" );
+		DevMsg( "%3.2f: OnSpokeConcept( %s, %s )\n", gpGlobals->curtime, who->GetDebugName(), concept.GetStringConcept() );
 	}
 }
 
 
 //----------------------------------------------------------------------------------------------------------
-class NextBotWeaponFiredNotifyScan
+class NextBotAddFlags
 {
 public:
-	NextBotWeaponFiredNotifyScan( CBaseCombatCharacter *who, CBaseCombatWeapon *weapon ) : m_who( who ), m_weapon( weapon )
+	NextBotAddFlags( int iFlags )
 	{
+		m_iFlags = iFlags;
 	}
 
-	bool operator() ( INextBot *bot )
+	bool operator() ( CBaseCombatCharacter *pBot )
 	{
-		if ( bot->GetEntity()->IsAlive() )
-		{
-			bot->OnWeaponFired( m_who, m_weapon );
-		}
+		pBot->AddFlag( m_iFlags );
 		return true;
 	}
 
-	CBaseCombatCharacter *m_who;
-	CBaseCombatWeapon *m_weapon;
+	int m_iFlags;
 };
 
 
 //---------------------------------------------------------------------------------------------
-/**
- * When someone fires a weapon
- */
-void NextBotManager::OnWeaponFired( CBaseCombatCharacter *whoFired, CBaseCombatWeapon *weapon )
+void NextBotManager::AddFlags( int iFlags )
 {
-	NextBotWeaponFiredNotifyScan notify( whoFired, weapon );
-	TheNextBots().ForEachBot( notify );
-
-	if ( IsDebugging( NEXTBOT_EVENTS ) )
-	{
-		DevMsg( "%3.2f: OnWeaponFired( %s, %s )\n", gpGlobals->curtime, whoFired->GetDebugName(), weapon->GetName() );
-	}
+	NextBotAddFlags flags( iFlags );
+	TheNextBots().ForEachCombatCharacter( flags );
 }
 
 
@@ -870,7 +1120,7 @@ bool NextBotManager::IsDebugFilterMatch( const INextBot *bot ) const
 			{
 				CBaseEntity *subject = watcher->GetObserverTarget();
 
-				if ( subject && bot->IsSelf( subject ) )
+				if ( subject && bot->IsSelf( subject->MyCombatCharacterPointer() ) )
 				{
 					return true;
 				}
@@ -911,7 +1161,6 @@ INextBot *NextBotManager::GetBotUnderCrosshair( CBasePlayer *picker )
 	return NULL;
 }
 
-#ifdef NEED_BLACK_BOX
 //---------------------------------------------------------------------------------------------
 CON_COMMAND( nb_dump_debug_history, "Dumps debug history for the bot under the cursor to the blackbox" )
 {
@@ -944,4 +1193,47 @@ CON_COMMAND( nb_dump_debug_history, "Dumps debug history for the bot under the c
 		}
 	}
 }
-#endif // NEED_BLACK_BOX
+
+
+//----------------------------------------------------------------------------------------------------------------
+void CC_DisplayStuckDump( const CCommand &args )
+{
+	if ( args.ArgC() != 2 )
+	{
+		Msg( "Usage: %s <stuck filename>\n", args[0] );
+		return;
+	}
+
+	V_strcpy( s_stuckDumpFilename, args[1] );
+}
+
+
+int CC_DisplayStuckDumpAutocomplete( char const *partial, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] )
+{
+	// skip past command, so 'partial' is just the partial arg
+	partial += Q_strlen( "nb_stuck_dump_display " );
+	int partialLength = Q_strlen( partial );
+
+	int fileHandle;
+	char directoryMatch[ 32 ];
+	V_strcpy( directoryMatch, "logs/*.stuck" );
+
+	int count = 0;
+	const char *filename = g_pFullFileSystem->FindFirst( directoryMatch, &fileHandle );
+	while( filename && count < COMMAND_COMPLETION_MAXITEMS )
+	{
+		if ( !Q_strnicmp( filename, partial, partialLength ) )
+		{
+			Q_snprintf( commands[ count++ ], COMMAND_COMPLETION_ITEM_LENGTH, "nb_stuck_dump_display logs/%s", filename );
+		}
+
+		filename = g_pFullFileSystem->FindNext( fileHandle );
+	}
+
+	return count;
+}
+
+
+static ConCommand nb_stuck_dump_display( "nb_stuck_dump_display", CC_DisplayStuckDump, "Given a bot stuck dump filename, display the stuck locations in the environment", FCVAR_CHEAT, CC_DisplayStuckDumpAutocomplete );
+
+

@@ -93,9 +93,16 @@ public:
 	int				OnTakeDamage( const CTakeDamageInfo &info );
 	void			InputShatter( inputdata_t &inputdata );
 	void			VPhysicsCollision( int index, gamevcollisionevent_t *pEvent );
+
+	virtual unsigned int PhysicsSolidMaskForEntity( void ) const
+	{
+		return BaseClass::PhysicsSolidMaskForEntity() | CONTENTS_IGNORE_GHOSTS;
+	}
+
 private:
 	// One bit per pane
 	CNetworkArray( bool, m_RawPanelBitVec, MAX_NUM_PANELS * MAX_NUM_PANELS );
+	CNetworkVar( bool, m_noGhostCollision );
 };
 
 #endif // FUNC_BREAKABLESURF_H

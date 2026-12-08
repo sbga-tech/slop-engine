@@ -46,8 +46,6 @@ private:
 	// ------------------------------
 	void InputLightOn( inputdata_t &inputdata );
 	void InputLightOff( inputdata_t &inputdata );
-	void InputSetColor( inputdata_t &inputdata );
-	void InputForceUpdate( inputdata_t &inputdata );
 
 	// Creates the efficient spotlight 
 	void CreateEfficientSpotlight();
@@ -68,6 +66,7 @@ private:
 	float	m_flSpotlightMaxLength;
 	float	m_flSpotlightCurLength;
 	float	m_flSpotlightGoalWidth;
+	float	m_flHaloScale;
 	float	m_flHDRColorScale;
 
 public:
@@ -92,13 +91,11 @@ BEGIN_DATADESC( CPointSpotlight )
 	DEFINE_KEYFIELD( m_flSpotlightMaxLength,FIELD_FLOAT, "SpotlightLength"),
 	DEFINE_KEYFIELD( m_flSpotlightGoalWidth,FIELD_FLOAT, "SpotlightWidth"),
 	DEFINE_KEYFIELD( m_flHDRColorScale, FIELD_FLOAT, "HDRColorScale" ),
+	DEFINE_KEYFIELD( m_flHaloScale, FIELD_FLOAT, "HaloScale" ),
 
 	// Inputs
 	DEFINE_INPUTFUNC( FIELD_VOID,		"LightOn",		InputLightOn ),
 	DEFINE_INPUTFUNC( FIELD_VOID,		"LightOff",		InputLightOff ),
-	DEFINE_INPUTFUNC( FIELD_COLOR32,	"SetColor",		InputSetColor ),
-	DEFINE_INPUTFUNC( FIELD_VOID,		"ForceUpdate",	InputForceUpdate ),
-
 	DEFINE_OUTPUT( m_OnOn, "OnLightOn" ),
 	DEFINE_OUTPUT( m_OnOff, "OnLightOff" ),
 
@@ -120,6 +117,7 @@ CPointSpotlight::CPointSpotlight()
 	m_vSpotlightDir.Init();
 #endif
 	m_flHDRColorScale = 1.0f;
+	m_flHaloScale = 60.0f;
 }
 
 
@@ -240,7 +238,6 @@ void CPointSpotlight::CreateEfficientSpotlight()
 	m_hSpotlightTarget->SetMoveType( MOVETYPE_NONE );
 	ComputeRenderInfo();
 
-	m_OnOn.FireOutput( this, this );
 }
 
 
@@ -356,10 +353,10 @@ void CPointSpotlight::SpotlightCreate(void)
 	m_hSpotlight->AddSpawnFlags( SF_BEAM_TEMPORARY );
 	m_hSpotlight->SetColor( m_clrRender->r, m_clrRender->g, m_clrRender->b ); 
 	m_hSpotlight->SetHaloTexture(m_nHaloSprite);
-	m_hSpotlight->SetHaloScale(60);
+	m_hSpotlight->SetHaloScale( m_flHaloScale );
 	m_hSpotlight->SetEndWidth(m_flSpotlightGoalWidth);
 	m_hSpotlight->SetBeamFlags( (FBEAM_SHADEOUT|FBEAM_NOTILE) );
-	m_hSpotlight->SetBrightness( m_clrRender->a );
+	m_hSpotlight->SetBrightness( 64 );
 	m_hSpotlight->SetNoise( 0 );
 
 	if ( m_bEfficientSpotlight )
@@ -370,6 +367,7 @@ void CPointSpotlight::SpotlightCreate(void)
 	{
 		m_hSpotlight->EntsInit( this, m_hSpotlightTarget );
 	}
+	m_OnOn.FireOutput( this, this );
 }
 
 //------------------------------------------------------------------------------
@@ -509,24 +507,4 @@ void CPointSpotlight::InputLightOff( inputdata_t &inputdata )
 			SpotlightDestroy();
 		}
 	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Set the beam's color
-//-----------------------------------------------------------------------------
-void CPointSpotlight::InputSetColor( inputdata_t &inputdata )
-{
-	if ( m_hSpotlight )
-	{
-		color32 clr = inputdata.value.Color32();
-		m_hSpotlight->SetColor( clr.r, clr.g, clr.b );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Force update the spotlight
-//-----------------------------------------------------------------------------
-void CPointSpotlight::InputForceUpdate( inputdata_t &inputdata )
-{
-	SpotlightUpdate();
 }

@@ -1,4 +1,4 @@
-//===== Copyright  1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: 
 //
@@ -6,7 +6,7 @@
 //===========================================================================//
 
 #include "cbase.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "mempool.h"
 #include "movevars_shared.h"
 #include "utlrbtree.h"
@@ -18,7 +18,6 @@
 #include "igamesystem.h"
 #include "utlmultilist.h"
 #include "tier1/callqueue.h"
-#include "engine/ivdebugoverlay.h"
 
 #ifdef PORTAL
 	#include "portal_util_shared.h"
@@ -69,23 +68,14 @@ int groundlinksallocated = 0;
 #endif
 
 ConVar think_limit( "think_limit", DEF_THINK_LIMIT, FCVAR_REPLICATED | FCVAR_RELEASE, "Maximum think time in milliseconds, warning is printed if this is exceeded." );
-
 #ifndef CLIENT_DLL
-
 ConVar debug_touchlinks( "debug_touchlinks", "0", 0, "Spew touch link activity" );
 #define DebugTouchlinks() debug_touchlinks.GetBool()
-
 #else
-
 #define DebugTouchlinks() false
-
 #endif
 
-ConVar sv_grenade_trajectory("sv_grenade_trajectory", "0", FCVAR_REPLICATED | FCVAR_RELEASE | FCVAR_CHEAT, "Shows grenade trajectory visualization in-game." );
-ConVar sv_grenade_trajectory_time("sv_grenade_trajectory_time", "20", FCVAR_REPLICATED | FCVAR_RELEASE, "Length of time grenade trajectory remains visible.", true, 0.1f, true, 20.0f );
-ConVar sv_grenade_trajectory_time_spectator("sv_grenade_trajectory_time_spectator", "4", FCVAR_REPLICATED | FCVAR_RELEASE, "Length of time grenade trajectory remains visible as a spectator.", true, 0.0f, true, 8.0f );
-ConVar sv_grenade_trajectory_thickness("sv_grenade_trajectory_thickness", "0.2", FCVAR_REPLICATED | FCVAR_RELEASE, "Visible thickness of grenade trajectory arc", true, 0.1f, true, 1.0f );
-ConVar sv_grenade_trajectory_dash("sv_grenade_trajectory_dash", "0", FCVAR_REPLICATED | FCVAR_RELEASE, "Dot-dash style grenade trajectory arc" );
+
 
 //-----------------------------------------------------------------------------
 // Portal-specific hack designed to eliminate re-entrancy in touch functions
@@ -580,6 +570,25 @@ inline void FreeGroundLink( groundlink_t *link )
 	g_EntityGroundLinks.Free( link );
 }
 
+#ifdef GAME_DLL
+//-----------------------------------------------------------------------------
+// Purpose: Populates the supplied UtlVector with all entities in my touchlist.
+//-----------------------------------------------------------------------------
+void CBaseEntity::GetTouchingEntities( CUtlVector<CBaseEntity*>&touchList )
+{
+	touchlink_t *root = ( touchlink_t * )GetDataObject( TOUCHLINK );
+	if ( root )
+	{
+		touchlink_t *link = root->nextLink;
+		while ( link != root )
+		{
+			touchList.AddToTail( link->entityTouched );
+			link = link->nextLink;
+		}
+	}
+}
+#endif
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Output : Returns true on success, false on failure.
@@ -702,20 +711,27 @@ void CBaseEntity::PhysicsNotifyOtherOfUntouch( CBaseEntity *ent, CBaseEntity *ot
 //-----------------------------------------------------------------------------
 void CBaseEntity::PhysicsRemoveToucher( CBaseEntity *otherEntity, touchlink_t *link )
 {
+	CBaseEntity *pEntityTouched = NULL;
+
 	// Every start Touch gets a corresponding end touch
 	if ( (link->flags & FTOUCHLINK_START_TOUCH) && 
 		link->entityTouched != NULL &&
 		otherEntity != NULL )
 	{
-		otherEntity->EndTouch( link->entityTouched );
+		pEntityTouched = link->entityTouched;
 	}
 
 	link->nextLink->prevLink = link->prevLink;
 	link->prevLink->nextLink = link->nextLink;
 
 	if ( DebugTouchlinks() )
-		Msg( "remove 0x%p: %s-%s (%d-%d) [%d in play, %d max]\n", link, link->entityTouched->GetDebugName(), otherEntity->GetDebugName(), link->entityTouched->entindex(), otherEntity->entindex(), linksallocated, g_EdictTouchLinks.PeakCount() );
+		Msg( "remove 0x%x: %s-%s (%d-%d) [%d in play, %d max]\n", link, link->entityTouched->GetDebugName(), otherEntity->GetDebugName(), link->entityTouched->entindex(), otherEntity->entindex(), linksallocated, g_EdictTouchLinks.PeakCount() );
 	FreeTouchLink( link );
+
+	if ( pEntityTouched )
+	{
+		otherEntity->EndTouch( pEntityTouched );
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -744,7 +760,7 @@ void CBaseEntity::PhysicsRemoveTouchedList( CBaseEntity *ent )
 
 			// kill it
 			if ( DebugTouchlinks() )
-				Msg( "remove 0x%p: %s-%s (%d-%d) [%d in play, %d max]\n", link, ent->GetDebugName(), link->entityTouched->GetDebugName(), ent->entindex(), link->entityTouched->entindex(), linksallocated, g_EdictTouchLinks.PeakCount() );
+				Msg( "remove 0x%x: %s-%s (%d-%d) [%d in play, %d max]\n", link, ent->GetDebugName(), link->entityTouched->GetDebugName(), ent->entindex(), link->entityTouched->entindex(), linksallocated, g_EdictTouchLinks.PeakCount() );
 			FreeTouchLink( link );
 			link = nextLink;
 		}
@@ -842,7 +858,7 @@ void CBaseEntity::PhysicsNotifyOtherOfGroundRemoval( CBaseEntity *ent, CBaseEnti
 	if ( root )
 	{
 		groundlink_t *link = root->nextLink;
-		while ( link != root )
+		while ( link && link != root )
 		{
 			if ( link->entity == ent )
 			{
@@ -980,6 +996,8 @@ touchlink_t *CBaseEntity::PhysicsMarkEntityAsTouched( CBaseEntity *other )
 		return NULL;
 	}
 
+	// L4D infected can UTIL_Remove themselves partway through their Update(), then SetGroundEntity().
+	// Don't mark them as touching, or we can end up with a bogus touchlink_t with a NULL entity.
 	if ( IsMarkedForDeletion() )
 	{
 		return NULL;
@@ -1023,7 +1041,7 @@ touchlink_t *CBaseEntity::PhysicsMarkEntityAsTouched( CBaseEntity *other )
 	// build new link
 	link = AllocTouchLink();
 	if ( DebugTouchlinks() )
-		Msg( "add 0x%p: %s-%s (%d-%d) [%d in play, %d max]\n", link, GetDebugName(), other->GetDebugName(), entindex(), other->entindex(), linksallocated, g_EdictTouchLinks.PeakCount() );
+		Msg( "add 0x%x: %s-%s (%d-%d) [%d in play, %d max]\n", link, GetDebugName(), other->GetDebugName(), entindex(), other->entindex(), linksallocated, g_EdictTouchLinks.PeakCount() );
 	if ( !link )
 		return NULL;
 
@@ -1133,7 +1151,7 @@ unsigned int CBaseEntity::PhysicsSolidMaskForEntity( void ) const
 
 static inline int GetWaterContents( const Vector &point )
 {
-#ifdef HL2_DLL
+#ifndef TERROR
 	return UTIL_PointContents(point, MASK_WATER);
 #else
 	// left 4 dead doesn't support moveable water brushes, only world water
@@ -1197,7 +1215,48 @@ void CBaseEntity::UpdateWaterState()
 //-----------------------------------------------------------------------------
 bool CBaseEntity::PhysicsCheckWater( void )
 {
-	return GetWaterLevel() > WL_Feet;
+	if (GetMoveParent())
+		return GetWaterLevel() > 1;
+
+	int cont = GetWaterType();
+
+	// If we're not in water + don't have a current, we're done
+	if ( ( cont & (MASK_WATER | MASK_CURRENT) ) != (MASK_WATER | MASK_CURRENT) )
+		return GetWaterLevel() > 1;
+
+	// Compute current direction
+	Vector v( 0, 0, 0 );
+	if ( cont & CONTENTS_CURRENT_0 )
+	{
+		v[0] += 1;
+	}
+	if ( cont & CONTENTS_CURRENT_90 )
+	{
+		v[1] += 1;
+	}
+	if ( cont & CONTENTS_CURRENT_180 )
+	{
+		v[0] -= 1;
+	}
+	if ( cont & CONTENTS_CURRENT_270 )
+	{
+		v[1] -= 1;
+	}
+	if ( cont & CONTENTS_CURRENT_UP )
+	{
+		v[2] += 1;
+	}
+	if ( cont & CONTENTS_CURRENT_DOWN )
+	{
+		v[2] -= 1;
+	}
+
+	// The deeper we are, the stronger the current.
+	Vector newBaseVelocity;
+	VectorMA (GetBaseVelocity(), 50.0*GetWaterLevel(), v, newBaseVelocity);
+	SetBaseVelocity( newBaseVelocity );
+	
+	return GetWaterLevel() > 1;
 }
 
 
@@ -1599,7 +1658,7 @@ void CBaseEntity::PhysicsToss( void )
 {
 	trace_t	trace;
 	Vector	move;
-
+	ENGINE_TRACE_DEBUG_CONTEXT_PUSH( enginetrace, this, "PhysicsToss" );
 	PhysicsCheckWater();
 
 	// regular thinking
@@ -1637,8 +1696,8 @@ void CBaseEntity::PhysicsToss( void )
 		// taking it into account
 		Vector vecAbsVelocity = GetAbsVelocity();
 		vecAbsVelocity += GetBaseVelocity();
-		VectorScale( vecAbsVelocity, gpGlobals->frametime, move );
-		PhysicsCheckVelocity();
+		VectorScale(vecAbsVelocity, gpGlobals->frametime, move);
+		PhysicsCheckVelocity( );
 	}
 
 	// move angles
@@ -1647,49 +1706,28 @@ void CBaseEntity::PhysicsToss( void )
 	// move origin
 	PhysicsPushEntity( move, &trace );
 
+#if !defined( CLIENT_DLL )
 	if ( VPhysicsGetObject() )
 	{
 		VPhysicsGetObject()->UpdateShadow( GetAbsOrigin(), vec3_angle, true, gpGlobals->frametime );
 	}
+#endif
 
 	PhysicsCheckVelocity();
-
-/*
-	NOTE[pmf]: removed this because grenades can start out inside a player volume (particularly in casual mode).
-	Behavior for this is handled properly in the grenade's custom FlyCollisionResolution function
 
 	if (trace.allsolid )
 	{	
 		// entity is trapped in another solid
+		// UNDONE: does this entity needs to be removed?
 		SetAbsVelocity(vec3_origin);
 		SetLocalAngularVelocity(vec3_angle);
 		return;
 	}
-*/
 	
 #if !defined( CLIENT_DLL )
 	if (IsEdictFree())
 		return;
 #endif
-	
-	if ( debugoverlay && sv_grenade_trajectory.GetInt() && (GetFlags() & FL_GRENADE) )
-	{
-		QAngle angGrTrajAngles;
-		Vector vec3tempOrientation = (trace.endpos - trace.startpos);
-		VectorAngles( vec3tempOrientation, angGrTrajAngles );
-
-		float flGrTraThickness = sv_grenade_trajectory_thickness.GetFloat();
-		Vector vec3_GrTrajMin = Vector( 0, -flGrTraThickness, -flGrTraThickness );
-		Vector vec3_GrTrajMax = Vector( vec3tempOrientation.Length(), flGrTraThickness, flGrTraThickness );
-		bool bDotted = ( sv_grenade_trajectory_dash.GetInt() && (fmod( gpGlobals->curtime, 0.1f ) < 0.05f) );
-		
-		//extruded "line" is really a box for more visible thickness
-		debugoverlay->AddBoxOverlay( trace.startpos, vec3_GrTrajMin, vec3_GrTrajMax, angGrTrajAngles, 0, (bDotted ? 20 : 200), 0, 255, sv_grenade_trajectory_time.GetFloat() );
-
-		//per-bounce box
-		if (trace.fraction != 1.0f)
-			debugoverlay->AddBoxOverlay( trace.endpos, Vector( -GRENADE_DEFAULT_SIZE, -GRENADE_DEFAULT_SIZE, -GRENADE_DEFAULT_SIZE ), Vector( GRENADE_DEFAULT_SIZE, GRENADE_DEFAULT_SIZE, GRENADE_DEFAULT_SIZE ), QAngle( 0, 0, 0 ), 220, 0, 0, 190, sv_grenade_trajectory_time.GetFloat( ) );
-	}	
 
 	if (trace.fraction != 1.0f)
 	{
@@ -1775,10 +1813,8 @@ void CBaseEntity::PhysicsSimulate( void )
 	// NOTE:  Players override PhysicsSimulate and drive through their CUserCmds at that point instead of
 	//  processng through this function call!!!  They shouldn't chain to here ever.
 	// Make sure not to simulate this guy twice per frame
-	if ( !IsPlayerSimulated() && m_nSimulationTick == gpGlobals->tickcount )
-	{
+	if (m_nSimulationTick == gpGlobals->tickcount)
 		return;
-	}
 
 	m_nSimulationTick = gpGlobals->tickcount;
 
@@ -2161,6 +2197,8 @@ void CBaseEntity::SetGroundEntity( CBaseEntity *ground )
 	{
 		RemoveFlag( FL_ONGROUND );
 	}
+
+	OnGroundChanged( oldGround, ground );
 }
 
 CBaseEntity *CBaseEntity::GetGroundEntity( void )

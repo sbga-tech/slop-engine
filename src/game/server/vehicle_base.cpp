@@ -144,12 +144,12 @@ int CPropVehicle::Restore( IRestore &restore )
 //-----------------------------------------------------------------------------
 // Purpose: Tell the vehicle physics system whenever we teleport, so it can fixup the wheels.
 //-----------------------------------------------------------------------------
-void CPropVehicle::Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity, bool bUseSlowHighAccuracyContacts )
+void CPropVehicle::Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity )
 {
 	matrix3x4_t startMatrixInv;
 
 	MatrixInvert( EntityToWorldTransform(), startMatrixInv );
-	BaseClass::Teleport( newPosition, newAngles, newVelocity, bUseSlowHighAccuracyContacts );
+	BaseClass::Teleport( newPosition, newAngles, newVelocity );
 
 	// Calculate the relative transform of the teleport
 	matrix3x4_t xform;
@@ -389,7 +389,7 @@ LINK_ENTITY_TO_CLASS( prop_vehicle_driveable, CPropVehicleDriveable );
 //-----------------------------------------------------------------------------
 CPropVehicleDriveable::CPropVehicleDriveable( void ) :
 	m_pServerVehicle( NULL ),
-	m_hKeepUpright( INVALID_EHANDLE ),
+	m_hKeepUpright( NULL ),
 	m_flTurnOffKeepUpright( 0 ),
 	m_flNoImpactDamageTime( 0 )
 {

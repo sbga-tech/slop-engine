@@ -36,7 +36,7 @@ public:
 	CUtlSortVector< int, CSceneCacheListLess > sounds;
 
 	CSceneCache();
-//	CSceneCache( const CSceneCache& src );
+	CSceneCache( const CSceneCache& src );
 
 	int	GetSoundCount() const;
 	char const *GetSoundName( int index );

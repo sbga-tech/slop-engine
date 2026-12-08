@@ -68,6 +68,8 @@ typedef enum _fieldtypes
 
 	FIELD_VECTOR4D,			// 4 floats
 
+	FIELD_INTEGER_64,		// L4D2's spelling of a 64-bit integer; 2019 calls the same field kind FIELD_INTEGER64
+
 	FIELD_TYPECOUNT,		// MUST BE LAST
 } fieldtype_t;
 
@@ -103,6 +105,7 @@ DECLARE_FIELD_SIZE( FIELD_VECTOR4D,		4 * sizeof( float ) )
 DECLARE_FIELD_SIZE( FIELD_QUATERNION,	4 * sizeof(float))
 DECLARE_FIELD_SIZE( FIELD_INTEGER,		sizeof(int))
 DECLARE_FIELD_SIZE( FIELD_INTEGER64,	sizeof(int64))
+DECLARE_FIELD_SIZE( FIELD_INTEGER_64,	sizeof(uint64))
 DECLARE_FIELD_SIZE( FIELD_BOOLEAN,		sizeof(char))
 DECLARE_FIELD_SIZE( FIELD_SHORT,		sizeof(short))
 DECLARE_FIELD_SIZE( FIELD_CHARACTER,	sizeof(char))

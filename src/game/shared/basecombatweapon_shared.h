@@ -10,7 +10,7 @@
 #pragma once
 #endif
 
-#include "sharedInterface.h"
+#include "sharedinterface.h"
 #include "vphysics_interface.h"
 #include "predictable_entity.h"
 #include "soundflags.h"
@@ -21,14 +21,19 @@
 #if defined( CLIENT_DLL )
 #undef CBaseCombatWeapon
 #define CBaseCombatWeapon C_BaseCombatWeapon
-#undef CBaseWeaponWorldModel
-#define CBaseWeaponWorldModel C_BaseWeaponWorldModel
+#define CTerrorGun C_TerrorGun
+class C_CombatWeaponClone;
 #endif
 
-#if !defined( CLIENT_DLL )
+// Hacky
+#if defined ( USES_PERSISTENT_ITEMS )
+#include "item_base.h"
+#endif // USES_PERSISTENT_ITEMS
+
 extern void OnBaseCombatWeaponCreated( CBaseCombatWeapon * );
 extern void OnBaseCombatWeaponDestroyed( CBaseCombatWeapon * );
 
+#if !defined( CLIENT_DLL )
 void *SendProxy_SendLocalWeaponDataTable( const SendProp *pProp, const void *pStruct, const void *pVarData, CSendProxyRecipients *pRecipients, int objectID );
 #endif
 
@@ -88,6 +93,9 @@ namespace vgui2
 	typedef unsigned long HFont;
 }
 
+#define MWHEEL_UP		 1
+#define MWHEEL_DOWN		-1
+
 // -----------------------------------------
 //	Vector cones
 // -----------------------------------------
@@ -116,106 +124,11 @@ namespace vgui2
 // Purpose: Base weapon class, shared on client and server
 //-----------------------------------------------------------------------------
 
+#if defined USES_PERSISTENT_ITEMS
+#define BASECOMBATWEAPON_DERIVED_FROM		CBaseAttributableItem
+#else 
 #define BASECOMBATWEAPON_DERIVED_FROM		CBaseAnimating
-
-// temp states for modular weapon body groups
-#define MODULAR_BODYGROUPS_DEFAULT_NONE_SET		0
-#define MODULAR_BODYGROUPS_NONE_AVAILABLE		1
-#define MODULAR_BODYGROUPS_RANDOMIZED			2
-
-enum WeaponHoldsPlayerAnimCapability_t
-{
-	WEAPON_PLAYER_ANIMS_UNKNOWN = 0,
-	WEAPON_PLAYER_ANIMS_AVAILABLE,
-	WEAPON_PLAYER_ANIMS_NOT_AVAILABLE
-};
-
-enum WeaponModelClassification_t
-{
-	WEAPON_MODEL_IS_UNCLASSIFIED = 0,
-	WEAPON_MODEL_IS_VIEWMODEL,
-	WEAPON_MODEL_IS_WORLDMODEL,
-	WEAPON_MODEL_IS_DROPPEDMODEL,
-	WEAPON_MODEL_IS_UNRECOGNIZED
-};
-
-class CBaseWeaponWorldModel : public CBaseAnimatingOverlay
-{
-	DECLARE_CLASS( CBaseWeaponWorldModel, CBaseAnimatingOverlay );
-	DECLARE_NETWORKCLASS();
-	DECLARE_PREDICTABLE();
-
-#ifndef CLIENT_DLL
-	DECLARE_DATADESC();
-#endif
-
-public:
-	CBaseWeaponWorldModel();
-	~CBaseWeaponWorldModel();
-	void SetOwningWeapon( CBaseCombatWeapon *pWeaponParent );
-	void ShowWorldModel( bool bVisible );
-	bool HoldsPlayerAnimations( void );
-
-#ifdef CLIENT_DLL
-	void ApplyCustomMaterialsAndStickers( void );
-	virtual void	FireEvent( const Vector& origin, const QAngle& angles, int event, const char *options );
-	virtual bool	ShouldDraw( void ) OVERRIDE;
-	virtual void	OnDataChanged( DataUpdateType_t updateType );
-
-	float * GetRenderClipPlane( void );
-	virtual int DrawModel( int flags, const RenderableInstance_t &instance );
-
-	virtual bool SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
-
-	virtual bool IsFollowingEntity() { return true; } // weapon world models are ALWAYS carried by players
-
-#else
-	virtual void HandleAnimEvent( animevent_t *pEvent );
-	virtual int  ShouldTransmit( const CCheckTransmitInfo *pInfo ) OVERRIDE;
-	virtual int	UpdateTransmitState() OVERRIDE;
-#endif
-
-	virtual bool	IsWeaponWorldModel( void ) const { return true; };
-
-	void ValidateParent( void );
-
-	int GetLeftHandAttachBoneIndex();
-	int GetRightHandAttachBoneIndex();
-	int GetMuzzleAttachIndex();
-	int GetMuzzleBoneIndex();
-	void ResetCachedBoneIndices();
-
-	bool HasDormantOwner( void );
-
-	typedef CHandle<CBaseCombatWeapon> CBaseCombatWeaponHandle;
-	CNetworkVar( CBaseCombatWeaponHandle, m_hCombatWeaponParent );
-
-private:
-	WeaponHoldsPlayerAnimCapability_t m_nHoldsPlayerAnims;
-	
-	int m_nLeftHandAttachBoneIndex;
-	int m_nRightHandAttachBoneIndex;
-	int m_nMuzzleAttachIndex;
-	int m_nMuzzleBoneIndex;
-
-#ifdef CLIENT_DLL
-	bool m_bStickersApplied;
-#endif
-
-};
-
-//-----------------------------------------------------------------------------
-// Purpose: "mode" entry of game event weaponhud_selection
-//-----------------------------------------------------------------------------
-enum EWeaponHudSelectionMode
-{
-	kWeaponHud_Select_Switch = 0,
-	kWeaponHud_Select_Pickup,
-	kWeaponHud_Select_Drop,
-	
-	kWeaponHud_Select_count
-};
-COMPILE_TIME_ASSERT( kWeaponHud_Select_count <= 256 ); // GameEvent currently uses byte
+#endif 
 
 //-----------------------------------------------------------------------------
 // Purpose: Client side rep of CBaseTFCombatWeapon 
@@ -230,9 +143,6 @@ public:
 
 							CBaseCombatWeapon();
 	virtual 				~CBaseCombatWeapon();
-
-	const CEconItemView*	GetEconItemView( void ) const;
-	CEconItemView*			GetEconItemView( void );
 
 	virtual bool			IsBaseCombatWeapon( void ) const { return true; }
 	virtual CBaseCombatWeapon *MyCombatWeaponPointer( void ) { return this; }
@@ -262,10 +172,7 @@ public:
 
 	// Weapon Pickup For Player
 	virtual void			SetPickupTouch( void );
-#ifdef GAME_DLL
 	virtual void 			DefaultTouch( CBaseEntity *pOther );	// default weapon touch
-	virtual void			GiveTo( CBaseEntity *pOther );
-#endif // GAME_DLL
 
 	// HUD Hints
 	virtual bool			ShouldDisplayAltFireHUDHint();
@@ -282,6 +189,7 @@ public:
 	virtual void			SendViewModelAnim( int nSequence );
 	float					GetViewModelSequenceDuration();	// Return how long the current view model sequence is.
 	bool					IsViewModelSequenceFinished( void ); // Returns if the viewmodel's current animation is finished
+	virtual int				GetTracerAttachmentIndex( void ){ return 1;}
 
 	virtual void			SetViewModel();
 
@@ -298,7 +206,7 @@ public:
 	void					GiveDefaultAmmo( void );
 	
 	virtual bool			CanHolster( void ) { return TRUE; };		// returns true if the weapon can be holstered
-	virtual bool			DefaultDeploy( char *szViewModel, char *szWeaponModel, int iActivity );
+	virtual bool			DefaultDeploy( char *szViewModel, char *szWeaponModel, int iActivity, char *szAnimExt );
 	virtual bool			CanDeploy( void ) { return true; }			// return true if the weapon's allowed to deploy
 	virtual bool			Deploy( void );								// returns true is deploy was successful
 	virtual bool			Holster( CBaseCombatWeapon *pSwitchingTo = NULL );
@@ -306,8 +214,7 @@ public:
 	virtual void			SetWeaponVisible( bool visible );
 	virtual bool			IsWeaponVisible( void );
 	virtual bool			ReloadOrSwitchWeapons( void );
-	virtual bool			HolsterOnDetach() { return false; }
-	virtual bool			IsHolstered(){ return false; }
+	virtual bool			CanSwitchAwayFrom( void );
 
 	// Weapon behaviour
 	virtual void			ItemPreFrame( void );					// called each frame by the player PreThink
@@ -318,16 +225,11 @@ public:
 	virtual void			HandleFireOnEmpty();					// Called when they have the attack button down
 																	// but they are out of ammo. The default implementation
 																	// either reloads, switches weapons, or plays an empty sound.
-
-	virtual bool			ShouldBlockPrimaryFire() { return true; }
-
 #ifdef CLIENT_DLL
 	virtual void			CreateMove( float flInputSampleTime, CUserCmd *pCmd, const QAngle &vecOldViewAngles ) {}
-
-
 #endif
 
-	virtual bool			IsZoomed() const { return false; }		// Is this weapon in its 'zoomed in' mode?
+	virtual bool			IsWeaponZoomed() { return false; }		// Is this weapon in its 'zoomed in' mode?
 
 	// Reloading
 	virtual	void			CheckReload( void );
@@ -335,16 +237,19 @@ public:
 	virtual void			AbortReload( void );
 	virtual bool			Reload( void );
 	bool					DefaultReload( int iClipSize1, int iClipSize2, int iActivity );
+	bool					IsReloading( void ) const { return m_bInReload; }
 
 	// Weapon firing
 	virtual void			PrimaryAttack( void );						// do "+ATTACK"
 	virtual void			SecondaryAttack( void ) { return; }			// do "+ATTACK2"
+	virtual Vector			ShootPosition( void );
 	virtual void			BaseForceFire( CBaseCombatCharacter *pOperator, CBaseEntity *pTarget = NULL );
 
 	// Firing animations
 	virtual Activity		GetPrimaryAttackActivity( void );
 	virtual Activity		GetSecondaryAttackActivity( void );
 	virtual Activity		GetDrawActivity( void );
+	virtual Activity		GetReloadActivity( void ) const;
 	virtual float			GetDefaultAnimSpeed( void ) { return 1.0; }
 
 	// Bullet launch information
@@ -352,7 +257,6 @@ public:
 	virtual const Vector&	GetBulletSpread( void );
 	virtual Vector			GetBulletSpread( WeaponProficiency_t proficiency )		{ return GetBulletSpread(); }
 	virtual float			GetSpreadBias( WeaponProficiency_t proficiency )			{ return 1.0; }
-	virtual float			GetAccuracyFishtail() const { return 0.0f; }
 	virtual float			GetFireRate( void );
 	virtual int				GetMinBurst() { return 1; }
 	virtual int				GetMaxBurst() { return 1; }
@@ -400,38 +304,33 @@ public:
 
 	//All weapons can be picked up by NPCs by default
 	virtual bool			CanBePickedUpByNPCs( void ) { return true;	}
+	virtual class CTerrorGun *GetTerrorGun() { return NULL; }
 
 public:
 
 	// Weapon info accessors for data in the weapon's data file
 	const FileWeaponInfo_t	&GetWpnData( void ) const;
-
-	virtual const char		*GetWeaponName( void ) const;
 	virtual const char		*GetViewModel( int viewmodelindex = 0 ) const;
 	virtual const char		*GetWorldModel( void ) const;
-	virtual const char		*GetWorldDroppedModel( void ) const;
+	virtual const char		*GetAnimPrefix( void ) const;
 	virtual int				GetMaxClip1( void ) const;
 	virtual int				GetMaxClip2( void ) const;
 	virtual int				GetDefaultClip1( void ) const;
 	virtual int				GetDefaultClip2( void ) const;
-	virtual int				GetReserveAmmoMax( AmmoPosition_t nAmmoPos ) const;
-	virtual int				GetWeaponWeight( void ) const;
+	virtual int				GetWeight( void ) const;
 	virtual bool			AllowsAutoSwitchTo( void ) const;
 	virtual bool			AllowsAutoSwitchFrom( void ) const;
-	virtual bool			HasFlag( int flag ) const;
-#ifdef CSTRIKE15
-	virtual gear_slot_t	GetGearSlot( void ) const;
-	virtual gear_slotposition_t GetGearSlotPosition( void ) const;
-	// note GetLoadoutPosition is used by CEconEntity.
-	// probably always returns the same value as GetWeaponLoadoutPosition, but differentiating to be clear
-	virtual loadout_positions_t	GetWeaponLoadoutPosition( int iTeam = -1 ) const;
-#endif
+	virtual int				GetWeaponFlags( void ) const;
+	virtual int				GetSlot( void ) const;
+	virtual int				GetPosition( void ) const;
+	virtual char const		*GetName( void ) const;
 	virtual char const		*GetPrintName( void ) const;
 	virtual char const		*GetShootSound( int iIndex ) const;
 	virtual int				GetRumbleEffect() const;
 	virtual bool			UsesClipsForAmmo1( void ) const;
 	virtual bool			UsesClipsForAmmo2( void ) const;
 	bool					IsMeleeWeapon() const;
+	virtual bool			IsGrenade( void ) const;
 
 	virtual	void			OnMouseWheel( int nDirection ) {}
 
@@ -452,26 +351,30 @@ public:
 	int GetSecondaryAmmoCount() { return m_iSecondaryAmmoCount; }
 	void SetSecondaryAmmoCount( int count ) { m_iSecondaryAmmoCount = count; }
 
-	int GetReserveAmmoCount( AmmoPosition_t nAmmoPosition, CBaseCombatCharacter * pForcedOwner = NULL  );
-	int SetReserveAmmoCount( AmmoPosition_t nAmmoPosition, int nCount, bool bSuppressSound = false, CBaseCombatCharacter * pOwner = NULL );
-	int GiveReserveAmmo( AmmoPosition_t nAmmoPosition, int nCount, bool bSuppressSound = false, CBaseCombatCharacter * pOwner = NULL );
+	virtual CHudTexture const	*GetSpriteActive( void ) const;
+	virtual CHudTexture const	*GetSpriteInactive( void ) const;
+	virtual CHudTexture const	*GetSpriteSmall( void ) const;
+	virtual CHudTexture const	*GetSpriteAmmo( void ) const;
+	virtual CHudTexture const	*GetSpriteAmmo2( void ) const;
+	virtual CHudTexture const	*GetSpriteCrosshair( void ) const;
+	virtual CHudTexture const	*GetSpriteAutoaim( void ) const;
+	virtual CHudTexture const	*GetSpriteZoomedCrosshair( void ) const;
+	virtual CHudTexture const	*GetSpriteZoomedAutoaim( void ) const;
+	virtual CHudTexture const	*GetSpriteDualActive( void ) const;
+	virtual CHudTexture const	*GetSpriteDualInactive( void ) const;
 
 	virtual Activity		ActivityOverride( Activity baseAct, bool *pRequired );
 	virtual	acttable_t*		ActivityList( void ) { return NULL; }
 	virtual	int				ActivityListCount( void ) { return 0; }
 
 	virtual void			Activate( void );
-
-	virtual bool			IsZeroAmmoStateValid( void ) const { return true; }
-	bool					RemoveIfZeroAmmo( void );
+	virtual	int				ObjectCaps( void );
+	virtual float			GetReloadDurationModifier( void );	// TERROR
+	virtual float			GetDeployDurationModifier( void );	// TERROR
 
 public:
-
-
 // Server Only Methods
 #if !defined( CLIENT_DLL )
-
-	CBaseWeaponWorldModel*	CreateWeaponWorldModel( void );
 
 	DECLARE_DATADESC();
 	virtual void			FallInit( void );						// prepare to fall to the ground
@@ -494,7 +397,6 @@ public:
 	virtual void			Kill( void );
 
 	virtual int				CapabilitiesGet( void ) { return 0; }
-	virtual	int				ObjectCaps( void );
 
 	bool					IsRemoveable() { return m_bRemoveable; }
 	void					SetRemoveable( bool bRemoveable ) { m_bRemoveable = bRemoveable; }
@@ -518,17 +420,10 @@ public:
 	void					InputHideWeapon( inputdata_t &inputdata );
 	void					Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
 
-	virtual void			MakeWeaponNameFromEntity( CBaseEntity *pOther );
-
-	//weapon module body groups
-	virtual void			SetWeaponModules( void );
+	virtual CBaseCombatCharacter *GetDroppingPlayer( void ) const { return NULL; }
 
 // Client only methods
 #else
-
-	virtual void			WeaponPreRender( void ) {}
-
-	virtual void			UpdateVisibility( void );
 
 	virtual void			BoneMergeFastCullBloat( Vector &localMins, Vector &localMaxs, const Vector &thisEntityMins, const Vector &thisEntityMaxs  ) const;
 	virtual bool			OnFireEvent( C_BaseViewModel *pViewModel, const Vector& origin, const QAngle& angles, int event, const char *options ) { return false; }
@@ -541,7 +436,7 @@ public:
 	virtual void			UpdateOnRemove( void );
 
 	virtual void			Redraw(void);
-	virtual void			ViewModelDrawn( int nFlags, CBaseViewModel *pViewModel );
+	virtual void			ViewModelDrawn( CBaseViewModel *pViewModel );
 	// Get the position that bullets are seen coming out. Note: the returned values are different
 	// for first person and third person.
 	bool					GetShootPosition( Vector &vOrigin, QAngle &vAngles );
@@ -554,55 +449,63 @@ public:
 
 	bool					IsBeingCarried() const;
 
+	// Is the carrier alive?
+	bool					IsCarrierAlive() const;
+
 	// Returns the aiment render origin + angles
 	virtual int				DrawModel( int flags, const RenderableInstance_t &instance );
 	virtual bool			ShouldDraw( void );
-	virtual bool			ShouldSuppressForSplitScreenPlayer( int nSlot );
 	virtual bool			ShouldDrawPickup( void );
 	virtual void			HandleInput( void ) { return; };
 	virtual void			OverrideMouseInput( float *x, float *y ) { return; };
+	virtual void			OverrideJoystickInput( float *pitch, float *yaw ) { return; };
 	virtual int				KeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding ) { return 1; }
 	virtual bool			AddLookShift( void ) { return true; };
 
 	virtual void			GetViewmodelBoneControllers(C_BaseViewModel *pViewModel, float controllers[MAXSTUDIOBONECTRLS]) { return; }
 
 	virtual void			NotifyShouldTransmit( ShouldTransmitState_t state );
+	WEAPON_FILE_INFO_HANDLE	GetWeaponFileInfoHandle() { return m_hWeaponFileInfo; }
 
-
+	virtual int				GetWorldModelIndex( void );
 
 	virtual void			GetToolRecordingState( KeyValues *msg );
+	void					EnsureCorrectRenderingModel();
+	virtual bool			ShouldDrawThisOrWorldModelClone( void ); //either this model or the world clone should be drawn. Needs to replace ShouldDraw() on derived classes
 	bool					IsFirstPersonSpectated( void ); //true if the weapon is held by someone we're spectating in first person
-
-	virtual void			GetWeaponCrosshairScale( float &flScale ) { flScale = 1.f; }
+	void					NotifyWorldModelCloneReleased( void );
+	virtual bool			GetAttachment( int number, Vector &origin );
+	virtual bool			GetAttachment( int number, Vector &origin, QAngle &angles );
+	virtual bool			GetAttachment( int number, matrix3x4_t &matrix );
+	virtual bool			GetAttachmentVelocity( int number, Vector &originVel, Quaternion &angleVel );
+	virtual void			InvalidateAttachments();
 
 	virtual void			GetToolViewModelState( KeyValues *msg ) {} // this is just a stub for viewmodels to request recording of weapon-specific effects, etc
 
+#if !defined ( USES_PERSISTENT_ITEMS )
 	// Viewmodel overriding
-	virtual bool			IsOverridingViewmodel( void ) { return false; };
-	virtual int				DrawOverriddenViewmodel( C_BaseViewModel *pViewmodel, int flags, const RenderableInstance_t &instance ) { return 0; };
 	bool					WantsToOverrideViewmodelAttachments( void ) { return false; }
+#endif
 
 	virtual IClientModelRenderable*	GetClientModelRenderable();
 
 	static CUtlLinkedList< CBaseCombatWeapon * >& GetWeaponList( void );
 
-	void					ApplyThirdPersonStickers( C_BaseAnimating *pWeaponModelTargetOverride = NULL );
+	virtual int				LookupAttachment( const char *pAttachmentName );
+
 
 #endif // End client-only methods
-
-	// Is the carrier alive?
-	bool					IsCarrierAlive() const;
-	virtual bool			IsAlwaysActive( void ) { return false; }
 
 	virtual bool			CanLower( void ) { return false; }
 	virtual bool			Ready( void ) { return false; }
 	virtual bool			Lower( void ) { return false; }
 
 	virtual void			HideThink( void );
-	virtual bool			CanReload( void ){ return true; }
 
-	virtual bool			IsSilentPickupThirdperson( CBaseCombatCharacter *pNewOwner ) { return false; }
 
+protected:
+
+public:
 // FTYPEDESC_INSENDTABLE STUFF
 private:
 	typedef CHandle< CBaseCombatCharacter > CBaseCombatCharacterHandle;
@@ -614,25 +517,13 @@ public:
 	CNetworkVar( float, m_flNextPrimaryAttack );						// soonest time ItemPostFrame will call PrimaryAttack
 	CNetworkVar( float, m_flNextSecondaryAttack );						// soonest time ItemPostFrame will call SecondaryAttack
 
+	CNetworkVar( int, m_nQueuedAttack );								// Queued IN_ATTACK/IN_ATTACK2 for someone canceling out of a shotgun reload
+	CNetworkVar( float, m_flTimeAttackQueued );							// time an attack was queued
+
 	// Weapon art
 	CNetworkVar( int, m_iViewModelIndex );
 	CNetworkVar( int, m_iWorldModelIndex );
 
-	CNetworkVar( int, m_iWorldDroppedModelIndex );
-
-	CNetworkVar( int, m_iWeaponModule );
-
-	CNetworkVar( int, m_iNumEmptyAttacks );
-
-	typedef CHandle<CBaseWeaponWorldModel> CBaseWeaponWorldModelHandle;
-	CNetworkVar( CBaseWeaponWorldModelHandle, m_hWeaponWorldModel );
-
-	CBaseWeaponWorldModel* GetWeaponWorldModel( void ) { return m_hWeaponWorldModel->Get(); }
-
-#ifndef CLIENT_DLL
-	void ShowWeaponWorldModel( bool bVisible );
-#endif
-			
 public:
 	// Weapon data
 	CNetworkVar( int, m_iState );				// See WEAPON_* definition
@@ -641,16 +532,8 @@ public:
 	CNetworkVar( int, m_iClip1 );				// number of shots left in the primary weapon clip, -1 it not used
 	CNetworkVar( int, m_iClip2 );				// number of shots left in the secondary weapon clip, -1 it not used
 
-	CNetworkVar( int, m_iPrimaryReserveAmmoCount);	// amount of reserve ammo. This used to be on the player ( m_iAmmo ) but we're moving it to the weapon.
-	CNetworkVar( int, m_iSecondaryReserveAmmoCount);	// amount of reserve ammo. This used to be on the player ( m_iAmmo ) but we're moving it to the weapon.
-
 public:
-
-#ifndef CLIENT_DLL
-	bool					m_bPlayerAmmoStockOnPickup;
-	float					m_flLastTimeInAir;
-	virtual void			PhysicsSimulate( void );
-#endif
+	CNetworkVar( bool, m_bOnlyPump );									// Are we only doing a pump on a shotgun reload?
 
 // Non-networked prediction fields
 	CNetworkVar( float, m_flTimeWeaponIdle );							// soonest time ItemPostFrame will call WeaponIdle
@@ -661,8 +544,7 @@ public:
 	float					m_fMaxRange1;			// What's the furthest this weapon can be used?
 	float					m_fMaxRange2;			// What's the furthest this weapon can be used?
 	float					m_fFireDuration;		// The amount of time that the weapon has sustained firing
-	int						m_iReloadActivityIndex;
-	
+
 private:
 	Activity				m_Activity;
 	int						m_iPrimaryAmmoCount;
@@ -681,10 +563,13 @@ public:
 	bool					m_bAltFiresUnderwater;		// true if this weapon can fire underwater
 	bool					m_bReloadsSingly;		// Tryue if this weapon reloads 1 round at a time
 
-	float					m_flWeaponTauntHideTimeout;
 
 // FTYPEDESC_INSENDTABLE STUFF (end)
 public:
+	// Queued attacks
+	void QueueAttack( int button );
+
+
 	Activity				GetIdealActivity( void ) { return m_IdealActivity; }
 	int						GetIdealSequence( void ) { return m_nIdealSequence; }
 
@@ -706,24 +591,14 @@ public:
 	float					m_flUnlockTime;
 	EHANDLE					m_hLocker;				// Who locked this weapon.
 
-	CNetworkVar( bool, m_bFlipViewModel );
+#if defined(CSTRIKE_DLL) && defined(CLIENT_DLL)
+	bool					m_bInReloadAnimation;
+#endif
 	
-	CNetworkVar( int, m_iWeaponOrigin );			// How the player acquired the weapon
-
 	IPhysicsConstraint		*GetConstraint() { return m_pConstraint; }
 
-	virtual CStudioHdr			*OnNewModel() OVERRIDE;
-	void						ClassifyWeaponModel( void );
-	WeaponModelClassification_t	GetWeaponModelClassification( void );
-	void						VerifyAndSetContextSensitiveWeaponModel( void );
-
-#if !defined( CLIENT_DLL )
-	bool					m_bRequireUseToTouch;
-#endif
-
 private:
-	WeaponModelClassification_t m_WeaponModelClassification;
-
+	WEAPON_FILE_INFO_HANDLE	m_hWeaponFileInfo;
 	IPhysicsConstraint		*m_pConstraint;
 
 	int						m_iAltFireHudHintCount;		// How many times has this weapon displayed its alt-fire HUD hint?
@@ -737,7 +612,6 @@ private:
 #if !defined( CLIENT_DLL )
 
 	// Outputs
-protected:
 	COutputEvent			m_OnPlayerUse;		// Fired when the player uses the weapon.
 	COutputEvent			m_OnPlayerPickup;	// Fired when the player picks up the weapon.
 	COutputEvent			m_OnNPCPickup;		// Fired when an NPC picks up the weapon.
@@ -745,9 +619,18 @@ protected:
 
 #else // Client .dll only
 	bool					m_bJustRestored;
-	
+	short					m_nLastNetworkedModelIndex;
+	short					m_nPreDataChangedModelIndex;
+	C_CombatWeaponClone		*m_pWorldModelClone; //A copy of weapon model, but using the world model instead of view model where applicable.
+
+	// Allow weapons resource to access m_hWeaponFileInfo directly
+	friend class			WeaponsResource;
+
 protected:	
 	int						m_iOldState;
+
+public:
+	friend class C_CombatWeaponClone;
 
 #endif // End Client .dll only
 };

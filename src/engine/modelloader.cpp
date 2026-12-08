@@ -645,6 +645,9 @@ void CMapLoadHelper::Init( model_t *pMapModel, const char *pPathName )
 		return;
 	}
 
+	// Pre-BSPVERSION 21 headers store the lump fields in the other order.
+	ConvertHeaderIfNecessary( &s_MapHeader );
+
 	if ( s_MapHeader.m_nVersion < MINBSPVERSION || s_MapHeader.m_nVersion > BSPVERSION )
 	{
 		g_pFileSystem->Close( s_MapFileHandle );
@@ -749,6 +752,8 @@ void CMapLoadHelper::InitFromMemory( model_t *pMapModel, const void *pData, int 
 		Host_Error( "CMapLoadHelper::Init, map %s has wrong identifier\n", szNameOnDisk );
 		return;
 	}
+
+	ConvertHeaderIfNecessary( &s_MapHeader );
 
 	if ( s_MapHeader.m_nVersion < MINBSPVERSION || s_MapHeader.m_nVersion > BSPVERSION )
 	{
@@ -2236,7 +2241,9 @@ void *Hunk_AllocNameAlignedClear_( int size, int alignment, const char *pHunkNam
 	Assert(IsPowerOfTwo(alignment));
 	void *pMem = Hunk_AllocName( alignment + size, pHunkName );
 	memset( pMem, 0, size + alignment );
-	pMem = (void *)( ( ( ( unsigned long )pMem ) + (alignment-1) ) & ~(alignment-1) );
+	// uintp, not unsigned long: Windows x64 keeps long at 32 bits, which truncates a hunk pointer that
+	// the allocator placed above 4 GB (L4D2's 64-bit hunk happened to stay below it).
+	pMem = (void *)( ( ( uintp )pMem + (alignment-1) ) & ~( (uintp)alignment-1 ) );
 
 	return pMem;
 }

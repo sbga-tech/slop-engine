@@ -10,8 +10,7 @@
 #pragma once
 #endif
 
-#include "GameEventListener.h"
-#include "postprocess_shared.h"
+#include "gameeventlistener.h"
 
 // Spawn Flags
 #define SF_POSTPROCESS_MASTER		0x0001
@@ -35,17 +34,15 @@ public:
 	virtual int UpdateTransmitState();
 
 	// Input handlers
-	void InputSetFadeTime(inputdata_t &data);
 	void InputSetLocalContrastStrength(inputdata_t &data);
 	void InputSetLocalContrastEdgeStrength(inputdata_t &data);
 	void InputSetVignetteStart(inputdata_t &data);
 	void InputSetVignetteEnd(inputdata_t &data);
 	void InputSetVignetteBlurStrength(inputdata_t &data);
 	void InputSetFadeToBlackStrength(inputdata_t &data);
-	void InputSetDepthBlurFocalDistance(inputdata_t &data);
-	void InputSetDepthBlurStrength(inputdata_t &data);
-	void InputSetScreenBlurStrength(inputdata_t &data);
-	void InputSetFilmGrainStrength(inputdata_t &data);
+	void InputSetGrainStrength(inputdata_t &data);
+	void InputSetTopVignetteStrength(inputdata_t &data);
+	void InputSetFadeTime(inputdata_t &data);
 
 	void InputTurnOn(inputdata_t &data);
 	void InputTurnOff(inputdata_t &data);
@@ -55,8 +52,16 @@ public:
 	bool IsMaster( void ) const { return HasSpawnFlags( SF_FOG_MASTER ); }
 
 public:
-	CNetworkArray( float, m_flPostProcessParameters, POST_PROCESS_PARAMETER_COUNT );
 
+	CNetworkVar( float, m_fLocalContrastStrength );
+	CNetworkVar( float, m_fLocalContrastEdgeStrength );
+	CNetworkVar( float, m_fVignetteStart );
+	CNetworkVar( float, m_fVignetteEnd );
+	CNetworkVar( float, m_fVignetteBlurStrength );
+	CNetworkVar( float, m_fFadeToBlackStrength );
+	CNetworkVar( float, m_fGrainStrength );
+	CNetworkVar( float, m_fTopVignetteStrength );
+	CNetworkVar( float, m_fFadeTime );
 	CNetworkVar( bool, m_bMaster );
 };
 

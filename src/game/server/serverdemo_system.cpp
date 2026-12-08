@@ -7,7 +7,7 @@
 #include "cbase.h"
 #include "serverdemo_system.h"
 #include "serverdemo_types.h"
-#include "vstdlib/IKeyValuesSystem.h"
+#include "vstdlib/ikeyvaluessystem.h"
 #include "tier1/circularbuffer.h"
 #include "toolutils/enginetools_int.h"
 #include "toolframework/itoolframework.h"

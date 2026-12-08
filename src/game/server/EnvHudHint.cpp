@@ -6,11 +6,10 @@
 //=============================================================================//
 
 #include "cbase.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "baseentity.h"
 #include "entityoutput.h"
 #include "recipientfilter.h"
-#include "usermessages.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -87,10 +86,10 @@ void CEnvHudHint::InputShowHudHint( inputdata_t &inputdata )
 
 		CSingleUserRecipientFilter user( (CBasePlayer *)pPlayer );
 		user.MakeReliable();
-
-		CCSUsrMsg_KeyHintText msg;
-		msg.add_hints( STRING(m_iszMessage) );
-		SendUserMessage( user, CS_UM_KeyHintText, msg );
+		UserMessageBegin( user, "KeyHintText" );
+			WRITE_BYTE( 1 );	// one message
+			WRITE_STRING( STRING(m_iszMessage) );
+		MessageEnd();
 	}
 }
 
@@ -116,9 +115,9 @@ void CEnvHudHint::InputHideHudHint( inputdata_t &inputdata )
 
 		CSingleUserRecipientFilter user( (CBasePlayer *)pPlayer );
 		user.MakeReliable();
-
-		CCSUsrMsg_KeyHintText msg;
-		msg.add_hints( STRING(NULL_STRING) );
-		SendUserMessage( user, CS_UM_KeyHintText, msg );
+		UserMessageBegin( user, "KeyHintText" );
+		WRITE_BYTE( 1 );	// one message
+		WRITE_STRING( STRING(NULL_STRING) );
+		MessageEnd();
 	}
 }

@@ -16,7 +16,6 @@
 #define CBaseGrenade C_BaseGrenade
 
 #include "c_basecombatcharacter.h"
-#include "glow_outline_effect.h"
 
 #else
 
@@ -25,20 +24,17 @@
 
 #endif
 
-#include "cs_shareddefs.h"
-
 #define BASEGRENADE_EXPLOSION_VOLUME	1024
 
 class CTakeDamageInfo;
 
-
 #if !defined( CLIENT_DLL )
-class CBaseGrenade : public CBaseAnimating, public CDefaultPlayerPickupVPhysics
+class CBaseGrenade : public CBaseCombatCharacter, public CDefaultPlayerPickupVPhysics
 #else
-class CBaseGrenade : public CBaseAnimating
+class CBaseGrenade : public CBaseCombatCharacter
 #endif
 {
-	DECLARE_CLASS( CBaseGrenade, CBaseAnimating );
+	DECLARE_CLASS( CBaseGrenade, CBaseCombatCharacter );
 public:
 
 	CBaseGrenade(void);
@@ -57,7 +53,7 @@ public:
 	virtual void		Explode( trace_t *pTrace, int bitsDamageType );
 	void				Smoke( void );
 
-	void				BounceTouch( CBaseEntity *pOther );
+	virtual void		BounceTouch( CBaseEntity *pOther );
 	void				SlideTouch( CBaseEntity *pOther );
 	void				ExplodeTouch( CBaseEntity *pOther );
 	void				DangerSoundThink( void );
@@ -74,10 +70,6 @@ public:
 
 	virtual float		GetShakeAmplitude( void ) { return 25.0; }
 	virtual float		GetShakeRadius( void ) { return 750.0; }
-
-	virtual const char *GetParticleSystemName( int pointContents, surfacedata_t *pdata = NULL ) { return NULL; }
-
-	virtual GrenadeType_t GetGrenadeType( void ) { return GRENADE_TYPE_EXPLOSIVE; }
 
 	// Damage accessors.
 	virtual float GetDamage()
@@ -110,11 +102,15 @@ public:
 	CBaseEntity *GetOriginalThrower() { return m_hOriginalThrower; }
 
 #if !defined( CLIENT_DLL )
+#ifndef TERROR
+	// no +use on thrown pipebombs
+
 	// Allow +USE pickup
 	int ObjectCaps() 
 	{ 
 		return (BaseClass::ObjectCaps() | FCAP_IMPULSE_USE | FCAP_USE_IN_RADIUS);
 	}
+#endif
 
 	void				Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
 #endif
@@ -126,13 +122,8 @@ public:
 	bool				m_bHasWarnedAI;				// whether or not this grenade has issued its DANGER sound to the world sound list yet.
 	CNetworkVar( bool, m_bIsLive );					// Is this grenade live, or can it be picked up?
 	CNetworkVar( float, m_DmgRadius );				// How far do I do damage?
-	CNetworkVar( float, m_flNextAttack );
 	float				m_flDetonateTime;			// Time at which to detonate.
 	float				m_flWarnAITime;				// Time at which to warn the AI
-
-#if defined( CLIENT_DLL )
-	CGlowObject			m_GlowObject;
-#endif
 
 protected:
 

@@ -40,7 +40,6 @@ class CMoveData
 public:
 	bool			m_bFirstRunOfFunctions : 1;
 	bool			m_bGameCodeMovedPlayer : 1;
-	bool			m_bNoAirControl : 1;
 
 	EntityHandle_t	m_nPlayerHandle;	// edict index on server, client entity handle on client
 
@@ -58,10 +57,8 @@ public:
 
 	// Variables from the player edict (sv_player) or entvars on the client.
 	// These are copied in here before calling and copied out after calling.
-	Vector			m_vecVelocity;			// edict::velocity		// Current movement direction.
-	Vector			m_vecTrailingVelocity;
-	float			m_flTrailingVelocityTime;
-	QAngle			m_vecAngles;			// edict::angles
+	Vector			m_vecVelocity;		// edict::velocity		// Current movement direction.
+	QAngle			m_vecAngles;		// edict::angles
 	QAngle			m_vecOldAngles;
 	
 // Output only
@@ -91,7 +88,7 @@ inline const Vector &CMoveData::GetAbsOrigin() const
 #if !defined( CLIENT_DLL ) && defined( _DEBUG )
 // We only ever want this code path on the server side in a debug build
 //  and you have to uncomment the code below and rebuild to have the test operate.
-//#define PLAYER_GETTING_STUCK_TESTING
+// #define PLAYER_GETTING_STUCK_TESTING
 
 #endif
 
@@ -117,17 +114,18 @@ public:
 	virtual			~IGameMovement( void ) {}
 	
 	// Process the current movement command
-	virtual void	ProcessMovement( CBasePlayer *pPlayer, CMoveData *pMove ) = 0;
+	virtual void	ProcessMovement( CBasePlayer *pPlayer, CMoveData *pMove ) = 0;		
 	virtual void	Reset( void ) = 0;
 	virtual void	StartTrackPredictionErrors( CBasePlayer *pPlayer ) = 0;
 	virtual void	FinishTrackPredictionErrors( CBasePlayer *pPlayer ) = 0;
-	virtual void	DiffPrint( PRINTF_FORMAT_STRING char const *fmt, ... ) = 0;
+	virtual void	DiffPrint( char const *fmt, ... ) = 0;
 
 	// Allows other parts of the engine to find out the normal and ducked player bbox sizes
 	virtual Vector const&	GetPlayerMins( bool ducked ) const = 0;
 	virtual Vector const&	GetPlayerMaxs( bool ducked ) const = 0;
 	virtual Vector const&   GetPlayerViewOffset( bool ducked ) const = 0;
 
+	// TERROR:
 	virtual bool		IsMovingPlayerStuck( void ) const = 0;
 	virtual CBasePlayer *GetMovingPlayer( void ) const = 0;
 	virtual void		UnblockPusher( CBasePlayer *pPlayer, CBaseEntity *pPusher ) = 0;

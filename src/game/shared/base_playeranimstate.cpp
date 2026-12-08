@@ -12,35 +12,33 @@
 #include "apparent_velocity_helper.h"
 #include "utldict.h"
 #include "filesystem.h"
+#include "datacache/imdlcache.h"
 
 
 #ifdef CLIENT_DLL
 	#include "c_baseplayer.h"
 	#include "engine/ivdebugoverlay.h"
-#if defined ( CSTRIKE15 )
-#include "c_cs_player.h"
-#endif
+	#include "clientterrorplayer.h"
 
-	ConVar cl_showanimstate( "cl_showanimstate", "-1", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "Show the (client) animation state for the specified entity (-1 for none)." );
+	ConVar cl_showanimstate( "cl_showanimstate", "-1", FCVAR_CHEAT, "Show the (client) animation state for the specified entity (-1 for none)." );
 	ConVar showanimstate_log( "cl_showanimstate_log", "0", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "1 to output cl_showanimstate to Msg(). 2 to store in AnimStateClient.log. 3 for both." );
-	ConVar showanimstate_activities( "cl_showanimstate_activities", "0", FCVAR_CHEAT, "Show activities in the (client) animation state display." );
+	ConVar showanimstate_activities( "cl_showanimstate_activities", "1", FCVAR_CHEAT, "Show activities in the (client) animation state display." );
 #else
 	#include "player.h"
-#if defined ( CSTRIKE15 )
-#include "cs_player.h"
-#endif
+	#include "terrorplayer.h"
 	ConVar sv_showanimstate( "sv_showanimstate", "-1", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "Show the (server) animation state for the specified entity (-1 for none)." );
 	ConVar showanimstate_log( "sv_showanimstate_log", "0", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "1 to output sv_showanimstate to Msg(). 2 to store in AnimStateServer.log. 3 for both." );
-	ConVar showanimstate_activities( "sv_showanimstate_activities", "0", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "Show activities in the (server) animation state display." );
+	ConVar showanimstate_activities( "sv_showanimstate_activities", "1", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "Show activities in the (server) animation state display." );
 #endif
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
 
+extern ConVar SurvivorLean;
 
 // Below this many degrees, slow down turning rate linearly
-#define FADE_TURN_DEGREES	15.0f
+#define FADE_TURN_DEGREES	45.0f
 
 // After this, need to start turning feet
 #define MAX_TORSO_ANGLE		70.0f
@@ -48,17 +46,23 @@
 // Below this amount, don't play a turning animation/perform IK
 #define MIN_TURN_ANGLE_REQUIRING_TURN_ANIMATION		15.0f
 
-#define POSE_PARAM_DELTA_DAMPEN 4.0f
+//#define SHOW_MAIN_BLENDS
 
 ConVar mp_feetyawrate( 
 	"mp_feetyawrate", 
-	"400",
+	"180", 
 	FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, 
 	"How many degrees per second that we can turn our feet or upper body." );
 
+ConVar mp_feetyawrate_max( 
+	"mp_feetyawrate_max", 
+	"360", 
+	FCVAR_REPLICATED, 
+	"How many degrees per second that we can turn our feet or upper body when we're outside the max body yaw." );
+
 ConVar mp_facefronttime( 
 	"mp_facefronttime", 
-	"2", 
+	"2",
 	FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, 
 	"After this amount of time of standing in place but aiming to one side, go ahead and move feet to face upper body." );
 
@@ -73,6 +77,9 @@ float g_flLastBodyPitch, g_flLastBodyYaw, m_flLastMoveYaw;
 // ------------------------------------------------------------------------------------------------ //
 
 CBasePlayerAnimState::CBasePlayerAnimState()
+:	m_poseParamMoveX(-1), m_poseParamMoveY(-1),
+	m_poseParamMoveYaw(-1), m_poseParamHeadPitch(-1), m_poseParamBodyPitch(-1),
+	m_poseParamHeadYaw(-1), m_poseParamBodyYaw(-1)
 {
 	m_flEyeYaw = 0.0f;
 	m_flEyePitch = 0.0f;
@@ -84,24 +91,22 @@ CBasePlayerAnimState::CBasePlayerAnimState()
 
 	m_flGaitYaw = 0.0f;
 	m_flGoalFeetYaw = 0.0f;
+	m_isBackpedaling = false;
 	m_flCurrentFeetYaw = 0.0f;
-	m_bForceAimYaw = false;
 	m_flLastYaw = 0.0f;
 	m_flLastTurnTime = 0.0f;
 	m_angRender.Init();
 	m_vLastMovePose.Init();
 	m_iCurrent8WayIdleSequence = -1;
 	m_iCurrent8WayCrouchIdleSequence = -1;
+	m_flLastBodyHeadTurnTime = 0.0f;
+	m_flLastEyeYaw = 0.0f;
+	m_flSnapBodyToEyesTime = 0.0f;
 
 	m_pOuter = NULL;
+	m_pOuterFlex = NULL;
 	m_eCurrentMainSequenceActivity = ACT_IDLE;
 	m_flLastAnimationStateClearTime = 0.0f;
-	
-	m_bInFootPlantIdleTurn = false;
-	m_flFootPlantIdleTurnCycle = 0.0f;
-	m_bFootPlantIdleNeedToLiftFeet = false;
-
-	m_flPoseParamTargetDampenedScaleIdeal = 0.0f;
 }
 
 
@@ -113,6 +118,11 @@ CBasePlayerAnimState::~CBasePlayerAnimState()
 void CBasePlayerAnimState::Init( CBaseAnimatingOverlay *pPlayer, const CModAnimConfig &config )
 {
 	m_pOuter = pPlayer;
+#ifdef CLIENT_DLL
+	m_pOuterFlex = dynamic_cast< C_BaseFlex * >( m_pOuter );
+#else
+	m_pOuterFlex = dynamic_cast< CBaseFlex * >( m_pOuter );
+#endif
 	m_AnimConfig = config;
 	ClearAnimationState();
 }
@@ -121,6 +131,57 @@ void CBasePlayerAnimState::Init( CBaseAnimatingOverlay *pPlayer, const CModAnimC
 void CBasePlayerAnimState::Release()
 {
 	delete this;
+}
+
+
+struct FlexToPose {
+	const char *flexController;
+	const char *poseParameter;
+};
+
+// TERROR: new flex slider <--> pose parameter mappings
+static FlexToPose s_flexToPose[ CBasePlayerAnimState::NUM_FLEX_MAPPINGS ] =
+{
+	{ "jaw_open", "jaw_controller" },
+	{ "jaw_tilt", "jaw_tilt_controller" },
+	{ "nose_snarl", "nose_controller" },
+	{ "eyebrows_mover", "eyebrows_controller" },
+};
+
+void CBasePlayerAnimState::OnNewModel( void )
+{
+	// TERROR: compute new flex->pose param mappings
+	if ( m_pOuterFlex )
+	{
+		CStudioHdr *pStudioHdr = GetOuter()->GetModelPtr();
+		if ( pStudioHdr )
+		{
+			for ( int i=0; i<NUM_FLEX_MAPPINGS; ++i )
+			{
+				m_flexControllers[i] = m_pOuterFlex->FindFlexController( s_flexToPose[i].flexController );
+				m_flexPoseParameters[i] = m_pOuterFlex->LookupPoseParameter( pStudioHdr, s_flexToPose[i].poseParameter );
+			}
+		}
+	}
+
+	m_poseParamCacheTimer.Start( 1.0f );
+	CachePoseParameters();
+
+	ClearAnimationState();
+	m_IdleSequenceTransitioner.RemoveAll();
+	m_SequenceTransitioner.RemoveAll();
+}
+
+
+void CBasePlayerAnimState::CachePoseParameters( void )
+{
+	m_poseParamMoveX = GetOuter()->LookupPoseParameter( "move_x" );
+	m_poseParamMoveY = GetOuter()->LookupPoseParameter( "move_y" );
+	m_poseParamMoveYaw = GetOuter()->LookupPoseParameter( "move_yaw" );
+	m_poseParamHeadPitch = GetOuter()->LookupPoseParameter( "head_pitch" );
+	m_poseParamBodyPitch = GetOuter()->LookupPoseParameter( "body_pitch" );
+	m_poseParamHeadYaw = GetOuter()->LookupPoseParameter( "head_yaw" );
+	m_poseParamBodyYaw = GetOuter()->LookupPoseParameter( "body_yaw" );
 }
 
 
@@ -138,43 +199,12 @@ float CBasePlayerAnimState::TimeSinceLastAnimationStateClear() const
 }
 
 
-void CBasePlayerAnimState::Update( float eyeYaw, float eyePitch )
+bool CBasePlayerAnimState::IsDebugPlayer( void ) const
 {
-	VPROF( "CBasePlayerAnimState::Update" );
-
-	// Clear animation overlays because we're about to completely reconstruct them.
-	ClearAnimationLayers();
-
-	// Some mods don't want to update the player's animation state if they're dead and ragdolled.
-	if ( !ShouldUpdateAnimState() )
-	{
-		ClearAnimationState();
-		return;
-	}
-	
-	
-	CStudioHdr *pStudioHdr = GetOuter()->GetModelPtr();
-	// Store these. All the calculations are based on them.
-	m_flEyeYaw = AngleNormalize( eyeYaw );
-	m_flEyePitch = AngleNormalize( eyePitch );
-
-	// Compute sequences for all the layers.
-	ComputeSequences( pStudioHdr );
-	
-	
-	// Compute all the pose params.
-	ComputePoseParam_BodyPitch( pStudioHdr );	// Look up/down.
-	ComputePoseParam_BodyYaw();		// Torso rotation.
-	ComputePoseParam_MoveYaw( pStudioHdr );		// What direction his legs are running in.
-
-	
-	ComputePlaybackRate();
-
-
 #ifdef CLIENT_DLL
 	if ( cl_showanimstate.GetInt() == m_pOuter->entindex() )
 	{
-		DebugShowAnimStateFull( 5 );
+		return true;
 	}
 	else if ( cl_showanimstate.GetInt() == -2 )
 	{
@@ -190,32 +220,108 @@ void CBasePlayerAnimState::Update( float eyeYaw, float eyePitch )
 			}
 		}
 
+		if ( C_BasePlayer::IsLocalPlayer( targetPlayer ) )
+		{
+			int targetIDEntindex = ToTerrorPlayer(targetPlayer)->GetIDTarget();
+			{
+				C_BasePlayer *player = UTIL_PlayerByIndex( targetIDEntindex );
+				if ( player )
+				{
+					targetPlayer = player;
+				}
+			}
+		}
+
 		if ( m_pOuter == targetPlayer )
 		{
-			DebugShowAnimStateFull( 6 );
+			return true;
 		}
 	}
 #else
 	if ( sv_showanimstate.GetInt() == m_pOuter->entindex() )
 	{
-		DebugShowAnimState( 20 );
+		return true;
 	}
 #endif
+
+	return false;
+}
+
+
+void CBasePlayerAnimState::Update( float eyeYaw, float eyePitch )
+{
+	VPROF( "CBasePlayerAnimState::Update" );
+
+	// Clear animation overlays because we're about to completely reconstruct them.
+#ifdef GAME_DLL
+	ClearAnimationLayers();
+#endif
+
+	// Some mods don't want to update the player's animation state if they're dead and ragdolled.
+	if ( !ShouldUpdateAnimState() )
+	{
+#ifdef GAME_DLL
+		ClearAnimationState();
+#endif
+		return;
+	}
+	
+	if ( m_poseParamCacheTimer.HasStarted() && m_poseParamCacheTimer.IsElapsed() )
+	{
+		CachePoseParameters();
+		m_poseParamCacheTimer.Invalidate();
+		if ( m_poseParamMoveX < 0 || m_poseParamMoveY < 0 )
+		{
+			m_poseParamCacheTimer.Start( 1.0f );
+		}
+	}
+	
+	CStudioHdr *pStudioHdr = GetOuter()->GetModelPtr();
+	Assert( pStudioHdr );
+	if ( !pStudioHdr )
+	{
+		return;
+	}
+
+	// Store these. All the calculations are based on them.
+	m_flEyeYaw = AngleNormalize( eyeYaw );
+	m_flEyePitch = AngleNormalize( eyePitch );
+
+	// Update our anim config
+	{
+#ifdef CLIENT_DLL
+		ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOuter() );
+#endif
+		UpdateAnimConfig( &m_AnimConfig );
+	}
+
+	// Compute sequences for all the layers.
+	ComputeSequences( pStudioHdr );
+	
+	
+	// Compute all the pose params.
+	ComputePoseParam_BodyPitch( pStudioHdr );	// Look up/down.
+	ComputePoseParam_BodyYaw();		// Torso rotation.
+	ComputePoseParam_MoveYaw( pStudioHdr );		// What direction his legs are running in.
+	ComputePoseParam_FlexAnim( pStudioHdr );
+
+	
+	ComputePlaybackRate();
+
+
+	if ( IsDebugPlayer() )
+	{
+#ifdef CLIENT_DLL
+		DebugShowAnimStateFull( 6 );
+#else
+		DebugShowAnimState( 45 );
+#endif
+	}
 }
 
 
 bool CBasePlayerAnimState::ShouldUpdateAnimState()
 {
-#if defined ( CSTRIKE15 )
-	if ( GetOuter()->IsPlayer() )
-	{
-		CCSPlayer *pCSPlayer = static_cast< CCSPlayer* >( GetOuter() );
-		if ( pCSPlayer && pCSPlayer->IsPlayerGhost() )
-			return true;
-	}
-
-#endif
-
 	// By default, don't update their animation state when they're dead because they're
 	// either a ragdoll or they're not drawn.
 	return GetOuter()->IsAlive();
@@ -237,8 +343,6 @@ void CBasePlayerAnimState::SetOuterPoseParameter( int iParam, float flValue )
 
 void CBasePlayerAnimState::ClearAnimationLayers()
 {
-	Assert( 0 ); // unused?
-
 	VPROF( "CBasePlayerAnimState::ClearAnimationLayers" );
 	if ( !m_pOuter )
 		return;
@@ -260,14 +364,42 @@ void CBasePlayerAnimState::RestartMainSequence()
 
 	pPlayer->m_flAnimTime = gpGlobals->curtime;
 	pPlayer->SetCycle( 0 );
+
+#ifdef GAME_DLL
+	ToTerrorPlayer( pPlayer )->m_mainSequenceStartTime = gpGlobals->curtime;
+#endif
 }
 
+
+#ifdef GAME_DLL
+void CBasePlayerAnimState::OnMainActivityChanged( Activity newActivity, Activity oldActivity )
+{
+	m_eCurrentMainSequenceActivity = newActivity;
+}
+#endif
+
+
+#ifdef CLIENT_DLL
+Activity CBasePlayerAnimState::GetDefaultMainActivity( void )
+{
+	return ACT_IDLE_CALM_PISTOL;
+}
+#endif
 
 void CBasePlayerAnimState::ComputeSequences( CStudioHdr *pStudioHdr )
 {
 	VPROF( "CBasePlayerAnimState::ComputeSequences" );
 
+#ifdef GAME_DLL
 	ComputeMainSequence();		// Lower body (walk/run/idle).
+#else
+	m_eCurrentMainSequenceActivity = GetOuter()->GetSequenceActivity( GetOuter()->GetSequence() );
+	if ( m_eCurrentMainSequenceActivity == ACT_INVALID )
+	{
+		GetOuter()->SetSequence( SelectWeightedSequence( ACT_IDLE_CALM_PISTOL ) );
+		m_eCurrentMainSequenceActivity = GetOuter()->GetSequenceActivity( GetOuter()->GetSequence() );
+	}
+#endif
 	UpdateInterpolators();		// The groundspeed interpolator uses the main sequence info.
 
 	if ( m_AnimConfig.m_bUseAimSequences )
@@ -293,21 +425,26 @@ void CBasePlayerAnimState::ComputeMainSequence()
 	Activity oldActivity = m_eCurrentMainSequenceActivity;
 	
 	// Store our current activity so the aim and fire layers know what to do.
-	m_eCurrentMainSequenceActivity = idealActivity;
+	m_eCurrentMainSequenceActivity = TranslateActivity( idealActivity );
 
 	// Export to our outer class..
-	int animDesired = SelectWeightedSequence( TranslateActivity(idealActivity) );
+	int animDesired = SelectWeightedSequence( m_eCurrentMainSequenceActivity );
 
-#if !defined ( CSTRIKE_DLL )
-	if ( !ShouldResetMainSequence( pPlayer->GetSequence(), animDesired ) )
+	if ( pPlayer->GetSequenceActivity( pPlayer->GetSequence() ) == pPlayer->GetSequenceActivity( animDesired ) )
 		return;
-#endif
-
-	ResetCycleAcrossCustomActivityChange( oldActivity, idealActivity );
 
 	if ( animDesired < 0 )
 		 animDesired = 0;
 
+#ifdef CLIENT_DLL
+	DevMsg( "%f: %s %s\n", gpGlobals->curtime, ToBasePlayer(pPlayer)->GetPlayerName(), pPlayer->GetSequenceActivityName( animDesired ) );
+#else
+	float cycle = pPlayer->GetCycle();
+	if ( pPlayer->IsActivityFinished() )
+	{
+		cycle = 1.0f;
+	}
+#endif
 	pPlayer->ResetSequence( animDesired );
 
 #ifdef CLIENT_DLL
@@ -315,33 +452,26 @@ void CBasePlayerAnimState::ComputeMainSequence()
 	{
 		ResetGroundSpeed();
 	}
-#endif
-}
-
-void CBasePlayerAnimState::ResetCycleAcrossCustomActivityChange( Activity iCurrent, Activity iNew )
-{
-	if ( !GetOuter() )
-		return;
-
-	if ( iCurrent == ACT_CROUCHIDLE && iNew != ACT_CROUCHIDLE )
+#else
+	if ( pPlayer->IsPlayer() )
 	{
-		GetOuter()->SetCycle(0);
+		if ( cycle >= 0.99f )
+		{
+			ToBasePlayer(pPlayer)->OnMainActivityComplete( pPlayer->GetSequenceActivity( animDesired ), oldActivity );
+		}
+		else
+		{
+			ToBasePlayer(pPlayer)->OnMainActivityInterrupted( pPlayer->GetSequenceActivity( animDesired ), oldActivity );
+		}
 	}
-}
-
-bool CBasePlayerAnimState::ShouldResetMainSequence( int iCurrentSequence, int iNewSequence )
-{
-	if ( !GetOuter() )
-		return false;
-
-	return GetOuter()->GetSequenceActivity( iCurrentSequence ) == GetOuter()->GetSequenceActivity( iNewSequence );
+#endif
 }
 
 bool CBasePlayerAnimState::ShouldResetGroundSpeed( Activity oldActivity, Activity idealActivity )
 {
 	// If we went from idle to walk, reset the interpolation history.
-	return ( (oldActivity == ACT_CROUCHIDLE || oldActivity == ACT_IDLE || oldActivity == ACT_TURN || oldActivity == ACT_STEP_FORE ) && 
-			 (idealActivity == ACT_WALK || idealActivity == ACT_RUN_CROUCH || idealActivity == ACT_WALK_CROUCH || idealActivity == ACT_RUN ) );
+	return ( (oldActivity == ACT_CROUCHIDLE || oldActivity == ACT_IDLE) && 
+			 (idealActivity == ACT_WALK || idealActivity == ACT_RUN_CROUCH) );
 }
 
 void CBasePlayerAnimState::UpdateAimSequenceLayers(
@@ -357,27 +487,79 @@ void CBasePlayerAnimState::UpdateAimSequenceLayers(
 	if ( iAimSequence == -1 )
 		iAimSequence = 0;
 
-	CAnimationLayer *pLayer = m_pOuter->GetAnimOverlay( iFirstLayer );
+	// Feed the current state of the animation parameters to the sequence transitioner.
+	// It will hand back either 1 or 2 animations in the queue to set, depending on whether
+	// it's transitioning or not. We just dump those into the animation layers.
+	pTransitioner->CheckForSequenceChange(
+		m_pOuter->GetModelPtr(),
+		iAimSequence,
+		false,	// don't force transitions on the same anim
+		true	// yes, interpolate when transitioning
+		);
 
-	pLayer->SetSequence( iAimSequence );
-	pLayer->SetCycle( flCycle );
-	pLayer->SetWeight( clamp( flWeightScale, 0.0f, 1.0f ) );
+	pTransitioner->UpdateCurrent(
+		m_pOuter->GetModelPtr(),
+		iAimSequence,
+		flCycle,
+		GetOuter()->GetPlaybackRate(),
+		gpGlobals->curtime
+		);
 
-	pLayer->SetOrder( iFirstLayer );	// should already be set
+	CAnimationLayer *pDest0 = m_pOuter->GetAnimOverlay( iFirstLayer );
+	CAnimationLayer *pDest1 = m_pOuter->GetAnimOverlay( iFirstLayer+1 );
+
+	if ( pTransitioner->m_animationQueue.Count() == 1 )
+	{
+		// If only 1 animation, then blend it in fully.
+		CAnimationLayer *pSource0 = &pTransitioner->m_animationQueue[0];
+		*pDest0 = *pSource0;
+		
+		pDest0->SetWeight( 1 );
+		pDest1->SetWeight( 0 );
+		pDest0->SetOrder( iFirstLayer );
 
 #ifndef CLIENT_DLL
-	pLayer->m_fFlags |= ANIM_LAYER_ACTIVE;
+		pDest0->m_fFlags |= ANIM_LAYER_ACTIVE;
 #endif
+	}
+	else if ( pTransitioner->m_animationQueue.Count() >= 2 )
+	{
+		// The first one should be fading out. Fade in the new one inversely.
+		CAnimationLayer *pSource0 = &pTransitioner->m_animationQueue[0];
+		CAnimationLayer *pSource1 = &pTransitioner->m_animationQueue[1];
 
+		*pDest0 = *pSource0;
+		*pDest1 = *pSource1;
+		Assert( pDest0->GetWeight() >= 0.0f && pDest0->GetWeight() <= 1.0f );
+		pDest1->SetWeight( 1 - pDest0->GetWeight() );	// This layer just mirrors the other layer's weight (one fades in while the other fades out).
 
+		pDest0->SetOrder( iFirstLayer );
+		pDest1->SetOrder( iFirstLayer+1 );
+
+#ifndef CLIENT_DLL
+		pDest0->m_fFlags |= ANIM_LAYER_ACTIVE;
+		pDest1->m_fFlags |= ANIM_LAYER_ACTIVE;
+#endif
+	}
+	
+	pDest0->SetWeight( pDest0->GetWeight() * flWeightScale * flAimSequenceWeight );
+	pDest0->SetWeight( clamp( (float)pDest0->GetWeight(), 0.0f, 1.0f ) );
+
+	pDest1->SetWeight( pDest1->GetWeight() * flWeightScale * flAimSequenceWeight );
+	pDest1->SetWeight( clamp( (float)pDest1->GetWeight(), 0.0f, 1.0f ) );
+
+	pDest0->SetCycle( flCycle );
+	pDest1->SetCycle( flCycle );
 }
 
 
 void CBasePlayerAnimState::OptimizeLayerWeights( int iFirstLayer, int nLayers )
 {
+	int i;
+
 	// Find the total weight of the blended layers, not including the idle layer (iFirstLayer)
 	float totalWeight = 0.0f;
-	for ( int i=1; i < nLayers; i++ )
+	for ( i=1; i < nLayers; i++ )
 	{
 		CAnimationLayer *pLayer = m_pOuter->GetAnimOverlay( iFirstLayer+i );
 		if ( pLayer->IsActive() && pLayer->GetWeight() > 0.0f )
@@ -401,10 +583,10 @@ void CBasePlayerAnimState::OptimizeLayerWeights( int iFirstLayer, int nLayers )
 	//
 	// So it saves us blending a couple animation layers whenever a guy is walking or running full speed.
 	int iLastOne = -1;
-	for ( int i=0; i < nLayers; i++ )
+	for ( i=0; i < nLayers; i++ )
 	{
-		CAnimationLayer *pNextLayer = m_pOuter->GetAnimOverlay( iFirstLayer+i );
-		if ( pNextLayer->IsActive() && pNextLayer->GetWeight() > 0.99 )
+		CAnimationLayer *pLayer = m_pOuter->GetAnimOverlay( iFirstLayer+i );
+		if ( pLayer->IsActive() && pLayer->GetWeight() > 0.99 )
 			iLastOne = i;
 	}
 
@@ -412,12 +594,12 @@ void CBasePlayerAnimState::OptimizeLayerWeights( int iFirstLayer, int nLayers )
 	{
 		for ( int i=iLastOne-1; i >= 0; i-- )
 		{
-			CAnimationLayer *pNextLayer = m_pOuter->GetAnimOverlay( iFirstLayer+i );
+			CAnimationLayer *pLayer = m_pOuter->GetAnimOverlay( iFirstLayer+i );
 #ifdef CLIENT_DLL 
-			pNextLayer->SetOrder( CBaseAnimatingOverlay::MAX_OVERLAYS );
+			pLayer->SetOrder( CBaseAnimatingOverlay::MAX_OVERLAYS );
 #else
-			pNextLayer->m_nOrder.Set( CBaseAnimatingOverlay::MAX_OVERLAYS );
-			pNextLayer->m_fFlags = 0;
+			pLayer->m_nOrder.Set( CBaseAnimatingOverlay::MAX_OVERLAYS );
+			pLayer->m_fFlags = 0;
 #endif
 		}
 	}
@@ -427,7 +609,7 @@ bool CBasePlayerAnimState::ShouldBlendAimSequenceToIdle()
 {
 	Activity act = GetCurrentMainSequenceActivity();
 
-	return (act == ACT_RUN || act == ACT_LEAP || act == ACT_WALK || act == ACT_JUMP || act == ACT_RUNTOIDLE || act == ACT_RUN_CROUCH || act == ACT_WALK_CROUCH );
+	return (act == ACT_RUN || act == ACT_WALK || act == ACT_RUNTOIDLE || act == ACT_RUN_CROUCH);
 }
 
 void CBasePlayerAnimState::ComputeAimSequence()
@@ -437,30 +619,26 @@ void CBasePlayerAnimState::ComputeAimSequence()
 	// Synchronize the lower and upper body cycles.
 	float flCycle = m_pOuter->GetCycle();
 
-	//[msmith]
-	bool bIsMoving = false;
-	float flPlaybackRate = 0.0f;
-
+	// Figure out the new cycle time.
+	UpdateAimSequenceLayers( flCycle, AIMSEQUENCE_LAYER, true, &m_IdleSequenceTransitioner, 1 );
+	
 	if ( ShouldBlendAimSequenceToIdle() )
 	{
-		// See how much the player should weigh in the motion vs. the idle layers.
-		flPlaybackRate = CalcMovementPlaybackRate( &bIsMoving );
-	}
-
-	// Set the idle layers to full (blend between different idle layers only and do NOT consider movement layers).
-	UpdateAimSequenceLayers( flCycle, AIMSEQUENCE_LAYER, true, &m_HighAimSequenceTransitioner, 1.0f );
-
-	if ( bIsMoving )
-	{
-		// Blend the run / walk layers together.
-		UpdateAimSequenceLayers( flCycle, AIMSEQUENCE_LAYER+1, false, &m_LowAimSequenceTransitioner, flPlaybackRate );
+		// What we do here is blend between the idle upper body animation (like where he's got the dual elites
+		// held out in front of him but he's not moving) and his walk/run/crouchrun upper body animation,
+		// weighting it based on how fast he's moving. That way, when he's moving slowly, his upper 
+		// body doesn't jiggle all around.
+		bool bIsMoving;
+		float flPlaybackRate = CalcMovementPlaybackRate( &bIsMoving );
+		if ( bIsMoving )
+			UpdateAimSequenceLayers( flCycle, AIMSEQUENCE_LAYER+2, false, &m_SequenceTransitioner, flPlaybackRate );
 	}
 
 	OptimizeLayerWeights( AIMSEQUENCE_LAYER, NUM_AIMSEQUENCE_LAYERS );
 }
 
 
-int CBasePlayerAnimState::CalcSequenceIndex( PRINTF_FORMAT_STRING const char *pBaseName, ... )
+int CBasePlayerAnimState::CalcSequenceIndex( const char *pBaseName, ... )
 {
 	char szFullName[512];
 	va_list marker;
@@ -473,7 +651,7 @@ int CBasePlayerAnimState::CalcSequenceIndex( PRINTF_FORMAT_STRING const char *pB
 	if ( iSequence == -1 )
 	{
 		static CUtlDict<int,int> dict;
-		if ( dict.Find( szFullName ) == dict.InvalidIndex() )
+		if ( dict.Find( szFullName ) == -1 )
 		{
 			dict.Insert( szFullName, 0 );
 			Warning( "CalcSequenceIndex: can't find '%s'.\n", szFullName );
@@ -524,6 +702,7 @@ float CBasePlayerAnimState::CalcMovementPlaybackRate( bool *bIsMoving )
 		}
 		else
 		{
+			// Note this gets set back to 1.0 if sequence changes due to ResetSequenceInfo below
 			flReturnValue = speed / flGroundSpeed;
 			flReturnValue = clamp( flReturnValue, 0.01, 10 );	// don't go nuts here.
 		}
@@ -584,9 +763,6 @@ void CBasePlayerAnimState::EstimateYaw()
 	}
 }
 
-#define MOVEMENT_MINIMUM_ANIMATED_SPEED 10.0f
-#define MOVEMENT_MAXIMUM_PLAYBACK_RATE 1.3f
-
 //-----------------------------------------------------------------------------
 // Purpose: Override for backpeddling
 // Input  : dt - 
@@ -624,143 +800,84 @@ void CBasePlayerAnimState::ComputePoseParam_MoveYaw( CStudioHdr *pStudioHdr )
 		ang += 360.0f;
 	}
 
-	// calc side to side turning
-	flYaw = ang - m_flGaitYaw;
+	if( ForceFeetToEyes() )
+	{
+		// calc side to side turning
+		flYaw = ang - m_flGaitYaw;
+	}
+	else // Terror Backport
+	{
+		// The anim we want is the difference between our current and our goal foot direction.
+		// So if we have been running for long enough to reach the goal dir, we have pure north running
+		flYaw = m_flCurrentFeetYaw - m_flGoalFeetYaw;
+
+		if( m_isBackpedaling )
+			flYaw += 180;
+	}
+
+	AngleNormalize(flYaw);
+
 	// Invert for mapping into 8way blend
 	flYaw = -flYaw;
 	flYaw = flYaw - (int)(flYaw / 360) * 360;
 
-	if (flYaw < -180)
-	{
-		flYaw = flYaw + 360;
-	}
-	else if (flYaw > 180)
-	{
-		flYaw = flYaw - 360;
-	}
+	AngleNormalize(flYaw);
+	m_flLastMoveYaw = flYaw;
 
-	
 	if ( m_AnimConfig.m_LegAnimType == LEGANIM_9WAY )
 	{
+#ifndef CLIENT_DLL
 		//Adrian: Make the model's angle match the legs so the hitboxes match on both sides.
-		//[msmith]: Since bounding box code uses the entities local angle, we need the local angle to match
-		//			the render angle on both the server AND the client.  The server for hit tests, the client
-		//			for proper visibility culling.
 		GetOuter()->SetLocalAngles( QAngle( 0, m_flCurrentFeetYaw, 0 ) );
+#endif
 
-		int iMoveX = GetOuter()->LookupPoseParameter( pStudioHdr, "move_x" );
-		int iMoveY = GetOuter()->LookupPoseParameter( pStudioHdr, "move_y" );
-		if ( iMoveX < 0 || iMoveY < 0 )
+		if ( m_poseParamMoveX < 0 || m_poseParamMoveY < 0 )
+		{
+			Assert( false );
 			return;
+		}
 
 		bool bIsMoving;
 		float flPlaybackRate = CalcMovementPlaybackRate( &bIsMoving );
 
-#ifdef CLIENT_DLL
-		Vector vel2d;
-		GetOuterAbsVelocity( vel2d );
-		bIsMoving = ( vel2d.Length2D() > 0 );
-#endif
-
 		// Setup the 9-way blend parameters based on our speed and direction.
 		Vector2D vCurMovePose( 0, 0 );
 
-		m_flPoseParamTargetDampenedScaleIdeal = Approach( flPlaybackRate, m_flPoseParamTargetDampenedScaleIdeal, gpGlobals->frametime * POSE_PARAM_DELTA_DAMPEN );
-
 		if ( bIsMoving )
 		{
-			vCurMovePose.x = cos( DEG2RAD( flYaw ) );
-			vCurMovePose.y = -sin( DEG2RAD( flYaw ) );
-			// movement pose parameters on the diagonals are encoded at 1 instead of 0.707 (cos 45)
-			// scale to the outside of a box instead of the outside of a circle.
-			float scale = fabs( vCurMovePose.x );
-			float scale2 = fabs( vCurMovePose.y );
-			if ( scale2 > scale ) scale = scale2;
-			if ( scale > 0.01f )
-			{
-				scale = 1.0f / scale;
-				vCurMovePose.x *= scale;
-				vCurMovePose.y *= scale;
-			}
-
+			// Are we behind the local players?  If so, snap yaw so that we only do a 2-way move blend.
+			float flAdjustYaw = flYaw;
 #ifdef CLIENT_DLL
-			// find the max speed the animation will move in the current direction
-
-			//If these aren't applied here, the legs stutter. Even though they're re-applied in a sec
-			GetOuter()->SetPoseParameter( pStudioHdr, iMoveX, vCurMovePose.x );
-			GetOuter()->SetPoseParameter( pStudioHdr, iMoveY, vCurMovePose.y );
-
-			Vector vecAnimatedVel;
-			GetOuter()->GetBlendedLinearVelocity( &vecAnimatedVel );
-			float flAnimatedSpeed = vecAnimatedVel.Length2D();
-
-			// find how to scale the current animation down to the desired speed
-			Vector vel;
-			GetOuterAbsVelocity( vel );
-			float flMovementSpeed = vel.Length2D();
-
-			if ( flAnimatedSpeed > CS_PLAYER_SPEED_RUN )
-				flAnimatedSpeed = flMovementSpeed;
-
-			if ( flAnimatedSpeed < MOVEMENT_MINIMUM_ANIMATED_SPEED )
+			C_BasePlayer *pBasePlayer = ToBasePlayer( GetOuter() );
+			if ( pBasePlayer && pBasePlayer->IsBehindLocalPlayer() )
 			{
-				// we're moving so slowly (either just starting or just stopping) that current playback rate is almost nothing.
-				flPlaybackRate = flMovementSpeed / ( MOVEMENT_MINIMUM_ANIMATED_SPEED * 2.0f );
-			}
-			else
-			{
-				
-				flPlaybackRate = flMovementSpeed / flAnimatedSpeed;
-			}
-
-			// player is moving less than what's animated, scale pose parameters back towards 0,0
-			if ( flPlaybackRate < 1.0f )
-			{
-				if ( flPlaybackRate > 0.08f )
-				{
-					vCurMovePose.x *= flPlaybackRate;
-					vCurMovePose.y *= flPlaybackRate;
-					GetOuter()->SetPlaybackRate( flPlaybackRate );
-				}
-				else
-				{
-					vCurMovePose.x *= 0.08f;
-					vCurMovePose.y *= 0.08f;
-					GetOuter()->SetPlaybackRate( 1.0f );
-				}
-			}
-			else
-			{
-				// speed up the animation to match the needed motion, but only so far
-				flPlaybackRate = clamp( flPlaybackRate, 1.0f, MOVEMENT_MAXIMUM_PLAYBACK_RATE );
-				GetOuter()->SetPlaybackRate( flPlaybackRate );
+				flAdjustYaw = SnapYawTo( flAdjustYaw );
 			}
 #endif
-			vCurMovePose.x *= m_flPoseParamTargetDampenedScaleIdeal;
-			vCurMovePose.y *= m_flPoseParamTargetDampenedScaleIdeal;
-
+			vCurMovePose.x = cos( DEG2RAD( flAdjustYaw ) ) * flPlaybackRate;
+			vCurMovePose.y = -sin( DEG2RAD( flAdjustYaw ) ) * flPlaybackRate;
 		}
 
-
-
-		GetOuter()->SetPoseParameter( pStudioHdr, iMoveX, vCurMovePose.x );
-		GetOuter()->SetPoseParameter( pStudioHdr, iMoveY, vCurMovePose.y );
+		if ( !SurvivorLean.GetBool() )
+		{
+			GetOuter()->SetPoseParameter( pStudioHdr, m_poseParamMoveX, vCurMovePose.x );
+			GetOuter()->SetPoseParameter( pStudioHdr, m_poseParamMoveY, vCurMovePose.y );
+		}
 
 		m_vLastMovePose = vCurMovePose;
 	}
-	else
+	else// we are 8way
 	{
-		int iMoveYaw = GetOuter()->LookupPoseParameter( pStudioHdr, "move_yaw" );
+		int iMoveYaw = m_poseParamMoveYaw;
 		if ( iMoveYaw >= 0 )
 		{
-			GetOuter()->SetPoseParameter( pStudioHdr, iMoveYaw, flYaw );
+			GetOuter()->SetPoseParameter( pStudioHdr, m_poseParamMoveYaw, flYaw );
 			m_flLastMoveYaw = flYaw;
 
 			// Now blend in his idle animation.
 			// This makes the 8-way blend act like a 9-way blend by blending to 
 			// an idle sequence as he slows down.
 #if defined(CLIENT_DLL)
-#ifndef INFESTED_DLL
 			bool bIsMoving;
 			CAnimationLayer *pLayer = m_pOuter->GetAnimOverlay( MAIN_IDLE_SEQUENCE_LAYER );
 			
@@ -791,7 +908,6 @@ void CBasePlayerAnimState::ComputePoseParam_MoveYaw( CStudioHdr *pStudioHdr )
 			pLayer->SetCycle( fmod( pLayer->GetCycle(), 1 ) );
 			pLayer->SetOrder( MAIN_IDLE_SEQUENCE_LAYER );
 #endif
-#endif
 		}
 	}
 }
@@ -812,12 +928,13 @@ void CBasePlayerAnimState::ComputePoseParam_BodyPitch( CStudioHdr *pStudioHdr )
 	flPitch = clamp( flPitch, -90, 90 );
 
 	// See if we have a blender for pitch
-	int pitch = GetOuter()->LookupPoseParameter( pStudioHdr, "body_pitch" );
-	if ( pitch < 0 )
+	const int &body_pitch = m_poseParamBodyPitch;
+	const int &head_pitch = m_poseParamHeadPitch;
+	if ( body_pitch < 0 )	// missing a head_pitch still works fine
 		return;
+	// AssertMsg1(head_pitch >= 0, "%s used uncached pose parameter 'head_pitch'", GetOuter()->GetDebugName());
 
-	GetOuter()->SetPoseParameter( pStudioHdr, pitch, flPitch );
-	g_flLastBodyPitch = flPitch;
+	g_flLastBodyPitch = ConvergePoseParams( flPitch, head_pitch, body_pitch );
 }
 
 //-----------------------------------------------------------------------------
@@ -850,20 +967,7 @@ int CBasePlayerAnimState::ConvergeAngles( float goal,float maxrate, float maxgap
 	if ( anglediffabs > maxgap )
 	{
 		// gap is too big, jump
-		//maxmove = (anglediffabs - maxgap);
-		float flTooFar = MIN( anglediffabs - maxgap, maxmove * 5 );
-		if ( anglediff > 0 )
-		{
-			current += flTooFar;
-		}
-		else
-		{
-			current -= flTooFar;
-		}
-		current = AngleNormalize( current );
-		anglediff = goal - current;
-		anglediff = AngleNormalize( anglediff );
-		anglediffabs = fabs( anglediff );
+		maxmove = MAX( (anglediffabs - maxgap), maxmove );
 	}
 
 	if ( anglediffabs < maxmove )
@@ -891,14 +995,14 @@ int CBasePlayerAnimState::ConvergeAngles( float goal,float maxrate, float maxgap
 	return direction;
 }
 
-void CBasePlayerAnimState::ComputePoseParam_BodyYaw()
+// Terror backport
+void CBasePlayerAnimState::UpdateFootYaws()
 {
-	VPROF( "CBasePlayerAnimState::ComputePoseParam_BodyYaw" );
-
 	// Find out which way he's running (m_flEyeYaw is the way he's looking).
 	Vector vel;
 	GetOuterAbsVelocity( vel );
 	bool bIsMoving = vel.Length2D() > MOVING_MINIMUM_SPEED;
+	m_isBackpedaling = false;
 
 	// If we just initialized this guy (maybe he just came into the PVS), then immediately
 	// set his feet in the right direction, otherwise they'll spin around from 0 to the 
@@ -908,9 +1012,8 @@ void CBasePlayerAnimState::ComputePoseParam_BodyYaw()
 		m_bCurrentFeetYawInitialized = true;
 		m_flGoalFeetYaw = m_flCurrentFeetYaw = m_flEyeYaw;
 		m_flLastTurnTime = 0.0f;
-		m_bInFootPlantIdleTurn = false;
 	}
-	else if ( bIsMoving || m_bForceAimYaw )
+	else if ( bIsMoving )
 	{
 		// player is moving, feet yaw = aiming yaw
 		if ( m_AnimConfig.m_LegAnimType == LEGANIM_9WAY || m_AnimConfig.m_LegAnimType == LEGANIM_8WAY )
@@ -930,21 +1033,11 @@ void CBasePlayerAnimState::ComputePoseParam_BodyYaw()
 				m_flGoalFeetYaw += 180;
 			}
 		}
-		m_bInFootPlantIdleTurn = false;
+
 	}
-	else if ( (gpGlobals->curtime - m_flLastTurnTime) > mp_facefronttime.GetFloat() && m_flGoalFeetYaw != m_flEyeYaw )
+	else if ( (gpGlobals->curtime - m_flLastTurnTime) > mp_facefronttime.GetFloat() )
 	{
 		// player didn't move & turn for quite some time
-		if ( vel.Length2D() <= FOOTPLANT_MINIMUM_SPEED )
-		{
-			m_bInFootPlantIdleTurn = true;
-			if ( m_flFootPlantIdleTurnCycle >= 1 )
-				m_flFootPlantIdleTurnCycle = 0;
-		}
-
-		float flDiff = AngleNormalize(m_flGoalFeetYaw - m_flEyeYaw);
-		m_bFootPlantIdleNeedToLiftFeet = (fabs(flDiff) > m_AnimConfig.m_flIdleFootPlantFootLiftDelta);
-
 		m_flGoalFeetYaw = m_flEyeYaw;
 	}
 	else
@@ -954,74 +1047,204 @@ void CBasePlayerAnimState::ComputePoseParam_BodyYaw()
 
 		if ( fabs(flDiff) > m_AnimConfig.m_flMaxBodyYawDegrees )
 		{
-			if ( vel.Length2D() <= FOOTPLANT_MINIMUM_SPEED )
-			{
-				m_bInFootPlantIdleTurn = true;
-				if ( m_flFootPlantIdleTurnCycle >= 1 )
-					m_flFootPlantIdleTurnCycle = 0;
-			}
-
-			m_bFootPlantIdleNeedToLiftFeet = true;
-
 			if ( flDiff  > 0 )
-				m_flGoalFeetYaw -= m_AnimConfig.m_flMaxBodyYawDegreesCorrectionAmount;
+				m_flGoalFeetYaw -= m_AnimConfig.m_flMaxBodyYawDegrees;
 			else
-				m_flGoalFeetYaw += m_AnimConfig.m_flMaxBodyYawDegreesCorrectionAmount;
-		}
+				m_flGoalFeetYaw += m_AnimConfig.m_flMaxBodyYawDegrees;
 
-		// If current yaw is significantly different from goal, abort idle foot ik to avoid intersecting the legs
-		if ( m_bInFootPlantIdleTurn )
-		{
-			float flDiffYaw = AngleNormalize(m_flCurrentFeetYaw - m_flGoalFeetYaw);
-			if ( fabs(flDiffYaw) > m_AnimConfig.m_flIdleFootPlantMaxYaw )
-			{
-				m_bInFootPlantIdleTurn = false;
-				m_flFootPlantIdleTurnCycle = 0;
-			}
+			OnFeetFixedUp();
 		}
 	}
+}
+
+void CBasePlayerAnimState::ComputePoseParam_BodyYaw()
+{
+	VPROF( "CBasePlayerAnimState::ComputePoseParam_BodyYaw" );
+
+	// Terror backport
+	UpdateFootYaws();
 
 	m_flGoalFeetYaw = AngleNormalize( m_flGoalFeetYaw );
 
 	if ( m_flCurrentFeetYaw != m_flGoalFeetYaw )
 	{
-		if ( m_bForceAimYaw )
+		float maxYaw = m_AnimConfig.m_flMaxBodyYawDegrees;
+		float rate = mp_feetyawrate.GetFloat();
+
+		float anglediff = m_flGoalFeetYaw - m_flCurrentFeetYaw;
+		anglediff = AngleNormalize( anglediff );
+		if( anglediff < m_AnimConfig.m_flMinBodyYawDegrees || anglediff > m_AnimConfig.m_flMaxBodyYawDegrees )
 		{
-			m_flCurrentFeetYaw = m_flGoalFeetYaw;
+			maxYaw = 360.0f;
+			rate = mp_feetyawrate_max.GetFloat();
 		}
-		else
-		{
-			ConvergeAngles( m_flGoalFeetYaw, GetFeetYawRate(), m_AnimConfig.m_flMaxBodyYawDegrees, gpGlobals->frametime, m_flCurrentFeetYaw );
-		}
+
+		ConvergeAngles( m_flGoalFeetYaw, rate, maxYaw,
+			 gpGlobals->frametime, m_flCurrentFeetYaw );
 
 		m_flLastTurnTime = gpGlobals->curtime;
 	}
-
-	// Turn off a force aim yaw - either we have already updated or we don't need to.
-	m_bForceAimYaw = false;
 
 	float flCurrentTorsoYaw = AngleNormalize( m_flEyeYaw - m_flCurrentFeetYaw );
 
 	// Rotate entire body into position
 	m_angRender[YAW] = m_flCurrentFeetYaw;
 	m_angRender[PITCH] = m_angRender[ROLL] = 0;
-		
+
 	SetOuterBodyYaw( flCurrentTorsoYaw );
 	g_flLastBodyYaw = flCurrentTorsoYaw;
 }
 
 
-
 float CBasePlayerAnimState::SetOuterBodyYaw( float flValue )
 {
-	int body_yaw = GetOuter()->LookupPoseParameter( "body_yaw" );
+	int body_yaw = m_poseParamBodyYaw;
+	int head_yaw = m_poseParamHeadYaw; 
+	if ( body_yaw < 0 ) // missing a head_yaw still works fine
+	{
+		return 0.0f;
+	}
+	// AssertMsg(head_yaw >= 0, "Failed to cache head_yaw pose parameter lookup");
+
+	return ConvergePoseParams( flValue, head_yaw, body_yaw );
+}
+
+
+float CBasePlayerAnimState::SnapPoseParams( int leadingParam, int trailingParam, float target, float duration )
+{
+	if ( leadingParam < 0 )
+	{
+		return 0.0f;
+	}
+
+	if ( trailingParam < 0 )
+	{
+		return 0.0f;
+	}
+
+	if ( duration > 0.0f )
+	{
+		m_flSnapBodyToEyesTime = gpGlobals->curtime + duration;
+	}
+
+	float minLeadingParam, maxLeadingParam;
+	GetOuter()->GetPoseParameterRange( leadingParam, minLeadingParam, maxLeadingParam );
+	float currentLeadingParam = GetOuter()->GetPoseParameter( leadingParam );
+	currentLeadingParam = minLeadingParam + currentLeadingParam * ( maxLeadingParam - minLeadingParam );
+
+	float minTrailingParam, maxTrailingParam;
+	GetOuter()->GetPoseParameterRange( leadingParam, minTrailingParam, maxTrailingParam );
+	float currentTrailingParam = GetOuter()->GetPoseParameter( trailingParam );
+	currentTrailingParam = minTrailingParam + currentTrailingParam * ( maxTrailingParam - minTrailingParam );
+
+	float newLeadingParam = minLeadingParam + 0.5f * ( maxLeadingParam - minLeadingParam );
+	SetOuterPoseParameter( leadingParam, newLeadingParam );
+	SetOuterPoseParameter( trailingParam, target );
+
+	m_flLastBodyHeadTurnTime = gpGlobals->curtime;
+	m_flLastEyeYaw = m_flEyeYaw;
+
+	return target - currentTrailingParam;
+}
+
+
+float CBasePlayerAnimState::ConvergePoseParams( float flValue, int leadParam, int trailParam )
+{
+	if ( m_flSnapBodyToEyesTime >= gpGlobals->curtime || !CanPoseParamsConverge( leadParam, trailParam ) )
+	{
+		SnapPoseParams( leadParam, trailParam, flValue, 0.0f );
+		return flValue;
+	}
+
+	int body_yaw = trailParam;
 	if ( body_yaw < 0 )
 	{
 		return 0;
 	}
 
-	SetOuterPoseParameter( body_yaw, flValue );
+	int head_yaw = leadParam;
+	if ( head_yaw < 0 )
+	{
+		SetOuterPoseParameter( trailParam, flValue );
+		return flValue;
+	}
+
+	float minHeadYaw, maxHeadYaw;
+	GetOuter()->GetPoseParameterRange( head_yaw, minHeadYaw, maxHeadYaw );
+
+	float minBodyYaw, maxBodyYaw;
+	GetOuter()->GetPoseParameterRange( body_yaw, minBodyYaw, maxBodyYaw );
+	float lastBodyYaw = GetOuter()->GetPoseParameter( body_yaw );
+#ifdef CLIENT_DLL
+	// Client stores as 0-1, server as -90 to 90
+	lastBodyYaw = minBodyYaw + lastBodyYaw * ( maxBodyYaw - minBodyYaw );
+#endif
+	float bodyYawDifference = flValue - lastBodyYaw;
+
+	if ( fabs( m_flEyeYaw - m_flLastEyeYaw ) > 1.0f )
+	{
+		m_flLastBodyHeadTurnTime = gpGlobals->curtime;
+		m_flLastEyeYaw = m_flEyeYaw;
+	}
+
+	float bodyAmount = 0.01f;
+	const float turnInterval = 0.5f;
+	if ( (gpGlobals->curtime - m_flLastBodyHeadTurnTime) > turnInterval )
+	{
+		float timeSinceTurn = (gpGlobals->curtime - m_flLastBodyHeadTurnTime - turnInterval);
+		bodyAmount = 0.1f;
+		if ( timeSinceTurn < 1.0f )
+		{
+			bodyAmount *= timeSinceTurn;
+		}
+	}
+	bodyAmount = MAX( bodyAmount, 0.01f );
+
+	float bodyYawDelta = bodyYawDifference * bodyAmount;
+	bodyYawDelta = clamp( bodyYawDelta, -10.0f, 10.0f );
+
+	float bodyYaw = lastBodyYaw + bodyYawDelta;
+	float headYaw = flValue - bodyYaw;
+	if ( headYaw > maxHeadYaw )
+	{
+		bodyYaw += headYaw - maxHeadYaw;
+		headYaw = maxHeadYaw;
+	}
+	else if ( headYaw < minHeadYaw )
+	{
+		bodyYaw += headYaw - minHeadYaw;
+		headYaw = minHeadYaw;
+	}
+
+	if ( flValue > lastBodyYaw )
+	{
+		Assert( bodyYaw >= lastBodyYaw );
+	}
+	SetOuterPoseParameter( head_yaw, headYaw );
+	SetOuterPoseParameter( body_yaw, bodyYaw );
+
 	return flValue;
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: computes some pose params that are animated by flex controllers
+//-----------------------------------------------------------------------------
+void CBasePlayerAnimState::ComputePoseParam_FlexAnim( CStudioHdr *pStudioHdr )
+{
+	VPROF( "CBasePlayerAnimState::ComputePoseParam_FlexAnim" );
+
+	if ( !m_pOuterFlex )
+		return;
+
+	for ( int i=0; i<NUM_FLEX_MAPPINGS; ++i )
+	{
+		if ( m_flexControllers[i] > 0 && m_flexPoseParameters[i] >= 0 )
+		{
+			float desired = m_pOuterFlex->GetFlexWeight( m_flexControllers[i] );
+			m_pOuterFlex->SetPoseParameter( pStudioHdr, m_flexPoseParameters[i], desired );
+		}
+	}
 }
 
 
@@ -1056,11 +1279,6 @@ const QAngle& CBasePlayerAnimState::GetRenderAngles()
 	return m_angRender;
 }
 
-void CBasePlayerAnimState::SetForceAimYaw( bool bForce )
-{
-	m_bForceAimYaw = bForce;
-}
-
 
 void CBasePlayerAnimState::GetOuterAbsVelocity( Vector& vel ) const
 {
@@ -1080,7 +1298,7 @@ float CBasePlayerAnimState::GetOuterXYSpeed() const
 }
 
 // -----------------------------------------------------------------------------
-void CBasePlayerAnimState::AnimStateLog( PRINTF_FORMAT_STRING const char *pMsg, ... )
+void CBasePlayerAnimState::AnimStateLog( const char *pMsg, ... )
 {
 	// Format the string.
 	char str[4096];
@@ -1110,7 +1328,7 @@ void CBasePlayerAnimState::AnimStateLog( PRINTF_FORMAT_STRING const char *pMsg, 
 
 
 // -----------------------------------------------------------------------------
-void CBasePlayerAnimState::AnimStatePrintf( int iLine, PRINTF_FORMAT_STRING const char *pMsg, ... )
+void CBasePlayerAnimState::AnimStatePrintf( int iLine, const char *pMsg, ... )
 {
 	// Format the string.
 	char str[4096];
@@ -1128,19 +1346,51 @@ void CBasePlayerAnimState::AnimStatePrintf( int iLine, PRINTF_FORMAT_STRING cons
 
 
 // -----------------------------------------------------------------------------
-void CBasePlayerAnimState::DebugShowAnimState( int iStartLine )
+int CBasePlayerAnimState::DebugShowAnimState( int iStartLine )
 {
 	Vector vOuterVel;
 	GetOuterAbsVelocity( vOuterVel );
 
+	int i;
 	int iLine = iStartLine;
 	AnimStatePrintf( iLine++, "main: %s(%d), cycle: %.2f cyclerate: %.2f playbackrate: %.2f\n", 
-		GetSequenceName( m_pOuter->GetModelPtr(), m_pOuter->GetSequence() ), 
+		(showanimstate_activities.GetBool()) ? GetSequenceActivityName( m_pOuter->GetModelPtr(), m_pOuter->GetSequence() ) : GetSequenceName( m_pOuter->GetModelPtr(), m_pOuter->GetSequence() ), 
 		m_pOuter->GetSequence(),
 		m_pOuter->GetCycle(), 
 		m_pOuter->GetSequenceCycleRate(m_pOuter->GetModelPtr(), m_pOuter->GetSequence()),
 		m_pOuter->GetPlaybackRate()
 		);
+
+#if defined( SHOW_MAIN_BLENDS ) && defined ( CLIENT_DLL )
+	CStudioHdr *hdr = m_pOuter->GetModelPtr();
+
+	int count = 3;
+	for ( i = m_pOuter->m_SequenceTransitioner.m_animationQueue.Count() - 2; i >= 0; --i )
+	{
+		C_AnimationLayer *pLayer = &m_pOuter->m_SequenceTransitioner.m_animationQueue[i];
+		--count;
+		if ( count < 0 )
+			break;
+
+		// Sequence Transitioners don't update the cycle, but C_BaseAnimating::MaintainSequenceTransitions()
+		// calculates the current cycle before calling AccumulatePose().  This shows the calculated cycle.
+		float flCycle;
+		float dt = (gpGlobals->curtime - pLayer->m_flLayerAnimtime);
+		flCycle = pLayer->GetCycle() + dt * pLayer->m_flPlaybackRate * m_pOuter->GetSequenceCycleRate( hdr, pLayer->GetSequence() );
+		flCycle = m_pOuter->ClampCycle( flCycle, m_pOuter->IsSequenceLooping( hdr, pLayer->GetSequence() ) );
+
+		AnimStatePrintf( iLine++, "main: %s(%d), weight: %.2f, cycle: %.2f", 
+			!pLayer->IsActive() ? "-- ": (pLayer->GetSequence() == 0 ? "-- " : GetSequenceName( m_pOuter->GetModelPtr(), pLayer->GetSequence() ) ), 
+			!pLayer->IsActive() ? 0 : (int)pLayer->GetSequence(), 
+			!pLayer->IsActive() ? 0 : (float)pLayer->GetWeight(), 
+			!pLayer->IsActive() ? 0 : flCycle );
+	}
+	while ( count > 0 )
+	{
+		AnimStatePrintf( iLine++, "" );
+		--count;
+	}
+#endif
 
 	if ( m_AnimConfig.m_LegAnimType == LEGANIM_8WAY )
 	{
@@ -1151,7 +1401,7 @@ void CBasePlayerAnimState::DebugShowAnimState( int iStartLine )
 			(float)pLayer->GetWeight() );
 	}
 
-	for ( int i=0; i < m_pOuter->GetNumAnimOverlays()-1; i++ )
+	for ( i=0; i < m_pOuter->GetNumAnimOverlays()-1; i++ )
 	{
 		CAnimationLayer *pLayer = m_pOuter->GetAnimOverlay( AIMSEQUENCE_LAYER + i );
 #ifdef CLIENT_DLL
@@ -1198,25 +1448,15 @@ void CBasePlayerAnimState::DebugShowAnimState( int iStartLine )
 	angles[YAW] = m_flEyeYaw;
 	Vector vForward, vRight, vUp;
 	AngleVectors( angles, &vForward, &vRight, &vUp );
-	debugoverlay->AddTriangleOverlay( vBasePos+vRight*flBaseSize/2, vBasePos-vRight*flBaseSize/2, vBasePos+vForward*flHeight, 255, 0, 0, 255, false, gpGlobals->frametime );
+	debugoverlay->AddTriangleOverlay( vBasePos+vRight*flBaseSize/2, vBasePos-vRight*flBaseSize/2, vBasePos+vForward*flHeight, 255, 0, 0, 255, false, 0.01 );
 
 	// Draw a blue triangle on the ground for the body yaw.
 	angles[YAW] = m_angRender[YAW];
 	AngleVectors( angles, &vForward, &vRight, &vUp );
-	debugoverlay->AddTriangleOverlay( vBasePos+vRight*flBaseSize/2, vBasePos-vRight*flBaseSize/2, vBasePos+vForward*flHeight, 0, 0, 255, 255, false, gpGlobals->frametime );
+	vBasePos.z += 0.5f;
+	debugoverlay->AddTriangleOverlay( vBasePos+vRight*flBaseSize/2, vBasePos-vRight*flBaseSize/2, vBasePos+vForward*flHeight, 0, 0, 255, 255, false, 0.01 );
 
-	
-	//left limit
-	angles[YAW] = m_flEyeYaw - 60;
-	AngleVectors(angles, &vForward, &vRight, &vUp);
-	debugoverlay->AddTriangleOverlay(vBasePos + vRight*flBaseSize / 4, vBasePos - vRight*flBaseSize / 4, vBasePos + vForward*flHeight, 0, 255, 0, 100, false, gpGlobals->frametime);
-
-	//right limit
-	angles[YAW] = m_flEyeYaw + 60;
-	AngleVectors(angles, &vForward, &vRight, &vUp);
-	debugoverlay->AddTriangleOverlay(vBasePos + vRight*flBaseSize / 4, vBasePos - vRight*flBaseSize / 4, vBasePos + vForward*flHeight, 0, 255, 0, 100, false, gpGlobals->frametime);
-
-
+	return iLine;
 }
 
 // -----------------------------------------------------------------------------
@@ -1230,9 +1470,42 @@ void CBasePlayerAnimState::DebugShowAnimStateFull( int iStartLine )
 }
 
 // -----------------------------------------------------------------------------
-int CBasePlayerAnimState::SelectWeightedSequence( Activity activity ) 
+int CBasePlayerAnimState::SelectWeightedSequence( Activity activity ) const
 {
 	return GetOuter()->SelectWeightedSequence( activity ); 
+}
+
+float CBasePlayerAnimState::SnapYawTo( float flValue )
+{
+	float flSign = 1.0f;
+	if ( flValue < 0.0f )
+	{
+		flSign = -1.0f;
+		flValue = -flValue;
+	}
+
+	if ( flValue < 23.0f )
+	{
+		flValue = 0.0f;
+	}
+	else if ( flValue < 67.0f )
+	{
+		flValue = 45.0f;
+	}
+	else if ( flValue < 113.0f )
+	{
+		flValue = 90.0f;
+	}
+	else if ( flValue < 157 )
+	{
+		flValue = 135.0f;
+	}
+	else
+	{
+		flValue = 180.0f;
+	}
+
+	return ( flValue * flSign );
 }
 
 float CBasePlayerAnimState::GetFeetYawRate( void )

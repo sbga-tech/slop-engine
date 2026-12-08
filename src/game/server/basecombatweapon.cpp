@@ -8,8 +8,8 @@
 #include "ai_basenpc.h"
 #include "animation.h"
 #include "basecombatweapon.h"
-#include "player.h"			// For gEvilImpulse101 / CBasePlayer
-#include "gamerules.h"		// For g_pGameRules
+#include "player.h"			// for gevilimpulse101 / cbaseplayer
+#include "gamerules.h"		// for g_pgamerules
 #include <keyvalues.h>
 #include "ammodef.h"
 #include "baseviewmodel.h"
@@ -17,7 +17,7 @@
 #include "soundent.h"
 #include "weapon_parse.h"
 #include "game.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "sendproxy.h"
 #include "tier1/strtools.h"
 #include "vphysics/constraints.h"
@@ -26,11 +26,6 @@
 #include "collisionutils.h"
 #include "iservervehicle.h"
 #include "func_break.h"
-#include "weapon_cache.h"
-
-#if defined(PORTAL2)
-#include "weapon_portalgun.h"
-#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -59,28 +54,28 @@ extern ConVar ai_debug_shoot_positions;
 //-----------------------------------------------------------------------------
 PRECACHE_REGISTER_BEGIN( GLOBAL, WeaponResources )
 
-#if !defined( TF_DLL ) && !defined ( DOTA_DLL ) && !defined ( PORTAL2 ) && !defined ( CSTRIKE15 )
+#ifndef TF_DLL
 	PRECACHE_INDEX( MODEL, "sprites/zerogxplode.vmt", g_sModelIndexFireball )
 	PRECACHE_INDEX( MODEL, "sprites/steam1.vmt", g_sModelIndexSmoke )
 	PRECACHE_INDEX( MODEL, "sprites/bubble.vmt", g_sModelIndexBubbles )
 	PRECACHE_INDEX( MODEL, "sprites/laserbeam.vmt", g_sModelIndexLaser )
+#ifndef TERROR
 	PRECACHE( PARTICLE_SYSTEM, "blood_impact_red_01" )
 	PRECACHE( PARTICLE_SYSTEM, "blood_impact_green_01" )
 	PRECACHE( PARTICLE_SYSTEM, "blood_impact_yellow_01" )
 	PRECACHE( MODEL, "models/weapons/w_bullet.mdl" )
+#endif
 	PRECACHE( MODEL, "effects/bubble.vmt" )
 #endif // !TF_DLL
 
-#if !defined ( DOTA_DLL ) && !defined ( PORTAL2 )
 	PRECACHE( GAMESOUND, "BaseCombatWeapon.WeaponDrop" )
 	PRECACHE( GAMESOUND, "BaseCombatWeapon.WeaponMaterialize" )
-#endif
 
 PRECACHE_REGISTER_END()
 
 void W_Precache(void)
 {
-	g_pWeaponSystem->PrecacheWeaponClasses();
+	PrecacheFileWeaponInfoDatabase( filesystem, g_pGameRules->GetEncryptionKey() );
 }
 
 //-----------------------------------------------------------------------------
@@ -140,7 +135,13 @@ void CBaseCombatWeapon::Operator_FrameUpdate( CBaseCombatCharacter *pOperator )
 	// if they're the same, which is the preferred behavior in general.
 	CStudioHdr *w_hdr = GetModelPtr();
 	CStudioHdr *v_hdr = vm->GetModelPtr();
-	if ( w_hdr->GetRenderHdr() != v_hdr->GetRenderHdr() )
+
+	if ( !v_hdr || !w_hdr )
+	{
+		ExecuteOnce( Warning( "CBaseCombatWeapon::Operator_FrameUpdate one or both of the ModelPtrs is NULL w:%s v:%s\n", (!w_hdr)?"null":"ok", (!v_hdr)?"null":"ok" ) );
+	}
+
+	if ( w_hdr && v_hdr && w_hdr->GetRenderHdr() != v_hdr->GetRenderHdr() )
 	{
 		// Animation events are passed back to the weapon's owner/operator
 		DispatchAnimEvents( pOperator );
@@ -161,16 +162,15 @@ void CBaseCombatWeapon::Operator_FrameUpdate( CBaseCombatCharacter *pOperator )
 //-----------------------------------------------------------------------------
 void CBaseCombatWeapon::Operator_HandleAnimEvent( animevent_t *pEvent, CBaseCombatCharacter *pOperator )
 {
-	int nEvent = pEvent->Event();
-	
 	if ( (pEvent->type & AE_TYPE_NEWEVENTSYSTEM) && (pEvent->type & AE_TYPE_SERVER) )
 	{
-		if ( nEvent == AE_NPC_WEAPON_FIRE )
+		if ( pEvent->event == AE_NPC_WEAPON_FIRE )
 		{
 			bool bSecondary = (atoi( pEvent->options ) != 0);
 			Operator_ForceNPCFire( pOperator, bSecondary );
+			return;
 		}
-		else if ( nEvent == AE_WPN_PLAYWPNSOUND )
+		else if ( pEvent->event == AE_WPN_PLAYWPNSOUND )
 		{
 			int iSnd = GetWeaponSoundFromString(pEvent->options);
 			if ( iSnd != -1 )
@@ -179,6 +179,8 @@ void CBaseCombatWeapon::Operator_HandleAnimEvent( animevent_t *pEvent, CBaseComb
 			}
 		}
 	}
+
+	DevWarning( 2, "Unhandled animation event %d from %s --> %s\n", pEvent->event, pOperator->GetClassname(), GetClassname() );
 }
 
 // NOTE: This should never be called when a character is operating the weapon.  Animation events should be
@@ -280,6 +282,9 @@ bool CBaseCombatWeapon::WeaponLOSCondition( const Vector &ownerPos, const Vector
 	// Check for occlusion
 	// --------------------
 	CAI_BaseNPC* npcOwner = m_hOwner.Get()->MyNPCPointer();
+#ifdef TERROR
+	AssertMsg1( !npcOwner, "%s is a CAI_BaseNPC, but those should be gone in the L4D branch.", npcOwner->GetDebugName() );
+#endif
 
 	// Find its relative shoot position
 	Vector vecRelativeShootPosition;
@@ -347,15 +352,19 @@ bool CBaseCombatWeapon::WeaponLOSCondition( const Vector &ownerPos, const Vector
 		if ( npcOwner->IRelationType( pBCC ) == D_HT )
 			return true;
 
+#ifndef TERROR
 		if ( bSetConditions )
 		{
 			npcOwner->SetCondition( COND_WEAPON_BLOCKED_BY_FRIEND );
 		}
+#endif
 	}
 	else if ( bSetConditions )
 	{
+#ifndef TERROR
 		npcOwner->SetCondition( COND_WEAPON_SIGHT_OCCLUDED );
 		npcOwner->SetEnemyOccluder( pHitEnt );
+#endif
 
 		if( ai_debug_shoot_positions.GetBool() )
 		{
@@ -480,10 +489,11 @@ void CBaseCombatWeapon::Kill( void )
 //-----------------------------------------------------------------------------
 void CBaseCombatWeapon::FallInit( void )
 {
-
+	SetModel( GetWorldModel() );
 	VPhysicsDestroyObject();
 
-	if ( !VPhysicsInitNormal( SOLID_BBOX, GetSolidFlags() | FSOLID_TRIGGER, false ) )
+	// TERROR
+	if ( !VPhysicsInitNormal( SOLID_VPHYSICS, GetSolidFlags() | FSOLID_TRIGGER | FSOLID_PHYSICS2, false ) )
 	{
 		SetMoveType( MOVETYPE_FLYGRAVITY );
 		SetSolid( SOLID_BBOX );
@@ -622,7 +632,7 @@ int	CBaseCombatWeapon::ObjectCaps( void )
 	int caps = BaseClass::ObjectCaps();
 	if ( !IsFollowingEntity() && !HasSpawnFlags(SF_WEAPON_NO_PLAYER_PICKUP) )
 	{
-		caps |= FCAP_IMPULSE_USE;
+		caps |= FCAP_IMPULSE_USE | FCAP_USE_IN_RADIUS; // TERROR
 	}
 
 	return caps;
@@ -649,76 +659,10 @@ void CBaseCombatWeapon::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_
 		{
 			OnPickedUp( pPlayer );
 		}
-#if defined(PORTAL2)
-		else if ( dynamic_cast<CWeaponPortalgun*>( this ) == NULL )
+		else
 		{
 			pPlayer->PickupObject( this );
 		}
-#endif
 	}
 }
 
-void CBaseCombatWeapon::MakeWeaponNameFromEntity( CBaseEntity *pOther )
-{
-	// If I have a name, make my weapon match it with "_weapon" appended
-	if ( pOther->GetEntityName() != NULL_STRING )
-	{
-		const char *pMarineName = STRING( pOther->GetEntityName() );
-		const char *pError = UTIL_VarArgs( "%s_weapon", pMarineName );
-		string_t pooledName = AllocPooledString( pError );
-		SetName( pooledName );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Randomizes weapon model bodygroups if that have the
-// keyword 'module_slot', and sets the viewmodel to correspond.
-//-----------------------------------------------------------------------------
-void CBaseCombatWeapon::SetWeaponModules( void )
-{
-
-	if (IsViewModel())
-		return;
-
-	//early out if we've checked this model for modular bodygroups before and found none
-	if (m_iWeaponModule == MODULAR_BODYGROUPS_NONE_AVAILABLE)
-		return;
-
-	MDLCACHE_CRITICAL_SECTION();
-	
-	//init module bodygroups on new weapons
-
-	if ( m_iWeaponModule == MODULAR_BODYGROUPS_DEFAULT_NONE_SET )
-	{
-
-		m_iWeaponModule = MODULAR_BODYGROUPS_NONE_AVAILABLE;
-
-		for ( int n=0; n<GetNumBodyGroups(); n++ )
-		{
-			if ( V_strstr( GetBodygroupName( n ), "module_slot" ) != NULL )
-			{
-				if ( !RandomInt( 0, 4 ) ) // each bodygroup gets a 20% chance to roll
-				{
-					SetBodygroup( n, RandomInt( 0, GetBodygroupCount( n ) - 1 ) );
-					m_iWeaponModule = MODULAR_BODYGROUPS_RANDOMIZED;
-				}
-				
-			}
-		}
-
-		if (m_iWeaponModule == MODULAR_BODYGROUPS_NONE_AVAILABLE)
-			return;
-	}
-
-	//set viewmodel to match
-
-	CBasePlayer *pOwner = ToBasePlayer( GetOwner() );
-	if ( !pOwner )
-		return;
-
-	CBaseViewModel *vm = pOwner->GetViewModel( m_nViewModelIndex );
-
-	if ( vm && m_iWeaponModule == MODULAR_BODYGROUPS_RANDOMIZED && vm->m_nBody != m_nBody )
-		vm->m_nBody = m_nBody;
-
-}

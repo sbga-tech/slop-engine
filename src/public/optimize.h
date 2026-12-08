@@ -84,8 +84,9 @@ struct StripHeader_t
 	};
 
 	// These go last on purpose!
-	int numTopologyIndices;
-	int topologyOffset;
+	// JasonM - SUBD_STUB (L4D2's .vtx has no topology stream; the file layout, not version 7, decides this)
+//	int numTopologyIndices;
+//	int topologyOffset;
 };
 
 enum StripGroupFlags_t
@@ -126,12 +127,13 @@ struct StripGroupHeader_t
 
 	unsigned char flags;
 
-	int numTopologyIndices;
-	int topologyOffset;
-	inline unsigned short *pTopologyIndex( int i ) const 
-	{ 
-		return (unsigned short *)(((byte *)this) + topologyOffset) + i; 
-	};
+	// JasonM - SUBD_STUB (L4D2's .vtx has no topology stream)
+//	int numTopologyIndices;
+//	int topologyOffset;
+//	inline unsigned short *pTopologyIndex( int i ) const 
+//	{ 
+//		return (unsigned short *)(((byte *)this) + topologyOffset) + i; 
+//	};
 };
 
 enum MeshFlags_t { 

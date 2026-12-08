@@ -1709,6 +1709,7 @@ public:
 	virtual const char* GetEntityData( const char *pActualEntityData );
 	virtual void* QueryInterface( const char *pInterfaceName );
 	virtual bool InToolMode();
+	virtual bool SFM_WriteServerDemoFile( char const* pFileName, CServerDemo* pServerDemo );
 };
 
 EXPOSE_SINGLE_INTERFACE( CServerEngineTools, IServerEngineTools, VSERVERENGINETOOLS_INTERFACE_VERSION );
@@ -1799,5 +1800,19 @@ void CServerEngineTools::PreSetupVisibilityAllTools()
 bool CServerEngineTools::InToolMode()
 {
 	return g_ToolFrameworkInternal.InToolMode();
+}
+
+bool CServerEngineTools::SFM_WriteServerDemoFile( char const* pFileName, CServerDemo* pServerDemo )
+{
+	Assert( pServerDemo );
+
+	// The tools DLL writes the demo, so hand it the demo and the file name
+	KeyValues *pMsg = new KeyValues( "writeserverdemo" );
+	pMsg->SetPtr( "demo", pServerDemo );
+	pMsg->SetString( "filename", pFileName );
+	g_ToolFrameworkInternal.PostToolMessage( HTOOLHANDLE_INVALID, pMsg );
+	pMsg->deleteThis();
+
+	return true;
 }
 

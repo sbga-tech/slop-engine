@@ -1,18 +1,21 @@
-//========= Copyright (c) Valve Corporation, All rights reserved. ====
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ====
 //
 // Purpose: Implements buttons.
 //
-//====================================================================
+//=============================================================================
 
 #include "cbase.h"
 #include "doors.h"
 #include "ndebugoverlay.h"
 #include "spark.h"
 #include "vstdlib/random.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "tier1/strtools.h"
 #include "buttons.h"
 #include "eventqueue.h"
+#include "terrorplayer.h"
+#include "weapons/terrorweapon.h"
+#include "terrorgamerules.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -30,8 +33,6 @@ string_t MakeButtonSound( int sound );				// get string of button sound number
 #define SF_BUTTON_LOCKED				2048	// Whether the button is initially locked.
 #define	SF_BUTTON_SPARK_IF_OFF			4096	// button sparks in OFF state
 #define	SF_BUTTON_JIGGLE_ON_USE_LOCKED	8192	// whether to jiggle if someone uses us when we're locked
-#define SF_BUTTON_NOTSOLID				16384
-
 
 BEGIN_DATADESC( CBaseButton )
 
@@ -49,7 +50,10 @@ BEGIN_DATADESC( CBaseButton )
 	DEFINE_FIELD( m_bSolidBsp, FIELD_BOOLEAN ),
 	
 	DEFINE_KEYFIELD( m_sounds, FIELD_INTEGER, "sounds" ),
-	
+
+	// TERROR: networked buttons for glows
+	DEFINE_KEYFIELD( m_sGlowEntity, FIELD_STRING, "glow" ),
+
 //	DEFINE_FIELD( m_ls, FIELD_SOUNDNAME ),   // This is restored in Precache()
 //  DEFINE_FIELD( m_nState, FIELD_INTEGER ),
 
@@ -80,7 +84,10 @@ END_DATADESC()
 
 LINK_ENTITY_TO_CLASS( func_button, CBaseButton );
 
+// TERROR: networked buttons for glows
 IMPLEMENT_SERVERCLASS_ST( CBaseButton, DT_BaseButton )
+	SendPropEHandle( SENDINFO( m_glowEntity ) ),
+	SendPropBool( SENDINFO( m_usable ) ),
 END_SEND_TABLE()
 
 
@@ -161,10 +168,6 @@ bool CBaseButton::KeyValue( const char *szKeyName, const char *szValue )
 	{
 		m_bUnlockedSentence = atof(szValue);
 	}
-	else if (FStrEq(szKeyName, "min_use_angle"))
-	{
-		SetUseLookAtAngle( atof(szValue) );
-	}
 	else
 	{
 		return BaseClass::KeyValue( szKeyName, szValue );
@@ -243,7 +246,7 @@ void CBaseButton::Press( CBaseEntity *pActivator, BUTTON_CODE eCode )
 	// Temporarily disable the touch function, until movement is finished.
 	SetTouch( NULL );
 
-	if ( ( eCode == BUTTON_PRESS ) && ( m_toggle_state == TS_AT_TOP ) ||
+	if ( ( ( eCode == BUTTON_PRESS ) && ( m_toggle_state == TS_AT_TOP ) ) ||
 		 ( ( eCode == BUTTON_RETURN ) && ( m_toggle_state == TS_AT_TOP || m_toggle_state == TS_GOING_UP ) ) )
 	{
 		if ( m_sNoise != NULL_STRING )
@@ -393,18 +396,7 @@ void CBaseButton::Spawn( )
 	AngleVectors( angMoveDir, &m_vecMoveDir );
 
 	SetMoveType( MOVETYPE_PUSH );
-
-	if ( HasSpawnFlags( SF_BUTTON_NOTSOLID ) )
-	{
-		SetSolid( SOLID_NONE );
-		AddEFlags( EFL_USE_PARTITION_WHEN_NOT_SOLID );
-		AddSolidFlags( FSOLID_NOT_SOLID );
-	}
-	else
-	{
-		SetSolid( SOLID_BSP );
-	}
-
+	SetSolid( SOLID_BSP );
 	SetModel( STRING( GetModelName() ) );
 	
 	if (m_flSpeed == 0)
@@ -452,10 +444,12 @@ void CBaseButton::Spawn( )
 	if (HasSpawnFlags(SF_BUTTON_USE_ACTIVATES))
 	{
 		SetUse(&CBaseButton::ButtonUse);
+		m_usable = true;
 	}
 	else
 	{
 		SetUse(NULL);
+		m_usable = false;
 	}
 
 	//
@@ -469,6 +463,9 @@ void CBaseButton::Spawn( )
 	{
 		SetTouch ( NULL );
 	}
+
+	// TERROR: networked buttons for glows
+	m_glowEntity = gEntList.FindEntityByName( NULL, m_sGlowEntity );
 
 	CreateVPhysics();
 }
@@ -717,6 +714,18 @@ int	CBaseButton::ObjectCaps(void)
 
 
 //-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+CBaseEntity *CBaseButton::GetGlowEntity( void )
+{
+	if ( !m_usable )
+		return NULL;
+
+	return m_glowEntity.Get();
+}
+
+
+//-----------------------------------------------------------------------------
 // Purpose: Button has reached the "pressed/top" position. Fire its OnIn output,
 //			and pause before returning to "unpressed/bottom".
 //-----------------------------------------------------------------------------
@@ -730,7 +739,8 @@ void CBaseButton::TriggerAndWait( void )
 	}
 
 	m_toggle_state = TS_AT_TOP;
-	
+	m_usable = HasSpawnFlags(SF_BUTTON_TOGGLE);
+
 	//
 	// Re-instate touches if the button is of the toggle variety.
 	//
@@ -788,6 +798,7 @@ void CBaseButton::ButtonBackHome( void )
 {
 	ASSERT(m_toggle_state == TS_GOING_DOWN);
 	m_toggle_state = TS_AT_BOTTOM;
+	m_usable = true;
 
 	m_OnOut.FireOutput(m_hActivator, this);
 
@@ -1075,6 +1086,18 @@ void CMomentaryRotButton::Spawn( void )
 	}
 
 	m_bDisabled = false;
+
+	if (HasSpawnFlags(SF_BUTTON_USE_ACTIVATES))
+	{
+		m_usable = true;
+	}
+	else
+	{
+		m_usable = false;
+	}
+
+	// TERROR: networked buttons for glows
+	m_glowEntity = gEntList.FindEntityByName( NULL, m_sGlowEntity );
 }
 
 int	CMomentaryRotButton::ObjectCaps( void ) 
@@ -1595,4 +1618,234 @@ void CMomentaryRotButton::Enable( void )
 void CMomentaryRotButton::Disable( void )
 {
 	m_bDisabled = true;
+}
+
+
+
+
+//--------------------------------------------------------------------------------------------------------
+//
+//	CButtonTimed - func_button_timed
+//
+//--------------------------------------------------------------------------------------------------------
+
+BEGIN_DATADESC( CButtonTimed )
+
+DEFINE_KEYFIELD( m_nUseTime, FIELD_INTEGER, "use_time" ),
+DEFINE_KEYFIELD( m_sUseString, FIELD_STRING, "use_string" ),
+DEFINE_KEYFIELD( m_sUseSubString, FIELD_STRING, "use_sub_string" ),
+DEFINE_KEYFIELD( m_bAutoDisable, FIELD_BOOLEAN, "auto_disable" ),
+
+// Function Pointers
+DEFINE_FUNCTION( UseTimed ),
+DEFINE_FUNCTION( UseThink ),
+
+// Inputs
+DEFINE_INPUTFUNC( FIELD_VOID,	"Enable",	InputEnable ),
+DEFINE_INPUTFUNC( FIELD_VOID,	"Disable",	InputDisable ),
+
+// Outputs
+DEFINE_OUTPUT( m_OnUnpressed, "OnUnpressed" ),
+DEFINE_OUTPUT( m_OnTimeUp, "OnTimeUp" ),
+
+
+END_DATADESC()
+
+LINK_ENTITY_TO_CLASS( func_button_timed, CButtonTimed );
+
+// Send over use strings for display in HUD
+IMPLEMENT_SERVERCLASS_ST( CButtonTimed, DT_ButtonTimed )
+	SendPropStringT( SENDINFO( m_sUseString ) ),
+	SendPropStringT( SENDINFO( m_sUseSubString ) ),
+END_SEND_TABLE()
+
+
+CButtonTimed::CButtonTimed()
+{
+	m_nUseTime = 5;
+	m_bInUse = false;
+	m_flUseStartTime = 0.0f;
+	m_bAutoDisable = true;
+}
+
+
+void CButtonTimed::Spawn( void )
+{
+	BaseClass::Spawn();
+
+	SetUse(&CButtonTimed::UseTimed);
+	m_usable = true;
+
+	// Brock H. - TRS - 10/01/2010
+	// Hack to force unlock the button which is used to unlock the door out of the tank train car. 
+	// In versus, if you're a ghost and you're in the trigger that is supposed to unlock it, the trigger won't function properly and the 
+	// button will never unlock. 8
+	if ( TerrorGameRules()->IsVersusMode() && FStrEq(STRING(gpGlobals->mapname), "c7m1_docks") && NameMatches("tankdoorout_button") )
+	{
+		Unlock();	// unlock this button
+
+		// Kill the trigger that could potentially relock the button.. 
+		if ( CBaseEntity *trigger = gEntList.FindEntityByName( NULL, "tank_touch_test" ) )
+		{
+			variant_t emptyVariant;
+			const float fireDelay = 1.0f;
+			g_EventQueue.AddEvent( trigger, "Kill", emptyVariant, fireDelay, NULL, NULL );
+		}
+	}
+}
+
+
+void CButtonTimed::UseTimed( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
+{
+	//Msg( "UseTimed %s %s %d %f\n", 
+	//	pActivator ? pActivator->GetDebugName() : "NULL",
+	//	pCaller ? pCaller->GetDebugName() : "NULL",
+	//	useType,
+	//	value );
+
+	if (m_bLocked)
+	{
+		OnUseLocked( pActivator );
+		return;
+	}
+
+	CTerrorPlayer *pPlayer = dynamic_cast<CTerrorPlayer*>( pActivator );
+	if ( !pPlayer )
+		return;
+
+	if ( !m_bInUse )
+	{
+		m_hActivator = pActivator;
+
+		m_OnPressed.FireOutput(pActivator, this);
+
+		SetThink( &CButtonTimed::UseThink );
+		SetNextThink( gpGlobals->curtime );
+
+		m_bInUse = true;
+		m_flUseStartTime = m_flLastUseTime = gpGlobals->curtime;
+
+		
+		if ( pPlayer->IsReloading() )	
+		{
+			// resetting this first keeps us from getting some weird animation issues. 
+			if ( CTerrorWeapon *pWeapon = pPlayer->GetActiveTerrorWeapon() )
+			{
+				pWeapon->Holster(NULL);
+				pWeapon->Deploy();
+			}
+		}
+
+		pPlayer->StartUseAction( USE_ACTION_TIMED_BUTTON, this, m_nUseTime, true );		
+	}
+	else if ( m_hActivator == pActivator )
+	{
+		m_flLastUseTime = gpGlobals->curtime;
+	}
+	else
+	{
+		// somebody else is trying to use, ignore
+	}
+
+
+}
+
+void CButtonTimed::UseThink( void )
+{
+	CTerrorPlayer *pPlayer = dynamic_cast<CTerrorPlayer*>( m_hActivator.Get() );
+
+	if ( !pPlayer || pPlayer->IsDead() || pPlayer->IsIncapacitated() )
+	{
+		StopUse();
+		return;
+	}
+
+	//if ( pPlayer->GetUseEntity() != this )
+	//{
+	//	StopUse();
+	//	return;
+	//}
+
+	if ( !(pPlayer->m_nButtons & IN_USE) )
+	{
+		StopUse();
+		return;
+	}
+
+
+	if (pPlayer->GetCurrentUseAction() != USE_ACTION_TIMED_BUTTON || 
+		pPlayer->GetEntityIAmPerformingActionOn() != this )
+	{
+		StopUse();
+		return;
+	}
+
+
+	if ( gpGlobals->curtime > m_flUseStartTime + m_nUseTime )
+	{
+		OnUseFinished();
+		return;
+	}
+
+	SetNextThink( gpGlobals->curtime + 0.033f );
+}
+
+void CButtonTimed::StopUse( void )
+{
+	if ( !m_bInUse )
+		return;
+
+	CTerrorPlayer *pPlayer = dynamic_cast<CTerrorPlayer*>( m_hActivator.Get() );
+
+	if ( pPlayer )
+	{
+		pPlayer->StopUseActions();
+		if ( pPlayer->GetUseEntity() == this )
+			pPlayer->SetUseEntity( NULL );
+	}
+
+	m_bInUse = false;
+	m_flUseStartTime = 0.0f;
+	m_hActivator = NULL;
+
+	m_OnUnpressed.FireOutput(m_hActivator, this);
+
+	SetThink( NULL );
+	SetNextThink( TICK_NEVER_THINK );
+}
+
+void CButtonTimed::InputEnable( inputdata_t &inputdata )
+{
+	Enable();
+}
+
+void CButtonTimed::InputDisable( inputdata_t &inputdata )
+{
+	Disable();
+}
+
+
+void CButtonTimed::Enable()
+{
+	SetUse(&CButtonTimed::UseTimed);
+	m_usable = true;
+}
+
+void CButtonTimed::Disable()
+{
+	StopUse();
+	m_usable = false;
+	SetUse(NULL);
+	SetThink( NULL );
+	SetNextThink( TICK_NEVER_THINK );
+}
+
+void CButtonTimed::OnUseFinished()
+{
+	m_OnTimeUp.FireOutput(m_hActivator, this);
+	StopUse();
+	if ( m_bAutoDisable )
+	{
+		Disable();
+	}
 }

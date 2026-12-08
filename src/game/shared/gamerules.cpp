@@ -9,7 +9,8 @@
 #include "ammodef.h"
 #include "tier0/vprof.h"
 #include "keyvalues.h"
-#include "usermessages.h"
+#include "iachievementmgr.h"
+
 #ifdef CLIENT_DLL
 
 	#include "usermessages.h"
@@ -24,7 +25,7 @@
 	#include "voice_gamemgr.h"
 	#include "globalstate.h"
 	#include "player_resource.h"
-#include "GameStats.h"
+#include "gamestats.h"
 
 #endif
 
@@ -50,15 +51,7 @@ static CViewVectors g_DefaultViewVectors(
 													
 	Vector( 0, 0, 14 )			//VEC_DEAD_VIEWHEIGHT (m_vDeadViewHeight)
 );													
-	
-
-#ifdef PORTAL2
-ConVar sv_portal_players( "sv_portal_players", "1", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY | FCVAR_HIDDEN );
-bool IsGameRulesMultiplayer()
-{
-	return ( sv_portal_players.GetInt() > 1 );
-}
-#endif
+													
 
 // ------------------------------------------------------------------------------------ //
 // CGameRulesProxy implementation.
@@ -149,6 +142,7 @@ CGameRules::CGameRules() : CAutoGameSystemPerFrame( "CGameRules" )
 	ClearMultiDamage();
 }
 
+
 //-----------------------------------------------------------------------------
 // Precache game-specific resources
 //-----------------------------------------------------------------------------
@@ -207,15 +201,12 @@ CBaseEntity *CGameRules::GetPlayerSpawnSpot( CBasePlayer *pPlayer )
 {
 	CBaseEntity *pSpawnSpot = pPlayer->EntSelectSpawnPoint();
 	Assert( pSpawnSpot );
-	if ( pSpawnSpot == NULL )
-		return NULL;
 
 	pPlayer->SetLocalOrigin( pSpawnSpot->GetAbsOrigin() + Vector(0,0,1) );
 	pPlayer->SetAbsVelocity( vec3_origin );
 	pPlayer->SetLocalAngles( pSpawnSpot->GetLocalAngles() );
-	pPlayer->m_Local.m_viewPunchAngle = vec3_angle;
-	pPlayer->m_Local.m_aimPunchAngle = vec3_angle;
-	pPlayer->m_Local.m_aimPunchAngleVel = vec3_angle;
+	pPlayer->m_Local.m_vecPunchAngle = vec3_angle;
+	pPlayer->m_Local.m_vecPunchAngleVel = vec3_angle;
 	pPlayer->SnapEyeAngles( pSpawnSpot->GetLocalAngles() );
 
 	return pSpawnSpot;
@@ -295,12 +286,10 @@ void CGameRules::RefreshSkillData ( bool forceUpdate )
 	Q_snprintf( szExec,sizeof(szExec), "exec skill_manifest.cfg\n" );
 
 	engine->ServerCommand( szExec );
-	engine->ServerExecute();
 #else
 	Q_snprintf( szExec,sizeof(szExec), "exec skill%d.cfg\n", GetSkillLevel() );
 
 	engine->ServerCommand( szExec );
-	engine->ServerExecute();
 #endif // HL2_DLL
 #endif // CLIENT_DLL
 }
@@ -365,6 +354,7 @@ void CGameRules::RadiusDamage( const CTakeDamageInfo &info, const Vector &vecSrc
 
 	float flHalfRadiusSqr = Square( flRadius / 2.0f );
 
+	int nVictimIndex = 0;
 	// iterate on all entities in the vicinity.
 	for ( CEntitySphereQuery sphere( vecSrc, flRadius ); (pEntity = sphere.GetCurrentEntity()) != NULL; sphere.NextEntity() )
 	{
@@ -384,10 +374,10 @@ void CGameRules::RadiusDamage( const CTakeDamageInfo &info, const Vector &vecSrc
 		}
 
 		// blast's don't tavel into or out of water
-		if (bInWater && pEntity->GetWaterLevel() == WL_NotInWater)
+		if (bInWater && pEntity->GetWaterLevel() == 0)
 			continue;
 
-		if (!bInWater && pEntity->GetWaterLevel() == WL_Eyes)
+		if (!bInWater && pEntity->GetWaterLevel() == 3)
 			continue;
 
 		// Check that the explosion can 'see' this entity.
@@ -535,6 +525,9 @@ void CGameRules::RadiusDamage( const CTakeDamageInfo &info, const Vector &vecSrc
 			adjustedInfo.SetDamagePosition( vecSrc );
 		}
 
+		adjustedInfo.SetDamageVictimIndex( nVictimIndex );
+		nVictimIndex++;
+
 		if ( tr.fraction != 1.0 && pEntity == tr.m_pEnt )
 		{
 			ClearMultiDamage( );
@@ -545,11 +538,11 @@ void CGameRules::RadiusDamage( const CTakeDamageInfo &info, const Vector &vecSrc
 		{
 			pEntity->TakeDamage( adjustedInfo );
 		}
-
+		
 		// Now hit all triggers along the way that respond to damage... 
 		pEntity->TraceAttackToTriggers( adjustedInfo, vecSrc, tr.endpos, dir );
 
-#if defined( GAME_DLL ) && !defined( _GAMECONSOLE )
+#if defined( GAME_DLL )
 		if ( info.GetAttacker() && info.GetAttacker()->IsPlayer() && ToBaseCombatCharacter( tr.m_pEnt ) )
 		{
 
@@ -584,20 +577,21 @@ bool CGameRules::ClientCommand( CBaseEntity *pEdict, const CCommand &args )
 void CGameRules::FrameUpdatePostEntityThink()
 {
 	VPROF( "CGameRules::FrameUpdatePostEntityThink" );
-    SNPROF( "CGameRules::FrameUpdatePostEntityThink" );
 	Think();
 }
 
 // Hook into the convar from the engine
-ConVar skill( "skill", "1", FCVAR_ARCHIVE );
+ConVar skill( "skill", "1", FCVAR_ARCHIVE
+#if !defined(LEFT4DEAD)
+			 | FCVAR_ARCHIVE_XBOX | FCVAR_SS
+#endif
+			 , "Game skill level (1-3).", true, 1, true, 3 );
 
 void CGameRules::Think()
 {
 	GetVoiceGameMgr()->Update( gpGlobals->frametime );
-
 	SetSkillLevel( skill.GetInt() );
 }
-
 
 //-----------------------------------------------------------------------------
 // Purpose: Called at the end of GameFrame (i.e. after all game logic has run this frame)
@@ -642,9 +636,17 @@ void CGameRules::CreateStandardEntities()
 //-----------------------------------------------------------------------------
 void CGameRules::MarkAchievement( IRecipientFilter& filter, char const *pchAchievementName )
 {
-	#ifndef _GAMECONSOLE
 	gamestats->Event_IncrementCountedStatistic( vec3_origin, pchAchievementName, 1.0f );
-	#endif
+
+	IAchievementMgr *pAchievementMgr = engine->GetAchievementMgr();
+	if ( !pAchievementMgr )
+		return;
+
+#ifdef GAME_DLL
+	pAchievementMgr->OnMapEvent( pchAchievementName, SINGLE_PLAYER_SLOT );
+#else
+	pAchievementMgr->OnMapEvent( pchAchievementName, GET_ACTIVE_SPLITSCREEN_SLOT() );
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -667,15 +669,6 @@ CGameRules::~CGameRules()
 {
 	Assert( g_pGameRules == this );
 	g_pGameRules = NULL;
-}
-
-bool CGameRules::Init()
-{
-#ifndef CLIENT_DLL
-	RefreshSkillData( true );
-#endif
-
-	return true;
 }
 
 bool CGameRules::SwitchToNextBestWeapon( CBaseCombatCharacter *pPlayer, CBaseCombatWeapon *pCurrentWeapon )
@@ -767,14 +760,6 @@ bool CGameRules::ShouldCollide( int collisionGroup0, int collisionGroup1 )
 		if ( collisionGroup0 != COLLISION_GROUP_PLACEMENT_SOLID || collisionGroup1 != COLLISION_GROUP_PLACEMENT_SOLID )
 			return false;
 	}
-
-	// Held objects shouldn't collide with players 
-	// BUG: Not sure if we want this in MP, intention is to not collide with the holding player, not necessarily all. 
-	if ( collisionGroup1 == COLLISION_GROUP_PLAYER_HELD && collisionGroup0 == COLLISION_GROUP_PLAYER )
-		return false;
-
-	if ( collisionGroup1 == COLLISION_GROUP_PLAYER_HELD && collisionGroup0 == COLLISION_GROUP_PLAYER_MOVEMENT )
-		return false;
 #endif // PORTAL2
 
 	if ( collisionGroup0 == COLLISION_GROUP_BREAKABLE_GLASS && collisionGroup1 == COLLISION_GROUP_BREAKABLE_GLASS )
@@ -803,8 +788,7 @@ bool CGameRules::ShouldCollide( int collisionGroup0, int collisionGroup1 )
 	{
 		if ( collisionGroup0 == COLLISION_GROUP_VEHICLE || 
 			collisionGroup0 == COLLISION_GROUP_PLAYER ||
-			collisionGroup0 == COLLISION_GROUP_NPC || 
-			collisionGroup0 == COLLISION_GROUP_WEAPON ) //don't let weapons collide with weapons, they can pile up and choke the server
+			collisionGroup0 == COLLISION_GROUP_NPC )
 		{
 			return false;
 		}
@@ -876,23 +860,24 @@ void CGameRules::ClientSettingsChanged( CBasePlayer *pPlayer )
 
 	const char *pszOldName = pPlayer->GetPlayerName();
 
-	// msg everyone if someone changes their name, and it isn't the first time (changing no name to current name)
-	// Note, this is case sensitive
-	if ( ( Q_strcmp( pszOldName, pszName ) != 0 ) &&
-		CanClientCustomizeOwnIdentity() )
+	// msg everyone if someone changes their name,  and it isn't the first time (changing no name to current name)
+	// Note, not using FStrEq so that this is case sensitive
+	if ( pszOldName[0] != 0 && Q_strcmp( pszOldName, pszName ) )
 	{
-		if ( pszOldName[0] != '\0' )
-		{
-			IGameEvent * event = gameeventmanager->CreateEvent( "player_changename" );
-			if ( event )
-			{
-				event->SetInt( "userid", pPlayer->GetUserID() );
-				event->SetString( "oldname", pszOldName );
-				event->SetString( "newname", pszName );
-				gameeventmanager->FireEvent( event );
-			}
-		}
+		char text[256];
+		Q_snprintf( text,sizeof(text), "%s changed name to %s\n", pszOldName, pszName );
 
+		UTIL_ClientPrintAll( HUD_PRINTTALK, text );
+
+		IGameEvent * event = gameeventmanager->CreateEvent( "player_changename" );
+		if ( event )
+		{
+			event->SetInt( "userid", pPlayer->GetUserID() );
+			event->SetString( "oldname", pszOldName );
+			event->SetString( "newname", pszName );
+			gameeventmanager->FireEvent( event );
+		}
+		
 		pPlayer->SetPlayerName( pszName );
 	}
 
@@ -900,7 +885,7 @@ void CGameRules::ClientSettingsChanged( CBasePlayer *pPlayer )
 	if ( pszFov )
 	{
 		int iFov = atoi(pszFov);
-		iFov = clamp( iFov, 1, 90 );
+		iFov = clamp( iFov, 75, 90 );
 		pPlayer->SetDefaultFOV( iFov );
 	}
 }

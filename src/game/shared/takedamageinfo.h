@@ -12,7 +12,7 @@
 #endif
 
 
-#include "networkvar.h" // todo: change this when DECLARE_CLASS is moved into a better location.
+#include "networkvar.h" // todo: change this when declare_class is moved into a better location.
 
 // Used to initialize m_flBaseDamage to something that we know pretty much for sure
 // hasn't been modified by a user. 
@@ -27,10 +27,10 @@ public:
 	DECLARE_CLASS_NOBASE( CTakeDamageInfo );
 
 					CTakeDamageInfo();
-					CTakeDamageInfo( CBaseEntity *pInflictor, CBaseEntity *pAttacker, float flDamage, int bitsDamageType, int iKillType = 0, int iObjectsPenetrated = 0 );
-					CTakeDamageInfo( CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, float flDamage, int bitsDamageType, int iKillType = 0, int iObjectsPenetrated = 0 );
-					CTakeDamageInfo( CBaseEntity *pInflictor, CBaseEntity *pAttacker, const Vector &damageForce, const Vector &damagePosition, float flDamage, int bitsDamageType, int iKillType = 0, Vector *reportedPosition = NULL, int iObjectsPenetrated = 0 );
-					CTakeDamageInfo( CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, const Vector &damageForce, const Vector &damagePosition, float flDamage, int bitsDamageType, int iKillType = 0, Vector *reportedPosition = NULL, int iObjectsPenetrated = 0 );
+					CTakeDamageInfo( CBaseEntity *pInflictor, CBaseEntity *pAttacker, float flDamage, int bitsDamageType, int iKillType = 0 );
+					CTakeDamageInfo( CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, float flDamage, int bitsDamageType, int iKillType = 0 );
+					CTakeDamageInfo( CBaseEntity *pInflictor, CBaseEntity *pAttacker, const Vector &damageForce, const Vector &damagePosition, float flDamage, int bitsDamageType, int iKillType = 0, Vector *reportedPosition = NULL );
+					CTakeDamageInfo( CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, const Vector &damageForce, const Vector &damagePosition, float flDamage, int bitsDamageType, int iKillType = 0, Vector *reportedPosition = NULL );
 	
 
 	// Inflictor is the weapon or rocket (or player) that is dealing the damage.
@@ -68,6 +68,10 @@ public:
 	Vector			GetReportedPosition() const;
 	void			SetReportedPosition( const Vector &reportedPosition );
 
+	// Used to determine the direction of a swing which isn't necessarily the same as the vector of the force imparted by the swing
+	Vector			GetDamageDirection() const;
+	void			SetDamageDirection( const Vector &damageDirection );
+
 	int				GetDamageType() const;
 	void			SetDamageType( int bitsDamageType );
 	void			AddDamageType( int bitsDamageType );
@@ -75,6 +79,9 @@ public:
 	void			SetDamageCustom( int iDamageCustom );
 	int				GetDamageStats( void ) const;
 	void			SetDamageStats( int iDamageStats );
+	
+	void            SetDamageVictimIndex( int iVictim ) { m_iDamageVictimIndex = iVictim; } 
+	int             GetDamageVictimIndex( ) const { return m_iDamageVictimIndex; } 
 
 	int				GetAmmoType() const;
 	void			SetAmmoType( int iAmmoType );
@@ -83,16 +90,12 @@ public:
 	float			GetRadius() const;
 	void			SetRadius( float fRadius );
 
-	int				GetObjectsPenetrated() const;	// Returns number of objects this damage has passed through
-	void			SetObjectsPenetrated( int iObjectrPenetrated );
+	bool            IsFatalBlastDamage()const;
 
-	int				GetDamagedOtherPlayers() const     { return m_iDamagedOtherPlayers; }
-	void			SetDamagedOtherPlayers( int iVal ) { m_iDamagedOtherPlayers = iVal; }
-
-	void			Set( CBaseEntity *pInflictor, CBaseEntity *pAttacker, float flDamage, int bitsDamageType, int iKillType = 0, int iObjectsPenetrated = 0);
-	void			Set( CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, float flDamage, int bitsDamageType, int iKillType = 0, int iObjectsPenetrated = 0 );
-	void			Set( CBaseEntity *pInflictor, CBaseEntity *pAttacker, const Vector &damageForce, const Vector &damagePosition, float flDamage, int bitsDamageType, int iKillType = 0, Vector *reportedPosition = NULL, int iObjectsPenetrated = 0 );
-	void			Set( CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, const Vector &damageForce, const Vector &damagePosition, float flDamage, int bitsDamageType, int iKillType = 0, Vector *reportedPosition = NULL, int iObjectsPenetrated = 0 );
+	void			Set( CBaseEntity *pInflictor, CBaseEntity *pAttacker, float flDamage, int bitsDamageType, int iKillType = 0 );
+	void			Set( CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, float flDamage, int bitsDamageType, int iKillType = 0 );
+	void			Set( CBaseEntity *pInflictor, CBaseEntity *pAttacker, const Vector &damageForce, const Vector &damagePosition, float flDamage, int bitsDamageType, int iKillType = 0, Vector *reportedPosition = NULL );
+	void			Set( CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, const Vector &damageForce, const Vector &damagePosition, float flDamage, int bitsDamageType, int iKillType = 0, Vector *reportedPosition = NULL );
 
 	void			AdjustPlayerDamageInflictedForSkillLevel();
 	void			AdjustPlayerDamageTakenForSkillLevel();
@@ -105,19 +108,15 @@ public:
 //private:
 	void			CopyDamageToBaseDamage();
 
-	uint32			GetBulletID() const				{ return m_uiBulletID; }
-	uint8			GetRecoilIndex() const			{ return m_uiRecoilIndex; }
-	void			SetBulletID( uint32 bulletid, uint8 uiRecoilIndex )	
-	{ 
-		m_uiBulletID = bulletid; 
-		m_uiRecoilIndex = uiRecoilIndex;
-	} 
+	bool			IsImpactDamage( void ) const;	// Is this the kind of physical impact damage we recoil/flinch from?
+
 protected:
-	void			Init( CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, const Vector &damageForce, const Vector &damagePosition, const Vector &reportedPosition, float flDamage, int bitsDamageType, int iKillType, int iObjectsPenetrated );
+	void			Init( CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, const Vector &damageForce, const Vector &damagePosition, const Vector &reportedPosition, float flDamage, int bitsDamageType, int iKillType );
 
 	Vector			m_vecDamageForce;
 	Vector			m_vecDamagePosition;
 	Vector			m_vecReportedPosition;	// Position players are told damage is coming from
+	Vector			m_vecDamageDirection;
 	EHANDLE			m_hInflictor;
 	EHANDLE			m_hAttacker;
 	EHANDLE			m_hWeapon;
@@ -129,13 +128,21 @@ protected:
 	int				m_iDamageStats;
 	int				m_iAmmoType;			// AmmoType of the weapon used to cause this damage, if any
 	float			m_flRadius;
-	int				m_iDamagedOtherPlayers;
-	int				m_iObjectsPenetrated;	// Number of objects penetrated
-	uint32			m_uiBulletID;
-	uint8			m_uiRecoilIndex;
+	int             m_iDamageVictimIndex;
 
 	DECLARE_SIMPLE_DATADESC();
 };
+
+inline bool CTakeDamageInfo::IsImpactDamage( void ) const
+{
+	if ( GetDamageType() & ( DMG_GENERIC | DMG_CRUSH | DMG_BULLET | DMG_SLASH | DMG_CLUB | DMG_SHOCK | DMG_BUCKSHOT ) )
+	{
+		return true;
+	}
+
+	return false;
+}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Multi damage. Used to collect multiple damages in the same frame (i.e. shotgun pellets)
@@ -146,11 +153,11 @@ class CMultiDamage : public CTakeDamageInfo
 public:
 	CMultiDamage();
 
-	bool			IsClear( void ) { return (m_hTarget == nullptr); }
+	bool			IsClear( void ) { return (m_hTarget == NULL); }
 	CBaseEntity		*GetTarget() const;
 	void			SetTarget( CBaseEntity *pTarget );
 
-	void			Init( CBaseEntity *pTarget, CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, const Vector &damageForce, const Vector &damagePosition, const Vector &reportedPosition, float flDamage, int bitsDamageType, int iKillType, int iObjectsPenetrated );
+	void			Init( CBaseEntity *pTarget, CBaseEntity *pInflictor, CBaseEntity *pAttacker, CBaseEntity *pWeapon, const Vector &damageForce, const Vector &damagePosition, const Vector &reportedPosition, float flDamage, int bitsDamageType, int iKillType );
 
 protected:
 	EHANDLE			m_hTarget;
@@ -300,6 +307,16 @@ inline void CTakeDamageInfo::SetReportedPosition( const Vector &reportedPosition
 	m_vecReportedPosition = reportedPosition;
 }
 
+inline Vector CTakeDamageInfo::GetDamageDirection() const
+{
+	return m_vecDamageDirection;
+}
+
+inline void CTakeDamageInfo::SetDamageDirection( const Vector &damageDirection )
+{
+	m_vecDamageDirection = damageDirection;
+}
+
 inline int CTakeDamageInfo::GetDamageType() const
 {
 	return m_bitsDamageType;
@@ -361,16 +378,11 @@ inline void CTakeDamageInfo::SetRadius( float flRadius )
 	m_flRadius = flRadius;
 }
 
-inline int CTakeDamageInfo::GetObjectsPenetrated() const
+inline bool CTakeDamageInfo::IsFatalBlastDamage()const
 {
-	return m_iObjectsPenetrated;
+	// all Infected die if hit with a "big" explosion
+	return ( GetDamageType() & DMG_BLAST ) && ( GetDamage() * 4 > GetMaxDamage() ) ;
 }
-
-inline void CTakeDamageInfo::SetObjectsPenetrated( int iObjectsPenetrated )
-{
-	m_iObjectsPenetrated = iObjectsPenetrated;
-}
-
 
 // -------------------------------------------------------------------------------------------------- //
 // Inlines.
@@ -384,6 +396,7 @@ inline void CMultiDamage::SetTarget( CBaseEntity *pTarget )
 {
 	m_hTarget = pTarget;
 }
+
 
 
 #endif // TAKEDAMAGEINFO_H

@@ -1,0 +1,92 @@
+// HunterLocomotion.cpp
+// Implementation of Hunter locomotion
+// Author: Michael Booth, June 2008
+
+#include "cbase.h"
+#include "func_break.h"
+#include "terrornav.h"
+
+#include "hunter.h"
+#include "hunterlocomotion.h"
+#include "abilities/baseability.h"
+
+// memdbgon must be the last include file in a .cpp file!!!
+#include "tier0/memdbgon.h"
+
+
+//-----------------------------------------------------------------------------------------------------
+HunterLocomotion::HunterLocomotion( INextBot *bot ) : PlayerLocomotion( bot ) 
+{ 
+}
+
+
+//-----------------------------------------------------------------------------------------------------
+/**
+ * Reset to initial state
+ */
+void HunterLocomotion::Reset( void )
+{
+
+}
+
+
+//-----------------------------------------------------------------------------------------------------
+/**
+ * Update internal state
+ */
+void HunterLocomotion::Update( void )
+{
+	PlayerLocomotion::Update();
+}
+
+
+//-----------------------------------------------------------------------------------------------------
+bool HunterLocomotion::IsAreaTraversable( const CNavArea *baseArea ) const
+{
+	const TerrorNavArea *area = (TerrorNavArea *)baseArea;
+
+	if ( area->GetAttributes() & TerrorNavArea::NAV_TANK_ONLY )
+	{
+		return false;
+	}
+
+	if ( area->GetAttributes() & TerrorNavArea::NAV_MOB_ONLY )
+	{
+		return true;
+	}
+
+	if ( area->IsBlocked( TEAM_ZOMBIE ) )
+	{
+		return false;
+	}
+
+	return true;
+}
+
+
+//----------------------------------------------------------------------------------------------------------
+/**
+ * Return true if the given entity can be ignored during locomotion
+ */
+bool HunterLocomotion::IsEntityTraversable( CBaseEntity *obstacle, TraverseWhenType when ) const
+{
+	if ( obstacle->GetSpawnFlags() & SF_BREAK_HULK_ONLY )
+	{
+		return false;
+	}
+
+	if ( obstacle->GetSpawnFlags() & SF_BREAK_MOB_ONLY )
+	{
+		return true;
+	}
+
+	// ignore "flimsy" obstacles
+	if ( IsFlimsy( obstacle ) )
+	{
+		return true;
+	}
+
+	return ILocomotion::IsEntityTraversable( obstacle, when );
+}
+
+

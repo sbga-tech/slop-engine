@@ -49,8 +49,6 @@ Color NavColors[] =
 	// Connector colors
 	Color( 0, 255, 255 ),		// NavConnectedTwoWaysColor
 	Color( 0, 0, 255 ),			// NavConnectedOneWayColor
-	Color( 0, 255, 0 ),			// NavConnectedContiguous
-	Color( 255, 0, 0 ),			// NavConnectedNonContiguous
 
 	// Editing colors
 	Color( 255, 255, 255 ),		// NavCursorColor
@@ -70,6 +68,7 @@ Color NavColors[] =
 	Color( 0, 255, 0 ),			// NavAttributeWalkColor
 	Color( 255, 0, 0 ),			// NavAttributeAvoidColor
 	Color( 0, 200, 0 ),			// NavAttributeStairColor
+	Color( 0, 64, 64 ),			// NavOneWayFromSelectedColor
 };
 
 

@@ -371,14 +371,14 @@ CEconItemAttribute *CEconItemSystem::GenerateAttribute( const char *pszName, flo
 
 static ISteamHTTP *GetISteamHTTP()
 {
-	if ( steamapicontext != NULL && steamapicontext->SteamHTTP() )
+	if ( SteamHTTP() )
 	{
-		return steamapicontext->SteamHTTP();
+		return SteamHTTP();
 	}
 	#ifndef CLIENT_DLL
-		if ( steamgameserverapicontext != NULL )
+		if ( SteamGameServer() != NULL )
 		{
-			return steamgameserverapicontext->SteamHTTP();
+			return SteamGameServerHTTP();
 		}
 	#endif
 	return NULL;
@@ -494,7 +494,7 @@ public:
 #if (defined(GAME_DLL) || defined(CLIENT_DLL))
 		bool bUseGCCopy = true;
 
-		if ( steamapicontext && steamapicontext->SteamUtils() && steamapicontext->SteamUtils()->GetConnectedUniverse() != k_EUniversePublic )
+		if ( SteamUtils() && SteamUtils()->GetConnectedUniverse() != k_EUniversePublic )
 		{
 			bUseGCCopy = CommandLine()->FindParm( "-use_local_item_data" ) == 0;
 		}
@@ -580,7 +580,7 @@ public:
 				//
 				bHTTPCompleted = false;
 				#ifndef CLIENT_DLL
-					if ( steamgameserverapicontext != NULL && pHTTP == steamgameserverapicontext->SteamHTTP() )
+					if ( SteamGameServer() != NULL && pHTTP == SteamGameServerHTTP() )
 					{
 						callback.SetGameserverFlag();
 					}
