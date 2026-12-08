@@ -1043,12 +1043,12 @@ void CTriggerMultiple::TransferOutputEvents( const char *pSrcOutputName, const c
 				if ( !Q_stricmp( dataDesc->externalName, pSrcOutputName ) )
 				{
 					// found a match
-					pSrcOutput = (CBaseEntityOutput *)((int)this + (int)dataDesc->fieldOffset);
+					pSrcOutput = (CBaseEntityOutput *)((intp)this + (int)dataDesc->fieldOffset);
 				}
 				else if ( !Q_stricmp( dataDesc->externalName, pDestOutputName ) )
 				{
 					// found a match
-					pDestOutput = (CBaseEntityOutput *)((int)this + (int)dataDesc->fieldOffset);
+					pDestOutput = (CBaseEntityOutput *)((intp)this + (int)dataDesc->fieldOffset);
 				}
 			}
 		}
