@@ -5246,10 +5246,9 @@ bool Host_AllowLoadModule( const char *pFilename, const char *pPathID, bool bAll
 
 bool Host_IsSecureServerAllowed()
 {
-	if ( CommandLine()->FindParm("-insecure") || CommandLine()->FindParm("-tools") || CommandLine()->FindParm( "-edit" ) )
-		g_bAllowSecureServers = false;
-
-	return g_bAllowSecureServers;
+	// This build never runs VAC, so secure servers are never allowed and -insecure is not needed to
+	// turn them off.
+	return false;
 }
 
 void Host_DisallowSecureServers()

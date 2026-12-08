@@ -3240,7 +3240,9 @@ void CBaseServer::UpdateMasterServer()
         //return;
     }
 
-	static bool bUpdateMasterServers = !CommandLine()->FindParm( "-nomaster" );
+	// This build never registers with the Steam master servers: no heartbeats, no advertise, no server
+	// details. -nomaster is no longer needed to turn it off.
+	static const bool bUpdateMasterServers = false;
 	if ( bUpdateMasterServers )
 	{
 		bool bActive = IsActive() && IsMultiplayer() && g_bEnableMasterServerUpdater && !IsSinglePlayerGame();
