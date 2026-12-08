@@ -17,4 +17,5 @@
 /src/lib/public/x64/libz.lib
 /src/lib/win64/
 *.lib.recipe
+/src/materialsystem/stdshaders_dx12/generated/
 *.vcxproj.FileListAbsolute.txt

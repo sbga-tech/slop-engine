@@ -1,12 +1,14 @@
-# Adds .wt/<task> from master and fills it with the prebuilt binaries git ignores: src/devtools (vpc, protoc, the
-# perl that vscript's build step runs, later the shader compiler), src/lib (libraries the tree builds itself, e.g.
-# cryptlib, libz) and src/thirdparty/dxc (dxcompiler.dll, dxil.dll, which ShaderCompiler3 loads at run time). A fresh
-# worktree has none of them, so it can neither generate projects nor link. Re-running on an existing worktree only
-# refreshes those binaries.
+# Adds .wt/<task> from master (or -Base <branch>) and fills it with the prebuilt binaries and build inputs git
+# ignores: src/devtools (vpc, protoc, the perl that vscript's build step runs, the shader compiler), src/lib
+# (libraries the tree builds itself, e.g. cryptlib, libz), src/thirdparty (dxc, dxbcSigner) and
+# src/materialsystem/stdshaders_dx12/generated (ShaderCompiler3 output the renderer compiles against). A fresh
+# worktree has none of them, so it can neither generate projects nor build. Re-running on an existing worktree only
+# refreshes them.
 # -Remove drops the worktree with its build output, its branch and .tmp/<task>. Run it only once the work is
 # squash-merged or abandoned: squash merges leave the branch unmerged in git's eyes, so it is deleted regardless.
 #
 #	.tools/wt_new.ps1 mytask
+#	.tools/wt_new.ps1 mytask -Base Stage3Import
 #	.tools/wt_new.ps1 mytask -Remove
 #
 # Run it from the main checkout or from any worktree: worktrees, binaries and temp files all belong to
@@ -16,7 +18,9 @@ param(
 	[Parameter( Position = 0, Mandatory = $true )]
 	[string] $Task,
 
-	[switch] $Remove
+	[switch] $Remove,
+
+	[string] $Base = 'master'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,14 +65,15 @@ function Get-Worktrees
 	return $paths
 }
 
-# Copies every file of src/devtools, src/lib and src/thirdparty/dxc that git ignores, by relative path, so tools,
-# libraries and the shader compiler's DLLs added there later come along without teaching this script about them.
+# Copies every file of the input directories above that git ignores, by relative path, so tools, libraries and
+# generated inputs added there later come along without teaching this script about them.
 function Copy-IgnoredBinaries
 {
 	param( [string] $MainRoot, [string] $WorktreeRoot )
 
 	# Only the main checkout has them: they are never committed, so a worktree never lists any.
-	$files = @( & git -C $MainRoot ls-files --others --ignored --exclude-standard -- src/devtools src/lib src/thirdparty/dxc )
+	$inputs = @( 'src/devtools', 'src/lib', 'src/thirdparty', 'src/materialsystem/stdshaders_dx12/generated' )
+	$files = @( & git -C $MainRoot ls-files --others --ignored --exclude-standard -- $inputs )
 	if ( $LASTEXITCODE -ne 0 )
 	{
 		throw 'git ls-files failed'
@@ -157,8 +162,8 @@ elseif ( @( Invoke-Git @( 'branch', '--list', $Task ) ).Count -gt 0 )
 }
 else
 {
-	Invoke-Git @( 'worktree', 'add', $worktreePath, '-b', $Task, 'master' ) | Out-Null
-	"created worktree $worktreePath from master"
+	Invoke-Git @( 'worktree', 'add', $worktreePath, '-b', $Task, $Base ) | Out-Null
+	"created worktree $worktreePath from $Base"
 }
 
 Copy-IgnoredBinaries $mainRoot $worktreePath
