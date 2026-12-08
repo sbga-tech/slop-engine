@@ -1,0 +1,9 @@
+# workspace folders
+/.slop/
+/.wt/
+/.tmp/
+
+# published binaries
+/game/**/*.dll
+/game/**/*.exe
+/game/**/*.pdb
