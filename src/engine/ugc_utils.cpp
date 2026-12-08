@@ -19,9 +19,6 @@ ADD_LOGGING_CHANNEL_TAG( "UGCOperation" );
 ADD_LOGGING_CHANNEL_TAG( "WorkshopOperation" );
 END_DEFINE_LOGGING_CHANNEL();
 
-#if !defined( SWDS )
-extern IVEngineClient *engineClient;
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Helper function for Steam's remote storage interface
@@ -29,7 +26,8 @@ extern IVEngineClient *engineClient;
 ISteamRemoteStorage *GetISteamRemoteStorage()
 {
 #if !defined( SWDS )
-	return ( engineClient->GetSteamAPIContext() != NULL ) ? engineClient->GetSteamAPIContext()->SteamRemoteStorage() : NULL;
+	// 2019's IVEngineClient has no Steam API context accessor; the SDK 1.65 flat accessor is what the engine uses.
+	return SteamRemoteStorage();
 #endif
 	return NULL;
 }
@@ -318,7 +316,7 @@ void CUGCFileRequest::Steam_OnUGCDownload( RemoteStorageDownloadUGCResult_t *pRe
 	{
 		uint32 nChunkSize = MIN( (nFileSizeInBytes-nOffset), 104857600 ); // 100Mb 
 		void *pDest = (char *) m_bufContents.Base() + nOffset;
-		int32 nBytesRead = pRemoteStorage->UGCRead( m_hCloudID, pDest, nChunkSize, nOffset );
+		int32 nBytesRead = pRemoteStorage->UGCRead( m_hCloudID, pDest, nChunkSize, nOffset, k_EUGCRead_ContinueReadingUntilFinished );
 		if ( nBytesRead <= 0 )
 		{
 			ThrowError( "[UGC] Failed call to UGCRead on cloud file %s (%llu)\n", pResult->m_pchFileName, m_hCloudID );

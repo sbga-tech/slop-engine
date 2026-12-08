@@ -195,7 +195,7 @@ void CWorkshopFileInfoManager::UpdatePublishedFileInfoQueries( void )
 		{
 			CBasePublishedFileRequest *pRequest = m_vecPublishedFileInfoQueryList.RemoveAtHead();
 
-			SteamAPICall_t hSteamAPICall = GetISteamRemoteStorage()->GetPublishedFileDetails( pRequest->GetTargetID() );
+			SteamAPICall_t hSteamAPICall = GetISteamRemoteStorage()->GetPublishedFileDetails( pRequest->GetTargetID(), 0 );
 			if ( hSteamAPICall == k_uAPICallInvalid )
 			{
 				//TODO: Handle the error case

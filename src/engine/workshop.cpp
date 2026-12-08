@@ -9,13 +9,10 @@
 #include "tier2/tier2.h"
 #include "fmtstr.h"
 #include "cdll_int.h"
+#include <time.h>
 
 #if !defined( NO_STEAM )
 #include "workshop.h"
-
-#if !defined( SWDS )
-extern IVEngineClient *engineClient;
-#endif
 
 ConVar workshop_filter_items_by_history( "workshop_filter_items_by_history", "0", FCVAR_CHEAT, "Tells the client if it should filter items using the play history." );
 
@@ -104,9 +101,9 @@ public:
 	  {
 #if !defined( SWDS )
 		  // Ask Steam for more information about this user, since we'll be displaying their persona / avatar later
-		  if ( engineClient && engineClient->GetSteamAPIContext() && engineClient->GetSteamAPIContext()->SteamFriends() )
+		  if ( SteamFriends() )
 		  {
-			  engineClient->GetSteamAPIContext()->SteamFriends()->RequestUserInformation( info.m_ulSteamIDOwner, false );
+			  SteamFriends()->RequestUserInformation( info.m_ulSteamIDOwner, false );
 		  }
 #endif
 		  // If we're a script, then download the file into the scripted directory
@@ -157,9 +154,9 @@ public:
 		{
 #if !defined( SWDS )
 			// Ask Steam for more information about this user, since we'll be displaying their persona / avatar later
-			if ( engineClient && engineClient->GetSteamAPIContext() && engineClient->GetSteamAPIContext()->SteamFriends() )
+			if ( SteamFriends() )
 			{
-				engineClient->GetSteamAPIContext()->SteamFriends()->RequestUserInformation( info.m_ulSteamIDOwner, false );
+				SteamFriends()->RequestUserInformation( info.m_ulSteamIDOwner, false );
 			}
 #endif
 			s_Workshop.AddItemFile( info );

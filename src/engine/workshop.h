@@ -12,6 +12,9 @@
 
 #include "iworkshop.h"
 #include "matchmaking/imatchframework.h"
+// public/iworkshop.h only forward-declares these types (2019's tree has no iworkshop.h); the
+// workshop manager and the published-file records live here, as they did in L4D2's tree.
+#include "ugc_workshop_manager.h"
 
 // Relative priorities of UGX downloads. The bigger the number, the less important it is
 enum UGCPriority_t
