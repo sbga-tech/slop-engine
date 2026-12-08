@@ -28,10 +28,6 @@ class KeyValues;
 typedef unsigned int HSOUNDSCRIPTHASH;
 #define SOUNDEMITTER_INVALID_HASH	(HSOUNDSCRIPTHASH)-1
 
-// L4D2 spells the handle type out; hashes are what the engine hands out, so the two are the same width
-typedef HSOUNDSCRIPTHASH HSOUNDSCRIPTHANDLE;
-#define SOUNDEMITTER_INVALID_HANDLE	(HSOUNDSCRIPTHANDLE)-1
-
 
 //-----------------------------------------------------------------------------
 // Purpose: 

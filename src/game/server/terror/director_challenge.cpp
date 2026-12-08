@@ -378,15 +378,15 @@ void CDirectorChallengeMode::ActivateScriptedMode( void )
 		if ( m_hAllowTakeDamageFunc )
 		{
 			ScriptVariant_t vValue;
-			m_hAllowDamageTable = null;
+			m_hAllowDamageTable = NULL;
 			if ( g_pScriptVM->GetValue( *m_pScriptedModeScope, "ScriptedDamageInfo", &vValue ) )
 			{
 				m_hAllowDamageTable = vValue;
 			}
 
-			if ( m_hAllowDamageTable == null || !g_pScriptVM->IsTable( m_hAllowDamageTable ) )
+			if ( m_hAllowDamageTable == NULL || !g_pScriptVM->IsTable( m_hAllowDamageTable ) )
 			{
-				m_hAllowTakeDamageFunc = null;
+				m_hAllowTakeDamageFunc = NULL;
 			}
 		}
 
@@ -1494,7 +1494,7 @@ bool CDirectorChallengeMode::BotQueryInternal( CBaseEntity *pEnt, const int quer
 CON_COMMAND_F( scripted_user_func, "Call script from this user, with the value", FCVAR_NONE )
 {
 	CBasePlayer *pPlayer = UTIL_GetCommandClient();
-	ScriptVariant_t vArg = args.ArgC() > 1 ? args[1] : null;
+	ScriptVariant_t vArg = args.ArgC() > 1 ? args[1] : NULL;
 	TheDirector->GetChallengeMode()->DoUserConsoleFunc( pPlayer, vArg );
 }
 

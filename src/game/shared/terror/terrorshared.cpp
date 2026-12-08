@@ -628,14 +628,14 @@ const char *GetMissionName( void )
 	if ( len > 3 )
 	{
 		// Eat possible trailing char
-		if ( isalpha( missionName[len-1] ) )
+		if ( V_isalpha( missionName[len-1] ) )
 		{
 			missionName[len-1] = '\0';
 			--len;
 		}
 
 		// Eat trailing digit
-		if ( isdigit( missionName[len-1] ) )
+		if ( V_isdigit( missionName[len-1] ) )
 		{
 			missionName[len-1] = '\0';
 			--len;
@@ -648,7 +648,7 @@ const char *GetMissionName( void )
 		}
 
 		// Eat trailing digit
-		if ( isdigit( missionName[len-1] ) )
+		if ( V_isdigit( missionName[len-1] ) )
 		{
 			missionName[len-1] = '\0';
 			--len;

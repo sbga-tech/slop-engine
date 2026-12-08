@@ -63,14 +63,14 @@ void CScriptJournal::ToggleJournal( void )
 	m_bJournal = !m_bJournal; 
 	m_journalTimer.Invalidate(); 
 
-	if (!m_bJournal || m_journalFileHandle != INVALID_HANDLE_VALUE)
+	if (!m_bJournal || m_journalFileHandle != FILESYSTEM_INVALID_HANDLE)
 	{
 		char tmp[1024];
 		V_sprintf_safe( tmp, "]\n");
 		g_pFullFileSystem->Write( tmp, V_strlen(tmp), m_journalFileHandle );
 
 		g_pFullFileSystem->Close( m_journalFileHandle );
-		m_journalFileHandle = INVALID_HANDLE_VALUE;
+		m_journalFileHandle = FILESYSTEM_INVALID_HANDLE;
 
 		DevMsg("Closing journal file\n");
 	}   // this is super dubious - really maybe just an explicit flush call would be good?
@@ -115,7 +115,7 @@ void CScriptJournal::Journal( void )
 {
 	char tmp[2048];
 
-	if (m_journalFileHandle == INVALID_HANDLE_VALUE)
+	if (m_journalFileHandle == FILESYSTEM_INVALID_HANDLE)
 	{
 		char szJournal[]="c:/l4journal000.nut";
 		int i = 0;
@@ -133,7 +133,7 @@ void CScriptJournal::Journal( void )
 		}
 		DevMsg("Journaling to %s\n", szJournal );
 		m_journalFileHandle = g_pFullFileSystem->Open( szJournal, "w");
-		Assert(m_journalFileHandle != INVALID_HANDLE_VALUE);
+		Assert(m_journalFileHandle != FILESYSTEM_INVALID_HANDLE);
 		V_sprintf_safe( tmp, "JournalModeName <- \"%s\"\nJournalMapName <- \"%s\"\n", TheDirector->GetGameMode(), STRING( gpGlobals->mapname ) );
 		// want to store time but cant figure out how to get it!
 		PlayerCollector players_active( TEAM_SURVIVOR, PlayerCollector::ALIVE );

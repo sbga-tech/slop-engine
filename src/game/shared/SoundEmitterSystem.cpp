@@ -528,14 +528,14 @@ public:
 				}
 			}
 #endif
-			return (HSOUNDSCRIPTHANDLE)soundIndex;
+			return SOUNDEMITTER_INVALID_HANDLE;
 		}
 #if !defined( CLIENT_DLL )
 		LogPrecache( soundname );
 #endif
 
 		InternalPrecacheWaves( soundIndex );
-		return (HSOUNDSCRIPTHANDLE)soundIndex;
+		return soundemitterbase->HashSoundName( soundname );
 	}
 
 	void PrefetchScriptSound( const char *soundname )
@@ -819,11 +819,8 @@ public:
 
 		if ( ep.m_hSoundScriptHandle == SOUNDEMITTER_INVALID_HANDLE )
 		{
-			ep.m_hSoundScriptHandle = (HSOUNDSCRIPTHANDLE)soundemitterbase->GetSoundIndex( ep.m_pSoundName );
+			ep.m_hSoundScriptHandle = soundemitterbase->HashSoundName( ep.m_pSoundName );
 		}
-
-		if ( ep.m_hSoundScriptHandle == -1 )
-			return;
 
 		EmitSoundByHandle( filter, entindex, ep, ep.m_hSoundScriptHandle );
 	}
@@ -1096,15 +1093,13 @@ public:
 	{
 		if ( handle == SOUNDEMITTER_INVALID_HANDLE )
 		{
-			handle = (HSOUNDSCRIPTHANDLE)soundemitterbase->GetSoundIndex( soundname );
+			handle = soundemitterbase->HashSoundName( soundname );
 		}
 
-		if ( handle == SOUNDEMITTER_INVALID_HANDLE )
-			return;
-
+		// 2019's emitter hands out hashes, not the short indices L4D2 used
 		CSoundParametersInternal *params;
 
-		params = soundemitterbase->InternalGetParametersForSound( (int)handle );
+		params = soundemitterbase->InternalGetParametersForSound( soundemitterbase->GetSoundIndexForHash( handle ) );
 		if ( !params )
 		{
 			return;
@@ -1129,12 +1124,7 @@ public:
 
 	void StopSound( int entindex, const char *soundname )
 	{
-		HSOUNDSCRIPTHANDLE handle = (HSOUNDSCRIPTHANDLE)soundemitterbase->GetSoundIndex( soundname );
-		if ( handle == SOUNDEMITTER_INVALID_HANDLE )
-		{
-			return;
-		}
-
+		HSOUNDSCRIPTHANDLE handle = SOUNDEMITTER_INVALID_HANDLE;
 		StopSoundByHandle( entindex, soundname, handle );
 	}
 

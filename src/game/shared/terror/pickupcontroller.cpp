@@ -1097,6 +1097,6 @@ CBaseEntity *PlayerPickupWhatIsHeld( CBaseEntity *pPickupControllerEntity )
 		CGrabController &grab = pController->GetGrabController();
 		return grab.GetAttached();
 	}
-	return null;
+	return NULL;
 }
 

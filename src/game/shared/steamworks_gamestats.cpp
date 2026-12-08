@@ -8,6 +8,7 @@
 #include "cdll_int.h"
 #include "steamworks_gamestats.h"
 #include "tier2/tier2.h"
+#include <time.h>
 #include "playercollector.h"
 
 
@@ -678,7 +679,7 @@ bool CSteamWorksGameStatsUploader::AccessToSteamAPI( void )
 {
 
 #if defined( GAME_DLL ) && !defined( NO_STEAM )
-	return ( Steam3Server().SteamGameServer() && g_pSteamClientGameServer && Steam3Server().SteamGameServerUtils() );
+	return ( Steam3Server().SteamGameServer() && SteamClient() && Steam3Server().SteamGameServerUtils() );
 #elif	CLIENT_DLL
 	return ( SteamUser() && SteamUser()->BLoggedOn() && SteamFriends() && SteamMatchmaking() );
 #endif
@@ -753,9 +754,9 @@ ISteamGameStats* CSteamWorksGameStatsUploader::GetInterface( void )
 	}
 
 	// Now let's get the interface for dedicated servers
-	if ( g_pSteamClientGameServer && engine && (engine->IsDedicatedServerForXbox() || engine->IsDedicatedServer()) )
+	if ( SteamClient() && engine && (engine->IsDedicatedServerForXbox() || engine->IsDedicatedServer()) )
 	{
-		return (ISteamGameStats*)g_pSteamClientGameServer->GetISteamGenericInterface( hSteamUser, hSteamPipe, STEAMGAMESTATS_INTERFACE_VERSION );
+		return (ISteamGameStats*)SteamClient()->GetISteamGenericInterface( hSteamUser, hSteamPipe, STEAMGAMESTATS_INTERFACE_VERSION );
 	}	
 #elif	CLIENT_DLL
 	if ( SteamUser() && SteamUtils() )

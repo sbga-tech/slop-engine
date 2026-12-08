@@ -316,7 +316,7 @@ CON_COMMAND_F( z_spawn_const_ang, "z_spawn will spawn new zombies at the yaw ang
 	ClientPrint( pPlayer, HUD_PRINTCONSOLE, UTIL_VarArgs( "Constant z_spawn angle set to %f.\n", g_flConstSpawnAng ) );
 }
 
-CBaseEntity *g_pLastZSpawnedEnt = null;
+CBaseEntity *g_pLastZSpawnedEnt = NULL;
 
 static bool ZSpawnCore( int iZType, Vector vSpawnAt, QAngle qSpawnAng, int nPreWound, bool bAuto, bool bRagdoll, bool bArea )
 {
@@ -354,9 +354,9 @@ static bool ZSpawnCore( int iZType, Vector vSpawnAt, QAngle qSpawnAng, int nPreW
 
 		EnableManualSpawnOverride();
 		if ( iZType == ZOMBIE_WITCH )
-			bSpawned = TheZombieManager->SpawnWitch( vSpawnAt, qSpawnAng ) != null;
+			bSpawned = TheZombieManager->SpawnWitch( vSpawnAt, qSpawnAng ) != NULL;
 		else
-			bSpawned = TheZombieManager->SpawnWitchBride( vSpawnAt, qSpawnAng ) != null;
+			bSpawned = TheZombieManager->SpawnWitchBride( vSpawnAt, qSpawnAng ) != NULL;
 		DisableManualSpawnOverride();
 		return bSpawned;
 	}
@@ -411,18 +411,18 @@ static bool ZSpawnCore( int iZType, Vector vSpawnAt, QAngle qSpawnAng, int nPreW
 				pTank = TheZombieManager->SpawnTank( vSpawnAt, qSpawnAng );
 			}
 			TheDirector->TryOfferingTankBot( pTank );
-			bSpawned = pTank != null;
+			bSpawned = pTank != NULL;
 		}
 		else
 		{
 
 			if ( area && bArea )
 			{
-				bSpawned = TheZombieManager->SpawnSpecial( (ZombieClassType)iZType, area, qSpawnAng ) != null;
+				bSpawned = TheZombieManager->SpawnSpecial( (ZombieClassType)iZType, area, qSpawnAng ) != NULL;
 			}
 			else
 			{
-				bSpawned = TheZombieManager->SpawnSpecial( (ZombieClassType)iZType, vSpawnAt, qSpawnAng ) != null;
+				bSpawned = TheZombieManager->SpawnSpecial( (ZombieClassType)iZType, vSpawnAt, qSpawnAng ) != NULL;
 			}
 		}
 
@@ -461,7 +461,7 @@ static bool ZSpawnCore( int iZType, Vector vSpawnAt, QAngle qSpawnAng, int nPreW
 	if ( area )
 	{
 		vSpawnAt = area->FindRandomSpot() + spawnOffset;
-		bSpawned = TheZombieManager->SpawnCommonZombie( area, vSpawnAt, ZombieManager::DIRECTIVE_NONE ) != null;
+		bSpawned = TheZombieManager->SpawnCommonZombie( area, vSpawnAt, ZombieManager::DIRECTIVE_NONE ) != NULL;
 	}
 
 	DisableManualSpawnOverride();

@@ -745,7 +745,10 @@ struct ModelScale
 #include "soundflags.h"
 
 struct CSoundParameters;
-typedef short HSOUNDSCRIPTHANDLE;
+// L4D2 names a script sound handle explicitly; 2019's sound emitter hands out 32-bit hashes,
+// so the handle is one too (L4D2's short indices cannot hold a hash).
+typedef unsigned int HSOUNDSCRIPTHANDLE;
+#define SOUNDEMITTER_INVALID_HANDLE	(HSOUNDSCRIPTHANDLE)-1
 //-----------------------------------------------------------------------------
 // Purpose: Aggregates and sets default parameters for EmitSound function calls
 //-----------------------------------------------------------------------------

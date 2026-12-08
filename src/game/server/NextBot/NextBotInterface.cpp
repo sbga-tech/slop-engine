@@ -8,6 +8,7 @@
 #include "props.h"
 #include "fmtstr.h"
 #include "team.h"
+#include <time.h>
 
 #include "nextbotinterface.h"
 #include "nextbotbodyinterface.h"

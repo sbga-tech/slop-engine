@@ -11,6 +11,9 @@
 
 #include "cbase.h"
 #include "nav_mesh.h"
+#ifdef TERROR
+#include "terror/terrornav.h"
+#endif
 #include "nav_pathfind.h"
 #include "nav_node.h"
 #include "nav_colors.h"

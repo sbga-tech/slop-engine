@@ -1028,7 +1028,7 @@ void CTongue::OnEnterAttachedToTargetState( void )
 		// it the player wasn't looking at us then we get to choke them sooner.
 		Vector tongueVec = target->GetAbsOrigin() - owner->GetAbsOrigin();
 		Vector targetLookVec; 
-		target->GetVectors(&targetLookVec, null, null);
+		target->GetVectors(&targetLookVec, NULL, NULL);
 		tongueVec.NormalizeInPlace();
 		targetLookVec.NormalizeInPlace();
 

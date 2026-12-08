@@ -74,7 +74,9 @@ void CAI_RR_Lifeboat::WriteToEntity( CBaseEntity *pEnt )
 
 void CAI_RR_Lifeboat::Reset()
 {
+	#ifdef DEBUG
 	COMPILE_TIME_ASSERT( sizeof(m_sEntityName) > 4 ); // make sure sizeof is of the array and not just a char or char *
+	#endif
 
 	m_contexts.Reset();
 #ifdef DEBUG

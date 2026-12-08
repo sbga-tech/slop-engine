@@ -8845,7 +8845,7 @@ void CDirector::RunScript( const char *pszScriptList, ScriptLevels_t level )
 
 		pszScript = pszScan;
 
-		while ( *pszScan && ( isalnum( *pszScan ) || *pszScan == '_' ) )
+		while ( *pszScan && ( V_isalnum( *pszScan ) || *pszScan == '_' ) )
 		{
 			pszScan++;
 		}

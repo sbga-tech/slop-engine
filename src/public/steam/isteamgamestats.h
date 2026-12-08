@@ -10,15 +10,17 @@
 #pragma once
 #endif
 
+#include "steam_api_common.h"
+
 //-----------------------------------------------------------------------------
 // Purpose: Functions for recording game play sessions and details thereof
 //-----------------------------------------------------------------------------
 class ISteamGameStats
 {
 public:
-	CALL_RESULT( GameStatsSessionIssued_t )
+	STEAM_CALL_RESULT( GameStatsSessionIssued_t )
 	virtual SteamAPICall_t GetNewSession( int8 nAccountType, uint64 ulAccountID, int32 nAppID, RTime32 rtTimeStarted ) = 0;
-	CALL_RESULT( GameStatsSessionClosed_t )
+	STEAM_CALL_RESULT( GameStatsSessionClosed_t )
 	virtual SteamAPICall_t EndSession( uint64 ulSessionID, RTime32 rtTimeEnded, int nReasonCode ) = 0;
 	virtual EResult AddSessionAttributeInt( uint64 ulSessionID, const char* pstrName, int32 nData ) = 0;
 	virtual EResult AddSessionAttributeString( uint64 ulSessionID, const char* pstrName, const char *pstrData ) = 0;

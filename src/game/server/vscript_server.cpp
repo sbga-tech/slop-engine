@@ -991,7 +991,7 @@ static const Vector& Script_GetPhysVelocity( HSCRIPT hEnt )
 	if ( pEnt->GetMoveType() == MOVETYPE_VPHYSICS )
 	{
 		static Vector vVel;
-		pEnt->VPhysicsGetObject()->GetVelocity( &vVel, null);
+		pEnt->VPhysicsGetObject()->GetVelocity( &vVel, NULL);
 		return vVel;
 	}
 	else
@@ -1004,7 +1004,7 @@ static const Vector& Script_GetPhysAngularVelocity( HSCRIPT hEnt )
 	static Vector vAng = Vector(0,0,0);
 	if ( pEnt->GetMoveType() == MOVETYPE_VPHYSICS )
 	{
-		pEnt->VPhysicsGetObject()->GetVelocity( null, &vAng);
+		pEnt->VPhysicsGetObject()->GetVelocity( NULL, &vAng);
 	}
 	else
 	{
@@ -1128,7 +1128,7 @@ static bool Script_StringToFile( const char *pszFileName, const char *pszTmp )
 	g_pFullFileSystem->CreateDirHierarchy( szPath );
 
 	FileHandle_t hFile = g_pFullFileSystem->Open( szFilePath, "wt", "DEFAULT_WRITE_PATH" );  // is this failing and not allowing a rewrite?
-	if (hFile == INVALID_HANDLE_VALUE || hFile == null )
+	if (hFile == FILESYSTEM_INVALID_HANDLE || hFile == NULL )
 	{
 		Warning("Couldn't open %s (as %x) to write out the table\n", szFilePath, pszFileName );
 		return false;
@@ -1148,15 +1148,15 @@ static const char *Script_FileToString( const char *pszFileName )
 		return false;
 
 	FileHandle_t hFile = g_pFullFileSystem->Open( szFilePath, "r", "DEFAULT_WRITE_PATH" );
-	if (hFile == INVALID_HANDLE_VALUE || hFile == null )
-		return null;
+	if (hFile == FILESYSTEM_INVALID_HANDLE || hFile == NULL )
+		return NULL;
 
 	g_pFullFileSystem->Seek( hFile, 0, FILESYSTEM_SEEK_TAIL );
 	uint iFLen = g_pFullFileSystem->Tell( hFile );
 	if ( iFLen > sizeof(fileReadBuf) )
 	{
 		Warning("File %s (from %s) is len %d too long for a ScriptFileRead\n", szFilePath, pszFileName, iFLen );
-		return null;
+		return NULL;
 	}
 	g_pFullFileSystem->Seek( hFile, 0, FILESYSTEM_SEEK_HEAD );
 	uint rval = g_pFullFileSystem->Read( fileReadBuf, iFLen, hFile);
@@ -1178,7 +1178,7 @@ static bool Script_TraceLine( HSCRIPT hTable )
 	int coll = COLLISION_GROUP_NONE;
 	ScriptVariant_t rval;
 	Vector vStart, vEnd;
-	CBaseEntity *pIgnoreEnt = null;
+	CBaseEntity *pIgnoreEnt = NULL;
 	bool bNoParams = false;
 
 	if (g_pScriptVM->GetValue( hTable, "start", &rval ) )
@@ -1218,8 +1218,8 @@ class NextBotCmdFunctor {
 public:
 	NextBotCmdFunctor( void )
 	{
-		m_pTarg = null;
-		m_pvPos = null;
+		m_pTarg = NULL;
+		m_pvPos = NULL;
 		m_bRetreat = false;
 		m_bReset = false;
 	}
@@ -1252,7 +1252,7 @@ public:
 
 	bool operator() ( INextBot *bot )
 	{
-		if (bot != null)
+		if (bot != NULL)
 		{
 			if (m_bReset)
 				bot->Reset();
@@ -1280,7 +1280,7 @@ private:
 
 static bool Script_CommandABot( HSCRIPT hCmdTable )
 {
-	CBaseEntity *pBot = null, *pTarg = null;
+	CBaseEntity *pBot = NULL, *pTarg = NULL;
 	ScriptVariant_t rval;
 	Vector vPos = Vector(0,0,0);
 	bool bHavePos = false;
@@ -1296,7 +1296,7 @@ static bool Script_CommandABot( HSCRIPT hCmdTable )
 	if (g_pScriptVM->GetValue( hCmdTable, "bot", &rval ) )
 	{
 		pBot = ToEnt( rval );
-		if (pBot->MyNextBotPointer() == null)
+		if (pBot->MyNextBotPointer() == NULL)
 		{
 			Warning("You can't CommandABot a non-Bot! [%s]\n", pBot->GetDebugName() );
 			return false;
@@ -1363,7 +1363,7 @@ public:
 
 	bool operator () ( INextBot *bot )
 	{
-		if (bot != null)
+		if (bot != NULL)
 		{
 			Infected *pInf = bot->GetEntity()->MyInfectedPointer();
 			if (pInf)

@@ -14,6 +14,7 @@
 #include "sheetsimulator.h"
 #include "edict.h"
 #include "collisionutils.h"
+#include <assert.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"

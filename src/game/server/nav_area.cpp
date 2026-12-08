@@ -12,6 +12,9 @@
 #include "cbase.h"
 
 #include "nav_mesh.h"
+#ifdef TERROR
+#include "terror/terrornav.h"
+#endif
 #include "nav_node.h"
 #include "nav_pathfind.h"
 #include "nav_colors.h"
@@ -106,7 +109,7 @@ void *CNavVectorNoEditAllocator::Alloc( size_t nSize )
 {
 	if ( !m_memory.GetBase() )
 	{
-		m_memory.Init( 1024*1024, 0, 0, 4 );
+		m_memory.Init( "CNavVectorNoEditAllocator::m_memory", 1024*1024, 0, 0, 4 );
 	}
 	m_pCurrent = (int *)m_memory.Alloc( nSize );
 	m_nBytesCurrent = nSize;

@@ -12,6 +12,9 @@
 #include "cbase.h"
 #include "filesystem.h"
 #include "nav_mesh.h"
+#ifdef TERROR
+#include "terror/terrornav.h"
+#endif
 #include "nav_node.h"
 #include "fmtstr.h"
 #include "utlbuffer.h"
