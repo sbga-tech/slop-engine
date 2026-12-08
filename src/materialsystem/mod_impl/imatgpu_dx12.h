@@ -3,8 +3,19 @@
 
 #include "shaderapi/shaderpass_dx12.h"
 
-#define MATERIALSYSTEM_DX12_INTERFACE_VERSION "MaterialSystemDX12_003"
+#define MATERIALSYSTEM_DX12_INTERFACE_VERSION "MaterialSystemDX12_004"
 #define MATRENDERCONTEXT_DX12_INTERFACE_VERSION "MatRenderContextDX12_011"
+
+// Async texture completion callback. 2019 dropped it from the public interface; only our own texture jobs use it.
+abstract_class IAsyncTextureOperationReceiver : public IRefCounted
+{
+public:
+	virtual void OnAsyncCreateComplete( ITexture *pTex, void *pExtraArgs ) = 0;
+	virtual void OnAsyncFindComplete( ITexture *pTex, void *pExtraArgs ) = 0;
+	virtual void OnAsyncMapComplete( ITexture *pTex, void *pExtraArgs, void *pMemory, int nPitch ) = 0;
+	virtual void OnAsyncReadbackBegin( ITexture *pDst, ITexture *pSrc, void *pExtraArgs ) = 0;
+	virtual int GetRefCount() const = 0;
+};
 
 enum class ComputeBufferKindDX12 : uint8
 {
@@ -120,4 +131,14 @@ public:
 	// is bound after opaque ones: the client lights the G-buffer pixels drawn so far, so decals and overlays blend
 	// over lit colour as they did over a forward-lit surface. The flush may bind and draw; it is not re-entered.
 	virtual void SetDeferredLightingFlush( void ( *flush )() ) = 0;
+
+	// Stock context calls the game-side DX12 passes make; 2019's IMaterialSystem has no slot for them.
+	virtual void GetRenderTargetFrameBufferDimensions( int &width, int &height ) = 0;
+	virtual void OverrideRenderTargetAllocation( bool rtAlloc ) = 0;
+	virtual ITexture *CreateNamedTextureFromBitsEx( const char *name, const char *group, int w, int h, int mips,
+	    ImageFormat fmt, int srcBufferSize, byte *srcBits, int nFlags ) = 0;
+	// FindMaterial with a find context; 2019's IMaterialSystem has no FindMaterialEx and studiorender asks
+	// for model materials through it.
+	virtual IMaterial *FindMaterialEx( const char *pMaterialName, const char *pTextureGroupName, int nContext,
+	    bool complain = true, const char *pComplainPrefix = NULL ) = 0;
 };

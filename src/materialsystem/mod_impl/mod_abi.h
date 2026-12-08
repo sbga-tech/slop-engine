@@ -15,171 +15,192 @@ namespace materialsystem_mod
 class CMaterialSystem final : public IMaterialSystem, public IMaterialSystemDX12
 {
 public:
-	bool IsInStubMode() const;
-	bool InEditorMode() const;
-
+	// DX12 extensions (ours; see imatgpu_dx12.h).
 	IMatRenderContextDX12 *QueryRenderContext( IMatRenderContext *context, const char *version ) override;
 	ITexture *CreateRenderTarget( const RenderTargetDescDX12 &desc ) override;
 	uint64 GetMaterialVarGeneration() const override;
 	void SetDeferredLightingFlush( void ( *flush )() ) override;
+	void GetRenderTargetFrameBufferDimensions( int &width, int &height ) override;
+	void OverrideRenderTargetAllocation( bool rtAlloc ) override;
+	ITexture *CreateNamedTextureFromBitsEx( const char *name, const char *group, int w, int h, int mips,
+	    ImageFormat fmt, int srcBufferSize, byte *srcBits, int nFlags ) override;
+	IMaterial *FindMaterialEx( const char *pMaterialName, const char *pTextureGroupName, int nContext,
+	    bool complain = true, const char *pComplainPrefix = NULL ) override;
 
+	// IMaterialSystem, in 2019's order.
 	bool Connect( CreateInterfaceFn factory ) override;
 	void Disconnect() override;
 	void *QueryInterface( const char *pInterfaceName ) override;
 	InitReturnVal_t Init() override;
 	void Shutdown() override;
-	CreateInterfaceFn Init( char const *pShaderAPIDLL, IMaterialProxyFactory *pMaterialProxyFactory,
-	    CreateInterfaceFn fileSystemFactory, CreateInterfaceFn cvarFactory = NULL ) override;
+	CreateInterfaceFn Init( char const* pShaderAPIDLL, IMaterialProxyFactory *pMaterialProxyFactory, CreateInterfaceFn fileSystemFactory, CreateInterfaceFn cvarFactory=NULL ) override;
 	void SetShaderAPI( char const *pShaderAPIDLL ) override;
 	void SetAdapter( int nAdapter, int nFlags ) override;
 	void ModInit() override;
 	void ModShutdown() override;
 	void SetThreadMode( MaterialThreadMode_t mode, int nServiceThread = -1 ) override;
 	MaterialThreadMode_t GetThreadMode() override;
-	bool IsRenderThreadSafe() override;
+	bool IsRenderThreadSafe( ) override;
 	void ExecuteQueued() override;
-	IMaterialSystemHardwareConfig *GetHardwareConfig( const char *pVersion, int *returnCode ) override;
 	bool UpdateConfig( bool bForceUpdate ) override;
 	bool OverrideConfig( const MaterialSystem_Config_t &config, bool bForceUpdate ) override;
 	const MaterialSystem_Config_t &GetCurrentConfigForVideoCard() const override;
-	bool GetRecommendedConfigurationInfo( int nDXLevel, KeyValues *pKeyValues ) override;
+	bool GetRecommendedConfigurationInfo( int nDXLevel, KeyValues * pKeyValues ) override;
 	int GetDisplayAdapterCount() const override;
 	int GetCurrentAdapter() const override;
-	void GetDisplayAdapterInfo( int adapter, MaterialAdapterInfo_t &info ) const override;
+	void GetDisplayAdapterInfo( int adapter, MaterialAdapterInfo_t& info ) const override;
 	int GetModeCount( int adapter ) const override;
-	void GetModeInfo( int adapter, int mode, MaterialVideoMode_t &info ) const override;
+	void GetModeInfo( int adapter, int mode, MaterialVideoMode_t& info ) const override;
 	void AddModeChangeCallBack( ModeChangeCallbackFunc_t func ) override;
-	void GetDisplayMode( MaterialVideoMode_t &mode ) const override;
-	bool SetMode( void *hwnd, const MaterialSystem_Config_t &config ) override;
+	void GetDisplayMode( MaterialVideoMode_t& mode ) const override;
+	bool SetMode( void* hwnd, const MaterialSystem_Config_t &config ) override;
 	bool SupportsMSAAMode( int nMSAAMode ) override;
-	const MaterialSystemHardwareIdentifier_t &GetVideoCardIdentifier() const override;
+	const MaterialSystemHardwareIdentifier_t &GetVideoCardIdentifier( void ) const override;
 	void SpewDriverInfo() const override;
-	void GetDXLevelDefaults( uint &max_dxlevel, uint &recommended_dxlevel ) override;
-	void GetBackBufferDimensions( int &width, int &height ) const override;
+	void GetBackBufferDimensions( int &width, int &height) const override;
 	ImageFormat GetBackBufferFormat() const override;
+	const AspectRatioInfo_t &GetAspectRatioInfo() const override;
 	bool SupportsHDRMode( HDRType_t nHDRModede ) override;
-	bool AddView( void *hwnd ) override;
-	void RemoveView( void *hwnd ) override;
-	void SetView( void *hwnd ) override;
+	bool AddView( void* hwnd ) override;
+	void RemoveView( void* hwnd ) override;
+	void SetView( void* hwnd ) override;
 	void BeginFrame( float frameTime ) override;
-	void EndFrame() override;
+	void EndFrame( ) override;
 	void Flush( bool flushHardware = false ) override;
-	void SwapBuffers() override;
+	uint32 GetCurrentFrameCount() override;
+	void SwapBuffers( ) override;
 	void EvictManagedResources() override;
-	void ReleaseResources( void ) override;
-	void ReacquireResources( void ) override;
+	void ReleaseResources(void) override;
+	void ReacquireResources(void ) override;
 	void AddReleaseFunc( MaterialBufferReleaseFunc_t func ) override;
 	void RemoveReleaseFunc( MaterialBufferReleaseFunc_t func ) override;
 	void AddRestoreFunc( MaterialBufferRestoreFunc_t func ) override;
 	void RemoveRestoreFunc( MaterialBufferRestoreFunc_t func ) override;
+	void AddEndFrameCleanupFunc( EndFrameCleanupFunc_t func ) override;
+	void RemoveEndFrameCleanupFunc( EndFrameCleanupFunc_t func ) override;
+	void OnLevelShutdown() override;
+	bool AddOnLevelShutdownFunc( OnLevelShutdownFunc_t func, void * pUserData ) override;
+	bool RemoveOnLevelShutdownFunc( OnLevelShutdownFunc_t func, void * pUserData ) override;
+	void OnLevelLoadingComplete() override;
 	void ResetTempHWMemory( bool bExitingLevel = false ) override;
 	void HandleDeviceLost() override;
 	int ShaderCount() const override;
 	int GetShaders( int nFirstShader, int nMaxCount, IShader **ppShaderList ) const override;
 	int ShaderFlagCount() const override;
-	const char *ShaderFlagName( int nIndex ) const override;
+	const char * ShaderFlagName( int nIndex ) const override;
 	void GetShaderFallback( const char *pShaderName, char *pFallbackShader, int nFallbackLength ) override;
 	IMaterialProxyFactory *GetMaterialProxyFactory() override;
-	void SetMaterialProxyFactory( IMaterialProxyFactory *pFactory ) override;
+	void SetMaterialProxyFactory( IMaterialProxyFactory* pFactory ) override;
 	void EnableEditorMaterials() override;
+	void EnableGBuffers() override;
 	void SetInStubMode( bool bInStubMode ) override;
 	void DebugPrintUsedMaterials( const char *pSearchSubString, bool bVerbose ) override;
-	void DebugPrintUsedTextures() override;
-	void ToggleSuppressMaterial( char const *pMaterialName ) override;
-	void ToggleDebugMaterial( char const *pMaterialName ) override;
-	bool UsingFastClipping() override;
-	int StencilBufferBits() override;
-	void UncacheAllMaterials() override;
+	void DebugPrintUsedTextures( void ) override;
+	void ToggleSuppressMaterial( char const* pMaterialName ) override;
+	void ToggleDebugMaterial( char const* pMaterialName ) override;
+	bool UsingFastClipping( void ) override;
+	int StencilBufferBits( void ) override;
+	void UncacheAllMaterials( ) override;
 	void UncacheUnusedMaterials( bool bRecomputeStateSnapshots = false ) override;
-	void CacheUsedMaterials() override;
-	void ReloadTextures() override;
+	void CacheUsedMaterials( ) override;
+	void ReloadTextures( ) override;
 	void ReloadMaterials( const char *pSubString = NULL ) override;
-	IMaterial *CreateMaterial( const char *pMaterialName, KeyValues *pVMTKeyValues ) override;
-	IMaterial *FindMaterial( char const *pMaterialName, const char *pTextureGroupName, bool complain = true,
-	    const char *pComplainPrefix = NULL ) override;
-	bool IsMaterialLoaded( char const *pMaterialName ) override;
+	IMaterial * CreateMaterial( const char *pMaterialName, KeyValues *pVMTKeyValues ) override;
+	IMaterial * FindMaterial( char const* pMaterialName, const char *pTextureGroupName, bool complain = true, const char *pComplainPrefix = NULL ) override;
+	bool LoadKeyValuesFromVMTFile( KeyValues &vmtKeyValues, const char *pMaterialName, bool bUsesUNCFilename ) override;
 	MaterialHandle_t FirstMaterial() const override;
 	MaterialHandle_t NextMaterial( MaterialHandle_t h ) const override;
 	MaterialHandle_t InvalidMaterial() const override;
-	IMaterial *GetMaterial( MaterialHandle_t h ) const override;
-	int GetNumMaterials() const override;
-	void SetAsyncTextureLoadCache( void *hFileCache ) override;
-	ITexture *FindTexture( char const *pTextureName, const char *pTextureGroupName, bool complain = true,
-	    int nAdditionalCreationFlags = 0 ) override;
-	bool IsTextureLoaded( char const *pTextureName ) const override;
-	ITexture *CreateProceduralTexture( const char *pTextureName, const char *pTextureGroupName, int w, int h,
-	    ImageFormat fmt, int nFlags ) override;
+	IMaterial* GetMaterial( MaterialHandle_t h ) const override;
+	int GetNumMaterials( ) const override;
+	ITexture * FindTexture( char const* pTextureName, const char *pTextureGroupName, bool complain = true, int nAdditionalCreationFlags = 0 ) override;
+	bool IsTextureLoaded( char const* pTextureName ) const override;
+	ITexture * CreateProceduralTexture( const char *pTextureName, const char *pTextureGroupName, int w, int h, ImageFormat fmt, int nFlags ) override;
 	void BeginRenderTargetAllocation() override;
 	void EndRenderTargetAllocation() override;
-	ITexture *CreateRenderTargetTexture( int w, int h, RenderTargetSizeMode_t sizeMode, ImageFormat format,
-	    MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED ) override;
-	ITexture *CreateNamedRenderTargetTextureEx( const char *pRTName, int w, int h, RenderTargetSizeMode_t sizeMode,
-	    ImageFormat format, MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED,
-	    unsigned int textureFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
-	    unsigned int renderTargetFlags = 0 ) override;
-	ITexture *CreateNamedRenderTargetTexture( const char *pRTName, int w, int h, RenderTargetSizeMode_t sizeMode,
-	    ImageFormat format, MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED, bool bClampTexCoords = true,
-	    bool bAutoMipMap = false ) override;
-	ITexture *CreateNamedRenderTargetTextureEx2( const char *pRTName, int w, int h, RenderTargetSizeMode_t sizeMode,
-	    ImageFormat format, MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED,
-	    unsigned int textureFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
-	    unsigned int renderTargetFlags = 0 ) override;
-	void BeginLightmapAllocation() override;
-	void EndLightmapAllocation() override;
+	ITexture * CreateRenderTargetTexture( int w, int h, RenderTargetSizeMode_t sizeMode, ImageFormat format, MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED ) override;
+	ITexture * CreateNamedRenderTargetTextureEx( const char *pRTName, int w, int h, RenderTargetSizeMode_t sizeMode, ImageFormat format, MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED, unsigned int textureFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT, unsigned int renderTargetFlags = 0 ) override;
+	ITexture * CreateNamedRenderTargetTexture( const char *pRTName, int w, int h, RenderTargetSizeMode_t sizeMode, ImageFormat format, MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED, bool bClampTexCoords = true, bool bAutoMipMap = false ) override;
+	ITexture * CreateNamedRenderTargetTextureEx2( const char *pRTName, int w, int h, RenderTargetSizeMode_t sizeMode, ImageFormat format, MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED, unsigned int textureFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT, unsigned int renderTargetFlags = 0 ) override;
+	void BeginLightmapAllocation( ) override;
+	void EndLightmapAllocation( ) override;
+	void CleanupLightmaps() override;
 	int AllocateLightmap( int width, int height, int offsetIntoLightmapPage[2], IMaterial *pMaterial ) override;
 	int AllocateWhiteLightmap( IMaterial *pMaterial ) override;
-	void UpdateLightmap( int lightmapPageID, int lightmapSize[2], int offsetIntoLightmapPage[2], float *pFloatImage,
-	    float *pFloatImageBump1, float *pFloatImageBump2, float *pFloatImageBump3 ) override;
-	int GetNumSortIDs() override;
+	void UpdateLightmap( int lightmapPageID, int lightmapSize[2], int offsetIntoLightmapPage[2], float *pFloatImage, float *pFloatImageBump1, float *pFloatImageBump2, float *pFloatImageBump3 ) override;
+	int GetNumSortIDs( ) override;
 	void GetSortInfo( MaterialSystem_SortInfo_t *sortInfoArray ) override;
 	void GetLightmapPageSize( int lightmap, int *width, int *height ) const override;
 	void ResetMaterialLightmapPageInfo() override;
+	bool IsStereoSupported() override;
+	bool IsStereoActiveThisFrame() const override;
+	void NVStereoUpdate() override;
 	void ClearBuffers( bool bClearColor, bool bClearDepth, bool bClearStencil = false ) override;
-	IMatRenderContext *GetRenderContext() override;
-	bool SupportsShadowDepthTextures() override;
-	void BeginUpdateLightmaps() override;
-	void EndUpdateLightmaps() override;
+	void SpinPresent( uint nFrames ) override;
+	IMatRenderContext * GetRenderContext() override;
+	void BeginUpdateLightmaps( void ) override;
+	void EndUpdateLightmaps( void ) override;
 	MaterialLock_t Lock() override;
 	void Unlock( MaterialLock_t ) override;
-	ImageFormat GetShadowDepthTextureFormat() override;
-	bool SupportsFetch4() override;
 	IMatRenderContext *CreateRenderContext( MaterialContextType_t type ) override;
 	IMatRenderContext *SetRenderContext( IMatRenderContext * ) override;
 	bool SupportsCSAAMode( int nNumSamples, int nQualityLevel ) override;
 	void RemoveModeChangeCallBack( ModeChangeCallbackFunc_t func ) override;
-	IMaterial *FindProceduralMaterial( const char *pMaterialName, const char *pTextureGroupName,
-	    KeyValues *pVMTKeyValues ) override;
-	ImageFormat GetNullTextureFormat() override;
+	IMaterial * FindProceduralMaterial( const char *pMaterialName, const char *pTextureGroupName, KeyValues *pVMTKeyValues = NULL ) override;
 	void AddTextureAlias( const char *pAlias, const char *pRealName ) override;
 	void RemoveTextureAlias( const char *pAlias ) override;
 	int AllocateDynamicLightmap( int lightmapSize[2], int *pOutOffsetIntoPage, int frameID ) override;
-	void SetExcludedTextures( const char *pScriptName ) override;
-	void UpdateExcludedTextures() override;
-	bool IsInFrame() const override;
+	void SetExcludedTextures( const char *pScriptName, bool bUsingWeaponModelCache ) override;
+	void UpdateExcludedTextures( void ) override;
+	void ClearForceExcludes( void ) override;
+	bool IsInFrame( ) const override;
 	void CompactMemory() override;
+	void GetGPUMemoryStats( GPUMemoryStats &stats ) override;
 	void ReloadFilesInList( IFileList *pFilesToReload ) override;
+	bool GetTextureInformation( char const *szTextureName, MaterialTextureInfo_t &info ) const override;
+	void FinishRenderTargetAllocation( void ) override;
+	void ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly( void ) override;
 	bool AllowThreading( bool bAllow, int nServiceThread ) override;
-	IMaterial *FindMaterialEx( char const *pMaterialName, const char *pTextureGroupName, int nContext,
-	    bool complain = true, const char *pComplainPrefix = NULL ) override;
-	void SetRenderTargetFrameBufferSizeOverrides( int nWidth, int nHeight ) override;
-	void GetRenderTargetFrameBufferDimensions( int &nWidth, int &nHeight ) override;
-	char *GetDisplayDeviceName() const override;
-	ITexture *CreateTextureFromBits( int w, int h, int mips, ImageFormat fmt, int srcBufferSize, byte *srcBits ) override;
-	void OverrideRenderTargetAllocation( bool rtAlloc ) override;
-	ITextureCompositor *NewTextureCompositor( int w, int h, const char *pCompositeName, int nTeamNum,
-	    uint64 randomSeed, KeyValues *stageDesc, uint32 texCompositeCreateFlags = 0 ) override;
+	bool GetRecommendedVideoConfig( KeyValues *pKeyValues ) override;
+	IClientMaterialSystem* GetClientMaterialSystemInterface() override;
+	bool CanDownloadTextures() const override;
+	int GetNumLightmapPages() const override;
+	void RegisterPaintmapDataManager( IPaintmapDataManager *pDataManager ) override;
+	void BeginUpdatePaintmaps( void ) override;
+	void EndUpdatePaintmaps( void ) override;
+	void UpdatePaintmap( int paintmap, BYTE* pPaintData, int numRects, Rect_t* pRects ) override;
+	ITexture * CreateNamedMultiRenderTargetTexture( const char *pRTName, int w, int h, RenderTargetSizeMode_t sizeMode, ImageFormat format, MaterialRenderTargetDepth_t depth = MATERIAL_RT_DEPTH_SHARED, unsigned int textureFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT, unsigned int renderTargetFlags = 0 ) override;
+	void RefreshFrontBufferNonInteractive() override;
+	uint32 GetFrameTimestamps( ApplicationPerformanceCountersInfo_t &apci, ApplicationInstantCountersInfo_t & aici ) override;
+	void AddEndFramePriorToNextContextFunc( EndFramePriorToNextContextFunc_t func ) override;
+	void RemoveEndFramePriorToNextContextFunc( EndFramePriorToNextContextFunc_t func ) override;
+	ICustomMaterialManager *GetCustomMaterialManager() override;
+	ICompositeTextureGenerator *GetCompositeTextureGenerator() override;
+	ITexture * CreatePanoramaAlphaTexture( const char *pTextureName, const char *pTextureGroupName, int w, int h, int nFlags ) override;
+	bool UpdatePanoramaAlphaTexture( ITexture *pTexture, int xOffset, int yOffset, int width, int height, void *pImageData ) override;
+	void* GetPanormaTexturePtr( ITexture *pTexture ) override;
+	void ResetPanoramaRenderState( ) override;
+	void *GetOSVertexShader( const char* pszName, int nIndex ) override;
+	void *GetOSPixelShader( const char* pszName, int nIndex ) override;
+	void GetShaderApiDynamicState( uint32 **ppRenderStates, SamplerStateCopy_t ** ppSamplerStates, bool *srgbWrite ) override;
+
+	// Ours: no 2019 counterpart, used by our own subsystems.
+	bool IsInStubMode() const;
+	bool InEditorMode() const;
+	void SetAsyncTextureLoadCache( void *hFileCache );
 	void AsyncFindTexture( const char *pFilename, const char *pTextureGroupName,
 	    IAsyncTextureOperationReceiver *pRecipient, void *pExtraArgs, bool bComplain = true,
-	    int nAdditionalCreationFlags = 0 ) override;
-	ITexture *CreateNamedTextureFromBitsEx( const char *pName, const char *pTextureGroupName, int w, int h, int mips,
-	    ImageFormat fmt, int srcBufferSize, byte *srcBits, int nFlags ) override;
-	bool AddTextureCompositorTemplate( const char *pName, KeyValues *pTmplDesc,
-	    int nTexCompositeTemplateFlags = 0 ) override;
-	bool VerifyTextureCompositorTemplates() override;
-	RenderBackend_t GetRenderBackend() const override;
-	void SuspendTextureStreaming() override;
-	void ResumeTextureStreaming() override;
+	    int nAdditionalCreationFlags = 0 );
+
+private:
+	struct State;
+	friend struct ContextAccess;
+	friend void BeginImmediateFrame( float frameTime );
+	friend void ReleaseContextResources();
+	friend void RestoreContextResources();
+	State *m_State;
 };
+
 
 class CMatRenderContext : public IMatRenderContext, public IMatRenderContextDX12GeometryReplay
 {
@@ -188,6 +209,7 @@ public:
 	~CMatRenderContext();
 	MaterialContextType_t GetContextType() const;
 
+	// DX12 extensions (ours; see imatgpu_dx12.h, imatgeometryreplay_dx12.h).
 	const SceneTargets &GetSceneTargets() const override;
 	void SetGeometryReplay( const GeometryReplayDX12 &replay ) override;
 	void SetGeometryReplayObject( uint32 object ) override;
@@ -211,36 +233,40 @@ public:
 
 	int AddRef() override;
 	int Release() override;
+
+	// IMatRenderContext, in 2019's order.
 	void BeginRender() override;
 	void EndRender() override;
 	void Flush( bool flushHardware = false ) override;
 	void BindLocalCubemap( ITexture *pTexture ) override;
 	void SetRenderTarget( ITexture *pTexture ) override;
-	ITexture *GetRenderTarget() override;
-	void GetRenderTargetDimensions( int &width, int &height ) const override;
+	ITexture * GetRenderTarget( void ) override;
+	void GetRenderTargetDimensions( int &width, int &height) const override;
 	void Bind( IMaterial *material, void *proxyData = 0 ) override;
 	void BindLightmapPage( int lightmapPageID ) override;
 	void DepthRange( float zNear, float zFar ) override;
 	void ClearBuffers( bool bClearColor, bool bClearDepth, bool bClearStencil = false ) override;
-	void ReadPixels( int x, int y, int width, int height, unsigned char *data, ImageFormat dstFormat ) override;
-	void SetAmbientLight( float r, float g, float b ) override;
-	void SetLight( int lightNum, const LightDesc_t &desc ) override;
+	void ReadPixels( int x, int y, int width, int height, unsigned char *data, ImageFormat dstFormat, ITexture *pRenderTargetTexture = NULL ) override;
+	void ReadPixelsAsync( int x, int y, int width, int height, unsigned char *data, ImageFormat dstFormat, ITexture *pRenderTargetTexture = NULL, CThreadEvent *pPixelsReadEvent = NULL ) override;
+	void ReadPixelsAsyncGetResult( int x, int y, int width, int height, unsigned char *data, ImageFormat dstFormat, CThreadEvent *pGetResultEvent = NULL ) override;
+	void SetLightingState( const MaterialLightingState_t& state ) override;
+	void SetLights( int nCount, const LightDesc_t *pLights ) override;
 	void SetAmbientLightCube( Vector4D cube[6] ) override;
 	void CopyRenderTargetToTexture( ITexture *pTexture ) override;
 	void SetFrameBufferCopyTexture( ITexture *pTexture, int textureIndex = 0 ) override;
 	ITexture *GetFrameBufferCopyTexture( int textureIndex ) override;
 	void MatrixMode( MaterialMatrixMode_t matrixMode ) override;
-	void PushMatrix() override;
-	void PopMatrix() override;
-	void LoadMatrix( VMatrix const &matrix ) override;
-	void LoadMatrix( matrix3x4_t const &matrix ) override;
-	void MultMatrix( VMatrix const &matrix ) override;
-	void MultMatrix( matrix3x4_t const &matrix ) override;
-	void MultMatrixLocal( VMatrix const &matrix ) override;
-	void MultMatrixLocal( matrix3x4_t const &matrix ) override;
+	void PushMatrix( void ) override;
+	void PopMatrix( void ) override;
+	void LoadMatrix( VMatrix const& matrix ) override;
+	void LoadMatrix( matrix3x4_t const& matrix ) override;
+	void MultMatrix( VMatrix const& matrix ) override;
+	void MultMatrix( matrix3x4_t const& matrix ) override;
+	void MultMatrixLocal( VMatrix const& matrix ) override;
+	void MultMatrixLocal( matrix3x4_t const& matrix ) override;
 	void GetMatrix( MaterialMatrixMode_t matrixMode, VMatrix *matrix ) override;
 	void GetMatrix( MaterialMatrixMode_t matrixMode, matrix3x4_t *matrix ) override;
-	void LoadIdentity() override;
+	void LoadIdentity( void ) override;
 	void Ortho( double left, double top, double right, double bottom, double zNear, double zFar ) override;
 	void PerspectiveX( double fovx, double aspect, double zNear, double zFar ) override;
 	void PickMatrix( int x, int y, int width, int height ) override;
@@ -248,145 +274,136 @@ public:
 	void Translate( float x, float y, float z ) override;
 	void Scale( float x, float y, float z ) override;
 	void Viewport( int x, int y, int width, int height ) override;
-	void GetViewport( int &x, int &y, int &width, int &height ) const override;
+	void GetViewport( int& x, int& y, int& width, int& height ) const override;
 	void CullMode( MaterialCullMode_t cullMode ) override;
+	void FlipCullMode( void ) override;
+	void BeginGeneratingCSMs() override;
+	void EndGeneratingCSMs() override;
+	void PerpareForCascadeDraw( int cascade, float fShadowSlopeScaleDepthBias, float fShadowDepthBias ) override;
 	void SetHeightClipMode( MaterialHeightClipMode_t nHeightClipMode ) override;
 	void SetHeightClipZ( float z ) override;
 	void FogMode( MaterialFogMode_t fogMode ) override;
 	void FogStart( float fStart ) override;
 	void FogEnd( float fEnd ) override;
 	void SetFogZ( float fogZ ) override;
-	MaterialFogMode_t GetFogMode() override;
+	MaterialFogMode_t GetFogMode( void ) override;
 	void FogColor3f( float r, float g, float b ) override;
-	void FogColor3fv( float const *rgb ) override;
+	void FogColor3fv( float const* rgb ) override;
 	void FogColor3ub( unsigned char r, unsigned char g, unsigned char b ) override;
-	void FogColor3ubv( unsigned char const *rgb ) override;
+	void FogColor3ubv( unsigned char const* rgb ) override;
 	void GetFogColor( unsigned char *rgb ) override;
 	void SetNumBoneWeights( int numBones ) override;
-	IMesh *CreateStaticMesh( VertexFormat_t fmt, const char *pTextureBudgetGroup,
-	    IMaterial *pMaterial = NULL ) override;
-	void DestroyStaticMesh( IMesh *mesh ) override;
-	IMesh *GetDynamicMesh( bool buffered = true, IMesh *pVertexOverride = 0, IMesh *pIndexOverride = 0,
-	    IMaterial *pAutoBind = 0 ) override;
-	IVertexBuffer *CreateStaticVertexBuffer( VertexFormat_t fmt, int nVertexCount,
-	    const char *pTextureBudgetGroup ) override;
-	IIndexBuffer *CreateStaticIndexBuffer( MaterialIndexFormat_t fmt, int nIndexCount,
-	    const char *pTextureBudgetGroup ) override;
+	IMesh* CreateStaticMesh( VertexFormat_t fmt, const char *pTextureBudgetGroup, IMaterial * pMaterial = NULL, VertexStreamSpec_t *pStreamSpec = NULL ) override;
+	void DestroyStaticMesh( IMesh* mesh ) override;
+	IMesh* GetDynamicMesh( bool buffered = true, IMesh* pVertexOverride = 0, IMesh* pIndexOverride = 0, IMaterial *pAutoBind = 0 ) override;
+	IVertexBuffer *CreateStaticVertexBuffer( VertexFormat_t fmt, int nVertexCount, const char *pTextureBudgetGroup ) override;
+	IIndexBuffer *CreateStaticIndexBuffer( MaterialIndexFormat_t fmt, int nIndexCount, const char *pTextureBudgetGroup ) override;
 	void DestroyVertexBuffer( IVertexBuffer * ) override;
 	void DestroyIndexBuffer( IIndexBuffer * ) override;
 	IVertexBuffer *GetDynamicVertexBuffer( int streamID, VertexFormat_t vertexFormat, bool bBuffered = true ) override;
-	IIndexBuffer *GetDynamicIndexBuffer( MaterialIndexFormat_t fmt, bool bBuffered = true ) override;
-	void BindVertexBuffer( int streamID, IVertexBuffer *pVertexBuffer, int nOffsetInBytes, int nFirstVertex,
-	    int nVertexCount, VertexFormat_t fmt, int nRepetitions = 1 ) override;
+	IIndexBuffer *GetDynamicIndexBuffer() override;
+	void BindVertexBuffer( int streamID, IVertexBuffer *pVertexBuffer, int nOffsetInBytes, int nFirstVertex, int nVertexCount, VertexFormat_t fmt, int nRepetitions = 1 ) override;
 	void BindIndexBuffer( IIndexBuffer *pIndexBuffer, int nOffsetInBytes ) override;
 	void Draw( MaterialPrimitiveType_t primitiveType, int firstIndex, int numIndices ) override;
 	int SelectionMode( bool selectionMode ) override;
-	void SelectionBuffer( unsigned int *pBuffer, int size ) override;
-	void ClearSelectionNames() override;
+	void SelectionBuffer( unsigned int* pBuffer, int size ) override;
+	void ClearSelectionNames( ) override;
 	void LoadSelectionName( int name ) override;
 	void PushSelectionName( int name ) override;
 	void PopSelectionName() override;
 	void ClearColor3ub( unsigned char r, unsigned char g, unsigned char b ) override;
 	void ClearColor4ub( unsigned char r, unsigned char g, unsigned char b, unsigned char a ) override;
-	void OverrideDepthEnable( bool bEnable, bool bDepthEnable ) override;
-	void DrawScreenSpaceQuad( IMaterial *pMaterial ) override;
+	void OverrideDepthEnable( bool bEnable, bool bDepthWriteEnable, bool bDepthTestEnable = true ) override;
+	void DrawScreenSpaceQuad( IMaterial* pMaterial ) override;
 	void SyncToken( const char *pToken ) override;
-	float ComputePixelWidthOfSphere( const Vector &origin, float flRadius ) override;
-	OcclusionQueryObjectHandle_t CreateOcclusionQueryObject() override;
+	float ComputePixelWidthOfSphere( const Vector& origin, float flRadius ) override;
+	OcclusionQueryObjectHandle_t CreateOcclusionQueryObject( void ) override;
 	void DestroyOcclusionQueryObject( OcclusionQueryObjectHandle_t ) override;
 	void BeginOcclusionQueryDrawing( OcclusionQueryObjectHandle_t ) override;
 	void EndOcclusionQueryDrawing( OcclusionQueryObjectHandle_t ) override;
 	int OcclusionQuery_GetNumPixelsRendered( OcclusionQueryObjectHandle_t ) override;
 	void SetFlashlightMode( bool bEnable ) override;
 	void SetFlashlightState( const FlashlightState_t &state, const VMatrix &worldToTexture ) override;
-	MaterialHeightClipMode_t GetHeightClipMode() override;
-	float ComputePixelDiameterOfSphere( const Vector &vecAbsOrigin, float flRadius ) override;
+	bool IsCascadedShadowMapping() const override;
+	void SetCascadedShadowMapping( bool bEnable ) override;
+	void SetCascadedShadowMappingState( const CascadedShadowMappingState_t &state, ITexture *pDepthTextureAtlas ) override;
+	MaterialHeightClipMode_t GetHeightClipMode( ) override;
+	float ComputePixelDiameterOfSphere( const Vector& vecAbsOrigin, float flRadius ) override;
 	void EnableUserClipTransformOverride( bool bEnable ) override;
 	void UserClipTransform( const VMatrix &worldToView ) override;
 	bool GetFlashlightMode() const override;
+	bool IsCullingEnabledForSinglePassFlashlight() const override;
+	void EnableCullingForSinglePassFlashlight( bool bEnable ) override;
 	void ResetOcclusionQueryObject( OcclusionQueryObjectHandle_t ) override;
 	IMorph *CreateMorph( MorphFormat_t format, const char *pDebugName ) override;
 	void DestroyMorph( IMorph *pMorph ) override;
 	void BindMorph( IMorph *pMorph ) override;
-	void SetFlexWeights( int nFirstWeight, int nCount, const MorphWeight_t *pWeights ) override;
-	void ReadPixelsAndStretch( Rect_t *pSrcRect, Rect_t *pDstRect, unsigned char *pBuffer, ImageFormat dstFormat,
-	    int nDstStride ) override;
+	void SetFlexWeights( int nFirstWeight, int nCount, const MorphWeight_t* pWeights ) override;
+	void * LockRenderData( int nSizeInBytes ) override;
+	void UnlockRenderData( void *pData ) override;
+	void AddRefRenderData() override;
+	void ReleaseRenderData() override;
+	bool IsRenderData( const void *pData ) const override;
+	void ReadPixelsAndStretch( Rect_t *pSrcRect, Rect_t *pDstRect, unsigned char *pBuffer, ImageFormat dstFormat, int nDstStride ) override;
 	void GetWindowSize( int &width, int &height ) const override;
-	void DrawScreenSpaceRectangle( IMaterial *pMaterial, int destx, int desty, int width, int height,
-	    float src_texture_x0, float src_texture_y0, float src_texture_x1, float src_texture_y1, int src_texture_width,
-	    int src_texture_height, void *pClientRenderable = NULL, int nXDice = 1, int nYDice = 1 ) override;
-	void LoadBoneMatrix( int boneIndex, const matrix3x4_t &matrix ) override;
-	void PushRenderTargetAndViewport() override;
+	void DrawScreenSpaceRectangle( IMaterial *pMaterial, int destx, int desty, int width, int height, float src_texture_x0, float src_texture_y0, float src_texture_x1, float src_texture_y1, int src_texture_width, int src_texture_height, void *pClientRenderable = NULL, int nXDice = 1, int nYDice = 1 ) override;
+	void LoadBoneMatrix( int boneIndex, const matrix3x4_t& matrix ) override;
+	void PushRenderTargetAndViewport( ) override;
 	void PushRenderTargetAndViewport( ITexture *pTexture ) override;
 	void PushRenderTargetAndViewport( ITexture *pTexture, int nViewX, int nViewY, int nViewW, int nViewH ) override;
-	void PushRenderTargetAndViewport( ITexture *pTexture, ITexture *pDepthTexture, int nViewX, int nViewY, int nViewW,
-	    int nViewH ) override;
-	void PopRenderTargetAndViewport() override;
+	void PushRenderTargetAndViewport( ITexture *pTexture, ITexture *pDepthTexture, int nViewX, int nViewY, int nViewW, int nViewH ) override;
+	void PopRenderTargetAndViewport( void ) override;
 	void BindLightmapTexture( ITexture *pLightmapTexture ) override;
-	void CopyRenderTargetToTextureEx( ITexture *pTexture, int nRenderTargetID, Rect_t *pSrcRect,
-	    Rect_t *pDstRect = NULL ) override;
-	void CopyTextureToRenderTargetEx( int nRenderTargetID, ITexture *pTexture, Rect_t *pSrcRect,
-	    Rect_t *pDstRect = NULL ) override;
-	void PerspectiveOffCenterX( double fovx, double aspect, double zNear, double zFar, double bottom, double top,
-	    double left, double right ) override;
-	void SetFloatRenderingParameter( int parm_number, float value ) override;
-	void SetIntRenderingParameter( int parm_number, int value ) override;
-	void SetVectorRenderingParameter( int parm_number, Vector const &value ) override;
-	void SetStencilEnable( bool onoff ) override;
-	void SetStencilFailOperation( StencilOperation_t op ) override;
-	void SetStencilZFailOperation( StencilOperation_t op ) override;
-	void SetStencilPassOperation( StencilOperation_t op ) override;
-	void SetStencilCompareFunction( StencilComparisonFunction_t cmpfn ) override;
-	void SetStencilReferenceValue( int ref ) override;
-	void SetStencilTestMask( uint32 msk ) override;
-	void SetStencilWriteMask( uint32 msk ) override;
-	void ClearStencilBufferRectangle( int xmin, int ymin, int xmax, int ymax, int value ) override;
+	void CopyRenderTargetToTextureEx( ITexture *pTexture, int nRenderTargetID, Rect_t *pSrcRect, Rect_t *pDstRect = NULL ) override;
+	void CopyTextureToRenderTargetEx( int nRenderTargetID, ITexture *pTexture, Rect_t *pSrcRect, Rect_t *pDstRect = NULL ) override;
+	void PerspectiveOffCenterX( double fovx, double aspect, double zNear, double zFar, double bottom, double top, double left, double right ) override;
+	void SetFloatRenderingParameter(int parm_number, float value) override;
+	void SetIntRenderingParameter(int parm_number, int value) override;
+	void SetVectorRenderingParameter(int parm_number, Vector const &value) override;
+	void SetStencilState( const ShaderStencilState_t &state ) override;
+	void ClearStencilBufferRectangle(int xmin, int ymin, int xmax, int ymax,int value) override;
 	void SetRenderTargetEx( int nRenderTargetID, ITexture *pTexture ) override;
 	void PushCustomClipPlane( const float *pPlane ) override;
-	void PopCustomClipPlane() override;
+	void PopCustomClipPlane( void ) override;
 	void GetMaxToRender( IMesh *pMesh, bool bMaxUntilFlush, int *pMaxVerts, int *pMaxIndices ) override;
 	int GetMaxVerticesToRender( IMaterial *pMaterial ) override;
-	int GetMaxIndicesToRender() override;
+	int GetMaxIndicesToRender( ) override;
 	void DisableAllLocalLights() override;
-	int CompareMaterialCombos( IMaterial *pMaterial1, IMaterial *pMaterial2, int lightMapID1,
-	    int lightMapID2 ) override;
+	int CompareMaterialCombos( IMaterial *pMaterial1, IMaterial *pMaterial2, int lightMapID1, int lightMapID2 ) override;
 	IMesh *GetFlexMesh() override;
-	void SetFlashlightStateEx( const FlashlightState_t &state, const VMatrix &worldToTexture,
-	    ITexture *pFlashlightDepthTexture ) override;
-	ITexture *GetLocalCubemap() override;
+	void SetFlashlightStateEx( const FlashlightState_t &state, const VMatrix &worldToTexture, ITexture *pFlashlightDepthTexture ) override;
+	ITexture *GetLocalCubemap( ) override;
 	void ClearBuffersObeyStencil( bool bClearColor, bool bClearDepth ) override;
 	bool EnableClipping( bool bEnable ) override;
 	void GetFogDistances( float *fStart, float *fEnd, float *fFogZ ) override;
 	void BeginPIXEvent( unsigned long color, const char *szName ) override;
 	void EndPIXEvent() override;
 	void SetPIXMarker( unsigned long color, const char *szName ) override;
-	void BeginBatch( IMesh *pIndices ) override;
-	void BindBatch( IMesh *pVertices, IMaterial *pAutoBind = NULL ) override;
-	void DrawBatch( int firstIndex, int numIndices ) override;
+	void BeginBatch( IMesh* pIndices ) override;
+	void BindBatch( IMesh* pVertices, IMaterial *pAutoBind = NULL ) override;
+	void DrawBatch( MaterialPrimitiveType_t primType, int firstIndex, int numIndices ) override;
 	void EndBatch() override;
 	ICallQueue *GetCallQueue() override;
 	void GetWorldSpaceCameraPosition( Vector *pCameraPos ) override;
 	void GetWorldSpaceCameraVectors( Vector *pVecForward, Vector *pVecRight, Vector *pVecUp ) override;
-	void ResetToneMappingScale( float monoscale ) override;
-	void SetGoalToneMappingScale( float monoscale ) override;
-	void TurnOnToneMapping() override;
 	void SetToneMappingScaleLinear( const Vector &scale ) override;
-	Vector GetToneMappingScaleLinear() override;
+	Vector GetToneMappingScaleLinear( void ) override;
 	void SetShadowDepthBiasFactors( float fSlopeScaleDepthBias, float fDepthBias ) override;
-	void PerformFullScreenStencilOperation() override;
+	void PerformFullScreenStencilOperation( void ) override;
 	void SetLightingOrigin( Vector vLightingOrigin ) override;
-	void SetScissorRect( const int nLeft, const int nTop, const int nRight, const int nBottom,
-	    const bool bEnableScissor ) override;
+	void PushScissorRect( const int nLeft, const int nTop, const int nRight, const int nBottom ) override;
+	void PopScissorRect() override;
+	void ForceCommitScissorRect() override;
 	void BeginMorphAccumulation() override;
 	void EndMorphAccumulation() override;
-	void AccumulateMorph( IMorph *pMorph, int nMorphCount, const MorphWeight_t *pWeights ) override;
+	void AccumulateMorph( IMorph* pMorph, int nMorphCount, const MorphWeight_t* pWeights ) override;
 	void PushDeformation( DeformationBase_t const *Deformation ) override;
-	void PopDeformation() override;
+	void PopDeformation( ) override;
 	int GetNumActiveDeformations() const override;
 	bool GetMorphAccumulatorTexCoord( Vector2D *pTexCoord, IMorph *pMorph, int nVertex ) override;
-	IMesh *GetDynamicMeshEx( VertexFormat_t vertexFormat, bool bBuffered = true, IMesh *pVertexOverride = 0,
-	    IMesh *pIndexOverride = 0, IMaterial *pAutoBind = 0 ) override;
+	IMesh* GetDynamicMeshEx( VertexFormat_t vertexFormat, bool bBuffered = true, IMesh* pVertexOverride = 0, IMesh* pIndexOverride = 0, IMaterial *pAutoBind = 0 ) override;
 	void FogMaxDensity( float flMaxDensity ) override;
+	void AntiAliasingHint( int nHint ) override;
 	IMaterial *GetCurrentMaterial() override;
 	int GetCurrentNumBones() const override;
 	void *GetCurrentProxy() override;
@@ -397,29 +414,65 @@ public:
 	void LoadLookup( ColorCorrectionHandle_t handle, const char *pLookupName ) override;
 	void UnlockLookup( ColorCorrectionHandle_t handle ) override;
 	void SetLookupWeight( ColorCorrectionHandle_t handle, float flWeight ) override;
-	void ResetLookupWeights() override;
+	void ResetLookupWeights( ) override;
 	void SetResetable( ColorCorrectionHandle_t handle, bool bResetable ) override;
 	void SetFullScreenDepthTextureValidityFlag( bool bIsValid ) override;
-	void SetNonInteractivePacifierTexture( ITexture *pTexture, float flNormalizedX, float flNormalizedY,
-	    float flNormalizedSize ) override;
+	void SetNonInteractiveLogoTexture( ITexture *pTexture, float flNormalizedX, float flNormalizedY, float flNormalizedW, float flNormalizedH ) override;
+	void SetNonInteractivePacifierTexture( ITexture *pTexture, float flNormalizedX, float flNormalizedY, float flNormalizedSize ) override;
 	void SetNonInteractiveTempFullscreenBuffer( ITexture *pTexture, MaterialNonInteractiveMode_t mode ) override;
 	void EnableNonInteractiveMode( MaterialNonInteractiveMode_t mode ) override;
 	void RefreshFrontBufferNonInteractive() override;
-	void *LockRenderData( int nSizeInBytes ) override;
-	void UnlockRenderData( void *pData ) override;
-	void AddRefRenderData() override;
-	void ReleaseRenderData() override;
-	bool IsRenderData( const void *pData ) const override;
-	void PrintfVA( char *fmt, va_list vargs ) override;
-	void Printf( PRINTF_FORMAT_STRING const char *fmt, ... ) override;
-	float Knob( char *knobname, float *setvalue = NULL ) override;
-	void OverrideAlphaWriteEnable( bool bEnable, bool bAlphaWriteEnable ) override;
+	void FlipCulling( bool bFlipCulling ) override;
+	void SetTextureRenderingParameter(int parm_number, ITexture *pTexture) override;
+	void EnableSinglePassFlashlightMode( bool bEnable ) override;
+	bool SinglePassFlashlightModeEnabled() const override;
+	void DrawInstances( int nInstanceCount, const MeshInstanceData_t *pInstance ) override;
+	void OverrideAlphaWriteEnable( bool bOverrideEnable, bool bAlphaWriteEnable ) override;
 	void OverrideColorWriteEnable( bool bOverrideEnable, bool bColorWriteEnable ) override;
 	void ClearBuffersObeyStencilEx( bool bClearColor, bool bClearAlpha, bool bClearDepth ) override;
-	void AsyncCreateTextureFromRenderTarget( ITexture *pSrcRt, const char *pDstName, ImageFormat dstFmt, bool bGenMips,
-	    int nAdditionalCreationFlags, IAsyncTextureOperationReceiver *pRecipient, void *pExtraArgs ) override;
-	void FogRadial( bool bRadial ) override;
-	bool GetFogRadial() override;
+	int GetSubDBufferWidth() override;
+	float* LockSubDBuffer( int nNumRows ) override;
+	void UnlockSubDBuffer() override;
+	void UpdateGameTime( float flTime ) override;
+	void PrintfVA( char *fmt, va_list vargs ) override;
+	void Printf( char *fmt, ... ) override;
+	float Knob( char *knobname, float *setvalue = NULL ) override;
+	void SetScaleformSlotViewport( int slot, int x, int y, int w, int h ) override;
+	void RenderScaleformSlot( int slot ) override;
+	void ForkRenderScaleformSlot( int slot ) override;
+	void JoinRenderScaleformSlot( int slot ) override;
+	void SetScaleformCursorViewport( int x, int y, int w, int h ) override;
+	void RenderScaleformCursor() override;
+	void AdvanceAndRenderScaleformSlot( int slot ) override;
+	void AdvanceAndRenderScaleformCursor() override;
+	void PanoramaRunFrame(int nSlot) override;
+	void PanoramaRenderFrame(int nSlot) override;
+	void SetRenderingPaint( bool bEnable ) override;
+	ColorCorrectionHandle_t FindLookup( const char *pName ) override;
+	void SetClientRenderStateBufferState( ClientRenderStateBuffer_t eBuffer, void const *pvBufferBase, int numBufferBytes ) override;
+	void DrawScreenSpaceRectangle( IMaterial *pMaterial, float flDestX, float flDestY, float flW, float flH, float flU0, float flV0, float flU1, float flV1, void *pClientRenderable = NULL ) override;
+
+	// Ours: 2019 replaced these with SetLightingState/SetLights, SetStencilState and PushScissorRect; the
+	// queued mirror records them at their ordered position. The shader API keeps calling them.
+	void SetAmbientLight( float r, float g, float b );
+	void SetLight( int nLightNum, const LightDesc_t &desc );
+	void SetStencilEnable( bool onoff );
+	void SetStencilFailOperation( StencilOperation_t op );
+	void SetStencilZFailOperation( StencilOperation_t op );
+	void SetStencilPassOperation( StencilOperation_t op );
+	void SetStencilCompareFunction( StencilComparisonFunction_t cmpfn );
+	void SetStencilReferenceValue( int nRef );
+	void SetStencilTestMask( uint32 nMask );
+	void SetStencilWriteMask( uint32 nMask );
+	void SetScissorRect( const int nLeft, const int nTop, const int nRight, const int nBottom,
+	    const bool bEnableScissor );
+	void ResetToneMappingScale( float flScale );
+	void SetGoalToneMappingScale( float flGoal );
+	void TurnOnToneMapping();
+	void FogRadial( bool bRadial );
+	void AsyncCreateTextureFromRenderTarget( ITexture *pSrcRt, const char *pDstName, ImageFormat dstFmt,
+	    bool bGenMips, int nAdditionalCreationFlags, IAsyncTextureOperationReceiver *pRecipient,
+	    void *pExtraArgs );
 
 private:
 	struct State;

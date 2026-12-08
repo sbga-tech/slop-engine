@@ -9,6 +9,21 @@
 
 namespace materialsystem_mod
 {
+// ContextState is copied by value, and 2019's tier1 has no copyable fixed-growable vector.
+template <typename T, size_t MAX_SIZE>
+class CCopyableFixedGrowableVector : public CUtlVector<T, CUtlMemoryFixedGrowable<T, MAX_SIZE>>
+{
+	typedef CUtlVector<T, CUtlMemoryFixedGrowable<T, MAX_SIZE>> BaseClass;
+
+public:
+	explicit CCopyableFixedGrowableVector( int growSize = 0 ) : BaseClass( growSize, MAX_SIZE ) {}
+
+	CCopyableFixedGrowableVector( const CCopyableFixedGrowableVector &other )
+	{
+		this->CopyArray( other.Base(), other.Count() );
+	}
+};
+
 inline constexpr int kContextTargets = 8;
 inline constexpr int kContextFrameCopies = 2;
 inline constexpr int kContextLocalLights = 4;
@@ -50,12 +65,12 @@ struct ContextState
 	void UpdateViewProjection();
 
 	ContextTargets m_Targets;
-	CCopyableUtlVectorFixedGrowable<ContextTargets, 8> m_TargetStack;
+	CCopyableFixedGrowableVector<ContextTargets, 8> m_TargetStack;
 	float m_MinDepth = 0.0f, m_MaxDepth = 1.0f;
 	RenderPassStateDX12 m_Pass;
 
 	VMatrix m_Matrices[kContextMatrices];
-	CCopyableUtlVectorFixedGrowable<VMatrix, 4> m_MatrixStacks[kContextMatrices];
+	CCopyableFixedGrowableVector<VMatrix, 4> m_MatrixStacks[kContextMatrices];
 	MaterialMatrixMode_t m_MatrixMode = MATERIAL_MODEL;
 	uint64 m_DirtyMatrices = 0, m_UsedMatrices = 0, m_BoneMatrices = 0;
 	VMatrix m_ViewProjection;
@@ -89,7 +104,7 @@ struct ContextState
 	float m_ClipHeight = 0.0f;
 	bool m_Clipping = true, m_ClipTransformOverride = false;
 	VMatrix m_ClipTransform;
-	CCopyableUtlVectorFixedGrowable<Vector4D, 8> m_ClipPlanes;
+	CCopyableFixedGrowableVector<Vector4D, 8> m_ClipPlanes;
 	ContextStencil m_Stencil;
 	ContextOverride m_OverrideDepth, m_OverrideColor, m_OverrideAlpha;
 	Rect_t m_Scissor{}; // x/y/width/height, not right/bottom.
