@@ -2028,7 +2028,7 @@ class CThinkContextsSaveDataOps : public CDefSaveRestoreOps
 			pSave->WriteBool( &bHasFunc, 1 );
 			if ( bHasFunc )
 			{
-				pSave->WriteFunction( pOwner->GetDataDescMap(), "m_pfnThink", ppV, 1 );
+				pSave->WriteFunction( pOwner->GetDataDescMap(), "m_pfnThink", (inputfunc_t const *)ppV, 1 );
 			}
 		}
 		pSave->EndBlock();
@@ -2056,7 +2056,7 @@ class CThinkContextsSaveDataOps : public CDefSaveRestoreOps
 			{
 				SaveRestoreRecordHeader_t header;
 				pRestore->ReadHeader( &header );
-				pRestore->ReadFunction( pOwner->GetDataDescMap(), ppV, 1, header.size );
+				pRestore->ReadFunction( pOwner->GetDataDescMap(), (inputfunc_t *)ppV, 1, header.size );
 			}
 			else
 			{
@@ -2880,8 +2880,7 @@ void CBaseEntity::VPhysicsUpdatePusher( IPhysicsObject *pPhysics )
 	// physics updated the shadow, so check to see if I got blocked
 	// NOTE: SOLID_BSP cannont compute consistent collisions wrt vphysics, so 
 	// don't allow vphysics to block.  Assume game physics has handled it.
-	// physics2 shadow controllers cannot be blocked, don't bother checking
-	if ( GetSolid() != SOLID_BSP && !pPhysics->GetPhysics2Actor() && pPhysics->GetShadowPosition( &origin, &angles ) )
+	if ( GetSolid() != SOLID_BSP && pPhysics->GetShadowPosition( &origin, &angles ) )
 	{
 		CUtlVector<CBaseEntity *> list;
 		GetAllInHierarchy( this, list );
@@ -4200,7 +4199,7 @@ CSkyCamera *CBaseEntity::GetEntitySkybox()
 	CSkyCamera *pCur = GetSkyCameraList();
 	while ( pCur )
 	{
-		if ( engine->CheckAreasConnected( area, pCur->m_skyboxData.area ) )
+		if ( engine->CheckAreasConnected( NULL, area, pCur->m_skyboxData.area ) )
 			return pCur;
 
 		pCur = pCur->m_pNext;

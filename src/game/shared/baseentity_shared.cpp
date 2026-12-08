@@ -1419,7 +1419,7 @@ IPhysicsObject *CBaseEntity::VPhysicsInitShadow( bool allowPhysicsMovement, bool
 	}
 	else
 	{
-		pPhysicsObject = PhysModelCreate( this, GetModelIndex(), origin, angles, pSolid, PHYSICS2_IS_ACTOR_KINEMATIC );
+		pPhysicsObject = PhysModelCreate( this, GetModelIndex(), origin, angles, pSolid );
 	}
 	if ( !pPhysicsObject )
 		return NULL;
@@ -2519,103 +2519,29 @@ void CBaseEntity::SetCollisionGroup( int collisionGroup )
 }
 
 
-void CBaseEntity::CollisionRulesChanged( bool bForce )
+void CBaseEntity::CollisionRulesChanged()
 {
 	// ivp maintains state based on recent return values from the collision filter, so anything
 	// that can change the state that a collision filter will return (like m_Solid) needs to call RecheckCollisionFilter.
 	if ( VPhysicsGetObject() )
 	{
-		IPhysics2Actor *pActor = VPhysicsGetObject()->GetPhysics2Actor();
-		if ( pActor )
+		extern bool PhysIsInCallback();
+		if ( PhysIsInCallback() )
 		{
-			if ( CollisionProp()->GetAutoCollisionGroup() )
-			{
-				// physics2 doesn't call CCollisionEvent::ShouldCollide, so implement rules here by assigning a collision group
-				Physics2CollisionGroup_t nGroup = PHYSICS2_COLLISION_GROUP_WORLD;
-				if ( GetSolid() == SOLID_NONE || (GetSolidFlags() & FSOLID_NOT_SOLID) )
-				{
-					nGroup = PHYSICS2_COLLISION_GROUP_NONSOLID;
-				}
-				pActor->SetCollisionGroup( nGroup );
-			}
+			Warning("Changing collision rules within a callback is likely to cause crashes!\n");
+			Assert(0);
 		}
-		else
+		IPhysicsObject *pList[VPHYSICS_MAX_OBJECT_LIST_COUNT];
+		int count = VPhysicsGetObjectList( pList, ARRAYSIZE(pList) );
+		for ( int i = 0; i < count; i++ )
 		{
-			extern bool PhysIsInCallback();
-			if ( PhysIsInCallback() )
+			if ( pList[i] != NULL ) //this really shouldn't happen, but it does >_<
 			{
-				Warning("Changing collision rules within a callback is likely to cause crashes!\n");
-				Assert(0);
-			}
-			IPhysicsObject *pList[VPHYSICS_MAX_OBJECT_LIST_COUNT];
-			int count = VPhysicsGetObjectList( pList, ARRAYSIZE(pList) );
-#ifdef CLIENT_DLL
-			PhysicsCollisionRulesCache_t ccrc;
-			GetPhysicsCollisionRulesCache( ccrc );
-#endif			
-			for ( int i = 0; i < count; i++ )
-			{
-				if ( pList[i] != NULL ) //this really shouldn't happen, but it does >_<
-				{
-				#ifdef CLIENT_DLL
-					if ( g_pThreadedPreSimulation )
-					{
-						g_pThreadedPreSimulation->QueueCall( pList[i], &IPhysicsObject::SetCollisionRulesCache, ccrc, bForce );
-					}												   
-					else
-					if ( PhysicsIsQueued() )
-					{
-						// we have to queue this because the physics step is in-flight already
-						// ideally, we want to queue it in g_pThreadedPostSimulation queue, but we don't have it yet
-						// and it doesn't seem to be a big enough performance hit to add it
-						g_SimulationQueue.QueueCall( pList[i], &IPhysicsObject::SetCollisionRulesCache, ccrc, bForce );
-					}
-					else
-					{
-						pList[i]->SetCollisionRulesCache( ccrc, bForce ); // this is executed synchrously
-					}
-				#else
-					pList[i]->RecheckCollisionFilter();
-				#endif
-				}
+				pList[i]->RecheckCollisionFilter();
 			}
 		}
 	}
 }
-
-void CBaseEntity::GetPhysicsCollisionRulesCache( PhysicsCollisionRulesCache_t &ccrc )
-{
-	int nMoveType = GetMoveType();
-	ccrc.m_nModelIndex = GetModelIndex();
-	ccrc.m_nPhysicsSolidMaskForEntity  = PhysicsSolidMaskForEntity();
-	Assert( ccrc.m_nPhysicsSolidMaskForEntity );
-	ccrc.m_nCollisionGroup = GetCollisionGroup();
-
-	bool bAIMove = ( nMoveType == MOVETYPE_PUSH ) ? true : false;
-	if ( GetMoveParent() )
-	{
-		// if the object & its parent are both MOVETYPE_VPHYSICS, then this must be a special case
-		// like a prop_ragdoll_attached
-		if ( !( nMoveType == MOVETYPE_VPHYSICS && GetRootMoveParent()->GetMoveType() == MOVETYPE_VPHYSICS ) )
-		{
-			bAIMove = true;
-		}
-	}
-	// Anything with custom movement and a shadow controller is assumed to do its own world/AI collisions
-	if ( !bAIMove && VPhysicsGetObject() )
-	{
-		IPhysicsShadowController *pShadow = VPhysicsGetObject()->GetShadowController();
-		if ( pShadow )
-		{
-			if ( (nMoveType == MOVETYPE_CUSTOM ) || (nMoveType == MOVETYPE_VPHYSICS && !pShadow->AllowsTranslation() && !pShadow->AllowsRotation()) )
-			{
-				bAIMove = true;
-			}
-		}
-	}
-	ccrc.m_aiMoveTrue = bAIMove;
-}
-
 
 int CBaseEntity::GetWaterType() const
 {

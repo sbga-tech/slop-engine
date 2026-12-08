@@ -1,4 +1,4 @@
-//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright c 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: 
 //
@@ -951,15 +951,6 @@ void CCollisionProperty::ComputeVPhysicsSurroundingBox( Vector * pVecWorldMins, 
 	IPhysicsObject *pPhysicsObject = GetOuter()->VPhysicsGetObject();
 	if ( pPhysicsObject )
 	{
-		if( IPhysics2Actor * pActor = pPhysicsObject->GetPhysics2Actor() )
-		{
-			Physics2::Bbox_t bbox;
-			pActor->GetWorldBbox( bbox );
-			*pVecWorldMins = bbox.mins.AsVector3D();
-			*pVecWorldMaxs = bbox.maxs.AsVector3D();
-			bSetBounds = true;
-		}
-		else
 		if ( pPhysicsObject->GetCollide() )
 		{
 			physcollision->CollideGetAABB( pVecWorldMins, pVecWorldMaxs, 
@@ -1446,43 +1437,6 @@ void CCollisionProperty::MarkPartitionHandleDirty()
 	}
 }
 
-
-const IPhysics2Actor * CCollisionProperty::GetPhysics2Actor( uint nActor )const
-{	
-	if( nActor != 0 )
-	{
-		return NULL;
-	}
-
-	if( IPhysicsObject *pPhysicsObject = m_pOuter->VPhysicsGetObject() )
-	{
-		return pPhysicsObject->GetPhysics2Actor();
-	}
-	else
-		return NULL;
-}
-
-uint CCollisionProperty::GetPhysics2ActorCount()const
-{
-	if( IPhysicsObject *pPhysicsObject = m_pOuter->VPhysicsGetObject() )
-	{
-		return pPhysicsObject->GetPhysics2Actor() ? 1 : 0;
-	}
-	else
-		return NULL;
-}
-
-float CCollisionProperty::GetBoundingRadius() const 
-{
-	if( IPhysicsObject *pPhysicsObject = m_pOuter->VPhysicsGetObject() )
-	{
-		if( IPhysics2Actor *pActor = pPhysicsObject->GetPhysics2Actor() )
-		{
-			return pActor->GetBoundingRadius();
-		}
-	}
-	return 0.0f;
-}
 
 //-----------------------------------------------------------------------------
 // Updates the spatial partition

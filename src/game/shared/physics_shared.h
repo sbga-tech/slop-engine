@@ -1,4 +1,4 @@
-//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright c 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -120,8 +120,7 @@ inline unsigned short PhysClearGameFlags( IPhysicsObject *pPhys, unsigned short 
 
 
 // Create a vphysics object based on a model
-IPhysicsObject *PhysModelCreate( CBaseEntity *pEntity, int modelIndex, const Vector &origin, const QAngle &angles, solid_t *pSolid = NULL, uint nPhysics2ActorFlags = 0 );
-IPhysics2Actor * Physics2ModelCreate( CBaseEntity *pEntity, int modelIndex, const Vector &origin, const QAngle &angles, uint flags = 0 );
+IPhysicsObject *PhysModelCreate( CBaseEntity *pEntity, int modelIndex, const Vector &origin, const QAngle &angles, solid_t *pSolid = NULL );
 
 
 IPhysicsObject *PhysModelCreateBox( CBaseEntity *pEntity, const Vector &mins, const Vector &maxs, const Vector &origin, bool isStatic );

@@ -1,4 +1,4 @@
-//======== Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
+//======== Copyright c 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -242,10 +242,6 @@ private:
 	// Outer
 	CBaseEntity *GetOuter();
 	const CBaseEntity *GetOuter() const;
-
-	virtual const IPhysics2Actor *GetPhysics2Actor( uint nActor ) const;
-	virtual uint GetPhysics2ActorCount()const;
-	virtual float GetBoundingRadius() const ;
 
 private:
 	CBaseEntity *m_pOuter;

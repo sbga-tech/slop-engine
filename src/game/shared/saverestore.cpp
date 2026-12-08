@@ -1153,10 +1153,11 @@ void CSave::WritePositionVector( const Vector *value, int count )
 
 //-------------------------------------
 
-void CSave::WriteFunction( datamap_t *pRootMap, const char *pname, inputfunc_t **data, int count )
+void CSave::WriteFunction( datamap_t *pRootMap, const char *pname, inputfunc_t const *data, int count )
 {
 	AssertMsg( count == 1, "Arrays of functions not presently supported" );
-	const char *functionName = UTIL_FunctionToName( pRootMap, *data );
+	inputfunc_t function = *data;
+	const char *functionName = UTIL_FunctionToName( pRootMap, EXTRACT_INPUTFUNC_FUNCTIONPTR( function ) );
 	if ( !functionName )
 	{
 		Warning( "Invalid function pointer in entity!\n" );
@@ -1310,7 +1311,7 @@ bool CSave::WriteGameField( const char *pname, void *pData, datamap_t *pRootMap,
 
 		// For now, just write the address out, we're not going to change memory while doing this yet!
 		case FIELD_FUNCTION:
-			WriteFunction( pRootMap, pField->fieldName, (inputfunc_t **)(char *)pData, pField->fieldSize );
+			WriteFunction( pRootMap, pField->fieldName, (inputfunc_t const *)(char *)pData, pField->fieldSize );
 			break;
 			
 		case FIELD_VMATRIX:
@@ -2090,7 +2091,7 @@ void CRestore::ReadGameField( const SaveRestoreRecordHeader_t &header, void *pDe
 		
 		case FIELD_FUNCTION:
 		{
-			ReadFunction( pRootMap, (inputfunc_t **)pDest, pField->fieldSize, header.size );
+			ReadFunction( pRootMap, (inputfunc_t *)pDest, pField->fieldSize, header.size );
 			break;
 		}
 		
@@ -2293,7 +2294,7 @@ int CRestore::ReadPositionVector( Vector *pValue, int count, int nBytesAvailable
 
 //-------------------------------------
 
-int CRestore::ReadFunction( datamap_t *pMap, inputfunc_t **pValue, int count, int nBytesAvailable )
+int CRestore::ReadFunction( datamap_t *pMap, inputfunc_t *pValue, int count, int nBytesAvailable )
 {
 	AssertMsg( nBytesAvailable > 0, "CRestore::ReadFunction() implementation does not currently support unspecified bytes available");
 	
@@ -2303,9 +2304,9 @@ int CRestore::ReadFunction( datamap_t *pMap, inputfunc_t **pValue, int count, in
 	AssertMsg( count == 1, "Arrays of functions not presently supported" );
 	
 	if ( *pszFunctionName == 0 )
-		*pValue = NULL;
+		EXTRACT_INPUTFUNC_FUNCTIONPTR( *pValue ) = NULL;
 	else
-		*pValue = UTIL_FunctionFromName( pMap, pszFunctionName );
+		EXTRACT_INPUTFUNC_FUNCTIONPTR( *pValue ) = UTIL_FunctionFromName( pMap, pszFunctionName );
 
 	return 0;
 }

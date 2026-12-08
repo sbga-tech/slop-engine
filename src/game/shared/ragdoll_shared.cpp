@@ -1,4 +1,4 @@
-//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright c 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: 
 //
@@ -150,41 +150,13 @@ static void RagdollAddSolids( IPhysicsEnvironment *pPhysEnv, ragdoll_t &ragdoll,
 		MatrixGetColumn( pConstraints[i].constraintToAttached, 3, ragdoll.list[pConstraints[i].childIndex].originParentSpace );
 	}
 	
-	const Physics2VCollide_t *pCollision2 = NULL;
-	if( GetRagdollVersion() == 2 )
-	{
-		pCollision2 = modelinfo->GetPhysics2VCollide( params.modelIndex );
-	}
-
 	// now setup the solids, using parent indices
 	for ( int nOldSolid = 0; nOldSolid < solidCount; nOldSolid++ )
 	{	
-		int nBodypart2 = pSolids[nOldSolid].bodypart2Index;
 		ragdoll.boneIndex[nOldSolid] = pSolids[nOldSolid].boneIndex;
 		pSolids[nOldSolid].params.pName = pszName;
 		pSolids[nOldSolid].params.pGameData = params.pGameData;
-		IPhysicsObject *pObject = NULL;
-		if( GetRagdollVersion() == 2 )
-		{
-			int nPhysics2Flags = PHYSICS2_IS_ACTOR_RAGDOLL | PHYSICS2_IS_ACTOR_CCD;
-			IPhysics2Actor *pNewActor;
-			ragdoll.list[nOldSolid].pActor = pNewActor = g_pPhys2World->AddActor2( pCollision2->m_ppShapes[nBodypart2], xform, 1.0f, nPhysics2Flags );
-			if( pNewActor )
-			{
-				pNewActor->SetDebugName( "svRagdoll %s [%d->%d] %s", pszName, nOldSolid, nBodypart2, pCollision2->m_ppNames[nBodypart2] );
-				pNewActor->SetUserData( ( uintptr_t )params.pGameData );
-				ragdoll.list[nOldSolid].pObject = pObject = pNewActor->GetPhysicsObject();
-				pNewActor->Slowdown( 1.0f ); // just spawn the server ragdoll slowed down already
-				#ifdef SERVER_DLL
-				//pNewActor->EnableBuoyancy( false ); // experimental : server ragdolls hopefully don't need to be buoyant (?) c3m2 has a server ragdoll that can't go to sleep because it's buoyant
-				#endif
-				//pNewActor->ScaleMassTo( pSolids[mapSolid].params.mass );
-			}
-		}
-		else
-		{
-			pObject = pPhysEnv->CreatePolyObject( params.pCollide->solids[pSolids[nOldSolid].collideIndex], pSolids[nOldSolid].surfacePropIndex, vec3_origin, vec3_angle, &pSolids[nOldSolid].params );
-		}
+		IPhysicsObject *pObject = pPhysEnv->CreatePolyObject( params.pCollide->solids[pSolids[nOldSolid].collideIndex], pSolids[nOldSolid].surfacePropIndex, vec3_origin, vec3_angle, &pSolids[nOldSolid].params );
 		if( pObject )
 		{
 			pObject->SetGameIndex( nOldSolid );
@@ -244,14 +216,7 @@ static void RagdollAddConstraints( IPhysicsEnvironment *pPhysEnv, ragdoll_t &rag
 		// UNDONE: We could transform the constraint limit axes relative to the bone space
 		// using this data.  Do we need that feature?
 		SetIdentityMatrix( constraint.constraintToReference );
-		if( GetRagdollVersion() == 2 )
-		{
-			ragdoll.list[childIndex].pConstraint2 = g_pPhys2World->CreateRagdollConstraint( ragdoll.list[childIndex].pActor, ragdoll.list[parentIndex].pActor, constraint, PHYSICS2_CONSTRAINT_RAGDOLL_DAMPING );
-		}
-		else
-		{
-			ragdoll.list[childIndex].pConstraint = pPhysEnv->CreateRagdollConstraint( ragdoll.list[childIndex].pObject, ragdoll.list[parentIndex].pObject, ragdoll.pGroup, constraint );
-		}
+		ragdoll.list[childIndex].pConstraint = pPhysEnv->CreateRagdollConstraint( ragdoll.list[childIndex].pObject, ragdoll.list[parentIndex].pObject, ragdoll.pGroup, constraint );
 	}
 }
 
@@ -270,26 +235,6 @@ cache_ragdoll_t *ParseRagdollIntoCache( CStudioHdr *pStudioHdr, vcollide_t *pCol
 	int mapBoneToRagdoll2Bodypart[nMaxSizeOfBoneMap];
 	V_memset( mapBoneToRagdoll2Bodypart, -1, sizeof( mapBoneToRagdoll2Bodypart ) );
 	V_memset( &ragdoll2bodypartList, 0, sizeof( ragdoll2bodypartList ) );
-	const Physics2VCollide_t *pCollision2 = modelinfo->GetPhysics2VCollide( modelIndex );
-	if ( pCollision2 )
-	{
-		ragdoll2bodypartCount = pCollision2->m_nBoneCount;
-		for ( uint32 i = 0; i < pCollision2->m_nBoneCount; ++i )
-		{
-			int boneIndex = -1;
-			if ( const char *pName = pCollision2->m_ppNames[i] )
-			{
-				boneIndex = Studio_BoneIndexByName( pStudioHdr, pName );
-			}
-			ragdoll2bodypartList[i].boneIndex = boneIndex;
-			if ( boneIndex >= 0 && boneIndex < nMaxSizeOfBoneMap )
-			{
-				mapBoneToRagdoll2Bodypart[boneIndex] = i;
-			}
-			ragdoll2bodypartList[i].surfacePropIndex = defaultSurfaceIndex;	// we'll find the corresponding surfacePropIndex from solids parsed out of phy file..
-			ragdoll2bodypartList[i].mapToOldSolid = -1;
-		}
-	}
 
 	cache_ragdoll_t cache;
 	V_memset( &cache, 0, sizeof(cache) );

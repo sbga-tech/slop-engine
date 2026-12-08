@@ -1268,8 +1268,7 @@ public:
 	// Collision group accessors
 	int				GetCollisionGroup() const;
 	void			SetCollisionGroup( int collisionGroup );
-	void			CollisionRulesChanged( bool bForce = false );
-	void GetPhysicsCollisionRulesCache( struct PhysicsCollisionRulesCache_t & ccrc );
+	void			CollisionRulesChanged();
 
 	// Damage accessors
 	virtual int		GetDamageType() const;

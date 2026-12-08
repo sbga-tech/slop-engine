@@ -342,7 +342,8 @@ void CRagdoll2::Create( const ragdollparams_t &params, C_Infected *pInfected)
 		pCache = ParseRagdollIntoCache( params.pStudioHdr, params.pCollide, params.modelIndex );
 	}
 	m_pCache = pCache;
-	m_pCollision2 = modelinfo->GetPhysics2VCollide( params.modelIndex );
+	// 2019's model info carries no physics2 collide data, so a CRagdoll2 is never created (plan 5.3)
+	m_pCollision2 = NULL;
 	if ( !m_pCollision2 )
 	{
 		return ;

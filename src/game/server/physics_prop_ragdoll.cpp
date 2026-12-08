@@ -176,7 +176,7 @@ void CRagdollProp::Spawn( void )
 		SetGlobalFadeScale( m_flDefaultFadeScale );
 	}
 
-	matrix3x4_t pBoneToWorld[MAXSTUDIOBONES];
+	matrix3x4a_t pBoneToWorld[MAXSTUDIOBONES];
 	BaseClass::SetupBones( pBoneToWorld, BONE_USED_BY_ANYTHING ); // FIXME: shouldn't this be a subset of the bones
 	// this is useless info after the initial conditions are set
 	SetAbsAngles( vec3_angle );
@@ -837,7 +837,7 @@ void CRagdollProp::TraceAttack( const CTakeDamageInfo &info, const Vector &dir, 
 	BaseClass::TraceAttack( info, dir, ptr );
 }
 
-void CRagdollProp::SetupBones( matrix3x4_t *pBoneToWorld, int boneMask )
+void CRagdollProp::SetupBones( matrix3x4a_t *pBoneToWorld, int boneMask )
 {
 	// no ragdoll, fall through to base class 
 	if ( !m_ragdoll.listCount )
@@ -869,7 +869,7 @@ void CRagdollProp::SetupBones( matrix3x4_t *pBoneToWorld, int boneMask )
 		}
 	}
 
-	mstudiobone_t *pbones = pStudioHdr->pBone( 0 );
+	const mstudiobone_t *pbones = pStudioHdr->pBone( 0 );
 	for ( i = 0; i < pStudioHdr->numbones(); i++ )
 	{
 		if ( sim[i] )
@@ -883,27 +883,6 @@ void CRagdollProp::SetupBones( matrix3x4_t *pBoneToWorld, int boneMask )
 		ConcatTransforms( pBoneToWorld[pbones[i].parent], matBoneLocal, pBoneToWorld[i]);
 	}
 }
-
-
-class CPhysics2SingleActor: public IPhysics2ActorArray
-{
-public:
-	CPhysics2SingleActor(IPhysics2Actor *pActor) : m_pActor(pActor){}
-	IPhysics2Actor *m_pActor;
-
-	virtual const IPhysics2Actor *GetPhysics2Actor( uint nActor )const
-	{
-		return nActor == 0 ? m_pActor : NULL ;
-	}
-	
-	virtual uint GetPhysics2ActorCount() const
-	{
-		return 1;
-	}
-
-	virtual float GetBoundingRadius() const  { return m_pActor->GetBoundingRadius(); }
-	virtual int GetDebugIndex()const {return 0;}
-};
 
 
 bool CRagdollProp::TestCollision( const Ray_t &ray, unsigned int mask, trace_t& trace )
@@ -932,15 +911,7 @@ bool CRagdollProp::TestCollision( const Ray_t &ray, unsigned int mask, trace_t& 
 		if( m_ragdoll.list[i].pObject )
 		{
 			m_ragdoll.list[i].pObject->GetPosition( &position, &angles );
-			if( m_ragdoll.list[i].pActor )
-			{
-				CPhysics2SingleActor singleActor( m_ragdoll.list[i].pActor );
-				physcollision->TraceBox( ray, &singleActor, position, angles, &tr );
-			}
-			else
-			{
-				physcollision->TraceBox( ray, m_ragdoll.list[i].pObject->GetCollide(), position, angles, &tr );
-			}
+			physcollision->TraceBox( ray, m_ragdoll.list[i].pObject->GetCollide(), position, angles, &tr );
 
 			if ( tr.fraction < trace.fraction )
 			{
@@ -1029,7 +1000,7 @@ void CRagdollProp::VPhysicsUpdate( IPhysicsObject *pPhysics )
 	m_lastUpdateTickCount = gpGlobals->tickcount;
 	//NetworkStateChanged();
 
-	matrix3x4_t boneToWorld[MAXSTUDIOBONES];
+	matrix3x4a_t boneToWorld[MAXSTUDIOBONES];
 	QAngle angles;
 	Vector surroundingMins, surroundingMaxs;
 
@@ -1335,7 +1306,7 @@ CBaseAnimating *CreateServerRagdollSubmodel( CBaseAnimating *pOwner, const char 
 	CRagdollProp *pRagdoll = (CRagdollProp *)CBaseEntity::CreateNoSpawn( "prop_ragdoll", position, angles, pOwner );
 	pRagdoll->SetModelName( AllocPooledString( pModelName ) );
 	pRagdoll->SetModel( STRING(pRagdoll->GetModelName()) );
-	matrix3x4_t pBoneToWorld[MAXSTUDIOBONES], pBoneToWorldNext[MAXSTUDIOBONES];
+	matrix3x4a_t pBoneToWorld[MAXSTUDIOBONES], pBoneToWorldNext[MAXSTUDIOBONES];
 	pRagdoll->ResetSequence( 0 );
 
 	// let bone merging do the work of copying everything over for us
@@ -1363,7 +1334,7 @@ CBaseEntity *CreateServerRagdoll( CBaseAnimating *pAnimating, int forceBone, con
 	pRagdoll->SetOwnerEntity( pAnimating );
 
 	pRagdoll->InitRagdollAnimation();
-	matrix3x4_t pBoneToWorld[MAXSTUDIOBONES], pBoneToWorldNext[MAXSTUDIOBONES];
+	matrix3x4a_t pBoneToWorld[MAXSTUDIOBONES], pBoneToWorldNext[MAXSTUDIOBONES];
 	
 	float dt = 0.1f;
 
@@ -1561,7 +1532,7 @@ void CRagdollPropAttached::InitRagdollAttached(
 	if ( parentBoneAttach > 0 )
 	{
 		CStudioHdr *pStudioHdr = GetModelPtr();
-		mstudiobone_t *pBone = pStudioHdr->pBone( parentBoneAttach );
+		const mstudiobone_t *pBone = pStudioHdr->pBone( parentBoneAttach );
 		ragdollAttachedIndex = pBone->physicsbone;
 	}
 
@@ -1638,7 +1609,7 @@ CRagdollProp *CreateServerRagdollAttached( CBaseAnimating *pAnimating, const Vec
 	pRagdoll->CopyAnimationDataFrom( pAnimating );
 
 	pRagdoll->InitRagdollAnimation();
-	matrix3x4_t pBoneToWorld[MAXSTUDIOBONES];
+	matrix3x4a_t pBoneToWorld[MAXSTUDIOBONES];
 	pAnimating->SetupBones( pBoneToWorld, BONE_USED_BY_ANYTHING );
 	pRagdoll->InitRagdollAttached( pAttached, vecForce, forceBone, pBoneToWorld, pBoneToWorld, 0.1, collisionGroup, pParentEntity, boneAttach, boneOrigin, parentBoneAttach, originAttached );
 	

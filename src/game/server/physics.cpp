@@ -1,4 +1,4 @@
-//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright c 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: Interface layer for ipion IVP physics.
 //
@@ -232,18 +232,7 @@ const char *PhysCheck( IPhysicsObject *pPhys )
 void CPhysicsHook::LevelInitPreEntity()
 {
 	PHYSICS2_DEBUG_CONTEXT_FUNCTION( );
-	if( !g_pPhysics2 || g_pPhysics2->GetSupportLevel() < 5 )
-	{ 
-		physenv = physics->CreateEnvironment();
-	}
-	if ( g_pPhysics2 )
-	{
-		g_pPhys2World = g_pPhysics2->CreateWorld( PHYSICS2_CREATE_SERVER_WORLD, physenv, g_PhysWorldObject );
-		if( g_pPhys2World )
-		{
-			enginetrace->SetPhysics2World( g_pPhys2World );
-		}
-	}
+	physenv = physics->CreateEnvironment();
 	
 	{
 		g_EntityCollisionHash = physics->CreateObjectPairHash();
@@ -320,11 +309,6 @@ void CPhysicsHook::LevelShutdownPostEntity()
 	{
 		physics->DestroyEnvironment( physenv );
 		physenv = NULL;
-	}
-	if ( g_pPhys2World )
-	{
-		enginetrace->SetPhysics2World( NULL );
-		g_pPhysics2->Destroy( g_pPhys2World );
 	}
 	g_pPhys2World = NULL;
 
@@ -460,12 +444,7 @@ bool PhysIsFinalTick()
 
 IPhysicsObject *PhysCreateWorld( CBaseEntity *pWorld )
 {
-	PhysicsCollisionRulesCache_t ccrc;
-	if( pWorld )
-	{
-		pWorld->GetPhysicsCollisionRulesCache( ccrc );
-	}
-	staticpropmgr->CreateVPhysicsRepresentations( physenv, g_pPhys2World, &g_SolidSetup, pWorld, ccrc );
+	staticpropmgr->CreateVPhysicsRepresentations( physenv, &g_SolidSetup, pWorld );
 	return PhysCreateWorld_Shared( pWorld, modelinfo->GetVCollide( 1 ), g_PhysDefaultObjectParams );
 }
 
@@ -492,15 +471,15 @@ CCollisionEvent::CCollisionEvent()
 	m_lastTickFrictionError = 0;
 }
 
-int CCollisionEvent::ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, const PhysicsCollisionRulesCache_t &cache0, const PhysicsCollisionRulesCache_t &cache1 )
+int CCollisionEvent::ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 )
 #if _DEBUG
 {
-	int x0 = ShouldCollide_2( pObj0, pObj1, pGameData0, pGameData1, cache0, cache1 );
-	int x1 = ShouldCollide_2( pObj1, pObj0, pGameData1, pGameData0, cache1, cache0 );
+	int x0 = ShouldCollide_2( pObj0, pObj1, pGameData0, pGameData1 );
+	int x1 = ShouldCollide_2( pObj1, pObj0, pGameData1, pGameData0 );
 	Assert( x0 == x1 );
 	return x0;
 }
-int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, const PhysicsCollisionRulesCache_t &cache0, const PhysicsCollisionRulesCache_t &cache1 )
+int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 )
 #endif
 {
 	CallbackContext check( this );
@@ -808,7 +787,7 @@ bool PhysShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1 )
 	void *pGameData1 = pObj1->GetGameData();
 	if ( !pGameData0 || !pGameData1 )
 		return false;
-	return g_Collisions.ShouldCollide( pObj0, pObj1, pGameData0, pGameData1, pObj0->GetCollisionRulesCache(), pObj1->GetCollisionRulesCache() ) ? true : false;
+	return g_Collisions.ShouldCollide( pObj0, pObj1, pGameData0, pGameData1 ) ? true : false;
 }
 
 bool PhysIsInCallback()

@@ -6388,16 +6388,7 @@ bool CBasePropDoor::TestCollision( const Ray_t &ray, unsigned int mask, trace_t&
 		return false;
 
 	IPhysicsObject *pPhysicsObject = VPhysicsGetObject();
-	if( IPhysics2Actor * pPhysics2Actor = pPhysicsObject->GetPhysics2Actor() )
-	{
-		//pPhysics2Actor->TraceBox( ray, GetAbsOrigin(), GetAbsAngles(), &trace );
-		CPhysics2ActorArraySingleActor actorArray( pPhysics2Actor );
-		physcollision->TraceBox( ray, &actorArray, GetAbsOrigin(), GetAbsAngles(), &trace );
-	}
-	else
-	{
-		physcollision->TraceBox( ray, pPhysicsObject->GetCollide(), GetAbsOrigin(), GetAbsAngles(), &trace );
-	}
+	physcollision->TraceBox( ray, pPhysicsObject->GetCollide(), GetAbsOrigin(), GetAbsAngles(), &trace );
 
 	if ( trace.DidHit() )
 	{

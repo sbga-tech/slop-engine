@@ -1,4 +1,4 @@
-//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright c 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -106,7 +106,7 @@ bool CBoneFollowerManager::CreatePhysicsFollower( CBaseAnimating *pParentEntity,
 
 	if ( boneIndex >= 0 )
 	{
-		mstudiobone_t *pBone = pStudioHdr->pBone( boneIndex );
+		const mstudiobone_t *pBone = pStudioHdr->pBone( boneIndex );
 
 		int physicsBone = pBone->physicsbone;
 		if ( !pSolid )
@@ -253,25 +253,12 @@ bool CBoneFollower::Init( CBaseEntity *pOwner, const char *pModelName, solid_t &
 	IPhysicsObject *pPhysics = VPhysicsInitShadow( false, false, &solid );
 	if ( !pPhysics )
 		return false;
-	IPhysics2Actor *pActor = pPhysics->GetPhysics2Actor();
 
 	// we can't use the default model bounds because each entity is only one bone of the model
 	// so compute the OBB of the physics model and use that.
 	Vector mins, maxs;
-	if( pActor )
-	{
-		Physics2::Bbox_t bbox;
-		pActor->GetLocalBbox( bbox );
-		//Vector vecShadowPosition = pActor->GetPosition();
-		mins = bbox.mins.AsVector3D();// - vecShadowPosition;
-		maxs = bbox.maxs.AsVector3D();// - vecShadowPosition;
-		SetCollisionBounds( mins, maxs );
-	}
-	else
-	{
-		physcollision->CollideGetAABB( &mins, &maxs, pPhysics->GetCollide(), vec3_origin, vec3_angle );
-		SetCollisionBounds( mins, maxs );
-	}
+	physcollision->CollideGetAABB( &mins, &maxs, pPhysics->GetCollide(), vec3_origin, vec3_angle );
+	SetCollisionBounds( mins, maxs );
 
 	pPhysics->SetCallbackFlags( pPhysics->GetCallbackFlags() | CALLBACK_GLOBAL_TOUCH );
 	pPhysics->EnableGravity( false );
@@ -361,19 +348,9 @@ bool CBoneFollower::TestCollision( const Ray_t &ray, unsigned int mask, trace_t&
 {
 	UTIL_ClearTrace( trace );
 
-	if( g_pPhysics2 && g_pPhysics2->GetSupportLevel() >= 4  )
-	{
-		// the new trace code
-		const Physics2VCollide_t *pCollide2 = modelinfo->GetPhysics2VCollide( GetModelIndex() );
-		Assert( pCollide2 && pCollide2->m_nShapeCount > m_solidIndex );
-		physcollision->TraceBox2( ray, pCollide2->m_ppShapes[m_solidIndex], GetAbsOrigin(), GetAbsAngles(), &trace );
-	}
-	else
-	{
-		vcollide_t *pCollide = modelinfo->GetVCollide( GetModelIndex() );
-		Assert( pCollide && pCollide->solidCount > m_solidIndex );
-		physcollision->TraceBox( ray, pCollide->solids[m_solidIndex], GetAbsOrigin(), GetAbsAngles(), &trace );
-	}
+	vcollide_t *pCollide = modelinfo->GetVCollide( GetModelIndex() );
+	Assert( pCollide && pCollide->solidCount > m_solidIndex );
+	physcollision->TraceBox( ray, pCollide->solids[m_solidIndex], GetAbsOrigin(), GetAbsAngles(), &trace );
 
 	if ( trace.fraction >= 1 )
 		return false;

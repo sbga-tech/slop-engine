@@ -1,4 +1,4 @@
-//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright c 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: Physics constraint entities
 //
@@ -491,19 +491,9 @@ CPhysConstraint::~CPhysConstraint()
 	Deactivate();
 	if( m_pConstraint )
 	{
-		if( IPhysics2Constraint * pConstraint2 = m_pConstraint->GetPhysics2Constraint() )
+		if( physenv )
 		{
-			if( g_pPhys2World )
-			{
-				g_pPhys2World->Destroy( pConstraint2 );
-			}
-		}
-		else
-		{
-			if( physenv )
-			{
-				physenv->DestroyConstraint( m_pConstraint );
-			}
+			physenv->DestroyConstraint( m_pConstraint );
 		}
 	}
 }
@@ -807,16 +797,7 @@ public:
 			RemoveSpawnFlags( SF_CONSTRAINT_ASSUME_WORLD_GEOMETRY );
 		}
 
-		IPhysics2Actor *pActor[2] = { GetPhysics2Actor( info.pObjects[0] ), GetPhysics2Actor( info.pObjects[1] ) };
-		if( pActor[0] || pActor[1] )
-		{
-			DebugDumpEntity( "hinge_constraint\t%p\t%p\t%f\t%f\t%f\t%f\t%f\t%f", pActor[0], pActor[1], m_hinge.worldPosition.x, m_hinge.worldPosition.y, m_hinge.worldPosition.z, m_hinge.worldAxisDirection.x, m_hinge.worldAxisDirection.y, m_hinge.worldAxisDirection.z );
-			return g_pPhys2World->CreateHingeConstraint( pActor[0], pActor[1], pGroup, m_hinge );
-		}
-		else
-		{
-			return physenv->CreateHingeConstraint( info.pObjects[0], info.pObjects[1], pGroup, m_hinge );
-		}
+		return physenv->CreateHingeConstraint( info.pObjects[0], info.pObjects[1], pGroup, m_hinge );
 	}
 
 	void DrawDebugGeometryOverlays()
@@ -1443,16 +1424,7 @@ IPhysicsConstraint *CPhysFixed::CreateConstraint( IPhysicsConstraintGroup *pGrou
 		PhysSetGameFlags( info.pObjects[1], FVPHYSICS_CONSTRAINT_STATIC );
 	}
 
-	IPhysics2Actor *pActor[2] = { GetPhysics2Actor( info.pObjects[0] ), GetPhysics2Actor( info.pObjects[1] ) };
-	if( pActor[0] || pActor[1] )
-	{
-		DebugDumpEntity( "fixed_constraint\t%p\t%p\t%s", pActor[0], pActor[1], MakeBinString( fixed ).m_string );
-		return g_pPhys2World->CreateFixedConstraint( pActor[0], pActor[1], pGroup, fixed );
-	}
-	else
-	{
-		return physenv->CreateFixedConstraint( info.pObjects[0], info.pObjects[1], pGroup, fixed );
-	}
+	return physenv->CreateFixedConstraint( info.pObjects[0], info.pObjects[1], pGroup, fixed );
 }
 
 
@@ -1652,16 +1624,7 @@ IPhysicsConstraint *CPhysLength::CreateConstraint( IPhysicsConstraintGroup *pGro
 	}
 	GetBreakParams( length.constraint, info );
 
-	IPhysics2Actor *pActor[2] = { GetPhysics2Actor( info.pObjects[0] ), GetPhysics2Actor( info.pObjects[1] ) };
-	if( pActor[0] || pActor[1] )
-	{
-		DebugDumpEntity( "length_constraint\t%p\t%p\t%s", pActor[0], pActor[1], MakeBinString( length ).m_string );
-		return g_pPhys2World->CreateLengthConstraint( pActor[0], pActor[1], pGroup, length );
-	}
-	else
-	{
-		return physenv->CreateLengthConstraint( info.pObjects[0], info.pObjects[1], pGroup, length );
-	}
+	return physenv->CreateLengthConstraint( info.pObjects[0], info.pObjects[1], pGroup, length );
 }
 
 //-----------------------------------------------------------------------------
@@ -1759,16 +1722,7 @@ IPhysicsConstraint *CRagdollConstraint::CreateConstraint( IPhysicsConstraintGrou
 		ragdoll.isActive = false;
 	}
 
-	IPhysics2Actor *pActor0 = GetPhysics2Actor( info.pObjects[0] ), *pActor1 = GetPhysics2Actor( info.pObjects[1] );
-	if( pActor0 || pActor1 )
-	{
-		DebugDumpEntity( "ragdoll_constraint\t%p\t%p\t%s", pActor0, pActor1, MakeBinString( ragdoll ).m_string );
-		return g_pPhys2World->CreateRagdollConstraint( pActor0, pActor1, ragdoll );
-	}
-	else
-	{
-		return physenv ? physenv->CreateRagdollConstraint( info.pObjects[0], info.pObjects[1], pGroup, ragdoll ) : NULL;
-	}
+	return physenv ? physenv->CreateRagdollConstraint( info.pObjects[0], info.pObjects[1], pGroup, ragdoll ) : NULL;
 }
 
 

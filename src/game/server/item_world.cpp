@@ -1,4 +1,4 @@
-//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright c 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: Handling for the base world item. Most of this was moved from items.cpp.
 //
@@ -214,15 +214,7 @@ void CItem::Spawn( void )
 			fixed.constraint.forceLimit	= lbs2kg( 10000 );
 			fixed.constraint.torqueLimit = lbs2kg( 10000 );
 
-			if( IPhysics2Actor * pAttachedActor = pAttachedObject->GetPhysics2Actor() )
-			{
-				// <sergiy> why not just make this thing static?
-				m_pConstraint = g_pPhys2World->CreateFixedConstraint( NULL, pAttachedActor, NULL, fixed );
-			}
-			else
-			{
-				m_pConstraint = physenv->CreateFixedConstraint( pReferenceObject, pAttachedObject, NULL, fixed );
-			}
+			m_pConstraint = physenv->CreateFixedConstraint( pReferenceObject, pAttachedObject, NULL, fixed );
 
 			m_pConstraint->SetGameData( (void *) this );
 		}

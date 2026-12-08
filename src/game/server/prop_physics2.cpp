@@ -1,4 +1,4 @@
- //===== Copyright Âc 1996-2008, Valve Corporation, All rights reserved. ======//
+ //===== Copyright c 1996-2008, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: static_prop - don't move, don't animate, don't do anything.
 //			physics_prop - move, take damage, but don't animate
@@ -35,18 +35,17 @@ void CPhysics2Prop::Spawn( void )
 	if ( IsMarkedForDeletion() )
 		return;
 
-	const Physics2VCollide_t *pCollision = modelinfo->GetPhysics2VCollide(GetModelIndex());
-	uint nShapeCount = pCollision->m_nShapeCount;
-
-	m_pActor = g_pPhys2World->AddActor3( pCollision->m_ppShapes, pCollision->m_ppInertias[0], nShapeCount, GetAbsOrigin(), GetAbsAngles() );
-	m_pActor->SetUserData((uintptr_t)static_cast<CBaseEntity*>(this));
-	m_pActor->WakeUp();
+	// no vphysics2 module (plan 5.3): the model carries no physics2 collide data, so there is no actor
+	m_pActor = NULL;
 }
 
 CPhysics2Prop::~CPhysics2Prop()
 {
-	m_pActor->SetUserData(0);
-	g_pPhys2World->Destroy(m_pActor);
+	if ( m_pActor )
+	{
+		m_pActor->SetUserData(0);
+		g_pPhys2World->Destroy(m_pActor);
+	}
 }
 
 
@@ -65,6 +64,9 @@ void CPhysics2Prop::Precache( void )
 
 void CPhysics2Prop::VPhysicsUpdate( IPhysicsObject *pPhysicsNull )
 {
+	if ( !m_pActor )
+		return;
+
 	Assert(m_pActor->GetUserData() == (uintptr_t)this);
 	SetAbsOrigin(m_pActor->GetPosition());
 
@@ -109,7 +111,11 @@ CON_COMMAND_F( phys2_shoot, "Shoots a phys2 object.", FCVAR_CHEAT )
 	pEntity->Precache();
 	pEntity->SetModel(pModel);
 	pEntity->Spawn();
-	static_cast<CPhysics2Prop*>(pEntity)->m_pActor->SetVelocity(velocity);
+	CPhysics2Prop *pProp = static_cast<CPhysics2Prop*>(pEntity);
+	if ( pProp->m_pActor )
+	{
+		pProp->m_pActor->SetVelocity(velocity);
+	}
 }
 
 CON_COMMAND_F( phys_shoot, "Shoots a phys object.", FCVAR_CHEAT )
