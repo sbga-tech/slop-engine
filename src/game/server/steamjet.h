@@ -46,6 +46,8 @@ public:
 	CNetworkVar( float, m_Rate );
 	CNetworkVar( float, m_JetLength );	// Length of the jet. Lifetime is derived from this.
 
+	CNetworkVar( string_t, m_NoiseStart );	// Start sound
+
 	CNetworkVar( int, m_bEmit );		// Emit particles?
 	CNetworkVar( bool, m_bFaceLeft );	// For support of legacy env_steamjet, which faced left instead of forward.
 	bool			m_InitialState;

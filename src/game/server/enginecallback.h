@@ -16,10 +16,6 @@
 #define random random_valve// stdlib.h defined random()..., and so does vstdlib/random.h
 #endif
 
-#include "tier3/tier3.h"
-#include "tier2/tier2_logging.h"
-#include "google/protobuf/message.h"
-
 class IFileSystem;				// include FileSystem.h
 class IUniformRandomStream;		// include vstdlib/random.h
 class IEngineSound;				// include engine/IEngineSound.h
@@ -48,22 +44,25 @@ extern ISpatialPartition		*partition;
 extern IEngineSound				*enginesound;
 extern IVModelInfo				*modelinfo;
 extern IEngineTrace				*enginetrace;
-extern IFileLoggingListener		*filelogginglistener;
 extern IGameEventManager2		*gameeventmanager;
 extern IVDebugOverlay			*debugoverlay;
+extern IDataCache				*datacache;
+extern IMDLCache				*mdlcache;
 extern IServerEngineTools		*serverenginetools;
 extern IServerFoundry			*serverfoundry;
 extern IXboxSystem				*xboxsystem; // 360 only
 extern IScriptManager			*scriptmanager;
-
-#if !defined( NO_STEAM )
 extern CSteamAPIContext			*steamapicontext; // available on game clients
 extern CSteamGameServerAPIContext *steamgameserverapicontext; //available on game servers
-#endif
 
 #ifdef INFESTED_DLL
 class IASW_Mission_Chooser;
 extern IASW_Mission_Chooser *missionchooser;
+#endif
+
+#ifdef TERROR
+class IMatchExtL4D;
+extern IMatchExtL4D *g_pMatchExtL4D;
 #endif
 
 
@@ -90,12 +89,6 @@ int PrecacheParticleSystem( const char *pParticleSystemName );
 int GetParticleSystemIndex( const char *pParticleSystemName );
 const char *GetParticleSystemNameFromIndex( int nIndex );
 
-//-----------------------------------------------------------------------------
-// Precache-related methods for movies
-//-----------------------------------------------------------------------------
-void PrecacheMovie( const char *pMovieName );
-int GetMovieIndex( const char *pMovieName );
-const char *GetMovieNameFromIndex( int nMovieIndex );
 
 //-----------------------------------------------------------------------------
 // Precache-related methods for effects (used by DispatchEffect)
@@ -107,6 +100,7 @@ const char *GetEffectNameFromIndex( int nIndex );
 
 class IRecipientFilter;
 void EntityMessageBegin( CBaseEntity * entity, bool reliable = false );
+void UserMessageBegin( IRecipientFilter& filter, const char *messagename );
 void MessageEnd( void );
 
 // bytewise
@@ -156,11 +150,5 @@ void MessageWriteBitVecIntegral( const Vector& vecValue );
 #define WRITE_SBITLONG	(MessageWriteSBitLong)
 #define WRITE_BITS		(MessageWriteBits)
 #define WRITE_VEC3_INTEGRAL  (MessageWriteBitVecIntegral)
-
-//-----------------------------------------------------------------------------
-// Send a user message
-//-----------------------------------------------------------------------------
-class IRecipientFilter;
-void SendUserMessage( IRecipientFilter& filter, int message, const ::google::protobuf::Message &msg );
 
 #endif		//ENGINECALLBACK_H

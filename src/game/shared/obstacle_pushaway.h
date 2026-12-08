@@ -13,7 +13,7 @@
 #include "props_shared.h"
 #ifndef CLIENT_DLL
 #include "func_breakablesurf.h"
-#include "BasePropDoor.h"
+#include "basepropdoor.h"
 #include "doors.h"
 #endif // CLIENT_DLL
 
@@ -22,7 +22,9 @@ bool IsPushAwayEntity( CBaseEntity *pEnt );
 bool IsPushableEntity( CBaseEntity *pEnt );
 
 //--------------------------------------------------------------------------------------------------------------
-bool IsBreakableEntity( CBaseEntity *pEnt );
+#ifndef CLIENT_DLL
+bool IsBreakableEntity( CBaseEntity *pEnt, bool isHulk = false, bool isMob = false, CTakeDamageInfo *pInfo = NULL );
+#endif // !CLIENT_DLL
 
 //--------------------------------------------------------------------------------------------------------------
 class CPushAwayEnumerator : public IPartitionEnumerator

@@ -7,8 +7,8 @@
 
 #include "cbase.h"
 #include "baseanimating.h"
-#include "Sprite.h"
-#include "SpriteTrail.h"
+#include "sprite.h"
+#include "spritetrail.h"
 #include <ctype.h>
 #include "animation.h"
 #include "eventlist.h"
@@ -25,6 +25,7 @@ enum EffectType
 
 
 bool			g_bUnget = false;
+unsigned char	*buffer;
 char			name[ 256 ];
 const char		*currenttoken;
 int				tokencount;
@@ -100,7 +101,7 @@ public:
 
 	void InputSetSequence( inputdata_t &inputdata );
 	void ParseScriptFile( void );
-	void LoadFromBuffer( const char *scriptfile, const char *pFileBuffer );
+	void LoadFromBuffer( const char *scriptfile, const char *buffer );
 
 	virtual void Think( void );
 
@@ -164,7 +165,7 @@ inline bool TokenWaiting( void )
 		if ( *p == '/' && *(p+1) == '/' )
 			return false;
 
-		if ( !V_isspace( *p ) || V_isalnum( *p ) )
+		if ( !V_isspace( *p ) || isalnum( *p ) )
 			return true;
 
 		p++;
@@ -285,9 +286,7 @@ void CEnvEffectsScript::SpriteEffectEvent( CEffectScriptElement *pEffect )
 
 void CEnvEffectsScript::HandleAnimEvent ( animevent_t *pEvent ) 
 {
-	int nEvent = pEvent->Event();
-
-	if ( nEvent == AE_START_SCRIPTED_EFFECT )
+	if ( pEvent->event == AE_START_SCRIPTED_EFFECT )
 	{
 		CEffectScriptElement *pCurrent = GetScriptElementByName( pEvent->options );
 
@@ -302,7 +301,7 @@ void CEnvEffectsScript::HandleAnimEvent ( animevent_t *pEvent )
 		return;
 	}
 
-	if ( nEvent == AE_STOP_SCRIPTED_EFFECT )
+	if ( pEvent->event == AE_STOP_SCRIPTED_EFFECT )
 	{
 		CEffectScriptElement *pCurrent = GetScriptElementByName( pEvent->options );
 
@@ -385,20 +384,20 @@ void CEnvEffectsScript::ParseScriptFile( void )
 	memset( name, 0, 256 );
 
 
-	unsigned char *pFileBuffer = (unsigned char *)UTIL_LoadFileForMe( pScriptName, &length );
-	if ( length <= 0 || !pFileBuffer )
+	unsigned char *buffer = (unsigned char *)UTIL_LoadFileForMe( pScriptName, &length );
+	if ( length <= 0 || !buffer )
 	{
 		DevMsg( 1, "CEnvEffectsScript:  failed to load %s\n", pScriptName );
 		return;
 	}
 
-	currenttoken = (const char *)pFileBuffer;
-	LoadFromBuffer( pScriptName, (const char *)pFileBuffer );
+	currenttoken = (const char *)buffer;
+	LoadFromBuffer( pScriptName, (const char *)buffer );
 
-	UTIL_FreeFile( pFileBuffer );
+	UTIL_FreeFile( buffer );
 }
 
-void CEnvEffectsScript::LoadFromBuffer( const char *scriptfile, const char *pFileBuffer )
+void CEnvEffectsScript::LoadFromBuffer( const char *scriptfile, const char *buffer )
 {
 	while ( 1 )
 	{

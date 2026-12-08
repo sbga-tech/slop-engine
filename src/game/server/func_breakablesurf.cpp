@@ -19,7 +19,6 @@
 #include "globals.h"
 #include "physics_impact_damage.h"
 #include "te_effect_dispatch.h"
-#include "GameStats.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -189,6 +188,7 @@ IMPLEMENT_SERVERCLASS_ST(CBreakableSurface, DT_BreakableSurface)
 	SendPropVector(SENDINFO(m_vCorner), -1, SPROP_COORD),
 	SendPropInt(SENDINFO(m_bIsBroken), 1, SPROP_UNSIGNED),
 	SendPropInt(SENDINFO(m_nSurfaceType), 2, SPROP_UNSIGNED),
+	SendPropBool(SENDINFO(m_noGhostCollision)),
 	SendPropArray3(SENDINFO_ARRAY3(m_RawPanelBitVec), SendPropInt( SENDINFO_ARRAY( m_RawPanelBitVec ), 1, SPROP_UNSIGNED ) ),
 END_SEND_TABLE()
 
@@ -362,10 +362,6 @@ int CBreakableSurface::OnTakeDamage( const CTakeDamageInfo &info )
 //------------------------------------------------------------------------------
 void CBreakableSurface::TraceAttack( const CTakeDamageInfo &info, const Vector &vecDir, trace_t *ptr )
 {
-	// [dwenger] Window break stat tracking
-	// Make sure this pane has not already been shattered
-	bool bWasBroken = m_bIsBroken;
-
 	// Decrease health
 	m_iHealth -= info.GetDamage();
 	m_OnHealthChanged.Set( m_iHealth, info.GetAttacker(), this );
@@ -387,13 +383,6 @@ void CBreakableSurface::TraceAttack( const CTakeDamageInfo &info, const Vector &
 		
 		if ( ShatterPane(nWidth, nHeight,vecDir*500,ptr->endpos) )
 		{
-			// [dwenger] Window break stat tracking
-			CBasePlayer* pAttacker = ToBasePlayer(info.GetAttacker());
-			if ( ( pAttacker ) && ( !bWasBroken ) )
-			{
-				gamestats->Event_WindowShattered( pAttacker );
-			}
-
 			// Do an impact hit
 			CEffectData	data;
 
@@ -480,13 +469,6 @@ void CBreakableSurface::TraceAttack( const CTakeDamageInfo &info, const Vector &
 		// ----------------------------------------
 		else
 		{
-			// [pfreese] Window break stat tracking
-			CBasePlayer* pAttacker = ToBasePlayer(info.GetAttacker());
-			if ( ( pAttacker ) && ( !bWasBroken ) )
-			{
-				gamestats->Event_WindowShattered( pAttacker );
-			}
-
 			float flDot = DotProduct(m_vNormal,vecDir);
 
 #ifdef CSTRIKE_DLL
@@ -1199,6 +1181,7 @@ void CBreakableSurface::Spawn(void)
 	IMaterial* pMaterial;
 	modelinfo->GetModelMaterials( const_cast<model_t*>(GetModel()), 1, &pMaterial );
 
+	// TERROR: don't try to precache if we're not allowed to, to avoid engine warnings.
 	// The material should point to a cracked version of itself
 	bool foundVar;
 	IMaterialVar* pCrackName = pMaterial->FindVar( "$crackmaterial", &foundVar, false );
@@ -1213,6 +1196,19 @@ void CBreakableSurface::Spawn(void)
 	for( int i=0;i<bitVecLength;i++ )
 	{
 		m_RawPanelBitVec.Set( i, true );
+	}
+
+	m_noGhostCollision = false;
+
+	if ( GetParent() && (GetParent()->PhysicsSolidMaskForEntity() & CONTENTS_IGNORE_GHOSTS) != 0 )
+	{
+		m_noGhostCollision = true;
+	}
+
+	const float maxBumpDamage = 20.0f;
+	if ( m_takedamage == DAMAGE_YES && GetHealth() <= maxBumpDamage )
+	{
+		m_noGhostCollision = true;
 	}
 }
 

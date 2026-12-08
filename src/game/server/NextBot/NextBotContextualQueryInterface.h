@@ -10,7 +10,6 @@ class INextBot;
 class CBaseEntity;
 class CBaseCombatCharacter;
 class Path;
-class CKnownEntity;
 
 /** 
  * Since behaviors can have several concurrent actions active, we ask
@@ -39,7 +38,6 @@ public:
 
 	virtual QueryResultType			ShouldPickUp( const INextBot *me, CBaseEntity *item ) const;		// if the desired item was available right now, should we pick it up?
 	virtual QueryResultType			ShouldHurry( const INextBot *me ) const;							// are we in a hurry?
-	virtual QueryResultType			ShouldRetreat( const INextBot *me ) const;							// is it time to retreat?
 	virtual QueryResultType			IsHindrance( const INextBot *me, CBaseEntity *blocker ) const;		// return true if we should wait for 'blocker' that is across our path somewhere up ahead.
 
 	virtual Vector					SelectTargetPoint( const INextBot *me, const CBaseCombatCharacter *subject ) const;		// given a subject, return the world space position we should aim at
@@ -51,10 +49,12 @@ public:
 	 */
 	virtual QueryResultType IsPositionAllowed( const INextBot *me, const Vector &pos ) const;
 
-	virtual const CKnownEntity *	SelectMoreDangerousThreat( const INextBot *me, 
+	virtual const Path *QueryCurrentPath( const INextBot *me ) const;											// return the path we plan on following
+
+	virtual CBaseCombatCharacter *	SelectMoreDangerousThreat( const INextBot *me, 
 															   const CBaseCombatCharacter *subject,
-															   const CKnownEntity *threat1, 
-															   const CKnownEntity *threat2 ) const;	// return the more dangerous of the two threats to 'subject', or NULL if we have no opinion
+															   CBaseCombatCharacter *threat1, 
+															   CBaseCombatCharacter *threat2 ) const;	// return the more dangerous of the two threats to 'subject', or NULL if we have no opinion
 };
 
 inline QueryResultType IContextualQuery::ShouldPickUp( const INextBot *me, CBaseEntity *item ) const
@@ -63,11 +63,6 @@ inline QueryResultType IContextualQuery::ShouldPickUp( const INextBot *me, CBase
 }
 
 inline QueryResultType IContextualQuery::ShouldHurry( const INextBot *me ) const
-{
-	return ANSWER_UNDEFINED;
-}
-
-inline QueryResultType IContextualQuery::ShouldRetreat( const INextBot *me ) const
 {
 	return ANSWER_UNDEFINED;
 }
@@ -87,7 +82,12 @@ inline QueryResultType IContextualQuery::IsPositionAllowed( const INextBot *me, 
 	return ANSWER_UNDEFINED;
 }
 
-inline const CKnownEntity *IContextualQuery::SelectMoreDangerousThreat( const INextBot *me, const CBaseCombatCharacter *subject, const CKnownEntity *threat1, const CKnownEntity *threat2 ) const
+inline const Path *IContextualQuery::QueryCurrentPath( const INextBot *me ) const
+{
+	return NULL;
+}
+
+inline CBaseCombatCharacter *IContextualQuery::SelectMoreDangerousThreat( const INextBot *me, const CBaseCombatCharacter *subject, CBaseCombatCharacter *threat1, CBaseCombatCharacter *threat2 ) const
 {
 	return NULL;
 }

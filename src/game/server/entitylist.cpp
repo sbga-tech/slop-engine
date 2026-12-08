@@ -19,10 +19,9 @@
 #include "datacache/imdlcache.h"
 #include "tier1/utlhash.h"
 
-#ifdef PORTAL2
-#include "team.h"
-#include "portal_mp_gamerules.h"
-#endif // PORTAL2
+#if defined(TERROR)
+#include "terrorplayer.h"
+#endif
 
 #ifdef HL2_DLL
 #include "npc_playercompanion.h"
@@ -31,6 +30,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+CBaseEntity *FindPickerEntity( CBasePlayer *pPlayer );
 void SceneManager_ClientActive( CBasePlayer *player );
 
 static CUtlVector<IServerNetworkable*> g_DeleteList;
@@ -223,8 +223,6 @@ public:
 				Assert(m_simThinkList[i].nextThinkTick>=0);
 				int entinfoIndex = m_simThinkList[i].entEntry;
 				const CEntInfo *pInfo = gEntList.GetEntInfoPtrByIndex( entinfoIndex );
-				if ( !pInfo->m_pEntity )
-					continue;
 				pList[out] = (CBaseEntity *)pInfo->m_pEntity;
 				Assert(m_simThinkList[i].nextThinkTick==0 || pList[out]->GetFirstThinkTick()==m_simThinkList[i].nextThinkTick);
 				Assert( gEntList.IsEntityPtr( pList[out] ) );
@@ -369,8 +367,8 @@ public:
 
 	unsigned int operator()( const EntsByStringList_t &item ) const
 	{
-		COMPILE_TIME_ASSERT( sizeof( char * ) == sizeof( intp ) );
-		return HashIntp( ( intp )item.iszStr.ToCStr() );
+		COMPILE_TIME_ASSERT( sizeof(char *) == sizeof(int) );
+		return HashInt( (int)item.iszStr.ToCStr() );
 	}
 };
 
@@ -392,25 +390,11 @@ CGlobalEntityList::CGlobalEntityList()
 // only called from with the CBaseEntity destructor
 static bool g_fInCleanupDelete;
 
-void CGlobalEntityList::UpdateName( IHandleEntity *pHandleEnt, CBaseHandle hEnt )
-{
-	CEntInfo *pEntInfo = const_cast<CEntInfo *>( GetEntInfoPtr( hEnt ) );
-	IServerUnknown *pUnk = static_cast<IServerUnknown*>(LookupEntity( hEnt ));
-	CBaseEntity *pEnt = pUnk->GetBaseEntity();
-	pEntInfo->m_iClassName = MAKE_STRING( pEnt->GetClassname() );
-	pEntInfo->m_iName = pEnt->GetEntityName();
-}
-
-void CGlobalEntityList::UpdateName( IHandleEntity *pEnt )
-{
-	UpdateName( pEnt, pEnt->GetRefEHandle() );
-}
-
 
 // mark an entity as deleted
 void CGlobalEntityList::AddToDeleteList( IServerNetworkable *ent )
 {
-	if ( ent && ent->GetEntityHandle()->GetRefEHandle() != CBaseHandle( INVALID_EHANDLE ) )
+	if ( ent && ent->GetEntityHandle()->GetRefEHandle() != INVALID_EHANDLE_INDEX )
 	{
 		g_DeleteList.AddToTail( ent );
 	}
@@ -421,7 +405,6 @@ extern bool g_bDisableEhandleAccess;
 void CGlobalEntityList::CleanupDeleteList( void )
 {
 	VPROF( "CGlobalEntityList::CleanupDeleteList" );
-	SNPROF( "CGlobalEntityList::CleanupDeleteList" );
 	g_fInCleanupDelete = true;
 	// clean up the vphysics delete list as well
 	PhysOnCleanupDeleteList();
@@ -617,7 +600,7 @@ CBaseEntity *CGlobalEntityList::FindEntityByClassname( CBaseEntity *pStartEntity
 			continue;
 		}
 
-		if ( EntityNamesMatch( szName, pInfo->m_iClassName ) )
+		if ( pEntity->ClassMatches(szName) )
 			return pEntity;
 	}
 
@@ -693,51 +676,43 @@ CBaseEntity *CGlobalEntityList::FindEntityProcedural( const char *szName, CBaseE
 		}
 		else if ( FStrEq( pName, "picker" ) )
 		{
-			return UTIL_PlayerByIndex(1) ? UTIL_PlayerByIndex(1)->FindPickerEntity() : NULL;
+			return FindPickerEntity( UTIL_PlayerByIndex(1) );
 		}
 		else if ( FStrEq( pName, "self" ) )
 		{
 			return pSearchingEntity;
 		}
-#ifdef PORTAL2
-		else if ( FStrEq( pName, "player_orange" ) )
-		{
-			CTeam *pTeam = GetGlobalTeam( TEAM_RED );
-			Assert( pTeam );
-			if ( pTeam == NULL )
-				return NULL;
 
-			for ( int i = 0; i < pTeam->GetNumPlayers(); i++ )
-			{
-				if ( pTeam->GetPlayer( i ) != NULL )
-				{
-					return (CBaseEntity *) pTeam->GetPlayer( i );
-				}
-			}
-		}
-		else if ( FStrEq( pName, "player_blue" ) )
+#if defined(TERROR)
+		else if ( FStrEq( pName, "nick" ) || FStrEq(pName,"rochelle") || FStrEq(pName,"ellis") || FStrEq(pName, "coach") ||
+					FStrEq( pName, "bill" ) || FStrEq(pName,"zoey") || FStrEq(pName,"louis") || FStrEq(pName, "francis") )
 		{
-			CTeam *pTeam = GetGlobalTeam( TEAM_BLUE );
-			Assert( pTeam );
-			if ( pTeam == NULL )
-				return NULL;
-
-			for ( int i = 0; i < pTeam->GetNumPlayers(); i++ )
-			{
-				if ( pTeam->GetPlayer( i ) != NULL )
-				{
-					return (CBaseEntity *) pTeam->GetPlayer( i );
-				}
-			}
+			CTerrorPlayer *pPlayer = CTerrorPlayer::GetPlayerByCharacter( GetCharacterFromName( pName ) );
+			if ( pPlayer )
+				return pPlayer;
 		}
-#endif // PORTAL2
+#endif//TERROR
 		else 
 		{
 			Warning( "Invalid entity search name %s\n", szName );
 			Assert(0);
 		}
 	}
+	else if ( szName[0] == '#' )
+	{
+		const char *pName = szName + 1;
 
+		int index = atoi( pName );
+		if ( index )
+		{
+			return CBaseEntity::Instance( index );
+		}
+		else 
+		{
+			Warning( "Invalid entity index %s\n", szName );
+			Assert(0);
+		}
+	}
 	return NULL;
 }
 
@@ -754,7 +729,7 @@ CBaseEntity *CGlobalEntityList::FindEntityByName( CBaseEntity *pStartEntity, con
 	if ( !szName || szName[0] == 0 )
 		return NULL;
 
-	if ( szName[0] == '!' )
+	if ( szName[0] == '!' || szName[0] == '#' )
 	{
 		//
 		// Avoid an infinite loop, only find one match per procedural search!
@@ -776,10 +751,10 @@ CBaseEntity *CGlobalEntityList::FindEntityByName( CBaseEntity *pStartEntity, con
 			continue;
 		}
 
-		if ( pInfo->m_iName == NULL_STRING )
+		if ( !ent->m_iName )
 			continue;
 
-		if ( EntityNamesMatch( szName, pInfo->m_iName ) )
+		if ( ent->NameMatches( szName ) )
 		{
 			if ( pFilter && !pFilter->ShouldFindEntity(ent) )
 				continue;
@@ -807,41 +782,13 @@ CBaseEntity *CGlobalEntityList::FindEntityByNameFast( CBaseEntity *pStartEntity,
 			continue;
 		}
 
-		if ( pInfo->m_iName == NULL_STRING )
+		if ( !ent->m_iName )
 			continue;
 
-		if ( pInfo->m_iName == iszName )
+		if ( ent->m_iName == iszName )
 		{
 			return ent;
 		}
-	}
-
-	return NULL;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : pStartEntity - 
-//			szModelName - 
-//-----------------------------------------------------------------------------
-CBaseEntity *CGlobalEntityList::FindEntityByModelPartial( CBaseEntity *pStartEntity, const char *szModelName )
-{
-	const CEntInfo *pInfo = pStartEntity ? GetEntInfoPtr( pStartEntity->GetRefEHandle() )->m_pNext : FirstEntInfo();
-
-	for ( ; pInfo; pInfo = pInfo->m_pNext )
-	{
-		CBaseEntity *ent = (CBaseEntity *)pInfo->m_pEntity;
-		if ( !ent )
-		{
-			DevWarning( "NULL entity in global entity list!\n" );
-			continue;
-		}
-
-		if ( !ent->edict() || !ent->GetModelName() )
-			continue;
-
-		if ( V_stristr( STRING( ent->GetModelName() ), szModelName ) )
-			return ent;
 	}
 
 	return NULL;
@@ -934,7 +881,7 @@ CBaseEntity	*CGlobalEntityList::FindEntityByOutputTarget( CBaseEntity *pStartEnt
 				typedescription_t *dataDesc = &dmap->dataDesc[i];
 				if ( ( dataDesc->fieldType == FIELD_CUSTOM ) && ( dataDesc->flags & FTYPEDESC_OUTPUT ) )
 				{
-					CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((intp)ent + (intp)dataDesc->fieldOffset);
+					CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((int)ent + (int)dataDesc->fieldOffset);
 					if ( pOutput->GetActionForTarget( iTarget ) )
 						return ent;
 				}
@@ -1204,7 +1151,7 @@ CBaseEntity *CGlobalEntityList::FindEntityByClassnameWithin( CBaseEntity *pStart
 		if ( !pEntity->edict() && !pEntity->IsEFlagSet( EFL_SERVER_ONLY ) )
 			continue;
 
-		// Instead of checking absorigin vs sphere, check if the obb intersects the sphere.
+		// TERROR: instead of checking absorigin vs sphere, check if the obb intersects the sphere.
 		Vector vecRelativeCenter;
 		pEntity->CollisionProp()->WorldToCollisionSpace( vecSrc, &vecRelativeCenter );
 		if ( IsBoxIntersectingSphere( pEntity->CollisionProp()->OBBMins(),	pEntity->CollisionProp()->OBBMaxs(), vecRelativeCenter, flRadius ) )
@@ -1716,14 +1663,7 @@ public:
 	{
 		if ( pEntity->IsMarkedForDeletion() )
 			return;
-
-		Assert( !m_updateList.IsValidIndex( m_updateList.Find( pEntity ) ) );
 		m_updateList.AddToTail( pEntity );
-	}
-
-	void RemoveEntity( CBaseEntity *pEntity )
-	{
-		m_updateList.FindAndFastRemove( pEntity );
 	}
 
 private:
@@ -1737,16 +1677,10 @@ void EntityTouch_Add( CBaseEntity *pEntity )
 	g_TouchManager.AddEntity( pEntity );
 }
 
-void EntityTouch_Remove( CBaseEntity *pEntity )
-{
-	g_TouchManager.RemoveEntity( pEntity );
-}
-
 
 void CEntityTouchManager::FrameUpdatePostEntityThink()
 {
 	VPROF( "CEntityTouchManager::FrameUpdatePostEntityThink" );
-	SNPROF( "CEntityTouchManager::FrameUpdatePostEntityThink" );
 	// Loop through all entities again, checking their untouch if flagged to do so
 	
 	int count = m_updateList.Count();
@@ -1971,9 +1905,6 @@ private:
 
 CON_COMMAND(report_entities, "Lists all entities")
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	CSortedEntityList list;
 	CBaseEntity *pEntity = gEntList.FirstEnt();
 	while ( pEntity )
@@ -1987,9 +1918,6 @@ CON_COMMAND(report_entities, "Lists all entities")
 
 CON_COMMAND(report_touchlinks, "Lists all touchlinks")
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	CSortedEntityList list;
 	CBaseEntity *pEntity = gEntList.FirstEnt();
 	const char *pClassname = NULL;
@@ -2019,9 +1947,6 @@ CON_COMMAND(report_touchlinks, "Lists all touchlinks")
 
 CON_COMMAND(report_simthinklist, "Lists all simulating/thinking entities")
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	CBaseEntity *pTmp[NUM_ENT_ENTRIES];
 	int count = SimThink_ListCopy( pTmp, ARRAYSIZE(pTmp) );
 

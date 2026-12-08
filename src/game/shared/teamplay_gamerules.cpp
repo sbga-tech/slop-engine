@@ -19,6 +19,10 @@
 	#include "team.h"
 #endif
 
+#if defined(TERROR) && defined(GAME_DLL)
+#include "terrorplayer.h"
+#endif
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -28,11 +32,6 @@ static int team_scores[MAX_TEAMS];
 static int num_teams = 0;
 
 extern bool		g_fGameOver;
-extern ConVar sv_allchat;
-extern ConVar spec_replay_bot;
-
-// [jason] Used to allow dead chat as well
-extern ConVar sv_deadtalk;
 
 REGISTER_GAMERULES_CLASS( CTeamplayRules );
 
@@ -70,14 +69,6 @@ void CTeamplayRules::Precache( void )
 
 //-----------------------------------------------------------------------------
 // Purpose: 
-//
-// WARNING - this function is NOT called in CS:GO 
-//
-//  CCSGameRules (which has CTeamplayRules as a baseclass) ::Think() calls
-//    CGameRules::Think() directly, bypassing CTeamplayRules::Think() and 
-//    CMultiplayRules::Think()
-//
-//  Code placed in here is likely to NEVER be called
 //-----------------------------------------------------------------------------
 void CTeamplayRules::Think ( void )
 {
@@ -141,7 +132,33 @@ bool CTeamplayRules::ClientCommand( CBaseEntity *pEdict, const CCommand &args )
 
 const char *CTeamplayRules::SetDefaultPlayerTeam( CBasePlayer *pPlayer )
 {
-	return "default";
+	// copy out the team name from the model
+	int clientIndex = pPlayer->entindex();
+	const char *team = (!pPlayer->IsNetClient())?"default":engine->GetClientConVarValue( clientIndex, "cl_team" );
+
+	/* TODO
+
+	pPlayer->SetTeamName( team );
+
+	RecountTeams();
+
+	// update the current player of the team he is joining
+	if ( (pPlayer->TeamName())[0] == '\0' || !IsValidTeam( pPlayer->TeamName() ) || defaultteam.GetFloat() )
+	{
+		const char *pTeamName = NULL;
+		
+		if ( defaultteam.GetFloat() )
+		{
+			pTeamName = team_names[0];
+		}
+		else
+		{
+			pTeamName = TeamWithFewestPlayers();
+		}
+		pPlayer->SetTeamName( pTeamName );
+ 	} */
+
+	return team; //pPlayer->TeamName();
 }
 
 
@@ -153,8 +170,7 @@ void CTeamplayRules::InitHUD( CBasePlayer *pPlayer )
 	SetDefaultPlayerTeam( pPlayer );
 	BaseClass::InitHUD( pPlayer );
 
-	// this does a string compare and doesn't need to happen every frame
-	//RecountTeams();
+	RecountTeams();
 
 	/* TODO this has to be rewritten, maybe add a new USERINFO cvar "team"
 	const char *team = engine->GetClientConVarValue( pPlayer->entindex(), "cl_team" );
@@ -264,22 +280,18 @@ void CTeamplayRules::ClientSettingsChanged( CBasePlayer *pPlayer )
 	const char *pszOldName = pPlayer->GetPlayerName();
 
 	// msg everyone if someone changes their name,  and it isn't the first time (changing no name to current name)
-	// Note, this is case sensitive
-	if ( ( Q_strcmp( pszOldName, pszName ) != 0 ) &&
-		CanClientCustomizeOwnIdentity() )
+	// Note, not using FStrEq so that this is case sensitive
+	if ( pszOldName[0] != 0 && Q_strcmp( pszOldName, pszName ) )
 	{
-		if ( pszOldName[0] != '\0' )
+		IGameEvent * event = gameeventmanager->CreateEvent( "player_changename" );
+		if ( event )
 		{
-			IGameEvent * event = gameeventmanager->CreateEvent( "player_changename" );
-			if ( event )
-			{
-				event->SetInt( "userid", pPlayer->GetUserID() );
-				event->SetString( "oldname", pszOldName );
-				event->SetString( "newname", pszName );
-				gameeventmanager->FireEvent( event );
-			}
+			event->SetInt( "userid", pPlayer->GetUserID() );
+			event->SetString( "oldname", pszOldName );
+			event->SetString( "newname", pszName );
+			gameeventmanager->FireEvent( event );
 		}
-
+		
 		pPlayer->SetPlayerName( pszName );
 	}
 }
@@ -307,9 +319,7 @@ void CTeamplayRules::DeathNotice( CBasePlayer *pVictim, const CTakeDamageInfo &i
 					event->SetInt("killer", pk->GetUserID() );
 					event->SetInt("victim", pVictim->GetUserID() );
 					event->SetInt("priority", 7 );	// HLTV event priority, not transmitted
-					if( !OnReplayPrompt( pVictim, pk ) )
-						event->SetBool( "noreplay", true );
-
+					
 					gameeventmanager->FireEvent( event );
 				}
 				return;
@@ -345,7 +355,7 @@ bool CTeamplayRules::FPlayerCanTakeDamage( CBasePlayer *pPlayer, CBaseEntity *pA
 	if ( pAttacker && PlayerRelationship( pPlayer, pAttacker ) == GR_TEAMMATE )
 	{
 		// my teammate hit me.
-		if ( ( mp_friendlyfire.GetInt() == 0 ) && ( pAttacker != pPlayer ) )
+		if ( (friendlyfire.GetInt() == 0) && (pAttacker != pPlayer) )
 		{
 			// friendly fire is off, and this hit came from someone other than myself,  then don't get hurt
 			return false;
@@ -364,13 +374,7 @@ int CTeamplayRules::PlayerRelationship( CBaseEntity *pPlayer, CBaseEntity *pTarg
 	if ( !pPlayer || !pTarget || !pTarget->IsPlayer() )
 		return GR_NOTTEAMMATE;
 
-	// don't do string compares, just compare the team number
-// 	if ( (*GetTeamID(pPlayer) != '\0') && (*GetTeamID(pTarget) != '\0') && !stricmp( GetTeamID(pPlayer), GetTeamID(pTarget) ) )
-// 	{
-// 		return GR_TEAMMATE;
-// 	}
-
-	if ( pPlayer->GetTeamNumber() != TEAM_INVALID && pTarget->GetTeamNumber() != TEAM_INVALID && pPlayer->GetTeamNumber() == pTarget->GetTeamNumber() )
+	if ( (*GetTeamID(pPlayer) != '\0') && (*GetTeamID(pTarget) != '\0') && !stricmp( GetTeamID(pPlayer), GetTeamID(pTarget) ) )
 	{
 		return GR_TEAMMATE;
 	}
@@ -384,18 +388,8 @@ int CTeamplayRules::PlayerRelationship( CBaseEntity *pPlayer, CBaseEntity *pTarg
 //			*pSpeaker - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CTeamplayRules::PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly )
+bool CTeamplayRules::PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker )
 {
-	if ( !bTeamOnly && sv_allchat.GetBool() )
-	{
-		if ( !pSpeaker->IsAlive() )
-		{
-			// [jason] convar allows the dead to speak/chat with the living
-			return ( ( !pListener->IsAlive() || sv_deadtalk.GetBool() ) &&
-					 ( PlayerRelationship( pListener, pSpeaker ) == GR_TEAMMATE ) );
-		}
-	}
-
 	return ( PlayerRelationship( pListener, pSpeaker ) == GR_TEAMMATE );
 }
 
@@ -408,7 +402,17 @@ bool CTeamplayRules::ShouldAutoAim( CBasePlayer *pPlayer, edict_t *target )
 	if ( pTgt && pTgt->IsPlayer() )
 	{
 		if ( PlayerRelationship( pPlayer, pTgt ) == GR_TEAMMATE )
+		{
+#if defined(TERROR) 
+			CTerrorPlayer *pTerrorPlayer = ToTerrorPlayer( pTgt );
+			if ( pTerrorPlayer && pTerrorPlayer->IsJockeyVictim() )
+			{
+				return true;
+			}
+#endif
+
 			return false; // don't autoaim at teammates
+		}
 	}
 
 	return BaseClass::ShouldAutoAim( pPlayer, target );
@@ -432,14 +436,14 @@ int CTeamplayRules::IPointsForKill( CBasePlayer *pAttacker, CBasePlayer *pKilled
 
 //=========================================================
 //=========================================================
-// const char *CTeamplayRules::GetTeamID( CBaseEntity *pEntity )
-// {
-// 	if ( pEntity == NULL || pEntity->edict() == NULL )
-// 		return "";
-// 
-// 	// return their team name
-// 	return pEntity->TeamID();
-// }
+const char *CTeamplayRules::GetTeamID( CBaseEntity *pEntity )
+{
+	if ( pEntity == NULL || pEntity->edict() == NULL )
+		return "";
+
+	// return their team name
+	return pEntity->TeamID();
+}
 
 
 int CTeamplayRules::GetTeamIndex( const char *pTeamName )
@@ -516,15 +520,15 @@ const char *CTeamplayRules::TeamWithFewestPlayers( void )
 void CTeamplayRules::RecountTeams( void )
 {
 	char	*pName;
-	char	szTeamlist[TEAMPLAY_TEAMLISTLENGTH];
+	char	teamlist[TEAMPLAY_TEAMLISTLENGTH];
 
 	// loop through all teams, recounting everything
 	num_teams = 0;
 
 	// Copy all of the teams from the teamlist
 	// make a copy because strtok is destructive
-	Q_strncpy( szTeamlist, m_szTeamList, sizeof(szTeamlist) );
-	pName = szTeamlist;
+	Q_strncpy( teamlist, m_szTeamList, sizeof(teamlist) );
+	pName = teamlist;
 	pName = strtok( pName, ";" );
 	while ( pName != NULL && *pName )
 	{

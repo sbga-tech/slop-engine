@@ -6,10 +6,11 @@
 #include "cbase.h"
 #include "nav_mesh.h"
 #include "in_buttons.h"
-#include "NextBot.h"
-#include "NextBotUtil.h"
-#include "NextBotPlayer.h"
-#include "NextBotPlayerLocomotion.h"
+#include "nextbot.h"
+#include "nextbotutil.h"
+#include "nextbotplayer.h"
+#include "nextbotplayerlocomotion.h"
+#include "props.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -46,6 +47,8 @@ void PlayerLocomotion::Reset( void )
 
 	m_minSpeedLimit = 0.0f;
 	m_maxSpeedLimit = 9999999.9f;
+
+	m_flFacingEaseInTime = 0.25f;
 
 	BaseClass::Reset();
 }
@@ -305,16 +308,18 @@ PlayerLocomotion::LadderState PlayerLocomotion::DismountLadderTop( void )
 		return NO_LADDER;
 	}
 
-	IBody *body = GetBot()->GetBodyInterface();
-	Vector toGoal = m_ladderDismountGoal->GetCenter() - GetFeet();
-	toGoal.z = 0.0f;
-	float range = toGoal.NormalizeInPlace();
-	toGoal.z = 1.0f;
+	Vector moveTarget = m_ladderDismountGoal->GetCenter();
+	Vector myPos = GetFeet();
+	Vector toMoveTarget = moveTarget - myPos;
+	toMoveTarget.z = 0.0f;
+	float zDelta = moveTarget.z - myPos.z;
+	float distToMoveTarget = toMoveTarget.NormalizeInPlace();
 	
-	body->AimHeadTowards( body->GetEyePosition() + 100.0f * toGoal, IBody::MANDATORY, 0.1f, NULL, "Ladder dismount" );
+	IBody *body = GetBot()->GetBodyInterface();
+	body->AimHeadTowards( body->GetEyePosition() + 100.0f * toMoveTarget, IBody::MANDATORY, 0.1f, NULL, "Ladder dismount" );
 
 	// it is important to approach precisely, so use a very large weight to wash out all other Approaches
-	Approach( GetFeet() + 100.0f * toGoal, 9999999.9f );
+	Approach( moveTarget, 9999999.9f );
 
 	if ( GetBot()->IsDebugging( NEXTBOT_LOCOMOTION ) )
 	{
@@ -322,9 +327,8 @@ PlayerLocomotion::LadderState PlayerLocomotion::DismountLadderTop( void )
 		NDebugOverlay::HorzArrow( GetFeet(), m_ladderDismountGoal->GetCenter(), 5.0f, 255, 255, 0, 255, true, 0.1f );
 	}
 
-	// test 2D vector here in case nav area is under the geometry a bit
-	const float tolerance = 10.0f;
-	if ( GetBot()->GetEntity()->GetLastKnownArea() == m_ladderDismountGoal && range < tolerance )
+	const float tolerance = 20.0f;
+	if ( distToMoveTarget < tolerance && fabs( zDelta ) < body->GetStandHullHeight() )
 	{
 		// reached dismount goal
 		m_ladderInfo = NULL;
@@ -432,8 +436,29 @@ void PlayerLocomotion::AdjustPosture( const Vector &moveGoal )
 	if ( !body->IsActualPosture( IBody::STAND ) && !body->IsActualPosture( IBody::CROUCH ) )
 		return;
 
-	// not all games have auto-crouch, so don't assume it here
-	BaseClass::AdjustPosture( moveGoal );
+	//
+	// Stand or crouch as needed
+	//
+
+	CBasePlayer *player = ToBasePlayer( GetBot()->GetEntity() );
+	if ( player )
+	{
+		// players auto-crouch in gamemovement code, so mirror that posture here without doing extra traces
+		if ( player->IsAutoCrouched() )
+		{
+			if ( body->IsActualPosture( IBody::STAND ) )
+			{
+				body->SetDesiredPosture( IBody::CROUCH );
+			}
+		}
+		else
+		{
+			if ( body->IsActualPosture( IBody::CROUCH ) )
+			{
+				body->SetDesiredPosture( IBody::STAND );
+			}
+		}
+	}
 }
 
 
@@ -477,7 +502,6 @@ void PlayerLocomotion::Approach( const Vector &pos, float goalWeight )
 	float ahead = to.Dot( forward );
 	float side = to.Dot( right );
 
-#ifdef NEED_TO_INTEGRATE_MOTION_CONTROLLED_CODE_FROM_L4D_PLAYERS
 	// If we're climbing ledges, we need to stay crouched to prevent player movement code from messing
 	// with our origin.
 	CTerrorPlayer *player = ToTerrorPlayer(m_player);
@@ -486,7 +510,6 @@ void PlayerLocomotion::Approach( const Vector &pos, float goalWeight )
 		playerButtons->PressCrouchButton();
 		return;
 	}
-#endif
 
 	if ( m_player->IsOnLadder() && IsUsingLadder() && ( m_ladderState == ASCENDING_LADDER || m_ladderState == DESCENDING_LADDER ) )
 	{
@@ -597,29 +620,39 @@ void PlayerLocomotion::DriveTo( const Vector &pos )
 bool PlayerLocomotion::IsClimbPossible( INextBot *me, const CBaseEntity *obstacle ) const
 {
 	// don't jump unless we have to
-	const PathFollower *path = GetBot()->GetCurrentPath();
+	const Path *path = GetBot()->GetIntentionInterface()->QueryCurrentPath( GetBot() );
 	if ( path )
 	{
-		const float watchForClimbRange = 75.0f;
-		if ( !path->IsDiscontinuityAhead( GetBot(), Path::CLIMB_UP, watchForClimbRange ) )
+		const PathFollower *follower = dynamic_cast< const PathFollower * >( path );
+		if ( follower )
 		{
-			// we are not planning on climbing
-
-			// always allow climbing over movable obstacles
-			if ( obstacle && !const_cast< CBaseEntity * >( obstacle )->IsWorld() )
+			const float watchForClimbRange = 75.0f;
+			if ( !follower->IsDiscontinuityAhead( GetBot(), Path::CLIMB_UP, watchForClimbRange ) )
 			{
-				IPhysicsObject *physics = obstacle->VPhysicsGetObject();
-				if ( physics && physics->IsMoveable() )
+				// we are not planning on climbing
+
+				// always allow climbing over movable obstacles and breakable obstacles
+				if ( obstacle && !const_cast< CBaseEntity * >( obstacle )->IsWorld() )
 				{
-					// movable physics object - climb over it
-					return true;
-				}
-			}
+					IPhysicsObject *physics = obstacle->VPhysicsGetObject();
+					if ( physics && physics->IsMoveable() )
+					{
+						// movable physics object - climb over it
+						return true;
+					}
 
-			if ( !GetBot()->GetLocomotionInterface()->IsStuck() )
-			{
-				// we're not stuck - don't try to jump up yet
-				return false;
+					if ( dynamic_cast< const CBreakableProp* >( obstacle ) != NULL )
+					{
+						// breakable prop - climb over it
+						return true;
+					}
+				}
+
+				if ( !GetBot()->GetLocomotionInterface()->IsStuck() )
+				{
+					// we're not stuck - don't try to jump up yet
+					return false;
+				}
 			}
 		}
 	}
@@ -730,10 +763,7 @@ CBaseEntity *PlayerLocomotion::GetGround( void ) const
  */
 const Vector &PlayerLocomotion::GetGroundNormal( void ) const
 {
-	static Vector up( 0, 0, 1.0f );
-	return up;
-
-	// TODO: Integrate movehelper_server for this:  return m_player->GetGroundNormal();
+	return m_player->GetGroundNormal();
 }
 
 
@@ -784,13 +814,19 @@ bool PlayerLocomotion::IsUsingLadder( void ) const
  */
 void PlayerLocomotion::FaceTowards( const Vector &target )
 {
-	// player body follows view direction
-	Vector look( target.x, target.y, GetBot()->GetEntity()->EyePosition().z );
+	IBody *body = GetBot()->GetBodyInterface();
 
-	GetBot()->GetBodyInterface()->AimHeadTowards( look, IBody::BORING, 0.1f, NULL, "Body facing" );
+	// player body follows view direction
+	if ( body )
+	{
+		Vector look( target.x, target.y, GetBot()->GetEntity()->EyePosition().z );
+
+		body->AimHeadTowards( look, IBody::BORING, 0.1f, NULL, "Body facing", false, m_flFacingEaseInTime );
+	}
 }
 
 
+//-----------------------------------------------------------------------------------------------------
 //-----------------------------------------------------------------------------------------------------
 /**
 * Return position of "feet" - point below centroid of bot at feet level
@@ -808,19 +844,5 @@ const Vector &PlayerLocomotion::GetFeet( void ) const
 const Vector &PlayerLocomotion::GetVelocity( void ) const
 {
 	return m_player->GetAbsVelocity();
-}
-
-
-//-----------------------------------------------------------------------------------------------------
-float PlayerLocomotion::GetRunSpeed( void ) const
-{
-	return m_player->MaxSpeed();
-}
-
-
-//-----------------------------------------------------------------------------------------------------
-float PlayerLocomotion::GetWalkSpeed( void ) const
-{
-	return 0.5f * m_player->MaxSpeed();
 }
 

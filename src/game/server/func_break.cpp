@@ -13,17 +13,26 @@
 #include "explode.h"
 #include "in_buttons.h"
 #include "physics.h"
-#include "IEffects.h"
+#include "ieffects.h"
 #include "vstdlib/random.h"
-#include "engine/IEngineSound.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "engine/ienginesound.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "globals.h"
 #include "util.h"
 #include "physics_impact_damage.h"
 #include "tier0/icommandline.h"
 
 #ifdef PORTAL
+	#include "portal_shareddefs.h"
+	#include "portal_util_shared.h"
 	#include "prop_portal_shared.h"
+#endif
+
+#ifdef TERROR
+	#include "terror.h"
+	#include "terrorplayer.h"
+	#include "nextbotinterface.h"
+	#include "nextbotbodyinterface.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -32,6 +41,14 @@
 ConVar func_break_max_pieces( "func_break_max_pieces", "15", FCVAR_ARCHIVE | FCVAR_REPLICATED );
 ConVar func_break_reduction_factor( "func_break_reduction_factor", ".5" );
 extern ConVar breakable_disable_gib_limit;
+
+#ifdef TERROR
+ConVar DebugZombieBreakables( "z_debug_breakables", "0", FCVAR_CHEAT );
+#endif
+
+#ifdef HL1_DLL
+extern void PlayerPickupObject( CBasePlayer *pPlayer, CBaseEntity *pObject );
+#endif
 
 extern Vector		g_vecAttackDir;
 
@@ -97,6 +114,7 @@ const char *pFGDPropData[] =
 	"Pottery.Large",
 	"Pottery.Huge",
 	"Glass.Window",
+	"Wooden.Medium.NoStand",	// TERROR: Wooden.Medium variant that is AIWalkable 0 to prevent bots from climbing onto it
 };
 
 LINK_ENTITY_TO_CLASS( func_breakable, CBreakable );
@@ -109,6 +127,7 @@ BEGIN_DATADESC( CBreakable )
 
 	// Don't need to save/restore these because we precache after restore
 	//DEFINE_FIELD( m_idShard, FIELD_INTEGER ),
+	DEFINE_FIELD( m_angle, FIELD_FLOAT ),
 	DEFINE_FIELD( m_iszGibModel, FIELD_STRING ),
 	DEFINE_FIELD( m_iszSpawnObject, FIELD_STRING ),
 	DEFINE_KEYFIELD( m_ExplosionMagnitude, FIELD_INTEGER, "explodemagnitude" ),
@@ -118,6 +137,8 @@ BEGIN_DATADESC( CBreakable )
 	DEFINE_FIELD( m_iszPropData, FIELD_STRING ),
 	DEFINE_INPUT( m_impactEnergyScale, FIELD_FLOAT, "physdamagescale" ),
 	DEFINE_KEYFIELD( m_PerformanceMode, FIELD_INTEGER, "PerformanceMode" ),
+
+	DEFINE_KEYFIELD( m_breakableType, FIELD_INTEGER, "BreakableType" ),
 
 	DEFINE_INPUTFUNC( FIELD_VOID, "Break", InputBreak ),
 	DEFINE_INPUTFUNC( FIELD_INTEGER, "SetHealth", InputSetHealth ),
@@ -152,6 +173,9 @@ BEGIN_DATADESC( CBreakable )
 	DEFINE_FIELD( m_flLastPhysicsInfluenceTime, FIELD_TIME ),
 
 END_DATADESC()
+
+IMPLEMENT_SERVERCLASS_ST(CBreakable, DT_Breakable )
+END_SEND_TABLE()
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -246,6 +270,13 @@ void CBreakable::Spawn( void )
 	SetSolid( SOLID_BSP );
     SetMoveType( MOVETYPE_PUSH );
 	
+	// this is a hack to shoot the gibs in a specific yaw/direction
+	m_angle = GetLocalAngles().y;
+#ifndef TERROR
+	// TERROR - this breaks glass parented to doors, etc
+	SetLocalAngles( vec3_angle );
+#endif
+	
 	SetModel( STRING( GetModelName() ) );//set size and link into world.
 
 	SetTouch( &CBreakable::BreakTouch );
@@ -264,6 +295,31 @@ void CBreakable::Spawn( void )
 	}
 
 	CreateVPhysics();
+
+#ifdef TERROR
+	// HACK: Leave name hack in place so maps don't have to be changed. Should be removed for future work.
+	if (!DebugZombieBreakables.GetBool())
+	{
+		if ( m_breakableType == 2 || FStrEq( STRING( GetEntityName() ), "hulk" ) || FStrEq( STRING( GetEntityName() ), "tank" ) )
+		{
+			m_spawnflags |= SF_BREAK_HULK_ONLY;
+			SetInteraction( PROPINTER_BREAK_TANK_ONLY );
+			SetAIWalkable( false );
+		}
+		else if ( m_breakableType == 1 || FStrEq( STRING( GetEntityName() ), "zombie" ) )
+		{
+			m_spawnflags |= SF_BREAK_MOB_ONLY;
+			SetInteraction( PROPINTER_BREAK_MOB_ONLY );
+			SetAIWalkable( false );
+		}
+	}
+
+	// TERROR:
+	m_disabledByCheckpoint = false;
+
+	// tell the navigation mesh about this breakable, in case it blocks sections of the mesh
+	TheNavMesh->OnBreakableCreated( this );
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -275,7 +331,7 @@ void CBreakable::ParsePropData( void )
 	if ( m_iszPropData == NULL_STRING )
 		return;
 
-	if ( StringHasPrefixCaseSensitive( STRING(m_iszPropData), "None" ) )
+	if ( !Q_strncmp( STRING(m_iszPropData), "None", 4 ) )
 		return;
 
 	g_PropDataSystem.ParsePropFromBase( this, this, STRING(m_iszPropData) );
@@ -300,13 +356,13 @@ const char *CBreakable::MaterialSound( Materials precacheMaterial )
 	case matWood:
 		return "Breakable.MatWood";
 	case matFlesh:
+	case matWeb:
 		return "Breakable.MatFlesh";
 	case matComputer:
 		return "Breakable.Computer";
 	case matUnbreakableGlass:
 	case matGlass:
 		return "Breakable.MatGlass";
-	case matMetalPanel:
 	case matMetal:
 		return "Breakable.MatMetal";
 	case matCinderBlock:
@@ -359,10 +415,6 @@ void CBreakable::Precache( void )
 	case matUnbreakableGlass:
 	case matGlass:
 		pGibName = "GlassChunks";
-		break;
-
-	case matMetalPanel:
-		pGibName = "MetalPanelChunks";
 		break;
 
 	case matMetal:
@@ -471,7 +523,6 @@ void CBreakable::DamageSound( void )
 		soundname = "Breakable.MatWood";
 		break;
 
-	case matMetalPanel:
 	case matMetal:
 		soundname = "Breakable.MatMetal";
 		break;
@@ -665,6 +716,12 @@ void CBreakable::Break( CBaseEntity *pBreaker )
 {
 	if ( IsBreakable() )
 	{
+#ifndef TERROR
+		// TERROR - this breaks glass parented to doors, etc
+		QAngle angles = GetLocalAngles();
+		angles.y = m_angle;
+		SetLocalAngles( angles );
+#endif
 		m_hBreaker = pBreaker;
 		Die();
 	}
@@ -706,7 +763,7 @@ void CBreakable::VPhysicsCollision( int index, gamevcollisionevent_t *pEvent )
 	Vector damagePos;
 	pEvent->pInternalData->GetContactPoint( damagePos );
 	Vector damageForce = pEvent->postVelocity[index] * pEvent->pObjects[index]->GetMass();
-	if ( damageForce == vec3_origin )
+	if ( damageForce == vec3_origin && pEvent->pObjects[!index] )
 	{
 		// This can happen if this entity is a func_breakable, and can't move.
 		// Use the velocity of the entity that hit us instead.
@@ -755,6 +812,68 @@ void CBreakable::VPhysicsCollision( int index, gamevcollisionevent_t *pEvent )
 //-----------------------------------------------------------------------------
 int CBreakable::OnTakeDamage( const CTakeDamageInfo &info )
 {
+#ifdef TERROR
+	// limit Tank or Mob only breakables
+	if ( !DebugZombieBreakables.GetBool() )
+	{
+		if ( m_spawnflags & SF_BREAK_HULK_ONLY )
+		{
+			if ( info.GetAttacker() == NULL )
+				return 0;
+			
+			if ( !info.GetAttacker()->IsPlayer() )
+				return 0;
+
+			CBaseEntity *inflictor = info.GetInflictor();
+			if ( !inflictor )
+				return 0;
+
+			if ( !inflictor->ClassMatches( "weapon_tank_claw" ) && !inflictor->ClassMatches( "tank_rock" ) )
+				return 0;
+		}
+		else if ( m_spawnflags & SF_BREAK_MOB_ONLY )
+		{
+			if ( info.GetAttacker() == NULL || info.GetAttacker()->GetTeamNumber() != TEAM_ZOMBIE )
+				return 0;
+
+			// NextBot check
+			INextBot *bot = dynamic_cast< INextBot * >( info.GetAttacker() );
+			if ( bot )
+			{
+				IBody *body = bot->GetBodyInterface();
+				if ( !body || body->IsArousal( IBody::NEUTRAL ) )
+				{
+					// only hyped-up Infected can break mob walls
+					return 0;
+				}
+			}
+			else if ( info.GetAttacker()->IsPlayer() )
+			{
+				// a player attacked us
+				CBasePlayer *player = (CBasePlayer *)info.GetAttacker();
+				if ( player->GetTeamNumber() != TEAM_ZOMBIE )
+					return 0;
+			}
+		}
+	}
+
+	if ( !TheDirector->IsFinale() && info.GetAttacker() && info.GetAttacker()->GetTeamNumber() == TEAM_ZOMBIE )
+	{
+		TerrorNavArea *area = (TerrorNavArea *)TheNavMesh->GetNearestNavArea( GetAbsOrigin() );
+		if ( area && area->HasSpawnAttributes( TerrorNavArea::SPAWN_FINALE ) )
+		{
+			if ( !HasInteraction( PROPINTER_BREAK_TANK_ONLY ) )
+			{
+				CTerrorPlayer *player = ToTerrorPlayer( info.GetAttacker() );
+				if ( player && !player->IsA( ZOMBIE_TANK ) )
+				{
+					return 0;
+				}
+			}
+		}
+	}
+#endif
+
 	Vector	vecTemp;
 
 	CTakeDamageInfo subInfo = info;
@@ -775,7 +894,7 @@ int CBreakable::OnTakeDamage( const CTakeDamageInfo &info )
 	if (!IsBreakable())
 		return 0;
 
-	float flPropDamage = GetBreakableDamage( subInfo, this );
+	float flPropDamage = GetBreakableDamage( subInfo, assert_cast<IBreakableWithPropData*>(this) );
 	subInfo.SetDamage( flPropDamage );
 	
 	int iPrevHealth = m_iHealth;
@@ -787,8 +906,8 @@ int CBreakable::OnTakeDamage( const CTakeDamageInfo &info )
 	if ( !UpdateHealth( iNewHealth, info.GetAttacker() ) )
 		return 1;
 
-	// Make a shard noise each time func breakable is hit, if it's capable of taking damage and it took damage
-	if ( m_takedamage == DAMAGE_YES && m_iHealth < iPrevHealth )
+	// Make a shard noise each time func breakable is hit, if it's capable of taking damage
+	if ( m_takedamage == DAMAGE_YES )
 	{
 		// Don't play shard noise if being burned.
 		// Don't play shard noise if cbreakable actually died.
@@ -799,6 +918,22 @@ int CBreakable::OnTakeDamage( const CTakeDamageInfo &info )
 	}
 
 	return 1;
+}
+
+//------------------------------------------------------------------------------
+// Override baseentity behavior, which removes this entity immediately. Instead,
+// we need time to fire outputs and such and then set removal for the next think.
+//------------------------------------------------------------------------------
+void CBreakable::Event_Killed( const CTakeDamageInfo &info )
+{
+	if( info.GetAttacker() )
+	{
+		info.GetAttacker()->Event_KilledOther(this, info);
+	}
+
+ 	m_takedamage = DAMAGE_NO;
+ 	m_lifeState = LIFE_DEAD;
+// 	UTIL_Remove( this );
 }
 
 //------------------------------------------------------------------------------
@@ -859,6 +994,12 @@ void CBreakable::ResetOnGroundFlags(void)
 //-----------------------------------------------------------------------------
 void CBreakable::Die( void )
 {
+#ifdef TERROR
+	// allow the navigation mesh to update itself due to this breakable breaking
+	/// @todo move this later after we are no longer using the name as a flag
+	TheNavMesh->OnBreakableBroken( this );
+#endif
+
 	Vector vecVelocity;// shard velocity
 	char cFlag = 0;
 	int pitch;
@@ -903,12 +1044,12 @@ void CBreakable::Die( void )
 		break;
 
 	case matMetal:
-	case matMetalPanel:
 		soundname = "Breakable.Metal";
 		cFlag = BREAK_METAL;
 		break;
 
 	case matFlesh:
+	case matWeb:
 		soundname = "Breakable.Flesh";
 		cFlag = BREAK_FLESH;
 		break;
@@ -934,6 +1075,8 @@ void CBreakable::Die( void )
 				event->SetInt( "userid", ToBasePlayer( m_hBreaker )->GetUserID() );
 				event->SetInt( "entindex", entindex() );
 				event->SetInt( "material", cFlag );
+				if( m_spawnflags & SF_BREAK_HULK_ONLY )
+					event->SetBool( "hulkonly", true );
 				gameeventmanager->FireEvent( event );
 			}
 		}
@@ -1149,7 +1292,7 @@ public:
 	// breakables use an overridden takedamage
 	virtual int OnTakeDamage( const CTakeDamageInfo &info );
 	virtual void VPhysicsCollision( int index, gamevcollisionevent_t *pEvent );
-	unsigned int PhysicsSolidMaskForEntity( void ) const { return MASK_PLAYERSOLID; }
+	unsigned int PhysicsSolidMaskForEntity( void ) const { return MASK_DEFAULTPLAYERSOLID | MASK_NPCSOLID; }
 };
 
 
@@ -1178,7 +1321,7 @@ void CPushable::Spawn( void )
 
 bool CPushable::CreateVPhysics( void )
 {
-	VPhysicsInitNormal( SOLID_VPHYSICS, 0, false );
+	VPhysicsInitNormal( SOLID_VPHYSICS, FSOLID_PHYSICS2, false );
 	IPhysicsObject *pPhysObj = VPhysicsGetObject();
 	if ( pPhysObj )
 	{

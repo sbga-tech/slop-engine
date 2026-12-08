@@ -1,4 +1,4 @@
-//========= Copyright  1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -8,33 +8,23 @@
 #include "baseviewmodel_shared.h"
 #include "datacache/imdlcache.h"
 
-#include "cs_shareddefs.h"
+#ifdef CLIENT_DLL
+#include "clientterrorplayer.h"
+#else
+#include "terrorplayer.h"
+#endif
+
+#include "terroractivities.h"
+#include "weapons/weaponactivities.h"
+#include "weapons/terrorweapon.h"
 
 #if defined( CLIENT_DLL )
 #include "iprediction.h"
 #include "prediction.h"
-#include "inputsystem/iinputsystem.h"
-#include "iclientmode.h"
-
-#ifdef GRENADE_UNDERHAND_FEATURE_ENABLED
-#include "weapon_basecsgrenade.h"
-#endif
-
+#include "animation.h"
 #else
 #include "vguiscreen.h"
 #endif
-
-#if defined( CLIENT_DLL ) && defined( SIXENSE )
-#include "sixense/in_sixense.h"
-#include "sixense/sixense_convars_extern.h"
-#endif
-
-#if defined(CLIENT_DLL) && defined( CSTRIKE15 )
-#include "c_cs_player.h"
-#endif
-
-
-extern ConVar in_forceuser;
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -46,8 +36,6 @@ extern ConVar in_forceuser;
 	ConVar viewmodel_offset_x( "viewmodel_offset_x", "0.0", FCVAR_ARCHIVE );	 // the viewmodel offset from default in X
 	ConVar viewmodel_offset_y( "viewmodel_offset_y", "0.0", FCVAR_ARCHIVE );	 // the viewmodel offset from default in Y
 	ConVar viewmodel_offset_z( "viewmodel_offset_z", "0.0", FCVAR_ARCHIVE );	 // the viewmodel offset from default in Z
-	ConVar viewmodel_recoil( "viewmodel_recoil", "1.0", FCVAR_ARCHIVE, "Amount of weapon recoil/aimpunch to display on viewmodel", true, 0.0f, true, 1.0f );
-	#define VIEWMODEL_RECOIL_SCALE_MAGIC 0.325f /* amount to scale aimpunch -> viewmodel angle to match actual result.  probably due to aimpunch being partially reflected in view angle already? */
 #endif
 
 //-----------------------------------------------------------------------------
@@ -60,22 +48,7 @@ CBaseViewModel::CBaseViewModel()
 	m_nOldAnimationParity = 0;
 	m_EntClientFlags |= ENTCLIENTFLAG_ALWAYS_INTERPOLATE;
 	RenderWithViewModels( true );
-	m_flStatTrakGlowMultiplier = 0.0f;
-	m_flStatTrakGlowMultiplierIdeal = 0.0f;
-	m_szLastSound[0] = '\0';
-	m_flLastSoundTime = 0.0f;
-
-	m_flCamDriverAppliedTime = 0;
-	m_flCamDriverWeight = 0;
-	m_vecCamDriverLastPos.Init();
-	m_angCamDriverLastAng.Init();
-
-#ifdef IRONSIGHT
-	m_bScopeStencilMaskModeEnabled = false;
-#endif
-
-	m_bMaintainSequenceTransitions = true;
-
+	m_iCameraAttachment = -1;
 #endif
 
 	SetRenderColor( 255, 255, 255 );
@@ -89,8 +62,6 @@ CBaseViewModel::CBaseViewModel()
 	m_nViewModelIndex	= 0;
 
 	m_nAnimationParity	= 0;
-
-	m_bShouldIgnoreOffsetAndAccuracy = false;
 }
 
 //-----------------------------------------------------------------------------
@@ -250,11 +221,8 @@ void CBaseViewModel::SpawnControlPanels()
 		MatrixGetColumn( panelToWorld, 3, lr );
 		VectorTransform( lr, worldToPanel, lrlocal );
 
-		// Not sure why, but the transform for the vgui panel to the world is improperly scaling.
-		// We add a fudge value here to compensate.
-		const float SCALE_FUDGE = 1.6f;
-		float flWidth = fabs( lrlocal.x ) * SCALE_FUDGE;
-		float flHeight = fabs( lrlocal.y ) * SCALE_FUDGE;
+		float flWidth = lrlocal.x;
+		float flHeight = lrlocal.y;
 
 		CVGuiScreen *pScreen = CreateVGuiScreen( pScreenClassname, pScreenName, pEntityToSpawnOn, this, nLLAttachmentIndex );
 		pScreen->ChangeTeam( GetTeamNumber() );
@@ -345,23 +313,24 @@ void CBaseViewModel::RemoveEffects( int nEffects )
 //-----------------------------------------------------------------------------
 void CBaseViewModel::SetWeaponModel( const char *modelname, CBaseCombatWeapon *weapon )
 {
+	m_nSkin = 0;
 	m_hWeapon = weapon;
 
 #if defined( CLIENT_DLL )
-
-	int nOldModelIndex = GetModelIndex();
-
 	SetModel( modelname );
 
-	if ( nOldModelIndex != GetModelIndex() )
+	MDLCACHE_CRITICAL_SECTION();
+	CStudioHdr *hdr = GetModelPtr();
+	if ( hdr )
 	{
-		SetSequence( MAX( 0, SelectHeaviestSequence( ACT_VM_DRAW ) ) ); // attempt to set deploy animation, until slammed by server
-		SetCycle( 0 ); // reset cycle
-		ResetSequenceInfo();
-		m_flAnimTime = gpGlobals->curtime; // reset interpolation
-		m_SequenceTransitioner.RemoveAll();
+		Activity idleActivity = ACT_VM_IDLE;
+		CTerrorWeapon *terrorWeapon = assert_cast< CTerrorWeapon * >(weapon);
+		if ( terrorWeapon )
+		{
+			idleActivity = terrorWeapon->TranslateViewmodelActivity( idleActivity );
+		}
+		SetSequence( SelectHeaviestSequence( hdr, idleActivity ) );
 	}
-
 #else
 	string_t str;
 	if ( modelname != NULL )
@@ -384,6 +353,19 @@ void CBaseViewModel::SetWeaponModel( const char *modelname, CBaseCombatWeapon *w
 
 		bool showControlPanels = weapon && weapon->ShouldShowControlPanels();
 		SetControlPanelsActive( showControlPanels );
+
+		MDLCACHE_CRITICAL_SECTION();
+		CStudioHdr *hdr = GetModelPtr();
+		if ( hdr )
+		{
+			Activity idleActivity = ACT_VM_IDLE;
+			CTerrorWeapon *terrorWeapon = assert_cast< CTerrorWeapon * >(weapon);
+			if ( terrorWeapon )
+			{
+				idleActivity = terrorWeapon->TranslateViewmodelActivity( idleActivity );
+			}
+			SetSequence( SelectHeaviestSequence( idleActivity ) );
+		}
 	}
 #endif
 }
@@ -397,6 +379,7 @@ CBaseCombatWeapon *CBaseViewModel::GetOwningWeapon( void )
 	return m_hWeapon.Get();
 }
 
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : sequence - 
@@ -405,69 +388,114 @@ void CBaseViewModel::SendViewModelMatchingSequence( int sequence )
 {
 	// since all we do is send a sequence number down to the client, 
 	// set this here so other weapons code knows which sequence is playing.
-	SetSequence( sequence );
+	Activity idleActivity = ACT_VM_IDLE;
+	CTerrorWeapon *terrorWeapon = assert_cast< CTerrorWeapon * >(GetOwningWeapon());
+	if ( terrorWeapon )
+	{
+		idleActivity = terrorWeapon->TranslateViewmodelActivity( idleActivity );
+	}
+
+	Activity originalActivity = GetSequenceActivity( sequence );
+	if ( originalActivity == idleActivity )
+		return;
+
+	int layer = VIEWMODEL_FIRE_LAYER;
+	if ( terrorWeapon )
+	{
+		layer = terrorWeapon->GetLayerForViewmodelActivity( originalActivity );
+	}
+
+#ifdef CLIENT_DLL
+	MDLCACHE_CRITICAL_SECTION();
+	CStudioHdr *hdr = GetModelPtr();
+#endif
+
+	switch ( originalActivity )
+	{
+	case ACT_VM_IDLE:
+		return;
+	case ACT_VM_DEPLOY:
+#ifdef CLIENT_DLL
+		SetSequence( SelectHeaviestSequence( hdr, idleActivity ) );
+#else
+		SetSequence( SelectHeaviestSequence( idleActivity ) );
+#endif
+		break;
+	}
+
+	Activity translatedActivity = originalActivity;
+	if ( terrorWeapon )
+	{
+		translatedActivity = terrorWeapon->CalcViewmodelLayerActivity( translatedActivity );
+		translatedActivity = terrorWeapon->TranslateViewmodelActivity( translatedActivity );
+	}
+
+	if ( translatedActivity != originalActivity )
+	{
+		sequence = SelectWeightedSequence( translatedActivity );
+	}
+
+	if ( GetNumAnimOverlays() != VIEWMODEL_NUM_LAYERS )
+	{
+		SetNumAnimOverlays( VIEWMODEL_NUM_LAYERS );
+#ifdef CLIENT_DLL
+		for ( int i=0; i<VIEWMODEL_NUM_LAYERS; ++i )
+		{
+			GetAnimOverlay( i )->Reset();
+			GetAnimOverlay( i )->SetOrder( C_BaseAnimatingOverlay::MAX_OVERLAYS );
+		}
+#endif
+	}
+
+	CAnimationLayer *pLayer = GetAnimOverlay( layer );
+	pLayer->SetCycle( 0.0f );
+#ifdef CLIENT_DLL
+	if ( prediction->IsFirstTimePredicted() )
+	{
+		SetOverlayPrevEventCycle( 0, -0.01f );
+	}
+#endif
+
+	pLayer->SetPrevCycle( 0.0f );
+	pLayer->SetSequence( sequence );
+	pLayer->SetPlaybackRate( GetPlaybackRate() );
+	pLayer->SetWeight( 1.0f );
+	pLayer->m_flLayerAnimtime = gpGlobals->curtime;
+	pLayer->SetOrder( layer );
+#ifndef CLIENT_DLL
+	pLayer->m_fFlags |= ANIM_LAYER_ACTIVE; 
+	pLayer->m_bLooping = false;
+	pLayer->m_flPlaybackRate = 1.0f;
+	pLayer->m_flBlendIn = 0.0f;
+	pLayer->m_flBlendOut = 0.0f;
+#endif
+
+#ifdef CLIENT_DLL
+	m_nLayerSequence = sequence;
+#else
+	m_nLayerSequence.GetForModify() = sequence;
+#endif
+	m_nLayer = layer;
+	m_flLayerStartTime = gpGlobals->curtime;
 
 	m_nAnimationParity = ( m_nAnimationParity + 1 ) & ( (1<<VIEWMODEL_ANIMATION_PARITY_BITS) - 1 );
 
 #if defined( CLIENT_DLL )
 	m_nOldAnimationParity = m_nAnimationParity;
 
-	// Force frame interpolation to start at exactly frame zero
-	m_flAnimTime			= gpGlobals->curtime;
 #else
 	CBaseCombatWeapon *weapon = m_hWeapon.Get();
 	bool showControlPanels = weapon && weapon->ShouldShowControlPanels();
 	SetControlPanelsActive( showControlPanels );
 #endif
-
-	// Restart animation at frame 0
-	SetCycle( 0 );
-	ResetSequenceInfo();
 }
 
 #if defined( CLIENT_DLL )
 #include "ivieweffects.h"
 #endif
 
-#ifdef CLIENT_DLL
-void CBaseViewModel::PostBuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[] )
-{
-	int nCamDriverBone = LookupBone( "cam_driver" );
-	if ( nCamDriverBone != -1 )
-	{
-		m_flCamDriverAppliedTime = gpGlobals->curtime;		
-		VectorCopy( pos[nCamDriverBone], m_vecCamDriverLastPos );
-		QuaternionAngles( q[nCamDriverBone], m_angCamDriverLastAng );
-
-		if ( ShouldFlipModel() )
-		{
-			m_angCamDriverLastAng[YAW] = -m_angCamDriverLastAng[YAW];
-			m_vecCamDriverLastPos.y = -m_vecCamDriverLastPos.y;
-		}
-
-	}
-}
-#endif
-
 void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePosition, const QAngle& eyeAngles )
 {
-
-#ifdef GRENADE_UNDERHAND_FEATURE_ENABLED
-#ifdef CLIENT_DLL
-	// apply viewmodel pose param
-	if ( owner )
-	{
-		CBaseCSGrenade* pGrenade = dynamic_cast<CBaseCSGrenade*>( owner->GetActiveWeapon() );
-		if ( pGrenade )
-		{
-			int iPoseParam = LookupPoseParameter( "throwcharge" );
-			if ( iPoseParam != -1 )
-				SetPoseParameter( iPoseParam, clamp(pGrenade->ApproachThrownStrength(), 0.0f, 1.0f) );
-		}
-	}
-#endif
-#endif
-
 	// UNDONE: Calc this on the server?  Disabled for now as it seems unnecessary to have this info on the server
 #if defined( CLIENT_DLL )
 	QAngle vmangoriginal = eyeAngles;
@@ -479,25 +507,7 @@ void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePos
 	Vector vecForward;
 	AngleVectors( vmangoriginal, &vecForward, &vecRight, &vecUp );
 	//Vector vecOffset = Vector( viewmodel_offset_x.GetFloat(), viewmodel_offset_y.GetFloat(), viewmodel_offset_z.GetFloat() ); 
-	if ( !m_bShouldIgnoreOffsetAndAccuracy )
-	{
-#ifdef IRONSIGHT
-		CWeaponCSBase *pIronSightWeapon = (CWeaponCSBase*)owner->GetActiveWeapon();
-		if ( pIronSightWeapon )
-		{
-			CIronSightController* pIronSightController = pIronSightWeapon->GetIronSightController();
-			if ( pIronSightController && pIronSightController->IsInIronSight() )
-			{
-				float flInvIronSightAmount = ( 1.0f - pIronSightController->GetIronSightAmount() );
-
-				vecForward *= flInvIronSightAmount;
-				vecUp *= flInvIronSightAmount;
-				vecRight *=	flInvIronSightAmount;
-			}
-		}	
-#endif
-		vmorigin += (vecForward * viewmodel_offset_y.GetFloat()) + (vecUp * viewmodel_offset_z.GetFloat()) + (vecRight * viewmodel_offset_x.GetFloat());
-	}
+	vmorigin += (vecForward * viewmodel_offset_y.GetFloat()) + (vecUp * viewmodel_offset_z.GetFloat()) + (vecRight * viewmodel_offset_x.GetFloat());
 
 	// TrackIR
 	if ( IsHeadTrackingEnabled() )
@@ -508,27 +518,6 @@ void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePos
 	}
 	// TrackIR
 
-	CBaseCombatWeapon *pWeapon = m_hWeapon.Get();
-	//Allow weapon lagging
-	if ( pWeapon != NULL )
-	{
-		if ( !prediction->InPrediction() )
-		{
-			// add weapon-specific bob 
-			pWeapon->AddViewmodelBob( this, vmorigin, vmangles );
-#if defined ( CSTRIKE_DLL )
-			CalcViewModelLag( vmorigin, vmangles, vmangoriginal );
-#endif
-		}
-	}
-	// Add model-specific bob even if no weapon associated (for head bob for off hand models)
-	AddViewModelBob( owner, vmorigin, vmangles );
-#if !defined ( CSTRIKE_DLL )
-	// This was causing weapon jitter when rotating in updated CS:S; original Source had this in above InPrediction block  07/14/10
-	// Add lag
-	CalcViewModelLag( vmorigin, vmangles, vmangoriginal );
-#endif
-
 	if ( !prediction->InPrediction() )
 	{
 		// Let the viewmodel shake at about 10% of the amplitude of the player's view
@@ -536,30 +525,17 @@ void CBaseViewModel::CalcViewModelView( CBasePlayer *owner, const Vector& eyePos
 		GetViewEffects()->ApplyShake( vmorigin, vmangles, 0.1 );	
 	}
 
-#ifdef CSTRIKE15
-	CCSPlayer* pCSPlayer = ToCSPlayer( owner );
-	if ( pCSPlayer )
-	{
-		QAngle recoilAngle = pCSPlayer->GetAimPunchAngle() * viewmodel_recoil.GetFloat() * VIEWMODEL_RECOIL_SCALE_MAGIC;
-
-		// flip yaw in lefthanded mode
-		if ( ShouldFlipModel() )
-			recoilAngle[YAW] = -recoilAngle[YAW];
-
-		vmangles += recoilAngle;
-	}
-#endif
-
 	SetLocalOrigin( vmorigin );
 	SetLocalAngles( vmangles );
 
-#endif //#if defined( CLIENT_DLL )
-
+#endif
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+float g_fMaxViewModelLag = 1.5f;
+
 void CBaseViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& original_angles )
 {
 	Vector vOriginalOrigin = origin;
@@ -579,9 +555,9 @@ void CBaseViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& o
 		// If we start to lag too far behind, we'll increase the "catch up" speed.  Solves the problem with fast cl_yawspeed, m_yaw or joysticks
 		//  rotating quickly.  The old code would slam lastfacing with origin causing the viewmodel to pop to a new position
 		float flDiff = vDifference.Length();
-		if ( flDiff > 1.5f )
+		if ( (flDiff > g_fMaxViewModelLag) && (g_fMaxViewModelLag > 0.0f) )
 		{
-			float flScale = flDiff / 1.5f;
+			float flScale = flDiff / g_fMaxViewModelLag;
 			flSpeed *= flScale;
 		}
 
@@ -594,7 +570,6 @@ void CBaseViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& o
 		Assert( m_vecLastFacing.IsValid() );
 	}
 
-#if !defined( PORTAL ) //floor/wall floor/floor portals cause a sudden and large pitch change, causing a pop unless we write a bunch of interpolation code. Easier to just disable this
 	Vector right, up;
 	AngleVectors( original_angles, &forward, &right, &up );
 
@@ -604,20 +579,28 @@ void CBaseViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& o
 	else if ( pitch < -180.0f )
 		pitch += 360.0f;
 
+	if ( g_fMaxViewModelLag == 0.0f )
+	{
+		origin = vOriginalOrigin;
+		angles = vOriginalAngles;
+	}
+
 	//FIXME: These are the old settings that caused too many exposed polys on some models
 	VectorMA( origin, -pitch * 0.035f,	forward,	origin );
 	VectorMA( origin, -pitch * 0.03f,		right,	origin );
 	VectorMA( origin, -pitch * 0.02f,		up,		origin);
-#endif
 }
 
 //-----------------------------------------------------------------------------
 // Stub to keep networking consistent for DEM files
 //-----------------------------------------------------------------------------
 #if defined( CLIENT_DLL )
-  extern void RecvProxy_EffectFlags( const CRecvProxyData *pData, void *pStruct, void *pOut );
+void RecvProxy_EffectFlagsIgnoreNoDraw( const CRecvProxyData *pData, void *pStruct, void *pOut )
+{
+	((C_BaseEntity*)pStruct)->SetEffects( pData->m_Value.m_Int & ~EF_NODRAW );
+}
+
  void RecvProxy_ViewmodelSequenceNum( const CRecvProxyData *pData, void *pStruct, void *pOut );
- void RecvProxy_Viewmodel( const CRecvProxyData *pData, void *pStruct, void *pOut );
 #endif
 
 //-----------------------------------------------------------------------------
@@ -627,93 +610,92 @@ void CBaseViewModel::CalcViewModelLag( Vector& origin, QAngle& angles, QAngle& o
 static void RecvProxy_Weapon( const CRecvProxyData *pData, void *pStruct, void *pOut )
 {
 	CBaseViewModel *pViewModel = ((CBaseViewModel*)pStruct);
-	CBaseCombatWeapon *pOldWeapon = pViewModel->GetOwningWeapon();
-	bool bViewModelWasVisible = pViewModel->IsVisible();
+	//CBaseCombatWeapon *pOldWeapon = pViewModel->GetOwningWeapon();
 
 	// Chain through to the default recieve proxy ...
 	RecvProxy_IntToEHandle( pData, pStruct, pOut );
 
-	// ... and reset our cycle index if the server is switching weapons on us
-	CBaseCombatWeapon *pNewWeapon = pViewModel->GetOwningWeapon();
-	if ( pNewWeapon != pOldWeapon || !bViewModelWasVisible )
+	// Cancel any fidgets
+	if ( pViewModel->GetNumAnimOverlays() == VIEWMODEL_NUM_LAYERS )
 	{
-		// Restart animation at frame 0
-		pViewModel->SetCycle( 0 );
-		pViewModel->m_flAnimTime = gpGlobals->curtime;
+		for ( int i=0; i<VIEWMODEL_NUM_LAYERS; ++i )
+		{
+			if ( i == VIEWMODEL_FIRE_LAYER )
+				continue;
+			pViewModel->GetAnimOverlay( i )->SetOrder( C_BaseAnimatingOverlay::MAX_OVERLAYS );
+			pViewModel->GetAnimOverlay( i )->SetSequence( 0 );
+		}
 	}
-}
-
-static void RecvProxy_Owner( const CRecvProxyData *pData, void *pStruct, void *pOut )
-{
-	CBaseViewModel *pViewModel = ( ( CBaseViewModel* )pStruct );
-	//Msg( "BaseViewModel changed from (%d)%x", ( pViewModel->m_hOwner.GetForModify().GetSerialNumber(), pViewModel->m_hOwner.GetForModify().GetEntryIndex() ) );
-
-	// Chain through to the default recieve proxy ...
-	RecvProxy_IntToEHandle( pData, pStruct, pOut );
-	
-	//Msg( " to (%d)%x\n", ( pViewModel->m_hOwner.GetForModify().GetSerialNumber(), pViewModel->m_hOwner.GetForModify().GetEntryIndex() ) );
-	pViewModel->UpdateVisibility(); // visibility of a viewmodel is owner-dependant, and other events like SetDormant() may happen out of order with setting owner, especially when doing full frame update after spectator mode, which happens most often (pretty much exclusively) after HLTV replay ends.
 }
 #endif
 
 
+LINK_ENTITY_TO_CLASS( viewmodel, CBaseViewModel );
+
 IMPLEMENT_NETWORKCLASS_ALIASED( BaseViewModel, DT_BaseViewModel )
-LINK_ENTITY_TO_CLASS_ALIASED( viewmodel, BaseViewModel );
 
 BEGIN_NETWORK_TABLE_NOBASE(CBaseViewModel, DT_BaseViewModel)
 #if !defined( CLIENT_DLL )
 	SendPropModelIndex(SENDINFO(m_nModelIndex)),
-	SendPropEHandle (SENDINFO(m_hWeapon)),
-	SendPropInt		(SENDINFO(m_nBody), ANIMATION_BODY_BITS ), // increased to 32 bits to support number of bits equal to number of bodygroups
+	SendPropInt		(SENDINFO(m_nBody), 8),
 	SendPropInt		(SENDINFO(m_nSkin), 10),
 	SendPropInt		(SENDINFO(m_nSequence),	8, SPROP_UNSIGNED),
+	SendPropInt		(SENDINFO(m_nLayerSequence),	8, SPROP_UNSIGNED),
+	SendPropInt		(SENDINFO(m_nLayer),	VIEWMODEL_LAYER_BITS, SPROP_UNSIGNED),
 	SendPropInt		(SENDINFO(m_nViewModelIndex), VIEWMODEL_INDEX_BITS, SPROP_UNSIGNED),
 	SendPropFloat	(SENDINFO(m_flPlaybackRate),	8,	SPROP_ROUNDUP,	-4.0,	12.0f),
 	SendPropInt		(SENDINFO(m_fEffects),		EF_MAX_BITS, SPROP_UNSIGNED),
 	SendPropInt		(SENDINFO(m_nAnimationParity), 3, SPROP_UNSIGNED ),
+	SendPropEHandle (SENDINFO(m_hWeapon)),
 	SendPropEHandle (SENDINFO(m_hOwner)),
 
 	SendPropInt( SENDINFO( m_nNewSequenceParity ), EF_PARITY_BITS, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO( m_nResetEventsParity ), EF_PARITY_BITS, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO( m_nMuzzleFlashParity ), EF_MUZZLEFLASH_BITS, SPROP_UNSIGNED ),
 
-	SendPropBool( SENDINFO( m_bShouldIgnoreOffsetAndAccuracy ) ),
+	SendPropFloat	(SENDINFO(m_flLayerStartTime),	0,	SPROP_NOSCALE),
 #else
-	RecvPropInt		(RECVINFO(m_nModelIndex), 0, RecvProxy_Viewmodel ),
-	RecvPropEHandle (RECVINFO(m_hWeapon), RecvProxy_Weapon ),
+	RecvPropInt		(RECVINFO(m_nModelIndex)),
 	RecvPropInt		(RECVINFO(m_nSkin)),
 	RecvPropInt		(RECVINFO(m_nBody)),
 	RecvPropInt		(RECVINFO(m_nSequence), 0, RecvProxy_ViewmodelSequenceNum ),
+	RecvPropInt		(RECVINFO(m_nLayerSequence)),
+	RecvPropInt		(RECVINFO(m_nLayer)),
 	RecvPropInt		(RECVINFO(m_nViewModelIndex)),
 	RecvPropFloat	(RECVINFO(m_flPlaybackRate)),
-	RecvPropInt		(RECVINFO(m_fEffects), 0, RecvProxy_EffectFlags ),
+	RecvPropInt		(RECVINFO(m_fEffects), 0, RecvProxy_EffectFlagsIgnoreNoDraw ), // shouldn't ever get told about EF_NODRAW, since it's supposed to stop transmitting...
 	RecvPropInt		(RECVINFO(m_nAnimationParity)),
-	RecvPropEHandle (RECVINFO(m_hOwner), RecvProxy_Owner ),
+	RecvPropEHandle (RECVINFO(m_hWeapon), RecvProxy_Weapon ),
+	RecvPropEHandle (RECVINFO(m_hOwner)),
 
 	RecvPropInt( RECVINFO( m_nNewSequenceParity )),
 	RecvPropInt( RECVINFO( m_nResetEventsParity )),
 	RecvPropInt( RECVINFO( m_nMuzzleFlashParity )),
 
-	RecvPropBool( RECVINFO( m_bShouldIgnoreOffsetAndAccuracy ) ),
-
+	RecvPropFloat	(RECVINFO(m_flLayerStartTime)),
 #endif
 END_NETWORK_TABLE()
 
 #ifdef CLIENT_DLL
 
+// In theory this could be done as NO_BASE, but we'd need to pull a bunch of entries from 
+//  C_BaseAnimating and C_BaseEntity into here to avoid problems.
 BEGIN_PREDICTION_DATA( CBaseViewModel )
-
 	// Networked
-	DEFINE_PRED_FIELD( m_nModelIndex, FIELD_SHORT, FTYPEDESC_INSENDTABLE | FTYPEDESC_MODELINDEX ),
-	DEFINE_PRED_FIELD( m_nSkin, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
-	DEFINE_PRED_FIELD( m_nBody, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
+	DEFINE_PRED_FIELD( m_nModelIndex, FIELD_SHORT, FTYPEDESC_INSENDTABLE | FTYPEDESC_MODELINDEX | FTYPEDESC_OVERRIDE ),
+	DEFINE_PRED_FIELD( m_nSkin, FIELD_INTEGER, FTYPEDESC_INSENDTABLE | FTYPEDESC_OVERRIDE ),
+	DEFINE_PRED_FIELD( m_nBody, FIELD_INTEGER, FTYPEDESC_INSENDTABLE | FTYPEDESC_OVERRIDE ),
 	DEFINE_PRED_FIELD( m_nSequence, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_nViewModelIndex, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
-	DEFINE_PRED_FIELD_TOL( m_flPlaybackRate, FIELD_FLOAT, FTYPEDESC_INSENDTABLE, 0.125f ),
+	DEFINE_PRED_FIELD_TOL( m_flPlaybackRate, FIELD_FLOAT, FTYPEDESC_INSENDTABLE | FTYPEDESC_OVERRIDE, 0.125f ),
 	DEFINE_PRED_FIELD( m_fEffects, FIELD_INTEGER, FTYPEDESC_INSENDTABLE | FTYPEDESC_OVERRIDE ),
 	DEFINE_PRED_FIELD( m_nAnimationParity, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_hWeapon, FIELD_EHANDLE, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_flAnimTime, FIELD_FLOAT, 0 ),
+
+	DEFINE_PRED_FIELD( m_nLayerSequence, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
+	DEFINE_PRED_FIELD( m_nLayer, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
+	DEFINE_PRED_FIELD( m_flLayerStartTime, FIELD_FLOAT, FTYPEDESC_INSENDTABLE ),
 
 	DEFINE_FIELD( m_hOwner, FIELD_EHANDLE ),
 	DEFINE_FIELD( m_flTimeWeaponIdle, FIELD_FLOAT ),
@@ -722,40 +704,18 @@ BEGIN_PREDICTION_DATA( CBaseViewModel )
 
 END_PREDICTION_DATA()
 
-// This needed to be done as a proxy for the surrounding box auto update when animations change.
-// This doesn't have to be done for view models as they don't affect the bounding box and it was
-// causing some timing problems with our world to view model under the covers swap.
-
-// [msmith] Added back in for CS:GO because without this the m_nSequence number gets reset during prediction causing
-// view model animations to freeze up.  This issue is probably caused by the fact that prediction doesn't fix up
-// m_nSequence, but this fixes it and makes it consistent with CS:S ... which also has the same prediction issues.
 void RecvProxy_ViewmodelSequenceNum( const CRecvProxyData *pData, void *pStruct, void *pOut )
 {
 	CBaseViewModel *model = (CBaseViewModel *)pStruct;
 	if (pData->m_Value.m_Int != model->GetSequence())
 	{
 		MDLCACHE_CRITICAL_SECTION();
+
 		model->SetSequence(pData->m_Value.m_Int);
 		model->m_flAnimTime = gpGlobals->curtime;
 		model->SetCycle(0);
 	}
 }
-
-void RecvProxy_Viewmodel( const CRecvProxyData *pData, void *pStruct, void *pOut )
-{
-	// We assign the model index via the SetModelByIndex function so that the model pointer gets updated as soon as we change the model index.
-	// This is necessary since this new model may be accessed with frame.
-	// An example is the SetSequence code in RecvProxy_ViewmodelSequenceNum that checks to make sure the sequence number is in range of those available in
-	// model.
-	CBaseViewModel *model = (CBaseViewModel *)pStruct;
-	if ( model )
-	{
-		MDLCACHE_CRITICAL_SECTION();
-		model->SetModelByIndex( pData->m_Value.m_Int );
-	}
-	
-}
-
 
 //-----------------------------------------------------------------------------
 // Purpose: 

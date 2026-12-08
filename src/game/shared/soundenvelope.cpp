@@ -7,21 +7,18 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
-#include "sharedInterface.h"
+#include "sharedinterface.h"
 #include "soundenvelope.h"
-#include "engine/IEngineSound.h"
-#include "IEffects.h"
+#include "engine/ienginesound.h"
+#include "ieffects.h"
 #include "isaverestore.h"
 #include "saverestore_utlvector.h"
 #include "gamestringpool.h"
 #include "igamesystem.h"
 #include "utlpriorityqueue.h"
 #include "mempool.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "tier0/vprof.h"
-#ifndef CLIENT_DLL
-#include "util.h"
-#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -248,8 +245,6 @@ public:
 		m_soundEntityIndex = -1;
 		m_guid = -1;
 
-		m_hSoundScriptHash = SOUNDEMITTER_INVALID_HASH;
-		m_nSoundEntryVersion = 1;
 	}
 	~CSoundPatch()
 	{
@@ -264,6 +259,7 @@ public:
 	float	GetPitch( void );
 	float	GetVolume( void );
 	string_t GetName() { return m_iszSoundName; };
+
 #ifdef CLIENT_DLL
 	int		GetGuid() { return m_guid; };
 	float	GetElapsedTime( void );
@@ -299,10 +295,9 @@ private:
 	int				m_guid;
 	soundlevel_t	m_soundlevel;
 	float			m_shutdownTime;
+	float			m_flLastTime;
 	string_t		m_iszSoundName;
 	string_t		m_iszSoundScriptName;
-	HSOUNDSCRIPTHASH m_hSoundScriptHash;
-	int             m_nSoundEntryVersion;
 	EHANDLE			m_hEnt;
 	int				m_entityChannel;
 	int				m_soundEntityIndex;
@@ -332,11 +327,6 @@ CON_COMMAND( cl_report_soundpatch, "reports client-side sound patch count" )
 CON_COMMAND( report_soundpatch, "reports sound patch count" )
 #endif
 {
-#ifndef CLIENT_DLL
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-#endif
-
 	Msg("Current sound patches: %d\n", CSoundPatch::g_SoundPatchCount );
 }
 DEFINE_FIXEDSIZE_ALLOCATOR( CSoundPatch, 64, CUtlMemoryPool::GROW_FAST );
@@ -346,11 +336,10 @@ BEGIN_SIMPLE_DATADESC( CSoundPatch )
 	DEFINE_EMBEDDED( m_pitch ),
 	DEFINE_EMBEDDED( m_volume ),
 	DEFINE_FIELD( m_soundlevel, FIELD_INTEGER ),	
-	DEFINE_FIELD( m_shutdownTime, FIELD_TIME ),	
+	DEFINE_FIELD( m_shutdownTime, FIELD_TIME ),
+	DEFINE_FIELD( m_flLastTime, FIELD_TIME ),	
 	DEFINE_FIELD( m_iszSoundName, FIELD_STRING ),
 	DEFINE_FIELD( m_iszSoundScriptName, FIELD_STRING ),
-	DEFINE_FIELD( m_hSoundScriptHash, FIELD_INTEGER ),
-	DEFINE_FIELD( m_nSoundEntryVersion, FIELD_INTEGER ),
 	DEFINE_FIELD( m_hEnt, FIELD_EHANDLE ),	
 	DEFINE_FIELD( m_entityChannel, FIELD_INTEGER ),	
 	DEFINE_FIELD( m_flags, FIELD_INTEGER ),	
@@ -383,8 +372,7 @@ void CSoundPatch::Init( IRecipientFilter *pFilter, CBaseEntity *pEnt, int channe
 		m_soundEntityIndex = pEnt->entindex();
 	}
 	m_entityChannel = channel;
-
-	// if not a direct wave reference, crack the script
+	// Get the volume from the script
 	CSoundParameters params;
 	if ( !Q_stristr( pSoundName, ".wav" ) && !Q_stristr( pSoundName, ".mp3" ) &&
 		CBaseEntity::GetParametersForSound( pSoundName, params, NULL ) )
@@ -394,8 +382,6 @@ void CSoundPatch::Init( IRecipientFilter *pFilter, CBaseEntity *pEnt, int channe
 		//  e.g., when you pitch shift it would start a different wav instead.
 
 		m_iszSoundScriptName = AllocPooledString( pSoundName );
-		m_hSoundScriptHash = params.m_hSoundScriptHash;
-		m_nSoundEntryVersion = params.m_nSoundEntryVersion;
 
 		pSoundName = params.soundname;
 		m_soundlevel = params.soundlevel;
@@ -408,7 +394,9 @@ void CSoundPatch::Init( IRecipientFilter *pFilter, CBaseEntity *pEnt, int channe
 	}
 	else
 	{
+
 		m_iszSoundScriptName = AllocPooledString( pSoundName );
+
 		m_flScriptVolume = scriptVolume;
 		m_soundlevel = soundlevel;
 	}
@@ -418,6 +406,7 @@ void CSoundPatch::Init( IRecipientFilter *pFilter, CBaseEntity *pEnt, int channe
 	m_pitch.SetValue( 0 );
 	m_isPlaying = false;
 	m_shutdownTime = 0;
+	m_flLastTime = 0;
 	m_Filter.Init( pFilter );
 	m_baseFlags = 0;
 	if( pSoundOrigin )
@@ -490,6 +479,7 @@ float CSoundPatch::GetVolume( void )
 	return m_volume.Value();
 }
 
+// guids are only available on the client
 #ifdef CLIENT_DLL
 //-----------------------------------------------------------------------------
 // Purpose: Get the playing status of the sound
@@ -510,6 +500,7 @@ float CSoundPatch::GetElapsedTime( void )
 	return enginesound->GetElapsedTimeByGuid(m_guid) * 0.01;
 }
 #endif
+
 //-----------------------------------------------------------------------------
 // Returns the ent index
 //-----------------------------------------------------------------------------
@@ -552,14 +543,7 @@ void CSoundPatch::Shutdown( void )
 		// BUGBUG: Don't crash in release mode
 		if ( entIndex >= 0 )
 		{
-			if( m_hSoundScriptHash != SOUNDEMITTER_INVALID_HASH )
-			{
-				CBaseEntity::StopSound( entIndex, STRING( m_iszSoundScriptName ) );
-			}
-			else
-			{
-				CBaseEntity::StopSound( entIndex, m_entityChannel, STRING( m_iszSoundName ) );
-			}
+			CBaseEntity::StopSound( entIndex, m_entityChannel, STRING( m_iszSoundName ) );
 		}
 		m_isPlaying = false;
 	}
@@ -587,19 +571,6 @@ bool CSoundPatch::Update( float time, float deltaTime )
 		DevWarning( "CSoundPatch::Update:  Removing CSoundPatch (%s) with NULL EHandle\n", STRING(m_iszSoundName) );
 		return false;
 	}
-#ifndef CLIENT_DLL
-	else if ( EntIndex() > 0 )
-	{
-		// confirm this entindex actually resolves (on the server, where it always should)
-		CBaseEntity *pEntity = UTIL_EntityByIndex( EntIndex() );
-		if ( !pEntity )
-		{
-			DevWarning( "CSoundPatch::Update:  Removing CSoundPatch (%s) with BAD EHandle\n", STRING( m_iszSoundName ) );
-			Assert( false );
-			return false;
-		}
-	}
-#endif
 
 	if ( m_pitch.ShouldUpdate() )
 	{
@@ -635,9 +606,6 @@ bool CSoundPatch::Update( float time, float deltaTime )
 		ep.m_SoundLevel = m_soundlevel;
 		ep.m_nFlags = m_flags;
 		ep.m_nPitch = (int)m_pitch.Value();
-		ep.m_hSoundScriptHash = m_hSoundScriptHash;
-		ep.m_nSoundEntryVersion = m_nSoundEntryVersion;
-
 
 		// only pass the position if it's coming from the world
 		if( EntIndex() == 0 )
@@ -674,9 +642,6 @@ void CSoundPatch::StartSound( float flStartTime )
 		ep.m_flVolume = GetVolumeForEngine();
 		ep.m_SoundLevel = m_soundlevel;
 
-		ep.m_hSoundScriptHash = m_hSoundScriptHash;
-		ep.m_nSoundEntryVersion = m_nSoundEntryVersion;
-
 		// only pass the position if it's coming from the world
 		if( EntIndex() == 0 )
 			ep.m_pOrigin = &m_soundOrigin;
@@ -689,7 +654,6 @@ void CSoundPatch::StartSound( float flStartTime )
 		{
 			ep.m_nFlags = (SND_CHANGE_VOL | m_baseFlags);
 		}
-		ep.m_nFlags |= SND_GENERATE_GUID;				// We need GUID in all cases, even for threaded sounds
 		ep.m_nPitch = (int)m_pitch.Value();
 		ep.m_bEmitCloseCaption = false;
 
@@ -709,10 +673,9 @@ void CSoundPatch::StartSound( float flStartTime )
 		else
 #endif
 		{
-#ifdef CLIENT_DLL
-			m_guid = CBaseEntity::EmitSound( m_Filter, EntIndex(), ep );
-#else
 			CBaseEntity::EmitSound( m_Filter, EntIndex(), ep );
+#ifdef CLIENT_DLL
+			m_guid = enginesound->GetGuidForLastSoundEmitted();
 #endif
 		}
 		CBaseEntity::EmitCloseCaption( m_Filter, EntIndex(), STRING( m_iszSoundScriptName ), ep.m_UtlVecSoundOrigin, m_flCloseCaptionDuration, true );
@@ -737,9 +700,6 @@ void CSoundPatch::ResumeSound( void )
 			ep.m_SoundLevel = m_soundlevel;
 			ep.m_nFlags = (SND_CHANGE_VOL | SND_CHANGE_PITCH | m_baseFlags);
 			ep.m_nPitch = (int)m_pitch.Value();
-
-			ep.m_hSoundScriptHash = m_hSoundScriptHash;
-			ep.m_nSoundEntryVersion = m_nSoundEntryVersion;
 
 			// only pass the position if it's coming from the world
 			if( EntIndex() == 0 )
@@ -776,9 +736,6 @@ void CSoundPatch::AddPlayerPost( CBasePlayer *pPlayer )
 		ep.m_SoundLevel = m_soundlevel;
 		ep.m_nFlags = (SND_CHANGE_VOL | m_baseFlags);
 		ep.m_nPitch = (int)m_pitch.Value();
-
-		ep.m_hSoundScriptHash = m_hSoundScriptHash;
-		ep.m_nSoundEntryVersion = m_nSoundEntryVersion;
 
 		// only pass the position if it's coming from the world
 		if( EntIndex() == 0 )
@@ -892,9 +849,7 @@ public:
 	bool			SoundIsStillPlaying( CSoundPatch *pSound );
 	int				SoundGetGuid( CSoundPatch *pSound );
 #endif
-
 	string_t		SoundGetName( CSoundPatch *pSound ) { return pSound->GetName(); }
-	string_t		SoundGetScriptName( CSoundPatch *pSound ) { return pSound->GetScriptName(); }
 	void			SoundSetCloseCaptionDuration( CSoundPatch *pSound, float flDuration ) { pSound->SetCloseCaptionDuration(flDuration); }
 
 	float			SoundPlayEnvelope( CSoundPatch *pSound, soundcommands_t soundCommand, envelopePoint_t *points, int numPoints );
@@ -1205,8 +1160,8 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 	CSoundPatch *pSound = new CSoundPatch;
 
 	// FIXME: This is done so we don't have to futz with the public interface
-	IHandleEntity* pEnt = ( nEntIndex != -1 ) ? g_pEntityList->LookupEntityByNetworkIndex( nEntIndex ) : nullptr;
-	pSound->Init( &filter, static_cast<CBaseEntity*>(pEnt), CHAN_AUTO, pSoundName, SNDLVL_NORM, NULL );
+	EHANDLE hEnt = (nEntIndex != -1) ? g_pEntityList->GetNetworkableHandle( nEntIndex ) : NULL;
+	pSound->Init( &filter, hEnt.Get(), CHAN_AUTO, pSoundName, SNDLVL_NORM, NULL );
 
 	return pSound;
 }
@@ -1215,8 +1170,8 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 			const char *pSoundName, float attenuation, float scriptVolume )
 {
 	CSoundPatch *pSound = new CSoundPatch;
-	IHandleEntity* pEnt = ( nEntIndex != -1 ) ? g_pEntityList->LookupEntityByNetworkIndex( nEntIndex ) : nullptr;
-	pSound->Init( &filter, static_cast<CBaseEntity*>(pEnt), channel, pSoundName, ATTN_TO_SNDLVL( attenuation ), NULL, scriptVolume );
+	EHANDLE hEnt = (nEntIndex != -1) ? g_pEntityList->GetNetworkableHandle( nEntIndex ) : NULL;
+	pSound->Init( &filter, hEnt.Get(), channel, pSoundName, ATTN_TO_SNDLVL( attenuation ), NULL, scriptVolume );
 
 	return pSound;
 }
@@ -1225,8 +1180,8 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 			const char *pSoundName, float attenuation, const Vector *pSoundOrigin, float scriptVolume )
 {
 	CSoundPatch *pSound = new CSoundPatch;
-	IHandleEntity* pEnt = ( nEntIndex != -1 ) ? g_pEntityList->LookupEntityByNetworkIndex( nEntIndex ) : nullptr;
-	pSound->Init( &filter, static_cast<CBaseEntity*>(pEnt), channel, pSoundName, ATTN_TO_SNDLVL( attenuation ), pSoundOrigin, scriptVolume );
+	EHANDLE hEnt = (nEntIndex != -1) ? g_pEntityList->GetNetworkableHandle( nEntIndex ) : NULL;
+	pSound->Init( &filter, hEnt.Get(), channel, pSoundName, ATTN_TO_SNDLVL( attenuation ), pSoundOrigin, scriptVolume );
 
 	return pSound;
 }
@@ -1234,8 +1189,8 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 			const char *pSoundName, soundlevel_t soundlevel )
 {
 	CSoundPatch *pSound = new CSoundPatch;
-	IHandleEntity* pEnt = ( nEntIndex != -1 ) ? g_pEntityList->LookupEntityByNetworkIndex( nEntIndex ) : nullptr;
-	pSound->Init( &filter, static_cast<CBaseEntity*>(pEnt), channel, pSoundName, soundlevel, NULL );
+	EHANDLE hEnt = (nEntIndex != -1) ? g_pEntityList->GetNetworkableHandle( nEntIndex ) : NULL;
+	pSound->Init( &filter, hEnt.Get(), channel, pSoundName, soundlevel, NULL );
 
 	return pSound;
 }
@@ -1246,8 +1201,8 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 	CSoundPatch *pSound = new CSoundPatch;
 
 	// FIXME: This is done so we don't have to futz with the public interface
-	IHandleEntity* pEnt = ( nEntIndex != -1 ) ? g_pEntityList->LookupEntityByNetworkIndex( nEntIndex ) : nullptr;
-	pSound->Init( &filter, static_cast<CBaseEntity*>(pEnt), es.m_nChannel, es.m_pSoundName, es.m_SoundLevel, es.m_pOrigin );
+	EHANDLE hEnt = (nEntIndex != -1) ? g_pEntityList->GetNetworkableHandle( nEntIndex ) : NULL;
+	pSound->Init( &filter, hEnt.Get(), es.m_nChannel, es.m_pSoundName, es.m_SoundLevel, es.m_pOrigin );
 	pSound->ChangeVolume( es.m_flVolume, 0 );
 	pSound->ChangePitch( es.m_nPitch, 0 );
 
@@ -1278,12 +1233,12 @@ void CSoundControllerImp::SoundChangeVolume( CSoundPatch *pSound, float volumeTa
 {
 	pSound->ChangeVolume( volumeTarget, deltaTime );
 }
-
 #ifdef CLIENT_DLL
 int CSoundControllerImp::SoundGetGuid( CSoundPatch *pSound )
 {
 	return pSound->GetGuid();
 }
+
 float CSoundControllerImp::SoundGetElapsedTime( CSoundPatch *pSound )
 {
 	return pSound->GetElapsedTime();

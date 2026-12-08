@@ -17,20 +17,33 @@
 #include "coordsize.h"
 #include <keyvalues.h>
 #include "decals.h"
-#include "IEffects.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "ieffects.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "particle_parse.h"
-
+#include "engine/ivmodelinfo.h"
+#include "phzfile.h"
+#include "vphysics2_interface.h"
+#include "vphysics2_interface_flags.h"
+#include "vcollide2.h"
 #include "physics_saverestore.h"
+#include "tier1/strtools.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+
+#ifdef CLIENT_DLL
+#define DLL_PREFIX "cl_"
+#else
+#define DLL_PREFIX "sv_"
+#endif
 
 //
 IPhysics			*physics = NULL;
 IPhysicsObject		*g_PhysWorldObject = NULL;
 IPhysicsCollision	*physcollision = NULL;
 IPhysicsEnvironment	*physenv = NULL;
+IPhysics2World      *g_pPhys2World = NULL;
 #ifdef PORTAL
 IPhysicsEnvironment	*physenv_main = NULL;
 #endif
@@ -57,10 +70,8 @@ const objectparams_t g_PhysDefaultObjectParams =
 };
 
 PRECACHE_REGISTER_BEGIN( GLOBAL, PhysFrictionEffect )
-#ifndef DOTA_DLL
-	PRECACHE( PARTICLE_SYSTEM, "impact_physics_dust" )
-	PRECACHE( PARTICLE_SYSTEM, "impact_physics_sparks" )
-#endif
+PRECACHE( PARTICLE_SYSTEM, "impact_physics_dust" )
+PRECACHE( PARTICLE_SYSTEM, "impact_physics_sparks" )
 PRECACHE_REGISTER_END()
 
 void CSolidSetDefaults::SetDefaults( void *pData )
@@ -70,6 +81,16 @@ void CSolidSetDefaults::SetDefaults( void *pData )
 }
 
 CSolidSetDefaults g_SolidSetup;
+
+inline void SetCollisionRulesCache( IPhysicsObject *pPhysicsObject, CBaseEntity * pEntity )
+{
+	if( pPhysicsObject )
+	{
+		PhysicsCollisionRulesCache_t ccrc;
+		pEntity->GetPhysicsCollisionRulesCache( ccrc );
+		pPhysicsObject->SetCollisionRulesCache( ccrc, false );
+	}
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -85,7 +106,7 @@ CPhysCollide *PhysCreateBbox( const Vector &minsIn, const Vector &maxsIn )
 	Vector maxs = maxsIn;// - Vector(radius, radius, radius);
 
 	// VPHYSICS caches/cleans up these
-	CPhysCollide *pResult = physcollision->BBoxToCollide( mins, maxs );
+	CPhysCollide *pResult = g_pPhys2World && g_pPhys2World->GetSupportLevel() > 0 ? g_pPhys2World->BboxToCollide( mins, maxs ) : physcollision->BBoxToCollide( mins, maxs );
 
 	g_pPhysSaveRestoreManager->NoteBBox( mins, maxs, pResult );
 	
@@ -290,6 +311,76 @@ bool PhysModelParseSolidByIndex( solid_t &solid, CBaseEntity *pEntity, vcollide_
 	return parsed;
 }
 
+
+ConVar phys2_debug_dump_entities( "phys2_debug_dump_entities", "0", FCVAR_REPLICATED );
+static ConVar debug_entity( DLL_PREFIX "debug_entity", "" );
+
+
+void DebugDumpEntity( const char *pFormat, ... )
+{
+#if defined( WIN32 ) && !defined( DEDICATED )
+	if( phys2_debug_dump_entities.GetBool() )
+	{
+
+	#if defined(CLIENT_DLL)
+		const char *pDllName = "client";
+		Assert( !g_pPhys2World || g_pPhys2World->GetCreateFlags() & PHYSICS2_CREATE_CLIENT_WORLD );
+	#else
+		const char *pDllName = "server";
+		Assert( !g_pPhys2World || g_pPhys2World->GetCreateFlags() & PHYSICS2_CREATE_SERVER_WORLD );
+	#endif
+
+		FileHandle_t f = g_pFullFileSystem->Open( "Phys2Entities.txt", "at" );
+		if( f != FILESYSTEM_INVALID_HANDLE )
+		{
+			va_list args;
+			va_start( args, pFormat );
+			char buffer[4096];
+			vsnprintf( buffer, sizeof(buffer), pFormat, args );
+			g_pFullFileSystem->FPrintf( f, "%s\t%s\n", pDllName, buffer );
+			g_pFullFileSystem->Close( f );
+		}
+	}
+#endif
+}
+
+
+IPhysics2Actor * Physics2ModelCreate( CBaseEntity *pEntity, int nModelIndex, const Vector &origin, const QAngle &angles , uint nFlags )
+{
+	PHYSICS2_DEBUG_CONTEXT();
+	const Physics2VCollide_t *pCollision = modelinfo->GetPhysics2VCollide( nModelIndex );
+	if( pCollision )
+	{
+		PHYSICS2_RESOURCE_MANAGER_CONTEXT( modelinfo->GetModelName( modelinfo->GetModel( nModelIndex ) ) );
+															
+		IPhysics2Actor * pActor = g_pPhys2World->AddActor5( pCollision, origin, angles, nFlags );
+		if( ! pActor )
+		{
+			Warning(" Could not create actor %s: %s\n", pEntity->GetClassname(), modelinfo->GetModelName( modelinfo->GetModel( nModelIndex ) ) );
+			return NULL;
+		}
+		pActor->BindSurfaceProp( pCollision->m_nDefaultSurfaceProp );
+		pActor->SetUserData( ( uintptr_t )static_cast<CBaseEntity*>( pEntity ) );
+		if( phys2_debug_dump_entities.GetBool() )
+		{
+			const char *pModelName = modelinfo->GetModelName( modelinfo->GetModel( nModelIndex ) ), *pEntityName = "";
+	#if defined(SERVER_DLL)
+			pEntityName = pEntity->GetEntityNameAsCStr();
+	#endif
+			pActor->SetDebugName( "%s:%s %s @%p", pEntity->GetClassname(), pModelName, pEntityName, pEntity );
+			const char *pDebugEntity = debug_entity.GetString(); NOTE_UNUSED( pDebugEntity );
+			Assert( !*pDebugEntity || Q_stristr( pModelName, pDebugEntity ) );
+			DebugDumpEntity( "actor\t%p\t%s\t%g\t%g\t%g\t%g\t%g\t%g\t%u", pActor, pModelName, origin.x, origin.y, origin.z, angles.x, angles.y, angles.z, nFlags );
+		}
+		g_pPhysSaveRestoreManager->AssociateModel( pActor->GetPhysicsObject(), nModelIndex);
+		return pActor;
+	}
+	else
+	{
+		return NULL;
+	}
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : *pEntity - 
@@ -299,13 +390,43 @@ bool PhysModelParseSolidByIndex( solid_t &solid, CBaseEntity *pEntity, vcollide_
 //			*pSolid - 
 // Output : IPhysicsObject
 //-----------------------------------------------------------------------------
-IPhysicsObject *PhysModelCreate( CBaseEntity *pEntity, int modelIndex, const Vector &origin, const QAngle &angles, solid_t *pSolid )
+IPhysicsObject *PhysModelCreate( CBaseEntity *pEntity, int modelIndex, const Vector &origin, const QAngle &angles, solid_t *pSolid , uint nPhysics2ActorFlags)
 {
-	if ( !physenv )
-		return NULL;
+	if( /*( pEntity->GetSolidFlags() & FSOLID_PHYSICS2 ) &&*/ g_pPhys2World && g_pPhys2World->GetSupportLevel() > 0 )
+	{
+		IPhysics2Actor * pActor = Physics2ModelCreate( pEntity, modelIndex, origin, angles, nPhysics2ActorFlags );
+		if( pActor )
+		{
+			if ( pSolid && pSolid->surfaceprop[0] )
+			{
+				pActor->BindSurfaceProp( pSolid->surfaceprop );
+			}
+			if( CBaseEntity * pMoveParentEntity = pEntity->GetMoveParent() )
+			{
+				if( IPhysicsObject * pParent = pMoveParentEntity->VPhysicsGetObject() )
+				{
+					IPhysics2Actor * pParentActor2 = pParent->GetPhysics2Actor();
+					DebugDumpEntity( "disable_contact\t%x\t%x", pActor, pParentActor2 );
+					g_pPhys2World->EnableContact( pActor, pParentActor2, false );
+				}
+			}
+			return GetPhysicsObject( pActor ) ;
+		}
+		else
+		{
+			if( pEntity->GetSolidFlags() & FSOLID_PHYSICS2 )
+			{
+				return NULL;
+			}
+			else
+			{
+				Warning( "Cannot create non-solid physics object #%d %s:%s\n", modelIndex, pEntity->GetDebugName(), pEntity->GetClassname() );
+			}
+		}
+	}
 
 	vcollide_t *pCollide = modelinfo->GetVCollide( modelIndex );
-	if ( !pCollide || !pCollide->solidCount )
+	if ( !pCollide || !pCollide->solidCount || !pCollide->solids )
 		return NULL;
 	
 	solid_t tmpSolid;
@@ -359,8 +480,30 @@ IPhysicsObject *PhysModelCreate( CBaseEntity *pEntity, int modelIndex, const Vec
 //-----------------------------------------------------------------------------
 IPhysicsObject *PhysModelCreateUnmoveable( CBaseEntity *pEntity, int modelIndex, const Vector &origin, const QAngle &angles )
 {
-	if ( !physenv )
-		return NULL;
+	if( /*( pEntity->GetSolidFlags() & FSOLID_PHYSICS2 ) &&*/ g_pPhys2World && g_pPhys2World->GetSupportLevel() > 0 )
+	{
+		IPhysicsObject *pResult = GetPhysicsObject( Physics2ModelCreate( pEntity, modelIndex, origin, angles, PHYSICS2_IS_ACTOR_STATIC ) ) ;
+
+		if( pEntity->GetSolidFlags() & FSOLID_PHYSICS2 )
+		{
+			return pResult;
+		}
+		else
+		{
+			if( pResult )
+			{
+				return pResult;
+			}
+			else
+			{
+				Warning( "Cannot create non-solid physics object #%d %s:%s\n", modelIndex, pEntity->GetDebugName(), pEntity->GetClassname() );
+				if( g_pPhys2World->GetSupportLevel() > 4 )
+				{
+					return NULL;
+				}
+			}
+		}
+	}
 
 	vcollide_t *pCollide = modelinfo->GetVCollide( modelIndex );
 	if ( !pCollide || !pCollide->solidCount )
@@ -416,9 +559,6 @@ IPhysicsObject *PhysModelCreateUnmoveable( CBaseEntity *pEntity, int modelIndex,
 //-----------------------------------------------------------------------------
 IPhysicsObject *PhysModelCreateCustom( CBaseEntity *pEntity, const CPhysCollide *pModel, const Vector &origin, const QAngle &angles, const char *pName, bool isStatic, solid_t *pSolid )
 {
-	if ( !physenv )
-		return NULL;
-
 	solid_t tmpSolid;
 	if ( !pSolid )
 	{
@@ -429,13 +569,23 @@ IPhysicsObject *PhysModelCreateCustom( CBaseEntity *pEntity, const CPhysCollide 
 	pSolid->params.pGameData = static_cast<void *>(pEntity);
 	pSolid->params.pName = pName;
 	IPhysicsObject *pObject = NULL;
-	if ( isStatic )
+	if( physenv )
 	{
-		pObject = physenv->CreatePolyObjectStatic( pModel, surfaceProp, origin, angles, &pSolid->params );
-	}
+		if ( isStatic )
+		{
+			pObject = physenv->CreatePolyObjectStatic( pModel, surfaceProp, origin, angles, &pSolid->params );
+		}
+		else
+		{
+			pObject = physenv->CreatePolyObject( pModel, surfaceProp, origin, angles, &pSolid->params );
+		}
+	}	
 	else
 	{
-		pObject = physenv->CreatePolyObject( pModel, surfaceProp, origin, angles, &pSolid->params );
+		//if( const Physics2VCollide_t *pCollide2 = pModel->GetPhysics2VCollide() )
+		{
+			return GetPhysicsObject( g_pPhys2World->AddActor5( pModel, origin, angles, isStatic ? PHYSICS2_IS_ACTOR_STATIC:0 , &pSolid->params ) );
+		}
 	}
 
 	if ( pObject )
@@ -454,9 +604,6 @@ IPhysicsObject *PhysModelCreateCustom( CBaseEntity *pEntity, const CPhysCollide 
 //-----------------------------------------------------------------------------
 IPhysicsObject *PhysSphereCreate( CBaseEntity *pEntity, float radius, const Vector &origin, solid_t &solid )
 {
-	if ( !physenv )
-		return NULL;
-
 	int surfaceProp = -1;
 	if ( solid.surfaceprop[0] )
 	{
@@ -492,13 +639,21 @@ void PhysDestroyObject( IPhysicsObject *pObject, CBaseEntity *pEntity )
 	if ( pObject )
 		pObject->SetGameData( NULL );
 
-	g_EntityCollisionHash->RemoveAllPairsForObject( pObject );
-	if ( pEntity && pEntity->IsMarkedForDeletion() )
+	if( g_EntityCollisionHash )
 	{
-		g_EntityCollisionHash->RemoveAllPairsForObject( pEntity );
+		g_EntityCollisionHash->RemoveAllPairsForObject( pObject );
+		if ( pEntity && pEntity->IsMarkedForDeletion() )
+		{
+			g_EntityCollisionHash->RemoveAllPairsForObject( pEntity );
+		}
 	}
-
-	if ( physenv )
+	if( IPhysics2Actor * pActor = GetPhysics2Actor( pObject ) )
+	{
+		Assert( g_pPhys2World->HasActor( pActor ) );
+		DebugDumpEntity( "destroy\t%p", pActor );
+		g_pPhys2World->Destroy( pActor );
+	}
+	else
 	{
 		physenv->DestroyObject( pObject );
 	}
@@ -530,6 +685,7 @@ void AddSurfacepropFile( const char *pFileName, IPhysicsSurfaceProps *pProps, IF
 
 void PhysParseSurfaceData( IPhysicsSurfaceProps *pProps, IFileSystem *pFileSystem )
 {
+	MEM_ALLOC_CREDIT();
 	KeyValues *manifest = new KeyValues( SURFACEPROP_MANIFEST_FILE );
 	if ( manifest->LoadFromFile( pFileSystem, SURFACEPROP_MANIFEST_FILE, "GAME" ) )
 	{
@@ -556,9 +712,6 @@ void PhysParseSurfaceData( IPhysicsSurfaceProps *pProps, IFileSystem *pFileSyste
 
 void PhysCreateVirtualTerrain( CBaseEntity *pWorld, const objectparams_t &defaultParams )
 {
-	if ( !physenv )
-		return;
-
 	char nameBuf[1024];
 	for ( int i = 0; i < MAX_MAP_DISPINFO; i++ )
 	{
@@ -574,6 +727,7 @@ void PhysCreateVirtualTerrain( CBaseEntity *pWorld, const objectparams_t &defaul
 			int surfaceData = physprops->GetSurfaceIndex( "default" );
 			// create this as part of the world
 			IPhysicsObject *pObject = physenv->CreatePolyObjectStatic( pCollide, surfaceData, vec3_origin, vec3_angle, &solid.params );
+			SetCollisionRulesCache( pObject, pWorld );
 			pObject->SetCallbackFlags( pObject->GetCallbackFlags() | CALLBACK_NEVER_DELETED );
 			pObject->SetCollisionHints( COLLISION_HINT_STATICSOLID );
 		}
@@ -585,9 +739,6 @@ IPhysicsObject *PhysCreateWorld_Shared( CBaseEntity *pWorld, vcollide_t *pWorldC
 	solid_t solid;
 	fluid_t fluid;
 
-	if ( !physenv || !pWorldCollide || pWorldCollide->solidCount < 1 )
-		return NULL;
-
 	int surfaceData = physprops->GetSurfaceIndex( "default" );
 
 	objectparams_t params = defaultParams;
@@ -596,6 +747,8 @@ IPhysicsObject *PhysCreateWorld_Shared( CBaseEntity *pWorld, vcollide_t *pWorldC
 
 	IPhysicsObject *pWorldPhysics = physenv->CreatePolyObjectStatic( 
 		pWorldCollide->solids[0], surfaceData, vec3_origin, vec3_angle, &params );
+
+	SetCollisionRulesCache( pWorldPhysics, pWorld );
 
 	// hint - saves vphysics some work
 	pWorldPhysics->SetCallbackFlags( pWorldPhysics->GetCallbackFlags() | CALLBACK_NEVER_DELETED );
@@ -622,7 +775,7 @@ IPhysicsObject *PhysCreateWorld_Shared( CBaseEntity *pWorld, vcollide_t *pWorldC
 			if ( solid.index == 0 )
 				continue;
 
-			if ( !pWorldCollide->solids[solid.index] || solid.index >= pWorldCollide->solidCount )
+			if ( !pWorldCollide->solids[solid.index] )
 			{
 				// this implies that the collision model is a mopp and the physics DLL doesn't support that.
 				bCreateVirtualTerrain = true;
@@ -631,6 +784,7 @@ IPhysicsObject *PhysCreateWorld_Shared( CBaseEntity *pWorld, vcollide_t *pWorldC
 			// create this as part of the world
 			IPhysicsObject *pObject = physenv->CreatePolyObjectStatic( pWorldCollide->solids[solid.index], 
 				surfaceData, vec3_origin, vec3_angle, &solid.params );
+			SetCollisionRulesCache( pObject, pWorld );
 
 			// invalid collision model or can't create, ignore
 			if (!pObject)
@@ -654,7 +808,7 @@ IPhysicsObject *PhysCreateWorld_Shared( CBaseEntity *pWorld, vcollide_t *pWorldC
 			pParse->ParseFluid( &fluid, NULL );
 
 			// create a fluid for floating
-			if ( fluid.index > 0 && fluid.index < pWorldCollide->solidCount )
+			if ( fluid.index > 0 )
 			{
 				solid.params = defaultParams;	// copy world's params
 				solid.params.enableCollisions = true;
@@ -665,6 +819,7 @@ IPhysicsObject *PhysCreateWorld_Shared( CBaseEntity *pWorld, vcollide_t *pWorldC
 				// create this as part of the world
 				IPhysicsObject *pWater = physenv->CreatePolyObjectStatic( pWorldCollide->solids[fluid.index], 
 					surfaceData, vec3_origin, vec3_angle, &solid.params );
+				SetCollisionRulesCache( pWater, pWorld );
 
 				pWater->SetCallbackFlags( pWater->GetCallbackFlags() | CALLBACK_NEVER_DELETED );
 				physenv->CreateFluidController( pWater, &fluid.params );
@@ -758,11 +913,8 @@ void PhysEnableEntityCollisions( IPhysicsObject *pObject0, IPhysicsObject *pObje
 	if ( !pObject0 || !pObject1 )
 		return;
 
-	CBaseEntity *pEntity0 = static_cast<CBaseEntity *>(pObject0->GetGameData());
-	CBaseEntity *pEntity1 = static_cast<CBaseEntity *>(pObject1->GetGameData());
-	g_EntityCollisionHash->RemoveObjectPair( pEntity0, pEntity1 );
-	pEntity0->CollisionRulesChanged();
-	pEntity1->CollisionRulesChanged();
+	g_EntityCollisionHash->RemoveObjectPair( pObject0->GetGameData(), pObject1->GetGameData() );
+	PhysRecheckObjectPair( pObject0, pObject1 );
 }
 
 // disables collisions between entities (each entity may contain multiple objects)
@@ -771,11 +923,8 @@ void PhysDisableEntityCollisions( IPhysicsObject *pObject0, IPhysicsObject *pObj
 	if ( !pObject0 || !pObject1 )
 		return;
 
-	CBaseEntity *pEntity0 = static_cast<CBaseEntity *>(pObject0->GetGameData());
-	CBaseEntity *pEntity1 = static_cast<CBaseEntity *>(pObject1->GetGameData());
-	g_EntityCollisionHash->AddObjectPair( pEntity0, pEntity1 );
-	pEntity0->CollisionRulesChanged();
-	pEntity1->CollisionRulesChanged();
+	g_EntityCollisionHash->AddObjectPair( pObject0->GetGameData(), pObject1->GetGameData() );
+	PhysRecheckObjectPair( pObject0, pObject1 );
 }
 
 void PhysDisableEntityCollisions( CBaseEntity *pEntity0, CBaseEntity *pEntity1 )
@@ -783,9 +932,11 @@ void PhysDisableEntityCollisions( CBaseEntity *pEntity0, CBaseEntity *pEntity1 )
 	if ( !pEntity0 || !pEntity1 )
 		return;
 
-	g_EntityCollisionHash->AddObjectPair( pEntity0, pEntity1 );
-	pEntity0->CollisionRulesChanged();
-	pEntity1->CollisionRulesChanged();
+	if ( g_EntityCollisionHash->AddObjectPair( pEntity0, pEntity1 ) )
+	{
+		pEntity0->CollisionRulesChanged( true );
+		pEntity1->CollisionRulesChanged( true );
+	}
 }
 
 
@@ -795,8 +946,8 @@ void PhysEnableEntityCollisions( CBaseEntity *pEntity0, CBaseEntity *pEntity1 )
 		return;
 
 	g_EntityCollisionHash->RemoveObjectPair( pEntity0, pEntity1 );
-	pEntity0->CollisionRulesChanged();
-	pEntity1->CollisionRulesChanged();
+	pEntity0->CollisionRulesChanged( true );
+	pEntity1->CollisionRulesChanged( true );
 }
 
 bool PhysEntityCollisionsAreDisabled( CBaseEntity *pEntity0, CBaseEntity *pEntity1 )
@@ -982,7 +1133,16 @@ void PhysFrictionSound( CBaseEntity *pEntity, IPhysicsObject *pObject, float ene
 {
 	if ( !pEntity || energy < 75.0f || surfaceProps < 0 )
 		return;
-	
+
+	// TERROR: cut down on sounds playing
+	if ( pEntity->m_bClientSideRagdoll )
+		return;
+
+	// TERROR: cut down on sounds playing
+	const float MinFrictionSoundMass = 200.0f;
+	if ( pObject && pObject->GetMass() < MinFrictionSoundMass )
+		return;
+
 	// don't make noise for hidden/invisible/sky materials
 	surfacedata_t *phit = physprops->GetSurfaceData( surfacePropsHit );
 	surfacedata_t *psurf = physprops->GetSurfaceData( surfaceProps );
@@ -997,7 +1157,7 @@ void PhysFrictionSound( CBaseEntity *pEntity, IPhysicsObject *pObject, float ene
 	float volume = energy * energy;
 		
 	unsigned short soundName = psurf->sounds.scrapeRough;
-	HSOUNDSCRIPTHASH *soundHandle = &psurf->soundhandles.scrapeRough;
+	short *soundHandle = &psurf->soundhandles.scrapeRough;
 
 	if ( psurf->sounds.scrapeSmooth && phit->audio.roughnessFactor < psurf->audio.roughThreshold )
 	{
@@ -1015,7 +1175,7 @@ void PhysFrictionSound( CBaseEntity *pEntity, IPhysicsObject *pObject, float ene
 // Input  : idx - 
 // Output : static void
 //-----------------------------------------------------------------------------
-static HSOUNDSCRIPTHASH PrecachePhysicsSoundByStringIndex( int idx )
+static HSOUNDSCRIPTHANDLE PrecachePhysicsSoundByStringIndex( int idx )
 {
 	// Only precache if a value was set in the script file...
 	if ( idx != 0 )
@@ -1023,8 +1183,25 @@ static HSOUNDSCRIPTHASH PrecachePhysicsSoundByStringIndex( int idx )
 		return CBaseEntity::PrecacheScriptSound( physprops->GetString( idx ) );
 	}
 
-	return SOUNDEMITTER_INVALID_HASH;
+	return SOUNDEMITTER_INVALID_HANDLE;
 }
+
+struct StepPrefixType
+{
+	const char *prefix;
+	bool walk;
+	bool run;
+};
+
+static StepPrefixType s_stepPrefix[5] =
+{
+	{ "Survivor", true, true },
+	{ "Infected", true, true },
+	{ "Boomer", true, true },
+	{ "Witch", false, true },
+	{ "Tank", true, true },
+};
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Iterates all surfacedata sounds and precaches them
@@ -1032,28 +1209,51 @@ static HSOUNDSCRIPTHASH PrecachePhysicsSoundByStringIndex( int idx )
 //-----------------------------------------------------------------------------
 void PrecachePhysicsSounds()
 {
-	// precache the surface prop sounds
-	for (int i = 0; i < physprops->SurfacePropCount(); i++)
-	{
-		surfacedata_t *pprop = physprops->GetSurfaceData(i);
-		Assert(pprop);
+	char stepSound[128];
 
-		const char* teamPrefixes[] = { "t_", "ct_" };
-		for (const char* prefix : teamPrefixes)
+	// precache the surface prop sounds
+	for ( int i = 0; i < physprops->SurfacePropCount(); i++ )
+	{
+		surfacedata_t *pprop = physprops->GetSurfaceData( i );
+		Assert( pprop );
+
+		// L4D: we have prefixed variants, but not bare walkStepLeft etc.
+		for ( int prefix=0; prefix<ARRAYSIZE(s_stepPrefix); ++prefix )
 		{
-			int soundNames[] = { pprop->sounds.walkStepLeft, pprop->sounds.walkStepRight, pprop->sounds.runStepLeft, pprop->sounds.runStepRight};
-			for (int sound_id : soundNames)
+			const char *baseStepSound;
+
+			if ( s_stepPrefix[prefix].walk )
 			{
-				if (sound_id == 0)
+				baseStepSound = physprops->GetString( pprop->sounds.walkStepLeft );
+				if ( baseStepSound && *baseStepSound )
 				{
-					continue;
+					V_snprintf( stepSound, sizeof( stepSound ), "%s.%s", s_stepPrefix[prefix].prefix, baseStepSound );
+					CBaseEntity::PrecacheScriptSound( stepSound );
 				}
 
-				const char* sound = physprops->GetString( sound_id );
+				baseStepSound = physprops->GetString( pprop->sounds.walkStepRight );
+				if ( baseStepSound && *baseStepSound )
+				{
+					V_snprintf( stepSound, sizeof( stepSound ), "%s.%s", s_stepPrefix[prefix].prefix, baseStepSound );
+					CBaseEntity::PrecacheScriptSound( stepSound );
+				}
+			}
 
-				char buf[1024];
-				Q_snprintf(buf, sizeof(buf), "%s%s", prefix, sound);
-				pprop->soundhandles.walkStepLeft = CBaseEntity::PrecacheScriptSound(buf);
+			if ( s_stepPrefix[prefix].run )
+			{
+				baseStepSound = physprops->GetString( pprop->sounds.runStepLeft );
+				if ( baseStepSound && *baseStepSound )
+				{
+					V_snprintf( stepSound, sizeof( stepSound ), "%s.%s", s_stepPrefix[prefix].prefix, baseStepSound );
+					CBaseEntity::PrecacheScriptSound( stepSound );
+				}
+
+				baseStepSound = physprops->GetString( pprop->sounds.runStepRight );
+				if ( baseStepSound && *baseStepSound )
+				{
+					V_snprintf( stepSound, sizeof( stepSound ), "%s.%s", s_stepPrefix[prefix].prefix, baseStepSound );
+					CBaseEntity::PrecacheScriptSound( stepSound );
+				}
 			}
 		}
 
@@ -1068,15 +1268,61 @@ void PrecachePhysicsSounds()
 	}
 }
 
-float PhysGetEntityMass( CBaseEntity *pEntity )
-{
-	IPhysicsObject *pList[VPHYSICS_MAX_OBJECT_LIST_COUNT];
-	int physCount = pEntity->VPhysicsGetObjectList( pList, ARRAYSIZE(pList) );
-	float otherMass = 0;
-	for ( int i = 0; i < physCount; i++ )
-	{
-		otherMass += pList[i]->GetMass();
-	}
+#if defined(CLIENT_DLL)
+//static const char *s_pPhys2Save = "phys2_scene_client";
+CON_COMMAND_F( phys2_save_client, "Saves client physics scene", FCVAR_CHEAT )
 
-	return otherMass;
+#else // !defined(CLIENT_DLL)
+
+CON_COMMAND_F( phys2_save, "Saves physics SDK state", FCVAR_CHEAT )
+{
+	const char *pPhys2Save = args[args.ArgC()-1];
+	g_pPhysics2->FileSave( pPhys2Save );
 }
+
+CON_COMMAND_F( phys2_load, "Saves physics SDK state", FCVAR_CHEAT )
+{
+	const char *pPhys2Load = "phys2_save";
+	if( args.ArgC() > 1 )
+	{
+		pPhys2Load = args[args.ArgC()-1];
+	}
+	g_pPhysics2->FileLoad( pPhys2Load );
+}
+
+//static const char *s_pPhys2Save = "phys2_scene_server";
+CON_COMMAND_F( phys2_save_server, "Saves server physics scene", FCVAR_CHEAT)
+#endif
+{
+	const char *pPhys2Save = args[args.ArgC()-1];
+	g_pPhys2World->FileSave( pPhys2Save );
+}
+
+
+#if defined CLIENT_DLL
+CON_COMMAND_F( phys2_stats, "Dumps physics stats", FCVAR_CHEAT )
+{
+	if( g_pPhysics2 )
+	{
+		g_pPhysics2->DumpState( args );
+	}
+	else
+	{
+		Msg( "Phys2 is not connected\n" );
+	}
+}
+CON_COMMAND_F( cl_phys2_stats, "Dumps client physics stats", FCVAR_CHEAT )
+#else
+CON_COMMAND_F( sv_phys2_stats, "Dumps server physics stats", FCVAR_CHEAT )
+#endif
+{
+	if( g_pPhys2World )
+	{
+		g_pPhys2World->DumpState( args );
+	}
+	else
+	{
+		Msg( "Phys2 World does not exist\n" );
+	}
+}
+

@@ -93,7 +93,7 @@ public:
 	// Note: when you're standing in the space between the **'s, then the server would stop transmitting
 	// the contents of area 2 because there would be no portal you were on the correct side of to
 	// see into area 2.
-	virtual bool	UpdateVisibility( EnginePVSContext_t *pEnginePVSContext, const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient );
+	virtual bool	UpdateVisibility( const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient );
 
 
 public:

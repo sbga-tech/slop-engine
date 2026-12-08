@@ -1,7 +1,9 @@
-//======= Copyright (c) 1996-2009, Valve Corporation, All rights reserved. ======
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
+// Purpose: 
 //
-//===============================================================================
+// $NoKeywords: $
+//=============================================================================//
 
 #include "cbase.h"
 #include "rope.h"
@@ -33,7 +35,7 @@ IMPLEMENT_SERVERCLASS_ST_NOBASE( CRopeKeyframe, DT_RopeKeyframe )
 	SendPropInt( SENDINFO(m_iStartAttachment), 5, 0 ),
 	SendPropInt( SENDINFO(m_iEndAttachment), 5, 0 ),
 	
-	SendPropInt( SENDINFO(m_Slack), 13 ),
+	SendPropInt( SENDINFO(m_Slack), 12 ),
 	SendPropInt( SENDINFO(m_RopeLength), 15 ),
 	SendPropInt( SENDINFO(m_fLockedPoints), 4, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO(m_nChangeCount), 8, SPROP_UNSIGNED ),
@@ -51,7 +53,6 @@ IMPLEMENT_SERVERCLASS_ST_NOBASE( CRopeKeyframe, DT_RopeKeyframe )
 	SendPropEHandle(SENDINFO_NAME(m_hMoveParent, moveparent) ),
 
 	SendPropInt		(SENDINFO(m_iParentAttachment), NUM_PARENTATTACHMENT_BITS, SPROP_UNSIGNED),
-	SendPropInt		(SENDINFO(m_iDefaultRopeMaterialModelIndex), 16, SPROP_UNSIGNED ),  
 
 #if 1
 // #ifndef _X360 -- X360 client and Win32 XLSP dedicated server need equivalent SendTables
@@ -121,7 +122,6 @@ CRopeKeyframe::CRopeKeyframe()
 	m_RopeFlags = ROPE_SIMULATE | ROPE_INITIAL_HANG;
 	m_iRopeMaterialModelIndex = -1;
 	m_Subdiv = 2;
-	m_iDefaultRopeMaterialModelIndex = -1;
 
 	m_bCreatedFromMapFile = true;
 }
@@ -341,14 +341,14 @@ void CRopeKeyframe::Init()
 	SetLocalAngles( vec3_angle );
 	RecalculateLength();
 
-	m_nSegments = clamp( m_nSegments.Get(), 2, ROPE_MAX_SEGMENTS );
+	m_nSegments = clamp( m_nSegments, 2, ROPE_MAX_SEGMENTS );
 
 	UpdateBBox( true );
 
 	m_bStartPointValid = (m_hStartPoint.Get() != NULL);
 	m_bEndPointValid = (m_hEndPoint.Get() != NULL);
 
-	// Sanity-check the rope texture scale before it goes over the wire
+	// TERROR: sanity-check the rope texture scale before it goes over the wire
 	if ( m_TextureScale < 0.1f )
 	{
 		Vector origin = GetAbsOrigin();
@@ -375,15 +375,10 @@ void CRopeKeyframe::Activate()
 	if( !m_bCreatedFromMapFile )
 		return;
 
-	if ( m_iDefaultRopeMaterialModelIndex == -1 )
-	{
-		m_iDefaultRopeMaterialModelIndex = PrecacheModel( "cable/cable.vmt" );
-	}
-
 	// Legacy support..
 	if ( m_iRopeMaterialModelIndex == -1 )
 	{
-		m_iRopeMaterialModelIndex = m_iDefaultRopeMaterialModelIndex;
+		m_iRopeMaterialModelIndex = PrecacheModel( "cable/cable.vmt" );
 	}
 
 	// Find the next entity in our chain.

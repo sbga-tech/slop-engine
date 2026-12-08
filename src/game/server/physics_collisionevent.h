@@ -86,7 +86,7 @@ public:
 	void FlushQueuedOperations();
 
 	// IPhysicsCollisionSolver
-	int		ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 );
+	int		ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, const PhysicsCollisionRulesCache_t &cache0, const PhysicsCollisionRulesCache_t &cache1 );
 	int		ShouldSolvePenetration( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, float dt );
 	bool	ShouldFreezeObject( IPhysicsObject *pObject );
 	static const char *ModuleName() { return CBaseEntity::IsServer() ? "SERVER" : "CLIENT"; }
@@ -117,11 +117,9 @@ public:
 	void GetListOfPenetratingEntities( CBaseEntity *pSearch, CUtlVector<CBaseEntity *> &list );
 	bool IsInCallback() { return m_inCallback > 0 ? true : false; }
 
-	void RemovePenetrationEvents( CBaseEntity *pEntity );
-
 private:
 #if _DEBUG
-	int		ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 );
+	int		ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, const PhysicsCollisionRulesCache_t &cache0, const PhysicsCollisionRulesCache_t &cache1 );
 #endif
 
 	void UpdateFrictionSounds();

@@ -7,12 +7,27 @@
 
 #include "cbase.h"
 #include "ammodef.h"
+#include "querycache.h"
 
 #include "tier0/vprof.h"
 
+#ifdef CLIENT_DLL 
+	#include "clientterrorplayer.h"
+#else
+	#include "terrorplayer.h"
+#ifdef CSTRIKE_DLL
+#ifndef TERROR
+	#include "bot_manager.h"
+#endif
+#endif
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+#ifdef GAME_DLL
+ConVar target_scan_use_query_cache( "target_scan_use_query_cache", "1" );
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Switches to the best weapon that is also better than the given weapon.
@@ -35,17 +50,21 @@ bool CBaseCombatCharacter::SwitchToNextBestWeapon(CBaseCombatWeapon *pCurrent)
 //-----------------------------------------------------------------------------
 // Purpose: Switches to the given weapon (providing it has ammo)
 // Input  :
-// Output : true is switch succeeded
+// Output : true is switch suceeded
 //-----------------------------------------------------------------------------
 bool CBaseCombatCharacter::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmodelindex /*=0*/ ) 
 {
+#ifdef CLIENT_DLL
+	CEG_PROTECT_VIRTUAL( CBaseCombatCharacter_Weapon_Switch );
+#endif
+
 	if ( pWeapon == NULL )
 		return false;
 
 	// Already have it out?
 	if ( m_hActiveWeapon.Get() == pWeapon )
 	{
-		if ( !m_hActiveWeapon->IsWeaponVisible() || m_hActiveWeapon->IsHolstered() )
+		if ( !m_hActiveWeapon->IsWeaponVisible() )
 			return m_hActiveWeapon->Deploy( );
 		return false;
 	}
@@ -57,13 +76,8 @@ bool CBaseCombatCharacter::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmo
 
 	if ( m_hActiveWeapon )
 	{
-		if ( !m_hActiveWeapon->IsAlwaysActive() )
-		{
-			if ( !m_hActiveWeapon->Holster( pWeapon ) )
-			{
-				return false;
-			}
-		}
+		if ( !m_hActiveWeapon->Holster( pWeapon ) )
+			return false;
 	}
 
 	m_hActiveWeapon = pWeapon;
@@ -104,22 +118,34 @@ bool CBaseCombatCharacter::Weapon_CanSwitchTo( CBaseCombatWeapon *pWeapon )
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: Returns the weapon (if any) in the requested slot
+// Input  : slot - which slot to poll
+//-----------------------------------------------------------------------------
+CBaseCombatWeapon *CBaseCombatCharacter::Weapon_GetSlot( int slot ) const
+{
+	int	targetSlot = slot;
+
+	// Check for that slot being occupied already
+	for ( int i=0; i < MAX_WEAPONS; i++ )
+	{
+		if ( m_hMyWeapons[i].Get() != NULL )
+		{
+			// If the slots match, it's already occupied
+			if ( m_hMyWeapons[i]->GetSlot() == targetSlot )
+				return m_hMyWeapons[i];
+		}
+	}
+
+	return NULL;
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: 
 // Output : CBaseCombatWeapon
 //-----------------------------------------------------------------------------
 CBaseCombatWeapon *CBaseCombatCharacter::GetActiveWeapon() const
 {
 	return m_hActiveWeapon;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : i - 
-//-----------------------------------------------------------------------------
-CBaseCombatWeapon *CBaseCombatCharacter::GetWeapon( int i ) const
-{
-	Assert( (i >= 0) && (i < MAX_WEAPONS) );
-	return m_hMyWeapons[i].Get();
 }
 
 //-----------------------------------------------------------------------------
@@ -137,10 +163,6 @@ void CBaseCombatCharacter::RemoveAmmo( int iCount, int iAmmoIndex )
 
 	// Infinite ammo?
 	if ( GetAmmoDef()->CanCarryInfiniteAmmo( iAmmoIndex ) )
-		return;
-
-	extern ConVar sv_infinite_ammo;
-	if ( sv_infinite_ammo.GetInt() == 2 ) // infinite total ammo but magazine reloads are still required.
 		return;
 
 	// Ammo pickup sound
@@ -168,6 +190,7 @@ void CBaseCombatCharacter::RemoveAllAmmo( )
 //-----------------------------------------------------------------------------
 void CBaseCombatCharacter::SetAmmoCount( int iCount, int iAmmoIndex )
 {
+	Assert( iCount >= 0 );
 	// NOTE: No sound, no max check! Seems pretty bogus to me!
 	m_iAmmo.Set( iAmmoIndex, iCount );
 }
@@ -180,9 +203,6 @@ void CBaseCombatCharacter::SetAmmoCount( int iCount, int iAmmoIndex )
 //-----------------------------------------------------------------------------
 int CBaseCombatCharacter::GetAmmoCount( int iAmmoIndex ) const
 {
-
-	// DEPRECATED - Ido says please use GetReserveAmmoCount
-
 	if ( iAmmoIndex == -1 )
 		return 0;
 
@@ -206,72 +226,18 @@ int	CBaseCombatCharacter::GetAmmoCount( char *szName ) const
 //-----------------------------------------------------------------------------
 CBaseCombatWeapon* CBaseCombatCharacter::Weapon_OwnsThisType( const char *pszWeapon, int iSubType ) const
 {
-	for ( int i = 0; i < MAX_WEAPONS; i++ ) 
+	// Check for duplicates
+	for (int i=0;i<MAX_WEAPONS;i++) 
 	{
 		if ( m_hMyWeapons[i].Get() && FClassnameIs( m_hMyWeapons[i], pszWeapon ) )
 		{
 			// Make sure it matches the subtype
 			if ( m_hMyWeapons[i]->GetSubType() == iSubType )
-			{
-				return m_hMyWeapons[i];
-			}
-		}
-	}
-
-	return NULL;
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: Returns the weapon (if any) in the requested slot
-// Input  : slot - which slot to poll
-//-----------------------------------------------------------------------------
-CBaseCombatWeapon *CBaseCombatCharacter::Weapon_GetSlot( int slot ) const
-{
-	int	targetSlot = slot;
-
-	// Check for that slot being occupied already
-	for ( int i=0; i < MAX_WEAPONS; i++ )
-	{
-		if ( m_hMyWeapons[i].Get() != NULL )
-		{
-			// If the slots match, it's already occupied
-			if ( m_hMyWeapons[i]->GetGearSlot() == targetSlot )
 				return m_hMyWeapons[i];
 		}
 	}
-
 	return NULL;
 }
-
-
-//-----------------------------------------------------------------------------
-// Purpose: Returns the weapon (if any) in the requested loadout position
-// Input  : position - which slot to poll
-//-----------------------------------------------------------------------------
-CBaseCombatWeapon *CBaseCombatCharacter::Weapon_GetPosition( int position ) const
-{
-	// Check for that slot being occupied already
-	for ( int i = 0; i < MAX_WEAPONS; i++ )
-	{
-		if ( m_hMyWeapons[ i ].Get() != NULL )
-		{
-			CEconItemView * pItem = m_hMyWeapons[ i ]->GetEconItemView() ;
-			if ( !pItem )
-				continue;
-
-			loadout_positions_t unItemPos = ( loadout_positions_t )pItem->GetItemDefinition()->GetLoadoutSlot( GetTeamNumber() );
-
-			// If the slots match, it's already occupied
-			if ( unItemPos == position )
-				return m_hMyWeapons[ i ];
-		}
-	}
-
-	return NULL;
-}
-
-
 
 
 int CBaseCombatCharacter::BloodColor()
@@ -290,9 +256,9 @@ void CBaseCombatCharacter::SetBloodColor( int nBloodColor )
 
 //-----------------------------------------------------------------------------
 /**
-The main visibility check.  Checks all the entity specific reasons that could 
-make IsVisible fail.  Then checks points in space to get environmental reasons.
-This is LOS, plus invisibility and fog and smoke and such.
+	The main visibility check.  Checks all the entity specific reasons that could 
+	make IsVisible fail.  Then checks points in space to get environmental reasons.
+	This is LOS, plus invisibility and fog and smoke and such.
 */
 
 enum VisCacheResult_t
@@ -407,7 +373,7 @@ VisCacheResult_t CCombatCharVisCache::HasVisibility( int iCache ) const
 {
 	if ( iCache == VIS_CACHE_INVALID )
 		return VISCACHE_UNKNOWN;
-
+	
 	m_nTestCount++;
 
 	bool bReverse = ( iCache < 0 );
@@ -453,10 +419,6 @@ void CCombatCharVisCache::RegisterVisibility( int iCache, bool bEntity1CanSeeEnt
 
 static CCombatCharVisCache s_CombatCharVisCache;
 
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
 bool CBaseCombatCharacter::IsAbleToSee( const CBaseEntity *pEntity, FieldOfViewCheckType checkFOV )
 {
 	CBaseCombatCharacter *pBCC = const_cast<CBaseEntity *>( pEntity )->MyCombatCharacterPointer();
@@ -477,10 +439,10 @@ bool CBaseCombatCharacter::IsAbleToSee( const CBaseEntity *pEntity, FieldOfViewC
 		return false;
 #endif
 
-	if ( !ComputeLOS( vecEyePosition, vecTargetPosition ) )
+	if ( !ComputeLOS( this, EOFFSET_MODE_EYEPOSITION, pEntity, EOFFSET_MODE_WORLDSPACE_CENTER ) )
 		return false;
 
-#if defined(GAME_DLL) && defined(TERROR)
+#ifdef GAME_DLL
 	if ( flDistToOther > NavObscureRange.GetFloat() )
 	{
 		const float flMaxDistance = 100.0f;
@@ -498,13 +460,15 @@ bool CBaseCombatCharacter::IsAbleToSee( const CBaseEntity *pEntity, FieldOfViewC
 
 static void ComputeSeeTestPosition( Vector *pEyePosition, CBaseCombatCharacter *pBCC )
 {
-#if defined(GAME_DLL) && defined(TERROR)
+#ifdef TERROR
+#ifdef GAME_DLL
 	if ( pBCC->IsPlayer() )
 	{
 		CTerrorPlayer *pPlayer = ToTerrorPlayer( pBCC );
 		*pEyePosition = !pPlayer->IsDead() ? pPlayer->EyePosition() : pPlayer->GetDeathPosition();
 	}
 	else
+#endif
 #endif
 	{
 		*pEyePosition = pBCC->EyePosition();
@@ -527,7 +491,6 @@ bool CBaseCombatCharacter::IsAbleToSee( CBaseCombatCharacter *pBCC, FieldOfViewC
 	if ( IsHiddenByFog( flDistToOther ) )
 		return false;
 
-#ifdef TERROR
 	// Check this every time also, it's cheap; check to see if the enemy is in an obscured area.
 	bool bIsInNavObscureRange = ( flDistToOther > NavObscureRange.GetFloat() );
 	if ( bIsInNavObscureRange )
@@ -536,7 +499,6 @@ bool CBaseCombatCharacter::IsAbleToSee( CBaseCombatCharacter *pBCC, FieldOfViewC
 		if ( !pOtherNavArea || pOtherNavArea->HasSpawnAttributes( TerrorNavArea::SPAWN_OBSCURED ) )
 			return false;
 	}
-#endif // TERROR
 #endif
 
 	// Check if we have a cached-off visibility
@@ -547,9 +509,9 @@ bool CBaseCombatCharacter::IsAbleToSee( CBaseCombatCharacter *pBCC, FieldOfViewC
 	if ( nResult == VISCACHE_UNKNOWN )
 	{
 		bool bThisCanSeeOther = false, bOtherCanSeeThis = false;
-		if ( ComputeLOS( vecEyePosition, vecOtherEyePosition ) )
+		if ( ComputeLOS( this, EOFFSET_MODE_EYE_OR_DEATH_POSITION, pBCC, EOFFSET_MODE_EYE_OR_DEATH_POSITION ) )
 		{
-#if defined(GAME_DLL) && defined(TERROR)
+#ifdef GAME_DLL
 			if ( !bIsInNavObscureRange )
 			{
 				bThisCanSeeOther = true, bOtherCanSeeThis = true;
@@ -604,6 +566,23 @@ public:
 	}
 };
 
+// Alternate version of CTraceFilterNoCombatCharacters::ShouldHitEntity, used in a CTraceFilterSimple
+bool CTraceFilterNoCombatCharacters_ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
+{
+	CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
+	if ( !pEntity )
+		return NULL;
+
+	if ( pEntity->MyCombatCharacterPointer() || pEntity->MyCombatWeaponPointer() )
+		return false;
+
+	// Honor BlockLOS - this lets us see through partially-broken doors, etc
+	if ( !pEntity->BlocksLOS() )
+		return false;
+
+	return true;
+}
+
 bool CBaseCombatCharacter::ComputeLOS( const Vector &vecEyePosition, const Vector &vecTarget ) const
 {
 	// We simply can't see because the world is in the way.
@@ -613,16 +592,38 @@ bool CBaseCombatCharacter::ComputeLOS( const Vector &vecEyePosition, const Vecto
 	return ( result.fraction == 1.0f );
 }
 
-#if defined(GAME_DLL) && defined(TERROR)
+bool CBaseCombatCharacter::ComputeLOS( const CBaseEntity *pEntity, EEntityOffsetMode_t entityOffsetMode, const CBaseEntity *pTargetEntity, EEntityOffsetMode_t targetEntityOffsetMode ) const
+{
+#ifdef GAME_DLL
+	if ( target_scan_use_query_cache.GetBool() )
+	{
+		return IsLineOfSightBetweenTwoEntitiesClear( const_cast< CBaseEntity * >( pEntity ), entityOffsetMode, const_cast< CBaseEntity * >( pTargetEntity ), targetEntityOffsetMode, NULL, COLLISION_GROUP_NONE, MASK_OPAQUE | CONTENTS_IGNORE_NODRAW_OPAQUE | CONTENTS_MONSTER, CTraceFilterNoCombatCharacters_ShouldHitEntity, 1.0f );
+	}
+	else
+#endif
+	{
+		Vector vEntityPosition, vTargetEntityPosition;
+		CalculateOffsettedPosition( pEntity, entityOffsetMode, &vEntityPosition );
+		CalculateOffsettedPosition( pTargetEntity, targetEntityOffsetMode, &vTargetEntityPosition );
+
+		// We simply can't see because the world is in the way.
+		trace_t result;
+		CTraceFilterNoCombatCharacters traceFilter( NULL, COLLISION_GROUP_NONE );
+		UTIL_TraceLine( vEntityPosition, vTargetEntityPosition, MASK_OPAQUE | CONTENTS_IGNORE_NODRAW_OPAQUE | CONTENTS_MONSTER, &traceFilter, &result );
+		return ( result.fraction == 1.0f );
+	}
+}
+
+#ifdef GAME_DLL
 bool CBaseCombatCharacter::ComputeTargetIsInDarkness( const Vector &vecEyePosition, CNavArea *pTargetNavArea, const Vector &vecTargetPos ) const
 {
-	if ( GetTeamNumber() != TEAM_SURVIVOR )
+	if ( !IsASurvivorTeam( GetTeamNumber() ) )
 		return false;
 
 	// Check light info
 	const float flMinLightIntensity = 0.1f;
 
-	if ( !pTargetNavArea || ( pTargetNavArea->GetLightIntensity() >= flMinLightIntensity ) )
+	if ( !pTargetNavArea || ( pTargetNavArea->GetAverageLightIntensity() >= flMinLightIntensity ) )
 		return false;
 
 	CTraceFilterNoNPCsOrPlayer lightingFilter( this, COLLISION_GROUP_NONE );
@@ -639,7 +640,7 @@ bool CBaseCombatCharacter::ComputeTargetIsInDarkness( const Vector &vecEyePositi
 		TerrorNavArea *pFarArea = (TerrorNavArea *)TheNavMesh->GetNearestNavArea( result.endpos, false, flMaxDistance );
 
 		// Target is in darkness, the wall behind him is too, and we are too far away
-		if ( pFarArea && pFarArea->GetLightIntensity() < flMinLightIntensity )
+		if ( pFarArea && pFarArea->GetAverageLightIntensity() < flMinLightIntensity )
 			return true;
 	}
 
@@ -650,8 +651,8 @@ bool CBaseCombatCharacter::ComputeTargetIsInDarkness( const Vector &vecEyePositi
 
 //-----------------------------------------------------------------------------
 /**
-Return true if our view direction is pointing at the given target, 
-within the cosine of the angular tolerance. LINE OF SIGHT IS NOT CHECKED.
+	Return true if our view direction is pointing at the given target, 
+	within the cosine of the angular tolerance. LINE OF SIGHT IS NOT CHECKED.
 */
 bool CBaseCombatCharacter::IsLookingTowards( const CBaseEntity *target, float cosTolerance ) const
 {
@@ -661,8 +662,8 @@ bool CBaseCombatCharacter::IsLookingTowards( const CBaseEntity *target, float co
 
 //-----------------------------------------------------------------------------
 /**
-Return true if our view direction is pointing at the given target, 
-within the cosine of the angular tolerance. LINE OF SIGHT IS NOT CHECKED.
+	Return true if our view direction is pointing at the given target, 
+	within the cosine of the angular tolerance. LINE OF SIGHT IS NOT CHECKED.
 */
 bool CBaseCombatCharacter::IsLookingTowards( const Vector &target, float cosTolerance ) const
 {
@@ -678,13 +679,13 @@ bool CBaseCombatCharacter::IsLookingTowards( const Vector &target, float cosTole
 
 //-----------------------------------------------------------------------------
 /**
-Returns true if we are looking towards something within a tolerence determined 
-by our field of view
+	Returns true if we are looking towards something within a tolerence determined 
+	by our field of view
 */
 bool CBaseCombatCharacter::IsInFieldOfView( CBaseEntity *entity ) const
 {
 	CBasePlayer *pPlayer = ToBasePlayer( const_cast< CBaseCombatCharacter* >( this ) );
-	float flTolerance = pPlayer ? cos( DEG2RAD( pPlayer->GetFOV() * 0.5f ) ) : BCC_DEFAULT_LOOK_TOWARDS_TOLERANCE;
+	float flTolerance = pPlayer ? cos( (float)pPlayer->GetFOV() * 0.5f ) : BCC_DEFAULT_LOOK_TOWARDS_TOLERANCE;
 
 	Vector vecForward;
 	Vector vecEyePosition = EyePosition();
@@ -711,22 +712,20 @@ bool CBaseCombatCharacter::IsInFieldOfView( CBaseEntity *entity ) const
 
 //-----------------------------------------------------------------------------
 /**
-Returns true if we are looking towards something within a tolerence determined 
-by our field of view
+	Returns true if we are looking towards something within a tolerence determined 
+	by our field of view
 */
 bool CBaseCombatCharacter::IsInFieldOfView( const Vector &pos ) const
 {
-	CBasePlayer *pPlayer = ToBasePlayer( const_cast< CBaseCombatCharacter* >( this ) );
-
-	if ( pPlayer )
-		return IsLookingTowards( pos, cos( DEG2RAD( pPlayer->GetFOV() * 0.5f ) ) );
+	if( ToBasePlayer( this ) )
+		return IsLookingTowards( pos, cos( (float)ToBasePlayer(this)->GetFOV() * 0.5f ) );
 
 	return IsLookingTowards( pos );
 }
 
 //-----------------------------------------------------------------------------
 /**
-Strictly checks Line of Sight only.
+	Strictly checks Line of Sight only.
 */
 
 bool CBaseCombatCharacter::IsLineOfSightClear( CBaseEntity *entity, LineOfSightCheckType checkType ) const
@@ -743,7 +742,7 @@ bool CBaseCombatCharacter::IsLineOfSightClear( CBaseEntity *entity, LineOfSightC
 
 //-----------------------------------------------------------------------------
 /**
-Strictly checks Line of Sight only.
+	Strictly checks Line of Sight only.
 */
 static bool TraceFilterNoCombatCharacters( IHandleEntity *pServerEntity, int contentsMask )
 {
@@ -768,7 +767,7 @@ bool CBaseCombatCharacter::IsLineOfSightClear( const Vector &pos, LineOfSightChe
 	{
 
 		// use the query cache unless it causes problems
-#if defined(GAME_DLL) && defined(TERROR)
+#if defined(GAME_DLL)
 		return IsLineOfSightBetweenTwoEntitiesClear( const_cast<CBaseCombatCharacter *>(this), EOFFSET_MODE_EYEPOSITION,
 			entityToIgnore, EOFFSET_MODE_WORLDSPACE_CENTER,
 			entityToIgnore, COLLISION_GROUP_NONE,
@@ -789,4 +788,26 @@ bool CBaseCombatCharacter::IsLineOfSightClear( const Vector &pos, LineOfSightChe
 
 		return trace.fraction == 1.0f;
 	}
+}
+
+
+//---------------------------------------------------------------------------------------------------------------------------
+surfacedata_t * CBaseCombatCharacter::GetGroundSurface( void ) const
+{
+	Vector start( vec3_origin );
+	Vector end( 0, 0, -64 );
+
+	Vector vecMins, vecMaxs;
+	CollisionProp()->WorldSpaceAABB( &vecMins, &vecMaxs );
+
+	Ray_t ray;
+	ray.Init( start, end, vecMins, vecMaxs );
+
+	trace_t	trace;
+	UTIL_TraceRay( ray, MASK_SOLID, this, COLLISION_GROUP_PLAYER_MOVEMENT, &trace );
+
+	if ( trace.fraction == 1.0f )
+		return NULL;	// no ground
+
+	return physprops->GetSurfaceData( trace.surface.surfaceProps );
 }

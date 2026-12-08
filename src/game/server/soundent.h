@@ -80,6 +80,8 @@ enum
 	SOUNDENT_CHANNEL_NPC_FOOTSTEP,
 	SOUNDENT_CHANNEL_SPOOKY_NOISE,		// made by zombies in darkness
 	SOUNDENT_CHANNEL_ZOMBINE_GRENADE,
+	// Left4Dead
+	SOUNDENT_CHANNEL_SCARY_ZOMBIE_UTTERANCE, // like a witch groaning, or a hunter growling -- things that survivors comment on hearing
 };
 
 enum

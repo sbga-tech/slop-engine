@@ -36,7 +36,7 @@ void UnlinkChild( CBaseEntity *pParent, CBaseEntity *pChild )
 			// Clear hierarchy bits for this guy
 			pList->m_hMoveParent.Set( NULL );
 			pList->m_hMovePeer.Set( NULL );
-			pList->NetworkProp()->SetNetworkParent( INVALID_EHANDLE );
+			pList->NetworkProp()->SetNetworkParent( CBaseHandle() );
 			pList->DispatchUpdateTransmitState();	
 			pList->OnEntityEvent( ENTITY_EVENT_PARENT_CHANGED, NULL );
 			
@@ -97,8 +97,7 @@ void TransferChildren( CBaseEntity *pOldParent, CBaseEntity *pNewParent )
 
 void UnlinkFromParent( CBaseEntity *pRemove )
 {
-	CBaseEntity* pMoveParent = pRemove->GetMoveParent();
-	if ( pMoveParent )
+	if ( pRemove->GetMoveParent() )
 	{
 		// NOTE: Have to do this before the unlink to ensure local coords are valid
 		Vector vecAbsOrigin = pRemove->GetAbsOrigin();
@@ -106,19 +105,11 @@ void UnlinkFromParent( CBaseEntity *pRemove )
 		Vector vecAbsVelocity = pRemove->GetAbsVelocity();
 //		QAngle vecAbsAngVelocity = pRemove->GetAbsAngularVelocity();
 
-		UnlinkChild( pMoveParent, pRemove );
+		UnlinkChild( pRemove->GetMoveParent(), pRemove );
 
 		pRemove->SetLocalOrigin(vecAbsOrigin);
 		pRemove->SetLocalAngles(angAbsRotation);
 		pRemove->SetLocalVelocity(vecAbsVelocity);
-
-		// objects with physics need to know that they got teleported. Otherwise physics will tell us where to go later.
-		IPhysicsObject *pObject = pRemove->VPhysicsGetObject();
-		if( pObject )
-		{
-			pObject->SetPosition( vecAbsOrigin, angAbsRotation, true );
-		}
-
 //		pRemove->SetLocalAngularVelocity(vecAbsAngVelocity);
 		if ( pRemove->GetMoveType() != MOVETYPE_NONE && pRemove->GetMoveType() != MOVETYPE_VPHYSICS )
 		{

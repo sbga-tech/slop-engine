@@ -11,6 +11,7 @@
 #include "ai_baseactor.h"
 #include "ai_speech.h"
 #include "flex_expresser.h"
+#include "rr_scriptbridge.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
 
@@ -29,11 +30,11 @@ CResponseQueue::CResponseQueue( int queueSize ) : m_Queue(queueSize), m_Expresse
 
 /// Add a deferred response. 
 void CResponseQueue::Add( const AIConcept_t &concept,  ///< concept to dispatch
-		 const AI_CriteriaSet * RESTRICT contexts, 
-		 float time,					 ///< when to dispatch it. You can specify a time of zero to mean "immediately."
-		 const CFollowupTargetSpec_t &targetspec,
-		 CBaseEntity *pIssuer
-		 )
+						 const AI_CriteriaSet * RESTRICT contexts, 
+						 float time,					 ///< when to dispatch it. You can specify a time of zero to mean "immediately."
+						 const CFollowupTargetSpec_t &targetspec,
+						 CBaseEntity *pIssuer
+						 )
 {
 	// Add a response.
 	AssertMsg( m_Queue.Count() < AI_RESPONSE_QUEUE_SIZE, "AI Response queue overfilled." );
@@ -44,8 +45,8 @@ void CResponseQueue::Add( const AIConcept_t &concept,  ///< concept to dispatch
 
 /// Remove a deferred response matching the concept and issuer. 
 void CResponseQueue::Remove( const AIConcept_t &concept,  ///< concept to dispatch
-			CBaseEntity * const RESTRICT pIssuer		  ///< the entity issuing the response, if one exists.
-			) RESTRICT
+							CBaseEntity * const RESTRICT pIssuer		  ///< the entity issuing the response, if one exists.
+							) RESTRICT
 {
 	// walk through the queue until we find a response matching the concept and issuer, then strike it.
 	QueueType_t::IndexLocalType_t idx = m_Queue.Head();
@@ -64,25 +65,6 @@ void CResponseQueue::Remove( const AIConcept_t &concept,  ///< concept to dispat
 }
 
 
-void CResponseQueue::RemoveSpeechQueuedFor( const CBaseEntity *pSpeaker )
-{
-	// walk through the queue until we find a response matching the speaker, then strike it.
-	// because responses are dispatched from inside a loop that is already walking through the
-	// queue, it's not safe to actually remove the elements. Instead, quash it by replacing it
-	// with a null event.
-	
-	for ( QueueType_t::IndexLocalType_t idx = m_Queue.Head() ;
-		  idx != m_Queue.InvalidIndex() ;
-		  idx = m_Queue.Next(idx) ) // is now the next index
-	{
-		CDeferredResponse &response = m_Queue[idx];
-		if ( response.m_Target.m_hHandle.Get() == pSpeaker )
-		{
-			response.Quash();
-		}
-	}
-}
-
 // TODO: use a more compact representation.
 void CResponseQueue::DeferContextsFromCriteriaSet( DeferredContexts_t &contextsOut, const AI_CriteriaSet * RESTRICT criteriaIn )
 {
@@ -90,12 +72,21 @@ void CResponseQueue::DeferContextsFromCriteriaSet( DeferredContexts_t &contextsO
 	if (criteriaIn)
 	{
 		contextsOut.Merge(criteriaIn);
+
+		/*
+		// for now, just duplicate everything.
+		int count = criteriaIn->GetCount();
+		contextsOut.EnsureCapacity(count);
+		for ( int i = 0 ; i < count ; ++i )
+		{
+		contextsOut.AppendCriteria( criteriaIn->GetName(i), criteriaIn->GetValue(i), criteriaIn->GetWeight(i) );
+		}
+		*/
 	}
 }
 
 void CResponseQueue::PerFrameDispatch()
 {
-failsafe:
 	// Walk through the list, find any messages whose time has come, and dispatch them. Then remove them.
 	QueueType_t::IndexLocalType_t idx = m_Queue.Head();
 	while (idx != m_Queue.InvalidIndex())
@@ -103,33 +94,15 @@ failsafe:
 		// do we need to dispatch this concept?
 		CDeferredResponse &response = m_Queue[idx];
 		QueueType_t::IndexLocalType_t previdx = idx; // advance the index immediately because we may be deleting the "current" element
-		
+		idx = m_Queue.Next(idx); // is now the next index
 
-		if ( response.IsQuashed() )
+		if ( response.m_fDispatchTime <= gpGlobals->curtime )
 		{
-			idx = m_Queue.Next(idx); // is now the next index
-			// we can delete this entry now
-			m_Queue.Remove(previdx);
-		}
-		else if ( response.m_fDispatchTime <= gpGlobals->curtime )
-		{
-			// dispatch. we've had bugs where dispatches removed things from inside the queue; 
-			// so, as a failsafe, if the queue length changes as a result, start over.
-			int oldLength = m_Queue.Count();
+			// dispatch
 			DispatchOneResponse(response);
-			if ( m_Queue.Count() < oldLength )
-			{
-				AssertMsg( false, "Response queue length changed in non-reentrant way! FAILSAFE TRIGGERED" );
-				goto failsafe; // ick
-			}
 
-			idx = m_Queue.Next(idx); // is now the next index
 			// we can delete this entry now
 			m_Queue.Remove(previdx);
-		}
-		else
-		{
-			idx = m_Queue.Next(idx); // is now the next index
 		}
 	}
 }
@@ -138,7 +111,7 @@ failsafe:
 /// Add an expressor owner to this queue.
 void CResponseQueue::AddExpresserHost(CBaseEntity *host)
 {
-	EHANDLE ehost = host;
+	EHANDLE ehost(host);
 	// see if it's in there already
 	if (m_ExpresserTargets.HasElement(ehost))
 	{
@@ -165,7 +138,7 @@ void CResponseQueue::AddExpresserHost(CBaseEntity *host)
 /// Remove an expresser host from this queue.
 void CResponseQueue::RemoveExpresserHost(CBaseEntity *host)
 {
-	int idx = m_ExpresserTargets.Find( host );
+	int idx = m_ExpresserTargets.Find(host);
 	if (idx == -1)
 	{
 		// AssertMsg1(false, "Tried to remove %s from response queue, but it's not in there to begin with!", host->GetDebugName() );
@@ -178,16 +151,18 @@ void CResponseQueue::RemoveExpresserHost(CBaseEntity *host)
 
 /// Get the expresser for a base entity.
 /// TODO: Kind of an ugly hack until I get the class hierarchy straightened out.
-static CAI_Expresser *InferExpresserFromBaseEntity(CBaseEntity * RESTRICT pEnt)
+CAI_Expresser *InferExpresserFromBaseEntity(CBaseEntity * RESTRICT pEnt)
 {
 	if ( CBaseMultiplayerPlayer *pPlayer = dynamic_cast<CBaseMultiplayerPlayer *>(pEnt) )
 	{
 		return pPlayer->GetExpresser();
 	}
+#ifndef TERROR
 	else if ( CAI_BaseActor *pActor = dynamic_cast<CAI_BaseActor *>(pEnt) )
 	{
 		return pActor->GetExpresser();
 	}
+#endif
 	else if ( CFlexExpresser *pFlex = dynamic_cast<CFlexExpresser *>(pEnt) )
 	{
 		return pFlex->GetExpresser();
@@ -196,13 +171,6 @@ static CAI_Expresser *InferExpresserFromBaseEntity(CBaseEntity * RESTRICT pEnt)
 	{
 		return NULL;
 	}
-}
-
-
-void CResponseQueue::CDeferredResponse::Quash()
-{
-	m_Target = CFollowupTargetSpec_t();
-	m_fDispatchTime = 0;
 }
 
 bool CResponseQueue::DispatchOneResponse(CDeferredResponse &response)
@@ -232,7 +200,7 @@ bool CResponseQueue::DispatchOneResponse(CDeferredResponse &response)
 		else
 		{
 			followupMaxDistSq = rr_followup_maxdist.GetFloat(); // square of max audibility distance
-	        followupMaxDistSq *= followupMaxDistSq;
+			followupMaxDistSq *= followupMaxDistSq;
 		}
 	}
 
@@ -254,7 +222,7 @@ bool CResponseQueue::DispatchOneResponse(CDeferredResponse &response)
 			Vector issuerLocation;
 			if ( pIssuer ) 
 			{ 
-					issuerLocation = pIssuer->GetAbsOrigin(); 
+				issuerLocation = pIssuer->GetAbsOrigin(); 
 			}
 
 			// find all characters
@@ -305,19 +273,19 @@ bool CResponseQueue::DispatchOneResponse(CDeferredResponse &response)
 	pEx = InferExpresserFromBaseEntity(pTarget);
 	if (!pEx)
 		return false;
-	
+
 
 	AI_CriteriaSet characterCriteria;
 	pEx->GatherCriteria(&characterCriteria, response.m_concept, NULL);
 	characterCriteria.Merge(&deferredCriteria);
 	pEx->Speak( response.m_concept, &characterCriteria );
-	
+
 	return true;
 }
 
 // 
-ConVar rr_thenany_score_slop( "rr_thenany_score_slop", "0.0", FCVAR_CHEAT, "When computing respondents for a 'THEN ANY' rule, all rule-matching scores within this much of the best score will be considered." );
-#define EXARRAYMAX 32 // maximum number of prospective expressers in the array (hardcoded for simplicity)
+ConVar rr_thenany_score_slop( "rr_thenany_score_slop", "0.0", FCVAR_CHEAT | FCVAR_ARCHIVE , "When computing respondents for a 'THEN ANY' rule, all rule-matching scores within this much of the best score will be considered." );
+#define EXARRAYMAX NUM_SURVIVOR_CHARACTERS_INCL_L4D1 // maximum number of prospective expressers in the array (hardcoded for simplicity)
 bool CResponseQueue::DispatchOneResponse_ThenANY( CDeferredResponse &response, AI_CriteriaSet * RESTRICT pDeferredCriteria, CBaseEntity *  const RESTRICT pIssuer, float followupMaxDistSq )
 {
 	CBaseEntity * RESTRICT pTarget = NULL;
@@ -433,8 +401,82 @@ void CResponseQueue::Evacuate()
 	m_Queue.RemoveAll();
 }
 
+
 #undef EXARRAYMAX
 
+
+///////////////////////////////////////////////////////////////////////////////
+//   SCRIPT QUEUE
+///////////////////////////////////////////////////////////////////////////////
+
+CScriptSpeechQueue::CScriptSpeechQueue( int queuesize )
+	: m_Queue( 0, queuesize )
+{}
+
+void CScriptSpeechQueue::Add( HSCRIPT callable, HSCRIPT sourcescope, float fTriggerTime, CBaseEntity *pSourceEntity, AI_CriteriaSet *pSourceQuery )
+{
+	AssertMsg( callable, "Added NULL HSCRIPT to CScriptSpeechQueue" );
+	m_Queue.AddToTail( CQueuedScriptEvent(callable, sourcescope, fTriggerTime, pSourceEntity, pSourceQuery) );
+}
+
+void CScriptSpeechQueue::Evacuate()
+{
+	m_Queue.RemoveAll();
+}
+
+
+void CScriptSpeechQueue::PerFrameDispatch()
+{
+	// Walk through the list, find any messages whose time has come, and dispatch them. Then remove them.
+	ScriptQueueType_t::IndexLocalType_t idx = m_Queue.Head();
+	while (idx != m_Queue.InvalidIndex())
+	{
+		// do we need to dispatch this concept?
+		CQueuedScriptEvent &response = m_Queue[idx];
+		ScriptQueueType_t::IndexLocalType_t previdx = idx; // advance the index immediately because we may be deleting the "current" element
+		idx = m_Queue.Next(idx); // is now the next index
+
+		if ( response.m_fTriggerTime <= gpGlobals->curtime )
+		{
+			CScriptAutoRef hsc = CSpeechScriptBridge::AICriteriaSetToScript( &response.m_sourceQuery );
+			if ( response.m_callable )
+				g_pScriptVM->Call( response.m_callable, response.m_sourceScope, true, NULL, ToHScript( response.m_hSourceEntity ), hsc.Get() );
+			// we can delete this entry now
+			m_Queue.Remove(previdx);
+		}
+	}
+}
+
+
+CScriptSpeechQueue::CQueuedScriptEvent::CQueuedScriptEvent( HSCRIPT callable, HSCRIPT sourcescope, float fTriggerTime, CBaseEntity *pSourceEntity, AI_CriteriaSet *pSourceQuery )
+	: m_callable( g_pScriptVM->ReferenceScope( callable ) )
+	, m_sourceScope( g_pScriptVM->ReferenceScope( sourcescope ) )
+	, m_fTriggerTime( fTriggerTime )
+	, m_hSourceEntity( pSourceEntity )
+{
+	Assert(callable);
+	if ( m_callable )
+	{
+		m_sourceQuery.Merge( pSourceQuery );
+	}
+}
+
+CScriptSpeechQueue::CQueuedScriptEvent::CQueuedScriptEvent( const CScriptSpeechQueue::CQueuedScriptEvent &other )
+	: m_callable( g_pScriptVM->ReferenceScope( other.m_callable ) )
+	, m_sourceScope( g_pScriptVM->ReferenceScope( other.m_sourceScope ) )
+	, m_fTriggerTime(other.m_fTriggerTime)
+	, m_hSourceEntity( other.m_hSourceEntity )
+	, m_sourceQuery( other.m_sourceQuery )
+{
+}
+
+CScriptSpeechQueue::CQueuedScriptEvent::~CQueuedScriptEvent()
+{
+	if ( m_callable )
+		g_pScriptVM->ReleaseScope( m_callable );
+	if ( m_sourceScope )
+		g_pScriptVM->ReleaseScope( m_sourceScope );
+}
 
 ///////////////////////////////////////////////////////////////////////////////
 //   RESPONSE QUEUE MANAGER
@@ -447,23 +489,37 @@ void CResponseQueueManager::LevelInitPreEntity( void )
 	{
 		m_pQueue = new CResponseQueue(AI_RESPONSE_QUEUE_SIZE);
 	}
+	if ( m_pScriptQueue == NULL )
+	{
+		m_pScriptQueue = new CScriptSpeechQueue( AI_RESPONSE_QUEUE_SIZE );
+	}
 }
 
 CResponseQueueManager::~CResponseQueueManager()
-{
+{	
 	if (m_pQueue != NULL)
 	{
 		delete m_pQueue;
 		m_pQueue = NULL;
 	}
+
+	if (m_pScriptQueue != NULL)
+	{
+		delete m_pScriptQueue;
+		m_pScriptQueue = NULL;
+	}
 }
 
-void CResponseQueueManager::Shutdown()
+void CResponseQueueManager::LevelShutdownPreEntity()
 {
-	if (m_pQueue != NULL)
+	if (m_pQueue)
 	{
-		delete m_pQueue;
-		m_pQueue = NULL;
+		m_pQueue->Evacuate();
+	}
+
+	if (m_pScriptQueue)
+	{
+		m_pScriptQueue->Evacuate();
 	}
 }
 
@@ -471,7 +527,16 @@ void CResponseQueueManager::FrameUpdatePostEntityThink()
 {
 	Assert(m_pQueue);
 	m_pQueue->PerFrameDispatch();
+	m_pScriptQueue->PerFrameDispatch();
 }
 
 CResponseQueueManager g_ResponseQueueManager( "CResponseQueueManager" );
+
+/*
+void CC_RQTest( const CCommand &args )
+{
+g_ResponseQueueManager.GetQueue()->Add("SurvivorBotYesReady", NULL, gpGlobals->curtime, CResponseQueue::CFollowupTargetSpec_t(kDRT_ALL, NULL) );
+}
+ConCommand elan_responsequeuetest( "elan_responsequeuetest", CC_RQTest );
+*/
 

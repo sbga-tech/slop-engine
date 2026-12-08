@@ -9,7 +9,7 @@
 //
 //////////////////////////////////////////////////////////////////////
 
-#include "cbase.h"												
+#include "cbase.h"
 #include "hltvdirector.h"
 #include "keyvalues.h"
 
@@ -21,15 +21,11 @@
 //////////////////////////////////////////////////////////////////////
 
 
-static ConVar tv_delay( "tv_delay", "10", FCVAR_RELEASE, "GOTV broadcast delay in seconds", true, 0, true, HLTV_MAX_DELAY );
-static ConVar tv_delay1( "tv_delay1", "15", FCVAR_RELEASE, "GOTV[instance 1] broadcast delay in seconds", true, 0, true, HLTV_MAX_DELAY );
-static ConVar tv_allow_static_shots( "tv_allow_static_shots", "1", FCVAR_RELEASE, "Auto director uses fixed level cameras for shots" );
-static ConVar tv_allow_autorecording_index( "tv_allow_autorecording_index", "-1", FCVAR_RELEASE, "When >=0 restricts autorecording only to the specified TV index" );
-#ifdef CAMERAMAN_OLD_WAY
-static ConVar tv_allow_camera_man( "tv_allow_camera_man", "1", FCVAR_RELEASE, "Auto director allows spectators to become camera man" );
-#endif
+static ConVar tv_delay( "tv_delay", "30", 0, "SourceTV broadcast delay in seconds", true, 0, true, HLTV_MAX_DELAY );
+static ConVar tv_allow_static_shots( "tv_allow_static_shots", "1", 0, "Auto director uses fixed level cameras for shots" );
+static ConVar tv_allow_camera_man( "tv_allow_camera_man", "1", 0, "Auto director allows spectators to become camera man" );
 
-static bool GameEventLessFunc( CHLTVGameEvent const &e1, CHLTVGameEvent const &e2 )
+static bool GameEventLessFunc( CGameEvent const &e1, CGameEvent const &e2 )
 {
 	return e1.m_Tick < e2.m_Tick;
 }
@@ -99,6 +95,8 @@ CHLTVDirector::CHLTVDirector()
 	m_iPVSEntity = 0;
 	m_fDelay = 30.0;
 	m_iLastPlayer = 1;
+	m_pHLTVServer = NULL;
+	m_pHLTVClient = NULL;
 	m_iCameraMan = 0;
 	m_nNumFixedCameras = 0;
 	m_EventHistory.SetLessFunc( GameEventLessFunc );
@@ -123,10 +121,10 @@ void CHLTVDirector::Shutdown()
 
 void CHLTVDirector::FireGameEvent( IGameEvent * event )
 {
-	if ( m_HltvServers.IsEmpty() )
+	if ( !m_pHLTVServer )
 		return;	// don't do anything
 
-	CHLTVGameEvent gameevent;
+	CGameEvent gameevent;
 
 	gameevent.m_Event = gameeventmanager->DuplicateEvent( event );
 	gameevent.m_Priority = event->GetInt( "priority", -1 ); // priorities are leveled between 0..10, -1 means ignore
@@ -135,71 +133,48 @@ void CHLTVDirector::FireGameEvent( IGameEvent * event )
 	m_EventHistory.Insert( gameevent );
 }
 
+IHLTVServer* CHLTVDirector::GetHLTVServer( void )
+{
+	return m_pHLTVServer;
+}
 
-void CHLTVDirector::AddHLTVServer( IHLTVServer *hltv )
+void CHLTVDirector::SetHLTVServer( IHLTVServer *hltv )
 {
 	RemoveEventsFromHistory(-1); // all
 
 	if ( hltv ) 
 	{
-		RemoveHLTVServer( hltv );
-		HltvServerRecord_t rec;
-		rec.m_pHLTVServer = hltv;
-		rec.m_pHLTVClient = UTIL_PlayerByIndex( hltv->GetHLTVSlot() + 1 );
+		m_pHLTVClient = UTIL_PlayerByIndex( hltv->GetHLTVSlot() + 1 );
 
-		if ( rec.m_pHLTVClient && rec.m_pHLTVClient->IsHLTV() )
+		if ( m_pHLTVClient && m_pHLTVClient->IsHLTV() )
 		{
-			rec.m_pHLTVServer = hltv;
+			m_pHLTVServer = hltv;
 		}
 		else
 		{
-			rec.m_pHLTVServer  = NULL;
-			Error( "Couldn't find GOTV client player." );
+			m_pHLTVServer  = NULL;
+			Error( "Couldn't find HLTV client player." );
 		}
 
-		if ( m_HltvServers.IsEmpty() )
-		{
-			// register for events the director needs to know
-			ListenForGameEvent( "player_hurt" );
-			ListenForGameEvent( "player_death" );
-			ListenForGameEvent( "round_end" );
-			ListenForGameEvent( "round_start" );
-#ifdef CAMERAMAN_OLD_WAY
-			ListenForGameEvent( "hltv_cameraman" );
-#endif
-			ListenForGameEvent( "hltv_rank_entity" );
-			ListenForGameEvent( "hltv_rank_camera" );
-
-			ListenForGameEvent( "grenade_thrown" );
-			ListenForGameEvent( "loot_crate_opened" );
-			ListenForGameEvent( "dronegun_attack" );
-			ListenForGameEvent( "parachute_deploy" );
-			ListenForGameEvent( "drone_dispatched" );
-			ListenForGameEvent( "drone_cargo_detached" );
-			ListenForGameEvent( "dz_item_interaction" );
-			ListenForGameEvent( "ammo_refill" );
-			ListenForGameEvent( "item_pickup" );
-		}
-		m_HltvServers.AddToTail( rec );
+		// register for events the director needs to know
+		ListenForGameEvent( "player_hurt" );
+		ListenForGameEvent( "player_death" );
+		ListenForGameEvent( "round_end" );
+		ListenForGameEvent( "round_start" );
+		ListenForGameEvent( "hltv_cameraman" );
+		ListenForGameEvent( "hltv_rank_entity" );
+		ListenForGameEvent( "hltv_rank_camera" );
 	}
-}
-
-void CHLTVDirector::RemoveHLTVServer( IHLTVServer *hltv )
-{
-	RemoveEventsFromHistory( -1 );
-	for ( int i = 0; i < m_HltvServers.Count(); ++i )
+	else
 	{
-		if ( m_HltvServers[ i ].m_pHLTVServer == hltv )
-		{
-			m_HltvServers.FastRemove( i );
-			break;
-		}
+		// deactivate HLTV director
+		m_pHLTVServer = NULL;
 	}
 }
 
 bool CHLTVDirector::IsActive( void )
 {
-	return !m_HltvServers.IsEmpty();
+	return (m_pHLTVServer != NULL );
 }
 
 float CHLTVDirector::GetDelay( void )
@@ -282,20 +257,6 @@ const char** CHLTVDirector::GetModEvents()
 }
 
 
-void CHLTVDirector::StartAutoRecording()
-{
-	for ( int i = 0; i < m_HltvServers.Count(); ++i )
-	{
-		int idxRestriction = tv_allow_autorecording_index.GetInt();
-		bool bCanRecord = ( idxRestriction < 0 ) || ( idxRestriction == i );
-		if ( bCanRecord && !m_HltvServers[ i ].m_pHLTVServer->IsRecording() )
-		{
-			m_HltvServers[ i ].m_pHLTVServer->StartAutoRecording();
-		}
-	}
-}
-
-
 void CHLTVDirector::BuildCameraList( void )
 {
 	m_nNumFixedCameras = 0;
@@ -340,7 +301,7 @@ void CHLTVDirector::LevelInitPostEntity( void )
 
 void CHLTVDirector::FrameUpdatePostEntityThink( void )
 {
-	if ( m_HltvServers.IsEmpty() )
+	if ( !m_pHLTVServer )
 		return;	// don't do anything
 
 	// This function is called each tick
@@ -381,8 +342,10 @@ void CHLTVDirector::StartDelayMessage()
 
 	if ( msg )
 	{
-		msg->SetString("text", "#GOTV_Please_Wait_for_Broadcast_to_Start" );
-		BroadcastTvEventToTvViewers( msg );
+		msg->SetString("text", "Please wait for broadcast to start ..." );
+
+		// send spectators the HLTV director command as a game event
+		m_pHLTVServer->BroadcastEvent( msg );
 		gameeventmanager->FreeEvent( msg );
 	}
 
@@ -407,7 +370,7 @@ void CHLTVDirector::StartBestPlayerCameraShot()
 
 	while( index != m_EventHistory.InvalidIndex() )
 	{
-		CHLTVGameEvent &dc = m_EventHistory[index];
+		CGameEvent &dc = m_EventHistory[index];
 
 		if ( dc.m_Tick >= m_nNextShotTick )
 			break; 
@@ -415,17 +378,17 @@ void CHLTVDirector::StartBestPlayerCameraShot()
 		// search for camera ranking events
 		if ( Q_strcmp( dc.m_Event->GetName(), "hltv_rank_entity") == 0 )
 		{
-			int indexPlayer = dc.m_Event->GetInt("index"); 
+			int index = dc.m_Event->GetInt("index"); 
 
-			if ( indexPlayer < MAX_PLAYERS )
+			if ( index < MAX_PLAYERS )
 			{
-				flPlayerRanking[ indexPlayer ] += dc.m_Event->GetFloat("rank" );
+				flPlayerRanking[index] += dc.m_Event->GetFloat("rank" );
 
 				// find best camera
-				if ( flPlayerRanking[ indexPlayer ] > flBestRank )
+				if ( flPlayerRanking[index] > flBestRank )
 				{
-					iBestCamera = indexPlayer;
-					flBestRank = flPlayerRanking[ indexPlayer ];
+					iBestCamera = index;
+					flBestRank = flPlayerRanking[index];
 					iBestTarget = dc.m_Event->GetInt("target"); 
 				}
 			}
@@ -437,7 +400,7 @@ void CHLTVDirector::StartBestPlayerCameraShot()
 	if ( iBestCamera != -1 )
 	{
 		// view over shoulder, randomly left or right
-		StartChaseCameraShot( iBestCamera, iBestTarget, 112.0f, 20, (RandomFloat()>0.5)?20:-20, true );
+		StartChaseCameraShot( iBestCamera, iBestTarget, 112.0f, 20, (RandomFloat()>0.5)?20:-20, false );
 	}
 	else
 	{
@@ -469,7 +432,7 @@ void CHLTVDirector::StartFixedCameraShot(int iCamera, int iTarget)
 		shot->SetFloat("fov", RandomFloat(50,110) );
 	
 		// send spectators the HLTV director command as a game event
-		BroadcastTvEventToTvViewers( shot );
+		m_pHLTVServer->BroadcastEvent( shot );
 		gameeventmanager->FreeEvent( shot );
 	}
 }
@@ -491,7 +454,7 @@ void CHLTVDirector::StartChaseCameraShot(int iTarget1, int iTarget2, int distanc
 	m_iPVSEntity = iTarget1;
 
 	// send spectators the HLTV director command as a game event
-	BroadcastTvEventToTvViewers( shot );
+	m_pHLTVServer->BroadcastEvent( shot );
 	gameeventmanager->FreeEvent( shot );
 }
 
@@ -516,7 +479,7 @@ void CHLTVDirector::StartBestFixedCameraShot( bool bForce )
 
 	while( index != m_EventHistory.InvalidIndex() )
 	{
-		CHLTVGameEvent &dc = m_EventHistory[index];
+		CGameEvent &dc = m_EventHistory[index];
 
 		if ( dc.m_Tick >= m_nNextShotTick )
 			break; 
@@ -524,14 +487,14 @@ void CHLTVDirector::StartBestFixedCameraShot( bool bForce )
 		// search for camera ranking events
 		if ( Q_strcmp( dc.m_Event->GetName(), "hltv_rank_camera") == 0 )
 		{
-			int indexPlayer = dc.m_Event->GetInt("index");
-			flCameraRanking[ indexPlayer ] += dc.m_Event->GetFloat("rank" );
+			int index = dc.m_Event->GetInt("index"); 
+			flCameraRanking[index] += dc.m_Event->GetFloat("rank" );
 
 			// find best camera
-			if ( flCameraRanking[ indexPlayer ] > flBestRank )
+			if ( flCameraRanking[index] > flBestRank )
 			{
-				iBestCamera = indexPlayer;
-				flBestRank = flCameraRanking[ indexPlayer ];
+				iBestCamera = index;
+				flBestRank = flCameraRanking[index];
 				iBestTarget = dc.m_Event->GetInt("target"); 
 			}
 		}
@@ -556,20 +519,21 @@ void CHLTVDirector::StartRandomShot()
 	int toTick = m_nBroadcastTick + TIME_TO_TICKS ( DEF_SHOT_LENGTH );
 	m_nNextShotTick = MIN( m_nNextShotTick, toTick );
 
-	// follow a player
-	StartBestPlayerCameraShot();
-}
-
-void CHLTVDirector::BroadcastTvEventToTvViewers( IGameEvent *pTvEvent )
-{
-	for ( int i = 0; i < m_HltvServers.Count(); ++i )
+	if ( RandomFloat(0,1) < 0.25 && tv_allow_static_shots.GetBool() )
 	{
-		m_HltvServers[ i ].m_pHLTVServer->BroadcastEvent( pTvEvent );
+		// create a static shot from a level camera
+		StartBestFixedCameraShot( false );
+	}
+	else
+	{
+		// follow a player
+		StartBestPlayerCameraShot();
 	}
 }
 
-void CHLTVDirector::CreateShotFromEvent( CHLTVGameEvent *event )
+void CHLTVDirector::CreateShotFromEvent( CGameEvent *event )
 {
+	// show event at least for 2 more seconds after it occured
 	const char *name = event->m_Event->GetName();
 	
 	bool bPlayerHurt = Q_strcmp( "player_hurt", name ) == 0;
@@ -585,81 +549,39 @@ void CHLTVDirector::CreateShotFromEvent( CHLTVGameEvent *event )
 		if ( !victim )
 			return;
 
-		// if killed self
-		if ( bPlayerKilled && ( attacker == victim || attacker == NULL ) )
+		if ( attacker == victim || attacker == NULL )
 		{
 			// player killed self or by WORLD
 			StartChaseCameraShot( victim->entindex(), 0, 96, 20, 0, false );
 		}
-		// otherwise a hurt or kill
-		else if ( attacker != victim && attacker != NULL )
+		else // attacker != NULL
 		{
-			bool bRandomizePOV = true;
+			// check if we would show it from ineye view
+			bool bInEye = (bPlayerKilled && RandomFloat(0,1) > 0.33) || (bPlayerHurt && RandomFloat(0,1) > 0.66); 
 
-			// don't randomize POV if it's a multikill
-			if ( event->m_Event->GetInt("priority") >= 9 )
-				bRandomizePOV = false;
-
-			// don't randomize POV if the victim cannot see the attacker (mere viewangles check)
-			// this is very relevant for survival, but makes sense in all game modes
-			if ( bRandomizePOV && victim )
-			{
-				Vector eyeAttacker = attacker->EyePosition();
-				Vector eyeVictim = victim->EyePosition();
-				QAngle angVictim = victim->EyeAngles();
-				
-				Vector vecVictimForward;
-				AngleVectors( angVictim, &vecVictimForward );
-				
-				Vector vecToAttacker = eyeAttacker - eyeVictim;
-				vecToAttacker.NormalizeInPlaceSafe( vecVictimForward );
-				
-				vec_t dotProduct = vecVictimForward.Dot( vecToAttacker );
-				if ( dotProduct < 0.6 )
-					bRandomizePOV = false;
-			}
-
-			// randomize POV if possible
-			if ( bRandomizePOV && ( RandomFloat(0,1) > 0.75 ) )
+			// if we show ineye view, show it more likely from killer
+			if ( RandomFloat(0,1) > (bInEye?0.3f:0.7f)  )
 			{
 				V_swap( attacker, victim );
 			}
-
-			// Whether we want to spectate in eye or chase? (hit by drone guns, danger zone, etc.)
-			bool bInEye = ( ToBasePlayer( attacker ) != NULL );
-			// If attacker is world or other entities, then chase the victim instead
-			if ( !bInEye )
-				V_swap( attacker, victim );
-		
-			StartChaseCameraShot( attacker->entindex(), victim->entindex(), 96, -20, (RandomFloat()>0.5)?30:-30, bInEye );
+						
+			// hurting a victim is shown as chase more often
+			// view from behind over head
+			// lower view point, dramatic
+			// view over shoulder, randomly left or right
+			StartChaseCameraShot( victim->entindex(), attacker->entindex(), 96, -20, (RandomFloat()>0.5)?30:-30, bInEye );
 		}
 				
-		// stay on shot for 2 seconds after death/hurt
-		m_nNextShotTick = event->m_Tick+TIME_TO_TICKS(3.0);
+		// shot 2 seconds after death/hurt
+		m_nNextShotTick = MIN( m_nNextShotTick, (event->m_Tick+TIME_TO_TICKS(2.0)) );
 	}
 	else if ( bRoundStart || bRoundEnd )
 	{
-		StartBestPlayerCameraShot();
+		StartBestFixedCameraShot( false );
 	}
 	else
 	{
-		// drone_dispatched: 6
-		// loot_crate_opened: 5
-		// parachute_deploy: 4
-		// dz_item_interaction: 2 (or 6 for heavy) - covers armor/helmet/parachute/contract/tablet/cash
-		// drone_cargo_detached: 2
-		// ammo_refill: 2
-		// item_pickup: 1,2(pistol),3(rifle)
-		// dronegun_attack: 1
-		// grenade_thrown: 1
-		if ( CBaseEntity *userOfEvent = UTIL_PlayerByUserId( event->m_Event->GetInt( "userid" ) ) )
-		{
-			if ( ToBasePlayer( userOfEvent ) )
-			{
-				StartChaseCameraShot( userOfEvent->entindex(), 0, 96, -20, 30, true );
-				m_nNextShotTick = event->m_Tick + TIME_TO_TICKS( 3.0 );
-			}
-		}
+		DevMsg( "No known TV shot for event %s\n", name );
 	}
 }
 
@@ -670,7 +592,7 @@ void CHLTVDirector::CheckHistory()
 
 	while ( index != m_EventHistory.InvalidIndex() )
 	{
-		CHLTVGameEvent &dc = m_EventHistory[index];
+		CGameEvent &dc = m_EventHistory[index];
 
 		Assert( lastTick <= dc.m_Tick );
 		lastTick = dc.m_Tick;
@@ -685,7 +607,7 @@ void CHLTVDirector::RemoveEventsFromHistory(int tick)
 
 	while ( index != m_EventHistory.InvalidIndex() )
 	{
-		CHLTVGameEvent &dc = m_EventHistory[index];
+		CGameEvent &dc = m_EventHistory[index];
 
 		if ( (dc.m_Tick < tick) || (tick == -1) )
 		{
@@ -714,7 +636,7 @@ int CHLTVDirector::FindFirstEvent( int tick )
 	if ( index == m_EventHistory.InvalidIndex() )
 		return index; // no commands in list
 
-	CHLTVGameEvent *event = &m_EventHistory[index];
+	CGameEvent *event = &m_EventHistory[index];
 
 	while ( event->m_Tick < tick )
 	{
@@ -731,7 +653,6 @@ int CHLTVDirector::FindFirstEvent( int tick )
 
 bool CHLTVDirector::SetCameraMan( int iPlayerIndex )
 {
-#ifdef CAMERAMAN_OLD_WAY
 	if ( !tv_allow_camera_man.GetBool() )
 		return false;
 
@@ -779,21 +700,20 @@ bool CHLTVDirector::SetCameraMan( int iPlayerIndex )
 	{
 		// tell all spectators that the camera is in use.
 		char szText[200];
-		Q_snprintf( szText, sizeof(szText), "GOTV camera is now controlled by %s.", pPlayer->GetPlayerName() );
+		Q_snprintf( szText, sizeof(szText), "SourceTV camera is now controlled by %s.", pPlayer->GetPlayerName() );
 		UTIL_ClientPrintFilter( filter, HUD_PRINTTALK, szText );
 	}
 	else
 	{
 		// tell all spectators that the camera is available again.
-		UTIL_ClientPrintFilter( filter, HUD_PRINTTALK, "GOTV camera switched to auto-director mode." );
+		UTIL_ClientPrintFilter( filter, HUD_PRINTTALK, "SourceTV camera switched to auto-director mode." );
 	}
-#endif	
+	
 	return true;
 }
 
 void CHLTVDirector::FinishCameraManShot()
 {
-#ifdef CAMERAMAN_OLD_WAY
 	Assert( m_iCameraMan == m_iPVSEntity );
 
 	int index = FindFirstEvent( m_nBroadcastTick );
@@ -810,7 +730,7 @@ void CHLTVDirector::FinishCameraManShot()
 	//check if camera turns camera off within broadcast time and game time
 	while( index != m_EventHistory.InvalidIndex() )
 	{
-		CHLTVGameEvent &dc = m_EventHistory[index];
+		CGameEvent &dc = m_EventHistory[index];
 
 		if ( dc.m_Tick >= m_nNextShotTick )
 			break;
@@ -836,15 +756,14 @@ void CHLTVDirector::FinishCameraManShot()
 	if ( msg )
 	{
 		msg->SetInt("index", m_iCameraMan );
-		BroadcastTvEventToTvViewers( msg );
+		m_pHLTVServer->BroadcastEvent( msg );
 		gameeventmanager->FreeEvent( msg );
 	}
-#endif
+
 }
 
 bool CHLTVDirector::StartCameraManShot()
 {
-#ifdef CAMERAMAN_OLD_WAY
 	Assert( m_nNextShotTick <= m_nBroadcastTick );
 
 	int index = FindFirstEvent( m_nNextShotTick );
@@ -852,7 +771,7 @@ bool CHLTVDirector::StartCameraManShot()
 	// check for cameraman mode
 	while( index != m_EventHistory.InvalidIndex() )
 	{
-		CHLTVGameEvent &dc = m_EventHistory[index];
+		CGameEvent &dc = m_EventHistory[index];
 
 		// only check if this is the current tick
 		if ( dc.m_Tick > m_nBroadcastTick )
@@ -869,14 +788,14 @@ bool CHLTVDirector::StartCameraManShot()
 				m_nNextShotTick = m_nBroadcastTick+1; // check setting right on next frame
 
 				// send camera man command to client
-				BroadcastTvEventToTvViewers( dc.m_Event );
+				m_pHLTVServer->BroadcastEvent( dc.m_Event );
 				return true;
 			}
 		}
 
 		index = m_EventHistory.NextInorder( index );
 	}
-#endif
+
 	return false;	// no camera man found
 }
 
@@ -884,7 +803,6 @@ void CHLTVDirector::StartInstantBroadcastShot()
 {
 	m_nNextShotTick = m_nBroadcastTick + TIME_TO_TICKS( MAX_SHOT_LENGTH );
 
-#ifdef CAMERAMAN_OLD_WAY
 	if ( m_iCameraManIndex > 0 )
 	{
 		// camera man is still recording and live, resend camera man message
@@ -892,7 +810,7 @@ void CHLTVDirector::StartInstantBroadcastShot()
 		if ( msg )
 		{
 			msg->SetInt("index", m_iCameraManIndex );
-			BroadcastTvEventToTvViewers( msg );
+			m_pHLTVServer->BroadcastEvent( msg );
 			gameeventmanager->FreeEvent( msg );
 
 			m_iPVSEntity = m_iCameraManIndex;
@@ -900,7 +818,6 @@ void CHLTVDirector::StartInstantBroadcastShot()
 		}
 	}
 	else
-#endif
 	{
 		RemoveEventsFromHistory(-1); // all
 
@@ -918,14 +835,13 @@ void CHLTVDirector::StartNewShot()
 	int smallestTick = MAX(0, gpGlobals->tickcount - TIME_TO_TICKS(HLTV_MAX_DELAY) );
     RemoveEventsFromHistory( smallestTick );
 
-	// if the delay time is too short for autodirector, just show next best thing
+	// if the delay time is to short for autodirector, just show next best thing
 	if ( m_fDelay < HLTV_MIN_DIRECTOR_DELAY )
 	{
 		StartInstantBroadcastShot();
 		return;
 	}
 
-#ifdef CAMERAMAN_OLD_WAY
 	if ( m_iCameraMan > 0 )
 	{
 		// we already have an active camera man,
@@ -939,7 +855,6 @@ void CHLTVDirector::StartNewShot()
 		// now we have an active camera man
 		return;
 	} 
-#endif
 
 	   // ok, no camera man active, now check how much time
 	// we have for the next shot, if the time diff to the next
@@ -957,7 +872,9 @@ void CHLTVDirector::StartNewShot()
 		if ( msg )
 		{
 			msg->SetString("text", "Please wait for broadcast to start ..." );
-			BroadcastTvEventToTvViewers( msg );
+			
+			// send spectators the HLTV director command as a game event
+			m_pHLTVServer->BroadcastEvent( msg );
 			gameeventmanager->FreeEvent( msg );
 		}
 
@@ -965,12 +882,11 @@ void CHLTVDirector::StartNewShot()
 		return;
 	}
 	
-#ifdef CAMERAMAN_OLD_WAY
 	int index = FindFirstEvent( m_nBroadcastTick );
 
 	while( index != m_EventHistory.InvalidIndex() )
 	{
-		CHLTVGameEvent &dc = m_EventHistory[index];
+		CGameEvent &dc = m_EventHistory[index];
 
 		if ( dc.m_Tick >= m_nNextShotTick )
 			break; // we have searched enough
@@ -988,7 +904,6 @@ void CHLTVDirector::StartNewShot()
 
 		index = m_EventHistory.NextInorder( index );
 	} 
-#endif
 
 	float flDuration = TICKS_TO_TIME(m_nNextShotTick - m_nBroadcastTick);
 
@@ -996,7 +911,7 @@ void CHLTVDirector::StartNewShot()
 		return;	// not enough time for a new shot
 
 	// find the most interesting game event for next shot
-	CHLTVGameEvent *dc = FindBestGameEvent();
+	CGameEvent *dc = FindBestGameEvent();
 
 	if ( dc )
 	{
@@ -1010,7 +925,7 @@ void CHLTVDirector::StartNewShot()
 	}
 }
 
-CHLTVGameEvent *CHLTVDirector::FindBestGameEvent()
+CGameEvent *CHLTVDirector::FindBestGameEvent()
 {
 	int	bestEvent[4];
 	int	bestEventPrio[4];
@@ -1034,7 +949,7 @@ CHLTVGameEvent *CHLTVDirector::FindBestGameEvent()
 		// sum all action for the next time
 		while ( index != m_EventHistory.InvalidIndex()  )
 		{
-			CHLTVGameEvent &event = m_EventHistory[index];
+			CGameEvent &event = m_EventHistory[index];
 
 			if ( event.m_Tick > tillTick )
 				break;
@@ -1203,7 +1118,7 @@ void CHLTVDirector::AnalyzePlayers()
 		int		nCount = 0; // Number of visible targets
 		Vector	vDistribution; vDistribution.Init(); // distribution of targets
 		
-		Vector vCamPos = pPlayer->EyePosition();
+		Vector vCamPos = pPlayer->GetAbsOrigin();
 
 		Vector v1; AngleVectors( pPlayer->EyeAngles(), &v1 );
 
@@ -1216,7 +1131,7 @@ void CHLTVDirector::AnalyzePlayers()
 			
 			CBasePlayer *pOtherPlayer = m_pActivePlayers[j];
 
-			Vector vPlayerPos = pOtherPlayer->EyePosition();
+			Vector vPlayerPos = pOtherPlayer->GetAbsOrigin();
 
 			float dist = VectorLength( vPlayerPos - vCamPos );
 
@@ -1227,11 +1142,8 @@ void CHLTVDirector::AnalyzePlayers()
 			trace_t tr;
 			UTIL_TraceLine( vCamPos, pOtherPlayer->GetAbsOrigin(), MASK_SOLID, pOtherPlayer, COLLISION_GROUP_NONE, &tr  );
 
-			float flVisibilityFactor = 1.0;
 			if ( tr.fraction < 1.0 )
-			{
-				flVisibilityFactor = tr.fraction;	// not visible for camera, but we can still account for it
-			}
+				continue;	// not visible for camera
 
 			nCount++;
 
@@ -1248,7 +1160,7 @@ void CHLTVDirector::AnalyzePlayers()
 			}
 
 			// player/camera cost function:
-			flRank += ( 1.0f/sqrt(dist) ) * facing * flVisibilityFactor;
+			flRank += ( 1.0f/sqrt(dist) ) * facing;
 
 			vDistribution += v2;
 		}
@@ -1257,18 +1169,6 @@ void CHLTVDirector::AnalyzePlayers()
 		{
 			float flDistribution =  VectorLength( vDistribution ) / nCount; // normalize distribution
 			flRank *= flDistribution;
-
-			// Also skew the ranking based on what weapon player is holding (less interesting to watch somebody with a knife)
-			if ( CBaseCombatWeapon *pWeaponActive = pPlayer->GetActiveWeapon() )
-			{
-				switch ( pWeaponActive->GetGearSlot() )
-				{
-				case GEAR_SLOT_RIFLE:
-					flRank *= 1.4f;
-				case GEAR_SLOT_PISTOL:
-					flRank *= 1.4f;
-				}
-			}
 		}
 
 		IGameEvent *event = gameeventmanager->CreateEvent("hltv_rank_entity");

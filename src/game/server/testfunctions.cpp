@@ -14,8 +14,6 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-#if 0
-
 void Test_CreateEntity( const CCommand &args )
 {
 	if ( args.ArgC() < 2 )
@@ -61,4 +59,4 @@ void Test_RandomPlayerPosition()
 ConCommand cc_Test_CreateEntity( "Test_CreateEntity", Test_CreateEntity, 0, FCVAR_CHEAT );
 ConCommand cc_Test_RandomPlayerPosition( "Test_RandomPlayerPosition", Test_RandomPlayerPosition, 0, FCVAR_CHEAT );
 
-#endif
+

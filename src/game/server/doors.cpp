@@ -10,15 +10,25 @@
 #include "entitylist.h"
 #include "physics.h"
 #include "ndebugoverlay.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "physics_npc_solver.h"
 
 #ifdef CSTRIKE_DLL
 #include "keyvalues.h"
 #endif
 
+#ifdef TERROR
+#include "in_buttons.h"
+#include "nav_mesh.h"
+#include "zombiemanager.h"
+#endif
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+#ifdef TERROR
+ConVar sv_doors_push_players("sv_doors_push_players","0",FCVAR_CHEAT,"If true, a door will push players out of the way as it opens and closes.");
+#endif
 
 #define CLOSE_AREAPORTAL_THINK_CONTEXT "CloseAreaportalThink"
 
@@ -67,11 +77,13 @@ BEGIN_DATADESC( CBaseDoor )
 	DEFINE_OUTPUT( m_OnLockedUse, "OnLockedUse" ),
 
 	// Function Pointers
+	/*
 	DEFINE_FUNCTION( DoorTouch ),
 	DEFINE_FUNCTION( DoorGoUp ),
 	DEFINE_FUNCTION( DoorGoDown ),
 	DEFINE_FUNCTION( DoorHitTop ),
 	DEFINE_FUNCTION( DoorHitBottom ),
+	*/
 	DEFINE_THINKFUNC( MovingSoundThink ),
 	DEFINE_THINKFUNC( CloseAreaPortalsThink ),
 
@@ -226,6 +238,23 @@ bool CBaseDoor::KeyValue( const char *szKeyName, const char *szValue )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+CBaseDoor::CBaseDoor()
+{
+	ListenForGameEvent( "round_start" );
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+CBaseDoor::~CBaseDoor()
+{
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
 void CBaseDoor::Spawn()
 {
 	Precache();
@@ -248,18 +277,6 @@ void CBaseDoor::Spawn()
 
 	// Subtract 2 from size because the engine expands bboxes by 1 in all directions making the size too big
 	Vector vecOBB = CollisionProp()->OBBSize();
-	if ( GetLocalAngles() != vec3_angle )
-	{	// this door must have been rotated from via an instance, so make sure we rotate our bounds
-		Vector		vMinsIn, vMaxsIn, vMinsOut, vMaxsOut;
-		matrix3x4_t	mat;
-
-		vMinsIn = CollisionProp()->OBBMins();
-		vMaxsIn = CollisionProp()->OBBMaxs();
-		AngleMatrix( GetLocalAngles(), mat );
-		RotateAABB( mat, vMinsIn, vMaxsIn, vMinsOut, vMaxsOut );
-
-		vecOBB = ( vMaxsOut - vMinsOut );
-	}
 	vecOBB -= Vector( 2, 2, 2 );
 	m_vecPosition2	= m_vecPosition1 + (m_vecMoveDir * (DotProductAbs( m_vecMoveDir, vecOBB ) - m_flLip));
 
@@ -278,7 +295,7 @@ void CBaseDoor::Spawn()
 
 	if (HasSpawnFlags(SF_DOOR_LOCKED))
 	{
-		m_bLocked = true;
+		Lock();
 	}
 
 	SetMoveType( MOVETYPE_PUSH );
@@ -330,17 +347,76 @@ void CBaseDoor::Spawn()
 	}
 
 	CreateVPhysics();
+
+	m_blockedNavAreaID = 0;
+	if ( m_toggle_state == DOOR_CLOSED && !IsRotatingDoor() && FClassnameIs( this, "func_door" ) )
+	{
+		BlockNavArea( true );
+	}
+
+	TheTerrorNavMesh()->OnDoorCreated( this );
 }
+
+
+//--------------------------------------------------------------------------------------------------------
+void CBaseDoor::FireGameEvent( IGameEvent *gameEvent )
+{
+	if ( FStrEq( "round_start_post_nav", gameEvent->GetName() ) )
+	{
+		if ( m_toggle_state == DOOR_CLOSED )
+		{
+			BlockNavArea( true );
+		}
+	}
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+void CBaseDoor::BlockNavArea( bool blocked )
+{
+	if ( blocked )
+	{
+		int teamID = TEAM_ANY;
+		if ( HasSpawnFlags( SF_DOOR_BLOCKS_INFECTED_NAV ) || HasSpawnFlags( SF_DOOR_BLOCKS_SURVIVOR_NAV ) )
+		{
+			ListenForGameEvent( "round_start_post_nav" );	// if we reload the nav, we'll need to re-block areas
+			if ( !HasSpawnFlags( SF_DOOR_BLOCKS_INFECTED_NAV ) )
+			{
+				teamID = TEAM_SURVIVOR;
+			}
+			else if ( !HasSpawnFlags( SF_DOOR_BLOCKS_SURVIVOR_NAV ) )
+			{
+				teamID = TEAM_ZOMBIE;
+			}
+
+			CNavArea *area = TheNavMesh->GetNavArea( GetAbsOrigin() );
+			if ( area )
+			{
+				area->MarkAsBlocked( teamID, this );
+				m_blockedNavAreaID = area->GetID();
+			}
+		}
+	}
+	else
+	{
+		if ( m_blockedNavAreaID > 0 )
+		{
+			CNavArea *area = TheNavMesh->GetNavAreaByID( m_blockedNavAreaID );
+			if ( area )
+			{
+				area->UpdateBlocked( true ); // give it a chance to stay blocked by something else
+			}
+
+			m_blockedNavAreaID = 0;
+		}
+	}
+}
+
 
 void CBaseDoor::MovingSoundThink( void )
 {
-#ifdef PORTAL2
-	// We use a broadcast filter in Portal 2 because the lift design sometimes causes them to be considered inaudiable during multiplayer by DetermineMulticastRecipients.
-	CReliableBroadcastRecipientFilter filter;
-#else
 	CPASAttenuationFilter filter( this );
 	filter.MakeReliable();
-#endif
 
 	EmitSound_t ep;
 	ep.m_nChannel = CHAN_STATIC;
@@ -518,6 +594,14 @@ void CBaseDoor::Precache( void )
 		UTIL_ValidateSoundName( m_NoiseArrived,		"RotDoorSound.DefaultArrive" );
 		UTIL_ValidateSoundName( m_ls.sLockedSound,	"RotDoorSound.DefaultLocked" );
 		UTIL_ValidateSoundName( m_ls.sUnlockedSound,"DoorSound.Null" );
+		
+		// TERROR: don't try to precache if we're not allowed to, to avoid engine warnings.
+		if ( IsPrecacheAllowed() )
+		{
+			// TERROR
+			PrecacheScriptSound( "WoodenDoor.Pound" );		
+			PrecacheScriptSound( "CheckpointDoor.Pound" );	
+		}
 	}
 	else
 	{
@@ -566,6 +650,20 @@ void CBaseDoor::Precache( void )
 	}
 }
 
+#ifdef TERROR
+//-----------------------------------------------------------------------------
+// Purpose: Doors need to not be an unstoppable force of nature.  Here they will ask if they
+//			can push something out of the way before the physics code starts shoving.
+// Input  : *other - The thing we are potentially bumping that we want to know if we can move.
+//-----------------------------------------------------------------------------
+bool CBaseDoor::CanPushEntity( CBaseEntity *other ) const
+{
+	if( other->IsPlayer() && !ToBasePlayer( other )->IsBot() && !sv_doors_push_players.GetBool() )
+		return false;// Nope, we don't shove players.  This will result in the door feeling Blocked.
+
+	return BaseClass::CanPushEntity( other );
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Doors not tied to anything (e.g. button, another door) can be touched,
@@ -661,6 +759,16 @@ void CBaseDoor::UpdateAreaPortals( bool isOpen )
 //-----------------------------------------------------------------------------
 void CBaseDoor::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
 {
+	if ( pActivator->MyInfectedPointer() && HasSpawnFlags( SF_DOOR_NONPCS ) )
+	{
+		return;
+	}
+
+	if ( pActivator->GetTeamNumber() == TEAM_ZOMBIE && HasSpawnFlags( SF_DOOR_BLOCKS_INFECTED_NAV ) )
+	{
+		return;
+	}
+
 	m_hActivator = pActivator;
 
 	if( m_ChainTarget != NULL_STRING )
@@ -724,9 +832,19 @@ void CBaseDoor::ChainUse( void )
 		CBaseDoor *door = dynamic_cast< CBaseDoor * >( ent );
 		if ( door )
 		{
-			door->SetChaining( true );
-			door->Use( m_hActivator, NULL, USE_TOGGLE, 0.0f ); // only the first param is used
-			door->SetChaining( false );
+			bool doChaining = true;
+
+			if( door->m_bLocked != m_bLocked )
+				doChaining = false;// Don't chain if our other half is locked while we are not
+			if( door->m_toggle_state != m_toggle_state )
+				doChaining = false;// Don't chain if our other half is open while we are closed
+
+			if( doChaining )
+			{
+				door->SetChaining( true );
+				door->Use( m_hActivator, NULL, USE_TOGGLE, 0.0f ); // only the first param is used
+				door->SetChaining( false );
+			}
 		}
 	}
 }
@@ -749,9 +867,17 @@ void CBaseDoor::ChainTouch( CBaseEntity *pOther )
 		CBaseDoor *door = dynamic_cast< CBaseDoor * >( ent );
 		if ( door )
 		{
-			door->SetChaining( true );
-			door->Touch( pOther );
-			door->SetChaining( false );
+			bool doChaining = true;
+
+			if( door->m_toggle_state != m_toggle_state )
+				doChaining = false;// Don't chain if our other half is open while we are closed
+
+			if( doChaining )
+			{
+				door->SetChaining( true );
+				door->Touch( pOther );
+				door->SetChaining( false );
+			}
 		}
 	}
 }
@@ -837,6 +963,11 @@ void CBaseDoor::InputSetSpeed( inputdata_t &inputdata )
 void CBaseDoor::Lock( void )
 {
 	m_bLocked = true;
+#ifdef TERROR
+	// TERROR - locked doors dark blue for now
+	SetRenderColor( 127, 127, 255 );
+	SetRenderAlpha( 255 );
+#endif
 }
 
 
@@ -846,6 +977,11 @@ void CBaseDoor::Lock( void )
 void CBaseDoor::Unlock( void )
 {
 	m_bLocked = false;
+#ifdef TERROR
+	// TERROR - unlocked doors are full bright
+	SetRenderColor( 255, 255, 255 );
+	SetRenderAlpha( 255 );
+#endif
 }
 
 
@@ -973,13 +1109,8 @@ void CBaseDoor::DoorHitTop( void )
 {
 	if ( !HasSpawnFlags( SF_DOOR_SILENT ) )
 	{
-#ifdef PORTAL2
-		// We use a broadcast filter in Portal 2 because the lift design sometimes causes them to be considered inaudiable during multiplayer by DetermineMulticastRecipients.
-		CReliableBroadcastRecipientFilter filter;
-#else
 		CPASAttenuationFilter filter( this );
 		filter.MakeReliable();
-#endif
 		StopMovingSound();
 
 		EmitSound_t ep;
@@ -1058,15 +1189,16 @@ void CBaseDoor::DoorGoDown( void )
 //-----------------------------------------------------------------------------
 void CBaseDoor::DoorHitBottom( void )
 {
+	// TERROR: sliding func_doors block the nav
+	if ( !IsRotatingDoor() && FClassnameIs( this, "func_door" ) )
+	{
+		BlockNavArea( true );
+	}
+
 	if ( !HasSpawnFlags( SF_DOOR_SILENT ) )
 	{
-#ifdef PORTAL2
-		// We use a broadcast filter in Portal 2 because the lift design sometimes causes them to be considered inaudiable during multiplayer by DetermineMulticastRecipients.
-		CReliableBroadcastRecipientFilter filter;
-#else
 		CPASAttenuationFilter filter( this );
 		filter.MakeReliable();
-#endif
 
 		StopMovingSound();
 
@@ -1253,7 +1385,6 @@ void CBaseDoor::EndBlocked( void )
 		m_OnUnblockedOpening.FireOutput(this, this);
 	}
 }
-
 
 /*func_door_rotating
 

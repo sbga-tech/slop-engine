@@ -8,7 +8,7 @@
 
 #include "nav_mesh.h"
 #include "nav_pathfind.h"
-#include "NextBotPath.h"
+#include "nextbotpath.h"
 
 class INextBot;
 class ILocomotion;
@@ -52,7 +52,10 @@ private:
 
 	CountdownTimer m_waitTimer;						// for waiting for a blocker to move off our path
 	CHandle< CBaseEntity > m_hindrance;
-	
+
+	CountdownTimer m_lookAheadTimer;				// time to scan ahead and simplify path
+	static int gm_frameLastLookedAhead;
+
 	// debug display data for avoid volumes
 	bool m_didAvoidCheck;
 	Vector m_leftFrom;

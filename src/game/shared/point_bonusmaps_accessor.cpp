@@ -8,16 +8,18 @@
 
 #include "cbase.h"
 
-#include "GameUI/IGameUI.h"
+#include "gameui/igameui.h"
 #include "fmtstr.h"
 #include "igameevents.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+#ifdef OBSOLETE_OLD_GAMEUI_INTERFACE
 // See interface.h/.cpp for specifics:  basically this ensures that we actually Sys_UnloadModule the dll and that we don't call Sys_LoadModule 
 //  over and over again.
 static CDllDemandLoader g_GameUI( "gameui" );
+#endif
 
 #ifndef CLIENT_DLL
 
@@ -57,33 +59,31 @@ void CPointBonusMapsAccessor::Activate( void )
 {
 	BaseClass::Activate();
 
+#ifdef OBSOLETE_OLD_GAMEUI_INTERFACE
 	CreateInterfaceFn gameUIFactory = g_GameUI.GetFactory();
 	if ( gameUIFactory )
 	{
 		m_pGameUI = (IGameUI *) gameUIFactory(GAMEUI_INTERFACE_VERSION, NULL );
 	}
+#endif
 }
 
 void CPointBonusMapsAccessor::InputUnlock( inputdata_t& inputdata )
 {
-#if 0
+#ifdef OBSOLETE_OLD_GAMEUI_INTERFACE
 	if ( m_pGameUI )
-	{
 		m_pGameUI->BonusMapUnlock( m_String_tFileName.ToCStr(), m_String_tMapName.ToCStr() );
-	}
 #endif
 }
 
 void CPointBonusMapsAccessor::InputComplete( inputdata_t& inputdata )
 {
+#ifdef OBSOLETE_OLD_GAMEUI_INTERFACE
 	if ( m_pGameUI )
 	{
-		int iNumAdvancedComplete = 0;
-
-#if 0
 		m_pGameUI->BonusMapComplete( m_String_tFileName.ToCStr(), m_String_tMapName.ToCStr() );
-		iNumAdvancedComplete = m_pGameUI->BonusMapNumAdvancedCompleted();
-#endif
+
+		int iNumAdvancedComplete = m_pGameUI->BonusMapNumAdvancedCompleted();
 
 		IGameEvent *event = gameeventmanager->CreateEvent( "advanced_map_complete" );
 		if ( event )
@@ -92,11 +92,12 @@ void CPointBonusMapsAccessor::InputComplete( inputdata_t& inputdata )
 			gameeventmanager->FireEvent( event );
 		}
 	}
+#endif
 }
 
 void CPointBonusMapsAccessor::InputSave( inputdata_t& inputdata )
 {
-#if 0
+#ifdef OBSOLETE_OLD_GAMEUI_INTERFACE
 	if ( m_pGameUI )
 		m_pGameUI->BonusMapDatabaseSave();
 #endif
@@ -106,18 +107,17 @@ void CPointBonusMapsAccessor::InputSave( inputdata_t& inputdata )
 
 void BonusMapChallengeUpdate( const char *pchFileName, const char *pchMapName, const char *pchChallengeName, int iBest )
 {
+#ifdef OBSOLETE_OLD_GAMEUI_INTERFACE
 	CreateInterfaceFn gameUIFactory = g_GameUI.GetFactory();
 	if ( gameUIFactory )
 	{
 		IGameUI *pGameUI = (IGameUI *) gameUIFactory(GAMEUI_INTERFACE_VERSION, NULL );
 		if ( pGameUI )
 		{
-			int piNumMedals[ 3 ] = {0};
-
-#if 0
 			pGameUI->BonusMapChallengeUpdate( pchFileName, pchMapName, pchChallengeName, iBest );
+
+			int piNumMedals[ 3 ];
 			pGameUI->BonusMapNumMedals( piNumMedals );
-#endif
 
 			IGameEvent *event = gameeventmanager->CreateEvent( "challenge_map_complete" );
 			if ( event )
@@ -129,11 +129,12 @@ void BonusMapChallengeUpdate( const char *pchFileName, const char *pchMapName, c
 			}
 		}	
 	}
+#endif
 }
 
 void BonusMapChallengeNames( char *pchFileName, char *pchMapName, char *pchChallengeName )
 {
-#if 0
+#ifdef OBSOLETE_OLD_GAMEUI_INTERFACE
 	CreateInterfaceFn gameUIFactory = g_GameUI.GetFactory();
 	if ( gameUIFactory )
 	{
@@ -148,7 +149,7 @@ void BonusMapChallengeNames( char *pchFileName, char *pchMapName, char *pchChall
 
 void BonusMapChallengeObjectives( int &iBronze, int &iSilver, int &iGold )
 {
-#if 0
+#ifdef OBSOLETE_OLD_GAMEUI_INTERFACE
 	CreateInterfaceFn gameUIFactory = g_GameUI.GetFactory();
 	if ( gameUIFactory )
 	{

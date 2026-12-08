@@ -62,7 +62,7 @@ public:
 	int GetAttributes( void ) const		{ return m_attributeFlags; }
 	float GetGroundHeightAboveNode( NavCornerType cornerType ) const;	///< return ground height above node in given corner direction (NUM_CORNERS for highest in any direction)
 	bool IsBlockedInAnyDirection( void) const;						///< return true if the node is blocked in any direction
-
+	bool IsBlockedInDirection( NavDirType dir ) const;
 	bool IsOnDisplacement( void ) const				{ return m_isOnDisplacement; }
 
 private:
@@ -147,5 +147,17 @@ inline bool CNavNode::IsBlockedInAnyDirection( void ) const
 	return m_isBlocked[ SOUTH_EAST ] || m_isBlocked[ SOUTH_WEST ] || m_isBlocked[ NORTH_EAST ] || m_isBlocked[ NORTH_WEST ];
 }
 
+inline bool CNavNode::IsBlockedInDirection( NavDirType dir ) const
+{
+	static NavCornerType s_TestType[NUM_DIRECTIONS][2] = 
+	{
+		{ NORTH_EAST, NORTH_WEST }, // NORTH
+		{ NORTH_EAST, SOUTH_EAST }, // EAST
+		{ SOUTH_EAST, SOUTH_WEST }, // SOUTH
+		{ NORTH_WEST, SOUTH_WEST }, // WEST
+	};
+
+	return m_isBlocked[ s_TestType[dir][0] ] || m_isBlocked[ s_TestType[dir][1] ];
+}
 
 #endif // _NAV_NODE_H_

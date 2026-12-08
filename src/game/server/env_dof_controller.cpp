@@ -9,7 +9,6 @@
 #include "entityoutput.h"
 //#include "convar.h"
 #include "env_dof_controller.h"
-#include "ai_utils.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -17,31 +16,26 @@
 LINK_ENTITY_TO_CLASS( env_dof_controller, CEnvDOFController );
 
 BEGIN_DATADESC( CEnvDOFController )
-	
-	DEFINE_KEYFIELD( m_bDOFEnabled,			FIELD_BOOLEAN,	"enabled" ),
-	DEFINE_KEYFIELD( m_flNearBlurDepth, 	FIELD_FLOAT,	"near_blur" ),
-	DEFINE_KEYFIELD( m_flNearFocusDepth,	FIELD_FLOAT,	"near_focus" ),
-	DEFINE_KEYFIELD( m_flFarFocusDepth, 	FIELD_FLOAT,	"far_focus" ),
-	DEFINE_KEYFIELD( m_flFarBlurDepth,		FIELD_FLOAT,	"far_blur" ),
-	DEFINE_KEYFIELD( m_flNearBlurRadius,	FIELD_FLOAT,	"near_radius" ),
-	DEFINE_KEYFIELD( m_flFarBlurRadius,		FIELD_FLOAT,	"far_radius" ),
-	DEFINE_KEYFIELD( m_strFocusTargetName,	FIELD_STRING,	"focus_target" ),
-	DEFINE_KEYFIELD( m_flFocusTargetRange,	FIELD_FLOAT,	"focus_range" ),
-	
-	DEFINE_FIELD( m_hFocusTarget,		FIELD_EHANDLE ),
+	DEFINE_FIELD( m_bDOFEnabled, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_flNearBlurDepth, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flNearFocusDepth, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flFarFocusDepth, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flFarBlurDepth, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flNearBlurRadius, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flFarBlurRadius, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flBlendEndTime, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flBlendStartTime, FIELD_FLOAT ),
 
 	DEFINE_THINKFUNC( UpdateParamBlend ),
 
 	// Inputs
-	DEFINE_INPUTFUNC( FIELD_FLOAT,	"SetNearBlurDepth",		InputSetNearBlurDepth ),
-	DEFINE_INPUTFUNC( FIELD_FLOAT,	"SetNearFocusDepth",	InputSetNearFocusDepth ),
-	DEFINE_INPUTFUNC( FIELD_FLOAT,	"SetFarFocusDepth",		InputSetFarFocusDepth ),
-	DEFINE_INPUTFUNC( FIELD_FLOAT,	"SetFarBlurDepth",		InputSetFarBlurDepth ),
-	DEFINE_INPUTFUNC( FIELD_FLOAT,	"SetNearBlurRadius",	InputSetNearBlurRadius ),
-	DEFINE_INPUTFUNC( FIELD_FLOAT,	"SetFarBlurRadius",		InputSetFarBlurRadius ),
-	DEFINE_INPUTFUNC( FIELD_STRING,	"SetFocusTarget",		InputSetFocusTarget ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "SetFocusTargetRange",	InputSetFocusTargetRange ),
-
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetNearBlurDepth",	InputSetNearBlurDepth ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetNearFocusDepth",	InputSetNearFocusDepth ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetFarFocusDepth",	InputSetFarFocusDepth ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetFarBlurDepth",	InputSetFarBlurDepth ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetNearBlurRadius",	InputSetNearBlurRadius ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetFarBlurRadius",	InputSetFarBlurRadius ),
+	//	DEFINE_INPUTFUNC( FIELD_STRING, "BlendTonemapScale", InputBlendTonemapScale ),
 END_DATADESC()
 
 IMPLEMENT_SERVERCLASS_ST( CEnvDOFController, DT_EnvDOFController )
@@ -61,24 +55,6 @@ void CEnvDOFController::Spawn( void )
 {
 	SetSolid( SOLID_NONE );
 	SetMoveType( MOVETYPE_NONE );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CEnvDOFController::Activate( void )
-{
-	BaseClass::Activate();
-
-	// Find our target entity and hold on to it
-	m_hFocusTarget = gEntList.FindEntityByName( NULL, m_strFocusTargetName );
-
-	// Update if we have a focal target
-	if ( m_hFocusTarget )
-	{
-		SetThink( &CEnvDOFController::UpdateParamBlend );
-		SetNextThink( gpGlobals->curtime + 0.1f );
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -155,45 +131,58 @@ void CEnvDOFController::SetControllerState( DOFControlSettings_t setting )
 	m_bDOFEnabled = ( m_flNearBlurRadius > 0.0f ) || ( m_flFarBlurRadius > 0.0f );
 }
 
-const float BLUR_DEPTH = 500.0f;
+/*
+//-----------------------------------------------------------------------------
+// Purpose: Blend the tonemap scale to the specified value
+//-----------------------------------------------------------------------------
+void CEnvDOFController::InputBlendTonemapScale( inputdata_t &inputdata )
+{
+	char parseString[255];
+	Q_strncpy(parseString, inputdata.value.String(), sizeof(parseString));
+
+	// Get the target tonemap scale
+	char *pszParam = strtok(parseString," ");
+	if ( !pszParam || !pszParam[0] )
+	{
+		Warning("%s (%s) received BlendTonemapScale input without a target tonemap scale. Syntax: <target tonemap scale> <blend time>\n", GetClassname(), GetDebugName() );
+		return;
+	}
+	m_flBlendTonemapEnd = atof( pszParam );
+
+	// Get the blend time
+	pszParam = strtok(NULL," ");
+	if ( !pszParam || !pszParam[0] )
+	{
+		Warning("%s (%s) received BlendTonemapScale input without a blend time. Syntax: <target tonemap scale> <blend time>\n", GetClassname(), GetDebugName() );
+		return;
+	}
+	m_flBlendEndTime = gpGlobals->curtime + atof( pszParam );
+
+	m_flBlendStartTime = gpGlobals->curtime;
+	m_flBlendTonemapStart = mat_hdr_tonemapscale.GetFloat();
+
+	// Start thinking
+	SetNextThink( gpGlobals->curtime + 0.1 );
+	SetThink( &CEnvDOFController::UpdateTonemapScaleBlend );
+}
+*/
 
 //-----------------------------------------------------------------------------
 // Purpose: Blend the parameters to the specified value
 //-----------------------------------------------------------------------------
 void CEnvDOFController::UpdateParamBlend( void )
 { 
-	// Update our focal target if we have one
-	if ( m_hFocusTarget )
-	{
-		CBasePlayer *pPlayer = AI_GetSinglePlayer();
-		float flDistToFocus = ( m_hFocusTarget->GetAbsOrigin() - pPlayer->GetAbsOrigin() ).Length();
-		m_flFarFocusDepth.GetForModify() = flDistToFocus + m_flFocusTargetRange;
-		m_flFarBlurDepth.GetForModify() = m_flFarFocusDepth + BLUR_DEPTH;
-	}
+	// TODO
+	/*
+	float flRemapped = RemapValClamped( gpGlobals->curtime, m_flBlendStartTime, m_flBlendEndTime, m_flBlendTonemapStart, m_flBlendTonemapEnd );
+	mat_hdr_tonemapscale.SetValue( flRemapped );
 
-	SetThink( &CEnvDOFController::UpdateParamBlend );
-	SetNextThink( gpGlobals->curtime + 0.1f );
-}
+	//Msg("Setting tonemap scale to %f (curtime %f, %f -> %f)\n", flRemapped, gpGlobals->curtime, m_flBlendStartTime, m_flBlendEndTime ); 
 
-//-----------------------------------------------------------------------------
-// Purpose: Set the "focus" target entity
-//-----------------------------------------------------------------------------
-void CEnvDOFController::InputSetFocusTarget( inputdata_t &inputdata )
-{
-	m_hFocusTarget = gEntList.FindEntityByName( NULL, inputdata.value.String() );
-	
-	// Update if we have a focal target
-	if ( m_hFocusTarget )
-	{
-		SetThink( &CEnvDOFController::UpdateParamBlend );
-		SetNextThink( gpGlobals->curtime + 0.1f );
-	}
-}
+	// Stop when we're out of the blend range
+	if ( gpGlobals->curtime >= m_flBlendEndTime )
+		return;
 
-//-----------------------------------------------------------------------------
-// Purpose: Set the range behind the focus entity that we'll blur (in units)
-//-----------------------------------------------------------------------------
-void CEnvDOFController::InputSetFocusTargetRange( inputdata_t &inputdata )
-{
-	m_flFocusTargetRange = inputdata.value.Float();
+	SetNextThink( gpGlobals->curtime + 0.1 );
+	*/
 }

@@ -61,7 +61,7 @@ void CFuncAreaPortalWindow::Spawn()
 {
 	Precache();
 
-	engine->SetAreaPortalState( m_portalNumber, true );
+	engine->SetAreaPortalState( m_portalNumber, 1 );
 }
 
 
@@ -108,11 +108,11 @@ bool CFuncAreaPortalWindow::IsWindowOpen( const CUtlVector< Vector > &vecOrigins
 }
 
 
-bool CFuncAreaPortalWindow::UpdateVisibility( EnginePVSContext_t *pEnginePVSContext, const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
+bool CFuncAreaPortalWindow::UpdateVisibility( const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
 {
 	if ( IsWindowOpen( vecOrigins, fovDistanceAdjustFactor ) )
 	{
-		return BaseClass::UpdateVisibility( pEnginePVSContext, vecOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
+		return BaseClass::UpdateVisibility( vecOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
 	}
 	else
 	{

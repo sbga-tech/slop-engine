@@ -74,8 +74,6 @@ public:
 		CFollowupTargetSpec_t m_Target;
 
 		inline void Init( const AIConcept_t &concept, const AI_CriteriaSet * RESTRICT contexts, float dtime, const CFollowupTargetSpec_t &target, CBaseEntity *pIssuer );
-		inline bool IsQuashed() { return !m_Target.IsValid(); }
-		void Quash(); ///< make this response invalid.
 	};
 	/// write
 	static void DeferContextsFromCriteriaSet( DeferredContexts_t &contextsOut, const AI_CriteriaSet *criteriaIn );
@@ -95,26 +93,23 @@ public:
 	/// Remove all deferred responses matching the concept and issuer.
 	void Remove( const AIConcept_t &concept,  ///< concept to dispatch
 		CBaseEntity * const pIssuer = NULL ///< the entity issuing the response, if one exists.
-		) RESTRICT;
+		);
 
-	/// Remove all deferred responses queued to be spoken by given character
-	void RemoveSpeechQueuedFor( const CBaseEntity *pSpeaker	);
-	
-    /// Empty out all pending events
+	/// Empty out all pending events
 	void Evacuate();
 
 	/// Go through and dispatch any deferred responses.
 	void PerFrameDispatch();
 
 	/// Add an expressor owner to this queue.
-	void AddExpresserHost(CBaseEntity *host);
+	void AddExpresserHost( CBaseEntity *host );
 
 	/// Remove an expresser host from this queue.
-	void RemoveExpresserHost(CBaseEntity *host);
+	void RemoveExpresserHost( CBaseEntity *host );
 
 	/// Iterate over potential expressers for this queue
 	inline int GetNumExpresserTargets() const;
-	inline CBaseEntity *GetExpresserHost(int which) const;
+	inline CBaseEntity *GetExpresserHost( int which ) const;
 
 protected:
 	/// Actually send off one response to a consumer
@@ -130,12 +125,6 @@ private:
 protected:
 	typedef CUtlFixedLinkedList< CDeferredResponse > QueueType_t;
 	QueueType_t m_Queue; // the queue of deferred responses, will eventually be sorted
-	/// Note  about the queue type: if you move to replace it with a sorted priority queue,
-	/// make sure it is a type such that an iterator is not invalidated by inserts and deletes.
-	/// CResponseQueue::PerFrameDispatch() iterates over the queue calling DispatchOneResponse
-	/// on each in turn, and those responses may very easily add new events to the queue. 
-	/// A crash will result if the iterator used in CResponseQueue::PerFrameDispatch()'s loop
-	/// becomes invalid.
 
 	CUtlVector<EHANDLE> m_ExpresserTargets; // a list of legitimate expresser targets
 };
@@ -164,24 +153,68 @@ CBaseEntity *CResponseQueue::GetExpresserHost(int which) const
 }
 
 
-// The wrapper game system that contains a response queue, and ticks it each frame.
+/// a parallel queue system for new-style scripted events. Having a parallel system
+/// feels simpleminded, but I felt safer doing this than modifying old, stable code
+/// that the original speech and modders depend on in possibly sensitive ways.
+class CScriptSpeechQueue
+{
+public:
+	CScriptSpeechQueue( int queuesize = 8 );
+
+	// a type representing a single queued script event
+	struct CQueuedScriptEvent
+	{
+		inline CQueuedScriptEvent() : m_callable(NULL), m_sourceScope(NULL) , m_fTriggerTime(0) {}
+		CQueuedScriptEvent( HSCRIPT callable, HSCRIPT sourceScope, float fTriggerTime, CBaseEntity *pSourceEntity, AI_CriteriaSet *pSourceQuery );
+		CQueuedScriptEvent( const CQueuedScriptEvent &other ); 
+		~CQueuedScriptEvent();
+
+		const HSCRIPT m_callable;
+		const HSCRIPT m_sourceScope;
+		const float m_fTriggerTime;
+		const EHANDLE m_hSourceEntity; 
+		AI_CriteriaSet m_sourceQuery;
+	};
+
+	/// Add a script function to be called at the appointed time.
+	void Add( HSCRIPT callable, HSCRIPT sourcescope, float fTriggerTime, CBaseEntity *pSourceEntity, AI_CriteriaSet *pSourceQuery	);
+
+	/// Empty out all pending events
+	void Evacuate();
+
+	/// Go through and dispatch any deferred responses.
+	void PerFrameDispatch();
+
+private:
+	typedef CUtlFixedLinkedList< CQueuedScriptEvent > ScriptQueueType_t; ///< should maybe be a real priority queue
+	ScriptQueueType_t m_Queue;
+
+	// no assignment
+	inline CQueuedScriptEvent &operator=( const CQueuedScriptEvent &other ); 
+};
+
+// The wrapper game system that contains the response queues, and ticks it each frame.
 
 class CResponseQueueManager : public CAutoGameSystemPerFrame
 {
 public:
-	CResponseQueueManager(char const *name) : CAutoGameSystemPerFrame( name )
+	CResponseQueueManager(char const *name) 
+		: CAutoGameSystemPerFrame( name )
+		, m_pQueue(NULL)
+		, m_pScriptQueue(NULL)
 	{
-		m_pQueue = NULL;
 	}
 	virtual ~CResponseQueueManager(void);
-	virtual void Shutdown();
+	virtual void LevelShutdownPreEntity();
 	virtual void FrameUpdatePostEntityThink( void );
 	virtual void LevelInitPreEntity( void );
 
 	inline CResponseQueue *GetQueue(void) { Assert(m_pQueue); return m_pQueue; }
+	inline CScriptSpeechQueue *GetScriptQueue(void) { Assert(m_pScriptQueue); return m_pScriptQueue; }
 
 protected:
 	CResponseQueue *m_pQueue;
+	CScriptSpeechQueue *m_pScriptQueue;
 };
 
 

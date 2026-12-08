@@ -10,7 +10,8 @@
 #include "physics_bone_follower.h"
 #include "vcollide_parse.h"
 #include "saverestore_utlvector.h"
-
+#include "vphysics2_interface.h"
+#include "vcollide2.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -105,7 +106,7 @@ bool CBoneFollowerManager::CreatePhysicsFollower( CBaseAnimating *pParentEntity,
 
 	if ( boneIndex >= 0 )
 	{
-		const mstudiobone_t *pBone = pStudioHdr->pBone( boneIndex );
+		mstudiobone_t *pBone = pStudioHdr->pBone( boneIndex );
 
 		int physicsBone = pBone->physicsbone;
 		if ( !pSolid )
@@ -252,13 +253,25 @@ bool CBoneFollower::Init( CBaseEntity *pOwner, const char *pModelName, solid_t &
 	IPhysicsObject *pPhysics = VPhysicsInitShadow( false, false, &solid );
 	if ( !pPhysics )
 		return false;
+	IPhysics2Actor *pActor = pPhysics->GetPhysics2Actor();
 
-	PhysSetGameFlags( pPhysics, FVPHYSICS_PUSH_PLAYER );
 	// we can't use the default model bounds because each entity is only one bone of the model
 	// so compute the OBB of the physics model and use that.
 	Vector mins, maxs;
-	physcollision->CollideGetAABB( &mins, &maxs, pPhysics->GetCollide(), vec3_origin, vec3_angle );
-	SetCollisionBounds( mins, maxs );
+	if( pActor )
+	{
+		Physics2::Bbox_t bbox;
+		pActor->GetLocalBbox( bbox );
+		//Vector vecShadowPosition = pActor->GetPosition();
+		mins = bbox.mins.AsVector3D();// - vecShadowPosition;
+		maxs = bbox.maxs.AsVector3D();// - vecShadowPosition;
+		SetCollisionBounds( mins, maxs );
+	}
+	else
+	{
+		physcollision->CollideGetAABB( &mins, &maxs, pPhysics->GetCollide(), vec3_origin, vec3_angle );
+		SetCollisionBounds( mins, maxs );
+	}
 
 	pPhysics->SetCallbackFlags( pPhysics->GetCallbackFlags() | CALLBACK_GLOBAL_TOUCH );
 	pPhysics->EnableGravity( false );
@@ -301,18 +314,11 @@ public:
 		Assert(pTmpPhysics);
 		m_pEntity = pEntity;
 		m_pPhysics = m_pEntity->VPhysicsGetObject();
-		if ( m_pPhysics )
-		{
-			m_pEntity->VPhysicsSwapObject( pTmpPhysics );
-		}
-		else
-		{
-			m_pEntity->VPhysicsSetObject( pTmpPhysics );
-		}
+		m_pEntity->m_pPhysicsObject = pTmpPhysics;
 	}
 	~CPhysicsSwapTemp()
 	{
-		m_pEntity->VPhysicsSwapObject( m_pPhysics );
+		m_pEntity->m_pPhysicsObject = m_pPhysics;
 	}
 
 private:
@@ -353,12 +359,21 @@ void CBoneFollower::VPhysicsFriction( IPhysicsObject *pObject, float energy, int
 
 bool CBoneFollower::TestCollision( const Ray_t &ray, unsigned int mask, trace_t& trace )
 {
-	vcollide_t *pCollide = modelinfo->GetVCollide( GetModelIndex() );
-	Assert( pCollide && pCollide->solidCount > m_solidIndex );
-
 	UTIL_ClearTrace( trace );
 
-	physcollision->TraceBox( ray, pCollide->solids[m_solidIndex], GetAbsOrigin(), GetAbsAngles(), &trace );
+	if( g_pPhysics2 && g_pPhysics2->GetSupportLevel() >= 4  )
+	{
+		// the new trace code
+		const Physics2VCollide_t *pCollide2 = modelinfo->GetPhysics2VCollide( GetModelIndex() );
+		Assert( pCollide2 && pCollide2->m_nShapeCount > m_solidIndex );
+		physcollision->TraceBox2( ray, pCollide2->m_ppShapes[m_solidIndex], GetAbsOrigin(), GetAbsAngles(), &trace );
+	}
+	else
+	{
+		vcollide_t *pCollide = modelinfo->GetVCollide( GetModelIndex() );
+		Assert( pCollide && pCollide->solidCount > m_solidIndex );
+		physcollision->TraceBox( ray, pCollide->solids[m_solidIndex], GetAbsOrigin(), GetAbsAngles(), &trace );
+	}
 
 	if ( trace.fraction >= 1 )
 		return false;
@@ -483,5 +498,4 @@ void CreateBoneFollowersFromRagdoll( CBaseAnimating *pEntity, CBoneFollowerManag
 			pParse->SkipBlock();
 		}
 	}
-	physcollision->VPhysicsKeyParserDestroy( pParse );
 }

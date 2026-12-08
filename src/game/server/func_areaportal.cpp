@@ -40,7 +40,7 @@ public:
 	void InputClose( inputdata_t &inputdata );
 	void InputToggle( inputdata_t &inputdata );
 
-	virtual bool	UpdateVisibility( EnginePVSContext_t *pEnginePVSContext, const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient );
+	virtual bool	UpdateVisibility( const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient );
 
 	DECLARE_DATADESC();
 
@@ -122,12 +122,12 @@ void CAreaPortal::InputToggle( inputdata_t &inputdata )
 }
 
 
-bool CAreaPortal::UpdateVisibility( EnginePVSContext_t *pEnginePVSContext, const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
+bool CAreaPortal::UpdateVisibility( const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
 {
 	if ( m_state )
 	{
 		// We're not closed, so give the base class a chance to close it.
-		return BaseClass::UpdateVisibility( pEnginePVSContext, vecOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
+		return BaseClass::UpdateVisibility( vecOrigins, fovDistanceAdjustFactor, bIsOpenOnClient );
 	}
 	else
 	{
@@ -178,7 +178,7 @@ bool CAreaPortal::KeyValue( const char *szKeyName, const char *szValue )
 
 bool CAreaPortal::UpdateState()
 {
-	engine->SetAreaPortalState( m_portalNumber, !!m_state );
+	engine->SetAreaPortalState( m_portalNumber, m_state );
 	return !!m_state;
 }
 

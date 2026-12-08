@@ -7,11 +7,11 @@
 #define _NEXT_BOT_RETREAT_PATH_
 
 #include "nav.h"
-#include "NextBotInterface.h"
-#include "NextBotLocomotionInterface.h"
-#include "NextBotRetreatPath.h"
-#include "NextBotUtil.h"
-#include "NextBotPathFollow.h"
+#include "nextbotinterface.h"
+#include "nextbotlocomotioninterface.h"
+#include "nextbotretreatpath.h"
+#include "nextbotutil.h"
+#include "nextbotpathfollow.h"
 #include "tier0/vprof.h"
 
 
@@ -403,12 +403,7 @@ public:
 
 				dist = to.Length();
 
-				// check for vertical discontinuities
-				Vector closeFrom, closeTo;
-				area->GetClosestPointOnArea( fromArea->GetCenter(), &closeTo );
-				fromArea->GetClosestPointOnArea( area->GetCenter(), &closeFrom );
-				
-				float deltaZ = closeTo.z - closeFrom.z;
+				float deltaZ = fromArea->GetZDeltaAtEdgeToArea( *area );
 
 				if ( deltaZ > m_mover->GetMaxJumpHeight() )
 				{

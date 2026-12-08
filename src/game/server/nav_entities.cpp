@@ -18,14 +18,11 @@
 #include "fmtstr.h"
 #include "props_shared.h"
 #include "func_breakablesurf.h"
-
-#ifdef TERROR
 #include "func_elevator.h"
-#include "AmbientLight.h"
-#endif
-
 #include "color.h"
 #include "collisionutils.h"
+#include "terror/terrorshared.h"
+#include "ambientlight.h"
 #include "functorutils.h"
 #include "team.h"
 #include "nav_entities.h"
@@ -41,7 +38,7 @@ BEGIN_DATADESC( CFuncNavBlocker )
 	DEFINE_INPUTFUNC( FIELD_VOID, "BlockNav", InputBlockNav ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "UnblockNav", InputUnblockNav ),
 	DEFINE_KEYFIELD( m_blockedTeamNumber, FIELD_INTEGER, "teamToBlock" ),
-	DEFINE_KEYFIELD( m_bDisabled,	FIELD_BOOLEAN,	"StartDisabled" ),
+	DEFINE_KEYFIELD( m_bAffectsFlow, FIELD_BOOLEAN, "affectsFlow" ),
 
 END_DATADESC()
 
@@ -82,6 +79,7 @@ int CFuncNavBlocker::DrawDebugTextOverlays( void )
 		Extent extent;
 		extent.Init( this );
 		TheNavMesh->ForAllAreasOverlappingExtent( collector, extent );
+		debugoverlay->AddBoxOverlay( vec3_origin, extent.lo, extent.hi, vec3_angle, 255, 0, 0, 10, NDEBUG_PERSIST_TILL_NEXT_SERVER );
 
 		for ( int i=0; i<collector.m_area.Count(); ++i )
 		{
@@ -140,14 +138,6 @@ void CFuncNavBlocker::Spawn( void )
 	SetSolid( SOLID_NONE );
 	AddSolidFlags( FSOLID_NOT_SOLID );
 	CollisionProp()->WorldSpaceAABB( &m_CachedMins, &m_CachedMaxs );
-	if ( m_bDisabled )
-	{
-		UnblockNav();
-	}
-	else
-	{
-		BlockNav();
-	}
 }
 
 
@@ -184,8 +174,6 @@ void CFuncNavBlocker::BlockNav( void )
 	Extent extent;
 	extent.Init( this );
 	TheNavMesh->ForAllAreasOverlappingExtent( *this, extent );
-
-	UpdateBlocked();
 }
 
 
@@ -219,11 +207,11 @@ bool CFuncNavBlocker::operator()( CNavArea *area )
 
 
 //--------------------------------------------------------------------------------------------------------
-bool CFuncNavBlocker::CalculateBlocked( bool *pResultByTeam, const Vector &vecMins, const Vector &vecMaxs )
+CFuncNavBlocker::BlockageType CFuncNavBlocker::CalculateBlocked( bool *pResultByTeam, const Vector &vecMins, const Vector &vecMaxs )
 {
 	int nTeamsBlocked = 0;
 	int i;
-	bool bBlocked = false;
+	BlockageType blockageType = BT_NONE;
 	for ( i=0; i<MAX_NAV_TEAMS; ++i )
 	{
 		pResultByTeam[i] = false;
@@ -242,7 +230,7 @@ bool CFuncNavBlocker::CalculateBlocked( bool *pResultByTeam, const Vector &vecMi
 				{
 					if ( bIsIntersecting || ( bIsIntersecting = IsBoxIntersectingBox( pBlocker->m_CachedMins, pBlocker->m_CachedMaxs, vecMins, vecMaxs ) ) != false )
 					{
-						bBlocked = true;
+						blockageType = MAX( blockageType, ( pBlocker->AffectsFlow() ? BT_NAV_AND_FLOW : BT_NAV_ONLY ) );
 						pResultByTeam[i] = true;
 						nTeamsBlocked++;
 					}
@@ -259,8 +247,43 @@ bool CFuncNavBlocker::CalculateBlocked( bool *pResultByTeam, const Vector &vecMi
 			break;
 		}
  	}
-	return bBlocked;
+	return blockageType;
 }
+
+
+//-----------------------------------------------------------------------------------------------------
+// Identical to func_nav_blocker but doesn't require brushes (useful for spawning from script)
+//-----------------------------------------------------------------------------------------------------
+class CScriptNavBlocker : public CFuncNavBlocker
+{
+	DECLARE_DATADESC();
+	DECLARE_CLASS( CScriptNavBlocker, CFuncNavBlocker );
+public:
+	void Spawn()
+	{
+		BaseClass::Spawn();
+		QAngle angles = GetAbsAngles();
+
+		VMatrix matEntityToWorld;
+		Vector newExtent;
+		matEntityToWorld.SetupMatrixOrgAngles( vec3_origin, GetAbsAngles() );
+		matEntityToWorld.V3Mul( m_vExtent, newExtent );
+		for ( int i = 0; i < 3; ++i )
+		{
+			m_vExtent[i] = fabsf( newExtent[i] );
+		}
+		CollisionProp()->SetCollisionBounds( -m_vExtent, m_vExtent );
+		CollisionProp()->WorldSpaceAABB( &m_CachedMins, &m_CachedMaxs );
+	}
+private:
+	Vector m_vExtent;
+};
+
+BEGIN_DATADESC( CScriptNavBlocker )
+	DEFINE_KEYFIELD( m_vExtent, FIELD_VECTOR, "extent" ),
+END_DATADESC()
+
+LINK_ENTITY_TO_CLASS( script_nav_blocker, CScriptNavBlocker );
 
 
 //-----------------------------------------------------------------------------------------------------
@@ -398,3 +421,110 @@ bool CFuncNavObstruction::operator()( CNavArea *area )
 
 
 //--------------------------------------------------------------------------------------------------------------
+
+//=============================================================================
+//
+// Navigation Connection Blockers
+//
+LINK_ENTITY_TO_CLASS( func_nav_connection_blocker, CFuncNavConnectionBlocker );
+
+ConVar nav_show_connectionblockers( "nav_show_connectionblockers", "0", FCVAR_CHEAT, "Debug: Show connection blocker models." );
+
+//-----------------------------------------------------------------------------
+// Purpose: Constructor.
+//-----------------------------------------------------------------------------
+CFuncNavConnectionBlocker::CFuncNavConnectionBlocker()
+{
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void CFuncNavConnectionBlocker::Spawn()
+{
+	SetSolid( SOLID_BSP );
+	AddSolidFlags( FSOLID_NOT_SOLID );
+	SetMoveType( MOVETYPE_NONE );
+	SetModel( STRING( GetModelName() ) );    // set size and link into world
+	if ( nav_show_connectionblockers.GetInt() == 0 )
+	{
+		AddEffects( EF_NODRAW );
+	}
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: `
+// Input  : *pRay - 
+// Output : Returns true on success,bool 
+//-----------------------------------------------------------------------------
+bool CFuncNavConnectionBlocker::CollideWithRay( Ray_t &ray )
+{
+	// Do we collide with the entity?
+	trace_t trace;
+	enginetrace->ClipRayToEntity( ray, MASK_ALL, this, &trace );
+	if ( trace.startsolid || trace.fraction != 1.0f )
+		return true;
+
+	return false;
+}
+
+//=============================================================================
+//
+// No zombies will spawn behind this entity
+//
+
+//Save/restore
+BEGIN_DATADESC( CZombieBorder )
+	DEFINE_KEYFIELD( m_bDisabled,				FIELD_BOOLEAN, "StartDisabled" ),
+
+	DEFINE_INPUTFUNC( FIELD_VOID, "Enable", InputEnable ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "Disable", InputDisable ),
+END_DATADESC()
+
+
+LINK_ENTITY_TO_CLASS( info_zombie_border, CZombieBorder );
+
+CUtlVector<CZombieBorder*> g_zombieBorders;
+
+CZombieBorder::CZombieBorder()
+{
+	g_zombieBorders.AddToTail( this );
+}
+
+CZombieBorder::~CZombieBorder()
+{
+	g_zombieBorders.FindAndRemove( this );
+}
+
+void CZombieBorder::InputEnable( inputdata_t &inputdata )
+{
+	m_bDisabled = false;
+}
+
+void CZombieBorder::InputDisable( inputdata_t &inputdata )
+{
+	m_bDisabled = true;
+}
+
+void CZombieBorder::Spawn()
+{
+	BaseClass::Spawn();
+
+	AngleVectors( GetAbsAngles(), &m_vecForward );
+}
+
+bool CZombieBorder::IsBehindZombieBorder( const Vector &vecPos )
+{
+	int iBorderCount = g_zombieBorders.Count();
+	for ( int i = 0; i < iBorderCount; i++ )
+	{
+		if ( g_zombieBorders[i]->m_bDisabled )
+			continue;
+
+		if ( DotProduct( g_zombieBorders[i]->m_vecForward, vecPos - g_zombieBorders[i]->GetAbsOrigin() ) < 0 )
+			return true;
+	}
+	return false;
+}

@@ -42,20 +42,28 @@ public:
 	CTonemapSystem( char const *name ) : CAutoGameSystem( name ) 
 	{
 		m_hMasterController = NULL;
+		m_hMasterInfectedController = NULL;
+		m_hMasterGhostController = NULL;
 	}
 
 	~CTonemapSystem()
 	{
 		m_hMasterController = NULL;
+		m_hMasterInfectedController = NULL;
+		m_hMasterGhostController = NULL;
 	}
 
 	virtual void LevelInitPreEntity();
 	virtual void LevelInitPostEntity();
 	CBaseEntity *GetMasterTonemapController( void ) const;
+	CBaseEntity *GetMasterInfectedTonemapController( void ) const;
+	CBaseEntity *GetMasterGhostTonemapController( void ) const;
 
 private:
 
 	EHANDLE m_hMasterController;
+	EHANDLE m_hMasterInfectedController;
+	EHANDLE m_hMasterGhostController;
 };
 
 
@@ -64,6 +72,21 @@ inline CBaseEntity *CTonemapSystem::GetMasterTonemapController( void ) const
 {
 	return m_hMasterController.Get();
 }
+
+
+//--------------------------------------------------------------------------------------------------------
+inline CBaseEntity *CTonemapSystem::GetMasterInfectedTonemapController( void ) const
+{
+	return m_hMasterInfectedController.Get();
+}
+
+
+//--------------------------------------------------------------------------------------------------------
+inline CBaseEntity *CTonemapSystem::GetMasterGhostTonemapController( void ) const
+{
+	return m_hMasterGhostController.Get();
+}
+
 
 //--------------------------------------------------------------------------------------------------------
 CTonemapSystem *TheTonemapSystem( void );

@@ -24,10 +24,6 @@ public:
 	int				m_SerialNumber;
 	CEntInfo		*m_pPrev;
 	CEntInfo		*m_pNext;
-#ifdef GAME_DLL	
-	string_t		m_iName;
-	string_t		m_iClassName;
-#endif
 
 	void			ClearLinks();
 };
@@ -146,18 +142,9 @@ inline IHandleEntity* CBaseEntityList::LookupEntity( const CBaseHandle &handle )
 	if ( handle.m_Index == INVALID_EHANDLE_INDEX )
 		return NULL;
 
-	// You can use this to determine when something is trying to resolve
-	// handles to static props as if they were handles to ordinary props,
-	// but in practice this is done a great deal and seems benign.
-	/*
-	// 0x40000000 = STATICPROP_EHANDLE_MASK
-	AssertMsg( ( handle.GetSerialNumber() != (0x40000000 >> NUM_SERIAL_NUM_SHIFT_BITS) ) , 
-		"Tried to look up a static prop as if it was a regular entity, a bad pointer and doom are the result.\n" ); 
-	*/
-
 	const CEntInfo *pInfo = &m_EntPtrArray[ handle.GetEntryIndex() ];
 	if ( pInfo->m_SerialNumber == handle.GetSerialNumber() )
-		return pInfo->m_pEntity;
+		return (IHandleEntity*)pInfo->m_pEntity;
 	else
 		return NULL;
 }
@@ -170,14 +157,14 @@ inline IHandleEntity* CBaseEntityList::LookupEntityByNetworkIndex( int edictInde
 		return NULL;
 
 	Assert( edictIndex < NUM_ENT_ENTRIES );
-	return m_EntPtrArray[edictIndex].m_pEntity;
+	return (IHandleEntity*)m_EntPtrArray[edictIndex].m_pEntity;
 }
 
 
 inline CBaseHandle CBaseEntityList::FirstHandle() const
 {
 	if ( !m_activeList.Head() )
-		return INVALID_EHANDLE;
+		return INVALID_EHANDLE_INDEX;
 
 	int index = GetEntInfoIndex( m_activeList.Head() );
 	return CBaseHandle( index, m_EntPtrArray[index].m_SerialNumber );
@@ -188,7 +175,7 @@ inline CBaseHandle CBaseEntityList::NextHandle( CBaseHandle hEnt ) const
 	int iSlot = hEnt.GetEntryIndex();
 	CEntInfo *pNext = m_EntPtrArray[iSlot].m_pNext;
 	if ( !pNext )
-		return INVALID_EHANDLE;
+		return INVALID_EHANDLE_INDEX;
 
 	int index = GetEntInfoIndex( pNext );
 
@@ -197,7 +184,7 @@ inline CBaseHandle CBaseEntityList::NextHandle( CBaseHandle hEnt ) const
 	
 inline CBaseHandle CBaseEntityList::InvalidHandle()
 {
-	return INVALID_EHANDLE;
+	return INVALID_EHANDLE_INDEX;
 }
 
 inline const CEntInfo *CBaseEntityList::FirstEntInfo() const

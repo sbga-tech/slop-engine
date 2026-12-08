@@ -47,7 +47,7 @@ CFuncAreaPortalBase::~CFuncAreaPortalBase()
 }
 
 
-bool CFuncAreaPortalBase::UpdateVisibility( EnginePVSContext_t *pEnginePVSContext, const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
+bool CFuncAreaPortalBase::UpdateVisibility( const CUtlVector< Vector > &vecOrigins, float fovDistanceAdjustFactor, bool &bIsOpenOnClient )
 {
 	// NOTE: We leave bIsOpenOnClient alone on purpose here. See the header for a description of why.
 	

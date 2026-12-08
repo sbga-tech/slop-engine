@@ -5,8 +5,7 @@
 //=============================================================================
 
 #include "cbase.h"
-
-#include "GameStats.h"
+#include "gamestats.h"
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
@@ -185,3 +184,4 @@ bool BasicGameStats_t::ParseFromBuffer( CUtlBuffer& buf, int iBufferStatsVersion
 	}
 	return bret;
 }
+

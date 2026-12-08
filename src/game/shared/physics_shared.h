@@ -23,6 +23,7 @@ extern IPhysicsObject		*g_PhysWorldObject;
 extern IPhysics				*physics;
 extern IPhysicsCollision	*physcollision;
 extern IPhysicsEnvironment	*physenv;
+extern IPhysics2World       *g_pPhys2World;
 #ifdef PORTAL
 extern IPhysicsEnvironment	*physenv_main;
 #endif
@@ -57,7 +58,6 @@ extern const objectparams_t g_PhysDefaultObjectParams;
 #define FVPHYSICS_DMG_DISSOLVE			0x0200		// does dissolve damage, not just blunt damage
 #define FVPHYSICS_NO_IMPACT_DMG			0x0400		// don't do impact damage to anything
 #define FVPHYSICS_NO_NPC_IMPACT_DMG		0x0800		// Don't do impact damage to NPC's. This is temporary for NPC's shooting combine balls (sjb)
-#define FVPHYSICS_PUSH_PLAYER			0x1000		// this is a shadow object that can push the player's physics
 #define FVPHYSICS_NO_SELF_COLLISIONS	0x8000		// don't collide with other objects that are part of the same entity
 
 //-----------------------------------------------------------------------------
@@ -93,10 +93,9 @@ struct fluidevent_t
 };
 
 void PhysFrictionSound( CBaseEntity *pEntity, IPhysicsObject *pObject, float energy, int surfaceProps, int surfacePropsHit );
-void PhysFrictionSound( CBaseEntity *pEntity, IPhysicsObject *pObject, const char *pSoundName, HSOUNDSCRIPTHASH& handle, float flVolume );
+void PhysFrictionSound( CBaseEntity *pEntity, IPhysicsObject *pObject, const char *pSoundName, HSOUNDSCRIPTHANDLE& handle, float flVolume );
 void PhysCleanupFrictionSounds( CBaseEntity *pEntity );
 void PhysFrictionEffect( Vector &vecPos, Vector vecVel, float energy, int surfaceProps, int surfacePropsHit );
-float PhysGetEntityMass( CBaseEntity *pEntity );
 
 // Convenience routine
 // ORs gameFlags with the physics object's current game flags
@@ -120,7 +119,9 @@ inline unsigned short PhysClearGameFlags( IPhysicsObject *pPhys, unsigned short 
 
 
 // Create a vphysics object based on a model
-IPhysicsObject *PhysModelCreate( CBaseEntity *pEntity, int modelIndex, const Vector &origin, const QAngle &angles, solid_t *pSolid = NULL );
+IPhysicsObject *PhysModelCreate( CBaseEntity *pEntity, int modelIndex, const Vector &origin, const QAngle &angles, solid_t *pSolid = NULL, uint nPhysics2ActorFlags = 0 );
+IPhysics2Actor * Physics2ModelCreate( CBaseEntity *pEntity, int modelIndex, const Vector &origin, const QAngle &angles, uint flags = 0 );
+
 
 IPhysicsObject *PhysModelCreateBox( CBaseEntity *pEntity, const Vector &mins, const Vector &maxs, const Vector &origin, bool isStatic );
 IPhysicsObject *PhysModelCreateOBB( CBaseEntity *pEntity, const Vector &mins, const Vector &maxs, const Vector &origin, const QAngle &angle, bool isStatic );
@@ -174,4 +175,5 @@ bool PhysHasContactWithOtherInDirection( IPhysicsObject *pPhysics, const Vector 
 //-----------------------------------------------------------------------------
 IGameSystem* PhysicsGameSystem();
 
+extern void DebugDumpEntity( const char *pFormat, ... );
 #endif // PHYSICS_SHARED_H

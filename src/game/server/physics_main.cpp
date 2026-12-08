@@ -23,7 +23,7 @@
 #include "vphysics_interface.h"
 #include "mempool.h"
 #include "entitylist.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "datacache/imdlcache.h"
 #include "ispatialpartition.h"
 #include "tier0/vprof.h"
@@ -31,12 +31,11 @@
 #include "hierarchy.h"
 #include "trains.h"
 #include "vphysicsupdateai.h"
-#include "pushentity.h"
+#include "tier0/vcrmode.h"
+#include "terrorplayer.h"
 #include "igamemovement.h"
-#include "tier0/cache_hints.h"
-#include "basecsgrenade_projectile.h"
-#include "cs_shareddefs.h"
-#include "collisionutils.h"
+#include "pushentity.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -66,110 +65,6 @@ static void Physics_TraceEntity( CBaseEntity* pBaseEntity, const Vector &vecAbsS
 	else
 	{
 		UTIL_TraceEntity( pBaseEntity, vecAbsStart, vecAbsEnd, mask, ptr );
-
-		// perform an additional trace if this is a grenade projectile hitting a player
-		CBaseCSGrenadeProjectile* pGrenadeProjectile = dynamic_cast<CBaseCSGrenadeProjectile*>( pBaseEntity );
-
-		if ( pGrenadeProjectile && ptr->startsolid && ptr->contents & CONTENTS_GRENADECLIP )
-		{
-			// HACK HACK: players don't collide with CONTENTS_GRENADECLIP, so it's possible (but very inadvisable) for maps to contain
-			// CONTENTS_GRENADECLIP brushes that are big enough for the player to throw a grenade from INSIDE one. To account for this
-			// in the simplest and most straightforward way, I'm just running the trace again to let grenades fly OUT of CONTENTS_GRENADECLIP
-			// volumes, just not INTO them.
-			UTIL_ClearTrace( *ptr );
-			UTIL_TraceEntity( pBaseEntity, vecAbsStart, vecAbsEnd, mask & ~CONTENTS_GRENADECLIP, ptr );
-		}
-
-		if ( pGrenadeProjectile && ptr->DidHit() && ptr->m_pEnt && ptr->m_pEnt->IsPlayer() )
-		{
-			if ( pGrenadeProjectile->GetGrenadeType() == GRENADE_TYPE_SNOWBALL )
-			{
-				// todo: have the grenade hull trace against hitboxes?
-				CBaseAnimating* pAnimatingTarget = ptr->m_pEnt ? ptr->m_pEnt->GetBaseAnimating() : nullptr;
-
-				CStudioHdr *pStudioHdr = NULL;
-				mstudiohitboxset_t *set = NULL;
-
-				bool bHit = false;
-
-				if ( pAnimatingTarget )
-				{
-					// get the model pointer, and use it to get the hitbox set
-					pStudioHdr = pAnimatingTarget->GetModelPtr();
-					if ( pStudioHdr )
-						set = pStudioHdr->pHitboxSet( pAnimatingTarget->m_nHitboxSet );
-
-					if ( set )
-					{
-						Vector vecPos;
-						QAngle angAng;
-						for ( int n = 0; n < set->numhitboxes; n++ )
-						{
-							bool bDebug = false;
-
-							mstudiobbox_t *pbox = set->pHitbox( n );
-							matrix3x4_t temp;
-											
-							pAnimatingTarget->GetHitboxBonePosition( pbox->bone, vecPos, angAng, pbox->angOffsetOrientation );
-							pAnimatingTarget->GetHitboxBoneTransform( pbox->bone, pbox->angOffsetOrientation, temp );
-							Vector vecCapsuleCenters[2];
-							VectorTransform( pbox->bbmin, temp, vecCapsuleCenters[0] );
-							VectorTransform( pbox->bbmax, temp, vecCapsuleCenters[1] );
-							Vector vecCenter = (vecCapsuleCenters[0] + vecCapsuleCenters[1]) / 2;
-
-							Vector vecBBMin = Vector( -pbox->flCapsuleRadius/2, -pbox->flCapsuleRadius/2, pbox->bbmin.z );
-							Vector vecBBMax = Vector( pbox->flCapsuleRadius / 2, pbox->flCapsuleRadius / 2, pbox->bbmax.z );
-
-							// this is not the ideal way to do it and is in fact not accurate at all, but for snowballs, it let's us hit people using bounds instead of the traditional trace against hitbox (which sucks for hitting)
-							if ( IsBoxIntersectingSphere( pGrenadeProjectile->GetAbsOrigin()+pGrenadeProjectile->GetCollideable()->OBBMins(), pGrenadeProjectile->GetAbsOrigin()+pGrenadeProjectile->GetCollideable()->OBBMaxs(),
-													 vecCenter, pbox->flCapsuleRadius * 1.33f ) )
-							{
-								bHit = true;
-
-								// this is dumb, but we have to set startsolid to false so the code that runs after this doen't throw our trace away
-								trace_t *ptr2;
-								ptr2 = ptr;
-								ptr2->startsolid = false;
-								ptr = ptr2;
-
-								if ( bDebug )
-								{
-									debugoverlay->AddSphereOverlay( vecCenter, pbox->flCapsuleRadius * 1.33f, 6, 6, 255, 0, 0, 255, 6 );
-									debugoverlay->AddBoxOverlay2( pGrenadeProjectile->GetAbsOrigin(), pGrenadeProjectile->GetCollideable()->OBBMins(), pGrenadeProjectile->GetCollideable()->OBBMaxs(), QAngle( 0, 0, 0 ), Color( 0, 0, 255, 255 ), Color( 255, 255, 255, 255 ), 6 );
-								}
-								break;
-							}
-
-							if ( bDebug ) // draw all the "bone hitboxes" so we can visualize them
-								debugoverlay->AddSphereOverlay(vecCenter, pbox->flCapsuleRadius * 1.33f, 6, 6, 128, 0, 0, 128, 6 );
-						}
-					}
-				}
-
-				if ( bHit == false )
-				{
-					UTIL_ClearTrace( *ptr );
-					//why does traceline respect hitmoxes in the mask param but traceentity and tracehull do not?
-					UTIL_TraceLine( vecAbsStart, vecAbsEnd, mask, pBaseEntity, pBaseEntity->GetCollisionGroup(), ptr );
-				}
-
-				/*
-				//IsBoxIntersectingBox( pGrenadeProjectile->GetCollideable()->OBBMins(), pGrenadeProjectile->GetCollideable()->OBBMaxs() );
-				UTIL_ClearTrace( *ptr );
-
-				Ray_t ray;
-				ray.Init( vecAbsStart, vecAbsEnd, pGrenadeProjectile->GetCollideable()->OBBMins(), pGrenadeProjectile->GetCollideable()->OBBMaxs() );
-				ICollideable *pCollideable = pBaseEntity->GetCollideable();
-				enginetrace->ClipRayToCollideable( ray, MASK_SHOT, pCollideable, ptr );
-				*/
-			}
-			else
-			{
-				UTIL_ClearTrace( *ptr );
-				//why does traceline respect hitmoxes in the mask param but traceentity and tracehull do not?
-				UTIL_TraceLine( vecAbsStart, vecAbsEnd, mask, pBaseEntity, pBaseEntity->GetCollisionGroup(), ptr );
-			}
-		}
 	}
 }
 
@@ -185,7 +80,7 @@ static void PhysicsCheckSweep( CBaseEntity *pEntity, const Vector& vecAbsStart, 
 
 	Vector vecAbsEnd;
 	VectorAdd( vecAbsStart, vecAbsDelta, vecAbsEnd );
-	
+
 	// Set collision type
 	if ( !pEntity->IsSolid() || pEntity->IsSolidFlagSet( FSOLID_VOLUME_CONTENTS) )
 	{
@@ -201,6 +96,11 @@ static void PhysicsCheckSweep( CBaseEntity *pEntity, const Vector& vecAbsStart, 
 
 	Physics_TraceEntity( pEntity, vecAbsStart, vecAbsEnd, mask, pTrace );
 }
+
+CPhysicsPushedEntities s_PushedEntities;
+#ifndef TF_DLL
+CPhysicsPushedEntities *g_pPushedEntities = &s_PushedEntities;
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -228,7 +128,7 @@ void CPhysicsPushedEntities::UnlinkPusherList( int *pPusherHandles )
 {
 	for ( int i = m_rgPusher.Count(); --i >= 0; )
 	{
-		pPusherHandles[i] = ::partition->HideElement( m_rgPusher[i].m_pEntity->CollisionProp()->GetPartitionHandle() );
+		pPusherHandles[i] = partition->HideElement( m_rgPusher[i].m_pEntity->CollisionProp()->GetPartitionHandle() );
 	}
 }
 
@@ -236,7 +136,7 @@ void CPhysicsPushedEntities::RelinkPusherList( int *pPusherHandles )
 {
 	for ( int i = m_rgPusher.Count(); --i >= 0; )
 	{
-		::partition->UnhideElement( m_rgPusher[i].m_pEntity->CollisionProp()->GetPartitionHandle(), pPusherHandles[i] );
+		partition->UnhideElement( m_rgPusher[i].m_pEntity->CollisionProp()->GetPartitionHandle(), pPusherHandles[i] );
 	}
 }
 
@@ -284,28 +184,17 @@ class CTraceFilterPushFinal : public CTraceFilterSimple
 {
 	DECLARE_CLASS( CTraceFilterPushFinal, CTraceFilterSimple );
 
-	CBaseEntity *m_pOrigEntity;
-	bool m_bIgnoreTeammates;
-
 public:
-	CTraceFilterPushFinal( CBaseEntity *pEntity, int nCollisionGroup, bool bIgnoreTeammates ) 
+	CTraceFilterPushFinal( CBaseEntity *pEntity, int nCollisionGroup ) 
 		: CTraceFilterSimple( pEntity, nCollisionGroup )
-		, m_pOrigEntity( pEntity )
-		, m_bIgnoreTeammates( bIgnoreTeammates )
 	{
-		Assert( m_pOrigEntity != NULL );
+	
 	}
 
 	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
 	{
-		CBaseEntity *pTestEntity = assert_cast<CBaseEntity*>(pHandleEntity);
-
-		if ( m_bIgnoreTeammates )
-		{
-			Assert( pTestEntity && m_pOrigEntity );
-			if ( pTestEntity->IsPlayer() && pTestEntity->GetTeamNumber() == m_pOrigEntity->GetTeamNumber() ) 
-				return false;
-		}
+		Assert( dynamic_cast<CBaseEntity*>(pHandleEntity) );
+		CBaseEntity *pTestEntity = static_cast<CBaseEntity*>(pHandleEntity);
 
 		// UNDONE: This should really filter to just the pushing entities
 		if ( pTestEntity->GetMoveType() == MOVETYPE_VPHYSICS && 
@@ -317,9 +206,9 @@ public:
 
 };
 
-bool CPhysicsPushedEntities::IsPushedPositionValid( CBaseEntity *pBlocker, bool bIgnoreTeammates )
+bool CPhysicsPushedEntities::IsPushedPositionValid( CBaseEntity *pBlocker )
 {
-	CTraceFilterPushFinal pushFilter( pBlocker, pBlocker->GetCollisionGroup(), bIgnoreTeammates );
+	CTraceFilterPushFinal pushFilter(pBlocker, pBlocker->GetCollisionGroup() );
 
 	trace_t trace;
 	UTIL_TraceEntity( pBlocker, pBlocker->GetAbsOrigin(), pBlocker->GetAbsOrigin(), pBlocker->PhysicsSolidMaskForEntity(), &pushFilter, &trace );
@@ -327,80 +216,10 @@ bool CPhysicsPushedEntities::IsPushedPositionValid( CBaseEntity *pBlocker, bool 
 	return !trace.startsolid;
 }
 
-void CPhysicsPushedEntities::TraceBlockerEntity( CBaseEntity *pBlocker, const Vector& absStart, const Vector& absEnd, bool bIgnoreTeammates, trace_t *pOutTrace )
-{
-	Assert( pOutTrace != NULL && pBlocker != NULL );
-
-	CTraceFilterPushFinal pushFilter( pBlocker, pBlocker->GetCollisionGroup(), bIgnoreTeammates );
-	UTIL_TraceEntity( pBlocker, absStart, absEnd, pBlocker->PhysicsSolidMaskForEntity(), &pushFilter, pOutTrace );
-}
-
-
-//-----------------------------------------------------------------------------
-// Try and find a location directly upwards that makes sense for the specified blocker
-// This is a slightly faster specialization of the code that works along a vector.
-//-----------------------------------------------------------------------------
-bool CPhysicsPushedEntities::FindValidLocationUpwards( float *pOutLengthUp, CBaseEntity *pBlocker, float maxDist, float slop )
-{
-	Assert( pOutLengthUp && pBlocker );
-
-	const Vector & vBlockerOrigin = pBlocker->GetAbsOrigin();
-	Vector vTraceEnd = vBlockerOrigin + Vector( 0, 0, maxDist );
-
-	CTraceFilterPushFinal pushFilter( pBlocker, pBlocker->GetCollisionGroup(), true );
-
-	trace_t trace;
-	UTIL_TraceEntity( pBlocker, vTraceEnd, vBlockerOrigin, pBlocker->PhysicsSolidMaskForEntity(), &pushFilter, &trace );
-
-	if ( trace.allsolid )
-		return false;
-
-	if ( trace.fraction == 1.0 )
-	{
-		Assert( !"This isn't a failure, but it means that our tracing code is disagreeing with itself." );
-		( *pOutLengthUp ) = 0.0f;
-		return true;
-	}
-
-	( *pOutLengthUp ) = ( trace.endpos.z - vBlockerOrigin.z ) * slop;
-	return true;
-}
-
-//-----------------------------------------------------------------------------
-// Find a location from the player's AbsOrigin to the specified vEndPoint that would be
-// safe to snap the player to.
-//-----------------------------------------------------------------------------
-bool CPhysicsPushedEntities::FindValidLocationAlongVector( Vector *pOutDelta, CBaseEntity *pBlocker, const Vector &vEndPoint, float slop )
-{
-	Assert( pOutDelta && pBlocker );
-
-	const Vector & vBlockerOrigin = pBlocker->GetAbsOrigin();
-
-	CTraceFilterPushFinal pushFilter( pBlocker, pBlocker->GetCollisionGroup(), true );
-
-	trace_t trace;
-	UTIL_TraceEntity( pBlocker, vEndPoint, vBlockerOrigin, pBlocker->PhysicsSolidMaskForEntity(), &pushFilter, &trace );
-
-	if ( trace.allsolid )
-		return false;
-
-	if ( trace.fraction == 1.0 )
-	{
-		Assert( !"This isn't a failure, but it means that our tracing code is disagreeing with itself." );
-		( *pOutDelta ) = vBlockerOrigin;
-		return true;
-	}
-
-	Vector outLoc = ( trace.startpos - trace.endpos ) * ( 1 - trace.fraction );
-	outLoc *= slop;
-	( *pOutDelta ) = outLoc;
-	return true;		
-}
-
 //-----------------------------------------------------------------------------
 // Speculatively checks to see if all entities in this list can be pushed
 //-----------------------------------------------------------------------------
-bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, const Vector &vecAbsPush, bool bRotationalPush, CBaseEntity *pRoot, bool bIgnoreTeammates )
+bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, const Vector &vecAbsPush, bool bRotationalPush, CBaseEntity *pRoot )
 {
 	CBaseEntity *pBlocker = info.m_pEntity;
 
@@ -410,7 +229,6 @@ bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, 
 	CTraceFilterPushMove pushFilter(pBlocker, pBlocker->GetCollisionGroup() );
 
 	Vector pushDestPosition = pBlocker->GetAbsOrigin() + vecAbsPush;
-	// TODO: Should we be passing in bIgnoreTeammates here? 
 	UTIL_TraceEntity( pBlocker, pBlocker->GetAbsOrigin(), pushDestPosition, 
 		pBlocker->PhysicsSolidMaskForEntity(), &pushFilter, &info.m_Trace );
 
@@ -432,6 +250,7 @@ bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, 
 	{
 		if( pRoot && !pRoot->CanPushEntity(pBlocker) )
 		{
+			//TERROR
 			// Without this bit, this function assumes all pushes are valid, and it is only checking
 			// to see if the pushed guy would be okay in the new location.  The first check should
 			// be if we are allowed to push them at all.  (But this can't be first because other code
@@ -457,7 +276,7 @@ bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, 
 		if ( (!bRotationalPush) && (info.m_Trace.fraction == 1.0) )
 		{
 			//Assert( pBlocker->PhysicsTestEntityPosition() == false );
-			if ( !IsPushedPositionValid( pBlocker, bIgnoreTeammates ) )
+			if ( !IsPushedPositionValid(pBlocker) )
 			{
 				Warning("Interpenetrating entities! (%s and %s)\n",
 					pBlocker->GetClassname(), m_rgPusher[0].m_pEntity->GetClassname() );
@@ -469,7 +288,7 @@ bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, 
 
 	// Check to see if we're still blocked by the pushers
 	// FIXME: If the trace fraction == 0 can we early out also?
-	info.m_bBlocked = !IsPushedPositionValid( pBlocker, bIgnoreTeammates );
+	info.m_bBlocked = !IsPushedPositionValid(pBlocker);
 
 	if ( !info.m_bBlocked )
 		return true;
@@ -486,7 +305,7 @@ bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, 
 			// alternate movements 1/2" in each direction
 			float factor = ( checkCount & 1 ) ? -0.5f : 0.5f;
 			pBlocker->SetAbsOrigin( org + move * factor );
-			info.m_bBlocked = !IsPushedPositionValid( pBlocker, bIgnoreTeammates );
+			info.m_bBlocked = !IsPushedPositionValid(pBlocker);
 			if ( !info.m_bBlocked )
 			{
 				DevMsg(1, "Fixing player blocking train!\n");
@@ -499,7 +318,7 @@ bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, 
 	}
 	else
 	{
-		// If a player is blocking us, try nudging him around to fix accumulated errors
+		// TERROR: if a player is blocking us, try nudging him around to fix accumulated errors
 		Vector org = pBlocker->GetAbsOrigin();
 		CBaseEntity *ground = pBlocker->GetGroundEntity();
 		if ( ground && !ground->IsWorld() )
@@ -510,7 +329,7 @@ bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, 
 			{
 				toCenter.NormalizeInPlace();
 				pBlocker->SetAbsOrigin( org + toCenter * 16.0f );
-				info.m_bBlocked = !IsPushedPositionValid( pBlocker, bIgnoreTeammates );
+				info.m_bBlocked = !IsPushedPositionValid(pBlocker);
 				if ( !info.m_bBlocked )
 				{
 					DevMsg(1, "Fixing player blocking train by moving to center!\n");
@@ -523,7 +342,7 @@ bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, 
 		{
 			pBlocker->SetAbsOrigin( blockerOrigin );
 			g_pGameMovement->UnblockPusher( ToBasePlayer( pBlocker ), m_rgPusher[0].m_pEntity );	// this checks validity
-			info.m_bBlocked = ( pBlocker->GetAbsOrigin() == blockerOrigin ) || !IsPushedPositionValid( pBlocker, bIgnoreTeammates );
+			info.m_bBlocked = ( pBlocker->GetAbsOrigin() == blockerOrigin ) || !IsPushedPositionValid(pBlocker);
 			if ( !info.m_bBlocked )
 			{
 				DevMsg(1, "Fixing player blocking train via gamemovement!\n");
@@ -545,7 +364,7 @@ bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, 
 				// alternate movements 1/2" in each direction
 				float factor = ( checkCount & 1 ) ? -0.5f : 0.5f;
 				pBlocker->SetAbsOrigin( org + move * factor );
-				info.m_bBlocked = !IsPushedPositionValid( pBlocker, bIgnoreTeammates );
+				info.m_bBlocked = !IsPushedPositionValid(pBlocker);
 				if ( !info.m_bBlocked )
 				{
 					DevMsg(1, "Fixing player blocking train!\n");
@@ -568,9 +387,9 @@ bool CPhysicsPushedEntities::SpeculativelyCheckPush( PhysicsPushedInfo_t &info, 
 //-----------------------------------------------------------------------------
 bool CPhysicsPushedEntities::SpeculativelyCheckRotPush( const RotatingPushMove_t &rotPushMove, CBaseEntity *pRoot )
 {
-	// This function is overridden by CCSPhysicsPushEntities::SpeculativelyCheckRotPush, make sure to keep 
-	// them in sync.
 	Vector vecAbsPush;
+	vecAbsPush.Init( 0, 0, 0 );
+
 	m_nBlocker = -1;
 	for (int i = m_rgMoved.Count(); --i >= 0; )
 	{
@@ -591,8 +410,6 @@ bool CPhysicsPushedEntities::SpeculativelyCheckRotPush( const RotatingPushMove_t
 //-----------------------------------------------------------------------------
 bool CPhysicsPushedEntities::SpeculativelyCheckLinearPush( const Vector &vecAbsPush )
 {
-	// This function is overridden by CCSPhysicsPushEntities::SpeculativelyCheckLinearPush, make sure 
-	// to keep them in sync.
 	m_nBlocker = -1;
 	for (int i = m_rgMoved.Count(); --i >= 0; )
 	{
@@ -606,38 +423,6 @@ bool CPhysicsPushedEntities::SpeculativelyCheckLinearPush( const Vector &vecAbsP
 	return true;
 }
 
-void CPhysicsPushedEntities::UpdatePusherPhysicsEndOfTick()
-{
-	int nCount = m_rgUpdatedPushers.Count();
-	for ( int i = 0; i < nCount; i++ )
-	{
-		PhysicsPusherInfo_t &info = m_rgUpdatedPushers[i];
-		// Cause touch functions to be called
-		// FIXME: Need to make moved entities not touch triggers until we know we're ok
-		// FIXME: it'd be better for the engine to just have a touch method
-		info.m_pEntity->PhysicsTouchTriggers( &info.m_vecStartAbsOrigin );
-#if ( defined(_X360) || defined(_PS3) )
-		PREFETCH_128( info.m_pEntity->VPhysicsGetObject(), 0 );
-#endif
-	}
-	for ( int i = 0; i < m_rgUpdatedChildren.Count(); i++ )
-	{
-		m_rgUpdatedChildren[i]->PhysicsTouchTriggers();
-#if ( defined(_X360) || defined(_PS3) )
-		PREFETCH_128( m_rgUpdatedChildren[i]->VPhysicsGetObject(), 0 );
-#endif
-	}
-	for ( int i = 0; i < nCount; i++ )
-	{
-		m_rgUpdatedPushers[i].m_pEntity->UpdatePhysicsShadowToCurrentPosition( gpGlobals->frametime );
-	}
-	for ( int i = 0; i < m_rgUpdatedChildren.Count(); i++ )
-	{
-		m_rgUpdatedChildren[i]->UpdatePhysicsShadowToCurrentPosition( gpGlobals->frametime );
-	}
-	m_rgUpdatedPushers.RemoveAll();
-	m_rgUpdatedChildren.RemoveAll();
-}
 
 //-----------------------------------------------------------------------------
 // Causes all entities in the list to touch triggers from their prev position
@@ -645,9 +430,18 @@ void CPhysicsPushedEntities::UpdatePusherPhysicsEndOfTick()
 void CPhysicsPushedEntities::FinishPushers()
 {
 	// We succeeded! Now that we know the final location of all entities,
-	// touch triggers + update physics objects + do other fixup.
-	// schedule this to happen all at once at the end of the tick
-	m_rgUpdatedPushers.AddVectorToTail( m_rgPusher );
+	// touch triggers + update physics objects + do other fixup
+	for ( int i = m_rgPusher.Count(); --i >= 0; )
+	{
+		PhysicsPusherInfo_t &info = m_rgPusher[i];
+
+		// Cause touch functions to be called
+		// FIXME: Need to make moved entities not touch triggers until we know we're ok
+		// FIXME: it'd be better for the engine to just have a touch method
+		info.m_pEntity->PhysicsTouchTriggers( &info.m_vecStartAbsOrigin );
+
+		info.m_pEntity->UpdatePhysicsShadowToCurrentPosition( gpGlobals->frametime );
+	}
 }
 
 
@@ -701,12 +495,13 @@ void CPhysicsPushedEntities::FinishPush( bool bIsRotPush, const RotatingPushMove
 		// FIXME: it'd be better for the engine to just have a touch method
 		info.m_pEntity->PhysicsTouchTriggers( &info.m_vecStartAbsOrigin );
 		info.m_pEntity->UpdatePhysicsShadowToCurrentPosition( gpGlobals->frametime );
+#ifndef TERROR
 		CAI_BaseNPC *pNPC = info.m_pEntity->MyNPCPointer();
 		if ( info.m_bPusherIsGround && pNPC )
 		{
 			pNPC->NotifyPushMove();
 		}
-
+#endif
 
 		// Register physics impacts...
 		if (info.m_Trace.m_pEnt)
@@ -798,7 +593,21 @@ public:
 		for ( int i = m_entityList.Count()-1; i >= 0; --i )
 		{
 			if ( m_entityList[i] == pEntity )
+			{
+				if ( m_ghostTest )
+				{
+					// It's a ghost intersecting our pushers.  see if the pushers want to ignore ghosts.
+					CBaseEntity *pusher = EntityFromEntityHandle( m_entityList[i] );
+					if ( pusher )
+					{
+						if ( pusher->PhysicsSolidMaskForEntity() & CONTENTS_IGNORE_GHOSTS )
+						{
+							return false;
+						}
+					}
+				}
 				return true;
+			}
 		}
 
 		return false;
@@ -814,6 +623,7 @@ public:
 		m_entityList.AddToTail(pEntity);
 	}
 
+	bool m_ghostTest;
 	CUtlVector<IHandleEntity *>	m_entityList;
 };
 
@@ -850,6 +660,7 @@ public:
 			return ITERATION_CONTINUE;
 
 		// Mark it as seen
+		pCheck->m_nPushEnumCount = s_nEnumCount;
 		m_pPushedEntities->AddEntity( pCheck );
 
 		return ITERATION_CONTINUE;
@@ -891,6 +702,15 @@ private:
 	{
 		trace_t tr;
 
+		CTerrorPlayer *player = ToTerrorPlayer( pTest );
+		if ( player && player->IsGhost() )
+		{
+			m_pushersOnly.m_ghostTest = true;
+		}
+		else
+		{
+			m_pushersOnly.m_ghostTest = false;
+		}
 		ICollideable *pCollision = pTest->GetCollideable();
 		enginetrace->SweepCollideable( pCollision, pTest->GetAbsOrigin(), pTest->GetAbsOrigin(), pCollision->GetCollisionAngles(), 
 			pTest->PhysicsSolidMaskForEntity(), &m_pushersOnly, &tr );
@@ -911,11 +731,14 @@ private:
 		if ( !pCheck->IsSolid() )
 			return NULL;
 
-		int nMovetype = pCheck->GetMoveType();
-		if ( !IsPushableMoveType( nMovetype ) )
+		if ( pCheck->GetMoveType() == MOVETYPE_PUSH || 
+			 pCheck->GetMoveType() == MOVETYPE_NONE || 
+			 pCheck->GetMoveType() == MOVETYPE_VPHYSICS ||
+			 pCheck->GetMoveType() == MOVETYPE_NOCLIP )
+		{
 			return NULL;
+		}
 
-		pCheck->m_nPushEnumCount = s_nEnumCount;
 		bool bCollide = false;
 		for ( int i = 0; i < m_collisionGroupCount; i++ )
 		{
@@ -981,7 +804,7 @@ void CPhysicsPushedEntities::GenerateBlockingEntityList()
 
 		Vector vecAbsMins, vecAbsMaxs;
 		pPusher->CollisionProp()->WorldSpaceAABB( &vecAbsMins, &vecAbsMaxs );
-		::partition->EnumerateElementsInBox( PARTITION_ENGINE_PUSHABLE, vecAbsMins, vecAbsMaxs, false, &blockerEnum );
+		partition->EnumerateElementsInBox( PARTITION_ENGINE_NON_STATIC_EDICTS, vecAbsMins, vecAbsMaxs, false, &blockerEnum );
 
 		//Go back throught the generated list.
 	}
@@ -1021,18 +844,19 @@ void CPhysicsPushedEntities::GenerateBlockingEntityListAddBox( const Vector &vec
 			}
 		}
 
-		::partition->EnumerateElementsInBox( PARTITION_ENGINE_PUSHABLE, vecAbsMins, vecAbsMaxs, false, &blockerEnum );
+		partition->EnumerateElementsInBox( PARTITION_ENGINE_NON_STATIC_EDICTS, vecAbsMins, vecAbsMaxs, false, &blockerEnum );
 
 		//Go back throught the generated list.
 	}
 }
 
+
 //-----------------------------------------------------------------------------
 // Purpose: Gets a list of all entities hierarchically attached to the root 
 //-----------------------------------------------------------------------------
-void CPhysicsPushedEntities::SetupAllInHierarchy( CBaseEntity *pRoot )
+void CPhysicsPushedEntities::SetupAllInHierarchy( CBaseEntity *pParent )
 {
-	if (!pRoot)
+	if (!pParent)
 		return;
 
 	VPROF("CPhysicsPushedEntities::SetupAllInHierarchy");
@@ -1042,33 +866,13 @@ void CPhysicsPushedEntities::SetupAllInHierarchy( CBaseEntity *pRoot )
 	// NOTE: The root object at this point is actually at its final position.
 	// We'll fix that up later
 	int i = m_rgPusher.AddToTail();
-	m_rgPusher[i].m_pEntity = pRoot;
-	int nRecurseIndex = 0;
-	CBaseEntity *pEntity = pRoot;
-#if ( defined(_X360) || defined(_PS3) )
-	PREFETCH_128( pRoot, CBaseEntity::GetOriginPrefetchOffset() );
-#endif
+	m_rgPusher[i].m_pEntity = pParent;
+	m_rgPusher[i].m_vecStartAbsOrigin = pParent->GetAbsOrigin();
 
-	do
+	CBaseEntity *pChild;
+	for ( pChild = pParent->FirstMoveChild(); pChild != NULL; pChild = pChild->NextMovePeer() )
 	{
-		for ( CBaseEntity *pChild = pEntity->FirstMoveChild(); pChild != NULL; pChild = pChild->NextMovePeer() )
-		{
-			i = m_rgPusher.AddToTail();
-			m_rgPusher[i].m_pEntity = pChild;
-#if ( defined(_X360) || defined(_PS3) )
-			PREFETCH_128( pChild, CBaseEntity::GetOriginPrefetchOffset() );
-			PREFETCH_128( pChild, 228 );
-#endif
-		}
-		nRecurseIndex++;
-		if ( nRecurseIndex >= m_rgPusher.Count() )
-			break;
-		pEntity = m_rgPusher[nRecurseIndex].m_pEntity;
-	} while ( true );
-
-	for ( i = 0; i < m_rgPusher.Count(); i++ )
-	{
-		m_rgPusher[i].m_vecStartAbsOrigin = m_rgPusher[i].m_pEntity->GetAbsOrigin();
+		SetupAllInHierarchy( pChild );
 	}
 }
 
@@ -1205,10 +1009,6 @@ CBaseEntity *CPhysicsPushedEntities::PerformLinearPush( CBaseEntity *pRoot, floa
 //
 //-----------------------------------------------------------------------------
 
-// create a macro that is true if we are allowed to debug traces during thinks, and compiles out to nothing otherwise.
-#define THINK_TRACE_COUNTER_COMPILE_FUNCTIONS_SERVER
-#include "engine/thinktracecounter.h"
-
 //-----------------------------------------------------------------------------
 // Purpose: Called when it's time for a physically moved objects (plats, doors, etc)
 //			to run it's game code.
@@ -1222,16 +1022,18 @@ void CBaseEntity::PhysicsDispatchThink( BASEPTR thinkFunc )
 
 	float thinkLimit = think_limit.GetFloat();
 	
-	double startTime = 0.0;
+	// The thinkLimit stuff makes a LOT of calls to Sys_FloatTime, which winds up calling into
+	// VCR mode so much that the framerate becomes unusable.
+	if ( VCRGetMode() != VCR_Disabled )
+		thinkLimit = 0;
 
-/*
-	// TODO:  Disable physics for dormant entites and test
+	float startTime = 0.0;
+
 	if ( IsDormant() )
 	{
 		Warning( "Dormant entity %s (%s) is thinking!!\n", GetClassname(), GetDebugName() );
 		Assert(0);
 	}
-*/
 
 	if ( thinkLimit )
 	{
@@ -1240,24 +1042,7 @@ void CBaseEntity::PhysicsDispatchThink( BASEPTR thinkFunc )
 	
 	if ( thinkFunc )
 	{
-#ifdef THINK_TRACE_COUNTER_COMPILED
-		static ConVarRef think_trace_limit( "think_trace_limit" );
-		const int tracelimit = abs(think_trace_limit.GetInt());
-		const bool bThinkTraceAllowed = DEBUG_THINK_TRACE_COUNTER_ALLOWED();
-		if ( bThinkTraceAllowed )
-		{
-			enginetrace->GetSetDebugTraceCounter( tracelimit, kTRACE_COUNTER_SET );
-		}
-
 		(this->*thinkFunc)();
-
-		if ( bThinkTraceAllowed )
-		{
-			enginetrace->GetSetDebugTraceCounter( 0, kTRACE_COUNTER_SET );
-		}
-#else
-		(this->*thinkFunc)();
-#endif
 	}
 
 	if ( thinkLimit )
@@ -1402,11 +1187,10 @@ int CBaseEntity::PhysicsTryMove( float flTime, trace_t *steptrace )
 		}
 
 		// run the impact function
-		Vector vecCurrentVelocity = GetAbsVelocity();
 		PhysicsImpact( trace.m_pEnt, trace );
 		// Removed by the impact function
 		if ( IsMarkedForDeletion() || IsEdictFree() )
-			break;
+			break;		
 	
 		time_left -= time_left * trace.fraction;
 		
@@ -1420,15 +1204,9 @@ int CBaseEntity::PhysicsTryMove( float flTime, trace_t *steptrace )
 		VectorCopy (trace.plane.normal, planes[numplanes]);
 		numplanes++;
 
-		// if physics impact or entity's touch function changed our velocity, then update to use that
-		if ( GetAbsVelocity() != vecCurrentVelocity )
+		// modify original_velocity so it parallels all of the clip planes
+		if ( GetMoveType() == MOVETYPE_WALK && (!(GetFlags() & FL_ONGROUND) || GetFriction()!=1) )	// relfect player velocity
 		{
-			vecAbsVelocity = GetAbsVelocity();
-			original_velocity = GetAbsVelocity();
-		}		
-		else if ( GetMoveType() == MOVETYPE_WALK && (!(GetFlags() & FL_ONGROUND) || GetFriction()!=1) )	// reflect player velocity
-		{
-			// modify original_velocity so it parallels all of the clip planes
 			for ( i = 0; i < numplanes; i++ )
 			{
 				if ( planes[i][2] > 0.7  )
@@ -1553,22 +1331,6 @@ void CBaseEntity::PhysicsPushEntity( const Vector& push, trace_t *pTrace )
 	VectorCopy( GetAbsOrigin(), prevOrigin );
 
 	::PhysicsCheckSweep( this, prevOrigin, push, pTrace );
-
-	// if the sweep check starts inside a solid surface, try once more from the last origin
-	if ( pTrace->startsolid )
-	{
-
-		CBaseCSGrenadeProjectile* pGrenadeProjectile = dynamic_cast<CBaseCSGrenadeProjectile*>( this );
-		if ( pGrenadeProjectile )
-		{
-			pGrenadeProjectile->SetCollisionGroup( COLLISION_GROUP_INTERACTIVE_DEBRIS );
-			UTIL_TraceLine( prevOrigin - push, prevOrigin + push, (CONTENTS_GRENADECLIP|CONTENTS_SOLID|CONTENTS_MOVEABLE|CONTENTS_WINDOW|CONTENTS_GRATE), this, COLLISION_GROUP_INTERACTIVE_DEBRIS, pTrace );
-		}
-		else
-		{
-			::PhysicsCheckSweep( this, prevOrigin - push, push, pTrace );
-		}
-	}
 
 	if ( pTrace->fraction )
 	{
@@ -1751,7 +1513,7 @@ void CBaseEntity::PerformPush( float movetime )
 	}
 
 	// move done is handled by physics if it has any
-	if ( VPhysicsGetObject() && sv_phys_props_block_movers.GetBool() )
+	if ( VPhysicsGetObject() )
 	{
 		// store the list of moved entities for later
 		// if you actually did an unblocked push that moved entities, and you're using physics (which may block later)
@@ -1887,10 +1649,12 @@ void CBaseEntity::PhysicsCustom()
 
 		if (trace.allsolid)
 		{	
+	#ifndef TERROR	// dont mess with my physics state - its CUSTOM, dammit
 			// entity is trapped in another solid
 			// UNDONE: does this entity needs to be removed?
 			SetAbsVelocity(vec3_origin);
 			SetLocalAngularVelocity(vec3_angle);
+	#endif	
 			return;
 		}
 	}
@@ -2207,7 +1971,7 @@ void CBaseEntity::PhysicsStepRunTimestep( float timestep )
 	{
 		if ( !( GetFlags() & FL_FLY ) )
 		{
-			if ( !( ( GetFlags() & FL_SWIM ) && ( GetWaterLevel() > WL_NotInWater ) ) )
+			if ( !( ( GetFlags() & FL_SWIM ) && ( GetWaterLevel() > 0 ) ) )
 			{
 				if ( GetAbsVelocity()[2] < ( sv_gravity.GetFloat() * -0.1 ) )
 				{
@@ -2369,7 +2133,6 @@ void Physics_RunThinkFunctions( bool simulating )
 {
 	MDLCACHE_CRITICAL_SECTION();
 	VPROF( "Physics_RunThinkFunctions");
-	SNPROF( "Physics_RunThinkFunctions");
 
 	g_bTestMoveTypeStepSimulation = sv_teststepsimulation.GetBool();
 
@@ -2408,17 +2171,15 @@ void Physics_RunThinkFunctions( bool simulating )
 		//DevMsg(1, "Count: %d\n", count );
 		for ( int i = 0; i < count; i++ )
 		{
+			if ( !list[i] )
+				continue;
 			// Always reset clock to real sv.time
 			gpGlobals->curtime = starttime;
 			Physics_SimulateEntity( list[i] );
 		}
 
-		// The pusher system queued up a bunch of physics updates.  Make them happen now.
-		g_pPushedEntities->UpdatePusherPhysicsEndOfTick();
-
 		stackfree( list );
 		UTIL_EnableRemoveImmediate();
-		physenv->CleanupDeleteList();
 	}
 
 	gpGlobals->curtime = starttime;

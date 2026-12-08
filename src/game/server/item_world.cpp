@@ -9,14 +9,20 @@
 #include "player.h"
 #include "items.h"
 #include "gamerules.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "iservervehicle.h"
 #include "physics_saverestore.h"
+#include <vphysics2_interface.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+#ifdef TERROR
+#define ITEM_PICKUP_BOX_BLOAT		1
+#else
 #define ITEM_PICKUP_BOX_BLOAT		24
+#endif
+
 
 class CWorldItem : public CBaseAnimating
 {
@@ -125,8 +131,15 @@ bool CItem::CreateItemVPhysicsObject( void )
 	{
 		nSolidFlags |= FSOLID_TRIGGER;
 	}
+	else
+	{
+		nSolidFlags |= FSOLID_PHYSICS2;
+	}
 
-	if ( VPhysicsInitNormal( SOLID_VPHYSICS, nSolidFlags, false ) == NULL )
+	// if there's no model on this then it's a weapon that will have its model set later by outside code
+	// presumably that code will also call this function again.  So don't init physics or drop to the floor
+	// at this point, defer that until later.
+	if ( GetModelIndex() != 0 && VPhysicsInitNormal( SOLID_VPHYSICS, nSolidFlags, false ) == NULL )
 	{
 		SetSolid( SOLID_BBOX );
 		AddSolidFlags( nSolidFlags );
@@ -161,10 +174,12 @@ void CItem::Spawn( void )
 	SetBlocksLOS( false );
 	AddEFlags( EFL_NO_ROTORWASH_PUSH );
 	
-	if( IsGameConsole() )
+#ifndef TERROR
+	if( IsX360() )
 	{
 		AddEffects( EF_ITEM_BLINK );
 	}
+#endif
 
 	// This will make them not collide with the player, but will collide
 	// against other items + weapons
@@ -199,19 +214,23 @@ void CItem::Spawn( void )
 			fixed.constraint.forceLimit	= lbs2kg( 10000 );
 			fixed.constraint.torqueLimit = lbs2kg( 10000 );
 
-			m_pConstraint = physenv->CreateFixedConstraint( pReferenceObject, pAttachedObject, NULL, fixed );
+			if( IPhysics2Actor * pAttachedActor = pAttachedObject->GetPhysics2Actor() )
+			{
+				// <sergiy> why not just make this thing static?
+				m_pConstraint = g_pPhys2World->CreateFixedConstraint( NULL, pAttachedActor, NULL, fixed );
+			}
+			else
+			{
+				m_pConstraint = physenv->CreateFixedConstraint( pReferenceObject, pAttachedObject, NULL, fixed );
+			}
 
 			m_pConstraint->SetGameData( (void *) this );
 		}
 	}
 #endif //CLIENT_DLL
 
+	NetworkQuantize();
 
-	Vector origin = GetAbsOrigin();
-	QAngle angles = GetAbsAngles();
-	NetworkQuantize( origin, angles );
-	SetAbsOrigin( origin );
-	SetAbsAngles( angles );
 }
 
 void CItem::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
@@ -230,12 +249,12 @@ extern int gEvilImpulse101;
 //-----------------------------------------------------------------------------
 // Activate when at rest, but don't allow pickup until then
 //-----------------------------------------------------------------------------
-void CItem::ActivateWhenAtRest( float flTime /* = 0.5f */ )
+void CItem::ActivateWhenAtRest()
 {
 	RemoveSolidFlags( FSOLID_TRIGGER );
 	m_bActivateWhenAtRest = true;
 	SetThink( &CItem::ComeToRest );
-	SetNextThink( gpGlobals->curtime + flTime );
+	SetNextThink( gpGlobals->curtime + 0.5f );
 }
 
 
@@ -246,15 +265,16 @@ void CItem::OnEntityEvent( EntityEvent_t event, void *pEventData )
 {
 	BaseClass::OnEntityEvent( event, pEventData );
 
-	if( event == ENTITY_EVENT_WATER_TOUCH && m_bActivateWhenAtRest )
+	switch( event )
 	{
-		// Check if we are stomping on someone else's think function
-		Assert( m_pfnThink == nullptr || m_pfnThink == static_cast <void (CBaseEntity::*)(void)>(&CItem::ComeToRest) );
-
-		// Delay rest for a sec, to avoid changing collision 
-		// properties inside a collision callback.
-		SetThink( &CItem::ComeToRest );
-		SetNextThink( gpGlobals->curtime + 0.1f );
+	case ENTITY_EVENT_WATER_TOUCH:
+		{
+			// Delay rest for a sec, to avoid changing collision 
+			// properties inside a collision callback.
+			SetThink( &CItem::ComeToRest );
+			SetNextThink( gpGlobals->curtime + 0.1f );
+		}
+		break;
 	}
 }
 
@@ -333,20 +353,30 @@ bool CItem::ItemCanBeTouchedByPlayer( CBasePlayer *pPlayer )
 }
 
 //-----------------------------------------------------------------------------
+void CItem::HandleTouch( CBasePlayer *pPlayer, CBaseEntity *pOther )
+{
+	m_OnPlayerTouch.FireOutput(pOther, this);
+
+	SetTouch( NULL );
+	SetThink( NULL );
+
+	// player grabbed the item. 
+	g_pGameRules->PlayerGotItem( pPlayer, this );
+	if ( g_pGameRules->ItemShouldRespawn( this ) == GR_ITEM_RESPAWN_YES )
+	{
+		Respawn(); 
+	}
+	else
+	{
+		UTIL_Remove( this );
+	}
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : pOther - 
 //-----------------------------------------------------------------------------
 void CItem::ItemTouch( CBaseEntity *pOther )
-{
-	ItemTouchInternal( pOther, false );
-}
-
-void CItem::ItemForceTouch( CBaseEntity *pOther )
-{
-	ItemTouchInternal( pOther, true );
-}
-
-void CItem::ItemTouchInternal( CBaseEntity *pOther, bool bForceTouch )
 {
 	// Vehicles can touch items + pick them up
 	if ( pOther->GetServerVehicle() )
@@ -355,6 +385,7 @@ void CItem::ItemTouchInternal( CBaseEntity *pOther, bool bForceTouch )
 		if ( !pOther )
 			return;
 	}
+
 
 	// if it's not a player, ignore
 	if ( !pOther->IsPlayer() )
@@ -365,7 +396,7 @@ void CItem::ItemTouchInternal( CBaseEntity *pOther, bool bForceTouch )
 	// Must be a valid pickup scenario (no blocking). Though this is a more expensive
 	// check than some that follow, this has to be first Obecause it's the only one
 	// that inhibits firing the output OnCacheInteraction.
-	if ( !bForceTouch && ItemCanBeTouchedByPlayer( pPlayer ) == false )
+	if ( ItemCanBeTouchedByPlayer( pPlayer ) == false )
 		return;
 
 	m_OnCacheInteraction.FireOutput(pOther, this);
@@ -383,22 +414,7 @@ void CItem::ItemTouchInternal( CBaseEntity *pOther, bool bForceTouch )
 
 	if ( MyTouch( pPlayer ) )
 	{
-		m_OnPlayerTouch.FireOutput(pOther, this);
-
-		SetTouch( NULL );
-		SetThink( NULL );
-
-		// player grabbed the item. 
-		g_pGameRules->PlayerGotItem( pPlayer, this );
-		if ( g_pGameRules->ItemShouldRespawn( this ) == GR_ITEM_RESPAWN_YES )
-		{
-			Respawn(); 
-		}
-		else
-		{
-			UTIL_Remove( this );
-
-		}
+		HandleTouch( pPlayer, pOther );
 	}
 	else if (gEvilImpulse101)
 	{
@@ -439,10 +455,15 @@ void CItem::Materialize( void )
 	{
 		// changing from invisible state to visible.
 
-		// this sound no longer exists
-		// EmitSound( "Item.Materialize" );
+#ifndef TERROR
+#ifdef HL2MP
+		EmitSound( "AlyxEmp.Charge" );
+#else
+		EmitSound( "Item.Materialize" );
 		RemoveEffects( EF_NODRAW );
 		DoMuzzleFlash();
+#endif
+#endif
 	}
 
 	SetTouch( &CItem::ItemTouch );
@@ -455,8 +476,9 @@ void CItem::Precache()
 {
 	BaseClass::Precache();
 
-	// this sound no longer exists
-	// PrecacheScriptSound( "Item.Materialize" );
+#ifndef TERROR
+	PrecacheScriptSound( "Item.Materialize" );
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -490,4 +512,113 @@ void CItem::OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t reason )
 {
 	// Restore the pickup box to the original
 	CollisionProp()->UseTriggerBounds( true, ITEM_PICKUP_BOX_BLOAT );
+}
+
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+class CScriptItem : public CItem
+{
+public:
+	DECLARE_CLASS( CScriptItem, CItem );
+	DECLARE_DATADESC();
+
+	CScriptItem();
+	virtual ~CScriptItem();
+
+	virtual void Spawn( void );
+	virtual void Precache();
+	virtual bool KeyValue( const char *szKeyName, const char *szValue );
+
+	virtual void OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason = PICKED_UP_BY_CANNON );
+
+	virtual bool CreateItemVPhysicsObject( void );
+	virtual bool MyTouch( CBasePlayer *pPlayer ) { return true; }
+	virtual void HandleTouch( CBasePlayer *pPlayer, CBaseEntity *pOther );
+
+private:
+	COutputEvent m_OnPlayerPickup;
+	MoveType_t   m_MoveTypeOverride;
+};
+
+BEGIN_DATADESC( CScriptItem )
+	DEFINE_OUTPUT( m_OnPlayerPickup, "OnPlayerPickup"),
+END_DATADESC()
+
+LINK_ENTITY_TO_CLASS( scripted_item_drop, CScriptItem );
+
+
+//-----------------------------------------------------------------------------
+CScriptItem::CScriptItem()
+{
+	m_MoveTypeOverride = MOVETYPE_VPHYSICS;
+}
+
+//-----------------------------------------------------------------------------
+CScriptItem::~CScriptItem()
+{
+}
+
+//-----------------------------------------------------------------------------
+void CScriptItem::Spawn( void )
+{ 
+	PrecacheModel( STRING( GetModelName() ) );
+	SetModel( STRING( GetModelName() ) );
+
+	BaseClass::Spawn();
+
+	if ( m_MoveTypeOverride != MOVETYPE_VPHYSICS && m_MoveTypeOverride != MOVETYPE_FLYGRAVITY )
+	{	// @TODO: set to none then to real value is hack to get around physics assert for now - need to go do the real thing!
+		SetMoveType( MOVETYPE_NONE );
+		if (m_MoveTypeOverride != MOVETYPE_NONE )
+			SetMoveType( m_MoveTypeOverride );
+	}
+}
+
+//-----------------------------------------------------------------------------
+void CScriptItem::Precache()
+{
+	BaseClass::Precache();
+
+	PrecacheModel( STRING( GetModelName() ) );
+}
+
+//-----------------------------------------------------------------------------
+bool CScriptItem::KeyValue( const char *szKeyName, const char *szValue )
+{
+	if ( FStrEq( szKeyName, "activateWhenAtRest" ) )
+	{
+		if ( atoi( szValue ) != 0 )
+		{
+			ActivateWhenAtRest();
+		}
+	}
+	if ( FStrEq( szKeyName, "movetype" ) )
+		m_MoveTypeOverride = (MoveType_t) atoi( szValue );
+
+	return BaseClass::KeyValue( szKeyName, szValue );
+}
+
+//-----------------------------------------------------------------------------
+bool CScriptItem::CreateItemVPhysicsObject( void )
+{
+	// Always want the item to use vphysics
+	AddSolidFlags( FSOLID_PHYSICS2 );
+
+	return BaseClass::CreateItemVPhysicsObject();
+}
+
+//-----------------------------------------------------------------------------
+void CScriptItem::OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason )
+{
+	m_OnPlayerPickup.FireOutput( pPhysGunUser, this );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : pOther - 
+//-----------------------------------------------------------------------------
+void CScriptItem::HandleTouch( CBasePlayer *pPlayer, CBaseEntity *pOther )
+{
+	m_OnPlayerTouch.FireOutput( pOther, this );
 }

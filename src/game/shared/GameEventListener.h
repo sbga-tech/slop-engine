@@ -14,8 +14,6 @@
 #include "igameevents.h"
 extern IGameEventManager2 *gameeventmanager;
 
-#define ITEM_TIME_DATA 1
-
 // A safer method than inheriting straight from IGameEventListener2.
 // Avoids requiring the user to remove themselves as listeners in 
 // their deconstructor, and sets the serverside variable based on
@@ -46,19 +44,6 @@ public:
 
 		gameeventmanager->AddListener( this, name, bServerSide );
 	}
-
-	void ListenForAllGameEvents()
-	{
-
-#ifdef CLIENT_DLL
-	bool bServerSide = false;
-#else
-	bool bServerSide = true;
-#endif
-
-		gameeventmanager->AddListenerGlobal( this, bServerSide );
-	}
-
 
 	void StopListeningForAllEvents()
 	{

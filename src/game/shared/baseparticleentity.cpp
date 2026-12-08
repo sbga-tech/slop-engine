@@ -9,11 +9,6 @@
 #include "cbase.h"
 #include "baseparticleentity.h"
 
-#ifdef CLIENT_DLL
-#include "tier1/keyvalues.h"
-#include "toolframework_client.h"
-#endif
-
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -34,18 +29,6 @@ CBaseParticleEntity::CBaseParticleEntity( void )
 #if defined( CLIENT_DLL )
 	m_bSimulate = true;
 	m_nToolParticleEffectId = TOOLPARTICLESYSTEMID_INVALID;
-#endif
-}
-
-CBaseParticleEntity::~CBaseParticleEntity( void )
-{
-#if defined( CLIENT_DLL )
-	if ( ToolsEnabled() && ( m_nToolParticleEffectId != TOOLPARTICLESYSTEMID_INVALID ) && clienttools->IsInRecordingMode() )
-	{
-		KeyValues *msg = new KeyValues( "OldParticleSystem_Destroy" );
-		msg->SetInt( "id", m_nToolParticleEffectId );
-		m_nToolParticleEffectId = TOOLPARTICLESYSTEMID_INVALID; 
-	}
 #endif
 }
 

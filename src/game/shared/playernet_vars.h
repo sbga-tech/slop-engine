@@ -26,6 +26,7 @@ struct fogparams_t
 	DECLARE_SIMPLE_DATADESC();
 #endif
 
+	fogparams_t();
 	bool operator !=( const fogparams_t& other ) const;
 
 	CNetworkVector( dirPrimary );
@@ -37,6 +38,9 @@ struct fogparams_t
 	CNetworkVar( float, end );
 	CNetworkVar( float, farz );
 	CNetworkVar( float, maxdensity );
+	
+	CNetworkVar( float, skyboxFogFactor );
+	CNetworkVar( float, skyboxFogFactorLerpTo );
 
 	CNetworkVar( float, startLerpTo );
 	CNetworkVar( float, endLerpTo );
@@ -45,8 +49,6 @@ struct fogparams_t
 	CNetworkVar( float, duration );
 	CNetworkVar( bool, enable );
 	CNetworkVar( bool, blend );
-
-	CNetworkVar( float, ZoomFogScale );
 
 	CNetworkVar( float, HDRColorScale );
 };
@@ -84,8 +86,6 @@ struct fogplayerparams_t
 	float					m_flNewHDRColorScale;
 	float					m_flNewFarZ;
 
-	float					m_flZoomFogScale;
-
 	fogplayerparams_t()
 	{
 		m_hCtrl.Set( NULL );
@@ -102,7 +102,6 @@ struct fogplayerparams_t
 		m_flNewMaxDensity = 1.0f;
 		m_flNewHDRColorScale = 1.0f;
 		m_flNewFarZ = 0;
-		m_flZoomFogScale = 1.0f;
 	}
 };
 
@@ -119,6 +118,8 @@ struct sky3dparams_t
 	CNetworkVar( int, scale );
 	CNetworkVector( origin );
 	CNetworkVar( int, area );
+	CNetworkVar( bool, bClip3DSkyBoxNearToWorldFar );
+	CNetworkVar( float, flClip3DSkyBoxNearToWorldFarOffset );
 
 	// 3d skybox fog data
 	CNetworkVarEmbedded( fogparams_t, fog );

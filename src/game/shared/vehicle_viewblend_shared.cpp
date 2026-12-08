@@ -213,42 +213,15 @@ void SharedVehicleViewSmoothing(CBasePlayer *pPlayer,
 								bool bEnterAnimOn, bool bExitAnimOn, 
 								const Vector &vecEyeExitEndpoint, 
 								ViewSmoothingData_t *pData, 
-								float *pFOV, bool bForceViewToAttachment /*= false*/ )
+								float *pFOV )
 {
 	int eyeAttachmentIndex = pData->pVehicle->LookupAttachment( "vehicle_driver_eyes" );
 	matrix3x4_t vehicleEyePosToWorld;
 	Vector vehicleEyeOrigin;
 	QAngle vehicleEyeAngles;
-
-	// 79061: When this gets called from CreateMove the attachment point can be invalid.
-	// Forcing it to recalculate on 360 (the only platform the bug shows) for this entity and
-	// it's hierarchy.
-#if defined ( CLIENT_DLL )
-	if ( IsX360() )
-	{
-		C_BaseAnimating* pParent = (C_BaseAnimating*)pData->pVehicle->GetMoveParent();
-		while ( pParent )
-		{
-			pParent->InvalidateBoneCache();
-			pParent = (C_BaseAnimating*)pParent->GetMoveParent();
-		}
-		pData->pVehicle->InvalidateBoneCache();
-	}
-#endif
-
 	pData->pVehicle->GetAttachment( eyeAttachmentIndex, vehicleEyeOrigin, vehicleEyeAngles );
 	AngleMatrix( vehicleEyeAngles, vehicleEyePosToWorld );
 
-	if ( bForceViewToAttachment )
-	{
-		*pAbsOrigin = vehicleEyeOrigin;
-		*pAbsAngles = vehicleEyeAngles;
-		if ( pFOV != NULL )
-		{
-			*pFOV = pData->flFOV;
-		}
-		return;
-	}
 	// Dampen the eye positional change as we drive around.
 	*pAbsAngles = pPlayer->EyeAngles();
 	if ( r_VehicleViewDampen.GetInt() && pData->bDampenEyePosition )
@@ -425,27 +398,19 @@ void SharedVehicleViewSmoothing(CBasePlayer *pPlayer,
 			
 			if ( pFOV != NULL )
 			{
-#if defined ( PORTAL2 )
-				*pFOV = Lerp( flFracFOV, flDefaultFOV, pData->flFOV );
-#else
 				if ( pData->flFOV > flDefaultFOV )
 				{
 					*pFOV = Lerp( flFracFOV, flDefaultFOV, pData->flFOV );
 				}
-#endif
 			}
 		}
 	}
 	else if ( pFOV != NULL )
 	{
-#if defined ( PORTAL2 )
-		*pFOV = pData->flFOV;
-#else
 		if ( pData->flFOV > flDefaultFOV )
 		{
 			// Not running an entry/exit anim. Just use the vehicle's FOV.
 			*pFOV = pData->flFOV;
 		}
-#endif
 	}
 }

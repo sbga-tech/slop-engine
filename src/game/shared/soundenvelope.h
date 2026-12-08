@@ -14,7 +14,7 @@
 #pragma once
 #endif
 
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 
 class CSoundPatch;
 
@@ -84,7 +84,6 @@ public:
 	virtual void		CheckLoopingSoundsForPlayer( CBasePlayer *pPlayer ) = 0;
 
 	virtual string_t	SoundGetName( CSoundPatch *pSound ) = 0;
-	virtual string_t	SoundGetScriptName( CSoundPatch *pSound ) = 0;
 	static	CSoundEnvelopeController &GetController( void );
 
 	virtual void		SoundSetCloseCaptionDuration( CSoundPatch *pSound, float flDuration ) = 0;

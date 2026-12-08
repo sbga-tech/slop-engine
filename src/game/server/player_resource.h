@@ -25,23 +25,18 @@ public:
 	virtual void ResourceThink( void );
 	virtual void UpdatePlayerData( void );
 	virtual int  UpdateTransmitState(void);
-	int GetPlayerSmoothPing( int iClientIndex );
 
 protected:
 	// Data for each player that's propagated to all clients
 	// Stored in individual arrays so they can be sent down via datatables
 	CNetworkArray( int, m_iPing, MAX_PLAYERS+1 );
-	CNetworkArray( int, m_iKills, MAX_PLAYERS+1 );
-	CNetworkArray( int, m_iAssists, MAX_PLAYERS+1 );
+	CNetworkArray( int, m_iScore, MAX_PLAYERS+1 );
+	CNetworkArray( int, m_iTankTickets, MAX_PLAYERS+1 );
 	CNetworkArray( int, m_iDeaths, MAX_PLAYERS+1 );
 	CNetworkArray( int, m_bConnected, MAX_PLAYERS+1 );
 	CNetworkArray( int, m_iTeam, MAX_PLAYERS+1 );
-	CNetworkArray( int, m_iPendingTeam, MAX_PLAYERS+1 );
 	CNetworkArray( int, m_bAlive, MAX_PLAYERS+1 );
 	CNetworkArray( int, m_iHealth, MAX_PLAYERS+1 );
- 	
-
-	CNetworkArray( int, m_iCoachingTeam, MAX_PLAYERS + 1);
 		
 	int	m_nUpdateCounter;
 };

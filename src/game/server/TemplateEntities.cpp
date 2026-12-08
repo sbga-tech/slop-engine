@@ -20,7 +20,7 @@
 #include "mapentities_shared.h"
 #include "point_template.h"
 #include "eventqueue.h"
-#include "TemplateEntities.h"
+#include "templateentities.h"
 #include "utldict.h"
 #include "entitydefs.h"
 
@@ -316,13 +316,14 @@ void Templates_ReconnectIOForGroup( CPointTemplate *pGroup )
 		// Now change targetnames for all entities that need them changed
 		for ( i = 0; i < iCount; i++ )
 		{
+			char value[MAPKEY_MAXLENGTH];
+
 			if ( GroupTemplates[i].bChangeTargetname )
 			{
-				char value2[MAPKEY_MAXLENGTH];
 				CEntityMapData *mapData = GroupTemplates[i].pMapDataParser;
-				mapData->ExtractValue( "targetname", value2 );
-				Q_strncat( value2, ENTITYIO_FIXUP_STRING, sizeof(value2), COPY_ALL_CHARACTERS );
-				mapData->SetValue( "targetname", value2 );
+				mapData->ExtractValue( "targetname", value );
+				Q_strncat( value, ENTITYIO_FIXUP_STRING, sizeof(value), COPY_ALL_CHARACTERS );
+				mapData->SetValue( "targetname", value );
 			}
 		}
 	}
@@ -370,7 +371,7 @@ char *Templates_GetEntityIOFixedMapData( int iIndex )
 		Q_strncpy( g_Templates[iIndex]->pszFixedMapData, g_Templates[iIndex]->pszMapData, g_Templates[iIndex]->iMapDataLength );
 	}
 
-	int iFixupSize = strlen(ENTITYIO_FIXUP_STRING); // strlen("&0000\0") = 5!
+	int iFixupSize = strlen(ENTITYIO_FIXUP_STRING);
 	char *sOurFixup = new char[iFixupSize+1]; // do alloc room here for the null terminator
 	Q_snprintf( sOurFixup, iFixupSize+1, "%c%.4d", ENTITYIO_FIXUP_STRING[0], g_iCurrentTemplateInstance );
 
@@ -403,7 +404,6 @@ char *Templates_GetEntityIOFixedMapData( int iIndex )
 		c++;
 	} while (*c);
 
-	delete [] sOurFixup;
 	return g_Templates[iIndex]->pszFixedMapData;
 }
 

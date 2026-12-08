@@ -7,8 +7,8 @@
 //=============================================================================//
 
 #include "cbase.h"
-#include "EnvLaser.h"
-#include "Sprite.h"
+#include "envlaser.h"
+#include "sprite.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -22,6 +22,7 @@ enum BeamSpotlightSpawnFlags_t
 	SF_BEAM_SPOTLIGHT_REVERSE_DIRECTION = 8,
 	SF_BEAM_SPOTLIGHT_X_AXIS            = 16,
 	SF_BEAM_SPOTLIGHT_Y_AXIS            = 32,
+	SF_BEAM_SPOTLIGHT_NOFOG				= 64,
 };
 
 
@@ -54,11 +55,11 @@ private:
 
 	CNetworkVar( bool, m_bSpotlightOn );
 	CNetworkVar( bool, m_bHasDynamicLight );
+	CNetworkVar( bool, m_bNoFog );
 
 	CNetworkVar( float, m_flSpotlightMaxLength );
 	CNetworkVar( float,	m_flSpotlightGoalWidth );
 	CNetworkVar( float,	m_flHDRColorScale );
-	CNetworkVar( int, m_nMinDXLevel );
 	CNetworkVar( int, m_nRotationAxis );
 	CNetworkVar( float, m_flRotationSpeed );
 
@@ -77,6 +78,7 @@ BEGIN_DATADESC( CBeamSpotlight )
 	DEFINE_FIELD( m_nHaloIndex, FIELD_MODELINDEX ),
 	DEFINE_FIELD( m_bSpotlightOn, FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_bHasDynamicLight, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_bNoFog, FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_flRotationSpeed, FIELD_FLOAT ),
 	DEFINE_FIELD( m_isRotating, FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_isReversed, FIELD_BOOLEAN ),
@@ -100,6 +102,7 @@ IMPLEMENT_SERVERCLASS_ST(CBeamSpotlight, DT_BeamSpotlight)
 	SendPropInt( SENDINFO(m_nHaloIndex),	16, SPROP_UNSIGNED ),
 	SendPropBool( SENDINFO(m_bSpotlightOn) ),
 	SendPropBool( SENDINFO(m_bHasDynamicLight) ),
+	SendPropBool( SENDINFO(m_bNoFog) ),
 	SendPropFloat( SENDINFO(m_flSpotlightMaxLength), 0, SPROP_NOSCALE ),
 	SendPropFloat( SENDINFO(m_flSpotlightGoalWidth), 0, SPROP_NOSCALE ),
 	SendPropFloat( SENDINFO(m_flHDRColorScale), 0, SPROP_NOSCALE ),
@@ -121,6 +124,7 @@ CBeamSpotlight::CBeamSpotlight()
 , m_flmaxSpeed( 100.0f )
 , m_flRotationSpeed(0.0f)
 , m_nRotationAxis(0)
+, m_bNoFog(false)
 {
 }
 
@@ -133,7 +137,7 @@ bool CBeamSpotlight::KeyValue( const char *szKeyName, const char *szValue )
 		{
 			Warning( "Map Bug:  %s has SpotLightWidth %f > %f, clamping value\n",
 					 STRING( GetEntityName()), m_flSpotlightGoalWidth.m_Value, (float)MAX_BEAM_WIDTH );
-			m_flSpotlightGoalWidth = Min( MAX_BEAM_WIDTH, m_flSpotlightGoalWidth.Get() );
+			m_flSpotlightGoalWidth = MIN( MAX_BEAM_WIDTH, m_flSpotlightGoalWidth );
 		}
 		return true;
 	}
@@ -149,8 +153,16 @@ void CBeamSpotlight::Precache( void )
 	BaseClass::Precache();
 
 	// Sprites.
-	m_nHaloIndex = PrecacheModel("sprites/light_glow03.vmt");
-	PrecacheModel( "sprites/glow_test02.vmt" );
+	if ( HasSpawnFlags( SF_BEAM_SPOTLIGHT_NOFOG ) )
+	{
+		m_nHaloIndex = PrecacheModel("sprites/light_glow03_nofog.vmt");
+		PrecacheModel( "sprites/glow_test02_nofog.vmt" );
+	}
+	else
+	{
+		m_nHaloIndex = PrecacheModel("sprites/light_glow03.vmt");
+		PrecacheModel( "sprites/glow_test02.vmt" );
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -200,6 +212,7 @@ void CBeamSpotlight::Spawn( void )
 	m_bSpotlightOn = HasSpawnFlags( SF_BEAM_SPOTLIGHT_START_LIGHT_ON );
 	m_isRotating = HasSpawnFlags( SF_BEAM_SPOTLIGHT_START_ROTATE_ON );
 	m_isReversed = HasSpawnFlags( SF_BEAM_SPOTLIGHT_REVERSE_DIRECTION );
+	m_bNoFog = HasSpawnFlags( SF_BEAM_SPOTLIGHT_NOFOG );
 
 	RecalcRotation();
 }

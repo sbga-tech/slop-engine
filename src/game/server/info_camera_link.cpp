@@ -38,7 +38,7 @@ private:
 	string_t m_strPointCamera;
 
 	friend CBaseEntity *CreateInfoCameraLink( CBaseEntity *pTarget, CPointCamera *pCamera );
-	friend void PointCameraSetupVisibility( EnginePVSContext_t *pEnginePVSContext, CBaseEntity *pPlayer, int area, unsigned char *pvs, int pvssize );
+	friend void PointCameraSetupVisibility( CBaseEntity *pPlayer, int area, unsigned char *pvs, int pvssize );
 };
 
 
@@ -143,15 +143,15 @@ CBaseEntity *CreateInfoCameraLink( CBaseEntity *pTarget, CPointCamera *pCamera )
 //-----------------------------------------------------------------------------
 // Sets up visibility 
 //-----------------------------------------------------------------------------
-void PointCameraSetupVisibility( EnginePVSContext_t *pEnginePVSContext, CBaseEntity *pPlayer, int area, unsigned char *pvs, int pvssize )
+void PointCameraSetupVisibility( CBaseEntity *pPlayer, int area, unsigned char *pvs, int pvssize )
 {
 	for ( CPointCamera *pCameraEnt = GetPointCameraList(); pCameraEnt != NULL; pCameraEnt = pCameraEnt->m_pNext )
 	{
 		pCameraEnt->SetActive( false );
 	}
 	
-	intp nNext;
-	for ( intp i = g_InfoCameraLinkList.Head(); i != g_InfoCameraLinkList.InvalidIndex(); i = nNext )
+	int nNext;
+	for ( int i = g_InfoCameraLinkList.Head(); i != g_InfoCameraLinkList.InvalidIndex(); i = nNext )
 	{
 		nNext = g_InfoCameraLinkList.Next( i );
 
@@ -169,12 +169,12 @@ void PointCameraSetupVisibility( EnginePVSContext_t *pEnginePVSContext, CBaseEnt
 		if ( !pTargetEnt->NetworkProp()->IsInPVS( pPlayer->edict(), pvs, pvssize ) )
 			continue;
 
-		if ( engine->CheckAreasConnected( pEnginePVSContext, area, pTargetEnt->NetworkProp()->AreaNum() ) )
+		if ( engine->CheckAreasConnected( area, pTargetEnt->NetworkProp()->AreaNum() ) )
 		{
 			CPointCamera *pCameraEnt = g_InfoCameraLinkList[i]->m_hCamera;
 			if ( pCameraEnt )
 			{
-				engine->AddOriginToPVS( pEnginePVSContext, pCameraEnt->GetAbsOrigin() );
+				engine->AddOriginToPVS( pCameraEnt->GetAbsOrigin() );
 				pCameraEnt->SetActive( true );
 			}
 		}

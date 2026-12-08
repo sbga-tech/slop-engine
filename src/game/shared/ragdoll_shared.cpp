@@ -9,30 +9,48 @@
 #include "bone_setup.h"
 #include "vphysics/constraints.h"
 #include "vphysics/collision_set.h"
+#include "vphysics2_interface.h"
+#include "vphysics2_interface_flags.h"
 #include "vcollide_parse.h"
 #include "vphysics_interface.h"
 #include "tier0/vprof.h"
 #include "engine/ivdebugoverlay.h"
 #include "solidsetdefaults.h"
-
+#include "phzfile.h"
+#include "vcollide2.h"
+#include "tier1/callqueue.h"
 //CLIENT
 #ifdef CLIENT_DLL 
 #include "c_entityflame.h"
 #include "c_fire_smoke.h"
 #include "c_entitydissolve.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
+#include "clientterrorplayer.h"
+#include "physics.h"
 #endif
 //SERVER
 #if !defined( CLIENT_DLL )
 #include "util.h"
-#include "EntityFlame.h"
-#include "EntityDissolve.h"
+#include "entityflame.h"
+#include "entitydissolve.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 CRagdollLowViolenceManager g_RagdollLVManager;
+
+ConVar cv_ragdoll_version(
+#ifdef CLIENT_DLL
+						  "cl_ragdoll_version", "1"
+#else
+						  "sv_ragdoll_version", "1"
+#endif
+						  );
+int GetRagdollVersion()
+{
+	return g_pPhysics2 && cv_ragdoll_version.GetInt() == 2 ? 2 : 1;
+}
 
 void CRagdollLowViolenceManager::SetLowViolence( const char *pMapName )
 {
@@ -70,46 +88,18 @@ void CRagdollLowViolenceManager::SetLowViolence( const char *pMapName )
 	}
 }
 
-
-// A simple cache to store the ragdoll's data after it has been parsed.  Avoid re-parsing on every create
-struct cache_ragdollsolid_t
-{
-	objectparams_t params;
-	int surfacePropIndex;
-	short boneIndex;
-	short collideIndex;
-};
-
-struct cache_ragdollconstraint_t
-{
-	constraint_axislimit_t axes[3];
-	matrix3x4_t constraintToAttached;
-	short parentIndex;
-	short childIndex;
-};
-
-// store the ragdoll as a single allocation header, then solids array, then constraints array linearly in memory
-struct cache_ragdoll_t
-{
-	IPhysicsCollisionSet *pCollisionSet;
-	ragdollanimatedfriction_t animfriction;
-	short solidCount;
-	short constraintCount;
-
-	const cache_ragdollsolid_t *GetSolids() { return (cache_ragdollsolid_t *)(this+1); }
-	const cache_ragdollconstraint_t *GetConstraints() { return (cache_ragdollconstraint_t *)(GetSolids()+solidCount); }
-};
-
-cache_ragdoll_t *CreateRagdollCache( vcollide_t *pOutput, cache_ragdollsolid_t *pSolids, cache_ragdollconstraint_t *pConstraints, cache_ragdoll_t *pRagdoll )
+cache_ragdoll_t *CreateRagdollCache( vcollide_t *pOutput, cache_ragdollsolid_t *pSolids, cache_ragdollconstraint_t *pConstraints, cache_ragdoll2bodypart_t *ragdoll2bodypartList, cache_ragdoll_t *pRagdoll )
 {
 	size_t memSize = sizeof(cache_ragdoll_t);
 	size_t solidSize = sizeof(cache_ragdollsolid_t) * pRagdoll->solidCount;
 	size_t constraintSize = sizeof(cache_ragdollconstraint_t) * pRagdoll->constraintCount;
+	size_t ragdoll2Size = sizeof(cache_ragdoll2bodypart_t) * pRagdoll->ragdoll2bodypartCount;
 
-	cache_ragdoll_t *pMem = (cache_ragdoll_t *)physcollision->VCollideAllocUserData( pOutput, memSize + solidSize + constraintSize );
+	cache_ragdoll_t *pMem = (cache_ragdoll_t *)physcollision->VCollideAllocUserData( pOutput, memSize + solidSize + constraintSize + ragdoll2Size);
 	V_memcpy( pMem, pRagdoll, sizeof(*pMem) );
 	V_memcpy( (void *)pMem->GetSolids(), pSolids, solidSize );
 	V_memcpy( (void *)pMem->GetConstraints(), pConstraints, constraintSize );
+	V_memcpy( (void *)pMem->GetRagdoll2Bodyparts(), ragdoll2bodypartList, ragdoll2Size);
 	return pMem;
 }
 
@@ -141,7 +131,8 @@ void RagdollSetupAnimatedFriction( IPhysicsEnvironment *pPhysEnv, ragdoll_t *rag
 	}
 }
 
-static void RagdollAddSolids( IPhysicsEnvironment *pPhysEnv, ragdoll_t &ragdoll, const ragdollparams_t &params, cache_ragdollsolid_t *pSolids, int solidCount, const cache_ragdollconstraint_t *pConstraints, int constraintCount )
+
+static void RagdollAddSolids( IPhysicsEnvironment *pPhysEnv, ragdoll_t &ragdoll, const ragdollparams_t &params, cache_ragdollsolid_t *pSolids, int solidCount, const cache_ragdollconstraint_t *pConstraints, int constraintCount, const cache_ragdoll2bodypart_t * bodyparts, cache_ragdoll_t *pCache )
 {
 	const char *pszName = params.pStudioHdr->pszName();
 	Vector position;
@@ -158,40 +149,81 @@ static void RagdollAddSolids( IPhysicsEnvironment *pPhysEnv, ragdoll_t &ragdoll,
 		ragdoll.list[pConstraints[i].childIndex].parentIndex = pConstraints[i].parentIndex;
 		MatrixGetColumn( pConstraints[i].constraintToAttached, 3, ragdoll.list[pConstraints[i].childIndex].originParentSpace );
 	}
+	
+	const Physics2VCollide_t *pCollision2 = NULL;
+	if( GetRagdollVersion() == 2 )
+	{
+		pCollision2 = modelinfo->GetPhysics2VCollide( params.modelIndex );
+	}
 
 	// now setup the solids, using parent indices
-	for ( int i = 0; i < solidCount; i++ )
-	{
-		if ( params.fixedConstraints )
+	for ( int nOldSolid = 0; nOldSolid < solidCount; nOldSolid++ )
+	{	
+		int nBodypart2 = pSolids[nOldSolid].bodypart2Index;
+		ragdoll.boneIndex[nOldSolid] = pSolids[nOldSolid].boneIndex;
+		pSolids[nOldSolid].params.pName = pszName;
+		pSolids[nOldSolid].params.pGameData = params.pGameData;
+		IPhysicsObject *pObject = NULL;
+		if( GetRagdollVersion() == 2 )
 		{
-			pSolids[i].params.mass = 1000.f;
+			int nPhysics2Flags = PHYSICS2_IS_ACTOR_RAGDOLL | PHYSICS2_IS_ACTOR_CCD;
+			IPhysics2Actor *pNewActor;
+			ragdoll.list[nOldSolid].pActor = pNewActor = g_pPhys2World->AddActor2( pCollision2->m_ppShapes[nBodypart2], xform, 1.0f, nPhysics2Flags );
+			if( pNewActor )
+			{
+				pNewActor->SetDebugName( "svRagdoll %s [%d->%d] %s", pszName, nOldSolid, nBodypart2, pCollision2->m_ppNames[nBodypart2] );
+				pNewActor->SetUserData( ( uintptr_t )params.pGameData );
+				ragdoll.list[nOldSolid].pObject = pObject = pNewActor->GetPhysicsObject();
+				pNewActor->Slowdown( 1.0f ); // just spawn the server ragdoll slowed down already
+				#ifdef SERVER_DLL
+				//pNewActor->EnableBuoyancy( false ); // experimental : server ragdolls hopefully don't need to be buoyant (?) c3m2 has a server ragdoll that can't go to sleep because it's buoyant
+				#endif
+				//pNewActor->ScaleMassTo( pSolids[mapSolid].params.mass );
+			}
 		}
-
-		ragdoll.boneIndex[i] = pSolids[i].boneIndex;
-		pSolids[i].params.pName = pszName;
-		pSolids[i].params.pGameData = params.pGameData;
-		ragdoll.list[i].pObject = pPhysEnv->CreatePolyObject( params.pCollide->solids[pSolids[i].collideIndex], pSolids[i].surfacePropIndex, vec3_origin, vec3_angle, &pSolids[i].params );
-		ragdoll.list[i].pObject->SetGameIndex( i );
-		int parentIndex = ragdoll.list[i].parentIndex;
-		MatrixCopy( params.pCurrentBones[ragdoll.boneIndex[i]], xform );
-		if ( parentIndex >= 0 )
+		else
 		{
-			Assert(parentIndex<i);
-			ragdoll.list[parentIndex].pObject->LocalToWorld( &position, ragdoll.list[i].originParentSpace );
-			MatrixSetColumn( position, 3, xform );
+			pObject = pPhysEnv->CreatePolyObject( params.pCollide->solids[pSolids[nOldSolid].collideIndex], pSolids[nOldSolid].surfacePropIndex, vec3_origin, vec3_angle, &pSolids[nOldSolid].params );
 		}
-		ragdoll.list[i].pObject->SetPositionMatrix( xform, true );
+		if( pObject )
+		{
+			pObject->SetGameIndex( nOldSolid );
+			int parentIndex = ragdoll.list[nOldSolid].parentIndex;
+			MatrixCopy( params.pCurrentBones[ragdoll.boneIndex[nOldSolid]], xform );
+			if ( parentIndex >= 0 )
+			{
+				Assert( parentIndex < nOldSolid );
+				ragdoll.list[parentIndex].pObject->LocalToWorld( &position, ragdoll.list[nOldSolid].originParentSpace );
+				MatrixSetColumn( position, 3, xform );
+			}
+			pObject->SetPositionMatrix( xform, true );
+			MatrixCopy( xform, ragdoll.list[nOldSolid].m_xform );
+			ragdoll.list[nOldSolid].m_flRadius = physcollision->CollideGetRadius( pObject->GetCollide() );
 
-		PhysSetGameFlags( ragdoll.list[i].pObject, FVPHYSICS_PART_OF_RAGDOLL );
-
+			PhysSetGameFlags( pObject, FVPHYSICS_PART_OF_RAGDOLL );
+		}
+		ragdoll.list[nOldSolid].pObject = pObject;
 	}
 	ragdoll.listCount = solidCount;
+}
+
+
+void RagdollPutToSleep( ragdoll_t &ragdoll )
+{
+	for( int i = 0; i < ragdoll.listCount; ++i )
+	{
+		if( ragdoll.list[i].pActor )
+		{
+			ragdoll.list[i].pActor->PutToSleep();
+		}
+	}
 }
 
 
 static void RagdollAddConstraints( IPhysicsEnvironment *pPhysEnv, ragdoll_t &ragdoll, const ragdollparams_t &params, const cache_ragdollconstraint_t *pConstraints, int constraintCount )
 {
 	constraint_ragdollparams_t constraint;
+	if( ragdoll.listCount )
 	for ( int i = 0; i < constraintCount; i++ )
 	{
 		constraint.Defaults();
@@ -212,15 +244,9 @@ static void RagdollAddConstraints( IPhysicsEnvironment *pPhysEnv, ragdoll_t &rag
 		// UNDONE: We could transform the constraint limit axes relative to the bone space
 		// using this data.  Do we need that feature?
 		SetIdentityMatrix( constraint.constraintToReference );
-
-		if ( params.fixedConstraints )
+		if( GetRagdollVersion() == 2 )
 		{
-			// Makes the ragdoll a statue...
-			constraint_fixedparams_t fixed;
-			fixed.Defaults();
-			fixed.InitWithCurrentObjectState( ragdoll.list[childIndex].pObject, ragdoll.list[constraint.parentIndex].pObject );
-			fixed.constraint.Defaults();
-			ragdoll.list[childIndex].pConstraint = pPhysEnv->CreateFixedConstraint( ragdoll.list[childIndex].pObject, ragdoll.list[parentIndex].pObject, ragdoll.pGroup, fixed );
+			ragdoll.list[childIndex].pConstraint2 = g_pPhys2World->CreateRagdollConstraint( ragdoll.list[childIndex].pActor, ragdoll.list[parentIndex].pActor, constraint, PHYSICS2_CONSTRAINT_RAGDOLL_DAMPING );
 		}
 		else
 		{
@@ -229,15 +255,42 @@ static void RagdollAddConstraints( IPhysicsEnvironment *pPhysEnv, ragdoll_t &rag
 	}
 }
 
-
-static cache_ragdoll_t *ParseRagdollIntoCache( CStudioHdr *pStudioHdr, vcollide_t *pCollide, int modelIndex )
+cache_ragdoll_t *ParseRagdollIntoCache( CStudioHdr *pStudioHdr, vcollide_t *pCollide, int modelIndex )
 {
 	IVPhysicsKeyParser *pParse = physcollision->VPhysicsKeyParserCreate( pCollide );
 	cache_ragdollsolid_t solidList[RAGDOLL_MAX_ELEMENTS];
 	cache_ragdollconstraint_t constraintList[RAGDOLL_MAX_ELEMENTS];
+	cache_ragdoll2bodypart_t ragdoll2bodypartList[RAGDOLL_MAX_ELEMENTS];
 	solid_t solid;
 	int constraintCount = 0;
 	int solidCount = 0;
+	int ragdoll2bodypartCount = 0;
+	int defaultSurfaceIndex = physprops->GetSurfaceIndex( "default" );
+	const int nMaxSizeOfBoneMap = 256;
+	int mapBoneToRagdoll2Bodypart[nMaxSizeOfBoneMap];
+	V_memset( mapBoneToRagdoll2Bodypart, -1, sizeof( mapBoneToRagdoll2Bodypart ) );
+	V_memset( &ragdoll2bodypartList, 0, sizeof( ragdoll2bodypartList ) );
+	const Physics2VCollide_t *pCollision2 = modelinfo->GetPhysics2VCollide( modelIndex );
+	if ( pCollision2 )
+	{
+		ragdoll2bodypartCount = pCollision2->m_nBoneCount;
+		for ( uint32 i = 0; i < pCollision2->m_nBoneCount; ++i )
+		{
+			int boneIndex = -1;
+			if ( const char *pName = pCollision2->m_ppNames[i] )
+			{
+				boneIndex = Studio_BoneIndexByName( pStudioHdr, pName );
+			}
+			ragdoll2bodypartList[i].boneIndex = boneIndex;
+			if ( boneIndex >= 0 && boneIndex < nMaxSizeOfBoneMap )
+			{
+				mapBoneToRagdoll2Bodypart[boneIndex] = i;
+			}
+			ragdoll2bodypartList[i].surfacePropIndex = defaultSurfaceIndex;	// we'll find the corresponding surfacePropIndex from solids parsed out of phy file..
+			ragdoll2bodypartList[i].mapToOldSolid = -1;
+		}
+	}
+
 	cache_ragdoll_t cache;
 	V_memset( &cache, 0, sizeof(cache) );
 	while ( !pParse->Finished() )
@@ -247,6 +300,7 @@ static cache_ragdoll_t *ParseRagdollIntoCache( CStudioHdr *pStudioHdr, vcollide_
 		{
 			pParse->ParseSolid( &solid, &g_SolidSetup );
 			cache_ragdollsolid_t *pSolid = &solidList[solidCount];
+			pSolid->bodypart2Index = 0; // should I use -1 ?
 			pSolid->boneIndex = Studio_BoneIndexByName( pStudioHdr, solid.name );
 			if ( pSolid->boneIndex >= 0 )
 			{
@@ -254,10 +308,20 @@ static cache_ragdoll_t *ParseRagdollIntoCache( CStudioHdr *pStudioHdr, vcollide_
 				pSolid->surfacePropIndex = physprops->GetSurfaceIndex( solid.surfaceprop );
 				if ( pSolid->surfacePropIndex < 0 )
 				{
-					pSolid->surfacePropIndex = physprops->GetSurfaceIndex( "default" );
+					pSolid->surfacePropIndex = defaultSurfaceIndex;
+				}
+				if(pSolid->boneIndex < nMaxSizeOfBoneMap)
+				{
+					// assign the surface prop found here to the ragdoll2 cache
+					int ragdoll2bodypart = mapBoneToRagdoll2Bodypart[pSolid->boneIndex];
+					if(ragdoll2bodypart >= 0 && ragdoll2bodypart < RAGDOLL_MAX_ELEMENTS)
+					{
+						ragdoll2bodypartList[ragdoll2bodypart].surfacePropIndex = pSolid->surfacePropIndex;
+						ragdoll2bodypartList[ragdoll2bodypart].mapToOldSolid = solidCount;
+						pSolid->bodypart2Index = ragdoll2bodypart;
+					}
 				}
 				pSolid->params = solid.params;
-				pSolid->params.enableCollisions = false;
 				solidCount++;
 			}
 			else
@@ -269,6 +333,7 @@ static cache_ragdoll_t *ParseRagdollIntoCache( CStudioHdr *pStudioHdr, vcollide_
 		{
 			constraint_ragdollparams_t constraint;
 			pParse->ParseRagdollConstraint( &constraint, NULL );
+			Assert( constraint.parentIndex < constraint.childIndex );
 			if( constraint.childIndex != constraint.parentIndex && constraint.childIndex >= 0 && constraint.parentIndex >= 0)
 			{
 				cache_ragdollconstraint_t *pOut = &constraintList[constraintCount];
@@ -299,7 +364,8 @@ static cache_ragdoll_t *ParseRagdollIntoCache( CStudioHdr *pStudioHdr, vcollide_
 	physcollision->VPhysicsKeyParserDestroy( pParse );
 	cache.solidCount = solidCount;
 	cache.constraintCount = constraintCount;
-	return CreateRagdollCache( pCollide, solidList, constraintList, &cache );
+	cache.ragdoll2bodypartCount = ragdoll2bodypartCount;
+	return CreateRagdollCache( pCollide, solidList, constraintList, ragdoll2bodypartList, &cache );
 }
 
 static void RagdollCreateObjects( IPhysicsEnvironment *pPhysEnv, ragdoll_t &ragdoll, const ragdollparams_t &params )
@@ -310,19 +376,8 @@ static void RagdollCreateObjects( IPhysicsEnvironment *pPhysEnv, ragdoll_t &ragd
 	memset( ragdoll.list, 0, sizeof(ragdoll.list) );
 	memset( &ragdoll.animfriction, 0, sizeof(ragdoll.animfriction) );
 	
-	if ( !params.pCollide )
-	{
-		Warning( "Ragdoll has no pCollide!" );
-		Assert( false );
+	if ( !params.pCollide || params.pCollide->solidCount > RAGDOLL_MAX_ELEMENTS )
 		return;
-	}
-
-	if ( params.pCollide->solidCount > RAGDOLL_MAX_ELEMENTS )
-	{
-		Warning( "Ragdoll solid count %d exceeds maximum limit of %d - Ragdoll not created", params.pCollide->solidCount, RAGDOLL_MAX_ELEMENTS );
-		Assert( false );
-		return;
-	}
 
 	cache_ragdoll_t *pCache = (cache_ragdoll_t *)params.pCollide->pUserData;
 	if ( !pCache )
@@ -330,16 +385,28 @@ static void RagdollCreateObjects( IPhysicsEnvironment *pPhysEnv, ragdoll_t &ragd
 		pCache = ParseRagdollIntoCache(params.pStudioHdr, params.pCollide, params.modelIndex);
 	}
 
-	constraint_groupparams_t group;
-	group.Defaults();
-	ragdoll.pGroup = pPhysEnv->CreateConstraintGroup( group );
- 
-	RagdollAddSolids( pPhysEnv, ragdoll, params, const_cast<cache_ragdollsolid_t *>(pCache->GetSolids()), pCache->solidCount, pCache->GetConstraints(), pCache->constraintCount );
+	if( GetRagdollVersion() == 1 )
+	{
+		constraint_groupparams_t group;
+		group.Defaults();
+		group.errorTolerance = 6.0f;
+		group.minErrorTicks = 20;
+		ragdoll.pGroup = pPhysEnv->CreateConstraintGroup( group );
+	}
+
+	RagdollAddSolids( pPhysEnv, ragdoll, params, const_cast<cache_ragdollsolid_t *>(pCache->GetSolids()), pCache->solidCount, pCache->GetConstraints(), pCache->constraintCount, pCache->GetRagdoll2Bodyparts(), pCache );
 	RagdollAddConstraints( pPhysEnv, ragdoll, params, pCache->GetConstraints(), pCache->constraintCount );
+	#ifdef SERVER_DLL
+	RagdollPutToSleep( ragdoll ); // all server ragdolls must be asleep
+	#endif
 }
 
 void RagdollSetupCollisions( ragdoll_t &ragdoll, vcollide_t *pCollide, int modelIndex )
 {
+	if( ragdoll.list[0].pActor )
+	{
+		return; // this is version 2 ragdolls, they don't have collision sets
+	}
 	Assert(pCollide);
 	if (!pCollide)
 		return;
@@ -398,34 +465,65 @@ void RagdollSetupCollisions( ragdoll_t &ragdoll, vcollide_t *pCollide, int model
 	}
 }
 
-void RagdollActivate( ragdoll_t &ragdoll, vcollide_t *pCollide, int modelIndex, bool bForceWake )
+// NOTE: Added a queue to move potentially expensive calls to the thread that runs simulation.  This can save ~2ms on the main
+// client thread on x360
+void RagdollActivate( ragdoll_t &ragdoll, vcollide_t *pCollide, int modelIndex, CCallQueue *pPreSimulationQueue, bool bForceWake )
 {
 	RagdollSetupCollisions( ragdoll, pCollide, modelIndex );
 
 	for ( int i = 0; i < ragdoll.listCount; i++ )
 	{
-
+	    if( !ragdoll.list[i].pObject) continue;
 		PhysSetGameFlags( ragdoll.list[i].pObject, FVPHYSICS_MULTIOBJECT_ENTITY );
 		// now that the relationships are set, activate the collision system
-		ragdoll.list[i].pObject->EnableCollisions( true );
 
-		if ( bForceWake == true )
+		if ( pPreSimulationQueue )
 		{
-			ragdoll.list[i].pObject->Wake();
+			pPreSimulationQueue->QueueCall( ragdoll.list[i].pObject, &IPhysicsObject::EnableCollisions, true );
+			if ( bForceWake == true )
+			{
+				pPreSimulationQueue->QueueCall( ragdoll.list[i].pObject, &IPhysicsObject::Wake );
+			}
+		}
+		else
+		{
+			ragdoll.list[i].pObject->EnableCollisions( true );
+
+			if ( bForceWake == true )
+			{
+				ragdoll.list[i].pObject->Wake();
+			}
 		}
 	}
 	if ( ragdoll.pGroup )
 	{
 		// NOTE: This also wakes the objects
-		ragdoll.pGroup->Activate();
-		// so if we didn't want that, we'll need to put them back to sleep here
-		if ( !bForceWake )
+		if ( pPreSimulationQueue )
 		{
-			for ( int i = 0; i < ragdoll.listCount; i++ )
+			pPreSimulationQueue->QueueCall( ragdoll.pGroup, &IPhysicsConstraintGroup::Activate );
+			if ( !bForceWake )
 			{
-				ragdoll.list[i].pObject->Sleep();
+				for ( int i = 0; i < ragdoll.listCount; i++ )
+				{
+					if( ragdoll.list[i].pObject )
+					{
+						pPreSimulationQueue->QueueCall( ragdoll.list[i].pObject, &IPhysicsObject::Sleep );
+					}
+				}
 			}
-
+		}
+		else
+		{
+			ragdoll.pGroup->Activate();
+			// so if we didn't want that, we'll need to put them back to sleep here
+			if ( !bForceWake )
+			{
+				for ( int i = 0; i < ragdoll.listCount; i++ )
+				{
+					if( ragdoll.list[i].pObject )
+						ragdoll.list[i].pObject->Sleep();
+				}
+			}
 		}
 	}
 }
@@ -444,7 +542,10 @@ bool RagdollCreate( ragdoll_t &ragdoll, const ragdollparams_t &params, IPhysicsE
 	float totalMass = 0;
 	for ( i = 0; i < ragdoll.listCount; i++ )
 	{
-		totalMass += ragdoll.list[i].pObject->GetMass();
+		if( ragdoll.list[i].pObject )
+		{
+			totalMass += ragdoll.list[i].pObject->GetMass();
+		}
 	}
 	totalMass = MAX(totalMass,1);
 
@@ -455,23 +556,25 @@ bool RagdollCreate( ragdoll_t &ragdoll, const ragdollparams_t &params, IPhysicsE
 	
 	// UNDONE: forcebone can be out of range when a body part breaks off - it uses the shared force bone from the original model
 	// UNDONE: Remap this?
-	if ( forceBone >= 0 && forceBone < ragdoll.listCount )
+	if ( forceBone >= 0 && forceBone < ragdoll.listCount && ragdoll.list[forceBone].pObject )
 	{
 		ragdoll.list[forceBone].pObject->ApplyForceCenter( nudgeForce );
 		//nudgeForce *= 0.5;
 		ragdoll.list[forceBone].pObject->GetPosition( &forcePosition, NULL );
 	}
+
 	if ( forcePosition != vec3_origin )
 	{
 		for ( i = 0; i < ragdoll.listCount; i++ )
 		{
-			if ( forceBone != i )
+			if ( forceBone != i && ragdoll.list[i].pObject )
 			{
 				float scale = ragdoll.list[i].pObject->GetMass() / totalMass;
 				ragdoll.list[i].pObject->ApplyForceOffset( scale * nudgeForce, forcePosition );
 			}
 		}
 	}
+
 	return true;
 }
 
@@ -488,8 +591,11 @@ void RagdollApplyAnimationAsVelocity( ragdoll_t &ragdoll, const matrix3x4_t *pPr
 		AngularImpulse localAngVelocity;
 
 		// Angular velocity is always applied in local space in vphysics
-		ragdoll.list[i].pObject->WorldToLocalVector( &localAngVelocity, angVel );
-		ragdoll.list[i].pObject->AddVelocity( &velocity, &localAngVelocity );
+		if( ragdoll.list[i].pObject )
+		{
+			ragdoll.list[i].pObject->WorldToLocalVector( &localAngVelocity, angVel );
+			ragdoll.list[i].pObject->AddVelocity( &velocity, &localAngVelocity );
+		}	
 	}
 }
 
@@ -515,9 +621,12 @@ void RagdollApplyAnimationAsVelocity( ragdoll_t &ragdoll, const matrix3x4_t *pBo
 		localVelocity = pos;
 
 		// move those bone-local coords back to world space using the ragdoll transform
-		ragdoll.list[i].pObject->LocalToWorldVector( &velocity, localVelocity );
+		if( ragdoll.list[i].pObject )
+		{
+			ragdoll.list[i].pObject->LocalToWorldVector( &velocity, localVelocity );
 
-		ragdoll.list[i].pObject->AddVelocity( &velocity, &localAngVelocity );
+			ragdoll.list[i].pObject->AddVelocity( &velocity, &localAngVelocity );
+		}
 	}
 }
 
@@ -530,8 +639,15 @@ void RagdollDestroy( ragdoll_t &ragdoll )
 	int i;
 	for ( i = 0; i < ragdoll.listCount; i++ )
 	{
-		physenv->DestroyConstraint( ragdoll.list[i].pConstraint );
-		ragdoll.list[i].pConstraint = NULL;
+		if( ragdoll.list[i].pConstraint )
+		{
+			physenv->DestroyConstraint( ragdoll.list[i].pConstraint );
+			ragdoll.list[i].pConstraint = NULL;
+		}
+		if( ragdoll.list[i].pConstraint2 )
+		{
+			g_pPhys2World->Destroy( ragdoll.list[i].pConstraint2 );
+		}
 	}
 	for ( i = 0; i < ragdoll.listCount; i++ )
 	{
@@ -539,13 +655,22 @@ void RagdollDestroy( ragdoll_t &ragdoll )
 		// purely for the purpose of testing for PVS of transition.  If they fail they get
 		// deleted before the physics objects are loaded.  The list count will be nonzero
 		// since that is saved separately.
+		if ( ragdoll.list[i].pActor )
+		{
+			g_pPhys2World->Destroy( ragdoll.list[i].pActor );
+			ragdoll.list[i].pActor = NULL;
+		}
+		else
 		if ( ragdoll.list[i].pObject )
 		{
 			physenv->DestroyObject( ragdoll.list[i].pObject );
 		}
 		ragdoll.list[i].pObject = NULL;
 	}
-	physenv->DestroyConstraintGroup( ragdoll.pGroup );
+	if( ragdoll.pGroup )
+	{
+		physenv->DestroyConstraintGroup( ragdoll.pGroup );
+	}
 	ragdoll.pGroup = NULL;
 	ragdoll.listCount = 0;
 }
@@ -585,13 +710,12 @@ bool RagdollGetBoneMatrix( const ragdoll_t &ragdoll, CBoneAccessor &pBoneToWorld
 	int boneIndex = ragdoll.boneIndex[objectIndex];
 	if ( boneIndex < 0 )
 		return false;
-
 	const ragdollelement_t &element = ragdoll.list[objectIndex];
 
 	// during restore if a model has changed since the file was saved, this could be NULL
 	if ( !element.pObject )
 		return false;
-	element.pObject->GetPositionMatrix( &pBoneToWorld.GetBoneForWrite( boneIndex ) );
+	MatrixCopy( element.m_xform, pBoneToWorld.GetBoneForWrite( boneIndex ) );
 	if ( element.parentIndex >= 0 && !ragdoll.allowStretch )
 	{
 		// overwrite the position from physics to force rigid attachment
@@ -613,19 +737,22 @@ void RagdollComputeExactBbox( const ragdoll_t &ragdoll, const Vector &origin, Ve
 	{
 		Vector mins, maxs;
 		IPhysicsObject *pObject = ragdoll.list[i].pObject;
-		Vector objectOrg;
-		QAngle objectAng;
-		pObject->GetPosition( &objectOrg, &objectAng );
-		physcollision->CollideGetAABB( &mins, &maxs, pObject->GetCollide(), objectOrg, objectAng );
-		for ( int j = 0; j < 3; j++ )
+		if( pObject )
 		{
-			if ( mins[j] < outMins[j] )
+			Vector objectOrg;
+			QAngle objectAng;
+			pObject->GetPosition( &objectOrg, &objectAng );
+			physcollision->CollideGetAABB( &mins, &maxs, pObject->GetCollide(), objectOrg, objectAng );
+			for ( int j = 0; j < 3; j++ )
 			{
-				outMins[j] = mins[j];
-			}
-			if ( maxs[j] > outMaxs[j] )
-			{
-				outMaxs[j] = maxs[j];
+				if ( mins[j] < outMins[j] )
+				{
+					outMins[j] = mins[j];
+				}
+				if ( maxs[j] > outMaxs[j] )
+				{
+					outMaxs[j] = maxs[j];
+				}
 			}
 		}
 	}
@@ -638,15 +765,18 @@ void RagdollComputeApproximateBbox( const ragdoll_t &ragdoll, const Vector &orig
 	for ( int i = 0; i < ragdoll.listCount; i++ )
 	{
 		Vector objectOrg;
-		ragdoll.list[i].pObject->GetPosition( &objectOrg, NULL );
-		float radius = physcollision->CollideGetRadius( ragdoll.list[i].pObject->GetCollide() );
-		for ( int k = 0; k < 3; k++ )
+		if( ragdoll.list[i].pObject )
 		{
-			float ext = objectOrg[k] + radius;
-			maxs[k] = fpmax( maxs[k], ext );
-			ext = objectOrg[k] - radius;
-			mins[k] = fpmin( mins[k], ext );
-		}
+			ragdoll.list[i].GetPosition( objectOrg );
+			float radius = ragdoll.list[i].m_flRadius;
+			for ( int k = 0; k < 3; k++ )
+			{
+				float ext = objectOrg[k] + radius;
+				maxs[k] = fpmax( maxs[k], ext );
+				ext = objectOrg[k] - radius;
+				mins[k] = fpmin( mins[k], ext );
+			}
+		}	
 	}
 	outMins = mins;
 	outMaxs = maxs;
@@ -675,6 +805,8 @@ void RagdollSolveSeparation( ragdoll_t &ragdoll, CBaseEntity *pEntity )
 		if ( element.pConstraint && element.parentIndex >= 0 )
 		{
 			Vector start, target;
+			if( !element.pObject || !ragdoll.list[element.parentIndex].pObject )
+				continue; // ignore this body part
 			element.pObject->GetPosition( &start, NULL );
 			ragdoll.list[element.parentIndex].pObject->LocalToWorld( &target, element.originParentSpace );
 			if ( needsFix[element.parentIndex] )
@@ -687,7 +819,7 @@ void RagdollSolveSeparation( ragdoll_t &ragdoll, CBaseEntity *pEntity )
 			if ( dir.LengthSqr() > 1.0f )
 			{
 				// this fixes a bug in ep2 with antlion grubs, but causes problems in TF2 - revisit, but disable for TF now
-#if !defined(TF_CLIENT_DLL)
+#if !defined(TF_CLIENT_DLL) && !defined(TERROR)
 				// heuristic: guess that anything separated and small mass ratio is in some state that's 
 				// keeping the solver from fixing it
 				float mass = element.pObject->GetMass();
@@ -723,10 +855,10 @@ void RagdollSolveSeparation( ragdoll_t &ragdoll, CBaseEntity *pEntity )
 	{
 		for ( int i = 0; i < ragdoll.listCount; i++ )
 		{
-			if ( !needsFix[i] )
+			const ragdollelement_t &element = ragdoll.list[i];
+			if ( !needsFix[i] || !ragdoll.list[element.parentIndex].pObject || !element.pObject)
 				continue;
 
-			const ragdollelement_t &element = ragdoll.list[i];
 			Vector target, velocity;
 			ragdoll.list[element.parentIndex].pObject->LocalToWorld( &target, element.originParentSpace );
 			ragdoll.list[element.parentIndex].pObject->GetVelocityAtPoint( target, &velocity );
@@ -744,17 +876,16 @@ void RagdollSolveSeparation( ragdoll_t &ragdoll, CBaseEntity *pEntity )
 	}
 }
 
+#ifndef TERROR
 //-----------------------------------------------------------------------------
 // LRU
 //-----------------------------------------------------------------------------
-#ifdef _XBOX
-// xbox defaults to 4 ragdolls max
-ConVar g_ragdoll_maxcount("g_ragdoll_maxcount", "4", FCVAR_REPLICATED );
-#else
-ConVar g_ragdoll_maxcount("g_ragdoll_maxcount", "8", FCVAR_REPLICATED );
-#endif
+ConVar g_ragdoll_maxcount("g_ragdoll_maxcount", "5", FCVAR_REPLICATED );
 ConVar g_debug_ragdoll_removal("g_debug_ragdoll_removal", "0", FCVAR_REPLICATED |FCVAR_CHEAT );
-
+// TERROR:
+#ifdef CLIENT_DLL
+extern ConVar cl_ragdoll_limit;
+#endif
 CRagdollLRURetirement s_RagdollLRU( "CRagdollLRURetirement" );
 
 void CRagdollLRURetirement::LevelInitPreEntity( void )
@@ -879,12 +1010,12 @@ void CRagdollLRURetirement::Update( float frametime ) // EPISODIC VERSION
 			if ( m_LRU.Count() > iMaxRagdollCount )
 			{
 				//Found one, we're done.
-				if ( ShouldRemoveThisRagdoll( pRagdoll ) == true )
+				if ( ShouldRemoveThisRagdoll( m_LRU[i] ) == true )
 				{
 #ifdef CLIENT_DLL
-					pRagdoll->SUB_Remove();
+					m_LRU[ i ]->SUB_Remove();
 #else
-					pRagdoll->SUB_StartFadeOut( 0 );
+					m_LRU[ i ]->SUB_StartFadeOut( 0 );
 #endif
 
 					m_LRU.Remove(i);
@@ -909,7 +1040,7 @@ void CRagdollLRURetirement::Update( float frametime ) // EPISODIC VERSION
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD( 0 );
 	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
 #else
-	CBasePlayer  *pPlayer = g_pGameRules->IsMultiplayer() ? NULL : UTIL_GetLocalPlayer();
+	CBasePlayer  *pPlayer = UTIL_GetLocalPlayer();
 #endif
 
 	if (pPlayer && m_LRU.Count() > iMaxRagdollCount) // find the furthest one algorithm
@@ -944,11 +1075,10 @@ void CRagdollLRURetirement::Update( float frametime ) // EPISODIC VERSION
 			}
 		}
 
-		CBaseAnimating *pRemoveRagdoll = m_LRU[ furthestOne ].Get();
 #ifdef CLIENT_DLL
-		pRemoveRagdoll->SUB_Remove();
+		m_LRU[ furthestOne ]->SUB_Remove();
 #else
-		pRemoveRagdoll->SUB_StartFadeOut( 0 );
+		m_LRU[ furthestOne ]->SUB_StartFadeOut( 0 );
 #endif
 
 	}
@@ -969,9 +1099,9 @@ void CRagdollLRURetirement::Update( float frametime ) // EPISODIC VERSION
 				continue;
 
 	#ifdef CLIENT_DLL
-			pRagdoll->SUB_Remove();
+			m_LRU[ i ]->SUB_Remove();
 	#else
-			pRagdoll->SUB_StartFadeOut( 0 );
+			m_LRU[ i ]->SUB_StartFadeOut( 0 );
 	#endif
 			m_LRU.Remove(i);
 		}
@@ -988,9 +1118,17 @@ void CRagdollLRURetirement::Update( float frametime ) // Non-episodic version
 
 	int iMaxRagdollCount = m_iMaxRagdolls;
 
+
 	if ( iMaxRagdollCount == -1 )
 	{
+		// TERROR:
+#ifdef CLIENT_DLL
+		iMaxRagdollCount = min( cl_ragdoll_limit.GetInt(), g_ragdoll_maxcount.GetInt() );
+		if ( iMaxRagdollCount < 0 )
+			return;
+#else
 		iMaxRagdollCount = g_ragdoll_maxcount.GetInt();
+#endif
 	}
 
 	// fade them all for the low violence version
@@ -1000,31 +1138,6 @@ void CRagdollLRURetirement::Update( float frametime ) // Non-episodic version
 	}
 	m_iRagdollCount = 0;
 	m_iSimulatedRagdollCount = 0;
-
-	// remove ragdolls with a forced retire time
-	for ( i = m_LRU.Head(); i < m_LRU.InvalidIndex(); i = next )
-	{
-		next = m_LRU.Next(i);
-
-		CBaseAnimating *pRagdoll = m_LRU[i].Get();
-
-		//Just ignore it until we're done burning/dissolving.
-		if ( pRagdoll && pRagdoll->GetEffectEntity() )
-			continue;
-
-		// ignore if it's not time to force retire this ragdoll
-		if ( m_LRU[i].GetForcedRetireTime() == 0.0f || gpGlobals->curtime < m_LRU[i].GetForcedRetireTime() )
-			continue;
-
-		//Msg(" Removing ragdoll %s due to forced retire time of %f (now = %f)\n", pRagdoll->GetModelName(), m_LRU[i].GetForcedRetireTime(), gpGlobals->curtime );
-
-#ifdef CLIENT_DLL
-		pRagdoll->SUB_Remove();
-#else
-		pRagdoll->SUB_StartFadeOut( 0 );
-#endif
-		m_LRU.Remove(i);
-	}
 
 	for ( i = m_LRU.Head(); i < m_LRU.InvalidIndex(); i = next )
 	{
@@ -1041,12 +1154,12 @@ void CRagdollLRURetirement::Update( float frametime ) // Non-episodic version
 			if ( m_LRU.Count() > iMaxRagdollCount )
 			{
 				//Found one, we're done.
-				if ( ShouldRemoveThisRagdoll( pRagdoll ) == true )
+				if ( ShouldRemoveThisRagdoll( m_LRU[i] ) == true )
 				{
 #ifdef CLIENT_DLL
-					pRagdoll->SUB_Remove();
+					m_LRU[ i ]->SUB_Remove();
 #else
-					pRagdoll->SUB_StartFadeOut( 0 );
+					m_LRU[ i ]->SUB_StartFadeOut( 0 );
 #endif
 
 					m_LRU.Remove(i);
@@ -1080,9 +1193,9 @@ void CRagdollLRURetirement::Update( float frametime ) // Non-episodic version
 			continue;
 
 #ifdef CLIENT_DLL
-		pRagdoll->SUB_Remove();
+		m_LRU[ i ]->SUB_Remove();
 #else
-		pRagdoll->SUB_StartFadeOut( 0 );
+		m_LRU[ i ]->SUB_StartFadeOut( 0 );
 #endif
 		m_LRU.Remove(i);
 	}
@@ -1101,11 +1214,11 @@ ConVar g_ragdoll_important_maxcount( "g_ragdoll_important_maxcount", "2", FCVAR_
 //-----------------------------------------------------------------------------
 // Move it to the top of the LRU
 //-----------------------------------------------------------------------------
-void CRagdollLRURetirement::MoveToTopOfLRU( CBaseAnimating *pRagdoll, bool bImportant, float flForcedRetireTime )
+void CRagdollLRURetirement::MoveToTopOfLRU( CBaseAnimating *pRagdoll, bool bImportant )
 {
 	if ( bImportant )
 	{
-		m_LRUImportantRagdolls.AddToTail( CRagdollEntry( pRagdoll, flForcedRetireTime ) );
+		m_LRUImportantRagdolls.AddToTail( pRagdoll );
 
 		if ( m_LRUImportantRagdolls.Count() > g_ragdoll_important_maxcount.GetInt() )
 		{
@@ -1135,9 +1248,10 @@ void CRagdollLRURetirement::MoveToTopOfLRU( CBaseAnimating *pRagdoll, bool bImpo
 		}
 	}
 
-	m_LRU.AddToTail( CRagdollEntry( pRagdoll, flForcedRetireTime ) );
+	m_LRU.AddToTail( pRagdoll );
 }
 
+#endif // !TERROR
 
 //EFFECT/ENTITY TRANSFERS
 
@@ -1224,7 +1338,7 @@ C_EntityFlame *FireEffect( C_BaseAnimating *pTarget, C_BaseEntity *pServerFire, 
 #endif
 
 		//Play a sound
-		CBroadcastRecipientFilter filter;
+		CPASAttenuationFilter filter( pTarget );
 		pTarget->EmitSound( filter, pTarget->GetSoundSourceIndex(), "General.BurningFlesh" );
 
 		pFire->SetNextClientThink( gpGlobals->curtime + 7.0f );
@@ -1235,12 +1349,28 @@ C_EntityFlame *FireEffect( C_BaseAnimating *pTarget, C_BaseEntity *pServerFire, 
 
 void C_BaseAnimating::IgniteRagdoll( C_BaseAnimating *pSource )
 {
+	C_ClientRagdoll *pRagdoll = dynamic_cast< C_ClientRagdoll * > ( this );
+	if ( pRagdoll )
+	{
+		pRagdoll->m_burnPercent = 0.0f;
+		pRagdoll->m_bbqPercent = 0.0f;
+		pRagdoll->m_itPercent = 0.0f;
+		pRagdoll->m_camoflagePercent = 0.0f;
+		pRagdoll->m_bloodyHandsPercent = 0.0f;
+
+		C_TerrorPlayer *player = ToTerrorPlayer( pSource );
+		if ( player )
+		{
+			pRagdoll->m_itPercent = player->GetITPercent();
+			pRagdoll->m_bloodyHandsPercent = player->GetBloodyHandsPercent();
+		}
+	}
+
 	C_BaseEntity *pChild = pSource->GetEffectEntity();
 	
 	if ( pChild )
 	{
 		C_EntityFlame *pFireChild = dynamic_cast<C_EntityFlame *>( pChild );
-		C_ClientRagdoll *pRagdoll = dynamic_cast< C_ClientRagdoll * > ( this );
 
 		if ( pFireChild )
 		{

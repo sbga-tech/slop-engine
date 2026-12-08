@@ -8,14 +8,11 @@
 #include "nav.h"
 #include "functorutils.h"
 
-#include "NextBot.h"
-#include "NextBotVisionInterface.h"
-#include "NextBotBodyInterface.h"
-#include "NextBotUtil.h"
-
-#ifdef TERROR
+#include "nextbot.h"
+#include "nextbotvisioninterface.h"
+#include "nextbotbodyinterface.h"
+#include "nextbotutil.h"
 #include "querycache.h"
-#endif
 
 #include "tier0/vprof.h"
 
@@ -23,15 +20,7 @@
 #include "tier0/memdbgon.h"
 
 
-ConVar nb_blind( "nb_blind", "0", FCVAR_CHEAT, "Disable vision" );
-ConVar nb_debug_known_entities( "nb_debug_known_entities", "0", FCVAR_CHEAT, "Show the 'known entities' for the bot that is the current spectator target" );
-
-
-//------------------------------------------------------------------------------------------
-IVision::IVision( INextBot *bot ) : INextBotComponent( bot ) 
-{ 
-	Reset();
-}
+ConVar NextBotBlind( "nb_blind", "0", FCVAR_CHEAT, "Disable vision" );
 
 
 //------------------------------------------------------------------------------------------
@@ -41,9 +30,11 @@ IVision::IVision( INextBot *bot ) : INextBotComponent( bot )
 void IVision::Reset( void )
 {
 	INextBotComponent::Reset();
+	m_body = GetBot()->GetBodyInterface();
 
-	m_knownEntityVector.RemoveAll();
-	m_lastVisionUpdateTimestamp = 0.0f;
+	m_recognizedSet.RemoveAll();
+	m_threat = NULL;
+	m_lastUpdateTimestamp = 0.0f;
 
 	m_FOV = GetDefaultFieldOfView();
 	m_cosHalfFOV = cos( 0.5f * m_FOV * M_PI / 180.0f );
@@ -56,53 +47,15 @@ void IVision::Reset( void )
 
 
 //------------------------------------------------------------------------------------------
-/**
- * Ask the current behavior to select the most dangerous threat from
- * our set of currently known entities
- * TODO: Find a semantically better place for this to live.
- */
-const CKnownEntity *IVision::GetPrimaryKnownThreat( bool onlyVisibleThreats ) const
+CBaseEntity *IVision::GetPrimaryRecognizedThreat( void ) const
 {
-	if ( m_knownEntityVector.Count() == 0 )
-		return NULL;
-
-	const CKnownEntity *threat = NULL;
-	int i;
-
-	// find the first valid entity
-	for( i=0; i<m_knownEntityVector.Count(); ++i )
+	// check in case status changes between updates
+	if ( m_threat.Get() && !IsIgnored( m_threat ) )
 	{
-		const CKnownEntity &firstThreat = m_knownEntityVector[i];
-
-		// check in case status changes between updates
-		if ( IsAwareOf( firstThreat ) && !firstThreat.IsObsolete() && !IsIgnored( firstThreat.GetEntity() ) && GetBot()->IsEnemy( firstThreat.GetEntity() ) )
-		{
-			if ( !onlyVisibleThreats || firstThreat.IsVisible() )
-			{
-				threat = &firstThreat;
-				break;
-			}
-		}
-	}
-
-	if ( threat == NULL )
-		return NULL;
-
-	for( ++i; i<m_knownEntityVector.Count(); ++i )
-	{
-		const CKnownEntity &newThreat = m_knownEntityVector[i];
-
-		// check in case status changes between updates
-		if ( IsAwareOf( newThreat ) && !newThreat.IsObsolete() && !IsIgnored( newThreat.GetEntity() ) && GetBot()->IsEnemy( newThreat.GetEntity() ) )
-		{
-			if ( !onlyVisibleThreats || newThreat.IsVisible() )
-			{
-				threat = GetBot()->GetIntentionInterface()->SelectMoreDangerousThreat( GetBot(), GetBot()->GetEntity(), threat, &newThreat );
-			}
-		}
+		return m_threat;
 	}
 	
-	return threat;
+	return NULL;
 }
 
 
@@ -110,27 +63,25 @@ const CKnownEntity *IVision::GetPrimaryKnownThreat( bool onlyVisibleThreats ) co
 /**
  * Return the closest recognized entity
  */
-const CKnownEntity *IVision::GetClosestKnown( int team ) const
+CBaseEntity *IVision::GetClosestRecognized( int team ) const
 {
 	const Vector &myPos = GetBot()->GetPosition();
 	
-	const CKnownEntity *close = NULL;
+	CBaseEntity *close = NULL;
 	float closeRange = 999999999.9f;
 	
-	for( int i=0; i < m_knownEntityVector.Count(); ++i )
+	for( int i=0; i < m_recognizedSet.Count(); ++i )
 	{
-		const CKnownEntity &known = m_knownEntityVector[i];
-
-		if ( !known.IsObsolete() && IsAwareOf( known ) )
+		if ( m_recognizedSet[ i ].m_who.Get() != NULL )
 		{
-			if ( team == TEAM_ANY || known.GetEntity()->GetTeamNumber() == team )
+			if ( team == TEAM_ANY || m_recognizedSet[ i ].m_who->GetTeamNumber() == team )
 			{
-				Vector to = known.GetLastKnownPosition() - myPos;
+				Vector to = m_recognizedSet[ i ].m_who->GetAbsOrigin() - myPos;
 				float rangeSq = to.LengthSqr();
 				
 				if ( rangeSq < closeRange )
 				{
-					close = &known;
+					close = m_recognizedSet[ i ].m_who;
 					closeRange = rangeSq;
 				}
 			}
@@ -145,27 +96,25 @@ const CKnownEntity *IVision::GetClosestKnown( int team ) const
 /**
  * Return the closest recognized entity that passes the given filter
  */
-const CKnownEntity *IVision::GetClosestKnown( const INextBotEntityFilter &filter ) const
+CBaseEntity *IVision::GetClosestRecognized( const INextBotEntityFilter &filter ) const
 {
 	const Vector &myPos = GetBot()->GetPosition();
 
-	const CKnownEntity *close = NULL;
+	CBaseEntity *close = NULL;
 	float closeRange = 999999999.9f;
 
-	for( int i=0; i < m_knownEntityVector.Count(); ++i )
+	for( int i=0; i < m_recognizedSet.Count(); ++i )
 	{
-		const CKnownEntity &known = m_knownEntityVector[i];
-
-		if ( !known.IsObsolete() && IsAwareOf( known ) )
+		if ( m_recognizedSet[ i ].m_who.Get() != NULL )
 		{
-			if ( filter.IsAllowed( known.GetEntity() ) )
+			if ( filter.IsAllowed( m_recognizedSet[ i ].m_who) )
 			{
-				Vector to = known.GetLastKnownPosition() - myPos;
+				Vector to = m_recognizedSet[ i ].m_who->GetAbsOrigin() - myPos;
 				float rangeSq = to.LengthSqr();
 
 				if ( rangeSq < closeRange )
 				{
-					close = &known;
+					close = m_recognizedSet[ i ].m_who;
 					closeRange = rangeSq;
 				}
 			}
@@ -178,68 +127,23 @@ const CKnownEntity *IVision::GetClosestKnown( const INextBotEntityFilter &filter
 
 //------------------------------------------------------------------------------------------
 /**
- * Given an entity, return our known version of it (or NULL if we don't know of it)
+ * Return the number of actors on the given team visible to us closer than rangeLimit
  */
-const CKnownEntity *IVision::GetKnown( const CBaseEntity *entity ) const
-{
-	if ( entity == NULL )
-		return NULL;
-
-	for( int i=0; i < m_knownEntityVector.Count(); ++i )
-	{
-		const CKnownEntity &known = m_knownEntityVector[i];
-
-		if ( known.GetEntity() && known.GetEntity()->entindex() == entity->entindex() )
-		{
-			return &known;
-		}
-	}
-
-	return NULL;
-}
-
-
-//------------------------------------------------------------------------------------------
-/**
- * Introduce a known entity into the system. Its position is assumed to be known
- * and will be updated, and it is assumed to not yet have been seen by us, allowing for learning
- * of known entities by being told about them, hearing them, etc.
- */
-void IVision::AddKnownEntity( CBaseEntity *entity )
-{
-	CKnownEntity known( entity );
-
-	// only add it if we don't already know of it
-	if ( m_knownEntityVector.Find( known ) == m_knownEntityVector.InvalidIndex() )
-	{
-		m_knownEntityVector.AddToTail( known );
-	}
-}
-
-
-
-//------------------------------------------------------------------------------------------
-/**
- * Return the number of entity on the given team known to us closer than rangeLimit
- */
-int IVision::GetKnownCount( int team, bool onlyVisible, float rangeLimit ) const
+int IVision::GetRecognizedCount( int team, float rangeLimit ) const
 {
 	int count = 0;
 
-	FOR_EACH_VEC( m_knownEntityVector, it )
+	FOR_EACH_VEC( m_recognizedSet, it )
 	{
-		const CKnownEntity &known = m_knownEntityVector[ it ];
+		const RecognizeInfo *info = &m_recognizedSet[ it ];
 
-		if ( !known.IsObsolete() && IsAwareOf( known ) )
+		if ( info->m_who != NULL )
 		{
-			if ( team == TEAM_ANY || known.GetEntity()->GetTeamNumber() == team )
+			if ( team == TEAM_ANY || info->m_who->GetTeamNumber() == team )
 			{
-				if ( !onlyVisible || known.IsVisible() )
+				if ( rangeLimit < 0.0f || GetBot()->IsRangeLessThan( info->m_who, rangeLimit ) )
 				{
-					if ( rangeLimit < 0.0f || GetBot()->IsRangeLessThan( known.GetLastKnownPosition(), rangeLimit ) )
-					{
-						++count;
-					}
+					++count;
 				}
 			}
 		}
@@ -250,37 +154,76 @@ int IVision::GetKnownCount( int team, bool onlyVisible, float rangeLimit ) const
 
 
 //------------------------------------------------------------------------------------------
-class PopulateVisibleVector
+class ConsiderRecognizedSet
 {
 public:
-	PopulateVisibleVector( CUtlVector< CBaseEntity * > *potentiallyVisible )
+	ConsiderRecognizedSet( INextBot *bot, float lastTime )
 	{
-		m_potentiallyVisible = potentiallyVisible;
+		m_bot = bot;
+		m_lastTime = lastTime;
+		m_threat = NULL;
 	}
-
-	bool operator() ( CBaseEntity *actor )
+	
+	bool operator() ( CBaseEntity *who, const Vector &where, float when )
 	{
-		m_potentiallyVisible->AddToTail( actor );
+		// track the gravest threat
+		CBaseCombatCharacter *newThreat = who->MyCombatCharacterPointer();
+		if ( newThreat )
+		{
+			if ( newThreat->IsAlive() && m_bot->IsEnemy( newThreat ) )
+			{
+				if ( m_threat == NULL )
+				{
+					m_threat = newThreat;
+				}
+				else
+				{
+					m_threat = m_bot->GetIntentionInterface()->SelectMoreDangerousThreat( m_bot, m_bot->GetEntity(), m_threat, newThreat );
+				}
+			}
+		}
+				
+		// emit new recognize events
+		if ( when > m_lastTime )
+		{
+			if ( m_bot->IsDebugging( NEXTBOT_VISION ) )
+			{
+				ConColorMsg( Color( 0, 255, 0, 255 ), "%3.2f: %s caught sight of %s(#%d)\n", 
+								gpGlobals->curtime,
+								m_bot->GetDebugIdentifier(),
+								who->GetClassname(),
+								who->entindex() );
+
+				IBody *body = m_bot->GetBodyInterface();
+				if ( body )
+				{
+					NDebugOverlay::Line( body->GetEyePosition(), who->WorldSpaceCenter(), 255, 255, 0, false, 0.2f );
+				}
+			}
+
+			m_bot->OnSight( who );
+		}
+		else if ( m_bot->IsDebugging( NEXTBOT_VISION ) )
+		{
+			IBody *body = m_bot->GetBodyInterface();
+			if ( body )
+			{
+				NDebugOverlay::Line( body->GetEyePosition(), who->WorldSpaceCenter(), 255, 0, 0, false, 0.2f );
+			}
+		}
+		
 		return true;
 	}
-
-	CUtlVector< CBaseEntity * > *m_potentiallyVisible;
+	
+	CBaseCombatCharacter *GetThreat( void ) const
+	{
+		return m_threat;
+	}
+	
+	INextBot *m_bot;
+	float m_lastTime;
+	CBaseCombatCharacter *m_threat;
 };
-
-
-//------------------------------------------------------------------------------------------
-/**
- * Populate "potentiallyVisible" with the set of all entities we could potentially see. 
- * Entities in this set will be tested for visibility/recognition in IVision::Update()
- */
-void IVision::CollectPotentiallyVisibleEntities( CUtlVector< CBaseEntity * > *potentiallyVisible )
-{
-	potentiallyVisible->RemoveAll();
-
-	// by default, only consider players and other bots as potentially visible
-	PopulateVisibleVector populate( potentiallyVisible );
-	ForEachActor( populate );
-}
 
 
 //------------------------------------------------------------------------------------------
@@ -292,15 +235,15 @@ public:
 		m_vision = vision;
 	}
 	
-	bool operator() ( CBaseEntity *entity )
+	bool operator() ( CBaseCombatCharacter *actor )
 	{
-		if ( entity &&
-			 !m_vision->IsIgnored( entity ) &&
-			 entity->IsAlive() &&
-			 entity != m_vision->GetBot()->GetEntity() &&
-			 m_vision->IsAbleToSee( entity, IVision::USE_FOV ) )
+		if ( !m_vision->IsIgnored( actor ) &&
+			 actor->IsAlive() &&
+			 !actor->IsGhost() &&
+			 actor != m_vision->GetBot()->GetEntity() &&
+			 m_vision->IsAbleToSee( actor, IVision::USE_FOV ) )
 		{
-			m_recognized.AddToTail( entity );	
+			m_recognized.AddToTail( actor );	
 		}
 			
 		return true;
@@ -319,158 +262,87 @@ public:
 	}
 	
 	IVision *m_vision;
-	CUtlVector< CBaseEntity * > m_recognized;
+	CUtlVector< CBaseCombatCharacter * > m_recognized;
 };
 
 
 //------------------------------------------------------------------------------------------
-void IVision::UpdateKnownEntities( void )
+void IVision::UpdateRecognizedSet( void )
 {
-	VPROF_BUDGET( "IVision::UpdateKnownEntities", "NextBot" );
+	VPROF_BUDGET( "IVision::UpdateRecognizedSet", "NextBot" );
 
-	// construct set of potentially visible objects
-	CUtlVector< CBaseEntity * > potentiallyVisible;
-	CollectPotentiallyVisibleEntities( &potentiallyVisible );
-
-	// collect set of visible and recognized entities at this moment
+	// collect set of visible actors at this moment
 	CollectVisible visibleNow( this );
-	FOR_EACH_VEC( potentiallyVisible, pit )
-	{
-		VPROF_BUDGET( "IVision::UpdateKnownEntities( collect visible )", "NextBot" );
-
-		if ( visibleNow( potentiallyVisible[ pit ] ) == false )
-			break;
-	}
+	ForEachActor( visibleNow );
 	
-	// update known set with new data
-	{	VPROF_BUDGET( "IVision::UpdateKnownEntities( update status )", "NextBot" );
-
+	// update recognized set with new data
+	{	
 		int i;
-		for( i=0; i < m_knownEntityVector.Count(); ++i )
+		for( i=0; i < m_recognizedSet.Count(); ++i )
 		{
-			CKnownEntity &known = m_knownEntityVector[i];
-
-			// clear out obsolete knowledge
-			if ( known.GetEntity() == NULL || known.IsObsolete() )
+			// clear out invalid handles
+			if ( m_recognizedSet[i].m_who.Get() == NULL )
 			{
-				m_knownEntityVector.Remove( i );
+				m_recognizedSet.Remove( i );
 				--i;
 				continue;
 			}
 			
-			if ( visibleNow.Contains( known.GetEntity() ) )
+			if ( visibleNow.Contains( m_recognizedSet[i].m_who.Get() ) )
 			{
-				// this visible entity was already known (but perhaps not visible until now)
-				known.UpdatePosition();
-				known.UpdateVisibilityStatus( true );
-
-				// has our reaction time just elapsed?
-				if ( gpGlobals->curtime - known.GetTimeWhenBecameVisible() >= GetMinRecognizeTime() &&
-					 m_lastVisionUpdateTimestamp - known.GetTimeWhenBecameVisible() < GetMinRecognizeTime() )
-				{
-					if ( GetBot()->IsDebugging( NEXTBOT_VISION ) )
-					{
-						ConColorMsg( Color( 0, 255, 0, 255 ), "%3.2f: %s caught sight of %s(#%d)\n", 
-										gpGlobals->curtime,
-										GetBot()->GetDebugIdentifier(),
-										known.GetEntity()->GetClassname(),
-										known.GetEntity()->entindex() );
-
-						NDebugOverlay::Line( GetBot()->GetBodyInterface()->GetEyePosition(), known.GetLastKnownPosition(), 255, 255, 0, false, 0.2f );
-					}
-
-					GetBot()->OnSight( known.GetEntity() );
-				}
-		
+				// already recognized - update position
+				m_recognizedSet[i].m_pos = m_recognizedSet[i].m_who->GetAbsOrigin();
+				
 				// restart 'not seen' timer
-				m_notVisibleTimer[ known.GetEntity()->GetTeamNumber() ].Start();
+				m_notVisibleTimer[ m_recognizedSet[i].m_who->GetTeamNumber() ].Start();
 			}
-			else // known entity is not currently visible
+			else
 			{
-				if ( known.IsVisible() )
+				// previously recognized entity is no longer visible - forget
+				const float forgetTime = 0.5f; //3.0f;
+				if ( m_recognizedSet[i].m_recognizeTime < gpGlobals->curtime - forgetTime )
 				{
-					// previously known and visible entity is now no longer visible
-					known.UpdateVisibilityStatus( false );
-
-					// lost sight of this entity
+					// lost sight of this subject
 					if ( GetBot()->IsDebugging( NEXTBOT_VISION ) )
 					{
 						ConColorMsg( Color( 255, 0, 0, 255 ), "%3.2f: %s Lost sight of %s(#%d)\n", 
 										gpGlobals->curtime,
 										GetBot()->GetDebugIdentifier(),
-										known.GetEntity()->GetClassname(),
-										known.GetEntity()->entindex() );
+										m_recognizedSet[i].m_who->GetClassname(),
+										m_recognizedSet[i].m_who->entindex() );
 					}
 
-					GetBot()->OnLostSight( known.GetEntity() );
-				}
-
-				if ( !known.HasLastKnownPositionBeenSeen() )
-				{
-					// can we see the entity's last know position?
-					if ( IsAbleToSee( known.GetLastKnownPosition(), IVision::USE_FOV ) )
-					{
-						known.MarkLastKnownPositionAsSeen();
-					}
-				}
+					GetBot()->OnLostSight( m_recognizedSet[i].m_who );
+					
+					m_recognizedSet.Remove( i );
+					--i;
+				}			
 			}
 		}
 	}
 		
-	// check for new recognizes that were not in the known set
-	{	VPROF_BUDGET( "IVision::UpdateKnownEntities( new recognizes )", "NextBot" );
-
+	// check for new recognizes
+	{
 		int i, j;
 		for( i=0; i < visibleNow.m_recognized.Count(); ++i )
 		{	
-			for( j=0; j < m_knownEntityVector.Count(); ++j )
+			for( j=0; j < m_recognizedSet.Count(); ++j )
 			{
-				if ( visibleNow.m_recognized[i] == m_knownEntityVector[j].GetEntity() )
+				if ( visibleNow.m_recognized[i] == m_recognizedSet[j].m_who )
 				{
 					break;
 				}
 			}
 			
-			if ( j == m_knownEntityVector.Count() )
+			if ( j == m_recognizedSet.Count() )
 			{
-				// recognized a previously unknown entity (emit OnSight() event after reaction time has passed)
-				CKnownEntity known( visibleNow.m_recognized[i] );
-				known.UpdatePosition();
-				known.UpdateVisibilityStatus( true );
-				m_knownEntityVector.AddToTail( known );
-			}
-		}
-	}
-
-	// debugging
-	if ( nb_debug_known_entities.GetBool() )
-	{
-		CBasePlayer *watcher = UTIL_GetListenServerHost();
-		if ( watcher )
-		{
-			CBaseEntity *subject = watcher->GetObserverTarget();
-
-			if ( subject && GetBot()->IsSelf( subject ) )
-			{
-				for( int i=0; i < m_knownEntityVector.Count(); ++i )
-				{
-					CKnownEntity &known = m_knownEntityVector[i];
-
-					if ( GetBot()->IsFriend( known.GetEntity() ) )
-					{
-						if ( known.IsVisible() )
-							NDebugOverlay::HorzArrow( GetBot()->GetEntity()->GetAbsOrigin(), known.GetLastKnownPosition(), 5.0f, 0, 255, 0, 255, true, NDEBUG_PERSIST_TILL_NEXT_SERVER );
-						else
-							NDebugOverlay::HorzArrow( GetBot()->GetEntity()->GetAbsOrigin(), known.GetLastKnownPosition(), 2.0f, 0, 100, 0, 255, true, NDEBUG_PERSIST_TILL_NEXT_SERVER );
-					}
-					else
-					{
-						if ( known.IsVisible() )
-							NDebugOverlay::HorzArrow( GetBot()->GetEntity()->GetAbsOrigin(), known.GetLastKnownPosition(), 5.0f, 255, 0, 0, 255, true, NDEBUG_PERSIST_TILL_NEXT_SERVER );
-						else
-							NDebugOverlay::HorzArrow( GetBot()->GetEntity()->GetAbsOrigin(), known.GetLastKnownPosition(), 2.0f, 100, 0, 0, 255, true, NDEBUG_PERSIST_TILL_NEXT_SERVER );
-					}
-				}
+				// new recognize - emit OnSight() event after reaction time has passed
+				RecognizeInfo info;
+				info.m_who = visibleNow.m_recognized[i];
+				info.m_pos = visibleNow.m_recognized[i]->GetAbsOrigin();
+				info.m_recognizeTime = gpGlobals->curtime + GetMinRecognizeTime();
+				
+				m_recognizedSet.AddToTail( info );
 			}
 		}
 	}
@@ -493,16 +365,33 @@ void IVision::Update( void )
 
 	m_scanTimer.Start( 0.5f * GetMinRecognizeTime() );
 
+	bool bIsBlind = NextBotBlind.GetBool();
+	CTerrorPlayer *pBot = ToTerrorPlayer( GetBot()->GetEntity() );
+	if ( pBot && ( pBot->GetSenseFlags() & CTerrorPlayer::CANT_SEE ) )
+		bIsBlind = true;
 
-	if ( nb_blind.GetBool() )
+	if ( bIsBlind )
 	{
-		m_knownEntityVector.RemoveAll();
+		m_recognizedSet.RemoveAll();
+		m_threat = NULL;
 		return;
 	}
 
-	UpdateKnownEntities();
+	UpdateRecognizedSet();
 
-	m_lastVisionUpdateTimestamp = gpGlobals->curtime;
+	// select the most dangerous threat	
+	ConsiderRecognizedSet consider( GetBot(), m_lastUpdateTimestamp );
+	ForEachRecognized( consider );
+
+	if ( m_threat != consider.GetThreat() )
+	{
+		// our threat has changed
+		m_threat = consider.GetThreat();
+
+		GetBot()->OnThreatChanged( m_threat );
+	}
+
+	m_lastUpdateTimestamp = gpGlobals->curtime;
 }
 
 
@@ -511,11 +400,15 @@ bool IVision::IsAbleToSee( CBaseEntity *subject, FieldOfViewCheckType checkFOV, 
 {
 	VPROF_BUDGET( "IVision::IsAbleToSee", "NextBotExpensive" );
 
+	if ( m_body == NULL )
+	{
+		return true;
+	}
+
 	if ( GetBot()->IsRangeGreaterThan( subject, GetMaxVisionRange() ) )
 	{
 		return false;
 	}
-
 	
 	if ( GetBot()->GetEntity()->IsHiddenByFog( subject ) )
 	{
@@ -543,6 +436,10 @@ bool IVision::IsAbleToSee( const Vector &pos, FieldOfViewCheckType checkFOV ) co
 {
 	VPROF_BUDGET( "IVision::IsAbleToSee", "NextBotExpensive" );
 
+	if ( m_body == NULL )
+	{
+		return true;
+	}
 	
 	if ( GetBot()->IsRangeGreaterThan( pos, GetMaxVisionRange() ) )
 	{
@@ -579,25 +476,28 @@ void IVision::SetFieldOfView( float horizAngle )
 //------------------------------------------------------------------------------------------
 bool IVision::IsInFieldOfView( const Vector &pos ) const
 {
-#ifdef CHECK_OLD_CODE_AGAINST_NEW
-	bool bCheck = PointWithinViewAngle( GetBot()->GetBodyInterface()->GetEyePosition(), pos, GetBot()->GetBodyInterface()->GetViewVector(), m_cosHalfFOV );
-	Vector to = pos - GetBot()->GetBodyInterface()->GetEyePosition();
-	to.NormalizeInPlace();
-	
-	float cosDiff = DotProduct( GetBot()->GetBodyInterface()->GetViewVector(), to );
-	
-	if ( ( cosDiff > m_cosHalfFOV ) != bCheck )
+	if ( m_body )
 	{
-		Assert(0);
-		bool bCheck2 =
-			PointWithinViewAngle( GetBot()->GetBodyInterface()->GetEyePosition(), pos, GetBot()->GetBodyInterface()->GetViewVector(), m_cosHalfFOV );
+#ifdef CHECK_OLD_CODE_AGAINST_NEW
+		bool bCheck = PointWithinViewAngle( m_body->GetEyePosition(), pos, m_body->GetViewVector(), m_cosHalfFOV );
+		Vector to = pos - m_body->GetEyePosition();
+		to.NormalizeInPlace();
+		
+		float cosDiff = DotProduct( m_body->GetViewVector(), to );
+		
+		if ( ( cosDiff > m_cosHalfFOV ) != bCheck )
+		{
+			Assert(0);
+			bool bCheck2 =
+				PointWithinViewAngle( m_body->GetEyePosition(), pos, m_body->GetViewVector(), m_cosHalfFOV );
 
-	}
+		}
 
-	return ( cosDiff > m_cosHalfFOV );
+		return ( cosDiff > m_cosHalfFOV );
 #else
-	return PointWithinViewAngle( GetBot()->GetBodyInterface()->GetEyePosition(), pos, GetBot()->GetBodyInterface()->GetViewVector(), m_cosHalfFOV );
+		return PointWithinViewAngle( m_body->GetEyePosition(), pos, m_body->GetViewVector(), m_cosHalfFOV );
 #endif
+	}
 	
 	return true;
 }
@@ -628,40 +528,37 @@ bool IVision::IsLineOfSightClear( const Vector &pos ) const
 	trace_t result;
 	NextBotVisionTraceFilter filter( GetBot()->GetEntity(), COLLISION_GROUP_NONE );
 	
-	UTIL_TraceLine( GetBot()->GetBodyInterface()->GetEyePosition(), pos, MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE, &filter, &result );
+	UTIL_TraceLine( m_body->GetEyePosition(), pos, MASK_L4D_VISION, &filter, &result );
 	
 	return ( result.fraction >= 1.0f && !result.startsolid );
 }
 
 
 //------------------------------------------------------------------------------------------
-bool IVision::IsLineOfSightClearToEntity( const CBaseEntity *subject, Vector *visibleSpot ) const
+bool IVision::IsLineOfSightClearToEntity( CBaseEntity *subject, Vector *visibleSpot ) const
 {
-#ifdef TERROR
-	// TODO: Integration querycache & its dependencies
-
 	VPROF_INCREMENT_COUNTER( "IVision::IsLineOfSightClearToEntity", 1 );
 	VPROF_BUDGET( "IVision::IsLineOfSightClearToEntity", "NextBotSpiky" );
 
-	bool bClear = IsLineOfSightBetweenTwoEntitiesClear( GetBot()->GetBodyInterface()->GetEntity(), EOFFSET_MODE_EYEPOSITION,
+	bool bClear = IsLineOfSightBetweenTwoEntitiesClear( m_body->GetEntity(), EOFFSET_MODE_EYEPOSITION,
 														subject, EOFFSET_MODE_WORLDSPACE_CENTER,
 														subject, COLLISION_GROUP_NONE,
-														MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE, VisionTraceFilterFunction, 1.0 );
+														MASK_L4D_VISION, VisionTraceFilterFunction, 1.0 );
 
 #ifdef USE_NON_CACHE_QUERY
 	trace_t result;
 	NextBotTraceFilterIgnoreActors filter( subject, COLLISION_GROUP_NONE );
 	
-	UTIL_TraceLine( GetBot()->GetBodyInterface()->GetEyePosition(), subject->WorldSpaceCenter(), MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE, &filter, &result );
+	UTIL_TraceLine( m_body->GetEyePosition(), subject->WorldSpaceCenter(), MASK_L4D_VISION, &filter, &result );
 	Assert( result.DidHit() != bClear );
 	if ( subject->IsPlayer() && ! bClear )
 	{
-		UTIL_TraceLine( GetBot()->GetBodyInterface()->GetEyePosition(), subject->EyePosition(), MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE, &filter, &result );
-		bClear = IsLineOfSightBetweenTwoEntitiesClear( GetBot()->GetEntity(),
+		UTIL_TraceLine( m_body->GetEyePosition(), subject->EyePosition(), MASK_L4D_VISION, &filter, &result );
+		bClear = IsLineOfSightBetweenTwoEntitiesClear( m_body->GetEntity(),
 													   EOFFSET_MODE_EYEPOSITION,
 													   subject, EOFFSET_MODE_EYEPOSITION,
 													   subject, COLLISION_GROUP_NONE,
-													   MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE, 
+													   MASK_L4D_VISION, 
 													   IgnoreActorsTraceFilterFunction, 1.0 );
 
 		// this WILL assert - the query interface happens at a different time, and has hysteresis.
@@ -670,34 +567,6 @@ bool IVision::IsLineOfSightClearToEntity( const CBaseEntity *subject, Vector *vi
 #endif
 
 	return bClear;
-
-#else
-
-	// TODO: Use plain-old traces until querycache/etc gets integrated
-	VPROF_BUDGET( "IVision::IsLineOfSightClearToEntity", "NextBot" );
-
-	trace_t result;
-	NextBotTraceFilterIgnoreActors filter( subject, COLLISION_GROUP_NONE );
-
-	UTIL_TraceLine( GetBot()->GetBodyInterface()->GetEyePosition(), subject->WorldSpaceCenter(), MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE, &filter, &result );
-	if ( result.DidHit() )
-	{
-		UTIL_TraceLine( GetBot()->GetBodyInterface()->GetEyePosition(), subject->EyePosition(), MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE, &filter, &result );
-
-		if ( result.DidHit() )
-		{
-			UTIL_TraceLine( GetBot()->GetBodyInterface()->GetEyePosition(), subject->GetAbsOrigin(), MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE, &filter, &result );
-		}
-	}
-
-	if ( visibleSpot )
-	{
-		*visibleSpot = result.endpos;
-	}
-
-	return ( result.fraction >= 1.0f && !result.startsolid );
-
-#endif
 }
 
 

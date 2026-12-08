@@ -9,7 +9,7 @@
 #include "decals.h"
 #include "explode.h"
 #include "ai_basenpc.h"
-#include "IEffects.h"
+#include "ieffects.h"
 #include "vstdlib/random.h"
 #include "tier1/strtools.h"
 #include "shareddefs.h"
@@ -313,17 +313,17 @@ void CEnvExplosion::InputExplode( inputdata_t &inputdata )
 		nFlags |= TE_EXPLFLAG_NOFIREBALLSMOKE;
 	}
 
-	if ( m_spawnflags & SF_ENVEXPLOSION_ICE )
+	/*if ( m_spawnflags & SF_ENVEXPLOSION_ICE )
 	{
 		nFlags |= TE_EXPLFLAG_ICE;
-	}
+	}*/
 
 	//Get the damage override if specified
 	int	iRadius = ( m_iRadiusOverride > 0 ) ? m_iRadiusOverride : ( m_iMagnitude * 2.5f );
 
 	CPASFilter filter( vecExplodeOrigin );
 	te->Explosion( filter, 0.0,
-		vecExplodeOrigin, 
+		&vecExplodeOrigin, 
 		( m_sFireballSprite < 1 ) ? g_sModelIndexFireball : m_sFireballSprite,
 		!( m_spawnflags & SF_ENVEXPLOSION_NOFIREBALL ) ? ( m_spriteScale / 10.0 ) : 0.0,
 		15,

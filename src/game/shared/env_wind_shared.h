@@ -30,10 +30,6 @@ public:
 	// The time passed in here represents the amount of time the queue stores
 	CTimedEventQueue( float flMaxTime );
 
-	// REI: Not sure why I have to declare these as delete, shouldn't that be inherited from CUtlLinkedList having a deleted copy constructor?
-	CTimedEventQueue( const CTimedEventQueue& ) = delete;
-	CTimedEventQueue& operator= ( const CTimedEventQueue& ) = delete;
-
 	// Adds an event to the queue, will pop off stale events from the queue
 	// NOTE: All events added to the queue must monotonically increase in time!
 	I PushEvent( float flTime, const T &data );
@@ -147,9 +143,6 @@ public:
 	CEnvWindShared();
 	~CEnvWindShared();
 
-	CEnvWindShared( const CEnvWindShared & ) = delete;
-	CEnvWindShared& operator= ( const CEnvWindShared& ) = delete;
-
 	void Init( int iEntIndex, int iRandomSeed, float flTime, int iWindDir, float flInitialWindSpeed );
 
 	void SetLocation( const Vector &location );
@@ -244,6 +237,9 @@ private:
 	// Event history required for prediction
 	CTimedEventQueue< WindAveEvent_t, unsigned short >	m_WindAveQueue;
 	CTimedEventQueue< WindVariationEvent_t, unsigned short > m_WindVariationQueue;
+
+private:
+	CEnvWindShared( const CEnvWindShared & ); // not defined, not accessible
 };
 
 //-----------------------------------------------------------------------------
@@ -258,10 +254,6 @@ inline void CEnvWindShared::SetLocation( const Vector &location )
 //-----------------------------------------------------------------------------
 Vector GetWindspeedAtLocation( const Vector &location );
 
-//-----------------------------------------------------------------------------
-// Method to sample the windspeed at a particular time
-//-----------------------------------------------------------------------------
-void GetWindspeedAtTime( float flTime, Vector &vecVelocity );
 
 //-----------------------------------------------------------------------------
 // Method to reset wind speed..

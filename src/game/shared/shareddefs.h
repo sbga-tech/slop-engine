@@ -1,9 +1,9 @@
-//======= Copyright (c) 1996-2009, Valve Corporation, All rights reserved. ======
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: Definitions that are shared by the game DLL and the client DLL.
 //
-//===============================================================================
-
+// $NoKeywords: $
+//=============================================================================//
 
 #ifndef SHAREDDEFS_H
 #define SHAREDDEFS_H
@@ -27,6 +27,7 @@
 #define ANIMATION_CYCLE_BITS		15
 #endif
 #define ANIMATION_CYCLE_MINFRAC		(1.0f / (1<<ANIMATION_CYCLE_BITS))
+
 
 // Each mod defines these for itself.
 class CViewVectors
@@ -91,16 +92,11 @@ public:
 
 #define MAX_CLIMB_SPEED		200
 
-#if defined(TF_DLL) || defined(TF_CLIENT_DLL) || defined( CSTRIKE15 )
-
+#if defined(TF_DLL) || defined(TF_CLIENT_DLL)
 	#define TIME_TO_DUCK_MSECS		200
-
 #else
-
 	#define TIME_TO_DUCK_MSECS		400
-
 #endif 
-
 #define TIME_TO_UNDUCK_MSECS		200
 
 inline float FractionDucked( int msecs )
@@ -113,19 +109,12 @@ inline float FractionUnDucked( int msecs )
 	return clamp( (float)msecs / (float)TIME_TO_UNDUCK_MSECS, 0.0f, 1.0f );
 }
 
-#if defined( CSTRIKE15 )
-#define MAX_WEAPON_SLOTS		6	// hud item selection slots -- DEPRECATED, we no longer limit this
-#define MAX_WEAPON_POSITIONS	6	// max number of items within a slot -- DEPRECATED, we no longer limit this
-#define MAX_ITEM_TYPES			6	// hud item selection slots -- unused
-#define MAX_WEAPONS				64	// Max number of weapons available
-#else
-#define MAX_WEAPON_SLOTS		11	// hud item selection slots
+#define MAX_WEAPON_SLOTS		6	// hud item selection slots
 #define MAX_WEAPON_POSITIONS	20	// max number of items within a slot
 #define MAX_ITEM_TYPES			6	// hud item selection slots
-#define MAX_WEAPONS				64	// Max number of weapons available
-#endif 
+#define MAX_WEAPONS				64	//48	// Max number of weapons available - bugbug - remove this as a limitation
 
-#define MAX_ITEMS				5	// hard coded item types // REI ??? not really used?
+#define MAX_ITEMS				5	// hard coded item types
 
 #define WEAPON_NOCLIP			-1	// clip sizes set to this tell the weapon it doesn't use a clip
 
@@ -136,91 +125,15 @@ inline float FractionUnDucked( int msecs )
 #define HUD_PRINTCONSOLE	2
 #define HUD_PRINTTALK		3
 #define HUD_PRINTCENTER		4
+#define HUD_PRINTTALK_BOLD	5
 
-
-// Vote creation or processing failure codes
+// voting failed codes
 typedef enum
 {
 	VOTE_FAILED_GENERIC = 0,
-	VOTE_FAILED_TRANSITIONING_PLAYERS,
-	VOTE_FAILED_RATE_EXCEEDED,
-	VOTE_FAILED_YES_MUST_EXCEED_NO,
-	VOTE_FAILED_QUORUM_FAILURE,
-	VOTE_FAILED_ISSUE_DISABLED,
-	VOTE_FAILED_MAP_NOT_FOUND,
-	VOTE_FAILED_MAP_NAME_REQUIRED,
-	VOTE_FAILED_FAILED_RECENTLY,
-	VOTE_FAILED_FAILED_RECENT_KICK,
-	VOTE_FAILED_FAILED_RECENT_CHANGEMAP,
-	VOTE_FAILED_FAILED_RECENT_SWAPTEAMS,
-	VOTE_FAILED_FAILED_RECENT_SCRAMBLETEAMS,
-	VOTE_FAILED_FAILED_RECENT_RESTART,
-	VOTE_FAILED_TEAM_CANT_CALL,
-	VOTE_FAILED_WAITINGFORPLAYERS,
-	VOTE_FAILED_PLAYERNOTFOUND,
-	VOTE_FAILED_CANNOT_KICK_ADMIN,
-	VOTE_FAILED_SCRAMBLE_IN_PROGRESS,
-	VOTE_FAILED_SWAP_IN_PROGRESS,
-	VOTE_FAILED_SPECTATOR,
-	VOTE_FAILED_DISABLED,
-	VOTE_FAILED_NEXTLEVEL_SET,
-	VOTE_FAILED_REMATCH,
-	VOTE_FAILED_TOO_EARLY_SURRENDER,
-	VOTE_FAILED_CONTINUE,
-	VOTE_FAILED_MATCH_PAUSED,
-	VOTE_FAILED_MATCH_NOT_PAUSED,
-	VOTE_FAILED_NOT_IN_WARMUP,
-	VOTE_FAILED_NOT_10_PLAYERS,
-	VOTE_FAILED_TIMEOUT_ACTIVE,
-	VOTE_FAILED_TIMEOUT_INACTIVE,
-	VOTE_FAILED_TIMEOUT_EXHAUSTED,
-	VOTE_FAILED_CANT_ROUND_END,
-	VOTE_FAILED_MAX,
+	VOTE_FAILED_TRANSITIONING_PLAYERS,	// there are still players transitioning and we don't allow votes yet
+	VOTE_FAILED_RATE_EXCEEDED,			// player tried to create votes too fast
 } vote_create_failed_t;
-
-#define MAX_VOTE_DETAILS_LENGTH 64
-#define INVALID_ISSUE -1
-#define MAX_VOTE_OPTIONS 5
-
-enum
-{
-	VOTEISSUE_UNDEFINED = -1,
-	VOTEISSUE_KICK,
-	VOTEISSUE_CHANGELEVEL,
-	VOTEISSUE_NEXTLEVEL,
-	VOTEISSUE_SWAPTEAMS,
-	VOTEISSUE_SCRAMBLE,
-	VOTEISSUE_RESTARTGAME,
-	VOTEISSUE_SURRENDER,
-	VOTEISSUE_REMATCH,
-	VOTEISSUE_CONTINUE,
-	VOTEISSUE_PAUSEMATCH,
-	VOTEISSUE_UNPAUSEMATCH,
-	VOTEISSUE_LOADBACKUP,
-	VOTEISSUE_ENDWARMUP,
-	VOTEISSUE_STARTTIMEOUT,
-	VOTEISSUE_ENDTIMEOUT,
-	VOTEISSUE_READYFORMATCH,
-	VOTEISSUE_NOTREADYFORMATCH,
-	VOTEISSUE_LAST
-};
-
-enum CastVote
-{
-	VOTE_OPTION1,  // Use this for Yes
-	VOTE_OPTION2,  // Use this for No
-	VOTE_OPTION3,
-	VOTE_OPTION4,
-	VOTE_OPTION5,
-	VOTE_UNCAST
-};
-
-
-enum AmmoPosition_t
-{
-	AMMO_POSITION_PRIMARY = 1,
-	AMMO_POSITION_SECONDARY = 2
-};
 
 //===================================================================================================================
 // Close caption flags
@@ -243,10 +156,8 @@ enum AmmoPosition_t
 #define	HIDEHUD_VEHICLE_CROSSHAIR	( 1<<9 )	// Hide vehicle crosshair
 #define HIDEHUD_INVEHICLE			( 1<<10 )
 #define HIDEHUD_BONUS_PROGRESS		( 1<<11 )	// Hide bonus progress display (for bonus map challenges)
-#define HIDEHUD_RADAR				( 1<<12 )   // Hides the radar in CS1.5
-#define HIDEHUD_MINISCOREBOARD      ( 1<<13 )   // Hides the miniscoreboard in CS1.5
 
-#define HIDEHUD_BITCOUNT			14
+#define HIDEHUD_BITCOUNT			12
 
 //===================================================================================================================
 // suit usage bits
@@ -264,14 +175,18 @@ enum AmmoPosition_t
 // The Source engine is really designed for 32 or less players.  If you raise this number above 32, you better know what you are doing
 //  and have a good answer for a bunch of perf question related to player simulation, thinking logic, tracelines, networking overhead, etc.
 // But if you are brave or are doing something interesting, go for it...   ywb 9/22/03
-
-//You might be wondering why these aren't multiple of 2. Well the reason is that if servers decide to have HLTV or Replay enabled we need the extra slot.
+// TERROR: only 32 players
+#if defined( TERROR )
+#define MAX_PLAYERS				32  // Absolute max players supported
+#else
+	#if defined( CSTRIKE_DLL )
+//You might be wondering why these aren't multiple of 2. Well the reason is that if servers decide to have HLTV enabled we need the extra slot.
 //This is ok since MAX_PLAYERS is used for code specific things like arrays and loops, but it doesn't really means that this is the max number of players allowed
 //Since this is decided by the gamerules (and it can be whatever number as long as its less than MAX_PLAYERS).
-#if defined( CSTRIKE_DLL )
-	#define MAX_PLAYERS				64  // Absolute max players supported
-#else
-	#define MAX_PLAYERS				33  // Absolute max players supported
+		#define MAX_PLAYERS				65  // Absolute max players supported
+	#else
+		#define MAX_PLAYERS				33  // Absolute max players supported
+#endif
 #endif
 
 #define MAX_PLACE_NAME_LENGTH		18
@@ -291,14 +206,6 @@ enum AmmoPosition_t
 #define MAX_TEAMS				32	// Max number of teams in a game
 #define MAX_TEAM_NAME_LENGTH	32	// Max length of a team's name
 
-#define MAX_TEAM_FLAG_ICON_LENGTH	8	// Max length of a team's flag icon (just the singlular country code)
-#define MAX_TEAM_LOGO_ICON_LENGTH	8	// Max length of a team's flag icon (just the singlular country code)
-#define MAX_TEAM_FLAG_HTML_LENGTH	64	// Max length of a team's flag html string
-//#define TEAM_FLAG_IMG_STRING		"<img src='flag_%s.png' height='26' width='52'/>"
-#define TEAM_FLAG_IMG_STRING		"<img src='flag_%s.png'/>"//resource/Flash/images/flags/
-#define TEAM_LOGO_IMG_STRING		"%s.png"
-#define TEAM_FLAG_IMG_MOV_STRING		"%s"//.png
-
 // Weapon m_iState
 #define WEAPON_NOT_CARRIED				0	// Weapon is on the ground
 #define WEAPON_IS_CARRIED_BY_PLAYER		1	// This client is carrying this weapon.
@@ -314,7 +221,7 @@ enum AmmoPosition_t
 
 // Weapon flags
 // -----------------------------------------
-//	Flags - Note: used in weapon_parse.cpp to convert to/from schema attributes, keep that updated
+//	Flags - NOTE: KEEP g_ItemFlags IN WEAPON_PARSE.CPP UPDATED WITH THESE
 // -----------------------------------------
 #define ITEM_FLAG_SELECTONEMPTY		(1<<0)
 #define ITEM_FLAG_NOAUTORELOAD		(1<<1)
@@ -324,20 +231,12 @@ enum AmmoPosition_t
 #define ITEM_FLAG_DOHITLOCATIONDMG	(1<<5)	// This weapon take hit location into account when applying damage
 #define ITEM_FLAG_NOAMMOPICKUPS		(1<<6)	// Don't draw ammo pickup sprites/sounds when ammo is received
 #define ITEM_FLAG_NOITEMPICKUP		(1<<7)	// Don't draw weapon pickup when this weapon is picked up by the player
-// NOTE: used in weapon_parse.cpp to convert to/from schema attributes, keep that updated
+// NOTE: KEEP g_ItemFlags IN WEAPON_PARSE.CPP UPDATED WITH THESE
 
 
 // Humans only have left and right hands, though we might have aliens with more
 //  than two, sigh
-#if defined( CSTRIKE15 )
-
-#define MAX_VIEWMODELS			3
-
-#else
-
 #define MAX_VIEWMODELS			2
-
-#endif
 
 #define MAX_BEAM_ENTS			10
 
@@ -387,7 +286,6 @@ enum
 
 // ---------------------------
 //  Hit Group standards
-//  NOTE: Must match the definition in bonesetup\bone_utils.cpp
 // ---------------------------
 #define	HITGROUP_GENERIC	0
 #define	HITGROUP_HEAD		1
@@ -397,7 +295,6 @@ enum
 #define HITGROUP_RIGHTARM	5
 #define HITGROUP_LEFTLEG	6
 #define HITGROUP_RIGHTLEG	7
-#define HITGROUP_NECK		8			// same as chest but doesn't block headshots
 #define HITGROUP_GEAR		10			// alerts NPC, but doesn't do damage or bleed (1/100th damage)
 
 //
@@ -428,6 +325,15 @@ enum PLAYER_ANIM
 #define PLAYER_LAND_ON_FLOATING_OBJECT	173 // Can fall another 173 in/sec without getting hurt
 #define PLAYER_MIN_BOUNCE_SPEED		173
 #define PLAYER_FALL_PUNCH_THRESHOLD 303.0f // won't punch player's screen/make scrape noise unless player falling at least this fast - at least a 76" fall (sqrt( 2 * g * 76))
+#elif defined( CSTRIKE_DLL ) // TERROR - these are defined elsewhere
+extern float FatalFallSpeed;
+extern float SafeFallSpeed;
+#define PLAYER_FATAL_FALL_SPEED		FatalFallSpeed
+#define PLAYER_MAX_SAFE_FALL_SPEED	SafeFallSpeed
+#define PLAYER_LAND_ON_FLOATING_OBJECT	200 // Can go another 200 units without getting hurt
+#define PLAYER_MIN_BOUNCE_SPEED		200
+#define PLAYER_FALL_PUNCH_THRESHOLD (float)350 // won't punch player's screen/make scrape noise unless player falling at least this fast.
+float FallingDamageForSpeed( float fallVelocity );
 #else
 #define PLAYER_FATAL_FALL_SPEED		1024 // approx 60 feet
 #define PLAYER_MAX_SAFE_FALL_SPEED	580 // approx 20 feet
@@ -484,8 +390,7 @@ enum PLAYER_ANIM
 
 #define DMG_PHYSGUN			(1<<23)		// Hit by manipulator. Usually doesn't do any damage.
 #define DMG_PLASMA			(1<<24)		// Shot by Cremator
-#define DMG_AIRBOAT			(1<<25)		// Hit by the airboat's gun. Deprecated. This value is used for DMG_DANGERZONE now.
-#define DMG_DANGERZONE		(1<<25)		// Damage from the danger zone in danger zone mode. This is an overload of the deprecated DMG_AIRBOAT.
+#define DMG_AIRBOAT			(1<<25)		// Hit by the airboat's gun
 
 #define DMG_DISSOLVE		(1<<26)		// Dissolving!
 #define DMG_BLAST_SURFACE	(1<<27)		// A blast on the surface of water that cannot harm things underwater
@@ -506,18 +411,18 @@ enum PLAYER_ANIM
 #define	DAMAGE_YES				2
 #define	DAMAGE_AIM				3
 
-
-enum RelativeDamagedDirection_t
+#ifdef TERROR
+#define DMG_BOOMER_BLAST	( DMG_BLAST | DMG_BLAST_SURFACE )
+enum
 {
-	DAMAGED_DIR_NONE = 0,
-	DAMAGED_DIR_FRONT,
-	DAMAGED_DIR_BACK,
-	DAMAGED_DIR_LEFT,
-	DAMAGED_DIR_RIGHT,
+	TERROR_DMG_CUSTOM_SECONDARY_IMPACT = -1,
+	TERROR_DMG_CUSTOM_NONE = 0,
+	TERROR_DMG_CUSTOM_GRENADELAUNCHER = 1,
+	TERROR_DMG_CUSTOM_HURT_GHOSTS = 2,
+	TERROR_DMG_CUSTOM_EXPLOSIVE_BARREL = 3,
 
-	DAMAGED_DIR_TOTAL
 };
-
+#endif
 
 // Spectator Movement modes
 enum
@@ -552,20 +457,6 @@ enum
 	TYPE_FILE,		// show this local file
 } ;
 
-// [Forrest] Replaced text window command string with TEXTWINDOW_CMD enumeration
-// of options.  Passing a command string is dangerous and allowed a server network
-// message to run arbitrary commands on the client.
-enum
-{
-	TEXTWINDOW_CMD_NONE = 0,
-	TEXTWINDOW_CMD_JOINGAME,
-	TEXTWINDOW_CMD_CHANGETEAM,
-	TEXTWINDOW_CMD_IMPULSE101,
-	TEXTWINDOW_CMD_MAPINFO,
-	TEXTWINDOW_CMD_CLOSED_HTMLPAGE,
-	TEXTWINDOW_CMD_CHOOSETEAM,
-};
-
 // VGui Screen Flags
 enum
 {
@@ -587,13 +478,12 @@ typedef enum
 } USE_TYPE;
 
 // basic team colors
-#define COLOR_RED		Color(255, 64, 64, 255)
+// TERROR: RED and GREEN changed
+#define COLOR_RED		Color(255, 128, 128, 255)
 #define COLOR_BLUE		Color(153, 204, 255, 255)
 #define COLOR_YELLOW	Color(255, 178, 0, 255)
-#define COLOR_GREEN		Color(153, 255, 153, 255)
+#define COLOR_GREEN		Color(128, 255, 128, 255)
 #define COLOR_GREY		Color(204, 204, 204, 255)
-#define COLOR_WHITE		Color(255, 255, 255, 255)
-#define COLOR_BLACK		Color(0, 0, 0, 255)
 
 // All NPCs need this data
 enum
@@ -611,12 +501,8 @@ enum
 	BLOOD_COLOR_ANTLION_WORKER,
 	BLOOD_COLOR_BLOB,
 	BLOOD_COLOR_BLOB_FROZEN,
-#endif // HL2_EPISODIC
 
-#if defined( INFESTED_DLL )
-	BLOOD_COLOR_BLOB,
-	BLOOD_COLOR_BLOB_FROZEN,
-#endif // INFESTED_DLL
+#endif // HL2_EPISODIC
 
 	BLOOD_COLOR_BRIGHTGREEN,
 };
@@ -732,6 +618,9 @@ class CBaseEntity;
 //-----------------------------------------------------------------------------
 class CBaseEntity;
 
+#define MAX_VOTE_DETAILS_LENGTH 64
+#define INVALID_ISSUE -1
+
 enum FireBulletsFlags_t
 {
 	FIRE_BULLETS_FIRST_SHOT_ACCURATE = 0x1,		// Pop the first shot with perfect accuracy
@@ -753,8 +642,8 @@ struct FireBulletsInfo_t
 		m_vecSpread.Init( 0, 0, 0 );
 		m_flDistance = 8192;
 		m_iTracerFreq = 4;
-		m_flDamage = 0.0f;
-		m_flPlayerDamage = 0.0f;
+		m_iDamage = 0;
+		m_iPlayerDamage = 0;
 		m_pAttacker = NULL;
 		m_nFlags = 0;
 		m_pAdditionalIgnoreEnt = NULL;
@@ -777,8 +666,8 @@ struct FireBulletsInfo_t
 		m_flDistance = flDistance;
 		m_iAmmoType = nAmmoType;
 		m_iTracerFreq = 4;
-		m_flDamage = 0;
-		m_flPlayerDamage = 0;
+		m_iDamage = 0;
+		m_iPlayerDamage = 0;
 		m_pAttacker = NULL;
 		m_nFlags = 0;
 		m_pAdditionalIgnoreEnt = NULL;
@@ -793,8 +682,8 @@ struct FireBulletsInfo_t
 	float m_flDistance;
 	int m_iAmmoType;
 	int m_iTracerFreq;
-	float m_flDamage;
-	float m_flPlayerDamage;	// Damage to be used instead of m_flDamage if we hit a player
+	int m_iDamage;
+	int m_iPlayerDamage;	// Damage to be used instead of m_iDamage if we hit a player
 	int m_nFlags;			// See FireBulletsFlags_t
 	float m_flDamageForceScale;
 	CBaseEntity *m_pAttacker;
@@ -839,7 +728,6 @@ struct StepSimulationData
 	int			m_nLastProcessTickCount;
 	// The computed/interpolated network origin/angles to use
 	Vector		m_vecNetworkOrigin;
-	int			m_networkCell[3];
 	QAngle		m_angNetworkAngles;
 };
 
@@ -855,9 +743,9 @@ struct ModelScale
 };
 
 #include "soundflags.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
 
 struct CSoundParameters;
+typedef short HSOUNDSCRIPTHANDLE;
 //-----------------------------------------------------------------------------
 // Purpose: Aggregates and sets default parameters for EmitSound function calls
 //-----------------------------------------------------------------------------
@@ -878,8 +766,7 @@ struct EmitSound_t
 		m_bWarnOnDirectWaveReference( false ),
 		m_nSpeakerEntity( -1 ),
 		m_UtlVecSoundOrigin(),
-		m_hSoundScriptHash( SOUNDEMITTER_INVALID_HASH ),
-		m_nSoundEntryVersion( 1 )
+		m_hSoundScriptHandle( -1 )
 	{
 	}
 
@@ -899,8 +786,7 @@ struct EmitSound_t
 	bool						m_bWarnOnDirectWaveReference;
 	int							m_nSpeakerEntity;
 	mutable CUtlVector< Vector >	m_UtlVecSoundOrigin;  ///< Actual sound origin(s) (can be multiple if sound routed through speaker entity(ies) )
-	mutable HSOUNDSCRIPTHASH	m_hSoundScriptHash;
-	int							m_nSoundEntryVersion;
+	mutable HSOUNDSCRIPTHANDLE		m_hSoundScriptHandle;
 };
 
 #define MAX_ACTORS_IN_SCENE 16
@@ -943,9 +829,6 @@ enum
 // NOTE:  This stuff only works on a listen server since it punches a hole from the client .dll to server .dll!!!
 #define PREDICTION_ERROR_CHECK_LEVEL 0
 
-// Set to 1 to spew a call stack in DiffPrint() for the existing side when the other side is missing
-#define PREDICTION_ERROR_CHECK_STACKS_FOR_MISSING 0
-
 //-----------------------------------------------------------------------------
 // Round timer states
 //-----------------------------------------------------------------------------
@@ -977,6 +860,16 @@ enum
 
 #endif
 
+#ifdef TERROR
+
+#if defined( SPROP_COORD )
+#undef SPROP_COORD
+#endif
+
+#define SPROP_COORD SPROP_COORD_MP
+
+#endif
+
 //-----------------------------------------------------------------------------
 // Cell origin values
 //-----------------------------------------------------------------------------
@@ -987,36 +880,26 @@ enum
 
 // The player's method of starting / stopping commentary
 #ifdef GAME_HAS_NO_USE_KEY
-	#define COMMENTARY_BUTTONS		(IN_ATTACK | IN_ATTACK2 | IN_USE)
+#define COMMENTARY_BUTTONS		(IN_ATTACK | IN_ATTACK2 | IN_USE)
 #else
-	#ifdef PORTAL2
-		#define COMMENTARY_BUTTONS	(IN_USE | IN_REMOTE_VIEW)
-	#else
-		#define COMMENTARY_BUTTONS	(IN_USE)
-	#endif
+#define COMMENTARY_BUTTONS		(IN_USE)
 #endif
 
 bool IsHeadTrackingEnabled();
 
-// If this is defined, all of the scopeguard objects are NULL'd out to reduce overhead
-#if defined( CSTRIKE15 ) //&& !defined( _GAMECONSOLE )  // Split screen removed from console.
-#define SPLIT_SCREEN_STUBS
-#endif
+// True if -pressdemo is on the commandline. Use for showfloor demos, such as E3.
 
-#if defined(TF_DLL) || defined(TF_CLIENT_DLL)
+bool IsPressDemoMode();
+
+// If this is defined, all of the scopeguard objects are NULL'd out to reduce overhead
+// #define SPLIT_SCREEN_STUBS
+
+#if defined(TF_DLL) || defined(TF_CLIENT_DLL) || defined(TERROR)
 	#if defined( SPLIT_SCREEN_STUBS )
 		#define MAX_SPLITSCREEN_PLAYERS 1
 	#else
 		#define MAX_SPLITSCREEN_PLAYERS 2
 	#endif
-#elif defined( PORTAL2 )
-	#define MAX_SPLITSCREEN_PLAYERS 2
-#elif defined ( CSTRIKE15 )
-#if defined( _GAMECONSOLE )
-	#define MAX_SPLITSCREEN_PLAYERS 1 // Split screen removed from console.
-#else
-	#define MAX_SPLITSCREEN_PLAYERS 1
-#endif
 #else
 	#define MAX_SPLITSCREEN_PLAYERS 1
 #endif
@@ -1025,93 +908,5 @@ inline bool IsSplitScreenSupported()
 {
 	return ( MAX_SPLITSCREEN_PLAYERS > 1 ) ? true : false;
 }
-
-//-----------------------------------------------------------------------------
-// For invalidate physics recursive
-//-----------------------------------------------------------------------------
-enum InvalidatePhysicsBits_t
-{
-	POSITION_CHANGED	= 0x1,
-	ANGLES_CHANGED		= 0x2,
-	VELOCITY_CHANGED	= 0x4,
-	ANIMATION_CHANGED	= 0x8,		// Means cycle has changed, or any other event which would cause render-to-texture shadows to need to be rerendeded
-	BOUNDS_CHANGED		= 0x10,		// Means render bounds have changed, so shadow decal projection is required, etc.
-	SEQUENCE_CHANGED	= 0x20,		// Means sequence has changed, only interesting when surrounding bounds depends on sequence																				
-};
-
-enum Class_T
-{
-	CLASS_NONE = 0,
-	CLASS_PLAYER,
-	CLASS_PLAYER_ALLY,
-	CLASS_PLAYER_ALLY_VITAL,
-	CLASS_ANTLION,
-	CLASS_BARNACLE,
-	CLASS_BLOB,
-	CLASS_BULLSEYE,
-	//CLASS_BULLSQUID,	
-	CLASS_CITIZEN_PASSIVE,	
-	CLASS_CITIZEN_REBEL,
-	CLASS_COMBINE,
-	CLASS_COMBINE_GUNSHIP,
-	CLASS_CONSCRIPT,
-	CLASS_HEADCRAB,
-	//CLASS_HOUNDEYE,
-	CLASS_MANHACK,
-	CLASS_METROPOLICE,		
-	CLASS_MILITARY,		
-	CLASS_SCANNER,		
-	CLASS_STALKER,		
-	CLASS_VORTIGAUNT,
-	CLASS_ZOMBIE,
-	CLASS_PROTOSNIPER,
-	CLASS_MISSILE,
-	CLASS_FLARE,
-	CLASS_EARTH_FAUNA,
-	CLASS_HACKED_ROLLERMINE,
-	CLASS_COMBINE_HUNTER,
-
-	LAST_SHARED_ENTITY_CLASS,
-};
-
-// Factions
-#define FACTION_NONE				0					// Not assigned a faction.  Entities not assigned a faction will not do faction tests.
-#define LAST_SHARED_FACTION			(FACTION_NONE)
-#define NUM_SHARED_FACTIONS			(FACTION_NONE + 1)
-
-enum ModelScaleType_t
-{
-	HIERARCHICAL_MODEL_SCALE,
-	NONHIERARCHICAL_MODEL_SCALE
-};
-
-//-----------------------------------------------------------------------------
-// Econ Item testing
-//-----------------------------------------------------------------------------
-enum testitem_itemtypes_t
-{
-	TI_TYPE_UNKNOWN = -1,
-
-	TI_TYPE_WEAPON = 0,
-	TI_TYPE_HEADGEAR,
-	TI_TYPE_MISC1,
-	TI_TYPE_MISC2,
-
-	TI_TYPE_COUNT,
-};
-
-
-//-----------------------------------------------------------------------------
-// Generic activity lookup support
-//-----------------------------------------------------------------------------
-enum
-{
-	kActivityLookup_Unknown = -2,			// hasn't been searched for
-	kActivityLookup_Missing = -1,			// has been searched for but wasn't found
-};
-
-// Used by base entity for spotted by masks
-static int const kNumSpottedByMask = ALIGN_VALUE( MAX_PLAYERS, 32 ) / 32;
-
 
 #endif // SHAREDDEFS_H

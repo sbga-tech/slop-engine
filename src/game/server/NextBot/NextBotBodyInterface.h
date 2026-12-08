@@ -7,7 +7,7 @@
 #define _NEXT_BOT_BODY_INTERFACE_H_
 
 #include "animation.h"
-#include "NextBotComponentInterface.h"
+#include "nextbotcomponentinterface.h"
 
 class INextBot;
 struct animevent_t;
@@ -49,17 +49,20 @@ public:
 								 LookAtPriorityType priority = BORING, 
 								 float duration = 0.0f,
 								 INextBotReply *replyWhenAimed = NULL,
-								 const char *reason = NULL );		// aim the bot's head towards the given goal
+								 const char *reason = NULL,
+								 bool bWaitForSteady = true,
+								 float flEaseInTime = 0.25f );		// aim the bot's head towards the given goal
 	virtual void AimHeadTowards( CBaseEntity *subject,
 								 LookAtPriorityType priority = BORING, 
 								 float duration = 0.0f,
 								 INextBotReply *replyWhenAimed = NULL,
-								 const char *reason = NULL );		// continually aim the bot's head towards the given subject
+								 const char *reason = NULL,
+								 bool bWaitForSteady = true,
+								 float flEaseInTime = 0.25f );		// continually aim the bot's head towards the given subject
 
 	virtual bool IsHeadAimingOnTarget( void ) const;				// return true if the bot's head has achieved its most recent lookat target
 	virtual bool IsHeadSteady( void ) const;						// return true if head is not rapidly turning to look somewhere else
 	virtual float GetHeadSteadyDuration( void ) const;				// return the duration that the bot's head has not been rotating
-	virtual float GetHeadAimSubjectLeadTime( void ) const;			// return how far into the future we should predict our moving subject's position to aim at when tracking subject look-ats
 
 	virtual float GetMaxHeadAngularVelocity( void ) const;			// return max turn rate of head in degrees/second
 
@@ -125,20 +128,57 @@ public:
 	virtual const Vector &GetHullMaxs( void ) const;					// return current collision hull maximums based on actual body posture
 
 	virtual unsigned int GetSolidMask( void ) const;					// return the bot's collision mask (hack until we get a general hull trace abstraction here or in the locomotion interface)
+
+	virtual CBaseEntity *GetEntity( void )
+	{
+		return NULL;
+	}
+
+
 };
 
+inline void IBody::AimHeadTowards( const Vector &lookAtPos, LookAtPriorityType priority, float duration, INextBotReply *replyWhenAimed, const char *reason, bool bWaitForSteady, float flEaseInTime )
+{
+	if ( replyWhenAimed )
+	{
+		replyWhenAimed->OnFail( GetBot(), INextBotReply::FAILED );
+	}
+}
 
-inline bool IBody::IsHeadSteady( void ) const
+inline void IBody::AimHeadTowards( CBaseEntity *subject, LookAtPriorityType priority, float duration, INextBotReply *replyWhenAimed, const char *reason, bool bWaitForSteady, float flEaseInTime )
+{
+	if ( replyWhenAimed )
+	{
+		replyWhenAimed->OnFail( GetBot(), INextBotReply::FAILED );
+	}
+}
+
+inline bool IBody::SetPosition( const Vector &pos )
 {
 	return true;
 }
 
-inline float IBody::GetHeadSteadyDuration( void ) const
+inline const Vector &IBody::GetEyePosition( void ) const
 {
-	return 0.0f;
+	return vec3_origin;
 }
 
-inline float IBody::GetHeadAimSubjectLeadTime( void ) const
+inline const Vector &IBody::GetViewVector( void ) const
+{
+	return vec3_origin;
+}
+
+inline bool IBody::IsHeadAimingOnTarget( void ) const
+{
+	return false;
+}
+
+inline bool IBody::IsHeadSteady( void ) const
+{
+	return false;
+}
+
+inline float IBody::GetHeadSteadyDuration( void ) const
 {
 	return 0.0f;
 }
@@ -180,12 +220,12 @@ inline IBody::PostureType IBody::GetDesiredPosture( void ) const
 
 inline bool IBody::IsDesiredPosture( PostureType posture ) const
 {
-	return true;
+	return false;
 }
 
 inline bool IBody::IsInDesiredPosture( void ) const
 {
-	return true;
+	return false;
 }
 
 inline IBody::PostureType IBody::GetActualPosture( void ) const
@@ -195,12 +235,12 @@ inline IBody::PostureType IBody::GetActualPosture( void ) const
 
 inline bool IBody::IsActualPosture( PostureType posture ) const
 {
-	return true;
+	return false;
 }
 
 inline bool IBody::IsPostureMobile( void ) const
 {
-	return true;
+	return false;
 }
 
 inline bool IBody::IsPostureChanging( void ) const
@@ -215,96 +255,42 @@ inline IBody::ArousalType IBody::GetArousal( void ) const
 
 inline bool IBody::IsArousal( ArousalType arousal ) const
 {
-	return true;
+	return false;
 }
 
-//---------------------------------------------------------------------------------------------------------------------------
-/**
- * Width of bot's collision hull in XY plane
- */
 inline float IBody::GetHullWidth( void ) const
 {
-	return 26.0f;
+	return 0.0f;
 }
 
-
-//---------------------------------------------------------------------------------------------------------------------------
-/**
- * Height of bot's current collision hull based on posture
- */
 inline float IBody::GetHullHeight( void ) const
 {
-	switch( GetActualPosture() )
-	{
-	case LIE:
-		return 16.0f;
-
-	case SIT:
-	case CROUCH:
-		return GetCrouchHullHeight();
-
-	case STAND:
-	default:
-		return GetStandHullHeight();
-	}
+	return 0.0f;
 }
 
-
-//---------------------------------------------------------------------------------------------------------------------------
-/**
- * Height of bot's collision hull when standing
- */
 inline float IBody::GetStandHullHeight( void ) const
 {
-	return 68.0f;
+	return 0.0f;
 }
 
-
-//---------------------------------------------------------------------------------------------------------------------------
-/**
- * Height of bot's collision hull when crouched
- */
 inline float IBody::GetCrouchHullHeight( void ) const
 {
-	return 32.0f;
+	return 0.0f;
 }
 
-
-//---------------------------------------------------------------------------------------------------------------------------
-/**
- * Return current collision hull minimums based on actual body posture
- */
 inline const Vector &IBody::GetHullMins( void ) const
 {
-	static Vector hullMins;
-
-	hullMins.x = -GetHullWidth()/2.0f;
-	hullMins.y = hullMins.x;
-	hullMins.z = 0.0f;
-
-	return hullMins;
+	return vec3_origin;
 }
 
-
-//---------------------------------------------------------------------------------------------------------------------------
-/**
- * Return current collision hull maximums based on actual body posture
- */
 inline const Vector &IBody::GetHullMaxs( void ) const
 {
-	static Vector hullMaxs;
-
-	hullMaxs.x = GetHullWidth()/2.0f;
-	hullMaxs.y = hullMaxs.x;
-	hullMaxs.z = GetHullHeight();
-
-	return hullMaxs;
+	return vec3_origin;
 }
-
 
 inline unsigned int IBody::GetSolidMask( void ) const
 {
-	return MASK_NPCSOLID;
+	return 0;
 }
 
 

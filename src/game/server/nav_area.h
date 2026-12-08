@@ -1,10 +1,10 @@
-//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
+//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: 
 //
 // $NoKeywords: $
 //
-//=============================================================================//
+//===========================================================================//
 // nav_area.h
 // Navigation areas
 // Author: Michael S. Booth (mike@turtlerockstudios.com), January 2003
@@ -16,10 +16,10 @@
 #include "tier1/memstack.h"
 
 // BOTPORT: Clean up relationship between team index and danger storage in nav areas
-enum { MAX_NAV_TEAMS = 2 };
+enum { MAX_NAV_TEAMS = 2, NAV_TEAM_1_BIT = 0x01, NAV_TEAM_2_BIT = 0x02 };
 
-
-class CFuncElevator;
+// #define DEBUG_AREA_PLAYERCOUNTS
+//-------------------------------------------------------------------------------------------------------------------
 
 class CNavVectorNoEditAllocator
 {
@@ -38,24 +38,11 @@ private:
 	static int m_nBytesCurrent;
 };
 
-#if !defined(_GAMECONSOLE)
+#if !defined(_X360)
 typedef CUtlVectorUltraConservativeAllocator CNavVectorAllocator;
 #else
 typedef CNavVectorNoEditAllocator CNavVectorAllocator;
 #endif
-
-
-//-------------------------------------------------------------------------------------------------------------------
-/**
- * Functor interface for iteration
- */
-class IForEachNavArea
-{
-public:
-	virtual bool Inspect( const CNavArea *area ) = 0;				// Invoked once on each area of the iterated set. Return false to stop iterating.
-	virtual void PostIteration( bool wasCompleteIteration ) { }		// Invoked after the iteration has ended. 'wasCompleteIteration' will be true if the entire set was iterated (ie: Inspect() never returned false)
-};
-
 
 //-------------------------------------------------------------------------------------------------------------------
 /**
@@ -63,13 +50,11 @@ public:
  */
 struct NavConnect
 {
-#if !defined( __clang__ )
 	NavConnect()
 	{
 		id = 0;
 		length = -1;
 	}
-#endif
 
 	union
 	{
@@ -112,6 +97,7 @@ typedef CUtlVectorUltraConservative<NavLadderConnect, CNavVectorAllocator> NavLa
 class HidingSpot
 {
 public:
+	virtual ~HidingSpot()	{ }
 
 	enum 
 	{ 
@@ -135,14 +121,11 @@ public:
 	const Vector &GetPosition( void ) const		{ return m_pos; }	// get the position of the hiding spot
 	unsigned int GetID( void ) const			{ return m_id; }
 	const CNavArea *GetArea( void ) const		{ return m_area; }	// return nav area this hiding spot is within
-	void SetArea( CNavArea *pArea ) { m_area = pArea; }
 
 	void Mark( void )							{ m_marker = m_masterMarker; }
 	bool IsMarked( void ) const					{ return (m_marker == m_masterMarker) ? true : false; }
 	static void ChangeMasterMarker( void )		{ ++m_masterMarker; }
 
-	void SetSaved( bool bSaved ) { m_bIsSaved = bSaved; }
-	bool IsSaved( void ) const { return m_bIsSaved; }
 
 public:
 	void SetFlags( int flags )				{ m_flags |= flags; }	// FOR INTERNAL USE ONLY
@@ -160,7 +143,6 @@ private:
 	CNavArea *m_area;										// the nav area containing this hiding spot
 
 	unsigned char m_flags;									// bit flags
-	bool m_bIsSaved;										// this hiding spot saves to the nav file (spots specified by entities do not save)
 
 	static unsigned int m_nextID;							// used when allocating spot ID's
 	static unsigned int m_masterMarker;						// used to mark spots
@@ -201,6 +183,11 @@ struct SpotEncounter
 };
 typedef CUtlVectorUltraConservative< SpotEncounter * > SpotEncounterVector;
 
+//-------------------------------------------------------------------------------------------------------------------
+
+class CNavArea;
+typedef CUtlVector< CNavArea * > NavAreaVector;
+extern NavAreaVector TheNavAreas;
 
 //-------------------------------------------------------------------------------------------------------------------
 /**
@@ -217,48 +204,51 @@ protected:
 	/* 24 */	float m_invDxCorners;
 	/* 28 */	float m_invDyCorners;
 	/* 32 */	float m_neZ;												// height of the implicit corner defined by (m_seCorner.x, m_nwCorner.y, m_neZ)
-	/* 36 */	float m_swZ;												// height of the implicit corner defined by (m_nwCorner.x, m_seCorner.y, m_neZ)
-	/* 40 */	float		m_danger[ MAX_NAV_TEAMS ];						// danger of this area, allowing bots to avoid areas where they died in the past - zero is no danger
-	/* 48 */	float		m_dangerTimestamp;								// time when danger value was set - used for decaying
-	/* 52 */	int			m_damagingTickCount;
+	/* 36 */	float m_swZ;												// height of the implicit corner defined by (m_nwCorner.x, m_seCorner.y, m_swZ)
+	/* 40 */	Vector m_center;											// centroid of area
 
-	/* 56 */	unsigned char m_playerCount[ MAX_NAV_TEAMS ];				// the number of players currently in this area
+	/* 52 */	unsigned char m_playerCount[ MAX_NAV_TEAMS ];				// the number of players currently in this area
 
-	/* 58 */	unsigned char m_isBlocked[ MAX_NAV_TEAMS ];					// if true, some part of the world is preventing movement through this nav area
+	/* 54 */	byte m_avoidanceObstacleHeight;								// if nonzero, a prop is obstructing movement through this nav area
+	/* 55 */	byte m_averageLightIntensity;
 
+	/* 56 */	unsigned int m_marker;										// used to flag the area as visited
 	/* 60 */	float m_totalCost;											// the distance so far plus an estimate of the distance left
 	/* 64 */	float m_costSoFar;											// distance travelled so far
 
 	/* 68 */	CNavArea *m_nextOpen, *m_prevOpen;							// only valid if m_openMarker == m_masterMarker
-	/* 76 */	uint32 m_openMarker;									    // if this equals the current marker value, we are on the open list
-	/* 80 */	uint32 m_marker;										    // used to flag the area as visited
-
-	/* 84 */	int	m_attributeFlags;										// set of attribute bit flags (see NavAttributeType)
+	/* 76 */	unsigned int m_openMarker;									// if this equals the current marker value, we are on the open list
+	/* 80 */	int	m_attributeFlags;										// set of attribute bit flags (see NavAttributeType)
 
 	//- connections to adjacent areas -------------------------------------------------------------------
-	/* 88 */	NavConnectVector m_connect[ NUM_DIRECTIONS ];				// a list of adjacent areas for each direction
-	/* 104*/	NavLadderConnectVector m_ladder[ CNavLadder::NUM_LADDER_DIRECTIONS ];	// list of ladders leading up and down from this area
+	/* 84 */	NavConnectVector m_connect[ NUM_DIRECTIONS ];				// a list of adjacent areas for each direction
+	/* 100*/	NavLadderConnectVector m_ladder[ CNavLadder::NUM_LADDER_DIRECTIONS ];	// list of ladders leading up and down from this area
+	/* 108*/	int m_damagingTickCount;									// this area is damaging through this tick count
 
-	/* 112 */	uint32 m_nearNavSearchMarker;								// used in GetNearestNavArea()
+	/* 112*/	unsigned int m_nearNavSearchMarker;							// used in GetNearestNavArea()
 
-	/* 116 */	uint16 m_isUnderwater : 15;									// true if the center of the area is underwater
-	/* 116.1 */ uint16 m_isInheritedFrom : 1;								// latch used during visibility inheritance computation
-	/* 118 */	uint16 /* NavTraverseType */ m_parentHow;							// how we get from parent to us
-	
-	/* 120*/	CNavArea *m_parent;											// the area just prior to this on in the search path
+	/* 116*/	CNavArea *m_parent;											// the area just prior to this on in the search path
+	/* 120*/	byte m_parentHow : 4;										// how we get from parent to us (NavTraverseType)
+	/* 120.5*/  byte m_highestCorner : 2;									// which corner is the highest (NavCornerType)
+	/* 120.75*/ byte m_lowestCorner : 2;									// which corner is the lowest (NavCornerType)
+	/* 121*/	byte m_potentialSurvivorVisibility;							// current set of Survivors that can potentially see this area
+	/* 122*/	byte m_completeSurvivorVisibility;							// current set of Survivors that can completely see this area
+	/* 123*/	byte m_isBlockedFlags;										// if true, some part of the world is preventing movement through this nav area
+
 	/* 124*/	float m_pathLengthSoFar;									// length of path so far, needed for limiting pathfind max path length
-	
 
 	/* *************** 360 cache line *************** */
+
+	/* 128*/	CFuncElevator *m_elevator;									// if non-NULL, this area is in an elevator's path. The elevator can transport us vertically to another area.
+	/* 132*/	NavConnectVector m_elevatorAreas;							// a list of areas reachable via elevator from this area
 
 	// --- End critical data --- 
 };
 
-class CNavArea : public CNavAreaCriticalData
+
+class CNavArea : protected CNavAreaCriticalData
 {
 public:
-	DECLARE_CLASS_NOBASE( CNavArea )
-
 	CNavArea( void );
 	virtual ~CNavArea();
 	
@@ -282,6 +272,8 @@ public:
 	virtual void SaveToSelectedSet( KeyValues *areaKey ) const;		// (EXTEND) saves attributes for the area to a KeyValues
 	virtual void RestoreFromSelectedSet( KeyValues *areaKey );		// (EXTEND) restores attributes from a KeyValues
 
+	virtual void Dump( CUtlBuffer &fileBuffer ) const;	//Dumps content of this nav area to human-readable text file
+
 	// for interactively building or generating nav areas
 	void Build( CNavNode *nwNode, CNavNode *neNode, CNavNode *seNode, CNavNode *swNode );
 	void Build( const Vector &corner, const Vector &otherCorner );
@@ -295,7 +287,8 @@ public:
 
 	unsigned int GetID( void ) const	{ return m_id; }		// return this area's unique ID
 	static void CompressIDs( void );							// re-orders area ID's so they are continuous
-	unsigned int GetDebugID( void ) const { return 0; }		// not used, need the space for cache optimization
+	int GetIndex( void ) const		{ Assert( TheNavAreas[m_index] == this ); return m_index; }
+	void SetIndex( int index )			{ Assert( TheNavAreas[index] == this ); m_index = index; }
 
 	void SetAttributes( int bits )			{ m_attributeFlags = bits; }
 	int GetAttributes( void ) const			{ return m_attributeFlags; }
@@ -306,9 +299,15 @@ public:
 	Place GetPlace( void ) const		{ return m_place; }		// get place descriptor
 
 	void MarkAsBlocked( int teamID, CBaseEntity *blocker, bool bGenerateEvent = true );	// An entity can force a nav area to be blocked
-	void MarkAsUnblocked( int teamID, bool bGenerateEvent = true );	// An entity can force a nav area to be blocked
 	virtual void UpdateBlocked( bool force = false, int teamID = TEAM_ANY );		// Updates the (un)blocked status of the nav area (throttled)
-	virtual bool IsBlocked( int teamID, bool ignoreNavBlockers = false ) const;
+	bool IsBlocked( int teamID, bool bFlowComputation = false ) const;				// bFlowComputation is true if we're computing flow distances or escape routes
+
+	bool IsBlockedRaw( int teamID) const		{ return ( teamID % MAX_NAV_TEAMS == 0 ) ? ( ( m_isBlockedFlags & NAV_TEAM_1_BIT ) != 0 ) : ( ( m_isBlockedFlags & NAV_TEAM_2_BIT ) != 0 ); } // note: avoiding ppc shift penalty
+	void SetBlockedRaw( int teamID )			{ m_isBlockedFlags |= 1 << ( teamID % MAX_NAV_TEAMS); }
+	void ClearBlockedRaw( int teamID )			{ m_isBlockedFlags &= ~( 1 << ( teamID % MAX_NAV_TEAMS) ); }
+	bool IsBlockedAnyRaw() const				{ return ( m_isBlockedFlags != 0); }
+	void SetBlockedAnyRaw()						{ m_isBlockedFlags = ( NAV_TEAM_1_BIT | NAV_TEAM_2_BIT ); }
+	void ClearBlockedAnyRaw()					{ m_isBlockedFlags = 0; }
 
 	void CheckFloor( CBaseEntity *ignore );						// Checks if there is a floor under the nav area, in case a breakable floor is gone
 
@@ -318,21 +317,28 @@ public:
 	float GetAvoidanceObstacleHeight( void ) const; // returns the maximum height of the obstruction above the ground
 
 	void CheckWaterLevel( void );
-	bool IsUnderwater( void ) const		{ return !!m_isUnderwater; }
+	bool IsUnderwater( void ) const		{ return m_isUnderwater; }
 
 	bool IsOverlapping( const Vector &pos, float tolerance = 0.0f ) const;	// return true if 'pos' is within 2D extents of area.
 	bool IsOverlapping( const CNavArea *area ) const;			// return true if 'area' overlaps our 2D extents
 	bool IsOverlapping( const Extent &extent ) const;			// return true if 'extent' overlaps our 2D extents
 	bool IsOverlappingX( const CNavArea *area ) const;			// return true if 'area' overlaps our X extent
 	bool IsOverlappingY( const CNavArea *area ) const;			// return true if 'area' overlaps our Y extent
-	inline float GetZ( const Vector * RESTRICT pPos ) const RESTRICT;			// return Z of area at (x,y) of 'pos'
-	inline float GetZ( const Vector &pos ) const RESTRICT;						// return Z of area at (x,y) of 'pos'
+	inline float GetZ( const Vector * RESTRICT pPos ) const ;			// return Z of area at (x,y) of 'pos'
+	inline float GetZ( const Vector &pos ) const;						// return Z of area at (x,y) of 'pos'
 	float GetZ( float x, float y ) const RESTRICT;				// return Z of area at (x,y) of 'pos'
+	inline float GetHighestZ() const;									// returns Z value of highest corner
+	inline float GetLowestZ() const;									// returns Z value of lowest corner
 	bool Contains( const Vector &pos ) const;					// return true if given point is on or above this area, but no others
 	bool Contains( const CNavArea *area ) const;	
 	bool IsCoplanar( const CNavArea *area ) const;				// return true if this area and given area are approximately co-planar
 	void GetClosestPointOnArea( const Vector * RESTRICT pPos, Vector *close ) const RESTRICT;	// return closest point to 'pos' on this area - returned point in 'close'
 	void GetClosestPointOnArea( const Vector &pos, Vector *close ) const { return GetClosestPointOnArea( &pos, close ); }
+	float GetZDeltaAtEdgeToArea( const CNavArea& area ) const;	// return z difference between point on passed area closest to center and point on this area closest to that point. Negative value means passed area is lower.
+	
+	bool IsZDeltaPossiblyTraversable( const CNavArea& area, float flJMaxJumpHeight, float flMaxDropHeight ) const;	// returns true if the Z delta at the edge between the areas is possibly jumpable/droppable (further test required),
+																													// returns false if definitely not jumpable/droppable.
+
 	float GetDistanceSquaredToPoint( const Vector &pos ) const;	// return shortest distance between point and this area
 	bool IsDegenerate( void ) const;							// return true if this area is badly formed
 	bool IsRoughlySquare( void ) const;							// return true if this area is approximately square
@@ -341,12 +347,10 @@ public:
 	void GetNodes( NavDirType dir, CUtlVector< CNavNode * > *nodes ) const;	// build a vector of nodes along the given direction
 	CNavNode *FindClosestNode( const Vector &pos, NavDirType dir ) const;	// returns the closest node along the given edge to the given point
 
-	bool IsContiguous( const CNavArea *other ) const;			// return true if the given area and 'other' share a colinear edge (ie: no drop-down or step/jump/climb)
-	float ComputeAdjacentConnectionHeightChange( const CNavArea *destinationArea ) const;			// return height change between edges of adjacent nav areas (not actual underlying ground)
-
 	bool IsEdge( NavDirType dir ) const;						// return true if there are no bi-directional links on the given side
 
 	bool IsDamaging( void ) const;								// Return true if continuous damage (ie: fire) is in this area
+	//float GetDamageRate( void ) const;						// Returns the rate of damage (health/sec) dealt in this area
 	void MarkAsDamaging( float duration );						// Mark this area is damaging for the next 'duration' seconds
 
 	bool IsVisible( const Vector &eye, Vector *visSpot = NULL ) const;	// return true if area is visible from the given eyepoint, return visible spot
@@ -358,16 +362,20 @@ public:
 	const NavConnectVector *GetAdjacentAreas( NavDirType dir ) const	{ return &m_connect[dir]; }
 	bool IsConnected( const CNavArea *area, NavDirType dir ) const;	// return true if given area is connected in given direction
 	bool IsConnected( const CNavLadder *ladder, CNavLadder::LadderDirectionType dir ) const;	// return true if given ladder is connected in given direction
-	float ComputeGroundHeightChange( const CNavArea *area );			// compute change in actual ground height from this area to given area
+	float ComputeHeightChange( const CNavArea *area );			// compute change in height from this area to given area
 
 	const NavConnectVector *GetIncomingConnections( NavDirType dir ) const	{ return &m_incomingConnect[dir]; }	// get areas connected TO this area by a ONE-WAY link (ie: we have no connection back to them)
 	void AddIncomingConnection( CNavArea *source, NavDirType incomingEdgeDir );
 
 	const NavLadderConnectVector *GetLadders( CNavLadder::LadderDirectionType dir ) const	{ return &m_ladder[dir]; }
+	bool HasElevator() const																{ return ( ( m_attributeFlags & NAV_MESH_HAS_ELEVATOR ) != 0 ); }
+	CFuncElevator *GetElevator( void ) const												{ Assert( !( m_attributeFlags & NAV_MESH_HAS_ELEVATOR ) == (m_elevator == NULL) ); return ( m_attributeFlags & NAV_MESH_HAS_ELEVATOR ) ? m_elevator : NULL; }
+	const NavConnectVector &GetElevatorAreas( void ) const									{ static NavConnectVector empty; return ( !HasElevator() ) ? empty : m_elevatorAreas; }	// return collection of areas reachable via elevator from this area
 
 	void ComputePortal( const CNavArea *to, NavDirType dir, Vector *center, float *halfWidth ) const;		// compute portal to adjacent area
 	NavDirType ComputeLargestPortal( const CNavArea *to, Vector *center, float *halfWidth ) const;		// compute largest portal to adjacent area, returning direction
-	void ComputeClosestPointInPortal( const CNavArea *to, NavDirType dir, const Vector &fromPos, Vector *closePos ) const; // compute closest point within the "portal" between to adjacent areas
+	void ComputeClosestPointInPortal( const CNavArea *to, NavDirType dir, const Vector &fromPos, Vector *closePos, float margin ) const; // compute closest point within the "portal" between to adjacent areas
+	bool IsLineToPointWithinPortal( const CNavArea *to, NavDirType dir, const Vector &fromPos, const Vector& toPos, float margin ) const;
 	NavDirType ComputeDirection( Vector *point ) const;			// return direction from this area to the given point
 
 	//- for hunting algorithm ---------------------------------------------------------------------------
@@ -376,9 +384,6 @@ public:
 
 	//- hiding spots ------------------------------------------------------------------------------------
 	const HidingSpotVector *GetHidingSpots( void ) const	{ return &m_hidingSpots; }
-	void AddHidingSpot( HidingSpot * pSpot );
-	void RemoveHidingSpot( HidingSpot * pSpot );
-	unsigned char GetSavedHidingSpotCount( void ) const;
 
 	SpotEncounter *GetSpotEncounter( const CNavArea *from, const CNavArea *to );	// given the areas we are moving between, return the spots we will encounter
 	int GetSpotEncounterCount( void ) const				{ return m_spotEncounters.Count(); }
@@ -391,27 +396,18 @@ public:
 	//- extents -----------------------------------------------------------------------------------------
 	float GetSizeX( void ) const			{ return m_seCorner.x - m_nwCorner.x; }
 	float GetSizeY( void ) const			{ return m_seCorner.y - m_nwCorner.y; }
+	const Vector &GetNWCorner() const		{ return m_nwCorner; }
+	const Vector &GetSECorner() const		{ return m_seCorner; }
 	void GetExtent( Extent *extent ) const;						// return a computed extent (XY is in m_nwCorner and m_seCorner, Z is computed)
-
-	Vector GetCenter( void ) const	
-	{ 
-		Vector center;
-
-		center.x = (m_nwCorner.x + m_seCorner.x)/2.0f;
-		center.y = (m_nwCorner.y + m_seCorner.y)/2.0f;
-		center.z = (m_nwCorner.z + m_seCorner.z)/2.0f;
-
-		return center; 
-	}
-
-	Vector GetRandomPoint( void ) const;
+	const Vector &GetCenter( void ) const	{ return m_center; }
 	Vector GetCorner( NavCornerType corner ) const;
 	void SetCorner( NavCornerType corner, const Vector& newPosition );
 	void ComputeNormal( Vector *normal, bool alternate = false ) const;	// Computes the area's normal based on m_nwCorner.  If 'alternate' is specified, m_seCorner is used instead.
 	void RemoveOrthogonalConnections( NavDirType dir );
 
 	//- occupy time ------------------------------------------------------------------------------------
-	virtual float GetEarliestOccupyTime( int teamID ) const;			// returns the minimum time for someone of the given team to reach this spot from their spawn
+	float GetEarliestOccupyTime( int teamID ) const;			// returns the minimum time for someone of the given team to reach this spot from their spawn
+	bool IsBattlefront( void ) const	{ return m_isBattlefront; }	// true if this area is a "battlefront" - where rushing teams initially meet
 
 	//- player counting --------------------------------------------------------------------------------
 	void IncrementPlayerCount( int teamID, int entIndex );		// add one player to this area's count
@@ -421,7 +417,7 @@ public:
 	//- lighting ----------------------------------------------------------------------------------------
 	float GetLightIntensity( const Vector &pos ) const;			// returns a 0..1 light intensity for the given point
 	float GetLightIntensity( float x, float y ) const;			// returns a 0..1 light intensity for the given point
-	float GetLightIntensity( void ) const;						// returns a 0..1 light intensity averaged over the whole area
+	float GetAverageLightIntensity( void ) const;						// returns a 0..1 light intensity averaged over the whole area
 
 	//- A* pathfinding algorithm ------------------------------------------------------------------------
 	static void MakeNewMarker( void )	{ ++m_masterMarker; if (m_masterMarker == 0) m_masterMarker = 1; }
@@ -433,6 +429,7 @@ public:
 	NavTraverseType GetParentHow( void ) const	{ return (NavTraverseType)m_parentHow; }
 
 	bool IsOpen( void ) const;									// true if on "open list"
+	void MarkOpen( void );
 	void AddToOpenList( void );									// add to open list in decreasing value order
 	void AddToOpenListTail( void );								// add to tail of the open list
 	void UpdateOnOpenList( void );								// a smaller value has been found, update this area on the open list
@@ -457,10 +454,11 @@ public:
 
 	//- editing -----------------------------------------------------------------------------------------
 	virtual void Draw( void ) const;							// draw area for debugging & editing
-	virtual void DrawFilled( int r, int g, int b, int a, float deltaT = 0.1f, bool noDepthTest = true, float margin = 5.0f ) const;	// draw area as a filled rect of the given color
+	virtual void DrawFilled( int r, int g, int b, int a, float deltaT = 0.1f, bool noDepthTest = true ) const;	// draw area as a filled rect of the given color
 	virtual void DrawSelectedSet( const Vector &shift ) const;	// draw this area as part of a selected set
 	void DrawDragSelectionSet( Color &dragSelectionSetColor ) const;
 	void DrawConnectedAreas( void ) const;
+	void DrawAreaConnection( CNavArea *pAdjacentArea, NavDirType dir, int nOneWayColor, int nTwoWayColor ) const;
 	void DrawHidingSpots( void ) const;
 	bool SplitEdit( bool splitAlongX, float splitEdge, CNavArea **outAlpha = NULL, CNavArea **outBeta = NULL );	// split this area into two areas at the given edge
 	bool MergeEdit( CNavArea *adj );							// merge this area and given adjacent area 
@@ -482,171 +480,18 @@ public:
 	virtual void ComputeEarliestOccupyTimes( void );
 	virtual void CustomAnalysis( bool isIncremental = false ) { }	// for game-specific analysis
 	virtual bool ComputeLighting( void );						// compute 0..1 light intensity at corners and center (requires client via listenserver)
+
+	void RecomputeAverageLightIntensity();
 	bool TestStairs( void );									// Test an area for being on stairs
 	virtual bool IsAbleToMergeWith( CNavArea *other ) const;
 
 	virtual void InheritAttributes( CNavArea *first, CNavArea *second = NULL );
 
-
-	//- visibility -------------------------------------------------------------------------------------
-	enum VisibilityType
-	{
-		NOT_VISIBLE				= 0x00,
-		POTENTIALLY_VISIBLE		= 0x01,
-		COMPLETELY_VISIBLE		= 0x02,
-	};
-
-	VisibilityType ComputeVisibility( const CNavArea *area, bool isPVSValid, bool bCheckPVS = true, bool *pOutsidePVS = NULL ) const;	// do actual line-of-sight traces to determine if any part of given area is visible from this area
-	void SetupPVS( void ) const;
-	bool IsInPVS( void ) const;					// return true if this area is within the current PVS
-
-	struct AreaBindInfo							// for pointer loading and binding
-	{
-		union
-		{
-			CNavArea *area;
-			unsigned int id;
-		};
-
-		unsigned char attributes;				// VisibilityType
-
-		bool operator==( const AreaBindInfo &other ) const
-		{
-			return ( area == other.area );
-		}
-	};
-
-	virtual bool IsEntirelyVisible( const Vector &eye, CBaseEntity *ignore = NULL ) const;				// return true if entire area is visible from given eyepoint (CPU intensive)
-	virtual bool IsPartiallyVisible( const Vector &eye, CBaseEntity *ignore = NULL ) const;				// return true if any portion of the area is visible from given eyepoint (CPU intensive)
-
-	virtual bool IsPotentiallyVisible( const CNavArea *area ) const;		// return true if given area is potentially visible from somewhere in this area (very fast)
-	virtual bool IsPotentiallyVisibleToTeam( int team ) const;				// return true if any portion of this area is visible to anyone on the given team (very fast)
-
-	virtual bool IsCompletelyVisible( const CNavArea *area ) const;			// return true if given area is completely visible from somewhere in this area (very fast)
-	virtual bool IsCompletelyVisibleToTeam( int team ) const;				// return true if given area is completely visible from somewhere in this area by someone on the team (very fast)
-
-	//-------------------------------------------------------------------------------------
-	/**
-	 * Apply the functor to all navigation areas that are potentially
-	 * visible from this area.
-	 */
-	template < typename Functor >
-	bool ForAllPotentiallyVisibleAreas( Functor &func )
-	{
-		int i;
-
-		++s_nCurrVisTestCounter;
-
-		for ( i=0; i<m_potentiallyVisibleAreas.Count(); ++i )
-		{
-			CNavArea *area = m_potentiallyVisibleAreas[i].area;
-			if ( !area )
-				continue;
-
-			// If this assertion triggers, an area is in here twice!
-			Assert( area->m_nVisTestCounter != s_nCurrVisTestCounter );
-			area->m_nVisTestCounter = s_nCurrVisTestCounter;
-
-			if ( m_potentiallyVisibleAreas[i].attributes == NOT_VISIBLE )
-				continue;
-			
-			if ( func( area ) == false )
-				return false;
-		}
-
-		// for each inherited area
-		if ( !m_inheritVisibilityFrom.area )
-			return true;
-
-		CAreaBindInfoArray &inherited = m_inheritVisibilityFrom.area->m_potentiallyVisibleAreas;
-
-		for ( i=0; i<inherited.Count(); ++i )
-		{
-			if ( !inherited[i].area )
-				continue;
-
-			// We may have visited this from m_potentiallyVisibleAreas
-			if ( inherited[i].area->m_nVisTestCounter == s_nCurrVisTestCounter )
-				continue;
-
-			// Theoretically, this shouldn't matter. But, just in case!
-			inherited[i].area->m_nVisTestCounter = s_nCurrVisTestCounter;
-
-			if ( inherited[i].attributes == NOT_VISIBLE )
-				continue;
-
-			if ( func( inherited[i].area ) == false )
-				return false;
-		}
-
-		return true;
-	}
-
-	//-------------------------------------------------------------------------------------
-	/**
-	 * Apply the functor to all navigation areas that are
-	 * completely visible from somewhere in this area.
-	 */
-	template < typename Functor >
-	bool ForAllCompletelyVisibleAreas( Functor &func )
-	{
-		int i;
-
-		++s_nCurrVisTestCounter;
-
-		for ( i=0; i<m_potentiallyVisibleAreas.Count(); ++i )
-		{
-			CNavArea *area = m_potentiallyVisibleAreas[i].area;
-			if ( !area )
-				continue;
-
-			// If this assertion triggers, an area is in here twice!
-			Assert( area->m_nVisTestCounter != s_nCurrVisTestCounter );
-			area->m_nVisTestCounter = s_nCurrVisTestCounter;
-
-			if ( ( m_potentiallyVisibleAreas[i].attributes & COMPLETELY_VISIBLE ) == 0 )
-				continue;
-
-			if ( func( area ) == false )
-				return false;
-		}
-
-		if ( !m_inheritVisibilityFrom.area )
-			return true;
-
-		// for each inherited area
-		CAreaBindInfoArray &inherited = m_inheritVisibilityFrom.area->m_potentiallyVisibleAreas;
-
-		for ( i=0; i<inherited.Count(); ++i )
-		{
-			if ( !inherited[i].area )
-				continue;
-			
-			// We may have visited this from m_potentiallyVisibleAreas
-			if ( inherited[i].area->m_nVisTestCounter == s_nCurrVisTestCounter )
-				continue;
-
-			// Theoretically, this shouldn't matter. But, just in case!
-			inherited[i].area->m_nVisTestCounter = s_nCurrVisTestCounter;
-
-			if ( ( inherited[i].attributes & COMPLETELY_VISIBLE ) == 0 )
-				continue;
-
-			if ( func( inherited[i].area ) == false )
-				return false;
-		}
-
-		return true;
-	}
-
-
-protected:
-	void UnblockArea( void );
+	void UnblockArea( void );									// unblock the area and notify the nav mesh
 
 private:
 	friend class CNavMesh;
 	friend class CNavLadder;
-	friend class CCSNavArea;									// allow CS load code to complete replace our default load behavior
 
 	static bool m_isReset;										// if true, don't bother cleaning up in destructor since everything is going away
 
@@ -663,22 +508,31 @@ private:
 		sw           se
 					m_seCorner
 	*/
+	
+	void ComputeMinMaxCornerZ( void );							// Figures out m_highestCorner and m_lowestCorner from corner coordinates
 
 	static unsigned int m_nextID;								// used to allocate unique IDs
 	unsigned int m_id;											// unique area ID
+	unsigned int m_index;
 
 	Place m_place;												// place descriptor
 
 	CountdownTimer m_blockedTimer;								// Throttle checks on our blocked state while blocked
 	void UpdateBlockedFromNavBlockers( void );					// checks if nav blockers are still blocking the area
+	void UpdateBlockedFromTrace( bool force, int teamID, bool bBlockedByNavBlocker );	// Check if the nav area is blocked using a hull trace
 
-	float m_avoidanceObstacleHeight;							// if nonzero, a prop is obstructing movement through this nav area
+	bool m_isUnderwater;										// true if the center of the area is underwater
+
+	bool m_isBattlefront;
+
 	CountdownTimer m_avoidanceObstacleTimer;					// Throttle checks on our obstructed state while obstructed
 
 	//- for hunting -------------------------------------------------------------------------------------
 	float m_clearedTimestamp[ MAX_NAV_TEAMS ];					// time this area was last "cleared" of enemies
 
 	//- "danger" ----------------------------------------------------------------------------------------
+	float m_danger[ MAX_NAV_TEAMS ];							// danger of this area, allowing bots to avoid areas where they died in the past - zero is no danger
+	float m_dangerTimestamp[ MAX_NAV_TEAMS ];					// time when danger value was set - used for decaying
 	void DecayDanger( void );
 
 	//- hiding spots ------------------------------------------------------------------------------------
@@ -699,13 +553,10 @@ private:
 	float m_lightIntensity[ NUM_CORNERS ];						// 0..1 light intensity at corners
 
 	//- A* pathfinding algorithm ------------------------------------------------------------------------
-	static uint32 m_masterMarker;
+	static unsigned int m_masterMarker;
 
 	static CNavArea *m_openList;
 	static CNavArea *m_openListTail;
-
-	//- connections to adjacent areas -------------------------------------------------------------------
-	NavConnectVector m_incomingConnect[ NUM_DIRECTIONS ];		// a list of adjacent areas for each direction that connect TO us, but we have no connection back to them
 
 	//---------------------------------------------------------------------------------------------------
 	CNavNode *m_node[ NUM_CORNERS ];							// nav nodes at each corner of the area
@@ -719,35 +570,17 @@ private:
 
 	void FinishSplitEdit( CNavArea *newArea, NavDirType ignoreEdge );	// given the portion of the original area, update its internal data
 
-	void CalcDebugID();
+	CUtlVectorConservative<CNavArea *> m_overlappingAreas;		// list of areas that overlap this area
 
 	CNavArea *m_prevHash, *m_nextHash;							// for hash table in CNavMesh
 
-	void ConnectElevators( void );								// find elevator connections between areas
+	void ConnectElevator( CFuncElevator* elevator, Extent &elevatorExtent );	// find elevator connections between areas
 
-	//- visibility --------------------------------------------------------------------------------------
-	void ComputeVisibilityToMesh( void );						// compute visibility to surrounding mesh
-	void ResetPotentiallyVisibleAreas();
-	static void ComputeVisToArea( CNavArea *&pOtherArea );
-
-	typedef CUtlVectorConservative<AreaBindInfo> CAreaBindInfoArray; // shaves 8 bytes off structure caused by need to support editing
-
-	AreaBindInfo m_inheritVisibilityFrom;						// if non-NULL, m_potentiallyVisibleAreas becomes a list of additions and deletions (NOT_VISIBLE) to the list of this area
-
-	// This does not appear to be used in CS:GO, so take it out of the instances for now
-	CAreaBindInfoArray m_potentiallyVisibleAreas;				// list of areas potentially visible from inside this area (after PostLoad(), use area portion of union)
-
-	const CAreaBindInfoArray &ComputeVisibilityDelta( const CNavArea *other ) const;	// return a list of the delta between our visibility list and the given adjacent area
-
-	uint32 m_nVisTestCounter;
-	static uint32 s_nCurrVisTestCounter;
-public:
-	static EnginePVSContext_t s_EnginePVSContext;
+	//- connections to adjacent areas -------------------------------------------------------------------
+	// This is at the end of CNavArea so that it shares the same cache line as data at the start of derived classes.
+	// It's protected so derived classes can verify that it shares the same cache line
+	NavConnectVector m_incomingConnect[ NUM_DIRECTIONS ];		// a list of adjacent areas for each direction that connect TO us, but we have no connection back to them
 };
-
-typedef CUtlVector< CNavArea * > NavAreaVector;
-extern NavAreaVector TheNavAreas;
-
 
 //--------------------------------------------------------------------------------------------------------------
 //--------------------------------------------------------------------------------------------------------------
@@ -785,6 +618,11 @@ inline CNavArea *CNavArea::GetAdjacentArea( NavDirType dir, int i ) const
 inline bool CNavArea::IsOpen( void ) const
 {
 	return (m_openMarker == m_masterMarker) ? true : false;
+}
+
+inline void CNavArea::MarkOpen( void )
+{
+	m_openMarker = m_masterMarker;
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -875,14 +713,14 @@ inline void CNavArea::MarkAsDamaging( float duration )
 //--------------------------------------------------------------------------------------------------------------
 inline bool CNavArea::HasAvoidanceObstacle( float maxObstructionHeight ) const
 {
-	return m_avoidanceObstacleHeight > maxObstructionHeight;
+	return m_avoidanceObstacleHeight && (float)m_avoidanceObstacleHeight > maxObstructionHeight;
 }
 
 
 //--------------------------------------------------------------------------------------------------------------
 inline float CNavArea::GetAvoidanceObstacleHeight( void ) const
 {
-	return m_avoidanceObstacleHeight;
+	return ( !m_avoidanceObstacleHeight ) ? 0.f : (float)m_avoidanceObstacleHeight;
 }
 
 
@@ -895,7 +733,7 @@ inline bool CNavArea::IsVisible( const Vector &eye, Vector *visSpot ) const
 	const float offset = 0.75f * HumanHeight;
 
 	// check center first
-	UTIL_TraceLine( eye, GetCenter() + Vector( 0, 0, offset ), MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE, &traceFilter, &result );
+	UTIL_TraceLine( eye, GetCenter() + Vector( 0, 0, offset ), MASK_L4D_VISION, &traceFilter, &result );
 	if (result.fraction == 1.0f)
 	{
 		// we can see this area
@@ -909,7 +747,7 @@ inline bool CNavArea::IsVisible( const Vector &eye, Vector *visSpot ) const
 	for( int c=0; c<NUM_CORNERS; ++c )
 	{
 		corner = GetCorner( (NavCornerType)c );
-		UTIL_TraceLine( eye, corner + Vector( 0, 0, offset ), MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE, &traceFilter, &result );
+		UTIL_TraceLine( eye, corner + Vector( 0, 0, offset ), MASK_L4D_VISION, &traceFilter, &result );
 		if (result.fraction == 1.0f)
 		{
 			// we can see this area
@@ -944,7 +782,7 @@ inline void CNavArea::DecrementPlayerCount( int teamID, int entIndex )
 
 	if (m_playerCount[ teamID ] == 0)
 	{
-		DevWarning( "CNavArea::IncrementPlayerCount: Underflow\n" );
+		DevMsg( "CNavArea::IncrementPlayerCount: Underflow\n" );
 		return;
 	}
 
@@ -983,6 +821,40 @@ inline float CNavArea::GetZ( const Vector * RESTRICT pos ) const RESTRICT
 inline float CNavArea::GetZ( const Vector & pos ) const RESTRICT
 {
 	return GetZ( pos.x, pos.y );
+}
+
+
+
+inline float CNavArea::GetHighestZ() const
+{
+	switch ( m_highestCorner )
+	{
+	case NORTH_WEST:
+		return m_nwCorner.z;
+	case NORTH_EAST:
+		return m_neZ;
+	case SOUTH_EAST:
+		return m_seCorner.z;
+	case SOUTH_WEST:
+	default:
+		return m_swZ;
+	}
+}
+
+inline float CNavArea::GetLowestZ() const
+{
+	switch ( m_lowestCorner )
+	{
+	case NORTH_WEST:
+		return m_nwCorner.z;
+	case NORTH_EAST:
+		return m_neZ;
+	case SOUTH_EAST:
+		return m_seCorner.z;
+	case SOUTH_WEST:
+	default:
+		return m_swZ;
+	}
 }
 
 //--------------------------------------------------------------------------------------------------------------

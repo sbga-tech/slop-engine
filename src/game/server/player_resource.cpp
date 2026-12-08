@@ -17,22 +17,20 @@ IMPLEMENT_SERVERCLASS_ST_NOBASE(CPlayerResource, DT_PlayerResource)
 //	SendPropArray( SendPropString( SENDINFO(m_szName[0]) ), SENDARRAYINFO(m_szName) ),
 	SendPropArray3( SENDINFO_ARRAY3(m_iPing), SendPropInt( SENDINFO_ARRAY(m_iPing), 10, SPROP_UNSIGNED ) ),
 //	SendPropArray( SendPropInt( SENDINFO_ARRAY(m_iPacketloss), 7, SPROP_UNSIGNED ), m_iPacketloss ),
-	SendPropArray3( SENDINFO_ARRAY3(m_iKills), SendPropInt( SENDINFO_ARRAY(m_iKills), 16 ) ),
-	SendPropArray3( SENDINFO_ARRAY3(m_iAssists), SendPropInt( SENDINFO_ARRAY(m_iAssists), 16 ) ),
+	SendPropArray3( SENDINFO_ARRAY3(m_iScore), SendPropInt( SENDINFO_ARRAY(m_iScore), 16 ) ),
+	SendPropArray3( SENDINFO_ARRAY3(m_iTankTickets), SendPropInt( SENDINFO_ARRAY(m_iTankTickets), 16 ) ),
 	SendPropArray3( SENDINFO_ARRAY3(m_iDeaths), SendPropInt( SENDINFO_ARRAY(m_iDeaths), 12 ) ),
 	SendPropArray3( SENDINFO_ARRAY3(m_bConnected), SendPropInt( SENDINFO_ARRAY(m_bConnected), 1, SPROP_UNSIGNED ) ),
 	SendPropArray3( SENDINFO_ARRAY3(m_iTeam), SendPropInt( SENDINFO_ARRAY(m_iTeam), 4 ) ),
-	SendPropArray3( SENDINFO_ARRAY3(m_iPendingTeam), SendPropInt( SENDINFO_ARRAY(m_iPendingTeam), 4 ) ),
 	SendPropArray3( SENDINFO_ARRAY3(m_bAlive), SendPropInt( SENDINFO_ARRAY(m_bAlive), 1, SPROP_UNSIGNED ) ),
-	SendPropArray3( SENDINFO_ARRAY3(m_iHealth), SendPropInt( SENDINFO_ARRAY(m_iHealth), 10 ) ),
-	SendPropArray3( SENDINFO_ARRAY3(m_iCoachingTeam), SendPropInt( SENDINFO_ARRAY(m_iCoachingTeam), 4 ) ),
+	SendPropArray3( SENDINFO_ARRAY3(m_iHealth), SendPropInt( SENDINFO_ARRAY(m_iHealth), 16, SPROP_UNSIGNED ) ),
 END_SEND_TABLE()
 
 BEGIN_DATADESC( CPlayerResource )
 
 	// DEFINE_ARRAY( m_iPing, FIELD_INTEGER, MAX_PLAYERS+1 ),
 	// DEFINE_ARRAY( m_iPacketloss, FIELD_INTEGER, MAX_PLAYERS+1 ),
-	// DEFINE_ARRAY( m_iKills, FIELD_INTEGER, MAX_PLAYERS+1 ),
+	// DEFINE_ARRAY( m_iScore, FIELD_INTEGER, MAX_PLAYERS+1 ),
 	// DEFINE_ARRAY( m_iDeaths, FIELD_INTEGER, MAX_PLAYERS+1 ),
 	// DEFINE_ARRAY( m_bConnected, FIELD_INTEGER, MAX_PLAYERS+1 ),
 	// DEFINE_FIELD( m_flNextPingUpdate, FIELD_FLOAT ),
@@ -58,14 +56,12 @@ void CPlayerResource::Spawn( void )
 	for ( int i=0; i < MAX_PLAYERS+1; i++ )
 	{
 		m_iPing.Set( i, 0 );
-		m_iKills.Set( i, 0 );
-		m_iAssists.Set( i, 0 );
+		m_iScore.Set( i, 0 );
+		m_iTankTickets.Set( i, 0 );
 		m_iDeaths.Set( i, 0 );
 		m_bConnected.Set( i, 0 );
 		m_iTeam.Set( i, 0 );
-		m_iPendingTeam.Set( i, 0 );
 		m_bAlive.Set( i, 0 );
-		m_iCoachingTeam.Set( i, 0 );
 	}
 
 	SetThink( &CPlayerResource::ResourceThink );
@@ -105,15 +101,13 @@ void CPlayerResource::UpdatePlayerData( void )
 		
 		if ( pPlayer && pPlayer->IsConnected() )
 		{
-			m_iKills.Set( i, pPlayer->FragCount() );
-			m_iAssists.Set(i, pPlayer->AssistsCount() ); 
+			// TERROR
+			// Moved down to CS level m_iScore.Set( i, pPlayer->FragCount() );
 			m_iDeaths.Set( i, pPlayer->DeathCount() );
 			m_bConnected.Set( i, 1 );
 			m_iTeam.Set( i, pPlayer->GetTeamNumber() );
-			m_iPendingTeam.Set( i, pPlayer->GetPendingTeamNumber() );
 			m_bAlive.Set( i, pPlayer->IsAlive()?1:0 );
 			m_iHealth.Set(i, MAX( 0, pPlayer->GetHealth() ) );
-			m_iCoachingTeam.Set( i, pPlayer->GetCoachingTeam() );
 
 			// Don't update ping / packetloss everytime
 
@@ -136,15 +130,4 @@ void CPlayerResource::UpdatePlayerData( void )
 			m_bConnected.Set( i, 0 );
 		}
 	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Exposes smooth player ping that this PR accumulates over time
-//-----------------------------------------------------------------------------
-int CPlayerResource::GetPlayerSmoothPing( int iClientIndex )
-{
-	if ( ( iClientIndex > 0 ) && ( iClientIndex <= gpGlobals->maxClients ) )
-		return m_iPing.Get( iClientIndex );
-	else
-		return 0;
 }

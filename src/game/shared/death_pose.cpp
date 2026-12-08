@@ -13,7 +13,7 @@
 
 #ifdef CLIENT_DLL
 
-void GetRagdollCurSequenceWithDeathPose( C_BaseAnimating *entity, matrix3x4a_t *curBones, float flTime, int activity, int frame )
+void GetRagdollCurSequenceWithDeathPose( C_BaseAnimating *entity, matrix3x4_t *curBones, float flTime, int activity, int frame )
 {
 	// blow the cached prev bones
 	entity->InvalidateBoneCache();
@@ -72,24 +72,11 @@ void GetRagdollCurSequenceWithDeathPose( C_BaseAnimating *entity, matrix3x4a_t *
 
 #else // !CLIENT_DLL
 
-Activity GetDeathPoseActivity( CBaseAnimating *entity, const CTakeDamageInfo &info )
+Activity GetDeathPoseActivity( CBaseAnimating *entity, const CTakeDamageInfo &info, bool ducked )
 {
 	if ( !entity )
 	{
 		return ACT_INVALID;
-	}
-
-	// Get the entity's current activity.
-	Activity aCurrentActivity = entity->GetSequenceActivity( entity->GetSequence() );
-
-	// Determine if the enitiy is crouched or not
-	bool bCrouched = false;
-	switch ( aCurrentActivity )
-	{
-		case ACT_CROUCHIDLE:
-		case ACT_RUN_CROUCH:
-			bCrouched = true;
-			break;
 	}
 
 	Activity aActivity;
@@ -122,41 +109,29 @@ Activity GetDeathPoseActivity( CBaseAnimating *entity, const CTakeDamageInfo &in
 	{
 		if ( bNegativeRight == true )
 		{
-			if ( bCrouched == true )
-				aActivity = ACT_DIE_CROUCH_LEFTSIDE;
-			else
-				aActivity = ACT_DIE_LEFTSIDE;
+			aActivity = (ducked) ? ACT_DIE_CROUCH_LEFTSIDE : ACT_DIE_LEFTSIDE;
 		}
-		else 
+		else
 		{
-			if ( bCrouched == true )
-				aActivity = ACT_DIE_CROUCH_RIGHTSIDE;
-			else
-				aActivity = ACT_DIE_RIGHTSIDE;
+			aActivity = (ducked) ? ACT_DIE_CROUCH_RIGHTSIDE : ACT_DIE_RIGHTSIDE;
 		}
 	}
 	else
 	{
 		if ( bNegativeForward == true )
 		{
-			if ( bCrouched == true )
-				aActivity = ACT_DIE_CROUCH_BACKSIDE;
-			else
-				aActivity = ACT_DIE_BACKSIDE;
+			aActivity = (ducked) ? ACT_DIE_CROUCH_BACKSIDE : ACT_DIE_BACKSIDE;
 		}
-		else 
+		else
 		{
-			if ( bCrouched == true )
-				aActivity = ACT_DIE_CROUCH_FRONTSIDE;
-			else
-				aActivity = ACT_DIE_FRONTSIDE;
+			aActivity = (ducked) ? ACT_DIE_CROUCH_FRONTSIDE : ACT_DIE_FRONTSIDE;
 		}
 	}
 
 	return aActivity;
 }
 
-void SelectDeathPoseActivityAndFrame( CBaseAnimating *entity, const CTakeDamageInfo &info, int hitgroup, Activity& activity, int& frame )
+void SelectDeathPoseActivityAndFrame( CBaseAnimating *entity, const CTakeDamageInfo &info, int hitgroup, Activity& activity, int& frame, bool ducked )
 {
 	activity = ACT_INVALID;
 	frame = 0;
@@ -164,7 +139,7 @@ void SelectDeathPoseActivityAndFrame( CBaseAnimating *entity, const CTakeDamageI
 	if ( !entity->GetModelPtr() )
 		return;
 
-	activity = GetDeathPoseActivity( entity, info );
+	activity = GetDeathPoseActivity( entity, info, ducked );
 	frame = DEATH_FRAME_HEAD;
 
 	switch( hitgroup )
@@ -175,7 +150,7 @@ void SelectDeathPoseActivityAndFrame( CBaseAnimating *entity, const CTakeDamageI
 		{
 			return;
 		}
-			
+
 		case HITGROUP_HEAD:
 		{
 			frame = DEATH_FRAME_HEAD;
@@ -190,7 +165,6 @@ void SelectDeathPoseActivityAndFrame( CBaseAnimating *entity, const CTakeDamageI
 			break;
 
 		case HITGROUP_CHEST:
-		case HITGROUP_NECK:
 		case HITGROUP_STOMACH:
 			frame = DEATH_FRAME_STOMACH;
 			break;

@@ -30,6 +30,7 @@ namespace NDebugOverlay
 	void	Grid( const Vector &vPosition );
 	void	Text( const Vector &origin, const char *text, bool bViewCheck, float flDuration );
 	void	ScreenText( float fXpos, float fYpos, const char *text, int r, int g, int b, int a, float flDuration);
+	void	ScreenTextLine( float fXpos, float fYpos, int iLine, const char *text, int r, int g, int b, int a, float flDuration);
 	void	Cross3D(const Vector &position, const Vector &mins, const Vector &maxs, int r, int g, int b, bool noDepthTest, float flDuration );
 	void	Cross3D(const Vector &position, float size, int r, int g, int b, bool noDepthTest, float flDuration );
 	void	Cross3DOriented( const Vector &position, const QAngle &angles, float size, int r, int g, int b, bool noDepthTest, float flDuration );
@@ -48,7 +49,6 @@ namespace NDebugOverlay
 	void	Sphere( const Vector &position, const QAngle &angles, float radius, int r, int g, int b, int a, bool bNoDepthTest, float flDuration );
 	void	Cone( const Vector &position, const Vector &axis, float angleRadians, float length, int r, int g, int b, int a, bool bNoDepthTest, float flDuration );
 	void	Cross( const Vector &position, float radius, int r, int g, int b, bool bNoDepthTest, float flDuration );
-	void	Capsule(const Vector &vStart, const Vector &vEnd, const float &flRadius, int r, int g, int b, int a, float flDuration, bool bWireframe = true, bool bNoDepthTest = false);
 	void	PurgeTextOverlays();
 };
 

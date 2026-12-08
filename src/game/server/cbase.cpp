@@ -1,4 +1,4 @@
-//========= Copyright © 1996-2008, Valve Corporation, All rights reserved. ====
+//========= Copyright © 1996-2008, Valve Corporation, All rights reserved. ==== 
 /*
 Entity Data Descriptions
 
@@ -185,18 +185,6 @@ CEventAction::CEventAction( const char *ActionData )
 	}
 }
 
-CEventAction::CEventAction( const CEventAction &p_EventAction )
-{
-	m_pNext = NULL;
-	m_iIDStamp = ++s_iNextIDStamp;
-
-	m_flDelay = p_EventAction.m_flDelay;
-	m_iTarget = p_EventAction.m_iTarget;
-	m_iParameter = p_EventAction.m_iParameter;
-	m_iTargetInput = p_EventAction.m_iTargetInput;
-	m_nTimesToFire = p_EventAction.m_nTimesToFire;
-}
-
 
 // this memory pool stores blocks around the size of CEventAction/inputitem_t structs
 // can be used for other blocks; will error if to big a block is tried to be allocated
@@ -289,22 +277,19 @@ void CBaseEntityOutput::FireOutput(variant_t Value, CBaseEntity *pActivator, CBa
 			g_EventQueue.AddEvent( STRING(ev->m_iTarget), STRING(ev->m_iTargetInput), ValueOverride, ev->m_flDelay, pActivator, pCaller, ev->m_iIDStamp );
 		}
 
-		if ( developer.GetBool() )
+		if ( ev->m_flDelay )
 		{
-			if ( ev->m_flDelay )
-			{
-				char szBuffer[256];
-				Q_snprintf( szBuffer, sizeof(szBuffer), "(%0.2f) output: (%s,%s) -> (%s,%s,%.1f)(%s)\n", gpGlobals->curtime, pCaller ? STRING(pCaller->m_iClassname) : "NULL", pCaller ? STRING(pCaller->GetEntityName()) : "NULL", STRING(ev->m_iTarget), STRING(ev->m_iTargetInput), ev->m_flDelay, STRING(ev->m_iParameter) );
-				DevMsg( 2, "%s", szBuffer );
-				ADD_DEBUG_HISTORY( HISTORY_ENTITY_IO, szBuffer );
-			}
-			else
-			{
-				char szBuffer[256];
-				Q_snprintf( szBuffer, sizeof(szBuffer), "(%0.2f) output: (%s,%s) -> (%s,%s)(%s)\n", gpGlobals->curtime, pCaller ? STRING(pCaller->m_iClassname) : "NULL", pCaller ? STRING(pCaller->GetEntityName()) : "NULL", STRING(ev->m_iTarget), STRING(ev->m_iTargetInput), STRING(ev->m_iParameter) );
-				DevMsg( 2, "%s", szBuffer );
-				ADD_DEBUG_HISTORY( HISTORY_ENTITY_IO, szBuffer );
-			}
+			char szBuffer[256];
+			Q_snprintf( szBuffer, sizeof(szBuffer), "(%0.2f) output: (%s,%s) -> (%s,%s,%.1f)(%s)\n", gpGlobals->curtime, pCaller ? STRING(pCaller->m_iClassname) : "NULL", pCaller ? STRING(pCaller->GetEntityName()) : "NULL", STRING(ev->m_iTarget), STRING(ev->m_iTargetInput), ev->m_flDelay, STRING(ev->m_iParameter) );
+			DevMsg( 2, "%s", szBuffer );
+			ADD_DEBUG_HISTORY( HISTORY_ENTITY_IO, szBuffer );
+		}
+		else
+		{
+			char szBuffer[256];
+			Q_snprintf( szBuffer, sizeof(szBuffer), "(%0.2f) output: (%s,%s) -> (%s,%s)(%s)\n", gpGlobals->curtime, pCaller ? STRING(pCaller->m_iClassname) : "NULL", pCaller ? STRING(pCaller->GetEntityName()) : "NULL", STRING(ev->m_iTarget), STRING(ev->m_iTargetInput), STRING(ev->m_iParameter) );
+			DevMsg( 2, "%s", szBuffer );
+			ADD_DEBUG_HISTORY( HISTORY_ENTITY_IO, szBuffer );
 		}
 
 		if ( pCaller && pCaller->m_debugOverlays & OVERLAY_MESSAGE_BIT)
@@ -388,7 +373,7 @@ void CBaseEntityOutput::RemoveEventAction( CEventAction *pEventAction )
 		{
 			if ( !pPrevAction )
 			{
-				m_ActionList = NULL;
+				m_ActionList = pAction->m_pNext;
 			}
 			else
 			{
@@ -396,6 +381,7 @@ void CBaseEntityOutput::RemoveEventAction( CEventAction *pEventAction )
 			}
 			return;
 		}
+		pPrevAction = pAction;
 		pAction = pAction->m_pNext;
 	}
 }
@@ -459,6 +445,7 @@ int CBaseEntityOutput::Restore( IRestore &restore, int elementCount )
 	return 1;
 }
 
+// TERROR: return a CEventAction if it has the given target
 const CEventAction *CBaseEntityOutput::GetActionForTarget( string_t iSearchTarget ) const
 {
 	for ( CEventAction *ev = m_ActionList; ev != NULL; ev = ev->m_pNext )
@@ -917,6 +904,8 @@ void CEventQueue::ServiceEvents( void )
 
 	EventQueuePrioritizedEvent_t *pe = m_Events.m_pNext;
 
+	float startTime = Plat_FloatTime();
+
 	while ( pe != NULL && pe->m_flFireTime <= gpGlobals->curtime )
 	{
 		MDLCACHE_CRITICAL_SECTION();
@@ -999,6 +988,20 @@ void CEventQueue::ServiceEvents( void )
 			}
 		}
 
+		if ( Plat_FloatTime() - startTime > 2.0 )
+		{
+			Msg( "Possible entity I/O race condition!\n" );
+			if ( !Plat_IsInDebugSession() )
+			{
+				Warning( "Entity I/O took to long! Aborting!\n" );
+				Clear();
+			}
+			else
+			{
+				startTime = Plat_FloatTime();
+			}
+		}
+
 		// restart the list (to catch any new items have probably been added to the queue)
 		pe = m_Events.m_pNext;	
 	}
@@ -1009,9 +1012,6 @@ void CEventQueue::ServiceEvents( void )
 //-----------------------------------------------------------------------------
 void CC_DumpEventQueue()
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	g_EventQueue.Dump();
 }
 static ConCommand dumpeventqueue( "dumpeventqueue", CC_DumpEventQueue, "Dump the contents of the Entity I/O event queue to the console." );
@@ -1073,7 +1073,7 @@ void CEventQueue::CancelEventOn( CBaseEntity *pTarget, const char *sInputName )
 		bool bDelete = false;
 		if (pCur->m_pEntTarget == pTarget)
 		{
-			if ( StringHasPrefixCaseSensitive( STRING(pCur->m_iTargetInput), sInputName ) )
+			if ( !Q_strncmp( STRING(pCur->m_iTargetInput), sInputName, strlen(sInputName) ) )
 			{
 				// Found a matching event; delete it from the queue.
 				bDelete = true;
@@ -1110,7 +1110,7 @@ bool CEventQueue::HasEventPending( CBaseEntity *pTarget, const char *sInputName 
 			if ( !sInputName )
 				return true;
 
-			if ( StringHasPrefixCaseSensitive( STRING(pCur->m_iTargetInput), sInputName ) )
+			if ( !Q_strncmp( STRING(pCur->m_iTargetInput), sInputName, strlen(sInputName) ) )
 				return true;
 		}
 
@@ -1472,6 +1472,8 @@ bool variant_t::Convert( fieldtype_t newType )
 //-----------------------------------------------------------------------------
 const char *variant_t::ToString( void ) const
 {
+	COMPILE_TIME_ASSERT( sizeof(string_t) == sizeof(int) );
+
 	static char szBuf[512];
 
 	switch (fieldType)

@@ -9,15 +9,12 @@
 #include "icommandline.h"
 #ifdef CLIENT_DLL
 #include "tier3/tier3.h"
-#include "vgui/ILocalize.h"
+#include "vgui/ilocalize.h"
 #include "achievement_notification_panel.h"
 #include "fmtstr.h"
 #include "cdll_client_int.h"
 #include "matchmaking/imatchframework.h"
 #endif // CLIENT_DLL
-
-#include <vgui/ISystem.h>
-#include "../../src/public/vgui_controls/Controls.h"
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
@@ -25,7 +22,6 @@
 
 
 CBaseAchievementHelper *CBaseAchievementHelper::s_pFirst = NULL;
-static int g_nAchivementBitchCount = 0;
 
 BEGIN_DATADESC_NO_BASE( CBaseAchievement )
 DEFINE_FIELD( m_iCount,						FIELD_INTEGER ),
@@ -64,7 +60,6 @@ CBaseAchievement::CBaseAchievement()
 	m_iCount = 0;
 	m_iProgressShown = 0;
 	m_bAchieved = false;
-	m_uUnlockTime = 0;
 	m_pAchievementMgr = NULL;
 	m_nUserSlot = 0;
 	m_iAssetAwardID = 0;
@@ -197,36 +192,18 @@ void CBaseAchievement::Event_EntityKilled( CBaseEntity *pVictim, CBaseEntity *pA
 //-----------------------------------------------------------------------------
 // Purpose: called when an event that counts toward an achievement occurs
 //-----------------------------------------------------------------------------
-void CBaseAchievement::IncrementCount( int iOptIncrement )
+void CBaseAchievement::IncrementCount()
 {
 	if ( !IsAchieved() )
 	{
 		if ( !CheckAchievementsEnabled() )
 		{
-#ifndef _DEBUG
-			if ( g_nAchivementBitchCount++ < 10 )
-			{
-				DevMsg( "Achievements disabled, ignoring achievement progress for %s\n", GetName() );
-			}
-#endif
+			Msg( "Achievements disabled, ignoring achievement progress for %s\n", GetName() );
 			return;
 		}
 
 		// on client, where the count is kept, increment count
-		if ( iOptIncrement > 0 )
-		{
-			// user specified that we want to increase by more than one.
-			m_iCount += iOptIncrement;
-			if ( m_iCount > m_iGoal )
-			{
-				m_iCount = m_iGoal;
-			}
-		}
-		else
-		{
-			m_iCount++;
-		}
-
+		m_iCount++;
 		// if this achievement gets saved w/global state, flag our global state as dirty
 		if ( GetFlags() & ACH_SAVE_GLOBAL )
 		{
@@ -238,7 +215,6 @@ void CBaseAchievement::IncrementCount( int iOptIncrement )
 			Msg( "Achievement count increased for %s: %d/%d\n", GetName(), m_iCount, m_iGoal );
 		}
 
-#if 0 // !defined( NO_STEAM ) - <vitaliy> achievements should always go via TitleData
 		// if this achievement's progress should be stored in Steam, set the steam stat for it
 		if ( StoreProgressInSteam() && steamapicontext->SteamUserStats() )
 		{
@@ -251,7 +227,6 @@ void CBaseAchievement::IncrementCount( int iOptIncrement )
 				DevMsg( "ISteamUserStats::GetStat failed to set progress value in Steam for achievement %s\n", pszProgressName );
 			}
 
-#ifdef INFESTED_DLL
 			// Upload user data to commit the change to Steam so if the client crashes, progress isn't lost.
 			// Only upload if we haven't uploaded recently, to keep us from spamming Steam with uploads.  If we don't
 			// upload now, it will get uploaded no later than level shutdown.
@@ -259,11 +234,7 @@ void CBaseAchievement::IncrementCount( int iOptIncrement )
 			{
 				m_pAchievementMgr->UploadUserData( STEAM_PLAYER_SLOT );
 			}
-#else
-			m_pAchievementMgr->SetDirty( true, m_nUserSlot );
-#endif
 		}
-#endif
 
 		// if we've hit goal, award the achievement
 		if ( m_iGoal > 0 )
@@ -341,22 +312,6 @@ void CBaseAchievement::CalcProgressMsgIncrement()
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CBaseAchievement::SetNextThink( float flThinkTime ) 
-{ 
-	m_pAchievementMgr->SetAchievementThink( this, flThinkTime ); 
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CBaseAchievement::ClearThink( void ) 
-{ 
-	m_pAchievementMgr->SetAchievementThink( this, THINK_CLEAR ); 
-}
-
-//-----------------------------------------------------------------------------
 // Purpose: see if we should award an achievement based on what just happened
 //-----------------------------------------------------------------------------
 void CBaseAchievement::EvaluateNewAchievement()
@@ -379,13 +334,9 @@ void CBaseAchievement::EvaluateIsAlreadyAchieved()
 {
 	// Check platform specific data to determine status of completed achievements.
 #if !defined(NO_STEAM)
-	ISteamUserStats *pSteamUserStats = steamapicontext->SteamUserStats();
-	if ( pSteamUserStats )
-	{
-		bool bAchieved;
-		pSteamUserStats->GetAchievement( GetName(), &bAchieved );
-		SetAchieved( bAchieved );
-	}
+	bool bAchieved;
+	steamapicontext->SteamUserStats()->GetAchievement( GetName(), &bAchieved );
+	SetAchieved( bAchieved );
 	// Handled in CAchievementMgr::UserConnected on X360
 #endif
 
@@ -458,41 +409,6 @@ void CBaseAchievement::EnsureComponentBitSetAndEvaluate( int iBitNumber )
 
 		// new component, set the bit and increment the count
 		SetComponentBits( m_iComponentBits | iBitMask );
-
-#if 0 // !defined( NO_STEAM ) - <vitaliy> achievements should go via TitleData
-		// if this achievement's progress should be stored in Steam, set the steam stat for it
-		if ( StoreProgressInSteam() && steamapicontext->SteamUserStats() )
-		{
-			// Set the Steam stat with the same name as the achievement.  Only cached locally until we upload it.
-			char pszProgressName[1024];
-			Q_snprintf( pszProgressName, 1024, "%s_STAT", GetName() );
-			bool bRet = steamapicontext->SteamUserStats()->SetStat( pszProgressName, m_iCount );
-			if ( !bRet )
-			{
-				DevMsg( "ISteamUserStats::GetStat failed to set progress value in Steam for achievement %s\n", pszProgressName );
-			}
-
-			if ( HasComponents() )
-			{
-				Q_snprintf( pszProgressName, 1024, "%s_COMP", GetName() );
-				int32 bits = (int32) GetComponentBits();
-				bool bRet = steamapicontext->SteamUserStats()->SetStat( pszProgressName, bits );
-				if ( !bRet )
-				{
-					DevMsg( "ISteamUserStats::GetStat failed to set component value in Steam for achievement %s\n", pszProgressName );
-				}
-			}
-
-			// Upload user data to commit the change to Steam so if the client crashes, progress isn't lost.
-			// Only upload if we haven't uploaded recently, to keep us from spamming Steam with uploads.  If we don't
-			// upload now, it will get uploaded no later than level shutdown.
-			if ( ( m_pAchievementMgr->GetTimeLastUpload() == 0 ) || ( Plat_FloatTime() - m_pAchievementMgr->GetTimeLastUpload() > 60 * 15 ) )
-			{
-				m_pAchievementMgr->UploadUserData( m_nUserSlot );
-			}
-		}
-#endif
-
 		Assert( m_iCount <= m_iGoal );
 		if ( m_iCount == m_iGoal )
 		{
@@ -620,8 +536,8 @@ bool CBaseAchievement::ShouldSaveWithGame()
 //-----------------------------------------------------------------------------
 bool CBaseAchievement::ShouldSaveGlobal() 
 { 
-	// save if we should get saved globally and have a non-zero count, or if we have been achieved, or if the player has pinned this achievement to the HUD
-	return ( ( ( m_iFlags & ACH_SAVE_GLOBAL ) > 0 && ( GetCount() > 0 ) ) || IsAchieved() || ( m_iProgressShown > 0 ) || ShouldShowOnHUD() );
+	// save if we should get saved globally and have a non-zero count, or if we have been achieved
+	return ( ( ( m_iFlags & ACH_SAVE_GLOBAL ) > 0 && ( GetCount() > 0 ) ) || IsAchieved() || ( m_iProgressShown > 0 ) );
 }
 
 //-----------------------------------------------------------------------------
@@ -647,54 +563,6 @@ bool CBaseAchievement::IsActive()
 bool CBaseAchievement::IsAvailable()
 {
 	return true; // by default all achievements are available
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Serialize our data to the KeyValues node
-//-----------------------------------------------------------------------------
-void CBaseAchievement::GetSettings( KeyValues *pNodeOut )
-{
-	pNodeOut->SetInt( "value", IsAchieved() ? 1 : 0 );
-
-	if ( HasComponents() )
-	{
-		pNodeOut->SetUint64( "data", m_iComponentBits );
-	}
-	else
-	{
-		if ( !IsAchieved() )
-		{
-			pNodeOut->SetInt( "data", m_iCount );
-		}
-	}
-	pNodeOut->SetInt( "hud", ShouldShowOnHUD() ? 1 : 0 );
-	pNodeOut->SetInt( "msg", m_iProgressShown );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Unserialize our data from the KeyValues node
-//-----------------------------------------------------------------------------
-void CBaseAchievement::ApplySettings( KeyValues *pNodeIn )
-{
-	// set the count
-	if ( pNodeIn->GetInt( "value" ) > 0 )
-	{
-		m_iCount = m_iGoal;
-		m_bAchieved = true;
-	}
-	else if ( !HasComponents() )
-	{
-		m_iCount = pNodeIn->GetInt( "data" );
-	}
-
-	// if this achievement has components, set the component bits
-	if ( HasComponents() )
-	{
-		int64 iComponentBits = pNodeIn->GetUint64( "data" );
-		SetComponentBits( iComponentBits );
-	}
-	SetShowOnHUD( !!pNodeIn->GetInt( "hud" ) );
-	m_iProgressShown = pNodeIn->GetInt( "msg" );
 }
 
 //-----------------------------------------------------------------------------
@@ -879,8 +747,28 @@ void CAchievement_AchievedCount::Init()
 // Count how many achievements have been earned in our range
 void CAchievement_AchievedCount::OnSteamUserStatsStored( void )
 {
-	// DO NO CALL. REPLACED BY CHECKMETAACHIEVEMENTS!
-	Assert( 0 );
+	int iAllAchievements = m_pAchievementMgr->GetAchievementCount();
+	int iAchieved = 0;
+
+	for ( int i=0; i<iAllAchievements; ++i )
+	{		
+		IAchievement* pCurAchievement = (IAchievement*)m_pAchievementMgr->GetAchievementByIndex( i, STEAM_PLAYER_SLOT );
+		Assert ( pCurAchievement );
+
+		int iAchievementID = pCurAchievement->GetAchievementID();
+		if ( iAchievementID < m_iLowRange || iAchievementID > m_iHighRange )
+			continue;
+
+		if ( pCurAchievement->IsAchieved() )
+		{
+			iAchieved++;
+		}
+	}
+
+	if ( iAchieved >= m_iNumRequired )
+	{
+		IncrementCount();
+	}
 }
 
 void CAchievement_AchievedCount::SetAchievementsRequired( int iNumRequired, int iLowRange, int iHighRange )

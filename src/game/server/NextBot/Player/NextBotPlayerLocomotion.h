@@ -6,9 +6,9 @@
 #ifndef _NEXT_BOT_PLAYER_LOCOMOTION_H_
 #define _NEXT_BOT_PLAYER_LOCOMOTION_H_
 
-#include "NextBot.h"
-#include "NextBotLocomotionInterface.h"
-#include "Path/NextBotPathFollow.h"
+#include "nextbot.h"
+#include "nextbotlocomotioninterface.h"
+#include "nextbotpathfollow.h"
 
 class CBasePlayer;
 
@@ -76,9 +76,6 @@ public:
 	virtual float GetRunSpeed( void ) const;				// get maximum running speed
 	virtual float GetWalkSpeed( void ) const;				// get maximum walking speed
 
-	virtual float GetMaxAcceleration( void ) const;			// return maximum acceleration of locomotor
-	virtual float GetMaxDeceleration( void ) const;			// return maximum deceleration of locomotor
-
 	virtual const Vector &GetVelocity( void ) const;		// return current world space velocity
 
 protected:
@@ -90,11 +87,14 @@ private:
 	mutable bool m_isJumping;
 	CountdownTimer m_jumpTimer;
 
+protected:
 	bool m_isClimbingUpToLedge;
 	bool m_isJumpingAcrossGap;
 	Vector m_landingGoal;
 	bool m_hasLeftTheGround;
+	float m_flFacingEaseInTime;
 
+private:
 	float m_desiredSpeed;
 	float m_minSpeedLimit;
 	float m_maxSpeedLimit;
@@ -124,6 +124,7 @@ private:
 	const CNavArea *m_ladderDismountGoal;
 	CountdownTimer m_ladderTimer;			// a "give up" timer if things go awry
 
+protected:
 	bool IsClimbPossible( INextBot *me, const CBaseEntity *obstacle ) const;
 };
 
@@ -146,14 +147,15 @@ inline float PlayerLocomotion::GetDeathDropHeight( void ) const
 }
 
 
-inline float PlayerLocomotion::GetMaxAcceleration( void ) const
+inline float PlayerLocomotion::GetRunSpeed( void ) const
 {
-	return 100.0f;
+	return 230.0f;
 }
 
-inline float PlayerLocomotion::GetMaxDeceleration( void ) const
+
+inline float PlayerLocomotion::GetWalkSpeed( void ) const
 {
-	return 200.0f;
+	return 100.0f;
 }
 
 inline void PlayerLocomotion::Run( void )
@@ -210,6 +212,7 @@ inline bool PlayerLocomotion::IsAscendingOrDescendingLadder( void ) const
 	case DISMOUNTING_LADDER_TOP:
 	case DISMOUNTING_LADDER_BOTTOM:
 		return true;
+	default: break;
 	}
 
 	return false;

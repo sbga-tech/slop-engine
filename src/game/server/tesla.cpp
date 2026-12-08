@@ -8,11 +8,12 @@
 #include "tesla.h"
 #include "te_effect_dispatch.h"
 #include "sendproxy.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+#ifndef TERROR
 LINK_ENTITY_TO_CLASS( point_tesla, CTesla );
 
 BEGIN_DATADESC( CTesla )
@@ -177,4 +178,5 @@ void CTesla::InputTurnOff( inputdata_t &inputdata )
 	m_bOn = false;
 	SetupForNextArc();
 }
+#endif
 

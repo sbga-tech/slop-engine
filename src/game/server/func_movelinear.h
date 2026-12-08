@@ -37,13 +37,15 @@ public:
 	void		StopMoveSound( void );
 	void		Blocked( CBaseEntity *pOther );
 	void		SetPosition( float flPosition );
-
+	
 	int			DrawDebugTextOverlays(void);
 
 	// Input handlers
 	void InputOpen( inputdata_t &inputdata );
 	void InputClose( inputdata_t &inputdata );
 	void InputSetPosition( inputdata_t &inputdata );
+	void InputResetPosition( inputdata_t &inputdata );
+	void InputTeleportToTarget( inputdata_t &inputdata );
 	void InputSetSpeed( inputdata_t &inputdata );
 	
 	DECLARE_DATADESC();

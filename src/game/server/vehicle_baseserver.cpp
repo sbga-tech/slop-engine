@@ -9,9 +9,9 @@
 #include "vehicle_base.h"
 #include "npc_vehicledriver.h"
 #include "in_buttons.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "soundenvelope.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "saverestore_utlvector.h"
 #include "keyvalues.h"
 #include "studio.h"
@@ -437,44 +437,6 @@ const PassengerSeatAnims_t *CBaseServerVehicle::NPC_GetPassengerSeatAnims( CBase
 	return NULL;
 }
 
-void CBaseServerVehicle::SetPassengerWeapon( bool bUseWeapon, CBaseCombatCharacter *pPassenger )
-{
-	CBasePlayer *pPlayer = ToBasePlayer( pPassenger );
-	if ( pPlayer == NULL )
-	{
-		return;
-	}
-
-	if ( pPassenger != NULL && pPassenger->IsPlayer() == false )
-	{
-		Assert( 0 );
-		return;
-	}
-
-	CBaseCombatWeapon *pWeapon = pPlayer->GetActiveWeapon();
-	if ( pWeapon == NULL )
-	{
-		Assert( 0 );
-		return;
-	}
-
-	if ( bUseWeapon )
-	{
-		pPlayer->ShowCrosshair( true );
-		pWeapon->Deploy();		
-#if defined ( PORTAL2 )
-		int iSeq = pWeapon->LookupSequence( "end_draw" );
-		Assert( iSeq >= 0 );
-		pWeapon->SendViewModelAnim( iSeq );
-#endif
-	}
-	else
-	{
-		pWeapon->Holster( NULL );
-		pPlayer->ShowCrosshair( false );
-	}
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Get and set the current driver. Use PassengerRole_t enum in shareddefs.h for adding passengers
 //-----------------------------------------------------------------------------
@@ -498,10 +460,7 @@ void CBaseServerVehicle::SetPassenger( int nRole, CBaseCombatCharacter *pPasseng
 		{
 			m_savedViewOffset = pPlayer->GetViewOffset();
 			pPlayer->SetViewOffset( vec3_origin );
-			if ( IsPassengerUsingStandardWeapons( nRole ) == false )
-			{
-				pPlayer->ShowCrosshair( false );
-			}
+			pPlayer->ShowCrosshair( false );
 
 			GetDrivableVehicle()->EnterVehicle( pPassenger );
 
@@ -530,10 +489,7 @@ void CBaseServerVehicle::SetPassenger( int nRole, CBaseCombatCharacter *pPasseng
 		{
 			// Restore the exiting player's view offset			
 			pPlayer->SetViewOffset( m_savedViewOffset );
-			if ( IsPassengerUsingStandardWeapons( nRole ) == false )
-			{
-				pPlayer->ShowCrosshair( true );
-			}
+			pPlayer->ShowCrosshair( true );
 		}
 
 		GetDrivableVehicle()->ExitVehicle( nRole );
@@ -613,7 +569,7 @@ bool CBaseServerVehicle::CheckExitPoint( float yaw, int distance, Vector *pEndPo
   	*pEndPoint = vecStart + vecDir * distance;
   
   	trace_t tr;
-  	UTIL_TraceHull( vecStart, *pEndPoint, VEC_HULL_MIN, VEC_HULL_MAX, MASK_PLAYERSOLID, m_pVehicle, COLLISION_GROUP_NONE, &tr );
+  	UTIL_TraceHull( vecStart, *pEndPoint, VEC_HULL_MIN, VEC_HULL_MAX, MASK_DEFAULTPLAYERSOLID, m_pVehicle, COLLISION_GROUP_NONE, &tr );
 
 	if ( tr.fraction < 1.0 )
 		return false;
@@ -638,7 +594,7 @@ bool CBaseServerVehicle::GetPassengerExitPoint( int nRole, Vector *pExitPoint, Q
 		{
 			// Make sure it's clear
 			trace_t tr;
-			UTIL_TraceHull( vehicleExitOrigin + Vector(0, 0, 12), vehicleExitOrigin, VEC_HULL_MIN, VEC_HULL_MAX, MASK_PLAYERSOLID, m_pVehicle, COLLISION_GROUP_NONE, &tr );
+			UTIL_TraceHull( vehicleExitOrigin + Vector(0, 0, 12), vehicleExitOrigin, VEC_HULL_MIN, VEC_HULL_MAX, MASK_DEFAULTPLAYERSOLID, m_pVehicle, COLLISION_GROUP_NONE, &tr );
 			if ( !tr.startsolid )
 			{
 				*pAngles = vehicleExitAngles;
@@ -673,7 +629,7 @@ bool CBaseServerVehicle::GetPassengerExitPoint( int nRole, Vector *pExitPoint, Q
 
 	// Make sure it's clear
 	trace_t tr;
-	UTIL_TraceHull( m_pVehicle->CollisionProp()->WorldSpaceCenter(), *pExitPoint, VEC_HULL_MIN, VEC_HULL_MAX, MASK_PLAYERSOLID, m_pVehicle, COLLISION_GROUP_NONE, &tr );
+	UTIL_TraceHull( m_pVehicle->CollisionProp()->WorldSpaceCenter(), *pExitPoint, VEC_HULL_MIN, VEC_HULL_MAX, MASK_DEFAULTPLAYERSOLID, m_pVehicle, COLLISION_GROUP_NONE, &tr );
 	if ( !tr.startsolid )
 	{
 		return true;
@@ -697,7 +653,7 @@ void CBaseServerVehicle::ParseExitAnim( KeyValues *pkvExitList, bool bEscapeExit
 		int iIndex = m_ExitAnimations.AddToTail();
 		Q_strncpy( m_ExitAnimations[iIndex].szAnimName, pkvExitAnim->GetName(), sizeof(m_ExitAnimations[iIndex].szAnimName) );
 		m_ExitAnimations[iIndex].bEscapeExit = bEscapeExit;
-		if ( StringHasPrefixCaseSensitive( pkvExitAnim->GetString(), "upsidedown" ) )
+		if ( !Q_strncmp( pkvExitAnim->GetString(), "upsidedown", 10 ) )
 		{
 			m_ExitAnimations[iIndex].bUpright = false;
 		}
@@ -1380,7 +1336,7 @@ int CBaseServerVehicle::GetExitAnimToUse( Vector &vecEyeExitEndpoint, bool &bAll
 		// Starting at the exit point, trace a flat plane down until we hit ground
 		// NOTE: The hull has no vertical span because we want to test the lateral constraints against the ground, not height (yet)
 		trace_t tr;
-		UTIL_TraceHull( vecStart, vecEnd, VEC_HULL_MIN, Vector( VEC_HULL_MAX.x, VEC_HULL_MAX.y, VEC_HULL_MIN.z ), MASK_PLAYERSOLID, NULL, COLLISION_GROUP_NONE, &tr );
+		UTIL_TraceHull( vecStart, vecEnd, VEC_HULL_MIN, Vector( VEC_HULL_MAX.x, VEC_HULL_MAX.y, VEC_HULL_MIN.z ), MASK_DEFAULTPLAYERSOLID, NULL, COLLISION_GROUP_NONE, &tr );
 		
 		if ( g_debug_vehicleexit.GetBool() )
 		{
@@ -1390,7 +1346,7 @@ int CBaseServerVehicle::GetExitAnimToUse( Vector &vecEyeExitEndpoint, bool &bAll
 		if ( tr.fraction < 1.0f )
 		{
 			// If we hit the ground, try to now "stand up" at that point to see if we'll fit
-			UTIL_TraceHull( tr.endpos, tr.endpos, VEC_HULL_MIN, VEC_HULL_MAX, MASK_PLAYERSOLID, NULL, COLLISION_GROUP_NONE, &tr );
+			UTIL_TraceHull( tr.endpos, tr.endpos, VEC_HULL_MIN, VEC_HULL_MAX, MASK_DEFAULTPLAYERSOLID, NULL, COLLISION_GROUP_NONE, &tr );
 			
 			// See if we're unable to stand at this space
 			if ( tr.startsolid )
@@ -1420,7 +1376,7 @@ int CBaseServerVehicle::GetExitAnimToUse( Vector &vecEyeExitEndpoint, bool &bAll
 		Vector vecExitEndPoint = tr.endpos;
 
 		// Make sure we can trace to the center of the exit point
-		UTIL_TraceLine( vecViewOrigin, vecExitEndPoint, MASK_PLAYERSOLID, pAnimating, COLLISION_GROUP_NONE, &tr );
+		UTIL_TraceLine( vecViewOrigin, vecExitEndPoint, MASK_DEFAULTPLAYERSOLID, pAnimating, COLLISION_GROUP_NONE, &tr );
 
 		if ( tr.fraction != 1.0 )
 		{
@@ -1595,7 +1551,7 @@ void CBaseServerVehicle::ProcessMovement( CBasePlayer *pPlayer, CMoveData *pMove
 	GetDrivableVehicle()->ProcessMovement( pPlayer, pMoveData );
 
 	trace_t	tr;
-	UTIL_TraceLine( pPlayer->GetAbsOrigin(), pPlayer->GetAbsOrigin() - Vector( 0, 0, 256 ), MASK_PLAYERSOLID, GetVehicleEnt(), COLLISION_GROUP_NONE, &tr );
+	UTIL_TraceLine( pPlayer->GetAbsOrigin(), pPlayer->GetAbsOrigin() - Vector( 0, 0, 256 ), MASK_DEFAULTPLAYERSOLID, GetVehicleEnt(), COLLISION_GROUP_NONE, &tr );
 
 	// If our gamematerial has changed, tell any player surface triggers that are watching
 	IPhysicsSurfaceProps *physprops = MoveHelper()->GetSurfaceProps();

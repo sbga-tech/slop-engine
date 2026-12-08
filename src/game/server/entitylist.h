@@ -13,7 +13,8 @@
 #pragma once
 #endif
 
-class CBaseEntity;
+#include "baseentity.h"
+
 class IEntityListener;
 
 abstract_class CBaseEntityClassList
@@ -81,12 +82,6 @@ private:
 	CUtlVector<IEntityListener *>	m_entityListeners;
 
 public:
-	CBaseHandle AddNetworkableEntity( IHandleEntity *pEnt, int index, int iForcedSerialNum = -1 );
-	CBaseHandle AddNonNetworkableEntity( IHandleEntity *pEnt );
-
-	void UpdateName( IHandleEntity *pEnt, CBaseHandle hEnt );
-	void UpdateName( IHandleEntity *pEnt );
-
 	IServerNetworkable* GetServerNetworkable( CBaseHandle hEnt ) const;
 	CBaseNetworkable* GetBaseNetworkable( CBaseHandle hEnt ) const;
 	CBaseEntity* GetBaseEntity( CBaseHandle hEnt ) const;
@@ -150,13 +145,12 @@ public:
 	CBaseEntity *FindEntityInSphere( CBaseEntity *pStartEntity, const Vector &vecCenter, float flRadius );
 	CBaseEntity *FindEntityByTarget( CBaseEntity *pStartEntity, const char *szName );
 	CBaseEntity *FindEntityByModel( CBaseEntity *pStartEntity, const char *szModelName );
-	CBaseEntity *FindEntityByModelPartial( CBaseEntity *pStartEntity, const char *szModelName );
-	CBaseEntity	*FindEntityByOutputTarget( CBaseEntity *pStartEntity, string_t iTarget );
+	CBaseEntity	*FindEntityByOutputTarget( CBaseEntity *pStartEntity, string_t iTarget );	// TERROR
 
 	CBaseEntity *FindEntityByNameNearest( const char *szName, const Vector &vecSrc, float flRadius, CBaseEntity *pSearchingEntity = NULL, CBaseEntity *pActivator = NULL, CBaseEntity *pCaller = NULL );
 	CBaseEntity *FindEntityByNameWithin( CBaseEntity *pStartEntity, const char *szName, const Vector &vecSrc, float flRadius, CBaseEntity *pSearchingEntity = NULL, CBaseEntity *pActivator = NULL, CBaseEntity *pCaller = NULL );
 	CBaseEntity *FindEntityByClassnameNearest( const char *szName, const Vector &vecSrc, float flRadius );
-	CBaseEntity *FindEntityByClassnameNearest2D( const char *szName, const Vector &vecSrc, float flRadius );
+	CBaseEntity *FindEntityByClassnameNearest2D( const char *szName, const Vector &vecSrc, float flRadius );	// TERROR
 	CBaseEntity *FindEntityByClassnameWithin( CBaseEntity *pStartEntity , const char *szName, const Vector &vecSrc, float flRadius );
 	CBaseEntity *FindEntityByClassnameWithin( CBaseEntity *pStartEntity , const char *szName, const Vector &vecMins, const Vector &vecMaxs );
 
@@ -191,21 +185,6 @@ extern CGlobalEntityList gEntList;
 //-----------------------------------------------------------------------------
 // Inlines.
 //-----------------------------------------------------------------------------
-
-inline CBaseHandle CGlobalEntityList::AddNetworkableEntity( IHandleEntity *pEnt, int index, int iForcedSerialNum )
-{
-	CBaseHandle h = CBaseEntityList::AddNetworkableEntity( pEnt, index, iForcedSerialNum );
-	UpdateName( pEnt, h );
-	return h;
-}
-
-inline CBaseHandle CGlobalEntityList::AddNonNetworkableEntity( IHandleEntity *pEnt )
-{
-	CBaseHandle h = CBaseEntityList::AddNonNetworkableEntity( pEnt );
-	UpdateName( pEnt, h );
-	return h;
-}
-
 inline edict_t* CGlobalEntityList::GetEdict( CBaseHandle hEnt ) const
 {
 	IServerUnknown *pUnk = static_cast<IServerUnknown*>(LookupEntity( hEnt ));
@@ -384,7 +363,6 @@ public:
 extern INotify *g_pNotify;
 
 void EntityTouch_Add( CBaseEntity *pEntity );
-void EntityTouch_Remove( CBaseEntity *pEntity );
 int AimTarget_ListCount();
 int AimTarget_ListCopy( CBaseEntity *pList[], int listMax );
 CBaseEntity *AimTarget_ListElement( int iIndex );

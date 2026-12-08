@@ -36,9 +36,9 @@ enum TrackOrientationType_t
 //-----------------------------------------------------------------------------
 // Paths!
 //-----------------------------------------------------------------------------
-class CPathTrack : public CServerOnlyPointEntity
+class CPathTrack : public CPointEntity
 {
-	DECLARE_CLASS( CPathTrack, CServerOnlyPointEntity );
+	DECLARE_CLASS( CPathTrack, CPointEntity );
 
 public:
 	CPathTrack();

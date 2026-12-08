@@ -6,7 +6,7 @@
 #ifndef _NEXT_BOT_HEARING_INTERFACE_H_
 #define _NEXT_BOT_HEARING_INTERFACE_H_
 
-#include "NextBotComponentInterface.h"
+#include "nextbotcomponentinterface.h"
 
 //----------------------------------------------------------------------------------------------------------------
 /**

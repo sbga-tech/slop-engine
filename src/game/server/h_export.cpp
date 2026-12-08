@@ -28,11 +28,9 @@ HMODULE win32DLLHandle;
 BOOL WINAPI DllMain( HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved )
 {
 	// ensure data sizes are stable
-	if ( IsPlatformWindowsPC32() && sizeof( inputfunc_t ) != sizeof( int ) ||
-		 IsPlatformWindowsPC64() && sizeof( inputfunc_t ) != sizeof( void* ) )
+	if ( sizeof(inputfunc_t) != sizeof(int) )
 	{
-		Assert( !IsPlatformWindowsPC32() || sizeof( inputfunc_t ) == sizeof( int ) );
-		Assert( !IsPlatformWindowsPC64() || sizeof( inputfunc_t ) == sizeof( void* ) );
+		Assert( sizeof(inputfunc_t) == sizeof(int) );
 		return FALSE;
 	}
 

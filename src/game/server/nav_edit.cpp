@@ -16,24 +16,20 @@
 #include "nav_colors.h"
 #include "color.h"
 #include "tier0/vprof.h"
+#include "terror/terrorshared.h"
 #include "collisionutils.h"
 #include "world.h"
 #include "functorutils.h"
 #include "team.h"
 #ifdef TERROR
-#include "TerrorShared.h"
-#endif
-
-#ifdef DOTA_SERVER_DLL
-#include "dota_npc_base.h"
-#include "dota_player.h"
+#include "terrorshared.h"
 #endif
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
 
-ConVar nav_show_area_info( "nav_show_area_info", "0.5", FCVAR_CHEAT, "Duration in seconds to show nav area ID and attributes while editing" );
+ConVar nav_show_area_info( "nav_show_area_info", "0.5", FCVAR_CHEAT | FCVAR_ARCHIVE, "Duration in seconds to show nav area ID and attributes while editing. (-1 = never hide)" );
 ConVar nav_snap_to_grid( "nav_snap_to_grid", "0", FCVAR_CHEAT, "Snap to the nav generation grid when creating new nav areas" );
 ConVar nav_create_place_on_ground( "nav_create_place_on_ground", "0", FCVAR_CHEAT, "If true, nav areas will be placed flush with the ground when created by hand." );
 #ifdef DEBUG
@@ -46,6 +42,7 @@ ConVar nav_create_area_at_feet( "nav_create_area_at_feet", "0", FCVAR_CHEAT, "An
 
 ConVar nav_drag_selection_volume_zmax_offset( "nav_drag_selection_volume_zmax_offset", "32", FCVAR_REPLICATED, "The offset of the nav drag volume top from center" );
 ConVar nav_drag_selection_volume_zmin_offset( "nav_drag_selection_volume_zmin_offset", "32", FCVAR_REPLICATED, "The offset of the nav drag volume bottom from center" );
+ConVar nav_max_auto_area_size( "nav_max_auto_area_size", "16384", FCVAR_CHEAT, "Max size in x/y of any auto-generated nav area" );
 
 extern void GetNavUIEditVectors( Vector *pos, Vector *forward );
 
@@ -185,30 +182,13 @@ void CNavMesh::GetEditVectors( Vector *pos, Vector *forward )
 		return;
 	}
 
-	//DOTA places the edit cursor where the 2D cursor is located.
-#ifdef DOTA_SERVER_DLL
-	CDOTAPlayer *pDOTAPlayer = ToDOTAPlayer( player );
-
-	if ( pDOTAPlayer && pDOTAPlayer->GetMoveType() != MOVETYPE_NOCLIP )
-	{
-		Vector dir = pDOTAPlayer->GetCrosshairTracePos() - player->EyePosition();
-		VectorNormalize( dir );
-
-		*forward = dir;
-	}
-	else
-	{
-		AngleVectors( player->EyeAngles() + player->GetPunchAngle(), forward );
-	}
-#else
 	Vector dir;
-	AngleVectors( player->EyeAngles() + player->GetViewPunchAngle(), forward );
-#endif
+	AngleVectors( player->EyeAngles() + player->GetPunchAngle(), forward );
 
 	*pos = player->EyePosition();
 
 #ifdef SERVER_USES_VGUI
-//	GetNavUIEditVectors( pos, forward );
+	GetNavUIEditVectors( pos, forward );
 #endif // SERVER_USES_VGUI
 }
 
@@ -371,7 +351,7 @@ bool CNavMesh::FindActiveNavArea( void )
 
 	trace_t result;
 	CTraceFilterWalkableEntities filter( NULL, COLLISION_GROUP_NONE, WALK_THRU_EVERYTHING );
-	UTIL_TraceLine( from, to, (nav_solid_props.GetBool()) ? MASK_NPCSOLID : MASK_NPCSOLID_BRUSHONLY, &filter, &result );
+	UTIL_TraceLine( from, to, (nav_solid_props.GetBool()) ? MASK_ZOMBIESOLID : MASK_ZOMBIESOLID_BRUSHONLY, &filter, &result );
 
 	if (result.fraction != 1.0f)
 	{
@@ -556,7 +536,7 @@ bool CNavMesh::FindLadderCorners( Vector *corner1, Vector *corner2, Vector *corn
 bool CheckForClimbableSurface( const Vector &start, const Vector &end )
 {
 	trace_t result;
-	UTIL_TraceLine( start, end, MASK_NPCSOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+	UTIL_TraceLine( start, end, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 
 	bool climbableSurface = false;
 	if (result.fraction != 1.0f)
@@ -682,7 +662,7 @@ public:
 	
 	bool operator() ( CNavArea *area )
 	{
-		if (TheNavMesh->IsInSelectedSet( area ))
+		if ( TheNavMesh->IsInSelectedSet( area ) )
 		{
 			area->DrawSelectedSet( m_shift );
 			++m_count;
@@ -971,14 +951,17 @@ void CNavMesh::DrawEditMode( void )
 		{
 			m_lastSelectedLadder = NULL;
 	
+			float flAreaInfoDuration = nav_show_area_info.GetFloat();
+			bool bAlwaysShowAreaInfo = ( flAreaInfoDuration < 0.f );
+
 			// if area changed, print its ID
 			if ( m_selectedArea != m_lastSelectedArea )
 			{
-				m_showAreaInfoTimer.Start( nav_show_area_info.GetFloat() );
+				m_showAreaInfoTimer.Start( flAreaInfoDuration );
 				m_lastSelectedArea = m_selectedArea;
 			}
 
-			if (m_showAreaInfoTimer.HasStarted() && !m_showAreaInfoTimer.IsElapsed() )
+			if ( ( m_showAreaInfoTimer.HasStarted() && !m_showAreaInfoTimer.IsElapsed() ) || bAlwaysShowAreaInfo )
 			{
 				char buffer[80];
 				char attrib[80];
@@ -1155,6 +1138,33 @@ void CNavMesh::DrawEditMode( void )
 
 				SearchSurroundingAreas( nearest, nearest->GetCenter(), draw, -1, INCLUDE_INCOMING_CONNECTIONS | INCLUDE_BLOCKED_AREAS );
 			}
+
+			// now draw any one-way connections between the area under the cursor and areas in the selection set
+			if ( m_selectedArea && !IsInSelectedSet( m_selectedArea ) )
+			{
+				FOR_EACH_VEC( m_selectedSet, it )
+				{
+					CNavArea *pArea = m_selectedSet[ it ];
+					for( int i = 0; i < NUM_DIRECTIONS; ++i )
+					{
+						NavDirType dir = (NavDirType)i;
+
+						int nCount = pArea->GetAdjacentCount( dir );
+
+						for( int a = 0; a < nCount; ++a )
+						{
+							CNavArea *pAdjacentArea = pArea->GetAdjacentArea( dir, a );
+							if ( pAdjacentArea == m_selectedArea )
+							{
+								// draw one-way connections with a different color here to avoid confusion
+								// skip the two way connections because we already drew them
+								pArea->DrawAreaConnection( m_selectedArea, dir, NavOneWayFromSelectedColor, -1 );
+							}
+						}
+					}
+				}
+
+			}
 		}
 	}
 }
@@ -1181,6 +1191,9 @@ void CNavMesh::SetMarkedArea( CNavArea *area )
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavDelete( void )
 {
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost();
 	if (player == NULL)
 		return;
@@ -1198,7 +1211,6 @@ void CNavMesh::CommandNavDelete( void )
 		if( markedArea )
 		{
 			player->EmitSound( "EDIT_DELETE" );
-			TheNavAreas.FindAndRemove( markedArea );
 			TheNavMesh->OnEditDestroyNotify( markedArea );
 			TheNavMesh->DestroyArea( markedArea );
 		}
@@ -1212,7 +1224,6 @@ void CNavMesh::CommandNavDelete( void )
 		else if ( m_selectedArea )
 		{
 			player->EmitSound( "EDIT_DELETE" );
-			TheNavAreas.FindAndRemove( m_selectedArea );
 			CNavArea *deadArea = m_selectedArea;
 			OnEditDestroyNotify( deadArea );
 			TheNavMesh->DestroyArea( deadArea );
@@ -1234,8 +1245,6 @@ void CNavMesh::CommandNavDelete( void )
 		FOR_EACH_VEC( m_selectedSet, it )
 		{
 			CNavArea *area = m_selectedSet[ it ];
-			
-			TheNavAreas.FindAndRemove( area );
 			
 			OnEditDestroyNotify( area );
 			
@@ -1282,6 +1291,9 @@ public:
 //-------------------------------------------------------------------------------------------------------------- 
 void CNavMesh::CommandNavDeleteMarked( void ) 
 { 
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost(); 
 	if (player == NULL) 
 		return; 
@@ -1294,7 +1306,6 @@ void CNavMesh::CommandNavDeleteMarked( void )
 	{ 
 		player->EmitSound( "EDIT_DELETE" ); 
 		TheNavMesh->OnEditDestroyNotify( markedArea );
-		TheNavAreas.FindAndRemove( markedArea ); 
 		TheNavMesh->DestroyArea( markedArea ); 
 	} 
 
@@ -1491,7 +1502,7 @@ void CNavMesh::CommandNavAddToSelectedSetByID( const CCommand &args )
 	if (player == NULL)
 		return;
 
-	if ( !IsEditMode( NORMAL ) && !IsEditMode( PLACE_PAINTING ) || args.ArgC() < 2 )
+	if ( ( !IsEditMode( NORMAL ) && !IsEditMode( PLACE_PAINTING ) ) || args.ArgC() < 2 )
 		return;
 
 	int id = atoi( args[1] );
@@ -1575,6 +1586,7 @@ void CNavMesh::CommandNavClearSelectedSet( void )
 		return;
 
 	ClearSelectedSet();
+
 	player->EmitSound( "EDIT_MARK.Disable" );
 }
 
@@ -2407,6 +2419,9 @@ void CNavMesh::CommandNavSelectStairs( void )
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavSplit( void )
 {
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost();
 	if (player == NULL)
 		return;
@@ -2519,6 +2534,9 @@ void CNavMesh::CommandNavMakeSniperSpots( void )
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavMerge( void )
 {
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost();
 	if (player == NULL)
 		return;
@@ -2713,6 +2731,9 @@ void CNavMesh::CommandNavUnmark( void )
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavBeginArea( void )
 {
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost();
 	if (player == NULL)
 		return;
@@ -2760,6 +2781,470 @@ void CNavMesh::CommandNavBeginArea( void )
 }
 
 
+CNavArea *CNavMesh::CreateNavArea( const Vector &vCorner0, const Vector &vCorner1 )
+{
+	// create the new nav area
+	Vector vEndPos = vCorner1;
+	vEndPos.z = vCorner0.z;
+
+	// We're a manually-created area, so let's look around to see what's nearby
+	CNavArea *pNearbyArea = GetMarkedArea();
+	if ( !pNearbyArea )
+	{
+		pNearbyArea = TheNavMesh->GetNearestNavArea( vCorner1 + Vector( 0, 0, HalfHumanHeight ), false, 10000.0f, true );
+	}
+	if ( !pNearbyArea )
+	{
+		pNearbyArea = TheNavMesh->GetNearestNavArea( vEndPos + Vector( 0, 0, HalfHumanHeight ), false, 10000.0f, true );
+	}
+	if ( !pNearbyArea )
+	{
+		pNearbyArea = TheNavMesh->GetNearestNavArea( vCorner1 );
+	}
+	if ( !pNearbyArea )
+	{
+		pNearbyArea = TheNavMesh->GetNearestNavArea( vEndPos );
+	}
+
+	CNavArea *pNewArea = CreateArea();
+	if (pNewArea == NULL)
+	{
+		Warning( "NavEndArea: Out of memory\n" );
+		return NULL;
+	}
+
+	pNewArea->Build( vCorner0, vEndPos );
+
+	if ( pNearbyArea )
+	{
+		pNewArea->InheritAttributes( pNearbyArea );	// inherit from the nearby area
+	}
+
+	pNewArea->SetIndex( TheNavAreas.AddToTail( pNewArea ) );
+	TheNavMesh->AddNavArea( pNewArea );
+
+	if ( nav_create_place_on_ground.GetBool() )
+	{
+		pNewArea->PlaceOnGround( NUM_CORNERS );
+	}
+
+	// if we have a marked area, inter-connect the two
+	if (GetMarkedArea())
+	{
+		Extent extent;
+		GetMarkedArea()->GetExtent( &extent );
+
+		if (vCorner0.x > extent.hi.x && vCorner1.x > extent.hi.x)
+		{
+			GetMarkedArea()->ConnectTo( pNewArea, EAST );
+			pNewArea->ConnectTo( GetMarkedArea(), WEST );
+		}
+		else if (vCorner0.x < extent.lo.x && vCorner1.x < extent.lo.x)
+		{
+			GetMarkedArea()->ConnectTo( pNewArea, WEST );
+			pNewArea->ConnectTo( GetMarkedArea(), EAST );
+		}
+		else if (vCorner0.y > extent.hi.y && vCorner1.y > extent.hi.y)
+		{
+			GetMarkedArea()->ConnectTo( pNewArea, SOUTH );
+			pNewArea->ConnectTo( GetMarkedArea(), NORTH );
+		}
+		else if (vCorner0.y < extent.lo.y && vCorner1.y < extent.lo.y)
+		{
+			GetMarkedArea()->ConnectTo( pNewArea, NORTH );
+			pNewArea->ConnectTo( GetMarkedArea(), SOUTH );
+		}
+
+		// propogate marked area to new area
+		SetMarkedArea( pNewArea );
+	}
+
+	TheNavMesh->OnEditCreateNotify( pNewArea );	
+	return pNewArea;
+}
+
+// Simple function to quantize coords to specified grid
+static inline float SnapTo( float flCoord, float flSnap )
+{
+	int nCoord = flCoord * flSnap;
+	return float(nCoord) / flSnap;
+}
+
+// crappy heuristic for making sure auto-created areas don't leave the base plane
+static bool PlaneEquals( const Vector &vNormal0, float flDist0, const Vector &vNormal1, float flDist1 )
+{
+	if ( fabs( flDist0 - flDist1 ) < 1e-6f && DotProduct(vNormal0, vNormal1) > 0.999 )
+		return true;
+	return false;
+}
+
+// Quick point to plane distance
+static float PlaneDistance( const cplane_t &plane, const Vector &vPos )
+{
+	float flDist = DotProduct( plane.normal, vPos ) - plane.dist;
+	return flDist;
+}
+
+static Vector g_vAutoFloorProbe(0,0,4);
+// search for a valid row of floor grids along the given axis with the given seed/start position
+// vMins/vMaxs get updated to contain the valid row
+static bool FindRow( Vector &vMins, Vector &vMaxs, int nAxis, const Vector &vStart, float flGridSize )
+{
+	vMins = vStart;
+	vMaxs = vStart;
+
+	Vector vTest = vStart;
+	trace_t result;
+	CTraceFilterWalkableEntities filter( NULL, COLLISION_GROUP_NONE, WALK_THRU_EVERYTHING );
+	UTIL_TraceLine( vTest, vTest - g_vAutoFloorProbe, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &result );
+	Vector vNormal = result.plane.normal;
+	float flDist = result.plane.dist;
+
+	// walk in the negative direction until a trace fails to find the same floor
+	for ( int i = 1; i < 512; i++ )
+	{
+		vTest[nAxis] = vStart[nAxis] - i * flGridSize;
+		UTIL_TraceLine( vTest, vTest - g_vAutoFloorProbe, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &result );
+		if ( result.DidHit() && PlaneEquals( result.plane.normal, result.plane.dist, vNormal, flDist ) )
+		{
+			vMins[nAxis] = vTest[nAxis];
+		}
+		else
+		{
+			break;
+		}
+	}
+	// now walk in the positive direction until a trace fails to find the same floor
+	for ( int i = 1; i < 512; i++ )
+	{
+		vTest[nAxis] = vStart[nAxis] + i * flGridSize;
+		UTIL_TraceLine( vTest, vTest - g_vAutoFloorProbe, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &result );
+		if ( result.DidHit() && PlaneEquals( result.plane.normal, result.plane.dist, vNormal, flDist ) )
+		{
+			vMaxs[nAxis] = vTest[nAxis];
+		}
+		else
+		{
+			break;
+		}
+	}
+
+	// if the row spans more than one grid it's valid
+	return ( vMaxs[nAxis] - vMins[nAxis] ) > flGridSize ? true : false;
+}
+
+
+// take the existing row in vMins/vMaxs and try to push it out into a larger area
+static bool FindArea( Vector &vMins, Vector &vMaxs, int nAxis0, int nAxis1, float flGridSize )
+{
+	Vector vStart = vMins;
+	Vector vTest = vStart;
+	trace_t result;
+
+	// reference floor
+	CTraceFilterWalkableEntities filter( NULL, COLLISION_GROUP_NONE, WALK_THRU_EVERYTHING );
+	UTIL_TraceLine( vTest, vTest - g_vAutoFloorProbe, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &result );
+	Vector vNormal = result.plane.normal;
+	float flDist = result.plane.dist;
+
+	// now try rows in the negative direction along this axis
+	bool bSuccess = true;
+	for ( int i = 1; i < 512 && bSuccess; i++ )
+	{
+		vTest[nAxis1] = vStart[nAxis1] - i * flGridSize;
+		for ( float x = vMins[nAxis0]; x <= vMaxs[nAxis0]; x += flGridSize )
+		{
+			vTest[nAxis0] = x;
+			UTIL_TraceLine( vTest, vTest - g_vAutoFloorProbe, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &result );
+			if ( !result.DidHit() || !PlaneEquals( result.plane.normal, result.plane.dist, vNormal, flDist ) ||
+				PlaneDistance(result.plane, vTest) > 1.0f )
+			{
+				bSuccess = false;
+				break;
+			}
+		}
+
+		if ( bSuccess )
+		{
+			vMins[nAxis1] = vTest[nAxis1];
+		}
+	}
+
+	// now try rows in the positive direction along this axis
+	bSuccess = true;
+	for ( int i = 1; i < 512 && bSuccess; i++ )
+	{
+		vTest[nAxis1] = vStart[nAxis1] + i * flGridSize;
+		for ( float x = vMins[nAxis0]; x <= vMaxs[nAxis0]; x += flGridSize )
+		{
+			vTest[nAxis0] = x;
+			UTIL_TraceLine( vTest, vTest - g_vAutoFloorProbe, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &result );
+			if ( !result.DidHit() || !PlaneEquals( result.plane.normal, result.plane.dist, vNormal, flDist ) )
+			{
+				bSuccess = false;
+				break;
+			}
+		}
+		if ( bSuccess )
+		{
+			vMaxs[nAxis1] = vTest[nAxis1];
+		}
+	}
+
+	return ( vMaxs[nAxis1] - vMins[nAxis1] ) > flGridSize ? true : false;
+}
+
+
+// This clips a box to an extent along an axis.  It will return one to three clipped boxes
+// this is the guts of a routine to turn a box/box subtract into up to 8 resulting boxes
+// note: this might be a bit simpler if we just did one plane at a time as opposed to one axis
+static void SubtractBoxListFromBoxAxis( CUtlVector<Extent> &list, int nAxis, const Vector &vMins, const Vector &vMaxs )
+{
+	// iterate backward because we'll be removing stuff and adding new stuff to the end
+	for ( int i = list.Count(); --i >= 0; )
+	{
+		bool bRemove = false;
+		if ( list[i].lo[nAxis] < vMins[nAxis] )
+		{
+			Extent out = list[i];
+			out.hi[nAxis] = MIN( vMins[nAxis], list[i].hi[nAxis] );
+			list.AddToTail( out );
+			bRemove = true;
+		}
+		if ( list[i].lo[nAxis] < vMaxs[nAxis] && list[i].hi[nAxis] > vMins[nAxis] )
+		{
+			Extent out = list[i];
+			out.lo[nAxis] = MAX( out.lo[nAxis], vMins[nAxis] );
+			out.hi[nAxis] = MIN( out.hi[nAxis], vMaxs[nAxis] );
+			list.AddToTail( out );
+			bRemove = true;
+		}
+		if ( list[i].hi[nAxis] > vMaxs[nAxis] )
+		{
+			Extent out = list[i];
+			out.lo[nAxis] = MAX( vMaxs[nAxis], list[i].lo[nAxis] );
+			list.AddToTail( out );
+			bRemove = true;
+		}
+		if ( bRemove )
+		{
+			list.FastRemove(i);
+		}
+	}
+}
+
+// extents didn't have a member for this, implemented here
+// check to see if the "outside" extent completely surrounds the "contained" extent
+static bool IsContained2D( const Extent &outside, const Extent &contained )
+{
+	if ( contained.lo.x >= outside.lo.x && contained.hi.x <= outside.hi.x &&
+		contained.lo.y >= outside.lo.y && contained.hi.y <= outside.hi.y )
+		return true;
+	return false;
+}
+
+// subtract vMinsSubtract/vMaxsSubtract from the boxValid space and return the remaining valid space
+// So anything inside vMinsSubtract/vMaxsSubtract should be removed
+static void SubtractBoxFromBox2D( CUtlVector<Extent> &list, const Extent &boxValid, const Vector &vMinsSubtract, const Vector &vMaxsSubtract )
+{
+	CUtlVector<Extent> fragments;
+	fragments.AddToTail( boxValid );
+	// NOTE: only do 0 & 1 (X & Y) here, not Z
+	for ( int i = 0; i < 2; i++ )
+	{
+		SubtractBoxListFromBoxAxis( fragments, i, vMinsSubtract, vMaxsSubtract );
+	}
+	Extent clipBox;
+	clipBox.Init( vMinsSubtract, vMaxsSubtract );
+
+	// now remove the completely clipped fragments
+	for ( int i = fragments.Count(); --i >= 0; )
+	{
+		if ( IsContained2D( clipBox, fragments[i] ) )
+		{
+			// visualize removed fragments
+			//NDebugOverlay::Box( fragments[i].lo, vec3_origin, fragments[i].hi - fragments[i].lo, 255, 0, 0, 0, 10 );
+			fragments.FastRemove(i);
+		}
+	}
+
+	list.AddVectorToTail( fragments );
+}
+
+// Clips a list of boxes to a single other box, removing any pieces of space within each box in the list that
+// lies within vMins/vMaxs
+static void ClipBoxListToBox2D( CUtlVector<Extent> &list, const Vector &vMins, const Vector &vMaxs )
+{
+	// iterate backward because we'll be removing stuff and adding new stuff to the end
+	for ( int i = list.Count(); --i >= 0; )
+	{
+		if ( IsBoxIntersectingBox( list[i].lo, list[i].hi, vMins, vMaxs ) )
+		{
+			Extent box = list[i];
+			list.FastRemove( i );
+			SubtractBoxFromBox2D( list, box, vMins, vMaxs );
+		}
+	}
+}
+
+// Split a box into chunks no larger than flMaxSize along axis nAxis
+static void SplitOnAxis( CUtlVector<Extent> &list, int nAxis, float flMaxSize )
+{
+	for ( int i = list.Count(); --i >= 0; )
+	{
+		float flSize = list[i].Size( nAxis );
+		if ( flSize > flMaxSize )
+		{
+			Extent box = list[i];
+			list.FastRemove(i);
+			// too big?  Split.
+			while ( box.Size(nAxis) > flMaxSize )
+			{
+				// peel off a flMaxSize chunk
+				Extent chunk = box;
+				float flSplit = box.lo[nAxis] + flMaxSize;
+				// if it's less than ~2X, go ahead and just split in half to avoid slivers
+				if ( box.Size(nAxis) < flMaxSize * 1.9 )
+				{
+					flSplit = (box.lo[nAxis] + box.hi[nAxis]) * 0.5f;
+				}
+				chunk.hi[nAxis] = flSplit;
+				box.lo[nAxis] = flSplit;
+				list.AddToTail( chunk );
+			}
+			// add the leftover box since it's small enough
+			list.AddToTail( box );
+		}
+	}
+}
+
+// bad heuristic to merge 2D flat planar boxes
+static bool CanMerge( const Extent &e0, const Extent &e1 )
+{
+	// only merge flat areas to make the test simple
+	if ( CloseEnough( e0.SizeZ(), 0.0f ) && CloseEnough( e1.SizeZ(), 0.0f ) )
+	{
+		if ( CloseEnough( e0.SizeY(), e1.SizeY() ) && CloseEnough( e0.lo.y, e1.lo.y ) )
+		{
+			if ( CloseEnough( e0.lo.x, e1.hi.x ) || CloseEnough( e0.hi.x, e1.lo.x ) )
+				return true;
+		}
+
+		if ( CloseEnough( e0.SizeX(), e1.SizeX() ) && CloseEnough( e0.lo.x, e1.lo.x ) )
+		{
+			if ( CloseEnough( e0.lo.y, e1.hi.y ) || CloseEnough( e0.hi.y, e1.lo.y ) )
+				return true;
+		}
+	}
+	return false;
+}
+
+static void MergeBoxList( CUtlVector<Extent> &list )
+{
+	for ( int i = list.Count(); --i >= 0; )
+	{
+		for ( int j = 0; j < i; j++ )
+		{
+			if ( CanMerge( list[i], list[j] ) )
+			{
+				list[j].Encompass( list[i] );
+				list.FastRemove( i );
+				break;
+			}
+		}
+	}
+}
+
+// builds a list of new nav areas that define unique space.  Clips away any portions of the area that have
+// already been defined in an existing nav area
+static void AddAreaIfUnique( CUtlVector<Extent> &list, const Vector &vMins, const Vector &vMaxs, float flGridSize )
+{
+	NavAreaVector overlappingAreas;
+	TheNavMesh->GetNavAreasInBox( overlappingAreas, vMins, vMaxs );
+	CUtlVector<Extent> clipped;
+	clipped.AddToTail();
+	clipped[0].Init( vMins, vMaxs );
+	for ( int i = 0; i < overlappingAreas.Count(); i++ )
+	{
+		Extent box;
+		overlappingAreas[i]->GetExtent( &box );
+		box.lo.z -= 0.1;
+		box.hi.z += 0.1;
+		ClipBoxListToBox2D( clipped, box.lo, box.hi );
+	}
+	MergeBoxList( clipped );
+
+	float flMaxSize = nav_max_auto_area_size.GetFloat();
+	SplitOnAxis( clipped, 0, flMaxSize );
+	SplitOnAxis( clipped, 1, flMaxSize );
+
+	for ( int i = 0; i < clipped.Count(); i++ )
+	{
+		NDebugOverlay::Box( clipped[i].lo, vec3_origin, clipped[i].hi - clipped[i].lo, 0, 255, 0, 0, 10 );
+	}
+
+	list.AddVectorToTail( clipped );
+}
+
+// automatically build a nav area around the current edit position using a smaller grid size
+// this is useful for filling out the tops of fences
+void CNavMesh::CommandAutoBuildOffGridAreas()
+{
+	Vector vCorner = m_editCursorPos;
+	float flGridSize = 2.0f;
+
+	vCorner.x = SnapTo( vCorner.x, flGridSize );
+	vCorner.y = SnapTo( vCorner.y, flGridSize );
+
+	CNavArea *pArea = GetNavArea( vCorner, 4.0f );
+	if ( pArea )
+	{
+		Extent areaBox;
+		pArea->GetExtent( &areaBox );
+		NDebugOverlay::Box( areaBox.lo, vec3_origin, areaBox.hi - areaBox.lo, 255, 255, 0, 0, 10.0f );
+		NDebugOverlay::Cross3D( vCorner, 8.0f, 255, 0, 0, false, 10.0f );
+		return;
+	}
+
+	Vector vMinsX, vMaxsX;
+	float flSizeX = 0;
+	if ( FindRow( vMinsX, vMaxsX, 0, vCorner, flGridSize ) )
+	{
+		if ( FindArea( vMinsX, vMaxsX, 0, 1, flGridSize ) )
+		{
+			Vector vSize = vMaxsX - vMinsX;
+
+			flSizeX = vSize.x * vSize.y;
+		}
+	}
+	Vector vMinsY, vMaxsY;
+	float flSizeY = 0;
+	if ( FindRow( vMinsY, vMaxsY, 1, vCorner, flGridSize ) )
+	{
+		if ( FindArea( vMinsY, vMaxsY, 1, 0, flGridSize ) )
+		{
+			Vector vSize = vMaxsY - vMinsY;
+
+			flSizeY = vSize.x * vSize.y;
+		}
+	}
+
+	CUtlVector<Extent> areaList;
+	if ( flSizeY > flSizeX && flSizeY > 0 )
+	{
+		AddAreaIfUnique( areaList, vMinsY, vMaxsY, flGridSize );
+	}
+	else if ( flSizeX > 0 )
+	{
+		AddAreaIfUnique( areaList, vMinsX, vMaxsX, flGridSize );
+	}
+	for ( int i = 0; i < areaList.Count(); i++ )
+	{
+		CNavArea *pArea = CreateNavArea( areaList[i].lo, areaList[i].hi );
+		AddToSelectedSet( pArea );
+	}
+}
+
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavEndArea( void )
 {
@@ -2776,86 +3261,16 @@ void CNavMesh::CommandNavEndArea( void )
 	if ( IsEditMode( CREATING_AREA ) )
 	{
 		SetEditMode( NORMAL );
-		
-		// create the new nav area
-		Vector endPos = m_editCursorPos;
-		endPos.z = m_anchor.z;
-		
-		// We're a manually-created area, so let's look around to see what's nearby
-		CNavArea *nearby = GetMarkedArea();
-		if ( !nearby )
+	
+		CNavArea *pNewArea = CreateNavArea( m_anchor, m_editCursorPos );
+		if ( pNewArea )
 		{
-			nearby = TheNavMesh->GetNearestNavArea( m_editCursorPos + Vector( 0, 0, HalfHumanHeight ), false, 10000.0f, true );
+			player->EmitSound( "EDIT_END_AREA.Creating" );
 		}
-		if ( !nearby )
+		else
 		{
-			nearby = TheNavMesh->GetNearestNavArea( endPos + Vector( 0, 0, HalfHumanHeight ), false, 10000.0f, true );
-		}
-		if ( !nearby )
-		{
-			nearby = TheNavMesh->GetNearestNavArea( m_editCursorPos );
-		}
-		if ( !nearby )
-		{
-			nearby = TheNavMesh->GetNearestNavArea( endPos );
-		}
-
-		CNavArea *newArea = CreateArea();
-		if (newArea == NULL)
-		{
-			Warning( "NavEndArea: Out of memory\n" );
 			player->EmitSound( "EDIT_END_AREA.NotCreating" );
-			return;
 		}
-		
-		newArea->Build( m_anchor, endPos );
-
-		if ( nearby )
-		{
-			newArea->InheritAttributes( nearby );	// inherit from the nearby area
-		}
-
-		TheNavAreas.AddToTail( newArea );
-		TheNavMesh->AddNavArea( newArea );
-		player->EmitSound( "EDIT_END_AREA.Creating" );
-
-		if ( nav_create_place_on_ground.GetBool() )
-		{
-			newArea->PlaceOnGround( NUM_CORNERS );
-		}
-
-		// if we have a marked area, inter-connect the two
-		if (GetMarkedArea())
-		{
-			Extent extent;
-			GetMarkedArea()->GetExtent( &extent );
-
-			if (m_anchor.x > extent.hi.x && m_editCursorPos.x > extent.hi.x)
-			{
-				GetMarkedArea()->ConnectTo( newArea, EAST );
-				newArea->ConnectTo( GetMarkedArea(), WEST );
-			}
-			else if (m_anchor.x < extent.lo.x && m_editCursorPos.x < extent.lo.x)
-			{
-				GetMarkedArea()->ConnectTo( newArea, WEST );
-				newArea->ConnectTo( GetMarkedArea(), EAST );
-			}
-			else if (m_anchor.y > extent.hi.y && m_editCursorPos.y > extent.hi.y)
-			{
-				GetMarkedArea()->ConnectTo( newArea, SOUTH );
-				newArea->ConnectTo( GetMarkedArea(), NORTH );
-			}
-			else if (m_anchor.y < extent.lo.y && m_editCursorPos.y < extent.lo.y)
-			{
-				GetMarkedArea()->ConnectTo( newArea, NORTH );
-				newArea->ConnectTo( GetMarkedArea(), SOUTH );
-			}
-
-			// propogate marked area to new area
-			SetMarkedArea( newArea );
-		}
-
-		TheNavMesh->OnEditCreateNotify( newArea );
 	}
 	else if ( IsEditMode( CREATING_LADDER ) )
 	{
@@ -2898,6 +3313,9 @@ void CNavMesh::CommandNavEndArea( void )
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavConnect( void )
 {
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost();
 	if (player == NULL)
 		return;
@@ -3017,6 +3435,9 @@ void CNavMesh::CommandNavConnect( void )
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavDisconnect( void )
 {
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost();
 	if (player == NULL)
 		return;
@@ -3114,6 +3535,9 @@ void CNavMesh::CommandNavDisconnect( void )
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavSplice( void )
 {
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost();
 	if (player == NULL)
 		return;
@@ -3171,6 +3595,9 @@ void CNavMesh::DoToggleAttribute( CNavArea *area, NavAttributeType attribute )
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavToggleAttribute( NavAttributeType attribute )
 {
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost();
 	if (player == NULL)
 		return;
@@ -3432,6 +3859,9 @@ void CNavMesh::CommandNavCornerSelect( void )
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavCornerRaise( const CCommand &args )
 {
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost();
 	if (player == NULL)
 		return;
@@ -3483,6 +3913,9 @@ void CNavMesh::CommandNavCornerRaise( const CCommand &args )
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavCornerLower( const CCommand &args )
 {
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost();
 	if (player == NULL)
 		return;
@@ -3534,6 +3967,9 @@ void CNavMesh::CommandNavCornerLower( const CCommand &args )
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::CommandNavCornerPlaceOnGround( const CCommand &args )
 {
+	if ( !TestFilesWritable( ) )
+		return;
+
 	CBasePlayer *player = UTIL_GetListenServerHost();
 	if (player == NULL)
 		return;
@@ -3813,6 +4249,14 @@ void CNavMesh::ClearDragSelectionSet( void )
 void CNavMesh::ClearSelectedSet( void )
 {
 	m_selectedSet.RemoveAll();
+	m_markedArea = NULL;
+	m_selectedArea = NULL;
+	m_lastSelectedArea = NULL;
+
+	m_selectedLadder = NULL;
+	m_lastSelectedLadder = NULL;
+	m_markedLadder = NULL;
+	m_markedCorner = NUM_CORNERS;	// clear the corner selection
 }
 
 

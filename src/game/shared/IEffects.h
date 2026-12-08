@@ -63,6 +63,10 @@ public:
 
 	virtual void Ricochet( const Vector &position, const Vector &direction ) = 0;
 
+	// TERROR
+	/// Particles emitted only for clients that can see/smell them.
+	virtual void Scent( const Vector &position, const Vector &direction, int count ) = 0;
+
 	// FIXME: Should these methods remain in this interface? Or go in some 
 	// other client-server neutral interface?
 	virtual float Time() = 0;

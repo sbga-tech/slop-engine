@@ -5,16 +5,16 @@
 
 #include "cbase.h"
 
-#include "BasePropDoor.h"
+#include "basepropdoor.h"
 
 #include "nav_mesh.h"
-#include "NextBot.h"
-#include "NextBotPathFollow.h"
-#include "NextBotUtil.h"
+#include "nextbot.h"
+#include "nextbotpathfollow.h"
+#include "nextbotutil.h"
 
-#include "NextBotLocomotionInterface.h"
-#include "NextBotBodyInterface.h"
-#include "NextBotVisionInterface.h"
+#include "nextbotlocomotioninterface.h"
+#include "nextbotbodyinterface.h"
+#include "nextbotvisioninterface.h"
 
 #include "tier0/vprof.h"
 
@@ -33,6 +33,10 @@ ConVar NextBotDebugClimbing( "nb_debug_climbing", "0", FCVAR_CHEAT );
 
 
 //--------------------------------------------------------------------------------------------------------------
+
+int PathFollower::gm_frameLastLookedAhead;
+
+//--------------------------------------------------------------------------------------------------------------
 /**
  * Constructor
  */
@@ -43,6 +47,7 @@ PathFollower::PathFollower( void )
 
 	m_avoidTimer.Invalidate();
 	m_waitTimer.Invalidate();
+	m_lookAheadTimer.Invalidate();
 	m_hindrance = NULL;
 
 	m_minLookAheadRange = -1.0f;
@@ -50,29 +55,8 @@ PathFollower::PathFollower( void )
 
 
 //--------------------------------------------------------------------------------------------------------------
-class CDetachPath
-{
-public:
-	CDetachPath( PathFollower *path )
-	{
-		m_path = path;
-	}
-
-	bool operator() ( INextBot *bot )
-	{
-		bot->NotifyPathDestruction( m_path );
-		return true;
-	}
-
-	PathFollower *m_path;
-};
-
-//--------------------------------------------------------------------------------------------------------------
 PathFollower::~PathFollower()
 {
-	// allow bots to detach pointer to me
-	CDetachPath detach( this );
-	TheNextBots().ForEachBot( detach );
 }
 
 
@@ -246,8 +230,8 @@ bool PathFollower::IsAtGoal( INextBot *bot ) const
 
 		// proximity check
 		// Z delta can be anything, since we may be climbing over a tall fence, a physics prop, etc.
-		const float rangeTolerance = 25.0f; // was 10.0f for L4D - need a better solution here (MSB 5/15/09)
-		if ( toGoal.AsVector2D().IsLengthLessThan( rangeTolerance ) )
+		float halfHullWidth = body->GetHullWidth() * 0.5f;
+		if ( fabs( toGoal.x ) < halfHullWidth && fabs( toGoal.y ) < halfHullWidth )
 		{
 			// reached goal
 			return true;
@@ -403,7 +387,7 @@ bool PathFollower::LadderUpdate( INextBot *bot )
 			return false;
 		}
 	}
-	else	// go down ladder
+	else if ( m_goal->how == GO_LADDER_DOWN )	// go down ladder
 	{
 		// check if we fell off and are now below the ladder
 		if ( mover->GetFeet().z < m_goal->ladder->m_bottom.z + mover->GetStepHeight() )
@@ -459,19 +443,26 @@ bool PathFollower::LadderUpdate( INextBot *bot )
  */
 bool PathFollower::CheckProgress( INextBot *bot )
 {
+	VPROF_BUDGET( "PathFollower::CheckProgress", "PathFollower::CheckProgress" );
 	ILocomotion *mover = bot->GetLocomotionInterface();
 
 	// skip nearby goal points that are redundant to smooth path following motion
-	if ( m_minLookAheadRange > 0.0f )
+	if ( gm_frameLastLookedAhead != gpGlobals->framecount && m_lookAheadTimer.IsElapsed() && m_minLookAheadRange > 0.0f )
 	{
+		float distLooked = 0;
 		const Vector &myFeet = mover->GetFeet();
 
-		while( m_goal && m_goal->type == ON_GROUND && mover->IsOnGround() )
+		float minLookAheadRangeSq = Square( m_minLookAheadRange );
+		float distSq;
+		int searchesRemaining = 3;
+		const Path::Segment *initialSegment = m_goal;
+		const Path::Segment *curSegment = m_goal;
+		while( curSegment && searchesRemaining-- && curSegment->type == ON_GROUND && mover->IsOnGround() )
 		{
-			if ( ( m_goal->pos - myFeet ).IsLengthLessThan( m_minLookAheadRange ) )
+			if ( ( distSq = ( curSegment->pos - myFeet ).LengthSqr() ) < minLookAheadRangeSq )
 			{
 				// goal is too close - step to next segment
-				const Path::Segment *nextSegment = NextSegment( m_goal );
+				const Path::Segment *nextSegment = NextSegment( curSegment );
 
 				if ( !nextSegment || nextSegment->type != ON_GROUND )
 				{
@@ -479,18 +470,32 @@ bool PathFollower::CheckProgress( INextBot *bot )
 					break;
 				}
 
-/*
 				if ( DotProduct( mover->GetMotionVector(), nextSegment->forward ) <= 0.1f )
 				{
 					// don't skip sharp turns
 					break;
 				}
-*/
+
+				if ( m_goal != initialSegment && ( m_goal->pos - nextSegment->pos ).LengthSqr() < Square( 24.0 ) )
+				{
+					curSegment = nextSegment;
+					continue;
+				}
+
+				distLooked += FastSqrt( distSq + FLT_EPSILON );
+
+				if ( distLooked > m_minLookAheadRange * 1.25f )
+				{
+					// don't look too far
+					break;
+				}
 
 				// can we reach the next path segment directly
+				gm_frameLastLookedAhead = gpGlobals->framecount;
+				m_lookAheadTimer.Start( .1 );
 				if ( mover->IsPotentiallyTraversable( myFeet, nextSegment->pos ) && !mover->HasPotentialGap( myFeet, nextSegment->pos ) )
 				{
-					m_goal = nextSegment;
+					m_goal = curSegment = nextSegment;
 				}
 				else
 				{
@@ -553,10 +558,6 @@ void PathFollower::Update( INextBot *bot )
 {
 	VPROF_BUDGET( "PathFollower::Update", "NextBotSpiky" );
 
-	// track most recent path followed
-	bot->SetCurrentPath( this );
-
-
 	ILocomotion *mover = bot->GetLocomotionInterface();
 	
 	if ( !IsValid() || m_goal == NULL )
@@ -571,7 +572,25 @@ void PathFollower::Update( INextBot *bot )
 		return;
 	}
 
-//	m_didAvoidCheck = false;
+	if ( bot->IsDebugging( NEXTBOT_PATH ) )
+	{
+		const Segment *start = GetCurrentGoal();
+		if ( start )
+		{
+			start = PriorSegment( start );
+		}
+
+		Draw( start );
+
+		/*
+		else
+		{
+			DrawInterpolated( 0.0f, GetLength() );
+		}
+		*/
+	}
+
+	m_didAvoidCheck = false;
 
 
 	if ( LadderUpdate( bot ) )
@@ -713,7 +732,7 @@ void PathFollower::Update( INextBot *bot )
 	left.y = forward.x;
 	left.z = 0.0f;
 
-	if ( true || m_goal != LastSegment() )	// think more about this - we often need to avoid to reach the final goal pos, too (MSB 5/15/09)
+	if ( m_goal != LastSegment() )
 	{
 		const float nearLedgeRange = 50.0f;
 		if ( rangeToGoal > nearLedgeRange || ( m_goal && m_goal->type != CLIMB_UP ) )
@@ -725,7 +744,13 @@ void PathFollower::Update( INextBot *bot )
 	// face towards movement goal
 	if ( mover->IsOnGround() )
 	{	
-		mover->FaceTowards( goalPos );
+		if( bot->GetEntity()->GetAbsOrigin().DistToSqr( goalPos ) > 1296.0f )
+		{
+			// Only make steering decisions when farther than 3 feet from a goal position. This helps a lot with the
+			// problem where specials tend to take unnecessary turns and/or run sideways and backwards too often since
+			// they turn to face a goalPos that they have recently passed. (sjb) (comiccon2009)
+			mover->FaceTowards( goalPos );
+		}
 	}
 
 	// move bot along path
@@ -740,24 +765,9 @@ void PathFollower::Update( INextBot *bot )
 
 	if ( bot->IsDebugging( NEXTBOT_PATH ) )
 	{
-		const Segment *start = GetCurrentGoal();
-		if ( start )
-		{
-			start = PriorSegment( start );
-		}
-
-		Draw( start );
-
-		/*
-		else
-		{
-		DrawInterpolated( 0.0f, GetLength() );
-		}
-		*/
-
 		NDebugOverlay::Cross3D( goalPos, 5.0f, 150, 150, 255, true, 0.1f );
 		NDebugOverlay::Line( bot->GetEntity()->WorldSpaceCenter(), goalPos, 255, 255, 0, true, 0.1f );
-	}
+	}	
 }
 
 
@@ -927,12 +937,6 @@ Vector PathFollower::Avoid( INextBot *bot, const Vector &goalPos, const Vector &
 	mover->TraceHull( m_leftFrom, m_leftTo, m_hullMin, m_hullMax, mask, &traverseFilter, &result );
 	if ( result.fraction < 1.0f || result.startsolid )
 	{
-		// if this sensor is starting in a solid, set fraction to emulate being against a wall
-		if ( result.startsolid )
-		{
-			result.fraction = 0.0f;
-		}
-
 		leftAvoid = clamp( 1.0f - result.fraction, 0.0f, 1.0f );
 
 		m_isLeftClear = false;
@@ -963,12 +967,6 @@ Vector PathFollower::Avoid( INextBot *bot, const Vector &goalPos, const Vector &
 	mover->TraceHull( m_rightFrom, m_rightTo, m_hullMin, m_hullMax, mask, &traverseFilter, &result );
 	if ( result.fraction < 1.0f || result.startsolid )
 	{
-		// if this sensor is starting in a solid, set fraction to emulate being against a wall
-		if ( result.startsolid )
-		{
-			result.fraction = 0.0f;
-		}
-
 		rightAvoid = clamp( 1.0f - result.fraction, 0.0f, 1.0f );
 
 		m_isRightClear = false;
@@ -1119,7 +1117,7 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 	IBody *body = bot->GetBodyInterface();
 	CNavArea *myArea = bot->GetEntity()->GetLastKnownArea();
 
-	if ( !mover->IsAbleToClimb() || !NextBotAllowClimbing.GetBool() )
+	if ( !NextBotAllowClimbing.GetBool() || !bot->IsAllowedToClimb() )
 	{
 		return false;
 	}
@@ -1129,9 +1127,7 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 	climbDirection.z = 0.0f;
 	climbDirection.NormalizeInPlace();
 
-	// we can't have this as large as our hull width, or we'll find ledges ahead of us
-	// that we will fall from when we climb up because our hull wont actually touch at the top.
-	const float ledgeLookAheadRange = body->GetHullWidth() - 1;
+	const float ledgeLookAheadRange = body->GetHullWidth();
 
 	if ( mover->IsClimbingOrJumping() || mover->IsAscendingOrDescendingLadder() || !mover->IsOnGround() )
 	{
@@ -1144,34 +1140,6 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 	{
 		return false;
 	}
-
-	if ( TheNavMesh->IsAuthoritative() )
-	{
-		//
-		// Trust what that nav mesh tells us.
-		// No need for expensive ledge-finding for games with simpler geometry (like TF2)
-		//
-		if ( m_goal->type == CLIMB_UP )
-		{
-			const Segment *afterClimb = NextSegment( m_goal );
-			if ( afterClimb && afterClimb->area )
-			{
-				// find closest point on climb-destination area
-				Vector nearClimbGoal;
-				afterClimb->area->GetClosestPointOnArea( mover->GetFeet(), &nearClimbGoal );
-
-				climbDirection = nearClimbGoal - mover->GetFeet();
-				climbDirection.z = 0.0f;
-				climbDirection.NormalizeInPlace();
-
-				if ( mover->ClimbUpToLedge( nearClimbGoal, climbDirection, NULL ) )
-					return true;
-			}
-		}
-
-		return false;
-	}
-
 
 	// If we're approaching a CLIMB_UP link, save off the height delta for it, and trust the nav *just* enough
 	// to climb up to that ledge and only that ledge.  We keep as large a tolerance as possible, to trust
@@ -1217,14 +1185,18 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 	// If path segment immediately ahead of us is not obstructed, don't try to climb.
 	// This is required to try to avoid accidentally climbing onto valid high ledges when we really want to run UNDER them to our destination.
 	// We need to check "immediate" traversability to pay attention to breakable objects in our way that we should climb over.
-	// We also need to check traversability out to 2 * ledgeLookAheadRange in case our goal is just before a tricky ledge climb and once we pass the goal it will be too late.
 	// When we're in a CLIMB_UP segment, allow us to look for ledges - we know the destination ledge height, and will only grab the correct ledge.
 	Vector toGoal = m_goal->pos - mover->GetFeet();
-	toGoal.NormalizeInPlace();
+	Vector toGoal2D( toGoal.x, toGoal.y, 0.0f );
+	float toGoalLen = toGoal.NormalizeInPlace();
+	float toGoal2DLen = toGoal2D.Length();
+	float obstructionTestDist2D = MAX( toGoal2DLen - body->GetHullWidth() * 0.25f, 0.0f );
+	float ratio = ( toGoal2DLen > 0.0f ? obstructionTestDist2D / toGoal2DLen : 0.0f );
+	float obstructionTestDist = toGoalLen * ratio;
 
 	if ( toGoal.z < mover->GetTraversableSlopeLimit() &&
 		 !mover->IsStuck() && m_goal->type != CLIMB_UP &&
-		 mover->IsPotentiallyTraversable( mover->GetFeet(), mover->GetFeet() + 2.0f * ledgeLookAheadRange * toGoal, ILocomotion::IMMEDIATELY ) )
+		 mover->IsPotentiallyTraversable( mover->GetFeet(), mover->GetFeet() + obstructionTestDist * toGoal, ILocomotion::IMMEDIATELY ) )
 	{
 		return false;
 	}
@@ -1369,10 +1341,10 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 			NDebugOverlay::SweptBox( feet, 
 									 feet + climbDirection * ledgeLookAheadRange, 
 									 skipStepHeightHullMin, climbHullMax, vec3_angle,
-									 255, 100, 0, 100, 999.9f );
+									 255, 100, 0, 100, 4.0f );
 
 			// show primary climb direction
-			NDebugOverlay::HorzArrow( feet, feet + 50.0f * climbDirection, 2.0f, 0, 255, 0, 255, true, 9999.9f );
+			NDebugOverlay::HorzArrow( feet, feet + 50.0f * climbDirection, 2.0f, 0, 255, 0, 255, true, 4.0f );
 		}
 
 		// what are we climbing over?
@@ -1384,9 +1356,6 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 			{
 				DevMsg( "%3.2f: %s at potential ledge climb\n", gpGlobals->curtime, bot->GetDebugIdentifier() );
 			}
-
-			// the low hull sweep hit an obstacle - note how 'far in' this is
-			float ledgeFrontWallDepth = ledgeLookAheadRange * result.fraction;
 
 			float minLedgeDepth = body->GetHullWidth()/2.0f; // 5.0f;
 			if ( m_goal->type == CLIMB_UP )
@@ -1426,36 +1395,44 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 
 			bool foundWall = false;
 			bool foundLedge = false;
-			
-			// once we have found the ledge's front wall, we must look at least minLedgeDepth farther in to verify it is a ledge
-			// NOTE: This *must* be ledgeLookAheadRange since ledges are compared against the initial trace which was ledgeLookAheadRange deep
-			float ledgeTopLookAheadRange = ledgeLookAheadRange;
-
-			// TODO: we also must look far enough ahead in case the ledge we actually find is "deeper" than the initial wall at the base
 
 			Vector climbHullMin( -halfSize, -halfSize, 0.0f );
 			Vector climbHullMax( halfSize, halfSize, minHullHeight );
 
-			Vector wallPos;
+			const float MinGroundNormal = 0.7f;	// players can't stand on ground steeper than 0.7
+
+			float curLedgeLookAheadRange = ledgeLookAheadRange; // potentially extends beyond initial hull for sloped/multi-surface walls
+
 			float wallDepth = 0.0f;
+
+			bool potentialWalkableSlope = true;
 
 			bool isLastIteration = false;
 			while( true )
-			{				
+			{
 				// trace forward to find the wall in front of us, or the empty space of the ledge above us
 				mover->TraceHull( feet + Vector( 0, 0, ledgeHeight ), 
-								feet + Vector( 0, 0, ledgeHeight ) + climbDirection * ledgeTopLookAheadRange, 
+								feet + Vector( 0, 0, ledgeHeight ) + climbDirection * curLedgeLookAheadRange, 
 								climbHullMin, climbHullMax, mask, &filter, &result );
 
-				float traceDepth = ledgeTopLookAheadRange * result.fraction;
+				if ( potentialWalkableSlope )
+				{
+					// if the slope here is too great to walk up, not a walkable slope
+					if ( result.startsolid ||
+						( result.DidHit() && result.plane.normal.z < MinGroundNormal ) )
+					{
+						potentialWalkableSlope = false;
+					}
+				}
 
 				if ( !result.startsolid )
 				{
-					// if trace reached minLedgeDepth farther, this is a potential ledge
+					float traceDepth = curLedgeLookAheadRange * result.fraction;
+
 					if ( foundWall )
 					{
-						// TODO: test that potential ledge is flat enough to stand on
-						if ( ( traceDepth - ledgeFrontWallDepth ) > minLedgeDepth )
+						// if trace reached minLedgeDepth farther than previous trace, this is a potential ledge
+						if ( traceDepth - wallDepth >= minLedgeDepth )
 						{
 							bool isUsable = true;
 
@@ -1474,8 +1451,7 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 							// if the whole trace is in solid, we're out of luck, but
 							// if the trace just started solid, 'ledgePos' should still be valid
 							// since the trace left the solid and then hit.
-							// if the trace hit nothing, the potential ledge is actually deeper in
-							const float MinGroundNormal = 0.7f;	// players can't stand on ground steeper than 0.7
+							// if the trace hit nothing, the potential ledge is actually deeper in							
 							if ( result.allsolid || !result.DidHit() || result.plane.normal.z < MinGroundNormal )
 							{
 								// not a usable ledge, try again
@@ -1523,8 +1499,8 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 									{
 										// show edge-finder hulls
 										NDebugOverlay::SweptBox( testPos,
-																 testPos + Vector( 0, 0, -mover->GetStepHeight() ), 
-																 climbHullMin, climbHullMax, vec3_angle, 255, 0, 0, 255, 999.9f );
+																 testPos + Vector( 0, 0, -ledgeHeightIncrement ), 
+																 climbHullMin, climbHullMax, vec3_angle, 255, 0, 0, 255, 4.0f );
 									}
 
 									if ( result.DidHit() && result.plane.normal.z >= MinGroundNormal )
@@ -1560,33 +1536,26 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 								{
 									ledgePos = result.endpos;
 								}
-							}
 
-
-/*** NOTE: While this saves us from climbing into a window below the window we want to get in,
- *** it also causes us to climb in midair high over crates sitting against walls we need to climb over.
-							if ( isUsable && m_goal->type == CLIMB_UP )
-							{
-								// we can only accept ledges at least as high as our current CLIMB_UP destination
-								// NOTE: Can't use plannedClimbZ here, since that could be 2 or 3 short climbs ahead
-								const Segment *ledge = NextSegment( m_goal );
-
-								if ( !ledge || ledgeHeight < ledge->pos.z - feet.z - mover->GetStepHeight() )
+								if ( bot->IsDebugging( NEXTBOT_PATH ) && NextBotDebugClimbing.GetBool() )
 								{
-									// this ledge is below the CLIMB_UP destination - can't use it
-									isUsable = false;
+									NDebugOverlay::SweptBox( ledgePos, ledgePos,
+										climbHullMin, climbHullMax, vec3_angle, 0, 255, 0, 255, 4.0f );
+									if ( ( ledgePos - validLedgePos ).Length2DSqr( ) > 0.1f )
+									{
+										NDebugOverlay::SweptBox( validLedgePos, validLedgePos,
+											climbHullMin, climbHullMax, vec3_angle, 255, 0, 0, 255, 4.0f );
+									}
 								}
-							}
-*/
 
-
-							if ( isUsable )
-							{
 								// found a usable ledge here
 								foundLedge = true;
 								break;
 							}
 						}
+
+						wallDepth = traceDepth;
+						curLedgeLookAheadRange = MAX( ledgeLookAheadRange, wallDepth + minLedgeDepth + 0.1f );
 					}
 					else if ( result.DidHit() )
 					{
@@ -1599,24 +1568,15 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 						// found a valid ledge wall
 						foundWall = true;
 						wallDepth = traceDepth;
-
-						// make sure the subsequent traces are at least minLedgeDepth deeper than
-						// the wall we just found, or all ledge checks will fail
-						float minTraceDepth = traceDepth + minLedgeDepth + 0.1f;
-
-						if ( ledgeTopLookAheadRange < minTraceDepth )
-						{
-							ledgeTopLookAheadRange = minTraceDepth;
-						}
+						curLedgeLookAheadRange = MAX( ledgeLookAheadRange, wallDepth + minLedgeDepth + 0.1f );
 
 						if ( bot->IsDebugging( NEXTBOT_PATH ) )
 						{
 							DevMsg( "%3.2f: Climbing - found wall.\n", gpGlobals->curtime );
 							if ( NextBotDebugClimbing.GetBool() )
 							{
-								NDebugOverlay::HorzArrow( result.endpos, result.endpos + 20.0f * result.plane.normal, 5.0f, 255, 100, 0, 255, true, 9999.9f );
+								NDebugOverlay::HorzArrow( result.endpos, result.endpos + 20.0f * result.plane.normal, 5.0f, 255, 100, 0, 255, true, 4.0f );
 							}
-							wallPos = result.endpos;
 						}
 					}
 					else if ( ledgeHeight > body->GetCrouchHullHeight() && !isPlannedClimbImminent )
@@ -1648,13 +1608,19 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 			
 			if ( foundLedge )
 			{
+				// if we can walk up to this ledge, don't climb
+				if ( potentialWalkableSlope )
+				{
+					return false;
+				}
+
 				if ( bot->IsDebugging( NEXTBOT_PATH ) )
 				{
 					DevMsg( "%3.2f: STARTING LEDGE CLIMB UP\n", gpGlobals->curtime );
 
 					if ( NextBotDebugClimbing.GetBool() ) 
 					{
-						NDebugOverlay::Cross3D( ledgePos, 10.0f, 0, 255, 0, true, 9999.9f );
+						NDebugOverlay::Cross3D( ledgePos, 10.0f, 0, 255, 0, true, 4.0f );
 
 						// display approximation of idealized ledge that has been found
 						Vector side( -climbDirection.y, climbDirection.x, 0.0f );
@@ -1667,14 +1633,14 @@ bool PathFollower::Climbing( INextBot *bot, const Path::Segment *goal, const Vec
 						Vector wallTopLeft = wallBottomLeft + Vector( 0, 0, ledgeHeight );
 						Vector wallTopRight = wallBottomRight + Vector( 0, 0, ledgeHeight );
 
-						NDebugOverlay::Triangle( wallBottomRight, wallBottomLeft, wallTopLeft, 255, 100, 0, 100, true, 9999.9f );
-						NDebugOverlay::Triangle( wallBottomRight, wallTopLeft, wallTopRight, 255, 100, 0, 100, true, 9999.9f );
+						NDebugOverlay::Triangle( wallBottomRight, wallBottomLeft, wallTopLeft, 255, 100, 0, 100, true, 4.0f );
+						NDebugOverlay::Triangle( wallBottomRight, wallTopLeft, wallTopRight, 255, 100, 0, 100, true, 4.0f );
 
 						Vector ledgeLeft = ledgePos + halfSize * side;
 						Vector ledgeRight = ledgePos - halfSize * side;
 
-						NDebugOverlay::Triangle( wallTopRight, wallTopLeft, ledgeLeft, 0, 100, 255, 100, true, 9999.9f );
-						NDebugOverlay::Triangle( wallTopRight, ledgeLeft, ledgeRight, 0, 100, 255, 100, true, 9999.9f );
+						NDebugOverlay::Triangle( wallTopRight, wallTopLeft, ledgeLeft, 0, 100, 255, 100, true, 4.0f );
+						NDebugOverlay::Triangle( wallTopRight, ledgeLeft, ledgeRight, 0, 100, 255, 100, true, 4.0f );
 					}
 				}
 
@@ -1706,14 +1672,14 @@ bool PathFollower::JumpOverGaps( INextBot *bot, const Path::Segment *goal, const
 {
 	VPROF_BUDGET( "PathFollower::JumpOverGaps", "NextBot" );
 
-	ILocomotion *mover = bot->GetLocomotionInterface();
-	IBody *body = bot->GetBodyInterface();
-
-	if ( !mover->IsAbleToJumpAcrossGaps() || !NextBotAllowGapJumping.GetBool() )
+	if ( !NextBotAllowGapJumping.GetBool() )
 	{
 		return false;
 	}
 
+	ILocomotion *mover = bot->GetLocomotionInterface();
+	IBody *body = bot->GetBodyInterface();
+	
 	if ( mover->IsClimbingOrJumping() || mover->IsAscendingOrDescendingLadder() || !mover->IsOnGround() )
 	{
 		return false;
@@ -1824,8 +1790,6 @@ void PathFollower::Draw( const Path::Segment *start ) const
 			NDebugOverlay::SweptBox( m_rightFrom, m_rightTo, m_hullMin, m_hullMax, angles, 0, 255, 0, 255, 0.1f );
 		else
 			NDebugOverlay::SweptBox( m_rightFrom, m_rightTo, m_hullMin, m_hullMax, angles, 255, 0, 0, 255, 0.1f );
-
-		const_cast< PathFollower * >( this )->m_didAvoidCheck = false;
 	}
 
 	// highlight current goal segment

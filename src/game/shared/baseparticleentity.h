@@ -33,7 +33,6 @@ public:
 	DECLARE_NETWORKCLASS();
 
 	CBaseParticleEntity();
-	virtual ~CBaseParticleEntity();
 
 	// CBaseEntity overrides.
 public:

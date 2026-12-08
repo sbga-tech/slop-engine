@@ -44,7 +44,6 @@ public:
 public:
 	// Other public methods
 	void Init( CBaseEntity *pEntity );
-	void CacheServerClass();
 
 	void AttachEdict( edict_t *pRequiredEdict = NULL );
 	

@@ -7,7 +7,7 @@
 
 #include "cbase.h"
 #include "ambientgeneric.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -373,11 +373,7 @@ void CAmbientGeneric::Activate( void )
 		flags |= ( SND_CHANGE_PITCH | SND_CHANGE_VOL );  
 
 		// Don't bother sending over to client if volume is zero, though
-		CSoundParameters params;
-		GetParametersForSound( STRING( m_iszSound ), params, NULL );
-		bool isNewScriptSound = params.m_hSoundScriptHash != SOUNDEMITTER_INVALID_HASH && params.m_nSoundEntryVersion > 1;
-		bool isLoading = gpGlobals->eLoadType == MapLoad_LoadGame;
-		if ( m_dpv.vol > 0 && !(isLoading && isNewScriptSound) )
+		if ( m_dpv.vol > 0 )
 		{
 			SendSound( (SoundFlags_t)flags );
 		}

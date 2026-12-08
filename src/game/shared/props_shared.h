@@ -29,6 +29,7 @@
 #define SF_PHYSPROP_FORCE_TOUCH_TRIGGERS		0x001000		// Override normal debris behavior and respond to triggers anyway
 #define SF_PHYSPROP_FORCE_SERVER_SIDE			0x002000		// Force multiplayer physics object to be serverside
 #define SF_PHYSPROP_RADIUS_PICKUP				0x004000		// For Xbox, makes small objects easier to pick up by allowing them to be found 
+#define SF_PHYSPROP_ENABLE_GLOW					0x008000		// This prop can show the +use glow
 #define SF_PHYSPROP_DISABLE_MOTION_ON_FREEZE	0x010000		// Phys prop disables motion the first time it comes to rest
 #define SF_PHYSPROP_ALWAYS_PICK_UP				0x100000		// Physcannon can always pick this up, no matter what mass or constraints may apply.
 #define SF_PHYSPROP_NO_COLLISIONS				0x200000		// Don't enable collisions on spawn
@@ -72,6 +73,19 @@ enum propdata_interactions_t
 	PROPINTER_PHYSGUN_NOTIFY_CHILDREN,	// "onfirstimpact" cause attached flechettes to explode
 	PROPINTER_MELEE_IMMUNE,				// "melee_immune"	"yes"
 
+	// TERROR: allow hulk walls and mob walls to publish that info through a standard interface
+	PROPINTER_BREAK_TANK_ONLY,
+	PROPINTER_BREAK_MOB_ONLY,
+
+	// TERROR: survivor bots shouldn't shoot at this
+	PROPINTER_FORBIDDEN_TARGET,
+
+	// uses weapon collision rules
+	PROPINTER_GAME_WEAPON_COLLISION,
+
+	// This object has special behavior when the tank punches it. 
+	PROPINTER_TANK_PHYS_PROJECTILE,
+
 	// If we get more than 32 of these, we'll need a different system
 
 	PROPINTER_NUM_INTERACTIONS,
@@ -99,7 +113,6 @@ enum mp_break_t
 	MULTIPLAYER_BREAK_BOTH
 };
 
-
 enum PerformanceMode_t
 {
 	PM_NORMAL,
@@ -108,6 +121,14 @@ enum PerformanceMode_t
 	PM_REDUCED_GIBS,
 };
 
+// TERROR:
+enum explosion_t
+{
+	EXPLOSION_DEFAULT = 0,
+	EXPLOSION_GRENADE,
+	EXPLOSION_MOLOTOV,
+	EXPLOSION_FIREWORKS
+};
 
 //=============================================================================================================
 // PROP DATA
@@ -122,6 +143,7 @@ public:
 	virtual void		SetDmgModBullet( float flDmgMod ) = 0;
 	virtual void		SetDmgModClub( float flDmgMod ) = 0;
 	virtual void		SetDmgModExplosive( float flDmgMod ) = 0;
+	virtual void		SetDmgModFire( float flDmgMod ) = 0;
 	virtual float		GetDmgModBullet( void ) = 0;
 	virtual float		GetDmgModClub( void ) = 0;
 	virtual float		GetDmgModExplosive( void ) = 0;
@@ -132,6 +154,12 @@ public:
 	virtual void		SetExplosiveDamage( float flDamage ) = 0;
 	virtual float		GetExplosiveRadius( void ) = 0;
 	virtual float		GetExplosiveDamage( void ) = 0;
+	virtual void		SetExplosionType( explosion_t type ) = 0;	// TERROR
+	virtual explosion_t	GetExplosionType( void ) = 0;				// TERROR
+	virtual void		SetExplosionDelay( float delay ) = 0;		// TERROR
+	virtual float		GetExplosionDelay( void ) = 0;				// TERROR
+	virtual void		SetExplosionBuildupSound( string_t sound ) = 0;	// TERROR
+	virtual string_t	GetExplosionBuildupSound( void ) = 0;		// TERROR
 
 	// Physics damage tables
 	virtual void		SetPhysicsDamageTable( string_t iszTableName ) = 0;
@@ -166,6 +194,8 @@ public:
 	// Used for debugging
 	virtual void		SetBasePropData( string_t iszBase ) = 0;
 	virtual string_t	GetBasePropData( void ) = 0;
+
+	virtual int			GetMinHealthDamage( void ) = 0;
 };
 
 //-----------------------------------------------------------------------------
@@ -221,8 +251,6 @@ struct breakmodel_t
 	bool		placementIsBone;
 	bool		isMotionDisabled;
 	mp_break_t	mpBreakMode;
-	float		angularBurstScale;
-	float		chanceToSpawn;
 };
 
 struct breakablepropparams_t

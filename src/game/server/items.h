@@ -15,7 +15,7 @@
 #include "entityoutput.h"
 #include "player_pickup.h"
 #include "vphysics/constraints.h"
-#include "econ_entity.h"
+
 
 // Armor given by a battery
 #define MAX_NORMAL_BATTERY	100
@@ -39,12 +39,13 @@
 
 #define SF_ITEM_START_CONSTRAINED	0x00000001
 #define SF_ITEM_MUST_EXIST			0x00000002		// prevent the procedural population system from modifying this item
+#define SF_ITEM_ABSORB_ALL_WEAPONS	0x00000004		// this spawn will absorb any weapon that is dropped near it regardless of type
+#define SF_ITEM_PICKUP_INFINITE		0x00000008		// this spawn produces infinite items
 
-
-class CItem : public CEconEntity, public CDefaultPlayerPickupVPhysics
+class CItem : public CBaseAnimating, public CDefaultPlayerPickupVPhysics
 {
 public:
-	DECLARE_CLASS( CItem, CEconEntity );
+	DECLARE_CLASS( CItem, CBaseAnimating );
 
 	CItem();
 	virtual ~CItem();
@@ -56,37 +57,39 @@ public:
 
 	virtual CBaseEntity* Respawn( void );
 	void ItemTouch( CBaseEntity *pOther );
-	void ItemForceTouch( CBaseEntity *pOther );
-	
 	virtual void Materialize( void );
 	virtual bool MyTouch( CBasePlayer *pPlayer ) { return false; };
+	virtual void HandleTouch( CBasePlayer *pPlayer, CBaseEntity *pOther );
 
 	// Become touchable when we are at rest
 	virtual void OnEntityEvent( EntityEvent_t event, void *pEventData );
 
 	// Activate when at rest, but don't allow pickup until then
-	void ActivateWhenAtRest( float flTime = 0.5f );
+	void ActivateWhenAtRest();
 
 	// IPlayerPickupVPhysics
 	virtual void OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason = PICKED_UP_BY_CANNON );
 	virtual void OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t reason );
 
-	virtual int	ObjectCaps() { return BaseClass::ObjectCaps() | FCAP_IMPULSE_USE | FCAP_WCEDIT_POSITION; };
+	virtual int	ObjectCaps() { return BaseClass::ObjectCaps() | FCAP_IMPULSE_USE | FCAP_WCEDIT_POSITION | FCAP_USE_IN_RADIUS; };
 	virtual void Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
 	Vector	GetOriginalSpawnOrigin( void ) { return m_vOriginalSpawnOrigin;	}
 	QAngle	GetOriginalSpawnAngles( void ) { return m_vOriginalSpawnAngles;	}
 	void	SetOriginalSpawnOrigin( const Vector& origin ) { m_vOriginalSpawnOrigin = origin; }
 	void	SetOriginalSpawnAngles( const QAngle& angles ) { m_vOriginalSpawnAngles = angles; }
-	bool	CreateItemVPhysicsObject( void );
-	virtual bool	ItemCanBeTouchedByPlayer( CBasePlayer *pPlayer );
+	virtual bool CreateItemVPhysicsObject( void );
+	bool	ItemCanBeTouchedByPlayer( CBasePlayer *pPlayer );
+	bool	WillActivateWhenAtRest( void ) const { return m_bActivateWhenAtRest; }
+
 	DECLARE_DATADESC();
 private:
 	void ComeToRest( void );
-	void ItemTouchInternal( CBaseEntity *pOther, bool bForceTouch );
+
+protected:
+	COutputEvent m_OnPlayerTouch;
 
 private:
 	bool		m_bActivateWhenAtRest;
-	COutputEvent m_OnPlayerTouch;
 	COutputEvent m_OnCacheInteraction;
 	
 	Vector		m_vOriginalSpawnOrigin;

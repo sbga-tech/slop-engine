@@ -19,6 +19,7 @@ class CBaseEntity;
 class CPointTemplate;
 
 int			Templates_Add(CBaseEntity *pEntity, const char *pszMapData, int nLen, int nHammerID=-1);
+void		Templates_RemoveAll(void);
 string_t	Templates_FindByIndex( int iIndex );
 int			Templates_GetStringSize( int iIndex );
 string_t	Templates_FindByTargetName(const char *pszName);

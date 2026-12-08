@@ -5,7 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
-#include "EnvMessage.h"
+#include "envmessage.h"
 #include "fmtstr.h"
 #include "vguiscreen.h"
 #include "filesystem.h"
@@ -407,7 +407,7 @@ void CSlideshowDisplay::SpawnControlPanels()
 		float flWidth = m_iScreenWidth;
 		float flHeight = m_iScreenHeight;
 
-		CVGuiScreen *pScreen = CreateVGuiScreen( pScreenClassname, pScreenName, this, this, 0 );
+		CVGuiScreen *pScreen = CreateVGuiScreen( pScreenClassname, pScreenName, this, this, -1 );
 		pScreen->ChangeTeam( GetTeamNumber() );
 		pScreen->SetActualSize( flWidth, flHeight );
 		pScreen->SetActive( true );
@@ -461,7 +461,7 @@ void CSlideshowDisplay::BuildSlideShowImagesList( void )
 	char szFileBuffer[ SLIDESHOW_LIST_BUFFER_MAX ];
 	char *pchCurrentLine = NULL;
 
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
 		Q_snprintf( szDirectory, sizeof( szDirectory ), "materials/vgui/%s/slides.txt", m_szSlideshowDirectory.Get() );
 
@@ -528,6 +528,7 @@ void CSlideshowDisplay::BuildSlideShowImagesList( void )
 
 		KeyValues *pMaterialKeys = new KeyValues( "material" );
 		bool bLoaded = pMaterialKeys->LoadFromFile( g_pFullFileSystem, szFullFileName, NULL );
+
 		if ( bLoaded )
 		{
 			char szKeywords[ 256 ];
@@ -570,8 +571,6 @@ void CSlideshowDisplay::BuildSlideShowImagesList( void )
 				pchKeyword = pNextKeyword;
 			}
 		}
-		pMaterialKeys->deleteThis();
-		pMaterialKeys = NULL;
 
 		// Find the generic list
 		int iList;
@@ -588,7 +587,7 @@ void CSlideshowDisplay::BuildSlideShowImagesList( void )
 			Q_strcpy( m_SlideKeywordList[ iList ]->szSlideKeyword, "" );
 		}
 
-		if ( IsGameConsole() )
+		if ( IsX360() )
 		{
 			// Seek to end of first line
 			char *pchNextLine = pchCurrentLine;
@@ -622,7 +621,7 @@ void CSlideshowDisplay::BuildSlideShowImagesList( void )
 		++iSlideIndex;
 	}
 
-	if ( !IsGameConsole() )
+	if ( !IsX360() )
 	{
 		g_pFullFileSystem->FindClose( matHandle );
 	}

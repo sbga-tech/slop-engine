@@ -47,11 +47,24 @@ public:
 		return m_isBlockingNav[ teamNumber ];
 	}
 
+	bool AffectsFlow() const { return m_bAffectsFlow; }
+
 	int DrawDebugTextOverlays( void );
 
 	bool operator()( CNavArea *area );	// functor that blocks areas in our extent
 
-	static bool CalculateBlocked( bool *pResultByTeam, const Vector &vecMins, const Vector &vecMaxs );
+	// Keep these in order (higher numbers trump lower numbers)
+	enum BlockageType
+	{
+		BT_NONE = 0,
+		BT_NAV_ONLY = 1,
+		BT_NAV_AND_FLOW = 2,
+	};
+
+	static BlockageType CalculateBlocked( bool *pResultByTeam, const Vector &vecMins, const Vector &vecMaxs );
+
+protected:
+	Vector m_CachedMins, m_CachedMaxs;
 
 private:
 
@@ -63,9 +76,47 @@ private:
 	void UnblockNav( void );
 	bool m_isBlockingNav[MAX_NAV_TEAMS];
 	int m_blockedTeamNumber;
-	bool m_bDisabled;
-	Vector m_CachedMins, m_CachedMaxs;
+	bool m_bAffectsFlow;
+};
 
+//=============================================================================
+//
+// Navigation Connection Blocker (on generation).
+//
+class CFuncNavConnectionBlocker : public CBaseEntity
+{
+	DECLARE_CLASS( CFuncNavConnectionBlocker, CBaseEntity );
+
+public:
+
+	CFuncNavConnectionBlocker();
+	virtual void Spawn();
+	bool CollideWithRay( Ray_t &ray );
+};
+
+//=============================================================================
+//
+// No zombies will spawn behind this entity
+//
+class CZombieBorder : public CServerOnlyPointEntity
+{
+	DECLARE_CLASS( CZombieBorder, CServerOnlyPointEntity );
+public:
+	DECLARE_DATADESC();
+
+	CZombieBorder();
+	virtual ~CZombieBorder();
+
+	virtual void Spawn();
+
+	void	InputEnable( inputdata_t &inputdata );
+	void	InputDisable( inputdata_t &inputdata );
+
+	static bool IsBehindZombieBorder( const Vector &vecPos );
+
+private:
+	bool m_bDisabled;
+	Vector m_vecForward;
 };
 
 #endif // NAV_ENTITIES_H

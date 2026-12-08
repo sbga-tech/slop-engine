@@ -6,18 +6,14 @@
 #include "cbase.h"
 
 #include "team.h"
-#include "CRagdollMagnet.h"
+#include "cragdollmagnet.h"
 
-#include "NextBot.h"
-#include "NextBotLocomotionInterface.h"
-#include "NextBotBodyInterface.h"
-
-#ifdef TERROR
-#include "TerrorGamerules.h"
-#endif
-
+#include "nextbot.h"
+#include "nextbotlocomotioninterface.h"
+#include "nextbotbodyinterface.h"
+#include "terrorgamerules.h"
 #include "datacache/imdlcache.h"
-#include "EntityFlame.h"
+#include "entityflame.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -87,7 +83,7 @@ bool NextBotDestroyer::operator() ( INextBot *bot  )
 		// players need to be kicked, not deleted
 		if ( bot->GetEntity()->IsPlayer() )
 		{
-			CBasePlayer *player = dynamic_cast< CBasePlayer * >( bot->GetEntity() );
+			CTerrorPlayer *player = ToTerrorPlayer( bot->GetEntity() );
 			engine->ServerCommand( UTIL_VarArgs( "kick \"%s\"\n", player->GetPlayerName() ) );
 		}
 		else
@@ -141,36 +137,53 @@ class NextBotApproacher
 public:
 	NextBotApproacher( void )
 	{
+		m_isGoalValid = false;
+	}
+
+	void GetGoalFromCursor()
+	{
 		CBasePlayer *player = UTIL_GetListenServerHost();
-		if ( player )
+		if ( !player )
 		{
+			m_isGoalValid = false;
+			return;
+		}
+		
 		Vector forward;
 		player->EyeVectors( &forward );
 
 		trace_t result;
-			unsigned int mask = MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE | CONTENTS_GRATE | CONTENTS_WINDOW;
+		unsigned int mask = MASK_L4D_VISION | CONTENTS_GRATE | CONTENTS_WINDOW;
 		UTIL_TraceLine( player->EyePosition(), player->EyePosition() + 999999.9f * forward, mask, player, COLLISION_GROUP_NONE, &result );
-			if ( result.DidHit() )
-			{
-				NDebugOverlay::Cross3D( result.endpos, 5, 0, 255, 0, true, 10.0f );
-				m_isGoalValid = true;
-				m_goal = result.endpos;
-			}
-			else
+		if ( !result.DidHit() )
 		{
 			m_isGoalValid = false;
+			return;
 		}
+
+		SetGoal( result.endpos );
 	}
+
+	void SetGoal( Vector vGoal )
+	{
+		NDebugOverlay::Cross3D( vGoal, 5, 0, 255, 0, true, 10.0f );
+		m_goal = vGoal;
+		m_isGoalValid = true;
 	}
 
 	bool operator() ( INextBot *bot )
 	{
+		if ( !m_isGoalValid )
+			return true;
+
 		if ( TheNextBots().IsDebugFilterMatch( bot ) )
 		{
 			bot->OnCommandApproach( m_goal );
 		}
 		return true;
 	}
+
+private:
 
 	bool m_isGoalValid;
 	Vector m_goal;
@@ -183,7 +196,45 @@ CON_COMMAND_F( nb_move_to_cursor, "Tell all NextBots to move to the cursor posit
 		return;
 
 	NextBotApproacher approach;
+	approach.GetGoalFromCursor();
 	TheNextBots().ForEachBot( approach );
+}
+
+CON_COMMAND_F( nb_move_to_position, "Tell all NextBots to move to the specified absolute position", FCVAR_CHEAT )
+{
+	// Listenserver host or rcon access only!
+	if ( !UTIL_IsCommandIssuedByServerAdmin() )
+		return;
+
+	CBasePlayer *pPlayer = ToBasePlayer( UTIL_GetCommandClient() ); 
+	if ( !pPlayer )
+		return;
+
+	//Alert if no arguments
+	const int nNumArgs = args.ArgC();
+	if ( nNumArgs <= 1 )
+	{		
+		ClientPrint( pPlayer, HUD_PRINTCONSOLE, "Please specify coordinates: x y z\n" );
+		return;
+	}
+
+	Vector goalPos( atof( args[ 1 ] ), 0.0f, 0.0f );
+
+	if ( nNumArgs > 2 )
+	{
+		goalPos.y = atof( args[ 2 ] );
+	}
+
+	if ( nNumArgs > 3 )
+	{
+		goalPos.z = atof( args[ 3 ] );
+	}
+
+	NextBotApproacher approach;
+	approach.SetGoal( goalPos );
+	TheNextBots().ForEachBot( approach );
+
+	ClientPrint( pPlayer, HUD_PRINTCONSOLE, UTIL_VarArgs( "Instructed NextBots to move to %f, %f, %f.\n", goalPos.x, goalPos.y, goalPos.z ) );
 }
 
 
@@ -208,9 +259,7 @@ bool VisionTraceFilterFunction( IHandleEntity *pServerEntity, int contentsMask )
 
 //----------------------------------------------------------------------------------------------------------
 //----------------------------------------------------------------------------------------------------------
-
 NextBotCombatCharacter::NextBotCombatCharacter( void )
-
 {
 	m_lastAttacker = NULL;
 	m_didModelChange = false;
@@ -260,8 +309,7 @@ bool NextBotCombatCharacter::IsAreaTraversable( const CNavArea *area ) const
 //----------------------------------------------------------------------------------------------------------
 void NextBotCombatCharacter::DoThink( void )
 {
-	VPROF_BUDGET( "NextBotCombatCharacter::DoThink", "NextBot" );
-
+	VPROF_BUDGET( "NextBotCombatCharacter::DoThink", "NextBotCombatCharacter::DoThink" );
 	SetNextThink( gpGlobals->curtime );
 
 	if ( BeginUpdate() )
@@ -342,7 +390,7 @@ void NextBotCombatCharacter::Ignite( float flFlameLifetime, CBaseEntity *pAttack
 
 	// BaseClass::Ignite stuff, plus SetAttacker on the flame, so our attacker gets credit
 	CEntityFlame *pFlame = CEntityFlame::Create( this, flFlameLifetime );
-	if ( pFlame )
+	if (pFlame)
 	{
 		pFlame->SetAttacker( pAttacker );
 		AddFlag( FL_ONFIRE );
@@ -360,7 +408,7 @@ void NextBotCombatCharacter::Ignite( float flFlameLifetime, CBaseEntity *pAttack
 int NextBotCombatCharacter::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 {
 	// track our last attacker
-	if ( info.GetAttacker() && info.GetAttacker()->MyCombatCharacterPointer() )
+	if ( info.GetAttacker()->MyCombatCharacterPointer() )
 	{
 		m_lastAttacker = info.GetAttacker()->MyCombatCharacterPointer();
 	}
@@ -375,7 +423,7 @@ int NextBotCombatCharacter::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 //----------------------------------------------------------------------------------------------------------
 int NextBotCombatCharacter::OnTakeDamage_Dying( const CTakeDamageInfo &info )
 {
-	// track our last attacker	
+	// track our last attacker
 	if ( info.GetAttacker()->MyCombatCharacterPointer() )
 	{
 		m_lastAttacker = info.GetAttacker()->MyCombatCharacterPointer();
@@ -406,18 +454,13 @@ void NextBotCombatCharacter::Event_Killed( const CTakeDamageInfo &info )
 	// Advance life state to dying
 	m_lifeState = LIFE_DYING;
 
-#ifdef TERROR
-	/*
-	 * TODO: Make this game-generic
-	 */
 	// Create the death event just like players do.
 	TerrorGameRules()->DeathNoticeForEntity( this, info );
 
 	// Infected specific event
 	TerrorGameRules()->DeathNoticeForInfected( this, info );
-#endif
 
-	if ( GetOwnerEntity() != NULL )
+	if( GetOwnerEntity() != NULL )
 	{
 		GetOwnerEntity()->DeathNotice( this );
 	}

@@ -11,7 +11,7 @@
 #include "beam_shared.h"
 #include "decals.h"
 #include "func_break.h"
-#include "EntityFlame.h"
+#include "entityflame.h"
 #include "entitylist.h"
 #include "basecombatweapon.h"
 #include "model_types.h"
@@ -19,27 +19,22 @@
 #include "physics.h"
 #include "baseparticleentity.h"
 #include "ndebugoverlay.h"
-#include "IEffects.h"
+#include "ieffects.h"
 #include "vstdlib/random.h"
 #include "env_wind_shared.h"
 #include "filesystem.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #ifdef INFESTED_DLL
 #include "asw_fire.h"
 #else
 #include "fire.h"
 #endif
 #include "te_effect_dispatch.h"
-#include "Sprite.h"
+#include "sprite.h"
 #include "precipitation_shared.h"
 #include "shot_manipulator.h"
 #include "modelentities.h"
-#if defined( CSTRIKE15 )
-#include "fx_cs_shared.h"
-#include "cs_player.h"
-#include "cs_weapon_cache.h"
-#endif
-#include "particle_parse.h"
+#include "fmtstr.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -560,7 +555,7 @@ CBaseEntity *CGibShooter::SpawnGib( const Vector &vecShootDir, float flSpeed )
 				pGib->m_lifeTime = (m_flGibLife * random->RandomFloat( 0.95, 1.05 ));	// +/- 5%
 
 				pGib->SetCollisionGroup( COLLISION_GROUP_DEBRIS );
-				IPhysicsObject *pPhysicsObject = pGib->VPhysicsInitNormal( SOLID_VPHYSICS, pGib->GetSolidFlags(), false );
+				IPhysicsObject *pPhysicsObject = pGib->VPhysicsInitNormal( SOLID_VPHYSICS, pGib->GetSolidFlags() | FSOLID_PHYSICS2, false );
 				pGib->SetMoveType( MOVETYPE_VPHYSICS );
 
 				if ( pPhysicsObject )
@@ -1490,35 +1485,31 @@ public:
 	void	Spawn( void );
 
 	CNetworkVar( PrecipitationType_t, m_nPrecipType );
-#ifdef INFESTED_DLL
-	CNetworkVar( int, m_nSnowDustAmount );
-#endif
+	CNetworkVar( float, m_minSpeed );
+	CNetworkVar( float, m_maxSpeed );
 };
 
 LINK_ENTITY_TO_CLASS( func_precipitation, CPrecipitation );
 
 BEGIN_DATADESC( CPrecipitation )
 	DEFINE_KEYFIELD( m_nPrecipType, FIELD_INTEGER, "preciptype" ),
-#ifdef INFESTED_DLL
-	DEFINE_KEYFIELD( m_nSnowDustAmount, FIELD_INTEGER, "snowDustAmt" ),
-#endif
+	DEFINE_KEYFIELD( m_minSpeed, FIELD_FLOAT, "minSpeed" ),
+	DEFINE_KEYFIELD( m_maxSpeed, FIELD_FLOAT, "maxSpeed" ),
 END_DATADESC()
 
 // Just send the normal entity crap
 IMPLEMENT_SERVERCLASS_ST( CPrecipitation, DT_Precipitation)
 	SendPropInt( SENDINFO( m_nPrecipType ), Q_log2( NUM_PRECIPITATION_TYPES ) + 1, SPROP_UNSIGNED ),
-#ifdef INFESTED_DLL
-	SendPropInt( SENDINFO( m_nSnowDustAmount ) ),
-#endif
+	SendPropFloat( SENDINFO( m_minSpeed ) ),
+	SendPropFloat( SENDINFO( m_maxSpeed ) ),
 END_SEND_TABLE()
 
 
 CPrecipitation::CPrecipitation()
 {
 	m_nPrecipType = PRECIPITATION_TYPE_RAIN; // default to rain.
-#ifdef INFESTED_DLL
-	m_nSnowDustAmount = 0;
-#endif
+	m_minSpeed = 25;
+	m_maxSpeed = 35;
 }
 
 int CPrecipitation::UpdateTransmitState()
@@ -1649,6 +1640,7 @@ BEGIN_DATADESC( CEnvWind )
 
 	DEFINE_KEYFIELD( m_EnvWindShared.m_iMinWind, FIELD_INTEGER, "minwind" ),
 	DEFINE_KEYFIELD( m_EnvWindShared.m_iMaxWind, FIELD_INTEGER, "maxwind" ),
+	DEFINE_KEYFIELD( m_EnvWindShared.m_windRadius, FIELD_INTEGER, "windradius" ),
 	DEFINE_KEYFIELD( m_EnvWindShared.m_iMinGust, FIELD_INTEGER, "mingust" ),
 	DEFINE_KEYFIELD( m_EnvWindShared.m_iMaxGust, FIELD_INTEGER, "maxgust" ),
 	DEFINE_KEYFIELD( m_EnvWindShared.m_flMinGustDelay, FIELD_FLOAT, "mingustdelay" ),
@@ -1676,12 +1668,14 @@ BEGIN_SEND_TABLE_NOBASE(CEnvWindShared, DT_EnvWindShared)
 	// These are parameters that are used to generate the entire motion
 	SendPropInt		(SENDINFO(m_iMinWind),		10, SPROP_UNSIGNED ),
 	SendPropInt		(SENDINFO(m_iMaxWind),		10, SPROP_UNSIGNED ),
+	SendPropInt		(SENDINFO(m_windRadius),	14, 0 ),	// TERROR - increasing this for hospital
 	SendPropInt		(SENDINFO(m_iMinGust),		10, SPROP_UNSIGNED ),
 	SendPropInt		(SENDINFO(m_iMaxGust),		10, SPROP_UNSIGNED ),
 	SendPropFloat	(SENDINFO(m_flMinGustDelay), 0, SPROP_NOSCALE),		// NOTE: Have to do this, so it's *exactly* the same on client
 	SendPropFloat	(SENDINFO(m_flMaxGustDelay), 0, SPROP_NOSCALE),
 	SendPropInt		(SENDINFO(m_iGustDirChange), 9, SPROP_UNSIGNED ),
 	SendPropInt		(SENDINFO(m_iWindSeed),		32, SPROP_UNSIGNED ),
+	SendPropVector	(SENDINFO(m_location), SPROP_COORD ),
 
 	// These are related to initial state
 	SendPropInt		(SENDINFO(m_iInitialWindDir),9, SPROP_UNSIGNED ),
@@ -1714,6 +1708,7 @@ void CEnvWind::Spawn( void )
 
 	m_EnvWindShared.m_iInitialWindDir = (int)( anglemod( m_EnvWindShared.m_iInitialWindDir ) );
 	m_EnvWindShared.Init( entindex(), 0, gpGlobals->curtime, GetLocalAngles().y, 0 );
+	m_EnvWindShared.SetLocation( GetAbsOrigin() );
 
 	SetThink( &CEnvWind::WindThink );
 	SetNextThink( gpGlobals->curtime );
@@ -2126,7 +2121,59 @@ void CEnvSplash::InputSplash( inputdata_t &inputdata )
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
+class CEnvGunfire : public CPointEntity
+{
+public:
+	DECLARE_CLASS( CEnvGunfire, CPointEntity );
 
+	CEnvGunfire()
+	{
+		// !!!HACKHACK
+		// These fields came along kind of late, so they get
+		// initialized in the constructor for now. (sjb)
+		m_flBias = 1.0f;
+		m_bCollide = false;
+	}
+
+	void Precache();
+	void Spawn();
+	void Activate();
+	void StartShooting();
+	void StopShooting();
+	void ShootThink();
+	void UpdateTarget();
+
+	void InputEnable( inputdata_t &inputdata );
+	void InputDisable( inputdata_t &inputdata );
+
+	int	m_iMinBurstSize;
+	int m_iMaxBurstSize;
+
+	float m_flMinBurstDelay;
+	float m_flMaxBurstDelay;
+
+	float m_flRateOfFire;
+
+	string_t	m_iszShootSound;
+	string_t	m_iszTracerType;
+
+	bool m_bDisabled;
+
+	int	m_iShotsRemaining;
+
+	int		m_iSpread;
+	Vector	m_vecSpread;
+	Vector	m_vecTargetPosition;
+	float	m_flTargetDist;
+
+	float	m_flBias;
+	bool	m_bCollide;
+
+	EHANDLE m_hTarget;
+
+
+	DECLARE_DATADESC();
+};
 
 BEGIN_DATADESC( CEnvGunfire )
 	DEFINE_KEYFIELD( m_iMinBurstSize, FIELD_INTEGER, "minburstsize" ),
@@ -2140,7 +2187,6 @@ BEGIN_DATADESC( CEnvGunfire )
 	DEFINE_KEYFIELD( m_iSpread, FIELD_INTEGER, "spread" ),
 	DEFINE_KEYFIELD( m_flBias, FIELD_FLOAT, "bias" ),
 	DEFINE_KEYFIELD( m_bCollide, FIELD_BOOLEAN, "collisions" ),
-	DEFINE_KEYFIELD( m_iszWeaponName, FIELD_STRING, "weaponname" ),
 
 	DEFINE_FIELD( m_iShotsRemaining, FIELD_INTEGER ),
 	DEFINE_FIELD( m_vecSpread, FIELD_VECTOR ),
@@ -2161,8 +2207,6 @@ LINK_ENTITY_TO_CLASS( env_gunfire, CEnvGunfire );
 void CEnvGunfire::Precache()
 {
 	PrecacheScriptSound( STRING( m_iszShootSound ) );
-	PrecacheEffect( "impact_wallbang_heavy" );
-	PrecacheEffect( "impact_wallbang_light" );
 }
 
 //-----------------------------------------------------------------------------
@@ -2250,10 +2294,12 @@ void CEnvGunfire::StopShooting()
 //-----------------------------------------------------------------------------
 void CEnvGunfire::ShootThink()
 {
-	if( !m_hTarget && !m_bAllowNullTarget )
+	if( !m_hTarget )
 	{
 		StopShooting();
 	}
+
+	SetNextThink( gpGlobals->curtime + m_flRateOfFire );
 
 	UpdateTarget();
 
@@ -2265,101 +2311,6 @@ void CEnvGunfire::ShootThink()
 	vecDir = manipulator.ApplySpread( m_vecSpread, m_flBias );
 
 	Vector vecEnd;
-
-#if defined( CSTRIKE15 )
-
-	CEconItemDefinition *pItemDef = GetItemSchema()->GetItemDefinitionByName( STRING(m_iszWeaponName) );
-	if ( pItemDef && pItemDef->GetDefinitionIndex() != 0 )
-	{
-		const CEconItemView* pWeaponView = CSInventoryManager()->GetReferenceEconItem( pItemDef->GetDefinitionIndex(), 0 );
-	
-		QAngle angDir;
-		VectorAngles( vecDir, angDir );
-
-		const CCSWeaponInfo* pWeaponInfo = GetWeaponInfoFromItem( pWeaponView );
-
-		FX_FireBullets(
-			entindex(),
-			nullptr,
-			pWeaponView,
-			GetAbsOrigin(),
-			angDir,
-			0,
-			CBaseEntity::GetPredictionRandomSeed( SERVER_PLATTIME_RNG ) & 255,
-			pWeaponInfo->GetInaccuracyStand( pWeaponView ),
-			pWeaponInfo->GetSpread(pWeaponView,0),
-			0,
-			0,
-			SINGLE,
-			0 );
-
-		int nPenetrationCount = 4;
-
-		
-
-		int		iDamage = pWeaponInfo->GetDamage( pWeaponView ) * m_flDamageScaleValue;
-		float	flRange = pWeaponInfo->GetRange( pWeaponView );
-		float	flPenetration = pWeaponInfo->GetPenetration( pWeaponView );
-		float	flRangeModifier = pWeaponInfo->GetRangeModifier( pWeaponView );
-		int		iAmmoType = pWeaponInfo->GetPrimaryAmmoType( pWeaponView );
-
-		// muzzle flash light
-		Vector vecFlashPos = GetAbsOrigin();
-		CPVSFilter flashFilter( vecFlashPos );
-		te->DynamicLight( flashFilter, 0.0, &vecFlashPos, 255, 163, 55, 5, 90, 0.1, 256 );
-
-		FireBullet(
-			GetAbsOrigin(),
-			angDir,
-			flRange,
-			flPenetration,
-			nPenetrationCount,
-			iAmmoType,
-			iDamage,
-			flRangeModifier,
-			this,
-			true,
-			pWeaponInfo->GetSpread( pWeaponView, 0 ), pWeaponInfo->GetSpread( pWeaponView, 0 ),
-			pWeaponInfo->GetTracerEffectName( pWeaponView ) );
-
-
-		// bang sound
-		if ( GetOwnerEntity() )
-		{
-			CPASFilter filter( GetAbsOrigin() );
-
-			CCSUsrMsg_WeaponSound msg;
-			msg.set_entidx( GetOwnerEntity()->entindex() );
-
-			const Vector& origin = GetAbsOrigin();
-			msg.set_origin_x( origin.x );
-			msg.set_origin_y( origin.y );
-			msg.set_origin_z( origin.z );
-
-			msg.set_sound( pWeaponInfo->GetShootSound( pWeaponView, SINGLE ) );
-			msg.set_timestamp( gpGlobals->curtime );
-
-			SendUserMessage( filter, CS_UM_WeaponSound, msg );
-		}
-
-		// muzzle flash
-		{
-			const char *pszEffect = pWeaponInfo->GetMuzzleFlashEffectName_3rdPerson( pWeaponView );
-			DispatchParticleEffect( pszEffect, GetAbsOrigin(), GetAbsAngles(), PATTACH_POINT_FOLLOW, NULL );
-		}
-
-		m_iShotsRemaining--;
-		float flNextShot = gpGlobals->curtime + pWeaponInfo->GetCycleTime( pWeaponView );
-		SetNextThink( flNextShot );
-
-		if( m_iShotsRemaining == 0 )
-		{
-			StartShooting();
-			SetNextThink( gpGlobals->curtime + random->RandomFloat( m_flMinBurstDelay, m_flMaxBurstDelay ) );	
-		}
-	}
-#else
-	SetNextThink( gpGlobals->curtime + m_flRateOfFire );
 
 	if( m_bCollide )
 	{
@@ -2392,381 +2343,11 @@ void CEnvGunfire::ShootThink()
 
 	m_iShotsRemaining--;
 
-	if ( m_iShotsRemaining == 0 )
+	if( m_iShotsRemaining == 0 )
 	{
 		StartShooting();
 		SetNextThink( gpGlobals->curtime + random->RandomFloat( m_flMinBurstDelay, m_flMaxBurstDelay ) );
 	}
-#endif
-
-}
-
-static const int kMaxNumPenetrationsSupported = 4;
-struct DelayedDamageInfoData_t
-{
-	CTakeDamageInfo m_info;
-	trace_t m_tr;
-
-	typedef CUtlVectorFixedGrowable< DelayedDamageInfoData_t, kMaxNumPenetrationsSupported > Array;
-};
-
-inline void UTIL_TraceLineIgnoreTwoEntities( const Vector& vecAbsStart, const Vector& vecAbsEnd, unsigned int mask,
-											 const IHandleEntity *ignore, const IHandleEntity *ignore2, int collisionGroup, trace_t *ptr )
-{
-	Ray_t ray;
-	ray.Init( vecAbsStart, vecAbsEnd );
-	CTraceFilterSkipTwoEntities traceFilter( ignore, ignore2, collisionGroup );
-	enginetrace->TraceRay( ray, mask, &traceFilter, ptr );
-	if ( r_visualizetraces.GetBool() )
-	{
-		DebugDrawLine( ptr->startpos, ptr->endpos, 255, 0, 0, true, -1.0f );
-	}
-}
-
-extern ConVar sv_showbullethits;
-extern ConVar sv_penetration_type;
-#define	CS_MASK_SHOOT (MASK_SOLID|CONTENTS_DEBRIS)
-
-void CEnvGunfire::FireBullet(
-	Vector vecSrc,	// shooting postion
-	const QAngle &shootAngles,  //shooting angle
-	float flDistance, // max distance 
-	float flPenetration, // the power of the penetration
-	int nPenetrationCount,
-	int iBulletType, // ammo type
-	int iDamage, // base damage
-	float flRangeModifier, // damage range modifier
-	CBaseEntity *pevAttacker, // shooter
-	bool bDoEffects,
-	float xSpread, float ySpread,
-	const char *pszTracerName
-	)
-{
-
-	float fCurrentDamage = iDamage;   // damage of the bullet at it's current trajectory
-	float flCurrentDistance = 0.0;  //distance that the bullet has traveled so far
-
-	Vector vecDirShooting, vecRight, vecUp;
-	AngleVectors( shootAngles, &vecDirShooting, &vecRight, &vecUp );
-
-	// MIKETODO: put all the ammo parameters into a script file and allow for CS-specific params.
-	float flPenetrationPower = 35;		// thickness of a wall that this bullet can penetrate
-	float flPenetrationDistance = 3000;	// distance at which the bullet is capable of penetrating a wall
-	float flDamageModifier = 0.5f;		// default modification of bullets power after they go through a wall.
-	float flPenetrationModifier = 1.0f;
-
-	// we use the max penetrations on this gun to figure out how much penetration it's capable of
-	if ( sv_penetration_type.GetInt() == 1 )
-		flPenetrationPower = flPenetration;
-
-	if ( !pevAttacker )
-		pevAttacker = this;  // the default attacker is ourselves
-
-	// add the spray 
-	Vector vecDir = vecDirShooting + xSpread * vecRight + ySpread * vecUp;
-
-	if ( m_flAdditionalSpread > 0 )
-	{
-		vecDir += RandomVectorInUnitSphere() * m_flAdditionalSpread;
-	}
-
-	VectorNormalize( vecDir );
-
-	bool bFirstHit = true;
-
-	const CBaseCombatCharacter *lastPlayerHit = NULL;	// this includes players, bots, and hostages
-
-//#ifdef CLIENT_DLL
-	Vector vecWallBangHitStart, vecWallBangHitEnd;
-	vecWallBangHitStart.Init();
-	vecWallBangHitEnd.Init();
-	bool bWallBangStarted = false;
-	bool bWallBangEnded = false;
-	bool bWallBangHeavyVersion = false;
-//#endif
-
-	bool bBulletHitPlayer = false;
-
-	MDLCACHE_CRITICAL_SECTION();
-
-//#ifndef CLIENT_DLL
-	DelayedDamageInfoData_t::Array arrPendingDamage;
-//#endif
-
-	bool bShotHitTeammate = false;
-
-	float flDist_aim = 0;
-	while ( fCurrentDamage > 0 )
-	{
-		Vector vecEnd = vecSrc + vecDir * ( flDistance - flCurrentDistance );
-
-		trace_t tr; // main enter bullet trace
-
-		UTIL_TraceLineIgnoreTwoEntities( vecSrc, vecEnd, CS_MASK_SHOOT | CONTENTS_HITBOX, this, lastPlayerHit, COLLISION_GROUP_NONE, &tr );
-		{
-			CTraceFilterSkipTwoEntities filter( this, lastPlayerHit, COLLISION_GROUP_NONE );
-
-			// Check for player hitboxes extending outside their collision bounds
-			const float rayExtension = 40.0f;
-			UTIL_ClipTraceToPlayers( vecSrc, vecEnd + vecDir * rayExtension, CS_MASK_SHOOT | CONTENTS_HITBOX, &filter, &tr );
-		}
-
-		if ( !flDist_aim )
-		{
-			flDist_aim = ( tr.fraction != 1.0 ) ? ( tr.startpos - tr.endpos ).Length() : 0;
-		}
-
-		lastPlayerHit = dynamic_cast< const CBaseCombatCharacter * >( tr.m_pEnt );
-
-		if ( lastPlayerHit )
-		{
-			if ( lastPlayerHit->GetTeamNumber() == GetTeamNumber() )
-			{
-				bShotHitTeammate = true;
-			}
-
-			bBulletHitPlayer = true;
-		}
-
-		if ( tr.fraction == 1.0f )
-			break; // we didn't hit anything, stop tracing shoot
-
-//#ifdef CLIENT_DLL
-		if ( !bWallBangStarted && !bBulletHitPlayer )
-		{
-			vecWallBangHitStart = tr.endpos;
-			vecWallBangHitEnd = tr.endpos;
-			bWallBangStarted = true;
-
-			if ( fCurrentDamage > 20 )
-				bWallBangHeavyVersion = true;
-		}
-		else if ( !bWallBangEnded )
-		{
-			vecWallBangHitEnd = tr.endpos;
-
-			if ( bBulletHitPlayer )
-				bWallBangEnded = true;
-		}
-//#endif
-
-		bFirstHit = false;
-#ifndef CLIENT_DLL
-		//
-		// Propogate a bullet impact event
-		// @todo Add this for shotgun pellets (which dont go thru here)
-		//
-// 		IGameEvent * event = gameeventmanager->CreateEvent( "bullet_impact" );
-// 		if ( event )
-// 		{
-// 			event->SetInt( "userid", GetUserID() );
-// 			event->SetFloat( "x", tr.endpos.x );
-// 			event->SetFloat( "y", tr.endpos.y );
-// 			event->SetFloat( "z", tr.endpos.z );
-// 			gameeventmanager->FireEvent( event );
-// 		}
-#endif
-
-		/************* MATERIAL DETECTION ***********/
-		surfacedata_t *pSurfaceData = physprops->GetSurfaceData( tr.surface.surfaceProps );
-		int iEnterMaterial = pSurfaceData->game.material;
-
-		flPenetrationModifier = pSurfaceData->game.penetrationModifier;
-		flDamageModifier = pSurfaceData->game.damageModifier;
-
-		bool hitGrate = ( tr.contents & CONTENTS_GRATE ) != 0;
-
-		//calculate the damage based on the distance the bullet travelled.
-		flCurrentDistance += tr.fraction * ( flDistance - flCurrentDistance );
-		fCurrentDamage *= pow( flRangeModifier, ( flCurrentDistance / 500 ) );
-
-#ifndef CLIENT_DLL
-		// the value of iPenetration when the round reached its max penetration distance
-		int nPenetrationAtMaxDistance = 0;
-#endif
-
-		// check if we reach penetration distance, no more penetrations after that
-		// or if our modifyer is super low, just stop the bullet
-		if ( ( flCurrentDistance > flPenetrationDistance && flPenetration > 0 ) ||
-			 flPenetrationModifier < 0.1 )
-		{
-#ifndef CLIENT_DLL
-			nPenetrationAtMaxDistance = 0;
-#endif
-			nPenetrationCount = 0;
-		}
-
-		int iDamageType = DMG_BULLET | DMG_NEVERGIB;
-		//CWeaponCSBase* pActiveWeapon = NULL;
-
-		if ( bDoEffects )
-		{
-			// See if the bullet ended up underwater + started out of the water
-			if ( enginetrace->GetPointContents( tr.endpos, MASK_WATER ) & ( CONTENTS_WATER | CONTENTS_SLIME ) )
-			{
-				trace_t waterTrace;
-				UTIL_TraceLine( vecSrc, tr.endpos, ( MASK_SHOT | CONTENTS_WATER | CONTENTS_SLIME ), this, COLLISION_GROUP_NONE, &waterTrace );
-
-				if ( waterTrace.allsolid != 1 )
-				{
-					CEffectData	data;
-					data.m_vOrigin = waterTrace.endpos;
-					data.m_vNormal = waterTrace.plane.normal;
-					data.m_flScale = random->RandomFloat( 8, 12 );
-
-					if ( waterTrace.contents & CONTENTS_SLIME )
-					{
-						data.m_fFlags |= FX_WATER_IN_SLIME;
-					}
-
-					DispatchEffect( "gunshotsplash", data );
-				}
-			}
-			else
-			{
-				//Do Regular hit effects
-
-				// Don't decal nodraw surfaces
-				if ( !( tr.surface.flags & ( SURF_SKY | SURF_NODRAW | SURF_HINT | SURF_SKIP ) ) )
-				{
-					//CBaseEntity *pEntity = tr.m_pEnt;
-					UTIL_ImpactTrace( &tr, iDamageType );
-				}
-			}
-		}
-
-#ifndef CLIENT_DLL
-		// decal players on the server to eliminate the disparity between where the client thinks the decal went and where it actually went
-		// we want to eliminate the case where a player sees a blood decal on someone, but they are at 100 health
-		if ( tr.DidHit() && tr.m_pEnt && tr.m_pEnt->IsPlayer() )
-		{
-			UTIL_ImpactTrace( &tr, iDamageType );
-		}
-#endif
-
-// #ifdef CLIENT_DLL
-// 		// create the tracer
-// 		CreateWeaponTracer( vecSrc, tr.endpos );
-// #endif
-		//if ( bWallBangStarted == false )
-			UTIL_ParticleTracer( pszTracerName, vecSrc, tr.endpos, entindex() );
-
-		if ( m_bAlwaysWallbangTracer )
-		{
-			UTIL_ParticleTracer( "impact_wallbang_heavy", vecSrc, tr.endpos, entindex() );
-		}
-
-		// add damage to entity that we hit
-
-#ifndef CLIENT_DLL
-		// CBaseEntity *pEntity = tr.m_pEnt;
-
-		//Shooting dropped grenades detonates them
-		//
-		// DAMAGE MUST BE DEFERRED TILL LATER IF WE DECIDE TO SHIP IT
-		//
-		// 		if ( sv_shoot_dropped_grenades.GetBool() )
-		// 		{
-		// 			CBaseCSGrenade* pWeapon = dynamic_cast<CBaseCSGrenade*>( pEntity );
-		// 			//Only detonate shot grenades if they have been dropped in the world longer than the grace period.
-		// 			//This prevents shooting at players and they miraculously explode - because you shot their grenade the instant they died
-		// 			if ( pWeapon && gpGlobals->curtime > (pWeapon->m_flDroppedAtTime + sv_shoot_dropped_grenades_grace_time.GetFloat()) )
-		// 			{
-		// 				pWeapon->ShotDetonate( this, pWeapon->GetCSWpnData() );
-		// 				pWeapon->AddSolidFlags( FSOLID_NOT_SOLID );
-		// 				pWeapon->AddEffects( EF_NODRAW );
-		// 				UTIL_Remove( pWeapon );
-		// 			}
-		// 		}
-
-		// [pfreese] Check if enemy players were killed by this bullet, and if so,
-		// add them to the iPenetrationKills count
-
-		DelayedDamageInfoData_t &delayedDamage = arrPendingDamage.Element( arrPendingDamage.AddToTail() );
-		delayedDamage.m_tr = tr;
-
-		int nObjectsPenetrated = kMaxNumPenetrationsSupported - ( nPenetrationCount + nPenetrationAtMaxDistance );
-		CTakeDamageInfo &info = delayedDamage.m_info;
-		info.Set( pevAttacker, pevAttacker, NULL/*GetActiveWeapon()*/, fCurrentDamage, iDamageType, 0, nObjectsPenetrated );
-
-		// Set the bullet ID so that we can later track all the enemies that are damage by the same bullet
-		info.SetAmmoType( iBulletType );
-		CalculateBulletDamageForce( &info, iBulletType, vecDir, tr.endpos );
-
-		//bool bWasAlive = pEntity->IsAlive();
-
-		// === Damage applied later ===
-#endif
-
-		// [dkorus] note: values are changed inside of HandleBulletPenetration
-		bool bulletStopped = CCSPlayer::HandleBulletPenetration( flPenetration, iEnterMaterial, hitGrate, tr, vecDir, pSurfaceData, flPenetrationModifier,
-													  flDamageModifier, bDoEffects, iDamageType, flPenetrationPower, nPenetrationCount, vecSrc, flDistance,
-													  flCurrentDistance, fCurrentDamage, TEAM_ANY );
-
-		// [dkorus] bulletStopped is true if the bullet can no longer continue penetrating materials
-		if ( bulletStopped )
-			break;
-	}
-
-
-#ifndef CLIENT_DLL
-	FOR_EACH_VEC( arrPendingDamage, idxDamage )
-	{
-		ClearMultiDamage();
-
-		CTakeDamageInfo &info = arrPendingDamage[idxDamage].m_info;
-		trace_t &tr = arrPendingDamage[idxDamage].m_tr;
-
-		CBaseEntity *pEntity = tr.m_pEnt;
-		//bool bWasAlive = pEntity->IsAlive();
-
-		pEntity->DispatchTraceAttack( info, vecDir, &tr );
-		TraceAttackToTriggers( info, tr.startpos, tr.endpos, vecDir );
-		ApplyMultiDamage();
-
-// 		if ( bWasAlive && !pEntity->IsAlive() && pEntity->IsPlayer() && IsOtherEnemy( pEntity->entindex() ) )
-// 		{
-// 			++iPenetrationKills;
-// 		}
-	}
-#endif
-
-//#ifdef CLIENT_DLL
-	if ( bWallBangStarted && !m_bAlwaysWallbangTracer )
-	{
-		float flWallBangLength = ( vecWallBangHitEnd - vecWallBangHitStart ).Length();
-		if ( flWallBangLength > 0 && flWallBangLength < 800 )
-		{
-			QAngle temp;
-			VectorAngles( vecWallBangHitEnd - vecWallBangHitStart, temp );
-
-// 			CEffectData	data;
-// 			data.m_vOrigin = vecWallBangHitStart;
-// 			data.m_vStart = vecWallBangHitEnd;
-// 			data.m_vAngles = temp;
-// 			//data.m_vNormal = vecWallBangHitStart - vecWallBangHitEnd;
-// 			data.m_flScale = 1.0f;
-
-			//why is particle system index stored on m_nHitBox?
-			if ( bWallBangHeavyVersion )
-			{
-				//data.m_nHitBox = GetParticleSystemIndex( "impact_wallbang_heavy" );
-				//UTIL_Tracer( vecWallBangHitStart, vecWallBangHitEnd, 0, TRACER_DONT_USE_ATTACHMENT, 0, true, "impact_wallbang_heavy"/*, data.m_nHitBox */);
-				UTIL_ParticleTracer( "impact_wallbang_heavy", vecWallBangHitStart, vecWallBangHitEnd, entindex() );
-			}
-			else
-			{
-				//data.m_nHitBox = GetParticleSystemIndex( "impact_wallbang_light" );
-				//UTIL_Tracer( vecWallBangHitStart, vecWallBangHitEnd, 0, TRACER_DONT_USE_ATTACHMENT, 0, true, "impact_wallbang_light"/*, data.m_nHitBox*/ );
-				UTIL_ParticleTracer( "impact_wallbang_light", vecWallBangHitStart, vecWallBangHitEnd, entindex() );
-			}
-
-			//StartParticleEffect( data );
-
-			//debugoverlay->AddLineOverlay( vecWallBangHitStart, vecWallBangHitEnd, 0, 255, 0, false, 3 );
-		}
-	}
-//#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -2822,17 +2403,12 @@ CEnvQuadraticBeam *CreateQuadraticBeam( const char *pSpriteName, const Vector &s
 }
 
 PRECACHE_REGISTER_BEGIN( GLOBAL, EffectsPrecache )
-#ifndef DOTA_DLL
 	PRECACHE( GAMESOUND, "Underwater.BulletImpact" )
 	PRECACHE( GAMESOUND, "FX_RicochetSound.Ricochet" )
-	PRECACHE(GAMESOUND, "FX_RicochetSound.Ricochet_Legacy")
 	PRECACHE( GAMESOUND, "Physics.WaterSplash" )
 	PRECACHE( GAMESOUND, "BaseExplosionEffect.Sound" )
 	PRECACHE( GAMESOUND, "Splash.SplashSound" )
-#ifndef _WIN64 // TODO64: PRECACHE_CONDITIONAL is not supported on 64bit , hopefully it's not an issue for the server to not precache a sound
 	PRECACHE_CONDITIONAL( GAMESOUND, "HudChat.Message", gpGlobals->maxClients > 1 )
-#endif
-#endif
 PRECACHE_REGISTER_END()
 
 class CEnvViewPunch : public CPointEntity
@@ -2899,4 +2475,455 @@ void CEnvViewPunch::DoViewPunch()
 void CEnvViewPunch::InputViewPunch( inputdata_t &inputdata )
 {
 	DoViewPunch();
+}
+
+
+//-----------------------------------------------------------------------------
+// This little struct helps us organize the sequences within the destructive
+// plaster model. (models/props_destruction/general_dest_plaster_set.mdl)
+//-----------------------------------------------------------------------------
+/*
+struct plaster_sequence_t
+{
+	float		height;
+	int			size;
+	const char	*sequenceName;
+};
+
+plaster_sequence_t plasterSequences[] = 
+{
+	{ 128, 1, "fall_128a" },
+	{ 128, 2, "fall_128b" },
+
+	{ 144, 1, "fall_144a" },
+	{ 144, 2, "fall_144b" },
+	{ 144, 3, "fall_144c" },
+
+	{ 152, 1, "fall_152a" },
+};
+*/
+//128, 144, 152, 160, 190, 300, 320
+
+/*$sequence "fall_128a" "dmx/animation/plaster_falling_128a.smd" frame 1 60 fps 30 snap
+$sequence "fall_128a_end" "dmx/animation/plaster_falling_128a.smd" frame 60 60 fps 30 snap
+$sequence "fall_128b" "dmx/animation/plaster_falling_128b.smd" frame 1 60 fps 30 snap
+$sequence "fall_128b_end" "dmx/animation/plaster_falling_128b.smd" frame 60 60 fps 30 snap
+
+$sequence "fall_144a" "dmx/animation/plaster_falling_144a.smd" frame 1 90 fps 30 snap
+$sequence "fall_144a_end" "dmx/animation/plaster_falling_144a.smd" frame 90 90 fps 30 snap
+$sequence "fall_144b" "dmx/animation/plaster_falling_144b.smd" frame 1 90 fps 30 snap
+$sequence "fall_144b_end" "dmx/animation/plaster_falling_144b.smd" frame 90 90 fps 30 snap
+$sequence "fall_144c" "dmx/animation/plaster_falling_144c.smd" frame 1 90 fps 30 snap
+$sequence "fall_144c_end" "dmx/animation/plaster_falling_144c.smd" frame 90 90 fps 30 snap
+
+$sequence "fall_152a" "dmx/animation/plaster_falling_152a.smd" frame 1 90 fps 30 snap
+$sequence "fall_152a_end" "dmx/animation/plaster_falling_152a.smd" frame 90 90 fps 30 snap
+$sequence "fall_152b" "dmx/animation/plaster_falling_152b.smd" frame 1 90 fps 30 snap
+$sequence "fall_152b_end" "dmx/animation/plaster_falling_152b.smd" frame 90 90 fps 30 snap
+
+$sequence "fall_160a" "dmx/animation/plaster_falling_160a.smd" frame 1 90 fps 30 snap
+$sequence "fall_160a_end" "dmx/animation/plaster_falling_160a.smd" frame 90 90 fps 30 snap
+$sequence "fall_160b" "dmx/animation/plaster_falling_160b.smd" frame 1 90 fps 30 snap
+$sequence "fall_160b_end" "dmx/animation/plaster_falling_160b.smd" frame 90 90 fps 30 snap
+$sequence "fall_160c" "dmx/animation/plaster_falling_160c.smd" frame 1 90 fps 30 snap
+$sequence "fall_160c_end" "dmx/animation/plaster_falling_160c.smd" frame 90 90 fps 30 snap
+$sequence "fall_160d" "dmx/animation/plaster_falling_160d.smd" frame 1 90 fps 30 snap
+$sequence "fall_160d_end" "dmx/animation/plaster_falling_160d.smd" frame 90 90 fps 30 snap
+
+$sequence "fall_190a" "dmx/animation/plaster_falling_190a.smd" frame 1 90 fps 30 snap
+$sequence "fall_190a_end" "dmx/animation/plaster_falling_190a.smd" frame 90 90 fps 30 snap
+$sequence "fall_190b" "dmx/animation/plaster_falling_190b.smd" frame 1 90 fps 30 snap
+$sequence "fall_190b_end" "dmx/animation/plaster_falling_190b.smd" frame 90 90 fps 30 snap
+
+$sequence "fall_300a" "dmx/animation/plaster_falling_300a.smd" frame 1 90 fps 30 snap
+$sequence "fall_300a_end" "dmx/animation/plaster_falling_300a.smd" frame 90 90 fps 30 snap
+$sequence "fall_300b" "dmx/animation/plaster_falling_300b.smd" frame 1 90 fps 30 snap
+$sequence "fall_300b_end" "dmx/animation/plaster_falling_300b.smd" frame 90 90 fps 30 snap
+
+$sequence "fall_320a" "dmx/animation/plaster_falling_320a.smd" frame 1 90 fps 30 snap
+$sequence "fall_320a_end" "dmx/animation/plaster_falling_320a.smd" frame 90 90 fps 30 snap
+$sequence "fall_320b" "dmx/animation/plaster_falling_320b.smd" frame 1 90 fps 30 snap
+$sequence "fall_320b_end" "dmx/animation/plaster_falling_320b.smd" frame 90 90 fps 30 snap
+$sequence "fall_320c" "dmx/animation/plaster_falling_320c.smd" frame 1 90 fps 30 snap
+$sequence "fall_320c_end" "dmx/animation/plaster_falling_320c.smd" frame 90 90 fps 30 snap
+*/
+
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+class CEnvAirStrikeIndoorEffect : public CBaseAnimating
+{
+	DECLARE_CLASS( CEnvAirStrikeIndoorEffect, CBaseAnimating );
+
+public:
+	CEnvAirStrikeIndoorEffect()	{ m_nUserSpecifiedHeight = -1; }
+	void Spawn();
+	void Precache();
+	void CrumbleThink();
+	void FindAnimationSequence();
+
+	void InputDoEffect( inputdata_t &inputdata );
+
+	DECLARE_DATADESC();
+
+private:
+	int		m_nMode;
+	float	m_flHeight;
+	float	m_flNextStateTime;
+	int		m_nUserSpecifiedHeight;
+};
+
+BEGIN_DATADESC( CEnvAirStrikeIndoorEffect )
+	DEFINE_FUNCTION( CrumbleThink ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "DoEffect", InputDoEffect ),
+	DEFINE_KEYFIELD( m_nUserSpecifiedHeight, FIELD_INTEGER, "height" ),
+END_DATADESC()
+
+LINK_ENTITY_TO_CLASS( env_airstrike_indoors, CEnvAirStrikeIndoorEffect );
+
+enum
+{
+	AIRSTRIKE_FLYBY = 0,
+	AIRSTRIKE_EXPLODE,
+	AIRSTRIKE_CRUMBLE,
+	AIRSTRIKE_AFTERWARDS,
+	AIRSTRIKE_DONE,
+};
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+void CEnvAirStrikeIndoorEffect::Precache()
+{
+	PrecacheModel( "models/props_destruction/general_dest_plaster_set.mdl" );
+	PrecacheScriptSound( "bombing.close_jetsflyby" );
+	PrecacheScriptSound( "bombing.close_explos");
+}
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+void CEnvAirStrikeIndoorEffect::Spawn()
+{
+	m_flNextStateTime = gpGlobals->curtime;
+
+	Precache();
+	AddEffects( EF_NODRAW );
+	SetSolid( SOLID_NONE );
+	SetModel( "models/props_destruction/general_dest_plaster_set.mdl" );
+	SetPlaybackRate( 0.0f );
+	m_nMode = AIRSTRIKE_FLYBY;
+
+	// Move to the floor.
+	trace_t trace;
+	UTIL_TraceLine( GetAbsOrigin(), GetAbsOrigin() - Vector( 0, 0, MAX_COORD_FLOAT ), MASK_SOLID_BRUSHONLY, this, COLLISION_GROUP_NONE, &trace );
+	SetAbsOrigin( trace.endpos );
+
+	// Measure height.
+	UTIL_TraceLine( GetAbsOrigin(), GetAbsOrigin() + Vector( 0, 0, MAX_COORD_FLOAT ), MASK_SOLID_BRUSHONLY, this, COLLISION_GROUP_NONE, &trace );
+	m_flHeight = trace.endpos.DistTo( trace.startpos );
+
+	if( m_flHeight < 126 || m_flHeight > 386 )
+	{
+		Msg("ERROR - Air strike effect named %s has a bad height of %f\n", GetDebugName(), m_flHeight );
+		UTIL_Remove( this );
+		return;
+	}
+
+	FindAnimationSequence();
+}
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+void CEnvAirStrikeIndoorEffect::InputDoEffect( inputdata_t &inputdata )
+{
+	m_flNextStateTime = gpGlobals->curtime;
+	m_nMode = AIRSTRIKE_FLYBY;
+	SetThink( &CEnvAirStrikeIndoorEffect::CrumbleThink );
+	SetNextThink( gpGlobals->curtime );
+
+	//NDebugOverlay::Cross( GetAbsOrigin(), 32, 255, 0, 0, true, 120.0f );
+}
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+void CEnvAirStrikeIndoorEffect::CrumbleThink()
+{
+	if( (GetEffects() & EF_NODRAW) == 0 )
+	{
+		StudioFrameAdvance();
+	}
+
+	if( gpGlobals->curtime >= m_flNextStateTime )
+	{
+		switch( m_nMode )
+		{
+		case AIRSTRIKE_FLYBY:
+			EmitSound( "bombing.close_jetsflyby" );
+			UTIL_ScreenShake( GetAbsOrigin(), 8.0f, 200.0, 1.0,600.0f, SHAKE_START );
+			m_nMode++;
+			m_flNextStateTime = gpGlobals->curtime + 2.0f + RandomFloat( 0.0f, 0.2f );
+			break;
+		case AIRSTRIKE_EXPLODE:
+			UTIL_ScreenShake( GetAbsOrigin(), 25.0f, 130.0, 1.0, 600.0f, SHAKE_START );
+			EmitSound("bombing.close_explos");
+			m_nMode++;
+		//case AIRSTRIKE_CRUMBLE: We don't have this anymore.
+			SetPlaybackRate( 1.0f );
+			RemoveEffects( EF_NODRAW );
+			m_flNextStateTime = gpGlobals->curtime + 2.0f;
+			m_nMode++;
+			break;
+		case AIRSTRIKE_AFTERWARDS:
+			EmitSound( "BaseExplosionEffect.Sound" );
+			m_flNextStateTime = gpGlobals->curtime + 10.0f;
+			m_nMode++;
+			break;
+		case AIRSTRIKE_DONE:
+			// Stop thinking, hide myself, and get ready for the next round.
+			AddEffects( EF_NODRAW );
+			SetCycle( 0.0f );
+			return;
+			break;
+		}
+	}
+
+	SetNextThink( gpGlobals->curtime + 0.05f );
+}
+
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+#define NUM_SUPPORTED_CEILING_HEIGHTS	7
+#define MAX_HEIGHT_SLOP					6.0f
+void CEnvAirStrikeIndoorEffect::FindAnimationSequence()
+{
+	const float flSupportedCeilingHeights[ NUM_SUPPORTED_CEILING_HEIGHTS ] = { 128.0f, 144.0f, 152.0f, 160.0f, 190.0f, 300.0f, 320.0f };
+
+	char suffix = 'a';
+
+	if( RandomInt( 1, 100 ) <= 50 )
+	{
+		suffix = 'b';
+	}
+
+	if( m_nUserSpecifiedHeight == -1 )
+	{
+		// User has selected "automatic" height, so compute the height.
+		for( int i = 0 ; i < NUM_SUPPORTED_CEILING_HEIGHTS ; i++ )
+		{
+			if( fabs( m_flHeight - flSupportedCeilingHeights[ i ] ) <= MAX_HEIGHT_SLOP )
+			{
+				CFmtStr sequenceName;
+				V_snprintf( sequenceName.Access(), FMTSTR_STD_LEN, "fall_%d%c", ((int)flSupportedCeilingHeights[i]), suffix );
+				SetSequence( LookupSequence( sequenceName ) );
+				return;
+			}
+		}
+	}
+	else
+	{
+		CFmtStr sequenceName;
+		V_snprintf( sequenceName.Access(), FMTSTR_STD_LEN, "fall_%d%c", ((int)flSupportedCeilingHeights[m_nUserSpecifiedHeight]), suffix );
+		SetSequence( LookupSequence( sequenceName ) );
+		return;
+	}
+
+	Msg("ERROR - Air strike effect named '%s' has an unsupported height of %f\n", GetDebugName(), m_flHeight );
+	UTIL_Remove( this );
+	return;
+}
+
+//-----------------------------------------------------------------------------
+// Aggregating entity which collects a group of effects into one edict
+//-----------------------------------------------------------------------------
+class CEnvAirStrikeOutdoorEffect : public CBaseAnimating
+{
+	DECLARE_CLASS( CEnvAirStrikeOutdoorEffect, CBaseAnimating );
+
+public:
+	CEnvAirStrikeOutdoorEffect() : 
+		m_nMode( AIRSTRIKE_EXPLODE ), 
+		m_flNextStateTime( 0.0f )
+	{ }
+	
+	virtual void Spawn( void );
+	virtual void Precache( void );
+	virtual void Activate( void );
+	
+	DECLARE_DATADESC();
+
+private:
+	void CrumbleThink();
+	void FindAnimationSequence();
+
+	void InputDoEffect( inputdata_t &inputdata );
+
+	float		m_flNextStateTime;
+	string_t	m_strModelGroup;
+	string_t	m_strSequenceName1;
+	string_t	m_strSequenceName2;
+	int			m_nMode;
+};
+
+BEGIN_DATADESC( CEnvAirStrikeOutdoorEffect )
+	
+	DEFINE_INPUTFUNC( FIELD_VOID, "DoEffect", InputDoEffect ),
+
+	DEFINE_KEYFIELD( m_strModelGroup,		FIELD_STRING,	"modelgroup" ),
+	DEFINE_KEYFIELD( m_strSequenceName1,	FIELD_STRING,	"sequence1" ),
+	DEFINE_KEYFIELD( m_strSequenceName2,	FIELD_STRING,	"sequence2" ),
+	
+END_DATADESC()
+
+LINK_ENTITY_TO_CLASS( env_airstrike_outdoors, CEnvAirStrikeOutdoorEffect );
+
+//-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+void CEnvAirStrikeOutdoorEffect::Precache( void )
+{
+	PrecacheModel( STRING( GetModelName() ) );
+	PrecacheScriptSound( "bombing.close_explos" );
+	// PrecacheScriptSound( "bombing.close_jetsflyby" );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+void CEnvAirStrikeOutdoorEffect::Spawn( void )
+{
+	m_flNextStateTime = gpGlobals->curtime;
+
+	Precache();
+	AddEffects( EF_NODRAW | EF_NOSHADOW );
+	SetSolid( SOLID_NONE );
+	SetModel( STRING( GetModelName() ) );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+void CEnvAirStrikeOutdoorEffect::Activate( void )
+{
+	BaseClass::Activate();
+
+	// Now setup all the models in our animation group
+	CBaseEntity *pModelGroupEnt = NULL;
+	while ( ( pModelGroupEnt = gEntList.FindEntityByName( pModelGroupEnt, m_strModelGroup ) ) != NULL )
+	{
+		CBaseAnimating *pAnim = pModelGroupEnt->GetBaseAnimating();
+		if ( pAnim )
+		{
+			pAnim->AddEffects( EF_NODRAW | EF_NOSHADOW );
+			pAnim->SetSolid( SOLID_NONE );
+		}
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+void CEnvAirStrikeOutdoorEffect::InputDoEffect( inputdata_t &inputdata )
+{
+	// Reset our parameters
+	m_flNextStateTime = gpGlobals->curtime;
+	m_nMode = AIRSTRIKE_EXPLODE;
+	
+	// Start our state machine off
+	SetThink( &CEnvAirStrikeOutdoorEffect::CrumbleThink );
+	SetNextThink( gpGlobals->curtime + 0.1f );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+void CEnvAirStrikeOutdoorEffect::CrumbleThink()
+{
+	// Move through our states of action
+	if ( gpGlobals->curtime >= m_flNextStateTime )
+	{
+		switch( m_nMode )
+		{
+		case AIRSTRIKE_EXPLODE:
+			{
+				// Shake the screen
+				UTIL_ScreenShake( GetAbsOrigin(), 25.0f, 130.0, 1.0, (150*12.0f), SHAKE_START );
+				
+				// Play the explosion sound
+				EmitSound( "bombing.close_explos" );
+				
+				// Setup for our next state change
+				m_flNextStateTime = gpGlobals->curtime + 2.0f;
+				m_nMode+=2; // We skip an unused enum here
+
+				// Start our effect running
+				RemoveEffects( EF_NODRAW );				
+
+				// Lookup our sequence and set it
+				const char *lpszSequenceToPlay = random->RandomInt(0,1) ? STRING(m_strSequenceName1) : STRING(m_strSequenceName2);
+				int nSequence = LookupSequence( lpszSequenceToPlay );
+				if ( nSequence > -1 )
+				{
+					ResetSequence( nSequence );
+				}
+
+				// Now setup all the models in our animation group
+				CBaseEntity *pModelGroupEnt = NULL;
+				while ( ( pModelGroupEnt = gEntList.FindEntityByName( pModelGroupEnt, m_strModelGroup ) ) != NULL )
+				{
+					CBaseAnimating *pAnim = pModelGroupEnt->GetBaseAnimating();
+					if ( pAnim )
+					{
+						pAnim->RemoveEffects( EF_NODRAW );
+						nSequence = pAnim->LookupSequence( lpszSequenceToPlay );
+						if ( nSequence > -1 )
+						{
+							pAnim->ResetSequence( nSequence );
+						}
+					}
+				}
+			}
+			break;
+		
+		case AIRSTRIKE_AFTERWARDS:
+			{
+				// Play the flyby sound
+				// EmitSound( "bombing.close_jetsflyby" );
+				EmitSound( "BaseExplosionEffect.Sound" );
+				
+				// Setup to turn ourself off
+				m_flNextStateTime = gpGlobals->curtime + 10.0f;
+				m_nMode++;
+			}
+			break;
+		
+		case AIRSTRIKE_DONE:
+			{
+				// Stop thinking, hide myself and get ready for the next round.
+				SUB_FadeOut();
+
+				// Now setup all the models in our animation group
+				CBaseEntity *pModelGroupEnt = NULL;
+				while ( ( pModelGroupEnt = gEntList.FindEntityByName( pModelGroupEnt, m_strModelGroup ) ) != NULL )
+				{
+					CBaseAnimating *pAnim = pModelGroupEnt->GetBaseAnimating();
+					if ( pAnim )
+					{
+						SUB_FadeOut();					
+					}
+				}
+
+				return;
+			}
+			break;
+		}
+	}
+
+	// If we're visible, we need to keep updating our animations
+	if ( (GetEffects() & EF_NODRAW) == 0 )
+	{
+		StudioFrameAdvance();
+		DispatchAnimEvents( this );
+	}
+
+	SetNextThink( gpGlobals->curtime + 0.05f );
 }

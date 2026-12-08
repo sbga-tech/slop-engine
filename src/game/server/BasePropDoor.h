@@ -21,7 +21,7 @@
 #include "props.h"
 #include "locksounds.h"
 #include "entityoutput.h"
-#include "entityblocker.h"
+#include "gameeventlistener.h"
 
 extern ConVar g_debug_doors;
 
@@ -33,7 +33,7 @@ struct opendata_t
 };
 
 
-abstract_class CBasePropDoor : public CDynamicProp
+abstract_class CBasePropDoor : public CDynamicProp, public CGameEventListener
 {
 public:
 
@@ -41,15 +41,31 @@ public:
 	DECLARE_SERVERCLASS();
 
 	CBasePropDoor( void );
+	~CBasePropDoor();
 
 	void Spawn();
 	void Precache();
 	void Activate();
 	int	ObjectCaps();
 
-	virtual bool IsAbleToCloseAreaPortals( void ) const;
+	// TERROR:
+	bool IsDisabledByRescue( void ) const;
+	void RescueDisable( bool state );
+	virtual void FireGameEvent( IGameEvent *event );
 
-	void HandleAnimEvent( animevent_t *pEvent );
+	bool PlayerOpen( CBaseEntity *pActivator, CBaseEntity *pCaller );
+	bool PlayerClose( CBaseEntity *pActivator, CBaseEntity *pCaller );
+
+	bool IsDisabledByCheckpoint( void ) const;
+	void CheckpointDisable( bool state );
+	virtual bool IsCheckpointDoor( void ) const;
+	virtual bool IsCheckpointExitDoor( void ) const { return false; }
+	virtual bool IsAbleToCloseAreaPortals( void ) const;
+	void OnInfectedAttack( void );
+	virtual bool IsUsableByTeam( int teamNumber ) const;
+	virtual void OnCheckpointDoorUnlocked( CBaseEntity *pActivator );
+
+	virtual void HandleAnimEvent( animevent_t *pEvent );
 
 	// Base class services.
 	// Do not make the functions in this block virtual!!
@@ -58,13 +74,12 @@ public:
 	inline bool IsDoorAjar();
 	inline bool IsDoorOpening();
 	inline bool IsDoorClosed();
-	inline bool IsDoorClosing();	
+	inline bool IsDoorClosing();
+	inline bool IsDoorLocked();
 	inline bool IsDoorBlocked() const;
 	inline bool IsNPCOpening(CAI_BaseNPC *pNPC);
 	inline bool IsPlayerOpening();
 	inline bool IsOpener(CBaseEntity *pEnt);
-
-	virtual bool IsDoorLocked() { return m_bLocked; }
 
 	bool NPCOpenDoor(CAI_BaseNPC *pNPC);
 	bool TestCollision( const Ray_t &ray, unsigned int mask, trace_t& trace );
@@ -113,10 +128,10 @@ protected:
 
 	inline CBaseEntity *GetActivator();
 
-	int		m_nHardwareType;
-
 	// Called when the door becomes fully closed.
-	virtual void OnDoorClosed() {}
+	virtual void OnDoorClosed();	// TERROR: non-empty
+
+	int		m_nHardwareType;
 private:
 
 	// Implement these in your leaf class.
@@ -124,7 +139,7 @@ private:
 	// Called when the door becomes fully open.
 	virtual void OnDoorOpened() {}
 
-	// Called to tell the door to start opening.			
+	// Called to tell the door to start opening.
 	virtual void BeginOpening(CBaseEntity *pOpenAwayFrom) = 0;
 
 	// Called to tell the door to start closing.
@@ -140,14 +155,15 @@ private:
 	virtual void DoorTeleportToSpawnPosition() = 0;
 	// }
 
+	// TERROR:
 protected:
 	void UpdateAreaPortals( bool bOpen );
 	void DisableAreaPortalThink( void );
-	virtual void Lock();
-	virtual void Unlock();
 
-	virtual void Use(CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value) OVERRIDE;
-	void DoorOpen( CBaseEntity *pOpenAwayFrom );
+	void Lock( bool bPlaySound = true );	// TERROR: added boolean to surpress lock/unlock sounds
+	void Unlock( bool bPlaySound = true );	// TERROR: added boolean to surpress lock/unlock sounds
+
+	virtual bool TryOpenClose( CBaseEntity *pActivator, CBaseEntity *pCaller, int actions );
 
 private:
 
@@ -155,12 +171,14 @@ private:
 	// Do not make the functions in this block virtual!!
 	// {
 	bool DoorActivate();
+	void DoorOpen( CBaseEntity *pOpenAwayFrom );
 	void OpenIfUnlocked(CBaseEntity *pActivator, CBaseEntity *pOpenAwayFrom);
 
 	void DoorOpenMoveDone();
 	void DoorCloseMoveDone();
 	void DoorAutoCloseThink();
 
+	void Use(CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value);
 	void OnUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
 
 	inline bool WillAutoReturn() { return m_flAutoReturnDelay != -1; }
@@ -180,28 +198,46 @@ private:
 	void InputOpenAwayFrom(inputdata_t &inputdata);
 	void InputToggle(inputdata_t &inputdata);
 	void InputUnlock(inputdata_t &inputdata);
+	void InputPlayerOpen(inputdata_t &inputdata);
+	void InputPlayerClose(inputdata_t &inputdata);
+
+	enum ActionType
+	{
+		ACTION_OPEN = 1,
+		ACTION_CLOSE = 2,
+	};
 
 	void SetDoorBlocker( CBaseEntity *pBlocker );
 
 	void SetMaster( CBasePropDoor *pMaster ) { m_hMaster = pMaster; }
 	
-	DoorState_t m_eDoorState;	// Holds whether the door is open, closed, opening, or closing.
+	CNetworkVar( DoorState_t, m_eDoorState );	// Holds whether the door is open, closed, opening, or closing.
 
 	locksound_t m_ls;			// The sounds the door plays when being locked, unlocked, etc.
 	EHANDLE		m_hActivator;		
 	
+	CNetworkVar( bool, m_bLocked );				// True if the door is locked.
 	EHANDLE	m_hBlocker;				// Entity blocking the door currently
 	bool	m_bFirstBlocked;		// Marker for being the first door (in a group) to be blocked (needed for motion control)
 
 protected:
-	bool	m_bLocked;				// True if the door is locked.
 	bool m_bForceClosed;			// True if this door must close no matter what.
+
+private:
+	// TERROR:
+	CNetworkVar( bool, m_isRescueDoor );				// True if the door is held shut for rescue.
+	bool m_disabledByCheckpoint;
+	CountdownTimer m_blockedRetryTimer;	// If the door gets blocked, try to unblock periodically
+	CountdownTimer m_closedTimer;		// rate-limiting open after close
 
 	string_t m_SoundMoving;
 	string_t m_SoundOpen;
 	string_t m_SoundClose;
+	string_t m_SoundLock;
+	string_t m_SoundUnlock;
+	string_t m_SoundPound;		// TERROR: thud sound when infected are banging on the door
 
-	int m_nPhysicsMaterial;
+	int m_numCloseAttempts;				// Number of times we've tried to close and bounced off of something.
 
 	// dvs: FIXME: can we remove m_flSpeed from CBaseEntity?
 	//float m_flSpeed;			// Rotation speed when opening or closing in degrees per second.
@@ -210,7 +246,7 @@ protected:
 
 	string_t m_SlaveName;
 
-	CHandle< CBasePropDoor > m_hMaster;
+	CNetworkHandle( CBasePropDoor, m_hMaster );
 
 	static void RegisterPrivateActivities();
 
@@ -257,6 +293,11 @@ bool CBasePropDoor::IsDoorClosing()
 	return m_eDoorState == DOOR_STATE_CLOSING;
 }
 
+bool CBasePropDoor::IsDoorLocked()
+{
+	return m_bLocked;
+}
+
 CBaseEntity *CBasePropDoor::GetActivator()
 {
 	return m_hActivator;
@@ -281,203 +322,5 @@ inline bool CBasePropDoor::IsOpener(CBaseEntity *pEnt)
 {
 	return ( GetActivator() == pEnt );
 }
-
-
-
-//===============================================
-// Rotating prop door
-//===============================================
-// Check directions for door movement
-enum doorCheck_e
-{
-	DOOR_CHECK_FORWARD,		// Door's forward opening direction
-	DOOR_CHECK_BACKWARD,	// Door's backward opening direction
-	DOOR_CHECK_FULL,		// Door's complete movement volume
-};
-
-
-enum PropDoorRotatingSpawnPos_t
-{
-	DOOR_SPAWN_CLOSED = 0,
-	DOOR_SPAWN_OPEN_FORWARD,
-	DOOR_SPAWN_OPEN_BACK,
-	DOOR_SPAWN_AJAR,
-};
-
-enum PropDoorRotatingOpenDirection_e
-{
-	DOOR_ROTATING_OPEN_BOTH_WAYS = 0,
-	DOOR_ROTATING_OPEN_FORWARD,
-	DOOR_ROTATING_OPEN_BACKWARD,
-};
-class CPropDoorRotating : public CBasePropDoor
-{
-	DECLARE_CLASS( CPropDoorRotating, CBasePropDoor );
-
-	public:
-
-	~CPropDoorRotating();
-
-	int		DrawDebugTextOverlays( void );
-
-	void	Spawn( void );
-	void	MoveDone( void );
-	void	BeginOpening( CBaseEntity *pOpenAwayFrom );
-	void	BeginClosing( void );
-	void	OnRestore( void );
-
-	void	DoorTeleportToSpawnPosition();
-
-	void	GetNPCOpenData( CAI_BaseNPC *pNPC, opendata_t &opendata );
-
-	bool	DoorCanClose( bool bAutoClose );
-
-	void	OnDoorOpened();
-	void	OnDoorClosed();
-
-	void	DoorResume( void );
-	void	DoorStop( void );
-
-	float	GetOpenInterval();
-
-	bool	OverridePropdata() { return true; }
-
-	void	InputSetSpeed( inputdata_t &inputdata );
-
-	virtual void ComputeDoorExtent( Extent *extent, unsigned int extentType );	// extent contains the volume encompassing open + closed states
-
-	virtual int UpdateTransmitState() { return SetTransmitState( FL_EDICT_ALWAYS ); }
-
-	DECLARE_DATADESC();
-	DECLARE_SERVERCLASS();
-
-	private:
-
-	bool	IsHingeOnLeft();
-
-	void	AngularMove( const QAngle &vecDestAngle, float flSpeed );
-	void	CalculateDoorVolume( QAngle closedAngles, QAngle openAngles, Vector *destMins, Vector *destMaxs );
-
-	bool	CheckDoorClear( doorCheck_e state );
-
-	doorCheck_e	GetOpenState( void );
-
-	void	InputSetRotationDistance( inputdata_t &inputdata );			// Set the degree difference between open and closed
-	void	InputMoveToRotationDistance( inputdata_t &inputdata );			// Set the degree difference between open and closed and move to open
-
-	void	CalcOpenAngles( void );		// Subroutine to setup the m_angRotation QAngles based on the m_flDistance variable
-
-	Vector	m_vecAxis;					// The axis of rotation.
-	float	m_flDistance;				// How many degrees we rotate between open and closed.
-
-	PropDoorRotatingSpawnPos_t m_eSpawnPosition;
-	PropDoorRotatingOpenDirection_e m_eOpenDirection;
-
-	QAngle	m_angRotationAjar;			// Angles to spawn at if we are set to spawn ajar.
-	QAngle	m_angRotationClosed;		// Our angles when we are fully closed.
-	QAngle	m_angRotationOpenForward;	// Our angles when we are fully open towards our forward vector.
-	QAngle	m_angRotationOpenBack;		// Our angles when we are fully open away from our forward vector.
-
-	QAngle	m_angGoal;
-
-	Vector	m_vecForwardBoundsMin;
-	Vector	m_vecForwardBoundsMax;
-	Vector	m_vecBackBoundsMin;
-	Vector	m_vecBackBoundsMax;
-
-	COutputEvent m_OnRotationDone;		// Triggered when we finish rotating.
-
-	CHandle<CEntityBlocker>	m_hDoorBlocker;
-};
-
-//--------------------------------------------------------------------------------------------------------
-class CPropDoorRotatingBreakable : public CPropDoorRotating
-{
-	DECLARE_CLASS( CPropDoorRotatingBreakable, CPropDoorRotating );
-
-	public:
-
-	DECLARE_DATADESC();
-
-	virtual void Spawn( void );
-	virtual void Precache( void );
-	virtual void UpdateOnRemove( void );
-	void PrecacheBreakables( void );
-	virtual int OnTakeDamage( const CTakeDamageInfo &info );
-	virtual void Event_Killed( const CTakeDamageInfo &info );
-	void InputSetRotationDistance( inputdata_t &inputdata );
-	void InputSetUnbreakable( inputdata_t &inputdata );
-	void InputSetBreakable( inputdata_t &inputdata );
-	virtual bool IsAbleToCloseAreaPortals( void ) const;
-	virtual int DrawDebugTextOverlays( void );
-	bool IsBreakable( void ) { return m_bBreakable; }
-
-	virtual void Lock();
-	virtual void Unlock();
-
-	virtual void OnDoorOpened( void )
-	{
-		UnblockNav();
-		BaseClass::OnDoorOpened();
-	}
-
-	virtual void OnDoorClosed( void )
-	{
-		BaseClass::OnDoorClosed();
-	}
-
-	bool operator()( CNavArea *area );	// functor that blocks areas in our extent
-
-	static bool CalculateBlocked( bool *pResultByTeam, const Vector &vecMins, const Vector &vecMaxs );
-
-
-	private:
-
-	void UpdateBlocked( bool bBlocked );
-	void BlockNav( void );
-	void UnblockNav( void );
-
-	// 	void BlockNavArea( bool blocked )
-	// 	{
-	// 		/**
-	// 		 * MSB: I'm commenting this out, because we can't use BLOCKED for this,
-	// 		 * since *nothing* can path thru a blocked area - SurvivorBots, population
-	// 		 * algorithms, etc.
-	// 		 * However, something like "closed door" might be useful to flag here
-	// 		 * in the future.
-	// 		 *
-	// 		 
-	// 		if ( blocked )
-	// 		{
-	// 			CNavArea *area = TheNavMesh->GetNavArea( WorldSpaceCenter() );
-	// 			if ( area )
-	// 			{
-	// 				area->Block();
-	// 				m_blockedNavAreaID = area->GetID();
-	// 			}
-	// 		}
-	// 		else
-	// 		{
-	// 			if ( m_blockedNavAreaID > 0 )
-	// 			{
-	// 				CNavArea *area = TheNavMesh->GetNavAreaByID( m_blockedNavAreaID );
-	// 				if ( area )
-	// 				{
-	// 					area->UpdateBlocked( true ); // give it a chance to stay blocked by something else
-	// 				}
-	// 			}
-	// 		}
-	// 		*/
-	// 	}
-
-	int m_blockedNavAreaID;
-
-	bool m_bBreakable;
-	bool m_isAbleToCloseAreaPortals;
-	int m_currentDamageState;
-	int m_blockedTeamNumber;
-	bool m_isBlockingNav[MAX_NAV_TEAMS];
-	CUtlVector< string_t > m_damageStates;
-};
 
 #endif // BASEPROPDOOR_H

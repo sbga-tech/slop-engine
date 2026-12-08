@@ -471,13 +471,7 @@ LINK_ENTITY_TO_CLASS( env_fire_trail, CFireTrail );
 
 void CFireTrail::Precache( void )
 {
-	PrecacheMaterial( "sprites/flamelet1" );
-	PrecacheMaterial( "sprites/flamelet2" );
-	PrecacheMaterial( "sprites/flamelet3" );
-	PrecacheMaterial( "sprites/flamelet4" );
-	PrecacheMaterial( "sprites/flamelet5" );
-	PrecacheMaterial( "particle/particle_smokegrenade" );
-	PrecacheMaterial( "particle/particle_noisesphere" );
+	PrecacheMaterial( "sprites/white" );
 }
 
 //-----------------------------------------------------------------------------

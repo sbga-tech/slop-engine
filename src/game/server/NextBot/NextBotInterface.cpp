@@ -9,20 +9,34 @@
 #include "fmtstr.h"
 #include "team.h"
 
-#include "NextBotInterface.h"
-#include "NextBotBodyInterface.h"
-#include "NextBotManager.h"
+#include "nextbotinterface.h"
+#include "nextbotbodyinterface.h"
+#include "nextbotmanager.h"
+
+#include "terrorplayer.h"
+#include "l4d_gamestats.h"
 
 #include "tier0/vprof.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+// from terrorplayeranimstate.cpp
+extern void PrintAndLog( FileHandle_t handle, const char *pMsg, ... );
+
+
 // development only, off by default for 360
-ConVar NextBotDebugHistory( "nb_debug_history", IsX360() ? "0" : "1", FCVAR_CHEAT, "If true, each bot keeps a history of debug output in memory" );
+ConVar NextBotDebugHistory( "nb_debug_history", IsX360() ? "0" : "1", FCVAR_RELEASE, "If true, each bot keeps a history of debug output in memory" );
+ConVar nb_stuck_dump_threshold( "nb_stuck_dump_threshold", "-1", FCVAR_RELEASE, "If a bot is stuck equal to or longer than this value in seconds, dump debug data to console and logfile. -1 to disable" );
 
 //----------------------------------------------------------------------------------------------------------------
-INextBot::INextBot( void ) : m_debugHistory( MAX_NEXTBOT_DEBUG_HISTORY, 0 )	// CUtlVector: grow to max length, alloc 0 initially
+INextBot::INextBot( void ) :
+	m_baseLocomotion( this ),
+	m_baseBody( this ),
+	m_baseIntention( this ),
+	m_baseVision( this ),
+	m_debugHistory( MAX_NEXTBOT_DEBUG_HISTORY, 0 )	// CUtlVector: grow to max length, alloc 0 initially
+	//, m_baseAttention( this )
 {
 	m_tickLastUpdate = -999;
 	m_id = -1;
@@ -32,8 +46,6 @@ INextBot::INextBot( void ) : m_debugHistory( MAX_NEXTBOT_DEBUG_HISTORY, 0 )	// C
 	m_immobileTimer.Invalidate();
 	m_immobileCheckTimer.Invalidate();
 	m_immobileAnchor = vec3_origin;
-
-	m_currentPath = NULL;
 
 	// register with the manager
 	m_id = TheNextBots().Register( this );
@@ -47,18 +59,6 @@ INextBot::~INextBot()
 
 	// tell the manager we're gone
 	TheNextBots().UnRegister( this );
-
-	if ( m_baseLocomotion )
-		delete m_baseLocomotion;
-
-	if ( m_baseBody )
-		delete m_baseBody;
-
-	if ( m_baseIntention )
-		delete m_baseIntention;
-
-	if ( m_baseVision )
-		delete m_baseVision;
 }
 
 
@@ -112,7 +112,6 @@ void INextBot::EndUpdate( void )
 //----------------------------------------------------------------------------------------------------------------
 void INextBot::Update( void )
 {
-	VPROF_BUDGET( "INextBot::Update", "NextBot" );
 	m_debugDisplayLine = 0;
 
 	if ( IsDebugging( NEXTBOT_DEBUG_ALL ) )
@@ -171,7 +170,7 @@ const Vector &INextBot::GetPosition( void ) const
 /**
  * Return true if given actor is our enemy
  */
-bool INextBot::IsEnemy( const CBaseEntity *them ) const
+bool INextBot::IsEnemy( const CBaseCombatCharacter *them ) const
 {
 	if ( them == NULL )
 		return false;
@@ -185,7 +184,7 @@ bool INextBot::IsEnemy( const CBaseEntity *them ) const
 /**
  * Return true if given actor is our friend
  */
-bool INextBot::IsFriend( const CBaseEntity  *them ) const
+bool INextBot::IsFriend( const CBaseCombatCharacter *them ) const
 {
 	if ( them == NULL )
 		return false;
@@ -198,7 +197,7 @@ bool INextBot::IsFriend( const CBaseEntity  *them ) const
 /**
  * Return true if 'them' is actually me
  */
-bool INextBot::IsSelf( const CBaseEntity *them ) const
+bool INextBot::IsSelf( const CBaseCombatCharacter *them ) const
 {
 	if ( them == NULL )
 		return false;
@@ -304,6 +303,142 @@ float INextBot::GetRangeSquaredTo( const Vector &pos ) const
 {
 	Vector to = pos - GetPosition();
 	return to.LengthSqr();	
+}
+
+//----------------------------------------------------------------------------------------------------------------
+float INextBot::Get2DRangeTo( const Vector &pos ) const
+{
+	Vector vecDiff = GetEntity()->GetAbsOrigin() - pos;
+	return vecDiff.Length2D();
+}
+
+//----------------------------------------------------------------------------------------------------------------
+float INextBot::Get2DRangeTo( CBaseEntity *subject ) const
+{
+	return Get2DRangeTo( subject->GetAbsOrigin() );
+}
+
+
+//----------------------------------------------------------------------------------------------------------------
+/**
+ * Build a unique filename across many sessions that is consistent during a single map session
+ */
+const char *GetUniqueStuckLogFilename( void )
+{
+	static CFmtStr filename;
+
+	// check mapname portion of existing filename
+	if ( filename[0] && !strncmp( gpGlobals->mapname.ToCStr(), &filename[5], strlen( gpGlobals->mapname.ToCStr() ) ) )
+	{
+		// map hasn't changed
+		return filename;
+	}
+
+	int i;
+
+	char timeStr[128];
+
+#if defined( _WIN32 )
+	_strtime_s( timeStr, 128 );
+#else
+	// TODO: Need a linux function that returns the time in HH:MM:SS format
+	V_strcpy( timeStr, "HH:MM:SS" );
+#endif
+
+	for( i=0; timeStr[i]; ++i )
+	{
+		if ( timeStr[i] == ':' )
+		{
+			if ( i > 3 )
+			{
+				// we don't need seconds - keep filename short so it fits in autocomplete buffer
+				timeStr[i] = 0;
+				break;
+			}
+
+			timeStr[i] = '-';
+		}
+	}
+
+	char dateStr[128];
+
+#if defined( _WIN32 )
+	_strdate_s( dateStr, 128 );
+#else
+	// TODO: Need a linux function that returns the date in MM/DD/YY format
+	V_strcpy( dateStr, "MM/DD/YY" );
+#endif
+
+	for( i=0; dateStr[i]; ++i )
+	{
+		if ( dateStr[i] == '\\' || dateStr[i] == '/' )
+		{
+			if ( i > 3 )
+			{
+				// we don't need the year - keep filename short so it fits in autocomplete buffer
+				dateStr[i] = 0;
+				break;
+			}
+
+			dateStr[i] = '-';
+		}
+	}
+
+	filename.Clear();
+	filename.sprintf( "logs\\%s_%s_%s.stuck", gpGlobals->mapname.ToCStr(), dateStr, timeStr );
+
+	return filename;
+}
+
+
+//----------------------------------------------------------------------------------------------------------------
+// invoked when bot becomes stuck while trying to move
+void INextBot::OnStuck( void )
+{
+	INextBotEventResponder::OnStuck();
+
+	if ( nb_stuck_dump_threshold.GetFloat() >= 0.0f )
+	{
+		if ( GetLocomotionInterface()->GetStuckDuration() >= nb_stuck_dump_threshold.GetFloat() )
+		{
+			FileHandle_t handle = filesystem->Open( GetUniqueStuckLogFilename(), "at" );
+
+			PrintAndLog( handle, "\n" );
+			PrintAndLog( handle, "STUCK: %s for %2.2f seconds\n", GetDebugIdentifier(), GetLocomotionInterface()->GetStuckDuration() );
+			PrintAndLog( handle, "   Entindex: %d\n", GetEntity()->entindex() );
+			PrintAndLog( handle, "   Origin: %2.2f %2.2f %2.2f\n", GetEntity()->GetAbsOrigin().x, GetEntity()->GetAbsOrigin().y, GetEntity()->GetAbsOrigin().z );
+			PrintAndLog( handle, "   Angles: %2.2f %2.2f %2.2f\n", GetEntity()->GetAbsAngles()[ROLL], GetEntity()->GetAbsAngles()[PITCH], GetEntity()->GetAbsAngles()[YAW] );
+			PrintAndLog( handle, "   Behavior: %s\n", GetIntentionInterface()->GetDebugString() );
+			PrintAndLog( handle, "   Approaching: %2.2f %2.2f %2.2f\n", GetLocomotionInterface()->GetLastApproachPosition().x, 
+																		GetLocomotionInterface()->GetLastApproachPosition().y, 
+																		GetLocomotionInterface()->GetLastApproachPosition().z );
+			PrintAndLog( handle, "   Time: %3.2f\n", gpGlobals->curtime );
+
+			if ( handle != NULL )
+				filesystem->Close( handle );
+		}
+	}
+
+	// steam stats reporting
+	const float STEAM_STATS_STUCK_THRESHOLD = 3.0f;
+	if ( GetLocomotionInterface()->GetStuckDuration() >= STEAM_STATS_STUCK_THRESHOLD )
+	{
+		CTerrorPlayer *player = ToTerrorPlayer( GetEntity() );
+		if ( player )
+		{
+			int zombieType = player->GetClass();
+			if ( ( ZOMBIE_SMOKER <= zombieType && zombieType <= ZOMBIE_CHARGER ) || // all specials
+				zombieType == ZOMBIE_TANK ) // plus tank
+			{
+				if ( !player->HasReportedStuck() ) // Only report stuck once per spawned zombie
+				{
+					player->SetReportedStuck();
+
+					CL4D_GameStats.AddStuckPlayerData( player );
+				}
+			}
+		}
+	}
 }
 
 

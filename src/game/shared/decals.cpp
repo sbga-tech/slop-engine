@@ -10,6 +10,7 @@
 #include "utldict.h"
 #include "keyvalues.h"
 #include "filesystem.h"
+#include "terror/gamematerial.h"
 #include <ctype.h>
 
 #ifdef CLIENT_DLL
@@ -180,6 +181,7 @@ void CDecalEmitterSystem::LevelInitPreEntity()
 //-----------------------------------------------------------------------------
 void CDecalEmitterSystem::LoadDecalsFromScript( char const *filename )
 {
+	MEM_ALLOC_CREDIT();
 	KeyValues *kv = new KeyValues( filename );
 	Assert( kv );
 	if ( kv )
@@ -250,7 +252,7 @@ void CDecalEmitterSystem::LoadDecalsFromScript( char const *filename )
 				{
 					const char *value = sub->GetName();
 					int gameMaterial;
-					if ( !V_isdigit( value[0]) )
+					if ( !isdigit( value[0]) )
 					{
 						gameMaterial = toupper( value[0] );
 					}

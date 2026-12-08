@@ -5,7 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
-#include "EntityParticleTrail.h"
+#include "entityparticletrail.h"
 #include "networkstringtable_gamedll.h"
 
 // memdbgon must be the last include file in a .cpp file!!!

@@ -27,7 +27,6 @@ extern ConVar mp_waitingforplayers_cancel;
 extern ConVar mp_clan_readyrestart;
 extern ConVar mp_clan_ready_signal;
 extern ConVar nextlevel;
-extern ConVar nextmode;
 
 #define VOICE_COMMAND_MAX_SUBTITLE_DIST	1900
 
@@ -98,6 +97,8 @@ public:
 
 // Functions to verify the single/multiplayer status of a game
 	virtual bool IsMultiplayer( void );
+
+	virtual	bool	Init();
 
 	// Damage query implementations.
 	virtual bool	Damage_IsTimeBased( int iDmgType );			// Damage types that are time-based.
@@ -195,8 +196,9 @@ public:
 	virtual int DeadPlayerAmmo( CBasePlayer *pPlayer );
 
 // Teamplay stuff	
+	virtual const char *GetTeamID( CBaseEntity *pEntity ) {return "";}
 	virtual int PlayerRelationship( CBaseEntity *pPlayer, CBaseEntity *pTarget );
-	virtual bool PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly );
+	virtual bool PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker );
 
 	virtual bool PlayTextureSounds( void ) { return FALSE; }
 	virtual bool PlayFootstepSounds( CBasePlayer *pl );
@@ -224,25 +226,26 @@ public:
 
 	virtual void GetTaggedConVarList( KeyValues *pCvarTagList );
 
-	void SkipNextMapInCycle();
+public:
 
-	virtual float GetIntermissionStartTime() const { return m_flIntermissionStartTime; };
-	
-	virtual bool OnReplayPrompt( CBasePlayer *pVictim, CBasePlayer *pScorer );
+	struct ResponseRules_t
+	{
+		CUtlVector<IResponseSystem*> m_ResponseSystems;
+	};
+	CUtlVector<ResponseRules_t>	m_ResponseRules;
 
-	// Changes the level to whatever is in the convar "nextlevel"
-	virtual void ChangeLevel( void );
+	virtual void InitCustomResponseRulesDicts()	{}
+	virtual void ShutdownCustomResponseRulesDicts() {}
 
 protected:
 	virtual bool UseSuicidePenalty() { return true; }		// apply point penalty for suicide?
 	virtual void GetNextLevelName( char *szNextMap, int bufsize, bool bRandom = false );
+	virtual void ChangeLevel( void );
 	virtual void GoToIntermission( void );
-	float GetIntermissionDuration() const;
-	float m_flIntermissionStartTime;
+	float m_flIntermissionEndTime;
 	static int m_nMapCycleTimeStamp;
 	static int m_nMapCycleindex;
 	static CUtlStringList m_MapList;
-	const char* m_szNextLevelName;
 	
 #else
 	
@@ -250,11 +253,10 @@ protected:
 		const char *GetVoiceCommandSubtitle( int iMenu, int iItem );
 		bool GetVoiceMenuLabels( int iMenu, KeyValues *pKV );
 
-#endif	
+#endif
 
 	private:
 		CUtlVector< CUtlVector< VoiceCommandMenuItem_t > > m_VoiceCommandMenus;
-		
 };
 
 inline CMultiplayRules* MultiplayRules()

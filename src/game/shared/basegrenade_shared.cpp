@@ -8,14 +8,13 @@
 #include "decals.h"
 #include "basegrenade_shared.h"
 #include "shake.h"
-#include "engine/IEngineSound.h"
-#include "particle_parse.h"
+#include "engine/ienginesound.h"
 
 #if !defined( CLIENT_DLL )
 
 #include "soundent.h"
 #include "entitylist.h"
-#include "GameStats.h"
+#include "gamestats.h"
 
 #endif
 
@@ -63,14 +62,33 @@ IMPLEMENT_NETWORKCLASS_ALIASED( BaseGrenade, DT_BaseGrenade )
 
 BEGIN_NETWORK_TABLE( CBaseGrenade, DT_BaseGrenade )
 #if !defined( CLIENT_DLL )
+	//--------------------------------------------------------------------------------------------------------
+	// TERROR: datatable reduction
+	SendPropExclude( "DT_BaseAnimating", "m_flPoseParameter" ),
+	SendPropExclude( "DT_BaseAnimating", "m_flPlaybackRate" ),	
+	SendPropExclude( "DT_BaseAnimating", "m_nSequence" ),
+	SendPropExclude( "DT_BaseAnimating", "m_nNewSequenceParity" ),
+	SendPropExclude( "DT_BaseAnimating", "m_nResetEventsParity" ),
+	SendPropExclude( "DT_BaseAnimating", "m_nMuzzleFlashParity" ),
+	//SendPropExclude( "DT_BaseEntity", "m_angRotation" ),
+	SendPropExclude( "DT_BaseAnimatingOverlay", "overlay_vars" ),
+	SendPropExclude( "DT_BaseFlex", "m_flexWeight" ),
+	SendPropExclude( "DT_BaseFlex", "m_blinktoggle" ),
+
+	// calc mins/maxs on the client, since we have all the info
+	SendPropExclude( "DT_CollisionProperty", "m_vecMins" ),
+	SendPropExclude( "DT_CollisionProperty", "m_vecMaxs" ),
+
+	SendPropExclude( "DT_ServerAnimationData" , "m_flCycle" ),	
+	SendPropExclude( "DT_AnimTimeMustBeFirst" , "m_flAnimTime" ),
+	//--------------------------------------------------------------------------------------------------------
+
 	SendPropFloat( SENDINFO( m_flDamage ), 10, SPROP_ROUNDDOWN, 0.0, 256.0f ),
 	SendPropFloat( SENDINFO( m_DmgRadius ), 10, SPROP_ROUNDDOWN, 0.0, 1024.0f ),
 	SendPropInt( SENDINFO( m_bIsLive ), 1, SPROP_UNSIGNED ),
 //	SendPropTime( SENDINFO( m_flDetonateTime ) ),
 	SendPropEHandle( SENDINFO( m_hThrower ) ),
 
-	SendPropExclude( "DT_AnimTimeMustBeFirst" , "m_flAnimTime" ),
-	
 	SendPropVector( SENDINFO( m_vecVelocity ), 0, SPROP_NOSCALE ), 
 	// HACK: Use same flag bits as player for now
 	SendPropInt			( SENDINFO(m_fFlags), PLAYER_FLAG_BITS, SPROP_UNSIGNED, SendProxy_CropFlagsToPlayerFlagBitsLength ),
@@ -88,7 +106,7 @@ BEGIN_NETWORK_TABLE( CBaseGrenade, DT_BaseGrenade )
 #endif
 END_NETWORK_TABLE()
 
-LINK_ENTITY_TO_CLASS_ALIASED( grenade, BaseGrenade );
+LINK_ENTITY_TO_CLASS( grenade, CBaseGrenade );
 
 #if defined( CLIENT_DLL )
 
@@ -113,8 +131,6 @@ END_PREDICTION_DATA()
 // Grenades flagged with this will be triggered when the owner calls detonateSatchelCharges
 #define SF_DETONATE		0x0001
 
-#define	MAX_WATER_SURFACE_DISTANCE	512
-
 // UNDONE: temporary scorching for PreAlpha - find a less sleazy permenant solution.
 void CBaseGrenade::Explode( trace_t *pTrace, int bitsDamageType )
 {
@@ -131,8 +147,9 @@ void CBaseGrenade::Explode( trace_t *pTrace, int bitsDamageType )
 		SetAbsOrigin( pTrace->endpos + (pTrace->plane.normal * 0.6) );
 	}
 
+	/*
 	Vector vecAbsOrigin = GetAbsOrigin();
-	int contents = UTIL_PointContents ( vecAbsOrigin, MASK_ALL );
+	int contents = UTIL_PointContents ( vecAbsOrigin );
 
 #if defined( TF_DLL )
 	// Since this code only runs on the server, make sure it shows the tempents it creates.
@@ -140,75 +157,36 @@ void CBaseGrenade::Explode( trace_t *pTrace, int bitsDamageType )
 	CDisablePredictionFiltering disabler;
 #endif
 
-	// Try using the new particle system instead of temp ents
-	surfacedata_t *pSurfaceData = physprops->GetSurfaceData( pTrace->surface.surfaceProps );
-	const char *pEffectName = GetParticleSystemName( contents, pSurfaceData );
-	if ( pEffectName != NULL )
+	if ( pTrace->fraction != 1.0 )
 	{
-		Vector vecParticleOrigin = vecAbsOrigin;
+		Vector vecNormal = pTrace->plane.normal;
+		surfacedata_t *pdata = physprops->GetSurfaceData( pTrace->surface.surfaceProps );	
+		CPASFilter filter( vecAbsOrigin );
 
-		if ( contents & MASK_WATER )
-		{
-			// Find our water surface by tracing up till we're out of the water
-			trace_t tr;
-			Vector vecTrace( 0, 0, MAX_WATER_SURFACE_DISTANCE );
-			UTIL_TraceLine( vecParticleOrigin, vecParticleOrigin + vecTrace, MASK_WATER, NULL, COLLISION_GROUP_NONE, &tr );
-
-			// If we didn't start in water, we're above it
-			if ( tr.startsolid == false )
-			{
-				// Look downward to find the surface
-				vecTrace.Init( 0, 0, -MAX_WATER_SURFACE_DISTANCE );
-				UTIL_TraceLine( vecParticleOrigin, vecParticleOrigin + vecTrace, MASK_WATER, NULL, COLLISION_GROUP_NONE, &tr );
-
-				// If we hit it, setup the explosion
-				if ( tr.fraction < 1.0f )
-				{
-					vecParticleOrigin = tr.endpos;
-				}
-			}
-			else if ( tr.fractionleftsolid )
-			{
-				// Otherwise we came out of the water at this point
-				vecParticleOrigin = vecParticleOrigin + (vecTrace * tr.fractionleftsolid);
-			}
-		}
-
-		QAngle	vecAngles;
-		DispatchParticleEffect( pEffectName, vecParticleOrigin, vecAngles );
+		te->Explosion( filter, -1.0, // don't apply cl_interp delay
+			&vecAbsOrigin,
+			!( contents & MASK_WATER ) ? g_sModelIndexFireball : g_sModelIndexWExplosion,
+			m_DmgRadius * .03, 
+			25,
+			TE_EXPLFLAG_NONE,
+			m_DmgRadius,
+			m_flDamage,
+			&vecNormal,
+			(char) pdata->game.material );
 	}
 	else
 	{
-		if ( pTrace->fraction != 1.0 )
-		{
-			Vector vecNormal = pTrace->plane.normal;
-			surfacedata_t *pdata = physprops->GetSurfaceData( pTrace->surface.surfaceProps );	
-			CPASFilter filter( vecAbsOrigin );
-
-			te->Explosion( filter, -1.0, // don't apply cl_interp delay
-				vecAbsOrigin,
-				!( contents & MASK_WATER ) ? g_sModelIndexFireball : g_sModelIndexWExplosion,
-				m_DmgRadius * .03, 
-				25,
-				TE_EXPLFLAG_NONE,
-				m_DmgRadius,
-				m_flDamage,
-				&vecNormal,
-				(char) pdata->game.material );
-		}
-		else
-		{
-			CPASFilter filter( vecAbsOrigin );
-			te->Explosion( filter, -1.0, // don't apply cl_interp delay
-				vecAbsOrigin, 
-				!( contents & MASK_WATER ) ? g_sModelIndexFireball : g_sModelIndexWExplosion,
-				m_DmgRadius * .03, 
-				25,
-				TE_EXPLFLAG_NONE,
-				m_DmgRadius,
-				m_flDamage );
-		}
+		CPASFilter filter( vecAbsOrigin );
+		te->Explosion( filter, -1.0, // don't apply cl_interp delay
+			&vecAbsOrigin, 
+			!( contents & MASK_WATER ) ? g_sModelIndexFireball : g_sModelIndexWExplosion,
+			m_DmgRadius * .03, 
+			25,
+			TE_EXPLFLAG_NONE,
+			m_DmgRadius,
+			m_flDamage );
 	}
+	*/
 
 #if !defined( CLIENT_DLL )
 	CSoundEnt::InsertSound ( SOUND_COMBAT, GetAbsOrigin(), BASEGRENADE_EXPLOSION_VOLUME, 3.0 );
@@ -342,7 +320,7 @@ void CBaseGrenade::Detonate( void )
 		UTIL_TraceLine( GetAbsOrigin(), GetAbsOrigin() + Vector( 0, 0, -32), MASK_SHOT_HULL, this, COLLISION_GROUP_NONE, &tr );
 	}
 
-	Explode( &tr, DMG_BLAST );
+	Explode( &tr, DMG_BLAST | DMG_BLAST_SURFACE );
 
 	if ( GetShakeAmplitude() )
 	{
@@ -386,7 +364,7 @@ void CBaseGrenade::DangerSoundThink( void )
 
 	SetNextThink( gpGlobals->curtime + 0.2 );
 
-	if (GetWaterLevel() != WL_NotInWater)
+	if (GetWaterLevel() != 0)
 	{
 		SetAbsVelocity( GetAbsVelocity() * 0.5 );
 	}
@@ -520,7 +498,7 @@ void CBaseGrenade ::TumbleThink( void )
 		SetThink( &CBaseGrenade::Detonate );
 	}
 
-	if (GetWaterLevel() != WL_NotInWater)
+	if (GetWaterLevel() != 0)
 	{
 		SetAbsVelocity( GetAbsVelocity() * 0.5 );
 		m_flPlaybackRate = 0.2;
@@ -576,9 +554,6 @@ CBaseGrenade::~CBaseGrenade(void)
 // Output :
 //-----------------------------------------------------------------------------
 CBaseGrenade::CBaseGrenade(void)
-#ifdef CLIENT_DLL
-	:m_GlowObject( this, Vector( 1.0f, 1.0f, 1.0f ), 0.0f, false, false )
-#endif
 {
 	m_hThrower			= NULL;
 	m_hOriginalThrower	= NULL;

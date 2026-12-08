@@ -33,7 +33,9 @@ public:
 	CNetworkVar( int, m_nSkin );
 	CNetworkVar( int, m_nFlags );
 	CNetworkVar( int, m_nEffects );
-	CNetworkColor32( m_clrRender );
+	CNetworkVar( int, r );
+	CNetworkVar( int, g );
+	CNetworkVar( int, b );
 };
 
 //-----------------------------------------------------------------------------
@@ -43,8 +45,6 @@ public:
 CTEPhysicsProp::CTEPhysicsProp( const char *name ) :
 	CBaseTempEntity( name )
 {
-	color32 white = {255, 255, 255, 255};
-
 	m_vecOrigin.Init();
 	m_angRotation.Init();
 	m_vecVelocity.Init();
@@ -52,7 +52,7 @@ CTEPhysicsProp::CTEPhysicsProp( const char *name ) :
 	m_nSkin				= 0;
 	m_nFlags			= 0;
 	m_nEffects			= 0;
-	m_clrRender			= white;
+	r = g = b			= 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -72,21 +72,17 @@ IMPLEMENT_SERVERCLASS_ST(CTEPhysicsProp, DT_TEPhysicsProp)
 	SendPropInt( SENDINFO(m_nSkin), ANIMATION_SKIN_BITS),
 	SendPropInt( SENDINFO(m_nFlags), 2, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO(m_nEffects), EF_MAX_BITS, SPROP_UNSIGNED),
-	SendPropInt( SENDINFO(m_clrRender), 32,	SPROP_UNSIGNED, SendProxy_Color32ToInt32 ),
+	SendPropInt( SENDINFO(r), 8, SPROP_UNSIGNED ),
+	SendPropInt( SENDINFO(g), 8, SPROP_UNSIGNED ),
+	SendPropInt( SENDINFO(b), 8, SPROP_UNSIGNED ),
 END_SEND_TABLE()
 
 // Singleton to fire TEBreakModel objects
 static CTEPhysicsProp s_TEPhysicsProp( "physicsprop" );
 
 void TE_PhysicsProp( IRecipientFilter& filter, float delay,
-	int modelindex, int skin, const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects, color24 renderColor )
+	int modelindex, int skin, const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects, int r, int g, int b )
 {
-	color32 clrRenderConverted;
-	clrRenderConverted.r = renderColor.r;
-	clrRenderConverted.g = renderColor.g;
-	clrRenderConverted.b = renderColor.b;
-	clrRenderConverted.a = 255;
-
 	s_TEPhysicsProp.m_vecOrigin		= pos;
 	s_TEPhysicsProp.m_angRotation	= angles;
 	s_TEPhysicsProp.m_vecVelocity	= vel;
@@ -94,7 +90,9 @@ void TE_PhysicsProp( IRecipientFilter& filter, float delay,
 	s_TEPhysicsProp.m_nSkin			= skin;
 	s_TEPhysicsProp.m_nFlags		= flags;
 	s_TEPhysicsProp.m_nEffects		= effects;
-	s_TEPhysicsProp.m_clrRender		= clrRenderConverted;
+	s_TEPhysicsProp.r = r;
+	s_TEPhysicsProp.g = g;
+	s_TEPhysicsProp.b = b;
 
 	// Send it over the wire
 	s_TEPhysicsProp.Create( filter, delay );

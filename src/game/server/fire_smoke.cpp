@@ -139,6 +139,9 @@ CFireSmoke::~CFireSmoke( void )
 void CFireSmoke::Precache()
 {
 	BaseClass::Precache();
+
+	// TERROR: TODO: remove this when ClientInferno.cpp uses a new particle system!
+	//PrecacheModel( "sprites/fire1.vmt" );
 }
 
 void CFireSmoke::Spawn()

@@ -3,7 +3,7 @@
 // Purpose: 
 //
 //=============================================================================
-
+ 
 #include "cbase.h"
 #ifdef _WIN32
 #include "winerror.h"
@@ -12,50 +12,38 @@
 #include "icommandline.h"
 #include "keyvalues.h"
 #include "filesystem.h"
-#include "inputsystem/InputEnums.h"
+#include "inputsystem/inputenums.h"
 #include "usermessages.h"
 #include "fmtstr.h"
 #ifdef CLIENT_DLL
 #include "achievement_notification_panel.h"
 #include "c_playerresource.h"
-#include "c_cs_player.h"
 #ifdef TF_CLIENT_DLL
 #include "item_inventory.h"
 #endif //TF_CLIENT_DLL
 #else
 #include "enginecallback.h"
 #endif // CLIENT_DLL
-
-#ifndef NO_STEAM
+#ifndef _X360
 #include "steam/isteamuserstats.h"
 #include "steam/isteamfriends.h"
 #include "steam/isteamutils.h"
-#endif
-#include "cs_gamerules.h"
-#include "tier3/tier3.h"
-#include "vgui/ILocalize.h"
-
-#include "matchmaking/mm_helpers.h"
-
-#ifdef _X360
+#else
 #include "xbox/xbox_win32stubs.h"
 #endif
-
-#ifdef _PS3
-#include "ps3/ps3_core.h"
-#include "ps3/ps3_win32stubs.h"
-#endif
-
-#ifdef _GAMECONSOLE
+#include "tier3/tier3.h"
+#include "vgui/ilocalize.h"
+#ifdef _X360
 #include "gameui/igameui.h"
 #include "ixboxsystem.h"
 #include "ienginevgui.h"
-#endif  // _GAMECONSOLE
-
+#endif  // _X360
 #include "matchmaking/imatchframework.h"
 #include "tier0/vprof.h"
-#include "cs_weapon_parse.h"
-#include "achievements_cs.h"
+
+#if defined( NO_STEAM ) && defined( CLIENT_DLL )
+#include "cegclient.h"
+#endif
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
@@ -63,15 +51,11 @@
 ConVar	cc_achievement_debug("achievement_debug", "0", FCVAR_CHEAT | FCVAR_REPLICATED, "Turn on achievement debug msgs." );
 const char *COM_GetModDirectory();
 
-// We want to debug getting achievements in various development scenarios (including with cheats enabled). This convar allows bypassing
-// the normal check against the cheats when launched with -dev. We need to be very careful not to ship with this enabled on any platforms.
-// #if defined(_CERT)
-#define ALLOW_ACHIEVEMENTS_WITH_CHEATS 0
-// #else
-// #define ALLOW_ACHIEVEMENTS_WITH_CHEATS 1
-// #endif
-
 extern ConVar developer;
+
+#ifdef _X360
+static CDllDemandLoader g_GameUI( "gameui" );	// FIXME: This is duplicated!
+#endif // _X360
 
 #ifdef DEDICATED
 // Hack this for now until we get steam_api recompiling in the Steam codebase.
@@ -156,21 +140,6 @@ CAchievementMgr::CAchievementMgr() : CAutoGameSystemPerFrame( "CAchievementMgr" 
 #endif // _X360
 }
 
-//#if defined (_X360)
-void CAchievementMgr::ResetProfileInfo()
-{
-	m_UIProfileInfo.m_BotDifficulty = 0;
-	m_UIProfileInfo.m_GameMode = 0;
-	m_UIProfileInfo.m_IsPublic = true;
-	m_UIProfileInfo.m_Map = 0;
-
-	m_UIProfileInfo.m_LeaderboardFilter = 0;
-	m_UIProfileInfo.m_LeaderboardMode = 0;
-	m_UIProfileInfo.m_LeaderboardType = 0;
-}
-//#endif
-
-
 //-----------------------------------------------------------------------------
 // Purpose: Initializer
 //-----------------------------------------------------------------------------
@@ -187,7 +156,7 @@ bool CAchievementMgr::Init()
 #endif // _DEBUG
 
 	// register ourselves
-	engine->SetAchievementMgr( GetInstanceInterface() );
+	engine->SetAchievementMgr( this );
 
 	// register for events
 #ifdef GAME_DLL
@@ -195,20 +164,16 @@ bool CAchievementMgr::Init()
 	ListenForGameEvent( "game_init" );
 #else
 	ListenForGameEvent( "player_death" );
+
+#ifndef TERROR
 	ListenForGameEvent( "player_stats_updated" );
+#endif
 	ListenForGameEvent( "achievement_write_failed" );
-	ListenForGameEvent( "user_data_downloaded" );
 	for ( int hh = 0; hh < MAX_SPLITSCREEN_PLAYERS; ++hh )
 	{
 		ACTIVE_SPLITSCREEN_PLAYER_GUARD( hh );
-		m_UMCMsgAchievementEvent.Bind< CS_UM_AchievementEvent, CCSUsrMsg_AchievementEvent >( UtlMakeDelegate( MsgFunc_AchievementEvent ) );
+		usermessages->HookMessage( "AchievementEvent", MsgFunc_AchievementEvent );
 	}
-	ListenForGameEvent( "read_game_titledata" );
-	ListenForGameEvent( "write_game_titledata" );
-#if defined( _X360 )
-	ListenForGameEvent( "reset_game_titledata" ); 
-#endif
-	ListenForGameEvent( "write_profile_data" );
 #endif // CLIENT_DLL
 
 #ifdef TF_CLIENT_DLL
@@ -250,7 +215,7 @@ void CAchievementMgr::PostInit()
 			const char *pGameDirFilter = pAchievement->m_pGameDirFilter;
 			if ( !pGameDirFilter || ( 0 == Q_strcmp( pGameDir, pGameDirFilter ) ) )
 			{
-				if ( IsX360() || ( ( IsPC() || IsPS3() ) && !pAchievement->IsAssetAward() ) )
+				if ( IsX360() || (IsPC() && !pAchievement->IsAssetAward()) )
 				{
 					// We don't insert achievements with asset awards on the PC.
 					m_mapAchievement[i].Insert( pAchievement->GetAchievementID(), pAchievement );
@@ -269,6 +234,7 @@ void CAchievementMgr::PostInit()
 
 		pAchievementHelper = pAchievementHelper->m_pNext;
 	}
+
 	for ( int i = 0; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 	{
 		// Add each of the achievements to a CUtlVector ordered by achievement ID
@@ -343,57 +309,17 @@ extern const ConVar *sv_cheats;
 #endif
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CAchievementMgr::SetAchievementThink( CBaseAchievement *pAchievement, float flThinkTime )
-{
-	// Is the achievement already in the think list?
-	int iCount = m_vecThinkListeners.Count();
-	for ( int i = 0; i < iCount; i++ )
-	{
-		if ( m_vecThinkListeners[i].pAchievement == pAchievement )
-		{
-			if ( flThinkTime == THINK_CLEAR )
-			{
-				m_vecThinkListeners.Remove(i);
-				return;
-			}
-
-			m_vecThinkListeners[i].m_flThinkTime = gpGlobals->curtime + flThinkTime;
-			return;
-		}
-	}
-
-	if ( flThinkTime == THINK_CLEAR )
-		return;
-
-	// Otherwise, add it to the list
-	int iIdx = m_vecThinkListeners.AddToTail();
-	m_vecThinkListeners[iIdx].pAchievement = pAchievement;
-	m_vecThinkListeners[iIdx].m_flThinkTime = gpGlobals->curtime + flThinkTime;
-}
-
-//-----------------------------------------------------------------------------
 // Purpose: called on level init
 //-----------------------------------------------------------------------------
 void CAchievementMgr::LevelInitPreEntity()
 {
-	m_bCheatsEverOn = false;
-
-	// sb: need to make sure we enable achievement manager on the client in split screen??
-
-#if defined( PORTAL2 )
-	// portal 2 can run in both single player and multiplayer modes
-	// achievement manager is on the client
+#ifdef GAME_DLL
+	// For single-player games, achievement mgr must live on the server.  (Only the server has detailed knowledge of game state.)
+	Assert( !GameRules()->IsMultiplayer() );	
 #else
-#	ifdef GAME_DLL
-		// For single-player games, achievement mgr must live on the server.  (Only the server has detailed knowledge of game state.)
-		Assert( !GameRules()->IsMultiplayer() );
-#	else
-		// For multiplayer games, achievement mgr must live on the client.  (Only the client can read/write player state from Steam/XBox Live.)
-		Assert( GameRules()->IsMultiplayer() );
-#	endif
-#endif
+	// For multiplayer games, achievement mgr must live on the client.  (Only the client can read/write player state from Steam/XBox Live.)
+	Assert( GameRules()->IsMultiplayer() );
+#endif 
 
 	for ( int i = 0; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 	{
@@ -417,10 +343,10 @@ void CAchievementMgr::LevelInitPreEntity()
 	Q_strncpy( m_szMap, gpGlobals->mapname.ToCStr(), ARRAYSIZE( m_szMap ) );
 #endif // CLIENT_DLL
 
-	if ( PLATFORM_EXT[0] )
+	if ( IsX360() )
 	{
 		// need to remove the .360 extension on the end of the map name
-		char *pExt = Q_stristr( m_szMap, PLATFORM_EXT );
+		char *pExt = Q_stristr( m_szMap, ".360" );
 		if ( pExt )
 		{
 			*pExt = '\0';
@@ -467,7 +393,6 @@ void CAchievementMgr::LevelInitPreEntity()
 	}
 }
 
-
 //-----------------------------------------------------------------------------
 // Purpose: called on level shutdown
 //-----------------------------------------------------------------------------
@@ -486,24 +411,16 @@ void CAchievementMgr::LevelShutdownPreEntity()
 	// save global state if we have any changes
 	SaveGlobalStateIfDirty();
 
-	// $FIXME(hpe) guessing this is a hack we care to fix
 // 12/2/2008ywb:  HACK, this needs to know the nUserSlot!!!
 	int nUserSlot = 0;
 	UploadUserData( nUserSlot );
 }
 
-//$FIXME(hpe) we should probably guard for out of index nUserSlot values in all of these getachievement functions
 //-----------------------------------------------------------------------------
 // Purpose: returns achievement for specified ID
 //-----------------------------------------------------------------------------
 CBaseAchievement *CAchievementMgr::GetAchievementByID( int iAchievementID, int nUserSlot )
 {
-	Assert(nUserSlot < MAX_SPLITSCREEN_PLAYERS);
-	if( nUserSlot >= MAX_SPLITSCREEN_PLAYERS )
-	{
-		return NULL;
-	}
-
 	int iAchievement = m_mapAchievement[nUserSlot].Find( iAchievementID );
 	if ( iAchievement != m_mapAchievement[nUserSlot].InvalidIndex() )
 	{
@@ -520,14 +437,6 @@ CBaseAchievement *CAchievementMgr::GetAchievementByID( int iAchievementID, int n
 CBaseAchievement *CAchievementMgr::GetAchievementByName( const char *pchName, int nUserSlot )
 {
 	VPROF("GetAchievementByName");
-
-	Assert(nUserSlot < MAX_SPLITSCREEN_PLAYERS);
-	if( nUserSlot >= MAX_SPLITSCREEN_PLAYERS )
-	{
-		return NULL;
-	}
-
-
 	FOR_EACH_MAP_FAST( m_mapAchievement[nUserSlot], i )
 	{
 		CBaseAchievement *pAchievement = m_mapAchievement[nUserSlot][i];
@@ -536,7 +445,6 @@ CBaseAchievement *CAchievementMgr::GetAchievementByName( const char *pchName, in
 	}
 	return NULL;
 }
-
 
 //-----------------------------------------------------------------------------
 // Purpose: Returns true if the achievement with the specified name has been achieved
@@ -549,7 +457,6 @@ bool CAchievementMgr::HasAchieved( const char *pchName, int nUserSlot )
 	return false;
 }
 
-
 //-----------------------------------------------------------------------------
 // Purpose: downloads user data from Steam or XBox Live
 //-----------------------------------------------------------------------------
@@ -559,7 +466,6 @@ void CAchievementMgr::UserDisconnected( int nUserSlot )
 
 	ClearAchievementData( nUserSlot );
 }
-
 
 //-----------------------------------------------------------------------------
 // Read our achievement data from the title data.
@@ -596,28 +502,23 @@ void CAchievementMgr::ReadAchievementsFromTitleData( int iController, int iSlot 
 	SaveGlobalStateIfDirty();
 }
 
-
-
 //-----------------------------------------------------------------------------
 // Purpose: downloads user data from Steam or XBox Live
 //-----------------------------------------------------------------------------
 void CAchievementMgr::UserConnected( int nUserSlot )
 {
 #ifdef CLIENT_DLL
-	if ( IsPC() || IsPS3() )
+	if ( IsPC() )
 	{
-#ifdef _PS3
-		if ( XBX_GetUserIsGuest( nUserSlot ) )
-			return;
-
-		const int iController = XBX_GetUserId( nUserSlot );
-
-		if ( iController == XBX_INVALID_USER_ID )
-			return;
-#endif
 		// ASSERT( STEAM_PLAYER_SLOT == nUserSlot )
+		if ( steamapicontext->SteamUserStats() )
+		{
+			// request stat download; will get called back at OnUserStatsReceived when complete
+			steamapicontext->SteamUserStats()->RequestCurrentStats();
+		}
 
 		m_bUserSlotActive[STEAM_PLAYER_SLOT] = true;
+
 	}
 	else if ( IsX360() )
 	{
@@ -669,7 +570,6 @@ void CAchievementMgr::UserConnected( int nUserSlot )
 				nTotalX360AchsEnumerated, nTotalAchievements );
 		}
 
-#if !defined ( CSTRIKE15 )
 		// Give live a chance to mark achievements as unlocked, in case the achievement manager
 		// wasn't able to get that data (storage device missing, read failure, etc)
 		XACHIEVEMENT_DETAILS const *pXboxAchievements = ( XACHIEVEMENT_DETAILS const * ) vBuffer.Base();
@@ -698,7 +598,6 @@ void CAchievementMgr::UserConnected( int nUserSlot )
 				pAchievement->SetAchieved( false );
 			}
 		}
-#endif
 
 #endif // X360
 	}
@@ -728,8 +627,8 @@ const char *COM_GetModDirectory()
 //-----------------------------------------------------------------------------
 void CAchievementMgr::UploadUserData( int nUserSlot )
 {
-#if defined( CLIENT_DLL ) && !defined( NO_STEAM )
-	if ( ( IsPC() || IsPS3() ) && ( nUserSlot == STEAM_PLAYER_SLOT ) )
+#ifdef CLIENT_DLL
+	if ( IsPC() && ( nUserSlot == STEAM_PLAYER_SLOT ) )
 	{
 		if ( steamapicontext->SteamUserStats() )
 		{
@@ -787,26 +686,11 @@ void CAchievementMgr::SaveGlobalState( )
 			}
 		}
 
-		if ( IsPC() || IsPS3() )
+		if ( IsPC() )
 		{
 			m_bDirty[iController] = false;
 		}
 	}
-
-}
-
-void CAchievementMgr::SendResetProfileEvent()
-{
-	IGameEvent * resetUserProfileEvent = gameeventmanager->CreateEvent( "reset_user_profile" );
-	if (resetUserProfileEvent)
-		gameeventmanager->FireEventClientSide( resetUserProfileEvent );
-}
-
-void CAchievementMgr::SendWriteProfileEvent()
-{
-	IGameEvent * writeUserProfileEvent = gameeventmanager->CreateEvent( "write_user_profile" );
-	if (writeUserProfileEvent)
-		gameeventmanager->FireEventClientSide( writeUserProfileEvent );
 }
 
 //-----------------------------------------------------------------------------
@@ -820,99 +704,18 @@ void CAchievementMgr::SaveGlobalStateIfDirty( )
 	}
 }
 
-bool CAchievementMgr::IsAchievementAllowedInGame( int iAchievementID )
-{
-	// Offline modes with trivial bots disable ALL achievements
-	if ( CSGameRules() && !CSGameRules()->IsAwardsProgressAllowedForBotDifficulty() )
-		return false;
-
-	bool isGunGameAchievement = false;
-
-	switch( iAchievementID )
-	{
-		// a list of gun game achievements
-		//case CSFastRoundWin:
-		case CSGunGameKillKnifer:
-		case CSWinEveryGGMap:
-		case CSGunGameProgressiveRampage:
-		case CSGunGameFirstKill:
-		case CSFirstBulletKills:
-		case CSGunGameConservationist:
-		case CSWinMatchAR_SHOOTS:
-		case CSWinMatchAR_BAGGAGE:
-		case CSPlantBombsTRLow:
-		case CSDefuseBombsTRLow:
-		case CSKillEnemyTerrTeamBeforeBombPlant:
-		case CSKillEnemyCTTeamBeforeBombPlant:
-		case CSWinMatchDE_LAKE:
-		case CSWinMatchDE_SAFEHOUSE:   
-		case CSWinMatchDE_SUGARCANE:
-		case CSWinMatchDE_STMARC:
-		case CSWinMatchDE_BANK:
-		case CSWinMatchDE_EMBASSY:
-		case CSWinMatchDE_DEPOT:
-		case CSWinMatchDE_SHORTTRAIN:
-		//case CSHipShot:
-		case CSBornReady:
-		case CSSpawnCamper:
-		case CSGunGameKnifeKillKnifer:
-		case CSGunGameSMGKillKnifer:
-		case CSStillAlive:
-		case CSGGWinRoundsLow:
-		case CSGGWinRoundsMed:
-		case CSGGWinRoundsHigh:
-		case CSGGWinRoundsExtreme:
-		case CSGGWinRoundsUltimate:
-		case CSGGRoundsLow:
-		case CSGGRoundsMed:
-		case CSGGRoundsHigh:
-		case CSPlayEveryGGMap:
-		case CSDominationsLow:
-		case CSDominationsHigh:
-		case CSRevengesLow:
-		case CSRevengesHigh:
-		case CSDominationOverkillsLow:
-		case CSDominationOverkillsHigh:
-		case CSDominationOverkillsMatch:
-		case CSExtendedDomination:
-		case CSConcurrentDominations:
-		//case CSAvengeFriend:
-			isGunGameAchievement = true;
-	};
-
-	// Only unlock gungame achievements in gun game modes
-	if( isGunGameAchievement ) 
-	{
-		return CSGameRules()->IsPlayingGunGame();
-	}
-	else
-	{
-		// Other achievements are valid for all game types.
-		return true;
-	}
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: awards specified achievement
 //-----------------------------------------------------------------------------
 void CAchievementMgr::AwardAchievement( int iAchievementID, int nUserSlot )
 {
-	if( !IsAchievementAllowedInGame( iAchievementID ) )
-		return;
-
 #ifdef CLIENT_DLL
-	C_BasePlayer *pPlayerLocal = C_BasePlayer::GetLocalPlayer();
-	C_CSPlayer* pPlayer = ToCSPlayer(pPlayerLocal);
-
-	if( ( pPlayer && pPlayer->IsControllingBot() ) ) // if we're controlling a bot, no achievements for us!
-		return;
-
 	CBaseAchievement *pAchievement = GetAchievementByID( iAchievementID, nUserSlot );
 	Assert( pAchievement );
 	if ( !pAchievement )
 		return;
 
-#if defined ( _X360 ) && !defined ( CSTRIKE15 )
+#ifdef _X360
 	TitleAchievementsDescription_t const *pAchEntryMap = g_pMatchFramework->GetMatchTitle()->DescribeTitleAchievements();
 	TitleAchievementsDescription_t const *pAchEntry = FindTitleAchievementByName( pAchEntryMap, pAchievement->GetName() );
 	if ( !pAchEntry && !pAchievement->IsAssetAward() )
@@ -938,22 +741,6 @@ void CAchievementMgr::AwardAchievement( int iAchievementID, int nUserSlot )
 	}
 	pAchievement->SetAchieved( true );
 
-	pAchievement->OnAchieved();
-
-#if defined ( CSTRIKE15 )
-	IGameEvent * event = gameeventmanager->CreateEvent( "achievement_earned_local" , true );
-	if ( event )
-	{
-		event->SetInt( "achievement", pAchievement->GetAchievementID() );
-		event->SetInt( "splitscreenplayer", nUserSlot );
-		gameeventmanager->FireEventClientSide( event );
-	}
-
-#if defined ( CLIENT_DLL )
-	STEAMWORKS_TESTSECRET();
-#endif
-#endif
-
 	if ( cc_achievement_debug.GetInt() > 0 )
 	{
 		Msg( "Achievement awarded: %s\n", pAchievement->GetName() );
@@ -962,15 +749,13 @@ void CAchievementMgr::AwardAchievement( int iAchievementID, int nUserSlot )
 	// save state at next good opportunity.  (Don't do it immediately, may hitch at bad time.)
 	m_bDirty[nUserSlot] = true;	
 
-	if ( IsPC() || IsPS3() )
-	{
-#ifndef NO_STEAM
+	if ( IsPC() )
+	{		
 		if ( steamapicontext->SteamUserStats() )
 		{
 			VPROF_BUDGET( "AwardAchievement", VPROF_BUDGETGROUP_STEAM );
 			// set this achieved in the Steam client
 			bool bRet = steamapicontext->SteamUserStats()->SetAchievement( pAchievement->GetName() );
-			//		Assert( bRet );
 			if ( bRet )
 			{
 				// upload achievement to steam
@@ -978,12 +763,15 @@ void CAchievementMgr::AwardAchievement( int iAchievementID, int nUserSlot )
 				m_AchievementsAwarded[nUserSlot].AddToTail( iAchievementID );
 			}
 		}
+
+#ifdef TF_CLIENT_DLL
+		// PREITEMHACK: For now, just force our inventory to update whenever our achievements change
+		InventoryManager()->UpdateLoadoutsFromSteam( true );
 #endif
 	}
 	else if ( IsX360() )
 	{
 #ifdef _X360
-#if !defined ( CSTRIKE15 )
 		if ( xboxsystem )
 		{
 			if ( pAchievement->IsAssetAward() )
@@ -1002,7 +790,6 @@ void CAchievementMgr::AwardAchievement( int iAchievementID, int nUserSlot )
 			}
 		}
 #endif
-#endif
 	}
 
 	SaveGlobalStateIfDirty();
@@ -1011,19 +798,6 @@ void CAchievementMgr::AwardAchievement( int iAchievementID, int nUserSlot )
 	m_AchievementsAwardedDuringCurrentGame[nUserSlot].AddToTail( iAchievementID );
 #endif // CLIENT_DLL
 }
-
-#if defined ( _X360 )
-void CAchievementMgr::AwardXBoxAchievement( int iAchievementID, int iXBoxAchievementID, int nUserSlot )
-{
-	if ( xboxsystem->IsArcadeTitleUnlocked() )
-	{
-		PendingAchievementInfo_t pendingAchievementState = { iAchievementID, nUserSlot, NULL };
-		xboxsystem->AwardAchievement( XBX_GetUserId( nUserSlot ), iXBoxAchievementID, &pendingAchievementState.pOverlappedResult );
-		// Save off the results for checking later
-		m_pendingAchievementState.AddToTail( pendingAchievementState );
-	}
-}
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: updates specified achievement
@@ -1052,67 +826,6 @@ void CAchievementMgr::UpdateAchievement( int iAchievementID, int nData, int nUse
 
 	pAchievement->UpdateAchievement( nData );
 }
-
-#if defined( CLIENT_DLL ) && !defined( NO_STEAM )
-
-void CAchievementMgr::UpdateStateFromSteam_Internal( int nUserSlot )
-{
-#if !defined ( _X360 )
-	Assert( steamapicontext->SteamUserStats() );
-	if ( !steamapicontext->SteamUserStats() )
-		return;
-
-	// run through the achievements and set their achieved state according to Steam data
-	FOR_EACH_MAP( m_mapAchievement[nUserSlot], i )
-	{
-		CBaseAchievement *pAchievement = m_mapAchievement[nUserSlot][i];
-		bool bAchieved = false;
-
-		uint32 unlockTime;
-
-		// Get the achievement status, and the time it was unlocked if unlocked.
-		// If the return value is true, but the unlock time is zero, that means it was unlocked before Steam 
-		// began tracking achievement unlock times (December 2009). Time is seconds since January 1, 1970.
-		bool bRet = steamapicontext->SteamUserStats()->GetAchievementAndUnlockTime( pAchievement->GetName(), &bAchieved, &unlockTime );
-
-		if ( bRet )
-		{
-			// set local achievement state
-			pAchievement->SetAchieved( bAchieved );
-			pAchievement->SetUnlockTime(unlockTime);
-		}
-		else
-		{
-			DevMsg( "ISteamUserStats::GetAchievement failed for %s\n", pAchievement->GetName() );
-		}
-
-		if ( pAchievement->StoreProgressInSteam() )
-		{
-			int iValue;
-			char pszProgressName[1024];
-			Q_snprintf( pszProgressName, 1024, "%s_STAT", pAchievement->GetName() );
-			bRet = steamapicontext->SteamUserStats()->GetStat( pszProgressName, &iValue );
-			if ( bRet )
-			{
-				pAchievement->SetCount( iValue );
-				pAchievement->EvaluateNewAchievement();
-			}
-			else
-			{
-				DevMsg( "ISteamUserStats::GetStat failed to get progress value from Steam for achievement %s\n", pszProgressName );
-			}
-		}
-	}
-
-	IGameEvent * event = gameeventmanager->CreateEvent( "achievement_info_loaded" );
-	if ( event )
-	{
-		gameeventmanager->FireEventClientSide( event );
-	}
-
-#endif
-}
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: clears state for all achievements
@@ -1162,11 +875,15 @@ bool CAchievementMgr::CheckAchievementsEnabled( )
 	}
 
 	//No achievements in demo version.
+	if ( IsPressDemoMode() )
+	{
+		return false;
+	}
 #ifdef _DEMO
 	return false;
 #endif
 
-#if defined( _X360 ) && defined( CLIENT_DLL )
+#if defined( _X360 )
 	if ( m_bCheckSigninState )
 	{
 		uint state = XUserGetSigninState( XBX_GetActiveUserId() );
@@ -1186,8 +903,8 @@ bool CAchievementMgr::CheckAchievementsEnabled( )
 	}
 
 #ifdef CLIENT_DLL
-	// achievements disabled if playing demo (Playback demo) or watching HLTV
-	if ( engine->IsHLTV() )
+	// achievements disabled if playing demo (Playback demo)
+	if ( engine->IsPlayingDemo() )
 	{
 		Msg( "Achievements disabled: demo playing.\n" );
 		return false;
@@ -1196,17 +913,12 @@ bool CAchievementMgr::CheckAchievementsEnabled( )
 
 	if ( IsPC() )
 	{
-#if ALLOW_ACHIEVEMENTS_WITH_CHEATS
-		if ( developer.GetInt() != 0 )
-			return true;
-#endif // ALLOW_ACHIEVEMENTS_WITH_CHEATS
-
 		// Don't award achievements if cheats are turned on.  
 		if ( WereCheatsEverOn() )
 		{
 			// Cheats get turned on automatically if you run with -dev which many people do internally, so allow cheats if developer is turned on and we're not running
 			// on Steam public
-#if defined( CLIENT_DLL ) && !defined( NO_STEAM )
+#ifdef CLIENT_DLL
 			if ( ( developer.GetInt() == 0 ) || !steamapicontext->SteamUtils() || ( k_EUniversePublic == steamapicontext->SteamUtils()->GetConnectedUniverse() ) )
 #else
 			if ( developer.GetInt() == 0 )
@@ -1220,34 +932,6 @@ bool CAchievementMgr::CheckAchievementsEnabled( )
 
 	return true;
 }
-
-//-----------------------------------------------------------------------------
-// Purpose: Determine friendness on xbox
-//-----------------------------------------------------------------------------
-#if defined ( _X360 )
-bool IsXboxFriends( int userID, int entityIndex )
-{
-	// $TODO(hpe) connect the matchmaking bits
-	return false;
-	//if ( !matchmaking )
-	//	return false;
-
-	//XUID XUid[1];
-	//XUid[0] = matchmaking->PlayerIdToXuid( entityIndex );
-	//BOOL bFriend = false;
-
-	//// If we don't have a XUID, we don't even need to bother asking...
-	//if ( XUid[0] == 0 )
-	//{
-	//	return false;
-	//}
-
-	//XUserAreUsersFriends( userID, XUid, 1, &bFriend, NULL );
-
-	//return bFriend;
-}
-#endif
-
 
 #ifdef CLIENT_DLL
 
@@ -1274,18 +958,13 @@ bool CalcPlayersOnFriendsList( int iMinFriends )
 	int iLocalPlayerIndex =  GetLocalPlayerIndex();
 	uint64 XPlayerUid = 0;
 
-	if ( IsPC() || IsPS3() )
+	if ( IsPC() )
 	{
-#ifndef NO_STEAM
 		if ( !steamapicontext->SteamFriends() || !steamapicontext->SteamUtils() || !g_pGameRules->IsMultiplayer() )
-#endif
 			return false;
 	}
 	else if ( IsX360() )
 	{
-		if ( !g_pMatchFramework )
-			return false;
-
 		XPlayerUid = XBX_GetActiveUserId();
 	}
 	else
@@ -1312,12 +991,10 @@ bool CalcPlayersOnFriendsList( int iMinFriends )
 			XUserAreUsersFriends( XPlayerUid, &pi.xuid, 1, &bFriend, NULL );
 			if ( !bFriend )
 				continue;
-#elif !defined( NO_STEAM )
+#else
 			// check and see if they're on the local player's friends list
 			if ( !steamapicontext->SteamFriends()->HasFriend( pi.xuid, /*k_EFriendFlagImmediate*/ 0x04 ) )
 				continue;
-#else
-			continue;
 #endif
 
 			iTotalFriends++;
@@ -1336,9 +1013,8 @@ bool CalcHasNumClanPlayers( int iClanTeammates )
 {
 	Assert( g_pGameRules->IsMultiplayer() );
 
-	if ( IsPC() || IsPS3() )
+	if ( IsPC() )
 	{
-#ifndef NO_STEAM
 		// Do a cheap rejection: check teammate count first to see if we even need to bother checking w/Steam
 		// Subtract 1 for the local player.
 		if ( CalcPlayerCount()-1 < iClanTeammates )
@@ -1374,11 +1050,10 @@ bool CalcHasNumClanPlayers( int iClanTeammates )
 				}
 			}
 		}
-#endif
 
 		return false;
 	}
-	else if ( IsGameConsole() )
+	else if ( IsX360() )
 	{
 		// TODO: implement for 360
 		return false;
@@ -1432,32 +1107,12 @@ int	CalcPlayerCount()
 
 #endif // CLIENT_DLL
 
-
-////-----------------------------------------------------------------------------
-// Purpose: Resets all achievements. Behaves like ResetAchievements but does not automatically save profile
-//-----------------------------------------------------------------------------
-void CAchievementMgr::ClearAchievements( int nUserSlot )
-{
-	if ( nUserSlot < 0 || nUserSlot >= MAX_SPLITSCREEN_PLAYERS )
-	{
-		AssertMsg( false, "CAchievementMgr::ClearAchievements invalid nUserSlot\n" );
-		return;
-	}
-
-	FOR_EACH_MAP( m_mapAchievement[nUserSlot], i )
-	{
-		CBaseAchievement *pAchievement = m_mapAchievement[nUserSlot][i];
-		ResetAchievement_Internal( pAchievement );
-	}
-}
-
-
 //-----------------------------------------------------------------------------
 // Purpose: Resets all achievements.  For debugging purposes only
 //-----------------------------------------------------------------------------
 void CAchievementMgr::ResetAchievements()
 {
-#if defined( CLIENT_DLL ) && !defined( NO_STEAM )
+#ifdef CLIENT_DLL
 	if ( !IsPC() )
 	{
 		DevMsg( "Only available on PC\n" );
@@ -1475,6 +1130,7 @@ void CAchievementMgr::ResetAchievements()
 		CBaseAchievement *pAchievement = m_mapAchievement[STEAM_PLAYER_SLOT][i];
 		ResetAchievement_Internal( pAchievement );
 	}
+	steamapicontext->SteamUserStats()->ResetAllStats( true );
 	if ( steamapicontext->SteamUserStats() )
 	{
 		steamapicontext->SteamUserStats()->StoreStats();
@@ -1485,7 +1141,7 @@ void CAchievementMgr::ResetAchievements()
 
 void CAchievementMgr::ResetAchievement( int iAchievementID )
 {
-#if defined( CLIENT_DLL ) && !defined( NO_STEAM )
+#ifdef CLIENT_DLL
 	if ( !IsPC() )
 	{
 		DevMsg( "Only available on PC\n" );
@@ -1517,14 +1173,13 @@ void CAchievementMgr::ResetAchievement( int iAchievementID )
 //-----------------------------------------------------------------------------
 void CAchievementMgr::PrintAchievementStatus()
 {
-#if defined( CLIENT_DLL )
 	if ( IsPC() && !LoggedIntoSteam() )
 	{
 		Msg( "Steam not running, achievements disabled. Cannot view or unlock achievements.\n" );
 		return;
 	}
 
-	Msg( "%42s %-30s %s\n", "Name:", "Status:", "Point value:" );
+	Msg( "%42s %-20s %s\n", "Name:", "Status:", "Point value:" );
 	int iTotalAchievements = 0, iTotalPoints = 0;
 	FOR_EACH_MAP( m_mapAchievement[STEAM_PLAYER_SLOT], i )
 	{
@@ -1535,24 +1190,11 @@ void CAchievementMgr::PrintAchievementStatus()
 		CFailableAchievement *pFailableAchievement = dynamic_cast<CFailableAchievement *>( pAchievement );
 		if ( pAchievement->IsAchieved() )
 		{
-			CCSBaseAchievement* pCSAchievement = dynamic_cast<CCSBaseAchievement*>(pAchievement);
-
-			// Assign the award date text
-			char dateBuffer[32] = "";
-			int year, month, day, hour, minute, second;
-			if ( pCSAchievement && pCSAchievement->GetAwardTime(year, month, day, hour, minute, second) )
-			{
-				Q_snprintf( dateBuffer, sizeof(dateBuffer), "ACHIEVED %4d-%02d-%02d %2d:%02d:%02d", year, month, day, hour, minute, second );
-				Msg( "%-30s", dateBuffer );
-			}
-			else
-			{
-				Msg( "%-30s", "ACHIEVED" );
-			}
+			Msg( "%-20s", "ACHIEVED" );
 		}
 		else if ( pFailableAchievement && pFailableAchievement->IsFailed() )
 		{
-			Msg( "%-30s", "FAILED" );
+			Msg( "%-20s", "FAILED" );
 		}
 		else 
 		{
@@ -1567,9 +1209,9 @@ void CAchievementMgr::PrintAchievementStatus()
 
 				Q_strcat( szComponents, "(", componentsLen );
 
-				for ( int iter=numComponents-1; iter>=0; iter-- )
+				for ( int i=numComponents-1; i>=0; i-- )
 				{
-					Q_strcat( szComponents, ( bits & ((uint64)1<<iter) ) ? "1" : "0", componentsLen );
+					Q_strcat( szComponents, ( bits & (uint64)(1<<i) ) ? "1" : "0", componentsLen );
 				}				
 
 				Q_strcat( szComponents, ")", componentsLen );
@@ -1580,7 +1222,7 @@ void CAchievementMgr::PrintAchievementStatus()
 				pAchievement->IsActive() ? "" : " (inactive)",
 				szComponents );
 
-			Msg( "%-30s", szBuf );
+			Msg( "%-20s", szBuf );
 		}
 		Msg( " %d   ", pAchievement->GetPointValue() );
 		pAchievement->PrintAdditionalStatus();
@@ -1589,7 +1231,6 @@ void CAchievementMgr::PrintAchievementStatus()
 		iTotalPoints += pAchievement->GetPointValue();
 	}
 	Msg( "Total achievements: %d  Total possible points: %d\n", iTotalAchievements, iTotalPoints );
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -1599,8 +1240,6 @@ void CAchievementMgr::FireGameEvent( IGameEvent *event )
 {
 #ifdef CLIENT_DLL
 	int nSplitScreenPlayer = event->GetInt( "splitscreenplayer" );
-	Assert(nSplitScreenPlayer < MAX_SPLITSCREEN_PLAYERS);
-
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD( nSplitScreenPlayer );
 #endif
 
@@ -1673,61 +1312,22 @@ void CAchievementMgr::FireGameEvent( IGameEvent *event )
 			m_iMiniroundsCompleted[nSplitScreenPlayer]++;
 		}
 	}
+#ifndef TERROR
 	else if ( 0 == Q_strcmp( name, "player_stats_updated" ) )
 	{
 		FOR_EACH_MAP( m_mapAchievement[nSplitScreenPlayer], i )
 		{
 			CBaseAchievement *pAchievement = m_mapAchievement[nSplitScreenPlayer][i];
-			pAchievement->OnPlayerStatsUpdate( nSplitScreenPlayer );
+			pAchievement->OnPlayerStatsUpdate();
 		}
-	}
-	else if ( 0 == Q_strcmp( name, "read_game_titledata" ) )
-	{
-		SyncAchievementsToTitleData( event->GetInt( "controllerId" ), ACHIEVEMENT_READ_ACHIEVEMENT );
-#if defined ( _X360 )
-		IGameEvent * repostEvent = gameeventmanager->CreateEvent( "repost_xbox_achievements" );
-		if ( repostEvent )
-		{
-			int userSlot = XBX_GetSlotByUserId( event->GetInt( "controllerId" ) );
-			if ( userSlot != -1 )
-			{
-				repostEvent->SetInt( "splitscreenplayer", userSlot );
-				gameeventmanager->FireEventClientSide( repostEvent );
-			}
-		}
-#endif
-	}
-	else if ( 0 == Q_strcmp( name, "write_game_titledata" ) )
-	{
-		SyncAchievementsToTitleData( event->GetInt( "controllerId" ), ACHIEVEMENT_WRITE_ACHIEVEMENT );
-	}
-#if defined( _X360 )
-	else if ( 0 == Q_strcmp( name, "reset_game_titledata" ) )
-	{
-		ClearAchievements( XBX_GetSlotByUserId( event->GetInt( "controllerId" ) ) );
 	}
 #endif
-	else if ( 0 == Q_strcmp( name, "write_profile_data" ) )
-	{
-		for ( int i=0; i<XUSER_MAX_COUNT; ++i )
-		{
-			char cmdLine[80];
-			Q_snprintf( cmdLine, 80, "host_writeconfig_ss %d", i );
-			engine->ClientCmd_Unrestricted( cmdLine );
-		}
-	}
 	else if ( 0 == Q_strcmp( name, "achievement_write_failed" ) )
 	{
-#ifdef _GAMECONSOLE
+#ifdef _X360
 		// We didn't succeed and we're not waiting, so we failed
 		g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( new KeyValues(
 			"OnProfileUnavailable", "iController", XBX_GetUserId( nSplitScreenPlayer ) ) );
-#endif
-	}
-	else if ( 0 == Q_strcmp( name, "user_data_downloaded" ) )
-	{
-#ifndef NO_STEAM
-		UpdateStateFromSteam_Internal( nSplitScreenPlayer );
 #endif
 	}
 
@@ -1763,7 +1363,7 @@ void CAchievementMgr::OnKillEvent( CBaseEntity *pVictim, CBaseEntity *pAttacker,
 				bAttackerIsPlayer = true;
 			}
 
-			CBaseCombatCharacter *pBCC = ToBaseCombatCharacter( pVictim );
+			CBaseCombatCharacter *pBCC = dynamic_cast<CBaseCombatCharacter *>( pVictim );
 			if ( pBCC && ( D_HT == pBCC->IRelationType( pLocalPlayer ) ) )
 			{
 				bVictimIsPlayerEnemy = true;
@@ -1936,19 +1536,14 @@ void CAchievementMgr::OnEvent( KeyValues *pEvent )
 	{
 		// This event is sent when the title data blocks have been loaded.
 		int iController = pEvent->GetInt( "iController" );
-#ifdef _GAMECONSOLE
+#ifdef _X360
 		int nSlot = XBX_GetSlotByUserId( iController );
 #else
 		int nSlot = STEAM_PLAYER_SLOT;
 #endif
 		ReadAchievementsFromTitleData( iController, nSlot );
 	}
-	else if ( FStrEq( szEvent, "sv_cheats_changed" ) )
-	{	// we got a local event that sv_cheats value changed!
-		if ( pEvent->GetInt( "value" ) )
-			m_bCheatsEverOn = true;
-	}
-#ifdef _GAMECONSOLE
+#ifdef _X360
 	else if ( FStrEq( szEvent, "OnProfilesChanged" ) )
 	{
 		// This is essentially a RESET
@@ -1983,36 +1578,26 @@ void CAchievementMgr::Steam_OnUserStatsStored( UserStatsStored_t *pUserStatsStor
 	} 
 	else
 	{
-#if defined( CLIENT_DLL )
-		UpdateStateFromSteam_Internal(STEAM_PLAYER_SLOT);
-
-		// send a message to the server about our achievements
-		if ( g_pGameRules && g_pGameRules->IsMultiplayer() )
+		if ( m_AchievementsAwarded[STEAM_PLAYER_SLOT].Count() > 0 )
 		{
-			C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer( FirstValidSplitScreenSlot() );
-			if ( pLocalPlayer )
+#ifndef GAME_DLL
+			// send a message to the server about our achievement
+			if ( g_pGameRules && g_pGameRules->IsMultiplayer() )
 			{
-				while ( m_AchievementsAwarded[STEAM_PLAYER_SLOT].Count() > 0 )
+				C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer( FirstValidSplitScreenSlot() );
+				if ( pLocalPlayer )
 				{
-					int nAchievementID = m_AchievementsAwarded[STEAM_PLAYER_SLOT].Head();
-					CBaseAchievement* pAchievement = GetAchievementByID( nAchievementID, STEAM_PLAYER_SLOT );
+					char cmd[256];
+					int iPlayerID = pLocalPlayer->GetUserID();
+					unsigned short mask = UTIL_GetAchievementEventMask();
 
-					// verify that it is still achieved (it could have been rejected by Steam)
-					if ( pAchievement->IsAchieved() )
-					{
-						IGameEvent * event = gameeventmanager->CreateEvent( "achievement_earned" );
-						if ( event )
-						{
-							event->SetInt( "player", pLocalPlayer->entindex() );
-							event->SetInt( "achievement", nAchievementID );
-							gameeventmanager->FireEventClientSide( event );
-						}
-					}
-					m_AchievementsAwarded[STEAM_PLAYER_SLOT].RemoveMultipleFromHead(1);
+					Q_snprintf( cmd, sizeof( cmd ), "achievement_earned %d %d", m_AchievementsAwarded[STEAM_PLAYER_SLOT][0] ^ mask, ( iPlayerID ^ m_AchievementsAwarded[STEAM_PLAYER_SLOT][0] ) ^ mask );
+					engine->ClientCmd_Unrestricted( cmd );
 				}
 			}
-		}
 #endif			
+			m_AchievementsAwarded[STEAM_PLAYER_SLOT].Remove( 0 );
+		}
 
 		// for each achievement that has not been achieved
 		FOR_EACH_MAP( m_mapAchievement[STEAM_PLAYER_SLOT], iAchievement )
@@ -2028,120 +1613,16 @@ void CAchievementMgr::Steam_OnUserStatsStored( UserStatsStored_t *pUserStatsStor
 }
 #endif // !defined(NO_STEAM)
 
-bool CAchievementMgr::SyncAchievementsToTitleData( int iController, SyncAchievementValueDirection_t eOp )
-{
-#if defined (_X360)
-
-	// get the local player
-	IPlayerLocal *pPlayerLocal = g_pMatchFramework->GetMatchSystem()->GetPlayerManager()->GetLocalPlayer( iController );
-	if ( !pPlayerLocal )
-		return false;
-
-	TitleDataFieldsDescription_t const *pFields = g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage();
-
-	
-	// check version number
-	TitleDataFieldsDescription_t const *versionField = TitleDataFieldsDescriptionFindByString( pFields, "TITLEDATA.BLOCK2.VERSION" );
-	if ( !versionField || versionField->m_eDataType != TitleDataFieldsDescription_t::DT_uint16 )
-	{
-		Warning( "TITLEDATA.BLOCK2.VERSION is expected to be defined as DT_uint16\n" );
-		return false;
-	}
-
-	ConVarRef cl_titledataversionblock2( "cl_titledataversionblock2" );
-	if ( eOp == ACHIEVEMENT_READ_ACHIEVEMENT )
-	{
-		int versionNumber = TitleDataFieldsDescriptionGetValue<uint16>( versionField, pPlayerLocal );
-		if ( versionNumber != cl_titledataversionblock2.GetInt() )
-		{
-			Warning( "SyncAchievementsToTitleData incorrect verion #; got %d, expected %d\n", versionNumber, cl_titledataversionblock2.GetInt() );
-			return false;
-		}
-	}
-	else
-	{
-		TitleDataFieldsDescriptionSetValue<uint16>( versionField, pPlayerLocal,cl_titledataversionblock2.GetInt() );
-	}
-
-	bool bIsAchieved;
-	uint8 iochar;
-	char achName[ 256 ];
-	uint32 ioint;
-
-	int userSlot = XBX_GetSlotByUserId( iController );
-
-	Assert(userSlot < MAX_SPLITSCREEN_PLAYERS);
-
-	FOR_EACH_MAP( m_mapAchievement[userSlot], i )
-	{
-		CBaseAchievement *pAchievement = m_mapAchievement[userSlot][i];
-		Q_snprintf( achName, 255, "MEDALS.AWARDED%.3d", i );
-		TitleDataFieldsDescription_t const *pFieldAwarded = TitleDataFieldsDescriptionFindByString( pFields, achName );
-		Q_snprintf( achName, 255, "MEDALS.MEDALINFO%.3d", i );
-		TitleDataFieldsDescription_t const *pFieldMedalInfo = TitleDataFieldsDescriptionFindByString( pFields, achName );
-
-		if ( !pFieldAwarded || !pFieldMedalInfo )
-		{
-			continue;
-		}
-
-		if ( eOp == ACHIEVEMENT_WRITE_ACHIEVEMENT )
-		{
-			bIsAchieved = pAchievement->IsAchieved();
-
-			iochar = 0;
-			ioint = pAchievement->GetCount();
-
-			if ( bIsAchieved )
-			{
-				iochar = 2;
-				ioint = pAchievement->GetUnlockTime();
-			}
-
-			TitleDataFieldsDescriptionSetValue<uint8>( pFieldAwarded, pPlayerLocal, iochar );
-			TitleDataFieldsDescriptionSetValue<uint32>( pFieldMedalInfo, pPlayerLocal, ioint );
-		}
-		else
-		{
-			bIsAchieved = static_cast< bool >( TitleDataFieldsDescriptionGetValue<uint8>( pFieldAwarded, pPlayerLocal ) != 0 );
-			ioint = TitleDataFieldsDescriptionGetValue<uint32>( pFieldMedalInfo, pPlayerLocal );
-			if ( bIsAchieved )
-			{
-				pAchievement->SetUnlockTime( ioint );
-				pAchievement->SetAchieved( true );
-			}
-			else
-			{
-				pAchievement->SetAchieved( false );
-				pAchievement->SetCount( ioint );
-			}
-		}
-	}
-
-	if ( eOp == ACHIEVEMENT_READ_ACHIEVEMENT )
-	{
-		IGameEvent * event = gameeventmanager->CreateEvent( "achievement_info_loaded" );
-		if ( event )
-		{
-			gameeventmanager->FireEventClientSide( event );
-		}
-	}
-
-#endif
-	return true;
-}
 
 void CAchievementMgr::ResetAchievement_Internal( CBaseAchievement *pAchievement )
 {
-#if defined( CLIENT_DLL )
+#ifdef CLIENT_DLL
 	Assert( pAchievement );
 
-#if !defined ( NO_STEAM )
 	if ( steamapicontext->SteamUserStats() )
 	{
 		steamapicontext->SteamUserStats()->ClearAchievement( pAchievement->GetName() );		
 	}
-#endif
 
 	pAchievement->SetAchieved( false );
 	pAchievement->SetCount( 0 );	
@@ -2160,46 +1641,19 @@ void CAchievementMgr::ResetAchievement_Internal( CBaseAchievement *pAchievement 
 
 #ifdef CLIENT_DLL
 
-bool MsgFunc_AchievementEvent( const CCSUsrMsg_AchievementEvent &msg )
+void MsgFunc_AchievementEvent( bf_read &msg )
 {
-	int iAchievementID = (int) msg.achievement();
-	CAchievementMgr *pAchievementMgr = CAchievementMgr::GetInstance();
+	int iAchievementID = (int) msg.ReadShort();
+	CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
 	if ( !pAchievementMgr )
-		return true;
-
-	int iCount = (int) msg.count();
-	int userID = (int) msg.user_id();
-
-	// Fix unused variable warning
-	NOTE_UNUSED(iCount);
-
-	int userSlot = STEAM_PLAYER_SLOT;
-
-#if defined ( _X360 )
-	for ( int i = 0; i < MAX_SPLITSCREEN_PLAYERS; ++i )
-	{
-		C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer(i);
-		if ( pLocalPlayer && !pLocalPlayer->IsNPC() )
-		{
-			if ( pLocalPlayer->GetUserID() == userID )
-			{
-				userSlot = i;
-			}
-		}
-	}
-#else
-	NOTE_UNUSED(userID);
-#endif // _X360
-
-	pAchievementMgr->OnAchievementEvent( iAchievementID, userSlot );
-
-	return true;
+		return;
+	pAchievementMgr->OnAchievementEvent( iAchievementID, STEAM_PLAYER_SLOT );
 }
 
-#if ALLOW_ACHIEVEMENTS_WITH_CHEATS
+
 CON_COMMAND_F( achievement_reset_all, "Clears all achievements", FCVAR_DEVELOPMENTONLY )
 {
-	CAchievementMgr *pAchievementMgr = CAchievementMgr::GetInstance();
+	CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
 	if ( !pAchievementMgr )
 		return;
 	pAchievementMgr->ResetAchievements();
@@ -2215,7 +1669,7 @@ int StringSortFunc( const void *p1, const void *p2 )
 
 static int AchievementNameCompletion( const char *partial, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] )
 {
-	CAchievementMgr *pAchievementMgr = CAchievementMgr::GetInstance();
+	CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
 	if ( !pAchievementMgr )
 		return 0;
 
@@ -2260,7 +1714,7 @@ static int AchievementNameCompletion( const char *partial, char commands[ COMMAN
 
 CON_COMMAND_F_COMPLETION( achievement_reset, "<internal name> Clears specified achievement", FCVAR_DEVELOPMENTONLY, AchievementNameCompletion )
 {
-	CAchievementMgr *pAchievementMgr = CAchievementMgr::GetInstance();
+	CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
 	if ( !pAchievementMgr )
 		return;
 
@@ -2281,7 +1735,7 @@ CON_COMMAND_F_COMPLETION( achievement_reset, "<internal name> Clears specified a
 
 CON_COMMAND_F( achievement_status, "Shows status of all achievement", FCVAR_DEVELOPMENTONLY )
 {
-	CAchievementMgr *pAchievementMgr = CAchievementMgr::GetInstance();
+	CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
 	if ( !pAchievementMgr )
 		return;
 	pAchievementMgr->PrintAchievementStatus();
@@ -2289,7 +1743,7 @@ CON_COMMAND_F( achievement_status, "Shows status of all achievement", FCVAR_DEVE
 
 CON_COMMAND_F_COMPLETION( achievement_unlock, "<internal name> Unlocks achievement", FCVAR_DEVELOPMENTONLY, AchievementNameCompletion )
 {
-	CAchievementMgr *pAchievementMgr = CAchievementMgr::GetInstance();
+	CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
 	if ( !pAchievementMgr )
 		return;
 
@@ -2309,7 +1763,7 @@ CON_COMMAND_F_COMPLETION( achievement_unlock, "<internal name> Unlocks achieveme
 
 CON_COMMAND_F( achievement_unlock_all, "Unlocks all achievements", FCVAR_DEVELOPMENTONLY )
 {
-	CAchievementMgr *pAchievementMgr = CAchievementMgr::GetInstance();
+	CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
 	if ( !pAchievementMgr )
 		return;
 
@@ -2326,7 +1780,7 @@ CON_COMMAND_F( achievement_unlock_all, "Unlocks all achievements", FCVAR_DEVELOP
 
 CON_COMMAND_F_COMPLETION( achievement_evaluate, "<internal name> Causes failable achievement to be evaluated", FCVAR_DEVELOPMENTONLY, AchievementNameCompletion )
 {
-	CAchievementMgr *pAchievementMgr = CAchievementMgr::GetInstance();
+	CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
 	if ( !pAchievementMgr )
 		return;
 
@@ -2352,7 +1806,7 @@ CON_COMMAND_F_COMPLETION( achievement_evaluate, "<internal name> Causes failable
 
 CON_COMMAND_F( achievement_test_friend_count, "Counts the # of teammates on local player's friends list", FCVAR_DEVELOPMENTONLY )
 {
-	CAchievementMgr *pAchievementMgr = CAchievementMgr::GetInstance();
+	CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
 	if ( !pAchievementMgr )
 		return;
 	if ( 2 != args.ArgC() )
@@ -2367,7 +1821,7 @@ CON_COMMAND_F( achievement_test_friend_count, "Counts the # of teammates on loca
 
 CON_COMMAND_F( achievement_test_clan_count, "Determines if specified # of teammates belong to same clan w/local player", FCVAR_DEVELOPMENTONLY )
 {
-	CAchievementMgr *pAchievementMgr = CAchievementMgr::GetInstance();
+	CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
 	if ( !pAchievementMgr )
 		return;
 
@@ -2383,12 +1837,11 @@ CON_COMMAND_F( achievement_test_clan_count, "Determines if specified # of teamma
 
 CON_COMMAND_F( achievement_mark_dirty, "Mark achievement data as dirty", FCVAR_DEVELOPMENTONLY )
 {
-	CAchievementMgr *pAchievementMgr = CAchievementMgr::GetInstance();
+	CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
 	if ( !pAchievementMgr )
 		return;
 	pAchievementMgr->SetDirty( true, STEAM_PLAYER_SLOT );
 }
-#endif // _DEBUG
 
 #endif // CLIENT_DLL
 
@@ -2431,8 +1884,6 @@ void CAchievementMgr::ResetAchievedDuringCurrentGame( int nPlayerSlot )
 //-----------------------------------------------------------------------------
 void CAchievementMgr::ClearAchievementData( int nUserSlot )
 {
-	Assert(nUserSlot < MAX_SPLITSCREEN_PLAYERS);
-
 	FOR_EACH_MAP_FAST( m_mapAchievement[nUserSlot], i )
 	{
 		m_mapAchievement[nUserSlot][i]->ClearAchievementData();
@@ -2440,7 +1891,7 @@ void CAchievementMgr::ClearAchievementData( int nUserSlot )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Do per-frame handling
+// Purpose: Do per-frame handling and watch for achievements to succeed or fail based on our API calls
 //-----------------------------------------------------------------------------
 void CAchievementMgr::Update( float frametime )
 {
@@ -2461,23 +1912,6 @@ void CAchievementMgr::Update( float frametime )
 		}
 	}
 #endif
-
-	// [sbodenbender] brought over from orange box
-	// Call think functions. Work backwards, because we may remove achievements from the list.
-	int iCount = m_vecThinkListeners.Count();
-	for ( int i = iCount-1; i >= 0; i-- )
-	{
-		if ( m_vecThinkListeners[i].m_flThinkTime < gpGlobals->curtime )
-		{
-			m_vecThinkListeners[i].pAchievement->Think();
-
-			// The think function may have pushed out the think time. If not, remove ourselves from the list.
-			if ( m_vecThinkListeners[i].pAchievement->IsAchieved() || m_vecThinkListeners[i].m_flThinkTime < gpGlobals->curtime )
-			{
-				m_vecThinkListeners.Remove(i);
-			}
-		}
-	}
 
 #ifdef _X360
 	bool bWarningShown = false;
@@ -2522,11 +1956,11 @@ void CAchievementMgr::Update( float frametime )
 #endif // _X360
 }
 
-
 bool CAchievementMgr::IsCurrentMap( const char *pszMapName )
 {
 	if ( !pszMapName )
 		return false;
 
-	return StringHasPrefixCaseSensitive( GetMapName(), pszMapName );
+	int len = V_strlen(pszMapName);
+	return ( 0 == V_strncmp( GetMapName(), pszMapName, len ) );
 }

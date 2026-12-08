@@ -56,6 +56,7 @@ const char *TaskFailureToString( AI_TaskFailureCode_t code )
 	return pszResult;
 }
 
+#if !defined( TERROR )
 //-----------------------------------------------------------------------------
 // Purpose: Given and task name, return the task ID
 //-----------------------------------------------------------------------------
@@ -226,4 +227,5 @@ void CAI_BaseNPC::InitDefaultTaskSR(void)
 	ADD_DEF_TASK( TASK_PRE_SCRIPT );
 }
 
+#endif // !TERROR
 

@@ -7,26 +7,29 @@
 #include "cbase.h"
 #include <ctype.h>
 #include <keyvalues.h>
-#include "engine/IEngineSound.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "engine/ienginesound.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "igamesystem.h"
 #include "soundchars.h"
 #include "filesystem.h"
 #include "tier0/vprof.h"
 #include "checksum_crc.h"
 #include "tier0/icommandline.h"
+
 #ifndef CLIENT_DLL
 #include "envmicrophone.h"
 #include "sceneentity.h"
+#include "nextbot/nextbotmanager.h"
 #include "closedcaptions.h"
-#include "usermessages.h"
+
+#if defined ( PORTAL2 )
+#include "portal2/photo.h"
+#endif // PORTAL2 
+
 #else
-#include <vgui_controls/Controls.h>
-#include <vgui/IVGui.h>
+#include <vgui_controls/controls.h>
+#include <vgui/ivgui.h>
 #include "hud_closecaption.h"
-#ifdef GAMEUI_UISYSTEM2_ENABLED
-#include "gameui.h"
-#endif
 #define CRecipientFilter C_RecipientFilter
 #endif
 
@@ -34,29 +37,6 @@
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
-
-BEGIN_DEFINE_LOGGING_CHANNEL( LOG_SND_EMITTERSYSTEM, "SndEmitterSystem", LCF_CONSOLE_ONLY, LS_MESSAGE );
-ADD_LOGGING_CHANNEL_TAG( "SndEmitterSystem" );
-
-END_DEFINE_LOGGING_CHANNEL();
-
-
-ConVar sv_soundemitter_version( "sv_soundemitter_version", "2", FCVAR_REPLICATED | FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "specfies what version of soundemitter system to use\n" );
-
-#ifdef PORTAL2
-// THIS FUNCTION IS SUFFICIENT FOR PORTAL2 SPECIFIC CIRCUMSTANCES
-// AND MAY OR MAY NOT FUNCTION AS EXPECTED WHEN USED WITH MULTIPLE
-// SPLITSCREEN CLIENTS NETWORKED TOGETHER, ETC.
-ConVar snd_prevent_ss_duplicates( "snd_prevent_ss_duplicates", "1", FCVAR_REPLICATED | FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "switch to en/disable the prevention of splitscreen audio file duplicates\n" );
-#else
-ConVar snd_prevent_ss_duplicates( "snd_prevent_ss_duplicates", "0", FCVAR_REPLICATED | FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "switch to en/disable the prevention of splitscreen audio file duplicates\n" );
-#endif
-
-#if defined( CLIENT_DLL )
-ConVar snd_sos_show_client_xmit( "snd_sos_show_client_xmit", "0", FCVAR_CHEAT );
-#else
-ConVar snd_sos_show_server_xmit( "snd_sos_show_server_xmit", "0", FCVAR_CHEAT );
-#endif
 
 ConVar sv_soundemitter_trace( "sv_soundemitter_trace", "-1", FCVAR_REPLICATED, "Show all EmitSound calls including their symbolic name and the actual wave file they resolved to. (-1 = for nobody, 0 = for everybody, n = for one entity)\n" );
 ConVar cc_showmissing( "cc_showmissing", "0", FCVAR_REPLICATED, "Show missing closecaption entries." );
@@ -158,7 +138,7 @@ void ClearModelSoundsCache();
 
 void WaveTrace( char const *wavname, char const *funcname )
 {
-	if ( IsGameConsole() && !IsDebug() )
+	if ( IsX360() && !IsDebug() )
 	{
 		return;
 	}
@@ -193,9 +173,6 @@ EmitSound_t::EmitSound_t( const CSoundParameters &src )
 	m_bWarnOnMissingCloseCaption = false;
 	m_bWarnOnDirectWaveReference = false;
 	m_nSpeakerEntity = -1;
-	// if sound is tagged as version 2 or higher this will be treated as a soundentry!
-	m_hSoundScriptHash = src.m_hSoundScriptHash;
-	m_nSoundEntryVersion = src.m_nSoundEntryVersion;
 }
 
 void Hack_FixEscapeChars( char *str )
@@ -346,7 +323,7 @@ public:
 		LoadServerCaptions();
 #endif // !defined( CLIENT_DLL )
 
-		return true;
+		return soundemitterbase->ModInit();
 	}
 
 #if !defined( CLIENT_DLL )
@@ -358,7 +335,7 @@ public:
 
 		for ( char *path = strtok( searchPaths, ";" ); path; path = strtok( NULL, ";" ) )
 		{
-			if ( IsGameConsole() && ( filesystem->GetDVDMode() == DVDMODE_STRICT ) && !V_stristr( path, ".zip" ) )
+			if ( IsX360() && ( filesystem->GetDVDMode() == DVDMODE_STRICT ) && !V_stristr( path, ".zip" ) )
 			{
 				// only want zip paths
 				continue;
@@ -369,7 +346,7 @@ public:
 			Q_FixSlashes( fullpath );
 			Q_strlower( fullpath );
 
-			if ( IsGameConsole() )
+			if ( IsX360() )
 			{
 				char fullpath360[MAX_PATH];
 				UpdateOrCreateCaptionFile( fullpath, fullpath360, sizeof( fullpath360 ) );
@@ -396,17 +373,13 @@ public:
 #if !defined( CLIENT_DLL )
 		FinishLog();
 #endif
+		soundemitterbase->ModShutdown();
 	}
 
 	void Flush()
 	{
 		Shutdown();
 		soundemitterbase->Flush();
-#ifdef CLIENT_DLL
-#ifdef GAMEUI_UISYSTEM2_ENABLED
-		g_pGameUIGameSystem->ReloadSounds();
-#endif
-#endif
 		Init();
 	}
 
@@ -431,17 +404,28 @@ public:
 	// Precache all wave files referenced in wave or rndwave keys
 	virtual void LevelInitPreEntity()
 	{
+		char mapname[ 256 ];
+#if !defined( CLIENT_DLL )
+		StartLog();
+		Q_snprintf( mapname, sizeof( mapname ), "maps/%s", STRING( gpGlobals->mapname ) );
+#else
+		Q_strncpy( mapname, engine->GetLevelName(), sizeof( mapname ) );
+#endif
+
+		Q_FixSlashes( mapname );
+		Q_strlower( mapname );
+
+		// Load in any map specific overrides
+		char scriptfile[ 512 ];
+		Q_StripExtension( mapname, scriptfile, sizeof( scriptfile ) );
+		Q_strncat( scriptfile, "_level_sounds.txt", sizeof( scriptfile ), COPY_ALL_CHARACTERS );
+
+		if ( filesystem->FileExists( scriptfile, "GAME" ) )
+		{
+			soundemitterbase->AddSoundOverrides( scriptfile );
+		}
 
 #if !defined( CLIENT_DLL )
-	
-		PreloadSounds();
-		
-		g_CaptionRepeats.Clear();
-#endif
-	}
-
-	void PreloadSounds( void )
-	{
 		for ( int i=soundemitterbase->First(); i != soundemitterbase->InvalidIndex(); i=soundemitterbase->Next( i ) )
 		{
 			CSoundParametersInternal *pParams = soundemitterbase->InternalGetParametersForSound( i );
@@ -449,13 +433,8 @@ public:
 			{
 				InternalPrecacheWaves( i );
 			}
-			if ( pParams->ShouldAutoCache() )
-			{
-				PrecacheScriptSound( soundemitterbase->GetSoundName( i ) );
-			}
 		}
 
-#if !defined( CLIENT_DLL )
 		g_CaptionRepeats.Clear();
 #endif
 	}
@@ -466,6 +445,7 @@ public:
 
 	virtual void LevelShutdownPostEntity()
 	{
+		soundemitterbase->ClearSoundOverrides();
 
 #if !defined( CLIENT_DLL )
 		FinishLog();
@@ -520,36 +500,9 @@ public:
 		}
 	}
 
-	void PrecacheSOSScriptSounds( KeyValues *pRootKV )
+	HSOUNDSCRIPTHANDLE PrecacheScriptSound( const char *soundname )
 	{
-		if ( !pRootKV )
-			return;
-
-		// iterate through all values
-		for ( KeyValues *pValue = pRootKV->GetFirstValue(); pValue; pValue = pValue->GetNextValue() )
-		{
-			const char *pName = pValue->GetName();
-			if ( pName && !V_stricmp( pName, "entry_name" ) )
-			{
-				const char *pScriptName = pValue->GetString();
-				if ( pScriptName && pScriptName[0] )
-				{
-					PrecacheScriptSound( pScriptName );
-				}
-			}
-		}
-
-		// iterate and recurse into each true subkey
-		for ( KeyValues *pSubKey = pRootKV->GetFirstTrueSubKey(); pSubKey; pSubKey = pSubKey->GetNextTrueSubKey() )
-		{
-			PrecacheSOSScriptSounds( pSubKey );
-		}
-	}
-
-	HSOUNDSCRIPTHASH PrecacheScriptSound( const char *soundname )
-	{
-		HSOUNDSCRIPTHASH hash = soundemitterbase->HashSoundName( soundname );
-		int soundIndex = soundemitterbase->GetSoundIndexForHash( hash );
+		int soundIndex = soundemitterbase->GetSoundIndex( soundname );
 		if ( !soundemitterbase->IsValidIndex( soundIndex ) )
 		{
 			if ( Q_stristr( soundname, ".wav" ) || Q_strstr( soundname, ".mp3" ) )
@@ -559,7 +512,7 @@ public:
 				CBaseEntity::PrecacheSound( soundname );
 	
 				g_bPermitDirectSoundPrecache = false;
-				return SOUNDEMITTER_INVALID_HASH;
+				return SOUNDEMITTER_INVALID_HANDLE;
 			}
 
 #if !defined( CLIENT_DLL )
@@ -570,28 +523,19 @@ public:
 				// Make sure we only show the message once
 				if ( UTL_INVAL_SYMBOL == s_PrecacheScriptSoundFailures.Find( soundname ) )
 				{
-					Warning( "PrecacheScriptSound '%s' failed, no such sound script entry\n", soundname );
+					DevMsg( "PrecacheScriptSound '%s' failed, no such sound script entry\n", soundname );
 					s_PrecacheScriptSoundFailures.AddString( soundname );
 				}
 			}
 #endif
-			return SOUNDEMITTER_INVALID_HASH;
+			return (HSOUNDSCRIPTHANDLE)soundIndex;
 		}
-
 #if !defined( CLIENT_DLL )
 		LogPrecache( soundname );
 #endif
 
-		// recursively descend into possible operator stacks to precache all their script sounds
-		CSoundParametersInternal *pInternal = soundemitterbase->InternalGetParametersForSound( soundIndex );
-		if ( pInternal && !pInternal->HasCached() )
-		{
-			pInternal->SetCached( true );
-			PrecacheSOSScriptSounds( pInternal->GetOperatorsKV() );
-		}
-
 		InternalPrecacheWaves( soundIndex );
-		return hash;	
+		return (HSOUNDSCRIPTHANDLE)soundIndex;
 	}
 
 	void PrefetchScriptSound( const char *soundname )
@@ -610,10 +554,14 @@ public:
 	}
 public:
 
-
-	// utility for cracking parameters
-	bool GetSoundEntryParameters( int entindex,  const EmitSound_t & ep, CSoundParameters & params, HSOUNDSCRIPTHASH& handle )
+	void EmitSoundByHandle( IRecipientFilter& filter, int entindex, const EmitSound_t & ep, HSOUNDSCRIPTHANDLE& handle )
 	{
+		// TERROR:
+		VPROF( "EmitSoundByHandle" );
+
+		// Pull data from parameters
+		CSoundParameters params;
+
 		// Try to deduce the actor's gender
 		gender_t gender = GENDER_NONE;
 		CBaseEntity *ent = CBaseEntity::Instance( entindex );
@@ -625,26 +573,63 @@ public:
 
 		if ( !soundemitterbase->GetParametersForSoundEx( ep.m_pSoundName, handle, params, gender, true ) )
 		{
-			return false;
+			return;
 		}
 
 		if ( !params.soundname[0] )
-			return false;
+			return;
 
 		if ( !Q_strncasecmp( params.soundname, "vo", 2 ) &&
 			!( params.channel == CHAN_STREAM ||
-			params.channel == CHAN_VOICE ) &&
-			params.m_nSoundEntryVersion < 2 )
+			   params.channel == CHAN_VOICE ) )
 		{
 			DevMsg( "EmitSound:  Voice wave file %s doesn't specify CHAN_VOICE or CHAN_STREAM for sound %s\n",
 				params.soundname, ep.m_pSoundName );
 		}
 
 		// handle SND_CHANGEPITCH/SND_CHANGEVOL and other sound flags.etc.
-		if( ( ep.m_nFlags & SND_CHANGE_PITCH ) || ( ep.m_nFlags & SND_OVERRIDE_PITCH ) )
+		if( ep.m_nFlags & SND_CHANGE_PITCH )
 		{
 			params.pitch = ep.m_nPitch;
 		}
+
+#if defined ( PORTAL2 )
+#if !defined ( CLIENT_DLL )
+		// For portal2, effect the pitch of sounds emitted by scaled entities
+		if ( UTIL_GetEntityScaleLevel(ent) != 0 )
+		{
+			int iMinScaleLevel, iMaxScaleLevel;
+			int iScaleLevel = UTIL_GetEntityScaleLevel( ent, &iMinScaleLevel, &iMaxScaleLevel );
+
+			int iNewPitch = params.pitch;
+
+			// The biggest scale will halve original pitch, smallest will double it 
+			if ( iScaleLevel < 0 )
+			{
+				// if scale level is less than zero, this shouldn't happen, but it'll cause a div
+				// by zero so explicitly check and bail.
+				Assert( iMinScaleLevel > 0 ); 
+				if ( iMinScaleLevel > 0 )
+				{
+					iNewPitch = RemapVal( abs(iScaleLevel), iMinScaleLevel, 0, params.pitch*2, params.pitch );
+				}
+			}
+			else // iScaleLevel > 0 
+			{
+				// if scale level is greater than zero, this shouldn't happen, but it'll cause a div
+				// by zero so explicitly check and bail.
+				Assert( iMaxScaleLevel > 0 );
+				if ( iMaxScaleLevel > 0 )
+				{
+					iNewPitch = RemapVal( iScaleLevel, 0, iMaxScaleLevel, params.pitch, params.pitch/2 );
+				}
+			}
+
+			params.pitch = iNewPitch;
+
+		}
+#endif // !CLIENT_DLL
+#endif // PORTAL2
 
 		if( ep.m_nFlags & SND_CHANGE_VOL )
 		{
@@ -662,78 +647,10 @@ public:
 			ep.m_pOrigin, 
 			ep.m_flSoundTime,
 			ep.m_UtlVecSoundOrigin );
-
 		if ( bSwallowed )
-			return false;
-#endif
-		return true;
-	}
-
-	// spew utility
-	void TraceEmitSoundEntry( int handle, const char *pSoundEntryName, CSoundParameters &pSoundParams, int nSeed )
-	{
-
-#if defined( CLIENT_DLL )
-		if( !snd_sos_show_client_xmit.GetInt() )
-		{
 			return;
-		}
-
-		Log_Msg( LOG_SND_EMITTERSYSTEM, Color( 180, 256, 180, 255 ), "Client: Emitting SoundEntry: %i : %s : %s : operators: %s : seed: %i\n", handle, pSoundEntryName, pSoundParams.soundname, pSoundParams.m_pOperatorsKV ? "true" : "false", nSeed );
-#else
-		if( !snd_sos_show_server_xmit.GetInt() )
-		{
-			return;
-		}
-
-		Log_Msg( LOG_SND_EMITTERSYSTEM, Color( 180, 180, 256, 255 ), "Server: Emitting SoundEntry: %i : %s : %s : operators: %s : seed: %i\n", handle, pSoundEntryName, pSoundParams.soundname, pSoundParams.m_pOperatorsKV ? "true" : "false", nSeed );
 #endif
 
-	}
-	// spew utility
-	void TraceEmitSoundEntry( HSOUNDSCRIPTHASH handle, const char *pSoundEntryName, const char *pSoundFileName )
-	{
-
-
-#if defined( CLIENT_DLL )
-		if( !snd_sos_show_client_xmit.GetInt() )
-		{
-			return;
-		}
-		Log_Msg( LOG_SND_EMITTERSYSTEM, Color( 180, 256, 180, 255 ), "Client: Emitting SoundEntry: %i : %s : %s\n", handle, pSoundEntryName, pSoundFileName );
-#else
-		if( !snd_sos_show_server_xmit.GetInt() )
-		{
-			return;
-		}
-		Log_Msg( LOG_SND_EMITTERSYSTEM, Color( 180, 180, 256, 255 ), "Server: Emitting SoundEntry: %i : %s : %s\n", handle, pSoundEntryName, pSoundFileName );
-#endif
-
-	}
-
-
-	//
-	// emitting via a "SoundEntry" as opposed to the actual "SoundFile"
-	// ep.m_pSoundName = a "SoundEntry" string
-	//
-	int EmitSoundByHandle( IRecipientFilter& filter, int entindex, const EmitSound_t & ep, HSOUNDSCRIPTHASH& handle )
-	{
-		// Whether the important params have come from code, defaults or the
-		// script, we emit using them to stay backwards compatible.
-		// It is possible, however, to override these values via the script
-		// entries.
-
-		CSoundParameters params;
-		if( !GetSoundEntryParameters( entindex, ep, params, handle ) )
-		{
-			return 0;
-		}
-
-		// NOTE: This is probably 
-
-		// sound precaching? 
-		// NOTE: do something about this, should be irrelevant here
-		// because we'll select our actual sound on the other side
 #if defined( _DEBUG ) && !defined( CLIENT_DLL )
 		if ( !enginesound->IsSoundPrecached( params.soundname ) )
 		{
@@ -741,8 +658,6 @@ public:
 		}
 #endif
 
-		// calculating start time from param.delay_msec
-		// does this get moved or just replicated on client?
 		float st = ep.m_flSoundTime;
 		if ( !st && 
 			params.delay_msec != 0 )
@@ -751,46 +666,15 @@ public:
 		}
 
 		// TERROR:
-		double startTime = Plat_FloatTime();
-
-		// are we actually treating as a "SoundEntry"?
-		int nFlags = ep.m_nFlags;
-		if(sv_soundemitter_version.GetInt() > 1 && params.m_nSoundEntryVersion > 1)
-		{
-			 nFlags |= SND_IS_SCRIPTHANDLE;
-			
-			 TraceEmitSoundEntry( handle, ep.m_pSoundName, params, params.m_nRandomSeed );
-
-		}
-
-		// Emit via server or client engine call
-
-		// NOTE:  We must make a copy or else if the filter is owned by a SoundPatch, we'll end up destructively removing
-		//  all players from it!!!!
-		CRecipientFilter filterCopy;
-		filterCopy.CopyFrom( (CRecipientFilter &)filter );
-#ifdef PORTAL2
-		if( snd_prevent_ss_duplicates.GetBool() )
-		{
-			// THIS FUNCTION IS SUFFICIENT FOR PORTAL2 SPECIFIC CIRCUMSTANCES
-			// AND MAY OR MAY NOT FUNCTION AS EXPECTED WHEN USED WITH MULTIPLE
-			// SPLITSCREEN CLIENTS NETWORKED TOGETHER, ETC.
-			filterCopy.ReplaceSplitScreenPlayersWithOwners();
-		}
-#endif
-		
-		// use the cracked script params
-		int guid = enginesound->EmitSound( 
-			filterCopy, 
+		float startTime = Plat_FloatTime();
+		enginesound->EmitSound( 
+			filter, 
 			entindex, 
-			params.channel,
-			ep.m_pSoundName,    // gamesound
-			handle,				// gamesound handle
-			params.soundname,   // soundfile
+			params.channel, 
+			params.soundname,
 			params.volume,
 			(soundlevel_t)params.soundlevel,
-			params.m_nRandomSeed,
-			nFlags,
+			ep.m_nFlags,
 			params.pitch,
 			ep.m_pOrigin,
 			NULL,
@@ -798,15 +682,10 @@ public:
 			true,
 			st,
 			ep.m_nSpeakerEntity );
-
-
-		// handle duration query
-		// NOTE: This needs to be addressed for soundentry emission
-		//
 		if ( ep.m_pflSoundDuration )
 		{
 #ifdef GAME_DLL
-			double startTime = Plat_FloatTime();
+			float startTime = Plat_FloatTime();
 #endif
 			*ep.m_pflSoundDuration = enginesound->GetSoundDuration( params.soundname );
 #ifdef GAME_DLL
@@ -818,9 +697,6 @@ public:
 			}
 #endif
 		}
-		
-		//// --------------------------------------------------------
-		// MattC?
 		// TERROR:
 		float timeSpent = ( Plat_FloatTime() - startTime ) * 1000.0f;
 		const float thinkLimit = 50.0f;
@@ -835,7 +711,6 @@ public:
 #endif
 		}
 
-		// Debug spew
 		TraceEmitSound( entindex, "EmitSound:  '%s' emitted as '%s' (ent %i)\n",
 			ep.m_pSoundName, params.soundname, entindex );
 
@@ -845,162 +720,112 @@ public:
 		{
 			EmitCloseCaption( filter, entindex, params, ep );
 		}
-		return guid;
+
+#ifdef GAME_DLL
+		if ( ent )
+		{
+			// let the bots react to sounds
+			// NOTE: some sounds (ie: gunshots and footsteps) are never emitted on the server
+			if ( params.gameData )
+			{
+				Vector pos = ep.m_pOrigin ? (*ep.m_pOrigin) : ( ent ? ent->WorldSpaceCenter() : vec3_origin );
+				TheNextBots().OnSound( ent, pos, params.gameData );
+			}
+		}
+#endif
 	}
 
-	//---------------------------------------------------------------------
-	// Emits sound via a direct sound file reference, 
-	//---------------------------------------------------------------------
-	int EmitSoundBySoundFile( IRecipientFilter& filter, int entindex, const EmitSound_t & ep )
-	{
-
-#if !defined( CLIENT_DLL )
-		bool bSwallowed = CEnvMicrophone::OnSoundPlayed( 
-			entindex, 
-			ep.m_pSoundName, 
-			ep.m_SoundLevel, 
-			ep.m_flVolume, 
-			ep.m_nFlags, 
-			ep.m_nPitch, 
-			ep.m_pOrigin, 
-			ep.m_flSoundTime,
-			ep.m_UtlVecSoundOrigin );
-		if ( bSwallowed )
-			return 0;
-#endif
-
-
-
-		// Emission by soundfile is typically because the calling code has 
-		// already cracked the soundscript, loaded it's parameters and altered some.
-		// However, we want to retain BOTH the calling code's parameters
-		// AND the soundscript handle so that we have ALL the data for processing.
-		//
-		// if this has been updated to include soundscript handle, we can tell
-		// by the soundentry version and a valid soundscript handle. We flag it
-		// and add the data to transmission.
-		//
-		int nFlags = ep.m_nFlags;
-		const char *pSoundEntryName = ep.m_pSoundName;
-		if( ep.m_hSoundScriptHash != SOUNDEMITTER_INVALID_HASH &&
-			ep.m_nSoundEntryVersion > 1 &&
-			sv_soundemitter_version.GetInt() > 1 )
-		{
-			// reget original soundentry name
-			pSoundEntryName = soundemitterbase->GetSoundName( ep.m_hSoundScriptHash );
-			nFlags |= SND_IS_SCRIPTHANDLE;
-			TraceEmitSoundEntry( ep.m_hSoundScriptHash, pSoundEntryName, ep.m_pSoundName );
-
-		}
-
-		// TERROR:
-		double startTime = Plat_FloatTime();
-		if ( ep.m_bWarnOnDirectWaveReference && 
-			Q_stristr( ep.m_pSoundName, ".wav" ) )
-		{
-			WaveTrace( ep.m_pSoundName, "Emitsound" );
-		}
-
-
-
-#if defined( _DEBUG ) && !defined( CLIENT_DLL )
-		if ( !enginesound->IsSoundPrecached( ep.m_pSoundName ) )
-		{
-			Msg( "Sound %s was not precached\n", ep.m_pSoundName );
-		}
-#endif
-
-
-		// NOTE:  We must make a copy or else if the filter is owned by a SoundPatch, we'll end up destructively removing
-		//  all players from it!!!!
-		CRecipientFilter filterCopy;
-		filterCopy.CopyFrom( (CRecipientFilter &)filter );
-
-		// THIS FUNCTION IS SUFFICIENT FOR PORTAL2 SPECIFIC CIRCUMSTANCES
-		// AND MAY OR MAY NOT FUNCTION AS EXPECTED WHEN USED WITH MULTIPLE
-		// SPLITSCREEN CLIENTS NETWORKED TOGETHER, ETC.
-#ifdef PORTAL2
-		if( snd_prevent_ss_duplicates.GetBool() )
-		{
-			filterCopy.ReplaceSplitScreenPlayersWithOwners();
-		}
-#endif
-		
-		// Emit sound via direct soundfile reference, unless tagged as a soundentry
-		int nGuid = enginesound->EmitSound( 
-			filterCopy, 
-			entindex, 
-			ep.m_nChannel,
-			pSoundEntryName,
-			ep.m_hSoundScriptHash,
-			ep.m_pSoundName, 
-			ep.m_flVolume, 
-			ep.m_SoundLevel, 
-			0 ,
-			nFlags, 
-			ep.m_nPitch, 
-			ep.m_pOrigin,
-			NULL, 
-			&ep.m_UtlVecSoundOrigin,
-			true, 
-			ep.m_flSoundTime,
-			ep.m_nSpeakerEntity );
-
-
-		//// -------------------------------------------------------------------
-		if ( ep.m_pflSoundDuration )
-		{
-			// TERROR:
-#ifdef GAME_DLL
-			UTIL_LogPrintf( "getting wav duration for %s\n", ep.m_pSoundName );
-#endif
-			VPROF( "CSoundEmitterSystem::EmitSound GetSoundDuration (calls engine)" );
-			*ep.m_pflSoundDuration = enginesound->GetSoundDuration( ep.m_pSoundName );
-		}
-
-		TraceEmitSound( entindex, "%f EmitSound:  Raw wave emitted '%s' (ent %i) (vol %f)\n",
-			gpGlobals->curtime, ep.m_pSoundName, entindex, ep.m_flVolume );
-
-		// TERROR:
-		float timeSpent = ( Plat_FloatTime() - startTime ) * 1000.0f;
-		const float thinkLimit = 50.0f;
-		if ( timeSpent > thinkLimit )
-		{
-#ifdef GAME_DLL
-			UTIL_LogPrintf( "CSoundEmitterSystem::EmitSound(%s) took %f milliseconds (server)\n",
-				ep.m_pSoundName, timeSpent );
-#else
-			DevMsg( "CSoundEmitterSystem::EmitSound(%s) took %f milliseconds (client)\n",
-				ep.m_pSoundName, timeSpent );
-#endif
-		}
-		return nGuid;
-	}
-
-	//
-	// Checks for direct soundfile reference and splits to either gamesound handle
-	// based emission or direct soundfile emission
-	//
-	int EmitSound( IRecipientFilter& filter, int entindex, const EmitSound_t & ep )
+	void EmitSound( IRecipientFilter& filter, int entindex, const EmitSound_t & ep )
 	{
 		VPROF( "CSoundEmitterSystem::EmitSound (calls engine)" );
-
-		// Is this a direct soundfile reference or pre-parameterized call?
 		if ( ep.m_pSoundName && 
 			( Q_stristr( ep.m_pSoundName, ".wav" ) || 
 			  Q_stristr( ep.m_pSoundName, ".mp3" ) || 
-			  ep.m_pSoundName[0] == '!' ))
+			  ep.m_pSoundName[0] == '!' ) )
 		{
-			return EmitSoundBySoundFile(filter, entindex, ep);
-		}
-		
-		// handle as a script sound entry
-		if ( ep.m_hSoundScriptHash == SOUNDEMITTER_INVALID_HASH )
-		{
-			ep.m_hSoundScriptHash = soundemitterbase->HashSoundName( ep.m_pSoundName );
+#if !defined( CLIENT_DLL )
+			bool bSwallowed = CEnvMicrophone::OnSoundPlayed( 
+				entindex, 
+				ep.m_pSoundName, 
+				ep.m_SoundLevel, 
+				ep.m_flVolume, 
+				ep.m_nFlags, 
+				ep.m_nPitch, 
+				ep.m_pOrigin, 
+				ep.m_flSoundTime,
+				ep.m_UtlVecSoundOrigin );
+			if ( bSwallowed )
+				return;
+#endif
+
+			// TERROR:
+			float startTime = Plat_FloatTime();
+
+			if ( ep.m_bWarnOnDirectWaveReference && 
+				Q_stristr( ep.m_pSoundName, ".wav" ) )
+			{
+				WaveTrace( ep.m_pSoundName, "Emitsound" );
+			}
+
+#if defined( _DEBUG ) && !defined( CLIENT_DLL )
+			if ( !enginesound->IsSoundPrecached( ep.m_pSoundName ) )
+			{
+				Msg( "Sound %s was not precached\n", ep.m_pSoundName );
+			}
+#endif
+			enginesound->EmitSound( 
+				filter, 
+				entindex, 
+				ep.m_nChannel, 
+				ep.m_pSoundName, 
+				ep.m_flVolume, 
+				ep.m_SoundLevel, 
+				ep.m_nFlags, 
+				ep.m_nPitch, 
+				ep.m_pOrigin,
+				NULL, 
+				&ep.m_UtlVecSoundOrigin,
+				true, 
+				ep.m_flSoundTime,
+				ep.m_nSpeakerEntity );
+			if ( ep.m_pflSoundDuration )
+			{
+				// TERROR:
+#ifdef GAME_DLL
+				UTIL_LogPrintf( "getting wav duration for %s\n", ep.m_pSoundName );
+#endif
+				VPROF( "CSoundEmitterSystem::EmitSound GetSoundDuration (calls engine)" );
+				*ep.m_pflSoundDuration = enginesound->GetSoundDuration( ep.m_pSoundName );
+			}
+
+			TraceEmitSound( entindex, "%f EmitSound:  Raw wave emitted '%s' (ent %i) (vol %f)\n",
+				gpGlobals->curtime, ep.m_pSoundName, entindex, ep.m_flVolume );
+
+			// TERROR:
+			float timeSpent = ( Plat_FloatTime() - startTime ) * 1000.0f;
+			const float thinkLimit = 50.0f;
+			if ( timeSpent > thinkLimit )
+			{
+#ifdef GAME_DLL
+				UTIL_LogPrintf( "CSoundEmitterSystem::EmitSound(%s) took %f milliseconds (server)\n",
+					ep.m_pSoundName, timeSpent );
+#else
+				DevMsg( "CSoundEmitterSystem::EmitSound(%s) took %f milliseconds (client)\n",
+					ep.m_pSoundName, timeSpent );
+#endif
+			}
+			return;
 		}
 
-		return EmitSoundByHandle( filter, entindex, ep, ep.m_hSoundScriptHash );
+		if ( ep.m_hSoundScriptHandle == SOUNDEMITTER_INVALID_HANDLE )
+		{
+			ep.m_hSoundScriptHandle = (HSOUNDSCRIPTHANDLE)soundemitterbase->GetSoundIndex( ep.m_pSoundName );
+		}
+
+		if ( ep.m_hSoundScriptHandle == -1 )
+			return;
+
+		EmitSoundByHandle( filter, entindex, ep, ep.m_hSoundScriptHandle );
 	}
 
 	void EmitCloseCaption( IRecipientFilter& filter, int entindex, bool fromplayer, char const *token, CUtlVector< Vector >& originlist, float duration, bool warnifmissing /*= false*/, bool bForceSubtitle = false )
@@ -1064,9 +889,8 @@ public:
 						continue;
 
 					Vector playerOrigin = player->GetAbsOrigin();
-					soundlevel_t iSoundlevel = soundemitterbase->LookupSoundLevel( lowercase );
 
-					if ( !bForceSubtitle && ( iSoundlevel != SNDLVL_NONE ) && AttenuateCaption( lowercase, playerOrigin, originlist ) )
+					if ( AttenuateCaption( lowercase, playerOrigin, originlist ) )
 					{
 						filterCopy.RemoveRecipient( player );
 					}
@@ -1117,23 +941,21 @@ public:
 				{
 					if ( bForceSubtitle )
 					{
-						CCSUsrMsg_CloseCaptionDirect msg;
-						msg.set_hash( hash );
-						msg.set_duration( clamp( (int)( duration * 10.0f ), 0, 65535 ) );
-						msg.set_from_player( fromplayer ? 1 : 0 );
-
 						// Send forced caption and duration hint down to client
-						SendUserMessage( filterCopy, CS_UM_CloseCaptionDirect, msg );						
+						UserMessageBegin( filterCopy, "CloseCaptionDirect" );
+							WRITE_LONG( hash );
+							WRITE_UBITLONG( clamp( (int)( duration * 10.0f ), 0, 65535 ), 15 ),
+							WRITE_UBITLONG( fromplayer ? 1 : 0, 1 ),
+						MessageEnd();
 					}
 					else
 					{
-						CCSUsrMsg_CloseCaption msg;
-						msg.set_hash( hash );
-						msg.set_duration( clamp( (int)( duration * 10.0f ), 0, 65535 ) );
-						msg.set_from_player( fromplayer ? 1 : 0 );
-
-						// Send caption and duration hint down to client						
-						SendUserMessage( filterCopy, CS_UM_CloseCaption, msg );
+						// Send caption and duration hint down to client
+						UserMessageBegin( filterCopy, "CloseCaption" );
+							WRITE_LONG( hash );
+							WRITE_UBITLONG( clamp( (int)( duration * 10.0f ), 0, 65535 ), 15 ),
+							WRITE_UBITLONG( fromplayer ? 1 : 0, 1 ),
+						MessageEnd();
 					}
 				}
 			}
@@ -1215,33 +1037,6 @@ public:
 		EmitCloseCaption( filter, entindex, fromplayer, ep.m_pSoundName, ep.m_UtlVecSoundOrigin, duration, ep.m_bWarnOnMissingCloseCaption, bForceSubtitle );
 	}
 
-	void EmitAmbientSoundAsEntry(CSoundParameters &params, int entindex, const Vector& origin, const char *soundname, float flVolume, int iFlags, int iPitch, float soundtime /*= 0.0f*/, float *duration /*=NULL*/ )
-	{
-		EmitSound_t ep ;
-		ep.m_nChannel = CHAN_STATIC;
-		ep.m_pSoundName = soundname;
-		ep.m_flVolume = flVolume;
-		ep.m_SoundLevel = params.soundlevel;
-		ep.m_nFlags = iFlags;
-		ep.m_nPitch = iPitch;
-		ep.m_pOrigin = &origin;
-		ep.m_flSoundTime = soundtime;
-		ep.m_pflSoundDuration = duration;
-//		ep.	m_bEmitCloseCaption = true;
-//			m_bWarnOnMissingCloseCaption = false;
-//			m_bWarnOnDirectWaveReference = false;
-//			m_nSpeakerEntity = -1;
-			// if sound is tagged as version 2 or higher this will be treated as a soundentry!
-		ep.m_hSoundScriptHash = params.m_hSoundScriptHash;
-		ep.m_nSoundEntryVersion = params.m_nSoundEntryVersion;
-
-		// send sound to all active players
-		CReliableBroadcastRecipientFilter filter;
-
-		EmitSoundByHandle( filter, entindex, ep, params.m_hSoundScriptHash );
-	}
-
-
 	void EmitAmbientSound( int entindex, const Vector& origin, const char *soundname, float flVolume, int iFlags, int iPitch, float soundtime /*= 0.0f*/, float *duration /*=NULL*/ )
 	{
 		// Pull data from parameters
@@ -1249,13 +1044,6 @@ public:
 
 		if ( !soundemitterbase->GetParametersForSound( soundname, params, GENDER_NONE ) )
 		{
-			return;
-		}
-
-		// hijack if it's a new style sound
-		if( params.m_hSoundScriptHash != SOUNDEMITTER_INVALID_HASH && params.m_nSoundEntryVersion > 1 )
-		{
-			EmitAmbientSoundAsEntry( params, entindex, origin, soundname, flVolume, iFlags, iPitch, soundtime, duration );
 			return;
 		}
 
@@ -1279,11 +1067,7 @@ public:
 
 		float soundduration = 0.0f;
 		
-		if ( duration
-#if defined( CLIENT_DLL )
-			|| needsCC
-#endif
-			)
+		if ( duration || needsCC )
 		{
 			soundduration = enginesound->GetSoundDuration( params.soundname );
 			if ( duration )
@@ -1308,33 +1092,22 @@ public:
 
 	}
 
-	void StopSoundByHandle( int entindex, const char *soundname, HSOUNDSCRIPTHASH& handle, bool bIsStoppingSpeakerSound = false )
+	void StopSoundByHandle( int entindex, const char *soundname, HSOUNDSCRIPTHANDLE& handle )
 	{
-		if ( handle == SOUNDEMITTER_INVALID_HASH )
+		if ( handle == SOUNDEMITTER_INVALID_HANDLE )
 		{
-			handle = soundemitterbase->HashSoundName( soundname );
+			handle = (HSOUNDSCRIPTHANDLE)soundemitterbase->GetSoundIndex( soundname );
 		}
 
-		int index = soundemitterbase->GetSoundIndexForHash( handle );
+		if ( handle == SOUNDEMITTER_INVALID_HANDLE )
+			return;
 
-		CSoundParametersInternal *params = soundemitterbase->InternalGetParametersForSound( index );
+		CSoundParametersInternal *params;
+
+		params = soundemitterbase->InternalGetParametersForSound( (int)handle );
 		if ( !params )
 		{
 			return;
-		}
-
-		const char *pSoundEntryName = NULL;
-		if( params->GetSoundEntryVersion() > 1 &&
-			sv_soundemitter_version.GetInt() > 1 )
-		{
-			// reget original soundentry name
-			pSoundEntryName = soundemitterbase->GetSoundName( index );
-			enginesound->StopSound( 
-				entindex, 
-				params->GetChannel(), 
-				pSoundEntryName,
-				handle );
-			TraceEmitSoundEntry( handle, pSoundEntryName, soundname );
 		}
 
 		// HACK:  we have to stop all sounds if there are > 1 in the rndwave section...
@@ -1351,24 +1124,22 @@ public:
 
 			TraceEmitSound( entindex, "StopSound:  '%s' stopped as '%s' (ent %i)\n",
 				soundname, wavename, entindex );
-
-#if !defined ( CLIENT_DLL )
-			if ( bIsStoppingSpeakerSound == false )
-			{
-				StopSpeakerSounds( wavename );
-			}
-#endif // !CLIENT_DLL 
 		}
-
 	}
 
 	void StopSound( int entindex, const char *soundname )
 	{
-		HSOUNDSCRIPTHASH hash = SOUNDEMITTER_INVALID_HASH;
-		StopSoundByHandle( entindex, soundname, hash );
+		HSOUNDSCRIPTHANDLE handle = (HSOUNDSCRIPTHANDLE)soundemitterbase->GetSoundIndex( soundname );
+		if ( handle == SOUNDEMITTER_INVALID_HANDLE )
+		{
+			return;
+		}
+
+		StopSoundByHandle( entindex, soundname, handle );
 	}
 
-	void StopSound( int iEntIndex, int iChannel, const char *pSample, bool bIsStoppingSpeakerSound = false )
+
+	void StopSound( int iEntIndex, int iChannel, const char *pSample )
 	{
 		if ( pSample && ( Q_stristr( pSample, ".wav" ) || Q_stristr( pSample, ".mp3" ) || pSample[0] == '!' ) )
 		{
@@ -1376,12 +1147,6 @@ public:
 
 			TraceEmitSound( iEntIndex, "StopSound:  Raw wave stopped '%s' (ent %i)\n",
 				pSample, iEntIndex );
-#if !defined ( CLIENT_DLL )
-			if ( bIsStoppingSpeakerSound == false )
-			{
-				StopSpeakerSounds( pSample );
-			}
-#endif // !CLIENT_DLL 
 		}
 		else
 		{
@@ -1479,12 +1244,6 @@ public:
 
 		return true;
 	}
-	void StopSpeakerSounds( const char *wavename )	
-	{
-		// Stop sound on any speakers playing this wav name
-		// but don't recurse in if this stopsound is happening on a speaker
-		CEnvMicrophone::OnSoundStopped( wavename );
-	}
 #endif
 };
 
@@ -1495,23 +1254,43 @@ IGameSystem *SoundEmitterSystem()
 	return &g_SoundEmitterSystem;
 }
 
-void SoundSystemPreloadSounds( void )
-{
-	g_SoundEmitterSystem.PreloadSounds();
-}
-
-#if !defined( CLIENT_DLL )
-
+//!!!HACK- Zoid 8/9/2009
+//This hack is for L4D DLC2.  We need to reload the soundemitter, but its reference counted by the
+//client and the server, so we have to Shutdown() and Init() twice.  
 #if defined( CLIENT_DLL )
-CON_COMMAND_F( cl_soundemitter_flush, "Flushes the sounds.txt system (client only)", FCVAR_CHEAT )
-#else
-CON_COMMAND_F( sv_soundemitter_flush, "Flushes the sounds.txt system (server only)", FCVAR_DEVELOPMENTONLY )
-#endif
+CON_COMMAND( cl_soundemitter_reload, "Flushes the sounds.txt system" )
 {
+	// Extra call here
+	soundemitterbase->ModShutdown();
+
+	// kill the system
+	g_SoundEmitterSystem.Shutdown();
+
+	// restart the system
+	g_SoundEmitterSystem.Init();
+
+	// Extra call here
+	soundemitterbase->ModInit();
+}
+#endif
+
+//!!!HACK- Zoid 8/9/2009
+//This hack is for L4D DLC2.  We need to reload the soundemitter, but its reference counted by the
+//client and the server, so we have to Shutdown() and Init() twice.  
+#if defined( GAME_DLL )
+CON_COMMAND( sv_soundemitter_reload, "Flushes the sounds.txt system" )
+{
+	// Reload server side captions
+	g_SoundEmitterSystem.LoadServerCaptions();
+}
+#endif
+
 #if !defined( CLIENT_DLL )
+
+CON_COMMAND_F( sv_soundemitter_flush, "Flushes the sounds.txt system (server only)", FCVAR_DEVELOPMENTONLY )
+{
 	if ( !UTIL_IsCommandIssuedByServerAdmin() )
 		return;
-#endif
 
 	// save the current soundscape
 	// kill the system
@@ -1531,16 +1310,6 @@ CON_COMMAND_F( sv_soundemitter_filecheck, "Report missing wave files for sounds 
 		return;
 	int missing = soundemitterbase->CheckForMissingWavFiles( true );
 	DevMsg( "---------------------------\nTotal missing files %i\n", missing );
-}
-
-
-//!!!HACK- Zoid 8/9/2009
-//This hack is for L4D DLC2.  We need to reload the soundemitter, but its reference counted by the
-//client and the server, so we have to Shutdown() and Init() twice.  
-CON_COMMAND( sv_soundemitter_reload, "Flushes the sounds.txt system" )
-{
-	// Reload server side captions
-	g_SoundEmitterSystem.LoadServerCaptions();
 }
 
 CON_COMMAND_F( sv_findsoundname, "Find sound names which reference the specified wave files.", FCVAR_DEVELOPMENTONLY )
@@ -1596,32 +1365,6 @@ CON_COMMAND_F( sv_soundemitter_spew, "Print details about a sound.", FCVAR_DEVEL
 
 #else
 
-//!!!HACK- Zoid 8/9/2009
-//This hack is for L4D DLC2.  We need to reload the soundemitter, but its reference counted by the
-//client and the server, so we have to Shutdown() and Init() twice.  
-CON_COMMAND( cl_soundemitter_reload, "Flushes the sounds.txt system" )
-{
-	// kill the system
-	g_SoundEmitterSystem.Shutdown();
-
-	// restart the system
-	g_SoundEmitterSystem.Init();
-}
-
-CON_COMMAND( cl_soundemitter_flush, "Flushes the sounds.txt system (server only)" )
-{
-	// save the current soundscape
-	// kill the system
-	g_SoundEmitterSystem.Flush();
-
-	// Redo precache all wave files... (this should work now that we have dynamic string tables)
-	g_SoundEmitterSystem.LevelInitPreEntity();
-
-	// These store raw sound indices for faster precaching, blow them away.
-//	ClearModelSoundsCache();
-	// TODO:  when we go to a handle system, we'll need to invalidate handles somehow
-}
-
 void Playgamesound_f( const CCommand &args )
 {
 	CBasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
@@ -1629,27 +1372,18 @@ void Playgamesound_f( const CCommand &args )
 	{
 		if ( args.ArgC() > 2 )
 		{
-			EmitSound_t params;
-			if ( !V_strcmp( args[2], "stop" ) )
-			{
-				pPlayer->StopSound( args[1] );
-				return;
-			}
-
-			ABS_QUERY_GUARD( true );
-			CBroadcastRecipientFilter filter;
-
 			Vector position = pPlayer->EyePosition();
 			Vector forward;
 			pPlayer->GetVectors( &forward, NULL, NULL );
 			position += atof( args[2] ) * forward;
-			params.m_pOrigin = &position;
+			ABS_QUERY_GUARD( true );
+			CPASAttenuationFilter filter( pPlayer );
+			EmitSound_t params;
 			params.m_pSoundName = args[1];
+			params.m_pOrigin = &position;
 			params.m_flVolume = 0.0f;
 			params.m_nPitch = 0;
-	
 			g_SoundEmitterSystem.EmitSound( filter, 0, params );
-
 		}
 		else
 		{
@@ -1694,7 +1428,7 @@ static int GamesoundCompletion( const char *partial, char commands[ COMMAND_COMP
 	return current;
 }
 
-static ConCommand Command_Playgamesound( "playgamesound", Playgamesound_f, "Play a sound from the game sounds txt file", FCVAR_CHEAT | FCVAR_CLIENTCMD_CAN_EXECUTE | FCVAR_SERVER_CAN_EXECUTE, GamesoundCompletion );
+static ConCommand Command_Playgamesound( "playgamesound", Playgamesound_f, "Play a sound from the game sounds txt file", FCVAR_CLIENTCMD_CAN_EXECUTE | FCVAR_SERVER_CAN_EXECUTE, GamesoundCompletion );
 
 
 
@@ -1751,7 +1485,7 @@ void S_PlaySounds( const CCommand &args )
 			position[2] = atof( args[4] );
 
 			ABS_QUERY_GUARD( true );
-			CBroadcastRecipientFilter filter;
+			CPASAttenuationFilter filter( pPlayer );
 			EmitSound_t params;
 			params.m_pSoundName = args[1];
 			params.m_pOrigin = &position;
@@ -1774,7 +1508,7 @@ void S_PlaySounds( const CCommand &args )
 }
 
 
-static ConCommand SND_PlaySounds( "snd_playsounds", S_PlaySounds, "Play sounds from the game sounds txt file at a given location", FCVAR_CHEAT | FCVAR_CLIENTCMD_CAN_EXECUTE | FCVAR_SERVER_CAN_EXECUTE, GamesoundCompletion2 );
+static ConCommand SND_PlaySounds( "snd_playsounds", S_PlaySounds, "Play sounds from the game sounds txt file at a given location", FCVAR_CLIENTCMD_CAN_EXECUTE | FCVAR_SERVER_CAN_EXECUTE, GamesoundCompletion2 );
 
 static int GamesoundCompletion3( const char *partial, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] )
 {
@@ -1862,36 +1596,36 @@ static ConCommand SND_SetSoundParam( "snd_setsoundparam", S_SetSoundParam, "Set 
 #endif // CLIENT_DLL
 
 //-----------------------------------------------------------------------------
-// Purpose:  Non-static override for doing the general case of CBroadcastRecipientFilter, and EmitSound( filter, entindex(), etc. );
+// Purpose:  Non-static override for doing the general case of CPASAttenuationFilter( this ), and EmitSound( filter, entindex(), etc. );
 // Input  : *soundname - 
 //-----------------------------------------------------------------------------
-int CBaseEntity::EmitSound( const char *soundname, float soundtime /*= 0.0f*/, float *duration /*=NULL*/ )
+void CBaseEntity::EmitSound( const char *soundname, float soundtime /*= 0.0f*/, float *duration /*=NULL*/ )
 {
 	//VPROF( "CBaseEntity::EmitSound" );
 	VPROF_BUDGET( "CBaseEntity::EmitSound", _T( "CBaseEntity::EmitSound" ) );
 
 	ABS_QUERY_GUARD( true );
-	CBroadcastRecipientFilter filter;
+	CPASAttenuationFilter filter( this, soundname );
 	EmitSound_t params;
 	params.m_pSoundName = soundname;
 	params.m_flSoundTime = soundtime;
 	params.m_pflSoundDuration = duration;
 	params.m_bWarnOnDirectWaveReference = true;
 
-	return EmitSound( filter, entindex(), params );
+	EmitSound( filter, entindex(), params );
 }
 
 //-----------------------------------------------------------------------------
-// Purpose:  Non-static override for doing the general case of CBroadcastRecipientFilter, and EmitSound( filter, entindex(), etc. );
+// Purpose:  Non-static override for doing the general case of CPASAttenuationFilter( this ), and EmitSound( filter, entindex(), etc. );
 // Input  : *soundname - 
 //-----------------------------------------------------------------------------
-int CBaseEntity::EmitSound( const char *soundname, HSOUNDSCRIPTHASH& handle, float soundtime /*= 0.0f*/, float *duration /*=NULL*/ )
+void CBaseEntity::EmitSound( const char *soundname, HSOUNDSCRIPTHANDLE& handle, float soundtime /*= 0.0f*/, float *duration /*=NULL*/ )
 {
 	VPROF_BUDGET( "CBaseEntity::EmitSound", _T( "CBaseEntity::EmitSound" ) );
 
 	// VPROF( "CBaseEntity::EmitSound" );
 	ABS_QUERY_GUARD( true );
-	CBroadcastRecipientFilter filter;
+	CPASAttenuationFilter filter( this, soundname, handle );
 
 	EmitSound_t params;
 	params.m_pSoundName = soundname;
@@ -1899,26 +1633,8 @@ int CBaseEntity::EmitSound( const char *soundname, HSOUNDSCRIPTHASH& handle, flo
 	params.m_pflSoundDuration = duration;
 	params.m_bWarnOnDirectWaveReference = true;
 
-	return EmitSound( filter, entindex(), params, handle );
+	EmitSound( filter, entindex(), params, handle );
 }
-
-#if !defined ( CLIENT_DLL )
-void CBaseEntity::ScriptEmitSound( const char *soundname )
-{
-	EmitSound( soundname );
-}
-
-void CBaseEntity::ScriptStopSound( const char *soundname )
-{
-	StopSound( soundname );
-}
-
-float CBaseEntity::ScriptSoundDuration( const char *soundname, const char *actormodel )
-{
-	float duration = CBaseEntity::GetSoundDuration( soundname, actormodel );
-	return duration;
-}
-#endif // !CLIENT
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1927,7 +1643,7 @@ float CBaseEntity::ScriptSoundDuration( const char *soundname, const char *actor
 //			*soundname - 
 //			*pOrigin - 
 //-----------------------------------------------------------------------------
-int CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const char *soundname, const Vector *pOrigin /*= NULL*/, float soundtime /*= 0.0f*/, float *duration /*=NULL*/ )
+void CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const char *soundname, const Vector *pOrigin /*= NULL*/, float soundtime /*= 0.0f*/, float *duration /*=NULL*/ )
 {
 	VPROF_BUDGET( "CBaseEntity::EmitSound", _T( "CBaseEntity::EmitSound" ) );
 
@@ -1939,7 +1655,7 @@ int CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const char 
 	params.m_pflSoundDuration = duration;
 	params.m_bWarnOnDirectWaveReference = true;
 
-	return EmitSound( filter, iEntIndex, params );
+	EmitSound( filter, iEntIndex, params, params.m_hSoundScriptHandle );
 }
 
 //-----------------------------------------------------------------------------
@@ -1949,7 +1665,7 @@ int CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const char 
 //			*soundname - 
 //			*pOrigin - 
 //-----------------------------------------------------------------------------
-int CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const char *soundname, HSOUNDSCRIPTHASH& handle, const Vector *pOrigin /*= NULL*/, float soundtime /*= 0.0f*/, float *duration /*=NULL*/ )
+void CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const char *soundname, HSOUNDSCRIPTHANDLE& handle, const Vector *pOrigin /*= NULL*/, float soundtime /*= 0.0f*/, float *duration /*=NULL*/ )
 {
 	VPROF_BUDGET( "CBaseEntity::EmitSound", _T( "CBaseEntity::EmitSound" ) );
 
@@ -1961,49 +1677,7 @@ int CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const char 
 	params.m_pflSoundDuration = duration;
 	params.m_bWarnOnDirectWaveReference = true;
 
-	return EmitSound( filter, iEntIndex, params, handle );
-}
-
-
-
-static void Helper_UpdateLastMadeNoiseTime( const IRecipientFilter &filter, int iEntIndex, const EmitSound_t &params )
-{
-	CBaseEntity * pEnt = NULL;
-
-#ifdef GAME_DLL
-	if ( ( filter.GetRecipientCount() > 1 ) ||
-		( filter.GetRecipientCount() == 1 && filter.GetRecipientIndex( 0 ) != iEntIndex ) )
-	{
-		pEnt = UTIL_EntityByIndex( iEntIndex );
-	}
-
-#else
-
-	pEnt = ClientEntityList().GetEnt( iEntIndex );
-
-#endif
-
-	if ( pEnt )
-		pEnt->UpdateLastMadeNoiseTime( params.m_pSoundName );
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : filter - 
-//			iEntIndex - 
-//			params - 
-//-----------------------------------------------------------------------------
-int CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const EmitSound_t & params )
-{
-	VPROF_BUDGET( "CBaseEntity::EmitSound", _T( "CBaseEntity::EmitSound" ) );
-
-	Helper_UpdateLastMadeNoiseTime( filter, iEntIndex, params );
-	
-
-	// VPROF( "CBaseEntity::EmitSound" );
-	// Call into the sound emitter system...
-	return g_SoundEmitterSystem.EmitSound( filter, iEntIndex, params );
+	EmitSound( filter, iEntIndex, params, handle );
 }
 
 //-----------------------------------------------------------------------------
@@ -2012,15 +1686,28 @@ int CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const EmitS
 //			iEntIndex - 
 //			params - 
 //-----------------------------------------------------------------------------
-int CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const EmitSound_t & params, HSOUNDSCRIPTHASH& handle )
+void CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const EmitSound_t & params )
 {
 	VPROF_BUDGET( "CBaseEntity::EmitSound", _T( "CBaseEntity::EmitSound" ) );
 
-	Helper_UpdateLastMadeNoiseTime( filter, iEntIndex, params );
+	// VPROF( "CBaseEntity::EmitSound" );
+	// Call into the sound emitter system...
+	g_SoundEmitterSystem.EmitSound( filter, iEntIndex, params );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : filter - 
+//			iEntIndex - 
+//			params - 
+//-----------------------------------------------------------------------------
+void CBaseEntity::EmitSound( IRecipientFilter& filter, int iEntIndex, const EmitSound_t & params, HSOUNDSCRIPTHANDLE& handle )
+{
+	VPROF_BUDGET( "CBaseEntity::EmitSound", _T( "CBaseEntity::EmitSound" ) );
 
 	// VPROF( "CBaseEntity::EmitSound" );
 	// Call into the sound emitter system...
-	return g_SoundEmitterSystem.EmitSoundByHandle( filter, iEntIndex, params, handle );
+	g_SoundEmitterSystem.EmitSoundByHandle( filter, iEntIndex, params, handle );
 }
 
 //-----------------------------------------------------------------------------
@@ -2045,7 +1732,7 @@ void CBaseEntity::StopSound( const char *soundname )
 // Purpose: 
 // Input  : *soundname - 
 //-----------------------------------------------------------------------------
-void CBaseEntity::StopSound( const char *soundname, HSOUNDSCRIPTHASH& handle )
+void CBaseEntity::StopSound( const char *soundname, HSOUNDSCRIPTHANDLE& handle )
 {
 #if defined( CLIENT_DLL )
 	if ( entindex() == -1 )
@@ -2069,9 +1756,9 @@ void CBaseEntity::StopSound( int iEntIndex, const char *soundname )
 	g_SoundEmitterSystem.StopSound( iEntIndex, soundname );
 }
 
-void CBaseEntity::StopSound( int iEntIndex, int iChannel, const char *pSample, bool bIsStoppingSpeakerSound )
+void CBaseEntity::StopSound( int iEntIndex, int iChannel, const char *pSample )
 {
-	g_SoundEmitterSystem.StopSound( iEntIndex, iChannel, pSample, bIsStoppingSpeakerSound );
+	g_SoundEmitterSystem.StopSound( iEntIndex, iChannel, pSample );
 }
 
 soundlevel_t CBaseEntity::LookupSoundLevel( const char *soundname )
@@ -2080,7 +1767,7 @@ soundlevel_t CBaseEntity::LookupSoundLevel( const char *soundname )
 }
 
 
-soundlevel_t CBaseEntity::LookupSoundLevel( const char *soundname, HSOUNDSCRIPTHASH& handle )
+soundlevel_t CBaseEntity::LookupSoundLevel( const char *soundname, HSOUNDSCRIPTHANDLE& handle )
 {
 	return soundemitterbase->LookupSoundLevelByHandle( soundname, handle );
 }
@@ -2162,33 +1849,29 @@ bool CBaseEntity::GetParametersForSound( const char *soundname, CSoundParameters
 	return soundemitterbase->GetParametersForSound( soundname, params, gender );
 }
 
-bool CBaseEntity::GetParametersForSound( const char *soundname, HSOUNDSCRIPTHASH& handle, CSoundParameters &params, const char *actormodel )
+bool CBaseEntity::GetParametersForSound( const char *soundname, HSOUNDSCRIPTHANDLE& handle, CSoundParameters &params, const char *actormodel )
 {
 	gender_t gender = soundemitterbase->GetActorGender( actormodel );
 	
 	return soundemitterbase->GetParametersForSoundEx( soundname, handle, params, gender );
 }
 
-HSOUNDSCRIPTHASH CBaseEntity::PrecacheScriptSound( const char *soundname )
+HSOUNDSCRIPTHANDLE CBaseEntity::PrecacheScriptSound( const char *soundname )
 {
 #if !defined( CLIENT_DLL )
 	return g_SoundEmitterSystem.PrecacheScriptSound( soundname );
 #else
-	HSOUNDSCRIPTHASH hash = soundemitterbase->HashSoundName( soundname );
-	int soundIndex = soundemitterbase->GetSoundIndexForHash( hash );
-	if ( soundemitterbase->IsValidIndex( soundIndex ) )
-		return hash;
-	return SOUNDEMITTER_INVALID_HASH;
+	return soundemitterbase->GetSoundIndex( soundname );
 #endif
 }
 
-#if !defined ( CLIENT_DLL )
-// Same as server version of above, but signiture changed so it can be deduced by the macros
-void CBaseEntity::VScriptPrecacheScriptSound( const char *soundname )
+#ifdef GAME_DLL
+// Wrapper to expose to script, since vscript macros can't handle static member functions
+void CBaseEntity::Script_PrecacheScriptSound( const char *soundname )
 {
-	g_SoundEmitterSystem.PrecacheScriptSound( soundname );
+	PrecacheScriptSound( soundname );
 }
-#endif // !CLIENT_DLL
+#endif
 
 void CBaseEntity::PrefetchScriptSound( const char *soundname )
 {

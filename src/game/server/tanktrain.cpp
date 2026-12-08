@@ -9,11 +9,20 @@
 #include "trains.h"
 #include "entitylist.h"
 #include "soundenvelope.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+extern int g_sModelIndexFireball;
+#ifndef TERROR
+#define SPRITE_FIREBALL		"sprites/zerogxplode.vmt"
+#define SPRITE_SMOKE		"sprites/steam1.vmt"
+#endif
+#ifdef TERROR
+#define SPRITE_FIREBALL		"sprites/white.vmt"
+#define SPRITE_SMOKE		"sprites/white.vmt"
+#endif
 void UTIL_RemoveHierarchy( CBaseEntity *pDead )
 {
 	if ( !pDead )

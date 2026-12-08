@@ -9,33 +9,18 @@
 #ifdef _WIN32
 #pragma once
 #endif
-#include "matchmaking/imatchframework.h"
 #include "baseachievement.h"
-#include "GameEventListener.h"
+#include "gameeventlistener.h"
 #include "iachievementmgr.h"
 #include "utlmap.h"
-#include "usermessages.h"
-
-#ifndef NO_STEAM
 #include "steam/steam_api.h"
-#endif
-
-#define THINK_CLEAR		-1
-
-enum SyncAchievementValueDirection_t
-{
-	ACHIEVEMENT_WRITE_ACHIEVEMENT,
-	ACHIEVEMENT_READ_ACHIEVEMENT
-};
 
 typedef void* AsyncHandle_t;
 
-class CAchievementMgr : public CAutoGameSystemPerFrame, public CGameEventListener, public IMatchEventsSink
+class CAchievementMgr : public CAutoGameSystemPerFrame, public CGameEventListener, public IMatchEventsSink, public IAchievementMgr
 {
 public:
 	CAchievementMgr();
-	static CAchievementMgr * GetInstance();
-	static IAchievementMgr * GetInstanceInterface();
 
 	virtual bool Init();
 	virtual void PostInit();
@@ -66,20 +51,12 @@ public:
 	void ReadAchievementsFromTitleData( int iController, int iSlot );
 	void SaveGlobalState();
 	void SaveGlobalStateIfDirty();
-	bool IsAchievementAllowedInGame( int iAchievementID );
 	bool HasAchieved( const char *pchName, int nUserSlot );
 	void AwardAchievement( int iAchievementID, int nUserSlot );
-#if defined ( _X360 )
-	void AwardXBoxAchievement( int iAchievementID, int iXBoxAchievementID, int nUserSlot );
-#endif
 	void UpdateAchievement( int iAchievementID, int nData, int nUserSlot );
-#if defined( CLIENT_DLL ) && !defined( NO_STEAM )
-	void UpdateStateFromSteam_Internal( int nUserSlot );
-#endif
 	void PreRestoreSavedGame();
 	void PostRestoreSavedGame();
 	void ResetAchievements();
-	void ClearAchievements( int nUserSlot );
 	void ResetAchievement( int iAchievementID );
 	void PrintAchievementStatus();
 	float GetLastClassChangeTime( int nUserSlot ) { return m_flLastClassChangeTime[nUserSlot]; }
@@ -96,7 +73,7 @@ public:
 	// IMatchEventsSink
 	virtual void OnEvent( KeyValues *pEvent );
 
-#if defined( CLIENT_DLL ) && !defined( NO_STEAM )
+#ifdef CLIENT_DLL
 	bool LoggedIntoSteam() { return ( steamapicontext->SteamUser() && steamapicontext->SteamUserStats() && steamapicontext->SteamUser()->BLoggedOn() ); }
 #else
 	bool LoggedIntoSteam() { return false; }
@@ -111,28 +88,8 @@ public:
 	const CUtlVector<int>& GetAchievedDuringCurrentGame( int nPlayerSlot );
 	void ResetAchievedDuringCurrentGame( int nPlayerSlot );
 
-	// [sbodenbender] brought over from orange box
-	void SetAchievementThink( CBaseAchievement *pAchievement, float flThinkTime );
-
-	bool SyncAchievementsToTitleData( int iController, SyncAchievementValueDirection_t eOp );
-
-	void SendWriteProfileEvent();
-	void SendResetProfileEvent();
-	UIProfileInfo* GetUIProfileInfo() { return &m_UIProfileInfo; };
-	void ResetProfileInfo();
-
-	bool GetWriteProfileResult() { return m_writeProfileResult; }
-	void SetWriteProfileResult(bool result) { m_writeProfileResult = result; }
-
-	CUserMessageBinder m_UMCMsgAchievementEvent;
-
 private:
 	void FireGameEvent( IGameEvent *event );
-
-	// [sbodenbender] gobetween for UI and profile data
-	UIProfileInfo				m_UIProfileInfo;
-	bool						m_writeProfileResult;
-
 	void OnKillEvent( CBaseEntity *pVictim, CBaseEntity *pAttacker, CBaseEntity *pInflictor, IGameEvent *event );
 	void ResetAchievement_Internal( CBaseAchievement *pAchievement );
 
@@ -144,14 +101,6 @@ private:
 	CUtlVector<CBaseAchievement *> m_vecComponentListeners[MAX_SPLITSCREEN_PLAYERS];	// vector of achievements that are listening for components that make up an achievement
 	CUtlVector<CBaseAchievement *>	 m_vecAchievementInOrder[MAX_SPLITSCREEN_PLAYERS];	// vector of all achievements for accessing by display order
 	CUtlVector<CBaseAchievement *>	 m_vecAwardInOrder[MAX_SPLITSCREEN_PLAYERS];		// vector of all asset award achievements for accessing by display order
-
-	// [sbodenbender] brought over from orange box
-	struct achievementthink_t
-	{
-		float			 m_flThinkTime;
-		CBaseAchievement *pAchievement;
-	};
-	CUtlVector<achievementthink_t> m_vecThinkListeners;					// vector of achievements that are actively thinking
 
 	float m_flLevelInitTime[MAX_SPLITSCREEN_PLAYERS];
 	float m_flLastClassChangeTime[MAX_SPLITSCREEN_PLAYERS];		// Time when player last changed class
@@ -181,39 +130,8 @@ private:
 	void ClearAchievementData( int nUserSlot );
 };
 
-class CAchievementMgrDelegateIAchievementMgr : public IAchievementMgr
-{
-public:
-	virtual IAchievement* GetAchievementByIndex( int index, int nPlayerSlot ) { return m_pDelegate->CAchievementMgr::GetAchievementByIndex( index, nPlayerSlot ); }
-	virtual IAchievement* GetAchievementByDisplayOrder( int orderIndex, int nPlayerSlot ) { return m_pDelegate->CAchievementMgr::GetAchievementByDisplayOrder( orderIndex, nPlayerSlot ); }
-	virtual IAchievement* GetAwardByDisplayOrder( int orderIndex, int nPlayerSlot )  { return m_pDelegate->CAchievementMgr::GetAwardByDisplayOrder( orderIndex, nPlayerSlot ); }
-	virtual CBaseAchievement* GetAchievementByID ( int id, int nPlayerSlot )  { return m_pDelegate->CAchievementMgr::GetAchievementByID( id, nPlayerSlot ); }
-	virtual int GetAchievementCount( bool bAssets = false ) { return m_pDelegate->CAchievementMgr::GetAchievementCount( bAssets ); }
-	virtual void InitializeAchievements( ) { m_pDelegate->CAchievementMgr::InitializeAchievements(); }
-	virtual void AwardAchievement( int nAchievementID, int nPlayerSlot ) { m_pDelegate->CAchievementMgr::AwardAchievement( nAchievementID, nPlayerSlot ); }
-	virtual void OnMapEvent( const char *pchEventName, int nPlayerSlot ) { m_pDelegate->CAchievementMgr::OnMapEvent( pchEventName, nPlayerSlot ); }
-	virtual void SaveGlobalStateIfDirty( ) { m_pDelegate->CAchievementMgr::SaveGlobalState(); }
-	virtual bool HasAchieved( const char *pchName, int nPlayerSlot ) { return m_pDelegate->CAchievementMgr::HasAchieved( pchName, nPlayerSlot ); }
-	virtual const CUtlVector<int>& GetAchievedDuringCurrentGame( int nPlayerSlot ) { return m_pDelegate->CAchievementMgr::GetAchievedDuringCurrentGame( nPlayerSlot ); }
-	virtual bool WereCheatsEverOn() { return m_pDelegate->CAchievementMgr::WereCheatsEverOn(); }
-
-	virtual UIProfileInfo* GetUIProfileInfo() { return m_pDelegate->CAchievementMgr::GetUIProfileInfo(); }
-	virtual void ResetProfileInfo() { m_pDelegate->CAchievementMgr::ResetProfileInfo(); }
-	virtual void SendWriteProfileEvent() { m_pDelegate->CAchievementMgr::SendWriteProfileEvent(); }
-	virtual void SendResetProfileEvent() { m_pDelegate->CAchievementMgr::SendResetProfileEvent(); }
-	virtual bool GetWriteProfileResult() { return m_pDelegate->CAchievementMgr::GetWriteProfileResult(); }
-
-	explicit CAchievementMgrDelegateIAchievementMgr( CAchievementMgr *pDelegate ) : m_pDelegate( pDelegate ) {}
-
-protected:
-	CAchievementMgr *m_pDelegate;
-};
-
 // helper functions
 const char *GetModelName( CBaseEntity *pBaseEntity );
-#if defined ( _X360 )
-bool IsXboxFriends( int userID, int entityIndex );
-#endif
 
 #ifdef CLIENT_DLL
 bool CalcPlayersOnFriendsList( int iMinPlayers );
@@ -225,6 +143,6 @@ int	CalcTeammateCount();
 extern ConVar	cc_achievement_debug;
 
 #ifdef CLIENT_DLL
-bool MsgFunc_AchievementEvent( const CCSUsrMsg_AchievementEvent &msg );
+void MsgFunc_AchievementEvent( bf_read &msg );
 #endif // CLIENT_DLL
 #endif // ACHIEVEMENTMGR_H

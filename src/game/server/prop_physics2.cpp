@@ -13,8 +13,10 @@
 #include "datacache/imdlcache.h"
 #include <vphysics2_interface_flags.h>
 #include "phzfile.h"
+#include "vcollide2.h"
 
 extern IPhysics2World      *g_pPhys2World;
+ConVar phys_shoot_torque( "phys_shoot_torque", "100000000" );
 
 ConVar g_cv_phys2_shoot_speed("phys2_shoot_speed", "250");
 
@@ -22,6 +24,7 @@ ConVar g_cv_phys2_shoot_speed("phys2_shoot_speed", "250");
 
 void CPhysics2Prop::Spawn( void )
 {
+	PHYSICS2_DEBUG_CONTEXT( );
 	SetNetworkQuantizeOriginAngAngles( true );
 
 	if ( FClassnameIs( this, "physics2_prop" ) )
@@ -32,36 +35,18 @@ void CPhysics2Prop::Spawn( void )
 	if ( IsMarkedForDeletion() )
 		return;
 
-	m_pCookedInertia = NULL;
-	m_pInertia = NULL;
-	m_pShape = NULL;
+	const Physics2VCollide_t *pCollision = modelinfo->GetPhysics2VCollide(GetModelIndex());
+	uint nShapeCount = pCollision->m_nShapeCount;
 
-	const Physics2PropCollision_t *propCollision = modelinfo->GetPhysics2PropCollision(GetModelIndex());
-	m_pShape = propCollision->m_pShape;
-	m_pInertia = propCollision->m_pInertia;
-
-	if(!m_pShape)
-		m_pShape = g_pPhysics2ResourceManager->GetStockShape(PHYSICS2_STOCK_SPHERE_1M);
-	
-	if(!m_pInertia)
-	{
-		m_pCookedInertia = g_pPhysics2->GetCook()->CookInertia(m_pShape);
-		m_pInertia = m_pCookedInertia->GetInertia();
-	}
-	m_pActor = g_pPhys2World->AddActor(m_pShape, m_pInertia);
-	fltx4 pos = LoadUnaligned3SIMD(&GetAbsOrigin().x);
-	m_pActor->SetPosition(pos);
-	m_pActor->SetUserData((uintp)static_cast<CBaseEntity*>(this));
+	m_pActor = g_pPhys2World->AddActor3( pCollision->m_ppShapes, pCollision->m_ppInertias[0], nShapeCount, GetAbsOrigin(), GetAbsAngles() );
+	m_pActor->SetUserData((uintptr_t)static_cast<CBaseEntity*>(this));
+	m_pActor->WakeUp();
 }
 
 CPhysics2Prop::~CPhysics2Prop()
 {
-	if(m_pCookedInertia)
-		g_pPhysics2->GetCook()->Destroy(m_pCookedInertia);
 	m_pActor->SetUserData(0);
 	g_pPhys2World->Destroy(m_pActor);
-	//g_pPhys2World->Destroy(m_pBoxActor);
-	//g_pPhysics2ResourceManager->Release(m_pBoxShape);
 }
 
 
@@ -80,15 +65,8 @@ void CPhysics2Prop::Precache( void )
 
 void CPhysics2Prop::VPhysicsUpdate( IPhysicsObject *pPhysicsNull )
 {
-	Assert(!pPhysicsNull);
-	union 
-	{
-		struct{float x,y,z,w;}f;
-		fltx4 v4;
-	}temp;
-	Assert(m_pActor->GetUserData() == (uintp)this);
-	temp.v4 = m_pActor->GetPosition();
-	SetAbsOrigin(Vector(temp.f.x,temp.f.y,temp.f.z));
+	Assert(m_pActor->GetUserData() == (uintptr_t)this);
+	SetAbsOrigin(m_pActor->GetPosition());
 
 	QAngle angles;
 	QuaternionAngles(m_pActor->GetOrientation(), angles);
@@ -106,7 +84,7 @@ END_DATADESC()
 
 LINK_ENTITY_TO_CLASS( prop_physics2, CPhysics2Prop );
 
-CON_COMMAND_F( phys2_shoot, "<tank|boomer|smoker|witch|hunter|mob|common> <auto> <ragdoll> <area>.  Shoots a phys2 object.", FCVAR_CHEAT )
+CON_COMMAND_F( phys2_shoot, "Shoots a phys2 object.", FCVAR_CHEAT )
 {
 	CBasePlayer *commandIssuer = UTIL_GetCommandClient();
 	if( commandIssuer == NULL )
@@ -125,11 +103,81 @@ CON_COMMAND_F( phys2_shoot, "<tank|boomer|smoker|witch|hunter|mob|common> <auto>
 	if ( tr.fraction != 1.0 )
 		spawnPos += spawnOffset;
 
+	const char *pModel = "models/props_plants/claypot03.mdl"; //"models/props_crates/supply_crate01.mdl";
 	CBaseEntity *pEntity = CBaseEntity::CreateNoSpawn("prop_physics2", spawnPos, QAngle(0,0,0));
-	pEntity->SetModelName(/*castable_string_t*/MAKE_STRING("models/props_crates/supply_crate01.mdl"));
+	pEntity->SetModelName(/*castable_string_t*/MAKE_STRING(pModel));
 	pEntity->Precache();
-	pEntity->SetModel("models/props_crates/supply_crate01.mdl");
+	pEntity->SetModel(pModel);
 	pEntity->Spawn();
-	static_cast<CPhysics2Prop*>(pEntity)->m_pActor->SetVelocity(LoadUnaligned3SIMD(&velocity.x));
-	//static_cast<CPhysics2Prop*>(pEntity)->m_pBoxActor->;
+	static_cast<CPhysics2Prop*>(pEntity)->m_pActor->SetVelocity(velocity);
 }
+
+CON_COMMAND_F( phys_shoot, "Shoots a phys object.", FCVAR_CHEAT )
+{
+	CBasePlayer *commandIssuer = UTIL_GetCommandClient();
+	if( commandIssuer == NULL )
+		return ;
+	Vector spawnOffset(0,0,24);
+	Vector forward;
+	commandIssuer->EyeVectors( &forward );
+
+	trace_t tr;
+	UTIL_TraceLine( commandIssuer->EyePosition(), commandIssuer->EyePosition() + forward * 100, MASK_ZOMBIESOLID, commandIssuer, COLLISION_GROUP_NONE, &tr );
+	float flShootSpeed = g_cv_phys2_shoot_speed.GetFloat();
+
+	const char *pModel = "models/props_plants/claypot03.mdl"; //"models/props_crates/supply_crate01.mdl";
+	for( int nParam = 1; nParam < args.ArgC(); ++nParam )
+	{
+		const char *pParam = args[nParam];
+		if( !Q_strcmp(pParam, "0") )
+		{
+			flShootSpeed = 0;
+			continue;
+		}
+
+		float flTentativeShootSpeed = Q_atof( pParam );
+		if( flTentativeShootSpeed != 0 )
+		{
+			flShootSpeed = flTentativeShootSpeed;
+		}
+		else
+		{
+			pModel = args[nParam];
+			DevMsg( "Using model \"%s\"\n", pModel );
+		}
+	}
+
+	//CBaseEntity *pTemp = CreateEntityByName("prop_physics2");
+	Vector velocity = forward * flShootSpeed;
+	Vector spawnPos = tr.endpos;
+	if ( tr.fraction != 1.0 )
+	{
+		spawnPos += spawnOffset;
+	}
+
+	CBaseEntity *pEntity = CBaseEntity::CreateNoSpawn("prop_physics", spawnPos, QAngle(0,0,0));
+	pEntity->SetModelName(/*castable_string_t*/MAKE_STRING(pModel));
+	pEntity->Precache();
+	pEntity->SetModel(pModel);
+	pEntity->AddSpawnFlags( SF_PHYSPROP_FORCE_SERVER_SIDE );
+	pEntity->Spawn();
+	if( IPhysicsObject *pPhysObj = pEntity->VPhysicsGetObject() )
+	{
+		pPhysObj->AddVelocity( &velocity, NULL );
+		pPhysObj->ApplyTorqueCenter( AngularImpulse( 0, 0, phys_shoot_torque.GetFloat() ) );
+	}
+}
+
+void CollectEntityModelName( const CCommand& args )
+{
+	CBaseEntity * pEntity = UTIL_GetCommandClient();
+	FileHandle_t f = g_pFullFileSystem->Open( "CollectedEntities.txt", "at" );
+	if( f != FILESYSTEM_INVALID_HANDLE )
+	{
+		g_pFullFileSystem->FPrintf( f, "%s\n", pEntity->GetModelName().ToCStr() );
+		g_pFullFileSystem->Close( f );
+	}
+}
+
+static ConCommand collect_entity_model_name( "collect_entity_model_name", CollectEntityModelName, "Collect model names of the entities you're pointing at", FCVAR_CHEAT );
+

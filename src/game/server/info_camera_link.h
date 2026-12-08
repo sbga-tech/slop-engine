@@ -24,7 +24,7 @@ CBaseEntity *CreateInfoCameraLink( CBaseEntity *pTarget, CPointCamera *pCamera )
 //-----------------------------------------------------------------------------
 // Sets up visibility 
 //-----------------------------------------------------------------------------
-void PointCameraSetupVisibility( EnginePVSContext_t *pEnginePVSContext, CBaseEntity *pPlayer, int area, unsigned char *pvs, int pvssize );
+void PointCameraSetupVisibility( CBaseEntity *pPlayer, int area, unsigned char *pvs, int pvssize );
 
 
 

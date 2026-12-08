@@ -26,7 +26,7 @@ public:
 		m_vecOrigin.GetForModify().Init();
 	}
 
-	CNetworkVectorXYZ( m_vecOrigin );
+	CNetworkVector( m_vecOrigin );
 };
 
 

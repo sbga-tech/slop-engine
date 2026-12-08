@@ -24,6 +24,7 @@ IMPLEMENT_SERVERCLASS_ST(CSteamJet, DT_SteamJet)
 	SendPropInt(SENDINFO(m_nType), 32, SPROP_UNSIGNED),
 	SendPropInt( SENDINFO(m_spawnflags), 8, SPROP_UNSIGNED ),
 	SendPropFloat(SENDINFO(m_flRollSpeed), 0, SPROP_NOSCALE),
+	SendPropStringT( SENDINFO(m_NoiseStart) ),
 END_SEND_TABLE()
 
 LINK_ENTITY_TO_CLASS( env_steam, CSteamJet );
@@ -38,6 +39,7 @@ BEGIN_DATADESC( CSteamJet )
 	DEFINE_KEYFIELD( m_InitialState,	FIELD_BOOLEAN,	"InitialState" ),
 	DEFINE_KEYFIELD( m_nType,		FIELD_INTEGER,	"Type" ),
 	DEFINE_KEYFIELD( m_flRollSpeed, FIELD_FLOAT, "RollSpeed" ),
+	DEFINE_KEYFIELD( m_NoiseStart, FIELD_SOUNDNAME, "StartNoise" ),
 
 	//Regular fields
 	DEFINE_FIELD( m_bEmit, FIELD_INTEGER ),
@@ -83,8 +85,10 @@ void CSteamJet::Spawn( void )
 
 void CSteamJet::Precache( void )
 {
+	#ifndef TERROR
 	PrecacheMaterial( "particle/particle_smokegrenade" );
 	PrecacheMaterial( "sprites/heatwave" );
+	#endif
 }
 
  void CSteamJet::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )

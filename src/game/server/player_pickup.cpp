@@ -8,10 +8,6 @@
 #include "cbase.h"
 #include "player_pickup.h"
 
-#ifdef PORTAL
-#include "portal_player.h"
-#endif
-
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -129,7 +125,7 @@ Vector Pickup_DefaultPhysGunLaunchVelocity( const Vector &vecForward, float flMa
 	float mass = flMass;
 	if ( mass > 100 )
 	{
-		mass = MIN( mass, 1000 );
+		mass = min( mass, 1000 );
 		float flForceMin = physcannon_minforce.GetFloat();
 		flForce = SimpleSplineRemapValClamped( mass, 100, 600, flForceMax, flForceMin );
 	}

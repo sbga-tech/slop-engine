@@ -8,11 +8,11 @@
 #include "nav_mesh.h"
 #include "fmtstr.h"
 
-#include "NextBotPath.h"
-#include "NextBotInterface.h"
-#include "NextBotLocomotionInterface.h"
-#include "NextBotBodyInterface.h"
-#include "NextBotUtil.h"
+#include "nextbotpath.h"
+#include "nextbotinterface.h"
+#include "nextbotlocomotioninterface.h"
+#include "nextbotbodyinterface.h"
+#include "nextbotutil.h"
 
 #include "tier0/vprof.h"
 
@@ -20,7 +20,6 @@
 #include "tier0/memdbgon.h"
 
 ConVar NextBotPathDrawIncrement( "nb_path_draw_inc", "100", FCVAR_CHEAT );
-ConVar NextBotPathDrawSegmentCount( "nb_path_draw_segment_count", "100", FCVAR_CHEAT );
 ConVar NextBotPathSegmentInfluenceRadius( "nb_path_segment_influence_radius", "100", FCVAR_CHEAT );
 
 //--------------------------------------------------------------------------------------------------------------
@@ -149,25 +148,16 @@ bool Path::ComputePathDetails( INextBot *bot, const Vector &start )
 							to->pos = startDrop;
 							to->type = DROP_DOWN;
 
-							// insert a duplicate node to represent the bottom of the fall
-							if ( m_segmentCount < MAX_PATH_SEGMENTS-1 )
-							{
-								// copy nodes down
-								for( int j=m_segmentCount; j>i; --j )
-									m_path[j] = m_path[j-1];
+							Segment newSegment = *to;
 
-								// path is one node longer
-								++m_segmentCount;
+							newSegment.pos.x = endDrop.x;
+							newSegment.pos.y = endDrop.y;
+							newSegment.pos.z = ground;
+							newSegment.type = ON_GROUND;
 
-								// move index ahead into the new node we just duplicated
-								++i;
-
-								m_path[i].pos.x = endDrop.x;
-								m_path[i].pos.y = endDrop.y;
-								m_path[i].pos.z = ground;
-								
-								m_path[i].type = ON_GROUND;
-							}						
+							// insert a node to represent the bottom of the fall
+							InsertSegment( newSegment, i+1 );
+							++i;												
 						}
 					}
 				}
@@ -290,8 +280,7 @@ bool Path::ComputePathDetails( INextBot *bot, const Vector &start )
 			newSegment.pos = launchPos - forward * halfWidth;
 			newSegment.type = JUMP_OVER_GAP;
 
-			InsertSegment( newSegment, i+1 );
-			
+			InsertSegment( newSegment, i+1 );			
 			++i;
 		}
 		else if ( (closeTo.z - closeFrom.z) > stepHeight )
@@ -318,46 +307,57 @@ bool Path::ComputePathDetails( INextBot *bot, const Vector &start )
 			}
 
 			InsertSegment( newSegment, i+1 );
-
 			++i;			
 		}
-
-		/** RETHINK THIS.  It doesn't work in general cases, and messes up on doorways
-		else if ( from->type == ON_GROUND && from->how <= GO_WEST )
+		else if ( ( from->type == ON_GROUND || from->type == NUM_SEGMENT_TYPES ) && to->how <= GO_WEST )
 		{
-			// if any segment is not directly walkable, add a segment
-			// fixup corners that are being cut too tightly
-			if ( mover && !mover->IsPotentiallyTraversable( from->pos, to->pos ) )
+			// if we don't have a straight shot at the next point, need an intermediate point
+			if ( !from->area->IsLineToPointWithinPortal( to->area, (NavDirType)to->how, from->pos, to->pos, hullWidth * 0.5f ) )
 			{
+				// insert a path node on this nav area's side to avoid cutting corners
 				Segment newSegment = *from;
-				
-				if ( bot->IsDebugging( INextBot::PATH ) )
-				{
-					NDebugOverlay::HorzArrow( from->pos, to->pos, 3.0f, 255, 0, 0, 255, true, 3.0f );
-				}
-
-				//newSegment.pos = from->area->GetCenter();
 				
 				Vector2D shift;
 				DirectionToVector2D( OppositeDirection( (NavDirType)to->how ), &shift );
-												
-				newSegment.pos = to->pos;
-				newSegment.pos.x += hullWidth * shift.x;
-				newSegment.pos.y += hullWidth * shift.y;
+
+				// move position back into this cell to make sure the entity stays completely inside before crossing
+				// for small cells, don't retreat more than half way into the cell
+				float halfFromCellSize = ( ( to->how == GO_NORTH || to->how == GO_SOUTH ) ? from->area->GetSizeY() : from->area->GetSizeX() ) * 0.5f;
+				float shiftAmount = MIN( hullWidth/2.0f, halfFromCellSize * 0.8f );
 				
+				// get incoming edge position and offset it by the shiftAmount
+				Vector newPos =  to->pos;
+				Vector nwCorner = to->area->GetCorner( NORTH_WEST );
+				Vector seCorner = to->area->GetCorner( SOUTH_EAST );
+				Vector2D offset( 0.0f, 0.0f );
+				switch ( to->how )
+				{
+				case GO_NORTH:
+					newPos.y = seCorner.y + shiftAmount;
+					break;
+				case GO_EAST:
+					newPos.x = nwCorner.x - shiftAmount;
+					break;
+				case GO_SOUTH:
+					newPos.y = nwCorner.y - shiftAmount;
+					break;
+				case GO_WEST:
+					newPos.x = seCorner.x + shiftAmount;
+					break;
+				}
+
+				newSegment.pos = newPos;
 				newSegment.type = ON_GROUND;
 
-				if ( bot->IsDebugging( INextBot::PATH ) )
+				if ( bot->IsDebugging( NEXTBOT_PATH ) )
 				{
 					NDebugOverlay::Cross3D( newSegment.pos, 15.0f, 255, 0, 255, true, 3.0f );
 				}
 
-				InsertSegment( newSegment, i+1 );
-				
-				i += 2;
+				InsertSegment( newSegment, i+1 );				
+				++i;
 			}
 		}
-		*/
 	}
 
 	return true;
@@ -449,7 +449,7 @@ void Path::Draw( const Path::Segment *start ) const
 	CFmtStr msg;
 
 	// limit length of path we draw
-	int count = NextBotPathDrawSegmentCount.GetInt();
+	int count = 20;
 
 	const Segment *s = start ? start : FirstSegment();
 	int i=0;
@@ -1039,11 +1039,18 @@ const Path::Data &Path::GetCursorData( void ) const
  */
 void Path::ComputeAreaCrossing( INextBot *bot, const CNavArea *from, const Vector &fromPos, const CNavArea *to, NavDirType dir, Vector *crossPos ) const
 {
-	from->ComputeClosestPointInPortal( to, dir, fromPos, crossPos );
+	float margin = 0.0f;
+	if( bot && bot->GetBodyInterface() )
+	{
+		margin = ( bot->GetBodyInterface()->GetHullWidth() / 2.0f ) + 5.0f; //Padding on half-hull
+	}
+	from->ComputeClosestPointInPortal( to, dir, fromPos, crossPos, margin );
 
-	// move goal position into the goal area a bit to avoid running directly along the edge of an area against a wall, etc
-	// don't do this unless area is against a wall - and what if our hull is wider than the area?
-	// AddDirectionVector( crossPos, dir, bot->GetBodyInterface()->GetHullWidth()/2.0f );
+	// move goal position into the goal area to make sure the entity gets completely inside
+	// for small cells, don't go more than half way into the cell
+	float halfToCellSize = ( ( dir == NORTH || dir == SOUTH ) ? to->GetSizeY() : to->GetSizeX() ) * 0.5f;
+	float shiftAmount = MIN( bot->GetBodyInterface()->GetHullWidth()/2.0f, halfToCellSize * 0.8f );
+	AddDirectionVector( crossPos, dir, shiftAmount );
 }
 
 

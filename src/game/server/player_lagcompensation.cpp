@@ -7,14 +7,14 @@
 
 #include "cbase.h"
 
-#include "tier0/platform.h"
 #include "player_lagcompensation.h"
 #include "usercmd.h"
 #include "inetchannelinfo.h"
 #include "utllinkedlist.h"
-#include "BaseAnimatingOverlay.h"
+#include "baseanimatingoverlay.h"
 #include "tier0/vprof.h"
-#include "collisionutils.h"
+#include "nextbot.h"
+#include "nextbotmanager.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -33,23 +33,50 @@
 #define LAG_COMPENSATION_ERROR_EPS_SQR ( 4.0f * 4.0f )
 
 ConVar sv_unlag( "sv_unlag", "1", FCVAR_DEVELOPMENTONLY, "Enables player lag compensation" );
-ConVar sv_maxunlag( "sv_maxunlag", "0.200", FCVAR_RELEASE, "Maximum lag compensation in seconds", true, 0.0f, true, 1.0f );
+ConVar sv_maxunlag( "sv_maxunlag", "1.0", FCVAR_DEVELOPMENTONLY, "Maximum lag compensation in seconds", true, 0.0f, true, 1.0f );
 ConVar sv_lagflushbonecache( "sv_lagflushbonecache", "1", FCVAR_DEVELOPMENTONLY, "Flushes entity bone cache on lag compensation" );
 ConVar sv_showlagcompensation( "sv_showlagcompensation", "0", FCVAR_CHEAT, "Show lag compensated hitboxes whenever a player is lag compensated." );
-ConVar sv_showlagcompensation_duration( "sv_showlagcompensation_duration", "4.0", FCVAR_CHEAT, "Duration to show lag-compensated hitboxes", true, 0.0f, true, 10.0f );
 ConVar sv_lagcompensationforcerestore( "sv_lagcompensationforcerestore", "1", FCVAR_CHEAT, "Don't test validity of a lag comp restore, just do it.");
 
 ConVar sv_unlag_fixstuck( "sv_unlag_fixstuck", "0", FCVAR_DEVELOPMENTONLY, "Disallow backtracking a player for lag compensation if it will cause them to become stuck" );
 
 ConVar sv_lagpushticks( "sv_lagpushticks", "0", FCVAR_DEVELOPMENTONLY, "Push computed lag compensation amount by this many ticks." );
 
-ConVar sv_lagcompensateself( "sv_lagcompensateself", "0", FCVAR_CHEAT, "Player can lag compensate themselves." );
-
-#define COSINE_20F 0.93969f
-#define SINE_20F 0.34202f
-
 static CLagCompensationManager g_LagCompensationManager( "CLagCompensationManager" );
 ILagCompensationManager *lagcompensation = &g_LagCompensationManager;
+
+
+//-----------------------------------------------------------------------------
+inline NextBotCombatCharacter *ToNextBotCombatCharacter( INextBot *bot )
+{
+	if ( bot )
+		return bot->GetNextBotCombatCharacter();
+	return NULL;
+}
+
+class NextBotLagRecordCreator
+{
+public:
+	explicit NextBotLagRecordCreator( CUtlRBTree< CBaseEntity * > &rbEntityList ) :
+		m_rbEntityList( rbEntityList )
+	{
+	}
+
+	bool operator () ( INextBot *bot )
+	{
+		NextBotCombatCharacter *thisBot = ToNextBotCombatCharacter( bot );
+		if ( thisBot != NULL )
+		{
+			if ( m_rbEntityList.Find( thisBot ) == m_rbEntityList.InvalidIndex() )
+			{
+				m_rbEntityList.Insert( thisBot );
+			}
+		}
+		return true;
+	}
+private:
+	CUtlRBTree< CBaseEntity * > &m_rbEntityList;
+};
 
 //
 // Try to take the player from his current origin to vWantedPos.
@@ -81,7 +108,7 @@ static void RestoreEntityTo( CBaseEntity *pEntity, const Vector &vWantedPos )
 		LC_SetAbsOrigin( pEntity, vWantedPos, true );
 	}
 
-	unsigned int mask = MASK_PLAYERSOLID; 
+	unsigned int mask = IsASurvivorTeam( pEntity->GetTeamNumber() ) ? MASK_SURVIVORSOLID : MASK_ZOMBIESOLID;
 	UTIL_TraceEntity( pEntity, vWantedPos, vWantedPos, mask, pEntity, COLLISION_GROUP_PLAYER_MOVEMENT, &tr );
 	if ( tr.startsolid || tr.allsolid )
 	{
@@ -148,6 +175,33 @@ void CLagCompensationManager::FrameUpdatePostEntityThink()
 	
 	VPROF_BUDGET( "FrameUpdatePostEntityThink", "CLagCompensationManager" );
 
+	// Clear out the invalid entities
+	CUtlVector< EHANDLE > invalidList;
+	FOR_EACH_MAP( m_CompensatedEntities, i )
+	{
+		EHANDLE key;
+		key = m_CompensatedEntities.Key( i );
+		if ( !key.Get() )
+		{
+			// Note that the EHANDLE is NULL now
+			invalidList.AddToTail( key );
+			continue;
+		}
+	}
+
+	// Wipe any deleted entities from the list
+	for ( int i = 0; i < invalidList.Count(); ++i )
+	{
+		int slot = m_CompensatedEntities.Find( invalidList[ i ] );
+		Assert( slot != m_CompensatedEntities.InvalidIndex() );
+		if ( slot == m_CompensatedEntities.InvalidIndex() )
+			continue;
+
+		EntityLagData *ld = m_CompensatedEntities[ slot ];
+		delete ld;
+		m_CompensatedEntities.RemoveAt( slot );
+	}
+
 	CUtlRBTree< CBaseEntity * > rbEntityList( 0, 0, DefLessFunc( CBaseEntity * ) );
 
 	// Add active players
@@ -164,6 +218,10 @@ void CLagCompensationManager::FrameUpdatePostEntityThink()
 			rbEntityList.Insert( pPlayer );
 		}
 	}
+
+	// Add Nextbots
+	NextBotLagRecordCreator lagRecorder( rbEntityList );
+	TheNextBots().ForEachBot(lagRecorder);
 
 	// Add any additional entities
 	for ( int i = m_AdditionalEntities.FirstInorder(); i != m_AdditionalEntities.InvalidIndex(); i = m_AdditionalEntities.NextInorder( i ) )
@@ -303,22 +361,6 @@ void CLagCompensationManager::StartLagCompensation( CBasePlayer *player, LagComp
 	m_weaponAngles = weaponAngles;
 	m_weaponRange = weaponRange;
 
-	// populate position, angles and range if the provided values are zeroed
-	if ( m_weaponPos == vec3_origin )
-	{
-		m_weaponPos = m_pCurrentPlayer->EyePosition();
-	}
-
-	if ( m_weaponAngles == vec3_angle )
-	{
-		m_weaponAngles = m_pCurrentPlayer->EyeAngles();
-	}
-
-	if ( m_weaponRange <= 0 )
-	{
-		m_weaponRange = FLOAT32_MAX;
-	}
-
 	// Iterate all lag compensatable entities
 	const CBitVec<MAX_EDICTS> *pEntityTransmitBits = engine->GetEntityTransmitBitsForClient( player->entindex() - 1 );
 
@@ -333,8 +375,8 @@ void CLagCompensationManager::StartLagCompensation( CBasePlayer *player, LagComp
 			continue;
 		}
 
-		// Don't lag compensate self, unless we've set a convar explicitly allowing it
-		if ( player == pEntity && !sv_lagcompensateself.GetBool() )
+		// Don't lag compensate self
+		if ( player == pEntity )
 		{
 			continue;
 		}
@@ -359,7 +401,7 @@ bool CLagCompensationManager::BacktrackEntity( CBaseEntity *entity, float flTarg
 	if ( track->Count() <= 0 )
 		return false;
 
-	intp curr = track->Head();
+	int curr = track->Head();
 
 	LagRecord *prevRecord = NULL;
 	LagRecord *record = NULL;
@@ -446,7 +488,8 @@ bool CLagCompensationManager::BacktrackEntity( CBaseEntity *entity, float flTarg
 	{
 		// Try to move to the wanted position from our current position.
 		trace_t tr;
-		UTIL_TraceEntity( entity, org, org, MASK_PLAYERSOLID, &tr );
+		unsigned int mask = IsASurvivorTeam( entity->GetTeamNumber() ) ? MASK_SURVIVORSOLID : MASK_ZOMBIESOLID;
+		UTIL_TraceEntity( entity, org, org, mask, &tr );
 		if ( tr.startsolid || tr.allsolid )
 		{
 			if ( sv_unlag_debug.GetBool() )
@@ -481,7 +524,7 @@ bool CLagCompensationManager::BacktrackEntity( CBaseEntity *entity, float flTarg
 			}
 
 			// now trace us back as far as we can go
-			unsigned int mask = MASK_PLAYERSOLID;
+			unsigned int mask = IsASurvivorTeam( entity->GetTeamNumber() ) ? MASK_SURVIVORSOLID : MASK_ZOMBIESOLID;
 			UTIL_TraceEntity( entity, entity->GetAbsOrigin(), org, mask, &tr );
 
 			if ( tr.startsolid || tr.allsolid )
@@ -524,13 +567,13 @@ bool CLagCompensationManager::BacktrackEntity( CBaseEntity *entity, float flTarg
 	}
 
 	// Use absolute equality here
-	if ( ( mins != entity->WorldAlignMins() ) ||
-		 ( maxs != entity->WorldAlignMaxs() ) )
+	if ( ( mins != entity->CollisionProp()->OBBMins() ) ||
+		 ( maxs != entity->CollisionProp()->OBBMaxs() ) )
 	{
 		flags |= LC_SIZE_CHANGED;
-		restore->m_vecMins = entity->WorldAlignMins() ;
-		restore->m_vecMaxs = entity->WorldAlignMaxs();
-		entity->SetSize( mins, maxs );
+		restore->m_vecMins = entity->CollisionProp()->OBBMins();
+		restore->m_vecMaxs = entity->CollisionProp()->OBBMaxs();
+		entity->CollisionProp()->SetCollisionBounds( mins, maxs );
 		change->m_vecMins = mins;
 		change->m_vecMaxs = maxs;
 	}
@@ -556,16 +599,14 @@ bool CLagCompensationManager::BacktrackEntity( CBaseEntity *entity, float flTarg
 	case LAG_COMPENSATE_HITBOXES_ALONG_RAY:
 		skipAnims = false;
 		{
-			// don't bother to set up lag-compensated animation layers on entities that fall outside a 20-degree cone from the weapon firing point
-			Vector vecWeaponForward;
-			AngleVectors( m_weaponAngles, &vecWeaponForward );
-			if ( !IsSphereIntersectingCone( entity->WorldSpaceCenter(), entity->BoundingRadius() + 10.0f, m_weaponPos, vecWeaponForward, SINE_20F, COSINE_20F ) )
+			Vector forward;
+			AngleVectors( m_weaponAngles, &forward );
+
+			const float maxRange = 100.0f;
+			float range = DistanceToRay( entity->WorldSpaceCenter(), m_weaponPos, m_weaponPos + forward * m_weaponRange );
+			if ( range < 0.0f || range > maxRange )
 			{
 				skipAnims = true;
-
-				//indicate ignored entities with a red box
-				if( sv_showlagcompensation.GetInt() == 1 && entity->GetBaseAnimating() )
-					debugoverlay->AddBoxOverlay( entity->WorldSpaceCenter(), Vector(-3,-3,-3), Vector(3,3,3), QAngle(0,0,0), 255,0,0,255, sv_showlagcompensation_duration.GetFloat() * 0.125f );
 			}
 		}
 		break;
@@ -582,20 +623,38 @@ bool CLagCompensationManager::BacktrackEntity( CBaseEntity *entity, float flTarg
 		restore->m_masterSequence = pAnimating->GetSequence();
 		restore->m_masterCycle = pAnimating->GetCycle();
 
-		pAnimating->SetSequence(record->m_masterSequence);
-		pAnimating->SetCycle(record->m_masterCycle);
-
-		// populate restore record's pose parameters
-		CStudioHdr *pHdr = pAnimating->GetModelPtr();
-		if ( pHdr )
+		bool interpolationAllowed = false;
+		if( prevRecord && (record->m_masterSequence == prevRecord->m_masterSequence) )
 		{
-			for( int i=0; i<pHdr->GetNumPoseParameters(); i++ )
-			{
-				restore->m_flPoseParameters[i] = pAnimating->GetPoseParameter( i );
+			// If the master state changes, all layers will be invalid too, so don't interp (ya know, interp barely ever happens anyway)
+			interpolationAllowed = true;
+		}
+		
+		////////////////////////
+		// First do the master settings
+		bool interpolatedMasters = false;
+		if( frac > 0.0f && interpolationAllowed )
+		{
+			interpolatedMasters = true;
+			pAnimating->SetSequence( Lerp( frac, record->m_masterSequence, prevRecord->m_masterSequence ) );
+			pAnimating->SetCycle( Lerp( frac, record->m_masterCycle, prevRecord->m_masterCycle ) );
 
-				// apply the record's pose parameter
-				pAnimating->SetPoseParameter( i, record->m_flPoseParameters[i] );
+			if( record->m_masterCycle > prevRecord->m_masterCycle )
+			{
+				// the older record is higher in frame than the newer, it must have wrapped around from 1 back to 0
+				// add one to the newer so it is lerping from .9 to 1.1 instead of .9 to .1, for example.
+				float newCycle = Lerp( frac, record->m_masterCycle, prevRecord->m_masterCycle + 1 );
+				pAnimating->SetCycle(newCycle < 1 ? newCycle : newCycle - 1 );// and make sure .9 to 1.2 does not end up 1.05
 			}
+			else
+			{
+				pAnimating->SetCycle( Lerp( frac, record->m_masterCycle, prevRecord->m_masterCycle ) );
+			}
+		}
+		if( !interpolatedMasters )
+		{
+			pAnimating->SetSequence(record->m_masterSequence);
+			pAnimating->SetCycle(record->m_masterCycle);
 		}
 
 		////////////////////////
@@ -615,20 +674,44 @@ bool CLagCompensationManager::BacktrackEntity( CBaseEntity *entity, float flTarg
 					restore->m_layerRecords[layerIndex].m_sequence = currentLayer->m_nSequence;
 					restore->m_layerRecords[layerIndex].m_weight = currentLayer->m_flWeight;
 
-					
-					currentLayer->m_flCycle = record->m_layerRecords[layerIndex].m_cycle;
-					currentLayer->m_nOrder = record->m_layerRecords[layerIndex].m_order;
-					currentLayer->m_nSequence = record->m_layerRecords[layerIndex].m_sequence;
-					currentLayer->m_flWeight = record->m_layerRecords[layerIndex].m_weight;
-					
+					bool interpolated = false;
+					if( (frac > 0.0f)  &&  interpolationAllowed )
+					{
+						LayerRecord &recordsLayerRecord = record->m_layerRecords[layerIndex];
+						LayerRecord &prevRecordsLayerRecord = prevRecord->m_layerRecords[layerIndex];
+						if( (recordsLayerRecord.m_order == prevRecordsLayerRecord.m_order)
+							&& (recordsLayerRecord.m_sequence == prevRecordsLayerRecord.m_sequence)
+							)
+						{
+							// We can't interpolate across a sequence or order change
+							interpolated = true;
+							if( recordsLayerRecord.m_cycle > prevRecordsLayerRecord.m_cycle )
+							{
+								// the older record is higher in frame than the newer, it must have wrapped around from 1 back to 0
+								// add one to the newer so it is lerping from .9 to 1.1 instead of .9 to .1, for example.
+								float newCycle = Lerp( frac, recordsLayerRecord.m_cycle, prevRecordsLayerRecord.m_cycle + 1 );
+								currentLayer->m_flCycle = newCycle < 1 ? newCycle : newCycle - 1;// and make sure .9 to 1.2 does not end up 1.05
+							}
+							else
+							{
+								currentLayer->m_flCycle = Lerp( frac, recordsLayerRecord.m_cycle, prevRecordsLayerRecord.m_cycle  );
+							}
+							currentLayer->m_nOrder = recordsLayerRecord.m_order;
+							currentLayer->m_nSequence = recordsLayerRecord.m_sequence;
+							currentLayer->m_flWeight = Lerp( frac, recordsLayerRecord.m_weight, prevRecordsLayerRecord.m_weight  );
+						}
+					}
+					if( !interpolated )
+					{
+						//Either no interp, or interp failed.  Just use record.
+						currentLayer->m_flCycle = record->m_layerRecords[layerIndex].m_cycle;
+						currentLayer->m_nOrder = record->m_layerRecords[layerIndex].m_order;
+						currentLayer->m_nSequence = record->m_layerRecords[layerIndex].m_sequence;
+						currentLayer->m_flWeight = record->m_layerRecords[layerIndex].m_weight;
+					}
 				}
 			}
 		}
-
-		//indicate lag-compensated entities with a green box
-		if( sv_showlagcompensation.GetInt() == 1 && entity->GetBaseAnimating() )
-			debugoverlay->AddBoxOverlay( entity->WorldSpaceCenter(), Vector(-3,-3,-3), Vector(3,3,3), QAngle(0,0,0), 0,255,0,255, sv_showlagcompensation_duration.GetFloat() * 0.125f );
-
 	}
 	
 	if ( !flags )
@@ -657,7 +740,7 @@ bool CLagCompensationManager::BacktrackEntity( CBaseEntity *entity, float flTarg
 
 	if( sv_showlagcompensation.GetInt() == 1 && entity->GetBaseAnimating() )
 	{
-		entity->GetBaseAnimating()->DrawServerHitboxes(sv_showlagcompensation_duration.GetFloat(), true);
+		entity->GetBaseAnimating()->DrawServerHitboxes(4, true);
 	}
 
 	return true;// Yes, this guy has been backtracked
@@ -700,7 +783,7 @@ void CLagCompensationManager::RecordDataIntoTrack( CBaseEntity *entity, LagRecor
 	int flDeadtime = gpGlobals->curtime - sv_maxunlag.GetFloat();
 
 	// remove tail records that are too old
-	intp tailIndex = track->Tail();
+	int tailIndex = track->Tail();
 	while ( track->IsValidIndex( tailIndex ) )
 	{
 		LagRecord &tail = track->Element( tailIndex );
@@ -736,8 +819,8 @@ void CLagCompensationManager::RecordDataIntoTrack( CBaseEntity *entity, LagRecor
 	record.m_flSimulationTime	= entity->GetSimulationTime();
 	record.m_vecAngles			= entity->GetAbsAngles();
 	record.m_vecOrigin			= entity->GetAbsOrigin();
-	record.m_vecMaxs			= entity->WorldAlignMaxs();
-	record.m_vecMins			= entity->WorldAlignMins();
+	record.m_vecMins			= entity->CollisionProp()->OBBMins();
+	record.m_vecMaxs			= entity->CollisionProp()->OBBMaxs();
 
 	CBaseAnimating *pAnimating = entity->GetBaseAnimating();
 
@@ -762,15 +845,6 @@ void CLagCompensationManager::RecordDataIntoTrack( CBaseEntity *entity, LagRecor
 		}
 		record.m_masterSequence = pAnimating->GetSequence();
 		record.m_masterCycle = pAnimating->GetCycle();
-
-		CStudioHdr *pHdr = pAnimating->GetModelPtr();
-		if ( pHdr )
-		{
-			for( int i=0; i<pHdr->GetNumPoseParameters(); i++ )
-			{
-				record.m_flPoseParameters[i] = pAnimating->GetPoseParameter(i);
-			}
-		}
 	}
 }
 void CLagCompensationManager::RestoreEntityFromRecords( CBaseEntity *entity, LagRecord *restore, LagRecord *change, bool wantsAnims )
@@ -783,11 +857,11 @@ void CLagCompensationManager::RestoreEntityFromRecords( CBaseEntity *entity, Lag
 
 		// see if simulation made any changes, if no, then do the restore, otherwise,
 		//  leave new values in
-		if ( entity->WorldAlignMins() == change->m_vecMins &&
-			entity->WorldAlignMaxs() == change->m_vecMaxs )
+		if ( entity->CollisionProp()->OBBMins() == change->m_vecMins &&
+			entity->CollisionProp()->OBBMaxs() == change->m_vecMaxs )
 		{
 			// Restore it
-			entity->SetSize( restore->m_vecMins, restore->m_vecMaxs );
+			entity->CollisionProp()->SetCollisionBounds( restore->m_vecMins, restore->m_vecMaxs );
 		}
 	}
 
@@ -840,15 +914,6 @@ void CLagCompensationManager::RestoreEntityFromRecords( CBaseEntity *entity, Lag
 						currentLayer->m_nSequence = restore->m_layerRecords[layerIndex].m_sequence;
 						currentLayer->m_flWeight = restore->m_layerRecords[layerIndex].m_weight;
 					}
-				}
-			}
-
-			CStudioHdr *pHdr = pAnimating->GetModelPtr();
-			if ( pHdr )
-			{
-				for( int i=0; i<pHdr->GetNumPoseParameters(); i++ )
-				{
-					pAnimating->SetPoseParameter( i, restore->m_flPoseParameters[i] );
 				}
 			}
 		}

@@ -5,18 +5,17 @@
 
 #include "cbase.h"
 
+#include "cs_player.h"
 #include "nav_mesh.h"
 
-#include "NextBot.h"
-#include "NextBotPlayer.h"
+#include "checkpoint.h"
+#include "nextbot.h"
+#include "nextbotplayer.h"
 
+#include "terrorfunctorutils.h"
 #include "in_buttons.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 ConVar NextBotPlayerStop( "nb_player_stop", "0", FCVAR_CHEAT, "Stop all NextBotPlayers from updating" );
-ConVar NextBotPlayerWalk( "nb_player_walk", "0", FCVAR_CHEAT, "Force bots to walk" );
-ConVar NextBotPlayerCrouch( "nb_player_crouch", "0", FCVAR_CHEAT, "Force bots to crouch" );
-ConVar NextBotPlayerMove( "nb_player_move", "1", FCVAR_CHEAT, "Prevents bots from moving" );
-

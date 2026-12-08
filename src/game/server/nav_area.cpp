@@ -11,11 +11,6 @@
 
 #include "cbase.h"
 
-#include "tier0/vprof.h"
-#include "tier0/tslist.h"
-#include "tier1/utlhash.h"
-#include "vstdlib/jobthread.h"
-
 #include "nav_mesh.h"
 #include "nav_node.h"
 #include "nav_pathfind.h"
@@ -23,17 +18,16 @@
 #include "fmtstr.h"
 #include "props_shared.h"
 #include "func_breakablesurf.h"
-
-#ifdef TERROR
 #include "func_elevator.h"
-#include "AmbientLight.h"
-#endif
-
 #include "color.h"
 #include "collisionutils.h"
+#include "terror/terrorshared.h"
+#include "ambientlight.h"
 #include "functorutils.h"
 #include "team.h"
 #include "nav_entities.h"
+#include "doors.h"
+#include "world.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -43,13 +37,11 @@ extern void HintMessageToAllPlayers( const char *message );
 unsigned int CNavArea::m_nextID = 1;
 NavAreaVector TheNavAreas;
 
-uint32 CNavArea::m_masterMarker = 1;
-
+unsigned int CNavArea::m_masterMarker = 1;
 CNavArea *CNavArea::m_openList = NULL;
 CNavArea *CNavArea::m_openListTail = NULL;
 
 bool CNavArea::m_isReset = false;
-uint32 CNavArea::s_nCurrVisTestCounter = 0;
 
 ConVar nav_coplanar_slope_limit( "nav_coplanar_slope_limit", "0.99", FCVAR_CHEAT );
 ConVar nav_coplanar_slope_limit_displacement( "nav_coplanar_slope_limit_displacement", "0.7", FCVAR_CHEAT );
@@ -58,19 +50,6 @@ ConVar nav_area_bgcolor( "nav_area_bgcolor", "0 0 0 30", FCVAR_CHEAT, "RGBA colo
 ConVar nav_corner_adjust_adjacent( "nav_corner_adjust_adjacent", "18", FCVAR_CHEAT, "radius used to raise/lower corners in nearby areas when raising/lowering corners." );
 ConVar nav_show_light_intensity( "nav_show_light_intensity", "0", FCVAR_CHEAT );
 ConVar nav_debug_blocked( "nav_debug_blocked", "0", FCVAR_CHEAT );
-ConVar nav_show_contiguous( "nav_show_continguous", "0", FCVAR_CHEAT, "Highlight non-contiguous connections" );
-
-#ifdef CSTRIKE_DLL
-const float DEF_NAV_VIEW_DISTANCE = 0.0;	// CS doesn't use nav vis
-#else
-const float DEF_NAV_VIEW_DISTANCE = 1500.0;
-#endif
-
-ConVar nav_max_view_distance( "nav_max_view_distance", "0", FCVAR_CHEAT, "Maximum range for precomputed nav mesh visibility (0 = default 1500 units)" );
-
-ConVar nav_update_visibility_on_edit( "nav_update_visibility_on_edit", "0", FCVAR_CHEAT, "If nonzero editing the mesh will incrementally recompue visibility" );
-ConVar nav_potentially_visible_dot_tolerance( "nav_potentially_visible_dot_tolerance", "0.98", FCVAR_CHEAT );
-ConVar nav_show_potentially_visible( "nav_show_potentially_visible", "0", FCVAR_CHEAT, "Show areas that are potentially visible from the current nav area" );
 
 Color s_selectedSetColor( 255, 255, 200, 96 );
 Color s_selectedSetBorderColor( 100, 100, 0, 255 );
@@ -127,7 +106,7 @@ void *CNavVectorNoEditAllocator::Alloc( size_t nSize )
 {
 	if ( !m_memory.GetBase() )
 	{
-		m_memory.Init( "CNavVectorNoEditAllocator::m_memory", 1024*1024, 0, 0, 4 );
+		m_memory.Init( 1024*1024, 0, 0, 4 );
 	}
 	m_pCurrent = (int *)m_memory.Alloc( nSize );
 	m_nBytesCurrent = nSize;
@@ -196,19 +175,19 @@ CNavArea::CNavArea( void )
 	m_attributeFlags = 0;
 	m_place = TheNavMesh->GetNavPlace();
 	m_isUnderwater = false;
-	m_avoidanceObstacleHeight = 0.0f;
+	m_avoidanceObstacleHeight = 0;
 
 	m_totalCost = 0.0f;
 
 	ResetNodes();
 
 	int i;
+	ClearBlockedAnyRaw();
 	for ( i=0; i<MAX_NAV_TEAMS; ++i )
 	{
-		m_isBlocked[i] = false;
 
 		m_danger[i] = 0.0f;
-		m_dangerTimestamp = 0.0f;
+		m_dangerTimestamp[i] = 0.0f;
 
 		m_clearedTimestamp[i] = 0.0f;
 
@@ -219,9 +198,12 @@ CNavArea::CNavArea( void )
 
 	// set an ID for splitting and other interactive editing - loads will overwrite this
 	m_id = m_nextID++;
-	
+	m_index = 0;
+
 	m_prevHash = NULL;
 	m_nextHash = NULL;
+
+	m_isBattlefront = false;
 
 	for( i = 0; i<NUM_DIRECTIONS; ++i )
 	{
@@ -237,12 +219,61 @@ CNavArea::CNavArea( void )
 	{
 		m_lightIntensity[i] = 1.0f;
 	}
+	m_averageLightIntensity = 255;
+
+	m_elevator = NULL;
+	m_elevatorAreas.RemoveAll();
 
 	m_invDxCorners = 0;
 	m_invDyCorners = 0;
+	
+	// We only have enough bits to store 4 values, we'll just pick NE 
+	m_highestCorner = NORTH_EAST;
+	m_lowestCorner = NORTH_EAST;
 
-	m_inheritVisibilityFrom.area = NULL;
-	m_isInheritedFrom = false;
+	m_index = TheNavAreas.InvalidIndex();
+
+}
+
+void CNavArea::ComputeMinMaxCornerZ()
+{
+	float flHighestCorner = m_neZ;
+	float flLowestCorner = m_neZ;
+	m_highestCorner = NORTH_EAST;
+	m_lowestCorner = NORTH_EAST;
+
+	if ( m_nwCorner.z > flHighestCorner )
+	{
+		m_highestCorner = NORTH_WEST;
+		flHighestCorner = m_nwCorner.z;
+	}
+	else if ( m_nwCorner.z < flLowestCorner )
+	{
+		m_lowestCorner = NORTH_WEST;
+		flLowestCorner = m_nwCorner.z;
+	}
+
+	if ( m_seCorner.z > flHighestCorner )
+	{
+		m_highestCorner = SOUTH_EAST;
+		flHighestCorner = m_seCorner.z;
+	}
+	else if ( m_seCorner.z < flLowestCorner )
+	{
+		m_lowestCorner = SOUTH_EAST;
+		flLowestCorner = m_seCorner.z;
+	}
+
+	if ( m_swZ > flHighestCorner )
+	{
+		m_highestCorner = SOUTH_WEST;
+		flHighestCorner = m_swZ;
+	}
+	else if ( m_swZ < flLowestCorner )
+	{
+		m_lowestCorner = SOUTH_WEST;
+		flLowestCorner = m_swZ;
+	}
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -276,6 +307,10 @@ void CNavArea::Build( const Vector &corner, const Vector &otherCorner )
 	m_nwCorner.z = corner.z;
 	m_seCorner.z = corner.z;
 
+	m_center.x = (m_nwCorner.x + m_seCorner.x)/2.0f;
+	m_center.y = (m_nwCorner.y + m_seCorner.y)/2.0f;
+	m_center.z = (m_nwCorner.z + m_seCorner.z)/2.0f;
+
 	if ( ( m_seCorner.x - m_nwCorner.x ) > 0.0f && ( m_seCorner.y - m_nwCorner.y ) > 0.0f )
 	{
 		m_invDxCorners = 1.0f / ( m_seCorner.x - m_nwCorner.x );
@@ -289,7 +324,16 @@ void CNavArea::Build( const Vector &corner, const Vector &otherCorner )
 	m_neZ = corner.z;
 	m_swZ = otherCorner.z;
 
-	CalcDebugID();
+	ComputeMinMaxCornerZ();
+
+	if ( fabsf( m_neZ - m_seCorner.z ) < .05f && fabsf( m_swZ - m_seCorner.z ) < .05 )
+	{
+		m_attributeFlags |= NAV_MESH_MOSTLY_FLAT;
+	}
+	else
+	{
+		m_attributeFlags &= ~NAV_MESH_MOSTLY_FLAT;
+	}
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -300,6 +344,10 @@ void CNavArea::Build( const Vector &nwCorner, const Vector &neCorner, const Vect
 {
 	m_nwCorner = nwCorner;
 	m_seCorner = seCorner;
+
+	m_center.x = (m_nwCorner.x + m_seCorner.x)/2.0f;
+	m_center.y = (m_nwCorner.y + m_seCorner.y)/2.0f;
+	m_center.z = (m_nwCorner.z + m_seCorner.z)/2.0f;
 
 	m_neZ = neCorner.z;
 	m_swZ = swCorner.z;
@@ -314,7 +362,16 @@ void CNavArea::Build( const Vector &nwCorner, const Vector &neCorner, const Vect
 		m_invDxCorners = m_invDyCorners = 0;
 	}
 
-	CalcDebugID();
+	ComputeMinMaxCornerZ();
+
+	if ( fabsf( m_neZ - m_seCorner.z ) < .05f && fabsf( m_swZ - m_seCorner.z ) < .05 )
+	{
+		m_attributeFlags |= NAV_MESH_MOSTLY_FLAT;
+	}
+	else
+	{
+		m_attributeFlags &= ~NAV_MESH_MOSTLY_FLAT;
+	}
 }
 
 
@@ -326,6 +383,10 @@ void CNavArea::Build( CNavNode *nwNode, CNavNode *neNode, CNavNode *seNode, CNav
 {
 	m_nwCorner = *nwNode->GetPosition();
 	m_seCorner = *seNode->GetPosition();
+
+	m_center.x = (m_nwCorner.x + m_seCorner.x)/2.0f;
+	m_center.y = (m_nwCorner.y + m_seCorner.y)/2.0f;
+	m_center.z = (m_nwCorner.z + m_seCorner.z)/2.0f;
 
 	m_neZ = neNode->GetPosition()->z;
 	m_swZ = swNode->GetPosition()->z;
@@ -345,10 +406,19 @@ void CNavArea::Build( CNavNode *nwNode, CNavNode *neNode, CNavNode *seNode, CNav
 		m_invDxCorners = m_invDyCorners = 0;
 	}
 
+	ComputeMinMaxCornerZ();
+
+	if ( fabsf( m_neZ - m_seCorner.z ) < .05f && fabsf( m_swZ - m_seCorner.z ) < .05 )
+	{
+		m_attributeFlags |= NAV_MESH_MOSTLY_FLAT;
+	}
+	else
+	{
+		m_attributeFlags &= ~NAV_MESH_MOSTLY_FLAT;
+	}
+
 	// mark internal nodes as part of this area
 	AssignNodes( this );
-
-	CalcDebugID();
 }
 
 
@@ -514,9 +584,6 @@ public:
  */
 CNavArea::~CNavArea()
 {
-	// spot encounters aren't owned by anything else, so free them up here
-	m_spotEncounters.PurgeAndDeleteElements();
-
 	// if we are resetting the system, don't bother cleaning up - all areas are being destroyed
 	if (m_isReset)
 		return;
@@ -539,103 +606,86 @@ CNavArea::~CNavArea()
 /**
  * Find elevator connections between areas
  */
-void CNavArea::ConnectElevators( void )
+void CNavArea::ConnectElevator( CFuncElevator* elevator, Extent &elevatorExtent )
 {
+	m_elevator = NULL;
 	m_attributeFlags &= ~NAV_MESH_HAS_ELEVATOR;
+	m_elevatorAreas.RemoveAll();
 
-#ifdef TERROR
-	// connect elevators
-	CFuncElevator *elevator = NULL;
-	while( ( elevator = (CFuncElevator *)gEntList.FindEntityByClassname( elevator, "func_elevator" ) ) != NULL )
+	// overlaps in 2D - check that this area is within the shaft of the elevator
+	const Vector &center = GetCenter();
+
+	for( int f=0; f<elevator->GetNumFloors(); ++f ) 
 	{
-		if ( elevator->GetNumFloors() < 2 )
+		const FloorInfo	*floor = elevator->GetFloor( f );
+		const float tolerance = 30.0f;
+
+		if ( center.z <= floor->height + tolerance && center.z >= floor->height - tolerance )
 		{
-			// broken elevator
-			continue;
-		}
-
-		Extent elevatorExtent;
-		elevator->CollisionProp()->WorldSpaceSurroundingBounds( &elevatorExtent.lo, &elevatorExtent.hi );
-
-		if ( IsOverlapping( elevatorExtent ) )
-		{
-			// overlaps in 2D - check that this area is within the shaft of the elevator
-			const Vector &center = GetCenter();
-
-			for( int f=0; f<elevator->GetNumFloors(); ++f ) 
+			if ( m_elevator )
 			{
-				const FloorInfo	*floor = elevator->GetFloor( f );
-				const float tolerance = 30.0f;
+				Warning( "Multiple elevators overlap navigation area #%d\n", GetID() );
+				break;
+			}
 
-				if ( center.z <= floor->height + tolerance && center.z >= floor->height - tolerance )
+			// this area is part of an elevator system
+			m_elevator = elevator;
+			m_attributeFlags |= NAV_MESH_HAS_ELEVATOR;
+
+			// find the largest area overlapping this elevator on each other floor 
+			for( int of=0; of<elevator->GetNumFloors(); ++of ) 
+			{
+				if ( of == f )
 				{
-					if ( m_elevator )
+					// we are on this floor
+					continue;
+				}
+
+				const FloorInfo	*otherFloor = elevator->GetFloor( of );
+
+				// find the largest area at this floor
+				CNavArea *floorArea = NULL;
+				float floorAreaSize = 0.0f;
+
+				FOR_EACH_VEC( TheNavAreas, it )
+				{
+					CNavArea *area = TheNavAreas[ it ];
+
+					if ( area->IsOverlapping( elevatorExtent ) )
 					{
-						Warning( "Multiple elevators overlap navigation area #%d\n", GetID() );
-						break;
-					}
-
-					// this area is part of an elevator system
-					m_elevator = elevator;
-					m_attributeFlags |= NAV_MESH_HAS_ELEVATOR;
-
-					// find the largest area overlapping this elevator on each other floor 
-					for( int of=0; of<elevator->GetNumFloors(); ++of ) 
-					{
-						if ( of == f )
+						if ( area->GetCenter().z <= otherFloor->height + tolerance && area->GetCenter().z >= otherFloor->height - tolerance )
 						{
-							// we are on this floor
-							continue;
-						}
-
-						const FloorInfo	*otherFloor = elevator->GetFloor( of );
-
-						// find the largest area at this floor
-						CNavArea *floorArea = NULL;
-						float floorAreaSize = 0.0f;
-
-						FOR_EACH_VEC( TheNavAreas, it )
-						{
-							CNavArea *area = TheNavAreas[ it ];
-
-							if ( area->IsOverlapping( elevatorExtent ) )
+							float size = area->GetSizeX() * area->GetSizeY();
+							if ( size > floorAreaSize )
 							{
-								if ( area->GetCenter().z <= otherFloor->height + tolerance && area->GetCenter().z >= otherFloor->height - tolerance )
-								{
-									float size = area->GetSizeX() * area->GetSizeY();
-									if ( size > floorAreaSize )
-									{
-										floorArea = area;
-										floorAreaSize = size;
-									}
-								}
+								floorArea = area;
+								floorAreaSize = size;
 							}
 						}
-
-						if ( floorArea )
-						{
-							// add this area to the set of areas reachable via elevator
-							NavConnect con;
-							con.area = floorArea;
-							con.length = ( floorArea->GetCenter() - GetCenter() ).Length();
-							m_elevatorAreas.AddToTail( con );
-						}
-						else
-						{
-							Warning( "Floor %d ('%s') of elevator at ( %3.2f, %3.2f, %3.2f ) has no matching navigation areas\n", 
-									 of, 
-									 otherFloor->name.ToCStr(),
-									 elevator->GetAbsOrigin().x, elevator->GetAbsOrigin().y, elevator->GetAbsOrigin().z );
-						}
 					}
+				}
 
-					// we found our floor
-					break;
+				if ( floorArea )
+				{
+					// add this area to the set of areas reachable via elevator
+					NavConnect con;
+					con.area = floorArea;
+					con.length = ( floorArea->GetCenter() - GetCenter() ).Length();
+					m_elevatorAreas.AddToTail( con );
+				}
+				else
+				{
+					Warning( "Floor %d ('%s') of elevator at ( %3.2f, %3.2f, %3.2f ) has no matching navigation areas\n", 
+							 of, 
+							 otherFloor->name.ToCStr(),
+							 elevator->GetAbsOrigin().x, elevator->GetAbsOrigin().y, elevator->GetAbsOrigin().z );
 				}
 			}
+
+			// we found our floor
+			break;
 		}
 	}
-#endif // TERROR
 }
 
 
@@ -645,7 +695,6 @@ void CNavArea::ConnectElevators( void )
  */
 void CNavArea::OnServerActivate( void )
 {
-	ConnectElevators();
 	m_damagingTickCount = 0;
 }
 
@@ -656,8 +705,6 @@ void CNavArea::OnServerActivate( void )
  */
 void CNavArea::OnRoundRestart( void )
 {
-	// need to redo this here since func_elevators are deleted and recreated at round restart
-	ConnectElevators();
 	m_damagingTickCount = 0;
 }
 
@@ -744,6 +791,8 @@ void CNavArea::OnDestroyNotify( CNavArea *dead )
 		m_connect[ d ].FindAndRemove( con );
 		m_incomingConnect[ d ].FindAndRemove( con );
 	}
+	
+	m_overlappingAreas.FindAndRemove( dead );
 }
 
 
@@ -773,6 +822,25 @@ void CNavArea::ConnectTo( CNavArea *area, NavDirType dir )
 	{
 		if (m_connect[ dir ][ it ].area == area)
 			return;
+	}
+
+	// reject if z delta between areas is too high for zombies to climb. Request from level designers
+	float zFromThis = GetZDeltaAtEdgeToArea( *area );
+	float zFromArea = -area->GetZDeltaAtEdgeToArea( *this );
+	const float MAX_CONNECTION_Z_GAP = 180.0f;
+	if ( zFromThis > MAX_CONNECTION_Z_GAP || zFromArea > MAX_CONNECTION_Z_GAP )
+	{
+		Warning( "Error: Nav areas are too far apart vertically to connect! Max climb distance is 180!\n" );
+		return;		
+	}
+
+	Vector center;
+	float halfWidth;
+	ComputePortal( area, dir, &center, &halfWidth );
+	if ( halfWidth < 1.0f )
+	{
+		DevWarning( "Tried to connect a bad corner connection.. get Brian!\n" );
+		return;
 	}
 
 	NavConnect con;
@@ -893,6 +961,10 @@ void CNavArea::FinishMerge( CNavArea *adjArea )
 	m_nwCorner = *m_node[ NORTH_WEST ]->GetPosition();
 	m_seCorner = *m_node[ SOUTH_EAST ]->GetPosition();
 
+	m_center.x = (m_nwCorner.x + m_seCorner.x)/2.0f;
+	m_center.y = (m_nwCorner.y + m_seCorner.y)/2.0f;
+	m_center.z = (m_nwCorner.z + m_seCorner.z)/2.0f;
+
 	m_neZ = m_node[ NORTH_EAST ]->GetPosition()->z;
 	m_swZ = m_node[ SOUTH_WEST ]->GetPosition()->z;
 
@@ -906,6 +978,17 @@ void CNavArea::FinishMerge( CNavArea *adjArea )
 		m_invDxCorners = m_invDyCorners = 0;
 	}
 
+	ComputeMinMaxCornerZ();
+
+	if ( fabsf( m_neZ - m_seCorner.z ) < .05f && fabsf( m_swZ - m_seCorner.z ) < .05 )
+	{
+		m_attributeFlags |= NAV_MESH_MOSTLY_FLAT;
+	}
+	else
+	{
+		m_attributeFlags &= ~NAV_MESH_MOSTLY_FLAT;
+	}
+
 	// reassign the adjacent area's internal nodes to the final area
 	adjArea->AssignNodes( this );
 
@@ -913,7 +996,6 @@ void CNavArea::FinishMerge( CNavArea *adjArea )
 	MergeAdjacentConnections( adjArea );
 
 	// remove subsumed adjacent area
-	TheNavAreas.FindAndRemove( adjArea );
 	TheNavMesh->OnEditDestroyNotify( adjArea );
 	TheNavMesh->DestroyArea( adjArea );
 }
@@ -1118,11 +1200,11 @@ bool CNavArea::SplitEdit( bool splitAlongX, float splitEdge, CNavArea **outAlpha
 
 		beta->m_seCorner = m_seCorner;
 
-		alpha->ConnectTo( beta, SOUTH );
-		beta->ConnectTo( alpha, NORTH );
-
 		FinishSplitEdit( alpha, SOUTH );
 		FinishSplitEdit( beta, NORTH );
+
+		alpha->ConnectTo( beta, SOUTH );
+		beta->ConnectTo( alpha, NORTH );
 	}
 	else
 	{
@@ -1155,11 +1237,11 @@ bool CNavArea::SplitEdit( bool splitAlongX, float splitEdge, CNavArea **outAlpha
 
 		beta->m_seCorner = m_seCorner;
 
-		alpha->ConnectTo( beta, EAST );
-		beta->ConnectTo( alpha, WEST );
-
 		FinishSplitEdit( alpha, EAST );
 		FinishSplitEdit( beta, WEST );
+		
+		alpha->ConnectTo( beta, EAST );
+		beta->ConnectTo( alpha, WEST );
 	}
 
 	if ( !TheNavMesh->IsGenerating() && nav_split_place_on_ground.GetBool() )
@@ -1213,7 +1295,6 @@ bool CNavArea::SplitEdit( bool splitAlongX, float splitEdge, CNavArea **outAlpha
 
 	// remove original area
 	TheNavMesh->OnEditDestroyNotify( this );
-	TheNavAreas.FindAndRemove( this );
 	TheNavMesh->RemoveFromSelectedSet( this );
 	TheNavMesh->DestroyArea( this );
 
@@ -1299,12 +1380,10 @@ bool CNavArea::IsConnected( const CNavArea *area, NavDirType dir ) const
 
 //--------------------------------------------------------------------------------------------------------------
 /**
- * Compute change in actual ground height from this area to given area
+ * Compute change in height from this area to given area
  */
-float CNavArea::ComputeGroundHeightChange( const CNavArea *area )
+float CNavArea::ComputeHeightChange( const CNavArea *area )
 {
-	VPROF_BUDGET( "CNavArea::ComputeHeightChange", "NextBot" );
-
 	Vector closeFrom, closeTo;
 	area->GetClosestPointOnArea( GetCenter(), &closeTo );
 	GetClosestPointOnArea( area->GetCenter(), &closeFrom );
@@ -1351,6 +1430,10 @@ void CNavArea::FinishSplitEdit( CNavArea *newArea, NavDirType ignoreEdge )
 {
 	newArea->InheritAttributes( this );
 
+	newArea->m_center.x = (newArea->m_nwCorner.x + newArea->m_seCorner.x)/2.0f;
+	newArea->m_center.y = (newArea->m_nwCorner.y + newArea->m_seCorner.y)/2.0f;
+	newArea->m_center.z = (newArea->m_nwCorner.z + newArea->m_seCorner.z)/2.0f;
+
 	newArea->m_neZ = GetZ( newArea->m_seCorner.x, newArea->m_nwCorner.y );
 	newArea->m_swZ = GetZ( newArea->m_nwCorner.x, newArea->m_seCorner.y );
 
@@ -1362,6 +1445,15 @@ void CNavArea::FinishSplitEdit( CNavArea *newArea, NavDirType ignoreEdge )
 	else
 	{
 		newArea->m_invDxCorners = newArea->m_invDyCorners = 0;
+	}
+
+	if ( fabsf( newArea->m_neZ - newArea->m_seCorner.z ) < .05f && fabsf( newArea->m_swZ - newArea->m_seCorner.z ) < .05 )
+	{
+		newArea->m_attributeFlags |= NAV_MESH_MOSTLY_FLAT;
+	}
+	else
+	{
+		newArea->m_attributeFlags &= ~NAV_MESH_MOSTLY_FLAT;
 	}
 
 	// connect to adjacent areas
@@ -1429,7 +1521,7 @@ void CNavArea::FinishSplitEdit( CNavArea *newArea, NavDirType ignoreEdge )
 		}
 	}
 
-	TheNavAreas.AddToTail( newArea );
+	newArea->SetIndex( TheNavAreas.AddToTail( newArea ) );
 	TheNavMesh->AddNavArea( newArea );
 
 	// Assign nodes
@@ -1488,6 +1580,8 @@ void CNavArea::FinishSplitEdit( CNavArea *newArea, NavDirType ignoreEdge )
 		newArea->m_swZ			= newArea->m_node[ SOUTH_WEST ]->GetPosition()->z;
 		newArea->m_seCorner.z	= newArea->m_node[ SOUTH_EAST ]->GetPosition()->z;
 	}
+
+	newArea->ComputeMinMaxCornerZ();
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -1658,26 +1752,12 @@ bool CNavArea::SpliceEdit( CNavArea *other )
 
 	newArea->InheritAttributes( this, other );
 
-	TheNavAreas.AddToTail( newArea );
+	newArea->SetIndex( TheNavAreas.AddToTail( newArea ) );
 	TheNavMesh->AddNavArea( newArea );
 	
 	TheNavMesh->OnEditCreateNotify( newArea );
 
 	return true;
-}
-
-//--------------------------------------------------------------------------------------------------------------
-/**
-* Calculates a constant ID for an area at this location, for debugging
-*/
-void CNavArea::CalcDebugID()
-{
-// 	if ( m_debugid == 0 )
-// 	{
-// 		// calculate a debug ID which will be constant for this nav area across generation runs
-// 		int coord[6] = { (int) m_nwCorner.x, (int) m_nwCorner.x, (int) m_nwCorner.z, (int) m_seCorner.x, (int) m_seCorner.y, (int) m_seCorner.z };
-// 		m_debugid = CRC32_ProcessSingleBuffer( &coord, sizeof( coord ) );
-// 	}
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -1713,6 +1793,10 @@ bool CNavArea::MergeEdit( CNavArea *adj )
 	if (m_seCorner.x < adj->m_seCorner.x || m_seCorner.y < adj->m_seCorner.y)
 		m_seCorner = adj->m_seCorner;
 
+	m_center.x = (m_nwCorner.x + m_seCorner.x)/2.0f;
+	m_center.y = (m_nwCorner.y + m_seCorner.y)/2.0f;
+	m_center.z = (m_nwCorner.z + m_seCorner.z)/2.0f;
+
 	if ( ( m_seCorner.x - m_nwCorner.x ) > 0.0f && ( m_seCorner.y - m_nwCorner.y ) > 0.0f )
 	{
 		m_invDxCorners = 1.0f / ( m_seCorner.x - m_nwCorner.x );
@@ -1733,13 +1817,23 @@ bool CNavArea::MergeEdit( CNavArea *adj )
 	else
 		m_swZ = GetZ( m_nwCorner.x, m_seCorner.y );
 
+	ComputeMinMaxCornerZ();
+
+	if ( fabsf( m_neZ - m_seCorner.z ) < .05f && fabsf( m_swZ - m_seCorner.z ) < .05 )
+	{
+		m_attributeFlags |= NAV_MESH_MOSTLY_FLAT;
+	}
+	else
+	{
+		m_attributeFlags &= ~NAV_MESH_MOSTLY_FLAT;
+	}
+
 	// merge adjacency links - we gain all the connections that adjArea had
 	MergeAdjacentConnections( adj );
 
 	InheritAttributes( adj );
 
 	// remove subsumed adjacent area
-	TheNavAreas.FindAndRemove( adj );
 	TheNavMesh->OnEditDestroyNotify( adj );
 	TheNavMesh->DestroyArea( adj );
 	
@@ -1886,48 +1980,6 @@ bool CNavArea::IsOverlappingY( const CNavArea *area ) const
 	return false;
 }
 
-
-//--------------------------------------------------------------------------------------------------------------
-class COverlapCheck
-{
-public:
-	COverlapCheck( const CNavArea *me, const Vector &pos ) : m_pos( pos )
-	{
-		m_me = me;
-		m_myZ = me->GetZ( pos );
-	}
-
-	bool operator() ( CNavArea *area )
-	{
-		// skip self
-		if ( area == m_me )
-			return true;
-
-		// check 2D overlap
-		if ( !area->IsOverlapping( m_pos ) )
-			return true;
-
-		float theirZ = area->GetZ( m_pos );
-		if ( theirZ > m_pos.z )
-		{
-			// they are above the point
-			return true;
-		}
-
-		if ( theirZ > m_myZ )
-		{
-			// we are below an area that is beneath the given position
-			return false;
-		}
-
-		return true;
-	}
-
-	const CNavArea *m_me;
-	float m_myZ;
-	const Vector &m_pos;
-};
-
 //--------------------------------------------------------------------------------------------------------------
 /**
  * Return true if given point is on or above this area, but no others
@@ -1946,11 +1998,33 @@ bool CNavArea::Contains( const Vector &pos ) const
 	if (myZ - StepHeight > pos.z)
 		return false;
 
-	Extent areaExtent;
-	GetExtent( &areaExtent );
+	for ( int i=0; i<m_overlappingAreas.Count(); ++i )
+	{
+		const CNavArea *area = m_overlappingAreas[i];
 
-	COverlapCheck overlap( this, pos );
-	return TheNavMesh->ForAllAreasOverlappingExtent( overlap, areaExtent );
+		// skip self
+		if (area == this)
+			continue;
+
+		// check 2D overlap
+		if (!area->IsOverlapping( pos ))
+			continue;
+
+		float theirZ = area->GetZ( pos );
+		if (theirZ > pos.z)
+		{
+			// they are above the point
+			continue;
+		}
+
+		if (theirZ > myZ)
+		{
+			// we are below an area that is beneath the given position
+			return false;
+		}
+	}
+
+	return true;
 }
 
 
@@ -2103,7 +2177,7 @@ bool CNavArea::IsCoplanar( const CNavArea *area ) const
 float CNavArea::GetZ( float x, float y ) const RESTRICT
 {
 	// guard against division by zero due to degenerate areas
-#ifdef _GAMECONSOLE 
+#ifdef _X360 
 	// do the compare-against-zero on the integer unit to avoid a fcmp
 	// IEEE754 float positive zero is simply 0x00. There is also a 
 	// floating-point negative zero (-0.0f == 0x80000000), but given 
@@ -2156,6 +2230,54 @@ void CNavArea::GetClosestPointOnArea( const Vector * RESTRICT pPos, Vector *clos
 	z = GetZ( x, y );
 
 	close->Init( x, y, z );
+}
+
+//--------------------------------------------------------------------------------------------------------------
+/**
+* Return z difference between point on passed area closest to center and point on this area closest to that point. Negative value means passed area is lower.
+* Conceptually, this gives a rough measure of the size of a ledge a character must climb to navigate between area edges.
+*/
+float CNavArea::GetZDeltaAtEdgeToArea( const CNavArea& area ) const
+{
+	if ( ( m_attributeFlags & NAV_MESH_MOSTLY_FLAT ) && ( area.m_attributeFlags & NAV_MESH_MOSTLY_FLAT ) )
+	{
+		return area.m_swZ - m_swZ;
+	}
+	Vector vPointOnPassed, vPointOnThis;
+	if ( ( area.m_attributeFlags & NAV_MESH_MOSTLY_FLAT ) )
+	{
+		vPointOnPassed = area.m_center;
+	}
+	else
+	{
+		area.GetClosestPointOnArea( m_center, &vPointOnPassed );
+	}
+	if ( ( m_attributeFlags & NAV_MESH_MOSTLY_FLAT ) )
+	{
+		vPointOnThis.z = m_swZ;
+	}
+	else
+	{
+		GetClosestPointOnArea( vPointOnPassed, &vPointOnThis );
+	}
+	return vPointOnPassed.z - vPointOnThis.z;
+}
+
+bool CNavArea::IsZDeltaPossiblyTraversable( const CNavArea& area, float flJMaxJumpHeight, float flMaxDropHeight ) const
+{
+	if ( ( area.GetLowestZ() - GetHighestZ() ) > flJMaxJumpHeight )
+	{
+		// could not possibly jump here
+		return false;
+	}
+
+	if ( ( GetLowestZ() - area.GetHighestZ() ) > flMaxDropHeight )
+	{
+		// could not possibly drop here
+		return false;
+	}
+
+	return true;
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -2274,24 +2396,15 @@ void CNavArea::ComputePortal( const CNavArea *to, NavDirType dir, Vector *center
 		float right = MIN( m_seCorner.x, to->m_seCorner.x );
 
 		// clamp to our extent in case areas are disjoint
-		if ( left < m_nwCorner.x )
-		{
-			left = m_nwCorner.x;
-		}
-		else if ( left > m_seCorner.x )
+		if ( left > m_seCorner.x )
 		{
 			left = m_seCorner.x;
 		}
-
 		if ( right < m_nwCorner.x )
 		{
 			right = m_nwCorner.x;
 		}
-		else if ( right > m_seCorner.x )
-		{
-			right = m_seCorner.x;
-		}
-
+		
 		center->x = ( left + right )/2.0f;
 		*halfWidth = ( right - left )/2.0f;
 	}
@@ -2310,22 +2423,13 @@ void CNavArea::ComputePortal( const CNavArea *to, NavDirType dir, Vector *center
 		float bottom = MIN( m_seCorner.y, to->m_seCorner.y );
 
 		// clamp to our extent in case areas are disjoint
-		if ( top < m_nwCorner.y )
-		{
-			top = m_nwCorner.y;
-		}
-		else if ( top > m_seCorner.y )
+		if ( top > m_seCorner.y )
 		{
 			top = m_seCorner.y;
 		}
-
 		if ( bottom < m_nwCorner.y )
 		{
 			bottom = m_nwCorner.y;
-		}
-		else if ( bottom > m_seCorner.y )
-		{
-			bottom = m_seCorner.y;
 		}
 
 		center->y = (top + bottom)/2.0f;
@@ -2392,11 +2496,8 @@ NavDirType CNavArea::ComputeLargestPortal( const CNavArea *to, Vector *center, f
 /**
  * Compute closest point within the "portal" between to adjacent areas. 
  */
-void CNavArea::ComputeClosestPointInPortal( const CNavArea *to, NavDirType dir, const Vector &fromPos, Vector *closePos ) const
+void CNavArea::ComputeClosestPointInPortal( const CNavArea *to, NavDirType dir, const Vector &fromPos, Vector *closePos, float margin ) const
 {
-//	const float margin = 0.0f; //GenerationStepSize/2.0f;  // causes trouble with very small/narrow nav areas
-	const float margin = GenerationStepSize;
-
 	if ( dir == NORTH || dir == SOUTH )
 	{
 		if ( dir == NORTH )
@@ -2408,33 +2509,18 @@ void CNavArea::ComputeClosestPointInPortal( const CNavArea *to, NavDirType dir, 
 			closePos->y = m_seCorner.y;
 		}
 
-		float left = MAX( m_nwCorner.x, to->m_nwCorner.x );
-		float right = MIN( m_seCorner.x, to->m_seCorner.x );
-
-		// clamp to our extent in case areas are disjoint
-		// no good - need to push into to area for margins
-		/*
-		if (left < m_nwCorner.x)
-			left = m_nwCorner.x;
-		else if (left > m_seCorner.x)
-			left = m_seCorner.x;
-
-		if (right < m_nwCorner.x)
-			right = m_nwCorner.x;
-		else if (right > m_seCorner.x)
-			right = m_seCorner.x;
-			*/
-
-		// keep margin if against edge
-		/// @todo Need better check whether edge is outer edge or not - partial overlap is missed
-		float leftMargin = ( to->IsEdge( WEST ) ) ? ( left + margin ) : left;
-		float rightMargin = ( to->IsEdge( EAST ) ) ? ( right - margin ) : right;
+		const float fromLeft = m_nwCorner.x + ( IsEdge( WEST ) ? margin : 0.0f );
+		const float fromRight = m_seCorner.x - ( IsEdge( EAST ) ? margin : 0.0f );
+		const float toLeft = to->m_nwCorner.x + ( to->IsEdge( WEST ) ? margin : 0.0f );
+		const float toRight = to->m_seCorner.x - ( to->IsEdge( EAST ) ? margin : 0.0f );
+		float leftMargin = MAX( fromLeft, toLeft );
+		float rightMargin = MIN( fromRight, toRight );
 		
 		// if area is narrow, margins may have crossed
 		if ( leftMargin > rightMargin )
 		{
 			// use midline
-			float mid = ( left + right )/2.0f;
+			float mid = ( leftMargin + rightMargin )/2.0f;
 			leftMargin = mid;
 			rightMargin = mid;
 		}
@@ -2464,32 +2550,18 @@ void CNavArea::ComputeClosestPointInPortal( const CNavArea *to, NavDirType dir, 
 			closePos->x = m_seCorner.x;
 		}
 
-		float top = MAX( m_nwCorner.y, to->m_nwCorner.y );
-		float bottom = MIN( m_seCorner.y, to->m_seCorner.y );
-
-		// clamp to our extent in case areas are disjoint
-		// no good - need to push into to area for margins
-		/*
-		if (top < m_nwCorner.y)
-			top = m_nwCorner.y;
-		else if (top > m_seCorner.y)
-			top = m_seCorner.y;
-
-		if (bottom < m_nwCorner.y)
-			bottom = m_nwCorner.y;
-		else if (bottom > m_seCorner.y)
-			bottom = m_seCorner.y;
-		*/
-		
-		// keep margin if against edge
-		float topMargin = ( to->IsEdge( NORTH ) ) ? ( top + margin ) : top;
-		float bottomMargin = ( to->IsEdge( SOUTH ) ) ? ( bottom - margin ) : bottom;
+		const float fromTop = m_nwCorner.y + ( IsEdge( NORTH ) ? margin : 0.0f );
+		const float fromBottom = m_seCorner.y - ( IsEdge( SOUTH ) ? margin : 0.0f );
+		const float toTop = to->m_nwCorner.y + ( to->IsEdge( NORTH ) ? margin : 0.0f );
+		const float toBottom = to->m_seCorner.y - ( to->IsEdge( SOUTH ) ? margin : 0.0f );
+		float topMargin = MAX( fromTop, toTop );
+		float bottomMargin = MIN( fromBottom, toBottom );
 
 		// if area is narrow, margins may have crossed
 		if ( topMargin > bottomMargin )
 		{
 			// use midline
-			float mid = ( top + bottom )/2.0f;
+			float mid = ( topMargin + bottomMargin )/2.0f;
 			topMargin = mid;
 			bottomMargin = mid;
 		}
@@ -2512,65 +2584,94 @@ void CNavArea::ComputeClosestPointInPortal( const CNavArea *to, NavDirType dir, 
 	closePos->z = GetZ( closePos->x, closePos->y );
 }
 
-
 //--------------------------------------------------------------------------------------------------------------
 /**
- * Return true if the given area and 'other' share a colinear edge (ie: no drop-down or step/jump/climb)
- */
-bool CNavArea::IsContiguous( const CNavArea *other ) const
+* Performs a rectangle-based 2D intersection test with a line and the portal between two nav areas. Returns true if the line is within the portal.
+*/
+bool CNavArea::IsLineToPointWithinPortal( const CNavArea *to, NavDirType dir, const Vector &fromPos, const Vector& toPos, float margin ) const
 {
-	VPROF_BUDGET( "CNavArea::IsContiguous", "NextBot" );
+	const Vector vTestLine = toPos - fromPos;
 
-	// find which side it is connected on
-	int dir;
-	for( dir=0; dir<NUM_DIRECTIONS; ++dir )
+	if ( dir == NORTH || dir == SOUTH )
 	{
-		if ( IsConnected( other, (NavDirType)dir ) )
-			break;
+		float edgeVal;
+		if ( dir == NORTH )
+		{
+			edgeVal = m_nwCorner.y;
+		}
+		else
+		{
+			edgeVal = m_seCorner.y;
+		}
+
+		const float fromLeft = m_nwCorner.x + ( IsEdge( WEST ) ? margin : 0.0f );
+		const float fromRight = m_seCorner.x - ( IsEdge( EAST ) ? margin : 0.0f );
+		const float toLeft = to->m_nwCorner.x + ( to->IsEdge( WEST ) ? margin : 0.0f );
+		const float toRight = to->m_seCorner.x - ( to->IsEdge( EAST ) ? margin : 0.0f );
+		float leftMargin = MAX( fromLeft, toLeft );
+		float rightMargin = MIN( fromRight, toRight );
+
+		// if area is narrow, margins may have crossed
+		if ( leftMargin > rightMargin )
+		{
+			// use midline
+			float mid = ( leftMargin + rightMargin )/2.0f;
+			leftMargin = mid;
+			rightMargin = mid;
+		}
+
+		// sanity check for near-parallel lines, avoid divide by zero/small
+		if ( fabs( vTestLine.y ) < 0.01f )
+			return false;		
+
+		// test two points: completely in the from area and completely in the to area, and see if they lie within the portal
+		const float inv = 1.f / vTestLine.y;
+		const float mult1 = ( edgeVal + margin - fromPos.y ) * inv;
+		const float mult2 = ( edgeVal - margin - fromPos.y ) * inv;
+		const float p1 = fromPos.x + vTestLine.x * mult1;
+		const float p2 = fromPos.x + vTestLine.x * mult2;
+		return ( p1 >= leftMargin && p1 <= rightMargin && p2 >= leftMargin && p2 <= rightMargin );
 	}
-
-	if ( dir == NUM_DIRECTIONS )
-		return false;
-
-	Vector myEdge;
-	float halfWidth;
-	ComputePortal( other, (NavDirType)dir, &myEdge, &halfWidth );
-
-	Vector otherEdge;
-	other->ComputePortal( this, OppositeDirection( (NavDirType)dir ), &otherEdge, &halfWidth );
-
-	// must use stepheight because rough terrain can have gaps/cracks between adjacent nav areas
-	return ( myEdge - otherEdge ).IsLengthLessThan( StepHeight );
-}
-
-
-//--------------------------------------------------------------------------------------------------------------
-/**
- * Return height change between edges of adjacent nav areas (not actual underlying ground)
- */
-float CNavArea::ComputeAdjacentConnectionHeightChange( const CNavArea *destinationArea ) const
-{
-	VPROF_BUDGET( "CNavArea::ComputeAdjacentConnectionHeightChange", "NextBot" );
-
-	// find which side it is connected on
-	int dir;
-	for( dir=0; dir<NUM_DIRECTIONS; ++dir )
+	else	// EAST or WEST
 	{
-		if ( IsConnected( destinationArea, (NavDirType)dir ) )
-			break;
+		float edgeVal;
+		if ( dir == WEST )
+		{
+			edgeVal = m_nwCorner.x;
+		}
+		else
+		{
+			edgeVal = m_seCorner.x;
+		}
+
+		const float fromTop = m_nwCorner.y + ( IsEdge( NORTH ) ? margin : 0.0f );
+		const float fromBottom = m_seCorner.y - ( IsEdge( SOUTH ) ? margin : 0.0f );
+		const float toTop = to->m_nwCorner.y + ( to->IsEdge( NORTH ) ? margin : 0.0f );
+		const float toBottom = to->m_seCorner.y - ( to->IsEdge( SOUTH ) ? margin : 0.0f );
+		float topMargin = MAX( fromTop, toTop );
+		float bottomMargin = MIN( fromBottom, toBottom );
+
+		// if area is narrow, margins may have crossed
+		if ( topMargin > bottomMargin )
+		{
+			// use midline
+			float mid = ( topMargin + bottomMargin )/2.0f;
+			topMargin = mid;
+			bottomMargin = mid;
+		}
+
+		// sanity check for near-parallel lines, avoid divide by zero/small
+		if ( fabs( vTestLine.x ) < 0.01f )
+			return false;		
+
+		// test two points: completely in the from area and completely in the to area, and see if they lie within the portal
+		const float inv = 1.f / vTestLine.x;
+		const float mult1 = ( edgeVal + margin - fromPos.x ) * inv;
+		const float mult2 = ( edgeVal - margin - fromPos.x ) * inv;
+		const float p1 = fromPos.y + vTestLine.y * mult1;
+		const float p2 = fromPos.y + vTestLine.y * mult2;
+		return ( p1 >= topMargin && p1 <= bottomMargin && p2 >= topMargin && p2 <= bottomMargin );
 	}
-
-	if ( dir == NUM_DIRECTIONS )
-		return FLT_MAX;
-
-	Vector myEdge;
-	float halfWidth;
-	ComputePortal( destinationArea, (NavDirType)dir, &myEdge, &halfWidth );
-
-	Vector otherEdge;
-	destinationArea->ComputePortal( this, OppositeDirection( (NavDirType)dir ), &otherEdge, &halfWidth );
-
-	return otherEdge.z - myEdge.z;
 }
 
 
@@ -2614,7 +2715,7 @@ NavDirType CNavArea::ComputeDirection( Vector *point ) const
 	}
 
 	// find closest direction
-	Vector to = *point - GetCenter();
+	Vector to = *point - m_center;
 
 	if (fabs(to.x) > fabs(to.y))
 	{
@@ -2896,7 +2997,6 @@ void CNavArea::Draw( void ) const
 			color = NavAttributePreciseColor;
 
 		float size = 8.0f;
-		Vector m_center = GetCenter();
 		Vector up( m_center.x, m_center.y - size, m_center.z );
 		Vector down( m_center.x, m_center.y + size, m_center.z );
 		NavDrawLine( up, down, color );
@@ -2912,7 +3012,6 @@ void CNavArea::Draw( void ) const
 			color = NavAttributeNoJumpColor;
 
 		float size = 8.0f;
-		Vector m_center = GetCenter();
 		Vector up( m_center.x, m_center.y - size, m_center.z );
 		Vector down( m_center.x, m_center.y + size, m_center.z );
 		Vector left( m_center.x - size, m_center.y, m_center.z );
@@ -2977,8 +3076,6 @@ void CNavArea::Draw( void ) const
 		float length = dist/2.5f;
 		Vector start, end;
 
-		Vector m_center = GetCenter();
-
 		start =	m_center + Vector( dist, -length, 0 );
 		end =	m_center + Vector( dist,  length, 0 );
 		NavDrawLine( start, end, color );
@@ -3019,7 +3116,6 @@ void CNavArea::Draw( void ) const
 			color = NavAttributeWalkColor;
 
 		float size = 8.0f;
-		Vector m_center = GetCenter();
 		NavDrawHorizontalArrow( m_center + Vector( -size, 0, 0 ), m_center + Vector( size, 0, 0 ), 4, color );
 	}
 
@@ -3031,7 +3127,6 @@ void CNavArea::Draw( void ) const
 
 		float size = 8.0f;
 		float dist = 4.0f;
-		Vector m_center = GetCenter();
 		NavDrawHorizontalArrow( m_center + Vector( -size,  dist, 0 ), m_center + Vector( size,  dist, 0 ), 4, color );
 		NavDrawHorizontalArrow( m_center + Vector( -size, -dist, 0 ), m_center + Vector( size, -dist, 0 ), 4, color );
 	}
@@ -3046,7 +3141,6 @@ void CNavArea::Draw( void ) const
 		float topWidth = 3.0f;
 		float bottomHeight = 3.0f;
 		float bottomWidth = 2.0f;
-		Vector m_center = GetCenter();
 		NavDrawTriangle( m_center, m_center + Vector( -topWidth, topHeight, 0 ), m_center + Vector( +topWidth, topHeight, 0 ), color );
 		NavDrawTriangle( m_center + Vector( 0, -bottomHeight, 0 ), m_center + Vector( -bottomWidth, -bottomHeight*2, 0 ), m_center + Vector( bottomWidth, -bottomHeight*2, 0 ), color );
 	}
@@ -3075,8 +3169,9 @@ void CNavArea::Draw( void ) const
 /**
  * Draw area as a filled rect of the given color
  */
-void CNavArea::DrawFilled( int r, int g, int b, int a, float deltaT, bool noDepthTest, float margin ) const
+void CNavArea::DrawFilled( int r, int g, int b, int a, float deltaT, bool noDepthTest ) const
 {
+	const float margin = 5.0f;
 	Vector nw = GetCorner( NORTH_WEST ) + Vector( margin, margin, 0.0f );
 	Vector ne = GetCorner( NORTH_EAST ) + Vector( -margin, margin, 0.0f );
 	Vector sw = GetCorner( SOUTH_WEST ) + Vector( margin, -margin, 0.0f );
@@ -3086,8 +3181,8 @@ void CNavArea::DrawFilled( int r, int g, int b, int a, float deltaT, bool noDept
 	NDebugOverlay::Triangle( se, nw, sw, r, g, b, a, noDepthTest, deltaT );
 
 	// backside
-// 	NDebugOverlay::Triangle( nw, ne, se, r, g, b, a, noDepthTest, deltaT );
-// 	NDebugOverlay::Triangle( se, sw, nw, r, g, b, a, noDepthTest, deltaT );
+	NDebugOverlay::Triangle( nw, ne, se, r, g, b, a, noDepthTest, deltaT );
+	NDebugOverlay::Triangle( se, sw, nw, r, g, b, a, noDepthTest, deltaT );
 }
 
 
@@ -3214,7 +3309,7 @@ void CNavArea::DrawConnectedAreas( void ) const
 
 			if ( !ladder->IsConnected( this, CNavLadder::LADDER_DOWN ) )
 			{
-				NavDrawLine( GetCenter(), ladder->m_bottom + Vector( 0, 0, GenerationStepSize ), NavConnectedOneWayColor );
+				NavDrawLine( m_center, ladder->m_bottom + Vector( 0, 0, GenerationStepSize ), NavConnectedOneWayColor );
 			}
 		}
 	}
@@ -3227,7 +3322,7 @@ void CNavArea::DrawConnectedAreas( void ) const
 
 			if ( !ladder->IsConnected( this, CNavLadder::LADDER_UP ) )
 			{
-				NavDrawLine( GetCenter(), ladder->m_top, NavConnectedOneWayColor );
+				NavDrawLine( m_center, ladder->m_top, NavConnectedOneWayColor );
 			}
 		}
 	}
@@ -3249,53 +3344,58 @@ void CNavArea::DrawConnectedAreas( void ) const
 			{
 				adj->DrawHidingSpots();
 
-				Vector from, to;
-				Vector hookPos;
-				float halfWidth;
-				float size = 5.0f;
-				ComputePortal( adj, dir, &hookPos, &halfWidth );
-
-				switch( dir )
-				{
-					case NORTH:
-						from = hookPos + Vector( 0.0f, size, 0.0f );
-						to = hookPos + Vector( 0.0f, -size, 0.0f );
-						break;
-					case SOUTH:
-						from = hookPos + Vector( 0.0f, -size, 0.0f );
-						to = hookPos + Vector( 0.0f, size, 0.0f );
-						break;
-					case EAST:
-						from = hookPos + Vector( -size, 0.0f, 0.0f );
-						to = hookPos + Vector( +size, 0.0f, 0.0f );
-						break;
-					case WEST:
-						from = hookPos + Vector( size, 0.0f, 0.0f );
-						to = hookPos + Vector( -size, 0.0f, 0.0f );
-						break;
-				}
-
-				from.z = GetZ( from );
-				to.z = adj->GetZ( to );
-
-				Vector drawTo;
-				adj->GetClosestPointOnArea( to, &drawTo );
-
-				if ( nav_show_contiguous.GetBool() )
-				{
-					if ( IsContiguous( adj ) )
-						NavDrawLine( from, drawTo, NavConnectedContiguous );
-					else
-						NavDrawLine( from, drawTo, NavConnectedNonContiguous );
-				}
-				else
-				{
-					if ( adj->IsConnected( this, OppositeDirection( dir ) ) )
-						NavDrawLine( from, drawTo, NavConnectedTwoWaysColor );
-					else
-						NavDrawLine( from, drawTo, NavConnectedOneWayColor );
-				}
+				DrawAreaConnection( adj, dir, NavConnectedOneWayColor, NavConnectedTwoWaysColor );
 			}
+		}
+	}
+}
+
+void CNavArea::DrawAreaConnection( CNavArea *pAdjacentArea, NavDirType dir, int nOneWayColor, int nTwoWayColor ) const
+{
+	Vector from, to;
+	Vector hookPos;
+	float halfWidth;
+	float size = 5.0f;
+	ComputePortal( pAdjacentArea, dir, &hookPos, &halfWidth );
+
+	switch( dir )
+	{
+	case NORTH:
+		from = hookPos + Vector( 0.0f, size, 0.0f );
+		to = hookPos + Vector( 0.0f, -size, 0.0f );
+		break;
+	case SOUTH:
+		from = hookPos + Vector( 0.0f, -size, 0.0f );
+		to = hookPos + Vector( 0.0f, size, 0.0f );
+		break;
+	case EAST:
+		from = hookPos + Vector( -size, 0.0f, 0.0f );
+		to = hookPos + Vector( +size, 0.0f, 0.0f );
+		break;
+	case WEST:
+		from = hookPos + Vector( size, 0.0f, 0.0f );
+		to = hookPos + Vector( -size, 0.0f, 0.0f );
+		break;
+	}
+
+	from.z = GetZ( from );
+	to.z = pAdjacentArea->GetZ( to );
+
+	Vector drawTo;
+	pAdjacentArea->GetClosestPointOnArea( to, &drawTo );
+
+	if (pAdjacentArea->IsConnected( this, OppositeDirection( dir ) ) )
+	{
+		if ( nTwoWayColor >= 0 )
+		{
+			NavDrawLine( from, drawTo, (NavEditColor)nTwoWayColor );
+		}
+	}
+	else
+	{
+		if ( nOneWayColor >= 0 )
+		{
+			NavDrawLine( from, drawTo, (NavEditColor)nOneWayColor );
 		}
 	}
 }
@@ -3538,6 +3638,10 @@ void CNavArea::SetCorner( NavCornerType corner, const Vector& newPosition )
 		}
 	}
 
+	m_center.x = (m_nwCorner.x + m_seCorner.x)/2.0f;
+	m_center.y = (m_nwCorner.y + m_seCorner.y)/2.0f;
+	m_center.z = (m_nwCorner.z + m_seCorner.z)/2.0f;
+
 	if ( ( m_seCorner.x - m_nwCorner.x ) > 0.0f && ( m_seCorner.y - m_nwCorner.y ) > 0.0f )
 	{
 		m_invDxCorners = 1.0f / ( m_seCorner.x - m_nwCorner.x );
@@ -3548,7 +3652,16 @@ void CNavArea::SetCorner( NavCornerType corner, const Vector& newPosition )
 		m_invDxCorners = m_invDyCorners = 0;
 	}
 
-	CalcDebugID();
+	ComputeMinMaxCornerZ();
+
+	if ( fabsf( m_neZ - m_seCorner.z ) < .05f && fabsf( m_swZ - m_seCorner.z ) < .05 )
+	{
+		m_attributeFlags |= NAV_MESH_MOSTLY_FLAT;
+	}
+	else
+	{
+		m_attributeFlags &= ~NAV_MESH_MOSTLY_FLAT;
+	}
 }
 
 
@@ -3584,7 +3697,7 @@ bool IsHidingSpotInCover( const Vector &spot )
 
 	// if we are crouched underneath something, that counts as good cover
 	to = from + Vector( 0, 0, 20.0f );
-	UTIL_TraceLine( from, to, MASK_NPCSOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+	UTIL_TraceLine( from, to, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 	if (result.fraction != 1.0f)
 		return true;
 
@@ -3595,7 +3708,7 @@ bool IsHidingSpotInCover( const Vector &spot )
 	{
 		to = from + Vector( coverRange * (float)cos(angle), coverRange * (float)sin(angle), HalfHumanHeight );
 
-		UTIL_TraceLine( from, to, MASK_NPCSOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+		UTIL_TraceLine( from, to, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 
 		// if traceline hit something, it hit "cover"
 		if (result.fraction != 1.0f)
@@ -3912,19 +4025,6 @@ void CNavArea::ComputeSniperSpots( void )
 	}
 }
 
-void CNavArea::AddHidingSpot( HidingSpot * pSpot )
-{
-	Assert( m_hidingSpots.Find( pSpot ) == m_hidingSpots.InvalidIndex() );
-	m_hidingSpots.AddToTail( pSpot );
-}
-
-void CNavArea::RemoveHidingSpot( HidingSpot * pSpot )
-{
-	bool bSuccess = m_hidingSpots.FindAndRemove( pSpot );
-	Assert( bSuccess );
-	NOTE_UNUSED( bSuccess );
-}
-
 //--------------------------------------------------------------------------------------------------------------
 /**
  * Given the areas we are moving between, return the spots we will encounter
@@ -4022,7 +4122,7 @@ void CNavArea::AddSpotEncounters( const CNavArea *from, NavDirType fromDir, cons
 
 			// check if we have LOS
 			// BOTPORT: ignore glass here
-			UTIL_TraceLine( eye, Vector( spotPos.x, spotPos.y, spotPos.z + HalfHumanHeight ), MASK_NPCSOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+			UTIL_TraceLine( eye, Vector( spotPos.x, spotPos.y, spotPos.z + HalfHumanHeight ), MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 			if (result.fraction != 1.0f)
 				continue;
 
@@ -4097,7 +4197,7 @@ void CNavArea::DecayDanger( void )
 {
 	for( int i=0; i<MAX_NAV_TEAMS; ++i )
 	{
-		float deltaT = gpGlobals->curtime - m_dangerTimestamp;
+		float deltaT = gpGlobals->curtime - m_dangerTimestamp[i];
 		float decayAmount = GetDangerDecayRate() * deltaT;
 
 		m_danger[i] -= decayAmount;
@@ -4105,7 +4205,7 @@ void CNavArea::DecayDanger( void )
 			m_danger[i] = 0.0f;
 
 		// update timestamp
-		m_dangerTimestamp = gpGlobals->curtime;
+		m_dangerTimestamp[i] = gpGlobals->curtime;
 	}
 }
 
@@ -4121,7 +4221,7 @@ void CNavArea::IncreaseDanger( int teamID, float amount )
 	int teamIdx = teamID % MAX_NAV_TEAMS;
 
 	m_danger[ teamIdx ] += amount;
-	m_dangerTimestamp = gpGlobals->curtime;
+	m_dangerTimestamp[ teamIdx ] = gpGlobals->curtime;
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -4141,7 +4241,6 @@ float CNavArea::GetDanger( int teamID )
 /**
  * Returns a 0..1 light intensity for the given point
  */
-
 float CNavArea::GetLightIntensity( const Vector &pos ) const
 {
 	Vector testPos;
@@ -4174,13 +4273,9 @@ float CNavArea::GetLightIntensity( float x, float y ) const
 /**
  * Returns a 0..1 light intensity averaged over the whole area
  */
-float CNavArea::GetLightIntensity( void ) const
+float CNavArea::GetAverageLightIntensity( void ) const
 {
-	float light = m_lightIntensity[ NORTH_WEST ];
-	light += m_lightIntensity[ NORTH_EAST ];
-	light += m_lightIntensity[ SOUTH_WEST];
-	light += m_lightIntensity[ SOUTH_EAST ];
-	return light / 4.0f;
+	return ((float)((int)m_averageLightIntensity)) / 255.0f;
 }
 
 
@@ -4195,6 +4290,7 @@ bool CNavArea::ComputeLighting( void )
 		for ( int i=0; i<NUM_CORNERS; ++i )
 		{
 			m_lightIntensity[i] = 1.0f;
+			m_averageLightIntensity = 255;
 		}
 
 		return true;
@@ -4211,17 +4307,15 @@ bool CNavArea::ComputeLighting( void )
 			pos.z = height + HalfHumanHeight - StepHeight;	// players light from their centers, and we light from slightly below that, to allow for low ceilings
 		}
 
-		Vector light( 0, 0, 0 );
-		// FIXMEL4DTOMAINMERGE
-		//if ( !engine->GetLightForPointListenServerOnly( pos, false, &light ) )
-		//{
+		Vector light;
+		if ( !engine->GetLightForPointListenServerOnly( pos, false, &light ) )
+		{
 			//NDebugOverlay::Line( pos, pos + Vector( 0, 0, -100 ), 255, 0, 0, false, 100.0f );
-		//	return false;
-		//}
+			return false;
+		}
 
 		Vector ambientColor;
-		// FIXMEL4DTOMAINMERGE
-		//if ( !GetTerrainAmbientLightAtPoint( pos, &ambientColor ) )
+		if ( !GetTerrainAmbientLightAtPoint( pos, &ambientColor ) )
 		{
 			//NDebugOverlay::Line( pos, pos + Vector( 0, 0, -100 ), 255, 127, 0, false, 100.0f );
 			return false;
@@ -4237,6 +4331,8 @@ bool CNavArea::ComputeLighting( void )
 
 		m_lightIntensity[i] = lightIntensity;
 	}
+
+	RecomputeAverageLightIntensity();
 
 	return true;
 }
@@ -4305,6 +4401,11 @@ void CNavArea::RaiseCorner( NavCornerType corner, int amount, bool raiseAdjacent
 		break;
 	}
 
+	// Recompute the center
+	m_center.x = (m_nwCorner.x + m_seCorner.x)/2.0f;
+	m_center.y = (m_nwCorner.y + m_seCorner.y)/2.0f;
+	m_center.z = (m_nwCorner.z + m_seCorner.z)/2.0f;
+
 	if ( ( m_seCorner.x - m_nwCorner.x ) > 0.0f && ( m_seCorner.y - m_nwCorner.y ) > 0.0f )
 	{
 		m_invDxCorners = 1.0f / ( m_seCorner.x - m_nwCorner.x );
@@ -4314,6 +4415,8 @@ void CNavArea::RaiseCorner( NavCornerType corner, int amount, bool raiseAdjacent
 	{
 		m_invDxCorners = m_invDyCorners = 0;
 	}
+
+	ComputeMinMaxCornerZ();
 
 	if ( !raiseAdjacentCorners || nav_corner_adjust_adjacent.GetFloat() <= 0.0f )
 	{
@@ -4512,6 +4615,8 @@ void CNavArea::Shift( const Vector &shift )
 {
 	m_nwCorner += shift;
 	m_seCorner += shift;
+	
+	m_center += shift;
 }
 
 
@@ -4568,71 +4673,74 @@ static void CommandNavUpdateBlocked( void )
 }
 static ConCommand nav_update_blocked( "nav_update_blocked", CommandNavUpdateBlocked, "Updates the blocked/unblocked status for every nav area.", FCVAR_GAMEDLL );
 
+// Set this convar to 0 if you want the 'affectsFlow' property of func_nav_blockers to be ignored
+ConVar nav_blockers_can_affect_flow( "nav_blockers_can_affect_flow", "1", FCVAR_CHEAT );
+// Set this convar to 0 if you want to recompute flow every time a nav blocker's status changes, an area becomes blocked/unblocked, or a breakable changes status, even if it doesn't affect flow.  This disables an optimization.
+ConVar nav_recompute_flow_optimization( "nav_recompute_flow_optimization", "1", FCVAR_CHEAT );
 
 //--------------------------------------------------------------------------------------------------------
-bool CNavArea::IsBlocked( int teamID, bool ignoreNavBlockers ) const
+bool CNavArea::IsBlocked( int teamID, bool bFlowComputation ) const
 {
-	if ( ignoreNavBlockers && ( m_attributeFlags & NAV_MESH_NAV_BLOCKER ) )
+	// If we're doing a flow computation, and this area is blocked by a func_nav_blocker which doesn't affect flow, then return "unblocked".
+	if ( bFlowComputation && ( m_attributeFlags & NAV_MESH_NAV_BLOCKER ) && !( nav_blockers_can_affect_flow.GetBool() && ( m_attributeFlags & NAV_MESH_FLOW_BLOCKED ) ) )
 	{
 		return false;
 	}
 
 #ifdef TERROR
-	if ( ( teamID == TEAM_SURVIVOR ) && ( m_attributeFlags & CNavArea::NAV_PLAYERCLIP ) )
+	if ( ( teamID == TEAM_SURVIVOR ) && ( m_attributeFlags & TerrorNavArea::NAV_PLAYERCLIP ) )
 		return true;
 #endif
 
 	if ( teamID == TEAM_ANY )
 	{
-		bool isBlocked = false;
-		for ( int i=0; i<MAX_NAV_TEAMS; ++i )
-		{
-			isBlocked |= !!m_isBlocked[ i ];
-		}
-
-		return isBlocked;
+		return IsBlockedAnyRaw();
 	}
 
-	int teamIdx = teamID % MAX_NAV_TEAMS;
-	return !!m_isBlocked[ teamIdx ];
+	return IsBlockedRaw( teamID );
 }
 
+
+static int g_NavBlockedEvent = 0;
 //--------------------------------------------------------------------------------------------------------
 void CNavArea::MarkAsBlocked( int teamID, CBaseEntity *blocker, bool bGenerateEvent )
 {
-	if ( blocker )
+	static CGameString funcBlockerClassName( "func_nav_blocker" );
+	static CGameString scriptBlockerClassName( "script_nav_blocker" );
+	bool bRecomputeFlow = false;
+
+	if ( blocker && ( blocker->ClassMatchesExact( funcBlockerClassName ) || blocker->ClassMatchesExact( scriptBlockerClassName ) ) )
 	{
-		if ( blocker->ClassMatches( "func_nav_blocker" )  )
+		m_attributeFlags |= NAV_MESH_NAV_BLOCKER;
+		if ( dynamic_cast< CFuncNavBlocker * >( blocker )->AffectsFlow() )
 		{
-			m_attributeFlags |= NAV_MESH_NAV_BLOCKER;
-		}
-		else if ( blocker->ClassMatches( "prop_door_rotating" ) )
-		{
-			m_attributeFlags |= NAV_MESH_BLOCKED_PROPDOOR;
+			m_attributeFlags |= NAV_MESH_FLOW_BLOCKED;
+			bRecomputeFlow = true;
 		}
 	}
-	
+
 	bool wasBlocked = false;
+	bool wasTeamBlocked[MAX_NAV_TEAMS];
+	for ( int i=0; i < MAX_NAV_TEAMS; ++i )
+	{
+		wasTeamBlocked[i] = IsBlockedRaw( i );
+		wasBlocked |= wasTeamBlocked[i];
+	}
+
 	if ( teamID == TEAM_ANY )
 	{
-		for ( int i=0; i<MAX_NAV_TEAMS; ++i )
-		{
-			wasBlocked |= !!m_isBlocked[ i ];
-			m_isBlocked[ i ] = true;
-		}
+		SetBlockedAnyRaw();
 	}
 	else
 	{
-		int teamIdx = teamID % MAX_NAV_TEAMS;
-		wasBlocked |= !!m_isBlocked[ teamIdx ];
-		m_isBlocked[ teamIdx ] = true;
+		SetBlockedRaw( teamID );
 	}
 
 	if ( !wasBlocked )
 	{
 		if ( bGenerateEvent )
 		{
-			IGameEvent * event = gameeventmanager->CreateEvent( "nav_blocked" );
+			IGameEvent * event = gameeventmanager->CreateEvent( "nav_blocked", false, &g_NavBlockedEvent );
 			if ( event )
 			{
 				event->SetInt( "area", m_id );
@@ -4652,7 +4760,7 @@ void CNavArea::MarkAsBlocked( int teamID, CBaseEntity *blocker, bool bGenerateEv
 				ConColorMsg( Color( 0, 255, 128, 255 ), "non-entity blocked area %d\n", GetID() );
 			}
 		}
-		TheNavMesh->OnAreaBlocked( this );
+		TheNavMesh->OnAreaBlocked( this, bRecomputeFlow );
 	}
 	else
 	{
@@ -4667,55 +4775,20 @@ void CNavArea::MarkAsBlocked( int teamID, CBaseEntity *blocker, bool bGenerateEv
 				ConColorMsg( Color( 0, 255, 128, 255 ), "DUPE: non-entity blocked area %d\n", GetID() );
 			}
 		}
-	}
-}
 
-//--------------------------------------------------------------------------------------------------------
-void CNavArea::MarkAsUnblocked( int teamID, bool bGenerateEvent )
-{
-	m_attributeFlags &= ~NAV_MESH_NAV_BLOCKER;
-	m_attributeFlags &= ~NAV_MESH_BLOCKED_PROPDOOR;
-
-	for ( int i = 0; i < MAX_NAV_TEAMS; ++i )
-	{
-		m_isBlocked[i] = false;
-	}
-
-	bool wasBlocked = false;
-	if ( teamID == TEAM_ANY )
-	{
-		for ( int i = 0; i < MAX_NAV_TEAMS; ++i )
+		// nav areas can be marked as blocked in more than one way, potentially causing conflicts. If this nav area
+		// was already blocked, and now someone wants to block it with a different team ID, this is probably a bug.
+		for ( int i=0; i<MAX_NAV_TEAMS; ++i )
 		{
-			m_isBlocked[i] = false;
-		}
-	}
-	else
-	{
-		int teamIdx = teamID % MAX_NAV_TEAMS;
-		wasBlocked |= !!m_isBlocked[teamIdx];
-		m_isBlocked[teamIdx] = false;
-	}
-
-	if ( wasBlocked )
-	{
-		if ( bGenerateEvent )
-		{
-			IGameEvent * event = gameeventmanager->CreateEvent( "nav_blocked" );
-			if ( event )
+			if ( IsBlockedRaw( i ) != wasTeamBlocked[i] )
 			{
-				event->SetInt( "area", m_id );
-				event->SetInt( "blocked", 0 );
-				gameeventmanager->FireEvent( event );
+				Warning( "MarkAsBlocked: Area %d is already blocked with a different team id! This may cause flow bugs.\n", this->GetID() );
+				break;
 			}
 		}
-
-		if ( nav_debug_blocked.GetBool() )
-		{
-			ConColorMsg( Color( 0, 128, 255, 255 ), "area %d is unblocked by a nav blocker\n", GetID() );
-		}
-		TheNavMesh->OnAreaUnblocked( this );
 	}
 }
+
 
 //--------------------------------------------------------------------------------------------------------
 // checks if any func_nav_blockers are still blocking the area
@@ -4726,53 +4799,33 @@ void CNavArea::UpdateBlockedFromNavBlockers( void )
 	GetExtent( &bounds );
 
 	// Save off old values, reset to not blocked state
-	m_attributeFlags &= ~NAV_MESH_NAV_BLOCKER;
+	m_attributeFlags &= ~( NAV_MESH_NAV_BLOCKER | NAV_MESH_FLOW_BLOCKED );
 	bool oldBlocked[MAX_NAV_TEAMS];
 	bool wasBlocked = false;
 	for ( int i=0; i<MAX_NAV_TEAMS; ++i )
 	{
-		oldBlocked[i] = !!m_isBlocked[i];
-		wasBlocked = wasBlocked || oldBlocked[i];
-		m_isBlocked[i] = false;
+		oldBlocked[i] = IsBlockedRaw( i );
+		wasBlocked = wasBlocked || IsBlockedRaw( i );
+	}
+	ClearBlockedAnyRaw();
+
+	bool isBlockedTeam[MAX_NAV_TEAMS];
+	CFuncNavBlocker::BlockageType blockageType = CFuncNavBlocker::CalculateBlocked( isBlockedTeam, bounds.lo, bounds.hi );
+
+	for ( int i=0; i<MAX_NAV_TEAMS; ++i )
+	{
+		if ( isBlockedTeam[i] )
+		{
+			SetBlockedRaw( i );
+		}
 	}
 
-	bool tempIsBlocked[MAX_NAV_TEAMS];
-	bool isBlocked = CFuncNavBlocker::CalculateBlocked( tempIsBlocked, bounds.lo, bounds.hi );
-	
-	for ( int i=0; i<MAX_NAV_TEAMS; ++i )
-		m_isBlocked[i] = tempIsBlocked[i];
-
-	if ( isBlocked )
+	if ( blockageType > CFuncNavBlocker::BT_NONE )
 	{
 		m_attributeFlags |= NAV_MESH_NAV_BLOCKER;
-	}
-
-	// If we're unblocked, fire a nav_blocked event.
-	if ( wasBlocked != isBlocked )
-	{
-		IGameEvent * event = gameeventmanager->CreateEvent( "nav_blocked" );
-		if ( event )
+		if ( blockageType == CFuncNavBlocker::BT_NAV_AND_FLOW )
 		{
-			event->SetInt( "area", m_id );
-			event->SetInt( "blocked", isBlocked );
-			gameeventmanager->FireEvent( event );
-		}
-
-		if ( isBlocked )
-		{
-			if ( nav_debug_blocked.GetBool() )
-			{
-				ConColorMsg( Color( 0, 255, 128, 255 ), "area %d is blocked by a nav blocker\n", GetID() );
-			}
-			TheNavMesh->OnAreaBlocked( this );
-		}
-		else
-		{
-			if ( nav_debug_blocked.GetBool() )
-			{
-				ConColorMsg( Color( 0, 128, 255, 255 ), "area %d is unblocked by a nav blocker\n", GetID() );
-			}
-			TheNavMesh->OnAreaUnblocked( this );
+			m_attributeFlags |= NAV_MESH_FLOW_BLOCKED;
 		}
 	}
 }
@@ -4782,15 +4835,13 @@ void CNavArea::UpdateBlockedFromNavBlockers( void )
 void CNavArea::UnblockArea( void )
 {
 	bool wasBlocked = IsBlocked( TEAM_ANY );
+	bool bNavBlockerAffectedFlow = ( ( m_attributeFlags & NAV_MESH_NAV_BLOCKER ) != 0 ) && ( ( m_attributeFlags & NAV_MESH_FLOW_BLOCKED ) != 0 );
 
-	for ( int i=0; i<MAX_NAV_TEAMS; ++i )
-	{
-		m_isBlocked[ i ] = false;
-	}
+	ClearBlockedAnyRaw();
 
 	if ( wasBlocked )
 	{
-		IGameEvent * event = gameeventmanager->CreateEvent( "nav_blocked" );
+		IGameEvent * event = gameeventmanager->CreateEvent( "nav_blocked", false, &g_NavBlockedEvent );
 		if ( event )
 		{
 			event->SetInt( "area", m_id );
@@ -4802,57 +4853,33 @@ void CNavArea::UnblockArea( void )
 		{
 			ConColorMsg( Color( 255, 0, 128, 255 ), "area %d is unblocked by UnblockArea\n", GetID() );
 		}
-		TheNavMesh->OnAreaUnblocked( this );
+		// Recompute flow when we removed a nav blocker which affected flow
+		TheNavMesh->OnAreaUnblocked( this, bNavBlockerAffectedFlow );
 	}
 }
 
 
 //--------------------------------------------------------------------------------------------------------------
-/**
- * Updates the (un)blocked status of the nav area
- * The semantics of this method have gotten very muddled - needs refactoring (MSB 5/7/09)
- */
-void CNavArea::UpdateBlocked( bool force, int teamID )
+void CNavArea::UpdateBlockedFromTrace( bool bForce, int iTeamID, bool bBlockedByNavBlocker )
 {
-	VPROF( "CNavArea::UpdateBlocked" );
-	if ( !force && !m_blockedTimer.IsElapsed() )
-	{
-		return;
-	}
-
-	// update blocked is called on all nav areas for many frames with the force param set true, 
-	// causing this timer to grow until this is forced to run after a delay at the start of the round
-// 	const float MaxBlockedCheckInterval = 1;
-// 	float interval = m_blockedTimer.GetCountdownDuration() + 1;
-// 	if ( interval > MaxBlockedCheckInterval )
-// 	{
-// 		interval = MaxBlockedCheckInterval;
-// 	}
-	m_blockedTimer.Start( 1 );
-
-	if ( ( m_attributeFlags & NAV_MESH_NAV_BLOCKER ) )
-	{
-		if ( force )
-		{
-			UpdateBlockedFromNavBlockers();
-		}
-		return;
-	}
-	if ( ( m_attributeFlags & NAV_MESH_BLOCKED_PROPDOOR ) )
-	{
-		return;
-	}
-
 	Vector origin = GetCenter();
 	origin.z += HalfHumanHeight;
+
+	// don't unblock if outside the world
+	Vector vWorldMins, vWorldMaxs;
+	GetWorldEntity()->GetWorldBounds( vWorldMins, vWorldMaxs );
+	for ( int i = 0; i < NUM_CORNERS; i++ )
+	{
+		Vector vCorner = GetCorner( (NavCornerType)i );
+		if ( !IsPointInBox( vCorner, vWorldMins, vWorldMaxs ) )
+			return;
+	}
 
 	const float sizeX = MAX( 1, MIN( GetSizeX()/2 - 5, HalfHumanWidth ) );
 	const float sizeY = MAX( 1, MIN( GetSizeY()/2 - 5, HalfHumanWidth ) );
 	Extent bounds;
 	bounds.lo.Init( -sizeX, -sizeY, 0 );
 	bounds.hi.Init( sizeX, sizeY, VEC_DUCK_HULL_MAX.z - HalfHumanHeight );
-
-	bool wasBlocked = IsBlocked( TEAM_ANY );
 
 	// See if spot is valid
 #ifdef TERROR
@@ -4863,101 +4890,150 @@ void CNavArea::UpdateBlocked( bool force, int teamID )
 #endif
 	trace_t tr;
 	{
-	VPROF( "CNavArea::UpdateBlocked-Trace" );
-	UTIL_TraceHull(
-		origin,
-		origin,
-		bounds.lo,
-		bounds.hi,
-		MASK_NPCSOLID_BRUSHONLY,
-		&filter,
-		&tr );
-
-	}
-#ifdef CSTRIKE15
-	if ( force )
-	{
-		if ( teamID == TEAM_ANY )
-		{
-			for ( int i = 0; i < MAX_NAV_TEAMS; ++i )
-			{
-				m_isBlocked[i] = true;
-			}
-		}
-		else
-		{
-			int teamIdx = teamID % MAX_NAV_TEAMS;
-			m_isBlocked[teamIdx] = true;
-		}
-	}
-	else if ( !tr.startsolid )
-	{
-		// unblock ourself
-#ifdef TERROR
-		extern ConVar DebugZombieBreakables;
-		if ( DebugZombieBreakables.GetBool() )
-#else
-		if ( false )
-#endif
-
-		{
-			NDebugOverlay::Box( origin, bounds.lo, bounds.hi, 0, 255, 0, 10, 5.0f );
-		}
-		else
-		{
-			for ( int i = 0; i < MAX_NAV_TEAMS; ++i )
-			{
-				m_isBlocked[i] = false;
-			}
-		}
+		VPROF( "CNavArea::UpdateBlocked-Trace" );
+		UTIL_TraceHull(
+			origin,
+			origin,
+			bounds.lo,
+			bounds.hi,
+			MASK_ZOMBIESOLID_BRUSHONLY,
+			&filter,
+			&tr );
 	}
 
-#else// other games
 	if ( !tr.startsolid )
 	{
-		// unblock ourself
-#ifdef TERROR
-		extern ConVar DebugZombieBreakables;
-		if ( DebugZombieBreakables.GetBool() )
-#else
-		if ( false )
-#endif
-
+		// Don't unblock nav that is already blocked by a nav blocker.
+		if ( !bBlockedByNavBlocker )
 		{
-			NDebugOverlay::Box( origin, bounds.lo, bounds.hi, 0, 255, 0, 10, 5.0f );
-		}
-		else
-		{
-			for ( int i = 0; i < MAX_NAV_TEAMS; ++i )
+			// unblock ourself
+			extern ConVar DebugZombieBreakables;
+			if ( DebugZombieBreakables.GetBool() )
 			{
-				m_isBlocked[i] = false;
+				NDebugOverlay::Box( origin, bounds.lo, bounds.hi, 0, 255, 0, 10, 5.0f );
+			}
+			else
+			{
+				ClearBlockedAnyRaw();
 			}
 		}
 	}
-	else if ( force )
+	else if ( bForce )
 	{
-		if ( teamID == TEAM_ANY )
+		// if we hit a func_door, make sure to block the correct team(s).
+		if ( FStrEq( tr.m_pEnt->GetClassname(), "func_door" ) )
 		{
-			for ( int i = 0; i < MAX_NAV_TEAMS; ++i )
+			iTeamID = TEAM_ANY;
+
+			if ( tr.m_pEnt->HasSpawnFlags( SF_DOOR_BLOCKS_INFECTED_NAV | SF_DOOR_BLOCKS_SURVIVOR_NAV ) )
 			{
-				m_isBlocked[i] = true;
+				if ( !tr.m_pEnt->HasSpawnFlags( SF_DOOR_BLOCKS_INFECTED_NAV ) )
+				{
+					iTeamID = TEAM_SURVIVOR;
+				}
+				else if ( !tr.m_pEnt->HasSpawnFlags( SF_DOOR_BLOCKS_SURVIVOR_NAV ) )
+				{
+					iTeamID = TEAM_ZOMBIE;
+				}
 			}
+		}
+
+		if ( iTeamID == TEAM_ANY )
+		{
+			SetBlockedAnyRaw();
 		}
 		else
 		{
-			int teamIdx = teamID % MAX_NAV_TEAMS;
-			m_isBlocked[teamIdx] = true;
+			SetBlockedRaw( iTeamID );
 		}
 	}
-#endif
 
+	if ( TheNavMesh->GetMarkedArea() == this )
+	{
+		if ( IsBlocked( iTeamID ) )
+		{
+			NDebugOverlay::Box( origin, bounds.lo, bounds.hi, 255, 0, 0, 64, 3.0f );
+		}
+		else
+		{
+			NDebugOverlay::Box( origin, bounds.lo, bounds.hi, 0, 255, 0, 64, 3.0f );
+		}
+	}
+}
+
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Updates the (un)blocked status of the nav area
+ */
+void CNavArea::UpdateBlocked( bool force, int teamID )
+{
+	VPROF( "CNavArea::UpdateBlocked" );
+	if ( !force && !m_blockedTimer.IsElapsed() )
+	{
+		return;
+	}
+
+	const float MaxBlockedCheckInterval = 5;
+	float interval = m_blockedTimer.GetCountdownDuration() + 1;
+	if ( interval > MaxBlockedCheckInterval )
+	{
+		interval = MaxBlockedCheckInterval;
+	}
+	m_blockedTimer.Start( interval );
+
+	bool wasBlocked = IsBlocked( TEAM_ANY );
+
+	bool wasTeamBlocked[MAX_NAV_TEAMS];
+	for ( int i=0; i < MAX_NAV_TEAMS; ++i )
+	{
+		wasTeamBlocked[i] = IsBlockedRaw( i );
+	}
+
+	bool bRecomputeFlow = false;
+
+	if ( ( m_attributeFlags & NAV_MESH_NAV_BLOCKER ) )
+	{
+		// Recompute flow if the area was blocked by a flow-affecting nav blocker, but not if it was blocked by a regular nav blocker
+		bRecomputeFlow = ( m_attributeFlags & NAV_MESH_FLOW_BLOCKED ) != 0;
+		if ( force )
+		{
+			UpdateBlockedFromNavBlockers();
+		}
+	}
+
+	// if nav blockers have completely blocked this area, no need to do the trace check
+	bool bFullyBlocked = ( m_attributeFlags & NAV_MESH_NAV_BLOCKER ) && IsBlocked( TEAM_SURVIVOR ) && IsBlocked( TEAM_ZOMBIE );
+	if ( !bFullyBlocked )
+	{
+		bool bBlockedByNavBlocker = ( m_attributeFlags & NAV_MESH_NAV_BLOCKER ) && IsBlocked( TEAM_ANY );
+		UpdateBlockedFromTrace( force, teamID, bBlockedByNavBlocker );
+	}
 
 	bool isBlocked = IsBlocked( TEAM_ANY );
+	if ( wasBlocked && isBlocked )
+	{
+		// nav areas can be marked as blocked in more than one way, potentially causing conflicts. If this nav area
+		// was already blocked, and now someone has blocked it with a different team ID, this is probably a bug.
+		for ( int i=0; i<MAX_NAV_TEAMS; ++i )
+		{
+			if ( IsBlockedRaw( i) != wasTeamBlocked[i] )
+			{
+				Warning( "UpdateBlocked: Area %d is already blocked with a different team id! This may cause flow bugs.\n", this->GetID() );
+				break;
+			}
+		}
+	}
 
+	// L4D1 campaigns need to recompute flow when blocked nav areas change
+	if ( !Q_strncmp( STRING( gpGlobals->mapname ), "c8", 2 ) )
+	{
+		bRecomputeFlow = true;
+	}
+
+	// If our blocked state changed, fire an event.
 	if ( wasBlocked != isBlocked )
 	{
-		VPROF( "CNavArea::UpdateBlocked-Event" );
-		IGameEvent * event = gameeventmanager->CreateEvent( "nav_blocked" );
+		IGameEvent * event = gameeventmanager->CreateEvent( "nav_blocked", false, &g_NavBlockedEvent );
 		if ( event )
 		{
 			event->SetInt( "area", m_id );
@@ -4967,23 +5043,25 @@ void CNavArea::UpdateBlocked( bool force, int teamID )
 
 		if ( isBlocked )
 		{
-			TheNavMesh->OnAreaBlocked( this );
-		}
-		else
-		{
-			TheNavMesh->OnAreaUnblocked( this );
-		}
-	}
+			if ( nav_debug_blocked.GetBool() )
+			{
+				ConColorMsg( Color( 0, 255, 128, 255 ), "area %d is blocked\n", GetID() );
+			}
 
-	if ( TheNavMesh->GetMarkedArea() == this )
-	{
-		if ( IsBlocked( teamID ) )
-		{
-			NDebugOverlay::Box( origin, bounds.lo, bounds.hi, 255, 0, 0, 64, 3.0f );
+			// If we weren't blocked before but are now blocked by a func_nav_blocker, decide whether or not to recompute flow
+			if ( ( m_attributeFlags & NAV_MESH_NAV_BLOCKER ) && ( m_attributeFlags & NAV_MESH_FLOW_BLOCKED ) )
+			{
+				bRecomputeFlow = true;
+			}
+			TheNavMesh->OnAreaBlocked( this, bRecomputeFlow );
 		}
 		else
 		{
-			NDebugOverlay::Box( origin, bounds.lo, bounds.hi, 0, 255, 0, 64, 3.0f );
+			if ( nav_debug_blocked.GetBool() )
+			{
+				ConColorMsg( Color( 0, 128, 255, 255 ), "area %d is unblocked\n", GetID() );
+			}
+			TheNavMesh->OnAreaUnblocked( this, bRecomputeFlow );
 		}
 	}
 }
@@ -5012,7 +5090,7 @@ void CNavArea::CheckFloor( CBaseEntity *ignore )
 		origin,
 		mins,
 		maxs,
-		MASK_NPCSOLID_BRUSHONLY,
+		MASK_ZOMBIESOLID_BRUSHONLY,
 		ignore,
 		COLLISION_GROUP_PLAYER_MOVEMENT,
 		&tr );
@@ -5039,14 +5117,26 @@ void CNavArea::CheckFloor( CBaseEntity *ignore )
 //--------------------------------------------------------------------------------------------------------
 void CNavArea::MarkObstacleToAvoid( float obstructionHeight )
 {
-	if ( m_avoidanceObstacleHeight < obstructionHeight )
+	if ( (float)m_avoidanceObstacleHeight < obstructionHeight )
 	{
 		if ( m_avoidanceObstacleHeight == 0 )
 		{
 			TheNavMesh->OnAvoidanceObstacleEnteredArea( this );
 		}
 
-		m_avoidanceObstacleHeight = obstructionHeight;
+		if ( obstructionHeight <= 0.f )
+		{
+			m_avoidanceObstacleHeight = 0;
+		}
+		else if ( obstructionHeight < 255.0f )
+		{
+			m_avoidanceObstacleHeight = ceilf( obstructionHeight );
+		}
+		else
+		{
+			m_avoidanceObstacleHeight = 255;
+		}
+
 	}
 }
 
@@ -5098,9 +5188,20 @@ void CNavArea::UpdateAvoidanceObstacles( void )
 		obstructionHeight = MAX( obstructionHeight, propHeight );
 	}
 
-	m_avoidanceObstacleHeight = obstructionHeight;
+	if ( obstructionHeight <= 0.f )
+	{
+		m_avoidanceObstacleHeight = 0;
+	}
+	else if ( obstructionHeight < 255.0f )
+	{
+		m_avoidanceObstacleHeight = ceilf( obstructionHeight );
+	}
+	else
+	{
+		m_avoidanceObstacleHeight = 255;
+	}
 
-	if ( m_avoidanceObstacleHeight == 0.0f )
+	if ( !m_avoidanceObstacleHeight )
 	{
 		TheNavMesh->OnAvoidanceObstacleLeftArea( this );
 	}
@@ -5118,9 +5219,29 @@ void CNavArea::CheckWaterLevel( void )
 	}
 
 	pos.z += 1;
-	m_isUnderwater = (enginetrace->GetPointContents( pos ) & MASK_WATER ) != 0;
+	m_isUnderwater = (enginetrace->GetPointContents( pos, MASK_WATER ) & MASK_WATER) != 0;
 }
 
+void CNavArea::RecomputeAverageLightIntensity()
+{
+	float light = m_lightIntensity[ NORTH_WEST ];
+	light += m_lightIntensity[ NORTH_EAST ];
+	light += m_lightIntensity[ SOUTH_WEST];
+	light += m_lightIntensity[ SOUTH_EAST ];
+	light = ( light / 4.0f ) * 255.f;
+	if ( light >= 255.f)
+	{
+		m_averageLightIntensity = 255;
+	} 
+	else if ( light <= 0.f )
+	{
+		m_averageLightIntensity = 0;
+	}
+	else
+	{
+		m_averageLightIntensity = ceilf( light );
+	}
+}
 
 //--------------------------------------------------------------------------------------------------------------
 static void CommandNavCheckFloor( void )
@@ -5213,647 +5334,4 @@ static void CommandNavSelectOverlapping( void )
 static ConCommand nav_select_overlapping( "nav_select_overlapping", CommandNavSelectOverlapping, "Selects nav areas that are overlapping others.", FCVAR_GAMEDLL );
 
 
-//--------------------------------------------------------------------------------------------------------
-static byte m_PVS[PAD_NUMBER( MAX_MAP_CLUSTERS,8 ) / 8];
-static int m_nPVSSize;		// PVS size in bytes
-
-CUtlHash< NavVisPair_t, CVisPairHashFuncs, CVisPairHashFuncs > *g_pNavVisPairHash;
-
-#define MASK_NAV_VISION				(MASK_BLOCKLOS_AND_NPCS|CONTENTS_IGNORE_NODRAW_OPAQUE)
-
-EnginePVSContext_t CNavArea::s_EnginePVSContext;
-
-//--------------------------------------------------------------------------------------------------------
-/**
- * Set PVS to only include the Potentially Visible Set as seen from anywhere
- * within this nav area
- */
-void CNavArea::SetupPVS( void ) const
-{
-	m_nPVSSize = sizeof( m_PVS );
-	engine->ResetPVS( &s_EnginePVSContext, m_PVS, m_nPVSSize );
-
-	const float margin = GenerationStepSize/2.0f;
-	Vector eye( 0, 0, 0.75f * HumanHeight );
-
-	// step across area checking visibility to given area
-	Vector shift( eye );
-	for( shift.y = margin; shift.y <= GetSizeY() - margin; shift.y += GenerationStepSize )
-	{
-		for( shift.x = margin; shift.x <= GetSizeX() - margin; shift.x += GenerationStepSize )
-		{
-			// Optimization:
-			// If we are already POTENTIALLY_VISIBLE, and no longer COMPLETELY_VISIBLE, there's
-			// no way for vis to change again.
-			Vector testPos( GetCorner( NORTH_WEST ) + shift );
-			testPos.z = GetZ( testPos ) + eye.z;
-
-			engine->AddOriginToPVS( &s_EnginePVSContext, testPos );
-		}
-	}
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-/**
- * Return true if this area is within the current PVS
- */
-bool CNavArea::IsInPVS( void ) const
-{
-	Vector eye( 0, 0, 0.75f * HumanHeight );
-
-	Extent areaExtent;
-	
-	areaExtent.lo = GetCenter() + eye;
-	areaExtent.hi = areaExtent.lo;
-
-	areaExtent.Encompass( GetCorner( NORTH_WEST ) + eye );
-	areaExtent.Encompass( GetCorner( NORTH_EAST ) + eye );
-	areaExtent.Encompass( GetCorner( SOUTH_WEST ) + eye );
-	areaExtent.Encompass( GetCorner( SOUTH_EAST ) + eye );
-
-	return engine->CheckBoxInPVS( areaExtent.lo, areaExtent.hi, m_PVS, m_nPVSSize );
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-/**
- * Do actual line-of-sight traces to determine if any part of given area is visible from this area
- */
-CNavArea::VisibilityType CNavArea::ComputeVisibility( const CNavArea *area, bool isPVSValid, bool bCheckPVS, bool *pOutsidePVS ) const
-{
-	float distanceSq = area->GetCenter().DistToSqr( GetCenter() );
-
-	if ( nav_max_view_distance.GetFloat() > 0.00001f )
-	{
-		// limit range of visibility check
-		if ( distanceSq > Sqr( nav_max_view_distance.GetFloat() ) )
-		{
-			// too far to be visible
-			return NOT_VISIBLE;
-		}
-	}
-
-	if ( !isPVSValid )
-	{
-		SetupPVS();
-	}
-
-	Vector eye( 0, 0, 0.75f * HumanHeight );
-
-	if ( bCheckPVS )
-	{
-		Extent areaExtent;
-		areaExtent.lo = areaExtent.hi = area->GetCenter() + eye;
-		areaExtent.Encompass( area->GetCorner( NORTH_WEST ) + eye );
-		areaExtent.Encompass( area->GetCorner( NORTH_EAST ) + eye );
-		areaExtent.Encompass( area->GetCorner( SOUTH_WEST ) + eye );
-		areaExtent.Encompass( area->GetCorner( SOUTH_EAST ) + eye );
-		if ( !engine->CheckBoxInPVS( areaExtent.lo, areaExtent.hi, m_PVS, m_nPVSSize ) )
-		{
-			if ( pOutsidePVS )
-				*pOutsidePVS = true;
-			return NOT_VISIBLE;
-		}
-
-		if ( pOutsidePVS )
-			*pOutsidePVS = false;
-	}
-
-	//------------------------------------
-	Vector vThisNW = GetCorner( NORTH_WEST ) + eye;
-	Vector vThisNE = GetCorner( NORTH_EAST ) + eye;
-	Vector vThisSW = GetCorner( SOUTH_WEST ) + eye;
-	Vector vThisSE = GetCorner( SOUTH_EAST ) + eye;
-	Vector vThisCenter = GetCenter() + eye;
-
-	Vector vTraceMins( vThisNW );
-	Vector vTraceMaxs( vThisSE );
-
-	vTraceMins.z = MIN( MIN( MIN( vThisNW.z, vThisNE.z ), vThisSE.z ), vThisSW.z );
-	vTraceMaxs.z = MAX( MAX( MAX( vThisNW.z, vThisNE.z ), vThisSE.z ), vThisSW.z ) + 0.1;
-
-	vTraceMins -= vThisCenter;
-	vTraceMaxs -= vThisCenter;
-
-	Vector vOtherMins( area->GetCorner( NORTH_WEST) );
-	Vector vOtherMaxs( area->GetCorner( SOUTH_EAST) );
-
-	Vector vTarget;
-	CalcClosestPointOnAABB( vOtherMins, vOtherMaxs, vThisCenter, vTarget );
-	vTarget.z = area->GetZ( vTarget ) + eye.z;
-
-	trace_t tr;
-	CTraceFilterNoNPCsOrPlayer traceFilter( NULL, COLLISION_GROUP_NONE );
-
-	UTIL_TraceHull( vThisCenter, vTarget, vTraceMins, vTraceMaxs, MASK_NAV_VISION, &traceFilter, &tr );
-
-	if ( tr.fraction == 1.0 ||  ( tr.endpos.x > vOtherMins.x && tr.endpos.x < vOtherMaxs.x && tr.endpos.y > vOtherMins.y && tr.endpos.y < vOtherMaxs.y ) )
-	{
-		return COMPLETELY_VISIBLE; // Counter-intuitive: the way this function was written, "COMPLETELY_VISIBLE" actually means "I am completely visible to the other"
-	}
-
-	//------------------------------------
-	// check line of sight between areas
-	unsigned char vis = COMPLETELY_VISIBLE;
-
-	const float margin = GenerationStepSize/2.0f;
-
-	Vector shift( 0, 0, 0.75f * HumanHeight );
-
-	// always check center to catch very small areas
-	if ( area->IsPartiallyVisible( GetCenter() + eye ) )
-	{
-		vis |= POTENTIALLY_VISIBLE;
-	}
-	else
-	{
-		vis &= ~COMPLETELY_VISIBLE;
-	}
-
-	Vector eyeToCenter( GetCenter() - area->GetCenter() );
-	eyeToCenter.NormalizeInPlace();
-	float angleTolerance = nav_potentially_visible_dot_tolerance.GetFloat();	// if corner-to-eye angles are this close to center-to-eye angles, assume the same result and skip the trace
-
-	// step across area checking visibility to given area
-	for( shift.y = margin; shift.y <= GetSizeY() - margin; shift.y += GenerationStepSize )
-	{
-		for( shift.x = margin; shift.x <= GetSizeX() - margin; shift.x += GenerationStepSize )
-		{
-			// Optimization:
-			// If we are already POTENTIALLY_VISIBLE, and no longer COMPLETELY_VISIBLE, there's
-			// no way for vis to change again.
-			if ( vis == POTENTIALLY_VISIBLE )
-				return POTENTIALLY_VISIBLE;
-
-			Vector testPos( GetCorner( NORTH_WEST ) + shift );
-			testPos.z = GetZ( testPos ) + eye.z;
-
-			// Optimization - treat long-distance traces that are effectively collinear as the same
-			if ( distanceSq > Sqr( 1000 ) )
-			{
-				Vector eyeToCorner( testPos - (GetCenter() + eye) );
-				eyeToCorner.NormalizeInPlace();
-				if ( eyeToCorner.Dot( eyeToCenter ) >= angleTolerance )
-				{
-					continue;
-				}
-			}
-
-			if ( area->IsPartiallyVisible( testPos ) )
-			{
-				vis |= POTENTIALLY_VISIBLE;
-			}
-			else
-			{
-				vis &= ~COMPLETELY_VISIBLE;
-			}
-		}
-	}
-
-	return (VisibilityType)vis;
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-/**
- * Return a list of the delta between our visibility list and the given adjacent area
- */
-const CNavArea::CAreaBindInfoArray &CNavArea::ComputeVisibilityDelta( const CNavArea *other ) const
-{
-	static CAreaBindInfoArray delta;
-
-	delta.RemoveAll();
-	
-	// do not delta from a delta - if 'other' is already inheriting, use its inherited source directly
-	if ( other->m_inheritVisibilityFrom.area != NULL )
-	{
-		Assert( false && "Visibility inheriting from inherited area" );
-
-		delta = m_potentiallyVisibleAreas;
-		return delta;
-	}
-
-	// add any visible areas in my list that are not in 'others' list into the delta
-	int i, j;
-	for( i=0; i<m_potentiallyVisibleAreas.Count(); ++i )
-	{
-		if ( m_potentiallyVisibleAreas[i].area )
-		{
-			// is my visible area also in adjacent area's vis list
-			for( j=0; j<other->m_potentiallyVisibleAreas.Count(); ++j )
-			{
-				if ( m_potentiallyVisibleAreas[i].area == other->m_potentiallyVisibleAreas[j].area &&
-					 m_potentiallyVisibleAreas[i].attributes == other->m_potentiallyVisibleAreas[j].attributes )
-				{
-					// mutually identically visible
-					break;
-				}
-			}
-
-			if ( j == other->m_potentiallyVisibleAreas.Count() )
-			{
-				// my vis area not in adjacent area's vis list or has different visibility attributes - add to delta
-				delta.AddToTail( m_potentiallyVisibleAreas[i] );
-			}
-		}
-	}
-
-	// add explicit NOT_VISIBLE references to areas in 'others' list that are NOT in mine
-	for( j=0; j<other->m_potentiallyVisibleAreas.Count(); ++j )
-	{
-		if ( other->m_potentiallyVisibleAreas[j].area )
-		{
-			for( i=0; i<m_potentiallyVisibleAreas.Count(); ++i )
-			{
-				if ( m_potentiallyVisibleAreas[i].area == other->m_potentiallyVisibleAreas[j].area )
-				{
-					// area in both lists - already handled in delta above
-					break;
-				}
-			}
-
-			if ( i == m_potentiallyVisibleAreas.Count() )
-			{
-				// 'other' has area in their list that we don't - mark it explicitly NOT_VISIBLE
-				AreaBindInfo info;
-				info.area = other->m_potentiallyVisibleAreas[j].area;
-				info.attributes = NOT_VISIBLE;
-
-				delta.AddToTail( info );
-			}
-		}
-	}
-
-	return delta;
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-void CNavArea::ResetPotentiallyVisibleAreas()
-{
-	m_potentiallyVisibleAreas.RemoveAll();
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-/**
- * Determine visibility between areas.
- * Compute full list of all areas visible for each area.  This list will be compressed into deltas
- * in the PostCustomAnalysis() step.
- */
-
-CNavArea *g_pCurVisArea;
-CTSListWithFreeList< CNavArea::AreaBindInfo > g_ComputedVis;
-
-void CNavArea::ComputeVisToArea( CNavArea *&pOtherArea )
-{
-	CNavArea *area = assert_cast< CNavArea * >( pOtherArea );
-	VisibilityType visThisToOther = ( area == g_pCurVisArea ) ? COMPLETELY_VISIBLE : NOT_VISIBLE;
-	VisibilityType visOtherToThis = NOT_VISIBLE;
-
-	if ( area != g_pCurVisArea )
-	{
-		bool bOutsidePVS;
-
-		visOtherToThis = g_pCurVisArea->ComputeVisibility( area, true, true, &bOutsidePVS ); // TODO: Hacky right now. Compute visibility for the "complete" case actually returns how completely visible the area is to the other. Should fix it to be more clear [1/30/2009 tom]
-
-		if ( !bOutsidePVS && ( visOtherToThis || ( g_pCurVisArea->GetCenter() - area->GetCenter() ).LengthSqr() < Sqr( nav_max_view_distance.GetFloat() ) ) )
-		{
-			visThisToOther = area->ComputeVisibility( g_pCurVisArea, true, false );
-		}
-
-		if ( !visOtherToThis && visThisToOther )
-		{
-			visOtherToThis = POTENTIALLY_VISIBLE;
-		}
-
-		if ( !visThisToOther && visOtherToThis )
-		{
-			visThisToOther = POTENTIALLY_VISIBLE;
-		}
-	}
-
-	CNavArea::AreaBindInfo info;
-	if ( visThisToOther != NOT_VISIBLE )
-	{
-		info.area = area;
-		info.attributes = visThisToOther;
-		g_ComputedVis.PushItem( info );
-	}
-
-	if ( visOtherToThis != NOT_VISIBLE )
-	{
-		info.area = g_pCurVisArea;
-		info.attributes = visOtherToThis;
-		area->m_potentiallyVisibleAreas.AddToTail( info );
-	}
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-/**
- * Determine visibility from this area to all potentially/completely visible areas in the mesh
- */
-
-void CNavArea::ComputeVisibilityToMesh( void )
-{
-	m_inheritVisibilityFrom.area = NULL;
-	m_isInheritedFrom = false;
-
-	// collect all possible nav areas that could be visible from this area
-	NavAreaCollector collector;
-	float radius = nav_max_view_distance.GetFloat();
-	if ( radius == 0.0f )
-	{
-		radius = DEF_NAV_VIEW_DISTANCE;
-	}
-	collector.m_area.EnsureCapacity( 1000 );
-	TheNavMesh->ForAllAreasInRadius( collector, GetCenter(), radius );
-
-	NavVisPair_t visPair;
-	UtlHashHandle_t hHash;
-
-	// First eliminate the ones already calculated
-	for ( int i = collector.m_area.Count() - 1; i >= 0; --i )
-	{
-		visPair.SetPair( this, collector.m_area[i] );
-
-		hHash = g_pNavVisPairHash->Find( visPair );
-		if ( hHash != g_pNavVisPairHash->InvalidHandle() )
-		{
-			collector.m_area.FastRemove( i );
-		}
-	}
-
-	SetupPVS();
-
-	g_pCurVisArea = this;
-	ParallelProcess( collector.m_area.Base(), collector.m_area.Count(), &ComputeVisToArea );
-
-	m_potentiallyVisibleAreas.EnsureCapacity( g_ComputedVis.Count() );
-	while ( g_ComputedVis.Count() )
-	{
-		g_ComputedVis.PopItem( &m_potentiallyVisibleAreas[ m_potentiallyVisibleAreas.AddToTail() ] );
-	}
-
-	FOR_EACH_VEC( collector.m_area, it )
-	{
-		visPair.SetPair( this, (CNavArea *)collector.m_area[it] );
-		Assert( g_pNavVisPairHash->Find( visPair ) == g_pNavVisPairHash->InvalidHandle() );
-		g_pNavVisPairHash->Insert( visPair );
-	}
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-/**
- * The center and all four corners must ALL be visible
- */
-bool CNavArea::IsEntirelyVisible( const Vector &eye, CBaseEntity *ignore ) const
-{
-	Vector corner;
-	trace_t result;
-	CTraceFilterNoNPCsOrPlayer traceFilter( ignore, COLLISION_GROUP_NONE );
-	const float offset = 0.75f * HumanHeight;
-
-	// check center
-	UTIL_TraceLine( eye, GetCenter() + Vector( 0, 0, offset ), MASK_NAV_VISION, &traceFilter, &result );
-	if (result.fraction < 1.0f)
-	{
-		return false;
-	}
-
-	for( int c=0; c<NUM_CORNERS; ++c )
-	{
-		corner = GetCorner( (NavCornerType)c );
-		UTIL_TraceLine( eye, corner + Vector( 0, 0, offset ), MASK_NAV_VISION, &traceFilter, &result );
-		if (result.fraction < 1.0f)
-		{
-			return false;
-		}
-	}
-
-	// all points are visible
-	return true;
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-/**
- * The center or any of the four corners may be visible
- */
-bool CNavArea::IsPartiallyVisible( const Vector &eye, CBaseEntity *ignore ) const
-{
-	Vector corner;
-	trace_t result;
-	CTraceFilterNoNPCsOrPlayer traceFilter( ignore, COLLISION_GROUP_NONE );
-	const float offset = 0.75f * HumanHeight;
-
-	// check center
-	UTIL_TraceLine( eye, GetCenter() + Vector( 0, 0, offset ), MASK_NAV_VISION, &traceFilter, &result );
-	if (result.fraction >= 1.0f)
-	{
-		return true;
-	}
-
-	Vector eyeToCenter( GetCenter() + Vector( 0, 0, offset ) - eye );
-	eyeToCenter.NormalizeInPlace();
-	float angleTolerance = nav_potentially_visible_dot_tolerance.GetFloat();	// if corner-to-eye angles are this close to center-to-eye angles, assume the same result and skip the trace
-
-	for( int c=0; c<NUM_CORNERS; ++c )
-	{
-		corner = GetCorner( (NavCornerType)c ) + Vector( 0, 0, offset );
-
-		// Optimization - treat traces that are effectively collinear as the same
-		Vector eyeToCorner( corner - eye );
-		eyeToCorner.NormalizeInPlace();
-		if ( eyeToCorner.Dot( eyeToCenter ) >= angleTolerance )
-		{
-			continue;
-		}
-
-		UTIL_TraceLine( eye, corner + Vector( 0, 0, offset ), MASK_NAV_VISION, &traceFilter, &result );
-		if (result.fraction >= 1.0f)
-		{
-			return true;
-		}
-	}
-
-	// nothing is visible
-	return false;
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-bool CNavArea::IsPotentiallyVisible( const CNavArea *viewedArea ) const
-{
-	VPROF_BUDGET( "CNavArea::IsPotentiallyVisible", "NextBot" );
-
-	if ( viewedArea == NULL )
-	{
-		return false;
-	}
-
-	// can always see ourselves
-	if ( viewedArea == this )
-	{
-		return true;
-	}
-
-	// normal visibility check
-	for ( int i=0; i<m_potentiallyVisibleAreas.Count(); ++i )
-	{
-		if ( m_potentiallyVisibleAreas[i].area == viewedArea )
-		{
-			// Found area in our list. We might be a delta from another list, 
-			// and NOT_VISIBLE overrides that list.
-			return ( m_potentiallyVisibleAreas[i].attributes != NOT_VISIBLE );
-		}
-	}
-
-	// viewedArea is not in our visibility list, check inherited set
-	if ( m_inheritVisibilityFrom.area )
-	{
-		CAreaBindInfoArray &inherited = m_inheritVisibilityFrom.area->m_potentiallyVisibleAreas;
-
-		for ( int i=0; i<inherited.Count(); ++i )
-		{
-			if ( inherited[i].area == viewedArea )
-			{
-				return ( inherited[i].attributes != NOT_VISIBLE );
-			}
-		}
-	}
-	
-	return false;
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-bool CNavArea::IsCompletelyVisible( const CNavArea *viewedArea ) const
-{
-	VPROF_BUDGET( "CNavArea::IsCompletelyVisible", "NextBot" );
-
-	if ( viewedArea == NULL )
-	{
-		return false;
-	}
-
-	// can always see ourselves
-	if ( viewedArea == this )
-	{
-		return true;
-	}
-
-	// normal visibility check
-	for ( int i=0; i<m_potentiallyVisibleAreas.Count(); ++i )
-	{
-		if ( m_potentiallyVisibleAreas[i].area == viewedArea )
-		{
-			// our list is definitive - viewedArea is in our list, but is not completely visible
-			return ( m_potentiallyVisibleAreas[i].attributes & COMPLETELY_VISIBLE ) ? true : false;
-		}
-	}
-
-	// viewedArea is not in our visibility list, check inherited set
-	if ( m_inheritVisibilityFrom.area )
-	{
-		CAreaBindInfoArray &inherited = m_inheritVisibilityFrom.area->m_potentiallyVisibleAreas;
-
-		for ( int i=0; i<inherited.Count(); ++i )
-		{
-			if ( inherited[i].area == viewedArea )
-			{
-				return ( inherited[i].attributes & COMPLETELY_VISIBLE ) ? true : false;
-			}
-		}
-	}
-
-	return false;
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-/**
- * Return true if any portion of this area is visible to anyone on the given team
- */
-bool CNavArea::IsPotentiallyVisibleToTeam( int teamIndex ) const
-{
-	VPROF_BUDGET( "CNavArea::IsPotentiallyVisibleToTeam", "NextBot" );
-
-	CTeam *team = GetGlobalTeam( teamIndex );
-
-	for( int i = 0; i < team->GetNumPlayers(); ++i )
-	{
-		if ( team->GetPlayer(i)->IsAlive() )
-		{
-			CNavArea *from = (CNavArea *)team->GetPlayer(i)->GetLastKnownArea();
-			
-			if ( from && from->IsPotentiallyVisible( this ) )
-			{
-				return true;
-			}
-		}
-	}
-	
-	return false;
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-/**
- * Return true if given area is completely visible from somewhere in this area by someone on the team (very fast)
- */
-bool CNavArea::IsCompletelyVisibleToTeam( int teamIndex ) const
-{
-	VPROF_BUDGET( "CNavArea::IsCompletelyVisibleToTeam", "NextBot" );
-
-	CTeam *team = GetGlobalTeam( teamIndex );
-
-	for( int i = 0; i < team->GetNumPlayers(); ++i )
-	{
-		if ( team->GetPlayer(i)->IsAlive() )
-		{
-			CNavArea *from = (CNavArea *)team->GetPlayer(i)->GetLastKnownArea();
-
-			if ( from && from->IsCompletelyVisible( this ) )
-			{
-				return true;
-			}
-		}
-	}
-
-	return false;
-}
-
-
-//--------------------------------------------------------------------------------------------------------
-Vector CNavArea::GetRandomPoint( void ) const
-{
-	Extent extent;
-	GetExtent( &extent );
-
-	Vector spot;
-	spot.x = RandomFloat( extent.lo.x, extent.hi.x ); 
-	spot.y = RandomFloat( extent.lo.y, extent.hi.y );
-	spot.z = GetZ( spot.x, spot.y );
-
-	return spot;
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+//--------------------------------------------------------------------------------------------------------------

@@ -50,29 +50,6 @@ CAI_ClassScheduleIdSpace *CAI_BehaviorBase::GetClassScheduleIdSpace()
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Expose classmap of CAI_BehaviorBase that gets statically initialized
-//			in time for use regardless of compiler whimsy.  This also exposes
-//			g_pBehaviorClasses, which allows us to inspect the classmap
-//			in a debug session
-//-----------------------------------------------------------------------------
-static CGenericClassmap< CAI_BehaviorBase > *g_pBehaviorClasses = NULL;
-CGenericClassmap< CAI_BehaviorBase > *CAI_BehaviorBase::GetBehaviorClasses()
-{
-	if( !g_pBehaviorClasses )
-	{
-		g_pBehaviorClasses = GetBehaviorClassesInternal();
-	}
-
-	return g_pBehaviorClasses;
-}
-
-CGenericClassmap< CAI_BehaviorBase > *CAI_BehaviorBase::GetBehaviorClassesInternal()
-{
-	static CGenericClassmap< CAI_BehaviorBase >	s_BehaviorClasses;
-	return &s_BehaviorClasses;
-}
-
-//-----------------------------------------------------------------------------
 // Purpose: Draw any text overlays (override in subclass to add additional text)
 // Input  : Previous text offset from the top
 // Output : Current text offset from the top
@@ -102,7 +79,7 @@ int CAI_BehaviorBase::DrawDebugTextOverlays( int text_offset )
 				Q_snprintf(tempstr,sizeof(tempstr),"    Schd [%d]: %s, ", i, pName );
 				GetOuter()->EntityText(text_offset,tempstr,0);
 				text_offset++;
-
+#ifndef TERROR
 				const Task_t *pTask = GetCurTask( i );
 				if ( pTask )
 				{
@@ -114,7 +91,7 @@ int CAI_BehaviorBase::DrawDebugTextOverlays( int text_offset )
 				}
 				GetOuter()->EntityText(text_offset,tempstr,0);
 				text_offset++;
-
+#endif
 			}
 
 		}
@@ -231,7 +208,7 @@ CAI_Schedule *CAI_BehaviorBase::GetFailSchedule( AIChannelScheduleState_t *pSche
 
 CAI_Schedule *CAI_BehaviorBase::GetSchedule(int schedule)
 {
-
+#ifndef TERROR
 	if (!GetClassScheduleIdSpace()->IsGlobalBaseSet())
 	{
 		Warning("ERROR: %s missing schedule!\n", GetSchedulingErrorName());
@@ -250,9 +227,10 @@ CAI_Schedule *CAI_BehaviorBase::GetSchedule(int schedule)
 		return NULL;
 
 	return g_AI_SchedulesManager.GetScheduleFromID( schedule );
+#else
+	return NULL;
+#endif
 }
-
-//-------------------------------------
 
 const Task_t *CAI_BehaviorBase::GetTask( AIChannelScheduleState_t *pScheduleState ) 
 {
@@ -262,16 +240,6 @@ const Task_t *CAI_BehaviorBase::GetTask( AIChannelScheduleState_t *pScheduleStat
 		return NULL;
 
 	return &pScheduleState->pSchedule->GetTaskList()[ iScheduleIndex ];
-}
-
-//-------------------------------------
-
-bool CAI_BehaviorBase::IsCurSchedule( int schedule, bool fIdeal )
-{
-	if ( AI_IdIsLocal( schedule ) )
-		schedule = GetClassScheduleIdSpace()->ScheduleLocalToGlobal(schedule);
-
-	return GetOuter()->IsCurSchedule( schedule, fIdeal );
 }
 
 //-------------------------------------
@@ -318,7 +286,6 @@ void CAI_BehaviorBase::MaintainChannelSchedules()
 		MaintainSchedule( i );
 	}
 }
-
 //-------------------------------------
 
 #define MAX_TASKS_RUN 10
@@ -367,12 +334,12 @@ void CAI_BehaviorBase::MaintainSchedule( int channel )
 				// Get a fail schedule if the previous schedule failed during execution and 
 				// the NPC is still in its ideal state. Otherwise, the NPC would immediately
 				// select the same schedule again and fail again.
-
+#ifndef TERROR
 				if ( GetOuter()->m_debugOverlays & OVERLAY_TASK_TEXT_BIT )
 				{
 					DevMsg( GetOuter(), AIMF_IGNORE_SELECTED, "      Behavior %s channel %d (failed)\n", GetName(), channel );
 				}
-
+#endif
 				ADD_DEBUG_HISTORY( HISTORY_AI_DECISIONS, UTIL_VarArgs("%s(%d):      Behavior %s channel %d (failed)\n", GetOuter()->GetDebugName(), GetOuter()->entindex(), GetName(), channel ) );
 
 				pNewSchedule = GetFailSchedule( pScheduleState );
@@ -414,14 +381,14 @@ void CAI_BehaviorBase::MaintainSchedule( int channel )
 
 			const Task_t *pTask = GetCurTask( channel );
 			Assert( pTask != NULL );
-
+#ifndef TERROR
 			if ( GetOuter()->m_debugOverlays & OVERLAY_TASK_TEXT_BIT )
 			{
 				DevMsg( GetOuter(), AIMF_IGNORE_SELECTED, "  Behavior %s channel %d Task: %s\n", GetName(), channel, GetSchedulingSymbols()->TaskIdToSymbol( GetClassScheduleIdSpace()->TaskLocalToGlobal( pTask->iTask ) ) );
 			}
 
 			ADD_DEBUG_HISTORY( HISTORY_AI_DECISIONS, UTIL_VarArgs("%s(%d):  Behavior %s channel %d Task: %s\n", GetOuter()->GetDebugName(), GetOuter()->entindex(), GetName(), channel, GetSchedulingSymbols()->TaskIdToSymbol( GetClassScheduleIdSpace()->TaskLocalToGlobal( pTask->iTask ) ) ) );
-
+#endif
 			pScheduleState->fTaskStatus = TASKSTATUS_RUN_MOVE_AND_TASK;
 			pScheduleState->taskFailureCode    = NO_TASK_FAILURE;
 			pScheduleState->timeCurTaskStarted = gpGlobals->curtime;
@@ -450,6 +417,23 @@ void CAI_BehaviorBase::MaintainSchedule( int channel )
 		}
 	}
 }
+
+
+
+//-------------------------------------
+
+bool CAI_BehaviorBase::IsCurSchedule( int schedule, bool fIdeal )
+{
+#ifndef TERROR
+	if ( AI_IdIsLocal( schedule ) )
+		schedule = GetClassScheduleIdSpace()->ScheduleLocalToGlobal(schedule);
+
+	return GetOuter()->IsCurSchedule( schedule, fIdeal );
+#else
+    return false;
+#endif
+}
+
 
 //-------------------------------------
 
@@ -492,12 +476,12 @@ bool CAI_BehaviorBase::IsScheduleValid( AIChannelScheduleState_t *pScheduleState
 					{
 						pszInterruptText = "(UNKNOWN CONDITION)";
 					}
-
+#ifndef TERROR
 					if (GetOuter()->m_debugOverlays & OVERLAY_TASK_TEXT_BIT)
 					{
-						DevMsg(GetOuter(), AIMF_IGNORE_SELECTED, "      Behavior %s channel %d Break condition -> %s\n", GetName(), channel, pszInterruptText );
+						DevMsg(GetOuter(), AIMF_IGNORE_SELECTED, "      Behavior %s channel %d Break condition -> %s\n", pszInterruptText, GetName(), channel );
 					}
-
+#endif
 					ADD_DEBUG_HISTORY( HISTORY_AI_DECISIONS, UTIL_VarArgs("%s(%d):      Behavior %s channel %d Break condition -> %s\n",  GetOuter()->GetDebugName(), GetOuter()->entindex(), GetName(), channel, pszInterruptText ) );
 
 					break;
@@ -537,11 +521,12 @@ void CAI_BehaviorBase::SetSchedule( int channel, CAI_Schedule *pNewSchedule )
 
 	if( pNewSchedule )
 	{
+#ifndef TERROR
 		if (GetOuter()->m_debugOverlays & OVERLAY_TASK_TEXT_BIT)
 		{
 			DevMsg(GetOuter(), AIMF_IGNORE_SELECTED, "Behavior %s channel %d Schedule: %s (time: %.2f)\n", GetName(), channel, pNewSchedule->GetName(), gpGlobals->curtime );
 		}
-
+#endif
 		ADD_DEBUG_HISTORY( HISTORY_AI_DECISIONS, UTIL_VarArgs("%s(%d): Behavior %s channel %d Schedule: %s (time: %.2f)\n", GetOuter()->GetDebugName(), GetOuter()->entindex(), GetName(), channel, pNewSchedule->GetName(), gpGlobals->curtime ) );
 	}
 }
@@ -585,12 +570,12 @@ void CAI_BehaviorBase::ClearSchedule( int channel, const char *szReason )
 		AssertMsg( 0, "Bad schedule channel" );
 		return;
 	}
-
+#ifndef TERROR
 	if (szReason && GetOuter()->m_debugOverlays & OVERLAY_TASK_TEXT_BIT)
 	{
 		DevMsg( GetOuter(), AIMF_IGNORE_SELECTED, "  Behavior %s channel %d Schedule cleared: %s\n", GetName(), channel, szReason );
 	}
-
+#endif
 	if ( szReason )
 	{
 		ADD_DEBUG_HISTORY( HISTORY_AI_DECISIONS, UTIL_VarArgs( "%s(%d):  Behavior %s channel %d Schedule cleared: %s\n", GetOuter()->GetDebugName(), GetOuter()->entindex(), GetName(), channel, szReason ) );
@@ -696,12 +681,12 @@ void CAI_BehaviorBase::TaskFail( int channel, AI_TaskFailureCode_t code )
 	}
 
 	AIChannelScheduleState_t *pScheduleState = &m_ScheduleChannels[channel];
-
+#ifndef TERROR
 	if ( GetOuter()->m_debugOverlays & OVERLAY_TASK_TEXT_BIT)
 	{
 		DevMsg( GetOuter(), AIMF_IGNORE_SELECTED, "      Behavior %s channel %d: TaskFail -> %s\n", GetName(), channel, TaskFailureToString( code ) );
 	}
-
+#endif
 	ADD_DEBUG_HISTORY( HISTORY_AI_DECISIONS, UTIL_VarArgs("%s(%d):       Behavior %s channel %d: TaskFail -> %s\n", GetOuter()->GetDebugName(), GetOuter()->entindex(), GetName(), channel, TaskFailureToString( code ) ) );
 
 	pScheduleState->taskFailureCode = code;
@@ -768,6 +753,7 @@ bool CAI_BehaviorBase::MovementCost( int moveType, const Vector &vecStart, const
 	return m_pBackBridge->BehaviorBridge_MovementCost( moveType, vecStart, vecEnd, pCost );
 }
 
+#ifndef TERROR
 //-------------------------------------
 
 bool CAI_BehaviorBase::NotifyChangeBehaviorStatus( bool fCanFinishSchedule )
@@ -801,6 +787,7 @@ bool CAI_BehaviorBase::NotifyChangeBehaviorStatus( bool fCanFinishSchedule )
 	return fInterrupt;
 }
 
+#endif // terror
 //-------------------------------------
 
 int	CAI_BehaviorBase::Save( ISave &save )				
@@ -928,6 +915,7 @@ void CAI_BehaviorBase::SaveChannels( ISave &save )
 
 void CAI_BehaviorBase::RestoreChannels( IRestore &restore )
 {
+#ifndef TERROR
 	if ( m_ScheduleChannels.Count() )
 	{
 		restore.StartBlock();
@@ -986,9 +974,11 @@ void CAI_BehaviorBase::RestoreChannels( IRestore &restore )
 		}
 		restore.EndBlock();
 	}
+#endif
 }
 
 //-------------------------------------
+#ifndef TERROR
 
 #define BEHAVIOR_SAVE_BLOCKNAME "AI_Behaviors"
 #define BEHAVIOR_SAVE_VERSION	2
@@ -1069,3 +1059,4 @@ int CAI_BehaviorBase::RestoreBehaviors(IRestore &restore, CAI_BehaviorBase **ppB
 
 
 //-----------------------------------------------------------------------------
+#endif //!terror

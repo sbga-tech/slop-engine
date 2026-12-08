@@ -25,7 +25,6 @@ extern int g_DebugPathfindCounter;
  */
 enum RouteType
 {
-	DEFAULT_ROUTE,
 	FASTEST_ROUTE,
 	SAFEST_ROUTE,
 	RETREAT_ROUTE,
@@ -80,13 +79,6 @@ public:
 				cost += jumpPenalty * dist;
 			}
 
-			// if this is a 'damaging' area (Fire for example), add penalty
-			if ( area->IsDamaging() )
-			{
-				const float damagingPenalty = 100.0f;
-				cost += damagingPenalty * dist;
-			}
-
 			return cost;
 		}
 	}
@@ -106,10 +98,9 @@ public:
  */
 #define IGNORE_NAV_BLOCKERS true
 template< typename CostFunctor >
-bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector *goalPos, CostFunctor &costFunc, CNavArea **closestArea = NULL, float maxPathLength = 0.0f, int teamID = TEAM_ANY, bool ignoreNavBlockers = false )
+bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector* startPos, const Vector *goalPos, CostFunctor &costFunc, CNavArea **closestArea = NULL, float maxPathLength = 0.0f, int teamID = TEAM_ANY, bool ignoreNavBlockers = false )
 {
-	VPROF_BUDGET( "NavAreaBuildPath", "NextBotSpiky" );
-	SNPROF("NavAreaBuildPath");
+	VPROF_BUDGET( "NavAreaBuildPath", "NavAreaBuildPath" );
 
 	if ( closestArea )
 	{
@@ -127,6 +118,8 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector *go
 	if (goalArea == NULL && goalPos == NULL)
 		return false;
 
+	bool result = false;
+
 	startArea->SetParent( NULL );
 
 	// if we are already in the goal area, build trivial path
@@ -136,7 +129,8 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector *go
 		return true;
 	}
 
-	// determine actual goal position
+	// determine actual start and goal positions
+	Vector actualStartPos = (startPos) ? *startPos : startArea->GetCenter();
 	Vector actualGoalPos = (goalPos) ? *goalPos : goalArea->GetCenter();
 
 	// start search
@@ -182,7 +176,8 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector *go
 				*closestArea = area;
 			}
 
-			return true;
+			result = true;
+			break;
 		}
 
 		// search adjacent areas
@@ -241,13 +236,50 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector *go
 
 				const NavConnect &floorConnect = floorList->Element( searchIndex );
 				newArea = floorConnect.area;
-				length = floorConnect.length;
+				
+				//If this iteration doesn't originate from the start area or end in the goal area, use the length from the connection
+				if( area != startArea && newArea != goalArea )
+				{					
+					length = floorConnect.length; //This length is the difference between centers
+				}
+				else if( area == startArea && newArea == goalArea ) //Moving directly from start to goal
+				{
+					Vector vStartToEnd = actualGoalPos - actualStartPos;
+					length = vStartToEnd.Length();
+				}
+				else if( area == startArea ) //Moving from the start area
+				{
+					//use the distance from the start pos to the center of the new area instead
+					Vector vStartToCenter = newArea->GetCenter() - actualStartPos;
+					length = vStartToCenter.Length();
+				}
+				else //if ( newArea == goalArea ) //Moving to the goal area
+				{
+					Vector vCenterToEnd = actualGoalPos - area->GetCenter();
+					length = vCenterToEnd.Length();
+				}
+				
 				how = (NavTraverseType)dir;
 				++searchIndex;
 
-				if ( IsGameConsole() && searchIndex < floorList->Count() )
+				if ( IsX360() )
 				{
-					PREFETCH360( floorList->Element( searchIndex ).area, 0  );
+					if ( searchIndex < floorList->Count() )
+					{
+						PREFETCH360( floorList->Element( searchIndex ).area, 0  );
+					}
+					else
+					{
+						int nextDir = dir + 1;
+						if ( nextDir < NUM_DIRECTIONS )
+						{
+							const NavConnectVector *nextFloorList = area->GetAdjacentAreas( (NavDirType)nextDir );
+							if ( nextFloorList->Count() )
+							{
+								PREFETCH360( nextFloorList->Element( 0 ).area, 0  );
+							}
+						}
+					}
 				}
 			}
 			else if ( searchWhere == SEARCH_LADDERS )
@@ -313,9 +345,37 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector *go
 			}
 			else // if ( searchWhere == SEARCH_ELEVATORS )
 			{
-				elevator = NULL;
-				break;
+				if ( !area->HasElevator() )
+				{
+					// done searching connected areas
+					elevator = NULL;
+					break;
+				}
+
+				const NavConnectVector &elevatorAreas = area->GetElevatorAreas();
+
+				elevator = area->GetElevator();
+
+				if ( elevator == NULL || searchIndex >= elevatorAreas.Count() )
+				{
+					// done searching connected areas
+					elevator = NULL;
+					break;
+				}
+
+				newArea = elevatorAreas[ searchIndex++ ].area;
+				if ( newArea->GetCenter().z > area->GetCenter().z )
+				{
+					how = GO_ELEVATOR_UP;
+				}
+				else
+				{
+					how = GO_ELEVATOR_DOWN;
+				}
+
+				length = -1.0f;
 			}
+
 
 			// don't backtrack
 			if ( newArea == area )
@@ -352,7 +412,7 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector *go
 			{
 				// compute estimate of distance left to go
 				float distSq = ( newArea->GetCenter() - actualGoalPos ).LengthSqr();
-				float newCostRemaining = ( distSq > 0.0 ) ? FastSqrt( distSq ) : 0.0 ;
+				float newCostRemaining = ( distSq > 0.0 ) ? FastSqrtEst( distSq ) : 0.0 ;
 
 				// track closest area to goal in case path fails
 				if ( closestArea && newCostRemaining < closestAreaDist )
@@ -387,7 +447,7 @@ bool NavAreaBuildPath( CNavArea *startArea, CNavArea *goalArea, const Vector *go
 		area->AddToClosedList();
 	}
 
-	return false;
+	return result;
 }
 
 
@@ -408,7 +468,7 @@ float NavAreaTravelDistance( CNavArea *startArea, CNavArea *endArea, CostFunctor
 		return 0.0f;
 
 	// compute path between areas using given cost heuristic
-	if (NavAreaBuildPath( startArea, endArea, NULL, costFunc, NULL, maxPathLength ) == false)
+	if (NavAreaBuildPath( startArea, endArea, NULL, NULL, costFunc, NULL, maxPathLength ) == false)
 		return -1.0f;
 
 	// compute distance along path
@@ -435,47 +495,97 @@ float NavAreaTravelDistance( CNavArea *startArea, CNavArea *endArea, CostFunctor
  * @todo Use ladder connections
  */
 
-// helper function
-inline void AddAreaToOpenList( CNavArea *area, CNavArea *parent, const Vector &startPos, float maxRange )
+
+struct OpenListInfo_t
 {
-	if (area == NULL)
+	CNavArea *m_pNavArea;
+	float m_flTotalCost;
+};
+
+class COpenListLessFunc
+{
+public:
+	bool operator()( const OpenListInfo_t &l, const OpenListInfo_t &r, bool (*LessFuncPtr)( OpenListInfo_t const&, OpenListInfo_t const& ) )	
+	{ 
+		return l.m_flTotalCost > r.m_flTotalCost;
+	}
+};
+
+typedef CUtlPriorityQueue< OpenListInfo_t, COpenListLessFunc, CUtlMemoryFixedGrowable< OpenListInfo_t, 4096 > > OpenList_t;
+
+FORCEINLINE float CalcSqrDistanceToNavArea( const Vector2D &nw, const Vector2D &se, const Vector2D &point )
+{
+	Assert( nw.x <= se.x && nw.y <= se.y );
+
+	float flDelta;
+	float flDistSqr = 0.0f;
+
+	if ( point.x < nw.x )
+	{
+		flDelta = (nw.x - point.x);
+		flDistSqr += flDelta * flDelta;
+	}
+	else if ( point.x > se.x )
+	{
+		flDelta = (point.x - se.x);
+		flDistSqr += flDelta * flDelta;
+	}
+
+	if ( point.y < nw.y )
+	{
+		flDelta = (nw.y - point.y);
+		flDistSqr += flDelta * flDelta;
+	}
+	else if ( point.y > se.y )
+	{
+		flDelta = (point.y - se.y);
+		flDistSqr += flDelta * flDelta;
+	}
+
+	return flDistSqr;
+}
+
+inline void AddAreaToOpenList( OpenList_t &openList, CNavArea *area, CNavArea *parent, const Vector &startPos, float flMaxTravelDist, float flMaxRangeSq )
+{
+	if ( area == NULL || area->IsMarked() || area->IsOpen() )
 		return;
 
-	if (!area->IsMarked())
+	area->Mark();
+	area->SetParent( parent );
+
+	if ( flMaxTravelDist <= 0.0f )
 	{
-		area->Mark();
 		area->SetTotalCost( 0.0f );
-		area->SetParent( parent );
-
-		if (maxRange > 0.0f)
-		{
-			// make sure this area overlaps range
-			Vector closePos;
-			area->GetClosestPointOnArea( startPos, &closePos );
-			if ((closePos - startPos).AsVector2D().IsLengthLessThan( maxRange ))
-			{
-				// compute approximate distance along path to limit travel range, too
-				float distAlong = parent->GetCostSoFar();
-				distAlong += (area->GetCenter() - parent->GetCenter()).Length();
-				area->SetCostSoFar( distAlong );
-
-				// allow for some fudge due to large size areas
-				if (distAlong <= 1.5f * maxRange)
-					area->AddToOpenList();
-			}
-		}
-		else
-		{
-			// infinite range
-			area->AddToOpenList();
-		}
+		area->SetCostSoFar( 0.0f );
+		OpenListInfo_t info;
+		info.m_pNavArea = area;
+		info.m_flTotalCost = 0.0f;
+		openList.Insert( info );
+		area->MarkOpen();
+		return;
 	}
+
+	// make sure this area overlaps range
+	float flSqrDist = CalcSqrDistanceToNavArea( area->GetNWCorner().AsVector2D(), area->GetSECorner().AsVector2D(), startPos.AsVector2D() );
+	if ( flSqrDist >= flMaxRangeSq )
+		return;
+
+	// compute approximate distance along path to limit travel range, too
+	float distAlong = parent->GetCostSoFar();
+	distAlong += area->GetCenter().DistTo( parent->GetCenter() );
+	area->SetCostSoFar( distAlong );
+	area->SetTotalCost( distAlong );
+	if ( distAlong >= flMaxTravelDist )
+		return;
+
+	OpenListInfo_t info;
+	info.m_pNavArea = area;
+	info.m_flTotalCost = distAlong;
+	openList.Insert( info );
+	area->MarkOpen();
 }
 
 
-/****************************************************************
- * DEPRECATED: Use filter-based SearchSurroundingAreas below
- ****************************************************************/
 #define INCLUDE_INCOMING_CONNECTIONS	0x1
 #define INCLUDE_BLOCKED_AREAS			0x2
 #define EXCLUDE_OUTGOING_CONNECTIONS	0x4
@@ -483,212 +593,131 @@ inline void AddAreaToOpenList( CNavArea *area, CNavArea *parent, const Vector &s
 template < typename Functor >
 void SearchSurroundingAreas( CNavArea *startArea, const Vector &startPos, Functor &func, float maxRange = -1.0f, unsigned int options = 0, int teamID = TEAM_ANY )
 {
-	if (startArea == NULL)
+//	VPROF_BUDGET( "SearchSurroundingAreas", "SearchSurroundingAreas" );
+	if ( startArea == NULL )
 		return;
 
 	CNavArea::MakeNewMarker();
 	CNavArea::ClearSearchLists();
 
-	startArea->AddToOpenList();
-	startArea->SetTotalCost( 0.0f );
-	startArea->SetCostSoFar( 0.0f );
-	startArea->SetParent( NULL );
-	startArea->Mark();
+	OpenList_t openList( 0, 4096 );
+	AddAreaToOpenList( openList, startArea, NULL, startPos, 0.0f, 0.0f );
 
-	while( !CNavArea::IsOpenListEmpty() )
+	float flMaxRangeSq;
+	if ( maxRange > 0.0f )
+	{
+		flMaxRangeSq = maxRange * maxRange;
+
+		// allow for some fudge due to large size areas
+		maxRange *= 1.5f;
+	}
+	else
+	{
+		flMaxRangeSq = maxRange;
+	}
+
+#ifdef _DEBUG
+	float flLastPathDist = 0.0f;
+#endif
+	
+	while( openList.Count() > 0 )
 	{
 		// get next area to check
-		CNavArea *area = CNavArea::PopOpenList();
+		const OpenListInfo_t &info = openList.ElementAtHead();
+		CNavArea *area = info.m_pNavArea;
+		
+#ifdef _DEBUG
+		Assert( area->GetTotalCost() == info.m_flTotalCost );
+		Assert( info.m_flTotalCost >= flLastPathDist );
+		flLastPathDist = area->GetCostSoFar();
+#endif
+
+		openList.RemoveAtHead();
 
 		// don't use blocked areas
-		if ( area->IsBlocked( teamID ) && !(options & INCLUDE_BLOCKED_AREAS) )
-			continue;
+		if ( !(options & INCLUDE_BLOCKED_AREAS) )
+		{
+			if ( area->IsBlocked( teamID ) )
+				continue;
+		}
 
 		// invoke functor on area
-		if (func( area ))
-		{
-			// explore adjacent floor areas
-			for( int dir=0; dir<NUM_DIRECTIONS; ++dir )
-			{
-				int count = area->GetAdjacentCount( (NavDirType)dir );
-				for( int i=0; i<count; ++i )
-				{
-					CNavArea *adjArea = area->GetAdjacentArea( (NavDirType)dir, i );
-					if ( options & EXCLUDE_OUTGOING_CONNECTIONS )
-					{
-						if ( !adjArea->IsConnected( area, NUM_DIRECTIONS ) )
-						{
-							continue;	// skip this outgoing connection
-						}
-					}
-					
-					AddAreaToOpenList( adjArea, area, startPos, maxRange );
-				}
-			}
-			
-			// potentially include areas that connect TO this area via a one-way link
-			if (options & INCLUDE_INCOMING_CONNECTIONS)
-			{
-				for( int dir=0; dir<NUM_DIRECTIONS; ++dir )
-				{
-					const NavConnectVector *list = area->GetIncomingConnections( (NavDirType)dir );
+		if ( !func( area ) )
+			continue;
 
-					FOR_EACH_VEC( (*list), it )
-					{
-						NavConnect connect = (*list)[ it ];				
-						
-						AddAreaToOpenList( connect.area, area, startPos, maxRange );
-					}
-				}
-			}
-
-
-			// explore adjacent areas connected by ladders
-
-			// check up ladders
-			const NavLadderConnectVector *ladderList = area->GetLadders( CNavLadder::LADDER_UP );
-			if (ladderList)
-			{
-				FOR_EACH_VEC( (*ladderList), it )
-				{
-					const CNavLadder *ladder = (*ladderList)[ it ].ladder;
-
-					// do not use BEHIND connection, as its very hard to get to when going up a ladder
-					AddAreaToOpenList( ladder->m_topForwardArea, area, startPos, maxRange );
-					AddAreaToOpenList( ladder->m_topLeftArea, area, startPos, maxRange );
-					AddAreaToOpenList( ladder->m_topRightArea, area, startPos, maxRange );
-				}
-			}
-
-			// check down ladders
-			ladderList = area->GetLadders( CNavLadder::LADDER_DOWN );
-			if (ladderList)
-			{
-				FOR_EACH_VEC( (*ladderList), it )
-				{
-					const CNavLadder *ladder = (*ladderList)[ it ].ladder;
-
-					AddAreaToOpenList( ladder->m_bottomArea, area, startPos, maxRange );
-				}
-			}
-		}
-	}
-}
-
-
-//--------------------------------------------------------------------------------------------------------------
-/**
- * Derive your own custom search functor from this interface method for use with SearchSurroundingAreas below.
- */
-class ISearchSurroundingAreasFunctor
-{
-public:
-	virtual ~ISearchSurroundingAreasFunctor() { }
-
-	/**
-	 * Perform user-defined action on area.
-	 * Return 'false' to end the search (ie: you found what you were looking for)
-	 */
-	virtual bool operator() ( CNavArea *area, CNavArea *priorArea, float travelDistanceSoFar ) = 0;
-
-	// return true if 'adjArea' should be included in the ongoing search
-	virtual bool ShouldSearch( CNavArea *adjArea, CNavArea *currentArea, float travelDistanceSoFar ) 
-	{
-		return !adjArea->IsBlocked( TEAM_ANY );
-	}
-
-	/**
-	 * Collect adjacent areas to continue the search by calling 'IncludeInSearch' on each
-	 */
-	virtual void IterateAdjacentAreas( CNavArea *area, CNavArea *priorArea, float travelDistanceSoFar ) 
-	{
-		// search adjacent outgoing connections
+		// explore adjacent floor areas
 		for( int dir=0; dir<NUM_DIRECTIONS; ++dir )
 		{
 			int count = area->GetAdjacentCount( (NavDirType)dir );
 			for( int i=0; i<count; ++i )
 			{
 				CNavArea *adjArea = area->GetAdjacentArea( (NavDirType)dir, i );
-
-				if ( ShouldSearch( adjArea, area, travelDistanceSoFar ) )
+				if ( options & EXCLUDE_OUTGOING_CONNECTIONS )
 				{
-					IncludeInSearch( adjArea, area );
+					if ( !adjArea->IsConnected( area, NUM_DIRECTIONS ) )
+						continue;	// skip this outgoing connection
+				}
+
+				AddAreaToOpenList( openList, adjArea, area, startPos, maxRange, flMaxRangeSq );
+			}
+		}
+
+		// potentially include areas that connect TO this area via a one-way link
+		if ( options & INCLUDE_INCOMING_CONNECTIONS )
+		{
+			for( int dir=0; dir<NUM_DIRECTIONS; ++dir )
+			{
+				const NavConnectVector *list = area->GetIncomingConnections( (NavDirType)dir );
+
+				FOR_EACH_VEC( (*list), it )
+				{
+					NavConnect connect = (*list)[ it ];				
+
+					AddAreaToOpenList( openList, connect.area, area, startPos, maxRange, flMaxRangeSq );
 				}
 			}
 		}
-	}
 
-	// Invoked after the search has completed
-	virtual void PostSearch( void ) { }
 
-	// consider 'area' in upcoming search steps
-	void IncludeInSearch( CNavArea *area, CNavArea *priorArea ) 
-	{
-		if ( area == NULL )
-			return;
+		// explore adjacent areas connected by ladders
 
-		if ( !area->IsMarked() )
+		// check up ladders
+		const NavLadderConnectVector *ladderList = area->GetLadders( CNavLadder::LADDER_UP );
+		if ( ladderList )
 		{
-			area->Mark();
-			area->SetTotalCost( 0.0f );
-			area->SetParent( priorArea );
-
-			// compute approximate travel distance from start area of search
-			if ( priorArea )
+			FOR_EACH_VEC( (*ladderList), it )
 			{
-				float distAlong = priorArea->GetCostSoFar();
-				distAlong += ( area->GetCenter() - priorArea->GetCenter() ).Length();
-				area->SetCostSoFar( distAlong );
-			}
-			else
-			{
-				area->SetCostSoFar( 0.0f );
-			}
+				const CNavLadder *ladder = (*ladderList)[ it ].ladder;
 
-			// adding an area to the open list also marks it
-			area->AddToOpenList();
+				// do not use BEHIND connection, as its very hard to get to when going up a ladder
+				AddAreaToOpenList( openList, ladder->m_topForwardArea, area, startPos, maxRange, flMaxRangeSq );
+				AddAreaToOpenList( openList, ladder->m_topLeftArea, area, startPos, maxRange, flMaxRangeSq );
+				AddAreaToOpenList( openList, ladder->m_topRightArea, area, startPos, maxRange, flMaxRangeSq );
+			}
 		}
-	}
-};
 
-
-/**
- * Do a breadth-first search starting from 'startArea' and continuing outward based on
- * adjacent areas that pass the given filter
- */
-inline void SearchSurroundingAreas( CNavArea *startArea, ISearchSurroundingAreasFunctor &func )
-{
-	if ( startArea )
-	{
-		CNavArea::MakeNewMarker();
-		CNavArea::ClearSearchLists();
-
-		startArea->AddToOpenList();
-		startArea->SetTotalCost( 0.0f );
-		startArea->SetCostSoFar( 0.0f );
-		startArea->SetParent( NULL );
-		startArea->Mark();
-
-		CUtlVector< CNavArea * > adjVector;
-
-		while( !CNavArea::IsOpenListEmpty() )
+		// check down ladders
+		ladderList = area->GetLadders( CNavLadder::LADDER_DOWN );
+		if ( ladderList )
 		{
-			// get next area to check
-			CNavArea *area = CNavArea::PopOpenList();
+			FOR_EACH_VEC( (*ladderList), it )
+			{
+				const CNavLadder *ladder = (*ladderList)[ it ].ladder;
 
-			if ( func( area, area->GetParent(), area->GetCostSoFar() ) )
-			{
-				func.IterateAdjacentAreas( area, area->GetParent(), area->GetCostSoFar() );
+				AddAreaToOpenList( openList, ladder->m_bottomArea, area, startPos, maxRange, flMaxRangeSq );
 			}
-			else
+		}
+
+		if ( (options & EXCLUDE_ELEVATORS) == 0 )
+		{
+			const NavConnectVector &elevatorList = area->GetElevatorAreas();
+			FOR_EACH_VEC( elevatorList, it )
 			{
-				// search aborted
-				break;
+				CNavArea *elevatorArea = elevatorList[ it ].area;
+				AddAreaToOpenList( openList, elevatorArea, area, startPos, maxRange, flMaxRangeSq );
 			}
 		}
 	}
-
-	func.PostSearch();
 }
 
 
@@ -757,9 +786,7 @@ CNavArea *FindMinimumCostArea( CNavArea *startArea, CostFunctor &costFunc )
 			continue;
 
 		// compute cost of this area
-
-		// HPE_FIX[pfreese]: changed this to only pass three parameters, in accord with the two functors above
-		float cost = costFunc( area, startArea, NULL );
+		float cost = costFunc( area, startArea, NULL, NULL );
 
 		if (cheapAreaSetCount < NUM_CHEAP_AREAS)
 		{

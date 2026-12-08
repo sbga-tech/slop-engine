@@ -8,16 +8,11 @@
 #include "cbase.h"
 #include <stdarg.h>
 #include "gamerules.h"
-#include "player.h"
 #include "model_types.h"
 #include "imovehelper.h"
-#include "shake.h"				// For screen fade constants
-#include "engine/IEngineSound.h"
-
-#ifdef CSTRIKE_DLL
-#include "cs_gamestats.h"
-#include "cs_achievement_constants.h"
-#endif
+#include "shake.h"				// for screen fade constants
+#include "engine/ienginesound.h"
+#include "terrorplayer.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -75,6 +70,7 @@ private:
 
 	CUtlVector<touchlist_t>	m_TouchList;
 
+	// TERROR: track collision normal
 	Vector m_collisionNormal;
 	Vector m_groundNormal;
 };
@@ -159,7 +155,7 @@ void CMoveHelperServer::ResetTouchList( void )
 {
 	m_TouchList.RemoveAll();
 
-	// Track collision normal
+	// TERROR: track collision normal
 	m_collisionNormal.Init();
 	m_groundNormal.Init();
 }
@@ -183,11 +179,11 @@ bool CMoveHelperServer::AddToTouched( const trace_t &tr, const Vector& impactvel
 		return false;
 	}
 
-	// Track collision normal
+	// TERROR: track collision normal
 	m_collisionNormal += tr.plane.normal;
 
 	// Check for duplicate entities
-	for ( int j = m_TouchList.Count(); --j >= 0; )
+	for ( int j = m_TouchList.Size(); --j >= 0; )
 	{
 		if ( m_TouchList[j].trace.m_pEnt == tr.m_pEnt )
 		{
@@ -230,7 +226,7 @@ void CMoveHelperServer::ProcessImpacts( void )
 	Vector vel = m_pHost->GetAbsVelocity();
 
 	// Touch other objects that were intersected during the movement.
-	for (int i = 0 ; i < m_TouchList.Count(); i++)
+	for (int i = 0 ; i < m_TouchList.Size(); i++)
 	{
 		CBaseHandle entindex = m_TouchList[i].trace.m_pEnt->GetRefEHandle();
 
@@ -263,7 +259,7 @@ void CMoveHelperServer::ProcessImpacts( void )
 	// Restore the velocity
 	m_pHost->SetAbsVelocity( vel );
 
-	// Track collision normal
+	// TERROR: track collision normal
 	if ( m_pHost && m_pHost->IsPlayer() )
 	{
 		CBasePlayer *pPlayerHost = static_cast< CBasePlayer * >( m_pHost );
@@ -379,75 +375,20 @@ void CMoveHelperServer::Con_NPrintf( int idx, char const* pFormat, ...)
 //			damage, according to the rules in CGameMovement::CheckFalling.
 // Output : Returns true if the player survived the fall, false if they died.
 //-----------------------------------------------------------------------------
-extern ConVar sv_falldamage_to_below_player_ratio;
-extern ConVar sv_falldamage_to_below_player_multiplier;
 bool CMoveHelperServer::PlayerFallingDamage( void )
 {
 	if ( m_pHost->IsPlayer() )
 	{
-		CBasePlayer *pPlayer = static_cast< CBasePlayer * >( m_pHost );
+		CTerrorPlayer  *pPlayer = ToTerrorPlayer( m_pHost );
 
 		float flFallDamage = g_pGameRules->FlPlayerFallDamage( pPlayer );	
 		if ( flFallDamage > 0 )
 		{
-
-			// let the bots know
-			IGameEvent * event = gameeventmanager->CreateEvent( "player_falldamage" );
-			if ( event )
+			pPlayer->TakeDamage( CTakeDamageInfo( GetContainingEntity(INDEXENT(0)), GetContainingEntity(INDEXENT(0)), flFallDamage, DMG_FALL ) ); 
+			if ( pPlayer->SuppressFallingDamage() == false )
 			{
-				event->SetInt( "userid", pPlayer->GetUserID() );
-				event->SetFloat( "damage", flFallDamage );
-				event->SetInt( "priority", 4 );	// player_falldamage
-
-				gameeventmanager->FireEvent( event );
+				StartSound( pPlayer->GetAbsOrigin(), "Player.FallDamage" );
 			}
-
-			if ( sv_falldamage_to_below_player_ratio.GetFloat() > 0 )
-			{
-				CBasePlayer *pPlayerGettingLandedOn = ToBasePlayer( pPlayer->GetGroundEntity() );
-				if ( pPlayerGettingLandedOn )
-				{
-					flFallDamage *= sv_falldamage_to_below_player_multiplier.GetFloat();
-
-					float flDamageToGiveToBelowPlayer = flFallDamage * sv_falldamage_to_below_player_ratio.GetFloat();
-					flFallDamage -= flDamageToGiveToBelowPlayer;
-
-					pPlayerGettingLandedOn->TakeDamage( CTakeDamageInfo( GetContainingEntity( INDEXENT( 0 ) ), GetContainingEntity( INDEXENT( 0 ) ), flDamageToGiveToBelowPlayer, DMG_FALL ) );
-				}
-			}
-
-#ifdef CSTRIKE_DLL
-			// [dwenger] Needed for fun-fact implementation
-			CCSPlayer *pCSPlayer = ToCSPlayer( m_pHost );
-			if ( pCSPlayer && pCSPlayer->IsPlayerGhost() )
-				return false;;
-#endif
-
-#ifdef CSTRIKE_DLL
-			// bit of a hack: if a player reaches lethal fall damage RIGHT as their parachute deploys, it kinda makes sense that they die - 
-			// I mean the parachute really hasn't had time to deploy and arrest their downward velocity. BUT - in practice players don't
-			// like this for game-y reasons. "I had a parachute, why did I die?!" So this check makes parachutes much more binary.
-			// They're not a simulation, they're a get-out-of-fall-damage-free card. Anyway, we do a quick check here if the player has an
-			// undeployed parachute, and if they do, they 'spend' it and we ignore the damage this time. Videogames!
-			if ( pCSPlayer && pCSPlayer->HasParachute() && flFallDamage >= pCSPlayer->m_iHealth )
-			{
-				pCSPlayer->DeployParachute( PLAYER_PARACHUTE_DEPLOY_REASON_AVOID_FATAL_DAMAGE );
-				return(true);
-			}
-#endif
-
-			
-			pPlayer->TakeDamage( CTakeDamageInfo( GetContainingEntity( INDEXENT( 0 ) ), GetContainingEntity( INDEXENT( 0 ) ), flFallDamage, DMG_FALL ) );
-			
-			StartSound( pPlayer->GetAbsOrigin(), "Player.FallDamage" );
-
-#ifdef CSTRIKE_DLL
-			// Increment the stat for fall damage
-			if ( pCSPlayer )
-			{
-				CCS_GameStats.IncrementStat( pCSPlayer, CSSTAT_FALL_DAMAGE, (int)flFallDamage );
-			}
-#endif
 		}
 
 		if ( pPlayer->m_iHealth <= 0 )

@@ -37,6 +37,11 @@ public:
 	
 	void DrawDebugGeometryOverlays( void );
 
+	void ForceStartGlowing( void );
+	void ForceStopGlowing( void );
+	void SetGlowOverrideColor( const Vector &cGlowCol );
+	void SetGlowRange( const int nRange );
+
 	// Don't treat as a live target
 	virtual bool IsAlive( void ) { return false; }
 	virtual bool OverridePropdata() { return true; }
@@ -67,6 +72,16 @@ public:
 	void Break( CBaseEntity *pBreaker, const CTakeDamageInfo &info );
 	void BreakThink( void );
 	void AnimateThink( void );
+
+	virtual unsigned int PhysicsSolidMaskForEntity( void ) const
+	{
+		if ( m_noGhostCollision )
+		{
+			return BaseClass::PhysicsSolidMaskForEntity() | CONTENTS_IGNORE_GHOSTS;
+		}
+
+		return BaseClass::PhysicsSolidMaskForEntity();
+	}
 
 	virtual void PlayPuntSound();
 
@@ -128,6 +143,12 @@ public:
 	void			SetExplosiveDamage( float flDamage ) { m_explodeDamage = flDamage; }
 	float			GetExplosiveRadius( void ) { return m_explodeRadius; }
 	float			GetExplosiveDamage( void ) { return m_explodeDamage; }
+	void			SetExplosionType( explosion_t type ) { m_explosionType = type; }	// TERROR
+	explosion_t		GetExplosionType( void ) { return m_explosionType; }				// TERROR
+	void			SetExplosionDelay( float delay ) { m_explosionDelay = delay; }
+	float			GetExplosionDelay( void ) { return m_explosionDelay; }
+	void			SetExplosionBuildupSound( string_t sound ) { m_explosionBuildupSound = sound; }
+	string_t		GetExplosionBuildupSound( void ) { return m_explosionBuildupSound; }
 	void			SetPhysicsDamageTable( string_t iszTableName ) { m_iszPhysicsDamageTableName = iszTableName; }
 	string_t		GetPhysicsDamageTable( void ) { return m_iszPhysicsDamageTableName; }
 	void			SetBreakableModel( string_t iszModel ) { m_iszBreakableModel = iszModel; }
@@ -147,14 +168,17 @@ public:
 	bool			HasInteraction( propdata_interactions_t Interaction ) { return ( m_iInteractions & (1 << Interaction) ) != 0; }
 	void			SetMultiplayerBreakMode( mp_break_t mode ) { m_mpBreakMode = mode; }
 	mp_break_t		GetMultiplayerBreakMode( void ) const { return m_mpBreakMode; }
+	int				GetMinHealthDamage( void ) { return m_iMinHealthDmg; }
 
 // derived by multiplayer phys props:
-	// Base prop_physics can be client-side etc
+	// TERROR: base prop_physics can be client-side etc
 	virtual void	SetPhysicsMode(int iMode) { m_iPhysicsMode = iMode; }
 	virtual int		GetPhysicsMode() { return m_iPhysicsMode; }
 
 	// Copy fade from another breakable prop
 	void CopyFadeFrom( CBreakableProp *pSource );
+
+	virtual void	OnSpawnBreakProp( CBreakableProp *pSpawnedProp) {}
 
 protected:
 
@@ -163,7 +187,7 @@ protected:
 
 protected:
 
-	//Base prop_physics can be client-side etc
+	// TERROR: base prop_physics can be client-side etc
 	int				m_iPhysicsMode;
 
 	unsigned int	m_createTick;
@@ -203,7 +227,7 @@ public:
 	virtual AngularImpulse	PhysGunLaunchAngularImpulse();
 	virtual	CBasePlayer *HasPhysicsAttacker( float dt );
 	void SetPhysicsAttacker( CBasePlayer *pEntity, float flTime );
-
+	void	SetNoGhostCollisions( bool bEnable ) { m_noGhostCollision = bEnable; }
 
 #ifdef HL2_EPISODIC
 	void CreateFlare( float flLifetime );
@@ -250,6 +274,9 @@ private:
 	float					m_flDefaultFadeScale;	// Things may temporarily change the fade scale, but this is its steady-state condition
 
 	mp_break_t m_mpBreakMode;
+	explosion_t m_explosionType;					// TERROR
+	float m_explosionDelay;
+	string_t m_explosionBuildupSound;
 
 	EHANDLE					m_hLastAttacker;		// Last attacker that harmed me.
 	EHANDLE					m_hFlareEnt;
@@ -257,7 +284,6 @@ private:
 	CNetworkVar( bool, m_noGhostCollision );
 	bool					m_bUsePuntSound;
 protected:
-	CNetworkQAngle( m_qPreferredPlayerCarryAngles );
 	CNetworkVar( bool, m_bClientPhysics );
 };
 
@@ -287,8 +313,7 @@ public:
 	void	PropSetSequence( int nSequence );
 	void	OnRestore( void );
 	bool	OverridePropdata( void );
-	virtual void	HandleAnimEvent( animevent_t *pEvent );
-	virtual int		ShouldTransmit( const CCheckTransmitInfo *pInfo );
+	virtual void HandleAnimEvent( animevent_t *pEvent );
 
 	// baseentity - watch dynamic hierarchy updates
 	virtual void	SetParent( CBaseEntity* pNewParent, int iAttachment = -1 );
@@ -300,28 +325,18 @@ public:
 	// IPositionWatcher
 	virtual void NotifyPositionChanged( CBaseEntity *pEntity );
 
-	inline void SetGlowColor( int r, int g, int b );
-	inline const color24 GetGlowColor() const;
-
 	// Input handlers
 	void InputSetAnimation( inputdata_t &inputdata );
-	void InputSetAnimationNoReset( inputdata_t &inputdata );
 	void InputSetDefaultAnimation( inputdata_t &inputdata );
 	void InputTurnOn( inputdata_t &inputdata );
 	void InputTurnOff( inputdata_t &inputdata );
 	void InputDisableCollision( inputdata_t &inputdata );
 	void InputEnableCollision( inputdata_t &inputdata );
 	void InputSetPlaybackRate( inputdata_t &inputdata );
-	void InputBecomeRagdoll( inputdata_t &inputdata );
-	void InputFadeAndKill( inputdata_t &inputdata );
-	void InputSetGlowEnabled( inputdata_t &inputdata );
-	void InputSetGlowDisabled( inputdata_t &inputdata );
-	void InputSetGlowColor( inputdata_t &inputdata );
-	void InputGlowColorRedValue( inputdata_t &inputdata );
-	void InputGlowColorGreenValue( inputdata_t &inputdata );
-	void InputGlowColorBlueValue( inputdata_t &inputdata );
-
-	void UpdateBoneFollowers( void );
+	void InputStartGlowing( inputdata_t &inputdata );
+	void InputStopGlowing( inputdata_t &inputdata );
+	void InputSetGlowOverride( inputdata_t &inputdata );
+	void InputSetGlowRange( inputdata_t &inputdata );
 
 	COutputEvent		m_pOutputAnimBegun;
 	COutputEvent		m_pOutputAnimOver;
@@ -332,24 +347,16 @@ public:
 	int					m_iTransitionDirection;
 
 	// Random animations
-	bool				m_bAnimationDone;
-	bool				m_bHoldAnimation;
 	bool				m_bRandomAnimator;
-	bool				m_bDisableBoneFollowers;
 	float				m_flNextRandAnim;
 	float				m_flMinRandAnimTime;
 	float				m_flMaxRandAnimTime;
 	short				m_nPendingSequence;
 
 	bool				m_bStartDisabled;
-	bool				m_bAnimateEveryFrame;
+	bool				m_bUpdateAttachedChildren;	// For props with children on attachment points, update their child touches as we animate
 
 	CNetworkVar( bool, m_bUseHitboxesForRenderBox );
-
-	CNetworkVar( float, m_flGlowMaxDist );
-	CNetworkVar( bool, m_bShouldGlow );
-	CNetworkColor32( m_clrGlow );
-	CNetworkVar( int, m_nGlowStyle );
 
 protected:
 	void FinishSetSequence( int nSequence );
@@ -359,6 +366,12 @@ protected:
 
 	// Contained Bone Follower manager
 	CBoneFollowerManager	m_BoneFollowerManager;
+
+private:
+	int					m_iInitialGlowState;
+	int					m_nGlowRange;
+	int					m_nGlowRangeMin;
+	Color				m_glowColor;
 };
 
 //-----------------------------------------------------------------------------
@@ -386,11 +399,16 @@ public:
 	void InputEnableMotion( inputdata_t &inputdata );
 	void InputDisableMotion( inputdata_t &inputdata );
 	void InputDisableFloating( inputdata_t &inputdata );
+	void InputStartGlowing( inputdata_t &inputdata );
+	void InputStopGlowing( inputdata_t &inputdata );
+	void InputSetGlowOverride( inputdata_t &inputdata );
+	void InputSetGlowRange( inputdata_t &inputdata );
 
 	void EnableMotion( void );
 	bool CanBePickedUpByPhyscannon( void );
 	void OnPhysGunPickup( CBasePlayer *pPhysGunUser, PhysGunPickup_t reason );
 	void OnPhysGunDrop( CBasePlayer *pPhysGunUser, PhysGunDrop_t reason );
+	void OnHitByTank( void );
 
 	bool GetPropDataAngles( const char *pKeyName, QAngle &vecAngles );
 	float GetCarryDistanceOffset( void );
@@ -398,6 +416,13 @@ public:
 	int ObjectCaps();
 	void Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
 	bool ShouldDisableMotionOnFreeze( void );
+	virtual UsePriorityType GetUsePriority( CBaseEntity *pActivator )
+	{
+		if ( m_isCarryable )
+			return USE_PRIORITY_NORMAL;
+
+		return USE_PRIORITY_LOW;
+	}
 
 	void GetMassCenter( Vector *pMassCenter );
 	float GetMass() const;
@@ -420,6 +445,41 @@ public:
 
 	// Specific interactions
 	void	HandleAnyCollisionInteractions( int index, gamevcollisionevent_t *pEvent );
+	bool	IsBreakableByPlayer() const { return m_breakableType == 0; }
+
+#ifdef PORTAL2
+	START_BRANCHING_SINGLETON_DEFINITION( CPhotoPlacementQuery )
+	{
+	public:
+		struct PropPlacementData_t
+		{
+			Vector	vecOffset;
+			QAngle	qAlignAngles;
+			bool	bAlignOnlyVertical;
+			bool	bAlignOnlyHorizontal;
+			bool	bPinned;
+		};
+
+		virtual bool GetPlacementPosition_NoHelper( CaptureInfo_t &captureInfo, CheckPlacementData_t &placementData, Vector &positionOut, QAngle &anglesOut );
+		bool GetPropPosition( PropPlacementData_t &propData, CaptureInfo_t &captureInfo, CheckPlacementData_t &placementData, Vector &positionOut, QAngle &anglesOut );
+		bool ValidSurface( const Vector &vecNormal, PropPlacementData_t &propData );
+		bool FindPlacementPosition( const Vector &vecEndPos, float flAxisLength, float flCounterAxisLength, const Vector &vecDirection, Vector *vecOut );
+
+	};
+	END_BRANCHING_SINGLETON_DEFINITION( CPhotoPlacementQuery );
+
+	string_t GetPhysOverrideScript( void ) { return m_iszOverrideScript; }
+	float GetMassScale( void ) { return m_massScale; }
+#endif // PORTAL2
+
+	// Brock H. - TR - 10/20/2009
+	// Added support for normal physics objects to 
+	// more correctly affect survivors when hit by the tank 
+	// (staggers, knockdowns, frustration, etc)
+	bool IsPotentialTankProjectile();
+	bool WasHitByTank() const;
+
+	virtual void OnSpawnBreakProp( CBreakableProp *pSpawnedProp);
 
 private:
 	// Compute impulse to apply to the enabled entity.
@@ -434,6 +494,7 @@ private:
 	COutputEvent m_OnPlayerUse;
 	COutputEvent m_OnPlayerPickup;
 	COutputEvent m_OnOutOfWorld;
+	COutputEvent m_OnHitByTank;
 
 	float		m_massScale;
 	float		m_inertiaScale;
@@ -441,6 +502,7 @@ private:
 	string_t	m_iszOverrideScript;
 	int			m_damageToEnableMotion;
 	float		m_flForceToEnableMotion;
+	int			m_breakableType;	// TERROR: 0=breakable by everyone, 1=infected, 2=tank only
 
 	bool		m_bThrownByPlayer;
 	bool		m_bFirstCollisionAfterLaunch;
@@ -448,41 +510,19 @@ private:
 	bool		m_bHasBeenAwakened;
 	float		m_fNextCheckDisableMotionContactsTime;
 
+	int			m_iInitialGlowState;
+	int			m_nGlowRange;
+	int			m_nGlowRangeMin;
+	Color		m_glowColor;
+
 protected:
 	CNetworkVar( bool, m_bAwake );
+	CNetworkVar( bool, m_hasTankGlow );
+	CNetworkVar( bool, m_isCarryable );	// client needs to know for helping hand etc
 
-#ifdef PORTAL2
-	bool		m_bAllowPortalFunnel;
-#endif // PORTAL2
+	IntervalTimer m_tankHitTimer; 
 };
 
-//--------------------------------------------------------------------------------------------------------
-DECLARE_AUTO_LIST( ICCSPropExplodingBarrel )
-class CCSPropExplodingBarrel : public CPhysicsProp, public ICCSPropExplodingBarrel
-{
-	DECLARE_CLASS( CCSPropExplodingBarrel, CPhysicsProp );
-
-public:
-
-	DECLARE_DATADESC();
-	IMPLEMENT_AUTO_LIST_GET();
-
-	virtual void Spawn( void );
-	virtual void Precache( void );
-	void FadeOut( void );
-	void StopParticle( void );
-	virtual int OnTakeDamage( const CTakeDamageInfo &info );
-	virtual void Event_Killed( const CTakeDamageInfo &info );
-	virtual int DrawDebugTextOverlays( void );
-	bool IsBreakable( void ) { return true; }
-
-	EHANDLE m_hBarrelTop;
-
-private:
-	bool m_bExploded;
-
-	int m_nAccumulatedDamage;
-};
 
 // An interface so that objects parented to props can receive collision interaction events.
 enum parentCollisionInteraction_t
@@ -514,46 +554,5 @@ extern ConVar func_breakdmg_explosive;
 bool UTIL_PropIsMotionDisabled( CBaseEntity *pObject );
 void UTIL_SetPropMotionDisabled( CBaseEntity *pObject );
 #endif // PORTAL2
-
-class CPhysicsPropMultiplayer : public CPhysicsProp, public IMultiplayerPhysics
-{
-	DECLARE_CLASS( CPhysicsPropMultiplayer, CPhysicsProp );
-
-	CNetworkVar( int, m_iPhysicsMode );	// One of the PHYSICS_MULTIPLAYER_ defines.	
-	CNetworkVar( float, m_fMass );
-
-	DECLARE_SERVERCLASS();
-	DECLARE_DATADESC();
-
-	CPhysicsPropMultiplayer();
-
-	// IBreakableWithPropData:
-	void SetPhysicsMode( int iMode )
-	{
-		m_iPhysicsMode = iMode;
-	}
-
-	int		GetPhysicsMode() { return m_iPhysicsMode; }
-
-	// IMultiplayerPhysics:
-	int		GetMultiplayerPhysicsMode() { return m_iPhysicsMode; }
-	float	GetMass() { return m_fMass; }
-	bool	IsAsleep() { return !m_bAwake; }
-
-	bool	IsDebris( void ) { return ((m_spawnflags & SF_PHYSPROP_DEBRIS) != 0); }
-
-	virtual void VPhysicsUpdate( IPhysicsObject *pPhysics );
-
-	virtual void Spawn( void );
-
-	virtual void ComputeWorldSpaceSurroundingBox( Vector *mins, Vector *maxs );
-
-private:
-	bool m_usingCustomCollisionBounds;
-	CNetworkVector( m_collisionMins );
-	CNetworkVector( m_collisionMaxs );
-};
-
-
 
 #endif // PROPS_H

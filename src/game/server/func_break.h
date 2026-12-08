@@ -14,7 +14,7 @@
 #include "props.h"
 
 typedef enum { expRandom = 0, expDirected, expUsePrecise} Explosions;
-typedef enum { matGlass = 0, matWood, matMetal, matFlesh, matCinderBlock, matCeilingTile, matComputer, matUnbreakableGlass, matRocks, matMetalPanel, matNone, matLastMaterial } Materials;
+typedef enum { matGlass = 0, matWood, matMetal, matFlesh, matCinderBlock, matCeilingTile, matComputer, matUnbreakableGlass, matRocks, matWeb, matNone, matLastMaterial } Materials;
 
 
 #define	NUM_SHARDS 6 // this many shards spawned when breakable objects break;
@@ -26,6 +26,12 @@ typedef enum { matGlass = 0, matWood, matMetal, matFlesh, matCinderBlock, matCei
 #define SF_BREAK_PHYSICS_BREAK_IMMEDIATELY	0x0200	// the first physics collision this breakable has will immediately break it
 #define SF_BREAK_DONT_TAKE_PHYSICS_DAMAGE	0x0400	// this breakable doesn't take damage from physics collisions
 #define SF_BREAK_NO_BULLET_PENETRATION		0x0800  // don't allow bullets to penetrate
+
+#ifdef TERROR
+#define SF_BREAK_HULK_ONLY					0x1000
+#define SF_BREAK_MOB_ONLY					0x2000
+#endif
+
 
 // Spawnflags for func_pushable (it's also func_breakable, so don't collide with those flags)
 #define SF_PUSH_BREAKABLE					0x0080
@@ -46,6 +52,7 @@ public:
 	virtual void Precache( void );
 	virtual bool KeyValue( const char *szKeyName, const char *szValue );
 	virtual void VPhysicsCollision( int index, gamevcollisionevent_t *pEvent );
+	virtual void Event_Killed( const CTakeDamageInfo &info );
 
 	void BreakTouch( CBaseEntity *pOther );
 	void DamageSound( void );
@@ -84,6 +91,7 @@ public:
 	int DrawDebugTextOverlays(void);
 
 	DECLARE_DATADESC();
+	DECLARE_SERVERCLASS();
 
 public:
 // IBreakableWithPropData
@@ -99,6 +107,14 @@ public:
 	void			SetExplosiveDamage( float flDamage ) { m_ExplosionMagnitude = flDamage; }
 	float			GetExplosiveRadius( void ) { return m_explodeRadius; }
 	float			GetExplosiveDamage( void ) { return m_ExplosionMagnitude; }
+#ifdef TERROR
+	void			SetExplosionType( explosion_t type ) {}
+	explosion_t		GetExplosionType( void ) { return EXPLOSION_DEFAULT; }
+	void			SetExplosionDelay( float delay ) {}
+	float			GetExplosionDelay( void ) { return 0.0f; }
+	void			SetExplosionBuildupSound( string_t sound ) {}
+	string_t		GetExplosionBuildupSound( void ) { return NULL_STRING; }
+#endif
 	void			SetPhysicsDamageTable( string_t iszTableName ) { m_iszPhysicsDamageTableName = iszTableName; }
 	string_t		GetPhysicsDamageTable( void ) { return m_iszPhysicsDamageTableName; }
 	void			SetBreakableModel( string_t iszModel ) { m_iszBreakableModel = iszModel; }
@@ -119,8 +135,15 @@ public:
 	int				GetPhysicsMode() { return PHYSICS_MULTIPLAYER_SOLID; }
 	void			SetMultiplayerBreakMode( mp_break_t mode ) {}
 	mp_break_t		GetMultiplayerBreakMode( void ) const { return MULTIPLAYER_BREAK_DEFAULT; }
+	int				GetMinHealthDamage( void ) { return m_iMinHealthDmg; }
+
+	virtual unsigned int PhysicsSolidMaskForEntity( void ) const
+	{
+		return BaseClass::PhysicsSolidMaskForEntity() | CONTENTS_IGNORE_GHOSTS;
+	}
 
 protected:
+	float		m_angle;
 	Materials	m_Material;
 	EHANDLE m_hBreaker;			// The entity that broke us. Held as a data member because sometimes breaking is delayed.
 
@@ -134,6 +157,7 @@ private:
 	float		m_flPressureDelay;		// Delay before breaking when destoyed by pressure
 	int			m_iMinHealthDmg;		// minimum damage attacker must have to cause damage
 	bool		m_bTookPhysicsDamage;
+	int			m_breakableType;		// TERROR: 0=breakable by everyone, 1=infected, 2=tank only
 
 	string_t	m_iszPropData;
 	string_t	m_iszModelName;
@@ -171,6 +195,10 @@ public:
 private:
 	CHandle<CBasePlayer>	m_hPhysicsAttacker;
 	float					m_flLastPhysicsInfluenceTime;
+
+#ifdef TERROR
+	bool m_disabledByCheckpoint;
+#endif
 };
 
 #endif	// FUNC_BREAK_H

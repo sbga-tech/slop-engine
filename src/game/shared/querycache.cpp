@@ -12,6 +12,11 @@
 #include "datacache/imdlcache.h"
 #include "vstdlib/jobthread.h"
 
+#ifdef TERROR
+#ifdef GAME_DLL
+#include "terrorplayer.h"
+#endif
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -45,7 +50,7 @@ void QueryCacheKey_t::ComputeHashIndex( void )
 	for( int i = 0 ; i < m_nNumValidPoints; i++ )
 	{
 		ret += ( unsigned int ) m_pEntities[i].ToInt();
-		ret += size_cast< unsigned int >( (uintp)m_nOffsetMode );
+		ret += ( unsigned int ) m_nOffsetMode;
 	}
 	ret += *( ( uint32 *) &m_flMinimumUpdateInterval );
 	ret += m_nTraceMask;
@@ -144,7 +149,7 @@ bool QueryCacheKey_t::Matches( QueryCacheKey_t const *pNode ) const
 	return true;
 }
 
-static void CalculateOffsettedPosition( CBaseEntity *pEntity, EEntityOffsetMode_t nMode, Vector *pVecOut  )
+void CalculateOffsettedPosition( const CBaseEntity *pEntity, EEntityOffsetMode_t nMode, Vector *pVecOut  )
 {
 	switch( nMode )
 	{
@@ -154,6 +159,22 @@ static void CalculateOffsettedPosition( CBaseEntity *pEntity, EEntityOffsetMode_
 
 		case EOFFSET_MODE_EYEPOSITION:
 			*pVecOut = pEntity->EyePosition();
+			break;
+
+		case EOFFSET_MODE_EYE_OR_DEATH_POSITION:
+#ifdef TERROR
+#ifdef GAME_DLL
+			if ( pEntity->IsPlayer() )
+			{
+				CTerrorPlayer *pPlayer = const_cast< CTerrorPlayer * >( ToTerrorPlayer( pEntity ) );
+				*pVecOut= !pPlayer->IsDead() ? pPlayer->EyePosition() : pPlayer->GetDeathPosition();
+			}
+			else
+#endif
+#endif
+			{
+				*pVecOut = pEntity->EyePosition();
+			}
 			break;
 
 		case EOFFSET_MODE_NONE:
@@ -241,7 +262,13 @@ void UpdateQueryCache( void )
 			workList[i].m_nNumHashChainsToUpdate = ARRAYSIZE( s_HashChains ) - nCurEntry;
 		nCurEntry += ARRAYSIZE( s_HashChains ) / N_WAYS_TO_SPLIT_CACHE_UPDATE;
 	}
-	ParallelProcess( workList, N_WAYS_TO_SPLIT_CACHE_UPDATE, ProcessQueryCacheUpdate, PreUpdateQueryCache, PostUpdateQueryCache, ( sv_disable_querycache.GetBool() ) ? 0 : INT_MAX );
+#ifdef _X360
+	// Use alternate thread pool
+	ParallelProcess( "ProcessQueryCacheUpdate", g_pAlternateThreadPool, workList, N_WAYS_TO_SPLIT_CACHE_UPDATE, ProcessQueryCacheUpdate, PreUpdateQueryCache, PostUpdateQueryCache, ( sv_disable_querycache.GetBool() ) ? 0 : INT_MAX );
+#else
+	// Use regular, global thread pool
+	ParallelProcess( "ProcessQueryCacheUpdate", workList, N_WAYS_TO_SPLIT_CACHE_UPDATE, ProcessQueryCacheUpdate, PreUpdateQueryCache, PostUpdateQueryCache, ( sv_disable_querycache.GetBool() ) ? 0 : INT_MAX );
+#endif
 	// now, we need to take all of the obsolete cache entries each thread generated and add them to
 	// the victim cache
 	for( int i = 0 ; i < N_WAYS_TO_SPLIT_CACHE_UPDATE; i++ )
@@ -286,7 +313,17 @@ void QueryCacheEntry_t::IssueQuery( void )
 	s_nNumCacheMisses++;
 	UTIL_TraceLine( m_QueryParams.m_Points[0], m_QueryParams.m_Points[1],
 					m_QueryParams.m_nTraceMask, &filter, &result );
-	m_bResult = ! ( result.DidHit() );
+	
+	if (m_QueryParams.m_Type == EQUERY_ENTITY_LOS_CHECK_EXCLUDE_DESTINATION )
+	{
+		// Line of sight is clear if we didn't hit anything or we hit the destination entity
+		m_bResult = !result.DidHit() || result.m_pEnt == m_QueryParams.m_pEntities[1];
+	}
+	else
+	{
+		// Line of sight is clear if we didn't hit anything at all
+		m_bResult = !result.DidHit();
+	}
 	m_flLastUpdateTime = gpGlobals->curtime;
 }
 
@@ -299,10 +336,11 @@ bool IsLineOfSightBetweenTwoEntitiesClear( CBaseEntity *pSrcEntity,
 										   int nCollisionGroup,
 										   unsigned int nTraceMask,
 										   ShouldHitFunc_t pTraceFilterCallback,
-										   float flMinimumUpdateInterval )
+										   float flMinimumUpdateInterval,
+										   bool bSkipDestinationEntity )
 {
 	QueryCacheKey_t entry;
-	entry.m_Type = EQUERY_ENTITY_LOS_CHECK;
+	entry.m_Type = bSkipDestinationEntity ? EQUERY_ENTITY_LOS_CHECK_EXCLUDE_DESTINATION : EQUERY_ENTITY_LOS_CHECK;
 	entry.m_pEntities[0] = pSrcEntity;
 	entry.m_pEntities[1] = pDestEntity;
 	entry.m_pEntities[2] = pSkipEntity;
@@ -310,7 +348,7 @@ bool IsLineOfSightBetweenTwoEntitiesClear( CBaseEntity *pSrcEntity,
 	entry.m_nOffsetMode[1] = nDestOffsetMode;
 	entry.m_nOffsetMode[2] = EOFFSET_MODE_NONE;
 	entry.m_nTraceMask = nTraceMask;
-	entry.m_nNumValidPoints = 3;
+	entry.m_nNumValidPoints = pSkipEntity ? 3 : 2;
 	entry.m_nCollisionGroup = nCollisionGroup;
 	entry.m_pTraceFilterFunction = pTraceFilterCallback;
 	entry.m_flMinimumUpdateInterval = flMinimumUpdateInterval;

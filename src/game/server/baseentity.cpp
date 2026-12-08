@@ -1,8 +1,8 @@
-//======= Copyright (c) 1996-2009, Valve Corporation, All rights reserved. ======
+//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: The base class from which all game entities are derived.
 //
-//===============================================================================
+//===========================================================================//
 
 #include "cbase.h"
 #include "globalstate.h"
@@ -16,20 +16,20 @@
 #include "hierarchy.h"
 #include "basecombatweapon.h"
 #include "const.h"
-#include "player.h"		// For debug draw sending
+#include "player.h"		// for debug draw sending
 #include "ndebugoverlay.h"
 #include "physics.h"
 #include "model_types.h"
 #include "team.h"
 #include "sendproxy.h"
-#include "IEffects.h"
+#include "ieffects.h"
 #include "vstdlib/random.h"
 #include "baseentity.h"
 #include "collisionutils.h"
 #include "coordsize.h"
 #include "animation.h"
 #include "tier1/strtools.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "physics_saverestore.h"
 #include "saverestore_utlvector.h"
 #include "bone_setup.h"
@@ -41,7 +41,7 @@
 #include "world.h"
 #include "globals.h"
 #include "saverestoretypes.h"
-#include "SkyCamera.h"
+#include "skycamera.h"
 #include "sceneentity.h"
 #include "game.h"
 #include "tier0/vprof.h"
@@ -49,8 +49,8 @@
 #include "iservervehicle.h"
 #include "eventlist.h"
 #include "scriptevent.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
-#include "UtlCachedFileData.h"
+#include "soundemittersystem/isoundemittersystembase.h"
+#include "utlcachedfiledata.h"
 #include "utlbuffer.h"
 #include "positionwatcher.h"
 #include "movetype_push.h"
@@ -58,23 +58,23 @@
 #include "vphysics/friction.h"
 #include <ctype.h>
 #include "datacache/imdlcache.h"
-#include "ModelSoundsCache.h"
+#include "modelsoundscache.h"
 #include "env_debughistory.h"
 #include "tier1/utlstring.h"
 #include "vscript_server.h"
 #include "toolframework/itoolframework.h"
-#include "videocfg/videocfg.h"
+#include "serverdemo_types.h"
+#include "serverdemo.h"
 #include "vstdlib/ikeyvaluessystem.h"
+#include "videocfg/videocfg.h"
 #include "ilagcompensationmanager.h"
 #include "bittools.h"
 #include "cellcoord.h"
 #include "sendprop_priorities.h"
-#include "videocfg/videocfg.h"
-#include "tier0/stackstats.h"
+#include "vstdlib/ikeyvaluessystem.h"
+#include "director_challenge.h"
 
-#if defined ( PORTAL2 )
-#include "PortalSimulation.h"
-#endif
+#include "pointscriptusetarget.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -94,17 +94,10 @@ int CBaseEntity::m_nDebugSteps = 1;				// Number of entity outputs to fire befor
 bool CBaseEntity::sm_bDisableTouchFuncs = false;	// Disables PhysicsTouch and PhysicsStartTouch function calls
 
 int CBaseEntity::m_nPredictionRandomSeed = -1;
-int CBaseEntity::m_nPredictionRandomSeedServer = -1;
 CBasePlayer *CBaseEntity::m_pPredictionPlayer = NULL;
 
 // Used to make sure nobody calls UpdateTransmitState directly.
-#ifdef DBGFLAG_ASSERT
-#define DBGFLAG_ASSERT_ONLY( X ) X 
-#else
-#define DBGFLAG_ASSERT_ONLY( X )
-#endif
-
-DBGFLAG_ASSERT_ONLY( CInterlockedInt g_nInsideDispatchUpdateTransmitState = 0 );
+int g_nInsideDispatchUpdateTransmitState = 0;
 
 // When this is false, throw an assert in debug when GetAbsAnything is called. Used when hierachy is incomplete/invalid.
 bool CBaseEntity::s_bAbsQueriesValid = true;
@@ -219,6 +212,17 @@ void BuildMergedPlayerIndexListForSplitUser( int nPlayerIndex, CUtlVector< int >
 }
 
 #if !defined( NO_ENTITY_PREDICTION ) && defined( USE_PREDICTABLEID )
+	// Now use root player to build list
+	list.AddToTail( nRootPlayer );
+	for ( int i = 1; i < MAX_SPLITSCREEN_PLAYERS; ++i )
+	{
+		edict_t *ed = engine->GetSplitScreenPlayerForEdict( nRootPlayer, i ) ;
+		if ( ed )
+		{
+			list.AddToTail( ENTINDEX( ed ) );
+		}
+	}
+}
 
 static void* SendProxy_SendPredictableId( const SendProp *pProp, const void *pStruct, const void *pVarData, CSendProxyRecipients *pRecipients, int objectID )
 {
@@ -244,7 +248,7 @@ REGISTER_SEND_PROXY_NON_MODIFIED_POINTER( SendProxy_SendPredictableId );
 //--------------------------------------------------------------------------------------------------------
 // Origin debugging
 //--------------------------------------------------------------------------------------------------------
-#if (defined(_WIN32) && (!defined(_GAMECONSOLE) ) )
+#if (defined(_WIN32) && (!defined(_X360) ) )
 #include "filesystem.h"
 
 struct SOriginDebugFP
@@ -321,7 +325,7 @@ static void LogNetOriginDeltas( CBaseEntity *entity, Vector const *v )
 	}
 }
 
-#endif // (defined(_WIN32) && (!defined(_GAMECONSOLE) ) )
+#endif // (defined(_WIN32) && (!defined(_X360) ) )
 */
 
 //--------------------------------------------------------------------------------------------------------
@@ -381,62 +385,8 @@ void SendProxy_OriginZ( const SendProp *pProp, const void *pStruct, const void *
 
 static float const cellEpsilon = 0.001f;
 
-void CBaseEntity::SendProxy_CellX( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID)
-{
-	CBaseEntity *entity = (CBaseEntity*)pStruct;
-	Assert( entity );
-
-	const Vector *v;
-	int cell[3];
-
-	if ( entity->UseStepSimulationNetworkOrigin( &v, cell ) )
-	{
-		pOut->m_Int = cell[0];
-	}
-	else
-	{
-		pOut->m_Int = *((int*)pData);
-	}
-}
-
-void CBaseEntity::SendProxy_CellY( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID)
-{
-	CBaseEntity *entity = (CBaseEntity*)pStruct;
-	Assert( entity );
-
-	const Vector *v;
-	int cell[3];
-
-	if ( entity->UseStepSimulationNetworkOrigin( &v, cell ) )
-	{
-		pOut->m_Int = cell[1];
-	}
-	else
-	{
-		pOut->m_Int = *((int*)pData);
-	}
-}
-
-void CBaseEntity::SendProxy_CellZ( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID)
-{
-	CBaseEntity *entity = (CBaseEntity*)pStruct;
-	Assert( entity );
-
-	const Vector *v;
-	int cell[3];
-
-	if ( entity->UseStepSimulationNetworkOrigin( &v, cell ) )
-	{
-		pOut->m_Int = cell[2];
-	}
-	else
-	{
-		pOut->m_Int = *((int*)pData);
-	}
-}
-
 //--------------------------------------------------------------------------------------------------------
-// The origin is adjusted to be relative to current cell
+// The original is adjust to be relative to current cell
 //--------------------------------------------------------------------------------------------------------
 void CBaseEntity::SendProxy_CellOrigin( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID )
 {
@@ -444,37 +394,33 @@ void CBaseEntity::SendProxy_CellOrigin( const SendProp *pProp, const void *pStru
 	Assert( entity );
 
 	const Vector *v;
-	int cell[3];
 
-	if ( !entity->UseStepSimulationNetworkOrigin( &v, cell ) )
+	if ( !entity->UseStepSimulationNetworkOrigin( &v ) )
 	{
 		v = &entity->GetLocalOrigin();
-		cell[0] = entity->m_cellX;
-		cell[1] = entity->m_cellY;
-		cell[2] = entity->m_cellZ;
 	}
 
 	register int const cellwidth = entity->m_cellwidth; // Load it into a register
 
-	Assert( cell[0] == CellFromCoord( cellwidth, v->x ) );
-	Assert( cell[1] == CellFromCoord( cellwidth, v->y ) );
-	Assert( cell[2] == CellFromCoord( cellwidth, v->z ) );
+	Assert( entity->m_cellX == CellFromCoord( cellwidth, v->x ) );
+	Assert( entity->m_cellY == CellFromCoord( cellwidth, v->y ) );
+	Assert( entity->m_cellZ == CellFromCoord( cellwidth, v->z ) );
 
 	// Adjust based on cell size
-	pOut->m_Vector[ 0 ] = CellInCoord( cellwidth, cell[0], v->x );
-	pOut->m_Vector[ 1 ] = CellInCoord( cellwidth, cell[1], v->y );
-	pOut->m_Vector[ 2 ] = CellInCoord( cellwidth, cell[2], v->z );
+	pOut->m_Vector[ 0 ] = CellInCoord( cellwidth, entity->m_cellX, v->x );
+	pOut->m_Vector[ 1 ] = CellInCoord( cellwidth, entity->m_cellY, v->y );
+	pOut->m_Vector[ 2 ] = CellInCoord( cellwidth, entity->m_cellZ, v->z );
 
 	Assert( pOut->m_Vector[ 0 ] >= 0.0f );
 	Assert( pOut->m_Vector[ 1 ] >= 0.0f );
 	Assert( pOut->m_Vector[ 2 ] >= 0.0f );
-	Assert( fabs( CoordFromCell( cellwidth, cell[0], pOut->m_Vector[ 0 ] ) - v->x ) < cellEpsilon );
-	Assert( fabs( CoordFromCell( cellwidth, cell[1], pOut->m_Vector[ 1 ] ) - v->y ) < cellEpsilon );
-	Assert( fabs( CoordFromCell( cellwidth, cell[2], pOut->m_Vector[ 2 ] ) - v->z ) < cellEpsilon );
+	Assert( fabs( CoordFromCell( cellwidth, entity->m_cellX, pOut->m_Vector[ 0 ] ) - v->x ) < cellEpsilon );
+	Assert( fabs( CoordFromCell( cellwidth, entity->m_cellY, pOut->m_Vector[ 1 ] ) - v->y ) < cellEpsilon );
+	Assert( fabs( CoordFromCell( cellwidth, entity->m_cellZ, pOut->m_Vector[ 2 ] ) - v->z ) < cellEpsilon );
 }
 
 //--------------------------------------------------------------------------------------------------------
-// The origin is adjusted to be relative to current cell
+// Used when breaking up origin, note we still have to deal with StepSimulation
 //--------------------------------------------------------------------------------------------------------
 void CBaseEntity::SendProxy_CellOriginXY( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID )
 {
@@ -482,31 +428,28 @@ void CBaseEntity::SendProxy_CellOriginXY( const SendProp *pProp, const void *pSt
 	Assert( entity );
 
 	const Vector *v;
-	int cell[3];
 
-	if ( !entity->UseStepSimulationNetworkOrigin( &v, cell ) )
+	if ( !entity->UseStepSimulationNetworkOrigin( &v ) )
 	{
 		v = &entity->GetLocalOrigin();
-		cell[0] = entity->m_cellX;
-		cell[1] = entity->m_cellY;
 	}
 
 	register int const cellwidth = entity->m_cellwidth; // Load it into a register
 
-	Assert( cell[0] == CellFromCoord( cellwidth, v->x ) );
-	Assert( cell[1] == CellFromCoord( cellwidth, v->y ) );
+	Assert( entity->m_cellX == CellFromCoord( cellwidth, v->x ) );
+	Assert( entity->m_cellY == CellFromCoord( cellwidth, v->y ) );
 
-	pOut->m_Vector[ 0 ] = CellInCoord( cellwidth, cell[0], v->x );
-	pOut->m_Vector[ 1 ] = CellInCoord( cellwidth, cell[1], v->y );
+	pOut->m_Vector[ 0 ] = CellInCoord( cellwidth, entity->m_cellX, v->x );
+	pOut->m_Vector[ 1 ] = CellInCoord( cellwidth, entity->m_cellY, v->y );
 
 	Assert( pOut->m_Vector[ 0 ] >= 0.0f );
 	Assert( pOut->m_Vector[ 1 ] >= 0.0f );
-	Assert( fabs( CoordFromCell( cellwidth, cell[0], pOut->m_Vector[ 0 ] ) - v->x ) < cellEpsilon );
-	Assert( fabs( CoordFromCell( cellwidth, cell[1], pOut->m_Vector[ 1 ] ) - v->y ) < cellEpsilon );
+	Assert( fabs( CoordFromCell( cellwidth, entity->m_cellX, pOut->m_Vector[ 0 ] ) - v->x ) < cellEpsilon );
+	Assert( fabs( CoordFromCell( cellwidth, entity->m_cellY, pOut->m_Vector[ 1 ] ) - v->y ) < cellEpsilon );
 }
 
 //--------------------------------------------------------------------------------------------------------
-// The origin is adjusted to be relative to current cell
+// Used when breaking up origin, note we still have to deal with StepSimulation
 //--------------------------------------------------------------------------------------------------------
 void CBaseEntity::SendProxy_CellOriginZ( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID )
 {
@@ -514,22 +457,18 @@ void CBaseEntity::SendProxy_CellOriginZ( const SendProp *pProp, const void *pStr
 	Assert( entity );
 
 	const Vector *v;
-	int cell[3];
 
-	if ( !entity->UseStepSimulationNetworkOrigin( &v, cell ) )
+	if ( !entity->UseStepSimulationNetworkOrigin( &v ) )
 	{
 		v = &entity->GetLocalOrigin();
-		cell[2] = entity->m_cellZ;
 	}
 
 	register int const cellwidth = entity->m_cellwidth; // Load it into a register
 
-	Assert( cell[2] == CellFromCoord( cellwidth, v->z ) );
-
-	pOut->m_Float = CellInCoord( cellwidth, cell[2], v->z );
+	pOut->m_Float = CellInCoord( cellwidth, entity->m_cellZ, v->z );
 
 	Assert( pOut->m_Float >= 0.0f );
-	Assert( fabs( CoordFromCell( cellwidth, cell[2], pOut->m_Float ) - v->z ) < cellEpsilon );
+	Assert( fabs( CoordFromCell( cellwidth, entity->m_cellZ, pOut->m_Float ) - v->z ) < cellEpsilon );
 }
 
 void SendProxy_Angles( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID )
@@ -561,25 +500,23 @@ const int SENDPROP_VECORIGIN_FLAGS = SPROP_CELL_COORD|SPROP_CHANGES_OFTEN;
 IMPLEMENT_SERVERCLASS_ST_NOBASE( CBaseEntity, DT_BaseEntity )
 	SendPropDataTable( "AnimTimeMustBeFirst", 0, &REFERENCE_SEND_TABLE(DT_AnimTimeMustBeFirst), SendProxy_ClientSideAnimation ),
 	SendPropInt			(SENDINFO(m_flSimulationTime),	SIMULATION_TIME_WINDOW_BITS, SPROP_UNSIGNED|SPROP_CHANGES_OFTEN|SPROP_ENCODED_AGAINST_TICKCOUNT, SendProxy_SimulationTime, SENDPROP_SIMULATION_TIME_PRIORITY ),
-#if defined(ENABLE_CREATE_TIME)
 	SendPropFloat		(SENDINFO( m_flCreateTime ) ),
-#endif
 
-	SendPropInt			(SENDINFO(m_cellbits), MINIMUM_BITS_NEEDED( 32 ), SPROP_UNSIGNED, 0, SENDPROP_CELL_INFO_PRIORITY ),
+	SendPropInt			(SENDINFO(m_cellbits), MINIMUM_BITS_NEEDED( 32 ), SPROP_UNSIGNED, 0, 32 ),
 //	SendPropArray       (SendPropInt(SENDINFO_ARRAY(m_cellXY), CELL_COUNT_BITS( CELL_BASEENTITY_ORIGIN_CELL_BITS ), SPROP_UNSIGNED|SPROP_CHANGES_OFTEN ), m_cellXY),
-	SendPropInt			(SENDINFO(m_cellX), CELL_COUNT_BITS( CELL_BASEENTITY_ORIGIN_CELL_BITS ), SPROP_UNSIGNED, CBaseEntity::SendProxy_CellX, SENDPROP_CELL_INFO_PRIORITY ), // 32 priority in the send table
-	SendPropInt			(SENDINFO(m_cellY), CELL_COUNT_BITS( CELL_BASEENTITY_ORIGIN_CELL_BITS ), SPROP_UNSIGNED, CBaseEntity::SendProxy_CellY, SENDPROP_CELL_INFO_PRIORITY ),
-	SendPropInt			(SENDINFO(m_cellZ), CELL_COUNT_BITS( CELL_BASEENTITY_ORIGIN_CELL_BITS ), SPROP_UNSIGNED, CBaseEntity::SendProxy_CellZ, SENDPROP_CELL_INFO_PRIORITY ),
+	SendPropInt			(SENDINFO(m_cellX), CELL_COUNT_BITS( CELL_BASEENTITY_ORIGIN_CELL_BITS ), SPROP_UNSIGNED, 0, SENDPROP_CELL_INFO_PRIORITY ), // 32 priority in the send table
+	SendPropInt			(SENDINFO(m_cellY), CELL_COUNT_BITS( CELL_BASEENTITY_ORIGIN_CELL_BITS ), SPROP_UNSIGNED, 0, SENDPROP_CELL_INFO_PRIORITY ),
+	SendPropInt			(SENDINFO(m_cellZ), CELL_COUNT_BITS( CELL_BASEENTITY_ORIGIN_CELL_BITS ), SPROP_UNSIGNED, 0, SENDPROP_CELL_INFO_PRIORITY ),
 	SendPropVector		(SENDINFO(m_vecOrigin), CELL_BASEENTITY_ORIGIN_CELL_BITS, SENDPROP_VECORIGIN_FLAGS, 0.0f, HIGH_DEFAULT, CBaseEntity::SendProxy_CellOrigin ),
 
 	SendPropModelIndex(SENDINFO(m_nModelIndex)),
 	SendPropDataTable( SENDINFO_DT( m_Collision ), &REFERENCE_SEND_TABLE(DT_CollisionProperty) ),
+	SendPropDataTable( SENDINFO_DT( m_Glow ), &REFERENCE_SEND_TABLE(DT_GlowProperty) ),
 	SendPropInt		(SENDINFO(m_nRenderFX),		8, SPROP_UNSIGNED ),
 	SendPropInt		(SENDINFO(m_nRenderMode),	8, SPROP_UNSIGNED ),
 	SendPropInt		(SENDINFO(m_fEffects),		EF_MAX_BITS, SPROP_UNSIGNED),
 	SendPropInt		(SENDINFO(m_clrRender),	32, SPROP_UNSIGNED, SendProxy_Color32ToInt32 ),
 	SendPropInt		(SENDINFO(m_iTeamNum),		TEAMNUM_NUM_BITS, 0),
-	SendPropInt		(SENDINFO(m_iPendingTeamNum),		TEAMNUM_NUM_BITS, 0),
 #ifdef INFESTED_DLL
 	SendPropInt		(SENDINFO(m_CollisionGroup), 6, SPROP_UNSIGNED),
 #else
@@ -592,11 +529,7 @@ IMPLEMENT_SERVERCLASS_ST_NOBASE( CBaseEntity, DT_BaseEntity )
 	SendPropEHandle (SENDINFO_NAME(m_hMoveParent, moveparent)),
 	SendPropInt		(SENDINFO(m_iParentAttachment), NUM_PARENTATTACHMENT_BITS, SPROP_UNSIGNED),
 
-	SendPropStringT( SENDINFO( m_iName ) ),
-
-#ifdef PORTAL2
-	SendPropStringT( SENDINFO( m_iSignifierName ) ),
-#endif // PORTAL2
+	SendPropEHandle (SENDINFO(m_hScriptUseTarget)),
 
 	SendPropInt		(SENDINFO_NAME( m_MoveType, movetype ), MOVETYPE_MAX_BITS, SPROP_UNSIGNED ),
 	SendPropInt		(SENDINFO_NAME( m_MoveCollide, movecollide ), MOVECOLLIDE_MAX_BITS, SPROP_UNSIGNED ),
@@ -608,12 +541,7 @@ IMPLEMENT_SERVERCLASS_ST_NOBASE( CBaseEntity, DT_BaseEntity )
 
 	SendPropInt		( SENDINFO( m_iTextureFrameIndex ),		8, SPROP_UNSIGNED ),
 
-#if defined ( PORTAL2 )
-	SendPropInt		( SENDINFO( m_iObjectCapsCache ),		6, SPROP_UNSIGNED ),
-#endif
-
 #if !defined( NO_ENTITY_PREDICTION ) && defined( USE_PREDICTABLEID )
-	SendPropEHandle (SENDINFO(m_hPlayerSimulationOwner)),
 	SendPropDataTable( "predictable_id", 0, &REFERENCE_SEND_TABLE( DT_PredictableId ), SendProxy_SendPredictableId ),
 #endif
 
@@ -621,10 +549,10 @@ IMPLEMENT_SERVERCLASS_ST_NOBASE( CBaseEntity, DT_BaseEntity )
 	SendPropInt( SENDINFO(m_bSimulatedEveryTick),		1, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO(m_bAnimatedEveryTick),		1, SPROP_UNSIGNED ),
 	SendPropBool( SENDINFO( m_bAlternateSorting )),
-	SendPropBool( SENDINFO( m_bSpotted )),
-	SendPropArray3( SENDINFO_ARRAY3(m_bSpottedByMask), SendPropInt( SENDINFO_ARRAY( m_bSpottedByMask ), -1, SPROP_UNSIGNED ) ),
 
-	SendPropBool( SENDINFO( m_bIsAutoaimTarget )),
+	SendPropInt( SENDINFO( m_bGlowBackfaceMult )),
+
+	SendPropInt( SENDINFO( m_Gender ) ),
 
 	// Fading
 	SendPropFloat( SENDINFO( m_fadeMinDist ),			0, SPROP_NOSCALE ),
@@ -632,48 +560,16 @@ IMPLEMENT_SERVERCLASS_ST_NOBASE( CBaseEntity, DT_BaseEntity )
 	SendPropFloat( SENDINFO( m_flFadeScale ),			0, SPROP_NOSCALE ),
 
 #if 1
-// #ifndef _GAMECONSOLE -- X360 client and Win32 XLSP dedicated server need equivalent SendTables
+// #ifndef _X360 -- X360 client and Win32 XLSP dedicated server need equivalent SendTables
 	SendPropInt( SENDINFO(m_nMinCPULevel),				CPU_LEVEL_BIT_COUNT, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO(m_nMaxCPULevel),				CPU_LEVEL_BIT_COUNT, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO(m_nMinGPULevel),				GPU_LEVEL_BIT_COUNT, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO(m_nMaxGPULevel),				GPU_LEVEL_BIT_COUNT, SPROP_UNSIGNED ),
 #endif
 
-	SendPropFloat(SENDINFO( m_flUseLookAtAngle ) ),
-
-	SendPropFloat( SENDINFO( m_flLastMadeNoiseTime ) ),
-
-	SendPropFloat( SENDINFO( m_flMaxFallVelocity ) ),
-
-	SendPropBool( SENDINFO( m_bEligibleForScreenHighlight ) ),
-
 END_SEND_TABLE()
 
-//-----------------------------------------------------------------------------
 
-bool EntityNamesMatchCStrings( const char *pszQuery, const char *pszNameToMatch )
-{
-	while ( *pszNameToMatch && *pszQuery )
-	{
-		char cName = *pszNameToMatch;
-		char cQuery = *pszQuery;
-		if ( cName != cQuery && tolower(cName) != tolower(cQuery) ) // people almost always use lowercase, so assume that first
-			break;
-		++pszNameToMatch;
-		++pszQuery;
-	}
-
-	if ( *pszQuery == 0 && *pszNameToMatch == 0 )
-		return true;
-
-	// @TODO (toml 03-18-03): Perhaps support real wildcards. Right now, only thing supported is trailing *
-	if ( *pszQuery == '*' )
-		return true;
-
-	return false;
-}
-
-//-----------------------------------------------------------------------------
 
 CBaseEntity::CBaseEntity( bool bServerOnly )
 {
@@ -687,8 +583,6 @@ CBaseEntity::CBaseEntity( bool bServerOnly )
 #ifdef _DEBUG
 	// necessary since in debug, we initialize vectors to NAN for debugging
 	m_vecAngVelocity.Init();
-	m_vecAbsOrigin.Init();
-	m_angAbsRotation.Init();
 //	m_vecAbsAngVelocity.Init();
 	m_vecViewOffset.Init();
 	m_vecBaseVelocity.GetForModify().Init();
@@ -704,13 +598,14 @@ CBaseEntity::CBaseEntity( bool bServerOnly )
 	m_iParentAttachment = 0;
 	CollisionProp()->Init( this );
 	NetworkProp()->Init( this );
-	m_bForcePurgeFixedupStrings = false;
+
+	m_bGlowBackfaceMult = 1.0f;
 
 	m_fadeMinDist = 0;
 	m_fadeMaxDist = 0;
 	m_flFadeScale = 0.0f;
 
-	m_bAllowOutOfBoundsLocalOrigin = false;
+	m_bDisableX360 = false;
 
 	// NOTE: THIS MUST APPEAR BEFORE ANY SetMoveType() or SetNextThink() calls
 	AddEFlags( EFL_NO_THINK_FUNCTION | EFL_NO_GAME_PHYSICS_SIMULATION | EFL_USE_PARTITION_WHEN_NOT_SOLID );
@@ -723,7 +618,7 @@ CBaseEntity::CBaseEntity( bool bServerOnly )
 	m_flShadowCastDistance = m_flDesiredShadowCastDistance = 0;
 	SetRenderColor( 255, 255, 255 );
 	SetRenderAlpha( 255 );
-	m_iPendingTeamNum = m_iTeamNum = m_iInitialTeamNum = TEAM_UNASSIGNED;
+	m_iTeamNum = m_iInitialTeamNum = TEAM_UNASSIGNED;
 	m_nLastThinkTick = gpGlobals->tickcount;
 	m_nSimulationTick = -1;
 	SetIdentityMatrix( m_rgflCoordinateFrame );
@@ -760,34 +655,13 @@ CBaseEntity::CBaseEntity( bool bServerOnly )
 	m_ListByClass = (UtlHashHandle_t)~0;
 	SetNetworkQuantizeOriginAngAngles( false );
 
-#if defined(ENABLE_CREATE_TIME)
 	m_flCreateTime = 0.0f;
-#endif
-	m_pEvent = NULL;
+	m_bFirstRecordingFrame = true;
+	m_hScriptUseTarget = NULL;
 
-#ifdef PORTAL2
-	m_iSignifierName = NULL_STRING;
-#endif // PORTAL2
-
-	m_bSpotted = false;
-	ClearSpottedBy();
-
-	m_nSpotRules = 0;
-	m_fLastSpotCheck = 0.0f;
-
-	m_bIsAutoaimTarget = false;
-
-	m_flUseLookAtAngle = DEFAULT_LOOK_AT_USE_ANGLE;
-
-	m_flLastMadeNoiseTime = 0.0f;
-
-	m_flMaxFallVelocity = 0.0f;
-
-	m_bEligibleForScreenHighlight = false;
-
-	m_flDamageForceOverrideStartTime = 0.0f;
-	m_flDamageForceOverrideEndTime = 0.0f;
-	m_flDamageForceOverrideMultiplier = 1.0f;
+	m_botQueryIndex = 0;
+	m_botQueryCachedResults = 0;
+	m_botQueryIsCached = 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -827,6 +701,12 @@ CBaseEntity::~CBaseEntity( )
 
 	VPhysicsDestroyObject();
 
+	if ( m_hScriptInstance )
+	{
+		g_pScriptVM->RemoveInstance( m_hScriptInstance );
+		m_hScriptInstance = NULL;
+	}
+
 	// Need to remove references to this entity before EHANDLES go null
 	{
 		g_bDisableEhandleAccess = false;
@@ -842,7 +722,6 @@ CBaseEntity::~CBaseEntity( )
 
 void CBaseEntity::PostConstructor( const char *szClassname )
 {
-	NetworkProp()->CacheServerClass();
 	if ( szClassname )
 	{
 		SetClassname(szClassname);
@@ -958,21 +837,6 @@ void CBaseEntity::SetCollisionBounds( const Vector& mins, const Vector &maxs )
 	m_Collision.SetCollisionBounds( mins, maxs );
 }
 
-//-----------------------------------------------------------------------------
-// Vscript: Gets the min collision bounds, centered on object
-//-----------------------------------------------------------------------------
-const Vector& CBaseEntity::ScriptGetBoundingMins( void )
-{
-	return m_Collision.OBBMins();
-}
-
-//-----------------------------------------------------------------------------
-// Vscript: Gets the max collision bounds, centered on object
-//-----------------------------------------------------------------------------
-const Vector& CBaseEntity::ScriptGetBoundingMaxs( void )
-{
-	return m_Collision.OBBMaxs();
-}
 
 void CBaseEntity::StopFollowingEntity( )
 {
@@ -1004,10 +868,6 @@ CBaseEntity *CBaseEntity::GetFollowedEntity()
 void CBaseEntity::SetClassname( const char *className )
 {
 	m_iClassname = AllocPooledString( className );
-
-#ifdef PORTAL2
-	m_iSignifierName = m_iClassname;
-#endif // PORTAL2
 }
 
 // position to shoot at
@@ -1313,13 +1173,21 @@ void CBaseEntity::DrawDebugGeometryOverlays(void)
 			NDebugOverlay::EntityBounds(this, 255, 255, 255, 0, 0 );
 		}
 	}
+#ifdef TERROR
+	if ( ( m_debugOverlays & OVERLAY_AUTOAIM_BIT ) && (GetFlags()&FL_AIMTARGET) )
+#else
 	if ( ( m_debugOverlays & OVERLAY_AUTOAIM_BIT ) && (GetFlags()&FL_AIMTARGET) && AI_GetSinglePlayer() != NULL )
+#endif
 	{
 		// Crude, but it gets the point across.
 		Vector vecCenter = GetAutoAimCenter();
 		Vector vecRight, vecUp, vecDiag;
 
+#ifdef TERROR
+		CBasePlayer *pPlayer = UTIL_PlayerByIndex( autoaim_viewing_client.GetInt() );
+#else
 		CBasePlayer *pPlayer = AI_GetSinglePlayer();
+#endif 
 
 		float radius = GetAutoAimRadius();
 
@@ -1375,6 +1243,8 @@ static ConVar debug_overlay_fullposition( "debug_overlay_fullposition",
 	"0"
 #endif
 	);
+
+static ConVar ent_text_allow_script( "ent_text_allow_script", "0", FCVAR_CHEAT );
 
 //-----------------------------------------------------------------------------
 // Purpose: Draw any text overlays (override in subclass to add additional text)
@@ -1444,14 +1314,7 @@ int CBaseEntity::DrawDebugTextOverlays(void)
 		if ( GetModelName() != NULL_STRING || GetBaseAnimating() )
 		{
 			Q_snprintf(tempstr, sizeof(tempstr), "Model:%s", STRING(GetModelName()) );
-			EntityText(offset,tempstr,0,255,255,0);
-			offset++;
-		}
-
-		if( m_hDamageFilter.Get() != NULL )
-		{
-			Q_snprintf( tempstr, sizeof(tempstr), "DAMAGE FILTER:%s", m_hDamageFilter->GetDebugName() );
-			EntityText( offset,tempstr,0,r,g,b);
+			EntityText(offset,tempstr,0);
 			offset++;
 		}
 
@@ -1477,12 +1340,17 @@ int CBaseEntity::DrawDebugTextOverlays(void)
 		EntityText(offset,tempstr,0);
 		offset++;
 
-#if defined ( PORTAL2 )
-		Q_snprintf(tempstr, sizeof(tempstr), "In Portal Environment: %s", (CPortalSimulator::GetSimulatorThatOwnsEntity(this))?("yes"):("no") );
-		EntityText(offset,tempstr,0);
-		offset++;
-#endif
-
+		if (ent_text_allow_script.GetBool())
+		{
+			ScriptVariant_t rval;  // will be a string
+			if (CallScriptFunction( "OnEntText", &rval ) )
+			{
+				const char *pStr = rval;
+				Q_snprintf(tempstr, sizeof(tempstr), "Script: %s", pStr);
+				EntityText(offset,tempstr,0);
+				offset++;
+			}
+		}
 	}
 
 	if (m_debugOverlays & OVERLAY_VIEWOFFSET)
@@ -1604,7 +1472,6 @@ void CBaseEntity::SetParent( CBaseEntity *pParentEntity, int iAttachment )
 
 		// Transform step data from parent to worldspace
 		TransformStepData_ParentToWorld( pOldParent );
-		UpdatePhysicsShadowToCurrentPosition(0);
 		return;
 	}
 
@@ -1673,10 +1540,6 @@ void CBaseEntity::SetParent( CBaseEntity *pParentEntity, int iAttachment )
 			VPhysicsDestroyObject();
 			VPhysicsInitShadow(false, false);
 		}
-		else
-		{
-			UpdatePhysicsShadowToCurrentPosition(0);
-		}
 	}
 	CollisionRulesChanged();
 }
@@ -1718,7 +1581,7 @@ void CBaseEntity::ValidateEntityConnections()
 			typedescription_t *dataDesc = &dmap->dataDesc[i];
 			if ( ( dataDesc->fieldType == FIELD_CUSTOM ) && ( dataDesc->flags & FTYPEDESC_OUTPUT ) )
 			{
-				CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((intp)this + (int)dataDesc->fieldOffset);
+				CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((int)this + (int)dataDesc->fieldOffset);
 				if ( pOutput->NumberOfElements() )
 					return;
 			}
@@ -1764,7 +1627,7 @@ CBaseEntityOutput *CBaseEntity::FindNamedOutput( const char *pszOutput )
 			typedescription_t *dataDesc = &dmap->dataDesc[i];
 			if ( ( dataDesc->fieldType == FIELD_CUSTOM ) && ( dataDesc->flags & FTYPEDESC_OUTPUT ) )
 			{
-				CBaseEntityOutput *pOutput = ( CBaseEntityOutput * )( ( intp )this + ( int )dataDesc->fieldOffset );
+				CBaseEntityOutput *pOutput = ( CBaseEntityOutput * )( ( int )this + ( int )dataDesc->fieldOffset );
 				if ( !Q_stricmp( dataDesc->externalName, pszOutput ) )
 				{
 					return pOutput;
@@ -1808,10 +1671,6 @@ void CBaseEntity::Activate( void )
 	{
 		AddContext( m_iszResponseContext.ToCStr() );
 	}
-
-#if defined ( PORTAL2 )
-	UpdateObjectCapsCache();
-#endif
 }
 
 ////////////////////////////  old CBaseEntity stuff ///////////////////////////////////
@@ -1942,25 +1801,31 @@ void CBaseEntity::TakeDamage( const CTakeDamageInfo &inputInfo )
 		}
 	}
 
+	CTakeDamageInfo info = inputInfo;
+#ifdef TERROR
+	if ( !TheDirector->GetChallengeMode()->ScriptAllowDamage( this, info ) )
+	{
+		return;
+	}
+#endif
+
 	// Make sure our damage filter allows the damage.
-	if ( !PassesDamageFilter( inputInfo ))
+	if ( !PassesDamageFilter( info ))
 	{
 		return;
 	}
 
-	if( !g_pGameRules->AllowDamage(this, inputInfo) )
+	if( !g_pGameRules->AllowDamage(this, info ) )
 	{
 		return;
 	}
 
 	if ( PhysIsInCallback() )
 	{
-		PhysCallbackDamage( this, inputInfo );
+		PhysCallbackDamage( this, info );
 	}
 	else
 	{
-		CTakeDamageInfo info = inputInfo;
-		
 		// Scale the damage by the attacker's modifier.
 		if ( info.GetAttacker() )
 		{
@@ -1982,7 +1847,6 @@ void CBaseEntity::TakeDamage( const CTakeDamageInfo &inputInfo )
 float CBaseEntity::GetAttackDamageScale( CBaseEntity *pVictim )
 {
 	float flScale = 1;
-#if ENABLE_DAMAGE_MODIFIERS
 	FOR_EACH_LL( m_DamageModifiers, i )
 	{
 		if ( !m_DamageModifiers[i]->IsDamageDoneToMe() )
@@ -1990,7 +1854,6 @@ float CBaseEntity::GetAttackDamageScale( CBaseEntity *pVictim )
 			flScale *= m_DamageModifiers[i]->GetModifier();
 		}
 	}
-#endif
 	return flScale;
 }
 
@@ -2000,7 +1863,6 @@ float CBaseEntity::GetAttackDamageScale( CBaseEntity *pVictim )
 float CBaseEntity::GetReceivedDamageScale( CBaseEntity *pAttacker )
 {
 	float flScale = 1;
-#if ENABLE_DAMAGE_MODIFIERS
 	FOR_EACH_LL( m_DamageModifiers, i )
 	{
 		if ( m_DamageModifiers[i]->IsDamageDoneToMe() )
@@ -2008,7 +1870,6 @@ float CBaseEntity::GetReceivedDamageScale( CBaseEntity *pAttacker )
 			flScale *= m_DamageModifiers[i]->GetModifier();
 		}
 	}
-#endif
 	return flScale;
 }
 
@@ -2018,17 +1879,31 @@ float CBaseEntity::GetReceivedDamageScale( CBaseEntity *pAttacker )
 //-----------------------------------------------------------------------------
 int CBaseEntity::VPhysicsTakeDamage( const CTakeDamageInfo &info )
 {
+	IPhysicsObject * pTarget = VPhysicsGetObject();
+#ifdef TERROR
+	//DMG_MELEE = (1 << 21); // bit override in L4D
+	if( (info.GetDamageType() & DMG_MELEE ) && pTarget && pTarget->GetMass() >= VPHYSICS_LARGE_OBJECT_MASS )
+	{
+		return 1;
+	}
+#endif
+
 	// don't let physics impacts or fire cause objects to move (again)
+	if( info.GetDamageType() & (DMG_BULLET | DMG_CLUB) )
+	{
+		// TERROR: Bash/Shooting wants to set 0 force to not shove heavy physics props at all
+		if ( info.GetDamageForce().IsZero() )
+			return 1;
+	}
+	else
+	{
 		bool bNoPhysicsForceDamage = g_pGameRules->Damage_NoPhysicsForce( info.GetDamageType() );
 		if ( bNoPhysicsForceDamage || info.GetDamageType() == DMG_GENERIC )
 			return 1;
-
-	// Bash/Shooting wants to set 0 force to not shove heavy physics props at all
-	if ( (info.GetDamageType() & (DMG_BULLET | DMG_CLUB)) && info.GetDamageForce().IsZero() )
-		return 1;
+	}
 
 	Assert(VPhysicsGetObject() != NULL);
-	if ( VPhysicsGetObject() )
+	if ( pTarget )
 	{
 		Vector force = info.GetDamageForce();
 		Vector offset = info.GetDamagePosition();
@@ -2041,17 +1916,18 @@ int CBaseEntity::VPhysicsTakeDamage( const CTakeDamageInfo &info )
 		// damage type to DMG_GENERIC, or | DMG_CRUSH if you need to preserve the damage type for purposes of HUD display.
 		Assert( force != vec3_origin && offset != vec3_origin );
 
-		unsigned short gameFlags = VPhysicsGetObject()->GetGameFlags();
+		unsigned short gameFlags = pTarget->GetGameFlags();
 		if ( gameFlags & FVPHYSICS_PLAYER_HELD )
 		{
 			// if the player is holding the object, use it's real mass (player holding reduced the mass)
-			CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+			// TERROR: multiplayer fixup
+			CBasePlayer *pPlayer = CBasePlayer::PlayerHoldingEntity( this );
 			if ( pPlayer )
 			{
-				float mass = pPlayer->GetHeldObjectMass( VPhysicsGetObject() );
+				float mass = pPlayer->GetHeldObjectMass( pTarget );
 				if ( mass != 0.0f )
 				{
-					float ratio = VPhysicsGetObject()->GetMass() / mass;
+					float ratio = pTarget->GetMass() / mass;
 					force *= ratio;
 				}
 			}
@@ -2070,7 +1946,7 @@ int CBaseEntity::VPhysicsTakeDamage( const CTakeDamageInfo &info )
 			}
 
 		}
-		VPhysicsGetObject()->ApplyForceOffset( force, offset );
+		pTarget->ApplyForceOffset( force, offset );
 	}
 
 	return 1;
@@ -2145,9 +2021,9 @@ class CThinkContextsSaveDataOps : public CDefSaveRestoreOps
 
 		pSave->StartBlock();
 		// Now write out all the functions
-		for ( int i = 0; i < pUtlVector->Count(); i++ )
+		for ( int i = 0; i < pUtlVector->Size(); i++ )
 		{
-			inputfunc_t *ppV = (inputfunc_t *)&((*pUtlVector)[i].m_pfnThink);
+			inputfunc_t **ppV = (inputfunc_t **)&((*pUtlVector)[i].m_pfnThink);
 			bool bHasFunc = (*ppV != NULL);
 			pSave->WriteBool( &bHasFunc, 1 );
 			if ( bHasFunc )
@@ -2171,11 +2047,11 @@ class CThinkContextsSaveDataOps : public CDefSaveRestoreOps
 
 		pRestore->StartBlock();
 		// Now read in all the functions
-		for ( int i = 0; i < pUtlVector->Count(); i++ )
+		for ( int i = 0; i < pUtlVector->Size(); i++ )
 		{
 			bool bHasFunc;
 			pRestore->ReadBool( &bHasFunc, 1 );
-			inputfunc_t *ppV = (inputfunc_t *)&((*pUtlVector)[i].m_pfnThink);
+			inputfunc_t **ppV = (inputfunc_t **)&((*pUtlVector)[i].m_pfnThink);
 			if ( bHasFunc )
 			{
 				SaveRestoreRecordHeader_t header;
@@ -2233,6 +2109,8 @@ BEGIN_DATADESC_NO_BASE( CBaseEntity )
 	DEFINE_KEYFIELD( m_nMinGPULevel, FIELD_CHARACTER, "mingpulevel" ),
 	DEFINE_KEYFIELD( m_nMaxGPULevel, FIELD_CHARACTER, "maxgpulevel" ),
 
+	DEFINE_KEYFIELD( m_bDisableX360, FIELD_BOOLEAN, "disableX360" ),
+
 	DEFINE_KEYFIELD( m_iHammerID, FIELD_INTEGER, "hammerid" ), // save ID numbers so that entities can be tracked between save/restore and vmf
 
 	DEFINE_KEYFIELD( m_flSpeed, FIELD_FLOAT, "speed" ),
@@ -2243,9 +2121,7 @@ BEGIN_DATADESC_NO_BASE( CBaseEntity )
 	DEFINE_FIELD( m_flPrevAnimTime, FIELD_TIME ),
 	DEFINE_FIELD( m_flAnimTime, FIELD_TIME ),
 	DEFINE_FIELD( m_flSimulationTime, FIELD_TIME ),
-#if defined(ENABLE_CREATE_TIME)
 	DEFINE_FIELD( m_flCreateTime, FIELD_TIME ),
-#endif
 	DEFINE_FIELD( m_nLastThinkTick, FIELD_TICK ),
 
 	DEFINE_FIELD( m_iszScriptId, FIELD_STRING ),
@@ -2279,13 +2155,14 @@ BEGIN_DATADESC_NO_BASE( CBaseEntity )
 	DEFINE_KEYFIELD( m_iMaxHealth, FIELD_INTEGER, "max_health" ),
 	DEFINE_KEYFIELD( m_iHealth, FIELD_INTEGER, "health" ),
 	// DEFINE_FIELD( m_pLink, FIELD_CLASSPTR ),
-	DEFINE_KEYFIELD( m_bIsAutoaimTarget, FIELD_BOOLEAN, "is_autoaim_target" ),
 	DEFINE_KEYFIELD( m_target, FIELD_STRING, "target" ),
 
 	DEFINE_KEYFIELD( m_iszDamageFilterName, FIELD_STRING, "damagefilter" ),
 	DEFINE_FIELD( m_hDamageFilter, FIELD_EHANDLE ),
 	
 	DEFINE_FIELD( m_debugOverlays, FIELD_INTEGER ),
+
+	DEFINE_FIELD( m_hScriptUseTarget, FIELD_EHANDLE ),
 
 	DEFINE_GLOBAL_FIELD( m_pParent, FIELD_EHANDLE ),
 	DEFINE_FIELD( m_iParentAttachment, FIELD_CHARACTER ),
@@ -2296,32 +2173,26 @@ BEGIN_DATADESC_NO_BASE( CBaseEntity )
 	DEFINE_FIELD( m_iEFlags, FIELD_INTEGER ),
 
 	DEFINE_FIELD( m_iName, FIELD_STRING ),
-
-#ifdef PORTAL2
-	DEFINE_FIELD( m_iSignifierName, FIELD_STRING ),
-#endif // PORTAL2
-
 	DEFINE_EMBEDDED( m_Collision ),
 	DEFINE_EMBEDDED( m_Network ),
+	DEFINE_EMBEDDED( m_Glow ),
 
-	DEFINE_KEYFIELD( m_MoveType, FIELD_CHARACTER, "MoveType" ),
+	DEFINE_FIELD( m_MoveType, FIELD_CHARACTER ),
 	DEFINE_FIELD( m_MoveCollide, FIELD_CHARACTER ),
 	DEFINE_FIELD( m_hOwnerEntity, FIELD_EHANDLE ),
-	DEFINE_KEYFIELD( m_CollisionGroup, FIELD_INTEGER, "CollisionGroup" ),
+	DEFINE_FIELD( m_CollisionGroup, FIELD_INTEGER ),
 	DEFINE_PHYSPTR( m_pPhysicsObject),
 	DEFINE_FIELD( m_flElasticity, FIELD_FLOAT ),
 	DEFINE_KEYFIELD( m_flShadowCastDistance, FIELD_FLOAT, "shadowcastdist" ),
 	DEFINE_FIELD( m_flDesiredShadowCastDistance, FIELD_FLOAT ),
 
 	DEFINE_INPUT( m_iInitialTeamNum, FIELD_INTEGER, "TeamNum" ),
-	DEFINE_KEYFIELD( m_iTeamNum, FIELD_INTEGER, "teamnumber" ),
-	DEFINE_KEYFIELD( m_iPendingTeamNum, FIELD_INTEGER, "pendingteamnumber" ),
+	DEFINE_FIELD( m_iTeamNum, FIELD_INTEGER ),
 
 //	DEFINE_FIELD( m_bSentLastFrame, FIELD_INTEGER ),
 
-#if defined ( PORTAL2 )
-	DEFINE_FIELD( m_iObjectCapsCache, FIELD_INTEGER ),
-#endif 
+	DEFINE_FIELD( m_PreStasisMoveType, FIELD_INTEGER ),
+	DEFINE_FIELD( m_bIsInStasis, FIELD_BOOLEAN ),
 
 	DEFINE_FIELD( m_hGroundEntity, FIELD_EHANDLE ),
 	DEFINE_FIELD( m_flGroundChangeTime, FIELD_TIME ),
@@ -2356,7 +2227,7 @@ BEGIN_DATADESC_NO_BASE( CBaseEntity )
 	DEFINE_FIELD( m_bSimulatedEveryTick, FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_bAnimatedEveryTick, FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_bAlternateSorting, FIELD_BOOLEAN ),
-	//DEFINE_FIELD( m_bSpotted, FIELD_BOOLEAN ),
+	DEFINE_KEYFIELD( m_bGlowBackfaceMult, FIELD_FLOAT, "glowbackfacemult" ),
 	DEFINE_KEYFIELD( m_spawnflags, FIELD_INTEGER, "spawnflags" ),
 	DEFINE_FIELD( m_nTransmitStateOwnedCounter, FIELD_CHARACTER ),
 	DEFINE_FIELD( m_angAbsRotation, FIELD_VECTOR ),
@@ -2402,8 +2273,6 @@ BEGIN_DATADESC_NO_BASE( CBaseEntity )
 	DEFINE_INPUTFUNC( FIELD_STRING, "SetParentAttachment", InputSetParentAttachment ),
 	DEFINE_INPUTFUNC( FIELD_STRING, "SetParentAttachmentMaintainOffset", InputSetParentAttachmentMaintainOffset ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "ClearParent", InputClearParent ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "SetLocalOrigin", InputSetLocalOrigin ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "SetLocalAngles", InputSetLocalAngles ),
 	DEFINE_INPUTFUNC( FIELD_STRING, "SetDamageFilter", InputSetDamageFilter ),
 
 	DEFINE_INPUTFUNC( FIELD_VOID, "EnableDamageForces", InputEnableDamageForces ),
@@ -2419,15 +2288,6 @@ BEGIN_DATADESC_NO_BASE( CBaseEntity )
 	DEFINE_INPUTFUNC( FIELD_VOID, "DisableShadow", InputDisableShadow ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "EnableShadow", InputEnableShadow ),
 
-	DEFINE_INPUTFUNC( FIELD_VOID, "DisableDraw", InputDisableDraw ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "EnableDraw", InputEnableDraw ),
-
-	DEFINE_INPUTFUNC( FIELD_VOID, "DisableReceivingFlashlight", InputDisableReceivingFlashlight ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "EnableReceivingFlashlight", InputEnableReceivingFlashlight ),
-
-	DEFINE_INPUTFUNC( FIELD_VOID, "DisableDrawInFastReflection", InputDisableDrawInFastReflection ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "EnableDrawInFastReflection", InputEnableDrawInFastReflection ),
-
 	DEFINE_INPUTFUNC( FIELD_STRING, "AddOutput", InputAddOutput ),
 
 	DEFINE_INPUTFUNC( FIELD_STRING, "FireUser1", InputFireUser1 ),
@@ -2438,10 +2298,6 @@ BEGIN_DATADESC_NO_BASE( CBaseEntity )
 	DEFINE_INPUTFUNC( FIELD_STRING, "RunScriptFile", InputRunScriptFile ),
 	DEFINE_INPUTFUNC( FIELD_STRING, "RunScriptCode", InputRunScript ),
 	DEFINE_INPUTFUNC( FIELD_STRING, "CallScriptFunction", InputCallScriptFunction ),
-
-#ifdef PORTAL2
-	DEFINE_INPUTFUNC( FIELD_VOID, "RemovePaint", InputRemovePaint ),
-#endif
 
 	DEFINE_OUTPUT( m_OnUser1, "OnUser1" ),
 	DEFINE_OUTPUT( m_OnUser2, "OnUser2" ),
@@ -2457,9 +2313,7 @@ BEGIN_DATADESC_NO_BASE( CBaseEntity )
 	DEFINE_FUNCTION( SUB_Vanish ),
 	DEFINE_FUNCTION( SUB_CallUseToggle ),
 	DEFINE_THINKFUNC( ShadowCastDistThink ),
-#if defined(ENABLE_FRICTION_OVERRIDE)
 	DEFINE_THINKFUNC( FrictionRevertThink ),
-#endif
 	DEFINE_THINKFUNC( ScriptThink ),
 
 	DEFINE_FIELD( m_hEffectEntity, FIELD_EHANDLE ),
@@ -2468,92 +2322,75 @@ BEGIN_DATADESC_NO_BASE( CBaseEntity )
 	// DEFINE_FIELD( m_fDataObjectTypes, FIELD_INTEGER ),
 
 	DEFINE_KEYFIELD( m_bLagCompensate, FIELD_BOOLEAN, "LagCompensate" ),
-	DEFINE_FIELD( m_bForcePurgeFixedupStrings, FIELD_BOOLEAN ),
-
-	DEFINE_FIELD( m_flUseLookAtAngle, FIELD_FLOAT ),
-
-	DEFINE_FIELD( m_flMaxFallVelocity, FIELD_FLOAT ),
-
-	DEFINE_FIELD( m_bEligibleForScreenHighlight, FIELD_BOOLEAN ),
-
 END_DATADESC()
 
-DEFINE_SCRIPT_INSTANCE_HELPER( CBaseEntity, &g_BaseEntityScriptInstanceHelper )
-
 BEGIN_ENT_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all server-side entities" )
+	DEFINE_SCRIPT_INSTANCE_HELPER( &g_BaseEntityScriptInstanceHelper )
 	DEFINE_SCRIPTFUNC_NAMED( ConnectOutputToScript, "ConnectOutput", "Adds an I/O connection that will call the named function when the specified output fires"  )
 	DEFINE_SCRIPTFUNC_NAMED( DisconnectOutputFromScript, "DisconnectOutput", "Removes a connected script function from an I/O event."  )
 	
 	DEFINE_SCRIPTFUNC( GetHealth, "" )
 	DEFINE_SCRIPTFUNC( SetHealth, "" )
-	DEFINE_SCRIPTFUNC( GetMaxHealth, "" )
-	DEFINE_SCRIPTFUNC( SetMaxHealth, "" )
 
-	DEFINE_SCRIPTFUNC( SetModel, "" )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetModelName, "GetModelName", "Returns the name of the model" )
+	DEFINE_SCRIPTFUNC( IsPlayer, "" )
+	DEFINE_SCRIPTFUNC_NAMED( entindex, "GetEntityIndex", "" )
+
+	DEFINE_SCRIPTFUNC_NAMED( ScriptPrecacheModel, "PrecacheModel", "" )    
+	DEFINE_SCRIPTFUNC_NAMED( Script_PrecacheScriptSound, "PrecacheScriptSound", "" )    
+	// dota had a SetModel here too, but i dont think we need it
 	
-	DEFINE_SCRIPTFUNC_NAMED( ScriptEmitSound, "EmitSound", "Plays a sound from this entity." )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptStopSound, "StopSound", "Stops a sound on this entity." )
-	DEFINE_SCRIPTFUNC_NAMED( VScriptPrecacheScriptSound, "PrecacheSoundScript", "Precache a sound for later playing." )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptSoundDuration, "GetSoundDuration", "Returns float duration of the sound. Takes soundname and optional actormodelname.")
-
-
+	DEFINE_SCRIPTFUNC_NAMED( ScriptInputKill, "Kill", "" )
 	DEFINE_SCRIPTFUNC( GetClassname, "" )
 	DEFINE_SCRIPTFUNC_NAMED( GetEntityNameAsCStr, "GetName", "" )
 	DEFINE_SCRIPTFUNC( GetPreTemplateName, "Get the entity name stripped of template unique decoration" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetEHandle, "GetEntityHandle", "Get the entity as an EHANDLE" )
 
 	DEFINE_SCRIPTFUNC_NAMED( GetAbsOrigin, "GetOrigin", ""  )
-	DEFINE_SCRIPTFUNC( SetAbsOrigin, "SetAbsOrigin" )
-
-	
 	DEFINE_SCRIPTFUNC_NAMED( ScriptSetOrigin, "SetOrigin", ""  )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetForward, "GetForwardVector", "Get the forward vector of the entity"  )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetLeft, "GetLeftVector", "Get the left vector of the entity"  )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetUp, "GetUpVector", "Get the up vector of the entity"  )
-
 	DEFINE_SCRIPTFUNC_NAMED( ScriptSetForward, "SetForwardVector", "Set the orientation of the entity to have this forward vector"  )
+
+	// im not sure these do anything useful...
 	DEFINE_SCRIPTFUNC_NAMED( GetAbsVelocity, "GetVelocity", ""  )
 	DEFINE_SCRIPTFUNC_NAMED( SetAbsVelocity, "SetVelocity", ""  )
-
-	DEFINE_SCRIPTFUNC_NAMED( ScriptSetLocalAngularVelocity, "SetAngularVelocity", "Set the local angular velocity - takes float pitch,yaw,roll velocities"  )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetLocalAngularVelocity, "GetAngularVelocity", "Get the local angular velocity - returns a vector of pitch,yaw,roll"  )
-
-
-	DEFINE_SCRIPTFUNC_NAMED( WorldSpaceCenter, "GetCenter", "Get vector to center of object - absolute coords")
-	DEFINE_SCRIPTFUNC_NAMED( ScriptEyePosition, "EyePosition", "Get vector to eye position - absolute coords")
-	DEFINE_SCRIPTFUNC_NAMED( ScriptSetAngles, "SetAngles", "Set entity pitch, yaw, roll")
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetAngles, "GetAngles", "Get entity pitch, yaw, roll as a vector")
-
-	DEFINE_SCRIPTFUNC_NAMED( ScriptSetSize, "SetSize", ""  )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetBoundingMins, "GetBoundingMins", "Get a vector containing min bounds, centered on object")
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetBoundingMaxs, "GetBoundingMaxs", "Get a vector containing max bounds, centered on object")
-
-	DEFINE_SCRIPTFUNC_NAMED( ScriptUtilRemove, "Destroy", ""  )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptSetOwner, "SetOwner", ""  )
-	DEFINE_SCRIPTFUNC_NAMED( GetTeamNumber, "GetTeam", ""  )
-	DEFINE_SCRIPTFUNC_NAMED( ChangeTeam, "SetTeam", ""  )
 	
+// 	DEFINE_SCRIPTFUNC_NAMED( SetLocalVelocity, "SetLocalVelocity", ""  )
+	DEFINE_SCRIPTFUNC( GetLocalVelocity, "Get Entity relative velocity" )
+	DEFINE_SCRIPTFUNC( GetBaseVelocity, "Get Base? velocity" )
+
+	DEFINE_SCRIPTFUNC( GetLocalAngularVelocity, "Maybe local angvel" )
+
+	DEFINE_SCRIPTFUNC( ApplyAbsVelocityImpulse, "Apply a Velocity Impulse" )
+	DEFINE_SCRIPTFUNC( ApplyLocalAngularVelocityImpulse, "Apply an Ang Velocity Impulse" )
+
+	// DEFINE_SCRIPTFUNC( GetFriction, "Get PLAYER friction, ignored for objects" )
+	// For now removed for Linux vtable stuff, added a bridge function in vscript_server to GetFriction(Entity)
+
+	DEFINE_SCRIPTFUNC( SetFriction, "Set PLAYER friction, ignored for objects" )
+	DEFINE_SCRIPTFUNC( SetGravity, "Set PLAYER gravity, ignored for objects" )
+	DEFINE_SCRIPTFUNC( OverrideFriction, "Takes duration, value for a temporary override" )
+
+	DEFINE_SCRIPTFUNC_NAMED( GetAbsAngles, "GetAngles", "" )
+	DEFINE_SCRIPTFUNC_NAMED( SetAbsAngles, "SetAngles", "" )
+
+	DEFINE_SCRIPTFUNC_NAMED( AddContextForScript, "SetContext", "SetContext( name , value, duration ): store any key/value pair in this entity's dialog contexts. Value must be a string. Will last for duration (set 0 to mean 'forever')." )
+	DEFINE_SCRIPTFUNC_NAMED( AddContextForScriptNumeric, "SetContextNum", "SetContext( name , value, duration ): store any key/value pair in this entity's dialog contexts. Value must be a number (int or float). Will last for duration (set 0 to mean 'forever')." )
+	DEFINE_SCRIPTFUNC_NAMED( GetContextForScript, "GetContext", "GetContext( name ): looks up a context and returns it if available. May return string, float, or null (if the context isn't found)" )
+
+
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetMoveParent, "GetMoveParent", "If in hierarchy, retrieves the entity's parent" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetRootMoveParent, "GetRootMoveParent", "If in hierarchy, walks up the hierarchy to find the root parent" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptFirstMoveChild,  "FirstMoveChild", "" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptNextMovePeer, "NextMovePeer", "" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetOwnerEntity, "GetOwnerEntity", "Get the owner entity, if there is one" )
 
 	DEFINE_SCRIPTFUNC_NAMED( KeyValueFromString, "__KeyValueFromString", SCRIPT_HIDE )
-	DEFINE_SCRIPTFUNC_NAMED( KeyValueFromFloat, "__KeyValueFromFloat", SCRIPT_HIDE )
 	DEFINE_SCRIPTFUNC_NAMED( KeyValueFromInt, "__KeyValueFromInt", SCRIPT_HIDE )
 	DEFINE_SCRIPTFUNC_NAMED( KeyValueFromVector, "__KeyValueFromVector", SCRIPT_HIDE )
-
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetModelKeyValues, "GetModelKeyValues", "Get a KeyValue class instance on this entity's model")
-	
-	DEFINE_SCRIPTFUNC_NAMED( ScriptPrecacheModel, "PrecacheModel", "" )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptPrecacheScriptSound, "PrecacheScriptSound", "" )
 
 	DEFINE_SCRIPTFUNC( ValidateScriptScope, "Ensure that an entity's script scope has been created" )
 	DEFINE_SCRIPTFUNC( GetScriptScope, "Retrieve the script-side data associated with an entity" )
 	DEFINE_SCRIPTFUNC( GetScriptId, "Retrieve the unique identifier used to refer to the entity within the scripting system" )
-	DEFINE_SCRIPTFUNC_NAMED( GetScriptOwnerEntity, "GetOwner", "Gets this entity's owner" )
-	DEFINE_SCRIPTFUNC_NAMED( SetScriptOwnerEntity, "SetOwner", "Sets this entity's owner" )
-	DEFINE_SCRIPTFUNC( entindex, "" )
 END_SCRIPTDESC();
 
 
@@ -2603,9 +2440,9 @@ void CBaseEntity::UpdateOnRemove( void )
 	if ( edict() )
 	{
 		AddFlag( FL_KILLME );
-		/*	<<TODO>>
 		if ( GetFlags() & FL_GRAPHED )
 		{
+			/*	<<TODO>>
 			// this entity was a LinkEnt in the world node graph, so we must remove it from
 			// the graph since we are removing it from the world.
 			for ( int i = 0 ; i < WorldGraph.m_cLinks ; i++ )
@@ -2616,8 +2453,8 @@ void CBaseEntity::UpdateOnRemove( void )
 					WorldGraph.m_pLinkPool [ i ].m_pLinkEnt = NULL;
 				}
 			}
+			*/
 		}
-		*/
 	}
 
 	if ( m_iGlobalname != NULL_STRING )
@@ -2626,20 +2463,6 @@ void CBaseEntity::UpdateOnRemove( void )
 		// it assumes your changing levels or the game will end
 		// causing the whole list to be flushed
 		GlobalEntity_SetState( m_iGlobalname, GLOBAL_DEAD );
-	}
-
-	// Remove the fixed up name from this entity
-	// we need to do this now since we will set the name to nothing later
-	if( m_bForcePurgeFixedupStrings )
-	{	
-		if( m_iName.Get() != NULL_STRING )	
-		{
-			RemovePooledString( STRING( m_iName.Get() ) );
-		}
-		if( m_iszScriptId != NULL_STRING )	
-		{
-			RemovePooledString( STRING( m_iszScriptId ) );
-		}
 	}
 
 	VPhysicsDestroyObject();
@@ -2657,23 +2480,23 @@ void CBaseEntity::UpdateOnRemove( void )
 	GetAllChildren( this, childrenList );
 	if ( childrenList.Count() )
 	{
-		for ( int i = childrenList.Count() - 1; i >= 0; --i )
+		DevMsg( 2, "Warning: Deleting orphaned children of %s\n", GetClassname() );
+		for ( int i = childrenList.Count()-1; i >= 0; --i )
 		{
-			if ( childrenList[i]->ShouldRemoveOnParentRemoval() )
+			// TERROR: don't delete child players
+			CBaseEntity *child = childrenList[i];
+			if ( child && child->IsPlayer() )
 			{
-				DevMsg( 2, "Warning: Deleting orphaned child of %s\n", GetClassname() );
-				UTIL_Remove( childrenList[i] );
+				child->SetParent( NULL );
 			}
+			else
+			{
+			UTIL_Remove( childrenList[i] );
 		}
+	}
 	}
 
 	SetGroundEntity( NULL );
-
-	if ( m_hScriptInstance )
-	{
-		g_pScriptVM->RemoveInstance( m_hScriptInstance );
-		m_hScriptInstance = NULL;
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -2693,12 +2516,13 @@ int CBaseEntity::ObjectCaps( void )
 		int caps = pParent->ObjectCaps();
 
 		if ( !bIsBrush )
-			caps &= ( FCAP_ACROSS_TRANSITION | FCAP_IMPULSE_USE | FCAP_CONTINUOUS_USE | FCAP_ONOFF_USE | FCAP_DIRECTIONAL_USE );
+			caps &= ( FCAP_ACROSS_TRANSITION | FCAP_IMPULSE_USE | FCAP_CONTINUOUS_USE | FCAP_ONOFF_USE | FCAP_DIRECTIONAL_USE | FCAP_USEABLE_BY_INFECTED );
 		else
-			caps &= ( FCAP_IMPULSE_USE | FCAP_CONTINUOUS_USE | FCAP_ONOFF_USE | FCAP_DIRECTIONAL_USE );
+			caps &= ( FCAP_IMPULSE_USE | FCAP_CONTINUOUS_USE | FCAP_ONOFF_USE | FCAP_DIRECTIONAL_USE | FCAP_USEABLE_BY_INFECTED );
 
+		// TERROR: don't bring player-owned objects across
 		if ( pParent->IsPlayer() )
-			caps |= FCAP_ACROSS_TRANSITION;
+			caps &= ~FCAP_ACROSS_TRANSITION;
 
 		return caps;
 	}
@@ -2725,15 +2549,6 @@ int CBaseEntity::ObjectCaps( void )
 	return FCAP_ACROSS_TRANSITION | parentCaps;
 #endif
 }
-
-#if defined ( PORTAL2 )
-void CBaseEntity::UpdateObjectCapsCache( void )
-{
-	// Send the first six bits of the object caps to the client
-	// those should be the +use logic capabilities
-	m_iObjectCapsCache = 0x0000003f & ObjectCaps();
-}
-#endif
 
 void CBaseEntity::StartTouch( CBaseEntity *pOther )
 {
@@ -3042,7 +2857,7 @@ static void CheckPushedEntity( CBaseEntity *pEntity, pushblock_t &params )
 			}
 		}
 	}
-	if ( fraction >= params.moveBackFraction && sv_phys_props_block_movers.GetBool() )
+	if ( fraction >= params.moveBackFraction )
 	{
 		params.moveBackFraction = fraction;
 		params.pBlockedEntity = pEntity;
@@ -3065,7 +2880,8 @@ void CBaseEntity::VPhysicsUpdatePusher( IPhysicsObject *pPhysics )
 	// physics updated the shadow, so check to see if I got blocked
 	// NOTE: SOLID_BSP cannont compute consistent collisions wrt vphysics, so 
 	// don't allow vphysics to block.  Assume game physics has handled it.
-	if ( GetSolid() != SOLID_BSP && pPhysics->GetShadowPosition( &origin, &angles ) )
+	// physics2 shadow controllers cannot be blocked, don't bother checking
+	if ( GetSolid() != SOLID_BSP && !pPhysics->GetPhysics2Actor() && pPhysics->GetShadowPosition( &origin, &angles ) )
 	{
 		CUtlVector<CBaseEntity *> list;
 		GetAllInHierarchy( this, list );
@@ -3238,6 +3054,11 @@ void CBaseEntity::VPhysicsCollision( int index, gamevcollisionevent_t *pEvent )
 	int otherIndex = !index;
 	CBaseEntity *pHitEntity = pEvent->pEntities[otherIndex];
 
+	if( !pHitEntity )
+	{
+		return;
+	}
+
 	// Don't make sounds / effects if neither entity is MOVETYPE_VPHYSICS.  The game
 	// physics should have done so.
 	if ( GetMoveType() != MOVETYPE_VPHYSICS && pHitEntity->GetMoveType() != MOVETYPE_VPHYSICS )
@@ -3280,6 +3101,21 @@ void CBaseEntity::VPhysicsCollision( int index, gamevcollisionevent_t *pEvent )
 void CBaseEntity::VPhysicsFriction( IPhysicsObject *pObject, float energy, int surfaceProps, int surfacePropsHit )
 {
 	PhysFrictionSound( this, pObject, energy, surfaceProps, surfacePropsHit );
+}
+
+
+void CBaseEntity::VPhysicsSwapObject( IPhysicsObject *pSwap )
+{
+	if ( !pSwap )
+	{
+		PhysRemoveShadow(this);
+	}
+
+	if ( !m_pPhysicsObject )
+	{
+		Warning( "Bad vphysics swap for %s\n", STRING(m_iClassname) );
+	}
+	m_pPhysicsObject = pSwap;
 }
 
 
@@ -3342,59 +3178,10 @@ bool CBaseEntity::Intersects( CBaseEntity *pOther )
 		pOtherProp->GetCollisionOrigin(), pOtherProp->GetCollisionAngles(), pOtherProp->OBBMins(), pOtherProp->OBBMaxs() );
 }
 
+#ifdef TERROR
+ConVar ai_LOS_mode( "ai_LOS_mode", "0", FCVAR_REPLICATED );
+#else
 extern ConVar ai_LOS_mode;
-
-// With RUNTIME STACK TRANSLATION enabled, you get a few additional cvars which let you debug exactly where
-// FVisible calls are coming from.
-// To use,
-// Uncomment the #define ENABLE_RUNTIME_STACK_TRANSLATION line in stacktools.h
-// vpc +game /allgames /nofpo  to disable frame pointer omission in *ALL COMPILED PROJECTS*
-// rebuild everything
-#ifdef ENABLE_STACK_STATS_GATHERING
-//#define FVIS_STACK_TRACKING
-#endif
-
-#if defined( FVIS_STACK_TRACKING )
-struct Count_t ///< simple wrapper so I get a default constructor
-{
-	DECLARE_CALLSTACKSTATSTRUCT();
-
-	Count_t() : i(0) {};
-	Count_t(int a) : i(a) {};
-
-	unsigned int i;
-};
-BEGIN_STATSTRUCTDESCRIPTION( Count_t )
-END_STATSTRUCTDESCRIPTION()
-
-static CCallStackStatsGatherer<Count_t, 16> s_FVisCallStackInfo; 
-
-
-void CC_FVis_Stack_Reset( const CCommand& args )
-{
-	s_FVisCallStackInfo.Reset();
-}
-static ConCommand perf_fvis_stacks_reset("perf_fvis_stacks_reset", CC_FVis_Stack_Reset, "Resets CBaseEntity::FVisible stacktrace counts", FCVAR_CHEAT);
-
-void CC_FVis_Stack_Dump( const CCommand& args )
-{
-	int count = s_FVisCallStackInfo.NumEntries();
-	for (int i = 0 ; i < count ; ++i)
-	{
-		Msg( "\t%d calls:\n", s_FVisCallStackInfo.GetEntry(i) );
-
-		// print call stack
-		// TranslateStackInfo( const void * const *pCallStack, int iCallStackCount, tchar *szOutput, int iOutBufferSize, const tchar *szEntrySeparator, TranslateStackInfo_StyleFlags_t style = TSISTYLEFLAG_DEFAULT );
-		char outBuf[1024];
-		TranslateStackInfo( s_FVisCallStackInfo.GetCallStackForIndex(i), s_FVisCallStackInfo.CapturedCallStackLength, outBuf, 1023, "\n", (TranslateStackInfo_StyleFlags_t)(TSISTYLEFLAG_MODULENAME | TSISTYLEFLAG_SYMBOLNAME | TSISTYLEFLAG_SHORTPATH ) );
-		Msg( outBuf );
-		Msg( "\n\n" );
-	}
-}
-static ConCommand perf_fvis_stacks_dump("perf_fvis_stacks_dump", CC_FVis_Stack_Dump, "Dump info on all CBaseEntity::FVisible stack traces to console", FCVAR_CHEAT);
-
-ConVar perf_fvis_stacks_trace( "perf_fvis_stacks_trace", "0", FCVAR_CHEAT, "Enable to get detailed perf on fvis" );
-
 #endif
 
 //=========================================================
@@ -3405,16 +3192,9 @@ bool CBaseEntity::FVisible( CBaseEntity *pEntity, int traceMask, CBaseEntity **p
 {
 	VPROF( "CBaseEntity::FVisible" );
 
-#if defined( FVIS_STACK_TRACKING )
-	if ( perf_fvis_stacks_trace.GetBool() )
-	{
-		CCallStackStatsGatherer_StructAccessor_AutoLock<Count_t> accessor = s_FVisCallStackInfo.GetEntry(); //( CCallStackStorage( s_FVisCallStackInfo.StackFunction, 1 ) );
-		accessor->i += 1;
-	}
-#endif
-
 	if ( pEntity->GetFlags() & FL_NOTARGET )
 		return false;
+
 	Vector vecLookerOrigin = EyePosition();//look through the caller's 'eyes'
 	Vector vecTargetOrigin = pEntity->EyePosition();
 
@@ -3467,23 +3247,12 @@ bool CBaseEntity::FVisible( CBaseEntity *pEntity, int traceMask, CBaseEntity **p
 	return true;// line of sight is valid.
 }
 
-
 //=========================================================
 // FVisible - returns true if a line can be traced from
 // the caller's eyes to the wished position.
 //=========================================================
 bool CBaseEntity::FVisible( const Vector &vecTarget, int traceMask, CBaseEntity **ppBlocker )
 {
-	VPROF( "CBaseEntity::FVisible" );
-
-#if defined( FVIS_STACK_TRACKING )
-	if ( perf_fvis_stacks_trace.GetBool() )
-	{
-		CCallStackStatsGatherer_StructAccessor_AutoLock<Count_t> accessor = s_FVisCallStackInfo.GetEntry(); //( CCallStackStorage( s_FVisCallStackInfo.StackFunction, 1 ) );
-		accessor->i += 1;
-	}
-#endif
-
 	trace_t tr;
 	Vector vecLookerOrigin = EyePosition();// look through the caller's 'eyes'
 
@@ -3639,6 +3408,166 @@ void CBaseEntity::MakeDormant( void )
 int CBaseEntity::IsDormant( void )
 {
 	return IsEFlagSet( EFL_DORMANT );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Place the entity into stasis
+//-----------------------------------------------------------------------------
+void CBaseEntity::RebaseTimeEntriesForStasis( bool bEnteringStasis )
+{
+	// Go through all our think and context think functions
+	RebaseThinkTicks( bEnteringStasis );	
+
+	// Go through all our internal time fields
+	datamap_t *dmap = GetDataDescMap();
+	while ( dmap )
+	{
+		int fields = dmap->dataNumFields;
+		for ( int i = 0; i < fields; i++ )
+		{
+			typedescription_t *dataDesc = &dmap->dataDesc[i];
+			
+			switch ( dataDesc->fieldType )
+			{
+				case FIELD_TIME:
+				{
+					float flTime = (*(float *)((char *)this + dataDesc->fieldOffset));
+					
+					// Only fix-up useful times
+					if ( bEnteringStasis && flTime <= 0.0f )
+						break;
+
+					if ( bEnteringStasis )
+					{
+						flTime -= gpGlobals->curtime;
+					}
+					else
+					{
+						flTime += gpGlobals->curtime;
+					}
+
+					// Put it back
+					(*(float *)((char *)this + dataDesc->fieldOffset)) = flTime;
+					break;
+				}
+				
+				// Tick is like time in that it needs to be rebased
+				case FIELD_TICK:
+				{
+					int nTick = (*(int *)((char *)this + dataDesc->fieldOffset));
+
+					if ( bEnteringStasis && nTick == TICK_NEVER_THINK )
+						break;
+
+					int nBaseTick = TIME_TO_TICKS( gpGlobals->curtime );
+					if ( bEnteringStasis )
+					{
+						nTick -= nBaseTick;
+					}
+					else
+					{
+						nTick += nBaseTick;
+					}
+
+					// Put it back
+					(*(int *)((char *)this + dataDesc->fieldOffset)) = nTick;
+					break;
+				}
+			}
+		}
+
+		dmap = dmap->baseMap;
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Place the entity into stasis
+//-----------------------------------------------------------------------------
+void CBaseEntity::EnterStasis( void )
+{
+	// Early out, if we've nulled our values already then we're just 
+	// stomping the recovery values. 
+	if ( m_bIsInStasis )
+	{
+		Assert( 0 );
+		return;
+	}
+
+#ifndef TERROR								   // terror doesn't have cai_basenpcs. this will produce a dll load error in linux
+	// Try and exit a scripted sequence, if there is one
+	CAI_BaseNPC *pNPC = dynamic_cast<CAI_BaseNPC *>(this);
+	if ( pNPC )
+	{
+		pNPC->ExitScriptedSequence();
+	}
+#endif
+
+	m_PreStasisMoveType = GetMoveType();
+	
+	// Stop us doing all thinking
+	AddEFlags( EFL_NO_THINK_FUNCTION );
+	CheckHasThinkFunction();
+
+	// NOTE: We do NOT adjust the next think tick here because we actually need to store that until we're out of stasis
+
+	if ( !edict() )
+		return;
+
+	AddSolidFlags( FSOLID_NOT_SOLID );
+	SetMoveType( MOVETYPE_NONE );
+
+	IPhysicsObject* pObj = VPhysicsGetObject();
+	if ( pObj )
+	{
+		pObj->EnableCollisions( false );
+		pObj->Sleep();
+	}
+	
+	AddEffects( EF_NODRAW );
+
+	SetNextThink( TICK_NEVER_THINK );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Remove the entity from stasis
+//-----------------------------------------------------------------------------
+void CBaseEntity::LeaveStasis( void )
+{
+	if ( !edict() )
+		return;
+
+	CheckHasThinkFunction( ( GetNextThink() == TICK_NEVER_THINK ) ? false : true );
+
+	RemoveSolidFlags( FSOLID_NOT_SOLID );
+	SetMoveType( m_PreStasisMoveType );
+	RemoveEffects( EF_NODRAW );
+
+	IPhysicsObject* pObj = VPhysicsGetObject();
+	if ( pObj )
+	{
+		pObj->EnableCollisions( true );
+		pObj->Wake();
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Entities 'in stasis' don't draw, collide, think, or give/accept entity I/O.
+//-----------------------------------------------------------------------------
+void CBaseEntity::SetStasis( bool bStasis )
+{
+	// Walk the datamap and fix up all absolute time entries to delta values, or vice versa
+	RebaseTimeEntriesForStasis( bStasis );
+
+	if ( bStasis )
+	{
+		EnterStasis();
+	}
+	else
+	{
+		LeaveStasis();
+	}
+	
+	m_bIsInStasis = bStasis;
 }
 
 bool CBaseEntity::IsInWorld( void ) const
@@ -3826,9 +3755,6 @@ int CBaseEntity::Restore( IRestore &restore )
 		AddEffects( EF_NOINTERP );
 	}
 
-	// Ensure our cell is current
-	UpdateCell();
-
 	return status;
 }
 
@@ -3849,8 +3775,6 @@ void CBaseEntity::OnSave( IEntitySaveUtils *pUtils )
 //-----------------------------------------------------------------------------
 void CBaseEntity::OnRestore()
 {
-	gEntList.UpdateName( this );
-
 	SimThink_EntityChanged( this );
 
 	// touchlinks get recomputed
@@ -3940,7 +3864,10 @@ void *CBaseEntity::operator new( size_t stAllocateBlock, int nBlockUse, const ch
 {
 	// call into engine to get memory
 	Assert( stAllocateBlock != 0 );
-	return MemAlloc_InlineCallocMemset( MemAlloc_Alloc(stAllocateBlock, pFileName, nLine), 1, stAllocateBlock );
+
+	void *pMem = MemAlloc_Alloc(stAllocateBlock, pFileName, nLine);
+	memset( pMem, 0, stAllocateBlock );
+	return pMem;
 }
 
 void CBaseEntity::operator delete( void *pMem )
@@ -3953,15 +3880,15 @@ void CBaseEntity::operator delete( void *pMem )
 
 
 #ifdef _DEBUG
-void CBaseEntity::FunctionCheck( inputfunc_t pFunction, const char *name )
+void CBaseEntity::FunctionCheck( void *pFunction, const char *name )
 { 
 #ifdef USES_SAVERESTORE
 	// Note, if you crash here and your class is using multiple inheritance, it is
 	// probably the case that CBaseEntity (or a descendant) is not the first
 	// class in your list of ancestors, which it must be.
-	if ( pFunction && !UTIL_FunctionToName( GetDataDescMap(), pFunction ) )
+	if (pFunction && !UTIL_FunctionToName( GetDataDescMap(), pFunction ) )
 	{
-		Warning( "FUNCTION NOT IN TABLE!: %s:%s (%08lx)\n", STRING(m_iClassname), name, *reinterpret_cast<uint32*>(&pFunction) );
+		Warning( "FUNCTION NOT IN TABLE!: %s:%s (%08lx)\n", STRING(m_iClassname), name, (unsigned long)pFunction );
 		Assert(0);
 	}
 #endif
@@ -4030,11 +3957,6 @@ void CBaseEntity::SetMoveType( MoveType_t val, MoveCollide_t moveCollide )
 	// We can't transition from follow to a different movetype directly
 	// or the leaf code will break.
 	Assert( !IsEffectActive( EF_BONEMERGE ) );
-	if ( IsPushableMoveType(val) != IsPushableMoveType(m_MoveType) )
-	{
-		CollisionProp()->MarkPartitionHandleDirty();
-	}
-
 	m_MoveType = val;
 	m_MoveCollide = moveCollide;
 
@@ -4076,6 +3998,10 @@ void CBaseEntity::SetMoveType( MoveType_t val, MoveCollide_t moveCollide )
 
 void CBaseEntity::Spawn( void ) 
 {
+	// TERROR: allow "steady state" ents to ignore PVS
+	m_lastNetworkChange = gpGlobals->curtime;
+	m_isSteadyState.ClearAll();
+	m_bClientSideRagdoll = false; // If we are respawned we are no longer a client side ragdoll
 }
 
 // Post KeyValues/Map data parsing hook
@@ -4110,26 +4036,17 @@ int	CBaseEntity::SetTransmitState( int nFlag)
 	if ( !ed )
 		return 0;
 
-	int nOriginalFlags, nNewStateFlags;
-
 	// clear current flags = check ShouldTransmit()
-	do
-	{
-		nOriginalFlags = ed->m_fStateFlags;
-		int nCleanedFlags = ed->m_fStateFlags & ~( FL_EDICT_ALWAYS | FL_EDICT_PVSCHECK | FL_EDICT_DONTSEND );
-		nNewStateFlags = nCleanedFlags | nFlag;
-		if ( nNewStateFlags == nOriginalFlags )
-		{
-			// no need to compare-exchange anything, all the flags have already been set
-			break;
-		}
+	ed->ClearTransmitState();	
+	
+	int oldFlags = ed->m_fStateFlags;
+	ed->m_fStateFlags |= nFlag;
+	
+	// Tell the engine (used for a network backdoor optimization).
+	if ( (oldFlags & FL_EDICT_DONTSEND) != (ed->m_fStateFlags & FL_EDICT_DONTSEND) )
+		engine->NotifyEdictFlagsChange( entindex() );
 
-		COMPILE_TIME_ASSERT( sizeof( ed->m_fStateFlags ) == sizeof( uint32 ) );
-	} while ( nOriginalFlags != ThreadInterlockedCompareExchange( &ed->m_fStateFlags, nNewStateFlags, nOriginalFlags ) );
-
-	// Note: engine->NotifyEdictFlagsChange() used to be called here. Network backdoor is not used in CSGO, so I'm removing this expensive call
-
-	return nNewStateFlags;
+	return ed->m_fStateFlags;
 }
 
 int CBaseEntity::UpdateTransmitState()
@@ -4137,10 +4054,6 @@ int CBaseEntity::UpdateTransmitState()
 	// If you get this assert, you should be calling DispatchUpdateTransmitState
 	// instead of UpdateTransmitState.
 	Assert( g_nInsideDispatchUpdateTransmitState > 0 );
-
-#ifdef DOTA_DLL
-	return SetTransmitState( FL_EDICT_FULLCHECK );
-#endif
 	
 	// If an object is the moveparent of something else, don't skip it just because it's marked EF_NODRAW or else
 	//  the client won't have a proper origin for the child since the hierarchy won't be correctly transmitted down
@@ -4179,11 +4092,9 @@ int CBaseEntity::DispatchUpdateTransmitState()
 	if ( m_nTransmitStateOwnedCounter != 0 )
 		return ed ? ed->m_fStateFlags : 0;
 	
-	DBGFLAG_ASSERT_ONLY( g_nInsideDispatchUpdateTransmitState++ );
-	
+	g_nInsideDispatchUpdateTransmitState++;
 	int ret = UpdateTransmitState();
-
-	DBGFLAG_ASSERT_ONLY( g_nInsideDispatchUpdateTransmitState-- );
+	g_nInsideDispatchUpdateTransmitState--;
 	
 	return ret;
 }
@@ -4229,10 +4140,8 @@ int CBaseEntity::ShouldTransmit( const CCheckTransmitInfo *pInfo )
 	// Team rules may tell us that we should
 	if ( pRecipientPlayer->GetTeam() ) 
 	{
-		int iRet = pRecipientPlayer->GetTeam()->ShouldTransmitToPlayer( pRecipientPlayer, this );
-
-		if ( iRet )
-			return iRet;
+		if ( pRecipientPlayer->GetTeam()->ShouldTransmitToPlayer( pRecipientPlayer, this ))
+			return FL_EDICT_ALWAYS;
 	}
 	
 	// by default do a PVS check
@@ -4255,19 +4164,19 @@ void CBaseEntity::SetTransmit( CCheckTransmitInfo *pInfo, bool bAlways )
 
 	pInfo->m_pTransmitEdict->Set( index );
 
-	// HLTV/Replay need to know if this entity is culled by PVS limits
+	// HLTV needs to know if this entity is culled by PVS limits
 	if ( pInfo->m_pTransmitAlways )
 	{
-		// in HLTV/Replay mode always transmit entitys with move-parents
-		// HLTV/Replay can't resolve the mode-parents relationships 
+		// in HLTV mode always transmit entitys with move-parents
+		// HLTV can't resolve the mode-parents relationships 
 		if ( bAlways || pNetworkParent )
 		{
-			// tell HLTV/Replay that this entity is always transmitted
+			// tell HLTV that this entity is always transmitted
 			pInfo->m_pTransmitAlways->Set( index );
 		}
 		else 
 		{
-			// HLTV/Replay will PVS cull this entity, so update the 
+			// HLTV will PVS cull this entity, so update the 
 			// node/cluster infos if necessary
 			m_Network.RecomputePVSInformation();
 		}
@@ -4291,7 +4200,7 @@ CSkyCamera *CBaseEntity::GetEntitySkybox()
 	CSkyCamera *pCur = GetSkyCameraList();
 	while ( pCur )
 	{
-		if ( engine->CheckAreasConnected( NULL, area, pCur->m_skyboxData.area ) )
+		if ( engine->CheckAreasConnected( area, pCur->m_skyboxData.area ) )
 			return pCur;
 
 		pCur = pCur->m_pNext;
@@ -4334,9 +4243,9 @@ const char *CBaseEntity::GetDebugName(void)
 	if ( this == NULL )
 		return "<<null>>";
 
-	if ( m_iName.Get() != NULL_STRING ) 
+	if ( m_iName != NULL_STRING ) 
 	{
-		return STRING(m_iName.Get());
+		return STRING(m_iName);
 	}
 	else
 	{
@@ -4424,7 +4333,7 @@ void CBaseEntity::OnEntityEvent( EntityEvent_t event, void *pEventData )
 	{
 	case ENTITY_EVENT_WATER_TOUCH:
 		{
-			int nContents = size_cast< int >( (intp)pEventData );
+			int nContents = (int)pEventData;
 			if ( !nContents || (nContents & CONTENTS_WATER) )
 			{
 				++m_nWaterTouch;
@@ -4438,7 +4347,7 @@ void CBaseEntity::OnEntityEvent( EntityEvent_t event, void *pEventData )
 
 	case ENTITY_EVENT_WATER_UNTOUCH:
 		{
-			int nContents = size_cast< int >( (intp)pEventData );
+			int nContents = (int)pEventData;
 			if ( !nContents || (nContents & CONTENTS_WATER) )
 			{
 				--m_nWaterTouch;
@@ -4494,6 +4403,12 @@ ConVar ent_messages_draw( "ent_messages_draw", "0", FCVAR_CHEAT, "Visualizes all
 //-----------------------------------------------------------------------------
 bool CBaseEntity::AcceptInput( const char *szInputName, CBaseEntity *pActivator, CBaseEntity *pCaller, variant_t Value, int outputID )
 {
+	if ( m_bIsInStasis )
+	{
+		DevMsg( 2, "Input %s for %s entity dropped because the entity is in stasis.\n", szInputName, GetClassname() );
+		return false;
+	}
+
 	if ( ent_messages_draw.GetBool() )
 	{
 		if ( pCaller != NULL )
@@ -4518,25 +4433,22 @@ bool CBaseEntity::AcceptInput( const char *szInputName, CBaseEntity *pActivator,
 				{
 					// found a match
 
-					if ( developer.GetBool() )
+					char szBuffer[256];
+					// mapper debug message
+					if (pCaller != NULL)
 					{
-						char szBuffer[256];
-						// mapper debug message
-						if (pCaller != NULL)
-						{
-							Q_snprintf( szBuffer, sizeof(szBuffer), "(%0.2f) input %s: %s.%s(%s)\n", gpGlobals->curtime, STRING(pCaller->m_iName.Get()), GetDebugName(), szInputName, Value.String() );
-						}
-						else
-						{
-							Q_snprintf( szBuffer, sizeof(szBuffer), "(%0.2f) input <NULL>: %s.%s(%s)\n", gpGlobals->curtime, GetDebugName(), szInputName, Value.String() );
-						}
-						DevMsg( 2, "%s", szBuffer );
-						ADD_DEBUG_HISTORY( HISTORY_ENTITY_IO, szBuffer );
+						Q_snprintf( szBuffer, sizeof(szBuffer), "(%0.2f) input %s: %s.%s(%s)\n", gpGlobals->curtime, STRING(pCaller->m_iName), GetDebugName(), szInputName, Value.String() );
+					}
+					else
+					{
+						Q_snprintf( szBuffer, sizeof(szBuffer), "(%0.2f) input <NULL>: %s.%s(%s)\n", gpGlobals->curtime, GetDebugName(), szInputName, Value.String() );
+					}
+					DevMsg( 2, "%s", szBuffer );
+					ADD_DEBUG_HISTORY( HISTORY_ENTITY_IO, szBuffer );
 
-						if (m_debugOverlays & OVERLAY_MESSAGE_BIT)
-						{
-							DrawInputOverlay(szInputName,pCaller,Value);
-						}
+					if (m_debugOverlays & OVERLAY_MESSAGE_BIT)
+					{
+						DrawInputOverlay(szInputName,pCaller,Value);
 					}
 
 					// convert the value if necessary
@@ -4550,7 +4462,7 @@ bool CBaseEntity::AcceptInput( const char *szInputName, CBaseEntity *pActivator,
 								Warning( "!! ERROR: bad input/output link:\n!! %s(%s,%s) doesn't match type from %s(%s)\n", 
 									STRING(m_iClassname), GetDebugName(), szInputName, 
 									( pCaller != NULL ) ? STRING(pCaller->m_iClassname) : "<null>",
-									( pCaller != NULL ) ? STRING(pCaller->m_iName.Get()) : "<null>" );
+									( pCaller != NULL ) ? STRING(pCaller->m_iName) : "<null>" );
 								return false;
 							}
 						}
@@ -4584,7 +4496,7 @@ bool CBaseEntity::AcceptInput( const char *szInputName, CBaseEntity *pActivator,
 
 							if( CallScriptFunction( szScriptFunctionName, &functionReturn ) )
 							{
-								bCallInputFunc = functionReturn.m_bool;
+								bCallInputFunc = functionReturn;
 							}
 						}
 
@@ -4664,13 +4576,11 @@ void CBaseEntity::InputUse( inputdata_t &inputdata )
 {
 	Use( inputdata.pActivator, inputdata.pCaller, (USE_TYPE)inputdata.nOutputID, 0 );
 
-	IGameEvent *event = gameeventmanager->CreateEvent( "player_use" );
-	if ( event )
+	// Any use may also have script code to handle it. 
+	// If the 'use target' ent was set for this entity, pass it the use info
+	if ( m_hScriptUseTarget )
 	{
-		event->SetInt( "userid", inputdata.pActivator && inputdata.pActivator->IsPlayer() ? static_cast< CBasePlayer* >( inputdata.pActivator )->GetUserID() : 0 );
-		event->SetInt( "entity", entindex() );
-
-		gameeventmanager->FireEvent( event );
+		m_hScriptUseTarget->Use( inputdata.pActivator, inputdata.pCaller, (USE_TYPE)inputdata.nOutputID, 0 );
 	}
 }
 
@@ -4738,6 +4648,13 @@ void CBaseEntity::InputSetDamageFilter( inputdata_t &inputdata )
 	}
 }
 
+
+//-----------------------------------------------------------------------------
+void CBaseEntity::ScriptInputKill( void )
+{
+	inputdata_t dummy;
+	InputKill( dummy );
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: Marks the entity for deletion
@@ -4862,41 +4779,6 @@ void CBaseEntity::InputClearParent( inputdata_t &inputdata )
 	SetParent( NULL );
 }
 
-//------------------------------------------------------------------------------
-// Purpose: Input handler for setting the entities local origin
-//------------------------------------------------------------------------------
-void CBaseEntity::InputSetLocalOrigin( inputdata_t &inputdata )
-{
-	Vector tmpVec;
-
-	if (sscanf(inputdata.value.String(), "[%f %f %f]", &tmpVec[0], &tmpVec[1], &tmpVec[2]) == 0)
-	{
-		// Try sucking out 3 floats with no []s
-		sscanf(inputdata.value.String(), "%f %f %f", &tmpVec[0], &tmpVec[1], &tmpVec[2]);
-	}
-
-	// DevMsg("%s : InputSetLocalOrigin( %f %f %f )\n", GetDebugName(), tmpVec.x, tmpVec.y, tmpVec.z );
-	SetLocalOrigin( tmpVec );
-}
-
-//------------------------------------------------------------------------------
-// Purpose: Input handler for setting the entities local angles
-//------------------------------------------------------------------------------
-void CBaseEntity::InputSetLocalAngles( inputdata_t &inputdata )
-{
-	Vector tmpVec;
-
-	if (sscanf(inputdata.value.String(), "[%f %f %f]", &tmpVec[0], &tmpVec[1], &tmpVec[2]) == 0)
-	{
-		// Try sucking out 3 floats with no []s
-		sscanf(inputdata.value.String(), "%f %f %f", &tmpVec[0], &tmpVec[1], &tmpVec[2]);
-	}
-
-	// DevMsg("%s : InputSetLocalAngles( %f %f %f )\n", GetDebugName(), tmpVec.x, tmpVec.y, tmpVec.z );
-	QAngle angles( tmpVec.x, tmpVec.y, tmpVec.z );
-	SetLocalAngles( angles );
-}
-
 
 //------------------------------------------------------------------------------
 // Purpose : Returns velcocity of base entity.  If physically simulated gets
@@ -4973,13 +4855,6 @@ void CBaseEntity::SetModel( const char *szModelName )
 		Msg( "Setting CBaseEntity to non-brush model %s\n", szModelName );
 	}
 	UTIL_SetModel( this, szModelName );
-}
-
-//------------------------------------------------------------------------------
-CStudioHdr *CBaseEntity::OnNewModel()
-{
-	// Do nothing.
-	return NULL;
 }
 
 
@@ -5065,14 +4940,6 @@ int CBaseEntity::GetTeamNumber( void ) const
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int CBaseEntity::GetPendingTeamNumber( void ) const
-{
-	return m_iPendingTeamNum;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
 bool CBaseEntity::IsInAnyTeam( void ) const
 {
 	return ( GetTeam() != NULL );
@@ -5108,26 +4975,15 @@ struct TeleportListEntry_t
 	QAngle prevAbsAngles;
 };
 
-static void TeleportEntity( CBaseEntity *pSourceEntity, TeleportListEntry_t &entry, const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity, bool bUseSlowHighAccuracyContacts )
+
+static void TeleportEntity( CBaseEntity *pSourceEntity, TeleportListEntry_t &entry, const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity )
 {
 	CBaseEntity *pTeleport = entry.pEntity;
 	Vector prevOrigin = entry.prevAbsOrigin;
 	QAngle prevAngles = entry.prevAbsAngles;
 
 	int nSolidFlags = pTeleport->GetSolidFlags();
-	IPhysicsObject *pPhys = pTeleport->VPhysicsGetObject();
-	bool bEnablePhysCollision = false;
-	// by default we use a slow method that keeps contacts accurate.
-	// when desired it is possible to use a quicker method that trades off accuracy to save CPU
-	if ( pPhys && bUseSlowHighAccuracyContacts )
-	{
-		bEnablePhysCollision = pPhys->IsCollisionEnabled();
-		if ( bEnablePhysCollision )
-		{
-			pPhys->EnableCollisions( false );
-		}
-		pTeleport->AddSolidFlags( FSOLID_NOT_SOLID );
-	}
+	pTeleport->AddSolidFlags( FSOLID_NOT_SOLID );
 
 	// I'm teleporting myself
 	if ( pSourceEntity == pTeleport )
@@ -5144,10 +5000,7 @@ static void TeleportEntity( CBaseEntity *pSourceEntity, TeleportListEntry_t &ent
 
 		if ( newVelocity )
 		{
-			if ( !pPhys || pTeleport->GetMoveType() != MOVETYPE_VPHYSICS )
-			{
-				pTeleport->SetAbsVelocity( *newVelocity );
-			}
+			pTeleport->SetAbsVelocity( *newVelocity );
 			pTeleport->SetBaseVelocity( vec3_origin );
 		}
 
@@ -5162,6 +5015,8 @@ static void TeleportEntity( CBaseEntity *pSourceEntity, TeleportListEntry_t &ent
 		// My parent is teleporting, just update my position & physics
 		pTeleport->CalcAbsolutePosition();
 	}
+	IPhysicsObject *pPhys = pTeleport->VPhysicsGetObject();
+	bool rotatePhysics = false;
 
 	// handle physics objects / shadows
 	if ( pPhys )
@@ -5174,29 +5029,19 @@ static void TeleportEntity( CBaseEntity *pSourceEntity, TeleportListEntry_t &ent
 		// don't rotate physics on players or bbox entities
 		if (pTeleport->IsPlayer() || pTeleport->GetSolid() == SOLID_BBOX )
 		{
-			if ( newAngles )
-			{
-				rotAngles = newAngles;
-			}
-			else
-			{
-				rotAngles = &vec3_angle;
-			}
+			rotAngles = &vec3_angle;
 		}
-
-		pPhys->SetPosition( pTeleport->GetAbsOrigin(), *rotAngles, bUseSlowHighAccuracyContacts );
-	}
-
-	g_pNotify->ReportTeleportEvent( pTeleport, prevOrigin, prevAngles, true );
-
-	if ( pPhys && bUseSlowHighAccuracyContacts )
-	{
-		pTeleport->SetSolidFlags( nSolidFlags );
-		if ( bEnablePhysCollision )
+		else
 		{
-			pPhys->EnableCollisions( true );
+			rotatePhysics = true;
 		}
+
+		pPhys->SetPosition( pTeleport->GetAbsOrigin(), *rotAngles, true );
 	}
+
+	g_pNotify->ReportTeleportEvent( pTeleport, prevOrigin, prevAngles, rotatePhysics );
+
+	pTeleport->SetSolidFlags( nSolidFlags );
 }
 
 
@@ -5227,7 +5072,7 @@ static void BuildTeleportList_r( CBaseEntity *pTeleport, CUtlVector<TeleportList
 
 
 static CUtlVector<CBaseEntity *> g_TeleportStack;
-void CBaseEntity::Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity, bool bUseSlowHighAccuracyContacts )
+void CBaseEntity::Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity )
 {
 	if ( g_TeleportStack.Find( this ) >= 0 )
 		return;
@@ -5239,7 +5084,12 @@ void CBaseEntity::Teleport( const Vector *newPosition, const QAngle *newAngles, 
 	int i;
 	for ( i = 0; i < teleportList.Count(); i++)
 	{
-		TeleportEntity( this, teleportList[i], newPosition, newAngles, newVelocity, bUseSlowHighAccuracyContacts );
+		TeleportEntity( this, teleportList[i], newPosition, newAngles, newVelocity );
+	}
+
+	for (i = 0; i < teleportList.Count(); i++)
+	{
+		teleportList[i].pEntity->CollisionRulesChanged();
 	}
 
 	Assert( g_TeleportStack[index] == this );
@@ -5293,7 +5143,7 @@ static CUtlCachedFileData< CModelSoundsCache > g_ModelSoundsCache( "modelsounds.
 
 void ClearModelSoundsCache()
 {
-	if ( IsGameConsole() || engine->IsCreatingXboxReslist() )
+	if ( IsX360() || engine->IsCreatingXboxReslist() )
 	{
 		return;
 	}
@@ -5307,7 +5157,7 @@ void ClearModelSoundsCache()
 //-----------------------------------------------------------------------------
 bool ModelSoundsCacheInit()
 {
-	if ( IsGameConsole() || engine->IsCreatingXboxReslist() )
+	if ( IsX360() || engine->IsCreatingXboxReslist() )
 	{
 		return true;
 	}
@@ -5320,7 +5170,7 @@ bool ModelSoundsCacheInit()
 //-----------------------------------------------------------------------------
 void ModelSoundsCacheShutdown()
 {
-	if ( IsGameConsole() || engine->IsCreatingXboxReslist() )
+	if ( IsX360() || engine->IsCreatingXboxReslist() )
 	{
 		return;
 	}
@@ -5337,7 +5187,7 @@ public:
 	}
 	virtual void LevelInitPostEntity()
 	{
-		if ( IsGameConsole() )
+		if ( IsX360() )
 		{
 			return;
 		}
@@ -5349,7 +5199,7 @@ public:
 	}
 	virtual void LevelShutdownPostEntity()
 	{
-		if ( IsGameConsole() )
+		if ( IsX360() )
 		{
 			// Unforunate that this table must persist through duration of level.
 			// It is the common case that PrecacheModel() still gets called (and needs this table),
@@ -5416,7 +5266,7 @@ static CWatchForModelAccess g_WatchForModels;
 //-----------------------------------------------------------------------------
 void CBaseEntity::PrecacheSoundHelper( const char *pName )
 {
-	if ( !IsGameConsole() )
+	if ( !IsX360() )
 	{
 		// 360 only
 		Assert( 0 );
@@ -5522,6 +5372,7 @@ void CBaseEntity::PrecacheModelComponents( int nModelIndex )
 	// particles
 	{
 		// Check keyvalues for auto-emitting particles
+		MEM_ALLOC_CREDIT();
 		KeyValues *pModelKeyValues = new KeyValues("");
 		KeyValues::AutoDelete autodelete_pModelKeyValues( pModelKeyValues );
 		if ( pModelKeyValues->LoadFromBuffer( modelinfo->GetModelName( pModel ), modelinfo->GetModelKeyValueText( pModel ) ) )
@@ -5558,13 +5409,11 @@ void CBaseEntity::PrecacheModelComponents( int nModelIndex )
 				int nEventCount = seq.numevents;
 				for ( int j = 0; j < nEventCount; ++j )
 				{
-					mstudioevent_t *pEvent = (mstudioevent_for_client_server_t*)seq.pEvent( j );
-					
-					int nEvent = pEvent->Event();
+					mstudioevent_t *pEvent = seq.pEvent( j );
 
 					if ( !( pEvent->type & AE_TYPE_NEWEVENTSYSTEM ) || ( pEvent->type & AE_TYPE_CLIENT ) )
 					{
-						if ( nEvent == AE_CL_CREATE_PARTICLE_EFFECT )
+						if ( pEvent->event == AE_CL_CREATE_PARTICLE_EFFECT )
 						{
 							char token[256];
 							const char *pOptions = pEvent->pszOptions();
@@ -5581,13 +5430,13 @@ void CBaseEntity::PrecacheModelComponents( int nModelIndex )
 					// The disk based solution was not needed. Now at runtime partly due to already crawling the sequences
 					// for the particles and the expensive part was redundant PrecacheScriptSound(), which is now prevented
 					// by a local symbol table.
-					if ( IsGameConsole() )
+					if ( IsX360() )
 					{
-						switch ( nEvent )
+						switch ( pEvent->event )
 						{
 						default:
 							{
-								if ( ( pEvent->type & AE_TYPE_NEWEVENTSYSTEM ) && ( nEvent == AE_SV_PLAYSOUND ) )
+								if ( ( pEvent->type & AE_TYPE_NEWEVENTSYSTEM ) && ( pEvent->event == AE_SV_PLAYSOUND ) )
 								{
 									PrecacheSoundHelper( pEvent->pszOptions() );
 								}
@@ -5644,12 +5493,17 @@ void CBaseEntity::PrecacheModelComponents( int nModelIndex )
 	}
 }
 		
+void CBaseEntity::ScriptPrecacheModel( const char *name )
+{
+	CBaseEntity::PrecacheModel( name );
+}
+			
 //-----------------------------------------------------------------------------
 // Purpose: Add model to level precache list
 // Input  : *name - model name
 // Output : int -- model index for model
 //-----------------------------------------------------------------------------
-int CBaseEntity::PrecacheModel( const char *name, bool bPreload )
+int CBaseEntity::PrecacheModel( const char *name )
 {
 	if ( !name || !*name )
 	{
@@ -5673,7 +5527,7 @@ int CBaseEntity::PrecacheModel( const char *name, bool bPreload )
 	}
 #endif
 
-	int idx = engine->PrecacheModel( name, bPreload );
+	int idx = engine->PrecacheModel( name, true );
 	if ( idx != -1 )
 	{
 		PrecacheModelComponents( idx );
@@ -5694,68 +5548,8 @@ void CBaseEntity::Remove( )
 	UTIL_Remove( this );
 }
 
-//-----------------------------------------------------------------------------
-// VScript access to model's key values
-// for iteration and value access, use:
-//	ScriptFindKey, ScriptGetFirstSubKey, ScriptGetString, 
-//	ScriptGetInt, ScriptGetFloat, ScriptGetNextKey
-//-----------------------------------------------------------------------------
-HSCRIPT CBaseEntity::ScriptGetModelKeyValues( void )
-{
-	KeyValues *pModelKeyValues = new KeyValues("");
-	HSCRIPT hScript = NULL;
-	const char *pszModelName = modelinfo->GetModelName( GetModel() );
-	const char *pBuffer = modelinfo->GetModelKeyValueText( GetModel() ) ;
-
-	if ( pModelKeyValues->LoadFromBuffer( pszModelName, pBuffer ) )
-	{
-		// UNDONE: how does destructor get called on this
-		m_pScriptModelKeyValues = new CScriptKeyValues( pModelKeyValues );
-
-		// UNDONE: who calls ReleaseInstance on this??? Does name need to be unique???
-
-		hScript = g_pScriptVM->RegisterInstance( m_pScriptModelKeyValues );
-		
-		/* 
-		KeyValues *pParticleEffects = pModelKeyValues->FindKey("Particles");
-		if ( pParticleEffects )
-		{						   
-			// Start grabbing the sounds and slotting them in
-			for ( KeyValues *pSingleEffect = pParticleEffects->GetFirstSubKey(); pSingleEffect; pSingleEffect = pSingleEffect->GetNextKey() )
-			{
-				const char *pParticleEffectName = pSingleEffect->GetString( "name", "" );
-				PrecacheParticleSystem( pParticleEffectName );
-			}
-		}
-		*/
-	}
-	
-	
-
-	return hScript;
-}
-
-//------------------------------------------------------------------------------
-// Purpose :
-// Input   :
-// Output  :
-//------------------------------------------------------------------------------
-void CBaseEntity::ScriptPrecacheModel( const char *name )
-{
-	PrecacheModel( name );
-}
-
-//------------------------------------------------------------------------------
-// Purpose :
-// Input   :
-// Output  :
-//------------------------------------------------------------------------------
-void CBaseEntity::ScriptPrecacheScriptSound( const char *name )
-{
-	PrecacheScriptSound( name );
-}
-
 //   Entity degugging console commands
+extern CBaseEntity *FindPickerEntity( CBasePlayer *pPlayer );
 extern void			SetDebugBits( CBasePlayer* pPlayer, const char *name, int bit );
 extern CBaseEntity *GetNextCommandEntity( CBasePlayer *pPlayer, const char *name, CBaseEntity *ent );
 
@@ -5769,7 +5563,7 @@ void ConsoleFireTargets( CBasePlayer *pPlayer, const char *name)
 	// If no name was given use the picker
 	if (FStrEq(name,"")) 
 	{
-		CBaseEntity *pEntity = pPlayer ? pPlayer->FindPickerEntity() : NULL;
+		CBaseEntity *pEntity = FindPickerEntity( pPlayer );
 		if ( pEntity && !pEntity->IsMarkedForDeletion())
 		{
 			Msg( "[%03d] Found: %s, firing\n", gpGlobals->tickcount%1000, pEntity->GetDebugName());
@@ -5793,6 +5587,7 @@ void DumpScriptScope( CBasePlayer* pPlayer, const char *name)
 			Msg("----Script Dump for entity %s\n", pEntity->GetDebugName() );
 			HSCRIPT hDumpScopeFunc = g_pScriptVM->LookupFunction( "__DumpScope" );
 			g_pScriptVM->Call( hDumpScopeFunc, NULL, true, NULL, 1,(HSCRIPT)pEntity->m_ScriptScope );
+			g_pScriptVM->ReleaseFunction( hDumpScopeFunc );
 			Msg("----End Script Dump\n" );
 		}
 		else
@@ -5801,6 +5596,52 @@ void DumpScriptScope( CBasePlayer* pPlayer, const char *name)
 		}
 	}
 }
+
+
+//------------------------------------------------------------------------------
+// ent_call is used to call a function on current target, or on a name pattern match
+void CC_Ent_Call( const CCommand& args )
+{
+	if (args.ArgC() >= 1)
+	{
+		const char *entname = args.ArgC() > 2 ? args[2] : "";
+		CBasePlayer *pPlayer = UTIL_GetCommandClient();
+		CBaseEntity *pEntity = NULL;
+		while ( (pEntity = GetNextCommandEntity( pPlayer, entname, pEntity )) != NULL )
+		{
+			ScriptVariant_t rval;
+			if (!pEntity->CallScriptFunction( args[1], &rval, true ) )
+			{ 
+				HSCRIPT hFunc;
+				hFunc = g_pScriptVM->LookupFunction( args[1] );
+				if ( hFunc )
+				{
+					g_pScriptVM->Call( hFunc, NULL, true, &rval, ToHScript(pEntity) );
+				}
+				else
+				{
+					hFunc = TheDirector->GetScriptScope( CDirector::CHALLENGE_SCRIPT )->LookupFunction( args[1] );
+					// @TODO: why does this not work... it "should" be identical to the call above that does work, right?
+					// hFunc = g_pScriptVM->LookupFunction( args[1], HSCRIPT(TheDirector->GetScriptScope( CDirector::CHALLENGE_SCRIPT )));
+					if ( hFunc )
+						TheDirector->GetScriptScope( CDirector::CHALLENGE_SCRIPT )->Call( hFunc, &rval, ToHScript(pEntity) );
+					else
+					{
+						hFunc = TheDirector->GetScriptScope( CDirector::MAP_SCRIPT )->LookupFunction( args[1] );
+						if ( hFunc )
+							TheDirector->GetScriptScope( CDirector::MAP_SCRIPT )->Call( hFunc, &rval, ToHScript(pEntity) );
+						else
+							Warning("Couldn't find function %s anywhere!\n", args[1]);
+					}
+				}
+			}
+		}
+	}
+	else
+		Warning("Can't ent_call w/o arguments!\n");
+}
+
+static ConCommand ent_call("ent_call", CC_Ent_Call, "ent_call <funcname> <option:entname> calls function on current look target or filtername, checks on ent, then root, then mode, then map scope", FCVAR_CHEAT);
 
 //------------------------------------------------------------------------------
 // Purpose : 
@@ -5872,7 +5713,7 @@ void CC_Ent_Remove( const CCommand& args )
 	// If no name was given set bits based on the picked
 	if ( FStrEq( args[1],"") ) 
 	{
-		pEntity = UTIL_GetCommandClient() ? UTIL_GetCommandClient()->FindPickerEntity() : NULL;
+		pEntity = FindPickerEntity( UTIL_GetCommandClient() );
 	}
 	else 
 	{
@@ -5961,7 +5802,7 @@ void CC_Ent_SetName( const CCommand& args )
 		// If no name was given set bits based on the picked
 		if ( FStrEq( args[2],"") ) 
 		{
-			pEntity = UTIL_GetCommandClient() ? UTIL_GetCommandClient()->FindPickerEntity() : NULL;
+			pEntity = FindPickerEntity( UTIL_GetCommandClient() );
 		}
 		else 
 		{
@@ -6058,8 +5899,28 @@ void CC_Find_Ent_Index( const CCommand& args )
 }
 static ConCommand find_ent_index("find_ent_index", CC_Find_Ent_Index, "Display data for entity matching specified index.\nFormat: find_ent_index <index>\n", FCVAR_CHEAT);
 
-void DumpEntity( CBaseEntity *ent )
+// Purpose : 
+//------------------------------------------------------------------------------
+void CC_Ent_Dump( const CCommand& args )
+{
+	CBasePlayer *pPlayer = ToBasePlayer( UTIL_GetCommandClient() );
+	if (!pPlayer)
 	{
+		return;
+	}
+
+	if ( args.ArgC() < 2 )
+	{
+		ClientPrint( pPlayer, HUD_PRINTCONSOLE, "Usage:\n   ent_dump <entity name>\n" );
+	}
+	else
+	{
+		// iterate through all the ents of this name, printing out their details
+		CBaseEntity *ent = NULL;
+		bool bFound = false;
+		while ( ( ent = gEntList.FindEntityByName(ent, args[1] ) ) != NULL )
+		{
+			bFound = true;
 			for ( datamap_t *dmap = ent->GetDataDescMap(); dmap != NULL; dmap = dmap->baseMap )
 			{
 				// search through all the actions in the data description, printing out details
@@ -6101,37 +5962,13 @@ void DumpEntity( CBaseEntity *ent )
 						// don't print out empty keys
 						if ( buf[0] )
 						{
-							Msg( "  %s: %s\n", dmap->dataDesc[i].externalName, buf );
+							ClientPrint( pPlayer, HUD_PRINTCONSOLE, UTIL_VarArgs("  %s: %s\n", dmap->dataDesc[i].externalName, buf) );
 						}
 					}
 				}
 			}
 		}
 
-// Purpose : 
-//------------------------------------------------------------------------------
-void CC_Ent_Dump( const CCommand& args )
-{
-	CBasePlayer *pPlayer = ToBasePlayer( UTIL_GetCommandClient() );
-	if (!pPlayer)
-	{
-		return;
-	}
-
-	if ( args.ArgC() < 2 )
-	{
-		ClientPrint( pPlayer, HUD_PRINTCONSOLE, "Usage:\n   ent_dump <entity name/index/class>\n" );
-	}
-	else
-	{
-		bool bFound = false;
-		CBaseEntity *pEntity = NULL;
-		while ( (pEntity = GetNextCommandEntity( pPlayer, args[1], pEntity )) != NULL )
-		{
-			bFound = true;
-
-			DumpEntity( pEntity );
-		}
 		if ( !bFound )
 		{
 			ClientPrint( pPlayer, HUD_PRINTCONSOLE, "ent_dump: no such entity" );
@@ -6381,9 +6218,6 @@ static ConCommand ent_fire("ent_fire", &g_EntFireAutoComplete, "Usage:\n   ent_f
 
 void CC_Ent_CancelPendingEntFires( const CCommand& args )
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	CBasePlayer *pPlayer = ToBasePlayer( UTIL_GetCommandClient() );
 	if (!pPlayer)
 		return;
@@ -6542,7 +6376,6 @@ void CBaseEntity::SetCheckUntouch( bool check )
 	else
 	{
 		RemoveEFlags( EFL_CHECK_UNTOUCH );
-		EntityTouch_Remove( this );
 	}
 }
 
@@ -6551,6 +6384,10 @@ model_t *CBaseEntity::GetModel( void )
 	return (model_t *)modelinfo->GetModel( GetModelIndex() );
 }
 
+gender_t CBaseEntity::GetGender( void ) const
+{
+	return m_Gender;
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: Calculates the absolute position of an edict in the world
@@ -6580,8 +6417,8 @@ void CBaseEntity::CalcAbsolutePosition( void )
 	}
 
 	// concatenate with our parent's transform
-	matrix3x4a_t tmpMatrix;
-	matrix3x4a_t scratchSpace;
+	ALIGN16 matrix3x4_t tmpMatrix ALIGN16_POST;
+	ALIGN16 matrix3x4_t scratchSpace ALIGN16_POST;
 
 	ConcatTransforms( GetParentToWorldTransform( scratchSpace ), m_rgflCoordinateFrame, tmpMatrix );
 	MatrixCopy( tmpMatrix, m_rgflCoordinateFrame );
@@ -6753,11 +6590,6 @@ void CBaseEntity::SetAbsOrigin( const Vector& absOrigin )
 		SetSimulationTime( gpGlobals->curtime );
 		UpdateCell();
 	}
-
-	if ( HasDataObjectType( POSITIONWATCHER ) )
-	{	
-		ReportPositionChanged( this );
-	}
 }
 
 void CBaseEntity::SetAbsAngles( const QAngle& absAngles )
@@ -6806,12 +6638,6 @@ void CBaseEntity::SetAbsAngles( const QAngle& absAngles )
 	{
 		m_angRotation = angNewRotation;
 		SetSimulationTime( gpGlobals->curtime );
-
-        // PRB TODO : HACK FIX
-        // This call fixes the fact that this network var does not get set for some derived classes (eg chickens)
-        // Since we are so close to CERT this will have to do for now, but needs re-visiting.
-
-        m_angRotation.GetForModify();
 	}
 }
 
@@ -6825,7 +6651,6 @@ void CBaseEntity::SetAbsVelocity( const Vector &vecAbsVelocity )
 	InvalidatePhysicsRecursive( VELOCITY_CHANGED );
 	RemoveEFlags( EFL_DIRTY_ABSVELOCITY );
 
-	Assert( vecAbsVelocity.IsValid() );
 	m_vecAbsVelocity = vecAbsVelocity;
 
 	// NOTE: Do *not* do a network state change in this case.
@@ -6885,14 +6710,9 @@ void CBaseEntity::SetAbsAngularVelocity( const QAngle &vecAbsAngVelocity )
 //-----------------------------------------------------------------------------
 void CBaseEntity::SetLocalOrigin( const Vector& origin )
 {
-	// Safety check against NaN or really huge numbers
-	if ( !GetOutOfBoundsLocalOriginAllowed() && !IsEntityPositionReasonable( origin ) )
+	if ( !origin.IsValid() )
 	{
-		if ( CheckEmitReasonablePhysicsSpew() )
-		{
-			Warning( "Bad SetLocalOrigin(%f,%f,%f) on %s\n", origin.x, origin.y, origin.z, GetDebugName() );
-		}
-		Assert( false );
+		AssertMsg( 0, "Bad origin set" );
 		return;
 	}
 
@@ -6926,14 +6746,6 @@ void CBaseEntity::SetLocalAngles( const QAngle& angles )
 	//        handling things like +/-180 degrees properly. This should be revisited.
 	//QAngle angleNormalize( AngleNormalize( angles.x ), AngleNormalize( angles.y ), AngleNormalize( angles.z ) );
 
-	// Safety check against NaN or really huge numbers
-	if ( !IsEntityQAngleReasonable( angles ) )
-	{
-		Warning( "Bad SetLocalAngles(%f,%f,%f) on %s\n", angles.x, angles.y, angles.z, GetDebugName() );
-		Assert( false );
-		return;
-	}
-
 	if (m_angRotation != angles)
 	{
 		InvalidatePhysicsRecursive( ANGLES_CHANGED );
@@ -6942,27 +6754,8 @@ void CBaseEntity::SetLocalAngles( const QAngle& angles )
 	}
 }
 
-void CBaseEntity::SetLocalVelocity( const Vector &inVecVelocity )
+void CBaseEntity::SetLocalVelocity( const Vector &vecVelocity )
 {
-	Vector vecVelocity = inVecVelocity;
-
-	// Safety check against NaN's or really huge numbers, which can explode physics
-	switch ( CheckEntityVelocity( vecVelocity ) )
-	{
-	case -1:
-		Warning( "Discarding SetLocalVelocity(%f,%f,%f) on %s\n", vecVelocity.x, vecVelocity.y, vecVelocity.z, GetDebugName() );
-		Assert( false );
-		return;
-	case 0:
-		if ( CheckEmitReasonablePhysicsSpew() )
-		{
-			Warning( "Clamping SetLocalVelocity(%f,%f,%f) on %s\n", vecVelocity.x, vecVelocity.y, vecVelocity.z, GetDebugName() );
-		}
-		break;
-	default:
-		break;
-	}
-
 	if (m_vecVelocity != vecVelocity)
 	{
 		InvalidatePhysicsRecursive( VELOCITY_CHANGED );
@@ -6972,17 +6765,6 @@ void CBaseEntity::SetLocalVelocity( const Vector &inVecVelocity )
 
 void CBaseEntity::SetLocalAngularVelocity( const QAngle &vecAngVelocity )
 {
-	// Safety check against NaN's or really huge numbers
-	if ( !IsEntityQAngleVelReasonable( vecAngVelocity ) )
-	{
-		if ( CheckEmitReasonablePhysicsSpew() )
-		{
-			Warning( "Bad SetLocalAngularVelocity(%f,%f,%f) on %s\n", vecAngVelocity.x, vecAngVelocity.y, vecAngVelocity.z, GetDebugName() );
-		}
-		Assert( false );
-		return;
-	}
-
 	if (m_vecAngVelocity != vecAngVelocity)
 	{
 //		InvalidatePhysicsRecursive( EFL_DIRTY_ABSANGVELOCITY );
@@ -6990,22 +6772,6 @@ void CBaseEntity::SetLocalAngularVelocity( const QAngle &vecAngVelocity )
 	}
 }
 
-void CBaseEntity::ScriptSetLocalAngularVelocity( float pitchVel, float yawVel, float rollVel )
-{
-	QAngle qa;
-	qa.Init(pitchVel,yawVel,rollVel);
-	SetLocalAngularVelocity(qa);
-}
-
-const Vector &CBaseEntity::ScriptGetLocalAngularVelocity( void )
-{
-	QAngle qa = GetLocalAngularVelocity();
-	static Vector v;
-	v.x = qa.x;
-	v.y = qa.y;
-	v.z = qa.z;
-	return v;
-}
 
 //-----------------------------------------------------------------------------
 // Sets the local position from a transform
@@ -7041,15 +6807,6 @@ void CBaseEntity::UpdateCell()
 	m_cellX = CellFromCoord( cellwidth, m_vecOrigin.GetX() );
 	m_cellY = CellFromCoord( cellwidth, m_vecOrigin.GetY() );
 	m_cellZ	= CellFromCoord( cellwidth, m_vecOrigin.GetZ() );
-
-
-    // PRB TODO : HACK fix for hostage warping.
-    // Somehow the above code does not flag the network vars as modified, but below does... 
-    // Needs revisiting, but at this stage it fixes our bug
-
-    m_cellX.GetForModify();
-    m_cellY.GetForModify();
-    m_cellZ.GetForModify();
 }
 
 //-----------------------------------------------------------------------------
@@ -7220,7 +6977,7 @@ void CBaseEntity::ModifyOrAppendCriteria( AI_CriteriaSet& set )
 	}
 
 	// Append anything from world I/O/keyvalues with "world" as prefix
-	CWorld *world = assert_cast< CWorld * >( CBaseEntity::Instance( INDEXENT( 0 ) ) );
+	CWorld *world = dynamic_cast< CWorld * >( CBaseEntity::Instance( INDEXENT( 0 ) ) );
 	if ( world )
 	{
 		world->AppendContextToCriteria( set, "world" );
@@ -7245,10 +7002,16 @@ void CBaseEntity::AppendContextToCriteria( AI_CriteriaSet& set, const char *pref
 		const char *name = GetContextName( i );
 		const char *value = GetContextValue( i );
 
+		if ( prefix && prefix[0] != 0 )
+		{
 			Q_snprintf( sz, sizeof( sz ), "%s%s", prefix, name );
-
 			set.AppendCriteria( sz, value );
 		}
+		else
+		{
+			set.AppendCriteria( name, value );
+		}
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -7312,6 +7075,32 @@ const char *CBaseEntity::GetContextValue( int index ) const
 
 	return  m_ResponseContexts[ index ].m_iszValue.ToCStr();
 }
+
+
+//-----------------------------------------------------------------------------
+// Purpose: None.
+//-----------------------------------------------------------------------------
+ScriptVariant_t CBaseEntity::GetContextForScript( const char *name ) const
+{
+	if ( !name )
+		return ScriptVariant_t();  // null
+
+	int idx = FindContextByName( name );
+	if ( idx >= 0 )
+	{
+		const char *val = GetContextValue( idx );
+		if ( CResponseSystem::AppearsToBeANumber(val) )
+			return atof( val );
+		else
+			return val;
+	}
+	else
+	{
+		// return null
+		return ScriptVariant_t();
+	}
+}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: remove all contexts set on this entity
@@ -7429,83 +7218,24 @@ void CBaseEntity::InputCallScriptFunction( inputdata_t& inputdata )
 	CallScriptFunction( inputdata.value.String(), NULL );
 }
 
-
-#ifdef PORTAL2
-
-//---------------------------------------------------------
-// Remove paint from entity with BSP model.
-//---------------------------------------------------------
-void CBaseEntity::InputRemovePaint( inputdata_t &inputdata )
-{
-	if ( engine->HasPaintmap() && IsBSPModel() )
-	{
-		engine->RemovePaint( GetModel() );
-
-		CBroadcastRecipientFilter filter;
-		filter.MakeReliable();
-		UserMessageBegin( filter, "RemovePaint" );
-		WRITE_EHANDLE( this );
-		MessageEnd();
-	}
-}
-
-#endif
-
-
-// #define VMPROFILE	// define to profile vscript calls
-
-#ifdef VMPROFILE
-float g_debugCumulativeTime = 0.0;		
-float g_debugCounter = 0;
-
-#define START_VMPROFILE float debugStartTime = Plat_FloatTime();
-#define UPDATE_VMPROFILE \
-	g_debugCumulativeTime += Plat_FloatTime() - debugStartTime; \
-	g_debugCounter++; \
-	if ( g_debugCounter >= 500 ) \
-	{ \
-		DevMsg("***VSCRIPT PROFILE***: %s %s: %6.4f milliseconds\n", "500 vscript function calls", "", g_debugCumulativeTime*1000.0 ); \
-		g_debugCounter = 0; \
-		g_debugCumulativeTime = 0.0; \
-	} \
-
-#else
-
-#define START_VMPROFILE
-#define UPDATE_VMPROFILE
-
-#endif // VMPROFILE
-
 //-----------------------------------------------------------------------------
 // Returns true if the function was located and called. false otherwise.
 // NOTE:	Assumes the function takes no parameters at the moment.
 //-----------------------------------------------------------------------------
-bool CBaseEntity::CallScriptFunction( const char *pFunctionName, ScriptVariant_t *pFunctionReturn )
+bool CBaseEntity::CallScriptFunction( const char *pFunctionName, ScriptVariant_t *pFunctionReturn, bool bNoDelegation )
 {
-	START_VMPROFILE
-
 	if( !ValidateScriptScope() )
 	{
 		DevMsg("\n***\nFAILED to create private ScriptScope. ABORTING script\n***\n");
 		return false;
 	}
 
-
-	HSCRIPT hFunc = m_ScriptScope.LookupFunction( pFunctionName );
+	HSCRIPT hFunc = m_ScriptScope.LookupFunction( pFunctionName, bNoDelegation );
 
 	if( hFunc )
 	{
-		// Kind of a hack to make glados.nut easier to work with...
-		// When a script function is called by connecting the function to an entity output,
-		// the entity who is connected to the output and who has this function in their scope
-		// will be set to 'owninginstance'. In this situation, it can be a different instance than 'self'.
-		g_pScriptVM->SetValue( "owninginstance", ScriptVariant_t( GetScriptInstance() ) );
 		m_ScriptScope.Call( hFunc, pFunctionReturn );
 		m_ScriptScope.ReleaseFunction( hFunc );
-		g_pScriptVM->ClearValue( "owninginstance" );
-
-		UPDATE_VMPROFILE
-
 		return true;
 	}
 
@@ -7640,6 +7370,13 @@ HSCRIPT CBaseEntity::ScriptNextMovePeer( void )
 }
 
 //-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+HSCRIPT CBaseEntity::ScriptGetOwnerEntity( void ) 
+{ 
+	return ToHScript( GetOwnerEntity() ); 
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Load, compile, and run a script file from disk.
 // Input  : *pScriptFile - The filename of the script file.
 //			bUseRootScope - If true, runs this script in the root scope, not
@@ -7655,11 +7392,11 @@ bool CBaseEntity::RunScriptFile( const char *pScriptFile, bool bUseRootScope )
 
 	if( bUseRootScope )
 	{
-		return VScriptRunScript( pScriptFile );
+		return VScriptServerRunScript( pScriptFile );
 	}
 	else
 	{
-		return VScriptRunScript( pScriptFile, m_ScriptScope, true );
+		return VScriptServerRunScript( pScriptFile, m_ScriptScope, true );
 	}
 }
 
@@ -7684,6 +7421,33 @@ bool CBaseEntity::RunScript( const char *pScriptText, const char *pDebugFilename
 }
 
 //-----------------------------------------------------------------------------
+// Bots can ask scripts for additional info about entities - the answers get cached here for better performance
+//-----------------------------------------------------------------------------
+void CBaseEntity::CacheBotQueryResult( int idx, int flag, bool bSet ) 
+{ 
+	if ( m_botQueryIndex != idx )
+	{
+		m_botQueryIsCached = 0;
+		m_botQueryIndex = idx;
+	}
+	bSet ? m_botQueryCachedResults |= flag : m_botQueryCachedResults &= ~flag; 
+	m_botQueryIsCached |= flag;
+}
+
+//-----------------------------------------------------------------------------
+bool CBaseEntity::GetBotQueryCachedResult( int flag ) const 
+{ 
+	return (m_botQueryCachedResults & flag) != 0; 
+}
+
+//-----------------------------------------------------------------------------
+bool CBaseEntity::BotQueryIsCached( int idx, int flag ) const 
+{ 
+	return (idx == m_botQueryIndex) && (m_botQueryIsCached & flag); 
+}
+
+
+//-----------------------------------------------------------------------------
 // Purpose: given a string context1:value1,context2:value2,... tokenize and 
 //			add its data to this object.
 // Input  : *contextName - 
@@ -7693,7 +7457,7 @@ void CBaseEntity::AddContext( const char *contextName )
 	char key[ 128 ];
 	char value[ 128 ];
 	float duration;
-#ifdef TERROR  // from changelist 729204 . Ifdef'd out because not tested outside L4D yet.
+#ifdef TERROR 
 	CWorld * const world = assert_cast< CWorld * >( CBaseEntity::Instance( INDEXENT( 0 ) ) );
 #endif
 
@@ -7706,6 +7470,8 @@ void CBaseEntity::AddContext( const char *contextName )
 		{
 			duration += gpGlobals->curtime;
 		}
+
+#if 1
 
 #ifdef TERROR 
 		// Egregious last-minute hack. If a specific context is prefixed with a '$', then 
@@ -7724,6 +7490,24 @@ void CBaseEntity::AddContext( const char *contextName )
 		}
 #else
 		AddContext( key, value, duration );
+#endif
+
+#else
+		int iIndex = FindContextByName( key );
+		if ( iIndex != -1 )
+		{
+			// Set the existing context to the new value
+			m_ResponseContexts[iIndex].m_iszValue = AllocPooledString( value );
+			m_ResponseContexts[iIndex].m_fExpirationTime = duration;
+			continue;
+		}
+
+		ResponseContext_t newContext;
+		newContext.m_iszName = AllocPooledString( key );
+		newContext.m_iszValue = AllocPooledString( value );
+		newContext.m_fExpirationTime = duration;
+
+		m_ResponseContexts.AddToTail( newContext );
 #endif
 	}
 }
@@ -7749,7 +7533,7 @@ void CBaseEntity::AddContext( const char *pKey, const char *pValue, float durati
 		{
 			Warning( "RR: could not apply operator %s to prior value %s\n", 
 				pValue, m_ResponseContexts[iIndex].m_iszValue.ToCStr() );
-		m_ResponseContexts[iIndex].m_iszValue = AllocPooledString( pValue );
+			m_ResponseContexts[iIndex].m_iszValue = AllocPooledString( pValue );
 		}
 
 		m_ResponseContexts[iIndex].m_fExpirationTime = duration;
@@ -7768,7 +7552,7 @@ void CBaseEntity::AddContext( const char *pKey, const char *pValue, float durati
 		}
 		else
 		{
-		newContext.m_iszValue = AllocPooledString( pValue );
+			newContext.m_iszValue = AllocPooledString( pValue );
 		}
 		newContext.m_fExpirationTime = duration;
 
@@ -7805,12 +7589,7 @@ void CBaseEntity::InputClearContext( inputdata_t& inputdata )
 //-----------------------------------------------------------------------------
 IResponseSystem *CBaseEntity::GetResponseSystem()
 {
-#ifndef INFESTED_DLL
 	return NULL;
-#else
-	extern IResponseSystem *g_pResponseSystem;
-	return g_pResponseSystem;
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -7835,49 +7614,6 @@ void CBaseEntity::InputEnableShadow( inputdata_t &inputdata )
 {
 	RemoveEffects( EF_NOSHADOW );
 }
-
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
-void CBaseEntity::InputDisableReceivingFlashlight( inputdata_t &inputdata )
-{
-	AddEffects( EF_NOFLASHLIGHT );
-}
-
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
-void CBaseEntity::InputEnableReceivingFlashlight( inputdata_t &inputdata )
-{
-	RemoveEffects( EF_NOFLASHLIGHT );
-}
-
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
-void CBaseEntity::InputDisableDrawInFastReflection( inputdata_t &inputdata )
-{
-	RemoveEffects( EF_MARKED_FOR_FAST_REFLECTION );
-}
-
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
-void CBaseEntity::InputEnableDrawInFastReflection( inputdata_t &inputdata )
-{
-	AddEffects( EF_MARKED_FOR_FAST_REFLECTION );
-}
-
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
-void CBaseEntity::InputDisableDraw( inputdata_t &inputdata )
-{
-	AddEffects( EF_NODRAW );
-}
-
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
-void CBaseEntity::InputEnableDraw( inputdata_t &inputdata )
-{
-	RemoveEffects( EF_NODRAW );
-}
-
 
 //-----------------------------------------------------------------------------
 // Purpose: An input to add a new connection from this entity
@@ -7907,7 +7643,6 @@ void CBaseEntity::InputAddOutput( inputdata_t &inputdata )
 	}
 }
 
-#include "ai_speech.h"
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : *conceptName - 
@@ -7942,12 +7677,12 @@ void CBaseEntity::DispatchResponse( const char *conceptName )
 	result.GetResponse( response, sizeof( response ) );
 	switch ( result.GetType() )
 	{
-	case ResponseRules::RESPONSE_SPEAK:
+	case RESPONSE_SPEAK:
 		{
 			EmitSound( response );
 		}
 		break;
-	case ResponseRules::RESPONSE_SENTENCE:
+	case RESPONSE_SENTENCE:
 		{
 			int sentenceIndex = SENTENCEG_Lookup( response );
 			if( sentenceIndex == -1 )
@@ -7961,22 +7696,17 @@ void CBaseEntity::DispatchResponse( const char *conceptName )
 			CBaseEntity::EmitSentenceByIndex( filter, entindex(), CHAN_VOICE, sentenceIndex, 1, result.GetSoundLevel(), 0, PITCH_NORM );
 		}
 		break;
-	case ResponseRules::RESPONSE_SCENE:
+	case RESPONSE_SCENE:
 		{
 			// Try to fire scene w/o an actor
 			InstancedScriptedScene( NULL, response );
 		}
 		break;
-	case ResponseRules::RESPONSE_PRINT:
+	case RESPONSE_PRINT:
 		{
 
 		}
 		break;
-	case ResponseRules::RESPONSE_ENTITYIO:
-		{
-			CAI_Expresser::FireEntIOFromResponse( response, this );
-			break;
-		}
 	default:
 		// Don't know how to handle .vcds!!!
 		break;
@@ -8002,8 +7732,10 @@ void CBaseEntity::DumpResponseCriteria( void )
 		pPlayer->ModifyOrAppendPlayerCriteria( set );
 	}
 
+	CUtlBuffer buf( 0, 2048, CUtlBuffer::TEXT_BUFFER | CUtlBuffer::CONTAINS_CRLF );
 	// Now dump it all to console
-	set.Describe();
+	set.Describe( buf );
+	DevMsg( "%s", (const char *) buf.Base() );
 }
 
 //------------------------------------------------------------------------------
@@ -8031,10 +7763,16 @@ static ConCommand ent_autoaim("ent_autoaim", CC_Ent_Autoaim, "Displays the entit
 //-----------------------------------------------------------------------------
 CAI_BaseNPC	*CBaseEntity::MyNPCPointer( void ) 
 { 
+#ifdef TERROR
+	//BaseNPC is disabled in Terror.
+	AssertMsg1( !IsNPC(), "%s is a CAI_BaseNPC, but those should be gone in the L4D branch.", GetDebugName() );
+	return NULL;
+#else
 	if ( IsNPC() ) 
 		return assert_cast<CAI_BaseNPC *>(this);
 
 	return NULL;
+#endif
 }
 
 ConVar step_spline( "step_spline", "0" );
@@ -8083,8 +7821,6 @@ void CBaseEntity::ComputeStepSimulationNetwork( StepSimulationData *step )
 			{
 				Vector delta = step->m_Next.vecOrigin - step->m_Previous.vecOrigin;
 				VectorMA( step->m_Previous.vecOrigin, frac, delta, step->m_vecNetworkOrigin );
-				// m_vecNetworkOrigin get network in place of m_vecOrigin in the SendProxy_Origin so it needs to mark the entities state as changed.
-				NetworkStateChanged();
 			}
 			else if (!step_spline.GetBool())
 			{
@@ -8112,21 +7848,11 @@ void CBaseEntity::ComputeStepSimulationNetwork( StepSimulationData *step )
 		
 				Vector delta = pNewer->vecOrigin - pOlder->vecOrigin;
 				VectorMA( pOlder->vecOrigin, frac, delta, step->m_vecNetworkOrigin );
-				// m_vecNetworkOrigin get network in place of m_vecOrigin in the SendProxy_Origin so it needs to mark the entities state as changed.
-				NetworkStateChanged();
 			}
 			else
 			{
 				Hermite_Spline( step->m_Previous2.vecOrigin, step->m_Previous.vecOrigin, step->m_Next.vecOrigin, frac, step->m_vecNetworkOrigin );
-				// m_vecNetworkOrigin get network in place of m_vecOrigin in the SendProxy_Origin so it needs to mark the entities state as changed.
-				NetworkStateChanged();
 			}
-
-			// Calculate the cell of this origin
-			register int const cellwidth = m_cellwidth; // Load it into a register
-			step->m_networkCell[0] = CellFromCoord( cellwidth, step->m_vecNetworkOrigin[0] );
-			step->m_networkCell[1] = CellFromCoord( cellwidth, step->m_vecNetworkOrigin[1] );
-			step->m_networkCell[2] = CellFromCoord( cellwidth, step->m_vecNetworkOrigin[2] );
 		}
 	}
 
@@ -8199,7 +7925,7 @@ void CBaseEntity::ComputeStepSimulationNetwork( StepSimulationData *step )
 
 
 //-----------------------------------------------------------------------------
-bool CBaseEntity::UseStepSimulationNetworkOrigin( const Vector **out_v, int cell[3] )
+bool CBaseEntity::UseStepSimulationNetworkOrigin( const Vector **out_v )
 {
 	Assert( out_v );
 
@@ -8211,12 +7937,6 @@ bool CBaseEntity::UseStepSimulationNetworkOrigin( const Vector **out_v, int cell
 		StepSimulationData *step = ( StepSimulationData * )GetDataObject( STEPSIMULATION );
 		ComputeStepSimulationNetwork( step );
 		*out_v = &step->m_vecNetworkOrigin;
-		if ( cell )
-		{
-			cell[0] = step->m_networkCell[0];
-			cell[1] = step->m_networkCell[1];
-			cell[2] = step->m_networkCell[2];
-		}
 
 		return step->m_bOriginActive;
 	}
@@ -8329,7 +8049,7 @@ void CBaseEntity::EmitSentenceByIndex( IRecipientFilter& filter, int iEntIndex, 
 {
 	CUtlVector< Vector > dummy;
 	enginesound->EmitSentenceByIndex( filter, iEntIndex, iChannel, iSentenceIndex, 
-		flVolume, iSoundlevel, 0, iFlags, iPitch, pOrigin, pDirection, &dummy, bUpdatePositions, soundtime );
+		flVolume, iSoundlevel, iFlags, iPitch, pOrigin, pDirection, &dummy, bUpdatePositions, soundtime );
 }
 
 
@@ -8484,16 +8204,9 @@ bool CBaseEntity::SUB_AllowedToFade( void )
 			return false;
 	}
 
-	// only keep fading things active on the high end
-#if !defined( PORTAL2 )
-	if ( !IsGameConsole() )
-	{
-		CBasePlayer *pPlayer = ( AI_IsSinglePlayer() ) ? UTIL_GetLocalPlayer() : NULL;
-
-		if ( pPlayer && pPlayer->FInViewCone( this ) )
-			return false;
-	}
-#endif
+	CBasePlayer *pPlayer = ( AI_IsSinglePlayer() ) ? UTIL_GetLocalPlayer() : NULL;
+	if ( pPlayer && pPlayer->FInViewCone( this ) )
+		return false;
 
 	return true;
 }
@@ -8533,7 +8246,7 @@ HSCRIPT CBaseEntity::GetScriptInstance()
 		if ( m_iszScriptId == NULL_STRING )
 		{
 			char *szName = (char *)stackalloc( 1024 );
-			g_pScriptVM->GenerateUniqueKey( ( m_iName.Get() != NULL_STRING ) ? STRING(GetEntityName()) : GetClassname(), szName, 1024 );
+			g_pScriptVM->GenerateUniqueKey( ( m_iName != NULL_STRING ) ? STRING(GetEntityName()) : GetClassname(), szName, 1024 );
 			m_iszScriptId = AllocPooledString( szName );
 		}
 
@@ -8602,78 +8315,44 @@ void CBaseEntity::RunVScripts()
 		"Precache"
 	};
 
-	ScriptLanguage_t language = g_pScriptVM->GetLanguage();
-
 	// Make a call chainer for each in this entities scope
 	for ( int j = 0; j < ARRAYSIZE( sCallChainFunctions ); ++j )
 	{
-		
-		if ( language == SL_PYTHON )
-		{
-			// UNDONE - handle call chaining in python
-			;
-		}
-		else if ( language == SL_SQUIRREL )
-		{
-			//TODO: For perf, this should be precompiled and the %s should be passed as a parameter
-			HSCRIPT hCreateChainScript = g_pScriptVM->CompileScript( CFmtStr( "%sCallChain <- CSimpleCallChainer(\"%s\", self.GetScriptScope(), true)", sCallChainFunctions[j], sCallChainFunctions[j] ) );
-			g_pScriptVM->Run( hCreateChainScript, (HSCRIPT)m_ScriptScope ); 
-			g_pScriptVM->ReleaseScript( hCreateChainScript );
-		}
+		//TODO: For perf, this should be precompiled and the %s should be passed as a parameter
+		HSCRIPT hCreateChainScript = g_pScriptVM->CompileScript( CFmtStr( "%sCallChain <- CSimpleCallChainer(\"%s\", self.GetScriptScope().weakref(), true)", sCallChainFunctions[j], sCallChainFunctions[j] ) );
+		g_pScriptVM->Run( hCreateChainScript, (HSCRIPT)m_ScriptScope ); 
 	}
 
 	char szScriptsList[255];
-	V_strcpy_safe( szScriptsList, STRING(m_iszVScripts) );
+	Q_strcpy( szScriptsList, STRING(m_iszVScripts) );
 	CUtlStringList szScripts;
 
 	V_SplitString( szScriptsList, " ", szScripts);
 
 	for( int i = 0 ; i < szScripts.Count() ; i++ )
 	{
-		Log_Msg( LOG_VScript, "%s executing script: %s\n", GetDebugName(), szScripts[i] );
+		Msg("%s executing script: %s\n", GetDebugName(), szScripts[i] );
 
 		RunScriptFile( szScripts[i], IsWorld() );
 
 		for ( int j = 0; j < ARRAYSIZE( sCallChainFunctions ); ++j )
 		{
-			if ( language == SL_PYTHON )
-			{
-				// UNDONE - handle call chaining in python
-				;
-			}
-			else if ( language == SL_SQUIRREL )
-			{
-				//TODO: For perf, this should be precompiled and the %s should be passed as a parameter.
-				HSCRIPT hRunPostScriptExecute = g_pScriptVM->CompileScript( CFmtStr( "%sCallChain.PostScriptExecute()", sCallChainFunctions[j] ) );
-				g_pScriptVM->Run( hRunPostScriptExecute, (HSCRIPT)m_ScriptScope ); 
-				g_pScriptVM->ReleaseScript( hRunPostScriptExecute );
-			}
+			//TODO: For perf, this should be precompiled and the %s should be passed as a parameter.
+			HSCRIPT hRunPostScriptExecute = g_pScriptVM->CompileScript( CFmtStr( "%sCallChain.PostScriptExecute()", sCallChainFunctions[j] ) );
+			g_pScriptVM->Run( hRunPostScriptExecute, (HSCRIPT)m_ScriptScope ); 
 		}
 	}
+	CollectGameEventCallbacksInScope( m_ScriptScope );
 
 	if( m_iszScriptThinkFunction != NULL_STRING )
 	{
 		SetContextThink( &CBaseEntity::ScriptThink, gpGlobals->curtime + sv_script_think_interval.GetFloat(), "ScriptThink" );
 	}
-}
-
-
-//--------------------------------------------------------------------------------------------------
-// This is called during entity spawning and after restore to allow scripts to precache any 
-// resources they need.
-//--------------------------------------------------------------------------------------------------
-void CBaseEntity::RunPrecacheScripts( void )
-{
-	if( m_iszVScripts == NULL_STRING )
-	{
-		return;
-	}
-	
 	HSCRIPT hScriptPrecache = m_ScriptScope.LookupFunction( "DispatchPrecache" );
 	if ( hScriptPrecache )
 	{
 		g_pScriptVM->Call( hScriptPrecache, m_ScriptScope );
-		m_ScriptScope.ReleaseFunction( hScriptPrecache );
+		g_pScriptVM->ReleaseFunction( hScriptPrecache );
 	}
 }
 
@@ -8684,32 +8363,13 @@ void CBaseEntity::RunOnPostSpawnScripts( void )
 		return;
 	}
 
-	HSCRIPT hFuncConnect = g_pScriptVM->LookupFunction("ConnectOutputs");
-	if ( hFuncConnect )
+	// this is assuming we can do this "inline", not need the queue like DotA did - CL 650488
+	HSCRIPT hScriptPostSpawn = m_ScriptScope.LookupFunction( "DispatchOnPostSpawn" );
+	if ( hScriptPostSpawn )
 	{
-		g_pScriptVM->Call( hFuncConnect, NULL, true, NULL, (HSCRIPT)m_ScriptScope );
-		g_pScriptVM->ReleaseFunction( hFuncConnect );
+		g_pScriptVM->Call( hScriptPostSpawn, m_ScriptScope );
+		g_pScriptVM->ReleaseFunction( hScriptPostSpawn );
 	}
-
-	HSCRIPT hFuncDisp = m_ScriptScope.LookupFunction( "DispatchOnPostSpawn" );
-	if ( hFuncDisp )
-	{
-		variant_t variant;
-		variant.SetString( MAKE_STRING("DispatchOnPostSpawn") );
-		g_EventQueue.AddEvent( this, "CallScriptFunction", variant, 0, this, this );
-		m_ScriptScope.ReleaseFunction( hFuncDisp );
-		
-	}
-	}
-
-HSCRIPT	CBaseEntity::GetScriptOwnerEntity()
-{
-	return ToHScript( GetOwnerEntity() );
-}
-
-void CBaseEntity::SetScriptOwnerEntity( HSCRIPT pOwner )
-{
-	SetOwnerEntity( ToEnt( pOwner ) );
 }
 
 inline bool AnyPlayersInHierarchy_R( CBaseEntity *pEnt )
@@ -8741,21 +8401,101 @@ bool CBaseEntity::DoesHavePlayerChild()
 	return IsEFlagSet( EFL_HAS_PLAYER_CHILD );
 }
 
+// TERROR:
+void CBaseEntity::FrictionRevertThink( void )
+{
+	SetFriction( m_flOverriddenFriction );
+}
+
 void CBaseEntity::SetFriction( float flFriction )
 { 
 	m_flFriction = flFriction;
-#if defined(ENABLE_FRICTION_OVERRIDE)
 	if ( GetIndexForThinkContext( "FrictionRevertThink" ) != NO_THINK_CONTEXT )
 	{
 		SetContextThink( NULL, TICK_NEVER_THINK, "FrictionRevertThink" );
 	}
-#endif
 }
 
-#if defined(ENABLE_FRICTION_OVERRIDE)
-void CBaseEntity::FrictionRevertThink( void )
+bool CBaseEntity::GetDemoRecordingState( KeyValues* pMsg )
 {
-	SetFriction( m_flOverriddenFriction );
+	VPROF_BUDGET( "CBaseEntity::GetDemoRecordingState", VPROF_BUDGETGROUP_TOOLS );
+
+	static ServerDemoPacket_BaseEntity currentState;
+
+	// Write entity index every frame
+	m_BaseEntityDemoPacket.m_nEntIndex = entindex();
+
+	// Setup the model lookup index if possible
+	char const* pszModelName = modelinfo->GetModelName( GetModel() );
+	static HKeySymbol serverDemoSym = KeyValuesSystem()->GetSymbolForString( "serverdemo" );
+	CServerDemo* pServerDemo = (CServerDemo*)pMsg->GetPtr( serverDemoSym );
+	Assert( pServerDemo );
+	if ( pszModelName && pszModelName[0] != '\0' && pServerDemo )
+	{
+		// Get model index for the given model name (do every frame)
+		m_BaseEntityDemoPacket.m_iModel = pServerDemo->LookupOrAddModel( pszModelName );
+	}
+	else
+	{
+		m_BaseEntityDemoPacket.m_iModel = -1;
+	}
+
+	CBaseEntity* pOwner = m_hOwnerEntity;
+	currentState.m_nOwner = pOwner ? pOwner->entindex() : -1;
+	currentState.m_fEffects = m_fEffects;
+	currentState.m_bVisible = !IsEffectActive( EF_NODRAW );
+	currentState.m_bRecordFinalVisibleSample = false;
+	currentState.m_vecRenderOrigin = GetAbsOrigin();//GetRenderOrigin();
+	currentState.m_vecRenderAngles = GetAbsAngles();//GetRenderAngles();
+
+	// If the bone merge effect is active we need to store the entity 
+	CBaseEntity* pFollowEnt = GetFollowedEntity();
+	if ( IsEffectActive( EF_BONEMERGE ) && pFollowEnt )
+	{
+		currentState.m_iFollowEntity = pFollowEnt->entindex();
+	}
+	else
+	{
+		currentState.m_iFollowEntity = -1;
+	}
+
+	// use EF_NOINTERP if the owner or a hierarchical parent has NO_INTERP
+	if ( pOwner && pOwner->IsEffectActive( EF_NOINTERP ) )
+	{
+		currentState.m_fEffects |= EF_NOINTERP;
+	}
+	CBaseEntity *pParent = GetMoveParent();
+	while ( pParent )
+	{
+		if ( pParent->IsEffectActive( EF_NOINTERP ) )
+		{
+			currentState.m_fEffects |= EF_NOINTERP;
+			break;
+		}
+
+		pParent = pParent->GetMoveParent();
+	}
+	
+	bool bDataChanged = false;
+	if ( m_bFirstRecordingFrame )
+	{
+		memcpy( &m_BaseEntityDemoPacket, &currentState, sizeof( currentState ) );
+		m_BaseEntityDemoPacket.m_fModified = (ServerDemoPacket_BaseEntity::ModifiedType_t)~0;
+		bDataChanged = true;
+	}
+	else
+	{
+		// Reset bitfield
+		m_BaseEntityDemoPacket.m_fModified = 0;
+
+		// Only copy what's changed between last frame and this frame - and set flags as needed
+		bDataChanged = m_BaseEntityDemoPacket.CompareAndCacheModifiedFields( currentState );
+	}
+
+	pMsg->SetInt( "type", DemoBufferPacketHeader_t::PACKETTYPE_BASEENTITY );
+	pMsg->SetPtr( "baseentity", &m_BaseEntityDemoPacket );
+
+	return bDataChanged;
 }
 
 
@@ -8769,7 +8509,6 @@ void CBaseEntity::OverrideFriction( float duration, float friction )
 	m_flFriction = friction;
 	SetContextThink( &CBaseEntity::FrictionRevertThink, gpGlobals->curtime + duration, "FrictionRevertThink" );
 }
-#endif
 
 void CBaseEntity::SetNetworkQuantizeOriginAngAngles( bool bQuantize )
 {
@@ -8817,66 +8556,32 @@ void CBaseEntity::NetworkQuantize( Vector &org, QAngle &angles )
 }
 
 //------------------------------------------------------------------------------
+// Purpose: Convenience method to requantize origin/angles to network precision
+//------------------------------------------------------------------------------
+void CBaseEntity::NetworkQuantize()
+{
+	if ( !m_bNetworkQuantizeOriginAndAngles )
+		return;
+	Vector origin = GetAbsOrigin();
+	QAngle angles = GetAbsAngles();
+	NetworkQuantize( origin, angles );
+	SetAbsOrigin( origin );
+	SetAbsAngles( angles );
+}
+
 bool CBaseEntity::ShouldLagCompensate() const
 {
 	return m_bLagCompensate;
 }
 
-
-//------------------------------------------------------------------------------
-void CBaseEntity::SetPendingTeamNum( int nTeamID )
+// variant script function parameters not currently supported so must explicitly name overloads
+void CBaseEntity::AddContextForScriptNumeric( const char *pName, float flValue, float duration )
 {
-	m_iPendingTeamNum = nTeamID;
+	char buf[64];
+	V_snprintf( buf, 63, "%f", flValue );
+	AddContext( pName, buf, gpGlobals->curtime + duration );
 }
 
-
-
-void CBaseEntity::ClearSpotRule( int bRuleFlags )
-{
-	m_nSpotRules = m_nSpotRules & ~bRuleFlags;
-}
-
-void CBaseEntity::SetSpotRules( int nRuleFlags )
-{
-	m_nSpotRules |= nRuleFlags;
-}
-
-bool CBaseEntity::IsSpotted()
-{
-	return m_bSpotted;
-}
-
-void CBaseEntity::SetIsSpotted( bool bSpotted )
-{
-	m_bSpotted = bSpotted;
-}
-
-void CBaseEntity::ClearSpottedBy( void )
-{
-	for ( int i = 0; i < kNumSpottedByMask; i++ )
-		m_bSpottedByMask.Set(i,0);
-}
-
-void CBaseEntity::SetIsSpottedBy( int nPlayerEntIndex )
-{
-	Assert( nPlayerEntIndex > 0 && nPlayerEntIndex <= MAX_PLAYERS );
-	if ( nPlayerEntIndex > 0 && nPlayerEntIndex <= MAX_PLAYERS )
-	{
-		int maskBitIndex = nPlayerEntIndex - 1; // player ents start at 1
-		int maskIndex = BitVec_Int( maskBitIndex );
-		m_bSpottedByMask.Set( maskIndex, m_bSpottedByMask.Get( maskIndex ) | BitVec_Bit( maskBitIndex ) );
-	}
-}
-
-int CBaseEntity::GetSpotRules( void )
-{
-	return m_nSpotRules;
-}
-
-bool CBaseEntity::CanBeSpotted( void )
-{
-	return ( m_nSpotRules != 0 );
-}
 
 
 //------------------------------------------------------------------------------
@@ -8915,11 +8620,7 @@ void CC_Ent_Create( const CCommand& args )
 			{
 				// Raise the end position a little up off the floor, place the npc and drop him down
 				tr.endpos.z += 12;
-
-				QAngle vecOppositePlayerAngles = pPlayer->GetAbsAngles();
-				vecOppositePlayerAngles[YAW] += 180;
-
-				entity->Teleport( &tr.endpos, &vecOppositePlayerAngles, NULL );
+				entity->Teleport( &tr.endpos, NULL, NULL );
 				UTIL_DropToFloor( entity, MASK_SOLID );
 			}
 		}
@@ -9020,7 +8721,7 @@ void CC_Ent_Orient( const CCommand& args )
 	if ( CC_GetCommandEnt( args, &pEnt, NULL, &vecPlayerAngles ) )
 	{
 		QAngle vecEntAngles = pEnt->GetAbsAngles();
-		if ( args.ArgC() == 3 && StringHasPrefixCaseSensitive( args[2], "allangles" ) )
+		if ( args.ArgC() == 3 && !Q_strncmp( args[2], "allangles", 9 ) )
 		{
 			vecEntAngles = vecPlayerAngles;
 		}

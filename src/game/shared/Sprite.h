@@ -91,18 +91,7 @@ public:
 	DECLARE_NETWORKCLASS();
 
 	CSprite();
-	virtual ~CSprite();
-
 	virtual void SetModel( const char *szModelName );
-
-#if defined( CLIENT_DLL )
-	virtual bool IsSprite( void ) const
-	{
-		return true;
-	};
-
-	bool IsClientOnly() const { return m_bClientOnly; }
-#endif
 
 	void Spawn( void );
 	void Precache( void );
@@ -230,9 +219,8 @@ public:
 	static CSprite *SpriteCreatePredictable( const char *module, int line, const char *pSpriteName, const Vector &origin, bool animate );
 
 #if defined( CLIENT_DLL )
-	float	GetRenderScale( void );
-	float	GetMaxRenderScale( void );
-	int		GetRenderBrightness( void );
+	virtual float	GetRenderScale( void );
+	virtual int		GetRenderBrightness( void );
 
 	virtual int		DrawModel( int flags, const RenderableInstance_t &instance );
 	virtual const	Vector& GetRenderOrigin();
@@ -243,21 +231,16 @@ public:
 	virtual void	ClientThink( void );
 	virtual void	OnDataChanged( DataUpdateType_t updateType );
 
-	static void RecreateAllClientside();
-	static void DestroyAllClientside();
-	static void ParseAllClientsideEntities(const char *pMapData);
-	static const char *ParseClientsideEntity( const char *pEntData );
-
-	bool InitializeClientside();
-
-	virtual bool KeyValue( const char *szKeyName, const char *szValue ) ;	
-#endif // CLIENT_DLL
-
+#endif
 public:
 	CNetworkHandle( CBaseEntity, m_hAttachedToEntity );
 	CNetworkVar( int, m_nAttachment );
 	CNetworkVar( float, m_flSpriteFramerate );
 	CNetworkVar( float, m_flFrame );
+#ifdef PORTAL
+	CNetworkVar( bool, m_bDrawInMainRender );
+	CNetworkVar( bool, m_bDrawInPortalRender );
+#endif
 
 	float		m_flDieTime;
 
@@ -281,10 +264,6 @@ private:
 	int			m_nStartBrightness;
 	int			m_nDestBrightness;		//Destination brightness
 	float		m_flBrightnessTimeStart;//Real time for brightness
-
-#ifdef CLIENT_DLL
-	bool		m_bClientOnly;
-#endif // CLIENT_DLL
 };
 
 

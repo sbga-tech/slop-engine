@@ -20,10 +20,8 @@ class CUtlMapDataOps : public CDefSaveRestoreOps
 public:
 	CUtlMapDataOps()
 	{
-		// These COMPILE_TIME_ASSERT checks need to be in individual scopes to avoid build breaks
-		// on MacOS and Linux due to a gcc bug.
-		{ UTLCLASS_SAVERESTORE_VALIDATE_TYPE( KEY_TYPE ); }
-		{ UTLCLASS_SAVERESTORE_VALIDATE_TYPE( FIELD_TYPE ); }
+		UTLCLASS_SAVERESTORE_VALIDATE_TYPE( KEY_TYPE );
+		UTLCLASS_SAVERESTORE_VALIDATE_TYPE( FIELD_TYPE );
 	}
 
 	virtual void Save( const SaveRestoreFieldInfo_t &fieldInfo, ISave *pSave )
@@ -35,7 +33,7 @@ public:
 			{
 				(fieldtype_t)KEY_TYPE, 
 				"K", 
-				0,
+				{ 0, 0 },
 				1, 
 				FTYPEDESC_SAVE, 
 				NULL, 
@@ -48,7 +46,7 @@ public:
 			{
 				(fieldtype_t)FIELD_TYPE, 
 				"T", 
-				offsetof(typename UTLMAP::Node_t, elem),
+				{ offsetof(typename UTLMAP::Node_t, elem), 0 },
 				1, 
 				FTYPEDESC_SAVE, 
 				NULL, 
@@ -65,8 +63,9 @@ public:
 			2,
 			"um",
 			NULL,
+			false,
+			false,
 			0,
-			NULL,
 #ifdef _DEBUG
 			true
 #endif
@@ -100,7 +99,7 @@ public:
 			{
 				(fieldtype_t)KEY_TYPE, 
 				"K", 
-				0,
+				{ 0, 0 },
 				1, 
 				FTYPEDESC_SAVE, 
 				NULL, 
@@ -113,7 +112,7 @@ public:
 			{
 				(fieldtype_t)FIELD_TYPE, 
 				"T", 
-				offsetof(typename UTLMAP::Node_t, elem),
+				{ offsetof(typename UTLMAP::Node_t, elem), 0 },
 				1, 
 				FTYPEDESC_SAVE, 
 				NULL, 
@@ -130,8 +129,9 @@ public:
 			2,
 			"um",
 			NULL,
+			false,
+			false,
 			0,
-			NULL,
 #ifdef _DEBUG
 			true
 #endif
@@ -192,7 +192,7 @@ public:
 //-------------------------------------
 
 #define DEFINE_UTLMAP(name,keyType,fieldtype) \
-	{ FIELD_CUSTOM, #name, offsetof(classNameTypedef,name), 1, FTYPEDESC_SAVE, NULL, CUtlMapDataopsInstantiator<keyType, fieldtype>::GetDataOps(&(((classNameTypedef *)0)->name)), NULL }
+	{ FIELD_CUSTOM, #name, { offsetof(classNameTypedef,name), 0 }, 1, FTYPEDESC_SAVE, NULL, CUtlMapDataopsInstantiator<keyType, fieldtype>::GetDataOps(&(((classNameTypedef *)0)->name)), NULL }
 
 
 #endif // SAVERESTORE_UTLMAP_H

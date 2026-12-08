@@ -8,8 +8,7 @@
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
-
-ConVar ZombieAirborneElevator( "z_elevator_in_air", "0" );
+static ConVar elevator_movedelay( "elevator_movedelay", "0.75", FCVAR_DEVELOPMENTONLY, "Time delay for elevator movement start." );
 
 //--------------------------------------------------------------------------------------------------------
 LINK_ENTITY_TO_CLASS( info_elevator_floor, CInfoElevatorFloor );
@@ -54,6 +53,7 @@ BEGIN_DATADESC( CFuncElevator )
 	// Inputs
 	DEFINE_INPUTFUNC( FIELD_STRING,  "MoveToFloor", InputMoveToFloor ),
 	DEFINE_INPUTFUNC( FIELD_STRING,  "Disable", InputDisable ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT,  "SetMaxSpeed", InputSetMaxSpeed ),
 
 	// Outputs
 	DEFINE_OUTPUT( m_OnReachedTop, "OnReachedTop" ),
@@ -61,8 +61,6 @@ BEGIN_DATADESC( CFuncElevator )
 
 	// Functions
 	DEFINE_FUNCTION( StopMoveSoundThink ),
-	// FIXMEL4DTOMAINMERGE
-	//DEFINE_FUNCTION( AccelerationThink ),
 
 END_DATADESC()
 
@@ -73,7 +71,6 @@ IMPLEMENT_SERVERCLASS_ST(CFuncElevator, DT_FuncElevator)
 	SendPropExclude( "DT_BaseEntity", "m_vecOrigin" ),
 	SendPropVector	(SENDINFO(m_vecOrigin), -1,  SPROP_NOSCALE|SPROP_CHANGES_OFTEN, 0.0f, HIGH_DEFAULT, SendProxy_Origin ),
 	SendPropFloat( SENDINFO( m_acceleration ), 0, SPROP_NOSCALE ),
-	SendPropFloat( SENDINFO( m_currentSpeed ), 0, SPROP_NOSCALE ),
 	SendPropFloat( SENDINFO( m_movementStartTime ), 0, SPROP_NOSCALE ),
 	SendPropFloat( SENDINFO( m_movementStartSpeed ), 0, SPROP_NOSCALE ),
 	SendPropFloat( SENDINFO( m_movementStartZ ), 0, SPROP_NOSCALE ),
@@ -81,12 +78,6 @@ IMPLEMENT_SERVERCLASS_ST(CFuncElevator, DT_FuncElevator)
 	SendPropFloat( SENDINFO( m_maxSpeed ), 0, SPROP_NOSCALE ),
 	SendPropBool( SENDINFO( m_isMoving ) ),
 END_SEND_TABLE()
-
-
-//--------------------------------------------------------------------------------------------------------
-CFuncElevator::CFuncElevator()
-{
-}
 
 
 //--------------------------------------------------------------------------------------------------------
@@ -200,12 +191,12 @@ void CFuncElevator::Spawn( void )
 	m_floors.Sort( FloorHeightSort );
 
 	m_movementStartTime = gpGlobals->curtime;
+	m_flMovementFinishTime = -1.0f;
 	m_movementStartSpeed = m_currentSpeed;
 	m_movementStartZ = GetAbsOrigin().z;
 	m_destinationFloorPosition = GetAbsOrigin().z;
 	SetThink(NULL);
 	m_targetFloor = NULL;
-	m_accelerationTimer.Start();
 	m_isMoving = false;
 	CreateVPhysics();
 }
@@ -313,7 +304,6 @@ EHANDLE CFuncElevator::GetButtonAtCurrentHeight( void ) const
 	return bestButton;
 }
 
-
 //--------------------------------------------------------------------------------------------------------
 void CFuncElevator::MoveTo( float destinationZ )
 {
@@ -322,9 +312,8 @@ void CFuncElevator::MoveTo( float destinationZ )
 
 	m_isMoving = true;
 
-	m_accelerationTimer.Start();
-
-	m_movementStartTime = gpGlobals->curtime;
+	m_movementStartTime = gpGlobals->curtime + elevator_movedelay.GetFloat();
+	m_flMovementFinishTime = -1.0f;
 	m_movementStartSpeed = m_currentSpeed;
 	m_movementStartZ = GetAbsOrigin().z;
 	m_destinationFloorPosition = destinationZ;
@@ -394,6 +383,15 @@ void CFuncElevator::InputDisable( inputdata_t &inputdata )
 
 	// ... and disable ourselves to prevent any future movement.
 	m_enabled = false;
+}
+
+//--------------------------------------------------------------------------------------------------------
+void CFuncElevator::InputSetMaxSpeed( inputdata_t &inputdata )
+{
+	if ( m_isMoving )
+		return;
+
+	m_maxSpeed = inputdata.value.Float();
 }
 
 
@@ -516,8 +514,7 @@ void CFuncElevator::Blocked( CBaseEntity *pOther )
 	// Hurt the blocker 
 	if ( m_flBlockDamage )
 	{
-		/*
-		if ( pOther->GetTeamNumber() == TEAM_SURVIVOR )
+		if ( IsASurvivorTeam( pOther->GetTeamNumber() ) )
 		{
 			// realistically, we still want to kill them if they're blocked against something not in our move hierarchy.
 			const trace_t &touchTrace = GetTouchTrace();
@@ -526,7 +523,6 @@ void CFuncElevator::Blocked( CBaseEntity *pOther )
 				return;
 			}
 		}
-		*/
 		pOther->TakeDamage( CTakeDamageInfo( this, this, m_flBlockDamage, DMG_CRUSH ) );
 	}
 }
@@ -567,38 +563,28 @@ bool CFuncElevator::IsPlayerOnElevator( CBasePlayer *player )
 		return false;
 
 	CBaseEntity *ground = player->GetGroundEntity();
-	if ( ground )
+	if ( !ground )
+		return false;
+
+	if ( ground == this )
+		return true;
+
+	CBaseEntity *groundParent = ground->GetParent();
+	while ( groundParent && ground->GetParent() && ground->GetParent() != groundParent )
 	{
-		CBaseEntity *groundParent = ground->GetParent();
-		while ( groundParent && ground->GetParent() && ground->GetParent() != groundParent )
-		{
-			groundParent = ground->GetParent();
-		}
-
-		CBaseEntity *groundMoveParent = ground->GetMoveParent();
-		while ( groundMoveParent && ground->GetMoveParent() && ground->GetMoveParent() != groundMoveParent )
-		{
-			groundMoveParent = ground->GetMoveParent();
-		}
-
-		if ( ground == this || groundMoveParent == this || groundParent == this )
-		{
-			return true;
-		}
+		groundParent = ground->GetParent();
 	}
 
-	if ( ZombieAirborneElevator.GetBool() )
+	if ( groundParent == this )
+		return true;
+
+	CBaseEntity *groundMoveParent = ground->GetMoveParent();
+	while ( groundMoveParent && ground->GetMoveParent() && ground->GetMoveParent() != groundMoveParent )
 	{
-		Extent extent;
-		GetCollideable()->WorldSpaceSurroundingBounds( &extent.lo, &extent.hi );
-		extent.hi.z += HumanHeight;
-		if ( extent.Contains( player->GetAbsOrigin() ) )
-		{
-			return true;
-		}
+		groundMoveParent = ground->GetMoveParent();
 	}
 
-	return false;
+	return ( groundMoveParent == this );
 }
 
 
@@ -607,7 +593,7 @@ bool CFuncElevator::IsPlayerOnElevator( CBasePlayer *player )
 class ElevatorPlayerCollector
 {
 public:
-	ElevatorPlayerCollector( CBaseEntity *elevator, int team )
+	ElevatorPlayerCollector( CFuncElevator *elevator, int team )
 	{
 		m_elevator = elevator;
 		m_team = team;
@@ -617,32 +603,14 @@ public:
 
 	bool operator()( CBasePlayer *player )
 	{
-		if ( !player->IsAlive() )
+		if ( player->GetTeamNumber() != m_team && 
+			m_team != TEAM_UNASSIGNED )
 			return true;
 
-		if ( player->GetTeamNumber() != m_team && m_team != TEAM_UNASSIGNED )
-			return true;
-
-		CBaseEntity *ground = player->GetGroundEntity();
-		if ( ground )
+		if ( m_elevator->IsPlayerOnElevator( player ) )
 		{
-			CBaseEntity *groundParent = ground->GetParent();
-			while ( groundParent && ground->GetParent() && ground->GetParent() != groundParent )
-			{
-				groundParent = ground->GetParent();
-			}
-
-			CBaseEntity *groundMoveParent = ground->GetMoveParent();
-			while ( groundMoveParent && ground->GetMoveParent() && ground->GetMoveParent() != groundMoveParent )
-			{
-				groundMoveParent = ground->GetMoveParent();
-			}
-
-			if ( ground == m_elevator || groundMoveParent == m_elevator || groundParent == m_elevator )
-			{
-				m_players.AddToTail( player );
-				return true;
-			}
+			m_players.AddToTail( player );
+			return true;
 		}
 
 		if ( m_extent.Contains( player->GetAbsOrigin() ) )
@@ -655,7 +623,7 @@ public:
 	}
 
 	CUtlVector< CBasePlayer * > m_players;
-	CBaseEntity *m_elevator;
+	CFuncElevator *m_elevator;
 	int m_team;
 	Extent m_extent;
 };
@@ -755,5 +723,166 @@ int CFuncElevator::DrawDebugTextOverlays( void )
 	return text_offset;
 }
 
+//--------------------------------------------------------------------------------------------------------
+class CMovableEnum : public CFlaggedEntitiesEnum
+{
+public:
+	CMovableEnum( CBaseEntity **pList, int listMax, int flagMask ) : CFlaggedEntitiesEnum( pList, listMax, flagMask )
+	{
+	}
+
+	virtual IterationRetval_t EnumElement( IHandleEntity *pHandleEntity )
+	{
+		CBaseEntity *pEntity = gEntList.GetBaseEntity( pHandleEntity->GetRefEHandle() );
+		if ( !pEntity )
+			return ITERATION_CONTINUE;
+
+		if ( !pEntity->IsPlayer() && pEntity->MyNextBotPointer() == NULL )
+			return ITERATION_CONTINUE;
+
+		return CFlaggedEntitiesEnum::EnumElement( pHandleEntity );
+	}
+};
+
+class CTraceFilterIgnoreMoveableObjects : public CTraceFilterSimple
+{
+public:
+	// It does have a base, but we'll never network anything below here..
+	DECLARE_CLASS_NOBASE( CTraceFilterSimple );
+
+	CTraceFilterIgnoreMoveableObjects( const IHandleEntity *passentity, int collisionGroup ) : CTraceFilterSimple(passentity, collisionGroup, NULL) {}
+	virtual bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
+	{
+		bool bShouldHit = CTraceFilterSimple::ShouldHitEntity(pHandleEntity, contentsMask);
+		if ( bShouldHit )
+		{
+			CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
+			if ( pEntity->VPhysicsGetObject() && !pEntity->VPhysicsGetObject()->IsMoveable() )
+				return true;
+			if ( pEntity->GetMoveType() == MOVETYPE_PUSH )
+				return true;
+		}
+		return false;
+	}
+};
 
 //--------------------------------------------------------------------------------------------------------
+//--------------------------------------------------------------------------------------------------------
+void CFuncElevator::PhysicsSimulate( void )
+{
+	if (m_nSimulationTick == gpGlobals->tickcount)
+		return;
+	m_nSimulationTick = gpGlobals->tickcount;
+
+	VPROF( "CFuncElevator::PhysicsSimulate" );
+
+	PhysicsRunThink();
+
+	if ( m_isMoving )
+	{
+		Vector lo, hi;
+		GetCollideable()->WorldSpaceSurroundingBounds( &lo, &hi );
+		hi.z += HumanHeight;
+		lo.z -= HumanHeight;
+
+		const int MaxMovedEntities = 128;
+		CBaseEntity *movedEntitiesList[ MaxMovedEntities ];
+		CMovableEnum enumerator( movedEntitiesList, MaxMovedEntities, 0 );
+		UTIL_EntitiesInBox( lo, hi, &enumerator );
+
+		Vector start = GetAbsOrigin();
+		Vector origin = start;
+		origin.z = GetCurrentHeight( "CFuncElevator::PhysicsSimulate" );
+		float deltaZ = origin.z - start.z;
+
+		bool moveDone = false;
+		if ( (m_movementStartZ == m_destinationFloorPosition) ||
+			(m_movementStartZ > m_destinationFloorPosition && origin.z <= m_destinationFloorPosition) ||
+			(m_movementStartZ < m_destinationFloorPosition && origin.z >= m_destinationFloorPosition) )
+		{
+			// We reached the end, we'll delay the moveDone flag for a second to let the client networking catch up
+			if ( m_flMovementFinishTime == -1.0f )
+			{
+				m_flMovementFinishTime = gpGlobals->curtime;
+			}
+
+			deltaZ = m_destinationFloorPosition - start.z;
+			origin.z = m_destinationFloorPosition;
+		}
+
+		if ( m_flMovementFinishTime != -1.0f && 
+			( gpGlobals->curtime >= m_flMovementFinishTime + elevator_movedelay.GetFloat() ) )
+		{
+			m_flMovementFinishTime = -1.0f;
+			moveDone = true;
+		}
+
+		SetAbsOrigin( origin );
+
+		PhysicsTouchTriggers( &start );
+		UpdatePhysicsShadowToCurrentPosition(gpGlobals->frametime);
+		if ( moveDone )
+		{
+			MoveDone();
+		}
+
+
+		for ( int i=0; i<enumerator.GetCount(); ++i )
+		{
+			CBaseEntity *entity = movedEntitiesList[i];
+			if ( entity->IsPlayer() )
+				continue;
+			Vector origin = entity->GetAbsOrigin();
+			Vector start = origin;
+			origin.z += deltaZ;
+#ifdef TERROR
+			// Player physics in L4D implements physics tests as a post-process.  Therefore it is necessary to ignore moveable
+			// physics objects here as they can prevent players from being pushed along by the elevator by falling/rolling into
+			// the player's space.  Since the player has no physics object he will not stop them and they will block his motion.
+			// When they are ignored here they will still be pushed away by the post process code in TerrorPlayer
+			CTraceFilterIgnoreMoveableObjects filter( entity, COLLISION_GROUP_PLAYER_MOVEMENT );
+#else
+			CTraceFilterSimple filter( entity, COLLISION_GROUP_PLAYER_MOVEMENT );
+#endif
+
+			// Find a nearby place to go to, if we're inside
+			trace_t trace;
+			UTIL_TraceEntity( entity, origin, origin, entity->PhysicsSolidMaskForEntity(), &filter, &trace );
+			if ( trace.fraction == 1.0f )
+			{
+				entity->SetAbsOrigin( origin );
+				entity->PhysicsTouchTriggers( &start );
+			}
+			else
+			{
+				Vector newOrigin = origin;
+				newOrigin.x += 8.0f;
+				newOrigin.y += 8.0f;
+				UTIL_TraceEntity( entity, newOrigin, newOrigin, entity->PhysicsSolidMaskForEntity(), &filter, &trace );
+				if ( trace.fraction != 1.0f )
+				{
+					newOrigin = origin;
+					newOrigin.x -= 8.0f;
+					newOrigin.y -= 8.0f;
+					UTIL_TraceEntity( entity, newOrigin, newOrigin, entity->PhysicsSolidMaskForEntity(), &filter, &trace );
+					if ( trace.fraction != 1.0f )
+					{
+						newOrigin = origin;
+						newOrigin.z -= deltaZ * 2;
+						UTIL_TraceEntity( entity, newOrigin, newOrigin, entity->PhysicsSolidMaskForEntity(), &filter, &trace );
+					}
+				}
+
+				if ( trace.fraction != 1.0f )
+				{
+					entity->SetAbsOrigin( newOrigin );
+					entity->PhysicsTouchTriggers( &start );
+				}
+			}
+		}
+	}
+	else
+	{
+		m_currentSpeed = 0.0f;
+	}
+}
