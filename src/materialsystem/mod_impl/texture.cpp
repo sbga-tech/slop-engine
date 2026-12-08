@@ -22,10 +22,8 @@ CUtlDict<int> s_Exclusions;
 CUtlVector<CTexture *> s_Textures, s_Coarse;
 CTexture *s_Standards[TEXTURE_MAX_STD_TEXTURES]{};
 CTexture *s_Error;
-int s_StreamingSuspended;
 CInterlockedInt s_CleanupRequested{ 0 };
 unsigned s_NextAnonymous;
-FileCacheHandle_t s_FileCache;
 
 struct TextureJob
 {
@@ -33,6 +31,7 @@ struct TextureJob
 	IAsyncTextureOperationReceiver *receiver;
 	void *args;
 	uint32 flags;
+	uint32 runtimeFlags;
 	uint64 revision;
 	FSAsyncControl_t control = nullptr;
 	CInterlockedInt finished{ 0 };
@@ -47,8 +46,8 @@ CUtlVector<TextureJob *> s_Jobs;
 bool IsCoarse( const TextureState &state )
 {
 	return state.m_Source == TextureState::Source::File &&
-	    ( state.m_Flags & TEXTUREFLAGS_STREAMABLE ) == TEXTUREFLAGS_STREAMABLE_COARSE &&
-	    state.m_AuthoredMips > STREAMING_START_MIPMAP && state.m_MipBias > 0 &&
+	    ( state.m_RuntimeFlags & kTextureStreamable ) == kTextureStreamableCoarse &&
+	    state.m_AuthoredMips > kStreamingStartMipmap && state.m_MipBias > 0 &&
 	    state.m_DimensionLimit != 0 && !state.m_LoadFailed;
 }
 
@@ -62,17 +61,6 @@ int Exclusion( const char *name )
 {
 	const int index = s_Exclusions.Find( name );
 	return s_Exclusions.IsValidIndex( index ) ? s_Exclusions[index] : -1;
-}
-
-bool PrefetchMissing( const char *name )
-{
-	if ( !s_FileCache || ( name[0] == '/' && name[1] == '/' ) )
-		return false;
-	char filename[MAX_PATH];
-	V_snprintf( filename, sizeof( filename ), "materials/%s.vtf", name );
-	const char *file = filename;
-	g_pFullFileSystem->AddFilesToFileCache( s_FileCache, &file, 1, "GAME" );
-	return true;
 }
 
 CTexture &RegisterFile( const char *name, const char *group, bool complain )
@@ -130,18 +118,19 @@ void StartTextureJob( TextureJob &job )
 	}
 }
 
-void QueueTextureJob( CTexture &texture, uint32 flags, IAsyncTextureOperationReceiver *receiver, void *args )
+void QueueTextureJob( CTexture &texture, uint32 flags, uint32 runtimeFlags,
+    IAsyncTextureOperationReceiver *receiver, void *args )
 {
 	const auto &state = TextureAccess::Data( texture );
-	auto *job = new TextureJob{ &texture, receiver, args, flags, state.m_Revision };
+	auto *job = new TextureJob{ &texture, receiver, args, flags, runtimeFlags, state.m_Revision };
 	RetainTexture( &texture );
 	if ( receiver )
 		receiver->AddRef();
 	TextureFilename( texture, job->filename, sizeof( job->filename ) );
 	s_Jobs.AddToTail( job );
-	if ( state.m_Source != TextureState::Source::File || ( state.m_Revision && !( flags & TEXTUREFLAGS_STREAMABLE ) ) )
+	if ( state.m_Source != TextureState::Source::File || ( state.m_Revision && !( runtimeFlags & kTextureStreamable ) ) )
 		job->finished = 1; // Cached result; callback still runs at the frame boundary.
-	else if ( !s_StreamingSuspended || !( flags & TEXTUREFLAGS_STREAMABLE ) )
+	else
 		StartTextureJob( *job );
 }
 
@@ -372,7 +361,7 @@ uint32 TextureAlphaFlags( ImageFormat format )
 {
 	if ( format >= IMAGE_FORMAT_RGBA8888 && format <= IMAGE_FORMAT_DXT5_RUNTIME )
 	{
-		const int alpha = ImageLoader::ImageFormatInfo( format ).m_NumAlphaBits;
+		const int alpha = ImageLoader::ImageFormatInfo( format ).m_nNumAlphaBits;
 		return alpha == 1 ? TEXTUREFLAGS_ONEBITALPHA : alpha > 1 ? TEXTUREFLAGS_EIGHTBITALPHA :
 		                                                           0;
 	}
@@ -529,7 +518,7 @@ void CTexture::IncrementReferenceCount()
 
 void CTexture::DecrementReferenceCount()
 {
-	if ( --m_State->m_Refs == 0 && ( m_State->m_Flags & TEXTUREFLAGS_IMMEDIATE_CLEANUP ) )
+	if ( --m_State->m_Refs == 0 && ( m_State->m_RuntimeFlags & kTextureImmediateCleanup ) )
 		s_CleanupRequested = 1;
 }
 
@@ -804,9 +793,7 @@ void ShutdownTextures()
 	for ( auto &texture : s_Standards )
 		texture = nullptr;
 	s_Error = nullptr;
-	s_StreamingSuspended = 0;
 	s_CleanupRequested = 0;
-	s_FileCache = nullptr;
 }
 
 void ReleaseTextureResources()
@@ -954,8 +941,6 @@ ITexture *CMaterialSystem::FindTexture( const char *name, const char *group, boo
 		const char *key = ResolveTextureName( name, normalized );
 		if ( !key || !*key )
 			return s_Error;
-		if ( PrefetchMissing( key ) )
-			return s_Error; // The cache discovery pass doesn't create GPU textures or dictionary entries.
 		texture = &RegisterFile( key, group, complain );
 	}
 	if ( DownloadTextureNow( *texture, nullptr, static_cast<uint32>( flags ) ) )
@@ -1007,12 +992,6 @@ ITexture *CMaterialSystem::CreateNamedTextureFromBitsEx( const char *name, const
 	return &texture;
 }
 
-ITexture *CMaterialSystem::CreateTextureFromBits( int w, int h, int mips, ImageFormat format, int bytes, byte *bits )
-{
-	return CreateNamedTextureFromBitsEx( nullptr, TEXTURE_GROUP_OTHER, w, h, mips, format, bytes, bits,
-	    TEXTUREFLAGS_SINGLECOPY );
-}
-
 void CMaterialSystem::AddTextureAlias( const char *alias, const char *name )
 {
 	MaterialTransaction transaction;
@@ -1033,8 +1012,10 @@ void CMaterialSystem::RemoveTextureAlias( const char *alias )
 	s_Aliases.Remove( key );
 }
 
-void CMaterialSystem::SetExcludedTextures( const char *script )
+void CMaterialSystem::SetExcludedTextures( const char *script, bool usingWeaponModelCache )
 {
+	// The weapon-model cache's forced excludes are console-only; on PC the script is the whole exclusion set.
+	(void)usingWeaponModelCache;
 	MaterialTransaction transaction;
 	s_Exclusions.RemoveAll();
 	CUtlBuffer text( 0, 0, CUtlBuffer::TEXT_BUFFER );
@@ -1062,6 +1043,20 @@ void CMaterialSystem::SetExcludedTextures( const char *script )
 		if ( key[0] && !s_Exclusions.HasElement( key ) )
 			s_Exclusions.Insert( key, limit );
 	}
+}
+
+void CMaterialSystem::ClearForceExcludes()
+{
+	// Forced excludes are a temporary weapon-model-cache state that only exists on consoles.
+}
+
+bool CMaterialSystem::GetTextureInformation( const char *name, MaterialTextureInfo_t &info ) const
+{
+	// The PC exclude registry is the script list applied by SetExcludedTextures.
+	char key[MAX_PATH];
+	NormalizeTextureName( name, key, sizeof( key ) );
+	info.iExcludeInformation = Exclusion( key );
+	return true;
 }
 
 void CMaterialSystem::UpdateExcludedTextures()
@@ -1117,11 +1112,6 @@ void CMaterialSystem::DebugPrintUsedTextures()
 	}
 }
 
-void CMaterialSystem::SetAsyncTextureLoadCache( void *cache )
-{
-	s_FileCache = cache;
-}
-
 void CMaterialSystem::AsyncFindTexture( const char *name, const char *group, IAsyncTextureOperationReceiver *receiver,
     void *args, bool complain, int flags )
 {
@@ -1133,19 +1123,7 @@ void CMaterialSystem::AsyncFindTexture( const char *name, const char *group, IAs
 		const char *key = ResolveTextureName( name, normalized );
 		texture = key && *key ? &RegisterFile( key, group, complain ) : s_Error;
 	}
-	QueueTextureJob( *texture, static_cast<uint32>( flags ), receiver, args );
-}
-
-void CMaterialSystem::SuspendTextureStreaming()
-{
-	++s_StreamingSuspended;
-}
-
-void CMaterialSystem::ResumeTextureStreaming()
-{
-	Assert( s_StreamingSuspended > 0 );
-	if ( s_StreamingSuspended > 0 )
-		--s_StreamingSuspended;
+	QueueTextureJob( *texture, static_cast<uint32>( flags ), 0, receiver, args );
 }
 
 void UpdateTextureStreaming()
@@ -1158,33 +1136,25 @@ void UpdateTextureStreaming()
 		{
 			auto &texture = *s_Textures[i];
 			const auto &state = TextureAccess::Data( texture );
-			if ( !state.m_Standard && state.m_Refs == 0 && ( state.m_Flags & TEXTUREFLAGS_IMMEDIATE_CLEANUP ) )
+			if ( !state.m_Standard && state.m_Refs == 0 && ( state.m_RuntimeFlags & kTextureImmediateCleanup ) )
 				RetireTexture( texture );
 		}
 	}
-	if ( !s_StreamingSuspended )
+	for ( int i = s_Coarse.Count() - 1; i >= 0; --i )
 	{
-		for ( int i = s_Coarse.Count() - 1; i >= 0; --i )
+		auto *texture = s_Coarse[i];
+		const auto &state = TextureAccess::Data( *texture );
+		if ( !IsCoarse( state ) || state.m_WantsFine )
 		{
-			auto *texture = s_Coarse[i];
-			const auto &state = TextureAccess::Data( *texture );
-			if ( !IsCoarse( state ) || state.m_WantsFine )
-			{
-				s_Coarse.FastRemove( i );
-				if ( IsCoarse( state ) )
-					QueueTextureJob( *texture, static_cast<uint32>( TEXTUREFLAGS_STREAMABLE ), nullptr, nullptr );
-			}
+			s_Coarse.FastRemove( i );
+			if ( IsCoarse( state ) )
+				QueueTextureJob( *texture, 0, kTextureStreamable, nullptr, nullptr );
 		}
 	}
 
 	for ( int i = 0; i < s_Jobs.Count(); )
 	{
 		auto *job = s_Jobs[i];
-		if ( s_StreamingSuspended && ( job->flags & TEXTUREFLAGS_STREAMABLE ) )
-		{
-			++i;
-			continue;
-		}
 		if ( !job->finished && !job->control )
 			StartTextureJob( *job );
 		if ( !job->finished )
@@ -1201,8 +1171,9 @@ void UpdateTextureStreaming()
 			{
 				MaterialTransaction transaction;
 				++state.m_Revision;
-				state.m_CreationFlags |= job->flags & ~TEXTUREFLAGS_STREAMABLE;
-				state.m_LoadFailed = !UploadFileTexture( *job->texture, job->image, job->flags );
+				state.m_CreationFlags |= job->flags;
+				state.m_RuntimeFlags = job->runtimeFlags;
+				state.m_LoadFailed = !UploadFileTexture( *job->texture, job->image );
 				TrackStreaming( *job->texture );
 			}
 			else if ( job->error && !state.m_Revision )
@@ -1228,20 +1199,5 @@ void CollectUnusedTextures()
 		if ( !state.m_Standard && state.m_Refs == 0 )
 			RetireTexture( texture );
 	}
-}
-
-ITextureCompositor *CMaterialSystem::NewTextureCompositor( int, int, const char *, int, uint64, KeyValues *, uint32 )
-{
-	return nullptr; // Optional texture-compositor feature is not advertised on DX12.
-}
-
-bool CMaterialSystem::AddTextureCompositorTemplate( const char *, KeyValues *, int )
-{
-	return false;
-}
-
-bool CMaterialSystem::VerifyTextureCompositorTemplates()
-{
-	return false;
 }
 } // namespace materialsystem_mod

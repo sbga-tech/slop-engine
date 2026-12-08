@@ -9,17 +9,14 @@ namespace materialsystem_mod
 {
 namespace
 {
-// The SDK bitmap library predates these enum values. Keep native formats out of its format table.
+// Native formats sit after 2019's enum and are indexed as one contiguous block.
 constexpr ImageFormatInfo_t kNativeFormats[] = {
-    { "R8", 1, 8, 0, 0, 0, false },
-    { "BC7", 0, 0, 0, 0, 0, true },
-    { "BC6H_SF16", 0, 0, 0, 0, 0, true },
-    { "BC6H_UF16", 0, 0, 0, 0, 0, true },
-    { "RG1616F", 4, 16, 16, 0, 0, false },
-    { "R16F", 2, 16, 0, 0, 0, false },
-    { "RGBA1010102", 4, 10, 10, 10, 2, false },
-    { "RG1616", 4, 16, 16, 0, 0, false },
-    { "R11G11B10F", 4, 11, 11, 10, 0, false },
+    { "R8", 1, 8, 0, 0, 0, 0, 0, false, false, false },
+    { "BC7", 0, 0, 0, 0, 8, 0, 0, true, false, false },
+    { "BC6H_SF16", 0, 0, 0, 0, 0, 0, 0, true, true, false },
+    { "BC6H_UF16", 0, 0, 0, 0, 0, 0, 0, true, true, false },
+    { "RG1616", 4, 16, 16, 0, 0, 0, 0, false, false, false },
+    { "R11G11B10F", 4, 11, 11, 10, 0, 0, 0, false, true, false },
 };
 static_assert( _countof( kNativeFormats ) == NUM_IMAGE_FORMATS - IMAGE_FORMAT_R8 );
 
@@ -30,7 +27,7 @@ int Blocks( int pixels )
 
 size_t RowBytes( int width, const ImageFormatInfo_t &info )
 {
-	return info.m_IsCompressed ? size_t( Blocks( width ) ) * 16 : size_t( width ) * info.m_NumBytes;
+	return info.m_bIsCompressed ? size_t( Blocks( width ) ) * 16 : size_t( width ) * info.m_nNumBytes;
 }
 
 StandardTextureView StandardTexture( StandardTextureId_t id, bool sampling )
@@ -97,7 +94,7 @@ bool CShaderUtil::ConvertImageFormat( unsigned char *source, ImageFormat sourceF
 	const size_t dstPitch = destStride ? static_cast<size_t>( destStride ) : row;
 	if ( sourceStride < 0 || destStride < 0 || srcPitch < row || dstPitch < row )
 		return false;
-	const int rows = info.m_IsCompressed ? Blocks( height ) : height;
+	const int rows = info.m_bIsCompressed ? Blocks( height ) : height;
 	if ( srcPitch == row && dstPitch == row )
 		memmove( destination, source, row * rows );
 	else
@@ -120,7 +117,7 @@ int CShaderUtil::GetMemRequired( int width, int height, int depth, ImageFormat f
 	for ( ;; )
 	{
 		const size_t row = RowBytes( width, info );
-		const size_t rows = info.m_IsCompressed ? Blocks( height ) : height;
+		const size_t rows = info.m_bIsCompressed ? Blocks( height ) : height;
 		const size_t limit = ( INT_MAX - bytes ) / depth;
 		if ( row > limit / rows )
 			return 0;

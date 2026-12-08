@@ -40,7 +40,7 @@ int ReadFloats( const char *text, float *values, int limit, char close )
 	return *text == close ? count : 0;
 }
 
-bool ReadMatrix( const char *text, VMatrix &matrix, bool matrix4x2 )
+bool ReadMatrix( const char *text, VMatrix &matrix )
 {
 	text += strspn( text, " \t\r\n" );
 	if ( *text == '[' )
@@ -50,12 +50,6 @@ bool ReadMatrix( const char *text, VMatrix &matrix, bool matrix4x2 )
 		if ( count == 16 )
 		{
 			memcpy( matrix.Base(), data, sizeof( data ) );
-			return true;
-		}
-		if ( matrix4x2 && count == 8 )
-		{
-			matrix = kIdentity;
-			memcpy( matrix.Base(), data, 8 * sizeof( float ) );
 			return true;
 		}
 		return false;
@@ -727,8 +721,8 @@ void SetVmtVar( IMaterialVar &var, const char *value, int type )
 	}
 
 	VMatrix matrix;
-	const bool matrixType = type == SHADER_PARAM_TYPE_MATRIX || type == SHADER_PARAM_TYPE_MATRIX4X2;
-	if ( ( type < 0 || matrixType ) && ReadMatrix( value, matrix, type == SHADER_PARAM_TYPE_MATRIX4X2 ) )
+	const bool matrixType = type == SHADER_PARAM_TYPE_MATRIX;
+	if ( ( type < 0 || matrixType ) && ReadMatrix( value, matrix ) )
 	{
 		var.SetMatrixValue( matrix );
 		return;

@@ -41,12 +41,12 @@ private:
 	IVTFTexture *m_Image;
 };
 
-int CreationFlags( uint32 flags, bool managed )
+int CreationFlags( uint32 flags, uint32 runtimeFlags, bool managed )
 {
 	int result = managed ? TEXTURE_CREATE_MANAGED : 0;
 	if ( flags & TEXTUREFLAGS_ENVMAP )
 		result |= TEXTURE_CREATE_CUBEMAP;
-	if ( flags & TEXTUREFLAGS_STAGING_MEMORY )
+	if ( runtimeFlags & kTextureStagingMemory )
 		result = ( result & ~TEXTURE_CREATE_MANAGED ) | TEXTURE_CREATE_SYSMEM;
 	if ( flags & TEXTUREFLAGS_VERTEXTEXTURE )
 		result |= TEXTURE_CREATE_VERTEXTEXTURE;
@@ -88,7 +88,8 @@ int MipSkip( const TextureState &state, const CVtfReader *reader = nullptr )
 	const auto &caps = HardwareCaps();
 	int maxWidth = caps.MaxTextureWidth(), maxHeight = caps.MaxTextureHeight();
 	int bias = 0;
-	if ( !( flags & ( TEXTUREFLAGS_NOLOD | TEXTUREFLAGS_IGNORE_PICMIP | TEXTUREFLAGS_STAGING_MEMORY ) ) )
+	if ( !( flags & TEXTUREFLAGS_NOLOD ) &&
+	    !( state.m_RuntimeFlags & ( kTextureIgnorePicmip | kTextureStagingMemory ) ) )
 	{
 		bias = static_cast<int>( g_config.skipMipLevels );
 		if ( const auto *resource = reader ? reader->FindVtfResource( VTF_RESOURCE_LOD ) : nullptr )
@@ -192,7 +193,7 @@ bool UploadBits( TextureState &state )
 	state.m_MipBias = MipSkip( state );
 	state.m_Actual = MipExtent( state.m_Mapping, state.m_MipBias );
 	state.m_Mips = state.m_AuthoredMips - state.m_MipBias;
-	if ( !AllocateImages( state, CreationFlags( state.m_Flags, false ) ) )
+	if ( !AllocateImages( state, CreationFlags( state.m_Flags, state.m_RuntimeFlags, false ) ) )
 		return false;
 
 	const auto layout = TextureLayout( state.m_SourceFormat );
@@ -235,7 +236,7 @@ bool UploadProcedural( CTexture &texture, Rect_t *rect )
 		state.m_Actual = size;
 		state.m_Mips = state.m_AuthoredMips - bias;
 		ReleaseTextureStorage( state );
-		if ( !AllocateImages( state, CreationFlags( state.m_Flags, false ) | TEXTURE_CREATE_DYNAMIC ) )
+		if ( !AllocateImages( state, CreationFlags( state.m_Flags, state.m_RuntimeFlags, false ) | TEXTURE_CREATE_DYNAMIC ) )
 			return false;
 	}
 	if ( !state.m_Regenerator )
@@ -370,7 +371,7 @@ void ShutdownTextureUpload()
 void ReadNativeTextureExtent( TextureState &state )
 {
 	shaderapidx12::ResolvedComputeViewDX12 view;
-	if ( TextureBackend().ResolveTextureView( state.m_Handles[0], { 0, 1 }, false, view ) )
+	if ( HasTextureBackend() && TextureBackend().ResolveTextureView( state.m_Handles[0], { 0, 1 }, false, view ) )
 	{
 		// Existing DX12 low-memory policy can drop authored top mips or shorten legacy bloom targets.
 		const auto desc = view.resource->GetDesc();
@@ -413,14 +414,12 @@ void SetTextureSampler( const TextureState &state, ShaderAPITextureHandle_t hand
 	g_pShaderAPI->TexMagFilter( mag );
 }
 
-bool UploadFileTexture( CTexture &texture, const CVtfReader &reader, uint32 flags )
+bool UploadFileTexture( CTexture &texture, const CVtfReader &reader )
 {
 	auto &state = TextureAccess::Data( texture );
 	const VtfInfo_t &info = reader.GetInfo();
 	state.m_Mapping = { info.m_nWidth, info.m_nHeight, info.m_nDepth };
 	state.m_Flags = info.m_nFlags | state.m_CreationFlags;
-	if ( flags & TEXTUREFLAGS_STREAMABLE )
-		state.m_Flags = ( state.m_Flags & ~TEXTUREFLAGS_STREAMABLE ) | ( flags & TEXTUREFLAGS_STREAMABLE );
 	state.m_Flags &= ~( TEXTUREFLAGS_PROCEDURAL | TEXTUREFLAGS_RENDERTARGET | TEXTUREFLAGS_DEPTHRENDERTARGET );
 	state.m_SourceFormat = info.m_Format;
 	state.m_Frames = info.m_nFrameCount;
@@ -429,8 +428,8 @@ bool UploadFileTexture( CTexture &texture, const CVtfReader &reader, uint32 flag
 	const bool cube = texture.IsCubeMap();
 	const bool mipmapped = !( state.m_Flags & TEXTUREFLAGS_NOMIP ) &&
 	    ( !cube || HardwareCaps().SupportsMipmappedCubemaps() );
-	const int streamSkip = ( state.m_Flags & TEXTUREFLAGS_STREAMABLE ) == TEXTUREFLAGS_STREAMABLE_COARSE ?
-	    STREAMING_START_MIPMAP :
+	const int streamSkip = ( state.m_RuntimeFlags & kTextureStreamable ) == kTextureStreamableCoarse ?
+	    kStreamingStartMipmap :
 	    0;
 	const auto range = SelectVtfUpload( info, MipSkip( state ) + streamSkip, mipmapped, cube );
 	state.m_MipBias = range.firstMip;
@@ -446,7 +445,7 @@ bool UploadFileTexture( CTexture &texture, const CVtfReader &reader, uint32 flag
 		return true; // Whitelisted exclusion: keep metadata, but sample the manager's error image.
 	ReleaseTextureStorage( state );
 	const uint32 uploadFlags = cube ? state.m_Flags : state.m_Flags & ~TEXTUREFLAGS_ENVMAP;
-	if ( !AllocateImages( state, CreationFlags( uploadFlags, state.m_Frames == 1 ) ) )
+	if ( !AllocateImages( state, CreationFlags( uploadFlags, state.m_RuntimeFlags, state.m_Frames == 1 ) ) )
 	{
 		WarnTexture( state, "could not allocate image storage" );
 		return false;
@@ -504,9 +503,7 @@ bool DownloadTextureNow( CTexture &texture, Rect_t *rect, uint32 flags )
 		break;
 	case TextureState::Source::File:
 	{
-		state.m_CreationFlags |= flags & ~TEXTUREFLAGS_STREAMABLE;
-		if ( flags & TEXTUREFLAGS_STREAMABLE )
-			state.m_Flags = ( state.m_Flags & ~TEXTUREFLAGS_STREAMABLE ) | ( flags & TEXTUREFLAGS_STREAMABLE );
+		state.m_CreationFlags |= flags;
 		char filename[MAX_PATH];
 		TextureFilename( texture, filename, sizeof( filename ) );
 		CUtlBuffer bytes;
@@ -516,7 +513,7 @@ bool DownloadTextureNow( CTexture &texture, Rect_t *rect, uint32 flags )
 		else if ( const char *error = reader.Load( bytes.Base(), bytes.TellMaxPut() ) )
 			WarnTexture( state, error );
 		else
-			ok = UploadFileTexture( texture, reader, state.m_Flags & TEXTUREFLAGS_STREAMABLE );
+			ok = UploadFileTexture( texture, reader );
 		break;
 	}
 	case TextureState::Source::Lightmap:

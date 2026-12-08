@@ -170,8 +170,11 @@ void CopyLockedIndices( const IndexDesc_t &destination, const void *source, Mate
 		RebaseIndices( destination.m_pIndices, static_cast<const unsigned short *>( source ), count, vertexDelta );
 }
 
-IMesh *CMatRenderContext::CreateStaticMesh( VertexFormat_t format, const char *group, IMaterial *material )
+IMesh *CMatRenderContext::CreateStaticMesh( VertexFormat_t format, const char *group, IMaterial *material,
+    VertexStreamSpec_t *streamSpec )
 {
+	// Our device keeps one vertex stream per mesh; the DX8 multi-stream hint has no effect.
+	(void)streamSpec;
 	return g_pShaderDevice->CreateStaticMesh( format, group, material );
 }
 
@@ -238,9 +241,9 @@ IVertexBuffer *CMatRenderContext::GetDynamicVertexBuffer( int stream, VertexForm
 	return g_pShaderDevice->GetDynamicVertexBuffer( stream, format, buffered );
 }
 
-IIndexBuffer *CMatRenderContext::GetDynamicIndexBuffer( MaterialIndexFormat_t format, bool buffered )
+IIndexBuffer *CMatRenderContext::GetDynamicIndexBuffer()
 {
-	return g_pShaderDevice->GetDynamicIndexBuffer( format, buffered );
+	return g_pShaderDevice->GetDynamicIndexBuffer( MATERIAL_INDEX_FORMAT_16BIT, true );
 }
 
 void CMatRenderContext::BindVertexBuffer( int stream, IVertexBuffer *buffer, int offset, int firstVertex, int count,
@@ -299,10 +302,11 @@ void CMatRenderContext::BindBatch( IMesh *vertices, IMaterial *autoBind )
 	state.m_BatchMesh->SetPrimitiveType( MATERIAL_TRIANGLES );
 }
 
-void CMatRenderContext::DrawBatch( int firstIndex, int count )
+void CMatRenderContext::DrawBatch( MaterialPrimitiveType_t primType, int firstIndex, int count )
 {
 	IMesh *mesh = ContextAccess::Logical( *this ).m_BatchMesh;
 	Assert( mesh );
+	mesh->SetPrimitiveType( primType );
 	mesh->Draw( firstIndex, count );
 }
 

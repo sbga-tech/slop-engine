@@ -95,10 +95,26 @@ IShaderSystem &ShaderSystemInterface()
 	return s_ShaderSystem;
 }
 
-bool InitShaders( CreateInterfaceFn factory )
+// The shader DLLs (shaderlib) connect against the material system and read the config and cvars directly;
+// nothing outside this module asks the material-system factory for those two.
+void *ShaderDLLFactory( const char *name, int *result )
+{
+	void *value = nullptr;
+	if ( !V_strcmp( name, MATERIALSYSTEM_CONFIG_VERSION ) )
+		value = &g_config;
+	else if ( !V_strcmp( name, CVAR_INTERFACE_VERSION ) )
+		value = g_pCVar;
+	else
+		return HostFactory( name, result );
+	if ( result )
+		*result = IFACE_OK;
+	return value;
+}
+
+bool InitShaders( CreateInterfaceFn )
 {
 	Assert( !s_ShaderModule.module );
-	return LoadShaderModule( "stdshader_dx12.dll", factory );
+	return LoadShaderModule( "stdshader_dx12.dll", ShaderDLLFactory );
 }
 
 void ShutdownShaders()
@@ -262,7 +278,7 @@ void CShaderSystem::TakeSnapshot()
 {
 	CShaderPassScope *scope = CShaderPassScope::s_Current;
 	Assert( scope );
-	if ( HardwareCaps().SupportsPixelShaders_2_b() )
+	if ( HardwareCaps().GetDXSupportLevel() >= 92 )
 	{
 		g_pShaderShadow->EnableTexture( SHADER_SAMPLER15, true );
 		g_pShaderShadow->EnableSRGBRead( SHADER_SAMPLER15, true );
@@ -283,7 +299,7 @@ void CShaderSystem::DrawSnapshot( bool draw )
 	{
 		if ( scope->m_Dispatch )
 		{
-			if ( TextureBackend().IsComputeSnapshot( snapshots[pass] ) )
+			if ( HasTextureBackend() && TextureBackend().IsComputeSnapshot( snapshots[pass] ) )
 				TextureBackend().DispatchMaterialPass( *scope->m_Dispatch );
 		}
 		else
@@ -425,7 +441,7 @@ void DispatchMaterialPasses( IMaterial &material, const shaderapidx12::ComputeDi
 		return;
 	MaterialSnapshotSet &variant = passes.variants[0];
 	if ( ( params[FLAGS]->GetIntValue() & MATERIAL_VAR_NO_DRAW ) || variant.snapshots.IsEmpty() ||
-	    !TextureBackend().IsComputeSnapshot( variant.snapshots[0] ) )
+	    !HasTextureBackend() || !TextureBackend().IsComputeSnapshot( variant.snapshots[0] ) )
 		return;
 	for ( CBasePerMaterialContextData *context : variant.contexts )
 	{

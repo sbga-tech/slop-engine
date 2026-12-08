@@ -31,7 +31,7 @@ IShaderUtil *g_pShaderUtil = nullptr;
 ICvar *g_pCVar = nullptr;
 extern "C"
 {
-	__declspec( dllexport ) ICvar *cvar = nullptr;
+	ICvar *cvar = nullptr;
 }
 IFileSystem *g_pFullFileSystem = nullptr;
 IMaterialSystem *g_pMaterialSystem = nullptr;
@@ -53,6 +53,8 @@ CreateInterfaceFn s_CvarFactory;
 CreateInterfaceFn s_BackendFactory;
 CreateInterfaceFn s_ModeFactory;
 HMODULE s_BackendModule;
+char s_ShaderAPIName[MAX_PATH] = "shaderapidx12.dll";
+bool s_SoftwareBackend;
 IShaderDynamicAPI *s_DynamicAPI;
 shaderapidx12::IMatSysBackendDX12 *s_TextureBackend;
 CInterlockedInt s_FramebufferResized; // Present signals; the producer restores targets at quiescence.
@@ -148,15 +150,14 @@ ConVar mat_queue_mode( "mat_queue_mode", "-1", FCVAR_ARCHIVE,
 
 #define MOD_CONFIG_VARS( FLAG, FIELD )                                                                     \
 	FLAG( mat_vsync, "0", 0, MATSYS_VIDCFG_FLAGS_NO_WAIT_FOR_VSYNC, true )                                 \
-	FLAG( mat_trilinear, "0", 0, MATSYS_VIDCFG_FLAGS_FORCE_TRILINEAR, false )                              \
 	FLAG( mat_specular, "1", 0, MATSYS_VIDCFG_FLAGS_DISABLE_SPECULAR, true )                               \
 	FLAG( mat_bumpmap, "1", 0, MATSYS_VIDCFG_FLAGS_DISABLE_BUMPMAP, true )                                 \
+	FLAG( mat_detail_tex, "1", 0, MATSYS_VIDCFG_FLAGS_DISABLE_DETAIL, true )                               \
 	FLAG( mat_phong, "1", 0, MATSYS_VIDCFG_FLAGS_DISABLE_PHONG, true )                                     \
 	FLAG( mat_parallaxmap, "1", FCVAR_HIDDEN, MATSYS_VIDCFG_FLAGS_ENABLE_PARALLAX_MAPPING, false )         \
-	FLAG( mat_reducefillrate, "0", 0, MATSYS_VIDCFG_FLAGS_REDUCE_FILLRATE, false )                         \
-	FLAG( mat_forcehardwaresync, "1", 0, MATSYS_VIDCFG_FLAGS_FORCE_HWSYNC, false )                         \
 	FIELD( mat_forceaniso, "1", FCVAR_ARCHIVE, int, m_nForceAnisotropicLevel )                             \
 	FIELD( mat_picmip, "0", FCVAR_ARCHIVE, int, skipMipLevels )                                            \
+	FIELD( mat_triplebuffered, "0", 0, bool, m_bWantTripleBuffered )                                       \
 	FIELD( mat_antialias, "0", FCVAR_ARCHIVE, int, m_nAASamples )                                          \
 	FIELD( mat_aaquality, "0", FCVAR_ARCHIVE, int, m_nAAQuality )                                          \
 	FIELD( mat_monitorgamma, "2.2", FCVAR_ARCHIVE, float, m_fMonitorGamma )                                \
@@ -164,12 +165,6 @@ ConVar mat_queue_mode( "mat_queue_mode", "-1", FCVAR_ARCHIVE,
 	FIELD( mat_monitorgamma_tv_range_max, "255", 0, float, m_fGammaTVRangeMax )                            \
 	FIELD( mat_monitorgamma_tv_exp, "2.5", 0, float, m_fGammaTVExponent )                                  \
 	FIELD( mat_monitorgamma_tv_enabled, "0", 0, bool, m_bGammaTVEnabled )                                  \
-	FIELD( mat_slopescaledepthbias_normal, "0", FCVAR_CHEAT, float, m_SlopeScaleDepthBias_Normal )         \
-	FIELD( mat_depthbias_normal, "0", FCVAR_CHEAT, float, m_DepthBias_Normal )                             \
-	FIELD( mat_slopescaledepthbias_decal, "-0.5", FCVAR_CHEAT, float, m_SlopeScaleDepthBias_Decal )        \
-	FIELD( mat_depthbias_decal, "-262144", FCVAR_CHEAT, float, m_DepthBias_Decal )                         \
-	FIELD( mat_slopescaledepthbias_shadowmap, "0.5", FCVAR_CHEAT, float, m_SlopeScaleDepthBias_ShadowMap ) \
-	FIELD( mat_depthbias_shadowmap, "262144", FCVAR_CHEAT, float, m_DepthBias_ShadowMap )                  \
 	FIELD( mat_diffuse, "1", FCVAR_CHEAT, bool, bShowDiffuse )                                             \
 	FIELD( mat_normalmaps, "0", FCVAR_CHEAT, bool, bShowNormalMap )                                        \
 	FIELD( mat_showlowresimage, "0", FCVAR_CHEAT, bool, bShowLowResImage )                                 \
@@ -189,6 +184,8 @@ ConVar mat_queue_mode( "mat_queue_mode", "-1", FCVAR_ARCHIVE,
 	FIELD( mat_fastspecular, "1", 0, bool, bShowSpecular )                                                 \
 	FIELD( mat_fullbright, "0", FCVAR_CHEAT, unsigned char, nFullbright )                                  \
 	FIELD( mat_fastnobump, "0", FCVAR_CHEAT, bool, m_bFastNoBump )                                         \
+	FIELD( mat_drawgray, "0", FCVAR_CHEAT, bool, bDrawGray )                                               \
+	FIELD( mat_draw_resolution, "0", FCVAR_CHEAT, int, nDrawResolution )                                   \
 	FIELD( mat_motion_blur_enabled, "0", FCVAR_ARCHIVE, bool, m_bMotionBlur )                              \
 	FIELD( mat_supportflashlight, "-1", FCVAR_HIDDEN, bool, m_bSupportFlashlight )                         \
 	FIELD( r_flashlightdepthtexture, "1", 0, bool, m_bShadowDepthTexture )
@@ -252,7 +249,6 @@ void NormalizeConfig( MaterialSystem_Config_t &config )
 	config.dxSupportLevel = HardwareCaps().GetDXSupportLevel();
 	config.m_nForceAnisotropicLevel =
 	    clamp( config.m_nForceAnisotropicLevel, 1, HardwareCaps().MaximumAnisotropicLevel() );
-	config.bCompressedTextures &= HardwareCaps().SupportsCompressedTextures();
 	config.bEditMode = s_EditorMode;
 }
 
@@ -331,7 +327,9 @@ bool BindBackend( CreateInterfaceFn factory )
 	s_HardwareCaps =
 	    GetInterface<IMaterialSystemHardwareConfig>( factory, MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION );
 	g_pMaterialSystemHardwareConfig = s_HardwareCaps;
-	return g_pShaderDevice && g_pShaderAPI && g_pShaderShadow && s_DynamicAPI && s_HardwareCaps && s_TextureBackend;
+	// The empty backend has no DX12 device; the texture side of the material system checks this.
+	return g_pShaderDevice && g_pShaderAPI && g_pShaderShadow && s_DynamicAPI && s_HardwareCaps &&
+	    ( s_TextureBackend || s_SoftwareBackend );
 }
 
 void *InterfaceResult( void *value, int *result )
@@ -421,7 +419,6 @@ bool ApplyConfig( MaterialSystem_Config_t config, bool forceUpdate, bool writeCo
 	const bool materialsChanged = hdrChanged || depthChanged || config.UseSpecular() != previous.UseSpecular() ||
 	    config.UseBumpmapping() != previous.UseBumpmapping() || config.UsePhong() != previous.UsePhong() ||
 	    config.UseParallaxMapping() != previous.UseParallaxMapping() ||
-	    config.ReduceFillrate() != previous.ReduceFillrate() ||
 	    config.bSoftwareLighting != previous.bSoftwareLighting || config.proxiesTestMode != previous.proxiesTestMode ||
 	    config.SupportFlashlight() != previous.SupportFlashlight();
 	g_config = config;
@@ -435,8 +432,7 @@ bool ApplyConfig( MaterialSystem_Config_t config, bool forceUpdate, bool writeCo
 		SetLightmapFiltering( config.bFilterLightmaps );
 	if ( forceUpdate || config.m_nForceAnisotropicLevel != previous.m_nForceAnisotropicLevel )
 		g_pShaderAPI->SetAnisotropicLevel( config.m_nForceAnisotropicLevel );
-	if ( forceUpdate || config.ForceTrilinear() != previous.ForceTrilinear() ||
-	    config.bFilterTextures != previous.bFilterTextures ||
+	if ( forceUpdate || config.bFilterTextures != previous.bFilterTextures ||
 	    config.m_nForceAnisotropicLevel != previous.m_nForceAnisotropicLevel )
 		ResetTextureFiltering();
 	const uint32 priorRestore = s_ShaderRestoreGeneration;
@@ -474,10 +470,16 @@ HMODULE LoadBackend()
 	if ( !length || length == _countof( path ) )
 		return nullptr;
 	wchar_t *file = wcsrchr( path, L'\\' );
-	constexpr wchar_t kBackendName[] = L"shaderapidx12.dll";
-	if ( !file || static_cast<size_t>( file + 1 - path ) + _countof( kBackendName ) > _countof( path ) )
+	wchar_t backendName[MAX_PATH];
+	if ( !MultiByteToWideChar( CP_UTF8, 0, s_ShaderAPIName, -1, backendName, MAX_PATH ) )
 		return nullptr;
-	memcpy( file + 1, kBackendName, sizeof( kBackendName ) );
+	if ( !file )
+		return nullptr;
+	size_t available = _countof( path ) - static_cast<size_t>( file + 1 - path );
+	size_t needed = wcslen( backendName ) + 1;
+	if ( needed > available )
+		return nullptr;
+	memcpy( file + 1, backendName, needed * sizeof( wchar_t ) );
 	return LoadLibraryExW( path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH );
 }
 } // namespace
@@ -505,6 +507,11 @@ shaderapidx12::IMatSysBackendDX12 &TextureBackend()
 	return *s_TextureBackend;
 }
 
+bool HasTextureBackend()
+{
+	return s_TextureBackend != nullptr;
+}
+
 IMaterialSystemHardwareConfig &HardwareCaps()
 {
 	return *s_HardwareCaps;
@@ -518,14 +525,10 @@ void *CreateOwnedInterface( const char *name, int *result )
 		return InterfaceResult( static_cast<IMaterialSystemDX12 *>( &s_MaterialSystem ), result );
 	if ( !V_strcmp( name, kStudioMaterialVarsVersion ) )
 		return InterfaceResult( &StudioMaterialVars(), result );
-	if ( !V_strcmp( name, MATERIALSYSTEM_CONFIG_VERSION ) )
-		return InterfaceResult( &g_config, result );
 	if ( !V_strcmp( name, SHADER_UTIL_INTERFACE_VERSION ) )
 		return InterfaceResult( static_cast<IShaderUtil *>( &s_ShaderUtil ), result );
 	if ( !V_strcmp( name, MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION ) )
 		return InterfaceResult( s_HardwareCaps, result );
-	if ( !V_strcmp( name, CVAR_INTERFACE_VERSION ) )
-		return InterfaceResult( g_pCVar, result );
 	if ( !V_strcmp( name, kDX12HostVersion ) )
 		return InterfaceResult( static_cast<IMaterialSystemDX12Host *>( &s_DX12Host ), result );
 	if ( !V_strcmp( name, kShaderSystemVersion ) )
@@ -692,10 +695,20 @@ void CMaterialSystem::Shutdown()
 	s_ModeFactory = nullptr;
 }
 
-void CMaterialSystem::SetShaderAPI( const char * )
+void CMaterialSystem::SetShaderAPI( const char *name )
 {
-	Assert( !s_Initialized );
-	// The launcher selects DX12; some SDK callers still pass the D3D9 compatibility name.
+	if ( s_Initialized )
+	{
+		Warning( "MaterialSystem: cannot set the shader API twice\n" );
+		return;
+	}
+	if ( !name || !*name )
+		name = "shaderapidx12.dll";
+	// The 2019 launcher names its DX9 backend by default; this build only ships the DX12 one.
+	if ( !V_stricmp( name, "shaderapidx9.dll" ) || !V_stricmp( name, "shaderapidx9" ) )
+		name = "shaderapidx12.dll";
+	V_strncpy( s_ShaderAPIName, name, sizeof( s_ShaderAPIName ) );
+	s_SoftwareBackend = !V_stricmp( name, "shaderapiempty.dll" ) || !V_stricmp( name, "shaderapiempty" );
 }
 
 void CMaterialSystem::SetAdapter( int adapter, int flags )
@@ -718,12 +731,6 @@ void CMaterialSystem::ModShutdown()
 	s_ProxyFactory = nullptr;
 }
 
-IMaterialSystemHardwareConfig *CMaterialSystem::GetHardwareConfig( const char *version, int *result )
-{
-	return static_cast<IMaterialSystemHardwareConfig *>( InterfaceResult(
-	    !V_strcmp( version, MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION ) ? s_HardwareCaps : nullptr, result ) );
-}
-
 bool CMaterialSystem::UpdateConfig( bool forceUpdate )
 {
 	if ( g_pCVar->HasQueuedMaterialThreadConVarSets() )
@@ -739,6 +746,12 @@ bool CMaterialSystem::UpdateConfig( bool forceUpdate )
 bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &config, bool forceUpdate )
 {
 	return ApplyConfig( config, forceUpdate, true );
+}
+
+IMaterialSystemHardwareConfig *CMaterialSystem::GetHardwareConfig( const char *version, int *result )
+{
+	return static_cast<IMaterialSystemHardwareConfig *>( InterfaceResult(
+	    !V_strcmp( version, MATERIALSYSTEM_HARDWARECONFIG_INTERFACE_VERSION ) ? s_HardwareCaps : nullptr, result ) );
 }
 
 const MaterialSystem_Config_t &CMaterialSystem::GetCurrentConfigForVideoCard() const
@@ -837,12 +850,6 @@ void CMaterialSystem::SpewDriverInfo() const
 	g_pShaderDevice->SpewDriverInfo();
 }
 
-void CMaterialSystem::GetDXLevelDefaults( uint &maximum, uint &recommended )
-{
-	maximum = static_cast<uint>( s_AdapterInfo.m_nMaxDXSupportLevel );
-	recommended = static_cast<uint>( s_AdapterInfo.m_nDXSupportLevel );
-}
-
 void CMaterialSystem::GetBackBufferDimensions( int &width, int &height ) const
 {
 	g_pShaderDevice->GetBackBufferDimensions( width, height );
@@ -899,7 +906,7 @@ bool CMaterialSystem::AllowThreading( bool allow, int serviceThread )
 {
 	const bool previous = s_AllowThreading;
 	s_AllowThreading = allow && CommandLine()->ParmValue( "-threads", 2 ) >= 2 &&
-	    GetCPUInformation()->m_nPhysicalProcessors >= 2;
+	    GetCPUInformation().m_nPhysicalProcessors >= 2;
 	SetThreadMode( s_AllowThreading ? MATERIAL_QUEUED_THREADED : MATERIAL_SINGLE_THREADED, serviceThread );
 	return previous;
 }
@@ -986,8 +993,6 @@ IMatRenderContext *CMaterialSystem::SetRenderContext( IMatRenderContext *context
 
 void ReplayBeginFrame( float frameTime )
 {
-	if ( g_config.ForceHWSync() )
-		g_pShaderAPI->ForceHardwareSync();
 	++g_FrameNum;
 	g_nDebugVarsSignature =
 	    ( static_cast<uint32>( g_config.UseSpecular() ) | ( static_cast<uint32>( g_config.bShowNormalMap ) << 1 ) |
@@ -1127,7 +1132,7 @@ void ReleaseShaderObjects()
 	}
 	ReleaseLightmapPages();
 	for ( auto release : s_ReleaseCallbacks )
-		release();
+		release( 0 );
 }
 
 void RestoreShaderObjects( CreateInterfaceFn factory, int changeFlags )
@@ -1258,29 +1263,9 @@ int CMaterialSystem::StencilBufferBits()
 	return HardwareCaps().StencilBufferBits();
 }
 
-bool CMaterialSystem::SupportsShadowDepthTextures()
-{
-	return g_pShaderAPI->SupportsShadowDepthTextures();
-}
-
-ImageFormat CMaterialSystem::GetShadowDepthTextureFormat()
-{
-	return g_pShaderAPI->GetShadowDepthTextureFormat();
-}
-
-bool CMaterialSystem::SupportsFetch4()
-{
-	return HardwareCaps().SupportsFetch4();
-}
-
 bool CMaterialSystem::SupportsCSAAMode( int samples, int quality )
 {
 	return g_pShaderAPI->SupportsCSAAMode( samples, quality );
-}
-
-ImageFormat CMaterialSystem::GetNullTextureFormat()
-{
-	return g_pShaderAPI->GetNullTextureFormat();
 }
 
 void CMaterialSystem::CompactMemory()
@@ -1302,13 +1287,4 @@ void CMaterialSystem::ReloadFilesInList( IFileList *files )
 		ReloadMaterialFiles( *files );
 }
 
-char *CMaterialSystem::GetDisplayDeviceName() const
-{
-	return g_pShaderDevice->GetDisplayDeviceName();
-}
-
-RenderBackend_t CMaterialSystem::GetRenderBackend() const
-{
-	return RENDER_BACKEND_D3D9;
-}
 } // namespace materialsystem_mod

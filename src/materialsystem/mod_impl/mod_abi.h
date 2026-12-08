@@ -44,6 +44,7 @@ public:
 	void ExecuteQueued() override;
 	bool UpdateConfig( bool bForceUpdate ) override;
 	bool OverrideConfig( const MaterialSystem_Config_t &config, bool bForceUpdate ) override;
+	IMaterialSystemHardwareConfig *GetHardwareConfig( const char *version, int *result ) override;
 	const MaterialSystem_Config_t &GetCurrentConfigForVideoCard() const override;
 	bool GetRecommendedConfigurationInfo( int nDXLevel, KeyValues * pKeyValues ) override;
 	int GetDisplayAdapterCount() const override;

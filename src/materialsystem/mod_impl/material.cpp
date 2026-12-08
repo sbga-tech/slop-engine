@@ -218,12 +218,6 @@ struct CMaterial::State
 		reflectivity.Init( 0.2f, 0.2f, 0.2f );
 		varsReady = ready = failed = false;
 		loadFailure = nullptr;
-		if ( fileEntry && !definition && !files.IsEmpty() )
-		{
-			char path[kMaterialNameLength + 16];
-			const char *pathId = FormatMaterialAssetPath( name, "vmt", path, sizeof( path ) );
-			g_pFullFileSystem->NotifyFileUnloaded( path, pathId );
-		}
 		files.RemoveAll();
 	}
 
@@ -1568,7 +1562,6 @@ void CMaterialSystem::ReloadMaterials( const char *filter )
 	CMaterialEdit edit;
 	edit.FlushBufferedPrimitives();
 	CMaterialWalk walk;
-	KeyValuesSystem()->InvalidateCache();
 	for ( auto h = FirstMaterial(); h != InvalidMaterial(); h = NextMaterial( h ) )
 	{
 		IMaterial *material = GetMaterial( h );
@@ -1691,15 +1684,6 @@ IMaterial *CMaterialSystem::FindMaterialEx( const char *name, const char *group,
 	if ( complain && state.loadFailure )
 		WarnMaterialOnce( normalized, state.loadFailure, prefix ? prefix : "" );
 	return &ErrorMaterial();
-}
-
-bool CMaterialSystem::IsMaterialLoaded( const char *name )
-{
-	char normalized[kMaterialNameLength];
-	if ( !NormalizeMaterialName( name, normalized ) )
-		return false;
-	const CMaterial *material = s_Materials.Find( normalized, false );
-	return material && !material->IsErrorMaterial();
 }
 
 MaterialHandle_t CMaterialSystem::FirstMaterial() const

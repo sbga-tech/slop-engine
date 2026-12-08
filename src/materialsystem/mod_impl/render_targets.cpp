@@ -11,8 +11,7 @@ namespace materialsystem_mod
 {
 namespace
 {
-// Main owns allocation phase and framebuffer overrides; external standards are retained at quiescence.
-int s_FrameWidth, s_FrameHeight;
+// Main owns the allocation phase; external standards are retained at quiescence.
 bool s_Allocating;
 CTexture *s_FullScreen;
 ITexture *s_FrameCopy[2]{};
@@ -71,7 +70,7 @@ TextureExtent TargetMappingSize( const TargetRequest &request )
 		break;
 	case RT_SIZE_FULL_FRAME_BUFFER:
 	case RT_SIZE_FULL_FRAME_BUFFER_ROUNDED_UP:
-		if ( HardwareCaps().SupportsNonPow2Textures() )
+		if ( HardwareCaps().SupportsNPO2Textures() )
 		{
 			w = fw;
 			h = fh;
@@ -83,20 +82,7 @@ TextureExtent TargetMappingSize( const TargetRequest &request )
 			h = PowerOfTwo( fh, roundUp );
 		}
 		break;
-	case RT_SIZE_REPLAY_SCREENSHOT:
-	{
-		const ConVarRef resolution( "replay_screenshotresolution", true );
-		const int width = resolution.IsValid() && resolution.GetInt() > 0 ? 1024 : 512;
-		const int height = fw * 9 == fh * 16 ? width * 9 / 16 :
-		    fw * 10 == fh * 16               ? width * 10 / 16 :
-		                                       width * 3 / 4;
-		w = PowerOfTwo( Min( width, fw ), true );
-		h = PowerOfTwo( height, true );
-		break;
-	}
 	case RT_SIZE_NO_CHANGE:
-	case RT_SIZE_LITERAL:
-	case RT_SIZE_LITERAL_PICMIP:
 		break;
 	}
 	return { w, h, 1 };
@@ -180,10 +166,8 @@ bool AllocateTargetStorage( CTexture &texture, bool allocate )
 		WarnTexture( state, "invalid render-target dimensions" );
 		return false;
 	}
-	state.m_MipBias = request.size == RT_SIZE_LITERAL_PICMIP ?
-	    clamp( static_cast<int>( g_config.skipMipLevels ) - state.m_LODOverride, 0, 15 ) :
-	    0;
-	state.m_Actual = MipExtent( state.m_Mapping, state.m_MipBias );
+	state.m_MipBias = 0;
+	state.m_Actual = state.m_Mapping;
 	ImageFormat format = request.format;
 	if ( ( request.targetFlags & CREATERENDERTARGETFLAGS_HDR ) && HardwareCaps().GetHDRType() == HDR_TYPE_FLOAT )
 		format = IMAGE_FORMAT_RGBA16161616F;
@@ -233,6 +217,7 @@ bool AllocateTargetStorage( CTexture &texture, bool allocate )
 
 	const auto size = state.m_Actual;
 	const char *name = state.m_Name.Get(), *group = state.m_Group.Get();
+	shaderapidx12::IMatSysBackendDX12 *backend = HasTextureBackend() ? &TextureBackend() : nullptr;
 	ShaderAPITextureHandle_t handle;
 	if ( request.gpuFlags & RenderTargetDescDX12::MatchSceneSamples )
 		flags |= shaderapidx12::kTextureCreateSceneSamples;
@@ -244,8 +229,8 @@ bool AllocateTargetStorage( CTexture &texture, bool allocate )
 		flags |= shaderapidx12::kTextureCreateClearDepthZero;
 	if ( request.targetFlags & kRenderTargetClearWhiteDX12 )
 		flags |= shaderapidx12::kTextureCreateClearWhite;
-	if ( state.m_DepthOnly || request.explicitRT || request.gpuFlags )
-		handle = TextureBackend().CreateMaterialRenderTarget( size.width, size.height, format, state.m_Mips, flags,
+	if ( backend && ( state.m_DepthOnly || request.explicitRT || request.gpuFlags ) )
+		handle = backend->CreateMaterialRenderTarget( size.width, size.height, format, state.m_Mips, flags,
 		    ( request.gpuFlags & RenderTargetDescDX12::AllowUAV ) != 0, name, group );
 	else
 	{
@@ -268,8 +253,13 @@ bool AllocateTargetStorage( CTexture &texture, bool allocate )
 	{
 		char depthName[MAX_PATH];
 		V_snprintf( depthName, sizeof( depthName ), "%s_ZBuffer", name );
-		state.m_DepthHandle = TextureBackend().CreateMaterialRenderTarget( state.m_Actual.width, state.m_Actual.height,
-		    IMAGE_FORMAT_NV_DST24, 1, TEXTURE_CREATE_DEPTHBUFFER, false, depthName, group );
+		if ( backend )
+			state.m_DepthHandle = backend->CreateMaterialRenderTarget( state.m_Actual.width,
+			    state.m_Actual.height, IMAGE_FORMAT_NV_DST24, 1, TEXTURE_CREATE_DEPTHBUFFER, false, depthName,
+			    group );
+		else
+			state.m_DepthHandle = g_pShaderAPI->CreateTexture( state.m_Actual.width, state.m_Actual.height, 1,
+			    IMAGE_FORMAT_NV_DST24, 1, 1, TEXTURE_CREATE_DEPTHBUFFER, depthName, group );
 		if ( !state.m_DepthHandle )
 		{
 			ReleaseTextureStorage( state );
@@ -321,7 +311,6 @@ void ForgetStandardRenderTargets()
 	s_FrameCopy[0] = s_FrameCopy[1] = s_FullFrameDepth = nullptr;
 	s_FullScreen = nullptr;
 	s_Allocating = false;
-	s_FrameWidth = s_FrameHeight = 0;
 }
 
 ITexture *StandardRenderTarget( StandardTextureId_t id )
@@ -343,6 +332,8 @@ ITexture *StandardRenderTarget( StandardTextureId_t id )
 
 void AllocateFullScreenTexture()
 {
+	if ( !HasTextureBackend() )
+		return; // The no-shader-api backend has no device to allocate through.
 	TargetRequest request{ 1, 1, RT_SIZE_FULL_FRAME_BUFFER_ROUNDED_UP, MaterialSystem().GetBackBufferFormat(),
 	    MATERIAL_RT_DEPTH_SHARED, TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT };
 	s_FullScreen = static_cast<CTexture *>( CreateTarget( "_rt_FullScreen", request, true ) );
@@ -440,21 +431,8 @@ ITexture *CMaterialSystem::CreateRenderTarget( const RenderTargetDescDX12 &desc 
 	return CreateTarget( desc.name, { desc.width, desc.height, desc.sizeMode, desc.format, desc.depthMode, desc.textureFlags, desc.renderTargetFlags, desc.flags, true }, false );
 }
 
-void CMaterialSystem::SetRenderTargetFrameBufferSizeOverrides( int w, int h )
-{
-	MaterialTransaction transaction;
-	s_FrameWidth = w;
-	s_FrameHeight = h;
-}
-
 void CMaterialSystem::GetRenderTargetFrameBufferDimensions( int &w, int &h )
 {
-	if ( s_FrameWidth > 0 && s_FrameHeight > 0 )
-	{
-		w = s_FrameWidth;
-		h = s_FrameHeight;
-	}
-	else
-		GetBackBufferDimensions( w, h );
+	GetBackBufferDimensions( w, h );
 }
 } // namespace materialsystem_mod

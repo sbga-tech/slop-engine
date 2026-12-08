@@ -52,6 +52,21 @@ enum SceneAttachment : uint8
 	SceneAttachmentCount
 };
 
+// Runtime-only texture state. The public TEXTUREFLAGS_* values are the VTF file format's; L4D2's streaming bits
+// collided with 2019's SRGB/DEFAULT_POOL/COMBINED/YCOCG file bits, so runtime state has its own field.
+enum TextureRuntimeFlags_t : uint32
+{
+	kTextureStreamableCoarse = 1 << 0,
+	kTextureStreamableFine = 1 << 1,
+	kTextureStreamable = kTextureStreamableCoarse | kTextureStreamableFine,
+	kTextureStagingMemory = 1 << 2,
+	kTextureImmediateCleanup = 1 << 3,
+	kTextureIgnorePicmip = 1 << 4,
+};
+
+// First mip a coarse streaming texture starts at, as in L4D2's VTF streaming.
+constexpr int kStreamingStartMipmap = 3;
+
 struct CTexture::State
 {
 	// Registry and descriptors are mutated only on main at quiescence, with the immediate owner acquired.
@@ -72,7 +87,7 @@ struct CTexture::State
 	ImageFormat m_Format = IMAGE_FORMAT_RGBA8888, m_SourceFormat = IMAGE_FORMAT_RGBA8888;
 	int m_Frames = 1, m_Mips = 1, m_AuthoredMips = 1, m_AuthoredFaces = 1;
 	int m_MipBias = 0, m_LODOverride = 0, m_DimensionLimit = -1;
-	uint32 m_Flags = 0, m_CreationFlags = 0;
+	uint32 m_Flags = 0, m_CreationFlags = 0, m_RuntimeFlags = 0;
 	uint64 m_Revision = 0;
 	bool m_Complain = true, m_LoadFailed = false, m_ForcedError = false, m_Warned = false;
 	bool m_Standard = false, m_DepthOnly = false;
@@ -108,7 +123,7 @@ void ReadNativeTextureExtent( TextureState &state );
 void SetTextureSampler( const TextureState &state, ShaderAPITextureHandle_t handle );
 bool DownloadTextureNow( CTexture &texture, Rect_t *rect, uint32 flags );
 bool QueueProceduralSubrect( CTexture &texture, const Rect_t &rect );
-bool UploadFileTexture( CTexture &texture, const CVtfReader &reader, uint32 flags );
+bool UploadFileTexture( CTexture &texture, const CVtfReader &reader );
 bool AllocateTargetStorage( CTexture &texture, bool allocate = true );
 void ResolveTemporaryTarget( ITexture &texture );
 void ShutdownTextureUpload();
