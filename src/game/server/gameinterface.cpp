@@ -2269,8 +2269,10 @@ void CServerGameDLL::GetMatchmakingGameData( char *buf, size_t bufSize )
 		bufSize -= len;
 	}
 
-	// Additional "game data" that L4D matchmaking wants to know about
-	KeyValues *pAllMissions = g_pMatchExtL4D->GetAllMissions();
+	// Additional "game data" that L4D matchmaking wants to know about.
+	// 2019's engine calls this from CBaseServer::SetHibernating before the game DLL's DLLInit has run, so the
+	// match extension may not exist yet; 2019's own answer only writes what its ConVars hold in that case.
+	KeyValues *pAllMissions = g_pMatchExtL4D ? g_pMatchExtL4D->GetAllMissions() : NULL;
 
 	// Build a list of missions
 	int numMissions = 0;
