@@ -22,6 +22,11 @@ $Configuration "Release"
 }
 $Configuration
 {
+    // The DLL compiles generated\ directly and it is never committed; refuse a copy older than the shader sources.
+    $PreBuildEvent
+    {
+        $CommandLine "$BASE" "\n" "powershell -NoProfile -ExecutionPolicy Bypass -File $QUOTE$(ProjectDir)tools\check_generated_inputs.ps1$QUOTE"
+    }
     $Compiler
     {
         $AdditionalIncludeDirectories "$SRCDIR\materialsystem\private;$BASE;cpp;generated\inc;generated\cbuffers;$SRCDIR\materialsystem\shaderapidx12"

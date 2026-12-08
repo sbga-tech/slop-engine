@@ -52,7 +52,9 @@ i5-9400F a full build from scratch takes about 6.5 minutes (25,619 combos; FXC/S
 no-change rebuild about one minute, most of it validation. Each published native VCS ends with a metadata trailer
 (`shader_vcs_dx12.h`: sampler roles, highres ABI, early-depth twin, combo-fold table), so `shaders/` holds nothing but
 VCS files; the list of files a destination owns is kept in the staging tree and stale ones are removed on the next
-publish. Nothing is written under `shaders/fxc`. Then rebuild `stdshader_dx12` (it includes `generated/`).
+publish. Nothing is written under `shaders/fxc`. Then rebuild `stdshader_dx12` (it includes `generated/`). Its build
+refuses a `generated/` older than `manifests/`, `hlsl/`, `native_src/` or `legacy_reference/` and prints the command
+above, so a stale copy is never compiled in by accident.
 
 Partial `genmat.py <slice>...` runs retain the first pair-table slice as the unique manifest owner of shared ordinary VS/PS logicals, even when that owner is not regenerated. Other slices keep their parity pair references without redeclaring the shader; this prevents duplicate logicals at publication.
 
