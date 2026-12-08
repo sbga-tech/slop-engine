@@ -171,11 +171,11 @@ void PlayerManager::RemoveOldFriends()
 		}
 		else if ( !bPerfectWorld && ( player.GetTitleID() == uint64( -3 ) || player.GetTitleID() == uint64( -2 ) ) )
 		{
-			int nLevel = steamapicontext->SteamFriends()->GetFriendSteamLevel( player.GetXUID() );
+			int nLevel = SteamFriends()->GetFriendSteamLevel( player.GetXUID() );
 			mapFriendRequests.Insert( nLevel, &player );
 #if !defined( NO_STEAM )
 			if ( !nLevel ) // force the information to be downloaded
-				steamapicontext->SteamFriends()->RequestUserInformation( player.GetXUID(), false );
+				SteamFriends()->RequestUserInformation( player.GetXUID(), false );
 #endif
 		}
 	}
@@ -280,8 +280,8 @@ void PlayerManager::Update()
 						if ( bManageFriendRequests )
 							nSteamFriendsQueryMask |= ( k_EFriendFlagFriendshipRequested | k_EFriendFlagRequestingFriendship );
 						int iCtrlr = 0;
-						int numFriends = steamapicontext->SteamFriends() ? steamapicontext->SteamFriends()->GetFriendCount( nSteamFriendsQueryMask ) : 0;
-						uint64 uiAppID = steamapicontext->SteamUtils()->GetAppID();
+						int numFriends = SteamFriends() ? SteamFriends()->GetFriendCount( nSteamFriendsQueryMask ) : 0;
+						uint64 uiAppID = SteamUtils()->GetAppID();
 
 #ifdef PLATFORM_OSX
 						int nFirstFriendToQuery = ( m_nLastFriendQueried >= numFriends ) ? 0 : m_nLastFriendQueried;
@@ -302,12 +302,12 @@ void PlayerManager::Update()
 
 						for ( int index = nFirstFriendToQuery; index < nLastFriendToQuery; ++index )
 						{
-							CSteamID steamIDFriend = steamapicontext->SteamFriends()->GetFriendByIndex( index, nSteamFriendsQueryMask );
+							CSteamID steamIDFriend = SteamFriends()->GetFriendByIndex( index, nSteamFriendsQueryMask );
 							XUID xuidFriend = steamIDFriend.ConvertToUint64();
 							FriendGameInfo_t fgi;
-							bool bInGame = steamapicontext->SteamFriends()->GetFriendGamePlayed( xuidFriend, &fgi );
-							EFriendRelationship eRelationship = bManageFriendRequests ? steamapicontext->SteamFriends()->GetFriendRelationship( xuidFriend ) : k_EFriendRelationshipFriend;
-							EPersonaState ePersonaState = steamapicontext->SteamFriends()->GetFriendPersonaState( steamIDFriend );
+							bool bInGame = SteamFriends()->GetFriendGamePlayed( xuidFriend, &fgi );
+							EFriendRelationship eRelationship = bManageFriendRequests ? SteamFriends()->GetFriendRelationship( xuidFriend ) : k_EFriendRelationshipFriend;
+							EPersonaState ePersonaState = SteamFriends()->GetFriendPersonaState( steamIDFriend );
 
 							static bool bPerfectWorld = !!CommandLine()->FindParm( "-perfectworld" );
 							if ( ( bInGame && fgi.m_gameID.AppID() == uiAppID ) ||
@@ -357,7 +357,7 @@ void PlayerManager::Update()
 									fi.m_uiGameServerIP = fgi.m_unGameIP;
 								}
 
-								fi.m_szName = steamapicontext->SteamFriends()->GetFriendPersonaName( xuidFriend );
+								fi.m_szName = SteamFriends()->GetFriendPersonaName( xuidFriend );
 								fi.m_wszRichPresence = L"";
 								switch ( ePersonaState )
 								{
@@ -434,7 +434,7 @@ void PlayerManager::Update()
 	}
 	else if( m_bUpdateEnabled && Plat_FloatTime() > m_flNextUpdateTime &&
 #ifndef NO_STEAM
-		steamapicontext->SteamFriends() &&
+		SteamFriends() &&
 #endif
 		( !IsLocalClientConnectedToServer() || ( g_pMatchExtensions->GetIGameUI() && g_pMatchExtensions->GetIGameUI()->IsInGameUiFrontEndInteractiveState() ) ) )
 	{
@@ -1135,7 +1135,7 @@ void PlayerManager::OnGameUsersChanged()
 	}
 #else
 	#if !defined( NO_STEAM )
-	if ( !steamapicontext->SteamUser() )
+	if ( !SteamUser() )
 		return;
 	#endif
 
@@ -1177,9 +1177,9 @@ void PlayerManager::ExecuteStoreStatsRequest()
 	m_bRequestStoreStats = false;
 
 #ifndef NO_STEAM
-	if ( steamapicontext->SteamUserStats() )
+	if ( SteamUserStats() )
 	{
-		steamapicontext->SteamUserStats()->StoreStats();
+		SteamUserStats()->StoreStats();
 	}
 #endif
 }
@@ -1281,7 +1281,7 @@ void PlayerManager::CreateFriendEnumeration( int iCtrlr )
 
 	// We need to look at all friends
 	#if !defined( NO_STEAM )
-	if ( !steamapicontext->SteamFriends() )
+	if ( !SteamFriends() )
 		return;
 	#endif
 

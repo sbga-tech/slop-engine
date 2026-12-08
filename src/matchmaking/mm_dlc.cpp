@@ -323,7 +323,7 @@ void CDlcManager::Steam_OnDLCInstalled( DlcInstalled_t *pParam )
 		}
 
 		// Check Steam subscription
-		if ( steamapicontext->SteamApps()->BIsSubscribedApp( dlcs->m_idDlcAppId ) )
+		if ( SteamApps()->BIsSubscribedApp( dlcs->m_idDlcAppId ) )
 		{
 			m_pDataInfo->SetUint64( "@info/installed", m_pDataInfo->GetUint64( "@info/installed" ) | dlcs->m_uiLicenseMaskId );
 

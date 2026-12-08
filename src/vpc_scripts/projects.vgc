@@ -861,7 +861,8 @@ $Project "matchmaking"
 //	"matchmaking/matchmaking_tf.vpc" [($WINDOWS || $X360) && $TF]
 //	"matchmaking/matchmaking_episodic.vpc" [($WINDOWS || $X360) && $EPISODIC]
 //	"matchmaking/matchmaking_cstrike.vpc" [($WINDOWS || $X360) && $CSTRIKE]
-	"matchmaking/matchmaking_cstrike15.vpc" [($OSXALL || $WINDOWS || $X360 || $PS3 ||$POSIX)) ]
+	"matchmaking/matchmaking_cstrike15.vpc" [($OSXALL || $WINDOWS || $X360 || $PS3 || $POSIX) && !$L4D2 ]
+	"matchmaking/matchmaking_left4dead2.vpc" [$WINDOWS && $L4D2]
 }
 
 $Project "matchmakingbase"
@@ -877,7 +878,8 @@ $Project "matchmaking_ds"
 //	"matchmaking/matchmaking_tf_ds.vpc" [$WINDOWS && $TF]
 //	"matchmaking/matchmaking_episodic_ds.vpc" [$WINDOWS && $EPISODIC]
 //	"matchmaking/matchmaking_cstrike_ds.vpc" [$WINDOWS && $CSTRIKE]
-	"matchmaking/matchmaking_cstrike15_ds.vpc" [($OSXALL || $DEDICATED || $WINDOWS||$POSIX)) ]
+	"matchmaking/matchmaking_cstrike15_ds.vpc" [($OSXALL || $DEDICATED || $WINDOWS||$POSIX) && !$L4D2 ]
+	"matchmaking/matchmaking_left4dead2_ds.vpc" [$WINDOWS && $L4D2]
 }
 
 $Project "matchmakingbase_ds"

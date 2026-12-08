@@ -115,7 +115,7 @@ CServerManager::~CServerManager()
 
 #if !defined( _X360 ) && !defined( NO_STEAM ) && !defined( SWDS )
 	if ( m_hRequest )
-		steamapicontext->SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
+		SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
 	m_hRequest = NULL;
 #endif
 }
@@ -143,7 +143,7 @@ void CServerManager::EnableServersUpdate( bool bEnable )
 #if !defined( _X360 ) && !defined( NO_STEAM ) && !defined( SWDS )
 	if ( m_eState == STATE_FETCHING_SERVERS && m_hRequest )
 	{
-		steamapicontext->SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
+		SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
 		m_hRequest = NULL;
 	}
 #endif
@@ -350,7 +350,7 @@ void CServerManager::OnEvent( KeyValues *pEvent )
 #if !defined( _X360 ) && !defined( NO_STEAM ) && !defined( SWDS )
 void CServerManager::ServerResponded( HServerListRequest hReq, int iServer )
 {
-	gameserveritem_t *gsi = steamapicontext->SteamMatchmakingServers()->GetServerDetails( hReq, iServer );
+	gameserveritem_t *gsi = SteamMatchmakingServers()->GetServerDetails( hReq, iServer );
 	if ( !gsi )
 		return;
 
@@ -389,7 +389,7 @@ void CServerManager::RefreshComplete( HServerListRequest hReq, EMatchMakingServe
 	if ( m_eState == STATE_FETCHING_SERVERS )
 		m_eState = STATE_GROUP_FETCHED;
 
-	steamapicontext->SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
+	SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
 	m_hRequest = NULL;
 }
 #endif
@@ -463,7 +463,7 @@ void CServerManager::Update()
 	case STATE_FETCHING_SERVERS:
 		if ( Plat_FloatTime() > m_lanSearchData.m_flLastBroadcastTime + mm_server_search_inet_ping_timeout.GetFloat() )
 		{
-			steamapicontext->SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
+			SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
 			m_hRequest = NULL;
 			
 			m_eState = STATE_GROUP_FETCHED;
@@ -562,8 +562,8 @@ void CServerManager::RemoveOldServers()
 bool CServerManager::StartFetchingGroupServersData()
 {
 #if !defined( _X360 ) && !defined( NO_STEAM ) && !defined( SWDS )
-	ISteamUser *pUser = steamapicontext->SteamUser();
-	ISteamFriends *pFriends = steamapicontext->SteamFriends();
+	ISteamUser *pUser = SteamUser();
+	ISteamFriends *pFriends = SteamFriends();
 	if ( !pUser || !pFriends )
 		return false;
 
@@ -625,8 +625,8 @@ bool CServerManager::FetchGroupServers()
 	DevMsg( 2, "Requesting group server list for groups %s...\n", gamedataFitler );
 	
 	if ( m_hRequest )
-		steamapicontext->SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
-	m_hRequest = steamapicontext->SteamMatchmakingServers()->RequestInternetServerList(
+		SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
+	m_hRequest = SteamMatchmakingServers()->RequestInternetServerList(
 		( AppId_t ) g_pMatchFramework->GetMatchTitle()->GetTitleID(), &pFilter, ARRAYSIZE( filters ), this );
 
 	return true;

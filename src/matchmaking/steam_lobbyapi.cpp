@@ -50,9 +50,9 @@ CSteamLeaderboardWriter::CSteamLeaderboardWriter( KeyValues *pViewDescription, K
 	SteamAPICall_t hCall;
 	
 	if ( m_pViewDescription->GetBool( ":nocreate" ) )
-		hCall = steamapicontext->SteamUserStats()->FindLeaderboard( m_pViewData->GetName() );
+		hCall = SteamUserStats()->FindLeaderboard( m_pViewData->GetName() );
 	else
-		hCall = steamapicontext->SteamUserStats()->FindOrCreateLeaderboard(
+		hCall = SteamUserStats()->FindOrCreateLeaderboard(
 			m_pViewData->GetName(),
 			( ELeaderboardSortMethod ) m_pViewDescription->GetInt( ":sort" ),
 			( ELeaderboardDisplayType ) m_pViewDescription->GetInt( ":format" ) );
@@ -138,11 +138,11 @@ void CSteamLeaderboardWriter::Steam_OnLeaderboardFindResult( LeaderboardFindResu
 
 	if ( bHasSum )
 	{
-		CSteamID steamID = steamapicontext->SteamUser()->GetSteamID();
+		CSteamID steamID = SteamUser()->GetSteamID();
 
 		// We need to download this user's current leaderboard data first.
 		DevMsg( "Downloading score for leaderboard '%s', steam id '%llu'...\n", m_pViewData->GetName(), steamID.ConvertToUint64() );
-		SteamAPICall_t hCall = steamapicontext->SteamUserStats()->DownloadLeaderboardEntriesForUsers( p->m_hSteamLeaderboard, &steamID, 1 );
+		SteamAPICall_t hCall = SteamUserStats()->DownloadLeaderboardEntriesForUsers( p->m_hSteamLeaderboard, &steamID, 1 );
 		m_CallbackOnLeaderboardScoresDownloaded.Set( hCall, this, &CSteamLeaderboardWriter::Steam_OnLeaderboardScoresDownloaded );
 	}
 	else
@@ -191,7 +191,7 @@ void CSteamLeaderboardWriter::Steam_OnLeaderboardScoresDownloaded( LeaderboardSc
 		// We have the one entry we were looking for, so extract the current data from it.
 		LeaderboardEntry_t leaderboardEntry;
 		int32 *pPayloadData = new int32[m_nViewDescriptionPayloadFormatSize];
-		if ( steamapicontext->SteamUserStats()->GetDownloadedLeaderboardEntry( p->m_hSteamLeaderboardEntries, 0, &leaderboardEntry, pPayloadData, m_nViewDescriptionPayloadFormatSize ) )
+		if ( SteamUserStats()->GetDownloadedLeaderboardEntry( p->m_hSteamLeaderboardEntries, 0, &leaderboardEntry, pPayloadData, m_nViewDescriptionPayloadFormatSize ) )
 		{
 			unsigned char *pCurrentPayload = (unsigned char*)pPayloadData;
 
@@ -412,7 +412,7 @@ void CSteamLeaderboardWriter::UploadScore(SteamLeaderboard_t leaderboardHandle)
 	DevMsg( "Uploading score for leaderboard '%s'...\n", m_pViewData->GetName() );
 	KeyValuesDumpAsDevMsg( m_pViewData, 1 );
 
-	SteamAPICall_t hCall = steamapicontext->SteamUserStats()->UploadLeaderboardScore(
+	SteamAPICall_t hCall = SteamUserStats()->UploadLeaderboardScore(
 		leaderboardHandle,
 		( ELeaderboardUploadScoreMethod ) m_pViewDescription->GetInt( ":upload" ),
 		nScore,

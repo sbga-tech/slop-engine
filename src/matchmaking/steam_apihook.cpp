@@ -18,9 +18,6 @@ GCSDK::CGCClient *GGCClient()
 }
 #endif
 
-static CSteamAPIContext g_SteamAPIContext;
-CSteamAPIContext *steamapicontext = &g_SteamAPIContext;
-
 // Init the steam APIs
 void SteamApiContext_Init()
 {
@@ -28,9 +25,6 @@ void SteamApiContext_Init()
 	if ( !SteamAPI_InitSafe() )
 		return;
 #endif
-
-	if ( !steamapicontext->Init() )
-		return;
 
 #if !defined( _DEMO ) && !defined( NO_STEAM_GAMECOORDINATOR )
 	if ( SteamClient() )
@@ -45,7 +39,6 @@ void SteamApiContext_Init()
 // Shut down the steam APIs
 void SteamApiContext_Shutdown()
 {
-	steamapicontext->Clear();
 	// SteamAPI_Shutdown(); << Steam shutdown is controlled by engine
 #ifndef NO_STEAM_GAMECOORDINATOR
 	GGCClient()->Uninit();
@@ -55,7 +48,6 @@ void SteamApiContext_Shutdown()
 
 #else
 
-class CSteamAPIContext *steamapicontext = NULL;
 void SteamApiContext_Init()
 {
 }

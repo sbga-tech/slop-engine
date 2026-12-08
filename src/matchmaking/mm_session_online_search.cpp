@@ -613,7 +613,7 @@ CMatchSessionOnlineSearch::CServerListListener::CServerListListener( CMatchSessi
 	{
 		DevMsg("Filter %d: %s=%s\n", i, filters.Element(i).m_szKey, filters.Element(i).m_szValue);
 	}
-	m_hRequest = steamapicontext->SteamMatchmakingServers()->RequestInternetServerList(
+	m_hRequest = SteamMatchmakingServers()->RequestInternetServerList(
 		( AppId_t ) g_pMatchFramework->GetMatchTitle()->GetTitleID(), &pFilter,
 		filters.Count(), this );
 }
@@ -623,7 +623,7 @@ void CMatchSessionOnlineSearch::CServerListListener::Destroy()
 	m_pOuter = NULL;
 
 	if ( m_hRequest )
-		steamapicontext->SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
+		SteamMatchmakingServers()->ReleaseRequest( m_hRequest );
 	m_hRequest = NULL;
 
 	delete this;
@@ -634,7 +634,7 @@ void CMatchSessionOnlineSearch::CServerListListener::HandleServerResponse( HServ
 	// Register the result
 	if ( bResponded )
 	{
-		gameserveritem_t *pServer = steamapicontext->SteamMatchmakingServers()
+		gameserveritem_t *pServer = SteamMatchmakingServers()
 			->GetServerDetails( hReq, iServer );
 		DevMsg( 1, "Successfully validated whitelist for %s...\n", pServer->m_NetAdr.GetConnectionAddressString() );
 		g_mapValidatedWhitelistCacheTimestamps.InsertOrReplace( pServer->m_NetAdr.GetIP(), Plat_FloatTime() );
