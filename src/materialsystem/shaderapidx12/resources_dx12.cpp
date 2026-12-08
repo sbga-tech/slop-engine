@@ -1230,6 +1230,15 @@ void CMeshDX12::Draw( int nFirstIndex, int nIndexCount )
 	m_bDrawn = true;
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: The DX12 draw path carries no per-draw modulation state, so a modulated draw is the plain draw of that
+//          range (the same state the whole mesh draws with)
+//-----------------------------------------------------------------------------
+void CMeshDX12::DrawModulated( const Vector4D &, int nFirstIndex, int nIndexCount )
+{
+	Draw( nFirstIndex, nIndexCount );
+}
+
 static ConVar r_dx12_merge_prim_lists( "r_dx12_merge_prim_lists", "1", FCVAR_NONE,
     "The displacements of one material are drawn together: those back to back in their index buffer as one draw, and each pass of the material for all of them before the next. 0: every displacement through the whole material on its own, for comparison." );
 
@@ -1361,9 +1370,10 @@ void CMeshDX12::ValidateData( int nVertexCount, int nIndexCount, const MeshDesc_
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Locks writable vertices and indices; overridden buffers lock 0
+// Purpose: Locks writable vertices and indices; overridden buffers lock 0. pSettings only selected a DX9 index
+//          buffer allocation layout (mesh cache/stream placement); DX12 index storage is created on upload.
 //-----------------------------------------------------------------------------
-void CMeshDX12::LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t &desc )
+void CMeshDX12::LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t &desc, MeshBuffersAllocationSettings_t * )
 {
 	if ( nVertexCount < 0 || nIndexCount < -1 )
 	{

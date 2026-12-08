@@ -22,6 +22,8 @@ public:
 	virtual const char *GetHWSpecificShaderDLLName() const = 0;
 };
 
+// Caps of the one device this renderer creates. A value belongs here only when the DX12 renderer really has it;
+// 2019 caps that describe DX9-era hardware are resolved the way 2019's own PC implementation resolves them.
 class CHardwareConfigDX12 final : public IHardwareConfigInternal
 {
 public:
@@ -39,31 +41,15 @@ public:
 
 	const char *GetHWSpecificShaderDLLName() const override { return "stdshader_dx12.dll"; }
 
-	bool HasDestAlphaBuffer() const override { return true; }
-
-	bool HasStencilBuffer() const override { return true; }
-
-	int GetFrameBufferColorDepth() const override { return 32; }
+	int GetFrameBufferColorDepth() const override;
 
 	int GetSamplerCount() const override { return 16; }
 
 	bool HasSetDeviceGammaRamp() const override { return true; }
 
-	bool SupportsCompressedTextures() const override { return true; }
-
-	VertexCompressionType_t SupportsCompressedVertices() const override { return VERTEX_COMPRESSION_ON; }
-
-	bool SupportsNormalMapCompression() const override { return true; }
-
-	bool SupportsVertexAndPixelShaders() const override { return true; }
-
-	bool SupportsPixelShaders_1_4() const override { return true; }
-
 	bool SupportsStaticControlFlow() const override { return true; }
 
-	bool SupportsPixelShaders_2_0() const override { return true; }
-
-	bool SupportsVertexShaders_2_0() const override { return true; }
+	VertexCompressionType_t SupportsCompressedVertices() const override { return VERTEX_COMPRESSION_ON; }
 
 	int MaximumAnisotropicLevel() const override { return 16; }
 
@@ -73,27 +59,16 @@ public:
 
 	int TextureMemorySize() const override;
 
-	bool SupportsOverbright() const override { return true; }
-
-	bool SupportsCubeMaps() const override { return true; }
-
 	bool SupportsMipmappedCubemaps() const override { return true; }
 
-	bool SupportsNonPow2Textures() const override { return true; }
+	bool SupportsNPO2Textures() const override { return true; }
 
-	int GetTextureStageCount() const override { return 16; }
-
+	// The legacy register files shaderapi_dx12.cpp writes dynamic constants into.
 	int NumVertexShaderConstants() const override { return 256; }
 
 	int NumPixelShaderConstants() const override { return 224; }
 
 	int MaxNumLights() const override { return 4; }
-
-	bool SupportsHardwareLighting() const override { return true; }
-
-	int MaxBlendMatrices() const override { return 53; }
-
-	int MaxBlendMatrixIndices() const override { return 53; }
 
 	int MaxTextureAspectRatio() const override { return 16384; }
 
@@ -111,21 +86,12 @@ public:
 
 	bool PreferDynamicTextures() const override { return false; }
 
-	bool SupportsHDR() const override { return true; }
-
-	bool HasProjectedBumpEnv() const override { return true; }
-
-	bool SupportsSpheremapping() const override { return true; }
+	// Deprecated in 2019: its PC body returns false and GetHDRType() carries the answer.
+	bool SupportsHDR() const override { return false; }
 
 	bool NeedsAAClamp() const override { return false; }
 
 	bool NeedsATICentroidHack() const override { return m_bCentroidHack; }
-
-	bool SupportsColorOnSecondStream() const override { return true; }
-
-	bool SupportsStaticPlusDynamicLighting() const override { return true; }
-
-	bool PreferReducedFillrate() const override { return false; }
 
 	int GetMaxDXSupportLevel() const override { return kSourceDXLevel; }
 
@@ -141,9 +107,14 @@ public:
 
 	bool IsAAEnabled() const override { return m_bAaEnabled; }
 
-	int GetVertexTextureCount() const override { return 4; }
+	int GetVertexSamplerCount() const override { return 4; }
 
 	int GetMaxVertexTextureDimension() const override { return 16384; }
+
+	// Vertex textures are bound by their own 0..3 vertex sampler enum, as 2019's DX10 caps leave this at 0.
+	int GetFirstVertexSampler() const override { return 0; }
+
+	bool HasSharedVertexSamplers() const override { return false; }
 
 	int MaxTextureDepth() const override { return 2048; }
 
@@ -151,8 +122,6 @@ public:
 	HDRType_t GetHDRType() const override { return m_bHdrEnabled && GetDXSupportLevel() >= 90 ? HDR_TYPE_INTEGER : HDR_TYPE_NONE; }
 
 	HDRType_t GetHardwareHDRType() const override { return HDR_TYPE_INTEGER; }
-
-	bool SupportsPixelShaders_2_b() const override { return true; }
 
 	bool SupportsStreamOffset() const override { return !m_bStreamOffsetOverride || m_bStreamOffsetSupport; }
 
@@ -166,21 +135,30 @@ public:
 		m_bStreamOffsetSupport = bEnableSupport;
 	}
 
-	int GetShadowFilterMode() const override { return 0; }
+	// 2019's PC body answers SHADOWFILTERMODE_DEFAULT without shadow depth textures.
+	ShadowFilterMode_t GetShadowFilterMode( bool /*bForceLowQualityShadows*/, bool /*bPS30*/ ) const override { return SHADOWFILTERMODE_DEFAULT; }
 
+	// 2019's r_shader_srgb default (0) means the hardware does sRGB: no shader-side conversion.
 	int NeedsShaderSRGBConversion() const override { return 0; }
 
 	bool UsesSRGBCorrectBlending() const override { return true; }
-
-	bool SupportsShaderModel_3_0() const override { return true; }
 
 	bool HasFastVertexTextures() const override { return true; }
 
 	int MaxHWMorphBatchCount() const override { return 60; }
 
-	bool ActuallySupportsPixelShaders_2_b() const override { return true; }
-
-	bool SupportsHDRMode( HDRType_t nHDRMode ) const override { return nHDRMode == HDR_TYPE_NONE || nHDRMode == HDR_TYPE_INTEGER; }
+	bool SupportsHDRMode( HDRType_t nHDRMode ) const override
+	{
+		switch ( nHDRMode )
+		{
+		case HDR_TYPE_NONE:
+			return true;
+		case HDR_TYPE_INTEGER:
+			return true;
+		default:
+			return false;
+		}
+	}
 
 	bool GetHDREnabled() const override { return m_bHdrEnabled; }
 
@@ -190,7 +168,51 @@ public:
 
 	bool SupportsFetch4() const override { return false; }
 
-	bool CanStretchRectFromTextures() const override { return true; }
+	float GetShadowDepthBias() const override;
+
+	float GetShadowSlopeScaleDepthBias() const override;
+
+	bool PreferZPrepass() const override { return false; }
+
+	bool SuppressPixelShaderCentroidHackFixup() const override { return false; }
+
+	bool PreferTexturesInHWMemory() const override { return true; }
+
+	bool PreferHardwareSync() const override { return true; }
+
+	bool ActualHasFastVertexTextures() const override { return true; }
+
+	// Mirrors CShaderAPIDX12::SupportsShadowDepthTextures and its depth format.
+	bool SupportsShadowDepthTextures() const override { return true; }
+
+	ImageFormat GetShadowDepthTextureFormat() const override { return IMAGE_FORMAT_NV_INTZ; }
+
+	ImageFormat GetHighPrecisionShadowDepthTextureFormat() const override { return IMAGE_FORMAT_NV_INTZ; }
+
+	ImageFormat GetNullTextureFormat() const override { return IMAGE_FORMAT_RGBA8888; }
+
+	int GetMinDXSupportLevel() const override { return kSourceDXLevel; }
+
+	bool IsUnsupported() const override { return false; }
+
+	float GetLightMapScaleFactor() const override;
+
+	bool SupportsCascadedShadowMapping() const override { return false; }
+
+	CSMQualityMode_t GetCSMQuality() const override { return CSMQUALITY_VERY_LOW; }
+
+	bool SupportsBilinearPCFSampling() const override { return true; }
+
+	CSMShaderMode_t GetCSMShaderMode( CSMQualityMode_t nQualityLevel ) const override;
+
+	bool GetCSMAccurateBlending() const override { return m_bCSMAccurateBlending; }
+
+	void SetCSMAccurateBlending( bool bEnable ) override { m_bCSMAccurateBlending = bEnable; }
+
+	// The DX12 renderer has no depth resolve path; mat_resolveFullFrameDepth=2 keeps its depth-only pass.
+	bool SupportsResolveDepth() const override { return false; }
+
+	bool HasFullResolutionDepthTexture() const override;
 
 private:
 	MaterialAdapterInfo_t m_Adapter{};
@@ -201,6 +223,7 @@ private:
 	bool m_bStreamOffsetSupport = true;
 	bool m_bFastClipping = false;
 	bool m_bCentroidHack = false;
+	bool m_bCSMAccurateBlending = false;
 	int m_nResourceBindingTier = 0;
 };
 

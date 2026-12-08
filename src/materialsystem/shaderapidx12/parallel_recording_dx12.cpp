@@ -107,11 +107,12 @@ public:
 	{
 		if ( !m_Published )
 			return true;
-		if ( !AccessEvent()->Check() || !TryLock() )
+		if ( !AccessEvent()->Check() )
 			return false;
-		SlamStatus( JOB_STATUS_UNSERVICED );
-		AccessEvent()->Reset();
-		Unlock();
+		// 2019's CJob::Reset: a finished job goes back to JOB_STATUS_UNSERVICED with its pool association and
+		// completion event cleared, so AddJob accepts it again (this replaces SlamStatus plus the event reset).
+		Reset();
+		SetFlags( JF_QUEUE );
 		m_Published = false;
 		return true;
 	}
@@ -183,7 +184,6 @@ bool CParallelRecordingDX12::Initialize( CShaderDeviceDX12 &device )
 		job->m_Device = &device;
 		job->m_Lane = i + 1;
 		job->SetFlags( JF_QUEUE );
-		job->SetDescription( "DX12 prepared model range" );
 		m_Jobs[i] = job;
 	}
 	return true;

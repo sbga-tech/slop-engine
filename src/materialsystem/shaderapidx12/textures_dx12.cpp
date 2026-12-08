@@ -3538,10 +3538,15 @@ void CShaderAPIDX12::CopyTextureToTexture( ShaderAPITextureHandle_t source, Shad
 void CShaderAPIDX12::EnableDebugTextureList( bool enable )
 {
 	m_bDebugList = enable;
-	if ( !enable && m_pDebugTextureEntries )
+	if ( !enable )
 	{
-		m_pDebugTextureEntries->deleteThis();
-		m_pDebugTextureEntries = nullptr;
+		m_DebugTextureListLock.Lock();
+		if ( m_pDebugTextureEntries )
+		{
+			m_pDebugTextureEntries->deleteThis();
+			m_pDebugTextureEntries = nullptr;
+		}
+		m_DebugTextureListLock.Unlock();
 	}
 }
 
@@ -3551,12 +3556,14 @@ void CShaderAPIDX12::EnableGetAllTextures( bool enable )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Rebuilds the KeyValues list of (bound or all) textures for the debug overlay
+// Purpose: Rebuilds the KeyValues list of (bound or all) textures and hands it out with the list lock held;
+//          a null result holds no lock, as the caller only unlocks a non-null list
 //-----------------------------------------------------------------------------
-KeyValues *CShaderAPIDX12::GetDebugTextureList()
+KeyValues *CShaderAPIDX12::LockDebugTextureList()
 {
 	if ( !m_bDebugList )
 		return nullptr;
+	m_DebugTextureListLock.Lock();
 	if ( m_pDebugTextureEntries )
 		m_pDebugTextureEntries->deleteThis();
 	m_pDebugTextureEntries = new KeyValues( "Textures" );
@@ -3574,6 +3581,11 @@ KeyValues *CShaderAPIDX12::GetDebugTextureList()
 	}
 	m_nDebugListFrame = m_nFrameCounter;
 	return m_pDebugTextureEntries;
+}
+
+void CShaderAPIDX12::UnlockDebugTextureList()
+{
+	m_DebugTextureListLock.Unlock();
 }
 
 //-----------------------------------------------------------------------------

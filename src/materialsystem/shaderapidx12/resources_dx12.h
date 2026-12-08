@@ -257,6 +257,9 @@ public:
 	void Spew( int nIndexCount, const IndexDesc_t &desc ) override;
 	void ValidateData( int nIndexCount, const IndexDesc_t &desc ) override;
 
+	// 2019's CIndexBufferBase, which a standalone index buffer is here too: it backs no IMesh.
+	IMesh *GetMesh() override { return nullptr; }
+
 	ByteSpanDX12<const unsigned char> Bytes() const { return { m_Bytes.Base(), m_nByteSize }; }
 
 	ByteSpanDX12<unsigned char> Bytes()
@@ -391,12 +394,14 @@ public:
 
 	void SetPrimitiveType( MaterialPrimitiveType_t type ) override;
 	void Draw( int nFirstIndex = -1, int nIndexCount = 0 ) override;
+	// No per-draw modulation state exists in the DX12 draw path, so a modulated draw draws the range unmodulated.
+	void DrawModulated( const Vector4D &diffuseModulation, int nFirstIndex = -1, int nIndexCount = 0 ) override;
 	void SetColorMesh( IMesh *pMesh, int nOffset ) override;
 	void Draw( CPrimList *pLists, int nLists ) override;
 	void CopyToMeshBuilder( int, int, int, int, int, CMeshBuilder & ) override;
 	void Spew( int, int, const MeshDesc_t & ) override;
 	void ValidateData( int, int, const MeshDesc_t & ) override;
-	void LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t &desc ) override;
+	void LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t &desc, MeshBuffersAllocationSettings_t *pSettings = 0 ) override;
 	void ModifyBegin( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t &desc ) override;
 	void ModifyEnd( MeshDesc_t &desc ) override;
 	void UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t &desc ) override;
@@ -407,7 +412,18 @@ public:
 
 	void MarkAsDrawn() override { m_bDrawn = true; }
 
+	// 2019's CMeshBase: the mesh is its own IIndexBuffer's mesh, so the compatibility accessor is the mesh.
+	IMesh *GetMesh() override { return this; }
+
 	unsigned ComputeMemoryUsed() override;
+
+	// 2019's PC CMeshBase bodies: raw hardware data streams are an X360 feature and per-frame mesh caching is
+	// only implemented there, so both report the feature off.
+	void *AccessRawHardwareDataStream( uint8, uint32, uint32, void * ) override { return nullptr; }
+
+	ICachedPerFrameMeshData *GetCachedPerFrameMeshData() override { return nullptr; }
+
+	void ReconstructFromCachedPerFrameMeshData( ICachedPerFrameMeshData * ) override {}
 
 	CVertexBufferDX12 &Vertices() { return m_Vertices; }
 

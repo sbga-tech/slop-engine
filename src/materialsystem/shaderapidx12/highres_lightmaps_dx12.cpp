@@ -2033,7 +2033,9 @@ void CHighresLightmapsDX12::OnNativeLevelInit( IMaterialSystem *pMaterials )
 	    h = pMaterials->NextMaterial( h ) )
 	{
 		IMaterial *material = pMaterials->GetMaterial( h );
-		if ( material && material->IsPrecached() )
+		// 2019 dropped IMaterial::IsPrecached (materials load synchronously into the dictionary); an error
+		// material is the one state left that must not be re-snapshotted.
+		if ( material && !material->IsErrorMaterial() )
 			material->RefreshPreservingMaterialVars();
 	}
 	COM_TimestampedLog( "Highres lightmaps: material snapshots - end" );

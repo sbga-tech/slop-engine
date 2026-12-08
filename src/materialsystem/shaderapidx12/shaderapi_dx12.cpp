@@ -755,6 +755,19 @@ namespace shaderapidx12
 {
 CShaderAPIDX12 *g_pShaderAPIDX12 = nullptr;
 
+// 2019 renamed IMaterialSystem's texture matrix modes to unused MaterialMatrixMode_t slots (the values are
+// unchanged). The renderer's fixed-function vertex stage keeps its four texture matrices in them; no 2019
+// interface names those slots, so they are addressed only here.
+constexpr int kMaterialTexture0 = MATERIAL_MATRIX_UNUSED0;
+constexpr int kMaterialTexture7 = MATERIAL_MATRIX_UNUSED7;
+
+// 2019's PC depth bias convars (shaderapidx8.cpp). MaterialSystem_Config_t no longer carries them, so the
+// polygon offset state and the pipeline key read them where they are used.
+static ConVar mat_slopescaledepthbias_decal( "mat_slopescaledepthbias_decal", "-2", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "" );
+static ConVar mat_depthbias_decal( "mat_depthbias_decal", "-0.0000038", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "" );
+static ConVar mat_slopescaledepthbias_normal( "mat_slopescaledepthbias_normal", "0.0f", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "" );
+static ConVar mat_depthbias_normal( "mat_depthbias_normal", "0.0f", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "" );
+
 //-----------------------------------------------------------------------------
 // Purpose: Snapshot shader names are interned so snapshot copies and comparisons avoid string allocation.
 //          The pool only grows; returned pointers stay valid for the module lifetime.
@@ -2425,12 +2438,11 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 		signature.shadowDepth = m_FastFloatParams[1];
 		if ( m_pShaderUtil )
 		{
-			const MaterialSystem_Config_t &config = m_pShaderUtil->GetConfig();
-			signature.reverseDepth = config.bReverseDepth;
-			signature.slopeDecal = config.m_SlopeScaleDepthBias_Decal;
-			signature.slopeNormal = config.m_SlopeScaleDepthBias_Normal;
-			signature.depthDecal = config.m_DepthBias_Decal;
-			signature.depthNormal = config.m_DepthBias_Normal;
+			signature.reverseDepth = m_pShaderUtil->GetConfig().bReverseDepth;
+			signature.slopeDecal = mat_slopescaledepthbias_decal.GetFloat();
+			signature.slopeNormal = mat_slopescaledepthbias_normal.GetFloat();
+			signature.depthDecal = mat_depthbias_decal.GetFloat();
+			signature.depthNormal = mat_depthbias_normal.GetFloat();
 		}
 		memoSlot = &m_PipelineMemos[Mix32HashFunctor()( static_cast<uint32_t>( signature.snapshot ) * 0x9E3779B1u ^ static_cast<uint32_t>( signature.vs >> 4 ) ^ static_cast<uint32_t>( signature.ps >> 4 ) * 31u ^ static_cast<uint32_t>( signature.textureTypes ) ^ static_cast<uint32_t>( signature.format ) ^ ( uint32_t( signature.streamFlags ) << 24 ) ^ signature.motionPass * 0x85ebca6bu ) & ( ARRAYSIZE( m_PipelineMemos ) - 1 )];
 		// Records may have switched translated variant since the entry was stored; require the stored ones.
@@ -2846,7 +2858,7 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 						for ( unsigned stage = 0; stage < 8; ++stage )
 						{
 							for ( unsigned row = 0; row < 4 && stage * 4 + row < counts[bank]; ++row )
-								memcpy( derived.integers[stage * 4 + row].Base(), m_Matrices[MATERIAL_TEXTURE0 + stage][row], 16 );
+								memcpy( derived.integers[stage * 4 + row].Base(), m_Matrices[kMaterialTexture0 + stage][row], 16 );
 							const float flags[4] = { m_TextureTransformEnabled[stage] ? 1.f : 0.f, m_TextureTransformProjected[stage] ? 1.f : 0.f, static_cast<float>( m_TextureTransformDimension[stage] ), 0.f };
 							if ( 32 + stage < counts[bank] )
 							{
@@ -3293,18 +3305,17 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 		key.scissor = m_bRasterOverride && m_RasterState.m_bScissorEnable;
 		if ( !shadowPass )
 		{
-			static const MaterialSystem_Config_t defaultConfig;
-			const MaterialSystem_Config_t &config = m_pShaderUtil ? m_pShaderUtil->GetConfig() : defaultConfig;
 			const PolygonOffsetMode_t offset = m_ActiveSnapshot.polygonOffset != SHADER_POLYOFFSET_DISABLE ? m_ActiveSnapshot.polygonOffset : ( m_bRasterOverride && m_RasterState.m_bDepthBias ? SHADER_POLYOFFSET_DECAL : SHADER_POLYOFFSET_DISABLE );
-			const float slope = offset == SHADER_POLYOFFSET_SHADOW_BIAS ? m_FastFloatParams[0] : ( offset == SHADER_POLYOFFSET_DECAL ? config.m_SlopeScaleDepthBias_Decal : config.m_SlopeScaleDepthBias_Normal );
-			const float depth = offset == SHADER_POLYOFFSET_SHADOW_BIAS ? m_FastFloatParams[1] : ( offset == SHADER_POLYOFFSET_DECAL ? config.m_DepthBias_Decal : config.m_DepthBias_Normal );
-			const float direction = reverseDepth ? -1.f : 1.f;
-			// Ordinary D24 depth retains DX9's reciprocal decal/normal bias convention.
+			// 2019's convars author the decal/normal/shadow biases directly, so they reach D3D12's DepthBias
+			// unchanged; only reverse depth flips the direction.
 			const bool shadowBias = offset == SHADER_POLYOFFSET_SHADOW_BIAS;
-			const float slopeFactor = slope != 0.f ? ( shadowBias ? slope : 1.f / slope ) : 0.f;
-			const float depthFactor = depth != 0.f ? ( shadowBias ? depth : 1.f / depth ) : 0.f;
-			key.slopeScaledDepthBias = direction * slopeFactor;
-			key.depthBiasValue = static_cast<int>( clamp( roundf( direction * 16777216.f * depthFactor ), -16777216.f, 16777216.f ) );
+			const float slope = shadowBias ? m_FastFloatParams[0] :
+			                                  ( offset == SHADER_POLYOFFSET_DECAL ? mat_slopescaledepthbias_decal.GetFloat() : mat_slopescaledepthbias_normal.GetFloat() );
+			const float depth = shadowBias ? m_FastFloatParams[1] :
+			                                  ( offset == SHADER_POLYOFFSET_DECAL ? mat_depthbias_decal.GetFloat() : mat_depthbias_normal.GetFloat() );
+			const float direction = reverseDepth ? -1.f : 1.f;
+			key.slopeScaledDepthBias = direction * slope;
+			key.depthBiasValue = static_cast<int>( clamp( roundf( direction * 16777216.f * depth ), -16777216.f, 16777216.f ) );
 		}
 		if ( shadowPass )
 		{
@@ -3954,7 +3965,7 @@ void CShaderAPIDX12::SetDefaultState()
 	for ( int stage = 0; stage < 4; ++stage )
 	{
 		DisableTextureTransform( static_cast<TextureStage_t>( stage ) );
-		MatrixMode( static_cast<MaterialMatrixMode_t>( MATERIAL_TEXTURE0 + stage ) );
+		MatrixMode( static_cast<MaterialMatrixMode_t>( kMaterialTexture0 + stage ) );
 		LoadIdentity();
 	}
 	MatrixMode( MATERIAL_MODEL );
@@ -4032,10 +4043,10 @@ void CShaderAPIDX12::MatrixChanged()
 		if ( m_MatrixMode >= MATERIAL_MODEL )
 			m_nMaxBoneLoaded = MAX( m_nMaxBoneLoaded, MIN( NUM_MODEL_TRANSFORMS - 1, int( m_MatrixMode ) - int( MATERIAL_MODEL ) ) );
 	}
-	if ( m_MatrixMode >= MATERIAL_TEXTURE0 && m_MatrixMode <= MATERIAL_TEXTURE7 )
+	if ( m_MatrixMode >= kMaterialTexture0 && m_MatrixMode <= kMaterialTexture7 )
 	{
 		++m_nFixedVSVersion;
-		m_nTextureMatrixIdentityMask &= ~( 1u << ( m_MatrixMode - MATERIAL_TEXTURE0 ) );
+		m_nTextureMatrixIdentityMask &= ~( 1u << ( m_MatrixMode - kMaterialTexture0 ) );
 	}
 }
 
@@ -4173,8 +4184,8 @@ void CShaderAPIDX12::GetMatrix( MaterialMatrixMode_t mode, float *dst )
 void CShaderAPIDX12::LoadIdentity()
 {
 	// Texture matrices feed only the fixed-function VS version; SetDefaultState reloads them every pass.
-	const bool texture = m_MatrixMode >= MATERIAL_TEXTURE0 && m_MatrixMode <= MATERIAL_TEXTURE7;
-	const uint32_t bit = texture ? 1u << ( m_MatrixMode - MATERIAL_TEXTURE0 ) : 0u;
+	const bool texture = m_MatrixMode >= kMaterialTexture0 && m_MatrixMode <= kMaterialTexture7;
+	const uint32_t bit = texture ? 1u << ( m_MatrixMode - kMaterialTexture0 ) : 0u;
 	if ( texture && ( m_nTextureMatrixIdentityMask & bit ) )
 		return;
 	m_Matrices[m_MatrixMode].Identity();

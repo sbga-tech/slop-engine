@@ -377,7 +377,7 @@ bool CDXSupportDX12::GetRecommendedConfigurationInfo( const DXSupportCapsDX12 &c
 	    {
 		    LoadConfig( pGroup, pConfiguration );
 	    } );
-	const CPUInformation &cpu = *GetCPUInformation();
+	const CPUInformation &cpu = GetCPUInformation();
 	const uint64_t nMHz = static_cast<uint64_t>( cpu.m_Speed / 1000000 );
 	LoadConfig( FindRange( m_pConfig, "min megahertz", "max megahertz", nMHz, Q_stristr( cpu.m_szProcessorID, "amd" ) ? "AMD" : "Intel" ), pConfiguration );
 	MEMORYSTATUSEX memory{};

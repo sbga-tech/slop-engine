@@ -506,7 +506,8 @@ public:
 	// IDebugTextureInfo
 	void EnableDebugTextureList( bool bEnable ) override;
 	void EnableGetAllTextures( bool bEnable ) override;
-	KeyValues *GetDebugTextureList() override;
+	KeyValues *LockDebugTextureList() override;
+	void UnlockDebugTextureList() override;
 	int GetTextureMemoryUsed( TextureMemoryType eTextureMemory ) override;
 	bool IsDebugTextureListFresh( int numFramesAllowed = 1 ) override;
 	bool SetDebugTextureRendering( bool bEnable ) override;
@@ -1453,6 +1454,8 @@ private:
 	bool m_bDebugList = false, m_bDebugAll = false, m_bDebugRender = false;
 	uint64_t m_nDebugListFrame = 0;
 	KeyValues *m_pDebugTextureEntries = nullptr;
+	// Held from LockDebugTextureList until UnlockDebugTextureList: the list is rebuilt under it.
+	CThreadFastMutex m_DebugTextureListLock;
 	IShaderUtil *m_pShaderUtil = nullptr;
 	// Borrowed for the device manager connection; read only by the recording owner.
 	materialsystem_mod::IMaterialSystemDX12Host *m_pMaterialHost = nullptr;
