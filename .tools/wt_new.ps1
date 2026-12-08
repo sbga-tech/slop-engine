@@ -1,6 +1,7 @@
-# Adds .wt/<task> from master and fills it with the prebuilt devtools binaries, which git ignores.
-# A fresh worktree has neither vpc.exe nor the DLLs vpc and tier0 tools load, so it can neither generate
-# projects nor build. Re-running on an existing worktree only refreshes those binaries.
+# Adds .wt/<task> from master and fills it with the prebuilt binaries git ignores: src/devtools/bin (vpc, protoc,
+# later the shader compiler) and src/lib (libraries the tree builds itself, e.g. cryptlib, libz). A fresh worktree
+# has none of them, so it can neither generate projects nor link. Re-running on an existing worktree only refreshes
+# those binaries.
 # -Remove drops the worktree with its build output, its branch and .tmp/<task>. Run it only once the work is
 # squash-merged or abandoned: squash merges leave the branch unmerged in git's eyes, so it is deleted regardless.
 #
@@ -59,15 +60,15 @@ function Get-Worktrees
 	return $paths
 }
 
-# Copies every file of src/devtools/bin that git ignores, by relative path, so tools added there later
-# (the rebuilt shader compiler, its DLLs) come along without teaching this script about them.
+# Copies every file of src/devtools/bin and src/lib that git ignores, by relative path, so tools and libraries
+# added there later (the rebuilt shader compiler, its DLLs, self-built libs) come along without teaching this
+# script about them.
 function Copy-IgnoredBinaries
 {
 	param( [string] $MainRoot, [string] $WorktreeRoot )
 
-	$prefix = 'src/devtools/bin/'
 	# Only the main checkout has them: they are never committed, so a worktree never lists any.
-	$files = @( & git -C $MainRoot ls-files --others --ignored --exclude-standard -- src/devtools/bin )
+	$files = @( & git -C $MainRoot ls-files --others --ignored --exclude-standard -- src/devtools/bin src/lib )
 	if ( $LASTEXITCODE -ne 0 )
 	{
 		throw 'git ls-files failed'

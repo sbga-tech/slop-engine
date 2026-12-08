@@ -12,9 +12,15 @@
 /game/update/
 /game/hl2/
 /game/platform/
+/game/steam_appid.txt
 
 # published binaries
 /game/**/*.dll
 /game/**/*.exe
 /game/**/*.pdb
-/game/steam_appid.txt
+
+# libraries the tree builds itself that src/.gitignore misses, and VPC/MSBuild intermediates
+/src/lib/public/x64/libz.lib
+/src/lib/win64/
+*.lib.recipe
+*.vcxproj.FileListAbsolute.txt
