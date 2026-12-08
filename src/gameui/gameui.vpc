@@ -1,0 +1,365 @@
+//-----------------------------------------------------------------------------
+//	GAMEUI.VPC
+//
+//	Project Script
+//-----------------------------------------------------------------------------
+
+$macro SRCDIR		".."
+$Macro OUTBINDIR	"$SRCDIR\..\game\bin"
+
+$include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
+$include "$SRCDIR\vpc_scripts\source_video_base.vpc"
+
+
+$Configuration
+{
+	$Compiler
+	{
+		$AdditionalIncludeDirectories	"$BASE;.\"
+		$PreprocessorDefinitions		"$BASE;GAMEUI_EXPORTS;VERSION_SAFE_STEAM_API_INTERFACES"
+	}
+
+	$Linker
+	{
+		$AdditionalDependencies			"$BASE Ws2_32.lib odbc32.lib odbccp32.lib Shlwapi.lib" [$WIN32]
+		$SystemLibraries                "iconv" [$OSXALL]
+		$SystemLibraries				"SDL2;rt" [$LINUXALL && !$DEDICATED]
+		$GCC_ExtraLinkerFlags			"-L/usr/lib32 -L/usr/lib" [$LINUXALL && !$DEDICATED]
+	}
+}
+
+$Configuration "Debug"
+{
+	$Linker [$X360]
+	{
+		$AdditionalDependencies			"$BASE d3dx9.lib Xonlined.lib"
+	}
+}
+
+$Configuration "Release"
+{
+	$Linker [$X360]
+	{
+		$AdditionalDependencies			"$BASE d3dx9.lib Xonline.lib"
+	}
+}
+
+$Project "gameui"
+{
+	$Folder	"Source Files"
+	{
+		$File	"loadingtippanel.cpp"
+		$File	"backgroundmenubutton.cpp"
+		$File	"gameconsole.cpp"
+		$File	"gameui_interface.cpp"
+		$File	"logofile.cpp" [!$POSIX]
+		$File	"modinfo.cpp"
+		$File	"mousemessageforwardingpanel.cpp"
+		$File	"panellistpanel.cpp"
+		$File	"rungameengine.cpp"
+		$File	"scriptobject.cpp"
+		$File	"sys_utils.cpp"
+		$File	"textentrybox.cpp"
+		$File	"tgaimagepanel.cpp"
+		$File	"$SRCDIR\public\vgui_controls\vgui_controls.cpp"
+		$File	"vguisystemmoduleloader.cpp"
+		$File	"$SRCDIR\common\language.cpp"
+		$File	"gameui_util.cpp"
+		$File	"gameui_util.h"
+	}
+
+	$Folder	"Header Files"
+	{
+		$File	"loadingtippanel.h"
+		$File	"backgroundmenubutton.h"
+		$File	"cdkeyentrydialog.h"
+		$File	"createmultiplayergamebotpage.h"
+		$File	"createmultiplayergamedialog.h"
+		$File	"createmultiplayergamegameplayPage.h"
+		$File	"CreateMultiplayerGameServerPage.h"
+		$File	"EngineInterface.h"
+		$File	"GameConsole.h"
+		$File	"GameUI_Interface.h"
+		$File	"LoadingDialog.h"
+		$File	"$SRCDIR\vgui2\src\Memorybitmap.h"
+		$File	"ModInfo.h"
+		$File	"MouseMessageForwardingPanel.h"
+		$File	"PanelListPanel.h"
+		$File	"ScriptObject.h"
+		$File	"Sys_Utils.h"
+		$File	"TextEntryBox.h"
+		$File	"TGAImagePanel.h"
+		$File	"VGuiSystemModuleLoader.h"
+	}
+
+	$Folder	"Public Header Files"
+	{
+		$File	"$SRCDIR\public\iachievementmgr.h"
+		$File	"$SRCDIR\public\game\client\IGameClientExports.h"
+		$File	"$SRCDIR\common\GameUI\IGameUI.h"
+		$File	"$SRCDIR\public\IGameUIFuncs.h"
+		$File	"$SRCDIR\public\tier1\interface.h"
+		$File	"$SRCDIR\common\IObjectContainer.h"
+		$File	"$SRCDIR\common\IRunGameEngine.h"
+		$File	"$SRCDIR\common\IVGuiModule.h"
+		$File	"$SRCDIR\common\IVGuiModuleLoader.h"
+		$File	"$SRCDIR\common\GameUI\ObjectList.h"
+		$File	"$SRCDIR\Public\savegame_version.h"
+		$File	"$SRCDIR\Tracker\common\TrackerMessageFlags.h"
+		$File	"$SRCDIR\common\ValveCDKeyGameAndTerritoryCodes.h"
+		$File	"$SRCDIR\common\language.h"		
+	}
+
+	$Folder	"Controls"
+	{
+		$File	"bitmapimagepanel.cpp"
+		$File	"bitmapimagepanel.h"
+		$File	"commandcheckbutton.cpp"
+		$File	"commandcheckbutton.h"
+		$File	"cvarnegatecheckbutton.cpp"
+		$File	"cvarnegatecheckbutton.h"
+		$File	"cvarradiobutton.cpp"
+		$File	"cvarradiobutton.h"
+		$File	"cvarslider.cpp"
+		$File	"cvarslider.h"
+		$File	"cvartextentry.cpp"
+		$File	"cvartextentry.h"
+		$File	"keytogglecheckbutton.cpp"
+		$File	"keytogglecheckbutton.h"
+		$File	"labeledcommandcombobox.cpp"
+		$File	"labeledcommandcombobox.h"
+		$File	"urlbutton.cpp"
+		$File	"urlbutton.h"
+		$File	"vcontrolslistpanel.cpp"
+		$File	"vcontrolslistpanel.h"
+	}
+
+	$Folder	"Dialogs"
+	{
+		$File	"contentcontroldialog.cpp"
+		$File	"contentcontroldialog.h"
+		$File	"customtabexplanationdialog.cpp"
+		$File	"customtabexplanationdialog.h"
+		$File	"gameconsoledialog.cpp"
+		$File	"gameconsoledialog.h"
+		$File	"multiplayeradvanceddialog.cpp"
+		$File	"multiplayeradvanceddialog.h"
+		$File	"nonsteamserverhistory.cpp"
+		$File	"nonsteamserverhistory.h"
+		$File	"playerlistdialog.cpp"
+		$File	"playerlistdialog.h"
+		$File	"loadcommentarydialog.cpp"
+		$File	"loadingdialog.cpp"
+		$File	"basesavegamedialog.cpp"
+		$File	"createmultiplayergamebotpage.cpp"
+		$File	"createmultiplayergamedialog.cpp"
+		$File	"createmultiplayergamegameplaypage.cpp"
+		$File	"createmultiplayergameserverpage.cpp"
+	}
+
+	$Folder	"Options Dialog"
+	{
+		$File	"optionsdialog.cpp"
+		$File	"optionsdialog.h"
+		$File	"optionssubaudio.cpp"
+		$File	"optionssubaudio.h"
+		$File	"optionssubdifficulty.cpp"
+		$File	"optionssubdifficulty.h"
+		$File	"optionssubgame.cpp"
+		$File	"optionssubgame.h"
+		$File	"optionssubkeyboard.cpp"
+		$File	"optionssubkeyboard.h"
+		$File	"optionssubmouse.cpp"
+		$File	"optionssubmouse.h"
+		$File	"optionssubmultiplayer.cpp"
+		$File	"optionssubmultiplayer.h"
+		$File	"optionssubportal.cpp"
+		$File	"optionssubportal.h"
+		$File	"optionssubvideo.cpp"
+		$File	"optionssubvideo.h"
+		$File	"optionssubvoice.cpp"
+		$File	"optionssubvoice.h"
+	}
+
+	$Folder	"L4D360UI"
+	{
+		$Folder	"Scripts"
+		{
+			$File	\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\AchievementListItem.res"	\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\Achievements.res"			\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\Audio.res"					\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\AudioVideo.res"				\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\ChangeClass.res"			\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\ChangeTeam.res"				\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\Cloud.res"					\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\Controller.res"				\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\ControllerOptions.res"		\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\ControllerOptionsSticks.res"	\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\ControllerOptionsButtons.res"	\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\Downloads.res"				\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\FoundGameListItem.res"		\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\FoundGames.res"				\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\GameLobby.res"				\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\GameOptions.res"			\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\GameSettings.res"			\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\GenericConfirmation.res"	\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\InGameDifficultySelect.res"	\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\InGameMainMenu.res"			\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\InGameKickPlayerList.res"	\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\InviteFriends.res"			\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\InviteFriendItem.res"		\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\KeyboardMouse.res"			\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\VoteOptions.res"			\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\LoadingProgress.res"		\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\MainMenu.res"				\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\Multiplayer.res"			\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\PlayerInformation.res"		\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\QuickJoin.res"				\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\QuickJoinGroups.res"		\
+					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\SignInDialog.res"
+
+			{
+				$Configuration
+				{
+					$ExcludedFromBuild	"Yes"
+				}
+			}
+		}
+
+		$File	"l4d360ui\gamemodes.h"
+		$File	"l4d360ui\gamemodes.cpp"
+		$File	"l4d360ui\l4dbasepanel.h"
+		$File	"l4d360ui\l4dbasepanel.cpp"
+		$File	"l4d360ui\l4dframe.h"
+		$File	"l4d360ui\l4dframe.cpp"
+		$File	"l4d360ui\l4d360ui.h"
+		$File	"l4d360ui\uigamedata.cpp"
+		$File	"l4d360ui\uigamedata_invite.cpp"
+		$File	"l4d360ui\uigamedata_storage.cpp"
+		$File	"l4d360ui\uigamedata.h"
+		$File	"l4d360ui\uiavatarimage.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\uiavatarimage.h"
+		$File	"l4d360ui\vachievements.h"
+		$File	"l4d360ui\vachievements.cpp"
+		$File	"l4d360ui\vaddonassociation.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\vaddonassociation.h"
+		$File	"l4d360ui\vaddons.cpp"					[$WIN32||$POSIX]
+		$File	"l4d360ui\vaddons.h"
+		$File	"l4d360ui\vattractscreen.cpp"
+		$File	"l4d360ui\vattractscreen.h"
+		$File	"l4d360ui\vaudio.h"
+		$File	"l4d360ui\vaudio.cpp"
+		$File	"l4d360ui\vaudiovideo.h"
+		$File	"l4d360ui\vaudiovideo.cpp"
+		$File	"l4d360ui\vblogpost.cpp"
+		$File	"l4d360ui\vblogpost.h"
+		$File	"l4d360ui\vcloud.h"
+		$File	"l4d360ui\vcloud.cpp"					[$WIN32||$POSIX]
+		$File	"l4d360ui\vcontrolleroptions.h"
+		$File	"l4d360ui\vcontrolleroptions.cpp"
+		$File	"l4d360ui\vcontrolleroptionsbuttons.h"
+		$File	"l4d360ui\vcontrolleroptionsbuttons.cpp"
+		$File	"l4d360ui\vcontrolleroptionssticks.h"
+		$File	"l4d360ui\vcontrolleroptionssticks.cpp"
+		$File	"l4d360ui\vcustomcampaigns.h"
+		$File	"l4d360ui\vcustomcampaigns.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\vdownloadcampaign.h"
+		$File	"l4d360ui\vdownloadcampaign.cpp"		[$WIN32||$POSIX]
+		$File	"l4d360ui\vdownloads.h"
+		$File	"l4d360ui\vdownloads.cpp"				[$WIN32||$POSIX]
+		$File	"l4d360ui\vdropdownmenu.h"
+		$File	"l4d360ui\vdropdownmenu.cpp"
+		$File	"l4d360ui\vflyoutmenu.h"
+		$File	"l4d360ui\vflyoutmenu.cpp"
+		$File	"l4d360ui\vfooterpanel.h"
+		$File	"l4d360ui\vfooterpanel.cpp"
+		$File	"l4d360ui\vfoundgames.h"
+		$File	"l4d360ui\vfoundgames.cpp"
+		$File	"l4d360ui\vfoundgroupgames.h"
+		$File	"l4d360ui\vfoundgroupgames.cpp"
+		$File	"l4d360ui\vfoundpublicgames.h"
+		$File	"l4d360ui\vfoundpublicgames.cpp"
+		$File	"l4d360ui\vgamelobby.h"
+		$File	"l4d360ui\vgamelobby.cpp"
+		$File	"l4d360ui\vgamelobbychat.h"
+		$File	"l4d360ui\vgamelobbychat.cpp"
+		$File	"l4d360ui\vgameoptions.h"
+		$File	"l4d360ui\vgameoptions.cpp"
+		$File	"l4d360ui\vgamesettings.h"
+		$File	"l4d360ui\vgamesettings.cpp"
+		$File	"l4d360ui\vgenericconfirmation.h"
+		$File	"l4d360ui\vgenericconfirmation.cpp"
+		$File	"l4d360ui\vgenericpanellist.h"
+		$File	"l4d360ui\vgenericpanellist.cpp"
+		$File	"l4d360ui\vgenericwaitscreen.h"
+		$File	"l4d360ui\vgenericwaitscreen.cpp"
+		$File	"l4d360ui\vgetlegacydata.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\vgetlegacydata.h"
+		$File	"l4d360ui\vhybridbutton.h"
+		$File	"l4d360ui\vhybridbutton.cpp"
+		$File	"l4d360ui\vingamechapterselect.h"
+		$File	"l4d360ui\vingamechapterselect.cpp"
+		$File	"l4d360ui\vingamedifficultyselect.h"
+		$File	"l4d360ui\vingamedifficultyselect.cpp"
+		$File	"l4d360ui\vingamemainmenu.h"
+		$File	"l4d360ui\vingamemainmenu.cpp"
+		$File	"l4d360ui\vingamekickplayerlist.h"
+		$File	"l4d360ui\vingamekickplayerlist.cpp"
+		$File	"l4d360ui\vkeyboardmouse.h"
+		$File	"l4d360ui\vkeyboardmouse.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\vvoteoptions.h"
+		$File	"l4d360ui\vvoteoptions.cpp"
+		$File	"l4d360ui\vleaderboard.h"
+		$File	"l4d360ui\vleaderboard.cpp"
+		$File	"l4d360ui\vloadingprogress.h"
+		$File	"l4d360ui\vloadingprogress.cpp"
+		$File	"l4d360ui\vmainmenu.h"
+		$File	"l4d360ui\vmainmenu.cpp"
+		$File	"l4d360ui\vmenubackground.cpp"
+		$File	"l4d360ui\vmultiplayer.h"
+		$File	"l4d360ui\vmultiplayer.cpp"
+		$File	"l4d360ui\voptions.h"
+		$File	"l4d360ui\voptions.cpp"
+		$File	"l4d360ui\vpasswordentry.h"
+		$File	"l4d360ui\vpasswordentry.cpp"
+		$File	"l4d360ui\vquickjoin.h"
+		$File 	"l4d360ui\vquickjoin.cpp"
+		$File	"l4d360ui\vquickjoingroups.h"
+		$File 	"l4d360ui\vquickjoingroups.cpp"
+		$File	"l4d360ui\vscriptedmodes.h"
+		$File	"l4d360ui\vscriptedmodes.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\vsignindialog.h"
+		$File	"l4d360ui\vsignindialog.cpp"
+		$File	"l4d360ui\vslidercontrol.h"
+		$File	"l4d360ui\vslidercontrol.cpp"
+		$File	"l4d360ui\vspinnercontrol.h"
+		$File	"l4d360ui\vspinnercontrol.cpp"
+		$File	"l4d360ui\vtransitionscreen.cpp"
+		$File	"l4d360ui\vtransitionscreen.h"
+		$File	"l4d360ui\vvideo.h"
+		$File	"l4d360ui\vvideo.cpp"
+		$File	"l4d360ui\vsteamcloudconfirmation.h"
+		$File	"l4d360ui\vsteamcloudconfirmation.cpp"	[$WIN32||$POSIX]
+	}
+	
+	$Folder	"Link Libraries"
+	{
+		$Lib bitmap
+		$Lib dmxloader
+		$Lib mathlib
+		$Lib matsys_controls
+		$Lib tier2
+		$Lib tier3
+		$Lib vgui_controls
+		$Lib videocfg [$WIN32||$POSIX]
+		$Lib vpklib [$WIN32||$POSIX]
+		$Lib vtf
+		$ImpLib  steam_api [$WIN32||$POSIX]
+		
+		$Lib	"$SRCDIR\lib\common\vc8\cryptlib" [$WIN32]
+		$Lib	"$SRCDIR\lib\common\jpeglib" [$WIN32]
+		$Lib	"$LIBCOMMON/jpeglib" [$POSIX && !$DEDICATED]
+		$Lib 	SDL2 [$WIN32 && $GL]
+	}
+}
