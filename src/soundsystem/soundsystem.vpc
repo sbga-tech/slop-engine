@@ -58,7 +58,7 @@ $Project "Soundsystem"
 
 	$Folder	"Link Libraries"
 	{
-		$Lib	soundsystem_lowlevel	[$WIN32]
+		$Lib	soundsystem_lowlevel	[$WINDOWS]
 		$File	"$SRCDIR\lib\public$PLATSUBDIR\mathlib.lib"
 		$File	"$SRCDIR\lib\public$PLATSUBDIR\tier2.lib"
 	}

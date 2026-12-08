@@ -87,15 +87,25 @@ int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdL
 	// Get the root directory the .exe is in
 	char* pRootDir = GetBaseDir( moduleName );
 
+	// win64 builds keep every module in bin\x64, as launcher_main does for launcher.dll.
+#ifdef _WIN64
+	static const char *pBinDir = "\\bin\\x64";
+#else
+	static const char *pBinDir = "\\bin";
+#endif
+
 #ifdef _DEBUG
 	int len = 
 #endif
-	_snprintf( szBuffer, sizeof( szBuffer ) - 1, "PATH=%s\\bin\\;%s", pRootDir, pPath );
+	_snprintf( szBuffer, sizeof( szBuffer ) - 1, "PATH=%s%s;%s", pRootDir, pBinDir, pPath );
 	szBuffer[ sizeof(szBuffer) - 1 ] = 0;
 	assert( len < 4096 );
 	_putenv( szBuffer );
 
-	HINSTANCE launcher = LoadLibrary( "bin\\dedicated" DLL_EXT_STRING ); // STEAM OK ... filesystem not mounted yet
+	char szDedicatedPath[ MAX_PATH ];
+	_snprintf( szDedicatedPath, sizeof( szDedicatedPath ) - 1, "%s%s\\dedicated" DLL_EXT_STRING, pRootDir, pBinDir );
+	szDedicatedPath[ sizeof( szDedicatedPath ) - 1 ] = 0;
+	HINSTANCE launcher = LoadLibraryEx( szDedicatedPath, NULL, LOAD_WITH_ALTERED_SEARCH_PATH ); // STEAM OK ... filesystem not mounted yet
 	if (!launcher)
 	{
 		char *pszError;

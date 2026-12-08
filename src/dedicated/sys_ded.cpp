@@ -639,6 +639,12 @@ int main(int argc, char **argv)
 	// Rehook the command line.
 	CommandLine()->CreateCmdLine( GetCommandLine() );
 
+	// Our game directory, unless the caller named one: g_gameName keeps its generic default (§5.7).
+	if ( !CommandLine()->FindParm( "-game" ) )
+	{
+		CommandLine()->AppendParm( "-game", "left4slop2" );
+	}
+
 	if ( !InitInstance() )
 		return -1;
 

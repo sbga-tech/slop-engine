@@ -433,6 +433,7 @@ InitReturnVal_t CPhysicsShim::Init()
 	}
 
 	DestroyEnvironment( pEnvironment );
+	Msg( "vphysics shim: stock environment created and destroyed\n" );
 	return INIT_OK;
 }
 
