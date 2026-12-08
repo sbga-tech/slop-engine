@@ -1,0 +1,565 @@
+// Native SM5.1 PBR world (brush) pixel shader: LightmappedGeneric / WorldVertexTransition inputs shaded with the
+// PBR lobes. The BSP lightmap is the diffuse irradiance carrier (1 flat plane or the 3 bumped planes, copied
+// from hlsl/lightmappedgeneric_ps51.fxc) and is multiplied by diffuseColor once. On the three bumped planes the same
+// fetch also yields the baked-light highlight (PBR_BakedHighlight): one merged lobe from the dominant plane direction.
+//
+// Compiled three ways from this source, like every lightmap consumer:
+//   pbr_world_ps51          native lightmap, no selected direct (maps without an enhanced bake);
+//   pbr_world_highres_ps51  PBR_WORLD_HIGHRES: on enhanced maps the backend swaps the ordinary logical for this
+//                           twin (this file's HIGHLIGHT_SAMPLERS role + the *_highres_* name). The highres atlas
+//                           replaces the native RGB of owned faces (HighresLightmap_NativeScalePlane).
+//   pbr_world_highres_earlydepth_ps51  forced-early-depth twin (no discard, [earlydepthstencil]) for draws
+//                           without alpha test; keeps the failure report, see README "Forced early-depth receiver twins".
+//
+// DEFERRED=1 is the G-buffer writer of the main opaque pass (pbr_helper.cpp DrawPBR): it evaluates no light and no fog,
+// it stores the baked irradiance and highlight in the scene colour and the environment radiance, the reflection mask
+// and the receiver word for pbr_deferred_ps51 (pbr_attributes.hlsli). It traces the sun's normal-map self shadow, the
+// only term that needs the bump map. DEFERRED=0 is the forward variant, lit here by pbr_light_loop.hlsli.
+//
+// ALPHATEST=0 compiles the engine alpha-test kill away (DX12_EARLY_DEPTH); ALPHATEST=1 keeps it through
+// DX12FinishPixel, driven by the engine alpha-test state (also honours alpha-to-coverage).
+// HIGHLIGHT_SAMPLERS: 8
+// PBR_RTV_VARIANTS: color
+#define DX12_NATIVE_PS 1
+#if PBR_WORLD_HIGHRES
+#define DX12_HIGHRES_LIGHTMAPS 1
+#define DX12_SHADOWMAPS 1
+// SHADOWQUALITY 4 is the compact lighting variant (r_pbr_lean_lighting): bilinear highres atlas, no normal-map self
+// shadow, no baked-only specular, one comparison per realtime shadow lookup.
+#if SHADOWQUALITY == 4
+#define PBR_LEAN 1
+#undef NMS
+#define NMS 0
+#else
+#define HIGHRES_LIGHTMAP_BICUBIC 1
+#endif
+#if DEFERRED
+#define PBR_DEFERRED 1
+#endif
+#endif
+#if !ALPHATEST
+#define DX12_EARLY_DEPTH 1
+#endif
+#include "dx12_preamble.h"
+// STATIC: "LAYERED" "0..1"
+// STATIC: "NMS" "0..1"
+// STATIC: "L4N" "0..1"
+// STATIC: "ALPHATEST" "0..1"
+// DEFERRED: 1 the G-buffer writer of the main opaque pass (pbr_helper.cpp DrawPBR): the baked irradiance and the
+// baked-light highlight in the scene colour, the environment radiance, the reflection mask and the receiver word, never
+// a light or fog (pbr_attributes.hlsli); 0 the forward pass, lit here (translucent surfaces, views without the
+// G-buffer, materials with no G-buffer carrier for their shading model).
+// STATIC: "DEFERRED" "0..1"
+// DYNAMIC: "PIXELFOGTYPE" "0..2"
+// DYNAMIC: "SHADOWQUALITY" "0..4"
+// The G-buffer writer samples no shadow map: it has the full (0) and the compact (4) variant only.
+// SKIP: $DEFERRED && $SHADOWQUALITY && ( $SHADOWQUALITY != 4 )
+#include "common_ps_fxc.h"
+#if defined( PBR_DEFERRED )
+// The writer knows no light: baked carriers, the environment and the sun's self shadow only.
+#include "pbr_brdf.hlsli"
+#include "nms.hlsli"
+#else
+#include "pbr_light_loop.hlsli"
+#include "nms.hlsli"
+// Forward receivers trace the opaque pass's scene and apply its AO themselves.
+#if !PBR_DEPTH_PREPASS
+#define PBR_FORWARD_SCREENSPACE 1
+#include "pbr_forward_screenspace.hlsli"
+#endif
+#endif
+
+Texture2D BaseTexture : register( t0 );
+SamplerState BaseSampler : register( s0 );
+Texture2D BumpTexture : register( t1 );
+SamplerState BumpSampler : register( s1 );
+TextureCube EnvmapTexture : register( t2 );
+SamplerState EnvmapSampler : register( s2 );
+Texture2D LightmapTexture : register( t3 );
+SamplerState LightmapSampler : register( s3 );
+Texture2D DetailTexture : register( t4 );
+SamplerState DetailSampler : register( s4 );
+Texture2D EnvmapMaskTexture : register( t5 );
+SamplerState EnvmapMaskSampler : register( s5 );
+// MRAO, specular, emission and thickness are base-UV data textures read through one sampler: a ps_5_1 may
+// declare at most 16 sampler objects across all register spaces and the highres twin already spends four
+// (HlightLinear, the shadow comparison sampler and the two projected-light samplers).
+Texture2D MraoTexture : register( t6 );
+SamplerState DataSampler : register( s6 );
+Texture2D SpecularTexture : register( t7 );
+Texture2D EmissionTexture : register( t8 );
+Texture2D ThicknessTexture : register( t9 );
+Texture2D Base2Texture : register( t10 );
+SamplerState Base2Sampler : register( s10 );
+Texture2D Bump2Texture : register( t11 );
+SamplerState Bump2Sampler : register( s11 );
+Texture2D BlendModulateTexture : register( t12 );
+SamplerState BlendModulateSampler : register( s12 );
+Texture2D BumpMaskTexture : register( t13 );
+SamplerState BumpMaskSampler : register( s13 );
+
+// Exact mirror of the paired vertex output (same types, order and interpolation).
+struct DX12_PS_INPUT
+{
+	float4 svPos : SV_Position;
+	float fog : FOG;
+	float4 baseBumpUV : TEXCOORD0;
+	float4 detailBlendUV : TEXCOORD1;
+	centroid float4 lightmapUV : TEXCOORD2;
+	float4 worldPos_projPosZ : TEXCOORD3;
+	float3 toEye : TEXCOORD4;
+	float3 tangentS : TEXCOORD5;
+	float3 tangentT : TEXCOORD6;
+	float3 worldNormal : TEXCOORD7;
+#if LAYERED
+	float layerBlend : TEXCOORD8;
+#endif
+	float4 vertexColor : TEXCOORD9;
+	float2 rawUV : TEXCOORD10;
+	nointerpolation float2 lightmapVertexUV : TEXCOORD11;
+};
+
+// One lightmap plane (0 flat, 1..3 bumped) in decoded linear units.
+#if PBR_WORLD_HIGHRES
+float3 PBR_WorldLightmapPlane( HlightReceiver r, uint plane, float2 uv )
+{
+	// Derivatives precede the owner-dependent branch. Highres RGB replaces the native sample completely;
+	// native-only owners retain exactly the original gradients and scale.
+	float2 dx = ddx( uv ), dy = ddy( uv );
+	[branch] if ( cHlightRoute.x == 0 || r.nativeOnly != 0 )
+		return LightmapTexture.SampleGrad( LightmapSampler, uv, dx, dy ).rgb * LIGHT_MAP_SCALE;
+	return HighresLightmap_RGB( r, plane );
+}
+#define LIGHTMAP_PLANE( plane, uv ) PBR_WorldLightmapPlane( hlr, plane, uv )
+#else
+#define LIGHTMAP_PLANE( plane, uv ) ( LightmapTexture.Sample( LightmapSampler, uv ).rgb * LIGHT_MAP_SCALE )
+#endif
+
+#if defined( DX12_EARLY_DEPTH )
+[earlydepthstencil]
+#endif
+#if !PBR_RTV_MASK
+void main( DX12_PS_INPUT i )
+#else
+PBR_PSOut main( DX12_PS_INPUT i )
+#endif
+{
+	float3 P = i.worldPos_projPosZ.xyz;
+	float2 baseUV = i.baseBumpUV.xy;
+	float2 bumpUV = i.baseBumpUV.zw;
+	bool hasBump = g_Flags0.y != 0.0;
+	bool hasDetail = g_Flags1.z != 0.0;
+	bool flatDiffuse = g_PbrFlags2.x != 0.0; // $nodiffusebumplighting
+	PBRNMSInput nmsInput = (PBRNMSInput)0;
+#if NMS
+	nmsInput.enabled = hasBump && g_Flags0.y != 2.0 ? 1.0 : 0.0;
+	nmsInput.uv = baseUV;
+	nmsInput.toEye = i.toEye;
+	[branch] if ( nmsInput.enabled != 0.0 )
+	{
+		nmsInput.uvDx = ddx( baseUV );
+		nmsInput.uvDy = ddy( baseUV );
+		nmsInput.positionDx = ddx( P );
+		nmsInput.positionDy = ddy( P );
+		nmsInput.tangent = normalize( i.tangentS );
+		nmsInput.binormal = normalize( i.tangentT );
+	}
+#endif
+#if PBR_WORLD_HIGHRES
+	// Derivative receiver setup is kept before any material-dependent branch.
+	ShadowMapReceiver receiver = ShadowMap_BeginReceiverRelative( P, -i.toEye, i.worldNormal, i.svPos.xy );
+	HlightReceiver hlr = HighresLightmap_Begin( i.lightmapUV.xy, i.lightmapVertexUV );
+	ShadowMap_SetBakedSun( receiver, hlr.sun, hlr.sunDilated );
+#endif
+	// The highres receiver setup above intentionally precedes material sampling. Bump and base coordinates are
+	// already captured in nmsInput so its derivatives remain valid across the later uniform branches.
+
+	float4 base = BaseTexture.Sample( BaseSampler, baseUV );
+	// hlsl/lightmappedgeneric_ps51.fxc reads the first normal map on the base coordinates; $bumptransform places the second one.
+	float4 bumpTexel = float4( 0.5, 0.5, 1.0, 1.0 );
+	if ( hasBump )
+		bumpTexel = BumpTexture.Sample( BumpSampler, baseUV );
+	float opacity = base.a;       // alpha and self illumination follow the first layer
+	float blendedAlpha = base.a;  // $basealphaenvmapmask follows the blended layers
+	float bumpMaskFactor = 1.0;   // $bumpmask alpha scales the reflection
+#if LAYERED
+	// Blend factor of the second layer: the vertex alpha, a constant half with $maskedblending.
+	const bool maskedBlending = g_PbrBlend.x != 0.0;
+	float blend = maskedBlending ? 0.5 : i.layerBlend;
+	if ( g_PbrFlags2.z != 0.0 )
+	{
+		// $blendmodulatetexture refines the blend (not under self illumination or height fog); with $maskedblending its green
+		// channel is the blend itself.
+		if ( g_Misc.w != 0.0 && g_Flags0.w != 1.0 && PIXELFOGTYPE != PIXEL_FOG_TYPE_HEIGHT )
+		{
+			float4 modulate = BlendModulateTexture.Sample( BlendModulateSampler, i.detailBlendUV.zw );
+			blend = maskedBlending ? modulate.g : smoothstep( saturate( modulate.g - modulate.r ), saturate( modulate.g + modulate.r ), blend );
+		}
+		float4 base2 = Base2Texture.Sample( Base2Sampler, baseUV );
+		blendedAlpha = lerp( base.a, base2.a, blend );
+		base.rgb = lerp( base.rgb, base2.rgb, blend );
+	}
+	if ( g_PbrBlend.w != 0.0 )
+	{
+		// $bumpmask: both normal maps, each on its own transform, add; the static mask normal takes over where its alpha falls.
+	#if L4N
+		float3 normal1 = PBR_DecodeNormal( BumpTexture.Sample( BumpSampler, bumpUV ) );
+		float3 normal2 = PBR_DecodeNormal( Bump2Texture.Sample( Bump2Sampler, PBR_TransformUV( i.rawUV, g_PbrMaskTransform ) ) );
+	#else
+		float3 normal1 = BumpTexture.Sample( BumpSampler, bumpUV ).xyz * 2.0 - 1.0;
+		float3 normal2 = Bump2Texture.Sample( Bump2Sampler, PBR_TransformUV( i.rawUV, g_PbrMaskTransform ) ).xyz * 2.0 - 1.0;
+	#endif
+		float4 mask = BumpMaskTexture.Sample( BumpMaskSampler, baseUV );
+		bumpTexel.xyz = lerp( mask.xyz * 2.0 - 1.0, normalize( normal1 + normal2 ), mask.a ) * 0.5 + 0.5;
+		bumpMaskFactor = mask.a;
+	}
+	else if ( g_PbrBlend.z != 0.0 )
+	{
+		// The second normal map sits on $bumptransform's coordinates (the base ones under a detail texture). A modulate texture with
+		// $normalmapalphaenvmapmask blends the mask alpha as well.
+		float4 bump2 = Bump2Texture.Sample( Bump2Sampler, hasDetail ? baseUV : bumpUV );
+		bumpTexel = g_Misc.w != 0.0 && g_Flags1.y == 3.0 ? lerp( bumpTexel, bump2, blend ) : float4( lerp( bumpTexel.xyz, bump2.xyz, blend ), bumpTexel.a );
+	}
+#endif
+	float4 detail = float4( 1.0, 1.0, 1.0, 1.0 );
+	if ( hasDetail )
+	{
+		detail = DetailTexture.Sample( DetailSampler, i.detailBlendUV.xy ) * float4( g_PbrDetail.rgb, 1.0 );
+		const int detailMode = int( g_L4D2World.x + 0.5 );
+		if ( detailMode == 0 )
+			base.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), 2.0 * detail.rgb, g_PbrDetail.w );
+		else if ( detailMode == 1 )
+			base.rgb += g_PbrDetail.w * detail.rgb;
+		else if ( detailMode == 2 )
+			base.rgb = lerp( base.rgb, detail.rgb, g_PbrDetail.w * detail.a );
+		else if ( detailMode == 3 )
+			base = lerp( base, detail, g_PbrDetail.w );
+		else if ( detailMode == 4 )
+			base.rgb = lerp( base.rgb, detail.rgb, g_PbrDetail.w * ( 1.0 - base.a ) );
+		else if ( detailMode == 7 )
+			base.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), 2.0 * lerp( detail.r, detail.a, base.a ), g_PbrDetail.w );
+		else if ( detailMode == 8 )
+			base = lerp( base, base * detail, g_PbrDetail.w );
+		else if ( detailMode == 9 )
+			base.a = lerp( base.a, base.a * detail.a, g_PbrDetail.w );
+		else if ( detailMode == 11 )
+			base.rgb *= dot( detail.rgb, 2.0 / 3.0 );
+	}
+	base.rgb *= i.vertexColor.rgb;
+
+	// Tangent-space shading normal and the three lightmap-plane weights. An ssbump texel holds the weights
+	// itself; a normal map weights the planes by (saturate(n . basis))^2, normalized.
+	float3 tangentNormal = float3( 0.0, 0.0, 1.0 );
+	float3 planeWeights = float3( 0.0, 0.0, 0.0 );
+	if ( hasBump )
+	{
+		if ( g_Flags0.y == 2.0 )
+		{
+			planeWeights = bumpTexel.xyz;
+			tangentNormal = normalize( bumpBasis[0] * bumpTexel.x + bumpBasis[1] * bumpTexel.y + bumpBasis[2] * bumpTexel.z );
+		}
+		else
+		{
+			#if L4N
+			tangentNormal = PBR_DecodeNormal( bumpTexel );
+			#else
+			tangentNormal = normalize( bumpTexel.xyz * 2.0 - 1.0 );
+			#endif
+			planeWeights = saturate( float3( dot( tangentNormal, bumpBasis[0] ), dot( tangentNormal, bumpBasis[1] ), dot( tangentNormal, bumpBasis[2] ) ) );
+			planeWeights *= planeWeights;
+			planeWeights /= max( planeWeights.x + planeWeights.y + planeWeights.z, 1e-4 );
+		}
+	}
+	if ( int( g_L4D2World.x + 0.5 ) == 10 && hasBump )
+		planeWeights *= 2.0 * detail.rgb;
+
+	// A plane with weight exactly zero contributes exactly zero (its RGB is finite), so its fetch is skipped;
+	// the remaining fetches stay independent and the weighted sum retains the stored plane order. The deferred writer
+	// also keeps the three plane irradiances: the baked-light highlight sums them per direction (PBR_BakedHighlight).
+	float3 lightmap = float3( 0.0, 0.0, 0.0 );
+	float2 lightmapUV = i.lightmapUV.xy;
+	float2 planeStep = i.lightmapUV.zw;
+#if defined( PBR_DEFERRED ) && !defined( PBR_LEAN )
+	float3 plane0 = 0.0, plane1 = 0.0, plane2 = 0.0;
+#endif
+	if ( hasBump && !flatDiffuse )
+	{
+#if PBR_WORLD_HIGHRES
+		// Derivatives precede the owner-dependent branch. Highres RGB replaces the native samples completely;
+		// native-only owners retain exactly the original gradients and scale.
+		float2 uvDx = ddx( lightmapUV ), uvDy = ddy( lightmapUV ), stepDx = ddx( planeStep ), stepDy = ddy( planeStep );
+		[branch] if ( cHlightRoute.x == 0 || hlr.nativeOnly != 0 )
+		{
+#if defined( PBR_DEFERRED ) && !defined( PBR_LEAN )
+			[branch] if ( planeWeights.x > 0.0 ) plane0 = LightmapTexture.SampleGrad( LightmapSampler, lightmapUV + planeStep, uvDx + stepDx, uvDy + stepDy ).rgb;
+			[branch] if ( planeWeights.y > 0.0 ) plane1 = LightmapTexture.SampleGrad( LightmapSampler, lightmapUV + 2.0 * planeStep, uvDx + 2.0 * stepDx, uvDy + 2.0 * stepDy ).rgb;
+			[branch] if ( planeWeights.z > 0.0 ) plane2 = LightmapTexture.SampleGrad( LightmapSampler, lightmapUV + 3.0 * planeStep, uvDx + 3.0 * stepDx, uvDy + 3.0 * stepDy ).rgb;
+			lightmap = planeWeights.x * plane0 + planeWeights.y * plane1 + planeWeights.z * plane2;
+#else
+			[branch] if ( planeWeights.x > 0.0 ) lightmap += planeWeights.x * LightmapTexture.SampleGrad( LightmapSampler, lightmapUV + planeStep, uvDx + stepDx, uvDy + stepDy ).rgb;
+			[branch] if ( planeWeights.y > 0.0 ) lightmap += planeWeights.y * LightmapTexture.SampleGrad( LightmapSampler, lightmapUV + 2.0 * planeStep, uvDx + 2.0 * stepDx, uvDy + 2.0 * stepDy ).rgb;
+			[branch] if ( planeWeights.z > 0.0 ) lightmap += planeWeights.z * LightmapTexture.SampleGrad( LightmapSampler, lightmapUV + 3.0 * planeStep, uvDx + 3.0 * stepDx, uvDy + 3.0 * stepDy ).rgb;
+#endif
+			lightmap *= LIGHT_MAP_SCALE;
+		}
+#if defined( PBR_DEFERRED ) && !defined( PBR_LEAN )
+		else
+			HighresLightmap_BumpedRGB( hlr, planeWeights, lightmap, plane0, plane1, plane2 );
+#else
+		else lightmap = HighresLightmap_BumpedRGB( hlr, planeWeights );
+#endif
+#else
+#if defined( PBR_DEFERRED ) && !defined( PBR_LEAN )
+		[branch] if ( planeWeights.x > 0.0 ) plane0 = LightmapTexture.Sample( LightmapSampler, lightmapUV + planeStep ).rgb;
+		[branch] if ( planeWeights.y > 0.0 ) plane1 = LightmapTexture.Sample( LightmapSampler, lightmapUV + 2.0 * planeStep ).rgb;
+		[branch] if ( planeWeights.z > 0.0 ) plane2 = LightmapTexture.Sample( LightmapSampler, lightmapUV + 3.0 * planeStep ).rgb;
+		lightmap = ( planeWeights.x * plane0 + planeWeights.y * plane1 + planeWeights.z * plane2 ) * LIGHT_MAP_SCALE;
+#else
+		[branch] if ( planeWeights.x > 0.0 ) lightmap += planeWeights.x * LIGHTMAP_PLANE( 1, lightmapUV + planeStep );
+		[branch] if ( planeWeights.y > 0.0 ) lightmap += planeWeights.y * LIGHTMAP_PLANE( 2, lightmapUV + 2.0 * planeStep );
+		[branch] if ( planeWeights.z > 0.0 ) lightmap += planeWeights.z * LIGHTMAP_PLANE( 3, lightmapUV + 3.0 * planeStep );
+#endif
+#endif
+	}
+	else
+		lightmap = LIGHTMAP_PLANE( 0, lightmapUV );
+	if ( g_Flags0.y == 2.0 )
+		lightmap *= g_L4D2Controls.z;
+
+	float3 vertexNormal = normalize( i.worldNormal );
+	float3 N = vertexNormal;
+	if ( hasBump )
+		N = normalize( tangentNormal.x * i.tangentS + tangentNormal.y * i.tangentT + tangentNormal.z * vertexNormal );
+	float3 V = normalize( i.toEye );
+	// The NMS ray rises from the base surface plane; the bumped normal is what the trace integrates.
+	nmsInput.normal = vertexNormal;
+
+	// Environment mask with the legacy channel semantics: $envmapmask rgb on $envmapmasktransform (independent of the base
+	// transform; the sampler is shared with the second normal map, so a material with one has no texture mask), 1 - blended
+	// base alpha ($basealphaenvmapmask), normal map alpha; $bumpmask alpha scales any of them.
+	float3 envMask = float3( 1.0, 1.0, 1.0 );
+	if ( g_Flags1.y == 1.0 )
+	{
+		if ( g_PbrBlend.z == 0.0 )
+			envMask = EnvmapMaskTexture.Sample( EnvmapMaskSampler, PBR_TransformUV( i.rawUV, g_PbrMaskTransform ) ).rgb;
+	}
+	else if ( g_Flags1.y == 2.0 )
+		envMask = 1.0 - blendedAlpha;
+	else if ( g_Flags1.y == 3.0 )
+		envMask = bumpTexel.a;
+	envMask *= bumpMaskFactor;
+
+	float3 surface = g_Surface.xyz;
+#if L4N
+	float mraoAlpha = 1.0;
+	if ( g_Flags0.x != 0.0 )
+	{
+		float4 mrao = MraoTexture.Sample( DataSampler, baseUV );
+		surface *= mrao.rgb;
+		mraoAlpha = mrao.a;
+	}
+#else
+	if ( g_Flags0.x != 0.0 )
+		surface *= MraoTexture.Sample( DataSampler, baseUV ).rgb;
+#endif
+	// Legacy-replacement materials without explicit PBR roughness take it from the environment mask: a reflection mask is a gloss
+	// map, so roughness = 1 - mask, and the mask no longer scales the reflection itself ($envmaptint does).
+	const bool glossFromMask = g_PbrFlags2.y != 0.0;
+	if ( glossFromMask )
+		surface.y = 1.0 - saturate( dot( envMask, float3( 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0 ) ) );
+	float3 specularF0 = g_SpecularColor.rgb;
+	if ( g_Flags0.z != 0.0 )
+		specularF0 = SpecularTexture.Sample( DataSampler, baseUV ).rgb;
+	float thickness = g_Options.z;
+	if ( g_SubsurfaceTint.w != 0.0 && ( g_Options.x > 0.0 || g_Options.y > 0.0 ) )
+		thickness = ThicknessTexture.Sample( DataSampler, baseUV ).r;
+
+#if L4N
+	float3 modColor = g_L4D2Controls.x != 0.0 ? lerp( float3( 1.0, 1.0, 1.0 ), g_BaseTint.rgb, mraoAlpha ) : g_BaseTint.rgb;
+#else
+	float3 modColor = g_L4D2Controls.x != 0.0 ? lerp( float3( 1.0, 1.0, 1.0 ), g_BaseTint.rgb, blendedAlpha ) : g_BaseTint.rgb;
+#endif
+	float3 baseColor = base.rgb * modColor;
+	PBRSurface s = PBR_MakeSurface( flatDiffuse ? vertexNormal : N, V, i.tangentS, baseColor, surface.x, surface.y, surface.z, specularF0, thickness, 0 );
+	// Reflections, projected lights and the G-buffer use the normal map even when the diffuse is flat.
+	PBRSurface sBump = s;
+	sBump.N = N;
+	sBump.NdotV = max( dot( N, V ), 1e-4 );
+	float alpha = g_BaseTint.a;
+	if ( g_Flags1.y != 2.0 && g_Flags0.w != 1.0 )
+		alpha *= opacity;
+	alpha *= i.vertexColor.a;
+	// hlsl/lightmappedgeneric_ps51.fxc applies the modulation alpha ($alpha) twice, as the vertex color alpha and inside c12.w with
+	// $alpha2 (alpha *= vertexColor.a * g_flAlpha2), so a legacy-replacement material is as transparent as the legacy shader draws it.
+	alpha *= lerp( 1.0, g_BaseTint.a, g_PbrFlags2.w ) * g_PbrBlend.y;
+	float3 emission = 0.0;
+	if ( g_Flags0.w == 1.0 )
+		emission = baseColor * g_EmissionTint.rgb * opacity;
+	else if ( g_Flags0.w == 2.0 )
+		emission = EmissionTexture.Sample( DataSampler, baseUV ).rgb * g_EmissionTint.rgb;
+#if L4N
+	emission *= pow( saturate( 1.0 - dot( N, V ) ), max( g_L4D2World.w, 0.0 ) );
+#endif
+	// Alpha-tested fragments that fail are killed before the light loops (DX12FinishPixel repeats the same test on the
+	// unchanged alpha). Every implicit-derivative sample happens above this line.
+	DX12AlphaTest( alpha );
+#if !PBR_RTV_MASK
+	return;
+#elif PBR_DEPTH_PREPASS
+	// The ordinary vertex program and alpha expression are unchanged. Dead-code elimination removes all
+	// material/lighting work not feeding coverage; RTV0 alpha is retained for alpha-to-coverage.
+	PBR_PSOut coverage = (PBR_PSOut)0;
+	coverage.color.a = alpha;
+	return coverage;
+#else
+
+	// Baked lightmap diffuse; backlight reuses the front value (a lightmap holds no back-facing term).
+	float3 result = s.diffuseColor * s.ao * lightmap * ( ( 1.0 - s.back ) + s.backlightTint * s.back );
+#if defined( PBR_DEFERRED )
+	// The merged baked-light highlight (4.4) from the planes the diffuse fetch already read. Not in lean.
+#if !defined( PBR_LEAN )
+	[branch] if ( hasBump && !flatDiffuse )
+	{
+		float3x3 bumpFrame = float3x3( i.tangentS, i.tangentT, i.worldNormal );
+		result += PBR_BakedHighlight( s, plane0, plane1, plane2,
+			mul( bumpBasis[0], bumpFrame ), mul( bumpBasis[1], bumpFrame ), mul( bumpBasis[2], bumpFrame ) );
+	}
+#endif
+	// The sun's normal-map self shadow is the only light term the writer evaluates; the deferred pass shades the light.
+#if PBR_WORLD_HIGHRES
+	float sunNms = PBR_SunNMSVisibility( BumpTexture, BumpSampler, nmsInput, s.N, receiver.vertexNormalWS,
+		receiver.bakedSunDilated, s.angular != 0 || s.back != 0.0, -cSunTravel.xyz );
+#else
+	float sunNms = 1.0;
+#endif
+#endif
+	// Environment: the forward variant adds the response to the scene; the writer exports the radiance and the mask.
+	const bool hasEnvmap = g_Flags1.x == 1.0;
+	const bool ssrOnly = g_Flags1.x == 2.0;
+	// Legacy-replacement gloss masks replace the envmap mask with white, in the response as in the radiance.
+	const float3 responseMask = glossFromMask ? float3( 1.0, 1.0, 1.0 ) : envMask;
+	float3 environment = 0.0, environmentResponse = 0.0;
+#if defined( PBR_DEFERRED )
+	float3 reflectionMask = 0.0;
+	[branch] if ( hasEnvmap || ssrOnly )
+	{
+		reflectionMask = PBR_ReflectionMask( sBump, ssrOnly ? float3( 1.0, 1.0, 1.0 ) : responseMask );
+		[branch] if ( hasEnvmap )
+			environment = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, sBump, P );
+	}
+#else
+#if defined( PBR_FORWARD_SCREENSPACE )
+	float forwardConfidence = 0.0;
+#endif
+#if PBR_WORLD_HIGHRES
+	float sunNms = PBR_SunNMSVisibility( BumpTexture, BumpSampler, nmsInput, s.N, i.worldNormal,
+		hlr.valid != 0 ? hlr.sunDilated : 0.0, s.angular != 0 || s.back != 0.0, -cSunTravel.xyz );
+#else
+	float sunNms = 1.0;
+#endif
+	float3 environmentRadiance = 0.0;
+	if ( hasEnvmap )
+	{
+		environmentRadiance = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, sBump, P );
+		environmentResponse = PBR_EnvironmentResponse( sBump, responseMask );
+		environment = environmentRadiance * environmentResponse;
+#if defined( PBR_FORWARD_SCREENSPACE )
+		// Translucent receivers (windows) trace the opaque bracket's SSR scene themselves; only they see it bound.
+		[branch] if ( PBR_ForwardSSREnabled() && any( environmentResponse > 0.0 ) )
+		{
+			const float4 hit = PBR_ForwardSSR( P, sBump.N, V, sBump.roughness, i.svPos.xy );
+			result += hit.rgb * environmentResponse * ( hit.a / LINEAR_LIGHT_SCALE ) - hit.a * environment;
+			forwardConfidence = hit.a;
+		}
+#endif
+	}
+	// The forward variant shares the deferred pass's ABI 7 loop: sun, runtime records, projected lights and environment.
+	PBRLightLoopInputs loop = (PBRLightLoopInputs)0;
+	loop.s = s;
+	loop.sBump = sBump;
+	loop.positionWS = P;
+	loop.shadow = ShadowMap_BeginReceiverRelative( P, -i.toEye, i.worldNormal, i.svPos.xy );
+	PBRReceiverAttributes loopReceiver = (PBRReceiverAttributes)0;
+	loopReceiver.vertexNormal = loop.shadow.vertexNormalWS;
+	loopReceiver.sunNms = sunNms;
+#if PBR_WORLD_HIGHRES
+	loop.shadow.bakedSunVisibility = hlr.valid != 0 ? hlr.sun : 0.0;
+	loop.shadow.bakedSunDilated = hlr.valid != 0 ? hlr.sunDilated : 0.0;
+	loopReceiver.sunVisibility = loop.shadow.bakedSunVisibility;
+	loopReceiver.sunDilated = loop.shadow.bakedSunDilated;
+#else
+	loopReceiver.sunVisibility = 0.0;
+	loopReceiver.sunDilated = 0.0;
+#endif
+	loop.reflectionMask = PBR_ReflectionMask( sBump, responseMask );
+	loopReceiver.flags = ( flatDiffuse ? PBR_RECEIVER_FLAT_DIFFUSE : 0u ) |
+		( g_Misc.z != 0.0 ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
+		( any( environmentRadiance * loop.reflectionMask > 0.0 ) ? PBR_RECEIVER_REFLECTIVE : 0u );
+	loop.receiver = loopReceiver;
+	loop.receiverClass = PBR_RECEIVER_WORLD;
+	loop.environment = environmentRadiance;
+	loop.tile = uint2( max( ( i.svPos.xy - cShadowViewport.xy ) * ( 1.0 / PBR_LIGHT_TILE_PIXELS ), 0.0 ) );
+	loop.sampling = 0u;
+#if PBR_WORLD_HIGHRES
+	[branch] if ( hlr.valid == 0 )
+	{
+		// Unknown/neutral owner: no selected direct light; the environment and projected lights still apply.
+		loop.shadow.bakedSunVisibility = 0.0;
+		loop.shadow.bakedSunDilated = 0.0;
+		loop.tile = uint2( 0xffffffffu, 0xffffffffu );
+	}
+#endif
+	const PBRLightLoopResult lit = PBR_LightLoop( loop );
+	result += lit.lit;
+#endif
+
+	if ( int( g_L4D2World.x + 0.5 ) == 5 )
+		result += g_PbrDetail.w * detail.rgb;
+	else if ( int( g_L4D2World.x + 0.5 ) == 6 )
+	{
+		float f = g_PbrDetail.w - 0.5;
+		float fMult = f >= 0.0 ? 1.0 / max( g_PbrDetail.w, 1e-4 ) : 4.0 * g_PbrDetail.w;
+		float fAdd = f >= 0.0 ? 1.0 - fMult : -0.5 * fMult;
+		result += saturate( fMult * detail.rgb + fAdd );
+	}
+	result += emission;
+
+	// The L4D2 water frame buffer: dest alpha is the vertical depth below the water plane (cPixelFogParams.y) over the
+	// water fog range (l4d2_lightmappedgeneric WRITEWATERFOGTODESTALPHA); the material alpha would print its texture.
+	if ( g_SpecularColor.w > 0.0 )
+		alpha = saturate( ( cPixelFogParams.y - P.z - 2.0 ) * g_SpecularColor.w );
+#if defined( PBR_DEFERRED )
+	// Unfogged pre-lit radiance: pbr_deferred_ps51 applies fog to the whole scene (6.4 step 6).
+	float4 color = HighresLightmap_Finish( float4( result * LINEAR_LIGHT_SCALE, alpha ) );
+	PBRReceiverAttributes attributes;
+	attributes.sunNms = sunNms;
+	attributes.flags = PBR_RECEIVER_DEFERRED | ( flatDiffuse ? PBR_RECEIVER_FLAT_DIFFUSE : 0u ) |
+		( g_Misc.z != 0.0 ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
+		( any( reflectionMask > 0.0 ) ? PBR_RECEIVER_REFLECTIVE : 0u );
+	attributes.back = 0.0;
+#if PBR_WORLD_HIGHRES
+	attributes.sunVisibility = hlr.valid != 0 ? receiver.bakedSunVisibility : 0.0;
+	attributes.sunDilated = hlr.valid != 0 ? receiver.bakedSunDilated : 0.0;
+	attributes.vertexNormal = receiver.vertexNormalWS;
+#else
+	attributes.sunVisibility = 0.0;
+	attributes.sunDilated = 0.0;
+	attributes.vertexNormal = s.N;
+#endif
+	return PBR_Output( color, sBump, baseColor, environment, reflectionMask, attributes );
+#else
+	float3 eyePosition = P + i.toEye;
+	float fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, cPixelFogParams, eyePosition, P, i.worldPos_projPosZ.w );
+	float4 color = DX12FinishPixel( FinalOutput( float4( result, alpha ), fogFactor, PIXELFOGTYPE, TONEMAP_SCALE_LINEAR ), i.fog );
+#if defined( PBR_FORWARD_SCREENSPACE )
+	color.rgb = PBR_ForwardSSRDebug( color.rgb, environmentResponse, forwardConfidence );
+#endif
+	if ( Contact_DebugEnabled() )
+		color = Contact_DebugColor( color.a );
+#if PBR_WORLD_HIGHRES
+	color = HighresLightmap_Finish( color );
+#endif
+	return PBR_Output( color, sBump, baseColor, 0.0, 0.0, (PBRReceiverAttributes)0 );
+#endif
+#endif
+}

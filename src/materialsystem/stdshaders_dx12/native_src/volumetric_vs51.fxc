@@ -1,0 +1,7 @@
+// Fullscreen triangle submitted by DrawScreenSpaceQuad. Keep clip edges independent of the legacy pixel shift.
+#define DX12_LEGACY_VS30 1
+#include "dx12_preamble.h"
+float4 main( float3 position : POSITION ) : SV_Position
+{
+	return float4( position.x > 0 ? 3.0 : -1.0, position.y > 0 ? 1.0 : -3.0, 0.0, 1.0 );
+}
