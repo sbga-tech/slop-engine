@@ -213,7 +213,7 @@ void CPackedStore::Init( void )
 	m_pszFileBaseName[0] = 0;
 	m_pszFullPathName[0] = 0;
 	memset( m_pExtensionData, 0, sizeof( m_pExtensionData ) );
-	m_nDirectoryDataSize = 0;
+	m_nEmbeddedChunkOffset = 0;
 	m_nWriteChunkSize = k_nVPKDefaultChunkSize;
 
 	m_nSizeOfSignedData = 0;
@@ -339,7 +339,7 @@ CPackedStore::CPackedStore( char const *pFileBasename, char *pszFName, IBaseFile
 			}
 			uint32 nSizeOfHeader = dirFile.Tell();
 			int nSize = dirHeader.m_nDirectorySize;
-			m_nDirectoryDataSize = dirHeader.m_nDirectorySize;
+			m_nEmbeddedChunkOffset = nSizeOfHeader + nSize;
 			// Flush out the existing allocation so that we allocate exactly the right size.
 			// This saves about 3 MB of address space currently (5.1 MB was rounded up to 8 MB).
 			m_DirectoryData.Purge();
@@ -1218,8 +1218,9 @@ int CPackedStore::ReadData( CPackedStoreFileHandle &handle, void *pOutData, int 
 			fHandle.m_Mutex.Lock();
 			if ( handle.m_nFileNumber == VPKFILENUMBER_EMBEDDED_IN_DIR_FILE )
 			{
-				// for file data in the directory header, all offsets are relative to the size of the dir header.
-				nDesiredPos += m_nDirectoryDataSize + sizeof( VPKDirHeader_t );
+				// Data embedded in the dir file follows the header and the directory. The header is 12 bytes in a
+				// version 1 VPK (L4D2's, addons included) and 28 in version 2, so it comes from what Init read.
+				nDesiredPos += m_nEmbeddedChunkOffset;
 			}
 
 			if ( m_PackedStoreReadCache.BCanSatisfyFromReadCache( (uint8 *)pOutData, handle, fHandle, nDesiredPos, nNumBytes, nRead ) )

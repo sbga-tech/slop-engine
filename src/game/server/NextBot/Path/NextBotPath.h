@@ -6,12 +6,9 @@
 #ifndef _NEXT_BOT_PATH_H_
 #define _NEXT_BOT_PATH_H_
 
-#include "NextBotInterface.h"
+#include "nextbotinterface.h"
 
 #include "tier0/vprof.h"
-
-#define PATH_NO_LENGTH_LIMIT 0.0f				// non-default argument value for Path::Compute()
-#define PATH_TRUNCATE_INCOMPLETE_PATH false		// non-default argument value for Path::Compute()
 
 class INextBot;
 class CNavArea;
@@ -91,6 +88,7 @@ public:
 	virtual const Vector &GetStartPosition( void ) const;	// return the position where this path starts
 	virtual const Vector &GetEndPosition( void ) const;		// return the position where this path ends
 	virtual CBaseCombatCharacter *GetSubject( void ) const;	// return the actor this path leads to, or NULL if there is no subject
+	virtual void SetSubject( CBaseEntity *pSubject );	// set the actor this path leads to
 
 	virtual const Path::Segment *GetCurrentGoal( void ) const;	// return current goal along the path we are trying to reach
 
@@ -153,7 +151,7 @@ public:
 	 * doesn't reach all the way to the subject.
 	 */
 	template< typename CostFunctor >
-	bool Compute( INextBot *bot, CBaseCombatCharacter *subject, CostFunctor &costFunc, float maxPathLength = 0.0f, bool includeGoalIfPathFails = true )
+	bool Compute( INextBot *bot, CBaseCombatCharacter *subject, CostFunctor &costFunc, float maxPathLength = 0.0f )
 	{
 		VPROF_BUDGET( "Path::Compute(subject)", "NextBot" );
 
@@ -189,8 +187,9 @@ public:
 		//
 		// Compute shortest path to subject
 		//
+		Vector startPos = bot->GetEntity()->GetAbsOrigin();
 		CNavArea *closestArea = NULL;
-		bool pathResult = NavAreaBuildPath( startArea, subjectArea, &subjectPos, costFunc, &closestArea, maxPathLength, bot->GetEntity()->GetTeamNumber() );
+		bool pathResult = NavAreaBuildPath( startArea, subjectArea, &startPos, &subjectPos, costFunc, &closestArea, maxPathLength, bot->GetEntity()->GetTeamNumber() );
 
 		//
 		// Build actual path by following parent links back from subject area
@@ -236,16 +235,13 @@ public:
 			m_path[ count ].type = ON_GROUND;
 		}
 
-		if ( pathResult || includeGoalIfPathFails )
-		{
-			// append actual subject position
-			m_path[ m_segmentCount ].area = closestArea;
-			m_path[ m_segmentCount ].pos = subjectPos;
-			m_path[ m_segmentCount ].ladder = NULL;
-			m_path[ m_segmentCount ].how = NUM_TRAVERSE_TYPES;
-			m_path[ m_segmentCount ].type = ON_GROUND;
-			++m_segmentCount;
-		}
+		// append actual subject position
+		m_path[ m_segmentCount ].area = closestArea;
+		m_path[ m_segmentCount ].pos = subjectPos;
+		m_path[ m_segmentCount ].ladder = NULL;
+		m_path[ m_segmentCount ].how = NUM_TRAVERSE_TYPES;
+		m_path[ m_segmentCount ].type = ON_GROUND;
+		++m_segmentCount;
 				
 		// compute path positions
 		if ( ComputePathDetails( bot, start ) == false )
@@ -274,7 +270,7 @@ public:
 	 * doesn't reach all the way to the goal.
 	 */
 	template< typename CostFunctor >
-	bool Compute( INextBot *bot, const Vector &goal, CostFunctor &costFunc, float maxPathLength = 0.0f, bool includeGoalIfPathFails = true )
+	bool Compute( INextBot *bot, const Vector &goal, CostFunctor &costFunc, float maxPathLength = 0.0f )
 	{
 		VPROF_BUDGET( "Path::Compute(goal)", "NextBotSpiky" );
 
@@ -314,8 +310,9 @@ public:
 		//
 		// Compute shortest path to goal
 		//
+		Vector startPos = bot->GetEntity()->GetAbsOrigin();
 		CNavArea *closestArea = NULL;
-		bool pathResult = NavAreaBuildPath( startArea, goalArea, &goal, costFunc, &closestArea, maxPathLength, bot->GetEntity()->GetTeamNumber() );
+		bool pathResult = NavAreaBuildPath( startArea, goalArea, &startPos, &goal, costFunc, &closestArea, maxPathLength, bot->GetEntity()->GetTeamNumber() );
 
 		//
 		// Build actual path by following parent links back from goal area
@@ -361,16 +358,13 @@ public:
 			m_path[ count ].type = ON_GROUND;
 		}
 
-		if ( pathResult || includeGoalIfPathFails )
-		{
-			// append actual goal position
-			m_path[ m_segmentCount ].area = closestArea;
-			m_path[ m_segmentCount ].pos = pathEndPosition;
-			m_path[ m_segmentCount ].ladder = NULL;
-			m_path[ m_segmentCount ].how = NUM_TRAVERSE_TYPES;
-			m_path[ m_segmentCount ].type = ON_GROUND;
-			++m_segmentCount;
-		}
+		// append actual goal position
+		m_path[ m_segmentCount ].area = closestArea;
+		m_path[ m_segmentCount ].pos = pathEndPosition;
+		m_path[ m_segmentCount ].ladder = NULL;
+		m_path[ m_segmentCount ].how = NUM_TRAVERSE_TYPES;
+		m_path[ m_segmentCount ].type = ON_GROUND;
+		++m_segmentCount;
 				
 		// compute path positions
 		if ( ComputePathDetails( bot, start ) == false )
@@ -813,6 +807,11 @@ inline const Vector &Path::GetEndPosition( void ) const
 inline CBaseCombatCharacter *Path::GetSubject( void ) const
 {
 	return m_subject;
+}
+
+inline void Path::SetSubject( CBaseEntity *pSubject )
+{
+	m_subject = ( pSubject ? pSubject->MyCombatCharacterPointer() : NULL );
 }
 
 inline void Path::MoveCursorToStart( void )

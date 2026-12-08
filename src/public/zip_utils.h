@@ -32,6 +32,14 @@ public:
 abstract_class IZip
 {
 public:
+	// Compression method stored in a zip member's header (ZIP 4.4.4 method 14 is Source's LZMA).
+	enum eCompressionType
+	{
+		eCompressionType_Unknown = -1,
+		eCompressionType_None    = 0,
+		eCompressionType_LZMA    = 14
+	};
+
 	virtual void			Reset() = 0;
 
 	// Add a single file to a zip - maintains the zip's previous alignment state

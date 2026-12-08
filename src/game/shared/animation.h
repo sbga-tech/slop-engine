@@ -52,7 +52,6 @@ bool GotoSequence( CStudioHdr *pstudiohdr, int iCurrentSequence, float flCurrent
 
 void SetBodygroup( CStudioHdr *pstudiohdr, int& body, int iGroup, int iValue );
 int GetBodygroup( CStudioHdr *pstudiohdr, int body, int iGroup );
-void SetBodygroupPreset( CStudioHdr *pstudiohdr, int& body, char const *szName );
 
 const char *GetBodygroupName( CStudioHdr *pstudiohdr, int iGroup );
 int FindBodygroupByName( CStudioHdr *pstudiohdr, const char *name );
@@ -69,44 +68,5 @@ float SetBlending( CStudioHdr *pstudiohdr, int sequence, int *pblendings, int iB
 int FindHitboxSetByName( CStudioHdr *pstudiohdr, const char *name );
 const char *GetHitboxSetName( CStudioHdr *pstudiohdr, int setnumber );
 int GetHitboxSetCount( CStudioHdr *pstudiohdr );
-
-enum animtag_indices
-{
-	ANIMTAG_INVALID = -1,
-	ANIMTAG_UNINITIALIZED = 0,
-	ANIMTAG_STARTCYCLE_N,
-	ANIMTAG_STARTCYCLE_NE,
-	ANIMTAG_STARTCYCLE_E,
-	ANIMTAG_STARTCYCLE_SE,
-	ANIMTAG_STARTCYCLE_S,
-	ANIMTAG_STARTCYCLE_SW,
-	ANIMTAG_STARTCYCLE_W,
-	ANIMTAG_STARTCYCLE_NW,
-	ANIMTAG_AIMLIMIT_YAWMIN_IDLE,
-	ANIMTAG_AIMLIMIT_YAWMAX_IDLE,
-	ANIMTAG_AIMLIMIT_YAWMIN_WALK,
-	ANIMTAG_AIMLIMIT_YAWMAX_WALK,
-	ANIMTAG_AIMLIMIT_YAWMIN_RUN,
-	ANIMTAG_AIMLIMIT_YAWMAX_RUN,
-	ANIMTAG_AIMLIMIT_YAWMIN_CROUCHIDLE,
-	ANIMTAG_AIMLIMIT_YAWMAX_CROUCHIDLE,
-	ANIMTAG_AIMLIMIT_YAWMIN_CROUCHWALK,
-	ANIMTAG_AIMLIMIT_YAWMAX_CROUCHWALK,
-	ANIMTAG_AIMLIMIT_PITCHMIN_IDLE,
-	ANIMTAG_AIMLIMIT_PITCHMAX_IDLE,
-	ANIMTAG_AIMLIMIT_PITCHMIN_WALKRUN,
-	ANIMTAG_AIMLIMIT_PITCHMAX_WALKRUN,
-	ANIMTAG_AIMLIMIT_PITCHMIN_CROUCH,
-	ANIMTAG_AIMLIMIT_PITCHMAX_CROUCH,
-	ANIMTAG_AIMLIMIT_PITCHMIN_CROUCHWALK,
-	ANIMTAG_AIMLIMIT_PITCHMAX_CROUCHWALK,
-	ANIMTAG_WEAPON_POSTLAYER,
-	ANIMTAG_FLASHBANG_PASSABLE,
-	ANIMTAG_COUNT
-};
-
-float GetFirstSequenceAnimTag( CStudioHdr *pstudiohdr, int sequence, int nDesiredTag, float flStart = 0, float flEnd = 1 );
-
-float GetAnySequenceAnimTag( CStudioHdr *pstudiohdr, int sequence, int nDesiredTag, float flDefault );
 
 #endif	//ANIMATION_H

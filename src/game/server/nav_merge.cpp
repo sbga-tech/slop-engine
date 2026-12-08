@@ -262,7 +262,7 @@ void CNavMesh::CommandNavMergeMesh( const CCommand &args )
 			}
 
 			newArea->Build( northWest, northEast, southEast, southWest );
-			TheNavAreas.AddToTail( newArea );
+			newArea->SetIndex( TheNavAreas.AddToTail( newArea ) );
 			TheNavMesh->AddNavArea( newArea );
 			areaVector.AddToTail( newArea );
 

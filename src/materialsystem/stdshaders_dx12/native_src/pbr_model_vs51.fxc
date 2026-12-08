@@ -1,0 +1,31 @@
+// Native SM5.1 PBR model (studio / static prop) vertex shader. Skinning, hardware morph, CPU flex stream and
+// compressed-vertex decode follow hlsl/vertexlit_and_unlit_generic_bump_vs51.fxc (TANGENT=1) and
+// hlsl/vertexlit_and_unlit_generic_vs51.fxc (TANGENT=0, no tangent stream: the pixel shader derives its frame
+// from derivatives). Draw-local light attenuation is computed here (the pixel engine block carries only light
+// color and position) and interpolated like the legacy lightAtten.
+#define DX12_LEGACY_VS30 1
+#define DECAL 0
+#include "dx12_preamble.h"
+// STATIC: "TANGENT" "0..1"
+// STATIC: "VERTEXCOLOR" "0..1"
+// STATIC: "TREESWAY" "0..2"
+// STATIC: "INFECTED" "0..1"
+// DYNAMIC: "COMPRESSED_VERTS" "0..1"
+// DYNAMIC: "SKINNING" "0..1"
+// DYNAMIC: "MORPHING" "0..1"
+// DYNAMIC: "DOWATERFOG" "0..1"
+// DYNAMIC: "STATIC_LIGHT_VERTEX" "0..1"
+// LOCAL_LIGHTS 0: no engine model light reaches the draw (none, or every slot is an enhanced-path duplicate of a runtime
+// light); the attenuation, its interpolant and the pixel loop are compiled out.
+// DYNAMIC: "LOCAL_LIGHTS" "0..1"
+// Instanced draws read cModel[0] per instance (studio_model_vertex.hlsli). The backend sets this combo itself when it
+// instances the depth prepass of replayed static props: it MUST stay the last DYNAMIC combo, its index weight (128) is
+// dx12native::kPbrModelVsInstanced. The material code always requests 0.
+// DYNAMIC: "INSTANCED" "0..1"
+// SKIP: $INSTANCED && ( $SKINNING || $MORPHING || $INFECTED )
+// Static per-vertex prop lighting (COLOR1) exists only in the unbumped legacy VS; the bumped legacy VS and its
+// shadowmap twin never read it, so the bumped PBR variant has no such combo.
+// SKIP: $STATIC_LIGHT_VERTEX && $TANGENT
+// INFECTED (L4D2 Infected materials) has no tree sway or $vertexcolor.
+// SKIP: $INFECTED && ( $TREESWAY || $VERTEXCOLOR )
+#include "studio_model_vertex.hlsli"

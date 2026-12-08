@@ -13,7 +13,7 @@
 #include "choreoscene.h"
 #include "choreoactor.h"
 #include "vstdlib/random.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "tier1/strtools.h"
 #include "keyvalues.h"
 #include "ai_basenpc.h"
@@ -97,10 +97,6 @@ BEGIN_DATADESC( CBaseFlex )
 
 END_DATADESC()
 
-BEGIN_ENT_SCRIPTDESC( CBaseFlex, CBaseAnimating, "Animated characters who have vertex flex capability." )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetOldestScene, "GetCurrentScene", "Returns the instance of the oldest active scene entity (if any)." )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetSceneByIndex, "GetSceneByIndex", "Returns the instance of the scene entity at the specified index." )
-END_SCRIPTDESC();
 
 
 LINK_ENTITY_TO_CLASS( funCBaseFlex, CBaseFlex ); // meaningless independant class!!
@@ -137,10 +133,6 @@ void CBaseFlex::SetModel( const char *szModelName )
 	}
 }
 
-CStudioHdr* CBaseFlex::OnNewModel()
-{
-	return BaseClass::OnNewModel();
-}
 
 void CBaseFlex::SetViewtarget( const Vector &viewtarget )
 {
@@ -229,11 +221,13 @@ void CBaseFlex::RemoveChoreoScene( CChoreoScene *scene, bool canceled )
 
 	if (canceled)
 	{
+#ifndef TERROR
 		CAI_BaseNPC *myNpc = MyNPCPointer( );
 		if ( myNpc )
 		{
 			myNpc->ClearSceneLock( );
 		}
+#endif
 	}
 }
 
@@ -354,7 +348,7 @@ bool CBaseFlex::ClearSceneEvent( CSceneEventInfo *info, bool fastKill, bool canc
 			CAI_BaseNPC *myNpc = MyNPCPointer( );
 			if (!myNpc)
 				return true;
-
+#ifndef TERROR
 			// cancel moveto if it's distance based, of if the event was part of a canceled vcd
 			if (IsMoving() && (canceled || info->m_pEvent->GetDistanceToTarget() > 0.0))
 			{
@@ -367,6 +361,7 @@ bool CBaseFlex::ClearSceneEvent( CSceneEventInfo *info, bool fastKill, bool canc
 				}
 				myNpc->GetNavigator()->StopMoving( false );		// Stop moving
 			}
+#endif
 		}
 		return true;
 	case CChoreoEvent::FACE: 
@@ -374,8 +369,6 @@ bool CBaseFlex::ClearSceneEvent( CSceneEventInfo *info, bool fastKill, bool canc
 	case CChoreoEvent::EXPRESSION:
 	case CChoreoEvent::LOOKAT:
 	case CChoreoEvent::GENERIC:
-	case CChoreoEvent::CAMERA:
-	case CChoreoEvent::SCRIPT:
 		{
 			// no special rules
 		}
@@ -409,7 +402,7 @@ bool CBaseFlex::ClearSceneEvent( CSceneEventInfo *info, bool fastKill, bool canc
 //			expression - 
 //			duration - 
 //-----------------------------------------------------------------------------
-void CBaseFlex::AddSceneEvent( CChoreoScene *scene, CChoreoEvent *event, CBaseEntity *pTarget /*= NULL*/, CSceneEntity* pSceneEntity /*= NULL*/ )
+void CBaseFlex::AddSceneEvent( CChoreoScene *scene, CChoreoEvent *event, CBaseEntity *pTarget )
 {
 	if ( !scene || !event )
 	{
@@ -432,8 +425,7 @@ void CBaseFlex::AddSceneEvent( CChoreoScene *scene, CChoreoEvent *event, CBaseEn
 	info.m_pEvent		= event;
 	info.m_pScene		= scene;
 	info.m_hTarget		= pTarget;
-	info.m_bStarted		= false;
-	info.m_hSceneEntity = pSceneEntity;
+	info.m_bStarted	= false;
 
 	if (StartSceneEvent( &info, scene, event, actor, pTarget ))
 	{
@@ -685,7 +677,7 @@ bool CBaseFlex::HandleStartGestureSceneEvent( CSceneEventInfo *info, CChoreoScen
 	if ( looping )
 	{
 		DevMsg( 1, "vcd error, gesture %s of model %s is marked as STUDIO_LOOPING!\n", 
-				event->GetParameters(), STRING(GetModelName()) );
+				event->GetParameters(), STRING( GetModelName() ) );
 	}
 
 	SetLayerLooping( info->m_iLayer, false ); // force to not loop
@@ -705,10 +697,12 @@ bool CBaseFlex::StartFacingSceneEvent( CSceneEventInfo *info, CChoreoScene *scen
 {
 	if ( pTarget )
 	{
+#ifndef TERROR
 		// Don't allow FACE commands while sitting in the vehicle
 		CAI_BaseNPC *myNpc = MyNPCPointer();
 		if ( myNpc && myNpc->IsInAVehicle() )
 			return false;
+#endif
 
 		info->m_bIsMoving = false;
 		return true;
@@ -729,6 +723,7 @@ bool CBaseFlex::StartMoveToSceneEvent( CSceneEventInfo *info, CChoreoScene *scen
 			return false;
 		}
 
+#ifndef TERROR
 		EnterSceneSequence( scene, event, true );
 
 		// If they're already moving, stop them
@@ -742,6 +737,7 @@ bool CBaseFlex::StartMoveToSceneEvent( CSceneEventInfo *info, CChoreoScene *scen
 		}
 
 		return true;
+#endif
 	}
 
 	return false;
@@ -855,6 +851,9 @@ bool CBaseFlex::CheckSceneEventCompletion( CSceneEventInfo *info, float currentt
 	{
 	case CChoreoEvent::MOVETO:
 		{
+#ifdef TERROR
+			AssertMsg1( !MyNPCPointer(), "%s is a CAI_BaseNPC, but those should be gone in the L4D branch.", GetDebugName() );
+#else
 			CAI_BaseNPC *npc = MyNPCPointer( );
 
 			if (npc)
@@ -898,6 +897,7 @@ bool CBaseFlex::CheckSceneEventCompletion( CSceneEventInfo *info, float currentt
 				// still trying
 				return false;
 			}
+#endif
 		}
 		break;
 	default:
@@ -944,6 +944,7 @@ void CBaseFlex::ProcessSceneEvents( void )
 		}
 	}
 
+#ifndef TERROR
 	if ( bHasForegroundEvents && scene_showunlock.GetBool())
 	{
 		CAI_BaseNPC *myNpc = MyNPCPointer( );
@@ -956,7 +957,7 @@ void CBaseFlex::ProcessSceneEvents( void )
 			NDebugOverlay::Box( myNpc->GetAbsOrigin(), p0, p1, 255, 0, 0, 0, 0.12 );
 		}
 	}
-
+#endif
 
 	// any needed layer priorites have now been reset
 	m_bUpdateLayerPriorities = false;
@@ -970,62 +971,6 @@ public:
 	{
 	}
 
-	virtual bool InitRecursive( const char *pFolder )
-	{
-		if ( pFolder == NULL )
-		{
-			pFolder = "expressions";
-
-#if defined( PORTAL2 )
-			if ( IsGameConsole() )
-			{
-				return false;
-			}
-#endif
-		}
-
-		char directory[ MAX_PATH ];
-		Q_snprintf( directory, sizeof( directory ), "%s/*.*", pFolder );
-
-		FileFindHandle_t fh;
-		const char *fn;
-		
-		for (fn = g_pFullFileSystem->FindFirst( directory, &fh ); fn; fn = g_pFullFileSystem->FindNext( fh ) )
-		{
-			if ( !stricmp( fn, ".") || !stricmp( fn, "..") )
-			{
-				continue;
-			}
-
-			if ( g_pFullFileSystem->FindIsDirectory( fh ) )
-			{
-				char folderpath[MAX_PATH];
-				Q_snprintf( folderpath, sizeof( folderpath ), "%s/%s", pFolder, fn );
-
-				InitRecursive( folderpath );
-				continue;
-			}
-
-			const char *pExt = Q_GetFileExtension( fn );
-			if ( pExt && Q_stricmp( pExt, "vfe" ) )
-			{
-				continue;
-			}
-
-			char fullFileName[MAX_PATH];
-			Q_snprintf( fullFileName, sizeof(fullFileName), "%s/%s", pFolder, fn );
-
-			// strip default folder and extension
-			int index = V_strlen( "expressions/" );
-			char vfeName[ MAX_PATH ];
-			V_StripExtension( &fullFileName[index], vfeName, sizeof( vfeName ) );
-			V_FixSlashes( vfeName );
-
-			FindSceneFile( NULL, vfeName, true );
-		}
-		return true;
-	}
-
 	virtual bool Init()
 	{
 		// Trakcer 16692:  Preload these at startup to avoid hitch first time we try to load them during actual gameplay
@@ -1036,8 +981,6 @@ public:
 		FindSceneFile( NULL, "random", true );
 		FindSceneFile( NULL, "randomAlert", true );
 #endif
-
-		InitRecursive( NULL );
 		return true;
 	}
 
@@ -1066,18 +1009,12 @@ public:
 
 	const void *FindSceneFile( CBaseFlex *instance, const char *filename, bool allowBlockingIO )
 	{
-		char szFilename[MAX_PATH];
-		Assert( V_strlen( filename ) < MAX_PATH );
-		V_strcpy( szFilename, filename );
-		
-		Q_FixSlashes( szFilename );
-
 		// See if it's already loaded
 		int i;
-		for ( i = 0; i < m_FileList.Count(); i++ )
+		for ( i = 0; i < m_FileList.Size(); i++ )
 		{
 			CFlexSceneFile *file = m_FileList[ i ];
-			if ( file && !V_stricmp( file->filename, szFilename ) )
+			if ( file && !stricmp( file->filename, filename ) )
 			{
 				// Make sure translations (local to global flex controller) are set up for this instance
 				EnsureTranslations( instance, ( const flexsettinghdr_t * )file->buffer );
@@ -1092,7 +1029,7 @@ public:
 
 		// Load file into memory
 		void *buffer = NULL;
-		int len = filesystem->ReadFileEx( UTIL_VarArgs( "expressions/%s.vfe", szFilename ), "GAME", &buffer, false, true );
+		int len = filesystem->ReadFileEx( UTIL_VarArgs( "expressions/%s.vfe", filename ), "GAME", &buffer, false, true );
 
 		if ( !len )
 			return NULL;
@@ -1100,14 +1037,14 @@ public:
 		// Create scene entry
 		CFlexSceneFile *pfile = new CFlexSceneFile;
 		// Remember filename
-		Q_strncpy( pfile->filename, szFilename, sizeof( pfile->filename ) );
+		Q_strncpy( pfile->filename, filename, sizeof( pfile->filename ) );
 		// Remember data pointer
 		pfile->buffer = buffer;
 		// Add to list
 		m_FileList.AddToTail( pfile );
 
 		// Swap the entire file
-		if ( IsGameConsole() )
+		if ( IsX360() )
 		{
 			CByteswap swap;
 			swap.ActivateByteSwapping( true );
@@ -1152,7 +1089,7 @@ private:
 
 	void DeleteSceneFiles()
 	{
-		while ( m_FileList.Count() > 0 )
+		while ( m_FileList.Size() > 0 )
 		{
 			CFlexSceneFile *file = m_FileList[ 0 ];
 			m_FileList.Remove( 0 );
@@ -1242,44 +1179,7 @@ LocalFlexController_t CBaseFlex::FlexControllerLocalToGlobal( const flexsettingh
 const void *CBaseFlex::FindSceneFile( const char *filename )
 {
 	// Ask manager to get the globally cached scene instead.
-
-	// hunt up the tree for the filename starting with our model name prepended as the path
-	static char szExtendedPath[MAX_PATH];
-	if ( StringHasPrefix( STRING( GetModelName() ), "models" ) )
-	{
-		strcpy( szExtendedPath, StringAfterPrefix( STRING( GetModelName() ), "models" ) + 1 );
-	}
-	else
-	{
-		strcpy( szExtendedPath, STRING( GetModelName() ) );
-	}
-	V_StripExtension( szExtendedPath, szExtendedPath, sizeof( szExtendedPath ) );
-	V_FixupPathName( szExtendedPath, sizeof( szExtendedPath ), szExtendedPath );
-
-	const void *pSceneFile = NULL;
-	// FIXME: V_StripLastDir returns "./" path when it strips out the last one.  That don't resolve on FindSceneFile 
-	while ( V_strlen( szExtendedPath ) > 2 )
-	{
-		static char szExtendedName[MAX_PATH];
-
-		V_ComposeFileName( szExtendedPath, filename, szExtendedName, sizeof( szExtendedName ) );
-
-		pSceneFile = g_FlexSceneFileManager.FindSceneFile( this, szExtendedName, false );
-
-		if ( pSceneFile )
-			break;
-
-		if ( !V_StripLastDir( szExtendedPath, sizeof( szExtendedPath ) ) )
-			break;
-	}
-
-	if ( !pSceneFile )
-	{
-		// just ask for it by name
-		pSceneFile = g_FlexSceneFileManager.FindSceneFile( this, filename, false );
-	}
-
-	return pSceneFile;
+	return g_FlexSceneFileManager.FindSceneFile( this, filename, false );
 }
 
 ConVar	ai_expression_optimization( "ai_expression_optimization", "0", FCVAR_NONE, "Disable npc background expressions when you can't see them." );
@@ -1294,6 +1194,9 @@ bool CBaseFlex::ProcessFlexAnimationSceneEvent( CSceneEventInfo *info, CChoreoSc
 
 	if ( event->HasEndTime() )
 	{
+#ifdef TERROR // CAI_BaseNPC is gone in the Terror branch.
+		AssertMsg1( !MyNPCPointer(), "%s is a CAI_BaseNPC, but those should be gone in the L4D branch.", GetDebugName() );
+#else
 		// don't bother with flex animation if the player can't see you
 		CAI_BaseNPC *myNpc = MyNPCPointer( );
 		if (myNpc)
@@ -1330,6 +1233,7 @@ bool CBaseFlex::ProcessFlexAnimationSceneEvent( CSceneEventInfo *info, CChoreoSc
 				}
 			}
 		}
+#endif
 
 		AddFlexAnimation( info );
 	}
@@ -1351,19 +1255,16 @@ bool CBaseFlex::ProcessFlexSettingSceneEvent( CSceneEventInfo *info, CChoreoScen
 	// Have to find both strings
 	if ( scenefile && name )
 	{
-		if ( info->m_pExpHdr == NULL) 
-		{
-			info->m_pExpHdr = ( const flexsettinghdr_t * )FindSceneFile( scenefile );
-		}
-
-		if ( info->m_pExpHdr )
+		// Find the scene file
+		const flexsettinghdr_t *pExpHdr = ( const flexsettinghdr_t * )FindSceneFile( scenefile );
+		if ( pExpHdr )
 		{
 			float scenetime = scene->GetTime();
 			
 			float scale = event->GetIntensity( scenetime );
 			
 			// Add the named expression
-			AddFlexSetting( name, scale, info->m_pExpHdr, !info->m_bStarted );
+			AddFlexSetting( name, scale, pExpHdr, !info->m_bStarted );
 		}
 	}
 
@@ -1395,6 +1296,7 @@ bool CBaseFlex::ProcessFacingSceneEvent( CSceneEventInfo *info, CChoreoScene *sc
 		return true;
 	}
 
+#ifndef TERROR
 	CAI_BaseNPC *myNpc = MyNPCPointer( );
 	if (myNpc)
 	{
@@ -1426,6 +1328,7 @@ bool CBaseFlex::ProcessFacingSceneEvent( CSceneEventInfo *info, CChoreoScene *sc
 
 		return true;
 	}
+#endif
 	return false;
 }
 
@@ -1477,6 +1380,18 @@ static Activity DetermineExpressionMoveActivity( CChoreoEvent *event, CAI_BaseNP
 	return activity;
 }
 
+#ifdef TERROR
+bool CBaseFlex::ProcessMoveToSceneEvent( CSceneEventInfo *info, CChoreoScene *scene, CChoreoEvent *event )
+{
+	Warning("Choreo MOVETO is unavailable in Left4Dead.");
+	return false;
+}
+bool CBaseFlex::ProcessLookAtSceneEvent( CSceneEventInfo *info, CChoreoScene *scene, CChoreoEvent *event )
+{
+	Warning("Choreo LOOKAT is unavailable in Left4Dead.");
+	return false;
+}
+#else
 bool CBaseFlex::ProcessMoveToSceneEvent( CSceneEventInfo *info, CChoreoScene *scene, CChoreoEvent *event )
 {
 	// make sure target exists
@@ -1532,7 +1447,7 @@ bool CBaseFlex::ProcessMoveToSceneEvent( CSceneEventInfo *info, CChoreoScene *sc
 
 			float flDist = (info->m_hTarget->EyePosition() - GetAbsOrigin()).Length2D();
 
-			if (flDist > MAX( MAX( flDistTolerance, 0.1 ), event->GetDistanceToTarget()))
+			if (flDist > max( max( flDistTolerance, 0.1 ), event->GetDistanceToTarget()))
 			{
 				// Msg("flDist %.1f\n", flDist );
 				int result = false;
@@ -1654,7 +1569,7 @@ bool CBaseFlex::ProcessLookAtSceneEvent( CSceneEventInfo *info, CChoreoScene *sc
 	}
 	return true;
 }
-
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1749,10 +1664,12 @@ void CBaseFlex::AddFlexAnimation( CSceneEventInfo *info )
 	if ( !info )
 		return;
 
+#ifndef TERROR	
 	// don't bother with flex animation if the player can't see you
 	CAI_BaseNPC *myNpc = MyNPCPointer( );
 	if (myNpc && !myNpc->HasCondition( COND_IN_PVS ))
 		return;
+#endif
 
 	CChoreoEvent *event = info->m_pEvent;
 	if ( !event )
@@ -2022,6 +1939,7 @@ bool CBaseFlex::ProcessSequenceSceneEvent( CSceneEventInfo *info, CChoreoScene *
 
 		// fade out/in if npc is moving
 		bool bFadeOut = IsMoving();
+#ifndef TERROR
 		CAI_BaseNPC *myNpc = MyNPCPointer( );
 		if (myNpc && !(myNpc->IsCurSchedule( SCHED_SCENE_GENERIC ) || myNpc->GetActivity() == ACT_IDLE_ANGRY || myNpc->GetActivity() == ACT_IDLE) )
 		{
@@ -2031,6 +1949,7 @@ bool CBaseFlex::ProcessSequenceSceneEvent( CSceneEventInfo *info, CChoreoScene *
 				Warning( "%s playing CChoreoEvent::SEQUENCE but AI has forced them to do something different\n", STRING(GetEntityName()) );
 			}
 		}
+#endif
 
 		if (bFadeOut)
 		{
@@ -2054,10 +1973,12 @@ bool CBaseFlex::ProcessSequenceSceneEvent( CSceneEventInfo *info, CChoreoScene *
 			SetLayerCycle( info->m_iLayer, flCycle );
 		}
 
+#ifndef TERROR
 		if (myNpc)
 		{
 			myNpc->AddSceneLock( 0.2 );
 		}
+#endif
 
 		// update layer priority
 		if (m_bUpdateLayerPriorities)
@@ -2118,11 +2039,6 @@ float CBaseFlex::PlayScene( const char *pszScene, float flDelay, AI_Response *re
 	return InstancedScriptedScene( this, pszScene, NULL, flDelay, false, response, false, filter );
 }
 
-float CBaseFlex::ScriptPlayScene( const char* pszScene, float flDelay )
-{
-	return InstancedScriptedScene( this, pszScene, NULL, flDelay );
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Generate a one-shot scene in memory with one track which is to play the named sound on the actor
 // Input  : *soundname - 
@@ -2134,49 +2050,22 @@ float CBaseFlex::PlayAutoGeneratedSoundScene( const char *soundname )
 }
 
 
-//--------------------------------------------------------------------------------------------------
-// Returns the script instance of the scene entity associated with our oldest ("top level") scene event
-//--------------------------------------------------------------------------------------------------
-HSCRIPT CBaseFlex::ScriptGetOldestScene( void )
-{
-	if ( m_SceneEvents.Count() > 0 )
-	{
-		CSceneEventInfo curScene = m_SceneEvents.Head();
-		return ToHScript( (CBaseEntity*)(curScene.m_hSceneEntity.Get()) );
-	}
-	else
-	{
-		return NULL;
-	}
-}
-
-//--------------------------------------------------------------------------------------------------
-// Returns the script instance of the scene at the specified index, or null if index >= count 
-//--------------------------------------------------------------------------------------------------
-HSCRIPT CBaseFlex::ScriptGetSceneByIndex( int index )
-{
-	if ( m_SceneEvents.IsValidIndex( index ) )
-	{
-		CSceneEventInfo curScene = m_SceneEvents.Element( index ); 
-		return ToHScript( (CBaseEntity*)(curScene.m_hSceneEntity.Get()) );
-	}
-	else
-	{
-		return NULL;
-	}
-}
 
 
 // FIXME: move to CBaseActor
 bool CBaseFlex::EnterSceneSequence( CChoreoScene *scene, CChoreoEvent *event, bool bRestart )
 {
+#ifdef TERROR
+	Warning("Scene sequences are unavailable in Left4Dead.\n");
+	return false;
+#else
 	CAI_BaseNPC *myNpc = MyNPCPointer( );
 
 	if (!myNpc)
 		return false;
 
 	// 2 seconds past current event, or 0.2 seconds past end of scene, whichever is shorter
-	float flDuration = MIN( 2.0, MIN( event->GetEndTime() - scene->GetTime() + 2.0, scene->FindStopTime() - scene->GetTime() + 0.2 ) );
+	float flDuration = min( 2.0, min( event->GetEndTime() - scene->GetTime() + 2.0, scene->FindStopTime() - scene->GetTime() + 0.2 ) );
 
 	if (myNpc->IsCurSchedule( SCHED_SCENE_GENERIC ))
 	{
@@ -2213,6 +2102,7 @@ bool CBaseFlex::EnterSceneSequence( CChoreoScene *scene, CChoreoEvent *event, bo
 	}
 
 	return false;
+#endif
 }
 
 bool CBaseFlex::ExitSceneSequence( void )
@@ -2243,9 +2133,9 @@ bool CBaseFlex::IsSuppressedFlexAnimation( CSceneEventInfo *info )
 // Purpose: Clear out body lean states that are invalidated with Teleport
 //-----------------------------------------------------------------------------
 
-void CBaseFlex::Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity, bool bUseSlowHighAccuracyContacts )
+void CBaseFlex::Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity )
 {
-	BaseClass::Teleport( newPosition, newAngles, newVelocity, bUseSlowHighAccuracyContacts );
+	BaseClass::Teleport( newPosition, newAngles, newVelocity );
 #ifdef HL2_DLL
 
 	// clear out Body Lean
@@ -2306,8 +2196,8 @@ void CBaseFlex::DoBodyLean( void )
 		{
 			m_vecPrevVelocity = vecDelta;
 			float decay =  ExponentialDecay( 0.5, 0.1, dt );
-			m_vecShift = m_vecShift * decay;
-			m_vecLean = m_vecLean * decay;
+			m_vecShift = m_vecLean * decay;
+			m_vecLean = m_vecShift * decay;
  		}
 
 		m_vecPrevOrigin = vecOrigin;
@@ -2320,6 +2210,139 @@ void CBaseFlex::DoBodyLean( void )
 	}
 #endif
 }
+
+
+bool CBaseFlex::GetDemoRecordingState( KeyValues* pMsg )
+{
+	VPROF_BUDGET( "CBaseFlex::GetDemoRecordingState", VPROF_BUDGETGROUP_TOOLS );
+
+	BaseClass::GetDemoRecordingState( pMsg );
+
+#if 0
+	// TODO: Implement me.
+	CStudioHdr* pHdr = GetModelPtr();
+	if ( !pHdr )
+		return;
+
+	memset( g_flexweight, 0, sizeof( g_flexweight ) );
+
+	if ( pHdr->numflexcontrollers() == 0 )
+		return;
+
+	LocalFlexController_t i;
+
+	ProcessSceneEvents( true );
+
+	// FIXME: shouldn't this happen at runtime?
+	// initialize the models local to global flex controller mappings
+	if (pHdr->pFlexcontroller( LocalFlexController_t(0) )->localToGlobal == -1)
+	{
+		for (i = LocalFlexController_t(0); i < pHdr->numflexcontrollers(); i++)
+		{
+			int j = AddGlobalFlexController( pHdr->pFlexcontroller( i )->pszName() );
+			pHdr->pFlexcontroller( i )->localToGlobal = j;
+		}
+	}
+
+	// blend weights from server
+	for (i = LocalFlexController_t(0); i < pHdr->numflexcontrollers(); i++)
+	{
+		mstudioflexcontroller_t *pflex = pHdr->pFlexcontroller( i );
+
+		g_flexweight[pflex->localToGlobal] = m_flexWeight[i];
+		// rescale
+		g_flexweight[pflex->localToGlobal] = g_flexweight[pflex->localToGlobal] * (pflex->max - pflex->min) + pflex->min;
+	}
+
+	ProcessSceneEvents( false );
+
+	// check for blinking
+	if (m_blinktoggle != m_prevblinktoggle)
+	{
+		m_prevblinktoggle = m_blinktoggle;
+		m_blinktime = gpGlobals->curtime + g_CV_BlinkDuration.GetFloat();
+	}
+
+	if (m_iBlink == -1)
+		m_iBlink = AddGlobalFlexController( "blink" );
+	g_flexweight[m_iBlink] = 0;
+
+	// FIXME: this needs a better algorithm
+	// blink the eyes
+	float t = (m_blinktime - gpGlobals->curtime) * M_PI * 0.5 * (1.0/g_CV_BlinkDuration.GetFloat());
+	if (t > 0)
+	{
+		// do eyeblink falloff curve
+		t = cos(t);
+		if (t > 0)
+		{
+			g_flexweight[m_iBlink] = sqrtf( t ) * 2;
+			if (g_flexweight[m_iBlink] > 1)
+				g_flexweight[m_iBlink] = 2.0 - g_flexweight[m_iBlink];
+		}
+	}
+
+	// Drive the mouth from .wav file playback...
+	ProcessVisemes( m_PhonemeClasses );
+
+	// Necessary???
+	SetViewTarget( hdr );
+
+	Vector viewtarget = m_viewtarget; // Use the unfiltered value
+
+	// HACK HACK: Unmap eyes right/left amounts
+	if (m_iEyeUpdown != -1 && m_iEyeRightleft != -1)
+	{
+		mstudioflexcontroller_t *flexupdown = pHdr->pFlexcontroller( m_iEyeUpdown );
+		mstudioflexcontroller_t *flexrightleft = pHdr->pFlexcontroller( m_iEyeRightleft );
+
+		if ( flexupdown->localToGlobal != -1 && flexrightleft->localToGlobal != -1 )
+		{
+			float updown = g_flexweight[ flexupdown->localToGlobal ];
+			float rightleft = g_flexweight[ flexrightleft->localToGlobal ];
+
+			if ( flexupdown->min != flexupdown->max )
+			{
+				updown = RemapVal( updown, flexupdown->min, flexupdown->max, 0.0f, 1.0f );
+			}
+			if ( flexrightleft->min != flexrightleft->max )
+			{
+				rightleft = RemapVal( rightleft, flexrightleft->min, flexrightleft->max, 0.0f, 1.0f );
+			}
+	
+			g_flexweight[ flexupdown->localToGlobal ] = updown;
+			g_flexweight[ flexrightleft->localToGlobal ] = rightleft;
+		}
+	}
+
+	// Convert back to normalized weights
+	for (i = LocalFlexController_t(0); i < pHdr->numflexcontrollers(); i++)
+	{
+		mstudioflexcontroller_t *pflex = pHdr->pFlexcontroller( i );
+
+		// rescale
+		if ( pflex->max != pflex->min )
+		{
+			g_flexweight[pflex->localToGlobal] = ( g_flexweight[pflex->localToGlobal] - pflex->min ) / ( pflex->max - pflex->min );
+		}
+	}
+
+#endif
+	static BaseFlexRecordingState_t state;
+#if 0
+	state.m_nFlexCount = MAXSTUDIOFLEXCTRL;
+	state.m_pDestWeight = g_flexweight;
+	state.m_vecViewTarget = viewtarget;
+#else
+	state.m_nFlexCount = 0;
+	state.m_pDestWeight = NULL;
+#endif
+
+	pMsg->SetPtr( "baseflex", &state );
+
+	return true;
+}
+
 
 
 //-----------------------------------------------------------------------------
@@ -2355,6 +2378,7 @@ float CSceneEventInfo::UpdateWeight( CBaseFlex *pActor )
 	}
 	return m_flWeight;
 }
+
 
 BEGIN_DATADESC( CFlexCycler )
 
@@ -2520,11 +2544,11 @@ void CFlexCycler::SetFlexTarget( LocalFlexController_t flexnum )
 	}
 
 	// HACK, for now, consider then linked is named "right_" or "left_"
-	if ( StringHasPrefixCaseSensitive( GetFlexControllerName( flexnum ), "right_" ) )
+	if (strncmp( "right_", GetFlexControllerName( flexnum ), 6 ) == 0)
 	{
 		m_flextarget[flexnum+1] = m_flextarget[flexnum];
 	}
-	else if ( StringHasPrefixCaseSensitive( GetFlexControllerName( flexnum ), "left_" ) )
+	else if (strncmp( "left_", GetFlexControllerName( flexnum ), 5 ) == 0)
 	{
 		m_flextarget[flexnum-1] = m_flextarget[flexnum];
 	}

@@ -1,4 +1,4 @@
-//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright ï¿½ 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: Utility code.
 //
@@ -16,7 +16,7 @@
 #include "entitylist.h"
 #include "bspfile.h"
 #include "mathlib/mathlib.h"
-#include "IEffects.h"
+#include "ieffects.h"
 #include "vstdlib/random.h"
 #include "soundflags.h"
 #include "ispatialpartition.h"
@@ -35,16 +35,18 @@
 #include "engine/ivdebugoverlay.h"
 #include "datacache/imdlcache.h"
 #include "util.h"
-#include "usermessages.h"
 
 #ifdef PORTAL
-#include "portal_base2d_shared.h"
+#include "portalsimulation.h"
+#include "prop_portal_shared.h"
+#include "prop_portal.h"
+//#include "portal_physicsenvironmentmgr.h"
 #endif
-
-#include "CegClientWrapper.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+ConVar sv_sync_anims_spawn( "sv_sync_anims_spawn", "0", FCVAR_CHEAT );
 
 extern int		g_sModelIndexSmoke;			// (in combatweapon.cpp) holds the index for the smoke cloud
 extern int		g_sModelIndexBloodDrop;		// (in combatweapon.cpp) holds the sprite index for the initial blood
@@ -99,9 +101,6 @@ IEntityFactoryDictionary *EntityFactoryDictionary()
 
 void DumpEntityFactories_f()
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	CEntityFactoryDictionary *dict = ( CEntityFactoryDictionary * )EntityFactoryDictionary();
 	if ( dict )
 	{
@@ -120,9 +119,6 @@ static ConCommand dumpentityfactories( "dumpentityfactories", DumpEntityFactorie
 //-----------------------------------------------------------------------------
 CON_COMMAND( dump_entity_sizes, "Print sizeof(entclass)" )
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	((CEntityFactoryDictionary*)EntityFactoryDictionary())->ReportEntitySizes();
 }
 
@@ -165,7 +161,7 @@ IServerNetworkable *CEntityFactoryDictionary::Create( const char *pClassName )
 	IEntityFactory *pFactory = FindFactory( pClassName );
 	if ( !pFactory )
 	{
-		Warning("Attempted to create unknown entity type %s!\n", pClassName );
+		DevWarning("Attempted to create unknown entity type %s!\n", pClassName );
 		return NULL;
 	}
 #if defined(TRACK_ENTITY_MEMORY) && defined(USE_MEM_DEBUG)
@@ -190,7 +186,7 @@ void CEntityFactoryDictionary::Destroy( const char *pClassName, IServerNetworkab
 	IEntityFactory *pFactory = FindFactory( pClassName );
 	if ( !pFactory )
 	{
-		Warning("Attempted to destroy unknown entity type %s!\n", pClassName );
+		DevWarning("Attempted to destroy unknown entity type %s!\n", pClassName );
 		return;
 	}
 
@@ -206,6 +202,46 @@ void CEntityFactoryDictionary::ReportEntitySizes()
 	{
 		Msg( " %s: %d", m_Factories.GetElementName( i ), m_Factories[i]->GetEntitySize() );
 	}
+}
+
+
+//-----------------------------------------------------------------------------
+// class CFlaggedEntitiesEnum
+//-----------------------------------------------------------------------------
+
+CFlaggedEntitiesEnum::CFlaggedEntitiesEnum( CBaseEntity **pList, int listMax, int flagMask )
+{
+	m_pList = pList;
+	m_listMax = listMax;
+	m_flagMask = flagMask;
+	m_count = 0;
+}
+
+bool CFlaggedEntitiesEnum::AddToList( CBaseEntity *pEntity )
+{
+	if ( m_count >= m_listMax )
+	{
+		AssertMsgOnce( 0, "reached enumerated list limit.  Increase limit, decrease radius, or make it so entity flags will work for you" );
+		return false;
+	}
+	m_pList[m_count] = pEntity;
+	m_count++;
+	return true;
+}
+
+IterationRetval_t CFlaggedEntitiesEnum::EnumElement( IHandleEntity *pHandleEntity )
+{
+	CBaseEntity *pEntity = gEntList.GetBaseEntity( pHandleEntity->GetRefEHandle() );
+	if ( pEntity )
+	{
+		if ( m_flagMask && !(pEntity->GetFlags() & m_flagMask) )	// Does it meet the criteria?
+			return ITERATION_CONTINUE;
+
+		if ( !AddToList( pEntity ) )
+			return ITERATION_STOP;
+	}
+
+	return ITERATION_CONTINUE;
 }
 
 
@@ -243,13 +279,19 @@ float UTIL_GetSimulationInterval()
 //-----------------------------------------------------------------------------
 int UTIL_EntitiesInBox( const Vector &mins, const Vector &maxs, CFlaggedEntitiesEnum *pEnum )
 {
-	::partition->EnumerateElementsInBox( PARTITION_ENGINE_NON_STATIC_EDICTS, mins, maxs, false, pEnum );
+	partition->EnumerateElementsInBox( PARTITION_ENGINE_NON_STATIC_EDICTS, mins, maxs, false, pEnum );
+	return pEnum->GetCount();
+}
+
+int UTIL_EntitiesAlongRay( const Ray_t &ray, CFlaggedEntitiesEnum *pEnum )
+{
+	partition->EnumerateElementsAlongRay( PARTITION_ENGINE_NON_STATIC_EDICTS, ray, false, pEnum );
 	return pEnum->GetCount();
 }
 
 int UTIL_EntitiesInSphere( const Vector &center, float radius, CFlaggedEntitiesEnum *pEnum )
 {
-	::partition->EnumerateElementsInSphere( PARTITION_ENGINE_NON_STATIC_EDICTS, center, radius, false, pEnum );
+	partition->EnumerateElementsInSphere( PARTITION_ENGINE_NON_STATIC_EDICTS, center, radius, false, pEnum );
 	return pEnum->GetCount();
 }
 
@@ -516,7 +558,12 @@ CBasePlayer	*UTIL_PlayerByIndex( int playerIndex )
 		edict_t *pPlayerEdict = INDEXENT( playerIndex );
 		if ( pPlayerEdict && !pPlayerEdict->IsFree() )
 		{
-			pPlayer = (CBasePlayer*)GetContainingEntity( pPlayerEdict );
+			// TERROR: check IsPlayer(), to avoid SurvivorBots
+			CBaseEntity *entity = GetContainingEntity( pPlayerEdict );
+			if ( entity && entity->IsPlayer() )
+			{
+				pPlayer = (CBasePlayer*)entity;
+			}
 		}
 	}
 	
@@ -568,30 +615,6 @@ CBasePlayer* UTIL_PlayerByUserId( int userID )
 	return NULL;
 }
 
-CBasePlayer* UTIL_PlayerByAccountID( AccountID_t accountID )
-{
-	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
-	{
-		CBasePlayer *pPlayer = UTIL_PlayerByIndex( i );
-
-		if ( !pPlayer )
-			continue;
-
-		if ( !pPlayer->IsConnected( ) )
-			continue;
-
-		if ( engine->GetClientSteamID( pPlayer->edict( ) ) && 
-			( engine->GetClientSteamID( pPlayer->edict( ) )->GetAccountID( ) == accountID ) )
-		{
-			return pPlayer;
-		}
-	}
-
-	return NULL;
-}
-
-
-
 //
 // Return the local player.
 // If this is a multiplayer game, return NULL.
@@ -623,7 +646,8 @@ CBasePlayer *UTIL_GetListenServerHost( void )
 	// no "local player" if this is a dedicated server or a single player game
 	if (engine->IsDedicatedServer())
 	{
-		AssertMsgOnce( false, "UTIL_GetListenServerHost() called from a dedicated server or single-player game." );
+		Assert( !"UTIL_GetListenServerHost" );
+		Warning( "UTIL_GetListenServerHost() called from a dedicated server or single-player game.\n" );
 		return NULL;
 	}
 
@@ -640,16 +664,11 @@ bool UTIL_IsCommandIssuedByServerAdmin( void )
 {
 	int issuingPlayerIndex = UTIL_GetCommandClientIndex();
 
-	if ( engine->IsDedicatedServer() )
-	{
-		if ( issuingPlayerIndex > 0 )
-			return false;
-	}
-	else
-	{
-		if ( issuingPlayerIndex != engine->GetLocalClientIndex() ) // comparing 1-based client index, also called Player Index in some places
-			return false;
-	}
+	if ( engine->IsDedicatedServer() && issuingPlayerIndex > 0 )
+		return false;
+
+	if ( issuingPlayerIndex > 1 )
+		return false;
 
 	return true;
 }
@@ -710,46 +729,9 @@ void UTIL_GetPlayerConnectionInfo( int playerIndex, int& ping, int &packetloss )
 		// that should be the correct latency, we assume that cmdrate is higher 
 		// then updaterate, what is the case for default settings
 		const char * szCmdRate = engine->GetClientConVarValue( playerIndex, "cl_cmdrate" );
-		const char * szUpdateRate = engine->GetClientConVarValue( playerIndex, "cl_updaterate" );
-
-		static const ConVar *pSvClientCmdrateDifference = g_pCVar->FindVar( "sv_client_cmdrate_difference" );
-		static const ConVar *pMinUpdateRate = g_pCVar->FindVar( "sv_minupdaterate" );
-		static const ConVar *pMaxUpdateRate = g_pCVar->FindVar( "sv_maxupdaterate" );
-
-		float flUpdateRateValue = Q_atof( szUpdateRate );
-		if ( !player->IsHLTV() )
-		{
-			if ( pMinUpdateRate && pMaxUpdateRate )
-				flUpdateRateValue = clamp( flUpdateRateValue, pMinUpdateRate->GetFloat(), pMaxUpdateRate->GetFloat() );
-		}
 		
-		float flCmdRateValue = Q_atof( szCmdRate );
-		if ( player->IsHLTV() )
-		{
-			flCmdRateValue = flUpdateRateValue;
-		}
-		else
-		{
-			// First, we make it stay within range of cl_updaterate.
-			if ( pSvClientCmdrateDifference )
-			{
-				float diff = flCmdRateValue - flUpdateRateValue;
-				float diffMaxCap = pSvClientCmdrateDifference->GetFloat();
-				if ( fabs( diff ) > diffMaxCap )
-				{
-					if ( diff > 0 )
-						flCmdRateValue = flUpdateRateValue + diffMaxCap;
-					else
-						flCmdRateValue = flUpdateRateValue - diffMaxCap;
-				}
-			}
-			static const ConVar *pMinCmdRate = g_pCVar->FindVar( "sv_mincmdrate" );
-			static const ConVar *pMaxCmdRate = g_pCVar->FindVar( "sv_maxcmdrate" );
-			if ( pMinUpdateRate && pMaxUpdateRate )
-				flCmdRateValue = clamp( flCmdRateValue, pMinCmdRate->GetFloat(), pMaxCmdRate->GetFloat() );
-		}
-
-		latency -= (0.5f/flCmdRateValue) + TICKS_TO_TIME( 1.0f ); // correct latency
+		int nCmdRate = MAX( 1, Q_atoi( szCmdRate ) );
+		latency -= (0.5f/nCmdRate) + TICKS_TO_TIME( 1.0f ); // correct latency
 
 		// in GoldSrc we had a different, not fixed tickrate. so we have to adjust
 		// Source pings by half a tick to match the old GoldSrc pings.
@@ -817,13 +799,12 @@ inline void TransmitShakeEvent( CBasePlayer *pPlayer, float localAmplitude, floa
 
 		CSingleUserRecipientFilter user( pPlayer );
 		user.MakeReliable();
-		CCSUsrMsg_Shake msg;
-		msg.set_command( eCommand );					// shake command (SHAKE_START, STOP, FREQUENCY, AMPLITUDE)
-		msg.set_local_amplitude( localAmplitude );		// shake magnitude/amplitude
-		msg.set_frequency( frequency	 );				// shake noise frequency
-		msg.set_duration( duration );					// shake lasts this long
-
-		SendUserMessage( user, CS_UM_Shake, msg );
+		UserMessageBegin( user, "Shake" );
+			WRITE_BYTE( eCommand );				// shake command (SHAKE_START, STOP, FREQUENCY, AMPLITUDE)
+			WRITE_FLOAT( localAmplitude );			// shake magnitude/amplitude
+			WRITE_FLOAT( frequency );				// shake noise frequency
+			WRITE_FLOAT( duration );				// shake lasts this long
+		MessageEnd();
 	}
 }
 
@@ -908,6 +889,7 @@ void UTIL_ScreenShakeObject( CBaseEntity *pEnt, const Vector &center, float ampl
 		}
 		else if ((pPlayer->GetFlags() & FL_ONGROUND) && pPlayer->GetGroundEntity() && (pPlayer->GetGroundEntity()->GetRootMoveParent() == pHighestParent))
 		{
+			// TERROR: Added extra GetGroundEntity() check because flag and ent can be out of sync
 			// If the player is standing on the object, use maximum amplitude
 			localAmplitude = amplitude;
 		}
@@ -931,24 +913,30 @@ void UTIL_ScreenShakeObject( CBaseEntity *pEnt, const Vector &center, float ampl
 	}
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: Shake a particular player
+//-----------------------------------------------------------------------------
+void UTIL_ScreenShakePlayer( CBasePlayer *pPlayer, float amplitude, float frequency, float duration, ShakeCommand_t eCommand )
+{
+	TransmitShakeEvent( (CBasePlayer *)pPlayer, amplitude, frequency, duration, eCommand );
+}
 
 //-----------------------------------------------------------------------------
 // Transmits the actual tilt event
 //-----------------------------------------------------------------------------
 inline void TransmitTiltEvent( CBasePlayer *pPlayer, QAngle tiltAngle, float duration, float tiltTime, ShakeCommand_t eCommand, bool bEaseInOut )
 {
-	// Gurjeets - Not used in csgo
-	//CSingleUserRecipientFilter user( pPlayer );
-	//user.MakeReliable();
-	//UserMessageBegin( user, "Tilt" );
-	//WRITE_BYTE( eCommand );				// tilt command (SHAKE_START, STOP, FREQUENCY, AMPLITUDE)
-	//WRITE_BYTE( bEaseInOut );			// tilt ease in/out
-	//WRITE_FLOAT( tiltAngle.x );			// tilt angle
-	//WRITE_FLOAT( tiltAngle.y );
-	//WRITE_FLOAT( tiltAngle.z );
-	//WRITE_FLOAT( duration );			// tilt lasts this long
-	//WRITE_FLOAT( tiltTime );			// tilt time
-	//MessageEnd();
+	CSingleUserRecipientFilter user( pPlayer );
+	user.MakeReliable();
+	UserMessageBegin( user, "Tilt" );
+	WRITE_BYTE( eCommand );				// tilt command (SHAKE_START, STOP, FREQUENCY, AMPLITUDE)
+	WRITE_BYTE( bEaseInOut );			// tilt ease in/out
+	WRITE_FLOAT( tiltAngle.x );			// tilt angle
+	WRITE_FLOAT( tiltAngle.y );
+	WRITE_FLOAT( tiltAngle.z );
+	WRITE_FLOAT( duration );			// tilt lasts this long
+	WRITE_FLOAT( tiltTime );			// tilt time
+	MessageEnd();
 }
 
 //-----------------------------------------------------------------------------
@@ -1066,17 +1054,15 @@ void UTIL_ScreenFadeWrite( const ScreenFade_t &fade, CBaseEntity *pEntity )
 	CSingleUserRecipientFilter user( pRecipient );
 	user.MakeReliable();
 
-	CCSUsrMsg_Fade msg;
-
-	msg.set_duration( fade.duration );		// fade lasts this long
-	msg.set_hold_time( fade.holdTime );		// fade lasts this long
-	msg.set_flags( fade.fadeFlags );		// fade type (in / out)
-	msg.mutable_clr()->set_r( fade.r );				// fade red
-	msg.mutable_clr()->set_g( fade.g );				// fade green
-	msg.mutable_clr()->set_b( fade.b );				// fade blue
-	msg.mutable_clr()->set_a( fade.a );				// fade blue
-
-	SendUserMessage( user, CS_UM_Fade, msg );		
+	UserMessageBegin( user, "Fade" );		
+		WRITE_SHORT( fade.duration );		// fade lasts this long
+		WRITE_SHORT( fade.holdTime );		// fade lasts this long
+		WRITE_SHORT( fade.fadeFlags );		// fade type (in / out)
+		WRITE_BYTE( fade.r );				// fade red
+		WRITE_BYTE( fade.g );				// fade green
+		WRITE_BYTE( fade.b );				// fade blue
+		WRITE_BYTE( fade.a );				// fade blue
+	MessageEnd();
 }
 
 
@@ -1121,25 +1107,25 @@ void UTIL_HudMessage( CBasePlayer *pToPlayer, const hudtextparms_t &textparms, c
 
 	filter.MakeReliable();
 
-	CCSUsrMsg_HudMsg msg;
-	msg.set_channel( textparms.channel & 0xFF );
-	msg.mutable_pos()->set_x( textparms.x );
-	msg.mutable_pos()->set_y( textparms.y );
-	msg.mutable_clr1()->set_r( textparms.r1 );
-	msg.mutable_clr1()->set_g( textparms.g1 );
-	msg.mutable_clr1()->set_b( textparms.b1 );
-	msg.mutable_clr1()->set_a( textparms.a1 );
-	msg.mutable_clr2()->set_r( textparms.r2 );
-	msg.mutable_clr2()->set_g( textparms.g2 );
-	msg.mutable_clr2()->set_b( textparms.b2 );
-	msg.mutable_clr2()->set_a( textparms.a2 );
-	msg.set_effect ( textparms.effect );
-	msg.set_fade_in_time( textparms.fadeinTime );
-	msg.set_fade_out_time( textparms.fadeoutTime );
-	msg.set_hold_time( textparms.holdTime );
-	msg.set_fx_time( textparms.fxTime );
-	msg.set_text( pMessage );
-	SendUserMessage( filter, CS_UM_HudMsg, msg );
+	UserMessageBegin( filter, "HudMsg" );
+		WRITE_BYTE ( textparms.channel & 0xFF );
+		WRITE_FLOAT( textparms.x );
+		WRITE_FLOAT( textparms.y );
+		WRITE_BYTE ( textparms.r1 );
+		WRITE_BYTE ( textparms.g1 );
+		WRITE_BYTE ( textparms.b1 );
+		WRITE_BYTE ( textparms.a1 );
+		WRITE_BYTE ( textparms.r2 );
+		WRITE_BYTE ( textparms.g2 );
+		WRITE_BYTE ( textparms.b2 );
+		WRITE_BYTE ( textparms.a2 );
+		WRITE_BYTE ( textparms.effect );
+		WRITE_FLOAT( textparms.fadeinTime );
+		WRITE_FLOAT( textparms.fadeoutTime );
+		WRITE_FLOAT( textparms.holdTime );
+		WRITE_FLOAT( textparms.fxTime );
+		WRITE_STRING( pMessage );
+	MessageEnd();
 }
 
 void UTIL_HudMessageAll( const hudtextparms_t &textparms, const char *pMessage )
@@ -1154,40 +1140,39 @@ void UTIL_HudHintText( CBaseEntity *pEntity, const char *pMessage )
 
 	CSingleUserRecipientFilter user( (CBasePlayer *)pEntity );
 	user.MakeReliable();
-
-	CCSUsrMsg_KeyHintText msg;
-	msg.add_hints( pMessage );
-	SendUserMessage( user, CS_UM_KeyHintText, msg );
+	UserMessageBegin( user, "KeyHintText" );
+		WRITE_BYTE( 1 );	// one string
+		WRITE_STRING( pMessage );
+	MessageEnd();
 }
 
 void UTIL_ClientPrintFilter( IRecipientFilter& filter, int msg_dest, const char *msg_name, const char *param1, const char *param2, const char *param3, const char *param4 )
 {
-	CCSUsrMsg_TextMsg msg;
+	UserMessageBegin( filter, "TextMsg" );
+		WRITE_BYTE( msg_dest );
+		WRITE_STRING( msg_name );
 
-	msg.set_msg_dst( msg_dest );
-	msg.add_params( msg_name );
+		if ( param1 )
+			WRITE_STRING( param1 );
+		else
+			WRITE_STRING( "" );
 
-	if ( param1 )
-		msg.add_params( param1 );
-	else
-		msg.add_params( "" );
+		if ( param2 )
+			WRITE_STRING( param2 );
+		else
+			WRITE_STRING( "" );
 
-	if ( param2 )
-		msg.add_params( param2 );
-	else
-		msg.add_params( "" );
+		if ( param3 )
+			WRITE_STRING( param3 );
+		else
+			WRITE_STRING( "" );
 
-	if ( param3 )
-		msg.add_params( param3 );
-	else
-		msg.add_params( "" );
+		if ( param4 )
+			WRITE_STRING( param4 );
+		else
+			WRITE_STRING( "" );
 
-	if ( param4 )
-		msg.add_params( param4 );
-	else
-		msg.add_params( "" );
-
-	SendUserMessage( filter, CS_UM_TextMsg, msg );
+	MessageEnd();
 }
 					 
 void UTIL_ClientPrintAll( int msg_dest, const char *msg_name, const char *param1, const char *param2, const char *param3, const char *param4 )
@@ -1208,63 +1193,59 @@ void ClientPrint( CBasePlayer *player, int msg_dest, const char *msg_name, const
 	UTIL_ClientPrintFilter( user, msg_dest, msg_name, param1, param2, param3, param4 );
 }
 
-void UTIL_SayTextFilter( IRecipientFilter& filter, const char *pText, CBasePlayer *pPlayer, EUtilSayTextMessageType_t eMessageType )
+void UTIL_SayTextFilter( IRecipientFilter& filter, const char *pText, CBasePlayer *pPlayer, bool bChat )
 {
-	CCSUsrMsg_SayText msg;
-	
-	if ( pPlayer ) 
-	{
-		msg.set_ent_idx( pPlayer->entindex() );
-	}
-	else
-	{
-		msg.set_ent_idx( 0 ); // world, dedicated server says
-	}
-	msg.set_text( pText );
-	msg.set_chat( ( eMessageType == kEUtilSayTextMessageType_TeamonlyChat ) || ( eMessageType == kEUtilSayTextMessageType_AllChat ) );
-	msg.set_textallchat( eMessageType == kEUtilSayTextMessageType_AllChat );
-
-	SendUserMessage( filter, CS_UM_SayText, msg );
+	UserMessageBegin( filter, "SayText" );
+		if ( pPlayer ) 
+		{
+			WRITE_BYTE( pPlayer->entindex() );
+		}
+		else
+		{
+			WRITE_BYTE( 0 ); // world, dedicated server says
+		}
+		WRITE_STRING( pText );
+		WRITE_BYTE( bChat );
+	MessageEnd();
 }
 
-void UTIL_SayText2Filter( IRecipientFilter& filter, CBasePlayer *pEntity, EUtilSayTextMessageType_t eMessageType, const char *msg_name, const char *param1, const char *param2, const char *param3, const char *param4 )
+void UTIL_SayText2Filter( IRecipientFilter& filter, CBasePlayer *pEntity, bool bChat, const char *msg_name, const char *param1, const char *param2, const char *param3, const char *param4 )
 {
-	CCSUsrMsg_SayText2 msg;
+	UserMessageBegin( filter, "SayText2" );
+		if ( pEntity )
+		{
+			WRITE_BYTE( pEntity->entindex() );
+		}
+		else
+		{
+			WRITE_BYTE( 0 ); // world, dedicated server says
+		}
 
-	if ( pEntity )
-	{
-		msg.set_ent_idx( pEntity->entindex() );
-	}
-	else
-	{
-		msg.set_ent_idx( 0 ); // world, dedicated server says
-	}
+		WRITE_BYTE( bChat );
 
-	msg.set_chat( ( eMessageType == kEUtilSayTextMessageType_TeamonlyChat ) || ( eMessageType == kEUtilSayTextMessageType_AllChat ) );
-	msg.set_textallchat( eMessageType == kEUtilSayTextMessageType_AllChat );
-	msg.set_msg_name( msg_name );
+		WRITE_STRING( msg_name );
 
-	if ( param1 )
-		msg.add_params( param1 );
-	else
-		msg.add_params( "" );
+		if ( param1 )
+			WRITE_STRING( param1 );
+		else
+			WRITE_STRING( "" );
 
-	if ( param2 )
-		msg.add_params( param2 );
-	else
-		msg.add_params( "" );
+		if ( param2 )
+			WRITE_STRING( param2 );
+		else
+			WRITE_STRING( "" );
 
-	if ( param3 )
-		msg.add_params( param3 );
-	else
-		msg.add_params( "" );
+		if ( param3 )
+			WRITE_STRING( param3 );
+		else
+			WRITE_STRING( "" );
 
-	if ( param4 )
-		msg.add_params( param4 );
-	else
-		msg.add_params( "" );
+		if ( param4 )
+			WRITE_STRING( param4 );
+		else
+			WRITE_STRING( "" );
 
-	SendUserMessage( filter, CS_UM_SayText2, msg );
+	MessageEnd();
 }
 
 void UTIL_SayText( const char *pText, CBasePlayer *pToPlayer )
@@ -1275,13 +1256,13 @@ void UTIL_SayText( const char *pText, CBasePlayer *pToPlayer )
 	CSingleUserRecipientFilter user( pToPlayer );
 	user.MakeReliable();
 
-	UTIL_SayTextFilter( user, pText, pToPlayer, kEUtilSayTextMessageType_Default );
+	UTIL_SayTextFilter( user, pText, pToPlayer, false );
 }
 
-void UTIL_SayTextAll( const char *pText, CBasePlayer *pPlayer, EUtilSayTextMessageType_t eMessageType )
+void UTIL_SayTextAll( const char *pText, CBasePlayer *pPlayer, bool bChat )
 {
 	CReliableBroadcastRecipientFilter filter;
-	UTIL_SayTextFilter( filter, pText, pPlayer, eMessageType );
+	UTIL_SayTextFilter( filter, pText, pPlayer, bChat );
 }
 
 void UTIL_ShowMessage( const char *pString, CBasePlayer *pPlayer )
@@ -1299,9 +1280,9 @@ void UTIL_ShowMessage( const char *pString, CBasePlayer *pPlayer )
 	
 	filter.MakeReliable();
 
-	CCSUsrMsg_HudText msg;
-	msg.set_text( pString );
-	SendUserMessage( filter, CS_UM_HudText, msg );
+	UserMessageBegin( filter, "HudText" );
+		WRITE_STRING( pString );
+	MessageEnd();
 }
 
 
@@ -1312,56 +1293,52 @@ void UTIL_ShowMessageAll( const char *pString )
 
 
 //-------------------------------------------------------------------------------------------------
-// HudMessagePanel helper
+// TERROR: HudMessagePanel helper
 void UTIL_MessageTextAll( const char *text, Color color )
 {
-	// Gurjeets - Not used in CSGO
-	//CReliableBroadcastRecipientFilter filter;
-	//UserMessageBegin( filter, "MessageText" );
-	//	WRITE_BYTE( color.r() );
-	//	WRITE_BYTE( color.g() );
-	//	WRITE_BYTE( color.b() );
-	//	WRITE_STRING( text );
-	//MessageEnd();
+	CReliableBroadcastRecipientFilter filter;
+	UserMessageBegin( filter, "MessageText" );
+		WRITE_BYTE( color.r() );
+		WRITE_BYTE( color.g() );
+		WRITE_BYTE( color.b() );
+		WRITE_STRING( text );
+	MessageEnd();
 }
 
 
 //-------------------------------------------------------------------------------------------------
-// HudMessagePanel helper
+// TERROR: HudMessagePanel helper
 void UTIL_MessageText( CBasePlayer *player, const char *text, Color color )
 {
-	// Gurjeets - Not used in CSGO
-	//CSingleUserRecipientFilter filter( player );
-	//filter.MakeReliable();
-	//UserMessageBegin( filter, "MessageText" );
-	//	WRITE_BYTE( color.r() );
-	//	WRITE_BYTE( color.g() );
-	//	WRITE_BYTE( color.b() );
-	//	WRITE_STRING( text );
-	//MessageEnd();
+	CSingleUserRecipientFilter filter( player );
+	filter.MakeReliable();
+	UserMessageBegin( filter, "MessageText" );
+		WRITE_BYTE( color.r() );
+		WRITE_BYTE( color.g() );
+		WRITE_BYTE( color.b() );
+		WRITE_STRING( text );
+	MessageEnd();
 }
 
 
 //-------------------------------------------------------------------------------------------------
-// HudMessagePanel helper
+// TERROR: HudMessagePanel helper
 void UTIL_ResetMessageTextAll( void )
 {
-	// Gurjeets - Not used in CSGO
-	//CReliableBroadcastRecipientFilter filter;
-	//UserMessageBegin( filter, "MessageText" );
-	//MessageEnd();
+	CReliableBroadcastRecipientFilter filter;
+	UserMessageBegin( filter, "MessageText" );
+	MessageEnd();
 }
 
 
 //-------------------------------------------------------------------------------------------------
-// HudMessagePanel helper
+// TERROR: HudMessagePanel helper
 void UTIL_ResetMessageText( CBasePlayer *player )
 {
-	// Gurjeets - Not used in CSGO
-	//CSingleUserRecipientFilter filter( player );
-	//filter.MakeReliable();
-	//UserMessageBegin( filter, "MessageText" );
-	//MessageEnd();
+	CSingleUserRecipientFilter filter( player );
+	filter.MakeReliable();
+	UserMessageBegin( filter, "MessageText" );
+	MessageEnd();
 }
 
 
@@ -1469,7 +1446,7 @@ void UTIL_SetOrigin( CBaseEntity *entity, const Vector &vecOrigin, bool bFireTri
 }
 
 
-void UTIL_ParticleEffect( const Vector &vecOrigin, const Vector &vecDirection, uint32 ulColor, int ulCount )
+void UTIL_ParticleEffect( const Vector &vecOrigin, const Vector &vecDirection, unsigned long ulColor, unsigned long ulCount )
 {
 	Msg( "UTIL_ParticleEffect:  Disabled\n" );
 }
@@ -1499,7 +1476,7 @@ void UTIL_SnapDirectionToAxis( Vector &direction, float epsilon )
 	}
 }
 
-const char *UTIL_VarArgs( const char *format, ... )
+char *UTIL_VarArgs( char *format, ... )
 {
 	va_list		argptr;
 	static char		string[1024];
@@ -1583,16 +1560,15 @@ Tell connected clients to display it, or use the default spray can decal
 if the custom can't be loaded.
 ==============
 */
-void UTIL_PlayerDecalTrace( trace_t *pTrace, Vector const &right, int playernum )
+void UTIL_PlayerDecalTrace( trace_t *pTrace, int playernum )
 {
 	if (pTrace->fraction == 1.0)
 		return;
 
 	CBroadcastRecipientFilter filter;
-	filter.SetIgnorePredictionCull( true );	// need to ignore prediction cull for the person who is spraying
 
 	te->PlayerDecal( filter, 0.0,
-		&pTrace->endpos, &pTrace->startpos, &right, playernum, pTrace->m_pEnt->entindex(), pTrace->hitbox );
+		&pTrace->endpos, playernum, pTrace->m_pEnt->entindex() );
 }
 
 bool UTIL_TeamsMatch( const char *pTeamName1, const char *pTeamName2 )
@@ -1675,6 +1651,74 @@ void UTIL_ClipPunchAngleOffset( QAngle &in, const QAngle &punch, const QAngle &c
 	}
 }
 
+float UTIL_WaterLevel( const Vector &position, float minz, float maxz )
+{
+	Vector midUp = position;
+	midUp.z = minz;
+
+	if ( !(UTIL_PointContents(midUp, MASK_WATER) & MASK_WATER) )
+		return minz;
+
+	midUp.z = maxz;
+	if ( UTIL_PointContents(midUp, MASK_WATER) & MASK_WATER )
+		return maxz;
+
+	float diff = maxz - minz;
+	while (diff > 1.0)
+	{
+		midUp.z = minz + diff/2.0;
+		if ( UTIL_PointContents(midUp, MASK_WATER) & MASK_WATER )
+		{
+			minz = midUp.z;
+		}
+		else
+		{
+			maxz = midUp.z;
+		}
+		diff = maxz - minz;
+	}
+
+	return midUp.z;
+}
+
+
+//-----------------------------------------------------------------------------
+// Like UTIL_WaterLevel, but *way* less expensive.
+// I didn't replace UTIL_WaterLevel everywhere to avoid breaking anything.
+//-----------------------------------------------------------------------------
+class CWaterTraceFilter : public CTraceFilter
+{
+public:
+	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
+	{
+		CBaseEntity *pCollide = EntityFromEntityHandle( pHandleEntity );
+
+		// Static prop case...
+		if ( !pCollide )
+			return false;
+
+		// Only impact water stuff...
+		if ( pCollide->GetSolidFlags() & FSOLID_VOLUME_CONTENTS )
+			return true;
+
+		return false;
+	}
+};
+
+float UTIL_FindWaterSurface( const Vector &position, float minz, float maxz )
+{
+	Vector vecStart, vecEnd;
+	vecStart.Init( position.x, position.y, maxz );
+	vecEnd.Init( position.x, position.y, minz );
+
+	Ray_t ray;
+	trace_t tr;
+	CWaterTraceFilter waterTraceFilter;
+	ray.Init( vecStart, vecEnd );
+	enginetrace->TraceRay( ray, MASK_WATER, &waterTraceFilter, &tr );
+
+	return tr.endpos.z;
+}
 
 
 extern int	g_sModelIndexBubbles;// holds the index for the bubbles model
@@ -1862,7 +1906,7 @@ void UTIL_PrecacheOther( const char *szClassname, const char *modelName )
 		pEntity->SetModelName( AllocPooledString( modelName ) );
 	}
 	
-	if (pEntity)
+	if ( pEntity && pEntity->ShouldPrecache() )
 		pEntity->Precache( );
 
 	UTIL_RemoveImmediate( pEntity );
@@ -1906,13 +1950,14 @@ float UTIL_DotPoints ( const Vector &vecSrc, const Vector &vecCheck, const Vecto
 //=========================================================
 // UTIL_StripToken - for redundant keynames
 //=========================================================
-void UTIL_StripToken( const char *pKey, char *pDest, int nDestLength )
+void UTIL_StripToken( const char *pKey, char *pDest )
 {
 	int i = 0;
-	while ( ( i < nDestLength - 1 ) && pKey[i] && pKey[i] != '#' )
+
+	while ( pKey[i] && pKey[i] != '#' )
 	{
 		pDest[i] = pKey[i];
-		++ i;
+		i++;
 	}
 	pDest[i] = 0;
 }
@@ -1965,11 +2010,9 @@ int DispatchSpawn( CBaseEntity *pEntity, bool bRunVScripts )
 		//pEntity->SetAbsMins( pEntity->GetOrigin() - Vector(1,1,1) );
 		//pEntity->SetAbsMaxs( pEntity->GetOrigin() + Vector(1,1,1) );
 
-
 		if( bRunVScripts )
 		{
 			pEntity->RunVScripts();
-			pEntity->RunPrecacheScripts();
 		}
 
 #if defined(TRACK_ENTITY_MEMORY) && defined(USE_MEM_DEBUG)
@@ -1982,7 +2025,11 @@ int DispatchSpawn( CBaseEntity *pEntity, bool bRunVScripts )
 			MemAlloc_PushAllocDbgInfo( pszClassname, __LINE__ );
 		}
 #endif
-		bool bAsyncAnims = mdlcache->SetAsyncLoad( MDLCACHE_ANIMBLOCK, false );
+		bool bAsyncAnims = true;
+		if ( sv_sync_anims_spawn.GetBool() )
+		{
+			bAsyncAnims = mdlcache->SetAsyncLoad( MDLCACHE_ANIMBLOCK, false );
+		}
 		CBaseAnimating *pAnimating = pEntity->GetBaseAnimating();
 		if (!pAnimating)
 		{
@@ -1995,7 +2042,10 @@ int DispatchSpawn( CBaseEntity *pEntity, bool bRunVScripts )
 			pEntity->Spawn();
 			pAnimating->ClearBoneCacheFlags( BCF_IS_IN_SPAWN );
 		}
-		mdlcache->SetAsyncLoad( MDLCACHE_ANIMBLOCK, bAsyncAnims );
+		if ( sv_sync_anims_spawn.GetBool() )
+		{
+			mdlcache->SetAsyncLoad( MDLCACHE_ANIMBLOCK, bAsyncAnims );
+		}
 
 #if defined(TRACK_ENTITY_MEMORY) && defined(USE_MEM_DEBUG)
 		if ( pszClassname )
@@ -2038,14 +2088,10 @@ int DispatchSpawn( CBaseEntity *pEntity, bool bRunVScripts )
 
 		gEntList.NotifySpawn( pEntity );
 
-		if ( g_pGameRules )
-			g_pGameRules->NotifySpawn( pEntity );
-
 		if( bRunVScripts )
 		{
 			pEntity->RunOnPostSpawnScripts();
 		}
-
 	}
 
 	return 0;
@@ -2130,6 +2176,49 @@ void UTIL_ValidateSoundName( string_t &name, const char *defaultStr )
 	}
 }
 
+
+//-----------------------------------------------------------------------------
+// Purpose: Slightly modified strtok. Does not modify the input string. Does
+//			not skip over more than one separator at a time. This allows parsing
+//			strings where tokens between separators may or may not be present:
+//
+//			Door01,,,0 would be parsed as "Door01"  ""  ""  "0"
+//			Door01,Open,,0 would be parsed as "Door01"  "Open"  ""  "0"
+//
+// Input  : token - Returns with a token, or zero length if the token was missing.
+//			str - String to parse.
+//			sep - Character to use as separator. UNDONE: allow multiple separator chars
+// Output : Returns a pointer to the next token to be parsed.
+//-----------------------------------------------------------------------------
+const char *nexttoken(char *token, const char *str, char sep)
+{
+	if ((str == NULL) || (*str == '\0'))
+	{
+		*token = '\0';
+		return(NULL);
+	}
+
+	//
+	// Copy everything up to the first separator into the return buffer.
+	// Do not include separators in the return buffer.
+	//
+	while ((*str != sep) && (*str != '\0'))
+	{
+		*token++ = *str++;
+	}
+	*token = '\0';
+
+	//
+	// Advance the pointer unless we hit the end of the input string.
+	//
+	if (*str == '\0')
+	{
+		return(str);
+	}
+
+	return(++str);
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Helper for UTIL_FindClientInPVS
 // Input  : check - last checked client
@@ -2159,7 +2248,7 @@ public:
 	bool	m_bClientPVSIsExpanded;
 };
 
-static CCheckClient g_CheckClient( "CCheckClient" );
+CCheckClient g_CheckClient( "CCheckClient" );
 
 
 static int UTIL_GetNewCheckClient( int check )
@@ -2232,13 +2321,13 @@ static int UTIL_GetNewCheckClient( int check )
 
 #if defined ( PORTAL )
 			// Add in any clusters seen by portals.
-			int iPortalCount = CPortal_Base2D_Shared::AllPortals.Count();
+			int iPortalCount = CProp_Portal_Shared::AllPortals.Count();
 			if( iPortalCount > 0 )
 			{
-				CPortal_Base2D **pPortals = CPortal_Base2D_Shared::AllPortals.Base();
+				CProp_Portal **pPortals = CProp_Portal_Shared::AllPortals.Base();
 				for( int i = 0; i != iPortalCount; ++i )
 				{
-					CPortal_Base2D *pPortal = pPortals[i];
+					CProp_Portal *pPortal = pPortals[i];
 					if ( pPortal && pPortal->IsActivedAndLinked() )
 					{
 						// add only portals visible in the new cluster the client check ent just moved into.
@@ -2289,15 +2378,27 @@ static edict_t *UTIL_GetCurrentCheckClient()
 }
 
 #if defined ( PORTAL )
-void UTIL_SetClientCheckPVS( edict_t *pClient, const unsigned char *pvs, int pvssize )
+void UTIL_SetClientCheckPVS( const unsigned char *pvs, int pvssize )
 {
-	Assert( (pClient == UTIL_GetCurrentCheckClient()) || g_pGameRules->IsMultiplayer() ); //double check that the code is nondivergent from existing behavior in single player
-	if( pClient == UTIL_GetCurrentCheckClient() )
-	{
-		// this sets whatever client check is the current g_ClientCheck
-		Assert( pvssize <= sizeof(g_CheckClient.m_checkPVS) );
+	// this sets whatever client check is the current g_ClientCheck, probably wont behave properly in multiplayer.
+	AssertMsg( !GameRules()->IsMultiplayer(), "UTIL_SetClientCheckPVS not functional for multiplayer." );
+	Assert( pvssize <= sizeof(g_CheckClient.m_checkPVS) );
 
-		memcpy( g_CheckClient.m_checkPVS, pvs, pvssize );
+	unsigned *pFrom = (unsigned *)pvs;
+	unsigned *pTo = (unsigned *)g_CheckClient.m_checkPVS;
+
+	int limit = pvssize / 4;
+	int i;
+
+	for ( i = 0; i < limit; i++ )
+	{
+		pTo[i] = pFrom[i];
+	}
+
+	int remainder = pvssize % 4;
+	for ( i = 0; i < remainder; i++ )
+	{
+		((unsigned char *)&pTo[limit])[i] = ((unsigned char *)&pFrom[limit])[i];
 	}
 }
 #endif
@@ -3057,43 +3158,6 @@ bool UTIL_IsGroundLevel( float radius, const Vector &position, float hullHeight,
 
 	return true;
 }
-
-
-void UTIL_SendClientCommandKVToPlayer( KeyValues *pKV, CBasePlayer *pPlayer )
-{
-	KeyValues::AutoDelete autodelete( pKV );
-	if ( pPlayer )
-	{
-		engine->ClientCommandKeyValues( pPlayer->edict(), pKV->MakeCopy() );
-	}
-	else
-	{
-		// On server, send to all players
-		for (int i = 1; i <= gpGlobals->maxClients; i++ )
-		{
-			CBasePlayer *pPlayer = UTIL_PlayerByIndex( i );
-			if ( pPlayer )
-			{
-				engine->ClientCommandKeyValues( pPlayer->edict(), pKV->MakeCopy() );
-			}
-		}
-	}
-}
-
-CEG_NOINLINE void UTIL_RecordAchievementEvent( const char *pszAchievementname, CBasePlayer *pPlayer /*= NULL*/ )
-{
-	bool bIsWriteStat = ( strchr( pszAchievementname, '@' ) || strchr( pszAchievementname, '[' ) || strchr( pszAchievementname, '(' ) ); // Achievements cannot have @[( symbols in names - it's a stat
-	KeyValues *pKV; 
-	if ( bIsWriteStat )
-		pKV = new KeyValues( "write_stats", pszAchievementname, 1 );
-	else
-		pKV = new KeyValues( "write_awards", pszAchievementname, 1 );
-
-	UTIL_SendClientCommandKVToPlayer( pKV, pPlayer );
-}
-
-CEG_PROTECT_FUNCTION( UTIL_RecordAchievementEvent );
-
 //=============================================================================
 //
 // Tests!
@@ -3275,7 +3339,7 @@ static ConCommand kdtree_test( "kdtree_test", CC_KDTreeTest, "Tests spatial part
 void CC_VoxelTreeView( void )
 {
 	Msg( "VoxelTreeView\n" );
-	::partition->RenderAllObjectsInTree( 10.0f );
+	partition->RenderAllObjectsInTree( 10.0f );
 }
 
 static ConCommand voxeltree_view( "voxeltree_view", CC_VoxelTreeView, "View entities in the voxel-tree.", FCVAR_CHEAT );
@@ -3286,7 +3350,7 @@ void CC_VoxelTreePlayerView( void )
 
 	CBasePlayer *pPlayer = static_cast<CBasePlayer*>( UTIL_GetLocalPlayer() );
 	Vector vecStart = pPlayer->GetAbsOrigin();
-	::partition->RenderObjectsInPlayerLeafs( vecStart - VEC_HULL_MIN, vecStart + VEC_HULL_MAX, 3.0f  );
+	partition->RenderObjectsInPlayerLeafs( vecStart - VEC_HULL_MIN, vecStart + VEC_HULL_MAX, 3.0f  );
 }
 
 static ConCommand voxeltree_playerview( "voxeltree_playerview", CC_VoxelTreePlayerView, "View entities in the voxel-tree at the player position.", FCVAR_CHEAT );
@@ -3337,7 +3401,7 @@ void CC_VoxelTreeBox( const CCommand &args )
 	debugoverlay->AddLineOverlay( vecPoints[2], vecPoints[6], 255, 0, 0, true, flTime );
 
 	Msg( "VoxelTreeBox - (%f %f %f) to (%f %f %f)\n", vecMin.x, vecMin.y, vecMin.z, vecMax.x, vecMax.y, vecMax.z );
-	::partition->RenderObjectsInBox( vecMin, vecMax, flTime );
+	partition->RenderObjectsInBox( vecMin, vecMax, flTime );
 }
 
 static ConCommand voxeltree_box( "voxeltree_box", CC_VoxelTreeBox, "View entities in the voxel-tree inside box <Vector(min), Vector(max)>.", FCVAR_CHEAT );
@@ -3391,7 +3455,7 @@ void CC_VoxelTreeSphere( const CCommand &args )
 	debugoverlay->AddLineOverlay( vecPoints[2], vecPoints[6], 255, 0, 0, true, flTime );
 
 	Msg( "VoxelTreeSphere - (%f %f %f), %f\n", vecCenter.x, vecCenter.y, vecCenter.z, flRadius );
-	::partition->RenderObjectsInSphere( vecCenter, flRadius, flTime );
+	partition->RenderObjectsInSphere( vecCenter, flRadius, flTime );
 }
 
 static ConCommand voxeltree_sphere( "voxeltree_sphere", CC_VoxelTreeSphere, "View entities in the voxel-tree inside sphere <Vector(center), float(radius)>.", FCVAR_CHEAT );
@@ -3405,7 +3469,7 @@ void CC_CollisionTest( const CCommand &args )
 		return;
 
 	Msg( "Testing collision system\n" );
-	::partition->ReportStats( "" );
+	partition->ReportStats( "" );
 	int i;
 	CBaseEntity *pSpot = gEntList.FindEntityByClassname( NULL, "info_player_start");
 	Vector start = pSpot->GetAbsOrigin();
@@ -3476,14 +3540,14 @@ void CC_CollisionTest( const CCommand &args )
 			{
 				if ( i == 0 )
 				{
-					::partition->RenderLeafsForRayTraceStart( 10.0f );
+					partition->RenderLeafsForRayTraceStart( 10.0f );
 				}
 
 				UTIL_TraceLine( start, targets[i], nMask, NULL, COLLISION_GROUP_NONE, &tr );
 
 				if ( i == 0 )
 				{
-					::partition->RenderLeafsForRayTraceEnd( );
+					partition->RenderLeafsForRayTraceEnd( );
 				}
 			}
 		}
@@ -3492,7 +3556,7 @@ void CC_CollisionTest( const CCommand &args )
 	}
 	test[testType] = duration;
 	Msg("%d collisions in %.2f ms (%u dots)\n", NUM_COLLISION_TESTS, duration*1000, dots );
-	::partition->ReportStats( "" );
+	partition->ReportStats( "" );
 #if 1
 	int red = 255, green = 0, blue = 0;
 	for ( i = 0; i < 1 /*NUM_COLLISION_TESTS*/; i++ )
@@ -3501,17 +3565,6 @@ void CC_CollisionTest( const CCommand &args )
 	}
 #endif
 }
-
-void UTIL_EnsureInstanceBaseline( const char *szClassname )
-{
-	CBaseEntity *pEnt = CreateEntityByName( szClassname );
-	if ( pEnt )
-	{
-		engine->EnsureInstanceBaseline( pEnt->entindex() );
-		UTIL_RemoveImmediate( pEnt );
-	}
-}
-
 static ConCommand collision_test("collision_test", CC_CollisionTest, "Tests collision system", FCVAR_CHEAT );
 
 

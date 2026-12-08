@@ -48,7 +48,10 @@ public:
 
 	// Returns the count of elements in the queue
 	int			Count() const { return m_heap.Count(); }
-	
+
+	// Return whether the queue is empty or not, faster than Count().
+	bool		IsEmpty() const { return m_heap.Count() == 0; }
+
 	// Is element index valid?
 	bool IsIdxValid( int i ) const;
 

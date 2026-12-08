@@ -9,7 +9,7 @@
 #include "client.h"
 #include "decals.h"
 #include "editor_sendcommand.h"
-#include "EnvMessage.h"
+#include "envmessage.h"
 #include "player.h"
 #include "gamerules.h"
 #include "teamplay_gamerules.h"
@@ -26,9 +26,9 @@
 #include "world.h"
 #include "mempool.h"
 #include "igamesystem.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "globals.h"
-#include "engine/IStaticPropMgr.h"
+#include "engine/istaticpropmgr.h"
 #include "particle_parse.h"
 #include "globalstate.h"
 #include "cvisibilitymonitor.h"
@@ -37,14 +37,6 @@
 #include "vscript_server.h"
 #if defined( TERROR )
 #include "music.h"
-#endif
-
-#if defined( CSTRIKE15 )
-#include "gametypes.h"
-#endif
-
-#ifdef PORTAL2
-#include "paint_stream_manager.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -58,6 +50,7 @@ extern CUtlMemoryPool g_EntityListPool;
 
 #define SF_DECAL_NOTINDEATHMATCH		2048
 
+ConVar	sv_force_time_of_day( "sv_force_time_of_day", "-1", FCVAR_CHEAT, "0 - midnight, 3 - afternoon" );
 
 #if !defined( CLIENT_DLL )
 #define SF_GAME_EVENT_PROXY_AUTO_VISIBILITY		1
@@ -71,7 +64,6 @@ class CInfoGameEventProxy : public CPointEntity
 private:
 	string_t	m_iszEventName;
 	float		m_flRange;
-	bool		m_bDisabled;
 
 public:
 	DECLARE_CLASS( CInfoGameEventProxy, CPointEntity );
@@ -80,11 +72,7 @@ public:
 	int UpdateTransmitState();
 	void InputGenerateGameEvent( inputdata_t &inputdata );
 
-	void InputEnable( inputdata_t &inputdata ) { m_bDisabled = false; }
-	void InputDisable( inputdata_t &inputdata ) { m_bDisabled = true; }
-
 	static bool GameEventProxyCallback( CBaseEntity *pProxy, CBasePlayer *pViewingPlayer );
-	static bool GameEventProxyEvaluator( CBaseEntity *pProxy, CBasePlayer *pViewingPlayer );
 
 	DECLARE_DATADESC();
 };
@@ -95,9 +83,11 @@ void CInfoGameEventProxy::Spawn()
 {
 	BaseClass::Spawn();
 
+	m_flRange *= 12.0f; // Convert feet to inches
+
 	if( GetSpawnFlags() & SF_GAME_EVENT_PROXY_AUTO_VISIBILITY )
 	{
-		VisibilityMonitor_AddEntity( this, m_flRange, &CInfoGameEventProxy::GameEventProxyCallback, &CInfoGameEventProxy::GameEventProxyEvaluator );
+		VisibilityMonitor_AddEntity( this, m_flRange, &CInfoGameEventProxy::GameEventProxyCallback, NULL );
 	}
 
 }
@@ -114,6 +104,7 @@ int CInfoGameEventProxy::UpdateTransmitState()
 //---------------------------------------------------------
 void CInfoGameEventProxy::InputGenerateGameEvent( inputdata_t &inputdata )
 {
+	MEM_ALLOC_CREDIT();
 	CBasePlayer *pActivator = ToBasePlayer( inputdata.pActivator );
 
 	IGameEvent *event = gameeventmanager->CreateEvent( m_iszEventName.ToCStr() );
@@ -133,7 +124,7 @@ void CInfoGameEventProxy::InputGenerateGameEvent( inputdata_t &inputdata )
 //---------------------------------------------------------
 bool CInfoGameEventProxy::GameEventProxyCallback( CBaseEntity *pProxy, CBasePlayer *pViewingPlayer )
 {
-	CInfoGameEventProxy *pProxyPtr = assert_cast <CInfoGameEventProxy *>(pProxy);
+	CInfoGameEventProxy *pProxyPtr = dynamic_cast <CInfoGameEventProxy *>(pProxy);
 
 	if( !pProxyPtr )
 		return true;
@@ -149,26 +140,13 @@ bool CInfoGameEventProxy::GameEventProxyCallback( CBaseEntity *pProxy, CBasePlay
 	return false;
 }
 
-bool CInfoGameEventProxy::GameEventProxyEvaluator( CBaseEntity *pProxy, CBasePlayer *pViewingPlayer )
-{
-	CInfoGameEventProxy *pProxyPtr = assert_cast <CInfoGameEventProxy *>(pProxy);
-
-	if( !pProxyPtr )
-		return false;
-
-	return !pProxyPtr->m_bDisabled;
-}
-
 
 LINK_ENTITY_TO_CLASS( info_game_event_proxy, CInfoGameEventProxy );
 
 BEGIN_DATADESC( CInfoGameEventProxy )
 	DEFINE_KEYFIELD( m_iszEventName, FIELD_STRING, "event_name" ),
 	DEFINE_KEYFIELD( m_flRange, FIELD_FLOAT, "range" ),
-	DEFINE_KEYFIELD( m_bDisabled, FIELD_BOOLEAN, "StartDisabled" ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "GenerateGameEvent", InputGenerateGameEvent ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "Enable", InputEnable ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "Disable", InputDisable ),
+	DEFINE_INPUTFUNC( FIELD_STRING, "GenerateGameEvent", InputGenerateGameEvent ),
 END_DATADESC()
 #endif
 
@@ -261,7 +239,6 @@ public:
 			"item_*",
 			"prop_ragdoll",
 			"prop_dynamic",
-			"prop_dynamic_glow",
 			"prop_static",
 			"prop_physics",
 			"npc_bullseye",  // Tracker 15335
@@ -279,8 +256,6 @@ public:
 				return false;
 		}
 
-		if ( modelinfo->GetModelType( pEntity->GetModel() ) != mod_brush )
-			return false;
 
 		return CTraceFilterSimple::ShouldHitEntity( pServerEntity, contentsMask );
 	}
@@ -359,20 +334,32 @@ void CDecal::StaticDecal( void )
 	CBaseEntity *pEntity = GetDecalEntityAndPosition(&position, true);
 	int entityIndex = 0;
 	int modelIndex = 0;
-
+	bool canDraw = true;
 	if ( pEntity )
 	{
 		entityIndex = pEntity->entindex();
 		modelIndex = pEntity->GetModelIndex();
 		Vector worldspace = position;
 		VectorITransform( worldspace, pEntity->EntityToWorldTransform(), position );
+
+		canDraw = modelinfo->GetModelType( pEntity->GetModel() ) == mod_brush;
+		if ( !canDraw )
+		{
+			Warning( "Suppressed StaticDecal which would have hit entity %i (class:%s, name:%s) with modelindex = 0\n",
+				pEntity->entindex(),
+				pEntity->GetClassname(),
+				STRING( pEntity->GetEntityName() ) );
+		}
 	}
 	else
 	{
 		position = GetAbsOrigin();
 	}
 
-	engine->StaticDecal( position, m_nTexture, entityIndex, modelIndex, m_bLowPriority );
+	if ( canDraw )
+	{
+		engine->StaticDecal( position, m_nTexture, entityIndex, modelIndex, m_bLowPriority );
+	}
 
 	SUB_Remove();
 }
@@ -544,7 +531,7 @@ BEGIN_DATADESC( CWorld )
 
 	// DEFINE_FIELD( m_flMaxOccludeeArea,	FIELD_CLASSCHECK_IGNORE ) // do this or else we get a warning about multiply-defined fields	
 	// DEFINE_FIELD( m_flMinOccluderArea,	FIELD_CLASSCHECK_IGNORE ) // do this or else we get a warning about multiply-defined fields	
-#ifdef _GAMECONSOLE
+#ifdef _X360
 	DEFINE_KEYFIELD( m_flMaxOccludeeArea, FIELD_FLOAT, "maxoccludeearea_x360" ),
 	DEFINE_KEYFIELD( m_flMinOccluderArea, FIELD_FLOAT, "minoccluderarea_x360" ),
 #else
@@ -555,10 +542,8 @@ BEGIN_DATADESC( CWorld )
 	DEFINE_KEYFIELD( m_flMinPropScreenSpaceWidth, FIELD_FLOAT, "minpropscreenwidth" ),
 	DEFINE_KEYFIELD( m_iszDetailSpriteMaterial, FIELD_STRING, "detailmaterial" ),
 	DEFINE_KEYFIELD( m_bColdWorld,		FIELD_BOOLEAN, "coldworld" ),
-
-#ifdef PORTAL2
-	DEFINE_KEYFIELD( m_nMaxBlobCount,	FIELD_INTEGER, "maxblobcount" ),
-#endif
+	DEFINE_KEYFIELD( m_iStartMusicType, FIELD_INTEGER, "startmusictype" ),
+	DEFINE_KEYFIELD( m_iszMusicPostFix, FIELD_STRING, "musicpostfix" ),
 
 END_DATADESC()
 
@@ -574,12 +559,9 @@ IMPLEMENT_SERVERCLASS_ST(CWorld, DT_WORLD)
 	SendPropFloat	(SENDINFO(m_flMaxPropScreenSpaceWidth), 0, SPROP_NOSCALE ),
 	SendPropFloat	(SENDINFO(m_flMinPropScreenSpaceWidth), 0, SPROP_NOSCALE ),
 	SendPropStringT (SENDINFO(m_iszDetailSpriteMaterial) ),
+	SendPropInt		(SENDINFO(m_iStartMusicType), 1, SPROP_UNSIGNED ),
+	SendPropStringT (SENDINFO(m_iszMusicPostFix) ),
 	SendPropInt		(SENDINFO(m_bColdWorld), 1, SPROP_UNSIGNED ),
-
-#ifdef PORTAL2
-	SendPropInt		(SENDINFO(m_nMaxBlobCount), 0, SPROP_UNSIGNED),
-#endif
-
 END_SEND_TABLE()
 
 //
@@ -617,32 +599,20 @@ bool CWorld::KeyValue( const char *szKeyName, const char *szValue )
 	else if ( FStrEq(szKeyName, "timeofday" ) )
 	{
 		SetTimeOfDay( atoi( szValue ) );
-	}
-#ifdef PORTAL2
-	else if ( FStrEq(szKeyName, "maxblobcount" ) )
+	}	
+	else if ( FStrEq(szKeyName, "startmusictype" ) )
 	{
-		m_nMaxBlobCount = atoi( szValue );
-		PaintStreamManager.AllocatePaintBlobPool( m_nMaxBlobCount );
+		m_iStartMusicType = atoi( szValue );
 	}
-#endif
+	else if ( FStrEq(szKeyName, "musicpostfix" ) )
+	{
+		m_iszMusicPostFix = AllocPooledString( szValue );
+	}
 	else
 		return BaseClass::KeyValue( szKeyName, szValue );
 
 	return true;
 }
-
-
-#ifdef PORTAL2
-int CWorld::Restore( IRestore &restore )
-{
-	if ( !BaseClass::Restore( restore ) )
-		return 0;
-
-	// world is the first thing that gets loaded, so we want to do our pool allocation here
-	PaintStreamManager.AllocatePaintBlobPool( m_nMaxBlobCount );
-	return 1;
-}
-#endif
 
 
 extern bool		g_fGameOver;
@@ -651,11 +621,6 @@ CWorld *g_WorldEntity = NULL;
 CWorld* GetWorldEntity()
 {
 	return g_WorldEntity;
-}
-
-CWorld* CWorld::GetWorldEntity()
-{
-	return ::GetWorldEntity();
 }
 
 CWorld::CWorld( )
@@ -671,7 +636,7 @@ CWorld::CWorld( )
 	m_bColdWorld = false;
 
 	// Set this in the constructor for legacy maps (sjb)
-	m_iTimeOfDay.Set( TIME_MIDNIGHT );
+	m_iTimeOfDay = (int)TIME_MIDNIGHT;
 }
 
 
@@ -736,15 +701,10 @@ void CWorld::Spawn( void )
 	SetModelName( AllocPooledString( modelinfo->GetModelName( GetModel() ) ) );
 	AddFlag( FL_WORLDBRUSH );
 
-#if defined( CSTRIKE15 )
-	// reinitialize all of the game type kv file data because we may have new things availible to us in the filesystem mounted from the bsp that we didn't have when the gamemodes.txt was first parsed
-	g_pGameTypes->Initialize( true );
-#endif
-
 	g_EventQueue.Init();
 	Precache( );
-	GlobalEntity_Add( "is_console", STRING(gpGlobals->mapname), ( IsGameConsole() ) ? GLOBAL_ON : GLOBAL_OFF );
-	GlobalEntity_Add( "is_pc", STRING(gpGlobals->mapname), ( !IsGameConsole() ) ? GLOBAL_ON : GLOBAL_OFF );
+	GlobalEntity_Add( "is_console", STRING(gpGlobals->mapname), ( IsConsole() ) ? GLOBAL_ON : GLOBAL_OFF );
+	GlobalEntity_Add( "is_pc", STRING(gpGlobals->mapname), ( !IsConsole() ) ? GLOBAL_ON : GLOBAL_OFF );
 }
 
 static const char *g_DefaultLightstyles[] =
@@ -789,6 +749,74 @@ const char *GetDefaultLightstyleString( int styleIndex )
 	return "m";
 }
 
+const int GetTimeOfDay()
+{
+	int iForcedValue = sv_force_time_of_day.GetInt();
+
+	if( iForcedValue != -1 )
+	{
+		return iForcedValue;
+	}
+
+	CWorld *pWorld = GetWorldEntity();
+	assert( pWorld!=NULL );
+
+	if( pWorld != NULL )
+	{
+		return pWorld->GetTimeOfDay();
+	}
+
+	// This is a reasonable default for a case that should never happen.
+	// The world should always be valid at times where we're asking for time of day.
+	return TIME_MIDNIGHT;
+}
+
+#ifdef _DEBUG
+//-----------------------------------------------------------------------------
+// Purpose: Query time of day
+//-----------------------------------------------------------------------------
+static void CC_QueryTimeOfDay( const CCommand &args )
+{
+	int nTimeOfDay = GetTimeOfDay();
+
+	Msg("Time of day is:");
+
+	switch( nTimeOfDay )
+	{
+	case TIME_MIDNIGHT:
+		Msg("Midnight\n");
+		break;
+	case TIME_DAWN:
+		Msg("Dawn\n");
+		break;
+	case TIME_MORNING:
+		Msg("Morning\n");
+		break;
+	case TIME_AFTERNOON:
+		Msg("Afternoon\n");
+		break;
+	case TIME_DUSK:
+		Msg("Dusk\n");
+		break;
+	case TIME_EVENING:
+		Msg("Evening\n");
+		break;
+	default:
+		Msg("Unknown and probably invalid\n" );
+		break;
+	}
+}
+
+static ConCommand query_time_of_day("query_time_of_day", CC_QueryTimeOfDay, "Report the time of day in this map", FCVAR_CHEAT );
+#endif//_DEBUG
+
+
+const bool IsTimeOfDayBetween( int nEarlyTime, int nLateTime )
+{
+	int nTimeOfDay = GetTimeOfDay();
+	return (nTimeOfDay >= nEarlyTime && nTimeOfDay <= nLateTime );
+}
+
 //-----------------------------------------------------------------------------
 
 string_t g_iszFuncBrushClassname = NULL_STRING;
@@ -822,9 +850,7 @@ void CWorld::Precache( void )
 	Assert( g_pGameRules );
 	g_pGameRules->Init();
 
-#ifndef DOTA_DLL
 	CSoundEnt::InitSoundEnt();
-#endif
 
 	// UNDONE: Make most of these things server systems or precache_registers
 	// =================================================
@@ -832,6 +858,9 @@ void CWorld::Precache( void )
 	// =================================================
 	ActivityList_Free();
 	RegisterSharedActivities();
+
+	extern void RegisterTerrorActivities( void );
+	RegisterTerrorActivities();
 
 	EventList_Free();
 	RegisterSharedEvents();
@@ -841,6 +870,9 @@ void CWorld::Precache( void )
 
 	COM_TimestampedLog( "IGameSystem::LevelInitPreEntityAllSystems" );
 	IGameSystem::LevelInitPreEntityAllSystems( STRING( GetModelName() ) );
+
+	COM_TimestampedLog( "InitScripts()" );
+	g_pGameRules->InitScripts();
 
 	COM_TimestampedLog( "g_pGameRules->CreateStandardEntities()" );
 	// Create the player resource
@@ -884,6 +916,44 @@ void CWorld::Precache( void )
 	// 63 testing
 	engine->LightStyle(63, "a");
 
+
+#ifdef TERROR
+#ifdef _WIN32
+	// --------------------------------------------------------
+	// If in edit mode start WC session and make sure we are
+	// running the same map in WC and the engine
+	// --------------------------------------------------------
+	if (engine->IsInEditMode())
+	{
+		int status = Editor_BeginSession(STRING(gpGlobals->mapname), gpGlobals->mapversion, false);
+		if (status == Editor_NotRunning)
+		{
+			DevMsg("\nAborting map_edit\nHammer not running...\n\n");
+			UTIL_CenterPrintAll( "Hammer not running...\n" );
+			engine->ServerCommand("disconnect\n");
+			SetThink(NULL);
+			return;
+		}
+		else if (status == Editor_BadCommand)
+		{
+			DevMsg("\nAborting map_edit\nHammer/Engine map versions different...\n\n");
+			UTIL_CenterPrintAll( "Hammer/Engine map versions different...\n" );
+			engine->ServerCommand("disconnect\n");
+			SetThink(NULL);
+			return;
+		}
+		else
+		{
+			// Increment version number when session begins
+			gpGlobals->mapversion++;
+		}
+	}
+#endif // _WIN32
+
+	Music::PrecacheMusic();
+
+#else // TERROR
+
 	COM_TimestampedLog( "InitializeAINetworks" );
 	// =================================================
 	//	Load and Init AI Networks
@@ -894,6 +964,8 @@ void CWorld::Precache( void )
 	// =================================================
 	COM_TimestampedLog( "LoadAllSchedules" );
 	g_AI_SchedulesManager.LoadAllSchedules();
+#endif
+
 	// =================================================
 	//	Initialize NPC Relationships
 	// =================================================

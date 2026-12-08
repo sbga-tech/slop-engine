@@ -40,7 +40,7 @@ public:
 
 	virtual bool IsAsleep() const override { return m_pStock->IsAsleep(); }
 
-	virtual bool IsTrigger() const override { return m_pStock->IsTrigger(); }
+	virtual bool IsTrigger() const override { return m_pStock ? m_pStock->IsTrigger() : false; }
 
 	virtual bool IsFluid() const override { return m_pStock->IsFluid(); }
 
@@ -54,7 +54,7 @@ public:
 
 	virtual bool IsMotionEnabled() const override { return m_pStock->IsMotionEnabled(); }
 
-	virtual bool IsMoveable() const override { return m_pStock->IsMoveable(); }
+	virtual bool IsMoveable() const override { return m_pStock ? m_pStock->IsMoveable() : false; }
 
 	virtual bool IsAttachedToConstraint( bool bExternalOnly ) const override
 	{
@@ -75,18 +75,20 @@ public:
 
 	virtual void SetGameFlags( unsigned short userFlags ) override { m_pStock->SetGameFlags( userFlags ); }
 
-	virtual unsigned short GetGameFlags() const override { return m_pStock->GetGameFlags(); }
+	// The stock core runs collision filtering while it is still creating the object, before Attach()
+	// binds m_pStock; queries that can reach the game during that window answer as a fresh object.
+	virtual unsigned short GetGameFlags() const override { return m_pStock ? m_pStock->GetGameFlags() : 0; }
 
 	virtual void SetGameIndex( unsigned short gameIndex ) override { m_pStock->SetGameIndex( gameIndex ); }
 
-	virtual unsigned short GetGameIndex() const override { return m_pStock->GetGameIndex(); }
+	virtual unsigned short GetGameIndex() const override { return m_pStock ? m_pStock->GetGameIndex() : 0; }
 
 	virtual void SetCallbackFlags( unsigned short callbackflags ) override
 	{
 		m_pStock->SetCallbackFlags( callbackflags );
 	}
 
-	virtual unsigned short GetCallbackFlags() const override { return m_pStock->GetCallbackFlags(); }
+	virtual unsigned short GetCallbackFlags() const override { return m_pStock ? m_pStock->GetCallbackFlags() : 0; }
 
 	virtual void Wake() override { m_pStock->Wake(); }
 
@@ -129,7 +131,7 @@ public:
 
 	virtual void SetMaterialIndex( int materialIndex ) override { m_pStock->SetMaterialIndex( materialIndex ); }
 
-	virtual unsigned int GetContents() const override { return m_pStock->GetContents(); }
+	virtual unsigned int GetContents() const override { return m_pStock ? m_pStock->GetContents() : 0; }
 
 	virtual void SetContents( unsigned int contents ) override { m_pStock->SetContents( contents ); }
 
@@ -269,7 +271,9 @@ public:
 
 	virtual IPhysicsShadowController *GetShadowController() const override
 	{
-		return reinterpret_cast<IPhysicsShadowController *>( m_pStock->GetShadowController() );
+		// Reached from the game's ShouldCollide for MOVETYPE_CUSTOM entities; pre-attach there is no
+		// stock object, hence no shadow controller.
+		return m_pStock ? reinterpret_cast<IPhysicsShadowController *>( m_pStock->GetShadowController() ) : NULL;
 	}
 
 	virtual void RemoveShadowController() override { m_pStock->RemoveShadowController(); }

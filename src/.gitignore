@@ -303,3 +303,6 @@ materialsystem/stdshaders/fxctmp9_tmp/
 materialsystem/stdshaders/vshtmp9_tmp/
 materialsystem/stdshaders/buildshaders_dmitrex.bat
 materialsystem/stdshaders/NIL
+
+# Renderer libraries this tree builds
+lib/public/x64/dx12_shaderconv.lib

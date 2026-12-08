@@ -5,7 +5,7 @@
 //=============================================================================
 
 #include "cbase.h"
-#include "SceneCache.h"
+#include "scenecache.h"
 #include "choreoscene.h"
 #include "choreoevent.h"
 
@@ -21,11 +21,11 @@ CSceneCache::CSceneCache()
 	msecs = 0;
 }
 
-//CSceneCache::CSceneCache( const CSceneCache& src )
-//{
-//	msecs  = src.msecs;
-//	sounds = src.sounds;
-//}
+CSceneCache::CSceneCache( const CSceneCache& src )
+{
+	msecs  = src.msecs;
+	sounds = src.sounds;
+}
 
 int	CSceneCache::GetSoundCount() const
 {
@@ -66,8 +66,9 @@ void CSceneCache::Restore( CUtlBuffer& buf  )
 		buf.GetString( soundname, sizeof( soundname ) );
 
 		int idx = soundemitterbase->GetSoundIndex( soundname );
-		if ( soundemitterbase->IsValidIndex( idx ) )
+		if ( idx != -1 )
 		{
+			Assert( idx <= 65535 );
 			if ( sounds.Find( idx ) == sounds.InvalidIndex() )
 			{
 				sounds.Insert( idx );
@@ -87,9 +88,10 @@ void CSceneCache::PrecacheSceneEvent( CChoreoEvent *event, CUtlSortVector< int, 
 		return;
 
 	int idx = soundemitterbase->GetSoundIndex( event->GetParameters() );
-	if ( soundemitterbase->IsValidIndex( idx ) )
+	if ( idx != -1 )
 	{
 		MEM_ALLOC_CREDIT();
+		Assert( idx <= 65535 );
 		soundlist.Insert( idx );
 	}
 
@@ -99,9 +101,10 @@ void CSceneCache::PrecacheSceneEvent( CChoreoEvent *event, CUtlSortVector< int, 
 		if ( event->GetPlaybackCloseCaptionToken( tok, sizeof( tok ) ) )
 		{
 			int idx = soundemitterbase->GetSoundIndex( tok );
-			if ( soundemitterbase->IsValidIndex( idx ) && soundlist.Find( idx ) == soundlist.InvalidIndex() )
+			if ( idx != -1 && soundlist.Find( idx ) == soundlist.InvalidIndex() )
 			{
 				MEM_ALLOC_CREDIT();
+				Assert( idx <= 65535 );
 				soundlist.Insert( idx );
 			}
 		}

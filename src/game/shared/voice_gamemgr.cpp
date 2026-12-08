@@ -21,22 +21,24 @@
 
 
 // These are stored off as CVoiceGameMgr is created and deleted.
-CPlayerBitVec	g_PlayerModEnable;		// Set to 1 for each player if the player wants to use voice in this mod.
+CVoicePlayerBitVec	g_PlayerModEnable;		// Set to 1 for each player if the player wants to use voice in this mod.
 										// (If it's zero, then the server reports that the game rules are saying the
 										// player can't hear anyone).
 
-CPlayerBitVec	g_BanMasks[VOICE_MAX_PLAYERS];	// Tells which players don't want to hear each other.
+CVoicePlayerBitVec	g_BanMasks[VOICE_MAX_PLAYERS];	// Tells which players don't want to hear each other.
 												// These are indexed as clients and each bit represents a client
 												// (so player entity is bit+1).
 
-CPlayerBitVec	g_SentGameRulesMasks[VOICE_MAX_PLAYERS];	// These store the masks we last sent to each client so we can determine if
-CPlayerBitVec	g_SentBanMasks[VOICE_MAX_PLAYERS];			// we need to resend them.
-CPlayerBitVec	g_bWantModEnable;
+CVoicePlayerBitVec	g_SentGameRulesMasks[VOICE_MAX_PLAYERS];	// These store the masks we last sent to each client so we can determine if
+CVoicePlayerBitVec	g_SentBanMasks[VOICE_MAX_PLAYERS];			// we need to resend them.
+CVoicePlayerBitVec	g_bWantModEnable;
 
 ConVar voice_serverdebug( "voice_serverdebug", "0" );
 
-ConVar sv_voice_proximity( "sv_voice_proximity", "-1", FCVAR_REPLICATED | FCVAR_RELEASE );
-static ConVar sv_voice_proximity_positional("sv_voice_proximity_positional", "0", FCVAR_REPLICATED | FCVAR_RELEASE);
+// Set game rules to allow all clients to talk to each other.
+// Muted players still can't talk to each other.
+ConVar sv_alltalk( "sv_alltalk", "0", FCVAR_NOTIFY | FCVAR_RELEASE, "Players can hear all other players' voice communication, no team restrictions" );
+
 
 CVoiceGameMgr g_VoiceGameMgr;
 
@@ -197,42 +199,40 @@ void CVoiceGameMgr::UpdateMasks()
 {
 	m_UpdateInterval = 0;
 
-	// Note: We now check sv_alltalk in the CanPlayerHearPlayer function, so that function is the authority on whether we can hear another player
+	bool bAllTalk = sv_alltalk.GetBool();
 
 	for(int iClient=0; iClient < m_nMaxPlayers; iClient++)
 	{
-		CBaseEntity *pEnt = UTIL_PlayerByIndex(iClient+1);
-		if(!pEnt || !pEnt->IsPlayer())
+		CBasePlayer *pPlayer = UTIL_PlayerByIndex(iClient+1);
+		if(!pPlayer || pPlayer->IsBot())
 			continue;
-
-		CBasePlayer *pPlayer = (CBasePlayer*)pEnt;
 
 		CSingleUserRecipientFilter user( pPlayer );
 
 		// Request the state of their "VModEnable" cvar.
 		if(g_bWantModEnable[iClient])
 		{
-			CCSUsrMsg_RequestState msg;
-			SendUserMessage( user, CS_UM_RequestState, msg );
 
+			UserMessageBegin( user, "RequestState" );
+			MessageEnd();
 			// Since this is reliable, only send it once
 			g_bWantModEnable[iClient] = false;
 		}
 
-		CPlayerBitVec gameRulesMask;
-		CPlayerBitVec ProximityMask;
-		bool		bProximity = sv_voice_proximity.GetFloat() > 0;
+		CVoicePlayerBitVec gameRulesMask;
+		CVoicePlayerBitVec ProximityMask;
+		bool		bProximity = false;
 		if( g_PlayerModEnable[iClient] )
 		{
 			// Build a mask of who they can hear based on the game rules.
 			for(int iOtherClient=0; iOtherClient < m_nMaxPlayers; iOtherClient++)
 			{
-				CBaseEntity *pEnt = UTIL_PlayerByIndex(iOtherClient+1);
-				if ( pEnt && pEnt->IsPlayer() && 
-					 m_pHelper->CanPlayerHearPlayer( pPlayer, assert_cast<CBasePlayer*>( pEnt ), bProximity ) )
+				CBasePlayer *pOtherPlayer = UTIL_PlayerByIndex(iOtherClient+1);
+				if(pOtherPlayer && !pOtherPlayer->IsBot() && 
+					(m_pHelper->CanPlayerHearPlayer(pPlayer, pOtherPlayer, bProximity ) || bAllTalk) )	// eval bAllTalk last so bProximity can be set
 				{
 					gameRulesMask[iOtherClient] = true;
-					ProximityMask[iOtherClient] = pPlayer->IsAlive();
+					ProximityMask[iOtherClient] = bProximity;
 				}
 			}
 		}
@@ -244,18 +244,15 @@ void CVoiceGameMgr::UpdateMasks()
 			g_SentGameRulesMasks[iClient] = gameRulesMask;
 			g_SentBanMasks[iClient] = g_BanMasks[iClient];
 
-			CCSUsrMsg_VoiceMask msg;
-
-			int dw;
-			for(dw=0; dw < VOICE_MAX_PLAYERS_DW; dw++)
-			{
-				CCSUsrMsg_VoiceMask::PlayerMask *playerMask = msg.add_player_masks();
-				playerMask->set_game_rules_mask( gameRulesMask.GetDWord(dw) );
-				playerMask->set_ban_masks( g_BanMasks[iClient].GetDWord(dw) );
-			}
-			msg.set_player_mod_enable( !!g_PlayerModEnable[iClient] );
-
-			SendUserMessage( user, CS_UM_VoiceMask, msg );
+			UserMessageBegin( user, "VoiceMask" );
+				int dw;
+				for(dw=0; dw < VOICE_MAX_PLAYERS_DW; dw++)
+				{
+					WRITE_LONG(gameRulesMask.GetDWord(dw));
+					WRITE_LONG(g_BanMasks[iClient].GetDWord(dw));
+				}
+				WRITE_BYTE( !!g_PlayerModEnable[iClient] );
+			MessageEnd();
 		}
 
 		// Tell the engine.

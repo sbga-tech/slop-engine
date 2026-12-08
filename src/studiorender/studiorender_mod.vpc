@@ -1,0 +1,50 @@
+// Native studio rendering through the public Source material system.
+$Macro SRCDIR ".."
+$Macro OUTBINNAME "studiorender"
+$Macro OUTBINDIR "$SRCDIR\..\game\bin"
+$Include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
+
+$Configuration
+{
+	$General
+	{
+		$AdditionalProjectDependencies "tier1;tier2;mathlib"
+	}
+	$Compiler
+	{
+		$Create/UsePrecompiledHeader "Not Using Precompiled Headers"
+		$ForceIncludes " "
+		$AdditionalOptions "$BASE /std:c++17"
+		$AdditionalIncludeDirectories "$SRCDIR\materialsystem\private;$BASE"
+		$PreprocessorDefinitions "$BASE;NOMINMAX"
+	}
+}
+
+$Project "studiorender"
+{
+	$Folder "Source Files"
+	{
+		$File "studio_context.cpp"
+		$File "studio_queue.cpp"
+		$File "studio_model.cpp"
+		$File "studio_vtx.cpp"
+		$File "studio_queries.cpp"
+		$File "studio_surface.cpp"
+		$File "studio_pose.cpp"
+		$File "studio_lighting.cpp"
+		$File "studio_face.cpp"
+		$File "studio_decals.cpp"
+		$File "studio_depth.cpp"
+		$File "studio_props.cpp"
+		$File "studio_autolod.cpp"
+		$File "$SRCDIR\thirdparty\meshoptimizer\simplifier.cpp"
+		$File "$SRCDIR\thirdparty\meshoptimizer\allocator.cpp"
+		$File "studio_internal.h"
+		$File "$SRCDIR\common\studio_draw_dx12.h"
+	}
+	$Folder "Link Libraries"
+	{
+		$Lib tier2
+		$Lib mathlib
+	}
+}

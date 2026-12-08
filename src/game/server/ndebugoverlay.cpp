@@ -1,4 +1,4 @@
-//========= Copyright (c) 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright � 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose:		Namespace for functions dealing with Debug Overlays
 //
@@ -13,7 +13,7 @@
 #include "ndebugoverlay.h"
 #include "wcedit.h"
 
-#if defined( DEDICATED ) || defined( _PS3 ) || defined( POSIX )
+#ifdef DEDICATED
 #include "ai_basenpc.h"
 #include "ai_network.h"
 #include "ai_networkmanager.h"
@@ -156,7 +156,7 @@ void UTIL_DrawPositioningOverlay( float flCrossDistance )
 
 #ifdef _WIN32
 	Vector topPos		= NWCEdit::AirNodePlacementPosition();
-#else
+#elif !defined( DEDICATED )  && !defined(POSIX)
         Vector pForward;
         pPlayer->EyeVectors( &pForward );
 
@@ -169,6 +169,10 @@ void UTIL_DrawPositioningOverlay( float flCrossDistance )
 
         float lookDist = g_pAINetworkManager->GetEditOps()->m_flAirEditDistance/cosAngle;
         Vector topPos = pPlayer->EyePosition()+pForward * lookDist;
+#else
+	Vector pForward;
+        pPlayer->EyeVectors( &pForward );
+	Vector topPos = pPlayer->EyePosition()+pForward;
 #endif
 
 	Vector bottomPos	= topPos;
@@ -250,9 +254,6 @@ void DebugDrawLine( const Vector& vecAbsStart, const Vector& vecAbsEnd, int r, i
 //-----------------------------------------------------------------------------
 CON_COMMAND( clear_debug_overlays, "clears debug overlays" )
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	CBaseEntity *pEntity = gEntList.FirstEnt();
 	
 	// Clear all entities of their debug overlays

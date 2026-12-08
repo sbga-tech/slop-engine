@@ -1,0 +1,130 @@
+// Native SM5.1 GTAO bilateral upsample/apply pixel shader. The scene is already fogged per material
+// ( lerp( lit, fogColor, fog ) ), so only the lit part is occluded: out = scene * ao + fogColor * fog * ( 1 - ao ),
+// written as src = fogColor * fog * ( 1 - ao ), alpha = ao and blended ONE, SRC_ALPHA.
+#define DX12_NATIVE_PS 1
+#include "dx12_preamble.h"
+#ifdef HDRTYPE
+#undef HDRTYPE
+#endif
+#define HDRTYPE HDR_TYPE_NONE
+#include "common_ps_fxc.h"
+
+cbuffer GtaoApply : register( b1, space1 )
+{
+	float4 gApplyOriginFullSize; // @legacy ps:c0
+	float4 gApplyAoSizeUnpack; // @legacy ps:c1
+	float4 gApplyOptions; // @legacy ps:c2
+	float4 gApplyFogEye; // @legacy ps:c3
+	float4 gApplyFogClipZ; // @legacy ps:c4
+	float4 gApplyFogWorld0; // @legacy ps:c5
+	float4 gApplyFogWorld1; // @legacy ps:c6
+	float4 gApplyFogWorld2; // @legacy ps:c7
+	float4 gApplyFogWorld3; // @legacy ps:c8
+};
+#define gSceneOrigin int2( gApplyOriginFullSize.xy )
+#define gFullSize int2( gApplyOriginFullSize.zw )
+#define gAoSize int2( gApplyAoSizeUnpack.xy )
+#define gDepthTolerance gApplyAoSizeUnpack.z
+#define gFullRes gApplyOptions.x
+#define gRestorePackedScale gApplyOptions.y
+#define gDebugView gApplyOptions.z
+#define gPixelFogType int( gApplyOptions.w )
+#define gEyePos gApplyFogEye.xyz
+Texture2D<float> gAo : register( t0 );
+Texture2D<float> gViewDepth : register( t1 );
+Texture2D<float> gAoDepth : register( t2 );
+
+struct PS_INPUT
+{
+	float4 projPos : SV_Position;
+	float2 vUv0 : TEXCOORD0;
+};
+
+#include "scene_fog.hlsli"
+float GtaoSceneFog( int2 full, float viewDepth, out float3 fogColor )
+{
+	const float clipZ = gApplyFogClipZ.x + gApplyFogClipZ.y * viewDepth;
+	const bool vertexFog = cRasterFogColor.w != 0.0;
+	fogColor = vertexFog ? cRasterFogColor.rgb : cLinearFogColor.rgb;
+	float2 ndc = ( float2( full ) + 0.5 ) / float2( gFullSize ) * float2( 2.0, -2.0 ) + float2( -1.0, 1.0 );
+	float4 p = float4( ndc * viewDepth, viewDepth, 1.0 );
+	float4 world = float4( dot( gApplyFogWorld0, p ), dot( gApplyFogWorld1, p ), dot( gApplyFogWorld2, p ), dot( gApplyFogWorld3, p ) );
+	return SceneFog( clipZ, world.xyz / world.w, gEyePos, vertexFog, gPixelFogType, cRasterFogParams, cPixelFogParams );
+}
+
+// Reciprocal view depth is affine across a projected plane. Use a one-sided
+// derivative at silhouettes, selecting the closer neighbour to avoid fitting
+// the gap between unrelated surfaces.
+float GtaoDepthSlope( int2 full, int2 axis, float invDepth )
+{
+	int2 minus = clamp( full - axis, int2( 0, 0 ), gFullSize - 1 );
+	int2 plus = clamp( full + axis, int2( 0, 0 ), gFullSize - 1 );
+	float dMinus = gViewDepth.Load( int3( minus, 0 ) );
+	float dPlus = gViewDepth.Load( int3( plus, 0 ) );
+	float a = invDepth - rcp( max( dMinus, 1e-4 ) );
+	float b = rcp( max( dPlus, 1e-4 ) ) - invDepth;
+	const bool hasMinus = dMinus < 65503.0 && any( minus != full );
+	const bool hasPlus = dPlus < 65503.0 && any( plus != full );
+	if ( hasMinus && hasPlus ) return abs( a ) < abs( b ) ? a : b;
+	return hasMinus ? a : hasPlus ? b : 0.0;
+}
+
+float4 main( PS_INPUT input ) : SV_Target0
+{
+	int2 full = clamp( int2( input.projPos.xy ) - gSceneOrigin, int2( 0, 0 ), gFullSize - 1 );
+	// At full resolution depth mip 0 is the scene's view depth; the view-depth pass only runs below it.
+	float sceneDepth = gFullRes != 0 ? gAoDepth.Load( int3( full, 0 ) ) : gViewDepth.Load( int3( full, 0 ) );
+	if ( sceneDepth >= 65503.0 )
+	{
+		const float4 unoccluded = gDebugView != 0 ? 1.0.xxxx : float4( 0.0, 0.0, 0.0, 1.0 );
+		return DX12FinishPixel( FinalOutput( unoccluded, 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE ), 1.0f );
+	}
+	float ao;
+	if ( gFullRes != 0 )
+	{
+		ao = gAo.Load( int3( full, 0 ) );
+	}
+	else
+	{
+		float2 loc = ( float2( full ) + 0.5 ) * ( float2( gAoSize ) / float2( gFullSize ) ) - 0.5;
+		int2 base = int2( floor( loc ) );
+		float2 f = frac( loc );
+		const float invDepth = rcp( max( sceneDepth, 1e-4 ) );
+		const float2 depthSlope = float2( GtaoDepthSlope( full, int2( 1, 0 ), invDepth ),
+			GtaoDepthSlope( full, int2( 0, 1 ), invDepth ) );
+		const float depthTolerance = max( invDepth * gDepthTolerance, 1e-7 );
+		const float2 tapToFull = float2( gFullSize ) / float2( gAoSize );
+		float sum = 0.0;
+		float weightSum = 0.0;
+		[unroll]
+		for ( int y = 0; y < 2; ++y )
+		{
+			for ( int x = 0; x < 2; ++x )
+			{
+				int2 tap = clamp( base + int2( x, y ), int2( 0, 0 ), gAoSize - 1 );
+				float bilerp = ( x == 0 ? 1.0 - f.x : f.x ) * ( y == 0 ? 1.0 - f.y : f.y );
+				int2 tapFull = clamp( int2( floor( ( float2( tap ) + 0.5 ) * tapToFull ) ), int2( 0, 0 ), gFullSize - 1 );
+				// The depth is the exact prefilter sample, not the conceptual
+				// AO-cell centre, which can fall between two scene pixels.
+				float tapDepth = gAoDepth.Load( int3( tap, 0 ) );
+				float expected = invDepth + dot( float2( tapFull - full ), depthSlope );
+				float depthWeight = tapDepth >= 65503.0 || expected <= 0.0 ? 0.0 :
+					saturate( 1.0 - abs( rcp( max( tapDepth, 1e-4 ) ) - expected ) / depthTolerance );
+				float weight = bilerp * depthWeight;
+				sum += gAo.Load( int3( tap, 0 ) ) * weight;
+				weightSum += weight;
+			}
+		}
+		// No working-resolution tap represents this surface. Borrowing even a tiny
+		// weight from the background becomes full-strength AO after normalization.
+		ao = weightSum > 1e-4 ? sum / weightSum : 1.0;
+	}
+	if ( gRestorePackedScale != 0 ) ao *= 1.5;
+	ao = saturate( ao );
+	if ( gDebugView != 0 )
+		return DX12FinishPixel( FinalOutput( ao.xxxx, 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE ), 1.0f );
+	float3 fogColor;
+	float fog = GtaoSceneFog( full, sceneDepth, fogColor );
+	// Vertex fog 1 = unfogged: the pass declares fog only to receive the scene's fog constants.
+	return DX12FinishPixel( FinalOutput( float4( fogColor * ( fog * ( 1.0 - ao ) ), ao ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE ), 1.0f );
+}

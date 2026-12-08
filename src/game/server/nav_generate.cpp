@@ -15,13 +15,10 @@
 #include "nav_node.h"
 #include "nav_pathfind.h"
 #include "viewport_panel_names.h"
-//#include "terror/TerrorShared.h"
+#include "terror/terrorshared.h"
+#include "terror/terrornav.h"
 #include "fmtstr.h"
-#include "usermessages.h"
-
-#ifdef TERROR
 #include "func_simpleladder.h"
-#endif
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
@@ -101,7 +98,7 @@ public:
 /**
  * Start at given position and find first area in given direction
  */
-inline CNavArea *findFirstAreaInDirection( const Vector *start, NavDirType dir, float range, float beneathLimit, CBaseEntity *traceIgnore = NULL, Vector *closePos = NULL )
+inline CNavArea *findFirstAreaInDirection( const Vector *start, CNavArea *pStartArea, NavDirType dir, float range, float beneathLimit, CBaseEntity *traceIgnore = NULL, Vector *closePos = NULL )
 {
 	CNavArea *area = NULL;
 
@@ -116,12 +113,20 @@ inline CNavArea *findFirstAreaInDirection( const Vector *start, NavDirType dir, 
 		// make sure we dont look thru the wall
 		trace_t result;
 
-		UTIL_TraceHull( *start, pos, NavTraceMins, NavTraceMaxs, TheNavMesh->GetGenerationTraceMask(), traceIgnore, COLLISION_GROUP_NONE, &result );
+		UTIL_TraceHull( *start, pos, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, traceIgnore, COLLISION_GROUP_NONE, &result );
 
-		if (result.fraction < 1.0f)
+		if ( result.fraction < 1.0f )
 			break;
 
-		area = TheNavMesh->GetNavArea( pos, beneathLimit );
+		if ( pStartArea )
+		{
+			area = TheNavMesh->GetNavAreaWithLargestPortal( pos, pStartArea, dir, beneathLimit );
+		}
+		else
+		{
+			area = TheNavMesh->GetNavArea( pos, beneathLimit );
+		}
+
 		if (area)
 		{
 			if (closePos)
@@ -148,7 +153,6 @@ void CNavMesh::BuildLadders( void )
 	// remove any left-over ladders
 	DestroyLadders();
 
-#ifdef TERROR
 	CFuncSimpleLadder *ladder = NULL;
 	while( (ladder = dynamic_cast< CFuncSimpleLadder * >(gEntList.FindEntityByClassname( ladder, "func_simpleladder" ))) != NULL )
 	{
@@ -156,7 +160,6 @@ void CNavMesh::BuildLadders( void )
 		ladder->CollisionProp()->WorldSpaceSurroundingBounds( &mins, &maxs );
 		CreateLadder( mins, maxs, 0.0f );
 	}
-#endif
 }
 
 
@@ -188,7 +191,7 @@ void CNavMesh::CreateLadder( const Vector& absMin, const Vector& absMax, float m
 		Vector from = ladder->m_bottom + Vector( 0.0f, GenerationStepSize, GenerationStepSize/2 );
 		Vector to = ladder->m_top + Vector( 0.0f, GenerationStepSize, -GenerationStepSize/2 );
 
-		UTIL_TraceLine( from, to, GetGenerationTraceMask(), NULL, COLLISION_GROUP_NONE, &result );
+		UTIL_TraceLine( from, to, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 
 		if (result.fraction != 1.0f || result.startsolid)
 			ladder->SetDir( NORTH );
@@ -203,7 +206,7 @@ void CNavMesh::CreateLadder( const Vector& absMin, const Vector& absMax, float m
 		Vector from = ladder->m_bottom + Vector( GenerationStepSize, 0.0f, GenerationStepSize/2 );
 		Vector to = ladder->m_top + Vector( GenerationStepSize, 0.0f, -GenerationStepSize/2 );
 
-		UTIL_TraceLine( from, to, GetGenerationTraceMask(), NULL, COLLISION_GROUP_NONE, &result );
+		UTIL_TraceLine( from, to, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 
 		if (result.fraction != 1.0f || result.startsolid)
 			ladder->SetDir( WEST );
@@ -229,7 +232,7 @@ void CNavMesh::CreateLadder( const Vector& absMin, const Vector& absMax, float m
 
 		out = on + ladder->GetNormal() * minLadderClearance;
 
-		UTIL_TraceLine( on, out, GetGenerationTraceMask(), NULL, COLLISION_GROUP_NONE, &result );
+		UTIL_TraceLine( on, out, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 
 		if (result.fraction == 1.0f && !result.startsolid)
 		{
@@ -246,7 +249,7 @@ void CNavMesh::CreateLadder( const Vector& absMin, const Vector& absMax, float m
 
 		out = on + ladder->GetNormal() * minLadderClearance;
 
-		UTIL_TraceLine( on, out, GetGenerationTraceMask(), NULL, COLLISION_GROUP_NONE, &result );
+		UTIL_TraceLine( on, out, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 
 		if (result.fraction == 1.0f && !result.startsolid)
 		{
@@ -323,7 +326,7 @@ void CNavMesh::CreateLadder( const Vector &top, const Vector &bottom, float widt
 
 		out = on + ladder->GetNormal() * minLadderClearance;
 
-		UTIL_TraceLine( on, out, GetGenerationTraceMask(), NULL, COLLISION_GROUP_NONE, &result );
+		UTIL_TraceLine( on, out, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 
 		if (result.fraction == 1.0f && !result.startsolid)
 		{
@@ -340,7 +343,7 @@ void CNavMesh::CreateLadder( const Vector &top, const Vector &bottom, float widt
 
 		out = on + ladder->GetNormal() * minLadderClearance;
 
-		UTIL_TraceLine( on, out, GetGenerationTraceMask(), NULL, COLLISION_GROUP_NONE, &result );
+		UTIL_TraceLine( on, out, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 
 		if (result.fraction == 1.0f && !result.startsolid)
 		{
@@ -401,22 +404,22 @@ void CNavLadder::ConnectGeneratedLadder( float maxHeightAboveTopArea )
 	float beneathLimit = MIN( 120.0f, m_top.z - m_bottom.z + HalfHumanWidth );
 
 	// find "ahead" area
-	m_topForwardArea = findFirstAreaInDirection( &center, OppositeDirection( m_dir ), nearLadderRange, beneathLimit, NULL );
+	m_topForwardArea = findFirstAreaInDirection( &center, NULL, OppositeDirection( m_dir ), nearLadderRange, beneathLimit, NULL );
 	if (m_topForwardArea == m_bottomArea)
 		m_topForwardArea = NULL;
 
 	// find "left" area
-	m_topLeftArea = findFirstAreaInDirection( &center, DirectionLeft( m_dir ), nearLadderRange, beneathLimit, NULL );
+	m_topLeftArea = findFirstAreaInDirection( &center, NULL, DirectionLeft( m_dir ), nearLadderRange, beneathLimit, NULL );
 	if (m_topLeftArea == m_bottomArea)
 		m_topLeftArea = NULL;
 
 	// find "right" area
-	m_topRightArea = findFirstAreaInDirection( &center, DirectionRight( m_dir ), nearLadderRange, beneathLimit, NULL );
+	m_topRightArea = findFirstAreaInDirection( &center, NULL, DirectionRight( m_dir ), nearLadderRange, beneathLimit, NULL );
 	if (m_topRightArea == m_bottomArea)
 		m_topRightArea = NULL;
 
 	// find "behind" area - must look farther, since ladder is against the wall away from this area
-	m_topBehindArea = findFirstAreaInDirection( &center, m_dir, 2.0f*nearLadderRange, beneathLimit, NULL );
+	m_topBehindArea = findFirstAreaInDirection( &center, NULL, m_dir, 2.0f*nearLadderRange, beneathLimit, NULL );
 	if (m_topBehindArea == m_bottomArea)
 		m_topBehindArea = NULL;
 
@@ -489,6 +492,136 @@ void CNavLadder::ConnectGeneratedLadder( float maxHeightAboveTopArea )
 			m_bottomArea->Disconnect( this );
 		}
 	}
+}
+
+
+//--------------------------------------------------------------------------------------------------------------
+/**
+* Determine if we can "jump down" from given point
+*/
+inline bool testJumpDown( const Vector *fromPos, const Vector *toPos )
+{
+	float dz = fromPos->z - toPos->z;
+
+	// drop can't be too far, or too short (or nonexistant)
+	if (dz <= JumpCrouchHeight || dz >= DeathDrop)
+		return false;
+
+	//
+	// Check LOS out and down
+	//
+	// +-----+
+	// |     |
+	// F     |
+	//       |
+	//       T 
+	//
+
+	Vector from, to;
+	float up;
+	trace_t result;
+
+	Vector vecUpTo;
+
+	// Try to go up and out, up to ClimbUpHeight, to get over obstacles
+	for ( up=1.0f; up<=ClimbUpHeight; up += 1.0f )
+	{
+		from = *fromPos;
+		to.Init( fromPos->x, fromPos->y, fromPos->z + up );
+
+		UTIL_TraceHull( from, to, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+		if (result.fraction <= 0.0f || result.startsolid)
+			continue;
+
+		from.Init( fromPos->x, fromPos->y, result.endpos.z - 0.5f );
+		to.Init( toPos->x, toPos->y, from.z );
+
+		UTIL_TraceHull( from, to, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+		if (result.fraction != 1.0f || result.startsolid)
+			continue;
+
+		// Success!
+		break;
+	}
+
+	if ( up > ClimbUpHeight )
+		return false;
+
+	// Save this for the blocker test.
+	vecUpTo = to;
+
+	// We've made it up and out, so see if we can drop down
+	from = to;
+	to.z = toPos->z + 2.0f;
+	UTIL_TraceHull( from, to, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
+	if (result.fraction <= 0.0f || result.startsolid)
+		return false;
+
+	// Allow a little fudge so we can drop down onto stairs
+	if ( result.endpos.z > to.z + StepHeight )
+		return false;
+
+	// If we found ourselves to be true - test against the connection blocker solids.
+	Ray_t ray;
+	Vector vecStart, vecEnd;
+	int nConnectionBlockerCount = TheNavMesh->GetConnectionBlockerCount();
+	for ( int iBlocker = 0; iBlocker < nConnectionBlockerCount; ++iBlocker )
+	{
+		CFuncNavConnectionBlocker *pBlocker = TheNavMesh->GetConnectionBlocker( iBlocker );
+		if ( !pBlocker )
+			continue;
+
+		// Test Up.
+		vecStart.Init( fromPos->x, fromPos->y, fromPos->z );
+		vecEnd.Init( fromPos->x, fromPos->y, vecUpTo.z );
+		ray.Init( vecStart, vecEnd, NavTraceMins, NavTraceMaxs );
+		if ( pBlocker->CollideWithRay( ray ) )
+			return false;
+
+		// Test Over.
+		vecStart.Init( fromPos->x, fromPos->y, vecUpTo.z );
+		vecEnd.Init( vecUpTo.x, vecUpTo.y, vecUpTo.z );
+		ray.Init( vecStart, vecEnd, NavTraceMins, NavTraceMaxs );
+		if ( pBlocker->CollideWithRay( ray ) )
+			return false;
+
+		// Test Down.
+		vecStart.Init( vecUpTo.x, vecUpTo.y, vecUpTo.z );
+		vecEnd.Init( toPos->x, toPos->y, toPos->z + 2.0f );
+		ray.Init( vecStart, vecEnd, NavTraceMins, NavTraceMaxs );
+		if ( pBlocker->CollideWithRay( ray ) )
+			return false;
+	}
+	return true;
+}
+
+bool IsValidJumpDownConnection( CNavArea *pStartArea, CNavArea *pDownArea, NavDirType dir )
+{
+	// Prevent bad 'long connections'
+	Vector center, connectedPortalCenter;
+	float halfWidth;
+	pStartArea->ComputePortal( pDownArea, dir, &center, &halfWidth );
+	pDownArea->ComputePortal( pStartArea, OppositeDirection( dir ), &connectedPortalCenter, &halfWidth );
+
+	const float toleranceZ = 5.0f;
+	const float tolerance2DSqr = Sqr( GenerationStepSize ); // a gap of GenerationStepSize is probably wrong
+
+	if ( fabs( center.z - connectedPortalCenter.z ) > toleranceZ )
+		return true;
+
+	if ( center.AsVector2D().DistToSqr( connectedPortalCenter.AsVector2D() ) < tolerance2DSqr )
+		return true;
+
+	extern Vector WalkableTraceMins;
+	extern Vector WalkableTraceMaxs;
+
+	trace_t result;
+	Vector start = ( center + connectedPortalCenter ) * 0.5f;
+	Vector end( start );
+	end.z -= JumpHeight;
+	CTraceFilterWalkableEntities filter( NULL, COLLISION_GROUP_NONE, WALK_THRU_EVERYTHING );
+	UTIL_TraceHull( start, end, WalkableTraceMins, WalkableTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &result );
+	return ( !result.startsolid && result.fraction == 1.0f );
 }
 
 
@@ -571,32 +704,25 @@ private:
 
 			// Don't create corner-to-corner connections
 			if ( halfWidth <= 0.0f )
-			{
 				continue;
-			}
 
-			Vector dir( vec3_origin );
-			AddDirectionVector( &dir, outgoingDir, 5.0f );
+			Vector sourcePos, destPos;
+			sourceArea->GetClosestPointOnArea( center, &sourcePos );
+			destArea->GetClosestPointOnArea( center, &destPos );
 
-			if ( halfWidth > 0.0f )
-			{
-				Vector sourcePos, destPos;
-				sourceArea->GetClosestPointOnArea( center, &sourcePos );
-				destArea->GetClosestPointOnArea( center, &destPos );
+			// No jumping up from stairs.
+			if ( sourceArea->HasAttributes( NAV_MESH_STAIRS ) && sourcePos.z + StepHeight < destPos.z )
+				continue;
 
-				// No jumping up from stairs.
-				if ( sourceArea->HasAttributes( NAV_MESH_STAIRS ) && sourcePos.z + StepHeight < destPos.z )
-				{
-					continue;
-				}
+			if ( !testJumpDown( &sourcePos, &destPos ) )
+				continue;
 
-				if ( (sourcePos-destPos).AsVector2D().IsLengthLessThan( GenerationStepSize * 3 ) )
-				{
-					sourceArea->ConnectTo( destArea, outgoingDir );
-//					DevMsg( "Connected %d->%d via %d (len %f)\n",
-//						sourceArea->GetID(), destArea->GetID(), jumpArea->GetID(), sourcePos.DistTo( destPos ) );
-				}
-			}
+			if ( !IsValidJumpDownConnection( sourceArea, destArea, outgoingDir ) )
+				continue;
+
+			sourceArea->ConnectTo( destArea, outgoingDir );
+//			DevMsg( "Connected %d->%d via %d (len %f)\n",
+//				sourceArea->GetID(), destArea->GetID(), jumpArea->GetID(), sourcePos.DistTo( destPos ) );
 		}
 	}
 };
@@ -604,7 +730,6 @@ private:
 //--------------------------------------------------------------------------------------------------------------
 void CNavMesh::MarkPlayerClipAreas( void )
 {
-#ifdef TERROR
 	FOR_EACH_VEC( TheNavAreas, it )
 	{
 		TerrorNavArea *area = static_cast< TerrorNavArea * >(TheNavAreas[it]);
@@ -615,12 +740,11 @@ void CNavMesh::MarkPlayerClipAreas( void )
 		Vector end = area->GetCenter() + Vector(0.0f, 0.0f, 32.0f );
 		UTIL_TraceHull( start, end, Vector(0,0,0), Vector(0,0,0), CONTENTS_PLAYERCLIP, NULL, &trace);
 
-		if ( trace.fraction < 1.0 )
+		if ( trace.fraction < 1.0 && !trace.DidHitNonWorldEntity() )
 		{
 			area->SetAttributes( area->GetAttributes() | TerrorNavArea::NAV_PLAYERCLIP );
 		}
 	}
-#endif
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -900,7 +1024,6 @@ void CNavMesh::RaiseAreasWithInternalObstacles()
 
 	for ( int i=0; i<areasToDelete.Count(); ++i )
 	{
-		TheNavAreas.FindAndRemove( areasToDelete[i] );
 		DestroyArea( areasToDelete[i] );
 	}
 }
@@ -1120,12 +1243,12 @@ bool CNavMesh::CreateObstacleTopAreaIfNecessary( CNavArea *area, CNavArea *areaO
 			areaNew->Build( cornerNW, cornerNE, cornerSE, cornerSW );
 
 			// add it to the nav area list
-			TheNavAreas.AddToTail( areaNew );
+			areaNew->SetIndex( TheNavAreas.AddToTail( areaNew ) );
 			AddNavArea( areaNew );
 
 			Assert( !areaNew->IsDegenerate() );
 
-			Msg( "Created new fencetop area %d(%x) between %d(%x) and %d(%x)\n", areaNew->GetID(), areaNew->GetDebugID(), area->GetID(), area->GetDebugID(), areaOther->GetID(), areaOther->GetDebugID() );
+			Msg( "Created new fencetop area %d(%x) between %d(%x) and %d(%x)\n", areaNew->GetID(), areaNew->GetIndex(), area->GetID(), area->GetIndex(), areaOther->GetID(), areaOther->GetIndex() );
 
 			areaNew->SetAttributes( area->GetAttributes() );
 			areaNew->SetAttributes( area->GetAttributes() | NAV_MESH_NO_MERGE | NAV_MESH_OBSTACLE_TOP );
@@ -1217,7 +1340,6 @@ void CNavMesh::RemoveOverlappingObstacleTopAreas()
 		CNavArea *areaToDelete = vecAreasToRemove[0];
 		RemoveFromSelectedSet( areaToDelete );
 		TheNavMesh->OnEditDestroyNotify( areaToDelete );
-		TheNavAreas.FindAndRemove( areaToDelete );
 		TheNavMesh->DestroyArea( areaToDelete );
 
 		// remove duplicates so we don't double-delete
@@ -1230,7 +1352,7 @@ static void CommandNavCheckStairs( void )
 {
 	TheNavMesh->MarkStairAreas();
 }
-static ConCommand nav_check_stairs( "nav_check_stairs", CommandNavCheckStairs, "Update the nav mesh STAIRS attribute", FCVAR_CHEAT );
+static ConCommand nav_check_stairs( "nav_check_stairs", CommandNavCheckStairs, "Update the nav mesh STAIRS attribute" );
 
 //--------------------------------------------------------------------------------------------------------------
 /**
@@ -1298,7 +1420,7 @@ StairTestType IsStairs( const Vector &start, const Vector &end, StairTestType re
 	if ( abs( start.z - end.z ) > StepHeight )
 	{
 		// initialize the height delta
-		UTIL_TraceHull( start + traceOffset, start - traceOffset, hullMins, hullMaxs, MASK_NPCSOLID, &filter, &trace );
+		UTIL_TraceHull( start + traceOffset, start - traceOffset, hullMins, hullMaxs, MASK_ZOMBIESOLID, &filter, &trace );
 		if ( trace.startsolid || trace.IsDispSurface() )
 		{
 			return STAIRS_NO;
@@ -1314,7 +1436,7 @@ StairTestType IsStairs( const Vector &start, const Vector &end, StairTestType re
 		{
 			pos = start + t * ( end - start );
 
-			UTIL_TraceHull( pos + traceOffset, pos - traceOffset, hullMins, hullMaxs, MASK_NPCSOLID, &filter, &trace );
+			UTIL_TraceHull( pos + traceOffset, pos - traceOffset, hullMins, hullMaxs, MASK_ZOMBIESOLID, &filter, &trace );
 			if ( trace.startsolid || trace.IsDispSurface() )
 			{
 				return STAIRS_NO;
@@ -1489,7 +1611,6 @@ void CNavMesh::RemoveJumpAreas( void )
 	{
 		CNavArea *areaToDelete = unusedAreas[i];
 		TheNavMesh->OnEditDestroyNotify( areaToDelete );
-		TheNavAreas.FindAndRemove( areaToDelete );
 		TheNavMesh->DestroyArea( areaToDelete );
 	}
 
@@ -1631,7 +1752,7 @@ static bool testStitchConnection( CNavArea *source, CNavArea *target, const Vect
 			Vector end( pos );
 			start.z += height;
 			end.z += height;
-			UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, TheNavMesh->GetGenerationTraceMask(), &filter, &tr );
+			UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &tr );
 			if ( !tr.startsolid && tr.fraction == 1.0f )
 			{
 				if ( !StayOnFloor( &tr ) )
@@ -1644,7 +1765,7 @@ static bool testStitchConnection( CNavArea *source, CNavArea *target, const Vect
 
 				start = end = from;
 				end.z += height;
-				UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, TheNavMesh->GetGenerationTraceMask(), &filter, &tr );
+				UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &tr );
 				if ( tr.fraction < 1.0f )
 				{
 					break;
@@ -1721,83 +1842,23 @@ void CNavMesh::StitchAreaSet( CUtlVector< CNavArea * > *areas )
 
 
 //--------------------------------------------------------------------------------------------------------------
-/**
- * Determine if we can "jump down" from given point
- */
-inline bool testJumpDown( const Vector *fromPos, const Vector *toPos )
-{
-	float dz = fromPos->z - toPos->z;
-
-	// drop can't be too far, or too short (or nonexistant)
-	if (dz <= JumpCrouchHeight || dz >= DeathDrop)
-		return false;
-
-	//
-	// Check LOS out and down
-	//
-	// +-----+
-	// |     |
-	// F     |
-	//       |
-	//       T 
-	//
-
-	Vector from, to;
-	float up;
-	trace_t result;
-
-	// Try to go up and out, up to ClimbUpHeight, to get over obstacles
-	for ( up=1.0f; up<=ClimbUpHeight; up += 1.0f )
-	{
-		from = *fromPos;
-		to.Init( fromPos->x, fromPos->y, fromPos->z + up );
-
-		UTIL_TraceHull( from, to, NavTraceMins, NavTraceMaxs, TheNavMesh->GetGenerationTraceMask(), NULL, COLLISION_GROUP_NONE, &result );
-		if (result.fraction <= 0.0f || result.startsolid)
-			continue;
-
-		from.Init( fromPos->x, fromPos->y, result.endpos.z - 0.5f );
-		to.Init( toPos->x, toPos->y, from.z );
-
-		UTIL_TraceHull( from, to, NavTraceMins, NavTraceMaxs, TheNavMesh->GetGenerationTraceMask(), NULL, COLLISION_GROUP_NONE, &result );
-		if (result.fraction != 1.0f || result.startsolid)
-			continue;
-
-		// Success!
-		break;
-	}
-
-	if ( up > ClimbUpHeight )
-		return false;
-
-	// We've made it up and out, so see if we can drop down
-	from = to;
-	to.z = toPos->z + 2.0f;
-	UTIL_TraceHull( from, to, NavTraceMins, NavTraceMaxs, TheNavMesh->GetGenerationTraceMask(), NULL, COLLISION_GROUP_NONE, &result );
-	if (result.fraction <= 0.0f || result.startsolid)
-		return false;
-
-	// Allow a little fudge so we can drop down onto stairs
-	if ( result.endpos.z > to.z + StepHeight )
-		return false;
-
-	return true;
-}
-
-
-//--------------------------------------------------------------------------------------------------------------
-inline CNavArea *findJumpDownArea( const Vector *fromPos, NavDirType dir )
+inline CNavArea *findJumpDownArea( const Vector *fromPos, CNavArea *pStartArea, NavDirType dir )
 {
 	Vector start( fromPos->x, fromPos->y, fromPos->z + HalfHumanHeight );
 	AddDirectionVector( &start, dir, GenerationStepSize/2.0f );
 
 	Vector toPos;
-	CNavArea *downArea = findFirstAreaInDirection( &start, dir, 4.0f * GenerationStepSize, DeathDrop, NULL, &toPos );
+	CNavArea *pDownArea = findFirstAreaInDirection( &start, pStartArea, dir, 4.0f * GenerationStepSize, DeathDrop, NULL, &toPos );
+	if ( !pDownArea )
+		return NULL;
 
-	if (downArea && testJumpDown( fromPos, &toPos ))
-		return downArea;
+	if ( !testJumpDown( fromPos, &toPos ) )
+		return NULL;
 
-	return NULL;
+	if ( !IsValidJumpDownConnection( pStartArea, pDownArea, dir ) )
+		return NULL;
+
+	return pDownArea;
 }
 
 
@@ -1866,7 +1927,7 @@ void CNavMesh::StitchAreaIntoMesh( CNavArea *area, NavDirType dir, Functor &func
 		{
 			sourcePos.z -= HalfHumanHeight;
 			sourcePos.z += 1;
-			CNavArea *downArea = findJumpDownArea( &sourcePos, dir );
+			CNavArea *downArea = findJumpDownArea( &sourcePos, area, dir );
 			if ( downArea && downArea != area && !func( downArea ) )
 			{
 				area->ConnectTo( downArea, dir );
@@ -1882,10 +1943,6 @@ void CNavMesh::StitchAreaIntoMesh( CNavArea *area, NavDirType dir, Functor &func
 */
 inline bool CheckCliff( const Vector *fromPos, NavDirType dir, bool bExhaustive = true )
 {
-	// cliffs are half-baked, not used by any existing AI, and create poorly behaved nav areas (ie: long, thin, strips) (MSB 8/7/09)
-	return false;
-
-
 	Vector toPos( fromPos->x, fromPos->y, fromPos->z );
 	AddDirectionVector( &toPos, dir, GenerationStepSize );
 
@@ -1913,10 +1970,56 @@ inline bool CheckCliff( const Vector *fromPos, NavDirType dir, bool bExhaustive 
 }
 
 
-//--------------------------------------------------------------------------------------------------------------
-/**
- * Define connections between adjacent generated areas
- */
+//-----------------------------------------------------------------------------
+// Connect simple edge
+//-----------------------------------------------------------------------------
+void CNavMesh::ConnectAreaEdge( CNavArea *pArea, NavDirType dir )
+{
+	bool bEdgeOwnsNode = ( dir == NORTH ) || ( dir == WEST );
+	static NavCornerType startCorner[ NUM_DIRECTIONS ] = { NORTH_WEST, NORTH_EAST, SOUTH_WEST, NORTH_WEST };
+	static NavCornerType endCorner[ NUM_DIRECTIONS ] = { NORTH_EAST, SOUTH_EAST, SOUTH_EAST, SOUTH_WEST };
+	static NavDirType stepDir[ NUM_DIRECTIONS ] = { EAST, SOUTH, EAST, SOUTH };
+	NavDirType oppositeDir = OppositeDirection( dir );
+
+	CNavNode *pNode;
+	for( pNode = pArea->m_node[ startCorner[dir] ]; pNode != pArea->m_node[ endCorner[dir] ]; pNode = pNode->GetConnectedNode( stepDir[dir] ) )
+	{
+		CNavNode *pAdj = pNode->GetConnectedNode( dir );
+
+		// A little tricky. If the edge owns the node, then we have to look to
+		// the adjacent node to get at the adjacent area. If the edge *doesn't*
+		// own the node, which is true on the SE edge, then we must ask the node
+		// itself for the adjacent area. We cannot ask pAdj->GetArea() in this case,
+		// as it's entirely possible for pAdj->GetArea() to be NULL if the neighbor area is 1 wide or tall.
+		CNavArea *pAdjArea = pAdj ? pAdj->GetArea() : NULL;
+		if ( !bEdgeOwnsNode )
+		{
+			pAdjArea = pNode->GetArea();
+		}
+
+		if ( pAdj && pAdjArea && pAdj->GetConnectedNode( oppositeDir ) == pNode )
+		{
+			pArea->ConnectTo( pAdjArea, dir );
+			continue;
+		}
+
+		// The space around this node is blocked, so don't try to jump across it
+		if ( pNode->IsBlockedInDirection( dir ) || ( pAdj && pAdj->IsBlockedInDirection( oppositeDir ) ) )
+			continue;	
+
+		// Try to jump down from here
+		CNavArea *pDownArea = findJumpDownArea( pNode->GetPosition(), pArea, dir );
+		if ( pDownArea && pDownArea != pArea )
+		{
+			pArea->ConnectTo( pDownArea, dir );
+		}
+	}
+}
+
+
+//-----------------------------------------------------------------------------
+// Define connections between adjacent generated areas
+//-----------------------------------------------------------------------------
 void CNavMesh::ConnectGeneratedAreas( void )
 {
 	Msg( "Connecting navigation areas...\n" );
@@ -1927,139 +2030,9 @@ void CNavMesh::ConnectGeneratedAreas( void )
 
 		// scan along edge nodes, stepping one node over into the next area
 		// for now, only use bi-directional connections
-
-		// north edge
-		CNavNode *node;
-		for( node = area->m_node[ NORTH_WEST ]; node != area->m_node[ NORTH_EAST ]; node = node->GetConnectedNode( EAST ) )
+		for ( int i = 0; i < NUM_DIRECTIONS; ++i )
 		{
-			CNavNode *adj = node->GetConnectedNode( NORTH );
-
-			if (adj && adj->GetArea() && adj->GetConnectedNode( SOUTH ) == node )
-			{
-				area->ConnectTo( adj->GetArea(), NORTH );
-			}
-			else
-			{
-				CNavArea *downArea = findJumpDownArea( node->GetPosition(), NORTH );
-				if (downArea && downArea != area)
-					area->ConnectTo( downArea, NORTH );
-			}
-		}
-
-		// west edge
-		for( node = area->m_node[ NORTH_WEST ]; node != area->m_node[ SOUTH_WEST ]; node = node->GetConnectedNode( SOUTH ) )
-		{
-			CNavNode *adj = node->GetConnectedNode( WEST );
-			
-			if (adj && adj->GetArea() && adj->GetConnectedNode( EAST ) == node )
-			{
-				area->ConnectTo( adj->GetArea(), WEST );
-			}
-			else
-			{
-				CNavArea *downArea = findJumpDownArea( node->GetPosition(), WEST );
-				if (downArea && downArea != area)
-					area->ConnectTo( downArea, WEST );
-			}
-		}
-
-		// south edge - this edge's nodes are actually part of adjacent areas
-		// move one node north, and scan west to east
-		/// @todo This allows one-node-wide areas - do we want this?
-		node = area->m_node[ SOUTH_WEST ];
-		if ( node ) // pre-existing areas in incremental generates won't have nodes
-		{
-			node = node->GetConnectedNode( NORTH );
-		}
-		if (node)
-		{
-			CNavNode *end = area->m_node[ SOUTH_EAST ]->GetConnectedNode( NORTH );
-			/// @todo Figure out why cs_backalley gets a NULL node in here...
-			for( ; node && node != end; node = node->GetConnectedNode( EAST ) )
-			{
-				CNavNode *adj = node->GetConnectedNode( SOUTH );
-				
-				if (adj && adj->GetArea() && adj->GetConnectedNode( NORTH ) == node )
-				{
-					area->ConnectTo( adj->GetArea(), SOUTH );
-				}
-				else
-				{
-					CNavArea *downArea = findJumpDownArea( node->GetPosition(), SOUTH );
-					if (downArea && downArea != area)
-						area->ConnectTo( downArea, SOUTH );
-				}
-			}
-		}
-
-		// south edge part 2 - scan the actual south edge.  If the node is not part of an adjacent area, then it
-		// really belongs to us.  This will happen if our area runs right up against a ledge.
-		for( node = area->m_node[ SOUTH_WEST ]; node != area->m_node[ SOUTH_EAST ]; node = node->GetConnectedNode( EAST ) )
-		{
-			if ( node->GetArea() )
-				continue;	// some other area owns this node, pay no attention to it
-
-			CNavNode *adj = node->GetConnectedNode( SOUTH );
-
-			if ( node->IsBlockedInAnyDirection() || (adj && adj->IsBlockedInAnyDirection()) )
-				continue;	// The space around this node is blocked, so don't connect across it
-
-			// Don't directly connect to adj's area, since it's already 1 cell removed from our area.
-			// There was no area in between, presumably for good reason.  Only look for jump down links.
-			if ( !adj || !adj->GetArea() )
-			{
-				CNavArea *downArea = findJumpDownArea( node->GetPosition(), SOUTH );
-				if (downArea && downArea != area)
-					area->ConnectTo( downArea, SOUTH );
-			}
-		}
-
-		// east edge - this edge's nodes are actually part of adjacent areas
-		node = area->m_node[ NORTH_EAST ];
-		if ( node ) // pre-existing areas in incremental generates won't have nodes
-		{
-			node = node->GetConnectedNode( WEST );
-		}
-		if (node)
-		{
-			CNavNode *end = area->m_node[ SOUTH_EAST ]->GetConnectedNode( WEST );
-			for( ; node && node != end; node = node->GetConnectedNode( SOUTH ) )
-			{
-				CNavNode *adj = node->GetConnectedNode( EAST );			
-
-				if (adj && adj->GetArea() && adj->GetConnectedNode( WEST ) == node )
-				{
-					area->ConnectTo( adj->GetArea(), EAST );
-				}
-				else
-				{
-					CNavArea *downArea = findJumpDownArea( node->GetPosition(), EAST );
-					if (downArea && downArea != area)
-						area->ConnectTo( downArea, EAST );
-				}
-			}
-		}
-
-		// east edge part 2 - scan the actual east edge.  If the node is not part of an adjacent area, then it
-		// really belongs to us.  This will happen if our area runs right up against a ledge.
-		for( node = area->m_node[ NORTH_EAST ]; node != area->m_node[ SOUTH_EAST ]; node = node->GetConnectedNode( SOUTH ) )
-		{
-			if ( node->GetArea() )
-				continue;	// some other area owns this node, pay no attention to it
-
-			CNavNode *adj = node->GetConnectedNode( EAST );
-
-			if ( node->IsBlockedInAnyDirection() || (adj && adj->IsBlockedInAnyDirection()) )
-				continue;	// The space around this node is blocked, so don't connect across it
-
-			// Don't directly connect to adj's area, since it's already 1 cell removed from our area.
-			// There was no area in between, presumably for good reason.  Only look for jump down links.
-			if ( !adj || !adj->GetArea() )
-			{
-				CNavArea *downArea = findJumpDownArea( node->GetPosition(), EAST );
-				if (downArea && downArea != area)
-					area->ConnectTo( downArea, EAST );
-			}
+			ConnectAreaEdge( area, (NavDirType)i );
 		}
 	}
 
@@ -2500,7 +2473,7 @@ void CNavMesh::FixCornerOnCornerAreas( void )
 				areaNew->Build( vecNW, vecNE, vecSE, vecSW );
 
 				// add it to the nav area list
-				TheNavAreas.AddToTail( areaNew );
+				areaNew->SetIndex( TheNavAreas.AddToTail( areaNew ) );
 				AddNavArea( areaNew );
 				
 				areaNew->SetAttributes( area->GetAttributes() );
@@ -2702,7 +2675,7 @@ bool TestForValidCrouchArea( CNavNode *node )
 		end,
 		mins,
 		maxs,
-		TheNavMesh->GetGenerationTraceMask(),
+		MASK_ZOMBIESOLID_BRUSHONLY,
 		&filter,
 		&tr );
 
@@ -3232,7 +3205,7 @@ int CNavMesh::BuildArea( CNavNode *node, int width, int height )
 	
 	area->Build( nwNode, neNode, seNode, swNode );
 		
-	TheNavAreas.AddToTail( area );
+	area->SetIndex( TheNavAreas.AddToTail( area ) );
 	// since all internal nodes have the same attributes, set this area's attributes
 
 	area->SetAttributes( node->GetAttributes() );
@@ -3353,11 +3326,7 @@ void CNavMesh::CreateNavAreasFromNodes( void )
 	SplitAreasUnderOverhangs();
 	SquareUpAreas();
 	MarkStairAreas();
-
-#ifndef CSTRIKE_DLL	// CSBots use jump areas
 	StichAndRemoveJumpAreas();
-#endif
-
 	HandleObstacleTopAreas();
 	FixUpGeneratedAreas();
 
@@ -3438,6 +3407,9 @@ void CNavMesh::BeginGeneration( bool incremental )
 
 	SetNavPlace( UNDEFINED_PLACE );
 
+	// Initialize connection blockers.
+	InitConnectionBlockers();
+
 	// build internal representations of ladders, which are used to find new walkable areas
 	if ( !incremental ) ///< @incremental update doesn't build ladders to avoid overlapping existing ones
 	{
@@ -3510,28 +3482,6 @@ void CNavMesh::BeginAnalysis( bool quitWhenFinished )
 	}
 #endif
 
-	// Remove and re-add elements in TheNavAreas, to ensure indices are useful for progress feedback
-	NavAreaVector tmpSet;
-	{
-		FOR_EACH_VEC( TheNavAreas, it )
-		{
-			tmpSet.AddToTail( TheNavAreas[it] );
-		}
-	}
-	TheNavAreas.RemoveAll();
-	{
-		FOR_EACH_VEC( tmpSet, it )
-		{
-			TheNavAreas.AddToTail( tmpSet[it] );
-		}
-	}
-
-	CBaseEntity* pEnt = NULL;
-	while ( (pEnt = gEntList.FindEntityByClassname( pEnt, "point_hiding_spot" )) != NULL )
-	{
-		UTIL_Remove( pEnt );
-	}
-
 	DestroyHidingSpots();
 	m_generationState = FIND_HIDING_SPOTS;
 	m_generationIndex = 0;
@@ -3563,23 +3513,19 @@ void ShowViewPortPanelToAll( const char * name, bool bShow, KeyValues *data )
 		subkey = data->GetFirstSubKey(); // reset 
 	}
 
-	CCSUsrMsg_VGUIMenu msg;
-
-	msg.set_name( name );
-	msg.set_show( bShow );
-
-	// write additional data (be careful not more than 192 bytes!)
-	while ( subkey )
-	{
-		CCSUsrMsg_VGUIMenu::Subkey *pMsgSubkey = msg.add_subkeys();
-
-		pMsgSubkey->set_name( subkey->GetName() );
-		pMsgSubkey->set_str( subkey-> GetString() );
-
-		subkey = subkey->GetNextKey();
-	}
-
-	SendUserMessage( filter, CS_UM_VGUIMenu, msg );
+	UserMessageBegin( filter, "VGUIMenu" );
+		WRITE_STRING( name ); // menu name
+		WRITE_BYTE( bShow?1:0 );
+		WRITE_BYTE( count );
+		
+		// write additional data (be careful not more than 192 bytes!)
+		while ( subkey )
+		{
+			WRITE_STRING( subkey->GetName() );
+			WRITE_STRING( subkey->GetString() );
+			subkey = subkey->GetNextKey();
+		}
+	MessageEnd();
 }
 
 
@@ -3685,22 +3631,6 @@ bool CNavMesh::UpdateGeneration( float maxTime )
 
 			DestroyHidingSpots();
 
-			// Remove and re-add elements in TheNavAreas, to ensure indices are useful for progress feedback
-			NavAreaVector tmpSet;
-			{
-				FOR_EACH_VEC( TheNavAreas, it )
-				{
-					tmpSet.AddToTail( TheNavAreas[it] );
-				}
-			}
-			TheNavAreas.RemoveAll();
-			{
-				FOR_EACH_VEC( tmpSet, it )
-				{
-					TheNavAreas.AddToTail( tmpSet[it] );
-				}
-			}
-
 			m_generationState = FIND_HIDING_SPOTS;
 			m_generationIndex = 0;
 			return true;
@@ -3776,54 +3706,6 @@ bool CNavMesh::UpdateGeneration( float maxTime )
 
 			Msg( "Finding sniper spots...DONE\n" );
 
-
-			if ( IsMeshVisibilityGenerated() )
-			{
-				m_generationState = COMPUTE_MESH_VISIBILITY;
-				m_generationIndex = 0;
-				BeginVisibilityComputations();
-				Msg( "Computing mesh visibility...\n" );
-			}
-			else
-			{
-				// no visibility data desired - skip directly to next analyze step
-				FOR_EACH_VEC( TheNavAreas, it )
-				{
-					CNavArea *area = TheNavAreas[ it ];
-					area->ResetPotentiallyVisibleAreas();
-				}
-
-				m_generationState = FIND_EARLIEST_OCCUPY_TIMES;
-				m_generationIndex = 0;
-			}
-		
-			return true;
-		}
-
-		//---------------------------------------------------------------------------
-		case COMPUTE_MESH_VISIBILITY:
-		{
-			while( m_generationIndex < TheNavAreas.Count() )
-			{
-				CNavArea *area = TheNavAreas[ m_generationIndex ];
-				++m_generationIndex;
-
-				area->ComputeVisibilityToMesh();
-
-				// don't go over our time allotment
-				if ( Plat_FloatTime() - startTime > maxTime )
-				{
-					AnalysisProgress( "Computing mesh visibility...", 100, 100 * m_generationIndex / TheNavAreas.Count() );
-					return true;
-				}
-			}
-
-			Msg( "Optimizing mesh visibility...\n" );
-
-			EndVisibilityComputations();
-
-			Msg( "Computing mesh visibility...DONE\n" );
-
 			m_generationState = FIND_EARLIEST_OCCUPY_TIMES;
 			m_generationIndex = 0;
 			return true;
@@ -3849,13 +3731,7 @@ bool CNavMesh::UpdateGeneration( float maxTime )
 
 			Msg( "Finding earliest occupy times...DONE\n" );
 
-#ifdef NAV_ANALYZE_LIGHT_INTENSITY
-			bool shouldSkipLightComputation = ( m_generationMode == GENERATE_INCREMENTAL || engine->IsDedicatedServer() );
-#else
-			bool shouldSkipLightComputation = true;
-#endif
-
-			if ( shouldSkipLightComputation )
+			if ( m_generationMode == GENERATE_INCREMENTAL || engine->IsDedicatedServer() )
 			{
 				m_generationState = CUSTOM;	// no light intensity calcs for incremental generation or dedicated servers
 			}
@@ -3871,7 +3747,6 @@ bool CNavMesh::UpdateGeneration( float maxTime )
 					s_unlitSeedAreas.AddToTail( TheNavAreas[nit] );
 				}
 			}
-
 			m_generationIndex = 0;
 			return true;
 		}
@@ -3996,7 +3871,6 @@ bool CNavMesh::UpdateGeneration( float maxTime )
 			m_generationIndex = 0;
 			ConVarRef mat_queue_mode( "mat_queue_mode" );
 			mat_queue_mode.SetValue( -1 );
-
 			host_thread_mode.SetValue( m_hostThreadModeRestoreValue );	// restore this
 			return true;
 		}
@@ -4186,7 +4060,7 @@ inline CNavNode *LadderEndSearch( const Vector *pos, NavDirType mountDir )
 		// make sure this point is not on the other side of a wall
 		const float fudge = 4.0f;
 		trace_t result;
-		UTIL_TraceHull( center + Vector( 0, 0, fudge ), tryPos + Vector( 0, 0, fudge ), NavTraceMins, NavTraceMaxs, TheNavMesh->GetGenerationTraceMask(), NULL, COLLISION_GROUP_NONE, &result );
+		UTIL_TraceHull( center + Vector( 0, 0, fudge ), tryPos + Vector( 0, 0, fudge ), NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &result );
 		if (result.fraction != 1.0f || result.startsolid)
 			continue;
 
@@ -4215,7 +4089,7 @@ bool CNavMesh::FindGroundForNode( Vector *pos, Vector *normal )
 		end,
 		NavTraceMins,
 		NavTraceMaxs,
-		GetGenerationTraceMask(),
+		MASK_ZOMBIESOLID_BRUSHONLY,
 		&filter,
 		&tr );
 
@@ -4250,7 +4124,7 @@ bool StayOnFloor( trace_t *trace, float zLimit /* = DeathDrop */ )
 	end.z -= zLimit;
 
 	CTraceFilterWalkableEntities filter( NULL, COLLISION_GROUP_NONE, WALK_THRU_EVERYTHING );
-	UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, TheNavMesh->GetGenerationTraceMask(), &filter, trace );
+	UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, trace );
 	DrawTrace( trace );
 
 	if ( trace->startsolid || trace->fraction >= 1.0f )
@@ -4273,7 +4147,7 @@ bool TraceAdjacentNode( int depth, const Vector& start, const Vector& end, trace
 	const float MinDistance = 1.0f;	// if we can't move at least this far, don't bother stepping up.
 
 	CTraceFilterWalkableEntities filter( NULL, COLLISION_GROUP_NONE, WALK_THRU_EVERYTHING );
-	UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, TheNavMesh->GetGenerationTraceMask(), &filter, trace );
+	UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, trace );
 	DrawTrace( trace );
 
 	// If we started in the ground for some reason, bail
@@ -4302,7 +4176,7 @@ bool TraceAdjacentNode( int depth, const Vector& start, const Vector& end, trace
 	Vector testStart( trace->endpos );
 	Vector testEnd( testStart );
 	testEnd.z += StepHeight;
-	UTIL_TraceHull( testStart, testEnd, NavTraceMins, NavTraceMaxs, TheNavMesh->GetGenerationTraceMask(), &filter, trace );
+	UTIL_TraceHull( testStart, testEnd, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, trace );
 	DrawTrace( trace );
 
 	Vector forwardTestStart = trace->endpos;
@@ -4328,7 +4202,7 @@ static bool IsNodeOverlapped( const Vector& pos, const Vector& offset )
 		end.y += offset.y * GenerationStepSize;
 		trace_t trace;
 		CTraceFilterWalkableEntities filter( NULL, COLLISION_GROUP_NONE, WALK_THRU_EVERYTHING );
-		UTIL_TraceHull( start, end, mins, maxs, TheNavMesh->GetGenerationTraceMask(), &filter, &trace );
+		UTIL_TraceHull( start, end, mins, maxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &trace );
 		if ( trace.startsolid || trace.allsolid )
 		{
 			return true;
@@ -4341,7 +4215,7 @@ static bool IsNodeOverlapped( const Vector& pos, const Vector& offset )
 
 		start = trace.endpos;
 		end.z -= HalfHumanHeight * 2;
-		UTIL_TraceHull( start, end, mins, maxs, TheNavMesh->GetGenerationTraceMask(), &filter, &trace );
+		UTIL_TraceHull( start, end, mins, maxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &trace );
 		if ( trace.startsolid || trace.allsolid )
 		{
 			return true;
@@ -4444,14 +4318,14 @@ bool CNavMesh::SampleStep( void )
 				m_currentNode->MarkAsVisited( m_generationDir );
 
 				// sanity check to not generate across the world for incremental generation
-				const float incrementalRange = nav_generate_incremental_range.GetFloat();
-				if ( m_generationMode == GENERATE_INCREMENTAL && incrementalRange > 0 )
+				const float IncrementalRange = nav_generate_incremental_range.GetFloat();
+				if ( m_generationMode == GENERATE_INCREMENTAL && IncrementalRange > 0 )
 				{
 					bool inRange = false;
 					for ( int i=0; i<m_walkableSeeds.Count(); ++i )
 					{
 						const Vector &seedPos = m_walkableSeeds[i].pos;
-						if ( (seedPos - pos).IsLengthLessThan( incrementalRange ) )
+						if ( (seedPos - pos).IsLengthLessThan( IncrementalRange ) )
 						{
 							inRange = true;
 							break;
@@ -4494,7 +4368,7 @@ bool CNavMesh::SampleStep( void )
 						Vector end( pos );
 						start.z += height;
 						end.z += height;
-						UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, GetGenerationTraceMask(), &filter, &tr );
+						UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &tr );
 						if ( !tr.startsolid && tr.fraction == 1.0f )
 						{
 							if ( !StayOnFloor( &tr ) )
@@ -4507,7 +4381,7 @@ bool CNavMesh::SampleStep( void )
 
 							start = end = from;
 							end.z += height;
-							UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, GetGenerationTraceMask(), &filter, &tr );
+							UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &tr );
 							if ( tr.fraction < 1.0f )
 							{
 								break;
@@ -4526,7 +4400,7 @@ bool CNavMesh::SampleStep( void )
 							Assert( vecToObstacleStart.LengthSqr() <= Square( GenerationStepSize ) );
 							if ( vecToObstacleStart.LengthSqr() <= Square( GenerationStepSize ) )
 							{
-								UTIL_TraceHull( end, start, NavTraceMins, NavTraceMaxs, GetGenerationTraceMask(), &filter, &tr );
+								UTIL_TraceHull( end, start, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &tr );
 								if ( !tr.startsolid && tr.fraction < 1.0 )
 								{
 									// We hit something going the other direction.  There is some obstacle between the two nodes.
@@ -4605,13 +4479,13 @@ bool CNavMesh::SampleStep( void )
 					// is not 'solid'.
 					Vector start = to + Vector( 0, 0, 0 );
 					Vector end = start + Vector( 0, 0, nav_displacement_test.GetInt() );
-					UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, GetGenerationTraceMask(), &filter, &result );
+					UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &result );
 
 					if ( result.fraction > 0 )
 					{
 						end = start;
 						start = result.endpos;
-						UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, GetGenerationTraceMask(), &filter, &result );
+						UTIL_TraceHull( start, end, NavTraceMins, NavTraceMaxs, MASK_ZOMBIESOLID_BRUSHONLY, &filter, &result );
 						if ( result.fraction < 1 )
 						{
 							// if we made it down to within StepHeight, maybe we're on a static prop
@@ -4702,7 +4576,7 @@ bool IsWalkableTraceLineClear( const Vector &from, const Vector &to, unsigned in
 	const int maxTries = 50;
 	for( int t=0; t<maxTries; ++t )
 	{
-		UTIL_TraceLine( useFrom, to, MASK_PLAYERSOLID, &traceFilter, &result );
+		UTIL_TraceLine( useFrom, to, MASK_ZOMBIESOLID, &traceFilter, &result );
 
 		// if we hit a walkable entity, try again
 		if (result.fraction != 1.0f && IsEntityWalkable( result.m_pEnt, flags ))
@@ -4725,28 +4599,6 @@ bool IsWalkableTraceLineClear( const Vector &from, const Vector &to, unsigned in
 
 	return false;
 }
-
-
-//--------------------------------------------------------------------------------------------------------------
-/**
- * Trace a hull, ignoring any entities that we can walk through
- */
-bool IsWalkableTraceHullClear( const Vector &from, const Vector &to, const Vector &mins, const Vector &maxs, unsigned int flags )
-{
-	trace_t result;
-	CTraceFilterWalkableEntities traceFilter( NULL, COLLISION_GROUP_NONE, flags );
-
-	UTIL_TraceHull( from, to, mins, maxs, MASK_PLAYERSOLID, &traceFilter, &result );
-
-	if ( result.DidHitNonWorldEntity() && IsEntityWalkable( result.m_pEnt, flags ) )
-	{
-		return true;
-	}
-
-	return !result.DidHit();
-}
-
-
 
 
 //--------------------------------------------------------------------------------------------------------------
@@ -4983,4 +4835,46 @@ void CNavMesh::PostProcessCliffAreas()
 CON_COMMAND_F( nav_gen_cliffs_approx, "Mark cliff areas, post-processing approximation", FCVAR_CHEAT )
 {
 	TheNavMesh->PostProcessCliffAreas();
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void CNavMesh::InitConnectionBlockers()
+{
+	// Make sure the list is clear.
+	m_aConnectionBlockers.Purge();
+
+	// Generate a list of connection blocker entities.
+	CFuncNavConnectionBlocker *pBlockerEntity = NULL;
+	while ( ( pBlockerEntity = static_cast<CFuncNavConnectionBlocker*>( gEntList.FindEntityByClassname( pBlockerEntity, "func_nav_connection_blocker" ) ) ) != NULL )
+	{
+		m_aConnectionBlockers.AddToTail( pBlockerEntity );
+	}
+
+	// Debug!!
+	Msg( "%d connection blockers found!\n", m_aConnectionBlockers.Count() );
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: Not being called at the moment.  Entities are destroyed as per 
+// usual, as the assumption is they won't exist in release maps. Should look 
+// into a retail or some other flag just in case they exist and destroy them.
+//-----------------------------------------------------------------------------
+void CNavMesh::ShutdownConnectionBlockers()
+{
+	// Remove all the connection blocker entities and clear the list.
+	int nConnectionBlockerCount = m_aConnectionBlockers.Count();
+	for ( int iBlock = 0; iBlock < nConnectionBlockerCount; ++iBlock )
+	{
+		CBaseEntity *pBlockerEntity = m_aConnectionBlockers[iBlock];
+		if ( !pBlockerEntity )
+			continue;
+
+		UTIL_Remove( pBlockerEntity );
+	}
+
+	m_aConnectionBlockers.Purge();
 }

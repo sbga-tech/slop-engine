@@ -6,6 +6,7 @@
 //=====================================================================================//
 
 #include "render_pch.h"
+#include "hlight_engine.h"
 #include "decal_private.h"
 #include "disp_defs.h"
 #include "disp.h"
@@ -177,6 +178,9 @@ void CDispInfo::AddDynamicLights( dlight_t *pLights, unsigned int mask )
 		Assert( !"CDispInfo::AddDynamicLights: no parent surface" );
 		return;
 	}
+
+	// §5.5 high-resolution lightmaps: these accumulations belong to the lightmap of the parent brush face.
+	hlight_engine::DynamicLightApplied( MSurf_Index( m_ParentSurfID ) );
 
 	for ( int lnum = 0; lnum < MAX_DLIGHTS && mask != 0; lnum++, mask >>= 1 )
 	{

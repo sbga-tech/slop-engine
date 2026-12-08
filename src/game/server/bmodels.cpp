@@ -9,7 +9,7 @@
 #include "mathlib/mathlib.h"
 #include "physics.h"
 #include "ndebugoverlay.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "globals.h"
 #include "filters.h"
 						 
@@ -65,7 +65,7 @@ bool CFuncWall::CreateVPhysics( void )
 	if ( pPhys )
 	{
 		int contents = modelinfo->GetModelContents( GetModelIndex() );
-		if ( ! (contents & (MASK_SOLID|MASK_PLAYERSOLID|MASK_NPCSOLID)) )
+		if ( ! (contents & (MASK_SOLID|MASK_DEFAULTPLAYERSOLID|MASK_NPCSOLID)) )
 		{
 			// leave the physics shadow there in case it has crap constrained to it
 			// but disable collisions with it
@@ -377,7 +377,6 @@ LINK_ENTITY_TO_CLASS( func_illusionary, CFuncIllusionary );
 
 void CFuncIllusionary::Spawn( void )
 {
-	SetLocalAngles( vec3_angle );
 	SetMoveType( MOVETYPE_NONE );  
 	SetSolid( SOLID_NONE );
 	SetModel( STRING( GetModelName() ) );
@@ -426,12 +425,8 @@ protected:
 
 	float GetNextMoveInterval() const;
 
-	// If our euler angle is starting to get too big, normalize it
-	void NormalizeAngleIfNeeded();
-
 	// Input handlers
 	void InputSetSpeed( inputdata_t &inputdata );
-	void InputGetSpeed( inputdata_t &inputdata );
 	void InputStart( inputdata_t &inputdata );
 	void InputStop( inputdata_t &inputdata );
 	void InputStartForward( inputdata_t &inputdata );
@@ -439,6 +434,7 @@ protected:
 	void InputToggle( inputdata_t &inputdata );
 	void InputReverse( inputdata_t &inputdata );
 	void InputStopAtStartPos( inputdata_t &inputdata );
+	void InputSnapToStartPos( inputdata_t &inputdata );
 
 	QAngle	m_vecMoveAng;
 
@@ -455,9 +451,6 @@ protected:
 	bool m_bStopAtStartPos;
 
 	bool m_bSolidBsp;				// Brush is SOLID_BSP
-
-	//outputs
-	COutputFloat m_OnGetSpeed;	// Used for polling the speed value.
 
 public:
 	Vector m_vecClientOrigin;
@@ -492,7 +485,6 @@ BEGIN_DATADESC( CFuncRotating )
 
 	// Inputs
 	DEFINE_INPUTFUNC( FIELD_FLOAT, "SetSpeed", InputSetSpeed ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "GetSpeed", InputGetSpeed ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "Start", InputStart ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "Stop", InputStop ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "Toggle", InputToggle ),
@@ -500,9 +492,7 @@ BEGIN_DATADESC( CFuncRotating )
 	DEFINE_INPUTFUNC( FIELD_VOID, "StartForward", InputStartForward ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "StartBackward", InputStartBackward ),
 	DEFINE_INPUTFUNC( FIELD_VOID, "StopAtStartPos", InputStopAtStartPos ),
-
-	// Outputs
-	DEFINE_OUTPUT(m_OnGetSpeed, "OnGetSpeed"),
+	DEFINE_INPUTFUNC( FIELD_VOID, "SnapToStartPos", InputSnapToStartPos ),
 
 END_DATADESC()
 
@@ -523,17 +513,34 @@ void SendProxy_FuncRotatingOrigin( const SendProp *pProp, const void *pStruct, c
 	SendProxy_Origin( pProp, pStruct, pData, pOut, iElement, objectID );
 }
 
+/*
+extern void SendProxy_Angles( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID );
+void SendProxy_FuncRotatingAngles( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID )
+{
+	CFuncRotating *entity = (CFuncRotating*)pStruct;
+	Assert( entity );
+	if ( entity->HasSpawnFlags(SF_BRUSH_ROTATE_CLIENTSIDE) )
+	{
+		const QAngle *a = &entity->m_vecClientAngles;
+		pOut->m_Vector[ 0 ] = anglemod( a->x );
+		pOut->m_Vector[ 1 ] = anglemod( a->y );
+		pOut->m_Vector[ 2 ] = anglemod( a->z );
+		return;
+	}
+
+	SendProxy_Angles( pProp, pStruct, pData, pOut, iElement, objectID );
+}
+*/
 void SendProxy_FuncRotatingAngle( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID)
 {
-	vec_t const *qa = (vec_t *)pData;
-
-#ifdef TF_DLL
 	CFuncRotating *entity = (CFuncRotating*)pStruct;
 	Assert( entity );
 
+	vec_t const *qa = (vec_t *)pData;
 	vec_t const *ea = entity->GetLocalAngles().Base();
 
 	// Assert its actually an index into m_angRotation if not this won't work
+
 	Assert( (uintp)qa >= (uintp)ea && (uintp)qa < (uintp)ea + sizeof( QAngle ));
 
 	if ( entity->HasSpawnFlags(SF_BRUSH_ROTATE_CLIENTSIDE) )
@@ -543,7 +550,6 @@ void SendProxy_FuncRotatingAngle( const SendProp *pProp, const void *pStruct, co
 		pOut->m_Float = anglemod( (*a)[ qa - ea ] );
 		return;
 	}
-#endif
 
 	pOut->m_Float = anglemod( *qa );
 
@@ -554,7 +560,6 @@ void SendProxy_FuncRotatingAngle( const SendProp *pProp, const void *pStruct, co
 extern void SendProxy_SimulationTime( const SendProp *pProp, const void *pStruct, const void *pVarData, DVariant *pOut, int iElement, int objectID );
 void SendProxy_FuncRotatingSimulationTime( const SendProp *pProp, const void *pStruct, const void *pVarData, DVariant *pOut, int iElement, int objectID )
 {
-#ifdef TF_DLL
 	CFuncRotating *entity = (CFuncRotating*)pStruct;
 	Assert( entity );
 	if ( entity->HasSpawnFlags(SF_BRUSH_ROTATE_CLIENTSIDE) )
@@ -562,7 +567,6 @@ void SendProxy_FuncRotatingSimulationTime( const SendProp *pProp, const void *pS
 		pOut->m_Int = 0;
 		return;
 	}
-#endif
 
 	SendProxy_SimulationTime( pProp, pStruct, pVarData, pOut, iElement, objectID );
 }
@@ -712,11 +716,6 @@ void CFuncRotating::Spawn( )
 		SetThink( &CFuncRotating::SUB_CallUseToggle );
 		SetNextThink( gpGlobals->curtime + .2 );	// leave a magic delay for client to start up
 	}
-	else
-	{
-		SetThink( &CFuncRotating::NormalizeAngleIfNeeded );
-		SetNextThink( gpGlobals->curtime + .2 );
-	}
 
 	//
 	// Can this brush inflict pain?
@@ -742,13 +741,11 @@ void CFuncRotating::Spawn( )
 		SetSolid( SOLID_BSP );
 	}
 
-#ifdef TF_DLL
 	if ( HasSpawnFlags(SF_BRUSH_ROTATE_CLIENTSIDE) )
 	{
 		m_vecClientOrigin = GetLocalOrigin();
 		m_vecClientAngles = GetLocalAngles();
 	}
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -841,7 +838,8 @@ void CFuncRotating::RampPitchVol( void )
 	//
 	// Update the fan's volume and pitch.
 	//
-	CBroadcastRecipientFilter filter;
+	CPASAttenuationFilter filter( GetAbsOrigin(), m_flAttenuation );
+	filter.MakeReliable();
 
 	EmitSound_t ep;
 	ep.m_nChannel = CHAN_STATIC;
@@ -866,42 +864,6 @@ float CFuncRotating::GetNextMoveInterval() const
 	}
 	return 0.1f;
 }
-
-//-----------------------------------------------------------------------------
-// Purpose: stop our rotation value from becoming too large
-//-----------------------------------------------------------------------------
-void CFuncRotating::NormalizeAngleIfNeeded()
-{
-	// entity max angle is 1000 rotations, so we'll renormalize after ~200.
-	// note that we expect this to be a multiple of 360
-	static const float kMaxAngle = 200 * 360.0f;
-	
-	// check our rotation for normalization every 15-30 seconds.
-	static const float kTimeToRenormalize = 15.0f;
-
-	// check angle
-	QAngle angle = GetLocalAngles();
-	bool ok = true;
-	if ( angle.x > kMaxAngle )  { ok = false; angle.x -= kMaxAngle; }
-	if ( angle.x < -kMaxAngle ) { ok = false; angle.x += kMaxAngle; }
-	if ( angle.y > kMaxAngle )  { ok = false; angle.y -= kMaxAngle; }
-	if ( angle.y < -kMaxAngle ) { ok = false; angle.y += kMaxAngle; }
-	if ( angle.z > kMaxAngle )  { ok = false; angle.z -= kMaxAngle; }
-	if ( angle.z < -kMaxAngle ) { ok = false; angle.z += kMaxAngle; }
-
-	// if we changed it, update with new values
-	if ( !ok )
-	{
-		// Disable interpolation on this entity for 1 frame (so it doesn't 'spin backwards 100 times')
-		AddEffects( EF_NOINTERP );
-		SetLocalAngles( angle );
-	}
-
-	// think at semi-random intervals so func rotatings don't all stack up on the same tick
-	SetThink( &CFuncRotating::NormalizeAngleIfNeeded );
-	SetNextThink( gpGlobals->curtime + RandomFloat( kTimeToRenormalize, kTimeToRenormalize * 2.0f ) );
-}
-
 
 //-----------------------------------------------------------------------------
 // Purpose: Sets the current speed to the given value and manages the sound effects.
@@ -961,7 +923,8 @@ void CFuncRotating::UpdateSpeed( float flNewSpeed )
 	if ( ( flOldSpeed == 0 ) && ( m_flSpeed != 0 ) )
 	{
 		// Starting to move - emit the sound.
-		CBroadcastRecipientFilter filter;
+		CPASAttenuationFilter filter( GetAbsOrigin(), m_flAttenuation );
+		filter.MakeReliable();
 	
 		EmitSound_t ep;
 		ep.m_nChannel = CHAN_STATIC;
@@ -1259,10 +1222,6 @@ void CFuncRotating::RotatingUse( CBaseEntity *pActivator, CBaseEntity *pCaller, 
 	{
 		SetTargetSpeed( m_flMaxSpeed );
 	}
-
-	// start renormalization thinker
-	SetThink( &CFuncRotating::NormalizeAngleIfNeeded );
-	SetNextThink( gpGlobals->curtime + 0.2f );
 }
 
 
@@ -1290,16 +1249,6 @@ void CFuncRotating::InputSetSpeed( inputdata_t &inputdata )
 	SetTargetSpeed( clamp( flSpeed, 0, 1 ) * m_flMaxSpeed );
 }
 
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
-void CFuncRotating::InputGetSpeed( inputdata_t &inputdata )
-{
-	float flOutValue = m_flSpeed;
-	if ( flOutValue < 0 )
-		flOutValue *= -1;
-
-	m_OnGetSpeed.Set( flOutValue, inputdata.pActivator, inputdata.pCaller );
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: Input handler to start the rotator spinning.
@@ -1350,6 +1299,17 @@ void CFuncRotating::InputStopAtStartPos( inputdata_t &inputdata )
 	m_bStopAtStartPos = true;
 	SetTargetSpeed( 0 );
 	SetMoveDoneTime( GetNextMoveInterval() );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : &inputdata - 
+//-----------------------------------------------------------------------------
+void CFuncRotating::InputSnapToStartPos( inputdata_t &inputdata )
+{
+	m_bStopAtStartPos = false;
+	SetTargetSpeed( 0 );
+	SetLocalAngles( m_angStart );
 }
 
 //-----------------------------------------------------------------------------
@@ -1446,7 +1406,10 @@ void CFuncVPhysicsClip::Spawn( void )
 	SetModel( STRING( GetModelName() ) );
 	AddEffects( EF_NODRAW );
 	CreateVPhysics();
-	VPhysicsGetObject()->EnableCollisions( !m_bDisabled );
+	if( IPhysicsObject * pPhysicsObject = VPhysicsGetObject() )
+	{
+		pPhysicsObject->EnableCollisions( !m_bDisabled );
+	}
 }
 
 

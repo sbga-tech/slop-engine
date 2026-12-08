@@ -9520,7 +9520,7 @@ bool CItemLevelingDefinition::BInitFromKV( KeyValues *pKVItemLevel, CEconItemSch
 void ReloadMasterItemSchema( void )
 {
 	// This command does nothing on the public universe.
-	if ( steamapicontext->SteamUtils() && steamapicontext->SteamUtils()->GetConnectedUniverse() == k_EUniversePublic )
+	if ( SteamUtils() && SteamUtils()->GetConnectedUniverse() == k_EUniversePublic )
 		return;
 
 	CUtlVector< CUtlString > vecErrors;

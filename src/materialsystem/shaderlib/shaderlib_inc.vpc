@@ -1,4 +1,4 @@
-
+﻿
 $Project
 {
 	$Folder "ShaderLib"
@@ -15,10 +15,10 @@ $Project
 	{
 		$File	"$SHADERLIBDIR\shaderDLL_Global.h"
 		$File	"$SHADERLIBDIR\shaderlib_cvar.h"
-		$File	"$SRCDIR\public\shaderlib\BaseShader.h"
-		$File	"$SRCDIR\public\shaderlib\cshader.h"
-		$File	"$SRCDIR\public\shaderlib\ShaderDLL.h"
-		$File	"$SRCDIR\public\shaderlib\commandbuilder.h"
+		$File	"$SRCDIR\materialsystem\private\shaderlib\BaseShader.h"
+		$File	"$SRCDIR\materialsystem\private\shaderlib\cshader.h"
+		$File	"$SRCDIR\materialsystem\private\shaderlib\ShaderDLL.h"
+		$File	"$SRCDIR\materialsystem\private\shaderlib\commandbuilder.h"
 	}
 
 	}

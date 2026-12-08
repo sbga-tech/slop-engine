@@ -8,7 +8,6 @@
 #include "cbase.h"
 #include "lights.h"
 #include "world.h"
-#include "env_cascade_light.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -219,7 +218,7 @@ void CLight::FadeThink(void)
 	{
 		char sCurString[2];
 		sCurString[0] = m_iCurrentFade;
-		sCurString[1] = NULL;
+		sCurString[1] = 0;
 		engine->LightStyle(m_iStyle, sCurString);
 
 		// UNDONE: Consider making this settable war to control fade speed
@@ -234,6 +233,7 @@ LINK_ENTITY_TO_CLASS( light_spot, CLight );
 LINK_ENTITY_TO_CLASS( light_glspot, CLight );
 LINK_ENTITY_TO_CLASS( light_directional, CLight );
 
+
 class CEnvLight : public CLight
 {
 public:
@@ -247,35 +247,20 @@ LINK_ENTITY_TO_CLASS( light_environment, CEnvLight );
 
 bool CEnvLight::KeyValue( const char *szKeyName, const char *szValue )
 {
-	bool bSuccess = true;
 	if (FStrEq(szKeyName, "_light"))
-	{
-		int tmp[4];
-		V_StringToIntArray( tmp, 4, szValue );
-		CCascadeLight::SetLightColor( tmp[0], tmp[1], tmp[2], tmp[3] );
-	}
-	else if ( FStrEq( szKeyName, "_ambient" ) )
 	{
 		// nothing
 	}
 	else
 	{
-		bSuccess = BaseClass::KeyValue( szKeyName, szValue );
+		return BaseClass::KeyValue( szKeyName, szValue );
 	}
 
-	if ( FStrEq( szKeyName, "pitch" ) )
-	{
-		CCascadeLight::SetEnvLightShadowPitch( atof( szValue ) );
-	}
-
-	CCascadeLight::SetEnvLightShadowAngles( GetAbsAngles() );
-		
-	return bSuccess;
+	return true;
 }
+
 
 void CEnvLight::Spawn( void )
 {
 	BaseClass::Spawn( );
-		
-	CCascadeLight::SetEnvLightShadowAngles( GetAbsAngles() );
 }

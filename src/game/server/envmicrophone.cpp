@@ -17,7 +17,7 @@
 #include "soundent.h"
 #include "envmicrophone.h"
 #include "soundflags.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "filters.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -48,6 +48,7 @@ BEGIN_DATADESC( CEnvMicrophone )
 	DEFINE_KEYFIELD(m_iSpeakerDSPPreset, FIELD_INTEGER, "speaker_dsp_preset" ),
 	DEFINE_KEYFIELD(m_flMaxRange, FIELD_FLOAT, "MaxRange"),
 	DEFINE_AUTO_ARRAY(m_szLastSound, FIELD_CHARACTER),
+	DEFINE_FIELD( m_iLastRoutedFrame, FIELD_INTEGER ),
 
 	DEFINE_INPUTFUNC(FIELD_VOID, "Enable", InputEnable),
 	DEFINE_INPUTFUNC(FIELD_VOID, "Disable", InputDisable),
@@ -185,7 +186,7 @@ void CEnvMicrophone::ActivateSpeaker( void )
 	{
 		// We've got a speaker to play heard sounds through. To do this, we need to add ourselves 
 		// to the list of microphones who want to be told whenever a sound is played.
-		if ( s_Microphones.Find( this ) == -1 )
+		if ( s_Microphones.Find(this) == -1 )
 		{
 			s_Microphones.AddToTail( this );
 		}
@@ -366,28 +367,12 @@ void CEnvMicrophone::SetSensitivity( float flSensitivity )
 	m_flSensitivity = flSensitivity;
 }
 
-void CEnvMicrophone::SetMaxRange( float flMaxRange )
-{
-	m_flMaxRange = flMaxRange;
-}
-
 void CEnvMicrophone::SetSpeakerName( string_t iszSpeakerName )
 {
 	m_iszSpeakerName = iszSpeakerName;
 
 	// Set the speaker to null. This will force it to find the speaker next time a sound is routed.
 	m_hSpeaker = NULL;
-	ActivateSpeaker();
-}
-
-
-//--------------------------------------------------------------------------------------------------
-// Same as above, but skips the speaker name lookup
-//--------------------------------------------------------------------------------------------------
-void CEnvMicrophone::SetSpeaker( string_t iszSpeakerName, EHANDLE hSpeaker )
-{
-	m_iszSpeakerName = iszSpeakerName;
-	m_hSpeaker = hSpeaker;
 	ActivateSpeaker();
 }
 
@@ -489,7 +474,23 @@ MicrophoneResult_t CEnvMicrophone::SoundPlayed( int entindex, const char *soundn
 		}
 	}
 
+	// If we routed an identical sounds this frame, we ignore this one. This fixes an 
+	// issue with Scenes that play the same sound once for each player in the game, with
+	// a local filter.
+	if ( m_iLastRoutedFrame == gpGlobals->framecount && m_szLastSound[0] )
+	{
+		if ( !Q_strcmp(m_szLastSound,soundname) )
+			return ( (m_spawnflags & SF_MICROPHONE_SWALLOW_ROUTED_SOUNDS) ? MicrophoneResult_Swallow : MicrophoneResult_Ok );
+	}
+
 	m_bAvoidFeedback = true;
+
+#if defined( LEFT4DEAD )
+	// Robin: L4D uses these to reroute vital instructions. Fixing the bug that caused rerouting of 
+	// multiple versions of speech caused the sounds to be too quiet. With 2 days to go, I'm just
+	// clamping all rerouted mic sounds to max volume.
+	flVolume = 1.0;
+#endif
 
 	// Add the speaker flag. Detected at playback and applies the speaker filter.
 	iFlags |= SND_SPEAKER;
@@ -510,6 +511,7 @@ MicrophoneResult_t CEnvMicrophone::SoundPlayed( int entindex, const char *soundn
 
 	Q_strncpy( m_szLastSound, soundname, sizeof(m_szLastSound) );
 	m_OnRoutedSound.FireOutput( this, this, 0 );
+	m_iLastRoutedFrame = gpGlobals->framecount;
 
 	m_bAvoidFeedback = false;
 
@@ -526,14 +528,6 @@ MicrophoneResult_t CEnvMicrophone::SoundPlayed( int entindex, const char *soundn
 	}
 
 	return MicrophoneResult_Ok;
-}
-
-void CEnvMicrophone::SoundStopped( const char *soundname )
-{
-	if ( m_hSpeaker )
-	{
-		CBaseEntity::StopSound( m_hSpeaker->entindex(), CHAN_STATIC, soundname, true );
-	}
 }
 
 
@@ -581,20 +575,4 @@ bool CEnvMicrophone::OnSoundPlayed( int entindex, const char *soundname, soundle
 	}
 
 	return bSwallowed;
-}
-
-void CEnvMicrophone::OnSoundStopped( const char *soundname )
-{
-	// Loop through all registered microphones and tell them which sound to stop
-	int iCount = s_Microphones.Count();
-	if ( iCount > 0 )
-	{
-		for ( int i = iCount - 1; i >= 0; i-- )
-		{
-			if ( s_Microphones[i] )
-			{
-				s_Microphones[i]->SoundStopped( soundname );
-			}
-		}
-	}
 }

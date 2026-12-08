@@ -10,14 +10,12 @@
 #pragma once
 #endif
 
-#include "GameEventListener.h"
-#include "../common/xlast_csgo/csgo.spa.h"
+#include "gameeventlistener.h"
 #include "iachievementmgr.h"
 
 #define AWARD_ID_NONE ""
 
 class CAchievementMgr;
-class IPlayerLocal;
 
 //
 // Base class for achievements
@@ -51,7 +49,7 @@ public:
 	void SetStoreProgressInSteam( bool bStoreProgressInSteam ) { m_bStoreProgressInSteam = bStoreProgressInSteam; }
 	bool StoreProgressInSteam() { return m_bStoreProgressInSteam; }
 	virtual bool ShouldShowProgressNotification() { return true; }
-	virtual void OnPlayerStatsUpdate( int nUserSlot ) {}
+	virtual void OnPlayerStatsUpdate() {}
 
 	virtual bool ShouldSaveWithGame();
 	bool ShouldSaveGlobal();
@@ -64,15 +62,8 @@ public:
 	virtual bool IsAchieved() { return m_bAchieved; }
 	virtual bool IsActive();
 	virtual bool IsAvailable(); // Is this achievement available?  Might need DLC, etc
-	virtual bool LocalPlayerCanEarn( void ) { return true; }
 	void SetAchieved( bool bAchieved ) { m_bAchieved = bAchieved; }
 	virtual void CheckAssetAwards( int nSlotId ) {}
-	virtual bool IsMetaAchievement() { return false; }
-
-	virtual void OnAchieved( void ) {}
-	uint32 GetUnlockTime( void ) const { return m_uUnlockTime; }
-	void SetUnlockTime( uint32 unlockTime ) { m_uUnlockTime = unlockTime; }
-
 	uint64 GetComponentBits() { return m_iComponentBits; }
 	virtual int GetNumComponents() { return m_iNumComponents; }
 	virtual const char *GetComponentDisplayString( int iComponent );
@@ -96,11 +87,6 @@ public:
 	virtual void ReadProgress( IPlayerLocal *pPlayer ) {}
 	virtual bool WriteProgress( IPlayerLocal *pPlayer ) { return false; }
 
-	virtual void GetSettings( KeyValues* pNodeOut );				// serialize
-	virtual void ApplySettings( /* const */ KeyValues* pNodeIn );	// unserialize
-
-	virtual void Think( void ) { return; }
-	
 	// XBox Asset Awards
 	void SetAssetAward( const char* assetAwardName );
 	void SetAssetAwardID( int iAssetAwardID ) { m_iAssetAwardID = iAssetAwardID; }
@@ -118,14 +104,12 @@ protected:
 	void SetInflictorEntityNameFilter( const char *pEntityName );
 	void SetMapNameFilter( const char *pMapName );
 	void SetComponentPrefix( const char *pPrefix );
-	void IncrementCount( int iOptIncrement = 0 );
+	virtual void IncrementCount();
 	void EvaluateNewAchievement();
 	void AwardAchievement();
 	void ShowProgressNotification();
 	void HandleProgressUpdate();
 	virtual void CalcProgressMsgIncrement();
-	void SetNextThink( float flThinkTime );
-	void ClearThink( void );
 
 	const char *m_pszName;								// name of this achievement
 	int m_iAchievementID;								// ID of this achievement
@@ -149,7 +133,6 @@ protected:
 	const char *m_pszComponentPrefix;
 	int			m_iComponentPrefixLen;
 	bool		m_bAchieved;							// is this achievement achieved
-	uint32		m_uUnlockTime;							// time_t that this achievement was unlocked (0 if before Steamworks unlock time support)
 	int			m_iCount;								// # of steps satisfied toward this achievement (only valid if not achieved)
 	int			m_iProgressShown;						// # of progress msgs we've shown
 	uint64		m_iComponentBits;						// bitfield of components achieved
@@ -211,11 +194,6 @@ class CAchievement_AchievedCount : public CBaseAchievement
 public:
 	void Init();
 	virtual void OnSteamUserStatsStored( void );
-	virtual bool IsMetaAchievement() { return true; }
-
-	int GetLowRange() { return m_iLowRange; }
-	int GetHighRange() { return m_iHighRange; }
-	int GetNumRequired() { return m_iNumRequired; }
 
 protected:
 	void SetAchievementsRequired( int iNumRequired, int iLowRange, int iHighRange );

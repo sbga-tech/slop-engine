@@ -18,7 +18,8 @@
 #include "mapentities_shared.h"
 #include "debugoverlay_shared.h"
 #include "coordsize.h"
-#include "vphysics/performance.h"
+#include "vphysics2_interface_flags.h"
+#include "vphysics2/actor_interface.h"
 
 #ifdef CLIENT_DLL
 	#include "c_te_effect_dispatch.h"
@@ -30,7 +31,7 @@
 	#include "waterbullet.h"
 	#include "func_break.h"
 
-	#include "GameStats.h"
+	#include "gamestats.h"
 
 #endif
 
@@ -41,7 +42,7 @@ ConVar hl2_episodic( "hl2_episodic", "0", FCVAR_REPLICATED );
 #endif//HL2_EPISODIC
 
 #ifdef PORTAL
-	#include "portal_base2d_shared.h"
+	#include "prop_portal_shared.h"
 #endif
 
 #include "rumble_shared.h"
@@ -58,38 +59,11 @@ ConVar hl2_episodic( "hl2_episodic", "0", FCVAR_REPLICATED );
 bool CBaseEntity::m_bAllowPrecache = false;
 bool CBaseEntity::sm_bAccurateTriggerBboxChecks = true;	// set to false for legacy behavior in ep1
 
-// Set default max values for entities based on the existing constants from elsewhere
-float k_flMaxEntityPosCoord = MAX_COORD_FLOAT;
-float k_flMaxEntityEulerAngle = 360.0 * 1000.0f; // really should be restricted to +/-180, but some code doesn't adhere to this.  It gets wrapped eventually
-float k_flMaxEntitySpeed = k_flMaxVelocity;
-float k_flMaxEntitySpinRate = k_flMaxAngularVelocity;
-
-ConVar  sv_clamp_unsafe_velocities( "sv_clamp_unsafe_velocities", "1", FCVAR_REPLICATED | FCVAR_RELEASE, "Whether the server will attempt to clamp velocities that could cause physics bugs or crashes." );
 
 ConVar	ai_shot_bias_min( "ai_shot_bias_min", "-1.0", FCVAR_REPLICATED );
 ConVar	ai_shot_bias_max( "ai_shot_bias_max", "1.0", FCVAR_REPLICATED );
 ConVar	ai_debug_shoot_positions( "ai_debug_shoot_positions", "0", FCVAR_REPLICATED | FCVAR_CHEAT );
 
-// Utility func to throttle rate at which the "reasonable position" spew goes out
-static double s_LastEntityReasonableEmitTime = -DBL_MAX;
-bool CheckEmitReasonablePhysicsSpew()
-{
-
-	// Reported recently?
-	double now = Plat_FloatTime();
-	if ( now >= s_LastEntityReasonableEmitTime && now < s_LastEntityReasonableEmitTime + 5.0 )
-	{
-		// Already reported recently
-		return false;
-	}
-
-	// Not reported recently.  Report it now
-	s_LastEntityReasonableEmitTime = now;
-	return true;
-}
-
-
-DEFINE_LOGGING_CHANNEL_NO_TAGS( LOG_DEVELOPER_VERBOSE, "DeveloperVerbose" );
 
 //-----------------------------------------------------------------------------
 // Purpose: Spawn some blood particles
@@ -192,11 +166,6 @@ void CBaseEntity::SetEffects( int nEffects )
 {
 	if ( nEffects != m_fEffects )
 	{
-#if defined ( CLIENT_DLL )
-		bool bFastReflectionChanged =
-			( (nEffects & EF_MARKED_FOR_FAST_REFLECTION ) != ( m_fEffects & EF_MARKED_FOR_FAST_REFLECTION ) );
-#endif
-
 #if !defined( CLIENT_DLL )
 #ifdef HL2_EPISODIC
 		// Hack for now, to avoid player emitting radius with his flashlight
@@ -232,13 +201,6 @@ void CBaseEntity::SetEffects( int nEffects )
 		DispatchUpdateTransmitState();
 #else
 		UpdateVisibility();
-		if ( bFastReflectionChanged )
-		{
-			OnFastReflectionRenderingChanged();
-		}
-		OnDisableShadowDepthRenderingChanged();
-		OnDisableCSMRenderingChanged();
-		OnShadowDepthRenderingCacheableStateChanged();
 #endif
 	}
 }
@@ -258,8 +220,7 @@ void CBaseEntity::AddEffects( int nEffects )
 #endif // HL2_EPISODIC
 #endif // !CLIENT_DLL
 
-	m_fEffects |= nEffects;
-
+	m_fEffects |= nEffects; 
 #if !defined( CLIENT_DLL )
 	if ( nEffects & ( EF_NOINTERP ) )
 	{
@@ -281,15 +242,6 @@ void CBaseEntity::AddEffects( int nEffects )
 		UpdateVisibility();
 #endif
 	}
-
-#ifdef CLIENT_DLL
-	if ( nEffects & EF_MARKED_FOR_FAST_REFLECTION )
-	{
-		OnFastReflectionRenderingChanged();
-	}
-	OnDisableShadowDepthRenderingChanged();
-	OnShadowDepthRenderingCacheableStateChanged();
-#endif
 }
 
 void CBaseEntity::SetBlocksLOS( bool bBlocksLOS )
@@ -393,40 +345,6 @@ bool CBaseEntity::KeyValue( const char *szKeyName, const char *szValue )
 		return true;
 	}
 
-	if ( FStrEq( szKeyName, "drawinfastreflection" ) )
-	{
-		int val = atoi( szValue );
-		if (val)
-		{
-			AddEffects( EF_MARKED_FOR_FAST_REFLECTION );
-		}
-		return true;
-	}
-
-	if ( FStrEq( szKeyName, "disableshadowdepth" ) )
-	{
-		int val = atoi( szValue );
-		if (val)
-		{
-			AddEffects( EF_NOSHADOWDEPTH );
-		}
-		return true;
-	}
-
-	if ( FStrEq( szKeyName, "shadowdepthnocache" ) )
-	{
-		int val = atoi( szValue );
-		if ( val == 1 )
-		{
-			AddEffects( EF_SHADOWDEPTH_NOCACHE );
-		}
-		else if ( val == 2 )
-		{
-			RemoveEffects( EF_SHADOWDEPTH_NOCACHE );
-		}
-		return true;
-	}
-
 	if ( FStrEq( szKeyName, "mins" ))
 	{
 		Vector mins;
@@ -449,16 +367,6 @@ bool CBaseEntity::KeyValue( const char *szKeyName, const char *szValue )
 		if (val)
 		{
 			AddEffects( EF_NORECEIVESHADOW );
-		}
-		return true;
-	}
-
-	if ( FStrEq( szKeyName, "disableflashlight" ))
-	{
-		int val = atoi( szValue );
-		if (val)
-		{
-			AddEffects( EF_NOFLASHLIGHT );
 		}
 		return true;
 	}
@@ -525,7 +433,7 @@ bool CBaseEntity::KeyValue( const char *szKeyName, const char *szValue )
 	
 	if ( FStrEq( szKeyName, "targetname" ) )
 	{
-		SetName( AllocPooledString( szValue ) );
+		m_iName = AllocPooledString( szValue );
 		return true;
 	}
 
@@ -535,12 +443,7 @@ bool CBaseEntity::KeyValue( const char *szKeyName, const char *szValue )
 		for ( datamap_t *dmap = GetDataDescMap(); dmap != NULL; dmap = dmap->baseMap )
 		{
 			if ( ::ParseKeyvalue(this, dmap->dataDesc, dmap->dataNumFields, szKeyName, szValue) )
-			{
-				//we don't know what changed, so mark us as fully invalid
-				if( edict() )
-					edict()->StateChanged();
 				return true;
-			}
 		}
 	}
 	else
@@ -568,10 +471,6 @@ bool CBaseEntity::KeyValue( const char *szKeyName, const char *szValue )
 
 			if ( ::ParseKeyvalue(this, dmap->dataDesc, dmap->dataNumFields, szKeyName, szValue) )
 			{
-				//we don't know what changed, so mark us as fully invalid
-				if( edict() )
-					edict()->StateChanged();
-
 				if ( printKeyHits )
 					Msg( "(%s) key: %-16s value: %s\n", debugName, szKeyName, szValue );
 				
@@ -617,15 +516,6 @@ bool CBaseEntity::KeyValue( const char *szKeyName, float flValue )
 	char	string[256];
 
 	Q_snprintf(string,sizeof(string), "%f", flValue );
-
-	return KeyValue( szKeyName, string );
-}
-
-bool CBaseEntity::KeyValue( const char *szKeyName, int nValue ) 
-{
-	char	string[256];
-
-	Q_snprintf(string,sizeof(string), "%d", nValue );
 
 	return KeyValue( szKeyName, string );
 }
@@ -683,12 +573,6 @@ bool CBaseEntity::GetKeyValue( const char *szKeyName, char *szValue, int iMaxLen
 	if ( FStrEq( szKeyName, "disablereceiveshadows" ))
 	{
 		Q_snprintf( szValue, iMaxLen, "%d", IsEffectActive( EF_NORECEIVESHADOW ) );
-		return true;
-	}
-
-	if ( FStrEq( szKeyName, "disableflashlight" ))
-	{
-		Q_snprintf( szValue, iMaxLen, "%d", IsEffectActive( EF_NOFLASHLIGHT ) );
 		return true;
 	}
 
@@ -769,19 +653,10 @@ void CBaseEntity::SetPredictionRandomSeed( const CUserCmd *cmd )
 	if ( !cmd )
 	{
 		m_nPredictionRandomSeed = -1;
-
-		#ifndef CLIENT_DLL
-		m_nPredictionRandomSeedServer = -1;
-		#endif
-
 		return;
 	}
 
 	m_nPredictionRandomSeed = ( cmd->random_seed );
-
-	#ifndef CLIENT_DLL
-	m_nPredictionRandomSeedServer = ( cmd->server_random_seed );
-	#endif
 }
 
 
@@ -790,15 +665,15 @@ void CBaseEntity::SetPredictionRandomSeed( const CUserCmd *cmd )
 //------------------------------------------------------------------------------
 void CBaseEntity::DecalTrace( trace_t *pTrace, char const *decalName )
 {
-	int idx = decalsystem->GetDecalIndexForName( decalName );
-	if ( idx < 0 )
+	int index = decalsystem->GetDecalIndexForName( decalName );
+	if ( index < 0 )
 		return;
 
 	Assert( pTrace->m_pEnt );
 
 	CBroadcastRecipientFilter filter;
 	te->Decal( filter, 0.0, &pTrace->endpos, &pTrace->startpos,
-		pTrace->GetEntityIndex(), pTrace->hitbox, idx );
+		pTrace->GetEntityIndex(), pTrace->hitbox, index );
 }
 
 //-----------------------------------------------------------------------------
@@ -855,6 +730,10 @@ char const *CBaseEntity::DamageDecal( int bitsDamageType, int gameMaterial )
 	if ( bitsDamageType == DMG_SLASH )
 		return "ManhackCut";
 
+	// TERROR: no decals for bashing
+	if ( bitsDamageType == DMG_CLUB )
+		return "";
+
 	// This will get translated at a lower layer based on game material
 	return "Impact.Concrete";
 }
@@ -864,12 +743,7 @@ char const *CBaseEntity::DamageDecal( int bitsDamageType, int gameMaterial )
 //-----------------------------------------------------------------------------
 int	CBaseEntity::GetIndexForThinkContext( const char *pszContext )
 {
-#ifdef _DEBUG
-	// Think context names are only MAX_CONTEXT_LENGTH buffers, so avoid an error by
-	// registering too long names that will end up stomping other think function ticks
-	AssertFatal( V_strnlen( pszContext, MAX_CONTEXT_LENGTH + 1 ) < MAX_CONTEXT_LENGTH );
-#endif
-	for ( int i = 0; i < m_aThinkFunctions.Count(); i++ )
+	for ( int i = 0; i < m_aThinkFunctions.Size(); i++ )
 	{
 		if ( !Q_strncmp( STRING( m_aThinkFunctions[i].m_iszContext ), pszContext, MAX_CONTEXT_LENGTH ) )
 			return i;
@@ -904,10 +778,8 @@ int CBaseEntity::RegisterThinkContext( const char *szContext )
 BASEPTR	CBaseEntity::ThinkSet( BASEPTR func, float thinkTime, const char *szContext )
 {
 #if !defined( CLIENT_DLL )
-#if defined( _DEBUG )
-#if defined( __clang__ ) 
-	COMPILE_TIME_ASSERT( sizeof( func ) == sizeof( m_pfnThink ) );
-#elif defined( GNUC ) || defined( COMPILER_PS3 ) || defined( PLATFORM_64BITS )
+#ifdef _DEBUG
+#ifdef GNUC
 	COMPILE_TIME_ASSERT( sizeof(func) == 8 );
 #else
 	COMPILE_TIME_ASSERT( sizeof(func) == 4 );
@@ -921,19 +793,23 @@ BASEPTR	CBaseEntity::ThinkSet( BASEPTR func, float thinkTime, const char *szCont
 		m_pfnThink = func;
 #if !defined( CLIENT_DLL )
 #ifdef _DEBUG
-		FunctionCheck( reinterpret_cast<inputfunc_t>(m_pfnThink), "BaseThinkFunc" ); 
+		FunctionCheck( *(reinterpret_cast<void **>(&m_pfnThink)), "BaseThinkFunc" ); 
 #endif
 #endif
 		return m_pfnThink;
 	}
 
-	// RegisterThinkContext will find a registered context or register a new one
-	int iIndex = RegisterThinkContext( szContext );
+	// Find the think function in our list, and if we couldn't find it, register it
+	int iIndex = GetIndexForThinkContext( szContext );
+	if ( iIndex == NO_THINK_CONTEXT )
+	{
+		iIndex = RegisterThinkContext( szContext );
+	}
 
 	m_aThinkFunctions[ iIndex ].m_pfnThink = func;
 #if !defined( CLIENT_DLL )
 #ifdef _DEBUG
-	FunctionCheck( reinterpret_cast<inputfunc_t>(m_aThinkFunctions[ iIndex ].m_pfnThink), szContext ); 
+	FunctionCheck( *(reinterpret_cast<void **>(&m_aThinkFunctions[ iIndex ].m_pfnThink)), szContext ); 
 #endif
 #endif
 
@@ -952,13 +828,17 @@ BASEPTR	CBaseEntity::ThinkSet( BASEPTR func, float thinkTime, const char *szCont
 void CBaseEntity::SetNextThink( float thinkTime, const char *szContext )
 {
 	int thinkTick = ( thinkTime == TICK_NEVER_THINK ) ? TICK_NEVER_THINK : TIME_TO_TICKS( thinkTime );
+	if ( thinkTick == 0 && thinkTime > 0 )
+	{
+		thinkTick = 1;
+	}
 
 	// Are we currently in a think function with a context?
 	int iIndex = 0;
 	if ( !szContext )
 	{
 #ifdef _DEBUG
-		if ( m_iCurrentThinkContext != NO_THINK_CONTEXT && m_aThinkFunctions.Count() )
+		if ( m_iCurrentThinkContext != NO_THINK_CONTEXT )
 		{
 			Msg( "Warning: Setting base think function within think context %s\n", STRING(m_aThinkFunctions[m_iCurrentThinkContext].m_iszContext) );
 		}
@@ -971,8 +851,12 @@ void CBaseEntity::SetNextThink( float thinkTime, const char *szContext )
 	}
 	else
 	{
-		// RegisterThinkContext will find a registered context or register a new one
-		iIndex = RegisterThinkContext( szContext );
+		// Find the think function in our list, and if we couldn't find it, register it
+		iIndex = GetIndexForThinkContext( szContext );
+		if ( iIndex == NO_THINK_CONTEXT )
+		{
+			iIndex = RegisterThinkContext( szContext );
+		}
 	}
 
 	// Old system
@@ -1273,33 +1157,6 @@ int	CBaseEntity::GetNextThinkTick( int nContextIndex ) const
 	return m_aThinkFunctions[nContextIndex].m_nNextThinkTick; 
 }
 
-int CheckEntityVelocity( Vector &v )
-{
-	// If we're not clamping, then return that everything is fine, just fine.
-	if ( !sv_clamp_unsafe_velocities.GetBool() )
-		return 1;
-
-	float r = k_flMaxEntitySpeed;
-	if (
-		v.x > -r && v.x < r &&
-		v.y > -r && v.y < r &&
-		v.z > -r && v.z < r )
-	{
-		// The usual case.  It's totally reasonable
-		return 1;
-	}
-	float speed = v.Length();
-	if ( speed < k_flMaxEntitySpeed * 100.0f )
-	{
-		// Sort of suspicious.  Clamp it
-		v *= k_flMaxEntitySpeed / speed;
-		return 0;
-	}
-
-	// A terrible, horrible, no good, very bad velocity.
-	return -1;
-}
-
 
 //-----------------------------------------------------------------------------
 // Purpose: My physics object has been updated, react or extract data
@@ -1310,8 +1167,13 @@ void CBaseEntity::VPhysicsUpdate( IPhysicsObject *pPhysics )
 	{
 	case MOVETYPE_VPHYSICS:
 		{
+#ifdef CLIENT_DLL
+			if ( IsServerEntity() )
+				return;
+#endif
 			if ( GetMoveParent() )
 			{
+				DevWarning("Updating physics on object in hierarchy %s!\n", GetClassname());
 				return;
 			}
 			Vector origin;
@@ -1319,29 +1181,14 @@ void CBaseEntity::VPhysicsUpdate( IPhysicsObject *pPhysics )
 
 			pPhysics->GetPosition( &origin, &angles );
 
-			if ( !IsEntityQAngleReasonable( angles ) )
+			if ( !IsFinite( angles.x ) || !IsFinite( angles.y ) || !IsFinite( angles.x ) )
 			{
-				if ( CheckEmitReasonablePhysicsSpew() )
-				{
-					Warning( "Ignoring bogus angles (%f,%f,%f) from vphysics! (entity %s)\n", angles.x, angles.y, angles.z, GetDebugName() );
-				}
+				Msg( "Infinite angles from vphysics! (entity %s)\n", GetDebugName() );
 				angles = vec3_angle;
 			}
 #ifndef CLIENT_DLL 
 			Vector prevOrigin = GetAbsOrigin();
 #endif
-
-			if ( IsEntityPositionReasonable( origin ) )
-			{
-				SetAbsOrigin( origin );
-			}
-			else
-			{
-				if ( CheckEmitReasonablePhysicsSpew() )
-				{
-					Warning( "Ignoring unreasonable position (%f,%f,%f) from vphysics! (entity %s)\n", origin.x, origin.y, origin.z, GetDebugName() );
-				}
-			}
 
 			for ( int i = 0; i < 3; ++i )
 			{
@@ -1349,7 +1196,10 @@ void CBaseEntity::VPhysicsUpdate( IPhysicsObject *pPhysics )
 			}
 
 #ifndef CLIENT_DLL 
+#if defined( TERROR )
+			// Only do this in l4d for now!!!
 			NetworkQuantize( origin, angles );
+#endif
 #endif
 
 			if ( origin.IsValid() )
@@ -1436,11 +1286,17 @@ IPhysicsObject *CBaseEntity::VPhysicsInitStatic( void )
 //-----------------------------------------------------------------------------
 void CBaseEntity::VPhysicsSetObject( IPhysicsObject *pPhysics )
 {
+	bool bUpdate = false;
 	if ( m_pPhysicsObject && pPhysics )
 	{
 		Warning( "Overwriting physics object for %s\n", GetClassname() );
 	}
+	else if ( pPhysics && !m_pPhysicsObject )
+	{
+		bUpdate = true;
+	}
 	m_pPhysicsObject = pPhysics;
+
 #ifndef CLIENT_DLL
 	RemoveSolidFlags(FSOLID_NOT_MOVEABLE);
 #endif
@@ -1454,24 +1310,10 @@ void CBaseEntity::VPhysicsSetObject( IPhysicsObject *pPhysics )
 		}
 #endif
 	}
-	if ( pPhysics && !m_pPhysicsObject )
+	if ( bUpdate )
 	{
 		CollisionRulesChanged();
 	}
-}
-
-void CBaseEntity::VPhysicsSwapObject( IPhysicsObject *pSwap )
-{
-	if ( !pSwap )
-	{
-		PhysRemoveShadow(this);
-	}
-
-	if ( !m_pPhysicsObject )
-	{
-		Warning( "Bad vphysics swap for %s\n", STRING(m_iClassname) );
-	}
-	m_pPhysicsObject = pSwap;
 }
 
 //-----------------------------------------------------------------------------
@@ -1586,6 +1428,8 @@ IPhysicsObject *CBaseEntity::VPhysicsInitShadow( bool allowPhysicsMovement, bool
 	// UNDONE: Tune these speeds!!!
 	pPhysicsObject->SetShadow( 1e4, 1e4, allowPhysicsMovement, allowPhysicsRotation );
 	pPhysicsObject->UpdateShadow( origin, angles, false, 0 );
+	CollisionRulesChanged();
+
 	return pPhysicsObject;
 }
 
@@ -1614,9 +1458,9 @@ bool CBaseEntity::IsBSPModel() const
 	if ( GetSolid() == SOLID_BSP )
 		return true;
 	
-	const model_t *mdl = modelinfo->GetModel( GetModelIndex() );
+	const model_t *model = modelinfo->GetModel( GetModelIndex() );
 
-	if ( GetSolid() == SOLID_VPHYSICS && modelinfo->GetModelType( mdl ) == mod_brush )
+	if ( GetSolid() == SOLID_VPHYSICS && modelinfo->GetModelType( model ) == mod_brush )
 		return true;
 
 	return false;
@@ -1694,7 +1538,9 @@ void CBaseEntity::InvalidatePhysicsRecursive( int nChangeFlags )
 				bSurroundDirty = true;
 			}
 		}
-
+#ifdef CLIENT_DLL
+		g_pClientShadowMgr->MarkRenderToTextureShadowDirty( GetShadowHandle() );
+#endif
 		// Children sequences do not change as a result of parent sequence changes
 		nChangeFlags &= ~SEQUENCE_CHANGED;
 	}
@@ -1751,13 +1597,25 @@ void CBaseEntity::InvalidatePhysicsRecursive( int nChangeFlags )
 		pChild->InvalidatePhysicsRecursive( nChangeFlags );
 	}
 
-	// Clear out cached bones
-	if ( nChangeFlags & (POSITION_CHANGED | ANGLES_CHANGED | ANIMATION_CHANGED) )
-	{
-		CBaseAnimating *pAnim = GetBaseAnimating();
-		if ( pAnim )
-			pAnim->InvalidateBoneCache();		
-	}
+	//
+	// This code should really be in here, or the bone cache should not be in world space.
+	// Since the bone transforms are in world space, if we move or rotate the entity, its
+	// bones should be marked invalid.
+	//
+	// As it is, we're near ship, and don't have time to setup a good A/B test of how much
+	// overhead this fix would add. We've also only got one known case where the lack of
+	// this fix is screwing us, and I just fixed it, so I'm leaving this commented out for now.
+	//
+	// Hopefully, we'll put the bone cache in entity space and remove the need for this fix.
+	//
+	//#ifdef CLIENT_DLL
+	//	if ( nChangeFlags & (POSITION_CHANGED | ANGLES_CHANGED | ANIMATION_CHANGED) )
+	//	{
+	//		C_BaseAnimating *pAnim = GetBaseAnimating();
+	//		if ( pAnim )
+	//			pAnim->InvalidateBoneCache();		
+	//	}
+	//#endif
 }
 
 
@@ -1865,12 +1723,12 @@ void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 	}
 #endif// GAME_DLL
 
-	float flPlayerDamage = info.m_flPlayerDamage;
-	if ( flPlayerDamage == 0.0f )
+	int iPlayerDamage = info.m_iPlayerDamage;
+	if ( iPlayerDamage == 0 )
 	{
 		if ( nAmmoFlags & AMMO_INTERPRET_PLRDAMAGE_AS_DAMAGE_TO_PLAYER )
 		{
-			flPlayerDamage = pAmmoDef->PlrDamage( info.m_iAmmoType );
+			iPlayerDamage = pAmmoDef->PlrDamage( info.m_iAmmoType );
 		}
 	}
 
@@ -1914,7 +1772,7 @@ void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 	int iSeed = 0;
 	if ( IsPlayer() )
 	{
-		iSeed = CBaseEntity::GetPredictionRandomSeed( SERVER_PLATTIME_RNG ) & 255;
+		iSeed = CBaseEntity::GetPredictionRandomSeed() & 255;
 	}
 
 	//-----------------------------------------------------
@@ -1953,7 +1811,7 @@ void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 		vecEnd = info.m_vecSrc + vecDir * info.m_flDistance;
 
 #ifdef PORTAL
-		CPortal_Base2D *pShootThroughPortal = NULL;
+		CProp_Portal *pShootThroughPortal = NULL;
 		float fPortalFraction = 2.0f;
 #endif
 
@@ -2001,7 +1859,7 @@ void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 
 	// bullet's final direction can be changed by passing through a portal
 #ifdef PORTAL
-		if ( !tr.startsolid && tr.fraction > 0.0f )
+		if ( !tr.startsolid )
 		{
 			vecDir = tr.endpos - tr.startpos;
 			VectorNormalize( vecDir );
@@ -2044,7 +1902,11 @@ void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 
 		// Now hit all triggers along the ray that respond to shots...
 		// Clip the ray to the first collided solid returned from traceline
-		CTakeDamageInfo triggerInfo( pAttacker, pAttacker, info.m_flDamage, nDamageType );
+#ifdef TERROR
+		CTakeDamageInfo triggerInfo( this, pAttacker, info.m_iDamage, nDamageType );	// we are the inflictor, but the attacker can be changed
+#else
+		CTakeDamageInfo triggerInfo( pAttacker, pAttacker, info.m_iDamage, nDamageType );
+#endif
 		CalculateBulletDamageForce( &triggerInfo, info.m_iAmmoType, vecDir, tr.endpos );
 		triggerInfo.ScaleDamageForce( info.m_flDamageForceScale );
 		triggerInfo.SetAmmoType( info.m_iAmmoType );
@@ -2079,22 +1941,22 @@ void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 				bHitWater = HandleShotImpactingWater( info, vecEnd, &traceFilter, &vecTracerDest );
 			}
 
-			float flActualDamage = info.m_flDamage;
+			float flActualDamage = info.m_iDamage;
 
 			// If we hit a player, and we have player damage specified, use that instead
 			// Adrian: Make sure to use the currect value if we hit a vehicle the player is currently driving.
-			if ( flPlayerDamage != 0.0f )
+			if ( iPlayerDamage )
 			{
 				if ( tr.m_pEnt->IsPlayer() )
 				{
-					flActualDamage = flPlayerDamage;
+					flActualDamage = iPlayerDamage;
 				}
 #ifdef GAME_DLL
 				else if ( tr.m_pEnt->GetServerVehicle() )
 				{
 					if ( tr.m_pEnt->GetServerVehicle()->GetPassenger() && tr.m_pEnt->GetServerVehicle()->GetPassenger()->IsPlayer() )
 					{
-						flActualDamage = flPlayerDamage;
+						flActualDamage = iPlayerDamage;
 					}
 				}
 #endif
@@ -2239,11 +2101,9 @@ void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 
 	if ( IsPlayer() && flCumulativeDamage > 0.0f )
 	{
-		#ifndef _GAMECONSOLE
-		CTakeDamageInfo dmgInfo( this, pAttacker, flCumulativeDamage, nDamageType );
 		CBasePlayer *pPlayer = static_cast< CBasePlayer * >( this );
+		CTakeDamageInfo dmgInfo( this, pAttacker, flCumulativeDamage, nDamageType );
 		gamestats->Event_WeaponHit( pPlayer, info.m_bPrimaryAttack, pPlayer->GetActiveWeapon()->GetClassname(), dmgInfo );
-		#endif
 	}
 #endif
 }
@@ -2256,7 +2116,7 @@ bool CBaseEntity::ShouldDrawUnderwaterBulletBubbles()
 {
 #if defined( HL2_DLL ) && defined( GAME_DLL )
 	CBaseEntity *pPlayer = ( gpGlobals->maxClients == 1 ) ? UTIL_GetLocalPlayer() : NULL;
-	return pPlayer && (pPlayer->GetWaterLevel() == WL_Eyes);
+	return pPlayer && (pPlayer->GetWaterLevel() == 3);
 #else
 	return false;
 #endif
@@ -2498,6 +2358,10 @@ void CBaseEntity::TraceBleed( float flDamage, const Vector &vecDir, trace_t *ptr
 	}
 #endif
 
+#ifdef TERROR
+	flNoise = 0.1f;
+	cCount = 1;
+#else
 	if (flDamage < 10)
 	{
 		flNoise = 0.1;
@@ -2513,6 +2377,7 @@ void CBaseEntity::TraceBleed( float flDamage, const Vector &vecDir, trace_t *ptr
 		flNoise = 0.3;
 		cCount = 4;
 	}
+#endif
 
 	float flTraceDist = (bitsDamageType & DMG_AIRBOAT) ? 384 : 172;
 	for ( i = 0 ; i < cCount ; i++ )
@@ -2572,35 +2437,13 @@ void CBaseEntity::SetEffectEntity( CBaseEntity *pEffectEnt )
 }
 
 
-void CBaseEntity::ApplyLocalVelocityImpulse( const Vector &inVecImpulse )
+void CBaseEntity::ApplyLocalVelocityImpulse( const Vector &vecImpulse )
 {
 	// NOTE: Don't have to use GetVelocity here because local values
 	// are always guaranteed to be correct, unlike abs values which may 
 	// require recomputation
-	if ( inVecImpulse != vec3_origin )
+	if (vecImpulse != vec3_origin )
 	{
-		Vector vecImpulse = inVecImpulse;
-
-		// Safety check against receive a huge impulse, which can explode physics
-		switch ( CheckEntityVelocity( vecImpulse ) )
-		{
-		case -1:
-			Warning( "Discarding ApplyLocalVelocityImpulse(%f,%f,%f) on %s\n", vecImpulse.x, vecImpulse.y, vecImpulse.z, GetDebugName() );
-			Assert( false );
-			return;
-
-		case 0:
-			if ( CheckEmitReasonablePhysicsSpew() )
-			{
-				Warning( "Bad ApplyLocalVelocityImpulse(%f,%f,%f) on %s\n", vecImpulse.x, vecImpulse.y, vecImpulse.z, GetDebugName() );
-			}
-			Assert( false );
-			break;
-
-		default:
-			break;
-		};
-
 		if ( GetMoveType() == MOVETYPE_VPHYSICS )
 		{
 			IPhysicsObject *ppPhysObjs[ VPHYSICS_MAX_OBJECT_LIST_COUNT ];
@@ -2620,31 +2463,10 @@ void CBaseEntity::ApplyLocalVelocityImpulse( const Vector &inVecImpulse )
 	}
 }
 
-void CBaseEntity::ApplyAbsVelocityImpulse( const Vector &inVecImpulse )
+void CBaseEntity::ApplyAbsVelocityImpulse( const Vector &vecImpulse )
 {
-	if (inVecImpulse != vec3_origin )
+	if (vecImpulse != vec3_origin )
 	{
-		Vector vecImpulse = inVecImpulse;
-
-		// Safety check against receive a huge impulse, which can explode physics
-		switch ( CheckEntityVelocity( vecImpulse ) )
-		{
-		case -1:
-			Warning( "Discarding ApplyAbsVelocityImpulse(%f,%f,%f) on %s\n", vecImpulse.x, vecImpulse.y, vecImpulse.z, GetDebugName() );
-			Assert( false );
-			return;
-
-		case 0:
-			if ( CheckEmitReasonablePhysicsSpew() )
-			{
-				Warning( "Bad ApplyAbsVelocityImpulse(%f,%f,%f) on %s\n", vecImpulse.x, vecImpulse.y, vecImpulse.z, GetDebugName() );
-			}
-			Assert( false );
-			return;
-		default:
-			break;
-		}
-
 		if ( GetMoveType() == MOVETYPE_VPHYSICS )
 		{
 			IPhysicsObject *ppPhysObjs[ VPHYSICS_MAX_OBJECT_LIST_COUNT ];
@@ -2668,17 +2490,6 @@ void CBaseEntity::ApplyLocalAngularVelocityImpulse( const AngularImpulse &angImp
 {
 	if (angImpulse != vec3_origin )
 	{
-		// Safety check against receive a huge impulse, which can explode physics
-		if ( !IsEntityAngularVelocityReasonable( angImpulse ) )
-		{
-			if ( CheckEmitReasonablePhysicsSpew() )
-			{
-				Warning( "Bad ApplyLocalAngularVelocityImpulse(%f,%f,%f) on %s\n", angImpulse.x, angImpulse.y, angImpulse.z, GetDebugName() );
-			}
-			Assert( false );
-			return;
-		}
-
 		if ( GetMoveType() == MOVETYPE_VPHYSICS )
 		{
 			IPhysicsObject *ppPhysObjs[ VPHYSICS_MAX_OBJECT_LIST_COUNT ];
@@ -2725,7 +2536,9 @@ void CBaseEntity::CollisionRulesChanged()
 		for ( int i = 0; i < count; i++ )
 		{
 			if ( pList[i] != NULL ) //this really shouldn't happen, but it does >_<
+			{
 				pList[i]->RecheckCollisionFilter();
+			}
 		}
 	}
 }
@@ -2749,6 +2562,7 @@ void CBaseEntity::SetWaterType( int nType )
 		m_nWaterType |= 2;
 }
 
+ConVar	sv_alternateticks( "sv_alternateticks", ( IsX360() ) ? "1" : "0", FCVAR_SPONLY, "If set, server only simulates entities on even numbered ticks.\n" );
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -2761,15 +2575,7 @@ bool CBaseEntity::IsSimulatingOnAlternateTicks()
 		return false;
 	}
 
-	static ConVarRef sv_alternateticks( "sv_alternateticks" );
-	if ( sv_alternateticks.IsValid() )
-	{
-		return sv_alternateticks.GetBool();
-	}
-	else
-	{
-		return IsX360();
-	}
+	return sv_alternateticks.GetBool();
 }
 
 #ifdef CLIENT_DLL
@@ -2788,7 +2594,7 @@ bool CBaseEntity::IsToolRecording() const
 }
 #endif
 
-#if defined( CLIENT_DLL ) && !defined( PORTAL2 )
+#if defined( CLIENT_DLL )
 #define FAST_TRIGGER_TOUCH
 extern void TouchTriggerPlayerMovement( C_BaseEntity *pEntity );
 #endif
@@ -2837,44 +2643,3 @@ void CBaseEntity::PhysicsTouchTriggers( const Vector *pPrevAbsOrigin )
 		}
 	}
 }
-
-void CBaseEntity::UpdateLastMadeNoiseTime( const char* pszSoundName /*= NULL */ )
-{
-	m_flLastMadeNoiseTime = gpGlobals->curtime;
-}
-
-bool CBaseEntity::IsSpottedBy( int nPlayerIndex )
-{
-	Assert( nPlayerIndex >= 0 && nPlayerIndex < MAX_PLAYERS );
-	if ( nPlayerIndex >= 0 && nPlayerIndex <= MAX_PLAYERS )
-	{
-		int maskBitIndex = nPlayerIndex;
-		int maskIndex = BitVec_Int( maskBitIndex );
-		return ( m_bSpottedByMask[maskIndex] & BitVec_Bit( maskBitIndex ) ) != 0;
-	}
-	return false;
-}
-
-bool CBaseEntity::IsSpottedByFriends( int nPlayerIndex )
-{
-	int nPlayerEntIndex = nPlayerIndex + 1;
-
-	CBasePlayer* pThisPlayer = UTIL_PlayerByIndex( nPlayerEntIndex );
-	if ( !pThisPlayer )
-		return false;
-
-	for ( int i = 0; i < MAX_PLAYERS; i++ )
-	{
-		CBasePlayer* pPlayer = UTIL_PlayerByIndex( i );
-		if ( pPlayer &&
-			pPlayer != pThisPlayer &&
-			pThisPlayer->GetTeamNumber() == pPlayer->GetTeamNumber() &&
-			IsSpottedBy( i ) )
-		{
-			return true;
-		}
-	}
-
-	return false;
-}
-

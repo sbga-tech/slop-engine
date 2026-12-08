@@ -15,12 +15,12 @@
 #include "gamerules.h"
 #include "bspfile.h"
 #include "mathlib/mathlib.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "saverestoretypes.h"
 #include "saverestore_utlvector.h"
 #include "model_types.h"
 #include "igamesystem.h"
-#include "tier2/interval.h"
+#include "interval.h"
 #include "vphysics/object_hash.h"
 #include "datacache/imdlcache.h"
 #include "tier0/vprof.h"
@@ -33,11 +33,8 @@
 #else
 
 #include "gamestringpool.h"
-#include "hud.h"
 
 #endif
-
-#include "mathlib/ssemath.h"
 
 // HACKHACK: Builds a global list of entities that were restored from all levels
 #if !defined( CLIENT_DLL )
@@ -56,8 +53,6 @@ void AddRestoredEntity( C_BaseEntity *pEntity );
 #define TICK_NEVER_THINK_ENCODE	( INT_MAX - 3 )
 
 ASSERT_INVARIANT( sizeof(EHandlePlaceholder_t) == sizeof(EHANDLE) );
-
-static size_t s_SaveOverflow;
 
 //-----------------------------------------------------------------------------
 
@@ -97,9 +92,7 @@ static int gSizes[FIELD_TYPECOUNT] =
 
 	FIELD_SIZE( FIELD_VECTOR2D ),
 
-	FIELD_SIZE( FIELD_INTEGER64 ),
-
-	FIELD_SIZE( FIELD_VECTOR4D ),
+	FIELD_SIZE( FIELD_INTEGER_64 ),
 };
 
 
@@ -121,7 +114,7 @@ static void Matrix3x4Offset( matrix3x4_t& dest, const matrix3x4_t& matrixIn, con
 
 // This does the necessary casting / extract to grab a pointer to a member function as a void *
 // UNDONE: Cast to BASEPTR or something else here?
-#define EXTRACT_INPUTFUNC_FUNCTIONPTR(x)		( *(inputfunc_t *)(&(x)) )
+#define EXTRACT_INPUTFUNC_FUNCTIONPTR(x)		(*(inputfunc_t **)(&(x)))
 
 //-----------------------------------------------------------------------------
 // Purpose: Search this datamap for the name of this member function
@@ -129,7 +122,7 @@ static void Matrix3x4Offset( matrix3x4_t& dest, const matrix3x4_t& matrixIn, con
 // Input  : *function - pointer to member function
 // Output : const char * - function name
 //-----------------------------------------------------------------------------
-const char *UTIL_FunctionToName( datamap_t *pMap, inputfunc_t function )
+const char *UTIL_FunctionToName( datamap_t *pMap, inputfunc_t *function )
 {
 	while ( pMap )
 	{
@@ -137,14 +130,14 @@ const char *UTIL_FunctionToName( datamap_t *pMap, inputfunc_t function )
 		{
 			if ( pMap->dataDesc[i].flags & FTYPEDESC_FUNCTIONTABLE )
 			{
-#if defined (WIN32)
+#ifdef WIN32
 				Assert( sizeof(pMap->dataDesc[i].inputFunc) == sizeof(void *) );
 #elif defined(POSIX)
-				Assert( sizeof(pMap->dataDesc[i].inputFunc) == 2 * sizeof(void *) );
+				Assert( sizeof(pMap->dataDesc[i].inputFunc) == 8 );
 #else
 #error
 #endif
-				inputfunc_t pTest = EXTRACT_INPUTFUNC_FUNCTIONPTR(pMap->dataDesc[i].inputFunc);
+				inputfunc_t *pTest = EXTRACT_INPUTFUNC_FUNCTIONPTR(pMap->dataDesc[i].inputFunc);
 
 				if ( pTest == function )
 					return pMap->dataDesc[i].fieldName;
@@ -161,24 +154,25 @@ const char *UTIL_FunctionToName( datamap_t *pMap, inputfunc_t function )
 //			This is used to save/restore function pointers (convert text back to pointer)
 // Input  : *pName - name of the member function
 //-----------------------------------------------------------------------------
-void UTIL_FunctionFromName( datamap_t *pMap, const char *pName, inputfunc_t *ppFunction )
+inputfunc_t *UTIL_FunctionFromName( datamap_t *pMap, const char *pName )
 {
-	if ( !pName || !*pName )
-	{
-		*ppFunction = 0;
-		return;
-	}
-
 	while ( pMap )
 	{
 		for ( int i = 0; i < pMap->dataNumFields; i++ )
 		{
+#ifdef WIN32
+			Assert( sizeof(pMap->dataDesc[i].inputFunc) == sizeof(void *) );
+#elif defined(POSIX)
+			Assert( sizeof(pMap->dataDesc[i].inputFunc) == 8 );
+#else
+#error
+#endif
+
 			if ( pMap->dataDesc[i].flags & FTYPEDESC_FUNCTIONTABLE )
 			{
 				if ( FStrEq( pName, pMap->dataDesc[i].fieldName ) )
 				{
-					*ppFunction = EXTRACT_INPUTFUNC_FUNCTIONPTR(pMap->dataDesc[i].inputFunc);
-					return;
+					return EXTRACT_INPUTFUNC_FUNCTIONPTR(pMap->dataDesc[i].inputFunc);
 				}
 			}
 		}
@@ -187,7 +181,7 @@ void UTIL_FunctionFromName( datamap_t *pMap, const char *pName, inputfunc_t *ppF
 
 	Msg( "Failed to find function %s\n", pName );
 
-	*ppFunction = 0;
+	return NULL;
 }
 
 //-----------------------------------------------------------------------------
@@ -304,7 +298,7 @@ void CSave::Log( const char *pName, fieldtype_t fieldType, void *value, int coun
 				Q_strncat( szBuf, szTempBuf, sizeof( szTempBuf ), COPY_ALL_CHARACTERS );
 				break;
 			}
-		case FIELD_INTEGER64:
+		case FIELD_INTEGER_64:
 			{
 				uint64 *pValue = ( uint64* )( value );
 				uint64 nValue = pValue[iCount];
@@ -752,7 +746,7 @@ bool CSave::WriteBasicField( const char *pname, void *pData, datamap_t *pRootMap
 			WriteInt( pField->fieldName, (int *)pData, pField->fieldSize );
 			break;
 
-		case FIELD_INTEGER64:
+		case FIELD_INTEGER_64:
 			Assert( 0 );
 			break;
 
@@ -843,16 +837,16 @@ int CSave::WriteFields( const char *pname, const void *pBaseData, datamap_t *pRo
 
 	count = 0;
 
-#ifdef _GAMECONSOLE
-	PREFETCH360( pBaseData, 0 );
-	PREFETCH360( pBaseData, 128 );
-	PREFETCH360( pBaseData, 256 );
-	PREFETCH360( pBaseData, 512 );
+#ifdef _X360
+	__dcbt( 0, pBaseData );
+	__dcbt( 128, pBaseData );
+	__dcbt( 256, pBaseData );
+	__dcbt( 512, pBaseData );
 	void *pDest = m_pData->AccessCurPos();	
-	PREFETCH360( pDest, 0 );
-	PREFETCH360( pDest, 128 );
-	PREFETCH360( pDest, 256 );
-	PREFETCH360( pDest, 512 );
+	__dcbt( 0, pDest );
+	__dcbt( 128, pDest );
+	__dcbt( 256, pDest );
+	__dcbt( 512, pDest );
 #endif
 
 	for ( int i = 0; i < fieldCount; i++ )
@@ -970,20 +964,8 @@ void CSave::BufferData( const char *pdata, int size )
 
 	if ( !m_pData->Write( pdata, size ) )
 	{
-		if ( !Plat_IsInDebugSession() )
-		{
-			Error( "Save buffer overflow! Report map and conditions!\n");
-		}
-		else
-		{
-			DebuggerBreak(); // Continue running and examine the spew to find out how much to grow See saverestore.cpp SaveInit() and host_saverestore.cpp GetSavegameReservedMemorySize()
-		}
-		s_SaveOverflow += size;
-		Warning( "Save/Restore overflow %d [%d, %d]!\n", s_SaveOverflow, m_pData->SizeBuffer(), m_pData->BytesAvailable() );
-	}
-	else
-	{
-		s_SaveOverflow = 0;
+		Warning( "Save/Restore overflow!\n" );
+		Assert(0);
 	}
 }
 
@@ -1171,10 +1153,11 @@ void CSave::WritePositionVector( const Vector *value, int count )
 
 //-------------------------------------
 
-void CSave::WriteFunction( datamap_t *pRootMap, const char *pname, inputfunc_t const *ppData, int count )
+void CSave::WriteFunction( datamap_t *pRootMap, const char *pname, inputfunc_t const *data, int count )
 {
 	AssertMsg( count == 1, "Arrays of functions not presently supported" );
-	const char *functionName = UTIL_FunctionToName( pRootMap, *ppData );
+	inputfunc_t function = *data;
+	const char *functionName = UTIL_FunctionToName( pRootMap, EXTRACT_INPUTFUNC_FUNCTIONPTR( function ) );
 	if ( !functionName )
 	{
 		Warning( "Invalid function pointer in entity!\n" );
@@ -1328,7 +1311,7 @@ bool CSave::WriteGameField( const char *pname, void *pData, datamap_t *pRootMap,
 
 		// For now, just write the address out, we're not going to change memory while doing this yet!
 		case FIELD_FUNCTION:
-			WriteFunction( pRootMap, pField->fieldName, (inputfunc_t *)(char *)pData, pField->fieldSize );
+			WriteFunction( pRootMap, pField->fieldName, (inputfunc_t const *)(char *)pData, pField->fieldSize );
 			break;
 			
 		case FIELD_VMATRIX:
@@ -1429,7 +1412,7 @@ void CRestore::ReadBasicField( const SaveRestoreRecordHeader_t &header, void *pD
 			break;
 		}
 
-		case FIELD_INTEGER64:
+		case FIELD_INTEGER_64:
 		{
 			Assert( 0 );
 			break;
@@ -1719,9 +1702,8 @@ int CRestore::ReadFields( const char *pname, void *pBaseData, datamap_t *pRootMa
 	int curSym = ReadShort();
 	if ( curSym != symName )			// Field Set marker
 	{
-		const char *pLastName, *pCurName;
-		pLastName = m_pData->StringFromSymbol( lastName );
-		pCurName = m_pData->StringFromSymbol( curSym );
+		const char *pLastName = m_pData->StringFromSymbol( lastName );
+		const char *pCurName = m_pData->StringFromSymbol( curSym );
 		Msg( "Expected %s found %s ( raw '%s' )! (prev: %s)\n", pname, pCurName, BufferPointer(), pLastName );
 		Msg( "Field type name may have changed or inheritance graph changed, save file is suspect\n" );
 		m_pData->Rewind( 2*sizeof(short) );
@@ -2321,7 +2303,11 @@ int CRestore::ReadFunction( datamap_t *pMap, inputfunc_t *pValue, int count, int
 	
 	AssertMsg( count == 1, "Arrays of functions not presently supported" );
 	
-	UTIL_FunctionFromName( pMap, pszFunctionName, pValue );
+	if ( *pszFunctionName == 0 )
+		EXTRACT_INPUTFUNC_FUNCTIONPTR( *pValue ) = NULL;
+	else
+		EXTRACT_INPUTFUNC_FUNCTIONPTR( *pValue ) = UTIL_FunctionFromName( pMap, pszFunctionName );
+
 	return 0;
 }
 	
@@ -2558,7 +2544,6 @@ void CEntitySaveRestoreBlockHandler::Save( ISave *pSave )
 			pSaveData->SetCurrentEntityContext( NULL );
 
 			pEntInfo->size = pSave->GetWritePos() - pEntInfo->location;	// Size of entity block is data size written to block
-			pSaveData->m_nEntityDataSize += pEntInfo->size;
 
 			pEntInfo->classname = pEnt->m_iClassname;	// Remember entity class for respawn
 
@@ -3090,18 +3075,13 @@ int CEntitySaveRestoreBlockHandler::RestoreGlobalEntity( CBaseEntity *pEntity, C
 CSaveRestoreData *SaveInit( int size )
 {
 	CSaveRestoreData	*pSaveData;
-#if defined( _PS3 )
+
+#if ( defined( CLIENT_DLL ) || defined( DISABLE_DEBUG_HISTORY ) )
 	if ( size <= 0 )
-		size = 1024*1024*1.65f; // (iestyn 12/22/2010) Max size determined empirically for Portal2 (worst map: sp_a3_00)
-#elif defined( _X360 )
-	if ( size <= 0 )
-		size = 1024*1024*2.0f;  // (iestyn 12/22/2010) Max size determined empirically for Portal2 (worst map: mp_coop_start)
-#elif ( defined( CLIENT_DLL ) || defined( DISABLE_DEBUG_HISTORY ) )
-	if ( size <= 0 )
-		size = 2*1024*1024;
+		size = 2*1024*1024;		// Reserve 2048K for now, UNDONE: Shrink this after compressing strings
 #else
 	if ( size <= 0 )
-		size = 3*1024*1024;
+		size = 3*1024*1024;		// Reserve 3096K for now, UNDONE: Shrink this after compressing strings
 #endif
 
 	int numentities;
@@ -3364,236 +3344,6 @@ private:
 	int									   m_SizeBodies;
 	CUtlVector<SaveRestoreBlockHeader_t>   m_BlockHeaders;
 };
-
-
-//-----------------------------------------------------------------------------
-// Purpose: iterates through a typedescript data block, so it can insert key/value data into the block
-// Input  : *pObject - pointer to the struct or class the data is to be insterted into
-//			*pFields - description of the data
-//			iNumFields - number of fields contained in pFields
-//			char *szKeyName - name of the variable to look for
-//			char *szValue - value to set the variable to
-// Output : Returns true if the variable is found and set, false if the key is not found.
-//-----------------------------------------------------------------------------
-bool ParseKeyvalue( void *pObject, typedescription_t *pFields, int iNumFields, const char *szKeyName, const char *szValue )
-{
-	int i;
-	typedescription_t 	*pField;
-
-	for ( i = 0; i < iNumFields; i++ )
-	{
-		pField = &pFields[i];
-
-		int fieldOffset = pField->fieldOffset;
-
-		// Check the nested classes, but only if they aren't in array form.
-		if ((pField->fieldType == FIELD_EMBEDDED) && (pField->fieldSize == 1))
-		{
-			for ( datamap_t *dmap = pField->td; dmap != NULL; dmap = dmap->baseMap )
-			{
-				void *pEmbeddedObject = (void*)((char*)pObject + fieldOffset);
-				if ( ParseKeyvalue( pEmbeddedObject, dmap->dataDesc, dmap->dataNumFields, szKeyName, szValue) )
-					return true;
-			}
-		}
-
-		if ( (pField->flags & FTYPEDESC_KEY) && !stricmp(pField->externalName, szKeyName) )
-		{
-			switch( pField->fieldType )
-			{
-			case FIELD_MODELNAME:
-			case FIELD_SOUNDNAME:
-			case FIELD_STRING:
-				(*(string_t *)((char *)pObject + fieldOffset)) = AllocPooledString( szValue );
-				return true;
-
-			case FIELD_TIME:
-			case FIELD_FLOAT:
-				(*(float *)((char *)pObject + fieldOffset)) = atof( szValue );
-				return true;
-
-			case FIELD_BOOLEAN:
-				(*(bool *)((char *)pObject + fieldOffset)) = (bool)(atoi( szValue ) != 0);
-				return true;
-
-			case FIELD_CHARACTER:
-				(*(char *)((char *)pObject + fieldOffset)) = (char)atoi( szValue );
-				return true;
-
-			case FIELD_SHORT:
-				(*(short *)((char *)pObject + fieldOffset)) = (short)atoi( szValue );
-				return true;
-
-			case FIELD_INTEGER:
-			case FIELD_TICK:
-				(*(int *)((char *)pObject + fieldOffset)) = atoi( szValue );
-				return true;
-
-			case FIELD_POSITION_VECTOR:
-			case FIELD_VECTOR:
-				UTIL_StringToVector( (float *)((char *)pObject + fieldOffset), szValue );
-				return true;
-
-			case FIELD_VMATRIX:
-			case FIELD_VMATRIX_WORLDSPACE:
-				UTIL_StringToFloatArray( (float *)((char *)pObject + fieldOffset), 16, szValue );
-				return true;
-
-			case FIELD_MATRIX3X4_WORLDSPACE:
-				UTIL_StringToFloatArray( (float *)((char *)pObject + fieldOffset), 12, szValue );
-				return true;
-
-			case FIELD_COLOR32:
-				V_StringToColor32( (color32 *) ((char *)pObject + fieldOffset), szValue );
-				return true;
-
-			case FIELD_CUSTOM:
-			{
-				SaveRestoreFieldInfo_t fieldInfo =
-				{
-					(char *)pObject + fieldOffset,
-					pObject,
-					pField
-				};
-				pField->pSaveRestoreOps->Parse( fieldInfo, szValue );
-				return true;
-			}
-
-			default:
-			case FIELD_INTERVAL: // Fixme, could write this if needed
-			case FIELD_CLASSPTR:
-			case FIELD_MODELINDEX:
-			case FIELD_MATERIALINDEX:
-			case FIELD_EDICT:
-				Warning( "Bad field in entity!!\n" );
-				AssertMsg3( 0, "Bad field type %d for %s in entity %.16s!!\n" , pField->fieldType, pField->fieldName, 
-					reinterpret_cast<CBaseEntity *>(pObject)->GetDebugName() );
-				break;
-			}
-		}
-	}
-
-	return false;
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: iterates through a typedescript data block, so it can insert key/value data into the block
-// Input  : *pObject - pointer to the struct or class the data is to be insterted into
-//			*pFields - description of the data
-//			iNumFields - number of fields contained in pFields
-//			char *szKeyName - name of the variable to look for
-//			char *szValue - value to set the variable to
-// Output : Returns true if the variable is found and set, false if the key is not found.
-//-----------------------------------------------------------------------------
-bool ExtractKeyvalue( void *pObject, typedescription_t *pFields, int iNumFields, const char *szKeyName, char *szValue, int iMaxLen )
-{
-	int i;
-	typedescription_t 	*pField;
-
-	for ( i = 0; i < iNumFields; i++ )
-	{
-		pField = &pFields[i];
-
-		int fieldOffset = pField->fieldOffset;
-
-		// Check the nested classes, but only if they aren't in array form.
-		if ((pField->fieldType == FIELD_EMBEDDED) && (pField->fieldSize == 1))
-		{
-			for ( datamap_t *dmap = pField->td; dmap != NULL; dmap = dmap->baseMap )
-			{
-				void *pEmbeddedObject = (void*)((char*)pObject + fieldOffset);
-				if ( ExtractKeyvalue( pEmbeddedObject, dmap->dataDesc, dmap->dataNumFields, szKeyName, szValue, iMaxLen ) )
-					return true;
-			}
-		}
-
-		if ( (pField->flags & FTYPEDESC_KEY) && !stricmp(pField->externalName, szKeyName) )
-		{
-			switch( pField->fieldType )
-			{
-			case FIELD_MODELNAME:
-			case FIELD_SOUNDNAME:
-			case FIELD_STRING:
-				Q_strncpy( szValue, ((char *)pObject + fieldOffset), iMaxLen );
-				return true;
-
-			case FIELD_TIME:
-			case FIELD_FLOAT:
-				Q_snprintf( szValue, iMaxLen, "%f", (*(float *)((char *)pObject + fieldOffset)) );
-				return true;
-
-			case FIELD_BOOLEAN:
-				Q_snprintf( szValue, iMaxLen, "%d", (*(bool *)((char *)pObject + fieldOffset)) != 0);
-				return true;
-
-			case FIELD_CHARACTER:
-				Q_snprintf( szValue, iMaxLen, "%d", (*(char *)((char *)pObject + fieldOffset)) );
-				return true;
-
-			case FIELD_SHORT:
-				Q_snprintf( szValue, iMaxLen, "%d", (*(short *)((char *)pObject + fieldOffset)) );
-				return true;
-
-			case FIELD_INTEGER:
-			case FIELD_TICK:
-				Q_snprintf( szValue, iMaxLen, "%d", (*(int *)((char *)pObject + fieldOffset)) );
-				return true;
-
-			case FIELD_POSITION_VECTOR:
-			case FIELD_VECTOR:
-				Q_snprintf( szValue, iMaxLen, "%f %f %f", 
-							( (float *)((char *)pObject + fieldOffset) )[0],
-					        ( (float *)((char *)pObject + fieldOffset) )[1],
-							( (float *)((char *)pObject + fieldOffset) )[2] );
-				return true;
-
-			case FIELD_VMATRIX:
-			case FIELD_VMATRIX_WORLDSPACE:
-				//UTIL_StringToFloatArray( (float *)((char *)pObject + fieldOffset), 16, szValue );
-				return false;
-
-			case FIELD_MATRIX3X4_WORLDSPACE:
-				//UTIL_StringToFloatArray( (float *)((char *)pObject + fieldOffset), 12, szValue );
-				return false;
-
-			case FIELD_COLOR32:
-				Q_snprintf( szValue, iMaxLen, "%d %d %d %d", 
-							( (int *)((char *)pObject + fieldOffset) )[0],
-							( (int *)((char *)pObject + fieldOffset) )[1],
-							( (int *)((char *)pObject + fieldOffset) )[2],
-							( (int *)((char *)pObject + fieldOffset) )[3] );
-				return true;
-
-			case FIELD_CUSTOM:
-			{
-				/*
-				SaveRestoreFieldInfo_t fieldInfo =
-				{
-					(char *)pObject + fieldOffset,
-					pObject,
-					pField
-				};
-				pField->pSaveRestoreOps->Parse( fieldInfo, szValue );
-				*/
-				return false;
-			}
-
-			default:
-			case FIELD_INTERVAL: // Fixme, could write this if needed
-			case FIELD_CLASSPTR:
-			case FIELD_MODELINDEX:
-			case FIELD_MATERIALINDEX:
-			case FIELD_EDICT:
-				Warning( "Bad field in entity!!\n" );
-				Assert(0);
-				break;
-			}
-		}
-	}
-
-	return false;
-}
 
 //-------------------------------------
 

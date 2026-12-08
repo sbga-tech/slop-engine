@@ -8,16 +8,16 @@
 #ifdef SERVER_USES_VGUI
 #include "vgui_gamedll_int.h"
 #include "ienginevgui.h"
-#include <vgui/ISurface.h>
-#include <vgui/IVGui.h>
-#include <vgui/IInput.h>
+#include <vgui/isurface.h>
+#include <vgui/ivgui.h>
+#include <vgui/iinput.h>
 #include "tier0/vprof.h"
-#include <vgui_controls/Panel.h>
+#include <vgui_controls/panel.h>
 #include <keyvalues.h>
 
 using namespace vgui;
 
-#include <vgui_controls/Controls.h>
+#include <vgui_controls/controls.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"

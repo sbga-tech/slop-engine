@@ -1,0 +1,92 @@
+// Build the owned material-system app system and DX12 host.
+$Macro SRCDIR "..\.."
+$Macro OUTBINNAME "materialsystem"
+$Macro OUTBINDIR "$SRCDIR\..\game\bin"
+$Include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
+
+$Configuration
+{
+	$General
+	{
+		$AdditionalProjectDependencies "tier1;tier2;mathlib;bitmap;vtf"
+	}
+	$Compiler
+	{
+		$Create/UsePrecompiledHeader "Not Using Precompiled Headers"
+		$ForceIncludes " "
+		$AdditionalOptions "$BASE /std:c++17"
+		$PreprocessorDefinitions "$BASE;NOMINMAX"
+		$AdditionalIncludeDirectories "$SRCDIR\materialsystem\private;$BASE;$SRCDIR"
+	}
+}
+
+$Project "materialsystem"
+{
+	$Folder "Source Files"
+	{
+		$File "materialsystem_mod.cpp"
+		$File "system.cpp"
+		$File "shader_util.cpp"
+		$File "material.cpp"
+		$File "vmt.cpp"
+		$File "material_var.cpp"
+		$File "material_proxy.cpp"
+		$File "shader_system.cpp"
+		$File "texture.cpp"
+		$File "texture_upload.cpp"
+		$File "render_targets.cpp"
+		$File "color_correction.cpp"
+		$File "lightmaps.cpp"
+		$File "context.cpp"
+		$File "mesh.cpp"
+		$File "queued_context.cpp"
+		$File "frame_pool.cpp"
+		$File "vtf_reader.cpp"
+		$File "$SRCDIR\thirdparty\miniz\miniz_tinfl.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$CompileAs "Compile as C Code (/TC)"
+					$AdditionalOptions "/std:c11"
+				}
+			}
+		}
+		$File "$SRCDIR\thirdparty\zstd\zstddeclib.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$CompileAs "Compile as C Code (/TC)"
+					$AdditionalOptions "/std:c11"
+				}
+			}
+		}
+	}
+	$Folder "Header Files"
+	{
+		$File "context_internal.h"
+		$File "frame_pool.h"
+		$File "lightmaps_internal.h"
+		$File "queued_mesh.inl"
+		$File "queued_replay.inl"
+		$File "queued_setters.inl"
+		$File "material_internal.h"
+		$File "mod_abi.h"
+		$File "mod_core.h"
+		$File "mod_dx12_host.h"
+		$File "mod_queue.h"
+		$File "texture_internal.h"
+		$File "texture_layout.h"
+		$File "vtf_reader.h"
+	}
+	$Folder "Link Libraries"
+	{
+		$Lib bitmap
+		$Lib tier2
+		$Lib mathlib
+		$Lib vtf
+	}
+}

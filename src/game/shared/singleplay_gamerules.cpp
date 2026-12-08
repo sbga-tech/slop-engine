@@ -161,6 +161,7 @@ bool CSingleplayRules::Damage_ShouldNotBleed( int iDmgType )
 	//=========================================================
 	CSingleplayRules::CSingleplayRules( void )
 	{
+		RefreshSkillData( true );
 	}
 
 	//=========================================================
@@ -191,7 +192,7 @@ bool CSingleplayRules::Damage_ShouldNotBleed( int iDmgType )
 	bool CSingleplayRules::FShouldSwitchWeapon( CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon )
 	{
 		//Must have ammo
-		if ( ( pWeapon->HasAnyAmmo() == false ) && ( pWeapon->GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) <= 0 ) )
+		if ( ( pWeapon->HasAnyAmmo() == false ) && ( pPlayer->GetAmmoCount( pWeapon->m_iPrimaryAmmoType ) <= 0 ) )
 			return false;
 
 		//Always take a loaded gun if we have nothing else
@@ -211,7 +212,7 @@ bool CSingleplayRules::Damage_ShouldNotBleed( int iDmgType )
 			return false;
 
 		//Only switch if the weapon is better than what we're using
-		if ( ( pWeapon != pPlayer->GetActiveWeapon() ) && ( pWeapon->GetWeaponWeight() <= pPlayer->GetActiveWeapon()->GetWeaponWeight() ) )
+		if ( ( pWeapon != pPlayer->GetActiveWeapon() ) && ( pWeapon->GetWeight() <= pPlayer->GetActiveWeapon()->GetWeight() ) )
 			return false;
 
 		return true;
@@ -253,15 +254,15 @@ bool CSingleplayRules::Damage_ShouldNotBleed( int iDmgType )
 				continue;
 			
 			// Must be of higher quality.
-			if ( pWeapon->GetWeaponWeight() <= nBestWeight )
+			if ( pWeapon->GetWeight() <= nBestWeight )
 				continue;
 
 			// We must have primary ammo
-			if ( pWeapon->UsesClipsForAmmo1() && pWeapon->Clip1() <= 0 && !pWeapon->GetReserveAmmoCount( AMMO_POSITION_PRIMARY ) )
+			if ( pWeapon->UsesClipsForAmmo1() && pWeapon->Clip1() <= 0 && !pPlayer->GetAmmoCount( pWeapon->GetPrimaryAmmoType() ) )
 				continue;
 
 			// This is a better candidate than what we had.
-			nBestWeight = pWeapon->GetWeaponWeight();
+			nBestWeight = pWeapon->GetWeight();
 			pBestWeapon = pWeapon;
 		}
 
@@ -305,7 +306,8 @@ bool CSingleplayRules::Damage_ShouldNotBleed( int iDmgType )
 	{
 		// subtract off the speed at which a player is allowed to fall without being hurt,
 		// so damage will be based on speed beyond that, not the entire fall
-		return (pPlayer->m_Local.m_flFallVelocity - PLAYER_MAX_SAFE_FALL_SPEED) * DAMAGE_FOR_FALL_SPEED;
+		pPlayer->m_Local.m_flFallVelocity -= PLAYER_MAX_SAFE_FALL_SPEED;
+		return pPlayer->m_Local.m_flFallVelocity * DAMAGE_FOR_FALL_SPEED;
 	}
 
 	//=========================================================
@@ -502,9 +504,9 @@ bool CSingleplayRules::Damage_ShouldNotBleed( int iDmgType )
 
 	//=========================================================
 	//=========================================================
-	bool CSingleplayRules::PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly )
+	bool CSingleplayRules::PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker )
 	{
-		return !bTeamOnly || PlayerRelationship( pListener, pSpeaker ) == GR_TEAMMATE;
+		return ( PlayerRelationship( pListener, pSpeaker ) == GR_TEAMMATE );
 	}
 
 	//=========================================================

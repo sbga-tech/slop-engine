@@ -13,9 +13,8 @@
 
 #include "irecipientfilter.h"
 #include "const.h"
+#include "player.h"
 #include "bitvec.h"
-
-class CBasePlayer;
 
 //-----------------------------------------------------------------------------
 // Purpose: A generic filter for determining whom to send message/sounds etc. to and
@@ -47,9 +46,6 @@ public:
 	void			AddRecipientsByPVS( const Vector& origin );
 	void			RemoveRecipientsByPVS( const Vector& origin );
 	void			AddRecipientsByPAS( const Vector& origin );
-
-	void			RemoveRecipientsByPVSFromPlayer( const CBasePlayer *player );
-
 	void			AddRecipient( CBasePlayer *player );
 	void			RemoveAllRecipients( void );
 	void			RemoveRecipient( CBasePlayer *player );
@@ -68,11 +64,8 @@ public:
 	void			RemovePlayersFromBitMask( CPlayerBitVec& playerbits );
 
 	void			RemoveSplitScreenPlayers();
-	void			ReplaceSplitScreenPlayersWithOwners();
 
-	void			RemoveDuplicateRecipients();
-
-protected:
+private:
 
 	bool				m_bReliable;
 	bool				m_bInitMessage;
@@ -95,24 +88,6 @@ public:
 	{
 		AddRecipient( player );
 	}
-};
-
-//-----------------------------------------------------------------------------
-// Purpose: Simple class to create a filter for a single player, replay and GOTV
-//-----------------------------------------------------------------------------
-class CSingleUserAndReplayRecipientFilter : public CRecipientFilter
-{
-public:
-	CSingleUserAndReplayRecipientFilter( CBasePlayer *player );
-};
-
-//-----------------------------------------------------------------------------
-// Purpose: Simple class to create a filter for a single player, replay, GOTV, and dead players
-//-----------------------------------------------------------------------------
-class CSingleUserAndDeadOrReplayRecipientFilter : public CRecipientFilter
-{
-public:
-	CSingleUserAndDeadOrReplayRecipientFilter( CBasePlayer *player );
 };
 
 //-----------------------------------------------------------------------------
@@ -217,7 +192,7 @@ public:
 		Filter( origin, attenuation );
 	}
 
-	CPASAttenuationFilter( CBaseEntity *entity, const char *lookupSound, HSOUNDSCRIPTHASH& handle ) :
+	CPASAttenuationFilter( CBaseEntity *entity, const char *lookupSound, HSOUNDSCRIPTHANDLE& handle ) :
 		CPASFilter( static_cast<const Vector&>(entity->GetSoundEmissionOrigin()) )
 	{
 		soundlevel_t level = CBaseEntity::LookupSoundLevel( lookupSound, handle );
@@ -225,7 +200,7 @@ public:
 		Filter( entity->GetSoundEmissionOrigin(), attenuation );
 	}
 
-	CPASAttenuationFilter( const Vector& origin, const char *lookupSound, HSOUNDSCRIPTHASH& handle ) :
+	CPASAttenuationFilter( const Vector& origin, const char *lookupSound, HSOUNDSCRIPTHANDLE& handle ) :
 		CPASFilter( origin )
 	{
 		soundlevel_t level = CBaseEntity::LookupSoundLevel( lookupSound, handle );
@@ -250,6 +225,15 @@ public:
 	{
 		AddRecipientsByPVS( origin );
 	}
+};
+
+//-----------------------------------------------------------------------------
+// Purpose: Single player + observers filter ( unreliable )
+//-----------------------------------------------------------------------------
+class CSingleUserPlusObserversFilter : public CRecipientFilter
+{
+public:
+	CSingleUserPlusObserversFilter( CBasePlayer *player, bool inEyeOnly );
 };
 
 #endif // RECIPIENTFILTER_H

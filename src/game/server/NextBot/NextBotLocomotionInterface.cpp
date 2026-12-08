@@ -5,13 +5,13 @@
 
 #include "cbase.h"
 
-#include "BasePropDoor.h"
+#include "basepropdoor.h"
 
-#include "nav_area.h"
-#include "NextBot.h"
-#include "NextBotUtil.h"
-#include "NextBotLocomotionInterface.h"
-#include "NextBotBodyInterface.h"
+#include "nav.h"
+#include "nextbot.h"
+#include "nextbotutil.h"
+#include "nextbotlocomotioninterface.h"
+#include "nextbotbodyinterface.h"
 
 #include "tier0/vprof.h"
 
@@ -29,7 +29,7 @@
  */
 ILocomotion::ILocomotion( INextBot *bot ) : INextBotComponent( bot )
 {
-	Reset();
+	m_lastApproachPos = vec3_origin;
 }
 
 ILocomotion::~ILocomotion()
@@ -153,6 +153,8 @@ void ILocomotion::Approach( const Vector &goalPos, float goalWeight )
 {
 	// there is a desire to move
 	m_moveRequestTimer.Start();
+
+	m_lastApproachPos = goalPos;
 }
 
 
@@ -164,6 +166,8 @@ void ILocomotion::DriveTo( const Vector &pos )
 {
 	// there is a desire to move
 	m_moveRequestTimer.Start();
+
+	m_lastApproachPos = pos;
 }
 
 
@@ -177,19 +181,15 @@ bool ILocomotion::IsPotentiallyTraversable( const Vector &from, const Vector &to
 	VPROF_BUDGET( "Locomotion::IsPotentiallyTraversable", "NextBotExpensive" );
 
 	// if 'to' is high above us, it's not directly traversable
+	// TODO: long steep slopes
 	// Adding a bit of fudge room to allow for floating point roundoff errors
 	if ( ( to.z - from.z ) > GetMaxJumpHeight() + 0.1f )
 	{
-		Vector along = to - from;
-		along.NormalizeInPlace();
-		if ( along.z > GetTraversableSlopeLimit() )
+		if ( fraction )
 		{
-			if ( fraction )
-			{
-				*fraction = 0.0f;
-			}
-			return false;
+			*fraction = 0.0f;
 		}
+		return false;
 	}
 
 	trace_t result;
@@ -206,8 +206,7 @@ bool ILocomotion::IsPotentiallyTraversable( const Vector &from, const Vector &to
 /*
 	if ( result.DidHit() )
 	{
-		NDebugOverlay::SweptBox( from, result.endpos, hullMin, hullMax, vec3_angle, 255, 0, 0, 255, 9999.9f );
-		NDebugOverlay::SweptBox( result.endpos, to, hullMin, hullMax, vec3_angle, 255, 255, 0, 255, 9999.9f );
+		NDebugOverlay::SweptBox( from, result.endpos, hullMin, hullMax, vec3_angle, 255, 0, 0, 255, 0.1f );
 	}
 	else
 	{
@@ -294,7 +293,7 @@ bool ILocomotion::IsGap( const Vector &pos, const Vector &forward ) const
 	const float halfWidth = 1.0f;
 	const float hullHeight = 1.0f;
 
-	unsigned int mask = ( body ) ? body->GetSolidMask() : MASK_PLAYERSOLID;
+	unsigned int mask = ( body ) ? body->GetSolidMask() : MASK_DEFAULTPLAYERSOLID;
 
 	trace_t ground;
 
@@ -371,13 +370,6 @@ bool ILocomotion::IsEntityTraversable( CBaseEntity *obstacle, TraverseWhenType w
 
 	// assume bot will EVENTUALLY break breakables in its path
 	return GetBot()->IsAbleToBreak( obstacle );
-}
-
-
-//--------------------------------------------------------------------------------------------------------------
-bool ILocomotion::IsAreaTraversable( const CNavArea *baseArea ) const
-{ 
-	return !baseArea->IsBlocked( GetBot()->GetEntity()->GetTeamNumber() );
 }
 
 
@@ -503,6 +495,9 @@ void ILocomotion::StuckMonitor( void )
 					NDebugOverlay::Circle( m_stuckPos + Vector( 0, 0, 15.0f ), QAngle( -90.0f, 0, 0 ), 3.0f, 255, 255, 0, 255, true, 1.0f );
 					NDebugOverlay::Circle( m_stuckPos + Vector( 0, 0, 5.0f ), QAngle( -90.0f, 0, 0 ), 5.0f, 255, 0, 0, 255, true, 9999999.9f );
 				}
+
+				// reset stuck timer so GetStuckDuration() returns time since IsStuck() has been true
+				m_stuckTimer.Start();
 
 				// tell other components we've become stuck
 				GetBot()->OnStuck();

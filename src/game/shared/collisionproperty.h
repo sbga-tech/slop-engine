@@ -1,4 +1,4 @@
-//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
+//======== Copyright c 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -12,7 +12,7 @@
 #endif
 
 #include "networkvar.h"
-#include "engine/ICollideable.h"
+#include "engine/icollideable.h"
 #include "mathlib/vector.h"
 #include "ispatialpartition.h"
 
@@ -26,7 +26,7 @@ class QAngle;
 class Vector;
 struct Ray_t;
 class IPhysicsObject;
-
+class IPhysics2Actor;
 
 //-----------------------------------------------------------------------------
 // Force spatial partition updates (to avoid threading problems caused by lazy update)
@@ -88,15 +88,16 @@ public:
 	virtual IClientUnknown*	GetIClientUnknown();
 	virtual int				GetCollisionGroup() const;
 	virtual void			WorldSpaceSurroundingBounds( Vector *pVecMins, Vector *pVecMaxs );
-	virtual uint			GetRequiredTriggerFlags() const;
+	virtual bool			ShouldTouchTrigger( int triggerSolidFlags ) const;
+	virtual uint			GetRequiredTriggerFlags() const; // 2019 shape: supersedes ShouldTouchTrigger
 	virtual const matrix3x4_t *GetRootParentToWorldTransform() const;
 	virtual IPhysicsObject	*GetVPhysicsObject() const;
 
 public:
 	// Spatial partition management
-	void						CreatePartitionHandle();
-	void						DestroyPartitionHandle();
-	SpatialPartitionHandle_t	GetPartitionHandle() const;
+	void			CreatePartitionHandle();
+	void			DestroyPartitionHandle();
+	unsigned short	GetPartitionHandle() const;
 
 	// Marks the spatial partition dirty
 	void			MarkPartitionHandleDirty();
@@ -142,9 +143,6 @@ public:
 	bool			IsSolidFlagSet( int flagMask ) const;
 	void		 	SetSolidFlags( int flags );
 	bool			IsSolid() const;
-
-	// Updates the spatial partition
-	void			UpdatePartition( );
 
 	// Are the bounds defined in entity space?
 	bool			IsBoundsDefinedInEntitySpace() const;
@@ -202,6 +200,9 @@ public:
 	// Compute the largest dot product of the OBB and the specified direction vector
 	float			ComputeSupportMap( const Vector &vecDirection ) const;
 
+	void			SetAutoCollisionGroup( bool bAuto ) { m_bUseAutoCollisionGroups = (unsigned char)bAuto; }
+	bool			GetAutoCollisionGroup() { return m_bUseAutoCollisionGroups ? true : false; }
+
 private:
 	// Transforms an AABB measured in collision space to a box that surrounds it in world space
 	void CollisionAABBToWorldAABB( const Vector &entityMins, const Vector &entityMaxs, Vector *pWorldMins, Vector *pWorldMaxs ) const;
@@ -233,8 +234,10 @@ private:
 
 	// Updates the spatial partition
 	void UpdateServerPartitionMask( );
-	uint ComputeServerPartitionMask( );
-	inline const Vector&	GetCollisionOrigin_Inline() const;
+
+	friend class CDirtySpatialPartitionEntityList;
+	// Updates the spatial partition
+	void			UpdatePartition( );
 
 	// Outer
 	CBaseEntity *GetOuter();
@@ -257,6 +260,7 @@ private:
 	// Spatial partition
 	SpatialPartitionHandle_t m_Partition;
 	CNetworkVar( unsigned char, m_nSurroundType );
+	unsigned char m_bUseAutoCollisionGroups;
 
 	// SUCKY: We didn't use to have to store this previously
 	// but storing it here means that we can network it + avoid a ton of
@@ -307,7 +311,7 @@ inline const CBaseEntity *CCollisionProperty::GetOuter() const
 //-----------------------------------------------------------------------------
 // Spatial partition
 //-----------------------------------------------------------------------------
-inline SpatialPartitionHandle_t CCollisionProperty::GetPartitionHandle() const
+inline unsigned short CCollisionProperty::GetPartitionHandle() const
 {
 	return m_Partition;
 }

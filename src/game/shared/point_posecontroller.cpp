@@ -121,7 +121,7 @@ void CPoseController::BuildPropList( void )
 			if ( m_hProps[ iPropNum ] != pProp )
 			{
 				// Only set new handles (to avoid network spam)
-				m_hProps.Set( iPropNum, pProp );
+				m_hProps.Set( iPropNum, pProp );	
 			}
 
 			// Update the pose parameter index
@@ -138,7 +138,7 @@ void CPoseController::BuildPropList( void )
 	while ( iPropNum < MAX_POSE_CONTROLLED_PROPS )
 	{
 		if ( m_hProps[ iPropNum ] != NULL )
-			m_hProps.Set( iPropNum, INVALID_EHANDLE );
+			m_hProps.Set( iPropNum, NULL );
 
 		++iPropNum;
 	}
@@ -196,7 +196,7 @@ void CPoseController::SetProp( CBaseAnimating *pProp )
 	for ( int iPropNum = 1; iPropNum < MAX_POSE_CONTROLLED_PROPS; ++iPropNum )
 	{
 		if ( m_hProps[ iPropNum ] != NULL )
-			m_hProps.Set( iPropNum, INVALID_EHANDLE );
+			m_hProps.Set( iPropNum, NULL );
 	}
 
 	m_bDisablePropLookup = false;

@@ -16,7 +16,7 @@
 #include "ai_component.h"
 #include "ai_navtype.h"
 #include "ai_movetypes.h"
-#include "AI_Interest_Target.h"
+#include "ai_interest_target.h"
 
 //-----------------------------------------------------------------------------
 // Forward declarations
@@ -165,7 +165,7 @@ protected:
 	float				SetBoneController ( int iController, float flValue );
 	float 				GetSequenceMoveYaw( int iSequence );
 	void				SetPlaybackRate( float flRate );
-	float				GetPlaybackRate() const; //get
+	float				GetPlaybackRate(); //get
 	float				SetPoseParameter( const char *szName, float flValue );
 	float				SetPoseParameter( int iParameter, float flValue );
 	float				GetPoseParameter( const char *szName );

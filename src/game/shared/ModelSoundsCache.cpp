@@ -5,7 +5,7 @@
 //=============================================================================
 
 #include "cbase.h"
-#include "ModelSoundsCache.h"
+#include "modelsoundscache.h"
 #include "studio.h"
 #include "eventlist.h"
 #include "scriptevent.h"
@@ -75,8 +75,9 @@ void CModelSoundsCache::Restore( CUtlBuffer& buf  )
 		buf.GetString( soundname, sizeof( soundname ) );
 
 		int idx = soundemitterbase->GetSoundIndex( soundname );
-		if ( soundemitterbase->IsValidIndex( idx ) )
+		if ( idx != -1 )
 		{
+			Assert( idx <= 65535 );
 			if ( sounds.Find( idx ) == sounds.InvalidIndex() )
 			{
 				sounds.Insert( idx );
@@ -115,7 +116,7 @@ void CModelSoundsCache::PrecacheSoundList()
 void CModelSoundsCache::FindOrAddScriptSound( CUtlSortVector< int, CModelSoundsCacheListLess >& sounds, char const *soundname )
 {
 	int soundindex = soundemitterbase->GetSoundIndex( soundname );
-	if ( soundemitterbase->IsValidIndex( soundindex ) )
+	if ( soundindex != -1 )
 	{
 		// Only add it once per model...
 		if ( sounds.Find( soundindex ) == sounds.InvalidIndex() )
@@ -146,17 +147,15 @@ void CModelSoundsCache::BuildAnimationEventSoundList( CStudioHdr *hdr, CUtlSortV
 		// Now read out all the sound events with their timing
 		for ( int iEvent=0; iEvent < (int)pSeq->numevents; iEvent++ )
 		{
-			mstudioevent_t *pEvent = (mstudioevent_for_client_server_t*)pSeq->pEvent( iEvent );
+			mstudioevent_t *pEvent = pSeq->pEvent( iEvent );
 			
-			int nEvent = pEvent->Event();
-			
-			switch ( nEvent )
+			switch ( pEvent->event )
 			{
 			default:
 				{
 					if ( pEvent->type & AE_TYPE_NEWEVENTSYSTEM )
 					{
-						if ( nEvent == AE_SV_PLAYSOUND )
+						if ( pEvent->event == AE_SV_PLAYSOUND )
 						{
 							FindOrAddScriptSound( sounds, pEvent->pszOptions() );
 						}

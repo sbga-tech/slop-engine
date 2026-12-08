@@ -6,10 +6,9 @@
 //
 //=============================================================================//
 #include "cbase.h"
-#include "EventLog.h"
+#include "eventlog.h"
 #include "team.h"
 #include "keyvalues.h"
-#include "nav.h"
 #include "nav_area.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -91,19 +90,19 @@ bool CEventLog::PrintEvent( IGameEvent *event )
 {
 	const char * name = event->GetName();
 
-	if ( StringHasPrefixCaseSensitive( name, "server_" ) )
+	if ( Q_strncmp(name, "server_", strlen("server_")) == 0 )
 	{
 		return true; // we don't care about server events (engine does)
 	}
-	else if ( StringHasPrefixCaseSensitive( name, "player_" ) )
+	else if ( Q_strncmp(name, "player_", strlen("player_")) == 0 )
 	{
 		return PrintPlayerEvent( event );
 	}
-	else if ( StringHasPrefixCaseSensitive( name, "team_" ) )
+	else if ( Q_strncmp(name, "team_", strlen("team_")) == 0 )
 	{
 		return PrintTeamEvent( event );
 	}
-	else if ( StringHasPrefixCaseSensitive( name, "game_" ) )
+	else if ( Q_strncmp(name, "game_", strlen("game_")) == 0 )
 	{
 		return PrintGameEvent( event );
 	}
@@ -125,7 +124,7 @@ bool CEventLog::PrintPlayerEvent( IGameEvent *event )
 	const char * eventName = event->GetName();
 	const int userid = event->GetInt( "userid" );
 
-	if ( StringHasPrefixCaseSensitive( eventName, "player_connect" ) ) // player connect is before the CBasePlayer pointer is setup
+	if ( !Q_strncmp( eventName, "player_connect", Q_strlen("player_connect") ) ) // player connect is before the CBasePlayer pointer is setup
 	{
 		const char *name = event->GetString( "name" );
 		const char *address = event->GetString( "address" );
@@ -133,7 +132,7 @@ bool CEventLog::PrintPlayerEvent( IGameEvent *event )
 		UTIL_LogPrintf( "\"%s<%i><%s><>\" connected, address \"%s\"\n", name, userid, networkid, address);
 		return true;
 	}
-	else if ( StringHasPrefixCaseSensitive( eventName, "player_disconnect" ) )
+	else if ( !Q_strncmp( eventName, "player_disconnect", Q_strlen("player_disconnect")  ) )
 	{
 		const char *reason = event->GetString("reason" );
 		const char *name = event->GetString("name" );
@@ -157,7 +156,7 @@ bool CEventLog::PrintPlayerEvent( IGameEvent *event )
 		return false;
 	}
 
-	if ( StringHasPrefixCaseSensitive( eventName, "player_team" ) )
+	if ( !Q_strncmp( eventName, "player_team", Q_strlen("player_team") ) )
 	{
 		const bool bDisconnecting = event->GetBool( "disconnect" );
 
@@ -187,13 +186,18 @@ bool CEventLog::PrintPlayerEvent( IGameEvent *event )
 
 		return true;
 	}
-	else if ( StringHasPrefixCaseSensitive( eventName, "player_death" ) )
+	else if ( !Q_strncmp( eventName, "player_death", Q_strlen("player_death") ) )
 	{
 		const int attackerid = event->GetInt("attacker" );
 
 		CBasePlayer *pAttacker = UTIL_PlayerByUserId( attackerid );
 		CTeam *team = pPlayer->GetTeam();
-
+		CTeam *attackerTeam = NULL;
+		
+		if ( pAttacker )
+		{
+			attackerTeam = pAttacker->GetTeam();
+		}
 		if ( pPlayer == pAttacker && pPlayer )  
 		{  
 
@@ -232,7 +236,7 @@ bool CEventLog::PrintPlayerEvent( IGameEvent *event )
 		}
 		return true;
 	}
-	else if ( StringHasPrefixCaseSensitive( eventName, "player_activate" ) )
+	else if ( !Q_strncmp( eventName, "player_activate", Q_strlen("player_activate") ) )
 	{
 		UTIL_LogPrintf( "\"%s<%i><%s><>\" entered the game\n",  
 							pPlayer->GetPlayerName(),
@@ -242,7 +246,7 @@ bool CEventLog::PrintPlayerEvent( IGameEvent *event )
 
 		return true;
 	}
-	else if ( StringHasPrefixCaseSensitive( eventName, "player_changename" ) )
+	else if ( !Q_strncmp( eventName, "player_changename", Q_strlen("player_changename") ) )
 	{
 		const char *newName = event->GetString( "newname" );
 		const char *oldName = event->GetString( "oldname" );

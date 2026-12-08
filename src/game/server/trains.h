@@ -28,7 +28,6 @@
 #define SF_TRACKTRAIN_HL1TRAIN					0x0080
 #define SF_TRACKTRAIN_USE_MAXSPEED_FOR_PITCH	0x0100
 #define SF_TRACKTRAIN_UNBLOCKABLE_BY_PLAYER		0x0200
-#define SF_TRACKTRAIN_ALLOWROLL					0x0400
 
 #define TRAIN_ACTIVE	0x80 
 #define TRAIN_NEW		0xc0
@@ -59,7 +58,6 @@ enum TrainOrientationType_t
 class CFuncTrackTrain : public CBaseEntity
 {
 	DECLARE_CLASS( CFuncTrackTrain, CBaseEntity );
-	DECLARE_ENT_SCRIPTDESC();
 	DECLARE_SERVERCLASS();
 
 public:
@@ -99,7 +97,6 @@ public:
 	
 	// Input handlers
 	void InputSetSpeed( inputdata_t &inputdata );
-	void InputSetMaxSpeed( inputdata_t &inputdata );
 	void InputSetSpeedDir( inputdata_t &inputdata );
 	void InputSetSpeedReal( inputdata_t &inputdata );
 	void InputStop( inputdata_t &inputdata );
@@ -109,17 +106,15 @@ public:
 	void InputStartBackward( inputdata_t &inputdata );
 	void InputToggle( inputdata_t &inputdata );
 	void InputSetSpeedDirAccel( inputdata_t &inputdata );
-	void InputMoveToPathNode( inputdata_t &inputdata );
-	void InputTeleportToPathNode( inputdata_t &inputdata );
 
-	void InputLockOrientation( inputdata_t &inputdata );
-	void InputUnlockOrientation( inputdata_t &inputdata );
-	
 	static CFuncTrackTrain *Instance( edict_t *pent );
 
 	DECLARE_DATADESC();
 
+#ifndef TERROR
+	// L4D doesn't need +use on func_tracktrains, and it messes up glows/helping hands
 	virtual int	ObjectCaps( void ) { return BaseClass::ObjectCaps() | FCAP_DIRECTIONAL_USE | FCAP_USE_ONGROUND; }
+#endif
 
 	virtual void	OnRestore( void );
 
@@ -128,7 +123,6 @@ public:
 	float GetDesiredSpeed() const { return m_flDesiredSpeed;}
 
 	virtual bool IsBaseTrain( void ) const { return true; }
-	Vector ScriptGetFuturePosition( float flSeconds, float flMinSpeed );
 
 private:
 
@@ -173,8 +167,6 @@ private:
 	string_t	m_iszSoundStart;			// Sound to play when starting to move.
 	string_t	m_iszSoundStop;				// Sound to play when stopping.
 
-	string_t	m_strPathTarget;			// Destination node 
-
 	float		m_flMoveSoundMinTime;		// The most often to play the move 'ping' sound (used at max speed)
 	float		m_flMoveSoundMaxTime;		// The least often to play the move 'ping' sound (used approaching zero speed)
 	float		m_flNextMoveSoundTime;
@@ -187,7 +179,6 @@ private:
 	bool		m_bSoundPlaying;
 
 	COutputEvent m_OnStart,m_OnNext; 
-	COutputEvent m_OnArrivedAtDestinationNode;
 
 	bool		m_bManualSpeedChanges;		// set when we want to send entity IO to govern speed and obey our TrainVelocityType_t
 	float		m_flDesiredSpeed;			// target speed, when m_bManualSpeedChanges is set

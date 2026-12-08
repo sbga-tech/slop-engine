@@ -13,11 +13,7 @@
 #include "nav_mesh.h"
 
 #ifdef TERROR
-#include "terror/TerrorNav.h"
-#endif
-
-#ifdef CSTRIKE_DLL
-#include "cs_nav_mesh.h"
+#include "terror/terrornav.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -27,10 +23,6 @@ CNavMesh *NavMeshFactory( void )
 {
 #ifdef TERROR
 	return new TerrorNavMesh;
-#endif
-
-#ifdef CSTRIKE_DLL
-	return new CSNavMesh;
 #endif
 
 	return new CNavMesh;

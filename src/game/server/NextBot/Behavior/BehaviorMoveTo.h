@@ -55,10 +55,10 @@ inline ActionResult< Actor > BehaviorMoveTo< Actor, PathCost >::OnStart( Actor *
 {
 	if ( !ComputePath( me, m_goal, &m_path ) )
 	{
-		return Done( "No path to goal" );
+		return this->Done( "No path to goal" );
 	}
 
-	return Continue();
+	return this->Continue();
 }
 
 
@@ -71,10 +71,10 @@ inline ActionResult< Actor > BehaviorMoveTo< Actor, PathCost >::Update( Actor *m
 
 	if ( m_path.IsValid() )
 	{
-		return Continue();
+		return this->Continue();
 	}
 
-	return Done();
+	return this->Done();
 }
 
 

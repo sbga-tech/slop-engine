@@ -10,7 +10,7 @@
 //===========================================================================//
 
 #include "cbase.h"
-#include "EntityFlame.h"
+#include "entityflame.h"
 #include "ai_basenpc.h"
 #ifdef INFESTED_DLL
 #include "asw_fire.h"
@@ -22,6 +22,7 @@
 #include "ai_node.h"
 #include "ai_network.h"
 #include "ai_localnavigator.h"
+#include "terrorplayer.h"
 
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -34,9 +35,11 @@ BEGIN_DATADESC( CEntityFlame )
 	DEFINE_FIELD( m_hEntAttached, FIELD_EHANDLE ),
 	DEFINE_FIELD( m_iDangerSound, FIELD_INTEGER ),
 	DEFINE_FIELD( m_bCheapEffect, FIELD_BOOLEAN ),
+	// DEFINE_FIELD( m_iszPlayingSound, FIELD_STRING ),	// TERROR
+	
 	// DEFINE_FIELD( m_bPlayingSound, FIELD_BOOLEAN ),
 	// DEFINE_FIELD( m_DangerLinks, CUtlVector< CAI_Link* > ),
-	
+
 	DEFINE_FUNCTION( FlameThink ),
 
 END_DATADESC()
@@ -52,7 +55,10 @@ LINK_ENTITY_TO_CLASS( entityflame, CEntityFlame );
 #endif
 PRECACHE_REGISTER(entityflame);
 
-
+static HSOUNDSCRIPTHANDLE g_BurningFleshHandle = SOUNDEMITTER_INVALID_HANDLE;
+static HSOUNDSCRIPTHANDLE g_BurningObjectHandle = SOUNDEMITTER_INVALID_HANDLE;
+static string_t g_BurningFleshString;
+static string_t g_BurningObjectString;
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -60,20 +66,27 @@ CEntityFlame::CEntityFlame( void )
 {
 	m_flSize			= 0.0f;
 	m_flLifetime		= gpGlobals->curtime;
+	m_iszPlayingSound	= NULL_STRING;	// TERROR
+
 	m_bPlayingSound		= false;
 	m_iDangerSound		= SOUNDLIST_EMPTY;
 	m_bCheapEffect		= false;
 	m_hObstacle			= OBSTACLE_INVALID;
+
+	m_flDirectDamagePerSecond = FLAME_DIRECT_DAMAGE_PER_SEC;
+
+	m_iCustomDamageType	= 0;
 }
 
 void CEntityFlame::UpdateOnRemove()
 {
 	// Sometimes the entity I'm burning gets destroyed by other means,
 	// which kills me. Make sure to stop the burning sound.
-	if ( m_bPlayingSound )
+	// Terror: use StopSound
+	if ( m_iszPlayingSound != NULL_STRING )
 	{
-		EmitSound( "General.StopBurning" );
-		m_bPlayingSound = false;
+		StopSound( STRING( m_iszPlayingSound ) );
+		m_iszPlayingSound = NULL_STRING;
 	}
 
 	if ( m_iDangerSound != SOUNDLIST_EMPTY )
@@ -90,11 +103,13 @@ void CEntityFlame::UpdateOnRemove()
 	}
 	m_DangerLinks.RemoveAll();
 
+#ifdef HL2_EP3
 	if ( m_hObstacle != OBSTACLE_INVALID )
 	{
 		CAI_LocalNavigator::RemoveGlobalObstacle( m_hObstacle );
 		m_hObstacle = OBSTACLE_INVALID;
 	}
+#endif
 
 	BaseClass::UpdateOnRemove();
 }
@@ -103,15 +118,15 @@ void CEntityFlame::Precache()
 {
 	BaseClass::Precache();
 
-#ifndef DOTA_DLL
+	g_BurningFleshString = AllocPooledString("General.BurningFlesh");
+	g_BurningObjectString = AllocPooledString("General.BurningObject");
+
+	PrecacheScriptSound( "General.StopBurning" );
+	g_BurningFleshHandle = PrecacheScriptSound( g_BurningFleshString.ToCStr() );
+	g_BurningObjectHandle = PrecacheScriptSound( g_BurningObjectString.ToCStr() );
 
 	PrecacheParticleSystem( "burning_character" );
 	PrecacheParticleSystem( "burning_gib_01" );
-
-	PrecacheScriptSound( "General.StopBurning" );
-	PrecacheScriptSound( "General.BurningFlesh" );
-	PrecacheScriptSound( "General.BurningObject" );
-#endif
 }
 
 void CEntityFlame::Spawn()
@@ -181,7 +196,7 @@ void CEntityFlame::UseCheapEffect( bool bCheap )
 // Purpose: Creates a flame and attaches it to a target entity.
 // Input  : pTarget - 
 //-----------------------------------------------------------------------------
-CEntityFlame *CEntityFlame::Create( CBaseEntity *pTarget, float flLifetime, float flSize /*= 0.0f*/, bool bUseHitboxes /*= true*/ )
+CEntityFlame *CEntityFlame::Create( CBaseEntity *pTarget, float flLifetime, float flSize /*=0.0f*/, bool useHitboxes /*=true*/ )
 {
 	CEntityFlame *pFlame = (CEntityFlame *)CreateEntityByName( "entityflame" );
 
@@ -207,7 +222,17 @@ CEntityFlame *CEntityFlame::Create( CBaseEntity *pTarget, float flLifetime, floa
 	pFlame->m_flSize = flSize;
 	pFlame->Spawn();
 	UTIL_SetOrigin( pFlame, pTarget->GetAbsOrigin() );
+
+	pFlame->SetThink( &CEntityFlame::FlameThink );
+	pFlame->SetNextThink( gpGlobals->curtime + 0.1f );
+
 	pFlame->AttachToEntity( pTarget );
+
+	//Send to the client even though we don't have a model
+	pFlame->AddEFlags( EFL_FORCE_CHECK_TRANSMIT );
+
+	pFlame->SetUseHitboxes( useHitboxes );
+
 	pFlame->SetLifetime( flLifetime );
 	pFlame->Activate();
 
@@ -224,16 +249,24 @@ void CEntityFlame::AttachToEntity( CBaseEntity *pTarget )
 	// For networking to the client.
 	m_hEntAttached = pTarget;
 
-	if( pTarget->IsNPC() )
+	// TERROR: use string_t for StopSound later
+	if ( IsASurvivorTeam( pTarget->GetTeamNumber() ) )
 	{
-		EmitSound( "General.BurningFlesh" );
+		m_iszPlayingSound = NULL_STRING;	// no burn sound for survivors
 	}
 	else
 	{
-		EmitSound( "General.BurningObject" );
+		if( pTarget->IsNPC() || pTarget->IsPlayer() || pTarget->MyCombatCharacterPointer() )
+		{
+			m_iszPlayingSound = g_BurningFleshString;
+			EmitSound( STRING( g_BurningFleshString ), g_BurningFleshHandle );
+		}
+		else
+		{
+			m_iszPlayingSound = g_BurningObjectString;
+			EmitSound( STRING( g_BurningObjectString ), g_BurningObjectHandle );
+		}
 	}
-
-	m_bPlayingSound = true;
 
 	// So our heat emitter follows the entity around on the server.
 	SetParent( pTarget );
@@ -247,6 +280,32 @@ void CEntityFlame::AttachToEntity( CBaseEntity *pTarget )
 void CEntityFlame::SetLifetime( float lifetime )
 {
 	m_flLifetime = gpGlobals->curtime + lifetime;
+}
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : use - 
+//-----------------------------------------------------------------------------
+void CEntityFlame::SetUseHitboxes( bool use )
+{
+	m_bUseHitboxes = use;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : iNumHitBoxFires - 
+//-----------------------------------------------------------------------------
+void CEntityFlame::SetNumHitboxFires( int iNumHitboxFires )
+{
+	m_iNumHitboxFires = iNumHitboxFires;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : flHitboxFireScale - 
+//-----------------------------------------------------------------------------
+void CEntityFlame::SetHitboxFireScale( float flHitboxFireScale )
+{
+	m_flHitboxFireScale = flHitboxFireScale;
 }
 
 float CEntityFlame::GetRemainingLife( void ) const
@@ -284,7 +343,7 @@ void CEntityFlame::FlameThink( void )
 		return;
 	}
 
-	if ( m_hEntAttached->GetWaterLevel() > WL_NotInWater )
+	if ( m_hEntAttached->GetWaterLevel() > 0 )
 	{
 		Vector mins, maxs;
 
@@ -305,8 +364,12 @@ void CEntityFlame::FlameThink( void )
 	// See if we're done burning, or our attached ent has vanished
 	if ( m_flLifetime < gpGlobals->curtime || m_hEntAttached == NULL )
 	{
-		EmitSound( "General.StopBurning" );
-		m_bPlayingSound = false;
+		// Terror: use StopSound
+		if ( m_iszPlayingSound != NULL_STRING )
+		{
+			StopSound( STRING( m_iszPlayingSound ) );
+			m_iszPlayingSound = NULL_STRING;
+		}
 		SetThink( &CEntityFlame::SUB_Remove );
 		SetNextThink( gpGlobals->curtime + 0.5f );
 
@@ -325,15 +388,45 @@ void CEntityFlame::FlameThink( void )
 		return;
 	}
 
+	// TERROR:
+	CBaseEntity *pAttacker = m_hAttacker;
+	if ( !pAttacker )
+	{
+		pAttacker = this;
+	}
+
 	if ( m_hEntAttached )
 	{
-		// Do radius damage ignoring the entity I'm attached to. This will harm things around me.
-		RadiusDamage( CTakeDamageInfo( this, this, 4.0f, DMG_BURN ), GetAbsOrigin(), m_flSize/2, CLASS_NONE, m_hEntAttached );
+		// If this flame is attached to a Hunter/Jockey/Charger and we are pouncing/riding/pummeling a player, 
+		// we shouldn't do radius damage to the pounce/ride/pummel target.
+		// This prevents burning Hunters/Jockeys/Chargers from causing burn AND special attack damage
+		// which kills Survivors really quick.
+		CBaseEntity *pIgnoreEntity = NULL;
+		CTerrorPlayer* pTerrorPlayer = ToTerrorPlayer( m_hEntAttached );
+		if ( pTerrorPlayer )
+		{
+			if ( pTerrorPlayer->IsA( ZOMBIE_HUNTER ) )
+			{
+				pIgnoreEntity = pTerrorPlayer->GetPounceVictim();
+			}
+			else if ( pTerrorPlayer->IsA( ZOMBIE_JOCKEY ) )
+			{
+				pIgnoreEntity = pTerrorPlayer->GetJockeyVictim();
+			}
+			else if ( pTerrorPlayer->IsA( ZOMBIE_CHARGER ) )
+			{
+				pIgnoreEntity = pTerrorPlayer->GetPummelVictim();
+			}
+		}
+
+		// NOTE: The ignore entity never used to be honored so now that it's fixed we need 
+		// to remove from this call to keep the damage we are used to
+		RadiusDamage( CTakeDamageInfo( this, pAttacker, 4.0f, DMG_BURN ), GetAbsOrigin(), m_flSize/2, CLASS_NONE, pIgnoreEntity );
 
 		// Directly harm the entity I'm attached to. This is so we can precisely control how much damage the entity
 		// that is on fire takes without worrying about the flame's position relative to the bodytarget (which is the
 		// distance that the radius damage code uses to determine how much damage to inflict)
-		m_hEntAttached->TakeDamage( CTakeDamageInfo( this, this, FLAME_DIRECT_DAMAGE, DMG_BURN | DMG_DIRECT ) );
+		m_hEntAttached->TakeDamage( CTakeDamageInfo( this, pAttacker, m_flDirectDamagePerSecond * FLAME_DAMAGE_INTERVAL, DMG_BURN | DMG_DIRECT, m_iCustomDamageType ) );
 
 		if( !m_hEntAttached->IsNPC() && hl2_episodic.GetBool() )
 		{
@@ -345,7 +438,7 @@ void CEntityFlame::FlameThink( void )
 	}
 	else
 	{
-		RadiusDamage( CTakeDamageInfo( this, this, FLAME_RADIUS_DAMAGE, DMG_BURN ), GetAbsOrigin(), m_flSize/2, CLASS_NONE, NULL );
+		RadiusDamage( CTakeDamageInfo( this, pAttacker, FLAME_RADIUS_DAMAGE, DMG_BURN, m_iCustomDamageType ), GetAbsOrigin(), m_flSize/2, CLASS_NONE, NULL );
 	}
 
 	FireSystem_AddHeatInRadius( GetAbsOrigin(), m_flSize/2, 2.0f );

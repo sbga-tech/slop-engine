@@ -1,0 +1,158 @@
+// Native DirectX 12 backend. Registered only for Windows x64.
+$Macro SRCDIR "..\.."
+$Macro OUTBINNAME "shaderapidx12"
+$Macro OUTBINDIR "$SRCDIR\..\game\bin"
+$Include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
+
+$Configuration
+{
+    $General
+    {
+        $AdditionalProjectDependencies "tier1;tier2;mathlib;dx12_shaderconv"
+    }
+    $Compiler
+    {
+        $AdditionalIncludeDirectories "$SRCDIR\materialsystem\private;$BASE;$SRCDIR;$SRCDIR\thirdparty\tracy\public;$SRCDIR\thirdparty\upscalers\xess\inc;$SRCDIR\thirdparty\upscalers\fidelityfx2\include;$SRCDIR\thirdparty\upscalers\ngx\include;$SRCDIR\thirdparty\upscalers\streamline\include"
+        $AdditionalOptions "$BASE /std:c++17"
+        $EnableC++Exceptions "Yes (/EHsc)"
+        $Create/UsePrecompiledHeader "Not Using Precompiled Headers"
+        $ForceIncludes " "
+        $PreprocessorDefinitions "$BASE;NOMINMAX;SHADERAPIDX12_EXPORTS;TRACY_ENABLE;TRACY_ON_DEMAND;TRACY_DELAYED_INIT;TRACY_MANUAL_LIFETIME"
+    }
+    $Linker
+    {
+        $AdditionalDependencies "$BASE d3d12.lib dxgi.lib dxguid.lib d3dcompiler.lib version.lib bcrypt.lib"
+    }
+    // Runtime DLLs the renderer loads beside itself. dxbcSigner.dll and dxcompiler.dll (DXIL reflection of the SM 6.0
+    // native shaders) are required and in the tree; the upscaler runtimes are supplied locally
+    // (thirdparty\upscalers\README.txt) and copied only when present.
+    $PostBuildEvent
+    {
+        $CommandLine "$BASE" "\n" \
+            "copy /y $QUOTE$SRCDIR\thirdparty\dx12_shaderconv\dxbcsigner\dxbcSigner.dll$QUOTE $QUOTE$OUTBINDIR$QUOTE" "\n" \
+            "if errorlevel 1 exit /b 1" "\n" \
+            "copy /y $QUOTE$SRCDIR\thirdparty\dxc\dxcompiler.dll$QUOTE $QUOTE$OUTBINDIR$QUOTE" "\n" \
+            "if errorlevel 1 exit /b 1" "\n" \
+            "for %%D in (xess fidelityfx2 ngx dlssnr streamline) do for %%F in ($QUOTE$SRCDIR\thirdparty\upscalers\%%D\redist\*.dll$QUOTE) do (" "\n" \
+            "    copy /y $QUOTE%%F$QUOTE $QUOTE$OUTBINDIR$QUOTE" "\n" \
+            "    if errorlevel 1 exit /b 1" "\n" \
+            ")" "\n"
+    }
+}
+$Project "shaderapidx12"
+{
+    $Folder "Source Files"
+    {
+        $File "$SRCDIR\thirdparty\tracy\public\TracyClient.cpp"
+        $File "shaderapidx12.cpp"
+        $File "shaderdevice_dx12.cpp"
+        $File "render_alloc_stats_dx12.cpp"
+        $File "hardwareconfig_dx12.cpp"
+        $File "dxsupport_dx12.cpp"
+        $File "resources_dx12.cpp"
+        $File "bindings_dx12.cpp"
+        $File "pipeline_dx12.cpp"
+        $File "parallel_recording_dx12.cpp"
+        $File "textures_dx12.cpp"
+        $File "shaderapi_dx12.cpp"
+        {
+            $Configuration
+            {
+                $Compiler
+                {
+                    $AdditionalIncludeDirectories "$BASE;$(IntDir)"
+                }
+            }
+        }
+        $File "shadershadow_dx12.cpp"
+        $File "fixed_function_dx12.cpp"
+        $File "shader_state_dx12.cpp"
+        $File "shader_vcs_dx12.cpp"
+        $File "$SRCDIR\thirdparty\zstd\zstddeclib.c"
+        {
+            $Configuration
+            {
+                $Compiler
+                {
+                    $CompileAs "Compile as C Code (/TC)"
+                    $Create/UsePrecompiledHeader "Not Using Precompiled Headers"
+                    $AdditionalOptions "/std:c11"
+                }
+            }
+        }
+        $File "shader_reflect_dx12.cpp"
+        $File "shader_precache_dx12.cpp"
+        $File "prop_prepass_dx12.cpp"
+        $File "studio_casters_dx12.cpp"
+        $File "lighting_dx12.cpp"
+        $File "highres_lightmaps_dx12.cpp"
+        $File "hlight_engine_bridge.cpp"
+        $File "$SRCDIR\public\zip_utils.cpp"
+        $File "upscaler_dx12.cpp"
+        $File "compute_dx12.cpp"
+        $File "material_bindings_dx12.cpp"
+        $File "framegen_dx12.cpp"
+        $File "framegen_sl_dx12.cpp"
+        $File "mesh_dx12.cpp"
+        $File "vertex_layout_dx12.cpp"
+        $File "vballoctracker_dx12.cpp"
+    }
+    $Folder "Header Files"
+    {
+        $File "model_coverage_strides.py"
+        $File "$SRCDIR\materialsystem\stdshaders_dx12\generated\inc\pbr_model_ps51.inc"
+        {
+            $Configuration
+            {
+                $CustomBuildStep
+                {
+                    $Description "Extracting PBR depth coverage strides from the material shader ABI"
+                    $CommandLine "python $QUOTE$(ProjectDir)model_coverage_strides.py$QUOTE $QUOTE$(InputPath)$QUOTE $QUOTE$(IntDir)\model_coverage_strides.h$QUOTE"
+                    $AdditionalDependencies "$(ProjectDir)model_coverage_strides.py"
+                    $Outputs "$(IntDir)\model_coverage_strides.h"
+                }
+            }
+        }
+        $File "shaderdevice_dx12.h"
+        $File "render_alloc_stats_dx12.h"
+        $File "hardwareconfig_dx12.h"
+        $File "dxsupport_dx12.h"
+        $File "resources_dx12.h"
+        $File "queue_geometry_dx12.h"
+        $File "bindings_dx12.h"
+        $File "pipeline_dx12.h"
+        $File "parallel_recording_dx12.h"
+        $File "textures_dx12.h"
+        $File "shaderapi_dx12.h"
+        $File "matsys_backend_dx12.h"
+        $File "$SRCDIR\materialsystem\mod_impl\imatgpu_dx12.h"
+        $File "shadershadow_dx12.h"
+        $File "fixed_function_dx12.h"
+        $File "shader_state_dx12.h"
+        $File "shader_vcs_dx12.h"
+        $File "native_cbuffer_dx12.h"
+        $File "native_engine_cbuffers_dx12.h"
+        $File "shader_translate_dx12.h"
+        $File "mesh_dx12.h"
+        $File "vertex_layout_dx12.h"
+        $File "vballoctracker_dx12.h"
+        $File "lighting_dx12.h"
+        $File "highres_lightmaps_dx12.h"
+        $File "hlight_engine_bridge.h"
+        $File "$SRCDIR\public\materialsystem\imaterialsystemhlight_dx12.h"
+        $File "$SRCDIR\public\hlight_bsp.h"
+        $File "$SRCDIR\public\shaderapi\ishaderapidx12highres.h"
+        $File "$SRCDIR\public\shaderapi\ishaderapidx12lighting.h"
+        $File "upscaler_dx12.h"
+        $File "framegen_dx12.h"
+        $File "provider_module_dx12.h"
+        $File "upscaler_nr_shaders_dx12.h"
+    }
+    $Folder "Link Libraries"
+    {
+        $Lib mathlib
+        $Lib tier2
+        $Lib dx12_shaderconv
+        $Lib "$SRCDIR\lib\common\vc14\x64\bzip2"
+    }
+}

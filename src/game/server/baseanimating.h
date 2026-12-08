@@ -10,23 +10,24 @@
 #pragma once
 #endif
 
+#include "baseentity.h"
 #include "entityoutput.h"
 #include "studio.h"
-#include "bone_merge_cache.h"
 #include "datacache/idatacache.h"
 #include "tier0/threadtools.h"
+
+#ifdef PORTAL2
+#include "portal2/photo.h"
+#endif // PORTAL2
 
 struct animevent_t;
 struct matrix3x4_t;
 class CIKContext;
 class KeyValues;
-class CAnimationLayer;
 FORWARD_DECLARE_HANDLE( memhandle_t );
 
 #define	BCF_NO_ANIMATION_SKIP	( 1 << 0 )	// Do not allow PVS animation skipping (mostly for attachments being critical to an entity)
 #define	BCF_IS_IN_SPAWN			( 1 << 1 )	// Is currently inside of spawn, always evaluate animations
-
-extern IDataCache *datacache;
 
 class CBaseAnimating : public CBaseEntity
 {
@@ -58,12 +59,11 @@ public:
 	virtual void OnRestore();
 
 	CStudioHdr *GetModelPtr( void );
-	virtual void InvalidateMdlCache() { UnlockStudioHdr(); delete m_pStudioHdr; m_pStudioHdr = NULL; }
+	void InvalidateMdlCache();
 
 	virtual CBaseAnimating*	GetBaseAnimating() { return this; }
 
 	// Cycle access
-	void ForceCycle( float flCycle );
 	void SetCycle( float flCycle );
 	float GetCycle() const;
 
@@ -87,7 +87,7 @@ public:
 	bool	IsValidSequence( int iSequence );
 	virtual void	ReachedEndOfSequence() { return; }
 
-	inline float					GetPlaybackRate() const;
+	inline float					GetPlaybackRate();
 	inline void						SetPlaybackRate( float rate );
 
 	inline int GetSequence() { return m_nSequence; }
@@ -109,18 +109,13 @@ public:
 	float	GetLastVisibleCycle( CStudioHdr *pStudioHdr, int iSequence );
 	virtual float	GetSequenceGroundSpeed( CStudioHdr *pStudioHdr, int iSequence );
 	inline float GetSequenceGroundSpeed( int iSequence ) { return GetSequenceGroundSpeed(GetModelPtr(), iSequence); }
-	virtual float	GetLayerSequenceCycleRate( CAnimationLayer *pLayer, int iSequence ) { return GetSequenceCycleRate(GetModelPtr(),iSequence); }
 	void	ResetActivityIndexes ( void );
 	void    ResetEventIndexes ( void );
-	int		SelectWeightedSequence ( Activity activity );
+	virtual int	SelectWeightedSequence ( Activity activity );
 	int		SelectWeightedSequence ( Activity activity, int curSequence );
-	int		SelectWeightedSequenceFromModifiers( Activity activity, CUtlSymbol *pActivityModifiers, int iModifierCount );
 	int		SelectHeaviestSequence ( Activity activity );
 	int		LookupActivity( const char *label );
 	int		LookupSequence ( const char *label );
-	int		LookupSequence ( CStudioHdr* pHdr, const char *label );
-	float	GetFirstSequenceAnimTag( int sequence, int nDesiredTag, float flStart = 0, float flEnd = 1 );
-	float	GetAnySequenceAnimTag( int sequence, int nDesiredTag, float flDefault );
 	KeyValues *GetSequenceKeyValues( int iSequence );
 
 	float GetSequenceMoveYaw( int iSequence );
@@ -140,18 +135,20 @@ public:
 	virtual bool IsRagdoll();
 	virtual bool CanBecomeRagdoll( void ); //Check if this entity will ragdoll when dead.
 
-	virtual	void GetSkeleton( CStudioHdr *pStudioHdr, BoneVector pos[], BoneQuaternionAligned q[], int boneMask );
+	virtual	void GetSkeleton( CStudioHdr *pStudioHdr, const QAngle &angles, const Vector &origin, Vector pos[], QuaternionAligned q[], int boneMask );
 
 	virtual void GetBoneTransform( int iBone, matrix3x4_t &pBoneToWorld );
+	
+	// this is an expensive version that can query arbitrary bones and won't necessarily use the cache
+	void GetBoneTransformUncached( int nBone, matrix3x4_t &pBoneToWorld );
+
 	virtual void SetupBones( matrix3x4a_t *pBoneToWorld, int boneMask );
 	virtual void CalculateIKLocks( float currentTime );
-	virtual void Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity, bool bUseSlowHighAccuracyContacts = true );
+	virtual void Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity );
 
 	bool HasAnimEvent( int nSequence, int nEvent );
 	virtual	void DispatchAnimEvents ( CBaseAnimating *eventHandler ); // Handle events that have happend since last time called up until X seconds into the future
 	virtual void HandleAnimEvent( animevent_t *pEvent );
-	virtual bool HandleScriptedAnimEvent( animevent_t *pEvent ) { return false; }
-	virtual bool HandleBehaviorAnimEvent( animevent_t *pEvent ) { return false; }
 
 	int		LookupPoseParameter( CStudioHdr *pStudioHdr, const char *szName );
 	inline int	LookupPoseParameter( const char *szName ) { return LookupPoseParameter(GetModelPtr(), szName); }
@@ -174,20 +171,12 @@ protected:
 	// save off your pose parameters in member variables in your derivation of this function:
 	virtual void	PopulatePoseParameters( void );
 
-private:
-	CBoneMergeCache					*m_pBoneMergeCache;
 
 public:
-
-	CBaseAnimating*	FindFollowedEntity();
 
 	int  LookupBone( const char *szName );
 	void GetBonePosition( const char *szName, Vector &origin, QAngle &angles );
 	void GetBonePosition( int iBone, Vector &origin, QAngle &angles );
-	
-	void GetHitboxBonePosition( int iBone, Vector &origin, QAngle &angles, QAngle hitboxOrientation );
-	void GetHitboxBoneTransform( int iBone, QAngle hitboxOrientation, matrix3x4_t &pOut );
-
 	int	GetPhysicsBone( int boneIndex );
 
 	int GetNumBones ( void );
@@ -206,8 +195,6 @@ public:
 	bool GetAttachment( int iAttachment, Vector &absOrigin, QAngle &absAngles );
 	int GetAttachmentBone( int iAttachment );
 	virtual bool GetAttachment( int iAttachment, matrix3x4_t &attachmentToWorld );
-	const Vector& ScriptGetAttachmentOrigin( int iAttachment );
-	const Vector& ScriptGetAttachmentAngles( int iAttachment );
 
 	// These return the attachment in the space of the entity
 	bool GetAttachmentLocal( const char *szName, Vector &origin, QAngle &angles );
@@ -220,7 +207,6 @@ public:
 
 	void SetBodygroup( int iGroup, int iValue );
 	int GetBodygroup( int iGroup );
-	void SetBodygroupPreset( char const *szName );
 	int GetSkin() { return m_nSkin; }
 
 	const char *GetBodygroupName( int iGroup );
@@ -228,8 +214,10 @@ public:
 	const char *GetBodygroupPartName( int iGroup, int iPart );
 	int GetBodygroupCount( int iGroup );
 	int GetNumBodyGroups( void );
+
+	// TERROR:
 	int CountBodyGroupVariants( int group );
-	int FindBodyGroupVariant( int group, int variant );	///< Find undamaged bodygroup part index
+	int FindBodyGroupVariant( int group, int variant );	///< Find undamaged bodygroup part index based on terror naming scheme
 	int FindDamagedBodyGroupVariant( int group );		///< Find a damaged version of the current part for the given bodygroup
 	void RandomizeBodygroups( CUtlVector< const char * >& groups );
 
@@ -288,7 +276,8 @@ public:
 	virtual bool TestCollision( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr );
 	virtual bool TestHitboxes( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr );
 	class CBoneCache *GetBoneCache( void );
-	virtual void InvalidateBoneCache( void );
+	void InvalidateBoneCache();
+	void InvalidateBoneCacheIfOlderThan( float deltaTime );
 	virtual int DrawDebugTextOverlays( void );
 	virtual bool IsViewModel() const { return false; }
 	
@@ -296,12 +285,8 @@ public:
 	void				DrawServerHitboxes( float duration = 0.0f, bool monocolor = false );
 	void				DrawRawSkeleton( matrix3x4_t boneToWorld[], int boneMask, bool noDepthTest = true, float duration = 0.0f, bool monocolor = false );
 
-	void				SetModelScale( float scale, float change_duration = 0.0f, ModelScaleType_t scaleType = HIERARCHICAL_MODEL_SCALE );
-	float				GetModelScale() const;
-	float				GetModelHierarchyScale();	// Get the overall scale of the entire hierarchy (model scale can be local, per-bone)
-
-	ModelScaleType_t GetModelScaleType() const;
-	void SetModelScaleType( ModelScaleType_t scaleType );
+	void				SetModelScale( float scale, float change_duration = 0.0f );
+	float				GetModelScale();
 
 	void				UpdateModelScale();
 	
@@ -332,7 +317,7 @@ public:
 
 	// Ice
 	virtual bool	IsFrozen( void ) { return m_flFrozen >= 1.0f; }
-	float			GetFrozenAmount( void ) const { return m_flFrozen; }
+	float			GetFrozenAmount( void ) { return m_flFrozen; }
 	float			GetFrozenThawRate( void ) { return m_flFrozenThawRate; }
 	void			Thaw( float flThawAmount );
 	void			ToggleFreeze(void);
@@ -348,10 +333,6 @@ public:
 	float				m_flGroundSpeed;	// computed linear movement rate for current sequence
 	float				m_flLastEventCheck;	// cycle index of when events were last checked
 
-	virtual void SetLightingOriginRelative( CBaseEntity *pLightingOriginRelative );
-	void SetLightingOriginRelative( string_t strLightingOriginRelative );
-	CBaseEntity *GetLightingOriginRelative();
-
 	virtual void SetLightingOrigin( CBaseEntity *pLightingOrigin );
 	void SetLightingOrigin( string_t strLightingOrigin );
 	CBaseEntity *GetLightingOrigin();
@@ -359,8 +340,10 @@ public:
 	const float* GetPoseParameterArray() { return m_flPoseParameter.Base(); }
 	const float* GetEncodedControllerArray() { return m_flEncodedController.Base(); }
 
-
-	void	SetFadeDistance( float minFadeDist, float maxFadeDist );
+	void BuildMatricesWithBoneMerge( const CStudioHdr *pStudioHdr, 	const matrix3x4a_t &rootTransform,
+		const Vector pos[MAXSTUDIOBONES],
+		const Quaternion q[MAXSTUDIOBONES], matrix3x4a_t bonetoworld[MAXSTUDIOBONES],
+		CBaseAnimating *pParent, CBoneCache *pParentCache );
 
 	int		GetBoneCacheFlags( void ) { return m_fBoneCacheFlags; }
 	inline void	SetBoneCacheFlags( unsigned short fFlag ) { m_fBoneCacheFlags |= fFlag; }
@@ -368,20 +351,36 @@ public:
 
 	bool PrefetchSequence( int iSequence );
 
+	virtual bool GetDemoRecordingState( KeyValues* pMsg );
+
 #ifdef PORTAL2
+
+	// Camera interface
+	START_BRANCHING_SINGLETON_DEFINITION( CPhotoPlacementQuery )
+	{
+	public:
+		virtual bool GetPlacementPosition_NoHelper( CaptureInfo_t &captureInfo, CheckPlacementData_t &placementData, Vector &positionOut, QAngle &anglesOut );
+	};
+	END_BRANCHING_SINGLETON_DEFINITION( CPhotoPlacementQuery );
+
+	virtual bool MayBeCaptured( void );
+	virtual bool TestPreCapture( void ) { return true; }
+	virtual void OnCaptured( void );
+	virtual void OnReleased( void );
 	virtual void OnFizzled( void );
+	virtual bool ShouldSavePhysics( void );
+
 #endif // PORTAL2
 
-
 private:
+	void InvertBones( matrix3x4_t const &root, const matrix3x4_t *pWorldBones, CStudioHdr *pHdr, CBoneList &out );
+
 	void LockStudioHdr();
 	void UnlockStudioHdr();
 
 	void StudioFrameAdvanceInternal( CStudioHdr *pStudioHdr, float flInterval );
-	void InputSetLightingOriginRelative( inputdata_t &inputdata );
 	void InputSetLightingOrigin( inputdata_t &inputdata );
 
-public:
 	bool CanSkipAnimation( void );
 
 #ifdef PORTAL2
@@ -397,6 +396,7 @@ public:
 
 	CNetworkVar( int, m_nForceBone );
 	CNetworkVector( m_vecForce );
+	//CNetworkVar( int, m_nForceWound ); // the wound in gDamageCutoutInfoArray
 
 	CNetworkVar( int, m_nSkin );
 	CNetworkVar( int, m_nBody );
@@ -407,15 +407,6 @@ public:
 
 	// was pev->framerate
 	CNetworkVar( float, m_flPlaybackRate );
-
-	CNetworkVar( int, m_nHighlightColorR );
-	CNetworkVar( int, m_nHighlightColorG );
-	CNetworkVar( int, m_nHighlightColorB );
-
-	void SetHighlightColor( int r, int g, int b ) { m_nHighlightColorR = r; m_nHighlightColorG = g; m_nHighlightColorB = b; }
-
-private:
-	CNetworkVar( ModelScaleType_t, m_ScaleType );
 
 public:
 	void InitStepHeightAdjust( void );
@@ -442,8 +433,6 @@ protected:
 	bool				m_bSequenceLoops;	// true if the sequence loops
 	float				m_flDissolveStartTime;
 
-	IMPLEMENT_NETWORK_VAR_FOR_DERIVED( m_bClientSideRagdoll );
-
 	// was pev->frame
 	CNetworkVar( float, m_flCycle );
 	CNetworkVar( int, m_nSequence );	
@@ -457,16 +446,12 @@ protected:
 	CNetworkVar( int, m_nNewSequenceParity );
 	CNetworkVar( int, m_nResetEventsParity );
 
-	CNetworkVar( bool, m_bSuppressAnimSounds );
-
 	// Incremented each time the entity is told to do a muzzle flash.
 	// The client picks up the change and draws the flash.
 	CNetworkVar( unsigned char, m_nMuzzleFlashParity );
 
 	CNetworkHandle( CBaseEntity, m_hLightingOrigin );
-	CNetworkHandle( CBaseEntity, m_hLightingOriginRelative );
 
-	string_t m_iszLightingOriginRelative;	// for reading from the file only
 	string_t m_iszLightingOrigin;			// for reading from the file only
 
 	memhandle_t		m_boneCacheHandle;
@@ -482,8 +467,12 @@ public:
 	COutputEvent m_OnIgnite;
 
 #if defined ( PORTAL2 )
+	COutputEvent m_OnCameraCapture;	// captured by weapon_camera
+	COutputEvent m_OnCameraRelease; // put back into the world by weapon_camera
 	COutputEvent m_OnFizzled;		// Fizzled by a fizzler
 #endif // PORTAL2 
+
+	ServerDemoPacket_BaseAnimating m_BaseAnimatingPacket;
 
 private:
 	CStudioHdr			*m_pStudioHdr;
@@ -491,7 +480,6 @@ private:
 	CThreadFastMutex	m_BoneSetupMutex;
 
 // FIXME: necessary so that cyclers can hack m_bSequenceFinished
-friend class CBaseAnimatingOverlay;
 friend class CFlexCycler;
 friend class CCycler;
 friend class CBlendingCycler;
@@ -503,18 +491,25 @@ friend class CBlendingCycler;
 inline CStudioHdr *CBaseAnimating::GetModelPtr( void ) 
 { 
 #ifdef _DEBUG
-#ifndef _GAMECONSOLE
-	// Consoles don't need to lock the modeldata cache since it never flushes
 	// GetModelPtr() is often called before OnNewModel() so go ahead and set it up first chance.
-	static IDataCacheSection *pModelCache = g_pDataCache->FindSection( "ModelData" );
+	static IDataCacheSection *pModelCache = datacache->FindSection( "ModelData" );
 	AssertOnce( pModelCache->IsFrameLocking() );
-#endif
 #endif
 	if ( !m_pStudioHdr && GetModel() )
 	{
 		LockStudioHdr();
 	}
 	return ( m_pStudioHdr && m_pStudioHdr->IsValid() ) ? m_pStudioHdr : NULL;
+}
+
+inline void CBaseAnimating::InvalidateMdlCache()
+{
+	UnlockStudioHdr();
+	if ( m_pStudioHdr != NULL )
+	{
+		delete m_pStudioHdr;
+		m_pStudioHdr = NULL;
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -533,11 +528,11 @@ inline void CBaseAnimating::ResetSequence(int nSequence)
 }
 */
 
-inline float CBaseAnimating::GetPlaybackRate() const
+inline float CBaseAnimating::GetPlaybackRate()
 {
-#if defined( PORTAL2 )
-	return m_flPlaybackRate * ( 1.0f / sqrt( GetModelScaleType() == HIERARCHICAL_MODEL_SCALE ? GetModelScale() : 1.0f ) );
-#endif // PORTAL2or INFESTED
+#ifdef PORTAL2
+	return m_flPlaybackRate * ( 1.0f / sqrt( GetModelScale() ) );
+#endif // PORTAL2
 
 	// Slow the animation while partially frozen
 	return m_flPlaybackRate * clamp( 1.0f - m_flFrozen, 0.0f, 1.0f );
@@ -545,8 +540,6 @@ inline float CBaseAnimating::GetPlaybackRate() const
 
 inline void CBaseAnimating::SetPlaybackRate( float rate )
 {
-	// if we start going in a new direction, the current animation isn't finished anymore
-	m_bSequenceFinished = false;
 	m_flPlaybackRate = rate;
 }
 
@@ -558,16 +551,6 @@ inline void CBaseAnimating::SetLightingOrigin( CBaseEntity *pLightingOrigin )
 inline CBaseEntity *CBaseAnimating::GetLightingOrigin()
 {
 	return m_hLightingOrigin;
-}
-
-inline void CBaseAnimating::SetLightingOriginRelative( CBaseEntity *pLightingOriginRelative )
-{
-	m_hLightingOriginRelative = pLightingOriginRelative;
-}
-
-inline CBaseEntity *CBaseAnimating::GetLightingOriginRelative()
-{
-	return m_hLightingOriginRelative;
 }
 
 //-----------------------------------------------------------------------------
@@ -583,11 +566,6 @@ inline void CBaseAnimating::SetCycle( float flCycle )
 	m_flCycle = flCycle;
 }
 
-inline void CBaseAnimating::ForceCycle( float flCycle )
-{
-	SetCycle( flCycle );
-	m_flLastEventCheck = flCycle;
-}
 
 EXTERN_SEND_TABLE(DT_BaseAnimating);
 

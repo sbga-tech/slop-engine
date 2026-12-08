@@ -116,7 +116,23 @@ enum ImageFormat
 	// special depth format
 	IMAGE_FORMAT_INTZ,
 
+	// SDK 2013 depth formats the DX12 renderer creates directly (appended; 2019's values above are unchanged).
+	IMAGE_FORMAT_NV_DST16,
+	IMAGE_FORMAT_NV_DST24,
+	IMAGE_FORMAT_NV_INTZ,
+	IMAGE_FORMAT_NV_RAWZ,
+	IMAGE_FORMAT_NV_NULL,
+	IMAGE_FORMAT_ATI_DST16,
+	IMAGE_FORMAT_ATI_DST24,
 
+	// Native texture formats the DX12 material system uploads without transcoding. Everything from R8 to
+	// NUM_IMAGE_FORMATS is one contiguous block indexed by ImageFormatInfo.
+	IMAGE_FORMAT_R8,
+	IMAGE_FORMAT_BC7,
+	IMAGE_FORMAT_BC6H_SF16,
+	IMAGE_FORMAT_BC6H_UF16,
+	IMAGE_FORMAT_RG1616,
+	IMAGE_FORMAT_R11G11B10F,
 
 	NUM_IMAGE_FORMATS
 };

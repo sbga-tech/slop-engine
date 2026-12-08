@@ -51,6 +51,7 @@
 #include "igame.h"
 #include "sv_packedentities.h"
 #include "hltvserver.h"
+#include "lightcache.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -61,6 +62,8 @@
 void SV_DetermineMulticastRecipients( bool usepas, const Vector& origin, CPlayerBitVec& playerbits );
 
 void DecalRemove( const model_t *model, const Vector& origin, float radius );
+
+IMaterial *BrushModel_GetLightingAndMaterial( const Vector &start, const Vector &end, Vector &diffuseLightColor, Vector &baseColor );
 
 extern CNetworkStringTableContainer *networkStringTableContainerServer;
 
@@ -106,8 +109,11 @@ struct MsgData
 		Reset();
 
 		// link buffers to messages
-		m_DataOut.StartWriting( entitydata, sizeof(entitydata) );
-		m_DataOut.SetDebugName( "s_MsgData.entityMsg.m_DataOut" );
+		entityMsgOut.StartWriting( entitydata, sizeof(entitydata) );
+		entityMsgOut.SetDebugName( "s_MsgData.entityMsgOut" );
+
+		userMsgOut.StartWriting( userdata, sizeof(userdata) );
+		userMsgOut.SetDebugName( "s_MsgData.userMsgOut" );
 	}
 
 	void Reset()
@@ -115,18 +121,26 @@ struct MsgData
 		filter			= NULL;
 		reliable		= false;
 		started			= false;
+		isUserMessage	= false;
+		userMsgType		= -1;
 		entityMsg.Clear();
+		userMsg.Clear();
 	}
 
+	byte				userdata[ PAD_NUMBER( MAX_USER_MSG_DATA, 4 ) ];		// buffer for outgoing user messages
 	byte				entitydata[ PAD_NUMBER( MAX_ENTITY_MSG_DATA, 4 ) ]; // buffer for outgoing entity messages
 
 	IRecipientFilter	*filter;		// clients who get this message
 	bool				reliable;
 	
 	bool				started;			// IS THERE A MESSAGE IN THE PROCESS OF BEING SENT?
+	bool				isUserMessage;		// the open message is a user message, not an entity message
+	int					userMsgType;		// user message index of the open message
 
 	CSVCMsg_EntityMsg_t entityMsg;
-	bf_write			m_DataOut;
+	CSVCMsg_UserMessage_t userMsg;
+	bf_write			entityMsgOut;
+	bf_write			userMsgOut;
 
 
 };
@@ -1103,16 +1117,72 @@ public:
 		
 		s_MsgData.entityMsg.set_ent_index( ent_index );
 		s_MsgData.entityMsg.set_class_id( ent_class->m_ClassID );
-		s_MsgData.m_DataOut.Reset();	
+		s_MsgData.entityMsgOut.Reset();	
 				
-		return &s_MsgData.m_DataOut;
+		return &s_MsgData.entityMsgOut;
 	}
 	
-	// Validates user message type and checks to see if it's variable length
-	// returns true if variable length
+	// Begins a user message; MessageEnd validates it through the game DLL and sends it.
+	virtual bf_write *UserMessageBegin( IRecipientFilter *filter, int msg_type, const char *pchMsgName )
+	{
+		if ( s_MsgData.started )
+		{
+			Sys_Error( "UserMessageBegin:  New message started before matching call to EndMessage.\n " );
+			return NULL;
+		}
+
+		Assert( filter );
+
+		s_MsgData.Reset();
+
+		s_MsgData.filter = filter;
+		s_MsgData.reliable = filter->IsReliable();
+		s_MsgData.started = true;
+		s_MsgData.isUserMessage = true;
+		s_MsgData.userMsgType = msg_type;
+
+		s_MsgData.userMsgOut.Reset();
+
+		return &s_MsgData.userMsgOut;
+	}
+	
+	// Validates the open message: entity messages by size, user messages through the game DLL
+	// returns the length of the message, or -1 if it must not be sent
 	int Message_CheckMessageLength()
 	{
-		int bytesWritten = s_MsgData.m_DataOut.GetNumBytesWritten();
+		if ( s_MsgData.isUserMessage )
+		{
+			char msgname[ 256 ];
+			int msgsize = -1;
+			int msgtype = s_MsgData.userMsgType;
+
+			if ( !serverGameDLL->GetUserMessageInfo( msgtype, msgname, sizeof( msgname ), msgsize ) )
+			{
+				Warning( "Unable to find user message for index %i\n", msgtype );
+				return -1;
+			}
+
+			int bytesWritten = s_MsgData.userMsgOut.GetNumBytesWritten();
+
+			if ( msgsize == -1 )
+			{
+				if ( bytesWritten > MAX_USER_MSG_DATA )
+				{
+					Warning( "DLL_MessageEnd:  Refusing to send user message %s of %i bytes to client, user message size limit is %i bytes\n",
+						msgname, bytesWritten, MAX_USER_MSG_DATA );
+					return -1;
+				}
+			}
+			else if ( msgsize != bytesWritten )
+			{
+				Warning( "User Msg '%s': %d bytes written, expected %d\n", msgname, bytesWritten, msgsize );
+				return -1;
+			}
+
+			return bytesWritten;
+		}
+
+		int bytesWritten = s_MsgData.entityMsgOut.GetNumBytesWritten();
 			
 		if ( bytesWritten > MAX_ENTITY_MSG_DATA )	// TODO use a define or so
 		{
@@ -1141,7 +1211,19 @@ public:
 			return;
 		}
 
-		s_MsgData.entityMsg.set_ent_data( s_MsgData.entitydata, s_MsgData.m_DataOut.GetNumBytesWritten() );
+		if ( s_MsgData.isUserMessage )
+		{
+			// the payload travels as raw bytes, the client's DispatchUserMessage unwraps it
+			Assert( s_MsgData.filter );
+			s_MsgData.userMsg.set_msg_type( s_MsgData.userMsgType );
+			s_MsgData.userMsg.set_msg_data( s_MsgData.userdata, length );
+			sv.BroadcastMessage( s_MsgData.userMsg, *s_MsgData.filter );
+
+			s_MsgData.Reset(); // clear message data
+			return;
+		}
+
+		s_MsgData.entityMsg.set_ent_data( s_MsgData.entitydata, s_MsgData.entityMsgOut.GetNumBytesWritten() );
 
 		if ( s_MsgData.filter )
 		{
@@ -1545,6 +1627,58 @@ public:
 		return false;
 	}
 	
+	// L4D2 lighting queries. They only answer in a listen server, where the engine keeps the
+	// world lighting; a dedicated server returns false.
+	virtual bool GetLightForPointListenServerOnly( const Vector &pos, bool bClamp, Vector *ambientColor )
+	{
+		if ( !ambientColor )
+			return false;
+
+#ifndef DEDICATED
+		if ( !sv.IsDedicated() )
+		{
+			// See comments in Map_VisCurrentCluster for why we might get a negative number.
+			int curCluster = Map_VisCurrentCluster();
+			if ( curCluster >= 0 )
+			{
+				byte pvs[MAX_MAP_LEAFS/8];
+				const byte *ppvs = CM_Vis( pvs, sizeof(pvs), curCluster, DVIS_PVS );
+				if ( CM_BoxVisible( pos, pos, ppvs, sizeof(pvs) ) )
+				{
+					ComputeLighting( pos, NULL, bClamp, false, *ambientColor, NULL );
+					return true;
+				}
+			}
+		}
+#endif
+		return false;
+	}
+
+	virtual bool TraceLightingListenServerOnly( const Vector &start, const Vector &end, Vector *diffuseLightColor, Vector *baseColor )
+	{
+		if ( !diffuseLightColor || !baseColor )
+			return false;
+
+#ifndef DEDICATED
+		if ( !sv.IsDedicated() )
+		{
+			// See comments in Map_VisCurrentCluster for why we might get a negative number.
+			int curCluster = Map_VisCurrentCluster();
+			if ( curCluster >= 0 )
+			{
+				byte pvs[MAX_MAP_LEAFS/8];
+				const byte *ppvs = CM_Vis( pvs, sizeof(pvs), curCluster, DVIS_PVS );
+				if ( CM_BoxVisible( start, start, ppvs, sizeof(pvs) ) )
+				{
+					BrushModel_GetLightingAndMaterial( start, end, *diffuseLightColor, *baseColor );
+					return true;
+				}
+			}
+		}
+#endif
+		return false;
+	}
+
 	virtual ISPSharedMemory *GetSinglePlayerSharedMemorySpace( const char *szName, int ent_num = MAX_EDICTS )
 	{
 		return g_pSinglePlayerSharedMemoryManager->GetSharedMemory( szName, ent_num );
@@ -1554,6 +1688,12 @@ public:
 	{
 		return Hunk_AllocName( bytes, "AllocLevelStaticData", false );
 	}
+
+	virtual void *AllocLevelStaticDataName( size_t bytes, const char *pszName )
+	{
+		return Hunk_AllocName( bytes, pszName, false );
+	}
+
 	bool IsSplitScreenPlayer( int entnum )
 	{
 		if (entnum < 1 || entnum > sv.GetClientCount() )
@@ -1818,6 +1958,11 @@ public:
 		}
 	}
 
+	virtual void SetTimescale( float flTimescale )
+	{
+		sv.SetTimescale( flTimescale );
+	}
+
 	virtual float GetGameTimescale()
 	{
 		return sv.GetTimescale();
@@ -1968,6 +2113,11 @@ public:
 	{
 		extern bool sv_ShutDown_WasRequested();
 		return sv_ShutDown_WasRequested();
+	}
+
+	// No addon layer in this engine yet: addons are mounted by stage 5, not here.
+	virtual void ManageAddonsForActiveSession( bool bIsVanilla, const char *pMissionName, const char *pGameMode )
+	{
 	}
 
 private:

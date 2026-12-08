@@ -115,8 +115,22 @@ static ImageFormatInfo_t g_ImageFormatInfo[] =
 	// Vendor-dependent depth formats used for resolving
 	{ "INTZ",						4, 0, 0, 0, 0, 24, 8, false, false, true},		// IMAGE_FORMAT_INTZ
 
-	
+	// SDK 2013 depth formats the DX12 renderer creates directly, then the native texture formats it uploads without
+	// transcoding. The DX12 upload path sizes these from materialsystem/mod_impl/texture_layout.h.
+	{ "NV_DST16",					2, 0, 0, 0, 0, 16, 0, false, false, true },		// IMAGE_FORMAT_NV_DST16
+	{ "NV_DST24",					4, 0, 0, 0, 0, 24, 0, false, false, true },		// IMAGE_FORMAT_NV_DST24
+	{ "NV_INTZ",					4, 0, 0, 0, 0, 24, 8, false, false, true },		// IMAGE_FORMAT_NV_INTZ
+	{ "NV_RAWZ",					4, 0, 0, 0, 0, 24, 0, false, false, true },		// IMAGE_FORMAT_NV_RAWZ
+	{ "NV_NULL",					4, 8, 8, 8, 8, 0, 0, false, false, false },		// IMAGE_FORMAT_NV_NULL
+	{ "ATI_DST16",					2, 0, 0, 0, 0, 16, 0, false, false, true },		// IMAGE_FORMAT_ATI_DST16
+	{ "ATI_DST24",					4, 0, 0, 0, 0, 24, 0, false, false, true },		// IMAGE_FORMAT_ATI_DST24
 
+	{ "R8",							1, 8, 0, 0, 0, 0, 0, false, false, false },		// IMAGE_FORMAT_R8
+	{ "BC7",						0, 0, 0, 0, 8, 0, 0, true, false, false },		// IMAGE_FORMAT_BC7
+	{ "BC6H_SF16",					0, 0, 0, 0, 0, 0, 0, true, true, false },		// IMAGE_FORMAT_BC6H_SF16
+	{ "BC6H_UF16",					0, 0, 0, 0, 0, 0, 0, true, true, false },		// IMAGE_FORMAT_BC6H_UF16
+	{ "RG1616",						4, 16, 16, 0, 0, 0, 0, false, false, false },	// IMAGE_FORMAT_RG1616
+	{ "R11G11B10F",					4, 11, 11, 10, 0, 0, 0, false, true, false },	// IMAGE_FORMAT_R11G11B10F
 };
 
 
@@ -179,6 +193,9 @@ int GetMemRequired( int width, int height, int depth, int nMipmapCount, ImageFor
 			case IMAGE_FORMAT_LINEAR_DXT3:
 			case IMAGE_FORMAT_LINEAR_DXT5:
 			case IMAGE_FORMAT_ATI2N:
+			case IMAGE_FORMAT_BC7:
+			case IMAGE_FORMAT_BC6H_SF16:
+			case IMAGE_FORMAT_BC6H_UF16:
 				nRet = numBlocks * 16;
 				break;
 			}
@@ -614,6 +631,19 @@ static D3DFORMAT s_pD3DFormats[] =
 	D3DFMT_DXT5,		// IMAGE_FORMAT_DXT5_RUNTIME,
 	D3DFMT_DXT3,		// IMAGE_FORMAT_DXT3_RUNTIME,
 	(D3DFORMAT)(MAKEFOURCC('I','N','T','Z')),		// IMAGE_FORMAT_INTZ,	
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_NV_DST16,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_NV_DST24,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_NV_INTZ,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_NV_RAWZ,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_NV_NULL,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_ATI_DST16,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_ATI_DST24,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_R8,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_BC7,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_BC6H_SF16,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_BC6H_UF16,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_RG1616,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_R11G11B10F,
 #else
 	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_D15S1,
 	D3DFMT_D32,			// IMAGE_FORMAT_D32,
@@ -642,6 +672,21 @@ static D3DFORMAT s_pD3DFormats[] =
 	D3DFMT_LE_A8R8G8B8,		// IMAGE_FORMAT_LE_BGRA8888,
 	D3DFMT_DXT1,		// IMAGE_FORMAT_DXT5_RUNTIME,
 	D3DFMT_DXT5,		// IMAGE_FORMAT_DXT5_RUNTIME,
+	D3DFMT_DXT3,		// IMAGE_FORMAT_DXT3_RUNTIME,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_INTZ,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_NV_DST16,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_NV_DST24,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_NV_INTZ,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_NV_RAWZ,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_NV_NULL,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_ATI_DST16,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_ATI_DST24,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_R8,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_BC7,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_BC6H_SF16,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_BC6H_UF16,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_RG1616,
+	D3DFMT_UNKNOWN,		// IMAGE_FORMAT_R11G11B10F,
 #endif
 };
 

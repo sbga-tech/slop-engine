@@ -65,7 +65,9 @@ CTESprite::~CTESprite( void )
 //-----------------------------------------------------------------------------
 void CTESprite::Precache( void )
 {
+#ifndef TERROR
 	CBaseEntity::PrecacheModel("sprites/gunsmoke.vmt");
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -76,7 +78,8 @@ void CTESprite::Precache( void )
 void CTESprite::Test( const Vector& current_origin, const QAngle& current_angles )
 {
 	// Fill in data
-	m_nModelIndex = CBaseEntity::PrecacheModel("sprites/gunsmoke.vmt");
+	m_nModelIndex = CBaseEntity::PrecacheModel("sprites/white.vmt");
+	//m_nModelIndex = CBaseEntity::PrecacheModel("sprites/gunsmoke.vmt");
 	m_fScale = 0.8;
 	m_nBrightness = 200;
 	m_vecOrigin = current_origin;

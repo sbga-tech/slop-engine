@@ -41,14 +41,14 @@ public:
 	IMPLEMENT_NETWORK_VAR_FOR_DERIVED( m_fFlags );
 
 	CFuncElevator();
+	~CFuncElevator();
 
 	virtual void		Spawn( void );
 	virtual void		Precache( void );
 	virtual bool		CreateVPhysics( void );
 	virtual int			DrawDebugTextOverlays( void );
 
-	// FIXMEL4DTOMAINMERGE
-	//	virtual void		PhysicsSimulate( void );
+	virtual void		PhysicsSimulate( void );
 
 	virtual void		MoveDone( void );
 	virtual void		Blocked( CBaseEntity *pOther );
@@ -69,16 +69,24 @@ public:
 	void				FindPlayersOnElevator( CUtlVector< CBasePlayer * > *players, int teamNumber = TEAM_UNASSIGNED );	// Fills in a vector of players on the elevator
 	bool				IsPlayerOnElevator( CBasePlayer *player );	// Returns true if a player is on the elevator
 
-	float				GetCurrentHeight( void );
+	float				GetCurrentHeight( char const *pContext );
+
+	float				GetHeightForTime( char const *pContext, float t, float &flVelocity ) const;
+
+	virtual bool		IsElevator( void ) const { return true; }
+
+	static int GetElevatorCount();
+	static CFuncElevator *GetElevator( int index );
+	static CUtlVector< CFuncElevator * >	s_Elevators;
 
 private:
 	void				MoveTo( float destinationZ );
 	void				StopMoveSoundThink( void );
-	void				AccelerationThink( void );
 
 	// Input handlers
 	void				InputMoveToFloor( inputdata_t &inputdata );	// Start the brush moving to the specified floor
 	void				InputDisable( inputdata_t &inputdata );		// Prevent the elevator from moving again
+	void				InputSetMaxSpeed( inputdata_t &inputdata );
 
 	string_t	m_soundStart;			// start and looping sound
 	string_t	m_soundStop;			// stop sound
@@ -91,16 +99,19 @@ private:
 	Vector		m_bottomFloorPosition;
 
 	CNetworkVar( float, m_maxSpeed );
-	CNetworkVar( float, m_currentSpeed );
 	CNetworkVar( float, m_acceleration );
-	IntervalTimer m_accelerationTimer;
 	CNetworkVar( float, m_movementStartTime );
 	CNetworkVar( float, m_movementStartSpeed );
 	CNetworkVar( float, m_movementStartZ );
 	CNetworkVar( float, m_destinationFloorPosition );
 	CNetworkVar( bool, m_isMoving );
+
+	float		m_currentSpeed;
+
 	EHANDLE		m_targetFloor;
 	bool		m_enabled;
+
+	float		m_flMovementFinishTime;
 
 	// Outputs
 	COutputEvent m_OnReachedTop;
@@ -108,14 +119,6 @@ private:
 
 	CUtlVector< FloorInfo > m_floors;
 };
-
-
-//--------------------------------------------------------------------------------------------------------
-inline bool CFuncElevator::IsMoving( void ) const
-{
-	return m_isMoving;
-}
-
 
 //--------------------------------------------------------------------------------------------------------
 inline int CFuncElevator::GetNumFloors( void ) const

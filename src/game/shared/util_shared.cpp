@@ -9,25 +9,30 @@
 #include "util_shared.h"
 #include "model_types.h"
 #include "convar.h"
-#include "IEffects.h"
+#include "ieffects.h"
 #include "vphysics/object_hash.h"
-#include "mathlib/IceKey.H"
+#include "mathlib/icekey.h"
 #include "checksum_crc.h"
 #include "particle_parse.h"
 #include "keyvalues.h"
-#include "icommandline.h"
 
 #ifdef CLIENT_DLL
-	#include "clientleafsystem.h"
-	#include "c_te_effect_dispatch.h"
-#ifdef CSTRIKE_DLL
-	#include "c_cs_player.h"
+#include "clientleafsystem.h"
 #endif
+
+#ifdef TERROR
+#ifdef CLIENT_DLL
+#include "clientterrorplayer.h"
+#else
+#include "terrorplayer.h"
+#endif
+#endif
+
+#ifdef CLIENT_DLL
+	#include "c_te_effect_dispatch.h"
 #else
 	#include "te_effect_dispatch.h"
-#ifdef CSTRIKE_DLL
-	#include "cs_player.h"
-#endif
+
 bool NPC_CheckBrushExclude( CBaseEntity *pEntity, CBaseEntity *pBrush );
 #endif
 
@@ -137,10 +142,6 @@ static int SeedFileLineHash( int seedvalue, const char *sharedname, int addition
 
 	CRC32_Init( &retval );
 
-	//ensure cross-platform agreement
-	seedvalue = LittleDWord( seedvalue );
-	additionalSeed = LittleDWord( additionalSeed );
-
 	CRC32_ProcessBuffer( &retval, (void *)&seedvalue, sizeof( int ) );
 	CRC32_ProcessBuffer( &retval, (void *)&additionalSeed, sizeof( int ) );
 	CRC32_ProcessBuffer( &retval, (void *)sharedname, Q_strlen( sharedname ) );
@@ -150,13 +151,33 @@ static int SeedFileLineHash( int seedvalue, const char *sharedname, int addition
 	return (int)( retval );
 }
 
+// TERROR:
+// Keep a random number stream separately from the parent dll's, so we're not constantly resetting the seed
+// used by the rest of the dll.
+static CUniformRandomStream s_sharedUniformRandomStream;
+ConVar ZombieDebugSharedRandom( "z_debug_shared_random", "0", FCVAR_REPLICATED );
+void LogRandomValue( const char *functionName, const char *sharedName, int seed, int additionalSeed )
+{
+	if ( ZombieDebugSharedRandom.GetBool() )
+	{
+#ifdef CLIENT_DLL
+		const char *dllName = "CLIENT";
+#else
+		const char *dllName = "SERVER";
+#endif
+		ConColorMsg( Color( 255, 255, 0, 255 ), "%s: %s( %s %d %d )\n",
+			dllName, functionName, sharedName, seed, additionalSeed );
+	}
+}
+
 float SharedRandomFloat( const char *sharedname, float flMinVal, float flMaxVal, int additionalSeed /*=0*/ )
 {
 	Assert( CBaseEntity::GetPredictionRandomSeed() != -1 );
 
 	int seed = SeedFileLineHash( CBaseEntity::GetPredictionRandomSeed(), sharedname, additionalSeed );
-	RandomSeed( seed );
-	return RandomFloat( flMinVal, flMaxVal );
+	LogRandomValue( "SharedRandomFloat", sharedname, seed, additionalSeed );
+	s_sharedUniformRandomStream.SetSeed( seed );
+	return s_sharedUniformRandomStream.RandomFloat( flMinVal, flMaxVal );
 }
 
 int SharedRandomInt( const char *sharedname, int iMinVal, int iMaxVal, int additionalSeed /*=0*/ )
@@ -164,8 +185,9 @@ int SharedRandomInt( const char *sharedname, int iMinVal, int iMaxVal, int addit
 	Assert( CBaseEntity::GetPredictionRandomSeed() != -1 );
 
 	int seed = SeedFileLineHash( CBaseEntity::GetPredictionRandomSeed(), sharedname, additionalSeed );
-	RandomSeed( seed );
-	return RandomInt( iMinVal, iMaxVal );
+	LogRandomValue( "SharedRandomInt", sharedname, seed, additionalSeed );
+	s_sharedUniformRandomStream.SetSeed( seed );
+	return s_sharedUniformRandomStream.RandomInt( iMinVal, iMaxVal );
 }
 
 Vector SharedRandomVector( const char *sharedname, float minVal, float maxVal, int additionalSeed /*=0*/ )
@@ -173,14 +195,15 @@ Vector SharedRandomVector( const char *sharedname, float minVal, float maxVal, i
 	Assert( CBaseEntity::GetPredictionRandomSeed() != -1 );
 
 	int seed = SeedFileLineHash( CBaseEntity::GetPredictionRandomSeed(), sharedname, additionalSeed );
-	RandomSeed( seed );
+	LogRandomValue( "SharedRandomVector", sharedname, seed, additionalSeed );
+	s_sharedUniformRandomStream.SetSeed( seed );
 	// HACK:  Can't call RandomVector/Angle because it uses rand() not vstlib Random*() functions!
 	// Get a random vector.
-	Vector vecrandom;
-	vecrandom.x = RandomFloat( minVal, maxVal );
-	vecrandom.y = RandomFloat( minVal, maxVal );
-	vecrandom.z = RandomFloat( minVal, maxVal );
-	return vecrandom;
+	Vector random;
+	random.x = s_sharedUniformRandomStream.RandomFloat( minVal, maxVal );
+	random.y = s_sharedUniformRandomStream.RandomFloat( minVal, maxVal );
+	random.z = s_sharedUniformRandomStream.RandomFloat( minVal, maxVal );
+	return random;
 }
 
 QAngle SharedRandomAngle( const char *sharedname, float minVal, float maxVal, int additionalSeed /*=0*/ )
@@ -188,15 +211,16 @@ QAngle SharedRandomAngle( const char *sharedname, float minVal, float maxVal, in
 	Assert( CBaseEntity::GetPredictionRandomSeed() != -1 );
 
 	int seed = SeedFileLineHash( CBaseEntity::GetPredictionRandomSeed(), sharedname, additionalSeed );
-	RandomSeed( seed );
+	LogRandomValue( "SharedRandomAngle", sharedname, seed, additionalSeed );
+	s_sharedUniformRandomStream.SetSeed( seed );
 
 	// HACK:  Can't call RandomVector/Angle because it uses rand() not vstlib Random*() functions!
 	// Get a random vector.
-	Vector vecrandom;
-	vecrandom.x = RandomFloat( minVal, maxVal );
-	vecrandom.y = RandomFloat( minVal, maxVal );
-	vecrandom.z = RandomFloat( minVal, maxVal );
-	return QAngle( vecrandom.x, vecrandom.y, vecrandom.z );
+	Vector random;
+	random.x = s_sharedUniformRandomStream.RandomFloat( minVal, maxVal );
+	random.y = s_sharedUniformRandomStream.RandomFloat( minVal, maxVal );
+	random.z = s_sharedUniformRandomStream.RandomFloat( minVal, maxVal );
+	return QAngle( random.x, random.y, random.z );
 }
 
 
@@ -255,20 +279,7 @@ bool StandardFilterRules( IHandleEntity *pHandleEntity, int fContentsMask )
 	if ( !(fContentsMask & CONTENTS_WINDOW) )
 	{
 #ifdef CLIENT_DLL
-		ClientRenderHandle_t hRender = pCollide->RenderHandle();
-		if ( hRender == INVALID_CLIENT_RENDER_HANDLE )
-		{
-			// this is to handle invisible owned entities (e.g. bone followers) with transparent owners
-			// not being filtered properly.  This is kind of a hack but seems to provide the behavior we 
-			// want in all cases - if you are owned by something transparent and you yourself are not visible
-			// we filter based on your owner's transparency
-			CBaseEntity *pOwner = pCollide->GetOwnerEntity();
-			if ( pOwner )
-			{
-				hRender = pOwner->RenderHandle();
-			}
-		}
-		if ( g_pClientLeafSystem->GetTranslucencyType( hRender ) == RENDERABLE_IS_TRANSLUCENT )
+		if ( g_pClientLeafSystem->GetTranslucencyType( pCollide->RenderHandle() ) == RENDERABLE_IS_TRANSLUCENT )
 			return false;
 #else
 		bool bIsTranslucent = modelinfo->IsTranslucent( pModel );
@@ -289,18 +300,6 @@ bool StandardFilterRules( IHandleEntity *pHandleEntity, int fContentsMask )
 	return true;
 }
 
-
-bool IsWeaponClassname( const char *pszClassName )
-{
-	// Look at the name of the class to determine if this is a weapon.
-	return ( !Q_strnicmp( "weapon_", pszClassName, WEAPON_CLASSNAME_PREFIX_LENGTH ) );
-}
-
-bool IsItemClassname( const char *pszClassName )
-{
-	// Look at the name of the class to determine if this is an item. e.g. item_assaultsuit
-	return ( !Q_strnicmp( "item_", pszClassName, ITEM_CLASSNAME_PREFIX_LENGTH ) );
-}
 
 
 //-----------------------------------------------------------------------------
@@ -346,74 +345,6 @@ bool CTraceFilterSimple::ShouldHitEntity( IHandleEntity *pHandleEntity, int cont
 }
 
 //-----------------------------------------------------------------------------
-// Helper function to detect if two players are standing on top of each other
-//-----------------------------------------------------------------------------
-bool UTIL_BCheckSemiSolidTeammatesOnTopOfEachOtherHeadToBoots2( const CBaseEntity *pEntity, const CBaseEntity *pSelf )
-{
-	// If collision mode for teammates is not the fancy "semi-solid head-to-boots only" then
-	// let all collision filters do their normal job
-	extern ConVar mp_solid_teammates;
-	if ( mp_solid_teammates.GetInt() != 2 )
-		return false;
-
-	// Same entity should not collide with itself
-	if ( pSelf == pEntity )
-		return false;
-
-	// We should not collide on ladders
-	if ( ( pSelf->GetMoveType() == MOVETYPE_LADDER ) ||
-		( pEntity->GetMoveType() == MOVETYPE_LADDER ) )
-		return false;
-
-	//
-	// Check if one player is on top of each other to allow "boosting" in casual
-	// Boosting is essentially standing on top of teammate's head
-	// Head over feet?
-	//
-	vec_t zSelf = pSelf->GetAbsOrigin().z, zEntity = pEntity->GetAbsOrigin().z;
-	const CCollisionProperty *pPropSelf = pSelf->CollisionProp();
-	const CCollisionProperty *pPropEntity = pEntity->CollisionProp();
-	const bool bStandingOnTopOfEachOther = ( pPropSelf && pPropEntity && (
-		( zSelf + pPropSelf->OBBMins().z + 0.0001 > zEntity + pPropEntity->OBBMaxs().z ) ||
-		( zEntity + pPropEntity->OBBMins().z + 0.0001 > zSelf + pPropSelf->OBBMaxs().z )
-		) );
-	return bStandingOnTopOfEachOther;
-}
-
-//-----------------------------------------------------------------------------
-// Trace filter for players head to perform correct teammates collision
-//-----------------------------------------------------------------------------
-CTraceFilterForPlayerHeadCollision::CTraceFilterForPlayerHeadCollision( const CBasePlayer *pPlayer, int collisionGroup )
-	: CTraceFilterSimple( pPlayer, collisionGroup )
-	, m_pPlayer( pPlayer )
-{
-	// This is a useless filter if we aren't passing a player and collision group for player movement
-	Assert( m_pPlayer && m_pPlayer->IsPlayer() );
-	Assert( collisionGroup == COLLISION_GROUP_PLAYER_MOVEMENT );
-	// might as well use CTraceFilterSimple directly
-}
-
-bool CTraceFilterForPlayerHeadCollision::ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-{
-	const unsigned int chkTeamMask = ( contentsMask & ( CONTENTS_TEAM1 | CONTENTS_TEAM2 ) );
-	if ( ( chkTeamMask != 0x0 ) && m_pPlayer && ( GetCollisionGroup() == COLLISION_GROUP_PLAYER_MOVEMENT ) )
-	{
-		Assert( m_pPlayer->IsPlayer() );
-		if ( CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity ) )
-		{
-			if ( pEntity->IsPlayer() )
-			{
-				bool bStandingOnTopOfEachOther = UTIL_BCheckSemiSolidTeammatesOnTopOfEachOtherHeadToBoots2( m_pPlayer, pEntity );
-				if ( bStandingOnTopOfEachOther )
-					contentsMask &= ~( CONTENTS_TEAM1 | CONTENTS_TEAM2 );	// Clear the team mask from their collision physics mask - this will cause them to collide in "CCSPlayer::ShouldCollide"
-			}
-		}
-	}
-	return CTraceFilterSimple::ShouldHitEntity( pHandleEntity, contentsMask );
-}
-
-
-//-----------------------------------------------------------------------------
 // Purpose: Trace filter that only hits NPCs and the player
 //-----------------------------------------------------------------------------
 bool CTraceFilterOnlyNPCsAndPlayer::ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
@@ -430,13 +361,19 @@ bool CTraceFilterOnlyNPCsAndPlayer::ShouldHitEntity( IHandleEntity *pHandleEntit
 			return true; // CS hostages are CLASS_PLAYER_ALLY but not IsNPC()
 #endif // !CLIENT_DLL
 #endif // CSTRIKE_DLL
+
+#ifdef TERROR
+		if( ToBaseCombatCharacter(pEntity) )
+			return true; // NextBots aren't NPCs either
+#endif
+
 		return (pEntity->IsNPC() || pEntity->IsPlayer());
 	}
 	return false;
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Trace filter that doesn't hit NPCs or players
+// Purpose: Trace filter that only hits anything but NPCs and the player
 //-----------------------------------------------------------------------------
 bool CTraceFilterNoNPCsOrPlayer::ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
 {
@@ -444,28 +381,18 @@ bool CTraceFilterNoNPCsOrPlayer::ShouldHitEntity( IHandleEntity *pHandleEntity, 
 	{
 		CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
 		if ( !pEntity )
-			return false;
+			return NULL;
 #ifndef CLIENT_DLL
 		if ( pEntity->Classify() == CLASS_PLAYER_ALLY )
 			return false; // CS hostages are CLASS_PLAYER_ALLY but not IsNPC()
 #endif
+
+#ifdef TERROR
+		if( ToBaseCombatCharacter(pEntity) )
+			return false; // NextBots aren't NPCs either
+#endif
+
 		return (!pEntity->IsNPC() && !pEntity->IsPlayer());
-	}
-	return false;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Trace filter that doesn't hit players
-//-----------------------------------------------------------------------------
-bool CTraceFilterNoPlayers::ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-{
-	if ( CTraceFilterSimple::ShouldHitEntity( pHandleEntity, contentsMask ) )
-	{
-		CBaseEntity *pEntity = EntityFromEntityHandle( pHandleEntity );
-		if ( !pEntity )
-			return false;
-
-		return !pEntity->IsPlayer();
 	}
 	return false;
 }
@@ -521,19 +448,6 @@ void CTraceFilterSimpleList::AddEntitiesToIgnore( int nCount, IHandleEntity **pp
 {
 	int nIndex = m_PassEntities.AddMultipleToTail( nCount );
 	memcpy( &m_PassEntities[nIndex], ppEntities, nCount * sizeof( IHandleEntity* ) );
-}
-
-//-----------------------------------------------------------------------------
-// Trace filter that hits only the pass entity
-//-----------------------------------------------------------------------------
-CTraceFilterOnlyHitThis::CTraceFilterOnlyHitThis( const IHandleEntity *hitentity )
-{
-	m_pHitEnt = hitentity;
-}
-
-bool CTraceFilterOnlyHitThis::ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-{
-	return m_pHitEnt == pHandleEntity;
 }
 
 
@@ -613,20 +527,9 @@ bool CTraceFilterSimpleClassnameList::ShouldHitEntity( IHandleEntity *pHandleEnt
 	if ( !pEntity )
 		return false;
 
-	CBaseEntity *pOwner = pEntity->GetOwnerEntity();
-	if ( pOwner )
-	{
-		const char *pOwnerClass = pOwner->GetClassname();
-		for ( int i = 0; i < m_PassClassnames.Count(); i++ )
-		{
-			if ( !V_strcmp( m_PassClassnames[i], pOwnerClass ) )
-				return false;
-		}
-	}
-	const char *pEntityClass = pEntity->GetClassname();
 	for ( int i = 0; i < m_PassClassnames.Count(); ++i )
 	{
-		if ( !V_strcmp( pEntityClass, m_PassClassnames[ i ] ) )
+		if ( FClassnameIs( pEntity, m_PassClassnames[ i ] ) )
 			return false;
 	}
 
@@ -728,13 +631,22 @@ public:
 				return false;
 		}
 
+		if ( contentsMask & CONTENTS_IGNORE_GHOSTS )
+		{
+			CBasePlayer *player = ToBasePlayer( pEntity );
+			if ( player && player->IsGhost() )
+				return false;
+		}
+
 #ifndef CLIENT_DLL
+#ifndef TERROR
 		if ( m_pEntity->IsNPC() )
 		{
 			if ( NPC_CheckBrushExclude( m_pEntity, pEntity ) )
 				 return false;
 
 		}
+#endif
 #endif
 
 		return BaseClass::ShouldHitEntity( pHandleEntity, contentsMask );
@@ -774,7 +686,7 @@ private:
 void UTIL_TraceEntity( CBaseEntity *pEntity, const Vector &vecAbsStart, const Vector &vecAbsEnd, unsigned int mask, trace_t *ptr )
 {
 	ICollideable *pCollision = pEntity->GetCollideable();
-	//Vector vec = pCollision->OBBMaxs();
+
 	// Adding this assertion here so game code catches it, but really the assertion belongs in the engine
 	// because one day, rotated collideables will work!
 	Assert( pCollision->GetCollisionAngles() == vec3_angle );
@@ -833,17 +745,23 @@ void UTIL_TraceLineFilterEntity( CBaseEntity *pEntity, const Vector &vecAbsStart
 	UTIL_TraceLine( vecAbsStart, vecAbsEnd, mask, &traceFilter, ptr );
 }
 
-void UTIL_ClipTraceToPlayers( const Vector& vecAbsStart, const Vector& vecAbsEnd, unsigned int mask, ITraceFilter *filter, trace_t *tr, float flRangeMin /*= 0.0f*/, float flRangeMax /*= 60.0f */ )
+void UTIL_ClipTraceToPlayers( const Vector& vecAbsStart, const Vector& vecAbsEnd, unsigned int mask, ITraceFilter *filter, trace_t *tr )
 {
 	trace_t playerTrace;
 	Ray_t ray;
 	float smallestFraction = tr->fraction;
+	const float maxRange = 60.0f;
 
 	ray.Init( vecAbsStart, vecAbsEnd );
 
 	for ( int k = 1; k <= gpGlobals->maxClients; ++k )
 	{
+#ifdef TERROR
+		CTerrorPlayer *player = ToTerrorPlayer( UTIL_PlayerByIndex( k ) );
+#else
 		CBasePlayer *player = UTIL_PlayerByIndex( k );
+#endif
+
 		if ( !player || !player->IsAlive() )
 			continue;
 
@@ -852,11 +770,16 @@ void UTIL_ClipTraceToPlayers( const Vector& vecAbsStart, const Vector& vecAbsEnd
 			continue;
 #endif // CLIENT_DLL
 
+#ifdef TERROR
+		if ( player->IsGhost() )
+			continue;
+#endif
+
 		if ( filter && filter->ShouldHitEntity( player, mask ) == false )
 			continue;
 
 		float range = DistanceToRay( player->WorldSpaceCenter(), vecAbsStart, vecAbsEnd );
-		if ( range < flRangeMin || range > flRangeMax )
+		if ( range < 0.0f || range > maxRange )
 			continue;
 
 		enginetrace->ClipRayToEntity( ray, mask|CONTENTS_HITBOX, player, &playerTrace );
@@ -908,6 +831,8 @@ void UTIL_Tracer( const Vector &vecStart, const Vector &vecEnd, int iEntIndex,
 		// Stomp the start, since it's not going to be used anyway
 		data.m_nAttachmentIndex = iAttachment;
 	}
+
+	data.m_nEffectIndex = iParticleID;
 
 	// Fire it off
 	if ( pCustomTracerName )
@@ -1084,83 +1009,23 @@ bool UTIL_IsSpaceEmpty( CBaseEntity *pMainEnt, const Vector &vMin, const Vector 
 }
 
 
-float UTIL_WaterLevel( const Vector &position, float minz, float maxz )
+bool UTIL_CanEntityFit( CBaseEntity *pMainEnt, const Vector &origin, const Vector &vMins, const Vector &vMaxs )
 {
-	Vector midUp = position;
-	midUp.z = minz;
+	trace_t trace;
+	int mask = (pMainEnt) ? pMainEnt->PhysicsSolidMaskForEntity() : MASK_SOLID;
+	UTIL_TraceHull( origin, origin, vMins, vMaxs, mask, pMainEnt, COLLISION_GROUP_NONE, &trace );
 
-	if ( !(UTIL_PointContents(midUp, MASK_WATER) & MASK_WATER) )
-		return minz;
-
-	midUp.z = maxz;
-	if ( UTIL_PointContents(midUp, MASK_WATER) & MASK_WATER )
-		return maxz;
-
-	float diff = maxz - minz;
-	while (diff > 1.0)
-	{
-		midUp.z = minz + diff/2.0;
-		if ( UTIL_PointContents(midUp, MASK_WATER) & MASK_WATER )
-		{
-			minz = midUp.z;
-		}
-		else
-		{
-			maxz = midUp.z;
-		}
-		diff = maxz - minz;
-	}
-
-	return midUp.z;
+	bool bClear = ( trace.fraction == 1 && trace.allsolid != 1 && (trace.startsolid != 1) );
+	return bClear;
 }
 
-//-----------------------------------------------------------------------------
-// Like UTIL_WaterLevel, but *way* less expensive.
-// I didn't replace UTIL_WaterLevel everywhere to avoid breaking anything.
-//-----------------------------------------------------------------------------
-class CWaterTraceFilter : public CTraceFilter
+bool UTIL_CanEntityFit( CBaseEntity *pMainEnt, const Vector &origin, const Vector &vMins, const Vector &vMaxs, unsigned int mask, ITraceFilter *pFilter )
 {
-public:
-	bool ShouldHitEntity( IHandleEntity *pHandleEntity, int contentsMask )
-	{
-		CBaseEntity *pCollide = EntityFromEntityHandle( pHandleEntity );
+	trace_t trace;
+	UTIL_TraceHull( origin, origin, vMins, vMaxs, mask, pFilter, &trace );
 
-		// Static prop case...
-		if ( !pCollide )
-			return false;
-
-		// Only impact water stuff...
-		if ( pCollide->GetSolidFlags() & FSOLID_VOLUME_CONTENTS )
-			return true;
-
-		return false;
-	}
-};
-
-float UTIL_FindWaterSurface( const Vector &position, float minz, float maxz )
-{
-	Vector vecStart, vecEnd;
-	vecStart.Init( position.x, position.y, maxz );
-	vecEnd.Init( position.x, position.y, minz );
-
-	Ray_t ray;
-	trace_t tr;
-	CWaterTraceFilter waterTraceFilter;
-	ray.Init( vecStart, vecEnd );
-	enginetrace->TraceRay( ray, MASK_WATER, &waterTraceFilter, &tr );
-
-	return tr.endpos.z;
-}
-
-float UTIL_FindWaterSurface( const Vector &vecTraceStart, const Vector &vecTraceEnd )
-{
-	Ray_t ray;
-	trace_t tr;
-	CWaterTraceFilter waterTraceFilter;
-	ray.Init( vecTraceStart, vecTraceEnd );
-	enginetrace->TraceRay( ray, MASK_WATER, &waterTraceFilter, &tr );
-
-	return tr.endpos.z;
+	bool bClear = ( trace.fraction == 1 && trace.allsolid != 1 && (trace.startsolid != 1) );
+	return bClear;
 }
 
 
@@ -1201,7 +1066,7 @@ void UTIL_StringToVector( float *pVector, const char *pString )
 	UTIL_StringToFloatArray( pVector, 3, pString );
 }
 
-void UTIL_DecodeICE( unsigned char * buffer, int size, const unsigned char *key )
+void UTIL_DecodeICE( unsigned char * buffer, int size, const unsigned char *key)
 {
 	if ( !key )
 		return;
@@ -1229,27 +1094,6 @@ void UTIL_DecodeICE( unsigned char * buffer, int size, const unsigned char *key 
 	Q_memcpy( buffer, temp, size-bytesLeft );
 }
 
-void UTIL_EncodeICE( unsigned char * buffer, unsigned int size, const unsigned char *key )
-{
-	if ( !key )
-		return;
-
-	IceKey ice( 0 ); // level 0 = 64bit key
-	ice.set( key ); // set key
-
-	unsigned char *cipherText = buffer;
-	unsigned char *plainText = buffer;
-	uint bytesEncrypted = 0;
-
-	while (bytesEncrypted < size)
-	{
-		ice.encrypt( plainText, cipherText );
-		bytesEncrypted += 8;
-		cipherText += 8;
-		plainText += 8;
-	}
-}
-
 // work-around since client header doesn't like inlined gpGlobals->curtime
 float IntervalTimer::Now( void ) const
 {
@@ -1263,21 +1107,17 @@ float CountdownTimer::Now( void ) const
 }
 
 
-BEGIN_DATADESC_NO_BASE( IntervalTimer )
-END_DATADESC()
-
-BEGIN_NETWORK_TABLE_NOBASE( IntervalTimer, DT_IntervalTimer )
 #ifdef CLIENT_DLL
+BEGIN_RECV_TABLE_NOBASE( IntervalTimer, DT_IntervalTimer )
 	RecvPropFloat(RECVINFO(m_timestamp)),
-#else
-	SendPropFloat	(SENDINFO(m_timestamp), 0, SPROP_NOSCALE ),
-#endif
-END_NETWORK_TABLE()
-
-#ifdef CLIENT_DLL
+END_RECV_TABLE()
 BEGIN_PREDICTION_DATA_NO_BASE( IntervalTimer )
 	DEFINE_PRED_FIELD( m_timestamp, FIELD_FLOAT, FTYPEDESC_INSENDTABLE ),
 END_PREDICTION_DATA()	
+#else
+BEGIN_SEND_TABLE_NOBASE( IntervalTimer, DT_IntervalTimer )
+	SendPropFloat	(SENDINFO(m_timestamp), 0, SPROP_NOSCALE ),
+END_SEND_TABLE()
 #endif
 
 
@@ -1298,237 +1138,6 @@ END_SEND_TABLE()
 #endif
 
 
-BEGIN_DATADESC( CTimeline )
-	DEFINE_ARRAY( m_flValues, FIELD_FLOAT, TIMELINE_ARRAY_SIZE ),
-	DEFINE_ARRAY( m_nValueCounts, FIELD_FLOAT, TIMELINE_ARRAY_SIZE ),
-	DEFINE_FIELD( m_nBucketCount, FIELD_INTEGER ),
-	DEFINE_FIELD( m_flInterval, FIELD_FLOAT ),
-	DEFINE_FIELD( m_flFinalValue, FIELD_FLOAT ),
-	DEFINE_FIELD( m_nCompressionType, FIELD_INTEGER ),
-	DEFINE_FIELD( m_bStopped, FIELD_BOOLEAN ),
-END_DATADESC()
-
-BEGIN_NETWORK_TABLE_NOBASE( CTimeline, DT_Timeline )
-#ifdef CLIENT_DLL
-	RecvPropArray3( RECVINFO_ARRAY( m_flValues ), RecvPropFloat( RECVINFO( m_flValues[0] ) ) ),
-	RecvPropArray3( RECVINFO_ARRAY( m_nValueCounts ), RecvPropFloat( RECVINFO( m_nValueCounts[0] ) ) ),
-	RecvPropInt( RECVINFO( m_nBucketCount ) ),
-	RecvPropFloat( RECVINFO( m_flInterval ) ),
-	RecvPropFloat( RECVINFO( m_flFinalValue ) ),
-	RecvPropInt( RECVINFO( m_nCompressionType ) ),
-	RecvPropBool( RECVINFO( m_bStopped ) ),
-#else
-	SendPropArray3( SENDINFO_ARRAY3( m_flValues ), SendPropFloat( SENDINFO_ARRAY( m_flValues ), 0, SPROP_NOSCALE ) ),
-	SendPropArray3( SENDINFO_ARRAY3( m_nValueCounts ), SendPropFloat( SENDINFO_ARRAY( m_nValueCounts ), 0, SPROP_NOSCALE ) ),
-	SendPropInt( SENDINFO( m_nBucketCount ), NumBitsForCount( TIMELINE_ARRAY_SIZE ), SPROP_UNSIGNED ),
-	SendPropFloat( SENDINFO( m_flInterval ), 0, SPROP_NOSCALE ),
-	SendPropFloat( SENDINFO( m_flFinalValue ), 0, SPROP_NOSCALE ),
-	SendPropInt( SENDINFO( m_nCompressionType ), -1, SPROP_UNSIGNED ),
-	SendPropBool( SENDINFO( m_bStopped ) ),
-#endif
-END_NETWORK_TABLE()
-
-void CTimeline::ClearValues( void )
-{
-	Invalidate();
-
-	memset( m_flValues.m_Value, 0, sizeof( m_flValues.m_Value ) );
-	memset( m_nValueCounts.m_Value, 0, sizeof( m_nValueCounts.m_Value ) );
-	m_nBucketCount = 0;
-	m_flInterval = TIMELINE_INTERVAL_START;
-	m_flFinalValue = 0.0f;
-	m_bStopped = false;
-}
-
-void CTimeline::RecordValue( float flValue )
-{
-	if ( !HasStarted() || m_bStopped )
-		return;
-
-	int iBucket = GetCurrentBucket();
-
-	Assert( iBucket >= 0 );
-
-	while ( iBucket >= TIMELINE_ARRAY_SIZE )
-	{
-		Compress();
-		iBucket = GetCurrentBucket();
-	}
-
-	if ( iBucket >= m_nBucketCount )
-	{
-		m_nBucketCount = iBucket + 1;
-	}
-
-	m_flValues.GetForModify( iBucket ) += flValue;
-	m_nValueCounts.GetForModify( iBucket )++;
-
-	if ( m_nCompressionType == TIMELINE_COMPRESSION_SUM || 
-		 m_nCompressionType == TIMELINE_COMPRESSION_AVERAGE || 
-		 m_nCompressionType == TIMELINE_COMPRESSION_AVERAGE_BLEND )
-	{
-		// Fill in blank preceding entries
-		float flCurrentValue = m_flValues[ iBucket ] / m_nValueCounts[ iBucket ];
-
-		int iPrecedingBucket = iBucket - 1;
-
-		while ( iPrecedingBucket >= 0 && m_nValueCounts[ iPrecedingBucket ] <= 0 )
-		{
-			iPrecedingBucket--;
-		}
-
-		// Get the last logged value (or the current if this is the first)
-		float flPrecedingValue = flCurrentValue;
-
-		if ( iPrecedingBucket >= 0 )
-		{
-			// Last logged value
-			if ( m_nCompressionType == TIMELINE_COMPRESSION_SUM )
-			{
-				flPrecedingValue = m_flValues[ iPrecedingBucket ];
-
-				if ( m_nValueCounts[ iBucket ] == 1 )
-				{
-					// Sum in the previous bucket if this is the first value in this bucket
-					m_flValues.GetForModify( iBucket ) += flPrecedingValue;
-				}
-			}
-			else
-			{
-				flPrecedingValue = m_flFinalValue;
-			}
-		}
-
-		// Number of buckets for blending from old to new value
-		float flNumBuckets = ( iBucket - iPrecedingBucket ) + 1;
-
-		if ( flNumBuckets >= 3.0f )
-		{
-			if ( m_nCompressionType == TIMELINE_COMPRESSION_AVERAGE_BLEND )
-			{
-				// Blend empty values between preceding and current
-				float flInterpBucket = 1.0f;
-
-				for ( int i = iPrecedingBucket + 1; i < iBucket; ++i, flInterpBucket += 1.0f )
-				{
-					float flInterp = flInterpBucket / flNumBuckets;
-					m_flValues.Set( i, flPrecedingValue * ( 1.0f - flInterp ) + flCurrentValue * flInterp );
-					m_nValueCounts.Set( i, 1 );
-				}
-			}
-			else
-			{
-				// Set empty values to preceding value
-				for ( int i = iPrecedingBucket + 1; i < iBucket; ++i )
-				{
-					m_flValues.Set( i, flPrecedingValue );
-					m_nValueCounts.Set( i, 1 );
-				}
-			}
-		}
-	}
-
-	m_flFinalValue = flValue;
-}
-
-float CTimeline::GetValue( int i ) const
-{
-	Assert( i >= 0 && i < m_nBucketCount );
-
-	if ( i < 0 || i >= m_nBucketCount )
-	{
-		return 0.0f;
-	}
-
-	if ( m_nValueCounts[ i ] <= 0 )
-	{
-		return 0.0f;
-	}
-	else if ( i == 0 && m_nCompressionType == TIMELINE_COMPRESSION_SUM && m_nBucketCount > 1 )
-	{
-		// Aways start at 0 for sums!
-		return 0.0;
-	}
-	else
-	{
-		switch ( m_nCompressionType )
-		{
-		case TIMELINE_COMPRESSION_AVERAGE:
-		case TIMELINE_COMPRESSION_AVERAGE_BLEND:
-			return m_flValues[ i ] / m_nValueCounts[ i ];
-
-		case TIMELINE_COMPRESSION_SUM:
-		case TIMELINE_COMPRESSION_COUNT_PER_INTERVAL:
-		default:
-			return m_flValues[ i ];
-		}
-	}
-}
-
-float CTimeline::GetValueAtInterp( float fInterp ) const
-{
-	if ( fInterp <= 0.0f )
-	{
-		return GetValue( 0 );
-	}
-
-	if ( fInterp >= 1.0f )
-	{
-		if ( m_nCompressionType == TIMELINE_COMPRESSION_SUM || 
-			 m_nCompressionType == TIMELINE_COMPRESSION_COUNT_PER_INTERVAL )
-		{
-			return GetValue( Count() - 1 );
-		}
-		else
-		{
-			return m_flFinalValue;
-		}
-	}
-
-	float fBucket = fInterp * ( Count() - 1 );
-	int nBucket = fBucket;
-	fBucket -= nBucket;
-
-	float fValue = GetValue( nBucket );
-	float fNextValue = GetValue( nBucket + 1 );
-
-	return fValue * ( 1.0f - fBucket ) + fNextValue * fBucket;
-}
-
-void CTimeline::Compress( void )
-{
-	int i, j;
-
-	switch ( m_nCompressionType )
-	{
-	case TIMELINE_COMPRESSION_SUM:
-		for ( i = 0, j = 0; i < TIMELINE_ARRAY_SIZE; i += 2, ++j )
-		{
-			m_flValues.GetForModify( j ) = MAX( m_flValues[ i ], m_flValues[ i + 1 ] );
-			m_nValueCounts.GetForModify( j ) = m_nValueCounts[ i ] + m_nValueCounts[ i + 1 ];
-		}
-		break;
-
-	default:
-		for ( i = 0, j = 0; i < TIMELINE_ARRAY_SIZE; i += 2, ++j )
-		{
-			m_flValues.GetForModify( j ) = m_flValues[ i ] + m_flValues[ i + 1 ];
-			m_nValueCounts.GetForModify( j ) = m_nValueCounts[ i ] + m_nValueCounts[ i + 1 ];
-		}
-		break;
-	}
-
-	int nRemainingBytes = ( TIMELINE_ARRAY_SIZE - j ) * sizeof( m_flValues[0] );
-
-	memset( &( m_flValues.GetForModify( j ) ), 0, nRemainingBytes );
-	memset( &( m_nValueCounts.GetForModify( j ) ), 0, nRemainingBytes );
-
-	m_flInterval *= 2.0f;
-
-	m_nBucketCount = j;
-}
-
-
 #ifdef CLIENT_DLL
 	CBasePlayer *UTIL_PlayerByIndex( int entindex )
 	{	
@@ -1545,12 +1154,14 @@ unsigned short UTIL_GetAchievementEventMask( void )
 	CRC32_t mapCRC;
 	CRC32_Init( &mapCRC );
 
-	char lowercase[ 256 ];
+	const char *pLevelName;
 #ifdef CLIENT_DLL
-	Q_FileBase( engine->GetLevelName(), lowercase, sizeof( lowercase ) );
+	pLevelName = engine->GetLevelNameShort();
 #else
-	Q_strncpy( lowercase, STRING( gpGlobals->mapname ), sizeof( lowercase ) );
+	pLevelName = STRING( gpGlobals->mapname );
 #endif
+	char lowercase[ 256 ];
+	Q_strncpy( lowercase, pLevelName, sizeof( lowercase ) );
 	Q_strlower( lowercase );
 
 	CRC32_ProcessBuffer( &mapCRC, lowercase, Q_strlen( lowercase ) );
@@ -1593,59 +1204,7 @@ int UTIL_StringFieldToInt( const char *szValue, const char **pValueStrings, int 
 	return -1;
 }
 
-static char s_NumBitsInNibble[ 16 ] = 
-{
-	0, // 0000 = 0
-	1, // 0001 = 1
-	1, // 0010 = 2
-	2, // 0011 = 3
-	1, // 0100 = 4
-	2, // 0101 = 5
-	2, // 0110 = 6
-	3, // 0111 = 7
-	1, // 1000 = 8
-	2, // 1001 = 9
-	2, // 1010 = 10
-	3, // 1011 = 11
-	2, // 1100 = 12
-	3, // 1101 = 13
-	3, // 1110 = 14
-	4, // 1111 = 15
-};
-
-int UTIL_CountNumBitsSet( unsigned int nVar )
-{
-	int nNumBits = 0;
-
-	while ( nVar > 0 )
-	{
-		// Look up and add in bits in the bottom nibble
-		nNumBits += s_NumBitsInNibble[ nVar & 0x0f ];
-
-		// Shift one nibble to the right
-		nVar >>= 4;
-	}
-
-	return nNumBits;
-}
-
-int UTIL_CountNumBitsSet( uint64 nVar )
-{
-	int nNumBits = 0;
-
-	while ( nVar > 0 )
-	{
-		// Look up and add in bits in the bottom nibble
-		nNumBits += s_NumBitsInNibble[ nVar & 0x0f ];
-
-		// Shift one nibble to the right
-		nVar >>= 4;
-	}
-
-	return nNumBits;
-}
-
-bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector &vExtents, const Vector &vIndecisivePush, unsigned int iIterations, Vector &vCenterOut, int nAxisRestrictionFlags, FindClosestPassableSpace_TraceAdapter_t *pTraceAdapter )
+bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector &vExtents, const Vector &vIndecisivePush, ITraceFilter *pTraceFilter, unsigned int fMask, unsigned int iIterations, Vector &vCenterOut )
 {
 	Assert( vExtents != vec3_origin );
 
@@ -1720,13 +1279,12 @@ bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector 
 		//float fZDistribution[5] = { -vCurrentExtents.z, 0.0f, 0.0f, 0.0f, vCurrentExtents.z };
 
 		//hey look, they can overlap
-		float fExtentDistribution[6];
-		fExtentDistribution[ 0 ] = vCenter.z + ( ( ( nAxisRestrictionFlags & FL_AXIS_DIRECTION_NZ ) == 0 ) ? ( -vCurrentExtents.z ) : ( 0.0f ) );	// Z-
-		fExtentDistribution[ 1 ] = vCenter.x + ( ( ( nAxisRestrictionFlags & FL_AXIS_DIRECTION_NX ) == 0 ) ? ( -vCurrentExtents.x ) : ( 0.0f ) );	// X-
-		fExtentDistribution[ 2 ] = vCenter.x + ( ( ( nAxisRestrictionFlags & FL_AXIS_DIRECTION_X ) == 0 ) ? ( vCurrentExtents.x ) : ( 0.0f ) );		// X+
-		fExtentDistribution[ 3 ] = vCenter.y + ( ( ( nAxisRestrictionFlags & FL_AXIS_DIRECTION_NY ) == 0 ) ? ( -vCurrentExtents.y ) : ( 0.0f ) );	// Y-
-		fExtentDistribution[ 4 ] = vCenter.z + ( ( ( nAxisRestrictionFlags & FL_AXIS_DIRECTION_Z ) == 0 ) ? ( vCurrentExtents.z ) : ( 0.0f ) );		// Z+
-		fExtentDistribution[ 5 ] = vCenter.y + ( ( ( nAxisRestrictionFlags & FL_AXIS_DIRECTION_Y ) == 0 ) ? ( vCurrentExtents.y ) : ( 0.0f ) );		// Y+
+		float fExtentDistribution[6] = { vCenter.z - vCurrentExtents.z, // Z-
+										vCenter.x - vCurrentExtents.x,  // X-
+										vCenter.x + vCurrentExtents.x,  // X+
+										vCenter.y - vCurrentExtents.y,  // Y-
+										vCenter.z + vCurrentExtents.z,  // Z+
+										vCenter.y + vCurrentExtents.y }; // Y+
 
 		float *pXDistribution = &fExtentDistribution[1];
 		float *pYDistribution = &fExtentDistribution[3];
@@ -1741,7 +1299,7 @@ bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector 
 			ptExtents[i].z = fExtentDistribution[i & (1<<2)]; //fExtentDistribution[(0 or 4)]
 
 			fExtentsValidation[i] = 0.0f;
-			bExtentInvalid[i] = pTraceAdapter->pPointOutsideWorldFunc( ptExtents[i], pTraceAdapter );
+			bExtentInvalid[i] = enginetrace->PointOutsideWorld( ptExtents[i] );
 			bAnyInvalid |= bExtentInvalid[i];
 			fExtentDists[i] = fOriginalExtentDists[i] * vExtents[iLargestExtent];
 		}
@@ -1764,7 +1322,7 @@ bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector 
 						{
 							testRay.m_Start = ptExtents[counters[i]];
 							testRay.m_Delta = ptExtents[counters[1-i]] - ptExtents[counters[i]];
-							pTraceAdapter->pTraceFunc( testRay, &traces[i], pTraceAdapter );
+							enginetrace->TraceRay( testRay, fMask, pTraceFilter, &traces[i] );
 						}
 					}
 
@@ -1804,12 +1362,12 @@ bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector 
 			entRay.m_Start = vCenter;
 			entRay.m_Delta = vOriginalCenter - vCenter;
 
-			pTraceAdapter->pTraceFunc( entRay, &traces[0], pTraceAdapter );
+			enginetrace->TraceRay( entRay, fMask, pTraceFilter, &traces[0] );
 			if( traces[0].startsolid == false )
 			{
 				//damned one sided collision
 				vCenterOut = traces[0].endpos;
-				return !pTraceAdapter->pPointOutsideWorldFunc( vCenterOut, pTraceAdapter );
+				return true; //current placement worked
 			}
 		}
 
@@ -1849,33 +1407,12 @@ bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector 
 	//Warning( "FindClosestPassableSpace() failure.\n" );
 
 	// X360TBD: Hits in portal devtest
-	//AssertMsg( IsGameConsole() || iFailCount != iIterations, "FindClosestPassableSpace() failure." );
+	//AssertMsg( IsX360() || iFailCount != iIterations, "FindClosestPassableSpace() failure." );
 	vCenterOut = vOriginalCenter;
 	return false;
 }
 
-static void EngineTraceFunc( const Ray_t &ray, trace_t *pResult, FindClosestPassableSpace_TraceAdapter_t *pTraceAdapter )
-{
-	enginetrace->TraceRay( ray, pTraceAdapter->fMask, pTraceAdapter->pTraceFilter, pResult );
-}
-
-static bool EnginePointOutsideWorldFunc( const Vector &vTest, FindClosestPassableSpace_TraceAdapter_t *pTraceAdapter )
-{
-	return enginetrace->PointOutsideWorld( vTest );
-}
-
-bool UTIL_FindClosestPassableSpace( const Vector &vOriginalCenter, const Vector &vExtents, const Vector &vIndecisivePush, ITraceFilter *pTraceFilter, unsigned int fMask, unsigned int iIterations, Vector &vCenterOut, int nAxisRestrictionFlags )
-{
-	FindClosestPassableSpace_TraceAdapter_t adapter;
-	adapter.pTraceFunc = EngineTraceFunc;
-	adapter.pPointOutsideWorldFunc = EnginePointOutsideWorldFunc;
-	adapter.pTraceFilter = pTraceFilter;
-	adapter.fMask = fMask;
-
-	return UTIL_FindClosestPassableSpace( vOriginalCenter, vExtents, vIndecisivePush, iIterations, vCenterOut, nAxisRestrictionFlags, &adapter );
-}
-
-bool UTIL_FindClosestPassableSpace( CBaseEntity *pEntity, const Vector &vIndecisivePush, unsigned int fMask, unsigned int iIterations, Vector &vOriginOut, Vector *pStartingPosition, int nAxisRestrictionFlags ) //assumes the object is already in a mostly passable space
+bool UTIL_FindClosestPassableSpace( CBaseEntity *pEntity, const Vector &vIndecisivePush, unsigned int fMask, unsigned int iIterations, Vector &vOriginOut, Vector *pStartingPosition ) //assumes the object is already in a mostly passable space
 {
 	// Don't ever do this to entities with a move parent
 	if ( pEntity->GetMoveParent() )
@@ -1901,19 +1438,18 @@ bool UTIL_FindClosestPassableSpace( CBaseEntity *pEntity, const Vector &vIndecis
 
 	CTraceFilterSimple traceFilter( pEntity, pEntity->GetCollisionGroup() );
 
+
 	Vector vResult;
 	bool bSuccess = UTIL_FindClosestPassableSpace( ptEntityCenter, vEntityMaxs, vIndecisivePush, &traceFilter, fMask, iIterations, vResult );
 	vResult += vCenterToOrigin;
-	vOriginOut = vResult;
-
 	return bSuccess;
 }
 
 
-bool UTIL_FindClosestPassableSpace( CBaseEntity *pEntity, const Vector &vIndecisivePush, unsigned int fMask, Vector *pStartingPosition, int nAxisRestrictionFlags )
+bool UTIL_FindClosestPassableSpace( CBaseEntity *pEntity, const Vector &vIndecisivePush, unsigned int fMask, Vector *pStartingPosition )
 {
 	Vector vNewPos;
-	bool bWorked = UTIL_FindClosestPassableSpace( pEntity, vIndecisivePush, fMask, 100, vNewPos, pStartingPosition, nAxisRestrictionFlags );
+	bool bWorked = UTIL_FindClosestPassableSpace( pEntity, vIndecisivePush, fMask, 100, vNewPos, pStartingPosition );
 	if( bWorked )
 	{
 #ifdef CLIENT_DLL
@@ -1925,477 +1461,4 @@ bool UTIL_FindClosestPassableSpace( CBaseEntity *pEntity, const Vector &vIndecis
 	return bWorked;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Retrieves the MOD directory for the active game (ie. "hl2")
-//-----------------------------------------------------------------------------
 
-bool UTIL_GetModDir( char *lpszTextOut, unsigned int nSize )
-{
-	// Must pass in a buffer at least large enough to hold the desired string
-	const char *pGameDir = CommandLine()->ParmValue( "-game", "hl2" );
-	Assert( strlen(pGameDir) <= nSize );
-	if ( strlen(pGameDir) > nSize )
-		return false;
-
-	Q_strncpy( lpszTextOut, pGameDir, nSize );
-	if ( Q_strnchr( lpszTextOut, '/', nSize ) || Q_strnchr( lpszTextOut, '\\', nSize ) )
-	{
-		// Strip the last directory off (which will be our game dir)
-		Q_StripLastDir( lpszTextOut, nSize );
-
-		// Find the difference in string lengths and take that difference from the original string as the mod dir
-		int dirlen = Q_strlen( lpszTextOut );
-		Q_strncpy( lpszTextOut, pGameDir + dirlen, Q_strlen( pGameDir ) - dirlen + 1 );
-	}
-
-	return true;
-}
-
-//#define FRUSTUM_DEBUGGING //for dumping some clipping information in UTIL_CalcFrustumThroughConvexPolygon
-
-int UTIL_CalcFrustumThroughConvexPolygon( const Vector *pPolyVertices, int iPolyVertCount, const Vector &vFrustumOrigin, const VPlane *pInputFrustumPlanes, int iInputFrustumPlanes, VPlane *pOutputFrustumPlanes, int iMaxOutputPlanes, int iPreserveCount )
-{
-	Assert( iPreserveCount <= iMaxOutputPlanes );
-	Assert( iPreserveCount <= iInputFrustumPlanes );
-	if( iPolyVertCount < 3 )
-		return 0;
-
-#if defined( FRUSTUM_DEBUGGING )
-	//put case-specific debug logic here and it will propogate
-	const bool bDebugThisCall = (iInputFrustumPlanes > 0);
-	const float fDisplayTime = 0.0f;
-#endif
-
-	int iMaxComplexity = iMaxOutputPlanes - iPreserveCount;
-	
-	Vector *pClippedVerts;
-	int iClippedVertCount;
-	if( iInputFrustumPlanes > 0 )
-	{
-		//clip the polygon by the input frustum
-		int iAllocSize = iPolyVertCount + iInputFrustumPlanes;
-
-		Vector *pWorkVerts[2];
-		pWorkVerts[0] = (Vector *)stackalloc( sizeof( Vector ) * iAllocSize * 2 ); //possible to add 1 point per cut, iPolyVertCount starting points, iInputFrustumPlaneCount cuts
-		pWorkVerts[1] = pWorkVerts[0] + iAllocSize;
-
-		//clip by first plane and put output into pInVerts
-		iClippedVertCount = ClipPolyToPlane( (Vector *)pPolyVertices, iPolyVertCount, pWorkVerts[0], pInputFrustumPlanes[0].m_Normal, pInputFrustumPlanes[0].m_Dist, 0.01f );
-
-		//clip by other planes and flipflop in and out pointers
-		for( int i = 1; i != iInputFrustumPlanes; ++i )
-		{
-			if( iClippedVertCount < 3 )
-				return 0; //nothing left in the frustum
-
-			iClippedVertCount = ClipPolyToPlane( pWorkVerts[(i & 1) ^ 1], iClippedVertCount, pWorkVerts[i & 1], pInputFrustumPlanes[i].m_Normal, pInputFrustumPlanes[i].m_Dist, 0.01f );
-		}
-
-		if( iClippedVertCount < 3 )
-			return false; //nothing left in the frustum
-
-		pClippedVerts = pWorkVerts[(iInputFrustumPlanes & 1) ^ 1];
-	}
-	else
-	{
-		//no input frustum
-		if( iPolyVertCount > iMaxComplexity )
-		{
-			//we'll need to reduce our output frustum, copy the input polygon
-			pClippedVerts = (Vector *)stackalloc( sizeof( Vector ) * iPolyVertCount );
-			memcpy( pClippedVerts, pPolyVertices, sizeof( Vector ) * iPolyVertCount );
-		}
-		else
-		{
-			//we won't need to simplify the polygon to reduce output planes, just point at the input polygon
-			pClippedVerts = (Vector *)pPolyVertices;
-		}
-		iClippedVertCount = iPolyVertCount;
-	}
-
-#if defined( FRUSTUM_DEBUGGING ) //for visibility culling debugging
-	if( bDebugThisCall )
-	{
-		NDebugOverlay::Line( pClippedVerts[iClippedVertCount - 1], pClippedVerts[0], 255, 0, 0, true, fDisplayTime );
-		for( int j = 0; j != iClippedVertCount - 1; ++j )
-		{
-			NDebugOverlay::Line( pClippedVerts[j], pClippedVerts[j+1], 255, 0, 0, true, fDisplayTime );
-		}
-	}
-#endif
-
-	Assert( iClippedVertCount <= (iPolyVertCount + iInputFrustumPlanes) );
-
-	if( iClippedVertCount > iMaxComplexity )
-	{
-#if defined( FRUSTUM_DEBUGGING )
-		if( bDebugThisCall )
-		{
-			NDebugOverlay::Line( pClippedVerts[iClippedVertCount - 1], pClippedVerts[0], 0, 255, 0, false, fDisplayTime );
-			for( int j = 0; j != iClippedVertCount - 1; ++j )
-			{
-				NDebugOverlay::Line( pClippedVerts[j], pClippedVerts[j+1], 0, 255, 0, true, fDisplayTime );
-			}
-		}
-#endif
-		float *fLineLengthSqr = (float *)stackalloc( sizeof( float ) * iClippedVertCount );
-
-		for( int i = 0; i != (iClippedVertCount - 1); ++i )
-		{
-			fLineLengthSqr[i] = (pClippedVerts[i + 1] - pClippedVerts[i]).LengthSqr();
-		}
-		fLineLengthSqr[(iClippedVertCount - 1)] = (pClippedVerts[0] - pClippedVerts[(iClippedVertCount - 1)]).LengthSqr(); //wrap around
-
-
-#if defined( FRUSTUM_DEBUGGING ) //for visibility culling debugging
-		Vector vDebugBoxExtent;
-		vDebugBoxExtent.Init( 1.0f, 1.0f, 1.0f );
-#endif
-		while( iClippedVertCount > iMaxComplexity ) //vert count == number of planes we need to bound the polygon
-		{
-			//we have too many verts to represent this accurately in the output frustum plane count
-			//so, we're going to eliminate the smallest sides one at a time and bridge the surrounding sides until we're down to iMaxComplexity
-			float fMinSide = fLineLengthSqr[0];
-			int iMinSideFirstPoint = 0;
-			int iOldVertCount = iClippedVertCount;
-			--iClippedVertCount; //we're going to decrement this sometime in this block, it makes math easier to do it now
-
-			for( int i = 1; i != iOldVertCount; ++i )
-			{
-				if( fLineLengthSqr[i] < fMinSide )
-				{
-					fMinSide = fLineLengthSqr[i];
-					iMinSideFirstPoint = i;
-				}
-			}
-
-			int i1, i2, i3, i4;
-			i1 = (iMinSideFirstPoint + iClippedVertCount)%(iOldVertCount); //-1 with a wrap
-			i2 = iMinSideFirstPoint;
-			i3 = (iMinSideFirstPoint + 1)%(iOldVertCount);
-			i4 = (iMinSideFirstPoint + 2)%(iOldVertCount);
-
-			Vector *p1, *p2, *p3, *p4;
-			p1 = &pClippedVerts[i1];
-			p2 = &pClippedVerts[i2];
-			p3 = &pClippedVerts[i3]; //this is the one we'll actually be dropping in the merge
-			p4 = &pClippedVerts[i4];
-
-
-			//now we know the two points that we have to merge to one, project and make a merged point from the surrounding lines
-			//if( fMinSide >= 0.1f ) //only worth doing the math if it's actually going to be accurate and make a difference
-			{
-				//http://mathworld.wolfram.com/Line-LineIntersection.html (20)
-				Vector vA = *p2 - *p1;
-				Vector vB = *p4 - *p3;
-				Vector vC = *p3 - *p1;
-				Vector vCxB = vC.Cross( vB );
-				Vector vAxB = vA.Cross( vB );
-				float fS = vCxB.Dot(vAxB)/vAxB.LengthSqr();
-
-				*p2 = *p1 + (vA * fS);
-
-				fLineLengthSqr[i1] = (*p2 - *p1).LengthSqr();
-			}
-			
-			fLineLengthSqr[i2] = (*p4 - *p2).LengthSqr(); //must do this BEFORE possibly shifting points p4+ left
-
-			if( i3 < i4 ) //not the last point in the array
-			{
-				int iElementShift = (iOldVertCount - i4);
-
-				//eliminate p3, we merged p2+p3 and already stored the result in p2
-				memmove( p3, p4, sizeof( Vector ) * iElementShift );
-				memmove( &fLineLengthSqr[i3], &fLineLengthSqr[i4], sizeof( float ) * iElementShift );
-			}
-		}
-
-#if defined(FRUSTUM_DEBUGGING) //for visibility culling debugging
-		if( bDebugThisCall )
-		{
-			NDebugOverlay::Line( pClippedVerts[iClippedVertCount - 1], pClippedVerts[0], 0, 0, 255, false, fDisplayTime );
-			for( int j = 0; j != iClippedVertCount - 1; ++j )
-			{
-				NDebugOverlay::Line( pClippedVerts[j], pClippedVerts[j+1], 0, 0, 255, true, fDisplayTime );
-			}
-		}
-#endif
-	}
-
-	//generate planes defined by each line around the convex and the frustum origin
-	{
-		int iFlipNormalsXOR = 0; //this algorithm was written assuming polygon vertices would be in a clockwise order from the perspective of vFrustumOrigin, some logic needs to flip if the inverse is true
-		{
-			Vector vLine1 = pPolyVertices[1] - pPolyVertices[0];
-			Vector vLine2 = pPolyVertices[2] - pPolyVertices[1];
-			Vector vFrontFace = vLine2.Cross( vLine1 );
-
-			iFlipNormalsXOR = (vFrontFace.Dot( vFrustumOrigin - pPolyVertices[0] ) < 0.0f) ? 1 : 0; //this will assist in reversing the normal by flipping the cross product
-		}		
-
-		Vector vTemp[2];
-		vTemp[0] = pClippedVerts[iClippedVertCount - 1] - vFrustumOrigin;
-		for( int i = 0; i != iClippedVertCount; ++i )
-		{
-			int iIndexing = i & 1; //we can carry over the line computation from one iteration to the next, flip which order we look at the temps with
-			vTemp[iIndexing ^ 1] = pClippedVerts[i] - vFrustumOrigin; 
-
-			Vector vNormal = vTemp[iIndexing ^ iFlipNormalsXOR].Cross( vTemp[(iIndexing ^ iFlipNormalsXOR) ^ 1] ); //vLine1.Cross( vLine2 );
-			vNormal.NormalizeInPlace();
-
-			pOutputFrustumPlanes[i].Init( vNormal, vNormal.Dot( vFrustumOrigin ) );
-		}
-	}
-
-	//preserve input planes on request
-	if( iPreserveCount > 0 )
-	{
-		memcpy( &pOutputFrustumPlanes[iClippedVertCount], &pInputFrustumPlanes[iInputFrustumPlanes - iPreserveCount], sizeof( VPlane ) * iPreserveCount );
-	}
-
-	return (iClippedVertCount + iPreserveCount);
-}
-
-
-
-//-----------------------------------------------------------------------------
-// class CFlaggedEntitiesEnum
-//-----------------------------------------------------------------------------
-
-CFlaggedEntitiesEnum::CFlaggedEntitiesEnum( CBaseEntity **pList, int listMax, int flagMask )
-{
-	m_pList = pList;
-	m_listMax = listMax;
-	m_flagMask = flagMask;
-	m_count = 0;
-}
-
-bool CFlaggedEntitiesEnum::AddToList( CBaseEntity *pEntity )
-{
-	if ( m_count >= m_listMax )
-	{
-		AssertMsgOnce( 0, "reached enumerated list limit.  Increase limit, decrease radius, or make it so entity flags will work for you" );
-		return false;
-	}
-	m_pList[m_count] = pEntity;
-	m_count++;
-	return true;
-}
-
-IterationRetval_t CFlaggedEntitiesEnum::EnumElement( IHandleEntity *pHandleEntity )
-{
-#if defined( CLIENT_DLL )
-	IClientEntity *pClientEntity = cl_entitylist->GetClientEntityFromHandle( pHandleEntity->GetRefEHandle() );
-	C_BaseEntity *pEntity = pClientEntity ? pClientEntity->GetBaseEntity() : NULL;
-#else
-	CBaseEntity *pEntity = gEntList.GetBaseEntity( pHandleEntity->GetRefEHandle() );
-#endif
-	if ( pEntity )
-	{
-		if ( m_flagMask && !(pEntity->GetFlags() & m_flagMask) )	// Does it meet the criteria?
-			return ITERATION_CONTINUE;
-
-		if ( !AddToList( pEntity ) )
-			return ITERATION_STOP;
-	}
-
-	return ITERATION_CONTINUE;
-}
-
-
-//-----------------------------------------------------------------------------
-// class CHurtableEntitiesEnum
-//-----------------------------------------------------------------------------
-
-CHurtableEntitiesEnum::CHurtableEntitiesEnum( CBaseEntity **pList, int listMax )
-{
-	m_pList = pList;
-	m_listMax = listMax;
-	m_count = 0;
-}
-
-bool CHurtableEntitiesEnum::AddToList( CBaseEntity *pEntity )
-{
-	if ( m_count >= m_listMax )
-	{
-		AssertMsgOnce( 0, "reached enumerated list limit.  Increase limit, decrease radius, or make it so entity flags will work for you" );
-		return false;
-	}
-	m_pList[m_count] = pEntity;
-	m_count++;
-	return true;
-}
-
-IterationRetval_t CHurtableEntitiesEnum::EnumElement( IHandleEntity *pHandleEntity )
-{
-#if defined( CLIENT_DLL )
-	IClientEntity *pClientEntity = cl_entitylist->GetClientEntityFromHandle( pHandleEntity->GetRefEHandle() );
-	C_BaseEntity *pEntity = pClientEntity ? pClientEntity->GetBaseEntity() : NULL;
-#else
-	CBaseEntity *pEntity = gEntList.GetBaseEntity( pHandleEntity->GetRefEHandle() );
-#endif
-	if ( pEntity )
-	{
-		if ( ( pEntity->m_takedamage == DAMAGE_NO || pEntity->GetHealth() <= 0 ) && pEntity->GetMoveType() != MOVETYPE_VPHYSICS )	// Does it meet the criteria?
-			return ITERATION_CONTINUE;
-
-		if ( !AddToList( pEntity ) )
-			return ITERATION_STOP;
-	}
-
-	return ITERATION_CONTINUE;
-}
-
-
-
-int UTIL_EntitiesAlongRay( const Ray_t &ray, CFlaggedEntitiesEnum *pEnum )
-{
-#if defined( CLIENT_DLL )
-	::partition->EnumerateElementsAlongRay( PARTITION_CLIENT_NON_STATIC_EDICTS, ray, false, pEnum );
-#else
-	::partition->EnumerateElementsAlongRay( PARTITION_ENGINE_NON_STATIC_EDICTS, ray, false, pEnum );
-#endif
-	return pEnum->GetCount();
-}
-
-//-----------------------------------------------------------------------------
-// Returns the length of the next command
-//-----------------------------------------------------------------------------
-void UTIL_GetNextCommandLength( const char *pText, int nMaxLen, int *pCommandLength, int *pNextCommandOffset )
-{
-	int nCommandLength = 0;
-	int nNextCommandOffset;
-	bool bIsQuoted = false;
-	bool bIsCommented = false;
-	for ( nNextCommandOffset=0; nNextCommandOffset < nMaxLen; ++nNextCommandOffset, nCommandLength += bIsCommented ? 0 : 1 )
-	{
-		char c = pText[nNextCommandOffset];
-		if ( !bIsCommented )
-		{
-			if ( c == '"' )
-			{
-				bIsQuoted = !bIsQuoted;
-				continue;
-			}
-
-			// don't break if inside a C++ style comment
-			if ( !bIsQuoted && c == '/' )
-			{
-				bIsCommented = ( nNextCommandOffset < nMaxLen-1 ) && pText[nNextCommandOffset+1] == '/';
-				if ( bIsCommented )
-				{
-					++nNextCommandOffset;
-					continue;
-				}
-			}
-
-			// don't break if inside a quoted string
-			if ( !bIsQuoted && c == ';' )
-				break;	
-		}
-
-		// FIXME: This is legacy behavior; should we not break if a \n is inside a quoted string?
-		if ( c == '\n' )
-			break;
-	}
-
-	*pCommandLength = nCommandLength;
-	*pNextCommandOffset = nNextCommandOffset;
-}
-
-/**
- *  remove double spaces and empty bold/italic HTML tags from a string
- */
-void UTIL_TrimEmptyWhitespaceFromHTML( OUT_Z_BYTECAP( descWriterByteSize ) wchar_t* pszDescWriter, size_t descWriterByteSize, const wchar_t* pszDescReader )
-{
-	size_t writerArraySize = descWriterByteSize / sizeof( wchar_t );
-	wchar_t* pszDescWriterEnd = pszDescWriter + writerArraySize - 1; // leave 1 character for '\0' terminator
-
-	while ( *pszDescReader != 0 && pszDescWriter < pszDescWriterEnd )
-	{
-		if ( !wcsncmp( pszDescReader, L" <b></b> ", 9 ) ||
-			 !wcsncmp( pszDescReader, L" <i></i> ", 9 ) )
-		{
-			pszDescReader += 8;
-		}
-		else if ( !wcsncmp( pszDescReader, L"  ", 2 ) )
-		{
-			pszDescReader += 1;
-		}
-		else
-		{
-			*pszDescWriter = *pszDescReader;
-			pszDescWriter++;
-			pszDescReader++;
-		}
-	}
-
-	// terminate buffer
-	*pszDescWriter = 0;
-}
-
-void UTIL_TrimEmptyWhitespaceFromHTML( OUT_Z_BYTECAP( descWriterByteSize ) char* pszDescWriter, size_t descWriterByteSize, const char* pszDescReader )
-{
-	size_t writerArraySize = descWriterByteSize / sizeof( char );
-	char* pszDescWriterEnd = pszDescWriter + writerArraySize - 1; // leave 1 character for '\0' terminator
-
-	while ( *pszDescReader != 0 && pszDescWriter < pszDescWriterEnd )
-	{
-		if ( !strncmp( pszDescReader, " <b></b> ", 9 ) ||
-			 !strncmp( pszDescReader, " <i></i> ", 9 ) )
-		{
-			pszDescReader += 8;
-		}
-		else if ( !strncmp( pszDescReader, "  ", 2 ) )
-		{
-			pszDescReader += 1;
-		}
-		else
-		{
-			*pszDescWriter = *pszDescReader;
-			pszDescWriter++;
-			pszDescReader++;
-		}
-	}
-
-	// terminate buffer
-	*pszDescWriter = 0;
-}
-
-int UTIL_GetPlayersWithinRadius( const Vector& vecOrigin, float flRadius, CUtlVector< CBasePlayer* >& vecPlayers )
-{
-	int nPlayersWithinRadius = 0;
-	for ( int iPlayer = 1; iPlayer <= MAX_PLAYERS; ++iPlayer )
-	{
-		CBasePlayer* pPlayer = UTIL_PlayerByIndex( iPlayer );
-		if ( !pPlayer || !pPlayer->IsAlive() )
-			continue;
-
-		vecPlayers.AddToTail( pPlayer );
-
-		nPlayersWithinRadius++;
-	}
-
-	return nPlayersWithinRadius;
-}
-
-CBasePlayer* UTIL_GetPlayerClosestTo( const Vector& vecPos )
-{
-	float flClosest = FLT_MAX;
-	CBasePlayer *pClosestPlayer = NULL;
-	for ( int iPlayer = 1; iPlayer <= MAX_PLAYERS; ++iPlayer )
-	{
-		CBasePlayer* pPlayer = UTIL_PlayerByIndex( iPlayer );
-		if ( !pPlayer || !pPlayer->IsAlive() )
-			continue;
-
-		float flDistSqr = vecPos.DistToSqr( pPlayer->GetAbsOrigin() );
-		if ( flDistSqr < flClosest )
-		{
-			flClosest = flDistSqr;
-			pClosestPlayer = pPlayer;
-		}
-	}
-
-	return pClosestPlayer;
-}

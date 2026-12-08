@@ -696,6 +696,12 @@ CNetworkStringTable::CNetworkStringTable( TABLEID id, const char *tableName, int
 
 	m_nMaxEntries = maxentries;
 	m_nEntryBits = Q_log2( m_nMaxEntries );
+	if ( ( 1 << m_nEntryBits ) < m_nMaxEntries )
+	{
+		// L4D2 sizes some tables above a power of two (MAX_SOUNDS is 20000), so round the entry bits up
+		// instead of demanding an exact power of two.
+		++m_nEntryBits;
+	}
 
 	m_bUserDataFixedSize = userdatafixedsize != 0;
 	m_nUserDataSize = userdatafixedsize;
@@ -715,10 +721,9 @@ CNetworkStringTable::CNetworkStringTable( TABLEID id, const char *tableName, int
 			m_nUserDataSize );
 	}
 
-	// Make sure maxentries is power of 2
-	if ( ( 1 << m_nEntryBits ) != maxentries )
+	if ( ( 1 << m_nEntryBits ) < maxentries )
 	{
-		Host_Error( "String tables must be powers of two in size!, %i is not a power of 2 [%s]\n", maxentries, tableName );
+		Host_Error( "String tables bits won't fit! %i is did not round to power of 2\n", maxentries );
 	}
 
 	m_pItems = new CNetworkStringDict( m_nFlags & NSF_DICTIONARY_ENABLED );

@@ -1,0 +1,14 @@
+#define DX12_NATIVE_PS 1
+#include "dx12_preamble.h"
+cbuffer ShadowDepthRestoreConstants : register( b1, space1 )
+{
+	float4 texelOffset; // @legacy ps:c0
+};
+Texture2D<float> g_Src : register(t0);
+float main( float4 position : SV_Position ) : SV_Depth
+{
+	// Integer SV_Position truncation identifies the destination texel; no filter,
+	// normalized UV or half-texel shift. Equal-sized rects copy depth bit-exactly.
+	int2 sourcePixel = int2( position.xy ) + int2( texelOffset.xy );
+	return g_Src.Load( int3( sourcePixel, 0 ) );
+}

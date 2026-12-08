@@ -17,12 +17,12 @@
 #include "ndebugoverlay.h"
 #include "player.h"
 #include "physics.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "tier1/strtools.h"
 #include "sendproxy.h"
-#include "EntityFlame.h"
-#include "CRagdollMagnet.h"
-#include "IEffects.h"
+#include "entityflame.h"
+#include "cragdollmagnet.h"
+#include "ieffects.h"
 #include "iservervehicle.h"
 #include "igamesystem.h"
 #include "globals.h"
@@ -34,12 +34,12 @@
 #include "globalstate.h"
 #include "items.h"
 #include "movevars_shared.h"
-#include "RagdollBoogie.h"
+#include "ragdollboogie.h"
 #include "rumble_shared.h"
 #include "saverestoretypes.h"
+#include "fogcontroller.h"
 #include "nav_mesh.h"
-#include "particle_parse.h"
-#include "weapon_cache.h"
+#include "nextbotmanager.h"
 
 #ifdef HL2_DLL
 #include "weapon_physcannon.h"
@@ -48,25 +48,27 @@
 
 #ifdef PORTAL
 	#include "portal_util_shared.h"
-	#include "portal_base2d_shared.h"
+	#include "prop_portal_shared.h"
 	#include "portal_shareddefs.h"
-	#include "npc_portal_turret_floor.h"
+#endif
+
+#ifdef TERROR
+#include "weapons/terrorweapon.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-#if defined( HL2_DLL )
+#ifdef HL2_DLL
 extern int	g_interactionBarnacleVictimReleased;
 #endif //HL2_DLL
 
 extern ConVar weapon_showproficiency;
 
-ConVar sv_health_approach_enabled( "sv_health_approach_enabled", "0", FCVAR_REPLICATED | FCVAR_RELEASE );
-ConVar sv_health_approach_speed( "sv_health_approach_speed", "10", FCVAR_REPLICATED | FCVAR_RELEASE );
-
 ConVar ai_show_hull_attacks( "ai_show_hull_attacks", "0" );
 ConVar ai_force_serverside_ragdoll( "ai_force_serverside_ragdoll", "0" );
+
+ConVar z_last_area_update_tolerance("z_last_area_update_tolerance", "4.0", FCVAR_CHEAT, "Distance a character needs to travel in order to invalidate cached area" ); // 4.0 tested as sweet spot (for wanderers, at least). More resulted in little benefit, less quickly diminished benefit [7/31/2008 tom]
 
 #ifndef _RETAIL
 ConVar ai_use_visibility_cache( "ai_use_visibility_cache", "1" );
@@ -76,12 +78,13 @@ ConVar ai_use_visibility_cache( "ai_use_visibility_cache", "1" );
 #endif
 
 BEGIN_DATADESC( CBaseCombatCharacter )
+
 	DEFINE_UTLVECTOR( m_hTriggerFogList, FIELD_EHANDLE ),
 	DEFINE_FIELD( m_hLastFogTrigger, FIELD_EHANDLE ),
 
 	DEFINE_FIELD( m_flNextAttack, FIELD_TIME ),
-	DEFINE_KEYFIELD( m_eHull, FIELD_INTEGER, "HullType" ),
-	DEFINE_KEYFIELD( m_bloodColor, FIELD_INTEGER, "BloodColor" ),
+	DEFINE_FIELD( m_eHull, FIELD_INTEGER ),
+	DEFINE_FIELD( m_bloodColor, FIELD_INTEGER ),
 	DEFINE_FIELD( m_iDamageCount, FIELD_INTEGER ),
 	
 	DEFINE_FIELD( m_flFieldOfView, FIELD_FLOAT ),
@@ -94,16 +97,10 @@ BEGIN_DATADESC( CBaseCombatCharacter )
 	DEFINE_FIELD( m_CurrentWeaponProficiency, FIELD_INTEGER),
 
 	DEFINE_UTLVECTOR( m_Relationship,	FIELD_EMBEDDED),
-	DEFINE_FIELD( m_nFaction, FIELD_INTEGER ),	
 
 	DEFINE_AUTO_ARRAY( m_iAmmo, FIELD_INTEGER ),
 	DEFINE_AUTO_ARRAY( m_hMyWeapons, FIELD_EHANDLE ),
 	DEFINE_FIELD( m_hActiveWeapon, FIELD_EHANDLE ),
-
-	DEFINE_FIELD( m_flTimeOfLastInjury, FIELD_FLOAT ),
-	DEFINE_FIELD( m_nRelativeDirectionOfLastInjury, FIELD_INTEGER ),
-	// DEFINE_FIELD( m_uiLastDamageTypeFlags, FIELD_INTEGER ),
-
 	DEFINE_FIELD( m_bForceServerRagdoll, FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_bPreventWeaponPickup, FIELD_BOOLEAN ),
 
@@ -115,9 +112,8 @@ END_DATADESC()
 BEGIN_SIMPLE_DATADESC( Relationship_t )
 	DEFINE_FIELD( entity,			FIELD_EHANDLE ),
 	DEFINE_FIELD( classType,		FIELD_INTEGER ),
-	DEFINE_FIELD( faction,			FIELD_INTEGER ),
-	DEFINE_FIELD( disposition,		FIELD_INTEGER ),
-	DEFINE_FIELD( priority,			FIELD_INTEGER ),
+	DEFINE_FIELD( disposition,	FIELD_INTEGER ),
+	DEFINE_FIELD( priority,	FIELD_INTEGER ),
 END_DATADESC()
 
 //-----------------------------------------------------------------------------
@@ -125,8 +121,7 @@ END_DATADESC()
 //-----------------------------------------------------------------------------
 int					CBaseCombatCharacter::m_lastInteraction   = 0;
 Relationship_t**	CBaseCombatCharacter::m_DefaultRelationship	= NULL;
-Relationship_t**	CBaseCombatCharacter::m_FactionRelationship	= NULL;
-CUtlVector< CUtlVector< EHANDLE> > CBaseCombatCharacter::m_aFactions;
+int					CBaseCombatCharacter::m_nextSpawnID = 1;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -140,29 +135,16 @@ public:
 
 	virtual void Shutdown()
 	{
-		if ( CBaseCombatCharacter::m_DefaultRelationship != NULL )
-		{
-			int iNumClasses = GameRules() ? GameRules()->NumEntityClasses() : LAST_SHARED_ENTITY_CLASS;
-			for ( int i=0; i<iNumClasses; ++i )
-			{
-				delete[] CBaseCombatCharacter::m_DefaultRelationship[ i ];
-			}
+		if ( !CBaseCombatCharacter::m_DefaultRelationship )
+			return;
 
-			delete[] CBaseCombatCharacter::m_DefaultRelationship;
-			CBaseCombatCharacter::m_DefaultRelationship = NULL;
+		for ( int i=0; i<NUM_AI_CLASSES; ++i )
+		{
+			delete[] CBaseCombatCharacter::m_DefaultRelationship[ i ];
 		}
 
-		if ( CBaseCombatCharacter::m_FactionRelationship != NULL )
-		{
-			for( int i = 0; i < CBaseCombatCharacter::m_aFactions.Count(); i++ )
-			{
-				delete[] CBaseCombatCharacter::m_FactionRelationship[ i ];
-				CBaseCombatCharacter::m_aFactions[ i ].Purge();
-			}
-			CBaseCombatCharacter::m_aFactions.Purge();
-			delete[] CBaseCombatCharacter::m_FactionRelationship;
-			CBaseCombatCharacter::m_FactionRelationship = NULL;
-		}
+		delete[] CBaseCombatCharacter::m_DefaultRelationship;
+		CBaseCombatCharacter::m_DefaultRelationship = NULL;
 	}
 };
 
@@ -198,28 +180,14 @@ void *SendProxy_SendBaseCombatCharacterLocalDataTable( const SendProp *pProp, co
 }
 REGISTER_SEND_PROXY_NON_MODIFIED_POINTER( SendProxy_SendBaseCombatCharacterLocalDataTable );
 
-void *SendProxy_SendBaseCombatCharacterNonLocalDataTable( const SendProp *pProp, const void *pStruct, const void *pVarData, CSendProxyRecipients *pRecipients, int objectID )
-{
-	// Send to all players except itself
-	CBaseCombatCharacter *pBCC = ( CBaseCombatCharacter * )pStruct;
-	if ( pBCC != NULL)
-	{
-		if ( pBCC->IsPlayer() )
-		{
-			pRecipients->ExcludeOnly( pBCC->entindex() - 1 );
-		}
-	}
-	return ( void * )pVarData;
-}
-REGISTER_SEND_PROXY_NON_MODIFIED_POINTER( SendProxy_SendBaseCombatCharacterNonLocalDataTable );
-
-
 // Only send active weapon index to local player
 BEGIN_SEND_TABLE_NOBASE( CBaseCombatCharacter, DT_BCCLocalPlayerExclusive )
 	SendPropTime( SENDINFO( m_flNextAttack ) ),
-END_SEND_TABLE();
 
-BEGIN_SEND_TABLE_NOBASE( CBaseCombatCharacter, DT_BCCNonLocalPlayerExclusive )
+#if !defined( TF_DLL ) && !defined( TERROR )
+	// TF doesn't want to send the myweapons array to just the owner
+	SendPropArray3( SENDINFO_ARRAY3(m_hMyWeapons), SendPropEHandle( SENDINFO_ARRAY(m_hMyWeapons) ) ),
+#endif
 END_SEND_TABLE();
 
 //-----------------------------------------------------------------------------
@@ -228,14 +196,14 @@ END_SEND_TABLE();
 IMPLEMENT_SERVERCLASS_ST(CBaseCombatCharacter, DT_BaseCombatCharacter)
 	// Data that only gets sent to the local player.
 	SendPropDataTable( "bcc_localdata", 0, &REFERENCE_SEND_TABLE(DT_BCCLocalPlayerExclusive), SendProxy_SendBaseCombatCharacterLocalDataTable ),
-	SendPropDataTable( "bcc_nonlocaldata", 0, &REFERENCE_SEND_TABLE(DT_BCCNonLocalPlayerExclusive), SendProxy_SendBaseCombatCharacterNonLocalDataTable ),
 
-	SendPropInt( SENDINFO( m_LastHitGroup ), 4, SPROP_UNSIGNED ),
 	SendPropEHandle( SENDINFO( m_hActiveWeapon ) ),
-	SendPropTime( SENDINFO( m_flTimeOfLastInjury ) ),
-	SendPropInt( SENDINFO( m_nRelativeDirectionOfLastInjury ), 3, SPROP_UNSIGNED ),
-	// SendPropInt( SENDINFO( m_uiLastDamageTypeFlags ), 0, SPROP_UNSIGNED ),
+
+#if defined( TF_DLL ) || defined ( TERROR )
+	// TF sends all of the myweapons array to all the other players
 	SendPropArray3( SENDINFO_ARRAY3(m_hMyWeapons), SendPropEHandle( SENDINFO_ARRAY(m_hMyWeapons) ) ),
+#endif
+
 END_SEND_TABLE()
 
 
@@ -456,12 +424,9 @@ void CBaseCombatCharacter::ResetVisibilityCache( CBaseCombatCharacter *pBCC )
 }
 
 #ifdef PORTAL
-bool CBaseCombatCharacter::FVisibleThroughPortal( const CPortal_Base2D *pPortal, CBaseEntity *pEntity, int traceMask, CBaseEntity **ppBlocker )
+bool CBaseCombatCharacter::FVisibleThroughPortal( const CProp_Portal *pPortal, CBaseEntity *pEntity, int traceMask, CBaseEntity **ppBlocker )
 {
 	VPROF( "CBaseCombatCharacter::FVisible" );
-
-	if ( pPortal && IsPlayerNearTargetPortal( pPortal->m_hLinkedPortal.Get() ) == false )
-		return false;
 
 	if ( pEntity->GetFlags() & FL_NOTARGET )
 		return false;
@@ -545,7 +510,7 @@ bool CBaseCombatCharacter::FInViewCone( const Vector &vecSpot )
 // the caller's forward view cone. The dot product is performed
 // in 2d, making the view cone infinitely tall. 
 //=========================================================
-CPortal_Base2D* CBaseCombatCharacter::FInViewConeThroughPortal( CBaseEntity *pEntity )
+CProp_Portal* CBaseCombatCharacter::FInViewConeThroughPortal( CBaseEntity *pEntity )
 {
 	return FInViewConeThroughPortal( pEntity->WorldSpaceCenter() );
 }
@@ -555,23 +520,23 @@ CPortal_Base2D* CBaseCombatCharacter::FInViewConeThroughPortal( CBaseEntity *pEn
 // the caller's forward view cone. The dot product is performed
 // in 2d, making the view cone infinitely tall. 
 //=========================================================
-CPortal_Base2D* CBaseCombatCharacter::FInViewConeThroughPortal( const Vector &vecSpot )
+CProp_Portal* CBaseCombatCharacter::FInViewConeThroughPortal( const Vector &vecSpot )
 {
-	int iPortalCount = CPortal_Base2D_Shared::AllPortals.Count();
+	int iPortalCount = CProp_Portal_Shared::AllPortals.Count();
 	if( iPortalCount == 0 )
 		return NULL;
 
 	const Vector ptEyePosition = EyePosition();
 
 	float fDistToBeat = 1e20; //arbitrarily high number
-	CPortal_Base2D *pBestPortal = NULL;
+	CProp_Portal *pBestPortal = NULL;
 
-	CPortal_Base2D **pPortals = CPortal_Base2D_Shared::AllPortals.Base();
+	CProp_Portal **pPortals = CProp_Portal_Shared::AllPortals.Base();
 
 	// Check through both portals
 	for ( int iPortal = 0; iPortal < iPortalCount; ++iPortal )
 	{
-		CPortal_Base2D *pPortal = pPortals[iPortal];
+		CProp_Portal *pPortal = pPortals[iPortal];
 
 		// Check if this portal is active, linked, and in the view cone
 		if( pPortal->IsActivedAndLinked() && FInViewCone( pPortal ) )
@@ -629,7 +594,7 @@ CPortal_Base2D* CBaseCombatCharacter::FInViewConeThroughPortal( const Vector &ve
 			float flDot = DotProduct( los, facingDir );
 
 			// Use the tougher FOV of either the standard FOV or FOV clipped to the portal hole
-			if ( flDot > MAX( fFOVThroughPortal, m_flFieldOfView ) )
+			if ( flDot > max( fFOVThroughPortal, m_flFieldOfView ) )
 			{
 				float fActualDist = ptEyePosition.DistToSqr( vTranslatedVecSpot );
 				if( fActualDist < fDistToBeat )
@@ -691,7 +656,7 @@ bool CBaseCombatCharacter::FInAimCone( const Vector &vecSpot )
 //-----------------------------------------------------------------------------
 bool CBaseCombatCharacter::HandleInteraction( int interactionType, void *data, CBaseCombatCharacter* sourceEnt )
 {
-#if defined( HL2_DLL )
+#ifdef HL2_DLL
 	if ( interactionType == g_interactionBarnacleVictimReleased )
 	{
 		// For now, throw away the NPC and leave the ragdoll.
@@ -715,17 +680,8 @@ CBaseCombatCharacter::CBaseCombatCharacter( void )
 	// Zero the damage accumulator.
 	m_flDamageAccumulator = 0.0f;
 
-	m_vecStackedHealthShots.RemoveAll();
-	m_LastDamageInfo.SetDamage( 0 );
-	m_flLastHealthApproachThinkTime = 0;
-	m_flHealthPendingRoundoff = 0;
-
 	// Init weapon and Ammo data
 	m_hActiveWeapon			= NULL;
-	m_uiLastDamageTypeFlags = 0;
-
-	// Init faction
-	m_nFaction = FACTION_NONE;
 
 	// reset all ammo values to 0
 	RemoveAllAmmo();
@@ -739,23 +695,23 @@ CBaseCombatCharacter::CBaseCombatCharacter( void )
 		m_damageHistory[t].team = TEAM_INVALID;
 	}
 
-	m_flTimeOfLastInjury = 0.0f;
-
 	// not standing on a nav area yet
 	m_lastNavArea = NULL;
 	m_registeredNavTeam = TEAM_INVALID;
 
-	m_LastHitGroup = HITGROUP_GENERIC;
-
 	for (int i = 0; i < MAX_WEAPONS; i++)
 	{
-		m_hMyWeapons.Set( i, INVALID_EHANDLE );
+		m_hMyWeapons.Set( i, NULL );
 	}
-
+#ifdef TERROR
+	V_memset( m_weaponIDToIndex, 0, sizeof(m_weaponIDToIndex) );
+#endif
 	// Default so that spawned entities have this set
 	m_impactEnergyScale = 1.0f;
 
 	m_bForceServerRagdoll = ai_force_serverside_ragdoll.GetBool();
+	
+	m_spawnID = INVALID_SPAWN_ID;
 }
 
 //------------------------------------------------------------------------------
@@ -765,10 +721,6 @@ CBaseCombatCharacter::CBaseCombatCharacter( void )
 //------------------------------------------------------------------------------
 CBaseCombatCharacter::~CBaseCombatCharacter( void )
 {
-	if ( ( m_nFaction != FACTION_NONE ) && ( m_aFactions.Count() != 0 ) )
-	{
-		m_aFactions[ m_nFaction ].FindAndFastRemove( this );
-	}
 	ResetVisibilityCache( this );
 	ClearLastKnownArea();
 }
@@ -781,6 +733,9 @@ void CBaseCombatCharacter::Spawn( void )
 	BaseClass::Spawn();
 	
 	SetBlocksLOS( false );
+	m_hTriggerFogList.RemoveAll();
+	m_hLastFogTrigger = NULL;
+
 	m_aliveTimer.Start();
 	m_hasBeenInjured = 0;
 
@@ -789,17 +744,17 @@ void CBaseCombatCharacter::Spawn( void )
 		m_damageHistory[t].team = TEAM_INVALID;
 	}
 
-	m_flTimeOfLastInjury = 0.0f;
-	m_LastHitGroup = HITGROUP_GENERIC;
-
 	// not standing on a nav area yet
 	ClearLastKnownArea();
 
-	m_vecStackedHealthShots.RemoveAll();
-	m_LastDamageInfo.SetDamage( 0 );
-	m_flLastHealthApproachThinkTime = 0;
-	m_flHealthPendingRoundoff = 0;
+	// set unique spawn ID		
+	m_spawnID = ++m_nextSpawnID;
 
+	const int maxSpawnID = 1024;
+	if ( m_nextSpawnID >= maxSpawnID )
+	{
+		m_nextSpawnID = 1;
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -834,9 +789,6 @@ int CBaseCombatCharacter::Restore( IRestore &restore )
 	if ( !status )
 		return 0;
 
-	// restore faction information
-	ChangeFaction( m_nFaction );
-
 	if ( gpGlobals->eLoadType == MapLoad_Transition )
 	{
 		DevMsg( 2, "%s (%s) removing class relationships due to level transition\n", STRING( GetEntityName() ), GetClassname() );
@@ -868,7 +820,9 @@ void CBaseCombatCharacter::UpdateOnRemove( void )
 			UTIL_Remove( m_hMyWeapons[i] );
 		}
 	}
-
+#ifdef TERROR
+	V_memset( m_weaponIDToIndex, 0, sizeof(m_weaponIDToIndex) );
+#endif
 	// tell owner ( if any ) that we're dead.This is mostly for NPCMaker functionality.
 	CBaseEntity *pOwner = GetOwnerEntity();
 	if ( pOwner )
@@ -876,8 +830,6 @@ void CBaseCombatCharacter::UpdateOnRemove( void )
 		pOwner->DeathNotice( this );
 		SetOwnerEntity( NULL );
 	}
-
-	RemoveAllWearables();
 
 	// Chain at end to mimic destructor unwind order
 	BaseClass::UpdateOnRemove();
@@ -1107,7 +1059,7 @@ void CBaseCombatCharacter::Weapon_FrameUpdate( void )
 // Input   :
 // Output  :
 //------------------------------------------------------------------------------
-CBaseEntity *CBaseCombatCharacter::CheckTraceHullAttack( float flDist, const Vector &mins, const Vector &maxs, float flDamage, int iDmgType, float forceScale, bool bDamageAnyNPC )
+CBaseEntity *CBaseCombatCharacter::CheckTraceHullAttack( float flDist, const Vector &mins, const Vector &maxs, int iDamage, int iDmgType, float forceScale, bool bDamageAnyNPC )
 {
 	// If only a length is given assume we want to trace in our facing direction
 	Vector forward;
@@ -1128,7 +1080,7 @@ CBaseEntity *CBaseCombatCharacter::CheckTraceHullAttack( float flDist, const Vec
 
 	vStart.z += flVerticalOffset;
 	Vector vEnd = vStart + (forward * flDist );
-	return CheckTraceHullAttack( vStart, vEnd, mins, maxs, flDamage, iDmgType, forceScale, bDamageAnyNPC );
+	return CheckTraceHullAttack( vStart, vEnd, mins, maxs, iDamage, iDmgType, forceScale, bDamageAnyNPC );
 }
 
 //-----------------------------------------------------------------------------
@@ -1228,7 +1180,7 @@ bool CTraceFilterMelee::ShouldHitEntity( IHandleEntity *pHandleEntity, int conte
 // Input   :
 // Output  :
 //------------------------------------------------------------------------------
-CBaseEntity *CBaseCombatCharacter::CheckTraceHullAttack( const Vector &vStart, const Vector &vEnd, const Vector &mins, const Vector &maxs, float flDamage, int iDmgType, float flForceScale, bool bDamageAnyNPC )
+CBaseEntity *CBaseCombatCharacter::CheckTraceHullAttack( const Vector &vStart, const Vector &vEnd, const Vector &mins, const Vector &maxs, int iDamage, int iDmgType, float flForceScale, bool bDamageAnyNPC )
 {
 	// Handy debuging tool to visualize HullAttack trace
 	if ( ai_show_hull_attacks.GetBool() )
@@ -1244,7 +1196,7 @@ CBaseEntity *CBaseCombatCharacter::CheckTraceHullAttack( const Vector &vStart, c
 
 #if 1
 
-	CTakeDamageInfo	dmgInfo( this, this, flDamage, iDmgType );
+	CTakeDamageInfo	dmgInfo( this, this, iDamage, iDmgType );
 	
 	// COLLISION_GROUP_PROJECTILE does some handy filtering that's very appropriate for this type of attack, as well. (sjb) 7/25/2007
 	CTraceFilterMelee traceFilter( this, COLLISION_GROUP_PROJECTILE, &dmgInfo, flForceScale, bDamageAnyNPC );
@@ -1329,7 +1281,7 @@ CBaseEntity *CBaseCombatCharacter::CheckTraceHullAttack( const Vector &vStart, c
 	{
 		if ( iDamage > 0 )
 		{
-			CTakeDamageInfo info( this, this, flDamage, iDmgType );
+			CTakeDamageInfo info( this, this, iDamage, iDmgType );
 			CalculateMeleeDamageForce( &info, (vEnd - vStart), vStart, forceScale );
 			pEntity->TakeDamage( info );
 		}
@@ -1379,7 +1331,7 @@ bool  CBaseCombatCharacter::Event_Gibbed( const CTakeDamageInfo &info )
 }
 
 
-Vector CBaseCombatCharacter::CalcDeathForceVector( const CTakeDamageInfo &info )
+Vector CBaseCombatCharacter::CalcDamageForceVector( const CTakeDamageInfo &info )
 {
 	// Already have a damage force in the data, use that.
 	bool bNoPhysicsForceDamage = g_pGameRules->Damage_NoPhysicsForce( info.GetDamageType() );
@@ -1550,7 +1502,7 @@ bool CBaseCombatCharacter::BecomeRagdoll( const CTakeDamageInfo &info, const Vec
 	}
 #endif
 
-#if defined( HL2_DLL )
+#ifdef HL2_DLL	
 	// Mega physgun requires everything to be a server-side ragdoll
 	if ( m_bForceServerRagdoll == true || ( HL2GameRules()->MegaPhyscannonActive() == true ) && !IsPlayer() && Classify() != CLASS_PLAYER_ALLY_VITAL && Classify() != CLASS_PLAYER_ALLY )
 	{
@@ -1591,7 +1543,7 @@ void CBaseCombatCharacter::Event_Killed( const CTakeDamageInfo &info )
 	m_lifeState = LIFE_DYING;
 
 	// Calculate death force
-	Vector forceVector = CalcDeathForceVector( info );
+	Vector forceVector = CalcDamageForceVector( info );
 
 	// See if there's a ragdoll magnet that should influence our force.
 	CRagdollMagnet *pMagnet = CRagdollMagnet::FindBestMagnet( this );
@@ -1600,22 +1552,17 @@ void CBaseCombatCharacter::Event_Killed( const CTakeDamageInfo &info )
 		forceVector += pMagnet->GetForceVector( this );
 	}
 
-	CBaseCombatWeapon *pDroppedWeapon = NULL;
+	CBaseCombatWeapon *pDroppedWeapon = m_hActiveWeapon.Get();
 
-	if ( ShouldDropActiveWeaponWhenKilled() )
+	// Drop any weapon that I own
+	if ( VPhysicsGetObject() )
 	{
-		pDroppedWeapon = m_hActiveWeapon.Get();
-
-		// Drop any weapon that I own
-		if ( VPhysicsGetObject() )
-		{
-			Vector weaponForce = forceVector * VPhysicsGetObject()->GetInvMass();
-			Weapon_Drop( m_hActiveWeapon, NULL, &weaponForce );
-		}
-		else
-		{
-			Weapon_Drop( m_hActiveWeapon );
-		}
+		Vector weaponForce = forceVector * VPhysicsGetObject()->GetInvMass();
+		Weapon_Drop( m_hActiveWeapon, NULL, &weaponForce );
+	}
+	else
+	{
+		Weapon_Drop( m_hActiveWeapon );
 	}
 	
 	// if flagged to drop a health kit
@@ -1672,6 +1619,14 @@ void CBaseCombatCharacter::Event_Killed( const CTakeDamageInfo &info )
 	
 	// no longer standing on a nav area
 	ClearLastKnownArea();
+
+	if( GetOwnerEntity() != NULL )
+	{
+		GetOwnerEntity()->DeathNotice( this );
+	}
+
+	// inform bots
+	TheNextBots().OnKilled( this, info );
 }
 
 void CBaseCombatCharacter::Event_Dying( void )
@@ -1684,43 +1639,34 @@ void CBaseCombatCharacter::Event_Dying( void )
 // ===========================================================================
 bool CBaseCombatCharacter::Weapon_Detach( CBaseCombatWeapon *pWeapon )
 {
-	for ( int i = 0; i < MAX_WEAPONS; i++ )
+	if ( pWeapon )
 	{
-		if ( pWeapon == m_hMyWeapons[i] )
+		for ( int i = 0; i < MAX_WEAPONS; i++ )
 		{
-			m_hMyWeapons.Set( i, INVALID_EHANDLE );
-			pWeapon->SetOwner( NULL );
-
-#if ITEM_TIME_DATA
-			IGameEvent * event = gameeventmanager->CreateEvent( "item_remove" );
-			if ( event )
+			if ( pWeapon == m_hMyWeapons[i] )
 			{
-				const char *weaponName = pWeapon->GetClassname();
-				if ( IsWeaponClassname( weaponName ) )
+				m_hMyWeapons.Set( i, NULL );
+#ifdef TERROR
+				int slotID = (i+1);
+				for (int j = 0; j < ARRAYSIZE(m_weaponIDToIndex); j++ )
 				{
-					weaponName += WEAPON_CLASSNAME_PREFIX_LENGTH;
+					if ( m_weaponIDToIndex[j] == slotID )
+					{
+						m_weaponIDToIndex[j] = 0;
+						break;
+					}
 				}
 
-				item_definition_index_t defindex = 0;
-				if ( pWeapon->GetEconItemView() )
-				{
-					defindex = pWeapon->GetEconItemView()->GetItemDefinition()->GetDefinitionIndex();
-				}
+#endif
+				pWeapon->SetOwner( NULL );
 
-				event->SetInt( "userid", engine->GetPlayerUserId( edict() ) );
-				event->SetString( "item", weaponName );
-				event->SetInt( "defindex", defindex );
-
-				gameeventmanager->FireEvent( event );
+				if ( pWeapon == m_hActiveWeapon )
+					ClearActiveWeapon();
+				return true;
 			}
-#endif //ITEM_TIME_DATA
-
-			if ( pWeapon == m_hActiveWeapon )
-				ClearActiveWeapon();
-			return true;
 		}
-	}
 
+	}
 	return false;
 }
 
@@ -1936,8 +1882,6 @@ void CBaseCombatCharacter::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector
 		{
 			pWeapon->m_iClip2 = pWeapon->GetDefaultClip2();
 		}
-
-
 	}
 
 	if ( IsPlayer() )
@@ -1977,12 +1921,12 @@ void CBaseCombatCharacter::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector
 
 			if ( iBIndex == -1 )
 			{
-				iBIndex = LookupBone( "ValveBiped.weapon_bone" );
+				iBIndex = LookupBone( "ValveBiped.Weapon_bone" );
 			}
 		}
 		else
 		{
-			iBIndex = LookupBone( "ValveBiped.weapon_bone" );
+			iBIndex = LookupBone( "ValveBiped.Weapon_bone" );
 		}
 
 		if ( iBIndex != -1)  
@@ -2048,18 +1992,6 @@ void CBaseCombatCharacter::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector
 		}
 	}
 
-	if ( (GetWaterType() & CONTENTS_SLIME) )
-	{
-		if ( GetWaterLevel() >= WL_Waist )
-		{
-			vecThrow *= 0;
-		}
-		else if ( GetWaterLevel() >= WL_Feet )
-		{
-			vecThrow *= 0.25f;
-		}
-	}
-
 	pWeapon->Drop( vecThrow );
 	Weapon_Detach( pWeapon );
 
@@ -2068,19 +2000,7 @@ void CBaseCombatCharacter::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector
 		// Don't drop weapons when the super physgun is happening.
 		UTIL_Remove( pWeapon );
 	}
-}
 
-
-//-----------------------------------------------------------------------------
-// Lighting origin
-//-----------------------------------------------------------------------------
-void CBaseCombatCharacter::SetLightingOriginRelative( CBaseEntity *pLightingOrigin )
-{
-	BaseClass::SetLightingOriginRelative( pLightingOrigin );
-	if ( GetActiveWeapon() )
-	{
-		GetActiveWeapon()->SetLightingOriginRelative( pLightingOrigin );
-	}
 }
 
 
@@ -2096,6 +2016,9 @@ void CBaseCombatCharacter::Weapon_Equip( CBaseCombatWeapon *pWeapon )
 		if (!m_hMyWeapons[i]) 
 		{
 			m_hMyWeapons.Set( i, pWeapon );
+#ifdef TERROR
+			m_weaponIDToIndex[((CTerrorWeapon *)pWeapon)->GetWeaponID()] = (i+1);
+#endif
 			break;
 		}
 	}
@@ -2107,7 +2030,7 @@ void CBaseCombatCharacter::Weapon_Equip( CBaseCombatWeapon *pWeapon )
 	//  Give Primary Ammo
 	// ----------------------
 	// If gun doesn't use clips, just give ammo
-	if ( !pWeapon->UsesClipsForAmmo1() )
+	if (pWeapon->GetMaxClip1() == -1)
 	{
 #ifdef HL2_DLL
 		if( FStrEq(STRING(gpGlobals->mapname), "d3_c17_09") && FClassnameIs(pWeapon, "weapon_rpg") && pWeapon->NameMatches("player_spawn_items") )
@@ -2119,47 +2042,31 @@ void CBaseCombatCharacter::Weapon_Equip( CBaseCombatWeapon *pWeapon )
 		}
 		else
 #endif // HL2_DLL
-		{
-			// non-clip, exhaustible ammo ( such as grenades ) is still held on player.
-			CBaseCombatCharacter * pOwner = NULL;
-
-			if ( pWeapon->GetWpnData().HasFlag( pWeapon->GetEconItemView(), ITEM_FLAG_EXHAUSTIBLE ) )
-			{
-				pOwner = this;
-				pWeapon->SetReserveAmmoCount( AMMO_POSITION_PRIMARY, pWeapon->GetDefaultClip1(), ShouldPickupItemSilently( this ), pOwner );
-			}
-		}
+		GiveAmmo(pWeapon->GetDefaultClip1(), pWeapon->m_iPrimaryAmmoType); 
 	}
 	// If default ammo given is greater than clip
 	// size, fill clips and give extra ammo
-// 	else if (pWeapon->GetDefaultClip1() >  pWeapon->GetMaxClip1() )
-// 	{
-// 		pWeapon->m_iClip1 = pWeapon->GetMaxClip1();
-// 		pWeapon->SetReserveAmmoCount( AMMO_POSITION_PRIMARY, (pWeapon->GetDefaultClip1() - pWeapon->GetMaxClip1())); 
-// 	}
+	else if (pWeapon->GetDefaultClip1() >  pWeapon->GetMaxClip1() )
+	{
+		pWeapon->m_iClip1 = pWeapon->GetMaxClip1();
+		GiveAmmo( (pWeapon->GetDefaultClip1() - pWeapon->GetMaxClip1()), pWeapon->m_iPrimaryAmmoType); 
+	}
 
 	// ----------------------
 	//  Give Secondary Ammo
 	// ----------------------
 	// If gun doesn't use clips, just give ammo
-	if ( !pWeapon->UsesClipsForAmmo2() )
+	if (pWeapon->GetMaxClip2() == -1)
 	{
-		// non-clip, exhaustible ammo ( such as grenades ) is still held on player.
-		CBaseCombatCharacter * pOwner = NULL;
-
-		if ( pWeapon->GetWpnData().HasFlag( pWeapon->GetEconItemView(), ITEM_FLAG_EXHAUSTIBLE ) )
-		{
-			pOwner = this;
-			pWeapon->SetReserveAmmoCount( AMMO_POSITION_SECONDARY, pWeapon->GetDefaultClip2(), ShouldPickupItemSilently( this ), pOwner );
-		}
+		GiveAmmo(pWeapon->GetDefaultClip2(), pWeapon->m_iSecondaryAmmoType); 
 	}
 	// If default ammo given is greater than clip
 	// size, fill clips and give extra ammo
-// 	else if ( pWeapon->GetDefaultClip2() > pWeapon->GetMaxClip2() )
-// 	{
-// 		pWeapon->m_iClip2 = pWeapon->GetMaxClip2();
-// 		pWeapon->SetReserveAmmoCount( AMMO_POSITION_SECONDARY, ( pWeapon->GetDefaultClip2() - pWeapon->GetMaxClip2() ) );
-// 	}
+	else if ( pWeapon->GetDefaultClip2() > pWeapon->GetMaxClip2() )
+	{
+		pWeapon->m_iClip2 = pWeapon->GetMaxClip2();
+		GiveAmmo( (pWeapon->GetDefaultClip2() - pWeapon->GetMaxClip2()), pWeapon->m_iSecondaryAmmoType); 
+	}
 
 	pWeapon->Equip( this );
 
@@ -2197,9 +2104,6 @@ void CBaseCombatCharacter::Weapon_Equip( CBaseCombatWeapon *pWeapon )
 	}
 
 	SetCurrentWeaponProficiency( proficiency );
-
-	// Pass the lighting origin over to the weapon if we have one
-	pWeapon->SetLightingOriginRelative( GetLightingOriginRelative() );
 }
 
 //-----------------------------------------------------------------------------
@@ -2217,17 +2121,8 @@ bool CBaseCombatCharacter::Weapon_EquipAmmoOnly( CBaseCombatWeapon *pWeapon )
 			int	primaryGiven	= (pWeapon->UsesClipsForAmmo1()) ? pWeapon->m_iClip1 : pWeapon->GetPrimaryAmmoCount();
 			int secondaryGiven	= (pWeapon->UsesClipsForAmmo2()) ? pWeapon->m_iClip2 : pWeapon->GetSecondaryAmmoCount();
 
-			bool bSuppressSound = false;
-#if defined (CSTRIKE15)
-			bSuppressSound = ShouldPickupItemSilently( this );
-#endif
-			CBaseCombatCharacter * pOwner = NULL;
-
-			if ( pWeapon->GetWpnData().HasFlag( pWeapon->GetEconItemView(), ITEM_FLAG_EXHAUSTIBLE ) )
-				pOwner = this;
-
-			int takenPrimary   = pWeapon->GiveReserveAmmo( AMMO_POSITION_PRIMARY, primaryGiven, bSuppressSound, pOwner ); 
-			int takenSecondary = pWeapon->GiveReserveAmmo( AMMO_POSITION_SECONDARY, secondaryGiven, bSuppressSound, pOwner ); 
+			int takenPrimary   = GiveAmmo( primaryGiven, pWeapon->m_iPrimaryAmmoType); 
+			int takenSecondary = GiveAmmo( secondaryGiven, pWeapon->m_iSecondaryAmmoType); 
 			
 			if( pWeapon->UsesClipsForAmmo1() )
 			{
@@ -2249,24 +2144,7 @@ bool CBaseCombatCharacter::Weapon_EquipAmmoOnly( CBaseCombatWeapon *pWeapon )
 			
 			//Only succeed if we've taken ammo from the weapon
 			if ( takenPrimary > 0 || takenSecondary > 0 )
-			{
-#if defined (CSTRIKE15)
-				IGameEvent * event = gameeventmanager->CreateEvent( "ammo_pickup" );
-				if( event )
-				{
-					const char *weaponName = pWeapon->GetClassname();
-					if ( IsWeaponClassname( weaponName ) )
-					{
-						weaponName += WEAPON_CLASSNAME_PREFIX_LENGTH;
-					}
-					event->SetInt( "userid", engine->GetPlayerUserId( edict() ) );
-					event->SetString( "item", weaponName );
-					event->SetInt( "index", m_hMyWeapons[i].Get()->entindex() );
-					gameeventmanager->FireEvent( event );
-				}
-#endif
 				return true;
-			}
 			
 			return false;
 		}
@@ -2286,12 +2164,11 @@ bool CBaseCombatCharacter::Weapon_SlotOccupied( CBaseCombatWeapon *pWeapon )
 		return false;
 
 	//Check to see if there's a resident weapon already in this slot
-	if ( Weapon_GetSlot( pWeapon->GetGearSlot() ) == NULL )
+	if ( Weapon_GetSlot( pWeapon->GetSlot() ) == NULL )
 		return false;
 
 	return true;
 }
-
 
 //-----------------------------------------------------------------------------
 // Purpose: Get a pointer to a weapon this character has that uses the specified ammo
@@ -2381,53 +2258,15 @@ void CBaseCombatCharacter::RemoveAllWeapons()
 	{
 		if ( m_hMyWeapons[i] )
 		{
-		
-#if ITEM_TIME_DATA		
-			IGameEvent * event = gameeventmanager->CreateEvent( "item_remove" );
-			if ( event )
-			{
-				const char *weaponName = m_hMyWeapons[ i ]->GetClassname();
-				if ( IsWeaponClassname( weaponName ) )
-				{
-					weaponName += WEAPON_CLASSNAME_PREFIX_LENGTH;
-				}
-
-				item_definition_index_t defindex = 0;
-				if ( m_hMyWeapons[ i ]->GetEconItemView() )
-				{
-					defindex = m_hMyWeapons[ i ]->GetEconItemView()->GetItemDefinition()->GetDefinitionIndex();
-				}
-
-				event->SetInt( "userid", engine->GetPlayerUserId( edict() ) );
-				event->SetString( "item", weaponName );
-				event->SetInt( "defindex", defindex );
-
-				gameeventmanager->FireEvent( event );
-			}
-#endif //ITEM_TIME_DATA
-
 			m_hMyWeapons[i]->Delete( );
-			m_hMyWeapons.Set( i, INVALID_EHANDLE );
+			m_hMyWeapons.Set( i, NULL );
 		}
 	}
+#ifdef TERROR
+	V_memset( m_weaponIDToIndex, 0, sizeof(m_weaponIDToIndex) );
+#endif
 }
 
-void CBaseCombatCharacter::RemoveAllWearables( void )
-{
-}
-
-void CBaseCombatCharacter::RemoveWeaponOnPlayer( CBaseCombatWeapon *pWeapon )
-{
-	ClearActiveWeapon();
-	for (int i = 0; i < MAX_WEAPONS; i++)
-	{
-		if ( m_hMyWeapons[i].Get() == pWeapon )
-		{
-			m_hMyWeapons[i]->Delete( );
-			m_hMyWeapons.Set( i, INVALID_EHANDLE );
-		}
-	}
-}
 
 // take health
 int CBaseCombatCharacter::TakeHealth (float flHealth, int bitsDamageType)
@@ -2462,15 +2301,7 @@ int CBaseCombatCharacter::OnTakeDamage( const CTakeDamageInfo &info )
 	if (!m_takedamage)
 		return 0;
 
-	if( IsPlayer() )
-	{
-		CBasePlayer *pPlayer = assert_cast<CBasePlayer *>(this);
-		pPlayer->RumbleEffect( RUMBLE_DMG_LOW, 0, RUMBLE_FLAG_RESTART ); 
-	}
-
 	m_iDamageCount++;
-
-	m_uiLastDamageTypeFlags = info.GetDamageType();
 
 	if ( info.GetDamageType() & DMG_SHOCK )
 	{
@@ -2502,57 +2333,6 @@ int CBaseCombatCharacter::OnTakeDamage( const CTakeDamageInfo &info )
 				break;
 			}
 		}
-
-		m_flTimeOfLastInjury = gpGlobals->curtime;
-
-		// Figure out what relative direction it hit from
-		Vector vDamageDirection = info.GetDamageForce();
-		VectorNormalize( vDamageDirection );
-
-		Vector vForward, vRight;
-		if( IsPlayer() )
-		{
-			AngleVectors( EyeAngles(), &vForward, &vRight, NULL );
-		}
-		else
-		{
-			GetVectors( &vForward, &vRight, NULL );
-		}
-
-		// Try front and back
-		float flDamageDirectionDot = vForward.Dot( vDamageDirection );
-
-		if ( flDamageDirectionDot <= -0.5f )
-		{
-			m_nRelativeDirectionOfLastInjury = DAMAGED_DIR_FRONT;
-		}
-		else if ( flDamageDirectionDot >= 0.5f )
-		{
-			m_nRelativeDirectionOfLastInjury = DAMAGED_DIR_BACK;
-		}
-		else
-		{
-			// Try left and right sides
-			flDamageDirectionDot = vRight.Dot( vDamageDirection );
-
-			if ( flDamageDirectionDot <= -0.5f )
-			{
-				m_nRelativeDirectionOfLastInjury = DAMAGED_DIR_RIGHT;
-			}
-			else if ( flDamageDirectionDot >= 0.5f )
-			{
-				m_nRelativeDirectionOfLastInjury = DAMAGED_DIR_LEFT;
-			}
-			else
-			{
-				m_nRelativeDirectionOfLastInjury = DAMAGED_DIR_NONE;
-			}
-		}
-	}
-
-	if ( info.GetDamage() )
-	{
-		m_LastDamageInfo = info;
 	}
 
 	switch( m_lifeState )
@@ -2603,14 +2383,18 @@ int CBaseCombatCharacter::OnTakeDamage( const CTakeDamageInfo &info )
 
 int CBaseCombatCharacter::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 {
-	if ( GetFlags() & FL_GODMODE )
-		return 0;
-
 	// grab the vector of the incoming attack. ( pretend that the inflictor is a little lower than it really is, so the body will tend to fly upward a bit).
 	Vector vecDir = vec3_origin;
 	if (info.GetInflictor())
 	{
+#if 0
+		// This is something that was done a LONG time ago when we first started working with ragdoll physics 
+		// in Half-Life 2. We have more sophisticated methods for dealing with damage and death forces now so
+		// we don't need this artificial boost. In fact, I think it's hurting us now. (sjb) May 2009
 		vecDir = info.GetInflictor()->WorldSpaceCenter() - Vector ( 0, 0, 10 ) - WorldSpaceCenter();
+#else
+		vecDir = info.GetInflictor()->WorldSpaceCenter() - WorldSpaceCenter();
+#endif
 		VectorNormalize(vecDir);
 	}
 	g_vecAttackDir = vecDir;
@@ -2637,12 +2421,12 @@ int CBaseCombatCharacter::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 		if ( flIntegerDamage <= 0 )
 			return 0;
 
-		SetHealth( m_iHealth - flIntegerDamage );
-
+		m_iHealth -= flIntegerDamage;
 	}
 
 	return 1;
 }
+
 
 int CBaseCombatCharacter::OnTakeDamage_Dying( const CTakeDamageInfo &info )
 {
@@ -2654,56 +2438,10 @@ int CBaseCombatCharacter::OnTakeDamage_Dead( const CTakeDamageInfo &info )
 	// do the damage
 	if ( m_takedamage != DAMAGE_EVENTS_ONLY )
 	{
-		SetHealth( m_iHealth - info.GetDamage() );
-	}
-
-	if( IsPlayer() )
-	{
-		CBasePlayer *pPlayer = assert_cast<CBasePlayer *>(this);
-		pPlayer->RumbleEffect( RUMBLE_DMG_HIGH, 0, RUMBLE_FLAG_RESTART ); 
+		m_iHealth -= info.GetDamage();
 	}
 
 	return 1;
-}
-
-void CBaseCombatCharacter::AddHealthApproach( int nHealthToAdd )
-{
-	m_vecStackedHealthShots[m_vecStackedHealthShots.AddToTail()] = nHealthToAdd;
-	m_flLastHealthApproachThinkTime = gpGlobals->curtime;
-}
-
-void CBaseCombatCharacter::UpdateHealthApproach( void )
-{
-	if ( !sv_health_approach_enabled.GetBool() || !m_vecStackedHealthShots.Count() )
-		return;
-
-	float flTimeSinceLastApproachThink = gpGlobals->curtime - m_flLastHealthApproachThinkTime;
-	if ( flTimeSinceLastApproachThink <= 0 )
-		return;
-	m_flLastHealthApproachThinkTime = gpGlobals->curtime;
-	
-	float flHealthToAddThisUpdate = m_flHealthPendingRoundoff;
-
-	FOR_EACH_VEC_BACK( m_vecStackedHealthShots, nShot )
-	{
-		float flPrev = m_vecStackedHealthShots[nShot];
-		m_vecStackedHealthShots[nShot] = Approach( 0, flPrev, flTimeSinceLastApproachThink * sv_health_approach_speed.GetFloat() );
-
-		float flDelta = flPrev - m_vecStackedHealthShots[nShot];
-		flHealthToAddThisUpdate += flDelta;
-
-		if ( m_vecStackedHealthShots[nShot] <= 0 )
-			m_vecStackedHealthShots.Remove( nShot );
-	}
-	
-	float flNewHealth = MIN( m_iHealth + flHealthToAddThisUpdate, GetMaxHealth() );
-	
-	m_flHealthPendingRoundoff = (flNewHealth - floor( flNewHealth ) );
-
-	if ( floor( flNewHealth ) > m_iHealth )
-	{
-		SetHealth( flNewHealth );
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -2774,17 +2512,7 @@ void CBaseCombatCharacter::SetTransmit( CCheckTransmitInfo *pInfo, bool bAlways 
 	}
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Fetch the default team relationship
-// Input  :
-// Output :
-//-----------------------------------------------------------------------------
-Disposition_t CBaseCombatCharacter::GetFactionRelationshipDisposition( int nFaction )
-{
-	Assert( m_FactionRelationship != NULL );
 
-	return m_FactionRelationship[ GetFaction() ][ nFaction ].disposition;
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: Add or Change a class relationship for this entity
@@ -2810,7 +2538,6 @@ void CBaseCombatCharacter::AddClassRelationship ( Class_T class_type, Dispositio
 	// Add the new class relationship to our relationship table
 	m_Relationship[index].classType		= class_type;
 	m_Relationship[index].entity		= NULL;
-	m_Relationship[index].faction		= FACTION_NONE;
 	m_Relationship[index].disposition	= disposition;
 	m_Relationship[index].priority		= ( priority != DEF_RELATIONSHIP_PRIORITY ) ? priority : 0;
 }
@@ -2839,7 +2566,6 @@ void CBaseCombatCharacter::AddEntityRelationship ( CBaseEntity* pEntity, Disposi
 	// Add the new class relationship to our relationship table
 	m_Relationship[index].classType		= CLASS_NONE;
 	m_Relationship[index].entity		= pEntity;
-	m_Relationship[index].faction		= FACTION_NONE;
 	m_Relationship[index].disposition	= disposition;
 	m_Relationship[index].priority		= ( priority != DEF_RELATIONSHIP_PRIORITY ) ? priority : 0;
 }
@@ -2866,145 +2592,25 @@ bool CBaseCombatCharacter::RemoveEntityRelationship( CBaseEntity *pEntity )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  :
-// Output :
-//-----------------------------------------------------------------------------
-void CBaseCombatCharacter::AddFactionRelationship(int nFaction, Disposition_t disposition, int priority )
-{
-	// First check to see if a relationship has already been declared for this faction
-	// If so, update it with the new relationship
-	for (int i=m_Relationship.Count()-1;i >= 0;i--) 
-	{
-		if (m_Relationship[i].faction == nFaction) 
-		{
-			m_Relationship[i].disposition	= disposition;
-			if ( priority != DEF_RELATIONSHIP_PRIORITY )
-				m_Relationship[i].priority	= priority;
-			return;
-		}
-	}
-
-	int index = m_Relationship.AddToTail();
-	// Add the new class relationship to our relationship table
-	m_Relationship[index].classType		= CLASS_NONE;
-	m_Relationship[index].entity		= NULL;
-	m_Relationship[index].faction		= nFaction;
-	m_Relationship[index].disposition	= disposition;
-	m_Relationship[index].priority		= ( priority != DEF_RELATIONSHIP_PRIORITY ) ? priority : 0;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  :
-// Output :
-//-----------------------------------------------------------------------------
-void CBaseCombatCharacter::ChangeFaction( int nNewFaction ) {
-	int nOldFaction = m_nFaction;
-
-	if ( ( m_nFaction != FACTION_NONE ) && ( m_aFactions.Count() != 0 ) )
-	{
-		m_aFactions[ m_nFaction ].FindAndFastRemove( this );
-	}
-
-	m_nFaction = nNewFaction;
-
-	if ( m_nFaction != FACTION_NONE )
-	{
-		if ( !m_aFactions.Count() )
-		{
-			AllocateDefaultFactionRelationships();
-		}
-
-		m_aFactions[ m_nFaction ].AddToTail( this );
-	}
-
-	// remove any relationship to entities where the relationship may change due to the faction change
-	if ( ( m_FactionRelationship ) && ( m_nFaction != FACTION_NONE ) )
-	{
-		for(int i = 0; i < m_Relationship.Count(); i++ )
-		{
-			if ( (CBaseEntity *)m_Relationship[ i ].entity && ( (CBaseEntity *)m_Relationship[ i ].entity )->IsNPC() )
-			{
-				int nFaction = ( (CBaseEntity *)m_Relationship[ i ].entity )->MyNPCPointer()->GetFaction();
-				if ( m_FactionRelationship[ m_nFaction ][ nFaction ].disposition != m_FactionRelationship[ nOldFaction ][ nFaction ].disposition )
-				{
-					m_Relationship.FastRemove( i );
-					i--;
-					continue;
-				}
-			}
-		}
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  :
-// Output :
-//-----------------------------------------------------------------------------
-int CBaseCombatCharacter::GetNumFactions( void ) {
-	if ( !m_aFactions.Count() )
-	{
-		AllocateDefaultFactionRelationships();
-	}
-
-	return m_aFactions.Count();
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  :
-// Output :
-//-----------------------------------------------------------------------------
-CUtlVector<EHANDLE> *CBaseCombatCharacter::GetEntitiesInFaction( int nFaction ) {
-	if ( !m_aFactions.Count() )
-	{
-		return NULL;
-	}
-
-	return &m_aFactions[ nFaction ];
-}
-
-//-----------------------------------------------------------------------------
 // Allocates default relationships
 //-----------------------------------------------------------------------------
 void CBaseCombatCharacter::AllocateDefaultRelationships( )
 {
 	if (!m_DefaultRelationship)
 	{
-		int iNumClasses = GameRules() ? GameRules()->NumEntityClasses() : LAST_SHARED_ENTITY_CLASS;
-		m_DefaultRelationship = new Relationship_t*[iNumClasses];
+		m_DefaultRelationship = new Relationship_t*[NUM_AI_CLASSES];
 
-		for (int i=0; i<iNumClasses; ++i)
+		for (int i=0; i<NUM_AI_CLASSES; ++i)
 		{
 			// Be default all relationships are neutral of priority zero
-			m_DefaultRelationship[i] = new Relationship_t[iNumClasses];
+			m_DefaultRelationship[i] = new Relationship_t[NUM_AI_CLASSES];
 		}
 	}
 }
 
-//-----------------------------------------------------------------------------
-// Allocates default faction relationships
-//-----------------------------------------------------------------------------
-void CBaseCombatCharacter::AllocateDefaultFactionRelationships( )
-{
-	if (!m_FactionRelationship)
-	{
-		int nNumFactions = GameRules() ? GameRules()->NumFactions() : NUM_SHARED_FACTIONS;
-		m_aFactions.SetCount( nNumFactions );
-		m_FactionRelationship = new Relationship_t*[nNumFactions];
-
-		for (int i=0; i<nNumFactions; ++i)
-		{
-			// Be default all relationships are neutral of priority zero
-			m_FactionRelationship[i] = new Relationship_t[nNumFactions];
-		}
-	}
-}
 
 //-----------------------------------------------------------------------------
-// Purpose: 
+// Purpose: Return an interaction ID (so we have no collisions)
 // Input  :
 // Output :
 //-----------------------------------------------------------------------------
@@ -3015,22 +2621,6 @@ void CBaseCombatCharacter::SetDefaultRelationship(Class_T nClass, Class_T nClass
 		m_DefaultRelationship[nClass][nClassTarget].disposition	= nDisposition;
 		m_DefaultRelationship[nClass][nClassTarget].priority	= nPriority;
 	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  :
-// Output :
-//-----------------------------------------------------------------------------
-void CBaseCombatCharacter::SetDefaultFactionRelationship(int nFaction, int nFactionTarget, Disposition_t nDisposition, int nPriority)
-{
-	if (!m_FactionRelationship)
-	{
-		AllocateDefaultFactionRelationships();
-	}
-
-	m_FactionRelationship[nFaction][nFactionTarget].disposition	= nDisposition;
-	m_FactionRelationship[nFaction][nFactionTarget].priority	= nPriority;
 }
 
 //-----------------------------------------------------------------------------
@@ -3080,29 +2670,6 @@ Relationship_t *CBaseCombatCharacter::FindEntityRelationship( CBaseEntity *pTarg
 			}
 		}
 	}
-	
-	CBaseCombatCharacter *pBaseCombatCharacter = ToBaseCombatCharacter( pTarget );
-	if (pBaseCombatCharacter)
-	{
-		int nFaction = pBaseCombatCharacter->GetFaction();
-		if ( nFaction != FACTION_NONE )
-		{
-			// Then check for relationship with this edict's faction
-			for (i=0;i<m_Relationship.Count();i++) 
-			{
-				if (nFaction == m_Relationship[i].faction) 
-				{
-					return &m_Relationship[i];
-				}
-			}
-
-			if ( ( m_FactionRelationship ) && ( GetFaction() != FACTION_NONE ) )
-			{
-				return &m_FactionRelationship[ GetFaction() ][ nFaction ];
-			}
-		}
-	}
-
 	AllocateDefaultRelationships();
 	// If none found return the default
 	return &m_DefaultRelationship[ Classify() ][ pTarget->Classify() ];
@@ -3328,7 +2895,7 @@ CBaseEntity *CBaseCombatCharacter::Weapon_FindUsable( const Vector &range )
 // Purpose: Give the player some ammo.
 // Input  : iCount - Amount of ammo to give.
 //			iAmmoIndex - Index of the ammo into the AmmoInfoArray
-//			iMax - Max carrying capability of the player
+//			bSuppressSound - don't play the pickup sound
 // Output : Amount of ammo actually given
 //-----------------------------------------------------------------------------
 int CBaseCombatCharacter::GiveAmmo( int iCount, int iAmmoIndex, bool bSuppressSound)
@@ -3377,14 +2944,11 @@ int CBaseCombatCharacter::GiveAmmo( int iCount, const char *szName, bool bSuppre
 
 
 ConVar	phys_stressbodyweights( "phys_stressbodyweights", "5.0" );
-// disabled stress damage to save CPU, none of the NPCs really use it and the player has a different codepath
-#if !defined( PORTAL2 )
 void CBaseCombatCharacter::VPhysicsUpdate( IPhysicsObject *pPhysics )
 {
 	ApplyStressDamage( pPhysics, false );
 	BaseClass::VPhysicsUpdate( pPhysics );
 }
-#endif
 
 float CBaseCombatCharacter::CalculatePhysicsStressDamage( vphysics_objectstress_t *pStressOut, IPhysicsObject *pPhysics )
 {
@@ -3471,7 +3035,7 @@ void CBaseCombatCharacter::VPhysicsShadowCollision( int index, gamevcollisioneve
 	// which can occur owing to ordering issues it appears.
 	float flOtherAttackerTime = 0.0f;
 
-#if defined( HL2_DLL )
+#ifdef HL2_DLL
 	if ( HL2GameRules()->MegaPhyscannonActive() == true )
 	{
 		flOtherAttackerTime = 1.0f;
@@ -3483,6 +3047,11 @@ void CBaseCombatCharacter::VPhysicsShadowCollision( int index, gamevcollisioneve
 
 	int damageType = 0;
 	float damage = 0;
+
+	// If we're moving at high velocity (pulled, smacked by a tank, etc) ignore physics damage
+	const float IgnoreDamageSpeed = 300.0f;
+	if ( GetAbsVelocity().IsLengthGreaterThan( IgnoreDamageSpeed ) )
+		return;
 
 	damage = CalculatePhysicsImpactDamage( index, pEvent, GetPhysicsImpactDamageTable(), m_impactEnergyScale, false, damageType );
 	
@@ -3801,7 +3370,7 @@ float CBaseCombatCharacter::GetFogObscuredRatio( float range ) const
 		return 1.0f;
 
 	float ratio = (range - fog.start) / (fog.end - fog.start);
-	ratio = Min( ratio, fog.maxdensity.Get() );
+	ratio = MIN( ratio, fog.maxdensity );
 	return ratio;
 }
 
@@ -3822,16 +3391,12 @@ bool CBaseCombatCharacter::GetFogParams( fogparams_t *fog ) const
 //-----------------------------------------------------------------------------
 void CBaseCombatCharacter::UpdateLastKnownArea( void )
 {
-#if !defined(CSTRIKE_DLL)
-	VPROF_BUDGET( "CBaseCombatCharacter::UpdateLastKnownArea", "NextBot" );
-
 	if ( TheNavMesh->IsGenerating() )
 	{
 		ClearLastKnownArea();
 		return;
 	}
 
-	/*
 	if ( z_last_area_update_tolerance.GetFloat() > 0.0f )
 	{
 		// skip this test if we're not standing on the world (ie: elevators that move us)
@@ -3843,7 +3408,6 @@ void CBaseCombatCharacter::UpdateLastKnownArea( void )
 			m_NavAreaUpdateMonitor.SetMark( this, z_last_area_update_tolerance.GetFloat() );
 		}
 	}
-	*/
 
 	// find the area we are directly standing in
 	CNavArea *area = TheNavMesh->GetNearestNavArea( this, GETNAVAREA_CHECK_GROUND | GETNAVAREA_CHECK_LOS, 50.0f );
@@ -3857,24 +3421,20 @@ void CBaseCombatCharacter::UpdateLastKnownArea( void )
 	if ( area != m_lastNavArea )
 	{
 		// player entered a new nav area
-		if ( m_lastNavArea && m_registeredNavTeam != TEAM_INVALID )
+		if ( m_lastNavArea )
 		{
 			m_lastNavArea->DecrementPlayerCount( m_registeredNavTeam, entindex() );
 			m_lastNavArea->OnExit( this, area );
 		}
 
 		m_registeredNavTeam = GetTeamNumber();
-		if ( m_registeredNavTeam != TEAM_INVALID )
-		{
-			area->IncrementPlayerCount( m_registeredNavTeam, entindex() );
-			area->OnEnter( this, m_lastNavArea );
-		}
+		area->IncrementPlayerCount( m_registeredNavTeam, entindex() );
+		area->OnEnter( this, m_lastNavArea );
 
 		OnNavAreaChanged( area, m_lastNavArea );
 
 		m_lastNavArea = area;
 	}
-#endif
 }
 
 
@@ -3893,16 +3453,13 @@ bool CBaseCombatCharacter::IsAreaTraversable( const CNavArea *area ) const
 void CBaseCombatCharacter::ClearLastKnownArea( void )
 {
 	OnNavAreaChanged( NULL, m_lastNavArea );
-
+	
 	if ( m_lastNavArea )
 	{
-		if ( m_registeredNavTeam != TEAM_INVALID )
-		{
-			m_lastNavArea->DecrementPlayerCount( m_registeredNavTeam, entindex() );
-			m_lastNavArea->OnExit( this, NULL );
-			m_registeredNavTeam = TEAM_INVALID;
-		}
+		m_lastNavArea->DecrementPlayerCount( m_registeredNavTeam, entindex() );
+		m_lastNavArea->OnExit( this, NULL );
 		m_lastNavArea = NULL;
+		m_registeredNavTeam = TEAM_INVALID;
 	}
 }
 
@@ -3917,6 +3474,7 @@ void CBaseCombatCharacter::OnNavAreaRemoved( CNavArea *removedArea )
 		ClearLastKnownArea();
 	}
 }
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Changing team, maintain associated data
@@ -3990,3 +3548,52 @@ float CBaseCombatCharacter::GetTimeSinceLastInjury( int team /*= TEAM_ANY */ ) c
 	return never;
 }
 
+#ifdef PORTAL2
+
+//-----------------------------------------------------------------------------
+// Purpose: Make creatures angry with the player when they're released
+//-----------------------------------------------------------------------------
+void CBaseCombatCharacter::OnReleased( void )
+{
+	CBasePlayer *pPlayer = AI_GetSinglePlayer();
+	if ( pPlayer == NULL )
+		return;
+
+	// Hate him!
+	CAI_BaseNPC *pNPC = MyNPCPointer();
+	if ( pNPC == NULL )
+		return;
+
+	pNPC->ClearSchedule( "Released from camera" );
+
+	/*
+	pNPC->SetEnemy( pPlayer );
+	pNPC->UpdateEnemyMemory( pPlayer, pPlayer->GetAbsOrigin() );
+	*/
+
+	BaseClass::OnReleased();
+}
+
+//
+// Placement query
+//
+
+bool CBaseCombatCharacter::CPhotoPlacementQuery::GetPlacementPosition_NoHelper( CaptureInfo_t &captureInfo,
+																			   CheckPlacementData_t &placementData,
+																			   Vector &positionOut,
+																			   QAngle &anglesOut )
+{
+	anglesOut = vec3_angle;
+	anglesOut[YAW] = gpGlobals->curtime * 90.0f;
+	
+	return SpacePlacement( captureInfo, placementData, vec3_angle, MASK_NPCSOLID, positionOut );
+}
+
+CameraInfo_ScaleData_t *CBaseCombatCharacter::CPhotoPlacementQuery::GetSimpleScales( void )
+{
+	static float s_DefaultScales[] = { 0.25f, 1.0f, 4.0f };
+	static CameraInfo_ScaleData_t simpleScales( s_DefaultScales, sizeof(s_DefaultScales)/sizeof(float) );
+	return &simpleScales;
+}
+
+#endif // PORTAL2

@@ -2771,17 +2771,14 @@ namespace OptimizedModel
 		StripGroupHeader_t stripGroup;
 		stripGroup.numVerts = pStripGroup->verts.Count();
 		stripGroup.numIndices = pStripGroup->indices.Count();
-		stripGroup.numTopologyIndices = pStripGroup->topologyIndices.Count();
 		stripGroup.numStrips = pStripGroup->strips.Count();
 		stripGroup.flags = IsByte( pStripGroup->flags );
 		int stripGroupFileOffset = m_StripGroupsOffset + stripGroupID * sizeof( StripGroupHeader_t );
 		int vertsFileOffset = m_VertsOffset + vertID * sizeof( Vertex_t );
 		int indicesFileOffset = m_IndicesOffset + indexID * sizeof( unsigned short );
-		int topologyFileOffset = m_TopologyOffset + topologyID * sizeof( unsigned short );
 		int stripsFileOffset = m_StripsOffset + stripID * sizeof( StripHeader_t );
 		stripGroup.vertOffset = vertsFileOffset - stripGroupFileOffset;
 		stripGroup.indexOffset = indicesFileOffset - stripGroupFileOffset;
-		stripGroup.topologyOffset = topologyFileOffset - stripGroupFileOffset;
 		stripGroup.stripOffset = stripsFileOffset - stripGroupFileOffset;
 		m_FileBuffer->WriteAt( stripGroupFileOffset, &stripGroup, sizeof( StripGroupHeader_t ), "strip group" );
 #ifdef _DEBUG
@@ -2836,9 +2833,7 @@ namespace OptimizedModel
 		StripHeader_t stripHeader;
 
 		stripHeader.numIndices = pStrip->numStripGroupIndices;
-		stripHeader.numTopologyIndices = pStrip->numStripGroupTopologyIndices;
 		stripHeader.indexOffset = pStrip->stripGroupIndexOffset;
-		stripHeader.topologyOffset = pStrip->stripGroupTopologyOffset;
 		stripHeader.numVerts = pStrip->numStripGroupVerts;
 		stripHeader.vertOffset = pStrip->stripGroupVertexOffset;
 		stripHeader.numBoneStateChanges = pStrip->numBoneStateChanges;

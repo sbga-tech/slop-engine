@@ -6,7 +6,7 @@
 //
 //=============================================================================//
 
-// #include "BaseAnimating.h"
+// #include "baseanimating.h"
 
 #ifndef BASE_ANIMATING_OVERLAY_H
 #define BASE_ANIMATING_OVERLAY_H
@@ -15,7 +15,6 @@
 #endif
 
 class CBaseAnimatingOverlay;
-class IBoneSetup;
 
 class CAnimationLayer : public CMemZeroOnNew
 {
@@ -44,7 +43,6 @@ public:
 #define ANIM_LAYER_DONTRESTORE	0x0008
 #define ANIM_LAYER_CHECKACCESS	0x0010
 #define ANIM_LAYER_DYING		0x0020
-#define ANIM_LAYER_NOEVENTS		0x0040
 
 	int		m_fFlags;
 
@@ -53,10 +51,10 @@ public:
 	
 	CNetworkVar( int, m_nSequence );
 	CNetworkVar( float, m_flCycle );
-	CNetworkVar( float, m_flPlaybackRate );
 	CNetworkVar( float, m_flPrevCycle );
 	CNetworkVar( float, m_flWeight );
-	CNetworkVar( float, m_flWeightDeltaRate );
+	
+	float	m_flPlaybackRate;
 
 	float	m_flBlendIn; // start and end blend frac (0.0 for now blend)
 	float	m_flBlendOut; 
@@ -67,18 +65,12 @@ public:
 	float	m_flLayerAnimtime;
 	float	m_flLayerFadeOuttime;
 
-	// dispatch flags
-	CStudioHdr *m_pDispatchedStudioHdr;
-	int		m_nDispatchedSrc;
-	int		m_nDispatchedDst;
-
 	// For checking for duplicates
 	Activity	m_nActivity;
 
 	// order of layering on client
 	int		m_nPriority;
 	CNetworkVar( int, m_nOrder );
-	int		GetOrder( void ) { return m_nOrder; }
 
 	bool	IsActive( void ) { return ((m_fFlags & ANIM_LAYER_ACTIVE) != 0); }
 	bool	IsAutokill( void ) { return ((m_fFlags & ANIM_LAYER_AUTOKILL) != 0); }
@@ -88,21 +80,18 @@ public:
 	void	Dying( void ) { m_fFlags |= ANIM_LAYER_DYING; }
 	bool	IsDying( void ) { return ((m_fFlags & ANIM_LAYER_DYING) != 0); }
 	void	Dead( void ) { m_fFlags &= ~ANIM_LAYER_DYING; }
-	bool	NoEvents( void ) { return ((m_fFlags & ANIM_LAYER_NOEVENTS) != 0); }
 
 	void	SetSequence( int nSequence );
 	void	SetCycle( float flCycle );
 	void	SetPrevCycle( float flCycle );
 	void	SetPlaybackRate( float flPlaybackRate );
 	void	SetWeight( float flWeight );
-	void	SetWeightDeltaRate( float flDelta );
 
 	int		GetSequence( ) const;
 	float	GetCycle( ) const;
 	float	GetPrevCycle( ) const;
 	float	GetPlaybackRate( ) const;
 	float	GetWeight( ) const;
-	float	GetWeightDeltaRate( ) const;
 
 	bool	IsAbandoned( void );
 	void	MarkActive( void );
@@ -158,11 +147,6 @@ FORCEINLINE void CAnimationLayer::SetWeight( float flWeight )
 	m_flWeight = flWeight;
 }
 
-FORCEINLINE void CAnimationLayer::SetWeightDeltaRate( float flDelta )
-{
-	m_flWeightDeltaRate = flDelta;
-}
-
 FORCEINLINE void CAnimationLayer::SetPrevCycle( float flPrevCycle )
 {
 	m_flPrevCycle = flPrevCycle;
@@ -198,10 +182,6 @@ FORCEINLINE float CAnimationLayer::GetWeight( ) const
 	return m_flWeight;
 }
 
-FORCEINLINE float CAnimationLayer::GetWeightDeltaRate( ) const
-{
-	return m_flWeightDeltaRate;
-}
 
 class CBaseAnimatingOverlay : public CBaseAnimating
 {
@@ -227,7 +207,9 @@ public:
 
 	virtual void	StudioFrameAdvance();
 	virtual	void	DispatchAnimEvents ( CBaseAnimating *eventHandler );
-	virtual void	GetSkeleton( CStudioHdr *pStudioHdr, BoneVector pos[], BoneQuaternionAligned q[], int boneMask );
+	virtual void	GetSkeleton( CStudioHdr *pStudioHdr, const QAngle &angles, const Vector &origin, Vector pos[], QuaternionAligned q[], int boneMask );
+
+	virtual bool	GetDemoRecordingState( KeyValues* pMsg );
 
 	int		AddGestureSequence( int sequence, bool autokill = true );
 	int		AddGestureSequence( int sequence, float flDuration, bool autokill = true );
@@ -259,7 +241,6 @@ public:
 	void	SetLayerAutokill( int iLayer, bool bAutokill );
 	void	SetLayerLooping( int iLayer, bool bLooping );
 	void	SetLayerNoRestore( int iLayer, bool bNoRestore );
-	void	SetLayerNoEvents( int iLayer, bool bNoEvents );
 
 	Activity	GetLayerActivity( int iLayer );
 	int			GetLayerSequence( int iLayer );
@@ -269,7 +250,7 @@ public:
 	void	RemoveLayer( int iLayer, float flKillRate = 0.2, float flKillDelay = 0.0 );
 	void	FastRemoveLayer( int iLayer );
 
-	CAnimationLayer *GetAnimOverlay( int iIndex, bool bUseOrder = true );
+	CAnimationLayer *GetAnimOverlay( int iIndex );
 	int GetNumAnimOverlays() const;
 	void SetNumAnimOverlays( int num );
 
@@ -277,11 +258,9 @@ public:
 
 	bool	HasActiveLayer( void );
 
-	virtual bool UpdateDispatchLayer( CAnimationLayer *pLayer, CStudioHdr *pWeaponStudioHdr, int iSequence );
-	void AccumulateDispatchedLayers( CBaseAnimatingOverlay *pWeapon, CStudioHdr *pWeaponStudioHdr, IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime );
-	void RegenerateDispatchedLayers( IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime );
-
 private:
+	ServerDemoPacket_BaseAnimatingOverlay m_BaseAnimatingOverlayPacket;
+
 	int		AllocateLayer( int iPriority = 0 ); // lower priorities are processed first
 
 	DECLARE_SERVERCLASS();

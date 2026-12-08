@@ -25,6 +25,13 @@ class ITexture;
 class IMaterialProxy;
 class Vector;
 
+// Context passed to the SDK 2013 FindMaterialEx entry point, which 2019 dropped from IMaterialSystem.
+enum MaterialFindContext_t
+{
+	MATERIAL_FINDCONTEXT_NONE,
+	MATERIAL_FINDCONTEXT_ISONAMODEL,
+};
+
 //-----------------------------------------------------------------------------
 // Flags for GetVertexFormat
 //-----------------------------------------------------------------------------
@@ -376,6 +383,8 @@ enum MaterialVarFlags_t
 	MATERIAL_VAR_DECAL					  = (1 << 16),
 	MATERIAL_VAR_ENVMAPSPHERE			  = (1 << 17), // OBSOLETE
 	MATERIAL_VAR_AOPREPASS				  = (1 << 18),
+	// SDK 2013 name for the 1 << 18 bit; the DX12 shaders test it. 2019 renamed it AOPREPASS.
+	MATERIAL_VAR_NOALPHAMOD				  = (1 << 18),
 	MATERIAL_VAR_ENVMAPCAMERASPACE	      = (1 << 19), // OBSOLETE
 	MATERIAL_VAR_BASEALPHAENVMAPMASK	  = (1 << 20),
 	MATERIAL_VAR_TRANSLUCENT              = (1 << 21),
@@ -388,6 +397,9 @@ enum MaterialVarFlags_t
 	MATERIAL_VAR_WIREFRAME                = (1 << 28),
 	MATERIAL_VAR_ALLOWALPHATOCOVERAGE     = (1 << 29),
 	MATERIAL_VAR_ALPHA_MODIFIED_BY_PROXY  = (1 << 30),
+	// SDK 2013 name for the 1 << 30 bit; the DX12 stdshaders set it. The L4D2 proxies set the same bit through
+	// MATERIAL_VAR_ALPHA_MODIFIED_BY_PROXY.
+	MATERIAL_VAR_IGNORE_ALPHA_MODULATION  = (1 << 30),
 	MATERIAL_VAR_VERTEXFOG				  = (1 << 31),
 
 	// NOTE: Only add flags here that either should be read from
@@ -420,8 +432,13 @@ enum MaterialVarFlags2_t
 	MATERIAL_VAR2_NEEDS_SOFTWARE_LIGHTING					= (1 << 7),
 	// GR - HDR path puts lightmap alpha in separate texture...
 	MATERIAL_VAR2_BLEND_WITH_LIGHTMAP_ALPHA					= (1 << 8),
+	// SDK 2013 flags kept by the DX12 shaders. 2019 carries the same names only in the internal
+	// imaterial_declarations.h enum, which cannot be included next to this one.
+	MATERIAL_VAR2_NEEDS_BAKED_LIGHTING_SNAPSHOTS			= (1 << 9),
 	MATERIAL_VAR2_USE_FLASHLIGHT							= (1 << 10),
 	MATERIAL_VAR2_USE_PAINT									= (1 << 11),
+	// SDK 2013 name for the same 1 << 11 bit; the DX12 shaders set it. CS:GO paint is off in this tree.
+	MATERIAL_VAR2_USE_FIXED_FUNCTION_BAKED_LIGHTING			= (1 << 11),
 	MATERIAL_VAR2_NEEDS_FIXED_FUNCTION_FLASHLIGHT			= (1 << 12),
 	MATERIAL_VAR2_USE_EDITOR								= (1 << 13),
 	MATERIAL_VAR2_NEEDS_POWER_OF_TWO_FRAME_BUFFER_TEXTURE	= (1 << 14),

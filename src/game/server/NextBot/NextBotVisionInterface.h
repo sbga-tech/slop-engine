@@ -6,12 +6,10 @@
 #ifndef _NEXT_BOT_VISION_INTERFACE_H_
 #define _NEXT_BOT_VISION_INTERFACE_H_
 
-#include "NextBotComponentInterface.h"
-#include "NextBotKnownEntity.h"
+#include "nextbotcomponentinterface.h"
 
 class IBody;
 class INextBotEntityFilter;
-
 
 //----------------------------------------------------------------------------------------------------------------
 /**
@@ -20,49 +18,26 @@ class INextBotEntityFilter;
 class IVision : public INextBotComponent
 {
 public:
-	IVision( INextBot *bot );
+	IVision( INextBot *bot ) : INextBotComponent( bot ) { }
 	virtual ~IVision() { }
 
 	virtual void Reset( void );									// reset to initial state
 	virtual void Update( void );								// update internal state
 
-	//-- attention/short term memory interface follows ------------------------------------------
-
 	/**
-	 * Iterate each interesting entity we are aware of.
+	 * Iterate each interesting entity we are visually aware of.
 	 * If functor returns false, stop iterating and return false.
-	 * NOTE: known.GetEntity() is guaranteed to be non-NULL
 	 */
-	class IForEachKnownEntity
-	{
-	public:
-		virtual bool Inspect( const CKnownEntity &known ) = 0;
-	};
-	virtual bool ForEachKnownEntity( IForEachKnownEntity &func );
+	template < typename Functor >
+	bool ForEachRecognized( Functor &func );
 
-	virtual const CKnownEntity *GetPrimaryKnownThreat( bool onlyVisibleThreats = false ) const;	// return the biggest threat to ourselves that we are aware of
-	virtual float GetTimeSinceVisible( int team ) const;				// return time since we saw any member of the given team
+	virtual CBaseEntity *GetPrimaryRecognizedThreat( void ) const;	// return the biggest threat we are aware of
+	virtual float GetTimeSinceVisible( int team ) const;		// return time since we saw any member of the given team
 
-	virtual const CKnownEntity *GetClosestKnown( int team = TEAM_ANY ) const;	// return the closest known entity
-	virtual int GetKnownCount( int team, bool onlyVisible = false, float rangeLimit = -1.0f ) const;		// return the number of entities on the given team known to us closer than rangeLimit
+	virtual CBaseEntity *GetClosestRecognized( int team = TEAM_ANY ) const;	// return the closest recognized entity
+	virtual int GetRecognizedCount( int team, float rangeLimit = -1.0f ) const;	// return the number of actors on the given team visible to us closer than rangeLimit
 
-	virtual const CKnownEntity *GetClosestKnown( const INextBotEntityFilter &filter ) const;	// return the closest known entity that passes the given filter
-
-	virtual const CKnownEntity *GetKnown( const CBaseEntity *entity ) const;		// given an entity, return our known version of it (or NULL if we don't know of it)
-
-	// Introduce a known entity into the system. Its position is assumed to be known
-	// and will be updated, and it is assumed to not yet have been seen by us, allowing for learning
-	// of known entities by being told about them, hearing them, etc.
-	virtual void AddKnownEntity( CBaseEntity *entity );
-
-
-	//-- physical vision interface follows ------------------------------------------------------
-
-	/**
-	 * Populate "potentiallyVisible" with the set of all entities we could potentially see. 
-	 * Entities in this set will be tested for visibility/recognition in IVision::Update()
-	 */
-	virtual void CollectPotentiallyVisibleEntities( CUtlVector< CBaseEntity * > *potentiallyVisible );
+	virtual CBaseEntity *GetClosestRecognized( const INextBotEntityFilter &filter ) const;	// return the closest recognized entity that passes the given filter
 
 	virtual float GetMaxVisionRange( void ) const;				// return maximum distance vision can reach
 	virtual float GetMinRecognizeTime( void ) const;			// return VISUAL reaction time
@@ -94,23 +69,32 @@ public:
 	 * Returns true if the ray between the position and the subject is unobstructed.
 	 * A visible spot on the subject is returned in 'visibleSpot'.
 	 */
-	virtual bool IsLineOfSightClearToEntity( const CBaseEntity *subject, Vector *visibleSpot = NULL ) const;
+	virtual bool IsLineOfSightClearToEntity( CBaseEntity *subject, Vector *visibleSpot = NULL ) const;
 
 	/// @todo: Implement LookAt system
 	virtual bool IsLookingAt( const Vector &pos, float cosTolerance = 0.95f ) const;					// are we looking at the given position
 	virtual bool IsLookingAt( const CBaseCombatCharacter *actor, float cosTolerance = 0.95f ) const;	// are we looking at the given actor
 
 private:
+	IBody *m_body;
+	
 	CountdownTimer m_scanTimer;			// for throttling update rate
 	
 	float m_FOV;						// current FOV in degrees
 	float m_cosHalfFOV;					// the cosine of FOV/2
 	
-	CUtlVector< CKnownEntity > m_knownEntityVector;		// the set of enemies/friends we are aware of
-	void UpdateKnownEntities( void );
-	bool IsAwareOf( const CKnownEntity &known ) const;	// return true if our reaction time has passed for this entity
+	struct RecognizeInfo
+	{
+		EHANDLE m_who;					// who we recognize
+		Vector m_pos;					// where they were when we saw them
+		float m_recognizeTime;			// earliest time we can become aware of them
+	};
+	CUtlVector< RecognizeInfo > m_recognizedSet;		// the set of enemies/friends we are visually aware of
+	void UpdateRecognizedSet( void );
 
-	float m_lastVisionUpdateTimestamp;
+	EHANDLE m_threat;
+	
+	float m_lastUpdateTimestamp;
 	IntervalTimer m_notVisibleTimer[ MAX_TEAMS ];		// for tracking interval since last saw a member of the given team
 };
 
@@ -154,23 +138,19 @@ inline float IVision::GetTimeSinceVisible( int team ) const
 }
 
 
-inline bool IVision::IsAwareOf( const CKnownEntity &known ) const
+template < typename Functor > 
+bool IVision::ForEachRecognized( Functor &func )
 {
-	return known.GetTimeSinceBecameKnown() >= GetMinRecognizeTime();
-}
-
-
-inline bool IVision::ForEachKnownEntity( IVision::IForEachKnownEntity &func )
-{
-	for( int i=0; i<m_knownEntityVector.Count(); ++i )
+	for( int i=0; i<m_recognizedSet.Count(); ++i )
 	{
-		const CKnownEntity &known = m_knownEntityVector[i];
-
-		if ( !known.IsObsolete() && IsAwareOf( known ) )
+		if ( m_recognizedSet[i].m_recognizeTime <= gpGlobals->curtime )
 		{
-			if ( func.Inspect( known ) == false )
+			if ( m_recognizedSet[i].m_who.Get() != NULL )
 			{
-				return false;
+				if ( func( m_recognizedSet[i].m_who, m_recognizedSet[i].m_pos, m_recognizedSet[i].m_recognizeTime ) == false )
+				{
+					return false;
+				}
 			}
 		}
 	}
@@ -190,7 +170,7 @@ inline bool IVision::IsIgnored( CBaseEntity *subject ) const
 
 inline float IVision::GetMaxVisionRange( void ) const
 {
-	return 2000.0f;
+	return 0.0f;
 }
 
 inline float IVision::GetMinRecognizeTime( void ) const

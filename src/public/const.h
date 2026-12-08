@@ -242,7 +242,9 @@ enum SolidFlags_t
 	FSOLID_TRIGGER_TOUCH_PLAYER	= 0x0400,	// This trigger will touch only players
 	FSOLID_NOT_MOVEABLE			= 0x0800,	// Assume this object will not move
 
-	FSOLID_MAX_BITS	= 12
+	FSOLID_PHYSICS2				= 0x1000,	// L4D2: use physics2 to simulate this object
+
+	FSOLID_MAX_BITS	= 13
 };
 
 //-----------------------------------------------------------------------------

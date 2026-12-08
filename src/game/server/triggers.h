@@ -51,10 +51,6 @@ public:
 	virtual bool PassesTriggerFilters(CBaseEntity *pOther);
 	virtual void StartTouch(CBaseEntity *pOther);
 	virtual void EndTouch(CBaseEntity *pOther);
-
-	virtual void OnStartTouchAll(CBaseEntity *pOther);
-	virtual void OnEndTouchAll(CBaseEntity *pOther);
-
 	bool IsTouching( CBaseEntity *pOther );
 
 	CBaseEntity *GetTouchedEntityOfType( const char *sClassName );
@@ -64,7 +60,7 @@ public:
 	// by default, triggers don't deal with TraceAttack
 	void TraceAttack(CBaseEntity *pAttacker, float flDamage, const Vector &vecDir, trace_t *ptr, int bitsDamageType) {}
 
-	CNetworkVarForDerived( bool, m_bDisabled );
+	bool		m_bDisabled;
 	string_t	m_iFilterName;
 	CHandle<class CBaseFilter>	m_hFilter;
 
@@ -101,15 +97,33 @@ class CTriggerMultiple : public CBaseTrigger
 {
 	DECLARE_CLASS( CTriggerMultiple, CBaseTrigger );
 public:
+	CTriggerMultiple();
 	void Spawn( void );
 	void MultiTouch( CBaseEntity *pOther );
 	void MultiWaitOver( void );
-	virtual void ActivateMultiTrigger(CBaseEntity *pActivator);
+	void ActivateMultiTrigger(CBaseEntity *pActivator);
+	virtual bool PassesTriggerFilters(CBaseEntity *pOther);
+	
+	void TransferOutputEvents( const char *pSrcOutputName, const char *pDestOutputName );
 
 	DECLARE_DATADESC();
 
 	// Outputs
 	COutputEvent m_OnTrigger;
+
+	// TERROR:
+	bool	m_entireTeamTouching;
+	int		m_iEntireTeam;
+	bool	m_bAllowIncapTouch;
+	bool	m_bAllowGhostTouch;
+	virtual void StartTouch(CBaseEntity *pOther);
+	virtual void EndTouch(CBaseEntity *pOther);
+	void	TeamTouchThink( void );
+	virtual int	 DrawDebugTextOverlays(void);
+
+protected:
+	COutputEvent m_OnEntireTeamStartTouch;
+	COutputEvent m_OnEntireTeamEndTouch;
 };
 
 // Global list of triggers that care about weapon fire
@@ -126,7 +140,6 @@ extern CUtlVector< CHandle<CTriggerMultiple> >	g_hWeaponFireTriggers;
 class CBaseVPhysicsTrigger : public CBaseEntity
 {
 	DECLARE_CLASS( CBaseVPhysicsTrigger , CBaseEntity );
-	DECLARE_SERVERCLASS();
 
 public:
 	DECLARE_DATADESC();
@@ -149,7 +162,7 @@ public:
 	
 
 protected:
-	CNetworkVarForDerived( bool, m_bDisabled );
+	bool						m_bDisabled;
 	string_t					m_iFilterName;
 	CHandle<class CBaseFilter>	m_hFilter;
 };
@@ -165,6 +178,9 @@ public:
 	{
 		// This field came along after levels were built so the field defaults to 20 here in the constructor.
 		m_flDamageCap = 20.0f;
+
+		// Default the damage force to nothing
+		m_vDamageForce.Zero();
 	}
 
 	DECLARE_CLASS( CTriggerHurt, CBaseTrigger );
@@ -189,6 +205,9 @@ public:
 	int		m_bitsDamageInflict;	// DMG_ damage type that the door or tigger does
 	int		m_damageModel;
 	bool	m_bNoDmgForce;		// Should damage from this trigger impart force on what it's hurting
+	Vector  m_vDamageForce;     // Explicit force to apply to those being damaged
+	bool	m_thinkAlways;		// Needed for triggers that are run during specific instances that must always think
+	float	m_hurtThinkPeriod;	// Time period between hurt thinks (when not thinking always)
 
 	enum
 	{
@@ -202,6 +221,13 @@ public:
 
 	CUtlVector<EHANDLE>	m_hurtEntities;
 };
+
+class CTriggerHurtGhost : public CTriggerHurt
+{
+public:
+	CTriggerHurtGhost(){}
+};
+
 //
 //  Callback trigger
 //
@@ -239,153 +265,5 @@ private:
 	void (CBaseEntity::*m_pfnCallback)(CBaseEntity *);
 };
 
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-class CTriggerCamera : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CTriggerCamera, CBaseEntity );
-	// script description
-	DECLARE_ENT_SCRIPTDESC();
-
-
-	CTriggerCamera();
-	void Spawn( void );
-	bool KeyValue( const char *szKeyName, const char *szValue );
-	void Enable( void );
-	void Disable( void );
-	void SetPlayer( CBaseEntity *pPlayer );
-	void Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
-	void FindAttachment( void );
-	void FollowTarget( void );
-	void ReturnToEyes( void );
-	void MoveViewTo( QAngle vecGoalView );
-	void Move( void );
-	void StartCameraShot( const char *pszShotType, CBaseEntity *pSceneEntity, CBaseEntity *pActor1, CBaseEntity *pActor2, float duration );
-	int ScriptGetFov( void );
-	void ScriptSetFov( int iFOV, float rate );
-
-	// Always transmit to clients so they know where to move the view to
-	virtual int UpdateTransmitState();
-
-	DECLARE_DATADESC();
-
-	// Input handlers
-	void InputEnable( inputdata_t &inputdata );
-	void InputDisable( inputdata_t &inputdata );
-
-	void InputSetTarget( inputdata_t &inputdata );
-	void InputSetTargetAttachment( inputdata_t &inputdata );
-
-	void InputReturnToEyes( inputdata_t &inputdata );
-	void InputTeleportToView( inputdata_t &inputdata );
-	
-
-	void InputSetTrackSpeed( inputdata_t &inputdata );
-
-	void InputSetPath( inputdata_t &inputdata );
-
-private:
-	EHANDLE m_hPlayer;
-	EHANDLE m_hTarget;
-
-	// used for moving the camera along a path (rail rides)
-	CBaseEntity *m_pPath;
-	string_t m_sPath;
-	float m_flWait;
-	float m_flReturnTime;
-	float m_flStopTime;
-	float m_moveDistance;
-	float m_targetSpeed;
-	float m_initialSpeed;
-	float m_acceleration;
-	float m_deceleration;
-	int	  m_state;
-	Vector m_vecMoveDir;
-
-	float m_fov;
-	float m_fovSpeed;
-	float m_trackSpeed;
-
-	string_t m_iszTargetAttachment;
-	int	  m_iAttachmentIndex;
-	bool  m_bSnapToGoal;
-
-#if HL2_EPISODIC
-	bool  m_bInterpolatePosition;
-
-	// these are interpolation vars used for interpolating the camera over time
-	Vector m_vStartPos, m_vEndPos;
-	float m_flInterpStartTime;
-
-	const static float kflPosInterpTime; // seconds
-#endif
-
-	int   m_nPlayerButtons;
-	int m_nOldTakeDamage;
-
-private:
-	COutputEvent m_OnEndFollow;
-};
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-class CTriggerViewProxy : public CBaseEntity
-{
-public:
-	DECLARE_CLASS( CTriggerViewProxy, CBaseEntity );
-
-	CTriggerViewProxy();
-	void Spawn( void );
-	bool KeyValue( const char *szKeyName, const char *szValue );
-	void Enable( void );
-	void Disable( void );
-	void SetPlayer( CBaseEntity *pPlayer );
-	void TranslateViewToProxy( void );
-	void Move( void );
-
-	Vector GetPlayerOffset();
-
-	// Always transmit to clients so they know where to move the view to
-	virtual int UpdateTransmitState();
-
-	DECLARE_DATADESC();
-
-	// Input handlers
-	void InputEnable( inputdata_t &inputdata );
-	void InputDisable( inputdata_t &inputdata );
-
-	void InputTeleportPlayerToProxy( inputdata_t &inputdata );
-
-
-private:
-	EHANDLE m_hPlayer;
-
-	CBaseEntity *m_pProxy;
-	string_t m_sProxy;
-	string_t m_sProxyAttachment;
-	int m_nParentAttachment;
-	int	m_state;
-	int	m_nOffsetType;
-	Vector m_vecInitialPosition;
-	Vector m_vecLastPosition;
-	Vector m_vecLastVelocity;
-	Vector m_vecInitialOffset;
-
-	float m_flTiltFraction;
-	float m_flStartTime;
-
-	bool m_bUseFakeAcceleration;
-	bool m_bSkewAccelerationForward;
-	float m_flAccelerationScalar;
-
-	bool m_bEaseAnglesToCamera;
-
-	int m_nPlayerButtons;
-	int m_nOldTakeDamage;
-};
 
 #endif // TRIGGERS_H

@@ -15,6 +15,7 @@
 #include "mathlib/mathlib.h"
 #include "player.h"
 #include "wcedit.h"
+#ifndef TERROR
 #include "ai_network.h"
 #include "ai_initutils.h"
 #include "ai_hull.h"
@@ -22,6 +23,9 @@
 #include "ai_node.h"
 #include "ai_dynamiclink.h"
 #include "ai_networkmanager.h"
+#else
+#include "fmtstr.h"
+#endif
 #include "ndebugoverlay.h"
 #include "editor_sendcommand.h"
 #include "movevars_shared.h"
@@ -35,6 +39,10 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+#ifndef TERROR
+extern CAI_Node*		FindPickerAINode( CBasePlayer* pPlayer, NodeType_e nNodeType );
+extern CAI_Link*		FindPickerAILink( CBasePlayer* pPlayer );
+#endif
 extern float			GetFloorZ(const Vector &origin);
 
 //-----------------------------------------------------------------------------
@@ -92,12 +100,17 @@ Vector NWCEdit::AirNodePlacementPosition( void )
 
 	float cosAngle = DotProduct(floorVec,pForward);
 
-
+#ifdef TERROR
+	float lookDist = 120.0f/cosAngle;
+#else
 	float lookDist = g_pAINetworkManager->GetEditOps()->m_flAirEditDistance/cosAngle;
+#endif
 	Vector lookPos = pPlayer->EyePosition()+pForward * lookDist;
 
 	return lookPos;
 }
+
+#ifndef TERROR
 
 //-----------------------------------------------------------------------------
 // Purpose: For create nodes in wc edit mode
@@ -329,7 +342,7 @@ void NWCEdit::DestroyAINode( CBasePlayer *pPlayer )
 		nNodeType = NODE_AIR;
 	}
 
-	CAI_Node* pAINode = pPlayer->FindPickerAINode(nNodeType);
+	CAI_Node* pAINode = FindPickerAINode(pPlayer, nNodeType);
 	if (pAINode)
 	{
 		int status = Editor_DeleteNode(g_pAINetworkManager->GetEditOps()->m_pNodeIndexTable[pAINode->GetId()], false);
@@ -380,12 +393,12 @@ void NWCEdit::CreateAILink( CBasePlayer* pPlayer )
 	// -------------------------------------------------------------
 	//  Check that WC is running with the right map version
 	// -------------------------------------------------------------
-	if (!IsWCVersionValid() ||!pPlayer)
+	if (!IsWCVersionValid())
 	{
 		return;
 	}
 
-	CAI_Link* pAILink = pPlayer->FindPickerAILink();
+	CAI_Link* pAILink = FindPickerAILink(pPlayer);
 	if (pAILink && (pAILink->m_LinkInfo & bits_LINK_OFF))
 	{
 		int nWCSrcID = g_pAINetworkManager->GetEditOps()->m_pNodeIndexTable[pAILink->m_iSrcID];
@@ -418,12 +431,12 @@ void NWCEdit::DestroyAILink( CBasePlayer *pPlayer )
 	// -------------------------------------------------------------
 	//  Check that WC is running with the right map version
 	// -------------------------------------------------------------
-	if (!IsWCVersionValid() || !pPlayer)
+	if (!IsWCVersionValid())
 	{
 		return;
 	}
 
-	CAI_Link* pAILink = pPlayer->FindPickerAILink();
+	CAI_Link* pAILink = FindPickerAILink(pPlayer);
 	if (pAILink)
 	{
 		int nWCSrcID = g_pAINetworkManager->GetEditOps()->m_pNodeIndexTable[pAILink->m_iSrcID];
@@ -445,6 +458,7 @@ void NWCEdit::DestroyAILink( CBasePlayer *pPlayer )
 		}
 	}
 }
+#endif
 
 Vector *g_EntityPositions = NULL;
 QAngle *g_EntityOrientations = NULL;
@@ -540,6 +554,8 @@ void NWCEdit::UpdateEntityPosition( CBaseEntity *pEntity )
 error:
 	NDebugOverlay::EntityBounds(pEntity, 255, 0, 0, 0 ,5);
 }
+
+#ifndef TERROR
 
 //------------------------------------------------------------------------------
 // Purpose : 
@@ -687,6 +703,7 @@ void CC_WC_LinkEdit( void )
 }
 static ConCommand wc_link_edit("wc_link_edit", CC_WC_LinkEdit, 0, FCVAR_CHEAT);
 
+#endif
 
 /// This is an entity used by the hammer_update_safe_entities command. It allows designers
 /// to specify objects that should be ignored. It stores an array of sixteen strings
@@ -740,9 +757,6 @@ END_DATADESC()
 
 CON_COMMAND( hammer_update_entity, "Updates the entity's position/angles when in edit mode" )
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	if ( args.ArgC() < 2 )
 	{
 		CBasePlayer *pPlayer = UTIL_GetCommandClient();
@@ -771,9 +785,6 @@ CON_COMMAND( hammer_update_safe_entities, "Updates entities in the map that can 
 {
 	int iCount = 0;
 	CBaseEntity *pEnt = NULL;
-
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
 
 	Msg("\n====================================================\nPerforming Safe Entity Update\n" );
 

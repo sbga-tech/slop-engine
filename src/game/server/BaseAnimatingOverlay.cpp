@@ -18,9 +18,8 @@
 
 #include "datacache/imdlcache.h"
 
+#include "serverdemo_types.h"
 #include "toolframework/itoolframework.h"
-
-#include "cs_player.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -39,7 +38,6 @@ BEGIN_SIMPLE_DATADESC( CAnimationLayer )
 	DEFINE_FIELD( m_flPrevCycle, FIELD_FLOAT ),
 	DEFINE_FIELD( m_flPlaybackRate, FIELD_FLOAT),
 	DEFINE_FIELD( m_flWeight, FIELD_FLOAT),
-	DEFINE_FIELD( m_flWeightDeltaRate, FIELD_FLOAT),
 	DEFINE_FIELD( m_flBlendIn, FIELD_FLOAT ),
 	DEFINE_FIELD( m_flBlendOut, FIELD_FLOAT ),
 	DEFINE_FIELD( m_flKillRate, FIELD_FLOAT ),
@@ -71,10 +69,8 @@ END_DATADESC()
 BEGIN_SEND_TABLE_NOBASE(CAnimationLayer, DT_Animationlayer)
 	SendPropInt		(SENDINFO(m_nSequence),		ANIMATION_SEQUENCE_BITS,SPROP_UNSIGNED),
 	SendPropFloat	(SENDINFO(m_flCycle),		ANIMATION_CYCLE_BITS,	SPROP_ROUNDDOWN,	0.0f,   1.0f),
-	SendPropFloat	(SENDINFO(m_flPlaybackRate),WEIGHT_BITS,			SPROP_NOSCALE ),
 	SendPropFloat	(SENDINFO(m_flPrevCycle),	ANIMATION_CYCLE_BITS,	SPROP_ROUNDDOWN,	0.0f,   1.0f),
 	SendPropFloat	(SENDINFO(m_flWeight),		WEIGHT_BITS,			0,	0.0f,	1.0f),
-	SendPropFloat	(SENDINFO(m_flWeightDeltaRate),WEIGHT_BITS,			SPROP_NOSCALE ),
 	SendPropInt		(SENDINFO(m_nOrder),		ORDER_BITS,				SPROP_UNSIGNED),
 END_SEND_TABLE()
 
@@ -100,41 +96,28 @@ CAnimationLayer::CAnimationLayer( )
 	Init( NULL );
 }
 
-// 7LS - using '=' operator on a NetworkVar will call the Set(x) fn, which does a comparison of 'x' against the current value to determine if the network state
-// needs to change. If the var is a float, and the memory contains NaN's the comp will always fail, so the var will never be set to x 
-// Calling SetDirect will always assign the var and flag the network state as changed, since it avoids the compare.
-// This should probably be done everywhere float NetworkVar's are initialized if memory is not guaranteed to have been prepared appropriately.
 
 void CAnimationLayer::Init( CBaseAnimatingOverlay *pOverlay )
 {
 	m_pOwnerEntity = pOverlay;
 	m_fFlags = 0;
-	// 7LS OLD, m_flWeight = 0;
-	m_flWeight.SetDirect( 0.0f );
-	m_flWeightDeltaRate.SetDirect( 0.0f );
-	// 7LS OLD, m_flCycle = 0;
-	m_flCycle.SetDirect( 0.0f );
-	// 7LS OLD, m_flPrevCycle = 0;
-	m_flPrevCycle.SetDirect( 0.0f );
 	m_bSequenceFinished = false;
 	m_nActivity = ACT_INVALID;
-	m_nSequence = 0;
 	m_nPriority = 0;
-	m_nOrder.Set( CBaseAnimatingOverlay::MAX_OVERLAYS );
 	m_flKillRate = 100.0;
 	m_flKillDelay = 0.0;
-	m_flPlaybackRate.SetDirect( 1.0f );
+	m_flPlaybackRate = 1.0;
 	m_flLastAccess = gpGlobals->curtime;
 	m_flLayerAnimtime = 0;
 	m_flLayerFadeOuttime = 0;
-	m_bLooping	= false;
-	m_flBlendIn = 0.0f;
-	m_flBlendOut = 0.0f;
-	m_flLastEventCheck = 0.0f;
-	m_pDispatchedStudioHdr = NULL;
-	m_nDispatchedSrc = ACT_INVALID;
-	m_nDispatchedDst = ACT_INVALID;
-
+	
+	// We must use SetDirect() to avoid CNetworkVars doing a comparison, which would
+	// annoy Valgrind because it'd be doing a conditional based on an uninitialized value.
+	m_nSequence.SetDirect( 0 );
+	m_flCycle.SetDirect( 0.0f );
+	m_flPrevCycle.SetDirect( 0.0f );
+	m_flWeight.SetDirect( 0.0f );
+	m_nOrder.SetDirect( CBaseAnimatingOverlay::MAX_OVERLAYS );
 }
 
 
@@ -146,7 +129,7 @@ void CAnimationLayer::Init( CBaseAnimatingOverlay *pOverlay )
 
 void CAnimationLayer::StudioFrameAdvance( float flInterval, CBaseAnimating *pOwner )
 {
-	float flCycleRate = pOwner->GetLayerSequenceCycleRate( this, m_nSequence );
+	float flCycleRate = pOwner->GetSequenceCycleRate( m_nSequence );
 
 	m_flPrevCycle = m_flCycle;
 	m_flCycle += flInterval * flCycleRate * m_flPlaybackRate;
@@ -155,7 +138,7 @@ void CAnimationLayer::StudioFrameAdvance( float flInterval, CBaseAnimating *pOwn
 	{
 		if (m_bLooping)
 		{
-			m_flCycle = SubtractIntegerPart(m_flCycle);
+			m_flCycle -= (int)(m_flCycle);
 		}
 		else
 		{
@@ -168,7 +151,7 @@ void CAnimationLayer::StudioFrameAdvance( float flInterval, CBaseAnimating *pOwn
 
 		if (m_bLooping)
 		{
-			m_flCycle = SubtractIntegerPart(m_flCycle);
+			m_flCycle -= (int)(m_flCycle);
 		}
 		else
 		{
@@ -220,115 +203,13 @@ void CAnimationLayer::MarkActive( void )
 }
 
 //------------------------------------------------------------------------------
-ConVar debug_dispatch_server_dump( "debug_dispatch_server_dump", "0" );
-void CBaseAnimatingOverlay::AccumulateDispatchedLayers( CBaseAnimatingOverlay *pWeapon, CStudioHdr *pWeaponStudioHdr, IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime )
-{
-	if ( !pWeapon->m_pBoneMergeCache )
-		return;
-
-	// copy matching player pose params to weapon pose params
-	pWeapon->m_pBoneMergeCache->MergeMatchingPoseParams();
-	//float		poseparam[MAXSTUDIOPOSEPARAM];
-	//pWeapon->GetPoseParameters( pWeaponStudioHdr, poseparam );
-
-	// build a temporary setup for the weapon
-	CIKContext weaponIK;
-	weaponIK.Init( pWeaponStudioHdr, GetAbsAngles(), GetAbsOrigin(), gpGlobals->curtime, 0, BONE_USED_BY_BONE_MERGE );
-
-	IBoneSetup weaponSetup( pWeaponStudioHdr, BONE_USED_BY_BONE_MERGE, pWeapon->GetPoseParameterArray() );
-	BoneVector weaponPos[MAXSTUDIOBONES];
-	BoneQuaternionAligned weaponQ[MAXSTUDIOBONES];
-
-	// copy player bones to weapon setup bones
-	pWeapon->m_pBoneMergeCache->CopyFromFollow( pos, q, BONE_USED_BY_BONE_MERGE, weaponPos, weaponQ );
-
-	// do layer animations
-	// FIXME: some of the layers are player layers, not weapon layers
-	// FIXME: how to interleave?
-	for ( int i=0; i < GetNumAnimOverlays(); i++ )
-	{
-		CAnimationLayer *pLayer = GetAnimOverlay( i );
-		if ( pLayer->m_nOrder >= MAX_OVERLAYS || pLayer->GetSequence() <= 1 || pLayer->GetWeight() <= 0.0f )
-			continue;
-
-		UpdateDispatchLayer( pLayer, pWeaponStudioHdr, pLayer->GetSequence() );
-
-#if DEVELOPMENT_ONLY
-		if ( pLayer->m_nDispatchedDst == 0 || pLayer->m_nDispatchedDst >= pWeaponStudioHdr->GetNumSeq() )
-		{
-			DebuggerBreak();
-		}
-#endif
-
-		if ( pLayer->m_nDispatchedDst > 0 && pLayer->m_nDispatchedDst < pWeaponStudioHdr->GetNumSeq() )
-		{
-			weaponSetup.AccumulatePose( weaponPos, weaponQ, pLayer->m_nDispatchedDst, pLayer->GetCycle(), pLayer->GetWeight(), currentTime, &weaponIK );
-
-			if ( debug_dispatch_server_dump.GetBool() )
-			{
-				Msg( "Dispatch layer sequence: %s\n", pWeapon->GetSequenceName( pLayer->m_nDispatchedDst ) );
-			}
-
-		}
-	}
-
-	if ( debug_dispatch_server_dump.GetBool() )
-	{
-		debug_dispatch_server_dump.SetValue( 0 );
-	}
-
-	// FIXME: merge weaponIK into m_pIK
-
-	//CBoneBitList boneComputed;
-	//
-	//pWeapon->CalculateIKLocks( currentTime );
-	////pWeapon->UpdateIKLocks( currentTime );
-	//weaponIK.UpdateTargets( weaponPos, weaponQ, pWeapon->m_BoneAccessor.GetBoneArrayForWrite(), boneComputed );
-	//
-	//pWeapon->CalculateIKLocks( currentTime );
-	//weaponIK.SolveDependencies( weaponPos, weaponQ, pWeapon->m_BoneAccessor.GetBoneArrayForWrite(), boneComputed );
-
-	// merge weapon bones back
-	pWeapon->m_pBoneMergeCache->CopyToFollow( weaponPos, weaponQ, BONE_USED_BY_BONE_MERGE, pos, q );
-}
-
-void CBaseAnimatingOverlay::RegenerateDispatchedLayers( IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime )
-{
-	// find who I'm following and see if I'm their dispatched model
-	if ( m_pBoneMergeCache && m_pBoneMergeCache->IsCopied() )
-	{
-		CBaseEntity *pFollowEnt = GetFollowedEntity();
-		if ( pFollowEnt )
-		{
-			CBaseAnimatingOverlay *pFollow = pFollowEnt->GetBaseAnimatingOverlay();
-			if ( pFollow )
-			{
-				for ( int i=0; i < pFollow->GetNumAnimOverlays(); i++ )
-				{
-					CAnimationLayer *pLayer = pFollow->GetAnimOverlay( i );
-					if ( pLayer->m_pDispatchedStudioHdr == NULL || pLayer->m_nOrder >= MAX_OVERLAYS || pLayer->GetSequence() == -1 || pLayer->GetWeight() <= 0.0f )
-						continue;
-
-					// FIXME: why do the CStudioHdr's not match?
-					if ( pLayer->m_pDispatchedStudioHdr->GetRenderHdr() == boneSetup.GetStudioHdr()->GetRenderHdr() )
-					{
-						if ( pLayer->m_nDispatchedDst != ACT_INVALID )
-						{
-							boneSetup.AccumulatePose( pos, q, pLayer->m_nDispatchedDst, pLayer->m_flCycle, pLayer->m_flWeight, currentTime, m_pIk );
-						}
-					}
-				}
-			}
-		}
-	}
-}
 
 void CBaseAnimatingOverlay::VerifyOrder( void )
 {
 #ifdef _DEBUG
 	int i, j;
 	// test sorting of the layers
-	int layer[MAX_OVERLAYS] = {};
+	int layer[MAX_OVERLAYS];
 	int maxOrder = -1;
 	for (i = 0; i < MAX_OVERLAYS; i++)
 	{
@@ -491,7 +372,7 @@ void CBaseAnimatingOverlay::DispatchAnimEvents ( CBaseAnimating *eventHandler )
 
 	for ( int i = 0; i < m_AnimOverlay.Count(); i++ )
 	{
-		if (m_AnimOverlay[ i ].IsActive() && !m_AnimOverlay[ i ].NoEvents() )
+		if (m_AnimOverlay[ i ].IsActive())
 		{
 			m_AnimOverlay[ i ].DispatchAnimEvents( eventHandler, this );
 		}
@@ -515,7 +396,7 @@ void CAnimationLayer::DispatchAnimEvents( CBaseAnimating *eventHandler, CBaseAni
 		return;
 	}
 
-	if ( m_nSequence < 0 || m_nSequence >= pstudiohdr->GetNumSeq() )
+	if ( m_nSequence >= pstudiohdr->GetNumSeq() )
 		return;
 	
 	// don't fire if here are no events
@@ -565,18 +446,13 @@ void CAnimationLayer::DispatchAnimEvents( CBaseAnimating *eventHandler, CBaseAni
 		}
 
 		// Msg( "dispatch %d (%d : %.2f)\n", index - 1, event.event, event.eventtime );
-		event.m_bHandledByScript = eventHandler->HandleScriptedAnimEvent( &event );
-		if ( eventHandler->HandleBehaviorAnimEvent( &event ) )
-		{
-			event.m_bHandledByScript = true;
-		}
 		eventHandler->HandleAnimEvent( &event );
 	}
 }
 
 
 
-void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, BoneVector pos[], BoneQuaternionAligned q[], int boneMask )
+void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, const QAngle &angles, const Vector &origin, Vector pos[], QuaternionAligned q[], int boneMask )
 {
 	if(!pStudioHdr)
 	{
@@ -592,21 +468,16 @@ void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, BoneVector pos[
 	IBoneSetup boneSetup( pStudioHdr, boneMask, GetPoseParameterArray() );
 	boneSetup.InitPose( pos, q );
 
-	if ( !m_pIk )
-	{
-		EnableServerIK();
-		m_pIk->Init( pStudioHdr, GetAbsAngles(), GetAbsOrigin(), gpGlobals->curtime, 0, BONE_USED_BY_BONE_MERGE );
-	}
-
 	boneSetup.AccumulatePose( pos, q, GetSequence(), GetCycle(), 1.0, gpGlobals->curtime, m_pIk );
 
 	// sort the layers
-	int layer[MAX_OVERLAYS] = {};
-	for (int i = 0; i < m_AnimOverlay.Count(); i++)
+	int layer[MAX_OVERLAYS];
+	int i;
+	for (i = 0; i < m_AnimOverlay.Count(); i++)
 	{
 		layer[i] = MAX_OVERLAYS;
 	}
-	for (int i = 0; i < m_AnimOverlay.Count(); i++)
+	for (i = 0; i < m_AnimOverlay.Count(); i++)
 	{
 		CAnimationLayer &pLayer = m_AnimOverlay[i];
 		if( (pLayer.m_flWeight > 0) && pLayer.IsActive() && pLayer.m_nOrder >= 0 && pLayer.m_nOrder < m_AnimOverlay.Count())
@@ -614,104 +485,18 @@ void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, BoneVector pos[
 			layer[pLayer.m_nOrder] = i;
 		}
 	}
-
-	// check if this is a player with a valid weapon
-	// look for weapon, pull layer animations from it if/when they exist
-	CBaseCombatWeapon *pWeapon = NULL;
-	CBaseWeaponWorldModel *pWeaponWorldModel = NULL;
-
-	bool bDoWeaponSetup = false;
-
-	if ( this->IsPlayer() )
+	for (i = 0; i < m_AnimOverlay.Count(); i++)
 	{
-		CCSPlayer *pPlayer = ToCSPlayer(this);
-		if ( pPlayer && pPlayer->m_bUseNewAnimstate )
+		if (layer[i] >= 0 && layer[i] < m_AnimOverlay.Count())
 		{
-			pWeapon = pPlayer->GetActiveWeapon();
-			if ( pWeapon )
-			{
-				pWeaponWorldModel = pWeapon->m_hWeaponWorldModel.Get();
-				if ( pWeaponWorldModel && 
-					 pWeaponWorldModel->GetModelPtr() && 
-					 pWeaponWorldModel->HoldsPlayerAnimations() )
-				{
-
-					if ( !pWeaponWorldModel->m_pBoneMergeCache )
-					{
-						pWeaponWorldModel->m_pBoneMergeCache = new CBoneMergeCache;
-						pWeaponWorldModel->m_pBoneMergeCache->Init( pWeaponWorldModel );
-					}
-
-					if ( pWeaponWorldModel->m_pBoneMergeCache )
-						bDoWeaponSetup = true;
-				}
-			}
-		}
-	}
+			CAnimationLayer &pLayer = m_AnimOverlay[layer[i]];
+			// UNDONE: Is it correct to use overlay weight for IK too?
 	
-	if ( bDoWeaponSetup )
-	{
-		CStudioHdr *pWeaponStudioHdr = pWeaponWorldModel->GetModelPtr();
+			Assert( pLayer.m_flCycle != 0x7fffff );
 
-		// copy matching player pose params to weapon pose params
-		pWeaponWorldModel->m_pBoneMergeCache->MergeMatchingPoseParams();
-		
-		// build a temporary setup for the weapon
-		CIKContext weaponIK;
-		weaponIK.Init( pWeaponStudioHdr, GetAbsAngles(), GetAbsOrigin(), gpGlobals->curtime, 0, BONE_USED_BY_BONE_MERGE );
-
-		IBoneSetup weaponSetup( pWeaponStudioHdr, BONE_USED_BY_BONE_MERGE, pWeaponWorldModel->GetPoseParameterArray() );
-		BoneVector weaponPos[MAXSTUDIOBONES];
-		BoneQuaternionAligned weaponQ[MAXSTUDIOBONES];
-
-		weaponSetup.InitPose( weaponPos, weaponQ );
-
-		for ( int i=0; i < GetNumAnimOverlays(); i++ )
-		{
-			CAnimationLayer *pLayer = GetAnimOverlay( i );
-			if ( pLayer->GetSequence() <= 1 || pLayer->GetWeight() <= 0.0f )
-				continue;
-
-			UpdateDispatchLayer( pLayer, pWeaponStudioHdr, pLayer->GetSequence() );
-
-#if DEVELOPMENT_ONLY
-			if ( pLayer->m_nDispatchedDst == 0 || pLayer->m_nDispatchedDst >= pWeaponStudioHdr->GetNumSeq() )
+			// MWD: Spurious instances on Linux servers of layer 0's cycle being NAN. Find root cause after L4D2 cert.
+			if ( 0x7fffff != pLayer.m_flCycle )
 			{
-				DebuggerBreak();
-			}
-#endif
-
-			if ( pLayer->m_nDispatchedDst > 0 && pLayer->m_nDispatchedDst < pWeaponStudioHdr->GetNumSeq() )
-			{
-				// copy player bones to weapon setup bones
-				pWeaponWorldModel->m_pBoneMergeCache->CopyFromFollow( pos, q, BONE_USED_BY_BONE_MERGE, weaponPos, weaponQ );
-
-				// respect ik rules on archetypal sequence, even if we're not playing it
-				if ( m_pIk )
-				{
-					mstudioseqdesc_t &seqdesc = pStudioHdr->pSeqdesc( pLayer->GetSequence() );
-					m_pIk->AddDependencies( seqdesc, pLayer->GetSequence(), pLayer->GetCycle(), GetPoseParameterArray(), pLayer->GetWeight() );
-				}
-
-				weaponSetup.AccumulatePose( weaponPos, weaponQ, pLayer->m_nDispatchedDst, pLayer->GetCycle(), pLayer->GetWeight(), gpGlobals->curtime, &weaponIK );
-				pWeaponWorldModel->m_pBoneMergeCache->CopyToFollow( weaponPos, weaponQ, BONE_USED_BY_BONE_MERGE, pos, q );
-
-				weaponIK.CopyTo( m_pIk, pWeaponWorldModel->m_pBoneMergeCache->GetRawIndexMapping() );
-			}
-			else
-			{
-				boneSetup.AccumulatePose( pos, q, pLayer->GetSequence(), pLayer->GetCycle(), pLayer->GetWeight(), gpGlobals->curtime, m_pIk );
-			}
-		}
-	}
-	else
-	{
-		for (int i = 0; i < m_AnimOverlay.Count(); i++)
-		{
-			if (layer[i] >= 0 && layer[i] < m_AnimOverlay.Count())
-			{
-				CAnimationLayer &pLayer = m_AnimOverlay[layer[i]];
-				// UNDONE: Is it correct to use overlay weight for IK too?
 				boneSetup.AccumulatePose( pos, q, pLayer.m_nSequence, pLayer.m_flCycle, pLayer.m_flWeight, gpGlobals->curtime, m_pIk );
 			}
 		}
@@ -720,7 +505,7 @@ void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, BoneVector pos[
 	if ( m_pIk )
 	{
 		CIKContext auto_ik;
-		auto_ik.Init( pStudioHdr, GetAbsAngles(), GetAbsOrigin(), gpGlobals->curtime, 0, boneMask );
+		auto_ik.Init( pStudioHdr, angles, origin, gpGlobals->curtime, 0, boneMask );
 		boneSetup.CalcAutoplaySequences( pos, q, gpGlobals->curtime, &auto_ik );
 	}
 	else
@@ -728,9 +513,6 @@ void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, BoneVector pos[
 		boneSetup.CalcAutoplaySequences( pos, q, gpGlobals->curtime, NULL );
 	}
 	boneSetup.CalcBoneAdj( pos, q, GetEncodedControllerArray() );
-
-	// Do we care about local weapon bones on the server? They don't drive hitboxes... so I don't think we do.
-	//RegenerateDispatchedLayers( boneSetup, pos, q, gpGlobals->curtime );
 }
 
 
@@ -961,7 +743,6 @@ int CBaseAnimatingOverlay::AllocateLayer( int iPriority )
 
 		iOpenLayer = m_AnimOverlay.AddToTail();
 		m_AnimOverlay[iOpenLayer].Init( this );
-		m_AnimOverlay[iOpenLayer].NetworkStateChanged();
 	}
 
 	// make sure there's always an empty unused layer so that history slots will be available on the client when it is used
@@ -971,7 +752,6 @@ int CBaseAnimatingOverlay::AllocateLayer( int iPriority )
 		{
 			i = m_AnimOverlay.AddToTail();
 			m_AnimOverlay[i].Init( this );
-			m_AnimOverlay[i].NetworkStateChanged();
 		}
 	}
 
@@ -1292,23 +1072,6 @@ void CBaseAnimatingOverlay::SetLayerNoRestore( int iLayer, bool bNoRestore )
 	}
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CBaseAnimatingOverlay::SetLayerNoEvents( int iLayer, bool bNoEvents )
-{
-	if (!IsValidLayer( iLayer ))
-		return;
-
-	if (bNoEvents)
-	{
-		m_AnimOverlay[iLayer].m_fFlags |= ANIM_LAYER_NOEVENTS;
-	}
-	else
-	{
-		m_AnimOverlay[iLayer].m_fFlags &= ~ANIM_LAYER_NOEVENTS;
-	}
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1376,21 +1139,9 @@ void CBaseAnimatingOverlay::FastRemoveLayer( int iLayer )
 	VerifyOrder();
 }
 
-CAnimationLayer *CBaseAnimatingOverlay::GetAnimOverlay( int iIndex, bool bUseOrder )
+CAnimationLayer *CBaseAnimatingOverlay::GetAnimOverlay( int iIndex )
 {
 	iIndex = clamp( iIndex, 0, m_AnimOverlay.Count()-1 );
-
-	if ( !m_AnimOverlay.Count() )
-		return NULL;
-
-	if ( bUseOrder )
-	{
-		FOR_EACH_VEC( m_AnimOverlay, j )
-		{
-			if ( m_AnimOverlay[j].m_nOrder == iIndex )
-				return &m_AnimOverlay[j];
-		}
-	}
 
 	return &m_AnimOverlay[iIndex];
 }
@@ -1401,12 +1152,10 @@ void CBaseAnimatingOverlay::SetNumAnimOverlays( int num )
 	if ( m_AnimOverlay.Count() < num )
 	{
 		m_AnimOverlay.AddMultipleToTail( num - m_AnimOverlay.Count() );
-		NetworkStateChanged();
 	}
 	else if ( m_AnimOverlay.Count() > num )
 	{
 		m_AnimOverlay.RemoveMultiple( num, m_AnimOverlay.Count() - num );
-		NetworkStateChanged();
 	}
 }
 
@@ -1421,28 +1170,51 @@ bool CBaseAnimatingOverlay::HasActiveLayer( void )
 	return false;
 }
 
-bool CBaseAnimatingOverlay::UpdateDispatchLayer( CAnimationLayer *pLayer, CStudioHdr *pWeaponStudioHdr, int iSequence )
+bool CBaseAnimatingOverlay::GetDemoRecordingState( KeyValues* pMsg )
 {
-	if ( !pWeaponStudioHdr || !pLayer )
-	{
-		if ( pLayer )
-			pLayer->m_nDispatchedDst = ACT_INVALID;
-		return false;
-	}	
+	VPROF_BUDGET( "CBaseAnimatingOverlay::GetDemoRecordingState", VPROF_BUDGETGROUP_TOOLS );
 
-	if ( pLayer->m_pDispatchedStudioHdr != pWeaponStudioHdr || pLayer->m_nDispatchedSrc != iSequence || pLayer->m_nDispatchedDst >= pWeaponStudioHdr->GetNumSeq() )
+	// Call base class version
+	bool const bBaseStateChanged = BaseClass::GetDemoRecordingState( pMsg );
+
+	// Override type
+	pMsg->SetInt( "type", DemoBufferPacketHeader_t::PACKETTYPE_BASEANIMATINGOVERLAY );
+
+	static ServerDemoPacket_BaseAnimatingOverlay currentState;
+
+	Assert( GetNumAnimOverlays() < 16 );
+	for ( int i = 0; i < GetNumAnimOverlays(); ++i )
 	{
-		pLayer->m_pDispatchedStudioHdr = pWeaponStudioHdr;
-		pLayer->m_nDispatchedSrc = iSequence;
-		if ( pWeaponStudioHdr )
-		{
-			const char *pszLayerName = GetSequenceName( iSequence );
-			pLayer->m_nDispatchedDst = pWeaponStudioHdr->LookupSequence( pszLayerName );
-		}
-		else
-		{
-			pLayer->m_nDispatchedDst = ACT_INVALID;
-		}
+		CAnimationLayer const& layerData = m_AnimOverlay[ i ];
+
+		currentState.m_layers[ i ].m_flWeight = layerData.m_flWeight;
+		currentState.m_layers[ i ].m_nSequence = layerData.m_nSequence;
+		currentState.m_layers[ i ].m_flPrevCycle = layerData.m_flPrevCycle;
+		currentState.m_layers[ i ].m_flCycle = layerData.m_flCycle;
+		currentState.m_layers[ i ].m_nOrder = layerData.m_nOrder;
+		currentState.m_layers[ i ].m_flPlaybackRate = layerData.m_flPlaybackRate;
+		currentState.m_layers[ i ].m_flLayerAnimtime = layerData.m_flLayerAnimtime;
+		currentState.m_layers[ i ].m_flLayerFadeOuttime = layerData.m_flLayerFadeOuttime;
 	}
-	return (pLayer->m_nDispatchedDst != ACT_INVALID );
+
+	currentState.m_nLayers = GetNumAnimOverlays();
+
+	bool bStateChanged = false;
+	if ( m_bFirstRecordingFrame )
+	{
+		memcpy( &m_BaseAnimatingOverlayPacket, &currentState, sizeof( currentState ) );
+		m_BaseAnimatingOverlayPacket.m_fModified = (ServerDemoPacket_BaseAnimatingOverlay::ModifiedType_t)~0;
+		bStateChanged = true;
+	}
+	else
+	{
+		// Only copy what's changed between last frame and this frame - and set flags as needed
+		bStateChanged = m_BaseAnimatingOverlayPacket.CompareAndCacheModifiedFields( currentState );
+	}
+
+	pMsg->SetPtr( "baseanimatingoverlay", &m_BaseAnimatingOverlayPacket );
+
+	return bBaseStateChanged || bStateChanged;
 }
+
+//-----------------------------------------------------------------------------

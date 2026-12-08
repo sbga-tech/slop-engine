@@ -73,9 +73,9 @@ void CFuncLadder::Spawn()
 #if !defined( CLIENT_DLL )
 	trace_t bottomtrace, toptrace;
 	UTIL_TraceHull( m_vecPlayerMountPositionBottom, m_vecPlayerMountPositionBottom, 
-		playerMins, playerMaxs, MASK_PLAYERSOLID_BRUSHONLY, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &bottomtrace );
+		playerMins, playerMaxs, MASK_DEFAULTPLAYERSOLID_BRUSHONLY, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &bottomtrace );
 	UTIL_TraceHull( m_vecPlayerMountPositionTop, m_vecPlayerMountPositionTop, 
-		playerMins, playerMaxs, MASK_PLAYERSOLID_BRUSHONLY, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &toptrace );
+		playerMins, playerMaxs, MASK_DEFAULTPLAYERSOLID_BRUSHONLY, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &toptrace );
 
 	if ( bottomtrace.startsolid || toptrace.startsolid )
 	{
@@ -223,7 +223,7 @@ void CFuncLadder::SetEndPoints( const Vector& p1, const Vector& p2 )
 
 	trace_t result;
 	UTIL_TraceHull( m_vecPlayerMountPositionTop + Vector( 0, 0, 4 ), m_vecPlayerMountPositionTop, 
-		playerMins, playerMaxs, MASK_PLAYERSOLID_BRUSHONLY, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &result );
+		playerMins, playerMaxs, MASK_DEFAULTPLAYERSOLID_BRUSHONLY, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &result );
 
 	if ( !result.startsolid )
 	{
@@ -231,7 +231,7 @@ void CFuncLadder::SetEndPoints( const Vector& p1, const Vector& p2 )
 	}
 
 	UTIL_TraceHull( m_vecPlayerMountPositionBottom + Vector( 0, 0, 4 ), m_vecPlayerMountPositionBottom, 
-		playerMins, playerMaxs, MASK_PLAYERSOLID_BRUSHONLY, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &result );
+		playerMins, playerMaxs, MASK_DEFAULTPLAYERSOLID_BRUSHONLY, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &result );
 
 	if ( !result.startsolid )
 	{
@@ -265,7 +265,7 @@ void CFuncLadder::DrawDebugGeometryOverlays()
 
 	trace_t bottomtrace;
 	UTIL_TraceHull( m_vecPlayerMountPositionBottom, m_vecPlayerMountPositionBottom, 
-		playerMins, playerMaxs, MASK_PLAYERSOLID_BRUSHONLY, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &bottomtrace );
+		playerMins, playerMaxs, MASK_DEFAULTPLAYERSOLID_BRUSHONLY, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &bottomtrace );
 
 	int c = m_Dismounts.Count();
 	for ( int i = 0 ; i < c ; i++ )
@@ -443,7 +443,7 @@ BEGIN_NETWORK_TABLE( CFuncLadder, DT_FuncLadder )
 #endif
 END_NETWORK_TABLE()
 
-LINK_ENTITY_TO_CLASS_ALIASED( func_useableladder, FuncLadder );
+LINK_ENTITY_TO_CLASS( func_useableladder, CFuncLadder );
 
 //---------------------------------------------------------
 // Save/Restore
@@ -497,7 +497,7 @@ IMPLEMENT_NETWORKCLASS_ALIASED( InfoLadderDismount, DT_InfoLadderDismount );
 BEGIN_NETWORK_TABLE( CInfoLadderDismount, DT_InfoLadderDismount )
 END_NETWORK_TABLE()
 
-LINK_ENTITY_TO_CLASS_ALIASED( info_ladder_dismount, InfoLadderDismount );
+LINK_ENTITY_TO_CLASS( info_ladder_dismount, CInfoLadderDismount );
 
 #if defined(GAME_DLL)
 const char *FuncLadder_GetSurfaceprops(CBaseEntity *pLadderEntity)

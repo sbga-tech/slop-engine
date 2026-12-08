@@ -777,8 +777,8 @@ void Con_Printf( const char *fmt, ... );
 
 void Con_ColorPrint( const Color& clr, char const *msg )
 {
-	bool convisible = Con_IsVisible();
-	bool indeveloper = ( developer.GetInt() > 0 );
+	bool convisible = false;
+	bool indeveloper = false;
 	bool debugprint = g_fIsDebugPrint;
 
 	struct _AutoFreeMsgCopy {
@@ -850,6 +850,11 @@ void Con_ColorPrint( const Color& clr, char const *msg )
 			g_bInColorPrint = false;
 			return;		// no graphics mode
 		}
+
+		// Only the graphics path below needs the VGUI console; a dedicated server reaches this
+		// function from static destructors during exit, when EngineVGui() is already gone.
+		convisible = Con_IsVisible();
+		indeveloper = ( developer.GetInt() > 0 );
 
 		if ( g_fColorPrintf )
 		{

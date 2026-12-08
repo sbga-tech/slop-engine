@@ -41,17 +41,6 @@ CBasePlayer *GetDebugPlayer( void )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Draw a capsule
-//-----------------------------------------------------------------------------
-void NDebugOverlay::Capsule(const Vector &vStart, const Vector &vEnd, const float &flRadius, int r, int g, int b, int a, float flDuration, bool bWireframe, bool bIgnoreZ)
-{
-	if ( debugoverlay )
-	{
-		debugoverlay->AddCapsuleOverlay( vStart, vEnd, flRadius, r, g, b, a, flDuration, bWireframe, bIgnoreZ );
-	}
-}
-
-//-----------------------------------------------------------------------------
 // Purpose: Draw a box with no orientation
 //-----------------------------------------------------------------------------
 void NDebugOverlay::Box(const Vector &origin, const Vector &mins, const Vector &maxs, int r, int g, int b, int a, float flDuration)
@@ -103,25 +92,6 @@ void NDebugOverlay::EntityBounds( const CBaseEntity *pEntity, int r, int g, int 
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Find the players view position and forward position
-//-----------------------------------------------------------------------------
-
-static bool GetPlayerView( Vector &vecPosition, Vector &vecForward )
-{
-	CBasePlayer *player = GetLocalPlayer();
-
-	if ( !player )
-	{
-		vecPosition = vecForward = Vector( 0, 0, 0 );
-		return false;
-	}
-
-	player->EyePositionAndVectors( &vecPosition, &vecForward, NULL, NULL );
-	return true;
-}
-
-
-//-----------------------------------------------------------------------------
 // Purpose: Draws a line from one position to another
 //-----------------------------------------------------------------------------
 void NDebugOverlay::Line( const Vector &origin, const Vector &target, int r, int g, int b, bool noDepthTest, float duration )
@@ -135,7 +105,6 @@ void NDebugOverlay::Line( const Vector &origin, const Vector &target, int r, int
 	if ( player == NULL )
 		return;
 
-/*
 	Assert( GameRules() );
 	if ( !GameRules()->IsTopDown() )
 	{
@@ -156,7 +125,6 @@ void NDebugOverlay::Line( const Vector &origin, const Vector &target, int r, int
 		if (dotOrigin < 0 && dotTarget < 0) 
 			return;
 	}
-*/
 
 	if ( debugoverlay )
 	{
@@ -170,18 +138,17 @@ void NDebugOverlay::Line( const Vector &origin, const Vector &target, int r, int
 //-----------------------------------------------------------------------------
 void NDebugOverlay::Triangle( const Vector &p1, const Vector &p2, const Vector &p3, int r, int g, int b, int a, bool noDepthTest, float duration )
 {
-	Vector clipOrigin, clipForward;
-
-	if ( !GetPlayerView( clipOrigin, clipForward ) )
+	CBasePlayer *player = GetLocalPlayer();
+	if ( !player )
 		return;
 
 	Assert( GameRules() );
 	if ( !GameRules()->IsTopDown() )
 	{
 		// Clip triangles that are far away
-		Vector to1 = p1 - clipOrigin;
-		Vector to2 = p2 - clipOrigin;
-		Vector to3 = p3 - clipOrigin;
+		Vector to1 = p1 - player->GetAbsOrigin();
+		Vector to2 = p2 - player->GetAbsOrigin();
+		Vector to3 = p3 - player->GetAbsOrigin();
 
 		if ((to1.LengthSqr() > MAX_OVERLAY_DIST_SQR) && 
 			(to2.LengthSqr() > MAX_OVERLAY_DIST_SQR) && 
@@ -191,9 +158,12 @@ void NDebugOverlay::Triangle( const Vector &p1, const Vector &p2, const Vector &
 		}
 
 		// Clip triangles that are behind the client 
- 		float  dot1 = DotProduct(clipForward, to1);
- 		float  dot2 = DotProduct(clipForward, to2);
- 		float  dot3 = DotProduct(clipForward, to3);
+		Vector clientForward;
+		player->EyeVectors( &clientForward );
+		
+ 		float  dot1 = DotProduct(clientForward, to1);
+ 		float  dot2 = DotProduct(clientForward, to2);
+ 		float  dot3 = DotProduct(clientForward, to3);
 
 		if (dot1 < 0 && dot2 < 0 && dot3 < 0) 
 			return;
@@ -245,21 +215,24 @@ void NDebugOverlay::Grid( const Vector &vPosition )
 //-----------------------------------------------------------------------------
 void NDebugOverlay::Text( const Vector &origin, const char *text, bool bViewCheck, float duration )
 {
-	Vector clipOrigin, clipForward;
-
-	if ( !GetPlayerView( clipOrigin, clipForward ) )
+	CBasePlayer *player = GetLocalPlayer();
+	
+	if ( !player )
 		return;
 
 	Assert( GameRules() );
 	if ( !GameRules()->IsTopDown() )
 	{
 		// Clip text that is far away
-		if ( ( clipOrigin - origin ).LengthSqr() > MAX_OVERLAY_DIST_SQR ) 
+		if ( ( player->GetAbsOrigin() - origin ).LengthSqr() > MAX_OVERLAY_DIST_SQR ) 
 			return;
 
 		// Clip text that is behind the client 
-		Vector toText	= origin - clipOrigin;
- 		float  dotPr	= DotProduct( clipForward, toText );
+		Vector clientForward;
+		player->EyeVectors( &clientForward );
+
+		Vector toText	= origin - player->GetAbsOrigin();
+ 		float  dotPr	= DotProduct(clientForward,toText);
 		
 		if (dotPr < 0) 
 			return;
@@ -268,7 +241,7 @@ void NDebugOverlay::Text( const Vector &origin, const char *text, bool bViewChec
 		if (bViewCheck)
 		{
 			trace_t tr;
-			UTIL_TraceLine( clipOrigin, origin, MASK_OPAQUE, NULL, COLLISION_GROUP_NONE, &tr);
+			UTIL_TraceLine(player->GetAbsOrigin(), origin, MASK_OPAQUE, NULL, COLLISION_GROUP_NONE, &tr);
 			
 			if ((tr.endpos - origin).Length() > 10)
 				return;
@@ -289,6 +262,17 @@ void NDebugOverlay::ScreenText( float flXpos, float flYpos, const char *text, in
 	if ( debugoverlay )
 	{
 		debugoverlay->AddScreenTextOverlay( flXpos, flYpos, duration, r, g, b, a, text );
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Add debug overlay text with screen position and line offset
+//-----------------------------------------------------------------------------
+void NDebugOverlay::ScreenTextLine( float flXpos, float flYpos, int iLine, const char *text, int r, int g, int b, int a, float duration )
+{
+	if ( debugoverlay )
+	{
+		debugoverlay->AddScreenTextOverlay( flXpos, flYpos, iLine, duration, r, g, b, a, text );
 	}
 }
 

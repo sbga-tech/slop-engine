@@ -22,13 +22,15 @@ class CBaseEntity;
 //=============================================================================
 namespace NWCEdit
 {
-	Vector	AirNodePlacementPosition( void );
 	bool	IsWCVersionValid(void);
+	Vector	AirNodePlacementPosition( void );
+#ifndef TERROR
 	void	CreateAINode(   CBasePlayer *pPlayer );
 	void	DestroyAINode(  CBasePlayer *pPlayer );
 	void	CreateAILink(	CBasePlayer *pPlayer );
 	void	DestroyAILink(  CBasePlayer *pPlayer );
 	void	UndoDestroyAINode(void);
+#endif
 	void	RememberEntityPosition( CBaseEntity *pEntity );
 	void	UpdateEntityPosition( CBaseEntity *pEntity );
 };

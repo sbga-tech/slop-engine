@@ -7,7 +7,6 @@
 #include "cbase.h"
 #include "hintmessage.h"
 #include "hintsystem.h"
-#include "usermessages.h"
 
 #ifdef GAME_DLL
 	#include "util.h"
@@ -99,11 +98,9 @@ void CHintMessage::Send( CBasePlayer * client )
 	user.MakeReliable();
 
 	// client can handle 1 string only
-	CCSUsrMsg_HintText msg;
-	msg.set_text( m_hintString );
-
-	SendUserMessage( user, CS_UM_HintText, msg );
-	
+	UserMessageBegin( user, "HintText" );
+		WRITE_STRING( m_hintString );
+	MessageEnd();
 #endif
 }
 

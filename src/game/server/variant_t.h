@@ -113,7 +113,8 @@ inline const CHandle<CBaseEntity> &variant_t::Entity(void) const
 	if ( fieldType == FIELD_EHANDLE )
 		return eVal;
 
-	static const CHandle<CBaseEntity> hNull(INVALID_EHANDLE);
+	static CHandle<CBaseEntity> hNull;
+	hNull.Set(NULL);
 	return(hNull);
 }
 

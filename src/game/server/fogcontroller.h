@@ -12,7 +12,7 @@
 
 #include "playernet_vars.h"
 #include "igamesystem.h"
-#include "GameEventListener.h"
+#include "gameeventlistener.h"
 
 bool GetWorldFogParams( CBaseCombatCharacter *character, fogparams_t &fog );
 
@@ -23,7 +23,7 @@ bool GetWorldFogParams( CBaseCombatCharacter *character, fogparams_t &fog );
 //
 // Class Fog Controller:
 // Compares a set of integer inputs to the one main input
-// Outputs true if they are all equivalant, false otherwise
+// Outputs true if they are all equivalent, false otherwise
 //
 class CFogController : public CBaseEntity
 {
@@ -49,8 +49,9 @@ public:
 	void InputSetFarZ( inputdata_t &data );
 	void InputSetAngles( inputdata_t &inputdata );
 	void InputSetMaxDensity( inputdata_t &inputdata );
-	void InputSetZoomFogScale( inputdata_t &inputdata );	
 
+	void InputSet2DSkyboxFogFactor(inputdata_t &data);
+	void InputSet2DSkyboxFogFactorLerpTo(inputdata_t &data);
 	void InputSetColorLerpTo(inputdata_t &data);
 	void InputSetColorSecondaryLerpTo(inputdata_t &data);
 	void InputSetStartDistLerpTo(inputdata_t &data);
@@ -96,8 +97,6 @@ public:
 	virtual void LevelInitPostEntity();
 	virtual void FireGameEvent( IGameEvent *pEvent );
 	CFogController *GetMasterFogController( void )			{ return m_hMasterController; }
-	void SetMasterController( CFogController *pFogController );
-
 
 private:
 

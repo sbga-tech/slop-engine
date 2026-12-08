@@ -9,11 +9,12 @@
 #include "cbase.h"
 #include "gameinterface.h"
 
-#include "NextBot.h"
-#include "Path/NextBotPathFollow.h"
-//#include "NextBotPlayerBody.h"
-#include "NextBotBehavior.h"
+#include "nextbot.h"
+#include "nextbotpathfollow.h"
+#include "nextbotplayerbody.h"
+#include "nextbotbehavior.h"
 
+#include "terrorfunctorutils.h"
 #include "in_buttons.h"
 
 extern ConVar NextBotPlayerStop;
@@ -69,11 +70,10 @@ T * NextBotCreatePlayerBot( const char *name )
 		return NULL;
 	}
 
-	// set the fakeclient's name
-// 	char trimmedName[ MAX_PLAYER_NAME_LENGTH ];
-// 	Q_strncpy( trimmedName, name, sizeof( trimmedName ) );
-// 	bot->PlayerData()->netname = AllocPooledString( trimmedName );
-	bot->SetPlayerName( name );
+	// set the fakeclient's netname
+	char trimmedName[ MAX_PLAYER_NAME_LENGTH ];
+	Q_strncpy( trimmedName, name, sizeof( trimmedName ) );
+	bot->PlayerData()->netname = AllocPooledString( trimmedName );
 
 	// flag this as a fakeclient (bot)
 	bot->ClearFlags();
@@ -94,9 +94,6 @@ class INextBotPlayerInput
 public:
 	virtual void PressFireButton( float duration = -1.0f ) = 0;
 	virtual void ReleaseFireButton( void ) = 0;
-
-	virtual void PressAltFireButton( float duration = -1.0f ) = 0;
-	virtual void ReleaseAltFireButton( void ) = 0;
 
 	virtual void PressMeleeButton( float duration = -1.0f ) = 0;
 	virtual void ReleaseMeleeButton( void ) = 0;
@@ -153,12 +150,7 @@ public:
 	virtual bool IsBot( void ) const { return true; }
 	virtual INextBot *MyNextBotPointer( void ) { return this; }
 
-	// this is valid because the templatized PlayerType must be derived from CBasePlayer, which is derived from CBaseCombatCharacter
-	virtual CBaseCombatCharacter *GetEntity( void ) const { return ( PlayerType * )this; }	
-
 	virtual bool IsRemovedOnReset( void ) const { return false; }				// remove this bot when the NextBot manager calls Reset
-
-	virtual bool IsDormantWhenDead( void ) const	{ return true; }			// should this player-bot continue to update itself when dead (respawn logic, etc)
 
 	// allocate a bot and bind it to the edict
 	static CBasePlayer *AllocatePlayerEntity( edict_t *edict, const char *playerName );
@@ -177,9 +169,6 @@ public:
 	// INextBotPlayerInput
 	virtual void PressFireButton( float duration = -1.0f );
 	virtual void ReleaseFireButton( void );
-
-	virtual void PressAltFireButton( float duration = -1.0f );
-	virtual void ReleaseAltFireButton( void );
 
 	virtual void PressMeleeButton( float duration = -1.0f );
 	virtual void ReleaseMeleeButton( void );
@@ -302,18 +291,6 @@ inline void NextBotPlayer< PlayerType >::ReleaseFireButton( void )
 {
 	m_inputButtons &= ~IN_ATTACK;
 	m_fireButtonTimer.Invalidate();
-}
-
-template < typename PlayerType >
-inline void NextBotPlayer< PlayerType >::PressAltFireButton( float duration )
-{
-	PressMeleeButton( duration );
-}
-
-template < typename PlayerType >
-inline void NextBotPlayer< PlayerType >::ReleaseAltFireButton( void )
-{
-	ReleaseMeleeButton();
 }
 
 template < typename PlayerType >
@@ -544,10 +521,16 @@ inline void NextBotPlayer< PlayerType >::PhysicsSimulate( void )
 		return;
 	}
 
-	if ( ( IsDormantWhenDead() && PlayerType::m_lifeState == LIFE_DEAD ) || NextBotStop.GetBool() )
+	if ( PlayerType::m_lifeState == LIFE_DEAD || NextBotStop.GetBool() || (this->GetFlags() & FL_NEXTBOT_FROZEN) != 0 )
 	{
 		// death animation complete - nothing left to do except let PhysicsSimulate run PreThink etc
 		PlayerType::PhysicsSimulate();
+		return;
+	}
+
+	// Make sure not to simulate this guy twice per frame
+	if ( PlayerType::m_nSimulationTick == gpGlobals->tickcount )
+	{
 		return;
 	}
 
@@ -658,6 +641,11 @@ inline void NextBotPlayer< PlayerType >::PhysicsSimulate( void )
 		strafeSpeed = mover->GetRunSpeed() * m_rightScale;
 	}
 
+	if ( this->IsStunned() )
+	{
+		inputButtons &= ~(IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP | IN_DUCK );
+	}
+
 	if ( !NextBotPlayerMove.GetBool() )
 	{
 		inputButtons &= ~(IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP );
@@ -666,29 +654,11 @@ inline void NextBotPlayer< PlayerType >::PhysicsSimulate( void )
 		verticalSpeed = 0.0f;
 	}
 
-	QAngle angles = this->EyeAngles();
-
-#ifdef TERROR
-	if ( IsStunned() )
-	{
-		inputButtons &= ~(IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP | IN_DUCK );
-	}
-
-	// "Look" in the direction we're climbing/stumbling etc.  We can't do anything anyway, and it
-	// keeps motion extraction working.
-	if ( IsRenderYawOverridden() && IsMotionControlledXY( GetMainActivity() ) )
-	{
-		angles[YAW] = GetOverriddenRenderYaw();
-	}
-#endif
-
 	// construct a "command" to move the player
 	CUserCmd userCmd;
-	_NextBot_BuildUserCommand( &userCmd, angles, forwardSpeed, strafeSpeed, verticalSpeed, inputButtons, 0 );
+	_NextBot_BuildUserCommand( &userCmd, this->EyeAngles(), forwardSpeed, strafeSpeed, verticalSpeed, inputButtons, 0 );
 
-#ifdef TERROR
-	AvoidPlayers( &userCmd );
-#endif
+	this->AvoidPlayers( &userCmd );
 
 	// allocate a new command and add it to the player's list of command to process
 	this->ProcessUsercmds( &userCmd, 1, 1, 0, false );
@@ -731,12 +701,7 @@ inline void NextBotPlayer< PlayerType >::Touch( CBaseEntity *other )
 template < typename PlayerType >
 inline void NextBotPlayer< PlayerType >::Weapon_Equip( CBaseCombatWeapon *weapon )
 {
-#ifdef TERROR
-	// TODO: Reimplement GetDroppingPlayer() into GetLastOwner()
 	OnPickUp( weapon, weapon->GetDroppingPlayer() );
-#else
-	OnPickUp( weapon, NULL );
-#endif
 
 	BaseClass::Weapon_Equip( weapon );
 }
@@ -756,9 +721,7 @@ inline void NextBotPlayer< PlayerType >::Weapon_Drop( CBaseCombatWeapon *weapon,
 template < typename PlayerType >
 inline void NextBotPlayer< PlayerType >::OnMainActivityComplete( Activity newActivity, Activity oldActivity )
 {
-#ifdef TERROR
 	BaseClass::OnMainActivityComplete( newActivity, oldActivity );
-#endif
 	OnAnimationActivityComplete( oldActivity );
 }
 
@@ -767,9 +730,7 @@ inline void NextBotPlayer< PlayerType >::OnMainActivityComplete( Activity newAct
 template < typename PlayerType >
 inline void NextBotPlayer< PlayerType >::OnMainActivityInterrupted( Activity newActivity, Activity oldActivity )
 {
-#ifdef TERROR
 	BaseClass::OnMainActivityInterrupted( newActivity, oldActivity );
-#endif
 	OnAnimationActivityInterrupted( oldActivity );
 }
 
@@ -779,7 +740,7 @@ template < typename PlayerType >
 inline void NextBotPlayer< PlayerType >::Update( void )
 {
 	// don't spend CPU updating if this Survivor is dead
-	if ( ( this->IsAlive() || !IsDormantWhenDead() ) && !NextBotPlayerStop.GetBool() )
+	if ( this->IsAlive() && !NextBotPlayerStop.GetBool() )
 	{
 		INextBot::Update();	
 	}

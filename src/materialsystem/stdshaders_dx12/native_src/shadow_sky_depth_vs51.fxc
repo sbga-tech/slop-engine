@@ -1,0 +1,9 @@
+// Client-projected clip positions. The raster's GREATER test keeps the sky
+// entry nearest the ground.
+#define DX12_LEGACY_VS30 1
+#include "dx12_preamble.h"
+
+float4 main( float3 clip : POSITION, float w : TEXCOORD0 ) : SV_Position
+{
+	return float4( clip, w );
+}

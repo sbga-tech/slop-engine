@@ -8,6 +8,12 @@
 #include "igamesystem.h"
 
 
+#define GAME_TIMESCALE_DEFAULT_ACCELERATION 0.05f
+#define GAME_TIMESCALE_DEFAULT_MIN_BLEND_RATE 0.1f
+#define GAME_TIMESCALE_DEFAULT_BLEND_DELTA_MULTIPLIER 3.0f
+// So if the desired is 0.6 and the current is 1.0 it will get there in ~ 1.0 /(0.4 * MULT) seconds
+
+
 //=============================================================================
 //
 // Smoothly blends the timescale through an engine interface
@@ -15,14 +21,6 @@
 class CGameTimescale : public CAutoGameSystemPerFrame
 {
 public:
-
-	enum Interpolators_e
-	{
-		INTERPOLATOR_LINEAR,
-		INTERPOLATOR_ACCEL,
-		INTERPOLATOR_DEACCEL,
-		INTERPOLATOR_EASE_IN_OUT,
-	};
 
 	// Creation/Destruction.
 	CGameTimescale();
@@ -50,9 +48,15 @@ public:
 	// Set the timescale to an exact value without doing a ramp in/out blend
 	void SetCurrentTimescale( float flTimescale );
 
-	// Sets the desired timescale and will automatically ramp in/out
-	void SetDesiredTimescaleAtTime( float flDesiredTimescale, float flDurationRealTimeSeconds = 0.0f, Interpolators_e nInterpolatorType = INTERPOLATOR_LINEAR, float flStartBlendTime = 0.0f );
-	void SetDesiredTimescale( float flDesiredTimescale, float flDurationRealTimeSeconds = 0.0f, Interpolators_e nInterpolatorType = INTERPOLATOR_LINEAR, float flDelayRealtime = 0.0f );
+	// Sets the desired timescale and will automatically ramp in/out (default values should serve most purposes) to it according to these knobs...
+	// flAcceleration: How quickly the change per second goes up to the max
+	// flMinBlendRate: Minimum change per second when blending from the current timescale to the desired
+	// flBlendDeltaMultiplier: The per frame delta between desired and current is multiplied by this to get the maximum change per second
+	// So if the desired is 0.6 and the current is 1.0 it will get there in ~ 1.0 /(0.4 * MULT) seconds
+	void SetDesiredTimescale( float flTimescale, 
+							  float flAcceleration = GAME_TIMESCALE_DEFAULT_ACCELERATION, 
+							  float flMinBlendRate = GAME_TIMESCALE_DEFAULT_MIN_BLEND_RATE, 
+							  float flBlendDeltaMultiplier = GAME_TIMESCALE_DEFAULT_BLEND_DELTA_MULTIPLIER );
 
 private:
 
@@ -64,12 +68,12 @@ private:
 	float m_flDesiredTimescale;
 	float m_flCurrentTimescale;
 
-	float m_flDurationRealTimeSeconds;
-	Interpolators_e m_nInterpolatorType;
+	float m_flBlendRate;
+	float m_flAcceleration;
+	float m_flMinBlendRate;
+	float m_flBlendDeltaMultiplier;
 
-	float m_flStartTimescale;
-	float m_flStartBlendTime;
-	float m_flStartBlendRealtime;
+	float m_flLastUpdateRealtime;
 };
 
 CGameTimescale *GameTimescale();

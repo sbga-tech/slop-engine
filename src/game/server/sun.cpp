@@ -49,7 +49,6 @@ public:
 	CNetworkVar( int, m_nMaterial );
 	CNetworkVar( int, m_nOverlayMaterial );
 	CNetworkVar( float, m_flHDRColorScale );
-	CNetworkVar( float, m_flGlowDistanceScale); // scale MAX_TRACE_LENGTH for occlusion/ray distance for sun glow (defaults to 0.99) 
 };
 
 IMPLEMENT_SERVERCLASS_ST_NOBASE( CSun, DT_Sun )
@@ -62,8 +61,7 @@ IMPLEMENT_SERVERCLASS_ST_NOBASE( CSun, DT_Sun )
 	SendPropInt( SENDINFO(m_nMaterial), 32, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO(m_nOverlayMaterial), 32, SPROP_UNSIGNED ),
 	SendPropFloat( SENDINFO_NAME( m_flHDRColorScale, HDRColorScale ), 0,	SPROP_NOSCALE,	0.0f,	100.0f ),
-	SendPropFloat( SENDINFO_NAME( m_flGlowDistanceScale, glowDistanceScale ), 0, SPROP_NOSCALE, 0.0f, 0.99f),
-	END_SEND_TABLE()
+END_SEND_TABLE()
 
 
 LINK_ENTITY_TO_CLASS( env_sun, CSun );
@@ -93,7 +91,6 @@ BEGIN_DATADESC( CSun )
 	DEFINE_INPUTFUNC( FIELD_COLOR32, "SetColor", InputSetColor ),
 
 	DEFINE_KEYFIELD( m_flHDRColorScale,		FIELD_FLOAT,	"HDRColorScale" ),
-	DEFINE_KEYFIELD( m_flGlowDistanceScale,	FIELD_FLOAT,	"glowDistanceScale"),
 END_DATADESC()
 
 CSun::CSun()
@@ -111,8 +108,6 @@ CSun::CSun()
 	m_strMaterial = NULL_STRING;
 	m_strOverlayMaterial = NULL_STRING;
 	m_nOverlaySize = -1;
-
-	m_flGlowDistanceScale = 0.99f;
 }
 
 void CSun::Activate()

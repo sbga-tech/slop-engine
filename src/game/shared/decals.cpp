@@ -10,6 +10,7 @@
 #include "utldict.h"
 #include "keyvalues.h"
 #include "filesystem.h"
+#include "terror/gamematerial.h"
 #include <ctype.h>
 
 #ifdef CLIENT_DLL
@@ -180,6 +181,7 @@ void CDecalEmitterSystem::LevelInitPreEntity()
 //-----------------------------------------------------------------------------
 void CDecalEmitterSystem::LoadDecalsFromScript( char const *filename )
 {
+	MEM_ALLOC_CREDIT();
 	KeyValues *kv = new KeyValues( filename );
 	Assert( kv );
 	if ( kv )

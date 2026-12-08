@@ -24,7 +24,7 @@
 
 typedef enum
 {
-	AE_INVALID = -1,			// So we have something more succint to check for than '-1'
+	AE_INVALID = -1,			// So we have something more succinct to check for than '-1'
 	AE_EMPTY,
 	AE_NPC_LEFTFOOT, // #define	NPC_EVENT_LEFTFOOT			2050
 	AE_NPC_RIGHTFOOT, // #define NPC_EVENT_RIGHTFOOT			2051
@@ -69,8 +69,6 @@ typedef enum
 	AE_SV_DUSTTRAIL,
 
 	AE_CL_CREATE_PARTICLE_EFFECT,
-	AE_CL_STOP_PARTICLE_EFFECT,
-	AE_CL_ADD_PARTICLE_EFFECT_CP,
 	AE_CL_CREATE_PARTICLE_BRASS,
 
 	AE_RAGDOLL,
@@ -80,17 +78,6 @@ typedef enum
 	AE_CL_BODYGROUP_SET_VALUE,
 	AE_CL_BODYGROUP_SET_VALUE_CMODEL_WPN,
 
-	AE_CL_BODYGROUP_SET_TO_CLIP,	// Updates the value of bodygroup 1 to the number of bullets in m_iClip1
-	AE_CL_BODYGROUP_SET_TO_NEXTCLIP,	// Updates the value of bodygroup 1 to the number of bullets that can be reloaded next
-
-	AE_CL_HIDE_SILENCER,
-	AE_CL_ATTACH_SILENCER_COMPLETE,
-	AE_CL_SHOW_SILENCER,
-	AE_CL_DETACH_SILENCER_COMPLETE,
-
-	AE_CL_EJECT_MAG, // Create a physical magazine to drop in the world and hide the fake-animated one
-	AE_CL_EJECT_MAG_UNHIDE, //Unhide the non-physical mag that AE_CL_EJECT_MAG hid
-
 	AE_WPN_PRIMARYATTACK,	// Used by weapons that want their primary attack to occur during an attack anim (i.e. grenade throwing)
 	AE_WPN_INCREMENTAMMO,
 
@@ -99,42 +86,65 @@ typedef enum
 
 	AE_WPN_PLAYWPNSOUND,	// Play a weapon sound from the weapon script file
 
-	AE_WPN_COMPLETE_RELOAD,	// the event that fires when a weapon has completed a gun reload visually according to the animation
-
-	// Alien Swarm Infested shared events
-	AE_ASW_FOOTSTEP,		// asw, played as each foot steps down
-	AE_MARINE_FOOTSTEP,
+	AE_DRONE_BLADE_SWISH,	// asw, noise of the drone's blades swishing through the air
+	AE_MARINE_FOOTSTEP,		// asw, played as each foot steps down
 	AE_MARINE_RELOAD_SOUND_A,	// anim event fired reloading sound
 	AE_MARINE_RELOAD_SOUND_B,	// anim event fired reloading sound
 	AE_MARINE_RELOAD_SOUND_C,	// anim event fired reloading sound
 	AE_REMOVE_CLIENT_AIM,	// asw, removes this entity from the client autoaim list
 
-	AE_MELEE_DAMAGE,
-	AE_MELEE_START_COLLISION_DAMAGE,
-	AE_MELEE_STOP_COLLISION_DAMAGE,
-	AE_SCREEN_SHAKE,
-	AE_START_DETECTING_COMBO,
-	AE_STOP_DETECTING_COMBO,
-	AE_COMBO_TRANSITION,
-	AE_ALLOW_MOVEMENT,
-	AE_SKILL_EVENT,				// marine skill event triggered (event options describes the skill)
-
+	// TERROR:
+	AE_FOOTSTEP_LEFT,
+	AE_FOOTSTEP_RIGHT,
+	AE_ATTACK_START,
+	AE_ATTACK_HIT,
+	AE_ATTACK_END,
+	AE_OPTIONAL_END,
+	AE_HIDE_WEAPON,
+	AE_SHOW_WEAPON,
+	AE_PICKUP_CLIPIN,
+	AE_PICKUP_CHARGING,
+	AE_PICKUP_FASSIST,
+	AE_RELOAD_CLIPOUT,
+	AE_RELOAD_CLIPIN,
+	AE_RELOAD_EMPTY_CLIPOUT,
+	AE_RELOAD_EMPTY_CLIPIN,
+	AE_RELOAD_EMPTY_CLIPIN2,
+	AE_RELOAD_SHELL_INSERT,
+	AE_RELOAD_PUMPEND,
+	AE_LOCK_STATE_CHANGED, // Can be used to finish a lock or unlock, depending on the anim it is used in.  
 	AE_TUG_INCAP,
 
-	AE_CLIENT_EJECT_BRASS,
+	AE_CHARGER_POUND_IMPACT,// Charger is pounding a survivor. This is the event that tells when to do the damage.
+	AE_CHARGER_POUND_VOCALIZE, // Charger grunting/exerting as he slams a survivor
+	AE_CHARGER_POUND_SOUND,
 
-	AE_BEGIN_TAUNT_LOOP,
+	AE_DEFIBRILLATOR_SHOCK,
 
-	AE_CL_SET_STATTRAK_GLOW,
+	// TERROR: Including these events in an animation categorizes the situations where that animation can be used
+	AE_HIT_HEAD_FRONT,
+	AE_HIT_HEAD_BACK,
+	AE_HIT_STOMACH,						// center
+	AE_HIT_CHEST,						// center
+	AE_HIT_BACK_UPPER,					// center
+	AE_HIT_BACK_LOWER,					// center
+	AE_HIT_SHOULDER_RIGHT_FRONT,		// hits in the arm propagate up to the shoulder
+	AE_HIT_SHOULDER_RIGHT_BACK,
+	AE_HIT_SHOULDER_LEFT_FRONT,
+	AE_HIT_SHOULDER_LEFT_BACK,
+	AE_HIT_LEG_RIGHT_FRONT,
+	AE_HIT_LEG_RIGHT_BACK,
+	AE_HIT_LEG_LEFT_FRONT,
+	AE_HIT_LEG_LEFT_BACK,
+	AE_HIT_ARM_RIGHT_SEVERED,
+	AE_HIT_ARM_LEFT_SEVERED,
+	AE_HIT_LEG_RIGHT_SEVERED,
+	AE_HIT_LEG_LEFT_SEVERED,
 
-	AE_WPN_CZ_DUMP_CURRENT_MAG,
-	AE_WPN_CZ_UPDATE_BODYGROUP,
-
-	AE_WPN_CLIP_TO_POSEPARAM,
-	AE_WPN_NEXTCLIP_TO_POSEPARAM,
-	AE_WPN_EMPTYSHOTS_TO_POSEPARAM,
-
-	AE_WPN_HEALTHSHOT_INJECT,
+	AE_HIT_FRONT,
+	AE_HIT_BACK,
+	AE_HIT_LEFT,
+	AE_HIT_RIGHT,
 
 	LAST_SHARED_ANIMEVENT,
 } Animevent;

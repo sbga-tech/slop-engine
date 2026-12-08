@@ -5,7 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
-#include "sequence_Transitioner.h"
+#include "sequence_transitioner.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -72,8 +72,6 @@ void CSequenceTransitioner::CheckForSequenceChange(
 				}
 				*/
 			}
-			if ( m_animationQueue.Count() > 2 )
-				m_animationQueue.RemoveMultipleFromHead( 1 );
 		}
 		// push previously set sequence
 		m_animationQueue.AddToTail();

@@ -412,7 +412,6 @@ $Project
 		$File	"spritemodel.cpp"
 		$File	"$SRCDIR\game\shared\SpriteTrail.cpp"
 		$File	"$SRCDIR\game\shared\steamworks_gamestats.cpp"
-		$File	"$SRCDIR\game\shared\studio_shared.cpp"
 		$File	"$SRCDIR\game\shared\takedamageinfo.cpp"
 		$File	"TeamNumberMaterialProxy.cpp"
 		$File	"$SRCDIR\game\shared\teamplay_gamerules.cpp"

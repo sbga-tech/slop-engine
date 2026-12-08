@@ -1,185 +1,231 @@
 //====== Copyright © 1996-2006, Valve Corporation, All rights reserved. =======//
 //
-// Purpose: Uploads gamestats via the SteamWorks API. 
+// Purpose: This is for the SteamWorks gamestats system and will eventually replace "gamestats".
 //
 //=============================================================================//
-
-#if !defined( STEAMWORKS_GAMESTATS_H ) && !defined( _GAMECONSOLE )
+#ifndef STEAMWORKS_GAMESTATS_H
 #define STEAMWORKS_GAMESTATS_H
 #ifdef _WIN32
 #pragma once
 #endif
 
 #include "igamesystem.h"
-#include "GameEventListener.h"
-#include "steam/steam_api.h"
-#include "utlvector.h"
-#include "../../public/tier1/fmtstr.h"
-#include "tier1/utlstring.h"
-#include "networkvar.h"
+#include "gameeventlistener.h"
 
-#ifndef	 _GAMECONSOLE
+#include "steam/steam_api.h"
+#ifndef	_X360
+// This is for the new steamworks gamestats interface
 #include "steam/isteamgamestats.h"
+#ifdef CLIENT_DLL
+#include "matchmaking/imatchframework.h"
+#endif
 #endif
 
-// Container to hold all the KeyValue stats to send only if the convar "steamworks_immediate_upload" is set to 0.
-// Otherwise, the stats are uploaded as they are received.
-typedef CUtlVector< KeyValues* > KeyValueStatList;
+#include "utlvector.h"
 
-struct ClientServerSession_t
+
+//-----------------------------------------------------------------------------
+// Purpose: Describes the exit condition for the session
+//-----------------------------------------------------------------------------
+enum EGameStatsExitType
 {
-	uint64				m_ServerSessionID;
-	RTime32				m_ConnectTime;
-	RTime32				m_DisconnectTime;
-	//	const char*			m_pszGameType;
-
-	void Reset()
-	{
-		m_ServerSessionID = 0;
-		m_ConnectTime = 0;
-		m_DisconnectTime = 0;
-	}
+	k_EGameStatsExitDefaultValue		= 0,		// default value. Any map transition that occurs with m_ExitCode set to any value other than this will trigger submission of stats
+	k_EGameStatsExitUnknown				= 1,		// unknown exit code
+	k_EGameStatsExitFinishedMission		= 2,		// user has finished the campaign
+	k_EGameStatsExitVoteChangeMission	= 3,		// user has voted to change the campaign
+	k_EGameStatsExitVoteReturnToLobby	= 4,		// user has voted to return to lobby
+	k_EGameStatsExitVoteKicked			= 5,		// user has kicked
+	k_EGameStatsExitReturnToMainMenu	= 6,		// user choose to return to main menu
+	k_EGameStatsExitNoHumanPlayers		= 7,		// Not enough human players in game
 };
 
-//used to drive most of the game stat event handlers as well as track basic stats under the hood of CBaseGameStats
-class CSteamWorksGameStatsUploader : public CAutoGameSystemPerFrame, public CGameEventListener
+//-----------------------------------------------------------------------------
+// Purpose: Describes the reason for being killed
+//-----------------------------------------------------------------------------
+enum EGameDeathReasons
 {
-	DECLARE_CLASS_NOBASE( CSteamWorksGameStatsUploader )
-public:
+	k_EGameDeathUnkown					= 0,		// default value. Any map transition that occurs with m_ExitCode set to any value other than this will trigger submission of stats
+	k_EGameDeathKilledByInfected		= 1,		// default value. Any map transition that occurs with m_ExitCode set to any value other than this will trigger submission of stats
+	k_EGameDeathKilledBySurvivor		= 2,		// default value. Any map transition that occurs with m_ExitCode set to any value other than this will trigger submission of stats
+	k_EGameDeathKilledByWorld			= 3,		// default value. Any map transition that occurs with m_ExitCode set to any value other than this will trigger submission of stats
+};
 
-#ifndef	NO_STEAM	
-	CCallResult<CSteamWorksGameStatsUploader, GameStatsSessionIssued_t> m_CallbackSteamSessionInfoIssued;
-	void Steam_OnSteamSessionInfoIssued( GameStatsSessionIssued_t *pResult, bool bError );
-	virtual void OnSteamSessionIssued( GameStatsSessionIssued_t *pResult, bool bError ); // virtual for child classes to be notified
-
-	CCallResult<CSteamWorksGameStatsUploader, GameStatsSessionClosed_t> m_CallbackSteamSessionInfoClosed;
-	void Steam_OnSteamSessionInfoClosed( GameStatsSessionClosed_t *pResult, bool bError );
-	virtual void OnSteamSessionClosed( GameStatsSessionClosed_t *pResult, bool bError ); // virtual for child classes to be notified
-#endif
+typedef CUtlVector< KeyValues* > KeyValueStatList;
 
 
-	// called after entities think
-#if defined ( GAME_DLL )
-	virtual void FrameUpdatePostEntityThink() OVERRIDE;
-#endif
+#if defined(CLIENT_DLL) && !defined(_X360)
+//-------------------------------------------------------------------------------------------------
+/**
+*	Purpose:	Encapsulates all the match making data. 
+*/
+struct C_MakingMakingStats
+{
+	void	Clear( void )
+	{
+		m_bTeamGame = m_bPrivateGame = m_bGroupServer = m_bWasInvited = m_bIsLobbyLeader = false;
+		m_LobbyEnterTime = m_LobbyExitTime = 0;
+		m_ulInvitedIDLobby = m_ulMyXuid = 0;
+		m_iFriendCnt = m_iSkill = 0;
+		m_szSearchType[0] = 0;
+		m_szServerType[0] = 0;	
+		m_szServerName[0] = 0;
+	}
 	
-	void StartSession();
-	void EndSession();
+	// We can't clear the invites in the traditional clear (which gets called when match making starts) because
+	// invites can occur before the match making starts
+	void	ClearInvites( void )
+	{
+		m_InvitedLobbyID.Purge();
+	}
 
-	virtual void WriteSessionRow();
+	bool	m_bTeamGame;
+	bool	m_bPrivateGame;
+	bool	m_bGroupServer;
+	bool	m_bWasInvited;
+	bool	m_bIsLobbyLeader;
+	time_t	m_LobbyEnterTime;
+	time_t	m_LobbyExitTime;
+	char	m_szSearchType[32];
+	char	m_szServerType[32];
+	char	m_szServerName[128];
+	uint64	m_ulInvitedIDLobby;
+	int		m_iFriendCnt;
+	int		m_iSkill;
+	uint64	m_ulMyXuid;
+	CUtlVector< uint64 > m_InvitedLobbyID;
+};
+#endif
 
-	int  GetNumServerConnects() { return m_iServerConnectCount; }
+//used to drive most of the game stat event handlers as well as track basic stats under the hood of CBaseGameStats
+class CSteamWorksGameStatsUploader : public CAutoGameSystem, public CGameEventListener
+#if defined(CLIENT_DLL) && !defined(_X360)
+	, public IMatchEventsSink
+#endif
+{
+public:
+#ifdef	CLIENT_DLL
+#ifndef	_X360
+#ifndef	NO_STEAM
+	STEAM_CALLBACK_MANUAL( CSteamWorksGameStatsUploader, Steam_OnSteamGameStatsIssued_Client, GameStatsSessionIssued_t, m_CallbackSteamSessionInfoIssued_Client );
+	STEAM_CALLBACK_MANUAL( CSteamWorksGameStatsUploader, Steam_OnSteamGameStatsClosed_Client, GameStatsSessionClosed_t, m_CallbackSteamSessionInfoClosed_Client );	
+	STEAM_CALLBACK_MANUAL( CSteamWorksGameStatsUploader, Steam_OnJoinLobby, LobbyEnter_t, m_CallbackSteamOnJoinLobby );
+	STEAM_CALLBACK_MANUAL( CSteamWorksGameStatsUploader, Steam_OnInvitedLobby, GameLobbyJoinRequested_t, m_CallbackSteamOnInvitedLobby );
+#endif
+#endif
+	// Called before rendering
+	virtual void PreRender() {}
+
+	// Gets called each frame
+	virtual void Update( float frametime ) {}
+
+	// Called after rendering
+	virtual void PostRender() {}
+
+	virtual void FireGameEventClient( IGameEvent *event );
+	void		AddClientPerfData( KeyValues *pKV );
+	int			GetFriendCountInGame();
+	void		SetServerSessionID( uint64 serverID );
+#endif
+
+#ifdef	GAME_DLL
+#ifndef	_X360
+#ifndef	NO_STEAM
+	STEAM_GAMESERVER_CALLBACK( CSteamWorksGameStatsUploader, Steam_OnSteamGameStatsIssued_Server, GameStatsSessionIssued_t, m_CallbackSteamSessionInfoIssued_Server );
+	STEAM_GAMESERVER_CALLBACK( CSteamWorksGameStatsUploader, Steam_OnSteamGameStatsClosed_Server, GameStatsSessionClosed_t, m_CallbackSteamSessionInfoClosed_Server );	
+#endif
+#endif
+	// Called each frame before entities think
+	virtual void FrameUpdatePreEntityThink() {}
+	// called after entities think
+	virtual void FrameUpdatePostEntityThink() {}
+	virtual void PreClientUpdate() {}
+	virtual void FireGameEventServer( IGameEvent *event );
+#endif
+
+	// This will end the games "session"
+	void SendSessionStats();
+
+	void SetExitStatus( EGameStatsExitType status );
+	
 	bool IsCollectingDetails() { return m_bCollectingDetails; }
 	bool IsCollectingAnyData() { return m_bCollectingAny; }
 
-	CSteamWorksGameStatsUploader( const char *pszSystemName, const char *pszSessionConVarName );
-	virtual ~CSteamWorksGameStatsUploader();
+	CSteamWorksGameStatsUploader();
 
 	// Init, shutdown
 	// return true on success. false to abort DLL init!
-	virtual bool Init() OVERRIDE;
+	virtual bool Init();
+	virtual void PostInit() {}
+	virtual void Shutdown();
 
-	virtual bool IsPerFrame() OVERRIDE { return true; }
+	// Level init, shutdown
+	virtual void LevelInitPreEntity() {}
+	virtual void LevelInitPostEntity();
+	virtual void LevelShutdownPreEntity() {}
+	virtual void LevelShutdownPostEntity() {}
 
-	virtual void FireGameEvent( IGameEvent *event ) OVERRIDE;
+	virtual void OnSave() {}
+	virtual void OnRestore() {}
+	virtual void SafeRemoveIfDesired() {}
 
-	EResult		AddStatsForUpload( KeyValues *pKV, bool bSendImmediately=true );
+	virtual bool IsPerFrame() { return true; }
+
+	virtual void FireGameEvent( IGameEvent *event );
+	EResult		AddStatsForUpload( KeyValues *pKV );
 	time_t		GetTimeSinceEpoch();
-	void		FlushStats();
 
-	uint32 GetServerIP() { return m_iServerIP; }
-	const char* GetHostName() { return m_pzHostName; }
-	bool IsPassworded() { return m_bPassword; }
-	RTime32 GetStartTime() { return m_StartTime; }
-	RTime32 GetEndTime() { return m_EndTime; }
-	
-	uint64 GetSessionID( void ){ return m_SessionID; }
-	void ClearSessionID();
-		
-	void ResetServerState();
+private:
 
-protected:
-
-	virtual EGameStatsAccountType GetGameStatsAccountType() = 0;
-	bool AccessToSteamAPI();
-	ISteamGameStats* GetInterface();
-
-	// called before a row is committed, allows derived classes to add sessionIDs, etc.
-	virtual void AddSessionIDsToTable( int iTableID ) = 0;
-
-	virtual	void Reset();
-
-	void		UploadCvars();
+	void		Reset();
 	bool		VerifyInterface();
-
-	EResult		RequestSessionID();
-
+	int			GetHumanCountInGame();
+#ifndef	_X360
+	EResult		InitializeSystem();
+	bool		AccessToSteamAPI();
 	EResult		WriteIntToTable( const int value, uint64 iTableID, const char *pzRow );
 	EResult		WriteInt64ToTable( const uint64 value, uint64 iTableID, const char *pzRow );
 	EResult		WriteFloatToTable( const float value, uint64 iTableID, const char *pzRow );
 	EResult		WriteStringToTable( const char *pzValue, uint64 iTableID, const char *pzRow );
+	ISteamGameStats* GetInterface( void );	
 	EResult		ParseKeyValuesAndSendStats( KeyValues *pKV );
-	void		ServerAddressToInt();
 
 	ISteamGameStats*	m_SteamWorksInterface;
+#endif
+	
+
+	EGameStatsExitType	m_ExitCode;
 
 	uint64				m_UserID;
 	uint32				m_iAppID;
-	uint32				m_iServerIP;
 	char				m_pzServerIP[MAX_PATH];
 	char				m_pzMapStart[MAX_PATH];
 	char				m_pzHostName[MAX_PATH];
-	RTime32				m_StartTime;
-	RTime32				m_EndTime;
-	bool				m_bPassword;
-
-
-	// Session IDs
 	uint64				m_SessionID;
-	bool				m_SessionIDRequestUnsent;
-	bool				m_SessionIDRequestPending;
 	bool				m_bCollectingAny;
 	bool				m_bCollectingDetails;
+	RTime32				m_StartTime;
+	RTime32				m_EndTime;
+	int					m_HumanCntInGame;
+	int					m_FriendCntInGame;
 
-	bool				m_ServiceTicking;
-	float				m_LastServiceTick;
-
+	bool				m_RequestingInterface;
 	bool				m_UploadedStats;
 
 	KeyValueStatList	m_StatsToSend;
-	ClientServerSession_t m_ActiveSession;
-	int					m_iServerConnectCount;
-	CUtlString			m_sSessionConVarName;
-	ConVarRef*			m_pSessionConVar;
+
+#ifdef CLIENT_DLL
+	uint64				m_ServerSessionID;
+#endif
+
+#if defined(CLIENT_DLL) && !defined(_X360)
+	C_MakingMakingStats	m_MatchMakingStats;
+	void UpdateIsLobbyLeader( void );
+	void AddMatchMakingStats( void );
+public:
+	virtual void OnEvent( KeyValues *pEvent );
+#endif
 };
-	
-//=============================================================================
-//
-// Helper functions for creating key values
-//
-void AddDataToKV( KeyValues* pKV, const char* name, int data );
-void AddDataToKV( KeyValues* pKV, const char* name, uint64 data );
-void AddDataToKV( KeyValues* pKV, const char* name, float data );
-void AddDataToKV( KeyValues* pKV, const char* name, bool data );
-void AddDataToKV( KeyValues* pKV, const char* name, const char* data );
-void AddDataToKV( KeyValues* pKV, const char* name, const Color& data );
-void AddDataToKV( KeyValues* pKV, const char* name, short data );
-void AddDataToKV( KeyValues* pKV, const char* name, unsigned data );
-void AddDataToKV( KeyValues* pKV, const char* name, const Vector& data );
-void AddPositionDataToKV( KeyValues* pKV, const char* name, const Vector &data );
-//=============================================================================
 
-//=============================================================================
-//
-// Helper functions for creating key values from arrays
-//
-void AddArrayDataToKV( KeyValues* pKV, const char* name, const short *data, unsigned size );
-void AddArrayDataToKV( KeyValues* pKV, const char* name, const byte *data, unsigned size );
-void AddArrayDataToKV( KeyValues* pKV, const char* name, const unsigned *data, unsigned size );
-void AddStringDataToKV( KeyValues* pKV, const char* name, const char *data );
-
-//=============================================================================
-
-
+CSteamWorksGameStatsUploader& GetSteamWorksSGameStatsUploader();
 
 #endif // STEAMWORKS_GAMESTATS_H

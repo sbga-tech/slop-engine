@@ -6,7 +6,6 @@
 //===========================================================================//
 #include "cbase.h"
 #include "precache_register.h"
-#include "tier0/platform.h"
 #include "tier1/keyvalues.h"
 #include "tier2/tier2.h"
 #include "datacache/iresourceaccesscontrol.h"
@@ -168,10 +167,6 @@ void CPrecacheHandler::PrecachePhysicsSounds( const char *pName, bool bPrecache,
 			CacheResource( GAMESOUND, pSoundName, bPrecache, hResourceList, NULL );
 			pSoundName = physprops->GetString( pprop->sounds.walkStepRight );
 			CacheResource( GAMESOUND, pSoundName, bPrecache, hResourceList, NULL );
-			pSoundName = physprops->GetString( pprop->sounds.runStepLeft );
-			CacheResource( GAMESOUND, pSoundName, bPrecache, hResourceList, NULL );
-			pSoundName = physprops->GetString( pprop->sounds.runStepRight );
-			CacheResource( GAMESOUND, pSoundName, bPrecache, hResourceList, NULL );
 		}
 
 		if ( bPhysicsImpactSounds )
@@ -228,15 +223,16 @@ void CPrecacheHandler::CacheResource( PrecacheResourceType_t nType, const char *
 		case PARTICLE_MATERIAL:
 			{
 #ifdef CLIENT_DLL
-				void* nIndex = ParticleMgr()->GetPMaterial( pName );
+				// FIXME: NOTE! This is not 64-bit safe.
+				// Hopefully we can remove PARTICLE_MATERIAL soon though.
+				// It can go away once we retire the old-style particle system
+				int nIndex = (int)( ParticleMgr()->GetPMaterial( pName ) );
 #else
-				void* nIndex = 0;
+				int nIndex = 0;
 #endif
 				if ( pIndex )
 				{
-					void** pIndexMaterial = (void**)pIndex;
-
-					*pIndexMaterial = nIndex;
+					*pIndex = nIndex;
 				}
 			}
 			break;

@@ -6,12 +6,9 @@
 #ifndef _NEXT_BOT_H_
 #define _NEXT_BOT_H_
 
-#include "NextBotInterface.h"
-#include "NextBotManager.h"
-
-#ifdef TERROR
+#include "nextbotinterface.h"
+#include "nextbotmanager.h"
 #include "player_lagcompensation.h"
-#endif
 
 class NextBotCombatCharacter;
 struct animevent_t;

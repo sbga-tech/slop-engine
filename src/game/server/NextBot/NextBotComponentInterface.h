@@ -6,7 +6,7 @@
 #ifndef _NEXT_BOT_COMPONENT_INTERFACE_H_
 #define _NEXT_BOT_COMPONENT_INTERFACE_H_
 
-#include "NextBotEventResponderInterface.h"
+#include "nextboteventresponderinterface.h"
 
 class INextBot;
 class Path;
@@ -80,14 +80,9 @@ inline bool INextBotComponent::ComputeUpdateInterval()
 		return false;
 	}
 
-	// First update - assume a reasonable interval.
-	// We need the very first update to do work, for cases
-	// where the bot was just created and we need to propagate
-	// an event to it immediately.
-	m_curInterval = 0.033f;
-	m_lastUpdateTime = gpGlobals->curtime - m_curInterval;
+	m_lastUpdateTime = gpGlobals->curtime;
 
-	return true;
+	return false;
 }
 
 inline float INextBotComponent::GetUpdateInterval() 

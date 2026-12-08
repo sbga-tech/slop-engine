@@ -1,4 +1,4 @@
-//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright c 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -10,7 +10,8 @@
 #include "physics_bone_follower.h"
 #include "vcollide_parse.h"
 #include "saverestore_utlvector.h"
-
+#include "vphysics2_interface.h"
+#include "vcollide2.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -253,7 +254,6 @@ bool CBoneFollower::Init( CBaseEntity *pOwner, const char *pModelName, solid_t &
 	if ( !pPhysics )
 		return false;
 
-	PhysSetGameFlags( pPhysics, FVPHYSICS_PUSH_PLAYER );
 	// we can't use the default model bounds because each entity is only one bone of the model
 	// so compute the OBB of the physics model and use that.
 	Vector mins, maxs;
@@ -301,18 +301,11 @@ public:
 		Assert(pTmpPhysics);
 		m_pEntity = pEntity;
 		m_pPhysics = m_pEntity->VPhysicsGetObject();
-		if ( m_pPhysics )
-		{
-			m_pEntity->VPhysicsSwapObject( pTmpPhysics );
-		}
-		else
-		{
-			m_pEntity->VPhysicsSetObject( pTmpPhysics );
-		}
+		m_pEntity->m_pPhysicsObject = pTmpPhysics;
 	}
 	~CPhysicsSwapTemp()
 	{
-		m_pEntity->VPhysicsSwapObject( m_pPhysics );
+		m_pEntity->m_pPhysicsObject = m_pPhysics;
 	}
 
 private:
@@ -353,11 +346,10 @@ void CBoneFollower::VPhysicsFriction( IPhysicsObject *pObject, float energy, int
 
 bool CBoneFollower::TestCollision( const Ray_t &ray, unsigned int mask, trace_t& trace )
 {
-	vcollide_t *pCollide = modelinfo->GetVCollide( GetModelIndex() );
-	Assert( pCollide && pCollide->solidCount > m_solidIndex );
-
 	UTIL_ClearTrace( trace );
 
+	vcollide_t *pCollide = modelinfo->GetVCollide( GetModelIndex() );
+	Assert( pCollide && pCollide->solidCount > m_solidIndex );
 	physcollision->TraceBox( ray, pCollide->solids[m_solidIndex], GetAbsOrigin(), GetAbsAngles(), &trace );
 
 	if ( trace.fraction >= 1 )
@@ -483,5 +475,4 @@ void CreateBoneFollowersFromRagdoll( CBaseAnimating *pEntity, CBoneFollowerManag
 			pParse->SkipBlock();
 		}
 	}
-	physcollision->VPhysicsKeyParserDestroy( pParse );
 }

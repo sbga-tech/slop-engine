@@ -7,12 +7,15 @@
 #define _NEXT_BOT_CHASE_PATH_
 
 #include "nav.h"
-#include "NextBotInterface.h"
-#include "NextBotLocomotionInterface.h"
-#include "NextBotChasePath.h"
-#include "NextBotUtil.h"
-#include "NextBotPathFollow.h"
+#include "nextbotinterface.h"
+#include "nextbotlocomotioninterface.h"
+#include "nextbotchasepath.h"
+#include "nextbotutil.h"
+#include "nextbotpathfollow.h"
 #include "tier0/vprof.h"
+
+
+extern ConVar DirectChaseNavCheck;
 
 
 //----------------------------------------------------------------------------------------------
@@ -161,10 +164,10 @@ inline void ChasePath::RefreshPath( INextBot *bot, CBaseEntity *subject, const I
 
 	if ( !m_failTimer.IsElapsed() )
 	{
-// 		if ( bot->IsDebugging( NEXTBOT_PATH ) )
-// 		{
-// 			DevMsg( "%3.2f: bot(#%d) ChasePath::RefreshPath failed. Fail timer not elapsed.\n", gpGlobals->curtime, bot->GetEntity()->entindex() );
-// 		}
+		if ( bot->IsDebugging( NEXTBOT_PATH ) )
+		{
+			DevMsg( "%3.2f: bot(#%d) ChasePath::RefreshPath failed. Fail timer not elapsed.\n", gpGlobals->curtime, bot->GetEntity()->entindex() );
+		}
 		return;
 	}
 
@@ -185,10 +188,10 @@ inline void ChasePath::RefreshPath( INextBot *bot, CBaseEntity *subject, const I
 	if ( IsValid() && !m_throttleTimer.IsElapsed() )
 	{
 		// require a minimum time between repaths, as long as we have a path to follow
-// 		if ( bot->IsDebugging( NEXTBOT_PATH ) )
-// 		{
-// 			DevMsg( "%3.2f: bot(#%d) ChasePath::RefreshPath failed. Rate throttled.\n", gpGlobals->curtime, bot->GetEntity()->entindex() );
-// 		}
+		if ( bot->IsDebugging( NEXTBOT_PATH ) )
+		{
+			DevMsg( "%3.2f: bot(#%d) ChasePath::RefreshPath failed. Rate throttled.\n", gpGlobals->curtime, bot->GetEntity()->entindex() );
+		}
 		return;
 	}
 
@@ -209,7 +212,7 @@ inline void ChasePath::RefreshPath( INextBot *bot, CBaseEntity *subject, const I
 			pathTarget = pPredictedSubjectPos ? *pPredictedSubjectPos : PredictSubjectPosition( bot, subject );
 			isPath = Compute( bot, pathTarget, cost, GetMaxPathLength() );
 		}
-		else if ( subject->MyCombatCharacterPointer() && subject->MyCombatCharacterPointer()->GetLastKnownArea() )
+		else if ( subject->MyCombatCharacterPointer() )
 		{
 			isPath = Compute( bot, subject->MyCombatCharacterPointer(), cost, GetMaxPathLength() );
 		}
@@ -220,6 +223,7 @@ inline void ChasePath::RefreshPath( INextBot *bot, CBaseEntity *subject, const I
 
 		if ( isPath )
 		{
+/* spammy
 			if ( bot->IsDebugging( NEXTBOT_PATH ) )
 			{
 				const float size = 20.0f;			
@@ -227,6 +231,7 @@ inline void ChasePath::RefreshPath( INextBot *bot, CBaseEntity *subject, const I
 
 				DevMsg( "%3.2f: bot(#%d) REPATH\n", gpGlobals->curtime, bot->GetEntity()->entindex() );
 			}
+*/
 
 			m_lastPathSubject = subject;
 
@@ -249,8 +254,12 @@ inline void ChasePath::RefreshPath( INextBot *bot, CBaseEntity *subject, const I
 			// can't reach subject - throttle retry based on range to subject
 			m_failTimer.Start( 0.005f * ( bot->GetRangeTo( subject ) ) );
 			
+			// Set the subject temporarily so the OnMoveToFailure handlers can reference the subject
+			CBaseEntity *pTempSubject = GetSubject();
+			SetSubject( subject );
 			// allow bot to react to path failure
 			bot->OnMoveToFailure( this, FAIL_NO_PATH_EXISTS );
+			SetSubject( pTempSubject );
 
 			if ( bot->IsDebugging( NEXTBOT_PATH ) )
 			{
@@ -278,7 +287,9 @@ class DirectChasePath : public ChasePath
 {
 public:
 
-	DirectChasePath( ChasePath::SubjectChaseType chaseHow = ChasePath::DONT_LEAD_SUBJECT ) : ChasePath( chaseHow )
+	DirectChasePath( ChasePath::SubjectChaseType chaseHow = ChasePath::DONT_LEAD_SUBJECT ) 
+		: ChasePath( chaseHow )
+		, m_bSuccess( false )
 	{
 
 	}
@@ -289,10 +300,15 @@ public:
 		Assert( !pPredictedSubjectPos );
 		bool bComputedPredictedPosition;
 		Vector vecPredictedPosition;
-		if ( !DirectChase( &bComputedPredictedPosition, &vecPredictedPosition, me, victim ) )
+		if ( DirectChase( &bComputedPredictedPosition, &vecPredictedPosition, me, victim ) )
+		{
+			m_bSuccess = true;
+		}
+		else
 		{
 			// path around obstacles to reach our victim
 			ChasePath::Update( me, victim, pathCost, bComputedPredictedPosition ? &vecPredictedPosition : NULL );
+			m_bSuccess = IsValid();
 		}
 		NotifyVictim( me, victim );
 	}
@@ -325,7 +341,12 @@ public:
 		*pPredictedPositionComputed = true;
 		*pPredictedPos = leadVictimPos;
 
-		if ( !mover->IsPotentiallyTraversable( mover->GetFeet(), leadVictimPos  ) )
+		if ( !mover->IsPotentiallyTraversable( mover->GetFeet(), leadVictimPos, ILocomotion::IMMEDIATELY ) )
+		{
+			return false;
+		}
+
+		if ( DirectChaseNavCheck.GetBool() && !TheNavMesh->DoesRayStayWithinMesh( mover->GetFeet(), leadVictimPos ) )
 		{
 			return false;
 		}
@@ -368,6 +389,12 @@ public:
 	}
 
 	void NotifyVictim( INextBot *me, CBaseEntity *victim );
+
+	bool WasUpdateSuccessful() const { return m_bSuccess; }
+
+private:
+
+	bool m_bSuccess;
 };
 
 

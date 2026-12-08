@@ -11,7 +11,7 @@
 #pragma once
 #endif
 
-enum
+enum ETimeConstant
 {
 	TIME_MIDNIGHT	= 0,
 	TIME_DAWN,
@@ -28,8 +28,6 @@ public:
 
 	CWorld();
 	~CWorld();
-
-	static CWorld* GetWorldEntity();
 
 	DECLARE_SERVERCLASS();
 
@@ -68,11 +66,11 @@ public:
 	bool IsColdWorld( void );
 
 	int GetTimeOfDay()	{ return m_iTimeOfDay; }
+	void SetMusicPostFix( const char *szSoundName )	{ m_iszMusicPostFix = AllocPooledString( szSoundName ); }
+	inline const char *GetMusicPostFixString() const { return STRING(m_iszMusicPostFix.Get()); }
 
-#ifdef PORTAL2
-	virtual int Restore( IRestore &restore );
-	int GetMaxBlobCount() const { return m_nMaxBlobCount; }
-#endif
+	void SetStartMusicType( int iCheckpoint ) { m_iStartMusicType = iCheckpoint; }
+	inline int GetStartMusicType() const { return m_iStartMusicType.Get(); }
 
 private:
 	DECLARE_DATADESC();
@@ -92,16 +90,18 @@ private:
 	CNetworkVar( bool, m_bStartDark );
 	CNetworkVar( bool, m_bColdWorld );
 	CNetworkVar( int, m_iTimeOfDay );
-	bool m_bDisplayTitle;
 
-#ifdef PORTAL2
-	CNetworkVar( int, m_nMaxBlobCount );
-#endif
+	// identify per map music
+	CNetworkVar( int, m_iStartMusicType );
+	CNetworkVar( string_t, m_iszMusicPostFix );
+
+	bool m_bDisplayTitle;
 };
 
 
 CWorld* GetWorldEntity();
 extern const char *GetDefaultLightstyleString( int styleIndex );
-
+extern const int GetTimeOfDay();
+extern const bool IsTimeOfDayBetween( int nEarlyTime, int nLateTime );
 
 #endif // WORLD_H

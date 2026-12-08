@@ -12,6 +12,11 @@
 #define _SHARED_FUNCTOR_UTILS_H_
 
 #include "debugoverlay_shared.h"
+#ifdef GAME_DLL
+#include "terrorplayer.h"
+#else
+#include "clientterrorplayer.h"
+#endif
 #include "vprof.h"
 
 //--------------------------------------------------------------------------------------------------------
@@ -36,7 +41,6 @@ public:
 		m_closestPointTestDistance = closestPointTestDistance;
 		m_debug = debug;
 	}
-
 
 	virtual bool operator() ( PlayerType *them )
 	{
@@ -135,7 +139,7 @@ protected:
 	 */
 	virtual bool IsPotentialTarget( PlayerType *them ) const
 	{
-		return true;
+		return !them->IsGhost();
 	}
 
 	PlayerType *m_me;	
@@ -151,6 +155,54 @@ protected:
 	PlayerType *m_target;
 	CUtlVector< PlayerType * > m_allTargets;
 };
+
+
+//--------------------------------------------------------------------------------------------------------
+class AvoidActors
+{
+	CBaseCombatCharacter *m_owner;
+	Vector *m_dest;
+	Vector m_origin;
+	float m_maxSpeed;
+	float m_scale;
+
+public:
+
+	AvoidActors( CBaseCombatCharacter *owner, const Vector &origin, Vector *dest, float maxSpeed, float scale = 1.0f )
+	{
+		m_owner = owner;
+		m_origin = origin;
+		m_dest = dest;
+		m_scale = scale;
+	}
+
+	bool operator()( CBaseCombatCharacter *obj );
+
+	CUtlVector< CBaseCombatCharacter * > m_avoidedActors;
+};
+
+
+//--------------------------------------------------------------------------------------------------------
+class IgnoreGhosts
+{
+	CTraceFilterSimpleList *m_filter;
+
+public:
+	IgnoreGhosts( CTraceFilterSimpleList *filter )
+	{
+		m_filter = filter;
+	}
+
+	bool operator()( CBasePlayer *player )
+	{
+		if ( player->IsGhost() )
+			m_filter->AddEntityToIgnore( player );
+
+		return true;
+	}
+};
+
+
 
 
 #endif

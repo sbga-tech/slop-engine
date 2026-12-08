@@ -1,0 +1,208 @@
+// Chart sampling of the ABI 7 light table (L4D2_LIGHTING_REDESIGN.md 6.3): the one-comparison static chart of a
+// light's cached pixels, the cubic-filtered work chart of a top-N (overlay) light and the visibility the PBR and
+// legacy receivers share. Stage-neutral; the caller owns the receiver position, plane normal and screen pixel.
+#ifndef PBR_LOCAL_SHADOW_HLSLI
+#define PBR_LOCAL_SHADOW_HLSLI
+#include "shadow_dither.hlsli"
+#include "screenspace_contact.hlsli"
+#include "pbr_light_record.hlsli"
+#include "pbr_shadow_atlas.hlsli"
+#include "pbr_sun_shadow.hlsli"
+
+static const float PBR_CUBIC_SHARPNESS = 2.0;
+static const float PBR_CUBIC_JITTER = 0.5;
+
+uint PBR_CubeFace( float3 v )
+{
+	uint result = v.z >= 0.0 ? 4 : 5;
+	float3 a = abs( v );
+	if ( a.x >= a.y && a.x >= a.z ) result = v.x >= 0.0 ? 0 : 1;
+	else if ( a.y >= a.z ) result = v.y >= 0.0 ? 2 : 3;
+	return result;
+}
+
+// One hardware comparison of the cached static chart through the pixel's position, 2x2 filtered by the comparison
+// sampler. A cube light's chart is six consecutive slots: the face that holds the direction light -> receiver is
+// chosen here. Outside the chart's projection the pixel is fully lit (the chart does not cover it).
+float PBR_ShadowStaticCompare( uint slots, float3 lightToReceiver, float3 positionWS )
+{
+	const uint slot = PBR_LightStaticSlot( slots ) + PBR_LightSlotFace( slots, lightToReceiver );
+	float3 texelDepth;
+	if ( !PBR_ShadowSlotProject( slot, positionWS, texelDepth ) )
+		return 1.0;
+	uint width, height;
+	g_PbrStaticAtlas.GetDimensions( width, height );
+	return g_PbrStaticAtlas.SampleCmpLevelZero( g_ShadowCmpSampler, texelDepth.xy / float2( width, height ), texelDepth.z );
+}
+
+// The work chart of a top-N light around one receiver: the home face's projection and the receiver-plane depth
+// gradient the cubic filter needs. The chart's matrices, rects and planes come from the light's overlay slots
+// (PBR_LightOverlaySlot); the light record supplies only the origin the chart is built from.
+struct PBRShadowChart
+{
+	float2 homePlane;
+	float radial;
+	float planeNumerator;
+	uint homeFace;
+	float planeDepthScale;
+	float2 homeDepthGradient;
+	float centerDepth;
+	float2 centerPixel;
+	uint lightIndex;
+	uint4 homeRect;
+	float tanHalfFov;
+	float nearPlane, farPlane;
+	float3 forward, right, up;
+	float3 normal;
+	uint faceCount;
+	bool valid;
+};
+PBRShadowChart PBR_MakeShadowChart( uint lightIndex, PBRLightRecord light, uint slots, float3 p, float3 normal )
+{
+	PBRShadowChart c = (PBRShadowChart)0;
+	c.lightIndex = lightIndex;
+	c.homeFace = 0;
+	c.normal = normal;
+	c.faceCount = ( slots & PBR_LIGHT_SLOT_CUBE ) != 0u ? 6u : 1u;
+	const uint base = PBR_LightOverlaySlot( slots );
+	PBRShadowSlot slot = g_LightShadowSlots[base];
+	c.nearPlane = slot.depthPlaneWeight.x;
+	c.farPlane = slot.depthPlaneWeight.y;
+	const float planeToTexel = slot.depthPlaneWeight.z;
+	c.tanHalfFov = float( slot.rect.z ) / ( 2.0 * planeToTexel );
+	float3 relative = p - light.originRadius.xyz;
+	float radial = length( relative );
+	c.radial = radial;
+	c.planeNumerator = dot( normal, relative );
+	// Admission publishes cubes atomically (all six initialized or all zero).
+	c.valid = slot.rect.z > 2u * DX12_SHADOW_GUARD_TEXELS && c.farPlane > c.nearPlane && c.nearPlane > 0.0 && planeToTexel > 0.0 && radial > 0.0;
+	if ( c.valid )
+	{
+		float3 center = p + normal * ( 0.5 * radial / planeToTexel );
+		relative = center - light.originRadius.xyz;
+		radial = length( relative );
+		c.radial = radial;
+		c.planeNumerator = dot( normal, relative );
+		c.homeFace = c.faceCount == 6u ? PBR_CubeFace( relative ) : 0u;
+		c.homeRect = g_LightShadowSlots[base + c.homeFace].rect;
+		float4 centerPoint = float4( center, 1.0 ), originalPoint = float4( p, 1.0 );
+		float4 clip, originalClip;
+		float4 row = g_LightShadowSlots[base + c.homeFace].worldToClip[0];
+		float3 rightAxis = row.xyz;
+		clip.x = dot( row, centerPoint ); originalClip.x = dot( row, originalPoint );
+		row = g_LightShadowSlots[base + c.homeFace].worldToClip[1];
+		float3 upAxis = row.xyz;
+		clip.y = dot( row, centerPoint ); originalClip.y = dot( row, originalPoint );
+		row = g_LightShadowSlots[base + c.homeFace].worldToClip[2];
+		clip.z = dot( row, centerPoint ); originalClip.z = dot( row, originalPoint );
+		row = g_LightShadowSlots[base + c.homeFace].worldToClip[3];
+		float3 forwardAxis = row.xyz;
+		clip.w = dot( row, centerPoint ); originalClip.w = dot( row, originalPoint );
+		c.valid = clip.w > 0.0 && clip.z >= 0.0 && clip.z <= clip.w && c.radial > 0.0;
+		// The receiver itself may lie on another face than its offset center; that face's projection decides the core.
+		uint originalFace = c.faceCount == 6u ? PBR_CubeFace( p - light.originRadius.xyz ) : 0u;
+		bool otherFace = originalFace != c.homeFace;
+		c.valid = c.valid && ( otherFace || ShadowMap_InCore( originalClip, c.homeRect.w ) );
+		if ( c.valid )
+		{
+			c.homePlane = clip.xy / clip.w * c.tanHalfFov;
+			c.centerDepth = clip.z / clip.w;
+			c.centerPixel = ShadowMap_ClipUV( clip ) * float( c.homeRect.w ) - 0.5;
+			c.forward = normalize( forwardAxis );
+			c.right = normalize( rightAxis );
+			c.up = normalize( upAxis );
+			if ( c.planeNumerator != 0.0 )
+			{
+				c.planeDepthScale = -c.nearPlane / ( 1.0 - c.nearPlane / c.farPlane ) / c.planeNumerator / planeToTexel;
+				c.homeDepthGradient = c.planeDepthScale * float2( dot( c.normal, c.right ), -dot( c.normal, c.up ) );
+			}
+			[branch] if ( otherFace )
+			{
+				float4 otherClip;
+				otherClip.x = dot( g_LightShadowSlots[base + originalFace].worldToClip[0], originalPoint );
+				otherClip.y = dot( g_LightShadowSlots[base + originalFace].worldToClip[1], originalPoint );
+				otherClip.z = dot( g_LightShadowSlots[base + originalFace].worldToClip[2], originalPoint );
+				otherClip.w = dot( g_LightShadowSlots[base + originalFace].worldToClip[3], originalPoint );
+				c.valid = ShadowMap_InCore( otherClip, g_LightShadowSlots[base + originalFace].rect.w );
+			}
+		}
+	}
+	return c;
+}
+// Four texel centers of the work page starting at atlas texel first, ordered top-left, top-right, bottom-left,
+// bottom-right.
+float4 PBR_WorkPageFootprint( int2 first )
+{
+	return float4( g_PbrWorkPage.Load( int3( first, 0 ) ),
+		g_PbrWorkPage.Load( int3( first + int2( 1, 0 ), 0 ) ),
+		g_PbrWorkPage.Load( int3( first + int2( 0, 1 ), 0 ) ),
+		g_PbrWorkPage.Load( int3( first + int2( 1, 1 ), 0 ) ) );
+}
+// 4x4 texel compares around the receiver weighted by a cubic B-spline, then narrowed to about 0.6 texel: a hard edge
+// that is smooth in the receiver position instead of a texel staircase. The kernel is jittered with the view's shadow
+// dither so the temporal upscaler integrates the remaining wobble.
+float PBR_ShadowOverlayCubic( PBRShadowChart c )
+{
+	float2 jitter = g_ShadowDitherActive ? ShadowDither_Rotate( float2( PBR_CUBIC_JITTER, 0.0 ) ) : 0.0;
+	float2 pixel = c.centerPixel + jitter;
+	float2 base = floor( pixel );
+	float2 f = pixel - base;
+	float2 g = 1.0 - f;
+	float2 f2 = f * f;
+	float2 f3 = f2 * f;
+	float2 w0 = g * g * g * ( 1.0 / 6.0 );
+	float2 w1 = f3 * 0.5 - f2 + ( 2.0 / 3.0 );
+	float2 w3 = f3 * ( 1.0 / 6.0 );
+	float2 w2 = 1.0 - w0 - w1 - w3;
+	float4 wx = float4( w0.x, w1.x, w2.x, w3.x );
+	float4 wy = float4( w0.y, w1.y, w2.y, w3.y );
+	int2 origin = int2( base ) + int2( c.homeRect.yz ) - 1;
+	float4 columnReference = ( c.centerDepth + dot( c.homeDepthGradient, jitter - f - 1.0 ) ) + c.homeDepthGradient.x * float4( 0.0, 1.0, 2.0, 3.0 );
+	float visibility = 0.0;
+	[unroll] for ( uint rowIdx = 0; rowIdx < 4; rowIdx += 2 )
+	{
+		float4 left = PBR_WorkPageFootprint( origin + int2( 0, rowIdx ) );
+		float4 right = PBR_WorkPageFootprint( origin + int2( 2, rowIdx ) );
+		float4 top = columnReference + c.homeDepthGradient.y * rowIdx;
+		float4 bottom = top + c.homeDepthGradient.y;
+		visibility += wy[rowIdx] * dot( wx, float4( top <= float4( left.xy, right.xy ) ) );
+		visibility += wy[rowIdx + 1] * dot( wx, float4( bottom <= float4( left.zw, right.zw ) ) );
+	}
+	return saturate( ( visibility - 0.5 ) * PBR_CUBIC_SHARPNESS + 0.5 );
+}
+
+// 4.3: V = lerp( V_static, min( wideFilter * contact, V_static ), overlayWeight ). A light without a static chart is
+// unshadowed on the static side; a top-N light without a valid work chart keeps its static visibility. contact: the
+// receiver has a per-pixel surface whose Bend masks this frame (a detail sprite gathered in the vertex stage has not).
+float PBR_LocalVisibility( uint lightIndex, PBRLightRecord light, uint slots, float3 positionWS, float3 normal, float2 screenPos, bool sample, bool contact, inout uint samples )
+{
+	[branch] if ( !sample )
+		return 1.0;
+	uint staticSlot = PBR_LightStaticSlot( slots );
+	float staticVisibility = 1.0;
+	[branch] if ( staticSlot != PBR_LIGHT_SLOT_NONE )
+	{
+		staticVisibility = PBR_ShadowStaticCompare( slots, positionWS - light.originRadius.xyz, positionWS );
+		++samples;
+	}
+	float visibility = staticVisibility;
+#if !defined( PBR_LEAN )
+	uint overlaySlot = PBR_LightOverlaySlot( slots );
+	[branch] if ( overlaySlot != PBR_LIGHT_SLOT_NONE )
+	{
+		PBRShadowChart chart = PBR_MakeShadowChart( lightIndex, light, slots, positionWS, normal );
+		[branch] if ( chart.valid )
+		{
+			// The contact masks are keyed by the record's static chart slot (the frozen record carries no lightId).
+			float contactVisibility = contact ? DX12_LocalContactVisibility( screenPos, staticSlot ) : 1.0;
+			float dynamicVisibility = min( PBR_ShadowOverlayCubic( chart ) * contactVisibility, staticVisibility );
+			float weight = saturate( g_LightShadowSlots[overlaySlot].depthPlaneWeight.w );
+			visibility = lerp( staticVisibility, dynamicVisibility, weight );
+			samples += 16;
+		}
+	}
+#endif
+	return visibility;
+}
+
+#endif

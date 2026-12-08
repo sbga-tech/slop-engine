@@ -12,7 +12,6 @@
 #include "eventqueue.h"
 #include "mathlib/mathlib.h"
 #include "globalstate.h"
-#include "GameEventListener.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -21,7 +20,7 @@ const int SF_AUTO_FIREONCE		= 0x01;
 const int SF_AUTO_FIREONRELOAD	= 0x02;
 
 
-class CLogicAuto : public CBaseEntity, public CGameEventListener
+class CLogicAuto : public CBaseEntity
 {
 public:
 	DECLARE_CLASS( CLogicAuto, CBaseEntity );
@@ -31,14 +30,13 @@ public:
 
 	int ObjectCaps(void) { return BaseClass::ObjectCaps() & ~FCAP_ACROSS_TRANSITION; }
 
-	virtual void FireGameEvent( IGameEvent *event );					// incoming event processing
-
 	DECLARE_DATADESC();
 
 private:
 
 	// fired no matter why the map loaded
 	COutputEvent m_OnMapSpawn;
+	COutputEvent m_OnDemoMapSpawn;
 
 	// fired for specified types of map loads
 	COutputEvent m_OnNewGame;
@@ -60,6 +58,7 @@ BEGIN_DATADESC( CLogicAuto )
 
 	// Outputs
 	DEFINE_OUTPUT(m_OnMapSpawn, "OnMapSpawn"),
+	DEFINE_OUTPUT(m_OnDemoMapSpawn, "OnDemoMapSpawn"),
 	DEFINE_OUTPUT(m_OnNewGame, "OnNewGame"),
 	DEFINE_OUTPUT(m_OnLoadGame, "OnLoadGame"),
 	DEFINE_OUTPUT(m_OnMapTransition, "OnMapTransition"),
@@ -75,9 +74,6 @@ END_DATADESC()
 //------------------------------------------------------------------------------
 void CLogicAuto::Activate(void)
 {
-	ListenForGameEvent( "round_start" );
-	ListenForGameEvent( "teamplay_round_start" );
-
 	BaseClass::Activate();
 	SetNextThink( gpGlobals->curtime + 0.2 );
 }
@@ -109,11 +105,24 @@ void CLogicAuto::Think(void)
 			m_OnBackgroundMap.FireOutput(NULL, this);
 		}
 
-		m_OnMapSpawn.FireOutput(NULL, this);
+		m_OnMapSpawn.FireOutput( NULL, this );
+
+		if ( IsPressDemoMode() )
+		{
+			m_OnDemoMapSpawn.FireOutput( NULL, this );
+		}
 
 		if ( g_pGameRules->IsMultiplayer() )
 		{
-			m_OnMultiNewMap.FireOutput(NULL, this);
+			// In multiplayer, fire the new map / round events.
+			if ( g_pGameRules->InRoundRestart() )
+			{
+				m_OnMultiNewRound.FireOutput(NULL, this);
+			}
+			else
+			{
+				m_OnMultiNewMap.FireOutput(NULL, this);
+			}
 		}
 
 		if (m_spawnflags & SF_AUTO_FIREONCE)
@@ -123,13 +132,3 @@ void CLogicAuto::Think(void)
 	}
 }
 
-void CLogicAuto::FireGameEvent( IGameEvent *gameEvent )
-{
-	if ( FStrEq( gameEvent->GetName(), "round_start" ) || FStrEq( gameEvent->GetName(), "teamplay_round_start" ) )
-	{
-		if ( g_pGameRules->IsMultiplayer() )
-		{
-			m_OnMultiNewRound.FireOutput(NULL, this);
-		}
-	}
-}

@@ -25,9 +25,9 @@ enum ParticleAttachment_t
 	PATTACH_POINT,					// Create on attachment point, but don't follow
 	PATTACH_POINT_FOLLOW,			// Create on attachment point, and update to follow the entity
 	PATTACH_EYES_FOLLOW,			// Create on eyes of the attached entity, and update to follow the entity
-	PATTACH_OVERHEAD_FOLLOW,		// Create at the top of the entity's bbox
+
 	PATTACH_WORLDORIGIN,			// Used for control points that don't attach to an entity
-	PATTACH_ROOTBONE_FOLLOW,		// Create at the root bone of the entity, and update to follow
+	PATTACH_WATERWAKE,				// Used to create a water wake
 
 	MAX_PATTACH_TYPES,
 };
@@ -36,7 +36,9 @@ extern int GetAttachTypeFromString( const char *pszString );
 
 #define PARTICLE_DISPATCH_FROM_ENTITY		(1<<0)
 #define PARTICLE_DISPATCH_RESET_PARTICLES	(1<<1)
-#define PARTICLE_DISPATCH_ALLOW_DORMANT		(1<<2)
+
+// L4D: swap forward/up
+#define PARTICLE_DISPATCH_SWAP_AXES			(1<<2)
 
 //-----------------------------------------------------------------------------
 // Particle parsing methods
@@ -45,6 +47,9 @@ extern int GetAttachTypeFromString( const char *pszString );
 // Only needs to be called once per game, unless tools change particle definitions
 void ParseParticleEffects( bool bLoadSheets );
 
+void ReloadParticleEffects( bool bLoadSheets );
+void ReloadParticleEffectsMap( bool bLoadSheets );
+
 // Precaches standard particle systems (only necessary on server)
 // Should be called once per level
 void PrecacheStandardParticleSystems( );
@@ -52,16 +57,14 @@ void PrecacheStandardParticleSystems( );
 //-----------------------------------------------------------------------------
 // Particle spawning methods
 //-----------------------------------------------------------------------------
-void DispatchParticleEffect( const char *pszParticleName, ParticleAttachment_t iAttachType, CBaseEntity *pEntity, const char *pszAttachmentName, bool bResetAllParticlesOnEntity = false, int nSplitScreenPlayerSlot = -1, IRecipientFilter *filter = NULL );
-void DispatchParticleEffect( const char *pszParticleName, ParticleAttachment_t iAttachType, CBaseEntity *pEntity = NULL, int iAttachmentPoint = -1, bool bResetAllParticlesOnEntity = false, int nSplitScreenPlayerSlot = -1, IRecipientFilter *filter = NULL, bool bAllowDormantSpawn = false );
-void DispatchParticleEffect( const char *pszParticleName, Vector vecOrigin, QAngle vecAngles, CBaseEntity *pEntity = NULL, int nSplitScreenPlayerSlot = -1, IRecipientFilter *filter = NULL );
+void DispatchParticleEffect( const char *pszParticleName, ParticleAttachment_t iAttachType, CBaseEntity *pEntity, const char *pszAttachmentName, bool bResetAllParticlesOnEntity = false, int nSplitScreenPlayerSlot = -1 );
+void DispatchParticleEffect( const char *pszParticleName, ParticleAttachment_t iAttachType, CBaseEntity *pEntity = NULL, int iAttachmentPoint = -1, bool bResetAllParticlesOnEntity = false, int nSplitScreenPlayerSlot = -1 );
 void DispatchParticleEffect( const char *pszParticleName, const Vector &vecOrigin, const QAngle &vecAngles, ParticleAttachment_t iAttachType, CBaseEntity *pEntity = NULL, int nSplitScreenPlayerSlot = -1 );
-void DispatchParticleEffect( const char *pszParticleName, Vector vecOrigin, Vector vecStart, QAngle vecAngles, CBaseEntity *pEntity = NULL, int nSplitScreenPlayerSlot = -1, IRecipientFilter *filter = NULL );
-void DispatchParticleEffect( int iEffectIndex, Vector vecOrigin, Vector vecStart, QAngle vecAngles, CBaseEntity *pEntity = NULL, int nSplitScreenPlayerSlot = -1, IRecipientFilter *filter = NULL );
-void DispatchParticleEffectLink( const char *pszParticleName, ParticleAttachment_t iAttachType, CBaseEntity *pEntity = NULL, CBaseEntity *pOtherEntity = NULL, int iAttachmentPoint = -1, bool bResetAllParticlesOnEntity = false, int nSplitScreenPlayerSlot = -1 );
+void DispatchParticleEffect( const char *pszParticleName, Vector vecOrigin, QAngle vecAngles, CBaseEntity *pEntity = NULL, bool bSwapAxes = false, int nSplitScreenPlayerSlot = -1 );
+void DispatchParticleEffect( const char *pszParticleName, Vector vecOrigin, Vector vecStart, QAngle vecAngles, CBaseEntity *pEntity = NULL, bool bSwapAxes = false, int nSplitScreenPlayerSlot = -1 );
+void DispatchParticleEffect( int iEffectIndex, Vector vecOrigin, Vector vecStart, QAngle vecAngles, CBaseEntity *pEntity = NULL, bool bSwapAxes = false, int nSplitScreenPlayerSlot = -1 );
 void DispatchParticleEffect( int iEffectIndex, const Vector &vecOrigin, const QAngle &vecAngles, ParticleAttachment_t iAttachType, CBaseEntity *pEntity = NULL, int nSplitScreenPlayerSlot = -1 );
 void StopParticleEffects( CBaseEntity *pEntity );
-void StopParticleEffect( CBaseEntity *pEntity, const char *pszParticleName );
 
 
 #endif // PARTICLE_PARSE_H

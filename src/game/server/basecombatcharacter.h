@@ -8,32 +8,33 @@
 #ifndef BASECOMBATCHARACTER_H
 #define BASECOMBATCHARACTER_H
 
+#include <limits.h>
+#include "weapon_proficiency.h"
+
 #ifdef _WIN32
 #pragma once
 #endif
 
+#include "cbase.h"
+#include "baseentity.h"
 #include "baseflex.h"
 #include "damagemodifier.h"
 #include "utllinkedlist.h"
 #include "ai_hull.h"
 #include "ai_utils.h"
 #include "physics_impact_damage.h"
-#include <limits.h>
-#include "weapon_proficiency.h"
-
-#if defined( PORTAL2 )
-// HACK, Should come from game specific enum...
-#include "weapons_portal.h"
-#elif defined( CSTRIKE_DLL )
-#else
-#define WEAPON_MAX 32   
+#ifdef TERROR
+#include "terrorshared.h" // terror
+#include "tier1/utlmap.h"
+#include "cs_weapon_parse.h"
 #endif
 
+#include "querycache.h"
+
+class CNavArea;
 class CScriptedTarget;
 typedef CHandle<CBaseCombatWeapon> CBaseCombatWeaponHandle;
 struct fogparams_t;
-
-class CNavArea;
 
 // -------------------------------------
 //  Capability Bits
@@ -91,14 +92,7 @@ enum Disposition_t
 	D_HT,		// Hate
 	D_FR,		// Fear
 	D_LI,		// Like
-	D_NU,		// Neutral
-
-	// The following are duplicates of the above, only with friendlier names
-	D_ERROR = D_ER,		// Undefined - error
-	D_HATE = D_HT,		// Hate
-	D_FEAR = D_FR,		// Fear
-	D_LIKE = D_LI,		// Like
-	D_NEUTRAL = D_NU,	// Neutral
+	D_NU		// Neutral
 };
 
 const int DEF_RELATIONSHIP_PRIORITY = INT_MIN;
@@ -107,8 +101,6 @@ struct Relationship_t
 {
 	EHANDLE			entity;			// Relationship to a particular entity
 	Class_T			classType;		// Relationship to a class  CLASS_NONE = not class based (Def. in baseentity.h)
-	int				faction;		// Relationship to a faction FACTION_NONE = not faction based
-
 	Disposition_t	disposition;	// D_HT (Hate), D_FR (Fear), D_LI (Like), D_NT (Neutral)
 	int				priority;		// Relative importance of this relationship (higher numbers mean more important)
 
@@ -135,6 +127,13 @@ public:
 
 	virtual void		Spawn( void );
 
+	#define INVALID_SPAWN_ID -1
+	int GetSpawnID( void ) const			// return an ID guaranteed unique for each spawned item (ie: the same ent spawning again gets a new spawnID)
+	{
+		return m_spawnID;
+	}
+
+
 	virtual void		Precache();
 
 	virtual int			Restore( IRestore &restore );
@@ -149,20 +148,20 @@ public:
 	static void			ResetVisibilityCache( CBaseCombatCharacter *pBCC = NULL );
 
 #ifdef PORTAL
-	virtual	bool		FVisibleThroughPortal( const CPortal_Base2D *pPortal, CBaseEntity *pEntity, int traceMask = MASK_BLOCKLOS, CBaseEntity **ppBlocker = NULL );
+	virtual	bool		FVisibleThroughPortal( const CProp_Portal *pPortal, CBaseEntity *pEntity, int traceMask = MASK_BLOCKLOS, CBaseEntity **ppBlocker = NULL );
 #endif
 
 	virtual bool		FInViewCone( CBaseEntity *pEntity );
 	virtual bool		FInViewCone( const Vector &vecSpot );
 
 #ifdef PORTAL
-	virtual CPortal_Base2D*	FInViewConeThroughPortal( CBaseEntity *pEntity );
-	virtual CPortal_Base2D*	FInViewConeThroughPortal( const Vector &vecSpot );
+	virtual CProp_Portal*	FInViewConeThroughPortal( CBaseEntity *pEntity );
+	virtual CProp_Portal*	FInViewConeThroughPortal( const Vector &vecSpot );
 #endif
 
 	virtual bool		FInAimCone( CBaseEntity *pEntity );
 	virtual bool		FInAimCone( const Vector &vecSpot );
-	
+
 	virtual bool		ShouldShootMissTarget( CBaseCombatCharacter *pAttacker );
 	virtual CBaseEntity *FindMissTarget( void );
 
@@ -178,7 +177,7 @@ public:
 	virtual Vector		EyeDirection2D( void ) 	{ return HeadDirection2D( );  }; // No eye motion so just return head dir
 	virtual Vector		EyeDirection3D( void ) 	{ return HeadDirection3D( );  }; // No eye motion so just return head dir
 
-	virtual void SetTransmit( CCheckTransmitInfo *pInfo, bool bAlways );
+	virtual void		SetTransmit( CCheckTransmitInfo *pInfo, bool bAlways );
 
 
 	// -----------------------
@@ -195,6 +194,7 @@ public:
 	virtual float		GetFogObscuredRatio( CBaseEntity *target ) const;	///< return 0-1 ratio where zero is not obscured, and 1 is completely obscured
 	virtual float		GetFogObscuredRatio( float range ) const;		///< return 0-1 ratio where zero is not obscured, and 1 is completely obscured
 	virtual bool		GetFogParams( fogparams_t *fog ) const;			///< return the current fog parameters
+
 
 	// -----------------------
 	// Vision
@@ -223,14 +223,20 @@ public:
 	// Footsteps
 	// -----------------------
 	void PlayFootstepSound( const Vector& origin, bool leftFoot, bool feetInWater, bool kneesInWater, bool jumping = false );
-	virtual void OnFootstep( const Vector& origin, bool leftFoot, bool feetInWater, bool kneesInWater, bool jumping ) {}
+	virtual void OnFootstep( const Vector& origin, bool leftFoot, bool jumping ) {}
+
+	virtual surfacedata_t *GetGroundSurface( void ) const;
+	virtual const char *GetFootstepSound( const char *baseSound, bool rightFoot, float speed, bool jumping ) const { return baseSound; }
+	virtual bool AreFootstepsAudible( void ) const { return !(GetFlags() & (FL_FROZEN|FL_ATCONTROLS)); }
+	virtual bool IsFootstepAudible( float speed, bool jumping ) const { return true; }
+	virtual float GetFootstepRunThreshold( void ) const;
 
 	// -----------------------
 	// Ammo
 	// -----------------------
 	virtual int			GiveAmmo( int iCount, int iAmmoIndex, bool bSuppressSound = false );
 	int					GiveAmmo( int iCount, const char *szName, bool bSuppressSound = false );
-	void				RemoveAmmo( int iCount, int iAmmoIndex );
+	virtual void		RemoveAmmo( int iCount, int iAmmoIndex );
 	void				RemoveAmmo( int iCount, const char *szName );
 	void				RemoveAllAmmo( );
 	int					GetAmmoCount( int iAmmoIndex ) const;
@@ -246,7 +252,7 @@ public:
 	void				Weapon_SetActivity( Activity newActivity, float duration );
 	virtual void		Weapon_FrameUpdate( void );
 	virtual void		Weapon_HandleAnimEvent( animevent_t *pEvent );
-	virtual CBaseCombatWeapon*	Weapon_OwnsThisType( const char *pszWeapon, int iSubType = 0 ) const;  // True if already owns a weapon of this class
+	CBaseCombatWeapon*	Weapon_OwnsThisType( const char *pszWeapon, int iSubType = 0 ) const;  // True if already owns a weapon of this class
 	virtual bool		Weapon_CanUse( CBaseCombatWeapon *pWeapon );		// True is allowed to use this class of weapon
 	virtual void		Weapon_Equip( CBaseCombatWeapon *pWeapon );			// Adds weapon to player
 	virtual bool		Weapon_EquipAmmoOnly( CBaseCombatWeapon *pWeapon );	// Adds weapon ammo to player, leaves weapon
@@ -259,10 +265,8 @@ public:
 	virtual	bool		Weapon_CanSwitchTo(CBaseCombatWeapon *pWeapon);
 	virtual bool		Weapon_SlotOccupied( CBaseCombatWeapon *pWeapon );
 	virtual CBaseCombatWeapon *Weapon_GetSlot( int slot ) const;
-	virtual CBaseCombatWeapon *Weapon_GetPosition( int pos ) const;
-
 	CBaseCombatWeapon	*Weapon_GetWpnForAmmo( int iAmmoIndex );
-	virtual bool		ShouldPickupItemSilently( CBaseCombatCharacter *pNewOwner ) { return false; }
+
 
 	// For weapon strip
 	void				Weapon_DropAll( bool bDisallowWeaponPickup = false );
@@ -283,23 +287,18 @@ public:
 	virtual int				OnTakeDamage_Dying( const CTakeDamageInfo &info );
 	virtual int				OnTakeDamage_Dead( const CTakeDamageInfo &info );
 
-	void UpdateHealthApproach( void );
-	void AddHealthApproach( int nHealthToAdd );
-
 	virtual float			GetAliveDuration( void ) const;			// return time we have been alive (only valid when alive)
 
 	virtual void 			OnFriendDamaged( CBaseCombatCharacter *pSquadmate, CBaseEntity *pAttacker ) {}
 	virtual void 			NotifyFriendsOfDamage( CBaseEntity *pAttackerEntity ) {}
 	virtual bool			HasEverBeenInjured( int team = TEAM_ANY ) const;			// return true if we have ever been injured by a member of the given team
 	virtual float			GetTimeSinceLastInjury( int team = TEAM_ANY ) const;		// return time since we were hurt by a member of the given team
-	RelativeDamagedDirection_t GetLastInjuryRelativeDirection( void ) { return m_nRelativeDirectionOfLastInjury; }
 
-	uint32					GetLastDamageTypeFlags( void ) const { return m_uiLastDamageTypeFlags; }
 
 	virtual void			OnPlayerKilledOther( CBaseEntity *pVictim, const CTakeDamageInfo &info ) {}
 
-	// utility function to calc damage force
-	virtual Vector			CalcDeathForceVector( const CTakeDamageInfo &info );
+		// utility function to calc damage force
+	Vector					CalcDamageForceVector( const CTakeDamageInfo &info );
 
 	virtual int				BloodColor();
 	virtual Activity		GetDeathActivity( void );
@@ -315,7 +314,6 @@ public:
 
 	// Character killed (only fired once)
 	virtual void			Event_Killed( const CTakeDamageInfo &info );
-	virtual bool			ShouldDropActiveWeaponWhenKilled() { return true; }
 
 	// Killed a character
 	void InputKilledNPC( inputdata_t &inputdata );
@@ -337,16 +335,14 @@ public:
 	CBaseEntity				*FindHealthItem( const Vector &vecPosition, const Vector &range );
 
 
-	virtual CBaseEntity		*CheckTraceHullAttack( float flDist, const Vector &mins, const Vector &maxs, float flDamage, int iDmgType, float forceScale = 1.0f, bool bDamageAnyNPC = false );
-	virtual CBaseEntity		*CheckTraceHullAttack( const Vector &vStart, const Vector &vEnd, const Vector &mins, const Vector &maxs, float flDamage, int iDmgType, float flForceScale = 1.0f, bool bDamageAnyNPC = false );
+	virtual CBaseEntity		*CheckTraceHullAttack( float flDist, const Vector &mins, const Vector &maxs, int iDamage, int iDmgType, float forceScale = 1.0f, bool bDamageAnyNPC = false );
+	virtual CBaseEntity		*CheckTraceHullAttack( const Vector &vStart, const Vector &vEnd, const Vector &mins, const Vector &maxs, int iDamage, int iDmgType, float flForceScale = 1.0f, bool bDamageAnyNPC = false );
 
 	virtual CBaseCombatCharacter *MyCombatCharacterPointer( void ) { return this; }
 
 	// VPHYSICS
 	virtual void			VPhysicsShadowCollision( int index, gamevcollisionevent_t *pEvent );
-#if !defined( PORTAL2 )
 	virtual void			VPhysicsUpdate( IPhysicsObject *pPhysics );
-#endif
 	float					CalculatePhysicsStressDamage( vphysics_objectstress_t *pStressOut, IPhysicsObject *pPhysics );
 	void					ApplyStressDamage( IPhysicsObject *pPhysics, bool bRequireLargeObject );
 
@@ -358,8 +354,6 @@ public:
 
 	virtual Disposition_t	IRelationType( CBaseEntity *pTarget );
 	virtual int				IRelationPriority( CBaseEntity *pTarget );
-
-	virtual void			SetLightingOriginRelative( CBaseEntity *pLightingOrigin );
 
 protected:
 	Relationship_t			*FindEntityRelationship( CBaseEntity *pTarget );
@@ -380,9 +374,7 @@ public:
 	int					WeaponCount() const;
 	CBaseCombatWeapon*	GetWeapon( int i ) const;
 	bool				RemoveWeapon( CBaseCombatWeapon *pWeapon );
-	virtual void		RemoveAllWeapons();
-	virtual void		RemoveAllWearables( void );
-	virtual void		RemoveWeaponOnPlayer( CBaseCombatWeapon *pWeapon );
+	void				RemoveAllWeapons();
 	WeaponProficiency_t GetCurrentWeaponProficiency() { return m_CurrentWeaponProficiency; }
 	void				SetCurrentWeaponProficiency( WeaponProficiency_t iProficiency ) { m_CurrentWeaponProficiency = iProficiency; }
 	virtual WeaponProficiency_t CalcWeaponProficiency( CBaseCombatWeapon *pWeapon );
@@ -394,22 +386,12 @@ public:
 	static void			InitInteractionSystem();
 
 	// Relationships
-	static void			SetDefaultFactionRelationship(int nFaction, int nFactionTarget, Disposition_t nDisposition, int nPriority);
-	Disposition_t		GetFactionRelationshipDisposition( int nFaction );
 	static void			AllocateDefaultRelationships( );
-	static void			AllocateDefaultFactionRelationships( );
 	static void			SetDefaultRelationship( Class_T nClass, Class_T nClassTarget,  Disposition_t nDisposition, int nPriority );
 	Disposition_t		GetDefaultRelationshipDisposition( Class_T nClassTarget );
 	virtual void		AddEntityRelationship( CBaseEntity *pEntity, Disposition_t nDisposition, int nPriority );
 	virtual bool		RemoveEntityRelationship( CBaseEntity *pEntity );
 	virtual void		AddClassRelationship( Class_T nClass, Disposition_t nDisposition, int nPriority );
-	virtual void		AddFactionRelationship(int nFaction, Disposition_t nDisposition, int nPriority);
-
-	// Factions
-	static int			GetNumFactions( void );
-	static CUtlVector<EHANDLE> *GetEntitiesInFaction( int nFaction );
-	int					GetFaction( void ) const { return m_nFaction; }
-	virtual void		ChangeFaction( int nNewFaction );
 
 	virtual void		ChangeTeam( int iTeamNum );
 
@@ -451,11 +433,35 @@ public:
 	virtual void OnNavAreaChanged( CNavArea *enteredArea, CNavArea *leftArea ) { }	// invoked (by UpdateLastKnownArea) when we enter a new nav area (or it is reset to NULL)
 	virtual void OnNavAreaRemoved( CNavArea *removedArea );
 
+#ifdef TERROR
+	virtual ZombieClassType GetClass( void ) const; //TERROR
+	bool IsA( ZombieClassType type ) const;						// return true if this zombie is of the given type
+	virtual bool CanBeA( ZombieClassType type ) const;
+
+	virtual void OnHitByVomitJar( CBaseCombatCharacter *pAttacker ) {}
+	virtual bool IsIT( void ) const { return false; }
+
 	// -----------------------
 	// Notification from INextBots.
 	// -----------------------
 	virtual void OnPursuedBy( INextBot * RESTRICT pPursuer ){} // called every frame while pursued by a bot in DirectChase.
 
+#endif
+	virtual bool IsGhost( void ) const { return false; } // TERROR
+
+#ifdef PORTAL2
+	START_BRANCHING_SINGLETON_DEFINITION( CPhotoPlacementQuery )
+	{
+	public:
+		virtual bool GetPlacementPosition_NoHelper( CaptureInfo_t &captureInfo, CheckPlacementData_t &placementData, Vector &positionOut, QAngle &anglesOut );
+
+	protected:
+		virtual CameraInfo_ScaleData_t *GetSimpleScales( void );
+	};
+	END_BRANCHING_SINGLETON_DEFINITION( CPhotoPlacementQuery );
+
+	virtual void OnReleased( void );
+#endif // PORTAL2
 
 public:
 	// returns the last body region that took damage
@@ -480,43 +486,36 @@ protected:
 	string_t	m_RelationshipString;	// Used to load up relationship keyvalues
 	float		m_impactEnergyScale;// scale the amount of energy used to calculate damage this ent takes due to physics
 
+#ifdef TERROR
+	byte		m_weaponIDToIndex[WEAPON_MAX];
+#endif
+
 public:
 	static int					GetInteractionID();	// Returns the next interaction #
-	
-	float		GetTimeOfLastInjury( void ) const {  return m_flTimeOfLastInjury; };
 
 protected:
 	// Visibility-related stuff
 	bool ComputeLOS( const Vector &vecEyePosition, const Vector &vecTarget ) const;
+	bool ComputeLOS( const CBaseEntity *pEntity, EEntityOffsetMode_t entityOffsetMode, const CBaseEntity *pTargetEntity, EEntityOffsetMode_t targetEntityOffsetMode ) const;
+
 private:
 	bool ComputeTargetIsInDarkness( const Vector &vecEyePosition, CNavArea *pTargetNavArea, const Vector &vecTargetPos ) const;
 
-protected:
 	// For weapon strip
 	void ThrowDirForWeaponStrip( CBaseCombatWeapon *pWeapon, const Vector &vecForward, Vector *pVecThrowDir );
 	void DropWeaponForWeaponStrip( CBaseCombatWeapon *pWeapon, const Vector &vecForward, const QAngle &vecAngles, float flDiameter );
 
-protected:
+private:
 	friend class CScriptedTarget; // needs to access GetInteractionID()
 	
 	static int					m_lastInteraction;	// Last registered interaction #
 	static Relationship_t**		m_DefaultRelationship;
-	static Relationship_t**		m_FactionRelationship;
-	static CUtlVector< CUtlVector< EHANDLE> > m_aFactions;
 
-public:
 	// attack/damage
-	CNetworkVar( int, m_LastHitGroup );			// the last body region that took damage
-
-private:
+	int					m_LastHitGroup;			// the last body region that took damage
 	float				m_flDamageAccumulator;	// so very small amounts of damage do not get lost.
 	int					m_iDamageCount;			// # of times NPC has been damaged.  used for tracking 1-shot kills.
 	
-	CUtlVector<float>	m_vecStackedHealthShots;
-	CTakeDamageInfo		m_LastDamageInfo;
-	float				m_flHealthPendingRoundoff;
-	float				m_flLastHealthApproachThinkTime;
-
 	// Weapon proficiency gets calculated each time an NPC changes his weapon, and then
 	// cached off as the CurrentWeaponProficiency.
 	WeaponProficiency_t m_CurrentWeaponProficiency;
@@ -525,7 +524,6 @@ private:
 	//  Relationships
 	// ---------------
 	CUtlVector<Relationship_t>		m_Relationship;						// Array of relationships
-	int								m_nFaction;
 
 	// Used by trigger_fog to manage when the character is touching multiple fog triggers simultaneously.
 	// The one at the HEAD of the list is always the current fog trigger for the character.
@@ -539,6 +537,8 @@ protected:
 	CNetworkArray( CBaseCombatWeaponHandle, m_hMyWeapons, MAX_WEAPONS );
 	CNetworkHandle( CBaseCombatWeapon, m_hActiveWeapon );
 
+	friend class CCleanupDefaultRelationShips;
+	
 	IntervalTimer m_aliveTimer;
 
 	unsigned int m_hasBeenInjured;							// bitfield corresponding to team ID that did the injury	
@@ -552,18 +552,15 @@ protected:
 	};
 	DamageHistory m_damageHistory[ MAX_DAMAGE_TEAMS ];
 
-	CNetworkVar( float, m_flTimeOfLastInjury );
-	CNetworkVar( RelativeDamagedDirection_t, m_nRelativeDirectionOfLastInjury );
-
-	// CNetworkVar( uint32, m_uiLastDamageTypeFlags );
-	uint32 m_uiLastDamageTypeFlags;
-
 	// last known navigation area of player - NULL if unknown
 	CNavArea *m_lastNavArea;
 	CAI_MoveMonitor m_NavAreaUpdateMonitor;
 	int m_registeredNavTeam;	// ugly, but needed to clean up player team counts in nav mesh
-	
-	friend class CCleanupDefaultRelationShips;
+
+	CountdownTimer m_footstepTimer;
+
+	static int m_nextSpawnID;
+	int m_spawnID;
 };
 
 
@@ -572,12 +569,44 @@ inline float CBaseCombatCharacter::GetAliveDuration( void ) const
 	return m_aliveTimer.GetElapsedTime();
 }
 
+//--------------------------------------------------------------------------------------------------------
+#ifdef TERROR
+inline ZombieClassType CBaseCombatCharacter::GetClass( void ) const
+{
+	return NUM_ZOMBIE_CLASSES;
+}
+
+//--------------------------------------------------------------------------------------------------------
+inline bool CBaseCombatCharacter::IsA( ZombieClassType type ) const
+{
+	return GetTeamNumber() == TEAM_ZOMBIE && (type == GetClass());
+}
+
+//--------------------------------------------------------------------------------------------------------
+inline bool CBaseCombatCharacter::CanBeA( ZombieClassType type ) const
+{
+	return false;
+}
+
+#endif
+
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 inline int	CBaseCombatCharacter::WeaponCount() const
 {
 	return MAX_WEAPONS;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : i - 
+//-----------------------------------------------------------------------------
+inline CBaseCombatWeapon *CBaseCombatCharacter::GetWeapon( int i ) const
+{
+	Assert( (i >= 0) && (i < MAX_WEAPONS) );
+	return m_hMyWeapons[i].Get();
 }
 
 EXTERN_SEND_TABLE(DT_BaseCombatCharacter);
@@ -608,5 +637,6 @@ public:
 	float				m_flForceScale;
 	bool				m_bDamageAnyNPC;
 };
+
 
 #endif // BASECOMBATCHARACTER_H

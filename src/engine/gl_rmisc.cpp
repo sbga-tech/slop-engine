@@ -9,6 +9,7 @@
 
 // HDRFIXME: reduce the number of include files here.
 #include "render_pch.h"
+#include "hlight_engine.h"
 #include "cdll_int.h"
 #include "client_class.h"
 #include "icliententitylist.h"
@@ -184,6 +185,10 @@ CON_COMMAND_F( r_cleardecals, "Usage r_cleardecals <permanent>.", FCVAR_CLIENTCM
 //-----------------------------------------------------------------------------
 void R_LoadWorldGeometry( bool bDXChange )
 {
+	// §5.5 high-resolution lightmaps: the renderer keeps the overlay identity it may have to restore across the
+	// rebuild below; it only does so while the current map's lightmaps are captured.
+	const bool hlightCaptured = hlight_engine::GeometryEnter();
+
 	CUtlVector< uint32 > paintData;
 	if ( g_PaintManager.m_bShouldRegister )
 	{
@@ -249,6 +254,9 @@ void R_LoadWorldGeometry( bool bDXChange )
 		g_PaintManager.LoadPaintmapDataRLE( paintData );
 		paintData.Purge();
 	}
+
+	// §5.5 high-resolution lightmaps: the pages the rebuild just packed, and the restored overlay coordinates.
+	hlight_engine::GeometryExit( hlightCaptured );
 }
 
 
@@ -266,6 +274,10 @@ void R_LevelInit( void )
 	VPROF_BUDGET( "R_LevelInit", VPROF_BUDGETGROUP_OTHER_NETWORKING );
 
 	Assert( g_ClientDLL );
+
+	// §5.5 high-resolution lightmaps: the captured face domain and its enhanced asset exist before this level
+	// builds world meshes from the material vertex formats.
+	hlight_engine::LevelInitEnter();
 
 	r_framecount = 1; 
 	R_ResetLightStyles();
@@ -316,6 +328,9 @@ void R_LevelInit( void )
 	
 	// Build the overlay fragments.
 	OverlayMgr()->CreateFragments();
+
+	// §5.5 high-resolution lightmaps: the lightmap pages and overlay fragments this level just built.
+	hlight_engine::LevelInitExit();
 
 	COM_TimestampedLog( "R_LevelInit: Finish" );
 	g_RendererInLevel = true;

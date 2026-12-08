@@ -4038,6 +4038,42 @@ bool CBaseFileSystem::HandleOpenFromZipFile( CFileOpenInfo &openInfo )
 	}
 }
 
+// An absolute path can name a file inside a mounted VPK, <vpk>\<relative path>, which is what FindFileAbsoluteList
+// returns for VPK matches. L4D2's filesystem opens those; its matchmaking loads modes/*.txt that way.
+bool CBaseFileSystem::HandleOpenFromVPKFile( CFileOpenInfo &openInfo )
+{
+#ifdef SUPPORT_VPK
+	char *pVPKExt = V_stristr( openInfo.m_AbsolutePath, ".vpk" );
+	if ( !pVPKExt || pVPKExt[4] != CORRECT_PATH_SEPARATOR || !pVPKExt[5] )
+		return false;
+
+	pVPKExt[4] = '\0';
+	const char *pRelativeFileName = pVPKExt + 5;
+	for ( int i = 0; i < m_VPKFiles.Count(); i++ )
+	{
+		if ( Q_stricmp( m_VPKFiles[i]->FullPathName(), openInfo.m_AbsolutePath ) )
+			continue;
+
+		CPackedStoreFileHandle fHandle = m_VPKFiles[i]->OpenFile( pRelativeFileName );
+		if ( !fHandle )
+			break;
+
+		openInfo.m_pFileHandle = new CFileHandle( this );
+		openInfo.m_pFileHandle->m_VPKHandle = fHandle;
+		openInfo.m_pFileHandle->m_type = FT_NORMAL;
+		openInfo.m_pFileHandle->m_nLength = fHandle.m_nFileSize;
+		openInfo.SetResolvedFilename( openInfo.m_pFileName );
+		openInfo.m_bLoadedFromSteamCache = false;
+		openInfo.m_bSteamCacheOnly = false;
+		openInfo.m_pVPKFile = m_VPKFiles[i];
+		openInfo.HandleFileCRCTracking( pRelativeFileName, false );
+		return true;
+	}
+	pVPKExt[4] = CORRECT_PATH_SEPARATOR;
+#endif
+	return false;
+}
+
 void CBaseFileSystem::HandleOpenFromPackFile( CPackFile *pPackFile, CFileOpenInfo &openInfo )
 {
 	openInfo.m_pFileHandle = pPackFile->OpenFile( openInfo.m_pFileName, openInfo.m_pOptions );
@@ -4171,6 +4207,12 @@ FileHandle_t CBaseFileSystem::FindFile(
 
 		// Check if it's of the form C:/a/b/c/blah.zip/materials/blah.vtf
 		if ( HandleOpenFromZipFile( openInfo ) )
+		{
+			return (FileHandle_t)openInfo.m_pFileHandle;
+		}
+
+		// Check if it's of the form C:/a/b/c/pak01_dir.vpk/materials/blah.vtf
+		if ( HandleOpenFromVPKFile( openInfo ) )
 		{
 			return (FileHandle_t)openInfo.m_pFileHandle;
 		}
@@ -6253,6 +6295,11 @@ void CBaseFileSystem::FindFileAbsoluteList( CUtlVector< CUtlString > &outAbsolut
 	//
 	// Now that we have searched the filesystem let's look in the VPK files
 	//
+	// VPK file matches come back as bare names from the wildcard's directory; qualify them with that directory
+	// so the result opens as <vpk>\<dir>\<file> (see HandleOpenFromVPKFile), as L4D2's absolute listing does.
+	char szWildCardDir[MAX_PATH];
+	V_ExtractFilePath( pWildCard, szWildCardDir, sizeof( szWildCardDir ) );
+
 	FOR_EACH_VEC( m_VPKFiles, i )
 	{
 		CUtlStringList dirMatchesFromVPK, fileMatchesFromVPK;
@@ -6268,7 +6315,9 @@ void CBaseFileSystem::FindFileAbsoluteList( CUtlVector< CUtlString > &outAbsolut
 		FOR_EACH_VEC( fileMatchesFromVPK, j )
 		{
 			char result[MAX_PATH];
-			V_ComposeFileName( m_VPKFiles[i]->FullPathName(), fileMatchesFromVPK[j], result, sizeof(result) );
+			V_snprintf( result, sizeof( result ), "%s%c%s%s", m_VPKFiles[i]->FullPathName(), CORRECT_PATH_SEPARATOR,
+				szWildCardDir, fileMatchesFromVPK[j] );
+			V_FixSlashes( result );
 			outAbsolutePathNames.AddToTail( result );
 		}
 	}

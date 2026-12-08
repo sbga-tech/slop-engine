@@ -3,6 +3,14 @@
 #ifndef _TREE_SWAY_H
 #define _TREE_SWAY_H
 
+#if defined( _PS3 )
+#define hlsl_float4x3_element( MATRIX,ROW4,COL3 ) ((MATRIX)[COL3][ROW4])
+#define hlsl_float4x3 float3x4
+#else
+#define hlsl_float4x3_element( MATRIX,ROW4,COL3 ) ((MATRIX)[ROW4][COL3])
+#define hlsl_float4x3 float4x3
+#endif
+
 // Tree sway vertex animation function. Requires a number of global variables to be defined. See vertexlit_and_unlit_generic_vs20.fxc or depthwrite_vs20.fxc for details.
 
 // Tree sway mode 2:

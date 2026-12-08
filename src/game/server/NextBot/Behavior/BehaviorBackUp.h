@@ -51,7 +51,7 @@ inline ActionResult< Actor > BehaviorBackUp< Actor >::OnStart( Actor *me, Action
 	// don't back off if we're on a ladder
 	if ( mover && mover->IsUsingLadder() )
 	{
-		return Done();
+		return this->Done();
 	}
 	
 	float backupTime = RandomFloat( 0.3f, 0.5f );
@@ -63,7 +63,7 @@ inline ActionResult< Actor > BehaviorBackUp< Actor >::OnStart( Actor *me, Action
 	m_way = me->GetPosition() - m_avoidPos;
 	m_way.NormalizeInPlace();
 	
-	return Continue();
+	return this->Continue();
 }
 
 
@@ -73,7 +73,7 @@ inline ActionResult< Actor > BehaviorBackUp< Actor >::Update( Actor *me, float i
 {
 	if ( m_giveUpTimer.IsElapsed() )
 	{
-		return Done();
+		return this->Done();
 	}
 
 // 	if ( m_jumpTimer.HasStarted() && m_jumpTimer.IsElapsed() )
@@ -101,7 +101,7 @@ inline ActionResult< Actor > BehaviorBackUp< Actor >::Update( Actor *me, float i
 		mover->Approach( goal );
 	}
 	
-	return Continue();
+	return this->Continue();
 }
 
 
@@ -109,7 +109,7 @@ inline ActionResult< Actor > BehaviorBackUp< Actor >::Update( Actor *me, float i
 template < typename Actor >
 inline EventDesiredResult< Actor > BehaviorBackUp< Actor >::OnStuck( Actor *me )
 {
-	return TryToSustain( RESULT_IMPORTANT, "Stuck while trying to back up" );
+	return this->TryToSustain( RESULT_IMPORTANT, "Stuck while trying to back up" );
 }
 
 

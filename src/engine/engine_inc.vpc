@@ -187,6 +187,7 @@ $Project $EPROJ
 				"$ESRCDIR\gl_screen.cpp"			[!$DEDICATED]\
 				"$ESRCDIR\gl_warp.cpp"				[!$DEDICATED]\
 				"$ESRCDIR\l_studio.cpp"				\
+				"$ESRCDIR\hlight_engine.cpp"			\
 				"$ESRCDIR\matsys_interface.cpp"		\
 				"$ESRCDIR\modelloader.cpp"			\
 				"$ESRCDIR\Overlay.cpp"				[!$DEDICATED]\
@@ -405,6 +406,7 @@ $Project $EPROJ
 		$File	"$ESRCDIR\sys_getmodes.cpp" [!$DEDICATED]
 		$File	"$ESRCDIR\vgui_askconnectpanel.cpp" [!$DEDICATED]
 		$File	"$ESRCDIR\vgui_watermark.cpp" [!$DEDICATED]
+		$File	"$ESRCDIR\workshop.cpp"
 		$File	"$ESRCDIR\xboxsystem.cpp"
 		$File	"$SRCDIR\common\SourceAppInfo.cpp"
 		$File	"$ESRCDIR\ipc_console.cpp"					[$WINDOWS]
@@ -417,6 +419,18 @@ $Project $EPROJ
 
 		$File	"$ESRCDIR\panoramaenginehandler.cpp"		[$PANORAMA_ENABLE]
 		$File	"$ESRCDIR\panoramaenginehandler.h"			[$PANORAMA_ENABLE]
+	}
+	
+	$Folder "Workshop"
+	{
+		$File	"$ESRCDIR\ugc_utils.cpp"
+		$File	"$ESRCDIR\ugc_utils.h"
+		$File	"$ESRCDIR\ugc_request_manager.cpp"
+		$File	"$ESRCDIR\ugc_request_manager.h"
+		$File "$ESRCDIR\ugc_file_info_manager.cpp"
+		$File "$ESRCDIR\ugc_file_info_manager.h"
+		$File	"$ESRCDIR\ugc_workshop_manager.cpp"
+		$File	"$ESRCDIR\ugc_workshop_manager.h"
 	}
 	
 	$Folder	"Audio"
@@ -810,6 +824,7 @@ $Project $EPROJ
 		$File	"$ESRCDIR\brushbatchrender.h"
 		$File	"$ESRCDIR\gl_shader.h"
 		$File	"$ESRCDIR\gl_water.h"
+		$File	"$ESRCDIR\hlight_engine.h"
 		$File	"$ESRCDIR\hltvclient.h"
 		$File	"$ESRCDIR\hltvclientstate.h"
 		$File	"$ESRCDIR\hltvdemo.h"

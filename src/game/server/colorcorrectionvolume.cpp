@@ -48,7 +48,11 @@ public:
 
 private:
 
+#ifdef TERROR
+	CNetworkVar( bool, m_bEnabled );
+#else
 	bool		m_bEnabled;
+#endif
 	bool		m_bStartDisabled;
 
 	CNetworkVar( float, m_Weight );
@@ -61,7 +65,11 @@ private:
 	float		m_LastExitWeight;
 	float		m_LastExitTime;
 
+#ifdef TERROR
+	CNetworkVar( float, m_FadeDuration ); 
+#else
 	float		m_FadeDuration;
+#endif
 };
 
 LINK_ENTITY_TO_CLASS(color_correction_volume, CColorCorrectionVolume);
@@ -89,8 +97,15 @@ BEGIN_DATADESC( CColorCorrectionVolume )
 END_DATADESC()
 
 
+#ifdef TERROR
+IMPLEMENT_SERVERCLASS_ST(CColorCorrectionVolume, DT_ColorCorrectionVolume)
+	SendPropBool( SENDINFO(m_bEnabled) ),
+	SendPropFloat( SENDINFO(m_MaxWeight) ),
+	SendPropFloat( SENDINFO(m_FadeDuration) ),
+#else
 IMPLEMENT_SERVERCLASS_ST_NOBASE(CColorCorrectionVolume, DT_ColorCorrectionVolume)
 	SendPropFloat( SENDINFO(m_Weight) ),
+#endif
 	SendPropString( SENDINFO(m_lookupFilename) ),
 END_SEND_TABLE()
 
@@ -144,7 +159,7 @@ void CColorCorrectionVolume::Spawn( void )
 	Precache();
 
 	SetSolid( SOLID_BSP );
-	SetSolidFlags( FSOLID_TRIGGER | FSOLID_NOT_SOLID );
+	SetSolidFlags( FSOLID_TRIGGER | FSOLID_NOT_SOLID | FSOLID_TRIGGER_TOUCH_PLAYER );
 	SetModel( STRING( GetModelName() ) );
 
 	SetThink( &CColorCorrectionVolume::ThinkFunc );

@@ -10,11 +10,6 @@
 #include "ai_basenpc.h"
 #include "movevars_shared.h"
 
-#ifdef PORTAL2
-	#include "portal_player.h"
-	#include "portal_grabcontroller_shared.h"
-#endif
-
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -305,13 +300,7 @@ IMotionEvent::simresult_e CPhysicsNPCSolver::Simulate( IPhysicsMotionController 
 			CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
 			if ( pPlayer )
 			{
-#ifdef PORTAL2
-				CPortal_Player *pPortalPlayer = (CPortal_Player*)pPlayer;
-				if ( !pPortalPlayer->IsUsingVMGrab() )
-				{
-					pPlayer->ForceDropOfCarriedPhysObjects( m_hEntity );
-				}
-#endif
+				pPlayer->ForceDropOfCarriedPhysObjects( m_hEntity );
 			}
 		}
 

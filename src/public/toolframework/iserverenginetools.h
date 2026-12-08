@@ -49,6 +49,9 @@ public:
 	virtual void PreSetupVisibilityAllTools() = 0;
 
 	virtual bool InToolMode() = 0;
+
+	// Write a server demo file to disk using SFM
+	virtual bool SFM_WriteServerDemoFile( char const* pFileName, CServerDemo* pServerDemo ) = 0;
 };
 
 #define VSERVERENGINETOOLS_INTERFACE_VERSION "VSERVERENGINETOOLS001"

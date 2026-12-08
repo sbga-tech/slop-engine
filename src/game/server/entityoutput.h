@@ -14,8 +14,7 @@
 #endif
 
 
-
-class CBaseEntity;
+#include "baseentity.h"
 
 
 #define EVENT_FIRE_ALWAYS	-1
@@ -30,7 +29,6 @@ class CEventAction
 {
 public:
 	CEventAction( const char *ActionData = NULL );
-	CEventAction( const CEventAction &p_EventAction );
 
 	string_t m_iTarget; // name of the entity(s) to cause the action in
 	string_t m_iTargetInput; // the name of the action to fire
@@ -83,6 +81,7 @@ public:
 
 	CEventAction *GetFirstAction() { return m_ActionList; }
 
+	// TERROR:
 	const CEventAction *GetActionForTarget( string_t iSearchTarget ) const;
 protected:
 	variant_t m_Value;

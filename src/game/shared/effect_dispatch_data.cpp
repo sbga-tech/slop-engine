@@ -20,8 +20,7 @@
 #define SUBINCH_PRECISION	3
 
 // Note, must match common/qlimits.h!!!
-// Must have this value in sync(-1) with qlimits.h and const.h
-#define MAX_MODEL_INDEX_BITS	12
+#define MAX_MODEL_INDEX_BITS	10 
 
 
 #ifdef CLIENT_DLL
@@ -31,7 +30,7 @@
 	static void RecvProxy_EntIndex( const CRecvProxyData *pData, void *pStruct, void *pOut )
 	{
 		int nEntIndex = pData->m_Value.m_Int;
-		((CEffectData*)pStruct)->m_hEntity = (nEntIndex < 0) ? INVALID_EHANDLE : ClientEntityList().EntIndexToHandle( nEntIndex );
+		((CEffectData*)pStruct)->m_hEntity = (nEntIndex < 0) ? INVALID_EHANDLE_INDEX : ClientEntityList().EntIndexToHandle( nEntIndex );
 	}
 
 	BEGIN_RECV_TABLE_NOBASE( CEffectData, DT_EffectData )
@@ -60,13 +59,10 @@
 		RecvPropInt( RECVINFO( m_nHitBox ) ),
 
 		RecvPropInt( "entindex", 0, SIZEOF_IGNORE, 0, RecvProxy_EntIndex ),
-		RecvPropInt( RECVINFO( m_nOtherEntIndex ) ),
 
 		RecvPropInt( RECVINFO( m_nColor ) ),
 
 		RecvPropFloat( RECVINFO( m_flRadius ) ),
-
-		RecvPropBool( RECVINFO( m_bPositionsAreRelativeToEntity ) ),
 	END_RECV_TABLE()
 
 #else
@@ -105,22 +101,20 @@
 		SendPropInt( SENDINFO_NOCHECK( m_fFlags ), MAX_EFFECT_FLAG_BITS, SPROP_UNSIGNED ),
 		SendPropFloat( SENDINFO_NOCHECK( m_flMagnitude ), 12, SPROP_ROUNDDOWN, 0.0f, 1023.0f ),
 		SendPropFloat( SENDINFO_NOCHECK( m_flScale ), 0, SPROP_NOSCALE ),
-		SendPropInt( SENDINFO_NOCHECK( m_nAttachmentIndex ), 5 ),
+		SendPropInt( SENDINFO_NOCHECK( m_nAttachmentIndex ), 5, SPROP_UNSIGNED ),
 		SendPropIntWithMinusOneFlag( SENDINFO_NOCHECK( m_nSurfaceProp ), 8, SendProxy_ShortAddOne ),
 		SendPropInt( SENDINFO_NOCHECK( m_iEffectName ), MAX_EFFECT_DISPATCH_STRING_BITS, SPROP_UNSIGNED ),
 
 		SendPropInt( SENDINFO_NOCHECK( m_nMaterial ), MAX_MODEL_INDEX_BITS, SPROP_UNSIGNED ),
 		SendPropInt( SENDINFO_NOCHECK( m_nDamageType ), 32, SPROP_UNSIGNED ),
-		SendPropInt( SENDINFO_NOCHECK( m_nHitBox ), MAX_STATIC_PROP_BITS, SPROP_UNSIGNED ),
+		SendPropInt( SENDINFO_NOCHECK( m_nHitBox ), 12, SPROP_UNSIGNED ),
 
 		SendPropInt( SENDINFO_NAME( m_nEntIndex, entindex ), MAX_EDICT_BITS, SPROP_UNSIGNED ),
-		SendPropInt( SENDINFO_NOCHECK( m_nOtherEntIndex ), MAX_EDICT_BITS, SPROP_UNSIGNED ),
 
 		SendPropInt( SENDINFO_NOCHECK( m_nColor ), 8, SPROP_UNSIGNED ),
 
 		SendPropFloat( SENDINFO_NOCHECK( m_flRadius ), 10, SPROP_ROUNDDOWN, 0.0f, 1023.0f ),
 
-		SendPropBool( SENDINFO_NOCHECK( m_bPositionsAreRelativeToEntity ) ), 
 	END_SEND_TABLE()
 
 #endif

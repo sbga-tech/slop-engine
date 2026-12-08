@@ -5,7 +5,7 @@
 #ifndef _NEXT_BOT_MANAGER_H_
 #define _NEXT_BOT_MANAGER_H_
 
-#include "NextBotInterface.h"
+#include "nextbotinterface.h"
 
 class CTerrorPlayer;
 
@@ -27,6 +27,8 @@ public:
 	void NotifyEndUpdate( INextBot *bot );
 
 	int GetNextBotCount( void ) const;				// How many nextbots are alive right now?
+	
+	void AddFlags( int iFlags );
 
 	/**
 	 * Execute functor for each NextBot in the system.
@@ -60,7 +62,6 @@ public:
 		{
 			if ( !func( m_botList[i]->GetEntity() ) )
 			{
-
 				return false;
 			}
 		}
@@ -99,8 +100,7 @@ public:
 	virtual void OnKilled( CBaseCombatCharacter *victim, const CTakeDamageInfo &info );	// when an actor is killed
 	virtual void OnSound( CBaseEntity *source, const Vector &pos, KeyValues *keys );				// when an entity emits a sound
 	virtual void OnSpokeConcept( CBaseCombatCharacter *who, AIConcept_t concept, AI_Response *response );	// when an Actor speaks a concept
-	virtual void OnWeaponFired( CBaseCombatCharacter *whoFired, CBaseCombatWeapon *weapon );		// when someone fires a weapon
-
+	
 	/**
 	 * Debugging
 	 */
@@ -123,7 +123,9 @@ public:
 	//
 	// Put these in a derived class
 	//
-	void OnSurvivorVomitedUpon( CTerrorPlayer *victim );	// when a Survivor has been hit by Boomer Vomit
+	void OnCharacterVomitedUpon( CBaseCombatCharacter *victim );	// when a Survivor has been hit by Boomer Vomit
+	void RushVictim( CTerrorPlayer *pVictim, float fRange = 0.0f );
+	void StartAssault( void );
 
 private:
 	friend class INextBot;

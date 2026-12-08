@@ -140,8 +140,10 @@ enum SoundFlags_t
 
 #define SND_FLAG_BITS_ENCODE 13
 
-#define MAX_SOUND_INDEX_BITS	13
-#define	MAX_SOUNDS				(1<<MAX_SOUND_INDEX_BITS)
+// L4D2 ships 15,000+ waves and addon campaigns can pass 16383, so the table must hold more than
+// 1<<13 entries; MAX_SOUNDS stays below 1<<MAX_SOUND_INDEX_BITS to keep the precache table cheap.
+#define MAX_SOUND_INDEX_BITS	15
+#define	MAX_SOUNDS				20000
 
 // Todo: Morasky, we need to test against this #!
 // MAX_MEASURED_SOUNDENTRIES

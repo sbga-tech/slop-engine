@@ -167,6 +167,9 @@ public:
 	virtual bool		IsModelInWeaponCache( const model_t *pModel ) = 0;
 	virtual void		EvictAllWeaponsFromModelCache( bool bLoadingComplete ) = 0;
 	virtual bool		IsViewWeaponModelResident( const model_t *pModel ) = 0;
+
+	// BSP world submodel face range, indexed like the map's model lump (model 0 is the world). False past the end.
+	virtual bool		GetWorldSubmodelFaces( int index, int &firstFace, int &faceCount ) = 0;
 };
 
 extern IModelLoader *modelloader;

@@ -10,7 +10,7 @@
 //=============================================================================//
 
 #include "cbase.h"
-#include "EntityDissolve.h"
+#include "entitydissolve.h"
 #include "baseanimating.h"
 #include "physics_prop_ragdoll.h"
 #include "ai_basenpc.h"

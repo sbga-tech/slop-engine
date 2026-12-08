@@ -7,11 +7,11 @@
 
 #include "cbase.h"
 #include "fourwheelvehiclephysics.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "soundenvelope.h"
 #include "in_buttons.h"
 #include "player.h"
-#include "IEffects.h"
+#include "ieffects.h"
 #include "physics_saverestore.h"
 #include "vehicle_base.h"
 #include "isaverestore.h"
@@ -408,7 +408,7 @@ bool CFourWheelVehiclePhysics::Initialize( const char *pVehicleScript, unsigned 
 
 	m_flMaxSpeed = vehicle.engine.maxSpeed;
 
-	IPhysicsObject *pBody = m_pOuter->VPhysicsInitNormal( SOLID_VPHYSICS, 0, false, &solid );
+	IPhysicsObject *pBody = m_pOuter->VPhysicsInitNormal( SOLID_VPHYSICS, FSOLID_PHYSICS2, false, &solid );
 	PhysSetGameFlags( pBody, FVPHYSICS_NO_SELF_COLLISIONS | FVPHYSICS_MULTIOBJECT_ENTITY );
 	m_pVehicle = physenv->CreateVehicleController( pBody, vehicle, nVehicleType, physgametrace );
 	m_wheelCount = m_pVehicle->GetWheelCount();

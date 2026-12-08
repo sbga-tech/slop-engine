@@ -12,17 +12,19 @@
 #include "filesystem.h"
 #include <keyvalues.h>
 #include "in_buttons.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "soundenvelope.h"
 #include "utldict.h"
 #include "isaverestore.h"
 #include "eventqueue.h"
 #include "saverestore_utlvector.h"
-#include "GameStats.h"
+#include "gamestats.h"
 #include "ai_basenpc.h"
-#include "Sprite.h"
+#include "sprite.h"
 #include "point_template.h"
 #include "mapentities.h"
+#include "director.h"
+#include "director_challenge.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -32,9 +34,10 @@ static const char *s_pCommentaryUpdateViewThink = "CommentaryUpdateViewThink";
 
 #define COMMENTARY_SPAWNED_SEMAPHORE		"commentary_semaphore"
 
+#ifndef TERROR
 extern ConVar commentary;
+#endif
 ConVar commentary_available("commentary_available", "0", FCVAR_NONE, "Automatically set by the game when a commentary file is available for the current map." );
-extern ConVar rr_remarkables_enabled;
 
 enum teleport_stages_t
 {
@@ -74,7 +77,6 @@ class CPointCommentaryNode : public CBaseAnimating
 public:
 	DECLARE_DATADESC();
 	DECLARE_SERVERCLASS();
-	CPointCommentaryNode();
 
 	void Spawn( void );
 	void Precache( void );
@@ -270,6 +272,7 @@ public:
 		m_hCurrentNode = NULL;
 		m_bCommentaryConvarsChanging = false;
 		m_iClearPressedButtons = 0;
+		m_bCheatState = false;
 
 		// If the map started via the map_commentary cmd, start in commentary
 		g_bInCommentaryMode = (engine->IsInCommentaryMode() != 0);
@@ -285,18 +288,29 @@ public:
 		if ( filesystem->FileExists( szFullName ) )
 		{
 			commentary_available.SetValue( true );
-
+#ifndef TERROR
 			// If the user wanted commentary, kick it on
 			if ( commentary.GetBool() )
 			{
 				g_bInCommentaryMode = true;
 			}
-
+#endif
 		}
 		else
 		{
 			g_bInCommentaryMode = false;
 			commentary_available.SetValue( false );
+		}
+
+		if ( g_bInCommentaryMode )
+		{
+			// Need cheats turned on for commentary
+			ConVarRef sv_cheats( "sv_cheats" );
+			if ( sv_cheats.IsValid() )
+			{
+				m_bCheatState = sv_cheats.GetBool();
+				sv_cheats.SetValue( true );
+			}
 		}
 	}
 
@@ -350,11 +364,10 @@ public:
 
 	virtual void LevelInitPostEntity( void )
 	{
-		// Previously, we would bail out immediately. However if info_remarkables are enabled,
-		// there is the possiblity that they are defined in the commentary file, because it was a 
-		// more convenient markup tool for the writers than Hammer. Therefore we must load it.
-		if ( !IsInCommentaryMode() && !rr_remarkables_enabled.GetBool() )
+#ifndef TERROR // in terror, we use the commentary files to place info_remarkables, so we do need to load the commentary file even if commentary is disabled.
+		if ( !IsInCommentaryMode() )
 			return;
+#endif
 
 		// Don't spawn commentary entities when loading a savegame
 		if ( gpGlobals->eLoadType == MapLoad_LoadGame || gpGlobals->eLoadType == MapLoad_Background )
@@ -435,11 +448,7 @@ public:
 			// Detect press events to start/stop commentary nodes
 			if (buttonsPressed & COMMENTARY_BUTTONS) 
 			{
-#ifdef PORTAL2
-				if ( buttonsPressed & IN_REMOTE_VIEW && (V_stristr( MapName(), "coop" ) != NULL) )
-#else
 				if ( buttonsPressed & IN_ATTACK2 )
-#endif
 				{
 					if ( !(GetActiveNode() && GetActiveNode()->CannotBeStopped()) )
 					{
@@ -624,15 +633,41 @@ public:
 			m_pkvSavedModifications = NULL;
 		}
 
+		LoadCommentaryFile();
+
+		if ( TheDirector->GetChallengeMode()->IsScriptedModeValid() )
+		{
+			// Load the game mode specific entity file
+			LoadEntityFile( TheDirector->GetGameMode() );
+		}
+
+		for( int i = 0; i != m_hSpawnedEntities.Count(); ++i )
+		{
+			DispatchSpawn( m_hSpawnedEntities[i] );
+		}
+
+		PrecachePointTemplates();			
+
+		// Then activate all the entities
+		for ( int i = 0; i < m_hSpawnedEntities.Count(); i++ )
+		{
+			m_hSpawnedEntities[i]->Activate();
+		}
+
+		engine->LockNetworkStringTables( oldLock );
+	}
+
+	void LoadCommentaryFile( void )
+	{
 		// Find the commentary file
 		char szFullName[512];
 		Q_snprintf(szFullName,sizeof(szFullName), "maps/%s_commentary.txt", STRING( gpGlobals->mapname ));
 		KeyValues *pkvFile = new KeyValues( "Commentary" );
-		if ( pkvFile->LoadFromFile( filesystem, szFullName, "MOD" ) )
+		if ( pkvFile->LoadFromFile( filesystem, szFullName, "GAME" ) )
 		{
 			Msg( "Commentary: Loading commentary data from %s. \n", szFullName );
 
-			unsigned int iFileSize = filesystem->Size( szFullName, "MOD" );
+			unsigned int iFileSize = filesystem->Size( szFullName, "GAME" );
 			Assert( iFileSize > 0 );
 			
 			CPointTemplate *PointTemplates[MAX_EDICTS];
@@ -654,7 +689,7 @@ public:
 				const char *pNodeName = pkvNode->GetName();
 
 				// Skip the trackinfo
-				if ( StringHasPrefixCaseSensitive( pNodeName, "trackinfo" ) )
+				if ( !Q_strncmp( pNodeName, "trackinfo", 9 ) )
 				{
 					pkvNode = pkvNode->GetNextKey();
 					continue;
@@ -667,34 +702,34 @@ public:
 					pNodeName = pClassname->GetString();
 				}
 
-				if ( rr_remarkables_enabled.GetBool() )
+#ifdef TERROR
+				bool bModifyBlock = !Q_strcmp( pkvNode->GetName(), "modify_entity" );
+
+				// in L4D, we hijack the commentary system to create 
+				// info_remarkable nodes. If we are here with commentary
+				// disabled, load only those nodes.
+				// We also hijack it for map updates (exploits/etc.) on 360
+
+				KeyValues *pUpdateFlag = pkvNode->FindKey( "mapupdate", false );
+				if ( !IsInCommentaryMode() &&
+					( Q_strncmp( pNodeName, "info_remarkable", sizeof("info_remarkable")) != 0 ) && 
+					( Q_strncmp( pNodeName, "info_item_position", sizeof("info_item_position")) != 0 ) && 
+					!pUpdateFlag && !bModifyBlock )
 				{
-					bool bModifyBlock = !Q_strcmp( pkvNode->GetName(), "modify_entity" );
-
-					// in L4D, we hijack the commentary system to create 
-					// info_remarkable nodes. If we are here with commentary
-					// disabled, load only those nodes.
-					// We also hijack it for map updates (exploits/etc.) on 360
-
-					KeyValues *pUpdateFlag = pkvNode->FindKey( "mapupdate", false );
-					if ( !IsInCommentaryMode() &&
-						 !StringHasPrefixCaseSensitive( pNodeName, "info_remarkable" ) && 
-						 !pUpdateFlag && !bModifyBlock )
-					{
-						// Move to next entity
-						pkvNode = pkvNode->GetNextKey();
-						continue;
-					}
-
-					if ( bModifyBlock )
-					{
-						if ( m_pkvSavedModifications == NULL )
-						{
-							m_pkvSavedModifications = new KeyValues("Entities");
-						}
-						m_pkvSavedModifications->AddSubKey( pkvNode->MakeCopy() );
-					}
+					// Move to next entity
+					pkvNode = pkvNode->GetNextKey();
+					continue;
 				}
+
+				if ( bModifyBlock )
+				{
+					if ( m_pkvSavedModifications == NULL )
+					{
+						m_pkvSavedModifications = new KeyValues("Entities");
+					}
+					m_pkvSavedModifications->AddSubKey( pkvNode->MakeCopy() );
+				}
+#endif
 				
 				// Spawn the commentary entity
 				CBaseEntity *pNode = CreateEntityByName( pNodeName );
@@ -781,19 +816,6 @@ public:
 						m_hSpawnedEntities.Remove(i);
 				}
 			}
-
-			for( int i = 0; i != m_hSpawnedEntities.Count(); ++i )
-			{
-				DispatchSpawn( m_hSpawnedEntities[i] );
-			}
-
-			PrecachePointTemplates();			
-
-			// Then activate all the entities
-			for ( int i = 0; i < m_hSpawnedEntities.Count(); i++ )
-			{
-				m_hSpawnedEntities[i]->Activate();
-			}
 		}
 		else
 		{
@@ -801,8 +823,85 @@ public:
 		}
 
 		pkvFile->deleteThis();
+	}
 
-		engine->LockNetworkStringTables( oldLock );
+	void LoadEntityFile( const char *pGameMode = NULL )
+	{
+		// Find the entity file
+		char szFullName[MAX_PATH];
+		char szAlternateFullName[MAX_PATH];
+		const char *pFileName = szFullName;
+		if ( pGameMode )
+		{
+			Q_snprintf(szFullName,sizeof(szFullName), "maps%c%s_entities_%s.txt", CORRECT_PATH_SEPARATOR, STRING( gpGlobals->mapname ), pGameMode );
+		}
+		else
+		{
+			Q_snprintf(szFullName,sizeof(szFullName), "maps%c%s_entities.txt", CORRECT_PATH_SEPARATOR, STRING( gpGlobals->mapname ));
+		}
+
+		if ( !g_pFullFileSystem->FileExists( szFullName ) )
+		{
+			// Check the ems directory as well, some scripted modes write the file there
+			V_sprintf_safe( szAlternateFullName, "ems%c%s", CORRECT_PATH_SEPARATOR, szFullName );
+			pFileName = szAlternateFullName;
+		}
+
+		KeyValues *pkvFile = new KeyValues( "EntityFile" );
+		KeyValues *pkvEntities = new KeyValues( "Entities" );
+		pkvFile->AddSubKey( pkvEntities );
+		if ( pkvEntities->LoadFromFile( filesystem, pFileName, "GAME" ) )
+		{
+			Msg( "Scripted Mode: Loading entity data from %s. \n", pFileName );
+
+			// Load each entity block, and spawn the entities
+			KeyValues *pkvNode = pkvFile->GetFirstSubKey();
+			while ( pkvNode )
+			{
+				// Get node name
+				const char *pNodeName = pkvNode->GetName();
+				KeyValues *pClassname = pkvNode->FindKey( "classname" );
+				if ( pClassname )
+				{
+					// Use the classname instead
+					pNodeName = pClassname->GetString();
+				}
+
+				// instances in hammer equate to item positions in scripted mode, used to spawn entity groups
+				if ( !Q_stricmp( pNodeName, "func_instance" ) )
+				{
+					pNodeName = "info_item_position";
+
+					// func_instance uses a special key in hammer for it's lookup name - change
+					// that to targetname which is what the entity group spawn code needs
+					pkvNode->SetString( "targetname", pkvNode->GetString( "spawnpositionname" ) );
+				}
+
+				// Spawn the entity
+				CBaseEntity *pNode = CreateEntityByName( pNodeName );
+				if ( pNode )
+				{
+					ParseEntKVBlock( pNode, pkvNode );
+
+					EHANDLE hHandle = pNode;
+					m_hSpawnedEntities.AddToTail( hHandle );
+
+				}
+				else
+				{
+					Warning("Scripted Mode: Failed to spawn entity, type: '%s'\n", pNodeName );
+				}
+
+				// Move to next entity
+				pkvNode = pkvNode->GetNextKey();
+			}
+		}
+		else
+		{
+			Msg( "Scripted Mode: Could not find entity data file '%s'. \n", pFileName );
+		}
+
+		pkvFile->deleteThis();
 	}
 
 	void ApplyCommentaryModifications()
@@ -810,7 +909,6 @@ public:
 		KeyValues *pkvNode = m_pkvSavedModifications ? m_pkvSavedModifications->GetFirstSubKey() : NULL;
 		while ( pkvNode )
 		{
-			// See if this section has a modify sub group in it.
 			KeyValues *pModifyBlock = pkvNode->FindKey( "modify" );
 			if ( pModifyBlock )
 			{
@@ -847,37 +945,6 @@ public:
 						}
 
 						pTarget = gEntList.FindEntityByTarget( pTarget, pFindByTargetname->GetString() );
-					}
-				}
-				
-				KeyValues *pFindByClassname = pkvNode->FindKey( "find_by_classname" );
-				if ( pFindByClassname )
-				{
-					const char *className = pFindByClassname->GetString();
-					KeyValues *pCurrKey = pkvNode->GetFirstSubKey();
-					CBaseEntity* ent = NULL;
-					// Walk through and select as many entities of this class as number of modify groups in this modify_entity block.
-					while ( ( ent = gEntList.FindEntityByClassname( ent, className ) ) != NULL && pCurrKey )
-					{
-						// We're on the next entity in the game that is of this class.
-						// Find the next modify block in this group.
-						while ( pCurrKey && V_stricmp( pCurrKey->GetName(), "modify" ) )
-						{
-							pCurrKey = pCurrKey->GetNextKey();
-						}
-
-						if ( NULL != pCurrKey )
-						{
-							// If we have a valid modify block, copy the values from the block into this entity.
-							KeyValues *pKey = pCurrKey->GetFirstSubKey();
-							while( pKey )
-							{
-								ent->KeyValue( pKey->GetName(), pKey->GetString() );
-								pKey = pKey->GetNextKey();
-							}
-							// Advance to the next key to see if it's a "modify" group in the next loop iteration.
-							pCurrKey = pCurrKey->GetNextKey();
-						}
 					}
 				}
 			}
@@ -937,6 +1004,18 @@ public:
 		m_hLastCommentaryNode = NULL;
 		m_flNextTeleportTime = 0;
 		m_iTeleportStage = TELEPORT_NONE;
+
+		if ( g_bInCommentaryMode )
+		{
+			ConVarRef sv_cheats( "sv_cheats" );
+			if ( sv_cheats.IsValid() )
+			{
+				// Restore the cheats state
+				sv_cheats.SetValue( m_bCheatState );
+			}
+		}
+
+		g_bInCommentaryMode = false;
 	}
 
 	void SetCommentaryMode( bool bCommentaryMode )
@@ -1016,6 +1095,7 @@ private:
 	bool	m_bCommentaryEnabledMidGame;
 	float	m_flNextTeleportTime;
 	int		m_iTeleportStage;
+	bool	m_bCheatState;
 
 	KeyValues *m_pkvSavedModifications;
 
@@ -1088,6 +1168,7 @@ BEGIN_SIMPLE_DATADESC( modifiedconvars_t )
 END_DATADESC()
 
 
+#ifndef TERROR
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -1099,7 +1180,8 @@ void CC_CommentaryChanged( IConVar *pConVar, const char *pOldString, float flOld
 		g_CommentarySystem.SetCommentaryMode( var.GetBool() );
 	}
 }
-ConVar commentary("commentary", "0", 0, "Desired commentary mode state.", CC_CommentaryChanged );
+ConVar commentary("commentary", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX, "Desired commentary mode state.", CC_CommentaryChanged );
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: We need to revert back any convar changes that are made by the
@@ -1135,11 +1217,6 @@ bool IsListeningToCommentary( void )
 // COMMENTARY NODES
 //===========================================================================================================
 
-CPointCommentaryNode::CPointCommentaryNode()
-	: m_iNodeNumber( 0 )
-{
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -1164,8 +1241,6 @@ void CPointCommentaryNode::Spawn( void )
 	ResetSequence( LookupSequence("idle") );
 	SetThink( &CPointCommentaryNode::SpinThink );
 	SetNextThink( gpGlobals->curtime + 0.1f ); 
-
-	m_iNodeNumberMax = 0;
 
 	SetDisabled( m_bDisabled );
 }
@@ -1286,9 +1361,7 @@ void CPointCommentaryNode::SpinThink( void )
 //------------------------------------------------------------------------------
 void CPointCommentaryNode::PlayerActivated( void )
 {
-	#ifndef _GAMECONSOLE
 	gamestats->Event_Commentary();
-	#endif
 
 	if ( m_bActive )
 	{
@@ -1440,10 +1513,12 @@ void CPointCommentaryNode::UpdateViewThink( void )
 			m_hViewTargetAngles->SetAbsAngles( pPlayer->EyeAngles() );
 			pPlayer->SetViewEntity( m_hViewTargetAngles );
 
+#if !defined( TERROR ) //holstering in L4D makes the player constantly try to equip a gun. Looks bad. Simplest fix is to not holster
 			if ( pPlayer->GetActiveWeapon() )
 			{
 				pPlayer->GetActiveWeapon()->Holster();
 			}
+#endif
 		}
 
  		QAngle angGoal;
@@ -1494,10 +1569,12 @@ void CPointCommentaryNode::UpdateViewThink( void )
 
  	if ( m_hViewPosition.Get() )
 	{
+#if !defined( TERROR ) //holstering in L4D makes the player constantly try to equip a gun. Looks bad. Simplest fix is to not holster
 		if ( pPlayer->GetActiveWeapon() )
 		{
 			pPlayer->GetActiveWeapon()->Holster();
 		}
+#endif
 
  		if ( !m_hViewPositionMover )
 		{
@@ -1620,10 +1697,12 @@ void CPointCommentaryNode::CleanupPostCommentary( void )
 	if ( !pPlayer )
 		return;
 
+#if !defined( TERROR ) //holstering in L4D makes the player constantly try to equip a gun. Looks bad. Simplest fix is to not holster
 	if ( ( m_hViewPositionMover || m_hViewTargetAngles ) && pPlayer->GetActiveWeapon() )
 	{
 		pPlayer->GetActiveWeapon()->Deploy();
 	}
+#endif
 
 	if ( m_hViewTargetAngles && pPlayer->GetViewEntity() == m_hViewTargetAngles )
 	{
@@ -1783,7 +1862,9 @@ public:
 		if ( IsInCommentaryMode() )
 		{
 			pSave->WriteAll( &g_CommentarySystem, g_CommentarySystem.GetDataDescMap() );
+#ifndef TERROR
 			pSave->WriteInt( &CAI_BaseNPC::m_nDebugBits );
+#endif
 		}
 	}
 
@@ -1814,11 +1895,15 @@ public:
 			if ( g_bInCommentaryMode )
 			{
 				pRestore->ReadAll( &g_CommentarySystem, g_CommentarySystem.GetDataDescMap() );
+#ifndef TERROR
 				CAI_BaseNPC::m_nDebugBits = pRestore->ReadInt();
+#endif
 			}
 
+#ifndef TERROR
 			// Force the commentary convar to match the saved game state
 			commentary.SetValue( g_bInCommentaryMode );
+#endif
 		}
 	}
 

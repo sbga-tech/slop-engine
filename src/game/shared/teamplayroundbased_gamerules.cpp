@@ -10,7 +10,7 @@
 
 #ifdef CLIENT_DLL
 	#include "iclientmode.h"
-	#include <vgui_controls/AnimationController.h>
+	#include <vgui_controls/animationcontroller.h>
 	#include <igameevents.h>
 	#include "c_team.h"
 
@@ -26,8 +26,6 @@
 	#include "team_train_watcher.h"
 	#include "serverbenchmark_base.h"
 #endif
-
-#include "matchmaking/imatchframework.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -143,17 +141,14 @@ void CTeamplayRoundBasedRulesProxy::InputSetStalemateOnTimelimit( inputdata_t &i
 
 ConVar mp_capstyle( "mp_capstyle", "1", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, "Sets the style of capture points used. 0 = Fixed players required to cap. 1 = More players cap faster, but longer cap times." );
 ConVar mp_blockstyle( "mp_blockstyle", "1", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, "Sets the style of capture point blocking used. 0 = Blocks break captures completely. 1 = Blocks only pause captures." );
-ConVar mp_respawnwavetime( "mp_respawnwavetime", "10.0", FCVAR_NOTIFY | FCVAR_REPLICATED, "Time between respawn waves." );
+ConVar mp_respawnwavetime( "mp_respawnwavetime", "10.0", FCVAR_REPLICATED | FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY | FCVAR_UNREGISTERED, "Time between respawn waves." );
 ConVar mp_capdeteriorate_time( "mp_capdeteriorate_time", "90.0", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, "Time it takes for a full capture point to deteriorate." );
 ConVar mp_tournament ( "mp_tournament", "0", FCVAR_REPLICATED | FCVAR_NOTIFY );
 
-#ifndef CSTRIKE_DLL
 //Arena Mode
 ConVar tf_arena_preround_time( "tf_arena_preround_time", "10", FCVAR_NOTIFY | FCVAR_REPLICATED, "Length of the Pre-Round time", true, 5.0, true, 15.0 );
 ConVar tf_arena_round_time( "tf_arena_round_time", "0", FCVAR_NOTIFY | FCVAR_REPLICATED | FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
 ConVar tf_arena_max_streak( "tf_arena_max_streak", "5", FCVAR_NOTIFY | FCVAR_REPLICATED, "Teams will be scrambled if one team reaches this streak" );
-#endif // !CSTRIKE_DLL
-
 
 ConVar mp_teams_unbalance_limit( "mp_teams_unbalance_limit", "1", FCVAR_REPLICATED | FCVAR_NOTIFY,
 					 "Teams are unbalanced when one team has this many more players than the other team. (0 disables check)",
@@ -161,7 +156,7 @@ ConVar mp_teams_unbalance_limit( "mp_teams_unbalance_limit", "1", FCVAR_REPLICAT
 					 true, 30	// max value
 					 );
 
-ConVar mp_maxrounds( "mp_maxrounds", "0", FCVAR_REPLICATED | FCVAR_NOTIFY | FCVAR_RELEASE, "max number of rounds to play before server changes maps", true, 0, false, 0 );
+ConVar mp_maxrounds( "mp_maxrounds", "0", FCVAR_REPLICATED | FCVAR_NOTIFY, "max number of rounds to play before server changes maps", true, 0, false, 0 );
 ConVar mp_winlimit( "mp_winlimit", "0", FCVAR_REPLICATED | FCVAR_NOTIFY, "Max score one team can reach before server changes maps", true, 0, false, 0 );
 ConVar mp_disable_respawn_times( "mp_disable_respawn_times", "0", FCVAR_NOTIFY | FCVAR_REPLICATED );
 ConVar mp_bonusroundtime( "mp_bonusroundtime", "15", FCVAR_REPLICATED, "Time after round win until round restarts", true, 5, true, 15 );
@@ -170,10 +165,10 @@ ConVar mp_bonusroundtime( "mp_bonusroundtime", "15", FCVAR_REPLICATED, "Time aft
 ConVar mp_showroundtransitions( "mp_showroundtransitions", "0", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "Show gamestate round transitions." );
 ConVar mp_enableroundwaittime( "mp_enableroundwaittime", "1", FCVAR_REPLICATED, "Enable timers to wait between rounds." );
 ConVar mp_showcleanedupents( "mp_showcleanedupents", "0", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "Show entities that are removed on round respawn." );
-ConVar mp_restartround( "mp_restartround", "0", FCVAR_GAMEDLL, "If non-zero, the current round will restart in the specified number of seconds" );	
+ConVar mp_restartround( "mp_restartround", "0", FCVAR_GAMEDLL | FCVAR_UNREGISTERED, "If non-zero, the current round will restart in the specified number of seconds" );	
 
 ConVar mp_stalemate_timelimit( "mp_stalemate_timelimit", "240", FCVAR_REPLICATED, "Timelimit (in seconds) of the stalemate round." );
-ConVar mp_autoteambalance( "mp_autoteambalance", "1", FCVAR_NOTIFY | FCVAR_RELEASE );
+ConVar mp_autoteambalance( "mp_autoteambalance", "1", FCVAR_NOTIFY );
 
 ConVar mp_stalemate_enable( "mp_stalemate_enable", "0", FCVAR_NOTIFY, "Enable/Disable stalemate mode." );
 ConVar mp_stalemate_at_timelimit( "mp_stalemate_at_timelimit", "0", FCVAR_NOTIFY, "Allow the match to end when mp_timelimit hits instead of waiting for the end of the current round." );
@@ -199,7 +194,25 @@ void cc_SwitchTeams( const CCommand& args )
 
 static ConCommand mp_switchteams( "mp_switchteams", cc_SwitchTeams, "Switch teams and restart the game" );
 
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------	
+void cc_ScrambleTeams( const CCommand& args )
+{
+	if ( UTIL_IsCommandIssuedByServerAdmin() )
+	{
+		CTeamplayRoundBasedRules *pRules = dynamic_cast<CTeamplayRoundBasedRules*>( GameRules() );
 
+		if ( pRules )
+		{
+			pRules->SetScrambleTeams( true );
+			mp_restartgame.SetValue( 5 );
+			pRules->ShouldResetScores( true, false );
+		}
+	}
+}
+
+static ConCommand mp_scrambleteams( "mp_scrambleteams", cc_ScrambleTeams, "Scramble the teams and restart the game" );
 
 // Classnames of entities that are preserved across round restarts
 static const char *s_PreserveEnts[] =
@@ -231,8 +244,8 @@ static const char *s_PreserveEnts[] =
 	"scene_manager",
 	"trigger_soundscape",
 	"commentary_auto",
+	"point_commentary_node",
 	"point_commentary_viewpoint",
-	"wearable_item",
 	"", // END Marker
 };
 
@@ -482,9 +495,9 @@ void CTeamplayRoundBasedRules::Think( void )
 	if ( g_fGameOver )   // someone else quit the game already
 	{
 		// check to see if we should change levels now
-		if ( m_flIntermissionStartTime && ( m_flIntermissionStartTime + GetIntermissionDuration() < gpGlobals->curtime ) )
+		if ( m_flIntermissionEndTime && ( m_flIntermissionEndTime < gpGlobals->curtime ) )
 		{
-			if ( !IsGameConsole() )
+			if ( !IsX360() )
 			{
 				ChangeLevel(); // intermission is over
 			}
@@ -502,7 +515,7 @@ void CTeamplayRoundBasedRules::Think( void )
 			}
 
 			// Don't run this code again
-			m_flIntermissionStartTime = 0.f;
+			m_flIntermissionEndTime = 0.f;
 		}	
 
 		return;
@@ -542,8 +555,8 @@ void CTeamplayRoundBasedRules::Think( void )
 //-----------------------------------------------------------------------------
 bool CTeamplayRoundBasedRules::TimerMayExpire( void )
 {
-#ifndef CSTRIKE_DLL
 	// team_train_watchers can also prevent timer expiring ( overtime )
+#ifndef TERROR
 	CTeamTrainWatcher *pWatcher = dynamic_cast<CTeamTrainWatcher*>( gEntList.FindEntityByClassname( NULL, "team_train_watcher" ) );
 	while ( pWatcher )
 	{
@@ -679,7 +692,7 @@ void CTeamplayRoundBasedRules::SetOvertime( bool bOvertime )
 	{
 		// tell train watchers that we've transitioned to overtime
 
-#ifndef CSTRIKE_DLL
+#ifndef TERROR
 		CTeamTrainWatcher *pWatcher = dynamic_cast<CTeamTrainWatcher*>( gEntList.FindEntityByClassname( NULL, "team_train_watcher" ) );
 		while ( pWatcher )
 		{
@@ -688,7 +701,7 @@ void CTeamplayRoundBasedRules::SetOvertime( bool bOvertime )
 
 			pWatcher = dynamic_cast<CTeamTrainWatcher*>( gEntList.FindEntityByClassname( pWatcher, "team_train_watcher" ) );
 		}
-#endif // CSTRIKE_DLL
+#endif
 	}
 }
 
@@ -739,16 +752,17 @@ void CTeamplayRoundBasedRules::CheckWaitingForPlayers( void )
 		// it's not supposed to start paused at the beginning of a round.
 		// We must do this before SetInWaitingForPlayers() is called because it will
 		// restore the timer in the HUD and set the handle to NULL
-#ifndef CSTRIKE_DLL
 		if ( m_hPreviousActiveTimer.Get() )
 		{
+#ifndef TERROR
 			CTeamRoundTimer *pTimer = dynamic_cast<CTeamRoundTimer*>( m_hPreviousActiveTimer.Get() );
 			if ( pTimer && !pTimer->StartPaused() )
 			{
 				pTimer->ResumeTimer();
 			}
-		}
 #endif
+		}
+
 		SetInWaitingForPlayers( false );
 		mp_waitingforplayers_cancel.SetValue( 0 );
 	}
@@ -777,7 +791,7 @@ void CTeamplayRoundBasedRules::CheckWaitingForPlayers( void )
 
 			// if "waiting for players" is ending and we're restarting...
 			// keep the current round that we're already running around in as the first round after the restart
-			CTeamControlPointMaster *pMaster = g_hControlPointMasters.Count() ? g_hControlPointMasters[0].Get() : nullptr;
+			CTeamControlPointMaster *pMaster = g_hControlPointMasters.Count() ? g_hControlPointMasters[0] : NULL;
 			if ( pMaster && pMaster->PlayingMiniRounds() && pMaster->GetCurrentRound() )
 			{
 				SetRoundToPlayNext( pMaster->GetRoundToUseAfterRestart() );
@@ -790,7 +804,6 @@ void CTeamplayRoundBasedRules::CheckWaitingForPlayers( void )
 				// Stop any timers, and bring up a new one
 				HideActiveTimer();
 
-#ifndef CSTRIKE_DLL
 				variant_t sVariant;
 				m_hWaitingForPlayersTimer = (CTeamRoundTimer*)CBaseEntity::Create( "team_round_timer", vec3_origin, vec3_angle );
 				m_hWaitingForPlayersTimer->SetName( MAKE_STRING("zz_teamplay_waiting_timer") );
@@ -799,7 +812,6 @@ void CTeamplayRoundBasedRules::CheckWaitingForPlayers( void )
 				m_hWaitingForPlayersTimer->AcceptInput( "SetTime", NULL, NULL, sVariant, 0 );
 				m_hWaitingForPlayersTimer->AcceptInput( "Resume", NULL, NULL, sVariant, 0 );
 				m_hWaitingForPlayersTimer->AcceptInput( "Enable", NULL, NULL, sVariant, 0 );
-#endif // CSTRIKE_DLL
 			}
 		}
 	}
@@ -1244,7 +1256,6 @@ void CTeamplayRoundBasedRules::State_Enter_PREROUND( void )
 	{
 		if ( CountActivePlayers() > 0 )
 		{
-#ifndef CSTRIKE_DLL
 			variant_t sVariant;
 			if ( !m_hStalemateTimer )
 			{
@@ -1263,12 +1274,9 @@ void CTeamplayRoundBasedRules::State_Enter_PREROUND( void )
 			{
 				gameeventmanager->FireEvent( event );
 			}
-#endif // CSTRIKE_DLL
 		}
 
-#ifndef CSTRIKE_DLL
 		m_flStateTransitionTime = gpGlobals->curtime + tf_arena_preround_time.GetInt();
-#endif // CSTRIKE_DLL
 	}
 	else
 	{
@@ -1523,16 +1531,13 @@ void CTeamplayRoundBasedRules::State_Enter_STALEMATE( void )
 
 	int iTimeLimit = mp_stalemate_timelimit.GetInt();
 
-#ifndef CSTRIKE_DLL
 	if ( IsInArenaMode() == true )
 	{
 		iTimeLimit = tf_arena_round_time.GetInt();
 	}
-#endif
 
 	if ( iTimeLimit > 0 )
 	{
-#ifndef CSTRIKE_DLL
 		variant_t sVariant;
 		if ( !m_hStalemateTimer )
 		{
@@ -1544,7 +1549,6 @@ void CTeamplayRoundBasedRules::State_Enter_STALEMATE( void )
 		m_hStalemateTimer->AcceptInput( "SetTime", NULL, NULL, sVariant, 0 );
 		m_hStalemateTimer->AcceptInput( "Resume", NULL, NULL, sVariant, 0 );
 		m_hStalemateTimer->AcceptInput( "Enable", NULL, NULL, sVariant, 0 );
-#endif // CSTRIKE_DLL
 
 		IGameEvent *event = gameeventmanager->CreateEvent( "teamplay_update_timer" );
 		if ( event )
@@ -1583,7 +1587,6 @@ void CTeamplayRoundBasedRules::State_Leave_STALEMATE( void )
 //-----------------------------------------------------------------------------
 void CTeamplayRoundBasedRules::HideActiveTimer( void )
 {
-#ifndef CSTRIKE_DLL
 	// We can't handle this, because we won't be able to restore multiple timers
 	Assert( m_hPreviousActiveTimer.Get() == NULL );
 
@@ -1593,6 +1596,7 @@ void CTeamplayRoundBasedRules::HideActiveTimer( void )
 	sVariant.SetInt( false );
 	while ((pEntity = gEntList.FindEntityByClassname( pEntity, "team_round_timer" )) != NULL)
 	{
+#ifndef TERROR
 		CTeamRoundTimer *pTimer = assert_cast<CTeamRoundTimer*>(pEntity);
 		if ( pTimer && pTimer->ShowInHud() )
 		{
@@ -1600,8 +1604,8 @@ void CTeamplayRoundBasedRules::HideActiveTimer( void )
 			m_hPreviousActiveTimer = pTimer;
 			pEntity->AcceptInput( "ShowInHUD", NULL, NULL, sVariant, 0 );
 		}
+#endif
 	}
-#endif // CSTRIKE_DLL
 }
 
 //-----------------------------------------------------------------------------
@@ -1676,7 +1680,7 @@ void CTeamplayRoundBasedRules::State_Think_STALEMATE( void )
 			// We're not resetting the map, so give the winners control
 			// of all the points that were in play this round.
 			// Find the control point master.
-			CTeamControlPointMaster *pMaster = g_hControlPointMasters.Count() ? g_hControlPointMasters[0].Get() : nullptr;
+			CTeamControlPointMaster *pMaster = g_hControlPointMasters.Count() ? g_hControlPointMasters[0] : NULL;
 			if ( pMaster )
 			{
 				variant_t sVariant;
@@ -1691,12 +1695,12 @@ void CTeamplayRoundBasedRules::State_Think_STALEMATE( void )
 			SetWinningTeam( iAliveTeam, WINREASON_OPPONENTS_DEAD, m_bForceMapReset );
 		}
 	}
-	else if ( iDeadTeam && iAliveTeam == TEAM_UNASSIGNED || 
+	else if ( ( iDeadTeam && iAliveTeam == TEAM_UNASSIGNED ) || 
 			  ( m_hStalemateTimer && TimerMayExpire() && m_hStalemateTimer->GetTimeRemaining() <= 0 ) )
 	{
 		bool bFullReset = true;
 
-		CTeamControlPointMaster *pMaster = g_hControlPointMasters.Count() ? g_hControlPointMasters[0].Get() : nullptr;
+		CTeamControlPointMaster *pMaster = g_hControlPointMasters.Count() ? g_hControlPointMasters[0] : NULL;
 
 		if ( pMaster && pMaster->PlayingMiniRounds() )
 		{
@@ -2027,7 +2031,7 @@ void CTeamplayRoundBasedRules::HandleTimeLimitChange( void )
 //-----------------------------------------------------------------------------
 bool CTeamplayRoundBasedRules::MapHasActiveTimer( void )
 {
-#ifndef CSTRIKE_DLL
+#ifndef TERROR
 	CBaseEntity *pEntity = NULL;
 
 	while ( ( pEntity = gEntList.FindEntityByClassname( pEntity, "team_round_timer" ) ) != NULL )
@@ -2038,7 +2042,7 @@ bool CTeamplayRoundBasedRules::MapHasActiveTimer( void )
 			return true;
 		}
 	}
-#endif // CSTRIKE_DLL
+#endif
 
 	return false;
 }
@@ -2048,7 +2052,7 @@ bool CTeamplayRoundBasedRules::MapHasActiveTimer( void )
 //-----------------------------------------------------------------------------
 void CTeamplayRoundBasedRules::CreateTimeLimitTimer( void )
 {
-#ifndef CSTRIKE_DLL
+#ifndef TERROR
 	if ( !m_hTimeLimitTimer )
 	{
 		m_hTimeLimitTimer = (CTeamRoundTimer*)CBaseEntity::Create( "team_round_timer", vec3_origin, vec3_angle );
@@ -2061,7 +2065,7 @@ void CTeamplayRoundBasedRules::CreateTimeLimitTimer( void )
 	m_hTimeLimitTimer->AcceptInput( "SetTime", NULL, NULL, sVariant, 0 );
 	m_hTimeLimitTimer->AcceptInput( "Resume", NULL, NULL, sVariant, 0 );
 	m_hTimeLimitTimer->AcceptInput( "Enable", NULL, NULL, sVariant, 0 );
-#endif // CSTRIKE_DLL
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -2416,18 +2420,18 @@ void CTeamplayRoundBasedRules::BalanceTeams( bool bRequireSwitcheesToBeDead )
 		return;
 	}
 
+#ifndef TERROR
 	// wrap with this bool, indicates it's a round running switch and not a between rounds insta-switch
 	if ( bRequireSwitcheesToBeDead )
 	{
-#ifndef CSTRIKE_DLL
 		// we don't balance if there is less than 60 seconds on the active timer
 		CTeamRoundTimer *pActiveTimer = GetActiveRoundTimer();
 		if ( pActiveTimer && pActiveTimer->GetTimeRemaining() < 60 )
 		{
 			return;
 		}
-#endif // CSTRIKE_DLL
 	}
+#endif
 
 	int iHeaviestTeam = TEAM_UNASSIGNED, iLightestTeam = TEAM_UNASSIGNED;
 
@@ -2466,7 +2470,8 @@ void CTeamplayRoundBasedRules::BalanceTeams( bool bRequireSwitcheesToBeDead )
 
 	CBaseMultiplayerPlayer *pPlayer;
 
-	for ( int i = 0; i < pHeavyTeam->GetNumPlayers(); i++ )
+	int i;
+	for ( i = 0; i < pHeavyTeam->GetNumPlayers(); i++ )
 	{
 		CBasePlayer *pl = pHeavyTeam->GetPlayer(i);
 		if ( !pl )
@@ -2514,7 +2519,7 @@ void CTeamplayRoundBasedRules::BalanceTeams( bool bRequireSwitcheesToBeDead )
 			}
 
 			// tell people that we've switched this player
-			UTIL_ClientPrintAll( HUD_PRINTTALK, "#game_player_was_team_balanced", CFmtStr( "#ENTNAME[%d]%s", pPlayer->entindex(), pPlayer->GetPlayerName() ) );
+			UTIL_ClientPrintAll( HUD_PRINTTALK, "#game_player_was_team_balanced", pPlayer->GetPlayerName() );
 
 			iNumSwitchesRequired--;
 		}

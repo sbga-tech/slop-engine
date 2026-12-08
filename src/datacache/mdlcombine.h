@@ -259,7 +259,6 @@ private:
 		int m_nIndices;
 		int m_nBoneStateChanges;
 		int m_nStringTable;
-		int m_nTopology;
 		int m_nMaterialReplacements;
 	} THardwareData;
 

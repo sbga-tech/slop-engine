@@ -7,7 +7,7 @@
 #include "cbase.h"
 #include "igamesystem.h"
 #include "entitylist.h"
-#include "SkyCamera.h"
+#include "skycamera.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -16,7 +16,7 @@
 CEntityClassList<CSkyCamera> g_SkyList;
 template <> CSkyCamera *CEntityClassList<CSkyCamera>::m_pClassList = NULL;
 
-CHandle<CSkyCamera> g_hActiveSkybox = INVALID_EHANDLE;
+CHandle<CSkyCamera> g_hActiveSkybox = NULL;
 
 #ifdef PORTAL2
 
@@ -63,6 +63,8 @@ BEGIN_DATADESC( CSkyCamera )
 	DEFINE_KEYFIELD( m_skyboxData.scale, FIELD_INTEGER, "scale" ),
 	DEFINE_FIELD( m_skyboxData.origin, FIELD_VECTOR ),
 	DEFINE_FIELD( m_skyboxData.area, FIELD_INTEGER ),
+	DEFINE_KEYFIELD( m_skyboxData.bClip3DSkyBoxNearToWorldFar, FIELD_BOOLEAN, "clip_3D_skybox_near_to_world_far" ),
+	DEFINE_KEYFIELD( m_skyboxData.flClip3DSkyBoxNearToWorldFarOffset, FIELD_FLOAT, "clip_3D_skybox_near_to_world_far_offset" ),
 
 	// Quiet down classcheck
 	// DEFINE_FIELD( m_skyboxData, sky3dparams_t ),

@@ -9,6 +9,7 @@
 #include "entitylist.h"
 #include "ai_squad.h"
 #include "ai_basenpc.h"
+#include "terrorplayer.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -380,6 +381,38 @@ BEGIN_DATADESC( FilterTeam )
 
 END_DATADESC()
 
+
+// ###################################################################
+//	> FilterTeam
+// ###################################################################
+class FilterInfectedClass : public CBaseFilter
+{
+	DECLARE_CLASS( FilterInfectedClass, CBaseFilter );
+	DECLARE_DATADESC();
+
+public:
+	ZombieClassType		m_iFilterInfectedClass;
+
+	bool PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity )
+	{
+		CTerrorPlayer *pPlayer = ToTerrorPlayer( pEntity );
+		if ( pPlayer == NULL || !pPlayer->IsAlive() || pPlayer->IsGhost() )
+			return false;
+
+		return pPlayer->IsA( m_iFilterInfectedClass );
+	}
+};
+
+LINK_ENTITY_TO_CLASS( filter_activator_infected_class, FilterInfectedClass );
+
+BEGIN_DATADESC( FilterInfectedClass )
+
+	// Keyfields
+	DEFINE_KEYFIELD( m_iFilterInfectedClass,	FIELD_INTEGER,	"filterinfectedclass" ),
+
+END_DATADESC()
+
+
 // ###################################################################
 //	> FilterMassGreater
 // ###################################################################
@@ -428,10 +461,16 @@ protected:
 
 	bool PassesDamageFilterImpl(const CTakeDamageInfo &info)
 	{
-		// old implementation expected only one damagetype bit set.
-	// 	return (info.GetDamageType() & ~DMG_DIRECT) == m_iDamageType;
-
-		return ( info.GetDamageType() & m_iDamageType );
+#ifdef TERROR
+	// L4D: DMG_BULLET is or'd with DMG_DISMEMBER, DMG_BUCKSHOT, etc
+		if ( m_iDamageType == DMG_BULLET )
+		{
+			return ( info.GetDamageType() & DMG_BULLET ) ? true : false;
+		}
+		return info.GetDamageType() == m_iDamageType;
+#else
+	 	return (info.GetDamageType() & ~DMG_DIRECT) == m_iDamageType;
+#endif
 	}
 
 	int m_iDamageType;
@@ -443,6 +482,111 @@ BEGIN_DATADESC( FilterDamageType )
 
 	// Keyfields
 	DEFINE_KEYFIELD( m_iDamageType,	FIELD_INTEGER,	"damagetype" ),
+
+END_DATADESC()
+
+
+// ###################################################################
+//	> FilterMeleeDamage
+// ###################################################################
+class FilterMeleeDamage : public CBaseFilter
+{
+	DECLARE_CLASS( FilterMeleeDamage, CBaseFilter );
+	DECLARE_DATADESC();
+
+protected:
+
+	bool PassesFilterImpl(CBaseEntity *pCaller, CBaseEntity *pEntity )
+	{
+		ASSERT( false );
+		return true;
+	}
+
+	bool PassesDamageFilterImpl(const CTakeDamageInfo &info)
+	{
+		int iPassedDamage = info.GetDamageType();
+
+		if ( !( iPassedDamage & DMG_MELEE ) && !( iPassedDamage & DMG_CHAINSAW ) ) // Chainsaw damage is considered melee
+		{
+			return false;
+		}
+
+		if ( m_iDamageType > 0 && !( iPassedDamage & m_iDamageType ) )	// DMG_SLASH or DMG_CLUB
+		{
+			return false;
+		}
+
+		return true;
+	}
+
+	int m_iDamageType;
+};
+
+LINK_ENTITY_TO_CLASS( filter_melee_damage, FilterMeleeDamage );
+
+BEGIN_DATADESC( FilterMeleeDamage )
+
+// Keyfields
+DEFINE_KEYFIELD( m_iDamageType,	FIELD_INTEGER,	"damagetype" ),
+
+END_DATADESC()
+
+// ###################################################################
+//	> FilterHealth
+// ###################################################################
+class FilterHealth : public CBaseFilter
+{
+	DECLARE_CLASS( FilterHealth, CBaseFilter );
+	DECLARE_DATADESC();
+
+protected:
+
+	bool PassesFilterImpl(CBaseEntity *pCaller, CBaseEntity *pEntity )
+	{
+#ifdef TERROR
+		CTerrorPlayer *pPlayer = ToTerrorPlayer( pEntity );
+
+		if ( pPlayer != NULL && 
+			 m_bAdrenalineActive == pPlayer->IsAdrenalineActive() &&
+			 pPlayer->GetHealth() >= m_iHealthMin &&
+			 pPlayer->GetHealth() <= m_iHealthMax )
+		{
+			return true;
+		}
+#endif //TERROR
+		return false;
+	}
+
+	bool PassesDamageFilterImpl(const CTakeDamageInfo &info)
+	{
+#ifdef TERROR
+		CBaseEntity *pAttacker = info.GetAttacker();
+		CTerrorPlayer *pPlayer = ToTerrorPlayer( pAttacker );
+
+		if ( pPlayer != NULL && 
+			 m_bAdrenalineActive == pPlayer->IsAdrenalineActive() &&
+			 pPlayer->GetHealth() >= m_iHealthMin &&
+			 pPlayer->GetHealth() <= m_iHealthMax )
+		{
+			return true;
+		}
+#endif //TERROR
+		return false;
+	}
+
+	bool	m_bAdrenalineActive;
+	int		m_iHealthMin;
+	int		m_iHealthMax;
+};
+
+LINK_ENTITY_TO_CLASS( filter_health, FilterHealth );
+
+BEGIN_DATADESC( FilterHealth )
+
+// Keyfields
+DEFINE_KEYFIELD( m_bAdrenalineActive,	FIELD_BOOLEAN,	"adrenalinepresence" ),
+DEFINE_KEYFIELD( m_iHealthMin,			FIELD_INTEGER,	"healthmin" ),
+DEFINE_KEYFIELD( m_iHealthMax,			FIELD_INTEGER,	"healthmax" ),
 
 END_DATADESC()
 
@@ -661,6 +805,7 @@ bool CFilterEnemy::PassesProximityFilter( CBaseEntity *pCaller, CBaseEntity *pEn
 //-----------------------------------------------------------------------------
 bool CFilterEnemy::PassesMobbedFilter( CBaseEntity *pCaller, CBaseEntity *pEnemy )
 {
+#ifndef TERROR // no NPC's in Terror
 	// Must be a valid candidate
 	CAI_BaseNPC *pNPC = pCaller->MyNPCPointer();
 	if ( pNPC == NULL || pNPC->GetSquad() == NULL )
@@ -701,6 +846,7 @@ bool CFilterEnemy::PassesMobbedFilter( CBaseEntity *pCaller, CBaseEntity *pEnemy
 	// We wanted to find more than the allowed amount but we didn't
 	if ( m_bNegated )
 		return false;
+#endif
 
 	return true;
 }
@@ -750,33 +896,6 @@ BEGIN_DATADESC( CFilterSize )
 	// Keyfields
 	DEFINE_KEYFIELD( m_nFilterSize,	FIELD_INTEGER,	"filtersize" ),
 
-END_DATADESC()
-
-
-// ###################################################################
-//	> FilterPlayerHeld
-// ###################################################################
-
-class CFilterPlayerHeld : public CBaseFilter
-{
-	DECLARE_CLASS( CFilterPlayerHeld, CBaseFilter );
-	DECLARE_DATADESC();
-
-public:
-	bool PassesFilterImpl( CBaseEntity *pCaller, CBaseEntity *pEntity )
-	{
-		IPhysicsObject *pPhys = pEntity->VPhysicsGetObject();
-		if( (pPhys != NULL) && (pPhys->GetGameFlags() & FVPHYSICS_PLAYER_HELD) )
-		{
-			return true;
-		}
-		return false;
-	}
-};
-
-LINK_ENTITY_TO_CLASS( filter_player_held, CFilterPlayerHeld );
-
-BEGIN_DATADESC( CFilterPlayerHeld )
 END_DATADESC()
 
 #endif // PORTAL2

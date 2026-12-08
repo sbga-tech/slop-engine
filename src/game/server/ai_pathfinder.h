@@ -38,7 +38,6 @@ enum RouteBuildFlags_e
 	bits_BUILD_COLLIDE_NPCS	=			0x00000100, // Use    collisions with NPCs (redundant for argument clarity)
 	bits_BUILD_GET_CLOSE	=			0x00000200, // the route will be built even if it can't reach the destination
 	bits_BUILD_NO_LOCAL_NAV	=			0x00000400, // No local navigation
-	bits_BUILD_UNLIMITED_DISTANCE =		0x00000800, // Path can be an unlimited distance away
 };
 
 
@@ -66,7 +65,7 @@ public:
 	int				NearestNodeToNPC();
 	int				NearestNodeToPoint( const Vector &vecOrigin );
 
-	virtual AI_Waypoint_t*	FindBestPath		(int startID, int endID);
+	AI_Waypoint_t*	FindBestPath		(int startID, int endID);
 	AI_Waypoint_t*	FindShortRandomPath	(int startID, float minPathLength, const Vector &vDirection = vec3_origin);
 
 	// --------------------------------

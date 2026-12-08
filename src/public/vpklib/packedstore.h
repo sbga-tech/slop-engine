@@ -387,7 +387,7 @@ public:
 private:
 	char m_pszFileBaseName[MAX_PATH];
 	char m_pszFullPathName[MAX_PATH];
-	int m_nDirectoryDataSize;
+	int m_nEmbeddedChunkOffset;		// where data embedded in the dir file starts: dir header (v1 or v2) + directory tree
 	int m_nWriteChunkSize;
 	bool m_bUseDirFile;
 

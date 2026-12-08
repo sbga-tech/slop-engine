@@ -5,7 +5,7 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
-#include "Sprite.h"
+#include "sprite.h"
 #include "model_types.h"
 #include "engine/ivmodelinfo.h"
 #include "tier0/vprof.h"
@@ -15,6 +15,9 @@
 	#include "enginesprite.h"
 	#include "iclientmode.h"
 	#include "c_baseviewmodel.h"
+#	ifdef PORTAL
+		#include "c_prop_portal.h"
+#	endif //ifdef PORTAL
 #else
 	#include "baseviewmodel.h"
 #endif
@@ -25,9 +28,12 @@
 const float MAX_SPRITE_SCALE = 64.0f;
 const float MAX_GLOW_PROXY_SIZE = 64.0f;
 
+ConVar force_disablex360( "force_disablex360", "0", FCVAR_CHEAT ); 
+
+LINK_ENTITY_TO_CLASS( env_sprite, CSprite );
+LINK_ENTITY_TO_CLASS( env_sprite_oriented, CSpriteOriented );
 #if !defined( CLIENT_DLL )
 LINK_ENTITY_TO_CLASS( env_glow, CSprite ); // For backwards compatibility, remove when no longer needed.
-LINK_ENTITY_TO_CLASS( env_sprite_clientside, CSprite );
 #endif
 
 #if !defined( CLIENT_DLL )
@@ -45,6 +51,10 @@ BEGIN_DATADESC( CSprite )
 	DEFINE_KEYFIELD( m_flSpriteScale, FIELD_FLOAT, "scale" ),
 	DEFINE_KEYFIELD( m_flSpriteFramerate, FIELD_FLOAT, "framerate" ),
 	DEFINE_KEYFIELD( m_flFrame, FIELD_FLOAT, "frame" ),
+#ifdef PORTAL
+	DEFINE_FIELD( m_bDrawInMainRender, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_bDrawInPortalRender, FIELD_BOOLEAN ),
+#endif
 	DEFINE_KEYFIELD( m_flHDRColorScale, FIELD_FLOAT, "HDRColorScale" ),
 
 	DEFINE_KEYFIELD( m_flGlowProxySize,	FIELD_FLOAT, "GlowProxySize" ),
@@ -86,6 +96,10 @@ BEGIN_PREDICTION_DATA( CSprite )
 	DEFINE_PRED_FIELD( m_flSpriteScale, FIELD_FLOAT, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_flSpriteFramerate, FIELD_FLOAT, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_flFrame, FIELD_FLOAT, FTYPEDESC_INSENDTABLE ),
+#ifdef PORTAL
+	DEFINE_PRED_FIELD( m_bDrawInMainRender, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE ),
+	DEFINE_PRED_FIELD( m_bDrawInPortalRender, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE ),
+#endif
 	DEFINE_PRED_FIELD( m_flBrightnessTime, FIELD_FLOAT, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_nBrightness, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
 
@@ -133,6 +147,10 @@ BEGIN_NETWORK_TABLE( CSprite, DT_Sprite )
 
 	SendPropFloat( SENDINFO(m_flSpriteFramerate ), 8,	SPROP_ROUNDUP,	0,	60.0f),
 	SendPropFloat( SENDINFO(m_flFrame),		20, SPROP_ROUNDDOWN,	0.0f,   256.0f),
+#ifdef PORTAL
+	SendPropBool( SENDINFO(m_bDrawInMainRender) ),
+	SendPropBool( SENDINFO(m_bDrawInPortalRender) ),
+#endif //#ifdef PORTAL
 	SendPropFloat( SENDINFO(m_flBrightnessTime ), 0,	SPROP_NOSCALE ),
 	SendPropInt( SENDINFO(m_nBrightness), 8, SPROP_UNSIGNED ),
 	SendPropBool( SENDINFO(m_bWorldSpaceScale) ),
@@ -147,6 +165,10 @@ BEGIN_NETWORK_TABLE( CSprite, DT_Sprite )
 	RecvPropFloat( RECVINFO(m_flHDRColorScale )),
 
 	RecvPropFloat(RECVINFO(m_flFrame)),
+#ifdef PORTAL
+	RecvPropBool( RECVINFO(m_bDrawInMainRender) ),
+	RecvPropBool( RECVINFO(m_bDrawInPortalRender) ),
+#endif //#ifdef PORTAL
 	RecvPropFloat(RECVINFO(m_flBrightnessTime)),
 	RecvPropInt(RECVINFO(m_nBrightness)),
 	RecvPropBool( RECVINFO(m_bWorldSpaceScale) ),
@@ -154,36 +176,30 @@ BEGIN_NETWORK_TABLE( CSprite, DT_Sprite )
 END_NETWORK_TABLE()
 
 
-LINK_ENTITY_TO_CLASS_ALIASED( env_sprite, Sprite );
-
-#ifdef CLIENT_DLL
-extern CUtlVector< CSprite * > g_ClientsideSprites;
-#endif // CLIENT_DLL
-
 CSprite::CSprite()
 {
-#ifdef CLIENT_DLL
-	m_bClientOnly = false;
-#endif // CLIENT_DLL
 	m_flGlowProxySize = 2.0f;
 	m_flHDRColorScale = 1.0f;
-}
 
-CSprite::~CSprite()
-{
-#ifdef CLIENT_DLL
-	if ( m_bClientOnly )
-	{
-		g_ClientsideSprites.FindAndFastRemove( this );
-	}
-#endif // CLIENT_DLL
+#ifdef PORTAL
+	m_bDrawInMainRender = true;
+	m_bDrawInPortalRender = true;
+#endif
 }
-
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 void CSprite::Spawn( void )
 {
+#if !defined( CLIENT_DLL )
+	// Remove on x360?
+	if ( ( IsX360() || force_disablex360.GetBool() ) && m_bDisableX360 )
+	{
+		UTIL_Remove( this );
+		return;
+	}
+#endif
+
 	SetSolid( SOLID_NONE );
 	SetMoveType( MOVETYPE_NONE );
 	m_flFrame = 0;
@@ -230,7 +246,9 @@ void CSprite::Spawn( void )
 	if ( scale < 0 || scale > MAX_SPRITE_SCALE )
 	{
 #if !defined( CLIENT_DLL ) 
-		DevMsg( "LEVEL DESIGN ERROR: Sprite %s with bad scale %f [0..%f]\n", GetDebugName(), m_flSpriteScale.Get(), MAX_SPRITE_SCALE );
+#ifndef POSIX
+		DevMsg( "LEVEL DESIGN ERROR: Sprite %s with bad scale %f [0..%f]\n", GetDebugName(), m_flSpriteScale, MAX_SPRITE_SCALE );
+#endif
 #endif
 		scale = clamp( m_flSpriteScale.Get(), 0, MAX_SPRITE_SCALE );
 	}
@@ -244,14 +262,6 @@ void CSprite::Spawn( void )
 	m_nStartBrightness = m_nDestBrightness = m_nBrightness;
 #endif
 
-#ifndef CLIENT_DLL
-	// Server has no use for client-only entities.
-	// Seems like a waste to create the entity, only to UTIL_Remove it on Spawn, but this pattern works safely...
-	if ( FClassnameIs( this, "env_sprite_clientside" ) )
-	{
-		UTIL_Remove( this );
-	}
-#endif // !CLIENT_DLL
 }
 
 
@@ -660,26 +670,12 @@ float CSprite::GetRenderScale( void )
 	return ( m_flStartScale + ( ( m_flDestScale - m_flStartScale  ) * timeDelta ) );
 }
 
-float CSprite::GetMaxRenderScale( void )
-{
-	//See if we're done scaling
-	if ( m_flScaleTime == 0 )
-		return m_flSpriteScale;
-
-	// return the max scale over the interval
-	return MAX(m_flStartScale, m_flDestScale);
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Get the rendered extents of the sprite
 //-----------------------------------------------------------------------------
 void CSprite::GetRenderBounds( Vector &vecMins, Vector &vecMaxs )
 {
-	// NOTE: Don't call GetRenderScale here because the bounds will get cached
-	// if we don't blow away that cache every time the interpolant (curtime) changes
-	// then it will be wrong as long as this is animating.
-	// instead while animating just use the 
-	float flScale = GetMaxRenderScale() * 0.5f;
+	float flScale = GetRenderScale() * 0.5f;
 
 	// If our scale is normalized we need to convert that to actual world units
 	if ( m_bWorldSpaceScale == false )
@@ -765,8 +761,6 @@ void CSprite::ClientThink( void )
 		bDisableThink = false;
 	}
 
-	// changed bounds
-	InvalidatePhysicsRecursive(BOUNDS_CHANGED);
 	if ( bDisableThink )
 	{
 		SetNextClientThink(CLIENT_THINK_NEVER);
@@ -787,6 +781,14 @@ int CSprite::DrawModel( int flags, const RenderableInstance_t &instance )
 	//See if we should draw
 	if ( !IsVisible() || ( m_bReadyToDraw == false ) )
 		return 0;
+
+#ifdef PORTAL
+	if ( ( !g_pPortalRender->IsRenderingPortal() && !m_bDrawInMainRender ) || 
+		( g_pPortalRender->IsRenderingPortal() && !m_bDrawInPortalRender ) )
+	{
+		return 0;
+	}
+#endif //#ifdef PORTAL
 
 	// Tracker 16432:  If rendering a savegame screenshot then don't draw sprites 
 	//   who have viewmodels as their moveparent
@@ -875,7 +877,6 @@ IMPLEMENT_CLIENTCLASS_DT(C_SpriteOriented, DT_SpriteOriented, CSpriteOriented)
 #define CSpriteOriented C_SpriteOriented
 END_RECV_TABLE()
 #endif
-LINK_ENTITY_TO_CLASS_ALIASED( env_sprite_oriented, SpriteOriented );
 
 #if !defined( CLIENT_DLL )
 

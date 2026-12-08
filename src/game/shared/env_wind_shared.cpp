@@ -67,33 +67,13 @@
 #include "cbase.h"
 #include "env_wind_shared.h"
 #include "soundenvelope.h"
-#include "IEffects.h"
-#include "engine/IEngineSound.h"
-#include "sharedInterface.h"
+#include "ieffects.h"
+#include "engine/ienginesound.h"
+#include "sharedinterface.h"
 #include "renderparm.h"
 
-#ifdef CLIENT_DLL 
-#include "physics_softbody.h"
-#endif
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
-
-#ifdef CLIENT_DLL
-// Test concommand for wind/tree sway. Couldn't think of a better way to put it.
-// Will move it out of this file when we figure out how the weather control will be implemented.
-CON_COMMAND( cl_tree_sway_dir, "sets tree sway wind direction and strength" )
-{
-	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
-	if ( args.ArgC() == 3 )
-	{
-		Vector windDir;
-		windDir.x = V_atof( args.Arg( 1 ) );
-		windDir.y = V_atof( args.Arg( 2 ) );
-		windDir.z = 0;
-		pRenderContext->SetVectorRenderingParameter( VECTOR_RENDERPARM_WIND_DIRECTION, windDir );
-	}
-}
-#endif
 
 //-----------------------------------------------------------------------------
 // globals
@@ -206,8 +186,8 @@ void CEnvWindShared::UpdateTreeSway( float flTime )
 	// Update vertex shader
 	float flPercentage = ( 1 - ( ( m_flSwayTime - flTime ) / TREE_SWAY_UPDATE_TIME ) );
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
-	// Dividing by 2 helps the numbers the shader is expecting stay in line with other expected game values.
-	Vector vecWind = Lerp( flPercentage, m_PrevSwayVector, m_CurrentSwayVector ) / 2;
+	// Dividing by 25 helps the numbers the shader is expecting stay in line with other expected game values.
+	Vector vecWind = Lerp( flPercentage, m_PrevSwayVector, m_CurrentSwayVector ) / 25;
 	pRenderContext->SetVectorRenderingParameter( VECTOR_RENDERPARM_WIND_DIRECTION, vecWind );
 #endif
 }
@@ -273,9 +253,6 @@ float CEnvWindShared::WindThink( float flTime )
 			QAngle vecWindAngle( 0, m_iWindDir + m_flWindAngleVariation, 0 );
 			AngleVectors( vecWindAngle, &m_currentWindVector );
 			float flTotalWindSpeed = m_flWindSpeed * m_flWindSpeedVariation;
-#ifdef CLIENT_DLL
-			g_SoftbodyEnvironment.SetWindDesc( m_currentWindVector, flTotalWindSpeed );
-#endif
 			m_currentWindVector *= flTotalWindSpeed;
 
 			// If we reached a steady state, we don't need to be called until the switch time
@@ -338,10 +315,6 @@ void ResetWindspeed()
 	{
 		s_windControllers[it]->m_currentWindVector.Init( 0, 0, 0 );
 	}
-
-#ifdef CLIENT_DLL
-	g_SoftbodyEnvironment.SetNoWind();
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -375,21 +348,4 @@ Vector GetWindspeedAtLocation( const Vector &location )
 	}
 
 	return Vector(0,0,0);// No wind
-}
-
-//-----------------------------------------------------------------------------
-// Method to sample the windspeed at a particular time
-//-----------------------------------------------------------------------------
-void GetWindspeedAtTime( float flTime, Vector &vecVelocity )
-{
-	// For now, ignore history and time.. fix later when we use wind to affect
-	// client-side prediction
-	if ( s_windControllers.Count() == 0 )
-	{
-		vecVelocity.Init( 0, 0, 0 );
-	}
-	else
-	{
-		VectorCopy( s_windControllers[ s_windControllers.Head() ]->m_currentWindVector, vecVelocity );
-	}
 }

@@ -130,7 +130,7 @@ public:
 	int 			GetZone() const			{ return m_zone; }
 	void 			SetZone( int zone )		{ m_zone = zone; }
 	
-	Vector			GetPosition(int hull) const;		// Hull specific position for a node
+	Vector			GetPosition(int hull);		// Hull specific position for a node
 	CAI_Link*		HasLink(int nNodeID);				// Return link to nNodeID or NULL
 
 	void			ShuffleLinks();						// Called before GetShuffeledLinks to reorder 

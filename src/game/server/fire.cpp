@@ -13,7 +13,7 @@
 #include "entitylist.h"
 #include "basecombatcharacter.h"
 #include "ndebugoverlay.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "ispatialpartition.h"
 #include "collisionutils.h"
 #include "tier0/vprof.h"
@@ -71,7 +71,10 @@ ConVar fire_extabsorb("fire_extabsorb", "5");
 ConVar fire_heatscale( "fire_heatscale", "1.0" );
 ConVar fire_incomingheatscale( "fire_incomingheatscale", "0.1" );
 ConVar fire_dmgscale( "fire_dmgscale", "0.1" );
-ConVar fire_dmgbase( "fire_dmgbase", "1" );
+
+// TERROR: Made flames more deadly
+ConVar fire_dmgbase( "fire_dmgbase", "3" );
+
 ConVar fire_growthrate( "fire_growthrate", "1.0" );
 ConVar fire_dmginterval( "fire_dmginterval", "1.0" );
 
@@ -270,7 +273,7 @@ IterationRetval_t CFireSphere::EnumElement( IHandleEntity *pHandleEntity )
 int FireSystem_GetFiresInSphere( CFire **pList, int listMax, bool onlyActiveFires, const Vector &origin, float radius )
 {
 	CFireSphere sphereEnum( pList, listMax, onlyActiveFires, origin, radius );
-	::partition->EnumerateElementsInSphere( PARTITION_ENGINE_NON_STATIC_EDICTS, origin, radius, false, &sphereEnum );
+	partition->EnumerateElementsInSphere( PARTITION_ENGINE_NON_STATIC_EDICTS, origin, radius, false, &sphereEnum );
 
 	return sphereEnum.GetCount();
 }
@@ -1066,9 +1069,6 @@ void CFire::BurnThink( void )
 
 	Update( FIRE_THINK_INTERVAL );
 
-#if 0
-	// Noone is currently using the NavMesh!
-
 	// only need to update the nav mesh infrequently
 	const float NavUpdateDelta = 5.0f;
 	if ( gpGlobals->curtime > m_flLastNavUpdateTime + NavUpdateDelta )
@@ -1096,7 +1096,6 @@ void CFire::BurnThink( void )
 			area->MarkAsDamaging( NavUpdateDelta + 1.0f );
 		}
 	}
-#endif
 }
 
 void CFire::GoOutThink()

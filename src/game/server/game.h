@@ -28,6 +28,11 @@ extern ConVar	forcerespawn;
 extern ConVar	footsteps;
 extern ConVar	flashlight;
 extern ConVar	aimcrosshair;
+extern ConVar	decalfrequency;
+
+// TERROR
+extern ConVar	tauntfrequency;
+
 extern ConVar	teamlist;
 extern ConVar	teamoverride;
 extern ConVar	defaultteam;

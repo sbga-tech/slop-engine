@@ -15,16 +15,6 @@
 //#define DISABLE_DEBUG_HISTORY	
 
 #ifdef CLIENT_DLL
-	// CEG interface functions:
-	#define ALLOW_TEXTCHAT_FLAG			0xAD1A
-	DWORD InitHudAllowTextChatFlag( void );
-
-	#define ALLOW_PROPER_TINT_FLAG		0x8E3C
-	DWORD InitUiAllowProperTintFlag( void );
-
-#endif
-
-#ifdef CLIENT_DLL
 
 	#include "c_baseentity.h"
 	
@@ -48,12 +38,6 @@ class CBaseCombatCharacter;
 class CBasePlayer;
 class CItem;
 class CAmmoDef;
-
-// forward declare AI_CriteriaSet
-namespace ResponseRules { class CriteriaSet; }
-#ifndef AI_CriteriaSet
-#define AI_CriteriaSet ResponseRules::CriteriaSet
-#endif
 
 extern ConVar sk_autoaim_mode;
 
@@ -136,10 +120,7 @@ public:
 	// Stuff shared between client and server.
 
 	CGameRules(void);
-
 	virtual ~CGameRules( void );
-
-	virtual	bool	Init();
 
 	// Damage Queries - these need to be implemented by the various subclasses (single-player, multi-player, etc).
 	// The queries represent queries against damage types and properties.
@@ -193,20 +174,9 @@ public:
 
 	virtual bool CheckAchievementsEnabled( int iAchievementID ) { return true; }
 
-	virtual void RegisterScriptFunctions( void ){ };
-
-	virtual void ClientCommandKeyValues( edict_t *pEntity, KeyValues *pKeyValues ) {} 
-
-	// IsConnectedUserInfoChangeAllowed allows to override FCVAR_NOT_CONNECTED rule when
-	// player is on team spectator or team unassigned for example
-	// Default and previous engine implementation will never allow FCVAR_NOT_CONNECTED cvars
-	// to be changed while connected to a game server
-	virtual bool IsConnectedUserInfoChangeAllowed( CBasePlayer *pPlayer ) { return false; }
-
 #ifdef CLIENT_DLL
 
 	virtual bool IsBonusChallengeTimeBased( void );
-	virtual bool AllowThirdPersonCamera() { return true; }
 	
 #else
 
@@ -217,8 +187,10 @@ public:
 public:
 
 // Setup
-	virtual void OnBeginChangeLevel( const char *nextMapName, KeyValues *saveData ) {}	///< called just before a trigger_changelevel starts a changelevel
-	
+
+	// TERROR:
+	virtual void OnBeginChangeLevel( const char *nextMapName ) {}	///< called just before a trigger_changelevel starts a changelevel
+
 	// Called when game rules are destroyed by CWorld
 	virtual void LevelShutdown( void ) { return; };
 
@@ -229,14 +201,11 @@ public:
 	// Called each frame. This just forwards the call to Think().
 	virtual void FrameUpdatePostEntityThink();
 
-	virtual void Think( void );		// GR_Think - runs every server frame, should handle any timer tasks, periodic events, etc.
+	virtual void Think( void ) = 0;// GR_Think - runs every server frame, should handle any timer tasks, periodic events, etc.
 	virtual bool IsAllowedToSpawn( CBaseEntity *pEntity ) = 0;  // Can this item spawn (eg NPCs don't spawn in deathmatch).
 
 	// Called at the end of GameFrame (i.e. after all game logic has run this frame)
 	virtual void EndGameFrame( void );
-
-	// Used by responserules to add global criteria to all speech requests
-	virtual void SpeechAppendGlobalCriteria( AI_CriteriaSet* pCriteriaSet ) { return; }
 
 	virtual bool IsSkillLevel( int iLevel ) { return GetSkillLevel() == iLevel; }
 	virtual int	GetSkillLevel() { return g_iSkillLevel; }
@@ -275,7 +244,6 @@ public:
 	virtual bool ClientConnected( edict_t *pEntity, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen ) = 0;// a client just connected to the server (player hasn't spawned yet)
 	virtual void InitHUD( CBasePlayer *pl ) = 0;		// the client dll is ready for updating
 	virtual void ClientDisconnected( edict_t *pClient ) = 0;// a client just disconnected from the server
-	virtual bool ShouldTimeoutClient( int nUserID, float flTimeSinceLastReceived ) { return false; } // return true to disconnect client due to timeout (used to do stricter timeouts when the game is sure the client isn't loading a map)
 	
 // Client damage rules
 	virtual float FlPlayerFallDamage( CBasePlayer *pPlayer ) = 0;// this client just hit the ground after a fall. How much damage?
@@ -304,16 +272,11 @@ public:
 	virtual bool ClientCommand( CBaseEntity *pEdict, const CCommand &args );  // handles the user commands;  returns TRUE if command handled properly
 	virtual void ClientSettingsChanged( CBasePlayer *pPlayer );		 // the player has changed cvars
 
-	virtual bool CanClientCustomizeOwnIdentity() { return true; }
-
 // Client kills/scoring
 	virtual int IPointsForKill( CBasePlayer *pAttacker, CBasePlayer *pKilled ) = 0;// how many points do I award whoever kills this player?
 	virtual void PlayerKilled( CBasePlayer *pVictim, const CTakeDamageInfo &info ) = 0;// Called each time a player dies
 	virtual void DeathNotice( CBasePlayer *pVictim, const CTakeDamageInfo &info )=  0;// Call this from within a GameRules class to report an obituary.
 	virtual const char *GetDamageCustomString( const CTakeDamageInfo &info ) { return NULL; }
-
-
-	virtual bool IgnorePlayerKillCommand( void ) const { return false; }
 
 // Weapon Damage
 	// Determines how much damage Player's attacks inflict, based on skill level.
@@ -348,8 +311,6 @@ public:
 // AI Definitions
 	virtual void			InitDefaultAIRelationships( void ) { return; }
 	virtual const char*		AIClassText(int classType) { return NULL; }
-	virtual int				NumEntityClasses() const	{ return LAST_SHARED_ENTITY_CLASS; }
-	virtual int				NumFactions() const	{ return LAST_SHARED_FACTION; }
 
 // Healthcharger respawn control
 	virtual float FlHealthChargerRechargeTime( void ) = 0;// how long until a depleted HealthCharger recharges itself?
@@ -362,8 +323,9 @@ public:
 	virtual int DeadPlayerAmmo( CBasePlayer *pPlayer ) = 0;// Do I drop ammo when the player dies? How much?
 
 // Teamplay stuff
+	virtual const char *GetTeamID( CBaseEntity *pEntity ) = 0;// what team is this entity on?
 	virtual int PlayerRelationship( CBaseEntity *pPlayer, CBaseEntity *pTarget ) = 0;// What is the player's relationship with this entity?
-	virtual bool PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker, bool bTeamOnly ) = 0;
+	virtual bool PlayerCanHearChat( CBasePlayer *pListener, CBasePlayer *pSpeaker ) = 0;
 	virtual void CheckChatText( CBasePlayer *pPlayer, char *pText ) { return; }
 
 	virtual int GetTeamIndex( const char *pTeamName ) { return -1; }
@@ -372,7 +334,6 @@ public:
 	virtual void ChangePlayerTeam( CBasePlayer *pPlayer, const char *pTeamName, bool bKill, bool bGib ) {}
 	virtual const char *SetDefaultPlayerTeam( CBasePlayer *pPlayer ) { return ""; }
 	virtual void UpdateClientData( CBasePlayer *pPlayer ) { };
-	virtual bool IsTeamChangeSilent( CBasePlayer *pPlayer, int iTeamNum, bool bAutoTeam, bool bSilent ) { return bSilent; }
 
 // Sounds
 	virtual bool PlayTextureSounds( void ) { return TRUE; }
@@ -387,6 +348,9 @@ public:
 				    
 	// trace line rules
 	virtual float WeaponTraceEntity( CBaseEntity *pEntity, const Vector &vecStart, const Vector &vecEnd, unsigned int mask, trace_t *ptr );
+
+	// Initialize vscripts.
+	virtual void InitScripts( void ) {}
 
 	// Setup g_pPlayerResource (some mods use a different entity type here).
 	virtual void CreateStandardEntities();
@@ -412,13 +376,9 @@ public:
 
 	virtual void ResetMapCycleTimeStamp( void ){ return; }
 
-	virtual void OnNavMeshLoad( void ) { return; }
-
 	virtual void UpdateGameplayStatsFromSteam( void ) { return; }
 
 	virtual edict_t *DoFindClientInPVS( edict_t *pEdict, unsigned char *pvs, unsigned pvssize );
-
-	virtual void NotifySpawn( CBaseEntity* pEnt ) { return; }
 #endif
 
 	virtual const char *GetGameTypeName( void ){ return NULL; }
@@ -436,7 +396,7 @@ public:
 
 #ifndef CLIENT_DLL
 	void InstallGameRules();
-
+	
 	// Create user messages for game here, calls into static player class creation functions
 	void RegisterUserMessages( void );
 #endif
@@ -455,9 +415,5 @@ inline CGameRules* GameRules()
 {
 	return g_pGameRules;
 }
-
-#ifdef PORTAL2
-bool IsGameRulesMultiplayer();
-#endif
 
 #endif // GAMERULES_H

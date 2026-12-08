@@ -10,7 +10,7 @@
 #pragma once
 #endif
 
-#include "Sprite.h"
+#include "sprite.h"
 
 #if defined( CLIENT_DLL )
 #define CSpriteTrail C_SpriteTrail

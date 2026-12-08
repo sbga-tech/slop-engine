@@ -346,7 +346,10 @@ void CSteam3Server::Shutdown()
 {
 	if ( !BIsActive() )
 		return;
-	Msg( "CSteam3Server::Shutdown" );
+
+	// This also runs from the s_Steam3Server static destructor when nothing shut it down during
+	// Host_Shutdown; logging here would touch the console and spew statics after they are gone.
+	// L4D2's copy does no logging either.
 
 	// Let network system know we are nuking these interfaces,
 	// so it can go ahead and shutdown the appropriate Steam
@@ -355,7 +358,6 @@ void CSteam3Server::Shutdown()
 	NET_SteamGameServer_Shutdown();
 
 #if !defined( NO_STEAM )
-	Msg( "SteamGameServer_Shutdown" );
 	SteamGameServer_Shutdown();
 #endif
 	m_bHasActivePlayers = false;

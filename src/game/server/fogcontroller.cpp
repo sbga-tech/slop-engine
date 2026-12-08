@@ -13,7 +13,7 @@
 #include "world.h"
 #include "ndebugoverlay.h"
 #include "triggers.h"
-
+#include "terrornav.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -41,14 +41,16 @@ BEGIN_DATADESC( CFogController )
 	DEFINE_INPUTFUNC( FIELD_COLOR32,	"SetColorSecondary",	InputSetColorSecondary ),
 	DEFINE_INPUTFUNC( FIELD_INTEGER,	"SetFarZ",		InputSetFarZ ),
 	DEFINE_INPUTFUNC( FIELD_STRING,		"SetAngles",	InputSetAngles ),
-	DEFINE_INPUTFUNC( FIELD_STRING,		"SetZoomFogScale",	InputSetZoomFogScale ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT,		"Set2DSkyboxFogFactor",	InputSet2DSkyboxFogFactor ),
 
 	DEFINE_INPUTFUNC( FIELD_COLOR32,	"SetColorLerpTo",		InputSetColorLerpTo ),
 	DEFINE_INPUTFUNC( FIELD_COLOR32,	"SetColorSecondaryLerpTo",	InputSetColorSecondaryLerpTo ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT,		"SetStartDistLerpTo",	InputSetStartDistLerpTo ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT,		"SetEndDistLerpTo",	InputSetEndDistLerpTo ),
 	DEFINE_INPUTFUNC( FIELD_FLOAT,		"SetMaxDensityLerpTo",	InputSetMaxDensityLerpTo ),
+	DEFINE_INPUTFUNC( FIELD_FLOAT,		"Set2DSkyboxFogFactorLerpTo",	InputSet2DSkyboxFogFactorLerpTo ),
 	DEFINE_INPUTFUNC( FIELD_VOID,		"StartFogTransition", InputStartFogTransition ),
+
 	// Quiet classcheck
 	//DEFINE_EMBEDDED( m_fog ),
 
@@ -64,7 +66,6 @@ BEGIN_DATADESC( CFogController )
 	DEFINE_KEYFIELD( m_fog.farz,				FIELD_FLOAT,	"farz" ),
 	DEFINE_KEYFIELD( m_fog.duration,			FIELD_FLOAT,	"foglerptime" ),
 	DEFINE_KEYFIELD( m_fog.HDRColorScale,		FIELD_FLOAT,	"HDRColorScale" ),
-	DEFINE_KEYFIELD( m_fog.ZoomFogScale,		FIELD_FLOAT,	"ZoomFogScale" ),	
 
 	DEFINE_THINKFUNC( SetLerpValues ),
 
@@ -76,32 +77,34 @@ BEGIN_DATADESC( CFogController )
 	DEFINE_FIELD( m_fog.startLerpTo, FIELD_FLOAT ),
 	DEFINE_FIELD( m_fog.endLerpTo, FIELD_FLOAT ),
 	DEFINE_FIELD( m_fog.maxdensityLerpTo, FIELD_FLOAT ),
+	DEFINE_FIELD( m_fog.skyboxFogFactor, FIELD_FLOAT ),
+	DEFINE_FIELD( m_fog.skyboxFogFactorLerpTo, FIELD_FLOAT ),
 
 END_DATADESC()
 
 IMPLEMENT_SERVERCLASS_ST_NOBASE( CFogController, DT_FogController )
 // fog data
-	SendPropInt( SENDINFO_STRUCTELEM( fogparams_t, m_fog, enable ), 1, SPROP_UNSIGNED ),
-	SendPropInt( SENDINFO_STRUCTELEM( fogparams_t, m_fog, blend ), 1, SPROP_UNSIGNED ),
-	SendPropVector( SENDINFO_STRUCTELEM(fogparams_t, m_fog, dirPrimary), -1, SPROP_COORD),
-	SendPropInt( SENDINFO_STRUCTELEM( fogparams_t, m_fog, colorPrimary ), 32, SPROP_UNSIGNED, SendProxy_Color32ToInt32 ),
-	SendPropInt( SENDINFO_STRUCTELEM( fogparams_t, m_fog, colorSecondary ), 32, SPROP_UNSIGNED, SendProxy_Color32ToInt32 ),
-	SendPropFloat( SENDINFO_STRUCTELEM( fogparams_t, m_fog, start ), 0, SPROP_NOSCALE ),
-	SendPropFloat( SENDINFO_STRUCTELEM( fogparams_t, m_fog, end ), 0, SPROP_NOSCALE ),
-	SendPropFloat( SENDINFO_STRUCTELEM( fogparams_t, m_fog, maxdensity ), 0, SPROP_NOSCALE ),
-	SendPropFloat( SENDINFO_STRUCTELEM( fogparams_t, m_fog, farz ), 0, SPROP_NOSCALE ),
+	SendPropInt( SENDINFO_STRUCTELEM_PLAIN( m_fog.enable ), 1, SPROP_UNSIGNED ),
+	SendPropInt( SENDINFO_STRUCTELEM_PLAIN( m_fog.blend ), 1, SPROP_UNSIGNED ),
+	SendPropVector( SENDINFO_STRUCTELEM_PLAIN(m_fog.dirPrimary), -1, SPROP_COORD),
+	SendPropInt( SENDINFO_STRUCTELEM_PLAIN( m_fog.colorPrimary ), 32, SPROP_UNSIGNED, SendProxy_Color32ToInt32 ),
+	SendPropInt( SENDINFO_STRUCTELEM_PLAIN( m_fog.colorSecondary ), 32, SPROP_UNSIGNED, SendProxy_Color32ToInt32 ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.start ), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.end ), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.maxdensity ), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.farz ), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.skyboxFogFactor ), 0, SPROP_NOSCALE ),
 
-	SendPropInt( SENDINFO_STRUCTELEM( fogparams_t, m_fog, colorPrimaryLerpTo ), 32, SPROP_UNSIGNED, SendProxy_Color32ToInt32 ),
-	SendPropInt( SENDINFO_STRUCTELEM( fogparams_t, m_fog, colorSecondaryLerpTo ), 32, SPROP_UNSIGNED, SendProxy_Color32ToInt32 ),
-	SendPropFloat( SENDINFO_STRUCTELEM( fogparams_t, m_fog, startLerpTo ), 0, SPROP_NOSCALE ),
-	SendPropFloat( SENDINFO_STRUCTELEM( fogparams_t, m_fog, endLerpTo ), 0, SPROP_NOSCALE ),
-	SendPropFloat( SENDINFO_STRUCTELEM( fogparams_t, m_fog, maxdensityLerpTo ), 0, SPROP_NOSCALE ),
-	SendPropFloat( SENDINFO_STRUCTELEM( fogparams_t, m_fog, lerptime ), 0, SPROP_NOSCALE ),
-	SendPropFloat( SENDINFO_STRUCTELEM( fogparams_t, m_fog, duration ), 0, SPROP_NOSCALE ),
-	SendPropFloat( SENDINFO_STRUCTELEM( fogparams_t, m_fog, HDRColorScale ), 0, SPROP_NOSCALE ),
+	SendPropInt( SENDINFO_STRUCTELEM_PLAIN( m_fog.colorPrimaryLerpTo ), 32, SPROP_UNSIGNED, SendProxy_Color32ToInt32 ),
+	SendPropInt( SENDINFO_STRUCTELEM_PLAIN( m_fog.colorSecondaryLerpTo ), 32, SPROP_UNSIGNED, SendProxy_Color32ToInt32 ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.startLerpTo ), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.endLerpTo ), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.maxdensityLerpTo ), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.skyboxFogFactorLerpTo ), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.lerptime ), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.duration ), 0, SPROP_NOSCALE ),
+	SendPropFloat( SENDINFO_STRUCTELEM_PLAIN( m_fog.HDRColorScale ), 0, SPROP_NOSCALE ),
 	
-	SendPropFloat( SENDINFO_STRUCTELEM( fogparams_t, m_fog, ZoomFogScale ), 0, SPROP_NOSCALE ),	
-
 END_SEND_TABLE()
 
 CFogController::CFogController()
@@ -123,6 +126,7 @@ void CFogController::Spawn( void )
 
 	m_fog.colorPrimaryLerpTo = m_fog.colorPrimary;
 	m_fog.colorSecondaryLerpTo = m_fog.colorSecondary;
+	m_fog.skyboxFogFactorLerpTo = m_fog.skyboxFogFactor;
 }
 
 //-----------------------------------------------------------------------------
@@ -216,10 +220,6 @@ void CFogController::InputSetFarZ(inputdata_t &inputdata)
 	m_fog.farz = inputdata.value.Int();
 }
 
-void CFogController::InputSetZoomFogScale( inputdata_t &inputdata )
-{
-	m_fog.ZoomFogScale = inputdata.value.Float();
-}
 
 //------------------------------------------------------------------------------
 // Purpose: Sets the angles to use for the secondary fog direction.
@@ -302,6 +302,7 @@ int CFogController::DrawDebugTextOverlays(void)
 #define FOG_CONTROLLER_START_LERP				(1 << 2)
 #define FOG_CONTROLLER_END_LERP					(1 << 3)
 #define FOG_CONTROLLER_MAXDENSITY_LERP			(1 << 4)
+#define FOG_CONTROLLER_SKYBOX_FOG_FACTOR_LERP	(1 << 5)
 
 void CFogController::InputSetColorLerpTo(inputdata_t &data)
 {
@@ -333,6 +334,16 @@ void CFogController::InputSetMaxDensityLerpTo(inputdata_t &data)
 	m_fog.maxdensityLerpTo = data.value.Float();
 }
 
+void CFogController::InputSet2DSkyboxFogFactor(inputdata_t &data)
+{
+	m_fog.skyboxFogFactor = data.value.Float();
+}
+
+void CFogController::InputSet2DSkyboxFogFactorLerpTo(inputdata_t &data)
+{
+	m_iChangedVariables |= FOG_CONTROLLER_SKYBOX_FOG_FACTOR_LERP;
+	m_fog.skyboxFogFactorLerpTo = data.value.Float();
+}
 
 void CFogController::InputStartFogTransition(inputdata_t &data)
 {
@@ -367,6 +378,11 @@ void CFogController::SetLerpValues( void )
 	if ( m_iChangedVariables & FOG_CONTROLLER_MAXDENSITY_LERP )
 	{
 		m_fog.maxdensity = m_fog.maxdensityLerpTo;
+	}
+
+	if ( m_iChangedVariables & FOG_CONTROLLER_SKYBOX_FOG_FACTOR_LERP )
+	{
+		m_fog.skyboxFogFactor = m_fog.skyboxFogFactorLerpTo;
 	}
 
 	m_iChangedVariables = 0;
@@ -408,11 +424,6 @@ void CFogSystem::InitMasterController( void )
 			}
 		}
 	} while ( pFogController );
-}
-
-void CFogSystem::SetMasterController( CFogController *pFogController )
-{
-	m_hMasterController = pFogController;
 }
 
 //-----------------------------------------------------------------------------
@@ -526,6 +537,18 @@ void CFogTrigger::EndTouch( CBaseEntity *other )
 //--------------------------------------------------------------------------------------------------------
 bool GetWorldFogParams( CBaseCombatCharacter *character, fogparams_t &fog )
 {
+	if ( character->GetLastKnownArea() )
+	{
+		TerrorNavArea *area = (TerrorNavArea *)character->GetLastKnownArea();
+		if ( area )
+		{
+			bool changed = false;
+			if ( TheTerrorNavMesh()->GetFogParams( area->GetFogPlace(), &fog, &changed ) )
+			{
+				return changed;
+			}
+		}
+	}
 
 	fogparams_t *targetFog = NULL;
 	if ( character && character->GetFogTrigger() )

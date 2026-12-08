@@ -261,8 +261,6 @@ public:
 	virtual void			StartEngineRumble();
 	virtual void			StopEngineRumble();
 
-	void SetPassengerWeapon( bool bUseWeapon, CBaseCombatCharacter *pPassenger );
-
 public:
 	CBaseEntity			*m_pVehicle;
 	IDrivableVehicle 	*m_pDrivableVehicle;

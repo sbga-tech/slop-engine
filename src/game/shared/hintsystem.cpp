@@ -17,7 +17,11 @@
 #include "tier0/memdbgon.h"
 
 #ifdef CLIENT_DLL
-ConVar cl_showhelp( "cl_showhelp", "1", FCVAR_ARCHIVE, "Set to 0 to not show on-screen help" );
+ConVar cl_showhelp( "cl_showhelp", "1", FCVAR_ARCHIVE 
+#if defined( DOD_DLL )
+	| FCVAR_USERINFO
+#endif
+	, "Set to 0 to not show on-screen help" );
 #endif
 
 //-----------------------------------------------------------------------------

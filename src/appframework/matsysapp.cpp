@@ -53,7 +53,7 @@ bool CMatSysApp::Create()
 		return false;
 	}
 
-	pMaterialSystem->SetShaderAPI( "shaderapidx9.dll" );
+	pMaterialSystem->SetShaderAPI( "shaderapidx12.dll" );
 	return true;
 }
 

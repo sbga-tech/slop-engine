@@ -1,0 +1,24 @@
+#define DX12_NATIVE_PS 1
+#include "dx12_preamble.h"
+// Fills a fine orthographic sun chart with the depth of a coarser chart that shares its sun basis and depth range
+// (the viewmodel's sun chart from the main view's first cascade), so the stored values need no remapping.
+cbuffer ShadowDepthResampleConstants : register( b1, space1 )
+{
+	float4 sourceTexel; // @legacy ps:c0
+	float4 sourceRect; // @legacy ps:c1
+};
+Texture2D<float> g_Src : register(t0);
+float main( float4 position : SV_Position ) : SV_Depth
+{
+	// sourceTexel: xy source texels per destination texel, zw source position of the destination origin.
+	// sourceRect: first and last texel of the source chart. Bilinear between its texel centers: point sampling
+	// would leave the coarse texel grid as steps along every shadow edge on the receiver.
+	float2 source = position.xy * sourceTexel.xy + sourceTexel.zw - 0.5;
+	float2 corner = floor( source );
+	float2 weight = source - corner;
+	int2 first = clamp( int2( corner ), int2( sourceRect.xy ), int2( sourceRect.zw ) );
+	int2 second = clamp( int2( corner ) + 1, int2( sourceRect.xy ), int2( sourceRect.zw ) );
+	float top = lerp( g_Src.Load( int3( first, 0 ) ), g_Src.Load( int3( second.x, first.y, 0 ) ), weight.x );
+	float bottom = lerp( g_Src.Load( int3( first.x, second.y, 0 ) ), g_Src.Load( int3( second, 0 ) ), weight.x );
+	return lerp( top, bottom, weight.y );
+}

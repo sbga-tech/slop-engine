@@ -62,6 +62,8 @@ struct CSoundParameters
 		m_bAlertSound = false;
 
 		m_bUISound = false;
+
+		gameData = NULL;
 	}
 
 	int				channel;
@@ -86,6 +88,8 @@ struct CSoundParameters
 
 	//A UI sound will play reliably regardless of recipient filter
 	bool			m_bUISound;
+
+	KeyValues		*gameData;	// L4D2: the sound script's own keys, read by the director music and the nextbot sound reaction code
 };
 
 // A bit of a hack, but these are just utility function which are implemented in the SouneParametersInternal.cpp file which all users of this lib also compile
@@ -102,6 +106,28 @@ enum gender_t
 	GENDER_NONE = 0,
 	GENDER_MALE,
 	GENDER_FEMALE,
+
+	// L4D2: per-character voice variants, in the order the sound scripts use them
+	GENDER_NAMVET,
+	GENDER_TEENGIRL,
+	GENDER_BIKER,
+	GENDER_MANAGER,
+
+	GENDER_GAMBLER,
+	GENDER_PRODUCER,
+	GENDER_COACH,
+	GENDER_MECHANIC,
+
+	// Keep in synch with the static array in UncommonGenderToString()
+	GENDER_CEDA,
+	GENDER_CRAWLER,
+	GENDER_UNDISTRACTABLE,
+	GENDER_FALLEN,
+	GENDER_RIOT_CONTROL,
+	GENDER_CLOWN,
+	GENDER_JIMMY,
+	GENDER_HOSPITAL_PATIENT,
+	GENDER_BRIDE,
 };
 
 
@@ -178,6 +204,7 @@ struct CSoundParametersInternal
 	bool		HasHRTFBilinear() const						{ return m_bHRTFBilinear; }
 	bool		HasIgnoreOcclusion() const					{ return m_bIgnoreOcclusion; }
 	bool		IsAlert() const								{ return m_bAlertSound; }
+	KeyValues	*GetGameData() const						{ return m_pGameData; }
 
 
 	void		SetChannel( int newChannel )				{ channel = newChannel; }
@@ -210,6 +237,8 @@ struct CSoundParametersInternal
 	// Sound Operator System: this should be optimized into something less heavy
 	KeyValues *GetOperatorsKV( void ) const					{ return m_pOperatorsKV; }
 	void SetOperatorsKV( KeyValues *src );
+	// L4D2: the sound script's GameData subkey, read by the director music and the nextbot sound reactions
+	void SetGameData( KeyValues *src );
 
 private:
 	void operator=( const CSoundParametersInternal& src ); // disallow implicit copies
@@ -321,6 +350,13 @@ public:
 	virtual void			Flush() = 0;
 
 	virtual void			AddSoundsFromFile( const char *filename, bool bPreload, bool bAutoCache, bool bIsOverride = false ) = 0;
+
+	// Called from both client and server (single player) or just one (server only in dedicated server and client only if connected to a remote server)
+	// Called by LevelInitPreEntity to override sound scripts for the mod with level specific overrides based on custom mapnames, etc.
+	virtual void			AddSoundOverrides( char const *scriptfile ) = 0;
+
+	// Called by either client or server in LevelShutdown to clear out custom overrides
+	virtual void			ClearSoundOverrides() = 0;
 
 };
 

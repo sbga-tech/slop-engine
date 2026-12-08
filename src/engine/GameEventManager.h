@@ -91,6 +91,7 @@ public:
 	virtual void SetPtr( const char *keyName, const void * value ) OVERRIDE;
 
 	virtual bool ForEventData( IGameEventVisitor2* visitor ) const OVERRIDE;
+	virtual KeyValues *GetDataKeys( void ) OVERRIDE;
 
 	CGameEventDescriptor	*m_pDescriptor;
 	KeyValues				*m_pDataKeys;

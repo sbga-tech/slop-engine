@@ -935,6 +935,10 @@ bool CSoundEmitterSystemBase::InitSoundInternalParameters( const char *soundname
 		{
 			params.SetAlert(pKey->GetBool());
 		}
+		else if(!V_strcasecmp(pKey->GetName(), "GameData"))
+		{
+			params.SetGameData(pKey);
+		}
 
 		pKey = pKey->GetNextKey();
 	}
@@ -1711,6 +1715,7 @@ bool CSoundEmitterSystemBase::GetParametersForSoundEx( const char *soundname, HS
 	params.m_nSoundEntryVersion = (int)internal->GetSoundEntryVersion();
 	params.m_hSoundScriptHash = handle;
 	params.m_pOperatorsKV = internal->GetOperatorsKV();
+	params.gameData = internal->GetGameData();
 
 	int bestIndex = FindBestSoundForGender( internal->GetSoundNames(), nNumberOfSoundNames, gender,  params.m_nRandomSeed );
 

@@ -11,7 +11,7 @@
 #endif
 
 #include "tier1/utlvector.h"
-#include "shaderapi/IShaderDevice.h"
+#include "shaderapi/shareddefs.h"
 
 class KeyValues;
 

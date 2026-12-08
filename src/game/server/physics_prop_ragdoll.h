@@ -1,4 +1,4 @@
-//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright c 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -13,7 +13,7 @@
 #include "ragdoll_shared.h"
 #include "player_pickup.h"
 
-namespace ResponseRules { class IResponseSystem; };
+abstract_class IRagdoll;
 
 //-----------------------------------------------------------------------------
 // Purpose: entity class for simple ragdoll physics
@@ -46,7 +46,7 @@ public:
 	
 	virtual void TraceAttack( const CTakeDamageInfo &info, const Vector &dir, trace_t *ptr );
 	virtual bool TestCollision( const Ray_t &ray, unsigned int mask, trace_t& trace );
-	virtual void Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity, bool bUseSlowHighAccuracyContacts );
+	virtual void Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity );
 	virtual void SetupBones( matrix3x4a_t *pBoneToWorld, int boneMask );
 	virtual void VPhysicsUpdate( IPhysicsObject *pPhysics );
 	virtual int VPhysicsGetObjectList( IPhysicsObject **pList, int listMax );
@@ -54,7 +54,7 @@ public:
 	virtual int DrawDebugTextOverlays(void);
 
 	// Response system stuff
-	virtual ResponseRules::IResponseSystem *GetResponseSystem();
+	virtual IResponseSystem *GetResponseSystem();
 	virtual void ModifyOrAppendCriteria( AI_CriteriaSet& set );
 	void SetSourceClassName( const char *pClassname );
 
@@ -110,7 +110,8 @@ public:
 
 protected:
 	void CalcRagdollSize( void );
-	ragdoll_t			m_ragdoll;
+	ragdoll_t m_ragdoll;
+	IRagdoll *m_pRagdoll;
 
 private:
 	void UpdateNetworkDataFromVPhysics( IPhysicsObject *pPhysics, int index );

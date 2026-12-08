@@ -1,0 +1,609 @@
+// Native SM5.1 PBR model pixel shader (studio models and static props): VertexLitGeneric / Skin inputs shaded with the
+// PBR lobes. Composition follows hlsl/vertexlit_and_unlit_generic_bump_shadowmap_ps51.fxc: the ambient probe grid (or
+// the engine ambient cube), emission and the environment.
+//
+// DEFERRED=1 is the G-buffer writer of the main opaque pass (pbr_helper.cpp DrawPBR), ENHANCED only: the probe
+// irradiance and its merged baked-light highlight in the scene colour, the environment radiance, the reflection mask
+// and the receiver word, never a light or fog (pbr_attributes.hlsli). It traces the sun's normal-map self shadow, the
+// only term that needs the bump map, and decodes the probe grid once per 2x2 quad. DEFERRED=0 is the forward variant,
+// lit here by pbr_light_loop.hlsli.
+//
+// TANGENT=1 carries the vertex tangent (normal maps); TANGENT=0 has no tangent stream and no normal map, and
+// takes its anisotropy frame from derivatives. ALPHATEST=0 compiles the engine alpha-test kill away
+// (DX12_EARLY_DEPTH); ALPHATEST=1 keeps it through DX12FinishPixel, driven by the engine alpha-test state.
+// PBR_RTV_VARIANTS: color
+#define DX12_NATIVE_PS 1
+#if ENHANCED
+#define DX12_SHADOWMAPS 1
+// SHADOWQUALITY 4 is the compact lighting variant (r_pbr_lean_lighting).
+#if SHADOWQUALITY == 4
+#define PBR_LEAN 1
+#undef NMS
+#define NMS 0
+#endif
+#if DEFERRED
+#define PBR_DEFERRED 1
+#endif
+#endif
+#if !ALPHATEST
+#define DX12_EARLY_DEPTH 1
+#endif
+#include "dx12_preamble.h"
+// STATIC: "TANGENT" "0..1"
+// STATIC: "NMS" "0..1"
+// STATIC: "L4N" "0..1"
+// STATIC: "ENHANCED" "0..1"
+// STATIC: "ALPHATEST" "0..1"
+// STATIC: "INFECTED" "0..1"
+// VERTEXCOLOR: pbr_model_vs51's static of the same name (the vertex color is interpolated only with $vertexcolor).
+// STATIC: "VERTEXCOLOR" "0..1"
+// SKIP: $INFECTED && $VERTEXCOLOR
+// DEFERRED: 0 the forward pass, lit here (translucent surfaces, views without the G-buffer, materials with no G-buffer
+// carrier for their shading model); 1 the G-buffer writer of the main opaque pass (pbr_helper.cpp DrawPBR), ENHANCED
+// only: it keeps the probe/ambient, the environment and emission, and leaves every light to pbr_deferred_ps51.
+// STATIC: "DEFERRED" "0..1"
+// SKIP: ( $ENHANCED == 0 ) && $DEFERRED
+// DYNAMIC: "PIXELFOGTYPE" "0..2"
+// DYNAMIC: "SHADOWQUALITY" "0..4"
+// SKIP: ( $ENHANCED == 0 ) && ( $SHADOWQUALITY != 0 )
+// The G-buffer writer samples no shadow map: it has the full (0) and the compact (4) variant only.
+// SKIP: $DEFERRED && $SHADOWQUALITY && ( $SHADOWQUALITY != 4 )
+// LOCAL_LIGHTS: pbr_model_vs51's combo of the same name (the paired stages must agree); 0 drops the engine light loop.
+// DYNAMIC: "LOCAL_LIGHTS" "0..1"
+// The TANGENT combo name collides with the TANGENT vertex semantic: capture the value, then release the macro.
+#if TANGENT
+#define PBR_HAS_TANGENT 1
+#else
+#define PBR_HAS_TANGENT 0
+#endif
+#undef TANGENT
+#include "pbr_material.h"
+#include "common_ps_fxc.h"
+#define PBR_MODEL_ENVMAP_BLEND 1
+#if defined( PBR_DEFERRED )
+// The writer knows no light: probes, environment, emission and the sun's self shadow only.
+#include "pbr_brdf.hlsli"
+#include "nms.hlsli"
+#else
+#include "pbr_light_loop.hlsli"
+#include "nms.hlsli"
+#include "pbr_engine_lights.hlsli"
+// Forward receivers trace the opaque pass's scene and apply its AO themselves.
+#if !PBR_DEPTH_PREPASS
+#define PBR_FORWARD_SCREENSPACE 1
+#include "pbr_forward_screenspace.hlsli"
+#endif
+#endif
+#if ENHANCED
+#define PBR_PROBE_QUAD 1
+#include "pbr_probe.hlsli"
+#endif
+
+Texture2D BaseTexture : register( t0 );
+SamplerState BaseSampler : register( s0 );
+Texture2D BumpTexture : register( t1 );
+SamplerState BumpSampler : register( s1 );
+TextureCube EnvmapTexture : register( t2 );
+SamplerState EnvmapSampler : register( s2 );
+Texture2D DetailTexture : register( t3 );
+SamplerState DetailSampler : register( s3 );
+Texture2D EnvmapMaskTexture : register( t4 );
+SamplerState EnvmapMaskSampler : register( s4 );
+Texture2D MraoTexture : register( t5 );
+SamplerState MraoSampler : register( s5 );
+Texture2D SpecularTexture : register( t6 );
+SamplerState SpecularSampler : register( s6 );
+Texture2D EmissionTexture : register( t7 );
+SamplerState EmissionSampler : register( s7 );
+Texture2D ThicknessTexture : register( t8 );
+SamplerState ThicknessSampler : register( s8 );
+Texture2D PhongExponentTexture : register( t9 );
+SamplerState PhongExponentSampler : register( s9 );
+Texture2D SelfIllumMaskTexture : register( t10 );
+SamplerState SelfIllumMaskSampler : register( s10 );
+#if INFECTED
+// INFECTED: palette (sRGB), wound cutout atlas and burn map (sRGB).
+Texture2D GradientTexture : register( t11 );
+SamplerState GradientSampler : register( s11 );
+Texture2D WoundTexture : register( t12 );
+SamplerState WoundSampler : register( s12 );
+Texture2D BurnTexture : register( t13 );
+SamplerState BurnSampler : register( s13 );
+
+// infected_ps20b.fxc InfectedFresnel: three-point Fresnel whose front-facing endpoint is itself scaled by the mask.
+float PBR_InfectedFresnel( float nDotV, float specularMask )
+{
+	float fresnel = 1.0 - nDotV;
+	fresnel *= fresnel;
+	return fresnel <= 0.5 ? lerp( specularMask * g_L4D2PhongRanges.x, g_L4D2PhongRanges.y, 2.0 * fresnel ) :
+		lerp( g_L4D2PhongRanges.y, g_L4D2PhongRanges.z, 2.0 * fresnel - 1.0 );
+}
+
+float3 PBR_SrgbToLinear3( float3 c )
+{
+	return float3( SrgbGammaToLinear( c.r ), SrgbGammaToLinear( c.g ), SrgbGammaToLinear( c.b ) );
+}
+#endif
+
+// Exact mirror of the paired vertex output (same types, order and interpolation).
+struct DX12_PS_INPUT
+{
+	float4 svPos : SV_Position;
+	float fog : FOG;
+	float4 baseBumpUV : TEXCOORD0;
+	float2 detailUV : TEXCOORD1;
+#if LOCAL_LIGHTS
+	float4 lightAtten : TEXCOORD2;
+#endif
+	float projPosZ : TEXCOORD3;
+	float3 toEye : TEXCOORD4;
+	float3 worldNormal : TEXCOORD5;
+#if PBR_HAS_TANGENT
+	float4 worldTangent : TEXCOORD6;
+#else
+	float3 staticLight : TEXCOORD6;
+#endif
+#if VERTEXCOLOR
+	float4 vertexColor : TEXCOORD7;
+#endif
+#if INFECTED
+	float4 woundUV : TEXCOORD8;
+	float woundCull : TEXCOORD9;
+#endif
+#if ENHANCED && !defined( PBR_DEFERRED )
+	uint primitiveId : SV_PrimitiveID;
+#endif
+};
+
+#if !PBR_RTV_MASK
+void main( DX12_PS_INPUT i )
+#else
+PBR_PSOut main( DX12_PS_INPUT i )
+#endif
+{
+	// pbr_model_vs51 interpolates no world position (see its output struct): eye - toEye rebuilds it.
+	float3 P = g_PbrModelEyePos.xyz - i.toEye;
+	const float projPosZ = i.projPosZ;
+	float2 baseUV = i.baseBumpUV.xy;
+	PBRNMSInput nmsInput = (PBRNMSInput)0;
+#if NMS
+	nmsInput.enabled = PBR_HAS_TANGENT && g_Flags0.y != 0.0 ? 1.0 : 0.0;
+	nmsInput.uv = i.baseBumpUV.zw;
+	nmsInput.toEye = i.toEye;
+#if PBR_HAS_TANGENT
+	[branch] if ( nmsInput.enabled != 0.0 )
+	{
+		nmsInput.uvDx = ddx( nmsInput.uv );
+		nmsInput.uvDy = ddy( nmsInput.uv );
+		nmsInput.positionDx = ddx( P );
+		nmsInput.positionDy = ddy( P );
+		nmsInput.tangent = normalize( i.worldTangent.xyz );
+		nmsInput.binormal = cross( normalize( i.worldNormal ), nmsInput.tangent ) * i.worldTangent.w;
+	}
+#endif
+#endif
+#if VERTEXCOLOR
+	const float4 vertexColor = i.vertexColor;
+#else
+	const float4 vertexColor = float4( 1.0, 1.0, 1.0, 1.0 );
+#endif
+#if ENHANCED
+	// Derivatives occur here, before any divergent work, on the camera-relative -toEye (world positions far from the
+	// origin are too coarse to differentiate).
+	ShadowMapReceiver receiver = ShadowMap_BeginReceiverRelative( P, -i.toEye, i.worldNormal, i.svPos.xy );
+#endif
+	uint phongBits = uint( g_Misc.z );
+
+	float4 base = BaseTexture.Sample( BaseSampler, baseUV );
+	float4 detail = float4( 1.0, 1.0, 1.0, 1.0 );
+	if ( g_Flags1.z != 0.0 )
+	{
+		detail = DetailTexture.Sample( DetailSampler, i.detailUV ) * float4( g_PbrDetail.rgb, 1.0 );
+		const int detailMode = int( g_L4D2World.x + 0.5 );
+		if ( detailMode == 0 )
+			base.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), 2.0 * detail.rgb, g_PbrDetail.w );
+		else if ( detailMode == 1 )
+			base.rgb += g_PbrDetail.w * detail.rgb;
+		else if ( detailMode == 2 )
+			base.rgb = lerp( base.rgb, detail.rgb, g_PbrDetail.w * detail.a );
+		else if ( detailMode == 3 )
+			base = lerp( base, detail, g_PbrDetail.w );
+		else if ( detailMode == 4 )
+			base.rgb = lerp( base.rgb, detail.rgb, g_PbrDetail.w * ( 1.0 - base.a ) );
+		else if ( detailMode == 7 )
+			base.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), 2.0 * lerp( detail.r, detail.a, base.a ), g_PbrDetail.w );
+		else if ( detailMode == 8 )
+			base = lerp( base, base * detail, g_PbrDetail.w );
+		else if ( detailMode == 9 )
+			base.a = lerp( base.a, base.a * detail.a, g_PbrDetail.w );
+	}
+
+	float3 vertexNormal = normalize( i.worldNormal );
+	float3 N = vertexNormal;
+	float normalAlpha = 1.0;
+	float3 frameT = float3( 0.0, 0.0, 0.0 );
+#if PBR_HAS_TANGENT
+	float3 tangent = normalize( i.worldTangent.xyz );
+	frameT = tangent;
+	if ( g_Flags0.y != 0.0 )
+	{
+		float4 bumpTexel = BumpTexture.Sample( BumpSampler, i.baseBumpUV.zw );
+		#if L4N
+		float3 tangentNormal = PBR_DecodeNormal( bumpTexel );
+		#else
+		float3 tangentNormal = normalize( bumpTexel.xyz * 2.0 - 1.0 );
+		#endif
+		float3 binormal = cross( vertexNormal, tangent ) * i.worldTangent.w;
+		N = normalize( tangentNormal.x * tangent + tangentNormal.y * binormal + tangentNormal.z * vertexNormal );
+		normalAlpha = bumpTexel.a;
+	}
+#else
+	[branch] if ( g_Options.w != 0.0 )
+		frameT = PBR_DerivativeTangent( vertexNormal, -i.toEye, baseUV );
+#endif
+	float3 V = normalize( i.toEye );
+	// The NMS ray rises from the base surface plane; the bumped normal is what the trace integrates.
+	nmsInput.normal = vertexNormal;
+
+	// Environment mask with the legacy channel semantics: $envmapmask rgb, 1 - base alpha ($basealphaenvmapmask), normal map alpha.
+	float3 envMask = float3( 1.0, 1.0, 1.0 );
+	if ( g_Flags1.y == 1.0 )
+		envMask = EnvmapMaskTexture.Sample( EnvmapMaskSampler, baseUV ).rgb;
+	else if ( g_Flags1.y == 2.0 )
+		envMask = base.a;
+	else if ( g_Flags1.y == 3.0 )
+		envMask = normalAlpha;
+	if ( ( phongBits & 4u ) != 0 )
+		envMask = base.a;
+	float3 surface = g_Surface.xyz;
+#if L4N
+	float mraoAlpha = 1.0;
+	if ( g_Flags0.x != 0.0 )
+	{
+		float4 mrao = MraoTexture.Sample( MraoSampler, baseUV );
+		surface *= mrao.rgb;
+		mraoAlpha = mrao.a;
+	}
+#else
+	if ( g_Flags0.x != 0.0 )
+		surface *= MraoTexture.Sample( MraoSampler, baseUV ).rgb;
+#endif
+	// Legacy-replacement materials without explicit PBR roughness or Phong take it from the environment mask: a reflection mask is
+	// a gloss map, so roughness = 1 - mask, and the mask no longer scales the reflection itself ($envmaptint does).
+	const bool glossFromMask = g_PbrFlags2.y != 0.0;
+	if ( glossFromMask )
+		surface.y = 1.0 - saturate( dot( envMask, float3( 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0 ) ) );
+#if L4N
+	float3 modColor = g_L4D2Controls.x != 0.0 ? lerp( float3( 1.0, 1.0, 1.0 ), g_BaseTint.rgb, mraoAlpha ) : g_BaseTint.rgb;
+#else
+	float3 modColor = g_L4D2Controls.x != 0.0 ? lerp( float3( 1.0, 1.0, 1.0 ), g_BaseTint.rgb, base.a ) : g_BaseTint.rgb;
+#endif
+	float3 baseColor = base.rgb * modColor * vertexColor.rgb;
+	float3 specularF0 = g_SpecularColor.rgb;
+	if ( g_Flags0.z != 0.0 )
+		specularF0 = SpecularTexture.Sample( SpecularSampler, baseUV ).rgb;
+	if ( ( phongBits & 1u ) != 0 )
+	{
+		// L4D2's luminance mask replaces either alpha source, even without $basemapalphaphongmask.
+		const bool luminancePhongMask = g_L4D2Model.x != 0.0;
+		float phongMask = luminancePhongMask ? dot( base.rgb, float3( 0.299, 0.587, 0.114 ) ) :
+			( ( phongBits & 4u ) != 0 ? base.a : normalAlpha );
+		// In L4D2 Phong, $normalmapalphaenvmapmask selects the evaluated Phong mask, not raw normal alpha.
+		if ( luminancePhongMask && g_Flags1.y == 3.0 )
+			envMask = phongMask;
+		if ( ( phongBits & 2u ) != 0 )
+		{
+			float4 phongMap = PhongExponentTexture.Sample( PhongExponentSampler, baseUV );
+			// Legacy skin/l4d2 Phong uses exponent = 1 + 149 * R unless $phongexponent overrides it.
+			float exponent = g_L4D2PhongRanges.w > 0.0 ? g_L4D2PhongRanges.w : 1.0 + 149.0 * phongMap.r;
+			surface.y = sqrt( sqrt( 2.0 / ( exponent + 2.0 ) ) );
+			// Legacy $phongalbedotint tints the specular colour only; it does not remove diffuse albedo.
+			if ( g_L4D2Model.w != 0.0 )
+				specularF0 = lerp( specularF0, baseColor, saturate( phongMap.g ) );
+		}
+		// Legacy $shinyblood (bit 8, l4d2_phong_ps20b.fxc SHINYBLOOD): full mask, the front-facing Fresnel endpoint scaled
+		// by the red-over-green blood mask, and $phongexponent scaled by the inverse-luminance blood term (g_L4D2World.z
+		// is $shinybloodexponent).
+		float fresnelMin = g_L4D2PhongRanges.x;
+		if ( ( phongBits & 8u ) != 0 )
+		{
+			phongMask = 1.0;
+			fresnelMin *= saturate( base.r - 1.1 * base.g );
+			const float bloodExponent = g_L4D2PhongRanges.w * pow( saturate( 1.0 - dot( base.rgb, float3( 0.3, 0.59, 0.11 ) ) ) + 0.5, g_L4D2World.z );
+			if ( bloodExponent > 0.0 )
+				surface.y = sqrt( sqrt( 2.0 / ( bloodExponent + 2.0 ) ) );
+		}
+		// Legacy $phongboost is represented as bounded reflectance, not a post-GGX intensity multiplier.
+		specularF0 *= phongMask * g_L4D2Phong.rgb * max( g_L4D2Phong.w, 0.0 );
+		float fresnel = pow( 1.0 - saturate( dot( normalize( i.toEye ), N ) ), max( g_L4D2PhongRanges.z, 0.0 ) );
+		specularF0 *= lerp( fresnelMin, g_L4D2PhongRanges.y, fresnel );
+		specularF0 = saturate( specularF0 );
+	}
+#if INFECTED
+	// infected_ps20b.fxc material terms; the lighting below stays the ordinary PBR model lighting. The base texture is
+	// read raw: with variation it is a mask/luminance sheet, without it gamma-coded albedo decoded here as the original.
+	const float2 woundUV1 = saturate( i.woundUV.xy ) * g_PbrInfectedWoundUV1.xy + g_PbrInfectedWoundUV1.zw;
+	const float2 woundUV2 = saturate( i.woundUV.zw ) * g_PbrInfectedWoundUV2.xy + g_PbrInfectedWoundUV2.zw;
+	const float wound = g_PbrInfectedBlood.w != 0.0 ?
+		max( WoundTexture.Sample( WoundSampler, woundUV1 ).r, WoundTexture.Sample( WoundSampler, woundUV2 ).r ) : 0.0;
+	float3 infectedAlbedo;
+	float infectedSpecularMask, infectedExponent, eyeMask = 0.0;
+	if ( g_PbrInfectedGrad.w != 0.0 )
+	{
+		const float4 atlas = BaseTexture.Sample( BaseSampler, baseUV * 0.5 + g_PbrInfectedPalette.xy );
+		const float3 masks = float3( atlas.rg, base.b ) * 2.0 - 1.0;
+		const float skinMask = saturate( masks.z ), clothingMask = saturate( -masks.z ), detailMask = saturate( masks.x );
+		const float luminance = base.a * base.a;
+		const float3 skin = GradientTexture.Sample( GradientSampler, float2( base.a, g_PbrInfectedPalette.z ) ).rgb;
+		const float3 clothing = GradientTexture.Sample( GradientSampler, float2( base.a, g_PbrInfectedPalette.w ) ).rgb;
+		infectedAlbedo = lerp( lerp( luminance.xxx, skin, skinMask ), clothing, clothingMask );
+		infectedSpecularMask = saturate( -masks.x );
+		float skinExponent = g_PbrInfectedSpecPowers.y;
+		// Detail and burn deliberately use opposite coordinate orders (detailUV is the original's .zw).
+		const float4 detailSample = DetailTexture.Sample( DetailSampler, i.detailUV.yx );
+		if ( g_PbrInfectedFeatures.z != 0.0 )
+		{
+			infectedAlbedo = lerp( infectedAlbedo, 2.0 * detailSample.rgb * luminance, detailMask );
+			infectedSpecularMask = saturate( lerp( infectedSpecularMask, detailSample.a, detailMask ) );
+			skinExponent = lerp( g_PbrInfectedSpecPowers.y, g_PbrInfectedSpecPowers.x, detailMask );
+		}
+		float blood = saturate( ( saturate( masks.y ) + wound - g_PbrInfectedGrad.x ) / ( g_PbrInfectedGrad.y - g_PbrInfectedGrad.x ) );
+		blood = blood * blood * ( 3.0 - 2.0 * blood );
+		infectedAlbedo *= lerp( float3( 1.0, 1.0, 1.0 ), g_PbrInfectedBlood.rgb, blood );
+		infectedExponent = lerp( lerp( g_PbrInfectedSpecPowers.z, skinExponent, skinMask ), g_PbrInfectedSpecPowers.w, blood );
+		if ( g_PbrInfectedFeatures.z != 0.0 )
+			infectedSpecularMask = lerp( infectedSpecularMask, g_PbrInfectedEyeGlow.w, detailSample.a * blood );
+		const float4 burn = BurnTexture.Sample( BurnSampler, i.detailUV.xy );
+		if ( g_PbrInfectedFeatures.y != 0.0 )
+			infectedAlbedo = lerp( infectedAlbedo, burn.rgb,
+				saturate( burn.a + 2.0 * g_PbrInfectedFeatures.x - ( skinMask * g_PbrInfectedFeatures.x + 1.0 ) ) );
+		if ( g_PbrInfectedFeatures.w != 0.0 )
+			eyeMask = saturate( -1.1 * masks.y - 0.1 );
+	}
+	else
+	{
+		infectedAlbedo = PBR_SrgbToLinear3( base.rgb );
+		infectedSpecularMask = max( base.a, 0.0 );
+		infectedExponent = g_PbrInfectedSpecPowers.z;
+#if PBR_HAS_TANGENT
+		// The original bumped program takes the exponent from the normal map alpha, unscaled.
+		if ( g_Flags0.y != 0.0 )
+			infectedExponent = normalAlpha;
+#endif
+		if ( g_PbrInfectedShiny.x != 0.0 )
+		{
+			infectedSpecularMask = saturate( ( base.r - 1.1 * base.g ) * 10.0 );
+			infectedExponent = pow( saturate( 1.0 - dot( base.rgb, float3( 0.3, 0.59, 0.11 ) ) ) + 0.5, g_PbrInfectedShiny.y ) * g_PbrInfectedSpecPowers.z;
+		}
+		const float woundBlood = wound * g_PbrInfectedEyeGlow.w;
+#if PBR_HAS_TANGENT
+		if ( g_Flags0.y != 0.0 )
+			infectedExponent = lerp( infectedExponent, g_PbrInfectedSpecPowers.w, woundBlood );
+#endif
+		infectedSpecularMask = max( infectedSpecularMask, woundBlood * dot( base.rgb, float3( 0.3, 0.59, 0.11 ) ) );
+		infectedAlbedo *= lerp( float3( 1.0, 1.0, 1.0 ), g_PbrInfectedBlood.rgb, saturate( woundBlood ) );
+	}
+	baseColor = infectedAlbedo * modColor * vertexColor.rgb;
+	// The Phong lobe becomes GGX roughness and a bounded reflectance, as the legacy Phong adapter converts it.
+	surface.y = sqrt( sqrt( 2.0 / ( max( infectedExponent, 1.0 ) + 2.0 ) ) );
+	specularF0 = saturate( g_SpecularColor.rgb * infectedSpecularMask * g_L4D2Phong.rgb * max( g_L4D2Phong.w, 0.0 ) *
+		PBR_InfectedFresnel( saturate( dot( V, N ) ), infectedSpecularMask ) );
+#endif
+	float thickness = g_Options.z;
+	if ( g_SubsurfaceTint.w != 0.0 && ( g_Options.x > 0.0 || g_Options.y > 0.0 ) )
+		thickness = ThicknessTexture.Sample( ThicknessSampler, baseUV ).r;
+	PBRSurface s = PBR_MakeSurface( N, V, frameT, baseColor, surface.x, surface.y, surface.z, specularF0, thickness, g_Misc.y != 0.0 ? 1 : 0 );
+
+#if ENHANCED && !PBR_DEPTH_PREPASS
+	// The probe grid is decoded once per 2x2 quad (Probe_DecodeQuad): its quad operations need every lane of the quad
+	// alive, so it runs here, in uniform control flow before the wound clip and the alpha-test kill.
+	ProbeSH probe;
+	bool probeBrickResident;
+	const bool probeDecoded = Probe_DecodeQuad( P, vertexNormal, i.toEye, ( uint( i.svPos.x ) & 1u ) | ( ( uint( i.svPos.y ) & 1u ) << 1u ), probe, probeBrickResident );
+#endif
+	float alpha = g_BaseTint.a * vertexColor.a;
+#if INFECTED
+	// Base alpha is luminance / the specular mask, never coverage.
+#else
+	if ( g_Flags1.y != 2.0 && g_Flags0.w != 1.0 && ( phongBits & 4u ) == 0 )
+		alpha *= base.a;
+#endif
+	float3 emission = 0.0;
+	if ( g_Flags0.w == 1.0 )
+	{
+		float selfIllum = g_L4D2Controls.w != 0.0 ? SelfIllumMaskTexture.Sample( SelfIllumMaskSampler, baseUV ).r : base.a;
+		emission = baseColor * g_EmissionTint.rgb * selfIllum;
+	}
+	else if ( g_Flags0.w == 2.0 )
+		emission = EmissionTexture.Sample( EmissionSampler, baseUV ).rgb * g_EmissionTint.rgb;
+#if L4N
+	emission *= pow( saturate( 1.0 - dot( N, V ) ), max( g_L4D2World.w, 0.0 ) );
+#endif
+#if INFECTED
+	emission = eyeMask * g_PbrInfectedEyeGlow.rgb;
+	// Wound cutouts, after every implicit-derivative sample: the cutout atlas threshold and the inside of the second
+	// (culling) ellipsoid.
+	if ( g_PbrInfectedBlood.w != 0.0 )
+		clip( min( g_PbrInfectedGrad.z - wound, i.woundCull - 1.0 ) );
+#endif
+	// Alpha-tested fragments that fail are killed before the light loops (DX12FinishPixel repeats the same test on the
+	// unchanged alpha). Every implicit-derivative sample happens above this line.
+	DX12AlphaTest( alpha );
+#if !PBR_RTV_MASK
+	return;
+#elif PBR_DEPTH_PREPASS
+	// Preserve the ordinary alpha test and A2C alpha without evaluating the receiver light loops.
+	PBR_PSOut coverage = (PBR_PSOut)0;
+	coverage.color.a = alpha;
+	return coverage;
+#else
+
+	// A loaded brick with no admissible corner, even after Probe_DecodeQuad's retry toward the eye, is not missing probe
+	// data: its visibility/validity rejected this sample. Do not replace that occlusion with the engine ambient cube or
+	// runtime-generated static-prop vertex light. A genuinely absent brick (including unloaded streaming bricks) still
+	// needs the old fallback.
+	float3 ambient = 0.0;
+	bool useEngineAmbient = true;
+#if ENHANCED
+	useEngineAmbient = !probeBrickResident;
+	[branch] if ( probeDecoded )
+	{
+		ambient = Probe_Irradiance( probe, N );
+		[branch] if ( s.sss != 0.0 || s.back != 0.0 )
+			ambient = lerp( ambient, Probe_IrradianceSoft( probe, N ) * s.subsurfaceTint, s.sss ) * ( 1.0 - s.back ) +
+				Probe_Irradiance( probe, -N ) * s.backlightTint * s.back;
+	}
+	else
+#endif
+	[branch] if ( useEngineAmbient )
+	{
+		ambient = PBR_AmbientCube( N );
+		[branch] if ( s.sss != 0.0 || s.back != 0.0 )
+		{
+			float3 opposite = PBR_AmbientCube( -N );
+			float3 soft = 0.75 * ambient + 0.25 * opposite;
+			ambient = lerp( ambient, soft * s.subsurfaceTint, s.sss ) * ( 1.0 - s.back ) + opposite * s.backlightTint * s.back;
+		}
+	}
+	float3 result = s.diffuseColor * s.ao * ambient;
+#if !PBR_HAS_TANGENT
+	if ( useEngineAmbient )
+		result += s.diffuseColor * s.ao * i.staticLight;
+#endif
+#if defined( PBR_DEFERRED )
+	// The merged baked-light highlight (4.4) of the probe's SH, not in lean. The probe grid is the whole ambient term.
+#if !defined( PBR_LEAN )
+	{
+		float3 highlightL;
+		float highlightQ;
+		[branch] if ( probeDecoded && PBR_BakedHighlightSHDirection( probe.dc, probe.band[2], probe.band[0], probe.band[1],
+			highlightL, highlightQ ) )
+			result += PBR_BakedHighlightLobe( s, highlightL, Probe_Irradiance( probe, highlightL ), highlightQ );
+	}
+#endif
+	// The sun's normal-map self shadow is the only light term the writer evaluates.
+	float sunNms = PBR_SunNMSVisibility( BumpTexture, BumpSampler, nmsInput, s.N, receiver.vertexNormalWS,
+		receiver.bakedSunDilated, s.angular != 0 || s.back != 0.0, -cSunTravel.xyz );
+#endif
+	if ( int( g_L4D2World.x + 0.5 ) == 5 )
+		result += g_PbrDetail.w * detail.rgb;
+	else if ( int( g_L4D2World.x + 0.5 ) == 6 )
+	{
+		float f = g_PbrDetail.w - 0.5;
+		float fMult = f >= 0.0 ? 1.0 / max( g_PbrDetail.w, 1e-4 ) : 4.0 * g_PbrDetail.w;
+		float fAdd = f >= 0.0 ? 1.0 - fMult : -0.5 * fMult;
+		result += saturate( fMult * detail.rgb + fAdd );
+	}
+	// Environment: the forward variant adds the response to the scene; the writer exports the radiance and the mask.
+	const bool hasEnvmap = g_Flags1.x != 0.0;
+	const float3 responseMask = glossFromMask ? float3( 1.0, 1.0, 1.0 ) : envMask;
+	float3 environment = 0.0, environmentResponse = 0.0;
+#if defined( PBR_DEFERRED )
+	float3 reflectionMask = 0.0;
+	[branch] if ( hasEnvmap )
+	{
+		reflectionMask = PBR_ReflectionMask( s, responseMask );
+		environment = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, s, P );
+	}
+#else
+#if defined( PBR_FORWARD_SCREENSPACE )
+	float forwardConfidence = 0.0;
+#endif
+#if ENHANCED
+	float sunNms = PBR_SunNMSVisibility( BumpTexture, BumpSampler, nmsInput, s.N, receiver.vertexNormalWS,
+		receiver.bakedSunDilated, s.angular != 0 || s.back != 0.0, -cSunTravel.xyz );
+#else
+	float sunNms = 1.0;
+#endif
+	float3 environmentRadiance = 0.0;
+	if ( hasEnvmap )
+	{
+		environmentRadiance = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, s, P );
+		environmentResponse = PBR_EnvironmentResponse( s, responseMask );
+		environment = environmentRadiance * environmentResponse;
+#if defined( PBR_FORWARD_SCREENSPACE )
+		// Translucent receivers (car glass) and the viewmodels are drawn after the opaque bracket's SSR: they trace its
+		// scene copy themselves (only they see it bound).
+		[branch] if ( PBR_ForwardSSREnabled() && any( environmentResponse > 0.0 ) )
+		{
+			const float4 hit = PBR_ForwardSSR( P, s.N, normalize( i.toEye ), s.roughness, i.svPos.xy );
+			result += hit.rgb * environmentResponse * ( hit.a / LINEAR_LIGHT_SCALE ) - hit.a * environment;
+			forwardConfidence = hit.a;
+		}
+#endif
+	}
+	// Ordinary (non-enhanced) maps have no runtime records: the engine's draw-local lights stay their source.
+#if LOCAL_LIGHTS && !ENHANCED
+	PBRSpecularSum specularSum = PBR_NoSpecularSum();
+	result += PBR_LocalLights( s, P, int( g_EmissionTint.w ), i.lightAtten, specularSum );
+#endif
+	// The forward variant shares the deferred pass's ABI 7 loop: sun, runtime records, projected lights and environment.
+	PBRLightLoopInputs loop = (PBRLightLoopInputs)0;
+	loop.s = s;
+	loop.sBump = s;
+	loop.positionWS = P;
+#if ENHANCED
+	loop.shadow = receiver;
+#else
+	loop.shadow = ShadowMap_BeginReceiverRelative( P, -i.toEye, i.worldNormal, i.svPos.xy );
+#endif
+	PBRReceiverAttributes loopReceiver = (PBRReceiverAttributes)0;
+	loopReceiver.vertexNormal = loop.shadow.vertexNormalWS;
+	loopReceiver.back = s.back;
+	loopReceiver.sunNms = sunNms;
+	loopReceiver.sunVisibility = loop.shadow.bakedSunVisibility;
+	loopReceiver.sunDilated = loop.shadow.bakedSunDilated;
+	loop.reflectionMask = PBR_ReflectionMask( s, responseMask );
+	loopReceiver.flags = PBR_RECEIVER_IS_MODEL |
+		( s.angular != 0 ? PBR_RECEIVER_HALF_LAMBERT : 0u ) |
+		( g_L4D2Model.y != 0.0 ? PBR_RECEIVER_SPOT_NO_LAMBERT : 0u ) |
+		( g_Misc.z != 0.0 ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
+		( any( environmentRadiance * loop.reflectionMask > 0.0 ) ? PBR_RECEIVER_REFLECTIVE : 0u );
+	loop.receiver = loopReceiver;
+	loop.receiverClass = PBR_RECEIVER_MODEL;
+	loop.noLambert = g_L4D2Model.y;
+	loop.diffuseExponent = g_L4D2Model.z;
+	loop.environment = environmentRadiance;
+	loop.tile = uint2( max( ( i.svPos.xy - cShadowViewport.xy ) * ( 1.0 / PBR_LIGHT_TILE_PIXELS ), 0.0 ) );
+	loop.sampling = 0u;
+	const PBRLightLoopResult lit = PBR_LightLoop( loop );
+	result += lit.lit;
+#endif
+
+	result += emission;
+#if defined( PBR_FORWARD_SCREENSPACE )
+	// Viewmodels are drawn after the scene's GTAO apply: their own term darkens them like it darkened the scene.
+	result *= PBR_ForwardAO( i.svPos.xy );
+#endif
+
+	// The L4D2 water frame buffer: dest alpha is the vertical depth below the water plane (cPixelFogParams.y) over the
+	// water fog range (l4d2_lightmappedgeneric WRITEWATERFOGTODESTALPHA); the material alpha would print its texture.
+	if ( g_SpecularColor.w > 0.0 )
+		alpha = saturate( ( cPixelFogParams.y - P.z - 2.0 ) * g_SpecularColor.w );
+#if defined( PBR_DEFERRED )
+	// Unfogged pre-lit radiance: pbr_deferred_ps51 applies fog to the whole scene (6.4 step 6).
+	float4 color = float4( result * LINEAR_LIGHT_SCALE, alpha );
+	PBRReceiverAttributes attributes;
+	attributes.sunVisibility = receiver.bakedSunVisibility;
+	attributes.sunDilated = receiver.bakedSunDilated;
+	attributes.sunNms = sunNms;
+	attributes.vertexNormal = receiver.vertexNormalWS;
+	attributes.flags = PBR_RECEIVER_DEFERRED | PBR_RECEIVER_IS_MODEL | ( s.angular != 0 ? PBR_RECEIVER_HALF_LAMBERT : 0u ) |
+		( g_L4D2Model.y != 0.0 ? PBR_RECEIVER_SPOT_NO_LAMBERT : 0u ) |
+		( g_Misc.z != 0.0 ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
+		( any( reflectionMask > 0.0 ) ? PBR_RECEIVER_REFLECTIVE : 0u );
+	attributes.back = s.back;
+	return PBR_Output( color, s, baseColor, environment, reflectionMask, attributes );
+#else
+	float3 eyePosition = P + i.toEye;
+	float fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, cPixelFogParams, eyePosition, P, projPosZ );
+	float4 color = DX12FinishPixel( FinalOutput( float4( result, alpha ), fogFactor, PIXELFOGTYPE, TONEMAP_SCALE_LINEAR ), i.fog );
+#if defined( PBR_FORWARD_SCREENSPACE )
+	color.rgb = PBR_ForwardSSRDebug( color.rgb, environmentResponse, forwardConfidence );
+#endif
+	if ( Contact_DebugEnabled() )
+		color = Contact_DebugColor( color.a );
+	return PBR_Output( color, s, baseColor, 0.0, 0.0, (PBRReceiverAttributes)0 );
+#endif
+#endif
+}

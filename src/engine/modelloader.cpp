@@ -8,6 +8,7 @@
 #include "render_pch.h"
 #include "common.h"
 #include "modelloader.h"
+#include "hlight_engine.h"
 #include "sysexternal.h"
 #include "cmd.h"
 #include "istudiorender.h"
@@ -416,6 +417,7 @@ private:
 	void		ClearWorldModel( void );
 	bool		IsWorldModelSet( void );
 	int			GetNumWorldSubmodels( void );
+	bool		GetWorldSubmodelFaces( int index, int &firstFace, int &faceCount );
 
 	// Sprites
 	void		Sprite_LoadModel( model_t *mod );
@@ -643,6 +645,9 @@ void CMapLoadHelper::Init( model_t *pMapModel, const char *pPathName )
 		return;
 	}
 
+	// Pre-BSPVERSION 21 headers store the lump fields in the other order.
+	ConvertHeaderIfNecessary( &s_MapHeader );
+
 	if ( s_MapHeader.m_nVersion < MINBSPVERSION || s_MapHeader.m_nVersion > BSPVERSION )
 	{
 		g_pFileSystem->Close( s_MapFileHandle );
@@ -747,6 +752,8 @@ void CMapLoadHelper::InitFromMemory( model_t *pMapModel, const void *pData, int 
 		Host_Error( "CMapLoadHelper::Init, map %s has wrong identifier\n", szNameOnDisk );
 		return;
 	}
+
+	ConvertHeaderIfNecessary( &s_MapHeader );
 
 	if ( s_MapHeader.m_nVersion < MINBSPVERSION || s_MapHeader.m_nVersion > BSPVERSION )
 	{
@@ -977,6 +984,27 @@ CMapLoadHelper::CMapLoadHelper( int lumpToLoad, bool bUncompress )
 
 	if ( !m_nLumpSize )
 	{
+		// §5.5 high-resolution lightmaps: an empty lump still names an identity. An empty effective displacement
+		// directory also leaves native loading with no vertex or triangle helper, so name those two streams here with
+		// the identity the loader would have selected.
+		hlight_engine::NoteLump( GetMapPathName(), m_nLumpID, m_nLumpVersion, NULL, 0 );
+		if ( m_nLumpID == LUMP_DISPINFO )
+		{
+			static const int kStreams[2] = { LUMP_DISP_VERTS, LUMP_DISP_TRIS };
+			for ( int i = 0; i != 2; ++i )
+			{
+				const int lump = kStreams[i];
+				int bytes = s_MapHeader.lumps[lump].filelen;
+				int version = s_MapHeader.lumps[lump].version;
+				if ( IsPC() && s_MapLumpFiles[lump].file != FILESYSTEM_INVALID_HANDLE )
+				{
+					bytes = s_MapLumpFiles[lump].header.lumpLength;
+					version = s_MapLumpFiles[lump].header.lumpVersion;
+				}
+				if ( !bytes && version >= 0 )
+					hlight_engine::NoteLump( GetMapPathName(), lump, version, NULL, 0 );
+			}
+		}
 		// this lump has no data
 		return;
 	}
@@ -1037,6 +1065,10 @@ CMapLoadHelper::CMapLoadHelper( int lumpToLoad, bool bUncompress )
 			}
 		}
 	}
+
+	// §5.5 high-resolution lightmaps: the identity of the bytes this map actually loaded, which a validated
+	// .light sidecar is checked against.
+	hlight_engine::NoteLump( GetMapPathName(), m_nLumpID, m_nLumpVersion, m_pData, m_nLumpSize );
 }
 
 //-----------------------------------------------------------------------------
@@ -1226,6 +1258,15 @@ void Map_CheckFeatureFlags()
 		CMapLoadHelper lh( LUMP_MAP_FLAGS );
 		dflagslump_t flags_lump;
 		flags_lump = *( (dflagslump_t *)( lh.LumpBase() ) );
+
+		// §5.5 high-resolution lightmaps: a validated .light hands the baked lights to the runtime shadow-mapped
+		// lights, so the BSP's baked static-prop lighting must not take effect (its VHVs still contain them).
+		if ( hlight_engine::DropsBakedPropLighting( lh.GetMapPathName() ) )
+		{
+			flags_lump.m_LevelFlags &= ~( LVLFLAGS_BAKED_STATIC_PROP_LIGHTING_HDR |
+			                             LVLFLAGS_BAKED_STATIC_PROP_LIGHTING_NONHDR );
+			Msg( "High-resolution lightmaps: static props are lit from the worldlights, not the BSP's VHVs\n" );
+		}
 
 		// check if loaded map has baked static prop lighting
 		g_bLoadedMapHasBakedPropLighting = 
@@ -1480,6 +1521,10 @@ void Mod_LoadWorldlights( CMapLoadHelper &lh, bool bIsHDR )
 			Host_Error( "Invalid worldlight lump version!\n" );
 			break;
 	}
+
+	// §5.5 high-resolution lightmaps: the selected lights are drawn by the runtime shadow-mapped lights instead.
+	hlight_engine::FilterWorldlights( lh.GetMapPathName(), bIsHDR, lh.GetMap()->worldlights,
+	    lh.GetMap()->numworldlights );
 
 #if !defined( DEDICATED )
 	if ( r_lightcache_zbuffercache.GetInt() )
@@ -2196,7 +2241,9 @@ void *Hunk_AllocNameAlignedClear_( int size, int alignment, const char *pHunkNam
 	Assert(IsPowerOfTwo(alignment));
 	void *pMem = Hunk_AllocName( alignment + size, pHunkName );
 	memset( pMem, 0, size + alignment );
-	pMem = (void *)( ( ( ( unsigned long )pMem ) + (alignment-1) ) & ~(alignment-1) );
+	// uintp, not unsigned long: Windows x64 keeps long at 32 bits, which truncates a hunk pointer that
+	// the allocator placed above 4 GB (L4D2's 64-bit hunk happened to stay below it).
+	pMem = (void *)( ( ( uintp )pMem + (alignment-1) ) & ~( (uintp)alignment-1 ) );
 
 	return pMem;
 }
@@ -2366,6 +2413,14 @@ void Mod_LoadFaces( void )
 	}
 
 	s_nMapSurfacesLoaded = count;
+
+	// §5.5 high-resolution lightmaps: the domain this map's faces and lightmaps form, captured while the loading
+	// brush is still the only owner of the data. The renderer decides whether an enhanced asset admits it.
+	const int lighting_lump_to_load =
+	    ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE && CMapLoadHelper::LumpSize( LUMP_LIGHTING_HDR ) > 0 ) ?
+	    LUMP_LIGHTING_HDR :
+	    LUMP_LIGHTING;
+	hlight_engine::FacesLoaded( lh.GetMapPathName(), lh.GetMap(), face_lump_to_load, lighting_lump_to_load );
 }
 
 //-----------------------------------------------------------------------------
@@ -6014,6 +6069,16 @@ int CModelLoader::GetNumWorldSubmodels( void )
 	return m_worldBrushData.numsubmodels;
 }
 
+bool CModelLoader::GetWorldSubmodelFaces( int index, int &firstFace, int &faceCount )
+{
+	if ( index < 0 || index >= GetNumWorldSubmodels() || index >= m_InlineModels.Count() )
+		return false;
+
+	firstFace = m_InlineModels[index].brush.firstmodelsurface;
+	faceCount = m_InlineModels[index].brush.nummodelsurfaces;
+	return true;
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Check cache or union data for info, reload studio model if needed 
 // Input  : *model - 
@@ -6283,6 +6348,9 @@ void CModelLoader::UnloadModel( model_t *pModel )
 	switch ( pModel->type )
 	{
 	case mod_brush:
+		// §5.5 high-resolution lightmaps: the renderer's associations end with the native brush model.
+		hlight_engine::UnloadModel( pModel );
+
 		// Let it free data and call destructors.
 		Map_UnloadModel( pModel );
 

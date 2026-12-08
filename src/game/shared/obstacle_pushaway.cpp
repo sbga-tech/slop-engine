@@ -7,31 +7,27 @@
 #include "cbase.h"
 #include "obstacle_pushaway.h"
 #include "props_shared.h"
-#ifdef CLIENT_DLL
-#include "c_breakableprop.h"
-#include "c_func_breakablesurf.h"
-#else
-#include "vehicle_base.h"
-#endif
+
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
 
 //-----------------------------------------------------------------------------------------------------
-ConVar sv_pushaway_force( "sv_pushaway_force", "30000", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, "How hard physics objects are pushed away from the players on the server." );
+ConVar sv_pushaway_force( "sv_pushaway_force", "300000", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, "How hard physics objects are pushed away from the players on the server." );
 ConVar sv_pushaway_min_player_speed( "sv_pushaway_min_player_speed", "75", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, "If a player is moving slower than this, don't push away physics objects (enables ducking behind things)." );
-ConVar sv_pushaway_max_force( "sv_pushaway_max_force", "1000", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, "Maximum amount of force applied to physics objects by players." );
+ConVar sv_pushaway_max_force( "sv_pushaway_max_force", "2000", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, "Maximum amount of force applied to physics objects by players." );
+ConVar sv_pushaway_min_force( "sv_pushaway_min_force", "500", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, "Minimum amount of force applied to physics objects by players." );
 ConVar sv_pushaway_clientside( "sv_pushaway_clientside", "0", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY, "Clientside physics push away (0=off, 1=only localplayer, 1=all players)" );
 
 ConVar sv_pushaway_player_force( "sv_pushaway_player_force", "200000", FCVAR_REPLICATED | FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "How hard the player is pushed away from physics objects (falls off with inverse square of distance)." );
 ConVar sv_pushaway_max_player_force( "sv_pushaway_max_player_force", "10000", FCVAR_REPLICATED | FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "Maximum of how hard the player is pushed away from physics objects." );
 
 #ifdef CLIENT_DLL
-#define CBreakableProp C_BreakableProp
-#define CBreakableSurface C_BreakableSurface
-ConVar sv_turbophysics( "sv_turbophysics", "0", FCVAR_REPLICATED, "Turns on turbo physics" );
+// TERROR: turbophysics is ON
+ConVar sv_turbophysics( "sv_turbophysics", "1", FCVAR_REPLICATED, "Turns on turbo physics" );
 #else
 extern ConVar sv_turbophysics;
+extern ConVar sv_doors_push_players;
 #endif
 
 //-----------------------------------------------------------------------------------------------------
@@ -56,6 +52,11 @@ bool IsPushAwayEntity( CBaseEntity *pEnt )
 			{
 				return false;
 			}
+
+			if( !sv_doors_push_players.GetBool() )
+			{
+				return false;
+			}
 		}
 		else if ( FClassnameIs( pEnt, "prop_door_rotating" ) )
 		{
@@ -69,8 +70,12 @@ bool IsPushAwayEntity( CBaseEntity *pEnt )
 			{
 				return false;
 			}
-		}
 
+			if( !sv_doors_push_players.GetBool() )
+			{
+				return false;
+			}
+		}
 		else
 #endif // !CLIENT_DLL
 		{
@@ -99,6 +104,16 @@ bool IsPushableEntity( CBaseEntity *pEnt )
 			{
 				return true;
 			}
+
+			// TERROR: BACKPORT
+#ifdef CLIENT_DLL
+			if ( FClassnameIs( pEnt, "class CPhysicsProp" ) )
+#else
+			if ( FClassnameIs( pEnt, "prop_physics" ) )
+#endif // CLIENT_DLL
+			{
+				return true;
+			}
 		}
 	}
 
@@ -106,14 +121,11 @@ bool IsPushableEntity( CBaseEntity *pEnt )
 }
 
 //-----------------------------------------------------------------------------------------------------
-bool IsBreakableEntity( CBaseEntity *pEnt )
+#ifndef CLIENT_DLL
+bool IsBreakableEntity( CBaseEntity *pEnt, bool isHulk, bool isMob, CTakeDamageInfo *pDamageInfo )
 {
 	if ( pEnt == NULL )
 		return false;
-
-	// first check to see if it's already broken
-	if ( pEnt->m_iHealth < 0 && pEnt->GetMaxHealth() > 0 )
-		return true;
 
 	// If we won't be able to break it, don't try
 	if ( pEnt->m_takedamage != DAMAGE_YES )
@@ -122,7 +134,24 @@ bool IsBreakableEntity( CBaseEntity *pEnt )
 	if ( pEnt->GetCollisionGroup() != COLLISION_GROUP_PUSHAWAY && pEnt->GetCollisionGroup() != COLLISION_GROUP_BREAKABLE_GLASS && pEnt->GetCollisionGroup() != COLLISION_GROUP_NONE )
 		return false;
 
-	if ( pEnt->m_iHealth > 200 )
+	if ( pEnt->m_iHealth > 200 || pEnt->m_iHealth <= 0 )
+		return false;
+
+	// TERROR: backport
+	if ( pEnt->IsSolidFlagSet( FSOLID_NOT_SOLID ) )
+		return false;
+
+	// TERROR: don't try to break doors
+	if ( FClassnameIs( pEnt, "func_door" ) || FClassnameIs( pEnt, "func_door_rotating" ) )
+		return false;
+
+	// Brock H. - TRS - 10/01/2010
+	// Don't try to bash the exploding fuel barrels, SBs. It's for your own good.
+	if ( !isHulk && !isMob && FClassnameIs( pEnt, "prop_fuel_barrel" ) )
+		return false;
+
+	// Check for damage filters
+	if ( pDamageInfo && pEnt->PassesDamageFilter( (*pDamageInfo) ) == false )
 		return false;
 
 	IMultiplayerPhysics *pPhysicsInterface = dynamic_cast< IMultiplayerPhysics * >( pEnt );
@@ -133,9 +162,9 @@ bool IsBreakableEntity( CBaseEntity *pEnt )
 	}
 	else
 	{
-		if ((FClassnameIs( pEnt, "func_breakable" ) || FClassnameIs( pEnt, "func_breakable_surf" )))
+		if ( ( FClassnameIs( pEnt, "func_breakable" ) || FClassnameIs( pEnt, "func_breakable_surf" ) ) )
 		{
-			if (FClassnameIs( pEnt, "func_breakable_surf" ))
+			if ( FClassnameIs( pEnt, "func_breakable_surf" ) )
 			{
 				// don't try to break it if it has already been broken
 				CBreakableSurface *surf = static_cast< CBreakableSurface * >( pEnt );
@@ -154,28 +183,56 @@ bool IsBreakableEntity( CBaseEntity *pEnt )
 	IBreakableWithPropData *pBreakableInterface = dynamic_cast< IBreakableWithPropData * >( pEnt );
 	if ( pBreakableInterface )
 	{
-		// Bullets don't damage it - ignore
-		if ( pBreakableInterface->GetDmgModBullet() <= 0.0f )
+		// TERROR: use DMG_CLUB instead of DMG_BULLET
+		// Claws don't damage it - ignore
+		if ( pBreakableInterface->GetDmgModClub() <= 0.0f )
 		{
 			return false;
 		}
+
+		// TERROR: check for mob/tank walls here
+		if ( !isHulk && pBreakableInterface->HasInteraction( PROPINTER_BREAK_TANK_ONLY ) )
+		{
+			return false;
+		}
+
+		if ( !isMob && pBreakableInterface->HasInteraction( PROPINTER_BREAK_MOB_ONLY ) )
+		{
+			return false;
+		}
+
+		// Now see if we're going to inflict enough damage to matter
+		if ( pDamageInfo != NULL )
+		{
+			// Scale the damage by the attacker's modifier.
+			CTakeDamageInfo info = (*pDamageInfo);
+			if ( info.GetAttacker() )
+			{
+				info.ScaleDamage( info.GetAttacker()->GetAttackDamageScale( pEnt ) );
+			}
+
+			// Scale the damage by my own modifiers
+			info.ScaleDamage( pEnt->GetReceivedDamageScale( info.GetAttacker() ) );
+
+			// If we're not doing at least the minimum damage, our target won't accept it
+			if ( info.GetDamage() < pBreakableInterface->GetMinHealthDamage() )
+				return false;
+		}
 	}
 
-// what the shit is this
-/*
 	CBreakableProp *pProp = dynamic_cast< CBreakableProp * >( pEnt );
 	if ( pProp )
 	{
 		// It takes a large amount of damage to even scratch it - ignore
-		if ( pProp->m_iMinHealthDmg >= 50 )
+		if ( pProp->m_iMinHealthDmg >= 50 )  // FIXME: This is now obsolete in the player shove case!
 		{
 			return false;
 		}
 	}
-*/
 
 	return true;
 }
+#endif // !CLIENT_DLL
 
 //-----------------------------------------------------------------------------------------------------
 int GetPushawayEnts( CBaseCombatCharacter *pPushingEntity, CBaseEntity **ents, int nMaxEnts, float flPlayerExpand, int PartitionMask, CPushAwayEnumerator *enumerator )
@@ -193,7 +250,7 @@ int GetPushawayEnts( CBaseCombatCharacter *pPushingEntity, CBaseEntity **ents, i
 		enumerator = physPropEnum;
 	}
 
-	::partition->EnumerateElementsAlongRay( PartitionMask, ray, false, enumerator );
+	partition->EnumerateElementsAlongRay( PartitionMask, ray, false, enumerator );
 
 	int numHit = enumerator->m_nAlreadyHit;
 

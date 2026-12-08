@@ -172,8 +172,6 @@ public:
 
 	CNetworkVar( float, m_flScrollSpeed );
 
-	CNetworkVar( int, m_iDefaultRopeMaterialModelIndex );
-
 private:
 	// Used to detect changes.
 	bool		m_bStartPointValid;

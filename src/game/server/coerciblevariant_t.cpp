@@ -113,7 +113,7 @@ coerciblevariant_t::coerciblevariant_t( const EHANDLE &handle )
 {};
 
 coerciblevariant_t::coerciblevariant_t( CBaseEntity *ent )
-	: eVal( ent ), fieldType(FIELD_EHANDLE), m_bvInitFields(kINIT_EHANDLE), szVal(NULL)
+	: eVal(ent), fieldType(FIELD_EHANDLE), m_bvInitFields(kINIT_EHANDLE), szVal(NULL)
 {};
 
 void coerciblevariant_t::SetEntity( CBaseEntity *val )

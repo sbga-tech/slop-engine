@@ -22,9 +22,6 @@ extern IGameMovement *g_pGameMovement;
 extern CMoveData *g_pMoveData;	// This is a global because it is subclassed by each game.
 extern ConVar sv_noclipduringpause;
 
-ConVar sv_maxusrcmdprocessticks_warning( "sv_maxusrcmdprocessticks_warning", "-1", FCVAR_RELEASE, "Print a warning when user commands get dropped due to insufficient usrcmd ticks allocated, number of seconds to throttle, negative disabled" );
-static ConVar sv_maxusrcmdprocessticks_holdaim( "sv_maxusrcmdprocessticks_holdaim", "1", FCVAR_RELEASE, "Hold client aim for multiple server sim ticks when client-issued usrcmd contains multiple actions (0: off; 1: hold this server tick; 2+: hold multiple ticks)" );
-
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -225,11 +222,15 @@ void CPlayerMove::FinishMove( CBasePlayer *player, CUserCmd *ucmd, CMoveData *mo
 	}
 	pitch = clamp( pitch, -90, 90 );
 
+#ifdef TERROR
+	move->m_vecAngles[ PITCH ] = 0;	// CS and L4D set the pitch to 0 just after this anyway, and this can mess up weapon thinks
+#else
 	move->m_vecAngles[ PITCH ] = pitch;
+#endif
 
 	player->SetBodyPitch( pitch );
 
-	// player->SetLocalAngles( move->m_vecAngles );
+	player->SetLocalAngles( move->m_vecAngles );
 
 	// The class had better not have changed during the move!!
 	if ( player->m_hConstraintEntity )
@@ -317,34 +318,11 @@ void CommentarySystem_PePlayerRunCommand( CBasePlayer *player, CUserCmd *ucmd );
 //-----------------------------------------------------------------------------
 void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper *moveHelper )
 {
-	const int nTicksAllowedForProcessing = player->ConsumeMovementTicksForUserCmdProcessing( 1 );
-	if ( !player->IsBot() && !player->IsHLTV() && ( nTicksAllowedForProcessing < 1 ) )
-	{
-		// Make sure that the activity in command is erased because player cheated or dropped too many packets
-		double dblWarningFrequencyThrottle = sv_maxusrcmdprocessticks_warning.GetFloat();
-		if ( dblWarningFrequencyThrottle >= 0 )
-		{
-			static double s_dblLastWarningTime = 0;
-			double dblTimeNow = Plat_FloatTime();
-			if ( !s_dblLastWarningTime || ( dblTimeNow - s_dblLastWarningTime >= dblWarningFrequencyThrottle ) )
-			{
-				s_dblLastWarningTime = dblTimeNow;
-				Warning( "sv_maxusrcmdprocessticks_warning at server tick %u: Ignored client %s usrcmd (more commands than available movement ticks)!\n", gpGlobals->tickcount, player->GetPlayerName() );
-			}
-		}
-		return; // Don't process this command
-	}
-
-	const float playerCurTime = player->m_nTickBase * TICK_INTERVAL;
-	const float playerFrameTime = TICK_INTERVAL;
-
 	StartCommand( player, ucmd );
 
 	// Set globals appropriately
-	const float serverCurTime = gpGlobals->curtime;
-	const float serverFrameTime = gpGlobals->frametime;
-	gpGlobals->curtime		=  playerCurTime;
-	gpGlobals->frametime	=  playerFrameTime;
+	gpGlobals->curtime		=  player->m_nTickBase * TICK_INTERVAL;
+	gpGlobals->frametime	=  player->m_bGamePaused ? 0 : TICK_INTERVAL;
 
 	// Add and subtract buttons we're forcing on the player
 	ucmd->buttons |= player->m_afButtonForced;
@@ -362,6 +340,15 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 		}
 	}
 
+	/*
+	// TODO:  We can check whether the player is sending more commands than elapsed real time
+	cmdtimeremaining -= ucmd->msec;
+	if ( cmdtimeremaining < 0 )
+	{
+	//	return;
+	}
+	*/
+
 	g_pGameMovement->StartTrackPredictionErrors( player );
 
 	CommentarySystem_PePlayerRunCommand( player, ucmd );
@@ -370,7 +357,7 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	if ( ucmd->weaponselect != 0 )
 	{
 		CBaseCombatWeapon *weapon = dynamic_cast< CBaseCombatWeapon * >( CBaseEntity::Instance( ucmd->weaponselect ) );
-		if ( weapon && weapon->GetSubType() == ucmd->weaponsubtype )
+		if ( weapon )
 		{
 			VPROF( "player->SelectItem()" );
 			player->SelectItem( weapon );
@@ -414,8 +401,6 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	player->SetEyeOffset(ucmd->headoffset);
 	// TrackIR
 
-	player->SetAimDirection(ucmd->aimdirection);
-
 	// Call standard client pre-think
 	RunPreThink( player );
 
@@ -441,23 +426,10 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	// Copy output
 	FinishMove( player, ucmd, g_pMoveData );
 
-	// If we have to restore the view angle then do so right now
-	if ( !player->IsBot() &&
-		( gpGlobals->tickcount - player->GetLockViewanglesTickNumber() < sv_maxusrcmdprocessticks_holdaim.GetInt() ) )
-	{
-		player->pl.v_angle = player->GetLockViewanglesData();
-	}
-
-	// Restore server time temporarily before processing impacts,
-	// so timestamps are all in the same time space
-	gpGlobals->curtime = serverCurTime;
-	gpGlobals->frametime = serverFrameTime;
 	// Let server invoke any needed impact functions
 	VPROF_SCOPE_BEGIN( "moveHelper->ProcessImpacts" );
 	moveHelper->ProcessImpacts();
 	VPROF_SCOPE_END();
-	gpGlobals->curtime = playerCurTime;
-	gpGlobals->frametime = playerFrameTime;
 
 	RunPostThink( player );
 
@@ -466,9 +438,12 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 
 	FinishCommand( player );
 
+	player->m_nOldTickBase = player->m_nTickBase;
+
 	// Let time pass
-	if ( gpGlobals->frametime > 0 )
+	if ( gpGlobals->frametime != 0 )
 	{
 		player->m_nTickBase++;
 	}
 }
+

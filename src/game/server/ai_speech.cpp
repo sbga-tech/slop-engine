@@ -1,4 +1,4 @@
-//========= Copyright  1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose:
 //
@@ -10,14 +10,14 @@
 #include "ai_speech.h"
 
 #include "game.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "keyvalues.h"
 #include "ai_basenpc.h"
 #include "ai_criteria.h"
 #include "isaverestore.h"
 #include "sceneentity.h"
 #include "ai_speechqueue.h"
-#include "cs_gamerules.h"
+#include "rr_scriptbridge.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
@@ -29,10 +29,6 @@ ConVar ai_debug_speech( "ai_debug_speech", "0" );
 #else
 inline void SpeechMsg( ... ) {}
 #define DebuggingSpeech() (false)
-#endif
-
-#ifdef _PS3
-#define strtok_s strtok_r
 #endif
 
 extern ConVar rr_debugresponses;
@@ -279,11 +275,7 @@ float CAI_Expresser::GetSemaphoreAvailableTime( CBaseEntity *pTalker )
 
 int CAI_Expresser::GetVoicePitch() const
 {
-#ifdef CSTRIKE15 // don't randomly adjust pitch in counterstrike, to maintain existing behavior
-	return m_voicePitch;
-#else
 	return m_voicePitch + random->RandomInt(0,3);
-#endif
 }
 
 #ifdef DEBUG
@@ -383,23 +375,68 @@ void CAI_Expresser::SetOuter( CBaseFlex *pOuter )
 //-----------------------------------------------------------------------------
 
 static const int LEN_SPECIFIC_SCENE_MODIFIER = strlen( AI_SPECIFIC_SCENE_MODIFIER );
+#include "terrorplayer.h"
 
+namespace
+{
+class SurvivorAliveCritFunctor
+{
+public:
+	SurvivorAliveCritFunctor( AI_CriteriaSet * RESTRICT pCriteria ) :
+	  m_pCriteria(pCriteria)
+	{}
+
+	inline bool operator()( CTerrorPlayer *survivor ) RESTRICT
+	{
+		int characterCriteriaIdx = survivor->GetCharacter();
+		if ( characterCriteriaIdx >= 0 && characterCriteriaIdx < NUM_SURVIVOR_CHARACTERS )
+		{
+			m_pCriteria->AppendCriteria( m_sCharacterCriteria[ ConvertToExternalCharacter( (SurvivorCharacterType)characterCriteriaIdx ) ],
+				survivor->IsAlive() ? "1" : "0"	);
+		}
+		return true;
+	}
+
+private:
+	AI_CriteriaSet * m_pCriteria;
+	static const char *m_sCharacterCriteria[NUM_SURVIVOR_CHARACTERS_INCL_L4D1];
+};
+
+const char *SurvivorAliveCritFunctor::m_sCharacterCriteria[NUM_SURVIVOR_CHARACTERS_INCL_L4D1] = 
+{
+	"IsGamblerAlive",
+	"IsProducerAlive",
+	"IsCoachAlive",
+	"IsMechanicAlive",
+
+	"IsNamVetAlive",
+	"IsTeenGirlAlive",
+	"IsBikerAlive",
+	"IsManagerAlive",
+};
+}
 
 // This function appends "Global world" criteria that are always added to 
 // any character doing any match. This represents global concepts like weather, who's
 // alive, etc.
 static void ModifyOrAppendGlobalCriteria( AI_CriteriaSet * RESTRICT outputSet )
 {
-	// Add the round duration and current round time
-	if ( GameRules() )
-	{
-		GameRules()->SpeechAppendGlobalCriteria( outputSet );
-	}
+	// the various IsAlive contexts for all the survivors
+	SurvivorAliveCritFunctor survivorIsAlive( outputSet );
+	ForEachSurvivor( survivorIsAlive );
 }
-
 
 void CAI_Expresser::GatherCriteria( AI_CriteriaSet * RESTRICT outputSet, const AIConcept_t &concept, const char * RESTRICT modifiers )
 {
+	// very simple cache of the number of criteria we usually see here, 
+	// so we can pre-grow the criteria set to encompass at least this much,
+	// and not waste time on lots of relocation. NOTE: doing this in the
+	// CAI_Expresser *only works in Left4Dead*, where all the Expressers
+	// are Survivor players, and have roughly the same number of criteria
+	// each frame.
+	static int snPreviousCriteriaCount = 0;
+	outputSet->EnsureCapacity( snPreviousCriteriaCount + (snPreviousCriteriaCount >> 2) ); // plus a 25% slack
+
 	// Always include the concept name
 	outputSet->AppendCriteria( "concept", concept, CONCEPT_WEIGHT );
 
@@ -429,18 +466,31 @@ void CAI_Expresser::GatherCriteria( AI_CriteriaSet * RESTRICT outputSet, const A
 	}
 #endif
 
+
+	GatherLocalCriteria( outputSet );
+
+	/*
+	AssertMsg3( outputSet->GetCount() < snPreviousCriteriaCount + (snPreviousCriteriaCount >> 2),
+		"player had %d criteria this frame, %d (%d) previously\n",
+		 outputSet->GetCount(), snPreviousCriteriaCount, snPreviousCriteriaCount + (snPreviousCriteriaCount >> 2) );
+	*/
+	snPreviousCriteriaCount =  outputSet->GetCount();
+}
+
+void CAI_Expresser::GatherLocalCriteria( AI_CriteriaSet *outputCritera  )
+{
 	// include any global criteria
-	ModifyOrAppendGlobalCriteria( outputSet );
+	ModifyOrAppendGlobalCriteria( outputCritera );
 
 	// Let our outer fill in most match criteria
-	GetOuter()->ModifyOrAppendCriteria( *outputSet );
+	GetOuter()->ModifyOrAppendCriteria( *outputCritera );
 
 	// Append local player criteria to set, but not if this is a player doing the talking
 	if ( !GetOuter()->IsPlayer() )
 	{
 		CBasePlayer *pPlayer = UTIL_PlayerByIndex( 1 );
 		if( pPlayer )
-			pPlayer->ModifyOrAppendPlayerCriteria( *outputSet );
+			pPlayer->ModifyOrAppendPlayerCriteria( *outputCritera );
 	}
 }
 
@@ -467,51 +517,13 @@ bool CAI_Expresser::FindResponse( AI_Response &outResponse, AIConcept_t &concept
 		return false;
 	}
 
-#if 0 // this is the old technique, where we always gathered criteria in this function
-	AI_CriteriaSet set;
-	// Always include the concept name
-	set.AppendCriteria( "concept", concept, CONCEPT_WEIGHT );
 
-	// Always include any optional modifiers
-	if ( modifiers != NULL )
-	{
-		char copy_modifiers[ 255 ];
-		const char *pCopy;
-		char key[ 128 ] = { 0 };
-		char value[ 128 ] = { 0 };
-
-		Q_strncpy( copy_modifiers, modifiers, sizeof( copy_modifiers ) );
-		pCopy = copy_modifiers;
-
-		while( pCopy )
-		{
-			pCopy = SplitContext( pCopy, key, sizeof( key ), value, sizeof( value ), NULL, modifiers );
-
-			if( *key && *value )
-			{
-				set.AppendCriteria( key, value, CONCEPT_WEIGHT );
-			}
-		}
-	}
-
-	// Let our outer fill in most match criteria
-	GetOuter()->ModifyOrAppendCriteria( set );
-
-	// Append local player criteria to set, but not if this is a player doing the talking
-	if ( !GetOuter()->IsPlayer() )
-	{
-		CBasePlayer *pPlayer = UTIL_PlayerByIndex( 1 );
-		if( pPlayer )
-			pPlayer->ModifyOrAppendPlayerCriteria( set );
-	}
-#else
 	AI_CriteriaSet localCriteriaSet; // put it on the stack so we don't deal with new/delete
 	if (criteria == NULL)
 	{
 		GatherCriteria( &localCriteriaSet, concept, NULL );
 		criteria = &localCriteriaSet;
 	}
-#endif 
 
 	/// intercept any deferred criteria that are being sent to world
 	AI_CriteriaSet worldWritebackCriteria;
@@ -552,7 +564,7 @@ bool CAI_Expresser::FindResponse( AI_Response &outResponse, AIConcept_t &concept
 	{
 		return false;
 	}
-	else if ( worldWritebackCriteria.GetCount() > 0 )
+	else
 	{
 		Assert( CBaseEntity::Instance( INDEXENT( 0 ) )->IsWorld( ) );
 		worldWritebackCriteria.WriteToEntity( CBaseEntity::Instance( INDEXENT( 0 ) ) );
@@ -678,6 +690,16 @@ AI_Response *CAI_Expresser::SpeakFindResponse( AI_Response *result, AIConcept_t 
 }
 #endif
 
+// placeholder
+static bool CallScriptExpresserFunc( AIConcept_t &concept, AI_Response *result,  AI_CriteriaSet *criteria, IRecipientFilter *filter, CBaseEntity *pSpeaker  )
+{
+	// convert table to script
+	CScriptAutoRef hScriptCriteria = CSpeechScriptBridge::AICriteriaSetToScript( criteria );
+	g_pScriptVM->Call( result->GetScript(), NULL, true, NULL, ToHScript(pSpeaker), hScriptCriteria.Get()  );
+	
+	return true;
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Dispatches the result
 // Input  : *response - 
@@ -693,7 +715,7 @@ bool CAI_Expresser::SpeakDispatchResponse( AIConcept_t &concept, AI_Response *re
 
 	soundlevel_t soundlevel = result->GetSoundLevel();
 
-	if ( IsSpeaking() && concept[0] != 0 && result->GetType() != ResponseRules::RESPONSE_PRINT )
+	if ( IsSpeaking() && concept[0] != 0 && result->GetType() != RESPONSE_PRINT )
 	{
 		const char *entityName = STRING( GetOuter()->GetEntityName() );
 		if ( GetOuter()->IsPlayer() )
@@ -714,13 +736,20 @@ bool CAI_Expresser::SpeakDispatchResponse( AIConcept_t &concept, AI_Response *re
 		}
 	}
 
+	// if response has a script, always execute it first
+
+	if ( result->GetScript() )
+	{
+		spoke = CallScriptExpresserFunc( concept, result, criteria, filter, GetOuter() );
+	}
+
 	switch ( result->GetType() )
 	{
 	default:
-	case ResponseRules::RESPONSE_NONE:
+	case RESPONSE_NONE:
 		break;
 
-	case ResponseRules::RESPONSE_SPEAK:
+	case RESPONSE_SPEAK:
 		{
 			if ( !result->ShouldntUseScene() )
 			{
@@ -739,25 +768,25 @@ bool CAI_Expresser::SpeakDispatchResponse( AIConcept_t &concept, AI_Response *re
 		}
 		break;
 
-	case ResponseRules::RESPONSE_SENTENCE:
+	case RESPONSE_SENTENCE:
 		{
 			spoke = ( -1 != SpeakRawSentence( response, delay, VOL_NORM, soundlevel ) ) ? true : false;
 		}
 		break;
 
-	case ResponseRules::RESPONSE_SCENE:
+	case RESPONSE_SCENE:
 		{
 			spoke = SpeakRawScene( response, delay, result, filter );
 		}
 		break;
 
-	case ResponseRules::RESPONSE_RESPONSE:
+	case RESPONSE_RESPONSE:
 		{
 			// This should have been recursively resolved already
 			Assert( 0 );
 		}
 		break;
-	case ResponseRules::RESPONSE_PRINT:
+	case RESPONSE_PRINT:
 		{
 			if ( g_pDeveloper->GetInt() > 0 )
 			{
@@ -765,12 +794,7 @@ bool CAI_Expresser::SpeakDispatchResponse( AIConcept_t &concept, AI_Response *re
 				GetOuter()->CollisionProp()->NormalizedToWorldSpace( Vector(0.5,0.5,1.0f), &vPrintPos );
 				NDebugOverlay::Text( vPrintPos, response, true, 1.5 );
 			}
-				spoke = true;
-			}
-		break;
-	case ResponseRules::RESPONSE_ENTITYIO:
-		{
-			return FireEntIOFromResponse( response, GetOuter() );
+			spoke = true;
 		}
 		break;
 	}
@@ -778,7 +802,7 @@ bool CAI_Expresser::SpeakDispatchResponse( AIConcept_t &concept, AI_Response *re
 	if ( spoke )
 	{
 		m_flLastTimeAcceptedSpeak = gpGlobals->curtime;
-		if ( DebuggingSpeech() && g_pDeveloper->GetInt() > 0 && response && result->GetType() != ResponseRules::RESPONSE_PRINT )
+		if ( DebuggingSpeech() && g_pDeveloper->GetInt() > 0 && response && result->GetType() != RESPONSE_PRINT )
 		{
 			Vector vPrintPos;
 			GetOuter()->CollisionProp()->NormalizedToWorldSpace( Vector(0.5,0.5,1.0f), &vPrintPos );
@@ -806,52 +830,6 @@ bool CAI_Expresser::SpeakDispatchResponse( AIConcept_t &concept, AI_Response *re
 	return spoke;
 }
 
-bool CAI_Expresser::FireEntIOFromResponse( char *response, CBaseEntity *pInitiator )
-{
-	// find the space-separator in the response name, then split into entityname, input, and parameter
-	// may barf in linux; there, should make some StringTokenizer() class that wraps the strtok_s behavior, etc.
-	char *pszEntname;
-	char *pszInput; 
-	char *pszParam;
-	char *strtokContext = NULL;
-
-	pszEntname = strtok_s( response, " ", &strtokContext );
-	if ( !pszEntname )
-	{
-		Warning( "Response was entityio but had bad value %s\n", response );
-		return false;
-	}
-
-	pszInput = strtok_s( NULL, " ", &strtokContext );
-	if ( !pszInput )
-	{
-		Warning( "Response was entityio but had bad value %s\n", response );
-		return false;
-	}
-
-	pszParam =  strtok_s( NULL, " ", &strtokContext );
-
-	// poke entity io
-	CBaseEntity *pTarget = gEntList.FindEntityByName( NULL, pszEntname, pInitiator );
-	if ( !pTarget )
-	{
-		Msg( "Response rule targeted %s with entityio, but that doesn't exist.\n", pszEntname );
-		// but this is actually a legit use case, so return true (below).
-	}
-	else
-	{
-		// pump the action into the target
-		variant_t variant;
-		if ( pszParam )
-		{
-			variant.SetString( MAKE_STRING(pszParam) );
-		}
-		pTarget->AcceptInput( pszInput, pInitiator, pInitiator, variant, 0 );
-
-	}
-	return true;
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : *response - 
@@ -865,37 +843,36 @@ float CAI_Expresser::GetResponseDuration( AI_Response *result )
 
 	switch ( result->GetType() )
 	{
-	case ResponseRules::RESPONSE_SPEAK:
+	default:
+	case RESPONSE_NONE:
+		break;
+	case RESPONSE_SPEAK:
 		{
 			return GetOuter()->GetSoundDuration( response, STRING( GetOuter()->GetModelName() ) );
 		}
 		break;
-	case ResponseRules::RESPONSE_SENTENCE:
+	case RESPONSE_SENTENCE:
 		{
 			Assert( 0 );
 			return 999.0f;
 		}
 		break;
-	case ResponseRules::RESPONSE_SCENE:
+	case RESPONSE_SCENE:
 		{
 			return GetSceneDuration( response );
 		}
 		break;
-	case ResponseRules::RESPONSE_RESPONSE:
+	case RESPONSE_RESPONSE:
 		{
 			// This should have been recursively resolved already
 			Assert( 0 );
 		}
 		break;
-	case ResponseRules::RESPONSE_PRINT:
+	case RESPONSE_PRINT:
 		{
 			return 1.0;
 		}
 		break;
-	default:
-	case ResponseRules::RESPONSE_NONE:
-	case ResponseRules::RESPONSE_ENTITYIO:
-		return 0.0f;
 	}
 
 	return 0.0f;
@@ -908,7 +885,7 @@ float CAI_Expresser::GetResponseDuration( AI_Response *result )
 //-----------------------------------------------------------------------------
 bool CAI_Expresser::Speak( AIConcept_t &concept, const char *modifiers /*= NULL*/, char *pszOutResponseChosen /* = NULL*/, size_t bufsize /* = 0 */, IRecipientFilter *filter /* = NULL */ )
 {
-	concept.SetSpeaker( GetOuter() );
+	concept.SetSpeaker(GetOuter());
 	AI_CriteriaSet criteria;
 	GatherCriteria(&criteria, concept, modifiers);
 
@@ -1220,7 +1197,7 @@ void CAI_Expresser::DumpHistories()
 
 bool CAI_Expresser::IsValidResponse( ResponseType_t type, const char *pszValue )
 {
-	if ( type == ResponseRules::RESPONSE_SCENE )
+	if ( type == RESPONSE_SCENE )
 	{
 		char szInstanceFilename[256];
 		GetOuter()->GenderExpandString( pszValue, szInstanceFilename, sizeof( szInstanceFilename ) );
@@ -1250,14 +1227,15 @@ void CAI_Expresser::SpeechMsg( CBaseEntity *pFlex, const char *pszFormat, ... )
 
 	if ( pFlex->MyNPCPointer() )
 	{
-
-		DevMsg( pFlex->MyNPCPointer(), "%s", CFmtStr( &pszFormat ).String() );
+#ifndef TERROR
+		DevMsg( pFlex->MyNPCPointer(), CFmtStr( &pszFormat ) );
+#endif
 	}
 	else 
 	{
-		DevMsg( "%s", CFmtStr( &pszFormat ).String() );
+		DevMsg( "%s", CFmtStr( &pszFormat ).Access() );
 	}
-	UTIL_LogPrintf( "%s", CFmtStr( &pszFormat ).String() );
+	UTIL_LogPrintf( (char *) ( (const char *) CFmtStr( &pszFormat ) ) );
 }
 
 //-----------------------------------------------------------------------------
@@ -1266,9 +1244,10 @@ void CAI_Expresser::SpeechMsg( CBaseEntity *pFlex, const char *pszFormat, ... )
 //-----------------------------------------------------------------------------
 bool CAI_Expresser::IsSpeechGloballySuppressed()
 {
-	return false;
+	return TheDirector->IsPlayingOuttroStatsCrawl();
 }
 
+#ifndef TERROR
 //-----------------------------------------------------------------------------
 
 void CAI_ExpresserHost_NPC_DoModifyOrAppendCriteria( CAI_BaseNPC *pSpeaker, AI_CriteriaSet& set )
@@ -1345,12 +1324,9 @@ void CAI_ExpresserHost_NPC_DoModifyOrAppendCriteria( CAI_BaseNPC *pSpeaker, AI_C
 
 //-----------------------------------------------------------------------------
 
-#if !defined( CSTRIKE_DLL )
+extern CBaseEntity *FindPickerEntity( CBasePlayer *pPlayer );
 CON_COMMAND( npc_speakall, "Force the npc to try and speak all their responses" )
 {
-	if ( !UTIL_IsCommandIssuedByServerAdmin() )
-		return;
-
 	CBaseEntity *pEntity;
 
 	if ( args[1] && *args[1] )
@@ -1363,7 +1339,7 @@ CON_COMMAND( npc_speakall, "Force the npc to try and speak all their responses" 
 	}
 	else
 	{
-		pEntity = UTIL_GetCommandClient() ? UTIL_GetCommandClient()->FindPickerEntity() : NULL;
+		pEntity = FindPickerEntity( UTIL_GetCommandClient() );
 	}
 		
 	if ( pEntity )
@@ -1381,7 +1357,6 @@ CON_COMMAND( npc_speakall, "Force the npc to try and speak all their responses" 
 	}
 }
 #endif
-
 //-----------------------------------------------------------------------------
 
 CMultiplayer_Expresser::CMultiplayer_Expresser( CBaseFlex *pOuter ) : CAI_ExpresserWithFollowup( pOuter )

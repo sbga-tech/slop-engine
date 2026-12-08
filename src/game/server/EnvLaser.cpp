@@ -7,8 +7,8 @@
 //=============================================================================//
 
 #include "cbase.h"
-#include "EnvLaser.h"
-#include "Sprite.h"
+#include "envlaser.h"
+#include "sprite.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"

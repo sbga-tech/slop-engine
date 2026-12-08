@@ -165,7 +165,12 @@ void CNetSupportImpl::GetServerInfo( ServerInfo_t *pServerInfo )
 	pServerInfo->m_numMaxHumanPlayers = sv.GetMaxHumanPlayers();
 	pServerInfo->m_numHumanPlayers = sv.GetNumHumanPlayers();
 
-	pServerInfo->m_nSDRPort = SteamGameServerNetworkingSockets()->GetHostedDedicatedServerPort();
+	// The L4D2 dedicated server never hosts an SDR relay, and the Steam game server interfaces may not be
+	// up yet when the matchmaking extension first asks (DLLInit); 2019 assumes CS:GO's always are.
+	if ( ISteamNetworkingSockets *pSteamSockets = SteamGameServerNetworkingSockets() )
+	{
+		pServerInfo->m_nSDRPort = pSteamSockets->GetHostedDedicatedServerPort();
+	}
 }
 
 void CNetSupportImpl::GetClientInfo( ClientInfo_t *pClientInfo )

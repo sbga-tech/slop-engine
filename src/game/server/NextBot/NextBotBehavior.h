@@ -7,9 +7,9 @@
 #define _BEHAVIOR_ENGINE_H_
 
 #include "fmtstr.h"
-#include "NextBotEventResponderInterface.h"
-#include "NextBotContextualQueryInterface.h"
-#include "NextBotDebug.h"
+#include "nextboteventresponderinterface.h"
+#include "nextbotcontextualqueryinterface.h"
+#include "nextbotdebug.h"
 
 //#define DEBUG_BEHAVIOR_MEMORY
 extern ConVar NextBotDebugHistory;
@@ -137,10 +137,11 @@ struct ActionResult : public IActionResult< Actor >
  */
 enum EventResultPriorityType
 {
-	RESULT_NONE,		// no result
-	RESULT_TRY,			// use this result, or toss it out, either is ok
-	RESULT_IMPORTANT,	// try extra-hard to use this result
-	RESULT_CRITICAL		// this result must be used - emit an error if it can't be
+	RESULT_NONE,				// no result
+	RESULT_TRY,					// use this result, or toss it out, either is ok
+	RESULT_IMPORTANT,			// try extra-hard to use this result
+	RESULT_CRITICAL,			// this result must be used - emit an error if it can't be
+	RESULT_DEATH,				// Supercedes all other priorities (sjb)
 };
 
 template < typename Actor >
@@ -168,7 +169,7 @@ class Behavior : public INextBotEventResponder, public IContextualQuery
 public:
 	DECLARE_CLASS( Behavior, INextBotEventResponder );
 
-	Behavior( Action< Actor > *initialAction, const char *name = "" ) : m_name( name )
+	Behavior( Action< Actor > *initialAction, const char *name = "" ) : m_name( "%s", name )
 	{
 		m_action = initialAction;
 	}
@@ -220,19 +221,19 @@ public:
 	/**
 	 * Execute this Behavior
 	 */
-	void Update( Actor *me, float interval )
+	void Update( Actor *actor, float interval )
 	{
-		if ( me == NULL || IsEmpty() )
+		if ( actor == NULL || IsEmpty() )
 		{
 			return;
 		}
 
-		m_action = m_action->ApplyResult( me, this, m_action->InvokeUpdate( me, this, interval ) );
+		m_action = m_action->ApplyResult( actor, this, m_action->InvokeUpdate( actor, this, interval ) );
 
-		if ( m_action && me->IsDebugging( NEXTBOT_BEHAVIOR ) )
+		if ( m_action && actor->IsDebugging( NEXTBOT_BEHAVIOR ) )
 		{
 			CFmtStr msg;
-			me->DisplayDebugText( msg.sprintf( "%s: %s", GetName(), m_action->DebugString() ) );
+			actor->DisplayDebugText( msg.sprintf( "%s: %s", GetName(), m_action->DebugString() ) );
 		}
 	}
 
@@ -241,25 +242,33 @@ public:
 	 * call Resume() to let the system know its internal state may 
 	 * be out of date.
 	 */
-	void Resume( Actor *me )
+	void Resume( Actor *actor )
 	{
-		if ( me == NULL || IsEmpty() )
+		if ( actor == NULL || IsEmpty() )
 		{
 			return;
 		}
 
-		m_action = m_action->ApplyResult( me, this, m_action->OnResume( me, NULL ) );
+		m_action = m_action->ApplyResult( actor, this, m_action->OnResume( actor, NULL ) );
 
-		if ( m_action && me->IsDebugging( NEXTBOT_BEHAVIOR ) )
+		if ( m_action && actor->IsDebugging( NEXTBOT_BEHAVIOR ) )
 		{
 			CFmtStr msg;
-			me->DisplayDebugText( msg.sprintf( "%s: %s", GetName(), m_action->DebugString() ) );
+			actor->DisplayDebugText( msg.sprintf( "%s: %s", GetName(), m_action->DebugString() ) );
 		}
 	}
 
 	const char *GetName( void ) const
 	{
 		return m_name;
+	}
+
+	virtual const char *GetDebugString( void ) const			// return string describing current internal behavior state, for debugging
+	{
+		if ( m_action ) 
+			return m_action->DebugString();
+		else
+			return "< NULL action >";
 	}
 
 	// INextBotEventResponder propagation ----------------------------------------------------------------------
@@ -324,36 +333,6 @@ public:
 				while( action && result == ANSWER_UNDEFINED )
 				{
 					result = action->ShouldHurry( me );
-					action = action->GetActionBuriedUnderMe();
-				}
-
-				action = containingAction;
-			}
-		}
-
-		return result;
-	}
-
-	virtual QueryResultType ShouldRetreat( const INextBot *me ) const					// is it time to retreat?
-	{
-		QueryResultType result = ANSWER_UNDEFINED;
-
-		if ( m_action )
-		{
-			// find innermost child action
-			Action< Actor > *action;
-			for( action = m_action; action->m_child; action = action->m_child )
-				;
-
-			// work our way through our containers
-			while( action && result == ANSWER_UNDEFINED )
-			{
-				Action< Actor > *containingAction = action->m_parent;
-
-				// work our way up the stack
-				while( action && result == ANSWER_UNDEFINED )
-				{
-					result = action->ShouldRetreat( me );
 					action = action->GetActionBuriedUnderMe();
 				}
 
@@ -462,10 +441,43 @@ public:
 	}
 
 
-
-	virtual const CKnownEntity *SelectMoreDangerousThreat( const INextBot *me, const CBaseCombatCharacter *subject, const CKnownEntity *threat1, const CKnownEntity *threat2 ) const	// return the more dangerous of the two threats, or NULL if we have no opinion
+	/**
+	 * Return the path we plan on following
+	 */
+	virtual const Path *QueryCurrentPath( const INextBot *me ) const
 	{
-		const CKnownEntity *result = NULL;
+		const Path *result = NULL;
+
+		if ( m_action )
+		{
+			// find innermost child action
+			Action< Actor > *action;
+			for( action = m_action; action->m_child; action = action->m_child )
+				;
+
+			// work our way through our containers
+			while( action && result == NULL )
+			{
+				Action< Actor > *containingAction = action->m_parent;
+
+				// work our way up the stack
+				while( action && result == NULL )
+				{
+					result = action->QueryCurrentPath( me );
+					action = action->GetActionBuriedUnderMe();
+				}
+
+				action = containingAction;
+			}
+		}
+
+		return result;		
+	}
+
+
+	virtual CBaseCombatCharacter *SelectMoreDangerousThreat( const INextBot *me, const CBaseCombatCharacter *subject, CBaseCombatCharacter *threat1, CBaseCombatCharacter *threat2 ) const	// return the more dangerous of the two threats, or NULL if we have no opinion
+	{
+		CBaseCombatCharacter *result = NULL;
 
 		if ( m_action )
 		{
@@ -529,26 +541,26 @@ public:
 	 * which can cause an immediate transition, another OnStart(), etc.
 	 * An Action can count on each OnStart() being followed (eventually) with an OnEnd().
 	 */
-	virtual ActionResult< Actor >	OnStart( Actor *me, Action< Actor > *priorAction )							{ return Continue(); }
+	virtual ActionResult< Actor >	OnStart( Actor *actor, Action< Actor > *priorAction )							{ return Continue(); }
 
 	/**
 	 * Do the work of the Action. It is possible for Update to not be 
 	 * called between a given OnStart/OnEnd pair due to immediate transitions.
 	 */
-	virtual ActionResult< Actor >	Update( Actor *me, float interval )											{ return Continue(); }
+	virtual ActionResult< Actor >	Update( Actor *actor, float interval )											{ return Continue(); }
 
 	// Invoked when an Action is ended for any reason
-	virtual void					OnEnd( Actor *me, Action< Actor > *nextAction )								{ }
+	virtual void					OnEnd( Actor *actor, Action< Actor > *nextAction )								{ }
 
 	/*
 	 * When an Action is suspended by a new action.
 	 * Note that only CONTINUE and DONE are valid results.  All other results will
 	 * be considered as a CONTINUE.
 	 */
-	virtual ActionResult< Actor >	OnSuspend( Actor *me, Action< Actor > *interruptingAction )					{ return Continue(); }
+	virtual ActionResult< Actor >	OnSuspend( Actor *actor, Action< Actor > *interruptingAction )					{ return Continue(); }
 	
 	// When an Action is resumed after being suspended
-	virtual ActionResult< Actor >	OnResume( Actor *me, Action< Actor > *interruptingAction )					{ return Continue(); }
+	virtual ActionResult< Actor >	OnResume( Actor *actor, Action< Actor > *interruptingAction )					{ return Continue(); }
 
 	/**
 	 * To cause a state change, use these methods to create an ActionResult to
@@ -560,7 +572,7 @@ public:
 	ActionResult< Actor > Done( const char *reason = NULL ) const;
 
 	// create and return an Action to start as sub-action within this Action when it starts
-	virtual Action< Actor > *InitialContainedAction( Actor *me )	{ return NULL; }
+	virtual Action< Actor > *InitialContainedAction( Actor *actor )	{ return NULL; }
 
 	//-----------------------------------------------------------------------------------------
 	/**
@@ -569,63 +581,43 @@ public:
 	 * of an actor argument and a return result. Their translators are located in the private area 
 	 * below.
 	 */
-	virtual EventDesiredResult< Actor > OnLeaveGround( Actor *me, CBaseEntity *ground )							{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnLandOnGround( Actor *me, CBaseEntity *ground )						{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnContact( Actor *me, CBaseEntity *other, CGameTrace *result = NULL )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnMoveToSuccess( Actor *me, const Path *path )							{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnMoveToFailure( Actor *me, const Path *path, MoveToFailureType reason ) { return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnStuck( Actor *me )													{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnUnStuck( Actor *me )													{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnPostureChanged( Actor *me )											{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnAnimationActivityComplete( Actor *me, int activity )					{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnAnimationActivityInterrupted( Actor *me, int activity )				{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnAnimationEvent( Actor *me, animevent_t *event )						{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnIgnite( Actor *me )													{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnInjured( Actor *me, const CTakeDamageInfo &info )						{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnKilled( Actor *me, const CTakeDamageInfo &info )						{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnOtherKilled( Actor *me, CBaseCombatCharacter *victim, const CTakeDamageInfo &info )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnSight( Actor *me, CBaseEntity *subject )								{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnLostSight( Actor *me, CBaseEntity *subject )							{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnSound( Actor *me, CBaseEntity *source, const Vector &pos, KeyValues *keys )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnSpokeConcept( Actor *me, CBaseCombatCharacter *who, AIConcept_t concept, AI_Response *response )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnWeaponFired( Actor *me, CBaseCombatCharacter *whoFired, CBaseCombatWeapon *weapon )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnNavAreaChanged( Actor *me, CNavArea *newArea, CNavArea *oldArea )		{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnModelChanged( Actor *me )												{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnPickUp( Actor *me, CBaseEntity *item, CBaseCombatCharacter *giver )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnDrop( Actor *me, CBaseEntity *item )									{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnLeaveGround( Actor *actor, CBaseEntity *ground )							{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnLandOnGround( Actor *actor, CBaseEntity *ground )							{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnContact( Actor *actor, CBaseEntity *other, CGameTrace *result = NULL )	{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnMoveToSuccess( Actor *actor, const Path *path )							{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnMoveToFailure( Actor *actor, const Path *path, MoveToFailureType reason ) { return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnStuck( Actor *actor )														{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnUnStuck( Actor *actor )													{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnPostureChanged( Actor *actor )											{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnAnimationActivityComplete( Actor *actor, int activity )					{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnAnimationActivityInterrupted( Actor *actor, int activity )				{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnAnimationEvent( Actor *actor, animevent_t *event )						{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnIgnite( Actor *actor )													{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnInjured( Actor *actor, const CTakeDamageInfo &info )						{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnKilled( Actor *actor, const CTakeDamageInfo &info )						{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnOtherKilled( Actor *actor, CBaseCombatCharacter *victim, const CTakeDamageInfo &info )	{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnSight( Actor *actor, CBaseEntity *subject )								{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnLostSight( Actor *actor, CBaseEntity *subject )							{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnThreatChanged( Actor *actor, CBaseEntity *threat )						{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnSound( Actor *actor, CBaseEntity *source, const Vector &pos, KeyValues *keys )	{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnSpokeConcept( Actor *actor, CBaseCombatCharacter *who, AIConcept_t concept, AI_Response *response )	{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnNavAreaChanged( Actor *actor, CNavArea *newArea, CNavArea *oldArea )		{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnModelChanged( Actor *actor )												{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnPickUp( Actor *actor, CBaseEntity *item, CBaseCombatCharacter *giver )	{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnDrop( Actor *actor, CBaseEntity *item )									{ return TryContinue(); }
 
-	virtual EventDesiredResult< Actor > OnCommandAttack( Actor *me, CBaseEntity *victim )						{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCommandApproach( Actor *me, const Vector &pos, float range )			{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCommandApproach( Actor *me, CBaseEntity *goal )						{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCommandRetreat( Actor *me, CBaseEntity *threat, float range )			{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCommandPause( Actor *me, float duration )								{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCommandResume( Actor *me )											{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCommandString( Actor *me, const char *command )						{ return TryContinue(); }
-
-	virtual EventDesiredResult< Actor > OnShoved( Actor *me, CBaseEntity *pusher )								{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnBlinded( Actor *me, CBaseEntity *blinder )							{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnTerritoryContested( Actor *me, int territoryID )						{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnTerritoryCaptured( Actor *me, int territoryID )						{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnTerritoryLost( Actor *me, int territoryID )							{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnWin( Actor *me )														{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnLose( Actor *me )														{ return TryContinue(); }
-
-#ifdef DOTA_SERVER_DLL
-	virtual EventDesiredResult< Actor > OnCommandMoveTo( Actor *me, const Vector &pos ) { return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCommandMoveToAggressive( Actor *me, const Vector &pos ) { return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCommandAttack( Actor *me, CBaseEntity *victim, bool bDeny ) { return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCastAbilityNoTarget( Actor *me, CDOTABaseAbility *ability )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCastAbilityOnPosition( Actor *me, CDOTABaseAbility *ability, const Vector &pos )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCastAbilityOnTarget( Actor *me, CDOTABaseAbility *ability, CBaseEntity *target )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnDropItem( Actor *me, const Vector &pos, CBaseEntity *item )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnPickupItem( Actor *me, CBaseEntity *item )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnPickupRune( Actor *me, CBaseEntity *item )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnStop( Actor *me )	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnFriendThreatened( Actor *me, CBaseEntity *friendly, CBaseEntity *threat ) 	{ return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnCancelAttack( Actor *me, CBaseEntity *pTarget ) { return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnDominated( Actor *me ) { return TryContinue(); }
-	virtual EventDesiredResult< Actor > OnWarped( Actor *me, Vector vStartPos ) { return TryContinue(); }
-#endif
+	virtual EventDesiredResult< Actor > OnShoved( Actor *actor, CBaseEntity *pusher )								{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnBlinded( Actor *actor, CBaseEntity *blinder )								{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnEnteredSpit( Actor *actor )												{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnHitByVomitJar( Actor *actor, CBaseEntity *attacker )						{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnCommandAttack( Actor *actor, CBaseEntity *victim )						{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnCommandAssault( Actor *actor )											{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnCommandApproach( Actor *actor, const Vector &pos, float range )			{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnCommandApproach( Actor *actor, CBaseEntity *goal )						{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnCommandRetreat( Actor *actor, CBaseEntity *threat, float range )			{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnCommandPause( Actor *actor, float duration )								{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnCommandResume( Actor *actor )												{ return TryContinue(); }
+	virtual EventDesiredResult< Actor > OnCommandString( Actor *actor, const char *command )						{ return TryContinue(); }
 
 	/**
 	 * Event handlers must return one of these.
@@ -639,8 +631,6 @@ public:
 
 	//-----------------------------------------------------------------------------------------
 	Action< Actor > *GetActiveChildAction( void ) const;
-	Action< Actor > *GetParentAction( void ) const;			// the Action that I'm running inside of
-
 	bool IsSuspended( void ) const;						// return true if we are currently suspended for another Action
 
 	const char *DebugString( void ) const;								// return a temporary string describing the current action stack for debugging
@@ -836,46 +826,26 @@ private:
 	virtual void OnOtherKilled( CBaseCombatCharacter *victim, const CTakeDamageInfo &info )	{ PROCESS_EVENT_WITH_2_ARGS( OnOtherKilled, victim, info ); }
 	virtual void OnSight( CBaseEntity *subject )						{ PROCESS_EVENT_WITH_1_ARG( OnSight, subject ); }
 	virtual void OnLostSight( CBaseEntity *subject )					{ PROCESS_EVENT_WITH_1_ARG( OnLostSight, subject ); }
+	virtual void OnThreatChanged( CBaseEntity *threat )					{ PROCESS_EVENT_WITH_1_ARG( OnThreatChanged, threat ); }
 	virtual void OnSound( CBaseEntity *source, const Vector &pos, KeyValues *keys )					{ PROCESS_EVENT_WITH_3_ARGS( OnSound, source, pos, keys ); }
 	virtual void OnSpokeConcept( CBaseCombatCharacter *who, AIConcept_t concept, AI_Response *response )	{ PROCESS_EVENT_WITH_3_ARGS( OnSpokeConcept, who, concept, response ); }
-	virtual void OnWeaponFired( CBaseCombatCharacter *whoFired, CBaseCombatWeapon *weapon )			{ PROCESS_EVENT_WITH_2_ARGS( OnWeaponFired, whoFired, weapon ); }
 	virtual void OnNavAreaChanged( CNavArea *newArea, CNavArea *oldArea )	{ PROCESS_EVENT_WITH_2_ARGS( OnNavAreaChanged, newArea, oldArea ); }
 	virtual void OnModelChanged( void )									{ PROCESS_EVENT( OnModelChanged ); }
 	virtual void OnPickUp( CBaseEntity *item, CBaseCombatCharacter *giver )	{ PROCESS_EVENT_WITH_2_ARGS( OnPickUp, item, giver ); }
 	virtual void OnDrop( CBaseEntity *item )							{ PROCESS_EVENT_WITH_1_ARG( OnDrop, item ); }
 
+	virtual void OnShoved( CBaseEntity *pusher )						{ PROCESS_EVENT_WITH_1_ARG( OnShoved, pusher ); }
+	virtual void OnBlinded( CBaseEntity *blinder )						{ PROCESS_EVENT_WITH_1_ARG( OnBlinded, blinder ); }
+	virtual void OnEnteredSpit( void )									{ PROCESS_EVENT( OnEnteredSpit ); }
+	virtual void OnHitByVomitJar( CBaseEntity *attacker )				{ PROCESS_EVENT_WITH_1_ARG( OnHitByVomitJar, attacker ); }
 	virtual void OnCommandAttack( CBaseEntity *victim )					{ PROCESS_EVENT_WITH_1_ARG( OnCommandAttack, victim ); }
+	virtual void OnCommandAssault( void )								{ PROCESS_EVENT( OnCommandAssault ); }
 	virtual void OnCommandApproach( const Vector &pos, float range )	{ PROCESS_EVENT_WITH_2_ARGS( OnCommandApproach, pos, range ); }
 	virtual void OnCommandApproach( CBaseEntity *goal )					{ PROCESS_EVENT_WITH_1_ARG( OnCommandApproach, goal ); }
 	virtual void OnCommandRetreat( CBaseEntity *threat, float range )	{ PROCESS_EVENT_WITH_2_ARGS( OnCommandRetreat, threat, range ); }
 	virtual void OnCommandPause( float duration )						{ PROCESS_EVENT_WITH_1_ARG( OnCommandPause, duration ); }
 	virtual void OnCommandResume( void )								{ PROCESS_EVENT( OnCommandResume ); }
 	virtual void OnCommandString( const char *command )					{ PROCESS_EVENT_WITH_1_ARG( OnCommandString, command ); }
-
-	virtual void OnShoved( CBaseEntity *pusher )						{ PROCESS_EVENT_WITH_1_ARG( OnShoved, pusher ); }
-	virtual void OnBlinded( CBaseEntity *blinder )						{ PROCESS_EVENT_WITH_1_ARG( OnBlinded, blinder ); }
-	virtual void OnTerritoryContested( int territoryID )				{ PROCESS_EVENT_WITH_1_ARG( OnTerritoryContested, territoryID ); }
-	virtual void OnTerritoryCaptured( int territoryID )					{ PROCESS_EVENT_WITH_1_ARG( OnTerritoryCaptured, territoryID ); }
-	virtual void OnTerritoryLost( int territoryID )						{ PROCESS_EVENT_WITH_1_ARG( OnTerritoryLost, territoryID ); }
-	virtual void OnWin( void )											{ PROCESS_EVENT( OnWin ); }
-	virtual void OnLose( void )											{ PROCESS_EVENT( OnLose ); }
-
-#ifdef DOTA_SERVER_DLL
-	virtual void OnCommandMoveTo( const Vector &pos ) { PROCESS_EVENT_WITH_1_ARG( OnCommandMoveTo, pos ); }
-	virtual void OnCommandMoveToAggressive( const Vector &pos ) { PROCESS_EVENT_WITH_1_ARG( OnCommandMoveToAggressive, pos ); }
-	virtual void OnCommandAttack( CBaseEntity *victim, bool bDeny ) { PROCESS_EVENT_WITH_2_ARGS( OnCommandAttack, victim, bDeny ); }
-	virtual void OnCastAbilityNoTarget( CDOTABaseAbility *ability ) { PROCESS_EVENT_WITH_1_ARG( OnCastAbilityNoTarget, ability ); }
-	virtual void OnCastAbilityOnPosition( CDOTABaseAbility *ability, const Vector &pos ) { PROCESS_EVENT_WITH_2_ARGS( OnCastAbilityOnPosition, ability, pos ); }
-	virtual void OnCastAbilityOnTarget( CDOTABaseAbility *ability, CBaseEntity *target ) { PROCESS_EVENT_WITH_2_ARGS( OnCastAbilityOnTarget, ability, target ); }
-	virtual void OnDropItem( const Vector &pos, CBaseEntity *item ) { PROCESS_EVENT_WITH_2_ARGS( OnDropItem, pos, item ); }
-	virtual void OnPickupItem( CBaseEntity *item ) { PROCESS_EVENT_WITH_1_ARG( OnPickupItem, item ); }
-	virtual void OnPickupRune( CBaseEntity *item ) { PROCESS_EVENT_WITH_1_ARG( OnPickupRune, item ); }
-	virtual void OnStop() { PROCESS_EVENT( OnStop ); }
-	virtual void OnFriendThreatened( CBaseEntity *friendly, CBaseEntity *threat ) { PROCESS_EVENT_WITH_2_ARGS( OnFriendThreatened, friendly, threat ); }
-	virtual void OnCancelAttack( CBaseEntity *pTarget ) { PROCESS_EVENT_WITH_1_ARG( OnCancelAttack, pTarget ); }
-	virtual void OnDominated() { PROCESS_EVENT( OnDominated ); }
-	virtual void OnWarped( Vector vStartPos ) { PROCESS_EVENT_WITH_1_ARG( OnWarped, vStartPos ); }
-#endif
 
 	friend class Behavior< Actor>;							// the containing Behavior class
 	Behavior< Actor > *m_behavior;							// the Behavior this Action is part of
@@ -958,17 +928,17 @@ private:
 	}
 	
 	// given the result of this Action's work, apply the result to potentially cause a state transition
-	Action< Actor > *		ApplyResult( Actor *me, Behavior< Actor > *behavior, ActionResult< Actor > result );
+	Action< Actor > *		ApplyResult( Actor *actor, Behavior< Actor > *behavior, ActionResult< Actor > result );
 
 	/**
 	 * The methods below do the bookkeeping of each event, propagate the activity through the hierarchy,
 	 * and invoke the virtual event for each.
 	 */
-	ActionResult< Actor >	InvokeOnStart( Actor *me, Behavior< Actor > *behavior, Action< Actor > *priorAction, Action< Actor > *buriedUnderMeAction );
-	ActionResult< Actor >	InvokeUpdate( Actor *me, Behavior< Actor > *behavior, float interval );
-	void					InvokeOnEnd( Actor *me, Behavior< Actor > *behavior, Action< Actor > *nextAction );
-	Action< Actor > *		InvokeOnSuspend( Actor *me, Behavior< Actor > *behavior, Action< Actor > *interruptingAction );
-	ActionResult< Actor >	InvokeOnResume( Actor *me, Behavior< Actor > *behavior, Action< Actor > *interruptingAction );
+	ActionResult< Actor >	InvokeOnStart( Actor *actor, Behavior< Actor > *behavior, Action< Actor > *priorAction, Action< Actor > *buriedUnderMeAction );
+	ActionResult< Actor >	InvokeUpdate( Actor *actor, Behavior< Actor > *behavior, float interval );
+	void					InvokeOnEnd( Actor *actor, Behavior< Actor > *behavior, Action< Actor > *nextAction );
+	Action< Actor > *		InvokeOnSuspend( Actor *actor, Behavior< Actor > *behavior, Action< Actor > *interruptingAction );
+	ActionResult< Actor >	InvokeOnResume( Actor *actor, Behavior< Actor > *behavior, Action< Actor > *interruptingAction );
 
 	/**
 	 * Store the given event result, attending to priorities
@@ -1182,15 +1152,6 @@ Action< Actor > *Action< Actor >::GetActiveChildAction( void ) const
 
 
 //-------------------------------------------------------------------------------------------
-// the Action that I'm running inside of
-template < typename Actor >
-Action< Actor > *Action< Actor >::GetParentAction( void ) const
-{
-	return m_parent;
-}
-
-
-//-------------------------------------------------------------------------------------------
 /**
  * Return true if we are currently suspended for another Action
  */
@@ -1207,20 +1168,20 @@ bool Action< Actor >::IsSuspended( void ) const
  * The act of calling InvokeOnStart is the edge case that 'enters' a state.
  */
 template < typename Actor >
-ActionResult< Actor > Action< Actor >::InvokeOnStart( Actor *me, Behavior< Actor > *behavior, Action< Actor > *priorAction, Action< Actor > *buriedUnderMeAction )
+ActionResult< Actor > Action< Actor >::InvokeOnStart( Actor *actor, Behavior< Actor > *behavior, Action< Actor > *priorAction, Action< Actor > *buriedUnderMeAction )
 {
 	// debug display
-	if ( (me->IsDebugging(NEXTBOT_BEHAVIOR) || NextBotDebugHistory.GetBool()) )
+	if ( (actor->IsDebugging(NEXTBOT_BEHAVIOR) || NextBotDebugHistory.GetBool()) )
 	{
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, me->GetDebugIdentifier(), behavior->GetName() );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color(   0, 255,   0, 255 ), " STARTING " );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), GetName() );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, actor->GetDebugIdentifier(), behavior->GetName() );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color(   0, 255,   0, 255 ), " STARTING " );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), GetName() );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
 	}
 
 	// these value must be valid before invoking OnStart, in case an OnSuspend happens 
 	m_isStarted = true;
-	m_actor = me;
+	m_actor = actor;
 	m_behavior = behavior;
 
 	// maintain parent/child relationship during transitions
@@ -1247,18 +1208,18 @@ ActionResult< Actor > Action< Actor >::InvokeOnStart( Actor *me, Behavior< Actor
 	// everything covering it when it ended (which happens before we start)
 	m_coveringMe = NULL;
 
+	// start ourselves
+	ActionResult< Actor > result = OnStart( actor, priorAction );
+
 	// start the optional child action
-	m_child = InitialContainedAction( me );
+	m_child = InitialContainedAction( actor );
 	if ( m_child )
 	{
 		// define initial parent/child relationship
 		m_child->m_parent = this;
 
-		m_child = m_child->ApplyResult( me, behavior, ChangeTo( m_child, "Starting child Action" ) );
+		m_child = m_child->ApplyResult( actor, behavior, ChangeTo( m_child, "Starting child Action" ) );
 	}
-
-	// start ourselves
-	ActionResult< Actor > result = OnStart( me, priorAction );
 
 	return result;
 }
@@ -1266,7 +1227,7 @@ ActionResult< Actor > Action< Actor >::InvokeOnStart( Actor *me, Behavior< Actor
 
 //-------------------------------------------------------------------------------------------
 template < typename Actor >
-ActionResult< Actor > Action< Actor >::InvokeUpdate( Actor *me, Behavior< Actor > *behavior, float interval )
+ActionResult< Actor > Action< Actor >::InvokeUpdate( Actor *actor, Behavior< Actor > *behavior, float interval )
 {
 	// an explicit "out of scope" check is needed here to prevent any
 	// pending events causing an out of scope action to linger
@@ -1289,14 +1250,14 @@ ActionResult< Actor > Action< Actor >::InvokeUpdate( Actor *me, Behavior< Actor 
 		return eventResult;
 	}
 
-	// update our child action first, since it has the most specific behavior
-	if ( m_child )
-	{
-		m_child = m_child->ApplyResult( me, behavior, m_child->InvokeUpdate( me, behavior, interval ) );
-	}
-
 	// update ourselves
-	ActionResult< Actor > result = Update( me, interval );
+	ActionResult< Actor > result = Update( actor, interval );
+
+	// update our child action
+	if ( !result.IsRequestingChange() && m_child )
+	{
+		m_child = m_child->ApplyResult( actor, behavior, m_child->InvokeUpdate( actor, behavior, interval ) );
+	}
 
 	return result;
 }
@@ -1312,7 +1273,7 @@ ActionResult< Actor > Action< Actor >::InvokeUpdate( Actor *me, Behavior< Actor 
  * The destructor for the Action frees memory for this Action, its children, etc.
  */
 template < typename Actor >
-void Action< Actor >::InvokeOnEnd( Actor *me, Behavior< Actor > *behavior, Action< Actor > *nextAction )
+void Action< Actor >::InvokeOnEnd( Actor *actor, Behavior< Actor > *behavior, Action< Actor > *nextAction )
 {
 	if ( !m_isStarted )
 	{
@@ -1320,32 +1281,32 @@ void Action< Actor >::InvokeOnEnd( Actor *me, Behavior< Actor > *behavior, Actio
 		return;
 	}
 
-	if ( me->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
+	if ( actor->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
 	{
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, me->GetDebugIdentifier(), behavior->GetName() );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0,   0, 255 ), " ENDING " );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), GetName() );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, actor->GetDebugIdentifier(), behavior->GetName() );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0,   0, 255 ), " ENDING " );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), GetName() );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
 	}
 
 	// we are no longer started
 	m_isStarted = false;
+
+	// leave ourself
+	OnEnd( actor, nextAction );
 
 	// tell child Action(s) to leave (but don't disturb the list itself)
 	Action< Actor > *child, *next = NULL;
 	for( child = m_child; child; child = next )
 	{
 		next = child->m_buriedUnderMe;
-		child->InvokeOnEnd( me, behavior, nextAction );
+		child->InvokeOnEnd( actor, behavior, nextAction );
 	}
-
-	// leave ourself
-	OnEnd( me, nextAction );
 
 	// leave any Actions stacked on top of me
 	if ( m_coveringMe )
 	{
-		m_coveringMe->InvokeOnEnd( me, behavior, nextAction );
+		m_coveringMe->InvokeOnEnd( actor, behavior, nextAction );
 	}
 }
 
@@ -1357,30 +1318,24 @@ void Action< Actor >::InvokeOnEnd( Actor *me, Behavior< Actor > *behavior, Actio
  * OnSuspend may cause this Action to exit.
  */
 template < typename Actor >
-Action< Actor > * Action< Actor >::InvokeOnSuspend( Actor *me, Behavior< Actor > *behavior, Action< Actor > *interruptingAction )
+Action< Actor > * Action< Actor >::InvokeOnSuspend( Actor *actor, Behavior< Actor > *behavior, Action< Actor > *interruptingAction )
 {
-	if ( me->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
+	if ( actor->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
 	{
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, me->GetDebugIdentifier(), behavior->GetName() );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0, 255, 255 ), " SUSPENDING " );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), GetName() );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
-	}
-
-	// suspend child Action
-	if ( m_child )
-	{
-		m_child = m_child->InvokeOnSuspend( me, behavior, interruptingAction );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, actor->GetDebugIdentifier(), behavior->GetName() );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0, 255, 255 ), " SUSPENDING " );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), GetName() );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
 	}
 
 	// suspend ourselves
 	m_isSuspended = true;
-	ActionResult< Actor > result = OnSuspend( me, interruptingAction );
+	ActionResult< Actor > result = OnSuspend( actor, interruptingAction );
 
 	if ( result.IsDone() )
 	{
 		// we want to be replaced instead of suspended
-		InvokeOnEnd( me, behavior, NULL );
+		InvokeOnEnd( actor, behavior, NULL );
 
 		Action< Actor > * buried = GetActionBuriedUnderMe();
 
@@ -1390,6 +1345,12 @@ Action< Actor > * Action< Actor >::InvokeOnSuspend( Actor *me, Behavior< Actor >
 		return buried;
 	}
 
+	// suspend child Action
+	if ( m_child )
+	{
+		m_child = m_child->InvokeOnSuspend( actor, behavior, interruptingAction );
+	}
+
 	// we are still on top of the stack at this moment
 	return this;
 }
@@ -1397,14 +1358,14 @@ Action< Actor > * Action< Actor >::InvokeOnSuspend( Actor *me, Behavior< Actor >
 
 //-------------------------------------------------------------------------------------------
 template < typename Actor >
-ActionResult< Actor > Action< Actor >::InvokeOnResume( Actor *me, Behavior< Actor > *behavior, Action< Actor > *interruptingAction )
+ActionResult< Actor > Action< Actor >::InvokeOnResume( Actor *actor, Behavior< Actor > *behavior, Action< Actor > *interruptingAction )
 {
-	if ( me->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
+	if ( actor->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
 	{
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, me->GetDebugIdentifier(), behavior->GetName() );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0, 255, 255 ), " RESUMING " );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), GetName() );
-		me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, actor->GetDebugIdentifier(), behavior->GetName() );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0, 255, 255 ), " RESUMING " );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), GetName() );
+		actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
 	}
 
 	if ( !m_isSuspended )
@@ -1430,14 +1391,13 @@ ActionResult< Actor > Action< Actor >::InvokeOnResume( Actor *me, Behavior< Acto
 		m_parent->m_child = this;
 	}
 
-	// resume child Action
-	if ( m_child )
-	{
-		m_child = m_child->ApplyResult( me, behavior, m_child->InvokeOnResume( me, behavior, interruptingAction ) );
-	}
+	ActionResult< Actor > result = OnResume( actor, interruptingAction );
 
-	// actually resume ourselves
-	ActionResult< Actor > result = OnResume( me, interruptingAction );
+	// resume child Action
+	if ( !result.IsRequestingChange() && m_child )
+	{
+		m_child = m_child->ApplyResult( actor, behavior, m_child->InvokeOnResume( actor, behavior, interruptingAction ) );
+	}
 
 	return result;
 }
@@ -1448,7 +1408,7 @@ ActionResult< Actor > Action< Actor >::InvokeOnResume( Actor *me, Behavior< Acto
  * Given the result of this Action's work, apply the result to potentially create a new Action
  */
 template < typename Actor >
-Action< Actor > *Action< Actor >::ApplyResult( Actor *me, Behavior< Actor > *behavior, ActionResult< Actor > result )
+Action< Actor > *Action< Actor >::ApplyResult( Actor *actor, Behavior< Actor > *behavior, ActionResult< Actor > result )
 {
 	Action< Actor > *newAction = result.m_action;
 
@@ -1466,37 +1426,37 @@ Action< Actor > *Action< Actor >::ApplyResult( Actor *me, Behavior< Actor > *beh
 			}
 	
 			// debug display
-			if ( me->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
+			if ( actor->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
 			{
-				me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, me->GetDebugIdentifier(), behavior->GetName() );
+				actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, actor->GetDebugIdentifier(), behavior->GetName() );
 				
 				if ( this == newAction )
 				{
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0,   0, 255 ), "START " );
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), newAction->GetName() );
+					actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0,   0, 255 ), "START " );
+					actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), newAction->GetName() );
 				}
 				else
 				{
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), this->GetName() );
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0,   0, 255 ), " CHANGE_TO " );
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), newAction->GetName() );
+					actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), this->GetName() );
+					actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0,   0, 255 ), " CHANGE_TO " );
+					actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), newAction->GetName() );
 				}
 						
 				if ( result.m_reason )
 				{
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 150, 255, 150, 255 ), "  (%s)\n", result.m_reason );
+					actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 150, 255, 150, 255 ), "  (%s)\n", result.m_reason );
 				}
 				else
 				{
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
+					actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
 				}
 			}
 
 			// we are done
-			this->InvokeOnEnd( me, behavior, newAction );
+			this->InvokeOnEnd( actor, behavior, newAction );
 
 			// start the new Action
-			ActionResult< Actor > startResult = newAction->InvokeOnStart( me, behavior, this, this->m_buriedUnderMe );
+			ActionResult< Actor > startResult = newAction->InvokeOnStart( actor, behavior, this, this->m_buriedUnderMe );
 
 			// discard ended action
 			if ( this != newAction )
@@ -1505,13 +1465,13 @@ Action< Actor > *Action< Actor >::ApplyResult( Actor *me, Behavior< Actor > *beh
 			}
 
 			// debug display
-			if ( me->IsDebugging( NEXTBOT_BEHAVIOR ) )
+			if ( actor->IsDebugging( NEXTBOT_BEHAVIOR ) )
 			{
 				newAction->PrintStateToConsole();
 			}
 
 			// apply result of starting the Action
-			return newAction->ApplyResult( me, behavior, startResult );
+			return newAction->ApplyResult( actor, behavior, startResult );
 		}
 		
 		//-----------------------------------------------------------------------------------------------------
@@ -1526,39 +1486,39 @@ Action< Actor > *Action< Actor >::ApplyResult( Actor *me, Behavior< Actor > *beh
 			}
 
 			// debug display
-			if ( me->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
+			if ( actor->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
 			{
-				me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, me->GetDebugIdentifier(), behavior->GetName() );
+				actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, actor->GetDebugIdentifier(), behavior->GetName() );
 
-				me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), this->GetName() );
-				me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0, 255, 255 ), " caused " );
-				me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), topAction->GetName() );
-				me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0, 255, 255 ), " to SUSPEND_FOR " );
-				me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), newAction->GetName() );
+				actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), this->GetName() );
+				actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0, 255, 255 ), " caused " );
+				actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), topAction->GetName() );
+				actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255,   0, 255, 255 ), " to SUSPEND_FOR " );
+				actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), newAction->GetName() );
 
 				if ( result.m_reason )
 				{
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 150, 255, 150, 255 ), "  (%s)\n", result.m_reason );
+					actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 150, 255, 150, 255 ), "  (%s)\n", result.m_reason );
 				}
 				else
 				{
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
+					actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
 				}
 			}
 			
 			// suspend the Action we just covered up				
-			topAction = topAction->InvokeOnSuspend( me, behavior, newAction );
+			topAction = topAction->InvokeOnSuspend( actor, behavior, newAction );
 
 			// begin the interrupting Action.
-			ActionResult< Actor > startResult = newAction->InvokeOnStart( me, behavior, topAction, topAction );
+			ActionResult< Actor > startResult = newAction->InvokeOnStart( actor, behavior, topAction, topAction );
 
 			// debug display
-			if ( me->IsDebugging( NEXTBOT_BEHAVIOR ) )
+			if ( actor->IsDebugging( NEXTBOT_BEHAVIOR ) )
 			{
 				newAction->PrintStateToConsole();
 			}
 			
-			return newAction->ApplyResult( me, behavior, startResult );
+			return newAction->ApplyResult( actor, behavior, startResult );
 		}
 
 		//-----------------------------------------------------------------------------------------------------
@@ -1567,36 +1527,6 @@ Action< Actor > *Action< Actor >::ApplyResult( Actor *me, Behavior< Actor > *beh
 			// resume buried action
 			Action< Actor > *resumedAction = this->m_buriedUnderMe;
 
-			// we are finished
-			this->InvokeOnEnd( me, behavior, resumedAction );
-
-			// debug display
-			if ( me->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
-			{
-				me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, me->GetDebugIdentifier(), behavior->GetName() );
-
-				me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), this->GetName() );
-
-				if ( resumedAction )
-				{
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color(   0, 255,   0, 255 ), " DONE, RESUME " );
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), resumedAction->GetName() );
-				}
-				else
-				{
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color(   0, 255,   0, 255 ), " DONE." );
-				}
-
-				if ( result.m_reason )
-				{
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 150, 255, 150, 255 ), "  (%s)\n", result.m_reason );
-				}
-				else
-				{
-					me->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
-				}
-			}
-
 			if ( resumedAction == NULL )
 			{
 				// all Actions complete
@@ -1604,11 +1534,33 @@ Action< Actor > *Action< Actor >::ApplyResult( Actor *me, Behavior< Actor > *beh
 				return NULL;
 			}
 
+			// debug display
+			if ( actor->IsDebugging( NEXTBOT_BEHAVIOR ) || NextBotDebugHistory.GetBool() )
+			{
+				actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 150, 255 ), "%3.2f: %s:%s: ", gpGlobals->curtime, actor->GetDebugIdentifier(), behavior->GetName() );
+
+				actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), this->GetName() );
+				actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color(   0, 255,   0, 255 ), " DONE, RESUME " );
+				actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), resumedAction->GetName() );
+
+				if ( result.m_reason )
+				{
+					actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 150, 255, 150, 255 ), "  (%s)\n", result.m_reason );
+				}
+				else
+				{
+					actor->DebugConColorMsg( NEXTBOT_BEHAVIOR, Color( 255, 255, 255, 255 ), "\n" );
+				}
+			}
+
+			// we are finished
+			this->InvokeOnEnd( actor, behavior, resumedAction );
+
 			// resume uncovered action
-			ActionResult< Actor > resumeResult = resumedAction->InvokeOnResume( me, behavior, this );
+			ActionResult< Actor > resumeResult = resumedAction->InvokeOnResume( actor, behavior, this );
 
 			// debug display
-			if ( me->IsDebugging( NEXTBOT_BEHAVIOR ) )
+			if ( actor->IsDebugging( NEXTBOT_BEHAVIOR ) )
 			{
 				resumedAction->PrintStateToConsole();
 			}
@@ -1617,7 +1569,7 @@ Action< Actor > *Action< Actor >::ApplyResult( Actor *me, Behavior< Actor > *beh
 			delete this;
 
 			// apply result of OnResume()
-			return resumedAction->ApplyResult( me, behavior, resumeResult );
+			return resumedAction->ApplyResult( actor, behavior, resumeResult );
 		}
 
 		case CONTINUE:
@@ -1789,7 +1741,7 @@ void Action< Actor >::PrintStateToConsole( void ) const
 				++buriedLevel;
 			}
 			
-			ConColorMsg( color, buffer );
+			ConColorMsg( color, "%s", buffer );
 			
 			colorIndex = ( colorIndex + 1 ) % colorCount;
 			
@@ -1811,7 +1763,7 @@ void Action< Actor >::PrintStateToConsole( void ) const
 				--buriedLevel;
 			}
 			
-			ConColorMsg( color, buffer );
+			ConColorMsg( color, "%s", buffer );
 
 			--colorIndex;
 			if ( colorIndex < 0 )
@@ -1832,7 +1784,7 @@ void Action< Actor >::PrintStateToConsole( void ) const
 			*outMsg = '\000';
 
 			// output active substring at full brightness
-			ConColorMsg( colorTable[ colorIndex ], buffer );
+			ConColorMsg( colorTable[ colorIndex ], "%s", buffer );
 
 			outMsg = buffer;
 			
@@ -1843,7 +1795,7 @@ void Action< Actor >::PrintStateToConsole( void ) const
 	}
 
 	*outMsg = '\000';
-	ConColorMsg( colorTable[ colorIndex ], buffer );
+	ConColorMsg( colorTable[ colorIndex ], "%s", buffer );
 	ConColorMsg( colorTable[ colorIndex ], "\n\n" );
 }
 

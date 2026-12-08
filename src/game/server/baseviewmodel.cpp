@@ -88,9 +88,7 @@ int CBaseViewModel::ShouldTransmit( const CCheckTransmitInfo *pInfo )
 		// The new logic is to loop through the splitscreen parasites (as well as the host player) 
 		//  and see if any of them are observing the viewmodel owner, and if so, FL_EDICT_ALWAYS the vm for them, too.
 
-		// This container was the source of most of the allocation cost in CS:GO so using a CUtlVectorFixed to avoid
-		// allocations is important.
-		CUtlVectorFixedGrowable< CBasePlayer *, MAX_SPLITSCREEN_CLIENTS > checkList;
+		CUtlVector< CBasePlayer * > checkList;
 		checkList.AddToTail( pPlayer );
 		CUtlVector< CHandle< CBasePlayer > > &vecParasites = pPlayer->GetSplitScreenPlayers();
 		for ( int i = 0; i < vecParasites.Count(); ++i )
@@ -104,9 +102,9 @@ int CBaseViewModel::ShouldTransmit( const CCheckTransmitInfo *pInfo )
 			if ( !pPlayer )
 				continue;
 
-			if ( pPlayer->IsHLTV() || pPlayer->IsReplay() )
+			if ( pPlayer->IsHLTV() )
 			{
-				// if this is the HLTV or Replay client, transmit all viewmodels in our PVS
+				// if this is the HLTV client, transmit all viewmodels in our PVS
 				return FL_EDICT_PVSCHECK;
 			}
 			if ( (pPlayer->GetObserverMode() == OBS_MODE_IN_EYE)  && (pPlayer->GetObserverTarget() == pOwner) )
