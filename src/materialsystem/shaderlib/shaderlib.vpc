@@ -13,7 +13,7 @@ $Configuration
 {
 	$Compiler
 	{
-		$AdditionalIncludeDirectories	"$SRCDIR\materialsystem\private;$BASE;..\"
+		$AdditionalIncludeDirectories	"$BASE;..\"
 		$PreprocessorDefinitions		"$BASE;FAST_MATERIALVAR_ACCESS"
 	}
 }
