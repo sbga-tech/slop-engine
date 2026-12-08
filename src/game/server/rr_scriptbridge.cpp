@@ -693,7 +693,7 @@ bool CRuleScriptBridge::ScriptToResponseQuery( rr2::CResponseQuery &pOutQuery, H
 		switch( value.GetType() )
 		{
 			case FIELD_INTEGER:
-			case FIELD_INTEGER_64:
+			case FIELD_INTEGER64:
 			case FIELD_SHORT:
 			case FIELD_UINT:
 			case FIELD_UINT64:

@@ -1926,7 +1926,7 @@ SQInteger CSquirrelVM::TranslateCall( HSQUIRRELVM hVM )
 						return SQ_ERROR;
 					}
 				}
-			case FIELD_EHANDLE:		params[i] = CBaseHandle( sa.GetEHandle( i + 2 ).handle ); break;
+			case FIELD_EHANDLE:		params[i] = CBaseHandle::UnsafeFromIndex( ( int )sa.GetEHandle( i + 2 ).handle ); break;
 #ifdef TODO_SQUIRREL3_PORT
 			case FIELD_UTLSTRINGTOKEN: 
 				if ( sa.GetType( i + 2 ) == OT_STRING )
@@ -2533,7 +2533,7 @@ bool CSquirrelVM::ConvertToVariant( HSQUIRRELVM hVM, HSQOBJECT object, ScriptVar
 	switch ( object._type )
 	{
 	case OT_NULL:		pReturn->m_type = FIELD_VOID; break;
-	case OT_EHANDLE:	*pReturn = CBaseHandle( object._unVal.hEHandle.handle ); break;
+	case OT_EHANDLE:	*pReturn = CBaseHandle::UnsafeFromIndex( ( int )object._unVal.hEHandle.handle ); break;
 #ifdef TODO_SQUIRREL3_PORT
 	case OT_UTLSTRINGTOKEN:	
 		{

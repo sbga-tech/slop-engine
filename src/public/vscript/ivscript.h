@@ -407,7 +407,7 @@ inline bool IsNumeric( const ScriptVariant_t &var )
 	{
 	case FIELD_FLOAT:
 	case FIELD_INTEGER:
-	case FIELD_INTEGER_64:
+	case FIELD_INTEGER64:
 	case FIELD_UINT:
 	case FIELD_SHORT:
 	case FIELD_UINT64:

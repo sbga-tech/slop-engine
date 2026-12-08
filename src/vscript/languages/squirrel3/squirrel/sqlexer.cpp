@@ -9,7 +9,10 @@
 #include "sqcompiler.h"
 #include "sqlexer.h"
 #if defined(VSCRIPT_DLL_EXPORT) || defined(VSQUIRREL_TEST)
-#include "memdbgon.h"
+// memdbgon.h is inert here: the CRT headers above define _INC_CRTDBG, so it would skip its
+// body. Taking only the allocator credits keeps this module's allocator uniform (no TU in it
+// overrides malloc) instead of mixing two heaps.
+#include "tier0/memalloc.h"
 #endif
 
 #ifdef _UINCODE
