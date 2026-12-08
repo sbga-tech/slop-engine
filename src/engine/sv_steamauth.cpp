@@ -1072,10 +1072,10 @@ void CSteam3Server::RunFrame()
 	{
 		s_fLastRunCallback = fCurtime;
 #ifndef NO_STEAM
+		extern void NET_InitSteamNetworkingCallbacks( bool bGameServer );
+		NET_InitSteamNetworkingCallbacks( true );
 		SteamGameServer_RunCallbacks();
 #endif
-		extern void NET_RunSteamNetworkingCallbacksGameServer();
-		NET_RunSteamNetworkingCallbacksGameServer();
 	}
 }
 

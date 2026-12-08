@@ -771,7 +771,7 @@ void CNetChan::Shutdown( int nReason, const char *pszReason )
 	// If we have a steam net connection, makes sure and specifically close it.
 	if ( m_hSteamNetConnection != k_HSteamNetConnection_Invalid )
 	{
-		NET_CloseSteamNetConnection( m_hSteamNetConnection, nReason, pszReason );
+		NET_CloseSteamNetConnection( m_hSteamNetConnection, nReason, pszReason, NET_GetSteamNetSocketsForConnection( m_hSteamNetConnection ) );
 		Assert( m_hSteamNetConnection == k_HSteamNetConnection_Invalid );
 	}
 

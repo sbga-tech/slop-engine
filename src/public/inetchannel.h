@@ -15,7 +15,7 @@
 #include "tier1/bitbuf.h"
 #include "tier1/netadr.h"
 #include "tier1/ns_address.h"
-#include <steamnetworkingsockets/steamnetworkingtypes.h>
+#include <steam/steamnetworkingtypes.h>
 
 class	IDemoRecorder;
 class	INetMessage;

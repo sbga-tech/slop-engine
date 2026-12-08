@@ -219,10 +219,10 @@ void CSteam3Client::RunFrame()
 {
 #if !defined( NO_STEAM )
 	VPROF_BUDGET( "CSteam3Client::RunFrame", VPROF_BUDGETGROUP_STEAM );
+	extern void NET_InitSteamNetworkingCallbacks( bool bGameServer );
+	NET_InitSteamNetworkingCallbacks( false );
 	SteamAPI_RunCallbacks();
 #endif
-	extern void NET_RunSteamNetworkingCallbacksUser();
-	NET_RunSteamNetworkingCallbacksUser();
 }
 
 

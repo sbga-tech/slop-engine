@@ -78,8 +78,7 @@
 #include "snd_audio_source.h"
 #include "netconsole.h"
 #include "tier2/fileutils.h"
-#include <steamnetworkingsockets/isteamnetworkingsockets.h>
-#include <steamnetworkingsockets/steamdatagram_tickets.h>
+#include <steam/isteamnetworkingsockets.h>
 
 #if POSIX
 #include <sys/types.h>
@@ -639,10 +638,10 @@ void Host_PrintStatus( cmd_source_t commandSource, void ( *print )(const char *f
 		{
 			print( "udp/ip  : %s:%i%s\n", net_local_adr.ToString( true ), sv.GetUDPPort(), sPublicIPInfo.String() );
 
-			uint16 nSDRPort = SteamNetworkingSocketsGameServer()->GetHostedDedicatedServerPort();
+			uint16 nSDRPort = SteamGameServerNetworkingSockets()->GetHostedDedicatedServerPort();
 			if ( nSDRPort )
 			{
-				SteamNetworkingPOPID popID = SteamNetworkingSocketsGameServer()->GetHostedDedicatedServerPOPID();
+				SteamNetworkingPOPID popID = SteamGameServerNetworkingSockets()->GetHostedDedicatedServerPOPID();
 				char szPoPID[ 8 ];
 				GetSteamNetworkingLocationPOPStringFromID( popID, szPoPID );
 				print( "sdr     : =%s on port %d (%s)\n", Steam3Server().GetGSSteamID().Render(), nSDRPort, szPoPID );
