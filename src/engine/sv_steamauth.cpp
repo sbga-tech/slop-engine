@@ -109,24 +109,9 @@ CSteam3Server::CSteam3Server()
 //-----------------------------------------------------------------------------
 EServerMode CSteam3Server::GetCurrentServerMode()
 {
-	if ( sv_lan.GetBool() )
-	{
-		return eServerModeNoAuthentication;
-	}
-#ifdef _PS3
-	else if ( MAX( XBX_GetNumGameUsers(), 1 ) >= sv.GetMaxClients() ) // PS3 local game
-	{
-		return eServerModeNoAuthentication;
-	}
-#endif
-	else if ( !Host_IsSecureServerAllowed() || CommandLine()->FindParm( "-insecure" ) )
-	{
-		return eServerModeAuthentication;
-	}
-	else 
-	{
-		return eServerModeAuthenticationAndSecure;
-	}
+	// This build never logs on to the Steam game server and never runs VAC, so there is no mode to pick:
+	// neither +sv_lan 1 nor -insecure is needed to get here.
+	return eServerModeNoAuthentication;
 }
 
 
