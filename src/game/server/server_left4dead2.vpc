@@ -27,7 +27,7 @@ $Project "server (Left 4 Dead 2)"
 {
 	$Folder "Resources"
 	{
-		$File	"server_base.vpc"
+		$File	"server_left4dead2_base.vpc"
 	}
 
 	$Folder "Header Files"
