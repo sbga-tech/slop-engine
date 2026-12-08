@@ -1,26 +1,35 @@
 //-----------------------------------------------------------------------------
-//	SHADEREMPTY.VPC
+//	SHADERAPIEMPTY.VPC
 //
-//	Project Script
+//	Null shader backend for the dedicated server and -noshaderapi.
 //-----------------------------------------------------------------------------
 
 $Macro SRCDIR		"..\.."
+$Macro OUTBINNAME	"shaderapiempty"
 $Macro OUTBINDIR	"$SRCDIR\..\game\bin"
 
 $Include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
 
 $Configuration
 {
+	$General
+	{
+		$AdditionalProjectDependencies		"tier1;tier2;mathlib"
+	}
+
 	$Compiler
 	{
-		$AdditionalIncludeDirectories		"$BASE;..\"
-		$PreprocessorDefinitions			"$BASE;SHADER_DLL_EXPORT;PROTECTED_THINGS_ENABLE"
+		$AdditionalIncludeDirectories		"$SRCDIR\materialsystem\private;$BASE;$SRCDIR"
+		$AdditionalOptions					"$BASE /std:c++17"
+		$Create/UsePrecompiledHeader		"Not Using Precompiled Headers"
+		$ForceIncludes						" "
+		$PreprocessorDefinitions			"$BASE;SHADER_DLL_EXPORT;PROTECTED_THINGS_ENABLE;NOMINMAX"
 	}
 
 	$Linker
 	{
 		$AdditionalDependencies				"odbc32.lib odbccp32.lib" [$WINDOWS]
-		$SystemLibraries                    "iconv" [$OSXALL]
+		$SystemLibraries					"iconv" [$OSXALL]
 	}
 }
 
