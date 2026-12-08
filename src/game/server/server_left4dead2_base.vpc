@@ -943,6 +943,9 @@ $Project
 		$Lib	tier2
 		$Lib	tier3
 		$Lib	responselib
+		$Lib	vgui_controls
+		$LibExternal	$LIBPUBLIC\2015\libprotobuf
 		$ImpLibExternal steam_api [$WIN32 || $POSIX]
+		$ImpLibExternal	steam_api64	[ $WIN64 && !$NO_STEAM ]
 	}
 }

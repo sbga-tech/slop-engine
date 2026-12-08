@@ -317,7 +317,7 @@ bool CDirectorSurvivalMode::UpdateSurvival( void )
 				&SurvivalMaxSpecials,
 			};
 
-			COMPILE_TIME_ASSERT( ARRAYSIZE( limitIncreaseConvars ) == (NUM_SPECIAL_ZOMBIES + 1) && ARRAYSIZE(limitMaxConvars)  == (NUM_SPECIAL_ZOMBIES + 1) )
+			COMPILE_TIME_ASSERT( ARRAYSIZE( limitIncreaseConvars ) == (NUM_SPECIAL_ZOMBIES + 1) && ARRAYSIZE(limitMaxConvars)  == (NUM_SPECIAL_ZOMBIES + 1) );
 
 			// Special spawning is handled elsewhere. Here we'll just update the limits and spawn delay.
 			// Size of the array is one more than the number of special zombies
