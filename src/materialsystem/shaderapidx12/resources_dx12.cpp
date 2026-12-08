@@ -1218,6 +1218,25 @@ void CMeshDX12::Draw( int nFirstIndex, int nIndexCount )
 {
 	if ( g_pShaderDeviceMgrDX12 && g_pShaderDeviceMgrDX12->HostShaderUtil() && !g_pShaderDeviceMgrDX12->HostShaderUtil()->OnDrawMesh( this, nFirstIndex, nIndexCount ) )
 		return;
+	DrawInternal( nullptr, nFirstIndex, nIndexCount );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 2019's CBaseMeshDX8::DrawMesh takes the instance's diffuse modulation as an argument to the draw
+//          (meshdx8.cpp:2403-2412). A modulated draw keeps it for the whole range, including the static-draw queue.
+//-----------------------------------------------------------------------------
+void CMeshDX12::DrawModulated( const Vector4D &diffuseModulation, int nFirstIndex, int nIndexCount )
+{
+	if ( g_pShaderDeviceMgrDX12 && g_pShaderDeviceMgrDX12->HostShaderUtil() && !g_pShaderDeviceMgrDX12->HostShaderUtil()->OnDrawMeshModulated( this, diffuseModulation, nFirstIndex, nIndexCount ) )
+		return;
+	DrawInternal( &diffuseModulation, nFirstIndex, nIndexCount );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Validates the range and issues it through the draw callback
+//-----------------------------------------------------------------------------
+void CMeshDX12::DrawInternal( const Vector4D *pDiffuseModulation, int nFirstIndex, int nIndexCount )
+{
 	if ( nFirstIndex < 0 )
 		nFirstIndex = 0;
 	const int written = m_Primitive == MATERIAL_POINTS ? DrawVertices().WrittenCount() : DrawIndices().WrittenCount();
@@ -1226,17 +1245,8 @@ void CMeshDX12::Draw( int nFirstIndex, int nIndexCount )
 	if ( nFirstIndex >= written || nIndexCount > written - nFirstIndex )
 		return;
 	if ( m_pfnDraw )
-		m_pfnDraw( m_pDrawContext, this, nFirstIndex, nIndexCount, nullptr, 0 );
+		m_pfnDraw( m_pDrawContext, this, nFirstIndex, nIndexCount, nullptr, 0, pDiffuseModulation );
 	m_bDrawn = true;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: The DX12 draw path carries no per-draw modulation state, so a modulated draw is the plain draw of that
-//          range (the same state the whole mesh draws with)
-//-----------------------------------------------------------------------------
-void CMeshDX12::DrawModulated( const Vector4D &, int nFirstIndex, int nIndexCount )
-{
-	Draw( nFirstIndex, nIndexCount );
 }
 
 static ConVar r_dx12_merge_prim_lists( "r_dx12_merge_prim_lists", "1", FCVAR_NONE,
@@ -1278,7 +1288,7 @@ void CMeshDX12::DrawPreparedRanges( CPrimList *ranges, int nLists )
 	if ( !r_dx12_merge_prim_lists.GetBool() )
 	{
 		for ( int i = 0; i < count; ++i )
-			m_pfnDraw( m_pDrawContext, this, ranges[i].m_FirstIndex, ranges[i].m_NumIndices, nullptr, 0 );
+			m_pfnDraw( m_pDrawContext, this, ranges[i].m_FirstIndex, ranges[i].m_NumIndices, nullptr, 0, nullptr );
 		return;
 	}
 	if ( m_Primitive == MATERIAL_TRIANGLES )
@@ -1298,7 +1308,7 @@ void CMeshDX12::DrawPreparedRanges( CPrimList *ranges, int nLists )
 		}
 		count = merged + 1;
 	}
-	m_pfnDraw( m_pDrawContext, this, ranges[0].m_FirstIndex, ranges[0].m_NumIndices, ranges + 1, count - 1 );
+	m_pfnDraw( m_pDrawContext, this, ranges[0].m_FirstIndex, ranges[0].m_NumIndices, ranges + 1, count - 1, nullptr );
 }
 
 //-----------------------------------------------------------------------------

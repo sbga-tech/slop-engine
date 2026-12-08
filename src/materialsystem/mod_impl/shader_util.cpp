@@ -235,6 +235,16 @@ bool CShaderUtil::OnDrawMesh( IMesh *mesh, CPrimList *lists, int count )
 	return false;
 }
 
+bool CShaderUtil::OnDrawMeshModulated( IMesh *mesh, const Vector4D &diffuseModulation, int firstIndex, int count )
+{
+	if ( IsInStubMode() )
+		return false;
+	if ( IsRenderThreadSafe() )
+		return true;
+	QueueStaticDraw( mesh, diffuseModulation, firstIndex, count );
+	return false;
+}
+
 bool CShaderUtil::OnSetFlexMesh( IMesh *mesh, IMesh *flex, int byteOffset )
 {
 	if ( IsRenderThreadSafe() )

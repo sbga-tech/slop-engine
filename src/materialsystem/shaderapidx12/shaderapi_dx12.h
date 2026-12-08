@@ -194,6 +194,8 @@ public:
 
 	RenderPassStateDX12 GetPassState() const override { return m_PassState; }
 
+	void GetDiffuseModulation( Vector4D &modulation ) const override { modulation = m_DiffuseModulation; }
+
 	void OverrideDepthFunc( bool enable, ShaderDepthFunc_t func ) override;
 	void SetDepthAttachment( ShaderAPITextureHandle_t depth, DepthAccessDX12 access ) override;
 	void ClearDepthRect( const Rect_t &rect, float depth ) override;
@@ -512,7 +514,8 @@ public:
 	bool IsDebugTextureListFresh( int numFramesAllowed = 1 ) override;
 	bool SetDebugTextureRendering( bool bEnable ) override;
 	void DrawMesh( CMeshDX12 *pMesh, int nFirstIndex, int nIndexCount );
-	void DrawMaterialMesh( CMeshDX12 *pMesh, int nFirstIndex, int nIndexCount, const CPrimList *pMore = nullptr, int nMore = 0 );
+	void DrawMaterialMesh( CMeshDX12 *pMesh, int nFirstIndex, int nIndexCount, const CPrimList *pMore = nullptr, int nMore = 0,
+	    const Vector4D *pDiffuseModulation = nullptr );
 
 	// A translucent material's draws blend in the order they are issued.
 	bool DrawOrderMatters() const { return m_pBoundMaterial && m_pBoundMaterial->IsTranslucent(); }
@@ -1502,6 +1505,8 @@ private:
 	// Further index ranges of the mesh draw in progress: every pass draws them after the first range.
 	const CPrimList *m_pRenderMore = nullptr;
 	int m_nRenderMore = 0;
+	// 2019's MeshInstanceData_t::m_DiffuseModulation for the mesh draw in progress; identity when unmodulated.
+	Vector4D m_DiffuseModulation{ 1.0f, 1.0f, 1.0f, 1.0f };
 	CUtlVector<CMeshDX12 *> m_DynamicMeshes;
 	// Stream-2 flex deltas (studiorender writes position, wrinkle and normal deltas); never handed out as a dynamic mesh.
 	CMeshDX12 *m_pFlexMesh = nullptr;

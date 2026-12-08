@@ -424,6 +424,7 @@ void ReplayPacket( const PacketHeader &header, void *immediate )
 		break;
 	case Tag::MeshUnlock:
 	case Tag::DrawMesh:
+	case Tag::DrawMeshModulated:
 	case Tag::DrawMeshList:
 	case Tag::SetMeshPrimitive:
 	case Tag::SetFlexMesh:

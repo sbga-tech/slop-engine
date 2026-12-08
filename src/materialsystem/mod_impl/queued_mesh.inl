@@ -154,11 +154,13 @@ public:
 
 	void MarkAsDrawn() override { Emit( m_Slot, Tag::MeshMarkDrawn, Ref() ); }
 
-	// DX12 has no per-draw diffuse modulation: the draw itself is unchanged.
+	// The modulation is part of the draw (2019's MeshInstanceData_t::m_DiffuseModulation), so the queue carries it.
 	void DrawModulated( const Vector4D &modulation, int first, int count ) override
 	{
-		(void)modulation;
-		Draw( first, count );
+		if ( IsRenderOwner() )
+			m_Native->DrawModulated( modulation, first, count );
+		else
+			Emit( m_Slot, Tag::DrawMeshModulated, packet::MeshDrawModulated{ Ref(), modulation, first, count } );
 	}
 
 	void *AccessRawHardwareDataStream( uint8, uint32, uint32, void * ) override
@@ -573,6 +575,12 @@ void ReplayGeometryPacket( const PacketHeader &header, CMatRenderContext &contex
 	{
 		const auto &p = Read<packet::MeshDraw>( header );
 		ResolveMesh( p.mesh )->Draw( p.firstIndex, p.indexCount );
+		break;
+	}
+	case Tag::DrawMeshModulated:
+	{
+		const auto &p = Read<packet::MeshDrawModulated>( header );
+		ResolveMesh( p.mesh )->DrawModulated( p.modulation, p.firstIndex, p.indexCount );
 		break;
 	}
 	case Tag::DrawMeshList:

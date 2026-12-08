@@ -651,6 +651,9 @@ public:
 	// Internal writers, not part of the external texture interface.
 	bool BDownload( Rect_t *pRect = 0, int nAdditionalCreationFlags = 0 );
 	void SetErrorTexture( bool bIsErrorTexture );
+	// 2019's ITextureInternal temp-exclude pair: MarkAsTempExcluded only flags, UpdateExcludedState re-downloads.
+	bool MarkAsTempExcluded( bool bSet, int nExcludedDimensionLimit );
+	bool UpdateExcludedState();
 
 private:
 	friend struct TextureAccess;
@@ -685,6 +688,7 @@ public:
 	    bool bClearAlpha, bool bClearDepth ) override;
 	bool OnDrawMesh( IMesh *pMesh, int firstIndex, int numIndices ) override;
 	bool OnDrawMesh( IMesh *pMesh, CPrimList *pLists, int nLists ) override;
+	bool OnDrawMeshModulated( IMesh *pMesh, const Vector4D &diffuseModulation, int firstIndex, int numIndices ) override;
 	bool OnSetFlexMesh( IMesh *pStaticMesh, IMesh *pMesh, int nVertexOffsetInBytes ) override;
 	bool OnSetColorMesh( IMesh *pStaticMesh, IMesh *pMesh, int nVertexOffsetInBytes ) override;
 	bool OnSetPrimitiveType( IMesh *pMesh, MaterialPrimitiveType_t type ) override;

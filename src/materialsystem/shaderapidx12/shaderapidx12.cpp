@@ -65,9 +65,9 @@ public:
 
 	IMesh *Construct( void *storage, VertexFormat_t format ) override
 	{
-		return new ( storage ) CMeshDX12( format, 0, true, []( void *, CMeshDX12 *mesh, int first, int count, const CPrimList *lists, int nLists )
+		return new ( storage ) CMeshDX12( format, 0, true, []( void *, CMeshDX12 *mesh, int first, int count, const CPrimList *lists, int nLists, const Vector4D *modulation )
 		    {
-			    s_ShaderAPI.DrawMaterialMesh( mesh, first, count, lists, nLists );
+			    s_ShaderAPI.DrawMaterialMesh( mesh, first, count, lists, nLists, modulation );
 		    },
 		    nullptr );
 	}

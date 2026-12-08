@@ -347,7 +347,9 @@ class CMeshDX12 final : public IMesh
 {
 public:
 	// Draws an index range of the mesh with the bound material, then `nMore` further ranges of it, pass by pass.
-	using DrawCallback = void ( * )( void *, CMeshDX12 *, int nFirstIndex, int nIndexCount, const CPrimList *pMore, int nMore );
+	// `pDiffuseModulation` is the DrawModulated instance vector, or null for an unmodulated draw.
+	using DrawCallback = void ( * )( void *, CMeshDX12 *, int nFirstIndex, int nIndexCount, const CPrimList *pMore,
+	    int nMore, const Vector4D *pDiffuseModulation );
 	CMeshDX12( VertexFormat_t format, int nVertexCount, bool bDynamic, DrawCallback pfnDraw, void *pDrawContext );
 
 	int VertexCount() const override { return DrawVertices().VertexCount(); }
@@ -394,7 +396,7 @@ public:
 
 	void SetPrimitiveType( MaterialPrimitiveType_t type ) override;
 	void Draw( int nFirstIndex = -1, int nIndexCount = 0 ) override;
-	// No per-draw modulation state exists in the DX12 draw path, so a modulated draw draws the range unmodulated.
+	// 2019's DrawModulated: the instance's diffuse modulation multiplies the material's for this draw.
 	void DrawModulated( const Vector4D &diffuseModulation, int nFirstIndex = -1, int nIndexCount = 0 ) override;
 	void SetColorMesh( IMesh *pMesh, int nOffset ) override;
 	void Draw( CPrimList *pLists, int nLists ) override;
@@ -457,6 +459,8 @@ public:
 	int FlexOffset() const { return m_nFlexOffset; }
 
 private:
+	void DrawInternal( const Vector4D *pDiffuseModulation, int nFirstIndex, int nIndexCount );
+
 	CGeometryTransactionDX12 m_Transaction;
 	CVertexBufferDX12 m_Vertices;
 	CIndexBufferDX12 m_Indices;

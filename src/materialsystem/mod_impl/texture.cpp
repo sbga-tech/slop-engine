@@ -57,6 +57,10 @@ void TrackStreaming( CTexture &texture )
 		s_Coarse.AddToTail( &texture );
 }
 
+// 2019's CanBeTempExcluded requires a texture referenced once. One material holds two bank references per var
+// (producer and replay) and one representative reference, so more than this means it is shared or bound elsewhere.
+constexpr int kSingleMaterialTextureRefs = 3;
+
 int Exclusion( const char *name )
 {
 	const int index = s_Exclusions.Find( name );
@@ -67,7 +71,8 @@ CTexture &RegisterFile( const char *name, const char *group, bool complain )
 {
 	auto &texture = NewTextureObject( name, group, "file" );
 	auto &state = TextureAccess::Data( texture );
-	state.m_DimensionLimit = Exclusion( texture.GetName() );
+	state.m_ExcludedDimensionLimit = Exclusion( texture.GetName() );
+	state.m_DimensionLimit = state.m_ExcludedDimensionLimit;
 	state.m_Complain = complain;
 	return texture;
 }
@@ -608,9 +613,8 @@ void CTexture::ForceExcludeOverride( int overrideValue )
 	MaterialTransaction transaction;
 	s_Exclusions.Remove( m_State->m_Name.Get() );
 	s_Exclusions.Insert( m_State->m_Name.Get(), overrideValue );
-	m_State->m_DimensionLimit = overrideValue;
-	ReleaseTextureStorage( *m_State );
-	Download();
+	m_State->m_ExcludedDimensionLimit = overrideValue;
+	UpdateExcludedState();
 }
 
 // Downsized sub-targets belong to multi-render-target compositing, which the DX12 path does not use.
@@ -625,12 +629,44 @@ int CTexture::GetReferenceCount() const
 
 bool CTexture::IsTempExcluded() const
 {
-	return false;
+	return m_State->m_TempExcluded;
 }
 
 bool CTexture::CanBeTempExcluded() const
 {
-	return false;
+	const auto &state = *m_State;
+	return state.m_Source == State::Source::File && state.m_Refs <= kSingleMaterialTextureRefs &&
+	    state.m_Frames == 1 && !IsError() && !IsRenderTarget() && !IsProcedural() && !IsCubeMap();
+}
+
+// 2019's CTexture::MarkAsTempExcluded: only records the desired state; UpdateExcludedState re-downloads.
+bool CTexture::MarkAsTempExcluded( bool bSet, int nExcludedDimensionLimit )
+{
+	if ( !CanBeTempExcluded() )
+		return false;
+	if ( bSet )
+	{
+		m_State->m_TempExcluded = true;
+		m_State->m_TempDimensionLimit = nExcludedDimensionLimit > 0 ? nExcludedDimensionLimit : -1;
+	}
+	else
+		m_State->m_TempExcluded = false;
+	return true;
+}
+
+// A temp exclude trumps the normal exclude until it is cleared; a changed limit re-downloads the resident image.
+bool CTexture::UpdateExcludedState()
+{
+	if ( m_State->m_Source != State::Source::File )
+		return false;
+	const int limit = m_State->m_TempExcluded ? m_State->m_TempDimensionLimit : m_State->m_ExcludedDimensionLimit;
+	if ( limit == m_State->m_DimensionLimit )
+		return false;
+	MaterialTransaction transaction;
+	m_State->m_DimensionLimit = limit;
+	ReleaseTextureStorage( *m_State );
+	Download();
+	return true;
 }
 
 bool CTexture::FinishAsyncDownload( AsyncTextureContext_t *, void *, int, bool, float )
@@ -641,7 +677,7 @@ bool CTexture::FinishAsyncDownload( AsyncTextureContext_t *, void *, int, bool, 
 
 bool CTexture::IsForceExcluded() const
 {
-	return m_State->m_DimensionLimit == 0;
+	return m_State->m_ExcludedDimensionLimit == 0;
 }
 
 bool CTexture::ClearForceExclusion()
@@ -650,10 +686,8 @@ bool CTexture::ClearForceExclusion()
 		return false;
 	MaterialTransaction transaction;
 	s_Exclusions.Remove( m_State->m_Name.Get() );
-	m_State->m_DimensionLimit = -1;
-	ReleaseTextureStorage( *m_State );
-	Download();
-	return true;
+	m_State->m_ExcludedDimensionLimit = -1;
+	return UpdateExcludedState();
 }
 
 // The force-into-hardware pass belongs to 2019's texture manager; textures stream on demand here.
@@ -1067,13 +1101,8 @@ void CMaterialSystem::UpdateExcludedTextures()
 		auto &state = TextureAccess::Data( *texture );
 		if ( state.m_Source != TextureState::Source::File )
 			continue;
-		const int limit = Exclusion( texture->GetName() );
-		if ( limit != state.m_DimensionLimit )
-		{
-			state.m_DimensionLimit = limit;
-			ReleaseTextureStorage( state );
-			texture->Download();
-		}
+		state.m_ExcludedDimensionLimit = Exclusion( texture->GetName() );
+		texture->UpdateExcludedState();
 	}
 }
 

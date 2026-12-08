@@ -5,7 +5,7 @@
 #include "shaderapi/shaderpass_dx12.h"
 #include "tier1/interface.h"
 
-#define SHADERDYNAMICDX12_INTERFACE_VERSION "ShaderDynamicDX12_004"
+#define SHADERDYNAMICDX12_INTERFACE_VERSION "ShaderDynamicDX12_005"
 
 class IShaderDynamicDX12
 {
@@ -28,6 +28,9 @@ public:
 	virtual bool HasSceneTexture( CUtlStringToken name ) const = 0;
 	// Binds a published default-heap scene buffer for writing; BindComputeSceneBuffer binds any buffer for reading.
 	virtual void BindComputeSceneBufferUAV( uint32 slot, CUtlStringToken name ) = 0;
+	// 2019's MeshInstanceData_t::m_DiffuseModulation of the draw in progress (meshdx8.cpp:2403-2412); identity
+	// outside IMesh::DrawModulated. Shaders multiply it into their modulation register.
+	virtual void GetDiffuseModulation( Vector4D &modulation ) const = 0;
 };
 
 inline IShaderDynamicDX12 *GetShaderDynamicDX12( IShaderDynamicAPI *pShaderAPI )

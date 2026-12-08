@@ -1467,7 +1467,8 @@ ShaderRecordDX12 *CShaderAPIDX12::ResolveRtvPixelVariant( ShaderRecordDX12 *base
 //-----------------------------------------------------------------------------
 // Purpose: Draws a mesh through the bound material's shader (DrawMesh dispatch), or directly without a material
 //-----------------------------------------------------------------------------
-void CShaderAPIDX12::DrawMaterialMesh( CMeshDX12 *pMesh, int nFirstIndex, int nIndexCount, const CPrimList *pMore, int nMore )
+void CShaderAPIDX12::DrawMaterialMesh( CMeshDX12 *pMesh, int nFirstIndex, int nIndexCount, const CPrimList *pMore, int nMore,
+    const Vector4D *pDiffuseModulation )
 {
 	const COwnerRenderAllocScopeDX12 allocationScope( RenderAllocDrawDX12 );
 	ZoneNamedN( ___tracy_scoped_zone, "DX12 MaterialDraw", DX12_DRAW_ZONES_ACTIVE );
@@ -1496,11 +1497,14 @@ void CShaderAPIDX12::DrawMaterialMesh( CMeshDX12 *pMesh, int nFirstIndex, int nI
 	CMeshDX12 *pPreviousMesh = m_pRenderMesh;
 	const int nPreviousFirst = m_nRenderFirstIndex, nPreviousCount = m_nRenderIndexCount, nPreviousMore = m_nRenderMore;
 	const CPrimList *pPreviousMore = m_pRenderMore;
+	const Vector4D previousModulation = m_DiffuseModulation;
 	m_pRenderMesh = pMesh;
 	m_nRenderFirstIndex = nFirstIndex;
 	m_nRenderIndexCount = nIndexCount;
 	m_pRenderMore = pMore;
 	m_nRenderMore = nMore;
+	// The shaders fold this into the material's modulation when they write the modulation register.
+	m_DiffuseModulation = pDiffuseModulation ? *pDiffuseModulation : Vector4D( 1.0f, 1.0f, 1.0f, 1.0f );
 	// A mesh with a colour mesh is a static prop with baked vertex lighting: the engine set no lighting origin for it,
 	// so its mapped cubemap and ambient cube would otherwise be taken at the origin the previous model left.
 	if ( pMesh->ColorMesh() && m_pDevice )
@@ -1515,6 +1519,7 @@ void CShaderAPIDX12::DrawMaterialMesh( CMeshDX12 *pMesh, int nFirstIndex, int nI
 	m_nRenderIndexCount = nPreviousCount;
 	m_pRenderMore = pPreviousMore;
 	m_nRenderMore = nPreviousMore;
+	m_DiffuseModulation = previousModulation;
 }
 
 //-----------------------------------------------------------------------------
@@ -5991,9 +5996,9 @@ IMesh *CShaderAPIDX12::GetDynamicMeshEx( IMaterial *material, VertexFormat_t req
 	}
 	if ( !selected )
 	{
-		selected = new CMeshDX12( format, 65536, true, []( void *context, CMeshDX12 *draw, int first, int count, const CPrimList *more, int moreCount )
+		selected = new CMeshDX12( format, 65536, true, []( void *context, CMeshDX12 *draw, int first, int count, const CPrimList *more, int moreCount, const Vector4D *modulation )
 		    {
-			    static_cast<CShaderAPIDX12 *>( context )->DrawMaterialMesh( draw, first, count, more, moreCount );
+			    static_cast<CShaderAPIDX12 *>( context )->DrawMaterialMesh( draw, first, count, more, moreCount, modulation );
 		    },
 		    this );
 		m_DynamicMeshes.AddToTail( selected );
@@ -7172,9 +7177,9 @@ int CShaderAPIDX12::CompareSnapshots( StateSnapshot_t snapshot0, StateSnapshot_t
 IMesh *CShaderAPIDX12::GetFlexMesh()
 {
 	if ( !m_pFlexMesh )
-		m_pFlexMesh = new CMeshDX12( VERTEX_POSITION | VERTEX_NORMAL | VERTEX_WRINKLE | VERTEX_FORMAT_USE_EXACT_FORMAT, 65536, true, []( void *context, CMeshDX12 *m, int f, int n, const CPrimList *more, int moreCount )
+		m_pFlexMesh = new CMeshDX12( VERTEX_POSITION | VERTEX_NORMAL | VERTEX_WRINKLE | VERTEX_FORMAT_USE_EXACT_FORMAT, 65536, true, []( void *context, CMeshDX12 *m, int f, int n, const CPrimList *more, int moreCount, const Vector4D *modulation )
 		    {
-			    static_cast<CShaderAPIDX12 *>( context )->DrawMaterialMesh( m, f, n, more, moreCount );
+			    static_cast<CShaderAPIDX12 *>( context )->DrawMaterialMesh( m, f, n, more, moreCount, modulation );
 		    },
 		    this );
 	return m_pFlexMesh;

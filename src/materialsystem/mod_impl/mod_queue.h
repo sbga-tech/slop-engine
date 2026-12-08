@@ -121,6 +121,7 @@ enum class PacketTag : uint16
 	SetMarker,
 	MeshUnlock,
 	DrawMesh,
+	DrawMeshModulated,
 	DrawMeshList,
 	SetMeshPrimitive,
 	SetFlexMesh,
@@ -413,6 +414,13 @@ struct MeshDraw
 	int firstIndex, indexCount;
 };
 
+struct MeshDrawModulated
+{
+	MeshRef mesh;
+	Vector4D modulation;
+	int firstIndex, indexCount;
+};
+
 struct MeshDrawList
 {
 	MeshRef mesh;
@@ -571,6 +579,7 @@ IMatRenderContext *CreateQueuedContext(); // Returns an added reference to a new
 bool IsRenderOwner();
 void QueuePresent();
 void QueueStaticDraw( IMesh *mesh, int firstIndex, int indexCount );
+void QueueStaticDraw( IMesh *mesh, const Vector4D &diffuseModulation, int firstIndex, int indexCount );
 void QueueStaticDraw( IMesh *mesh, const CPrimList *lists, int count );
 void QueueStaticFlexMesh( IMesh *mesh, IMesh *flex, int byteOffset );
 void QueueStaticColorMesh( IMesh *mesh, IMesh *color, int byteOffset );

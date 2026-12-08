@@ -1394,9 +1394,24 @@ bool CMaterial::WasReloadedFromWhitelist()
 	return m_State->fromWhitelist || ( m_State->page && m_State->page->WasReloadedFromWhitelist() );
 }
 
-bool CMaterial::SetTempExcluded( bool, int )
+bool CMaterial::SetTempExcluded( bool bSet, int nExcludedDimensionLimit )
 {
-	// Our textures are never temp-excluded: streaming decides residency, not reference counts.
+	// 2019's CMaterial::SetTempExcluded: every texture var that can be excluded marks itself, and its own
+	// excluded state is re-applied so streaming drops the resident image to the limit.
+	auto &state = CachedEntry( *this );
+	for ( IMaterialVar *var : state.Selected() )
+	{
+		if ( !var || !V_stricmp( var->GetName(), "$flashlighttexture" ) ||
+		    var->GetType() != MATERIAL_VAR_TYPE_TEXTURE || var->IsTextureValueInternalEnvCubemap() )
+			continue;
+		auto *texture = static_cast<CTexture *>( var->GetTextureValue() );
+		if ( texture && texture->MarkAsTempExcluded( bSet, nExcludedDimensionLimit ) )
+		{
+			DevMsg( "SetTempExcluded: %s: %s (%d)\n", bSet ? "Excluding" : "Restoring", texture->GetName(),
+			    texture->GetReferenceCount() );
+			texture->UpdateExcludedState();
+		}
+	}
 	return true;
 }
 

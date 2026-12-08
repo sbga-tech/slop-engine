@@ -87,6 +87,11 @@ struct CTexture::State
 	ImageFormat m_Format = IMAGE_FORMAT_RGBA8888, m_SourceFormat = IMAGE_FORMAT_RGBA8888;
 	int m_Frames = 1, m_Mips = 1, m_AuthoredMips = 1, m_AuthoredFaces = 1;
 	int m_MipBias = 0, m_LODOverride = 0, m_DimensionLimit = -1;
+	// Exclusion registry limit for this texture (script or ForceExcludeOverride); 2019's m_nDesiredDimensionLimit.
+	int m_ExcludedDimensionLimit = -1;
+	// 2019's temp-exclude state: SET counts as excluded even when its limit matches the normal one.
+	bool m_TempExcluded = false;
+	int m_TempDimensionLimit = -1; // 2019's m_nDesiredTempDimensionLimit.
 	uint32 m_Flags = 0, m_CreationFlags = 0, m_RuntimeFlags = 0;
 	uint64 m_Revision = 0;
 	bool m_Complain = true, m_LoadFailed = false, m_ForcedError = false, m_Warned = false;

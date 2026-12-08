@@ -1361,6 +1361,13 @@ void QueueStaticDraw( IMesh *mesh, int firstIndex, int indexCount )
 	Emit( slot, Tag::DrawMesh, packet::MeshDraw{ MeshReference( slot, mesh ), firstIndex, indexCount } );
 }
 
+void QueueStaticDraw( IMesh *mesh, const Vector4D &diffuseModulation, int firstIndex, int indexCount )
+{
+	auto &slot = ProducerFrame();
+	Emit( slot, Tag::DrawMeshModulated,
+	    packet::MeshDrawModulated{ MeshReference( slot, mesh ), diffuseModulation, firstIndex, indexCount } );
+}
+
 void QueueStaticDraw( IMesh *mesh, const CPrimList *lists, int count )
 {
 	if ( count > 0 )

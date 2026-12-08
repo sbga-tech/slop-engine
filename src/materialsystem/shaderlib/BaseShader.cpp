@@ -12,6 +12,7 @@
 #include "materialsystem/itexture.h"
 #include "materialsystem/materialsystem_config.h"
 #include "materialsystem/ishadersystem_declarations.h"
+#include "shaderapi/ishaderdynamicdx12.h"
 #include "shaderlib/cshader.h"
 #include "mathlib/vmatrix.h"
 #include "tier1/strtools.h"
@@ -498,6 +499,12 @@ void CBaseShader::ComputeModulationColor( float* color )
 		return;
 	}
 
+	// 2019 folds the mesh instance's diffuse modulation into the material's before the modulation register is
+	// written (meshdx8.cpp:2403-2412); this is the DX12 shaders' modulation register computation.
+	Vector4D instanceModulation( 1.0f, 1.0f, 1.0f, 1.0f );
+	if ( IShaderDynamicDX12 *pDX12 = GetShaderDynamicDX12( s_pShaderAPI ) )
+		pDX12->GetDiffuseModulation( instanceModulation );
+
 	if ( s_ppParams[COLOR]->GetType() == MATERIAL_VAR_TYPE_VECTOR )
 	{
 		s_ppParams[COLOR]->GetVecValue( color, 3 );
@@ -508,7 +515,10 @@ void CBaseShader::ComputeModulationColor( float* color )
 	}
 
 	ApplyColor2Factor( color );
+	for ( int i = 0; i < 3; ++i )
+		color[i] *= instanceModulation[i];
 
+	// bShowDiffuse and fullbright override the colour, as in 2019's command handler; alpha still modulates.
 	if ( !g_pConfig->bShowDiffuse )
 	{
 		color[0] = color[1] = color[2] = 0.0f;
@@ -520,7 +530,7 @@ void CBaseShader::ComputeModulationColor( float* color )
 		color[0] = color[1] = color[2] = 1.0f;
 	}
 
-	color[3] = GetAlpha();
+	color[3] = GetAlpha() * instanceModulation[3];
 }
 
 int CBaseShader::ComputeModulationFlags( IMaterialVar** params, IShaderDynamicAPI* pShaderAPI )
