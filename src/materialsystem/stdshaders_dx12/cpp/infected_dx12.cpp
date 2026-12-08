@@ -220,7 +220,8 @@ BEGIN_VS_SHADER( Infected_DX9, "L4D2 infected" )
 		const bool bHalfLambert = IS_FLAG_SET( MATERIAL_VAR_HALFLAMBERT ) && !bDepthOnly;
 		const bool bTranslucent = IsTranslucent( params );
 		const bool bStaticControlFlow = g_pHardwareConfig->SupportsStaticControlFlow();
-		const int nShadowFilter = bFlashlight ? g_pHardwareConfig->GetShadowFilterMode() : 0;
+		const int nShadowFilter = bFlashlight ? g_pHardwareConfig->GetShadowFilterMode(
+			false /* bForceLowQualityShadows */, true /* bPS30 */ ) : 0;
 
 		if ( pShaderShadow )
 		{

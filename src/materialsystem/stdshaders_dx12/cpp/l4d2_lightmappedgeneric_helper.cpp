@@ -240,7 +240,7 @@ static void DrawWorldFlashlight( CBaseVSShaderDX12 *pShader, IMaterialVar **para
 	int bump, bool bump2, bool base2, int detailMode, bool seamless, bool blendTint, bool pixelFog )
 {
 	bool detail = detailMode != 12;
-	int filter = g_pHardwareConfig->GetShadowFilterMode();
+	int filter = g_pHardwareConfig->GetShadowFilterMode( false /* bForceLowQualityShadows */, true /* bPS30 */ );
 	if ( pShaderShadow )
 	{
 		bool alphaTest = IS_FLAG_SET( MATERIAL_VAR_ALPHATEST );

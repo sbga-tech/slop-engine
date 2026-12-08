@@ -197,7 +197,7 @@ void DrawCloak_DX9( CBaseVSShaderDX12 *pShader, IMaterialVar** params, IShaderDy
 		if ( bHasRimLight && (info.m_nRimLightPower != -1) && params[info.m_nRimLightPower]->IsDefined() )
 		{
 			vSpecularTint[3] = params[info.m_nRimLightPower]->GetFloatValue();
-			vSpecularTint[3] = max(vSpecularTint[3], 1.0f);	// Make sure this is at least 1
+			vSpecularTint[3] = MAX( vSpecularTint[3], 1.0f );	// Make sure this is at least 1
 		}
 
 		// Get the rim boost power (goes in w of flashlight position)

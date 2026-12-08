@@ -183,7 +183,8 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 			Draw( false );
 			return;
 		}
-		int nNormalDecode = params[NORMALMAP]->IsTexture() ? params[NORMALMAP]->GetTextureValue()->GetNormalDecodeMode() : NORMAL_DECODE_NONE;
+		// Our textures never carry a normal decode mode, which is what the old per-texture query reported.
+		int nNormalDecode = NORMAL_DECODE_NONE;
 		SHADOW_STATE
 		{
 			SetInitialShadowState();

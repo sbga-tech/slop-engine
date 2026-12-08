@@ -242,7 +242,8 @@ void DrawL4D2VertexLitGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params
 	bool seamlessBase = !tree && GetIntParam( info.m_nSeamlessBase, params, 0 );
 	bool seamlessDetail = !tree && GetIntParam( info.m_nSeamlessDetail, params, 0 );
 	int detailMode = detail ? GetIntParam( info.m_nDetailTextureCombineMode, params, 0 ) : 0;
-	int filter = flashlight ? g_pHardwareConfig->GetShadowFilterMode() : 0;
+	int filter = flashlight ? g_pHardwareConfig->GetShadowFilterMode(
+		false /* bForceLowQualityShadows */, true /* bPS30 */ ) : 0;
 	if ( bump )
 	{
 		// Native's radix7 does not clamp an authored detail mode7: it

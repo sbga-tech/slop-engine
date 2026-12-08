@@ -579,7 +579,7 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 		l4d2[1][2] = 1.0f;
 	}
 	// Legacy l4d2_phong_ps20b uses this explicit exponent when nonzero; otherwise it evaluates 1 + 149 * map.R.
-	l4d2[1][3] = max( 0.0f, GetFloatParam( v.phongExponent, params, 0.0f ) );
+	l4d2[1][3] = MAX( 0.0f, GetFloatParam( v.phongExponent, params, 0.0f ) );
 	l4d2[2][0] = v.l4n ? ( IsBoolSet( v.blendTintByMraoAlpha, params ) ? 1.0f : 0.0f ) :
 		( IsBoolSet( v.blendTintByBaseAlpha, params ) ? 1.0f : 0.0f );
 	const bool allowDiffuseModulation = GetIntParam( v.allowDiffuseModulation, params, 1 ) != 0;
@@ -590,7 +590,7 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 	l4d2[2][3] = s.hasSelfIllumMask ? 1.0f : 0.0f;
 	l4d2[3][0] = GetIntParam( v.baseMapLuminancePhongMask, params, 0 ) != 0 ? 1.0f : 0.0f;
 	l4d2[3][1] = IsBoolSet( v.flashlightNoLambert, params ) ? 1.0f : 0.0f;
-	l4d2[3][2] = max( 0.0f, GetFloatParam( v.diffuseExponent, params, 0.0f ) );
+	l4d2[3][2] = MAX( 0.0f, GetFloatParam( v.diffuseExponent, params, 0.0f ) );
 	// $phongalbedotint opts into the exponent texture's G channel as a specular-albedo tint.
 	l4d2[3][3] = ( s.phong & 2 ) != 0 && GetIntParam( v.phongAlbedoTint, params, 0 ) != 0 ? 1.0f : 0.0f;
 	if ( v.l4n && s.hasBump && params[v.bump]->GetTextureValue() &&
@@ -610,7 +610,7 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 		ps[10][0] *= emissionFresnel[0];
 		ps[10][1] *= emissionFresnel[1];
 		ps[10][2] *= emissionFresnel[2];
-		l4d2World[3] = max( emissionFresnel[3], 0.0f );
+		l4d2World[3] = MAX( emissionFresnel[3], 0.0f );
 	}
 	memcpy( ctx.m_SelfIllumTint, ps[10], sizeof( ctx.m_SelfIllumTint ) );
 

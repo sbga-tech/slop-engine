@@ -108,7 +108,8 @@ static void DrawFlashlight( CBaseVSShaderDX12 *pShader, IMaterialVar** params, I
 		pShaderShadow->EnableAlphaWrites( false );
 
 		{
-			int nShadowFilterMode = g_pHardwareConfig->GetShadowFilterMode();	// Based upon vendor and device dependent formats
+			int nShadowFilterMode = g_pHardwareConfig->GetShadowFilterMode(
+				false /* bForceLowQualityShadows */, true /* bPS30 */ );
 			{
 				// The vertex shader uses the vertex id stream
 				SET_FLAGS2( MATERIAL_VAR2_USES_VERTEXID );
@@ -274,7 +275,7 @@ static void DrawUsingVertexShader( CBaseVSShaderDX12 *pShader, IMaterialVar** pa
 			}
 
 			// Get luminance of ambient cube and saturate it
-			float fGlintDamping = max(0.0f, min( pShaderAPI->GetAmbientLightCubeLuminance(), 1.0f ) );
+			float fGlintDamping = MAX( 0.0f, MIN( pShaderAPI->GetAmbientLightCubeLuminance(), 1.0f ) );
 			const float fDimGlint = 0.01f;
 
 			// Remap so that glint damping smooth steps to zero for low luminances

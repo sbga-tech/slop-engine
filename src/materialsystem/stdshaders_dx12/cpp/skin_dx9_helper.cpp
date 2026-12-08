@@ -328,7 +328,8 @@ void DrawSkin_DX9_Internal( CBaseVSShaderDX12 *pShader, IMaterialVar** params, I
 			// Be sure not to write to dest alpha
 			pShaderShadow->EnableAlphaWrites( false );
 
-			nShadowFilterMode = g_pHardwareConfig->GetShadowFilterMode();	// Based upon vendor and device dependent formats
+			nShadowFilterMode = g_pHardwareConfig->GetShadowFilterMode(
+				false /* bForceLowQualityShadows */, true /* bPS30 */ );
 		}
 		else // not flashlight pass
 		{
@@ -778,7 +779,7 @@ void DrawSkin_DX9_Internal( CBaseVSShaderDX12 *pShader, IMaterialVar** params, I
 		if ( bHasRimLight && (info.m_nRimLightPower != -1) && params[info.m_nRimLightPower]->IsDefined() )
 		{
 			vSpecularTint[3] = params[info.m_nRimLightPower]->GetFloatValue();
-			vSpecularTint[3] = max(vSpecularTint[3], 1.0f);	// Make sure this is at least 1
+			vSpecularTint[3] = MAX( vSpecularTint[3], 1.0f );	// Make sure this is at least 1
 		}
 
 		// Get the rim boost (goes in w of flashlight position)

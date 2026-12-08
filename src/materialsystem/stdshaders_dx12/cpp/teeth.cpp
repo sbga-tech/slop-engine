@@ -249,7 +249,8 @@ BEGIN_VS_SHADER( Teeth_DX9, "Help for Teeth_DX9" )
 				pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER2 );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );		// shadow noise
 
-				nShadowFilterMode = g_pHardwareConfig->GetShadowFilterMode();	// Based upon vendor and device dependent formats
+				nShadowFilterMode = g_pHardwareConfig->GetShadowFilterMode(
+					false /* bForceLowQualityShadows */, true /* bPS30 */ );
 			}
 
 			{

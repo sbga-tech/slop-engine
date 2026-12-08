@@ -847,7 +847,7 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShaderDX12 *pShader, IMate
 				{
 					int nWidth, nHeight;
 					pShaderAPI->GetBackBufferDimensions( nWidth, nHeight );
-					flResScale=max( 0.5f, max( 1024.f/nWidth, 768.f/nHeight ) );
+					flResScale=MAX( 0.5f, MAX( 1024.f/nWidth, 768.f/nHeight ) );
 				
 					if ( bScaleEdges )
 					{

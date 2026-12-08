@@ -243,7 +243,8 @@ void DrawL4D2Phong( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDy
 		SET_STATIC_PIXEL_SHADER_COMBO( DETAILTEXTURE, bDetail );
 		SET_STATIC_PIXEL_SHADER_COMBO( WOUNDED, 0 );
 		SET_STATIC_PIXEL_SHADER_COMBO( RIMLIGHT, 0 );
-		SET_STATIC_PIXEL_SHADER_COMBO( FLASHLIGHTDEPTHFILTERMODE, bFlashlight ? g_pHardwareConfig->GetShadowFilterMode() : 0 );
+		SET_STATIC_PIXEL_SHADER_COMBO( FLASHLIGHTDEPTHFILTERMODE, bFlashlight ? g_pHardwareConfig->GetShadowFilterMode(
+			false /* bForceLowQualityShadows */, true /* bPS30 */ ) : 0 );
 		SET_STATIC_PIXEL_SHADER_COMBO( SHADER_SRGB_READ, 0 );
 		SET_STATIC_PIXEL_SHADER_COMBO( BLENDTINTBYBASEALPHA, bBlendTint );
 		SET_STATIC_PIXEL_SHADER_COMBO( SHINYBLOOD, GetIntParam( info.m_nShinyBlood, params, 0 ) );

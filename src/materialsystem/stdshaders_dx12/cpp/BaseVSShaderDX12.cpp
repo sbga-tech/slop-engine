@@ -1306,7 +1306,8 @@ void CBaseVSShaderDX12::DrawFlashlight_dx90( IMaterialVar** params, IShaderDynam
 			nBumpMapVariant = ( vars.m_bSSBump ) ? 2 : 1;
 		}
 		{
-			int nShadowFilterMode = g_pHardwareConfig->GetShadowFilterMode();
+			int nShadowFilterMode = g_pHardwareConfig->GetShadowFilterMode(
+				false /* bForceLowQualityShadows */, true /* bPS30 */ );
 
 			flashlight_ps51_Static_Index	pshIndex;
 			pshIndex.SetNORMALMAP( nBumpMapVariant );

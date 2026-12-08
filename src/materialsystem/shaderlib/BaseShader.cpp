@@ -37,6 +37,9 @@ enum
 //-----------------------------------------------------------------------------
 // Globals
 //-----------------------------------------------------------------------------
+// Read by the combo macros in shaderlib/cshader.h; off unless a debugger sets it.
+bool g_shaderConfigDumpEnable = false;
+
 const char *CBaseShader::s_pTextureGroupName = NULL;
 IMaterialVar **CBaseShader::s_ppParams = NULL;
 IShaderShadow *CBaseShader::s_pShaderShadow;

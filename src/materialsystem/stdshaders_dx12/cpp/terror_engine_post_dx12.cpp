@@ -6,7 +6,7 @@
 
 #include "tier0/memdbgon.h"
 
-static ConVar mat_grain_scale_override( "mat_grain_scale_override", "1.0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX );
+static ConVar mat_grain_scale_override( "mat_grain_scale_override", "1.0", FCVAR_ARCHIVE );
 static ConVar mat_local_contrast_scale_override( "mat_local_contrast_scale_override", "0.0" );
 static ConVar mat_local_contrast_midtone_mask_override( "mat_local_contrast_midtone_mask_override", "-1.0" );
 static ConVar mat_local_contrast_vignette_start_override( "mat_local_contrast_vignette_start_override", "-1.0" );

@@ -7,5 +7,4 @@
         $File "cpp\sky_dx12.cpp"
         $File "cpp\sky_hdr_dx12.cpp"
         $File "cpp\vortwarp_dx12.cpp"
-        $File "cpp\warp.cpp"
     }

@@ -121,7 +121,8 @@ void Draw_Eyes_Refract_Internal( CBaseVSShaderDX12 *pShader, IMaterialVar** para
 		if ( bDrawFlashlightAdditivePass == true )
 		{
 			{
-				nShadowFilterMode = g_pHardwareConfig->GetShadowFilterMode();	// Based upon vendor and device dependent formats
+				nShadowFilterMode = g_pHardwareConfig->GetShadowFilterMode(
+					false /* bForceLowQualityShadows */, true /* bPS30 */ );
 			}
 
 			pShaderShadow->EnableDepthWrites( false );
@@ -241,7 +242,7 @@ void Draw_Eyes_Refract_Internal( CBaseVSShaderDX12 *pShader, IMaterialVar** para
 		}
 
 		// Get luminance of ambient cube and saturate it
-		float fAverageAmbient = max(0.0f, min( pShaderAPI->GetAmbientLightCubeLuminance(), 1.0f ) );
+		float fAverageAmbient = MAX( 0.0f, MIN( pShaderAPI->GetAmbientLightCubeLuminance(), 1.0f ) );
 
 		// Special constant for DX9 eyes: { Dilation, Glossiness, x, x };
 		float vPSConst[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
