@@ -1317,6 +1317,16 @@ $Project "server"
 	"game/server/server_cstrike15.vpc"	[($DEDICATED || $WINDOWS || $X360 || $PS3 || $OSXALL ||$POSIX))]
 }
 
+$Project "client_left4dead2"
+{
+	"game/client/client_left4dead2.vpc"	[$WIN64]
+}
+
+$Project "gameui"
+{
+	"gameui/gameui.vpc"	[$WIN64]
+}
+
 $Project "server_left4dead2"
 {
 	"game/server/server_left4dead2.vpc"	[$WIN64]

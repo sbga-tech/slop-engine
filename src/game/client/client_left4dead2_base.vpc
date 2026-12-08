@@ -5,6 +5,7 @@
 //-----------------------------------------------------------------------------
 
 $Macro OUTBINNAME	"client"
+$Macro GENERATED_PROTO_DIR	"generated_proto"
 $Macro OUTBINDIR	"$SRCDIR\..\game\$GAMENAME\bin"
 $Macro OUTCEGDIR	"$SRCDIR\..\game\$GAMENAME\bin\ceg"
 
@@ -14,7 +15,9 @@ $MacroRequired "GAMENAME"
 
 $include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
 $include "$SRCDIR\vpc_scripts\source_video_base.vpc"
-$Include "$SRCDIR\game\protobuf_include.vpc"
+$include "$SRCDIR\vpc_scripts\protobuf_builder.vpc"
+$include "$SRCDIR\vpc_scripts\netmessages_include.vpc"
+$include "$SRCDIR\vpc_scripts\networkbasetypes_include.vpc"
 
 
 $Configuration	"Debug"
@@ -374,7 +377,6 @@ $Project
 			$File	"$SRCDIR\game\shared\sprite.cpp"
 			$File	"spritemodel.cpp"
 			$File	"$SRCDIR\game\shared\spritetrail.cpp"
-			$File	"$SRCDIR\game\shared\studio_shared.cpp"
 			$File	"$SRCDIR\game\shared\takedamageinfo.cpp"
 			$File	"$SRCDIR\game\shared\teamplay_gamerules.cpp"
 			$File	"$SRCDIR\game\shared\teamplayroundbased_gamerules.cpp"
@@ -457,7 +459,6 @@ $Project
 					"$SRCDIR\public\phonemeconverter.cpp"				\
 					"hud_lcd.cpp"										\
 					"in_mouse.cpp"										\
-					"in_trackir.cpp"									\
 					"rendertexture.cpp"									
 					{
 						$Configuration
@@ -1155,21 +1156,20 @@ $Project
 	
 	$Folder	"Link Libraries"
 	{
-		$Lib	"$LIBPUBLIC\bitmap"
-		$Lib	"$LIBPUBLIC\bonesetup"
-		$Lib	"$LIBPUBLIC\choreoobjects"
-		$Lib	"$LIBPUBLIC\dmxloader"
-		$Lib	"$LIBPUBLIC\mathlib"
-		$Lib	"$LIBPUBLIC\matsys_controls"
-		$Lib	"$LIBPUBLIC\npsclient"			[$WIN32||$WIN64]
-		$Lib	"$LIBPUBLIC\tier1"
-		$Lib	"$LIBPUBLIC\particles"
-		$Lib	"$LIBPUBLIC\raytrace"
-		$Implib	"steam_api"						[$WIN32||$WIN64||$POSIX]
-		$Lib	"$LIBPUBLIC\tier2"
-		$Lib	"$LIBPUBLIC\tier3"
-		$Lib	"$LIBPUBLIC\vgui_controls"
-		$Lib	"$LIBPUBLIC\videocfg"
+		$Lib	bitmap
+		$Lib	bonesetup
+		$Lib	choreoobjects
+		$Lib	dmxloader
+		$Lib	mathlib
+		$Lib	matsys_controls
+		$Lib	particles
+		$Lib	raytrace
+		$ImpLibExternal	steam_api64	[ $WIN64 && !$NO_STEAM ]
+		$Lib	tier2
+		$Lib	tier3
+		$Lib	vgui_controls
+		$Lib	videocfg
+		$LibExternal	$LIBPUBLIC\2015\libprotobuf
 
 		$DynamicFile	"$SRCDIR\lib\$PLATFORM\libcurl$_IMPLIB_EXT"	[$OSXALL]
 		$DynamicFile	"$SRCDIR/lib/linux32/libcurl$_STATICLIB_EXT" [$LINUXALL && $DEDICATED]

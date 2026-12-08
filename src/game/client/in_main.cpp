@@ -1045,11 +1045,6 @@ void CInput::ControllerMove( int nSlot, float frametime, CUserCmd *cmd )
 	}
 
 	JoyStickMove( frametime, cmd);
-
-	if ( IsPC() && nSlot == in_forceuser.GetInt() )
-	{
-		TrackIRMove(frametime, cmd);
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -1783,9 +1778,6 @@ void CInput::Init_All (void)
 		
 	// Initialize third person camera controls.
 	Init_Camera();
-	// TrackIR
-	Init_TrackIR();
-	// TrackIR
 }
 
 /*
@@ -1797,10 +1789,6 @@ void CInput::Shutdown_All(void)
 {
 	DeactivateMouse();
 	Shutdown_Keyboard();
-
-	// TrackIR
-	Shutdown_TrackIR();    
-	// TrackIR
 
 	for ( int i = 0; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 	{
