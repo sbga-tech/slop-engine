@@ -2150,22 +2150,16 @@ void CClientState::ConsistencyCheck(bool bChanged )
 		userData = (unsigned char *)m_pDownloadableFileTable->GetStringUserData( i, &length );
 		const char *filename = m_pDownloadableFileTable->GetString( i );
 
-		// [FTrepte] Ignore the CRC check for Counter-Strike 15.
-		// $FIXME: Is this the right thing to do or should we fix endianness and content issues
-		// that may be causing this not to match between the PC server and Xbox client?
-
 		//
 		// CRC Check
 		//
 		if ( userData && userData[0] == CONSISTENCY_EXACT && length == sizeof( ExactFileUserData ) )
 		{
-#if !defined( CSTRIKE15 )
 			if ( !CheckCRCs( userData, length, filename ) )
 			{
 				ConColorMsg( red, "Bad CRC for %s\n", filename );
 				V_strncpy( errorFilenameBuf, filename, sizeof( errorFilenameBuf ) );
 			}
-#endif
 		}
 
 		//

@@ -2855,7 +2855,6 @@ void CL_Move(float accumulated_extra_samples, bool bFinalTick )
 	// show warning message/UI
 	if ( hasProblem )
 	{
-#if !defined( CSTRIKE15 )
 		con_nprint_t np;
 		np.time_to_live = 1.0;
 		np.index = 2;
@@ -2865,7 +2864,6 @@ void CL_Move(float accumulated_extra_samples, bool bFinalTick )
 		np.color[ 2 ] = 0.2;
 		
 		Con_NXPrintf( &np, "WARNING:  Connection Problem" );
-#endif
 
 		if ( bAllowTimeout )
 		{
@@ -2876,10 +2874,8 @@ void CL_Move(float accumulated_extra_samples, bool bFinalTick )
 			// write time until connection is dropped to a convar
 			cl_connection_trouble_info.SetValue( CFmtStr( "disconnect(%0.3f)", flRemainingTime ) );
 
-#if !defined( CSTRIKE15 )
 			np.index = 3;
 			Con_NXPrintf( &np, "Auto-disconnect in %.1f seconds", flRemainingTime );
-#endif
 
 			EngineVGui()->NeedConnectionProblemWaitScreen();
 		}
@@ -3157,25 +3153,23 @@ void CL_GetBackgroundLevelName( char *pszBackgroundName, int bufSize, bool bMapN
 }
 
 //-----------------------------------------------------------------------------
-// A random number at startup (sequential for 360), drives the product
-// startup screen choice.
+// A random number at startup, drives the product startup screen choice.
 //-----------------------------------------------------------------------------
-#define NUM_STARTUP_IMAGES	2
-unsigned int CL_GetStartupIndex()
+unsigned int CL_GetCampaignStartupIndex()
 {
 	static unsigned int nWhich = 0;
 	if ( !nWhich )
 	{	
 		// once set, stays set to the same value for this entire session
-		int nOverride = CommandLine()->ParmValue( "-startup", 0 );
+		int nOverride = CommandLine()->ParmValue( "-background", 0 );
 		if ( nOverride > 0 )
 		{
-			nWhich = clamp( nOverride, 1, NUM_STARTUP_IMAGES );
+			nWhich = clamp( nOverride, 1, 5 );
 		}
 		else
 		{
 			nWhich = Plat_GetClockStart();
-			nWhich = ( nWhich % NUM_STARTUP_IMAGES ) + 1;
+			nWhich = ( nWhich % 5 ) + 1;
 		}
 	}
 	return nWhich;
@@ -3187,18 +3181,10 @@ unsigned int CL_GetStartupIndex()
 //-----------------------------------------------------------------------------
 void CL_GetStartupImage( char *pOutBuffer, int nOutBufferSize )
 {
-#if defined( CSTRIKE15)
-	// CStrike15 uses a specific startup image instead of the random image.
-	// CSGO always uses a widescreen format image, regardless of the screen resolution,
-	// to match how the Scaleform background is drawn.  CVideoMode_Common::DrawStartupGraphic
-	// takes care of repositioning and scaling this image to match the method
-	// used in Scaleform.
-	V_strncpy( pOutBuffer, "console/background01_widescreen", nOutBufferSize );
-#else
+	// L4D hijacked console/backgrounds as startup images.
 	const AspectRatioInfo_t &aspectRatioInfo = materials->GetAspectRatioInfo();
-	int nWhich = CL_GetStartupIndex();
-	V_snprintf( pOutBuffer, nOutBufferSize, "console/portal2_product_%d%s", nWhich, ( aspectRatioInfo.m_bIsWidescreen ? "_widescreen" : "" ) );
-#endif // CSTRIKE15
+	unsigned int nWhich = CL_GetCampaignStartupIndex();
+	V_snprintf( pOutBuffer, nOutBufferSize, "console/background%02d%s", nWhich, ( aspectRatioInfo.m_bIsWidescreen ? "_widescreen" : "" ) );
 }
 
 //-----------------------------------------------------------------------------
@@ -3564,13 +3550,6 @@ void CL_InitCloudSettingsCvar()
 			iCloudSettings = STEAMREMOTESTORAGE_CLOUD_ALL;
 			#endif
 		}
-
-		#if defined( CSTRIKE15 )
-		// Cloud isn't used in CS:GO for now
-		// This may eventually become optional, but we need to wipe out people's settings
-		// So that it's opt-in for existing players in the future
-		iCloudSettings = 0;
-		#endif
 #else
 		iCloudSettings = STEAMREMOTESTORAGE_CLOUD_ALL;
 #endif

@@ -105,15 +105,7 @@ int MessageBox( HWND hWnd, const char *message, const char *header, unsigned uTy
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-#if defined ( CSTRIKE15 )
-
-#define DEFAULT_HL2_GAMEDIR	"csgo"
-
-#else
-
 #define DEFAULT_HL2_GAMEDIR	"hl2"
-
-#endif // CSTRIKE15
 
 // A logging channel used during engine initialization
 DEFINE_LOGGING_CHANNEL_NO_TAGS( LOG_EngineInitialization, "EngineInitialization" );
@@ -780,7 +772,10 @@ bool CSourceAppSystemGroup::Create()
 
 	// See if we're running panorama
 	bool bPanorama = false;
-	bool bScaleform = true;
+	bool bScaleform = false;
+#ifdef INCLUDE_SCALEFORM
+	bScaleform = true;
+#endif
 
 	//
 	// August 2018 Panorama default mode, changing opt-in to scaleform
@@ -839,6 +834,7 @@ bool CSourceAppSystemGroup::Create()
 #endif
 
 	// Load Scaleform either if not running Panorama, or running hybrid client for debug
+#ifdef INCLUDE_SCALEFORM
 	if ( bScaleform )
 	{
 		// SF4 TODO
@@ -870,6 +866,7 @@ bool CSourceAppSystemGroup::Create()
 				return false;	
 		}
 	}
+#endif // INCLUDE_SCALEFORM
 
 	// Hook in datamodel and p4 control if we're running with -tools
 	if ( IsPC() && ( ( CommandLine()->FindParm( "-tools" ) && !CommandLine()->FindParm( "-nop4" ) ) || CommandLine()->FindParm( "-p4" ) ) )
@@ -1610,27 +1607,6 @@ extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 			CommandLine()->AppendParm( "-insecure_forced_by_launcher", chSecureCode );
 		}
 	}
-#endif
-
-#if defined (CSTRIKE15)
-
-	// GS - If we didn't specify a game name then default to CSGO
-	// This is required for running from a HDD Boot Game package
-	if ( CommandLine()->CheckParm( "-game") == NULL )
-	{
-		CommandLine()->AppendParm( "-game", "csgo" );
-	}
-
-#if defined _PS3
-
-	if ( g_pPS3PathInfo->BootType() == CELL_GAME_GAMETYPE_HDD )
-	{
-		CommandLine()->AppendParm( "+sv_search_key", "testlab" );
-		CommandLine()->AppendParm( "-steamBeta", "");
-	}
-
-#endif
-
 #endif
 
 	bool bDvdDev, bSpewDllInfo, bWaitForConsole;

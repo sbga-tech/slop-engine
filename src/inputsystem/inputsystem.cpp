@@ -971,24 +971,6 @@ void CInputSystem::PollInputState_Windows()
 						event.m_nData = (int)pEvent->m_UnicodeKey;
 						g_pInputSystem->PostUserEvent( event );
 					}
-					
-#if defined ( CSTRIKE15 )
-					// [will] - HACK: Allow cmd+a, cmd+c, cmd+v, cmd+x to go through, and treat them as the ctrl modified versions.
-					// This allows these to work in the Scaleform chat window.
-					if ( pEvent->m_ModifierKeyMask & (1<<eCommandKey)
-						&& ( pEvent->m_UnicodeKey == 'a'
-						|| pEvent->m_UnicodeKey == 'c'
-						|| pEvent->m_UnicodeKey == 'v'
-						|| pEvent->m_UnicodeKey == 'x' ) )
-					{
-						InputEvent_t event;
-						memset( &event, 0, sizeof(event) );
-						event.m_nTick = GetPollTick();
-						event.m_nType = IE_KeyTyped;
-						event.m_nData = (int)pEvent->m_UnicodeKey - 96; // Subtract 96 to give the ctrl version of this character.
-						g_pInputSystem->PostUserEvent( event );
-					}
-#endif
 
 				}
 				break;

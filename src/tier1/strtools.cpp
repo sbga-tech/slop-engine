@@ -4002,11 +4002,6 @@ const static HtmlEntity_t g_BasicHTMLEntities[] = {
 		{ '<', "&lt;", 4 },
 		{ '>', "&gt;", 4 },
 		{ '&', "&amp;", 5 },
-#ifdef CSTRIKE15
-		{ '\\', "&#92;", 5 },
-		{ '$', "&#36;", 5 },
-		{ '#', "&#35;", 5 },
-#endif
 		{ 0, NULL, 0 } // sentinel for end of array
 };
 

@@ -1375,7 +1375,7 @@ void Key_Event( const InputEvent_t &event )
 				return;
 		}
 	}
-#if defined ( CSTRIKE15 ) && defined ( INCLUDE_SCALEFORM )
+#if defined ( INCLUDE_SCALEFORM )
 	else if ( g_ClientDLL->IsChatRaised() || g_ClientDLL->IsBindMenuRaised() )
 	{
 		if ( bScaleform )

@@ -211,7 +211,6 @@ protected:
 	// loading image
 	IVTFTexture			*m_pBackgroundTexture;
 	IVTFTexture			*m_pLoadingTexture;
-	IVTFTexture			*m_pTitleTexture;
 };
 
 
@@ -259,7 +258,6 @@ CVideoMode_Common::CVideoMode_Common( void )
     m_bClientViewRectDirty = false;
     m_pBackgroundTexture   = NULL;
     m_pLoadingTexture      = NULL;
-	m_pTitleTexture        = NULL;
     m_bWindowed            = false;
     m_nModeWidth           = IsPC() ? 1024 : 640;
     m_nModeHeight          = IsPC() ? 768 : 480;
@@ -642,20 +640,6 @@ bool CVideoMode_Common::SetupStartupGraphic()
 		return false;
 	}
 
-	buf.Clear();
-#if defined( PORTAL2 )
-	const char *pTitleName = "materials/vgui/portal2logo.vtf";
-#else
-	const char *pTitleName = "materials/console/logo.vtf";
-#endif
-		
-	m_pTitleTexture = LoadVTF( buf, pTitleName );
-	if ( !m_pTitleTexture )
-	{
-		Error( "Can't find title image %s\n", pTitleName );
-		return false;
-	}
-
 	return true;
 }
 
@@ -792,24 +776,6 @@ void CVideoMode_Common::DrawStartupGraphic()
     pVMTKeyValues->SetInt( "$nocull", 1 );
     IMaterial *pLoadingMaterial = g_pMaterialSystem->CreateMaterial( "__loading", pVMTKeyValues );
 
-// Don't draw the title text for CSS15
-#if !defined( CSTRIKE15 )
-
-	pVMTKeyValues = new KeyValues( "UnlitGeneric" );
-#if defined( PORTAL2 )
-	pVMTKeyValues->SetString( "$basetexture", "vgui/portal2logo.vtf" );
-#else
-	pVMTKeyValues->SetString( "$basetexture", "console/logo.vtf" );
-#endif // defined( PORTAL2 )
-	pVMTKeyValues->SetInt( "$translucent", 1 );
-	pVMTKeyValues->SetInt( "$ignorez", 1 );
-	pVMTKeyValues->SetInt( "$nofog", 1 );
-	pVMTKeyValues->SetInt( "$no_fullbright", 1 );
-	pVMTKeyValues->SetInt( "$nocull", 1 );
-	IMaterial *pTitleMaterial = g_pMaterialSystem->CreateMaterial( "__title", pVMTKeyValues );
-
-#endif // CSTRIKE15
-
     int w = GetModeWidth();
     int h = GetModeHeight();
     int tw = m_pBackgroundTexture->Width();
@@ -879,44 +845,8 @@ void CVideoMode_Common::DrawStartupGraphic()
 		
 		float depth = 0.5f;
 
-#if defined( CSTRIKE15 )
-		// Apply a custom scaling that mirrors the way we draw the Scaleform background texture
-		Assert( tw == th );
-
-		// VTFs are forced to be square, even if the source texture is non 1:1.  Rescale the
-		//		texture to assume its actually in 16:9, as it was authored
-		float convertTH = th * 720.0f / 1280.0f;
-
-		// Now, determine the scale between the texture and the viewport in height
-		float heightScale = (float)h / convertTH;
-
-		int scaledTH = (int)( heightScale * (float) convertTH );
-		int scaledTW = (int)( heightScale * (float) tw );
-
-		int halfH = h / 2;
-		int halfW = w / 2;
-
-		int halfTH = scaledTH / 2;
-		int halfTW = scaledTW / 2;
-
-		DrawScreenSpaceRectangle( pMaterial, halfW - halfTW, halfH - halfTH, scaledTW, scaledTH, 0, 0, tw-1, th-1, tw, th, NULL,1,1,depth );
-#else
-		
 		DrawScreenSpaceRectangle( pMaterial, 0, 0, w, h, 0, 0, tw-1, th-1, tw, th, NULL,1,1,depth );
-//		DrawScreenSpaceRectangle( pLoadingMaterial, w-lw, h-lh, lw, lh, 0, 0, lw-1, lh-1, lw, lh, NULL,1,1,depth );
-
-#endif // CSTRIKE15
-
-// Don't draw the title text for CSS15
-#if !defined( CSTRIKE15 )
-		// center align at bottom
-		int title_y = vgui::scheme()->GetProportionalScaledValue( 390 );
-		int title_w = vgui::scheme()->GetProportionalScaledValue( 240 );
-		int title_h = vgui::scheme()->GetProportionalScaledValue( 60 );
-		int title_x = (w/2 - title_w/2);
-
-		DrawScreenSpaceRectangle( pTitleMaterial, title_x, title_y, title_w, title_h, 0, 0, title_w-1, title_h-1, title_w, title_h, NULL,1,1,depth );
-#endif // CSTRIKE15
+		DrawScreenSpaceRectangle( pLoadingMaterial, w-lw, h-lh, lw, lh, 0, 0, lw-1, lh-1, lw, lh, NULL,1,1,depth );
 
 		g_pMaterialSystem->SwapBuffers();
 	}
@@ -933,8 +863,6 @@ void CVideoMode_Common::DrawStartupGraphic()
     m_pBackgroundTexture = NULL;
     DestroyVTFTexture( m_pLoadingTexture );
     m_pLoadingTexture = NULL;
-	DestroyVTFTexture( m_pTitleTexture );
-	m_pTitleTexture = NULL;
 }
 
 //-----------------------------------------------------------------------------

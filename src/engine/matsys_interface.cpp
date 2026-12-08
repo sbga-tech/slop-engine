@@ -91,8 +91,6 @@ static CTextureReference g_ZoneProjectionSpectatorTexture;
 static CTextureReference g_BuildCubemaps16BitTexture;
 static CTextureReference g_QuarterSizedFBTexture0;
 static CTextureReference g_QuarterSizedFBTexture1;
-static CTextureReference g_QuarterSizedFBTexture2;
-static CTextureReference g_QuarterSizedFBTexture3;
 static CTextureReference g_TeenyFBTexture0;
 static CTextureReference g_TeenyFBTexture1;
 static CTextureReference g_TeenyFBTexture2;
@@ -148,11 +146,7 @@ ConVar r_drawbrushmodels( "r_drawbrushmodels", "1", FCVAR_CHEAT, "Render brush m
 
 ConVar r_shadowrendertotexture( "r_shadowrendertotexture", "0" );
 
-#if ( defined( CSTRIKE15 ) && defined( _PS3 ) )
 ConVar r_flashlightdepthtexture( "r_flashlightdepthtexture", "1" );
-#else
-ConVar r_flashlightdepthtexture( "r_flashlightdepthtexture", "1" );
-#endif
 
 // On non-gameconsoles mat_motion_blur_enabled now comes from video.txt/videodefaults.txt
 ConVar mat_motion_blur_enabled( "mat_motion_blur_enabled", IsGameConsole() ? "1" : "0" );
@@ -956,10 +950,6 @@ void InitWellKnownRenderTargets( void )
 	g_QuarterSizedFBTexture1.Init( CreateQuarterSizedFBTexture( 1, 0 ) );			
 	*/
 	g_QuarterSizedFBTexture1.Init( CreateQuarterSizedFBTexture( 1, 0 ) );
-#if ! ( defined( LEFT4DEAD ) || defined( CSTRIKE15 ) )
-	g_QuarterSizedFBTexture2.Init( CreateQuarterSizedFBTexture( 2, 0 ) );
-	g_QuarterSizedFBTexture3.Init( CreateQuarterSizedFBTexture( 3, 0 ) );			
-#endif
 
 
 #if defined( _X360 )
@@ -1004,18 +994,9 @@ void InitWellKnownRenderTargets( void )
 		mat_resolveFullFrameDepth.SetValue( 0 );
 	}
 
-#if defined( LEFT4DEAD )
-	if ( IsPC() )	
-	{
-		g_FullFrameFBTexture1.Init( CreateFullFrameFBTexture( 1 ) );	// save some memory on the 360
-	}
-#else
-
 	g_FullFrameFBTexture1.Init( CreateFullFrameFBTexture( 1, CREATERENDERTARGETFLAGS_TEMP ) );
 
 	g_FullFrameFBTexture2.Init( CreateFullFrameFBTexture( 2, CREATERENDERTARGETFLAGS_TEMP ) );
-
-#endif
 
 #ifndef _PS3
 	g_FullFrameDepth.Init( CreateFullFrameDepthTexture() );
@@ -1079,9 +1060,6 @@ void ShutdownWellKnownRenderTargets( void )
 		materials->RemoveTextureAlias( "_rt_SmallFB1" );
 	else
 		g_QuarterSizedFBTexture1.Shutdown();
-
-	g_QuarterSizedFBTexture2.Shutdown();
-	g_QuarterSizedFBTexture3.Shutdown();
 
 	#if defined( _X360 )
 		g_RtGlowTexture360.Shutdown();
@@ -1309,27 +1287,8 @@ void InitStartupScreen()
 	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
 	pRenderContext->SetNonInteractiveTempFullscreenBuffer( pTexture, MATERIAL_NON_INTERACTIVE_MODE_STARTUP );
 
-#if defined( CSTRIKE15 )
-	pTexture = materials->FindTexture( "console/spinner", TEXTURE_GROUP_OTHER );
-	pRenderContext->SetNonInteractivePacifierTexture( pTexture, 0.5f, 0.5f, 0.2f );
-
-	const int logoWidth = 896;
-	const int logoHeight = 64;
-
-	float x, y, w, h;
-	w = vgui::scheme()->GetProportionalScaledValue( logoWidth ) / 2;
-	h = vgui::scheme()->GetProportionalScaledValue( logoHeight ) / 2;
-
-	x = (screenWidth / 2 - w / 2 ) / (float)screenWidth;
-	y = (screenHeight / 2 - h / 2) / (float)screenHeight;
-	w = (w / (float)screenWidth);
-	h = (h / (float)screenHeight);
-
-	pTexture = materials->FindTexture( "console/logo", TEXTURE_GROUP_OTHER );
-	pRenderContext->SetNonInteractiveLogoTexture( pTexture, x, y, w, h );
-#else
 	// this is what the loading progress calcs
-	float x, y, w, h, size;
+	float x, y, size;
 	size = vgui::scheme()->GetProportionalScaledValue( 85 );
 	x = screenWidth - vgui::scheme()->GetProportionalScaledValue( 85 );
 	y = vgui::scheme()->GetProportionalScaledValue( 70 );
@@ -1339,22 +1298,8 @@ void InitStartupScreen()
 	y = y /(float)screenHeight;
 	size = size/(float)screenHeight;
 
-	pTexture = materials->FindTexture( "vgui/spinner", TEXTURE_GROUP_OTHER );
+	pTexture = materials->FindTexture( "engine/l4d_spinner", TEXTURE_GROUP_OTHER );
 	pRenderContext->SetNonInteractivePacifierTexture( pTexture, x, y, size );
-
-	y = vgui::scheme()->GetProportionalScaledValue( 390 );
-	w = vgui::scheme()->GetProportionalScaledValue( 240 );
-	h = vgui::scheme()->GetProportionalScaledValue( 60 );
-
-	// center align at bottom
-	x = (screenWidth/2 - w/2)/(float)screenWidth;
-	y = y/(float)screenHeight;
-	w = w/(float)screenWidth;
-	h = h/(float)screenHeight;
-
-	pTexture = materials->FindTexture( "vgui/portal2logo", TEXTURE_GROUP_OTHER );
-	pRenderContext->SetNonInteractiveLogoTexture( pTexture, x, y, w, h );
-#endif // CSTRIKE15
 }
 
 //-----------------------------------------------------------------------------

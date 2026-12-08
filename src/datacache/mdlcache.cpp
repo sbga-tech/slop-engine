@@ -342,20 +342,9 @@ private:
 // to ease fragmentation due to streaming
 //-----------------------------------------------------------------------------
 
-#if defined( CSTRIKE15 )
-
-// CS:GO currently loads 518 anim blocks (most of which are in the 24-32K size range), I've made this 530 to allow for some additional animations that are coming soon.
-#define MAX_ANIMBLOCKS 530
-#define ANIMBLOCK_SIZE 33*1024 // this is set to 33K for now, because one animation is over 32K by a smidge and spews a message and ends up allocating outside the pool, reduce back to 32K when that anim is fixed
-
-#else
-
-// Portal 2 has different requirements. There are a lot of big animations seeking, which creates some issues in term of DVD latencies.
-// On the other hand, there are not a lot of different animations. So we use the 9 MB buffer differently.
-#define MAX_ANIMBLOCKS 137
-#define ANIMBLOCK_SIZE 64*1024
-
-#endif
+// L4D2 sizes the anim block pool at 275 blocks of 32 KB.
+#define MAX_ANIMBLOCKS 275
+#define ANIMBLOCK_SIZE 32*1024
 
 CFixedBudgetMemoryPool<ANIMBLOCK_SIZE, MAX_ANIMBLOCKS> g_AnimBlockAllocator;
 
@@ -2786,12 +2775,7 @@ studiohdr_t *CMDLCache::UnserializeMDL( MDLHandle_t handle, CMDLCacheData &cache
 	if ( !pStudioHdrIn )
 		return NULL;
 			
-#ifdef CSTRIKE15
-	// Slamp root LOD to 0 for CS:GO
-	int nRootLOD = 0;
-#else
 	int nRootLOD = r_rootlod.GetInt();
-#endif	
 
 	if ( nRootLOD > 0 )
 	{

@@ -14,9 +14,4 @@ $Configuration
 	{
 		$TargetExtension	"$OUTDLLEXT"
 	}
-
-	$Compiler
-	{
-		$PreprocessorDefinitions	"$BASE;CSTRIKE15"
-	}
 }

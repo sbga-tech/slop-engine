@@ -4697,11 +4697,6 @@ bool IsLowViolence_CommandLine()
 //-----------------------------------------------------------------------------
 bool IsLowViolence_Secure()
 {
-	// CS:GO does not have any low violence regions. Ignore what Steam reports.
-#if defined( CSTRIKE15 )
-	return false;
-#endif
-
 #ifndef _GAMECONSOLE
 	if ( IsPC() && Steam3Client().SteamApps() )
 	{
@@ -4745,11 +4740,6 @@ bool IsLowViolence_Registry()
 			return true;
 		}
 	}
-
-// CS:GO does not have any low violence regions. Ignore the registry settings.
-#if defined( CSTRIKE15 )
-	return false;
-#endif
 
 	char szSubKey[128];
 	int nBufferLen;
@@ -5550,7 +5540,7 @@ void Host_Init( bool bDedicated )
 
 	TRACEINIT( COM_Init(), COM_Shutdown() );
 
-#if !defined(DEDICATED) && !defined(LEFT4DEAD)
+#if !defined(DEDICATED)
 	TRACEINIT( saverestore->Init(), saverestore->Shutdown() );
 #endif
 
@@ -6563,7 +6553,7 @@ void Host_Shutdown(void)
 
 	TRACESHUTDOWN( Filter_Shutdown() );
 
-#if !defined(DEDICATED) && !defined(LEFT4DEAD)
+#if !defined(DEDICATED)
 	TRACESHUTDOWN( saverestore->Shutdown() );
 #endif
 

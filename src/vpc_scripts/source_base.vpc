@@ -18,7 +18,7 @@ $Conditional CSTRIKE_REL_BUILD		"1"
 $Conditional RAD_TELEMETRY_DISABLED	"1"			[ ( $CSTRIKE_REL_BUILD && !$RAD_TELEMETRY_ENABLED ) || $OSXALL ]
 $Conditional RAD_TELEMETRY_3		"1"			[ !$RAD_TELEMETRY_DISABLED ]
 
-$Conditional INCLUDE_SCALEFORM "1"				[ !$DEDICATED ]
+$Conditional INCLUDE_SCALEFORM "0"
 $Conditional PANORAMA_ENABLE "1"				[ ( $WIN32 || $OSXALL || ( $LINUX && !$DEDICATED ) ) ]
 $Conditional SURVIVAL_MODE_ENABLED "1"
 

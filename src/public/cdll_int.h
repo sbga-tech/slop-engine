@@ -1106,7 +1106,6 @@ public:
 	virtual void			GetStatus( char *buffer, int bufsize ) = 0;
 
 	// find out if the chat display is up
-#if defined ( CSTRIKE15 )
 	virtual bool			IsChatRaised( void ) = 0;
 	virtual bool			IsRadioPanelRaised( void ) = 0;
 	virtual bool			IsBindMenuRaised( void ) = 0;
@@ -1116,7 +1115,6 @@ public:
 	// Let keybindings controls from one of the options screens process input
 	virtual bool			IsBindWidgetCapturingInput( ) = 0;
 	virtual bool			HandleBindWidgetInputCapture( const InputEvent_t &inputEvent ) = 0;
-#endif
 
 #if defined(_PS3)
 	virtual int				GetDrawFlags( void ) = 0;

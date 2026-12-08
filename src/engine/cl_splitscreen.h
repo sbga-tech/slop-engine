@@ -61,10 +61,6 @@ private:
 #define SPLIT_SCREEN_STUBS
 #endif
 
-#if defined( CSTRIKE15 ) // && !defined( _GAMECONSOLE ) // Split screen removed from console.
-#define SPLIT_SCREEN_STUBS
-#endif
-
 #if defined( SPLIT_SCREEN_STUBS )
 #define IS_LOCAL_PLAYER_RESOLVABLE true
 #define SET_LOCAL_PLAYER_RESOLVABLE( a, b, c ) true

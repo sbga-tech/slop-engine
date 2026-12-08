@@ -3157,22 +3157,6 @@ bool CBugUIPanel::AutoFillToken( char const *token, bool partial )
 		}
 	}
 
-#if defined ( CSTRIKE15 )
-	// HACK: Map Number is actually 'Component' dropdown for CSGO, try to match and populate defaults for that as well
-	c = m_pMapNumber->GetItemCount();
-	for ( i = 0; i < c; i++ )
-	{
-		char szComponent[ MAX_PATH ];
-		m_pMapNumber->GetItemText( i, szComponent, sizeof( szComponent ) );
-		if ( Compare( szComponent, token, partial ) )
-		{
-			Msg( "  COMPONENT: %s\n", szComponent );
-			m_pMapNumber->ActivateItem( i );
-			return true;
-		}
-	}
-#endif
-
 	if ( !Q_stricmp( token, "screenshot" ) )
 	{
 		m_fAutoAddScreenshot = eAutoAddScreenshot_Add;

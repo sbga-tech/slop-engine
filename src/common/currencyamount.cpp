@@ -257,14 +257,6 @@ static int MakeMoneyStringInternal( wchar_t *pchDest, uint32 nDest, uint32 unPri
 			//we need full unicode formatting of these characters on the raw price
 			return V_snwprintf( pchDest, nDest, L"%u \x5200\x5E01", unPrice );
 		}
-	#elif defined ( CSTRIKE15 )
-		static bool s_bPerfectWorld = !!CommandLine()->FindParm( "-perfectworld" );
-		if ( s_bPerfectWorld )
-		{
-			const CurrencyMoneyStringConfiguration_t pwFormat( "\xE7\x82\xB9", CurrencyMoneyStringConfiguration_t::k_EAmountFirstThenSymbol, CurrencyMoneyStringConfiguration_t::k_ESpaceBetweenSymbolAndAmount, CurrencyMoneyStringConfiguration_t::k_EWholeUnitsOnly ); // Magic Unicode character for fake CS:GO points fake currency symbol
-			//NOTE: The *100 is to counteract the /100 internal to the format since the price should be unmodified
-			return pwFormat.FormatMoneyString( pchDest, nDest, unPrice * 100, eLanguage, bNoFractional );
-		}
 	#endif
 	
 	const CurrencyMoneyStringConfiguration_t cfg = GetCurrencyMoneyStringConfiguration( eCurrencyCode );

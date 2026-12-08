@@ -1007,14 +1007,12 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 	TRACEINIT( Steam3Client().Activate(), Steam3Client().Shutdown() );
 	if ( IsPS3() )
 	{
-#if !defined( CSTRIKE15 )
 		// TODO: PS3_BUILDFIX: We probably want to turn this back on after we get the steam client working for CStrike15
 		// this is only relevant for PS3
 		if ( !Steam3Client().IsInitialized() )
 		{
 			return false;
 		}
-#endif // CSTRIKE15
 	}
 
 	if ( !Steam3Client().IsInitialized() || !Steam3Client().SteamUser() || !Steam3Client().SteamApps() ||

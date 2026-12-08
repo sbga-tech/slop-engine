@@ -2839,25 +2839,13 @@ void Mod_LoadCubemapSamples( void )
 //-----------------------------------------------------------------------------
 void Mod_LoadSimpleWorldModel( const char *pMapBaseName )
 {
-#if defined( CSTRIKE15 )
-	// We only load the world imposter models for specific maps on cstrike15
-	if( !( V_stristr( pMapBaseName, "de_lake" ) ||
-		   V_stristr( pMapBaseName, "de_stmarc" ) ||
-		   V_stristr( pMapBaseName, "de_aztec" ) ) )
-	{
-		return;
-	}
-#else
-	// We only load the world imposter models for multiplayer maps on consoles
-	// Note: This seems super-sketchy, but apparently we use the map name to decide if we are co-op or not in portal 2.
-	if ( !V_stristr( pMapBaseName, "mp_coop_" ) && IsGameConsole() )
-	{
-		return;
-	}
-#endif
-
 	char modelPath[MAX_PATH];
 	V_snprintf( modelPath, MAX_PATH, "models/maps/%s/simpleworldmodel.mdl", pMapBaseName );
+
+	// Maps without an imposter model simply have no world imposter.
+	if ( !g_pFullFileSystem->FileExists( modelPath, "GAME" ) )
+		return;
+
 	char modelPathWater[MAX_PATH];
 	V_snprintf( modelPathWater, MAX_PATH, "models/maps/%s/simpleworldmodel_water.mdl", pMapBaseName );
 
@@ -5367,13 +5355,11 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 		Mod_LoadCubemapSamples();
 	}
 
-#if defined( PORTAL2 ) || defined( CSTRIKE15 )
 	{
 		MEM_ALLOC_CREDIT_("Mod_LoadSimpleWorldModel");
 		COM_TimestampedLog( "  Mod_LoadSimpleWorldModel" );
 		Mod_LoadSimpleWorldModel( m_szBaseName );
 	}
-#endif
 	{
 		MEM_ALLOC_CREDIT_("Mod_LoadGameLumpDict");
 		COM_TimestampedLog( "  Mod_LoadGameLumpDict" );

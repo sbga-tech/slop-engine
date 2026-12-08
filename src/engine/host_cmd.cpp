@@ -2538,24 +2538,12 @@ CON_COMMAND( killserver, "Shutdown the server." )
 	}
 }
 
-// [hpe:jason] Enable ENGINE_VOICE for Cstrike 1.5, all platforms
-#if defined( CSTRIKE15 ) 
-	ConVar voice_vox( "voice_vox", "false", FCVAR_DEVELOPMENTONLY ); // Controls open microphone (no push to talk) settings
-	#undef NO_ENGINE_VOICE
-#else
-	#define NO_ENGINE_VOICE
-#endif
-
-#ifdef NO_ENGINE_VOICE
-ConVar voice_ptt( "voice_ptt", "-1.0", FCVAR_DEVELOPMENTONLY ); // Time when ptt key was released, 0 means to keep transmitting voice
-#endif
-
+// Engine voice is always compiled; the client owns voice_vox.
 #if !defined(DEDICATED)
 void Host_VoiceRecordStart_f(void)
 {
-#ifdef NO_ENGINE_VOICE
-	voice_ptt.SetValue( 0 );
-#else
+	ConVarRef voice_vox( "voice_vox" );
+
 	if ( voice_vox.GetBool() == true )
 		return;
 
@@ -2582,14 +2570,12 @@ void Host_VoiceRecordStart_f(void)
 		}
 #endif
 	}
-#endif // #ifndef NO_ENGINE_VOICE
 }
 
 void Host_VoiceRecordStop_f( const CCommand &args )
 {
-#ifdef NO_ENGINE_VOICE
-	voice_ptt.SetValue( (float) Plat_FloatTime() );
-#else
+	ConVarRef voice_vox( "voice_vox" );
+
 	if ( voice_vox.GetBool() == true )
 		return;
 
@@ -2614,17 +2600,13 @@ void Host_VoiceRecordStop_f( const CCommand &args )
 		}
 #endif
 	}
-#endif // #ifndef NO_ENGINE_VOICE
 }
 #endif
 
 // TERROR: adding a toggle for voice
 void Host_VoiceToggle_f( const CCommand &args )
 {
-#ifdef NO_ENGINE_VOICE
-	voice_ptt.SetValue( (float) ( voice_ptt.GetFloat() ? 0.0f : Plat_FloatTime() ) );
-#endif
-#if !defined( DEDICATED ) && !defined( NO_ENGINE_VOICE )
+#if !defined( DEDICATED )
 #if !defined( NO_VOICE )
 	if ( GetBaseLocalClient().IsActive() )
 	{

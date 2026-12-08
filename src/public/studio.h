@@ -1953,12 +1953,7 @@ struct studiohwdata_t
 			return 0;
 
 		// On low GPU levels, we pull in the LOD transitions with a scale factor
-#ifdef CSTRIKE15
-		// Always slam the LOD transition scale factor to 1.0f in CS:GO. (Not that it should matter, we've disabled model LOD's, but just in case.)
-		float flSwitchPointModifier = 1.0f;
-#else
 		float flSwitchPointModifier = r_lod_switch_scale.IsValid() ? r_lod_switch_scale.GetFloat() : 1.0f;
-#endif
 
 		// shadow lod is specified on the last lod with a negative switch
 		// never consider shadow lod as viable candidate

@@ -1037,7 +1037,7 @@ void CEngineVGui::Init()
 		staticGameConsole->Initialize();
 #if defined( TOOLFRAMEWORK_VGUI_REFACTOR )
 		staticGameConsole->SetParent(staticEngineToolsPanel->GetVPanel());
-#elif !defined (CSTRIKE15)
+#else
 		staticGameConsole->SetParent(staticGameUIPanel->GetVPanel());
 #endif
 	}
@@ -1350,15 +1350,6 @@ void CEngineVGui::ActivateGameUI()
 	SetEngineVisible( false );
 
 	staticGameUIFuncs->OnGameUIActivated();
-	
-//Reapplying this hack so that the game doesn't pause when the player opens up the menu.
-//This existed initially but was removed with the Portal 2 integration.
-#if defined( CSTRIKE15 )
-	if ( sv.IsPlayingSoloAgainstBots() )
-	{
-		Cbuf_AddText( Cbuf_GetCurrentPlayer(), "pause\n" );
-	}
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -1394,10 +1385,8 @@ bool CEngineVGui::HideGameUI()
 		staticGameUIFuncs->OnGameUIHidden();
 	}
 
-#if defined (CSTRIKE15)
 	// Decouple the pause menu and console window: ensure we hide the console when the game UI is hidden (eg. when we hit ESC key)
 	HideConsole();
-#endif // CSTRIKE15
 
 	// Tracker 18820:  Pulling up options/console was perma-pausing the background levels, now we
 	//  unpause them when you hit the Esc key even though the UI remains...
