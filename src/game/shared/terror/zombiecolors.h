@@ -1,0 +1,13 @@
+// ZombieColors.h
+// Copyright 2005 Turtle Rock Studios, Inc.
+
+#ifndef ZOMBIECOLORS_H
+#define ZOMBIECOLORS_H
+
+#define ZOMBIE_COLOR_NORMAL		209, 199, 151, 255
+#define ZOMBIE_COLOR_TANK		128, 255, 128, 255
+#define ZOMBIE_COLOR_BOOMER		209, 78, 78, 255
+#define ZOMBIE_COLOR_SMOKER		209, 177, 78, 255
+#define ZOMBIE_COLOR_HUNTER		78, 140, 209, 255
+
+#endif // ZOMBIECOLORS_H

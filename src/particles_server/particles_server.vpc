@@ -1,0 +1,11 @@
+//--------------------------------------------------------------------------------
+//	PARTICLES.VPC
+//
+//  full particles.lib for the client.
+//-----------------------------------------------------------------------------
+
+$Macro PROJNAME "particles_server"
+$Macro EXTRADEFINES "SERVER_PARTICLE_LIB=1"
+
+
+$include "../particles/particles_inc.vpc"
