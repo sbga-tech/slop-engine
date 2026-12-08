@@ -15,6 +15,8 @@
 // #include <appframework/iappsystem.h>
 // #include <vphysics/constraints.h>
 
+class CPhysics2Shape;
+
 namespace Physics2
 {
 	struct ALIGN16 Bbox_t;

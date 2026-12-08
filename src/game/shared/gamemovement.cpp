@@ -901,7 +901,7 @@ CBaseHandle CGameMovement::TestPlayerPosition( const Vector& pos, int collisionG
 	UnlockTraceFilter( filter );
 	if ( (pm.contents & PlayerSolidMask()) && pm.m_pEnt )
 		return pm.m_pEnt->GetRefEHandle();
-	return INVALID_EHANDLE_INDEX;
+	return CBaseHandle( INVALID_EHANDLE );
 }
 
 
