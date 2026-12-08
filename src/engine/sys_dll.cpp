@@ -816,7 +816,10 @@ CTHREADLOCALINT g_bInSpew;
 
 static ConVar sys_minidumpspewlines( "sys_minidumpspewlines", "500", FCVAR_RELEASE, "Lines of crash dump console spew to keep." );
 
-static CUtlLinkedList< CUtlString > g_SpewHistory;
+// Deliberately never destroyed: engine statics still log while the CRT runs its exit handlers (the
+// 'missing shutdown function' report, s_Steam3Server's destructor), and a destroyed list would be
+// written through freed memory. The history lives as long as the process.
+static CUtlLinkedList< CUtlString > &g_SpewHistory = *new CUtlLinkedList< CUtlString >();
 static int g_nSpewLines = 1;
 static CThreadFastMutex g_SpewMutex;
 

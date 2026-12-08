@@ -167,6 +167,7 @@ private:
 
 	EngineState_t	m_nDLLState;
 	EngineState_t	m_nNextDLLState;
+	bool			m_bGameInitialized;	// Sys_InitGame succeeded, so Unload owes it a Sys_ShutdownGame
 
 	double			m_flCurrentTime;
 	float			m_flFrameTime;
@@ -199,6 +200,7 @@ CEngine::CEngine( void )
 {
 	m_nDLLState			= DLL_INACTIVE;
 	m_nNextDLLState		= DLL_INACTIVE;
+	m_bGameInitialized	= false;
 
 	m_flCurrentTime		= 0.0;
 	m_flFrameTime		= 0.0f;
@@ -226,7 +228,9 @@ void CEngine::Unload( void )
 {
 	// An engine whose Load never started has nothing to shut down. The dedicated server reaches this
 	// with no server.dll; the shutdown would take the client path and block in the vgui message loop.
-	if ( m_nDLLState == DLL_INACTIVE )
+	// The flag, not m_nDLLState, decides: quitting moves the state machine to DLL_INACTIVE before
+	// Unload runs, and that path still needs the full shutdown.
+	if ( !m_bGameInitialized )
 	{
 		return;
 	}
@@ -256,6 +260,7 @@ bool CEngine::Load( bool bDedicated, const char *rootdir )
 		bDedicated ) )
 	{
 		success = true;
+		m_bGameInitialized = true;
 
 		UpdateMaterialSystemConfig();
 	}
