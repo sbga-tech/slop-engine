@@ -24,6 +24,7 @@
 
 // MINBSPVERSION is the minimum acceptable version.  The engine will load MINBSPVERSION through BSPVERSION
 #define MINBSPVERSION 19
+#define MAXOLDBSPVERSION 20
 #define BSPVERSION 21
 
 
@@ -380,9 +381,26 @@ enum
 struct lump_t
 {
 	DECLARE_BYTESWAP_DATADESC();
+	int		version;		// default to zero
+	int		fileofs, filelen;
+	char	fourCC[4];		// default to ( char )0, ( char )0, ( char )0, ( char )0
+};
+
+struct Oldlump_t
+{
+	DECLARE_BYTESWAP_DATADESC();
 	int		fileofs, filelen;
 	int		version;		// default to zero
 	char	fourCC[4];		// default to ( char )0, ( char )0, ( char )0, ( char )0
+};
+
+struct dheaderOld_t
+{
+	DECLARE_BYTESWAP_DATADESC();
+	int			ident;
+	int			version;	
+	Oldlump_t	lumps[HEADER_LUMPS];
+	int			mapRevision;				// the map's revision (iteration, version) number (added BSPVERSION 6)
 };
 
 struct BSPHeader_t
@@ -393,6 +411,20 @@ struct BSPHeader_t
 	lump_t		lumps[HEADER_LUMPS];
 	int			mapRevision;				// the map's revision (iteration, version) number (added BSPVERSION 6)
 };
+
+inline void ConvertHeaderIfNecessary( BSPHeader_t *pHeader )
+{
+	if ( pHeader->m_nVersion <= MAXOLDBSPVERSION )
+	{
+		dheaderOld_t hdr = * ( dheaderOld_t * ) pHeader;
+		for( int i = 0; i < ARRAYSIZE( pHeader->lumps ); i++ )
+		{
+			pHeader->lumps[i].fileofs = hdr.lumps[i].fileofs;
+			pHeader->lumps[i].filelen = hdr.lumps[i].filelen;
+			pHeader->lumps[i].version = hdr.lumps[i].version;
+		}
+	}
+}
 
 // level feature flags
 #define LVLFLAGS_BAKED_STATIC_PROP_LIGHTING_NONHDR 0x00000001	// was processed by vrad with -staticproplighting, no hdr data

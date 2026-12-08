@@ -179,6 +179,8 @@ bool CRC_MapFile(CRC32_t *crcvalue, const char *pszFileName)
 		return false;
 	}
 
+	ConvertHeaderIfNecessary( &header );
+
 	if ( header.m_nVersion < MINBSPVERSION || header.m_nVersion > BSPVERSION )
 	{
 		g_pFileSystem->Close(fp);
