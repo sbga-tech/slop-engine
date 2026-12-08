@@ -39,9 +39,10 @@ template< class T >
 class CUtlVectorInitialized : public CUtlVector< T >
 {
 public:
-	CUtlVectorInitialized( T* pMemory, int numElements ) : CUtlVector< T >( pMemory, numElements )
+	// 2019's CUtlVector::SetSize() is a resize that default-constructs the new elements (SetCount), which
+	// would throw away the adopted array; the adopting constructor's initial count keeps it intact.
+	CUtlVectorInitialized( T* pMemory, int numElements ) : CUtlVector< T >( pMemory, numElements, numElements )
 	{
-		this->SetSize( numElements );
 	}
 };
 
