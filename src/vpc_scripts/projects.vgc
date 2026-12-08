@@ -850,7 +850,7 @@ $Project "materialobjects"
 
 $Project "materialsystem"
 {
-	"materialsystem/materialsystem.vpc" [$WINDOWS || $X360 || $DEDICATED || $PS3 || $POSIX]
+	"materialsystem/mod_impl/materialsystem_mod.vpc" [$WIN64]
 }
 
 $Project "matchmaking"
@@ -1355,9 +1355,19 @@ $Project "shadercompiler3"
 	"utils/shadercompiler3/shadercompiler3.vpc" [$WIN64]
 }
 
-$Project "shaderapidx9"
+$Project "shaderapidx12"
 {
-	"materialsystem/shaderapidx9/shaderapidx9.vpc" [$WINDOWS||$X360||$LINUX]
+	"materialsystem/shaderapidx12/shaderapidx12.vpc" [$WIN64]
+}
+
+$Project "nvngx_forwarder_dx12"
+{
+	"materialsystem/shaderapidx12/nvngx_forwarder/nvngx_forwarder_dx12.vpc" [$WIN64]
+}
+
+$Project "dx12_shaderconv"
+{
+	"thirdparty/dx12_shaderconv/dx12_shaderconv.vpc" [$WIN64]
 }
 
 $Project "togl"
@@ -1383,11 +1393,6 @@ $Project "shaderinfo"
 $Project "shaderlib"
 {
 	"materialsystem/shaderlib/shaderlib.vpc" [($WINDOWS || $X360 || $DEDICATED||$POSIX) && !$OSXALL]
-}
-
-$Project "shader_test"
-{
-	"materialsystem/stdshaders/shader_test.vpc" [$WINDOWS]
 }
 
 $Project "SMDExportMP"
@@ -1495,6 +1500,11 @@ $Project "stdshader_dx9"
 	"materialsystem/stdshaders/stdshader_dx9.vpc" [($WINDOWS||$X360||$POSIX) && !$OSXALL]
 }
 
+$Project "stdshader_dx12"
+{
+	"materialsystem/stdshaders_dx12/stdshader_dx12.vpc" [$WIN64]
+}
+
 $Project "SteamBackup"
 {
 	"SteamBackup/SteamBackup.vpc" [$WINDOWS]
@@ -1522,7 +1532,7 @@ $Project "subdbaker"
 
 $Project "studiorender"
 {
-	"studiorender/studiorender.vpc" [$WINDOWS || $X360 || $DEDICATED || $PS3 || $POSIX]
+	"studiorender/studiorender_mod.vpc" [$WIN64]
 }
 
 $Project "swig_datamodel_lib_python2.5"

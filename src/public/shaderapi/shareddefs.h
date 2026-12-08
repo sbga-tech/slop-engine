@@ -129,5 +129,14 @@ enum VertexTextureSampler_t
 #endif
 
 
+//-----------------------------------------------------------------------------
+// Texture stages, used only by fixed-function shading algorithms
+//-----------------------------------------------------------------------------
+enum TextureStage_t
+{
+	SHADER_TEXTURE_STAGE0 = 0,
+	SHADER_TEXTURE_STAGE1,
+};
+
 
 #endif // SHADERAPI_SHAREDDEFS_H

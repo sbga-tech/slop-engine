@@ -1,22 +1,26 @@
 // Build the owned material-system app system and DX12 host.
 $Macro SRCDIR "..\.."
-$Macro OUTBINNAME "materialsystem_mod"
+$Macro OUTBINNAME "materialsystem"
 $Macro OUTBINDIR "$SRCDIR\..\game\bin"
 $Include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
 
 $Configuration
 {
+	$General
+	{
+		$AdditionalProjectDependencies "tier1;tier2;mathlib;bitmap;vtf"
+	}
 	$Compiler
 	{
 		$Create/UsePrecompiledHeader "Not Using Precompiled Headers"
 		$ForceIncludes " "
 		$AdditionalOptions "$BASE /std:c++17"
 		$PreprocessorDefinitions "$BASE;NOMINMAX"
-		$AdditionalIncludeDirectories "$BASE;$SRCDIR"
+		$AdditionalIncludeDirectories "$SRCDIR\materialsystem\private;$BASE;$SRCDIR"
 	}
 }
 
-$Project "materialsystem_mod"
+$Project "materialsystem"
 {
 	$Folder "Source Files"
 	{

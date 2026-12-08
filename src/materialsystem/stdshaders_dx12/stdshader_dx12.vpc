@@ -24,7 +24,7 @@ $Configuration
 {
     $Compiler
     {
-        $AdditionalIncludeDirectories "$BASE;cpp;generated\inc;generated\cbuffers;$SRCDIR\materialsystem\shaderapidx12"
+        $AdditionalIncludeDirectories "$SRCDIR\materialsystem\private;$BASE;cpp;generated\inc;generated\cbuffers;$SRCDIR\materialsystem\shaderapidx12"
         $PreprocessorDefinitions "$BASE;STDSHADER_DX12_DLL_EXPORT;FAST_MATERIALVAR_ACCESS;GAME_SHADER_DLL;USE_ACTUAL_DX"
         $AdditionalOptions "$BASE /std:c++17"
         $Create/UsePrecompiledHeader "Not Using Precompiled Headers"

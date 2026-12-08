@@ -8,11 +8,11 @@ $Configuration
 {
     $General
     {
-        $AdditionalProjectDependencies "tier1;mathlib;dx12_shaderconv"
+        $AdditionalProjectDependencies "tier1;tier2;mathlib;dx12_shaderconv"
     }
     $Compiler
     {
-        $AdditionalIncludeDirectories "$BASE;$SRCDIR;$SRCDIR\thirdparty\tracy\public;$SRCDIR\thirdparty\upscalers\xess\inc;$SRCDIR\thirdparty\upscalers\fidelityfx2\include;$SRCDIR\thirdparty\upscalers\ngx\include;$SRCDIR\thirdparty\upscalers\streamline\include"
+        $AdditionalIncludeDirectories "$SRCDIR\materialsystem\private;$BASE;$SRCDIR;$SRCDIR\thirdparty\tracy\public;$SRCDIR\thirdparty\upscalers\xess\inc;$SRCDIR\thirdparty\upscalers\fidelityfx2\include;$SRCDIR\thirdparty\upscalers\ngx\include;$SRCDIR\thirdparty\upscalers\streamline\include"
         $AdditionalOptions "$BASE /std:c++17"
         $EnableC++Exceptions "Yes (/EHsc)"
         $Create/UsePrecompiledHeader "Not Using Precompiled Headers"
@@ -86,7 +86,6 @@ $Project "shaderapidx12"
         $File "studio_casters_dx12.cpp"
         $File "lighting_dx12.cpp"
         $File "highres_lightmaps_dx12.cpp"
-        $File "hlight_engine_bridge.cpp"
         $File "$SRCDIR\public\zip_utils.cpp"
         $File "upscaler_dx12.cpp"
         $File "compute_dx12.cpp"
@@ -96,52 +95,6 @@ $Project "shaderapidx12"
         $File "mesh_dx12.cpp"
         $File "vertex_layout_dx12.cpp"
         $File "vballoctracker_dx12.cpp"
-    }
-    $Folder "Native Entry Hooks"
-    {
-        $File "$SRCDIR\thirdparty\minhook\src\hook.c"
-        {
-            $Configuration
-            {
-                $Compiler
-                {
-                    $AdditionalOptions "/std:c17"
-                    $DisableSpecificWarnings "$BASE;4310"
-                }
-            }
-        }
-        $File "$SRCDIR\thirdparty\minhook\src\buffer.c"
-        {
-            $Configuration
-            {
-                $Compiler
-                {
-                    $AdditionalOptions "/std:c17"
-                }
-            }
-        }
-        $File "$SRCDIR\thirdparty\minhook\src\trampoline.c"
-        {
-            $Configuration
-            {
-                $Compiler
-                {
-                    $AdditionalOptions "/std:c17"
-                    $DisableSpecificWarnings "$BASE;4244"
-                }
-            }
-        }
-        $File "$SRCDIR\thirdparty\minhook\src\hde\hde64.c"
-        {
-            $Configuration
-            {
-                $Compiler
-                {
-                    $AdditionalOptions "/std:c17"
-                    $DisableSpecificWarnings "$BASE;4701"
-                }
-            }
-        }
     }
     $Folder "Header Files"
     {
@@ -198,6 +151,6 @@ $Project "shaderapidx12"
         $Lib mathlib
         $Lib tier2
         $Lib dx12_shaderconv
-        $Lib "$LIBCOMMON\bzip2"
+        $Lib "$SRCDIR\lib\common\vc14\x64\bzip2"
     }
 }

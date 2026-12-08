@@ -1,6 +1,6 @@
 // Native studio rendering through the public Source material system.
 $Macro SRCDIR ".."
-$Macro OUTBINNAME "studiorender_mod"
+$Macro OUTBINNAME "studiorender"
 $Macro OUTBINDIR "$SRCDIR\..\game\bin"
 $Include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
 
@@ -8,18 +8,19 @@ $Configuration
 {
 	$General
 	{
-		$AdditionalProjectDependencies "tier1;mathlib"
+		$AdditionalProjectDependencies "tier1;tier2;mathlib"
 	}
 	$Compiler
 	{
 		$Create/UsePrecompiledHeader "Not Using Precompiled Headers"
 		$ForceIncludes " "
 		$AdditionalOptions "$BASE /std:c++17"
+		$AdditionalIncludeDirectories "$SRCDIR\materialsystem\private;$BASE"
 		$PreprocessorDefinitions "$BASE;NOMINMAX"
 	}
 }
 
-$Project "studiorender_mod"
+$Project "studiorender"
 {
 	$Folder "Source Files"
 	{
