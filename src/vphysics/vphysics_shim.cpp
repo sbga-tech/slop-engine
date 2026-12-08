@@ -411,6 +411,19 @@ void *CPhysicsShim::QueryInterface( const char *pInterfaceName )
 		return static_cast<IPhysics *>( this );
 	}
 
+	// The engine hands the game DLL g_AppSystemFactory as its physics factory (engine/sv_main.cpp), so the
+	// collision and surface-props interfaces have to be answered here as well as through the module's
+	// exported CreateInterface; CPhysicsHook::Init asks for all three and fails without them.
+	if ( !V_stricmp( pInterfaceName, VPHYSICS_COLLISION_INTERFACE_VERSION ) )
+	{
+		return static_cast<IPhysicsCollision *>( m_pCollision );
+	}
+
+	if ( !V_stricmp( pInterfaceName, VPHYSICS_SURFACEPROPS_INTERFACE_VERSION ) )
+	{
+		return static_cast<IPhysicsSurfaceProps *>( m_pSurfaceProps );
+	}
+
 	return NULL;
 }
 
