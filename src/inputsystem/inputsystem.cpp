@@ -263,8 +263,10 @@ InitReturnVal_t CInputSystem::Init()
 	initKeymap();
 #endif
 
+    // The Steam client API comes up on the first PollInputState. A dedicated server never polls input, so it
+    // never opens a Steam user pipe that nothing would shut down before process exit.
     m_unNumSteamControllerConnected = 0;
-    m_bSteamController = InitializeSteamControllers();
+    m_bSteamController = false;
 
 	if ( CommandLine()->HasParm( "-noime" ) )
 	{
