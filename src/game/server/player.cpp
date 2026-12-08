@@ -8500,7 +8500,7 @@ Reverting temporarily for milestone.
 		SendPropEHandle		( SENDINFO(m_hPostProcessCtrl) ),
 		SendPropEHandle		( SENDINFO(m_hColorCorrectionCtrl) ),
 
-		SendPropEHandle( SENDINFO_STRUCTELEM( m_PlayerFog.m_hCtrl ) ),
+		SendPropEHandle( SENDINFO_STRUCTELEM_PLAIN( m_PlayerFog.m_hCtrl ) ),
 
 		SendPropEHandle	(SENDINFO( m_hViewEntity)),
 

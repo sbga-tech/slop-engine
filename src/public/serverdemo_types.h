@@ -15,6 +15,47 @@
 #include "toolframework/itoolframework.h"
 #include "tools/bonelist.h"
 
+// L4D2 recording state, used by the server demo packets below (2019 moved it client-side).
+// NOTE: This is going to go away soon...
+struct BaseAnimatingOverlayRecordingState_t
+{
+	BaseAnimatingOverlayRecordingState_t() : m_nLayers(0) {}
+
+	enum
+	{
+		MAX_OVERLAYS = 15,
+	};
+
+	uint8 m_nLayers;
+
+	struct LayerData
+	{
+		float		m_flWeight;
+		int			m_nSequence;
+		float		m_flPrevCycle;
+		float		m_flCycle;
+		int			m_nOrder;
+		float		m_flPlaybackRate;
+		float		m_flLayerAnimtime;
+		float		m_flLayerFadeOuttime;
+	}
+	m_layers[MAX_OVERLAYS];
+
+	// Returns the size of the instance based on how many layers are active
+	uint GetWriteSize() const
+	{
+		uint iNumActiveLayers = 0;
+		for ( int i = 0; i < m_nLayers; ++i )
+		{
+			if ( m_layers[ i ].m_flWeight > 0.0f )
+			{
+				iNumActiveLayers = i + 1;
+			}
+		}
+		return sizeof( m_nLayers ) + iNumActiveLayers * sizeof( LayerData );
+	}
+};
+
 //------------------------------------------------------------------------------------------------------------------------
 
 #define SERVER_DEMO_MAGIC_NUMBER		0xBADC0FFE

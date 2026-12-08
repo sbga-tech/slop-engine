@@ -89,6 +89,7 @@ public:
 	virtual int				GetCollisionGroup() const;
 	virtual void			WorldSpaceSurroundingBounds( Vector *pVecMins, Vector *pVecMaxs );
 	virtual bool			ShouldTouchTrigger( int triggerSolidFlags ) const;
+	virtual uint			GetRequiredTriggerFlags() const; // 2019 shape: supersedes ShouldTouchTrigger
 	virtual const matrix3x4_t *GetRootParentToWorldTransform() const;
 	virtual IPhysicsObject	*GetVPhysicsObject() const;
 

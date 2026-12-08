@@ -66,6 +66,9 @@
 
 #include "dt_send.h"
 
+// L4D2's form of the struct-element macro; 2019's SENDINFO_STRUCTELEM is the NetworkVar one.
+#define SENDINFO_STRUCTELEM_PLAIN(varName)		#varName, offsetof(currentSendDTClass, varName), sizeof(((currentSendDTClass*)0)->varName.m_Value)
+
 // Shared header between the client DLL and the game DLLs
 #include "shareddefs.h"
 #include "ehandle.h"

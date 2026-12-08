@@ -16,6 +16,7 @@ class IPhysicsSurfaceProps;
 class IPhysicsCollision;
 class IPhysicsObject;
 class IPhysicsObjectPairHash;
+class IPhysics2World;
 class CSoundPatch;
 
 

@@ -37,6 +37,7 @@
 
 #define CONTENTS_TESTFOGVOLUME	0x100
 #define CONTENTS_UNUSED			0x200	
+#define CONTENTS_IGNORE_GHOSTS	0x200	// L4D2; 2019 calls the same bit CONTENTS_UNUSED
 
 // unused 
 // NOTE: If it's visible, grab from the top + update LAST_VISIBLE_CONTENTS
