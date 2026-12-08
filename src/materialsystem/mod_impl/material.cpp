@@ -86,7 +86,7 @@ VmtCaps CurrentVmtCaps()
 	const ConVarRef gpuLevel( "gpu_level", true );
 	const ConVarRef lowFill( "mat_reduceparticles", true );
 	return { hw.GetDXSupportLevel(), gpuLevel.IsValid() ? gpuLevel.GetInt() : 3,
-	    hw.SupportsPixelShaders_2_b(), hw.GetHDRType() != HDR_TYPE_NONE,
+	    hw.GetDXSupportLevel() >= 92, hw.GetHDRType() != HDR_TYPE_NONE,
 	    hw.UsesSRGBCorrectBlending(), lowFill.IsValid() && lowFill.GetBool() };
 }
 
@@ -1124,14 +1124,23 @@ void CMaterial::RecomputeStateSnapshots()
 bool CMaterial::IsTranslucent()
 {
 	auto &state = CachedEntry( *this );
-	auto *shader = state.shader;
-	if ( !shader )
+	const IMaterialVar *alpha = Param( state.Selected(), state.alpha );
+	return IsTranslucentUnderModulation( alpha ? alpha->GetFloatValueFast() : 1.0f );
+}
+
+bool CMaterial::IsTranslucentUnderModulation( float alphaModulation ) const
+{
+	auto &state = CachedEntry( const_cast<CMaterial &>( *this ) );
+	if ( !state.shader )
 		return false;
 	const uint32 flags = state.Flags( state.flags );
-	const IMaterialVar *alpha = Param( state.Selected(), state.alpha );
-	const bool modulated = alpha && alpha->GetFloatValueFast() < 1.0f &&
-	    !( flags & ( MATERIAL_VAR_NOALPHAMOD | MATERIAL_VAR_IGNORE_ALPHA_MODULATION ) );
-	return state.Info().translucent || modulated || shader->IsTranslucent( state.Selected().Base() );
+	if ( flags & MATERIAL_VAR_ALPHA_MODIFIED_BY_PROXY )
+		return true;
+	const uint32 pseudo = MATERIAL_VAR_TRANSLUCENT | MATERIAL_VAR_PSEUDO_TRANSLUCENT;
+	if ( ( flags & pseudo ) == pseudo )
+		return false;
+	return state.Info().translucent || alphaModulation < 1.0f ||
+	    state.shader->IsTranslucent( state.Selected().Base() );
 }
 
 bool CMaterial::IsAlphaTested()
@@ -1151,10 +1160,6 @@ VertexFormat_t CMaterial::GetVertexFormat() const
 	return CachedEntry( const_cast<CMaterial &>( *this ) ).Info().vertexFormat;
 }
 
-MorphFormat_t CMaterial::GetMorphFormat() const
-{
-	return CachedEntry( const_cast<CMaterial &>( *this ) ).Info().morphFormat;
-}
 
 bool CMaterial::HasProxy() const
 {
@@ -1320,15 +1325,6 @@ bool CMaterial::IsErrorMaterial() const
 	return m_State->isError || m_State->failed || ( m_State->page && m_State->page->IsErrorMaterial() );
 }
 
-void CMaterial::SetUseFixedFunctionBakedLighting( bool enable )
-{
-	auto &state = CMaterialRegistry::Get( ResolvedMaterial( *this ) );
-	const uint32 bit = MATERIAL_VAR2_USE_FIXED_FUNCTION_BAKED_LIGHTING;
-	const uint32 flags = state.Flags( state.flags2 );
-	SetFlagVar( Param( state.Selected(), state.flags2 ), enable ? flags | bit : flags & ~bit );
-	SetFlagVar( Param( state.Selected(), state.flagsDefined2 ), state.Flags( state.flagsDefined2 ) | bit );
-}
-
 float CMaterial::GetAlphaModulation()
 {
 	auto &state = CMaterialRegistry::Get( ResolvedMaterial( *this ) );
@@ -1374,14 +1370,9 @@ bool CMaterial::IsSpriteCard()
 	return ( state.Flags( state.flags2 ) & MATERIAL_VAR2_IS_SPRITECARD ) != 0;
 }
 
-void CMaterial::CallBindProxy( void *proxyData )
+void CMaterial::CallBindProxy( void *proxyData, ICallQueue * )
 {
 	CMaterialRegistry::Get( ResolvedMaterial( *this ) ).proxies.Bind( proxyData );
-}
-
-IMaterial *CMaterial::CheckProxyReplacement( void * )
-{
-	return CMaterialRegistry::Get( ResolvedMaterial( *this ) ).proxies.Replacement( *this );
 }
 
 void CMaterial::RefreshPreservingMaterialVars()
@@ -1409,9 +1400,15 @@ bool CMaterial::WasReloadedFromWhitelist()
 	return m_State->fromWhitelist || ( m_State->page && m_State->page->WasReloadedFromWhitelist() );
 }
 
-bool CMaterial::IsPrecached() const
+bool CMaterial::SetTempExcluded( bool, int )
 {
-	return m_State->ready || ( m_State->page && m_State->page->IsPrecached() );
+	// Our textures are never temp-excluded: streaming decides residency, not reference counts.
+	return true;
+}
+
+int CMaterial::GetReferenceCount() const
+{
+	return m_State->references;
 }
 
 void CMaterial::GetLowResColorSample( float s, float t, float *color ) const

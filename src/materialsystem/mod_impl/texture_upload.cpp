@@ -404,7 +404,7 @@ void SetTextureSampler( const TextureState &state, ShaderAPITextureHandle_t hand
 			min = SHADER_TEXFILTERMODE_NEAREST_MIPMAP_NEAREST;
 		else if ( ( flags & TEXTUREFLAGS_ANISOTROPIC ) || g_config.m_nForceAnisotropicLevel > 1 )
 			min = SHADER_TEXFILTERMODE_ANISOTROPIC;
-		else if ( ( flags & TEXTUREFLAGS_TRILINEAR ) || g_config.ForceTrilinear() )
+		else if ( ( flags & TEXTUREFLAGS_TRILINEAR ) || g_config.m_nForceAnisotropicLevel == 1 )
 			min = SHADER_TEXFILTERMODE_LINEAR_MIPMAP_LINEAR;
 		else
 			min = SHADER_TEXFILTERMODE_LINEAR_MIPMAP_NEAREST;
@@ -426,7 +426,7 @@ bool UploadFileTexture( CTexture &texture, const CVtfReader &reader, uint32 flag
 	state.m_Frames = info.m_nFrameCount;
 	state.m_AuthoredMips = info.m_nMipCount;
 	state.m_AuthoredFaces = info.m_nFaceCount;
-	const bool cube = texture.IsCubeMap() && HardwareCaps().SupportsCubeMaps();
+	const bool cube = texture.IsCubeMap();
 	const bool mipmapped = !( state.m_Flags & TEXTUREFLAGS_NOMIP ) &&
 	    ( !cube || HardwareCaps().SupportsMipmappedCubemaps() );
 	const int streamSkip = ( state.m_Flags & TEXTUREFLAGS_STREAMABLE ) == TEXTUREFLAGS_STREAMABLE_COARSE ?

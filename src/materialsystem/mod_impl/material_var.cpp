@@ -445,6 +445,14 @@ ITexture *CMaterialVar::GetTextureValue()
 	return &ErrorTexture();
 }
 
+bool CMaterialVar::IsTextureValueInternalEnvCubemap() const
+{
+	auto &var = CMaterialVarBank::Current( const_cast<CMaterialVar &>( *this ) );
+	if ( !var.IsTexture() )
+		EnsureMaterialTextures( var.m_State->material );
+	return var.IsTexture() && var.m_State->localCubemap;
+}
+
 const char *CMaterialVar::GetName() const
 {
 	return m_State->name;

@@ -53,7 +53,7 @@ CUtlVector<Lookup *> s_Order[2];
 bool s_Dirty[2]{};
 thread_local bool s_ReplayingPacket;
 
-Lookup *FindLookup( ColorCorrectionHandle_t handle )
+Lookup *LookupForHandle( ColorCorrectionHandle_t handle )
 {
 	for ( auto *lookup : s_Lookups )
 		if ( lookup->handle == handle )
@@ -175,7 +175,7 @@ ColorCorrectionHandle_t CColorCorrectionSystem::AddLookup( const char *name )
 	if ( handle == kDefault )
 		return handle;
 	MaterialTransaction transaction;
-	if ( FindLookup( handle ) )
+	if ( LookupForHandle( handle ) )
 		return kDuplicate;
 
 	const uint32 flags = TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_NOLOD | TEXTUREFLAGS_SINGLECOPY |
@@ -204,10 +204,18 @@ ColorCorrectionHandle_t CColorCorrectionSystem::AddLookup( const char *name )
 	return handle;
 }
 
+ColorCorrectionHandle_t CColorCorrectionSystem::FindLookup( const char *name )
+{
+	const auto handle = LookupHandle( name );
+	if ( handle == kDefault )
+		return handle;
+	return LookupForHandle( handle ) ? handle : ColorCorrectionHandle_t( 0 );
+}
+
 bool CColorCorrectionSystem::RemoveLookup( ColorCorrectionHandle_t handle )
 {
 	MaterialTransaction transaction;
-	if ( auto *lookup = FindLookup( handle ) )
+	if ( auto *lookup = LookupForHandle( handle ) )
 	{
 		s_Lookups.FindAndRemove( lookup );
 		for ( int bank = 0; bank < 2; ++bank )
@@ -221,7 +229,7 @@ bool CColorCorrectionSystem::RemoveLookup( ColorCorrectionHandle_t handle )
 void CColorCorrectionSystem::SetLookupWeight( ColorCorrectionHandle_t handle, float weight )
 {
 	const bool immediate = IsImmediate();
-	auto *lookup = handle == kDefault ? nullptr : FindLookup( handle );
+	auto *lookup = handle == kDefault ? nullptr : LookupForHandle( handle );
 	if ( handle != kDefault && !lookup )
 		return;
 	const int bank = immediate ? kReplay : kProducer;
@@ -254,7 +262,7 @@ float CColorCorrectionSystem::GetLookupWeight( ColorCorrectionHandle_t handle )
 	const int bank = ReadBank();
 	if ( handle == kDefault )
 		return m_State->m_DefaultWeight[bank];
-	const auto *lookup = FindLookup( handle );
+	const auto *lookup = LookupForHandle( handle );
 	return lookup ? lookup->weights[bank] : 0.0f;
 }
 
@@ -269,14 +277,14 @@ float CColorCorrectionSystem::GetLookupWeight( int index )
 
 void CColorCorrectionSystem::LockLookup()
 {
-	if ( !FindLookup( m_State->m_Unnamed ) )
+	if ( !LookupForHandle( m_State->m_Unnamed ) )
 		AddLookup( "unnamed" );
 	LockLookup( m_State->m_Unnamed );
 }
 
 void CColorCorrectionSystem::LockLookup( ColorCorrectionHandle_t handle )
 {
-	if ( auto *lookup = FindLookup( handle ) )
+	if ( auto *lookup = LookupForHandle( handle ) )
 	{
 		Assert( !lookup->locked );
 		lookup->locked = true;
@@ -288,13 +296,15 @@ void CColorCorrectionSystem::UnlockLookup()
 	UnlockLookup( m_State->m_Unnamed );
 }
 
-void CColorCorrectionSystem::UnlockLookup( ColorCorrectionHandle_t handle )
+void CColorCorrectionSystem::UnlockLookup( ColorCorrectionHandle_t handle, bool bDownload )
 {
-	auto *lookup = FindLookup( handle );
+	auto *lookup = LookupForHandle( handle );
 	if ( !lookup )
 		return;
 	Assert( lookup->locked );
 	lookup->locked = false;
+	if ( !bDownload )
+		return;
 	if ( IsImmediate() )
 		ReplayColorCorrectionUpload( handle, lookup->edit );
 	else
@@ -312,7 +322,7 @@ void CColorCorrectionSystem::SetLookup( RGBX5551_t color, color24 value )
 
 void CColorCorrectionSystem::SetLookup( ColorCorrectionHandle_t handle, RGBX5551_t color, color24 value )
 {
-	if ( auto *lookup = FindLookup( handle ) )
+	if ( auto *lookup = LookupForHandle( handle ) )
 	{
 		Assert( lookup->locked );
 		lookup->edit[ColorIndex( color )] = value;
@@ -321,7 +331,7 @@ void CColorCorrectionSystem::SetLookup( ColorCorrectionHandle_t handle, RGBX5551
 
 color24 CColorCorrectionSystem::GetLookup( RGBX5551_t color )
 {
-	if ( !FindLookup( m_State->m_Unnamed ) )
+	if ( !LookupForHandle( m_State->m_Unnamed ) )
 		AddLookup( "unnamed" );
 	return GetLookup( m_State->m_Unnamed, color );
 }
@@ -330,7 +340,7 @@ color24 CColorCorrectionSystem::GetLookup( ColorCorrectionHandle_t handle, RGBX5
 {
 	if ( handle == kDefault )
 		return ConvertToColor24( color );
-	const auto *lookup = FindLookup( handle );
+	const auto *lookup = LookupForHandle( handle );
 	return lookup ? lookup->edit[ColorIndex( color )] : color24{};
 }
 
@@ -341,7 +351,7 @@ void CColorCorrectionSystem::LoadLookup( const char *name )
 
 void CColorCorrectionSystem::LoadLookup( ColorCorrectionHandle_t handle, const char *name )
 {
-	auto *lookup = FindLookup( handle );
+	auto *lookup = LookupForHandle( handle );
 	if ( !lookup )
 		return;
 	Assert( lookup->locked );
@@ -362,7 +372,7 @@ void CColorCorrectionSystem::CopyLookup( const color24 *colors )
 
 void CColorCorrectionSystem::CopyLookup( ColorCorrectionHandle_t handle, const color24 *colors )
 {
-	if ( auto *lookup = FindLookup( handle ) )
+	if ( auto *lookup = LookupForHandle( handle ) )
 	{
 		Assert( lookup->locked );
 		memcpy( lookup->edit, colors, sizeof( lookup->edit ) );
@@ -376,7 +386,7 @@ void CColorCorrectionSystem::ResetLookup()
 
 void CColorCorrectionSystem::ResetLookup( ColorCorrectionHandle_t handle )
 {
-	if ( auto *lookup = FindLookup( handle ) )
+	if ( auto *lookup = LookupForHandle( handle ) )
 	{
 		Assert( lookup->locked );
 		for ( int i = 0; i < kColors; ++i )
@@ -443,7 +453,7 @@ color24 CColorCorrectionSystem::ConvertToColor24( RGBX5551_t color )
 
 void CColorCorrectionSystem::SetResetable( ColorCorrectionHandle_t handle, bool resettable )
 {
-	auto *lookup = FindLookup( handle );
+	auto *lookup = LookupForHandle( handle );
 	if ( !lookup )
 		return;
 	if ( !IsImmediate() )
@@ -500,11 +510,16 @@ void CColorCorrectionSystem::GetCurrentColorCorrection( ShaderColorCorrectionInf
 
 void ReplayColorCorrectionUpload( ColorCorrectionHandle_t handle, const void *colors )
 {
-	auto *lookup = FindLookup( handle );
+	auto *lookup = LookupForHandle( handle );
 	if ( !lookup )
 		return;
 	memcpy( lookup->regenerator->m_Colors, colors, sizeof( lookup->regenerator->m_Colors ) );
 	DownloadTextureNow( *lookup->texture, nullptr, 0 );
+}
+
+void CColorCorrectionSystem::OnProceduralRegenComplete( ColorCorrectionHandle_t )
+{
+	// Xbox-only volume bookkeeping in 2019; the lookup volume is always retained on PC.
 }
 
 void ReplayColorCorrectionPacket( const PacketHeader &header )

@@ -481,20 +481,19 @@ public:
 	int ShaderParamCount() const override;
 	IMaterialVar **GetShaderParams() override;
 	bool IsErrorMaterial() const override;
-	void SetUseFixedFunctionBakedLighting( bool bEnable ) override;
 	float GetAlphaModulation() override;
 	void GetColorModulation( float *r, float *g, float *b ) override;
-	MorphFormat_t GetMorphFormat() const override;
+	bool IsTranslucentUnderModulation( float fAlphaModulation = 1.0f ) const override;
 	IMaterialVar *FindVarFast( char const *pVarName, unsigned int *pToken ) override;
 	void SetShaderAndParams( KeyValues *pKeyValues ) override;
 	const char *GetShaderName() const override;
 	void DeleteIfUnreferenced() override;
 	bool IsSpriteCard() override;
-	void CallBindProxy( void *proxyData ) override;
-	IMaterial *CheckProxyReplacement( void *proxyData ) override;
+	void CallBindProxy( void *proxyData, ICallQueue *pCallQueue ) override;
 	void RefreshPreservingMaterialVars() override;
 	bool WasReloadedFromWhitelist() override;
-	bool IsPrecached() const override;
+	bool SetTempExcluded( bool bSet, int nExcludedDimensionLimit = 0 ) override;
+	int GetReferenceCount() const override;
 
 private:
 	friend class CMaterialRegistry;
@@ -510,6 +509,7 @@ public:
 	~CMaterialVar();
 
 	ITexture *GetTextureValue() override;
+	bool IsTextureValueInternalEnvCubemap() const override;
 	char const *GetName() const override;
 	MaterialVarSym_t GetNameAsSymbol() const override;
 	void SetFloatValue( float val ) override;
@@ -565,7 +565,7 @@ public:
 	void *GetResourceData( uint32 eDataType, size_t *pNumBytes ) const override;
 	void IncrementReferenceCount() override;
 	void DecrementReferenceCount() override;
-	void SetTextureRegenerator( ITextureRegenerator *pTextureRegen ) override;
+	void SetTextureRegenerator( ITextureRegenerator *pTextureRegen, bool releaseExisting = true ) override;
 	void Download( Rect_t *pRect = 0, int nAdditionalCreationFlags = 0 ) override;
 	int GetApproximateVidMemBytes() const override;
 	bool IsError() const override;
@@ -573,72 +573,34 @@ public:
 	int GetMappingDepth() const override;
 	int GetActualDepth() const override;
 	ImageFormat GetImageFormat() const override;
-	NormalDecodeMode_t GetNormalDecodeMode() const override;
 	bool IsRenderTarget() const override;
 	bool IsCubeMap() const override;
 	bool IsNormalMap() const override;
 	bool IsProcedural() const override;
+	bool IsDefaultPool() const override;
 	void DeleteIfUnreferenced() override;
 	void SwapContents( ITexture *pOther ) override;
 	unsigned int GetFlags() const override;
 	void ForceLODOverride( int iNumLodsOverrideUpOrDown ) override;
-	bool SaveToFile( const char *fileName ) override;
-	void CopyToStagingTexture( ITexture *pDstTex ) override;
-	void SetErrorTexture( bool bIsErrorTexture ) override;
-	bool BDownload( Rect_t *pRect = 0, int nAdditionalCreationFlags = 0 ) override;
+	void ForceExcludeOverride( int iExcludeOverride ) override;
+	void AddDownsizedSubTarget( const char *szName, int iDownsizePow2, MaterialRenderTargetDepth_t depth ) override;
+	void SetActiveSubTarget( const char *szName ) override;
+	int GetReferenceCount() const override;
+	bool IsTempExcluded() const override;
+	bool CanBeTempExcluded() const override;
+	bool FinishAsyncDownload( AsyncTextureContext_t *pContext, void *pData, int nNumReadBytes, bool bAbort,
+	    float flMaxTimeMs ) override;
+	bool IsForceExcluded() const override;
+	bool ClearForceExclusion() override;
+	void ExcludeTextureFromForceIntoHardware( bool bExclude ) override;
+	bool IsExcludedFromForceIntoHardware() const override;
+
+	// Internal writers, not part of the external texture interface.
+	bool BDownload( Rect_t *pRect = 0, int nAdditionalCreationFlags = 0 );
+	void SetErrorTexture( bool bIsErrorTexture );
 
 private:
 	friend struct TextureAccess;
-	struct State;
-	State *m_State;
-};
-
-// Immediate geometry uses the actual device objects. Only the producer mesh needs its own dual vptrs.
-class CQueuedMesh final : public IMesh
-{
-public:
-	CQueuedMesh();
-	~CQueuedMesh() override;
-
-	int VertexCount() const override;
-	VertexFormat_t GetVertexFormat() const override;
-	bool IsDynamic() const override;
-	void BeginCastBuffer( VertexFormat_t format ) override;
-	void EndCastBuffer() override;
-	int GetRoomRemaining() const override;
-	bool Lock( int nVertexCount, bool bAppend, VertexDesc_t &desc ) override;
-	void Unlock( int nVertexCount, VertexDesc_t &desc ) override;
-	void Spew( int nVertexCount, const VertexDesc_t &desc ) override;
-	void ValidateData( int nVertexCount, const VertexDesc_t &desc ) override;
-	int IndexCount() const override;
-	MaterialIndexFormat_t IndexFormat() const override;
-	void BeginCastBuffer( MaterialIndexFormat_t format ) override;
-	bool Lock( int nMaxIndexCount, bool bAppend, IndexDesc_t &desc ) override;
-	void Unlock( int nWrittenIndexCount, IndexDesc_t &desc ) override;
-	void ModifyBegin( bool bReadOnly, int nFirstIndex, int nIndexCount, IndexDesc_t &desc ) override;
-	void ModifyEnd( IndexDesc_t &desc ) override;
-	void Spew( int nIndexCount, const IndexDesc_t &desc ) override;
-	void ValidateData( int nIndexCount, const IndexDesc_t &desc ) override;
-	void SetPrimitiveType( MaterialPrimitiveType_t type ) override;
-	void Draw( int nFirstIndex = -1, int nIndexCount = 0 ) override;
-	void SetColorMesh( IMesh *pColorMesh, int nVertexOffset ) override;
-	void Draw( CPrimList *pLists, int nLists ) override;
-	void CopyToMeshBuilder( int iStartVert, int nVerts, int iStartIndex, int nIndices, int indexOffset,
-	    CMeshBuilder &builder ) override;
-	void Spew( int nVertexCount, int nIndexCount, const MeshDesc_t &desc ) override;
-	void ValidateData( int nVertexCount, int nIndexCount, const MeshDesc_t &desc ) override;
-	void LockMesh( int nVertexCount, int nIndexCount, MeshDesc_t &desc ) override;
-	void ModifyBegin( int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount, MeshDesc_t &desc ) override;
-	void ModifyEnd( MeshDesc_t &desc ) override;
-	void UnlockMesh( int nVertexCount, int nIndexCount, MeshDesc_t &desc ) override;
-	void ModifyBeginEx( bool bReadOnly, int nFirstVertex, int nVertexCount, int nFirstIndex, int nIndexCount,
-	    MeshDesc_t &desc ) override;
-	void SetFlexMesh( IMesh *pMesh, int nVertexOffset ) override;
-	void DisableFlexMesh() override;
-	void MarkAsDrawn() override;
-	unsigned ComputeMemoryUsed() override;
-
-private:
 	struct State;
 	State *m_State;
 };
@@ -702,7 +664,7 @@ public:
 	void LockLookup() override;
 	void LockLookup( ColorCorrectionHandle_t handle ) override;
 	void UnlockLookup() override;
-	void UnlockLookup( ColorCorrectionHandle_t handle ) override;
+	void UnlockLookup( ColorCorrectionHandle_t handle, bool bDownload = true ) override;
 	void SetLookup( RGBX5551_t inColor, color24 outColor ) override;
 	void SetLookup( ColorCorrectionHandle_t handle, RGBX5551_t inColor, color24 outColor ) override;
 	color24 GetLookup( RGBX5551_t inColor ) override;
@@ -721,6 +683,8 @@ public:
 	void SetResetable( ColorCorrectionHandle_t handle, bool bResetable ) override;
 	void EnableColorCorrection( bool bEnable ) override;
 	void GetCurrentColorCorrection( ShaderColorCorrectionInfo_t *pInfo ) override;
+	void OnProceduralRegenComplete( ColorCorrectionHandle_t handle ) override;
+	ColorCorrectionHandle_t FindLookup( const char *pName ) override;
 
 private:
 	struct State;

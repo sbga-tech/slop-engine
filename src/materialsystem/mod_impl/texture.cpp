@@ -1,7 +1,6 @@
 // Own texture identity, aliases, residency and native handle views.
 
 #include "texture_internal.h"
-#include "bitmap/tgawriter.h"
 #include "filesystem.h"
 #include "ifilelist.h"
 #include "shaderapi/IShaderDevice.h"
@@ -457,11 +456,6 @@ ImageFormat CTexture::GetImageFormat() const
 	return m_State->m_Format;
 }
 
-NormalDecodeMode_t CTexture::GetNormalDecodeMode() const
-{
-	return NORMAL_DECODE_NONE;
-}
-
 bool CTexture::IsRenderTarget() const
 {
 	return ( GetFlags() & TEXTUREFLAGS_RENDERTARGET ) != 0;
@@ -480,6 +474,11 @@ bool CTexture::IsNormalMap() const
 bool CTexture::IsProcedural() const
 {
 	return ( GetFlags() & TEXTUREFLAGS_PROCEDURAL ) != 0;
+}
+
+bool CTexture::IsDefaultPool() const
+{
+	return ( GetFlags() & TEXTUREFLAGS_DEFAULT_POOL ) != 0;
 }
 
 unsigned int CTexture::GetFlags() const
@@ -534,7 +533,7 @@ void CTexture::DecrementReferenceCount()
 		s_CleanupRequested = 1;
 }
 
-void CTexture::SetTextureRegenerator( ITextureRegenerator *regenerator )
+void CTexture::SetTextureRegenerator( ITextureRegenerator *regenerator, bool releaseExisting )
 {
 	MaterialTransaction transaction;
 	if ( m_State->m_Source == State::Source::Bits )
@@ -545,7 +544,7 @@ void CTexture::SetTextureRegenerator( ITextureRegenerator *regenerator )
 	auto &current = m_State->m_Regenerator;
 	if ( current == regenerator )
 		return;
-	if ( current )
+	if ( current && releaseExisting )
 		current->Release();
 	current = regenerator;
 }
@@ -613,36 +612,67 @@ void CTexture::ForceLODOverride( int overrideValue )
 	BDownload();
 }
 
-bool CTexture::SaveToFile( const char *filename )
+void CTexture::ForceExcludeOverride( int overrideValue )
 {
+	if ( m_State->m_Source != State::Source::File )
+		return;
 	MaterialTransaction transaction;
-	const int width = GetActualWidth(), height = GetActualHeight();
-	if ( IsError() || IsCubeMap() || IsVolumeTexture() || m_State->m_DepthOnly )
-		return false;
-	auto *scratch = MaterialSystem().CreateRenderTargetTexture( width, height, RT_SIZE_LITERAL, IMAGE_FORMAT_BGRA8888,
-	    MATERIAL_RT_DEPTH_NONE );
-	if ( !scratch )
-		return false;
-	Rect_t rect{ 0, 0, width, height };
-	g_pShaderAPI->CopyRenderTargetToScratchTexture( TextureHandle( this ), TextureHandle( scratch ), &rect, &rect );
-	void *bits = nullptr;
-	int pitch = 0;
-	g_pShaderAPI->LockRect( &bits, &pitch, TextureHandle( scratch ), 0, 0, 0, width, height, false, true );
-	const bool ok = bits && TGAWriter::WriteTGAFile( filename, width, height, IMAGE_FORMAT_BGRA8888, static_cast<const byte *>( bits ), pitch );
-	if ( bits )
-		g_pShaderAPI->UnlockRect( TextureHandle( scratch ), 0 );
-	scratch->Release();
-	scratch->DeleteIfUnreferenced();
-	return ok;
+	s_Exclusions.Remove( m_State->m_Name.Get() );
+	s_Exclusions.Insert( m_State->m_Name.Get(), overrideValue );
+	m_State->m_DimensionLimit = overrideValue;
+	ReleaseTextureStorage( *m_State );
+	Download();
 }
 
-void CTexture::CopyToStagingTexture( ITexture *dst )
+// Downsized sub-targets belong to multi-render-target compositing, which the DX12 path does not use.
+void CTexture::AddDownsizedSubTarget( const char *, int, MaterialRenderTargetDepth_t ) {}
+
+void CTexture::SetActiveSubTarget( const char * ) {}
+
+int CTexture::GetReferenceCount() const
 {
-	Assert( dst && ( dst->GetFlags() & TEXTUREFLAGS_STAGING_MEMORY ) );
+	return m_State->m_Refs;
+}
+
+bool CTexture::IsTempExcluded() const
+{
+	return false;
+}
+
+bool CTexture::CanBeTempExcluded() const
+{
+	return false;
+}
+
+bool CTexture::FinishAsyncDownload( AsyncTextureContext_t *, void *, int, bool, float )
+{
+	// Downloads are tracked per job, not per texture; nothing is outstanding for this texture here.
+	return true;
+}
+
+bool CTexture::IsForceExcluded() const
+{
+	return m_State->m_DimensionLimit == 0;
+}
+
+bool CTexture::ClearForceExclusion()
+{
+	if ( !IsForceExcluded() || m_State->m_Source != State::Source::File )
+		return false;
 	MaterialTransaction transaction;
-	const auto source = TextureHandle( this ), destination = TextureHandle( dst );
-	if ( source && destination )
-		g_pShaderAPI->CopyTextureToTexture( source, destination );
+	s_Exclusions.Remove( m_State->m_Name.Get() );
+	m_State->m_DimensionLimit = -1;
+	ReleaseTextureStorage( *m_State );
+	Download();
+	return true;
+}
+
+// The force-into-hardware pass belongs to 2019's texture manager; textures stream on demand here.
+void CTexture::ExcludeTextureFromForceIntoHardware( bool ) {}
+
+bool CTexture::IsExcludedFromForceIntoHardware() const
+{
+	return false;
 }
 
 void CTexture::SetErrorTexture( bool error )
