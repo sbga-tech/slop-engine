@@ -18,6 +18,7 @@
 /game/**/*.dll
 /game/**/*.exe
 /game/**/*.pdb
+/game/bin/x64/sdk2013/
 
 # libraries the tree builds itself that src/.gitignore misses, and VPC/MSBuild intermediates
 /src/lib/public/x64/libz.lib
