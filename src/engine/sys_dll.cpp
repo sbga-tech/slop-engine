@@ -417,18 +417,6 @@ void Sys_Error_Internal( bool bMinidump, const char *error, va_list argsList )
 		videomode->Shutdown();
 #endif
 
-#if defined( _MSC_VER )
-#ifdef _DEBUG
-	const bool bFastFail = true;
-#else
-	const bool bFastFail = CommandLine()->FindParm( "-fastfail" ) != NULL;
-#endif
-	// Fast-fail instead of blocking on the modal box below: always in debug builds, and in any build
-	// when -fastfail is on the command line (unattended runs). The failing state is still on the stack.
-	if ( bFastFail )
-		__debugbreak();
-#endif
-
 	if ( IsPC() &&
 		 !CommandLine()->FindParm( "-makereslists" ) &&
 		 !CommandLine()->FindParm( "-nomessagebox" ) )

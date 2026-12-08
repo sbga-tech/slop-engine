@@ -280,17 +280,6 @@ void Error( const tchar *pMsgFormat, ... )
 {
 #if !defined( DBGFLAG_STRINGS_STRIP )
 	Log_LegacyHelper_Stack( LOG_GENERAL, LS_ERROR, pMsgFormat, AutomaticErrorCallStackLength() );
-#if defined( _MSC_VER )
-#ifdef _DEBUG
-	const bool bFastFail = true;
-#else
-	const bool bFastFail = CommandLine() && CommandLine()->FindParm( "-fastfail" ) != NULL;
-#endif
-	// Fast-fail instead of exiting quietly: always in debug builds, and in any build when -fastfail is on
-	// the command line (unattended runs). The failing state is still on the stack.
-	if ( bFastFail )
-		__debugbreak();
-#endif
 	// Many places that call Error assume that execution will not continue afterwards so it
 	// is important to exit here. The function prototype promises that this will happen.
 	Plat_ExitProcess( 100 );
