@@ -351,7 +351,7 @@ void CTongue::OnCreate( CTerrorPlayer *owner )
 	m_tongueGrabStartingHealth = 0;
 	m_tongueVictimPositionTime = 0;
 
-	m_potentialTarget = NULL;
+	m_potentialTarget.Set( NULL );
 
 	m_tongueHitRange = 0;
 	m_tongueHitTimestamp = 0;
@@ -1053,7 +1053,7 @@ void CTongue::OnEnterAttachedToTargetState( void )
 
 	//tongue->OnHitSurvivor();
 	//tongue->SetEndPoint( m_currentTipTarget.Get() );
-	m_currentTipTarget = NULL;
+	m_currentTipTarget.Set( NULL );
 
 	m_tongueHealth = TongueHealth.GetFloat();
 
@@ -1510,7 +1510,7 @@ void CTongue::OnLeaveAttachedToTargetState( TongueState newState )
 //--------------------------------------------------------------------------------------------------------
 void CTongue::OnEnterDroppingToGroundState( void )
 {
-	m_currentTipTarget = NULL;
+	m_currentTipTarget.Set( NULL );
 }
 
 
@@ -1756,7 +1756,7 @@ void CTerrorPlayer::OnReleasedByTongue( void )
 	SetImpactEnergyScale( 1.0f );
 
 	OnStopHangingFromTongue( ALL_CHOKE );
-	m_tongueOwner = NULL;
+	m_tongueOwner.Set( NULL );
 	m_isProneTongueDrag = false;
 
 	m_flStamina += TongueReleaseFatiguePenalty.GetInt();
@@ -1786,7 +1786,7 @@ void CTerrorPlayer::OnReleasingWithTongue( void )
 	m_hasDonePullSounds = false;
 	m_hasDoneStrainSounds = false;
 
-	m_tongueVictim = NULL;
+	m_tongueVictim.Set( NULL );
 	ResetMaxSpeed();
 #endif
 

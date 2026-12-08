@@ -1109,14 +1109,14 @@ void CTerrorPlayer::UpdateDraggingSomeone( void )
 	if ( dragTarget == NULL )
 	{
 		// They could disconnect or something.
-		m_dragTarget = NULL;
+		m_dragTarget.Set( NULL );
 		return;
 	}
 
 	if ( dragTarget->m_dragOwner != this )
 	{
 		// Safety for someone yoinking, or something weird happening on their side to clear us
-		m_dragTarget = NULL;
+		m_dragTarget.Set( NULL );
 		return;
 	}
 

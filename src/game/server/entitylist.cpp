@@ -367,8 +367,8 @@ public:
 
 	unsigned int operator()( const EntsByStringList_t &item ) const
 	{
-		COMPILE_TIME_ASSERT( sizeof(char *) == sizeof(int) );
-		return HashInt( (int)item.iszStr.ToCStr() );
+		COMPILE_TIME_ASSERT( sizeof( char * ) == sizeof( intp ) );
+		return HashIntp( ( intp )item.iszStr.ToCStr() );
 	}
 };
 
@@ -394,7 +394,7 @@ static bool g_fInCleanupDelete;
 // mark an entity as deleted
 void CGlobalEntityList::AddToDeleteList( IServerNetworkable *ent )
 {
-	if ( ent && ent->GetEntityHandle()->GetRefEHandle() != INVALID_EHANDLE_INDEX )
+	if ( ent && ent->GetEntityHandle()->GetRefEHandle() != CBaseHandle( INVALID_EHANDLE ) )
 	{
 		g_DeleteList.AddToTail( ent );
 	}

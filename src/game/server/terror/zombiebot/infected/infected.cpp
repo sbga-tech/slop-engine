@@ -772,7 +772,7 @@ Infected::Infected( void )
 	}
 #endif // INFECTED_CLIENT_SIDE_ANIMATION
 
-	m_clientLookatTarget = NULL;
+	m_clientLookatTarget.Set( NULL );
 	m_clientLeanYaw = 0.0f;
 
 	m_bDecapitated = false;

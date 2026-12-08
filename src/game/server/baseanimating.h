@@ -135,14 +135,14 @@ public:
 	virtual bool IsRagdoll();
 	virtual bool CanBecomeRagdoll( void ); //Check if this entity will ragdoll when dead.
 
-	virtual	void GetSkeleton( CStudioHdr *pStudioHdr, const matrix3x4_t &rootTransform, Vector pos[], QuaternionAligned q[], int boneMask );
+	virtual	void GetSkeleton( CStudioHdr *pStudioHdr, const QAngle &angles, const Vector &origin, Vector pos[], QuaternionAligned q[], int boneMask );
 
 	virtual void GetBoneTransform( int iBone, matrix3x4_t &pBoneToWorld );
 	
 	// this is an expensive version that can query arbitrary bones and won't necessarily use the cache
 	void GetBoneTransformUncached( int nBone, matrix3x4_t &pBoneToWorld );
 
-	virtual void SetupBones( matrix3x4_t *pBoneToWorld, int boneMask );
+	virtual void SetupBones( matrix3x4a_t *pBoneToWorld, int boneMask );
 	virtual void CalculateIKLocks( float currentTime );
 	virtual void Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity );
 
@@ -340,9 +340,9 @@ public:
 	const float* GetPoseParameterArray() { return m_flPoseParameter.Base(); }
 	const float* GetEncodedControllerArray() { return m_flEncodedController.Base(); }
 
-	void BuildMatricesWithBoneMerge( const CStudioHdr *pStudioHdr, 	const matrix3x4_t &rootTransform,
+	void BuildMatricesWithBoneMerge( const CStudioHdr *pStudioHdr, 	const matrix3x4a_t &rootTransform,
 		const Vector pos[MAXSTUDIOBONES],
-		const Quaternion q[MAXSTUDIOBONES], matrix3x4_t bonetoworld[MAXSTUDIOBONES],
+		const Quaternion q[MAXSTUDIOBONES], matrix3x4a_t bonetoworld[MAXSTUDIOBONES],
 		CBaseAnimating *pParent, CBoneCache *pParentCache );
 
 	int		GetBoneCacheFlags( void ) { return m_fBoneCacheFlags; }

@@ -71,7 +71,7 @@ void CSceneCache::Restore( CUtlBuffer& buf  )
 			Assert( idx <= 65535 );
 			if ( sounds.Find( idx ) == sounds.InvalidIndex() )
 			{
-				sounds.AddToTail( (unsigned short)idx );
+				sounds.Insert( idx );
 			}
 		}
 	}
@@ -82,7 +82,7 @@ void CSceneCache::Restore( CUtlBuffer& buf  )
 // Input  : *event - 
 //			soundlist - 
 //-----------------------------------------------------------------------------
-void CSceneCache::PrecacheSceneEvent( CChoreoEvent *event, CUtlVector< unsigned short >& soundlist )
+void CSceneCache::PrecacheSceneEvent( CChoreoEvent *event, CUtlSortVector< int, CSceneCacheListLess > &soundlist )
 {
 	if ( !event || event->GetType() != CChoreoEvent::SPEAK )
 		return;
@@ -92,7 +92,7 @@ void CSceneCache::PrecacheSceneEvent( CChoreoEvent *event, CUtlVector< unsigned 
 	{
 		MEM_ALLOC_CREDIT();
 		Assert( idx <= 65535 );
-		soundlist.AddToTail( (unsigned short)idx );
+		soundlist.Insert( idx );
 	}
 
 	if ( event->GetCloseCaptionType() == CChoreoEvent::CC_MASTER )
@@ -105,7 +105,7 @@ void CSceneCache::PrecacheSceneEvent( CChoreoEvent *event, CUtlVector< unsigned 
 			{
 				MEM_ALLOC_CREDIT();
 				Assert( idx <= 65535 );
-				soundlist.AddToTail( (unsigned short)idx );
+				soundlist.Insert( idx );
 			}
 		}
 	}

@@ -96,9 +96,9 @@ void CPropMinigun::Spawn( void )
 		m_minPitch = -m_maxPitch;
 	}
 
-	m_maxYaw = clamp( m_maxYaw, 0.0f, 90.0f );
-	m_maxPitch = clamp( m_maxPitch, 0.0f, 60.0f );
-	m_minPitch = clamp( m_minPitch, -30.0f, 0.0f );
+	m_maxYaw = clamp( m_maxYaw.Get(), 0.0f, 90.0f );
+	m_maxPitch = clamp( m_maxPitch.Get(), 0.0f, 60.0f );
+	m_minPitch = clamp( m_minPitch.Get(), -30.0f, 0.0f );
 
 	m_firing = false;
 	m_overheated = false;

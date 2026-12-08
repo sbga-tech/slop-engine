@@ -305,7 +305,7 @@ void CBaseAnimatingOverlay::StudioFrameAdvance ()
 				{
 					// give it at least one frame advance cycle to propagate 0.0 to client
 					pLayer->m_flWeight -= pLayer->m_flKillRate * flAdvance;
-					pLayer->m_flWeight = clamp( 	pLayer->m_flWeight, 0.0, 1.0 );
+					pLayer->m_flWeight = clamp( 	pLayer->m_flWeight.Get(), 0.0, 1.0 );
 				}
 				else
 				{
@@ -452,7 +452,7 @@ void CAnimationLayer::DispatchAnimEvents( CBaseAnimating *eventHandler, CBaseAni
 
 
 
-void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, const matrix3x4_t &rootTransform, Vector pos[], QuaternionAligned q[], int boneMask )
+void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, const QAngle &angles, const Vector &origin, Vector pos[], QuaternionAligned q[], int boneMask )
 {
 	if(!pStudioHdr)
 	{
@@ -465,9 +465,10 @@ void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, const matrix3x4
 		return;
 	}
 
-	InitPose( pStudioHdr, pos, q, boneMask );
+	IBoneSetup boneSetup( pStudioHdr, boneMask, GetPoseParameterArray() );
+	boneSetup.InitPose( pos, q );
 
-	AccumulatePose( pStudioHdr, m_pIk, pos, q, GetSequence(), GetCycle(), GetPoseParameterArray(), boneMask, 1.0, gpGlobals->curtime );
+	boneSetup.AccumulatePose( pos, q, GetSequence(), GetCycle(), 1.0, gpGlobals->curtime, m_pIk );
 
 	// sort the layers
 	int layer[MAX_OVERLAYS];
@@ -496,7 +497,7 @@ void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, const matrix3x4
 			// MWD: Spurious instances on Linux servers of layer 0's cycle being NAN. Find root cause after L4D2 cert.
 			if ( 0x7fffff != pLayer.m_flCycle )
 			{
-				AccumulatePose( pStudioHdr, m_pIk, pos, q, pLayer.m_nSequence, pLayer.m_flCycle, GetPoseParameterArray(), boneMask, pLayer.m_flWeight, gpGlobals->curtime );
+				boneSetup.AccumulatePose( pos, q, pLayer.m_nSequence, pLayer.m_flCycle, pLayer.m_flWeight, gpGlobals->curtime, m_pIk );
 			}
 		}
 	}
@@ -504,14 +505,14 @@ void CBaseAnimatingOverlay::GetSkeleton( CStudioHdr *pStudioHdr, const matrix3x4
 	if ( m_pIk )
 	{
 		CIKContext auto_ik;
-		auto_ik.Init( pStudioHdr, rootTransform, gpGlobals->curtime, 0, boneMask );
-		CalcAutoplaySequences( pStudioHdr, &auto_ik, pos, q, GetPoseParameterArray(), boneMask, gpGlobals->curtime );
+		auto_ik.Init( pStudioHdr, angles, origin, gpGlobals->curtime, 0, boneMask );
+		boneSetup.CalcAutoplaySequences( pos, q, gpGlobals->curtime, &auto_ik );
 	}
 	else
 	{
-		CalcAutoplaySequences( pStudioHdr, NULL, pos, q, GetPoseParameterArray(), boneMask, gpGlobals->curtime );
+		boneSetup.CalcAutoplaySequences( pos, q, gpGlobals->curtime, NULL );
 	}
-	CalcBoneAdj( pStudioHdr, pos, q, GetEncodedControllerArray(), boneMask );
+	boneSetup.CalcBoneAdj( pos, q, GetEncodedControllerArray() );
 }
 
 

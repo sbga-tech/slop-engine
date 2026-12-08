@@ -207,7 +207,7 @@ public:
 
 	virtual void	StudioFrameAdvance();
 	virtual	void	DispatchAnimEvents ( CBaseAnimating *eventHandler );
-	virtual void	GetSkeleton( CStudioHdr *pStudioHdr, const matrix3x4_t &rootTransform, Vector pos[], QuaternionAligned q[], int boneMask );
+	virtual void	GetSkeleton( CStudioHdr *pStudioHdr, const QAngle &angles, const Vector &origin, Vector pos[], QuaternionAligned q[], int boneMask );
 
 	virtual bool	GetDemoRecordingState( KeyValues* pMsg );
 

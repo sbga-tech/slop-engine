@@ -72,7 +72,7 @@ END_DATADESC()
 //--------------------------------------------------------------------------------------------------------
 CCharge::CCharge()
 {
-	m_hPotentialTarget = NULL;
+	m_hPotentialTarget.Set( NULL );
 }
 
 

@@ -1252,8 +1252,8 @@ CTerrorPlayer::CTerrorPlayer() : m_music( this )
 
 	m_shoveForce.Init();
 
-	m_tongueOwner = NULL;
-	m_tongueVictim = NULL;
+	m_tongueOwner.Set( NULL );
+	m_tongueVictim.Set( NULL );
 	m_hasDonePullSounds = false;
 	m_hasDoneStrainSounds = false;
 	m_tongueVictimTimer.Invalidate();
@@ -1265,7 +1265,7 @@ CTerrorPlayer::CTerrorPlayer() : m_music( this )
 	m_fSpecialAttachTime = 0.0f;
 	m_bSpecialFirmAttach = false;
 
-	m_customAbility = NULL;
+	m_customAbility.Set( NULL );
 
 	for( int typeIndex = 0; typeIndex < AWARD_TYPE_COUNT; typeIndex++ )
 	{
@@ -1363,7 +1363,7 @@ CTerrorPlayer::CTerrorPlayer() : m_music( this )
 	m_fLastGnomeHealTime = -1.f;
 
 	m_nGhostWarpTarget = SURVIVOR1;
-	m_hBuildableButtonUseEnt = NULL;
+	m_hBuildableButtonUseEnt.Set( NULL );
 
 	m_iMutationSenseFlags = 0;
 }
@@ -2740,28 +2740,28 @@ public:
 		}
 
 		m_pounceVictim = player->m_pounceVictim.Get();
-		player->m_pounceVictim = NULL;
+		player->m_pounceVictim.Set( NULL );
 		m_pounceHealth = player->m_pounceHealth;
 		m_iBloodyHandsLevel = player->m_iBloodyHandsLevel;
 
 		m_tongueVictim = player->m_tongueVictim.Get();
-		player->m_tongueVictim = NULL;
+		player->m_tongueVictim.Set( NULL );
 
 		m_jockeyVictim = player->m_jockeyVictim.Get();
-		player->m_jockeyVictim = NULL;
+		player->m_jockeyVictim.Set( NULL );
 
 		m_pummelVictim = player->m_pummelVictim.Get();
-		player->m_pummelVictim = NULL;
+		player->m_pummelVictim.Set( NULL );
 
 		m_queuedPummelVictim = player->m_queuedPummelVictim.Get();
-		player->m_queuedPummelVictim = NULL;
+		player->m_queuedPummelVictim.Set( NULL );
 
 		m_carryVictim = player->m_carryVictim.Get();
-		player->m_carryVictim = NULL;
+		player->m_carryVictim.Set( NULL );
 
 
 		m_customAbility = player->m_customAbility.Get();
-		player->m_customAbility = NULL;
+		player->m_customAbility.Set( NULL );
 
 		isOnFire = player->IsOnFire();
 	}
@@ -3104,7 +3104,7 @@ public:
 
 		m_isIncapacitated = player->m_isIncapacitated;
 		m_reviveOwner = player->m_reviveOwner.Get();
-		player->m_reviveOwner = NULL;
+		player->m_reviveOwner.Set( NULL );
 		m_reviveInitialForward = player->m_reviveInitialForward;
 		m_reviveOrigin = player->m_reviveOrigin;
 		m_currentReviveCount = player->m_currentReviveCount;
@@ -3132,19 +3132,19 @@ public:
 		m_bGnomeHealTarget = player->m_bGnomeHealTarget;
 
 		m_pounceAttacker = player->m_pounceAttacker.Get();
-		player->m_pounceAttacker = NULL;
+		player->m_pounceAttacker.Set( NULL );
 		m_pounceDurationTimer = player->m_pounceDurationTimer;
 
 		m_pummelAttacker = player->m_pummelAttacker.Get();
-		player->m_pummelAttacker = NULL;
+		player->m_pummelAttacker.Set( NULL );
 		m_queuedPummelAttacker = player->m_queuedPummelAttacker.Get();
 		player->m_queuedPummelAttacker = NULL;
 
 		m_carryAttacker = player->m_carryAttacker.Get();
-		player->m_carryAttacker = NULL;
+		player->m_carryAttacker.Set( NULL );
 
 		m_tongueOwner = player->m_tongueOwner.Get();
-		player->m_tongueOwner = NULL;
+		player->m_tongueOwner.Set( NULL );
 		m_tongueVictimTimer = player->m_tongueVictimTimer;
 		m_isHangingFromTongue = player->m_isHangingFromTongue;
 		m_reachedTongueOwner = player->m_reachedTongueOwner;
@@ -3166,7 +3166,7 @@ public:
 		player->SetPlayerPositionEntity( NULL );
 		if ( m_positionEntity == player )
 		{
-			m_positionEntity = NULL;
+			m_positionEntity.Set( NULL );
 		}
 
 		m_nPlayerLocked = player->GetPlayerLocked();
@@ -3823,7 +3823,7 @@ void CTerrorPlayer::Spawn( void )
 	m_physicsDamageSupressionTimer.Invalidate();
 
 	m_tugTarget = NULL;
-	m_dragTarget = NULL;
+	m_dragTarget.Set( NULL );
 	m_dragOwner = NULL;
 	m_dragOwnerLastPosition.Init();
 	m_wasInAir = false;
@@ -3833,13 +3833,13 @@ void CTerrorPlayer::Spawn( void )
 	m_selfReviveTimer.Invalidate();
 	m_invulnerabilityTimer.Invalidate();
 	m_noAvoidanceTimer.Invalidate();
-	m_positionEntity = NULL;
+	m_positionEntity.Set( NULL );
 
 	m_isCalm = false;
 	m_calmInhibit.Invalidate();
 	m_killsWhileIncapacitated = 0;
-	m_reviveOwner = NULL;
-	m_reviveTarget = NULL;
+	m_reviveOwner.Set( NULL );
+	m_reviveTarget.Set( NULL );
 	m_currentReviveCount = 0;
 	m_missionReviveCount = 0;
 	m_bIsOnThirdStrike = false;
@@ -5052,13 +5052,13 @@ void CTerrorPlayer::CleanupPlayerState( void )
 		m_reviveTarget.Get()->DoAnimationEvent( PLAYERANIMEVENT_REVIVE_CANCEL );
 		m_reviveTarget.Get()->StopBeingRevived( STOP_REVIVING_SOUND );
 	}
-	m_reviveTarget = NULL;
+	m_reviveTarget.Set( NULL );
 
 	if ( m_reviveOwner.Get() != NULL )
 	{
 		m_reviveOwner.Get()->StopRevivingSomeone( STOP_REVIVING_SOUND );
 	}
-	m_reviveOwner = NULL;
+	m_reviveOwner.Set( NULL );
 
 	m_bEnableLedgeHang = true;
 
@@ -7001,7 +7001,7 @@ void CTerrorPlayer::Event_Killed( const CTakeDamageInfo &info )
 			GetQueuedPummelVictim()->SetParent( NULL );
 
 			GetQueuedPummelVictim()->m_queuedPummelAttacker = NULL;
-			m_queuedPummelVictim = NULL;
+			m_queuedPummelVictim.Set( NULL );
 		}
 	}
 
@@ -13624,8 +13624,8 @@ void CTerrorPlayer::OnLungeStart( void )
 		}
 	}
 
-	m_pounceVictim = NULL;
-	m_pounceAttacker = NULL;
+	m_pounceVictim.Set( NULL );
+	m_pounceAttacker.Set( NULL );
 	m_lungeDurationTimer.Start();
 }
 
@@ -13737,7 +13737,7 @@ void CTerrorPlayer::OnPouncedOnSurvivor( CTerrorPlayer *victim )
 	OnPounceEnded(); // just in case.
 
 	m_pounceVictim = victim;
-	m_pounceAttacker = NULL;
+	m_pounceAttacker.Set( NULL );
 	m_isAttemptingToPounce = false;
 	m_isPouncedOnVictim = true;
 
@@ -14441,7 +14441,7 @@ void CTerrorPlayer::OnPounceEnded( void )
 		DoAnimationEvent( PLAYERANIMEVENT_ATTACK_CANCEL );
 
 		victim->GetMusic()->OnPounceEnded();
-		victim->m_pounceAttacker = NULL;
+		victim->m_pounceAttacker.Set( NULL );
 
 		CWeaponCSBase *weapon = victim->GetActiveCSWeapon();
 		if ( weapon )
@@ -14474,8 +14474,8 @@ void CTerrorPlayer::OnPounceEnded( void )
 		gameeventmanager->FireEvent( event );
 	}
 
-	m_pounceVictim = NULL;
-	m_pounceAttacker = NULL;
+	m_pounceVictim.Set( NULL );
+	m_pounceAttacker.Set( NULL );
 	m_isAttemptingToPounce = false;
 
 	if ( m_isPouncedOnVictim )
@@ -16097,7 +16097,7 @@ void CTerrorPlayer::StopDragging( void )
 		}
 
 		m_dragTarget.Get()->StopBeingDragged();
-		m_dragTarget = NULL;
+		m_dragTarget.Set( NULL );
 	}
 }
 
@@ -16240,7 +16240,7 @@ void CTerrorPlayer::StopBeingRevived( bool stopSound )
 	{
 		DoAnimationEvent( PLAYERANIMEVENT_REVIVE_CANCEL );
 		reviveOwner->DoAnimationEvent( PLAYERANIMEVENT_HEAL_END );
-		reviveOwner->m_reviveTarget = NULL;
+		reviveOwner->m_reviveTarget.Set( NULL );
 		reviveOwner->SetProgressBarTime( 0 );
 
 		if ( stopSound )
@@ -16249,7 +16249,7 @@ void CTerrorPlayer::StopBeingRevived( bool stopSound )
 		}
 	}
 
-	m_reviveOwner = NULL;
+	m_reviveOwner.Set( NULL );
 
 	StopUseActions();
 }
@@ -16266,7 +16266,7 @@ void CTerrorPlayer::StopRevivingSomeone( bool stopSound )
 	{
 		DoAnimationEvent( PLAYERANIMEVENT_HEAL_END );
 		pReviveTarget->DoAnimationEvent( PLAYERANIMEVENT_REVIVE_CANCEL );
-		pReviveTarget->m_reviveOwner = NULL;
+		pReviveTarget->m_reviveOwner.Set( NULL );
 		pReviveTarget->SetProgressBarTime( 0 );
 
 		const bool bUnfinished = stopSound;
@@ -16297,7 +16297,7 @@ void CTerrorPlayer::StopRevivingSomeone( bool stopSound )
 	
 		}
 	}
-	m_reviveTarget = NULL;
+	m_reviveTarget.Set( NULL );
 
 	StopUseActions();
 }
@@ -16572,8 +16572,8 @@ void CTerrorPlayer::StopUseActions( void )
 			pActionOwner->GetActiveTerrorWeapon()->SuppressHelpingHands();
 		}
 		pActionOwner->SetProgressBarTime( 0 );
-		pActionOwner->m_useActionTarget = NULL;
-		pActionOwner->m_useActionOwner = NULL;
+		pActionOwner->m_useActionTarget.Set( NULL );
+		pActionOwner->m_useActionOwner.Set( NULL );
 		pActionOwner->m_iCurrentUseAction = USE_ACTION_NONE;
 	}
 
@@ -16582,8 +16582,8 @@ void CTerrorPlayer::StopUseActions( void )
 		CTerrorPlayer *pTargetPlayer = ToTerrorPlayer( pActionTarget );
 
 		pTargetPlayer->SetProgressBarTime( 0 );
-		pTargetPlayer->m_useActionTarget = NULL;
-		pTargetPlayer->m_useActionOwner = NULL;
+		pTargetPlayer->m_useActionTarget.Set( NULL );
+		pTargetPlayer->m_useActionOwner.Set( NULL );
 		pTargetPlayer->m_iCurrentUseAction = USE_ACTION_NONE;
 	}
 }
@@ -21762,7 +21762,7 @@ void CTerrorPlayer::TraceForBuildableButtonUseEnt( void )
 	}
 	else
 	{
-		m_hBuildableButtonUseEnt = NULL;
+		m_hBuildableButtonUseEnt.Set( NULL );
 	}
 }
 

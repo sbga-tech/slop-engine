@@ -341,7 +341,7 @@ void CRopeKeyframe::Init()
 	SetLocalAngles( vec3_angle );
 	RecalculateLength();
 
-	m_nSegments = clamp( m_nSegments, 2, ROPE_MAX_SEGMENTS );
+	m_nSegments = clamp( m_nSegments.Get(), 2, ROPE_MAX_SEGMENTS );
 
 	UpdateBBox( true );
 

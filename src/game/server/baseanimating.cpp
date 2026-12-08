@@ -1350,7 +1350,7 @@ void CBaseAnimating::GetBoneTransformUncached( int nBone, matrix3x4_t &pBoneToWo
 	if ( pStudioHdr && nBone >= 0 && nBone < pStudioHdr->numbones() )
 	{
 
-		mstudiobone_t *pBone = pStudioHdr->pBone( nBone );
+		const mstudiobone_t *pBone = pStudioHdr->pBone( nBone );
 		const int nDefaultMask = BONE_USED_BY_HITBOX | BONE_USED_BY_ATTACHMENT;
 		if ( pBone->flags & nDefaultMask )
 		{
@@ -1358,7 +1358,7 @@ void CBaseAnimating::GetBoneTransformUncached( int nBone, matrix3x4_t &pBoneToWo
 			return;
 		}
 		// PERFORMANCE: SLOW: go ahead and set up every bone that matches this one
-		ALIGN16 matrix3x4_t bonetoworld[MAXSTUDIOBONES];
+		matrix3x4a_t bonetoworld[MAXSTUDIOBONES];
 		SetupBones( bonetoworld, pBone->flags );
 
 		MatrixCopy( bonetoworld[nBone], pBoneToWorld );
@@ -1633,16 +1633,16 @@ void CBaseAnimating::Teleport( const Vector *newPosition, const QAngle *newAngle
 
 void CBaseAnimating::BuildMatricesWithBoneMerge( 
 	const CStudioHdr *pStudioHdr,
-	const matrix3x4_t &rootTransform,
+	const matrix3x4a_t &rootTransform,
 	const Vector pos[MAXSTUDIOBONES],
 	const Quaternion q[MAXSTUDIOBONES],
-	matrix3x4_t bonetoworld[MAXSTUDIOBONES],
+	matrix3x4a_t bonetoworld[MAXSTUDIOBONES],
 	CBaseAnimating *pParent,
 	CBoneCache *pParentCache
 	)
 {
 	CStudioHdr *fhdr = pParent->GetModelPtr();
-	mstudiobone_t *pbones = pStudioHdr->pBone( 0 );
+	const mstudiobone_t *pbones = pStudioHdr->pBone( 0 );
 
 	for ( int i=0; i < pStudioHdr->numbones(); i++ )
 	{
@@ -1651,7 +1651,7 @@ void CBaseAnimating::BuildMatricesWithBoneMerge(
 		int parentBoneIndex = Studio_BoneIndexByName( fhdr, pbones[i].pszName() );
 		if ( parentBoneIndex >= 0 )
 		{
-			matrix3x4_t *pMat = pParentCache->GetCachedBone( parentBoneIndex );
+			matrix3x4a_t *pMat = pParentCache->GetCachedBone( parentBoneIndex );
 			if ( pMat )
 			{
 				MatrixCopy( *pMat, bonetoworld[ i ] );
@@ -1662,7 +1662,7 @@ void CBaseAnimating::BuildMatricesWithBoneMerge(
 		if ( !merged )
 		{
 			// If we get down here, then the bone wasn't merged.
-			matrix3x4_t bonematrix;
+			matrix3x4a_t bonematrix;
 			QuaternionMatrix( q[i], pos[i], bonematrix );
 
 			if (pbones[i].parent == -1) 
@@ -1704,28 +1704,7 @@ inline bool CBaseAnimating::CanSkipAnimation( void )
 }
 
 
-void AdjustTransformForScale( matrix3x4_t &rootTransform, const Vector &adjOrigin, float flModelScale )
-{
-	// Account for a change in scale
-	if ( flModelScale < 1.0f-FLT_EPSILON || flModelScale > 1.0f+FLT_EPSILON )
-	{
-		Vector vecOffset;
-		MatrixGetColumn( rootTransform, 3, vecOffset );
-		vecOffset -= adjOrigin;
-		vecOffset *= flModelScale;
-		vecOffset += adjOrigin;
-		MatrixSetColumn( vecOffset, 3, rootTransform );
-
-		// Scale it uniformly
-		VectorScale( rootTransform[0], flModelScale, rootTransform[0] );
-		VectorScale( rootTransform[1], flModelScale, rootTransform[1] );
-		VectorScale( rootTransform[2], flModelScale, rootTransform[2] );
-	}
-}
-
-
-
-void CBaseAnimating::SetupBones( matrix3x4_t *pBoneToWorld, int boneMask )
+void CBaseAnimating::SetupBones( matrix3x4a_t *pBoneToWorld, int boneMask )
 {
 	AUTO_LOCK( m_BoneSetupMutex );
 	
@@ -1749,7 +1728,7 @@ void CBaseAnimating::SetupBones( matrix3x4_t *pBoneToWorld, int boneMask )
 
 	Vector pos[MAXSTUDIOBONES];
 	QuaternionAligned q[MAXSTUDIOBONES];
-	matrix3x4_t ALIGN16 rootTransform;
+	matrix3x4a_t rootTransform;
 
 	// adjust hit boxes based on IK driven offset
 	Vector adjOrigin = GetAbsOrigin() + Vector( 0, 0, m_flEstIkOffset );
@@ -1770,7 +1749,8 @@ void CBaseAnimating::SetupBones( matrix3x4_t *pBoneToWorld, int boneMask )
 	AngleMatrix( adjAngles, adjOrigin, rootTransform );
 	if ( CanSkipAnimation() )
 	{
-		InitPose( pStudioHdr, pos, q, boneMask );
+		IBoneSetup boneSetup( pStudioHdr, boneMask, GetPoseParameterArray() );
+		boneSetup.InitPose( pos, q );
 		// Msg( "%.03f : %s:%s not in pvs\n", gpGlobals->curtime, GetClassname(), GetEntityName().ToCStr() );
 	}
 	else if ( m_pIk )
@@ -1778,8 +1758,8 @@ void CBaseAnimating::SetupBones( matrix3x4_t *pBoneToWorld, int boneMask )
 		// FIXME: pass this into Studio_BuildMatrices to skip transforms
 		CBoneBitList boneComputed;
 		m_iIKCounter++;
-		m_pIk->Init( pStudioHdr, rootTransform, gpGlobals->curtime, m_iIKCounter, boneMask );
-		GetSkeleton( pStudioHdr, rootTransform, pos, q, boneMask );
+		m_pIk->Init( pStudioHdr, adjAngles, adjOrigin, gpGlobals->curtime, m_iIKCounter, boneMask );
+		GetSkeleton( pStudioHdr, adjAngles, adjOrigin, pos, q, boneMask );
 
 		m_pIk->UpdateTargets( pos, q, pBoneToWorld, boneComputed );
 		CalculateIKLocks( gpGlobals->curtime );
@@ -1788,7 +1768,7 @@ void CBaseAnimating::SetupBones( matrix3x4_t *pBoneToWorld, int boneMask )
 	else
 	{
 		// Msg( "%.03f : %s:%s\n", gpGlobals->curtime, GetClassname(), GetEntityName().ToCStr() );
-		GetSkeleton( pStudioHdr, rootTransform, pos, q, boneMask );
+		GetSkeleton( pStudioHdr, adjAngles, adjOrigin, pos, q, boneMask );
 	}
 	
 	if ( GetMoveParent() )
@@ -1812,8 +1792,7 @@ void CBaseAnimating::SetupBones( matrix3x4_t *pBoneToWorld, int boneMask )
 		}
 	}
 
-	AdjustTransformForScale( rootTransform, adjOrigin, GetModelScale() );
-	Studio_BuildMatrices( pStudioHdr, rootTransform, pos, q, -1, pBoneToWorld, boneMask );
+	Studio_BuildMatrices( pStudioHdr, adjAngles, adjOrigin, pos, q, -1, GetModelScale(), pBoneToWorld, boneMask );
 
 	if (ai_setupbones_debug.GetBool())
 	{
@@ -1963,15 +1942,15 @@ bool CBaseAnimating::GetAttachment( int iAttachment, Vector &absOrigin, Vector *
 	MatrixPosition( attachmentToWorld, absOrigin );
 	if (forward)
 	{
-		MatrixGetColumn( attachmentToWorld, 0, forward );
+		MatrixGetColumn( attachmentToWorld, 0, *forward );
 	}
 	if (right)
 	{
-		MatrixGetColumn( attachmentToWorld, 1, right );
+		MatrixGetColumn( attachmentToWorld, 1, *right );
 	}
 	if (up)
 	{
-		MatrixGetColumn( attachmentToWorld, 2, up );
+		MatrixGetColumn( attachmentToWorld, 2, *up );
 	}
 	return bRet;
 }
@@ -2679,7 +2658,7 @@ void CBaseAnimating::LockStudioHdr()
 
 			if ( pStudioHdrContainer && pStudioHdrContainer->GetVirtualModel() )
 			{
-			 	MDLHandle_t hVirtualModel = VoidPtrToMDLHandle( pStudioHdrContainer->GetRenderHdr()->virtualModel );
+			 	MDLHandle_t hVirtualModel = VoidPtrToMDLHandle( pStudioHdrContainer->GetRenderHdr()->VirtualModel() );
 				mdlcache->LockStudioHdr( hVirtualModel );
 			}
 			m_pStudioHdr = pStudioHdrContainer; // must be last to ensure virtual model correctly set up
@@ -2697,7 +2676,7 @@ void CBaseAnimating::UnlockStudioHdr()
 			mdlcache->UnlockStudioHdr( modelinfo->GetCacheHandle( mdl ) );
 			if ( m_pStudioHdr->GetVirtualModel() )
 			{
-				MDLHandle_t hVirtualModel = VoidPtrToMDLHandle( m_pStudioHdr->GetRenderHdr()->virtualModel );
+				MDLHandle_t hVirtualModel = VoidPtrToMDLHandle( m_pStudioHdr->GetRenderHdr()->VirtualModel() );
 				mdlcache->UnlockStudioHdr( hVirtualModel );
 			}
 		}
@@ -2737,7 +2716,7 @@ CBoneCache *CBaseAnimating::GetBoneCache( void )
 		}
 	}
 
-	ALIGN16 matrix3x4_t bonetoworld[MAXSTUDIOBONES];
+	matrix3x4a_t bonetoworld[MAXSTUDIOBONES];
 	SetupBones( bonetoworld, boneMask );
 
 	if ( pcache )
@@ -2763,7 +2742,7 @@ CBoneCache *CBaseAnimating::GetBoneCache( void )
 
 void CBaseAnimating::InvalidateBoneCache( void )
 {
-	Studio_InvalidateBoneCache( m_boneCacheHandle );
+	Studio_InvalidateBoneCacheIfNotMatching( m_boneCacheHandle, -1.0f );
 }
 
 bool CBaseAnimating::TestCollision( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
@@ -2815,7 +2794,7 @@ bool CBaseAnimating::TestHitboxes( const Ray_t &ray, unsigned int fContentsMask,
 	if ( TraceToStudio( physprops, ray, pStudioHdr, set, hitboxbones, fContentsMask, GetAbsOrigin(), GetModelScale(), tr ) )
 	{
 		mstudiobbox_t *pbox = set->pHitbox( tr.hitbox );
-		mstudiobone_t *pBone = pStudioHdr->pBone(pbox->bone);
+		const mstudiobone_t *pBone = pStudioHdr->pBone(pbox->bone);
 		tr.surface.name = "**studio**";
 		tr.surface.flags = SURF_HITBOX;
 		tr.surface.surfaceProps = pBone->GetSurfaceProp();
@@ -2926,7 +2905,7 @@ void CBaseAnimating::GetVelocity(Vector *vVelocity, AngularImpulse *vAngVelocity
 //=========================================================
 //=========================================================
 
-void CBaseAnimating::GetSkeleton( CStudioHdr *pStudioHdr, const matrix3x4_t &rootTransform, Vector pos[], QuaternionAligned q[], int boneMask )
+void CBaseAnimating::GetSkeleton( CStudioHdr *pStudioHdr, const QAngle &angles, const Vector &origin, Vector pos[], QuaternionAligned q[], int boneMask )
 {
 	if(!pStudioHdr)
 	{
@@ -2934,21 +2913,22 @@ void CBaseAnimating::GetSkeleton( CStudioHdr *pStudioHdr, const matrix3x4_t &roo
 		return;
 	}
 
-	InitPose( pStudioHdr, pos, q, boneMask );
+	IBoneSetup boneSetup( pStudioHdr, boneMask, GetPoseParameterArray() );
+	boneSetup.InitPose( pos, q );
 
-	AccumulatePose( pStudioHdr, m_pIk, pos, q, GetSequence(), GetCycle(), GetPoseParameterArray(), boneMask, 1.0, gpGlobals->curtime );
+	boneSetup.AccumulatePose( pos, q, GetSequence(), GetCycle(), 1.0, gpGlobals->curtime, m_pIk );
 
 	if ( m_pIk )
 	{
 		CIKContext auto_ik;
-		auto_ik.Init( pStudioHdr, rootTransform, gpGlobals->curtime, 0, boneMask );
-		CalcAutoplaySequences( pStudioHdr, &auto_ik, pos, q, GetPoseParameterArray(), boneMask, gpGlobals->curtime );
+		auto_ik.Init( pStudioHdr, angles, origin, gpGlobals->curtime, 0, boneMask );
+		boneSetup.CalcAutoplaySequences( pos, q, gpGlobals->curtime, &auto_ik );
 	}
 	else
 	{
-		CalcAutoplaySequences( pStudioHdr, NULL, pos, q, GetPoseParameterArray(), boneMask, gpGlobals->curtime );
+		boneSetup.CalcAutoplaySequences( pos, q, gpGlobals->curtime, NULL );
 	}
-	CalcBoneAdj( pStudioHdr, pos, q, GetEncodedControllerArray(), boneMask );
+	boneSetup.CalcBoneAdj( pos, q, GetEncodedControllerArray() );
 }
 
 int CBaseAnimating::DrawDebugTextOverlays(void) 
@@ -3965,7 +3945,7 @@ void CBaseAnimating::InvertBones( matrix3x4_t const &root, const matrix3x4_t *pW
 		matrix3x4_t inverted;
 		matrix3x4_t output;
 
-		mstudiobone_t *bone = pHdr->pBone( i );
+		const mstudiobone_t *bone = pHdr->pBone( i );
 
 		// Only update bones referenced during setup
 		if ( !(bone->flags & BONE_USED_BY_ANYTHING ) )

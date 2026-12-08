@@ -1160,7 +1160,11 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 	CSoundPatch *pSound = new CSoundPatch;
 
 	// FIXME: This is done so we don't have to futz with the public interface
-	EHANDLE hEnt = (nEntIndex != -1) ? g_pEntityList->GetNetworkableHandle( nEntIndex ) : NULL;
+	EHANDLE hEnt;
+	if ( nEntIndex != -1 )
+	{
+		hEnt = g_pEntityList->GetNetworkableHandle( nEntIndex );
+	}
 	pSound->Init( &filter, hEnt.Get(), CHAN_AUTO, pSoundName, SNDLVL_NORM, NULL );
 
 	return pSound;
@@ -1170,7 +1174,11 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 			const char *pSoundName, float attenuation, float scriptVolume )
 {
 	CSoundPatch *pSound = new CSoundPatch;
-	EHANDLE hEnt = (nEntIndex != -1) ? g_pEntityList->GetNetworkableHandle( nEntIndex ) : NULL;
+	EHANDLE hEnt;
+	if ( nEntIndex != -1 )
+	{
+		hEnt = g_pEntityList->GetNetworkableHandle( nEntIndex );
+	}
 	pSound->Init( &filter, hEnt.Get(), channel, pSoundName, ATTN_TO_SNDLVL( attenuation ), NULL, scriptVolume );
 
 	return pSound;
@@ -1180,7 +1188,11 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 			const char *pSoundName, float attenuation, const Vector *pSoundOrigin, float scriptVolume )
 {
 	CSoundPatch *pSound = new CSoundPatch;
-	EHANDLE hEnt = (nEntIndex != -1) ? g_pEntityList->GetNetworkableHandle( nEntIndex ) : NULL;
+	EHANDLE hEnt;
+	if ( nEntIndex != -1 )
+	{
+		hEnt = g_pEntityList->GetNetworkableHandle( nEntIndex );
+	}
 	pSound->Init( &filter, hEnt.Get(), channel, pSoundName, ATTN_TO_SNDLVL( attenuation ), pSoundOrigin, scriptVolume );
 
 	return pSound;
@@ -1189,7 +1201,11 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 			const char *pSoundName, soundlevel_t soundlevel )
 {
 	CSoundPatch *pSound = new CSoundPatch;
-	EHANDLE hEnt = (nEntIndex != -1) ? g_pEntityList->GetNetworkableHandle( nEntIndex ) : NULL;
+	EHANDLE hEnt;
+	if ( nEntIndex != -1 )
+	{
+		hEnt = g_pEntityList->GetNetworkableHandle( nEntIndex );
+	}
 	pSound->Init( &filter, hEnt.Get(), channel, pSoundName, soundlevel, NULL );
 
 	return pSound;
@@ -1201,7 +1217,11 @@ CSoundPatch *CSoundControllerImp::SoundCreate( IRecipientFilter& filter, int nEn
 	CSoundPatch *pSound = new CSoundPatch;
 
 	// FIXME: This is done so we don't have to futz with the public interface
-	EHANDLE hEnt = (nEntIndex != -1) ? g_pEntityList->GetNetworkableHandle( nEntIndex ) : NULL;
+	EHANDLE hEnt;
+	if ( nEntIndex != -1 )
+	{
+		hEnt = g_pEntityList->GetNetworkableHandle( nEntIndex );
+	}
 	pSound->Init( &filter, hEnt.Get(), es.m_nChannel, es.m_pSoundName, es.m_SoundLevel, es.m_pOrigin );
 	pSound->ChangeVolume( es.m_flVolume, 0 );
 	pSound->ChangePitch( es.m_nPitch, 0 );

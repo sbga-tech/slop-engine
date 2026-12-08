@@ -80,7 +80,7 @@ void CModelSoundsCache::Restore( CUtlBuffer& buf  )
 			Assert( idx <= 65535 );
 			if ( sounds.Find( idx ) == sounds.InvalidIndex() )
 			{
-				sounds.AddToTail( (unsigned short)idx );
+				sounds.Insert( idx );
 			}
 		}
 	}
@@ -113,7 +113,7 @@ void CModelSoundsCache::PrecacheSoundList()
 // Input  : sounds - 
 //			*soundname - 
 //-----------------------------------------------------------------------------
-void CModelSoundsCache::FindOrAddScriptSound( CUtlVector< unsigned short >& sounds, char const *soundname )
+void CModelSoundsCache::FindOrAddScriptSound( CUtlSortVector< int, CModelSoundsCacheListLess >& sounds, char const *soundname )
 {
 	int soundindex = soundemitterbase->GetSoundIndex( soundname );
 	if ( soundindex != -1 )
@@ -122,7 +122,7 @@ void CModelSoundsCache::FindOrAddScriptSound( CUtlVector< unsigned short >& soun
 		if ( sounds.Find( soundindex ) == sounds.InvalidIndex() )
 		{
 			MEM_ALLOC_CREDIT();
-			sounds.AddToTail( soundindex );
+			sounds.Insert( soundindex );
 		}
 	}
 }
@@ -132,7 +132,7 @@ void CModelSoundsCache::FindOrAddScriptSound( CUtlVector< unsigned short >& soun
 // Input  : *hdr - 
 //			sounds - 
 //-----------------------------------------------------------------------------
-void CModelSoundsCache::BuildAnimationEventSoundList( CStudioHdr *hdr, CUtlVector< unsigned short >& sounds )
+void CModelSoundsCache::BuildAnimationEventSoundList( CStudioHdr *hdr, CUtlSortVector< int, CModelSoundsCacheListLess >& sounds )
 {
 	Assert( hdr );
 	

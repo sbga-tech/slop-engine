@@ -250,7 +250,7 @@ void CSprite::Spawn( void )
 		DevMsg( "LEVEL DESIGN ERROR: Sprite %s with bad scale %f [0..%f]\n", GetDebugName(), m_flSpriteScale, MAX_SPRITE_SCALE );
 #endif
 #endif
-		scale = clamp( m_flSpriteScale, 0, MAX_SPRITE_SCALE );
+		scale = clamp( m_flSpriteScale.Get(), 0, MAX_SPRITE_SCALE );
 	}
 
 	//Set our state
