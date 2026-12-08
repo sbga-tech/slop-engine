@@ -24,6 +24,10 @@ ConVar mm_session_sys_kick_ban_duration( "mm_session_sys_kick_ban_duration", "18
 
 #define STEAM_LOBBY_CHAT_MSG_BUFFER_SIZE 65536
 
+// Field in SysSession::RequestJoinData's settings. Retail L4D2 clients speak their own join handshake
+// and never set it, so the host refuses their requests even when they got into our Steam lobby.
+static char const kJoinRequestMarker[] = "slop:join";
+
 #if !defined( NO_STEAM )
 static bool Helper_UserOwnsFullMultiplayerLicense()
 {
@@ -35,9 +39,9 @@ static bool Helper_UserOwnsFullMultiplayerLicense()
 	if ( !bPerfectWorld ) // CS:GO F2P -- always enabled, license is free
 		return true;
 
-	bool bMultiplayerLicenseFound = steamapicontext->SteamApps()
-		&& ( steamapicontext->SteamApps()->BIsSubscribedApp( nPublicSteamApp ) ||
-		( bPerfectWorld && steamapicontext->SteamApps()->BIsSubscribedApp( nPublicPwApp ) ) );
+	bool bMultiplayerLicenseFound = SteamApps()
+		&& ( SteamApps()->BIsSubscribedApp( nPublicSteamApp ) ||
+		( bPerfectWorld && SteamApps()->BIsSubscribedApp( nPublicPwApp ) ) );
 
 	return bMultiplayerLicenseFound;
 }
@@ -163,10 +167,10 @@ bool CSysSessionBase::Update()
 		uint32 uiSteamMsgSize = 0;
 		CUtlMemory< byte > utlMemory;
 		CSteamID idRemote;
-		while( steamapicontext->SteamNetworking()->IsP2PPacketAvailable( &uiSteamMsgSize, INetSupport::SP2PC_LOBBY ) )
+		while( SteamNetworking()->IsP2PPacketAvailable( &uiSteamMsgSize, INetSupport::SP2PC_LOBBY ) )
 		{
 			utlMemory.EnsureCapacity( uiSteamMsgSize );
-			if ( steamapicontext->SteamNetworking()->ReadP2PPacket( utlMemory.Base(), uiSteamMsgSize, &uiSteamMsgSize, &idRemote, INetSupport::SP2PC_LOBBY ) )
+			if ( SteamNetworking()->ReadP2PPacket( utlMemory.Base(), uiSteamMsgSize, &uiSteamMsgSize, &idRemote, INetSupport::SP2PC_LOBBY ) )
 				UnpackAndReceiveMessage( utlMemory.Base(), uiSteamMsgSize, true, idRemote.ConvertToUint64() );
 		}
 	}
@@ -442,14 +446,14 @@ void CSysSessionBase::Destroy()
 	{
 		if ( !IsServiceSession() )
 		{
-			for ( int k = 0, kNum = steamapicontext->SteamMatchmaking()->GetNumLobbyMembers( m_lobby.m_uiLobbyID ); k < kNum; ++ k )
+			for ( int k = 0, kNum = SteamMatchmaking()->GetNumLobbyMembers( m_lobby.m_uiLobbyID ); k < kNum; ++ k )
 			{
-				CSteamID idRemote = steamapicontext->SteamMatchmaking()->GetLobbyMemberByIndex( m_lobby.m_uiLobbyID, k );
-				steamapicontext->SteamNetworking()->CloseP2PChannelWithUser( idRemote, INetSupport::SP2PC_LOBBY );
+				CSteamID idRemote = SteamMatchmaking()->GetLobbyMemberByIndex( m_lobby.m_uiLobbyID, k );
+				SteamNetworking()->CloseP2PChannelWithUser( idRemote, INetSupport::SP2PC_LOBBY );
 			}
 		}
 
-		steamapicontext->SteamMatchmaking()->LeaveLobby( m_lobby.m_uiLobbyID );
+		SteamMatchmaking()->LeaveLobby( m_lobby.m_uiLobbyID );
 	}
 	m_lobby = CSteamLobbyObject();
 #endif
@@ -503,14 +507,14 @@ void CSysSessionBase::DebugPrint()
 
 	if ( m_lobby.m_uiLobbyID )
 	{
-		int numMembers = steamapicontext->SteamMatchmaking()->GetNumLobbyMembers( m_lobby.m_uiLobbyID );
-		DevMsg( "    owner:     %llx\n", steamapicontext->SteamMatchmaking()->GetLobbyOwner( m_lobby.m_uiLobbyID ).ConvertToUint64() );
+		int numMembers = SteamMatchmaking()->GetNumLobbyMembers( m_lobby.m_uiLobbyID );
+		DevMsg( "    owner:     %llx\n", SteamMatchmaking()->GetLobbyOwner( m_lobby.m_uiLobbyID ).ConvertToUint64() );
 		DevMsg( "    members:   %d/%s/%d\n", numMembers,
-			steamapicontext->SteamMatchmaking()->GetLobbyData( m_lobby.m_uiLobbyID, "members:numSlots" ),
-			steamapicontext->SteamMatchmaking()->GetLobbyMemberLimit( m_lobby.m_uiLobbyID ) );
+			SteamMatchmaking()->GetLobbyData( m_lobby.m_uiLobbyID, LobbyDataKey( "members:numSlots" ) ),
+			SteamMatchmaking()->GetLobbyMemberLimit( m_lobby.m_uiLobbyID ) );
 		for ( int k = 0; k < numMembers; ++ k )
 		{
-			XUID xuid = steamapicontext->SteamMatchmaking()->GetLobbyMemberByIndex( m_lobby.m_uiLobbyID, k ).ConvertToUint64();
+			XUID xuid = SteamMatchmaking()->GetLobbyMemberByIndex( m_lobby.m_uiLobbyID, k ).ConvertToUint64();
 			KeyValues *kvPlayer = SessionMembersFindPlayer( m_pSettings, xuid );
 			if ( kvPlayer )
 			{
@@ -521,7 +525,8 @@ void CSysSessionBase::DebugPrint()
 				DevMsg( "    member%02d:  %llx <n/a>\n", k, xuid );
 			}
 		}
-		DevMsg( "    ldata:net: %s\n", steamapicontext->SteamMatchmaking()->GetLobbyData( m_lobby.m_uiLobbyID, "system:network" ) );
+		DevMsg( "    ldata:net: %s\n",
+			SteamMatchmaking()->GetLobbyData( m_lobby.m_uiLobbyID, LobbyDataKey( "system:network" ) ) );
 	}
 #endif
 }
@@ -652,11 +657,11 @@ void CSysSessionBase::SendMessage( KeyValues *msg )
 			eSendType = k_EP2PSendUnreliable;
 
 		// Transmit P2P message
-// 		for ( int k = 0, kNum = steamapicontext->SteamMatchmaking()->GetNumLobbyMembers( m_lobby.m_uiLobbyID ); k < kNum; ++ k )
+// 		for ( int k = 0, kNum = SteamMatchmaking()->GetNumLobbyMembers( m_lobby.m_uiLobbyID ); k < kNum; ++ k )
 // 		{
-// 			CSteamID idRemote = steamapicontext->SteamMatchmaking()->GetLobbyMemberByIndex( m_lobby.m_uiLobbyID, k );
+// 			CSteamID idRemote = SteamMatchmaking()->GetLobbyMemberByIndex( m_lobby.m_uiLobbyID, k );
 // 			if ( idRemote.ConvertToUint64() != m_xuidMachineId )
-// 				steamapicontext->SteamNetworking()->SendP2PPacket( idRemote, buf.Base(), buf.TellMaxPut(), eSendType, INetSupport::SP2PC_LOBBY );
+// 				SteamNetworking()->SendP2PPacket( idRemote, buf.Base(), buf.TellMaxPut(), eSendType, INetSupport::SP2PC_LOBBY );
 // 		}
 		for ( int k = 0, numMachines = m_pSettings->GetInt( "members/numMachines" ); k < numMachines; ++ k )
 		{
@@ -665,7 +670,7 @@ void CSysSessionBase::SendMessage( KeyValues *msg )
 				XUID xuidPlayer = m_pSettings->GetUint64( CFmtStr( "members/machine%d/player%d/xuid", k, ic ) );
 				if ( xuidPlayer && xuidPlayer != m_xuidMachineId )
 				{
-					steamapicontext->SteamNetworking()->SendP2PPacket( xuidPlayer, buf.Base(), buf.TellMaxPut(), eSendType, INetSupport::SP2PC_LOBBY );
+					SteamNetworking()->SendP2PPacket( xuidPlayer, buf.Base(), buf.TellMaxPut(), eSendType, INetSupport::SP2PC_LOBBY );
 					m_bVoiceUsingSessionP2P = true;
 				}
 			}
@@ -676,7 +681,7 @@ void CSysSessionBase::SendMessage( KeyValues *msg )
 	}
 	else if ( m_lobby.m_uiLobbyID )
 	{
-		steamapicontext->SteamMatchmaking()->SendLobbyChatMsg( m_lobby.m_uiLobbyID, buf.Base(), buf.TellMaxPut() );		
+		SteamMatchmaking()->SendLobbyChatMsg( m_lobby.m_uiLobbyID, buf.Base(), buf.TellMaxPut() );		
 	}
 	else
 	{
@@ -841,7 +846,7 @@ void CSysSessionBase::Steam_OnLobbyChatMsg( LobbyChatMsg_t *pLobbyChatMsg )
 	CSteamID steamIDSender;
 	EChatEntryType ecet;
 
-	int numBytes = steamapicontext->SteamMatchmaking()->GetLobbyChatEntry(
+	int numBytes = SteamMatchmaking()->GetLobbyChatEntry(
 		m_lobby.m_uiLobbyID, pLobbyChatMsg->m_iChatID,
 		&steamIDSender,
 		chBuffer, sizeof( chBuffer ),
@@ -889,7 +894,7 @@ void CSysSessionBase::Steam_OnP2PSessionRequest( P2PSessionRequest_t *pParam )
 		 ( !IsPS3() || ( m_lobby.m_eLobbyState == CSteamLobbyObject::STATE_DEFAULT ) ) )
 	{
 		// We are in the lobby together, accept P2P session request
-		steamapicontext->SteamNetworking()->AcceptP2PSessionWithUser( idRemote );
+		SteamNetworking()->AcceptP2PSessionWithUser( idRemote );
 		m_bVoiceUsingSessionP2P = true;
 	}
 }
@@ -919,7 +924,7 @@ void CSysSessionBase::Steam_OnServersDisconnected( SteamServersDisconnected_t *p
 	m_lobby.m_eLobbyState = CSteamLobbyObject::STATE_DISCONNECTED_FROM_STEAM;
 
 	// Otherwise we should manually leave the lobby
-	steamapicontext->SteamMatchmaking()->LeaveLobby( m_lobby.m_uiLobbyID );
+	SteamMatchmaking()->LeaveLobby( m_lobby.m_uiLobbyID );
 	m_lobby.m_uiLobbyID = 0ull;
 	
 	// set the session lock
@@ -1002,7 +1007,7 @@ void CSysSessionBase::LobbySetDataFromKeyValues( char const *szPath, KeyValues *
 	{
 		PrintValue( key, chValue, ARRAYSIZE( chValue ) );
 		DevMsg( "LobbySetData: '%s' = '%s'\n", szPath, chValue );
-		steamapicontext->SteamMatchmaking()->SetLobbyData( m_lobby.m_uiLobbyID, szPath, chValue );
+		SteamMatchmaking()->SetLobbyData( m_lobby.m_uiLobbyID, LobbyDataKey( szPath ), chValue );
 	}
 	else for ( KeyValues *sub = key->GetFirstSubKey(); sub; sub = sub->GetNextKey() )
 	{
@@ -1013,7 +1018,7 @@ void CSysSessionBase::LobbySetDataFromKeyValues( char const *szPath, KeyValues *
 		if ( Q_stricmp( chKey, "System:dependentlobby" ) == 0 )
 		{
 			// set magic dependent lobby something
-			steamapicontext->SteamMatchmaking()->SetLinkedLobby( m_lobby.m_uiLobbyID, sub->GetUint64() );
+			SteamMatchmaking()->SetLinkedLobby( m_lobby.m_uiLobbyID, sub->GetUint64() );
 		}
 		else
 		LobbySetDataFromKeyValues( chKey, sub, bRecurse );
@@ -1058,7 +1063,7 @@ void CSysSessionBase::LobbySetDataFromKeyValues( char const *szPath, KeyValues *
 			*( pWrite ++ ) = uint8( data & 0x7F );
 		}
 		*( pWrite ) = 0; // null-terminator for the "string"
-		steamapicontext->SteamMatchmaking()->SetLobbyData( m_lobby.m_uiLobbyID, "uids", ( char * ) packedData );
+		SteamMatchmaking()->SetLobbyData( m_lobby.m_uiLobbyID, LobbyDataKey( "uids" ), ( char * ) packedData );
 	}
 }
 
@@ -1113,7 +1118,7 @@ void CSysSessionBase::Voice_ProcessTalkers( KeyValues *pMachine, bool bAdd )
 				pIEngineVoice->RemovePlayerFromVoiceList( xuid, iCtrlr );
 #if !defined( NO_STEAM )
 				// When removing from voice list tear down P2P session
-				steamapicontext->SteamNetworking()->CloseP2PSessionWithUser( xuid );
+				SteamNetworking()->CloseP2PSessionWithUser( xuid );
 #endif
 			}
 		}
@@ -1148,7 +1153,7 @@ void CSysSessionBase::Voice_CaptureAndTransmitLocalVoiceData()
 						XUID xuidPlayer = m_pSettings->GetUint64( CFmtStr( "members/machine%d/player%d/xuid", k, ic ) );
 						if ( xuidPlayer && xuidPlayer != m_xuidMachineId )
 						{
-							steamapicontext->SteamNetworking()->CloseP2PSessionWithUser( xuidPlayer );
+							SteamNetworking()->CloseP2PSessionWithUser( xuidPlayer );
 							DevMsg( "PS3 Session has shut down P2P session with %llx!\n", xuidPlayer );
 						}
 					}
@@ -1681,12 +1686,12 @@ bool CSysSessionHost::Update()
 			if ( dblTimeNow - m_dblDormantMembersCheckTime >= 15.0 ) // check every 15 seconds
 			{
 				m_dblDormantMembersCheckTime = dblTimeNow;
-				int numMembers = steamapicontext->SteamMatchmaking()->GetNumLobbyMembers( m_lobby.m_uiLobbyID );
+				int numMembers = SteamMatchmaking()->GetNumLobbyMembers( m_lobby.m_uiLobbyID );
 				int numDormantMembers = 0;
-				int nLimit = steamapicontext->SteamMatchmaking()->GetLobbyMemberLimit( m_lobby.m_uiLobbyID );
+				int nLimit = SteamMatchmaking()->GetLobbyMemberLimit( m_lobby.m_uiLobbyID );
 				for ( int k = 0; nLimit && ( k < numMembers ); ++k )
 				{
-					XUID xuidMember = steamapicontext->SteamMatchmaking()->GetLobbyMemberByIndex( m_lobby.m_uiLobbyID, k ).ConvertToUint64();
+					XUID xuidMember = SteamMatchmaking()->GetLobbyMemberByIndex( m_lobby.m_uiLobbyID, k ).ConvertToUint64();
 					if ( !xuidMember )
 						continue;
 
@@ -1701,7 +1706,7 @@ bool CSysSessionHost::Update()
 				int nNewLimit = m_numDormantMembersDetected + m_pSettings->GetInt( "members/numSlots", 1 );
 				if ( nLimit && nNewLimit != nLimit )
 				{
-					steamapicontext->SteamMatchmaking()->SetLobbyMemberLimit( m_lobby.m_uiLobbyID, nNewLimit );
+					SteamMatchmaking()->SetLobbyMemberLimit( m_lobby.m_uiLobbyID, nNewLimit );
 				}
 			}
 		}
@@ -1775,7 +1780,7 @@ XUID CSysSessionHost::GetHostXuid( XUID xuidValidResult )
 #ifdef _X360
 	return m_xuidMachineId;
 #elif !defined( NO_STEAM )
-	return m_lobby.m_uiLobbyID ? steamapicontext->SteamMatchmaking()
+	return m_lobby.m_uiLobbyID ? SteamMatchmaking()
 		->GetLobbyOwner( m_lobby.m_uiLobbyID ).ConvertToUint64() : m_xuidMachineId;
 #endif
 	return 0ull;
@@ -1828,7 +1833,7 @@ void CSysSessionHost::KickPlayer( KeyValues *pCommand )
 
 #if !defined( _X360 ) && !defined( NO_STEAM )
 	// Forcefully kick the player from the lobby
-	// steamapicontext->SteamMatchmaking()->???
+	// SteamMatchmaking()->???
 	// On X360 we just forcefully shutdown that client's
 	// network channel and all peers do the same, so the kicked
 	// client is indeed kicked no matter how smartly he tries to stay.
@@ -1892,7 +1897,7 @@ void CSysSessionHost::UpdateStateInit()
 
 	if ( Helper_UserOwnsFullMultiplayerLicense() )
 	{
-		SteamAPICall_t hCall = steamapicontext->SteamMatchmaking()->CreateLobby( eType, numSlots );
+		SteamAPICall_t hCall = SteamMatchmaking()->CreateLobby( eType, numSlots );
 		m_CallbackOnLobbyCreated.Set( hCall, this, &CSysSessionHost::Steam_OnLobbyCreated );
 	}
 	else
@@ -2097,7 +2102,7 @@ void CSysSessionHost::Migrate( KeyValues *pCommand )
 	}
 
 #ifndef NO_STEAM
-	Verify( steamapicontext->SteamMatchmaking()->SetLobbyOwner( m_lobby.m_uiLobbyID, pCommand->GetUint64( "xuid" ) ) );
+	Verify( SteamMatchmaking()->SetLobbyOwner( m_lobby.m_uiLobbyID, pCommand->GetUint64( "xuid" ) ) );
 
 	m_eState = STATE_MIGRATE;
 
@@ -2261,7 +2266,7 @@ void CSysSessionHost::UpdateMembersInfo()
 #elif !defined( NO_STEAM )
 	if ( m_lobby.m_uiLobbyID )
 	{
-		steamapicontext->SteamMatchmaking()->SetLobbyMemberLimit( m_lobby.m_uiLobbyID,
+		SteamMatchmaking()->SetLobbyMemberLimit( m_lobby.m_uiLobbyID,
 			m_pSettings->GetInt( "members/numSlots", 1 ) + m_numDormantMembersDetected );
 	}
 
@@ -2294,8 +2299,8 @@ void CSysSessionHost::UpdateSessionProperties( KeyValues *kv )
 	bool bJoinable = true;
 	if ( GetLobbyType( kv, &eType, &bJoinable ) && m_lobby.m_uiLobbyID )
 	{
-		steamapicontext->SteamMatchmaking()->SetLobbyType( m_lobby.m_uiLobbyID, eType );
-		steamapicontext->SteamMatchmaking()->SetLobbyJoinable( m_lobby.m_uiLobbyID, bJoinable );
+		SteamMatchmaking()->SetLobbyType( m_lobby.m_uiLobbyID, eType );
+		SteamMatchmaking()->SetLobbyJoinable( m_lobby.m_uiLobbyID, bJoinable );
 	}
 #endif
 
@@ -2317,6 +2322,13 @@ void CSysSessionHost::UpdateSessionProperties( KeyValues *kv )
 
 bool CSysSessionHost::Process_RequestJoinData( XUID xuidClient, KeyValues *pSettings )
 {
+	// Retail L4D2 clients never send our marker; nothing they ask for is admitted.
+	if ( !pSettings || !pSettings->GetInt( kJoinRequestMarker, 0 ) )
+	{
+		DevWarning( "LOBBY: refusing join request from %llu without our marker\n", xuidClient );
+		return false;
+	}
+
 	// Check if the request is a duplicate because of migration and client had
 	// to re-request join authorization from the new host, but the old host
 	// already included the new client into the session...
@@ -2818,7 +2830,7 @@ bool CSysSessionClient::Update()
 
 		if ( Helper_UserOwnsFullMultiplayerLicense() )
 		{
-			steamapicontext->SteamMatchmaking()->JoinLobby( m_lobby.m_uiLobbyID );
+			SteamMatchmaking()->JoinLobby( m_lobby.m_uiLobbyID );
 		}
 		else
 		{
@@ -2903,7 +2915,7 @@ XUID CSysSessionClient::GetHostXuid( XUID xuidValidResult )
 	// There's nobody in the session, maybe we are our own host?
 	return m_xuidMachineId;
 #elif !defined( NO_STEAM )
-	return m_lobby.m_uiLobbyID ? steamapicontext->SteamMatchmaking()
+	return m_lobby.m_uiLobbyID ? SteamMatchmaking()
 		->GetLobbyOwner( m_lobby.m_uiLobbyID ).ConvertToUint64() : m_xuidMachineId;
 #endif
 	return 0ull;
@@ -3295,7 +3307,7 @@ void CSysSessionClient::Steam_OnLobbyEntered( LobbyEnter_t *pLobbyEnter )
 	}
 	else
 	{
-		XUID xuidLeader = steamapicontext->SteamMatchmaking()->GetLobbyOwner( m_lobby.m_uiLobbyID ).ConvertToUint64();
+		XUID xuidLeader = SteamMatchmaking()->GetLobbyOwner( m_lobby.m_uiLobbyID ).ConvertToUint64();
 		if ( m_xuidMachineId == xuidLeader )
 		{
 			Warning( "CSysSessionClient: Host left lobby, unable to migrate\n" );
@@ -3313,12 +3325,12 @@ void CSysSessionClient::Steam_OnLobbyEntered( LobbyEnter_t *pLobbyEnter )
 		{
 			DevMsg( "Joined lobby %llx\n", m_lobby.m_uiLobbyID );
 			int i, dataCount;
-			dataCount = steamapicontext->SteamMatchmaking()->GetLobbyDataCount( m_lobby.m_uiLobbyID );
+			dataCount = SteamMatchmaking()->GetLobbyDataCount( m_lobby.m_uiLobbyID );
 			for ( i=0; i < dataCount; i++ )
 			{
 				char key[64];
 				char val[64];
-				steamapicontext->SteamMatchmaking()->GetLobbyDataByIndex( m_lobby.m_uiLobbyID,
+				SteamMatchmaking()->GetLobbyDataByIndex( m_lobby.m_uiLobbyID,
 					i, key, sizeof(key), val, sizeof( val ));
 				DevMsg( "Lobby data: %s = %s\n", key, val );
 			}
@@ -3342,12 +3354,12 @@ void CSysSessionClient::Steam_OnLobbyEntered( LobbyEnter_t *pLobbyEnter )
 			if ( !Q_stricmp( action, "joinsession" )  )
 			{
 				// Walk lobby members
-				int i, numLobbyMembers = steamapicontext->SteamMatchmaking()->GetNumLobbyMembers( m_lobby.m_uiLobbyID );
-				CSteamID playerID = steamapicontext->SteamUser()->GetSteamID();
+				int i, numLobbyMembers = SteamMatchmaking()->GetNumLobbyMembers( m_lobby.m_uiLobbyID );
+				CSteamID playerID = SteamUser()->GetSteamID();
 
 				for ( i = 0; i < numLobbyMembers; i++ )
 				{
-					CSteamID memberId = steamapicontext->SteamMatchmaking()->GetLobbyMemberByIndex( 
+					CSteamID memberId = SteamMatchmaking()->GetLobbyMemberByIndex( 
 						m_lobby.m_uiLobbyID, i );
 
 					if ( memberId == playerID )
@@ -3355,7 +3367,7 @@ void CSysSessionClient::Steam_OnLobbyEntered( LobbyEnter_t *pLobbyEnter )
 						continue;
 					}
 
-					EFriendRelationship reln = steamapicontext->SteamFriends()->GetFriendRelationship( memberId );
+					EFriendRelationship reln = SteamFriends()->GetFriendRelationship( memberId );
 
 					if ( reln == k_EFriendRelationshipFriend )
 					{
@@ -3366,7 +3378,7 @@ void CSysSessionClient::Steam_OnLobbyEntered( LobbyEnter_t *pLobbyEnter )
 				if ( i >= numLobbyMembers )
 				{
 					// No friends found - leave lobby
-					steamapicontext->SteamMatchmaking()->LeaveLobby( m_lobby.m_uiLobbyID );
+					SteamMatchmaking()->LeaveLobby( m_lobby.m_uiLobbyID );
 
 					Warning( "CSysSessionClient: No friends in lobby - cannot join\n");
 
@@ -3581,6 +3593,9 @@ void CSysSessionClient::Send_RequestJoinData()
 	// msg->AddSubKey( m_pSettings->MakeCopy() ); << don't send all settings, there's some unnecessary data
 	msg->FindKey( "settings", true )->AddSubKey(m_pSettings->FindKey( "members" )->MakeCopy() );
 
+	// Retail L4D2 clients send a different join request; the host refuses requests without this marker.
+	msg->FindKey( "settings" )->SetInt( kJoinRequestMarker, 1 );
+
 	KeyValues *pSystem = m_pSettings->FindKey( "options" );
 	uint64 teamResKey = pSystem->GetUint64( "teamResKey", 0 );
 
@@ -3635,7 +3650,7 @@ void CSysSessionClient::Migrate( KeyValues *pCommand )
 	}
 
 #ifndef NO_STEAM
-	uint64 uiNewLobbyOwner = steamapicontext->SteamMatchmaking()->GetLobbyOwner( m_lobby.m_uiLobbyID ).ConvertToUint64();
+	uint64 uiNewLobbyOwner = SteamMatchmaking()->GetLobbyOwner( m_lobby.m_uiLobbyID ).ConvertToUint64();
 	Assert( uiNewLobbyOwner == m_xuidMachineId );
 	uiNewLobbyOwner;
 	
@@ -3707,7 +3722,7 @@ void CSysSessionClient::OnPlayerLeave( XUID xuid )
 
 #elif !defined( NO_STEAM )
 
-	XUID xuidNewHost = steamapicontext->SteamMatchmaking()->GetLobbyOwner( m_lobby.m_uiLobbyID ).ConvertToUint64();
+	XUID xuidNewHost = SteamMatchmaking()->GetLobbyOwner( m_lobby.m_uiLobbyID ).ConvertToUint64();
 	if ( xuidNewHost != m_xuidMachineId )
 	{
 		if ( m_eState == STATE_REQUESTING_JOIN_DATA &&
@@ -3825,7 +3840,7 @@ bool CSysSessionConTeamHost::Update()
 		// Join lobby
 		m_lobby.m_uiLobbyID = m_pSettings->GetUint64( "options/sessionid", 0ull );		
 		m_CallbackOnLobbyEntered.Register( this, &CSysSessionConTeamHost::Steam_OnLobbyEntered );
-		steamapicontext->SteamMatchmaking()->JoinLobby( m_lobby.m_uiLobbyID );
+		SteamMatchmaking()->JoinLobby( m_lobby.m_uiLobbyID );
 
 #endif
 
@@ -3876,8 +3891,10 @@ bool CSysSessionConTeamHost::GetPlayerSidesAssignment( int *numPlayers, uint64 p
 		return false;
 	}
 
-	const char* szNumTSlotsFree  = steamapicontext->SteamMatchmaking()->GetLobbyData( m_lobby.m_uiLobbyID, "members:numTSlotsFree" );
-	const char* szNumCTSlotsFree  = steamapicontext->SteamMatchmaking()->GetLobbyData( m_lobby.m_uiLobbyID, "members:numCTSlotsFree" );
+	const char* szNumTSlotsFree  = SteamMatchmaking()->GetLobbyData(
+		m_lobby.m_uiLobbyID, LobbyDataKey( "members:numTSlotsFree" ) );
+	const char* szNumCTSlotsFree  = SteamMatchmaking()->GetLobbyData(
+		m_lobby.m_uiLobbyID, LobbyDataKey( "members:numCTSlotsFree" ) );
 	int numTeamPlayers = m_pSettings->GetInt( "members/numPlayers" );
 
 	DevMsg( "CSysSessionConTeamHost: numTSlotsFree = %s, numCTSlotsFree = %s\n", szNumTSlotsFree, szNumCTSlotsFree);
@@ -4000,7 +4017,7 @@ void CSysSessionConTeamHost::SendReservationRequest()
 	buf.PutInt( g_pMatchExtensions->GetINetSupport()->GetEngineBuildNumber() );
 	reservation->WriteAsBinary( buf );
 
-	steamapicontext->SteamMatchmaking()->SendLobbyChatMsg( m_lobby.m_uiLobbyID, buf.Base(), buf.TellMaxPut() );	
+	SteamMatchmaking()->SendLobbyChatMsg( m_lobby.m_uiLobbyID, buf.Base(), buf.TellMaxPut() );	
 
 #endif
 

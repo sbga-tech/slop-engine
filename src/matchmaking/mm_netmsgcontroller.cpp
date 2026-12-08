@@ -229,7 +229,7 @@ static void UnpackGameDetailsFromSteamLobbyInKey( uint64 uiLobbyID, char const *
 	// Iterate over all the values
 	for ( KeyValues *val = pKey->GetFirstValue(); val; val = val->GetNextValue() )
 	{
-		char const *szLobbyData = steamapicontext->SteamMatchmaking()
+		char const *szLobbyData = SteamMatchmaking()
 			->GetLobbyData( uiLobbyID, CFmtStr( "%s%s", szPath, val->GetName() ) );
 
 		switch ( val->GetDataType() )
@@ -262,7 +262,7 @@ KeyValues * CMatchNetworkMsgControllerBase::UnpackGameDetailsFromSteamLobby( uin
 	char const *arrRequiredMetadata[] = { "system:network", "system:access" };
 	for ( int k = 0; k < ARRAYSIZE( arrRequiredMetadata ); ++ k )
 	{
-		char const *szMetadata = steamapicontext->SteamMatchmaking()->GetLobbyData( uiLobbyID, arrRequiredMetadata[k] );
+		char const *szMetadata = SteamMatchmaking()->GetLobbyData( uiLobbyID, LobbyDataKey( arrRequiredMetadata[k] ) );
 		if ( !szMetadata || !*szMetadata )
 			return NULL;
 	}
@@ -271,16 +271,16 @@ KeyValues * CMatchNetworkMsgControllerBase::UnpackGameDetailsFromSteamLobby( uin
 	KeyValues *pDetails = GetLobbyDetailsTemplate();
 
 	// Iterate over all the keys
-	UnpackGameDetailsFromSteamLobbyInKey( uiLobbyID, "", pDetails );
+	UnpackGameDetailsFromSteamLobbyInKey( uiLobbyID, kLobbyDataPrefix, pDetails );
 
 	// Get members info
 	if ( KeyValues *kvMembers = pDetails->FindKey( "members", true ) )
 	{
-		int numSlots = steamapicontext->SteamMatchmaking()->GetLobbyMemberLimit( uiLobbyID );
+		int numSlots = SteamMatchmaking()->GetLobbyMemberLimit( uiLobbyID );
 		numSlots = ClampArrayBounds( numSlots, g_pMMF->GetMatchTitle()->GetTotalNumPlayersSupported() );
 		kvMembers->SetInt( "numSlots", numSlots );
 
-		int numPlayers = steamapicontext->SteamMatchmaking()->GetNumLobbyMembers( uiLobbyID );
+		int numPlayers = SteamMatchmaking()->GetNumLobbyMembers( uiLobbyID );
 		numPlayers = ClampArrayBounds( numPlayers, numSlots );
 		kvMembers->SetInt( "numPlayers", numPlayers );
 	}

@@ -113,6 +113,8 @@ $Project
 	{
 		$File	"extkeyvalues.h"
 		$File	"extkeyvalues.cpp"
+		// ns_address_render (tier1/ns_address.h) calls CSteamID::Render, which only this file defines.
+		$File	"$SRCDIR\common\steamid.cpp"
 	}
 
 	$Folder	"Public Headers"
@@ -141,7 +143,7 @@ $Project
 	
 	$Folder "Link Libraries"
 	{
-		$Lib gcsdk [!$X360 && !$PS3]
+		// gcsdk is not part of this tree and NO_STEAM_GAMECOORDINATOR compiles the coordinator out.
 	}
 }
 

@@ -1,0 +1,42 @@
+//-----------------------------------------------------------------------------
+//	matchmaking_left4dead2_inc.VPC
+//
+//	Project Script
+//-----------------------------------------------------------------------------
+
+$Macro SRCDIR	".."
+$Macro GAMENAME "left4slop2"
+$Macro GAMESUBDIR "left4dead2"
+$Macro GENERATED_PROTO_DIR	"generated_proto"
+
+$Macro OUTBINDIR	"$SRCDIR\..\game\$GAMENAME\bin"
+$Macro DEVKITBINDIR	"$GAMENAME\bin"							[$X360]
+
+$Include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
+$Include "matchmaking_inc.vpc"
+
+$Configuration
+{
+	$Compiler
+	{
+		// The xlast title data keeps L4D2's directory name, which differs from the game directory.
+		$AdditionalIncludeDirectories	"$BASE,$SRCDIR\common\xlast_left4dead2"
+		$PreprocessorDefinitions		"$BASE;LEFT4DEAD"
+	}
+}
+
+$Project
+{
+	$Folder "left4dead2"
+	{
+		$File	"$GAMESUBDIR/matchext_l4d.h"
+		$File	"$GAMESUBDIR/matchext_l4d.cpp"
+		$File	"$GAMESUBDIR/mm_title.h"
+		$File	"$GAMESUBDIR/mm_title.cpp"
+		$File	"$GAMESUBDIR/mm_title_gamesettingsmgr.cpp"
+		$File	"$GAMESUBDIR/mm_title_main.cpp"
+		$File	"$GAMESUBDIR/mm_title_richpresence.h"
+		$File	"$GAMESUBDIR/mm_title_richpresence.cpp"
+		$File	"$GAMESUBDIR/mm_title_titledata.cpp"
+	}
+}

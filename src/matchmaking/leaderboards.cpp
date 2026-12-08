@@ -317,7 +317,7 @@ void CLeaderboardRequestQueue::OnStartNewQuery()
 
 		m_pViewDescription->SetString( ":name", szViewName );
 
-		SteamAPICall_t hCall = steamapicontext->SteamUserStats()->FindLeaderboard( szViewName );
+		SteamAPICall_t hCall = SteamUserStats()->FindLeaderboard( szViewName );
 		m_CallbackOnLeaderboardFindResult.Set( hCall, this, &CLeaderboardRequestQueue::Steam_OnLeaderboardFindResult );
 		m_bQueryRunning = true;
 		break;
@@ -516,7 +516,7 @@ void CLeaderboardRequestQueue::Steam_OnLeaderboardFindResult( LeaderboardFindRes
 	}
 
 	// Download the data
-	SteamAPICall_t hCall = steamapicontext->SteamUserStats()->DownloadLeaderboardEntries( p->m_hSteamLeaderboard,
+	SteamAPICall_t hCall = SteamUserStats()->DownloadLeaderboardEntries( p->m_hSteamLeaderboard,
 		k_ELeaderboardDataRequestGlobalAroundUser, 0, 0 );
 	m_CallbackOnLeaderboardScoresDownloaded.Set( hCall, this, &CLeaderboardRequestQueue::Steam_OnLeaderboardScoresDownloaded );
 }
@@ -527,7 +527,7 @@ void CLeaderboardRequestQueue::Steam_OnLeaderboardScoresDownloaded( LeaderboardS
 	LeaderboardEntry_t lbe;
 	if ( !bError &&
 		p->m_cEntryCount == 1 &&
-		steamapicontext->SteamUserStats()->GetDownloadedLeaderboardEntry( p->m_hSteamLeaderboardEntries, 0, &lbe, NULL, 0 ) )
+		SteamUserStats()->GetDownloadedLeaderboardEntry( p->m_hSteamLeaderboardEntries, 0, &lbe, NULL, 0 ) )
 	{
 		ProcessResults( lbe );
 	}

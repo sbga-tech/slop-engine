@@ -13,7 +13,13 @@ class PlayerLocal;
 
 #include "mm_framework.h"
 #include "matchmaking/iplayer.h"
+// The title data layout is the title's; the base library is built once per title.
+#if defined( LEFT4DEAD )
+struct MatchmakingData;
+#include "matchmaking/left4dead/imatchext_l4d.h"
+#else
 #include "matchmaking/cstrike15/imatchext_cstrike15.h"
+#endif
 #include "playerrankingdata.h"
 #include "mathlib/expressioncalculator.h"
 
@@ -242,7 +248,11 @@ protected:
 	};
 
 	UserProfileData m_ProfileData;
+#if defined( LEFT4DEAD )
+	MatchmakingData *m_pMatchmakingData;	// L4D2 keeps no career matchmaking data
+#else
 	MatchmakingData m_MatchmakingData;
+#endif
 	CUtlVector<int> m_arrAchievementsEarned, m_arrAvatarAwardsEarned;
 	char m_bufTitleData[TITLE_DATA_COUNT][XPROFILE_SETTING_MAX_SIZE];
 	bool m_bSaveTitleData[TITLE_DATA_COUNT];

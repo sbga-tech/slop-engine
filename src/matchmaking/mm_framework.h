@@ -35,6 +35,15 @@
 #include "extkeyvalues.h"
 #include "steam_apihook.h"
 
+// Lobby-data key prefix. Retail L4D2 uses the same app id, so this prefix is what keeps our lobbies out
+// of its searches and its lobbies out of ours: every key we publish, filter on or read back carries it.
+constexpr char kLobbyDataPrefix[] = "slop:";
+
+inline CFmtStr LobbyDataKey( char const *szKey )
+{
+	return CFmtStr( "%s%s", kLobbyDataPrefix, szKey );
+}
+
 
 class CMatchFramework;
 

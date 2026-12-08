@@ -602,6 +602,18 @@ void CMatchFramework::AcceptInvite( int iController )
 }
 
 #if !defined( _X360 ) && !defined( NO_STEAM ) && !defined( SWDS )
+// A lobby is ours when its data carries our key prefix; retail L4D2 shares our app id but publishes only
+// unprefixed keys. Lobby data we have not downloaded yet is no evidence of a retail lobby: then the join
+// proceeds and the host's join-request gate rejects the retail client.
+static bool SteamLobbyIsOurs( uint64 uiLobbyID )
+{
+	ISteamMatchmaking *pMM = SteamMatchmaking();
+	if ( pMM->GetLobbyData( uiLobbyID, LobbyDataKey( "system:network" ) )[ 0 ] )
+		return true;
+
+	return pMM->GetLobbyDataCount( uiLobbyID ) == 0;
+}
+
 void CMatchSteamInviteListener::Steam_OnGameLobbyJoinRequested( GameLobbyJoinRequested_t *pJoinInvite )
 {
 #ifdef _PS3
@@ -620,6 +632,19 @@ void CMatchSteamInviteListener::Steam_OnGameLobbyJoinRequested( GameLobbyJoinReq
 	s_InviteInfo = pJoinInvite->m_steamIDLobby.ConvertToUint64();
 	if ( !s_InviteInfo )
 		return;
+
+	// Never join a retail lobby: same app id, but another build with its own protocol.
+	if ( !SteamLobbyIsOurs( s_InviteInfo ) )
+	{
+		Warning( "Steam_OnGameLobbyJoinRequested: lobby %llx is not ours, refusing the invite\n", s_InviteInfo );
+		s_InviteInfo = 0ull;
+		if ( KeyValues *notify = new KeyValues( "OnInvite", "action", "error", "error", "retaillobby" ) )
+		{
+			notify->SetUint64( "sessionid", pJoinInvite->m_steamIDLobby.ConvertToUint64() );
+			g_pMatchEventsSubscription->BroadcastEvent( notify );
+		}
+		return;
+	}
 	
 	#ifdef _GAMECONSOLE
 	// We just mark the invited user and let the matchmaking handle profile changes

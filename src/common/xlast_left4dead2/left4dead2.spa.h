@@ -1,0 +1,468 @@
+////////////////////////////////////////////////////////////////////
+//
+// left4dead2.spa.h
+//
+// Auto-generated on Wednesday, 10 March 2010 at 15:04:00
+// XLAST project version 1.0.1032.0
+// SPA Compiler version 2.0.9328.6
+//
+////////////////////////////////////////////////////////////////////
+
+#ifndef __LEFT_4_DEAD_2_SPA_H__
+#define __LEFT_4_DEAD_2_SPA_H__
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+//
+// Title info
+//
+
+#define TITLEID_LEFT_4_DEAD_2                       0x454108D4
+
+//
+// Context ids
+//
+// These values are passed as the dwContextId to XUserSetContext.
+//
+
+#define CONTEXT_CAMPAIGN                            4
+#define CONTEXT_LEVELDESCRIPTION                    5
+#define CONTEXT_DIFFICULTY                          6
+#define CONTEXT_ACCESS                              8
+#define CONTEXT_STATE                               11
+
+//
+// Context values
+//
+// These values are passed as the dwContextValue to XUserSetContext.
+//
+
+// Values for CONTEXT_CAMPAIGN
+
+#define CONTEXT_CAMPAIGN_UNKNOWN                    0
+#define CONTEXT_CAMPAIGN_CREDITS                    1
+#define CONTEXT_CAMPAIGN_ANY                        2
+#define CONTEXT_CAMPAIGN_C1                         3
+#define CONTEXT_CAMPAIGN_C2                         4
+#define CONTEXT_CAMPAIGN_C3                         5
+#define CONTEXT_CAMPAIGN_C4                         6
+#define CONTEXT_CAMPAIGN_C5                         7
+#define CONTEXT_CAMPAIGN_C6                         8
+#define CONTEXT_CAMPAIGN_C7                         9
+#define CONTEXT_CAMPAIGN_C8                         10
+#define CONTEXT_CAMPAIGN_C9                         11
+#define CONTEXT_CAMPAIGN_C10                        12
+
+// Values for CONTEXT_LEVELDESCRIPTION
+
+#define CONTEXT_LEVELDESCRIPTION_UNKNOWN            0
+#define CONTEXT_LEVELDESCRIPTION_CREDITS            1
+#define CONTEXT_LEVELDESCRIPTION_ANY                2
+#define CONTEXT_LEVELDESCRIPTION_C1                 3
+#define CONTEXT_LEVELDESCRIPTION_C2                 4
+#define CONTEXT_LEVELDESCRIPTION_C3                 5
+#define CONTEXT_LEVELDESCRIPTION_C4                 6
+#define CONTEXT_LEVELDESCRIPTION_C5                 7
+#define CONTEXT_LEVELDESCRIPTION_C6                 8
+#define CONTEXT_LEVELDESCRIPTION_C7                 9
+#define CONTEXT_LEVELDESCRIPTION_C8                 10
+#define CONTEXT_LEVELDESCRIPTION_C9                 11
+#define CONTEXT_LEVELDESCRIPTION_C10                12
+#define CONTEXT_LEVELDESCRIPTION_C1M4_SUR           13
+#define CONTEXT_LEVELDESCRIPTION_C2M1_SUR           14
+#define CONTEXT_LEVELDESCRIPTION_C2M4_SUR           15
+#define CONTEXT_LEVELDESCRIPTION_C2M5_SUR           16
+#define CONTEXT_LEVELDESCRIPTION_C3M1_SUR           17
+#define CONTEXT_LEVELDESCRIPTION_C3M4_SUR           18
+#define CONTEXT_LEVELDESCRIPTION_C4M1_SUR           19
+#define CONTEXT_LEVELDESCRIPTION_C4M2_SUR           20
+#define CONTEXT_LEVELDESCRIPTION_C5M2_SUR           21
+#define CONTEXT_LEVELDESCRIPTION_C5M5_SUR           22
+#define CONTEXT_LEVELDESCRIPTION_C1M4_SCA           23
+#define CONTEXT_LEVELDESCRIPTION_C2M1_SCA           24
+#define CONTEXT_LEVELDESCRIPTION_C3M1_SCA           25
+#define CONTEXT_LEVELDESCRIPTION_C4M1_SCA           26
+#define CONTEXT_LEVELDESCRIPTION_C4M2_SCA           27
+#define CONTEXT_LEVELDESCRIPTION_C5M2_SCA           28
+#define CONTEXT_LEVELDESCRIPTION_C5M1_DEV           29
+#define CONTEXT_LEVELDESCRIPTION_C5M2_DEV           30
+#define CONTEXT_LEVELDESCRIPTION_C5M3_DEV           31
+#define CONTEXT_LEVELDESCRIPTION_C5M4_DEV           32
+#define CONTEXT_LEVELDESCRIPTION_C5M5_DEV           33
+#define CONTEXT_LEVELDESCRIPTION_C6M1_SCA           34
+#define CONTEXT_LEVELDESCRIPTION_C6M2_SCA           35
+#define CONTEXT_LEVELDESCRIPTION_C6M3_SCA           36
+#define CONTEXT_LEVELDESCRIPTION_C6M1_SUR           37
+#define CONTEXT_LEVELDESCRIPTION_C6M2_SUR           38
+#define CONTEXT_LEVELDESCRIPTION_C6M3_SUR           39
+
+// Values for CONTEXT_DIFFICULTY
+
+#define CONTEXT_DIFFICULTY_EASY                     0
+#define CONTEXT_DIFFICULTY_NORMAL                   1
+#define CONTEXT_DIFFICULTY_HARD                     2
+#define CONTEXT_DIFFICULTY_IMPOSSIBLE               3
+
+// Values for CONTEXT_ACCESS
+
+#define CONTEXT_ACCESS_PUBLIC                       0
+#define CONTEXT_ACCESS_FRIENDS                      1
+#define CONTEXT_ACCESS_PRIVATE                      2
+
+// Values for CONTEXT_STATE
+
+#define CONTEXT_STATE_LOBBY                         0
+#define CONTEXT_STATE_GAME                          1
+#define CONTEXT_STATE_FINALE                        2
+
+// Values for X_CONTEXT_PRESENCE
+
+#define CONTEXT_PRESENCE_IDLE                       0
+#define CONTEXT_PRESENCE_MAINMENU                   1
+#define CONTEXT_PRESENCE_CREDITS                    2
+#define CONTEXT_PRESENCE_DEVELOPER_COMM_SETTINGS    3
+#define CONTEXT_PRESENCE_DEVELOPER_COMM_PLAYING     4
+#define CONTEXT_PRESENCE_MODE_DIFF_MISSION_LOBBY    5
+#define CONTEXT_PRESENCE_MODE_DIFF_MISSION_PART     6
+#define CONTEXT_PRESENCE_MODE_GAP_MISSION_LOBBY     7
+#define CONTEXT_PRESENCE_MODE_GAP_MISSION_PART      8
+#define CONTEXT_PRESENCE_MODE_GAP_LEVEL_LOBBY       9
+#define CONTEXT_PRESENCE_MODE_GAP_LEVEL_GAME        10
+#define CONTEXT_PRESENCE_LOCAL_DIFF_MISSION_SETTINGS 11
+#define CONTEXT_PRESENCE_LOCAL_DIFF_MISSION_PART    12
+#define CONTEXT_PRESENCE_LASTMAN_DIFF_MISSION_SETTINGS 13
+#define CONTEXT_PRESENCE_LASTMAN_DIFF_MISSION_PART  14
+#define CONTEXT_PRESENCE_MODE_DIFF_LEVEL_GAME       15
+
+// Values for X_CONTEXT_GAME_MODE
+
+#define CONTEXT_GAME_MODE_COOP                      0
+#define CONTEXT_GAME_MODE_VERSUS                    1
+#define CONTEXT_GAME_MODE_TEAMVERSUS                2
+#define CONTEXT_GAME_MODE_SURVIVAL                  3
+#define CONTEXT_GAME_MODE_SCAVENGE                  4
+#define CONTEXT_GAME_MODE_TEAMSCAVENGE              5
+#define CONTEXT_GAME_MODE_REALISM                   6
+#define CONTEXT_GAME_MODE_LASTMANONEARTH            7
+#define CONTEXT_GAME_MODE_HEADSHOTONLY              8
+#define CONTEXT_GAME_MODE_TEMPHEALTH                9
+#define CONTEXT_GAME_MODE_MAXSPECIALS               10
+#define CONTEXT_GAME_MODE_FOURSWORDSMEN             11
+#define CONTEXT_GAME_MODE_ULTRAREALISM              12
+#define CONTEXT_GAME_MODE_CHAINSAWS                 13
+#define CONTEXT_GAME_MODE_HARDCORE                  14
+#define CONTEXT_GAME_MODE_VIP                       15
+#define CONTEXT_GAME_MODE_FIRSTMANOUT               16
+#define CONTEXT_GAME_MODE_CHALLENGE4P02             17
+#define CONTEXT_GAME_MODE_NOHEALTHVERSUS            18
+#define CONTEXT_GAME_MODE_TEAMNOHEALTHVERSUS        19
+#define CONTEXT_GAME_MODE_REALISMVERSUS             20
+#define CONTEXT_GAME_MODE_TEAMREALISMVERSUS         21
+#define CONTEXT_GAME_MODE_LINEARSCAVENGE            22
+#define CONTEXT_GAME_MODE_TEAMLINEARSCAVENGE        23
+#define CONTEXT_GAME_MODE_M60S                      24
+#define CONTEXT_GAME_MODE_CHALLENGE4P01             25
+#define CONTEXT_GAME_MODE_CHALLENGE8P01             26
+#define CONTEXT_GAME_MODE_TEAMCHALLENGE8P01         27
+#define CONTEXT_GAME_MODE_VERSUSSURVIVAL            28
+#define CONTEXT_GAME_MODE_TEAMVERSUSSURVIVAL        29
+#define CONTEXT_GAME_MODE_CHALLENGE8P02             30
+#define CONTEXT_GAME_MODE_TEAMCHALLENGE8P02         31
+
+//
+// Property ids
+//
+// These values are passed as the dwPropertyId value to XUserSetProperty
+// and as the dwPropertyId value in the XUSER_PROPERTY structure.
+//
+
+#define PROPERTY_MMVERSION                          0x10000010
+#define PROPERTY_REQUIRED_DLC1                      0x10000011
+#define PROPERTY_REQUIRED_DLC2                      0x10000012
+#define PROPERTY_REQUIRED_DLC3                      0x10000013
+#define PROPERTY_REQUIRED_DLC4                      0x10000014
+#define PROPERTY_REQUIRED_DLC5                      0x10000015
+#define PROPERTY_REQUIRED_DLC6                      0x10000016
+#define PROPERTY_REQUIRED_DLC7                      0x10000017
+#define PROPERTY_REQUIRED_DLC8                      0x10000018
+#define PROPERTY_REQUIRED_DLC9                      0x10000019
+#define PROPERTY_MAXROUNDS                          0x1000003D
+#define PROPERTY_CHAPTER                            0x1000003E
+#define PROPERTY_INSTALLED_DLC1                     0x10000051
+#define PROPERTY_INSTALLED_DLC2                     0x10000052
+#define PROPERTY_INSTALLED_DLC3                     0x10000053
+#define PROPERTY_INSTALLED_DLC4                     0x10000054
+#define PROPERTY_INSTALLED_DLC5                     0x10000055
+#define PROPERTY_INSTALLED_DLC6                     0x10000056
+#define PROPERTY_INSTALLED_DLC7                     0x10000057
+#define PROPERTY_INSTALLED_DLC8                     0x10000058
+#define PROPERTY_INSTALLED_DLC9                     0x10000059
+#define PROPERTY_NUMPLAYERS                         0x100000C9
+#define PROPERTY_SURVIVAL_C2M1_TIME                 0x20000042
+#define PROPERTY_SURVIVAL_C2M4_TIME                 0x20000044
+#define PROPERTY_SURVIVAL_C2M5_TIME                 0x20000045
+#define PROPERTY_SURVIVAL_C3M1_TIME                 0x20000046
+#define PROPERTY_SURVIVAL_C3M4_TIME                 0x20000047
+#define PROPERTY_SURVIVAL_C4M1_TIME                 0x20000048
+#define PROPERTY_SURVIVAL_C4M2_TIME                 0x20000049
+#define PROPERTY_SURVIVAL_C5M2_TIME                 0x2000004A
+#define PROPERTY_SURVIVAL_C5M5_TIME                 0x2000004C
+#define PROPERTY_SURVIVAL_C1M4_TIME                 0x2000004D
+#define PROPERTY_SURVIVAL_C6M1_TIME                 0x2000004E
+#define PROPERTY_SURVIVAL_C6M2_TIME                 0x2000004F
+#define PROPERTY_SURVIVAL_C6M3_TIME                 0x20000050
+
+//
+// Achievement ids
+//
+// These values are used in the dwAchievementId member of the
+// XUSER_ACHIEVEMENT structure that is used with
+// XUserWriteAchievements and XUserCreateAchievementEnumerator.
+//
+
+#define ACHIEVEMENT_SURVIVEMALL                     1
+#define ACHIEVEMENT_SURVIVEROAD                     2
+#define ACHIEVEMENT_SURVIVESWAMP                    3
+#define ACHIEVEMENT_SURVIVETOWN                     4
+#define ACHIEVEMENT_SURVIVEBRIDGE                   5
+#define ACHIEVEMENT_BEATCAMPAIGNSEXPERTMODE         6
+#define ACHIEVEMENT_SURVIVEEXPERTREALISM            7
+#define ACHIEVEMENT_FINISHCAMPAIGNMELEEONLY         8
+#define ACHIEVEMENT_CUTOFFHEADSMELEE                9
+#define ACHIEVEMENT_KILLWITHEVERYMELEE              10
+#define ACHIEVEMENT_KILLINFECTEDWITHCHAINSAW        11
+#define ACHIEVEMENT_KILLTANKMELEEONLY               12
+#define ACHIEVEMENT_RESSURVIVORSWITHDEFIB           13
+#define ACHIEVEMENT_SPEEDREVIVEWITHADRENALINE       14
+#define ACHIEVEMENT_DEPLOYAMMOUPGRADE               15
+#define ACHIEVEMENT_IGNITEINFECTEDFIREAMMO          16
+#define ACHIEVEMENT_KILLZOMBIESGRENADEBLAST         17
+#define ACHIEVEMENT_BILEATANK                       18
+#define ACHIEVEMENT_KILLEVERYUNCOMMONINFECTED       19
+#define ACHIEVEMENT_KILLSUBMERGEDMUDMEN             20
+#define ACHIEVEMENT_COLLECTCEDAVIALS                21
+#define ACHIEVEMENT_HONKACLOWNSNOSE                 22
+#define ACHIEVEMENT_INCENDIARYCLOWNPOSSE            23
+#define ACHIEVEMENT_MELEEACHARGER                   24
+#define ACHIEVEMENT_KILLSPITTERFAST                 25
+#define ACHIEVEMENT_SAVEPLAYERFROMJOCKEYFAST        26
+#define ACHIEVEMENT_STASHWHACKER                    27
+#define ACHIEVEMENT_STRONGMANGAME                   28
+#define ACHIEVEMENT_GNOMERESCUE                     29
+#define ACHIEVEMENT_AIRLINEFINALENODAMAGE           30
+#define ACHIEVEMENT_WITCHTOWNNOWITCHKILLS           31
+#define ACHIEVEMENT_IMPOUNDLOTNOALARMS              32
+#define ACHIEVEMENT_BRIDGETIMEDRUN                  33
+#define ACHIEVEMENT_VSLEAVESAFEROOMDEFIBTEAMMATE    34
+#define ACHIEVEMENT_VSFORMPARTYANDWIN4V4            35
+#define ACHIEVEMENT_VSJOCKEYLONGRIDE                36
+#define ACHIEVEMENT_VSJOCKEYTWOPLAYERS              37
+#define ACHIEVEMENT_VSJOCKEYINTOACID                38
+#define ACHIEVEMENT_VSSPITONENEMYTEAM               39
+#define ACHIEVEMENT_VSSPITONSMOKEREDPLAYER          40
+#define ACHIEVEMENT_VSBOWLENEMYTEAM                 41
+#define ACHIEVEMENT_VSCHARGERGROUNDSMASH            42
+#define ACHIEVEMENT_VSCHARGERLONGCARRY              43
+#define ACHIEVEMENT_SURVIVALGETMEDALMELEEONLY       44
+#define ACHIEVEMENT_SCAVENGEWINAGAME                45
+#define ACHIEVEMENT_SCAVENGECOLLECTCANGRIND         46
+#define ACHIEVEMENT_SCAVENGECOLLECTALLCANS          47
+#define ACHIEVEMENT_SCAVENGESHUTOUT                 48
+#define ACHIEVEMENT_SCAVENGEMAKESURVIVORDROPCAN     49
+#define ACHIEVEMENT_SCAVENGECANDROPGRIND            50
+#define ACHIEVEMENT_SURVIVETHEPASSING               51
+#define ACHIEVEMENT_VSCHARGETHROUGHCHAIRS           52
+#define ACHIEVEMENT_KILLSWITHM60                    53
+#define ACHIEVEMENT_SCAVENGEFALLENSURVIVOR          54
+#define ACHIEVEMENT_COMPLETECHALLENGEMODES          55
+#define ACHIEVEMENT_HEADSWITHGOLFCLUB               56
+#define ACHIEVEMENT_HEARBALLAD                      57
+#define ACHIEVEMENT_KILLTANKL4D1ONLY                58
+#define ACHIEVEMENT_OPENFOOTLOCKERS                 59
+#define ACHIEVEMENT_SCAVENGEPLAYC6FINALE            60
+
+//
+// AvatarAssetAward ids
+//
+
+#define AVATARASSETAWARD_MEDKIT                          1
+#define AVATARASSETAWARD_BULLSHIFTERSSHIRT               2
+#define AVATARASSETAWARD_LEFT4DEAD2SHIRT                 3
+#define AVATARASSETAWARD_ZOMBIEHANDSHIRT                 4
+#define AVATARASSETAWARD_DEPECHEMODESHIRT                5
+#define AVATARASSETAWARD_GNOME                           6
+#define AVATARASSETAWARD_L4D2HAT                         7
+
+//
+// Stats view ids
+//
+// These are used in the dwViewId member of the XUSER_STATS_SPEC structure
+// passed to the XUserReadStats* and XUserCreateStatsEnumerator* functions.
+//
+
+// Skill leaderboards for ranked game modes
+
+#define STATS_VIEW_SKILL_RANKED_COOP                0xFFFF0000
+#define STATS_VIEW_SKILL_RANKED_VERSUS              0xFFFF0001
+#define STATS_VIEW_SKILL_RANKED_TEAMVERSUS          0xFFFF0002
+#define STATS_VIEW_SKILL_RANKED_SURVIVAL            0xFFFF0003
+#define STATS_VIEW_SKILL_RANKED_SCAVENGE            0xFFFF0004
+#define STATS_VIEW_SKILL_RANKED_TEAMSCAVENGE        0xFFFF0005
+#define STATS_VIEW_SKILL_RANKED_REALISM             0xFFFF0006
+#define STATS_VIEW_SKILL_RANKED_LASTMANONEARTH      0xFFFF0007
+#define STATS_VIEW_SKILL_RANKED_HEADSHOTONLY        0xFFFF0008
+#define STATS_VIEW_SKILL_RANKED_TEMPHEALTH          0xFFFF0009
+#define STATS_VIEW_SKILL_RANKED_MAXSPECIALS         0xFFFF000A
+#define STATS_VIEW_SKILL_RANKED_FOURSWORDSMEN       0xFFFF000B
+#define STATS_VIEW_SKILL_RANKED_ULTRAREALISM        0xFFFF000C
+#define STATS_VIEW_SKILL_RANKED_CHAINSAWS           0xFFFF000D
+#define STATS_VIEW_SKILL_RANKED_HARDCORE            0xFFFF000E
+#define STATS_VIEW_SKILL_RANKED_VIP                 0xFFFF000F
+#define STATS_VIEW_SKILL_RANKED_FIRSTMANOUT         0xFFFF0010
+#define STATS_VIEW_SKILL_RANKED_CHALLENGE4P02       0xFFFF0011
+#define STATS_VIEW_SKILL_RANKED_NOHEALTHVERSUS      0xFFFF0012
+#define STATS_VIEW_SKILL_RANKED_TEAMNOHEALTHVERSUS  0xFFFF0013
+#define STATS_VIEW_SKILL_RANKED_REALISMVERSUS       0xFFFF0014
+#define STATS_VIEW_SKILL_RANKED_TEAMREALISMVERSUS   0xFFFF0015
+#define STATS_VIEW_SKILL_RANKED_LINEARSCAVENGE      0xFFFF0016
+#define STATS_VIEW_SKILL_RANKED_TEAMLINEARSCAVENGE  0xFFFF0017
+#define STATS_VIEW_SKILL_RANKED_M60S                0xFFFF0018
+#define STATS_VIEW_SKILL_RANKED_CHALLENGE4P01       0xFFFF0019
+#define STATS_VIEW_SKILL_RANKED_CHALLENGE8P01       0xFFFF001A
+#define STATS_VIEW_SKILL_RANKED_TEAMCHALLENGE8P01   0xFFFF001B
+#define STATS_VIEW_SKILL_RANKED_VERSUSSURVIVAL      0xFFFF001C
+#define STATS_VIEW_SKILL_RANKED_TEAMVERSUSSURVIVAL  0xFFFF001D
+#define STATS_VIEW_SKILL_RANKED_CHALLENGE8P02       0xFFFF001E
+#define STATS_VIEW_SKILL_RANKED_TEAMCHALLENGE8P02   0xFFFF001F
+
+// Skill leaderboards for unranked (standard) game modes
+
+#define STATS_VIEW_SKILL_STANDARD_COOP              0xFFFE0000
+#define STATS_VIEW_SKILL_STANDARD_VERSUS            0xFFFE0001
+#define STATS_VIEW_SKILL_STANDARD_TEAMVERSUS        0xFFFE0002
+#define STATS_VIEW_SKILL_STANDARD_SURVIVAL          0xFFFE0003
+#define STATS_VIEW_SKILL_STANDARD_SCAVENGE          0xFFFE0004
+#define STATS_VIEW_SKILL_STANDARD_TEAMSCAVENGE      0xFFFE0005
+#define STATS_VIEW_SKILL_STANDARD_REALISM           0xFFFE0006
+#define STATS_VIEW_SKILL_STANDARD_LASTMANONEARTH    0xFFFE0007
+#define STATS_VIEW_SKILL_STANDARD_HEADSHOTONLY      0xFFFE0008
+#define STATS_VIEW_SKILL_STANDARD_TEMPHEALTH        0xFFFE0009
+#define STATS_VIEW_SKILL_STANDARD_MAXSPECIALS       0xFFFE000A
+#define STATS_VIEW_SKILL_STANDARD_FOURSWORDSMEN     0xFFFE000B
+#define STATS_VIEW_SKILL_STANDARD_ULTRAREALISM      0xFFFE000C
+#define STATS_VIEW_SKILL_STANDARD_CHAINSAWS         0xFFFE000D
+#define STATS_VIEW_SKILL_STANDARD_HARDCORE          0xFFFE000E
+#define STATS_VIEW_SKILL_STANDARD_VIP               0xFFFE000F
+#define STATS_VIEW_SKILL_STANDARD_FIRSTMANOUT       0xFFFE0010
+#define STATS_VIEW_SKILL_STANDARD_CHALLENGE4P02     0xFFFE0011
+#define STATS_VIEW_SKILL_STANDARD_NOHEALTHVERSUS    0xFFFE0012
+#define STATS_VIEW_SKILL_STANDARD_TEAMNOHEALTHVERSUS 0xFFFE0013
+#define STATS_VIEW_SKILL_STANDARD_REALISMVERSUS     0xFFFE0014
+#define STATS_VIEW_SKILL_STANDARD_TEAMREALISMVERSUS 0xFFFE0015
+#define STATS_VIEW_SKILL_STANDARD_LINEARSCAVENGE    0xFFFE0016
+#define STATS_VIEW_SKILL_STANDARD_TEAMLINEARSCAVENGE 0xFFFE0017
+#define STATS_VIEW_SKILL_STANDARD_M60S              0xFFFE0018
+#define STATS_VIEW_SKILL_STANDARD_CHALLENGE4P01     0xFFFE0019
+#define STATS_VIEW_SKILL_STANDARD_CHALLENGE8P01     0xFFFE001A
+#define STATS_VIEW_SKILL_STANDARD_TEAMCHALLENGE8P01 0xFFFE001B
+#define STATS_VIEW_SKILL_STANDARD_VERSUSSURVIVAL    0xFFFE001C
+#define STATS_VIEW_SKILL_STANDARD_TEAMVERSUSSURVIVAL 0xFFFE001D
+#define STATS_VIEW_SKILL_STANDARD_CHALLENGE8P02     0xFFFE001E
+#define STATS_VIEW_SKILL_STANDARD_TEAMCHALLENGE8P02 0xFFFE001F
+
+// Title defined leaderboards
+
+#define STATS_VIEW_SURVIVAL_C2M1                    12
+#define STATS_VIEW_SURVIVAL_C2M4                    14
+#define STATS_VIEW_SURVIVAL_C2M5                    15
+#define STATS_VIEW_SURVIVAL_C3M1                    16
+#define STATS_VIEW_SURVIVAL_C3M4                    17
+#define STATS_VIEW_SURVIVAL_C4M1                    18
+#define STATS_VIEW_SURVIVAL_C4M2                    19
+#define STATS_VIEW_SURVIVAL_C5M2                    20
+#define STATS_VIEW_SURVIVAL_C5M5                    22
+#define STATS_VIEW_SURVIVAL_C1M4                    23
+#define STATS_VIEW_SURVIVAL_C6M1                    24
+#define STATS_VIEW_SURVIVAL_C6M2                    25
+#define STATS_VIEW_SURVIVAL_C6M3                    26
+
+//
+// Stats view column ids
+//
+// These ids are used to read columns of stats views.  They are specified in
+// the rgwColumnIds array of the XUSER_STATS_SPEC structure.  Rank, rating
+// and gamertag are not retrieved as custom columns and so are not included
+// in the following definitions.  They can be retrieved from each row's
+// header (e.g., pStatsResults->pViews[x].pRows[y].dwRank, etc.).
+//
+
+// Column ids for SURVIVAL_C2M1
+
+
+// Column ids for SURVIVAL_C2M4
+
+
+// Column ids for SURVIVAL_C2M5
+
+
+// Column ids for SURVIVAL_C3M1
+
+
+// Column ids for SURVIVAL_C3M4
+
+
+// Column ids for SURVIVAL_C4M1
+
+
+// Column ids for SURVIVAL_C4M2
+
+
+// Column ids for SURVIVAL_C5M2
+
+
+// Column ids for SURVIVAL_C5M5
+
+
+// Column ids for SURVIVAL_C1M4
+
+
+// Column ids for SURVIVAL_C6M1
+
+
+// Column ids for SURVIVAL_C6M2
+
+
+// Column ids for SURVIVAL_C6M3
+
+
+//
+// Matchmaking queries
+//
+// These values are passed as the dwProcedureIndex parameter to
+// XSessionSearch to indicate which matchmaking query to run.
+//
+
+#define SESSION_MATCH_QUERY_PUBLIC_STATE_C_DIFF___SORT___CHAPTER 0
+#define SESSION_MATCH_QUERY_PUBLIC_STATE_C___SORT___CHAPTER 1
+#define SESSION_MATCH_QUERY_PUBLIC_STATE_C_CHAPTER  2
+#define SESSION_MATCH_QUERY_TEAM_STATE_C_CHAPTER    3
+#define SESSION_MATCH_QUERY_PUBLIC_STATE_C_CHAPTER___SORT___ROUNDS 4
+#define SESSION_MATCH_QUERY_TEAM_STATE_C_CHAPTER_ROUNDS 5
+
+//
+// Gamer pictures
+//
+// These ids are passed as the dwPictureId parameter to XUserAwardGamerTile.
+//
+
+
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // __LEFT_4_DEAD_2_SPA_H__
+
+

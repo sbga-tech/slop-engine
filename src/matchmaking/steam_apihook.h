@@ -29,8 +29,6 @@ GCSDK::CGCClient *GGCClient();
 
 #endif
 
-extern class CSteamAPIContext *steamapicontext;
-
 void SteamApiContext_Init();
 void SteamApiContext_Shutdown();
 
