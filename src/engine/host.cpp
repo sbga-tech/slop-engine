@@ -5820,9 +5820,11 @@ void Host_Init( bool bDedicated )
 	}
 
 #if !defined(DEDICATED)
+	// This build never runs VAC, so there is nothing to warn about. The event used to open a modal
+	// GenericConfirmation in gameui (l4dbasepanel.cpp) and block unattended client runs.
 	if ( g_pMatchFramework && !Host_IsSecureServerAllowed() )
 	{
-		g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( new KeyValues( "OnClientInsecureBlocked", "reason", "init" ) );
+		DevMsg( "Insecure mode: secure servers are not available in this build.\n" );
 	}
 #endif
 

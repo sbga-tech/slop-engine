@@ -1746,7 +1746,9 @@ bool CBaseClientState::ProcessConnectionlessPacket( netpacket_t *packet )
 				m_pServerReservationCallback = NULL;
 #if !defined(DEDICATED)
 				g_pMatchFramework->CloseSession();
-				g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( new KeyValues( "OnClientInsecureBlocked", "reason", "connect" ) );
+				// No OnClientInsecureBlocked here: it opened a modal GenericConfirmation in gameui and this
+				// build never runs VAC, so there is nothing to warn about.
+				DevMsg( "Refusing connection to a secure server: secure servers are not available in this build.\n" );
 #endif
 				Disconnect();
 				return false;
