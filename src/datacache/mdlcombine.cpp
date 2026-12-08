@@ -1996,14 +1996,7 @@ void CModelCombine::CalcVTXInfo()
 									for( int nStrip = 0; nStrip < pOrigStripGroup->numStrips; nStrip++ )
 									{
 										OptimizedModel::StripHeader_t *pOrigStrip = pOrigStripGroup->pStrip( nStrip );
-								
-										if ( pOrigStrip->numTopologyIndices > 0 )
-										{
-											Assert( 0 );
-											V_sprintf_safe( m_pCombinedStudioData->m_Results.m_szErrorMessage, "strip has topology indices" );
-											throw( COMBINE_RESULT_FLAG_UNSUPPORTED_FEATURE );
-										}
-	
+									
 										m_MaxHardwareData.m_nBoneStateChanges += pOrigStrip->numBoneStateChanges;
 										m_MaxHardwareData.m_nIndices += pOrigStrip->numIndices;
 										m_MaxHardwareData.m_nVerts += pOrigStrip->numVerts;
@@ -2036,19 +2029,10 @@ void CModelCombine::WriteStrip( OptimizedModel::StripGroupHeader_t	*pNewStripGro
 	unsigned short					*pOrigIndex = pOrigStripGroup->pIndex( pOrigStrip->indexOffset );
 	OptimizedModel::StripHeader_t	*pNewStrip = pNewStripGroup->pStrip( pNewStripGroup->numStrips );
 
-	if ( pOrigStrip->numTopologyIndices > 0 )
-	{
-		Assert( 0 );
-		V_sprintf_safe( m_pCombinedStudioData->m_Results.m_szErrorMessage, "strip has topology indices" );
-		throw( COMBINE_RESULT_FLAG_UNSUPPORTED_FEATURE );
-	}
-
 	Assert( m_CurrentHardwareData.m_nStrips < m_MaxHardwareData.m_nStrips );
 	
 	pNewStrip->numIndices = pOrigStrip->numIndices;
-	pNewStrip->numTopologyIndices = pOrigStrip->numTopologyIndices;
 	pNewStrip->indexOffset = pNewStripGroup->numIndices;
-	pNewStrip->topologyOffset = pNewStripGroup->numTopologyIndices;
 	pNewStrip->numVerts = pOrigStrip->numVerts;
 	pNewStrip->vertOffset = pNewStripGroup->numVerts;
 	pNewStrip->numBoneStateChanges = pOrigStrip->numBoneStateChanges;
@@ -2133,18 +2117,15 @@ void CModelCombine::WriteStripGroup( int nLOD, int nMaterialIndex, unsigned char
 
 	pNewStripGroup->numVerts = 0;
 	pNewStripGroup->numIndices = 0;
-	pNewStripGroup->numTopologyIndices = 0;
 	pNewStripGroup->numStrips = 0;
 	pNewStripGroup->flags = nStripGroupFlags;
 
 	int stripGroupFileOffset = m_HardwareOffsets.m_nStripGroups + m_CurrentHardwareData.m_nStripGroups * sizeof( OptimizedModel::StripGroupHeader_t );
 	int vertsFileOffset = m_HardwareOffsets.m_nVerts + m_CurrentHardwareData.m_nVerts * sizeof( OptimizedModel::Vertex_t );
 	int indicesFileOffset = m_HardwareOffsets.m_nIndices + m_CurrentHardwareData.m_nIndices * sizeof( unsigned short );
-	int topologyFileOffset = m_HardwareOffsets.m_nTopology + m_CurrentHardwareData.m_nTopology * sizeof( unsigned short );
 	int stripsFileOffset = m_HardwareOffsets.m_nStrips + m_CurrentHardwareData.m_nStrips * sizeof( OptimizedModel::StripHeader_t );
 	pNewStripGroup->vertOffset = vertsFileOffset - stripGroupFileOffset;
 	pNewStripGroup->indexOffset = indicesFileOffset - stripGroupFileOffset;
-	pNewStripGroup->topologyOffset = topologyFileOffset - stripGroupFileOffset;
 	pNewStripGroup->stripOffset = stripsFileOffset - stripGroupFileOffset;
 
 	for( int nModel = 0; nModel < m_pCombinedStudioData->m_nNumModels; nModel++ )
@@ -2459,7 +2440,6 @@ void CModelCombine::TestCombineVTX( )
 						Assert( pOrigStripGroup->numIndices == pNewStripGroup->numIndices );
 						Assert( pOrigStripGroup->numStrips == pNewStripGroup->numStrips );
 						Assert( pOrigStripGroup->flags == pNewStripGroup->flags );
-						Assert( pOrigStripGroup->numTopologyIndices == pNewStripGroup->numTopologyIndices );
 
 						for( int nNumVerts = 0; nNumVerts < pOrigStripGroup->numVerts; nNumVerts++ )
 						{
@@ -2479,7 +2459,6 @@ void CModelCombine::TestCombineVTX( )
 							Assert( pOrigStrip->numBones == pNewStrip->numBones );
 							Assert( pOrigStrip->flags == pNewStrip->flags );
 							Assert( pOrigStrip->numBoneStateChanges == pNewStrip->numBoneStateChanges );
-							Assert( pOrigStrip->numTopologyIndices == pNewStrip->numTopologyIndices );
 
 
 							for( int nBoneStateChange = 0; nBoneStateChange < pOrigStrip->numBoneStateChanges; nBoneStateChange++ )

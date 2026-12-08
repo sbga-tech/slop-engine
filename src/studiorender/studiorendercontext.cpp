@@ -1017,13 +1017,8 @@ void CStudioRenderContext::R_StudioBuildMeshGroup(	const char *pModelName, bool 
 		pMeshGroup->m_pIndices = new unsigned short[ pStripGroup->numIndices ];
 		memcpy( pMeshGroup->m_pIndices, pStripGroup->pIndex(0), pStripGroup->numIndices * sizeof(unsigned short) );
 
-		// Also copy topology indices, if any
+		// L4D2's .vtx format carries no topology indices (see public/optimize.h)
 		pMeshGroup->m_pTopologyIndices = NULL;
-		if ( pStripGroup->numTopologyIndices > 0 )
-		{
-			pMeshGroup->m_pTopologyIndices = new unsigned short[ pStripGroup->numTopologyIndices ];
-			memcpy( pMeshGroup->m_pTopologyIndices, pStripGroup->pTopologyIndex(0), pStripGroup->numTopologyIndices * sizeof(unsigned short) );
-		}
 	}
 
 	// Compute the number of non-degenerate faces in each strip group for statistics gathering

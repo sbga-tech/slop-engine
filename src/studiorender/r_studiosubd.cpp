@@ -521,16 +521,14 @@ void CStudioRender::GenerateBicubicPatches( mstudiomesh_t* pmesh, studiomeshgrou
 	float *pSubDBuff = pRenderContext->LockSubDBuffer( nNumPatches );
 
 	// Now we are in world space, we can map to array of Bicubic patches
-	int totalIndices = 0;
 	float *pCurrentPtr = pSubDBuff;
 	for ( int s=0; s<pGroup->m_NumStrips; ++s )
 	{
 		OptimizedModel::StripHeader_t *pStrip = &pGroup->m_pStripData[s];
 		int StripFaces = pGroup->m_pUniqueFaces[s];
 
-		GenerateWorldSpacePatches( pCurrentPtr, StripFaces, &pGroup->m_pTopologyIndices[totalIndices], m_vSkinnedSubDVertices.Base(), ( pStrip->flags & OptimizedModel::STRIP_IS_QUADLIST_REG ) != 0 );
+		GenerateWorldSpacePatches( pCurrentPtr, StripFaces, pGroup->m_pTopologyIndices, m_vSkinnedSubDVertices.Base(), ( pStrip->flags & OptimizedModel::STRIP_IS_QUADLIST_REG ) != 0 );
 
-		totalIndices += pStrip->numTopologyIndices;
 		pCurrentPtr += StripFaces * 120;
 	}
 
