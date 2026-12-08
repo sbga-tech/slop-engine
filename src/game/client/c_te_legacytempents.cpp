@@ -16,14 +16,14 @@
 #include "clientsideeffects.h"
 #include "cl_animevent.h"
 #include "iefx.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "env_wind_shared.h"
 #include "precache_register.h"
 #include "fx_sparks.h"
 #include "fx.h"
 #include "movevars_shared.h"
 #include "engine/ivmodelinfo.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "view.h"
 #include "tier0/vprof.h"
 #include "particles_localspace.h"
@@ -33,6 +33,7 @@
 #include "engine/ivdebugoverlay.h"
 #include "effect_dispatch_data.h"
 #include "c_te_effect_dispatch.h"
+#include "input.h"
 
 // NOTE: Always include this last!
 #include "tier0/memdbgon.h"
@@ -41,13 +42,10 @@ extern ConVar muzzleflash_light;
 
 #define TENT_WIND_ACCEL 50
 
-color24 white24 = {255, 255, 255};
-
 //Precache the effects
-#if !defined(TF_CLIENT_DLL) && !defined(DOTA_CLIENT_DLL)
+#ifndef TF_CLIENT_DLL
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectMuzzleFlash )
-
-#if !defined( CSTRIKE_DLL )
+#ifndef TERROR
 	PRECACHE( MATERIAL, "effects/combinemuzzle1" )
 	PRECACHE( MATERIAL, "effects/combinemuzzle2" )
 	PRECACHE( MATERIAL, "effects/combinemuzzle1_noz" )
@@ -58,15 +56,14 @@ PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectMuzzleFlash )
 	PRECACHE( MATERIAL, "effects/muzzleflash2" )
 	PRECACHE( MATERIAL, "effects/muzzleflash3" )
 	PRECACHE( MATERIAL, "effects/muzzleflash4" )
+#ifndef TERROR
 	PRECACHE( MATERIAL, "effects/muzzleflash1_noz" )
 	PRECACHE( MATERIAL, "effects/muzzleflash2_noz" )
 	PRECACHE( MATERIAL, "effects/muzzleflash3_noz" )
 	PRECACHE( MATERIAL, "effects/muzzleflash4_noz" )
 
-#if !defined( CSTRIKE_DLL )
 	PRECACHE( MATERIAL, "effects/strider_muzzle" )
 #endif
-
 PRECACHE_REGISTER_END()
 #endif
 
@@ -587,8 +584,7 @@ bool C_LocalTempEntity::Frame( float frametime, int framenumber )
 
 	if ( flags & FTENT_WINDBLOWN )
 	{
-		Vector vecWind;
-		GetWindspeedAtTime( gpGlobals->curtime, vecWind );
+		Vector vecWind = GetWindspeedAtLocation( GetAbsOrigin() );
 
 		for ( int i = 0 ; i < 2 ; i++ )
 		{
@@ -757,7 +753,7 @@ void C_LocalTempEntity::OnRemoveTempEntity()
 // Purpose: 
 //-----------------------------------------------------------------------------
 CTempEnts::CTempEnts( void ) :
-	m_TempEntsPool( ( MAX_TEMP_ENTITIES / 20 ), CUtlMemoryPool::GROW_SLOW, 16 )
+	m_TempEntsPool( ( MAX_TEMP_ENTITIES / 20 ), CUtlMemoryPool::GROW_SLOW )
 {
 }
 
@@ -871,7 +867,7 @@ void CTempEnts::Bubbles( const Vector &mins, const Vector &maxs, float height, i
 
 		pTemp->x = origin[0];
 		pTemp->y = origin[1];
-		SinCos( random->RandomInt( -M_PI, M_PI ), &sine, &cosine );
+		SinCos( random->RandomInt( -3, 3 ), &sine, &cosine );
 		
 		float zspeed = random->RandomInt(80,140);
 		pTemp->SetVelocity( Vector(speed * cosine, speed * sine, zspeed) );
@@ -925,7 +921,7 @@ void CTempEnts::BubbleTrail( const Vector &start, const Vector &end, float flWat
 
 		pTemp->x = origin[0];
 		pTemp->y = origin[1];
-		angle = random->RandomInt( -M_PI, M_PI );
+		angle = random->RandomInt( -3, 3 );
 
 		float zspeed = random->RandomInt(80,140);
 		pTemp->SetVelocity( Vector(speed * cos(angle), speed * sin(angle), zspeed) );
@@ -1087,7 +1083,7 @@ void CTempEnts::BreakModel( const Vector &pos, const QAngle &angles, const Vecto
 	}
 }
 
-void CTempEnts::PhysicsProp( int modelindex, int skin, const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects, color24 renderColor)
+void CTempEnts::PhysicsProp( int modelindex, int skin, const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects, int r, int g, int b )
 {
 	C_PhysPropClientside *pEntity = C_PhysPropClientside::CreateNew();
 	
@@ -1108,22 +1104,13 @@ void CTempEnts::PhysicsProp( int modelindex, int skin, const Vector& pos, const 
 	pEntity->SetAbsAngles( angles );
 	pEntity->SetPhysicsMode( PHYSICS_MULTIPLAYER_CLIENTSIDE );
 	pEntity->SetEffects( effects );
-	pEntity->SetRenderColor( renderColor.r, renderColor.g, renderColor.b );
+	pEntity->SetRenderColor( r, g, b );
 
 	if ( flags & 1 )
 	{
-		// We are not calling initialize on this entity here, so we need to manually set some of the required values otherwise set in initialize.
 		pEntity->SetModelIndex( modelindex );
 		pEntity->SetCollisionGroup( COLLISION_GROUP_PUSHAWAY );
 		pEntity->SetAbsVelocity( vel );
-		const model_t *mod = pEntity->GetModel();
-		if ( mod )
-		{
-			Vector mins, maxs;
-			modelinfo->GetModelBounds( mod, mins, maxs );
-			pEntity->SetCollisionBounds( mins, maxs );
-		}
-
 		pEntity->Spawn();
 		pEntity->SetHealth( 0 );
 		pEntity->Break();
@@ -1132,7 +1119,7 @@ void CTempEnts::PhysicsProp( int modelindex, int skin, const Vector& pos, const 
 
 	if ( !pEntity->Initialize() )
 	{
-		pEntity->Release();
+		UTIL_Remove( pEntity );
 		return;
 	}
 
@@ -1145,7 +1132,7 @@ void CTempEnts::PhysicsProp( int modelindex, int skin, const Vector& pos, const 
 	else
 	{
 		// failed to create a physics object
-		pEntity->Release();
+		UTIL_Remove( pEntity );
 		return;
 	}
 
@@ -1822,7 +1809,7 @@ void CTempEnts::MuzzleFlash( const Vector& pos1, const QAngle& angles, int type,
 	
 	default:
 		// There's no supported muzzle flash for the type specified!
-		Warning( "Attempted to use an unsupported muzzle flash type.. new particle effect needed here!\n" );
+		Assert(0);
 		break;
 	}
 
@@ -1894,21 +1881,6 @@ void CTempEnts::Clear( void )
 
 	m_TempEnts.RemoveAll();
 	g_BreakableHelper.Clear();
-}
-
-C_LocalTempEntity *CTempEnts::FindTempEntByID( int nID, int nSubID )
-{
-	// HACK HACK: We're using skin and hitsounds as a hacky way to store an ID and sub-ID for later identification
-	FOR_EACH_LL( m_TempEnts, i )
-	{
-		C_LocalTempEntity *p = m_TempEnts[ i ];
-		if ( p && p->m_nSkin == nID && p->hitSound == nSubID )
-		{
-			return p;
-		}
-	}
-
-	return NULL;
 }
 
 //-----------------------------------------------------------------------------
@@ -2333,11 +2305,8 @@ void CTempEnts::Update(void)
 // Recache tempents which might have been flushed
 void CTempEnts::LevelInit()
 {
-
-// We don't use any of these models in CSTRIKE15
-#if !defined (CSTRIKE15)
-
-#if !defined (TF_CLIENT_DLL) && !defined (DOTA_DLL) && !defined (PORTAL2)
+#ifndef TERROR
+#ifndef TF_CLIENT_DLL
 	m_pSpriteMuzzleFlash[0] = (model_t *)engine->LoadModel( "sprites/ar2_muzzle1.vmt" );
 	m_pSpriteMuzzleFlash[1] = (model_t *)engine->LoadModel( "sprites/muzzleflash4.vmt" );
 	m_pSpriteMuzzleFlash[2] = (model_t *)engine->LoadModel( "sprites/muzzleflash4.vmt" );
@@ -2357,15 +2326,13 @@ void CTempEnts::LevelInit()
 
 #if defined( CSTRIKE_DLL ) || defined ( SDK_DLL )
 	m_pCS_9MMShell		= (model_t *)engine->LoadModel( "models/Shells/shell_9mm.mdl" );
-	m_pCS_57Shell		= (model_t *)engine->LoadModel( "models/Shells/shell_57.mdl" );
+	m_pCS_57Shell		= (model_t *)engine->LoadModel( "models/Shells/shell_9mm.mdl" );
 	m_pCS_12GaugeShell	= (model_t *)engine->LoadModel( "models/Shells/shell_12gauge.mdl" );
 	m_pCS_556Shell		= (model_t *)engine->LoadModel( "models/Shells/shell_556.mdl" );
-	m_pCS_762NATOShell	= (model_t *)engine->LoadModel( "models/Shells/shell_762nato.mdl" );
-	m_pCS_338MAGShell	= (model_t *)engine->LoadModel( "models/Shells/shell_338mag.mdl" );
+	m_pCS_762NATOShell	= (model_t *)engine->LoadModel( "models/Shells/shell_556.mdl" );
+	m_pCS_338MAGShell	= (model_t *)engine->LoadModel( "models/Shells/shell_9mm.mdl" );
 #endif
-
-#endif
-
+#endif // !TERROR
 }
 
 
@@ -2538,6 +2505,7 @@ void CTempEnts::MuzzleFlash_Combine_Player( ClientEntityHandle_t hEntity, int at
 //-----------------------------------------------------------------------------
 void CTempEnts::MuzzleFlash_Combine_NPC( ClientEntityHandle_t hEntity, int attachmentIndex )
 {
+#ifndef TERROR
 	VPROF_BUDGET( "MuzzleFlash_Combine_NPC", VPROF_BUDGETGROUP_PARTICLE_RENDERING );
 	CSmartPtr<CLocalSpaceEmitter> pSimple = CLocalSpaceEmitter::Create( "MuzzleFlash_Combine_NPC", hEntity, attachmentIndex );
 
@@ -2729,6 +2697,7 @@ void CTempEnts::MuzzleFlash_Combine_NPC( ClientEntityHandle_t hEntity, int attac
 			el->die		= gpGlobals->curtime + 0.05f;
 		}
 	}
+#endif
 }
 
 //==================================================

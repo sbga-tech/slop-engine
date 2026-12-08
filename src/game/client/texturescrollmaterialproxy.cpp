@@ -34,8 +34,6 @@ private:
 	CFloatInput m_TextureScrollRate;
 	CFloatInput m_TextureScrollAngle;
 	CFloatInput m_TextureScale;
-	CFloatInput m_TextureScrollOffsetX;
-	CFloatInput m_TextureScrollOffsetY;
 };
 
 CTextureScrollMaterialProxy::CTextureScrollMaterialProxy()
@@ -62,8 +60,6 @@ bool CTextureScrollMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyVal
 	m_TextureScrollRate.Init( pMaterial, pKeyValues, "textureScrollRate", 1.0f );
 	m_TextureScrollAngle.Init( pMaterial, pKeyValues, "textureScrollAngle", 0.0f );
 	m_TextureScale.Init( pMaterial, pKeyValues, "textureScale", 1.0f );
-	m_TextureScrollOffsetX.Init( pMaterial, pKeyValues, "textureScrollOffsetX", 0.0f );
-	m_TextureScrollOffsetY.Init( pMaterial, pKeyValues, "textureScrollOffsetY", 0.0f );
 
 	return true;
 }
@@ -86,9 +82,6 @@ void CTextureScrollMaterialProxy::OnBind( void *pC_BaseEntity )
 	
 	sOffset = gpGlobals->curtime * cos( angle * ( M_PI / 180.0f ) ) * rate;
 	tOffset = gpGlobals->curtime * sin( angle * ( M_PI / 180.0f ) ) * rate;
-
-	sOffset += m_TextureScrollOffsetX.GetFloat();
-	tOffset += m_TextureScrollOffsetY.GetFloat();
 
 	// make sure that we are positive
 	if( sOffset < 0.0f )

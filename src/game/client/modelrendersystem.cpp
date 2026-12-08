@@ -14,15 +14,13 @@
 #include "model_types.h"
 #include "iviewrender.h"
 #include "tier3/tier3.h"
-#undef max
-#undef min
 #include <algorithm>
 #include "tier1/memstack.h"
 #include "engine/ivdebugoverlay.h"
 #include "shaderapi/ishaderapi.h"
-#include "materialsystem/MaterialSystemUtil.h"
-#include "engine_model_client.h"
+#include "materialsystem/materialsystemutil.h"
 #include "tier0/vprof.h"
+#include "infectedwoundrenderdata.h"
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
@@ -31,8 +29,8 @@
 //-----------------------------------------------------------------------------
 // Convars defined by other systems
 //-----------------------------------------------------------------------------
-ConVar r_lod( "r_lod", "-1" );
-ConVar r_shadowlod( "r_shadowlod", "-1" );
+ConVar r_lod( "r_lod","-1" );
+ConVar r_shadowlod( "r_shadowlod", IsX360() ? "-2" : "-1" );
 ConVar r_drawmodellightorigin( "r_DrawModelLightOrigin", "0", FCVAR_CHEAT );
 extern ConVar g_CV_FlexSmooth;
 extern ConVar r_fastzreject;
@@ -44,9 +42,8 @@ class CModelRenderSystem : public CAutoGameSystem, public IModelRenderSystem
 {
 	// Methods of IModelRenderSystem
 public:
-	virtual void DrawModels( ModelRenderSystemData_t *pEntities, int nCount, ModelRenderMode_t renderMode, bool bShadowDepthIncludeTranslucentMaterials = false );
-	virtual void DrawBrushModels( ModelRenderSystemData_t *pModels, int nCount, ModelRenderMode_t renderMode );
-	virtual void ComputeTranslucentRenderData( ModelRenderSystemData_t *pModels, int nCount, TranslucentInstanceRenderData_t *pRenderData, TranslucentTempData_t *pTempData );
+	virtual void DrawModels( ModelRenderSystemData_t *pEntities, int nCount, ModelRenderMode_t renderMode );
+	virtual void ComputeTranslucentRenderData( ModelRenderSystemData_t *pModels, int nCount, int nRenderDataCount, TranslucentInstanceRenderData_t *pRenderData, TranslucentTempData_t *pTempData );
 	virtual void CleanupTranslucentTempData( TranslucentTempData_t *pTempData );
 	virtual IMaterial *GetFastPathColorMaterial() { return m_DebugMaterial; }
 
@@ -65,7 +62,7 @@ private:
 	{
 		ModelRenderSystemData_t m_Entry;
 		int32 m_nInitialListIndex : 24;
-		uint32 m_bBoneMerge : 1;
+		int32 m_bBoneMerge : 1;
 		int32 m_nLOD : 7;
 		ShaderStencilState_t *m_pStencilState;
 		ModelListNode_t *m_pNext;
@@ -75,7 +72,7 @@ private:
 	{
 		ModelRenderSystemData_t m_Entry;
 		ModelInstanceHandle_t m_hInstance;
-		matrix3x4a_t* m_pBoneToWorld;
+		matrix3x4_t* m_pBoneToWorld;
 		uint32 m_nInitialListIndex : 24;
 		uint32 m_bSetupBonesOnly : 1;
 		uint32 m_bBoneMerge : 1;
@@ -108,16 +105,6 @@ private:
 		}
 	};
 
-	struct BrushModelList_t
-	{
-		ModelRenderSystemData_t m_Entry;
-		uint32 m_nParentDepth : 31;
-		uint32 m_bWantsStencil : 1;
-		BrushArrayInstanceData_t *m_pInstanceData;
-
-		BrushModelList_t() {}
-	};
-
 	struct LightingList_t
 	{
 		ModelListByType_t *m_pFirstModel;
@@ -126,18 +113,25 @@ private:
 	};
 
 private:
-	int BucketModelsByMDL( ModelListByType_t *pModelList, ModelListNode_t *pModelListNodes, ModelRenderSystemData_t *pEntities, int nCount, ModelRenderMode_t renderMode, int *pModelsRenderingStencilCountOut );
-	uint AddModelToLists( int &nModelTypeCount, ModelListByType_t *pModelList, int &nModelNodeCount, ModelListNode_t *pModelListNodes, int nDataIndex, ModelRenderSystemData_t &data, ModelRenderMode_t renderMode );
+	enum AddModelToListResult_t
+	{
+		AddModelToListResult_WantsStencil,
+		AddModelToListResult_NoStencil,
+		AddModelToListResult_Skip
+	};
+
+	int BucketModelsByMDL( ModelListByType_t *pModelList, ModelListNode_t *pModelListNodes, ModelRenderSystemData_t *pEntities, int &nCount, ModelRenderMode_t renderMode, int *pModelsRenderingStencilCountOut );
+	AddModelToListResult_t AddModelToLists( int &nModelTypeCount, ModelListByType_t *pModelList, int &nModelNodeCount, ModelListNode_t *pModelListNodes, int nDataIndex, ModelRenderSystemData_t &data, ModelRenderMode_t renderMode );
 	void SortBucketsByDependency( int nModelTypeCount, ModelListByType_t *pModelList, LightingList_t *pLightingList ); 
 	void ComputeModelLODs( int nModelTypeCount, ModelListByType_t *pModelList, ModelListNode_t *pModelListNode, ModelRenderMode_t renderMode );
 	void SlamModelLODs( int nLOD, int nModelTypeCount, ModelListByType_t *pModelList, ModelListNode_t *pModelListNode );
-	void SortModels( RenderModelInfo_t *pSortedModelListNode, int nListTotal, int nModelTypeCount, ModelListByType_t *pModelList, ModelListNode_t *pModelListNode );
+	void SortModels( RenderModelInfo_t *pSortedModelListNode, int nModelTypeCount, ModelListByType_t *pModelList, ModelListNode_t *pModelListNode );
 	static bool SortLessFunc( const RenderModelInfo_t &left, const RenderModelInfo_t &right );
 	void SetupBones( int nModelTypeCount, ModelListByType_t *pModelList );
 	void SetupFlexes( int nModelTypeCount, ModelListByType_t *pModelList );
 	void ComputeLightingOrigin( ModelListByType_t &list, LightingQuery_t *pLightingQuery, int nQueryStride );
 	int SetupLighting( LightingList_t *pLightingList, int nModelTypeCount, ModelListByType_t *pModelList, DataCacheHandle_t *pColorMeshHandles, ModelRenderMode_t renderMode );
-	void RenderModels( StudioModelArrayInfo2_t *pInfo, int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, ModelRenderMode_t renderMode, bool bShadowDepthIncludeTranslucentMaterials = false );
+	void RenderModels( StudioModelArrayInfo2_t *pInfo, int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, ModelRenderMode_t renderMode );
 	void SetupTranslucentData( int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, TranslucentInstanceRenderData_t *pRenderData );
 	void SetupFlashlightsAndDecals( StudioModelArrayInfo2_t *pInfo, int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, RenderModelInfo_t *pModelInfo, ModelRenderMode_t renderMode );
 	void SetupPerInstanceColorModulation( int nModelTypeCount, ModelListByType_t *pModelList );
@@ -146,8 +140,7 @@ private:
 	int SetupStaticPropLighting( LightingList_t &lightingList, DataCacheHandle_t *pColorMeshHandles );
 	void SetupStandardLighting( LightingList_t &lightingList );
 	int SetupPhysicsPropLighting( LightingList_t &lightingList, DataCacheHandle_t *pColorMeshHandles );
-
-	
+	void SetupInfectedWoundRenderData( int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, ModelRenderMode_t renderMode );
 	void HookUpStaticLightingState( int nCount, ModelListByType_t **ppLists, unsigned char *pFlags, ITexture **ppEnvCubemap, MaterialLightingState_t *pLightingState, MaterialLightingState_t *pDecalLightingState, ColorMeshInfo_t **ppColorMeshInfo );
 	void RenderDebugOverlays( int nModelTypeCount, ModelListByType_t *pModelList, ModelRenderMode_t renderMode );
 	void RenderVCollideDebugOverlay( int nModelTypeCount, ModelListByType_t *pModelList );
@@ -156,18 +149,16 @@ private:
 	static bool DependencySortLessFunc( const ModelListByType_t &left, const ModelListByType_t &right );
 	static bool StencilSortLessFunc( const ModelListByType_t &left, const ModelListByType_t &right );
 
-	// Methods related to fastpath brush model rendering
-	void AddBrushModelToList( int nInitialListIndex, ModelRenderSystemData_t &data, ModelRenderMode_t renderMode,
-		BrushArrayInstanceData_t &instance, matrix3x4a_t &brushToWorld );
-	void SetupPerInstanceColorModulation( int nCount, ModelRenderSystemData_t *pModels, BrushArrayInstanceData_t *pInstanceData, ModelRenderMode_t renderMode );
-
 	CMemoryStack m_BoneToWorld;
 	CTextureReference m_DefaultCubemap;
 	CMaterialReference m_DebugMaterial;
 	CMaterialReference m_ShadowBuild;
 	IMatRenderContext *m_pRenderContext;
 
-	CUtlMemoryFixedGrowable< BrushModelList_t, 512 > m_BrushModelList;
+	CUtlMemoryFixedGrowable< DataCacheHandle_t, 1024 > m_ColorMeshHandles;
+	CUtlMemoryFixedGrowable< ModelListByType_t, 128 > m_ModelList;
+	CUtlMemoryFixedGrowable< ModelListNode_t, 1024 > m_ModelListNode;
+	CUtlMemoryFixedGrowable< RenderModelInfo_t, 1024 > m_RenderModelInfo;
 	int m_nColorMeshHandles;
 	int m_nModelTypeCount;
 	int m_nTotalModelCount;
@@ -189,7 +180,7 @@ IModelRenderSystem *g_pModelRenderSystem = &s_ModelRenderSystem;
 CModelRenderSystem::CModelRenderSystem()
 {
 	m_bHasInstanceData = false;
-	m_BoneToWorld.Init( "CModelRenderSystem::m_BoneToWorld", 1 * 1024 * 1024, 32 * 1024, 0, 32 );
+	m_BoneToWorld.Init( 1 * 1024 * 1024, 32 * 1024, 0, 32 );
 }
 
 CModelRenderSystem::~CModelRenderSystem()
@@ -238,10 +229,9 @@ int CModelRenderSystem::ComputeParentDepth( C_BaseEntity *pEnt )
 //-----------------------------------------------------------------------------
 // Adds a model to the appropriate render lists
 //-----------------------------------------------------------------------------
-uint CModelRenderSystem::AddModelToLists( int &nModelTypeCountInOut, ModelListByType_t *pModelList, 
+CModelRenderSystem::AddModelToListResult_t CModelRenderSystem::AddModelToLists( int &nModelTypeCount, ModelListByType_t *pModelList, 
 	int &nModelNodeCount, ModelListNode_t *pModelListNodes, int nInitialListIndex, ModelRenderSystemData_t &data, ModelRenderMode_t renderMode )
 {
-	int nModelTypeCount = nModelTypeCountInOut;
 	// NOTE: we actually are bucketing both by model + also by lighting model
 	// Bucketing by lighting model is not strictly necessary, but doing so
 	// simplifies the code a lot in exchange for having two batches if the
@@ -257,10 +247,6 @@ uint CModelRenderSystem::AddModelToLists( int &nModelTypeCountInOut, ModelListBy
 
 	const model_t *pModel = data.m_pRenderable->GetModel();
 	Assert( modelinfo->GetModelType( pModel ) == mod_studio );
-
-	// PerfectWorld build needs to not render certain models from the exclude list, so just don't add those models to any lists
-	if ( EngineModelClientFlags( pModel ) & ENGINE_MODEL_CLIENT_MODELFLAG_RENDER_DISABLED )
-		return 0;	// Such models don't render anywhere and don't need stencil
 
 	RenderableLightingModel_t nLightingModel = LIGHTING_MODEL_NONE;
 	uint bWantsStencil = 0;
@@ -281,6 +267,8 @@ uint CModelRenderSystem::AddModelToLists( int &nModelTypeCountInOut, ModelListBy
 		ExecuteOnce( DevWarning( "data.m_pModelRenderable is NULL for %s\n", modelinfo->GetModelName( pModel ) ) );
 	}
 
+	bool bRetVal = bWantsStencil ? true : false;
+
 	int j;
 	for ( j = 0; j < nModelTypeCount; ++j )
 	{
@@ -297,7 +285,7 @@ uint CModelRenderSystem::AddModelToLists( int &nModelTypeCountInOut, ModelListBy
 		studiohdr_t *pStudioHdr = modelinfo->GetStudiomodel( pModel );
 		if ( ( renderMode != MODEL_RENDER_MODE_NORMAL ) && data.m_pModelRenderable && ( ( pStudioHdr->flags & STUDIOHDR_FLAGS_DO_NOT_CAST_SHADOWS ) != 0 ) )
 		{
-			return bWantsStencil;
+			return AddModelToListResult_Skip;
 		}
 
 		MDLHandle_t hMDL = modelinfo->GetCacheHandle( pModel );
@@ -306,7 +294,7 @@ uint CModelRenderSystem::AddModelToLists( int &nModelTypeCountInOut, ModelListBy
 		// This can occur if there was an error loading the model; for instance
 		// if the vtx and mdl are out of sync.
 		if ( !pHardwareData || !pHardwareData->m_pLODs )
-			return bWantsStencil;
+			return AddModelToListResult_Skip;
 				  
 		ModelListByType_t &list = pModelList[ nModelTypeCount ]; 
 		list.m_pModel = pModel;
@@ -348,26 +336,39 @@ uint CModelRenderSystem::AddModelToLists( int &nModelTypeCountInOut, ModelListBy
 	list.m_nParentDepth = MAX( list.m_nParentDepth, nParentDepth );
 	list.m_pFirstNode = &node;
 	++list.m_nCount;
-	nModelTypeCountInOut = nModelTypeCount;
 
-	return bWantsStencil;
+	return bRetVal ? AddModelToListResult_WantsStencil : AddModelToListResult_NoStencil;
 }
 
 
 //-----------------------------------------------------------------------------
 // bucket models by type, return # of unique types
 //-----------------------------------------------------------------------------
-int CModelRenderSystem::BucketModelsByMDL( ModelListByType_t *pModelList, ModelListNode_t *pModelListNodes, ModelRenderSystemData_t *pEntities, int nCount, ModelRenderMode_t renderMode,
+int CModelRenderSystem::BucketModelsByMDL( ModelListByType_t *pModelList, ModelListNode_t *pModelListNodes, ModelRenderSystemData_t *pEntities, int &nCount, ModelRenderMode_t renderMode,
 										   int *pModelsRenderingStencilCountOut )
 {
 	int nModelTypeCount = 0;
 	int nModelNodeCount = 0;
-	int nModelWantingStencil = 0;
+	int nSkipCount = 0;
+	*pModelsRenderingStencilCountOut = 0;
 	for ( int i = 0; i < nCount; ++i )
 	{
-		nModelWantingStencil += AddModelToLists( nModelTypeCount, pModelList, nModelNodeCount, pModelListNodes, i, pEntities[i], renderMode );
+		AddModelToListResult_t result = AddModelToLists( nModelTypeCount, pModelList, nModelNodeCount, pModelListNodes, i, pEntities[i], renderMode );
+		switch ( result )
+		{
+		case AddModelToListResult_WantsStencil:
+			*pModelsRenderingStencilCountOut++;
+			break;
+
+		case AddModelToListResult_NoStencil:
+			break;
+
+		case AddModelToListResult_Skip:
+			nSkipCount++;
+			break;
+		}
 	}
-	*pModelsRenderingStencilCountOut = nModelWantingStencil;
+	nCount -= nSkipCount; // Remove any we skipped
 	return nModelTypeCount;
 }
 
@@ -504,6 +505,8 @@ void CModelRenderSystem::SlamModelLODs( int nLOD, int nModelTypeCount, ModelList
 //-----------------------------------------------------------------------------
 void CModelRenderSystem::ComputeModelLODs( int nModelTypeCount, ModelListByType_t *pModelList, ModelListNode_t *pModelListNode, ModelRenderMode_t renderMode )
 {
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s %d", __FUNCTION__, nModelTypeCount );
+
 	if ( renderMode == MODEL_RENDER_MODE_RTT_SHADOWS )
 	{
 		// Slam to shadow lod
@@ -526,14 +529,8 @@ void CModelRenderSystem::ComputeModelLODs( int nModelTypeCount, ModelListByType_
 		}
 		return;
 	}
-		
-#ifdef CSTRIKE15
-	// Always slam r_lod to 0 for CS:GO.
-	int nLOD = 0;
-#else
-	int nLOD = r_lod.GetInt();
-#endif
 
+	int nLOD = r_lod.GetInt();
 	if ( nLOD >= 0 )
 	{
 		SlamModelLODs( nLOD, nModelTypeCount, pModelList, pModelListNode );
@@ -571,8 +568,7 @@ void CModelRenderSystem::ComputeModelLODs( int nModelTypeCount, ModelListByType_
 //-----------------------------------------------------------------------------
 inline bool CModelRenderSystem::SortLessFunc( const RenderModelInfo_t &left, const RenderModelInfo_t &right )
 {
-	// NOTE: Could do this, but it is not faster, because the cost of an integer multiply is about three
-	// times that of a branch penalty:
+	// NOTE: Could do this; is it faster?
 	// int nLeft = left.m_nSkin * 1000000 + left.m_nLOD * 1000 + left.m_nBody;
 	// int nRight = right.m_nSkin * 1000000 + right.m_nLOD * 1000 + right.m_nBody;
 	// return nLeft > nRight;
@@ -589,11 +585,10 @@ inline bool CModelRenderSystem::SortLessFunc( const RenderModelInfo_t &left, con
 //-----------------------------------------------------------------------------
 // Sort models
 //-----------------------------------------------------------------------------
-void CModelRenderSystem::SortModels( RenderModelInfo_t *pRenderModelInfo, int nListTotal,
+void CModelRenderSystem::SortModels( RenderModelInfo_t *pRenderModelInfo, 
 	int nModelTypeCount, ModelListByType_t *pModelList, ModelListNode_t *pModelListNode )
 {
 	// First place them in arrays
-	Plat_FastMemset( pRenderModelInfo, 0, sizeof(RenderModelInfo_t) * nListTotal );
 	RenderModelInfo_t *pCurrInfo = pRenderModelInfo;
 	for ( int i = 0; i < nModelTypeCount; ++i )
 	{
@@ -602,6 +597,7 @@ void CModelRenderSystem::SortModels( RenderModelInfo_t *pRenderModelInfo, int nL
 		list.m_nSetupBoneCount = 0;
 		for ( ModelListNode_t *pNode = list.m_pFirstNode; pNode; pNode = pNode->m_pNext )
 		{
+			memset( pCurrInfo, 0, sizeof( RenderModelInfo_t ) );
 			pCurrInfo->m_Entry = pNode->m_Entry;
 			pCurrInfo->m_nLOD = pNode->m_nLOD;
 			pCurrInfo->m_nSkin = pNode->m_Entry.m_pRenderable->GetSkin();
@@ -633,7 +629,7 @@ void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pMo
 {
 	// FIXME: Can we make parallel bone setup faster? Yes, we can!
 	const float flCurTime = gpGlobals->curtime;
-	matrix3x4a_t pPoseToBone[MAXSTUDIOBONES];
+	matrix3x4_t ALIGN16 pPoseToBone[MAXSTUDIOBONES] ALIGN16_POST;
 
 	for ( int i = 0; i < nModelTypeCount; ++i )
 	{
@@ -646,7 +642,7 @@ void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pMo
 		{
 			RenderModelInfo_t *pModel = &list.m_pRenderModels[j];
 			const int nBoneMask = BONE_USED_BY_VERTEX_AT_LOD( pModel->m_nLOD ) | nAttachmentMask;
-			pModel->m_pBoneToWorld = (matrix3x4a_t*)m_BoneToWorld.Alloc( nBoneCount * sizeof(matrix3x4a_t) );
+			pModel->m_pBoneToWorld = (matrix3x4_t*)m_BoneToWorld.Alloc( nBoneCount * sizeof(matrix3x4_t) );
 			const bool bOk = pModel->m_Entry.m_pRenderable->SetupBones( pModel->m_pBoneToWorld, nBoneCount, nBoneMask, flCurTime );
 			if ( !bOk )
 			{
@@ -666,27 +662,17 @@ void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pMo
 			// convert bone to world transformations into pose to world transformations
 			for (int k = 0; k < nBoneCount; k++)
 			{
-				const mstudiobone_t *pCurBone = list.m_pStudioHdr->pBone( k );
+				mstudiobone_t *pCurBone = list.m_pStudioHdr->pBone( k );
 				MatrixCopy( pCurBone->poseToBone, pPoseToBone[k] );
 			}
 		}
 		else
 		{
 			mstudiolinearbone_t *pLinearBones = list.m_pStudioHdr->pLinearBones();
-#if defined(_X360) || defined (_PS3)
-			const int iOffsetToCacheline = 2; // == 128/sizeof(mstudiolinearbone_t) == 128/64
-			int iNextPrefetch = 0;
-#endif
 
 			// convert bone to world transformations into pose to world transformations
 			for ( int k = 0; k < nBoneCount; k++)
 			{
-#if defined(_X360) || defined (_PS3)
-				if ( k == iNextPrefetch && (iNextPrefetch = k + iOffsetToCacheline) < nBoneCount )
-				{
-					PREFETCH360( &pLinearBones->poseToBone(iNextPrefetch), 0 );
-				}
-#endif
 				MatrixCopy( pLinearBones->poseToBone(k), pPoseToBone[k] );
 			}
 		}
@@ -697,28 +683,10 @@ void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pMo
 		for ( int j = 0; j < list.m_nCount; ++j )
 		{
 			RenderModelInfo_t *pModel = &list.m_pRenderModels[j];
-			CMatRenderData< matrix3x4a_t > rdPoseToWorld( m_pRenderContext, nBoneCount );
+			CMatRenderData< matrix3x4_t > rdPoseToWorld( m_pRenderContext, nBoneCount );
 			pModel->m_pPoseToWorld = rdPoseToWorld.Base();
-
-#if defined(_X360) || defined (_PS3)
-			if ( j + 1 < list.m_nCount )
-			{
-				PREFETCH360( list.m_pRenderModels[j + 1].m_pBoneToWorld, 0 );
-				PREFETCH360( pModel->m_pPoseToWorld + nBoneCount, 0 );
-			}
-
-			const int iOffsetToCacheline = 3; // == 128/sizeof(matrix3x4a_t) == 128/48
-			int iNextPrefetch = 0;
-#endif
 			for ( int b = 0; b < nBoneCount; b++ )
 			{
-#if defined(_X360) || defined (_PS3)
-				if ( b == iNextPrefetch && (iNextPrefetch = b + iOffsetToCacheline) < nBoneCount )
-				{
-					PREFETCH360( &pModel->m_pBoneToWorld[iNextPrefetch], 0 );
-					PREFETCH360( &pModel->m_pPoseToWorld[iNextPrefetch], 0 );
-				}
-#endif
 				ConcatTransforms_Aligned( pModel->m_pBoneToWorld[b], pPoseToBone[b], pModel->m_pPoseToWorld[b] );
 			}
 		}
@@ -731,6 +699,7 @@ void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pMo
 //-----------------------------------------------------------------------------
 void CModelRenderSystem::SetupFlexes( int nModelTypeCount, ModelListByType_t *pModelList )
 {
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 	bool bUsesDelayedWeights = g_CV_FlexSmooth.GetBool();
 
 	for ( int i = 0; i < nModelTypeCount; ++i )
@@ -824,13 +793,6 @@ void CModelRenderSystem::DebugDrawLightingOrigin( const ModelListByType_t &list,
 	pt0.z = list.m_pStudioHdr->hull_max.z;
 	VectorTransform( pt0, modelToWorld, pt1 );
 	debugoverlay->AddLineOverlay( lightOrigin, pt1, 100, 100, 150, true, 0.0f );	
-	
-	const model_t *pModel = model.m_Entry.m_pRenderable->GetModel();
-	if ( pModel )
-	{
-		Vector vecTextPos = (list.m_pStudioHdr->hull_max + list.m_pStudioHdr->hull_min) * 0.5f;
-		debugoverlay->AddTextOverlay( vecTextPos, 0.1f, "%s", modelinfo->GetModelName( pModel ) );
-	}
 }
 
 
@@ -841,25 +803,63 @@ void CModelRenderSystem::ComputeLightingOrigin( ModelListByType_t &list, Lightin
 {
 	LightingQuery_t *pLightingQuery = pLightingQueryBase;
 
+	int nBoneMergeCount = 0;
 	int nAttachmentIndex = list.m_pStudioHdr->IllumPositionAttachmentIndex();
 	bool bAmbientBoost = ( list.m_pStudioHdr->flags & STUDIOHDR_FLAGS_AMBIENT_BOOST ) != 0;
-	const Vector &vecIllumPosition = list.m_pStudioHdr->illumposition;
-
-	// ($TODO): We may want to pull the functionality of ComputeLightingOrigin inlined into this loop to prevent the virtual function call overhead and refactor to reduce the conditionals.
-	for ( int j = 0; j < list.m_nCount; ++j, pLightingQuery = (LightingQuery_t*)( (unsigned char*)pLightingQuery + nQueryStride ) )
+	if ( nAttachmentIndex <= 0 || nAttachmentIndex > list.m_pStudioHdr->GetNumAttachments() )
 	{
-		RenderModelInfo_t *pModel = &list.m_pRenderModels[j];
-		const matrix3x4_t &renderToWorld = pModel->m_Entry.m_pRenderable->RenderableToWorldTransform();
-		
-		C_BaseEntity *pEnt = pModel->m_Entry.m_pRenderable->GetIClientUnknown()->GetBaseEntity();
-		pEnt->ComputeLightingOrigin( nAttachmentIndex, vecIllumPosition, renderToWorld, pLightingQuery->m_LightingOrigin );
+		const Vector &vecIllumPosition = list.m_pStudioHdr->illumposition;
+		for ( int j = 0; j < list.m_nCount; ++j, pLightingQuery = (LightingQuery_t*)( (unsigned char*)pLightingQuery + nQueryStride ) )
+		{
+			RenderModelInfo_t *pModel = &list.m_pRenderModels[j];
+			nBoneMergeCount += pModel->m_bBoneMerge;
+			const matrix3x4_t &renderToWorld = pModel->m_Entry.m_pRenderable->RenderableToWorldTransform();
+			pLightingQuery->m_InstanceHandle = pModel->m_hInstance;
+			VectorTransform( vecIllumPosition, renderToWorld, pLightingQuery->m_LightingOrigin );
+			pLightingQuery->m_ParentInstanceHandle = MODEL_INSTANCE_INVALID;
+			pLightingQuery->m_bAmbientBoost = bAmbientBoost;
+		}
+	}
+	else
+	{
+		// NOTE: We don't care about orientation here. 
+		// Assume the attachment->bone matrix has identity rotation. Given that, 
+		// compute attachment->world = bone->world * attachment->bone.
+		// We only care about the translation component of attachment->world
+		// which can be obtained by transforming the attachment offset by bone->world
 
-		//VectorTransform( vecIllumPosition, renderToWorld, pLightingQuery->m_LightingOrigin );
-		pLightingQuery->m_InstanceHandle = pModel->m_hInstance;
-		pLightingQuery->m_bAmbientBoost = bAmbientBoost;
+		// Oh, and tough noogies if you want an illumposition offset also.
+		// Just make an attachment exactly where you want it. Otherwise this is slower.
+#ifdef _DEBUG
+		if ( list.m_pStudioHdr->illumposition != vec3_origin )
+		{
+			static int nWarnCount = 0;
+			if ( nWarnCount++ < 10 )
+			{
+				AssertMsg( false, "Model fast path: illumposition must be (0,0,0) if an attachment is being used!\n" );
+			}
+		}
+#endif
+
+		// Attachment index is 1 too large, 0 means no attachment
+		--nAttachmentIndex;
+
+		Vector attachmentOffset;
+		const mstudioattachment_t &attachment = list.m_pStudioHdr->pAttachment( nAttachmentIndex );
+		MatrixGetColumn( attachment.local, 3, attachmentOffset );
+		int iBone = list.m_pStudioHdr->GetAttachmentBone( nAttachmentIndex );
+
+		for ( int j = 0; j < list.m_nCount; ++j, pLightingQuery = (LightingQuery_t*)( (unsigned char*)pLightingQuery + nQueryStride ) )
+		{
+			RenderModelInfo_t *pModel = &list.m_pRenderModels[j];
+			nBoneMergeCount += pModel->m_bBoneMerge;
+			pLightingQuery->m_InstanceHandle = pModel->m_hInstance;
+			VectorTransform( attachmentOffset, pModel->m_pBoneToWorld[iBone], pLightingQuery->m_LightingOrigin );
+			pLightingQuery->m_ParentInstanceHandle = MODEL_INSTANCE_INVALID;
+			pLightingQuery->m_bAmbientBoost = bAmbientBoost;
+		}
 	}
 
-#if 0
 	// NOTE: This is more expensive, but hopefully is uncommon
 	// Bonemerged models will copy the lighting environment from their parent entity.
 	// This fixes issues with L4D2 infected wounds where the wounds would sometimes receive different lighting
@@ -881,7 +881,6 @@ void CModelRenderSystem::ComputeLightingOrigin( ModelListByType_t &list, Lightin
 			pLightingQuery->m_ParentInstanceHandle = pParent->GetModelInstance();
 		}
 	}
-#endif
 }
 
 
@@ -964,6 +963,7 @@ void CModelRenderSystem::HookUpStaticLightingState( int nCount, ModelListByType_
 	}
 }
 
+
 //-----------------------------------------------------------------------------
 // Sets up lighting on all models
 //-----------------------------------------------------------------------------
@@ -1004,9 +1004,6 @@ int CModelRenderSystem::SetupStaticPropLighting( LightingList_t &lightingList, D
 	ITexture **ppEnvCubemap = (ITexture**)stackalloc( nTotalModels * sizeof(ITexture*) );
 
 	CMatRenderData< MaterialLightingState_t > rdLightingState( m_pRenderContext, 2 * nTotalModels );
-	// bring this into cache and clear it, we're going to write to most of it anyway
-	Plat_FastMemset( rdLightingState.Base(), 0, sizeof(MaterialLightingState_t) * 2 * nTotalModels );
-
 	MaterialLightingState_t *pLightingState = rdLightingState.Base();
 	MaterialLightingState_t *pDecalLightingState = &rdLightingState[ nTotalModels ];
 	modelrender->ComputeStaticLightingState( nTotalModels, pLightingQuery, pLightingState, pDecalLightingState, ppColorMeshInfo, ppEnvCubemap, pColorMeshHandle );
@@ -1036,23 +1033,13 @@ void CModelRenderSystem::SetupStandardLighting( LightingList_t &lightingList )
 	LightingQuery_t *pLightingQuery = (LightingQuery_t*)stackalloc( nTotalModels * sizeof(LightingQuery_t) );
 	CMatRenderData<MaterialLightingState_t> rdLightingState( m_pRenderContext, nTotalModels );
 	MaterialLightingState_t *pLightingState = rdLightingState.Base();
-	PREFETCH360( pLightingState, 0 );
-	PREFETCH360( pLightingState, 128 );
-	PREFETCH360( pLightingState, 256 );
-	PREFETCH360( pLightingState, 384 );
-	PREFETCH360( pLightingState, 512 );
-	PREFETCH360( pLightingState, 640 );
-	PREFETCH360( pLightingState, 768 );
-	PREFETCH360( pLightingState, 896 );
-
+	memset( pLightingState, 0, nTotalModels * sizeof(MaterialLightingState_t) );
 	for ( int i = 0; i < nSetupCount; ++i )
 	{
 		ModelListByType_t &list = *( ppLists[i] );
 		ComputeLightingOrigin( list, &pLightingQuery[nOffset], sizeof(LightingQuery_t) );
 		nOffset += list.m_nCount;
 	}
-
-	memset( pLightingState, 0, nTotalModels * sizeof(MaterialLightingState_t) );
 
 	// Does all lighting computations for all models
 	ITexture **ppEnvCubemap = (ITexture**)stackalloc( nTotalModels * sizeof(ITexture*) );
@@ -1134,6 +1121,8 @@ int CModelRenderSystem::SetupLighting( LightingList_t *pLightingList, int nModel
 		return 0;
 	}
 
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
 	int nCount = SetupStaticPropLighting( pLightingList[ LIGHTING_MODEL_STATIC_PROP ], pColorMeshHandles );
 	pColorMeshHandles += nCount;
 	SetupStandardLighting( pLightingList[ LIGHTING_MODEL_STANDARD ] );
@@ -1168,6 +1157,8 @@ void CModelRenderSystem::SetupFlashlightsAndDecals( StudioModelArrayInfo2_t *pIn
 	if ( renderMode != MODEL_RENDER_MODE_NORMAL )
 		return;
 
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
 	ShadowHandle_t pFlashlights[MAX_FLASHLIGHTS_PER_INSTANCE_DRAW_CALL];
 	int nInstCount = 0;
 	ModelInstanceHandle_t *pModelInstanceHandle = (ModelInstanceHandle_t*)stackalloc( nTotalModelCount * sizeof(ModelInstanceHandle_t) );
@@ -1179,13 +1170,6 @@ void CModelRenderSystem::SetupFlashlightsAndDecals( StudioModelArrayInfo2_t *pIn
 			RenderModelInfo_t *pModel = &list.m_pRenderModels[j];
 			pModelInstanceHandle[nInstCount++] = pModel->m_hInstance;
 		}		
-	}
-	
-	if ( nTotalModelCount != nInstCount )
-	{
-		// FIXME: custom player model scaffolds have no geometry (only bones) and when used will always trip this warning - this system needs to account for models that don't 'render' in the traditional sense.
-		// AssertMsgOnce( false, "Instance count does not match model count." );
-		nTotalModelCount = nInstCount;
 	}
 
 	// Gets all decals
@@ -1220,6 +1204,8 @@ void CModelRenderSystem::SetupFlashlightsAndDecals( StudioModelArrayInfo2_t *pIn
 
 void CModelRenderSystem::SetupPerInstanceColorModulation( int nModelTypeCount, ModelListByType_t *pModelList )
 {
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
 	for ( int i = 0; i < nModelTypeCount; ++i )
 	{
 		ModelListByType_t &list = pModelList[ i ];
@@ -1230,15 +1216,11 @@ void CModelRenderSystem::SetupPerInstanceColorModulation( int nModelTypeCount, M
 		{
 			RenderModelInfo_t *pModel = &list.m_pRenderModels[j];
 			IClientRenderable *pRenderable = pModel->m_Entry.m_pRenderable;
-#if 0 
 			Vector diffuseModulation;
 			pRenderable->GetColorModulation( diffuseModulation.Base() );
 			pModel->m_DiffuseModulation.x = diffuseModulation.x;
 			pModel->m_DiffuseModulation.y = diffuseModulation.y;
 			pModel->m_DiffuseModulation.z = diffuseModulation.z;
-#else		// preferred to do it this way, because it avoids a load-hit-store on 360
-			pRenderable->GetColorModulation( pModel->m_DiffuseModulation.AsVector3D().Base() );
-#endif
 			pModel->m_DiffuseModulation.w = pModel->m_Entry.m_InstanceData.m_nAlpha * ( 1.0f / 255.0f );
 		}
 	}
@@ -1246,13 +1228,75 @@ void CModelRenderSystem::SetupPerInstanceColorModulation( int nModelTypeCount, M
 
 
 //-----------------------------------------------------------------------------
+// Sets up per-instance infected wound render data
+//-----------------------------------------------------------------------------
+void CModelRenderSystem::SetupInfectedWoundRenderData( int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, ModelRenderMode_t renderMode )
+{
+	if( nTotalModelCount < 0 ) // [Sergiy] I hit this set to -1 on Xbox, inserting this guard just in case
+	{
+		return ; 
+	}
+
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
+	// FIXME: Is there a better way than iterating over every instance
+	// to see if it wants to participate?
+	int nCount = 0, nActualCount = 0;
+	bool *pWantsWounds = (bool*)stackalloc( nTotalModelCount * sizeof(bool) );
+	InfectedWoundRenderData_t ignored;
+	for ( int i = 0; i < nModelTypeCount; ++i )
+	{
+		ModelListByType_t &list = pModelList[i];
+		for ( int j = 0; j < list.m_nCount; ++j, ++nCount )
+		{
+			IClientModelRenderable *pModelRenderable = list.m_pRenderModels[j].m_Entry.m_pModelRenderable;
+
+			// Put in reasonable default values
+			bool bHasWoundData = pModelRenderable->GetRenderData( &ignored, MODEL_DATA_INFECTED_WOUNDS );
+			pWantsWounds[nCount] = bHasWoundData;
+			if ( bHasWoundData )
+			{
+				++nActualCount;
+			}
+		}
+	}
+
+	if ( nActualCount == 0 )
+		return;
+
+	// Hook up pointers
+	CMatRenderData< InfectedWoundRenderData_t > rdWounds( m_pRenderContext, nActualCount );
+	nActualCount = 0;
+	for ( int i = 0; i < nModelTypeCount; ++i )
+	{
+		ModelListByType_t &list = pModelList[i];
+		for ( int j = 0; j < list.m_nCount; ++j, ++pWantsWounds )
+		{
+			if ( *pWantsWounds )
+			{
+				IClientModelRenderable *pModelRenderable = list.m_pRenderModels[j].m_Entry.m_pModelRenderable;
+				pModelRenderable->GetRenderData( &rdWounds[nActualCount], MODEL_DATA_INFECTED_WOUNDS );
+				list.m_pRenderModels[j].m_pWoundRenderData = &rdWounds[nActualCount];
+				++nActualCount;
+			}
+		}
+	}
+}
+
+
+
+
+
+//-----------------------------------------------------------------------------
 // Call into studiorender
 //-----------------------------------------------------------------------------
 ConVar cl_colorfastpath( "cl_colorfastpath", "0" );
-void CModelRenderSystem::RenderModels( StudioModelArrayInfo2_t *pInfo, int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, ModelRenderMode_t renderMode, bool bShadowDepthIncludeTranslucentMaterials )
+void CModelRenderSystem::RenderModels( StudioModelArrayInfo2_t *pInfo, int nModelTypeCount, ModelListByType_t *pModelList, int nTotalModelCount, ModelRenderMode_t renderMode )
 {
 	if ( renderMode == MODEL_RENDER_MODE_NORMAL )
 	{
+        tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "NORMAL %d", nModelTypeCount );
+
 		bool bColorize = cl_colorfastpath.GetBool();
 		if ( bColorize )
 		{
@@ -1287,15 +1331,15 @@ void CModelRenderSystem::RenderModels( StudioModelArrayInfo2_t *pInfo, int nMode
 			}
 #endif
 		}
-		if ( IsX360() /* && !IsPS3(), see below */ && r_fastzreject.GetBool() && ( nNonStencilModelTypeCount != nModelTypeCount ) )
+		if ( IsX360() && r_fastzreject.GetBool() && ( nNonStencilModelTypeCount != nModelTypeCount ) )
 		{
 			// Render all models without stencil
 			g_pStudioRender->DrawModelArray( *pInfo, nNonStencilModelTypeCount, rdArray.Base(), sizeof(RenderModelInfo_t), nFlags );
 
-			#if defined( _GAMECONSOLE )
+			#ifdef _X360
 				// end z prepass here
 				CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
-				pRenderContext->EndConsoleZPass();
+				pRenderContext->End360ZPass();
 			#endif
 
 			// Render all models with stencil
@@ -1304,30 +1348,18 @@ void CModelRenderSystem::RenderModels( StudioModelArrayInfo2_t *pInfo, int nMode
 		}
 		else
 		{
-			#if defined( _PS3 )
-			if( r_fastzreject.GetBool() )
-			{
-				// end z prepass here
-				CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
-				pRenderContext->EndConsoleZPass();
-			}
-			#endif
-
 			// PC renders all models in one go regardless of stencil state
-			// PS/3 renders all models in one go because models have a lot of vertices and few pixels (as of Portal2). So we end Z Pass earlier, before we RenderModels()
 			g_pStudioRender->DrawModelArray( *pInfo, nModelTypeCount, rdArray.Base(), sizeof(RenderModelInfo_t), nFlags );
 		}
 		g_pStudioRender->ForcedMaterialOverride( NULL );
 	}
 	else if ( renderMode == MODEL_RENDER_MODE_SHADOW_DEPTH )
 	{
+        tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "SHADOW_DEPTH %d", nModelTypeCount );
+
 		// NOTE: Use this path because we can aggregate draw calls across mdls
 
-		int nFlags = STUDIORENDER_SHADOWDEPTHTEXTURE;
-		if ( bShadowDepthIncludeTranslucentMaterials )
-			nFlags |= STUDIORENDER_SHADOWDEPTHTEXTURE_INCLUDE_TRANSLUCENT_MATERIALS;
-		else
-			nFlags |= STUDIORENDER_DRAW_OPAQUE_ONLY;
+		const int nFlags = STUDIORENDER_SHADOWDEPTHTEXTURE | STUDIORENDER_DRAW_OPAQUE_ONLY;
 		CMatRenderData< StudioArrayData_t > rdShadow( m_pRenderContext, nModelTypeCount );
 		for ( int i = 0; i < nModelTypeCount; ++i )
 		{
@@ -1341,9 +1373,8 @@ void CModelRenderSystem::RenderModels( StudioModelArrayInfo2_t *pInfo, int nMode
 	}
 	else if ( renderMode == MODEL_RENDER_MODE_RTT_SHADOWS )
 	{
-		// shouldn't get here unless the code is ported from l4d2 to drive this properly.
-		Assert(0);
-#if 0
+        tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "RTT_SHADOWS %d", nModelTypeCount );
+
 		// HACK: Assume all models in this batch use the same material. This only works because we submit batches of 1 model from the client shadow manager at the moment
 		IMaterial* pShadowDrawMaterial = pModelList[0].m_pFirstNode->m_Entry.m_pRenderable->GetShadowDrawMaterial();
 		g_pStudioRender->ForcedMaterialOverride( pShadowDrawMaterial ? pShadowDrawMaterial : m_ShadowBuild, OVERRIDE_BUILD_SHADOWS );
@@ -1355,7 +1386,6 @@ void CModelRenderSystem::RenderModels( StudioModelArrayInfo2_t *pInfo, int nMode
 		}
 
 		g_pStudioRender->ForcedMaterialOverride( NULL );
-#endif
 	}
 }
 
@@ -1416,7 +1446,7 @@ void CModelRenderSystem::RenderVCollideDebugOverlay( int nModelTypeCount, ModelL
 			if ( pCollideable && ( pCollideable->GetSolid() == SOLID_VPHYSICS ) &&
 				IsSolid( pCollideable->GetSolid(), pCollideable->GetSolidFlags() ) )
 			{
-				vcollide_t *pCollide = modelinfo->GetVCollide( pCollideable->GetCollisionModel(), pCollideable->GetCollisionScale() );
+				vcollide_t *pCollide = modelinfo->GetVCollide( pCollideable->GetCollisionModel() );
 				if ( pCollide && pCollide->solidCount == 1 )
 				{
 					static color32 debugColor = {0,255,255,0};
@@ -1430,16 +1460,6 @@ void CModelRenderSystem::RenderVCollideDebugOverlay( int nModelTypeCount, ModelL
 						pEntity->VPhysicsGetObject()->GetPositionMatrix( &matrix );
 						engine->DebugDrawPhysCollide( pCollide->solids[0], NULL, matrix, debugColorPhys );
 					}
-				}
-				continue;
-			}
-			else if ( pCollideable && vcollide_wireframe.GetInt() > 1 )
-			{
-				vcollide_t *pCollide = modelinfo->GetVCollide( pCollideable->GetCollisionModel(), pCollideable->GetCollisionScale() );
-				if ( pCollide && pCollide->solidCount == 1 )
-				{
-					static color32 debugColor = {0,255,0,0};
-					engine->DebugDrawPhysCollide( pCollide->solids[0], NULL, pCollideable->CollisionToWorldTransform(), debugColor );
 				}
 				continue;
 			}
@@ -1502,7 +1522,7 @@ inline bool CModelRenderSystem::StencilSortLessFunc( const ModelListByType_t &le
 // Draw models
 //-----------------------------------------------------------------------------
 static ConVar cl_skipfastpath( "cl_skipfastpath", "0", FCVAR_CHEAT, "Set to 1 to stop all models that go through the model fast path from rendering" );
-void CModelRenderSystem::DrawModels( ModelRenderSystemData_t *pEntities, int nCount, ModelRenderMode_t renderMode, bool bShadowDepthIncludeTranslucentMaterials )
+void CModelRenderSystem::DrawModels( ModelRenderSystemData_t *pEntities, int nCount, ModelRenderMode_t renderMode )
 {
 	if ( nCount == 0 || cl_skipfastpath.GetInt() )
 		return;
@@ -1541,7 +1561,7 @@ void CModelRenderSystem::DrawModels( ModelRenderSystemData_t *pEntities, int nCo
 	// Sort processing list by body, lod, skin, etc.
 	CMatRenderData< RenderModelInfo_t > rdRenderModelInfo( m_pRenderContext, nCount );
 	RenderModelInfo_t *pSortedModelListNode = rdRenderModelInfo.Base();	
-	SortModels( pSortedModelListNode, nCount, nModelTypeCount, pModelList, pModelListNode );
+	SortModels( pSortedModelListNode, nModelTypeCount, pModelList, pModelListNode );
 
 	// Setup bones
 	SetupBones( nModelTypeCount, pModelList );
@@ -1563,16 +1583,16 @@ void CModelRenderSystem::DrawModels( ModelRenderSystemData_t *pEntities, int nCo
 	SetupPerInstanceColorModulation( nModelTypeCount, pModelList );
 
 	// Setup per-instance wound data
-	//SetupInfectedWoundRenderData( nModelTypeCount, pModelList, nCount, renderMode );
+	SetupInfectedWoundRenderData( nModelTypeCount, pModelList, nCount, renderMode );
 
-	if ( IsGameConsole() && ( renderMode == MODEL_RENDER_MODE_NORMAL ) && ( nModelsRenderingStencilCount > 0) )
+	if ( IsX360() && ( renderMode == MODEL_RENDER_MODE_NORMAL ) && ( nModelsRenderingStencilCount > 0) )
 	{
 		// resort here to make sure all models rendering stencil come last
 		std::sort( pModelList, pModelList + nModelTypeCount, StencilSortLessFunc );
 	}
 
 	// Draw models
-	RenderModels( &info, nModelTypeCount, pModelList, nCount, renderMode, bShadowDepthIncludeTranslucentMaterials );
+	RenderModels( &info, nModelTypeCount, pModelList, nCount, renderMode );
 
 	rdLock.Release();
 	
@@ -1594,7 +1614,7 @@ void CModelRenderSystem::DrawModels( ModelRenderSystemData_t *pEntities, int nCo
 //-----------------------------------------------------------------------------
 // Computes per-instance data for fast path rendering
 //-----------------------------------------------------------------------------
-void CModelRenderSystem::ComputeTranslucentRenderData( ModelRenderSystemData_t *pModels, int nCount, TranslucentInstanceRenderData_t *pRenderData, TranslucentTempData_t *pTempData )
+void CModelRenderSystem::ComputeTranslucentRenderData( ModelRenderSystemData_t *pModels, int nCount, int nRenderDataCount, TranslucentInstanceRenderData_t *pRenderData, TranslucentTempData_t *pTempData )
 {
 	if ( nCount == 0 )
 	{
@@ -1602,9 +1622,12 @@ void CModelRenderSystem::ComputeTranslucentRenderData( ModelRenderSystemData_t *
 		pTempData->m_bReleaseRenderData = false;
 		return;
 	}
-						 
+	
 	VPROF_BUDGET( "CModelRenderSystem::ComputeTranslucentRenderData", VPROF_BUDGETGROUP_MODEL_FAST_PATH_RENDERING );
 	MDLCACHE_CRITICAL_SECTION_( g_pMDLCache );
+
+	memset( pRenderData, 0, nRenderDataCount * sizeof( TranslucentInstanceRenderData_t) );
+	memset( pTempData->m_pColorMeshHandles, 0, nRenderDataCount * sizeof( DataCacheHandle_t ) );
 
 	// While doing this, we need materialsystem to keep around its temp allocations
 	// which we use for bone matrices + flexes
@@ -1635,7 +1658,7 @@ void CModelRenderSystem::ComputeTranslucentRenderData( ModelRenderSystemData_t *
 
 	// Sort processing list by body, lod, skin, etc.
 	RenderModelInfo_t *pSortedModelListNode = (RenderModelInfo_t*)stackalloc( nCount * sizeof(RenderModelInfo_t) );
-	SortModels( pSortedModelListNode, nCount, nModelTypeCount, pModelList, pModelListNode );
+	SortModels( pSortedModelListNode, nModelTypeCount, pModelList, pModelListNode );
 
 	// Setup bones
 	SetupBones( nModelTypeCount, pModelList );
@@ -1654,7 +1677,7 @@ void CModelRenderSystem::ComputeTranslucentRenderData( ModelRenderSystemData_t *
 	SetupPerInstanceColorModulation( nModelTypeCount, pModelList );
 
 	// Setup per-instance wound data
-	// SetupInfectedWoundRenderData( nModelTypeCount, pModelList, nCount, renderMode );
+	SetupInfectedWoundRenderData( nModelTypeCount, pModelList, nCount, renderMode );
 
 	// Draw models
 	SetupTranslucentData( nModelTypeCount, pModelList, nCount, pRenderData );
@@ -1675,119 +1698,4 @@ void CModelRenderSystem::CleanupTranslucentTempData( TranslucentTempData_t *pTem
 		CMatRenderContextPtr matRenderContext( g_pMaterialSystem );
 		matRenderContext->ReleaseRenderData();
 	}
-}
-
-
-
-//-----------------------------------------------------------------------------
-//
-// Brush model rendering system starts here
-//
-//-----------------------------------------------------------------------------
-
-
-//-----------------------------------------------------------------------------
-// Adds a model to the list of brush models to render
-//-----------------------------------------------------------------------------
-void CModelRenderSystem::AddBrushModelToList( int nInitialListIndex, ModelRenderSystemData_t &data, 
-	ModelRenderMode_t renderMode, BrushArrayInstanceData_t &instance, matrix3x4a_t &brushToWorld )
-{
-	const model_t *pModel = data.m_pRenderable->GetModel();
-	Assert( modelinfo->GetModelType( pModel ) == mod_brush );
-
-	brushToWorld = data.m_pRenderable->RenderableToWorldTransform();
-	instance.m_pBrushToWorld = &brushToWorld;
-	instance.m_pBrushModel = pModel;
-	instance.m_pStencilState = NULL;
-
-	uint bWantsStencil = 0;
-	if ( data.m_pModelRenderable )
-	{
-		if ( renderMode == MODEL_RENDER_MODE_NORMAL )
-		{
-			// I considered making a MODEL_DATA_STENCIL_ENABLE renderdata type that would only return a bool
-			// if stencil was enabled, but it turns out most of the work for MODEL_DATA_STENCIL is computing
-			// that bool, so pulling this out into a separate piece didn't turn out to be a perf win.
-			ShaderStencilState_t tempStencil;
-			bWantsStencil = data.m_pModelRenderable->GetRenderData( &tempStencil, MODEL_DATA_STENCIL ) ? 1 : 0;
-			if ( bWantsStencil )
-			{
-				CMatRenderData< ShaderStencilState_t > rdStencil( m_pRenderContext, 1 );
-				memcpy( &rdStencil[0], &tempStencil, sizeof( tempStencil ) );
-				instance.m_pStencilState = &rdStencil[0];
-
-				// Not working yet...
-				Assert( 0 );
-			}
-		}
-	}
-	else
-	{
-		ExecuteOnce( DevWarning( "data.m_pModelRenderable is NULL for %s\n", modelinfo->GetModelName( pModel ) ) );
-	}
-}
-
-void CModelRenderSystem::SetupPerInstanceColorModulation( int nCount, ModelRenderSystemData_t *pModels, BrushArrayInstanceData_t *pInstanceData, ModelRenderMode_t renderMode )
-{
-	if ( renderMode != MODEL_RENDER_MODE_NORMAL )
-		return;
-
-	Vector vecColorModulation;
-	for ( int i = 0; i < nCount; ++i )
-	{
-		IClientRenderable *pRenderable = pModels[i].m_pRenderable;
-		pRenderable->GetColorModulation( pInstanceData[i].m_DiffuseModulation.AsVector3D().Base() );
-		pInstanceData[i].m_DiffuseModulation.w = pModels[i].m_InstanceData.m_nAlpha * ( 1.0f / 255.0f );
-	}
-}
-
-void CModelRenderSystem::DrawBrushModels( ModelRenderSystemData_t *pModels, int nCount, ModelRenderMode_t renderMode )
-{
-	if ( nCount == 0 || cl_skipfastpath.GetInt() )
-		return;
-
-	VPROF_BUDGET( "CModelRenderSystem::DrawBrushModels", VPROF_BUDGETGROUP_BRUSH_FAST_PATH_RENDERING );
-
-	// While doing this, we need materialsystem to keep around its temp allocations
-	// which we use for bone matrices + flexes
-	CMatRenderContextPtr matRenderContext( g_pMaterialSystem );
-	m_pRenderContext = matRenderContext;
-
-	PIXEVENT( m_pRenderContext, "CModelRenderSystem::DrawBrushModels (FASTPATH)" );
-
-	CMatRenderDataReference rdLock( m_pRenderContext );
-
-	CMatRenderData< BrushArrayInstanceData_t > rdInstances( m_pRenderContext, nCount );
-	CMatRenderData< matrix3x4a_t > rdMatrices( m_pRenderContext, nCount );
-
-	for ( int i = 0; i < nCount; ++i )
-	{
-		AddBrushModelToList( i, pModels[i], renderMode, rdInstances[i], rdMatrices[i] );
-	}
-
-	SetupPerInstanceColorModulation( nCount, pModels, rdInstances.Base(), renderMode );
-
-	// Two pass is telling it to only do the opaque portion of the brush model
-	int nFlags = STUDIO_RENDER | STUDIO_TWOPASS;
-	switch( renderMode )
-	{
-	case MODEL_RENDER_MODE_NORMAL:
-		break;
-
-	case MODEL_RENDER_MODE_SHADOW_DEPTH:
-		nFlags |= STUDIO_SHADOWDEPTHTEXTURE;
-		break;
-
-	case MODEL_RENDER_MODE_RTT_SHADOWS:
-		nFlags |= STUDIO_SHADOWTEXTURE;
-		break;
-	};
-
-	render->DrawBrushModelArray( m_pRenderContext, nCount, rdInstances.Base(), nFlags );
-
-	rdLock.Release();
-
-//	RenderDebugOverlays( nModelTypeCount, pModelList, renderMode );
-
-	m_pRenderContext = NULL;
 }

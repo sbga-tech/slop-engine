@@ -6,8 +6,6 @@
 // $NoKeywords: $
 //===========================================================================//
 #include "cbase.h"
-#undef max
-#undef min
 #include <algorithm>
 #include "detailobjectsystem.h"
 #include "gamebspfile.h"
@@ -71,7 +69,7 @@ inline DetailPropFlashlightMode_t DetailPropFlashlightMode( void )
 	{
 	case 1:
 		return DPFM_SINGLEPASS;
-#ifndef _GAMECONSOLE
+#ifndef _X360
 	case 2:
 		return DPFM_MULTIPASS;
 #endif
@@ -177,7 +175,7 @@ public:
 	virtual void				OnThreadedDrawSetup() {}
 	virtual const model_t*		GetModel( ) const;
 	virtual int					DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual bool				SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
+	virtual bool				SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
 	virtual void				SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights );
 	virtual bool				UsesFlexDelayedWeights() { return false; }
 	virtual void				DoAnimationEvents( void );
@@ -199,13 +197,12 @@ public:
 	virtual IClientRenderable *FirstShadowChild(){ return NULL; }
 	virtual IClientRenderable *NextShadowPeer()  { return NULL; }
 	virtual ShadowType_t		ShadowCastType() { return SHADOWS_NONE; }
+	virtual IMaterial*			GetShadowDrawMaterial() { return NULL; }
 	virtual void CreateModelInstance()			 {}
 	virtual ModelInstanceHandle_t GetModelInstance() { return MODEL_INSTANCE_INVALID; }
 	virtual int					LookupAttachment( const char *pAttachmentName ) { return -1; }
 	virtual bool				GetAttachment( int number, matrix3x4_t &matrix );
 	virtual	bool				GetAttachment( int number, Vector &origin, QAngle &angles );
-	virtual bool				ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter );
-
 	virtual float *				GetRenderClipPlane() { return NULL; }
 	virtual int					GetSkin() { return 0; }
 	virtual void				RecordToolMessage() {}
@@ -385,9 +382,8 @@ class CFastDetailLeafSpriteList : public CClientLeafSubSystemData
 
 };
 
-#define CACHED_SPRITE_SUB_SPLIT_COUNT 16
 
-void ReleaseMaterialSystemObjects( int nChangeFlags );	// Called when losing the d3d device 
+
 
 //-----------------------------------------------------------------------------
 // Responsible for managing detail objects
@@ -408,8 +404,6 @@ public:
 	{
 		m_flDetailFadeStart = 0.0f;
 		m_flDetailFadeEnd = 0.0f;
-
-		g_pMaterialSystem->AddReleaseFunc( ReleaseMaterialSystemObjects );
 		return true;
 	}
 	void PostInit() {}
@@ -448,20 +442,10 @@ public:
 	DetailPropSpriteDict_t& DetailSpriteDict( int i ) { return m_DetailSpriteDict[i]; }
 
 	void RenderFastSprites( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t const * pLeafList );
-	bool BuildCachedSpriteMeshes( int nLeaf );
 
 	uint8 ComputeDistanceFade( float *pDistSqr, const DistanceFadeInfo_t &info, const Vector &vecViewOrigin, const Vector &vecRenderOrigin ) const;
 
 	void UpdateDetailFadeValues();
-
-#if defined(_PS3)
-	virtual bool ShouldDrawDetailObjects( void );
-	virtual void GetDetailFadeValues( float &flDetailFadeStart, float &flDetailFadeEnd );
-	int GetDetailObjectsCount( void ) { return m_DetailObjects.Count(); };
-	void *GetDetailObjectsBase( void ) { return (void *)m_DetailObjects.Base(); };
-	void *GetDetailObjectsOriginOffset( void ) { return (void *)&m_DetailObjects.Base()->GetRenderOrigin(); };
-	int GetCDetailModelStride( void ) { return sizeof(CDetailModel); };
-#endif
 
 private:
 	struct DetailModelDict_t
@@ -543,15 +527,6 @@ private:
 	bool m_bFirstLeaf;
 	float m_flDetailFadeStart;
 	float m_flDetailFadeEnd;
-
-	IMesh *m_pCachedSpriteMesh[MAX_MAP_LEAFS][CACHED_SPRITE_SUB_SPLIT_COUNT];
-	CUtlVector<IMesh**> m_nCachedSpriteMeshPtrs;
-
-	CUniformRandomStream m_randomStream;
-
-public:
-	void DestroyCachedSpriteMeshes( void );
-
 };
 
 
@@ -566,15 +541,9 @@ static void DetailFadeCallback( IConVar *var, const char *pOldValue, float flOld
 {
 	s_DetailObjectSystem.UpdateDetailFadeValues();
 }
-
-// Callback called when losing the d3d device
-void ReleaseMaterialSystemObjects( int nChangeFlags )
-{
-	s_DetailObjectSystem.DestroyCachedSpriteMeshes();
-}
 								   
-//ConVar cl_detaildist( "cl_detaildist", "2000", FCVAR_DEVELOPMENTONLY, "Distance at which detail props are no longer visible", DetailFadeCallback );
-//ConVar cl_detailfade( "cl_detailfade", "400", FCVAR_DEVELOPMENTONLY, "Distance across which detail props fade in", DetailFadeCallback );
+ConVar cl_detaildist( "cl_detaildist", "1200", 0, "Distance at which detail props are no longer visible", DetailFadeCallback );
+ConVar cl_detailfade( "cl_detailfade", "400", 0, "Distance across which detail props fade in", DetailFadeCallback );
 
 
 //-----------------------------------------------------------------------------
@@ -643,22 +612,6 @@ bool CDetailModel::GetAttachment( int number, Vector &origin, QAngle &angles )
 	angles = m_Angles;
 	return true;
 }
-
-bool CDetailModel::ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter )
-{
-	if ( nAttachmentIndex <= 0 )
-	{
-		VectorTransform( modelLightingCenter, matrix, transformedLightingCenter );
-	}
-	else
-	{
-		matrix3x4_t attachmentTransform;
-		GetAttachment( nAttachmentIndex, attachmentTransform );
-		VectorTransform( modelLightingCenter, attachmentTransform, transformedLightingCenter );
-	}
-	return true;
-}
-
 
 bool CDetailModel::ShouldDraw()
 {
@@ -737,13 +690,13 @@ ClientRenderHandle_t& CDetailModel::RenderHandle()
 //-----------------------------------------------------------------------------
 // Render setup
 //-----------------------------------------------------------------------------
-bool CDetailModel::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
+bool CDetailModel::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 {
 	if (!m_pModel)
 		return false;
 
 	// Setup our transform.
-	matrix3x4a_t parentTransform;
+	matrix3x4_t parentTransform;
 	const QAngle &vRenderAngles = GetRenderAngles();
 	const Vector &vRenderOrigin = GetRenderOrigin();
 	AngleMatrix( vRenderAngles, parentTransform );
@@ -1400,7 +1353,7 @@ void CDetailModel::UpdatePlayerAvoid( void )
 	Vector vecMaxAvoid(0,0,0);
 
 	CPlayerEnumerator avoid( flRadius, m_Origin );
-	::partition->EnumerateElementsInSphere( PARTITION_CLIENT_SOLID_EDICTS, m_Origin, flRadius, false, &avoid );
+	partition->EnumerateElementsInSphere( PARTITION_CLIENT_SOLID_EDICTS, m_Origin, flRadius, false, &avoid );
 
 	// Okay, decide how to avoid if there's anything close by
 	int c = avoid.GetObjectCount();
@@ -1485,24 +1438,6 @@ CDetailObjectSystem::CDetailObjectSystem() : m_DetailSpriteDict( 0, 32 ), m_Deta
 	m_pSortInfo = NULL;
 	m_pFastSortInfo = NULL;
 	m_pBuildoutBuffer = NULL;
-
-	memset( m_pCachedSpriteMesh, 0, sizeof( m_pCachedSpriteMesh ) );
-	m_nCachedSpriteMeshPtrs.RemoveAll();
-}
-
-void CDetailObjectSystem::DestroyCachedSpriteMeshes( void )
-{
-	if ( m_nCachedSpriteMeshPtrs.Count() )
-	{
-		CMatRenderContextPtr pRenderContext( materials );
-		FOR_EACH_VEC( m_nCachedSpriteMeshPtrs, n )
-		{
-			Assert( m_nCachedSpriteMeshPtrs[n] );
-			pRenderContext->DestroyStaticMesh( *m_nCachedSpriteMeshPtrs[n] );
-			*m_nCachedSpriteMeshPtrs[n] = NULL;
-		}
-		m_nCachedSpriteMeshPtrs.Purge();
-	}
 }
 
 void CDetailObjectSystem::FreeSortBuffers( void )
@@ -1532,7 +1467,7 @@ CDetailObjectSystem::~CDetailObjectSystem()
 		m_pFastSpriteData = NULL;
 	}
 	FreeSortBuffers();
-	DestroyCachedSpriteMeshes();
+
 }
 
 	   
@@ -1547,7 +1482,6 @@ void CDetailObjectSystem::LevelInitPreEntity()
 		m_pFastSpriteData = NULL;
 	}
 	FreeSortBuffers();
-	DestroyCachedSpriteMeshes();
 
 	// Prepare the translucent detail sprite material; we only have 1!
 	const char *pDetailSpriteMaterial = DETAIL_SPRITE_MATERIAL;
@@ -1591,9 +1525,6 @@ void CDetailObjectSystem::LevelInitPreEntity()
 	{
 		// There are detail objects in the level, so precache the material
 		PrecacheMaterial( DETAIL_SPRITE_MATERIAL );
-		
-#if 0 // [wills] I'm disabling this check. We have detail sprite materials that are intentionally non-square
-
 		IMaterial *pMat = m_DetailSpriteMaterial;
 		// adjust for non-square textures (cropped)
 		float flRatio = pMat->GetMappingWidth() / pMat->GetMappingHeight();
@@ -1607,7 +1538,6 @@ void CDetailObjectSystem::LevelInitPreEntity()
 				m_DetailSpriteDictFlipped[i].m_TexLR.y *= flRatio;
 			}
 		}
-#endif
 	}
 
 	int detailPropLightingLump;
@@ -1632,9 +1562,8 @@ void CDetailObjectSystem::LevelInitPreEntity()
 
 void CDetailObjectSystem::UpdateDetailFadeValues()
 {
-	// FIXME: pipe through to the vertex shader
-	m_flDetailFadeEnd = 6000;//cl_detaildist.GetInt();
-	m_flDetailFadeStart = 5000;//m_flDetailFadeEnd - cl_detailfade.GetInt();
+	m_flDetailFadeEnd = cl_detaildist.GetInt();
+	m_flDetailFadeStart = m_flDetailFadeEnd - cl_detailfade.GetInt();
 	if ( m_flDetailFadeStart < 0 )
 	{
 		m_flDetailFadeStart = 0;
@@ -1642,8 +1571,8 @@ void CDetailObjectSystem::UpdateDetailFadeValues()
 
 	if ( GetDetailController() )
 	{
-		m_flDetailFadeStart = Min( m_flDetailFadeStart, GetDetailController()->m_flFadeStartDist.Get() );
-		m_flDetailFadeEnd = Min( m_flDetailFadeEnd, GetDetailController()->m_flFadeEndDist.Get() );
+		m_flDetailFadeStart = MIN( m_flDetailFadeStart, GetDetailController()->m_flFadeStartDist );
+		m_flDetailFadeEnd = MIN( m_flDetailFadeEnd, GetDetailController()->m_flFadeEndDist );
 	}
 }
 
@@ -1666,14 +1595,13 @@ void CDetailObjectSystem::LevelShutdownPreEntity()
 	m_DetailSpriteDict.Purge();
 	m_DetailSpriteDictFlipped.Purge();
 	m_DetailLighting.Purge();
+	m_DetailSpriteMaterial.Shutdown();
+
 }
 
 void CDetailObjectSystem::LevelShutdownPostEntity()
 {
-	m_DetailSpriteMaterial.Shutdown();
 	m_DetailWireframeMaterial.Shutdown();
-
-	DestroyCachedSpriteMeshes();
 }
 
 
@@ -1790,17 +1718,16 @@ ConVar cl_fastdetailsprites( "cl_fastdetailsprites", "1", FCVAR_CHEAT, "whether 
 
 static bool DetailObjectIsFastSprite( DetailObjectLump_t const & lump )
 {
-	// For now, we're ALWAYS fast, since we'll do sprite orienting in the vertex shader.
-	return ( lump.m_Type == DETAIL_PROP_TYPE_SPRITE );
-	
-	//return (
-	//	( cl_fastdetailsprites.GetInt() ) &&
-	//	( lump.m_Type == DETAIL_PROP_TYPE_SPRITE ) &&
-	//	( lump.m_LightStyleCount == 0 ) &&
-	//	( lump.m_Orientation == 2 ) &&
-	//	( lump.m_ShapeAngle == 0 ) &&
-	//	( lump.m_ShapeSize == 0 ) &&
-	//	( lump.m_SwayAmount == 0 ) );
+	return (
+		( cl_fastdetailsprites.GetInt() ) &&
+		( lump.m_Type == DETAIL_PROP_TYPE_SPRITE ) &&
+		//FIXME - lightstyles were kicking detail props out of fastpath
+		//need to determine why they're having this set and fastpath lightstyles or remove from detail props
+		//( lump.m_LightStyleCount == 0 ) &&  
+		( lump.m_Orientation == 2 ) &&
+		( lump.m_ShapeAngle == 0 ) &&
+		( lump.m_ShapeSize == 0 ) &&
+		( lump.m_SwayAmount == 0 ) );
 }
 
 
@@ -1966,8 +1893,6 @@ void CDetailObjectSystem::UnserializeModels( CUtlBuffer& buf )
 
 		if ( DetailObjectIsFastSprite( lump ) )
 		{
-			m_randomStream.SetSeed( lump.m_Leaf );
-
 			for( int i =0 ; i < SPRITE_MULTIPLIER ; i++)
 			{
 				FastSpriteX4_t *pSpritex4 = m_pFastSpriteData +  (nCurFastObject >> 2 );
@@ -1975,12 +1900,8 @@ void CDetailObjectSystem::UnserializeModels( CUtlBuffer& buf )
 				Vector pos(0,0,0);
 				if ( i ) 
 				{
-					pos.x += m_randomStream.RandomInt(0,1) ? m_randomStream.RandomFloat( 10, 40 ) : m_randomStream.RandomFloat( -10, -40 );
-					pos.y += m_randomStream.RandomInt(0,1) ? m_randomStream.RandomFloat( 10, 40 ) : m_randomStream.RandomFloat( -10, -40 );
-					
-					pos.z -= (abs(pos.x) + abs(pos.y)) * 0.25f;
-
-					bFlipped = m_randomStream.RandomInt(0,1) == 0;
+					pos += RandomVector( -50, 50 );
+					pos.z = 0;
 				}
 				UnserializeFastSprite( pSpritex4, nSubField, lump, bFlipped, pos );
 				if ( nSubField == 0 )
@@ -2086,7 +2007,8 @@ Vector CDetailObjectSystem::GetSpriteMiddleBottomPosition( DetailObjectLump_t co
 
 void CDetailObjectSystem::UnserializeFastSprite( FastSpriteX4_t *pSpritex4, int nSubField, DetailObjectLump_t const &lump, bool bFlipped, Vector const &posOffset )
 {
-	Vector pos = GetSpriteMiddleBottomPosition( lump ) + posOffset;
+	Vector pos = lump.m_Origin + posOffset;
+	pos = GetSpriteMiddleBottomPosition( lump ) + posOffset;
 
 	pSpritex4->m_Pos.X( nSubField ) = pos.x;
 	pSpritex4->m_Pos.Y( nSubField ) = pos.y;
@@ -2106,9 +2028,10 @@ void CDetailObjectSystem::UnserializeFastSprite( FastSpriteX4_t *pSpritex4, int 
 	color[1] = TexLightToLinear( rgbcolor.g, rgbcolor.exponent );
 	color[2] = TexLightToLinear( rgbcolor.b, rgbcolor.exponent );
 	color[3] = 255;
-	pSpritex4->m_RGBColor[nSubField][0] = (uint8) clamp( 255.0 * LinearToGammaFullRange( color[0] ), 0, 255 );
-	pSpritex4->m_RGBColor[nSubField][1] = (uint8) clamp( 255.0 * LinearToGammaFullRange( color[1] ), 0, 255 );
-	pSpritex4->m_RGBColor[nSubField][2] = (uint8) clamp( 255.0 * LinearToGammaFullRange( color[2] ), 0, 255 );
+	engine->LinearToGamma( color, color );
+	pSpritex4->m_RGBColor[nSubField][0] = 255.0 * color[0];
+	pSpritex4->m_RGBColor[nSubField][1] = 255.0 * color[1];
+	pSpritex4->m_RGBColor[nSubField][2] = 255.0 * color[2];
 	pSpritex4->m_RGBColor[nSubField][3] = 255;
 
 	pSpritex4->m_pSpriteDefs[nSubField] = pSDef;
@@ -2250,7 +2173,7 @@ int CDetailObjectSystem::SortSpritesBackToFront( int nLeaf, const Vector &viewOr
 static fltx4 Four_MagicNumbers={ MAGIC_NUMBER, MAGIC_NUMBER, MAGIC_NUMBER, MAGIC_NUMBER };
 static fltx4 Four_255s={ 255.0, 255.0, 255.0, 255.0 };
 
-static ALIGN16 int32 And255Mask[4] ALIGN16_POST = {0xff,0xff,0xff,0xff};
+static ALIGN16 int32 And255Mask[4]= {0xff,0xff,0xff,0xff};
 #define PIXMASK ( * ( reinterpret_cast< fltx4 *>( &And255Mask ) ) )
 
 int CDetailObjectSystem::BuildOutSortedSprites( CFastDetailLeafSpriteList *pData,
@@ -2370,140 +2293,10 @@ static void s_RenderFastSpriteGuts( CDetailObjectSystem *pThis, DistanceFadeInfo
 
 }
 
-static void UTIL_MeshBuildSpriteQuad( CMeshBuilder* meshBuilder, const Vector &vecPos, const float &flHalfWidth, const float &flHeight, const DetailPropSpriteDict_t *spriteDef, const uint8 *vecRBGColor )
-{
-	meshBuilder->Position3f( vecPos.x, vecPos.y, vecPos.z );
-	meshBuilder->Color4ubv( vecRBGColor );
-	meshBuilder->TexCoord4f( 0, spriteDef->m_TexLR.x, spriteDef->m_TexLR.y, flHalfWidth, 0 );
-	meshBuilder->AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 1>();
-
-	meshBuilder->Position3f( vecPos.x, vecPos.y, vecPos.z );
-	meshBuilder->Color4ubv( vecRBGColor );
-	meshBuilder->TexCoord4f( 0, spriteDef->m_TexLR.x, spriteDef->m_TexUL.y, flHalfWidth, flHeight);
-	meshBuilder->AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 1>();
-
-	meshBuilder->Position3f( vecPos.x, vecPos.y, vecPos.z );
-	meshBuilder->Color4ubv( vecRBGColor );
-	meshBuilder->TexCoord4f( 0, spriteDef->m_TexUL.x, spriteDef->m_TexUL.y, -flHalfWidth, flHeight);
-	meshBuilder->AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 1>();
-
-	meshBuilder->Position3f( vecPos.x, vecPos.y, vecPos.z );
-	meshBuilder->Color4ubv( vecRBGColor );
-	meshBuilder->TexCoord4f( 0, spriteDef->m_TexUL.x, spriteDef->m_TexLR.y, -flHalfWidth, 0 );
-	meshBuilder->AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 1>();
-}
-
-#define CACHED_SPRITE_MESH_QUADS_PER_BATCH 4096
-
-bool CDetailObjectSystem::BuildCachedSpriteMeshes( int nLeaf )
-{
-	if ( m_pCachedSpriteMesh[nLeaf][0] != NULL )
-		return true;
-
-	CFastDetailLeafSpriteList *pData = reinterpret_cast<CFastDetailLeafSpriteList *> (ClientLeafSystem()->GetSubSystemDataInLeaf( nLeaf, CLSUBSYSTEM_DETAILOBJECTS ));
-
-	if ( !pData || !pData->m_nNumSIMDSprites || !pData->m_nNumSprites )
-		return false;
-
-	IMaterial *pMaterial = m_DetailSpriteMaterial;
-
-	if ( !pMaterial || pMaterial->IsErrorMaterial() )
-		return false;
-
-#if !defined( DX_TO_GL_ABSTRACTION )
-	MaterialLock_t hLock = materials->Lock();
-#endif
-
-	IMesh *pMesh = NULL;
-	CMatRenderContextPtr pRenderContext( materials );
-
-	//Msg( "Building CachedSpriteMesh for leaf: %i, [%i sprites][vtxfmt %i]\n", nLeaf, pData->m_nNumSprites, pMaterial->GetVertexFormat() & ~VERTEX_FORMAT_COMPRESSED );
-
-	m_pCachedSpriteMesh[nLeaf][0] = pRenderContext->CreateStaticMesh( pMaterial->GetVertexFormat() & ~VERTEX_FORMAT_COMPRESSED, TEXTURE_GROUP_STATIC_VERTEX_BUFFER_OTHER, pMaterial );
-
-	Assert( m_pCachedSpriteMesh[nLeaf][0] );
-
-	m_nCachedSpriteMeshPtrs.AddToTail( &m_pCachedSpriteMesh[nLeaf][0] );
-	pMesh = m_pCachedSpriteMesh[nLeaf][0];
-
-	int nCount = pData->m_nNumSIMDSprites;
-
-	CMeshBuilder meshBuilder;
-	meshBuilder.Begin( pMesh, MATERIAL_QUADS, MIN( pData->m_nNumSprites, CACHED_SPRITE_MESH_QUADS_PER_BATCH ) );
-
-	if ( IsPC() && meshBuilder.VertexSize() == 0 )
-	{
-		Assert( false );
-	}
-
-	int nSubSplit = 0;
-	int nQuadsBuiltInThisBatch = 0;
-	int nQuadsLeft = pData->m_nNumSprites;
-
-	FastSpriteX4_t const *pSprites = pData->m_pSprites;
-	int x4;
-
-	do
-	{
-		for ( x4 = 0; x4 < 4; x4++ )
-		{
-			if ( nQuadsLeft )
-			{
-				UTIL_MeshBuildSpriteQuad( &meshBuilder,
-					pSprites->m_Pos.Vec( x4 ),
-					SubFloat( pSprites->m_HalfWidth, x4 ),
-					SubFloat( pSprites->m_Height, x4 ),
-					pSprites->m_pSpriteDefs[x4],
-					pSprites->m_RGBColor[x4] );
-
-				nQuadsBuiltInThisBatch++; nQuadsLeft--;
-			}
-			else
-			{
-				break;
-			}
-		}
-
-		if ( nQuadsBuiltInThisBatch >= CACHED_SPRITE_MESH_QUADS_PER_BATCH )
-		{
-			meshBuilder.End();
-
-			nSubSplit++;
-
-			if ( nSubSplit >= CACHED_SPRITE_SUB_SPLIT_COUNT )
-			{
-				AssertMsg( 0, "Detail sprite mesh exceeds 128,000 tris in a single leaf! This is too heavy, even for the gpu." );
-				break;
-			}
-
-			m_pCachedSpriteMesh[nLeaf][nSubSplit] = pRenderContext->CreateStaticMesh( pMaterial->GetVertexFormat() & ~VERTEX_FORMAT_COMPRESSED, TEXTURE_GROUP_STATIC_VERTEX_BUFFER_OTHER, pMaterial );
-
-			Assert( m_pCachedSpriteMesh[nLeaf][nSubSplit] );
-
-			m_nCachedSpriteMeshPtrs.AddToTail( &m_pCachedSpriteMesh[nLeaf][nSubSplit] );
-			pMesh = m_pCachedSpriteMesh[nLeaf][nSubSplit];
-
-			meshBuilder.Begin( pMesh, MATERIAL_QUADS, MIN( nQuadsLeft, CACHED_SPRITE_MESH_QUADS_PER_BATCH ) );
-
-			nQuadsBuiltInThisBatch = 0;
-		}
-
-		pSprites++;
-
-	} while ( --nCount );
-
-	meshBuilder.End();
-
-#if !defined( DX_TO_GL_ABSTRACTION )
-	materials->Unlock( hLock );
-#endif
-
-	return true;
-}
-
 void CDetailObjectSystem::RenderFastSprites( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t const * pLeafList )
 {
-	// Here, we must draw all detail objects
+	// Here, we must draw all detail objects back-to-front
+	// FIXME: Cache off a sorted list so we don't have to re-sort every frame
 
 	// Count the total # of detail quads we possibly could render
 	int nMaxInLeaf;
@@ -2511,69 +2304,142 @@ void CDetailObjectSystem::RenderFastSprites( const DistanceFadeInfo_t &info, con
 	int nQuadCount = CountFastSpritesInLeafList( nLeafCount, pLeafList, &nMaxInLeaf );
 	if ( nQuadCount == 0 )
 		return;
-	
-	Assert( m_pFastSortInfo );
-
 	if  ( r_DrawDetailProps.GetInt() == 0 )
 		return;
-
-	IMaterial *pMaterial = m_DetailSpriteMaterial;
-
-	if ( pMaterial == NULL )
-	{
-		// Should never happen, but we crash if this fails so abort here as a failsafe.
-		// (I believe this bug is fixed elsewhere but I like to be thorough, especially
-		// with crashes -- REI)
-		Assert( false );
-		return;
-	}
 
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->MatrixMode( MATERIAL_MODEL );
 	pRenderContext->PushMatrix();
 	pRenderContext->LoadIdentity();
 
-	pRenderContext->Bind( pMaterial );
-	
-	//DetailPropFlashlightMode_t flashlightMode = DetailPropFlashlightMode();
+	IMaterial *pMaterial = m_DetailSpriteMaterial;
+	if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
+	{
+		pMaterial = m_DetailWireframeMaterial;
+	}
 
-	// render detail sprites per leaf in cached batches
+	CMeshBuilder meshBuilder;
+	DetailPropFlashlightMode_t flashlightMode = DetailPropFlashlightMode();
+	IMesh *pMesh = pRenderContext->GetDynamicMesh( flashlightMode != DPFM_MULTIPASS, NULL, NULL, pMaterial );
+
+	
+	int nMaxVerts, nMaxIndices;
+	pRenderContext->GetMaxToRender( pMesh, false, &nMaxVerts, &nMaxIndices );
+	int nMaxQuadsToDraw = nMaxIndices / 6;
+	if ( nMaxQuadsToDraw > nMaxVerts / 4 ) 
+	{
+		nMaxQuadsToDraw = nMaxVerts / 4;
+	}
+
+	int nQuadsToDraw = MIN( nQuadCount, nMaxQuadsToDraw );
+	int nQuadsRemaining = nQuadsToDraw;
+
+	meshBuilder.Begin( pMesh, MATERIAL_QUADS, nQuadsToDraw );
+
+
+
+	// Sort detail sprites in each leaf independently; then render them
 	for ( int i = 0; i < nLeafCount; ++i )
 	{
 		int nLeaf = pLeafList[i];
 
-		if ( BuildCachedSpriteMeshes( nLeaf ) )
+		CFastDetailLeafSpriteList *pData = reinterpret_cast<CFastDetailLeafSpriteList *> (
+			ClientLeafSystem()->GetSubSystemDataInLeaf( nLeaf, CLSUBSYSTEM_DETAILOBJECTS ) );
+
+		if ( pData )
 		{
-			for ( int n = 0; m_pCachedSpriteMesh[nLeaf][n] != NULL && n < CACHED_SPRITE_SUB_SPLIT_COUNT; n++ )
+			Assert( pData->m_nNumSprites );					// ptr with no sprites?
+
+			int nCount = BuildOutSortedSprites( pData, info, viewOrigin, viewForward, viewRight, viewUp );
+
+			// part 3 - stuff the sorted sprites into the vb
+			SortInfo_t const *pDraw = m_pFastSortInfo;
+			FastSpriteQuadBuildoutBufferNonSIMDView_t const *pQuadBuffer =
+				( FastSpriteQuadBuildoutBufferNonSIMDView_t const *) m_pBuildoutBuffer;
+
+			COMPILE_TIME_ASSERT( sizeof( FastSpriteQuadBuildoutBufferNonSIMDView_t ) ==
+								 sizeof( FastSpriteQuadBuildoutBufferX4_t ) );
+
+			while( nCount )
 			{
-				IMesh *pCachedMesh = m_pCachedSpriteMesh[nLeaf][n];
-
-				Assert( pCachedMesh );
-
-				if ( pCachedMesh )
+				if ( ! nQuadsRemaining )					// no room left?
 				{
-					pCachedMesh->Draw();
+					meshBuilder.End();
+					pMesh->Draw();
+					if( flashlightMode == DPFM_MULTIPASS )
+						shadowmgr->FlashlightDrawCallback( DrawMeshCallback, pMesh );
+					nQuadsRemaining = nQuadsToDraw;
+					meshBuilder.Begin( pMesh, MATERIAL_QUADS, nQuadsToDraw );
+				}
+				int nToDraw = MIN( nCount, nQuadsRemaining );
+				nCount -= nToDraw;
+				nQuadsRemaining -= nToDraw;
+				while( nToDraw-- )
+				{
+					// draw the sucker
+					int nSIMDIdx = pDraw->m_nIndex >> 2;
+					int nSubIdx = pDraw->m_nIndex & 3;
+
+					FastSpriteQuadBuildoutBufferNonSIMDView_t const *pquad = pQuadBuffer+nSIMDIdx;
+					const Vector4D &vNormal = pquad->m_Normal;
+
+					// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
+					pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
+					uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
+
+					uint8 color[4];
+					color[0] = pquad->m_RGBColor[0][0];
+					color[1] = pquad->m_RGBColor[0][1];
+					color[2] = pquad->m_RGBColor[0][2];
+					color[3] = pColorsCasted[MANTISSA_LSB_OFFSET];
+
+					DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[0];
+
+					meshBuilder.Position3f( pquad->m_flX0[0], pquad->m_flY0[0], pquad->m_flZ0[0] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexLR.y );
+					meshBuilder.Normal3fv( vNormal.Base() );
+					meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
+
+					meshBuilder.Position3f( pquad->m_flX1[0], pquad->m_flY1[0], pquad->m_flZ1[0] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexUL.y );
+					meshBuilder.Normal3fv( vNormal.Base() );
+					meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
+
+					meshBuilder.Position3f( pquad->m_flX2[0], pquad->m_flY2[0], pquad->m_flZ2[0] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexUL.y );
+					meshBuilder.Normal3fv( vNormal.Base() );
+					meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
+
+					meshBuilder.Position3f( pquad->m_flX3[0], pquad->m_flY3[0], pquad->m_flZ3[0] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexLR.y );
+					meshBuilder.Normal3fv( vNormal.Base() );
+					meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
+					pDraw++;
 				}
 			}
 		}
-		else
-		{
-			Assert( false );
-		}
 	}
+	meshBuilder.End();
+	pMesh->Draw();
+	if( flashlightMode == DPFM_MULTIPASS )
+		shadowmgr->FlashlightDrawCallback( DrawMeshCallback, pMesh );
 
 	pRenderContext->PopMatrix();
 }
 
 static void PushSinglePassFlashLightState( DetailPropFlashlightMode_t nMode )
 {
-//#ifndef _GAMECONSOLE
+//#ifndef _X360
 	shadowmgr->PushSinglePassFlashlightStateEnabled( nMode == DPFM_SINGLEPASS );
 //#endif
 }
 static void PopSinglePassFlashLightState( void )
 {
-//#ifndef _GAMECONSOLE
+//#ifndef _X360
 	shadowmgr->PopSinglePassFlashlightStateEnabled();
 //#endif
 }
@@ -2593,15 +2459,14 @@ void CDetailObjectSystem::RenderTranslucentDetailObjects( const DistanceFadeInfo
 	PushSinglePassFlashLightState( flashlightMode );
 	// Here, we must draw all detail objects back-to-front
 	CMatRenderContextPtr pRenderContext( materials );
+	Assert( m_pFastSortInfo );
 	ICallQueue *pQueue = pRenderContext->GetCallQueue();
 	if ( pQueue && r_ThreadedDetailProps.GetInt() )
 	{
 		pQueue->QueueCall( s_RenderFastSpriteGuts, this, info, viewOrigin, viewForward, viewRight, viewUp, nLeafCount, CUtlEnvelope<LeafIndex_t>( pLeafList, nLeafCount ) );
 	}
 	else
-	{
 		RenderFastSprites( info, viewOrigin, viewForward, viewRight, viewUp, nLeafCount, pLeafList );
-	}
 	PopSinglePassFlashLightState();
 
 	// FIXME: Cache off a sorted list so we don't have to re-sort every frame
@@ -2617,10 +2482,10 @@ void CDetailObjectSystem::RenderTranslucentDetailObjects( const DistanceFadeInfo
 	pRenderContext->LoadIdentity();
 
 	IMaterial *pMaterial = m_DetailSpriteMaterial;
-	//if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
-	//{
-	//	pMaterial = m_DetailWireframeMaterial;
-	//}
+	if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
+	{
+		pMaterial = m_DetailWireframeMaterial;
+	}
 
 	CMeshBuilder meshBuilder;
 	IMesh *pMesh = pRenderContext->GetDynamicMesh( flashlightMode != DPFM_MULTIPASS, NULL, NULL, pMaterial );
@@ -2632,9 +2497,6 @@ void CDetailObjectSystem::RenderTranslucentDetailObjects( const DistanceFadeInfo
 	{
 		nMaxQuadsToDraw = nMaxVerts / 4;
 	}
-
-	if ( nMaxQuadsToDraw == 0 )
-		return;
 
 	int nQuadsToDraw = nQuadCount;
 	if ( nQuadsToDraw > nMaxQuadsToDraw )
@@ -2698,6 +2560,7 @@ void CDetailObjectSystem::RenderTranslucentDetailObjects( const DistanceFadeInfo
 
 void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailLeafSpriteList *pData, const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeaf, const Vector &vecClosestPoint, bool bFirstCallThisFrame )
 {
+
 	if ( bFirstCallThisFrame || ( m_nSortedFastLeaf != nLeaf ) )
 	{
 		m_nSortedFastLeaf = nLeaf;
@@ -2729,10 +2592,10 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 	pRenderContext->LoadIdentity();
 		
 	IMaterial *pMaterial = m_DetailSpriteMaterial;
-	//if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
-	//{
-	//	pMaterial = m_DetailWireframeMaterial;
-	//}
+	if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
+	{
+		pMaterial = m_DetailWireframeMaterial;
+	}
 		
 	CMeshBuilder meshBuilder;
 	DetailPropFlashlightMode_t flashlightMode = DetailPropFlashlightMode();
@@ -2747,9 +2610,6 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 	{
 		nMaxQuadsToDraw = nMaxVerts / 4;
 	}
-	
-	if ( nMaxQuadsToDraw == 0 )
-		return;
 		
 	int nQuadsToDraw = MIN( nCount, nMaxQuadsToDraw );
 	int nQuadsRemaining = nQuadsToDraw;
@@ -2786,7 +2646,7 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 			const Vector4D &vNormal = pquad->m_Normal;
 
 			// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
-			pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (intp) ( pquad ) )+ ( nSubIdx << 2 ) );
+			pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
 			uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
 
 			uint8 color[4];
@@ -2842,13 +2702,6 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeaf, const Vector *pVecClosestPoint )
 {
 	VPROF_BUDGET( "CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf", VPROF_BUDGETGROUP_DETAILPROP_RENDERING );
-
-	// FIXME: how to interleave around translucent props if we're not regenerating the cached sprite mesh? Could use a clipping plane?
-	{
-		LeafIndex_t oneLeaf[1] = { nLeaf };
-		RenderTranslucentDetailObjects( info, viewOrigin, viewForward, viewRight, viewUp, 1, oneLeaf );
-		return;
-	}
 
 	if  ( r_DrawDetailProps.GetInt() == 0 )
 		return;
@@ -2922,10 +2775,10 @@ void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const DistanceFa
 	pRenderContext->LoadIdentity();
 
 	IMaterial *pMaterial = m_DetailSpriteMaterial;
-	//if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
-	//{
-	//	pMaterial = m_DetailWireframeMaterial;
-	//}
+	if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
+	{
+		pMaterial = m_DetailWireframeMaterial;
+	}
 
 	CMeshBuilder meshBuilder;
 	IMesh *pMesh = pRenderContext->GetDynamicMesh( flashlightMode != DPFM_MULTIPASS, NULL, NULL, pMaterial );
@@ -2942,10 +2795,6 @@ void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const DistanceFa
 	{
 		nMaxQuadsToDraw = nMaxVerts / 4;
 	}
-
-	if ( nMaxQuadsToDraw == 0 )
-		return;
-
 	int nQuadsToDraw = nQuadCount;
 	if ( nQuadsToDraw > nMaxQuadsToDraw )
 	{
@@ -3014,8 +2863,6 @@ float CDetailObjectSystem::ComputeDetailFadeInfo( DistanceFadeInfo_t *pInfo )
 //-----------------------------------------------------------------------------
 void CDetailObjectSystem::BuildRenderingData( DetailRenderableList_t &list, const SetupRenderInfo_t &info, float flDetailDist, const DistanceFadeInfo_t &fadeInfo )
 {
-	SNPROF("CDetailObjectSystem::BuildRenderingData");
-
 	// Don't bother if we turned off detail props
 	if ( !GetClientMode()->ShouldDrawDetailObjects() || ( r_DrawDetailProps.GetInt() == 0 ) )
 		return;
@@ -3092,25 +2939,3 @@ void CDetailObjectSystem::BuildRenderingData( DetailRenderableList_t &list, cons
 		}
 	}
 }
-
-
-#if defined(_PS3)
-
-//-----------------------------------------------------------------------------
-// Helper for SPU job header
-//-----------------------------------------------------------------------------
-bool CDetailObjectSystem::ShouldDrawDetailObjects( void )
-{
-	return( GetClientMode()->ShouldDrawDetailObjects() && ( r_DrawDetailProps.GetInt() != 0 ) );
-}
-
-//-----------------------------------------------------------------------------
-// Helper for SPU job header
-//-----------------------------------------------------------------------------
-void CDetailObjectSystem::GetDetailFadeValues( float &flDetailFadeStart, float &flDetailFadeEnd )
-{ 
-	flDetailFadeStart = m_flDetailFadeStart; 
-	flDetailFadeEnd   = m_flDetailFadeEnd;
-};
-
-#endif

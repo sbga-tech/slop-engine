@@ -48,17 +48,12 @@ public:
 
 	virtual void	OnReceivedUncompressedPacket( void );
 
-	virtual void	PreEntityPacketReceived( int commands_acknowledged, int current_world_update_packet, int server_ticks_elapsed );
+	virtual void	PreEntityPacketReceived( int commands_acknowledged, int current_world_update_packet );
 	virtual void	PostEntityPacketReceived( void );
 	virtual void	PostNetworkDataReceived( int commands_acknowledged );
 
 	virtual bool	InPrediction( void ) const;
 	virtual bool	IsFirstTimePredicted( void ) const;
-	virtual int		GetLastAcknowledgedCommandNumber( void ) const;
-
-#if defined( KEEP_COMMAND_REPREDICTION_COUNT )
-	virtual unsigned int GetRepredictionCount( void ) const;
-#endif
 
 #if !defined( NO_ENTITY_PREDICTION )
 	virtual int		GetIncomingPacketNumber( void ) const;
@@ -119,7 +114,6 @@ private:
 	bool			PerformPrediction( int nSlot, C_BasePlayer *localPlayer, bool received_new_world_update, int incoming_acknowledged, int outgoing_command );
 
 	void			ShiftIntermediateDataForward( int nSlot, int slots_to_remove, int previous_last_slot );
-	void			ShiftFirstPredictedIntermediateDataForward( int nSlot, int slots_to_remove );
 	void			RestoreEntityToPredictedFrame( int nSlot, int predicted_frame );
 	int				ComputeFirstCommandToExecute( int nSlot, bool received_new_world_update, int incoming_acknowledged, int outgoing_command );
 
@@ -166,8 +160,7 @@ private:
 			m_nServerCommandsAcknowledged = 0;
 			m_bPreviousAckHadErrors = false;
 			m_flIdealPitch = 0.0f;
-			m_nLastCommandAcknowledged = 0;
-			m_bPreviousAckErrorTriggersFullLatchReset = false;
+
 		}
 
 		bool			m_bFirstTimePredicted;
@@ -175,14 +168,6 @@ private:
 		int				m_nServerCommandsAcknowledged;
 		int				m_bPreviousAckHadErrors;
 		float			m_flIdealPitch;
-		int				m_nLastCommandAcknowledged;
-		bool			m_bPreviousAckErrorTriggersFullLatchReset;
-		CUtlVector< CHandle< CBaseEntity > > m_EntsWithPredictionErrorsInLastAck;
-		bool			m_bPerformedTickShift;
-
-#if defined( KEEP_COMMAND_REPREDICTION_COUNT )
-		unsigned int	m_Debug_RepredictionCount;
-#endif
 	};
 
 	Split_t				m_Split[ MAX_SPLITSCREEN_PLAYERS ];

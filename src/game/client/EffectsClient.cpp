@@ -5,7 +5,7 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
-#include "IEffects.h"
+#include "ieffects.h"
 #include "fx.h"
 #include "c_te_legacytempents.h"
 
@@ -34,6 +34,8 @@ public:
 	virtual void MetalSparks( const Vector &position, const Vector &direction ); 
 	virtual void EnergySplash( const Vector &position, const Vector &direction, bool bExplosive = false );
 	virtual void Ricochet( const Vector &position, const Vector &direction );
+	// TERROR
+	virtual void Scent( const Vector &position, const Vector &direction, int count );
 
 	// FIXME: Should these methods remain in this interface? Or go in some 
 	// other client-server neutral interface?
@@ -165,15 +167,15 @@ void CEffectsClient::MuzzleFlash( const Vector &vecOrigin, const QAngle &vecAngl
 		switch( iType )
 		{
 		case MUZZLEFLASH_TYPE_DEFAULT:
-			FX_MuzzleEffect( vecOrigin, vecAngles, flScale, INVALID_EHANDLE );
+			FX_MuzzleEffect( vecOrigin, vecAngles, flScale, INVALID_EHANDLE_INDEX );
 			break;
 
 		case MUZZLEFLASH_TYPE_GUNSHIP:
-			FX_GunshipMuzzleEffect( vecOrigin, vecAngles, flScale, INVALID_EHANDLE );
+			FX_GunshipMuzzleEffect( vecOrigin, vecAngles, flScale, INVALID_EHANDLE_INDEX );
 			break;
 
 		case MUZZLEFLASH_TYPE_STRIDER:
-			FX_StriderMuzzleEffect( vecOrigin, vecAngles, flScale, INVALID_EHANDLE );
+			FX_StriderMuzzleEffect( vecOrigin, vecAngles, flScale, INVALID_EHANDLE_INDEX );
 			break;
 		
 		default:
@@ -212,6 +214,16 @@ void CEffectsClient::Ricochet( const Vector &position, const Vector &direction )
 		{
 			FX_RicochetSound( position );
 		}
+	}
+}
+
+// TERROR
+void CEffectsClient::Scent( const Vector &position, const Vector &direction, int count )
+{
+	CPVSFilter filter( position );
+	if ( !SuppressTE( filter ) )
+	{
+		FX_Scent(position, direction, count);
 	}
 }
 

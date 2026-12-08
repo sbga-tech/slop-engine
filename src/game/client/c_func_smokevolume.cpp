@@ -7,7 +7,7 @@
 #include "cbase.h"
 #include "c_smoke_trail.h"
 #include "smoke_fog_overlay.h"
-#include "engine/IEngineTrace.h"
+#include "engine/ienginetrace.h"
 #include "view.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -337,7 +337,7 @@ void C_FuncSmokeVolume::Update( float fTimeDelta )
 
 		m_ParticleEffect.SetBBox( vWorldMins, vWorldMaxs );
 	}
-		
+
 	float minViewOrigingDistance = FLT_MAX;
 	FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
 	{
@@ -408,9 +408,9 @@ void C_FuncSmokeVolume::Update( float fTimeDelta )
 			int x, y, z;
 			GetParticleInfoXYZ(i, x, y, z);
 
-			int xCountOffset = RandomInt( 0, VALVE_RAND_MAX );
-			int yCountOffset = RandomInt( 0, VALVE_RAND_MAX );
-			int zCountOffset = RandomInt( 0, VALVE_RAND_MAX );
+			int xCountOffset = rand();
+			int yCountOffset = rand();
+			int zCountOffset = rand();
 
 			bool bFound = false;
 			for(int xCount=0; xCount < 3 && !bFound; xCount++)

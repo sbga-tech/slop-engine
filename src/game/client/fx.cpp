@@ -6,7 +6,7 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "particles_simple.h"
 #include "particles_localspace.h"
 #include "dlight.h"
@@ -21,7 +21,7 @@
 #include "effect_color_tables.h"
 #include "iviewrender_beams.h"
 #include "view.h"
-#include "IEffects.h"
+#include "ieffects.h"
 #include "fx.h"
 #include "c_te_legacytempents.h"
 #include "toolframework_client.h"
@@ -30,13 +30,13 @@
 #include "tier0/memdbgon.h"
 
 //Precahce the effects
-#if !defined(TF_CLIENT_DLL) && !defined(DOTA_CLIENT_DLL)
+#ifndef TF_CLIENT_DLL
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheMuzzleFlash )
 PRECACHE( MATERIAL, "effects/muzzleflash1" )
 PRECACHE( MATERIAL, "effects/muzzleflash2" )
 PRECACHE( MATERIAL, "effects/muzzleflash3" )
 PRECACHE( MATERIAL, "effects/muzzleflash4" )
-#if !defined( CSTRIKE_DLL )
+#ifndef TERROR
 PRECACHE( MATERIAL, "effects/bluemuzzle" )
 PRECACHE( MATERIAL, "effects/gunshipmuzzle" )
 PRECACHE( MATERIAL, "effects/gunshiptracer" )
@@ -101,12 +101,6 @@ void FX_RicochetSound( const Vector& pos )
 	Vector org = pos;
 	CLocalPlayerFilter filter;
  	C_BaseEntity::EmitSound( filter, SOUND_FROM_WORLD, "FX_RicochetSound.Ricochet", &org );
-
-	if (RandomFloat() < 0.01) // 1% chance of playing legacy cs 1.6 ric sound.
-	{
-		C_BaseEntity::EmitSound(filter, SOUND_FROM_WORLD, "FX_RicochetSound.Ricochet_Legacy", &org);
-	}
-
 }
 
 //-----------------------------------------------------------------------------
@@ -120,7 +114,7 @@ void FX_RicochetSound( const Vector& pos )
 bool FX_GetAttachmentTransform( ClientEntityHandle_t hEntity, int attachmentIndex, Vector *origin, QAngle *angles )
 {
 	// Validate our input
-	if ( ( hEntity == INVALID_EHANDLE ) || ( attachmentIndex < 1 ) )
+	if ( ( hEntity == INVALID_EHANDLE_INDEX ) || ( attachmentIndex < 1 ) )
 	{
 		if ( origin != NULL )
 		{
@@ -585,7 +579,7 @@ void FX_Smoke( const Vector &origin, const QAngle &angles, float scale, int numP
 
 		//pParticle->m_uchEndSize		= pParticle->m_uchStartSize*2;
 
-		FX_Smoke( origin, vecVelocity, iSize, 1, random->RandomFloat( 0.5f, 1.0f ), particlecolor, alpha, "particle/particle_smokegrenade", flRoll, flRollDelta );
+		FX_Smoke( origin, vecVelocity, iSize, 1, random->RandomFloat( 0.5f, 1.0f ), particlecolor, alpha, "particle/white", flRoll, flRollDelta );
 	}
 }
 
@@ -752,6 +746,43 @@ void SmokeCallback( const CEffectData &data )
 
 DECLARE_CLIENT_EFFECT( Smoke, SmokeCallback );
 
+//-----------------------------------------------------------------------------
+// The smell of blood coming from survivors
+void FX_Scent(const Vector &position, const Vector &direction, int count)
+{
+	VPROF_BUDGET( "FX_Scent", VPROF_BUDGETGROUP_PARTICLE_RENDERING );
+	Vector vecVelocity;
+	Vector vecForward = direction;
+	vecForward.NormalizeInPlace();
+
+	for( int particleCount = 0; particleCount < count; particleCount++ )
+	{
+		// Velocity
+		vecVelocity = vecForward;
+		vecVelocity.NormalizeInPlace();
+		vecVelocity	*= random->RandomFloat( 32.0f, 64.0f );
+		vecVelocity[2] += random->RandomFloat( 4.0f, 16.0f );
+
+		// Color
+		unsigned char particlecolor[3];
+		int color = random->RandomInt( 220, 240 );
+		particlecolor[0] = color;
+		particlecolor[1] = 0;
+		particlecolor[2] = 0;
+
+		// Alpha
+		int alpha = random->RandomInt( 10, 25 );
+
+		// Scale
+		int iSize = random->RandomInt( 4, 6 );
+
+		// Roll
+		float flRoll = random->RandomInt( 0, 360 );
+		float flRollDelta = random->RandomFloat( -4.0f, 4.0f );
+
+		FX_Smoke( position, vecVelocity, iSize, 1, random->RandomFloat( 0.5f, 1.0f ), particlecolor, alpha, "particle/white", flRoll, flRollDelta );
+	}
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: Shockwave for gunship bullet impacts!
@@ -955,8 +986,8 @@ void FX_HunterTracer( Vector& start, Vector& end, int velocity, bool makeWhiz )
 	totalDist = VectorNormalize( shotDir );
 
 	// Make short tracers in close quarters
-	// float flMinLength = MIN( totalDist, 128.0f );
-	// float flMaxLength = MIN( totalDist, 128.0f );
+	// float flMinLength = min( totalDist, 128.0f );
+	// float flMaxLength = min( totalDist, 128.0f );
 
 	float length = 128.0f;//random->RandomFloat( flMinLength, flMaxLength );
 	float life = ( totalDist + length ) / velocity;	// NOTENOTE: We want the tail to finish its run as well

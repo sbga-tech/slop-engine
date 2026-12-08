@@ -15,13 +15,7 @@ ITexture *GetWaterReflectionTexture( void );
 ITexture *GetWaterRefractionTexture( void );
 ITexture *GetFullscreenTexture( void );
 ITexture *GetCameraTexture( void );
-ITexture *GetTabletTexture( void );
-ITexture *GetGrassBurnTexture( void );
-ITexture *GetZoneProjectionTexture( void );
-ITexture *GetZoneProjectionSpectatorTexture( void );
 ITexture *GetFullFrameDepthTexture( void );
-ITexture *GetCustomWeaponTexture();
-ITexture *GetCustomWeaponTextureExp();
 
 // SmallBufferHDRx=r16g16b16a16 quarter-sized texture
 ITexture *GetSmallBufferHDR0( void );

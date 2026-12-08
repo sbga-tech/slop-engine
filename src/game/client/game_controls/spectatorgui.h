@@ -11,14 +11,14 @@
 #pragma once
 #endif
 
-#include <vgui/IScheme.h>
-#include <vgui/KeyCode.h>
-#include <vgui_controls/Frame.h>
-#include <vgui_controls/EditablePanel.h>
-#include <vgui_controls/Button.h>
-#include <vgui_controls/ComboBox.h>
+#include <vgui/ischeme.h>
+#include <vgui/keycode.h>
+#include <vgui_controls/frame.h>
+#include <vgui_controls/editablepanel.h>
+#include <vgui_controls/button.h>
+#include <vgui_controls/combobox.h>
 #include <igameevents.h>
-#include "GameEventListener.h"
+#include "gameeventlistener.h"
 
 #include <game/client/iviewport.h>
 
@@ -69,11 +69,11 @@ public:
 	virtual bool ShouldShowPlayerLabel( int specmode );
 
 	virtual Color GetBlackBarColor( void ) { return BLACK_BAR_COLOR; }
-
-	virtual const char *GetResFile( void ) { return "Resource/UI/Spectator.res"; }
 	
 protected:
 
+	// TERROR:
+	virtual void UpdatePlayerLabel( int index, vgui::Label *label );
 	void SetLabelText(const char *textEntryName, const char *text);
 	void SetLabelText(const char *textEntryName, wchar_t *text);
 	void MoveLabelToFront(const char *textEntryName);

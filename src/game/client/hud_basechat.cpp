@@ -8,32 +8,27 @@
 #include "cbase.h"
 #include "hud_basechat.h"
 
-#include <vgui/IScheme.h>
-#include <vgui/IVGui.h>
+#include <vgui/ischeme.h>
+#include <vgui/ivgui.h>
 #include "iclientmode.h"
 #include "hud_macros.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "text_message.h"
-#include <vgui/ILocalize.h>
+#include <vgui/ilocalize.h>
 #include "vguicenterprint.h"
-#include "vgui/KeyCode.h"
+#include "vgui/keycode.h"
 #include <keyvalues.h>
 #include "ienginevgui.h"
 #include "c_playerresource.h"
-#include "cstrike15/c_cs_playerresource.h"
 #include "ihudlcd.h"
-#include "vgui/IInput.h"
-#include "vgui/ILocalize.h"
+#include "fmtstr.h" // terror
+#include "c_team.h" // terror
+#include "vgui/iinput.h"
+#include "vgui/ilocalize.h"
 #include "multiplay_gamerules.h"
 #include "time.h"
 #include "filesystem.h"
 #include "vgui_int.h"
-#include "gameui_interface.h"
-#include "hltvreplaysystem.h"
-
-#ifndef NO_STEAM
-#include "steam/steam_api.h"
-#endif
 
 #if defined( _X360 )
 #include "xbox/xbox_win32stubs.h"
@@ -47,16 +42,14 @@
 ConVar hud_saytext_time( "hud_saytext_time", "12", 0 );
 ConVar cl_showtextmsg( "cl_showtextmsg", "1", 0, "Enable/disable text messages printing on the screen." );
 ConVar cl_chat_active( "cl_chat_active", "0" );
-ConVar cl_chatfilters( "cl_chatfilters", "63", FCVAR_CLIENTDLL | FCVAR_ARCHIVE, "Stores the chat filter settings " );
-ConVar cl_chatfilter_version( "cl_chatfilter_version", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE | FCVAR_HIDDEN, "Stores the chat filter version" );
-
-const int kChatFilterVersion = 1;
+ConVar cl_chatfilters( "cl_chatfilters", "31", FCVAR_CLIENTDLL | FCVAR_ARCHIVE, "Stores the chat filter settings " );
+ConVar cl_chat_wipehistory( "cl_chat_wipehistory", IsX360() ? "1" : "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE, "Wipes chat history after all chat text faded out" );
 
 Color g_ColorBlue( 153, 204, 255, 255 );
-Color g_ColorRed( 255, 63.75, 63.75, 255 );
+Color g_ColorRed( 255, 63, 63, 255 );
 Color g_ColorGreen( 153, 255, 153, 255 );
 Color g_ColorDarkGreen( 64, 255, 64, 255 );
-Color g_ColorYellow( 255, 178.5, 0.0, 255 );
+Color g_ColorYellow( 255, 178, 0, 255 );
 Color g_ColorGrey( 204, 204, 204, 255 );
 
 static const char *gBugPriorityTable[] = {
@@ -80,49 +73,6 @@ static const char *gBugTokenTable[] = {
 	"feat", "feature",
 	NULL
 };
-
-// Moved here from sfhudvoicestatus.cpp so it can be called from Panorama 
-uint64 Helper_GlobalChat_UMID()
-{
-	if (!engine)
-		return 0;
-
-	if (!engine->IsPlayingDemo())
-		return 0;
-
-	CDemoPlaybackParameters_t const *pParams = engine->GetDemoPlaybackParameters();
- 	if (!pParams)
- 		return 0;
- 	if (!pParams->m_bPlayingLiveRemoteBroadcast)
- 		return 0;
-
-	if (!engine->IsInGame())
-		return 0;
-
-	// Allow disabling all GOTV chat with tv_nochat
-	static ConVarRef tv_nochat("tv_nochat");
-	if (tv_nochat.IsValid() && tv_nochat.GetBool())
-		return 0;
-
-	// Obey cl_chatfilters = 0 setting as well since nothing will print
-	extern ConVar cl_chatfilters;
-	if (cl_chatfilters.GetInt() == 0)
-		return 0;
-
-	return pParams->m_uiLiveMatchID;
-}
-
-// [jason] Forward Printf messages to Panorama or to the Scaleform voicestatus panel
-#if defined ( CSTRIKE15 )
-inline void CS15ForwardStatusMsg( const char* text, int clientid )
-{
-	/* Removed for partner depot */
-}
-inline void CS15ForwardStatusMsg( const wchar_t* text, int clientid )
-{
-	/* Removed for partner depot */
-}
-#endif // CSTRIKE15
 
 
 // removes all color markup characters, so Msg can deal with the string properly
@@ -187,8 +137,12 @@ void StripEndNewlineFromString( wchar_t *str )
 //-----------------------------------------------------------------------------
 // Purpose: Reads a string from the current message and checks if it is translatable
 //-----------------------------------------------------------------------------
-wchar_t* ReadLocalizedString( const char *szString, wchar_t *pOut, int outSize, bool bStripNewline, char *originalString, int originalSize )
+wchar_t* ReadLocalizedString( bf_read &msg, wchar_t *pOut, int outSize, bool bStripNewline, char *originalString, int originalSize )
 {
+	char szString[2048];
+	szString[0] = 0;
+	msg.ReadString( szString, sizeof(szString) );
+
 	if ( originalString )
 	{
 		Q_strncpy( originalString, szString, originalSize );
@@ -197,8 +151,8 @@ wchar_t* ReadLocalizedString( const char *szString, wchar_t *pOut, int outSize, 
 	const wchar_t *pBuf = g_pVGuiLocalize->Find( szString );
 	if ( pBuf )
 	{
-		wcsncpy( pOut, pBuf, outSize/sizeof( wchar_t) );
-		pOut[outSize/sizeof( wchar_t)-1] = 0;
+		wcsncpy( pOut, pBuf, outSize/sizeof(wchar_t) );
+		pOut[outSize/sizeof(wchar_t)-1] = 0;
 	}
 	else
 	{
@@ -214,13 +168,13 @@ wchar_t* ReadLocalizedString( const char *szString, wchar_t *pOut, int outSize, 
 //-----------------------------------------------------------------------------
 // Purpose: Expands shortcuts into longer tokens
 //-----------------------------------------------------------------------------
-static const char *TranslateToken( const char *pToken)
+static const char *TranslateToken(const char *pToken)
 {
 	const char **pKey = gBugTokenTable;
 
-	while( pKey[0])
+	while(pKey[0])
 	{
-		if ( ! V_stricmp( pKey[0], pToken))
+		if (! V_stricmp(pKey[0], pToken))
 		{
 			return pKey[1];
 		}
@@ -229,13 +183,13 @@ static const char *TranslateToken( const char *pToken)
 	return pToken;
 }
 
-static const char *TranslatePriorityToken( const char *pToken)
+static const char *TranslatePriorityToken(const char *pToken)
 {
 	const char **pKey = gBugPriorityTable;
 
-	while( pKey[0])
+	while(pKey[0])
 	{
-		if ( ! V_stricmp( pKey[0], pToken))
+		if (! V_stricmp(pKey[0], pToken))
 		{
 			return pKey[0];
 		}
@@ -249,49 +203,49 @@ static const char *TranslatePriorityToken( const char *pToken)
 // Purpose: Converts all the strings in parentheses into a linked list of strings
 //			It will also null terminate the string at the first parenthesis
 //-----------------------------------------------------------------------------
-static CUtlLinkedList<const char *> *ParseTokens( char *szString)
+static CUtlLinkedList<const char *> *ParseTokens(char *szString)
 {
 	CUtlLinkedList<const char *> *tokens = new CUtlLinkedList<const char *>();
 	// ensure that the defaults are reset
 	// later tokens should override these values
-	tokens->AddToHead( "NONE"); 
-	tokens->AddToHead( "High"); 
-	tokens->AddToHead( "triage"); 
+	tokens->AddToHead("NONE"); 
+	tokens->AddToHead("High"); 
+	tokens->AddToHead("triage"); 
 
-	char *pEnd = szString + V_strlen( szString) - 1;
-	while ( pEnd >= szString && ( *pEnd == ')' || *pEnd == ' ') )
+	char *pEnd = szString + V_strlen(szString) - 1;
+	while ( pEnd >= szString && (*pEnd == ')' || *pEnd == ' ') )
 	{
-		if ( *pEnd == ')')
+		if (*pEnd == ')')
 		{		
 			char *pToken = NULL;
 
 			// skip any spaces
 			char *pTemp = pEnd - 1;
-			while( pTemp >= szString && *pTemp == ' ') pTemp--;
-			if ( pTemp >= szString)
+			while(pTemp >= szString && *pTemp == ' ') pTemp--;
+			if (pTemp >= szString)
 			{
 				pEnd = pTemp+1;
 				*pEnd = '\0';
 			}
 
-			// skip back to the open paren ( if there is one)
+			// skip back to the open paren (if there is one)
 			char *pStart = pEnd;
-			while ( pStart > szString && *pStart != '(') pStart--;
-			if ( pStart >= szString) 
+			while (pStart > szString && *pStart != '(') pStart--;
+			if (pStart >= szString) 
 			{
 				*pStart = '\0';
 				pToken = pStart+1;
 			}
 
-			if ( pToken >= szString && pToken != pEnd)
+			if (pToken >= szString && pToken != pEnd)
 			{
-				const char *pTranslatedToken = TranslateToken( pToken);
-				const char *pPriorityToken = TranslatePriorityToken( pToken);
+				const char *pTranslatedToken = TranslateToken(pToken);
+				const char *pPriorityToken = TranslatePriorityToken(pToken);
 
-				tokens->AddToTail( pTranslatedToken);
-				if ( pPriorityToken)
+				tokens->AddToTail(pTranslatedToken);
+				if (pPriorityToken)
 				{
-					tokens->AddToTail( pPriorityToken);
+					tokens->AddToTail(pPriorityToken);
 				}
 			}
 			pEnd = pStart;
@@ -309,38 +263,20 @@ static CUtlLinkedList<const char *> *ParseTokens( char *szString)
 //-----------------------------------------------------------------------------
 // Purpose: Reads a string from the current message, converts it to unicode, and strips out color codes
 //-----------------------------------------------------------------------------
-wchar_t* ReadChatTextString( const char *szString, wchar_t *pOut, int outSize, bool stripBugData )
+wchar_t* ReadChatTextString( bf_read &msg, wchar_t *pOut, int outSize, bool stripBugData )
 {
-	if ( outSize <= 0 )
-		return pOut;
+	char szString[2048];
+	szString[0] = 0;
+	msg.ReadString( szString, sizeof(szString) );
 
-	// Allow localizing player names
-	pOut[0] = 0;
-	if ( const char *pszEntIndex = StringAfterPrefix( szString, "#ENTNAME[" ) )
-	{
-		int iEntIndex = V_atoi( pszEntIndex );
-		if ( C_CS_PlayerResource *pCSPR = ( C_CS_PlayerResource* ) GameResources() )
-		{
-			pCSPR->GetDecoratedPlayerName( iEntIndex, pOut, outSize, 
-				k_EDecoratedPlayerNameFlag_DontUseNameOfControllingPlayer | k_EDecoratedPlayerNameFlag_DontUseAssassinationTargetName | k_EDecoratedPlayerNameFlag_DontHTMLEscapeString );
-		}
-		if ( !pOut[0] )
-		{
-			if ( const char *pszCloseBracket = V_strnchr( pszEntIndex, ']', 64 ) )
-				szString = pszCloseBracket + 1;
-		}
-	}
+	g_pVGuiLocalize->ConvertANSIToUnicode( szString, pOut, outSize );
 
-	if ( !pOut[0] )
-	{
-		g_pVGuiLocalize->ConvertANSIToUnicode( szString, pOut, outSize );
-		StripEndNewlineFromString( pOut );
-	}
+	StripEndNewlineFromString( pOut );
 
 	// converts color control characters into control characters for the normal color
 	for ( wchar_t *test = pOut; test && *test; ++test )
 	{
-		if ( *test && ( *test < COLOR_MAX ) )
+		if ( *test && (*test < COLOR_MAX ) )
 		{
 			*test = COLOR_NORMAL;
 		}
@@ -377,13 +313,13 @@ CBaseHudChatLine::~CBaseHudChatLine()
 	}
 }
 
-void CBaseHudChatLine::ApplySchemeSettings( vgui::IScheme *pScheme)
+void CBaseHudChatLine::ApplySchemeSettings(vgui::IScheme *pScheme)
 {
-	BaseClass::ApplySchemeSettings( pScheme);
+	BaseClass::ApplySchemeSettings(pScheme);
 
 	m_hFont = pScheme->GetFont( "Default" );
 
-	SetBgColor( Color( 0, 0, 0, 0 ) );
+	SetBgColor( Color( 0, 0, 0, 100 ) );
 
 	m_hFontMarlett = pScheme->GetFont( "Marlett" );
 
@@ -412,7 +348,7 @@ void CBaseHudChatLine::PerformFadeout( void )
 
 		frac = clamp( frac, 0.0f, 1.0f );
 
-		frac *= ( 1.0f-frac1);
+		frac *= (1.0f-frac1);
 
 		int r = lr, g = lg, b = lb;
 
@@ -421,11 +357,11 @@ void CBaseHudChatLine::PerformFadeout( void )
 		b = b + ( 255 - b ) * frac;
 	
 		// Draw a right facing triangle in red, faded out over time
-		int alpha = 63 + 192 * ( 1.0f - frac1 );
+		int alpha = 63 + 192 * (1.0f - frac1 );
 		alpha = clamp( alpha, 0, 255 );
 
 		wchar_t wbuf[4096];
-		GetText( 0, wbuf, sizeof( wbuf));
+		GetText(0, wbuf, sizeof(wbuf));
 
 		SetText( "" );
 
@@ -440,7 +376,7 @@ void CBaseHudChatLine::PerformFadeout( void )
 		alpha = clamp( alpha, 0, 255 );
 
 		wchar_t wbuf[4096];
-		GetText( 0, wbuf, sizeof( wbuf));
+		GetText(0, wbuf, sizeof(wbuf));
 
 		SetText( "" );
 
@@ -450,7 +386,7 @@ void CBaseHudChatLine::PerformFadeout( void )
 	else
 	{
 		wchar_t wbuf[4096];
-		GetText( 0, wbuf, sizeof( wbuf));
+		GetText(0, wbuf, sizeof(wbuf));
 
 		SetText( "" );
 
@@ -532,9 +468,9 @@ CBaseHudChatInputLine::CBaseHudChatInputLine( CBaseHudChat *parent, char const *
 	m_pInput->SetMaximumCharCount( 127 );
 }
 
-void CBaseHudChatInputLine::ApplySchemeSettings( vgui::IScheme *pScheme)
+void CBaseHudChatInputLine::ApplySchemeSettings(vgui::IScheme *pScheme)
 {
-	BaseClass::ApplySchemeSettings( pScheme);
+	BaseClass::ApplySchemeSettings(pScheme);
 	
 	// FIXME:  Outline
 	vgui::HFont hFont = pScheme->GetFont( "ChatFont" );
@@ -555,6 +491,14 @@ void CBaseHudChatInputLine::ApplySchemeSettings( vgui::IScheme *pScheme)
 }
 
 void CBaseHudChatInputLine::SetPrompt( const wchar_t *prompt )
+{
+	Assert( m_pPrompt );
+	m_pPrompt->SetText( prompt );
+	InvalidateLayout();
+}
+
+// TERROR:
+void CBaseHudChatInputLine::SetPrompt( const char *prompt )
 {
 	Assert( m_pPrompt );
 	m_pPrompt->SetText( prompt );
@@ -617,7 +561,6 @@ BaseClass( pParent, pName, pText )
 
 CHudChatFilterPanel::CHudChatFilterPanel( vgui::Panel *pParent, const char *pName ) : BaseClass ( pParent, pName )
 {
-	pParent->SetSize( 10, 10 ); // Quiet "parent not sized yet" spew
 	SetParent( pParent );
 
 	new CHudChatFilterCheckButton( this, "joinleave_button", "Sky is blue?", CHAT_FILTER_JOINLEAVE );
@@ -625,12 +568,11 @@ CHudChatFilterPanel::CHudChatFilterPanel( vgui::Panel *pParent, const char *pNam
 	new CHudChatFilterCheckButton( this, "publicchat_button", "Sky is blue?", CHAT_FILTER_PUBLICCHAT );
 	new CHudChatFilterCheckButton( this, "servermsg_button", "Sky is blue?", CHAT_FILTER_SERVERMSG );
 	new CHudChatFilterCheckButton( this, "teamchange_button", "Sky is blue?", CHAT_FILTER_TEAMCHANGE );
-	new CHudChatFilterCheckButton( this, "achivement_button", "Sky is blue?", CHAT_FILTER_ACHIEVEMENT );
 }
 
-void CHudChatFilterPanel::ApplySchemeSettings( vgui::IScheme *pScheme)
+void CHudChatFilterPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
 {
-	if ( IsGameConsole() )
+	if ( IsConsole() )
 	{
 		// not used
 		BaseClass::SetVisible( false );
@@ -642,14 +584,14 @@ void CHudChatFilterPanel::ApplySchemeSettings( vgui::IScheme *pScheme)
 	BaseClass::ApplySchemeSettings( pScheme );
 
 	Color cColor = pScheme->GetColor( "DullWhite", GetBgColor() );
-	SetBgColor( Color ( cColor.r(), cColor.g(), cColor.b(), 0 ) );
+	SetBgColor( Color ( cColor.r(), cColor.g(), cColor.b(), CHAT_HISTORY_ALPHA ) );
 
 	SetFgColor( pScheme->GetColor( "Blank", GetFgColor() ) );
 }
 
 void CHudChatFilterPanel::OnFilterButtonChecked( vgui::Panel *panel )
 {
-	if ( IsGameConsole() )
+	if ( IsConsole() )
 	{
 		// not used
 		return;
@@ -670,9 +612,9 @@ void CHudChatFilterPanel::OnFilterButtonChecked( vgui::Panel *panel )
 	}
 }
 
-void CHudChatFilterPanel::SetVisible( bool state)
+void CHudChatFilterPanel::SetVisible(bool state)
 {
-	if ( IsGameConsole() )
+	if ( IsConsole() )
 	{
 		// not used
 		return;
@@ -680,9 +622,9 @@ void CHudChatFilterPanel::SetVisible( bool state)
 
 	if ( state == true )
 	{
-		for ( int i = 0; i < GetChildCount(); i++)
+		for (int i = 0; i < GetChildCount(); i++)
 		{
-			CHudChatFilterCheckButton *pButton = dynamic_cast < CHudChatFilterCheckButton * > ( GetChild( i) );
+			CHudChatFilterCheckButton *pButton = dynamic_cast < CHudChatFilterCheckButton * > ( GetChild(i) );
 
 			if ( pButton )
 			{
@@ -703,7 +645,7 @@ void CHudChatFilterPanel::SetVisible( bool state)
 
 void CHudChatFilterButton::DoClick( void )
 {
-	if ( IsGameConsole() )
+	if ( IsConsole() )
 	{
 		// not used
 		return;
@@ -711,7 +653,7 @@ void CHudChatFilterButton::DoClick( void )
 
 	BaseClass::DoClick();
 
-	CBaseHudChat *pChat = dynamic_cast < CBaseHudChat * > ( GetParent() );
+	CBaseHudChat *pChat = dynamic_cast < CBaseHudChat * > (GetParent() );
 
 	if ( pChat )
 	{
@@ -744,30 +686,17 @@ void CHudChatHistory::ApplySchemeSettings( vgui::IScheme *pScheme )
 	BaseClass::ApplySchemeSettings( pScheme );
 
 	SetFont( pScheme->GetFont( "ChatFont" ) );
-}
-
-void CHudChatHistory::ApplySettings( KeyValues *inResourceData )
-{
-	BaseClass::ApplySettings( inResourceData );
-
-#if defined ( PORTAL2 ) 
-	// We don't fade out and clear text for portal2, so set a maximum size for the buffer
-	SetMaximumCharCount( 1024 );
-#endif
+	SetAlpha( 255 );
 }
 
 void CHudChatHistory::Paint()
 {
 	BaseClass::Paint();
-	// 84928: Messages/Instructions from coop partners are important and
-	// we don't want to have them disappear. Keep them on and let them spam.
-#if !defined ( PORTAL2 ) 
-	if ( IsAllTextAlphaZero() && HasText() )
+	if ( cl_chat_wipehistory.GetBool() && IsAllTextAlphaZero() && HasText() )
 	{
 		SetText( "" );
 		// Wipe
 	}
-#endif
 }
 
 CBaseHudChat *g_pHudChat = NULL;
@@ -792,18 +721,16 @@ CBaseHudChat::CBaseHudChat( const char *pElementName )
 	SetParent( pParent );
 
 	vgui::HScheme scheme = vgui::scheme()->LoadSchemeFromFileEx( NULL, "resource/ChatScheme.res", "ChatScheme" );
-	SetScheme( scheme);
+	SetScheme(scheme);
 
-#if !defined( CSTRIKE15 )
 	g_pVGuiLocalize->AddFile( "resource/chat_%language%.txt" );
-#endif
 
 	m_nMessageMode = MM_NONE;
 	cl_chat_active.SetValue( m_nMessageMode );
 
 	vgui::ivgui()->AddTickSignal( GetVPanel() );
 
-	// ( We don't actually want input until they bring up the chat line).
+	// (We don't actually want input until they bring up the chat line).
 	MakePopup();
 	SetZPos( -30 );
 
@@ -887,11 +814,11 @@ void CBaseHudChat::ApplySchemeSettings( vgui::IScheme *pScheme )
 	SetMouseInputEnabled( false );
 
 	Color cColor = pScheme->GetColor( "DullWhite", GetBgColor() );
-	SetBgColor( Color ( cColor.r(), cColor.g(), cColor.b(), 0 ) );
+	SetBgColor( Color ( cColor.r(), cColor.g(), cColor.b(), CHAT_HISTORY_ALPHA ) );
 
 	GetChatHistory()->SetVerticalScrollbar( false );
 
-	if ( IsGameConsole() )
+	if ( IsConsole() )
 	{
 		// console has no keyboard
 		// panel not used as input, only as output of chat history
@@ -902,8 +829,6 @@ void CBaseHudChat::ApplySchemeSettings( vgui::IScheme *pScheme )
 		m_pFilterPanel->SetVisible( false );
 		GetChatHistory()->SetBgColor( Color( 0, 0, 0, 0 ) );
 	}
-
-	FadeChatHistory();
 }
 
 void CBaseHudChat::Reset( void )
@@ -931,11 +856,13 @@ void CBaseHudChat::Init( void )
 //			iSize - 
 //			*pbuf - 
 //-----------------------------------------------------------------------------
-bool CBaseHudChat::MsgFunc_SayText( const CCSUsrMsg_SayText &msg )
+void CBaseHudChat::MsgFunc_SayText( bf_read &msg )
 {
-	int client = msg.ent_idx();
-	const char *szString =  msg.text().c_str();
-	bool bWantsToChat = msg.chat() ? true : false;
+	char szString[256];
+
+	int client = msg.ReadByte();
+	msg.ReadString( szString, sizeof(szString) );
+	bool bWantsToChat = msg.ReadByte() ? true : false;
 
 	if ( bWantsToChat )
 	{
@@ -953,8 +880,6 @@ bool CBaseHudChat::MsgFunc_SayText( const CCSUsrMsg_SayText &msg )
 
 	// TERROR: color console echo
 	//Msg( "%s", szString );
-
-	return true;
 }
 
 int CBaseHudChat::GetFilterForString( const char *pString )
@@ -971,24 +896,24 @@ int CBaseHudChat::GetFilterForString( const char *pString )
 //-----------------------------------------------------------------------------
 // Purpose: Reads in a player's Chat text from the server
 //-----------------------------------------------------------------------------
-bool CBaseHudChat::MsgFunc_SayText2( const CCSUsrMsg_SayText2 &msg )
+void CBaseHudChat::MsgFunc_SayText2( bf_read &msg )
 {
 	// Got message during connection
 	if ( !g_PR )
-		return true;;
+		return;
 
-	int client = msg.ent_idx();
-	bool bWantsToChat = msg.chat() ? true : false;
+	int client = msg.ReadByte();
+	bool bWantsToChat = msg.ReadByte() ? true : false;
 
 	wchar_t szBuf[6][256];
 	char untranslated_msg_text[256];
-	wchar_t *msg_text = ReadLocalizedString( msg.msg_name().c_str(), szBuf[0], sizeof( szBuf[0] ), false, untranslated_msg_text, sizeof( untranslated_msg_text ) );
+	wchar_t *msg_text = ReadLocalizedString( msg, szBuf[0], sizeof( szBuf[0] ), false, untranslated_msg_text, sizeof( untranslated_msg_text ) );
 
 	// keep reading strings and using C format strings for subsituting the strings into the localised text string
-	ReadChatTextString ( msg.params(0).c_str(), szBuf[1], sizeof( szBuf[1] ) );		// player name
-	ReadChatTextString ( msg.params(1).c_str(), szBuf[2], sizeof( szBuf[2] ), true );		// chat text
-	ReadLocalizedString( msg.params(2).c_str(), szBuf[3], sizeof( szBuf[3] ), true );
-	ReadLocalizedString( msg.params(3).c_str(), szBuf[4], sizeof( szBuf[4] ), true );
+	ReadChatTextString ( msg, szBuf[1], sizeof( szBuf[1] ) );		// player name
+	ReadChatTextString ( msg, szBuf[2], sizeof( szBuf[2] ), true );		// chat text
+	ReadLocalizedString( msg, szBuf[3], sizeof( szBuf[3] ), true );
+	ReadLocalizedString( msg, szBuf[4], sizeof( szBuf[4] ), true );
 
 	g_pVGuiLocalize->ConstructString( szBuf[5], sizeof( szBuf[5] ), msg_text, 4, szBuf[1], szBuf[2], szBuf[3], szBuf[4] );
 
@@ -999,7 +924,7 @@ bool CBaseHudChat::MsgFunc_SayText2( const CCSUsrMsg_SayText2 &msg )
 	{
 		int iFilter = CHAT_FILTER_NONE;
 
-		if ( client > 0 && ( g_PR->GetTeam( client ) != g_PR->GetTeam( GetLocalPlayerIndex() )) )
+		if ( client > 0 && (g_PR->GetTeam( client ) != g_PR->GetTeam( GetLocalPlayerIndex() )) )
 		{
 			iFilter = CHAT_FILTER_PUBLICCHAT;
 		}
@@ -1007,7 +932,7 @@ bool CBaseHudChat::MsgFunc_SayText2( const CCSUsrMsg_SayText2 &msg )
 		// print raw chat text
 		ChatPrintf( client, iFilter, "%s", ansiString );
 
-//		Msg( "%s\n", RemoveColorMarkup( ansiString) );
+		Msg( "%s\n", RemoveColorMarkup(ansiString) );
 
 		CLocalPlayerFilter filter;
 		C_BaseEntity::EmitSound( filter, SOUND_FROM_LOCAL_PLAYER, "HudChat.Message" );
@@ -1017,39 +942,6 @@ bool CBaseHudChat::MsgFunc_SayText2( const CCSUsrMsg_SayText2 &msg )
 		// print raw chat text
 		ChatPrintf( client, GetFilterForString( untranslated_msg_text), "%s", ansiString );
 	}
-
-	return true;
-}
-
-
-// HACK: All centerprints are high priority... For panorama we'd like some frequent ones to come across as just info (like instructor hints do)
-// but changing server code to plumb an explicit priority isn't great-- don't want to disturb scaleform or risk introducing server side bugs for the UI port.
-// For now, just override some priorities when doing centerprint for panorama based on the loc string sent. 
-CCenterPrint::EPriority Helper_OverridePriority( const char* szLocString )
-{
-	if ( FStrEq( szLocString, "#SFUI_Notice_YouDroppedWeapon" ) ||
-		 FStrEq( szLocString, "#SFUI_AmmoExtracted" ) ||
-		 FStrEq( szLocString, "#SFUI_ArmorEquipped" ) ||
-		 FStrEq( szLocString, "#SFUI_HelmetEquipped" ) ||
-		 FStrEq( szLocString, "#SFUI_ArmorAndHelmetEquipped" ) ||
-		 FStrEq( szLocString, "#SFUI_HeavyArmorEquipped" ) ||
-		 FStrEq( szLocString, "#SFUI_TabletPromptBuymenu" ) ||
-		 FStrEq( szLocString, "#SFUI_TabletPromptBuymenuAll" ) ||
-		 FStrEq( szLocString, "#SFUI_TabletUpgradeHighres" ) ||
-		 FStrEq( szLocString, "#SFUI_TabletUpgradeDroneIntel" ) ||
-		 FStrEq( szLocString, "#SFUI_TabletUpgradeZoneIntel" ) ||
-		 FStrEq( szLocString, "#Cstrike_TitlesTXT_Hint_DZPartner" ) ||
-		 FStrEq( szLocString, "#Cstrike_TitlesTXT_CarryingHostageReward" ) ||
-		 FStrEq( szLocString, "#SFUI_HostageRescuedFullPayout" ) ||
-		 FStrEq( szLocString, "#SFUI_HostageApproachPayout" ) ||
-		 FStrEq( szLocString, "#SFUI_ContractKillStart" ) ||
-		 FStrEq( szLocString, "#SFUI_ContractKillComplete" ) ||
-		 FStrEq( szLocString, "#Already_Have_Kevlar_Bought_Helmet" ) ||
-		 FStrEq( szLocString, "#Already_Have_Helmet_Bought_Kevlar" ) ||
-		 FStrEq( szLocString, "#SFUI_Notice_CannotDropWeapon" ) )
-		return CCenterPrint::k_EPriority_Low;
-
-	return CCenterPrint::k_EPriority_High;
 }
 
 //-----------------------------------------------------------------------------
@@ -1064,156 +956,92 @@ CCenterPrint::EPriority Helper_OverridePriority( const char* szLocString )
 //   string: message parameter 3
 //   string: message parameter 4
 // any string that starts with the character '#' is a message name, and is used to look up the real message in titles.txt
-// the next ( optional) one to four strings are parameters for that string ( which can also be message names if they begin with '#')
+// the next (optional) one to four strings are parameters for that string (which can also be message names if they begin with '#')
 //-----------------------------------------------------------------------------
-bool CBaseHudChat::MsgFunc_TextMsg( const CCSUsrMsg_TextMsg &msg )
+void CBaseHudChat::MsgFunc_TextMsg( bf_read &msg )
 {
-	char szString[2048] = {};
-	int msg_dest = msg.msg_dst();
+	char szString[2048];
+	int msg_dest = msg.ReadByte();
 
-	wchar_t szBuf[5][256] = {};
-	wchar_t outputBuf[256] = {};
+	wchar_t szBuf[5][256];
+	wchar_t outputBuf[256];
 
 	for ( int i=0; i<5; ++i )
 	{
-		// Allow localizing player names
-		if ( const char *pszEntIndex = StringAfterPrefix( msg.params(i).c_str(), "#ENTNAME[" ) )
+		msg.ReadString( szString, sizeof(szString) );
+		char *tmpStr = hudtextmessage->LookupString( szString, &msg_dest );
+		const wchar_t *pBuf = g_pVGuiLocalize->Find( tmpStr );
+		if ( pBuf )
 		{
-			int iEntIndex = V_atoi( pszEntIndex );
-			wchar_t wszPlayerName[MAX_DECORATED_PLAYER_NAME_LENGTH] = {};
-			if ( C_CS_PlayerResource *pCSPR = ( C_CS_PlayerResource* ) GameResources() )
-			{
-				pCSPR->GetDecoratedPlayerName( iEntIndex, wszPlayerName, sizeof( wszPlayerName ), 
-					k_EDecoratedPlayerNameFlag_DontUseNameOfControllingPlayer | k_EDecoratedPlayerNameFlag_DontUseAssassinationTargetName | k_EDecoratedPlayerNameFlag_DontHTMLEscapeString );
-			}
-			if ( wszPlayerName[0] )
-			{
-				szString[0] = 0;
-				V_wcscpy_safe( szBuf[ i ], wszPlayerName );
-			}
-			else if ( const char *pszEndBracket = V_strnchr( pszEntIndex, ']', 64 ) )
-			{
-				V_strcpy_safe( szString, pszEndBracket + 1 );
-			}
-			else
-			{
-				V_strcpy_safe( szString, msg.params(i).c_str() );
-			}
-		}
-		else if ( const char* pszBind = StringAfterPrefix( msg.params( i ).c_str(), "#BIND[" ) )
-		{
-			szString[0] = 0;
-			if ( const char* pszEndBracket = V_strnchr( pszBind, ']', 64 ) )
-			{
-				int nChars = pszEndBracket - pszBind;
-				Assert( nChars < V_ARRAYSIZE( szString ) - 1);
-				memcpy( szString, pszBind, nChars );
-				szString[nChars] = '\0';
-
-				if ( const char* pszBindTo = engine->Key_LookupBinding( szString ) )
-				{
-					V_strcpy_safe( szString, pszBindTo );
-				}
-				// else the button is unbound and we just use the binding name
-
-				// binds are always uppercase
-				for ( int iCh = 0; szString[iCh] != '\0'; ++iCh )
-					szString[iCh] = toupper( szString[iCh] );
-			}
+			// Copy pBuf into szBuf[i].
+			int nMaxChars = sizeof( szBuf[i] ) / sizeof( wchar_t );
+			wcsncpy( szBuf[i], pBuf, nMaxChars );
+			szBuf[i][nMaxChars-1] = 0;
 		}
 		else
 		{
-			V_strcpy_safe( szString, msg.params(i).c_str() );
-		}
-
-		if ( szString[0] )
-		{
-			char *tmpStr = hudtextmessage->LookupString( szString, &msg_dest );
-			bool bTranslated = false;
-			if ( tmpStr[ 0 ] == '#' )	// only translate parameters intended as localization tokens
+			if ( i )
 			{
-				const wchar_t *pBuf = g_pVGuiLocalize->Find( tmpStr );
-				if ( pBuf )
-				{
-					// Copy pBuf into szBuf[i].
-					int nMaxChars = sizeof( szBuf[ i ] ) / sizeof( wchar_t );
-					wcsncpy( szBuf[ i ], pBuf, nMaxChars );
-					szBuf[ i ][ nMaxChars - 1 ] = 0;
-					bTranslated = true;
-				}
+				StripEndNewlineFromString( tmpStr );  // these strings are meant for subsitution into the main strings, so cull the automatic end newlines
 			}
-
-			if ( !bTranslated )
-			{
-				if ( i )
-				{
-					StripEndNewlineFromString( tmpStr );  // these strings are meant for substitution into the main strings, so cull the automatic end newlines
-				}
-				g_pVGuiLocalize->ConvertANSIToUnicode( tmpStr, szBuf[ i ], sizeof( szBuf[ i ] ) );
-			}
+			g_pVGuiLocalize->ConvertANSIToUnicode( tmpStr, szBuf[i], sizeof(szBuf[i]) );
 		}
 	}
 
 	if ( !cl_showtextmsg.GetInt() )
-		return true;
+		return;
 
 	int len;
 	switch ( msg_dest )
 	{
 	case HUD_PRINTCENTER:
-		// suppress all center-prints for dead players in permanent replay
-		if ( g_HltvReplaySystem.IsInPermanentReplay() )
-			return true;
-
-		g_pVGuiLocalize->ConstructString( outputBuf, sizeof( outputBuf), szBuf[0], 4, szBuf[1], szBuf[2], szBuf[3], szBuf[4] );
-		if ( GameUI().IsPanoramaEnabled() )
-		{
-			char const *szLocString = msg.params( 0 ).c_str();
-			GetCenterPrint()->Print( ConvertCRtoNL( outputBuf ), Helper_OverridePriority( szLocString ) );
-		}
-		else
-		{
-			GetCenterPrint()->Print( ConvertCRtoNL( outputBuf ) );
-		}
+		g_pVGuiLocalize->ConstructString( outputBuf, sizeof(outputBuf), szBuf[0], 4, szBuf[1], szBuf[2], szBuf[3], szBuf[4] );
+		GetCenterPrint()->Print( ConvertCRtoNL( outputBuf ) );
 		break;
 
 	case HUD_PRINTNOTIFY:
-		g_pVGuiLocalize->ConstructString( outputBuf, sizeof( outputBuf), szBuf[0], 4, szBuf[1], szBuf[2], szBuf[3], szBuf[4] );
-		g_pVGuiLocalize->ConvertUnicodeToANSI( outputBuf, szString, sizeof( szString) );
+		g_pVGuiLocalize->ConstructString( outputBuf, sizeof(outputBuf), szBuf[0], 4, szBuf[1], szBuf[2], szBuf[3], szBuf[4] );
+		g_pVGuiLocalize->ConvertUnicodeToANSI( outputBuf, szString, sizeof(szString) );
 		len = strlen( szString );
 		if ( len && szString[len-1] != '\n' && szString[len-1] != '\r' )
 		{
-			Q_strncat( szString, "\n", sizeof( szString), 1 );
+			Q_strncat( szString, "\n", sizeof(szString), 1 );
 		}
 		Msg( "%s", ConvertCRtoNL( szString ) );
 		break;
 
 	case HUD_PRINTTALK:
-		g_pVGuiLocalize->ConstructString( outputBuf, sizeof( outputBuf), szBuf[0], 4, szBuf[1], szBuf[2], szBuf[3], szBuf[4] );
-		g_pVGuiLocalize->ConvertUnicodeToANSI( outputBuf, szString, sizeof( szString) );
+	case HUD_PRINTTALK_BOLD:
+		g_pVGuiLocalize->ConstructString( outputBuf, sizeof(outputBuf), szBuf[0], 4, szBuf[1], szBuf[2], szBuf[3], szBuf[4] );
+		g_pVGuiLocalize->ConvertUnicodeToANSI( outputBuf, szString, sizeof(szString) );
 		len = strlen( szString );
 		if ( len && szString[len-1] != '\n' && szString[len-1] != '\r' )
 		{
-			Q_strncat( szString, "\n", sizeof( szString), 1 );
+			Q_strncat( szString, "\n", sizeof(szString), 1 );
 		}
-		Printf( CHAT_FILTER_NONE, "%s", ConvertCRtoNL( szString ) );
+		if ( msg_dest == HUD_PRINTTALK_BOLD )
+		{
+			Printf( CHAT_FILTER_NONE, "%c%s", COLOR_LOCATION, ConvertCRtoNL( szString ) );
+		}
+		else
+		{
+			Printf( CHAT_FILTER_NONE, "%s", ConvertCRtoNL( szString ) );
+		}
 		// TERROR: color console echo
 		//Msg( "%s", ConvertCRtoNL( szString ) );
 		break;
 
 	case HUD_PRINTCONSOLE:
-		g_pVGuiLocalize->ConstructString( outputBuf, sizeof( outputBuf), szBuf[0], 4, szBuf[1], szBuf[2], szBuf[3], szBuf[4] );
-		g_pVGuiLocalize->ConvertUnicodeToANSI( outputBuf, szString, sizeof( szString) );
+		g_pVGuiLocalize->ConstructString( outputBuf, sizeof(outputBuf), szBuf[0], 4, szBuf[1], szBuf[2], szBuf[3], szBuf[4] );
+		g_pVGuiLocalize->ConvertUnicodeToANSI( outputBuf, szString, sizeof(szString) );
 		len = strlen( szString );
 		if ( len && szString[len-1] != '\n' && szString[len-1] != '\r' )
 		{
-			Q_strncat( szString, "\n", sizeof( szString), 1 );
+			Q_strncat( szString, "\n", sizeof(szString), 1 );
 		}
 		Msg( "%s", ConvertCRtoNL( szString ) );
 		break;
 	}
-
-	return true;
 }
 
 void CBaseHudChat::MsgFunc_VoiceSubtitle( bf_read &msg )
@@ -1226,7 +1054,7 @@ void CBaseHudChat::MsgFunc_VoiceSubtitle( bf_read &msg )
 		return;
 
 	char szString[2048];
-	char szPrefix[64];	//( Voice)
+	char szPrefix[64];	//(Voice)
 	wchar_t szBuf[128];
 
 	int client = msg.ReadByte();
@@ -1258,19 +1086,19 @@ void CBaseHudChat::MsgFunc_VoiceSubtitle( bf_read &msg )
 	}
 	else
 	{
-		g_pVGuiLocalize->ConvertANSIToUnicode( pszSubtitle, szBuf, sizeof( szBuf) );
+		g_pVGuiLocalize->ConvertANSIToUnicode( pszSubtitle, szBuf, sizeof(szBuf) );
 	}
 
 	int len;
-	g_pVGuiLocalize->ConvertUnicodeToANSI( szBuf, szString, sizeof( szString) );
+	g_pVGuiLocalize->ConvertUnicodeToANSI( szBuf, szString, sizeof(szString) );
 	len = strlen( szString );
 	if ( len && szString[len-1] != '\n' && szString[len-1] != '\r' )
 	{
-		Q_strncat( szString, "\n", sizeof( szString), 1 );
+		Q_strncat( szString, "\n", sizeof(szString), 1 );
 	}
 
 	const wchar_t *pVoicePrefix = g_pVGuiLocalize->Find( "#Voice" );
-	g_pVGuiLocalize->ConvertUnicodeToANSI( pVoicePrefix, szPrefix, sizeof( szPrefix) );
+	g_pVGuiLocalize->ConvertUnicodeToANSI( pVoicePrefix, szPrefix, sizeof(szPrefix) );
 	
 	ChatPrintf( client, CHAT_FILTER_NONE, "%c(%s) %s%c: %s", COLOR_PLAYERNAME, szPrefix, GetDisplayedSubtitlePlayerName( client ), COLOR_NORMAL, ConvertCRtoNL( szString ) );
 
@@ -1335,18 +1163,18 @@ void CBaseHudChat::OnTick( void )
 		// Put input area at bottom
 		int iInputX, iInputY, iInputW, iInputH;
 		m_pChatInput->GetBounds( iInputX, iInputY, iInputW, iInputH );
-		m_pChatInput->SetBounds( iInputX, iChatH - ( m_iFontHeight * 1.75), iInputW, m_iFontHeight );
+		m_pChatInput->SetBounds( iInputX, iChatH - (m_iFontHeight * 1.75), iInputW, m_iFontHeight );
 
 		//Resize the History Panel so it fits more lines depending on the screen resolution.
 		int iChatHistoryX, iChatHistoryY, iChatHistoryW, iChatHistoryH;
 		GetChatHistory()->GetBounds( iChatHistoryX, iChatHistoryY, iChatHistoryW, iChatHistoryH );
-		iChatHistoryH = ( iChatH - ( m_iFontHeight * 2.25)) - iChatHistoryY;
+		iChatHistoryH = (iChatH - (m_iFontHeight * 2.25)) - iChatHistoryY;
 		GetChatHistory()->SetBounds( iChatHistoryX, iChatHistoryY, iChatHistoryW, iChatHistoryH );
 	}
 
 	FadeChatHistory();
 
-	if ( IsGameConsole() )
+	if ( IsConsole() )
 	{
 		// force to one time only for layout
 		vgui::ivgui()->RemoveTickSignal( GetVPanel() );
@@ -1367,7 +1195,7 @@ int CBaseHudChat::ComputeBreakChar( int width, const char *text, int textlen )
 
 	int currentlen = 0;
 	int lastbreak = textlen;
-	for ( int i = 0; i < textlen ; i++)
+	for (int i = 0; i < textlen ; i++)
 	{
 		char ch = text[i];
 
@@ -1382,7 +1210,7 @@ int CBaseHudChat::ComputeBreakChar( int width, const char *text, int textlen )
 
 		int a,b,c;
 
-		vgui::surface()->GetCharABCwide( font, wch[0], a, b, c);
+		vgui::surface()->GetCharABCwide(font, wch[0], a, b, c);
 		currentlen += a + b + c;
 
 		if ( currentlen >= width )
@@ -1405,6 +1233,7 @@ int CBaseHudChat::ComputeBreakChar( int width, const char *text, int textlen )
 	return textlen;
 }
 
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : *fmt - 
@@ -1415,9 +1244,9 @@ void CBaseHudChat::Printf( int iFilter, const char *fmt, ... )
 	va_list marker;
 	char msg[4096];
 
-	va_start( marker, fmt);
-	Q_vsnprintf( msg, sizeof( msg), fmt, marker);
-	va_end( marker);
+	va_start(marker, fmt);
+	Q_vsnprintf(msg, sizeof( msg), fmt, marker);
+	va_end(marker);
 
 	ChatPrintf( 0, iFilter, "%s", msg );
 }
@@ -1430,10 +1259,37 @@ void CBaseHudChat::StartMessageMode( int iMessageModeType )
 	m_nMessageMode = iMessageModeType;
 	cl_chat_active.SetValue( m_nMessageMode );
 
-	if ( !IsGameConsole() )
+	if ( !IsConsole() )
 	{
 		m_pChatInput->ClearEntry();
-		SetChatPrompt( iMessageModeType );
+		if ( m_nMessageMode == MM_SAY )
+		{
+			m_pChatInput->SetPrompt( "#L4D360UI_Lobby_ChatPrompt" );
+		}
+		else
+		{
+			// TERROR: putting team name in prompt when available
+			char *pszText = "#L4D_Chat_Prompt_Team_General";
+
+			C_BasePlayer *localPlayer = C_BasePlayer::GetLocalPlayer();
+			if ( localPlayer )
+			{
+				C_Team *team = localPlayer->GetTeam();
+				if ( team )
+				{
+					if ( team->GetTeamNumber() == TEAM_SURVIVOR )
+					{
+						pszText = "#L4D_Chat_Prompt_Team_Survivor";
+					}
+					else if ( team->GetTeamNumber() == TEAM_ZOMBIE )
+					{
+						pszText = "#L4D_Chat_Prompt_Team_Infected";
+					}
+				}
+			}
+
+			m_pChatInput->SetPrompt( pszText );
+		}
 	
 		if ( GetChatHistory() )
 		{
@@ -1459,9 +1315,7 @@ void CBaseHudChat::StartMessageMode( int iMessageModeType )
 		// Place the mouse cursor near the text so people notice it.
 		int x, y, w, h;
 		GetChatHistory()->GetBounds( x, y, w, h );
-#ifndef INFESTED_DLL
-		vgui::input()->SetCursorPos( x + ( w/2), y + ( h/2) );
-#endif
+		vgui::input()->SetCursorPos( x + ( w/2), y + (h/2) );
 		m_pFilterPanel->SetVisible( false );
 	}
 
@@ -1473,26 +1327,11 @@ void CBaseHudChat::StartMessageMode( int iMessageModeType )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CBaseHudChat::SetChatPrompt( int iMessageModeType )
-{
-	if ( m_nMessageMode == MM_SAY )
-	{
-		m_pChatInput->SetPrompt( g_pVGuiLocalize->FindSafe( "#chat_say" ) );
-	}
-	else
-	{
-		m_pChatInput->SetPrompt( g_pVGuiLocalize->FindSafe( "#chat_say_team" ) );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
 void CBaseHudChat::StopMessageMode( bool bFade )
 {
 	engine->ClientCmd_Unrestricted( "gameui_allowescapetoshow\n" );
 
-	if ( !IsGameConsole() )
+	if ( !IsConsole() )
 	{
 		SetKeyBoardInputEnabled( false );
 		SetMouseInputEnabled( false );
@@ -1521,7 +1360,7 @@ void CBaseHudChat::StopMessageMode( bool bFade )
 	else
 	{
 		m_flHistoryFadeTime = gpGlobals->curtime;
-		if ( IsGameConsole() )
+		if ( IsConsole() )
 		{
 			// console forces these off now
 			GetChatHistory()->ResetAllFades( false, false, 0 );
@@ -1532,7 +1371,7 @@ void CBaseHudChat::StopMessageMode( bool bFade )
 
 void CBaseHudChat::FadeChatHistory( void )
 {
-	if ( IsGameConsole() )
+	if ( IsConsole() )
 	{
 		return;
 	}
@@ -1551,9 +1390,9 @@ void CBaseHudChat::FadeChatHistory( void )
 				SetAlpha( 255 );
 				GetChatHistory()->SetBgColor( Color( 0, 0, 0, CHAT_HISTORY_ALPHA - alpha ) );
 				SetBgColor( Color( GetBgColor().r(), GetBgColor().g(), GetBgColor().b(), CHAT_HISTORY_ALPHA - alpha ) );
-				m_pChatInput->GetPrompt()->SetAlpha( ( CHAT_HISTORY_ALPHA*2) - alpha );
-				m_pChatInput->GetInputPanel()->SetAlpha( ( CHAT_HISTORY_ALPHA*2) - alpha );
-				m_pFiltersButton->SetAlpha( ( CHAT_HISTORY_ALPHA*2) - alpha );
+				m_pChatInput->GetPrompt()->SetAlpha( (CHAT_HISTORY_ALPHA*2) - alpha );
+				m_pChatInput->GetInputPanel()->SetAlpha( (CHAT_HISTORY_ALPHA*2) - alpha );
+				m_pFiltersButton->SetAlpha( (CHAT_HISTORY_ALPHA*2) - alpha );
 			}
 			else
 			{
@@ -1647,14 +1486,14 @@ void CBaseHudChatLine::InsertAndColorizeText( wchar_t *buf, int clientIndex )
 
 	m_text = CloneWString( buf );
 
-	CBaseHudChat *pChat = dynamic_cast<CBaseHudChat*>( GetParent() );
+	CBaseHudChat *pChat = dynamic_cast<CBaseHudChat*>(GetParent() );
 
 	if ( pChat == NULL )
 		return;
 
 	wchar_t *txt = m_text;
 	int lineLen = wcslen( m_text );
-	if ( m_text[0] == COLOR_PLAYERNAME || m_text[0] == COLOR_LOCATION || m_text[0] == COLOR_NORMAL || m_text[0] == COLOR_ACHIEVEMENT || m_text[0] == COLOR_AWARD || m_text[0] == COLOR_PENALTY )
+	if ( m_text[0] == COLOR_PLAYERNAME || m_text[0] == COLOR_LOCATION || m_text[0] == COLOR_NORMAL || m_text[0] == COLOR_ACHIEVEMENT )
 	{
 		while ( txt && *txt )
 		{
@@ -1666,12 +1505,10 @@ void CBaseHudChatLine::InsertAndColorizeText( wchar_t *buf, int clientIndex )
 			case COLOR_LOCATION:
 			case COLOR_ACHIEVEMENT:
 			case COLOR_NORMAL:
-			case COLOR_AWARD:
-			case COLOR_PENALTY:
 				{
 					// save this start
-					range.start = ( txt-m_text) + 1;
-					range.color = pChat->GetTextColorForClient( ( TextColor)( *txt), clientIndex );
+					range.start = (txt-m_text) + 1;
+					range.color = pChat->GetTextColorForClient( (TextColor)(*txt), clientIndex );
 					range.end = lineLen;
 
 					int count = m_textRanges.Count();
@@ -1740,7 +1577,7 @@ void CBaseHudChatLine::Colorize( int alpha )
 	// clear out text
 	SetText( "" );
 
-	CBaseHudChat *pChat = dynamic_cast<CBaseHudChat*>( GetParent() );
+	CBaseHudChat *pChat = dynamic_cast<CBaseHudChat*>(GetParent() );
 
 	if ( pChat && pChat->GetChatHistory() )
 	{	
@@ -1765,6 +1602,8 @@ void CBaseHudChatLine::Colorize( int alpha )
 			// TERROR: color console echo
 			ConColorMsg( color, "%ls", wText );
 
+			CBaseHudChat *pChat = dynamic_cast<CBaseHudChat*>(GetParent() );
+
 			if ( pChat && pChat->GetChatHistory() )
 			{	
 				pChat->GetChatHistory()->InsertColorChange( color );
@@ -1780,6 +1619,7 @@ void CBaseHudChatLine::Colorize( int alpha )
 		}
 	}
 
+	// TERROR: color console echo
 	Msg( "\n" );
 
 	InvalidateLayout( true );
@@ -1796,7 +1636,7 @@ CBaseHudChatLine *CBaseHudChat::FindUnusedChatLine( void )
 
 void CBaseHudChat::Send( void )
 {
-	if ( IsGameConsole() )
+	if ( IsConsole() )
 	{
 		// not used
 		return;
@@ -1807,38 +1647,38 @@ void CBaseHudChat::Send( void )
 	
 	char ansi[1024];
 	g_pVGuiLocalize->ConvertUnicodeToANSI( szTextbuf, ansi, sizeof( ansi ) );
-	int len = Q_strlen( ansi);
+	int len = Q_strlen(ansi);
 
 	// Remove this code before shipping
-	if ( StringHasPrefix( ansi, "bug!" ) || StringHasPrefix( ansi, "bug:" ) )
+	if (!V_strnicmp(ansi, "bug!", 4) || !V_strnicmp(ansi, "bug:", 4))
 	{
 		char szTempStr[1024];
 		char szCommand[1024];
 
 		// Copy the string since we are going to hack it up in ParseTokens
-		V_strncpy( szTempStr, ansi+4, sizeof( szTempStr));
+		V_strncpy(szTempStr, ansi+4, sizeof(szTempStr));
 
 		// Auto submit if there is text after the keyword
 		// otherwise throw up the bug reporter ui
-		CUtlLinkedList<const char *> *tokens = ParseTokens( szTempStr);
+		CUtlLinkedList<const char *> *tokens = ParseTokens(szTempStr);
 
-		if ( V_strlen( szTempStr))
+		if ( V_strlen(szTempStr))
 		{
-			V_snprintf( szCommand, sizeof( szCommand), "bug -auto -title \"%s\"", szTempStr);
+			V_snprintf(szCommand, sizeof(szCommand), "bug -auto -title \"%s\"", szTempStr);
 		}
 		else 
 		{
-			V_strncpy( szCommand, "bug", sizeof( szCommand));
+			V_strncpy(szCommand, "bug", sizeof(szCommand));
 		}
 
-		FOR_EACH_LL( (*tokens), i)
+		FOR_EACH_LL((*tokens), i)
 		{
-			V_snprintf( szCommand, sizeof( szCommand), "%s \"%s\"", szCommand, tokens->Element( i));
+			V_snprintf(szCommand, sizeof(szCommand), "%s \"%s\"", szCommand, tokens->Element(i));
 		}
-		free( tokens);
+		free(tokens);
 
-		//Msg( "BUG: %s\n", szCommand);
-		engine->ClientCmd_Unrestricted( szCommand);
+		//Msg("BUG: %s\n", szCommand);
+		engine->ClientCmd_Unrestricted(szCommand);
 	}
 
 	// remove the \n
@@ -1851,9 +1691,9 @@ void CBaseHudChat::Send( void )
 	if ( len > 0 )
 	{
 		char szbuf[1024];	// more than 128
-		Q_snprintf( szbuf, sizeof( szbuf), "%s \"%s\"", m_nMessageMode == MM_SAY ? "say" : "say_team", ansi );
+		Q_snprintf( szbuf, sizeof(szbuf), "%s \"%s\"", m_nMessageMode == MM_SAY ? "say" : "say_team", ansi );
 
-		engine->ClientCmd_Unrestricted( szbuf);
+		engine->ClientCmd_Unrestricted(szbuf);
 	}
 	
 	m_pChatInput->ClearEntry();
@@ -1893,65 +1733,11 @@ void CBaseHudChat::Clear( void )
 void CBaseHudChat::LevelInit( const char *newmap )
 {
 	Clear();
-
-	// [pfreese] initialize new chat filters to defaults. We do this because
-	// unused filter bits are zero, and we might want them on for new filters that
-	// are added.
-	//
-	// Also, we have to do this here instead of somewhere more sensible like the 
-	// c'tor or Init() method, because cvars are currently loaded twice: once
-	// during initialization from the local file, and later ( after HUD elements
-	// have been construction and initialized) from Steam Cloud remote storage.
-
-	switch ( cl_chatfilter_version.GetInt() )
-	{
-	case 0:
-		m_iFilterFlags |= CHAT_FILTER_ACHIEVEMENT;
-		// fall through
-	case kChatFilterVersion:
-		break;
-	}
-
-	if ( cl_chatfilter_version.GetInt() != kChatFilterVersion )
-	{
-		cl_chatfilters.SetValue( m_iFilterFlags );
-		cl_chatfilter_version.SetValue( kChatFilterVersion );
-	}
 }
 
 void CBaseHudChat::LevelShutdown( void )
 {
 	Clear();
-}
-
-void	CBaseHudChat::ChatPrintfW( int iPlayerIndex, int iFilter, const wchar_t *wszNotice )
-{
-#if defined( _PS3 ) && !defined( NO_STEAM )
-	if ( !steamapicontext->SteamFriends() || steamapicontext->SteamFriends()->GetUserRestrictions() )
-		return; // user not eligible to chat
-#endif
-
-	if ( CDemoPlaybackParameters_t const *pParameters = engine->GetDemoPlaybackParameters() )
-	{
-		if ( pParameters->m_bAnonymousPlayerIdentity )
-			return; // cannot print potentially personal details
-	}
-
-	// Forward message to Scaleform for display
-#if defined( CSTRIKE15 ) 
-
-	if ( iFilter != CHAT_FILTER_NONE )
-	{
-		if ( !( iFilter & GetFilterFlags() ) )
-			return;
-	}
-
-	CS15ForwardStatusMsg( wszNotice, iPlayerIndex );	
-	return;
-
-#else
-	Assert( 0 );
-#endif // CSTRIKE15
 }
 
 //-----------------------------------------------------------------------------
@@ -1961,23 +1747,12 @@ void	CBaseHudChat::ChatPrintfW( int iPlayerIndex, int iFilter, const wchar_t *ws
 //-----------------------------------------------------------------------------
 void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, ... )
 {
-#if defined( _PS3 ) && !defined( NO_STEAM )
-	if ( !steamapicontext->SteamFriends() || steamapicontext->SteamFriends()->GetUserRestrictions() )
-		return; // user not eligible to chat
-#endif
-
-	if ( CDemoPlaybackParameters_t const *pParameters = engine->GetDemoPlaybackParameters() )
-	{
-		if ( pParameters->m_bAnonymousPlayerIdentity )
-			return; // cannot print potentially personal details
-	}
-
 	va_list marker;
 	char msg[4096];
 
-	va_start( marker, fmt);
-	Q_vsnprintf( msg, sizeof( msg), fmt, marker);
-	va_end( marker);
+	va_start(marker, fmt);
+	Q_vsnprintf(msg, sizeof( msg), fmt, marker);
+	va_end(marker);
 
 	// Strip any trailing '\n'
 	if ( strlen( msg ) > 0 && msg[ strlen( msg )-1 ] == '\n' )
@@ -1995,20 +1770,6 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 	if ( !*pmsg )
 		return;
 
-	// [jason] Forward message to Scaleform for display
-#if defined( CSTRIKE15 ) 
-
-	if ( iFilter != CHAT_FILTER_NONE )
-	{
-		if ( !( iFilter & GetFilterFlags() ) )
-			return;
-	}
-
-	CS15ForwardStatusMsg( pmsg, iPlayerIndex );	
-	return;
-
-#endif // CSTRIKE15
-
 	// Now strip just newlines, since we want the color info for printing
 	pmsg = msg;
 	while ( *pmsg && ( *pmsg == '\n' ) )
@@ -2019,10 +1780,10 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 	if ( !*pmsg )
 		return;
 
-	CBaseHudChatLine *line = ( CBaseHudChatLine *)FindUnusedChatLine();
+	CBaseHudChatLine *line = (CBaseHudChatLine *)FindUnusedChatLine();
 	if ( !line )
 	{
-		line = ( CBaseHudChatLine *)FindUnusedChatLine();
+		line = (CBaseHudChatLine *)FindUnusedChatLine();
 	}
 
 	if ( !line )
@@ -2032,25 +1793,17 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 
 	if ( iFilter != CHAT_FILTER_NONE )
 	{
-#ifdef PORTAL2
-		if ( iFilter & ( CHAT_FILTER_JOINLEAVE | CHAT_FILTER_TEAMCHANGE ) )
-			// In Portal 2 we don't want to show join/leave or teamchange messages
-			return;
-#endif
-		if ( !( iFilter & GetFilterFlags() ) )
+		if ( !(iFilter & GetFilterFlags() ) )
 			return;
 	}
 
-	if ( hudlcd )
+	if ( *pmsg < 32 )
 	{
-		if ( *pmsg < 32 )
-		{
-			hudlcd->AddChatLine( pmsg + 1 );
-		}
-		else
-		{
-			hudlcd->AddChatLine( pmsg );
-		}
+		hudlcd->AddChatLine( pmsg + 1 );
+	}
+	else
+	{
+		hudlcd->AddChatLine( pmsg );
 	}
 
 	line->SetText( "" );
@@ -2061,15 +1814,15 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 	player_info_t sPlayerInfo;
 	if ( iPlayerIndex == 0 )
 	{
-		Q_memset( &sPlayerInfo, 0, sizeof( player_info_t) );
-		Q_strncpy( sPlayerInfo.name, "Console", sizeof( sPlayerInfo.name)  );	
+		Q_memset( &sPlayerInfo, 0, sizeof(player_info_t) );
+		Q_strncpy( sPlayerInfo.name, "Console", sizeof(sPlayerInfo.name)  );	
 	}
 	else
 	{
 		engine->GetPlayerInfo( iPlayerIndex, &sPlayerInfo );
 	}	
 
-	int bufSize = ( strlen( pmsg ) + 1 ) * sizeof( wchar_t);
+	int bufSize = (strlen( pmsg ) + 1 ) * sizeof(wchar_t);
 	wchar_t *wbuf = static_cast<wchar_t *>( stackalloc( bufSize ) );
 	if ( wbuf )
 	{
@@ -2091,7 +1844,7 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 
 			if ( nameInString )
 			{
-				iNameStart = ( nameInString - wbuf);
+				iNameStart = (nameInString - wbuf);
 				iNameLength = wcslen( wideName );
 			}
 		}
@@ -2119,6 +1872,6 @@ void CBaseHudChat::FireGameEvent( IGameEvent *event )
 		if ( !player )
 			return;
 		
-		ChatPrintf( player->entindex(), CHAT_FILTER_NONE, "(GOTV) %s", event->GetString( "text" ) );
+		ChatPrintf( player->entindex(), CHAT_FILTER_NONE, "(SourceTV) %s", event->GetString( "text" ) );
 	}
 }

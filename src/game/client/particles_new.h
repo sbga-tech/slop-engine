@@ -20,6 +20,8 @@
 #include "tier1/utlobjectreference.h"
 
 
+class CParticleProperty;
+
 //-----------------------------------------------------------------------------
 // Particle effect
 //-----------------------------------------------------------------------------
@@ -31,7 +33,7 @@ public:
 
 public:
 	friend class CRefCountAccessor;
-	friend class CParticleSystemQuery;
+	friend class CParticleProperty;
 
 	// list management
 	CNewParticleEffect *m_pNext;
@@ -67,7 +69,7 @@ public:
 	bool ShouldPerformCullCheck() const;
 	void MarkShouldPerformCullCheck( bool bEnable );
 	CBaseEntity *GetOwner( void ) { return m_hOwner; }
-	void SetOwner( CBaseEntity *pOwner );
+	void SetOwner( CBaseEntity *pOwner ) { m_hOwner = pOwner; }
 	CNewParticleEffect* ReplaceWith( const char *pParticleSystemName );
 
 	static CNewParticleEffect *Create( CBaseEntity *pOwner, const char *pParticleSystemName,
@@ -86,18 +88,13 @@ public:
 														   Vector const &vecAggregatePosition,
 														   const char *pDebugName = NULL,
 														   int nSplitScreenUser = -1 );
-
-	static void RemoveParticleEffect( int nPrecacheIndex );
-
 	virtual int DrawModel( int flags, const RenderableInstance_t &instance );
-
-	bool SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
 
 	void SetDrawOnlyForSplitScreenUser( int nSlot );
 
 	// CParticleCollection overrides
 public:
-	void StopEmission( bool bInfiniteOnly = false, bool bRemoveAllParticles = false, bool bWakeOnStop = false, bool bPlayEndCap = false );
+	void StopEmission( bool bInfiniteOnly = false, bool bRemoveAllParticles = false, bool bWakeOnStop = false );
 	void SetDormant( bool bDormant );
 	void SetControlPoint( int nWhichPoint, const Vector &v );
 	void SetControlPointEntity( int nWhichPoint, CBaseEntity *pEntity );
@@ -175,6 +172,8 @@ protected:
 	Vector		m_vSortOrigin;
 	EHANDLE		m_hOwner;
 	EHANDLE     m_hControlPointOwners[MAX_PARTICLE_CONTROL_POINTS];
+	CParticleProperty *m_pOwningParticleProperty;
+
 
 	// holds the min/max bounds used to manage this thing in the client leaf system
 	Vector		m_LastMin;
@@ -182,7 +181,6 @@ protected:
 
 	int			m_nSplitScreenUser; // -1 means don't care
 	Vector m_vecAggregationCenter;							// origin for aggregation if aggregation enabled
-
 
 private:
 	// Update the reference count.
@@ -195,8 +193,6 @@ private:
 	int			m_RefCount;		// When this goes to zero and the effect has no more active
 								// particles, (and it's dynamically allocated), it will delete itself.
 
-	matrix3x4a_t m_DrawModelMatrix;
-	
 	CNewParticleEffect( const CNewParticleEffect & ); // not defined, not accessible
 };
 
@@ -336,6 +332,7 @@ inline void CNewParticleEffect::MarkShouldPerformCullCheck( bool bEnable )
 	m_bShouldPerformCullCheck = bEnable;
 }
 
+#include "tier0/memdbgon.h"
 inline CNewParticleEffect *CNewParticleEffect::Create( CBaseEntity *pOwner, const char *pParticleSystemName, const char *pDebugName )
 {
 	CNewParticleEffect *pRet = new CNewParticleEffect( pOwner, pParticleSystemName );
@@ -359,6 +356,7 @@ inline CNewParticleEffect *CNewParticleEffect::CreatePrecached( CBaseEntity *pOw
 	pRet->SetDynamicallyAllocated( true );
 	return pRet;
 }
+#include "tier0/memdbgoff.h"
 
 
 //--------------------------------------------------------------------------------

@@ -12,7 +12,7 @@
 #endif
 
 #include "hudelement.h"
-#include <vgui_controls/Panel.h>
+#include <vgui_controls/panel.h>
 
 namespace vgui
 {
@@ -26,7 +26,7 @@ class CHudVehicle : public CHudElement, public vgui::Panel
 {
 	DECLARE_CLASS_SIMPLE( CHudVehicle, vgui::Panel );
 public:
-	explicit CHudVehicle( const char *pElementName );
+	CHudVehicle( const char *pElementName );
 
 	virtual bool	ShouldDraw();
 

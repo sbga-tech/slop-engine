@@ -12,6 +12,12 @@
 
 class CStudioHdr;
 
+#if defined( CLIENT_DLL ) || defined( IFM_DLL )
+#include "animationlayer.h"
+#else
+#include "baseanimatingoverlay.h"
+#endif
+
 // ------------------------------------------------------------------------------------------------ //
 // CSequenceTransitioner declaration.
 // ------------------------------------------------------------------------------------------------ //

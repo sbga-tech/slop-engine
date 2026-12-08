@@ -13,7 +13,7 @@
 #endif
 
 
-#include <vgui_controls/EditablePanel.h>
+#include <vgui_controls/editablepanel.h>
 #include "c_baseentity.h"
 #include "panelmetaclassmgr.h"
 
@@ -29,7 +29,7 @@ struct VGuiScreenInitData_t
 	C_BaseEntity *m_pEntity;
 
 	VGuiScreenInitData_t() : m_pEntity(NULL) {}
-	explicit VGuiScreenInitData_t( C_BaseEntity *pEntity ) : m_pEntity(pEntity) {}
+	VGuiScreenInitData_t( C_BaseEntity *pEntity ) : m_pEntity(pEntity) {}
 };
 
 #define DECLARE_VGUI_SCREEN_FACTORY( _PanelClass, _nameString )	\
@@ -110,8 +110,6 @@ public:
 	C_BasePlayer *GetPlayerOwner( void );
 	bool IsInputOnlyToOwner( void );
 
-	int GetScreenFlags( void ) const;
-
 private:
 	// Vgui screen management
 	void CreateVguiScreen( const char *pTypeName );
@@ -177,10 +175,6 @@ void DeactivateVguiScreen( C_BaseEntity *pVguiScreen );
 // Updates vgui screen button state
 //-----------------------------------------------------------------------------
 void SetVGuiScreenButtonState( C_BaseEntity *pVguiScreen, int nButtonState );
-
-
-// Called at shutdown.
-void ClearKeyValuesCache();
 
 
 #endif // C_VGUISCREEN_H

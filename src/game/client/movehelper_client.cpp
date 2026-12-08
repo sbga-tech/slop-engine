@@ -6,10 +6,10 @@
 //=============================================================================//
 #include "cbase.h"
 #include <stdarg.h>
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "filesystem.h"
 #include "igamemovement.h"
-#include "engine/IEngineTrace.h"
+#include "engine/ienginetrace.h"
 #include "engine/ivmodelinfo.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -28,6 +28,7 @@ public:
 	// touch lists
 	virtual void	ResetTouchList( void );
 	virtual bool	AddToTouched( const trace_t& tr, const Vector& impactvelocity );
+	virtual void	SetGroundNormal( const Vector& groundNormal );
 	virtual void	ProcessImpacts( void );
 
 	// Numbered line printf
@@ -64,6 +65,10 @@ private:
 	CUtlVector<touchlist_t>			m_TouchList;
 
 	CBaseEntity*	m_pHost;
+
+	// TERROR: track collision normal
+	Vector m_collisionNormal;
+	Vector m_groundNormal;
 };	
 
 //-----------------------------------------------------------------------------
@@ -117,6 +122,10 @@ char const* CMoveHelperClient::GetName( EntityHandle_t handle ) const
 void CMoveHelperClient::ResetTouchList( void )
 {
 	m_TouchList.RemoveAll();
+
+	// TERROR: track collision normal
+	m_collisionNormal.Init();
+	m_groundNormal.Init();
 }
 
 //-----------------------------------------------------------------------------
@@ -127,8 +136,11 @@ bool CMoveHelperClient::AddToTouched( const trace_t& tr, const Vector& impactvel
 {
 	int i;
 
+	// TERROR: track collision normal
+	m_collisionNormal += tr.plane.normal;
+
 	// Look for duplicates
-	for (i = 0; i < m_TouchList.Count(); i++)
+	for (i = 0; i < m_TouchList.Size(); i++)
 	{
 		if (m_TouchList[i].trace.m_pEnt == tr.m_pEnt)
 		{
@@ -143,6 +155,15 @@ bool CMoveHelperClient::AddToTouched( const trace_t& tr, const Vector& impactvel
 	return true;
 }
 
+//-----------------------------------------------------------------------------
+// When the ground is hit, update the normal
+//-----------------------------------------------------------------------------
+
+void CMoveHelperClient::SetGroundNormal( const Vector& groundNormal )
+{
+	m_groundNormal = groundNormal;
+}
+
 void CMoveHelperClient::ProcessImpacts( void )
 {
 	m_pHost->PhysicsTouchTriggers();
@@ -155,9 +176,12 @@ void CMoveHelperClient::ProcessImpacts( void )
 	Vector vel = m_pHost->GetAbsVelocity();
 
 	// Touch other objects that were intersected during the movement.
-	for (int i = 0 ; i < m_TouchList.Count(); i++)
+	for (int i = 0 ; i < m_TouchList.Size(); i++)
 	{
 		// Run the impact function as if we had run it during movement.
+		if ( !m_TouchList[i].trace.m_pEnt )
+			continue;
+
 		C_BaseEntity *entity = ClientEntityList().GetEnt( m_TouchList[i].trace.m_pEnt->entindex() );
 		if ( !entity )
 			continue;
@@ -178,6 +202,22 @@ void CMoveHelperClient::ProcessImpacts( void )
 
 	// Restore the velocity
 	m_pHost->SetAbsVelocity( vel );
+
+	// TERROR: track collision normal
+	C_BasePlayer *pPlayer = m_pHost->IsPlayer() ? assert_cast< C_BasePlayer* >( m_pHost ) : NULL;
+	if ( pPlayer )
+	{
+		if ( !m_collisionNormal.IsZero() )
+		{
+			m_collisionNormal.NormalizeInPlace();
+			pPlayer->m_movementCollisionNormal = m_collisionNormal;
+		}
+
+		if ( !m_groundNormal.IsZero() )
+		{
+			pPlayer->m_groundNormal = m_groundNormal;
+		}
+	}
 
 	// So no stuff is ever left over, sigh...
 	ResetTouchList();

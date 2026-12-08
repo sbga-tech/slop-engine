@@ -29,7 +29,7 @@ public:
 	void OnDataChanged(DataUpdateType_t updateType);
 	bool ShouldDraw();
 
-	virtual void Update(C_BasePlayer *pPlayer, float ccScale);
+	void Update(C_BasePlayer *pPlayer, float ccScale);
 	
 	bool IsMaster() const { return m_bMaster; }
 	bool IsClientSide() const;
@@ -37,13 +37,7 @@ public:
 
 	void EnableOnClient( bool bEnable, bool bSkipFade = false );
 
-	Vector GetOrigin();
-	float  GetMinFalloff();
-	float  GetMaxFalloff();
-
-	void   SetWeight( float fWeight );
-
-protected:
+private:
 	void StartFade( int nSplitScreenSlot, float flDuration );
 	float GetFadeRatio( int nSplitScreenSlot ) const;
 	bool IsFadeTimeElapsed( int nSplitScreenSlot ) const;

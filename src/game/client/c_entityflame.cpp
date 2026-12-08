@@ -140,8 +140,23 @@ bool C_EntityFlame::Simulate( void )
 		dl->radius = random->RandomFloat(400,431);
 		dl->die = gpGlobals->curtime + 0.001;
 	}
-
 #endif // HL2_EPISODIC 
+
+#ifdef TERROR
+	C_BaseEntity *pEntity = m_hEntAttached;
+	if ( pEntity && !pEntity->IsAbleToHaveFireEffect() )
+		return true;
+
+	dlight_t *el = effects->CL_AllocElight( index );
+	el->origin = GetAbsOrigin();
+	el->origin[2] += 64;
+	el->color.r = 254;
+	el->color.g = 100;
+	el->color.b = 10;
+	el->radius = random->RandomFloat(48,96);
+	el->die = gpGlobals->curtime + 0.001f;
+	el->color.exponent = 5;
+#endif // TERROR
 
 	return true;
 }
@@ -152,5 +167,5 @@ bool C_EntityFlame::Simulate( void )
 void C_EntityFlame::ClientThink( void )
 {
 	StopEffect();
-	Release();
+	UTIL_Remove(this);
 }

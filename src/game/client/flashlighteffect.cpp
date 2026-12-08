@@ -15,11 +15,15 @@
 #include "tier1/keyvalues.h"
 #include "toolframework_client.h"
 
+#ifdef TERROR
+#include "clientterrorplayer.h"
+#endif
+
 #ifdef HL2_CLIENT_DLL
 #include "c_basehlplayer.h"
 #endif // HL2_CLIENT_DLL
 
-#if defined( _GAMECONSOLE )
+#if defined( _X360 )
 extern ConVar r_flashlightdepthres;
 #else
 extern ConVar r_flashlightdepthres;
@@ -47,9 +51,15 @@ static ConVar r_flashlightshadowatten( "r_flashlightshadowatten", "0.35", FCVAR_
 static ConVar r_flashlightladderdist( "r_flashlightladderdist", "40.0", FCVAR_CHEAT );
 static ConVar r_flashlight_topdown( "r_flashlight_topdown", "0" );
 
+#ifdef TERROR
+static ConVar r_flashlightnearoffsetscale( "r_flashlightnearoffsetscale", "0.3", FCVAR_CHEAT );
+static ConVar r_flashlighttracedistcutoff( "r_flashlighttracedistcutoff", "32", FCVAR_CHEAT );
+#else
 static ConVar r_flashlightnearoffsetscale( "r_flashlightnearoffsetscale", "1.0", FCVAR_CHEAT );
-static ConVar r_flashlighttracedistcutoff( "r_flashlighttracedistcutoff", "128" );
+static ConVar r_flashlighttracedistcutoff( "r_flashlighttracedistcutoff", "128", FCVAR_CHEAT );
+#endif
 static ConVar r_flashlightbacktraceoffset( "r_flashlightbacktraceoffset", "0.4", FCVAR_CHEAT );
+static ConVar r_flashlighttracedistwatercutoff( "r_flashlighttracedistwatercutoff", "80", FCVAR_CHEAT );
 
 //-----------------------------------------------------------------------------
 CFlashlightEffectManager & FlashlightEffectManager( int32 nSplitscreenPlayerOverride )
@@ -90,7 +100,7 @@ CFlashlightEffect::CFlashlightEffect(int nEntIndex, const char *pszTextureName, 
 	m_bIsOn = false;
 
 	UpdateFlashlightTexture( pszTextureName );
-	m_MuzzleFlashTexture.Init( "effects/flashlight_freezecam", TEXTURE_GROUP_OTHER, true, TEXTUREFLAGS_SRGB );
+	m_MuzzleFlashTexture.Init( "effects/muzzleflash_light", TEXTURE_GROUP_OTHER, true, TEXTUREFLAGS_SRGB );
 }
 
 
@@ -141,10 +151,6 @@ public:
 	{
 		m_pPlayer = pPlayer;
 		m_bSkipPlayers = !bTracePlayers;
-
-		{
-			m_pLowerBody = NULL;
-		}
 	}
 
 	virtual bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
@@ -157,7 +163,6 @@ public:
 
 		if ( ( ToBaseViewModel( pEntity ) != NULL ) ||
 			 pEntity == m_pPlayer ||
-			 pEntity == m_pLowerBody ||
 			 ( m_bSkipPlayers && pEntity->IsPlayer() ) ||
 			 pEntity->GetCollisionGroup() == COLLISION_GROUP_DEBRIS ||
 			 pEntity->GetCollisionGroup() == COLLISION_GROUP_INTERACTIVE_DEBRIS )
@@ -170,7 +175,6 @@ public:
 
 private:
 	C_BaseEntity *m_pPlayer;
-	C_BaseEntity *m_pLowerBody;
 	bool m_bSkipPlayers;
 };
 
@@ -230,7 +234,7 @@ void CFlashlightEffect::UpdateLightTopDown(const Vector &vecPos, const Vector &v
 	state.m_Color[3] = r_flashlightambient.GetFloat();
 	state.m_NearZ = r_flashlightnear.GetFloat() + m_flCurrentPullBackDist;		// Push near plane out so that we don't clip the world when the flashlight pulls back 
 	state.m_FarZ = state.m_FarZAtten = r_flashlightfar.GetFloat();	// Strictly speaking, these are different, but the game can treat them the same
-	state.m_bEnableShadows = state.m_bEnableShadows && r_flashlightdepthtexture.GetBool();
+	state.m_bEnableShadows = r_flashlightdepthtexture.GetBool();
 	state.m_flShadowMapResolution = r_flashlightdepthres.GetInt();
 
 	state.m_pSpotlightTexture = m_FlashlightTexture;
@@ -281,6 +285,10 @@ void CFlashlightEffect::UpdateLight(	int nEntIdx, const Vector &vecPos, const Ve
 {
 	VPROF_BUDGET( __FUNCTION__, VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
 
+	if ( !m_bIsOn )
+	{
+//		return;
+	}
 
 	if ( r_flashlight_topdown.GetBool() )
 	{
@@ -368,7 +376,6 @@ void CFlashlightEffect::UpdateLight(	int nEntIdx, const Vector &vecPos, const Ve
 	if ( pFlashlightTexture )
 	{
 		state.m_pSpotlightTexture = pFlashlightTexture;
-		state.m_pProjectedMaterial = NULL;
 	}
 
 	if( m_FlashlightHandle == CLIENTSHADOW_INVALID_HANDLE )
@@ -515,7 +522,6 @@ bool CFlashlightEffect::UpdateDefaultFlashlightState( FlashlightState_t& state, 
 	if ( m_bMuzzleFlashEnabled )
 	{
 		state.m_pSpotlightTexture = m_MuzzleFlashTexture;
-		state.m_pProjectedMaterial = NULL;
 		state.m_Color[0] = m_flMuzzleFlashBrightness;
 		state.m_Color[1] = m_flMuzzleFlashBrightness;
 		state.m_Color[2] = m_flMuzzleFlashBrightness;
@@ -523,7 +529,6 @@ bool CFlashlightEffect::UpdateDefaultFlashlightState( FlashlightState_t& state, 
 	else
 	{
 		state.m_pSpotlightTexture = m_FlashlightTexture;
-		state.m_pProjectedMaterial = NULL;
 	}
 
 	state.m_nSpotlightTextureFrame = 0;
@@ -598,7 +603,8 @@ bool CFlashlightEffect::ComputeLightPosAndOrientation( const Vector &vecPos, con
 		Vector vecPlayerEyePos = pPlayer->GetRenderOrigin() + pPlayer->GetViewOffset();
 
 		trace_t pmOriginTrace;
-		UTIL_TraceHull( vecPlayerEyePos, vOrigin, Vector(-2, -2, -2), Vector(2, 2, 2), ( MASK_SOLID & ~(CONTENTS_HITBOX) ) | CONTENTS_WINDOW | CONTENTS_GRATE, &traceFilter, &pmOriginTrace );//1
+		uint32 nTraceMask = ( MASK_SOLID & ~(CONTENTS_HITBOX) ) | CONTENTS_WINDOW | CONTENTS_GRATE;
+		UTIL_TraceHull( vecPlayerEyePos, vOrigin, Vector(-2, -2, -2), Vector(2, 2, 2), nTraceMask, &traceFilter, &pmOriginTrace );//1
 
 		if ( bDebugVis )
 		{
@@ -633,7 +639,7 @@ bool CFlashlightEffect::ComputeLightPosAndOrientation( const Vector &vecPos, con
 	// Now do a trace along the flashlight direction to ensure there is nothing within range to pull back from
 	int iMask = MASK_OPAQUE_AND_NPCS;
 	iMask &= ~CONTENTS_HITBOX;
-	iMask |= CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_IGNORE_NODRAW_OPAQUE;
+	iMask |= CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_WATER | CONTENTS_IGNORE_NODRAW_OPAQUE;
 
 	Vector vTarget = vOrigin + vecForward * r_flashlightfar.GetFloat();
 
@@ -658,7 +664,32 @@ bool CFlashlightEffect::ComputeLightPosAndOrientation( const Vector &vecPos, con
 	AssertFloatEquals( DotProduct( vRight, vUp  ), 0.0f, 1e-3 );
 
 	trace_t pmDirectionTrace;
-	UTIL_TraceHull( vOrigin, vTarget, Vector( -1.5, -1.5, -1.5 ), Vector( 1.5, 1.5, 1.5 ), iMask, &traceFilter, &pmDirectionTrace );//.5
+	UTIL_TraceHull( vOrigin, vTarget, Vector( -1.5, -1.5, -1.5 ), Vector( 1.5, 1.5, 1.5 ), iMask, &traceFilter, &pmDirectionTrace );
+
+	bool bHitWater = false;
+	if ( pmDirectionTrace.startsolid )
+	{
+		// This can happen when the flashlight is under water
+		pmDirectionTrace.endpos = vOrigin;
+		bHitWater = true;
+	}
+
+	bHitWater = bHitWater || ( ( pmDirectionTrace.contents & CONTENTS_WATER ) != 0 );
+
+	if ( bHitWater )
+	{
+		// Do another trace ignoring water. Use the difference in trace length to pull the flashlight back further.
+		trace_t noWaterTrace;
+		iMask &= ~CONTENTS_WATER;
+		UTIL_TraceHull( vOrigin, vTarget, Vector( -1.5, -1.5, -1.5 ), Vector( 1.5, 1.5, 1.5 ), iMask, &traceFilter, &noWaterTrace );
+		float32 flDistanceThroughWater = ( noWaterTrace.endpos - pmDirectionTrace.endpos ).Length();
+		flDistCutoff += flDistanceThroughWater;
+		flDistCutoff = MIN( r_flashlighttracedistwatercutoff.GetFloat(), flDistCutoff );
+		if ( bDebugVis )
+		{
+			debugoverlay->AddBoxOverlay( noWaterTrace.endpos, Vector( -3, -3, -3 ), Vector( 3, 3, 3 ), QAngle( 0, 0, 0 ), 255, 0, 0, 16, 0 );
+		}
+	}
 
 	if ( bDebugVis )
 	{
@@ -680,6 +711,7 @@ bool CFlashlightEffect::ComputeLightPosAndOrientation( const Vector &vecPos, con
 		if ( !bPlayerOnLadder )
 		{
 			trace_t pmBackTrace;
+			iMask &= ~CONTENTS_WATER;
 			// start the trace away from the actual trace origin a bit, to avoid getting stuck on small, close "lips"
 			UTIL_TraceHull( vOrigin - vDir * ( flDistCutoff * r_flashlightbacktraceoffset.GetFloat() ), vOrigin - vDir * ( flPullBackDist - flEpsilon ),
 				Vector( -1.5f, -1.5f, -1.5f ), Vector( 1.5f, 1.5f, 1.5f ), iMask, &traceFilter, &pmBackTrace );
@@ -784,7 +816,6 @@ void CHeadlightEffect::UpdateLight( const Vector &vecPos, const Vector &vecDir, 
 	state.m_FarZ = r_flashlightfar.GetFloat();
 	state.m_bEnableShadows = true;
 	state.m_pSpotlightTexture = m_FlashlightTexture;
-	state.m_pProjectedMaterial = NULL;
 	state.m_nSpotlightTextureFrame = 0;
 	
 	if( GetFlashlightHandle() == CLIENTSHADOW_INVALID_HANDLE )

@@ -12,6 +12,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+#ifndef TERROR
 IMPLEMENT_CLIENTCLASS_DT( C_Tesla, DT_Tesla, CTesla )
 	RecvPropString( RECVINFO( m_SoundName ) ),
 	RecvPropString( RECVINFO( m_iszSpriteName ) )
@@ -62,4 +63,4 @@ void C_Tesla::ClientThink()
 	SetNextClientThink( CLIENT_THINK_NEVER );
 }
 
-
+#endif

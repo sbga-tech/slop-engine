@@ -16,7 +16,7 @@
 #include "engine/ivdebugoverlay.h"
 #include "iviewrender_beams.h"
 #include "fx.h"
-#include "IEffects.h"
+#include "ieffects.h"
 #include "c_entitydissolve.h"
 #include "movevars_shared.h"
 #include "precache_register.h"
@@ -24,13 +24,14 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-ConVar cl_portal_use_new_dissolve( "cl_portal_use_new_dissolve", "1", FCVAR_CHEAT, "Use new dissolve effect" );
-
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectBuild )
+#ifndef TERROR
 PRECACHE( MATERIAL,"effects/tesla_glow_noz" )
+#endif
 PRECACHE( MATERIAL,"effects/spark" )
+#ifndef TERROR
 PRECACHE( MATERIAL,"effects/combinemuzzle2" )
-PRECACHE( PARTICLE_SYSTEM, "dissolve" )
+#endif
 PRECACHE_REGISTER_END()
 
 //-----------------------------------------------------------------------------
@@ -52,14 +53,12 @@ END_RECV_TABLE()
 extern PMaterialHandle g_Material_Spark;
 PMaterialHandle g_Material_AR2Glow = NULL;
 
-
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CEG_NOINLINE C_EntityDissolve::C_EntityDissolve( void )
+C_EntityDissolve::C_EntityDissolve( void )
 {
 	m_bLinkedToServerEnt = true;
-	CEG_PROTECT_MEMBER_FUNCTION( C_EntityDissolve_C_EntityDissolve );
 	m_pController = NULL;
 	m_bCoreExplode = false;
 }
@@ -90,8 +89,6 @@ void C_EntityDissolve::OnDataChanged( DataUpdateType_t updateType )
 	{
 		m_flNextSparkTime = m_flStartTime;
 		SetNextClientThink( CLIENT_THINK_ALWAYS );
-		if ( cl_portal_use_new_dissolve.GetBool() )
-			DispatchParticleEffect( "dissolve", PATTACH_ABSORIGIN_FOLLOW, GetMoveParent() );
 	}
 }
 
@@ -473,8 +470,6 @@ float C_EntityDissolve::GetFadeOutPercentage( void )
 	{
 		dt -= m_flFadeOutStart;
 		
-		RANDOM_CEG_TEST_SECRET();
-
 		if ( dt > m_flFadeOutLength )
 			return 0.0f;
 		
@@ -555,7 +550,7 @@ void C_EntityDissolve::ClientThink( void )
 		// because when the server says to destroy it, the client won't be able to find it.
 		// ClientEntityList().RemoveEntity( GetClientHandle() );
 
-		::partition->Remove( PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS, CollisionProp()->GetPartitionHandle() );
+		partition->Remove( PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS, CollisionProp()->GetPartitionHandle() );
 
 		RemoveFromLeafSystem();
 
@@ -563,14 +558,13 @@ void C_EntityDissolve::ClientThink( void )
 		//Adrian: I'll assume we don't need the ragdoll either so I'll remove that too.
 		if ( m_bLinkedToServerEnt == false )
 		{
-			Release();
-
 			C_ClientRagdoll *pRagdoll = dynamic_cast <C_ClientRagdoll *> ( pAnimating );
 
 			if ( pRagdoll )
 			{
 				pRagdoll->ReleaseRagdoll();
 			}
+			UTIL_Remove( this );
 		}
 	}
 }
@@ -582,203 +576,200 @@ void C_EntityDissolve::ClientThink( void )
 //-----------------------------------------------------------------------------
 int C_EntityDissolve::DrawModel( int flags, const RenderableInstance_t &instance )
 {
-	if ( !cl_portal_use_new_dissolve.GetBool() )
+	// See if we should draw
+	if ( gpGlobals->frametime == 0 || m_bReadyToDraw == false )
+		return 0;
+
+	C_BaseAnimating *pAnimating = GetMoveParent() ? GetMoveParent()->GetBaseAnimating() : NULL;
+	if ( pAnimating == NULL )
+		return 0;
+
+	matrix3x4_t	*hitboxbones[MAXSTUDIOBONES];
+	if ( pAnimating->HitboxToWorldTransforms( hitboxbones ) == false )
+		return 0;
+
+	studiohdr_t *pStudioHdr = modelinfo->GetStudiomodel( pAnimating->GetModel() );
+	if ( pStudioHdr == NULL )
+		return false;
+
+	mstudiohitboxset_t *set = pStudioHdr->pHitboxSet( pAnimating->GetHitboxSet() );
+	if ( set == NULL )
+		return false;
+
+	// Make sure the emitter is setup properly
+	SetupEmitter();
+	
+	// Get fade percentages for the effect
+	float fadeInPerc = GetFadeInPercentage();
+	float fadeOutPerc = GetFadeOutPercentage();
+
+	float fadePerc = ( fadeInPerc >= 1.0f ) ? fadeOutPerc : fadeInPerc;
+
+	Vector vecSkew = vec3_origin;
+
+	// Do extra effects under certain circumstances
+	if ( ( fadePerc < 0.99f ) && ( (m_nDissolveType == ENTITY_DISSOLVE_ELECTRICAL) || (m_nDissolveType == ENTITY_DISSOLVE_ELECTRICAL_LIGHT) ) )
 	{
-		// See if we should draw
-		if ( gpGlobals->frametime == 0 || m_bReadyToDraw == false )
-			return 0;
+		DoSparks( set, hitboxbones );
+	}
 
-		C_BaseAnimating *pAnimating = GetMoveParent() ? GetMoveParent()->GetBaseAnimating() : NULL;
-		if ( pAnimating == NULL )
-			return 0;
+	// Skew the particles in front or in back of their targets
+	vecSkew = CurrentViewForward() * ( 8.0f - ( ( 1.0f - fadePerc ) * 32.0f ) );
 
-		matrix3x4_t	*hitboxbones[MAXSTUDIOBONES];
-		if ( pAnimating->HitboxToWorldTransforms( hitboxbones ) == false )
-			return 0;
+	float spriteScale = ( ( gpGlobals->curtime - m_flStartTime ) / m_flFadeOutLength );
+	spriteScale = clamp( spriteScale, 0.75f, 1.0f );
 
-		studiohdr_t *pStudioHdr = modelinfo->GetStudiomodel( pAnimating->GetModel() );
-		if ( pStudioHdr == NULL )
-			return false;
+	// Cache off this material reference
+	if ( g_Material_Spark == NULL )
+	{
+		g_Material_Spark = ParticleMgr()->GetPMaterial( "effects/spark" );
+	}
 
-		mstudiohitboxset_t *set = pStudioHdr->pHitboxSet( pAnimating->GetHitboxSet() );
-		if ( set == NULL )
-			return false;
+	if ( g_Material_AR2Glow == NULL )
+	{
+		g_Material_AR2Glow = ParticleMgr()->GetPMaterial( "effects/combinemuzzle2" );
+	}
 
-		// Make sure the emitter is setup properly
-		SetupEmitter();
+	SimpleParticle *sParticle;
 
-		// Get fade percentages for the effect
-		float fadeInPerc = GetFadeInPercentage();
-		float fadeOutPerc = GetFadeOutPercentage();
+	for ( int i = 0; i < set->numhitboxes; ++i )
+	{
+		Vector vecAbsOrigin, xvec, yvec;
+		mstudiobbox_t *pBox = set->pHitbox(i);
+		ComputeRenderInfo( pBox, *hitboxbones[pBox->bone], &vecAbsOrigin, &xvec, &yvec );
 
-		float fadePerc = ( fadeInPerc >= 1.0f ) ? fadeOutPerc : fadeInPerc;
+		Vector offset;
+		Vector	xDir, yDir;
 
-		Vector vecSkew = vec3_origin;
+		xDir = xvec;
+		float xScale = VectorNormalize( xDir ) * 0.75f;
 
-		// Do extra effects under certain circumstances
-		if ( ( fadePerc < 0.99f ) && ( (m_nDissolveType == ENTITY_DISSOLVE_ELECTRICAL) || (m_nDissolveType == ENTITY_DISSOLVE_ELECTRICAL_LIGHT) ) )
+		yDir = yvec;
+		float yScale = VectorNormalize( yDir ) * 0.75f;
+
+		int numParticles = clamp( 3.0f * fadePerc, 0, 3 );
+
+		int iTempParts = 2;
+
+		if ( m_nDissolveType == ENTITY_DISSOLVE_CORE )
 		{
-			DoSparks( set, hitboxbones );
+			if ( m_bCoreExplode == true )
+			{
+				numParticles = 15;
+				iTempParts = 20;
+			}
 		}
 
-		// Skew the particles in front or in back of their targets
-		vecSkew = CurrentViewForward() * ( 8.0f - ( ( 1.0f - fadePerc ) * 32.0f ) );
-
-		float spriteScale = ( ( gpGlobals->curtime - m_flStartTime ) / m_flFadeOutLength );
-		spriteScale = clamp( spriteScale, 0.75f, 1.0f );
-
-		// Cache off this material reference
-		if ( g_Material_Spark == NULL )
+		for ( int j = 0; j < iTempParts; j++ )
 		{
-			g_Material_Spark = ParticleMgr()->GetPMaterial( "effects/spark" );
+			// Skew the origin
+			offset = xDir * Helper_RandomFloat( -xScale*0.5f, xScale*0.5f ) + yDir * Helper_RandomFloat( -yScale*0.5f, yScale*0.5f );
+			offset += vecSkew;
+
+			if ( random->RandomInt( 0, 2 ) != 0 )
+				continue;
+
+			sParticle = (SimpleParticle *) m_pEmitter->AddParticle( sizeof(SimpleParticle), g_Material_Spark, vecAbsOrigin + offset );
+			
+			if ( sParticle == NULL )
+				return 1;
+
+			sParticle->m_vecVelocity	= Vector( Helper_RandomFloat( -4.0f, 4.0f ), Helper_RandomFloat( -4.0f, 4.0f ), Helper_RandomFloat( 16.0f, 64.0f ) );
+			
+			if ( m_nDissolveType == ENTITY_DISSOLVE_CORE )
+			{
+				if ( m_bCoreExplode == true )
+				{
+					Vector vDirection = (vecAbsOrigin + offset) - m_vDissolverOrigin;
+					VectorNormalize( vDirection );
+					sParticle->m_vecVelocity = vDirection * m_nMagnitude;
+				}
+			}
+
+			if ( sParticle->m_vecVelocity.z > 0 )
+			{
+				sParticle->m_uchStartSize	= random->RandomFloat( 4, 6 ) * spriteScale;
+			}
+			else
+			{
+				sParticle->m_uchStartSize	= 2 * spriteScale;
+			}
+
+			sParticle->m_flDieTime = random->RandomFloat( 0.4f, 0.5f );
+			
+			// If we're the last particles, last longer
+			if ( numParticles == 0 )
+			{
+				sParticle->m_flDieTime *= 2.0f;
+				sParticle->m_uchStartSize = 2 * spriteScale;
+				sParticle->m_flRollDelta	= Helper_RandomFloat( -4.0f, 4.0f );
+
+				if ( m_nDissolveType == ENTITY_DISSOLVE_CORE )
+				{
+					if ( m_bCoreExplode == true )
+					{
+						sParticle->m_flDieTime *= 2.0f;
+						sParticle->m_flRollDelta	= Helper_RandomFloat( -1.0f, 1.0f );
+					}
+				}
+			}
+			else
+			{
+				sParticle->m_flRollDelta	= Helper_RandomFloat( -8.0f, 8.0f );
+			}
+			
+			sParticle->m_flLifetime		= 0.0f;
+
+			sParticle->m_flRoll			= Helper_RandomInt( 0, 360 );
+
+			float alpha = 255;
+
+			sParticle->m_uchColor[0]	= alpha;
+			sParticle->m_uchColor[1]	= alpha;
+			sParticle->m_uchColor[2]	= alpha;
+			sParticle->m_uchStartAlpha	= alpha;
+			sParticle->m_uchEndAlpha	= 0;
+			sParticle->m_uchEndSize		= 0;
 		}
-
-		if ( g_Material_AR2Glow == NULL )
+			
+		for ( int j = 0; j < numParticles; j++ )
 		{
-			g_Material_AR2Glow = ParticleMgr()->GetPMaterial( "effects/combinemuzzle2" );
-		}
+			offset = xDir * Helper_RandomFloat( -xScale*0.5f, xScale*0.5f ) + yDir * Helper_RandomFloat( -yScale*0.5f, yScale*0.5f );
+			offset += vecSkew;
 
-		SimpleParticle *sParticle;
+			sParticle = (SimpleParticle *) m_pEmitter->AddParticle( sizeof(SimpleParticle), g_Material_AR2Glow, vecAbsOrigin + offset );
 
-		for ( int i = 0; i < set->numhitboxes; ++i )
-		{
-			Vector vecAbsOrigin, xvec, yvec;
-			mstudiobbox_t *pBox = set->pHitbox(i);
-			ComputeRenderInfo( pBox, *hitboxbones[pBox->bone], &vecAbsOrigin, &xvec, &yvec );
+			if ( sParticle == NULL )
+				return 1;
+			
+			sParticle->m_vecVelocity	= Vector( Helper_RandomFloat( -4.0f, 4.0f ), Helper_RandomFloat( -4.0f, 4.0f ), Helper_RandomFloat( -64.0f, 128.0f ) );
+			sParticle->m_uchStartSize	= random->RandomFloat( 8, 12 ) * spriteScale;
+			sParticle->m_flDieTime		= 0.1f;
+			sParticle->m_flLifetime		= 0.0f;
 
-			Vector offset;
-			Vector	xDir, yDir;
+			sParticle->m_flRoll			= Helper_RandomInt( 0, 360 );
+			sParticle->m_flRollDelta	= Helper_RandomFloat( -2.0f, 2.0f );
 
-			xDir = xvec;
-			float xScale = VectorNormalize( xDir ) * 0.75f;
+			float alpha = 255;
 
-			yDir = yvec;
-			float yScale = VectorNormalize( yDir ) * 0.75f;
-
-			int numParticles = clamp( 3.0f * fadePerc, 0, 3 );
-
-			int iTempParts = 2;
+			sParticle->m_uchColor[0]	= alpha;
+			sParticle->m_uchColor[1]	= alpha;
+			sParticle->m_uchColor[2]	= alpha;
+			sParticle->m_uchStartAlpha	= alpha;
+			sParticle->m_uchEndAlpha	= 0;
+			sParticle->m_uchEndSize		= 0;
 
 			if ( m_nDissolveType == ENTITY_DISSOLVE_CORE )
 			{
 				if ( m_bCoreExplode == true )
 				{
-					numParticles = 15;
-					iTempParts = 20;
-				}
-			}
+					Vector vDirection = (vecAbsOrigin + offset) - m_vDissolverOrigin;
 
-			for ( int j = 0; j < iTempParts; j++ )
-			{
-				// Skew the origin
-				offset = xDir * Helper_RandomFloat( -xScale*0.5f, xScale*0.5f ) + yDir * Helper_RandomFloat( -yScale*0.5f, yScale*0.5f );
-				offset += vecSkew;
+					VectorNormalize( vDirection );
 
-				if ( random->RandomInt( 0, 2 ) != 0 )
-					continue;
+					sParticle->m_vecVelocity = vDirection * m_nMagnitude;
 
-				sParticle = (SimpleParticle *) m_pEmitter->AddParticle( sizeof(SimpleParticle), g_Material_Spark, vecAbsOrigin + offset );
-
-				if ( sParticle == NULL )
-					return 1;
-
-				sParticle->m_vecVelocity	= Vector( Helper_RandomFloat( -4.0f, 4.0f ), Helper_RandomFloat( -4.0f, 4.0f ), Helper_RandomFloat( 16.0f, 64.0f ) );
-
-				if ( m_nDissolveType == ENTITY_DISSOLVE_CORE )
-				{
-					if ( m_bCoreExplode == true )
-					{
-						Vector vDirection = (vecAbsOrigin + offset) - m_vDissolverOrigin;
-						VectorNormalize( vDirection );
-						sParticle->m_vecVelocity = vDirection * m_nMagnitude;
-					}
-				}
-
-				if ( sParticle->m_vecVelocity.z > 0 )
-				{
-					sParticle->m_uchStartSize	= random->RandomFloat( 4, 6 ) * spriteScale;
-				}
-				else
-				{
-					sParticle->m_uchStartSize	= 2 * spriteScale;
-				}
-
-				sParticle->m_flDieTime = random->RandomFloat( 0.4f, 0.5f );
-
-				// If we're the last particles, last longer
-				if ( numParticles == 0 )
-				{
-					sParticle->m_flDieTime *= 2.0f;
-					sParticle->m_uchStartSize = 2 * spriteScale;
-					sParticle->m_flRollDelta	= Helper_RandomFloat( -4.0f, 4.0f );
-
-					if ( m_nDissolveType == ENTITY_DISSOLVE_CORE )
-					{
-						if ( m_bCoreExplode == true )
-						{
-							sParticle->m_flDieTime *= 2.0f;
-							sParticle->m_flRollDelta	= Helper_RandomFloat( -1.0f, 1.0f );
-						}
-					}
-				}
-				else
-				{
-					sParticle->m_flRollDelta	= Helper_RandomFloat( -8.0f, 8.0f );
-				}
-
-				sParticle->m_flLifetime		= 0.0f;
-
-				sParticle->m_flRoll			= Helper_RandomInt( 0, 360 );
-
-				float alpha = 255;
-
-				sParticle->m_uchColor[0]	= alpha;
-				sParticle->m_uchColor[1]	= alpha;
-				sParticle->m_uchColor[2]	= alpha;
-				sParticle->m_uchStartAlpha	= alpha;
-				sParticle->m_uchEndAlpha	= 0;
-				sParticle->m_uchEndSize		= 0;
-			}
-
-			for ( int j = 0; j < numParticles; j++ )
-			{
-				offset = xDir * Helper_RandomFloat( -xScale*0.5f, xScale*0.5f ) + yDir * Helper_RandomFloat( -yScale*0.5f, yScale*0.5f );
-				offset += vecSkew;
-
-				sParticle = (SimpleParticle *) m_pEmitter->AddParticle( sizeof(SimpleParticle), g_Material_AR2Glow, vecAbsOrigin + offset );
-
-				if ( sParticle == NULL )
-					return 1;
-
-				sParticle->m_vecVelocity	= Vector( Helper_RandomFloat( -4.0f, 4.0f ), Helper_RandomFloat( -4.0f, 4.0f ), Helper_RandomFloat( -64.0f, 128.0f ) );
-				sParticle->m_uchStartSize	= random->RandomFloat( 8, 12 ) * spriteScale;
-				sParticle->m_flDieTime		= 0.1f;
-				sParticle->m_flLifetime		= 0.0f;
-
-				sParticle->m_flRoll			= Helper_RandomInt( 0, 360 );
-				sParticle->m_flRollDelta	= Helper_RandomFloat( -2.0f, 2.0f );
-
-				float alpha = 255;
-
-				sParticle->m_uchColor[0]	= alpha;
-				sParticle->m_uchColor[1]	= alpha;
-				sParticle->m_uchColor[2]	= alpha;
-				sParticle->m_uchStartAlpha	= alpha;
-				sParticle->m_uchEndAlpha	= 0;
-				sParticle->m_uchEndSize		= 0;
-
-				if ( m_nDissolveType == ENTITY_DISSOLVE_CORE )
-				{
-					if ( m_bCoreExplode == true )
-					{
-						Vector vDirection = (vecAbsOrigin + offset) - m_vDissolverOrigin;
-
-						VectorNormalize( vDirection );
-
-						sParticle->m_vecVelocity = vDirection * m_nMagnitude;
-
-						sParticle->m_flDieTime		= 0.5f;
-					}
+					sParticle->m_flDieTime		= 0.5f;
 				}
 			}
 		}

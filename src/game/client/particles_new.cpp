@@ -18,27 +18,14 @@
 #include "vprof.h"
 #include "datacache/iresourceaccesscontrol.h"
 #include "tier2/tier2.h"
-#include "viewrender.h"
-
-#if defined( CSTRIKE15 )
-#include "c_cs_player.h"
-#endif
-
-#if defined( PORTAL )
-#include "c_portal_player.h"
-#endif
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
-#ifdef PORTAL
-#include "portalrender.h"
-#endif
-
 
 extern ConVar cl_particleeffect_aabb_buffer;
 extern ConVar cl_particles_show_bbox;
-ConVar cl_particles_show_controlpoints( "cl_particles_show_controlpoints", "0", FCVAR_CHEAT );
+
 
 //-----------------------------------------------------------------------------
 // Constructor, destructor
@@ -82,7 +69,7 @@ CNewParticleEffect::CNewParticleEffect( CBaseEntity *pOwner, int nPrecacheIndex 
 			// This is the error effect
 			pDef = g_pParticleSystemMgr->FindParticleSystem( "error" );
 		}
-	} 
+	}
 
 	Init( pDef );
 	Construct();
@@ -94,8 +81,6 @@ CNewParticleEffect *CNewParticleEffect::CreateOrAggregate( CBaseEntity *pOwner, 
 																	 Vector const &vecAggregatePosition, const char *pDebugName,
 																	 int nSplitScreenSlot )
 {
-	if (!pDef) { return NULL; }
-
 	CNewParticleEffect *pAggregateTarget = NULL;
 	// see if we should aggregate
 	bool bCanAggregate = ( pOwner == NULL ) && ( pDef->m_flAggregateRadius > 0.0 ) && ( cl_aggregate_particles.GetInt() != 0 );
@@ -107,6 +92,8 @@ CNewParticleEffect *CNewParticleEffect::CreateOrAggregate( CBaseEntity *pOwner, 
 			float flAggregateDistSqr =  ( pDefFallback->m_flAggregateRadius * pDefFallback->m_flAggregateRadius ) + 0.1;
 			for( CParticleCollection *pSystem = pDefFallback->FirstCollection(); pSystem; pSystem = pSystem->GetNextCollectionUsingSameDef() )
 			{
+				if ( pSystem->m_pParent )					// never aggregate with children!!!!
+					continue;
 				CNewParticleEffect *pEffectCheck = static_cast<CNewParticleEffect *>( pSystem );
 				if ( ! pEffectCheck->m_bDisableAggregation )
 				{
@@ -134,6 +121,7 @@ CNewParticleEffect *CNewParticleEffect::CreateOrAggregate( CBaseEntity *pOwner, 
 	{
 		// just reset the old one
 		pAggregateTarget->Restart( RESTART_RESET_AND_MAKE_SURE_EMITS_HAPPEN );
+
 	}
 	if ( bCanAggregate )
 	{
@@ -143,24 +131,6 @@ CNewParticleEffect *CNewParticleEffect::CreateOrAggregate( CBaseEntity *pOwner, 
 	pAggregateTarget->m_bDisableAggregation = false;
 	return pAggregateTarget;
 
-}
-
-void CNewParticleEffect::RemoveParticleEffect( int nPrecacheIndex )
-{
-	CParticleSystemDefinition* pDef = g_pParticleSystemMgr->FindPrecachedParticleSystem( nPrecacheIndex );
-
-	if ( pDef == NULL )
-		return;
-
-	for( CParticleCollection *pSystem = pDef->FirstCollection(); pSystem; pSystem = pSystem->GetNextCollectionUsingSameDef() )
-	{
-		CNewParticleEffect *pEffectCheck = static_cast<CNewParticleEffect *>( pSystem );
-
-		if ( pEffectCheck )
-		{
-			pEffectCheck->SetRemoveFlag();
-		}
-	}
 }
 
 CNewParticleEffect *CNewParticleEffect::CreateOrAggregate( 
@@ -196,6 +166,7 @@ CNewParticleEffect *CNewParticleEffect::CreateOrAggregatePrecached(
 void CNewParticleEffect::Construct()
 {
 	m_vSortOrigin.Init();
+	m_pOwningParticleProperty = NULL;
 
 	m_bDontRemove = false;
 	m_bRemove = false;
@@ -212,16 +183,14 @@ void CNewParticleEffect::Construct()
 
 	m_nToolParticleEffectId = TOOLPARTICLESYSTEMID_INVALID;
 	m_RefCount = 0;
-	ParticleMgr()->AddEffect( this );
 	m_LastMax = Vector( -1.0e6, -1.0e6, -1.0e6 );
 	m_LastMin = Vector( 1.0e6, 1.0e6, 1.0e6 );
 	m_MinBounds = Vector( 1.0e6, 1.0e6, 1.0e6 );
 	m_MaxBounds = Vector( -1.0e6, -1.0e6, -1.0e6 );
 	m_pDebugName = NULL;
 	m_nSplitScreenUser = -1;
-
-	SetRenderable( this );
-
+	
+	ParticleMgr()->AddEffect( this );
 	RecordCreation();
 }
 
@@ -241,11 +210,13 @@ CNewParticleEffect::~CNewParticleEffect(void)
 	}
 
 	m_bAllocated = false;
-	if ( m_hOwner )
+	
+	if ( m_pOwningParticleProperty )
 	{
 		// NOTE: This can provoke another NotifyRemove call which is why flags is set to 0
-		m_hOwner->ParticleProp()->OnParticleSystemDeleted( this );
+		m_pOwningParticleProperty->OnParticleSystemDeleted( this );
 	}
+	Assert( m_RefCount == 0 );
 }
 
 
@@ -290,16 +261,6 @@ int CNewParticleEffect::IsReleased()
 }
 
 
-void CNewParticleEffect::SetOwner( CBaseEntity *pOwner ) 
-{ 
-	if ( m_hOwner.Get()	!= pOwner )
-	{
-		m_hOwner = pOwner; 
-		ClientLeafSystem()->RenderInFastReflections( RenderHandle(), pOwner ? pOwner->IsRenderingInFastReflections() : false );
-	}
-}
-
-
 //-----------------------------------------------------------------------------
 // Refraction and soft particle support
 //-----------------------------------------------------------------------------
@@ -318,7 +279,7 @@ int CNewParticleEffect::GetRenderFlags( void )
 //-----------------------------------------------------------------------------
 // Overrides for recording
 //-----------------------------------------------------------------------------
-void CNewParticleEffect::StopEmission( bool bInfiniteOnly, bool bRemoveAllParticles, bool bWakeOnStop, bool bPlayEndCap )
+void CNewParticleEffect::StopEmission( bool bInfiniteOnly, bool bRemoveAllParticles, bool bWakeOnStop )
 {
 	if ( m_bRecord && m_nToolParticleEffectId != TOOLPARTICLESYSTEMID_INVALID && clienttools->IsInRecordingMode() )
 	{
@@ -333,7 +294,7 @@ void CNewParticleEffect::StopEmission( bool bInfiniteOnly, bool bRemoveAllPartic
 		ToolFramework_PostToolMessage( HTOOLHANDLE_INVALID, msg );
 	}
 
-	CParticleCollection::StopEmission( bInfiniteOnly, bRemoveAllParticles, bWakeOnStop, bPlayEndCap );
+	CParticleCollection::StopEmission( bInfiniteOnly, bRemoveAllParticles, bWakeOnStop );
 }
 
 //-----------------------------------------------------------------------------
@@ -510,9 +471,9 @@ CNewParticleEffect* CNewParticleEffect::ReplaceWith( const char *pParticleSystem
 		pNewEffect->SetControlPointParent( i, GetControlPointParent( i ) );
 	}
 
-	if ( m_hOwner )
+	if ( m_pOwningParticleProperty )
 	{
-		m_hOwner->ParticleProp()->ReplaceParticleEffect( this, pNewEffect );
+		m_pOwningParticleProperty->ReplaceParticleEffect( this, pNewEffect );
 	}
 
 	// fixup any other references to the old system, to point to the new system
@@ -525,7 +486,6 @@ CNewParticleEffect* CNewParticleEffect::ReplaceWith( const char *pParticleSystem
 	// At this point any references should have been redirected,
 	// but we may still be running with some stray particles, so we
 	// might not be flagged for removal - force the issue!
-	Assert( m_RefCount == 0 );
 	SetRemoveFlag();
 
 	return pNewEffect;
@@ -606,22 +566,8 @@ int CNewParticleEffect::DrawModel( int flags, const RenderableInstance_t &instan
 	if ( !GetClientMode()->ShouldDrawParticles() || !ParticleMgr()->ShouldRenderParticleSystems() )
 		return 0;
 
-	if ( flags & ( STUDIO_SHADOWDEPTHTEXTURE | STUDIO_SSAODEPTHTEXTURE ) )
+	if( flags & STUDIO_SHADOWDEPTHTEXTURE )
 		return 0;
-
-	if ( m_hOwner && m_hOwner->IsDormant() )
-		return 0;
-
-	int nViewRecursionLevel = 0;
-#ifdef PORTAL
-	nViewRecursionLevel = g_pPortalRender->GetViewRecursionLevel();
-	if ( m_pDef->GetMaxRecursionDepth() < nViewRecursionLevel )
-	{
-		//DevMsg( "---Aborted at Particle Portal Recursion Level : %d - Max : %d\n", g_pPortalRender->GetViewRecursionLevel(), m_pDef->GetMaxRecursionDepth() );
-		return 0;
-	}
-#endif
-
 	
 	// do distance cull check here. We do it here instead of in particles so we can easily only do
 	// it for root objects, not bothering to cull children individually
@@ -634,66 +580,26 @@ int CNewParticleEffect::DrawModel( int flags, const RenderableInstance_t &instan
 			return 0;
 	}
 
-	if ( m_pDef->IsViewModelEffect() )
-	{
-#if defined( CSTRIKE15 )
-		C_CSPlayer* pPlayer = C_CSPlayer::GetLocalCSPlayer();
-		if ( !pPlayer || (!pPlayer->IsAlive() && !pPlayer->IsPlayerGhost()) )
-			return 0;
-#else
-		C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
-		if ( !pPlayer || !pPlayer->IsAlive() )
-			return 0;
-#endif
-
-		C_BaseAnimating *pRenderedWeaponModel = pPlayer->GetRenderedWeaponModel();
-		if ( !pRenderedWeaponModel || !pRenderedWeaponModel->IsViewModel() )
-			return 0;
-	}
-
 	if ( ( flags & STUDIO_TRANSPARENCY ) || !IsBatchable() || !m_pDef->IsDrawnThroughLeafSystem() )
 	{
-		C_BaseEntity *pCameraObject = GetSplitScreenViewPlayer();
-		if( ((C_BasePlayer *)pCameraObject)->GetViewEntity() )
-		{
-			pCameraObject = ((C_BasePlayer *)pCameraObject)->GetViewEntity();
-		}
-
-		C_BaseEntity *pSkipRenderObject = ( m_pDef->m_nSkipRenderControlPoint != -1 ) ? GetControlPointEntity( m_pDef->m_nSkipRenderControlPoint ).Get() : nullptr;
-		C_BaseEntity *pAllowRenderObject = ( m_pDef->m_nAllowRenderControlPoint != -1 ) ? GetControlPointEntity( m_pDef->m_nAllowRenderControlPoint ).Get() : nullptr;
-		if ( pSkipRenderObject && ( pSkipRenderObject->IsBaseCombatWeapon() || ( pSkipRenderObject->GetBaseAnimating() && pSkipRenderObject->GetBaseAnimating()->IsViewModel() ) ) )
-			pSkipRenderObject = pSkipRenderObject->GetOwnerEntity();
-		if ( pAllowRenderObject && ( pAllowRenderObject->IsBaseCombatWeapon() || ( pAllowRenderObject->GetBaseAnimating() && pAllowRenderObject->GetBaseAnimating()->IsViewModel() ) ) )
-			pAllowRenderObject = pAllowRenderObject->GetOwnerEntity();
-
+		int viewentity = render->GetViewEntity();
+		C_BaseEntity *pCameraObject = cl_entitylist->GetEnt( viewentity );
 		// apply logic that lets you skip rendering a system if the camera is attached to its entity
-		if ( pCameraObject )
-		{
-			if ( pCameraObject == pSkipRenderObject )
-			{
-#if defined( PORTAL )
-				if ( pSkipRenderObject->IsPlayer() )
-				{
-					if ( ((C_Portal_Player *)pSkipRenderObject)->ShouldSkipRenderingViewpointPlayerForThisView() )
-						return 0;
-				}
-				else
-#endif
-				{
-					if ( nViewRecursionLevel == 0 )
-						return 0;
-				}
-			}
-
-			if ( pAllowRenderObject && (pCameraObject != pAllowRenderObject) )
-				return 0;
-		}
+		if   ( ( ( pCameraObject &&
+			 ( m_pDef->m_nSkipRenderControlPoint != -1 ) &&
+			 ( m_pDef->m_nSkipRenderControlPoint <= m_nHighestCP ) &&
+			 ( GetControlPointEntity( m_pDef->m_nSkipRenderControlPoint ) == pCameraObject ) ) ) ||
+			 ( ( pCameraObject &&
+			 ( m_pDef->m_nAllowRenderControlPoint != -1 ) &&
+			 ( m_pDef->m_nAllowRenderControlPoint <= m_nHighestCP ) &&
+			 ( GetControlPointEntity( m_pDef->m_nAllowRenderControlPoint ) != pCameraObject ) ) ) )
+			return 0;
 
 		Vector4D vecDiffuseModulation( 1.0f, 1.0f, 1.0f, 1.0f ); //instance.m_nAlpha / 255.0f );
 		pRenderContext->MatrixMode( MATERIAL_MODEL );
 		pRenderContext->PushMatrix();
 		pRenderContext->LoadIdentity();
-		Render( nViewRecursionLevel, pRenderContext, vecDiffuseModulation, ( flags & STUDIO_TRANSPARENCY ) ? IsTwoPass() : false, pCameraObject );
+		Render( pRenderContext, vecDiffuseModulation, ( flags & STUDIO_TRANSPARENCY ) ? IsTwoPass() : false, pCameraObject );
 		pRenderContext->MatrixMode( MATERIAL_MODEL );
 		pRenderContext->PopMatrix();
 	}
@@ -726,21 +632,6 @@ int CNewParticleEffect::DrawModel( int flags, const RenderableInstance_t &instan
 		debugoverlay->AddTextOverlayRGB( center, 0, 0, r, g, 0, 64, "%s:(%d)", GetEffectName(),
 										 m_nActiveParticles );
 	}
-	if ( cl_particles_show_controlpoints.GetBool() )
-	{
-		for ( int i = 0; i < MAX_PARTICLE_CONTROL_POINTS; ++i )
-		{
-			if ( ReadsControlPoint( i ) )
-			{
-				Vector vecPos = GetControlPointAtCurrentTime( i );
-				Vector vecForward, vecRight, vecUp;
-				GetControlPointOrientationAtCurrentTime( i, &vecForward, &vecRight, &vecUp );
-				NDebugOverlay::Line( vecPos, vecPos + ( vecForward * 4.0f ), 255, 0, 0, true, 0.05f );
-				NDebugOverlay::Line( vecPos, vecPos + ( vecRight * 4.0f ), 0, 255, 0, true, 0.05f );
-				NDebugOverlay::Line( vecPos, vecPos + ( vecUp * 4.0f ), 0, 0, 255, true, 0.05f );
-			}
-		}
-	}
 
 	return 1;
 }
@@ -764,14 +655,6 @@ bool CNewParticleEffect::ShouldDrawForSplitScreenUser( int nSlot )
 	return m_nSplitScreenUser == nSlot;
 }
 
-bool CNewParticleEffect::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
-{
-	matrix3x4a_t mat;
-	mat.Init( Vector( 0, -1, 0), Vector( 1, 0, 0), Vector( 0, 0, 1 ), vec3_origin );
-	MatrixMultiply( m_DrawModelMatrix, mat, pBoneToWorldOut[0] );
-	return true;
-}
-
 
 static void DumpParticleStats_f( void )
 {
@@ -780,7 +663,7 @@ static void DumpParticleStats_f( void )
 
 static ConCommand cl_dump_particle_stats( "cl_dump_particle_stats", DumpParticleStats_f, "dump particle profiling info to particle_profile.csv") ;
 
-CON_COMMAND_F( cl_particles_dumplist, "Dump all new particles, optional name substring.", FCVAR_CHEAT )
+CON_COMMAND( cl_particles_dumplist, "Dump all new particles, optional name substring." )
 {
 	if ( args.ArgC() == 2 )
 	{
@@ -789,5 +672,24 @@ CON_COMMAND_F( cl_particles_dumplist, "Dump all new particles, optional name sub
 	else
 	{
 		g_pParticleSystemMgr->DumpParticleList( NULL );
+	}
+}
+
+CON_COMMAND( cl_benchmark_particle_system, "Measure simulation time for a named particle system" )
+{
+	if ( args.ArgC() == 2 )
+	{
+		CParticleCollection *pEffect = g_pParticleSystemMgr->CreateParticleCollection( args[1] );
+		float flStartTime = Plat_FloatTime();
+		for( int i = 0; i < 10000; i++ )
+		{
+			pEffect->Simulate( 0.001 );
+		}
+		Warning( "sim took %f\n", Plat_FloatTime() - flStartTime );
+		delete pEffect;
+	}
+	else
+	{
+		Warning( "command is 'cl_benchmark_particle_system <system name>'\n" );
 	}
 }

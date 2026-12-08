@@ -1,4 +1,4 @@
-//========= Copyright  1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -11,22 +11,19 @@
 #include "ivrenderview.h"
 #include "iinput.h"
 #include "usercmd.h"
-#include <vgui_controls/Controls.h>
-#include <vgui/ISurface.h>
-#include <vgui/IScheme.h>
+#include <vgui_controls/controls.h>
+#include <vgui/isurface.h>
+#include <vgui/ischeme.h>
 #include "hud.h"
 #include "iclientvehicle.h"
 #include "in_buttons.h"
 #include "con_nprint.h"
 #include "hud_pdump.h"
 #include "datacache/imdlcache.h"
+#include "vstdlib/jobthread.h"
 
 #ifdef HL2_CLIENT_DLL
 #include "c_basehlplayer.h"
-#endif
-
-#ifdef PORTAL2
-#include "c_portal_player.h"
 #endif
 
 #include "tier0/vprof.h"
@@ -38,11 +35,9 @@ IPredictionSystem *IPredictionSystem::g_pPredictionSystems = NULL;
 
 #if !defined( NO_ENTITY_PREDICTION )
 
-extern ConVar cl_predictphysics;
-
-ConVar	cl_predictweapons	( "cl_predictweapons","1", FCVAR_USERINFO | FCVAR_NOT_CONNECTED, "Perform client side prediction of weapon effects." );
-ConVar	cl_lagcompensation	( "cl_lagcompensation","1", FCVAR_USERINFO | FCVAR_NOT_CONNECTED, "Perform server side lag compensation of weapon firing events." );
-ConVar	cl_showerror		( "cl_showerror", "0", FCVAR_RELEASE, "Show prediction errors, 2 for above plus detailed field deltas." );
+ConVar	cl_predictweapons	( "cl_predictweapons","1", FCVAR_USERINFO, "Perform client side prediction of weapon effects." );
+ConVar	cl_lagcompensation	( "cl_lagcompensation","1", FCVAR_USERINFO, "Perform server side lag compensation of weapon firing events." );
+ConVar	cl_showerror		( "cl_showerror", "0", 0, "Show prediction errors, 2 for above plus detailed field deltas." );
 
 static ConVar	cl_idealpitchscale	( "cl_idealpitchscale", "0.8", FCVAR_ARCHIVE );
 static ConVar	cl_predictionlist	( "cl_predictionlist", "0", FCVAR_CHEAT, "Show which entities are predicting\n" );
@@ -71,13 +66,7 @@ void InvalidateEFlagsRecursive( C_BaseEntity *pEnt, int nDirtyFlags, int nChildF
 extern IGameMovement *g_pGameMovement;
 extern CMoveData *g_pMoveData;
 
-void COM_Log( const char *pszFile, PRINTF_FORMAT_STRING const char *fmt, ...) FMTFUNCTION( 2, 3 ); // Log a debug message to specified file ( if pszFile == NULL uses c:\\hllog.txt )
-void PhysicsSimulate( void );
-
-#if defined( PORTAL )
-ConVar cl_predicted_movement_uses_uninterpolated_physics( "cl_predicted_movement_uses_uninterpolated_physics", "1" );
-extern void MoveUnpredictedPhysicsNearPlayerToNetworkedPosition( CBasePlayer *pPlayer );
-#endif
+void COM_Log( char *pszFile, char *fmt, ...);
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -187,7 +176,7 @@ void CPrediction::CheckError( int nSlot, C_BasePlayer *player, int commands_ackn
 	Vector predicted_origin;
 
 	// Find the origin field in the database
-	// Splitting m_vecNetworkOrigin into component fields for prediction *
+	// TERROR: splitting m_vecNetworkOrigin into component fields for prediction *
 #ifndef PREDICT_ORIGIN_SPLIT
 	Q_memcpy( (Vector *)&predicted_origin, (Vector *)( (byte *)slot + m_PlayerOriginTypeDescription[ 0 ]->flatOffset[ TD_OFFSET_PACKED ] ), sizeof( Vector ) );
 #else
@@ -196,6 +185,7 @@ void CPrediction::CheckError( int nSlot, C_BasePlayer *player, int commands_ackn
 		Q_memcpy( (float *)&predicted_origin[ i ], (float *)( (byte *)slot + m_PlayerOriginTypeDescription[ i ]->flatOffset[ TD_OFFSET_PACKED ] ), sizeof( float ) );
 	}
 #endif
+	// END TERROR
 
 	// Compare what the server returned with what we had predicted it to be
 	VectorSubtract ( predicted_origin, origin, delta );
@@ -208,7 +198,10 @@ void CPrediction::CheckError( int nSlot, C_BasePlayer *player, int commands_ackn
 	}
 	else
 	{
-		if ( len > MIN_PREDICTION_EPSILON )
+		// TERROR: ignore Z errors when we're on elevators
+		bool onElevator = player->IsOnElevator();
+		float len2D = delta.AsVector2D().Length();
+		if ( (onElevator && len2D > MIN_PREDICTION_EPSILON) || (!onElevator && len > MIN_PREDICTION_EPSILON) )
 		{
 			player->NotePredictionError( delta );
 
@@ -258,7 +251,7 @@ void CPrediction::ShutdownPredictables( void )
 			// Otherwise, release client created entities
 			else
 			{
-				ent->Release();
+				UTIL_Remove( ent );
 				release_count++;
 			}
 		}
@@ -270,7 +263,7 @@ void CPrediction::ShutdownPredictables( void )
 	if ( ( release_count > 0 ) || 
 		 ( shutdown_count > 0 ) )
 	{
-		DevMsg( "Shutdown %i predictable entities and %i client-created entities\n",
+		Msg( "Shutdown %i predictable entities and %i client-created entities\n",
 			shutdown_count,
 			release_count );
 	}
@@ -318,7 +311,6 @@ void CPrediction::OnReceivedUncompressedPacket( void )
 		Split_t &split = m_Split[ i ];
 		split.m_nCommandsPredicted = 0;
 		split.m_nServerCommandsAcknowledged = 0;
-		split.m_nLastCommandAcknowledged = 0;
 	}
 #endif
 }
@@ -329,7 +321,7 @@ void CPrediction::OnReceivedUncompressedPacket( void )
 //			current_world_update_packet - 
 // Output : void CPrediction::PreEntityPacketReceived
 //-----------------------------------------------------------------------------
-void CPrediction::PreEntityPacketReceived ( int commands_acknowledged, int current_world_update_packet, int server_ticks_elapsed )
+void CPrediction::PreEntityPacketReceived ( int commands_acknowledged, int current_world_update_packet )
 {
 #if !defined( NO_ENTITY_PREDICTION )
 #if defined( _DEBUG )
@@ -341,7 +333,6 @@ void CPrediction::PreEntityPacketReceived ( int commands_acknowledged, int curre
 
 	// Cache off incoming packet #
 	m_nIncomingPacketNumber = current_world_update_packet;
-	C_BaseEntity::s_nIncomingPacketCommandsAcknowledged = commands_acknowledged;
 
 	// Don't screw up memory of current player from history buffers if not filling in history buffers
 	//  during prediction!!!
@@ -371,12 +362,6 @@ void CPrediction::PreEntityPacketReceived ( int commands_acknowledged, int curre
 			if ( !ent->GetPredictable() )
 				continue;
 
-			if ( (commands_acknowledged != server_ticks_elapsed) && ent->PredictionIsPhysicallySimulated() )
-			{
-				ent->ShiftIntermediateData_TickAdjust( server_ticks_elapsed - commands_acknowledged, m_Split[nSlot].m_nCommandsPredicted );
-				m_Split[nSlot].m_bPerformedTickShift = true;
-			}
-
 			ent->PreEntityPacketReceived( commands_acknowledged );
 			ent->OnPostRestoreData();
 		}
@@ -392,8 +377,6 @@ void CPrediction::PostEntityPacketReceived( void )
 #if !defined( NO_ENTITY_PREDICTION )
 	PREDICTION_TRACKVALUECHANGESCOPE( "postentitypacket" );
 	VPROF( "CPrediction::PostEntityPacketReceived" );
-
-	C_BaseEntity::s_nIncomingPacketCommandsAcknowledged = -1;
 
 	// Don't screw up memory of current player from history buffers if not filling in history buffers
 	//  during prediction!!!
@@ -421,10 +404,7 @@ void CPrediction::PostEntityPacketReceived( void )
 				continue;
 
 			// Always mark as changed
-			if ( AddDataChangeEvent( ent, DATA_UPDATE_DATATABLE_CHANGED, &ent->m_DataChangeEventRef ) )
-			{
-				ent->OnPreDataChanged( DATA_UPDATE_DATATABLE_CHANGED );
-			}
+			AddDataChangeEvent( ent, DATA_UPDATE_DATATABLE_CHANGED, &ent->m_DataChangeEventRef );
 			ent->PostEntityPacketReceived();
 		}
 	}
@@ -583,7 +563,6 @@ void CPrediction::CheckPredictConvar()
 			Split_t &split = m_Split[ i ];
 			split.m_nCommandsPredicted = 0;
 			split.m_nServerCommandsAcknowledged = 0;
-			split.m_nLastCommandAcknowledged = 0;
 		}
 		m_nPreviousStartFrame = -1;
 	}
@@ -591,7 +570,6 @@ void CPrediction::CheckPredictConvar()
 	m_bOldCLPredictValue = cl_predict->GetBool();
 }
 
-ConVar cl_prediction_error_timestamps( "cl_prediction_error_timestamps", "0" );
 //-----------------------------------------------------------------------------
 // Purpose: Called at the end of the frame if any packets were received
 // Input  : error_check - 
@@ -624,8 +602,6 @@ void CPrediction::PostNetworkDataReceived( int commands_acknowledged )
 		Split_t &split = m_Split[ nSlot ];
 		split.m_nServerCommandsAcknowledged += commands_acknowledged;
 		split.m_bPreviousAckHadErrors = false;
-		split.m_bPreviousAckErrorTriggersFullLatchReset = false;
-		split.m_EntsWithPredictionErrorsInLastAck.RemoveAll();
 
 		if ( bPredict )
 		{
@@ -635,7 +611,6 @@ void CPrediction::PostNetworkDataReceived( int commands_acknowledged )
 
 			// Build list of all predictables
 			int c = GetPredictables( nSlot )->GetPredictableCount();
-			bool *bHadErrors = (bool *)stackalloc( sizeof( bool ) * c );
 			// Transfer intermediate data from other predictables
 			int i;
 			for ( i = 0; i < c; i++ )
@@ -647,12 +622,10 @@ void CPrediction::PostNetworkDataReceived( int commands_acknowledged )
 				if ( !ent->GetPredictable() )
 					continue;
 
-				bHadErrors[i] = ent->PostNetworkDataReceived( split.m_nServerCommandsAcknowledged );
-				if ( bHadErrors[i] )
+				bool bHadErrors = ent->PostNetworkDataReceived( split.m_nServerCommandsAcknowledged );
+				if ( bHadErrors )
 				{
 					split.m_bPreviousAckHadErrors = true;
-					split.m_bPreviousAckErrorTriggersFullLatchReset |= ent->PredictionErrorShouldResetLatchedForAllPredictables();
-					split.m_EntsWithPredictionErrorsInLastAck.AddToTail( ent ); 
 				}
 
 				if ( !showlist )
@@ -670,49 +643,6 @@ void CPrediction::PostNetworkDataReceived( int commands_acknowledged )
 
 				ShowPredictionListEntry( listRow, showlist, ent, totalsize, totalsize_intermediate );
 				listRow++;
-			}
-
-			//Give entities with predicted fields that are not networked a chance to fix their current values for those fields.
-			//We do this in two passes. One pass to fix the fields, then another to save off the changes after they've all finished (to handle interdependancies, portals)
-			if( split.m_bPreviousAckHadErrors )
-			{
-				//give each predicted entity a chance to fix up its non-networked predicted fields
-				for ( i = 0; i < c; i++ )
-				{
-					C_BaseEntity *ent = GetPredictables( nSlot )->GetPredictable( i );
-					if ( !ent )
-						continue;
-
-					if ( !ent->GetPredictable() )
-						continue;
-
-					ent->HandlePredictionError( bHadErrors[i] );
-				}
-
-				//save off any changes
-				for ( i = 0; i < c; i++ )
-				{
-					C_BaseEntity *ent = GetPredictables( nSlot )->GetPredictable( i );
-					if ( !ent )
-						continue;
-
-					if ( !ent->GetPredictable() )
-						continue;
-
-					ent->SaveData( "PostNetworkDataReceived() Ack Errors", C_BaseEntity::SLOT_ORIGINALDATA, PC_EVERYTHING );
-				}
-			}
-
-			for ( i = c; --i >= 0; ) //go backwards to maintain ordering on shutdown
-			{
-				C_BaseEntity *ent = GetPredictables( nSlot )->GetPredictable( i );
-				if ( !ent )
-					continue;
-
-				if ( !ent->GetPredictable() )
-					continue;
-
-				ent->CheckShutdownPredictable( "CPrediction::PostNetworkDataReceived" );
 			}
 
 			FinishPredictionList( listRow, showlist, totalsize, totalsize_intermediate );
@@ -742,10 +672,6 @@ void CPrediction::PostNetworkDataReceived( int commands_acknowledged )
 			}
 		}
 
-		if( split.m_bPreviousAckHadErrors && cl_prediction_error_timestamps.GetBool() )
-		{
-			Warning( "Prediction errors occurred at %i %f\n", gpGlobals->tickcount, gpGlobals->curtime );
-		}
 	}
 
 	CheckPredictConvar();
@@ -771,11 +697,6 @@ void CPrediction::SetupMove( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper *
 	VPROF( "CPrediction::SetupMove" );
 
 	move->m_bFirstRunOfFunctions = IsFirstTimePredicted();
-	move->m_bGameCodeMovedPlayer = false;
-	if ( player->GetPreviouslyPredictedOrigin() != player->GetNetworkOrigin() )
-	{
-		move->m_bGameCodeMovedPlayer = true;
-	}
 	
 	move->m_nPlayerHandle = player->GetClientHandle();
 	move->m_vecVelocity		= player->GetAbsVelocity();
@@ -832,6 +753,7 @@ void CPrediction::SetupMove( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper *
 	move->m_flConstraintRadius = player->m_flConstraintRadius;
 	move->m_flConstraintWidth = player->m_flConstraintWidth;
 	move->m_flConstraintSpeedFactor = player->m_flConstraintSpeedFactor;
+	move->m_bConstraintPastRadius = player->m_bConstraintPastRadius;
 
 #ifdef HL2_CLIENT_DLL
 	// Convert to HL2 data.
@@ -863,7 +785,6 @@ void CPrediction::FinishMove( C_BasePlayer *player, CUserCmd *ucmd, CMoveData *m
 	player->SetAbsVelocity( move->m_vecVelocity );
 
 	player->m_vecNetworkOrigin = move->GetAbsOrigin();
-	player->SetPreviouslyPredictedOrigin( move->GetAbsOrigin() );
 	
 	player->m_Local.m_nOldButtons = move->m_nButtons;
 
@@ -888,6 +809,7 @@ void CPrediction::FinishMove( C_BasePlayer *player, CUserCmd *ucmd, CMoveData *m
 	Assert( move->m_flConstraintRadius == player->m_flConstraintRadius );
 	Assert( move->m_flConstraintWidth == player->m_flConstraintWidth );
 	Assert( move->m_flConstraintSpeedFactor == player->m_flConstraintSpeedFactor );
+	Assert( move->m_bConstraintPastRadius == player->m_bConstraintPastRadius );
 #endif
 }
 
@@ -906,7 +828,6 @@ void CPrediction::StartCommand( C_BasePlayer *player, CUserCmd *cmd )
 #endif
 
 	player->m_pCurrentCommand = cmd;
-	player->m_LastCmd = *cmd;
 	C_BaseEntity::SetPredictionRandomSeed( cmd );
 	C_BaseEntity::SetPredictionPlayer( player );
 #endif
@@ -1043,11 +964,6 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	Q_snprintf( sz, sizeof( sz ), "runcommand%04d", ucmd->command_number );
 	PREDICTION_TRACKVALUECHANGESCOPE( sz );
 #endif
-
-#ifdef PORTAL2
-	assert_cast<CPortal_Player*>( player )->PreventCrouchJump( ucmd );
-#endif
-
 	StartCommand( player, ucmd );
 
 	// Set globals appropriately
@@ -1056,7 +972,7 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 
 	// Add and subtract buttons we're forcing on the player
 	ucmd->buttons |= player->m_afButtonForced;
-	// ucmd->buttons &= ~player->m_afButtonDisabled; // MAY WANT TO DO THIS LATER!!!
+	ucmd->buttons &= ~player->m_afButtonDisabled; // Brock H. - TRS - 08/31/2010 - enabled this for trigger_playermovement no-jump support
 
 	g_pGameMovement->StartTrackPredictionErrors( player );
 
@@ -1067,9 +983,9 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	if ( ucmd->weaponselect != 0 )
 	{
 		C_BaseCombatWeapon *weapon = ToBaseCombatWeapon( CBaseEntity::Instance( ucmd->weaponselect ) );
-		if ( weapon && weapon->GetSubType() == ucmd->weaponsubtype )
+		if ( weapon )
 		{
-			player->SelectItem( weapon );
+			player->SelectItem( weapon->GetName(), ucmd->weaponsubtype );
 		}
 	}
 
@@ -1115,18 +1031,18 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 
 
 	{
-		VPROF_BUDGET( "CPrediction::ProcessMovement", "CPrediction::ProcessMovement" );
+	VPROF_BUDGET( "CPrediction::ProcessMovement", "CPrediction::ProcessMovement" );
 
-		// RUN MOVEMENT
-		if ( !pVehicle )
-		{
-			Assert( g_pGameMovement );
-			g_pGameMovement->ProcessMovement( player, g_pMoveData );
-		}
-		else
-		{
-			pVehicle->ProcessMovement( player, g_pMoveData );
-		}
+	// RUN MOVEMENT
+	if ( !pVehicle )
+	{
+		Assert( g_pGameMovement );
+		g_pGameMovement->ProcessMovement( player, g_pMoveData );
+	}
+	else
+	{
+		pVehicle->ProcessMovement( player, g_pMoveData );
+	}
 	}
 
 	FinishMove( player, ucmd, g_pMoveData );
@@ -1139,11 +1055,14 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	RunPostThink( player );
 
 	g_pGameMovement->FinishTrackPredictionErrors( player );
+	g_pGameMovement->Reset();
 
 	FinishCommand( player );
-	g_pGameMovement->Reset();  // fixes a crash: when loading highlights twice or after previously loaded map, there was a dirty player pointer in game movement
 
-	if( !m_bEnginePaused && gpGlobals->frametime > 0 )
+	player->m_nOldTickBase = player->m_nTickBase;
+
+	// Let time pass
+	if ( gpGlobals->frametime != 0 )
 	{
 		player->m_nTickBase++;
 	}
@@ -1170,7 +1089,7 @@ void CPrediction::SetIdealPitch ( int nSlot, C_BasePlayer *player, const Vector&
 		return;
 	
 	// Don't do this on the 360..
-	if ( IsGameConsole() )
+	if ( IsX360() )
 		return;
 
 	AngleVectors( angles, &forward );
@@ -1190,7 +1109,7 @@ void CPrediction::SetIdealPitch ( int nSlot, C_BasePlayer *player, const Vector&
 
 		bottom[2] -= 160;
 
-		UTIL_TraceLine( top, bottom, MASK_SOLID, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &tr );
+		UTIL_TraceLine( top, bottom, MASK_SOLID, NULL, COLLISION_GROUP_NONE, &tr );
 
 		// looking at a wall, leave ideal the way it was
 		if ( tr.allsolid )
@@ -1324,7 +1243,7 @@ void CPrediction::RemoveStalePredictedEntities( int nSlot, int sequence_number )
 		}
 
 		// This will remove it from predictables list and will also free the entity, etc.
-		ent->Release();
+		UTIL_Remove( ent );
 	}
 #endif
 }
@@ -1395,7 +1314,7 @@ void CPrediction::RunSimulation( int current_command, float curtime, CUserCmd *c
 	IPredictionSystem::SuppressEvents( !IsFirstTimePredicted() );
 
 	ResetSimulationTick();
-	
+
 	// Don't used cached numpredictables since entities can be created mid-prediction by the player
 	for ( int i = 0; i < GetPredictables( nSlot )->GetPredictableCount(); i++ )
 	{
@@ -1454,12 +1373,6 @@ void CPrediction::RunSimulation( int current_command, float curtime, CUserCmd *c
 		entity->OnLatchInterpolatedVariables( LATCH_SIMULATION_VAR | LATCH_ANIMATION_VAR | INTERPOLATE_OMIT_UPDATE_LAST_NETWORKED );
 	}
 
-	// Only call the physics update for the entire physics system if we support predicted physics.
-	if ( cl_predictphysics.GetBool() )
-	{
-		PhysicsSimulate();
-	}
-	
 	// Always reset after running command
 	IPredictionSystem::SuppressEvents( false );
 #endif
@@ -1512,13 +1425,6 @@ void CPrediction::StorePredictionResults( int nSlot, int predicted_frame )
 		// FIXME: The lack of this call inexplicably actually creates prediction errors
 		InvalidateEFlagsRecursive( entity, EFL_DIRTY_ABSTRANSFORM | EFL_DIRTY_ABSVELOCITY | EFL_DIRTY_ABSANGVELOCITY );
 		entity->SaveData( "StorePredictionResults", predicted_frame, PC_EVERYTHING );
-		
-		//if we're keeping first frame results, copy them now
-		if( m_Split[ nSlot ].m_bFirstTimePredicted && (entity->m_pIntermediateData_FirstPredicted[0] != NULL) )
-		{
-			entity->m_nIntermediateData_FirstPredictedShiftMarker = predicted_frame + 1;
-			memcpy( entity->m_pIntermediateData_FirstPredicted[predicted_frame + 1], entity->m_pIntermediateData[predicted_frame], entity->GetPredDescMap()->m_nPackedSize );
-		}
 	}
 #endif
 }
@@ -1554,43 +1460,6 @@ void CPrediction::ShiftIntermediateDataForward( int nSlot, int slots_to_remove, 
 			continue;
 
 		ent->ShiftIntermediateDataForward( slots_to_remove, number_of_commands_run );
-	}
-#endif
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : slots_to_remove - 
-//-----------------------------------------------------------------------------
-void CPrediction::ShiftFirstPredictedIntermediateDataForward( int nSlot, int slots_to_remove )
-{
-#if !defined( NO_ENTITY_PREDICTION )
-	if( (slots_to_remove == 0) || (slots_to_remove >= MULTIPLAYER_BACKUP)  )
-		return;
-
-	VPROF( "CPrediction::ShiftFirstPredictedIntermediateDataForward" );
-	PREDICTION_TRACKVALUECHANGESCOPE( "shift" );
-
-	if ( !C_BasePlayer::HasAnyLocalPlayer() )
-		return;
-
-	// Don't screw up memory of current player from history buffers if not filling in history buffers
-	//  during prediction!!!
-	if ( !cl_predict->GetInt() )
-		return;
-
-	int c = GetPredictables( nSlot )->GetPredictableCount();
-	int i;
-	for ( i = 0; i < c; i++ )
-	{
-		C_BaseEntity *ent = GetPredictables( nSlot )->GetPredictable( i );
-		if ( !ent )
-			continue;
-
-		if ( !ent->GetPredictable() )
-			continue;
-
-		ent->ShiftFirstPredictedIntermediateDataForward( slots_to_remove );
 	}
 #endif
 }
@@ -1652,24 +1521,21 @@ int CPrediction::ComputeFirstCommandToExecute( int nSlot, bool received_new_worl
 	// NOTE:  received_new_world_update only gets set to false if cl_pred_optimize >= 1
 	if ( !received_new_world_update || !split.m_nServerCommandsAcknowledged )
 	{
-		if( !split.m_bPerformedTickShift )
-		{
-			// this is where we would normally start
-			int start = incoming_acknowledged + 1;
-			// outgoing_command is where we really want to start
-			skipahead = MAX( 0, ( outgoing_command - start ) );
-			// Don't start past the last predicted command, though, or we'll get prediction errors
-			skipahead = MIN( skipahead, split.m_nCommandsPredicted );
+		// this is where we would normally start
+		int start = incoming_acknowledged + 1;
+		// outgoing_command is where we really want to start
+		skipahead = MAX( 0, ( outgoing_command - start ) );
+		// Don't start past the last predicted command, though, or we'll get prediction errors
+		skipahead = MIN( skipahead, split.m_nCommandsPredicted );
 
-			// Always restore since otherwise we might start prediction using an "interpolated" value instead of a purely predicted value
-			RestoreEntityToPredictedFrame( nSlot, skipahead - 1 );
+		// Always restore since otherwise we might start prediction using an "interpolated" value instead of a purely predicted value
+		RestoreEntityToPredictedFrame( nSlot, skipahead - 1 );
 
-			//Msg( "%i/%i no world, skip to %i restore from slot %i\n", 
-			//	gpGlobals->framecount,
-			//	gpGlobals->tickcount,
-			//	skipahead,
-			//	skipahead - 1 );
-		}
+		//Msg( "%i/%i no world, skip to %i restore from slot %i\n", 
+		//	gpGlobals->framecount,
+		//	gpGlobals->tickcount,
+		//	skipahead,
+		//	skipahead - 1 );
 	}
 	else
 	{
@@ -1681,8 +1547,7 @@ int CPrediction::ComputeFirstCommandToExecute( int nSlot, bool received_new_worl
 		if ( cl_pred_optimize.GetInt() >= 2 && 
 			!split.m_bPreviousAckHadErrors && 
 			split.m_nCommandsPredicted > 0 && 
-			split.m_nServerCommandsAcknowledged <= split.m_nCommandsPredicted &&
-			!split.m_bPerformedTickShift )
+			split.m_nServerCommandsAcknowledged <= split.m_nCommandsPredicted )
 		{
 			// Copy all of the previously predicted data back into entity so we can skip repredicting it
 			// This is the final slot that we previously predicted
@@ -1703,19 +1568,6 @@ int CPrediction::ComputeFirstCommandToExecute( int nSlot, bool received_new_worl
 		}
 		else
 		{
-			if( split.m_bPreviousAckHadErrors )
-			{
-				int count = GetPredictables( nSlot )->GetPredictableCount();
-				for ( int i = 0; i < count; i++ )
-				{
-					C_BaseEntity *ent = GetPredictables( nSlot )->GetPredictable( i );
-					if ( !ent )
-						continue;
-
-					ent->m_bEverHadPredictionErrorsForThisCommand = true; //this bool will get pulled forward until a new command is predicted for the first time
-				}
-			}
-
 			if ( ( split.m_bPreviousAckHadErrors && cl_pred_doresetlatch.GetBool() ) || 
 				cl_pred_doresetlatch.GetInt() == 2 )
 			{
@@ -1729,36 +1581,13 @@ int CPrediction::ComputeFirstCommandToExecute( int nSlot, bool received_new_worl
 				// ANY entity like your gun gets a prediction error).
 				float flPrev = gpGlobals->curtime;
 				gpGlobals->curtime = pLocalPlayer->GetTimeBase() - TICK_INTERVAL;
-
-				if( split.m_bPreviousAckErrorTriggersFullLatchReset || (cl_pred_doresetlatch.GetInt() == 2) )
-				{				
-					for ( int i = 0; i < GetPredictables( nSlot )->GetPredictableCount(); i++ )
-					{
-						C_BaseEntity *entity = GetPredictables( nSlot )->GetPredictable( i );
-						if ( entity )
-						{
-							entity->ResetLatched();
-						}
-					}
-				}
-				else
+				
+				for ( int i = 0; i < GetPredictables( nSlot )->GetPredictableCount(); i++ )
 				{
-					//individual latch resets
-					for ( int i = 0; i < split.m_EntsWithPredictionErrorsInLastAck.Count(); i++ )
+					C_BaseEntity *entity = GetPredictables( nSlot )->GetPredictable( i );
+					if ( entity )
 					{
-						C_BaseEntity *entity = split.m_EntsWithPredictionErrorsInLastAck[i];
-						if( entity )
-						{
-							//ensure it's still in our predictable list
-							for ( int j = 0; j < GetPredictables( nSlot )->GetPredictableCount(); j++ )
-							{
-								if( entity == GetPredictables( nSlot )->GetPredictable( j ) )
-								{
-									entity->ResetLatched();
-									break;
-								}
-							}
-						}
+						entity->ResetLatched();
 					}
 				}
 
@@ -1767,15 +1596,12 @@ int CPrediction::ComputeFirstCommandToExecute( int nSlot, bool received_new_worl
 		}
 	}
 
-	ShiftFirstPredictedIntermediateDataForward( nSlot, split.m_nServerCommandsAcknowledged );
-
 	destination_slot += skipahead;
 
 	// Always reset these values now that we handled them
 	split.m_nCommandsPredicted	= 0;
 	split.m_bPreviousAckHadErrors = false;
 	split.m_nServerCommandsAcknowledged = 0;
-	split.m_bPerformedTickShift = false;
 #endif
 	return destination_slot;
 }
@@ -1803,10 +1629,8 @@ bool CPrediction::PerformPrediction( int nSlot, C_BasePlayer *localPlayer, bool 
 	// This is a hack to get the CTriggerAutoGameMovement auto duck triggers to correctly deal with prediction.
 	// Here we just untouch any triggers the player was touching (since we might have teleported the origin 
 	// backward from it's previous position) and then re-touch any triggers it's currently in
-#if !defined( PORTAL2 )	 //portal2 coop likes trigger touch behavior consistent with serverside trigger touch behavior
 	localPlayer->SetCheckUntouch( true );
 	localPlayer->PhysicsCheckForEntityUntouch();
-#endif
 	localPlayer->PhysicsTouchTriggers();
 
 	// undo interpolation changes for entities we stand on
@@ -1818,19 +1642,7 @@ bool CPrediction::PerformPrediction( int nSlot, C_BasePlayer *localPlayer, bool 
 		ground = ground->GetMoveParent();
 	}
 
-#if defined( PORTAL )
-	if( cl_predicted_movement_uses_uninterpolated_physics.GetBool() )
-	{
-		//if we're going to treat physics objects as immovable solids on the client, they might as well be immovable solids in the place the server told us to put them
-		//otherwise interpolation effectively teleports it backwards without the need (or support) to push entities backwards with it.
-		//If you happen to be pushing a physics object, this will make movement traces freak out as we start in solid.
-		MoveUnpredictedPhysicsNearPlayerToNetworkedPosition( localPlayer );
-	}
-#endif
-
 	Split_t &split = m_Split[ nSlot ];
-	
-	physenv->DoneReferencingPreviousCommands( incoming_acknowledged - 1 );
 
 	bool bTooMany = outgoing_command - incoming_acknowledged >= MULTIPLAYER_BACKUP;
 
@@ -1854,53 +1666,9 @@ bool CPrediction::PerformPrediction( int nSlot, C_BasePlayer *localPlayer, bool 
 
 		// Is this the first time predicting this
 		split.m_bFirstTimePredicted = !cmd->hasbeenpredicted;
-#if defined( KEEP_COMMAND_REPREDICTION_COUNT )
-		split.m_Debug_RepredictionCount = cmd->debug_RepredictionCount;
-#endif
 
 		// Set globals appropriately
 		float curtime		= ( localPlayer->m_nTickBase ) * TICK_INTERVAL;
-
-		if( physenv->IsPredicted() )
-		{
-			physenv->SetPredictionCommandNum( current_command );
-
-			if( (m_Split[ nSlot ].m_nCommandsPredicted == 0) && (i == 1) )
-			{
-				if( !m_Split[ nSlot ].m_bFirstTimePredicted )
-				{
-					for ( int j = 0; j < GetPredictables( nSlot )->GetPredictableCount(); j++ )
-					{
-						C_BaseEntity *entity = GetPredictables( nSlot )->GetPredictable( j );
-
-						if( entity->m_bEverHadPredictionErrorsForThisCommand )
-						{
-							// Always reset
-							gpGlobals->curtime		= curtime;
-							gpGlobals->frametime	= m_bEnginePaused ? 0 : TICK_INTERVAL;				
-
-							const byte *predictedFrame = (const byte *)entity->GetFirstPredictedFrame( 0 );
-							entity->VPhysicsCompensateForPredictionErrors( predictedFrame );
-						}
-					}
-				}
-				//else - if lag is so low that we only predict every command once, do we need to keep around old data to base our corrections on?
-			}
-		}
-
-		if( !cmd->hasbeenpredicted )
-		{
-			int count = GetPredictables( nSlot )->GetPredictableCount();
-			for ( int i = 0; i < count; ++i )
-			{
-				C_BaseEntity *entity = GetPredictables( nSlot )->GetPredictable( i );
-
-				if( entity )
-				{
-					entity->m_bEverHadPredictionErrorsForThisCommand = false;
-				}
-			}
-		}
 
 		RunSimulation( current_command, curtime, cmd, localPlayer );
 
@@ -1922,10 +1690,6 @@ bool CPrediction::PerformPrediction( int nSlot, C_BasePlayer *localPlayer, bool 
 
 		// Mark that we issued any needed sounds, of not done already
 		cmd->hasbeenpredicted = true;
-
-#if defined( KEEP_COMMAND_REPREDICTION_COUNT )
-		++cmd->debug_RepredictionCount;
-#endif
 
 		// Copy the state over.
 		i++;
@@ -1982,11 +1746,6 @@ void CPrediction::Update( int startframe, bool validframe,
 	// Restore current timer values, etc.
 	*gpGlobals = m_SavedVars;
 #endif
-	// Prediction::Update on fixup operator slams the viewOffset; after that, prenetworkupdate slams it to an interpolated value from the primary operator
-	// we want the first (not predicted or interpolated) value
-
-	extern void HltvCameraOverrideFixup();
-	HltvCameraOverrideFixup();
 }
 
 //-----------------------------------------------------------------------------
@@ -2002,8 +1761,6 @@ void CPrediction::_Update( int nSlot, bool received_new_world_update, bool valid
 	C_BasePlayer *localPlayer = C_BasePlayer::GetLocalPlayer( nSlot );
 	if ( !localPlayer )
 		return;
-
-	m_Split[nSlot].m_nLastCommandAcknowledged = incoming_acknowledged;
 
 	// Always using current view angles no matter what
 	// NOTE: ViewAngles are always interpreted as being *relative* to the player
@@ -2041,9 +1798,12 @@ void CPrediction::_Update( int nSlot, bool received_new_world_update, bool valid
 			static_cast< C_BaseAnimating * >( ent )->InvalidateBoneCache();
 		}
 
+		// NOTE:  Terror doesn't used predicted creation of entities
+#if !defined( TERROR )
 		// Remove any purely client predicted entities that were left "dangling" because the 
 		//  server didn't acknowledge them or which can now safely be removed
 		RemoveStalePredictedEntities( nSlot, incoming_acknowledged );
+#endif
 		// Restore objects back to "pristine" state from last network/world state update
 		if ( received_new_world_update )
 		{
@@ -2065,10 +1825,7 @@ void CPrediction::_Update( int nSlot, bool received_new_world_update, bool valid
 	// This allows us to sample the world when it may not be ready to be sampled
 	Assert( C_BaseEntity::IsAbsQueriesValid() );
 	
-#ifndef CSTRIKE15 // this doesn't seem like it's applicable to the local cstrike player?
 	SetIdealPitch( nSlot, localPlayer, localPlayer->GetLocalOrigin(), localPlayer->GetLocalAngles(), localPlayer->m_vecViewOffset );
-#endif
-
 #endif
 }
 
@@ -2084,32 +1841,6 @@ bool CPrediction::IsFirstTimePredicted( void ) const
 	return m_Split[ GET_ACTIVE_SPLITSCREEN_SLOT() ].m_bFirstTimePredicted;
 #else
 	return false;
-#endif
-}
-
-#if defined( KEEP_COMMAND_REPREDICTION_COUNT )
-unsigned int CPrediction::GetRepredictionCount( void ) const
-{
-#if !defined( NO_ENTITY_PREDICTION )
-	return m_Split[ GET_ACTIVE_SPLITSCREEN_SLOT() ].m_Debug_RepredictionCount;
-#else
-	return 0;
-#endif
-}
-#endif
-
-
-
-//-----------------------------------------------------------------------------
-// Purpose: For verifying/fixing operations that don't save/load in a datatable very well
-// Output : Returns the how many commands the server has processed and sent results for
-//-----------------------------------------------------------------------------
-int CPrediction::GetLastAcknowledgedCommandNumber( void ) const
-{
-#if !defined( NO_ENTITY_PREDICTION )
-	return m_Split[ GET_ACTIVE_SPLITSCREEN_SLOT() ].m_nLastCommandAcknowledged;
-#else
-	return 0;
 #endif
 }
 
@@ -2143,7 +1874,7 @@ void CPrediction::SetViewOrigin( Vector& org )
 	player->SetLocalOrigin( org );
 	player->m_vecNetworkOrigin = org;
 
-	player->m_iv_vecOrigin.Reset( gpGlobals->curtime );
+	player->m_iv_vecOrigin.Reset();
 }
 
 //-----------------------------------------------------------------------------
@@ -2174,7 +1905,7 @@ void CPrediction::SetViewAngles( QAngle& ang )
 		return;
 
 	player->SetViewAngles( ang );
-	player->m_iv_angRotation.Reset( gpGlobals->curtime );
+	player->m_iv_angRotation.Reset();
 }
 
 //-----------------------------------------------------------------------------
@@ -2236,11 +1967,3 @@ float CPrediction::GetSavedTime() const
 {
 	return m_SavedVars.curtime;
 }
-
-
-#if (PREDICTION_ERROR_CHECK_LEVEL > 0)
-bool _Easy_DiffPrint_InternalConditions( C_BaseEntity *pEntity )
-{
-	return (pEntity->GetPredictable() && prediction->InPrediction());
-}
-#endif

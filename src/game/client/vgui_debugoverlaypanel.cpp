@@ -8,12 +8,12 @@
 #include "cbase.h"
 #include "idebugoverlaypanel.h"
 #include "overlaytext.h"
-#include <vgui/IVGui.h>
+#include <vgui/ivgui.h>
 #include "engine/ivdebugoverlay.h"
-#include "VGuiMatSurface/IMatSystemSurface.h"
-#include <vgui_controls/Panel.h>
-#include <vgui_controls/Controls.h>
-#include <vgui/IScheme.h>
+#include "vguimatsurface/imatsystemsurface.h"
+#include <vgui_controls/panel.h>
+#include <vgui_controls/controls.h>
+#include <vgui/ischeme.h>
 #include "ienginevgui.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -24,7 +24,7 @@ class CDebugOverlay : public vgui::Panel
 	typedef vgui::Panel BaseClass;
 
 public:
-	explicit CDebugOverlay( vgui::VPANEL parent );
+	CDebugOverlay( vgui::VPANEL parent );
 	virtual ~CDebugOverlay( void );
 
 	virtual void ApplySchemeSettings(vgui::IScheme *pScheme);
@@ -51,7 +51,7 @@ CDebugOverlay::CDebugOverlay( vgui::VPANEL parent ) :
 	SetSize( w, h );
 	SetPos( 0, 0 );
 	SetVisible( false );
-	SetCursor( 0 );
+	SetCursor( null );
 
 	m_hFont = 0;
 	m_LineSpacing = 13;
@@ -76,7 +76,7 @@ void CDebugOverlay::ApplySchemeSettings(vgui::IScheme *pScheme)
 	BaseClass::ApplySchemeSettings(pScheme);
 
 	// Use a large font
-	m_hFont = pScheme->GetFont( IsGameConsole() ? "DebugFixed" : "DebugOverlay" );
+	m_hFont = pScheme->GetFont( "DebugOverlay" );
 	assert( m_hFont );
 	if ( m_hFont )
 	{
@@ -95,11 +95,7 @@ void CDebugOverlay::ApplySchemeSettings(vgui::IScheme *pScheme)
 //-----------------------------------------------------------------------------
 void CDebugOverlay::OnTick( void )
 {
-	bool bVisible = ShouldDraw();
-	if ( IsVisible() != bVisible )
-	{
-		SetVisible( bVisible );
-	}
+	SetVisible( ShouldDraw() );
 }
 
 bool CDebugOverlay::ShouldDraw( void )
@@ -134,7 +130,7 @@ void CDebugOverlay::Paint()
 				{
 					float xPos = screenPos[0];
 					float yPos = screenPos[1] + ( pCurrText->lineOffset * m_LineSpacing ); 
-					g_pMatSystemSurface->DrawColoredText( m_hFont, xPos, yPos, r, g, b, a, "%s", pCurrText->text );
+					g_pMatSystemSurface->DrawColoredTextMultiLine( m_hFont, xPos, yPos, r, g, b, a, m_LineSpacing, pCurrText->text );
 				}
 			}
 			else
@@ -143,7 +139,7 @@ void CDebugOverlay::Paint()
 				{	
 					float xPos = screenPos[0];
 					float yPos = screenPos[1] + ( pCurrText->lineOffset * m_LineSpacing );
-					g_pMatSystemSurface->DrawColoredText( m_hFont, xPos, yPos, r, g, b, a, "%s", pCurrText->text );
+					g_pMatSystemSurface->DrawColoredTextMultiLine( m_hFont, xPos, yPos, r, g, b, a, m_LineSpacing, pCurrText->text );
 				}
 			}
 		}

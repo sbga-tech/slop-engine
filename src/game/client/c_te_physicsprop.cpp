@@ -39,7 +39,7 @@ public:
 	int				m_nSkin;
 	int				m_nFlags;
 	int				m_nEffects;
-	color32			m_clrRender;
+	int				r, g, b;
 };
 
 
@@ -56,7 +56,9 @@ IMPLEMENT_CLIENTCLASS_EVENT_DT(C_TEPhysicsProp, DT_TEPhysicsProp, CTEPhysicsProp
 	RecvPropInt( RECVINFO(m_nFlags)),
 	RecvPropInt( RECVINFO(m_nSkin)),
 	RecvPropInt( RECVINFO(m_nEffects)),
-	RecvPropInt( RECVINFO(m_clrRender), 0, RecvProxy_Int32ToColor32 ),
+	RecvPropInt( RECVINFO(r)),
+	RecvPropInt( RECVINFO(g)),
+	RecvPropInt( RECVINFO(b)),
 END_RECV_TABLE()
 
 
@@ -65,8 +67,6 @@ END_RECV_TABLE()
 //-----------------------------------------------------------------------------
 C_TEPhysicsProp::C_TEPhysicsProp( void )
 {
-	color32 white = {255, 255, 255, 255};
-
 	m_vecOrigin.Init();
 	m_angRotation.Init();
 	m_vecVelocity.Init();
@@ -74,7 +74,7 @@ C_TEPhysicsProp::C_TEPhysicsProp( void )
 	m_nSkin				= 0;
 	m_nFlags			= 0;
 	m_nEffects			= 0;
-	m_clrRender			= white;
+	r = g = b			= 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -89,7 +89,7 @@ C_TEPhysicsProp::~C_TEPhysicsProp( void )
 // Recording 
 //-----------------------------------------------------------------------------
 static inline void RecordPhysicsProp( const Vector& start, const QAngle &angles, 
-	const Vector& vel, int nModelIndex, int flags, int nSkin, int nEffects, color24 renderColor )
+	const Vector& vel, int nModelIndex, int flags, int nSkin, int nEffects, int r, int g, int b )
 {
 	if ( !ToolsEnabled() )
 		return;
@@ -98,11 +98,12 @@ static inline void RecordPhysicsProp( const Vector& start, const QAngle &angles,
 	{
 		const model_t* pModel = (nModelIndex != 0) ? modelinfo->GetModel( nModelIndex ) : NULL;
 		const char *pModelName = pModel ? modelinfo->GetModelName( pModel ) : "";
-		Color convertedRenderColor((int)renderColor.r, (int)renderColor.g, (int)renderColor.b);
 
 		KeyValues *msg = new KeyValues( "TempEntity" );
 
- 		msg->SetInt( "te", TE_PHYSICS_PROP );
+		Color clr( r, g, b, 255 );
+
+		msg->SetInt( "te", TE_PHYSICS_PROP );
  		msg->SetString( "name", "TE_PhysicsProp" );
 		msg->SetFloat( "time", gpGlobals->curtime );
 		msg->SetFloat( "originx", start.x );
@@ -118,7 +119,7 @@ static inline void RecordPhysicsProp( const Vector& start, const QAngle &angles,
  		msg->SetInt( "breakmodel", flags );
 		msg->SetInt( "skin", nSkin );
 		msg->SetInt( "effects", nEffects );
-		msg->SetColor( "rendercolor", convertedRenderColor );
+		msg->SetColor( "color", clr );
 
 		ToolFramework_PostToolMessage( HTOOLHANDLE_INVALID, msg );
 		msg->deleteThis();
@@ -130,10 +131,10 @@ static inline void RecordPhysicsProp( const Vector& start, const QAngle &angles,
 // Purpose: 
 //-----------------------------------------------------------------------------
 void TE_PhysicsProp( IRecipientFilter& filter, float delay,
-	int modelindex, int skin, const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects, color24 renderColor )
+	int modelindex, int skin, const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects, int r, int g, int b )
 {
-	tempents->PhysicsProp( modelindex, skin, pos, angles, vel, flags, effects, renderColor );
-	RecordPhysicsProp( pos, angles, vel, modelindex, flags, skin, effects, renderColor );
+	tempents->PhysicsProp( modelindex, skin, pos, angles, vel, flags, effects, r, g, b );
+	RecordPhysicsProp( pos, angles, vel, modelindex, flags, skin, effects, r, g, b );
 }
 
 //-----------------------------------------------------------------------------
@@ -143,13 +144,8 @@ void C_TEPhysicsProp::PostDataUpdate( DataUpdateType_t updateType )
 {
 	VPROF( "C_TEPhysicsProp::PostDataUpdate" );
 
-	color24 clrRenderConverted;
-	clrRenderConverted.r = m_clrRender.r;
-	clrRenderConverted.g = m_clrRender.g;
-	clrRenderConverted.b = m_clrRender.b;
-
-	tempents->PhysicsProp( m_nModelIndex, m_nSkin, m_vecOrigin, m_angRotation, m_vecVelocity, m_nFlags, m_nEffects, clrRenderConverted );
-	RecordPhysicsProp( m_vecOrigin, m_angRotation, m_vecVelocity, m_nModelIndex, m_nFlags, m_nSkin, m_nEffects, clrRenderConverted );
+	tempents->PhysicsProp( m_nModelIndex, m_nSkin, m_vecOrigin, m_angRotation, m_vecVelocity, m_nFlags, m_nEffects, r, g, b );
+	RecordPhysicsProp( m_vecOrigin, m_angRotation, m_vecVelocity, m_nModelIndex, m_nFlags, m_nSkin, m_nEffects, r, g, b );
 }
 
 void TE_PhysicsProp( IRecipientFilter& filter, float delay, KeyValues *pKeyValues )
@@ -171,12 +167,8 @@ void TE_PhysicsProp( IRecipientFilter& filter, float delay, KeyValues *pKeyValue
 	int nModelIndex = pModelName[0] ? modelinfo->GetModelIndex( pModelName ) : 0;
 	int flags = pKeyValues->GetInt( "breakmodel" );
 	int nEffects = pKeyValues->GetInt( "effects" );
-	Color renderColor = pKeyValues->GetColor( "rendercolor" );
-	color24 convertedRenderColor;
-	convertedRenderColor.r = (byte)renderColor.r();
-	convertedRenderColor.g = (byte)renderColor.g();
-	convertedRenderColor.b = (byte)renderColor.b();
+	Color c = pKeyValues->GetColor( "color" );
 
-	TE_PhysicsProp( filter, delay, nModelIndex, nSkin, vecOrigin, angles, vecVel, flags, nEffects, convertedRenderColor );
+	TE_PhysicsProp( filter, delay, nModelIndex, nSkin, vecOrigin, angles, vecVel, flags, nEffects, c.r(), c.g(), c.b() );
 }
 

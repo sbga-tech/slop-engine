@@ -13,7 +13,7 @@
 #pragma once
 #endif
 
-#include <vgui_controls/Button.h>
+#include <vgui_controls/button.h>
 #include "vgui_bitmapimage.h"
 
 //-----------------------------------------------------------------------------
@@ -55,15 +55,10 @@ public:
 	virtual void Paint( void );
 	virtual void PaintBackground( void ) {}
 
-	virtual void OnMouseDoublePressed( vgui::MouseCode code );
-	void SetDoublePressedCommand( const char *command );
-	void SetDoublePressedCommand( KeyValues *message );
-
 private:
 
 	BitmapImage	m_pImage[BUTTON_STATE_COUNT];
 	bool m_bImageLoaded[BUTTON_STATE_COUNT];
-	KeyValues *_doublePressedActionMessage;
 };
 
 

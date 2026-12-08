@@ -14,25 +14,6 @@ enum WhoType
 	ONLY_ENEMIES
 };
 
-//--------------------------------------------------------------------------------------------------------------
-/**
- * Iterate over all entities in the game, invoking functor on each.
- * If functor returns false, stop iteration and return false.
- */
-template < typename Functor >
-bool ForEachEntity( Functor &func )
-{
-	CBaseEntity *entity = gEntList.FirstEnt();
-	while ( entity )
-	{
-		if ( func( entity ) == false )
-			return false;
-
-		entity = gEntList.NextEnt( entity );
-	}
-
-	return true;
-}
 
 //--------------------------------------------------------------------------------------------------------------
 //--------------------------------------------------------------------------------------------------------------
@@ -197,82 +178,6 @@ public:
 	CBasePlayer *m_closestPlayer;
 	float m_closestPlayerRange;
 };
-
-
-//--------------------------------------------------------------------------------------------------------------
-/**
- * Iterate over all players that are within range of the ray and invoke functor.
- * If functor returns false, stop iteration and return false.
- * @todo Check LOS to ray.
- */
-template < typename Functor >
-bool ForEachPlayerNearRay( Functor &func, const Vector &start, const Vector &end, float maxRadius )
-{
-    for( int i=1; i<=gpGlobals->maxClients; ++i )
-    {
-        CBasePlayer *player = static_cast<CBasePlayer *>( UTIL_PlayerByIndex( i ) );
-
-        if (player == NULL)
-			continue;
-
-        if (FNullEnt( player->edict() ))
-			continue;
-
-        if (!player->IsPlayer())
-			continue;
-
-        if (!player->IsAlive())
-			continue;
-
-		float range = DistanceToRay( player->WorldSpaceCenter(), start, end );
-
-		if (range < 0.0f || range > maxRadius)
-			continue;
-
-        if (func( player, range ) == false)
-			return false;
-    }
-
-    return true;
-}
-
-
-//--------------------------------------------------------------------------------------------------------------
-/**
- * Iterate over all players that are within range of the sphere and invoke functor.
- * If functor returns false, stop iteration and return false.
- * @todo Check LOS to ray.
- */
-template < typename Functor >
-bool ForEachPlayerNearSphere( Functor &func, const Vector &origin, float radius )
-{
-    for( int i=1; i<=gpGlobals->maxClients; ++i )
-    {
-        CBasePlayer *player = static_cast<CBasePlayer *>( UTIL_PlayerByIndex( i ) );
-
-        if (player == NULL)
-			continue;
-
-        if (FNullEnt( player->edict() ))
-			continue;
-
-        if (!player->IsPlayer())
-			continue;
-
-        if (!player->IsAlive())
-			continue;
-
-		Vector to = player->WorldSpaceCenter() - origin;
-		float range = to.Length();
-		if (range > radius)
-			continue;
-
-        if (func( player, range ) == false)
-			return false;
-    }
-
-    return true;
-}
 
 
 //--------------------------------------------------------------------------------------------------------------

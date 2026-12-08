@@ -11,10 +11,10 @@
 #pragma once
 #endif
 
-#include <vgui_controls/EditablePanel.h>
-#include <vgui_controls/Label.h>
+#include <vgui_controls/editablepanel.h>
+#include <vgui_controls/label.h>
 #include <game/client/iviewport.h>
-#include "GameEventListener.h"
+#include "gameeventlistener.h"
 
 #define TYPE_NOTEAM			0	// NOTEAM must be zero :)
 #define TYPE_TEAM			1	// a section for a single team	
@@ -93,7 +93,6 @@ protected:
 	int s_VoiceImage[5];
 	int TrackerImage;
 	int	m_HLTVSpectators;
-	int m_ReplaySpectators;
 	float m_fNextUpdateTime;
 
 	void MoveLabelToFront(const char *textEntryName);

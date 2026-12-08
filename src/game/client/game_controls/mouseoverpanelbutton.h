@@ -11,9 +11,9 @@
 #pragma once
 #endif
 
-#include <vgui/IScheme.h>
-#include <vgui_controls/Button.h>
-#include <vgui/KeyCode.h>
+#include <vgui/ischeme.h>
+#include <vgui_controls/button.h>
+#include <vgui/keycode.h>
 #include <filesystem.h>
 
 extern vgui::Panel *g_lastPanel;
@@ -81,10 +81,10 @@ public:
 		static char classPanel[ _MAX_PATH ];
 		Q_snprintf( classPanel, sizeof( classPanel ), "classes/%s.res", className);
 
-		if ( g_pFullFileSystem->FileExists( classPanel, IsGameConsole() ? "MOD" : "GAME" ) )
+		if ( g_pFullFileSystem->FileExists( classPanel, IsX360() ? "MOD" : "GAME" ) )
 		{
 		}
-		else if (g_pFullFileSystem->FileExists( "classes/default.res", IsGameConsole() ? "MOD" : "GAME" ) )
+		else if (g_pFullFileSystem->FileExists( "classes/default.res", IsX360() ? "MOD" : "GAME" ) )
 		{
 			Q_snprintf ( classPanel, sizeof( classPanel ), "classes/default.res" );
 		}

@@ -20,46 +20,22 @@
 #include "hltvcamera.h"
 #include "r_efx.h"
 #include "dlight.h"
-#include "clientalphaproperty.h"
-#include "iinput.h"
-#include "cs_shareddefs.h"
-#include "c_cs_player.h"
 
-#include "weapon_csbase.h"
-#include "weapon_basecsgrenade.h"
-#include "iclientmode.h"
-
-#include "platforminputdevice.h"
-#include "inputsystem/iinputsystem.h"
-
-#include "materialsystem/imaterialvar.h"
+#include "input.h"
+#include "clientterrorplayer.h"
+#include "weapons/viewmodelactivities.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-#ifdef CSTRIKE_DLL
-	ConVar cl_righthand( "cl_righthand", "1", FCVAR_ARCHIVE | FCVAR_SS, "Use right-handed view models." );
-	ConVar vm_draw_addon( "vm_draw_addon", "1" );
-	SplitScreenConVarRef ss_righthand( "cl_righthand", true );
+#if defined(CSTRIKE_DLL) && !defined(TERROR)
+	ConVar cl_righthand( "cl_righthand", "1", FCVAR_ARCHIVE, "Use right-handed view models." );
 #endif
 ConVar vm_debug( "vm_debug", "0", FCVAR_CHEAT );
-ConVar vm_draw_always( "vm_draw_always", "0", FCVAR_CHEAT, "1 - Always draw view models, 2 - Never draw view models.  Should be done before map launches." );
-ConVar vm_pointer_pitch_up_scale( "vm_pointer_pitch_up_scale", "0.25", FCVAR_DEVELOPMENTONLY, "Limit how much the view model follows the pointer in looking up." );
-
-#ifdef _DEBUG
-	ConVar stickers_enabled_firstperson( "stickers_enabled_firstperson", "1", FCVAR_DEVELOPMENTONLY, "Enable work-in-progress stickers on viewmodels." );
-	ConVar stickers_debug_randomize( "stickers_debug_randomize", "0", FCVAR_DEVELOPMENTONLY, "All weapons fill all slots with random stickers." );
-#endif
+ConVar vm_draw_always( "vm_draw_always", "0" );
 
 void PostToolMessage( HTOOLHANDLE hEntity, KeyValues *msg );
 extern float g_flMuzzleFlashScale;
-extern ConVar r_drawviewmodel;
-extern ConVar cl_righthand;
-
-ConVar mat_preview( "mat_preview", "", FCVAR_CLIENTDLL | FCVAR_CHEAT );
-
-// [mlowrance] used for flame effect when pin pulled
-#define MOLOTOV_PARTICLE_EFFECT_NAME "weapon_molotov_fp"
 
 void FormatViewModelAttachment( C_BasePlayer *pPlayer, Vector &vOrigin, bool bInverse )
 {
@@ -123,123 +99,6 @@ void FormatViewModelAttachment( C_BasePlayer *pPlayer, Vector &vOrigin, bool bIn
 	vOrigin = pViewSetup->origin + vOut;
 }
 
-void Precache( void )
-{
-	PrecacheParticleSystem( MOLOTOV_PARTICLE_EFFECT_NAME );
-
-//	BaseClass::Precache();
-}
-
-void C_BaseViewModel::UpdateStatTrakGlow( void )
-{
-	//approach the ideal in 2 seconds
-	m_flStatTrakGlowMultiplier = Approach( m_flStatTrakGlowMultiplierIdeal, m_flStatTrakGlowMultiplier, (gpGlobals->frametime * 0.5) );
-}
-
-void C_BaseViewModel::OnNewParticleEffect( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect )
-{
-	// [msmith] We want the split screen visibility of the particles to be the same as the visibility of the view model.
-	uint32 visBits = m_VisibilityBits.Get(0, 0xff);
-	int nSlot = -1;
-
-	if ( visBits < 3 )
-	{
-		// If visBits is 3 then it is both slots 1 and 2 meaning all users can see this effect.
-		// If visBits is less than 3, then it is either slot 1 or 2 (but zero based means slot 0 or 1).
-		nSlot = visBits-1;
-	}
-
-	pNewParticleEffect->SetDrawOnlyForSplitScreenUser( nSlot );
-
-	if ( FStrEq( pszParticleName, MOLOTOV_PARTICLE_EFFECT_NAME ) )
-	{
-		m_viewmodelParticleEffect = pNewParticleEffect;
-	}
-}
-
-void C_BaseViewModel::OnParticleEffectDeleted( CNewParticleEffect *pParticleEffect )
-{
-	BaseClass::OnParticleEffectDeleted( pParticleEffect );
-
-	if ( m_viewmodelParticleEffect == pParticleEffect )
-	{
-		m_viewmodelParticleEffect = NULL;
-	}
-}
-
-void C_BaseViewModel::UpdateParticles( int nSlot )
-{
-	C_BasePlayer *pPlayer = ToBasePlayer( GetOwner() );
-
-	if ( !pPlayer )
-		return;
-
-	if ( pPlayer->IsPlayerDead() )
-		return;
-
-	// Otherwise pass the event to our associated weapon
-	C_BaseCombatWeapon *pWeapon = GetOwningWeapon();
-	if ( !pWeapon )
-		return;
-
-	CWeaponCSBase *pCSWeapon = ( CWeaponCSBase* )pPlayer->GetActiveWeapon();
-	if ( !pCSWeapon )
-		return;
-
-	const CEconItemDefinition* pWeaponDef = pCSWeapon->GetItemDefinition();
-
-	bool shouldDrawPlayer = ( pPlayer->GetPlayerRenderMode( nSlot ) == PLAYER_RENDER_THIRDPERSON );
-	bool visible = r_drawviewmodel.GetBool() && pPlayer && !shouldDrawPlayer;
-
-	if ( visible && (pWeaponDef == WEAPON_MOLOTOV || pWeaponDef == WEAPON_FIREBOMB) )
-	{
-		CBaseCSGrenade *pGren = dynamic_cast<CBaseCSGrenade*>( pPlayer->GetActiveWeapon() );
-
-		if ( pGren->IsPinPulled() )
-		{
-			//if ( !pGren->IsLoopingSoundPlaying() )
-			//{
-			//	pGren->SetLoopingSoundPlaying( true );
-			//	EmitSound( "Molotov.IdleLoop" );
-			//	//DevMsg( 1, "++++++++++>Playing Molotov.IdleLoop 2\n" );
-			//}
-
-			// TEST: [mlowrance] This is to test for attachment.
-			int iAttachment = -1;
-			if ( pWeapon && pWeapon->GetBaseAnimating() )
-				iAttachment = pWeapon->GetBaseAnimating()->LookupAttachment( "Wick" );
-
-			if ( iAttachment >= 0 )
-			{
-				if ( !m_viewmodelParticleEffect.IsValid() )
-				{
-					DispatchParticleEffect( MOLOTOV_PARTICLE_EFFECT_NAME, PATTACH_POINT_FOLLOW, this, "Wick" );
-				}
-			}
-		}
-	}
-	else
-	{
-		if ( m_viewmodelParticleEffect.IsValid() )
-		{
-			StopSound( "Molotov.IdleLoop" );
-			//DevMsg( 1, "---------->Stopping Molotov.IdleLoop 3\n" );
-			m_viewmodelParticleEffect->StopEmission( false, true );
-			m_viewmodelParticleEffect->SetRemoveFlag();
-			m_viewmodelParticleEffect = NULL;
-		}
-	}
-}
-
-bool C_BaseViewModel::Simulate( void )
-{
-	int nSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOwner() );
-	UpdateParticles( nSlot );
-	UpdateStatTrakGlow();
-	BaseClass::Simulate();
-	return true;
-}
 
 void C_BaseViewModel::FormatViewModelAttachment( int nAttachment, matrix3x4_t &attachmentToWorld )
 {
@@ -263,56 +122,21 @@ void C_BaseViewModel::UncorrectViewModelAttachment( Vector &vOrigin )
 //-----------------------------------------------------------------------------
 void C_BaseViewModel::FireEvent( const Vector& origin, const QAngle& angles, int eventNum, const char *options )
 {
-	C_BasePlayer *pOwner = ToBasePlayer(GetOwner());
-	if(!pOwner)
-		return;
-
-	C_BasePlayer* pLocalPlayer = C_BasePlayer::GetLocalPlayer();
-
-	// If we are observing, only play sound events if we are in the eye
-	// of the owner of the animating object.
-	if ( pLocalPlayer != nullptr && pLocalPlayer->GetObserverMode() != OBS_MODE_NONE )
-	{
-		if ( pLocalPlayer->GetObserverMode() != OBS_MODE_IN_EYE )
-		{
-			return;
-		}
-
-		C_BaseEntity* pObservedEntity = pLocalPlayer->GetObserverTarget();
-		if ( pObservedEntity == nullptr )
-		{
-			pObservedEntity = pLocalPlayer;
-		}
-
-		if ( pObservedEntity != pOwner )
-		{
-			return;
-		}
-	}
-
 	// We override sound requests so that we can play them locally on the owning player
 	if ( ( eventNum == AE_CL_PLAYSOUND ) || ( eventNum == CL_EVENT_SOUND ) )
 	{
 		// Only do this if we're owned by someone
-		if ( GetOwner()->IsAlive() )
+		if ( GetOwner() != NULL )
 		{
-			// playing the same sound near-instantly is assumed to be an error and duplicates are skipped. This does NOT apply to weapon firing sounds.
-			if ( !IsSoundSameAsPreviousSound( options, 0.1f ) )
-			{
-				C_CSPlayer* pPlayer = dynamic_cast< C_CSPlayer* >( pOwner );
-				if ( pPlayer != nullptr && pPlayer->IsInSilentWeaponSwitch() ) //&& V_stristr( options, ".Draw" ) != nullptr )
-				{
-					return;
-				}
-
-				CLocalPlayerFilter filter;
-				EmitSound( filter, GetOwner()->GetSoundSourceIndex(), options, &GetAbsOrigin() );
-				SetPreviousSoundStr( options );
-			}
-			ResetTimeSincePreviousSound();
+			CLocalPlayerFilter filter;
+			EmitSound( filter, GetOwner()->GetSoundSourceIndex(), options, &GetAbsOrigin() );
 			return;
 		}
 	}
+
+	C_BasePlayer *pOwner = ToBasePlayer( GetOwner() );
+	if ( !pOwner )
+		return;
 
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( pOwner );
 
@@ -323,52 +147,81 @@ void C_BaseViewModel::FireEvent( const Vector& origin, const QAngle& angles, int
 		bool bResult = pWeapon->OnFireEvent( this, origin, angles, eventNum, options );
 		if ( !bResult )
 		{
-			if ( eventNum == AE_CLIENT_EFFECT_ATTACH && ::input->CAM_IsThirdPerson() )
+			C_BasePlayer *owner = ToBasePlayer(pWeapon->GetOwner());
+			bool isZoomed = ( owner && owner->GetFOV() != owner->GetDefaultFOV() );
+			if ( eventNum == AE_CLIENT_EFFECT_ATTACH && (::input->CAM_IsThirdPerson() || isZoomed) )
+			{
 				return;
+			}
 
 			BaseClass::FireEvent( origin, angles, eventNum, options );
 		}
 	}
 }
 
-bool C_BaseViewModel::Interpolate( float currentTime )
+float C_BaseViewModel::ComputeElapsedTime( C_BasePlayer *pPlayer, float flGameTime, float flBaseTime )
 {
-	CStudioHdr *pStudioHdr = GetModelPtr();
-	// Make sure we reset our animation information if we've switch sequences
-	UpdateAnimationParity();
+	float elapsed_time = flGameTime - flBaseTime;
 
-	bool bret = BaseClass::Interpolate( currentTime );
-
-	// Hack to extrapolate cycle counter for view model
-	float elapsed_time = currentTime - m_flAnimTime;
-	C_BasePlayer *pPlayer = ToBasePlayer( GetOwner() );
-
-	// Predicted viewmodels have fixed up interval
 	if ( GetPredictable() || IsClientCreated() )
 	{
-		Assert( pPlayer );
-		float curtime = pPlayer ? pPlayer->GetFinalPredictedTime() : gpGlobals->curtime;
-		elapsed_time = curtime - m_flAnimTime;
+		float curtime = pPlayer ? pPlayer->GetFinalPredictedTime() : flGameTime;
+		elapsed_time = curtime - flBaseTime;
 		// Adjust for interpolated partial frame
 		if ( !engine->IsPaused() )
 		{
 			elapsed_time += ( gpGlobals->interpolation_amount * TICK_INTERVAL );
 		}
+	
+		elapsed_time = MAX( 0.0f, elapsed_time );
 	}
+	return elapsed_time;
+}
 
-	// Prediction errors?	
-	if ( elapsed_time < 0 )
+bool C_BaseViewModel::Interpolate( float currentTime )
+{
+	CStudioHdr *pStudioHdr = GetModelPtr();
+	Assert( pStudioHdr );
+
+	// Make sure we reset our animation information if we've switch sequences
+	UpdateAnimationParity();
+
+	bool bret = BaseClass::Interpolate( currentTime );
+
+	if ( !pStudioHdr )
+		return bret;
+
+	C_BasePlayer *pPlayer = ToBasePlayer( GetOwner() );
+
+	// Hack to extrapolate cycle counter for view model
+	float elapsed_time = ComputeElapsedTime( pPlayer, currentTime, m_flAnimTime );
+
+	// TERROR: track deltaT and add incremental cycle, instead of calculating cycle from scratch based on vm creation time
+	if ( m_previousElapsedTime > elapsed_time )
 	{
-		elapsed_time = 0;
+		m_previousElapsedTime = elapsed_time;
 	}
+	float deltaT = elapsed_time - m_previousElapsedTime;
+	m_previousElapsedTime = elapsed_time;
+	if ( engine->IsPaused() )
+		deltaT = 0.0f;
 
-	float dt = elapsed_time * (GetPlaybackRate() * GetSequenceCycleRate( pStudioHdr, GetSequence() )) + m_fCycleOffset;
-
-	if ( dt < 0.0f )
+	float playbackRate = 1.0f;
+	C_BaseCombatWeapon *weapon = GetWeapon();
+	if ( weapon )
 	{
-		dt = 0.0f;
+		playbackRate = weapon->GetPlaybackRate();
+		Assert( IsFinite( playbackRate ) );
+		if ( playbackRate <= 0.0f )
+		{
+			playbackRate = 1.0f;
+		}
 	}
 
+	// TERROR: track deltaT and add incremental cycle, instead of calculating cycle from scratch based on vm creation time
+	// This handles the pose params altering the idle sequence's cycle rate ;)
+	float deltaCycle = deltaT * GetSequenceCycleRate( pStudioHdr, GetSequence() ) * playbackRate;
+	float dt = m_previousCycle + deltaCycle;
 	if ( dt >= 1.0f )
 	{
 		if ( !IsSequenceLooping( GetSequence() ) )
@@ -380,31 +233,165 @@ bool C_BaseViewModel::Interpolate( float currentTime )
 			dt = fmod( dt, 1.0f );
 		}
 	}
-
 	SetCycle( dt );
+	m_previousCycle = dt;
+
+	// Now calculate pose parameters for the layer
+	if ( GetNumAnimOverlays() > 0 )
+	{
+		for ( int i=0; i<GetNumAnimOverlays(); ++i )
+		{
+			CAnimationLayer *pLayer = GetAnimOverlay( i );
+
+			float elapsed_time = ComputeElapsedTime( pPlayer, currentTime, pLayer->m_flLayerAnimtime );
+
+			float dt = elapsed_time * GetSequenceCycleRate( pStudioHdr, pLayer->GetSequence() ) * playbackRate;
+			if ( dt >= 1.0f )
+			{
+				if ( !IsSequenceLooping( pLayer->GetSequence() ) )
+				{
+					Activity activity = GetSequenceActivity( pLayer->GetSequence() );
+
+					if ( activity == ACT_VM_PULLPIN_PIPEBOMB_LAYER || activity == ACT_VM_THROW_PIPEBOMB_LAYER )
+					{
+						// Pipebomb throw anims stay at end
+						dt = 1.0f;
+					}
+					else if ( activity == ACT_VM_PULLPIN_MOLOTOV_LAYER || activity == ACT_VM_THROW_MOLOTOV_LAYER )
+					{
+						// Molotov throw anims stay at end
+						dt = 1.0f;
+					}
+					else if ( activity == ACT_VM_RELOAD_LOOP_LAYER || activity == ACT_VM_RELOAD_LAYER ||
+								activity == ACT_VM_ITEMPICKUP_EXTEND_LAYER || activity == ACT_VM_HELPINGHAND_EXTEND_LAYER )
+					{
+						// Shotgun insert stays at end
+						dt = 1.0f;
+					}
+					else
+					{
+						// Other anims just go away
+						dt = 0.999f;
+						pLayer->SetWeight( 0.0f );
+						pLayer->SetCycle( dt );
+						if ( i != 0 )
+						{
+							pLayer->SetOrder( C_BaseAnimatingOverlay::MAX_OVERLAYS );
+						}
+						continue;	// done with this layer
+					}
+				}
+				else
+				{
+					dt = fmod( dt, 1.0f );
+				}
+			}
+			pLayer->SetCycle( dt );
+
+			if ( pLayer->GetSequence() >= 0 && pLayer->GetSequence() < pStudioHdr->GetNumSeq() )
+			{
+				float maxWeight = 1.0f;
+				if ( i == VIEWMODEL_FIRE_LAYER )
+				{
+					// Melee will blend out the reload animation
+ 					C_AnimationLayer *meleeLayer = GetAnimOverlay( VIEWMODEL_MELEE_LAYER );
+					if ( meleeLayer->GetSequence() == 0 )
+					{
+						meleeLayer->SetWeight( 0.F );
+					}
+					maxWeight = 1.0f - meleeLayer->GetWeight();
+				}
+
+				// Layer 1 is a fadeout of layer 0, so it's max is ramped down over 0.2 seconds, and is clamped at 1 - weight of layer 0
+				if ( i == VIEWMODEL_FIREFADE_LAYER )
+				{
+					C_AnimationLayer *fireLayer = GetAnimOverlay( VIEWMODEL_FIRE_LAYER );
+					maxWeight = 1.0f - fireLayer->GetWeight();
+
+					const float FadeDuration = 0.2f;
+					float elapsedFadeTime = gpGlobals->curtime - pLayer->m_flLayerFadeOuttime;
+					elapsedFadeTime = clamp( elapsedFadeTime, 0, FadeDuration );
+
+					if ( maxWeight <= 0.0f || elapsedFadeTime >= FadeDuration )
+					{
+						pLayer->SetWeight( 0.0f );
+						pLayer->SetOrder( C_BaseAnimatingOverlay::MAX_OVERLAYS );
+						continue; // go to next layer
+					}
+
+					maxWeight = MIN( maxWeight, (FadeDuration - elapsedFadeTime) / FadeDuration );
+				}
+
+				// Blend in/out fire sequences not marked as "snap" and not looping
+				mstudioseqdesc_t &seqdesc = pStudioHdr->pSeqdesc( pLayer->GetSequence() );
+				if ( !(seqdesc.flags & STUDIO_SNAP) && !IsSequenceLooping( pLayer->GetSequence() ) )
+				{
+					float duration = SequenceDuration( pStudioHdr, pLayer->GetSequence() );
+					float elapsed = duration * pLayer->GetCycle();
+
+					if ( elapsed < seqdesc.fadeintime )
+					{
+						// initial ramp up
+						pLayer->SetWeight( 1.0f - ( seqdesc.fadeintime - elapsed ) / seqdesc.fadeintime );
+					}
+					else if ( duration - elapsed < seqdesc.fadeouttime )
+					{
+						// fade out
+						pLayer->SetWeight( 1.0f - ( seqdesc.fadeouttime - ( duration - elapsed ) ) / seqdesc.fadeouttime );
+					}
+					else
+					{
+						pLayer->SetWeight( 1.0f );
+					}
+				}
+				else
+				{
+					pLayer->SetWeight( 1.0f ); // STUDIO_SNAP is just full weight all the time
+				}
+
+				pLayer->SetWeight( pLayer->GetWeight() * maxWeight );
+			}
+			else
+			{
+				pLayer->SetWeight( 0.0f );
+				if ( i != 0 )
+				{
+					pLayer->SetOrder( C_BaseAnimatingOverlay::MAX_OVERLAYS );
+				}
+			}
+		}
+	}
+
 	return bret;
 }
 
 
-bool C_BaseViewModel::ShouldFlipModel()
+#ifdef WIN32
+inline
+#endif
+ bool C_BaseViewModel::ShouldFlipViewModel()
 {
-#ifdef CSTRIKE_DLL
+#if defined(CSTRIKE_DLL) && !defined(TERROR)
 	// If cl_righthand is set, then we want them all right-handed.
 	CBaseCombatWeapon *pWeapon = m_hWeapon.Get();
 	if ( pWeapon )
 	{
-		const FileWeaponInfo_t &wpnInfo = pWeapon->GetWpnData();
-		if ( wpnInfo.AllowsFlipping( pWeapon->GetEconItemView() ) )
-		{
-			if ( !ss_righthand.IsValid() )
-			{
-				ss_righthand.Init( "cl_righthand", true );
-			}
-
-			return wpnInfo.ModelIsRightHanded( pWeapon->GetEconItemView() ) != ss_righthand.GetBool( GET_ACTIVE_SPLITSCREEN_SLOT() );
-		}
+		const FileWeaponInfo_t *pInfo = &pWeapon->GetWpnData();
+		return pInfo->m_bAllowFlipping && pInfo->m_bBuiltRightHanded != cl_righthand.GetBool();
 	}
 #endif
+
+#if defined( TERROR )
+
+	CBaseCombatWeapon *pWeapon = m_hWeapon.Get();
+	if ( pWeapon && !pWeapon->GetWpnData().m_bBuiltRightHanded )
+	{	
+		// flip weapons that were built left handed
+		return true;
+	}
+
+#endif // TERROR
+
 	
 	return false;
 }
@@ -412,14 +399,10 @@ bool C_BaseViewModel::ShouldFlipModel()
 
 void C_BaseViewModel::ApplyBoneMatrixTransform( matrix3x4_t& transform )
 {
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOwner() );
-
-	C_BasePlayer *pPlayer = ToBasePlayer( GetOwner() );
-
-	bool bUsingMotionController = pPlayer && PlatformInputDevice::IsInputDeviceAPointer( g_pInputSystem->GetCurrentInputDevice() );
-
-	if ( ShouldFlipModel() || bUsingMotionController )
+	if ( ShouldFlipViewModel() )
 	{
+		ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOwner() );
+
 		matrix3x4_t viewMatrix, viewMatrixInverse;
 
 		// We could get MATERIAL_VIEW here, but this is called sometimes before the renderer
@@ -429,58 +412,22 @@ void C_BaseViewModel::ApplyBoneMatrixTransform( matrix3x4_t& transform )
 		MatrixInvert( viewMatrixInverse, viewMatrix );
 
 		// Transform into view space.
-		matrix3x4_t temp;
+		matrix3x4_t temp, temp2;
 		ConcatTransforms( viewMatrix, transform, temp );
 		
-
-		if ( ShouldFlipModel() )
-		{
-			// Flip it along X.
-
-			// (This is the slower way to do it, and it equates to negating the top row).
-			//matrix3x4_t mScale;
-			//SetIdentityMatrix( mScale );
-			//mScale[0][0] = 1;
-			//mScale[1][1] = -1;
-			//mScale[2][2] = 1;
-			//ConcatTransforms( mScale, temp, temp );
-			temp[1][0] = -temp[1][0];
-			temp[1][1] = -temp[1][1];
-			temp[1][2] = -temp[1][2];
-			temp[1][3] = -temp[1][3];
-
-		}
-
-		if ( bUsingMotionController )
-		{
-			matrix3x4_t localAngleMatrix;
-			QAngle localAngles = pPlayer->GetEyeAngleOffset();
-
-			// We want to use negative angles if they're closer to zero. If any of the angles are greater than 180, subtract off 360 to give a negative version of it.
-			if ( localAngles[YAW] > 180.0f )
-			{
-				localAngles[YAW] -= 360.0f;
-			}
-			if ( localAngles[PITCH] > 180.0f )
-			{
-				localAngles[PITCH] -= 360.0f;
-			}
-
-			// If we're looking up ( negative pitch ), we want to scale back the pitch so that we don't cover too much of the screen or reveal parts of the arms we don't want the player to see.
-			if ( localAngles[PITCH] < 0.0f )
-			{
-				localAngles[PITCH] *= vm_pointer_pitch_up_scale.GetFloat();
-			}
-
-			// Since the world and view model FOVs don't match up, scale down the offset angles so they point in the same direction as the cursor in the world.
-			float viewmodel_fov_ratio = GetClientMode()->GetViewModelFOV() / pPlayer->GetFOV();
-			localAngles *= viewmodel_fov_ratio;
-
-			AngleMatrix(localAngles, localAngleMatrix);
-			// We want to tweak the transform so that we include the angles for the pointer.
-			// Do this by pre multiplying the angle tweaks.
-			ConcatTransforms( localAngleMatrix, temp, temp );
-		}
+		// Flip it along X.
+		
+		// (This is the slower way to do it, and it equates to negating the top row).
+		//matrix3x4_t mScale;
+		//SetIdentityMatrix( mScale );
+		//mScale[0][0] = 1;
+		//mScale[1][1] = -1;
+		//mScale[2][2] = 1;
+		//ConcatTransforms( mScale, temp, temp2 );
+		temp[1][0] = -temp[1][0];
+		temp[1][1] = -temp[1][1];
+		temp[1][2] = -temp[1][2];
+		temp[1][3] = -temp[1][3];
 
 		// Transform back out of view space.
 		ConcatTransforms( viewMatrixInverse, temp, transform );
@@ -492,8 +439,6 @@ void C_BaseViewModel::ApplyBoneMatrixTransform( matrix3x4_t& transform )
 //-----------------------------------------------------------------------------
 bool C_BaseViewModel::ShouldDraw()
 {
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD( GET_ACTIVE_SPLITSCREEN_SLOT() );
-
 	if ( g_bEngineIsHLTV )
 	{
 		return ( HLTVCamera()->GetMode() == OBS_MODE_IN_EYE &&
@@ -501,71 +446,22 @@ bool C_BaseViewModel::ShouldDraw()
 	}
 	else
 	{
+		Assert( !IsEffectActive( EF_NODRAW ) );
 		Assert(	GetRenderMode() != kRenderNone );
 
 		if ( vm_draw_always.GetBool() )
 			return true;
-
-		C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
-
-		C_BasePlayer *pObsTarget = NULL;
-
-		if ( pLocalPlayer )
-		{
-			pObsTarget = ToBasePlayer( pLocalPlayer->GetObserverTarget() );
-		}
-
-		if ( pLocalPlayer )
-			if ( ( pLocalPlayer->GetObserverMode() != OBS_MODE_IN_EYE ) && ( GetOwner() != pLocalPlayer ) )
-				return false;
-
-#if defined ( CSTRIKE15 )
-		//C_CSPlayer *pLocalCSPlayer = C_CSPlayer::GetLocalCSPlayer();
-		//if ( pLocalCSPlayer && pLocalCSPlayer->IsPlayerGhost() )
-		//	return false;
-#endif
+		if ( GetOwner() != C_TerrorPlayer::GetLocalOrInEyeTerrorPlayer() )
+			return false;
 
 		return BaseClass::ShouldDraw();
 	}
 }
 
-bool C_BaseViewModel::ShouldSuppressForSplitScreenPlayer( int nSlot )
-{
-	if ( vm_draw_always.GetBool() )
-	{
-		if ( vm_draw_always.GetInt() == 1 )
-		{
-			return false;
-		}
-		return true;
-	}
-
-	if ( BaseClass::ShouldSuppressForSplitScreenPlayer( nSlot ) )
-	{
-		return true;
-	}
-	
-	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer( nSlot );
-	C_BasePlayer *pOwner = ToBasePlayer( GetOwner() );
-
-	// We supress viewing of the view model if we are not looking through the eyes of the player who owns that view model.
-	// We still need to call animation updates on this view model.
-	if ( pOwner == pLocalPlayer )
-	{
-		return false;
-	}
-
-	C_BasePlayer *pObserverTarget = ToBasePlayer( pLocalPlayer->GetObserverTarget() );
-
-	if ( pOwner == pObserverTarget )
-	{
-		// [msmith] We only ever want to draw viewmodels if the player who owns this split screen is in the OBS_MODE_IN_EYE observer mode for view models.
-		return ( OBS_MODE_IN_EYE != pLocalPlayer->GetObserverMode() );
-	}
-
-	return true;
-
-}
+ConVar vm_camera( "vm_camera", "1" );
+ConVar vm_camera_scale( "vm_camera_scale", "1.0f" );
+ConVar vm_camera_no_roll( "vm_camera_no_roll", "0" );
+ConVar vm_camera_interp_speed( "vm_camera_interp_speed", "8.0" );
 
 //-----------------------------------------------------------------------------
 // Purpose: Render the weapon. Draw the Viewmodel if the weapon's being carried
@@ -576,210 +472,71 @@ int C_BaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance 
 	if ( !m_bReadyToDraw )
 		return 0;
 
-	if ( !UpdateBlending( flags, instance ) )
+	CTerrorPlayer *player = ToTerrorPlayer( GetOwner() );
+	if ( player && player->IsInThirdPersonView() )
+	{
 		return 0;
-	
-	
+	}
+
+	if ( flags & STUDIO_RENDER )
+	{
+		// Determine blending amount and tell engine
+		float blend = (float)( instance.m_nAlpha / 255.0f );
+
+		// Totally gone
+		if ( blend <= 0.0f )
+			return 0;
+
+		// Tell engine
+		render->SetBlend( blend );
+
+		float color[3];
+		GetColorModulation( color );
+		render->SetColorModulation(	color );
+	}
+
+	QAngle angCamera;
+
+	if ( vm_camera.GetBool() && m_iCameraAttachment > 0 )
+	{
+		Vector vecDummy;
+		GetAttachmentLocal( m_iCameraAttachment, vecDummy, angCamera );
+	}
+	else
+	{
+		angCamera = vec3_angle;
+	}
+
+	// Approach the desired camera angle - solves popping when we switch to a weapon that doesn't 
+	// have camera animations
+	const float approachSpeed = vm_camera_interp_speed.GetFloat();
+	UTIL_ApproachTarget( angCamera.x, approachSpeed, approachSpeed, &m_vecLastCameraAngles.x );
+	UTIL_ApproachTarget( angCamera.y, approachSpeed, approachSpeed, &m_vecLastCameraAngles.y );
+	UTIL_ApproachTarget( angCamera.z, approachSpeed, approachSpeed, &m_vecLastCameraAngles.z );
 	
 	CMatRenderContextPtr pRenderContext( materials );
 	
-
-
-	if ( (flags & STUDIO_RENDER) && mat_preview.GetString()[0] )
-	{
-		int nMatRet = 0;
-		if ( m_pMaterialPreviewShape == NULL )
-		{
-			MDLCACHE_CRITICAL_SECTION();
-			const char *pszMatLibraryModel = "models/matlibrary/matlibrary_default.mdl";
-			CBaseAnimating *pPreviewShape = new class CBaseAnimating;
-			if ( pPreviewShape && pPreviewShape->InitializeAsClientEntity( pszMatLibraryModel, false ) )
-			{
-				m_pMaterialPreviewShape = pPreviewShape;
-				pPreviewShape->SetParent( this );
-				pPreviewShape->SetLocalOrigin( Vector(25,0,-4) );
-				pPreviewShape->UpdatePartitionListEntry();
-				pPreviewShape->CollisionProp()->MarkPartitionHandleDirty();
-				pPreviewShape->UpdateVisibility();
-				pPreviewShape->SetUseParentLightingOrigin( true );
-
-				pPreviewShape->SetEFlags( EF_NODRAW );
-				pPreviewShape->SetEFlags( EF_NOCSM );
-			}
-			else
-			{
-				DevWarning( "Couldn't load material library preview model: %s\n", pszMatLibraryModel );
-			}
-		}
-		else
-		{
-			IMaterial *pMatPreview = materials->FindMaterial( mat_preview.GetString(), TEXTURE_GROUP_OTHER, true );
-
-			//if ( !pMatPreview )
-			//{
-			//	for ( MaterialHandle_t i = materials->FirstMaterial(); i != materials->InvalidMaterial(); i = materials->NextMaterial(i) )
-			//	{
-			//		char const *szMatName = materials->GetMaterial(i)->GetName();
-			//		if ( V_stristr( szMatName, mat_preview.GetString() ) )
-			//		{
-			//			pMatPreview = materials->GetMaterial(i);
-			//			break;
-			//		}
-			//	}
-			//}
-			
-			if ( pMatPreview )
-			{
-				g_pStudioRender->ForcedMaterialOverride( pMatPreview );
-
-				m_pMaterialPreviewShape->SetAbsAngles( QAngle(0,gpGlobals->curtime*8.0f,0) );
-				nMatRet = m_pMaterialPreviewShape->DrawModel( flags | STUDIO_DONOTMODIFYSTENCILSTATE, instance );
-
-				g_pStudioRender->ForcedMaterialOverride( NULL );
-			}
-		}
-
-		return nMatRet;
-	}
-
-
-
-	if ( ShouldFlipModel() )
+	if ( ShouldFlipViewModel() )
 		pRenderContext->CullMode( MATERIAL_CULLMODE_CW );
 
 	int ret = 0;
-	C_BasePlayer *pPlayer = ToBasePlayer( GetOwner() );
+#ifndef TERROR
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
 	C_BaseCombatWeapon *pWeapon = GetOwningWeapon();
 
-
-	// TEMP HACK! FIXME! CLIENT-ONLY hack to fix bomb gift packaging on ESL. The real fix to to figure out why the viewmodel bodygroup state is not correct on the client.
-	if ( pPlayer && pWeapon && CSGameRules() && !CSGameRules()->IsPlayingSurvival() )
+	// If the local player's overriding the viewmodel rendering, let him do it
+	if ( pPlayer && pPlayer->IsOverridingViewmodel() )
 	{
-		CWeaponCSBase *pCSWeapon = assert_cast< CWeaponCSBase* >(pWeapon);
-		if ( pCSWeapon->IsA( WEAPON_C4 ) )
-		{
-			m_nBody = 0; // completely stomp viewmodel bodygroup bits
-		}
+		ret = pPlayer->DrawOverriddenViewmodel( this, flags );
 	}
-
-
-	if ( pPlayer && pWeapon ) // super hack. Noodling bones here for now until I can think of a way to do this in a generic and extensible way.
+	else if ( pWeapon && pWeapon->IsOverridingViewmodel() )
 	{
-		CCSPlayer *pCSPlayer = ToCSPlayer( pPlayer );
-		if ( pCSPlayer && pCSPlayer->m_bIsSpawnRappelling )
-		{
-			CWeaponCSBase *pCSWeapon = assert_cast< CWeaponCSBase* >(pWeapon);
-			if ( pCSWeapon->IsA( WEAPON_FISTS ) )
-			{
-				C_BaseAnimating *pAnimating = GetBaseAnimating();
-				if ( pAnimating )
-				{
-					int oldWritableBones = m_BoneAccessor.GetReadableBones();
-					m_BoneAccessor.SetWritableBones( BONE_USED_BY_ANYTHING );
-
-					int nBoneIndex = LookupBone( "rope_pt5" );
-
-					if ( nBoneIndex >= 0 )
-					{
-						Vector vecCurrent = m_BoneAccessor.GetBone( nBoneIndex ).GetOrigin();
-						Vector vecPtHeli = pCSPlayer->m_vecSpawnRappellingRopeOrigin.Get() + Vector(0,0,300);
-						Vector vecPtEye = pCSPlayer->EyePosition(); //MainViewOrigin(-1);
-
-						//debugoverlay->AddLineOverlay( vecPtHeli, vecPtEye, 255, 0, 0, true, 0.01f );
-
-						Vector vecOut = vecCurrent;
-						CalcClosestPointOnLine( vecCurrent, vecPtHeli, vecPtEye, vecOut );
-
-						vecOut += pCSPlayer->Forward() * 8.0f;
-
-						//debugoverlay->AddLineOverlay( vecCurrent, vecOut, 0, 255, 0, true, 0.01f );
-
-						UncorrectViewModelAttachment( vecOut );
-
-						m_BoneAccessor.GetBoneForWrite( nBoneIndex ).SetOrigin( vecOut );
-					}
-					else
-					{
-						Assert( false );
-					}
-
-					m_BoneAccessor.SetWritableBones( oldWritableBones );
-				}
-			}
-		}
-	}
-
-	if ( pWeapon )
-	{
-		// clear first because number of materials may differ (or be 0)
-		ClearCustomMaterials();
-
-		// set our custom materials to the ones on the world model (they are actually view model res because of the owner being local)
-		for ( int i = 0; i < pWeapon->GetCustomMaterialCount(); i++ )
-		{
-			SetCustomMaterial( pWeapon->GetCustomMaterial( i ), i );
-		}
-	}
-
-#ifdef IRONSIGHT
-	// try to render the scope lens mask stencil shape
-	if ( flags && (pWeapon && GetScopeStencilMaskMode() == true) )
-	{
-		// first create and bonemerge a new scope lens mask stencil shape if we don't have one
-		if ( !m_viewmodelScopeStencilMask )
-		{
-			if ( pWeapon )
-			{
-				CEconItemView *pItem = pWeapon->GetEconItemView();
-				if ( pItem && pItem->GetScopeLensMaskModel() )
-				{
-					C_ViewmodelAttachmentModel *pScopeStencilMask = new class C_ViewmodelAttachmentModel;
-					if ( pScopeStencilMask && pScopeStencilMask->InitializeAsClientEntity( pItem->GetScopeLensMaskModel(), true ) )
-					{
-						m_viewmodelScopeStencilMask = pScopeStencilMask;
-						pScopeStencilMask->SetParent( this );
-						pScopeStencilMask->SetLocalOrigin( vec3_origin );
-						pScopeStencilMask->UpdatePartitionListEntry();
-						pScopeStencilMask->UpdateVisibility();
-						pScopeStencilMask->SetViewmodel( this );
-					}
-				}
-			}
-		}
-
-		// now render the scope lens mask stencil shape if we have one
-		if ( m_viewmodelScopeStencilMask && m_viewmodelScopeStencilMask.Get() )
-		{
-			render->SetBlend( 0.0f );
-			pRenderContext->OverrideColorWriteEnable( true, false );
-			pRenderContext->OverrideDepthEnable( true, false, true );
-
-			IMaterial *pMatScopeDummyMaterial = materials->FindMaterial( "dev/scope_mask", TEXTURE_GROUP_OTHER, true );
-			g_pStudioRender->ForcedMaterialOverride( pMatScopeDummyMaterial );
-			
-			m_viewmodelScopeStencilMask->DrawModel( flags | STUDIO_DONOTMODIFYSTENCILSTATE, instance );
-
-			g_pStudioRender->ForcedMaterialOverride( NULL );
-		}
+		ret = pWeapon->DrawOverriddenViewmodel( this, flags );
 	}
 	else
 #endif
 	{
-		//otherwise, render the viewmodel normally
-
-		// If the local player's overriding the viewmodel rendering, let him do it
-		if ( pPlayer && pPlayer->IsOverridingViewmodel() )
-		{
-			ret = pPlayer->DrawOverriddenViewmodel( this, flags, instance );
-		}
-		else if ( pWeapon && pWeapon->IsOverridingViewmodel() )
-		{
-			ret = pWeapon->DrawOverriddenViewmodel( this, flags, instance );
-		}
-		else
-		{
-			ret = BaseClass::DrawModel( flags, instance );
-		}
+		ret = BaseClass::DrawModel( flags, instance );
 	}
 
 	pRenderContext->CullMode( MATERIAL_CULLMODE_CCW );
@@ -792,11 +549,13 @@ int C_BaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance 
 			m_nOldAnimationParity = m_nAnimationParity;
 		}
 
+#ifndef TERROR
 		// Tell the weapon itself that we've rendered, in case it wants to do something
 		if ( pWeapon )
 		{
-			pWeapon->ViewModelDrawn( flags, this );
+			pWeapon->ViewModelDrawn( this );
 		}
+#endif
 
 		if ( vm_debug.GetBool() )
 		{
@@ -812,6 +571,17 @@ int C_BaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance 
 				GetSequenceCycleRate( hdr, GetSequence() ),
 				GetPlaybackRate()
 				);
+			for ( int i=0; i < GetNumAnimOverlays(); ++i )
+			{
+				CAnimationLayer *pLayer = GetAnimOverlay( i );
+				engine->Con_NPrintf( line++, "%s(%d), weight: %.2f, cycle: %.2f, fadeouttime: %f order (%d)", 
+					!pLayer->IsActive() ? "-- ": (pLayer->GetSequence() == 0 ? "-- " : GetSequenceName( pLayer->GetSequence() ) ), 
+					!pLayer->IsActive() ? 0 : (int)pLayer->GetSequence(),
+					!pLayer->IsActive() ? 0 : (float)pLayer->GetWeight(),
+					!pLayer->IsActive() ? 0 : (float)pLayer->GetCycle(),
+					!pLayer->IsActive() ? 0 : (float)pLayer->m_flLayerFadeOuttime,
+					!pLayer->IsActive() ? 0 : (int)pLayer->GetOrder() );
+			}
 			if ( hdr )
 			{
 				for( int i=0; i < hdr->GetNumPoseParameters(); ++i )
@@ -844,57 +614,13 @@ int C_BaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance 
 		}
 	}
 
-
-	if ( flags && vm_draw_addon.GetBool() 
-#ifdef IRONSIGHT
-		&& (GetScopeStencilMaskMode() == false) 
-#endif
-		)
-	{
-		FOR_EACH_VEC( m_vecViewmodelArmModels, i )
-		{
-			if ( m_vecViewmodelArmModels[i] )
-			{
-
-				if ( m_vecViewmodelArmModels[i]->GetMoveParent() != this )
-				{
-					m_vecViewmodelArmModels[i]->SetEFlags( EF_BONEMERGE );
-					m_vecViewmodelArmModels[i]->SetParent( this );
-				}
-
-				m_vecViewmodelArmModels[i]->DrawModel( flags | STUDIO_DONOTMODIFYSTENCILSTATE, instance );
-			}
-		}
-		for ( int i=0; i < m_hStickerModelAddons.Count(); ++i )
-		{
-			if ( m_hStickerModelAddons[i] )
-			{
-				m_hStickerModelAddons[i]->DrawModel( flags, instance );
-			}
-		}
-		if ( m_viewmodelStatTrakAddon )
-		{
-			m_viewmodelStatTrakAddon->DrawModel( flags | STUDIO_DONOTMODIFYSTENCILSTATE, instance );
-		}
-		if ( m_viewmodelUidAddon )
-		{
-			m_viewmodelUidAddon->DrawModel( flags | STUDIO_DONOTMODIFYSTENCILSTATE, instance );
-		}
-	}
-	
-#ifdef IRONSIGHT
-	//Scope stencil mask mode is automatically turned off after rendering. It needs to be explicitly enabled before each draw.
-	if ( flags )
-		SetScopeStencilMaskMode( false );
-#endif
-
 	return ret;
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Called by the player when the player's overriding the viewmodel drawing. Avoids infinite recursion.
 //-----------------------------------------------------------------------------
-int C_BaseViewModel::DrawOverriddenViewmodel( C_BaseViewModel *pViewmodel, int flags, const RenderableInstance_t &instance )
+int C_BaseViewModel::DrawOverriddenViewmodel( int flags, const RenderableInstance_t &instance )
 {
 	return BaseClass::DrawModel( flags, instance );
 }
@@ -905,16 +631,16 @@ int C_BaseViewModel::DrawOverriddenViewmodel( C_BaseViewModel *pViewmodel, int f
 //-----------------------------------------------------------------------------
 uint8 C_BaseViewModel::OverrideAlphaModulation( uint8 nAlpha )
 {
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOwner() );
-
+#ifndef TERROR
 	// See if the local player wants to override the viewmodel's rendering
-	C_BasePlayer *pPlayer = ToBasePlayer( GetOwner() );
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
 	if ( pPlayer && pPlayer->IsOverridingViewmodel() )
 		return pPlayer->AlphaProp()->ComputeRenderAlpha();
 	
 	C_BaseCombatWeapon *pWeapon = GetOwningWeapon();
 	if ( pWeapon && pWeapon->IsOverridingViewmodel() )
 		return pWeapon->AlphaProp()->ComputeRenderAlpha();
+#endif
 
 	return nAlpha;
 
@@ -927,16 +653,16 @@ uint8 C_BaseViewModel::OverrideAlphaModulation( uint8 nAlpha )
 //-----------------------------------------------------------------------------
 RenderableTranslucencyType_t C_BaseViewModel::ComputeTranslucencyType( void )
 {
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( GetOwner() );
-
+#ifndef TERROR
 	// See if the local player wants to override the viewmodel's rendering
-	C_BasePlayer *pPlayer = ToBasePlayer( GetOwner() );
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
 	if ( pPlayer && pPlayer->IsOverridingViewmodel() )
 		return pPlayer->ComputeTranslucencyType();
 
 	C_BaseCombatWeapon *pWeapon = GetOwningWeapon();
 	if ( pWeapon && pWeapon->IsOverridingViewmodel() )
 		return pWeapon->ComputeTranslucencyType();
+#endif
 
 	return BaseClass::ComputeTranslucencyType();
 
@@ -948,41 +674,42 @@ RenderableTranslucencyType_t C_BaseViewModel::ComputeTranslucencyType( void )
 //-----------------------------------------------------------------------------
 void C_BaseViewModel::UpdateAnimationParity( void )
 {
+#ifndef TERROR
 	C_BasePlayer *pPlayer = ToBasePlayer( GetOwner() );
-	
+
 	// If we're predicting, then we don't use animation parity because we change the animations on the clientside
 	// while predicting. When not predicting, only the server changes the animations, so a parity mismatch
 	// tells us if we need to reset the animation.
-	if ( ( m_nOldAnimationParity != m_nAnimationParity && !GetPredictable() ) )
+	if ( m_nOldAnimationParity != m_nAnimationParity && !GetPredictable() )
 	{
 		float curtime = (pPlayer && IsIntermediateDataAllocated()) ? pPlayer->GetFinalPredictedTime() : gpGlobals->curtime;
 		// FIXME: this is bad
 		// Simulate a networked m_flAnimTime and m_flCycle
 		// FIXME:  Do we need the magic 0.1?
-		SetCycle( 0.0f ); // GetSequenceCycleRate( GetSequence() ) * 0.1;
-		m_flAnimTime = curtime;
-		m_fCycleOffset = 0.0f;
+		if ( GetNumAnimOverlays() > 0 )
+		{
+			CAnimationLayer *pLayer = GetAnimOverlay( 0 );
+			pLayer->SetCycle( 0.0f );
+			m_flOverlayPrevEventCycle[0] = -0.01;
+			pLayer->m_flLayerAnimtime = curtime;
+		}
 	}
+#endif
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Update global map state based on data received
-// Input  : bnewentity - 
-//-----------------------------------------------------------------------------
-void C_BaseViewModel::OnDataChanged( DataUpdateType_t updateType )
+bool C_ViewmodelWeapon::ShouldDraw( void )
 {
-	if ( updateType == DATA_UPDATE_CREATED )
-	{
-		AlphaProp()->EnableAlphaModulationOverride( true );
-	}
-
-	SetPredictionEligible( true );
-	BaseClass::OnDataChanged(updateType);
+	return true;
 }
-void C_BaseViewModel::PostDataUpdate( DataUpdateType_t updateType )
+
+//--------------------------------------------------------------------------------------------------------
+void C_BaseViewModel::OnLayerStartTimeReceived( float newValue )
 {
-	BaseClass::PostDataUpdate(updateType);
-	OnLatchInterpolatedVariables( LATCH_ANIMATION_VAR );
+	float deltaT = fabs( newValue - m_flLayerStartTime );
+	if ( GetPredictable() && deltaT < 0.25f )
+		return;
+
+	m_checkForLayerRestart = true;
 }
 
 //-----------------------------------------------------------------------------
@@ -991,6 +718,144 @@ void C_BaseViewModel::PostDataUpdate( DataUpdateType_t updateType )
 CBasePlayer *C_BaseViewModel::GetPredictionOwner()
 {
 	return ToBasePlayer( GetOwner() );
+}
+
+static ConVar vm_fade( "vm_fade", "1" );
+
+//--------------------------------------------------------------------------------------------------------
+void C_BaseViewModel::OnDataChanged( DataUpdateType_t updateType )
+{
+#ifndef TERROR
+	if ( updateType == DATA_UPDATE_CREATED )
+	{
+		AlphaProp()->EnableAlphaModulationOverride( true );
+	}
+#endif
+
+	SetPredictionEligible( true );
+
+	if ( GetNumAnimOverlays() != VIEWMODEL_NUM_LAYERS )
+	{
+		SetNumAnimOverlays( VIEWMODEL_NUM_LAYERS );
+		for ( int i=0; i<VIEWMODEL_NUM_LAYERS; ++i )
+		{
+			GetAnimOverlay( i )->Reset();
+			GetAnimOverlay( i )->SetOrder( C_BaseAnimatingOverlay::MAX_OVERLAYS );
+		}
+	}
+
+	if ( vm_fade.GetBool() &&
+		 ( m_oldLayerSequence != m_nLayerSequence || 
+		   m_oldLayerStartTime != m_flLayerStartTime || 
+		   m_oldLayer != m_nLayer ) )
+	{
+		m_oldLayerSequence = m_nLayerSequence;
+		m_oldLayerStartTime = m_flLayerStartTime;
+		m_oldLayer = m_nLayer;
+
+		float flCurrentTime = ComputeElapsedTime( ToBasePlayer( GetOwner() ), gpGlobals->curtime, 0.0f );
+
+		C_AnimationLayer *layer = GetAnimOverlay( m_nLayer );
+
+		bool canFade = true;
+		Activity activity = ACT_INVALID;
+		CStudioHdr *pStudioHdr = GetModelPtr();
+		if ( pStudioHdr && layer->GetSequence() >= 0 && layer->GetSequence() < pStudioHdr->GetNumSeq() )
+		{
+			activity = GetSequenceActivity( layer->GetSequence() );
+		}
+		switch ( activity )
+		{
+		case ACT_INVALID:
+
+			// Grenade throws shouldn't blend out
+		case ACT_VM_PULLPIN_PIPEBOMB_LAYER:
+		case ACT_VM_THROW_PIPEBOMB_LAYER:
+		case ACT_VM_PULLPIN_MOLOTOV_LAYER:
+		case ACT_VM_THROW_MOLOTOV_LAYER:
+			canFade = false;
+			break;
+
+		default:
+			canFade = true;
+			break;
+		}
+
+		if ( layer->GetSequence() > 0 && m_nLayer != VIEWMODEL_MELEE_LAYER )
+		{
+			if ( layer->GetWeight() > 0.0f && layer->GetOrder() != CBaseAnimatingOverlay::MAX_OVERLAYS && layer->GetCycle() < 1.0f )
+			{
+				if ( !IsSequenceLooping( layer->GetSequence() ) )
+				{
+					if ( canFade )
+					{
+						C_AnimationLayer *fadeLayer = GetAnimOverlay( VIEWMODEL_FIREFADE_LAYER );
+						*fadeLayer = *layer;
+						fadeLayer->SetOrder( 1 );
+						fadeLayer->m_flLayerFadeOuttime = flCurrentTime;
+						//DevMsg( "%3.3f: Fading out old %d\n", flCurrentTime, layer->GetSequence() );
+					}
+				}
+			}
+		}
+
+		// If we're supposed to start +/- 0.5 seconds from now, and it's a small fraction of the overall sequence duration, start it at the current time (from cycle 0).
+		float startTime = MIN( flCurrentTime, m_flLayerStartTime.Get() );
+		bool startLayer = true;
+		if ( layer->GetSequence() == m_nLayerSequence && layer->GetOrder() != C_BaseAnimatingOverlay::MAX_OVERLAYS )
+		{
+			float duration = SequenceDuration( m_nLayerSequence );
+			float layerStartTime = layer->m_flLayerAnimtime - duration * layer->GetCycle();
+			float startDelta = fabs( flCurrentTime - layerStartTime );
+			float allowableFraction = ( duration < 1.0f ) ? 0.5f : 0.05f;
+			float fraction = startDelta / duration;
+			if ( fraction < 1.0f )
+			{
+				if ( startDelta < 0.5f && fraction < allowableFraction && GetPredictable() )
+				{
+					startLayer = false;
+					//DevMsg( "skipping restarting sequence: start delta is %.3f seconds, fraction of sequence is %.3f, allowable fraction is %.3f\n", startDelta, fraction, allowableFraction );
+				}
+				else
+				{
+					//DevMsg( "restarting sequence: start delta is %.3f seconds, fraction of sequence is %.3f, allowable fraction is %.3f\n", startDelta, fraction, allowableFraction );
+				}
+
+				/*
+				if ( startLayer && canFade && duration <= 1.0f && GetPredictable() && layer->GetCycle() < 1.0f && layer->GetWeight() > 0.0f )
+				{
+					startLayer = false;
+					//DevMsg( "2nd skipping restarting sequence: start delta is %.3f seconds, fraction of sequence is %.3f, allowable fraction is %.3f\n", startDelta, fraction, allowableFraction );
+				}
+				*/
+			}
+		}
+
+		if ( startLayer )
+		{
+			layer->SetCycle( 0.0f );
+			SetOverlayPrevEventCycle( 0, -0.01 );
+			layer->SetSequence( m_nLayerSequence );
+			layer->SetPlaybackRate( GetPlaybackRate() );
+			layer->SetWeight( 1.0f );
+//			layer->m_flLayerAnimtime = gpGlobals->curtime;
+			layer->SetOrder( m_nLayer );
+
+			layer->SetPrevCycle( 0.0f );
+			layer->m_flLayerAnimtime = startTime;
+			m_nOldAnimationParity = m_nAnimationParity;
+
+			//DevMsg( "%3.3f: starting %d\n", gpGlobals->curtime, layer->GetSequence() );
+		}
+	}
+
+	BaseClass::OnDataChanged( updateType );
+
+}
+void C_BaseViewModel::PostDataUpdate( DataUpdateType_t updateType )
+{
+	BaseClass::PostDataUpdate(updateType);
+	OnLatchInterpolatedVariables( LATCH_ANIMATION_VAR );
 }
 
 //-----------------------------------------------------------------------------
@@ -1012,390 +877,55 @@ void C_BaseViewModel::GetBoneControllers(float controllers[MAXSTUDIOBONECTRLS])
 	}
 }
 
-void C_BaseViewModel::UpdateAllViewmodelAddons( void )
+//-----------------------------------------------------------------------------
+CStudioHdr *C_BaseViewModel::OnNewModel( void )
 {
-	C_CSPlayer *pPlayer = ToCSPlayer( GetOwner() );
+	// TERROR: don't clear out layers
+	CStudioHdr *hdr = CBaseAnimating::OnNewModel();
 
-	// Remove any view model add ons if we're spectating.
-	if ( !pPlayer )
+	m_previousElapsedTime = 0.0f;
+	m_previousCycle = 0.0f;
+
+	m_iCameraAttachment = LookupAttachment( "attach_camera" );
+
+	return hdr;
+}
+
+void C_BaseViewModel::ProcessMuzzleFlashEvent()
+{
+#ifndef TERROR
+	BaseClass::ProcessMuzzleFlashEvent();
+
+	Vector vAttachment;
+	QAngle dummyAngles;
+	if ( GetAttachment( 1, vAttachment, dummyAngles ) )
 	{
-		RemoveViewmodelArmModels();
-		RemoveViewmodelLabel();
-		RemoveViewmodelStatTrak();
-		RemoveViewmodelStickers();
-		return;
-	}
-
-	C_BaseCombatWeapon *pWeapon = pPlayer->GetActiveWeapon();
-	if ( !pWeapon )
-	{
-		RemoveViewmodelArmModels();
-		RemoveViewmodelLabel();
-		RemoveViewmodelStatTrak();
-		RemoveViewmodelStickers();
-		return;
-	}
-	CWeaponCSBase* pCSWeapon = dynamic_cast<CWeaponCSBase*>( pWeapon );
-	if ( !pCSWeapon )
-	{
-		RemoveViewmodelArmModels();
-		RemoveViewmodelLabel();
-		RemoveViewmodelStatTrak();
-		RemoveViewmodelStickers();
-		return;
-	}
-
-	CSWeaponID weaponID = pCSWeapon->GetCSWeaponID();
-
-	// Note: only arms race (gun game) knives change their bodygroup to indicate their team. This will soon go away.
-	if ( weaponID == WEAPON_KNIFE_GG )
-	{
-		int bodyPartID = ( pPlayer->GetTeamNumber() == TEAM_TERRORIST ) ? 0 : 1;
-		SetBodygroup( 0 , bodyPartID );
-	}
-
-
-	if ( pPlayer->m_pViewmodelArmConfig == NULL )
-	{
-		RemoveViewmodelArmModels();
-
-		CStudioHdr *pHdr = pPlayer->GetModelPtr();
-		if ( pHdr )
-		{
-			pPlayer->m_pViewmodelArmConfig = GetPlayerViewmodelArmConfigForPlayerModel( pHdr->pszName() );
-		}
-	}
-	
-	// add gloves and sleeves
-	if ( pPlayer->m_pViewmodelArmConfig != NULL && m_vecViewmodelArmModels.Count() == 0 )
-	{
-		{
-			AddViewmodelArmModel( pPlayer->m_pViewmodelArmConfig->szAssociatedGloveModel, atoi(pPlayer->m_pViewmodelArmConfig->szSkintoneIndex) );
-			AddViewmodelArmModel( pPlayer->m_pViewmodelArmConfig->szAssociatedSleeveModel );
-		}
-	}
-
-
-	// econ-related addons follow, so bail out if we can't get at the econitemview
-	CEconItemView *pItem = pWeapon->GetEconItemView();
-	if ( !pItem )
-	{
-		RemoveViewmodelLabel();
-		RemoveViewmodelStatTrak();
-		RemoveViewmodelStickers();
-		return;
-	}
-
-	// verify weapon label and add if necessary
-	AddViewmodelLabel( pItem );
-
-	// verify stattrak module and add if necessary
-	CUtlSortVector<uint32> vTypes;
-
-	pItem->GetKillEaterTypes( vTypes );
-	if ( (vTypes.Count() > 0) && ( pItem->GetKillEaterValueByType( vTypes[ vTypes.Count() - 1] ) >= 0 ) )
-	{
-		CSteamID HolderSteamID;
-		pPlayer->GetSteamID( &HolderSteamID );
-		AddViewmodelStatTrak( pItem, vTypes[ vTypes.Count() - 1], weaponID, HolderSteamID.GetAccountID() );
-	}
-	else
-	{
-		RemoveViewmodelStatTrak();
-	}
-	
-	// add viewmodel stickers
-	AddViewmodelStickers( pItem, weaponID );
-
-#ifdef IRONSIGHT
-	if ( m_viewmodelScopeStencilMask )
-	{
-		C_ViewmodelAttachmentModel *pScopeMask = m_viewmodelScopeStencilMask.Get();
-		if ( pScopeMask )
-			pScopeMask->Remove();
+		dlight_t *el = effects->CL_AllocDlight( LIGHT_INDEX_MUZZLEFLASH + index );
+		el->origin = vAttachment;
+		el->radius = 70; 
+		el->decay = el->radius / 0.05f;
+		el->radius *=  g_flMuzzleFlashScale;
+		el->die = gpGlobals->curtime + 0.05f;
+		el->color.r = 255;
+		el->color.g = 192;
+		el->color.b = 64;
+		el->color.exponent = 5;
 	}
 #endif
-
 }
 
-C_ViewmodelAttachmentModel* C_BaseViewModel::FindArmModelForLoadoutPosition( loadout_positions_t nPosition ) const
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void C_BaseViewModel::ModifyPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov )
 {
-	/* Removed for partner depot */
-	return NULL;
-}
-
-//--------------------------------------------------------------------------------------------------------
-C_ViewmodelAttachmentModel* C_BaseViewModel::AddViewmodelArmModel( const char *pszArmsModel, int nSkintoneIndex )
-{
-	if ( pszArmsModel == NULL || pszArmsModel[ 0 ] == '\0' || modelinfo->GetModelIndex( pszArmsModel ) == -1 )
+	if ( vm_camera.GetBool() && m_iCameraAttachment > 0 )
 	{
-		//pszArmsModel = //g_pGameTypes->GetCTViewModelArmsForMap( engine->GetLevelNameShort() );
-		C_CSPlayer *pPlayer = ToCSPlayer( GetOwner() );
-		if ( pPlayer )
+		if ( vm_camera_no_roll.GetBool() )
 		{
-			pszArmsModel = pPlayer->m_szArmsModel.Get();
-		}
-	}
-
-	// Only create the view model attachment if we have a valid arm model
-	if ( pszArmsModel == NULL || pszArmsModel[0] == '\0' || modelinfo->GetModelIndex( pszArmsModel ) == -1 )
-		return NULL;
-
-	C_ViewmodelAttachmentModel *pEnt = new class C_ViewmodelAttachmentModel;
-	if ( pEnt && pEnt->InitializeAsClientEntity( pszArmsModel, true ) )
-	{
-		m_vecViewmodelArmModels[ m_vecViewmodelArmModels.AddToTail() ] = pEnt;
-
-		if ( nSkintoneIndex != -1 )
-			pEnt->SetSkin( nSkintoneIndex );
-
-		pEnt->SetParent( this );
-		pEnt->SetLocalOrigin( vec3_origin );
-		pEnt->UpdatePartitionListEntry();
-		pEnt->CollisionProp()->MarkPartitionHandleDirty();
-		pEnt->UpdateVisibility();
-		pEnt->SetViewmodel( this );
-		pEnt->SetUseParentLightingOrigin( true );
-
-		RemoveEffects( EF_NODRAW );
-		
-
-		// Attaching duplicate models to the viewmodel is an error/bug. It shouldn't happen.
-		// But if it does, this code will detect it and evict the older duplicate models.
-		{
-			// walk all children of the viewmodel
-			for ( C_BaseEntity *pChild = FirstMoveChild(); pChild; pChild = pChild->NextMovePeer() )
-			{
-				C_BaseAnimating *pAnim = pChild->GetBaseAnimating();
-				if ( pAnim )
-				{
-					CStudioHdr *pHdr = pAnim->GetModelPtr();
-					if ( pHdr )
-					{
-						int nCount = 0;
-						FOR_EACH_VEC_BACK( m_vecViewmodelArmModels, i )
-						{
-							C_ViewmodelAttachmentModel* pVM = m_vecViewmodelArmModels[i];
-							if ( pVM )
-							{
-								CStudioHdr *pHdrInList = pVM->GetModelPtr();
-								if ( pHdrInList )
-								{
-									if ( !V_strcmp( pHdr->name(), pHdrInList->name() ) )
-									{
-										// this model was found in the viewmodel arm model list.
-										nCount++;
-
-										if ( nCount > 1 )
-										{
-											// if there's more than one it's a duplicate.
-											DevWarning( "Viewmodel arm model is being evicted: %s\n", pHdr->name() );
-
-											pVM->Remove();
-											m_vecViewmodelArmModels.Remove( i );
-										}
-									}
-								}
-							}
-						}
-					}
-				}
-			}
+			m_vecLastCameraAngles[ROLL] = 0.0f;
 		}
 
-		Assert( pEnt != NULL );
-
-		return pEnt;
-	}	
-
-	return NULL;
-}
-
-void C_BaseViewModel::AddViewmodelLabel( CEconItemView *pItem )
-{
-	if ( !pItem || !pItem->GetCustomName() )
-	{
-		RemoveViewmodelLabel();
-		return;
-	} else if ( m_viewmodelUidAddon && m_viewmodelUidAddon.Get() && m_viewmodelUidAddon->GetMoveParent() )
-	{
-		return;
-	}
-	
-	RemoveViewmodelLabel();	
-
-	C_ViewmodelAttachmentModel *pUidEnt = new class C_ViewmodelAttachmentModel;
-	if ( pUidEnt && pUidEnt->InitializeAsClientEntity( pItem->GetUidModel(), true ) )
-	{
-		m_viewmodelUidAddon = pUidEnt;
-		pUidEnt->SetParent( this );
-		pUidEnt->SetLocalOrigin( vec3_origin );
-		pUidEnt->UpdatePartitionListEntry();
-		pUidEnt->CollisionProp()->MarkPartitionHandleDirty();
-		pUidEnt->UpdateVisibility();
-		pUidEnt->SetViewmodel( this );
-		pUidEnt->SetUseParentLightingOrigin( true );
-
-		if ( !cl_righthand.GetBool() )
-		{
-			pUidEnt->SetBodygroup( 0, 1 ); // use a special mirror-image that appears correct for lefties
-		}
-	
-		RemoveEffects( EF_NODRAW );
+		eyeAngles += m_vecLastCameraAngles * vm_camera_scale.GetFloat();
 	}
 }
-
-void C_BaseViewModel::AddViewmodelStatTrak( CEconItemView *pItem, int nStatTrakType, CSWeaponID nWeaponID, AccountID_t holderAcctId )
-{
-	if ( m_viewmodelStatTrakAddon && m_viewmodelStatTrakAddon.Get() && m_viewmodelStatTrakAddon->GetMoveParent() )
-		return;
-
-	RemoveViewmodelStatTrak();
-
-	if (!pItem)
-		return;
-
-	C_ViewmodelAttachmentModel *pStatTrakEnt = new class C_ViewmodelAttachmentModel;
-	if ( pStatTrakEnt && pStatTrakEnt->InitializeAsClientEntity( pItem->GetStatTrakModelByType( nStatTrakType ), true ) )
-	{
-		m_viewmodelStatTrakAddon = pStatTrakEnt;
-		pStatTrakEnt->SetParent( this );
-		pStatTrakEnt->SetLocalOrigin( vec3_origin );
-		pStatTrakEnt->UpdatePartitionListEntry();
-		pStatTrakEnt->CollisionProp()->MarkPartitionHandleDirty();
-		pStatTrakEnt->UpdateVisibility();
-		pStatTrakEnt->SetViewmodel( this );
-		pStatTrakEnt->SetUseParentLightingOrigin( true );
-
-		if ( !cl_righthand.GetBool() )
-		{
-			pStatTrakEnt->SetBodygroup( 0, 1 ); // use a special mirror-image stattrak module that appears correct for lefties
-		}
-
-		// this stat trak weapon doesn't belong to the current holder, display error message on the digital display. This is impossible for knives
-		if ( nWeaponID != WEAPON_KNIFE && nWeaponID != WEAPON_KNIFE_GG )
-		{
-			if ( pItem->GetAccountID() != holderAcctId )
-			{
-				pStatTrakEnt->SetBodygroup( 1, cl_righthand.GetBool() ? 1 : 2 ); // show the error screen bodygroup
-			}
-		}
-
-		RemoveEffects( EF_NODRAW );
-	}
-}
-
-bool C_BaseViewModel::ViewmodelStickersAreValid( CSWeaponID nWeaponID )
-{
-	if ( m_hStickerModelAddons.Count() == 0 )
-	{
-		return false;
-	}
-	// returns true if all viewmodel sticker handles are non-null and appropriate for the given weapon id
-	for ( int i=0; i < m_hStickerModelAddons.Count(); ++i )
-	{
-		if ( !m_hStickerModelAddons[i] || !m_hStickerModelAddons[i].Get() || !m_hStickerModelAddons[i]->GetMoveParent() )
-		{
-			return false;
-		}
-	}
-	return true;
-}
-
-void C_BaseViewModel::AddViewmodelStickers( CEconItemView *pItem, CSWeaponID nWeaponID )
-{
-	/* Removed for partner depot */
-}
-
-void C_BaseViewModel::RemoveViewmodelArmModels( void )
-{
-	FOR_EACH_VEC_BACK( m_vecViewmodelArmModels, i )
-	{
-		C_ViewmodelAttachmentModel *pEnt = m_vecViewmodelArmModels[i].Get();
-		if ( pEnt )
-		{
-			pEnt->Remove();
-		}
-	}
-	m_vecViewmodelArmModels.RemoveAll();
-}
-
-void C_BaseViewModel::RemoveViewmodelLabel( void )
-{
-	C_ViewmodelAttachmentModel *pUidEnt = m_viewmodelUidAddon.Get();
-	if ( pUidEnt )
-	{
-		pUidEnt->Remove();
-	}
-}
-
-void C_BaseViewModel::RemoveViewmodelStatTrak( void )
-{
-	C_ViewmodelAttachmentModel *pStatTrakEnt = m_viewmodelStatTrakAddon.Get();
-	if ( pStatTrakEnt )
-	{
-		pStatTrakEnt->Remove();
-	}
-}
-
-void C_BaseViewModel::RemoveViewmodelStickers( void )
-{
-	for ( int i=0; i < m_hStickerModelAddons.Count(); ++i )
-	{
-		C_ViewmodelAttachmentModel *pStickerAddon = m_hStickerModelAddons[i];
-		if ( pStickerAddon )
-		{
-			pStickerAddon->Remove();
-		}
-	}
-	m_hStickerModelAddons.RemoveAll();
-}
-
-#if defined (_GAMECONSOLE)
-
-//C_ViewmodelAttachmentModel
-//C_ViewmodelAttachmentModel
-//C_ViewmodelAttachmentModel
-//C_ViewmodelAttachmentModel
-//--------------------------------------------------------------------------------------------------------  
-bool C_ViewmodelAttachmentModel::InitializeAsClientEntity( const char *pszModelName, bool bRenderWithViewModels )
-{
-	if ( !BaseClass::InitializeAsClientEntity( pszModelName, bRenderWithViewModels ) )
-		return false;
-
-	AddEffects( EF_BONEMERGE );
-	AddEffects( EF_BONEMERGE_FASTCULL );
-	AddEffects( EF_NODRAW );
-	return true;
-}
-
-void C_ViewmodelAttachmentModel::SetViewmodel( C_BaseViewModel *pVM )
-{
-	m_hViewmodel = pVM;
-}
-
-int C_ViewmodelAttachmentModel::InternalDrawModel( int flags, const RenderableInstance_t &instance )
-{
-	CMatRenderContextPtr pRenderContext( materials );
-
-	C_BaseViewModel *pViewmodel = m_hViewmodel;
-
-	if ( pViewmodel && pViewmodel->ShouldFlipModel() )
-		pRenderContext->CullMode( MATERIAL_CULLMODE_CW );
-
-	bool bValidMaterialOverride = (m_MaterialOverrides != NULL) && (m_MaterialOverrides->IsErrorMaterial() == false);
-
-	if (bValidMaterialOverride)
-		modelrender->ForcedMaterialOverride( m_MaterialOverrides );
-
-	int ret = BaseClass::InternalDrawModel( flags, instance );
-
-	if (bValidMaterialOverride)
-		modelrender->ForcedMaterialOverride( NULL );
-
-	pRenderContext->CullMode( MATERIAL_CULLMODE_CCW );
-
-	return ret;
-}
-
-#endif

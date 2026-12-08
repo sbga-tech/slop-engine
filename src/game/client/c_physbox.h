@@ -17,11 +17,30 @@
 
 #include "c_baseentity.h"
 
-
-class C_PhysBox : public C_BaseEntity
+class C_Breakable : public C_BaseEntity
 {
 public:
-	DECLARE_CLASS( C_PhysBox, C_BaseEntity );
+	DECLARE_CLIENTCLASS();
+	DECLARE_CLASS( C_Breakable, C_BaseEntity );
+
+	virtual unsigned int PhysicsSolidMaskForEntity( void ) const
+	{
+		return BaseClass::PhysicsSolidMaskForEntity() | CONTENTS_IGNORE_GHOSTS;
+	}
+
+	void OnDataChanged( DataUpdateType_t type )
+	{
+		BaseClass::OnDataChanged( type );
+
+		bool bCreate = (type == DATA_UPDATE_CREATED) ? true : false;
+		VPhysicsShadowDataChanged(bCreate, this);
+	}
+};
+
+class C_PhysBox : public C_Breakable
+{
+public:
+	DECLARE_CLASS( C_PhysBox, C_Breakable );
 	DECLARE_CLIENTCLASS();
 
 					C_PhysBox();

@@ -9,7 +9,7 @@
 #include "cbase.h"
 #include "c_prop_vehicle.h"
 #include "hud.h"		
-#include <vgui_controls/Controls.h>
+#include <vgui_controls/controls.h>
 #include <color.h>
 #include "view.h"
 #include "engine/ivdebugoverlay.h"
@@ -146,8 +146,6 @@ void C_PropVehicleDriveable::OnDataChanged( DataUpdateType_t updateType )
 	}
 	else if ( !m_hPlayer && m_hPrevPlayer )
 	{
-		// NVNT notify haptics system of navigation exit
-		OnExitedVehicle( m_hPrevPlayer );
 		// They have just exited the vehicle.
 		// Sometimes we never reach the end of our exit anim, such as if the
 		// animation doesn't have fadeout 0 specified in the QC, so we fail to
@@ -369,11 +367,6 @@ void C_PropVehicleDriveable::UpdateViewAngles( C_BasePlayer *pLocalPlayer, CUser
 // Purpose: 
 //-----------------------------------------------------------------------------
 void C_PropVehicleDriveable::OnEnteredVehicle( C_BaseCombatCharacter *pPassenger )
-{
-}
-
-// NVNT - added function
-void C_PropVehicleDriveable::OnExitedVehicle( C_BaseCombatCharacter *pPassenger )
 {
 }
 

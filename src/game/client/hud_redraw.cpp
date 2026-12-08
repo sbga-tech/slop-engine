@@ -1,4 +1,4 @@
-//===== Copyright ï¿½ 1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: 
 //
@@ -14,10 +14,7 @@
 #include "itextmessage.h"
 #include "vgui_basepanel.h"
 #include "hud_crosshair.h"
-#if defined( INCLUDE_SCALEFORM )
-#include "HUD/sfhudflashinterface.h"
-#endif
-#include <vgui/ISurface.h>
+#include <vgui/isurface.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -41,55 +38,10 @@ static void FovChanged_Callback( IConVar *pConVar, const char *pOldString, float
 
 static ConVar fov_watcher( "_fov", "0", 0, "Automates fov command to server.", FovChanged_Callback );
 
-ConVar hud_dump_altticks( "hud_dump_altticks", "0", FCVAR_DEVELOPMENTONLY, "List HUD elements and their alt_tick usage" );
-
-void CHud::DoElementThink( CHudElement* pElement, vgui::Panel* pPanel )
-{
-    bool visible = true;
-
-    //if we are globally disabling the HUD (and the pElement obeys global hiding), override the ShouldDraw check
-    if ( m_iDisabledCount > 0 && !pElement->GetIgnoreGlobalHudDisable() )
-    {
-	    visible = false;
-    }
-    else
-    {
-	    visible = pElement->ShouldDraw();		
-    }
-
-    pElement->SetActive( visible );
-    pElement->Think();
-         
-    if ( pPanel && pPanel->IsVisible() != visible )
-    {
-	    pPanel->SetVisible( visible );
-    }
-	
-	bool bProcessInput = visible;
-
-
-#if defined( INCLUDE_SCALEFORM )
-	if ( bProcessInput )
-	{
-		if ( SFHudFlashInterface *pHudFlashInterface = dynamic_cast<SFHudFlashInterface *>(pElement) )
-		{
-			if ( !pHudFlashInterface->FlashAPIIsValid() && !pHudFlashInterface->ShouldProcessInputBeforeFlashApiReady() )
-				bProcessInput = false;
-		}
-	}
-
-#endif
-
-    if ( bProcessInput )
-    {
-	    pElement->ProcessInput();
-    }
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Think
 //-----------------------------------------------------------------------------
-void CHud::Think( void )
+void CHud::Think(void)
 {
 	// Determine the visibility of all hud elements
 	CUtlVector< CHudElement * > & list = GetHudList();
@@ -100,30 +52,23 @@ void CHud::Think( void )
 
 	m_bEngineIsInGame = engine->IsInGame() && ( engine->IsLevelMainMenuBackground() == false );
 
-	// Alternate HUD think and late think with Panorama PaintTraverse of HUD elements
-	if ( !engine->IsPlayingDemo() )
+	for ( int i = 0; i < c; ++i )
 	{
-		for ( int i = 0; i < c; ++i )
+		CHudElement *element = list[i];
+		vgui::Panel *pPanel = hudPanelList[ i ];
+
+		// Visible?
+		bool visible = element->ShouldDraw();
+		element->SetActive( visible );
+		
+		if (pPanel->IsVisible() != visible )
 		{
-			CHudElement* pElement = list[i];
-
-			if ( hud_dump_altticks.GetBool() )
-			{
-				Msg( "Hud element <%s>, alt tick = %s\n", pElement->GetName(), pElement->BAlternateTicksAllowed()? "true": "false" );
-			}
-
-			if ( ( m_bHudElementsShouldThink || !pElement->BAlternateTicksAllowed() ) && !pElement->m_bWantLateUpdate )
-			{
-				DoElementThink( pElement, hudPanelList[ i ] );
-			}
+			pPanel->SetVisible( visible );
 		}
-
-		hud_dump_altticks.SetValue( 0 );
-
-		// Flag that we ran a think
-		if ( m_bHudElementsShouldThink )
+		
+		if ( visible )
 		{
-			m_bHudElementsDidThink = true;
+			element->ProcessInput();
 		}
 	}
 
@@ -140,7 +85,7 @@ void CHud::Think( void )
 
 	if ( ( m_flScreenShotTime > 0 ) && ( m_flScreenShotTime < gpGlobals->curtime ) )
 	{
-		if ( !IsGameConsole() )
+		if ( !IsX360() )
 		{
 			engine->ClientCmd( "screenshot" );
 		}
@@ -148,84 +93,6 @@ void CHud::Think( void )
 		m_flScreenShotTime = -1;
 	}
 }
-
-void CHud::OnTimeJump(void)
-{
-	CUtlVector< CHudElement * > & list = GetHudList();
-	int c = list.Count();
-
-	for ( int i = 0; i < c; ++i )
-	{
-		CHudElement* pElement = list[i];
-        if ( !pElement->m_bWantLateUpdate )
-        {
-            pElement->OnTimeJump();
-        }
-	}
-}
-void CHud::LateThink( void )
-{
-	SNPROF("LateThink");
-
-	CUtlVector< CHudElement * > & list = GetHudList();
-	CUtlVector< vgui::Panel * > & hudPanelList = GetHudPanelList();
-
-	int c = list.Count();
-	Assert( c == hudPanelList.Count() );
-
-	m_bEngineIsInGame = engine->IsInGame() && ( engine->IsLevelMainMenuBackground() == false );
-
-	if ( engine->IsPlayingDemo() )
-	{
-		for ( int i = 0; i < c; ++i )
-		{
-			CHudElement* pElement = list[i];
-			if ( m_bHudElementsShouldThink || !pElement->BAlternateTicksAllowed() )
-			{
-				DoElementThink( pElement, hudPanelList[ i ] );
-			}
-		}
-
-		if ( m_bHudElementsShouldThink )
-		{
-			m_bHudElementsDidThink = true;
-		}
-	}
-	else
-	{
-		for ( int i = 0; i < c; ++i )
-		{
-			CHudElement* pElement = list[i];
-			if ( ( m_bHudElementsShouldThink || !pElement->BAlternateTicksAllowed() ) && pElement->m_bWantLateUpdate )
-			{
-				DoElementThink( pElement, hudPanelList[ i ] );
-			}
-		}
-	}
-
-	if ( !m_bHudElementsShouldThink )
-	{
-		// Currently on a frame where the HUD skipped think for all elements taking part
-		// in the 'Alt Tick' and PaintTraverse will run in its entirety.
-		// For the 'All Tick' hud elements, PaintTraverse on a previous frame would just
-		// use the cached paint cmds and therefore leave the 'repaint state' of an 'Alt Tick'
-		// panel untouched however it will change the repaint state to k_EPanelRepaintNone
-		// of all ancestors of that panel.
-		// For the current frame (ie PaintTraverse will run in its entirety), make sure to 
-		// update the repaint state for all ancestors panel of an 'Alt Tick' panel otherwise
-		// PaintTraverse might early out (drawing the cache version of an ancestor, not noticing
-		// a subtree needs repainting)
-		for ( int i = 0; i < c; ++i )
-		{
-			CHudElement* pElement = list[i];
-			if ( pElement->BAlternateTicksAllowed() )
-			{
-				pElement->UpdateRepaintStateOnAncestors();
-			}
-		}
-	}
-}
-
 
 //-----------------------------------------------------------------------------
 // Purpose:  The percentage passed in is expected and clamped to 0.0f to 1.0f

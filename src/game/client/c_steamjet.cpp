@@ -84,6 +84,8 @@ public:
 	int				m_spawnflags;
 	float			m_flRollSpeed;
 
+	char			m_NoiseStart[MAX_PATH];
+
 private:
 
 	void			UpdateLightingRamp();
@@ -102,6 +104,8 @@ private:
 	CParticleMgr		*m_pParticleMgr;
 	PMaterialHandle	m_MaterialHandle;
 	TimedEvent		m_ParticleSpawn;
+
+	bool			m_bEmitPrevious;
 
 private:
 					C_SteamJet( const C_SteamJet & );
@@ -129,6 +133,7 @@ IMPLEMENT_CLIENTCLASS_DT(C_SteamJet, DT_SteamJet, CSteamJet)
 	RecvPropInt(RECVINFO(m_nType), 0),
 	RecvPropInt( RECVINFO( m_spawnflags ) ),
 	RecvPropFloat(RECVINFO(m_flRollSpeed), 0 ),
+	RecvPropString( RECVINFO(m_NoiseStart) ),
 END_RECV_TABLE()
 
 // ------------------------------------------------------------------------- //
@@ -146,11 +151,14 @@ C_SteamJet::C_SteamJet()
 	m_Rate = 26;
 	m_JetLength = 80;
 	m_bEmit = true;
+	m_bEmitPrevious = false;
 	m_bFaceLeft = false;
 	m_ParticleEffect.SetAlwaysSimulate( false ); // Don't simulate outside the PVS or frustum.
 
 	m_vLastRampUpdatePos.Init( 1e24, 1e24, 1e24 );
 	m_vLastRampUpdateAngles.Init( 1e24, 1e24, 1e24 );
+
+	m_NoiseStart[0] = 0;
 }
 
 
@@ -238,7 +246,7 @@ void CalcFastApproximateRenderBoundsAABB( C_BaseEntity *pEnt, float flBloatSize,
 		Vector vAddMins, vAddMaxs;
 		pEnt->GetRenderBounds( vAddMins, vAddMaxs );
 
-		flBloatSize += MAX( vAddMins.Length(), vAddMaxs.Length() );
+		flBloatSize += max( vAddMins.Length(), vAddMaxs.Length() );
 	}
 	else
 	{
@@ -271,6 +279,11 @@ void C_SteamJet::Update(float fTimeDelta)
 
 	if( m_bEmit )
 	{
+		if ( !m_bEmitPrevious && m_NoiseStart[0] )
+		{
+			EmitSound( m_NoiseStart );
+		}
+
 		// Add new particles.
 		int nToEmit = 0;
 		float tempDelta = fTimeDelta;
@@ -327,6 +340,8 @@ void C_SteamJet::Update(float fTimeDelta)
 			UpdateLightingRamp();
 		}	
 	}
+
+	m_bEmitPrevious = m_bEmit ? true : false;
 }
 
 

@@ -11,7 +11,7 @@
 #pragma once
 #endif
 
-#include <vgui_controls/Panel.h>
+#include <vgui_controls/panel.h>
 
 using namespace vgui;
 
@@ -28,6 +28,7 @@ public:
 	virtual void ApplySchemeSettings( vgui::IScheme *pScheme );
 
 	void SetIcon( const char *szIcon );
+	void SetIcon( CHudTexture *pTexture );
 
 private:
 	CHudTexture		*m_icon;

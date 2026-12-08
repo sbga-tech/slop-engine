@@ -211,7 +211,6 @@ void CPerfVisualBenchmark::Start()
 {
 	m_bSaveMouseEnable = cl_mouseenable.GetBool();
 	cl_mouseenable.SetValue( 0 );
-
 	m_iCurVar = 0;
 	m_flTimer = gpGlobals->realtime + FPS_STABILIZE_TIME;
 	m_bWaiting = true;
@@ -226,7 +225,6 @@ void CPerfVisualBenchmark::Start()
 void CPerfVisualBenchmark::Stop()
 {
 	cl_mouseenable.SetValue( m_bSaveMouseEnable );
-
 	m_bIsOn = false;
 	Print();
 	engine->ClientCmd_Unrestricted("host_timescale 0");					// pause the mofo

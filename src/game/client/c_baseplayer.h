@@ -1,10 +1,10 @@
-//===== Copyright (c) Valve Corporation, All rights reserved. ======//
+//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: Client-side CBasePlayer.
 //
 //			- Manages the player's flashlight effect.
 //
-//==================================================================//
+//===========================================================================//
 
 #ifndef C_BASEPLAYER_H
 #define C_BASEPLAYER_H
@@ -14,29 +14,23 @@
 
 #include "c_playerlocaldata.h"
 #include "c_basecombatcharacter.h"
-#include "PlayerState.h"
+#include "playerstate.h"
 #include "usercmd.h"
 #include "shareddefs.h"
 #include "timedevent.h"
 #include "smartptr.h"
 #include "fx_water.h"
 #include "hintsystem.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "c_env_fog_controller.h"
 #include "c_postprocesscontroller.h"
 #include "c_colorcorrection.h"
-#include "usermessages.h"
-
-#if defined ( PANORAMA_ENABLE )
-#include "panorama/uievent.h"
-#endif
-
+#include "c_playerresource.h"
 
 class C_BaseCombatWeapon;
 class C_BaseViewModel;
 class C_FuncLadder;
-enum CrossPlayPlatform_t;
-class C_WearableItem;
+class C_FuncElevator;
 
 extern int g_nKillCamMode;
 extern int g_nKillCamTarget1;
@@ -58,8 +52,8 @@ public:
 	Vector	error;
 };
 
-#define CHASE_CAM_DISTANCE		76.0f
-#define WALL_OFFSET				6.0f
+#define CHASE_CAM_DISTANCE		96.0f
+#define WALL_OFFSET				9.0f	// TERROR: matching CAM_HULL_OFFSET from in_camera.cpp
 
 
 enum PlayerRenderMode_t
@@ -71,26 +65,6 @@ enum PlayerRenderMode_t
 
 
 bool IsInFreezeCam( void );
-
-struct ClientEntityOutlineHighlightData_t
-{
-	EHANDLE m_hEnt;
-	int m_nEntIndex;
-	float m_flTimestamp;
-};
-
-struct ClientScreenHealthBarData_t
-{
-	EHANDLE m_Ent;
-	float m_flHealthRatio_old;
-	float m_flHealthRatio_new;
-	float m_flTimestamp;
-	int m_nStyle;
-};
-
-#if defined ( PANORAMA_ENABLE )
-DECLARE_PANORAMA_EVENT1( ObserverTargetChanged, C_BaseEntity* );
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Base Player class
@@ -108,10 +82,7 @@ public:
 
 	virtual void	Spawn( void );
 	virtual void	SharedSpawn(); // Shared between client and server.
-	virtual bool	GetSteamID( CSteamID *pID );
-	static  bool	GetSteamID( int nEntIndex, CSteamID *pOutSteamID );
-	virtual void	UpdateOnRemove( void );
-	Class_T		Classify( void ) { return CLASS_PLAYER; }
+	virtual void	OnBecomeLocalPlayer( void ) {}
 
 	// IClientEntity overrides.
 	virtual void	OnPreDataChanged( DataUpdateType_t updateType );
@@ -119,11 +90,7 @@ public:
 
 	virtual void	PreDataUpdate( DataUpdateType_t updateType );
 	virtual void	PostDataUpdate( DataUpdateType_t updateType );
-	virtual void	OnTimeJump();
-	static void OnTimeJumpAllPlayers();
 	
-	virtual void	ClientThink( ) OVERRIDE;
-
 	virtual void	ReceiveMessage( int classID, bf_read &msg );
 
 	virtual void	OnRestore();
@@ -132,40 +99,34 @@ public:
 
 	virtual void	GetToolRecordingState( KeyValues *msg );
 
-	virtual float GetPlayerMaxSpeed();
+	void	SetAnimationExtension( const char *pExtension );
 
-#ifdef PORTAL2
-	bool			ClearUseEntity();
-#endif
-
-	//void	SetAnimationExtension( const char *pExtension );
-
-	C_BaseViewModel				*GetViewModel( int viewmodelindex = 0 ) const;
+	C_BaseViewModel		*GetViewModel( int viewmodelindex = 0 );
 	C_BaseCombatWeapon	*GetActiveWeapon( void ) const;
 	const char			*GetTracerType( void );
 
 	// View model prediction setup
 	virtual void		CalcView( Vector &eyeOrigin, QAngle &eyeAngles, float &zNear, float &zFar, float &fov );
 	virtual void		CalcViewModelView( const Vector& eyeOrigin, const QAngle& eyeAngles);
-	virtual void		PostOverrideView( CViewSetup *pSetup );
+	
 
 	// Handle view smoothing when going up stairs
 	void				SmoothViewOnStairs( Vector& eyeOrigin );
 	virtual float		CalcRoll (const QAngle& angles, const Vector& velocity, float rollangle, float rollspeed);
 	void				CalcViewRoll( QAngle& eyeAngles );
-	virtual void		CalcViewBob( Vector& eyeOrigin );
-	virtual void		CalcAddViewmodelCameraAnimation( Vector& eyeOrigin, QAngle& eyeAngles );
-
 	void				CreateWaterEffects( void );
+
+	virtual bool IsInThirdPersonView( void ) const
+	{
+		return false;
+	}
 
 	virtual void			SetPlayerUnderwater( bool state );
 	void					UpdateUnderwaterState( void );
 	bool					IsPlayerUnderwater( void ) { return m_bPlayerUnderwater; }
-
-	virtual	C_BaseCombatCharacter *ActivePlayerCombatCharacter( void ) { return this; }
+	virtual void			PlayWadeSound( void );
 
 	virtual Vector			Weapon_ShootPosition();
-	virtual bool			Weapon_CanUse( C_BaseCombatWeapon *pWeapon );
 	virtual void			Weapon_DropPrimary( void ) {}
 
 	virtual Vector			GetAutoaimVector( float flScale );
@@ -175,15 +136,13 @@ public:
 	virtual bool	CreateMove( float flInputSampleTime, CUserCmd *pCmd );
 	virtual void	AvoidPhysicsProps( CUserCmd *pCmd );
 	
-	virtual void	PlayerUse( void );
-	virtual CBaseEntity	*FindUseEntity( void );
+	virtual void	PlayerUse( C_BaseEntity *pUseEntity = NULL );
+	virtual int		GetUseTarget( void );
+	virtual int		GetPotentialUseTarget( void ) { return GetUseTarget(); }
+	virtual CBaseEntity	*FindUseEntity( float useRange = PLAYER_USE_RADIUS, float flPreferredUseRange = 0.0f, float flTolerance = 0.f, bool *pInPreferredRange = NULL, bool bPreferPlayerInteractions = false );
 	virtual bool	IsUseableEntity( CBaseEntity *pEntity, unsigned int requiredCaps );
-
-#ifdef PORTAL2
-	virtual bool	CanPickupObject( CBaseEntity *pObject, float massLimit, float sizeLimit );
-	virtual float	GetHeldObjectMass( IPhysicsObject *pHeldObject );
-	virtual void	ForceDropOfCarriedPhysObjects(){};
-#endif
+	virtual void	OverrideMouseInput( float *x, float *y ){}
+	virtual void	OverrideJoystickInput( float *pitch, float *yaw ){};
 
 	// Data handlers
 	virtual bool	IsPlayer( void ) const { return true; }
@@ -195,29 +154,30 @@ public:
 	// observer mode
 	virtual int			GetObserverMode() const;
 	virtual CBaseEntity	*GetObserverTarget() const;
-	virtual void		SetObserverTarget( EHANDLE hObserverTarget );
+	void			SetObserverTarget( EHANDLE hObserverTarget );
+	virtual bool		IsGhost( void ) const { return false; }
 
-	virtual bool		AudioStateIsUnderwater( Vector vecMainViewOrigin );
+	bool			AudioStateIsUnderwater( Vector vecMainViewOrigin );
 
 	bool IsObserver() const;
-	bool IsCameraMan() const;
-	bool IsActiveCameraMan() const { return m_bActiveCameraMan; }
 	bool IsHLTV() const;
 	void ResetObserverMode();
-	bool IsBot( void ) const; 
+	virtual bool IsBot( void ) const { return false; }
 
 	// Eye position..
 	virtual Vector		 EyePosition();
 	virtual const QAngle &EyeAngles();		// Direction of eyes
 	void				 EyePositionAndVectors( Vector *pPosition, Vector *pForward, Vector *pRight, Vector *pUp );
 	virtual const QAngle &LocalEyeAngles();		// Direction of eyes
+
+	virtual const Vector &GetRenderOrigin( void );
 	
 	// This can be overridden to return something other than m_pRagdoll if the mod uses separate 
 	// entities for ragdolls.
 	virtual IRagdoll* GetRepresentativeRagdoll() const;
 
 	// override the initial bone position for ragdolls
-	virtual void GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt );
+	virtual void GetRagdollInitBoneArrays( matrix3x4_t *pDeltaBones0, matrix3x4_t *pDeltaBones1, matrix3x4_t *pCurrentBones, float boneDt );
 
 	// Returns eye vectors
 	void			EyeVectors( Vector *pForward, Vector *pRight = NULL, Vector *pUp = NULL );
@@ -254,7 +214,7 @@ public:
 	virtual C_BaseAnimating*	GetRenderedWeaponModel();
 
 	virtual bool				IsOverridingViewmodel( void ) { return false; };
-	virtual int					DrawOverriddenViewmodel( C_BaseViewModel *pViewmodel, int flags, const RenderableInstance_t &instance ) { return 0; };
+	virtual int					DrawOverriddenViewmodel( C_BaseViewModel *pViewmodel, int flags ) { return 0; };
 
 	virtual float				GetDefaultAnimSpeed( void ) { return 1.0; }
 
@@ -269,51 +229,39 @@ public:
 		return false;
 	}
 
+
 	// Makes sure s_pLocalPlayer is properly initialized
 	void						CheckForLocalPlayer( int nSplitScreenSlot );
-	void						SetAsLocalPlayer();
-	bool						IsHltvCameramanOverride()const;
 
-	/// Is the passed in player one of the split screen users
+	// Is the passed in player one of the split screen users
 	static bool					IsLocalPlayer( const C_BaseEntity *pl );
-	/// is this player a local player ( call when you have already verified that your pointer really is a C_BasePlayer )
-	inline bool					IsLocalPlayer( void ) const;
 
 	// Global/static methods
 	virtual void				ThirdPersonSwitch( bool bThirdperson );
-	virtual bool				ShouldDrawLocalPlayer();
+	bool						ShouldDrawLocalPlayer();
 	static C_BasePlayer			*GetLocalPlayer( int nSlot = -1 );
-	static void					SetRemoteSplitScreenPlayerViewsAreLocalPlayer( bool bSet ); //if true, calls to GetLocalPlayer() will return a remote splitscreen player when applicable.
 	static bool					HasAnyLocalPlayer();
 	static int					GetSplitScreenSlotForPlayer( C_BaseEntity *pl );
 
 	void						AddSplitScreenPlayer( C_BasePlayer *pOther );
 	void						RemoveSplitScreenPlayer( C_BasePlayer *pOther );
-	CUtlVector< CHandle< C_BasePlayer > >& GetSplitScreenPlayers( void );
-	void						AddPictureInPicturePlayer( C_BasePlayer *pOther );
-	void						RemovePictureInPicturePlayer( C_BasePlayer *pOther );
-	CUtlVector< CHandle< C_BasePlayer > >& GetSplitScreenAndPictureInPicturePlayers( void );
-	CUtlVector< CHandle< C_BasePlayer > >& GetPictureInPicturePlayers( void );
+	CUtlVector< CHandle< C_BasePlayer > > &GetSplitScreenPlayers();
 
 	bool						IsSplitScreenPartner( C_BasePlayer *pPlayer );
 
 	bool						IsSplitScreenPlayer() const;
 	int							GetSplitScreenPlayerSlot();
-	bool						HasAttachedSplitScreenPlayers() const;
 
 	virtual IClientModelRenderable*	GetClientModelRenderable();
-	
-	CrossPlayPlatform_t			GetCrossPlayPlatform( void ) const;
-
 	virtual bool				PreRender( int nSplitScreenPlayerSlot );
-
+	static C_BasePlayer			*GetLocalOrSpectatedPlayer( void );
 	int							GetUserID( void ) const;
 	virtual bool				CanSetSoundMixer( void );
 
 	// return the entity used for soundscape radius checks
 	virtual C_BaseEntity		*GetSoundscapeListener();
 
-	virtual int					GetLastKillerIndex() { return 0; }
+	virtual bool				WeaponHasInfiniteAmmo( C_BaseCombatWeapon *pWeapon );
 
 #if !defined( NO_ENTITY_PREDICTION )
 	void						AddToPlayerSimulationList( C_BaseEntity *other );
@@ -323,21 +271,8 @@ public:
 #endif
 
 	virtual void				PhysicsSimulate( void );
-	virtual void				VPhysicsShadowUpdate( IPhysicsObject *pPhysics );
-	virtual bool				IsFollowingPhysics( void ) { return false; }
-	bool						IsRideablePhysics( IPhysicsObject *pPhysics );
-	IPhysicsObject				*GetGroundVPhysics();
-	void						UpdatePhysicsShadowToCurrentPosition( void );
-	void						UpdateVPhysicsPosition( const Vector &position, const Vector &velocity, float secondsToArrival );
-	void						UpdatePhysicsShadowToPosition( const Vector &vecAbsOrigin );
-	void						PostThinkVPhysics( void );
-	void						SetTouchedPhysics( bool bTouch );
-	bool						TouchedPhysics( void );
-	void						SetPhysicsFlag( int nFlag, bool bSet );
-	bool						HasPhysicsFlag( unsigned int flag ) { return (m_afPhysicsFlags & flag) != 0; }
-	void						SetVCollisionState( const Vector &vecAbsOrigin, const Vector &vecAbsVelocity, int collisionState );
-	virtual unsigned int		PhysicsSolidMaskForEntity( void ) const { return MASK_PLAYERSOLID; }
-	void						PhysicsTouchTriggers( const Vector *pPrevAbsOrigin = NULL ); // prediction calls it on C_BasePlayer object
+	virtual unsigned int	PhysicsSolidMaskForEntity( void ) const { return PlayerSolidMask(); }
+	virtual unsigned int PlayerSolidMask( bool brushOnly = false ) const;	///< returns the solid mask for the given player, so bots can have a more-restrictive set
 
 	// Prediction stuff
 	virtual bool				ShouldPredict( void );
@@ -354,19 +289,18 @@ public:
 	virtual void				Weapon_SetLast( C_BaseCombatWeapon *pWeapon );
 	virtual bool				Weapon_ShouldSetLast( C_BaseCombatWeapon *pOldWeapon, C_BaseCombatWeapon *pNewWeapon ) { return true; }
 	virtual bool				Weapon_ShouldSelectItem( C_BaseCombatWeapon *pWeapon );
-	virtual	void				Weapon_Drop( C_BaseCombatWeapon *pWeapon, const Vector *pvecTarget /* = NULL */, const Vector *pVelocity /* = NULL */ );
 	virtual	bool				Weapon_Switch( C_BaseCombatWeapon *pWeapon, int viewmodelindex = 0 );		// Switch to given weapon if has ammo (false if failed)
 	virtual C_BaseCombatWeapon *GetLastWeapon( void ) { return m_hLastWeapon.Get(); }
 	void						ResetAutoaim( void );
 	virtual void 				SelectItem( const char *pstr, int iSubType = 0 );
-	virtual void				SelectItem( C_BaseCombatWeapon* pWeapon );
+	virtual void 				SelectItem( C_BaseCombatWeapon *pWeapon );
 
 	virtual void				UpdateClientData( void );
 
 	virtual float				GetFOV( void ) const;	
 	virtual int					GetDefaultFOV( void ) const;
 	virtual bool				IsZoomed( void )	{ return false; }
-	bool						SetFOV( CBaseEntity *pRequester, int FOV, float zoomRate = 0.0f, int iZoomStart = 0 );
+	bool						SetFOV( CBaseEntity *pRequester, int FOV, float zoomRate, int iZoomStart = 0 );
 	void						ClearZoomOwner( void );
 
 	float						GetFOVDistanceAdjustFactor();
@@ -383,8 +317,6 @@ public:
 
 	virtual bool				ShouldDraw();
 	virtual int					DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual bool				ShouldSuppressForSplitScreenPlayer( int nSlot );
-	virtual const char *		GetPlayerModelName( void );
 
 	// Called when not in tactical mode. Allows view to be overriden for things like driving a tank.
 	virtual void				OverrideView( CViewSetup *pSetup );
@@ -393,17 +325,16 @@ public:
 
 	// returns the player name
 	const char *				GetPlayerName();
+	virtual const char *		GetCharacterDisplayName() { return GetPlayerName(); }
+
 	virtual const Vector		GetPlayerMins( void ) const; // uses local player
 	virtual const Vector		GetPlayerMaxs( void ) const; // uses local player
-
-	virtual void				UpdateCollisionBounds( void );
 
 	// Is the player dead?
 	bool				IsPlayerDead();
 	bool				IsPoisoned( void ) { return m_Local.m_bPoisoned; }
 
-	virtual C_BaseEntity* GetUseEntity( void ) const;
-	virtual C_BaseEntity* GetPotentialUseEntity( void ) const;
+	C_BaseEntity				*GetUseEntity( void ) const;
 
 	// Vehicles...
 	IClientVehicle			*GetVehicle();
@@ -419,11 +350,6 @@ public:
 
 	float					GetTimeBase( void ) const;
 	float					GetFinalPredictedTime() const;
-	float					PredictedServerTime() const;
-
-	float					m_fLastUpdateServerTime;
-	int						m_nLastUpdateTickBase;
-	int						m_nLastUpdateServerTickCount;
 
 	bool					IsInVGuiInputMode() const;
 	bool					IsInViewModelVGuiInputMode() const;
@@ -433,47 +359,16 @@ public:
 	// Get the command number associated with the current usercmd we're running (if in predicted code).
 	int CurrentCommandNumber() const;
 	const CUserCmd *GetCurrentUserCommand() const;
-	CUserCmd const *GetLastUserCommand( void );
 
-	virtual QAngle			GetViewPunchAngle();
-	void					SetViewPunchAngle( const QAngle &angle );
-	virtual QAngle			GetAimPunchAngle();
-	void					SetAimPunchAngle( const QAngle &angle );
-	void					SetAimPunchAngleVelocity( const QAngle &punchAngleVelocity );
-	
-	// TrackIR
-	const Vector&		GetEyeOffset() const;
-	void				SetEyeOffset( const Vector& v );
-
-	const QAngle &		GetEyeAngleOffset() const;
-	void				SetEyeAngleOffset( const QAngle & qa );
-	// TrackIR
-
-	const Vector &		GetAimDirection() const;
-	void				SetAimDirection( const Vector & v );
-
-	bool					IsCoach( void ) const;
-	int						GetCoachingTeam( void ) const;
-
-	// This supercedes GetTeamNumber(). It returns the same value if the user is a T or CT.
-	// If the player is a coach it returns coaching team.
-	int						GetAssociatedTeamNumber( void ) const;	
-
-	// Is TEAM_SPECTATOR and is not a coach.
-	// Use this when you want true omniscient spectators and not team coaches.
-	bool					IsSpectator( void ) const; 
-
-	// Returns the eye or pointer angle plus the punch angle.
-	QAngle					GetFinalAimAngle();
+	virtual const QAngle&	GetPunchAngle();
+	void SetPunchAngle( const QAngle &angle );
 
 	float					GetWaterJumpTime() const;
 	void					SetWaterJumpTime( float flWaterJumpTime );
 	float					GetSwimSoundTime( void ) const;
 	void					SetSwimSoundTime( float flSwimSoundTime );
 
-	float					GetNextDecalTime( void ) const { return m_flNextDecalTime; }
 	float					GetDeathTime( void ) { return m_flDeathTime; }
-	float					GetForceTeamTime( void ) { return m_fForceTeam; }
 
 	void		SetPreviouslyPredictedOrigin( const Vector &vecAbsOrigin );
 	const Vector &GetPreviouslyPredictedOrigin() const;
@@ -482,10 +377,10 @@ public:
 	virtual float GetMinFOV() const;
 
 	virtual void DoMuzzleFlash();
+	virtual void PlayPlayerJingle();
 
 	virtual void UpdateStepSound( surfacedata_t *psurface, const Vector &vecOrigin, const Vector &vecVelocity  );
-	virtual void PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, float fvol, bool force, CUtlVector<CBasePlayer*> *pvecPlayersHearingFootstep = nullptr );
-	virtual void PlayJumpSound( Vector &vecOrigin, surfacedata_t *psurface );
+	virtual void PlayStepSound( Vector &vecOrigin, surfacedata_t *psurface, float fvol, bool force );
 	virtual surfacedata_t * GetFootstepSurface( const Vector &origin, const char *surfaceName );
 	virtual void GetStepSoundVelocities( float *velwalk, float *velrun );
 	virtual void SetStepSoundTime( stepsoundtimes_t iStepSoundTime, bool bWalking );
@@ -500,14 +395,22 @@ public:
 
 	virtual void ExitLadder() {}
 	surfacedata_t *GetLadderSurface( const Vector &origin );
+	virtual bool IsAbleToAutoCenterOnLadders( void ) const { return true; }
 
+	void	DisableButtons( int nButtons );
+	void	EnableButtons( int nButtons );
 	void	ForceButtons( int nButtons );
 	void	UnforceButtons( int nButtons );
 
+	surfacedata_t *GetSurfaceData( void ) const { return m_pSurfaceData; }
 
 	void SetLadderNormal( Vector vecLadderNormal ) { m_vecLadderNormal = vecLadderNormal; }
 	const Vector &GetLadderNormal( void ) const { return m_vecLadderNormal; }
 	int GetLadderSurfaceProps( void ) const { return m_ladderSurfaceProps; }
+
+	bool IsOnElevator( void ) const;
+	C_FuncElevator *GetElevator( void ) const;
+	void NotifyFromElevator(C_FuncElevator *pElevator);
 
 	// Hints
 	virtual CHintSystem		*Hints( void ) { return NULL; }
@@ -515,15 +418,7 @@ public:
 	bool 					HintMessage( int hint, bool bForce = false, bool bOnlyIfClear = false ) { return Hints() ? Hints()->HintMessage( hint, bForce, bOnlyIfClear ) : false; }
 	void 					HintMessage( const char *pMessage ) { if (Hints()) Hints()->HintMessage( pMessage ); }
 
-	virtual	IMaterial			*GetHeadLabelMaterial( void );
-	virtual void				UpdateSpeechVOIP( bool bVoice );
-	virtual bool				ShouldShowVOIPIcon() const;
-	virtual const char			*GetVOIPParticleEffectName() const { return /*TODO: make real effect*/"impact_physics_dust"; }
-	virtual CNewParticleEffect	*GetVOIPParticleEffect( void );
-	virtual bool				IsPlayerTalkingOverVOIP() { return m_bPlayerIsTalkingOverVOIP; }
-	bool						m_bPlayerIsTalkingOverVOIP;
-
-	void SetLastKillerDamageAndFreezeframe( int nLastKillerDamageTaken, int nLastKillerHitsTaken, int nLastKillerDamageGiven, int nLastKillerHitsGiven );
+	virtual	IMaterial *GetHeadLabelMaterial( void );
 
 	// Fog
 	virtual fogparams_t		*GetFogParams( void ) { return &m_CurrentFog; }
@@ -539,53 +434,25 @@ public:
 
 	float					GetFOVTime( void ){ return m_flFOVTime; }
 
-	virtual PlayerRenderMode_t GetPlayerRenderMode( int nSlot );
+	// Behind "Local Player" functions.
+	void					TestBehindLocalPlayer( void );	
+	inline bool				IsBehindLocalPlayer( void );
+
+	PlayerRenderMode_t 		GetPlayerRenderMode( int nSlot );
 
 	virtual void			OnAchievementAchieved( int iAchievement ) {}
 
-	bool					ShouldAnnounceAchievement( void ){ return m_flNextAchievementAnnounceTime < gpGlobals->curtime; }
-	void					SetNextAchievementAnnounceTime( float flTime ){ m_flNextAchievementAnnounceTime = flTime; }
-	virtual void			OnSwitchWeapons( C_BaseCombatWeapon* pWeapon ){}
-
-
-	bool					HasFiredWeapon( void ) { return m_bFiredWeapon; }
-	void					SetFiredWeapon( bool bFlag ) { m_bFiredWeapon = bFlag; }
-
-	CNetworkVar( int, m_iCoachingTeam );	// When on TEAM_SPECTATOR, is this player restricted to a team, aka 'coaching' a team
+private:
+	bool		m_bBehindLocalPlayer;
+	int			m_nBehindLocalPlayerFrame;
 
 protected:
 	fogparams_t				m_CurrentFog;
 	EHANDLE					m_hOldFogController;
 
 public:
-	// RecvProxies
-	static void RecvProxy_LocalVelocityX( const CRecvProxyData *pData, void *pStruct, void *pOut );
-	static void RecvProxy_LocalVelocityY( const CRecvProxyData *pData, void *pStruct, void *pOut );
-	static void RecvProxy_LocalVelocityZ( const CRecvProxyData *pData, void *pStruct, void *pOut );
-	
-	static void RecvProxy_ObserverTarget( const CRecvProxyData *pData, void *pStruct, void *pOut );
-	static void RecvProxy_ObserverMode( const CRecvProxyData *pData, void *pStruct, void *pOut );
-
-	void OnObserverModeChange( bool bIsObserverTarget = false );
-
-	static void RecvProxy_LocalOriginXY( const CRecvProxyData *pData, void *pStruct, void *pOut );
-	static void RecvProxy_LocalOriginZ( const CRecvProxyData *pData, void *pStruct, void *pOut );
-	static void RecvProxy_NonLocalOriginXY( const CRecvProxyData *pData, void *pStruct, void *pOut );
-	static void RecvProxy_NonLocalOriginZ( const CRecvProxyData *pData, void *pStruct, void *pOut );
-	static void RecvProxy_NonLocalCellOriginXY( const CRecvProxyData *pData, void *pStruct, void *pOut );
-	static void RecvProxy_NonLocalCellOriginZ( const CRecvProxyData *pData, void *pStruct, void *pOut );
-
-	virtual bool ShouldRegenerateOriginFromCellBits() const;
-
-	void SetUseEntity( CBaseEntity *pUseEntity );
-
-public:
 	int m_StuckLast;
-
-	CNetworkVar( float, m_flDuckAmount );
-	CNetworkVar( float, m_flDuckSpeed );
-	Vector2D m_vecLastPositionAtFullCrouchSpeed;
-
+	
 	// Data for only the local player
 	CNetworkVarEmbedded( CPlayerLocalData, m_Local );
 
@@ -605,7 +472,7 @@ public:
 	int						m_afButtonPressed;
 	int						m_afButtonReleased;
 	int						m_nButtons;
-protected:
+private:
 	int						m_nImpulse;
 	CNetworkVar( int, m_ladderSurfaceProps );
 	int						m_flPhysics;
@@ -614,18 +481,15 @@ public:
 private:
 	float					m_flWaterJumpTime;  // used to be called teleport_time
 	float					m_flSwimSoundTime;
-	float					m_ignoreLadderJumpTime;
-	bool					m_bHasWalkMovedSinceLastJump;
 protected:
 	float					m_flStepSoundTime;
-	Vector					m_vecLastStepSoundPosition;
 	float					m_surfaceFriction;
 private:
 	CNetworkVector( m_vecLadderNormal );
 
 // FTYPEDESC_INSENDTABLE STUFF (end)
 public:
-	//char					m_szAnimExtension[32];
+	char					m_szAnimExtension[32];
 private:
 	int						m_nOldTickBase;
 private:
@@ -638,40 +502,18 @@ private:
 
 public:
 	EHANDLE					m_hZoomOwner;		// This is a pointer to the entity currently controlling the player's zoom
-protected:
-	//HACKHACK: these 9 are only partially ported from server counterpart
-	IPhysicsPlayerController	*m_pPhysicsController;
-	IPhysicsObject				*m_pShadowStand;
-	IPhysicsObject				*m_pShadowCrouch;
-	int							m_vphysicsCollisionState;
-	Vector						m_oldOrigin;
-	bool						m_bTouchedPhysObject;
-	bool						m_bPhysicsWasFrozen;
-	Vector						m_vNewVPhysicsPosition;
-	Vector						m_vNewVPhysicsVelocity;
-	CUserCmd					m_LastCmd;
-
-	unsigned int			m_afPhysicsFlags;
+private:
 	EHANDLE					m_hVehicle;
 	typedef CHandle<C_BaseCombatWeapon> CBaseCombatWeaponHandle;
 	CBaseCombatWeaponHandle	m_hLastWeapon;
 	// players own view models, left & right hand
-	CHandle< C_BaseViewModel >	m_hViewModel[ MAX_VIEWMODELS ];	
+	CHandle< C_BaseViewModel >	m_hViewModel[ MAX_VIEWMODELS ];		
 
-	CUtlReference< CNewParticleEffect > m_speechVOIPParticleEffect;
-
-	bool m_bCanShowFreezeFrameNow;
-public:
-	int m_nLastKillerDamageTaken;
-	int m_nLastKillerHitsTaken;
-	int m_nLastKillerDamageGiven;
-	int m_nLastKillerHitsGiven;
 public:
 	// For weapon prediction
 	bool					m_fOnTarget;		//Is the crosshair on a target?
 
 
-	EHANDLE			m_hUseEntity;
 
 // END PREDICTION DATA COMPACTION
 public:
@@ -679,13 +521,15 @@ public:
 
 	int						m_iDefaultFOV;		// default FOV if no other zooms are occurring
 												// Only this entity can change the zoom state once it has ownership
+	
+	int				m_afButtonDisabled;	// A mask of input flags that are cleared automatically
 	int				m_afButtonForced;	// These are forced onto the player's inputs
+	
 
 
 	CUserCmd		*m_pCurrentCommand;
 
 	EHANDLE			m_hViewEntity;
-	bool			m_bShouldDrawPlayerWhileUsingViewEntity;
 
 	// Movement constraints
 	EHANDLE			m_hConstraintEntity;
@@ -695,27 +539,17 @@ public:
 	float			m_flConstraintSpeedFactor;
 	bool			m_bConstraintPastRadius;
 
-	CUserMessageBinder m_UMCMsg_SendLastKillerDamageToClient;
-
-	CUserMessageBinder m_UMCMsg_EntityOutlineHighlight;
-
-	CUserMessageBinder m_UMCMsg_UpdateScreenHealthBar;
-
-	// Record hits on client and server for comparison.
-	int m_totalHitsOnClient; 
-
-	int			m_iDeathPostEffect;
+	void SetObserverChaseDistance( float distance ) { m_flObserverChaseDistance = distance; }
 
 protected:
 
-	virtual void		CalcPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov );
+	void				CalcPlayerView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov );
 	void				CalcVehicleView(IClientVehicle *pVehicle, Vector& eyeOrigin, QAngle& eyeAngles,
 							float& zNear, float& zFar, float& fov );
 	virtual void		CalcObserverView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov );
 	virtual Vector		GetChaseCamViewOffset( CBaseEntity *target );
-	void				CalcChaseCamView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov );
-	void				CalcInEyeCamView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov );
-	virtual float		GetDeathCamInterpolationTime();
+	virtual void		CalcChaseCamView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov );
+	virtual void		CalcInEyeCamView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov );
 	virtual void		CalcDeathCamView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov );
 	virtual void		CalcRoamingView(Vector& eyeOrigin, QAngle& eyeAngles, float& fov);
 	virtual void		CalcFreezeCamView( Vector& eyeOrigin, QAngle& eyeAngles, float& fov );
@@ -727,40 +561,21 @@ protected:
 	virtual void SetLocalViewAngles( const QAngle &viewAngles );
 	virtual void SetViewAngles( const QAngle& ang );
 
-	// used by client side player footsteps 
-	surfacedata_t* GetGroundSurface();
-
 protected:
 	// Did we just enter a vehicle this frame?
 	bool			JustEnteredVehicle();
 
 // DATA
 	int				m_iObserverMode;	// if in spectator mode != 0
-	bool			m_bActiveCameraMan;
-	bool			m_bCameraManXRay;
-	bool			m_bCameraManOverview;
-	bool			m_bCameraManScoreBoard;
-	uint8			m_uCameraManGraphs;
-	bool			m_bLastActiveCameraManState;
-	bool			m_bLastCameraManXRayState;
-	bool			m_bLastCameraManOverviewState;
-	bool			m_bLastCameraManScoreBoardState;
-	uint8			m_uLastCameraManGraphsState;
-	int				m_iOldObserverMode;
 	EHANDLE			m_hObserverTarget;	// current observer target
 	float			m_flObserverChaseDistance; // last distance to observer traget
-	float			m_flObserverChaseApproach;
-	Vector			m_vecObserverEyeDirPrevious;
 	Vector			m_vecFreezeFrameStart;
 	float			m_flFreezeFrameStartTime;	// Time at which we entered freeze frame observer mode
 	float			m_flFreezeFrameDistance;
 	bool			m_bWasFreezeFraming; 
-	float			m_flFreezePanelExtendedStartTime;
-	bool			m_bWasFreezePanelExtended;
 	float			m_flDeathTime;		// last time player died
-	float			m_flNextDecalTime;	// next time player can paint a decal
-	float			m_fForceTeam;		// last time player died
-	CDiscontinuousInterpolatedVar< Vector >	m_iv_vecViewOffset;
+
+	CHandle< C_FuncElevator > m_hElevator;
 
 private:
 	// Make sure no one calls this...
@@ -769,17 +584,16 @@ private:
 
 	// Vehicle stuff.
 	EHANDLE			m_hOldVehicle;
+	EHANDLE			m_hUseEntity;
 	
-
+	CInterpolatedVar< Vector >	m_iv_vecViewOffset;
 
 	// Not replicated
 	Vector			m_vecWaterJumpVel;
 
 
-protected:
 	QAngle			m_vecOldViewAngles;
 
-private:
 	bool			m_bWasFrozen;
 
 	int				m_nTickBase;
@@ -787,7 +601,6 @@ private:
 
 	EHANDLE			m_pCurrentVguiScreen;
 
-	bool			m_bFiredWeapon;
 
 	// Player flashlight dynamic light pointers
 	bool			m_bFlashlightEnabled[ MAX_SPLITSCREEN_PLAYERS ];
@@ -817,9 +630,9 @@ private:
 
 	bool							m_bPlayerUnderwater;
 
+private:
 	friend class CPrediction;
 	friend class CASW_Prediction;
-	friend class CDOTAPrediction;
 
 	// HACK FOR TF2 Prediction
 	friend class CTFGameMovementRecon;
@@ -828,6 +641,7 @@ private:
 	friend class CCSGameMovement;
 	friend class CHL2GameMovement;
 	friend class CPortalGameMovement;
+	friend class CTerrorGameMovement;
 	friend class CASW_MarineGameMovement;
 	
 	// Accessors for gamemovement
@@ -839,11 +653,18 @@ private:
 	float m_flAvoidanceDotForward;
 	float m_flAvoidanceDotRight;
 
-protected:
+public:	// TERROR: these really ought to be public
 	virtual bool IsDucked( void ) const { return m_Local.m_bDucked; }
 	virtual bool IsDucking( void ) const { return m_Local.m_bDucking; }
+protected:
+	virtual void SetDucked( bool bDucked ) { m_Local.m_bDucked = bDucked; }
+	virtual void SetDucking( bool bDucking ) { m_Local.m_bDucking = bDucking; }
 	virtual float GetFallVelocity( void ) { return m_Local.m_flFallVelocity; }
-	void ForceSetupBonesAtTimeFakeInterpolation( matrix3x4a_t *pBonesOut, float curtimeOffset );
+	// TERROR: Track any combat character we're stuck on, so we can walk through them
+	C_BaseCombatCharacter *GetStuckCharacter( void ) const { return m_stuckCharacter; }
+	void SetStuckCharacter( C_BaseCombatCharacter *character ) { m_stuckCharacter = character; }
+
+	void ForceSetupBonesAtTimeFakeInterpolation( matrix3x4_t *pBonesOut, float curtimeOffset );
 
 	float m_flLaggedMovementValue;
 
@@ -862,19 +683,13 @@ protected:
 	surfacedata_t*	m_pSurfaceData;
 	char			m_chTextureType;
 
-	bool			m_bStartedFreezeFrame;
-	bool			m_bAbortedFreezeFrame;
 	bool			m_bSentFreezeFrame;
 	float			m_flFreezeZOffset;
 	byte			m_ubEFNoInterpParity;
 	byte			m_ubOldEFNoInterpParity;
 
-	float			m_flNextAchievementAnnounceTime;
-
 	// If we have any attached split users, this is the list of them
 	CUtlVector< CHandle< CBasePlayer > > m_hSplitScreenPlayers;
-	CUtlVector< CHandle< CBasePlayer > > m_hSplitScreenAndPipPlayers;
-	CUtlVector< CHandle< CBasePlayer > > m_hPipPlayers;
 	int						m_nSplitScreenSlot; //-1 == not a split player
 	CHandle< CBasePlayer > m_hSplitOwner;
 	bool					m_bIsLocalPlayer;
@@ -891,89 +706,31 @@ private:
 	StepSoundCache_t		m_StepSoundCache[ 2 ];
 
 public:
-	// HACK: Only used for cstrike players, making virtual here because a ton of base player code needs to know about that state. 
-	enum eObserverInterpState
-	{
-		OBSERVER_INTERP_NONE,			// Not interpolating
-		OBSERVER_INTERP_TRAVELING,		// Camera moving quickly towards target, hide most 1st person effects
-		OBSERVER_INTERP_SETTLING,		// Camera very close to final position but still interpolating (to avoid a pop)... draw viewmodel/scope state but keep interpolating
-	};
-	virtual eObserverInterpState GetObserverInterpState( void ) const { return OBSERVER_INTERP_NONE; }
-	virtual bool IsInObserverInterpolation( void ) const { return false; }
 
 	const char *GetLastKnownPlaceName( void ) const	{ return m_szLastPlaceName; }	// return the last nav place name the player occupied
 
 	float GetLaggedMovementValue( void ){ return m_flLaggedMovementValue;	}
 	bool  ShouldGoSouth( Vector vNPCForward, Vector vNPCRight ); //Such a bad name.
-
 	void SetOldPlayerZ( float flOld ) { m_flOldPlayerZ = flOld;	}
+
+	// TERROR:
 	
-	const fogplayerparams_t& GetPlayerFog() const { return m_PlayerFog; }
+	const Vector &			GetMovementCollisionNormal( void ) const;	// return the normal of the surface we last collided with (TERROR)
+	const Vector &			GetGroundNormal( void ) const;
 
 private:
 	friend class CMoveHelperClient;
+	Vector m_movementCollisionNormal;
+	Vector m_groundNormal;
+	CHandle< C_BaseCombatCharacter > m_stuckCharacter;
 
 	CNetworkHandle( CPostProcessController, m_hPostProcessCtrl );	// active postprocessing controller
 	CNetworkHandle( CColorCorrection, m_hColorCorrectionCtrl );		// active FXVolume color correction
 
 	// fog params
 	fogplayerparams_t		m_PlayerFog;
-#if defined( DEBUG_MOTION_CONTROLLERS )
-public:
-	Vector					m_Debug_vPhysPosition;
-	Vector					m_Debug_vPhysVelocity;
-	Vector					m_Debug_LinearAccel;
-#endif
 
-	float m_flTimeLastTouchedGround;
-
-	float m_flTimeLastUsedWindow;
-
-public:
-	float GetAirTime( void );
-	virtual bool IsHoldingTaunt( void ) const { return false; }
-	virtual bool IsHoldingLookAtWeapon( void ) const { return false; }
-
-private:
-	void UpdateSplitScreenAndPictureInPicturePlayerList();
-
-	//HACK: always contains the last origin we received through C_BasePlayer::RecvProxy_LocalOriginXY() & C_BasePlayer::RecvProxy_LocalOriginZ(). Intended to fix bug 85693 without as small a scale change as possible
-	//only works because we receive both the local and nonlocal representations of our origin on recreation. It just happens that the nonlocal wins out by default because it comes last
-	Vector m_vecHack_RecvProxy_LocalPlayerOrigin; 
-
-
-private:
-	// Eye/angle offsets - used for TrackIR and motion controllers
-	Vector							m_vecEyeOffset;
-	QAngle							m_EyeAngleOffset;
-	Vector							m_AimDirection;
-
-	// The amount by which nearby decoy grenades duck the amount
-	// of sound the player hears.
-	float							m_flDecoyDuckAmount;
-
-	void UpdateDecoyDucking();
-public:
-	void SetDecoyDucking( float flAmount );
-
-	void EntityOutlineHighlight( int nEntIndex );
-	void EntityOutlineHighlight( C_BaseEntity* pEnt );
-	CUtlVector<ClientEntityOutlineHighlightData_t> m_vecEntityOutlineHighlights;
-
-	void UpdateScreenHealthBar( CBaseEntity *pEnt, float flHealthRatio_old, float HealthRatio_new, int nStyle );
-	CUtlVector<ClientScreenHealthBarData_t> m_vecScreenHealthBars;
-
-private:
-	bool							m_bHasDeathInfo;
-	float							m_flDeathInfoTime;
-	Vector							m_vecDeathInfoOrigin;
-
-public:
-	void RecordDeathInfo();
-
-	bool HasDeathInfo() const { return m_bHasDeathInfo; }
-	float GetDeathInfoTime() const { return m_flDeathInfoTime; }
-	const Vector& GetDeathOrigin() const { return m_vecDeathInfoOrigin; }
+	Vector					m_vecElevatorFixup;
 };
 
 EXTERN_RECV_TABLE(DT_BasePlayer);
@@ -1005,7 +762,48 @@ inline const C_BasePlayer *ToBasePlayer( const C_BaseEntity *pEntity )
 	return static_cast<const C_BasePlayer *>( pEntity );
 }
 
+//--------------------------------------------------------------------------------------------------------
+/**
+ * Iterate over all active players in the game, invoking functor on each.
+ * If functor returns false, stop iteration and return false.
+ */
+template < typename Functor >
+bool ForEachPlayer( Functor &func )
+{
+	for( int i=1; i<=gpGlobals->maxClients; ++i )
+	{
+		C_BasePlayer *player = UTIL_PlayerByIndex( i );
 
+		if ( player == NULL )
+			continue;
+
+		if ( !player->IsPlayer() )
+			continue;
+
+		if( !g_PR->IsConnected( i ) )
+			continue;
+
+		if ( func( player ) == false )
+			return false;
+	}
+
+	return true;
+}
+
+inline C_BaseEntity *C_BasePlayer::GetUseEntity( void ) const 
+{ 
+	return m_hUseEntity;
+}
+
+inline const Vector &C_BasePlayer::GetMovementCollisionNormal( void ) const
+{
+	return m_movementCollisionNormal;
+}
+
+inline const Vector &C_BasePlayer::GetGroundNormal( void ) const
+{
+	return m_groundNormal;
+}
 
 inline IClientVehicle *C_BasePlayer::GetVehicle() 
 { 
@@ -1017,7 +815,6 @@ inline bool C_BasePlayer::IsObserver() const
 { 
 	return (GetObserverMode() != OBS_MODE_NONE); 
 }
-
 
 inline int C_BasePlayer::GetImpulse( void ) const 
 { 
@@ -1051,25 +848,84 @@ inline bool C_BasePlayer::IsHLTV() const
 	return m_bIsLocalPlayer && g_bEngineIsHLTV;	
 }
 
-inline bool	C_BasePlayer::IsLocalPlayer( void ) const
+
+//-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+inline bool	C_BasePlayer::IsBehindLocalPlayer( void )
 {
-	return m_bIsLocalPlayer;
+	// Valid data?
+	if ( m_nBehindLocalPlayerFrame != gpGlobals->framecount )
+		return false;
+
+	return m_bBehindLocalPlayer;
 }
 
-inline void CBasePlayer::SetTouchedPhysics( bool bTouch ) 
-{ 
-	m_bTouchedPhysObject = bTouch; 
-}
+// 
+// pulled from fx_water.h as we need the impl of C_BasePlayer in here to be able to 
+//  attenuate based on distance from local player
+//
 
-inline bool C_BasePlayer::TouchedPhysics( void )			
-{ 
-	return m_bTouchedPhysObject; 
-}
-
-inline CUserCmd const *C_BasePlayer::GetLastUserCommand( void )
+//-----------------------------------------------------------------------------
+// Purpose: Retrieve and alter lighting for splashes
+// Input  : position - point to check
+//			*color - tint of the lighting at this point
+//			*luminosity - adjusted luminosity at this point
+//-----------------------------------------------------------------------------
+inline void FX_GetSplashLighting( Vector position, Vector *color, float *luminosity )
 {
-	return &m_LastCmd;
-}
+	// Compute our lighting at our position
+	Vector totalColor = engine->GetLightForPoint( position, true );
 
+	// Get our lighting information
+	UTIL_GetNormalizedColorTintAndLuminosity( totalColor, color, luminosity );
+
+	// Fake a specular highlight (too dim otherwise)
+	if ( luminosity != NULL )
+	{
+		*luminosity = MIN( 1.0f, (*luminosity) * 4.0f );
+
+		// Clamp so that we never go completely translucent
+		if ( *luminosity < 0.25f )
+		{
+			float minRange = FLT_MAX;
+			const float maxRange = 300.0f;
+
+			FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
+			{
+				ACTIVE_SPLITSCREEN_PLAYER_GUARD( hh );
+
+				// TERROR: attenuate based on distance from local player
+				C_BasePlayer *localPlayer = C_BasePlayer::GetLocalPlayer();
+				if ( !localPlayer )
+					continue;
+
+
+				float range = localPlayer->GetAbsOrigin().DistTo( position );
+				range = clamp( range, 0.0f, maxRange );
+
+				if ( range < minRange )
+				{
+					minRange = range;
+				}
+			}
+
+			if ( minRange != FLT_MAX )
+			{
+				*luminosity = 0.25f * (1.0f - (minRange / maxRange));
+			}
+			else
+			{
+				*luminosity = 0.25f;
+			}
+		}
+	}
+
+	// Only take a quarter of the tint, mostly we want to be white
+	if ( color != NULL )
+	{
+		(*color) = ( (*color) * 0.25f ) + Vector( 0.75f, 0.75f, 0.75f );
+	}
+}
 
 #endif // C_BASEPLAYER_H

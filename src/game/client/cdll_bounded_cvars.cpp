@@ -8,14 +8,13 @@
 #include "cbase.h"
 #include "cdll_bounded_cvars.h"
 #include "convar_serverbounded.h"
-#include "tier0/icommandline.h"
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
 
 bool g_bForceCLPredictOff = false;
-bool g_bSpectatingForceCLPredictOff = false;
+
 // ------------------------------------------------------------------------------------------ //
 // cl_predict.
 // ------------------------------------------------------------------------------------------ //
@@ -26,7 +25,7 @@ public:
 	CBoundedCvar_Predict() :
 	  ConVar_ServerBounded( "cl_predict", 
 		  "1.0", 
-		  FCVAR_USERINFO | FCVAR_NOT_CONNECTED, 
+		  FCVAR_USERINFO | FCVAR_CHEAT, 
 		  "Perform client side prediction." )
 	  {
 	  }
@@ -34,7 +33,7 @@ public:
 	  virtual float GetFloat() const
 	  {
 		  // Used temporarily for CS kill cam.
-		  if ( g_bForceCLPredictOff || g_bSpectatingForceCLPredictOff )
+		  if ( g_bForceCLPredictOff )
 			  return 0;
 
 		  static const ConVar *pClientPredict = g_pCVar->FindVar( "sv_client_predict" );
@@ -65,7 +64,7 @@ public:
 	CBoundedCvar_InterpRatio() :
 	  ConVar_ServerBounded( "cl_interp_ratio", 
 		  "2.0", 
-		  FCVAR_USERINFO | FCVAR_NOT_CONNECTED, 
+		  FCVAR_USERINFO, 
 		  "Sets the interpolation amount (final amount is cl_interp_ratio / cl_updaterate)." )
 	  {
 	  }
@@ -74,18 +73,13 @@ public:
 	  {
 		  static const ConVar *pMin = g_pCVar->FindVar( "sv_client_min_interp_ratio" );
 		  static const ConVar *pMax = g_pCVar->FindVar( "sv_client_max_interp_ratio" );
-
-		  float flBaseFloatValue = GetBaseFloatValue();
-		  if ( engine->IsPlayingDemo() && engine->GetDemoPlaybackParameters() )
-			  flBaseFloatValue = 2.0f; // use the default value when playing demos
-
 		  if ( pMin && pMax && pMin->GetFloat() != -1 )
 		  {
-			  return clamp( flBaseFloatValue, pMin->GetFloat(), pMax->GetFloat() );
+			  return clamp( GetBaseFloatValue(), pMin->GetFloat(), pMax->GetFloat() );
 		  }
 		  else
 		  {
-			  return flBaseFloatValue;
+			  return GetBaseFloatValue();
 		  }
 	  }
 };
@@ -103,8 +97,8 @@ class CBoundedCvar_Interp : public ConVar_ServerBounded
 public:
 	CBoundedCvar_Interp() :
 	  ConVar_ServerBounded( "cl_interp", 
-		  "0.03125",		// 2 / 102.4
-		  FCVAR_USERINFO | FCVAR_NOT_CONNECTED, 
+		  "0.1", 
+		  FCVAR_USERINFO, 
 		  "Sets the interpolation amount (bounded on low side by server interp ratio settings).", true, 0.0f, true, 0.5f )
 	  {
 	  }
@@ -113,18 +107,13 @@ public:
 	  {
 		  static const ConVar *pUpdateRate = g_pCVar->FindVar( "cl_updaterate" );
 		  static const ConVar *pMin = g_pCVar->FindVar( "sv_client_min_interp_ratio" );
-		  
-		  float flBaseFloatValue = GetBaseFloatValue();
-		  if ( engine->IsPlayingDemo() && engine->GetDemoPlaybackParameters() && pUpdateRate )
-			  flBaseFloatValue = 2.0f / pUpdateRate->GetFloat(); // use a default value 2/updaterate when playing demos
-
 		  if ( pUpdateRate && pMin && pMin->GetFloat() != -1 )
 		  {
-			  return MAX( flBaseFloatValue, pMin->GetFloat() / pUpdateRate->GetFloat() );
+			  return MAX( GetBaseFloatValue(), pMin->GetFloat() / pUpdateRate->GetFloat() );
 		  }
 		  else
 		  {
-			  return flBaseFloatValue;
+			  return GetBaseFloatValue();
 		  }
 	  }
 };
@@ -138,13 +127,12 @@ float GetClientInterpAmount()
 	if ( pUpdateRate )
 	{
 		// #define FIXME_INTERP_RATIO
-		float interp = cl_interp_ratio->GetFloat() / pUpdateRate->GetFloat();
-		return interp;
+		return MAX( cl_interp->GetFloat(), cl_interp_ratio->GetFloat() / pUpdateRate->GetFloat() );
 	}
 	else
 	{
-		AssertMsgOnce( false, "GetInterpolationAmount: can't get cl_updaterate cvar." );	
-		return 0.1f;
+		AssertMsgOnce( false, "GetInterpolationAmount: can't get cl_updaterate cvar." );
+		return 0.1;
 	}
 }
 

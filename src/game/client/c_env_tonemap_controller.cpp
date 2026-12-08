@@ -22,9 +22,8 @@ extern float g_flBloomSaturation;
 extern float g_flTonemapPercentTarget;
 extern float g_flTonemapPercentBrightPixels;
 extern float g_flTonemapMinAvgLum;
-extern float g_flTonemapRate;
 
-EHANDLE g_hTonemapControllerInUse = INVALID_EHANDLE;
+EHANDLE g_hTonemapControllerInUse = NULL;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -36,6 +35,8 @@ public:
 	DECLARE_CLIENTCLASS();
 
 	C_EnvTonemapController();
+	~C_EnvTonemapController();
+	virtual void	OnDataChanged( DataUpdateType_t updateType );
 
 //private:
 	bool m_bUseCustomAutoExposureMin;
@@ -45,12 +46,13 @@ public:
 	float m_flCustomAutoExposureMax;
 	float m_flCustomBloomScale;
 	float m_flCustomBloomScaleMinimum;
+
+	// TERROR:
 	float m_flBloomExponent;
 	float m_flBloomSaturation;
 	float m_flTonemapPercentTarget;
 	float m_flTonemapPercentBrightPixels;
 	float m_flTonemapMinAvgLum;
-	float m_flTonemapRate;
 
 private:
 	C_EnvTonemapController( const C_EnvTonemapController & );
@@ -64,12 +66,13 @@ IMPLEMENT_CLIENTCLASS_DT( C_EnvTonemapController, DT_EnvTonemapController, CEnvT
 	RecvPropFloat( RECVINFO(m_flCustomAutoExposureMax) ),
 	RecvPropFloat( RECVINFO(m_flCustomBloomScale) ),
 	RecvPropFloat( RECVINFO(m_flCustomBloomScaleMinimum) ),
+
+	// TERROR:
 	RecvPropFloat( RECVINFO(m_flBloomExponent) ),
 	RecvPropFloat( RECVINFO(m_flBloomSaturation) ),
-	RecvPropFloat( RECVINFO(m_flTonemapPercentTarget) ),
-	RecvPropFloat( RECVINFO(m_flTonemapPercentBrightPixels) ),
-	RecvPropFloat( RECVINFO(m_flTonemapMinAvgLum) ),
-	RecvPropFloat( RECVINFO(m_flTonemapRate) ),
+	RecvPropFloat( RECVINFO(m_flTonemapPercentTarget ) ),
+	RecvPropFloat( RECVINFO(m_flTonemapPercentBrightPixels ) ),
+	RecvPropFloat( RECVINFO(m_flTonemapMinAvgLum ) ),
 END_RECV_TABLE()
 
 //-----------------------------------------------------------------------------
@@ -84,16 +87,59 @@ C_EnvTonemapController::C_EnvTonemapController( void )
 	m_flCustomAutoExposureMax = 0;
 	m_flCustomBloomScale = 0.0f;
 	m_flCustomBloomScaleMinimum = 0.0f;
+
+	// TERROR:
 	m_flBloomExponent = 2.5f;
 	m_flBloomSaturation = 1.0f;
-	m_flTonemapPercentTarget = 65.0f;
-	m_flTonemapPercentBrightPixels = 2.0f;
+	m_flTonemapPercentTarget = 45.0f;
+	m_flTonemapPercentBrightPixels = 1.0f;
 	m_flTonemapMinAvgLum = 3.0f;
-	m_flTonemapRate = 1.0f;
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+C_EnvTonemapController::~C_EnvTonemapController( void )
+{
+	/*
+	if ( g_hTonemapControllerInUse == this )
+	{
+		g_bUseCustomAutoExposureMin = false;
+		g_bUseCustomAutoExposureMax = false;
+		g_bUseCustomBloomScale = false;
 
+		g_flBloomExponent = 2.5f;
+		g_flBloomSaturation = 2.5f;
+	}
+	*/
+}
 
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void C_EnvTonemapController::OnDataChanged( DataUpdateType_t updateType )
+{
+	BaseClass::OnDataChanged(updateType);
+
+	/*
+	g_bUseCustomAutoExposureMin = m_bUseCustomAutoExposureMin;
+	g_bUseCustomAutoExposureMax = m_bUseCustomAutoExposureMax;
+	g_bUseCustomBloomScale = m_bUseCustomBloomScale;
+	g_flCustomAutoExposureMin = m_flCustomAutoExposureMin;
+	g_flCustomAutoExposureMax = m_flCustomAutoExposureMax;
+	g_flCustomBloomScale = m_flCustomBloomScale;
+	g_flCustomBloomScaleMinimum = m_flCustomBloomScaleMinimum;
+
+	g_flBloomExponent = m_flBloomExponent;
+	g_flBloomSaturation = m_flBloomSaturation;
+
+	g_hTonemapControllerInUse = this;
+	*/
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
 void GetTonemapSettingsFromEnvTonemapController( void )
 {
 	C_BasePlayer *localPlayer = C_BasePlayer::GetLocalPlayer();
@@ -115,7 +161,6 @@ void GetTonemapSettingsFromEnvTonemapController( void )
 			g_flTonemapPercentTarget = tonemapController->m_flTonemapPercentTarget;
 			g_flTonemapPercentBrightPixels = tonemapController->m_flTonemapPercentBrightPixels;
 			g_flTonemapMinAvgLum = tonemapController->m_flTonemapMinAvgLum;
-			g_flTonemapRate = tonemapController->m_flTonemapRate;
 			return;
 		}
 	}
@@ -124,9 +169,8 @@ void GetTonemapSettingsFromEnvTonemapController( void )
 	g_bUseCustomBloomScale = false;
 
 	g_flBloomExponent = 2.5f;
-	g_flBloomSaturation = 1.0f;
-	g_flTonemapPercentTarget = 65.0f;
-	g_flTonemapPercentBrightPixels = 2.0f;
+	g_flBloomSaturation = 2.5f;
+	g_flTonemapPercentTarget = 45.0f;
+	g_flTonemapPercentBrightPixels = 1.0f;
 	g_flTonemapMinAvgLum = 3.0f;
-	g_flTonemapRate = 1.0f;
 }

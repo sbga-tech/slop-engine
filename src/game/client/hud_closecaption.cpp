@@ -3,44 +3,25 @@
 // Purpose: 
 //
 // $NoKeywords: $
-//===========================================================================//
+//=============================================================================//
 
 
 #include "cbase.h"
 #include <ctype.h>
-#include <vstdlib/vstrtools.h>
-#ifdef _PS3
-#include <wctype.h>
-int wcsnlen( wchar_t const *wsz, int nMaxLen )
-{
-	int nLen = 0;
-	while ( nMaxLen -- > 0 )
-	{
-		if ( *( wsz ++ ) )
-			++ nLen;
-		else
-			break;
-	}
-	return nLen;
-}
-#endif
 #include "sentence.h"
 #include "hud_closecaption.h"
 #include "tier1/strtools.h"
-#include <vgui_controls/Controls.h>
-#include <vgui/IVGui.h>
-#include <vgui/ISurface.h>
-#include <vgui/IScheme.h>
-#include <vgui/ILocalize.h>
+#include <vgui_controls/controls.h>
+#include <vgui/ivgui.h>
+#include <vgui/isurface.h>
+#include <vgui/ischeme.h>
+#include <vgui/ilocalize.h>
 #include "iclientmode.h"
 #include "hud_macros.h"
 #include "checksum_crc.h"
 #include "filesystem.h"
 #include "datacache/idatacache.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
-#include "tier3/tier3.h"
-#include "characterset.h"
-#include "gamerules.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -49,19 +30,14 @@ int wcsnlen( wchar_t const *wsz, int nMaxLen )
 
 extern ISoundEmitterSystemBase *soundemitterbase;
 
-static bool GetDefaultSubtitlesState()
-{
-	return XBX_IsLocalized() && !XBX_IsAudioLocalized();
-}
-
 // Marked as FCVAR_USERINFO so that the server can cull CC messages before networking them down to us!!!
-ConVar closecaption( "closecaption", GetDefaultSubtitlesState() ? "1" : "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE, "Enable close captioning." );
+ConVar closecaption( "closecaption", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX | FCVAR_USERINFO, "Enable close captioning." );
 extern ConVar cc_lang;
 static ConVar cc_linger_time( "cc_linger_time", "1.0", FCVAR_ARCHIVE, "Close caption linger time." );
 static ConVar cc_predisplay_time( "cc_predisplay_time", "0.25", FCVAR_ARCHIVE, "Close caption delay before showing caption." );
 static ConVar cc_captiontrace( "cc_captiontrace", "1", 0, "Show missing closecaptions (0 = no, 1 = devconsole, 2 = show in hud)" );
-static ConVar cc_subtitles( "cc_subtitles", GetDefaultSubtitlesState() ? "1" : "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE, "If set, don't show sound effect captions, just voice overs (i.e., won't help hearing impaired players)." );
-ConVar english( "english", "1", FCVAR_HIDDEN, "If set to 1, running the english language set of assets." );
+static ConVar cc_subtitles( "cc_subtitles", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX, "If set, don't show sound effect captions, just voice overs (i.e., won't help hearing impaired players)." );
+ConVar english( "english", "1", FCVAR_USERINFO, "If set to 1, running the english language set of assets." );
 
 #define	MAX_CAPTION_CHARACTERS		10200
 
@@ -260,9 +236,7 @@ public:
 		float addedtime,
 		float predisplay,
 		bool valid,
-		bool fromplayer,
-		bool bSFXEntry,
-		bool bLowPriorityEntry
+		bool fromplayer
 	) :
 		m_flTimeToLive( 0.0f ),
 		m_flAddedTime( addedtime ),
@@ -270,9 +244,8 @@ public:
 		m_nTotalWidth( 0 ),
 		m_nTotalHeight( 0 ),
 		m_bSizeComputed( false ),
-		m_bFromPlayer( fromplayer ),
-		m_bSFXEntry( bSFXEntry ),
-		m_bLowPriorityEntry( bLowPriorityEntry )
+		m_bFromPlayer( fromplayer )
+
 	{
 		SetStream( stream );
 		SetTimeToLive( timetolive );
@@ -440,16 +413,6 @@ public:
 		return m_bFromPlayer;
 	}
 
-	bool	IsSFXEntry() const
-	{
-		return m_bSFXEntry;
-	}
-
-	bool	IsLowPriorityEntry() const
-	{
-		return m_bLowPriorityEntry;
-	}
-
 private:
 	wchar_t				m_szStream[ MAX_CAPTION_CHARACTERS ];
 
@@ -463,8 +426,6 @@ private:
 
 	bool				m_bSizeComputed;
 	bool				m_bFromPlayer;
-	bool				m_bSFXEntry;
-	bool				m_bLowPriorityEntry;
 
 	CUtlVector< CCloseCaptionWorkUnit * >	m_Work;
 
@@ -616,7 +577,7 @@ public:
 
 	virtual bool Init()
 	{
-		CCacheClientBaseClass::Init( g_pDataCache, "Captions", MAX_ASYNCCAPTION_MEMORY_CACHE );
+		CCacheClientBaseClass::Init( datacache, "Captions", MAX_ASYNCCAPTION_MEMORY_CACHE );
 		return true;
 	}
 	virtual void Shutdown()
@@ -635,11 +596,10 @@ public:
 		DataCacheStatus_t status;
 		DataCacheLimits_t limits;
 		GetCacheSection()->GetStatus( &status, &limits );
-		int bytesUsed, bytesTotal;
-		float percent;
-		bytesUsed = status.nBytes;
-		bytesTotal = limits.nMaxBytes;
-		percent = 100.0f * (float)bytesUsed / (float)bytesTotal;
+		int bytesUsed = status.nBytes;
+		int bytesTotal = limits.nMaxBytes;
+
+		float percent = 100.0f * (float)bytesUsed / (float)bytesTotal;
 
 		int count = 0;
 		for ( int i = 0; i < m_Db.Count(); ++i )
@@ -861,13 +821,10 @@ CHudCloseCaption::CHudCloseCaption( const char *pElementName )
 	vgui::Panel( NULL, "HudCloseCaption" ),
 	m_CloseCaptionRepeats( 0, 0, CaptionTokenLessFunc ),
 	m_CurrentLanguage( UTL_INVAL_SYMBOL ),
-	m_bPaintDebugInfo( false ),
-	m_ColorMap( k_eDictCompareTypeCaseInsensitive )
+	m_bPaintDebugInfo( false )
 {
 	vgui::Panel *pParent = GetFullscreenClientMode()->GetViewport();
 	SetParent( pParent );
-
-	SetProportional( true );
 
 	m_nGoalHeight = 0;
 	m_nCurrentHeight = 0;
@@ -885,7 +842,7 @@ CHudCloseCaption::CHudCloseCaption( const char *pElementName )
 
 	vgui::ivgui()->AddTickSignal( GetVPanel(), 0 );
 
-	if ( !IsGameConsole() )
+	if ( !IsX360() )
 	{
 		g_pVGuiLocalize->AddFile( "resource/closecaption_%language%.txt", "GAME", true );
 	}
@@ -906,11 +863,6 @@ CHudCloseCaption::CHudCloseCaption( const char *pElementName )
 	}
 
 	InitCaptionDictionary( uilanguage );
-
-	LoadColorMap( "resource/captioning_colors.txt" );
-
-	m_bLevelShutDown = false;
-	m_bUseAsianWordWrapping = false;
 }
 
 //-----------------------------------------------------------------------------
@@ -930,7 +882,6 @@ CHudCloseCaption::~CHudCloseCaption()
 void CHudCloseCaption::LevelInit( void )
 {
 	CreateFonts();
-
 	// Reset repeat counters per level
 	m_CloseCaptionRepeats.RemoveAll();
 
@@ -1050,49 +1001,7 @@ void CHudCloseCaption::Paint( void )
 
 		visibleitems.AddToTail( si );
 
-		int iSizeCheck = 0;
-
-		// Pop the oldest SFX items off the stack first if we're out of space
-		while ( totalheight > avail_height && 
-				visibleitems.Count() > cc_minvisibleitems.GetInt() &&
-				iSizeCheck <= visibleitems.Count() - 1 )
-		{
-			VisibleStreamItem & pop = visibleitems[ iSizeCheck ];
-			if ( pop.item->IsSFXEntry() )
-			{
-				totalheight -= pop.height;
-
-				// And make it die right away...
-				pop.item->SetTimeToLive( 0.0f );
-
-				visibleitems.Remove( iSizeCheck );
-				continue;
-			}
-			iSizeCheck++;
-		}	
-
-		iSizeCheck = 0;
-
-		// Pop the oldest low priority items off the stack next if we're still out of space
-		while ( totalheight > avail_height && 
-				visibleitems.Count() > cc_minvisibleitems.GetInt() &&
-				iSizeCheck <= visibleitems.Count() - 1 )
-		{
-			VisibleStreamItem & pop = visibleitems[ iSizeCheck ];
-			if ( pop.item->IsLowPriorityEntry() )
-			{
-				totalheight -= pop.height;
-
-				// And make it die right away...
-				pop.item->SetTimeToLive( 0.0f );
-
-				visibleitems.Remove( iSizeCheck );
-				continue;
-			}
-			iSizeCheck++;
-		}	
-
-		// Start popping really old items off the stack if we're still out of space
+		// Start popping really old items off the stack if we run out of space
 		while ( itemheight <= avail_height && 
 				totalheight > avail_height && 
 				visibleitems.Count() > cc_minvisibleitems.GetInt() )
@@ -1379,25 +1288,17 @@ void CHudCloseCaption::OnTick( void )
 	}
 }
 
-void CHudCloseCaption::ApplySchemeSettings( vgui::IScheme *pScheme )
-{
-	BaseClass::ApplySchemeSettings( pScheme );
-
-	// must get/reget fonts when scheme changes due to video resolution changes
-	CreateFonts();
-
-	SetUseAsianWordWrapping();
-}
-
 void CHudCloseCaption::Reset( void )
 {
-	if ( m_bLevelShutDown || !g_pGameRules || !g_pGameRules->IsMultiplayer() )
+	while ( m_Items.Count() > 0 )
 	{
-		m_Items.PurgeAndDeleteElements();
-
-		ClearAsyncWork();
-		Unlock();
+		CCloseCaptionItem *i = m_Items[ 0 ];
+		delete i;
+		m_Items.Remove( 0 );
 	}
+
+	ClearAsyncWork();
+	Unlock();
 }
 
 bool CHudCloseCaption::SplitCommand( wchar_t const **ppIn, wchar_t *cmd, wchar_t *args ) const
@@ -1405,7 +1306,7 @@ bool CHudCloseCaption::SplitCommand( wchar_t const **ppIn, wchar_t *cmd, wchar_t
 	const wchar_t *in = *ppIn;
 	const wchar_t *oldin = in;
 
-	if ( *in != L'<' )
+	if ( in[0] != L'<' )
 	{
 		*ppIn += ( oldin - in );
 		return false;
@@ -1550,11 +1451,8 @@ void CHudCloseCaption::Process( const wchar_t *stream, float duration, bool from
 		return;
 	}
 
-	bool bSFXEntry = StreamHasCommand( stream, L"sfx" );
-	bool bLowPriorityEntry =  StreamHasCommand( stream, L"low" );
-
 	// If subtitling, don't show sfx captions at all
-	if ( cc_subtitles.GetBool() && bSFXEntry )
+	if ( cc_subtitles.GetBool() && StreamHasCommand( stream, L"sfx" ) )
 	{
 		return;
 	}
@@ -1622,7 +1520,7 @@ void CHudCloseCaption::Process( const wchar_t *stream, float duration, bool from
 
 				if ( phrase[ 0 ] != L'\0' )
 				{
-					CCloseCaptionItem *item = new CCloseCaptionItem( phrase, lifespan, addedlife, delay, valid, fromplayer, bSFXEntry, bLowPriorityEntry );
+					CCloseCaptionItem *item = new CCloseCaptionItem( phrase, lifespan, addedlife, delay, valid, fromplayer );
 					m_Items.AddToTail( item );
 					if ( StreamHasCommand( phrase, L"sfx" ) )
 					{
@@ -1659,7 +1557,7 @@ void CHudCloseCaption::Process( const wchar_t *stream, float duration, bool from
 	*out = L'\0';
 	if ( phrase[ 0 ] != L'\0' )
 	{
-		CCloseCaptionItem *item = new CCloseCaptionItem( phrase, lifespan, addedlife, delay, valid, fromplayer, bSFXEntry, bLowPriorityEntry );
+		CCloseCaptionItem *item = new CCloseCaptionItem( phrase, lifespan, addedlife, delay, valid, fromplayer );
 		m_Items.AddToTail( item );
 
 		if ( StreamHasCommand( phrase, L"sfx" ) )
@@ -1678,22 +1576,22 @@ void CHudCloseCaption::Process( const wchar_t *stream, float duration, bool from
 
 void CHudCloseCaption::CreateFonts( void )
 {
-	vgui::IScheme *pScheme = vgui::scheme()->GetIScheme( vgui::scheme()->GetScheme( "basemodui_scheme" ) );
+	vgui::IScheme *pScheme = vgui::scheme()->GetIScheme( GetScheme() );
 
-	if ( !IsGameConsole() )
+	if ( IsPC() )
 	{
-		m_hFonts[CCFONT_NORMAL] = pScheme->GetFont( "CloseCaption_Normal", true );
-		m_hFonts[CCFONT_BOLD] = pScheme->GetFont( "CloseCaption_Bold", true );
-		m_hFonts[CCFONT_ITALIC] = pScheme->GetFont( "CloseCaption_Italic", true );
-		m_hFonts[CCFONT_ITALICBOLD] = pScheme->GetFont( "CloseCaption_BoldItalic", true );
+		m_hFonts[CCFONT_NORMAL] = pScheme->GetFont( "CloseCaption_Normal" );
+		m_hFonts[CCFONT_BOLD] = pScheme->GetFont( "CloseCaption_Bold" );
+		m_hFonts[CCFONT_ITALIC] = pScheme->GetFont( "CloseCaption_Italic" );
+		m_hFonts[CCFONT_ITALICBOLD] = pScheme->GetFont( "CloseCaption_BoldItalic" );
 
 		m_nLineHeight = MAX( 6, vgui::surface()->GetFontTall( m_hFonts[ CCFONT_NORMAL ] ) );
 	}
 	else
 	{
-		m_hFonts[CCFONT_CONSOLE] = pScheme->GetFont( "CloseCaption_Console", true );
+		m_hFonts[CCFONT_SMALL] = pScheme->GetFont( "CloseCaption_Small" );
 
-		m_nLineHeight = MAX( 6, vgui::surface()->GetFontTall( m_hFonts[ CCFONT_CONSOLE ] ) );
+		m_nLineHeight = MAX( 6, vgui::surface()->GetFontTall( m_hFonts[ CCFONT_SMALL ] ) );
 	}	
 }
 
@@ -1800,8 +1698,6 @@ void CHudCloseCaption::ComputeStreamWork( int available_width, CCloseCaptionItem
 	const wchar_t *curpos = item->GetStream();
 	CUtlVector< Color > colorStack;
 
-	// Need to distinguish wspace breaks from Asian word wrapping breaks
-	bool most_recent_break_was_wspace = true;
 	const wchar_t *most_recent_space = NULL;
 	int	most_recent_space_w = -1;
 
@@ -1830,50 +1726,9 @@ void CHudCloseCaption::ComputeStreamWork( int available_width, CCloseCaptionItem
 				{
 					int r, g, b;
 					Color newcolor;
-					bool bColorValid = false;
 					if ( 3 == swscanf( args, L"%i,%i,%i", &r, &g, &b ) )
 					{
 						newcolor = Color( r, g, b, 255 );
-						bColorValid = true;
-					}
-
-					if ( bColorValid )
-					{
-						// lookup the alternate color using the color map
-						if ( curpos[0] == L'>' )
-						{
-							// identify a possible announcer tag
-							wchar_t announcerName[128];
-							const wchar_t *pColon = wcsstr( curpos+1, L":" );
-							if ( pColon )
-							{
-								// parse away any <???> commands after the color
-								const wchar_t *pStart = curpos + 1;
-								while ( pStart[0] == L'<' )
-								{
-									pStart = wcsstr( pStart, L">" );
-									if ( !pStart )
-									{
-										// should have found matched >
-										// go back to original position
-										pStart = curpos + 1;
-										break;
-									}
-									pStart++;
-								}
-
-								int nLength = MIN( sizeof( announcerName ), ( pColon - pStart + 1 ) * 2 );
-								V_wcsncpy( announcerName, pStart, nLength );
-
-								Color tagColor;
-								bool bFound = FindColorForTag( announcerName, tagColor );
-								if ( bFound )
-								{
-									newcolor = tagColor;
-								}
-							}
-						}
-
 						colorStack.AddToTail( newcolor );
 						params.clr = colorStack[ colorStack.Count() - 1 ];
 					}
@@ -1917,14 +1772,13 @@ void CHudCloseCaption::ComputeStreamWork( int available_width, CCloseCaptionItem
 		}
 
 		int font;
-		if ( !IsGameConsole() )
+		if ( IsPC() )
 		{
 			font = params.GetFontNumber();
 		}
 		else
 		{
-			// consoles cannot support the varied fonts
-			font = CCFONT_CONSOLE;
+			font = CCFONT_SMALL; //always use small fonts on the 360
 		}
 		vgui::HFont useF = m_hFonts[font];
 		params.font = useF;
@@ -1942,7 +1796,7 @@ void CHudCloseCaption::ComputeStreamWork( int available_width, CCloseCaptionItem
 			{
 				// Roll back to previous space character if there is one...
 				int goback = curpos - most_recent_space - 1;
-				params.out -= ( goback + ( most_recent_break_was_wspace ? 1 : 0 ) ); // Don't drop the character before the wrap if it's not whitespace!
+				params.out -= ( goback + 1 );
 				params.width = most_recent_space_w;
 				
 				wchar_t *extra = new wchar_t[ goback + 1 ];
@@ -1973,18 +1827,11 @@ void CHudCloseCaption::ComputeStreamWork( int available_width, CCloseCaptionItem
 		*params.out++ = *curpos;
 		params.width += w;
 
-		if ( isbreakablewspace( *curpos ) )
+		if ( iswspace( *curpos ) )
 		{
-			most_recent_break_was_wspace = true;
 			most_recent_space = curpos;
 			most_recent_space_w = params.width;
 		}
- 		else if ( m_bUseAsianWordWrapping && AsianWordWrap::CanBreakAfter( curpos ) )
- 		{
- 			most_recent_break_was_wspace = false;
- 			most_recent_space = curpos;
- 			most_recent_space_w = params.width;
- 		}
 	}
 
 	// Add the final unit.
@@ -2037,17 +1884,15 @@ void CHudCloseCaption::DrawStream( wrect_t &rcText, wrect_t &rcWindow, CCloseCap
 		{
 			flLineAlpha *= flFadeLineAlpha;
 		}
-		else if ( rcOut.top < rcWindow.top )
+		else if ( ( rcOut.top < rcWindow.top ) || ( rcOut.top > rcWindow.bottom ) )
 		{
-			// We're off the top of the element, so don't draw
+			// We're off the top or the bottom of the element, so don't draw
 			continue;
 		}
 		else if ( rcOut.bottom > rcWindow.bottom )
 		{
-			continue;
-		}
-		else if ( rcOut.top > rcWindow.bottom )
-		{
+			// This fade doesn't work, disabling it
+			/*
 			float flFadeHeight = (float)wu->GetHeight() * 0.25;
 			float flDist = (float)(rcOut.top - rcWindow.bottom) / flFadeHeight;
 			flDist = Bias( flDist, 0.2 );
@@ -2055,7 +1900,10 @@ void CHudCloseCaption::DrawStream( wrect_t &rcText, wrect_t &rcWindow, CCloseCap
 				continue;
 
 			flLineAlpha *= 1.0 - flDist;
-		}
+			*/			
+
+			continue;
+		}		
 
 		Color useColor = wu->GetColor();
 
@@ -2187,9 +2035,15 @@ public:
 			if ( entry.blockNum != nBlockNum )
 				continue;
 
+#ifdef WIN32
 			const wchar_t *pIn = ( const wchar_t *)&pData->m_pBlockData[ entry.offset ];
 			caption->stream = new wchar_t[ entry.length >> 1 ];
 			memcpy( (void *)caption->stream, pIn, entry.length );
+#else
+			// we persist to disk as ucs2 so convert back to real unicode here
+			caption->stream = new wchar_t[ entry.length ];
+			V_UCS2ToUnicode( (ucs2 *)&pData->m_pBlockData[ entry.offset ], caption->stream, entry.length*sizeof(wchar_t) );	
+#endif
 		}
 	}
 
@@ -2209,7 +2063,7 @@ public:
 		}
 	}
 
-	bool GetStream( OUT_Z_BYTECAP(bufSizeInBytes) wchar_t *buf, int bufSizeInBytes )
+	bool GetStream( wchar_t *buf, int bufSizeInBytes )
 	{
 		buf[ 0 ] = L'\0';
 
@@ -2487,15 +2341,7 @@ void CHudCloseCaption::ProcessAsyncWork()
 			}
 			else
 			{
-#if defined( POSIX ) && !defined( PLATFORM_PS3 )
-				wchar_t localStream[ MAX_CAPTION_CHARACTERS ];
-				
-				// we persist to disk as ucs2 so convert back to real unicode here
-				V_UCS2ToUnicode( (ucs2 *)stream, localStream, sizeof(localStream) );
-				_ProcessCaption( localStream, item->GetHash(), item->GetDuration(), item->IsFromPlayer(), item->IsDirect() );
-#else
 				_ProcessCaption( stream, item->GetHash(), item->GetDuration(), item->IsFromPlayer(), item->IsDirect() );
-#endif
 			}
 		}
 
@@ -2731,16 +2577,14 @@ void CHudCloseCaption::_ProcessCaption( const wchar_t *caption, unsigned int has
 //			iSize - 
 //			*pbuf - 
 //-----------------------------------------------------------------------------
-bool CHudCloseCaption::MsgFunc_CloseCaption(const CCSUsrMsg_CloseCaption &msg)
+void CHudCloseCaption::MsgFunc_CloseCaption(bf_read &msg)
 {
 	unsigned int hash;
-	hash = msg.hash();
-	float duration = msg.duration() * 0.1f;
-	bool fromplayer = msg.from_player();
+	hash = msg.ReadLong();
+	float duration = msg.ReadUBitLong( 15 ) * 0.1f;
+	bool fromplayer = msg.ReadUBitLong( 1 ) ? true : false;
 
 	ProcessCaptionByHash( hash, duration, fromplayer );	
-
-	return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -2749,26 +2593,22 @@ bool CHudCloseCaption::MsgFunc_CloseCaption(const CCSUsrMsg_CloseCaption &msg)
 //			iSize - 
 //			*pbuf - 
 //-----------------------------------------------------------------------------
-bool CHudCloseCaption::MsgFunc_CloseCaptionDirect(const CCSUsrMsg_CloseCaptionDirect &msg)
+void CHudCloseCaption::MsgFunc_CloseCaptionDirect(bf_read &msg)
 {
 	unsigned int hash;
-	hash = msg.hash();
-	float duration = msg.duration() * 0.1f;
-	bool fromplayer = msg.from_player();
+	hash = msg.ReadLong();
+	float duration = msg.ReadUBitLong( 15 ) * 0.1f;
+	bool fromplayer = msg.ReadUBitLong( 1 ) ? true : false;
 
 	m_bVisibleDueToDirect = true;
 
 	ProcessCaptionByHash( hash, duration, fromplayer, true );	
-
-	return true;
 }
 
 int CHudCloseCaption::GetFontNumber( bool bold, bool italic )
 {
-	if ( IsGameConsole() )
-	{
-		return CHudCloseCaption::CCFONT_CONSOLE;
-	}
+	if ( !IsPC() )
+		return CHudCloseCaption::CCFONT_SMALL;
 
 	if ( bold || italic )
 	{
@@ -2831,51 +2671,32 @@ void CHudCloseCaption::InitCaptionDictionary( const char *language, bool bForce 
 
 	g_AsyncCaptionResourceManager.Clear();
 
-	bool bAdded = AddFileToCaptionDictionary( VarArgs( "resource/closecaption_%s.dat", language ) );
-	if ( !bAdded && V_stricmp( language, "english" ) )
-	{
-		// non-english can fallback to english
-		AddFileToCaptionDictionary( "resource/closecaption_english.dat" );
-	}
-
-	bAdded = AddFileToCaptionDictionary( VarArgs( "resource/subtitles_%s.dat", language ) );
-	if ( !bAdded && V_stricmp( language, "english" ) )
-	{
-		// non-english can fallback to english
-		AddFileToCaptionDictionary( "resource/subtitles_english.dat" );
-	}
+	AddFileToCaptionDictionary( VarArgs( "resource/closecaption_%s.dat", language ) );
+	AddFileToCaptionDictionary( VarArgs( "resource/subtitles_%s.dat", language ) );
 
 	g_AsyncCaptionResourceManager.SetDbInfo( m_AsyncCaptions );
 }
 
-bool CHudCloseCaption::AddFileToCaptionDictionary( const char *filename )
+void CHudCloseCaption::AddFileToCaptionDictionary( const char *filename )
 {
 	int searchPathLen = filesystem->GetSearchPath( "GAME", true, NULL, 0 );
 	char *searchPaths = (char *)stackalloc( searchPathLen + 1 );
 	filesystem->GetSearchPath( "GAME", true, searchPaths, searchPathLen );
 	
-	bool bAddedCaptions = false;
 	for ( char *path = strtok( searchPaths, ";" ); path; path = strtok( NULL, ";" ) )
 	{
-		if ( IsGameConsole() && ( filesystem->GetDVDMode() == DVDMODE_STRICT ) && !V_stristr( path, ".zip" ) )
+		if ( IsX360() && ( filesystem->GetDVDMode() == DVDMODE_STRICT ) && !V_stristr( path, ".zip" ) )
 		{
 			// only want zip paths
 			continue;
 		} 
-
-		if ( IsPS3() && !V_stristr( path, ".zip" ) )
-		{
-			// PS3 cannot convert dvddev subtitles files, must be in the zip
-			Warning( "Client: skipped dvddev caption file: %s\n", filename );
-			continue;
-		}
 
 		char fullpath[MAX_PATH];
 		Q_snprintf( fullpath, sizeof( fullpath ), "%s%s", path, filename );
 		Q_FixSlashes( fullpath );
 		Q_strlower( fullpath );
 
-		if ( IsGameConsole() )
+		if ( IsX360() )
 		{
 			char fullpath360[MAX_PATH];
 			UpdateOrCreateCaptionFile( fullpath, fullpath360, sizeof( fullpath360 ) );
@@ -2891,14 +2712,9 @@ bool CHudCloseCaption::AddFileToCaptionDictionary( const char *filename )
 		else
 		{
 			DevMsg( "Client: added caption file: %s\n", fullpath );
-			bAddedCaptions = true;
 		}
 	}
-
-	return bAddedCaptions;
 }
-
-
 
 void CHudCloseCaption::OnFinishAsyncLoad( int nFileIndex, int nBlockNum, AsyncCaptionData_t *pData )
 {
@@ -2929,10 +2745,15 @@ void CHudCloseCaption::Unlock( void )
 	m_bLocked = false;
 }
 
+void CHudCloseCaption::ClearCurrentLanguage()
+{
+	m_CurrentLanguage = UTL_INVAL_SYMBOL;
+}
+
 static int EmitCaptionCompletion( const char *partial, char commands[ COMMAND_COMPLETION_MAXITEMS ][ COMMAND_COMPLETION_ITEM_LENGTH ] )
 {
 	int current = 0;
-	if ( !g_pVGuiLocalize || IsGameConsole() )
+	if ( !g_pVGuiLocalize || IsX360() )
 		return current;
 
 	const char *cmdname = "cc_emit";
@@ -3027,21 +2848,13 @@ void OnCaptionLanguageChanged( IConVar *pConVar, const char *pOldString, float f
 	Q_snprintf( fn, sizeof( fn ), "resource/closecaption_%s.txt", var.GetString() );
 
 	// Re-adding the file, even if it's "english" will overwrite the tokens as needed
-	if ( !IsGameConsole() )
+	if ( !IsX360() )
 	{
 		g_pVGuiLocalize->AddFile( "resource/closecaption_%language%.txt", "GAME", true );
 	}
 
 	char uilanguage[ 64 ];
-	if (engine)
-	{
-		engine->GetUILanguage( uilanguage, sizeof( uilanguage ) );
-	}
-	else
-	{
-		Msg( "Unable to get default ui language, using \'english\'\n" );
-		Q_strcpy( uilanguage, "english" );
-	}
+	engine->GetUILanguage( uilanguage, sizeof( uilanguage ) );
 
 	CHudCloseCaption *hudCloseCaption = GET_FULLSCREEN_HUDELEMENT( CHudCloseCaption );
 	if ( !hudCloseCaption )
@@ -3050,7 +2863,7 @@ void OnCaptionLanguageChanged( IConVar *pConVar, const char *pOldString, float f
 	// If it's not the default, load the language on top of the user's default language
 	if ( Q_strlen( var.GetString() ) > 0 && Q_stricmp( var.GetString(), uilanguage ) )
 	{
-		if ( !IsGameConsole() )
+		if ( !IsX360() )
 		{
 			if ( g_pFullFileSystem->FileExists( fn ) )
 			{
@@ -3079,7 +2892,7 @@ void OnCaptionLanguageChanged( IConVar *pConVar, const char *pOldString, float f
 
 ConVar cc_lang( "cc_lang", "", FCVAR_ARCHIVE, "Current close caption language (emtpy = use game UI language)", OnCaptionLanguageChanged );
 
-#if defined( _GAMECONSOLE )
+#if defined( _X360 )
 // internal issued command evented by DLC mount, not meant for users
 CON_COMMAND_F( cc_reload, "", 0 )
 {
@@ -3188,7 +3001,7 @@ void CHudCloseCaption::FindSound( char const *pchANSI )
 
 				if ( IsPC() )
 				{
-					for ( LocalizeStringIndex_t r = g_pVGuiLocalize->GetFirstStringIndex(); r != vgui::INVALID_STRING_INDEX; r = g_pVGuiLocalize->GetNextStringIndex( r ) )
+					for ( int r = g_pVGuiLocalize->GetFirstStringIndex(); r != vgui::INVALID_STRING_INDEX; r = g_pVGuiLocalize->GetNextStringIndex( r ) )
 					{
 						const char *strName = g_pVGuiLocalize->GetNameByIndex( r );
 
@@ -3205,98 +3018,4 @@ void CHudCloseCaption::FindSound( char const *pchANSI )
 
 		delete[] block;
 	}
-}
-
-void CHudCloseCaption::ClearCurrentLanguage()
-{
-	m_CurrentLanguage = UTL_INVAL_SYMBOL;
-}
-
-void CHudCloseCaption::LoadColorMap( const char *pFilename )
-{
-	CUtlBuffer colorMapBuffer( 0, 0, CUtlBuffer::TEXT_BUFFER );
-
-	if ( !g_pFullFileSystem->ReadFile( pFilename, "MOD", colorMapBuffer ) )
-		return;
-
-	characterset_t breakSet;
-	CharacterSetBuild( &breakSet, "" );
-
-	for ( ;; )
-	{
-		char tagToken[MAX_PATH];
-		int nTokenSize = colorMapBuffer.ParseToken( &breakSet, tagToken, sizeof( tagToken ) );
-		if ( nTokenSize <= 0 )
-		{
-			break;
-		}
-
-		char colorToken[MAX_PATH];
-		nTokenSize = colorMapBuffer.ParseToken( &breakSet, colorToken, sizeof( colorToken ) );
-		if ( nTokenSize <= 0 )
-		{
-			break;
-		}
-
-		if ( !StringHasPrefix( colorToken, "<clr:" ) )
-		{
-			// unrecognized color format
-			continue;
-		}
-
-		int r, g, b;
-		if ( sscanf( colorToken + V_strlen( "<clr:" ), "%i,%i,%i", &r, &g, &b ) != 3 )
-		{
-			// bad color format
-			continue;
-		}
-
-		Color tagColor = Color( r, g, b, 255 );
-
-		int iIndex = m_ColorMap.Find( tagToken );
-		if ( iIndex == m_ColorMap.InvalidIndex() )
-		{
-			iIndex = m_ColorMap.Insert( tagToken );
-		}
-		m_ColorMap[iIndex] = tagColor;
-	}
-}
-
-bool CHudCloseCaption::FindColorForTag( wchar_t *pTag, Color &tagColor )
-{
-	char buf[128];
-	g_pVGuiLocalize->ConvertUnicodeToANSI( pTag, buf, sizeof( buf ) );
-
-	int iIndex = m_ColorMap.Find( buf );
-	if ( iIndex != m_ColorMap.InvalidIndex() )
-	{
-		tagColor = m_ColorMap[iIndex];
-		return true;
-	}
-
-	// not found
-	return false;
-}
-
-void CHudCloseCaption::SetUseAsianWordWrapping()
-{
-	static bool bCheckForAsianLanguage = false;
-	static bool bIsAsianLanguage = false;
-
-	if ( !bCheckForAsianLanguage )
-	{
-		bCheckForAsianLanguage = true;
-		const char *pLanguage = vgui::scheme()->GetLanguage();
-		if ( pLanguage )
-		{
-			if ( !V_stricmp( pLanguage, "japanese" ) ||
-				!V_stricmp( pLanguage, "schinese" ) ||
-				!V_stricmp( pLanguage, "tchinese" ) )
-			{
-				bIsAsianLanguage = true;
-			}
-		}
-	}
-
-	m_bUseAsianWordWrapping = bIsAsianLanguage;
 }

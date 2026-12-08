@@ -13,12 +13,12 @@
 
 #include "irecipientfilter.h"
 #include "utlvector.h"
+#include "c_baseentity.h"
 #include "soundflags.h"
 #include "bitvec.h"
 
 class C_BasePlayer;
 class C_Team;
-class C_BaseEntity;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -36,9 +36,6 @@ public:
 
 	virtual bool	IsInitMessage( void ) const { return false; };
 
-	virtual bool	IsLocalUIFilter() const;
-	void			SetLocalUIFilter();
-
 public:
 
 	void			CopyFrom( const C_RecipientFilter& src );
@@ -54,6 +51,7 @@ public:
 	void			RemoveRecipient( C_BasePlayer *player );
 	void			AddRecipientsByTeam( C_Team *team );
 	void			RemoveRecipientsByTeam( C_Team *team );
+	void			RemoveRecipientsByInEyeState( C_BasePlayer *pPlayer );	// remove player and anyone in-eye spectating him
 
 	void			UsePredictionRules( void );
 	bool			IsUsingPredictionRules( void ) const;
@@ -64,9 +62,6 @@ public:
 	void			AddPlayersFromBitMask( CPlayerBitVec& playerbits );
 
 	void			RemoveSplitScreenPlayers();
-	void			ReplaceSplitScreenPlayersWithOwners();
-
-	void			RemoveDuplicateRecipients();
 
 private:
 
@@ -78,8 +73,6 @@ private:
 	// If ignoring prediction cull, then external systems can determine
 	//  whether this is a special case where culling should not occur
 	bool				m_bIgnorePredictionCull;
-
-	bool				m_bIsLocalUIFilter;
 };
 
 //-----------------------------------------------------------------------------
@@ -88,7 +81,7 @@ private:
 class CSingleUserRecipientFilter : public C_RecipientFilter
 {
 public:
-	explicit CSingleUserRecipientFilter( C_BasePlayer *player )
+	CSingleUserRecipientFilter( C_BasePlayer *player )
 	{
 		AddRecipient( player );
 	}
@@ -124,7 +117,7 @@ public:
 class CPASFilter : public C_RecipientFilter
 {
 public:
-	explicit CPASFilter( const Vector& origin )
+	CPASFilter( const Vector& origin )
 	{
 		AddRecipientsByPAS( origin );
 	}
@@ -156,12 +149,12 @@ public:
 	{
 	}
 
-	CPASAttenuationFilter( C_BaseEntity *entity, const char *lookupSound, HSOUNDSCRIPTHASH& handle ) :
+	CPASAttenuationFilter( C_BaseEntity *entity, const char *lookupSound, HSOUNDSCRIPTHANDLE& handle ) :
 		CPASFilter( entity->GetAbsOrigin() )
 	{
 	}
 
-	CPASAttenuationFilter( const Vector& origin, const char *lookupSound, HSOUNDSCRIPTHASH& handle ) :
+	CPASAttenuationFilter( const Vector& origin, const char *lookupSound, HSOUNDSCRIPTHANDLE& handle ) :
 		CPASFilter( origin )
 	{
 	}
@@ -173,7 +166,7 @@ public:
 class CPVSFilter : public C_RecipientFilter
 {
 public:
-	explicit CPVSFilter( const Vector& origin )
+	CPVSFilter( const Vector& origin )
 	{
 		AddRecipientsByPVS( origin );
 	}

@@ -29,7 +29,7 @@ inline Vector VecLerp(const Vector &minVal, const Vector &maxVal, float t)
 // Get a random floating point number between the two specified numbers.
 inline float FRand(float minVal, float maxVal)
 {
-	return RandomFloat( minVal, maxVal );
+	return minVal + ( (float)rand() / VALVE_RAND_MAX ) * (maxVal - minVal);
 }
 
 // Apply velocity and acceleration to position and acceleration to velocity.
@@ -60,6 +60,8 @@ inline void RenderParticle_Color255SizeSpecularTCoord3(
 	const float tCoord
 	)
 {
+#if !defined( _X360 ) // CMeshBuilder::Specular3ubv() is not supported on XBox360
+
 	// Don't render totally transparent particles.
 	if( alpha < 0.5f )
 		return;
@@ -98,6 +100,7 @@ inline void RenderParticle_Color255SizeSpecularTCoord3(
 	pBuilder->TexCoord3f( 0, pDraw->m_pSubTexture->m_tCoordMaxs[0], pDraw->m_pSubTexture->m_tCoordMaxs[1], tCoord );
 	pBuilder->Specular3ubv( specular );
  	pBuilder->AdvanceVertex();
+#endif // _X360
 }
 
 

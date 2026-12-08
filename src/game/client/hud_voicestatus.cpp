@@ -6,23 +6,28 @@
 
 #include "cbase.h"
 #include "hudelement.h"
-#include <vgui_controls/Panel.h>
-#include <vgui/ISurface.h>
-#include <vgui/ILocalize.h>
+#include <vgui_controls/panel.h>
+#include <vgui/isurface.h>
+#include <vgui/ilocalize.h>
 #include "c_baseplayer.h"
 #include "voice_status.h"
 #include "clientmode_shared.h"
 #include "c_playerresource.h"
 #include "voice_common.h"
+#ifdef TERROR
+#include "hud/teamdisplay.h"
+#endif
 #include "bitvec.h"
-#include "vgui_avatarimage.h"
-#include "engineinterface.h"
-#include "steam/steam_api.h"
 
+// NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
-extern ConVar sv_talk_enemy_dead;
-extern ConVar sv_talk_enemy_living;
+
+ConVar *sv_alltalk = NULL;
+#ifdef TERROR
+extern ConVar voice_all_icons;
+#endif
+
 //=============================================================================
 // Icon for the local player using voice
 //=============================================================================
@@ -31,7 +36,7 @@ class CHudVoiceSelfStatus : public CHudElement, public vgui::Panel
 public:
 	DECLARE_CLASS_SIMPLE( CHudVoiceSelfStatus, vgui::Panel );
 
-	explicit CHudVoiceSelfStatus( const char *name );
+	CHudVoiceSelfStatus( const char *name );
 
 	virtual bool ShouldDraw();	
 	virtual void Paint();
@@ -46,7 +51,7 @@ private:
 };
 
 
-//DECLARE_HUDELEMENT( CHudVoiceSelfStatus );
+DECLARE_HUDELEMENT( CHudVoiceSelfStatus );
 
 
 CHudVoiceSelfStatus::CHudVoiceSelfStatus( const char *pName ) :
@@ -83,6 +88,16 @@ bool CHudVoiceSelfStatus::ShouldDraw()
 	if ( GetClientVoiceMgr()->IsLocalPlayerSpeaking( player->GetSplitScreenPlayerSlot() ) == false )
 		return false;
 
+	// Only show if the local player healthbar is hidden, and we're not shown in the team display
+	if ( player->GetTeamNumber() == TEAM_SURVIVOR )
+		return false;
+
+	if ( player->GetTeamNumber() == TEAM_SPECTATOR )
+	{
+		// our voice icon will be drawn in the team display over the idle bot that represents us
+		return false;
+	}
+
 	return CHudElement::ShouldDraw();	
 }
 
@@ -94,18 +109,6 @@ void CHudVoiceSelfStatus::Paint()
 	int x, y, w, h;
 	GetBounds( x, y, w, h );
 
-	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
-
-	if ( player &&
-		GetClientVoiceMgr()->IsLocalPlayerSpeakingAboveThreshold( player->GetSplitScreenPlayerSlot() ) )
-	{
-		m_clrIcon[3] = 255;
-	}
-	else
-	{
-		// NOTE: Merge issue. This number should either be 0 or 255, dunno!
-		m_clrIcon[3] = 0;
-	}
 	m_pVoiceIcon->DrawSelf( 0, 0, w, h, m_clrIcon );
 }
 
@@ -118,8 +121,7 @@ class CHudVoiceStatus : public CHudElement, public vgui::Panel
 public:
 	DECLARE_CLASS_SIMPLE( CHudVoiceStatus, vgui::Panel );
 
-	explicit CHudVoiceStatus( const char *name );
-	~CHudVoiceStatus( void );
+	CHudVoiceStatus( const char *name );
 
 	virtual bool ShouldDraw();	
 	virtual void Paint();
@@ -128,59 +130,35 @@ public:
 	virtual void OnThink();
 	virtual void ApplySchemeSettings(vgui::IScheme *pScheme);
 
-protected:
-	void ClearActiveList();
-	int FindActiveSpeaker( int playerId );
-
 private:
 	CHudTexture *m_pVoiceIcon;
+	CHudTeamDisplay *m_pTeamDisplay;
 	int m_iDeadImageID;
 
 	Color	m_clrIcon;
 
-	struct ActiveSpeaker
-	{
-		int					playerId;
-		CAvatarImage*		pAvatar;
-		bool				bSpeaking;
-		float				fAlpha;
-	};
+	CPlayerBitVec m_SpeakingList;
+	
+	CPanelAnimationVar( vgui::HFont, m_NameFont, "text_font", "Default" );
 
-	CUtlLinkedList< ActiveSpeaker > m_SpeakingList;
+	CPanelAnimationVarAliasType( float, item_tall, "item_tall", "32", "proportional_float" );
+	CPanelAnimationVarAliasType( float, item_wide, "item_wide", "100", "proportional_float" );
 
-	CPanelAnimationVar( vgui::HFont, m_NameFont, "Default", "Default" );
-
-	CPanelAnimationVarAliasType( float, item_tall, "item_tall", "16", "proportional_float" );
-	CPanelAnimationVarAliasType( float, item_wide, "item_wide", "160", "proportional_float" );
 	CPanelAnimationVarAliasType( float, item_spacing, "item_spacing", "2", "proportional_float" );
 
-	CPanelAnimationVarAliasType( bool, show_avatar, "show_avatar", "0", "bool" );
-	CPanelAnimationVarAliasType( bool, show_friend, "show_friend", "1", "bool" );
-	CPanelAnimationVarAliasType( float, avatar_ypos, "avatar_ypos", "0", "proportional_float" );
-	CPanelAnimationVarAliasType( float, avatar_xpos, "avatar_xpos", "16", "proportional_float" );
-	CPanelAnimationVarAliasType( float, avatar_tall, "avatar_tall", "16", "proportional_float" );
-	CPanelAnimationVarAliasType( float, avatar_wide, "avatar_wide", "16", "proportional_float" );
+	CPanelAnimationVarAliasType( float, icon_ypos, "icon_ypos", "0", "proportional_float" );
+	CPanelAnimationVarAliasType( float, icon_xpos, "icon_xpos", "0", "proportional_float" );
+	CPanelAnimationVarAliasType( float, icon_tall, "icon_tall", "32", "proportional_float" );
+	CPanelAnimationVarAliasType( float, icon_wide, "icon_wide", "32", "proportional_float" );
 
-	CPanelAnimationVarAliasType( bool, show_voice_icon, "show_voice_icon", "1", "bool" );
-	CPanelAnimationVarAliasType( float, voice_icon_ypos, "icon_ypos", "0", "proportional_float" );
-	CPanelAnimationVarAliasType( float, voice_icon_xpos, "icon_xpos", "24", "proportional_float" );
-	CPanelAnimationVarAliasType( float, voice_icon_tall, "icon_tall", "16", "proportional_float" );
-	CPanelAnimationVarAliasType( float, voice_icon_wide, "icon_wide", "16", "proportional_float" );
-
-	CPanelAnimationVarAliasType( bool, show_dead_icon, "show_dead_icon", "1", "bool" );
-	CPanelAnimationVarAliasType( float, dead_icon_ypos, "dead_ypos", "0", "proportional_float" );
-	CPanelAnimationVarAliasType( float, dead_icon_xpos, "dead_xpos", "0", "proportional_float" );
-	CPanelAnimationVarAliasType( float, dead_icon_tall, "dead_tall", "16", "proportional_float" );
-	CPanelAnimationVarAliasType( float, dead_icon_wide, "dead_wide", "16", "proportional_float" );
-
-	CPanelAnimationVarAliasType( float, text_xpos, "text_xpos", "40", "proportional_float" );
-
-	CPanelAnimationVarAliasType( float, fade_in_time, "fade_in_time", "0.0", "float" );
-	CPanelAnimationVarAliasType( float, fade_out_time, "fade_out_time", "0.0", "float" );
+	CPanelAnimationVarAliasType( float, text_ypos, "text_ypos", "4", "proportional_float" );
+	CPanelAnimationVarAliasType( float, text_xpos, "text_xpos", "32", "proportional_float" );
+	
+	CPanelAnimationVar( int, m_isInverted, "inverted", "0" );
 };
 
 
-//DECLARE_HUDELEMENT( CHudVoiceStatus );
+DECLARE_HUDELEMENT( CHudVoiceStatus );
 
 
 CHudVoiceStatus::CHudVoiceStatus( const char *pName ) :
@@ -189,11 +167,15 @@ CHudVoiceStatus::CHudVoiceStatus( const char *pName ) :
 	SetParent( GetClientMode()->GetViewport() );
 
 	m_pVoiceIcon = NULL;
+	m_pTeamDisplay = NULL;
 
 	SetHiddenBits( HIDEHUD_MISCSTATUS );
 
 	m_clrIcon = Color(255,255,255,255);
 
+#ifdef TERROR
+	m_iDeadImageID = -1;
+#else
 	m_iDeadImageID = surface()->DrawGetTextureId( "hud/leaderboard_dead" );
 	if ( m_iDeadImageID == -1 ) // we didn't find it, so create a new one
 	{
@@ -201,11 +183,7 @@ CHudVoiceStatus::CHudVoiceStatus( const char *pName ) :
 	}
 
 	surface()->DrawSetTextureFile( m_iDeadImageID, "hud/leaderboard_dead", true, false );
-}
-
-CHudVoiceStatus::~CHudVoiceStatus()
-{
-	ClearActiveList();
+#endif
 }
 
 void CHudVoiceStatus::ApplySchemeSettings(vgui::IScheme *pScheme)
@@ -215,117 +193,44 @@ void CHudVoiceStatus::ApplySchemeSettings(vgui::IScheme *pScheme)
 
 void CHudVoiceStatus::Init( void )
 {
-	ClearActiveList();
+	m_SpeakingList.ClearAll();
 }
 
 void CHudVoiceStatus::VidInit( void )
 {
 	m_pVoiceIcon = HudIcons().GetIcon( "voice_player" );
+
+	m_pTeamDisplay = (CHudTeamDisplay *)GetHud( 0 ).FindElement( "CHudTeamDisplay" );
 }
 
 void CHudVoiceStatus::OnThink( void )
 {
-	for ( int iPlayerIndex=1; iPlayerIndex<=gpGlobals->maxClients; iPlayerIndex++ )
+	bool bNotVoiceAllIcons = voice_all_icons.GetInt() <= 1;
+
+	if ( !m_pTeamDisplay )
+		return;
+
+	CVoiceStatus *pVoiceMgr = GetClientVoiceMgr();
+
+	for ( int i=0;i<gpGlobals->maxClients;++i )
 	{
-		int activeSpeakerIndex = FindActiveSpeaker(iPlayerIndex);
-		bool bSpeaking = GetClientVoiceMgr()->IsPlayerSpeaking(iPlayerIndex);
+		bool bTalking = pVoiceMgr->IsPlayerSpeaking(i + 1);
 
-		if (activeSpeakerIndex != m_SpeakingList.InvalidIndex() )
+#ifdef TERROR
+		if ( bTalking && 
+			bNotVoiceAllIcons && 
+			m_pTeamDisplay->IsPlayerVisible( i + 1 ) )
 		{
-			// update their speaking status
-			m_SpeakingList[activeSpeakerIndex].bSpeaking = bSpeaking;
+			bTalking = false;
 		}
-		else
-		{
-			// [Forrest] Don't use UTIL_PlayerByIndex here.  It may be null for some players when
-			// a match starts because the server only passes full player info as it affects
-			// the client.
-
-			// if they are talking and not in the list, add them to the end
-			if( bSpeaking )
-			{
-				ActiveSpeaker activeSpeaker;
-				activeSpeaker.playerId = iPlayerIndex;
-				activeSpeaker.bSpeaking = true;
-				activeSpeaker.fAlpha = 0.0f;
-				activeSpeaker.pAvatar = NULL;
-
-				// [pfreese] If a player is now talking set up their avatar
-				activeSpeaker.pAvatar = new CAvatarImage();
-#ifdef CSTRIKE_DLL
-				// [jpaquin] this allows counter strike to display default avatars for bots.  It can't be a virtual function on
-				// C_BasePlayer because there would be no way to get a game specific default image if the player is null.
-				extern vgui::IImage* GetDefaultAvatarImage( C_BasePlayer *pPlayer );
-				activeSpeaker.pAvatar->SetDefaultImage( GetDefaultAvatarImage( UTIL_PlayerByIndex( activeSpeaker.playerId ) ) );
 #endif
-				activeSpeaker.pAvatar->SetDrawFriend(show_friend);
-				player_info_t pi;
-				if ( engine->GetPlayerInfo( iPlayerIndex, &pi ) )
-				{
-					if ( steamapicontext != NULL && steamapicontext->SteamUtils() != NULL )
-					{
-						CSteamID steamIDForPlayer( pi.friendsID, 1, steamapicontext->SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
-						activeSpeaker.pAvatar->SetAvatarSteamID( steamIDForPlayer, eAvatarSmall );
-					}
-				}
-
-				activeSpeaker.pAvatar->SetAvatarSize( avatar_wide, avatar_tall);
-
-				m_SpeakingList.AddToTail(activeSpeaker);
-			}
-		}
-	}
-
-	float fTime = gpGlobals->frametime;
-
-	for ( int i = m_SpeakingList.Head(); i != m_SpeakingList.InvalidIndex(); )
-	{
-		ActiveSpeaker& activeSpeaker = m_SpeakingList[i];
-
-		if (activeSpeaker.bSpeaking)
-		{
-			if ( fade_in_time > 0.0f )
-			{
-				activeSpeaker.fAlpha += fTime / fade_in_time;
-				if ( activeSpeaker.fAlpha > 1.0f )
-					activeSpeaker.fAlpha = 1.0f;
-			}
-			else
-			{
-				activeSpeaker.fAlpha = 1.0f;
-			}
-		}
-		else
-		{
-			if ( fade_out_time > 0.0f )
-			{
-				activeSpeaker.fAlpha -= fTime / fade_out_time;
-			}
-			else
-			{
-				activeSpeaker.fAlpha = 0.0f;
-			}
-
-			if ( activeSpeaker.fAlpha <= 0.0f )
-			{
-				// completely faded, remove them them from the list
-				delete activeSpeaker.pAvatar;
-				int iNext = m_SpeakingList.Next(i);
-				m_SpeakingList.Remove(i);
-				i = iNext;
-				continue;
-			}
-		}
-		i = m_SpeakingList.Next(i);
+		m_SpeakingList.Set( i, bTalking );
 	}
 }
 
 bool CHudVoiceStatus::ShouldDraw()
 {
-	if ( IsInFreezeCam() == true )
-		return false;
-
-	return true;
+	return false;
 }
 
 void CHudVoiceStatus::Paint()
@@ -337,9 +242,10 @@ void CHudVoiceStatus::Paint()
 	GetBounds( x, y, w, h );
 
 	// Heights to draw the current voice item at
+	int xpos = 0;
 	int ypos = h - item_tall;
 
-	bool bAnySpeakers = ( m_SpeakingList.Count() > 0 );
+	bool bAnySpeakers = !m_SpeakingList.IsAllClear();
 
 	int iFontHeight = 0;
 
@@ -350,45 +256,48 @@ void CHudVoiceStatus::Paint()
 		iFontHeight = surface()->GetFontTall( m_NameFont );
 	}
 
-	bool bHearEnemy = false;
-	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer( );
-
+	if ( !sv_alltalk )
+		sv_alltalk = cvar->FindVar( "sv_alltalk" );
 
 	//draw everyone in the list!
-	FOR_EACH_LL(m_SpeakingList, i)
+	for( int si = 0; si < MAX_PLAYERS; ++si )
 	{
-		int playerId = m_SpeakingList[i].playerId;
-		bool bIsAlive = g_PR->IsAlive( playerId );
+		if ( !m_SpeakingList.IsBitSet( si ) )
+			continue;
 
-		float oldAlphaMultiplier = surface()->DrawGetAlphaMultiplier();
-		surface()->DrawSetAlphaMultiplier(oldAlphaMultiplier * m_SpeakingList[i].fAlpha);
+		int playerIndex = si + 1;
 
-		Color c = g_PR->GetTeamColor( g_PR ? g_PR->GetTeam(playerId) : TEAM_UNASSIGNED );
+		bool bIsAlive = g_PR->IsAlive( playerIndex );
 
-		c[3] = 128;
+#ifdef TERROR
+		// Get a client-specific color
+		Color GetClientColor( int clientIndex );
+		Color c = GetClientColor( playerIndex );
 
-		const char *pName = g_PR ? g_PR->GetPlayerName(playerId) : "unknown";
+		// If the color is too bright to see white text well, darken it some
+		const float HighIntensityScale = 0.75f;
+		const float HighIntensityThreshold = 175;
+		float intensity = (c[0] + c[1] + c[2]) / 3.0f;
+		if ( intensity > HighIntensityThreshold )
+		{
+			c[0] = c[0] * HighIntensityScale;
+			c[1] = c[1] * HighIntensityScale;
+			c[2] = c[2] * HighIntensityScale;
+		}
+#else
+		Color c = g_PR->GetTeamColor( g_PR ? g_PR->GetTeam(playerIndex) : TEAM_UNASSIGNED );
+#endif
+
+		c[3] = 255;
+	
+		const char *pName = g_PR ? g_PR->GetPlayerName(playerIndex) : "unknown";
 		wchar_t szconverted[ 64 ];
 
 		// Add the location, if any
 		bool usedLocation = false;
-
-		if ( sv_talk_enemy_living.GetBool( ) && sv_talk_enemy_dead.GetBool( ) )
+		if ( sv_alltalk && !sv_alltalk->GetBool() )
 		{
-			bHearEnemy = true;
-		}
-		else if ( !pLocalPlayer->IsAlive( ) && !bIsAlive )
-		{
-			bHearEnemy = sv_talk_enemy_dead.GetBool( );
-		}
-		else if ( pLocalPlayer->IsAlive( ) && bIsAlive )
-		{
-			bHearEnemy = sv_talk_enemy_living.GetBool( );
-		}
-
-		if ( bHearEnemy )
-		{
-			C_BasePlayer *pPlayer = UTIL_PlayerByIndex( playerId );
+			C_BasePlayer *pPlayer = UTIL_PlayerByIndex( playerIndex );
 			if ( pPlayer )
 			{
 				const char *asciiLocation = pPlayer->GetLastKnownPlaceName();
@@ -420,9 +329,14 @@ void CHudVoiceStatus::Paint()
 
 		// Draw the item background
 		surface()->DrawSetColor( c );
-		surface()->DrawFilledRect( 0, ypos, item_wide, ypos + item_tall );
+		if ( !m_isInverted )
+		{
+			surface()->DrawFilledRect( xpos, ypos, xpos + item_wide, ypos + item_tall );
+		}
+	
+		int iDeathIconWidth = 0;
 
-		if ( show_dead_icon && bIsAlive == false && m_iDeadImageID != -1 )
+		if ( bIsAlive == false && m_iDeadImageID != -1 )
 		{
 			Vertex_t vert[4];	
 			float uv1 = 0.0f;
@@ -431,29 +345,32 @@ void CHudVoiceStatus::Paint()
 			// Draw the dead material
 			surface()->DrawSetTexture( m_iDeadImageID );
 
-			vert[0].Init( Vector2D( dead_icon_xpos, ypos + dead_icon_ypos ), Vector2D( uv1, uv1 ) );
-			vert[1].Init( Vector2D( dead_icon_xpos + dead_icon_wide, ypos + dead_icon_ypos ), Vector2D( uv2, uv1 ) );
-			vert[2].Init( Vector2D( dead_icon_xpos + dead_icon_wide, ypos + dead_icon_ypos + dead_icon_tall ), Vector2D( uv2, uv2 ) );
-			vert[3].Init( Vector2D( dead_icon_xpos, ypos + dead_icon_ypos + dead_icon_tall ), Vector2D( uv1, uv2 ) );
+			vert[0].Init( Vector2D( xpos, ypos ), Vector2D( uv1, uv1 ) );
+			vert[1].Init( Vector2D( xpos + icon_wide, ypos ), Vector2D( uv2, uv1 ) );
+			vert[2].Init( Vector2D( xpos + icon_wide, ypos + icon_tall ), Vector2D( uv2, uv2 ) );				
+			vert[3].Init( Vector2D( xpos, ypos + icon_tall ), Vector2D( uv1, uv2 ) );
 
-			surface()->DrawSetColor(COLOR_WHITE);
+			surface()->DrawSetColor( Color(255,255,255,255) );
+
 			surface()->DrawTexturedPolygon( 4, vert );
-		}
 
-		// Draw the players icon
-		if (show_avatar && m_SpeakingList[i].pAvatar)
-		{
-			m_SpeakingList[i].pAvatar->SetPos( avatar_xpos, ypos + avatar_ypos );
-			m_SpeakingList[i].pAvatar->Paint();
+			iDeathIconWidth = icon_wide;
 		}
 
 		// Draw the voice icon
-		if (show_voice_icon)
-			m_pVoiceIcon->DrawSelf( voice_icon_xpos, ypos + voice_icon_ypos, voice_icon_wide, voice_icon_tall, m_clrIcon );
+		m_pVoiceIcon->DrawSelf( xpos + icon_xpos + iDeathIconWidth, ypos + icon_ypos, icon_wide, icon_tall, m_clrIcon );
 
 		// Draw the player's name
-		surface()->DrawSetTextColor(COLOR_WHITE);
-		surface()->DrawSetTextPos( text_xpos, ypos + ( item_tall / 2 ) - ( iFontHeight / 2 ) );
+		surface()->DrawSetTextFont( m_NameFont );
+		if ( m_isInverted )
+		{
+			surface()->DrawSetTextColor( c );
+		}
+		else
+		{
+			surface()->DrawSetTextColor( Color(255,255,255,255) );
+		}
+		surface()->DrawSetTextPos( xpos + text_xpos + iDeathIconWidth, ypos + ( item_tall / 2 ) - ( iFontHeight / 2 ) );
 
 		int iTextSpace = item_wide - text_xpos;
 
@@ -480,27 +397,5 @@ void CHudVoiceStatus::Paint()
 		surface()->DrawPrintText( szconverted, wcslen(szconverted) );
 			
 		ypos -= ( item_spacing + item_tall );
-
-		surface()->DrawSetAlphaMultiplier(oldAlphaMultiplier);
 	}
-}
-
-int CHudVoiceStatus::FindActiveSpeaker( int playerId )
-{
-	FOR_EACH_LL(m_SpeakingList, i)
-	{
-		if (m_SpeakingList[i].playerId == playerId)
-			return i;
-	}
-	return m_SpeakingList.InvalidIndex();
-}
-
-void CHudVoiceStatus::ClearActiveList()
-{
-	FOR_EACH_LL(m_SpeakingList, i)
-	{
-		delete m_SpeakingList[i].pAvatar;
-	}
-
-	m_SpeakingList.RemoveAll();
 }

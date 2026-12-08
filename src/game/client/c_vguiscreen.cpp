@@ -9,17 +9,17 @@
 #include "networkstringtable_clientdll.h"
 #include <keyvalues.h>
 #include "panelmetaclassmgr.h"
-#include <vgui_controls/Controls.h>
+#include <vgui_controls/controls.h>
 #include "mathlib/vmatrix.h"
-#include "VGuiMatSurface/IMatSystemSurface.h"
+#include "vguimatsurface/imatsystemsurface.h"
 #include "view.h"
 #include "collisionutils.h"
-#include <vgui/IInput.h>
-#include <vgui/IPanel.h>
-#include <vgui/IVGui.h>
+#include <vgui/iinput.h>
+#include <vgui/ipanel.h>
+#include <vgui/ivgui.h>
 #include "ienginevgui.h"
 #include "in_buttons.h"
-#include <vgui/MouseCode.h>
+#include <vgui/mousecode.h>
 #include "materialsystem/imesh.h"
 #include "precache_register.h"
 #include "c_vguiscreen.h"
@@ -28,12 +28,9 @@
 #include "vgui_bitmappanel.h"
 #include "filesystem.h"
 #include "iinput.h"
-#include "inputsystem/iinputsystem.h"
-#include "inputsystem/iinputstacksystem.h"
-#include "engine/ivdebugoverlay.h"
-#include "iviewrender.h"
+#include "cdll_client_int.h"
 
-#include <vgui/IInputInternal.h>
+#include <vgui/iinputinternal.h>
 extern vgui::IInputInternal *g_InputInternal;
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -45,42 +42,6 @@ extern vgui::IInputInternal *g_InputInternal;
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectVGuiScreen )
 PRECACHE( MATERIAL, "engine/writez" )
 PRECACHE_REGISTER_END()
-
-ConVar cl_showVGUIAttachments( "cl_showVGUIAttachments", "0", FCVAR_DEVELOPMENTONLY, "Shows the base attachment location of the vgui widget" );
-
-// ----------------------------------------------------------------------------- //
-// This is a cache of preloaded keyvalues.
-// ----------------------------------------------------------------------------- // 
-
-CUtlDict<KeyValues*, int> g_KeyValuesCache;
-
-KeyValues* CacheKeyValuesForFile( const char *pFilename )
-{
-	MEM_ALLOC_CREDIT();
-	int i = g_KeyValuesCache.Find( pFilename );
-	if ( i == g_KeyValuesCache.InvalidIndex() )
-	{
-		KeyValues *rDat = new KeyValues( pFilename );
-		rDat->LoadFromFile( filesystem, pFilename, NULL );
-		g_KeyValuesCache.Insert( pFilename, rDat );
-		return rDat;		
-	}
-	else
-	{
-		return g_KeyValuesCache[i];
-	}
-}
-
-void ClearKeyValuesCache()
-{
-	MEM_ALLOC_CREDIT();
-	for ( int i=g_KeyValuesCache.First(); i != g_KeyValuesCache.InvalidIndex(); i=g_KeyValuesCache.Next( i ) )
-	{
-		g_KeyValuesCache[i]->deleteThis();
-	}
-	g_KeyValuesCache.Purge();
-}
-
 
 IMPLEMENT_CLIENTCLASS_DT(C_VGuiScreen, DT_VGuiScreen, CVGuiScreen)
 	RecvPropFloat( RECVINFO(m_flWidth) ),
@@ -168,25 +129,13 @@ void C_VGuiScreen::GetAimEntOrigin( IClientEntity *pAttachedTo, Vector *pOrigin,
 			C_BaseAnimating::AutoAllowBoneAccess boneaccess( true, true );
 			pEnt->GetAttachment( m_nAttachmentIndex, *pOrigin, *pAngles );
 		}
-
-#if defined ( CSTRIKE15 )
 		
-		// For some reason FormatViewModelAttachment is causing bad transforms on the attachment position.
-		// We will probably need to fix this for split screen support.
-		// If we add back in split screen support to the game, throw an assert here.
-		AssertMsg( MAX_SPLITSCREEN_PLAYERS == 1, "FormatViewModelAttachment must be fixed and reenabled for proper split screen support." ); 
-
-#else
-
 		if ( IsAttachedToViewModel() )
 		{
 			C_BasePlayer *pOwner = ToBasePlayer( ((C_BaseViewModel *)pEnt)->GetOwner() );
 			Assert( pOwner );
 			FormatViewModelAttachment( pOwner, *pOrigin, true );
 		}
-
-#endif
-
 	}
 	else
 	{
@@ -202,17 +151,7 @@ void C_VGuiScreen::CreateVguiScreen( const char *pTypeName )
 	// Clear out any old screens.
 	DestroyVguiScreen();
 
-#if defined ( CSTRIKE15 )
-	
-	// Asserts were firing for screens because they had EFL_USE_PARTITION_WHEN_NOT_SOLID but no physics data.
-	SetSolid( SOLID_NONE );
-	RemoveEFlags( EFL_USE_PARTITION_WHEN_NOT_SOLID );
-
-#else
-	
 	AddEFlags( EFL_USE_PARTITION_WHEN_NOT_SOLID );
-
-#endif
 
 	// Create the new screen...
 	VGuiScreenInitData_t initData( this );
@@ -234,12 +173,6 @@ void C_VGuiScreen::CreateVguiScreen( const char *pTypeName )
 void C_VGuiScreen::DestroyVguiScreen( )
 {
 	m_PanelWrapper.Deactivate();
-}
-
-
-int C_VGuiScreen::GetScreenFlags( void ) const
-{
-	return m_fScreenFlags;
 }
 
 
@@ -334,7 +267,14 @@ void C_VGuiScreen::SetButtonState( int nButtonState )
 //-----------------------------------------------------------------------------
 const char *C_VGuiScreen::PanelName() const
 {
-	return g_StringTableVguiScreen->GetString( m_nPanelName );
+	if ( g_StringTableVguiScreen )
+	{
+		return g_StringTableVguiScreen->GetString( m_nPanelName );
+	}
+	else
+	{
+		return NULL;
+	}
 }
 
 //--------------------------------------------------------------------------
@@ -371,7 +311,7 @@ void ScreenToWorld( int mousex, int mousey, float fov,
 	dy = c_y - (float)mousey;
 
 	// Convert view plane distance
-	dist = c_x / tan( M_PI * scaled_fov / 360.0 );
+	dist = c_x / tanf( M_PI * scaled_fov / 360.0 );
 
 	// Decompose view angles
 	AngleVectors( vecRenderAngles, &vpn, &vright, &vup );
@@ -388,8 +328,6 @@ void ScreenToWorld( int mousex, int mousey, float fov,
 //-----------------------------------------------------------------------------
 void C_VGuiScreen::ClientThink( void )
 {
-	// InputContextHandle_t hContext = engine->GetInputContext( ENGINE_INPUT_CONTEXT_GAME );
-
 	int nButtonsChanged = m_nOldButtonState ^ m_nButtonState;
 
 	m_nOldButtonState = m_nButtonState;
@@ -437,11 +375,7 @@ void C_VGuiScreen::ClientThink( void )
 	if ( ((u < 0) || (v < 0) || (u > 1) || (v > 1)) && !m_bLoseThinkNextFrame)
 		return;
 
-	// g_pInputStackSystem->SetCursorVisible( hContext, true );
-	// g_pInputStackSystem->SetCursorIcon( hContext, g_pInputSystem->GetStandardCursor( INPUT_CURSOR_HAND )  );
-
 	// This will cause our panel to grab all input!
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD_VGUI( pLocalPlayer->index );
 	GetClientMode()->ActivateInGameVGuiContext( pPanel );
 
 	// Convert (u,v) into (px,py)
@@ -456,7 +390,7 @@ void C_VGuiScreen::ClientThink( void )
 		m_nOldPy = py;
 	}
 
-	if ( m_nButtonPressed & IN_ATTACK || m_nButtonPressed & IN_USE )
+	if (m_nButtonPressed & IN_ATTACK)
 	{
 		g_InputInternal->SetMouseCodeState( MOUSE_LEFT, vgui::BUTTON_PRESSED );
 		g_InputInternal->InternalMousePressed(MOUSE_LEFT);
@@ -466,7 +400,7 @@ void C_VGuiScreen::ClientThink( void )
 		g_InputInternal->SetMouseCodeState( MOUSE_RIGHT, vgui::BUTTON_PRESSED );
 		g_InputInternal->InternalMousePressed( MOUSE_RIGHT );
 	}
-	if ( (m_nButtonReleased & IN_ATTACK) || ( m_nButtonReleased & IN_USE ) || m_bLoseThinkNextFrame) // for a button release on loosing focus
+	if ( (m_nButtonReleased & IN_ATTACK) || m_bLoseThinkNextFrame) // for a button release on loosing focus
 	{
 		g_InputInternal->SetMouseCodeState( MOUSE_LEFT, vgui::BUTTON_RELEASED );
 		g_InputInternal->InternalMouseReleased( MOUSE_LEFT );
@@ -483,7 +417,7 @@ void C_VGuiScreen::ClientThink( void )
 		SetNextClientThink( CLIENT_THINK_NEVER );
 	}
 
-	GetClientMode()->DeactivateInGameVGuiContext();
+	GetClientMode()->DeactivateInGameVGuiContext( );
 }
 
 
@@ -541,7 +475,10 @@ bool C_VGuiScreen::IsBackfacing( const Vector &viewOrigin )
 //-----------------------------------------------------------------------------
 void C_VGuiScreen::ComputePanelToWorld()
 {
-	m_PanelToWorld.SetupMatrixOrgAngles( GetAbsOrigin(), GetAbsAngles() );
+	// The origin is at the upper-left corner of the screen
+	Vector vecOrigin, vecUR, vecLL;
+	ComputeEdges( &vecOrigin, &vecUR, &vecLL );
+	m_PanelToWorld.SetupMatrixOrgAngles( vecOrigin, GetAbsAngles() );
 }
 
 
@@ -594,18 +531,9 @@ void C_VGuiScreen::DrawScreenOverlay()
 int	C_VGuiScreen::DrawModel( int flags, const RenderableInstance_t &instance )
 {
 	vgui::Panel *pPanel = m_PanelWrapper.GetPanel();
-	if (!pPanel)
+	if (!pPanel || !IsActive())
 		return 0;
-
-	pPanel->SetEnabled( IsActive() );
 	
-	if (!IsActive())
-		return 0;
-
-	// Don't bother drawing in the shadow map
-	if ( flags & DF_SHADOW_DEPTH_MAP )
-		return 0;
-
 	// Don't bother drawing stuff not visible to me...
 	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
 	if (!pLocalPlayer || !IsVisibleToTeam(pLocalPlayer->GetTeamNumber()) )
@@ -623,40 +551,6 @@ int	C_VGuiScreen::DrawModel( int flags, const RenderableInstance_t &instance )
 	// Recompute the panel-to-world center
 	// FIXME: Can this be cached off?
 	ComputePanelToWorld();
-
-
-	if ( cl_showVGUIAttachments.GetBool() )
-	{
-		// Attachment debug code.
-		C_BaseEntity *pEnt = GetMoveParent()->GetBaseEntity();
-		if (pEnt && (m_nAttachmentIndex > 0))
-		{
-			studiohdr_t *pStudioHdr = modelinfo->GetStudiomodel( pEnt->GetModel() );
-			for ( int i = 1; i <= pStudioHdr->GetNumAttachments(); i++ )
-			{
-				Vector vecPos;
-				QAngle angles;
-				Vector vecForward, vecRight, vecUp;
-				char tempstr[256];
-
-				C_BaseAnimating::AutoAllowBoneAccess boneaccess( true, true );
-				//pEnt->GetAttachment( m_nAttachmentIndex, *pOrigin, *pAngles );
-				bool baseVGuiTransform = ( m_nAttachmentIndex == i );
-				pEnt->GetAttachment( i, vecPos, angles );
-		
-				AngleVectors(angles, &vecForward, &vecRight, &vecUp );
-				// Red - forward, green - right, blue - up
-				NDebugOverlay::Line( vecPos, vecPos + ( vecForward * 4.0f ), 255, 0, 0, true, 0.05f );
-				NDebugOverlay::Line( vecPos, vecPos + ( vecRight * 4.0f ), 0, 255, 0, true, 0.05f );
-				NDebugOverlay::Line( vecPos, vecPos + ( vecUp * 4.0f ), 0, 0, 255, true, 0.05f );
-			
-				Q_snprintf( tempstr, sizeof(tempstr), " %c %s (%d)", baseVGuiTransform ? '*' : '<', pStudioHdr->pAttachment(i-1).pszName(), i );
-				NDebugOverlay::Text( vecPos, tempstr, true, 0.05f );
-			}
-		}
-	}
-
-
 
 	g_pMatSystemSurface->DrawPanelIn3DSpace( pPanel->GetVPanel(), m_PanelToWorld, 
 		m_nPixelWidth, m_nPixelHeight, m_flWidth, m_flHeight );
@@ -753,7 +647,7 @@ C_VGuiScreen *CVGuiScreenEnumerator::GetVGuiScreen( int index )
 //-----------------------------------------------------------------------------
 C_BaseEntity *FindNearbyVguiScreen( const Vector &viewPosition, const QAngle &viewAngle, int nTeam )
 {
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
 		// X360TBD: Turn this on if feature actually used
 		return NULL;
@@ -779,7 +673,7 @@ C_BaseEntity *FindNearbyVguiScreen( const Vector &viewPosition, const QAngle &vi
 
 	// Look for vgui screens that are close to the player
 	CVGuiScreenEnumerator localScreens;
-	::partition->EnumerateElementsInSphere( PARTITION_CLIENT_NON_STATIC_EDICTS, viewPosition, VGUI_SCREEN_MODE_RADIUS, false, &localScreens );
+	partition->EnumerateElementsInSphere( PARTITION_CLIENT_NON_STATIC_EDICTS, viewPosition, VGUI_SCREEN_MODE_RADIUS, false, &localScreens );
 
 	Vector vecOut, vecViewDelta;
 
@@ -908,7 +802,7 @@ bool CVGuiScreenPanel::Init( KeyValues* pKeyValues, VGuiScreenInitData_t* pInitD
 		C_VGuiScreen *screen = dynamic_cast< C_VGuiScreen * >( pInitData->m_pEntity );
 		if ( screen )
 		{
-			bool acceptsInput = pKeyValues->GetBool( "acceptsinput", true );
+			bool acceptsInput = pKeyValues->GetInt( "acceptsinput", 1 ) ? true : false;
 			screen->SetAcceptsInput( acceptsInput );
 		}
 	}
@@ -921,12 +815,12 @@ bool CVGuiScreenPanel::Init( KeyValues* pKeyValues, VGuiScreenInitData_t* pInitD
 vgui::Panel *CVGuiScreenPanel::CreateControlByName(const char *controlName)
 {
 	// Check the panel metaclass manager to make these controls...
-	if ( StringHasPrefixCaseSensitive( controlName, "MaterialImage" ) )
+	if (!Q_strncmp(controlName, "MaterialImage", 20))
 	{
 		return new CBitmapPanel(NULL, "BitmapPanel");
 	}
 
-	if ( StringHasPrefixCaseSensitive( controlName, "MaterialButton" ) )
+	if (!Q_strncmp(controlName, "MaterialButton", 20))
 	{
 		return new CBitmapButton(NULL, "BitmapButton", "");
 	}

@@ -220,40 +220,42 @@ static unsigned int spriteOriginCache = 0;
 static unsigned int spriteOrientationCache = 0;
 bool CEngineSprite::Init( const char *pName )
 {
+	memset( this, 0, sizeof(*this) );
+
 	m_hAVIMaterial = AVIMATERIAL_INVALID;
 	m_hBIKMaterial = BIKMATERIAL_INVALID;
 	m_width = m_height = m_numFrames = 1;
 
 	const char *pExt = Q_GetFileExtension( pName );
 	bool bIsAVI = pExt && !Q_stricmp( pExt, "avi" );
-#if !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE )
+#if !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 )
 	bool bIsBIK = pExt && !Q_stricmp( pExt, "bik" );
 #endif
 	if ( bIsAVI && IsPC() )
 	{
-		m_hAVIMaterial = avi->CreateAVIMaterial( pName, pName, "GAME" );
+		m_hAVIMaterial = g_pAVI->CreateAVIMaterial( pName, pName, "GAME" );
 		if ( m_hAVIMaterial == AVIMATERIAL_INVALID )
 			return false;
 
-		IMaterial *pMaterial = avi->GetMaterial( m_hAVIMaterial );
-		avi->GetFrameSize( m_hAVIMaterial, &m_width, &m_height );
-		m_numFrames = avi->GetFrameCount( m_hAVIMaterial );
+		IMaterial *pMaterial = g_pAVI->GetMaterial( m_hAVIMaterial );
+		g_pAVI->GetFrameSize( m_hAVIMaterial, &m_width, &m_height );
+		m_numFrames = g_pAVI->GetFrameCount( m_hAVIMaterial );
 		for ( int i = 0; i < kRenderModeCount; ++i )
 		{
 			m_material[i] = pMaterial;
 			pMaterial->IncrementReferenceCount();
 		}
 	}
-#if !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE )
+#if !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 )
 	else if ( bIsBIK )
 	{
-		m_hBIKMaterial = bik->CreateMaterial( pName, pName, "GAME" );
+		m_hBIKMaterial = g_pBIK->CreateMaterial( pName, pName, "GAME" );
 		if ( m_hBIKMaterial == BIKMATERIAL_INVALID )
 			return false;
 
-		IMaterial *pMaterial = bik->GetMaterial( m_hBIKMaterial );
-		bik->GetFrameSize( m_hBIKMaterial, &m_width, &m_height );
-		m_numFrames = bik->GetFrameCount( m_hBIKMaterial );
+		IMaterial *pMaterial = g_pBIK->GetMaterial( m_hBIKMaterial );
+		g_pBIK->GetFrameSize( m_hBIKMaterial, &m_width, &m_height );
+		m_numFrames = g_pBIK->GetFrameCount( m_hBIKMaterial );
 		for ( int i = 0; i < kRenderModeCount; ++i )
 		{
 			m_material[i] = pMaterial;
@@ -289,6 +291,7 @@ bool CEngineSprite::Init( const char *pName )
 			m_material[i] = NULL;
 		}
 
+		MEM_ALLOC_CREDIT();
 		KeyValues *kv = new KeyValues( "vmt" );
 		if ( !kv->LoadFromFile( g_pFullFileSystem, pMaterialPath, "GAME" ) )
 		{
@@ -349,6 +352,8 @@ bool CEngineSprite::Init( const char *pName )
 	left = origin[0];
 	right = m_width + origin[0];
 
+	m_bIsValid = true;
+
 	return true;
 }
 
@@ -360,14 +365,14 @@ void CEngineSprite::Shutdown( void )
 {
 	if ( m_hAVIMaterial != AVIMATERIAL_INVALID )
 	{
-		avi->DestroyAVIMaterial( m_hAVIMaterial );
+		g_pAVI->DestroyAVIMaterial( m_hAVIMaterial );
 		m_hAVIMaterial = AVIMATERIAL_INVALID;
 	}
 
-#if !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE )
+#if !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 )
 	if ( m_hBIKMaterial != BIKMATERIAL_INVALID )
 	{
-		bik->DestroyMaterial( m_hBIKMaterial );
+		g_pBIK->DestroyMaterial( m_hBIKMaterial );
 		m_hBIKMaterial = BIKMATERIAL_INVALID;
 	}
 #endif
@@ -402,12 +407,12 @@ void CEngineSprite::GetTexCoordRange( float *pMinU, float *pMinV, float *pMaxU, 
 	*pMaxV = 1.0f;
 	if ( IsAVI() )
 	{
-		avi->GetTexCoordRange( m_hAVIMaterial, pMaxU, pMaxV );
+		g_pAVI->GetTexCoordRange( m_hAVIMaterial, pMaxU, pMaxV );
 	}
-#if !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE )
+#if !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 )
 	if ( IsBIK() )
 	{
-		bik->GetTexCoordRange( m_hBIKMaterial, pMaxU, pMaxV );
+		g_pBIK->GetTexCoordRange( m_hBIKMaterial, pMaxU, pMaxV );
 	}
 #endif
 	float flOOWidth = ( m_width != 0 ) ? 1.0f / m_width : 1.0f;
@@ -453,22 +458,24 @@ IMaterial *CEngineSprite::GetMaterial( RenderMode_t nRenderMode, int nFrame )
 
 	if ( IsAVI() )
 	{
-		avi->SetFrame( m_hAVIMaterial, nFrame );
+		g_pAVI->SetFrame( m_hAVIMaterial, nFrame );
 		return m_material[ 0 ];	// render mode is ignored for avi
 	}
 
-#if !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE )
+#if !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 )
 	if ( IsBIK() )
 	{
-		bik->SetFrame( m_hBIKMaterial, nFrame );
+		g_pBIK->SetFrame( m_hBIKMaterial, nFrame );
 		return m_material[ 0 ]; // render mode is ignored for bink
 	}
 #endif
 	
 	IMaterial *pMaterial = m_material[nRenderMode];
-	Assert( pMaterial );
-	if ( pMaterial == NULL )
+	if ( !pMaterial )
+	{
+		ExecuteNTimes( 5, DevWarning( "CEngineSprite::GetMaterial -  failed to get material for render mode %d\n", nRenderMode ) );
 		return NULL;
+	}
 
 	IMaterialVar* pFrameVar = pMaterial->FindVarFast( "$frame", &frameCache );
 	if ( pFrameVar )
@@ -483,14 +490,14 @@ void CEngineSprite::SetFrame( RenderMode_t nRenderMode, int nFrame )
 {
 	if ( IsAVI() )
 	{
-		avi->SetFrame( m_hAVIMaterial, nFrame );
+		g_pAVI->SetFrame( m_hAVIMaterial, nFrame );
 		return;
 	}
 
-#if !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE )
+#if !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 )
 	if ( IsBIK() )
 	{
-		bik->SetFrame( m_hBIKMaterial, nFrame );
+		g_pBIK->SetFrame( m_hBIKMaterial, nFrame );
 		return;
 	}
 #endif

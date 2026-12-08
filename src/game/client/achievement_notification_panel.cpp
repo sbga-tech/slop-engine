@@ -11,16 +11,14 @@
 #include "hudelement.h"
 #include "iclientmode.h"
 #include "ienginevgui.h"
-#include <vgui/ILocalize.h>
-#include <vgui/ISurface.h>
-#include <vgui/IVGUI.h>
-#include <vgui_controls/EditablePanel.h>
-#include <vgui_controls/Label.h>
-#include <vgui_controls/ImagePanel.h>
+#include <vgui/ilocalize.h>
+#include <vgui/isurface.h>
+#include <vgui/ivgui.h>
+#include <vgui_controls/editablepanel.h>
+#include <vgui_controls/label.h>
+#include <vgui_controls/imagepanel.h>
 #include "achievement_notification_panel.h"
-#ifndef NO_STEAM
 #include "steam/steam_api.h"
-#endif
 #include "iachievementmgr.h"
 #include "fmtstr.h"
 
@@ -35,7 +33,7 @@ using namespace vgui;
 // Purpose: 
 //-----------------------------------------------------------------------------
 
-DECLARE_HUDELEMENT_DEPTH( CAchievementNotificationPanel, 100 );
+// DECLARE_HUDELEMENT_DEPTH( CAchievementNotificationPanel, 100 );
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -44,8 +42,6 @@ CAchievementNotificationPanel::CAchievementNotificationPanel( const char *pEleme
 {
 	Panel *pParent = GetClientMode()->GetViewport();
 	SetParent( pParent );
-
-	SetScheme( "basemodui_scheme" );
 
 	m_flHideTime = 0;
 	m_pPanelBackground = new EditablePanel( this, "Notification_Background" );
@@ -105,7 +101,6 @@ void CAchievementNotificationPanel::FireGameEvent( IGameEvent * event )
 		int iMax = event->GetInt( "max_val" );
 		wchar_t szLocalizedName[256]=L"";
 
-#ifndef NO_STEAM
 		if ( IsPC() )
 		{
 			// shouldn't ever get achievement progress if steam not running and user logged in, but check just in case
@@ -120,7 +115,6 @@ void CAchievementNotificationPanel::FireGameEvent( IGameEvent * event )
 			}
 		}
 		else 
-#endif
 		{
 			// on X360 we need to show our own achievement progress UI
 
@@ -135,8 +129,8 @@ void CAchievementNotificationPanel::FireGameEvent( IGameEvent * event )
 			wchar_t szText[512]=L"";
 			wchar_t szNumFound[16]=L"";
 			wchar_t szNumTotal[16]=L"";
-			Q_snwprintf( szNumFound, ARRAYSIZE( szNumFound ), L"%i", iCur );
-			Q_snwprintf( szNumTotal, ARRAYSIZE( szNumTotal ), L"%i", iMax );
+			_snwprintf( szNumFound, ARRAYSIZE( szNumFound ), L"%i", iCur );
+			_snwprintf( szNumTotal, ARRAYSIZE( szNumTotal ), L"%i", iMax );
 
 			const wchar_t *pchFmt = g_pVGuiLocalize->Find( "#GameUI_Achievement_Progress_Fmt" );
 			if ( !pchFmt || !pchFmt[0] )

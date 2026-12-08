@@ -9,12 +9,12 @@
 #include "cbase.h"
 #include <stdarg.h>
 #include "imessagechars.h"
-#include <vgui/IVGui.h>
-#include "VGuiMatSurface/IMatSystemSurface.h"
-#include <vgui_controls/Panel.h>
-#include <vgui_controls/Controls.h>
-#include <vgui/IScheme.h>
-#include <vgui/ISurface.h>
+#include <vgui/ivgui.h>
+#include "vguimatsurface/imatsystemsurface.h"
+#include <vgui_controls/panel.h>
+#include <vgui_controls/controls.h>
+#include <vgui/ischeme.h>
+#include <vgui/isurface.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -43,7 +43,7 @@ public:
 	} message_t;
 
 	// Construct/destruct
-	explicit			CMessageCharsPanel( vgui::VPANEL parent );
+						CMessageCharsPanel( vgui::VPANEL parent );
 	virtual				~CMessageCharsPanel( void );
 
 	// Add block of text to list
@@ -99,7 +99,7 @@ CMessageCharsPanel::CMessageCharsPanel( vgui::VPANEL parent ) :
 	SetSize( ScreenWidth(), ScreenHeight() );
 	SetPos( 0, 0 );
 	SetVisible( true );
-	SetCursor( 0 );
+	SetCursor( null );
 	SetKeyBoardInputEnabled( false );
 	SetMouseInputEnabled( false );
 	
@@ -251,7 +251,7 @@ int CMessageCharsPanel::AddText(
 		msg->hCustomFont = m_hFont;
 
 	// Return new cursor position
-	return x + g_pMatSystemSurface->DrawTextLen( msg->hCustomFont, "%s", data );
+	return x + g_pMatSystemSurface->DrawTextLen( msg->hCustomFont, data );
 }
 
 //-----------------------------------------------------------------------------
@@ -271,7 +271,7 @@ void CMessageCharsPanel::GetTextExtents( vgui::HFont hCustomFont, int *wide, int
 
 	Assert( hCustomFont );
 
-	*wide = g_pMatSystemSurface->DrawTextLen( hCustomFont, "%s", (char *)string );
+	*wide = g_pMatSystemSurface->DrawTextLen( hCustomFont, (char *)string );
 	*tall = vgui::surface()->GetFontTall( hCustomFont );
 }
 
@@ -281,11 +281,7 @@ void CMessageCharsPanel::GetTextExtents( vgui::HFont hCustomFont, int *wide, int
 //-----------------------------------------------------------------------------
 void CMessageCharsPanel::OnTick( void )
 {
-	bool bVisible = ShouldDraw();
-	if ( IsVisible() != bVisible )
-	{
-		SetVisible( bVisible );
-	}
+	SetVisible( ShouldDraw() );
 }
 
 //-----------------------------------------------------------------------------
@@ -309,7 +305,7 @@ void CMessageCharsPanel::Paint()
 	CMessageCharsPanel::message_t *msg = m_pActive;
 	while ( msg )
 	{
-		g_pMatSystemSurface->DrawColoredText( msg->hCustomFont, msg->x, msg->y, msg->r, msg->g, msg->b, msg->a, "%s", msg->text );
+		g_pMatSystemSurface->DrawColoredText( msg->hCustomFont, msg->x, msg->y, msg->r, msg->g, msg->b, msg->a, msg->text );
 		msg = msg->next;
 	}
 
@@ -378,6 +374,7 @@ public:
 		{
 			messageCharsPanel->SetParent( (vgui::Panel *)NULL );
 			delete messageCharsPanel;
+			messageCharsPanel = NULL;
 		}
 	}
 

@@ -12,9 +12,8 @@
 #endif
 
 #include "hudelement.h"
-#include <vgui_controls/Panel.h>
+#include <vgui_controls/panel.h>
 #include "closedcaptions.h"
-#include "usermessages.h"
 
 class CSentence;
 class C_BaseFlex;
@@ -32,7 +31,7 @@ class CHudCloseCaption : public CHudElement, public vgui::Panel
 public:
 	DECLARE_MULTIPLY_INHERITED();
 
-	explicit 		CHudCloseCaption( const char *pElementName );
+					CHudCloseCaption( const char *pElementName );
 	virtual 		~CHudCloseCaption();
 
 	// Expire lingering items
@@ -42,18 +41,14 @@ public:
 
 	virtual void	LevelShutdown( void )
 	{
-		m_bLevelShutDown = true;
 		Reset();
-		m_bLevelShutDown = false;
 	}
 
 	// Painting methods
 	virtual void	Paint();
 
-	virtual void ApplySchemeSettings( vgui::IScheme *pScheme );
-	
-	bool MsgFunc_CloseCaption(const CCSUsrMsg_CloseCaption &msg);
-	bool MsgFunc_CloseCaptionDirect(const CCSUsrMsg_CloseCaptionDirect &msg);
+	void MsgFunc_CloseCaption(bf_read &msg);
+	void MsgFunc_CloseCaptionDirect(bf_read &msg);
 
 	// Clear all CC data
 	void			Reset( void );
@@ -67,7 +62,7 @@ public:
 	void			PlayRandomCaption();
 
 	void			InitCaptionDictionary( char const *language, bool bForce = false );
-	bool 			AddFileToCaptionDictionary( const char *filename );
+	void			AddFileToCaptionDictionary( const char *filename );
 	void			OnFinishAsyncLoad( int nFileIndex, int nBlockNum, AsyncCaptionData_t *pData );
 
 	void			Flush();
@@ -79,7 +74,7 @@ public:
 		CCFONT_ITALIC,
 		CCFONT_BOLD,
 		CCFONT_ITALICBOLD,
-		CCFONT_CONSOLE,
+		CCFONT_SMALL,
 		CCFONT_MAX
 	};
 
@@ -106,9 +101,6 @@ public:
 		float	m_flLastEmitTime;
 		float	m_flInterval;
 	};
-
-	CUserMessageBinder m_UMCMsgCloseCaption;
-	CUserMessageBinder m_UMCMsgCloseCaptionDirect;
 
 private:
 
@@ -140,18 +132,15 @@ private:
 
 	void	DumpWork( CCloseCaptionItem *item );
 
-	void	AddWorkUnit( CCloseCaptionItem *item, WorkUnitParams& params );
-
-	void	CreateFonts( void );
-
-	void	LoadColorMap( const char *pFilename );
-	bool	FindColorForTag( wchar_t *pTag, Color &tagColor );
+	void AddWorkUnit( 
+		CCloseCaptionItem *item,	
+		WorkUnitParams& params );
 
 	CUtlVector< CCloseCaptionItem * > m_Items;
 
-	void SetUseAsianWordWrapping();
-
 	vgui::HFont		m_hFonts[CCFONT_MAX];
+
+	void			CreateFonts( void );
 
 	int			m_nLineHeight;
 
@@ -174,11 +163,6 @@ private:
 	bool		m_bVisibleDueToDirect;
 	bool		m_bPaintDebugInfo;
 	CUtlSymbol	m_CurrentLanguage;
-
-	CUtlDict< Color, int >	m_ColorMap;
-	bool		m_bLevelShutDown;
-
-	bool		m_bUseAsianWordWrapping;
 };
 
 #endif // HUD_CLOSECAPTION_H

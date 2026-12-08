@@ -125,7 +125,6 @@ entities. Each one is useful under different conditions.
 #include <typeinfo>
 #endif
 #include "tier1/utlintrusivelist.h"
-#include "tier1/utlobjectreference.h"
 #include "tier1/utlstring.h"
 
 
@@ -608,39 +607,10 @@ enum
 };
 
 
-class CParticleCollection;
-
-class CNonDrawingParticleSystem
-{
-public:
-	CNonDrawingParticleSystem *m_pNext;
-	CNonDrawingParticleSystem *m_pPrev;
-	CParticleCollection *m_pSystem;
-
-	FORCEINLINE CParticleCollection *operator()( void ) const
-	{
-		return m_pSystem;
-	}
-
-	FORCEINLINE CParticleCollection *Get( void ) const
-	{
-		return m_pSystem;
-	}
-
-	~CNonDrawingParticleSystem( void );
-};
-
-
-
-
-class CClientTools;
-
 class CParticleMgr
 {
 	friend class CParticleEffectBinding;
 	friend class CParticleCollection;
-	friend class CNonDrawingParticleSystem;
-	friend class CClientTools;
 
 public:
 
@@ -651,7 +621,7 @@ public:
 	bool			Init(unsigned long nPreallocatedParticles, IMaterialSystem *pMaterial);
 
 	// Shutdown - free everything.
-	void			Term(bool bCanReferenceOtherStaticObjects = true);
+	void			Term();
 
 	void			LevelInit();
 
@@ -723,11 +693,7 @@ public:
 	bool ShouldRenderParticleSystems() const;
 
 	void RemoveOldParticleEffects( float flTime );   // Removes all particles created more than flTime in the past immediately
-	void SetRemoveAllParticleEffects( void );	// Flags all the particle effects for removal.
 	int GetNumParticles() const { return m_nCurrentParticlesAllocated; }
-
-
-	CNonDrawingParticleSystem *CreateNonDrawingEffect( const char *pEffectName );
 
 private:
 	struct RetireInfo_t
@@ -774,8 +740,6 @@ private:
 
 	// all the active effects using the new particle interface
 	CUtlIntrusiveDList< CNewParticleEffect > m_NewEffects;
-	CUtlIntrusiveDList< CNonDrawingParticleSystem > m_NonDrawingParticleSystems;
-
 
 	
 	CUtlVector< IClientParticleListener *> m_effectListeners;
@@ -794,7 +758,6 @@ private:
 	int m_nToolParticleEffectId;
 
 	IThreadPool *m_pThreadPool[2];
-
 };
 
 inline int CParticleMgr::AllocateToolParticleEffectId()

@@ -16,7 +16,7 @@
 #endif
 
 #include "igamesystem.h"
-#include "engine/IClientLeafSystem.h"
+#include "engine/iclientleafsystem.h"
 #include "cdll_int.h"
 #include "ivrenderview.h"
 #include "tier1/mempool.h"
@@ -34,7 +34,6 @@ typedef CGameTrace trace_t;
 struct Ray_t;
 class Vector2D;
 class CStaticProp;
-class CVolumeCuller;
 
 
 //-----------------------------------------------------------------------------
@@ -75,16 +74,6 @@ class CClientRenderablesList : public CRefCounted<>
 	DECLARE_FIXEDSIZE_ALLOCATOR( CClientRenderablesList );
 
 public:
-	CClientRenderablesList()
-	{
-		int i;
-		for( i=0; i < RENDER_GROUP_COUNT; i++ )
-		{
-			m_RenderGroupCounts[i] = 0;
-		}
-		m_nBoneSetupDependencyCount = 0;
-	}
-
 	enum
 	{
 		MAX_GROUP_ENTITIES = 4096,
@@ -96,10 +85,8 @@ public:
 		IClientRenderable	*m_pRenderable;
 		unsigned short		m_iWorldListInfoLeaf; // NOTE: this indexes WorldListInfo_t's leaf list.
 		RenderableInstance_t m_InstanceData;
-		uint8				m_nModelType : 6;		// See RenderableModelType_t
-		uint8				m_bShadowDepthNoCache : 1;	// the renderable cannot be cached in shadow depth cache
+		uint8				m_nModelType : 7;		// See RenderableModelType_t
 		uint8				m_TwoPass : 1;
-		bool				m_bIsCombinedModel;
 	};
 
 	// The leaves for the entries are in the order of the leaves you call CollateRenderablesInLeaf in.
@@ -110,10 +97,7 @@ public:
 	IClientRenderable	*m_pBoneSetupDependency[MAX_BONE_SETUP_DEPENDENCY];
 };
 
-struct ViewmodelRenderableInstance_t : public RenderableInstance_t
-{
-	uint8 m_bTwoPass;
-};
+
 //-----------------------------------------------------------------------------
 // Render list for viewmodels
 //-----------------------------------------------------------------------------
@@ -130,7 +114,7 @@ public:
 	struct CEntry
 	{
 		IClientRenderable	*m_pRenderable;
-		ViewmodelRenderableInstance_t m_InstanceData;
+		RenderableInstance_t m_InstanceData;
 	};
 
 	typedef CUtlVectorFixedGrowable< CEntry, 32 > RenderGroups_t;
@@ -139,34 +123,30 @@ public:
 	RenderGroups_t	m_RenderGroups[VM_GROUP_COUNT];
 };
 
-struct PostSkyboxPreMainSceneRenderableInstance_t : public RenderableInstance_t
-{
-	uint8 m_bTwoPass;
-};
+
 //-----------------------------------------------------------------------------
-// Render list for PostSkyboxPreMainScene renderables
+// Used by CollateRenderablesInLeaf
 //-----------------------------------------------------------------------------
-class CPostSkyboxPreMainSceneRenderablesList
+struct SetupRenderInfo_t
 {
-public:
-	enum
+	WorldListInfo_t *m_pWorldListInfo;
+	CClientRenderablesList *m_pRenderList;
+	Vector m_vecRenderOrigin;
+	Vector m_vecRenderForward;
+	int m_nRenderFrame;
+	int m_nDetailBuildFrame;	// The "render frame" for detail objects
+	float m_flRenderDistSq;
+	int m_nViewID;
+	bool m_bDrawDetailObjects : 1;
+	bool m_bDrawTranslucentObjects : 1;
+
+	SetupRenderInfo_t()
 	{
-		PSPM_GROUP_OPAQUE = 0,
-		PSPM_GROUP_TRANSLUCENT,
-		PSPM_GROUP_COUNT,
-	};
-
-	struct CEntry
-	{
-		IClientRenderable	*m_pRenderable;
-		PostSkyboxPreMainSceneRenderableInstance_t m_InstanceData;
-	};
-
-	typedef CUtlVectorFixedGrowable< CEntry, 32 > RenderGroups_t;
-
-	// The leaves for the entries are in the order of the leaves you call CollateRenderablesInLeaf in.
-	RenderGroups_t	m_RenderGroups[PSPM_GROUP_COUNT];
+		m_bDrawDetailObjects = true;
+		m_bDrawTranslucentObjects = true;
+	}
 };
+
 
 //-----------------------------------------------------------------------------
 // Used to do batched screen size computations
@@ -180,52 +160,6 @@ struct ScreenSizeComputeInfo_t
 
 void ComputeScreenSizeInfo( ScreenSizeComputeInfo_t *pInfo );
 float ComputeScreenSize( const Vector &vecOrigin, float flRadius, const ScreenSizeComputeInfo_t& info );
-
-
-//-----------------------------------------------------------------------------
-// Used by CollateRenderablesInLeaf
-//-----------------------------------------------------------------------------
-struct SetupRenderInfo_t
-{
-	mutable WorldListInfo_t *		m_pWorldListInfo;
-	mutable CClientRenderablesList *m_pRenderList;
-	Vector m_vecRenderOrigin;
-	Vector m_vecRenderForward;
-	int m_nRenderFrame;
-	int m_nDetailBuildFrame;	// The "render frame" for detail objects
-
-	float m_flRenderDistSq;
-	int m_nViewID;
-	int m_nBuildViewID;
-	int m_nOcclustionViewID;
-	mutable const CVolumeCuller *	m_pCSMVolumeCuller;
-	mutable const Frustum_t*		m_pFrustum;
-	mutable Frustum_t**				m_ppFrustumList;
-	ScreenSizeComputeInfo_t m_screenSizeInfo;
-
-	bool m_bDrawDetailObjects : 1;
-	bool m_bDrawTranslucentObjects : 1;
-	bool m_bFastEntityRendering: 1;
-	bool m_bDrawDepthViewNonCachedObjectsOnly : 1;
-	bool m_bCSMView : 1;
-
-	SetupRenderInfo_t()
-	{
-		m_pWorldListInfo = NULL;
-		m_pRenderList = NULL;
-		m_pCSMVolumeCuller = NULL;
-		m_pFrustum = NULL;
-		m_ppFrustumList = NULL;
-		m_nBuildViewID = -1;
-		m_nOcclustionViewID = -1;
-
-		m_bDrawDetailObjects = true;
-		m_bDrawTranslucentObjects = true;
-		m_bFastEntityRendering = false;
-		m_bDrawDepthViewNonCachedObjectsOnly = false;
-		m_bCSMView = false;
-	}
-};
 
 
 //-----------------------------------------------------------------------------
@@ -296,15 +230,9 @@ public:
 
 	// Put renderables into their appropriate lists.
 	virtual void BuildRenderablesList( const SetupRenderInfo_t &info ) = 0;
-#if defined(_PS3)
-	virtual void BuildRenderablesList_PS3_Epilogue( void ) = 0;
-#endif
 
 	// Put renderables in the leaf into their appropriate lists.
 	virtual void CollateViewModelRenderables( CViewModelRenderablesList *pList ) = 0;
-
-	// Put renderables in the leaf into their appropriate lists.
-	virtual void CollatePostSkyboxPreMainSceneRenderables( CPostSkyboxPreMainSceneRenderablesList *pList ) = 0;
 
 	// Call this to deactivate static prop rendering..
 	virtual void DrawStaticProps( bool enable ) = 0;
@@ -332,20 +260,12 @@ public:
 	// Get leaves this renderable is in
 	virtual bool GetRenderableLeaf ( ClientRenderHandle_t handle, int* pOutLeaf, const int* pInIterator = 0, int* pOutIterator = 0 ) = 0;
 
-	// Draw translucent objects in the opaque renderables pass
-	virtual void EnableForceOpaquePass( ClientRenderHandle_t handle, bool bEnable ) = 0;
-	virtual bool IsEnableForceOpaquePass( ClientRenderHandle_t handle ) const = 0;
-
 	// Use alternate translucent sorting algorithm (draw translucent objects in the furthest leaf they lie in)
 	virtual void EnableAlternateSorting( ClientRenderHandle_t handle, bool bEnable ) = 0;
 
 	// Mark this as rendering with viewmodels
 	virtual void RenderWithViewModels( ClientRenderHandle_t handle, bool bEnable ) = 0;
 	virtual bool IsRenderingWithViewModels( ClientRenderHandle_t handle ) const = 0;
-
-	// Mark this as rendering in the post skybox pre main scene pass
-	virtual void RenderPostSkyboxPreMainScene( ClientRenderHandle_t handle, bool bEnable ) = 0;
-	virtual bool IsRenderingPostSkyboxPreMainScene( ClientRenderHandle_t handle ) const = 0;
 
 	// Call this if the model changes
 	virtual void SetTranslucencyType( ClientRenderHandle_t handle, RenderableTranslucencyType_t nType ) = 0;
@@ -373,25 +293,9 @@ public:
 	//Assuming the renderable would be in a properly built render list, generate a render list entry
 	virtual RenderGroup_t GenerateRenderListEntry( IClientRenderable *pRenderable, CClientRenderablesList::CEntry &entryOut ) = 0; 
 
-	// Get renderable that render bound intersect with the query box
-	virtual int GetEntitiesInBox( C_BaseEntity **pEntityList, int listMax, const Vector& vWorldSpaceMins, const Vector& vWorldSpaceMaxs ) = 0;
-
-	// Mark as rendering in the reflection
-	virtual bool IsRenderingInFastReflections( ClientRenderHandle_t handle ) const = 0;
-
-	// Enable/disable rendering into the shadow depth buffer
-	virtual void DisableShadowDepthRendering( ClientRenderHandle_t handle, bool bDisable ) = 0;
-
-	// Enable/disable rendering into the CSM buffer and rendering usig CSM's
-	virtual void DisableCSMRendering( ClientRenderHandle_t handle, bool bDisable ) = 0;
-
-	// Enable/disable caching in the shadow depth buffer
-	virtual void DisableShadowDepthCaching( ClientRenderHandle_t handle, bool bDisable ) = 0;
-
-	virtual void ComputeAllBounds( void ) = 0;
-
-#if defined(_PS3)
-	virtual void PrepRenderablesListForSPU( void ) = 0;
+#ifdef TERROR
+	// NOTE: This is expensive!! Added as a hack for L4D. Don't use this!
+	virtual bool IsFrustumCulledForGlowEffect( ClientRenderHandle_t handle ) = 0;
 #endif
 };
 

@@ -1,4 +1,4 @@
-//========= Copyright Â© 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: Client DLL VGUI2 Viewport
 //
@@ -19,27 +19,29 @@
 #include <globalvars_base.h>
 
 // VGUI panel includes
-#include <vgui_controls/Panel.h>
-#include <vgui_controls/AnimationController.h>
-#include <vgui/ISurface.h>
+#include <vgui_controls/panel.h>
+#include <vgui_controls/animationcontroller.h>
+#include <vgui/isurface.h>
 #include <keyvalues.h>
-#include <vgui/IScheme.h>
-#include <vgui/IVGui.h>
-#include <vgui/ILocalize.h>
-#include <vgui/IPanel.h>
-#include <vgui_controls/Button.h>
+#include <vgui/ischeme.h>
+#include <vgui/ivgui.h>
+#include <vgui/ilocalize.h>
+#include <vgui/ipanel.h>
+#include <vgui_controls/button.h>
 
 #include <igameresources.h>
 
 // sub dialogs
 #include "clientscoreboarddialog.h"
 #include "spectatorgui.h"
+#ifndef TERROR
 #include "teammenu.h"
+#endif
 #include "vguitextwindow.h"
-#include "IGameUIFuncs.h"
+#include "igameuifuncs.h"
 #include "mapoverview.h"
 #include "hud.h"
-#include "NavProgress.h"
+#include "navprogress.h"
 #include "commentary_modelviewer.h"
 
 // our definition
@@ -49,11 +51,6 @@
 #include "ienginevgui.h"
 #include "iclientmode.h"
 #include "vgui_int.h"
-
-#ifdef PORTAL2
-#include "radialmenu.h"
-#include "vgui/portal_stats_panel.h"
-#endif // PORTAL2
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -160,25 +157,16 @@ bool CBaseViewport::LoadHudAnimations( void )
 //================================================================
 CBaseViewport::CBaseViewport() : vgui::EditablePanel( NULL, "CBaseViewport" )
 {	
-	SetSize( 10, 10 ); // Quiet "parent not sized yet" spew
 	m_bInitialized = false;
-	m_bFullscreenViewport = false;
 
 	m_GameuiFuncs = NULL;
 	m_GameEventManager = NULL;
 	SetKeyBoardInputEnabled( false );
 	SetMouseInputEnabled( false );
-
 	m_pBackGround = NULL;
-
 	m_bHasParent = false;
 	m_pActivePanel = NULL;
-
-#if !defined( CSTRIKE15 )
 	m_pLastActivePanel = NULL;
-#endif
-
-	g_lastPanel = NULL;
 
 	m_OldSize[ 0 ] = m_OldSize[ 1 ] = -1;
 }
@@ -198,9 +186,6 @@ void CBaseViewport::OnScreenSizeChanged(int iOldWide, int iOldTall)
 {
 	BaseClass::OnScreenSizeChanged(iOldWide, iOldTall);
 
-	IViewPortPanel* pSpecGuiPanel = FindPanelByName(PANEL_SPECGUI);
-	bool bSpecGuiWasVisible = pSpecGuiPanel && pSpecGuiPanel->IsVisible();
-
 	// reload the script file, so the screen positions in it are correct for the new resolution
 	ReloadScheme( NULL );
 
@@ -211,18 +196,18 @@ void CBaseViewport::OnScreenSizeChanged(int iOldWide, int iOldTall)
 	m_pBackGround->SetZPos( -20 ); // send it to the back 
 	m_pBackGround->SetVisible( false );
 
-	if ( !IsFullscreenViewport() )
-	{
-		CreateDefaultPanels();
-	}
+	CreateDefaultPanels();
 
-	vgui::ipanel()->MoveToBack( m_pBackGround->GetVPanel() ); // really send it to the back
+	vgui::ipanel()->MoveToBack( m_pBackGround->GetVPanel() ); // really send it to the back 
 
 	// hide all panels when reconnecting 
 	ShowPanel( PANEL_ALL, false );
 
-	// re-enable the spectator gui if it was previously visible
-	if ( bSpecGuiWasVisible )
+	if ( g_bEngineIsHLTV
+#if defined( REPLAY_ENABLED )		
+		|| engine->IsReplay()
+#endif
+		)
 	{
 		ShowPanel( PANEL_SPECGUI, true );
 	}
@@ -230,38 +215,30 @@ void CBaseViewport::OnScreenSizeChanged(int iOldWide, int iOldTall)
 
 void CBaseViewport::CreateDefaultPanels( void )
 {
-#ifdef PORTAL2
-	AddNewPanel( CreatePanelByName( PANEL_RADIAL_MENU ), "PANEL_RADIAL_MENU" );
-#endif // PORTAL2
-
 	AddNewPanel( CreatePanelByName( PANEL_SCOREBOARD ), "PANEL_SCOREBOARD" );
-
-#if defined( INCLUDE_SCALEFORM )
-	AddNewPanel( CreatePanelByName( PANEL_INFO ), "PANEL_INFO" );
-#endif
-
 	AddNewPanel( CreatePanelByName( PANEL_SPECGUI ), "PANEL_SPECGUI" );
-	AddNewPanel( CreatePanelByName( PANEL_SPECMENU ), "PANEL_SPECMENU" );
 	AddNewPanel( CreatePanelByName( PANEL_NAV_PROGRESS ), "PANEL_NAV_PROGRESS" );
+
+	// AddNewPanel( CreatePanelByName( PANEL_SPECMENU ), "PANEL_SPECMENU" );
+	// AddNewPanel( CreatePanelByName( PANEL_TEAM ), "PANEL_TEAM" );
+	// AddNewPanel( CreatePanelByName( PANEL_CLASS ), "PANEL_CLASS" );
+	// AddNewPanel( CreatePanelByName( PANEL_BUY ), "PANEL_BUY" );
 }
 
-void CBaseViewport::UpdateAllPanelsExcept( IViewPortPanel* pPanelToIgnore /* = NULL */ )
+void CBaseViewport::UpdateAllPanels( void )
 {
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD_VGUI( vgui::ipanel()->GetMessageContextId( GetVPanel() ) );
+	int nSlot = vgui::ipanel()->GetMessageContextId( GetVPanel() );
+	ACTIVE_SPLITSCREEN_PLAYER_GUARD_VGUI( nSlot );
 
 	for ( int i = 0; i < m_UnorderedPanels.Count(); ++i )
 	{
 		IViewPortPanel *p = m_UnorderedPanels[i];
 
-		if ( p != pPanelToIgnore && p->IsVisible() )
+		if ( p->IsVisible() )
 		{
 			p->Update();
 		}
 	}
-}
-void CBaseViewport::UpdateAllPanels( void )
-{
-	UpdateAllPanelsExcept( NULL );
 }
 
 IViewPortPanel* CBaseViewport::CreatePanelByName(const char *szPanelName)
@@ -272,40 +249,40 @@ IViewPortPanel* CBaseViewport::CreatePanelByName(const char *szPanelName)
 	{
 		newpanel = new CClientScoreBoardDialog( this );
 	}
-
-#if defined( INCLUDE_SCALEFORM )
 	else if ( Q_strcmp(PANEL_INFO, szPanelName) == 0 )
 	{
 		newpanel = new CTextWindow( this );
 	}
-#endif
-
 	/*	else if ( Q_strcmp(PANEL_OVERVIEW, szPanelName) == 0 )
 	{
 	newpanel = new CMapOverview( this );
 	}
 	*/
-	//else if ( Q_strcmp(PANEL_TEAM, szPanelName) == 0 )
-	//{
-	//	newpanel = new CTeamMenu( this );
-	//}
+#ifndef TERROR
+	else if ( Q_strcmp(PANEL_TEAM, szPanelName) == 0 )
+	{
+		newpanel = new CTeamMenu( this );
+	}
+#endif
+	else if ( Q_strcmp(PANEL_SPECMENU, szPanelName) == 0 )
+	{
+		newpanel = new CSpectatorMenu( this );
+	}
+	else if ( Q_strcmp(PANEL_SPECGUI, szPanelName) == 0 )
+	{
+		newpanel = new CSpectatorGUI( this );
+	}
 	else if ( Q_strcmp(PANEL_NAV_PROGRESS, szPanelName) == 0 )
 	{
 		newpanel = new CNavProgress( this );
 	}
-#ifdef PORTAL2
-	else if ( Q_strcmp( PANEL_RADIAL_MENU, szPanelName ) == 0 )
-	{
-		newpanel = new CRadialMenuPanel( this );
-	}
-#endif // PORTAL2
 
 	if ( Q_strcmp(PANEL_COMMENTARY_MODELVIEWER, szPanelName) == 0 )
 	{
 		newpanel = new CCommentaryModelViewer( this );
 	}
 
-	return newpanel;
+	return newpanel; 
 }
 
 
@@ -452,7 +429,11 @@ void CBaseViewport::ShowPanel( IViewPortPanel* pPanel, bool state )
 		if ( pPanel->HasInputElements() )
 		{
 			// don't show input panels during normal demo playback
-			if ( engine->IsPlayingDemo() && !g_bEngineIsHLTV )
+			if ( engine->IsPlayingDemo() && !g_bEngineIsHLTV
+#if defined( REPLAY_ENABLED )
+				&& !engine->IsReplay()
+#endif
+				)
 				return;
 
 			if ( (m_pActivePanel != NULL) && (m_pActivePanel != pPanel) && (m_pActivePanel->IsVisible()) )
@@ -461,32 +442,12 @@ void CBaseViewport::ShowPanel( IViewPortPanel* pPanel, bool state )
 				// so we can restore it later
 				if ( pPanel->CanReplace( m_pActivePanel->GetName() ) )
 				{
-#if !defined( CSTRIKE15 )
 					m_pLastActivePanel = m_pActivePanel;
-#endif
-
-#ifdef CSTRIKE15 
-					// in cs, if the scoreboard tries to hide the spectator via this method, just skip it
-					IViewPortPanel* pSpecGuiPanel = FindPanelByName(PANEL_SPECGUI);
-					if ( pSpecGuiPanel != m_pActivePanel )
-					{
-#if defined( INCLUDE_SCALEFORM )
-						SFDevMsg( "CBaseViewport::ShowPanel(0) %s\n", m_pActivePanel->GetName() );
-#endif
-						m_pActivePanel->ShowPanel( false );
-					}
-#else
-#if defined( INCLUDE_SCALEFORM )
-					SFDevMsg( "CBaseViewport::ShowPanel(0) %s\n", m_pActivePanel->GetName() );
-#endif
 					m_pActivePanel->ShowPanel( false );
-#endif
 				}
 				else
 				{
-#if !defined( CSTRIKE15 )
 					m_pLastActivePanel = pPanel;
-#endif
 					return;
 				}
 			}
@@ -503,30 +464,20 @@ void CBaseViewport::ShowPanel( IViewPortPanel* pPanel, bool state )
 			m_pActivePanel = NULL;
 		}
 
-#if !defined( CSTRIKE15 )
 		// restore the previous active panel if it exists
 		if( m_pLastActivePanel )
 		{
 			m_pActivePanel = m_pLastActivePanel;
 			m_pLastActivePanel = NULL;
 
-#if defined( INCLUDE_SCALEFORM )
-			SFDevMsg( "CBaseViewport::ShowPanel(1) %s\n", m_pActivePanel->GetName() );
-#endif
-
 			m_pActivePanel->ShowPanel( true );
 		}
-#endif
 	}
 
 	// just show/hide panel
-#if defined( INCLUDE_SCALEFORM )
-	SFDevMsg( "CBaseViewport::ShowPanel(%d) %s\n", (int)state, pPanel->GetName() );
-#endif
-
 	pPanel->ShowPanel( state );
 
-	UpdateAllPanelsExcept( pPanel ); // let other panels rearrange
+	UpdateAllPanels(); // let other panels rearrange
 }
 
 IViewPortPanel* CBaseViewport::GetActivePanel( void )
@@ -550,26 +501,17 @@ void CBaseViewport::RecreatePanel( const char *szPanelName )
 		}
 
 		vgui::VPANEL vPanel = panel->GetVPanel();
-		if ( vPanel )
-		{
-			vgui::ipanel()->DeletePanel( vPanel );
-		}
-		else
-		{
-			delete panel;
-		}
+		vgui::ipanel()->DeletePanel( vPanel );
 
 		if ( m_pActivePanel == panel )
 		{
 			m_pActivePanel = NULL;
 		}
 
-#if !defined( CSTRIKE15 )
 		if ( m_pLastActivePanel == panel )
 		{
 			m_pLastActivePanel = NULL;
 		}
-#endif
 
 		AddNewPanel( CreatePanelByName( szPanelName ), szPanelName );
 	}
@@ -578,20 +520,11 @@ void CBaseViewport::RecreatePanel( const char *szPanelName )
 
 void CBaseViewport::RemoveAllPanels( void)
 {
-	g_lastPanel = NULL;
 	for ( int i = 0; i < m_UnorderedPanels.Count(); ++i )
 	{
 		IViewPortPanel *p = m_UnorderedPanels[i];
 		vgui::VPANEL vPanel = p->GetVPanel();
-		if ( vPanel )
-		{
-			vgui::ipanel()->DeletePanel( vPanel );
-		}
-		else
-		{
-			delete p;
-		}
-
+		vgui::ipanel()->DeletePanel( vPanel );
 	}
 
 	if ( m_pBackGround )
@@ -603,10 +536,7 @@ void CBaseViewport::RemoveAllPanels( void)
 	m_Panels.RemoveAll();
 	m_UnorderedPanels.RemoveAll();
 	m_pActivePanel = NULL;
-#if !defined( CSTRIKE15 )
 	m_pLastActivePanel = NULL;
-#endif
-
 }
 
 CBaseViewport::~CBaseViewport()
@@ -648,10 +578,7 @@ void CBaseViewport::Start( IGameUIFuncs *pGameUIFuncs, IGameEventManager2 * pGam
 	SetScheme( "ClientScheme" );
 	SetProportional( true );
 
-	if ( !IsFullscreenViewport() )
-	{
-		CreateDefaultPanels();
-	}
+	CreateDefaultPanels();
 
 	m_pAnimController = new vgui::AnimationController(this);
 	// create our animation controller
@@ -729,8 +656,6 @@ void CBaseViewport::OnThink()
 	// if they are stored as the last active panel
 	if( m_pActivePanel && !m_pActivePanel->IsVisible() )
 	{
-
-#if !defined( CSTRIKE15 )
 		if( m_pLastActivePanel )
 		{
 			if ( m_pLastActivePanel->CanBeReopened() )
@@ -745,7 +670,6 @@ void CBaseViewport::OnThink()
 			m_pLastActivePanel = NULL;
 		}
 		else
-#endif
 			m_pActivePanel = NULL;
 	}
 
@@ -754,22 +678,15 @@ void CBaseViewport::OnThink()
 	// check the auto-reload cvar
 	m_pAnimController->SetAutoReloadScript(hud_autoreloadscript.GetBool());
 
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD_VGUI( vgui::ipanel()->GetMessageContextId( GetVPanel() ) );
+	int nSlot = vgui::ipanel()->GetMessageContextId( GetVPanel() );
+	ACTIVE_SPLITSCREEN_PLAYER_GUARD_VGUI( nSlot );
 
 	for ( int i = 0; i < m_UnorderedPanels.Count(); ++i )
 	{
 		IViewPortPanel *p = m_UnorderedPanels[i];
-		if ( p )
+		if ( p && p->NeedsUpdate() && p->IsVisible() )
 		{
-			p->UpdateVisibility();
-			if ( p->IsVisible() )
-			{
-				if ( p->NeedsUpdate() )
-				{
-					p->Update();
-				}
-				p->ViewportThink();
-			}
+			p->Update();
 		}
 	}
 
@@ -833,7 +750,11 @@ void CBaseViewport::FireGameEvent( IGameEvent * event)
 		// hide all panels when reconnecting 
 		ShowPanel( PANEL_ALL, false );
 
-		if ( g_bEngineIsHLTV )
+		if ( g_bEngineIsHLTV
+#if defined( REPLAY_ENABLED )
+			|| engine->IsReplay()
+#endif
+			)
 		{
 			ShowPanel( PANEL_SPECGUI, true );
 		}
@@ -914,7 +835,9 @@ void CBaseViewport::LoadHudLayout( void )
 		{
 			AddSubKeyNamed( pConditions, "if_split_screen_active" );
 
-			if ( ss_verticalsplit.GetBool() )
+			ConVarRef ss_verticalsplit( "ss_verticalsplit" );
+			
+			if ( ss_verticalsplit.IsValid() && ss_verticalsplit.GetBool() )
 			{
 				AddSubKeyNamed( pConditions, "if_split_screen_vertical" );
 
@@ -971,22 +894,4 @@ void CBaseViewport::Paint()
 void CBaseViewport::SetAsFullscreenViewportInterface( void )
 {
 	s_pFullscreenViewportInterface = this;
-	m_bFullscreenViewport = true;
-}
-
-bool CBaseViewport::IsFullscreenViewport() const
-{
-	return m_bFullscreenViewport;
-}
-
-void CBaseViewport::LevelInit( void )
-{
-	for ( int i = 0; i < m_UnorderedPanels.Count(); ++i )
-	{
-		IViewPortPanel *p = m_UnorderedPanels[i];
-		if ( p )
-		{
-			p->LevelInit();
-		}
-	}
 }

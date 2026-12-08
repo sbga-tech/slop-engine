@@ -189,7 +189,7 @@ class SporeSmokeEffect;
 class SporeEffect : public CSimpleEmitter
 {
 public:
-	explicit 				SporeEffect( const char *pDebugName );
+							SporeEffect( const char *pDebugName );
 	static SporeEffect*		Create( const char *pDebugName );
 
 	virtual void			UpdateVelocity( SimpleParticle *pParticle, float timeDelta );
@@ -312,7 +312,7 @@ class CDustFollower : public CSimpleEmitter
 {
 public:
 	
-	explicit CDustFollower( const char *pDebugName ) : CSimpleEmitter( pDebugName ) {}
+	CDustFollower( const char *pDebugName ) : CSimpleEmitter( pDebugName ) {}
 	
 	//Create
 	static CDustFollower *Create( const char *pDebugName )

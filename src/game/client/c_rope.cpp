@@ -21,18 +21,13 @@
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "tier1/callqueue.h"
 #include "tier1/memstack.h"
-#include "env_detail_controller.h"
-#include "cs_gamerules.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-//int		g_sModelXmasBulb;	// holds the sprite index for splattered blood
-
 //Precache the rope shadowdepth material
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheRopes )
 	PRECACHE( MATERIAL, "cable/rope_shadowdepth" )
-	//PRECACHE_INDEX( MODEL, "effects/christmas_bulb.vmt", g_sModelXmasBulb )
 PRECACHE_REGISTER_END()
 
 void RecvProxy_RecomputeSprings( const CRecvProxyData *pData, void *pStruct, void *pOut )
@@ -68,10 +63,9 @@ IMPLEMENT_CLIENTCLASS_DT_NOBASE( C_RopeKeyframe, DT_RopeKeyframe, CRopeKeyframe 
 	RecvPropInt( RECVINFO_NAME(m_hNetworkMoveParent, moveparent), 0, RecvProxy_IntToMoveParent ),
 	
 	RecvPropInt( RECVINFO( m_iParentAttachment ) ),
-	RecvPropInt( RECVINFO( m_iDefaultRopeMaterialModelIndex ) ),	
-	
+
 #if 1
-// #ifndef _GAMECONSOLE -- X360 client and Win32 XLSP dedicated server need equivalent SendTables
+// #ifndef _X360 -- X360 client and Win32 XLSP dedicated server need equivalent SendTables
 	RecvPropInt( RECVINFO( m_nMinCPULevel ) ), 
 	RecvPropInt( RECVINFO( m_nMaxCPULevel ) ), 
 	RecvPropInt( RECVINFO( m_nMinGPULevel ) ), 
@@ -99,10 +93,6 @@ static ConVar rope_smooth_maxalpha( "rope_smooth_maxalpha", "0.5", 0, "Alpha for
 static ConVar mat_fullbright( "mat_fullbright", "0", FCVAR_CHEAT ); // get it from the engine
 static ConVar r_drawropes( "r_drawropes", "1", FCVAR_CHEAT );
 static ConVar r_ropetranslucent( "r_ropetranslucent", "1");
-static ConVar r_rope_holiday_light_scale( "r_rope_holiday_light_scale", "0.14", FCVAR_DEVELOPMENTONLY );
-//static ConVar r_ropes_holiday_lights_allowed( "r_ropes_holiday_lights_allowed", "0", FCVAR_DEVELOPMENTONLY );
-static ConVar r_ropes_holiday_lights_type( "r_ropes_holiday_lights_type", "0", FCVAR_DEVELOPMENTONLY, "0 == sprites, 1 == models" );
-static ConVar r_ropes_holiday_max_dist_to_draw( "r_ropes_holiday_max_dist_to_draw", "700", FCVAR_DEVELOPMENTONLY, "If a ropes length (from one end to the other, not counting slack), exceeds this distance, it won't have lights." );
 
 static ConVar rope_wind_dist( "rope_wind_dist", "1000", 0, "Don't use CPU applying small wind gusts to ropes when they're past this distance." );
 static ConVar rope_averagelight( "rope_averagelight", "1", 0, "Makes ropes use average of cubemap lighting instead of max intensity." );
@@ -139,15 +129,6 @@ public:
 static float g_flLockAmount = 0.1;
 static float g_flLockFalloff = 0.3;
 
-class CRopeDelayedEffects
-{
-public:
-	float m_flTimeProcessedOnMainThread; // gpGlobals->curtime
-	CThreadFastMutex m_mtx;
-	CUtlVector< CEffectData > m_arrEffects;
-}
-g_RopeDelayedEffects;
-
 //=============================================================================
 //
 // Rope mananger.
@@ -161,11 +142,7 @@ public:
 
 	void ResetRenderCache( void );
 	void AddToRenderCache( C_RopeKeyframe *pRope );
-	void DrawRenderCache( IMatRenderContext *pRenderContext, bool bShadowDepth );
-
-	void SetHolidayLightMode( bool bHoliday ) { m_bDrawHolidayLights = bHoliday; }
-	bool IsHolidayLightMode( void );
-	int GetHolidayLightStyle( void );
+	void DrawRenderCache( bool bShadowDepth );
 	
 	enum { MAX_ROPE_RENDERCACHE	= 128 };
 
@@ -195,9 +172,6 @@ private:
 	IMaterial* m_pDepthWriteMaterial;
 	CUtlLinkedList<RopeQueuedRenderCache_t> m_RopeQueuedRenderCaches;	
 	CThreadFastMutex		m_RopeQueuedRenderCaches_Mutex; //mutex just for changing m_RopeQueuedRenderCaches
-	bool m_bDrawHolidayLights;
-	bool m_bHolidayInitialized;
-	int m_nHolidayLightsStyle;
 };
 
 static CRopeManager s_RopeManager;
@@ -215,8 +189,6 @@ CRopeManager::CRopeManager()
 {
 	m_aRenderCache.Purge();
 	m_pDepthWriteMaterial = NULL;
-	m_bDrawHolidayLights = false;
-	m_bHolidayInitialized = false;
 }
 
 //-----------------------------------------------------------------------------
@@ -224,6 +196,15 @@ CRopeManager::CRopeManager()
 //-----------------------------------------------------------------------------
 CRopeManager::~CRopeManager()
 {
+	int nRenderCacheCount = m_aRenderCache.Count();
+	for ( int iRenderCache = 0; iRenderCache < nRenderCacheCount; ++iRenderCache )
+	{
+		if ( m_aRenderCache[iRenderCache].m_pSolidMaterial )
+		{
+			m_aRenderCache[iRenderCache].m_pSolidMaterial->DecrementReferenceCount();
+		}
+	}
+
 	m_aRenderCache.Purge();
 }
 
@@ -248,15 +229,13 @@ void CRopeManager::AddToRenderCache( C_RopeKeyframe *pRope )
 	{
 		return;
 	}
-
+	
 	// Find the current rope list.
 	int iRenderCache = 0;
 	int nRenderCacheCount = m_aRenderCache.Count();
 	for ( ; iRenderCache < nRenderCacheCount; ++iRenderCache )
 	{
-		// Look for a non-full cache for this material.
-		if ( pRope->GetSolidMaterial() == m_aRenderCache[iRenderCache].m_pSolidMaterial
-			&& m_aRenderCache[iRenderCache].m_nCacheCount < MAX_ROPE_RENDERCACHE )
+		if ( pRope->GetSolidMaterial() == m_aRenderCache[iRenderCache].m_pSolidMaterial )
 			break;
 	}
 
@@ -266,43 +245,60 @@ void CRopeManager::AddToRenderCache( C_RopeKeyframe *pRope )
 	{
 		int iRenderCache = m_aRenderCache.AddToTail();
 		m_aRenderCache[iRenderCache].m_pSolidMaterial = pRope->GetSolidMaterial();
+
+		if ( m_aRenderCache[iRenderCache].m_pSolidMaterial )
+		{
+			m_aRenderCache[iRenderCache].m_pSolidMaterial->IncrementReferenceCount();
+		}
+
 		m_aRenderCache[iRenderCache].m_nCacheCount = 0;
+	}
+
+	if ( m_aRenderCache[iRenderCache].m_nCacheCount >= MAX_ROPE_RENDERCACHE )
+	{
+		Warning( "CRopeManager::AddToRenderCache count to large for cache!\n" );
+		return;
 	}
 
 	m_aRenderCache[iRenderCache].m_aCache[m_aRenderCache[iRenderCache].m_nCacheCount] = pRope;
 	++m_aRenderCache[iRenderCache].m_nCacheCount;
 }
-#define OUTPUT_2SPLINE_VERTS( v, t, u )							\
-	meshBuilder.Color4ub( v, nRed, nGreen, nBlue, nAlpha );		\
-	meshBuilder.Position3f( v, (t), u, 0 );						\
-	meshBuilder.TexCoord4fv( v, 0, vecP0.Base() );				\
-	meshBuilder.TexCoord4fv( v, 1, vecP1.Base() );				\
-	meshBuilder.TexCoord4fv( v, 2, vecP2.Base() );				\
-	meshBuilder.TexCoord4fv( v, 3, vecP3.Base() );				\
-	meshBuilder.Color4ub( v + 1, nRed, nGreen, nBlue, nAlpha );	\
-	meshBuilder.Position3f( v + 1, (t), u, 1 );					\
-	meshBuilder.TexCoord4fv( v + 1, 0, vecP0.Base() );			\
-	meshBuilder.TexCoord4fv( v + 1, 1, vecP1.Base() );			\
-	meshBuilder.TexCoord4fv( v + 1, 2, vecP2.Base() );			\
-	meshBuilder.TexCoord4fv( v + 1, 3, vecP3.Base() );			\
-	v += 2;
+#define OUTPUT_2SPLINE_VERTS( t, u )									\
+	meshBuilder.Color4ub( nRed, nGreen, nBlue, nAlpha );	\
+	meshBuilder.Position3f( (t), u, 0 );					\
+	meshBuilder.TexCoord4fv( 0, vecP0.Base() );				\
+	meshBuilder.TexCoord4fv( 1, vecP1.Base() );				\
+	meshBuilder.TexCoord4fv( 2, vecP2.Base() );				\
+	meshBuilder.TexCoord4fv( 3, vecP3.Base() );				\
+	meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 5>(); \
+	meshBuilder.Color4ub( nRed, nGreen, nBlue, nAlpha );	\
+	meshBuilder.Position3f( (t), u, 1 );					\
+	meshBuilder.TexCoord4fv( 0, vecP0.Base() );				\
+	meshBuilder.TexCoord4fv( 1, vecP1.Base() );				\
+	meshBuilder.TexCoord4fv( 2, vecP2.Base() );				\
+	meshBuilder.TexCoord4fv( 3, vecP3.Base() );				\
+	meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 5>(); 
 
-#define OUTPUT_SPLINE_QUAD( i, c )								\
-	meshBuilder.FastIndex( i, c );								\
-	meshBuilder.FastIndex( i + 1, c + 1 );						\
-	meshBuilder.FastIndex( i + 2, c + 2 );						\
-	meshBuilder.FastIndex( i + 3, c + 1 );						\
-	meshBuilder.FastIndex( i + 4, c + 3 );						\
-	meshBuilder.FastIndex( i + 5, c + 2 );						\
-	i += 6;														
 
 void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_t *pRenderCache, int nRenderCacheCount, const Vector &vCurrentViewForward, const Vector &vCurrentViewOrigin, C_RopeKeyframe::BuildRopeQueuedData_t *pBuildRopeQueuedData, CThreadFastMutex *pRopeDataMutex )
 {
 	VPROF_BUDGET( "CRopeManager::DrawRenderCache", VPROF_BUDGETGROUP_ROPES );
+	MEM_ALLOC_CREDIT();
 	
 	CThreadFastMutex dummyMutex;
 	if( pRopeDataMutex == NULL )
 		pRopeDataMutex = &dummyMutex;
+
+	// Check to see if we want to render the ropes.
+	if( !r_drawropes.GetBool() )
+	{
+		if( pBuildRopeQueuedData && (m_RopeQueuedRenderCaches.Count() != 0) )
+		{
+			m_RopeQueuedRenderCaches.Remove( m_RopeQueuedRenderCaches.Head() );
+		}
+
+		return;
+	}
 
 	if ( bShadowDepth && !m_pDepthWriteMaterial && g_pMaterialSystem )
 	{
@@ -311,11 +307,11 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 		pVMTKeyValues->SetInt( "$alphatest", 0 );
 		pVMTKeyValues->SetInt( "$nocull", 1 );
 		m_pDepthWriteMaterial = g_pMaterialSystem->FindProceduralMaterial( "__DepthWrite01", TEXTURE_GROUP_OTHER, pVMTKeyValues );
+		m_pDepthWriteMaterial->IncrementReferenceCount();
 	}
 	CMatRenderContextPtr pRenderContext( materials );
 
 	// UNDONE: needs to use the queued data
-	do
 	{
 		AUTO_LOCK_FM( *pRopeDataMutex );
 		int defaultSubdiv = rope_subdiv.GetInt();
@@ -342,7 +338,7 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 			IMaterial *pMaterial = bShadowDepth ? g_pSplineCableShadowdepth : pRenderCache[iRenderCache].m_pSolidMaterial;
 
 			// Need to make sure that all rope materials use the splinerope shader since there are a lot of assumptions about how the shader interfaces with this code.
-			AssertOnce( V_stricmp( pMaterial->GetShaderName(), "splinerope" ) == 0 );
+			Assert( V_stricmp( pMaterial->GetShaderName(), "splinerope" ) == 0 );
 
 			pRenderContext->Bind( pMaterial );
 
@@ -354,21 +350,12 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 			int meshVertCount = MIN(nTotalVerts, nMaxVertices);
 			int meshIndexCount = MIN(nTotalIndices, nMaxIndices);
 			meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, meshVertCount, meshIndexCount );
-			if ( meshBuilder.m_ActualVertexSize == 0 )
-			{
-				// We're likely in alt+tab, and since we're using fast vertex/index routines, we need to see if we're writing into valid vertex data
-				meshBuilder.End();
-				break;
-			}
-
 			int nCurIDX = 0;
 
 			int availableVerts = meshVertCount;
 			int availableIndices = meshIndexCount;
 			float flLastU = 1.0f;
 
-			int nVertices = 0;
-			int nIndices = 0;
 			for ( int iCache = 0; iCache < nCacheCount; ++iCache )
 			{
 				C_RopeKeyframe *pRope = pRenderCache[iRenderCache].m_aCache[iCache];
@@ -444,8 +431,6 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 					{
 						if ( ! nSegmentsAvailableInBuffer )
 						{
-							meshBuilder.AdvanceVerticesF<VTX_HAVEPOS | VTX_HAVECOLOR, 5>( nVertices );
-							meshBuilder.AdvanceIndices( nIndices );
 							meshBuilder.End();
 							pMesh->Draw();
 							nTotalVerts -= (meshVertCount - availableVerts);
@@ -453,12 +438,10 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 							meshVertCount = MIN(nTotalVerts, nMaxVertices);
 							meshIndexCount = MIN(nTotalIndices, nMaxIndices);
 							meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, meshVertCount, meshIndexCount );
-							nVertices = 0;
-							nIndices = 0;
 							availableVerts = meshVertCount;
 							availableIndices = meshIndexCount;
 							// copy the last emitted points
-							OUTPUT_2SPLINE_VERTS( nVertices, flT, flLastU );
+							OUTPUT_2SPLINE_VERTS( flT, flLastU );
 
 							nSegmentsAvailableInBuffer = MIN( ( availableVerts - 2 ) / nNumVerticesPerSegment,
 								availableIndices / nNumIndicesPerSegment );
@@ -473,12 +456,17 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 							nRed = FastFToC( (vColor0.x * omt) + (vColor1.x*flT) );
 							nGreen = FastFToC( (vColor0.y * omt) + (vColor1.y*flT) );
 							nBlue = FastFToC( (vColor0.z * omt) + (vColor1.z*flT) );
-							OUTPUT_2SPLINE_VERTS( nVertices, flT, flU );
+							OUTPUT_2SPLINE_VERTS( flT, flU );
 							flT += m_flTStep;
 							flU += flDU;
 							if ( ! bFirstPoint )
 							{
-								OUTPUT_SPLINE_QUAD( nIndices, nCurIDX );
+								meshBuilder.FastIndex( nCurIDX );
+								meshBuilder.FastIndex( nCurIDX+1 );
+								meshBuilder.FastIndex( nCurIDX+2 );
+								meshBuilder.FastIndex( nCurIDX+1 );
+								meshBuilder.FastIndex( nCurIDX+3 );
+								meshBuilder.FastIndex( nCurIDX+2 );
 								nCurIDX += 2;
 							}
 							bFirstPoint = false;
@@ -498,7 +486,7 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 
 							if ( nPnt < nParticles )
 							{
-								vecP3.AsVector3D() = pNode[nPnt].m_vPredicted;				
+								vecP3.AsVector3D() = pNode[nPnt].m_vPredicted;
 								nPnt++;
 							}
 							else
@@ -508,58 +496,25 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 								vecP3 -= vecP1;
 							}
 						}
-
 					} while( --nSegmentsToRender );
 
-					int nSegsToRender = pRope->m_RopePhysics.NumNodes()-1;
-					Vector vecRopeStart = pNode[0].m_vPredicted;
-					Vector vecRopeEnd = pNode[nSegsToRender].m_vPredicted;
-					float flDist = (vecRopeStart - vecRopeEnd).Length();
-					float flMaxDist = r_ropes_holiday_max_dist_to_draw.GetFloat();
-					if ( GetDetailController() )
-						flMaxDist = GetDetailController()->m_flFadeEndDist.Get();
-
-					if ( flDist < flMaxDist )
-					{
-						for ( int nSeg = 1; nSeg < nSegsToRender; ++nSeg )
-						{
-							CEffectData data;
-							if ( RopeManager()->IsHolidayLightMode() &&
-								 pRope->m_ropeType == ROPE_TYPE_DEFAULT &&
-								 pRope->m_iDefaultRopeMaterialModelIndex == pRope->m_iRopeMaterialModelIndex &&
-								 pRope->m_RopePhysics.NumNodes() >= 5 &&
-								 m_RopeQueuedRenderCaches.Count() == 1 &&
-								 r_rope_holiday_light_scale.GetFloat() > 0.0f )
-							{
-								int xy = ( int )( pNode[nSeg].m_vPredicted.x + pNode[nSeg].m_vPredicted.y );
-								data.m_nMaterial = xy;
-								int z = ( int )pNode[nSeg].m_vPredicted.z;
-								data.m_nHitBox = ( z << 8 );
-								data.m_flScale = r_rope_holiday_light_scale.GetFloat();
-								data.m_vOrigin = pNode[nSeg].m_vPredicted;
-								{
-									AUTO_LOCK( g_RopeDelayedEffects.m_mtx );
-									g_RopeDelayedEffects.m_arrEffects.AddToTail( data );
-								}
-							}
-						}
-					}
-
 					// output last piece
-					OUTPUT_2SPLINE_VERTS( nVertices, 1.0, flU );
-					OUTPUT_SPLINE_QUAD( nIndices, nCurIDX );
+					OUTPUT_2SPLINE_VERTS( 1.0, flU );
+					meshBuilder.FastIndex( nCurIDX );
+					meshBuilder.FastIndex( nCurIDX+1 );
+					meshBuilder.FastIndex( nCurIDX+2 );
+					meshBuilder.FastIndex( nCurIDX+1 );
+					meshBuilder.FastIndex( nCurIDX+3 );
+					meshBuilder.FastIndex( nCurIDX+2 );
 					nCurIDX += 4;
 					flLastU = flU;
 				}
 			}
 
-			meshBuilder.AdvanceVerticesF<VTX_HAVEPOS | VTX_HAVECOLOR, 5>( nVertices );
-			meshBuilder.AdvanceIndices( nIndices );
 			meshBuilder.End();
 			pMesh->Draw();
 		}
 	}
-	while( false ); //wrap in a single execution loop for bail out scenarios
 
 	m_RopeQueuedRenderCaches_Mutex.Lock();
 	if( pBuildRopeQueuedData && (m_RopeQueuedRenderCaches.Count() != 0) )
@@ -576,7 +531,7 @@ ConVar r_queued_ropes( "r_queued_ropes", "1" );
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CRopeManager::DrawRenderCache( IMatRenderContext *pRenderContext, bool bShadowDepth )
+void CRopeManager::DrawRenderCache( bool bShadowDepth )
 {
 	int iRenderCacheCount = m_aRenderCache.Count();
 
@@ -590,6 +545,7 @@ void CRopeManager::DrawRenderCache( IMatRenderContext *pRenderContext, bool bSha
 	Vector vForward = CurrentViewForward();
 	Vector vOrigin = CurrentViewOrigin();
 
+	CMatRenderContextPtr pRenderContext(materials);
 	ICallQueue *pCallQueue;
 	if( r_queued_ropes.GetBool() && (pCallQueue = pRenderContext->GetCallQueue()) != NULL )
 	{
@@ -683,12 +639,6 @@ void CRopeManager::DrawRenderCache( IMatRenderContext *pRenderContext, bool bSha
 
 		Assert( ((void *)pVectorWrite == (void *)(((uint8 *)pMemory) + iMemoryNeeded)) && ((void *)pWriteRopeQueuedData == (void *)pVectorDataStart));		
 		pCallQueue->QueueCall( this, &CRopeManager::DrawRenderCache_NonQueued, bShadowDepth, pRenderCachesStart, iRenderCacheCount, vForward, vOrigin, pBuildRopeQueuedDataStart, pRopeDataMutex );
-
-// 		if ( IsHolidayLightMode() )
-// 		{
-// 			// With holiday lights we need to also build the ropes non-queued without rendering them
-// 			DrawRenderCache_NonQueued( bShadowDepth, m_aRenderCache.Base(), iRenderCacheCount, vForward, vOrigin, NULL, NULL );
-// 		}
 	}
 	else
 	{
@@ -696,19 +646,6 @@ void CRopeManager::DrawRenderCache( IMatRenderContext *pRenderContext, bool bSha
 	}
 }
 
-bool CRopeManager::IsHolidayLightMode( void )
-{
-	if ( CSGameRules() && CSGameRules()->IsPlayingSurvival() )
-		return false;
-
-	bool bDrawHolidayLights = false;
-	return bDrawHolidayLights;
-}
-
-int CRopeManager::GetHolidayLightStyle( void )
-{
-	return r_ropes_holiday_lights_type.GetInt();
-}
 
 void CRopeManager::RemoveRopeFromQueuedRenderCaches( C_RopeKeyframe *pRope )
 {
@@ -786,8 +723,7 @@ void C_RopeKeyframe::CPhysicsDelegate::GetNodeForces( CSimplePhysics::CNode *pNo
 
 	if( !m_pKeyframe->m_LinksTouchingSomething[iNode] && m_pKeyframe->m_bApplyWind)
 	{
-		Vector vecWindVel;
-		GetWindspeedAtTime(gpGlobals->curtime, vecWindVel);
+		Vector vecWindVel = GetWindspeedAtLocation( m_pKeyframe->GetAbsOrigin() );
 		if ( vecWindVel.LengthSqr() > 0 )
 		{
 			Vector vecWindAccel;
@@ -944,7 +880,7 @@ C_RopeKeyframe::C_RopeKeyframe()
 	m_bPhysicsInitted = false;
 	m_RopeFlags = 0;
 	m_TextureHeight = 1;
-	m_hStartPoint = m_hEndPoint = INVALID_EHANDLE;
+	m_hStartPoint = m_hEndPoint = NULL;
 	m_iStartAttachment = m_iEndAttachment = 0;
 	m_vColorMod.Init( 1, 1, 1 );
 	m_nLinksTouchingSomething = 0;
@@ -959,8 +895,6 @@ C_RopeKeyframe::C_RopeKeyframe()
 	m_flCurScroll = m_flScrollSpeed = 0;
 	m_TextureScale = 4;	// 4:1
 	m_vecImpulse.Init();
-
-	m_ropeType = ROPE_TYPE_DEFAULT;
 
 	g_Ropes.AddToTail( this );
 }
@@ -981,8 +915,7 @@ C_RopeKeyframe* C_RopeKeyframe::Create(
 	float ropeWidth,
 	const char *pMaterialName,
 	int numSegments,
-	int ropeFlags,
-	rope_type ropeType
+	int ropeFlags
 	)
 {
 	C_RopeKeyframe *pRope = new C_RopeKeyframe;
@@ -1006,7 +939,6 @@ C_RopeKeyframe* C_RopeKeyframe::Create(
 	pRope->m_Width = ropeWidth;
 	pRope->m_nSegments = clamp( numSegments, 2, ROPE_MAX_SEGMENTS );
 	pRope->m_RopeFlags = ropeFlags;
-	pRope->m_ropeType = ropeType;
 
 	pRope->FinishInit( pMaterialName );
 	return pRope;
@@ -1081,11 +1013,6 @@ void C_RopeKeyframe::SetRopeFlags( int flags )
 	UpdateVisibility();
 }
 
-void C_RopeKeyframe::AddRopeFlags( int flags )
-{
-	m_RopeFlags |= flags;
-	UpdateVisibility();
-}
 	
 int C_RopeKeyframe::GetRopeFlags() const
 {
@@ -1306,10 +1233,6 @@ void C_RopeKeyframe::ClientThink()
 	m_bEndPointAttachmentPositionsDirty = true;
 	m_bEndPointAttachmentAnglesDirty = true;
 	
-	// update the holiday lights here even if they aren't simulated
-	if ( m_ropeType == ROPE_TYPE_DEFAULT )
-		UpdateHolidayLights();
-
 	if( !InitRopePhysics() ) // init if not already
 		return;
 
@@ -1394,7 +1317,7 @@ bool C_RopeKeyframe::ShouldDraw()
 	if( !(m_RopeFlags & ROPE_SIMULATE) )
 		return false;
 
-	if ( !IsGameConsole() )
+	if ( !IsX360() )
 	{
 		CPULevel_t nCPULevel = GetCPULevel();
 		bool bNoDraw = ( GetMinCPULevel() && GetMinCPULevel()-1 > nCPULevel );
@@ -1708,6 +1631,13 @@ bool C_RopeKeyframe::CalculateEndPointAttachment( C_BaseEntity *pEnt, int iAttac
 	if( !pEnt )
 		return false;
 
+	// TERROR: allow NULL pAngles again
+	QAngle tmpAngles;
+	if ( !pAngles )
+	{
+		pAngles = &tmpAngles;
+	}
+
 	if ( m_RopeFlags & ROPE_PLAYER_WPN_ATTACH )
 	{
 		C_BasePlayer *pPlayer = ToBasePlayer( pEnt );
@@ -1721,6 +1651,35 @@ bool C_RopeKeyframe::CalculateEndPointAttachment( C_BaseEntity *pEnt, int iAttac
 			if ( pAngles )
 				return pModel->GetAttachment( iAttachment, vPos, *pAngles );
 			return pModel->GetAttachment( iAttachment, vPos );
+		}
+	}
+	else if( m_RopeFlags & ROPE_TONGUE_ATTACH )
+	{
+		if( pEnt == m_hStartPoint )
+		{
+			// The tonguer
+			C_BasePlayer *pPlayer = ToBasePlayer( pEnt );
+			if ( pPlayer )
+			{
+				int iAttachment = pPlayer->LookupAttachment( "smoker_mouth" );
+				return pPlayer->GetAttachment( iAttachment, vPos, *pAngles );
+			}
+		}
+		else
+		{
+			// The tonguee
+			C_BasePlayer *pPlayer = ToBasePlayer( pEnt );
+			if ( pPlayer )
+			{
+				if ( UTIL_IsLowViolence() )
+				{
+					int iAttachment = pPlayer->LookupAttachment( "medkit" );
+					return pPlayer->GetAttachment( iAttachment, vPos, *pAngles );
+				}
+
+				int iAttachment = pPlayer->LookupAttachment( "survivor_neck" );
+				return pPlayer->GetAttachment( iAttachment, vPos, *pAngles );
+			}
 		}
 	}
 
@@ -1779,22 +1738,6 @@ bool C_RopeKeyframe::GetEndPointAttachment( int iPt, Vector &vPos, QAngle &angle
 	return true;
 }
 
-void C_RopeKeyframe::UpdateHolidayLights( void )
-{
-	if ( !RopeManager()->IsHolidayLightMode() )
-		return;
-
-	if ( ( gpGlobals->curtime != g_RopeDelayedEffects.m_flTimeProcessedOnMainThread ) && g_RopeDelayedEffects.m_arrEffects.Count() )
-	{
-		g_RopeDelayedEffects.m_flTimeProcessedOnMainThread = gpGlobals->curtime;
-		AUTO_LOCK( g_RopeDelayedEffects.m_mtx );
-		FOR_EACH_VEC( g_RopeDelayedEffects.m_arrEffects, iEffect )
-		{
-			DispatchEffect( "CS_HolidayLight", g_RopeDelayedEffects.m_arrEffects[iEffect] );
-		}
-		g_RopeDelayedEffects.m_arrEffects.RemoveAll();
-	}
-}
 
 void C_RopeKeyframe::CalcLightValues()
 {

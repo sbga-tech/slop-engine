@@ -9,14 +9,13 @@
 #include "basecombatweapon_shared.h"
 #include "baseviewmodel_shared.h"
 #include "particles_new.h"
+#include "clientterrorplayer.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 ConVar r_drawtracers( "r_drawtracers", "1", FCVAR_CHEAT );
-ConVar r_drawtracers_firstperson( "r_drawtracers_firstperson", "1", FCVAR_ARCHIVE | FCVAR_RELEASE, "Toggle visibility of first person weapon tracers" );
-ConVar r_drawtracers_movetonotintersect( "r_drawtracers_movetonotintersect", "1", FCVAR_CHEAT, "" );
-extern ConVar cl_righthand;
+ConVar r_drawtracers_firstperson( "r_drawtracers_firstperson", "1" );
 void FormatViewModelAttachment( C_BasePlayer *pPlayer, Vector &vOrigin, bool bInverse );
 
 #define	TRACER_SPEED			5000 
@@ -49,9 +48,11 @@ Vector GetTracerOrigin( const CEffectData &data )
 			return vecStart;
 #endif
 
+		// TERROR:
 		FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
 		{
 			ACTIVE_SPLITSCREEN_PLAYER_GUARD( hh );		
+			C_BasePlayer *localOrInEyePlayer = C_TerrorPlayer::GetLocalOrInEyeTerrorPlayer();
 
 			C_BaseCombatWeapon *pWpn = ToBaseCombatWeapon( pEnt );
 			if ( pWpn && pWpn->IsCarriedByLocalPlayer() )
@@ -59,6 +60,16 @@ Vector GetTracerOrigin( const CEffectData &data )
 				C_BasePlayer *player = ToBasePlayer( pWpn->GetOwner() );
 
 				pViewModel = player ? player->GetViewModel( 0 ) : NULL;
+				if ( pViewModel )
+				{
+					// Get the viewmodel and use it instead
+					pRenderable = pViewModel;
+					break;
+				}
+			}
+			else if ( pWpn && pWpn->GetOwner() == localOrInEyePlayer )
+			{
+				pViewModel = localOrInEyePlayer ? localOrInEyePlayer->GetViewModel( 0 ) : NULL;
 				if ( pViewModel )
 				{
 					// Get the viewmodel and use it instead
@@ -74,6 +85,7 @@ Vector GetTracerOrigin( const CEffectData &data )
 			DevMsg( "GetTracerOrigin: Couldn't find attachment %d on model %s\n", iAttachment, 
 				modelinfo->GetModelName( pRenderable->GetModel() ) );
 		}
+
 	}
 
 	return vecStart;
@@ -138,8 +150,6 @@ DECLARE_CLIENT_EFFECT_END()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-static int s_nWeaponTracerIndex;
-
 void ParticleTracerCallback( const CEffectData &data )
 {
 	if ( !C_BasePlayer::HasAnyLocalPlayer() )
@@ -148,53 +158,34 @@ void ParticleTracerCallback( const CEffectData &data )
 	if ( !r_drawtracers.GetBool() )
 		return;
 
-	C_BaseEntity *pEntity = data.GetEntity();
-	C_BasePlayer *pPlayer = NULL;
-	C_BaseViewModel *pViewModel = ToBaseViewModel(pEntity);
-	if ( pEntity )
+	if ( !r_drawtracers_firstperson.GetBool() )
 	{
-		pPlayer = dynamic_cast<C_BasePlayer*>( pEntity );
-		if ( pPlayer && !pViewModel )
-			pViewModel = pPlayer->GetViewModel( 0 );
-
-		if ( !r_drawtracers_firstperson.GetBool() && pPlayer )
-		{	
-			if ( pViewModel )
-				return;
-		}
+		C_BaseViewModel *pViewModel = ToBaseViewModel(data.GetEntity());
+		if ( pViewModel )
+			return;
 	}
-
-	int nParticleIndex = (data.m_nHitBox > 1) ? data.m_nHitBox : s_nWeaponTracerIndex;
+	
 	Vector vecEnd;
 	// Grab the data
-	
+	C_BaseEntity *pEntity = data.GetEntity();
+	C_BaseViewModel *pViewModel = ToBaseViewModel(pEntity);
 	C_BaseCombatWeapon *pWpn = (pEntity) ? pEntity->MyCombatWeaponPointer() : NULL;
-	if ( (!pWpn && !pViewModel) || !(data.m_fFlags & TRACER_FLAG_USEATTACHMENT) )
+	if ( !pWpn && !pViewModel )
 	{
 		Vector vecStart = GetTracerOrigin( data );
 		vecEnd = data.m_vOrigin;
 
-		// if the tracer visually hits anything that it should not, we move the tracer to almost match the bullet trace itself
-		if ( r_drawtracers_movetonotintersect.GetBool() )
+		if ( data.entindex() && C_BasePlayer::IsLocalPlayer( pEntity ) )
 		{
-			trace_t tr;
-			Vector traceEnd = vecStart * 0.1f + vecEnd * 0.9f;
-			UTIL_TraceLine( vecStart, traceEnd, MASK_SHOT, pEntity, COLLISION_GROUP_PROJECTILE, &tr );
-			if ( tr.fraction != 1.0f && pPlayer )
-			{
-				vecStart = pPlayer->EyePosition();
+			ACTIVE_SPLITSCREEN_PLAYER_GUARD( pEntity );
+			QAngle	vangles;
+			Vector	vforward, vright, vup;
 
-				ACTIVE_SPLITSCREEN_PLAYER_GUARD( pPlayer );
-				QAngle	vangles;
-				Vector	vforward, vright, vup;
+			engine->GetViewAngles( vangles );
+			AngleVectors( vangles, &vforward, &vright, &vup );
 
-				engine->GetViewAngles( vangles );
-				AngleVectors( vangles, &vforward, &vright, &vup );
-
-				VectorMA( vecStart, cl_righthand.GetBool() ? 2.5 : -2.5, vright, vecStart );
-				VectorMA( vecStart, 10, vforward, vecStart );
-				vecStart[2] -= 2.5f;
-			}
+			VectorMA( data.m_vStart, 4, vright, vecStart );
+			vecStart[2] -= 0.5f;
 		}
 
 		// Create the particle effect
@@ -202,7 +193,7 @@ void ParticleTracerCallback( const CEffectData &data )
 		Vector vecToEnd = vecEnd - vecStart;
 		VectorNormalize(vecToEnd);
 		VectorAngles( vecToEnd, vecAngles );
-		DispatchParticleEffect( nParticleIndex, vecStart, vecEnd, vecAngles );
+		DispatchParticleEffect( data.m_nEffectIndex, vecStart, vecEnd, vecAngles );
 	}
 	else
 	{
@@ -216,12 +207,7 @@ void ParticleTracerCallback( const CEffectData &data )
 			FormatViewModelAttachment( pPlayer, vecStart, true );
 		}
 
-		// if the tracer visually hits anything that it should not, just don't do the tracer
-		trace_t tr;
-		UTIL_TraceLine( vecStart, vecEnd, MASK_VISIBLE, pEntity, COLLISION_GROUP_DEBRIS, &tr );
-		if ( tr.fraction == 1.0f )
-			DispatchParticleEffect( nParticleIndex, vecStart, vecEnd, dummy );
-		
+		DispatchParticleEffect( data.m_nEffectIndex, vecStart, vecEnd, dummy );
 	}
 
 	if ( data.m_fFlags & TRACER_FLAG_WHIZ )
@@ -231,10 +217,8 @@ void ParticleTracerCallback( const CEffectData &data )
 	}
 }
 
-DECLARE_CLIENT_EFFECT_BEGIN( ParticleTracer, ParticleTracerCallback );
-	PRECACHE_INDEX( PARTICLE_SYSTEM, "weapon_tracers", s_nWeaponTracerIndex )
+DECLARE_CLIENT_EFFECT_BEGIN( ParticleTracer, ParticleTracerCallback )
 DECLARE_CLIENT_EFFECT_END()
-
 
 //-----------------------------------------------------------------------------
 // Purpose: 

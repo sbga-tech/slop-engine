@@ -12,7 +12,7 @@
 
 
 #include "rangecheckedvar.h"
-#include "tier1/lerp_functions.h"
+#include "lerp_functions.h"
 
 #ifdef CLIENT_DLL
 class C_BaseAnimatingOverlay;
@@ -42,7 +42,6 @@ public:
 	void SetPrevCycle( float flCycle );
 	void SetPlaybackRate( float flPlaybackRate );
 	void SetWeight( float flWeight );
-	void SetWeightDeltaRate( float flDelta );
 
 	int   GetOrder() const;
 	int   GetSequence( ) const;
@@ -50,30 +49,16 @@ public:
 	float GetPrevCycle( ) const;
 	float GetPlaybackRate( ) const;
 	float GetWeight( ) const;
-	float GetWeightDeltaRate( ) const;
-
-#ifdef CLIENT_DLL
-	// If the weights, cycle or sequence #s changed due to interpolation then 
-	//  we'll need to recompute the bbox
-	int GetInvalidatePhysicsBits() const;
-	void SetInvalidatePhysicsBits( int iBit ) { m_nInvalidatePhysicsBits = iBit; }
-#endif
 
 public:
 	float	m_flLayerAnimtime;
 	float	m_flLayerFadeOuttime;
-
-	// dispatch flags
-	CStudioHdr	*m_pDispatchedStudioHdr;
-	int		m_nDispatchedSrc;
-	int		m_nDispatchedDst;
 
 private:
 	int		m_nOrder;
 	CRangeCheckedVar<int, -1, 65535, 0>		m_nSequence;
 	CRangeCheckedVar<float, -2, 2, 0>		m_flPrevCycle;
 	CRangeCheckedVar<float, -5, 5, 0>		m_flWeight;
-	CRangeCheckedVar<float, -5, 5, 0>		m_flWeightDeltaRate;
 
 	// used for automatic crossfades between sequence changes
 	CRangeCheckedVar<float, -50, 50, 1>		m_flPlaybackRate;
@@ -81,16 +66,14 @@ private:
 
 #ifdef CLIENT_DLL
 	C_BaseAnimatingOverlay	*m_pOwner;
-	int					m_nInvalidatePhysicsBits;
 #endif
 
 	friend class C_BaseAnimatingOverlay;
 	friend C_AnimationLayer LoopingLerp( float flPercent, C_AnimationLayer& from, C_AnimationLayer& to );
 	friend C_AnimationLayer Lerp( float flPercent, const C_AnimationLayer& from, const C_AnimationLayer& to );
-	friend C_AnimationLayer LoopingLerp_Hermite( const C_AnimationLayer& current, float flPercent, C_AnimationLayer& prev, C_AnimationLayer& from, C_AnimationLayer& to );
-	friend C_AnimationLayer Lerp_Hermite( const C_AnimationLayer& current, float flPercent, const C_AnimationLayer& prev, const C_AnimationLayer& from, const C_AnimationLayer& to );
+	friend C_AnimationLayer LoopingLerp_Hermite( float flPercent, C_AnimationLayer& prev, C_AnimationLayer& from, C_AnimationLayer& to );
+	friend C_AnimationLayer Lerp_Hermite( float flPercent, const C_AnimationLayer& prev, const C_AnimationLayer& from, const C_AnimationLayer& to );
 	friend void Lerp_Clamp( C_AnimationLayer &val );
-	friend int CheckForSequenceBoxChanges( const C_AnimationLayer& newLayer, const C_AnimationLayer& oldLayer );
 };
 
 #ifdef CLIENT_DLL
@@ -102,11 +85,7 @@ inline C_AnimationLayer::C_AnimationLayer()
 {
 #ifdef CLIENT_DLL
 	m_pOwner = NULL;
-	m_nInvalidatePhysicsBits = 0;
 #endif
-	m_pDispatchedStudioHdr = NULL;
-	m_nDispatchedSrc = ACT_INVALID;
-	m_nDispatchedDst = ACT_INVALID;
 
 	Reset();
 }
@@ -140,11 +119,6 @@ FORCEINLINE void C_AnimationLayer::SetPlaybackRate( float flPlaybackRate )
 	m_flPlaybackRate = flPlaybackRate;
 }
 
-FORCEINLINE void C_AnimationLayer::SetWeightDeltaRate( float flDelta )
-{
-	m_flWeightDeltaRate = flDelta;
-}
-
 FORCEINLINE int	C_AnimationLayer::GetSequence( ) const
 {
 	return m_nSequence;
@@ -168,11 +142,6 @@ FORCEINLINE float C_AnimationLayer::GetPlaybackRate( ) const
 FORCEINLINE float C_AnimationLayer::GetWeight( ) const
 {
 	return m_flWeight;
-}
-
-FORCEINLINE float C_AnimationLayer::GetWeightDeltaRate( ) const
-{
-	return m_flWeightDeltaRate;
 }
 
 FORCEINLINE int C_AnimationLayer::GetOrder() const
@@ -206,17 +175,11 @@ inline float C_AnimationLayer::GetFadeout( float flCurTime )
 	return s;
 }
 
-#ifdef CLIENT_DLL
-FORCEINLINE int C_AnimationLayer::GetInvalidatePhysicsBits() const
-{
-	return m_nInvalidatePhysicsBits;
-}
-#endif
 
 inline C_AnimationLayer LoopingLerp( float flPercent, C_AnimationLayer& from, C_AnimationLayer& to )
 {
 #ifdef CLIENT_DLL
-	Assert( from.GetOwner() == to.GetOwner() );
+	Assert( !from.GetOwner() && !to.GetOwner() );
 #endif
 
 	C_AnimationLayer output;
@@ -229,16 +192,13 @@ inline C_AnimationLayer LoopingLerp( float flPercent, C_AnimationLayer& from, C_
 
 	output.m_flLayerAnimtime = to.m_flLayerAnimtime;
 	output.m_flLayerFadeOuttime = to.m_flLayerFadeOuttime;
-#ifdef CLIENT_DLL
-	output.SetOwner( to.GetOwner() );
-#endif
 	return output;
 }
 
 inline C_AnimationLayer Lerp( float flPercent, const C_AnimationLayer& from, const C_AnimationLayer& to )
 {
 #ifdef CLIENT_DLL
-	Assert( from.GetOwner() == to.GetOwner() );
+	Assert( !from.GetOwner() && !to.GetOwner() );
 #endif
 
 	C_AnimationLayer output;
@@ -251,90 +211,54 @@ inline C_AnimationLayer Lerp( float flPercent, const C_AnimationLayer& from, con
 
 	output.m_flLayerAnimtime = to.m_flLayerAnimtime;
 	output.m_flLayerFadeOuttime = to.m_flLayerFadeOuttime;
-#ifdef CLIENT_DLL
-	output.SetOwner( to.GetOwner() );
-#endif
 	return output;
 }
 
-inline int CheckForSequenceBoxChanges( const C_AnimationLayer& newLayer, const C_AnimationLayer& oldLayer )
-{
-	int nChangeFlags = 0;
-
-	bool bOldIsZero = ( oldLayer.GetWeight() == 0.0f );
-	bool bNewIsZero = ( newLayer.GetWeight() == 0.0f );
-
-	if ( ( newLayer.GetSequence() != oldLayer.GetSequence() ) ||
-		 ( bNewIsZero != bOldIsZero ) ) 
-	{
-		nChangeFlags |= SEQUENCE_CHANGED | BOUNDS_CHANGED;
-	}
-
-	if ( newLayer.GetCycle() != oldLayer.GetCycle() )
-	{
-		nChangeFlags |= ANIMATION_CHANGED;
-	}
-
-	if ( newLayer.GetOrder() != oldLayer.GetOrder() )
-	{
-		nChangeFlags |= BOUNDS_CHANGED;
-	}
-
-	return nChangeFlags;
-}
-
-inline C_AnimationLayer LoopingLerp_Hermite( const C_AnimationLayer& current, float flPercent, C_AnimationLayer& prev, C_AnimationLayer& from, C_AnimationLayer& to )
+inline C_AnimationLayer LoopingLerp_Hermite( float flPercent, C_AnimationLayer& prev, C_AnimationLayer& from, C_AnimationLayer& to )
 {
 #ifdef CLIENT_DLL
-	Assert( prev.GetOwner() == from.GetOwner() );
-	Assert( from.GetOwner() == to.GetOwner() );
+	Assert( !prev.GetOwner() && !from.GetOwner() && !to.GetOwner() );
 #endif
 
 	C_AnimationLayer output;
 
 	output.m_nSequence = to.m_nSequence;
-	output.m_flCycle = LoopingLerp_Hermite( (float)current.m_flCycle, flPercent, (float)prev.m_flCycle, (float)from.m_flCycle, (float)to.m_flCycle );
+	output.m_flCycle = LoopingLerp_Hermite( flPercent, (float)prev.m_flCycle, (float)from.m_flCycle, (float)to.m_flCycle );
 	output.m_flPrevCycle = to.m_flPrevCycle;
 	output.m_flWeight = Lerp( flPercent, from.m_flWeight, to.m_flWeight );
 	output.m_nOrder = to.m_nOrder;
 
 	output.m_flLayerAnimtime = to.m_flLayerAnimtime;
 	output.m_flLayerFadeOuttime = to.m_flLayerFadeOuttime;
-
-#ifdef CLIENT_DLL
-	output.SetOwner( to.GetOwner() );
-	output.m_nInvalidatePhysicsBits = CheckForSequenceBoxChanges( output, current );
-#endif
 	return output;
 }
 
 // YWB:  Specialization for interpolating euler angles via quaternions...
-inline C_AnimationLayer Lerp_Hermite( const C_AnimationLayer& current, float flPercent, const C_AnimationLayer& prev, const C_AnimationLayer& from, const C_AnimationLayer& to )
+inline C_AnimationLayer Lerp_Hermite( float flPercent, const C_AnimationLayer& prev, const C_AnimationLayer& from, const C_AnimationLayer& to )
 {
 #ifdef CLIENT_DLL
-	Assert( prev.GetOwner() == from.GetOwner() );
-	Assert( from.GetOwner() == to.GetOwner() );
+	Assert( !prev.GetOwner() && !from.GetOwner() && !to.GetOwner() );
 #endif
 
 	C_AnimationLayer output;
 
 	output.m_nSequence = to.m_nSequence;
-	output.m_flCycle = Lerp_Hermite( (float)current.m_flCycle, flPercent, (float)prev.m_flCycle, (float)from.m_flCycle, (float)to.m_flCycle );
+	output.m_flCycle = Lerp_Hermite( flPercent, prev.m_flCycle, from.m_flCycle, to.m_flCycle );
 	output.m_flPrevCycle = to.m_flPrevCycle;
 	output.m_flWeight = Lerp( flPercent, from.m_flWeight, to.m_flWeight );
 	output.m_nOrder = to.m_nOrder;
 
 	output.m_flLayerAnimtime = to.m_flLayerAnimtime;
 	output.m_flLayerFadeOuttime = to.m_flLayerFadeOuttime;
-#ifdef CLIENT_DLL
-	output.SetOwner( to.GetOwner() );
- 	output.m_nInvalidatePhysicsBits = CheckForSequenceBoxChanges( output, current );
-#endif
 	return output;
 }
 
 inline void Lerp_Clamp( C_AnimationLayer &val )
 {
+#ifdef CLIENT_DLL
+	Assert( !val.GetOwner() );
+#endif
+
 	Lerp_Clamp( val.m_nSequence );
 	Lerp_Clamp( val.m_flCycle );
 	Lerp_Clamp( val.m_flPrevCycle );

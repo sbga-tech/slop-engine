@@ -11,13 +11,12 @@
 #pragma once
 #endif
 
-#include <vgui_controls/Frame.h>
-#include <vgui_controls/Button.h>
+#include <vgui_controls/frame.h>
+#include <vgui_controls/button.h>
 
 #include <game/client/iviewport.h>
-#include "GameEventListener.h"
 
-#include <vgui/KeyCode.h>
+#include <vgui/keycode.h>
 #include <utlvector.h>
 
 namespace vgui
@@ -27,18 +26,10 @@ namespace vgui
 }
 class TeamFortressViewport;
 
-
 //-----------------------------------------------------------------------------
 // Purpose: Displays the team menu
 //-----------------------------------------------------------------------------
-//=============================================================================
-// HPE_BEGIN:
-// [Forrest] Added CGameEventListener for hooking cs_match_end_restart.
-//=============================================================================
-class CTeamMenu : public vgui::Frame, public IViewPortPanel, public CGameEventListener
-//=============================================================================
-// HPE_END
-//=============================================================================
+class CTeamMenu : public vgui::Frame, public IViewPortPanel
 {
 private:
 	DECLARE_CLASS_SIMPLE( CTeamMenu, vgui::Frame );
@@ -58,19 +49,10 @@ public:
 	// both vgui::Frame and IViewPortPanel define these, so explicitly define them here as passthroughs to vgui
 	vgui::VPANEL GetVPanel( void ) { return BaseClass::GetVPanel(); }
   	virtual bool IsVisible() { return BaseClass::IsVisible(); }
-	virtual void SetParent( vgui::VPANEL parent ) { BaseClass::SetParent( parent ); }
-
-	//=============================================================================
-	// HPE_BEGIN:
-	// [Forrest] For hooking cs_match_end_restart.
-	//=============================================================================
-	// IGameEventListener interface:
-	virtual void FireGameEvent( IGameEvent *event);
-	//=============================================================================
-	// HPE_END
-	//=============================================================================
-
-	virtual bool WantsBackgroundBlurred( void ) { return false; }
+	virtual void SetParent( vgui::VPANEL parent ) 
+	{ 
+		BaseClass::SetParent( parent );
+	}
 
 public:
 	

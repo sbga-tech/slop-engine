@@ -299,7 +299,7 @@ extern ConVar think_limit;
 void C_BaseEntity::PhysicsDispatchThink( BASEPTR thinkFunc )
 {
 	float thinkLimit = think_limit.GetFloat();
-	double startTime = 0.0;
+	float startTime = 0.0;
 
 	/*
 	// This doesn't apply on the client, really

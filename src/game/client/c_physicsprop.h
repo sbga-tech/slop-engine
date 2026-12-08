@@ -36,17 +36,27 @@ public:
 
 	virtual void OnDataChanged( DataUpdateType_t type );
 	virtual bool OnInternalDrawModel( ClientModelRenderInfo_t *pInfo );
-	bool GetPropDataAngles( const char *pKeyName, QAngle &vecAngles );
-	float GetCarryDistanceOffset( void );
-	void OnPreDataChanged( DataUpdateType_t updateType );
+
+	virtual bool IsPotentiallyUsable( void ) { return m_isCarryable; }
+
+	virtual int ObjectCaps( void );
+	virtual UsePriorityType GetUsePriority( C_BaseEntity *pActivator )
+	{
+		if ( m_isCarryable )
+			return USE_PRIORITY_NORMAL;
+
+		return USE_PRIORITY_LOW;
+	}
+	virtual bool IsAbleToGlow( void );
+
 protected:
 	// Networked vars.
 	bool m_bAwake;
 	bool m_bAwakeLastTime;
+	bool m_hasTankGlow;
+	bool m_isCarryable;
 	bool m_bCanUseStaticLighting;
-
-	Vector m_vecClientOrigin;
-	QAngle m_vecClientAngles;
+	int	m_spawnflags;
 };
 
 #endif // C_PHYSICSPROP_H 

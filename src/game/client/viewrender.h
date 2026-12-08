@@ -16,11 +16,6 @@
 #include "iviewrender.h"
 #include "view_shared.h"
 
-#if defined(_PS3)
-#include "buildrenderables_ps3.h"
-#endif
-#include "mathlib/volumeculler.h"
-#include "vstdlib/jobthread.h"
 
 //-----------------------------------------------------------------------------
 // Forward declarations
@@ -35,7 +30,6 @@ class CClientViewSetup;
 class CViewRender;
 struct ClientWorldListInfo_t;
 class C_BaseEntity;
-class CJob;
 
 #ifdef HL2_EPISODIC
 	class CStunEffect;
@@ -81,19 +75,9 @@ enum view_id_t
 	VIEW_INTRO_PLAYER = 5,
 	VIEW_INTRO_CAMERA = 6,
 	VIEW_SHADOW_DEPTH_TEXTURE = 7,
-	VIEW_SSAO = 8,
-	VIEW_3DSKYINREFLECTION = 9,
 	VIEW_ID_COUNT
 };
 view_id_t CurrentViewID();
-
-#if defined(_PS3)
-#define PASS_BUILDLISTS_PS3 (1<<0)
-#define PASS_DRAWLISTS_PS3  (1<<1)
-#else
-#define PASS_BUILDLISTS (1<<0)
-#define PASS_DRAWLISTS  (1<<1)
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Stored pitch drifting variables
@@ -108,24 +92,6 @@ public:
 };
 
 
-enum view_intersection_t
-{
-	VIEW_IS_ABOVE = 0,
-	VIEW_INTERSECTS,
-	VIEW_IS_BELOW
-};
-
-struct ViewPlaneWaterIntersection_t
-{
-	float m_flScreenIntersection;
-	view_intersection_t m_Intersection;
-
-	ViewPlaneWaterIntersection_t()
-	{
-		m_flScreenIntersection = 0;
-		m_Intersection = VIEW_IS_ABOVE;
-	}
-};
 
 //-----------------------------------------------------------------------------
 // 
@@ -185,14 +151,11 @@ struct WaterRenderInfo_t
 	bool m_bReflect : 1;
 	bool m_bRefract : 1;
 	bool m_bReflectEntities : 1;
-	bool m_bReflectOnlyMarkedEntities : 1;
 	bool m_bDrawWaterSurface : 1;
 	bool m_bOpaqueWater : 1;
-	bool m_bPseudoTranslucentWater : 1;
+	bool m_bReflectSkyboxOnly : 1;
 	bool m_bReflect2DSkybox : 1;
-	bool m_bReflect3DSkybox : 1;
-	bool m_bDoScissor;
-	float m_flScissorHeight;
+	float m_flWaterFogFar;
 };
 
 //-----------------------------------------------------------------------------
@@ -203,7 +166,7 @@ class CBase3dView : public CRefCounted<>,
 {
 	DECLARE_CLASS_NOBASE( CBase3dView );
 public:
-	explicit CBase3dView( CViewRender *pMainView );
+	CBase3dView( CViewRender *pMainView );
 
 	VPlane *		GetFrustum();
 	virtual int		GetDrawFlags() { return 0; }
@@ -242,62 +205,41 @@ class CRendering3dView : public CBase3dView
 {
 	DECLARE_CLASS( CRendering3dView, CBase3dView );
 public:
-	explicit CRendering3dView( CViewRender *pMainView );
+	CRendering3dView( CViewRender *pMainView );
 	virtual ~CRendering3dView() { ReleaseLists(); }
 
 	void Setup( const CViewSetup &setup );
 
 	// What are we currently rendering? Returns a combination of DF_ flags.
 	virtual int		GetDrawFlags();
+
 	virtual void	Draw() {};
 
 protected:
 
 	// Fog setup
-	void			EnableWorldFog( void );
+	void			EnableWorldFog( int nFogVolumeID = -1 );
 	void			SetFogVolumeState( const VisibleFogVolumeInfo_t &fogInfo, bool bUseHeightFog );
 
 	// Draw setup
-	void			SetupRenderablesList( int viewID, bool bFastEntityRendering = false, bool bDrawDepthViewNonCachedObjectsOnly = false );
+	void			SetupRenderablesList( int viewID );
 
 	// If iForceViewLeaf is not -1, then it uses the specified leaf as your starting area for setting up area portal culling.
 	// This is used by water since your reflected view origin is often in solid space, but we still want to treat it as though
 	// the first portal we're looking out of is a water portal, so our view effectively originates under the water.
 	void			BuildWorldRenderLists( bool bDrawEntities, int iForceViewLeaf = -1, bool bUseCacheIfEnabled = true, bool bShadowDepth = false, float *pReflectionWaterHeight = NULL );
 
-#if defined(_PS3)
-	void			SetupRenderablesList_PS3_Epilogue( void );
-
-	void			BuildWorldRenderLists_PS3_Epilogue( bool bShadowDepth );
-	void			BuildRenderableRenderLists_PS3_Epilogue( void );
-#else
-	void			BuildWorldRenderLists_Epilogue( bool bShadowDepth );
-	void			BuildRenderableRenderLists_Epilogue( int viewID );
-#endif
-
 	// Purpose: Builds render lists for renderables. Called once for refraction, once for over water
-	void			BuildRenderableRenderLists( int viewID, bool bFastEntityRendering = false, bool bDrawDepthViewNonCachedObjectsOnly = false );
+	void			BuildRenderableRenderLists( int viewID );
 
 	// More concise version of the above BuildRenderableRenderLists().  Called for shadow depth map rendering
 	void			BuildShadowDepthRenderableRenderLists();
 
-	void			DrawWorld( IMatRenderContext *pRenderContext, float waterZAdjust );
+	void			DrawWorld( float waterZAdjust );
 
 	// Draws all opaque/translucent renderables in leaves that were rendered
-	enum RenderablesRenderPath_t
-	{
-		RENDERABLES_RENDER_PATH_NORMAL							= 0,
-		RENDERABLES_RENDER_PATH_SHADOWDEPTH_DEFAULT				= ( 1 << 0 ),
-		RENDERABLES_RENDER_PATH_SHADOWDEPTH_BUILD_GEOCACHE		= ( 1 << 1 ),
-		RENDERABLES_RENDER_PATH_SHADOWDEPTH_USE_GEOCACHE		= ( 1 << 2 ),
-	};
-	void			DrawOpaqueRenderables( IMatRenderContext *pRenderContext, RenderablesRenderPath_t eRenderPath, ERenderDepthMode_t DepthMode, CUtlVector< CClientRenderablesList::CEntry * > *pDeferClippedOpaqueRenderables_Out, RenderGroup_t nGroup = RENDER_GROUP_OPAQUE );
-	void			DrawDeferredClippedOpaqueRenderables( IMatRenderContext *pRenderContext, RenderablesRenderPath_t eRenderPath, ERenderDepthMode_t DepthMode, CUtlVector< CClientRenderablesList::CEntry * > *pDeferClippedOpaqueRenderables );
+	void			DrawOpaqueRenderables( bool bShadowDepth );
 	void			DrawTranslucentRenderables( bool bInSkybox, bool bShadowDepth );
-
-#if defined( PORTAL )
-	void			DrawRecursivePortalViews( void );
-#endif
 
 	// Renders all translucent entities in the render list
 	void			DrawTranslucentRenderablesNoWorld( bool bInSkybox );
@@ -306,24 +248,17 @@ protected:
 	void			DrawNoZBufferTranslucentRenderables( void );
 
 	// Renders all translucent world surfaces in a particular set of leaves
-	void			DrawTranslucentWorldInLeaves( IMatRenderContext *pRenderContext, bool bShadowDepth );
-	void			DrawTranslucentWorldInLeaves( IMatRenderContext *pRenderContext, int iCurLeaf, int iFinalLeaf, int nEngineDrawFlags, bool bShadowDepth );
+	void			DrawTranslucentWorldInLeaves( bool bShadowDepth );
 
 	// Renders all translucent world + detail objects in a particular set of leaves
-	void			DrawTranslucentWorldAndDetailPropsInLeaves( IMatRenderContext *pRenderContext, int iCurLeaf, int iFinalLeaf, int nEngineDrawFlags, int &nDetailLeafCount, LeafIndex_t* pDetailLeafList, bool bShadowDepth );
+	void			DrawTranslucentWorldAndDetailPropsInLeaves( int iCurLeaf, int iFinalLeaf, int nEngineDrawFlags, int &nDetailLeafCount, LeafIndex_t* pDetailLeafList, bool bShadowDepth );
 
 	// Purpose: Computes the actual world list info based on the render flags
 	void			PruneWorldListInfo();
 
-	// Sets up automatic z-prepass on the 360 and PS/3. No-op on PC.
-	void			BeginConsoleZPass();
-	void			EndConsoleZPass();
-
-	void			RenderTransparentImmunityAlphaPlayers( void );
-
-	// Render the Survival Danger Zone
-	void			RenderDangerZone( void );
-	void			RenderDangerZoneProjection( void );
+	// Sets up automatic z-prepass on the 360. No-op on PC.
+	void			Begin360ZPass();
+	void			End360ZPass();
 
 #ifdef PORTAL
 	virtual bool	ShouldDrawPortals() { return true; }
@@ -336,17 +271,9 @@ protected:
 	int m_DrawFlags;
 	int m_ClearFlags;
 
-
 	IWorldRenderList *m_pWorldRenderList;
-
-#if defined( CSTRIKE15 ) && defined(_PS3)
-	CClientRenderablesList *m_pRenderablesList[ MAX_CONCURRENT_BUILDVIEWS ];
-	ClientWorldListInfo_t *m_pWorldListInfo[ MAX_CONCURRENT_BUILDVIEWS ];
-#else
-	CClientRenderablesList *m_pRenderables;
+	CClientRenderablesList *m_pRenderablesList;
 	ClientWorldListInfo_t *m_pWorldListInfo;
-#endif
-	
 	ViewCustomVisibility_t *m_pCustomVisibility;
 };
 
@@ -359,13 +286,11 @@ class CRenderExecutor
 {
 	DECLARE_CLASS_NOBASE( CRenderExecutor );
 public:
-
 	virtual void AddView( CRendering3dView *pView ) = 0;
-
 	virtual void Execute() = 0;
 
 protected:
-	explicit CRenderExecutor( CViewRender *pMainView ) : m_pMainView( pMainView ) {}
+	CRenderExecutor( CViewRender *pMainView ) : m_pMainView( pMainView ) {}
 	CViewRender *m_pMainView;
 };
 
@@ -377,254 +302,11 @@ class CSimpleRenderExecutor : public CRenderExecutor
 {
 	DECLARE_CLASS( CSimpleRenderExecutor, CRenderExecutor );
 public:
-	explicit CSimpleRenderExecutor( CViewRender *pMainView ) : CRenderExecutor( pMainView ) {}
+	CSimpleRenderExecutor( CViewRender *pMainView ) : CRenderExecutor( pMainView ) {}
 
 	void AddView( CRendering3dView *pView );
-
 	void Execute() {}
 };
-
-
-#if defined(_PS3)
-//-----------------------------------------------------------------------------
-// For the support of parallel view building jobs (BuildWorldLists, BuildRenderables, etc)
-// only current true implementation on PS3 to support SPU BuildWorld/BuildRenderables jobs
-//-----------------------------------------------------------------------------
-class CConcurrentViewBuilderPS3
-{
-public:
-
-	CConcurrentViewBuilderPS3();
-	~CConcurrentViewBuilderPS3() { Purge(); };
-
-	void Init( void );
-	void Purge( void );
-
-	// for supporting concurrent view building (BuildWorldLists, BuildRenderables, etc)
-	void ResetBuildViewID( void );
-
-	// get current view index
-	int	GetBuildViewID( void );
-
-	// call at the start of each view
-	void PushBuildView( void );
-	void PopBuildView( void );
-
-	void SyncViewBuilderJobs( void );
-
-	void SPUBuildRWJobsOn( bool jobOn )	{ m_bSPUBuildRWJobsOn = jobOn; };
-	bool IsSPUBuildRWJobsOn( void ) { return m_bSPUBuildRWJobsOn; };
-
-	int GetPassFlags( void ) { return m_passFlags; };
-	void SetPassFlags( int flags ) { m_passFlags = flags; };
-
-	IWorldRenderList *GetWorldRenderListElement( void );
-	void SetWorldRenderListElement( IWorldRenderList *pRenderList );
-
-	int GetDrawFlags( void ) { return m_drawFlags; };
-	void SetDrawFlags( int drawFlags ) { m_drawFlags = drawFlags; };
-
-	unsigned int GetVisFlags( void );
-	void SetVisFlags( unsigned int visFlags );
-
-	void CacheFrustumData( Frustum_t *pFrustum, Frustum_t *pAreaFrustum, void *pRenderAreaBits, int numArea, bool bViewerInSolidSpace );
-	void CacheBuildViewVolumeCuller( void *pVC );
-	void* GetBuildViewVolumeCuller( void );
-	Frustum_t *GetBuildViewFrustum( void );
-	Frustum_t *GetBuildViewAreaFrustum( void );
-	unsigned char *GetBuildViewRenderAreaBits( void );
-
-	int GetNumAreaFrustum( void );
-	Frustum_t *GetBuildViewAreaFrustumID( int frustumID );
-
-
-	void PushBuildRenderableJobs( void );
-
-private:
-
-	int						m_buildViewID;
-	int						m_nextFreeBuildViewID;
-
-	int*					m_pBuildViewStack;
-	int						m_buildViewStack[ MAX_CONCURRENT_BUILDVIEWS ];
-
-	int						m_passFlags;
-	int						m_drawFlags;
-	unsigned int			m_visFlags[ MAX_CONCURRENT_BUILDVIEWS ];
-
-
-	IWorldRenderList		*m_pWorldRenderListCache[ MAX_CONCURRENT_BUILDVIEWS ] ALIGN16;
-
-	// Frustum cache for Jobs
-	Frustum_t				m_gFrustum[MAX_CONCURRENT_BUILDVIEWS] ALIGN16;
-	CUtlVector<Frustum_t>	m_gAreaFrustum[MAX_CONCURRENT_BUILDVIEWS] ALIGN16;
-	unsigned char			m_gRenderAreaBits[MAX_CONCURRENT_BUILDVIEWS][32] ALIGN16;
-	bool					m_bViewerInSolidSpace[ MAX_CONCURRENT_BUILDVIEWS ] ALIGN16;
-
-	CVolumeCuller			m_volumeCullerCache[MAX_CONCURRENT_BUILDVIEWS] ALIGN16;
-
-	bool					m_bSPUBuildRWJobsOn;
-};
-
-extern CConcurrentViewBuilderPS3 g_viewBuilder;
-
-#else
-
-//-----------------------------------------------------------------------------
-// Cache all the data needed for a single view so that "BuildWorldList" and 
-// "BuildRenderablesList" jobs are thread safe
-// Also holds word/renderables lists and world/renderables jobs
-//-----------------------------------------------------------------------------
-class CConcurrentViewData
-{
-public:
-
-	void Init( void );
-	void Purge( void );
-
-	CVolumeCuller			m_volumeCuller;
-	Frustum_t				m_Frustum;
-	CUtlVector< Frustum_t, CUtlMemoryAligned< Frustum_t,16 > > m_AreaFrustums;
-	Frustum_t *				m_frustumList[MAX_MAP_AREAS];
-
-	// Lists
-
-	IWorldRenderList*		m_pWorldRenderList;
-	ClientWorldListInfo_t*	m_pWorldListInfo;
-	CClientRenderablesList*	m_pRenderablesList;
-
-	// Jobs
-
-	CJob*					m_pBuildWorldListJob;
-	CJob*					m_pBuildRenderablesListJob;
-	bool					m_bWaitForWorldList;
-};
-
-//-----------------------------------------------------------------------------
-// For the support of parallel view building jobs (BuildWorldLists, BuildRenderables, etc)
-//-----------------------------------------------------------------------------
-class CConcurrentViewBuilder
-{
-public:
-
-	CConcurrentViewBuilder();
-	~CConcurrentViewBuilder();
-
-	void					Init( void );
-	void					Purge( void );
-
-	void					SetBuildWRThreaded( bool bThreaded ) { m_bThreaded = bThreaded; }
-	bool					GetBuildWRThreaded( void ) { return m_bThreaded; }
-
-	// BuildViewID methods for supporting concurrent view building (BuildWorldLists, BuildRenderables, etc)
-
-	void					ResetBuildViewID( void );
-
-	// get current view index
-	int						GetBuildViewID( void );
-
-	// call at the start of each view
-	void					PushBuildView( void );
-	void					PopBuildView( void );
-
-	int						GetPassFlags( void ) { return m_passFlags; };
-	void					SetPassFlags( int flags ) { m_passFlags = flags; };
-
-	// Volume cullers
-
-	void					CacheBuildViewVolumeCuller( const CVolumeCuller *pVC );
-	const CVolumeCuller*	GetBuildViewVolumeCuller( int buildViewID = -1 ) const ;
-
-	// Frustum data
-
-	void					CacheFrustumData( const Frustum_t& frustum, const CUtlVector< Frustum_t, CUtlMemoryAligned< Frustum_t,16 > >& aeraFrustums );
-	void					CacheFrustumData( void );
-	const Frustum_t*		GetBuildViewFrustum( int buildViewID = -1 ) const;
-	const CUtlVector< Frustum_t, CUtlMemoryAligned< Frustum_t,16 > >* GetBuildViewAeraFrustums( int buildViewID = -1 ) const;
-	Frustum_t**				GetBuildViewFrustumList( int buildViewID = -1 );
-
-	// Lists
-	// Note that the "Getter" will not increment the ref count of the list but the "Setter" will increment it
-
-	IWorldRenderList *		GetWorldRenderListElement( void );
-	void					SetWorldRenderListElement( IWorldRenderList *pRenderList );
-
-	// Use the active view if buildViewID is set to -1
-	ClientWorldListInfo_t*	GetClientWorldListInfoElement( int buildViewID = -1 );
-	WorldListInfo_t*		GetWorldListInfoElement( int buildViewID );
-	void					SetWorldListInfoElement( ClientWorldListInfo_t* pWorldListInfo, int buildViewID = -1 );
-
-	CClientRenderablesList*	GetRenderablesListElement( int buildViewID = -1 );
-	void					SetRenderablesListElement( CClientRenderablesList* pRenderables );
-
-	// Queue jobs
-
-	void					QueueBuildWorldListJob( CJob* pJob );
-	void					WaitForBuildWorldListJob( void );
-	void					FlushBuildWorldListJob( void );
-
-	void					QueueBuildRenderablesListJob( CJob* pJob );
-	void					WaitForBuildRenderablesListJob( void );
-	void					FlushBuildRenderablesListJob( void );
-	void					AddDependencyToWorldList( void );
-
-private:
-
-	void AddJobToThreadPool( CJob* pJob );
-	void AddToSequentialJobs( CJob* pJob );
-	void TryRunSequentialJobs( void );
-	void WaitForCurrentSequentialJobAndRunPending();
-	void InternalWaitForBuildWorldListJob( int buildViewID );
-
-	// Jobs that will run sequentially
-	class SequentialJobs : public CJob
-	{
-	public:
-
-		explicit SequentialJobs( CJob* pJob = NULL );
-		~SequentialJobs();
-
-		void AddJob( CJob* pJob );
-
-		virtual JobStatus_t DoExecute();
-
-	private:
-
-		CUtlVectorFixed<CJob *, 16> m_jobs;
-	};
-
-	bool					m_bThreaded;
-
-	// View stack & current view ID
-
-	int						m_buildViewID;
-	int						m_nextFreeBuildViewID;
-
-	int*					m_pBuildViewStack;
-	int						m_buildViewStack[ MAX_CONCURRENT_BUILDVIEWS ];
-
-	// Flags
-
-	int						m_passFlags;
-
-	// Cached data for each view
-
-	CConcurrentViewData		m_viewData[ MAX_CONCURRENT_BUILDVIEWS ];
-
-	// Sequential jobs currently being executed
-	SequentialJobs*			m_pCurrentSeqJobs;
-	// Pending sequential job - need to wait for the current one to be done before executing
-	SequentialJobs*			m_pPendingSeqJobs;
-
-	// Keeps track of all jobs added to the global threadpool
-	// We can then wait for them in Purge in case a job has been added in the build pass
-	// but we didn't wait for it in the draw pass (because the list wasn't actually drawn)
-	CUtlVector<CJob*>		mJobsAddedToThreadPool;
-};
-
-extern CConcurrentViewBuilder g_viewBuilder;
-
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Implements the interface to view rendering for the client .dll
@@ -653,6 +335,7 @@ public:
 	void			AddViewToScene( CRendering3dView *pView ) { m_SimpleExecutor.AddView( pView ); }
 
 	CMaterialReference &GetWhite();
+	IMaterial*		GetBlackCheap() { return m_BlackCheapMaterial; }
 
 	virtual void	InitFadeData( void );
 
@@ -662,8 +345,6 @@ protected:
 
 	// Sets up the view parameters of map overview mode (cl_leveloverview)
 	void			SetUpOverView();
-	// renders the third person overview spectator mode
-	void			SetUpChaseOverview();
 
 	// generates a low-res screenshot for save games
 	virtual void	WriteSaveGameScreenshotOfSize( const char *pFilename, int width, int height );
@@ -679,18 +360,12 @@ protected:
 	// Pitch drifting data
 	CPitchDrift		m_PitchDrift;
 
-	virtual void	RenderPreScene( const CViewSetup &viewSetup ) { }
-	virtual void	PreViewDrawScene( const CViewSetup &viewSetup ) {}
-	virtual void	PostViewDrawScene( const CViewSetup &viewSetup ) {}
+	virtual void	PreViewDrawScene( const CViewSetup &view ) {}
+	virtual void	PostViewDrawScene( const CViewSetup &view ) {}
 
-	float			m_flOldChaseOverviewScale;
-	float			m_flIdealChaseOverviewScale;
-	float			m_flNextIdealOverviewScaleUpdate;
 public:
 					CViewRender();
 	virtual			~CViewRender( void ) {}
-
-//	static bool		IsThirdPersonOverview( void );
 
 // Implementation of IViewRender interface
 public:
@@ -702,17 +377,9 @@ public:
 	virtual	void	Render( vrect_t *rect );
 	virtual void	RenderView( const CViewSetup &view, const CViewSetup &hudViewSetup, int nClearFlags, int whatToDraw );
 	virtual void	RenderPlayerSprites();
-	virtual void	Render2DEffectsPreViewmodel( const CViewSetup &view );
 	virtual void	Render2DEffectsPreHUD( const CViewSetup &view );
 	virtual void	Render2DEffectsPostHUD( const CViewSetup &view );
-	virtual void	RenderSmokeOverlay( bool bPreViewModel = true ) {};
-	float			GetLastRenderSmokeOverlayAmount() const { return m_flSmokeOverlayAmount; }
 
-	void			RenderTransparentImmunityAlphaPlayers( void );
-
-	void			WeaponPreRender( void );
-
-	void			RenderEntityOutlineHighlights( void );
 
 	void			DisableFog( void );
 
@@ -742,12 +409,12 @@ public:
 
 	virtual void	QueueOverlayRenderView( const CViewSetup &view, int nClearFlags, int whatToDraw );
 
-	virtual void	GetScreenFadeDistances( float *pMin, float *pMax, float *pScale );
+	virtual void	GetScreenFadeDistances( float *min, float *max );
 
 	virtual C_BaseEntity *GetCurrentlyDrawingEntity();
 	virtual void		  SetCurrentlyDrawingEntity( C_BaseEntity *pEnt );
 
-	virtual bool		UpdateShadowDepthTexture( ITexture *pRenderTarget, ITexture *pDepthTexture, const CViewSetup &shadowView, bool bRenderWorldAndObjects = true, bool bRenderViewModels = false );
+	virtual bool		UpdateShadowDepthTexture( ITexture *pRenderTarget, ITexture *pDepthTexture, const CViewSetup &shadowView );
 
 	int GetBaseDrawFlags() { return m_BaseDrawFlags; }
 	virtual bool ShouldForceNoVis()  { return m_bForceNoVis; }
@@ -771,35 +438,24 @@ public:
 	{
 		m_UnderWaterOverlayMaterial.Init( pMaterial );
 	}
-
-	void			DrawViewModelsShadowDepth( const CViewSetup &view );
-
-protected:
+private:
 	int				m_BuildWorldListsNumber;
 
 
 	// General draw methods
 	// baseDrawFlags is a combination of DF_ defines. DF_MONITOR is passed into here while drawing a monitor.
-	void			ViewDrawScene( bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible, const CViewSetup &view, int nClearFlags, view_id_t viewID, bool bDrawViewModel = false, int baseDrawFlags = 0, ViewCustomVisibility_t *pCustomVisibility = NULL );
+	void			ViewDrawScene( bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible, const CViewSetup &view, int nClearFlags, view_id_t viewID, 
+		                           VisibleFogVolumeInfo_t &fogVolumeInfo, const WaterRenderInfo_t &waterRenderInfo, bool bDrawViewModel = false, int baseDrawFlags = 0,  
+								   ViewCustomVisibility_t *pCustomVisibility = NULL );
 
 	void			DrawMonitors( const CViewSetup &cameraView );
-
-	void			DrawTablet( const CViewSetup &cameraView );
-
-	void			UpdateGrassBurn( const CViewSetup &cameraView );
 
 	bool			DrawOneMonitor( ITexture *pRenderTarget, int cameraNum, C_PointCamera *pCameraEnt, const CViewSetup &cameraView, C_BasePlayer *localPlayer, 
 						int x, int y, int width, int height );
 
 	// Drawing primitives
 	bool			ShouldDrawViewModel( bool drawViewmodel );
-#ifdef IRONSIGHT
-	void			DrawViewModels( const CViewSetup &view, bool drawViewmodel, bool bDrawScopeLensMask = false );
-#else
 	void			DrawViewModels( const CViewSetup &view, bool drawViewmodel );
-#endif
-
-	void			DrawPostSkyboxPreMainScene( const CViewSetup &view );
 
 	void			PerformScreenSpaceEffects( int x, int y, int w, int h );
 
@@ -808,13 +464,13 @@ protected:
 	IMaterial		*GetScreenOverlayMaterial( );
 	void			PerformScreenOverlay( int x, int y, int w, int h );
 
-	void			UpdateUnderwaterOverlay( const CViewSetup &view );
-	void			DrawUnderwaterOverlay( float flWaterViewIntersectionHeight, float flWaterViewIntersectionHeightTarget );
+	void DrawUnderwaterOverlay( void );
 
 	// Water-related methods
-	void			DrawWorldAndEntities( bool drawSkybox, const CViewSetup &view, int nClearFlags, ViewCustomVisibility_t *pCustomVisibility = NULL );
+	void			DrawWorldAndEntities( bool bDrawSkybox, const CViewSetup &viewIn, int nClearFlags, VisibleFogVolumeInfo_t &fogVolumeInfo,
+										  const WaterRenderInfo_t &waterRenderInfo, ViewCustomVisibility_t *pCustomVisibility = NULL );
 
-	virtual void			ViewDrawScene_Intro( const CViewSetup &view, int nClearFlags, const IntroData_t &introData );
+	virtual void	ViewDrawScene_Intro( const CViewSetup &view, int nClearFlags, const IntroData_t &introData );
 
 #ifdef PORTAL 
 	// Intended for use in the middle of another ViewDrawScene call, this allows stencils to be drawn after opaques but before translucents are drawn in the main view.
@@ -839,12 +495,6 @@ protected:
 	void			GetLetterBoxRectangles( int nSlot, const CViewSetup &view, CUtlVector< vrect_t >& vecLetterBoxRectangles );
 	void			DrawLetterBoxRectangles( int nSlot, const CUtlVector< vrect_t >& vecLetterBoxRectangles );
 
-	void			EnableWaterDepthFeathing( IMaterial *pWaterMaterial, bool bEnable );
-
-#if defined(_PS3)
-	void			InitSPUBuildRenderingJobs( void );
-#endif
-
 	// This stores the current view
  	CViewSetup		m_CurrentView;
 
@@ -860,7 +510,8 @@ protected:
 	CMaterialReference	m_TranslucentSingleColor;
 	CMaterialReference	m_ModulateSingleColor;
 	CMaterialReference	m_ScreenOverlayMaterial;
-	CMaterialReference m_UnderWaterOverlayMaterial;
+	CMaterialReference	m_UnderWaterOverlayMaterial;
+	CMaterialReference	m_BlackCheapMaterial;
 
 	Vector				m_vecLastFacing;
 	float				m_flCheapWaterStartDistance;
@@ -901,13 +552,10 @@ protected:
 
 	CMaterialReference	m_WhiteMaterial;
 
+	VisibleFogVolumeInfo_t m_currentlyVisibleFogVolumeInfo[ MAX_SPLITSCREEN_PLAYERS ];
+
 	CON_COMMAND_MEMBER_F( CViewRender, "screenfademinsize", OnScreenFadeMinSize, "Modify global screen fade min size in pixels", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
 	CON_COMMAND_MEMBER_F( CViewRender, "screenfademaxsize", OnScreenFadeMaxSize, "Modify global screen fade max size in pixels", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
-
-	float				m_flSmokeOverlayAmount;
-
-	float				m_flWaterOverlayHeightTarget;
-	float				m_flWaterOverlayHeight;
 };
 
 #endif // VIEWRENDER_H

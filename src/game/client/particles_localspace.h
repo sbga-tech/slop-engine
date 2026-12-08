@@ -32,7 +32,7 @@ public:
 
 protected:
 
-	explicit CLocalSpaceEmitter( const char *pDebugName );
+	CLocalSpaceEmitter( const char *pDebugName );
 
 	ClientEntityHandle_t m_hEntity;
 	int	m_nAttachment;

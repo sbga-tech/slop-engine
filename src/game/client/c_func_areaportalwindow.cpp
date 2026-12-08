@@ -77,19 +77,12 @@ int C_FuncAreaPortalWindow::DrawModel( int flags, const RenderableInstance_t &in
 		return 0;
 
 	render->SetBlend( flBlendAlpha );
-
-	DrawBrushModelMode_t mode = DBM_DRAW_ALL;
-	if ( flags & STUDIO_TWOPASS )
-	{
-		mode = ( flags & STUDIO_TRANSPARENCY ) ? DBM_DRAW_TRANSLUCENT_ONLY : DBM_DRAW_OPAQUE_ONLY;
-	}
-
-	render->DrawBrushModelEx( 
+	render->DrawBrushModel( 
 		this, 
 		(model_t *)GetModel(), 
 		GetAbsOrigin(), 
 		GetAbsAngles(), 
-		mode );
+		!!(flags & STUDIO_TRANSPARENCY) );
 
 	// Draw the optional foreground model next.
 	// Only use the alpha in the texture from the thing in the front.
@@ -99,12 +92,12 @@ int C_FuncAreaPortalWindow::DrawModel( int flags, const RenderableInstance_t &in
 		model_t *pBackground = ( model_t * )modelinfo->GetModel( m_iBackgroundModelIndex );
 		if( pBackground && modelinfo->GetModelType( pBackground ) == mod_brush )
 		{
-			render->DrawBrushModelEx( 
+			render->DrawBrushModel( 
 				this, 
 				pBackground, 
 				GetAbsOrigin(), 
 				GetAbsAngles(), 
-				mode );
+				!!(flags & STUDIO_TRANSPARENCY) );
 		}
 	}
 

@@ -11,7 +11,7 @@
 #include "c_te_effect_dispatch.h"
 #include "particles_ez.h"
 #include "decals.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "fx_quad.h"
 #include "tier0/vprof.h"
 #include "fx.h"
@@ -20,14 +20,14 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-#ifndef DOTA_DLL
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectSplash )
 PRECACHE( MATERIAL, "effects/splash1" )
 PRECACHE( MATERIAL, "effects/splash2" )
 PRECACHE( MATERIAL, "effects/splash4" )
+#ifndef TERROR
 PRECACHE( MATERIAL, "effects/slime1" )
-PRECACHE_REGISTER_END()
 #endif
+PRECACHE_REGISTER_END()
 
 
 #define	SPLASH_MIN_SPEED	50.0f
@@ -84,28 +84,6 @@ void UTIL_GetNormalizedColorTintAndLuminosity( const Vector &color, Vector *tint
 //-----------------------------------------------------------------------------
 void FX_WaterRipple( const Vector &origin, float scale, Vector *pColor, float flLifetime, float flAlpha )
 {
-
-#if defined( _GAMECONSOLE )
-	
-		// We don't want to generate ripples too close together on the console because it kills perf.
-		static float sNextRippleTime = 0.0f;
-		static float MIN_TIME_BETWEEN_RIPPLES = 0.05f;
-
-		float curTime = gpGlobals->curtime;
-		float nextRipple = curTime + MIN_TIME_BETWEEN_RIPPLES;
-
-		bool movedBackInTime = nextRipple < sNextRippleTime;
-		// If we've "moved back in time" then curtime propably got reset because we're in a new game.
-		// Since sNextRippleTime is static, we need to make sure to reset when curtime gets reset for the game.
-		if ( curTime < sNextRippleTime && !movedBackInTime )
-		{
-			return;
-		}
-		sNextRippleTime = nextRipple;
-
-#endif
-
-
 	VPROF_BUDGET( "FX_WaterRipple", VPROF_BUDGETGROUP_PARTICLE_RENDERING );
 	trace_t	tr;
 
@@ -118,20 +96,34 @@ void FX_WaterRipple( const Vector &origin, float scale, Vector *pColor, float fl
 	
 	if ( tr.fraction < 1.0f )
 	{
+#ifdef TERROR
 		QAngle vecAngles;
-		// we flip the z and the x to match the orientation of how the impact particles are authored
-		// all impact particles are authored with the effect going "up" (0, 0, 1)
-		VectorAngles( Vector( tr.plane.normal.z, tr.plane.normal.y, tr.plane.normal.x ), vecAngles );
-		DispatchParticleEffect( "water_splash_02_surface2", tr.endpos, vecAngles, NULL );
+		VectorAngles( tr.plane.normal, vecAngles );
+		DispatchParticleEffect( "water_splash", tr.endpos, vecAngles, NULL, true );
+#else
+		//Add a ripple quad to the surface
+		FX_AddQuad( tr.endpos + ( tr.plane.normal * 0.5f ), 
+					tr.plane.normal, 
+					16.0f*scale, 
+					128.0f*scale, 
+					0.7f,
+					flAlpha,	// start alpha
+					0.0f,		// end alpha
+					0.25f,
+					random->RandomFloat( 0, 360 ),
+					random->RandomFloat( -16.0f, 16.0f ),
+					color, 
+					flLifetime, 
+					"effects/splashwake1", 
+					(FXQUAD_BIAS_SCALE|FXQUAD_BIAS_ALPHA) );
+#endif
 	}
 }
 
-#ifndef DOTA_DLL
 PRECACHE_REGISTER_BEGIN( SHARED_SYSTEM, FX_WaterRipple )
-	PRECACHE( PARTICLE_SYSTEM, "water_splash_02_surface2" )
-	//PRECACHE( MATERIAL, "effects/splashwake1" )
+	PRECACHE( MATERIAL, "effects/splashwake1" )
 PRECACHE_REGISTER_END()
-#endif
+
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -142,25 +134,125 @@ void FX_GunshotSplashVisuals( const Vector &origin, const Vector &normal, float 
 {
 	VPROF_BUDGET( "FX_GunshotSplash", VPROF_BUDGETGROUP_PARTICLE_RENDERING );
 	
-  	if ( cl_show_splashes.GetBool() == false )
+	if ( cl_show_splashes.GetBool() == false )
 		return;
 
+#ifdef TERROR
 	QAngle vecAngles;
-	// we flip the z and the x to match the orientation of how the impact particles are authored
-	// all impact particles are authored with the effect going "up" (0, 0, 1)
-	VectorAngles( Vector( normal.z, normal.y, normal.x ), vecAngles );
-	if ( scale < 4.0f )
+	VectorAngles( normal, vecAngles );
+	DispatchParticleEffect( "impact_water", origin, vecAngles, NULL, true );
+#else
+
+	Vector	color;
+	float	luminosity;
+
+	// Get our lighting information
+	FX_GetSplashLighting( origin + ( normal * scale ), &color, &luminosity );
+
+	float flScale = scale / 8.0f;
+
+	if ( flScale > 4.0f )
 	{
-		DispatchParticleEffect( "water_splash_01", origin, vecAngles );
+		flScale = 4.0f;
 	}
-	else if ( scale < 8.0f )
+
+	// Setup our trail emitter
+	CSmartPtr<CTrailParticles> sparkEmitter = CTrailParticles::Create( "splash" );
+
+	if ( !sparkEmitter )
+		return;
+
+	sparkEmitter->SetSortOrigin( origin );
+	sparkEmitter->m_ParticleCollision.SetGravity( 800.0f );
+	sparkEmitter->SetFlag( bitsPARTICLE_TRAIL_VELOCITY_DAMPEN );
+	sparkEmitter->SetVelocityDampen( 2.0f );
+	sparkEmitter->GetBinding().SetBBox( origin - Vector( 32, 32, 32 ), origin + Vector( 32, 32, 32 ) );
+
+	PMaterialHandle	hMaterial = ParticleMgr()->GetPMaterial( "effects/splash2" );
+
+	TrailParticle	*tParticle;
+
+	Vector	offDir;
+	Vector	offset;
+	float	colorRamp;
+
+	//Dump out drops
+	for ( int i = 0; i < 16; i++ )
 	{
-		DispatchParticleEffect( "water_splash_02", origin, vecAngles );
+		offset = origin;
+		offset[0] += random->RandomFloat( -8.0f, 8.0f ) * flScale;
+		offset[1] += random->RandomFloat( -8.0f, 8.0f ) * flScale;
+
+		tParticle = (TrailParticle *) sparkEmitter->AddParticle( sizeof(TrailParticle), hMaterial, offset );
+
+		if ( tParticle == NULL )
+			break;
+
+		tParticle->m_flLifetime	= 0.0f;
+		tParticle->m_flDieTime	= random->RandomFloat( 0.25f, 0.5f );
+
+		offDir = normal + RandomVector( -0.8f, 0.8f );
+
+		tParticle->m_vecVelocity = offDir * random->RandomFloat( SPLASH_MIN_SPEED * flScale * 3.0f, SPLASH_MAX_SPEED * flScale * 3.0f );
+		tParticle->m_vecVelocity[2] += random->RandomFloat( 32.0f, 64.0f ) * flScale;
+
+		tParticle->m_flWidth		= random->RandomFloat( 1.0f, 3.0f );
+		tParticle->m_flLength		= random->RandomFloat( 0.025f, 0.05f );
+
+		colorRamp = random->RandomFloat( 0.75f, 1.25f );
+
+		tParticle->m_color.r = min( 1.0f, color[0] * colorRamp ) * 255;
+		tParticle->m_color.g = min( 1.0f, color[1] * colorRamp ) * 255;
+		tParticle->m_color.b = min( 1.0f, color[2] * colorRamp ) * 255;
+		tParticle->m_color.a = luminosity * 255;
 	}
-	else
+
+	// Setup the particle emitter
+	CSmartPtr<CSplashParticle> pSimple = CSplashParticle::Create( "splish" );
+	pSimple->SetSortOrigin( origin );
+	pSimple->SetClipHeight( origin.z );
+	pSimple->SetParticleCullRadius( scale * 2.0f );
+	pSimple->GetBinding().SetBBox( origin - Vector( 32, 32, 32 ), origin + Vector( 32, 32, 32 ) );
+
+	SimpleParticle	*pParticle;
+
+	//Main gout
+	for ( int i = 0; i < 8; i++ )
 	{
-		DispatchParticleEffect( "water_splash_03", origin, vecAngles );
+		pParticle = (SimpleParticle *) pSimple->AddParticle( sizeof( SimpleParticle ), hMaterial, origin );
+
+		if ( pParticle == NULL )
+			break;
+
+		pParticle->m_flLifetime = 0.0f;
+		pParticle->m_flDieTime	= 2.0f;	//NOTENOTE: We use a clip plane to realistically control our lifespan
+
+		pParticle->m_vecVelocity.Random( -0.2f, 0.2f );
+		pParticle->m_vecVelocity += ( normal * random->RandomFloat( 4.0f, 6.0f ) );
+		
+		VectorNormalize( pParticle->m_vecVelocity );
+
+		pParticle->m_vecVelocity *= 50 * flScale * (8-i);
+		
+		colorRamp = random->RandomFloat( 0.75f, 1.25f );
+
+		pParticle->m_uchColor[0]	= min( 1.0f, color[0] * colorRamp ) * 255.0f;
+		pParticle->m_uchColor[1]	= min( 1.0f, color[1] * colorRamp ) * 255.0f;
+		pParticle->m_uchColor[2]	= min( 1.0f, color[2] * colorRamp ) * 255.0f;
+		
+		pParticle->m_uchStartSize	= 24 * flScale * RemapValClamped( i, 7, 0, 1, 0.5f );
+		pParticle->m_uchEndSize		= min( 255, pParticle->m_uchStartSize * 2 );
+		
+		pParticle->m_uchStartAlpha	= RemapValClamped( i, 7, 0, 255, 32 ) * luminosity;
+		pParticle->m_uchEndAlpha	= 0;
+		
+		pParticle->m_flRoll			= random->RandomInt( 0, 360 );
+		pParticle->m_flRollDelta	= random->RandomFloat( -4.0f, 4.0f );
 	}
+
+	// Do a ripple
+	FX_WaterRipple( origin, flScale, &color, 1.5f, luminosity );
+#endif
 }
 
 void FX_GunshotSplashSound( const Vector &origin, const Vector &normal, float scale )
@@ -180,10 +272,8 @@ void FX_GunshotSplashSound( const Vector &origin, const Vector &normal, float sc
 }
 
 PRECACHE_REGISTER_BEGIN( SHARED_SYSTEM, FX_GunshotSplash )
-	PRECACHE( PARTICLE_SYSTEM, "water_splash_01" )
-	PRECACHE( PARTICLE_SYSTEM, "water_splash_02" )
-	PRECACHE( PARTICLE_SYSTEM, "water_splash_03" )
-	//PRECACHE( MATERIAL, "effects/splash2" )
+	PRECACHE( SHARED, "FX_WaterRipple" )
+	PRECACHE( MATERIAL, "effects/splash2" )
 	PRECACHE( GAMESOUND, "Physics.WaterSplash" )
 PRECACHE_REGISTER_END()
 
@@ -219,9 +309,7 @@ void FX_GunshotSlimeSplash( const Vector &origin, const Vector &normal, float sc
 	VPROF_BUDGET( "FX_GunshotSlimeSplash", VPROF_BUDGETGROUP_PARTICLE_RENDERING );
 	
 	QAngle vecAngles;
-	// we flip the z and the x to match the orientation of how the impact particles are authored
-	// all impact particles are authored with the effect going "up" (0, 0, 1)
-	VectorAngles( Vector( normal.z, normal.y, normal.x ), vecAngles );
+	VectorAngles( normal, vecAngles );
 	if ( scale < 2.0f )
 	{
 		DispatchParticleEffect( "slime_splash_01", origin, vecAngles );
@@ -249,12 +337,12 @@ void FX_GunshotSlimeSplash( const Vector &origin, const Vector &normal, float sc
 }
 
 PRECACHE_REGISTER_BEGIN( SHARED_SYSTEM, FX_GunshotSlimeSplash )
-#ifndef DOTA_DLL
+#ifndef TERROR
 	PRECACHE( PARTICLE_SYSTEM, "slime_splash_01" )
 	PRECACHE( PARTICLE_SYSTEM, "slime_splash_02" )
 	PRECACHE( PARTICLE_SYSTEM, "slime_splash_03" )
-	PRECACHE( GAMESOUND, "Physics.WaterSplash" )
 #endif
+	PRECACHE( GAMESOUND, "Physics.WaterSplash" )
 PRECACHE_REGISTER_END()
 
 
@@ -346,7 +434,6 @@ void RippleCallback( const CEffectData &data )
 }
 
 DECLARE_CLIENT_EFFECT_BEGIN( waterripple, RippleCallback )
-	PRECACHE( SHARED, "FX_WaterRipple" )
 DECLARE_CLIENT_EFFECT_END()
 
 //-----------------------------------------------------------------------------

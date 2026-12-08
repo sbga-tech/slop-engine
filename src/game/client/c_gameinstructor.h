@@ -8,22 +8,10 @@
 #define _C_GAMEINSTRUCTOR_H_
 
 
-#include "GameEventListener.h"
-#include "vgui_controls/PHandle.h"
+#include "gameeventlistener.h"
+#include "vgui_controls/phandle.h"
 
 class CBaseLesson;
-
-
-struct LessonGroupConVarToggle_t
-{
-	ConVarRef var;
-	char szLessonGroupName[ 64 ];
-
-	explicit LessonGroupConVarToggle_t( const char *pchConVarName ) :
-		var( pchConVarName )
-	{
-	}
-};
 
 
 class C_GameInstructor : public CAutoGameSystemPerFrame, public CGameEventListener
@@ -34,7 +22,7 @@ public:
 		m_nSplitScreenSlot = -1;
 
 		m_bHasLoadedSaveData = false;
-		m_bEnsureThatInitIsNotCalledMultipleTimes = false;
+		m_bDirtySaveData = false;
 	}
 
 	void SetSlot( int nSlot ) { m_nSplitScreenSlot = nSlot; }
@@ -45,28 +33,19 @@ public:
 	virtual void Update( float frametime );
 
 	void UpdateHiddenByOtherElements( void );
-	bool Mod_HiddenByOtherElements( void );
 
 	virtual void FireGameEvent( IGameEvent *event );
 
 	void DefineLesson( CBaseLesson *pLesson );
 
 	const CBaseLesson * GetLesson( const char *pchLessonName );
-	bool IsLessonOfSameTypeOpen( const CBaseLesson *pLesson ) const;
-
-	// Save / Restore
-	void SaveGameBlock( ISave *pSave );
-	void RestoreGameBlock( IRestore *pRestore, bool );
 
 	bool ReadSaveData( void );
 	bool WriteSaveData( void );
-	void KeyValueBuilder( KeyValues *pKeyValues );
 	void RefreshDisplaysAndSuccesses( void );
 	void ResetDisplaysAndSuccesses( void );
 	void MarkDisplayed( const char *pchLessonName );
 	void MarkSucceeded( const char *pchLessonName );
-
-	void PlaySound( const char *pchSoundName );
 
 	bool OpenOpportunity( CBaseLesson *pLesson );
 
@@ -95,10 +74,8 @@ private:
 	void InitLessonPrerequisites( void );
 
 private:
-	CUtlVector < CBaseLesson* >	m_Lessons;
-	CUtlVector < CBaseLesson* >	m_OpenOpportunities;
-
-	CUtlVector < LessonGroupConVarToggle_t > m_LessonGroupConVarToggles;
+	CUtlVector < CBaseLesson * >	m_Lessons;
+	CUtlVector < CBaseLesson * >	m_OpenOpportunities;
 
 	KeyValues	*m_pScriptKeys;
 
@@ -114,11 +91,27 @@ private:
 	int		m_nSplitScreenSlot;
 
 	bool	m_bHasLoadedSaveData;
-	bool	m_bEnsureThatInitIsNotCalledMultipleTimes;
+	bool	m_bDirtySaveData;
+
+	vgui::PHandle	 m_hVSScoreboard;
+	vgui::PHandle	 m_hVSResults;
+	vgui::PHandle	 m_hSurvivalScoreboard;
+	vgui::PHandle	 m_hScavengeScoreboard;
+	vgui::PHandle	 m_hHunterPanel;
+	vgui::PHandle	 m_hSmokerPanel;
+	vgui::PHandle	 m_hBoomerPanel;
+	vgui::PHandle	 m_hChargerPanel;
+	vgui::PHandle	 m_hSpitterPanel;
+	vgui::PHandle	 m_hJockeyPanel;
+	vgui::PHandle	 m_hSpawnModePanel;
+	vgui::PHandle	 m_hGhostPanel;
+	vgui::PHandle	 m_hZombiePanel;
 };
 
-
 C_GameInstructor &GetGameInstructor();
+
+void GameInstructor_Init();
+void GameInstructor_Shutdown();
 
 
 #endif // _C_GAMEINSTRUCTOR_H_

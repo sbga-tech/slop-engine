@@ -8,7 +8,7 @@
 #include "cbase.h"
 #include "c_smoke_trail.h"
 #include "smoke_fog_overlay.h"
-#include "engine/IEngineTrace.h"
+#include "engine/ienginetrace.h"
 #include "view.h"
 #include "dlight.h"
 #include "iefx.h"
@@ -18,6 +18,8 @@
 #if CSTRIKE_DLL
 #include "c_cs_player.h"
 #endif
+
+#include "clientterrorplayer.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -39,6 +41,13 @@ static Vector s_FadePlaneDirections[] =
 
 // This is used to randomize the direction it chooses to move a particle in.
 int g_OffsetLookup[3] = {-1,0,1};
+
+// TERROR: tweak the smoke fog
+ConVar cl_smoke_fog_percent( "cl_smoke_fog_percent", "0", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
+ConVar cl_smoke_near( "cl_smoke_near", "0" );
+ConVar cl_smoke_far( "cl_smoke_far", "150" );
+ConVar cl_smoke_alpha( "cl_smoke_alpha", "0.4" );
+ConVar cl_smoke_color_percent( "cl_smoke_color_percent", "0.5", FCVAR_CHEAT, "", true, 0, true, 1 );
 
 
 // ------------------------------------------------------------------------- //
@@ -114,6 +123,7 @@ private:
 		float					m_TradeClock;		// How long since they started trading.
 		float					m_TradeDuration;	// How long the trade will take to finish.
 		float					m_FadeAlpha;		// Calculated from nearby world geometry.
+		Vector					m_pristinePos;		// The position this particle should be at if not in the middle of a spot trade (in local space)
 		unsigned char			m_Color[4];
 	};
 
@@ -121,7 +131,9 @@ private:
 	void UpdateDynamicLightList( const Vector &vMins, const Vector &vMaxs );
 
 	void UpdateSmokeTrail( float fTimeDelta );
-	
+
+	// "Trading" means the search for a particle in an adjacent grid spot that we can switch positions with over time
+	// to make the cloud appear to swirl more than just rotating particles could accomplish.
 	void UpdateParticleAndFindTrade( int iParticle, float fTimeDelta );
 	void UpdateParticleDuringTrade( int iParticle, float flTimeDelta );
 
@@ -141,19 +153,16 @@ private:
 		return x >= 0 && y >= 0 && z >= 0 && x < m_xCount && y < m_yCount && z < m_zCount;
 	}
 
-	inline Vector				GetSmokeParticlePos(int x, int y, int z)	
+	inline Vector				GetSmokeParticlePristineWorldPos(int x, int y, int z)	
 	{
-		return m_SmokeBasePos + 
-			Vector( ((float)x / (m_xCount-1)) * m_SpacingRadius * 2 - m_SpacingRadius,
-				((float)y / (m_yCount-1)) * m_SpacingRadius * 2 - m_SpacingRadius,
-				((float)z / (m_zCount-1)) * m_SpacingRadius * 2 - m_SpacingRadius);
+		return GetSmokeParticleInfo(x,y,z)->m_pristinePos + m_SmokeBasePos;
 	}
 
 	inline Vector				GetSmokeParticlePosIndex(int index)
 	{
 		int x, y, z;
 		GetParticleInfoXYZ(index, x, y, z);
-		return GetSmokeParticlePos(x, y, z);
+		return GetSmokeParticlePristineWorldPos(x, y, z);
 	}
 
 	inline const Vector&		GetPos()	{ return GetAbsOrigin(); }
@@ -175,10 +184,6 @@ public:
 	float				m_FadeStartTime;
 	float				m_FadeEndTime;
 	float				m_FadeAlpha;	// Calculated from the fade start/end times each frame.
-
-	// Color driven by grenade weapon description.
-	Vector				m_MinColor;
-	Vector				m_MaxColor;
 
 	// Used during rendering.. active dlights.
 	class CActiveLight
@@ -203,11 +208,17 @@ private:
 	int					m_xCount, m_yCount, m_zCount;
 	float				m_SpacingRadius;
 
+	Vector				m_MinColor;
+	Vector				m_MaxColor;
 
 	float				m_ExpandTimeCounter;	// How long since we started expanding.	
 	float				m_ExpandRadius;			// How large is our radius.
 
 	C_SmokeTrail		m_SmokeTrail;
+
+	float				m_desiredFogAlpha;			// What we want to set the player's fog alpha to
+	float				m_currentAppliedFogAlpha;	// What we have currently fogged them at
+	float				m_lastFogAlphaUpdateTime;	// And when we last updated our current so we can fade independant of framerate
 };
 
 
@@ -220,8 +231,6 @@ IMPLEMENT_CLIENTCLASS_DT(C_ParticleSmokeGrenade, DT_ParticleSmokeGrenade, Partic
 	RecvPropTime(RECVINFO(m_flSpawnTime)),
 	RecvPropFloat(RECVINFO(m_FadeStartTime)),
 	RecvPropFloat(RECVINFO(m_FadeEndTime)),
-	RecvPropVector(RECVINFO(m_MinColor)),
-	RecvPropVector(RECVINFO(m_MaxColor)),
 	RecvPropInt(RECVINFO(m_CurrentStage), 0, &C_ParticleSmokeGrenade::RecvProxy_CurrentStage),
 END_RECV_TABLE()
 
@@ -285,11 +294,6 @@ static inline float& EngineGetSmokeFogOverlayAlpha()
 	#endif
 }
 
-static inline void EngineAddSmokeFogOverlayColor( Vector &color )
-{
-	g_SmokeFogOverlayColor += color;
-}
-
 static inline C_BaseEntity* ParticleGetEntity(int index)
 {
 	#if defined(PARTICLEPROTOTYPE_APP)
@@ -319,6 +323,10 @@ C_ParticleSmokeGrenade::C_ParticleSmokeGrenade()
 	m_flSpawnTime = 0;
 	m_bVolumeFilled = false;
 	m_CurrentStage = 0;
+
+	m_desiredFogAlpha = 0;
+	m_currentAppliedFogAlpha = 0;
+	m_lastFogAlphaUpdateTime = gpGlobals->curtime;
 
 	m_bStarted = false;
 }
@@ -367,7 +375,7 @@ void C_ParticleSmokeGrenade::Start(CParticleMgr *pParticleMgr, IPrototypeArgAcce
 	for(int i=0; i < NUM_MATERIAL_HANDLES; i++)
 	{
 		char str[256];
-		Q_snprintf(str, sizeof( str ), "particle/particle_smokegrenade%d", i+1);
+		Q_snprintf(str, sizeof( str ), "particle/particle_smoker");
 		m_MaterialHandles[i] = m_ParticleEffect.FindOrAddMaterial(str);
 	}
 
@@ -402,41 +410,65 @@ void C_ParticleSmokeGrenade::Start(CParticleMgr *pParticleMgr, IPrototypeArgAcce
 
 void C_ParticleSmokeGrenade::ClientThink()
 {
-	if ( m_CurrentStage == 1 )
+	if ( m_CurrentStage == 1  &&  m_FadeAlpha > 0.0f )
 	{
-		// Add our influence to the global smoke fog alpha.
-		ASSERT_LOCAL_PLAYER_RESOLVABLE();
 		int nSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
+		// Add our influence to the global smoke fog alpha.
+		trace_t tr;
+		int mask = CONTENTS_SOLID;
+		UTIL_TraceLine( m_SmokeBasePos, MainViewOrigin(nSlot), mask, NULL, COLLISION_GROUP_NONE, &tr );
 		float testDist = (MainViewOrigin(nSlot) - m_SmokeBasePos).Length();
+		if( tr.fraction < 1.0f )
+		{
+			m_desiredFogAlpha = 0; // Don't get fogged by a smoke grenade on the other side of a wall.
+		}
+		else
+		{
 
-		float fadeEnd = m_ExpandRadius;
+			float fadeEnd = m_ExpandRadius;
 
-		// The center of the smoke cloud that always gives full fog overlay
-		float flCoreDistance = fadeEnd * 0.15;
-		
-		if(testDist < fadeEnd)
-		{		
+			const float CORE_FOG_PERCENT = 0.25f;
+			// The center of the smoke cloud that always gives full fog overlay
+			float flCoreDistance = fadeEnd * CORE_FOG_PERCENT;
 
-			float smokeAlpha = 0.0f;
-			
-			if( testDist < flCoreDistance )
-			{
-				smokeAlpha = m_FadeAlpha;
-			}
+			if(testDist < fadeEnd)
+			{			
+				// If any fog
+				if( testDist < flCoreDistance )
+				{
+					// If max fog
+					m_desiredFogAlpha = m_FadeAlpha;
+				}
+				else
+				{
+					// Else sloped off fog
+					m_desiredFogAlpha = (1 - ( testDist - flCoreDistance ) / ( fadeEnd - flCoreDistance ) ) * m_FadeAlpha;
+				}
+			}	
 			else
 			{
-				smokeAlpha = (1 - ( testDist - flCoreDistance ) / ( fadeEnd - flCoreDistance ) ) * m_FadeAlpha;
+				// Else no fog
+				m_desiredFogAlpha = 0;
 			}
 
-			EngineGetSmokeFogOverlayAlpha() += smokeAlpha;
-			
-			// The fog overlay color is half the intensity of the maximum color value.  We multiply it by the smoke's fade alpha and
-			// later divide the sum by the total alpha value to get the average color weighted by alpha influence.
-			// This lets us combine multiple colored smoke effects together should the situation arise.
-			Vector color = m_MaxColor * 0.5f * smokeAlpha;
-			EngineAddSmokeFogOverlayColor(color);
-			
-		}	
+			m_desiredFogAlpha *= cl_smoke_fog_percent.GetFloat();
+		}
+
+		// Ease in and out of applied alpha so we don't turn a corner and pop to full gray.
+		if ( gpGlobals->curtime > m_lastFogAlphaUpdateTime )
+		{
+			const float FOG_RATE = 2.0f;
+			float maxChange = FOG_RATE * (gpGlobals->curtime - m_lastFogAlphaUpdateTime);
+			float desiredChange = m_desiredFogAlpha - m_currentAppliedFogAlpha;
+			if( desiredChange > 0 )
+				m_currentAppliedFogAlpha += MIN(desiredChange, maxChange);
+			else
+				m_currentAppliedFogAlpha += MAX(desiredChange, -maxChange);
+			m_currentAppliedFogAlpha = clamp( m_currentAppliedFogAlpha, 0, m_desiredFogAlpha );
+
+			EngineGetSmokeFogOverlayAlpha() += m_currentAppliedFogAlpha;
+			m_lastFogAlphaUpdateTime = gpGlobals->curtime;
+		}
 	}
 }
 
@@ -478,23 +510,30 @@ inline void C_ParticleSmokeGrenade::UpdateParticleDuringTrade( int iParticle, fl
 		pInfo->m_TradeClock = (pOther->m_TradeClock += fTimeDelta);
 		int x, y, z;
 		GetParticleInfoXYZ(iParticle, x, y, z);
-		Vector myPos = GetSmokeParticlePos(x, y, z) - m_SmokeBasePos;
+		Vector myPos = GetSmokeParticlePristineWorldPos(x, y, z) - m_SmokeBasePos;
 		
 		int otherX, otherY, otherZ;
 		GetParticleInfoXYZ(pInfo->m_TradeIndex, otherX, otherY, otherZ);
-		Vector otherPos = GetSmokeParticlePos(otherX, otherY, otherZ) - m_SmokeBasePos;
+		Vector otherPos = GetSmokeParticlePristineWorldPos(otherX, otherY, otherZ) - m_SmokeBasePos;
 
 		// Is the trade finished?
 		if(pInfo->m_TradeClock >= pInfo->m_TradeDuration)
 		{
 			pInfo->m_TradeIndex = pOther->m_TradeIndex = -1;
 			
+			// Pos are now fully the other guy's pos
 			pInfo->m_pParticle->m_Pos = otherPos;
 			pOther->m_pParticle->m_Pos = myPos;
 
+			// The particles managed by each xyz info now switch
 			SmokeGrenadeParticle *temp = pInfo->m_pParticle;
 			pInfo->m_pParticle = pOther->m_pParticle;
 			pOther->m_pParticle = temp;
+
+			// And each info also switches the pristine pos for their index
+			Vector tempVec = pInfo->m_pristinePos;
+			pInfo->m_pristinePos = pOther->m_pristinePos;
+			pOther->m_pristinePos = tempVec;
 		}
 		else
 		{			
@@ -528,9 +567,9 @@ void C_ParticleSmokeGrenade::UpdateParticleAndFindTrade( int iParticle, float fT
 	int x, y, z;
 	GetParticleInfoXYZ(iParticle, x, y, z);
 
-	int xCountOffset = RandomInt( 0, VALVE_RAND_MAX );
-	int yCountOffset = RandomInt( 0, VALVE_RAND_MAX );
-	int zCountOffset = RandomInt( 0, VALVE_RAND_MAX );
+	int xCountOffset = rand();
+	int yCountOffset = rand();
+	int zCountOffset = rand();
 
 	bool bFound = false;
 	for(int xCount=0; xCount < 3 && !bFound; xCount++)
@@ -695,6 +734,10 @@ inline void C_ParticleSmokeGrenade::ApplyDynamicLight( const Vector &vParticlePo
 
 void C_ParticleSmokeGrenade::RenderParticles( CParticleRenderIterator *pIterator )
 {
+	float minAlphaDist = cl_smoke_near.GetFloat();
+	float maxAlphaDist = cl_smoke_far.GetFloat();
+	float maxAlpha = cl_smoke_alpha.GetFloat();
+
 	const SmokeGrenadeParticle *pParticle = (const SmokeGrenadeParticle*)pIterator->GetFirst();
 	while ( pParticle )
 	{
@@ -740,7 +783,7 @@ void C_ParticleSmokeGrenade::RenderParticles( CParticleRenderIterator *pIterator
 			}
 
 			// Fade out globally.
-			alpha *= m_FadeAlpha;
+			alpha *= m_FadeAlpha * maxAlpha;
 
 			// Apply the precalculated fade alpha from world geometry.
 			alpha *= pParticle->m_FadeAlpha;
@@ -762,7 +805,7 @@ void C_ParticleSmokeGrenade::RenderParticles( CParticleRenderIterator *pIterator
 				pIterator->GetParticleDraw(),
 				tRenderPos,
 				color,
-				alpha * GetAlphaDistanceFade(tRenderPos, 100, 200),	// Alpha
+				alpha * GetAlphaDistanceFade(tRenderPos, minAlphaDist, maxAlphaDist),	// Alpha
 				SMOKEPARTICLE_SIZE,
 				pParticle->m_CurRotation
 				);
@@ -838,18 +881,71 @@ void C_ParticleSmokeGrenade::FillVolume()
 	float invNumPerDimY = 1.0f / (m_yCount-1);
 	float invNumPerDimZ = 1.0f / (m_zCount-1);
 
+	float minX = -m_SpacingRadius;
+	float maxX = m_SpacingRadius;
+	float minY = -m_SpacingRadius;
+	float maxY = m_SpacingRadius;
+	float minZ = -m_SpacingRadius;
+	float maxZ = m_SpacingRadius;
+
+	// We don't want to make particles on the other sides of walls, but we also don't want to trace-check
+	// all 216 particles.  So we'll trace out in a few directions, and use any hits to bind the furthest 
+	// out we can spawn.
+	trace_t tr;
+	int mask = CONTENTS_SOLID;
+
+	UTIL_TraceLine( m_SmokeBasePos, m_SmokeBasePos + Vector(0,0,-m_SpacingRadius), mask, NULL, COLLISION_GROUP_NONE, &tr );
+	minZ = -m_SpacingRadius * tr.fraction;
+	UTIL_TraceLine( m_SmokeBasePos, m_SmokeBasePos + Vector(0,0,m_SpacingRadius), mask, NULL, COLLISION_GROUP_NONE, &tr );
+	maxZ = m_SpacingRadius * tr.fraction;
+
+	UTIL_TraceLine( m_SmokeBasePos, m_SmokeBasePos + Vector(-m_SpacingRadius,0,0), mask, NULL, COLLISION_GROUP_NONE, &tr );
+	minX = -m_SpacingRadius * tr.fraction;
+	UTIL_TraceLine( m_SmokeBasePos, m_SmokeBasePos + Vector(m_SpacingRadius,0,0), mask, NULL, COLLISION_GROUP_NONE, &tr );
+	maxX = m_SpacingRadius * tr.fraction;
+
+	UTIL_TraceLine( m_SmokeBasePos, m_SmokeBasePos + Vector(0,-m_SpacingRadius,0), mask, NULL, COLLISION_GROUP_NONE, &tr );
+	minY = -m_SpacingRadius * tr.fraction;
+	UTIL_TraceLine( m_SmokeBasePos, m_SmokeBasePos + Vector(0,m_SpacingRadius,0), mask, NULL, COLLISION_GROUP_NONE, &tr );
+	maxY = m_SpacingRadius * tr.fraction;
+
 	Vector vPos;
+	const float WALL_FUDGE = 15.0f; // If a point was going to be on the other side of a wall, we'll pull it this far
+	// on our side of the wall.  If we left it at zero, it would get culled in the solid check.  A slightly large number
+	// is good to help with particle clip-through until the graphics code learns to handle it.
+
 	for(int x=0; x < m_xCount; x++)
 	{
-		vPos.x = m_SmokeBasePos.x + ((float)x * invNumPerDimX) * m_SpacingRadius * 2 - m_SpacingRadius;
+		float xOffset = ((float)x * invNumPerDimX) * m_SpacingRadius * 2 - m_SpacingRadius;
+
+		if( xOffset < minX ) 
+			xOffset = minX + WALL_FUDGE;
+		else if( xOffset > maxX )
+			xOffset = maxX - WALL_FUDGE;
+
+		vPos.x = m_SmokeBasePos.x + xOffset;
 
 		for(int y=0; y < m_yCount; y++)
 		{
-			vPos.y = m_SmokeBasePos.y + ((float)y * invNumPerDimY) * m_SpacingRadius * 2 - m_SpacingRadius;
+			float yOffset = ((float)y * invNumPerDimY) * m_SpacingRadius * 2 - m_SpacingRadius;
+
+			if( yOffset < minY ) 
+				yOffset = minY + WALL_FUDGE;
+			else if( yOffset > maxY )
+				yOffset = maxY - WALL_FUDGE;
+
+			vPos.y = m_SmokeBasePos.y + yOffset;
 							  
 			for(int z=0; z < m_zCount; z++)
 			{
-				vPos.z = m_SmokeBasePos.z + ((float)z * invNumPerDimZ) * m_SpacingRadius * 2 - m_SpacingRadius;
+				float zOffset = ((float)z * invNumPerDimZ) * m_SpacingRadius * 2 - m_SpacingRadius;
+
+				if( zOffset < minZ ) 
+					zOffset = minZ + WALL_FUDGE;
+				else if( zOffset > maxZ )
+					zOffset = maxZ - WALL_FUDGE;
+
+				vPos.z = m_SmokeBasePos.z + zOffset;
 
 				// Don't spawn and simulate particles that are inside a wall
 				int contents = enginetrace->GetPointContents( vPos );
@@ -890,6 +986,15 @@ void C_ParticleSmokeGrenade::FillVolume()
 						#endif
 
 						Vector vColor = EngineGetLightForPoint(vPos);
+						float avgValue = (vColor.x + vColor.y + vColor.z) / 3;
+						float scale = cl_smoke_color_percent.GetFloat();
+						vColor.x = vColor.x * scale + avgValue * ( 1 - scale );
+						vColor.y = vColor.y * scale + avgValue * ( 1 - scale );
+						vColor.z = vColor.z * scale + avgValue * ( 1 - scale );
+						vColor.x = clamp( vColor.x, 0, 1 );
+						vColor.y = clamp( vColor.y, 0, 1 );
+						vColor.z = clamp( vColor.z, 0, 1 );
+
 						pInfo->m_Color[0] = (unsigned char)(vColor.x * 255.9f);
 						pInfo->m_Color[1] = (unsigned char)(vColor.y * 255.9f);
 						pInfo->m_Color[2] = (unsigned char)(vColor.z * 255.9f);
@@ -919,6 +1024,10 @@ void C_ParticleSmokeGrenade::FillVolume()
 
 						pInfo->m_pParticle = pParticle;
 						pInfo->m_TradeIndex = -1;
+
+						// Pristine stored in local space.  Stored so we don't have to recompute it in the best case, and because it
+						// may have been shifted from the mathmatical position in the worst case.
+						pInfo->m_pristinePos = vPos - m_SmokeBasePos;
 					}
 				}
 			}
@@ -960,7 +1069,7 @@ void C_ParticleSmokeGrenade::CleanupToolRecordingState( KeyValues *msg )
 		KeyValues *pEmitter = msg->FindKey( "DmeSpriteEmitter", true );
 		pEmitter->SetInt( "count", NUM_PARTICLES_PER_DIMENSION * NUM_PARTICLES_PER_DIMENSION * NUM_PARTICLES_PER_DIMENSION );
 		pEmitter->SetFloat( "duration", 0 );
-		pEmitter->SetString( "material", "particle/particle_smokegrenade1" );
+		pEmitter->SetString( "material", "particle/particle_smoker" );
 		pEmitter->SetInt( "active", true );
 
 		KeyValues *pInitializers = pEmitter->FindKey( "initializers", true );

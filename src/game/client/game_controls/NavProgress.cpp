@@ -6,16 +6,16 @@
 //=============================================================================//
 
 #include "cbase.h"
-#include "NavProgress.h"
+#include "navprogress.h"
 
-#include <vgui/IScheme.h>
-#include <vgui/ILocalize.h>
-#include <vgui/ISurface.h>
+#include <vgui/ischeme.h>
+#include <vgui/ilocalize.h>
+#include <vgui/isurface.h>
 #include <filesystem.h>
 #include <keyvalues.h>
 #include <convar.h>
 
-#include <vgui_controls/Label.h>
+#include <vgui_controls/label.h>
 
 #include <game/client/iviewport.h>
 

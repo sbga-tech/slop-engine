@@ -1,10 +1,11 @@
-//========= Copyright  1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: Client side implementation of CBaseCombatWeapon.
 //
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
+#include "history_resource.h"
 #include "iclientmode.h"
 #include "iinput.h"
 #include "weapon_selection.h"
@@ -15,12 +16,31 @@
 #include "tier1/keyvalues.h"
 #include "toolframework/itoolframework.h"
 #include "toolframework_client.h"
-#if defined( CSTRIKE15 )
-#include "c_cs_player.h"
-#endif
+#include "c_combatweaponworldclone.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+ConVar cl_viewmodelsclonedasworld( "cl_viewmodelsclonedasworld", "1", 0 );
+
+// TERROR:
+int C_BaseCombatWeapon::ObjectCaps( void )
+{
+	return BaseClass::ObjectCaps() | FCAP_IMPULSE_USE | FCAP_USE_IN_RADIUS;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Gets the local client's active weapon, if any.
+//-----------------------------------------------------------------------------
+C_BaseCombatWeapon *GetActiveWeapon( void )
+{
+	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+
+	if ( !player )
+		return NULL;
+
+	return player->GetActiveWeapon();
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -28,7 +48,7 @@
 void C_BaseCombatWeapon::SetDormant( bool bDormant )
 {
 	// If I'm going from active to dormant and I'm carried by another player, holster me.
-	if ( !IsDormant() && bDormant && GetOwner() && !IsCarriedByLocalPlayer() )
+	if ( !IsDormant() && bDormant && !IsCarriedByLocalPlayer() )
 	{
 		Holster( NULL );
 	}
@@ -52,12 +72,13 @@ void C_BaseCombatWeapon::NotifyShouldTransmit( ShouldTransmitState_t state )
 	}
 	else if( state == SHOULDTRANSMIT_START )
 	{
-		// We don't check the value of m_iState because if the weapon is active, we need the state to match reguardless
-		// of what it was.
-		if( GetOwner() && GetOwner()->GetActiveWeapon() == this )
+		if( m_iState == WEAPON_IS_CARRIED_BY_PLAYER )
 		{
-			// Restore the Activeness of the weapon if we client-twiddled it off in the first case above.
-			m_iState = WEAPON_IS_ACTIVE;
+			if( GetOwner() && GetOwner()->GetActiveWeapon() == this )
+			{
+				// Restore the Activeness of the weapon if we client-twiddled it off in the first case above.
+				m_iState = WEAPON_IS_ACTIVE;
+			}
 		}
 	}
 }
@@ -91,8 +112,19 @@ void C_BaseCombatWeapon::OnRestore()
 	}
 }
 
+int C_BaseCombatWeapon::GetWorldModelIndex( void )
+{
+	return m_iWorldModelIndex;
+}
+
 void C_BaseCombatWeapon::UpdateOnRemove( void )
 {
+	if( m_pWorldModelClone )
+	{
+		m_pWorldModelClone->Release();
+	}
+	m_pWorldModelClone = NULL;
+
 	BaseClass::UpdateOnRemove();
 }
 
@@ -109,38 +141,63 @@ void C_BaseCombatWeapon::OnDataChanged( DataUpdateType_t updateType )
 
 	BaseClass::OnDataChanged( updateType );
 
-	// let the world model know we're updating, in case it wants to as well
-	CBaseWeaponWorldModel *pWeaponWorldModel = GetWeaponWorldModel();
-	if ( pWeaponWorldModel )
-	{
-		pWeaponWorldModel->OnDataChanged( updateType );
-	}
+	// If it's being carried by the *local* player, on the first update,
+	// find the registered weapon for this ID
 
-	// If I was just picked up, or created & immediately carried, add myself to this client's list of weapons
-	if ( m_iState != WEAPON_NOT_CARRIED && m_iOldState == WEAPON_NOT_CARRIED )
+	C_BaseCombatCharacter *pOwner = GetOwner();
+	C_BasePlayer *pPlayer = ToBasePlayer( pOwner );
+
+	// check if weapon is carried by local player
+	bool bIsLocalPlayer = C_BasePlayer::IsLocalPlayer( pPlayer );
+	if ( bIsLocalPlayer )
 	{
-		if ( C_BasePlayer* pPlayer = ToBasePlayer( GetOwner() ) )
+		ACTIVE_SPLITSCREEN_PLAYER_GUARD( C_BasePlayer::GetSplitScreenSlotForPlayer( pPlayer ) );
+
+		// If I was just picked up, or created & immediately carried, add myself to this client's list of weapons
+		if ( ( m_iState != WEAPON_NOT_CARRIED ) && 
+			 ( m_iOldState == WEAPON_NOT_CARRIED ) )
 		{
 			// Tell the HUD this weapon's been picked up
 			if ( ShouldDrawPickup() )
 			{
-				if ( IGameEvent* pEvent = gameeventmanager->CreateEvent( "weaponhud_selection" ) )
+				CBaseHudWeaponSelection *pHudSelection = GetHudWeaponSelection();
+				if ( pHudSelection )
 				{
-					pEvent->SetInt( "userid", pPlayer->GetUserID() );
-					pEvent->SetInt( "mode", kWeaponHud_Select_Pickup );
-					pEvent->SetInt( "entindex", entindex() );
-					gameeventmanager->FireEventClientSide( pEvent );
+					pHudSelection->OnWeaponPickup( this );
 				}
+
+				pPlayer->EmitSound( "Player.PickupWeapon" );
 			}
 		}
 	}
 	
-	UpdateVisibility();
-
 	m_iOldState = m_iState;
 
 	m_bJustRestored = false;
 
+	//if we're cloning view models to draw their world model representions, then we create the clone if the model isn't the world model
+	if( cl_viewmodelsclonedasworld.GetBool() && (GetModelIndex() != GetWorldModelIndex()) && !IsDormant() )
+	{
+		if( m_pWorldModelClone == NULL )
+		{
+			//create the world model clone
+			m_pWorldModelClone = new C_CombatWeaponClone( this );
+		}
+	}
+	else
+	{
+		if( m_pWorldModelClone != NULL )
+		{
+			UTIL_Remove( m_pWorldModelClone );
+			m_pWorldModelClone = NULL;
+		}
+	}
+
+	if( m_pWorldModelClone )
+	{
+		m_pWorldModelClone->UpdateClone();
+		m_pWorldModelClone->UpdateVisibility();
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -192,18 +249,12 @@ void C_BaseCombatWeapon::Redraw()
 
 	// ammo drawing has been moved into hud_ammo.cpp
 }
+
 //-----------------------------------------------------------------------------
 // Purpose: Draw the weapon's crosshair
 //-----------------------------------------------------------------------------
 void C_BaseCombatWeapon::DrawCrosshair()
 {
-#if defined(CSTRIKE15)
-	// All CS weapons override this function.  We don't use default source engine crosshair code.
-	// We've removed the stale HUD texture data from GetWpnData() in CSGO so the legacy code no longer
-	// compiles here.
-	AssertMsg( false, "Tell ryani: Somehow got a call to C_BaseCombatWeapon::DrawCrosshair in CSGO" );
-	return;
-#elif !defined(INFESTED_DLL)
 	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
 	if ( !player )
 		return;
@@ -275,12 +326,12 @@ void C_BaseCombatWeapon::DrawCrosshair()
 		else
 			crosshair->ResetCrosshair();
 	}
-#endif
 }
+
 //-----------------------------------------------------------------------------
 // Purpose: This weapon is the active weapon, and the viewmodel for it was just drawn.
 //-----------------------------------------------------------------------------
-void C_BaseCombatWeapon::ViewModelDrawn( int nFlags, C_BaseViewModel *pViewModel )
+void C_BaseCombatWeapon::ViewModelDrawn( C_BaseViewModel *pViewModel )
 {
 }
 
@@ -292,7 +343,7 @@ bool C_BaseCombatWeapon::IsCarriedByLocalPlayer( void )
 	if ( !GetOwner() )
 		return false;
 
-	return ( C_BasePlayer::IsLocalPlayer( GetOwner() ) );
+	return ( C_BasePlayer::GetLocalPlayer() == GetOwner() );
 }
 
 //-----------------------------------------------------------------------------
@@ -339,6 +390,7 @@ bool C_BaseCombatWeapon::GetShootPosition( Vector &vOrigin, QAngle &vAngles )
 	QAngle vDummy;
 	if ( IsActiveByLocalPlayer() && bUseViewModel )
 	{
+		C_BasePlayer *player = ToBasePlayer( pEnt );
 		C_BaseViewModel *vm = player ? player->GetViewModel( 0 ) : NULL;
 		if ( vm )
 		{
@@ -363,31 +415,57 @@ bool C_BaseCombatWeapon::GetShootPosition( Vector &vOrigin, QAngle &vAngles )
 	return false;
 }
 
-bool C_BaseCombatWeapon::ShouldSuppressForSplitScreenPlayer( int nSlot )
+bool C_BaseCombatWeapon::ShouldDrawThisOrWorldModelClone( void )
 {
-	if ( BaseClass::ShouldSuppressForSplitScreenPlayer( nSlot ) )
-	{
-		return true;
-	}
-	
-	C_BaseCombatCharacter *pOwner = GetOwner();
-	
-	// If the owner of this weapon is not allowed to draw in this split screen slot, then don't draw the weapon either.
-	if ( pOwner && pOwner->ShouldSuppressForSplitScreenPlayer( nSlot ) )
-	{
-		return true;
-	}
-	
-	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer( nSlot );
+	if ( m_iWorldModelIndex == 0 )
+		return false;
 
-	// Carried by local player?
-	// Only draw the weapon if we're in some kind of 3rd person mode because the viewmodel will do that otherwise.
-	if ( pOwner == pLocalPlayer && !pLocalPlayer->ShouldDrawLocalPlayer() )
-	{
+	// FIXME: All weapons with owners are set to transmit in CBaseCombatWeapon::UpdateTransmitState,
+	// even if they have EF_NODRAW set, so we have to check this here. Ideally they would never
+	// transmit except for the weapons owned by the local player.
+	if ( IsEffectActive( EF_NODRAW ) )
+		return false;
+
+	C_BaseCombatCharacter *pOwner = GetOwner();
+
+	// weapon has no owner, always draw it
+	if ( !pOwner )
 		return true;
+
+	//TERROR
+	if( pOwner->GetTeamNumber() == 3 )	// TEAM_ZOMBIE...
+	{
+		return false;	// Don't draw zombie weapons
 	}
-	
-	return false;
+
+	bool bIsActive = ( m_iState == WEAPON_IS_ACTIVE );
+	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
+
+	 // carried by local player?
+	if ( pOwner == pLocalPlayer )
+	{
+		// Only ever show the active weapon
+		if ( !bIsActive )
+			return false;
+
+		// 3rd person mode
+		if ( pLocalPlayer->ShouldDrawLocalPlayer() )
+			return true;
+
+		// don't draw active weapon if not in some kind of 3rd person mode, the viewmodel will do that
+		return false;
+	}
+
+	// If it's a player, then only show active weapons
+	if ( pOwner->IsPlayer() )
+	{
+		// Show it if it's active...
+		return bIsActive;
+	}
+
+	// FIXME: We may want to only show active weapons on NPCs
+	// These are carried by AIs; always show them
+	return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -396,27 +474,13 @@ bool C_BaseCombatWeapon::ShouldSuppressForSplitScreenPlayer( int nSlot )
 //-----------------------------------------------------------------------------
 bool C_BaseCombatWeapon::ShouldDraw( void )
 {
-
-	if ( IsEffectActive( EF_NODRAW ) )
-		return false;
-
-	// weapon has no owner, always draw it
-	if ( !GetOwner() && !IsViewModel() )
+	if( m_pWorldModelClone )
 	{
-		return true;
+		return false;
 	}
 	else
 	{
-		CBaseWeaponWorldModel *pWeaponWorldModel = GetWeaponWorldModel();
-		if ( pWeaponWorldModel )
-		{
-			return false; // the weapon world model will render in our place if it exists
-		}
-		else
-		{
-			// render only if equipped. The holstered model will render for weapons that aren't equipped
-			return ( GetOwner() && GetOwner()->GetActiveWeapon() == this );
-		}
+		return ShouldDrawThisOrWorldModelClone();
 	}
 }
 
@@ -425,7 +489,7 @@ bool C_BaseCombatWeapon::ShouldDraw( void )
 //-----------------------------------------------------------------------------
 bool C_BaseCombatWeapon::ShouldDrawPickup( void )
 {
-	if ( HasFlag( ITEM_FLAG_NOITEMPICKUP ) )
+	if ( GetWeaponFlags() & ITEM_FLAG_NOITEMPICKUP )
 		return false;
 
 	if ( m_bJustRestored )
@@ -444,8 +508,7 @@ bool C_BaseCombatWeapon::IsFirstPersonSpectated( void )
 		// we don't check that in ShouldDraw() since this may change
 		// without notification 
 		if ( localplayer->GetObserverMode() == OBS_MODE_IN_EYE &&
-			localplayer->GetObserverTarget() == GetOwner() &&
-			localplayer->GetObserverInterpState() != C_BasePlayer::OBSERVER_INTERP_TRAVELING ) 
+			localplayer->GetObserverTarget() == GetOwner() ) 
 			return true;
 	}
 
@@ -464,9 +527,11 @@ IClientModelRenderable*	C_BaseCombatWeapon::GetClientModelRenderable()
 	if( IsFirstPersonSpectated() )
 		return NULL;
 
-	VerifyAndSetContextSensitiveWeaponModel();
+	if ( !BaseClass::GetClientModelRenderable() )
+		return NULL;
 
-	return BaseClass::GetClientModelRenderable();
+	EnsureCorrectRenderingModel();
+	return this;
 }
 
 
@@ -486,162 +551,111 @@ int C_BaseCombatWeapon::DrawModel( int flags, const RenderableInstance_t &instan
 	if( IsFirstPersonSpectated() )
 		return 0;
 
+	// See comment below
+	EnsureCorrectRenderingModel();
+
 	return BaseClass::DrawModel( flags, instance );
 }
 
-#ifdef _DEBUG
-	ConVar stickers_enabled_thirdperson( "stickers_enabled_thirdperson", "1", FCVAR_DEVELOPMENTONLY, "Enable work-in-progress stickers on worldmodels." );
-
-	ConVar stickers_debug_thirdperson_constant( "stickers_debug_thirdperson_constant", "0", FCVAR_DEVELOPMENTONLY, "Continually apply stickers on worldmodels. SLOW" );
-	ConVar stickers_debug_thirdperson_ray( "stickers_debug_thirdperson_ray", "0", FCVAR_DEVELOPMENTONLY, "Show worldmodel sticker projection position and direction." );
-	ConVar stickers_debug_thirdperson_ray_duration( "stickers_debug_thirdperson_ray_duration", "0.1", FCVAR_DEVELOPMENTONLY, "Duration to show sticker projection lines." );
-	ConVar stickers_debug_thirdperson_size( "stickers_debug_thirdperson_size", "0", FCVAR_DEVELOPMENTONLY, "Override worldmodel sticker size." );
-
-	extern ConVar stickers_debug_randomize;
-#endif
-
-void C_BaseCombatWeapon::ApplyThirdPersonStickers( C_BaseAnimating *pWeaponModelTargetOverride )
+// If the local player is visible (thirdperson mode, tf2 taunts, etc., then make sure that we are using the 
+//  w_ (world) model not the v_ (view) model or else the model can flicker, etc.
+// Otherwise, if we're not the local player, always use the world model
+void C_BaseCombatWeapon::EnsureCorrectRenderingModel()
 {
-#ifdef _DEBUG
-	if (stickers_enabled_thirdperson.GetBool() == 0)
-		return;
-#endif
-
-	if ( !IsAbsQueriesValid() )
+	if( cl_viewmodelsclonedasworld.GetBool() )
 		return;
 
-	CEconItemView *pItem = GetEconItemView();
-	if (!pItem)
-		return;
-
-	if ( pItem->GetNumSupportedStickerSlots() == 0 )
-		return;
-	
-	C_BaseAnimating *pTargetModel = pWeaponModelTargetOverride ? pWeaponModelTargetOverride : this;
-
-	if ( !pTargetModel->ShouldDraw() )
-		return;
-	
-	MDLCACHE_CRITICAL_SECTION();
-
-	pTargetModel->CreateModelInstance();
-	if ( pTargetModel->GetModelInstance() != MODEL_INSTANCE_INVALID )
+	C_BasePlayer *localplayer = C_BasePlayer::GetLocalPlayer();
+	if ( localplayer && 
+		localplayer == GetOwner() &&
+		!localplayer->ShouldDrawLocalPlayer() )
 	{
-		if ( modelrender->ModelHasDecals( pTargetModel->GetModelInstance() ) &&
-#ifdef _DEBUG
-			!stickers_debug_thirdperson_constant.GetBool() &&
-#endif
-			pItem->ItemHasAnyStickersApplied() )
-		{
-			return; //decals are already applied
-		}
-		modelrender->RemoveAllDecals( pTargetModel->GetModelInstance() );
+		return;
+	}
+
+	// BRJ 10/14/02
+	// FIXME: Remove when Yahn's client-side prediction is done
+	// It's a hacky workaround for the model indices fighting
+	// (GetRenderBounds uses the model index, which is for the view model)
+	SetModelIndex( GetWorldModelIndex() );
+
+	// Validate our current sequence just in case ( in theory the view and weapon models should have the same sequences for sequences that overlap at least )
+	CStudioHdr *pStudioHdr = GetModelPtr();
+	if ( pStudioHdr && 
+		GetSequence() >= pStudioHdr->GetNumSeq() )
+	{
+		SetSequence( 0 );
+	}
+
+	// TERROR: enable/disable flashlight bodygroup
+	const int FlashlightBodygroup = 1;
+	if ( GetOwner() != NULL )
+	{
+		SetBodygroup( FlashlightBodygroup, 1 );
 	}
 	else
 	{
-		return; //no model instance
+		SetBodygroup( FlashlightBodygroup, 0 );
 	}
+}
 
-	matrix3x4_t weaponBoneTransform;
-	
-	const char* const szStickerBoneLookupTable[] = {
-		"sticker_a",
-		"sticker_b",
-		"sticker_c",
-		"sticker_d",
-		"sticker_e"
-	};
-
-	for (int i=0; i<pItem->GetNumSupportedStickerSlots(); i++ )
+//-----------------------------------------------------------------------------
+//Weapon attachments are always looked up in the world model, 
+//always use the world model for applying them as well
+//-----------------------------------------------------------------------------
+bool C_BaseCombatWeapon::GetAttachment( int number, Vector &origin )
+{
+	if( m_pWorldModelClone )
 	{
-		IMaterial *pStickerMaterialThirdPerson = pItem->GetStickerIMaterialBySlotIndex(i, true);
-
-		if ( !pStickerMaterialThirdPerson )
-		{
-#ifdef _DEBUG
-			if ( stickers_debug_randomize.GetBool() )
-			{
-				pItem->GenerateStickerMaterials();
-				pStickerMaterialThirdPerson = pItem->GetStickerIMaterialBySlotIndex(i, true);
-			}
-			else
-			{
-				continue;
-			}
-#else
-			continue; //sticker material is not valid
-#endif
-		}
-
-		//if the weapon model has world model sticker projection points, use those
-		//otherwise use schema values
-		
-		Vector vecWorldRayOrigin, vecWorldRayDirection;
-
-		bool bWeaponProvidedStickerAttachments = false;
-
-		MDLCACHE_CRITICAL_SECTION();
-
-		int nStickerAttachmentBoneIndex = pTargetModel->LookupBone( szStickerBoneLookupTable[i] );
-		if ( nStickerAttachmentBoneIndex != -1 )
-		{
-			pTargetModel->SetupBones( NULL, -1, BONE_USED_BY_ATTACHMENT, gpGlobals->curtime );
-			pTargetModel->GetBoneTransform( nStickerAttachmentBoneIndex, weaponBoneTransform );
-			MatrixPosition( weaponBoneTransform, vecWorldRayOrigin );
-			Vector a,b;
-			MatrixVectors( weaponBoneTransform, &vecWorldRayDirection, &a, &b );
-			bWeaponProvidedStickerAttachments = true;
-		}
-		else
-		{
-
-			int nBIndex = pTargetModel->LookupBone( pItem->GetStickerWorldModelBoneParentNameBySlotIndex(i) );
-			if ( nBIndex == -1 )
-				continue; //couldn't find the parent bone this sticker slot wanted
-
-			pTargetModel->SetupBones( NULL, -1, BONE_USED_BY_ATTACHMENT, gpGlobals->curtime );
-			pTargetModel->GetBoneTransform( nBIndex, weaponBoneTransform );
-
-			Ray_t stickerRayLocal;
-			stickerRayLocal.Init( pItem->GetStickerSlotWorldProjectionStartBySlotIndex( i ), 
-									pItem->GetStickerSlotWorldProjectionEndBySlotIndex( i ) );
-
-			VectorTransform( stickerRayLocal.m_Start, weaponBoneTransform, vecWorldRayOrigin );
-			VectorRotate( stickerRayLocal.m_Delta, weaponBoneTransform, vecWorldRayDirection );
-
-		}
-
-#ifdef _DEBUG
-		if ( stickers_debug_thirdperson_ray.GetBool() )
-		{
-			debugoverlay->AddBoxOverlay( vecWorldRayOrigin, Vector(-0.25,-0.25,-0.25), Vector(0.5,0.5,0.5), QAngle(0,0,0), 255, 0, 0, 180, stickers_debug_thirdperson_ray_duration.GetFloat() );
-			debugoverlay->AddLineOverlay( vecWorldRayOrigin, vecWorldRayOrigin + vecWorldRayDirection, 0,255,0, true, stickers_debug_thirdperson_ray_duration.GetFloat() );
-		}
-#endif
-
-		Ray_t stickerRayWorld;
-		stickerRayWorld.Init( vecWorldRayOrigin, vecWorldRayOrigin + (3*vecWorldRayDirection) );
-
-		VMatrix vmatrix_weaponBoneTransform( weaponBoneTransform );
-
-		Vector vecStickerUp = vmatrix_weaponBoneTransform.GetLeft();
-		if ( bWeaponProvidedStickerAttachments )
-		{
-			//content defined sticker attachments are z-up
-			vecStickerUp = -vmatrix_weaponBoneTransform.GetUp();
-		}
-
-#ifdef _DEBUG
-		float flStickerSize = (stickers_debug_thirdperson_size.GetFloat() == 0) ? stickers_debug_thirdperson_size.GetFloat() : 1.2f;
-		pTargetModel->GetBaseEntity()->AddStudioMaterialDecal( stickerRayWorld, pStickerMaterialThirdPerson, flStickerSize, vecStickerUp );
-#else
-		pTargetModel->GetBaseEntity()->AddStudioMaterialDecal( stickerRayWorld, pStickerMaterialThirdPerson, 1.2f, vecStickerUp );
-#endif
-		
+		m_pWorldModelClone->UpdateClone();
+		return m_pWorldModelClone->GetAttachment( number, origin );
 	}
 
-	//Msg( "Applied stickers to: %s\n", this->GetName() );
-	
+	return BaseClass::GetAttachment( number, origin );
+}
+
+bool C_BaseCombatWeapon::GetAttachment( int number, Vector &origin, QAngle &angles )
+{
+	if( m_pWorldModelClone )
+	{
+		m_pWorldModelClone->UpdateClone();
+		return m_pWorldModelClone->GetAttachment( number, origin, angles );
+	}
+
+	return BaseClass::GetAttachment( number, origin, angles );
+}
+
+bool C_BaseCombatWeapon::GetAttachment( int number, matrix3x4_t &matrix )
+{
+	if( m_pWorldModelClone )
+	{
+		m_pWorldModelClone->UpdateClone();
+		return m_pWorldModelClone->GetAttachment( number, matrix );
+	}
+
+	return BaseClass::GetAttachment( number, matrix );
+}
+
+bool C_BaseCombatWeapon::GetAttachmentVelocity( int number, Vector &originVel, Quaternion &angleVel )
+{
+	if( m_pWorldModelClone )
+	{
+		m_pWorldModelClone->UpdateClone();
+		return m_pWorldModelClone->GetAttachmentVelocity( number, originVel, angleVel );
+	}
+
+	return BaseClass::GetAttachmentVelocity( number, originVel, angleVel );
+}
+
+void C_BaseCombatWeapon::InvalidateAttachments()
+{
+	if( m_pWorldModelClone )
+	{
+		m_pWorldModelClone->UpdateClone();
+		m_pWorldModelClone->InvalidateAttachments();
+	}
+
+	BaseClass::InvalidateAttachments();
 }
 
 //-----------------------------------------------------------------------------
@@ -652,5 +666,37 @@ void C_BaseCombatWeapon::GetToolRecordingState( KeyValues *msg )
 	if ( !ToolsEnabled() )
 		return;
 
-	Assert(false);
+	int nModelIndex = GetModelIndex();
+	int nWorldModelIndex = GetWorldModelIndex();
+	if ( nModelIndex != nWorldModelIndex )
+	{
+		SetModelIndex( nWorldModelIndex );
+	}
+
+	BaseClass::GetToolRecordingState( msg );
+
+	if ( m_iState == WEAPON_NOT_CARRIED )
+	{
+		BaseEntityRecordingState_t *pBaseEntity = (BaseEntityRecordingState_t*)msg->GetPtr( "baseentity" );
+		pBaseEntity->m_nOwner = -1;
+	}
+	else
+	{
+		msg->SetInt( "worldmodel", 1 );
+		if ( m_iState == WEAPON_IS_ACTIVE )
+		{
+			BaseEntityRecordingState_t *pBaseEntity = (BaseEntityRecordingState_t*)msg->GetPtr( "baseentity" );
+			pBaseEntity->m_bVisible = true;
+		}
+	}
+
+	if ( nModelIndex != nWorldModelIndex )
+	{
+		SetModelIndex( nModelIndex );
+	}
+}
+
+void C_BaseCombatWeapon::NotifyWorldModelCloneReleased( void )
+{
+	m_pWorldModelClone = NULL;
 }

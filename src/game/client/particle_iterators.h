@@ -61,7 +61,6 @@ private:
 	CMeshBuilder *m_pMeshBuilder;
 	IMesh *m_pMesh;
 	bool m_bBucketSort;
-	IMaterialSystem *m_pMaterialSystem; // Needed when we have to break particles into multiple batches
 	
 	// Output after rendering.
 	float m_MinZ;
@@ -145,13 +144,6 @@ inline void CParticleRenderIterator::TestFlushBatch()
 	if( m_nParticlesInCurrentBatch >= NUM_PARTICLES_PER_BATCH )
 	{
 		m_pMeshBuilder->End( false, true );
-
-		if(m_pMaterialSystem)
-		{
-			CMatRenderContextPtr pRenderContext( m_pMaterialSystem );
-			m_pMesh = pRenderContext->GetDynamicMesh( true );
-		}
-
 		m_pMeshBuilder->Begin( m_pMesh, MATERIAL_QUADS, NUM_PARTICLES_PER_BATCH * 4 );
 
 		m_nParticlesInCurrentBatch = 0;

@@ -8,7 +8,7 @@
 #include "cbase.h"
 #include "mapoverview.h"
 #include <vgui/isurface.h>
-#include <vgui/ILocalize.h>
+#include <vgui/ilocalize.h>
 #include <filesystem.h>
 #include <keyvalues.h>
 #include <convar.h>
@@ -21,7 +21,7 @@
 #include "view.h"
 
 #include "clientmode.h"
-#include <vgui_controls/AnimationController.h>
+#include <vgui_controls/animationcontroller.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -65,7 +65,7 @@ static int AdjustValue( int curValue, int targetValue, int amount )
 	return curValue;
 }
 
-CON_COMMAND_F( overview_zoom, "Sets overview map zoom: <zoom> [<time>] [rel]", FCVAR_CLIENTCMD_CAN_EXECUTE )
+CON_COMMAND( overview_zoom, "Sets overview map zoom: <zoom> [<time>] [rel]" )
 {
 	if ( !GetMapOverView() || args.ArgC() < 2 )
 		return;
@@ -98,7 +98,7 @@ CON_COMMAND_F( overview_zoom, "Sets overview map zoom: <zoom> [<time>] [rel]", F
 	GetClientMode()->GetViewportAnimationController()->RunAnimationCommand( GetMapOverView()->GetAsPanel(), "zoom", zoom, 0.0, time, vgui::AnimationController::INTERPOLATOR_LINEAR );
 }
 
-CON_COMMAND_F( overview_mode, "Sets overview map mode off,small,large: <0|1|2>", FCVAR_CLIENTCMD_CAN_EXECUTE )
+CON_COMMAND( overview_mode, "Sets overview map mode off,small,large: <0|1|2>" )
 {
 	if ( !GetMapOverView() )
 		return;
@@ -605,9 +605,6 @@ void CMapOverview::DrawObjects( )
 	{
 		MapObject_t *obj = &m_Objects[i];
 
-		if ( obj->flags & MAP_OBJECT_DONT_DRAW )
-			continue;
-
 		const char *text = NULL;
 
 		if ( Q_strlen(obj->name) > 0 )
@@ -677,7 +674,7 @@ bool CMapOverview::DrawIcon( MapObject_t *obj )
 		Vertex_t( MapToPanel ( pos4 ), Vector2D(0,1) )
 	};
 
-	surface()->DrawSetColor( obj->iconColor );
+	surface()->DrawSetColor( 255, 255, 255, 255 );
 	surface()->DrawSetTexture( textureID );
 	surface()->DrawTexturedPolygon( 4, points );
 
@@ -1200,7 +1197,7 @@ bool CMapOverview::SetTeamColor(int team, Color color)
 	return true;
 }
 
-MapObject_t* CMapOverview::FindObjectByID(int objectID)
+CMapOverview::MapObject_t* CMapOverview::FindObjectByID(int objectID)
 {
 	for ( int i = 0; i < m_Objects.Count(); i++ )
 	{
@@ -1211,24 +1208,8 @@ MapObject_t* CMapOverview::FindObjectByID(int objectID)
 	return NULL;
 }
 
-MapObject_t* CMapOverview::FindObjectByIndex(int objectIndex)
-{
-	for ( int i = 0; i < m_Objects.Count(); i++ )
-	{
-		if ( m_Objects[i].index == objectIndex )
-			return &m_Objects[i];
-	}
-
-	return NULL;
-}
-
 int	CMapOverview::AddObject( const char *icon, int entity, float timeToLive )
 {
-	MapObject_t *pOldObject = FindObjectByIndex( entity );
-
-	if ( pOldObject )
-		return pOldObject->objectID;
-
 	MapObject_t obj; Q_memset( &obj, 0, sizeof(obj) );
 
 	obj.objectID = m_ObjectCounterID++;
@@ -1236,7 +1217,6 @@ int	CMapOverview::AddObject( const char *icon, int entity, float timeToLive )
 	obj.icon = AddIconTexture( icon );
 	obj.size = m_flIconSize;
 	obj.status = -1;
-	obj.iconColor = Color( 255, 255, 255, 255 );
 	
 	if ( timeToLive > 0 )
 		obj.endtime = gpGlobals->curtime + timeToLive;
@@ -1287,16 +1267,6 @@ void CMapOverview::SetObjectIcon( int objectID, const char *icon, float size )
 
 	obj->icon = AddIconTexture( icon );
 	obj->size = size;
-}
-
-void CMapOverview::SetObjectIconColor( int objectID, Color color )
-{
-	MapObject_t* obj = FindObjectByID( objectID );
-
-	if ( !obj )
-		return;
-
-	obj->iconColor = color;
 }
 
 void CMapOverview::SetObjectPosition( int objectID, const Vector &position, const QAngle &angle )

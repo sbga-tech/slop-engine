@@ -18,7 +18,8 @@
 class CDustParticle : public CSimpleEmitter
 {
 public:
-	explicit CDustParticle( const char *pDebugName ) : CSimpleEmitter( pDebugName ) {}
+	
+	CDustParticle( const char *pDebugName ) : CSimpleEmitter( pDebugName ) {}
 	
 	//Create
 	static CDustParticle *Create( const char *pDebugName="dust" )

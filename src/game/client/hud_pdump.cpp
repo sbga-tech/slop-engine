@@ -8,8 +8,8 @@
 #include "hud_pdump.h"
 #include "iclientmode.h"
 #include "predictioncopy.h"
-#include "vgui/ISurface.h"
-#include "vgui/ILocalize.h"
+#include "vgui/isurface.h"
+#include "vgui/ilocalize.h"
 #include "vgui_int.h"
 #include "in_buttons.h"
 
@@ -412,7 +412,7 @@ void CPDumpPanel::Paint()
 
 	int nFontTweak = -7;
 
-	int c = m_DumpEntityInfo.Count();
+	int c = m_DumpEntityInfo.Size();
 	int fonttall = vgui::surface()->GetFontTall( m_FontSmall ) + nFontTweak;
 	int fonttallMedium = vgui::surface()->GetFontTall( m_FontMedium ) + nFontTweak;
 	int fonttallBig = vgui::surface()->GetFontTall( m_FontBig ) + nFontTweak;

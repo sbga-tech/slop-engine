@@ -5,15 +5,14 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
-#include "c_func_brush.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-class C_FuncMonitor : public C_FuncBrush
+class C_FuncMonitor : public C_BaseEntity
 {
 public:
-	DECLARE_CLASS( C_FuncMonitor, C_FuncBrush );
+	DECLARE_CLASS( C_FuncMonitor, C_BaseEntity );
 	DECLARE_CLIENTCLASS();
 
 // C_BaseEntity.
@@ -26,6 +25,5 @@ END_RECV_TABLE()
 
 bool C_FuncMonitor::ShouldDraw()
 {
-	RANDOM_CEG_TEST_SECRET();
 	return true;
 }

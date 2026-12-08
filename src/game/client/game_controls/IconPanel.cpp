@@ -5,9 +5,8 @@
 //=============================================================================//
 
 #include "cbase.h"
-#include "IconPanel.h"
+#include "iconpanel.h"
 #include "keyvalues.h"
-#include "hud.h"
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
@@ -28,7 +27,7 @@ void CIconPanel::ApplySettings( KeyValues *inResourceData )
 
 	m_icon = HudIcons().GetIcon( m_szIcon );
 
-	m_bScaleImage = inResourceData->GetBool( "scaleImage", false );
+	m_bScaleImage = inResourceData->GetBool("scaleImage", false);
 
 	BaseClass::ApplySettings( inResourceData );
 }
@@ -38,6 +37,12 @@ void CIconPanel::SetIcon( const char *szIcon )
 	Q_strncpy( m_szIcon, szIcon, sizeof(m_szIcon) );
 
 	m_icon = HudIcons().GetIcon( m_szIcon );
+}
+
+void CIconPanel::SetIcon( CHudTexture *pTexture )
+{
+	m_icon = pTexture;
+	m_szIcon[0] = '\0';
 }
 
 void CIconPanel::Paint()

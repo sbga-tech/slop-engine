@@ -11,8 +11,8 @@
 #include <stdio.h>
 #include "voice_status.h"
 #include "r_efx.h"
-#include <vgui_controls/TextImage.h>
-#include <vgui/MouseCode.h>
+#include <vgui_controls/textimage.h>
+#include <vgui/mousecode.h>
 #include "cdll_client_int.h"
 #include "hud_macros.h"
 #include "c_playerresource.h"
@@ -21,27 +21,15 @@
 #include "materialsystem/imesh.h"
 #include "view.h"
 #include "convar.h"
-#include <vgui_controls/Controls.h>
-#include <vgui/IScheme.h>
-#include <vgui/ISurface.h>
+#include <vgui_controls/controls.h>
+#include <vgui/ischeme.h>
+#include <vgui/isurface.h>
 #include "vgui_bitmapimage.h"
 #include "materialsystem/imaterial.h"
 #include "tier0/dbg.h"
 #include "cdll_int.h"
-#include <vgui/IPanel.h>
-#include "con_nprint.h"
-
-#if defined(PORTAL2)
-#include "c_portal_gamestats.h"
-#endif
-
-#if defined ( CSTRIKE15 )
-#include "c_cs_player.h"
-#include "matchmaking/imatchtitle.h"
-#include "matchmaking/iplayer.h"
-#include "matchmaking/mm_helpers.h"
-#include "matchmaking/imatchframework.h"
-#endif
+#include <vgui/ipanel.h>
+#include "terror/terrorgamerules.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -61,12 +49,6 @@ ConVar voice_head_icon_size( "voice_head_icon_size", "6", FCVAR_NONE, "Size of v
 ConVar voice_head_icon_height( "voice_head_icon_height", "20", FCVAR_NONE, "Voice icons are this many inches over player eye positions" );
 ConVar voice_local_icon( "voice_local_icon", "0", FCVAR_NONE, "Draw local player's voice icon" );
 ConVar voice_all_icons( "voice_all_icons", "0", FCVAR_NONE, "Draw all players' voice icons" );
-ConVar voice_icons_method( "voice_icons_method", "2", FCVAR_NONE, "0 = classic style, 1 = particles, 2 = integrated into target ID" );
-
-#if defined ( CSTRIKE15 )
-ConVar cl_mute_enemy_team( "cl_mute_enemy_team", "0", FCVAR_ARCHIVE, "Block all communication from players on the enemy team." );
-ConVar cl_mute_all_but_friends_and_party( "cl_mute_all_but_friends_and_party", "0", FCVAR_ARCHIVE, "Only allow communication from friends and matchmaking party members. Doesn't apply to competitive matchmaking games." );
-#endif
 
 // ---------------------------------------------------------------------- //
 // The voice manager for the client.
@@ -119,20 +101,16 @@ void ClientVoiceMgr_LevelShutdown()
 
 static CVoiceStatus *g_pInternalVoiceStatus = NULL;
 
-bool __MsgFunc_VoiceMask(const CCSUsrMsg_VoiceMask &msg)
+void __MsgFunc_VoiceMask(bf_read &msg)
 {
 	if(g_pInternalVoiceStatus)
-		return g_pInternalVoiceStatus->HandleVoiceMaskMsg(msg);
-
-	return true;
+		g_pInternalVoiceStatus->HandleVoiceMaskMsg(msg);
 }
 
-bool __MsgFunc_RequestState(const CCSUsrMsg_RequestState &msg)
+void __MsgFunc_RequestState(bf_read &msg)
 {
 	if(g_pInternalVoiceStatus)
-		return g_pInternalVoiceStatus->HandleReqStateMsg(msg);
-
-	return true;
+		g_pInternalVoiceStatus->HandleReqStateMsg(msg);
 }
 
 
@@ -235,12 +213,6 @@ void CVoiceStatus::LevelInit( void )
 		m_bAboveThreshold[k] = false;
 		m_bAboveThresholdTimer[k].Invalidate();
 	}
-
-	for ( int k = 0; k < VOICE_MAX_PLAYERS; ++k )
-	{
-		m_flTalkTime[k] = 0.0f;
-		m_flTimeLastUpdate[k] = 0.0f;
-	}
 }
 
 
@@ -251,12 +223,6 @@ void CVoiceStatus::LevelShutdown( void )
 		m_bTalking[k] = false;
 		m_bAboveThreshold[k] = false;
 		m_bAboveThresholdTimer[k].Invalidate();
-	}
-
-	for ( int k = 0; k < VOICE_MAX_PLAYERS; ++k )
-	{
-		m_flTalkTime[k] = 0.0f;
-		m_flTimeLastUpdate[k] = 0.0f;
 	}
 }
 
@@ -270,9 +236,18 @@ void CVoiceStatus::Frame(double frametime)
 	}
 }
 
+
+float g_flHeadOffset = 35;
+
+
+void CVoiceStatus::SetHeadLabelOffset( float offset )
+{
+	g_flHeadOffset = offset;
+}
+
 float CVoiceStatus::GetHeadLabelOffset( void ) const
 {
-	return voice_head_icon_height.GetFloat();
+	return g_flHeadOffset;
 }
 
 
@@ -294,7 +269,7 @@ void CVoiceStatus::DrawHeadLabels()
 	else if ( voice_local_icon.GetBool() )
 	{
 		C_BasePlayer *localPlayer = C_BasePlayer::GetLocalPlayer();
-		m_VoicePlayers[ localPlayer->entindex() - 1 ] = IsLocalPlayerSpeakingAboveThreshold( localPlayer->GetSplitScreenPlayerSlot() );
+		m_VoicePlayers[ localPlayer->entindex() - 1 ] = IsLocalPlayerSpeaking( localPlayer->GetSplitScreenPlayerSlot() );
 	}
 
 	if ( m_bHeadLabelsDisabled )
@@ -305,59 +280,47 @@ void CVoiceStatus::DrawHeadLabels()
 
 	CMatRenderContextPtr pRenderContext( materials );
 
-	for ( int i=0; i < VOICE_MAX_PLAYERS; i++)
+	for(int i=0; i < VOICE_MAX_PLAYERS; i++)
 	{
+		if ( !m_VoicePlayers[i] )
+			continue;
+		
 		IClientNetworkable *pClient = cl_entitylist->GetClientEntity( i+1 );
+		
+		// Don't show an icon if the player is not in our PVS.
+		if ( !pClient || pClient->IsDormant() )
+			continue;
 
-		C_BasePlayer *pPlayer = dynamic_cast< C_BasePlayer* >( pClient );
+		C_BasePlayer *pPlayer = dynamic_cast<C_BasePlayer*>(pClient);
 		if( !pPlayer )
 			continue;
 
-		if ( !m_VoicePlayers[i] )
-		{
-			if ( voice_icons_method.GetInt() > 0 )
-			{
-				pPlayer->UpdateSpeechVOIP( false );
-			}
-
-			continue;
-		}
-
-		// Don't show an icon if the player is not in our PVS.
-		if ( !pClient || pClient->IsDormant() )
-		{
-			if ( voice_icons_method.GetInt() > 0 )
-			{
-				pPlayer->UpdateSpeechVOIP( false );
-			}
-
-			continue;
-		}
-		
 		// Don't show an icon for dead or spectating players (ie: invisible entities).
-		if( pPlayer->IsPlayerDead() )
-		{
-			if ( voice_icons_method.GetInt() > 0 )
-			{
-				pPlayer->UpdateSpeechVOIP( false );
-			}
+		if( pPlayer->IsPlayerDead() || pPlayer->IsGhost() )
+			continue;
 
+		// Don't draw talk bubbles in realism mode
+		if ( CTerrorGameRules::IsRealismMode() )
+		{
 			continue;
 		}
-
-		if ( voice_icons_method.GetInt() > 0 )
-		{
-			pPlayer->UpdateSpeechVOIP( true );
-			return;
-		}
-
-		// Don't show an icon for players we can't hear
-		if ( !IsPlayerAudible( i+1 ) )
-			continue;
 
 		// Place it a fixed height above his head.
-		Vector vOrigin = pPlayer->EyePosition( );
-		vOrigin.z += GetHeadLabelOffset();
+		Vector vOrigin;
+		int eyeAttachment = pPlayer->GetEyeAttachment();
+		if ( eyeAttachment > 0 )
+		{
+			pPlayer->GetAttachment( eyeAttachment, vOrigin );
+			vOrigin.x = vOrigin.y = 0;
+			vOrigin.z -= pPlayer->GetAbsOrigin().z;
+			vOrigin += pPlayer->GetRenderOrigin();
+		}
+		else
+		{
+			pPlayer->EyePositionZOnly( &vOrigin );
+		}
+		vOrigin.z += voice_head_icon_height.GetFloat();
+
 		
 		// Align it so it never points up or down.
 		Vector vUp( 0, 0, 1 );
@@ -403,88 +366,27 @@ void CVoiceStatus::DrawHeadLabels()
 
 void CVoiceStatus::UpdateSpeakerStatus(int entindex, int iSsSlot, bool bTalking)
 {
-	if( !m_pParentPanel )
+	if(!m_pParentPanel)
 		return;
 
-	if( voice_clientdebug.GetInt() == 1 )
+	if( voice_clientdebug.GetInt() )
 	{
 		Msg( "CVoiceStatus::UpdateSpeakerStatus: ent %d ss[%d] talking = %d\n",
 			entindex, iSsSlot, bTalking );
-	}
-	else if ( voice_clientdebug.GetInt() == 2 )
-	{
-		con_nprint_t np;
-		np.index = 0;
-		np.color[0] = 1.0f;
-		np.color[1] = 1.0f;
-		np.color[2] = 1.0f;
-		np.time_to_live = 2.0f;
-		np.fixed_width_font = true;
-
-		int numActiveChannels = VOICE_MAX_PLAYERS;
-		engine->Con_NXPrintf ( &np, "Total Players: %i", numActiveChannels);
-
-		for ( int i = 1; i <= numActiveChannels; i++ )
-		{
-			np.index++;
-			np.color[0] = np.color[1] = np.color[2] = ( i % 2 == 0 ? 0.9f : 0.7f );
-
-			if ( !IsPlayerBlocked( i ) && IsPlayerAudible( i ) && !ShouldHideCommunicationFromPlayer( i ) && IsPlayerSpeaking( i ) )
-			{
-				np.color[0] = 0.0f;
-				np.color[1] = 1.0f;
-				np.color[2] = 0.0f;
-			}
-
-			engine->Con_NXPrintf ( &np, "%02i enabled(%s) blocked(%s) audible(%s) speaking(%s)", 
-				i, 
-				m_VoiceEnabledPlayers[ i - 1 ] != 0 ? "YES" : " NO",
-				IsPlayerBlocked( i ) ? "YES" : " NO", 
-				IsPlayerAudible( i ) ? "YES" : " NO", 
-				IsPlayerSpeaking( i ) ? "YES" : " NO" );
-		}
-
-		np.color[0] = 1.0f;
-		np.color[1] = 1.0f;
-		np.color[2] = 1.0f;
-
-		np.index += 2;
-		numActiveChannels = MAX_SPLITSCREEN_CLIENTS;
-		engine->Con_NXPrintf ( &np, "Local Players: %i", numActiveChannels);
-
-		for ( int i = 0; i < numActiveChannels; i++ )
-		{
-			np.index++;
-			np.color[0] = np.color[1] = np.color[2] = ( i % 2 == 0 ? 0.9f : 0.7f );
-
-			if ( IsLocalPlayerSpeaking( i ) && IsLocalPlayerSpeakingAboveThreshold( i ) )
-			{
-				np.color[0] = 0.0f;
-				np.color[1] = 1.0f;
-				np.color[2] = 0.0f;
-			}
-
-			engine->Con_NXPrintf ( &np, "%02i speaking(%s) above_threshold(%s)", 
-				i, 
-				IsLocalPlayerSpeaking( i ) ? "YES" : " NO", 
-				IsLocalPlayerSpeakingAboveThreshold( i ) ? "YES" : " NO" );
-		}
 	}
 
 	// Is it the local player talking?
 	if( entindex == -1 && iSsSlot >= 0 )
 	{
 		m_bTalking[ iSsSlot ] = !!bTalking;
-#if !defined( CSTRIKE15 )
 		if( bTalking )
 		{
 			// Enable voice for them automatically if they try to talk.
 			char chClientCmd[0xFF];
 			Q_snprintf( chClientCmd, sizeof( chClientCmd ),
 				"cmd%d voice_modenable 1", iSsSlot + 1 );
-			engine->ClientCmd( chClientCmd );
+			engine->ClientCmd_Unrestricted( chClientCmd );
 		}
-#endif
 	}
 	
 	if( entindex == -2 && iSsSlot >= 0 )
@@ -518,22 +420,6 @@ void CVoiceStatus::UpdateSpeakerStatus(int entindex, int iSsSlot, bool bTalking)
 		{
 			m_VoicePlayers[iClient] = false;
 		}
-
-		if ( bTalking && m_bAboveThresholdTimer[ iClient ].IsElapsed() )
-		{
-			m_flTalkTime[ iClient ] +=  (gpGlobals->curtime - m_flTimeLastUpdate[ iClient ]);
-		}
-		else 
-		{
-#if defined( PORTAL2 ) && !defined( _GAMECONSOLE )
-			if ( m_flTalkTime[ iClient ] > 0.0f )
-			{
-				g_PortalGameStats.Event_MicUsage( entindex, m_flTalkTime[ iClient ], gpGlobals->curtime - m_flTalkTime[ iClient ] );
-			}
-#endif //!defined( _GAMECONSOLE )
-			m_flTalkTime[ iClient ] = 0.0f;
-		}
-		m_flTimeLastUpdate[ iClient ] = gpGlobals->curtime;
 	}
 }
 
@@ -543,7 +429,7 @@ void CVoiceStatus::UpdateServerState(bool bForce)
 	// Can't do anything when we're not in a level.
 	if( !g_bLevelInitialized )
 	{
-		if( voice_clientdebug.GetInt() == 1 )
+		if( voice_clientdebug.GetInt() )
 		{
 			Msg( "CVoiceStatus::UpdateServerState: g_bLevelInitialized\n" );
 		}
@@ -564,7 +450,7 @@ void CVoiceStatus::UpdateServerState(bool bForce)
 			engine->ServerCmd(str);
 		}
 
-		if( voice_clientdebug.GetInt() == 1 )
+		if( voice_clientdebug.GetInt() )
 		{
 			Msg( "CVoiceStatus::UpdateServerState: Sending '%s'\n", str );
 		}
@@ -589,7 +475,7 @@ void CVoiceStatus::UpdateServerState(bool bForce)
 			if ( !engine->GetPlayerInfo( i+1, &pi ) )
 				continue;
 
-			if ( m_BanMgr.GetPlayerBan( pi.guid ) || ShouldHideCommunicationFromPlayer( i + 1 ) )
+			if ( m_BanMgr.GetPlayerBan( pi.guid ) )
 			{
 				banMask |= 1 << i;
 			}
@@ -607,13 +493,13 @@ void CVoiceStatus::UpdateServerState(bool bForce)
 
 		// Ok, the server needs to be updated.
 		char numStr[512];
-		Q_snprintf(numStr,sizeof(numStr), " %lx", banMask);
+		Q_snprintf(numStr, sizeof(numStr), " %lx", banMask);
 		Q_strncat(str, numStr, sizeof(str), COPY_ALL_CHARACTERS);
 	}
 
 	if(bChange || bForce)
 	{
-		if( voice_clientdebug.GetInt() == 1 )
+		if( voice_clientdebug.GetInt() )
 		{
 			Msg( "CVoiceStatus::UpdateServerState: Sending '%s'\n", str );
 		}
@@ -622,7 +508,7 @@ void CVoiceStatus::UpdateServerState(bool bForce)
 	}
 	else
 	{
-		if( voice_clientdebug.GetInt() == 1 )
+		if( voice_clientdebug.GetInt() )
 		{
 			Msg( "CVoiceStatus::UpdateServerState: no change\n" );
 		}
@@ -631,37 +517,33 @@ void CVoiceStatus::UpdateServerState(bool bForce)
 	m_LastUpdateServerState = gpGlobals->curtime;
 }
 
-bool CVoiceStatus::HandleVoiceMaskMsg(const CCSUsrMsg_VoiceMask &msg)
+void CVoiceStatus::HandleVoiceMaskMsg(bf_read &msg)
 {
 	unsigned long dw;
 	for(dw=0; dw < VOICE_MAX_PLAYERS_DW; dw++)
 	{
-		m_AudiblePlayers.SetDWord(dw, (unsigned long)msg.player_masks(dw).game_rules_mask());
-		m_ServerBannedPlayers.SetDWord(dw, (unsigned long)msg.player_masks(dw).ban_masks());
+		m_AudiblePlayers.SetDWord(dw, (unsigned long)msg.ReadLong());
+		m_ServerBannedPlayers.SetDWord(dw, (unsigned long)msg.ReadLong());
 
-		if( voice_clientdebug.GetInt() == 1 )
+		if( voice_clientdebug.GetInt())
 		{
 			Msg("CVoiceStatus::HandleVoiceMaskMsg\n");
-			Msg("    - m_AudiblePlayers[%lu] = %u\n", dw, m_AudiblePlayers.GetDWord(dw));
-			Msg("    - m_ServerBannedPlayers[%lu] = %u\n", dw, m_ServerBannedPlayers.GetDWord(dw));
+			Msg("    - m_AudiblePlayers[%d] = %lu\n", dw, m_AudiblePlayers.GetDWord(dw));
+			Msg("    - m_ServerBannedPlayers[%d] = %lu\n", dw, m_ServerBannedPlayers.GetDWord(dw));
 		}
 	}
 
-	m_bServerModEnable = msg.player_mod_enable();
-
-	return true;
+	m_bServerModEnable = msg.ReadByte();
 }
 
-bool CVoiceStatus::HandleReqStateMsg(const CCSUsrMsg_RequestState &msg)
+void CVoiceStatus::HandleReqStateMsg(bf_read &msg)
 {
-	if( voice_clientdebug.GetInt() == 1 )
+	if(voice_clientdebug.GetInt())
 	{
 		Msg("CVoiceStatus::HandleReqStateMsg\n");
 	}
 
-	UpdateServerState(true);
-
-	return true;
+	UpdateServerState(true);	
 }
 
 void CVoiceStatus::StartSquelchMode()
@@ -718,61 +600,15 @@ bool CVoiceStatus::IsPlayerBlocked(int iPlayer)
 	return m_BanMgr.GetPlayerBan( pi.guid );
 }
 
-
-bool IsPartyMember( XUID xuidPlayer )
-{
-	if ( IMatchSession *pMatchSession = g_pMatchFramework->GetMatchSession() )
-	{
-		return SessionMembersFindPlayer( pMatchSession->GetSessionSettings(), xuidPlayer ) != NULL;
-	}
-	return false;
-}
-
-
-bool CVoiceStatus::ShouldHideCommunicationFromPlayer( int iPlayerIndex )
-{
-#if defined ( CSTRIKE15 )
-	C_CSPlayer* pLocalPlayer = C_CSPlayer::GetLocalCSPlayer();
-	if ( pLocalPlayer && pLocalPlayer->entindex() == iPlayerIndex )
-		return false;
-
-	if ( cl_mute_enemy_team.GetBool() )
-	{
-		if ( pLocalPlayer && pLocalPlayer->IsOtherEnemy( iPlayerIndex ) && 
-			( pLocalPlayer->GetTeamNumber() == TEAM_CT || pLocalPlayer->GetTeamNumber() == TEAM_TERRORIST ) )
-			return true;
-	}
-	if ( cl_mute_all_but_friends_and_party.GetBool() && CSGameRules() && !CSGameRules()->IsQueuedMatchmaking() )
-	{
-		// This type of muting doesn't make sense when playing back a demo
-		if ( engine->IsPlayingDemo() )
-			return false;
-		C_CSPlayer * pOther = ToCSPlayer( UTIL_PlayerByIndex( iPlayerIndex ) );
-		CSteamID otherID;
-		bool bIsInParty = false;
-		if ( pOther && pOther->GetSteamID( &otherID ) )
-		{
-			if ( IsPartyMember( otherID.ConvertToUint64() ) )
-				bIsInParty = true;
-		}
-
-		if ( pLocalPlayer && !pLocalPlayer->HasPlayerAsFriend( pOther ) && !bIsInParty )
-			return true;
-	}
-
-#endif 
-	return false;
-}
-
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 // Purpose: blocks/unblocks the target client from being heard
 // Input  : playerID - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-void CVoiceStatus::SetPlayerBlockedState( int iPlayer )
+void CVoiceStatus::SetPlayerBlockedState(int iPlayer, bool blocked)
 {
-	if ( voice_clientdebug.GetInt() == 1 )
+	if (voice_clientdebug.GetInt())
 	{
 		Msg( "CVoiceStatus::SetPlayerBlockedState part 1\n" );
 	}
@@ -781,13 +617,13 @@ void CVoiceStatus::SetPlayerBlockedState( int iPlayer )
 	if ( !engine->GetPlayerInfo( iPlayer, &pi ) )
 		return;
 
-	if ( voice_clientdebug.GetInt() == 1 )
+	if (voice_clientdebug.GetInt())
 	{
 		Msg( "CVoiceStatus::SetPlayerBlockedState part 2\n" );
 	}
 
 	// Squelch or (try to) unsquelch this player.
-	if ( voice_clientdebug.GetInt() == 1 )
+	if (voice_clientdebug.GetInt())
 	{
 		Msg("CVoiceStatus::SetPlayerBlockedState: setting player %d ban to %d\n", iPlayer, !m_BanMgr.GetPlayerBan(pi.guid));
 	}

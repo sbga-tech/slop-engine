@@ -13,7 +13,7 @@
 #include "choreoscene.h"
 #include "filesystem.h"
 #include "ichoreoeventcallback.h"
-#include "scenefilecache/ISceneFileCache.h"
+#include "scenefilecache/iscenefilecache.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "tier2/tier2.h"
 #include "hud_closecaption.h"
@@ -24,6 +24,16 @@
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+ConVar cl_sceneentity_debug( "cl_sceneentity_debug", "0", 0, "Display all thinking scene entities and its data." ); 
+
+#if defined( _X360 )
+// internal issued command evented by DLC mount, not meant for users
+CON_COMMAND_F( scenefilecache_reload, "", 0 )
+{
+	scenefilecache->Reload();
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Decodes animtime and notes when it changes
@@ -76,9 +86,12 @@ void C_SceneEntity::OnResetClientTime()
 
 char const *C_SceneEntity::GetSceneFileName()
 {
-	char const *pStr = g_pStringTableClientSideChoreoScenes->GetString( m_nSceneStringIndex );
-	if ( pStr )
-		return pStr;
+	if ( g_pStringTableClientSideChoreoScenes )
+	{
+		char const *pStr = g_pStringTableClientSideChoreoScenes->GetString( m_nSceneStringIndex );
+		if ( pStr )
+			return pStr;
+	}
 
 	static bool bFirst = true;
 	if ( bFirst )
@@ -99,6 +112,60 @@ bool UseHWMorphVCDs()
 	if ( mp_usehwmvcds.GetInt() == 0 )
 		return g_pMaterialSystemHardwareConfig->HasFastVertexTextures();
 	return mp_usehwmvcds.GetInt() > 0;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose:
+//-----------------------------------------------------------------------------
+bool C_SceneEntity::GetHWMorphSceneFileName( const char *pFilename, char *pHWMFilename )
+{
+	// Are we even using hardware morph?
+	if ( !UseHWMorphVCDs() )
+		return false;
+
+	// Multi-player only!
+	if ( !m_bMultiplayer )
+		return false;
+
+	// Do we have a valid filename?
+	if ( !( pFilename && pFilename[0] ) )
+		return false;
+
+	// Check to see if we already have an player/hwm/* filename.
+	if ( ( V_strstr( pFilename, "/high" ) != NULL ) || ( V_strstr( pFilename, "\\high" ) != NULL ) )
+	{
+		V_strcpy( pHWMFilename, pFilename );
+		return true;
+	}
+
+	// Find the hardware morph scene name and pass that along as well.
+	char szScene[MAX_PATH];
+	V_strcpy( szScene, pFilename );
+
+	char szSceneHWM[MAX_PATH];
+	szSceneHWM[0] = '\0';
+
+	char *pszToken = strtok( szScene, "/\\" );
+	while ( pszToken != NULL )
+	{
+		if ( !V_stricmp( pszToken, "low" ) )
+		{
+			V_strcat( szSceneHWM, "high", sizeof( szSceneHWM ) );
+		}
+		else
+		{
+			V_strcat( szSceneHWM, pszToken, sizeof( szSceneHWM ) );
+		}
+
+		pszToken = strtok( NULL, "/\\" );
+		if ( pszToken != NULL )
+		{
+			V_strcat( szSceneHWM, "\\", sizeof( szSceneHWM ) );
+		}
+	}
+
+	V_strcpy( pHWMFilename, szSceneHWM );
+	return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -132,7 +199,7 @@ void C_SceneEntity::ResetActorFlexesForScene()
 		}
 
 		// Reset the prediction interpolation values.
-		pFlexActor->m_iv_flexWeight.Reset( gpGlobals->curtime );
+		pFlexActor->m_iv_flexWeight.Reset();
 	}
 }
 
@@ -162,21 +229,20 @@ void C_SceneEntity::SetupClientOnlyScene( const char *pszFilename, C_BaseFlex *p
 	m_hOwner = pOwner;
 	m_bClientOnly = true;
 
-	char szFilename[MAX_PATH];
-	Assert( V_strlen( pszFilename ) < MAX_PATH );
-	V_strcpy_safe( szFilename, pszFilename );
+	char szFilename[128];
+	Assert( V_strlen( pszFilename ) < 128 );
+	V_strcpy( szFilename, pszFilename );
 
-	char szSceneHWM[ MAX_PATH ];
+	char szSceneHWM[128];
 	if ( GetHWMorphSceneFileName( szFilename, szSceneHWM ) )
 	{
-		V_strcpy_safe( szFilename, szSceneHWM );
+		V_strcpy( szFilename, szSceneHWM );
 	}
 
 	Assert( szFilename && szFilename[ 0 ] );
 	if (  szFilename && szFilename[ 0 ] )
 	{
 		LoadSceneFromFile( szFilename );
-		
 		Assert( m_pScene );
 
 		// Should handle gestures and sequences client side.
@@ -184,14 +250,15 @@ void C_SceneEntity::SetupClientOnlyScene( const char *pszFilename, C_BaseFlex *p
 		{
 			if ( m_pScene )
 			{
-				int types[6];
+				int types[7];
 				types[0] = CChoreoEvent::FLEXANIMATION;
 				types[1] = CChoreoEvent::EXPRESSION;
 				types[2] = CChoreoEvent::GESTURE;
 				types[3] = CChoreoEvent::SEQUENCE;
 				types[4] = CChoreoEvent::SPEAK;
 				types[5] = CChoreoEvent::LOOP;
-				m_pScene->RemoveEventsExceptTypes( types, 6 );
+				types[6] = CChoreoEvent::LOOKAT;
+				m_pScene->RemoveEventsExceptTypes( types, 7 );
 			}
 
 			PrefetchAnimBlocks( m_pScene );
@@ -270,12 +337,12 @@ void C_SceneEntity::PostDataUpdate( DataUpdateType_t updateType )
 	char const *str = GetSceneFileName();
 	char szFilename[MAX_PATH];
 	Assert( V_strlen( str ) < MAX_PATH );
-	V_strcpy_safe( szFilename, str );
+	V_strcpy( szFilename, str );
 
 	char szSceneHWM[MAX_PATH];
 	if ( GetHWMorphSceneFileName( szFilename, szSceneHWM ) )
 	{
-		V_strcpy_safe( szFilename, szSceneHWM );
+		V_strcpy( szFilename, szSceneHWM );
 	}
 
 	if ( updateType == DATA_UPDATE_CREATED )
@@ -293,14 +360,15 @@ void C_SceneEntity::PostDataUpdate( DataUpdateType_t updateType )
 			{
 				if ( m_pScene )
 				{
-					int types[6];
+					int types[7];
 					types[0] = CChoreoEvent::FLEXANIMATION;
 					types[1] = CChoreoEvent::EXPRESSION;
 					types[2] = CChoreoEvent::GESTURE;
 					types[3] = CChoreoEvent::SEQUENCE;				
 					types[4] = CChoreoEvent::SPEAK;
 					types[5] = CChoreoEvent::LOOP;
-					m_pScene->RemoveEventsExceptTypes( types, 6 );
+					types[6] = CChoreoEvent::LOOKAT;
+					m_pScene->RemoveEventsExceptTypes( types, 7 );
 				}
 
 				PrefetchAnimBlocks( m_pScene );
@@ -396,6 +464,31 @@ C_BaseFlex *C_SceneEntity::FindNamedActor( CChoreoActor *pChoreoActor )
 
 	return m_hActorList[ idx ].Get();
 }
+
+C_BaseFlex *C_SceneEntity::FindNamedActor( const char *name )
+{
+	if ( !Q_stricmp( name, "!player" ) )
+	{
+		return C_BasePlayer::GetLocalPlayer();
+	}
+	if ( !Q_stricmp( name, "!self" ) )
+	{
+		return NULL;
+	}
+
+	CChoreoActor *pChoreoActor = m_pScene->FindActor( name );
+
+	if (pChoreoActor)
+	{
+		int idx = m_pScene->FindActorIndex( pChoreoActor );
+		if ( idx < 0 || idx >= m_hActorList.Count() )
+			return NULL;
+
+		return m_hActorList[ idx ].Get();
+	}
+	return NULL;
+}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: All events are leading edge triggered
@@ -502,6 +595,15 @@ void C_SceneEntity::StartEvent( float currenttime, CChoreoScene *scene, CChoreoE
 				}
 
 				DispatchStartSpeak( scene, pActor, event, iSoundlevel );
+			}
+		}
+		break;
+	case CChoreoEvent::LOOKAT:
+		{
+			C_BaseEntity *pActor2 = FindNamedActor( event->GetParameters( ) );
+			if ( pActor2 )
+			{
+				DispatchStartLookat( scene, pActor, pActor2, event );
 			}
 		}
 		break;
@@ -675,6 +777,14 @@ void C_SceneEntity::EndEvent( float currenttime, CChoreoScene *scene, CChoreoEve
 			if ( IsClientOnly() && pActor )
 			{
 				DispatchEndSpeak( scene, pActor, event );
+			}
+		}
+		break;
+	case CChoreoEvent::LOOKAT:
+		{
+			if ( IsClientOnly() )
+			{
+				DispatchEndLookat( scene, pActor, event );
 			}
 		}
 		break;
@@ -929,9 +1039,122 @@ void C_SceneEntity::DispatchEndGesture( CChoreoScene *scene, C_BaseFlex *actor, 
 
 //-----------------------------------------------------------------------------
 // Purpose: 
+// Input  : *actor - 
+//-----------------------------------------------------------------------------
+void C_SceneEntity::DispatchStartLookat( CChoreoScene *scene, C_BaseFlex *actor, C_BaseEntity *actor2, CChoreoEvent *event )
+{
+	actor->AddSceneEvent( scene, event, actor2, IsClientOnly() || IsMultiplayer(), this ); 
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : *actor - 
+//-----------------------------------------------------------------------------
+void C_SceneEntity::DispatchEndLookat( CChoreoScene *scene, C_BaseFlex *actor, CChoreoEvent *event )
+{
+	actor->RemoveSceneEvent( scene, event, false );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void C_SceneEntity::DebugDump()
+{
+	Msg( "Client Scene Entity %d - Frame(%d)\n", entindex(), gpGlobals->framecount );
+
+	// Marked for deletion?
+	if ( IsMarkedForDeletion() )
+	{
+		Msg( "   Is marked for deletion!\n" );
+	}
+
+	// Is playing back?
+	if ( m_bIsPlayingBack )
+	{
+		Msg( "   Is playing back!\n" );
+	}
+	else
+	{
+		Msg( "   Is NOT playing back!\n" );
+	}
+
+	// Paused?
+	if ( m_bPaused )
+	{
+		Msg( "   Paused!\n" );
+	}
+
+	// Queued Events.
+	int nQueueEventCount = m_QueuedEvents.Count();
+		Msg( "   Queued Events(%d)\n", nQueueEventCount );
+	for ( int iEvent = 0; iEvent < nQueueEventCount; ++iEvent )
+	{
+		const QueuedEvents_t &event = m_QueuedEvents[iEvent];
+		Msg( "      QueueEvent(%d): %s : %s\n", iEvent, event.event->GetName(), event.scene->GetFilename() );
+	}
+
+	// Scene data.
+	if ( m_pScene )
+	{
+		Msg( "   Scene: %s\n", m_pScene->GetFilename() );
+
+		// Events
+		int nSceneEventCount = m_pScene->GetNumEvents();
+		Msg ("      Events(%d)\n", nSceneEventCount );
+		for ( int iEvent = 0; iEvent < nSceneEventCount; ++iEvent )
+		{
+			CChoreoEvent *pEvent =	m_pScene->GetEvent( iEvent );
+			if ( pEvent )
+			{
+				Msg( "      Event(%d)-%s: %s - Started at %f\n", iEvent, CChoreoEvent::NameForType( pEvent->GetType() ), pEvent->GetName(), pEvent->GetStartTime() );
+			}
+		}
+
+		// Actors
+		int nActorCount = m_pScene->GetNumActors();
+		Msg( "      Actors(%d)\n", nActorCount );
+		for ( int iActor = 0; iActor < nActorCount; ++iActor )
+		{
+			CChoreoActor *pActor = m_pScene->GetActor( iActor );
+			if ( pActor )
+			{
+				Msg( "      Actor(%d): %s\n", iActor, pActor->GetName() );
+			}
+		}
+
+		// Channels
+		int nChannelCount = m_pScene->GetNumChannels();
+		Msg( "      Channels(%d)\n", nChannelCount );
+		for ( int iChannel = 0; iChannel < nChannelCount; ++iChannel )
+		{
+			CChoreoChannel *pChannel = m_pScene->GetChannel( iChannel );
+			if ( pChannel )
+			{
+				Msg( "      Channel(%d): %s - Children Events = %d\n", iChannel, pChannel->GetName(), pChannel->GetNumEvents() );
+			}
+		}
+	}
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: 
 //-----------------------------------------------------------------------------
 void C_SceneEntity::DoThink( float frametime )
 {
+	// Debug!!!
+	if ( cl_sceneentity_debug.GetBool() )
+	{
+		DebugDump();
+	}
+
+	// TERROR: go away peacefully if we're marked for deletion (faded out etc).
+	if ( m_bMultiplayer && m_bClientOnly && IsMarkedForDeletion() )
+	{
+		Remove();
+		return;
+	}
+
 	if ( !m_pScene )
 		return;
 

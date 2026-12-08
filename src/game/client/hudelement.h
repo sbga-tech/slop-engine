@@ -1,4 +1,4 @@
-//========= Copyright 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -13,16 +13,10 @@
 #include "hud.h"
 #include "hud_element_helper.h"
 #include "networkvar.h"
-#include "GameEventListener.h"
+#include "gameeventlistener.h"
+#include "tier0/memalloc.h"
 #include "tier0/memdbgon.h"
 #undef new
-
-enum HudElementType
-{
-	HUD_ELEMENT_TYPE_VGUI=0,
-	HUD_ELEMENT_TYPE_SF,
-	HUD_ELEMENT_TYPE_PANORAMA
-};
 
 class CHud;
 //-----------------------------------------------------------------------------
@@ -34,8 +28,7 @@ public:
 	DECLARE_CLASS_NOBASE( CHudElement );
 	
 	// constructor - registers object in global list
-								CHudElement() {}
-	explicit 					CHudElement( const char *pElementName );
+								CHudElement( const char *pElementName );
 	// destructor - removes object from the global list
 	virtual						~CHudElement();
 
@@ -52,18 +45,14 @@ public:
 	// LevelShutdown's called whenever a level's finishing
 	virtual void				LevelShutdown( void ) { return; };
 
+	// TransitionRestore is called whenever a changelevel finishes
+	virtual void				TransitionRestore( void ) { return; }
+
 	// called whenever the hud receives "reset" message, which is (usually) every time the client respawns after getting killed
 	virtual void				Reset( void ) { return; }
 
 	// Called once per frame for visible elements before general key processing
 	virtual void				ProcessInput( void ) { return; }
-
-	// Called once per frame whether the element is visible or not
-	virtual void				Think( void ) {return;}
-
-	// Called when time warping occurs, i.e. when instant replay rewinds or forwards client's time
-	virtual void				OnTimeJump( void ){ return; }
-
 	// 
 	virtual const char			*GetName( void ) const { return m_pElementName; };
 
@@ -76,9 +65,6 @@ public:
 	// Hidden bits. 
 	// HIDEHUD_ flags that note when this element should be hidden in the HUD
 	virtual void				SetHiddenBits( int iBits );
-
-	virtual void				SetIgnoreGlobalHudDisable( bool hide );
-	virtual bool				GetIgnoreGlobalHudDisable( void );
 
 	bool						IsParentedToClientDLLRootPanel() const;
 	void						SetParentedToClientDLLRootPanel( bool parented );
@@ -133,45 +119,18 @@ public:
 
 	virtual void OnSplitScreenStateChanged() {}
 
-	HudElementType GetType() { return m_nType; }
-
-	C_BasePlayer* GetLocalOrObservedPlayer();
-	static C_BasePlayer* GetLocalOrObservedPlayer( int nSplitScreenPlayerSlot );
-
-public:
-
-	void SetAllowAlternateTicks( bool bAltTicks ) { m_bAltTicks = bAltTicks; }
-	bool BAlternateTicksAllowed() { return m_bAltTicks; }
-	virtual void UpdateRepaintStateOnAncestors() {}
-
-private:
-
-	bool m_bAltTicks;
-
 public: // IGameEventListener Interface
 	
 	virtual void FireGameEvent( IGameEvent * event ) {}
-
-protected:
-	void InitCHudElementAfterConstruction( const char* pElementName );
 
 public:
 
 	// True if this element is visible, and should think
 	bool						m_bActive;
-	
-	// m_bWantLateUpdate defaults to false. Set this to true if you need to position something based on the 
-	// position of a player or other moving game actor. 
-	// When true, your Think and ProcessInput functions will be called after the simulation updates this means 
-	// that the Flash VM will not have a chance to run until after the frame has been rendered. This is 
-	//probably not a big deal, but is good to know.
-    bool                        m_bWantLateUpdate;
 
 protected:
 	int							m_iHiddenBits;
 	int							m_nSplitScreenPlayerSlot;
-	bool						m_ignoreGlobalHudDisable;
-	HudElementType				m_nType;
 
 private:
 	const char					*m_pElementName;

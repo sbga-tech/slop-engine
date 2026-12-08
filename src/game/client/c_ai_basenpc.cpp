@@ -19,22 +19,6 @@
 
 #define PING_MAX_TIME	2.0
 
-//
-// Global accessors for GLaDOS for lighted mouth proxy
-//
-
-CHandle<C_BaseAnimating> g_GLaDOSActor;
-
-void SetGLaDOSActor( C_BaseAnimating *pActor )
-{
-	g_GLaDOSActor = pActor;
-}
-
-C_BaseAnimating *GetGLaDOSActor( void )
-{
-	return g_GLaDOSActor;
-}
-
 IMPLEMENT_CLIENTCLASS_DT( C_AI_BaseNPC, DT_AI_BaseNPC, CAI_BaseNPC )
 	RecvPropInt( RECVINFO( m_lifeState ) ),
 	RecvPropBool( RECVINFO( m_bPerformAvoidance ) ),
@@ -162,24 +146,13 @@ void C_AI_BaseNPC::OnDataChanged( DataUpdateType_t type )
 {
 	BaseClass::OnDataChanged( type );
 
-	// Make sure we're thinking
-	if ( type == DATA_UPDATE_CREATED )
-	{
-		// If this is the GLaDOS actor, then setup a handle to it, globally
-		if ( FStrEq( STRING( GetEntityName() ), "@glados" ) || FStrEq( STRING( GetEntityName() ), "@actor_potatos" ) )
-		{
-			SetGLaDOSActor( this );
-			MouthInfo().ActivateEnvelope();
-		}
-	}
-	
 	if ( ( ShouldModifyPlayerSpeed() == true ) || ( m_flTimePingEffect > gpGlobals->curtime ) )
 	{
 		SetNextClientThink( CLIENT_THINK_ALWAYS );
 	}
 }
 
-void C_AI_BaseNPC::GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt )
+void C_AI_BaseNPC::GetRagdollInitBoneArrays( matrix3x4_t *pDeltaBones0, matrix3x4_t *pDeltaBones1, matrix3x4_t *pCurrentBones, float boneDt )
 {
 	ForceSetupBonesAtTime( pDeltaBones0, gpGlobals->curtime - boneDt );
 	GetRagdollCurSequenceWithDeathPose( this, pDeltaBones1, gpGlobals->curtime, m_iDeathPose, m_iDeathFrame );
@@ -197,3 +170,4 @@ void C_AI_BaseNPC::GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matrix3
 		SetupBones( pCurrentBones, MAXSTUDIOBONES, BONE_USED_BY_ANYTHING, gpGlobals->curtime );
 	}
 }
+

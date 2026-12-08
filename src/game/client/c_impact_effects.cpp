@@ -10,12 +10,12 @@
 #include "precache_register.h"
 #include "particle_simple3d.h"
 #include "decals.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "c_te_particlesystem.h"
 #include "engine/ivmodelinfo.h"
 #include "particles_ez.h"
 #include "c_impact_effects.h"
-#include "engine/IStaticPropMgr.h"
+#include "engine/istaticpropmgr.h"
 #include "tier0/vprof.h"
 #include "c_te_effect_dispatch.h"
 
@@ -26,8 +26,10 @@
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectImpacts )
 PRECACHE( MATERIAL, "effects/fleck_cement1" )
 PRECACHE( MATERIAL, "effects/fleck_cement2" )
+#ifndef TERROR
 PRECACHE( MATERIAL, "effects/fleck_antlion1" )
 PRECACHE( MATERIAL, "effects/fleck_antlion2" )
+#endif
 PRECACHE( MATERIAL, "effects/fleck_wood1" )
 PRECACHE( MATERIAL, "effects/fleck_wood2" )
 PRECACHE( MATERIAL, "effects/blood" )
@@ -39,7 +41,9 @@ PRECACHE_REGISTER_END()
 // Cached handles to commonly used materials
 PMaterialHandle g_Mat_Fleck_Wood[2] = { NULL, NULL };
 PMaterialHandle g_Mat_Fleck_Cement[2] = { NULL, NULL };
+#ifndef TERROR
 PMaterialHandle g_Mat_Fleck_Antlion[2] = { NULL, NULL };
+#endif
 PMaterialHandle g_Mat_Fleck_Glass[2] = { NULL, NULL };
 PMaterialHandle g_Mat_Fleck_Tile[2] = { NULL, NULL };
 PMaterialHandle g_Mat_DustPuff[2] = { NULL, NULL };
@@ -52,15 +56,17 @@ static ConVar fx_drawimpactdust( "fx_drawimpactdust", "1", FCVAR_DEVELOPMENTONLY
 
 PRECACHE_REGISTER_BEGIN( GLOBAL, FX_CacheMaterialHandles )
 
-#ifndef DOTA_DLL
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/fleck_wood1", g_Mat_Fleck_Wood[0] )
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/fleck_wood2", g_Mat_Fleck_Wood[1] )
 
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/fleck_cement1", g_Mat_Fleck_Cement[0])
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/fleck_cement2", g_Mat_Fleck_Cement[1] )
 
+
+#ifndef TERROR 
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/fleck_antlion1", g_Mat_Fleck_Antlion[0] )
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/fleck_antlion2", g_Mat_Fleck_Antlion[1] )
+#endif
 
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/fleck_glass1", g_Mat_Fleck_Glass[0] )
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/fleck_glass2", g_Mat_Fleck_Glass[1] )
@@ -79,13 +85,12 @@ PRECACHE_REGISTER_BEGIN( GLOBAL, FX_CacheMaterialHandles )
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/muzzleflash2", g_Mat_SMG_Muzzleflash[1] )
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/muzzleflash3", g_Mat_SMG_Muzzleflash[2] )
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/muzzleflash4", g_Mat_SMG_Muzzleflash[3] )
-#if !defined( CSTRIKE_DLL )
+
+#ifndef TERROR
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/combinemuzzle1", g_Mat_Combine_Muzzleflash[0] )
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/combinemuzzle2", g_Mat_Combine_Muzzleflash[1] )
 	PRECACHE_INDEX( PARTICLE_MATERIAL, "effects/strider_muzzle", g_Mat_Combine_Muzzleflash[2] )
 #endif
-#endif
-
 #endif
 
 PRECACHE_REGISTER_END()
@@ -138,9 +143,9 @@ void GetColorForSurface( trace_t *trace, Vector *color )
 	}
 
 	//Get final light value
-	color->x = clamp( pow( diffuseColor[0], 1.0f/2.2f ) * baseColor[0], 0, 1 );
-	color->y = clamp( pow( diffuseColor[1], 1.0f/2.2f ) * baseColor[1], 0, 1 );
-	color->z = clamp( pow( diffuseColor[2], 1.0f/2.2f ) * baseColor[2], 0, 1 );
+	color->x = pow( diffuseColor[0], 1.0f/2.2f ) * baseColor[0];
+	color->y = pow( diffuseColor[1], 1.0f/2.2f ) * baseColor[1];
+	color->z = pow( diffuseColor[2], 1.0f/2.2f ) * baseColor[2];
 }
 
 
@@ -152,10 +157,6 @@ void GetColorForSurface( trace_t *trace, Vector *color )
 #define	FLECK_GRAVITY		800.0f
 #define	FLECK_DAMPEN		0.3f
 #define	FLECK_ANGULAR_SPRAY	0.6f
-
-//
-// PC ONLY!
-//
 
 static void CreateFleckParticles( const Vector& origin, const Vector &color, trace_t *trace, char materialType, int iScale )
 {
@@ -509,11 +510,12 @@ DECLARE_CLIENT_EFFECT( GlassImpact, GlassImpactCallback )
 // Input  : &pos - 
 //			*tr - 
 //-----------------------------------------------------------------------------
+#ifndef TERROR
 void FX_AntlionImpact( const Vector &pos, trace_t *trace )
 {
-#if defined( _GAMECONSOLE )
+#if defined( _X360 )
 	return;
-#endif // _GAMECONSOLE
+#endif // _X360
 
 	VPROF_BUDGET( "FX_AntlionImpact", VPROF_BUDGETGROUP_PARTICLE_RENDERING );
 
@@ -631,15 +633,16 @@ void FX_AntlionImpact( const Vector &pos, trace_t *trace )
 
 		colorRamp = random->RandomFloat( 0.5f, 1.0f );
 
-		pParticle->m_uchColor[0] = MIN( 1.0f, color[0]*colorRamp )*255.0f;
-		pParticle->m_uchColor[1] = MIN( 1.0f, color[1]*colorRamp )*255.0f;
-		pParticle->m_uchColor[2] = MIN( 1.0f, color[2]*colorRamp )*255.0f;
+		pParticle->m_uchColor[0] = min( 1.0f, color[0]*colorRamp )*255.0f;
+		pParticle->m_uchColor[1] = min( 1.0f, color[1]*colorRamp )*255.0f;
+		pParticle->m_uchColor[2] = min( 1.0f, color[2]*colorRamp )*255.0f;
 	}
 
 
 	CLocalPlayerFilter filter;
 	C_BaseEntity::EmitSound( filter, 0, "FX_AntlionImpact.ShellImpact", &trace->endpos );
 }
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Spurt out bug blood
@@ -853,10 +856,6 @@ void FX_DustImpact( const Vector &origin, trace_t *tr, int iScale )
 
 void FX_DustImpact( const Vector &origin, trace_t *tr, float flScale )
 {
-	//
-	// PC version
-	//
-
 	VPROF_BUDGET( "FX_DustImpact", VPROF_BUDGETGROUP_PARTICLE_RENDERING );
 	Vector	offset;
 	float	spread = 0.2f;
@@ -1008,7 +1007,7 @@ void FX_GaussExplosion( const Vector &pos, const Vector &dir, int type )
 
 	int i;
 
-#if defined(_GAMECONSOLE)
+#if defined( _X360 )
 
 	//
 	// XBox version

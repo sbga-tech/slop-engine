@@ -45,8 +45,7 @@ enum ModelRenderMode_t
 {
 	MODEL_RENDER_MODE_NORMAL,
 	MODEL_RENDER_MODE_SHADOW_DEPTH,
-	MODEL_RENDER_MODE_RTT_SHADOWS,
-	MODEL_RENDER_MODE_SSAO
+	MODEL_RENDER_MODE_RTT_SHADOWS
 };
 
 //-----------------------------------------------------------------------------
@@ -55,10 +54,9 @@ enum ModelRenderMode_t
 abstract_class IModelRenderSystem
 {
 public:
-	virtual void DrawModels( ModelRenderSystemData_t *pModels, int nCount, ModelRenderMode_t renderMode, bool bShadowDepthIncludeTranslucentMaterials = false ) = 0;
-	virtual void DrawBrushModels( ModelRenderSystemData_t *pModels, int nCount, ModelRenderMode_t renderMode ) = 0;
+	virtual void DrawModels( ModelRenderSystemData_t *pModels, int nCount, ModelRenderMode_t renderMode ) = 0;
 
-	virtual void ComputeTranslucentRenderData( ModelRenderSystemData_t *pModels, int nCount, TranslucentInstanceRenderData_t *pRenderData, TranslucentTempData_t *pTempData ) = 0;
+	virtual void ComputeTranslucentRenderData( ModelRenderSystemData_t *pModels, int nCount, int nRenderDataCount, TranslucentInstanceRenderData_t *pRenderData, TranslucentTempData_t *pTempData ) = 0;
 	virtual void CleanupTranslucentTempData( TranslucentTempData_t *pTempData ) = 0;
 
 	virtual IMaterial *GetFastPathColorMaterial() = 0;

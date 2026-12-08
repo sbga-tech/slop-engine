@@ -7,11 +7,7 @@
 #ifndef C_MEMORYLOG_H
 #define C_MEMORYLOG_H
 
-#if defined( _GAMECONSOLE ) && !defined( _CERT )
-#define C_MEMORYLOG_TICKING_ENABLED
-#endif
-
-#ifdef C_MEMORYLOG_TICKING_ENABLED
+#if ( defined( _X360 ) /*&& !defined( _CERT )*/ )
 
 #include "igamesystem.h"
 
@@ -31,6 +27,6 @@ private:
 	size_t	m_nRecentFreeMem[ 256 ];	// For inspection in full heap crashdumps
 };
 
-#endif // C_MEMORYLOG_TICKING_ENABLED
+#endif // ( defined( _X360 ) && !defined( _CERT ) )
 
 #endif // C_MEMORYLOG_H

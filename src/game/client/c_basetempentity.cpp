@@ -164,12 +164,6 @@ bool C_BaseTempEntity::Init( int entnum, int iSerialNum )
 }
 
 
-void C_BaseTempEntity::Release()
-{
-	Assert( !"C_BaseTempEntity::Release should never be called" );
-}
-
-
 void C_BaseTempEntity::NotifyShouldTransmit( ShouldTransmitState_t state )
 {
 }
@@ -190,7 +184,7 @@ void C_BaseTempEntity::PostDataUpdate( DataUpdateType_t updateType ) { Assert( 0
 void C_BaseTempEntity::OnPreDataChanged( DataUpdateType_t updateType ) { Assert( 0 ); }
 void C_BaseTempEntity::OnDataChanged( DataUpdateType_t updateType ) { Assert( 0 ); }
 void C_BaseTempEntity::SetDormant( bool bDormant ) { Assert( 0 ); }
-bool C_BaseTempEntity::IsDormant( void ) const { Assert( 0 ); return false; };
+bool C_BaseTempEntity::IsDormant( void ) { Assert( 0 ); return false; };
 void C_BaseTempEntity::ReceiveMessage( int classID, bf_read &msg ) { Assert( 0 ); }
 void C_BaseTempEntity::SetDestroyedOnRecreateEntities( void ) { Assert(0); }
 

@@ -10,12 +10,12 @@
 #include "hudelement.h"
 #include "iclientmode.h"
 #include <keyvalues.h>
-#include <vgui/ISurface.h>
-#include <vgui/IScheme.h>
-#include <vgui/ILocalize.h>
-#include <vgui_controls/AnimationController.h>
-#include <vgui_controls/Panel.h>
-#include <vgui/IPanel.h>
+#include <vgui/isurface.h>
+#include <vgui/ischeme.h>
+#include <vgui/ilocalize.h>
+#include <vgui_controls/animationcontroller.h>
+#include <vgui_controls/panel.h>
+#include <vgui/ipanel.h>
 #include "vgui_int.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -32,7 +32,7 @@ class CHudAnimationInfo : public CHudElement, public vgui::Panel
 
 public:
 
-	explicit CHudAnimationInfo( const char *pElementName );
+	CHudAnimationInfo( const char *pElementName );
 
 	virtual bool ShouldDraw();
 
@@ -301,7 +301,7 @@ CON_COMMAND_F_COMPLETION( cl_animationinfo, "Hud element to examine.", 0, HudEle
 	// Find it
 	CHudElement *element = NULL;
 	
-	for ( int i = 0; i < GetHud().GetHudList().Count(); i++ )
+	for ( int i = 0; i < GetHud().GetHudList().Size(); i++ )
 	{
 		if ( stricmp( GetHud().GetHudList()[i]->GetName(), args[1]  ) == 0 )
 		{

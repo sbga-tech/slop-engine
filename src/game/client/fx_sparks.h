@@ -74,7 +74,7 @@ class CTrailParticles : public CSimpleEmitter
 {
 	DECLARE_CLASS( CTrailParticles, CSimpleEmitter );
 public:
-	explicit CTrailParticles( const char *pDebugName );
+	CTrailParticles( const char *pDebugName );
 	
 	static CTrailParticles	*Create( const char *pDebugName )	{	return new CTrailParticles( pDebugName );	}
 

@@ -6,10 +6,10 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
-#include "ViewConeImage.h"
+#include "viewconeimage.h"
 #include <keyvalues.h>
-#include <vgui_controls/Panel.h>
-#include "VGuiMatSurface/IMatSystemSurface.h"
+#include <vgui_controls/panel.h>
+#include "vguimatsurface/imatsystemsurface.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"

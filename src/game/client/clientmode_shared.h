@@ -13,26 +13,25 @@
 #endif
 
 #include "iclientmode.h"
-#include "GameEventListener.h"
+#include "gameeventlistener.h"
 #include <baseviewport.h>
-#include "usermessages.h"
 
 class CBaseHudChat;
 class CBaseHudWeaponSelection;
 class CViewSetup;
 class C_BaseEntity;
 class C_BasePlayer;
+class CHudVote;
 
 namespace vgui
 {
 class Panel;
 }
 
-#define ACHIEVEMENT_ANNOUNCEMENT_MIN_TIME 10
 #define USERID2PLAYER(i) ToBasePlayer( ClientEntityList().GetEnt( engine->GetPlayerForUserID( i ) ) )	
 
 extern IClientMode *GetClientModeNormal(); // must be implemented
-extern IClientMode *GetFullscreenClientMode();
+extern IClientMode *GetFullscreenClientModeNormal();
 
 // This class implements client mode functionality common to HL2 and TF2.
 class ClientModeShared : public IClientMode, public CGameEventListener
@@ -51,6 +50,8 @@ public:
 
 	virtual void	LevelInit( const char *newmap );
 	virtual void	LevelShutdown( void );
+	virtual void	GameInit();
+	virtual void	GameShutdown();
 
 	virtual void	Enable();
 	virtual void	EnableWithRootPanel( vgui::VPANEL pRoot );
@@ -60,7 +61,6 @@ public:
 	virtual void	ReloadScheme( void );
 	virtual void	ReloadSchemeWithRoot( vgui::VPANEL pRoot );
 	virtual void	OverrideView( CViewSetup *pSetup );
-	virtual bool	OverrideRenderBounds( int &x, int &y, int &w, int &h, int &insetX, int &insetY ) { return false; }
 	virtual void	OverrideAudioState( AudioState_t *pAudioState ) { return; }
 	virtual bool	ShouldDrawDetailObjects( );
 	virtual bool	ShouldDrawEntity(C_BaseEntity *pEnt);
@@ -72,16 +72,24 @@ public:
 	virtual void	PreRender(CViewSetup *pSetup);
 	virtual void	PostRender();
 	virtual void	PostRenderVGui();
+	virtual void	PreRenderViewModels( const CViewSetup *pSetup );
+	virtual void	DoPostScreenSpaceEffects( const CViewSetup *pSetup ) {}
 	virtual void	ProcessInput(bool bActive);
 	virtual bool	CreateMove( float flInputSampleTime, CUserCmd *cmd );
 	virtual void	Update();
-	virtual void	SetBlurFade( float scale ) {}
-	virtual float	GetBlurFade( void ) { return 0.0f; }
+	virtual void	OnColorCorrectionWeightsReset( void );
+	virtual void	OnRemoveColorCorrectionEntity( C_ColorCorrection *pEntity ) {}
+	virtual float	GetColorCorrectionScale( void ) const;
+	virtual void	OnResetHUD( void );
+	virtual void	ClearBlurFade( void ) {}
+	virtual void	OnLevelLoadingStarted( void ) {};
 
 	// Input
 	virtual int		KeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding );
+	virtual int		GetSlotForKeyInput();
 	virtual int		HudElementKeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding );
 	virtual void	OverrideMouseInput( float *x, float *y );
+	virtual void	OverrideJoystickInput( float *pitch, float *yaw );
 	virtual void	StartMessageMode( int iMessageModeType );
 	virtual vgui::Panel *GetMessagePanel();
 
@@ -93,7 +101,6 @@ public:
 	
 	virtual float	GetViewModelFOV( void );
 	virtual vgui::Panel* GetViewport() { return m_pViewport; }
-	virtual vgui::Panel *GetPanelFromViewport( const char *pchNamePath );
 
 	// Gets at the viewports vgui panel animation controller, if there is one...
 	virtual vgui::AnimationController *GetViewportAnimationController()
@@ -108,20 +115,9 @@ public:
 	virtual void InitChatHudElement( void );
 	virtual void InitWeaponSelectionHudElement( void );
 
-	virtual wchar_t*	GetServerName( void ) { return NULL; }
-	virtual void		SetServerName( wchar_t *name ) {}
-	virtual wchar_t*	GetMapName( void ) { return NULL; }
-	virtual void		SetMapName( wchar_t *name ) {}
-
-	virtual void	UpdateCameraManUIState( int iType, int nOptionalParam, uint64 xuid );
-	virtual void	ScoreboardOff( void );
-	virtual void	GraphPageChanged( void );
-
-	CUserMessageBinder m_UMCMsgVGUIMenu;
-	CUserMessageBinder m_UMCMsgRumble;
-
 protected:
 	CBaseViewport			*m_pViewport;
+	int						m_keySlot;
 
 	int			GetSplitScreenPlayerSlot() const;
 
@@ -132,12 +128,9 @@ private:
 	vgui::HCursor			m_CursorNone;
 	CBaseHudWeaponSelection *m_pWeaponSelection;
 	int						m_nRootSize[2];
+
+	CHudVote *m_pVoteHud;
 };
-
-
-bool ContainsBinding( const char *pszBindingString, const char *pszBinding, bool bSearchAliases = true );
-
-void SendCameraManUIStateChange( HltvUiType_t eventType, int nOptionalParam = 0 );
 
 #endif // CLIENTMODE_NORMAL_H
 

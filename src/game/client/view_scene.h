@@ -1,4 +1,4 @@
-	//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -32,8 +32,6 @@ int ScreenTransform( const Vector& point, Vector& screen );
 
 extern ConVar r_updaterefracttexture;
 extern int g_viewscene_refractUpdateFrame;
-extern int g_nCurrentPortalRender;
-extern int g_nRefractUpdatePortalRender;
 extern bool g_bAllowMultipleRefractUpdatesPerScenePerFrame;
 bool DrawingShadowDepthView( void );
 
@@ -46,11 +44,7 @@ inline void UpdateRefractTexture( int x, int y, int w, int h, bool bForceUpdate 
 
 	CMatRenderContextPtr pRenderContext( materials );
 	ITexture *pTexture = GetPowerOfTwoFrameBufferTexture();
-#ifdef PORTAL2
-	if ( IsPC() || bForceUpdate || g_bAllowMultipleRefractUpdatesPerScenePerFrame || ( gpGlobals->framecount != g_viewscene_refractUpdateFrame ) || ( g_nRefractUpdatePortalRender != g_nCurrentPortalRender ) )
-#else
-	if ( IsPC() || bForceUpdate || g_bAllowMultipleRefractUpdatesPerScenePerFrame || ( gpGlobals->framecount != g_viewscene_refractUpdateFrame ) )
-#endif
+	if ( IsPC() || bForceUpdate || g_bAllowMultipleRefractUpdatesPerScenePerFrame || (gpGlobals->framecount != g_viewscene_refractUpdateFrame) )
 	{
 		// forced or only once per frame 
 		Rect_t rect;
@@ -58,11 +52,18 @@ inline void UpdateRefractTexture( int x, int y, int w, int h, bool bForceUpdate 
 		rect.y = y;
 		rect.width = w;
 		rect.height = h;
-		pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &rect, IsPC() ? NULL : &rect );
+		if ( IsX360() )
+		{
+			// The source and dest render targets are definitely one to one on the 360, and we have splitscreen there, so we have to have a destination rectanble.
+			pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &rect, &rect );
+		}
+		else
+		{
+			// destination might be power of two on the PC, and we don't care about splitscreen there.  Seems wrong that we have a sourcerect without a destrect though.
+			// Going to leave it as it is to avoid breaking SFM at this point.
+			pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &rect, NULL );
+		}
 
-#ifdef PORTAL2
-		g_nRefractUpdatePortalRender = g_nCurrentPortalRender;
-#endif
 		g_viewscene_refractUpdateFrame = gpGlobals->framecount;
 	}
 	pRenderContext->SetFrameBufferCopyTexture( pTexture );

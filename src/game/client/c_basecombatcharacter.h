@@ -14,11 +14,17 @@
 
 #include "shareddefs.h"
 #include "c_baseflex.h"
+#ifdef TERROR
+#include "terrorshared.h" // terror
+#include "cs_weapon_parse.h"
+#endif
 
-#define BCC_DEFAULT_LOOK_TOWARDS_TOLERANCE 0.9f
+#include "querycache.h"
 
 class C_BaseCombatWeapon;
 class C_WeaponCombatShield;
+
+#define BCC_DEFAULT_LOOK_TOWARDS_TOLERANCE 0.9f
 
 class C_BaseCombatCharacter : public C_BaseFlex
 {
@@ -33,7 +39,10 @@ public:
 	virtual bool	IsBaseCombatCharacter( void ) { return true; };
 	virtual C_BaseCombatCharacter *MyCombatCharacterPointer( void ) { return this; }
 
-	virtual void DropPhysicsMag( const char *options ) {}
+	virtual bool		Simulate( void );
+	virtual CStudioHdr *OnNewModel( void );
+
+	virtual void					PostDataUpdate( DataUpdateType_t updateType );
 
 	// -----------------------
 	// Vision
@@ -56,7 +65,28 @@ public:
 	virtual bool IsLineOfSightClear( CBaseEntity *entity, LineOfSightCheckType checkType = IGNORE_NOTHING ) const;// strictly LOS check with no other considerations
 	virtual bool IsLineOfSightClear( const Vector &pos, LineOfSightCheckType checkType = IGNORE_NOTHING, CBaseEntity *entityToIgnore = NULL ) const;
 
-	int	LastHitGroup() const { return m_LastHitGroup; }
+	// -----------------------
+	// Footsteps
+	// -----------------------
+	void PlayFootstepSound( const Vector& origin, bool leftFoot, bool feetInWater, bool kneesInWater, bool jumping = false );
+	virtual void OnFootstep( const Vector& origin, bool leftFoot, bool jumping ) {}
+
+	virtual surfacedata_t *GetGroundSurface( void ) const;
+	virtual const char *GetFootstepSound( const char *baseSound, bool rightFoot, float speed, bool jumping ) const { return baseSound; }
+	virtual bool AreFootstepsAudible( void ) const { return true; }
+	virtual bool IsFootstepAudible( float speed, bool jumping ) const { return true; }
+	virtual float GetFootstepRunThreshold( void ) const;
+
+#ifdef TERROR
+	virtual ZombieClassType GetClass( void ) const; //TERROR
+	virtual void GetGlowColor( float *r, float *g, float *b, float *a ) const;
+#endif
+	virtual bool IsGhost( void ) const { return false; }
+
+	virtual void OnNewParticleEffect( const char *pszParticleName, CNewParticleEffect *pNewParticleEffect );
+	virtual void OnParticleEffectDeleted( CNewParticleEffect *pParticleEffect );
+	virtual void UpdateParticles( void );
+	void UpdateWaterWake( void );
 
 	// -----------------------
 	// Ammo
@@ -67,26 +97,20 @@ public:
 	int					GetAmmoCount( int iAmmoIndex ) const;
 	int					GetAmmoCount( char *szName ) const;
 
-	virtual C_BaseCombatWeapon*	Weapon_OwnsThisType( const char *pszWeapon, int iSubType = 0 ) const;  // True if already owns a weapon of this class
-	virtual C_BaseCombatWeapon *Weapon_GetSlot( int slot ) const;
-	virtual C_BaseCombatWeapon *Weapon_GetPosition( int pos ) const;
-
+	C_BaseCombatWeapon*	Weapon_OwnsThisType( const char *pszWeapon, int iSubType = 0 ) const;  // True if already owns a weapon of this class
 	virtual	bool		Weapon_Switch( C_BaseCombatWeapon *pWeapon, int viewmodelindex = 0 );
 	virtual bool		Weapon_CanSwitchTo(C_BaseCombatWeapon *pWeapon);
+	virtual C_BaseCombatWeapon *Weapon_GetSlot( int slot ) const;
 	
 	// I can't use my current weapon anymore. Switch me to the next best weapon.
 	bool SwitchToNextBestWeapon(C_BaseCombatWeapon *pCurrent);
 
 	virtual C_BaseCombatWeapon	*GetActiveWeapon( void ) const;
-	int							WeaponCount() const;
-	virtual C_BaseCombatWeapon	*GetWeapon( int i ) const;
+	int					WeaponCount() const;
+	C_BaseCombatWeapon	*GetWeapon( int i ) const;
 
 	// This is a sort of hack back-door only used by physgun!
 	void SetAmmoCount( int iCount, int iAmmoIndex );
-
-	bool HasEverBeenInjured( void ) const;
-	float GetTimeSinceLastInjury( void ) const;
-	RelativeDamagedDirection_t GetLastInjuryRelativeDirection( void ) { return m_nRelativeDirectionOfLastInjury; }
 
 	float				GetNextAttack() const { return m_flNextAttack; }
 	void				SetNextAttack( float flWait ) { m_flNextAttack = flWait; }
@@ -98,34 +122,56 @@ public:
 
 	virtual void DoMuzzleFlash();
 
+	void SetWeaponsDirty();
+
 public:
+	enum WaterWakeMode_t
+	{
+		WATER_WAKE_NONE = 0,
+		WATER_WAKE_IDLE,
+		WATER_WAKE_WALKING,
+		WATER_WAKE_RUNNING,
+		WATER_WAKE_WATER_OVERHEAD,
+	};
+
+	void SetWaterWakeMode( WaterWakeMode_t mode, int nSplitscreenSlot );
 
 // BEGIN PREDICTION DATA COMPACTION (these fields are together to allow for faster copying in prediction system)
 	float			m_flNextAttack;
 
 private:
-	bool ComputeLOS( const Vector &vecEyePosition, const Vector &vecTarget ) const;
-
-public:
-	int m_LastHitGroup;
-
-protected:
 	CNetworkArray( int, m_iAmmo, MAX_AMMO_TYPES );
 	CHandle<C_BaseCombatWeapon>		m_hMyWeapons[MAX_WEAPONS];
 	CHandle< C_BaseCombatWeapon > m_hActiveWeapon;
-	float m_flTimeOfLastInjury;
-	RelativeDamagedDirection_t m_nRelativeDirectionOfLastInjury;
 
 // END PREDICTION DATA COMPACTION
 
 protected:
-
 	int			m_bloodColor;			// color of blood particless
 
+	int m_leftFootAttachment;
+	int m_rightFootAttachment;
+	WaterWakeMode_t m_nWaterWakeMode;
+	float m_flWaterWorldZ;
+	float m_flWaterNextTraceTime;
+
+#ifdef TERROR
+	bool		m_bWeaponsDirty;
+	byte		m_weaponIDToIndex[WEAPON_MAX];
+#endif
 
 private:
+	bool ComputeLOS( const Vector &vecEyePosition, const Vector &vecTarget ) const;
+	bool ComputeLOS( const CBaseEntity *pEntity, EEntityOffsetMode_t entityOffsetMode, const CBaseEntity *pTargetEntity, EEntityOffsetMode_t targetEntityOffsetMode ) const;
+
+	CountdownTimer m_footstepTimer;
 
 
+
+
+	CUtlReference<CNewParticleEffect> m_waterWakeRunningParticleEffect;
+	CUtlReference<CNewParticleEffect> m_waterWakeWalkingParticleEffect;
+	CUtlReference<CNewParticleEffect> m_waterIdleParticleEffect;
 
 private:
 	C_BaseCombatCharacter( const C_BaseCombatCharacter & ); // not defined, not accessible
@@ -158,8 +204,6 @@ public:
 	int				m_iPrevPowerups;
 #endif
 
-public:
-	virtual void		OnDataChanged( DataUpdateType_t updateType );
 };
 
 inline C_BaseCombatCharacter *ToBaseCombatCharacter( C_BaseEntity *pEntity )
@@ -167,6 +211,23 @@ inline C_BaseCombatCharacter *ToBaseCombatCharacter( C_BaseEntity *pEntity )
 	return pEntity ? pEntity->MyCombatCharacterPointer() : NULL;
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+#ifdef TERROR
+inline ZombieClassType C_BaseCombatCharacter::GetClass( void ) const
+{
+	return NUM_ZOMBIE_CLASSES;
+}
+
+inline void C_BaseCombatCharacter::GetGlowColor( float *r, float *g, float *b, float *a ) const
+{
+	*r = 0.0f;
+	*g = 0.0f;
+	*b = 0.0f;
+	*a = 0.0f;
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -174,6 +235,16 @@ inline C_BaseCombatCharacter *ToBaseCombatCharacter( C_BaseEntity *pEntity )
 inline int	C_BaseCombatCharacter::WeaponCount() const
 {
 	return MAX_WEAPONS;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : i - 
+//-----------------------------------------------------------------------------
+inline C_BaseCombatWeapon *C_BaseCombatCharacter::GetWeapon( int i ) const
+{
+	Assert( (i >= 0) && (i < MAX_WEAPONS) );
+	return m_hMyWeapons[i].Get();
 }
 
 EXTERN_RECV_TABLE(DT_BaseCombatCharacter);

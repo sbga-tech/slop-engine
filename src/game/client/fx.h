@@ -72,6 +72,9 @@ void FX_CreateGaussExplosion( const Vector &pos, const Vector &dir, int type );
 void FX_GaussTracer( Vector& start, Vector& end, int velocity, bool makeWhiz = true );
 void FX_TracerSound( const Vector &start, const Vector &end, int iTracerType );
 
+// TERROR
+void FX_Scent(const Vector &position, const Vector &direction, int count);
+
 // Lighting information utility
 void UTIL_GetNormalizedColorTintAndLuminosity( const Vector &color, Vector *tint = NULL, float *luminosity = NULL );
 

@@ -12,12 +12,12 @@
 #pragma once
 #endif
 
-#ifdef USE_BLOBULATOR
 
-#include "../../common/blobulator/Implicit/ImpDefines.h"
-#include "../../common/blobulator/Implicit/ImpRenderer.h"
-#include "../../common/blobulator/Implicit/ImpTiler.h"
-#include "../../common/blobulator/Implicit/UserFunctions.h"
+#include "../../common/blobulator/implicit/impdefines.h"
+#include "../../common/blobulator/implicit/imprenderer.h"
+#include "../../common/blobulator/implicit/imptiler.h"
+#include "../../common/blobulator/implicit/userfunctions.h"
+
 
 void Surface_Draw( IClientRenderable *pClientRenderable, const Vector &vecRenderOrigin, IMaterial *pMaterial, float flCubeWidth, bool bSurfaceNoParticleCull = false );
 
@@ -27,7 +27,5 @@ void Surface_SafeLightCubeUpdate( const Vector &vecRenderOrigin, Vector4D *cache
 extern CUtlVector<ImpParticleWithFourInterpolants, CUtlMemoryAligned<ImpParticleWithFourInterpolants, 16>> g_SurfaceRenderParticles;
 extern const QAngle g_SurfaceRenderAnglesAngles;
 
-#endif
 
-
-#endif // C_SURFACERENDER_H
+#endif // C_NPC_Surface

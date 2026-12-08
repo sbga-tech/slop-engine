@@ -10,14 +10,16 @@
 #pragma once
 
 
-#include <vgui_controls/Label.h>
-//#include "VGUI_Bitmap.h"
-#include <vgui_controls/Button.h>
-#include <vgui_controls/Image.h>
+#include <vgui_controls/label.h>
+//#include "vgui_bitmap.h"
+#include <vgui_controls/button.h>
+#include <vgui_controls/image.h>
 #include "voice_common.h"
 #include "voice_banmgr.h"
 #include "hudelement.h"
-#include "usermessages.h"
+
+
+extern ConVar voice_vox;
 
 class CVoiceStatus;
 class IMaterial;
@@ -77,7 +79,7 @@ public:
 		IVoiceStatusHelper *m_pHelper,
 		vgui::VPANEL pParentPanel);
 	
-	// ackPosition is the bottom position of where CVoiceStatus will draw the voice acknowledgement labels.
+	// ackPosition is the bottom position of where CVoiceStatus will draw the voice acknowledgment labels.
 	virtual void VidInit();
 
 	void LevelInit( void );
@@ -98,14 +100,15 @@ public:
 
 	// Call from the HUD_CreateEntities function so it can add sprites above player heads.
 	void	DrawHeadLabels();
+	void	SetHeadLabelOffset( float offset );
 	float	GetHeadLabelOffset( void ) const;
 	void	SetHeadLabelsDisabled( bool bDisabled ) { m_bHeadLabelsDisabled = bDisabled; }
 
 	// Called when the server registers a change to who this client can hear.
-	bool HandleVoiceMaskMsg(const CCSUsrMsg_VoiceMask &msg);
+	void	HandleVoiceMaskMsg(bf_read &msg);
 
 	// The server sends this message initially to tell the client to send their state.
-	bool	HandleReqStateMsg(const CCSUsrMsg_RequestState &msg);
+	void	HandleReqStateMsg(bf_read &msg);
 
 
 // Squelch mode functions.
@@ -120,11 +123,6 @@ public:
 	// playerIndex is of range 1..maxplayers
 	bool	IsPlayerBlocked(int iPlayerIndex);
 
-	// If individual game settings require us to prevent communication from this player.
-	// Different concept from 'blocking', which persists from session to session or from 'audible' which
-	// are gamerules that apply to all users and doesn't apply to all forms of communication (eg text chat to whole server).
-	bool	ShouldHideCommunicationFromPlayer( int iPlayerIndex );
-
 	// returns false if the player can't hear the other client due to game rules (eg. the other team)
 	bool    IsPlayerAudible(int iPlayerIndex);
 
@@ -134,18 +132,12 @@ public:
 	// returns true if the local player is attempting to speak
 	bool	IsLocalPlayerSpeaking( int iSsSlot );
 
-	// returns true if the local player is attempting to speak, and is above the volume threshold
-	bool	IsLocalPlayerSpeakingAboveThreshold( int iSsSlot );
-
 	// blocks the target client from being heard
-	void	SetPlayerBlockedState( int iPlayerIndex );
+	void	SetPlayerBlockedState(int iPlayerIndex, bool blocked);
 
 	void	SetHeadLabelMaterial( const char *pszMaterial );
 
 	IMaterial *GetHeadLabelMaterial( void ) { return m_pHeadLabelMaterial; }
-
-	CUserMessageBinder m_UMCMsgVoiceMask;
-	CUserMessageBinder m_UMCMsgRequestState;
 
 private:
 
@@ -197,8 +189,6 @@ private:
 	bool				m_bHeadLabelsDisabled;
 
 	CountdownTimer		m_bAboveThresholdTimer[ MAX_SPLITSCREEN_CLIENTS ];
-	float				m_flTalkTime[ VOICE_MAX_PLAYERS ];
-	float				m_flTimeLastUpdate[ VOICE_MAX_PLAYERS ];
 };
 
 //-----------------------------------------------------------------------------
@@ -224,15 +214,15 @@ FORCEINLINE bool CVoiceStatus::IsPlayerAudible(int iPlayer)
 //-----------------------------------------------------------------------------
 FORCEINLINE bool CVoiceStatus::IsLocalPlayerSpeaking( int iSsSlot )
 {
-	return m_bTalking[ iSsSlot ];
-}
+	if ( voice_vox.GetBool() )
+	{
+		if ( m_bAboveThresholdTimer[ iSsSlot ].IsElapsed() == true )
+		{
+			return false;
+		}
+	}
 
-//-----------------------------------------------------------------------------
-// returns true if the local player is attempting to speak, and is above the volume threshold
-//-----------------------------------------------------------------------------
-FORCEINLINE bool CVoiceStatus::IsLocalPlayerSpeakingAboveThreshold( int iSsSlot )
-{
-	return m_bTalking[ iSsSlot ] && !m_bAboveThresholdTimer[ iSsSlot ].IsElapsed();
+	return m_bTalking[ iSsSlot ];
 }
 
 // Get the (global) voice manager. 

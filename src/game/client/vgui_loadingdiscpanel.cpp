@@ -8,141 +8,15 @@
 //=============================================================================//
 #include "cbase.h"
 #include "iloadingdisc.h"
-#include "vgui_controls/Frame.h"
-#include "vgui_controls/Label.h"
-#include "vgui_controls/ProgressBar.h"
+#include "vgui_controls/frame.h"
+#include "vgui_controls/label.h"
+#include "vgui_controls/progressbar.h"
 #include "hud_numericdisplay.h"
-#include "vgui/ISurface.h"
+#include "vgui/isurface.h"
+#include "backgroundpanel.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
-
-
-//-----------------------------------------------------------------------------
-const int NumSegments = 7;
-static int coord[NumSegments+1] = {
-	0,
-	1,
-	2,
-	3,
-	4,
-	6,
-	9,
-	10
-};
-
-
-//-----------------------------------------------------------------------------
-static void DrawRoundedBackground( Color bgColor, int wide, int tall )
-{
-	int x1, x2, y1, y2;
-	vgui::surface()->DrawSetColor(bgColor);
-	vgui::surface()->DrawSetTextColor(bgColor);
-
-	int i;
-
-	// top-left corner --------------------------------------------------------
-	int xDir = 1;
-	int yDir = -1;
-	int xIndex = 0;
-	int yIndex = NumSegments - 1;
-	int xMult = 1;
-	int yMult = 1;
-	int x = 0;
-	int y = 0;
-	for ( i=0; i<NumSegments; ++i )
-	{
-		x1 = MIN( x + coord[xIndex]*xMult, x + coord[xIndex+1]*xMult );
-		x2 = MAX( x + coord[xIndex]*xMult, x + coord[xIndex+1]*xMult );
-		y1 = MAX( y + coord[yIndex]*yMult, y + coord[yIndex+1]*yMult );
-		y2 = y + coord[NumSegments];
-		vgui::surface()->DrawFilledRect( x1, y1, x2, y2 );
-
-		xIndex += xDir;
-		yIndex += yDir;
-	}
-
-	// top-right corner -------------------------------------------------------
-	xDir = 1;
-	yDir = -1;
-	xIndex = 0;
-	yIndex = NumSegments - 1;
-	x = wide;
-	y = 0;
-	xMult = -1;
-	yMult = 1;
-	for ( i=0; i<NumSegments; ++i )
-	{
-		x1 = MIN( x + coord[xIndex]*xMult, x + coord[xIndex+1]*xMult );
-		x2 = MAX( x + coord[xIndex]*xMult, x + coord[xIndex+1]*xMult );
-		y1 = MAX( y + coord[yIndex]*yMult, y + coord[yIndex+1]*yMult );
-		y2 = y + coord[NumSegments];
-		vgui::surface()->DrawFilledRect( x1, y1, x2, y2 );
-		xIndex += xDir;
-		yIndex += yDir;
-	}
-
-	// bottom-right corner ----------------------------------------------------
-	xDir = 1;
-	yDir = -1;
-	xIndex = 0;
-	yIndex = NumSegments - 1;
-	x = wide;
-	y = tall;
-	xMult = -1;
-	yMult = -1;
-	for ( i=0; i<NumSegments; ++i )
-	{
-		x1 = MIN( x + coord[xIndex]*xMult, x + coord[xIndex+1]*xMult );
-		x2 = MAX( x + coord[xIndex]*xMult, x + coord[xIndex+1]*xMult );
-		y1 = y - coord[NumSegments];
-		y2 = MIN( y + coord[yIndex]*yMult, y + coord[yIndex+1]*yMult );
-		vgui::surface()->DrawFilledRect( x1, y1, x2, y2 );
-		xIndex += xDir;
-		yIndex += yDir;
-	}
-
-	// bottom-left corner -----------------------------------------------------
-	xDir = 1;
-	yDir = -1;
-	xIndex = 0;
-	yIndex = NumSegments - 1;
-	x = 0;
-	y = tall;
-	xMult = 1;
-	yMult = -1;
-	for ( i=0; i<NumSegments; ++i )
-	{
-		x1 = MIN( x + coord[xIndex]*xMult, x + coord[xIndex+1]*xMult );
-		x2 = MAX( x + coord[xIndex]*xMult, x + coord[xIndex+1]*xMult );
-		y1 = y - coord[NumSegments];
-		y2 = MIN( y + coord[yIndex]*yMult, y + coord[yIndex+1]*yMult );
-		vgui::surface()->DrawFilledRect( x1, y1, x2, y2 );
-		xIndex += xDir;
-		yIndex += yDir;
-	}
-
-	// paint between top left and bottom left ---------------------------------
-	x1 = 0;
-	x2 = coord[NumSegments];
-	y1 = coord[NumSegments];
-	y2 = tall - coord[NumSegments];
-	vgui::surface()->DrawFilledRect( x1, y1, x2, y2 );
-
-	// paint between left and right -------------------------------------------
-	x1 = coord[NumSegments];
-	x2 = wide - coord[NumSegments];
-	y1 = 0;
-	y2 = tall;
-	vgui::surface()->DrawFilledRect( x1, y1, x2, y2 );
-
-	// paint between top right and bottom right -------------------------------
-	x1 = wide - coord[NumSegments];
-	x2 = wide;
-	y1 = coord[NumSegments];
-	y2 = tall - coord[NumSegments];
-	vgui::surface()->DrawFilledRect( x1, y1, x2, y2 );
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: Displays the loading plaque
@@ -151,7 +25,7 @@ class CLoadingDiscPanel : public vgui::EditablePanel
 {
 	typedef vgui::EditablePanel BaseClass;
 public:
-	explicit CLoadingDiscPanel( vgui::VPANEL parent );
+	CLoadingDiscPanel( vgui::VPANEL parent );
 	~CLoadingDiscPanel();
 
 	virtual void ApplySchemeSettings( vgui::IScheme *pScheme )
@@ -186,16 +60,9 @@ public:
 		DrawRoundedBackground( Color(0, 0, 0, 255), wide, tall );
 	}
 
-	virtual void SetText( const char *text, int nWidthAdjust = 0 )
+	virtual void SetText( const char *text )
 	{
 		m_pLoadingLabel->SetText( text );
-
-		SetWide( m_nOriginalWidth + nWidthAdjust );
-		m_pLoadingLabel->SetWide( m_nOriginalWidth + nWidthAdjust );
-
-		int wide, tall;
-		GetSize( wide, tall );
-		SetPos( ( m_ScreenSize[ 0 ] - wide ) / 2, ( m_ScreenSize[ 1 ] - tall ) / 2 );
 	}
 
 	bool UpdateProgressBar( float progress, const char *statusText )
@@ -219,7 +86,6 @@ private:
 	vgui::Label *m_pLoadingLabel;
 	vgui::ProgressBar *m_pProgressBar;
 	int			m_ScreenSize[ 2 ];
-	int			m_nOriginalWidth;
 };
 
 //-----------------------------------------------------------------------------
@@ -249,8 +115,6 @@ CLoadingDiscPanel::CLoadingDiscPanel( vgui::VPANEL parent ) : BaseClass( NULL, "
 	GetSize( wide, tall );
 	SetPos( ( w - wide ) / 2, ( h - tall ) / 2 );
 
-	m_nOriginalWidth = wide;
-
 	m_ScreenSize[ 0 ] = w;
 	m_ScreenSize[ 1 ] = h;
 }
@@ -267,7 +131,6 @@ class CLoadingDisc : public ILoadingDisc
 private:
 	CLoadingDiscPanel *loadingDiscPanel;
 	CLoadingDiscPanel *m_pPauseDiscPanel;
-	CLoadingDiscPanel *m_pFastForwardDiscPanel;
 	vgui::VPANEL m_hParent;
 
 public:
@@ -275,7 +138,6 @@ public:
 	{
 		loadingDiscPanel = NULL;
 		m_pPauseDiscPanel = NULL;
-		m_pFastForwardDiscPanel = NULL;
 	}
 
 	void Create( vgui::VPANEL parent )
@@ -290,19 +152,17 @@ public:
 		{
 			loadingDiscPanel->SetParent( (vgui::Panel *)NULL );
 			delete loadingDiscPanel;
+			loadingDiscPanel = NULL;
 		}
 
 		if ( m_pPauseDiscPanel )
 		{
 			m_pPauseDiscPanel->SetParent( (vgui::Panel *)NULL );
 			delete m_pPauseDiscPanel;
+			m_pPauseDiscPanel = NULL;
 		}
 
-		if ( m_pFastForwardDiscPanel )
-		{
-			m_pFastForwardDiscPanel->SetParent( (vgui::Panel *)NULL );
-			delete m_pFastForwardDiscPanel;
-		}
+		m_hParent = NULL;
 	}
 
 	void SetLoadingVisible( bool bVisible )
@@ -334,30 +194,7 @@ public:
 		}
 	}
 
-	void SetFastForwardVisible( bool bVisible, bool bHighlight )
-	{
-		if ( bVisible )
-		{
-			if ( !m_pFastForwardDiscPanel )
-			{
-				m_pFastForwardDiscPanel = vgui::SETUP_PANEL(new CLoadingDiscPanel( m_hParent ) );
-			}
-			if ( bHighlight )
-			{
-				m_pFastForwardDiscPanel->SetText( "#SFUIHUD_Spectate_SpecMode_Skipping_Highlight", 120 );
-			}
-			else
-			{
-				m_pFastForwardDiscPanel->SetText( "#SFUIHUD_Spectate_SpecMode_Skipping" );
-			}
-		}
-
-		if ( m_pFastForwardDiscPanel )
-		{
-			m_pFastForwardDiscPanel->SetVisible( bVisible );
-		}
-	}
-
+	// TERROR:
 	bool UpdateProgressBar( float progress, const char *statusText )
 	{
 		if ( loadingDiscPanel && loadingDiscPanel->IsVisible() )

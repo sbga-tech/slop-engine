@@ -25,14 +25,6 @@ struct RopeSegData_t;
 #define MAX_ROPE_SUBDIVS		8
 #define MAX_ROPE_SEGMENTS		(ROPE_MAX_SEGMENTS+(ROPE_MAX_SEGMENTS-1)*MAX_ROPE_SUBDIVS)
 
-
-enum rope_type
-{
-	ROPE_TYPE_DEFAULT = 0,
-	ROPE_TYPE_DEFUSECABLES,
-};
-
-
 //=============================================================================
 class C_RopeKeyframe : public C_BaseEntity
 {
@@ -72,8 +64,7 @@ public:
 														// use PrecacheModel for whatever material
 														// it specifies here.
 		int numSegments = 5,
-		int ropeFlags = ROPE_SIMULATE,
-		rope_type ropeType = ROPE_TYPE_DEFAULT
+		int ropeFlags = ROPE_SIMULATE
 		);
 
 	// Create a client-only rope and initialize it with the parameters from the KeyValues.
@@ -86,7 +77,6 @@ public:
 	void SetSlack( int slack );
 
 	void SetRopeFlags( int flags );
-	void AddRopeFlags( int flags );
 	int GetRopeFlags() const;
 
 	void SetupHangDistance( float flHangDist );
@@ -171,7 +161,6 @@ private:
 	void			ReceiveMessage( int classID, bf_read &msg );
 	bool			CalculateEndPointAttachment( C_BaseEntity *pEnt, int iAttachment, Vector &vPos, QAngle *pAngles );
 
-	void			UpdateHolidayLights( void );
 
 private:
 	// Track which links touched something last frame. Used to prevent wind from gusting on them.
@@ -190,8 +179,7 @@ private:
 
 	int				m_RopeFlags;			// Combo of ROPE_ flags.
 	int				m_iRopeMaterialModelIndex;	// Index of sprite model with the rope's material.
-	int				m_iDefaultRopeMaterialModelIndex;	// Index of the default sprite model with the rope's material.
-
+		
 	CRopePhysics<ROPE_MAX_SEGMENTS>	m_RopePhysics;
 	Vector			m_LightValues[ROPE_MAX_SEGMENTS]; // light info when the rope is created.
 
@@ -244,8 +232,6 @@ private:
 	bool			m_bPhysicsInitted : 1;				// It waits until all required entities are 
 	// present to start simulating and rendering.
 
-	rope_type		m_ropeType;
-
 	friend class CRopeManager;
 };
 
@@ -264,10 +250,7 @@ public:
 	virtual						~IRopeManager() {}
 	virtual void				ResetRenderCache( void ) = 0;
 	virtual void				AddToRenderCache( C_RopeKeyframe *pRope ) = 0;
-	virtual void				DrawRenderCache( IMatRenderContext *pRenderContext, bool bShadowDepth ) = 0;
-	virtual void				SetHolidayLightMode( bool bHoliday ) = 0;
-	virtual bool				IsHolidayLightMode( void ) = 0;
-	virtual int					GetHolidayLightStyle( void ) = 0;
+	virtual void				DrawRenderCache( bool bShadowDepth ) = 0;
 };
 
 IRopeManager *RopeManager();

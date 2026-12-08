@@ -12,6 +12,7 @@
 #pragma once
 
 
+#include "c_baseanimating.h"
 #include "c_baseanimatingoverlay.h"
 #include "sceneentity_shared.h"
 
@@ -60,12 +61,11 @@ public:
 
 	virtual CStudioHdr *OnNewModel( void );
 
-	virtual void	StandardBlendingRules( CStudioHdr *hdr, BoneVector pos[], BoneQuaternionAligned q[], float currentTime, int boneMask );
+	virtual void	StandardBlendingRules( CStudioHdr *hdr, const matrix3x4_t &rootTransform, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask );
 
 	virtual void OnThreadedDrawSetup();
 
 	// model specific
-	virtual void BuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[], const matrix3x4_t& cameraTransform, int boneMask, CBoneBitList &boneComputed );
 	virtual	void	SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights );
 	virtual bool	UsesFlexDelayedWeights();
 
@@ -81,6 +81,15 @@ public:
 
 	// Look up flex controller index by global name
 	LocalFlexController_t				FindFlexController( const char *szName );
+
+	virtual bool OwnsChoreoScene( CChoreoScene *pScene ) const
+	{
+		return false;
+	}
+
+	virtual float OverrideBlinkWeight( float weight ) const { return weight; }
+
+	int GetEyeAttachment( void ) const { return m_iEyeAttachment; }
 
 public:
 	Vector			m_viewtarget;
@@ -129,7 +138,7 @@ public:
 	void				EnsureTranslations( const flexsettinghdr_t *pSettinghdr );
 
 	// For handling scene files
-	const void			*FindSceneFile( const char *filename );
+	void				*FindSceneFile( const char *filename );
 
 	static void			InvalidateFlexCaches();
 	bool				IsFlexCacheValid() const;
@@ -191,7 +200,6 @@ private:
 		FS_LocalToGlobal_t( const FS_LocalToGlobal_t& src )
 		{
 			m_Key = src.m_Key;
-			delete m_Mapping;
 			m_Mapping = new int[ src.m_nCount ];
 			Q_memcpy( m_Mapping, src.m_Mapping, src.m_nCount * sizeof( int ) );
 
@@ -221,6 +229,7 @@ private:
 	LocalFlexController_t	m_iEyeUpdown;
 	LocalFlexController_t	m_iEyeRightleft;
 	int				m_iMouthAttachment;
+	int				m_iEyeAttachment;
 
 	float			*m_flFlexDelayedWeight;
 

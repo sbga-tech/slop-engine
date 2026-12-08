@@ -78,7 +78,7 @@ public:
 
 
 // Maximum size of entity list
-#define INVALID_CLIENTENTITY_HANDLE CBaseHandle( INVALID_EHANDLE )
+#define INVALID_CLIENTENTITY_HANDLE CBaseHandle( INVALID_EHANDLE_INDEX )
 
 
 //
@@ -158,6 +158,10 @@ public:
 
 	void					RecomputeHighestEntityUsed( void );
 
+	void					DeleteEntity( C_BaseEntity *pEntity );
+	void					CleanUpDeleteList();
+	void					QueueDeletes( bool bQueue );
+	bool					ShouldQueueDelete() { return m_nQueueDeletes > 0; }
 
 	// Use this to iterate over all the C_BaseEntities.
 	C_BaseEntity* FirstBaseEntity() const;
@@ -201,7 +205,8 @@ private:
 
 	// For fast iteration.
 	CUtlLinkedList<C_BaseEntity*, unsigned short> m_BaseEntities;
-
+	CUtlVector< C_BaseEntity *> m_deleteList;
+	int							m_nQueueDeletes;
 
 private:
 
@@ -246,13 +251,12 @@ private:
 //-----------------------------------------------------------------------------
 inline bool	CClientEntityList::IsHandleValid( ClientEntityHandle_t handle ) const
 {
-	return handle.Get() != nullptr;
+	return handle.Get() != 0;
 }
 
 inline IClientUnknown* CClientEntityList::GetListedEntity( int entnum )
 {
-	IHandleEntity* pHandle = LookupEntityByNetworkIndex( entnum );
-	return static_cast< IClientUnknown* >( pHandle );
+	return (IClientUnknown*)LookupEntityByNetworkIndex( entnum );
 }
 
 inline IClientUnknown* CClientEntityList::GetClientUnknownFromHandle( ClientEntityHandle_t hEnt )
@@ -272,9 +276,9 @@ inline CUtlLinkedList<CClientEntityList::CPVSNotifyInfo,unsigned short>& CClient
 inline ClientEntityHandle_t CClientEntityList::EntIndexToHandle( int entnum )
 {
 	if ( entnum < -1 )
-		return INVALID_EHANDLE;
+		return INVALID_EHANDLE_INDEX;
 	IClientUnknown *pUnk = GetListedEntity( entnum );
-	return pUnk ? pUnk->GetRefEHandle() : INVALID_EHANDLE;
+	return pUnk ? pUnk->GetRefEHandle() : INVALID_EHANDLE_INDEX; 
 }
 
 
@@ -286,6 +290,12 @@ extern CClientEntityList *cl_entitylist;
 inline CClientEntityList& ClientEntityList()
 {
 	return *cl_entitylist;
+}
+
+
+inline void UTIL_Remove( C_BaseEntity *pEntity )
+{
+	ClientEntityList().DeleteEntity( pEntity );
 }
 
 // Implement this class and register with entlist to receive entity create/delete notification

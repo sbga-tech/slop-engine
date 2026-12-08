@@ -11,7 +11,7 @@
 #include "bone_setup.h"
 #include "engine/ivmodelinfo.h"
 #include "c_fire_smoke.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "iefx.h"
 #include "dlight.h"
 #include "tier0/icommandline.h"
@@ -133,10 +133,21 @@ void C_FireSmoke::OnDataChanged( DataUpdateType_t updateType )
 
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
-		Start();
+		// We delay the start for one think. At round restart, we often receive
+		// an event telling us to clean up all particle effects. If it arrives
+		// in the same frame as we're created, it'll kill our effect.
+		SetNextClientThink( gpGlobals->curtime + 0.1 );
 	}
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void C_FireSmoke::ClientThink( void )
+{
+	Start();
+	ClientThinkList()->RemoveThinkable( GetClientHandle() );
+}
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -161,9 +172,6 @@ void C_FireSmoke::Start( void )
 {
 	const char *lpszEffectName;
 	int nSize = (int) floor( m_flStartScale / 36.0f );
-
-	RANDOM_CEG_TEST_SECRET_PERIOD( 36, 67 );
-
 	switch ( nSize )
 	{
 	case 0:
@@ -214,7 +222,7 @@ void C_FireSmoke::RemoveClientOnly(void)
 	// Remove from the client entity list.
 	ClientEntityList().RemoveEntity( GetClientHandle() );
 
-	::partition->Remove( PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS, CollisionProp()->GetPartitionHandle() );
+	partition->Remove( PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS, CollisionProp()->GetPartitionHandle() );
 
 	RemoveFromLeafSystem();
 }

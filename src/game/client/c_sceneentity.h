@@ -41,13 +41,19 @@ public:
 
 	void					OnResetClientTime();
 
-	CHandle< C_BaseFlex >	GetActor( int i ){ return ( i < m_hActorList.Count() ) ? m_hActorList[i] : INVALID_EHANDLE; }
+	CHandle< C_BaseFlex >	GetActor( int i ){ return ( i < m_hActorList.Count() ) ? m_hActorList[i] : NULL; }
 
 	virtual	void			DispatchStartSpeak( CChoreoScene *scene, C_BaseFlex *actor, CChoreoEvent *event, soundlevel_t iSoundlevel );
 	virtual void			DispatchEndSpeak( CChoreoScene *scene, C_BaseFlex *actor, CChoreoEvent *event );
 
 	bool IsClientOnly( void ){ return m_bClientOnly; }
 	bool IsMultiplayer() const	{ return m_bMultiplayer; }
+
+	// TERROR:
+	bool OwnsChoreoScene( CChoreoScene *pScene ) const
+	{
+		return m_pScene == pScene;
+	}
 
 private:
 
@@ -60,6 +66,7 @@ private:
 	void					PrefetchAnimBlocks( CChoreoScene *pScene );
 
 	C_BaseFlex				*FindNamedActor( CChoreoActor *pChoreoActor );
+	C_BaseFlex				*FindNamedActor( const char *name );
 
 	virtual void			DispatchStartFlexAnimation( CChoreoScene *scene, C_BaseFlex *actor, CChoreoEvent *event );
 	virtual void			DispatchEndFlexAnimation( CChoreoScene *scene, C_BaseFlex *actor, CChoreoEvent *event );
@@ -70,6 +77,8 @@ private:
 	virtual void			DispatchStartSequence( CChoreoScene *scene, C_BaseFlex *actor, CChoreoEvent *event );
 	virtual void			DispatchEndSequence( CChoreoScene *scene, C_BaseFlex *actor, CChoreoEvent *event );
 	void					DispatchProcessLoop( CChoreoScene *scene, CChoreoEvent *event );
+	virtual void			DispatchStartLookat( CChoreoScene *scene, C_BaseFlex *actor, C_BaseEntity *actor2, CChoreoEvent *event );
+	virtual void			DispatchEndLookat( CChoreoScene *scene, C_BaseFlex *actor, CChoreoEvent *event );
 
 	char const				*GetSceneFileName();
 
@@ -78,15 +87,15 @@ private:
 	void					ClearSceneEvents( CChoreoScene *scene, bool canceled );
 	void					SetCurrentTime( float t, bool forceClientSync );
 
-
-	template <size_t maxLenInChars>
-	bool					GetHWMorphSceneFileName( const char *pFilename, OUT_Z_ARRAY char (&hwmFilename)[maxLenInChars] ) const;
+	bool					GetHWMorphSceneFileName( const char *pFilename, char *pHWMFilename );
 
 private:
 
 	void					CheckQueuedEvents();
 	void					WipeQueuedEvents();
 	void					QueueStartEvent( float starttime, CChoreoScene *scene, CChoreoEvent *event );
+
+	void					DebugDump();
 
 	bool		m_bIsPlayingBack;
 	bool		m_bPaused;
@@ -114,66 +123,5 @@ private:
 
 	CUtlVector< QueuedEvents_t > m_QueuedEvents;
 };
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-template <size_t maxLenInChars>
-bool C_SceneEntity::GetHWMorphSceneFileName( const char *pFilename, OUT_Z_ARRAY char( &hwmFilename )[ maxLenInChars ] ) const
-{
-	extern bool UseHWMorphVCDs();
-
-	// Make sure it's all zeros.
-	V_memset( hwmFilename, 0, sizeof( hwmFilename ) );
-
-	// Are we even using hardware morph?
-	if ( !UseHWMorphVCDs() )
-		return false;
-
-	// Multi-player only!
-	if ( !m_bMultiplayer )
-		return false;
-
-	// Do we have a valid filename?
-	if ( !( pFilename && pFilename[ 0 ] ) )
-		return false;
-
-	// Check to see if we already have an player/hwm/* filename.
-	if ( ( V_strstr( pFilename, "/high" ) != NULL ) || ( V_strstr( pFilename, "\\high" ) != NULL ) )
-	{
-		V_strcpy_safe( hwmFilename, pFilename );
-		return true;
-	}
-
-	// Find the hardware morph scene name and pass that along as well.
-	char szScene[ MAX_PATH ];
-	V_strcpy_safe( szScene, pFilename );
-
-	char szSceneHWM[ MAX_PATH ];
-	szSceneHWM[ 0 ] = '\0';
-
-	char *pszToken = strtok( szScene, "/\\" );
-	while ( pszToken != NULL )
-	{
-		if ( !V_stricmp( pszToken, "low" ) )
-		{
-			V_strcat_safe( szSceneHWM, "high", sizeof( szSceneHWM ) );
-		}
-		else
-		{
-			V_strcat_safe( szSceneHWM, pszToken, sizeof( szSceneHWM ) );
-		}
-
-		pszToken = strtok( NULL, "/\\" );
-		if ( pszToken != NULL )
-		{
-			V_strcat_safe( szSceneHWM, "\\", sizeof( szSceneHWM ) );
-		}
-	}
-
-	V_strcpy_safe( hwmFilename, szSceneHWM );
-	return true;
-}
-
 
 #endif // C_SCENEENTITY_H

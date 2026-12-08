@@ -26,7 +26,7 @@ CPlayerAndObjectEnumerator::CPlayerAndObjectEnumerator( float radius )
 
 int	CPlayerAndObjectEnumerator::GetObjectCount()
 {
-	return m_Objects.Count();
+	return m_Objects.Size();
 }
 
 C_BaseEntity *CPlayerAndObjectEnumerator::GetObject( int index )

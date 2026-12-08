@@ -11,13 +11,12 @@
 // viewport interface for the rest of the dll
 #include "game/client/iviewport.h"
 
-#include <utlqueue.h> // a vector based queue template to manage our VGUI menu queue
-#include "vgui_controls/Frame.h"
+#include <utlqueue.h> // a vector based queue template to manage our vgui menu queue
+#include "vgui_controls/frame.h"
 #include "vguitextwindow.h"
-#include "vgui/ISurface.h"
+#include "vgui/isurface.h"
 #include "commandmenu.h"
 #include "igameevents.h"
-#include "hud.h"
 
 using namespace vgui;
 
@@ -37,7 +36,6 @@ public:
 	virtual IViewPortPanel* CreatePanelByName(const char *szPanelName);
 	virtual IViewPortPanel* FindPanelByName(const char *szPanelName);
 	virtual IViewPortPanel* GetActivePanel( void );
-	virtual void LevelInit( void );
 	virtual void RemoveAllPanels( void);
 	virtual void RecreatePanel( const char *szPanelName );
 
@@ -47,7 +45,6 @@ public:
 	virtual bool AddNewPanel( IViewPortPanel* pPanel, char const *pchDebugName );
 	virtual void CreateDefaultPanels( void );
 	virtual void UpdateAllPanels( void );
-	virtual void UpdateAllPanelsExcept( IViewPortPanel* pPanelToIgnore = NULL );
 	virtual void PostMessageToPanel( const char *pName, KeyValues *pKeyValues );
 
 	virtual void Start( IGameUIFuncs *pGameUIFuncs, IGameEventManager2 *pGameEventManager );
@@ -120,7 +117,7 @@ protected:
 		virtual void OnMousePressed(MouseCode code) { }// don't respond to mouse clicks
 		virtual vgui::VPANEL IsWithinTraverse( int x, int y, bool traversePopups )
 		{
-			return NULL;
+			return ( vgui::VPANEL )0;
 		}
 
 	};
@@ -133,7 +130,6 @@ protected:
 	void PostMessageToPanel( IViewPortPanel* pPanel, KeyValues *pKeyValues );
 
 	void SetAsFullscreenViewportInterface( void );
-	bool IsFullscreenViewport() const;
 
 protected:
 	IGameUIFuncs*		m_GameuiFuncs; // for key binding details
@@ -146,13 +142,8 @@ protected:
 
 	bool				m_bHasParent; // Used to track if child windows have parents or not.
 	bool				m_bInitialized;
-	bool				m_bFullscreenViewport;
 	IViewPortPanel		*m_pActivePanel;
-
-#if !defined( CSTRIKE15 )
 	IViewPortPanel		*m_pLastActivePanel;
-#endif
-
 	vgui::HCursor		m_hCursorNone;
 	vgui::AnimationController *m_pAnimController;
 	int					m_OldSize[2];

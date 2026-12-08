@@ -26,6 +26,11 @@ public:
 	C_BaseDoor( void );
 	~C_BaseDoor( void );
 
+	virtual unsigned int PhysicsSolidMaskForEntity( void ) const
+	{
+		return BaseClass::PhysicsSolidMaskForEntity() | CONTENTS_IGNORE_GHOSTS;
+	}
+
 public:
 	float		m_flWaveHeight;
 };

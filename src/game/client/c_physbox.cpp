@@ -15,6 +15,11 @@ IMPLEMENT_CLIENTCLASS_DT(C_PhysBox, DT_PhysBox, CPhysBox)
 END_RECV_TABLE()
 
 
+IMPLEMENT_CLIENTCLASS_DT( C_Breakable, DT_Breakable, CBreakable )
+END_RECV_TABLE()
+
+
+
 C_PhysBox::C_PhysBox()
 {
 }

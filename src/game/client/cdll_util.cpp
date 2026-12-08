@@ -1,4 +1,4 @@
-//===== Copyright  1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: 
 //
@@ -19,22 +19,18 @@
 #include "view_scene.h"
 #include "filesystem.h"
 #include "model_types.h"
-#include "engine/IEngineTrace.h"
+#include "engine/ienginetrace.h"
 #include "engine/ivmodelinfo.h"
 #include "c_te_effect_dispatch.h"
-#include <vgui_controls/Controls.h>
-#include <vgui/ISurface.h>
-#include <vgui/ILocalize.h>
+#include <vgui_controls/controls.h>
+#include <vgui/isurface.h>
+#include <vgui/ilocalize.h>
 #include "view.h"
 #include "ixboxsystem.h"
 #include <ctype.h>
-#include <vgui_controls/EditablePanel.h>
+#include <vgui_controls/editablepanel.h>
 #include "vgui_int.h"
 #include "cdll_client_int.h"
-#include "c_cs_playerresource.h"
-#include "c_cs_player.h"
-#include "cs_gamerules.h"
-#include "weapon_c4.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -57,7 +53,7 @@ extern ConVar cl_leveloverview;
 //			... - 
 // Output : char
 //-----------------------------------------------------------------------------
-char *VarArgs( const char *format, ... )
+char *VarArgs( char *format, ... )
 {
 	va_list		argptr;
 	static char		string[1024];
@@ -126,89 +122,6 @@ int GetSpectatorTarget( void )
 	{
 		return  0;	// game not started yet
 	}
-}
-
-// this is meant to be called on a bot character
-// note: This is quite similar to CCSPlayer::CanControlBot.  This is here since calling into the CCSPlayer was unrealistic in some code paths
-// TODO: Fix this so it ACTUALLY calls CanControlBot, there are bugs otherwise (and will be more) do to them being different functions
-bool CanControlSpectatedTarget( void )
-{
-	C_CSPlayer * player = ( C_CSPlayer* )C_BasePlayer::GetLocalPlayer();
-
-    if ( !player || ( player->GetPendingTeamNumber() != player->GetTeamNumber() ) )
-        return false;
-
-	C_CSPlayer * target = dynamic_cast<C_CSPlayer*>(player->GetObserverTarget());
-	if ( !target )
-		return false;
-
-	if ( !target->IsAlive() )
-		return false;
-		
-	if ( target->IsOtherEnemy( player ) )
-		return false;
-
-	// Spectators can't control anyone.  (Spectator coaches don't show up as enemies of the team they are coaching)
-	if ( player->GetTeamNumber() == TEAM_SPECTATOR )
-		return false;
-
-	C_CS_PlayerResource *pCSPR = ( C_CS_PlayerResource* )GameResources();
-	int entIndex = target->entindex();
-		
-	bool targetIsFakePlayer = pCSPR->IsFakePlayer( entIndex );
-	if ( !targetIsFakePlayer )
-		return false;
-
-	AssertMsg(pCSPR, "Expected PlayerResources to exsist");
-	AssertMsg(entIndex > 0 && entIndex <= MAX_PLAYERS, "Bad entity index for player");
-
-
-	// need to duplicate some of the checks that CanControlBot already does so they match up....	
-	// Can't control a bot that is setting a bomb
-	const CC4 *pC4 = dynamic_cast<CC4*>( target->GetActiveWeapon() );
-	if ( pC4 && pC4->m_bStartedArming )
-		return false;
-
-	if ( CSGameRules() && CSGameRules()->IsRoundOver() ) 
-		return false;
-
-	if ( CSGameRules() && CSGameRules()->IsFreezePeriod() )
-		return false;
-
-	return  true;	
-}
-
-bool CanSeeSpectatorOnlyTools( void )
-{
-	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-	if ( !pPlayer )
-		return false;
-
-	if ( pPlayer->IsHLTV() )
-		return true;
-
-	if ( pPlayer->IsSpectator() )
-	{
-		if ( sv_competitive_official_5v5.GetBool() || ( CSGameRules() && CSGameRules()->IsPlayingSurvival() ) )
-			return true;
-
-		if ( CSGameRules() && CSGameRules()->IsQueuedMatchmaking() )
-			return true;
-	}
-		
-	return false;
-}
-
-bool CanToggleXRayView( void )
-{
-	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-	if ( !pPlayer )
-		return false;
-
-	if ( CanSeeSpectatorOnlyTools() )
-		return true;
-
-	return false;
 }
 
 int GetLocalPlayerTeam( void ) 
@@ -335,6 +248,37 @@ float UTIL_AngleDiff( float destAngle, float srcAngle )
 	return delta;
 }
 
+
+float UTIL_WaterLevel( const Vector &position, float minz, float maxz )
+{
+	Vector midUp = position;
+	midUp.z = minz;
+
+	if ( !(UTIL_PointContents(midUp, MASK_WATER) & MASK_WATER) )
+		return minz;
+
+	midUp.z = maxz;
+	if ( UTIL_PointContents(midUp, MASK_WATER) & MASK_WATER )
+		return maxz;
+
+	float diff = maxz - minz;
+	while (diff > 1.0)
+	{
+		midUp.z = minz + diff/2.0;
+		if ( UTIL_PointContents(midUp, MASK_WATER) & MASK_WATER )
+		{
+			minz = midUp.z;
+		}
+		else
+		{
+			maxz = midUp.z;
+		}
+		diff = maxz - minz;
+	}
+
+	return midUp.z;
+}
+
 void UTIL_Bubbles( const Vector& mins, const Vector& maxs, int count )
 {
 	Vector mid =  (mins + maxs) * 0.5;
@@ -396,23 +340,6 @@ void UTIL_Tracer( const Vector &vecStart, const Vector &vecEnd, int iEntIndex, i
 	}
 }
 
-// Tried to include this in the actual trace function, but ran into
-// linker issues.  Just dropped it here instead.  Michael Dorgan
-
-static bool HasValidDirection(trace_t *pTrace)
-{
-	if(pTrace->fraction <= 0.0001f)
-	{
-		// Ok, there is a very, very strong chance our vectors are out of wack
-		// Add a direct check against the actual start and end points to be sure.
-		if( VectorsAreEqual( pTrace->startpos, pTrace->endpos, 0.0001f ) )
-		{
-			return false;
-		}
-	}
-
-	return true;
-}
 
 //------------------------------------------------------------------------------
 // Purpose : Creates both an decal and any associated impact effects (such
@@ -428,18 +355,14 @@ void UTIL_ImpactTrace( trace_t *pTrace, int iDamageType, char *pCustomImpactName
 	if ( !pEntity || (pTrace->surface.flags & SURF_SKY) )
 		return;
 
-	if (pTrace->fraction >= 1.0f)
+	if (pTrace->fraction == 1.0)
 		return;
 
-	// Very, very, very close range shots cause all sorts of issues with normal and correct
-	// decal orientation.  Just skip them to prevent heartache.
-	if ( !HasValidDirection(pTrace) )
-		return;
-
-
+#ifndef TERROR
 	// don't decal nodraw surfaces
 	if ( pTrace->surface.flags & SURF_NODRAW )
 		return;
+#endif
 
 	pEntity->ImpactTrace( pTrace, iDamageType, pCustomImpactName );
 }
@@ -619,7 +542,60 @@ void ClientPrint( C_BasePlayer *player, int msg_dest, const char *msg_name, cons
 {
 }
 
+//-----------------------------------------------------------------------------
+// class CFlaggedEntitiesEnum
+//-----------------------------------------------------------------------------
+// enumerate entities that match a set of edict flags into a static array
+class CFlaggedEntitiesEnum : public IPartitionEnumerator
+{
+public:
+	CFlaggedEntitiesEnum( C_BaseEntity **pList, int listMax, int flagMask );
+	// This gets called	by the enumeration methods with each element
+	// that passes the test.
+	virtual IterationRetval_t EnumElement( IHandleEntity *pHandleEntity );
+	
+	int GetCount() { return m_count; }
+	bool AddToList( C_BaseEntity *pEntity );
+	
+private:
+	C_BaseEntity		**m_pList;
+	int				m_listMax;
+	int				m_flagMask;
+	int				m_count;
+};
 
+CFlaggedEntitiesEnum::CFlaggedEntitiesEnum( C_BaseEntity **pList, int listMax, int flagMask )
+{
+	m_pList = pList;
+	m_listMax = listMax;
+	m_flagMask = flagMask;
+	m_count = 0;
+}
+
+bool CFlaggedEntitiesEnum::AddToList( C_BaseEntity *pEntity )
+{
+	if ( m_count >= m_listMax )
+		return false;
+	m_pList[m_count] = pEntity;
+	m_count++;
+	return true;
+}
+
+IterationRetval_t CFlaggedEntitiesEnum::EnumElement( IHandleEntity *pHandleEntity )
+{
+	IClientEntity *pClientEntity = cl_entitylist->GetClientEntityFromHandle( pHandleEntity->GetRefEHandle() );
+	C_BaseEntity *pEntity = pClientEntity ? pClientEntity->GetBaseEntity() : NULL;
+	if ( pEntity )
+	{
+		if ( m_flagMask && !(pEntity->GetFlags() & m_flagMask) )	// Does it meet the criteria?
+			return ITERATION_CONTINUE;
+
+		if ( !AddToList( pEntity ) )
+			return ITERATION_STOP;
+	}
+
+	return ITERATION_CONTINUE;
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: Pass in an array of pointers and an array size, it fills the array and returns the number inserted
@@ -633,7 +609,7 @@ void ClientPrint( C_BasePlayer *player, int msg_dest, const char *msg_name, cons
 int UTIL_EntitiesInBox( C_BaseEntity **pList, int listMax, const Vector &mins, const Vector &maxs, int flagMask, int partitionMask )
 {
 	CFlaggedEntitiesEnum boxEnum( pList, listMax, flagMask );
-	::partition->EnumerateElementsInBox( partitionMask, mins, maxs, false, &boxEnum );
+	partition->EnumerateElementsInBox( partitionMask, mins, maxs, false, &boxEnum );
 	
 	return boxEnum.GetCount();
 
@@ -651,18 +627,11 @@ int UTIL_EntitiesInBox( C_BaseEntity **pList, int listMax, const Vector &mins, c
 int UTIL_EntitiesInSphere( C_BaseEntity **pList, int listMax, const Vector &center, float radius, int flagMask, int partitionMask )
 {
 	CFlaggedEntitiesEnum sphereEnum( pList, listMax, flagMask );
-	::partition->EnumerateElementsInSphere( partitionMask, center, radius, false, &sphereEnum );
+	partition->EnumerateElementsInSphere( partitionMask, center, radius, false, &sphereEnum );
 
 	return sphereEnum.GetCount();
 
 }
-
-
-int	UTIL_RenderablesInBox( C_BaseEntity** pList, int listMax, const Vector &mins, const Vector &maxs )
-{
-	return g_pClientLeafSystem->GetEntitiesInBox( pList, listMax, mins, maxs );
-}
-
 
 CEntitySphereQuery::CEntitySphereQuery( const Vector &center, float radius, int flagMask, int partitionMask )
 {
@@ -678,6 +647,48 @@ CBaseEntity *CEntitySphereQuery::GetCurrentEntity()
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: Slightly modified strtok. Does not modify the input string. Does
+//			not skip over more than one separator at a time. This allows parsing
+//			strings where tokens between separators may or may not be present:
+//
+//			Door01,,,0 would be parsed as "Door01"  ""  ""  "0"
+//			Door01,Open,,0 would be parsed as "Door01"  "Open"  ""  "0"
+//
+// Input  : token - Returns with a token, or zero length if the token was missing.
+//			str - String to parse.
+//			sep - Character to use as separator. UNDONE: allow multiple separator chars
+// Output : Returns a pointer to the next token to be parsed.
+//-----------------------------------------------------------------------------
+const char *nexttoken(char *token, const char *str, char sep)
+{
+	if ((str == NULL) || (*str == '\0'))
+	{
+		*token = '\0';
+		return(NULL);
+	}
+
+	//
+	// Copy everything up to the first separator into the return buffer.
+	// Do not include separators in the return buffer.
+	//
+	while ((*str != sep) && (*str != '\0'))
+	{
+		*token++ = *str++;
+	}
+	*token = '\0';
+
+	//
+	// Advance the pointer unless we hit the end of the input string.
+	//
+	if (*str == '\0')
+	{
+		return(str);
+	}
+
+	return(++str);
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : font - 
 //			*str - 
@@ -685,27 +696,13 @@ CBaseEntity *CEntitySphereQuery::GetCurrentEntity()
 //-----------------------------------------------------------------------------
 int UTIL_ComputeStringWidth( vgui::HFont& font, const char *str )
 {
-	float pixels = 0;
+	int pixels = 0;
 	char *p = (char *)str;
-	char *pAfter = p + 1;
-	char *pBefore = "\0";
 	while ( *p )
 	{
-#ifdef OSX
-		float wide, abcA, abcC;
-		vgui::surface()->GetKernedCharWidth( font, *p, *pBefore, *pAfter, wide, abcA, abcC );
-		pixels += wide;
-#else
-		pixels += vgui::surface()->GetCharacterWidth( font, *p );
-#endif
-		pBefore = p;
-		p++;
-		if ( *p )
-			pAfter = p + 1; 
-		else
-			pAfter = "\0";
+		pixels += vgui::surface()->GetCharacterWidth( font, *p++ );
 	}
-	return (int)ceil(pixels);
+	return pixels;
 }
 
 
@@ -717,27 +714,13 @@ int UTIL_ComputeStringWidth( vgui::HFont& font, const char *str )
 //-----------------------------------------------------------------------------
 int UTIL_ComputeStringWidth( vgui::HFont& font, const wchar_t *str )
 {
-	float pixels = 0;
+	int pixels = 0;
 	wchar_t *p = (wchar_t *)str;
-	wchar_t *pAfter = p + 1;
-	wchar_t *pBefore = L"\0";
 	while ( *p )
 	{
-#ifdef OSX
-		float wide, abcA, abcC;
-		vgui::surface()->GetKernedCharWidth( font, *p, *pBefore, *pAfter, wide, abcA, abcC );
-		pixels += wide;
-#else
-		pixels += vgui::surface()->GetCharacterWidth( font, *p );
-#endif
-		pBefore = p;
-		p++;
-		if ( *p )
-			pAfter = p + 1; 
-		else
-			pAfter = L"\0";
+		pixels += vgui::surface()->GetCharacterWidth( font, *p++ );
 	}
-	return (int)ceil(pixels);
+	return pixels;
 }
 
 //-----------------------------------------------------------------------------
@@ -847,36 +830,31 @@ void UTIL_ReplaceKeyBindings( const wchar_t *inbuf, int inbufsizebytes, wchar_t 
 				g_pVGuiLocalize->ConvertUnicodeToANSI( token, binding, sizeof(binding) );
 
 				const char *key = engine->Key_LookupBindingEx( *binding == '+' ? binding + 1 : binding, nSlot );
+				if ( !key )
+				{
+					key = IsX360() ? "" : "< not bound >";
+				}
 
 				//!! change some key names into better names
 				char friendlyName[64];
 				bool bAddBrackets = false;
-				if ( IsGameConsole() )
+				if ( IsX360() )
 				{
 					if ( !key || !key[0] )
 					{
-						Q_snprintf( friendlyName, sizeof(friendlyName), "%s", binding );
+						Q_snprintf( friendlyName, sizeof(friendlyName), "#GameUI_None" );
 						bAddBrackets = true;
 					}
 					else
 					{
 						Q_snprintf( friendlyName, sizeof(friendlyName), "#GameUI_KeyNames_%s", key );
-						Q_strupr( friendlyName );
 					}
 				}
 				else
 				{
-					if ( !key || !key[0] )
-					{
-						Q_snprintf( friendlyName, sizeof(friendlyName), "%s", binding );
-					}
-					else
-					{
-						Q_snprintf( friendlyName, sizeof(friendlyName), "%s", key );
-						Q_strupr( friendlyName );
-					}
+					Q_snprintf( friendlyName, sizeof(friendlyName), "%s", key );
 				}
-				
+				Q_strupr( friendlyName );
 
 				wchar_t *locName = g_pVGuiLocalize->Find( friendlyName );
 				if ( !locName || wcslen(locName) <= 0)
@@ -942,81 +920,6 @@ void UTIL_SetControlStringWithKeybindings( vgui::EditablePanel *panel, const cha
 		panel->SetControlString( controlName, str );
 	}
 }
-
-//-----------------------------------------------------------------------------
-// Purpose: Match the behavior of IsKeyBoundedToBinding() in keys.cpp
-//-----------------------------------------------------------------------------
-bool UTIL_IsBindInBinding( const char* szCmd, const char* szBinding )
-{
-	if ( !szBinding || !szCmd )
-		return false;
-
-	if ( *szCmd == '+' )
-		++szCmd;
-
-	// Parse the list of commands
-	while ( szBinding )
-	{
-		if ( *szBinding == '+' )
-			++szBinding;
-
-		const char* szParseSuccess = StringAfterPrefix( szBinding, szCmd );
-		if ( szParseSuccess && ( *szParseSuccess == '\0' || *szParseSuccess == ';' ) )
-			return true;
-		
-		szBinding = strchr( szBinding, ';' );
-		if ( szBinding )
-			szBinding++;
-	}
-
-	return false;
-}
-
-bool UTIL_ParseNextBind( char* szBindOut, int szBindBufSize, const char **szBindingPtr )
-{
-	if ( szBindBufSize <= 0 )
-		return false;
-
-	const char* szBinding = *szBindingPtr;
-	if ( !szBinding || !*szBinding )
-	{
-		*szBindOut = '\0';
-		return false;
-	}
-	
-	// Skip +
-	if ( *szBinding == '+' )
-		++szBinding;
-
-	// Parse string
-	szBindBufSize--; // reserve space for \0 terminator
-	char* szEnd = szBindOut + szBindBufSize;
-	for ( ; szBindOut < szEnd ; ++szBindOut, ++szBinding)
-	{
-		// next character
-		char ch = *szBinding;
-		if ( ch == '\0' || ch == ';' )
-			break;
-		*szBindOut = ch;
-	}
-	*szBindOut = '\0';
-
-	// if we ran out of space we may not have finished reading this command, do that here
-	for ( ; ; ++szBinding)
-	{
-		char ch = *szBinding;
-		if ( ch == '\0' || ch == ';' )
-			break;
-	}
-
-	// skip end of command
-	if ( *szBinding == ';' )
-		++szBinding;
-
-	*szBindingPtr = szBinding;
-	return true;
-}
-
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -1125,7 +1028,7 @@ unsigned char UTIL_ComputeEntityFade( C_BaseEntity *pEntity, float flMinDist, fl
 	unsigned char nAlpha = 255;
 
 	// If we're taking devshots, don't fade props at all
-	if ( g_MakingDevShots || cl_leveloverview.GetInt() != 0 || input->CAM_IsThirdPersonOverview() )
+	if ( g_MakingDevShots || cl_leveloverview.GetFloat() > 0 )
 		return 255;
 
 #ifdef _DEBUG
@@ -1181,6 +1084,13 @@ unsigned char UTIL_ComputeEntityFade( C_BaseEntity *pEntity, float flMinDist, fl
 }
 
 
+// work-around since client header doesn't like inlined gpGlobals->realtime
+float RealTimeIntervalTimer::Now( void ) const
+{
+	return gpGlobals->realtime;
+}
+
+
 //-----------------------------------------------------------------------------
 // Purpose: Given a vector, clamps the scalar axes to MAX_COORD_FLOAT ranges from worldsize.h
 // Input  : *pVecPos - 
@@ -1194,7 +1104,7 @@ void UTIL_BoundToWorldSize( Vector *pVecPos )
 	}
 }
 
-#ifdef _GAMECONSOLE
+#ifdef _X360
 #define MAP_KEY_FILE_DIR	"cfg"
 #else
 #define MAP_KEY_FILE_DIR	"media"
@@ -1218,19 +1128,6 @@ C_BasePlayer* UTIL_PlayerByUserId( int userID )
 	}
 
 	return NULL;
-}
-
-C_BaseEntity* UTIL_EntityFromUserMessageEHandle( long nEncodedEHandle )
-{
-	int nEntity, nSerialNum;
-	if( nEncodedEHandle == INVALID_NETWORKED_EHANDLE_VALUE )
-		return NULL;
-
-	nEntity = nEncodedEHandle & ((1 << MAX_EDICT_BITS) - 1);
-	nSerialNum = nEncodedEHandle >> MAX_EDICT_BITS;
-
-	EHANDLE hEntity( nEntity, nSerialNum );
-	return hEntity.Get();
 }
 
 //-----------------------------------------------------------------------------
@@ -1423,20 +1320,6 @@ int UTIL_GetMapKeyCount( const char *pszCustomKey )
 	return iCount;
 }
 
-bool UTIL_HasLoadedAnyMap()
-{
-#ifdef _X360
-	// TODO: controller-specific code required
-	return 0;
-#endif
-	int iController = -1;
-
-	char szFilename[ _MAX_PATH ];
-	if ( !UTIL_GetMapLoadCountFileName( iController, MAP_KEY_FILE, szFilename, _MAX_PATH ) )
-		return false;
-
-	return g_pFullFileSystem->FileExists( szFilename, "MOD" );
-}
 
 wchar_t *UTIL_GetLocalizedKeyString( const char *command, const char *fmt, const wchar_t *arg1, const wchar_t *arg2, const wchar_t *arg3 )
 {
@@ -1481,40 +1364,6 @@ wchar_t *UTIL_GetLocalizedKeyString( const char *command, const char *fmt, const
 	return useString[index];
 }
 
-void UTIL_GetClientStatusText( char *buffer, int nSize )
-{
-	if ( !buffer || nSize==0 ) {return;}
-	buffer[0] = 0;
-
-#if defined ( CSTRIKE15 )
-	extern float g_flReadyToCheckForPCBootInvite;
-	bool bStartupFinished = g_flReadyToCheckForPCBootInvite && ( ( Plat_FloatTime() - g_flReadyToCheckForPCBootInvite ) > 1.5f );
-	if ( bStartupFinished )
-		Q_snprintf( buffer, nSize, "+" );
-	if ( nSize <= 2 )
-		return;
-
-	C_CS_PlayerResource *pCSPR = ( C_CS_PlayerResource* )GameResources();
-	if (pCSPR)
-	{
-		Q_snprintf( buffer, nSize, "%sPlayers: ", ( bStartupFinished ? "+" : "" ) );
-		for ( int i = 1; i <= MAX_PLAYERS; i++ )
-		{
-			if ( pCSPR->IsConnected(i) )
-			{
-				const char *name = pCSPR->GetPlayerName(i);
-				if (name && name[0])
-				{
-					V_strncat( buffer, name, nSize );
-					V_strncat( buffer, ", ", nSize );
-				}
-			}
-		}
-		buffer[nSize-1]=0;
-	}
-#endif
-}
-
 void UTIL_ClearTrace( trace_t &trace )
 {
 	memset( &trace, 0, sizeof(trace));
@@ -1522,12 +1371,3 @@ void UTIL_ClearTrace( trace_t &trace )
 	trace.fractionleftsolid = 0;
 	trace.surface = g_NullSurface;
 }
-
-//-----------------------------------------------------------------------------
-// Also in cdll so linked libs can extern it
-//-----------------------------------------------------------------------------
-bool UTIL_IsDedicatedServer( void )
-{
-	return false;
-}
-

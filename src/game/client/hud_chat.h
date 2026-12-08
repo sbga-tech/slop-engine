@@ -18,7 +18,7 @@ class CHudChat : public CBaseHudChat
 	DECLARE_CLASS_SIMPLE( CHudChat, CBaseHudChat );
 
 public:
-	explicit CHudChat( const char *pElementName );
+	CHudChat( const char *pElementName );
 
 	virtual void	Init( void );
 

@@ -8,67 +8,35 @@
 
 #include "cbase.h"
 #include "baseclientrendertargets.h"						// header	
-#include "materialsystem/imaterialsystemhardwareconfig.h"	// Hardware config checks
-#include "materialsystem/itexture.h"						// Hardware config checks
+#include "materialsystem/imaterialsystemhardwareconfig.h"	// hardware config checks
+#include "materialsystem/itexture.h"						// hardware config checks
 #include "tier0/icommandline.h"
-#ifdef GAMEUI_UISYSTEM2_ENABLED
-#include "gameui.h"
-#endif
-#include "c_env_cascade_light.h"
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
-ConVar cl_disable_water_render_targets( "cl_disable_water_render_targets", "0" );
 
 ITexture* CBaseClientRenderTargets::CreateWaterReflectionTexture( IMaterialSystem* pMaterialSystem, int iSize )
 {
 	iSize = CommandLine()->ParmValue( "-reflectionTextureSize", iSize );
-#if defined( PORTAL )
-	return pMaterialSystem->CreateNamedMultiRenderTargetTexture(
-		"_rt_WaterReflection",
-		iSize, iSize, RT_SIZE_NO_CHANGE,
-		pMaterialSystem->GetBackBufferFormat(), 
-
-		// Force separate depth buffer for recursive water reflection views, since using the default depth buffer
-		// will clear depth in the upper left hand <512,512> corner of the screen causing translucent renderables to
-		// render on top of closer geometry.
-		MATERIAL_RT_DEPTH_SEPARATE,
-		
-		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
-		CREATERENDERTARGETFLAGS_HDR );
-#else
 	return pMaterialSystem->CreateNamedRenderTargetTextureEx2(
 		"_rt_WaterReflection",
 		iSize, iSize, RT_SIZE_PICMIP,
 		pMaterialSystem->GetBackBufferFormat(), 
 		MATERIAL_RT_DEPTH_SHARED, 
 		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
-		CREATERENDERTARGETFLAGS_HDR );
-#endif
+		CREATERENDERTARGETFLAGS_HDR | ( IsX360() ? CREATERENDERTARGETFLAGS_TEMP : 0 ) );
 }
 
 ITexture* CBaseClientRenderTargets::CreateWaterRefractionTexture( IMaterialSystem* pMaterialSystem, int iSize )
 {
-	iSize = CommandLine()->ParmValue( "-reflectionTextureSize", iSize );
-#if defined( PORTAL )
-	return pMaterialSystem->CreateNamedMultiRenderTargetTexture(
-		"_rt_WaterRefraction",
-		iSize, iSize, RT_SIZE_NO_CHANGE,
-		// This is different than reflection because it has to have alpha for fog factor.
-		IMAGE_FORMAT_RGBA8888, 
-		
-		// Force separate depth buffer for recursive water reflection views, since using the default depth buffer
-		// will clear depth in the upper left hand <512,512> corner of the screen causing translucent renderables to
-		// render on top of closer geometry.
-		//
-		// EDIT: on consoles it doesn't matter for Portal 2 because we never use refraction anyways...we always opt for cheaper translucent water.  Save memory instead.
-		// @TODO: get rid of this buffer entirely on consoles
-		IsGameConsole() ? MATERIAL_RT_DEPTH_SHARED : MATERIAL_RT_DEPTH_SEPARATE,
+	if ( ( CommandLine()->CheckParm( "-tools" ) == NULL ) || IsX360()  )
+	{
+		// we only use this now in SFM for reflect/refractive glass, so don't create otherwise.
+		return NULL;
+	}
 
-		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
-		CREATERENDERTARGETFLAGS_HDR );
-#else
+	iSize = CommandLine()->ParmValue( "-reflectionTextureSize", iSize );
 	return pMaterialSystem->CreateNamedRenderTargetTextureEx2(
 		"_rt_WaterRefraction",
 		iSize, iSize, RT_SIZE_PICMIP,
@@ -76,8 +44,7 @@ ITexture* CBaseClientRenderTargets::CreateWaterRefractionTexture( IMaterialSyste
 		IMAGE_FORMAT_RGBA8888, 
 		MATERIAL_RT_DEPTH_SHARED, 
 		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
-		CREATERENDERTARGETFLAGS_HDR );
-#endif
+		CREATERENDERTARGETFLAGS_HDR | ( IsX360() ? CREATERENDERTARGETFLAGS_TEMP : 0 ) );
 }
 
 ITexture* CBaseClientRenderTargets::CreateCameraTexture( IMaterialSystem* pMaterialSystem, int iSize )
@@ -92,49 +59,6 @@ ITexture* CBaseClientRenderTargets::CreateCameraTexture( IMaterialSystem* pMater
 		CREATERENDERTARGETFLAGS_HDR );
 }
 
-ITexture* CBaseClientRenderTargets::CreateTabletTexture( IMaterialSystem* pMaterialSystem, int iSize )
-{
-	iSize = CommandLine()->ParmValue( "-tabletTextureSize", iSize );
-	return pMaterialSystem->CreateNamedRenderTargetTextureEx2(
-		"_rt_Tablet",
-		iSize, iSize, RT_SIZE_OFFSCREEN,
-		IMAGE_FORMAT_RGB888,
-		MATERIAL_RT_DEPTH_SEPARATE,
-		0 );
-}
-
-ITexture* CBaseClientRenderTargets::CreateGrassBurnTexture( IMaterialSystem* pMaterialSystem, int iSize )
-{
-	iSize = CommandLine()->ParmValue( "-grassBurnTextureSize", iSize );
-	return pMaterialSystem->CreateNamedRenderTargetTextureEx2(
-		"_rt_GrassBurn",
-		iSize, iSize, RT_SIZE_OFFSCREEN,
-		IMAGE_FORMAT_RGB888,
-		MATERIAL_RT_DEPTH_NONE,
-		0 );
-}
-
-ITexture* CBaseClientRenderTargets::CreateZoneProjectionTexture( IMaterialSystem* pMaterialSystem, int iSize )
-{
-	iSize = CommandLine()->ParmValue( "-zoneProjectionTextureSize", iSize );
-	return pMaterialSystem->CreateNamedRenderTargetTextureEx2(
-		"_rt_ZoneProjection",
-		iSize, iSize, RT_SIZE_OFFSCREEN,
-		IMAGE_FORMAT_RGB888,
-		MATERIAL_RT_DEPTH_NONE,
-		0 );
-}
-
-ITexture* CBaseClientRenderTargets::CreateZoneProjectionSpectatorTexture( IMaterialSystem* pMaterialSystem, int iSize )
-{
-	iSize = CommandLine()->ParmValue( "-zoneProjectionTextureSize", iSize );
-	return pMaterialSystem->CreateNamedRenderTargetTextureEx2(
-		"_rt_ZoneProjectionSpectator",
-		iSize, iSize, RT_SIZE_OFFSCREEN,
-		IMAGE_FORMAT_RGBA8888,
-		MATERIAL_RT_DEPTH_NONE,
-		0 );
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: Called by the engine in material system init and shutdown.
@@ -154,41 +78,24 @@ void CBaseClientRenderTargets::SetupClientRenderTargets( IMaterialSystem* pMater
 	materials = pMaterialSystem;							// in case not initted yet for mat system util
 	g_pMaterialSystem = pMaterialSystem;
 	g_pMaterialSystemHardwareConfig = pHardwareConfig;
-	if ( iWaterTextureSize && !cl_disable_water_render_targets.GetBool() )
+	if ( iWaterTextureSize )
 	{
 		m_WaterReflectionTexture.Init( CreateWaterReflectionTexture( pMaterialSystem, iWaterTextureSize ) );
-		m_WaterRefractionTexture.Init( CreateWaterRefractionTexture( pMaterialSystem, iWaterTextureSize ) );
+		if ( ( CommandLine()->CheckParm( "-tools" ) != NULL ) && !IsX360() )
+		{
+			// we only use this now in SFM for reflect/refractive glass, so don't create otherwise.
+			m_WaterRefractionTexture.Init( CreateWaterRefractionTexture( pMaterialSystem, iWaterTextureSize ) );
+		}
 	}
 
-	// mdonofrio - Don't need monitors or flashlight shadows for CS15. 
-	// Still need to initrendertargets for shadowmgr (blob/rtt shadows) - it will skip depth textures if convars set appropriately??
-
-#if !( defined( CSTRIKE15 ) && defined( _PS3 ) ) 
 	// Monitors
 	if ( iCameraTextureSize )
 		m_CameraTexture.Init( CreateCameraTexture( pMaterialSystem, iCameraTextureSize ) );
-#endif
-
-	m_TabletTexture.Init( CreateTabletTexture( pMaterialSystem, 1024 ) );
-
-	m_GrassBurnTexture.Init( CreateGrassBurnTexture( pMaterialSystem, 512 ) );
-
-	m_ZoneProjectionTexture.Init( CreateZoneProjectionTexture( pMaterialSystem, 512 ) );
-	m_ZoneProjectionSpectatorTexture.Init( CreateZoneProjectionSpectatorTexture( pMaterialSystem, 512 ) );
 
 	ITexture *pGlintTexture = pMaterialSystem->CreateNamedRenderTargetTextureEx2( 
 		"_rt_eyeglint", 32, 32, RT_SIZE_NO_CHANGE, IMAGE_FORMAT_BGRA8888, MATERIAL_RT_DEPTH_NONE );
 	pGlintTexture->IncrementReferenceCount();
-
-	g_CascadeLightManager.InitRenderTargets();
-
 	g_pClientShadowMgr->InitRenderTargets();
-	
-#ifdef GAMEUI_UISYSTEM2_ENABLED
-	g_pGameUIGameSystem->InitRenderTargets();
-#endif
-
-	m_RenderToRTHelperTexture.Init( pMaterialSystem->CreateNamedRenderTargetTextureEx2( "render_to_rt_helper", 512, 512, RT_SIZE_DEFAULT, IMAGE_FORMAT_RGBA8888, MATERIAL_RT_DEPTH_SHARED, TEXTUREFLAGS_SINGLECOPY ) );
 
 	materials = pSave;
 }
@@ -207,24 +114,14 @@ void CBaseClientRenderTargets::ShutdownClientRenderTargets()
 {
 	// Water effects
 	m_WaterReflectionTexture.Shutdown();
-	m_WaterRefractionTexture.Shutdown();
-
+	if ( ( CommandLine()->CheckParm( "-tools" ) != NULL ) && !IsX360() )
+	{
+		// we only use this now in SFM for reflect/refractive glass, so don't create otherwise.
+		m_WaterRefractionTexture.Shutdown();
+	}
+	
 	// Monitors
 	m_CameraTexture.Shutdown();
-
-	m_TabletTexture.Shutdown();
-
-	m_GrassBurnTexture.Shutdown();
-
-	m_ZoneProjectionTexture.Shutdown();
-	m_ZoneProjectionSpectatorTexture.Shutdown();
-
-	g_pClientShadowMgr->ShutdownRenderTargets();
-
-	g_CascadeLightManager.ShutdownRenderTargets();
-
-	m_RenderToRTHelperTexture.Shutdown();
-
 }
 
 static CBaseClientRenderTargets g_BaseClientRenderTargets;

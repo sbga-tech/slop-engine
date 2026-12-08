@@ -41,7 +41,7 @@ ConVar cl_particles_show_bbox( "cl_particles_show_bbox", "0", FCVAR_CHEAT );
 ConVar cl_particle_fallback_multiplier( "cl_particle_fallback_multiplier", "1", FCVAR_NONE, "Multiplier for falling back to cheaper effects under load." ); 
 ConVar cl_particle_fallback_base( "cl_particle_fallback_base", "0", FCVAR_NONE, "Base for falling back to cheaper effects under load." ); 
 
-#ifdef _GAMECONSOLE 
+#ifdef _X360 
 
 // This is how long simulation has to take before we start going to fallback particle definitions
 static ConVar cl_particle_sim_fallback_threshold_ms( "cl_particle_sim_fallback_threshold_ms", "4.0", FCVAR_NONE, "Amount of simulation time that can elapse before new systems start falling back to cheaper versions" );
@@ -314,7 +314,7 @@ int CParticleEffectBinding::DrawModel( int flags, const RenderableInstance_t &in
 
 	//Avoid drawing particles while building depth textures. Perf win.
 	//At the very least, we absolutely should not do refraction updates below. So if this gets removed, be sure to wrap the refract/screen texture updates.
-	if ( flags & ( STUDIO_SHADOWDEPTHTEXTURE | STUDIO_SSAODEPTHTEXTURE ) )
+	if( flags & STUDIO_SHADOWDEPTHTEXTURE )
 		return 0;
 
 	SetDrawn( true );
@@ -677,7 +677,6 @@ int CParticleEffectBinding::DrawMaterialParticles(
 	CMeshBuilder builder;
 	ParticleDraw particleDraw;
 	IMesh *pMesh = NULL;
-
 	StartDrawMaterialParticles( pMaterial, flTimeDelta, pMesh, builder, particleDraw, bWireframe );
 
 	if ( m_nActiveParticles > MAX_TOTAL_PARTICLES )
@@ -692,7 +691,6 @@ int CParticleEffectBinding::DrawMaterialParticles(
 	renderIterator.m_pMeshBuilder = &builder;
 	renderIterator.m_pMesh = pMesh;
 	renderIterator.m_bBucketSort = bBucketSort;
-	renderIterator.m_pMaterialSystem = m_pParticleMgr->m_pMaterialSystem;
 
 	m_pSim->RenderParticles( &renderIterator );
 	g_nParticlesDrawn += m_nActiveParticles;
@@ -962,7 +960,7 @@ CParticleMgr::CParticleMgr()
 
 CParticleMgr::~CParticleMgr()
 {
-	Term(false);
+	Term();
 }
 
 
@@ -986,10 +984,10 @@ bool CParticleMgr::Init(unsigned long count, IMaterialSystem *pMaterials)
 	ParseParticleEffects( true );
 
 #ifdef TF_CLIENT_DLL
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
-		//m_pThreadPool[0] = CreateNewThreadPool();
-		m_pThreadPool[1] = CreateNewThreadPool();
+		//m_pThreadPool[0] = CreateThreadPool();
+		m_pThreadPool[1] = CreateThreadPool();
 
 		ThreadPoolStartParams_t startParams;
 		startParams.nThreads = 3;
@@ -1010,7 +1008,7 @@ bool CParticleMgr::Init(unsigned long count, IMaterialSystem *pMaterials)
 	return true;
 }
 
-void CParticleMgr::Term(bool bCanReferenceOtherStaticObjects)
+void CParticleMgr::Term()
 {
 	// Free all the effects.
 	int iNext;
@@ -1038,9 +1036,7 @@ void CParticleMgr::Term(bool bCanReferenceOtherStaticObjects)
 	}
 	m_SubTextureGroups.PurgeAndDeleteElements();
 
-	if (bCanReferenceOtherStaticObjects)
-		g_pParticleSystemMgr->UncacheAllParticleSystems();
-
+	g_pParticleSystemMgr->UncacheAllParticleSystems();
 	if ( m_pMaterialSystem )
 	{
 		m_pMaterialSystem->UncacheUnusedMaterials();
@@ -1183,11 +1179,8 @@ void CParticleMgr::AddEffect( CNewParticleEffect *pEffect )
 		{
 			nType = RENDERABLE_IS_OPAQUE;
 		}
-		ClientLeafSystem()->CreateRenderableHandle( pEffect, pEffect->m_pDef->IsViewModelEffect(), nType, RENDERABLE_MODEL_ENTITY );
+		ClientLeafSystem()->CreateRenderableHandle( pEffect, pEffect->m_pDef->IsViewModelEffect(), nType, RENDERABLE_MODEL_ENTITY, ComputeSplitscreenRenderingFlags( pEffect ) );
 		ClientLeafSystem()->EnableBloatedBounds( pEffect->RenderHandle(), true );
-
-		CBaseEntity *pOwner = pEffect->GetOwner();
-		ClientLeafSystem()->RenderInFastReflections( pEffect->RenderHandle(), pOwner ? pOwner->IsRenderingInFastReflections() : false );
 #endif
 	}
 }
@@ -1209,7 +1202,7 @@ bool CParticleMgr::AddEffect( CParticleEffectBinding *pEffect, IParticleEffect *
 
 	// Add it to the leaf system.
 #if !defined( PARTICLEPROTOTYPE_APP )
-	ClientLeafSystem()->CreateRenderableHandle( pEffect, false, RENDERABLE_IS_TRANSLUCENT, RENDERABLE_MODEL_ENTITY );
+	ClientLeafSystem()->CreateRenderableHandle( pEffect, false, RENDERABLE_IS_TRANSLUCENT, RENDERABLE_MODEL_ENTITY, ComputeSplitscreenRenderingFlags( pEffect ) );
 	ClientLeafSystem()->EnableBloatedBounds( pEffect->RenderHandle(), true );
 #endif
 
@@ -1233,8 +1226,7 @@ void CParticleMgr::RemoveEffect( CParticleEffectBinding *pEffect )
 	// This prevents certain recursive situations where a NotifyRemove
 	// call can wind up triggering another one, usually in an effect's
 	// destructor.
-	Assert( pEffect );
-	if( !pEffect || pEffect->GetRemovalInProgressFlag() )
+	if( pEffect->GetRemovalInProgressFlag() )
 		return;
 	pEffect->SetRemovalInProgressFlag();
 
@@ -1267,10 +1259,6 @@ void CParticleMgr::RemoveEffect( CParticleEffectBinding *pEffect )
 
 void CParticleMgr::RemoveEffect( CNewParticleEffect *pEffect )
 {
-	Assert( pEffect );
-	if ( !pEffect )
-		return;
-
 	// Don't call RemoveEffect while inside an IParticleEffect's Update() function.
 	// Return false from the Update function instead.
 	Assert( !m_bUpdatingEffects );
@@ -1450,10 +1438,12 @@ void BeginSimulateParticles( void )
 	g_flStartSimTime = Plat_FloatTime();
 }
 
-static ConVar r_particle_sim_spike_threshold_ms( "r_particle_sim_spike_threshold_ms", "0" );
+
+static ConVar r_particle_sim_spike_threshold_ms( "r_particle_sim_spike_threshold_ms", "5" );
 
 void EndSimulateParticles( void )
 {
+	g_pParticleSystemMgr->FrameUpdate();
 	float flETime = Plat_FloatTime() - g_flStartSimTime;
 
 	if ( g_bMeasureParticlePerformance )
@@ -1520,13 +1510,6 @@ static void ProcessPSystem( CNewParticleEffect *&pNewEffect )
 		pNewEffect->SetRemoveFlag();
 	}
 }
-
-
-static void ProcessNonDrawingSystem( CParticleCollection *&pNonDrawingEffect )
-{
-	pNonDrawingEffect->Simulate( s_flThreadedPSystemTimeStep );
-}
-
 
 
 int CParticleMgr::ComputeParticleDefScreenArea( int nInfoCount, RetireInfo_t *pInfo, float *pTotalArea, CParticleSystemDefinition* pDef, 
@@ -1732,14 +1715,7 @@ void CParticleMgr::BuildParticleSimList( CUtlVector< CNewParticleEffect* > &list
 		pNewEffect=pNewEffect->m_pNext )
 	{
 		if ( flNow >= pNewEffect->m_flNextSleepTime && pNewEffect->m_nActiveParticles > 0 )
-		{
-			if ( pNewEffect->GetOwner() )
-			{
-				//Not in PVS so we really want to respect NextSleepTime
-				if ( !g_pClientLeafSystem->IsRenderableInPVS( pNewEffect->GetOwner()->GetClientRenderable() ) )
-					continue;
-			}
-		}
+			continue;
 		if ( pNewEffect->GetRemoveFlag() )
 			continue;
 		if ( g_bMeasureParticlePerformance )
@@ -1845,10 +1821,10 @@ void CParticleMgr::UpdateNewEffects( float flTimeDelta )
 		}
 		else
 		{
-			int nAltCore = IsGameConsole() && particle_sim_alt_cores.GetInt();
+			int nAltCore = IsX360() && particle_sim_alt_cores.GetInt();
 			if ( !m_pThreadPool[1] || nAltCore == 0 )
 			{
-				ParallelProcess( particlesToSimulate.Base(), nCount, ProcessPSystem, PreProcessPSystem, PostProcessPSystem );
+				ParallelProcess( "ProcessPSystem", particlesToSimulate.Base(), nCount, ProcessPSystem, PreProcessPSystem, PostProcessPSystem );
 			}
 			else
 			{
@@ -1856,25 +1832,12 @@ void CParticleMgr::UpdateNewEffects( float flTimeDelta )
 				{
 					nAltCore = 2;
 				}
-				CParallelProcessor<CNewParticleEffect*, CFuncJobItemProcessor<CNewParticleEffect*>, 3 > processor;
+				CParallelProcessor<CNewParticleEffect*, CFuncJobItemProcessor<CNewParticleEffect*>, 3 > processor( "ProcessPSystem" );
 				processor.m_ItemProcessor.Init( ProcessPSystem, PreProcessPSystem, PostProcessPSystem );
-				processor.Run( particlesToSimulate.Base(), nCount, 1, INT_MAX, m_pThreadPool[nAltCore-1] );
+				processor.Run( particlesToSimulate.Base(), nCount, INT_MAX, m_pThreadPool[nAltCore-1] );
 			}
 		}
 	}
-
-	// now, simulate the non-drawing ones
-	CUtlVectorFixedGrowable< CParticleCollection *, 128 > nonDrawingSimulateList;
-	for( CNonDrawingParticleSystem *i = m_NonDrawingParticleSystems.m_pHead; i; i = i->m_pNext )
-	{
-		nonDrawingSimulateList.AddToTail( i->m_pSystem );
-	}
-	if ( nonDrawingSimulateList.Count() )
-	{
-		ParallelProcess( nonDrawingSimulateList.Base(), nonDrawingSimulateList.Count(), ProcessNonDrawingSystem, PreProcessPSystem, PostProcessPSystem );
-	}
-
-	
 
 	// now, run non-reentrant part for updating changes
 	for( int i=0; i<nCount; i++)
@@ -1895,10 +1858,8 @@ void CParticleMgr::UpdateAllEffects( float flTimeDelta )
 {
 	m_bUpdatingEffects = true;
 
-	g_pParticleSystemQuery->PreSimulate();
-
 	g_pParticleSystemMgr->SetFallbackParameters( cl_particle_fallback_base.GetFloat(), cl_particle_fallback_multiplier.GetFloat(), 
-							cl_particle_sim_fallback_base_multiplier.GetFloat(), cl_particle_sim_fallback_threshold_ms.GetFloat() );
+											     cl_particle_sim_fallback_base_multiplier.GetFloat(), cl_particle_sim_fallback_threshold_ms.GetFloat() );
 	g_pParticleSystemMgr->SetSystemLevel( GetCPULevel(), GetGPULevel() );
 
 	if( flTimeDelta > 0.1f )
@@ -1978,8 +1939,6 @@ void CParticleMgr::UpdateAllEffects( float flTimeDelta )
 
 		pNewEffect = pNextEffect;
 	}
-
-	g_pParticleSystemQuery->PostSimulate();
 }
 
 void CParticleMgr::RemoveOldParticleEffects( float flTime )
@@ -1993,19 +1952,6 @@ void CParticleMgr::RemoveOldParticleEffects( float flTime )
 		}
 	}
 }
-
-
-void CParticleMgr::SetRemoveAllParticleEffects()
-{
-	for( CNewParticleEffect *pNewEffect=m_NewEffects.m_pHead; pNewEffect;
-		pNewEffect=pNewEffect->m_pNext )
-	{
-		pNewEffect->StopEmission( false, true, true );
-		pNewEffect->SetRemoveFlag();
-	}
-}
-
-
 
 CParticleSubTextureGroup* CParticleMgr::FindOrAddSubTextureGroup( IMaterial *pPageMaterial )
 {
@@ -2167,33 +2113,12 @@ void CParticleMgr::SetDirectionalLightInfo( const CParticleLightInfo &info )
 	m_DirectionalLight = info;
 }
 
-
-//---------------------------------------------------------------------------
-// non-drawing effects support
-//---------------------------------------------------------------------------
-
-CNonDrawingParticleSystem *CParticleMgr::CreateNonDrawingEffect( const char *pEffectName )
-{
-	CNonDrawingParticleSystem *pNew = new CNonDrawingParticleSystem;
-	pNew->m_pSystem = g_pParticleSystemMgr->CreateParticleCollection( pEffectName );
-	m_NonDrawingParticleSystems.AddToHead( pNew );
-	return pNew;
-}
-
-CNonDrawingParticleSystem::~CNonDrawingParticleSystem( void )
-{
-	ParticleMgr()->m_NonDrawingParticleSystems.RemoveNode( this );
-	delete m_pSystem;
-}
-
-
 void CParticleMgr::SpewInfo( bool bDetail )
 {
 	DevMsg( "Particle Effect Systems:\n" );
 	FOR_EACH_LL( m_Effects, i )
 	{
-		const char *pEffectName;
-		pEffectName = m_Effects[i]->m_pSim->GetEffectName();
+		const char *pEffectName = m_Effects[i]->m_pSim->GetEffectName();
 		DevMsg( "%3d: NumActive: %3d, AutoBBox: %3s \"%s\" \n", i, m_Effects[i]->m_nActiveParticles, m_Effects[i]->GetAutoUpdateBBox() ? "on" : "off", pEffectName );
 	}
 }

@@ -4,7 +4,7 @@
 //
 //=====================================================================================//
 
-#if defined( WIN32 ) && !defined( _GAMECONSOLE )
+#if defined( WIN32 ) && !defined( _X360 )
 #include <windows.h>
 #endif
 
@@ -19,13 +19,13 @@ const int DT_RIGHT = 3;
 
 #include "hud_lcd.h"
 
-#include "vgui_controls/Controls.h"
-#include "vgui_controls/SectionedListPanel.h"
-#include "vgui/ISurface.h"
-#include "vgui/IScheme.h"
-#include "vgui/IVGui.h"
-#include "vgui/ILocalize.h"
-#include "vgui/IPanel.h"
+#include "vgui_controls/controls.h"
+#include "vgui_controls/sectionedlistpanel.h"
+#include "vgui/isurface.h"
+#include "vgui/ischeme.h"
+#include "vgui/ivgui.h"
+#include "vgui/ilocalize.h"
+#include "vgui/ipanel.h"
 
 #include "c_team.h"
 #include "c_playerresource.h"
@@ -48,7 +48,7 @@ const int DT_RIGHT = 3;
 #define G15_DEFAULT_MAX_CHAT_HISTORY 4
 
 CLCD gLCD;
-IHudLCD *hudlcd = IsGameConsole() ? NULL : &gLCD;
+IHudLCD *hudlcd = &gLCD;
 
 CON_COMMAND( g15_reload, "Reloads the Logitech G-15 Keyboard configs." )
 {
@@ -528,15 +528,15 @@ void CLCD::ShowItems_R( CLCDPage *page, unsigned int dwCurTime, CUtlVector< CLCD
 						{
 							CLCDItem *newItem = NULL;
 
-							CLCDItem *itemR = ag->m_Definition[ r ];
-							switch ( itemR->m_Type )
+							CLCDItem *item = ag->m_Definition[ r ];
+							switch ( item->m_Type )
 							{
 							default:
 								break;
 
 							case LCDITEM_TEXT:
 								{
-									CLCDItemText *text = static_cast< CLCDItemText * >( itemR );
+									CLCDItemText *text = static_cast< CLCDItemText * >( item );
 									CUtlString s;
 									s = text->m_OriginalText;
 									Replace( s, prefix, s1 );
@@ -551,7 +551,7 @@ void CLCD::ShowItems_R( CLCDPage *page, unsigned int dwCurTime, CUtlVector< CLCD
 
 									// text->m_OriginalText = s;
 
-									CLCDItemText *copy = static_cast< CLCDItemText * >( page->Alloc( itemR->m_Type ) );
+									CLCDItemText *copy = static_cast< CLCDItemText * >( page->Alloc( item->m_Type ) );
 									*copy = *text;
 									copy->m_bActive = true;
 									copy->m_OriginalText = s;
@@ -564,8 +564,8 @@ void CLCD::ShowItems_R( CLCDPage *page, unsigned int dwCurTime, CUtlVector< CLCD
 								break;
 							case LCDITEM_ICON:
 								{
-									CLCDItemIcon *icon = static_cast< CLCDItemIcon * >( itemR );
-									CLCDItemIcon *copy = static_cast< CLCDItemIcon * >( page->Alloc( itemR->m_Type ) );
+									CLCDItemIcon *icon = static_cast< CLCDItemIcon * >( item );
+									CLCDItemIcon *copy = static_cast< CLCDItemIcon * >( page->Alloc( item->m_Type ) );
 									*copy = *icon;
 									copy->m_bActive = true;
 									copy->Create( m_lcd );
@@ -758,8 +758,8 @@ void CLCD::ParsePage( KeyValues *kv )
 	CLCDPage *newPage = new CLCDPage();
 	m_Pages.AddToTail( newPage );
 
-	newPage->m_bTitlePage = kv->GetBool( "titlepage", false );
-	newPage->m_bRequiresPlayer = kv->GetBool( "requiresplayer", false );
+	newPage->m_bTitlePage = kv->GetInt( "titlepage", 0 ) ? true : false;
+	newPage->m_bRequiresPlayer = kv->GetInt( "requiresplayer", 0 ) ? true : false;
 
 	ParseItems_R( newPage, true, kv, newPage->m_Children );
 }
@@ -789,7 +789,7 @@ void CLCD::ParseIconMappings( KeyValues *kv )
 class CDescribeData
 {
 public:
-	explicit CDescribeData( const byte *src );
+	CDescribeData( const byte *src );
 
 	void	DescribeShort( const datamap_t *dmap, const typedescription_t *pField, const short *invalue, int count );
 	void	DescribeInt( const datamap_t *dmap, const typedescription_t *pField, const int *invalue, int count );		
@@ -857,8 +857,7 @@ static typedescription_t *FindField( datamap_t *pMap, char const *relativePath )
 //-----------------------------------------------------------------------------
 void CDescribeData::Describe( const datamap_t *dmap, const typedescription_t *pField, const char *fmt, ... )
 {
-	const char *fieldname;
-	fieldname = pField->fieldName ? pField->fieldName : "null";
+	const char *fieldname = pField->fieldName ? pField->fieldName : "null";
 
 	va_list argptr;
 	char data[ 4096 ];
@@ -1073,8 +1072,8 @@ void CLCD::DumpPlayer()
 
 	Msg( "(localplayer)\n\n" );
 
-	CDescribeData helperPlayer( (const byte *)player );
-	helperPlayer.DumpDescription( player->GetPredDescMap() );
+	CDescribeData helper( (const byte *)player );
+	helper.DumpDescription( player->GetPredDescMap() );
 
 	Msg( "(localteam)\n\n" );
 
