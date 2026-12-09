@@ -1176,6 +1176,19 @@ void MainMenu::OnOpen()
 		connect_lobby.SetValue( "" );
 	}
 
+	// 2019's engine defers a command-line "+connect" until networking is up and leaves it to the front end to
+	// re-issue (CS:GO's base panel did), so queue it once, the first time the main menu opens; the command buffer
+	// runs it inside the frame loop, after net_time has started.
+	static bool s_bCommandLineConnectChecked = false;
+	if ( IsPC() && !s_bCommandLineConnectChecked )
+	{
+		s_bCommandLineConnectChecked = true;
+		if ( char const *szConnectAdr = CommandLine()->ParmValue( "+connect" ) )
+		{
+			engine->ClientCmd_Unrestricted( CFmtStr( "connect %s\n", szConnectAdr ) );
+		}
+	}
+
 	BaseClass::OnOpen();
 
 	SetFooterState();

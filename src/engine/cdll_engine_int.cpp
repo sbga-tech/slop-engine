@@ -2807,18 +2807,8 @@ bool ClientDLL_Load()
 	// into insecure mode so it won't connect to secure servers and get VAC banned
 	// #if 0 the following block and rebuild engine.dll if you want to build your own noCEG client.dll and run on Steam Public in secure mode!
 
-	// Work out which client dll to load
-	// see: sys_dll2.cpp : 891 for which client version is used for crash dump reporting
-	const char *pszClientDll = "client_panorama" DLL_EXT_STRING;
-	if ( CommandLine()->FindParm( "-scaleform" ) )
-	{
-		if ( CommandLine()->FindParm( "-panorama" ) )
-		{
-			Sys_Error( "Please only specify one of '-scaleform' or '-panorama' in launch options" );
-		}
-
-		pszClientDll = "client" DLL_EXT_STRING;
-	}
+	// L4D2's client is client.dll; 2019 loaded client_panorama.dll unless -scaleform was given
+	const char *pszClientDll = "client" DLL_EXT_STRING;
 
 	if ( !Host_AllowLoadModule( pszClientDll, "GAMEBIN", false ) )
 	{

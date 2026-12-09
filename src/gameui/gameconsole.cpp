@@ -145,12 +145,12 @@ void CGameConsole::Shutdown( void )
 	m_bInitialized = false;
 }
 
-void CGameConsole::SetParent( int parent )
+void CGameConsole::SetParent( vgui::VPANEL parent )
 {	
 	if (!m_bInitialized)
 		return;
 
-	m_pConsole->SetParent( static_cast<vgui::VPANEL>( parent ));
+	m_pConsole->SetParent( parent );
 }
 
 //-----------------------------------------------------------------------------
