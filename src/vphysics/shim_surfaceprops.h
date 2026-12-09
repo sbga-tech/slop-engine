@@ -49,7 +49,7 @@ struct SurfaceExtraProps
 class CPhysicsSurfacePropsShim : public IPhysicsSurfaceProps
 {
 public:
-	CPhysicsSurfacePropsShim() : m_pStock( NULL ) {}
+	CPhysicsSurfacePropsShim() : m_pStock( NULL ), m_nShadowIndex( 0 ) {}
 
 	void Attach( stock::IPhysicsSurfaceProps *pSurfaceProps ) { m_pStock = pSurfaceProps; }
 
@@ -96,6 +96,10 @@ public:
 	virtual ISaveRestoreOps *GetMaterialIndexDataOps() const override { return NULL; }
 
 private:
+	// The stock module's reserved material index for shadow-controlled objects (MATERIAL_INDEX_SHADOW); the
+	// stock module reports it as the surfaceprops of those objects in friction and collision events.
+	static const int kMaterialIndexShadow = 0xF000;
+
 	void ParseExtraKeys( const char *pText );
 	void ResolveExtras( const char *pName, SurfaceExtraProps &resolved, int depth ) const;
 	void RebuildTable();
@@ -104,6 +108,7 @@ private:
 	stock::IPhysicsSurfaceProps *m_pStock;
 	CUtlDict<SurfaceExtraProps, int> m_Extras;
 	CUtlVector<surfacedata_t> m_Data;
+	int m_nShadowIndex; // m_Data index of the stock "$MATERIAL_INDEX_SHADOW" entry
 };
 
 } // namespace vps

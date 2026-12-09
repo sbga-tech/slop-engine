@@ -251,17 +251,19 @@ void CPhysicsSurfacePropsShim::RebuildTable()
 	int nCount = m_pStock->SurfacePropCount();
 	m_Data.SetCount( nCount );
 
+	m_nShadowIndex = 0;
 	for ( int i = 0; i < nCount; i++ )
 	{
 		surfacedata_t &data = m_Data[i];
 		memset( &data, 0, sizeof( data ) );
 
-		const stock::surfacedata_t *pStock = m_pStock->GetSurfaceData( i );
-		if ( !pStock )
+		const char *pName = m_pStock->GetPropName( i );
+		if ( !V_strcmp( pName, "$MATERIAL_INDEX_SHADOW" ) )
 		{
-			continue;
+			m_nShadowIndex = i;
 		}
 
+		const stock::surfacedata_t *pStock = m_pStock->GetSurfaceData( i );
 		data.physics.friction = pStock->physics.friction;
 		data.physics.elasticity = pStock->physics.elasticity;
 		data.physics.density = pStock->physics.density;
@@ -309,7 +311,7 @@ void CPhysicsSurfacePropsShim::RebuildTable()
 		data.soundhandles.strainSound = SOUNDEMITTER_INVALID_HASH;
 
 		SurfaceExtraProps extras;
-		ResolveExtras( m_pStock->GetPropName( i ), extras, 0 );
+		ResolveExtras( pName, extras, 0 );
 		ApplyExtras( extras, data );
 	}
 }
@@ -321,9 +323,15 @@ surfacedata_t *CPhysicsSurfacePropsShim::GetSurfaceData( int surfaceDataIndex )
 		RebuildTable();
 	}
 
+	// The stock table never answers NULL: its reserved shadow index selects the shadow entry and any other index
+	// it does not hold (-1 from GetSurfaceIndex on an unknown name, reserved indices) selects "default" at 0.
+	if ( surfaceDataIndex == kMaterialIndexShadow )
+	{
+		return &m_Data[m_nShadowIndex];
+	}
 	if ( surfaceDataIndex < 0 || surfaceDataIndex >= m_Data.Count() )
 	{
-		return NULL;
+		return &m_Data[0];
 	}
 
 	return &m_Data[surfaceDataIndex];
