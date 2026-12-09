@@ -139,7 +139,8 @@ VoiceEncoder_Celt::~VoiceEncoder_Celt()
 
 bool VoiceEncoder_Celt::Init( int quality, int &rawFrameSize, int &encodedFrameSize)
 {
-	if ( quality >= CELT_VERSION )
+	// quality comes from the server's svc_VoiceInit and indexes g_CeltVersion: reject negative values too
+	if ( quality < 0 || quality >= CELT_VERSION )
 		return false;
 
 	m_iVersion = quality;
