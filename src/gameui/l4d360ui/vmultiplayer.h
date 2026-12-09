@@ -64,6 +64,7 @@ private:
 
 	DropDownMenu		*m_drpAllowLanGames;
 	DropDownMenu		*m_drpAllowCustomContent;
+	DropDownMenu		*m_drpAllowPlayerSprays;
 	DropDownMenu		*m_drpColorBlind;
 	DropDownMenu		*m_drpGameInstructor;
 	DropDownMenu		*m_drpAllowFreeLook;

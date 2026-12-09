@@ -99,6 +99,9 @@ public:
 	// clip the drawn text to a vertical band (the scrolling blog post)
 	void SetClipVertically( int16 iTop, int16 iBottom );
 	void GetClipVertically( int16 &iTop, int16 &iBottom );
+
+	// inline colour markup (L4D2's blog post): "* r g b a *" sets the text colour, "* *" restores it, "**" is a '*'
+	void SetSupportColoring( bool bSupportColoring );
 	
 	void SetCenterWrap( bool bWrap );
 	void RecalculateCenterWrapIndents();
@@ -123,6 +126,7 @@ protected:
 private:
 	void RecalculateEllipsesPosition();
 	void SetUseAsianWordWrapping();
+	const wchar_t *FindColorMarkupEnd( const wchar_t *wsz ) const;
 
 	wchar_t *_utext;	// unicode version of the text
 	short _textBufferLen;	// size of the text buffer
@@ -143,6 +147,7 @@ private:
 	bool m_bAllCaps : 1;
 	bool m_bNoShortcutSyntax : 1;
 	bool m_bUseAsianWordWrapping : 1;
+	bool m_bSupportColoring : 1;
 
 	int16 m_iClipTop, m_iClipBottom;
 

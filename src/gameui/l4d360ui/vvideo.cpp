@@ -1780,11 +1780,16 @@ static const Choice_t kTexture[] =
 	{ "#GraphicsOptions_Low", { 2, 0, 0, 0, 0 } },
 };
 
+// L4D2 has no mat_trilinear: mat_forceaniso alone selects bilinear (0), trilinear (1) or the anisotropy level, as the
+// Video screen's filtering dropdown writes it.
 static const Choice_t kFilter[] =
 {
-	{ "#GraphicsOptions_Aniso4", { 0, 4, 0, 0, 0 } },
-	{ "#GraphicsOptions_Aniso8", { 0, 8, 0, 0, 0 } },
-	{ "#GraphicsOptions_Aniso16", { 0, 16, 0, 0, 0 } },
+	{ "#GameUI_Bilinear", { 0, 0, 0, 0, 0 } },
+	{ "#GameUI_Trilinear", { 1, 0, 0, 0, 0 } },
+	{ "#GameUI_Anisotropic2X", { 2, 0, 0, 0, 0 } },
+	{ "#GameUI_Anisotropic4X", { 4, 0, 0, 0, 0 } },
+	{ "#GameUI_Anisotropic8X", { 8, 0, 0, 0, 0 } },
+	{ "#GameUI_Anisotropic16X", { 16, 0, 0, 0, 0 } },
 };
 
 static const Choice_t kWater[] =
@@ -1879,13 +1884,14 @@ static const Choice_t kQuality3[] =
 	{ "#GraphicsOptions_High", { 2, 0, 0, 0, 0 } },
 };
 
-// Native stack enable, compact composition, exposure sampling interval. Normal is the fused compact composite
-// (the default); Extra runs the separate native passes and the original L4D2 engine post.
+// Native stack enable, compact composition. Normal is the fused compact composite (the default); Extra runs the
+// separate native passes and the original L4D2 engine post. The donor's exposure sampling interval
+// (mat_postfx_meter_stride, owned by its viewpostprocess.cpp) is not part of this client's L4D2 histogram.
 static const Choice_t kPostQuality[] =
 {
-	{ "#GraphicsOptions_Off", { 0, 0, 1, 0, 0 } },
-	{ "#GraphicsOptions_Normal", { 1, 1, 4, 0, 0 } },
-	{ "#GraphicsOptions_Extra", { 1, 0, 1, 0, 0 } },
+	{ "#GraphicsOptions_Off", { 0, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_Normal", { 1, 1, 0, 0, 0 } },
+	{ "#GraphicsOptions_Extra", { 1, 0, 0, 0, 0 } },
 };
 
 static const Choice_t kMotionQuality[] =
@@ -2001,7 +2007,7 @@ static const RowDef_t g_Rows[] =
 {
 	{ "#GraphicsOptions_Model", TAB_DISPLAY, ROW_COMBO, { "r_rootlod", NULL, NULL, NULL, NULL }, kModel, ARRAYSIZE( kModel ), 0, 0, 0, NULL, ROWF_NONE },
 	{ "#GraphicsOptions_Texture", TAB_DISPLAY, ROW_COMBO, { "mat_picmip", NULL, NULL, NULL, NULL }, kTexture, ARRAYSIZE( kTexture ), 0, 0, 0, NULL, ROWF_NONE },
-	{ "#GraphicsOptions_Filtering", TAB_DISPLAY, ROW_COMBO, { "mat_trilinear", "mat_forceaniso", NULL, NULL, NULL }, kFilter, ARRAYSIZE( kFilter ), 0, 0, 0, NULL, ROWF_NONE },
+	{ "#GraphicsOptions_Filtering", TAB_DISPLAY, ROW_COMBO, { "mat_forceaniso", NULL, NULL, NULL, NULL }, kFilter, ARRAYSIZE( kFilter ), 0, 0, 0, NULL, ROWF_NONE },
 	{ "#GraphicsOptions_Water", TAB_DISPLAY, ROW_COMBO, { "r_waterforceexpensive", "r_waterforcereflectentities", NULL, NULL, NULL }, kWater, ARRAYSIZE( kWater ), 0, 0, 0, NULL, ROWF_NONE },
 	{ "#GraphicsOptions_Shader", TAB_DISPLAY, ROW_COMBO, { "mat_reducefillrate", NULL, NULL, NULL, NULL }, kShader, ARRAYSIZE( kShader ), 0, 0, 0, NULL, ROWF_LEGACY_ONLY },
 	{ "#GraphicsOptions_Color", TAB_DISPLAY, ROW_CHECK, { "mat_colorcorrection", NULL, NULL, NULL, NULL }, NULL, 0, 0, 0, 0, NULL, ROWF_NONE },
@@ -2026,7 +2032,7 @@ static const RowDef_t g_Rows[] =
 	{ "#GraphicsOptions_FlashlightBounce", TAB_LIGHTING, ROW_CHECK, { "r_flashlight_bounce", NULL, NULL, NULL, NULL }, NULL, 0, 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_Volumetric", TAB_LIGHTING, ROW_COMBO, { "r_volumetric", "r_volumetric_quality", NULL, NULL, NULL }, kScreenSpaceEffect, ARRAYSIZE( kScreenSpaceEffect ), 0, 0, 0, NULL, ROWF_OFF_ENABLE_ONLY | ROWF_DX12_ONLY },
 
-	{ "#GraphicsOptions_PostFx", TAB_POST, ROW_COMBO, { "mat_postfx_dx12", "mat_postfx_compact", "mat_postfx_meter_stride", NULL, NULL }, kPostQuality, ARRAYSIZE( kPostQuality ), 0, 0, 0, NULL, ROWF_OFF_ENABLE_ONLY | ROWF_DX12_ONLY },
+	{ "#GraphicsOptions_PostFx", TAB_POST, ROW_COMBO, { "mat_postfx_dx12", "mat_postfx_compact", NULL, NULL, NULL }, kPostQuality, ARRAYSIZE( kPostQuality ), 0, 0, 0, NULL, ROWF_OFF_ENABLE_ONLY | ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_BloomQuality", TAB_POST, ROW_COMBO, { "mat_postfx_bloom_quality", NULL, NULL, NULL, NULL }, kQuality3, ARRAYSIZE( kQuality3 ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_Bloom", TAB_POST, ROW_SLIDER, { "mat_postfx_bloom_intensity", NULL, NULL, NULL, NULL }, NULL, 0, 0, 400, 5, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_Dirt", TAB_POST, ROW_CHECK, { "mat_postfx_lensdirt_enable", NULL, NULL, NULL, NULL }, NULL, 0, 0, 0, 0, NULL, ROWF_DX12_ONLY },
@@ -2078,7 +2084,7 @@ static const char *PerformanceTip( const RowDef_t &row )
 	{
 		{ "r_rootlod", "#GraphicsOptions_PerfModel" },
 		{ "mat_picmip", "#GraphicsOptions_PerfTexture" },
-		{ "mat_trilinear", "#GraphicsOptions_PerfFilter" },
+		{ "mat_forceaniso", "#GraphicsOptions_PerfFilter" },
 		{ "r_waterforceexpensive", "#GraphicsOptions_PerfWater" },
 		{ "cl_detaildist", "#GraphicsOptions_PerfDetail" },
 		{ "mat_pbr_override", "#GraphicsOptions_PerfPBR" },
@@ -2139,8 +2145,10 @@ static bool IsRowAvailable( const RowDef_t &row )
 	const int nCvars = RowCvarCount( row );
 	for ( int i = 0; i < nCvars; ++i )
 	{
+		// Retail's Video screen writes settings cvars the engine culls to development-only (r_rootlod, mat_vsync,
+		// r_waterforceexpensive, cl_detaildist), so only a missing cvar hides a row.
 		ConVarRef ref( row.cvars[i] );
-		if ( !ref.IsValid() || ref.IsFlagSet( FCVAR_DEVELOPMENTONLY | FCVAR_HIDDEN ) )
+		if ( !ref.IsValid() )
 			return false;
 	}
 	return true;

@@ -37,8 +37,6 @@ public:
 	virtual void LoadControlSettings(const char *dialogResourceName, const char *pathID = NULL, KeyValues *pPreloadedKeyValues = NULL, KeyValues *pConditions = NULL);
 	virtual void ApplySettings(KeyValues *inResourceData);
 
-	virtual void PerformLayout();
-
 	// sets the name of this dialog so it can be saved in the user config area
 	// use dialogID to differentiate multiple instances of the same dialog
 	virtual void LoadUserConfig(const char *configName, int dialogID = 0);

@@ -61,6 +61,7 @@ BaseClass(parent, panelName)
 
 	m_drpAllowLanGames = NULL;
 	m_drpAllowCustomContent = NULL;
+	m_drpAllowPlayerSprays = NULL;
 	m_drpColorBlind = NULL;
 	m_drpGameInstructor = NULL;
 	m_drpAllowFreeLook = NULL;
@@ -107,6 +108,20 @@ void Multiplayer::Activate()
 		m_drpAllowLanGames->SetCurrentSelection( CFmtStr( "MpLanGames%sabled", net_allow_multicast.GetBool() ? "En" : "Dis" ) );
 
 		FlyoutMenu *pFlyout = m_drpAllowLanGames->GetCurrentFlyout();
+		if ( pFlyout )
+		{
+			pFlyout->SetListener( this );
+		}
+	}
+
+	if ( m_drpAllowPlayerSprays )
+	{
+		// retail L4D2's "Disable sprays" dropdown (Multiplayer.res DrpAllowPlayerSprays)
+		CGameUIConVarRef cl_playerspraydisable( "cl_playerspraydisable" );
+
+		m_drpAllowPlayerSprays->SetCurrentSelection( CFmtStr( "MpPlayerSprays%sabled", cl_playerspraydisable.GetBool() ? "Dis" : "En" ) );
+
+		FlyoutMenu *pFlyout = m_drpAllowPlayerSprays->GetCurrentFlyout();
 		if ( pFlyout )
 		{
 			pFlyout->SetListener( this );
@@ -248,6 +263,12 @@ void Multiplayer::OnThink()
 		needsActivate = true;
 	}
 
+	if ( !m_drpAllowPlayerSprays )
+	{
+		m_drpAllowPlayerSprays = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpAllowPlayerSprays" ) );
+		needsActivate = true;
+	}
+
 	if ( !m_drpAllowCustomContent )
 	{
 		m_drpAllowCustomContent = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpAllowCustomContent" ) );
@@ -363,6 +384,11 @@ void Multiplayer::OnCommand(const char *command)
 	{
 		CGameUIConVarRef net_allow_multicast( "net_allow_multicast" );
 		net_allow_multicast.SetValue( !Q_stricmp( sz, "Enabled" ) );
+	}
+	else if ( char const *sz = StringAfterPrefix( command, "MpPlayerSprays" ) )
+	{
+		CGameUIConVarRef cl_playerspraydisable( "cl_playerspraydisable" );
+		cl_playerspraydisable.SetValue( !Q_stricmp( sz, "Disabled" ) );
 	}
 
 	else if ( StringHasPrefix( command, "_spraypaint" ) )

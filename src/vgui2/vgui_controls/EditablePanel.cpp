@@ -134,14 +134,13 @@ void EditablePanel::OnKeyCodeTyped(KeyCode code)
 
 
 //-----------------------------------------------------------------------------
-// Performs layout
+// Purpose: Callback for when the panel size has been changed. Children are pinned and auto-resized here only, as
+//			in L4D2's vgui: code that moves a pinned control keeps its position until the panel itself is resized.
 //-----------------------------------------------------------------------------
-void EditablePanel::PerformLayout()
+void EditablePanel::OnSizeChanged(int wide, int tall)
 {
-	BaseClass::PerformLayout( );
+	BaseClass::OnSizeChanged(wide, tall);
 
-	int wide, tall;
-	GetSize( wide, tall );
 	for (int i = 0; i < GetChildCount(); i++)
 	{
 		// perform auto-layout on the child panel
@@ -204,28 +203,6 @@ void EditablePanel::PerformLayout()
 		}
 
 		child->SetBounds( x, y, ex - x, ey - y );
-	}
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: Callback for when the panel size has been changed
-//-----------------------------------------------------------------------------
-void EditablePanel::OnSizeChanged(int wide, int tall)
-{
-	BaseClass::OnSizeChanged(wide, tall);
-
-	for (int i = 0; i < GetChildCount(); i++)
-	{
-		// perform auto-layout on the child panel
-		Panel *child = GetChild(i);
-		if ( !child )
-			continue;
-
-		if ( child->GetAutoResize() == AUTORESIZE_NO )
-			continue;
-
-		child->InvalidateLayout();
 	}
 }
 

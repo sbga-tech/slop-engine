@@ -1296,6 +1296,12 @@ void Label::ApplySettings( KeyValues *inResourceData )
 	bool bAllCaps = inResourceData->GetInt("allcaps", 0) > 0;
 	SetAllCaps( bAllCaps );
 
+	// L4D2's blog post scrolls its text through a vertical clip band and colours it with inline markup
+	_textImage->SetClipVertically(
+		(int16)scheme()->GetProportionalScaledValueEx( GetScheme(), inResourceData->GetInt( "cliptop", 0 ) ),
+		(int16)scheme()->GetProportionalScaledValueEx( GetScheme(), inResourceData->GetInt( "clipbottom", 0 ) ) );
+	_textImage->SetSupportColoring( inResourceData->GetBool( "supportcoloring" ) );
+
 	InvalidateLayout(true);
 }
 

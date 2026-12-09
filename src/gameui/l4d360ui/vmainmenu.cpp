@@ -33,6 +33,8 @@
 #include "vgui_controls/image.h"
 
 #include "steam/isteamremotestorage.h"
+#include "steam/isteamcontroller.h"
+#include "inputsystem/iinputsystem.h"
 #include "materialsystem/materialsystem_config.h"
 
 #include "vgui/isurface.h"
@@ -776,6 +778,15 @@ void MainMenu::OnCommand( const char *command )
 			OpenGammaDialog( GetVParent() );
 		}
 	}
+	else if ( !Q_strcmp( command, "SteamController" ) )
+	{
+		// Steam's binding panel for the first connected Steam controller, as retail L4D2's Options flyout
+		ControllerHandle_t handles[STEAM_CONTROLLER_MAX_COUNT];
+		if ( SteamController() && SteamController()->GetConnectedControllers( handles ) > 0 )
+		{
+			SteamController()->ShowBindingPanel( handles[0] );
+		}
+	}
 	else if (!Q_strcmp(command, "KeyboardMouse"))
 	{
 		if ( ui_old_options_menu.GetBool() )
@@ -1092,6 +1103,7 @@ void MainMenu::OnThink()
 		{
 			const MaterialSystem_Config_t &config = materials->GetCurrentConfigForVideoCard();
 			pFlyout->SetControlEnabled( "BtnBrightness", !config.Windowed() );
+			pFlyout->SetControlEnabled( "BtnSteamController", g_pInputSystem->IsSteamControllerActive() );
 		}
 	}
 

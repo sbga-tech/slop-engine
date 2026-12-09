@@ -57,6 +57,7 @@ TextImage::TextImage(const char *text) : Image()
 	m_bUseAsianWordWrapping = false;
 	m_bRecalculateTruncation = true;
 	m_iClipTop = m_iClipBottom = 0;
+	m_bSupportColoring = false;
 	
 	SetText(text); // set the text.
 }
@@ -85,6 +86,7 @@ TextImage::TextImage(const wchar_t *wszText) : Image()
 	m_bUseAsianWordWrapping = false;
 	m_bRecalculateTruncation = true;
 	m_iClipTop = m_iClipBottom = 0;
+	m_bSupportColoring = false;
 
 	SetText(wszText); // set the text.
 }
@@ -412,6 +414,30 @@ void TextImage::Paint()
 				continue;
 			}
 		}
+		else if ( const wchar_t *pMarkupEnd = FindColorMarkupEnd( wsz ) )
+		{
+			// "* *" restores the image colour, anything longer is "* r g b a *"
+			if ( pMarkupEnd == wsz + 2 )
+			{
+				if ( wsz[1] == L' ' )
+				{
+					DrawSetTextColor( GetColor() );
+				}
+			}
+			else
+			{
+				int r = 255, g = 255, b = 255, a = 255;
+				swscanf( wsz, L"* %d %d %d %d *", &r, &g, &b, &a );
+				DrawSetTextColor( r, g, b, a );
+			}
+			wsz += pMarkupEnd - wsz;
+			continue;
+		}
+		else if ( ch == L'*' && m_bSupportColoring )
+		{
+			// "**" draws a single '*'
+			wsz++;
+		}
 
 		// see if we've hit the truncated portion of the string
 		if (wsz == m_pwszEllipsesPosition)
@@ -527,6 +553,15 @@ void TextImage::GetTextSize(int &wide, int &tall)
 		if ( (ch == '&') && !m_bNoShortcutSyntax && (text[i + 1] != 0) )
 		{
 			continue;
+		}
+		if ( const wchar_t *pMarkupEnd = FindColorMarkupEnd( &text[i] ) )
+		{
+			i = (int)( pMarkupEnd - text );
+			continue;
+		}
+		if ( ch == L'*' && m_bSupportColoring )
+		{
+			i++;
 		}
 	
 		int nCharWidth;
@@ -650,6 +685,16 @@ void TextImage::RecalculateNewLinePositions()
 		if ( m_bAllCaps )
 		{
 			ch = towupper( ch );
+		}
+
+		if ( const wchar_t *pMarkupEnd = FindColorMarkupEnd( wsz ) )
+		{
+			wsz += pMarkupEnd - wsz;
+			continue;
+		}
+		if ( ch == L'*' && m_bSupportColoring )
+		{
+			wsz++;
 		}
 
 		// line break only on whitespace characters
@@ -797,6 +842,15 @@ void TextImage::RecalculateEllipsesPosition()
 					continue;
 				}
 			}
+			else if ( const wchar_t *pMarkupEnd = FindColorMarkupEnd( wsz ) )
+			{
+				wsz += pMarkupEnd - wsz;
+				continue;
+			}
+			else if ( ch == L'*' && m_bSupportColoring )
+			{
+				wsz++;
+			}
 
 #if defined( PLATFORM_POSIX ) && !defined( _PS3 )
 			wchar_t chBefore = 0;
@@ -925,6 +979,29 @@ void TextImage::GetClipVertically( int16 &iTop, int16 &iBottom )
 	iBottom = m_iClipBottom;
 }
 
+void TextImage::SetSupportColoring( bool bSupportColoring )
+{
+	m_bSupportColoring = bSupportColoring;
+	m_bRecalculateTruncation = true;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: with colouring on, returns the closing '*' of a markup run starting at wsz, or NULL when wsz starts
+//			none ("**" is a literal '*'). An unterminated run ends at the last character.
+//-----------------------------------------------------------------------------
+const wchar_t *TextImage::FindColorMarkupEnd( const wchar_t *wsz ) const
+{
+	if ( !m_bSupportColoring || wsz[0] != L'*' || wsz[1] == L'*' )
+		return NULL;
+
+	const wchar_t *pEnd = wsz + 1;
+	while ( *pEnd && *pEnd != L'*' )
+	{
+		pEnd++;
+	}
+	return *pEnd ? pEnd : pEnd - 1;
+}
+
 void TextImage::ResizeImageToContentMaxWidth( int nMaxWidth )
 {
 	_drawWidth = nMaxWidth;
@@ -999,6 +1076,15 @@ void TextImage::RecalculateCenterWrapIndents()
 				// draw the underline, then continue to the next character without moving forward
 				continue;
 			}
+		}
+		else if ( const wchar_t *pMarkupEnd = FindColorMarkupEnd( wsz ) )
+		{
+			wsz += pMarkupEnd - wsz;
+			continue;
+		}
+		else if ( ch == L'*' && m_bSupportColoring )
+		{
+			wsz++;
 		}
 
 		// Don't need to check ellipses, they're not used when wrapping

@@ -97,7 +97,8 @@ FORCEINLINE const char *CGameUIConVarRef::GetBaseName() const
 FORCEINLINE float CGameUIConVarRef::GetFloat() const
 {
 	int nSlot = GetActiveSplitScreenPlayerSlot();
-	return m_Info[ nSlot ].m_pConVarState->GetRawValue().m_fValue;
+	// 2019 stores convar numbers obscured; the ConVar getters undo it
+	return m_Info[ nSlot ].m_pConVarState->GetFloat();
 }
 
 //-----------------------------------------------------------------------------
@@ -106,7 +107,7 @@ FORCEINLINE float CGameUIConVarRef::GetFloat() const
 FORCEINLINE int CGameUIConVarRef::GetInt() const 
 {
 	int nSlot = GetActiveSplitScreenPlayerSlot();
-	return m_Info[ nSlot ].m_pConVarState->GetRawValue().m_nValue;
+	return m_Info[ nSlot ].m_pConVarState->GetInt();
 }
 
 //-----------------------------------------------------------------------------
@@ -116,7 +117,7 @@ FORCEINLINE const char *CGameUIConVarRef::GetString() const
 {
 	Assert( !IsFlagSet( FCVAR_NEVER_AS_STRING ) );
 	int nSlot = GetActiveSplitScreenPlayerSlot();
-	return m_Info[ nSlot ].m_pConVarState->GetRawValue().m_pszString;
+	return m_Info[ nSlot ].m_pConVarState->GetString();
 }
 
 

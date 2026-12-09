@@ -643,7 +643,8 @@ ConVar movie_volume_scale( "movie_volume_scale", IsPlatformPS3() ? "0.9" : "1.0"
 // user configurable music volume - NOTE there is no music submix so this is pre-multiplied into each channel
 ConVar snd_musicvolume_multiplier_inoverlay( "snd_musicvolume_multiplier_inoverlay", "0.1", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE, "Music volume multiplier when Steam Overlay is active", true, 0.0f, true, 1.0f );
 
-ConVar snd_musicvolume( "snd_musicvolume_fixed", "1.0", FCVAR_HIDDEN, "Overall music volume" );
+// L4D2's music volume: the Audio page's music slider, and the server reads it as user info to scale its music.
+ConVar snd_musicvolume( "snd_musicvolume", "1.0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE | FCVAR_USERINFO, "Music volume", true, 0.0f, true, 1.0f );
 ConVar snd_dzmusic_volume("snd_dzmusic_volume", "0.2", FCVAR_ARCHIVE | FCVAR_RELEASE, "Relative volume of the Danger Zone victory music.");
 ConVar snd_menumusic_volume( "snd_menumusic_volume", "1.0", FCVAR_ARCHIVE | FCVAR_RELEASE, "Relative volume of the main menu music." );
 ConVar snd_roundstart_volume( "snd_roundstart_volume", "1.0", FCVAR_ARCHIVE | FCVAR_RELEASE, "Relative volume of round start music." );
