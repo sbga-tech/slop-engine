@@ -300,20 +300,20 @@ void CCamoMaterialProxy::GetColors( Vector &diffuseColor, Vector &baseColor, int
 #endif
 	
 #if 0
-	float MAX;
-	MAX = diffuseColor[0];
-	if( diffuseColor[1] > MAX )
+	float max;
+	max = diffuseColor[0];
+	if( diffuseColor[1] > max )
 	{
-		MAX = diffuseColor[1];
+		max = diffuseColor[1];
 	}
-	if( diffuseColor[2] > MAX )
+	if( diffuseColor[2] > max )
 	{
-		MAX = diffuseColor[2];
+		max = diffuseColor[2];
 	}
-	if( MAX > 1.0f )
+	if( max > 1.0f )
 	{
-		MAX = 1.0f / MAX;
-		diffuseColor = diffuseColor * MAX;
+		max = 1.0f / max;
+		diffuseColor = diffuseColor * max;
 	}
 #else
 	if( diffuseColor[0] > 1.0f )

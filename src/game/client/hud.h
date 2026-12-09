@@ -16,7 +16,6 @@
 #include <vgui/vgui.h>
 #include <color.h>
 #include <bitbuf.h>
-#include "usermessages.h"
 
 namespace vgui
 {
@@ -49,7 +48,7 @@ public:
 		bRenderUsingFont = false;
 		bPrecached = false;
 		cCharacterInFont = 0;
-		hFont = NULL;
+		hFont = ( vgui::HFont )NULL;
 	}
 
 	CHudTexture& operator =( const CHudTexture& src )
@@ -86,12 +85,12 @@ public:
 	int EffectiveWidth( float flScale ) const;
 	int EffectiveHeight( float flScale ) const;
 
-	void DrawSelf( int x, int y, const Color& clr, float flApparentZ = vgui::STEREO_NOOP ) const;
-	void DrawSelf( int x, int y, int w, int h, const Color& clr, float flApparentZ = vgui::STEREO_NOOP ) const;
-	void DrawSelfCropped( int x, int y, int cropx, int cropy, int cropw, int croph, Color clr, float flApparentZ = vgui::STEREO_NOOP ) const;
+	void DrawSelf( int x, int y, const Color& clr ) const;
+	void DrawSelf( int x, int y, int w, int h, const Color& clr ) const;
+	void DrawSelfCropped( int x, int y, int cropx, int cropy, int cropw, int croph, Color clr ) const;
 	// new version to scale the texture over a finalWidth and finalHeight passed in
-	void DrawSelfCropped( int x, int y, int cropx, int cropy, int cropw, int croph, int finalWidth, int finalHeight, Color clr, float flApparentZ = vgui::STEREO_NOOP ) const;
-	void DrawSelfScalableCorners( int x, int y, int w, int h, int iSrcCornerW, int iSrcCornerH, int iDrawCornerW, int iDrawCornerH, Color clr, float flApparentZ = vgui::STEREO_NOOP ) const;
+	void DrawSelfCropped( int x, int y, int cropx, int cropy, int cropw, int croph, int finalWidth, int finalHeight, Color clr ) const;
+	void DrawSelfScalableCorners( int x, int y, int w, int h, int iSrcCornerW, int iSrcCornerH, int iDrawCornerW, int iDrawCornerH, Color clr ) const;
 
 	char		szShortName[ 64 ];
 	char		szTextureFile[ 64 ];
@@ -146,19 +145,9 @@ public:
 	// A saved game has just been loaded
 	void						OnRestore();
 
-	//							called during simulation, Players and other moving actors
-	// 							may not be in their final position when this is called
-	void						Think( void );
-	
-	//							called just before rendering, Players will be in the right
-	//							position, but scaleform update may not be called between LateThink()
-	//							and when the scaleform display is updated (this is probably not an issue
-	//							just a good-to-know
-	//							Also, late think is only called when in the game.
-    void                        LateThink( void );
+	void						Think();
 
 	void						ProcessInput( bool bActive );
-	void						OnTimeJump();
 	void						UpdateHud( bool bActive );
 
 	void						InitColors( vgui::IScheme *pScheme );
@@ -178,8 +167,10 @@ public:
 	void						DrawIconProgressBar( int x, int y, CHudTexture *icon, CHudTexture *icon2, float percentage, Color& clr, int type );
 
 	// User messages
-	bool						MsgFunc_ResetHUD( const CCSUsrMsg_ResetHud& msg );
-	bool 						MsgFunc_SendAudio( const CCSUsrMsg_SendAudio& msg );
+	void						MsgFunc_ResetHUD(bf_read &msg);
+	void 						MsgFunc_SendAudio(bf_read &msg);
+	void 						MsgFunc_TransitionRestore(bf_read &msg);
+	void						MsgFunc_Spawn(bf_read &msg);
 
 	// Hud Render group
 	int							LookupRenderGroupIndexByName( const char *pszGroupName );
@@ -198,20 +189,11 @@ public:
 	const CUtlVector< vgui::Panel * > &GetHudPanelList() const;
 	void						OnSplitScreenStateChanged();
 
-	void						DisableHud( void );
-	void						EnableHud( void );
-	bool						HudDisabled( void );
-
-	bool						ElementsThinkThisFrame() { return m_bHudElementsShouldThink; }
-	bool						IsActive() { return m_bActive; }
-
 public:
 
 	int							m_iKeyBits;
-
 	float						m_flMouseSensitivity;
 	float						m_flMouseSensitivityFactor;
-
 	float						m_flFOVSensitivityAdjust;
 
 	Color						m_clrNormal;
@@ -224,9 +206,13 @@ public:
 
 private:
 	void						InitFonts();
-    void                        DoElementThink( CHudElement* pElement, vgui::Panel* pPanel );
 
+	void						SetupNewHudTexture( CHudTexture *t );
 
+	bool						m_bHudTexturesLoaded;
+
+	// Global list of known icons
+	CUtlDict< CHudTexture *, int >		m_Icons;
 
 	CUtlVector< const char * >				m_RenderGroupNames;
 	CUtlMap< int, CHudRenderGroup * >		m_RenderGroups;
@@ -234,15 +220,6 @@ private:
 	float						m_flScreenShotTime; // used to take end-game screenshots
 	int							m_nSplitScreenSlot;
 	bool						m_bEngineIsInGame;
-	int							m_iDisabledCount;
-	bool						m_bActive;
-
-	// HUD think is called from client ticks, so could be called multiple times
-	// a frame, or once in several frames.The toggle between HUD think and Panorama
-	// paint must take this into account. See top of hud.cpp for more details.
-	bool						m_bHudElementsShouldThink;
-	bool						m_bHudElementsDidThink;
-
 };
 
 CHud &GetHud( int nSlot = -1 );

@@ -15,7 +15,7 @@ enum ButtonCode_t;
 class IKeyBindingListener
 {
 public:
-	virtual void OnKeyBindingChanged( int nSplitScreenSlot, ButtonCode_t buttonCode, char const *pchKeyName, char const *pchNewBinding, char const *pchListenerBinding ) = 0;
+	virtual void OnKeyBindingChanged( int nSplitScreenSlot, ButtonCode_t buttonCode, char const *pchKeyName, char const *pchNewBinding ) = 0;
 };
 
 class IKeyBindingListenerMgr

@@ -55,7 +55,7 @@ bool C_Gib::InitializeGib( const char *pszModelName, Vector vecOrigin, Vector ve
 {
 	if ( InitializeAsClientEntity( pszModelName, false ) == false )
 	{
-		Release();
+		UTIL_Remove(this);
 		return false;
 	}
 
@@ -65,7 +65,7 @@ bool C_Gib::InitializeGib( const char *pszModelName, Vector vecOrigin, Vector ve
 	solid_t tmpSolid;
 	PhysModelParseSolid( tmpSolid, this, GetModelIndex() );
 	
-	m_pPhysicsObject = VPhysicsInitNormal( SOLID_VPHYSICS, 0, false, &tmpSolid );
+	m_pPhysicsObject = VPhysicsInitNormal( SOLID_VPHYSICS, FSOLID_PHYSICS2, false, &tmpSolid );
 	
 	if ( m_pPhysicsObject )
 	{
@@ -78,7 +78,7 @@ bool C_Gib::InitializeGib( const char *pszModelName, Vector vecOrigin, Vector ve
 	else
 	{
 		// failed to create a physics object
-		Release();
+		UTIL_Remove(this);
 		return false;
 	}
 
@@ -100,7 +100,7 @@ void C_Gib::ClientThink( void )
 #ifdef HL2_CLIENT_DLL
 		s_AntlionGibManager.RemoveGib( this );
 #endif
-		Release();
+		UTIL_Remove(this);
 		return;
 	}
 

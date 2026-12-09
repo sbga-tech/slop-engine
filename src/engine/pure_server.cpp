@@ -26,6 +26,8 @@ extern ConVar sv_pure_trace;
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
+// Pure-server file verification is compiled out unless ENABLE_PURE_SERVER is defined (defined nowhere by default).
+#ifdef ENABLE_PURE_SERVER
 static char *g_SvPure2_ProtectedDirs[] =
 {
 	"sound",
@@ -974,4 +976,5 @@ void CC_PureServerCheckVPKFiles(const CCommand &args)
 
 static ConCommand svpurecheckvpks("sv_pure_checkvpk", CC_PureServerCheckVPKFiles, "CheckPureServerVPKFiles");
 
+#endif
 #endif

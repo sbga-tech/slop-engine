@@ -16,13 +16,6 @@
 #include "ivrenderview.h"
 
 
-#define MAX_DEPTH_TEXTURE_SHADOWS 1
-#define MAX_DEPTH_TEXTURE_HIGHRES_SHADOWS 0
-
-#define MAX_DEPTH_TEXTURE_SHADOWS_TOOLS 8
-#define MAX_DEPTH_TEXTURE_HIGHRES_SHADOWS_TOOLS 0
-
-
 // These are set as it draws reflections, refractions, etc, so certain effects can avoid 
 // drawing themselves in reflections.
 enum DrawFlags_t
@@ -37,11 +30,9 @@ enum DrawFlags_t
 	DF_RENDER_ABOVEWATER	= 0x20,
 	DF_RENDER_WATER			= 0x40,
 
-	DF_SSAO_DEPTH_PASS		= 0x80,
-
-	DF_RENDER_PSEUDO_TRANSLUCENT_WATER = 0x100, // Pseudo-translucent water is water that renders after all opaques but before all transparents, writes to depth, and uses alpha blending
+	DF_ABOVEWATER_RENDERING_HACK	= 0x100,
 	DF_WATERHEIGHT			= 0x200,
-	DF_DRAW_SSAO			= 0x400,
+	DF_UNUSED2				= 0x400,
 	DF_DRAWSKYBOX			= 0x800,
 
 	DF_FUDGE_UP				= 0x1000,
@@ -55,13 +46,11 @@ enum DrawFlags_t
 	DF_SAVEGAMESCREENSHOT	= 0x20000,
 	DF_CLIP_SKYBOX			= 0x40000,
 
-	DF_DRAW_SIMPLE_WORLD_MODEL = 0x80000,	// Draw a singe studio model for the world to save CPU.
-
 	DF_SHADOW_DEPTH_MAP		= 0x100000,	// Currently rendering a shadow depth map
-	
-	DF_FAST_ENTITY_RENDERING = 0x200000, // Used with DF_DRAW_ENTITIES to only render marked entities into the water reflection buffer for "fast reflections"
-	DF_DRAW_SIMPLE_WORLD_MODEL_WATER = 0x400000,	// Draw a singe studio model for the world to save CPU.
+	DF_NO_WATER_PLANE_FUDGE = 0x200000,
+	DF_NO_Z_PREPASS			= 0x400000
 };
+
 
 //-----------------------------------------------------------------------------
 // Purpose: View setup and rendering
@@ -137,13 +126,12 @@ public:
 	virtual float		GetZNear() = 0;
 	virtual float		GetZFar() = 0;
 
-	// Returns the min/max fade distances, and distance scale
-	virtual void		GetScreenFadeDistances( float *pMin, float *pMax, float *pScale ) = 0;
+	virtual void		GetScreenFadeDistances( float *min, float *max ) = 0;
 
 	virtual C_BaseEntity *GetCurrentlyDrawingEntity() = 0;
 	virtual void		SetCurrentlyDrawingEntity( C_BaseEntity *pEnt ) = 0;
 
-	virtual bool		UpdateShadowDepthTexture( ITexture *pRenderTarget, ITexture *pDepthTexture, const CViewSetup &shadowView, bool bRenderWorldAndObjects = true, bool bRenderViewModels = false ) = 0;
+	virtual bool		UpdateShadowDepthTexture( ITexture *pRenderTarget, ITexture *pDepthTexture, const CViewSetup &shadowView ) = 0;
 
 	virtual void		FreezeFrame( float flFreezeTime ) = 0;
 

@@ -90,7 +90,7 @@
 #include "tier0/vprof.h"
 
 #ifndef	NO_STEAM
-#include	"cegclient.h"
+#include	"CegClientWrapper.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -2351,7 +2351,7 @@ bool TerrorClientMode::RenderGlowModels( const CViewSetup *pSetup, CMatRenderCon
 						QAngle ent_angles = pEnt->GetAbsAngles();
 						Vector delta_pos = localPlayer->GetAbsOrigin() - pEnt->GetAbsOrigin();
 						Vector ent_forward;
-						AngleVectors(ent_angles, &ent_forward, null, null);
+						AngleVectors(ent_angles, &ent_forward, NULL, NULL);
 						vec_t dotval = DotProduct( ent_forward, delta_pos);
 						if (dotval < 0)
 						{
@@ -2416,7 +2416,7 @@ bool TerrorClientMode::RenderGlowModels( const CViewSetup *pSetup, CMatRenderCon
 				QAngle ent_angles = pEnt->GetAbsAngles();
 				Vector delta_pos = localPlayer->GetAbsOrigin() - pEnt->GetAbsOrigin();
 				Vector ent_forward;
-				AngleVectors(ent_angles, &ent_forward, null, null);
+				AngleVectors(ent_angles, &ent_forward, NULL, NULL);
 				vec_t dotval = DotProduct( ent_forward, delta_pos);
 				if (dotval < 0)
 				{
@@ -2657,12 +2657,12 @@ public:
 		Frustum dummyFrustum;
 		float flSavedBlend;
 
-		render->Push3DView( *m_pGlowViewSetup, 0, NULL, dummyFrustum );
+		CMatRenderContextPtr pRenderContext( materials );
+		render->Push3DView( pRenderContext, *m_pGlowViewSetup, 0, NULL, dummyFrustum );
 		flSavedBlend = render->GetBlend();
 
 		render->SetBlend( 0 );
 
-		CMatRenderContextPtr pRenderContext( materials );
 		RenderableInstance_t instance;
 		ShaderStencilState_t state;
 		state.m_bEnable = true;
@@ -2705,7 +2705,7 @@ public:
 		pRenderContext->SetStencilState( stateDisable );
 
 		render->SetBlend( flSavedBlend );
-		render->PopView( dummyFrustum );
+		render->PopView( pRenderContext, dummyFrustum );
 	}
 
 private:
@@ -2864,7 +2864,7 @@ void TerrorClientMode::ApplyEntityGlowEffects( const CViewSetup *pSetup, CMatRen
 	glowViewSetup.zFar = 9999999.0f;
 
 	Frustum dummyFrustum;
-	render->Push3DView( glowViewSetup, 0, NULL, dummyFrustum );
+	render->Push3DView( pRenderContext, glowViewSetup, 0, NULL, dummyFrustum );
 
 	//=======================================================//
 	// Render players out of PVS and use target into stencil //
@@ -3021,7 +3021,7 @@ void TerrorClientMode::ApplyEntityGlowEffects( const CViewSetup *pSetup, CMatRen
 	//======================================================//
 	// Pop the glowViewSetup that has far z pushed far away //
 	//======================================================//
-	render->PopView( dummyFrustum );
+	render->PopView( pRenderContext, dummyFrustum );
 
 	//============================================================================================//
 	// If nothing needs to glow, return early before doing any of the image space rendering below //
@@ -3074,13 +3074,13 @@ void TerrorClientMode::ApplyEntityGlowEffects( const CViewSetup *pSetup, CMatRen
 	// Set the viewport
 	SetRenderTargetAndViewPort( pRtQuarterSize0, pSetup->width / 4, pSetup->height / 4 );
 
-	IMaterialVar *pbloomexpvar = pMatDownsample->FindVar( "$bloomexp", null );
+	IMaterialVar *pbloomexpvar = pMatDownsample->FindVar( "$bloomexp", NULL );
 	if ( pbloomexpvar != NULL )
 	{
 		pbloomexpvar->SetFloatValue( 2.5f );
 	}
 
-	IMaterialVar *pbloomsaturationvar = pMatDownsample->FindVar( "$bloomsaturation", null );
+	IMaterialVar *pbloomsaturationvar = pMatDownsample->FindVar( "$bloomsaturation", NULL );
 	if ( pbloomsaturationvar != NULL )
 	{
 		pbloomsaturationvar->SetFloatValue( 1.0f );

@@ -9,13 +9,13 @@
 #include "hudelement.h"
 #include "hud_macros.h"
 #include "iclientmode.h"
-#include "vgui_controls/AnimationController.h"
-#include "vgui_controls/Label.h"
-#include "vgui/ILocalize.h"
-#include "vgui/ISurface.h"
+#include "vgui_controls/animationcontroller.h"
+#include "vgui_controls/label.h"
+#include "vgui/ilocalize.h"
+#include "vgui/isurface.h"
 #include "text_message.h"
 #include "c_baseplayer.h"
-#include "IGameUIFuncs.h"
+#include "igameuifuncs.h"
 #include "inputsystem/iinputsystem.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -29,29 +29,17 @@ class CHudHintDisplay : public vgui::Panel, public CHudElement
 	DECLARE_CLASS_SIMPLE( CHudHintDisplay, vgui::Panel );
 
 public:
-	explicit CHudHintDisplay( const char *pElementName );
+	CHudHintDisplay( const char *pElementName );
 
 	void Init();
 	void Reset();
-	bool MsgFunc_HintText( const CCSUsrMsg_HintText &msg );
+	void MsgFunc_HintText( bf_read &msg );
 	void FireGameEvent( IGameEvent * event);
 
 	bool SetHintText( wchar_t *text );
 	void LocalizeAndDisplay( const char *pszHudTxtMsg, const char *szRawString );
 
 	virtual void PerformLayout();
-
-	virtual bool ShouldDraw()
-	{
-		// [jason] Moving into Scaleform: sfhudinfopanel
-#if defined( CSTRIKE15 )
-		return false;
-#else
-		return Super::ShouldDraw();
-#endif
-	}
-
-	CUserMessageBinder m_UMCMsgHintText;
 
 protected:
 	virtual void ApplySchemeSettings( vgui::IScheme *pScheme );
@@ -67,7 +55,7 @@ protected:
 	CPanelAnimationVarAliasType( int, m_iCenterX, "center_x", "0", "proportional_int" );
 	CPanelAnimationVarAliasType( int, m_iCenterY, "center_y", "0", "proportional_int" );
 
-	bool		m_bLastLabelUpdateHack;
+	float		m_flLastLabelUpdateHack;
 	CPanelAnimationVar( float, m_flLabelSizePercentage, "HintSize", "0" );
 };
 
@@ -86,6 +74,7 @@ CHudHintDisplay::CHudHintDisplay( const char *pElementName ) : BaseClass(NULL, "
 	SetParent( pParent );
 	SetVisible( false );
 	m_pLabel = new vgui::Label( this, "HudHintDisplayLabel", "" );
+	SetHiddenBits( HIDEHUD_MISCSTATUS ); // TERROR
 }
 
 //-----------------------------------------------------------------------------
@@ -106,7 +95,7 @@ void CHudHintDisplay::Reset()
 {
 	SetHintText( NULL );
 	GetClientMode()->GetViewportAnimationController()->StartAnimationSequence( "HintMessageHide" ); 
-	m_bLastLabelUpdateHack = true;
+	m_flLastLabelUpdateHack = -1.0f;
 }
 
 //-----------------------------------------------------------------------------
@@ -256,9 +245,9 @@ void CHudHintDisplay::OnThink()
 	// If our label size isn't at the extreme's, we're sliding open / closed
 	// This is a hack to get around InvalideLayout() not getting called when
 	// m_flLabelSizePercentage is changed via a HudAnimation.
-	if ( m_flLabelSizePercentage != 0.0 && m_flLabelSizePercentage != 1.0 || m_bLastLabelUpdateHack )
+	if ( ( m_flLabelSizePercentage != 0.0 && m_flLabelSizePercentage != 1.0 ) || m_flLabelSizePercentage != m_flLastLabelUpdateHack )
 	{
-		m_bLastLabelUpdateHack = (m_flLabelSizePercentage != 0.0 && m_flLabelSizePercentage != 1.0);
+		m_flLastLabelUpdateHack = m_flLabelSizePercentage;
 		InvalidateLayout();
 	}
 }
@@ -266,17 +255,14 @@ void CHudHintDisplay::OnThink()
 //-----------------------------------------------------------------------------
 // Purpose: Activates the hint display
 //-----------------------------------------------------------------------------
-bool CHudHintDisplay::MsgFunc_HintText( const CCSUsrMsg_HintText &msg )
+void CHudHintDisplay::MsgFunc_HintText( bf_read &msg )
 {
-#if defined( CSTRIKE15 )
-	// csgo handles their hint text in sfhudinfopanel
-	return true;
-#endif
-	
-	char *tmpStr = hudtextmessage->LookupString( msg.text().c_str(), NULL );
-	LocalizeAndDisplay( tmpStr, msg.text().c_str() );
+	// Read the string(s)
+	char szString[255];
+	msg.ReadString( szString, sizeof(szString) );
 
-	return true;
+	char *tmpStr = hudtextmessage->LookupString( szString, NULL );
+	LocalizeAndDisplay( tmpStr, szString );
 }
 
 //-----------------------------------------------------------------------------
@@ -288,8 +274,6 @@ void CHudHintDisplay::FireGameEvent( IGameEvent * event)
 	char *tmpStr = hudtextmessage->LookupString( hintmessage, NULL );
 	LocalizeAndDisplay( tmpStr, hintmessage );
 }
-
-ConVar sv_hudhint_sound( "sv_hudhint_sound", "1", FCVAR_REPLICATED );
 
 //-----------------------------------------------------------------------------
 // Purpose: Localize, display, and animate the hud element
@@ -329,12 +313,9 @@ void CHudHintDisplay::LocalizeAndDisplay( const char *pszHudTxtMsg, const char *
 		C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
 		if ( pLocalPlayer )
 		{
-#ifndef HL2MP
-			if ( sv_hudhint_sound.GetBool() )
-			{
-				pLocalPlayer->EmitSound( "Hud.Hint" );
-			}
-#endif // HL2MP
+#ifndef TERROR
+			pLocalPlayer->EmitSound( "Hud.Hint" );
+#endif
 
 			if ( pLocalPlayer->Hints() )
 			{
@@ -359,15 +340,13 @@ class CHudHintKeyDisplay : public vgui::Panel, public CHudElement
 	DECLARE_CLASS_SIMPLE( CHudHintKeyDisplay, vgui::Panel );
 
 public:
-	explicit CHudHintKeyDisplay( const char *pElementName );
+	CHudHintKeyDisplay( const char *pElementName );
 	void Init();
 	void Reset();
-	bool MsgFunc_KeyHintText( const CCSUsrMsg_KeyHintText &msg );
+	void MsgFunc_KeyHintText( bf_read &msg );
 	bool ShouldDraw();
 
 	bool SetHintText( const char *text );
-
-	CUserMessageBinder m_UMCMsgKeyHintText;
 
 protected:
 	virtual void ApplySchemeSettings( vgui::IScheme *pScheme );
@@ -376,6 +355,7 @@ protected:
 private:
 	CUtlVector<vgui::Label *> m_Labels;
 	vgui::HFont m_hSmallFont, m_hLargeFont;
+	char m_szHintText[128];
 	int		m_iBaseY;
 
 	CPanelAnimationVarAliasType( float, m_iTextX, "text_xpos", "8", "proportional_float" );
@@ -396,7 +376,9 @@ CHudHintKeyDisplay::CHudHintKeyDisplay( const char *pElementName ) : BaseClass(N
 	vgui::Panel *pParent = GetClientMode()->GetViewport();
 	SetParent( pParent );
 	SetVisible( false );
+	m_szHintText[0] = 0;
 	SetAlpha( 0 );
+	SetHiddenBits( HIDEHUD_MISCSTATUS ); // TERROR
 }
 
 //-----------------------------------------------------------------------------
@@ -434,11 +416,6 @@ void CHudHintKeyDisplay::ApplySchemeSettings( vgui::IScheme *pScheme )
 //-----------------------------------------------------------------------------
 bool CHudHintKeyDisplay::ShouldDraw( void )
 {
-	// [jason] Moving into Scaleform: sfhudinfopanel
-#if defined( CSTRIKE15 )
-	return false;
-#endif
-
 	return ( ( GetAlpha() > 0 ) && CHudElement::ShouldDraw() );
 }
 
@@ -449,7 +426,7 @@ void CHudHintKeyDisplay::OnThink()
 {
 	for (int i = 0; i < m_Labels.Count(); i++)
 	{
-		if ( IsGameConsole() && ( i & 1 ) == 0 )
+		if ( IsX360() && ( i & 1 ) == 0 )
 		{
 			// Don't change the fg color for buttons (even numbered labels)
 			m_Labels[i]->SetAlpha( GetFgColor().a() );
@@ -470,8 +447,6 @@ void CHudHintKeyDisplay::OnThink()
 //-----------------------------------------------------------------------------
 bool CHudHintKeyDisplay::SetHintText( const char *text )
 {
-	if ( text == NULL || text[0] == L'\0' )
-		return false;
 	// clear the existing text
 	for (int i = 0; i < m_Labels.Count(); i++)
 	{
@@ -479,19 +454,23 @@ bool CHudHintKeyDisplay::SetHintText( const char *text )
 	}
 	m_Labels.RemoveAll();
 
+	if ( !text )
+	{
+		m_szHintText[0] = 0;
+		return false;
+	}
+
+	strcpy( m_szHintText, text );
+
 	// look up the text string
 	wchar_t *ws = g_pVGuiLocalize->Find( text );
-	wchar_t wszBuf[256];
 	if ( !ws || wcslen(ws) <= 0)
-	{
-		g_pVGuiLocalize->ConvertANSIToUnicode(text, wszBuf, sizeof(wszBuf));
-		ws = wszBuf;
-	}
+		return false;
 
 	// parse out the text into a label set
 	while ( *ws )
 	{
-		wchar_t token[256];
+		wchar_t token[64];
 		bool isVar = false;
 
 		// check for variables
@@ -505,15 +484,13 @@ bool CHudHintKeyDisplay::SetHintText( const char *text )
 		wchar_t *end = wcschr( ws, '%' );
 		if ( end )
 		{
-			wcsncpy( token, ws, MIN( end - ws, ARRAYSIZE(token)) );
-			token[end - ws] = L'\0';	// force null termination
+			wcsncpy( token, ws, end - ws );
+			token[end - ws] = 0;
 		}
 		else
 		{
-			wcsncpy( token, ws, ARRAYSIZE(token) );
-			token[ ARRAYSIZE(token) - 1 ] = L'\0';	// force null termination
+			wcscpy( token, ws );
 		}
-
 		ws += wcslen( token );
 		if ( isVar )
 		{
@@ -538,7 +515,7 @@ bool CHudHintKeyDisplay::SetHintText( const char *text )
 			//!! change some key names into better names
 			char friendlyName[64];
 
-			if ( IsGameConsole() )
+			if ( IsX360() )
 			{
 				int iNumBinds = 0;
 
@@ -763,20 +740,24 @@ bool CHudHintKeyDisplay::SetHintText( const char *text )
 //-----------------------------------------------------------------------------
 // Purpose: Activates the hint display
 //-----------------------------------------------------------------------------
-bool CHudHintKeyDisplay::MsgFunc_KeyHintText( const CCSUsrMsg_KeyHintText &msg )
+void CHudHintKeyDisplay::MsgFunc_KeyHintText( bf_read &msg )
 {
 	// how many strings do we receive ?
-	int count = msg.hints_size();
+	int count = msg.ReadByte();
 
 	// here we expect only one string
 	if ( count != 1 )
 	{
 		DevMsg("CHudHintKeyDisplay::MsgFunc_KeyHintText: string count != 1.\n");
-		return true;
+		return;
 	}
 
+	// read the string
+	char szString[2048];
+	msg.ReadString( szString, sizeof(szString) );
+
 	// make it visible
-	if ( SetHintText( msg.hints(0).c_str() ) )
+	if ( SetHintText( szString ) )
 	{
 		SetVisible( true );
 		GetClientMode()->GetViewportAnimationController()->StartAnimationSequence( "KeyHintMessageShow" ); 
@@ -786,6 +767,4 @@ bool CHudHintKeyDisplay::MsgFunc_KeyHintText( const CCSUsrMsg_KeyHintText &msg )
 		// it's being cleared, hide the panel
 		GetClientMode()->GetViewportAnimationController()->StartAnimationSequence( "KeyHintMessageHide" ); 
 	}
-
-	return true;
 }

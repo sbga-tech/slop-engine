@@ -12,7 +12,7 @@
 #endif
 
 #include "hudelement.h"
-#include <vgui_controls/Panel.h>
+#include <vgui_controls/panel.h>
 
 namespace vgui
 {
@@ -26,7 +26,7 @@ class CHudCrosshair : public CHudElement, public vgui::Panel
 {
 	DECLARE_CLASS_SIMPLE( CHudCrosshair, vgui::Panel );
 public:
-	explicit CHudCrosshair( const char *pElementName );
+	CHudCrosshair( const char *pElementName );
 
 	void			SetCrosshairAngle( const QAngle& angle );
 	void			SetCrosshair( CHudTexture *texture, const Color& clr );
@@ -38,6 +38,8 @@ public:
 protected:
 	virtual void	ApplySchemeSettings( vgui::IScheme *scheme );
 	virtual void	Paint();
+
+	virtual void	OnPaint( int x, int y, int wide, int tall ) {}
 
 private:
 	// Crosshair sprite and colors
@@ -52,10 +54,9 @@ private:
 	CPanelAnimationVar( bool, m_bHideCrosshair, "never_draw", "false" );
 };
 
-#if !defined( CSTRIKE15 )
+
 // Enable/disable crosshair rendering.
 extern ConVar crosshair;
-#endif
 
 
 #endif // HUD_CROSSHAIR_H

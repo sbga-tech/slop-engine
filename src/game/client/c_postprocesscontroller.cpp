@@ -14,7 +14,15 @@
 #endif
 
 IMPLEMENT_CLIENTCLASS_DT( C_PostProcessController, DT_PostProcessController, CPostProcessController )
-	RecvPropArray3( RECVINFO_NAME( m_PostProcessParameters.m_flParameters[0], m_flPostProcessParameters ), POST_PROCESS_PARAMETER_COUNT, RecvPropFloat( RECVINFO_NAME( m_PostProcessParameters.m_flParameters[0], m_flPostProcessParameters[0] ) ) ),
+	RecvPropFloat( RECVINFO(m_fLocalContrastStrength) ),
+	RecvPropFloat( RECVINFO(m_fLocalContrastEdgeStrength) ),
+	RecvPropFloat( RECVINFO(m_fVignetteStart) ),
+	RecvPropFloat( RECVINFO(m_fVignetteEnd) ),
+	RecvPropFloat( RECVINFO(m_fVignetteBlurStrength) ),
+	RecvPropFloat( RECVINFO(m_fFadeToBlackStrength) ),
+	RecvPropFloat( RECVINFO(m_fGrainStrength) ),
+	RecvPropFloat( RECVINFO(m_fTopVignetteStrength) ),
+	RecvPropFloat( RECVINFO(m_fFadeTime) ),
 	RecvPropBool( RECVINFO(m_bMaster) )
 END_RECV_TABLE()
 
@@ -22,7 +30,16 @@ C_PostProcessController* C_PostProcessController::ms_pMasterController = NULL;
 
 //-----------------------------------------------------------------------------
 C_PostProcessController::C_PostProcessController( void )
-: 	m_bMaster( false )
+: 	m_fLocalContrastStrength( 0.0f ),
+	m_fLocalContrastEdgeStrength( 0.0f ),
+	m_fVignetteStart( 1.0f ),
+	m_fVignetteEnd( 2.0f ),
+	m_fVignetteBlurStrength( 0.0f ),
+	m_fFadeToBlackStrength( 0.0f ),
+	m_fGrainStrength( 1.0f ),
+	m_fTopVignetteStrength( 1.0f ),
+	m_fFadeTime( 2.0f ),
+	m_bMaster( false )
 {
 	if ( ms_pMasterController == NULL )
 	{

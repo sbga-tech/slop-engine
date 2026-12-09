@@ -1,11 +1,11 @@
-//========= Copyright (c) 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright � 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: builds an intended movement command to send to the server
 //
 // $Workfile:     $
 // $Date:         $
 // $NoKeywords: $
-//=======================================================================================//
+//=============================================================================//
 
 
 #include "cbase.h"
@@ -20,35 +20,12 @@
 #include "checksum_md5.h"
 #include "hltvcamera.h"
 #include "ivieweffects.h"
-#include "inputsystem/iinputsystem.h"
 #include <ctype.h> // isalnum()
 #include <voice_status.h>
-#ifdef SIXENSE
-#include "sixense/in_sixense.h"
-#endif
-
-#if defined( INCLUDE_SCALEFORM )
-#endif
-
-#ifdef CSTRIKE_CLIENT_DLL
-#include "cs_gamerules.h"
-#endif // CSTRIKE_CLIENT_DLL
-
-
-#ifdef PANORAMA_ENABLE
-#include "../panorama/csgo_scoreboard.h"
-#include "../panorama/csgo_endofmatch.h"
-#include "../panorama/csgo_buymenu.h"
-#include "../panorama/csgo_mapoverview.h"
-#include "gameui_interface.h"
-#endif
-
 
 extern ConVar cam_idealpitch;
 extern ConVar cam_idealyaw;
-#ifdef INFESTED_DLL
-extern ConVar asw_cam_marine_yaw;
-#endif
+
 // For showing/hiding the scoreboard
 #include <game/client/iviewport.h>
 
@@ -57,27 +34,25 @@ extern ConVar asw_cam_marine_yaw;
 
 int in_impulse[ MAX_SPLITSCREEN_PLAYERS ];
 static int in_cancel[ MAX_SPLITSCREEN_PLAYERS ];
+
 ConVar cl_anglespeedkey( "cl_anglespeedkey", "0.67", 0 );
 ConVar cl_yawspeed( "cl_yawspeed", "210", 0 );
 ConVar cl_pitchspeed( "cl_pitchspeed", "225", 0 );
 ConVar cl_pitchdown( "cl_pitchdown", "89", FCVAR_CHEAT );
 ConVar cl_pitchup( "cl_pitchup", "89", FCVAR_CHEAT );
 ConVar cl_upspeed( "cl_upspeed", "320", FCVAR_CHEAT );
+#ifdef TERROR
+extern ConVar cl_sidespeed;
+extern ConVar cl_forwardspeed;
+extern ConVar cl_backspeed;
+#else
+ConVar cl_sidespeed( "cl_sidespeed", "450", FCVAR_CHEAT );
+ConVar cl_forwardspeed( "cl_forwardspeed", "450", FCVAR_CHEAT );
+ConVar cl_backspeed( "cl_backspeed", "450", FCVAR_CHEAT );
+#endif
 ConVar lookspring( "lookspring", "0", FCVAR_ARCHIVE );
 ConVar lookstrafe( "lookstrafe", "0", FCVAR_ARCHIVE );
-
-#ifdef PORTAL2
-#define MAX_LINEAR_SPEED "175"
-#else
-#define MAX_LINEAR_SPEED "450"
-#endif
-
-ConVar cl_sidespeed( "cl_sidespeed", MAX_LINEAR_SPEED, FCVAR_CHEAT );
-ConVar cl_forwardspeed( "cl_forwardspeed", MAX_LINEAR_SPEED, FCVAR_CHEAT );
-ConVar cl_backspeed( "cl_backspeed", MAX_LINEAR_SPEED, FCVAR_CHEAT );
-
-void IN_JoystickChangedCallback_f( IConVar *pConVar, const char *pOldString, float flOldValue );
-ConVar in_joystick( "joystick", "1", FCVAR_ARCHIVE, "True if the joystick is enabled, false otherwise.", true, 0.0f, true, 1.0f, IN_JoystickChangedCallback_f );
+ConVar in_joystick( "joystick","0", FCVAR_ARCHIVE );
 
 ConVar thirdperson_platformer( "thirdperson_platformer", "0", 0, "Player will aim in the direction they are moving." );
 ConVar thirdperson_screenspace( "thirdperson_screenspace", "0", 0, "Movement will be relative to the camera, eg: left means screen-left" );
@@ -85,11 +60,9 @@ ConVar thirdperson_screenspace( "thirdperson_screenspace", "0", 0, "Movement wil
 ConVar sv_noclipduringpause( "sv_noclipduringpause", "0", FCVAR_REPLICATED | FCVAR_CHEAT, "If cheats are enabled, then you can noclip with the game paused (for doing screenshots, etc.)." );
 static ConVar cl_lagcomp_errorcheck( "cl_lagcomp_errorcheck", "0", 0, "Player index of other player to check for position errors." );
 
-static ConVar option_duck_method( "option_duck_method", "0", FCVAR_ARCHIVE | FCVAR_SS  );// 0 = HOLD to duck, 1 = Duck is a toggle
-static ConVar option_speed_method( "option_speed_method", "0", FCVAR_ARCHIVE | FCVAR_SS );// 0 = HOLD to go slow speed, 1 = speed is a toggle
-static ConVar round_start_reset_duck( "round_start_reset_duck", "0", 0 );
-static ConVar round_start_reset_speed( "round_start_reset_speed", "0", 0 );
-
+#if defined ( _X360 )
+static ConVar option_duck_method( "option_duck_method", "1", FCVAR_ARCHIVE_GAMECONSOLE | FCVAR_SS  );// 0 = HOLD to duck, 1 = Duck is a toggle
+#endif
 
 bool UsingMouselook( int nSlot ) 
 {
@@ -127,6 +100,8 @@ CON_COMMAND_F( ss_teleport, "Teleport other splitscreen player to my location.",
 	SplitScreenTeleport( GET_ACTIVE_SPLITSCREEN_SLOT() );
 }
 
+extern IViewEffects *vieweffects;
+
 /*
 ===============================================================================
 
@@ -147,6 +122,7 @@ state bit 2 is edge triggered on the down to up transition
 
 ===============================================================================
 */
+
 kbutton_t	in_speed;
 kbutton_t	in_walk;
 kbutton_t	in_jlook;
@@ -160,7 +136,6 @@ kbutton_t	in_moveright;
 kbutton_t	in_graph;  
 kbutton_t	in_joyspeed;		// auto-speed key from the joystick (only works for player movement, not vehicles)
 kbutton_t	in_ducktoggle;
-kbutton_t	in_speedtoggle;
 kbutton_t	in_lookspin;
 
 kbutton_t	in_attack;
@@ -185,19 +160,6 @@ static	kbutton_t	in_score;
 static	kbutton_t	in_break;
 static  kbutton_t   in_grenade1;
 static  kbutton_t   in_grenade2;
-
-#ifdef INFESTED_DLL
-static  kbutton_t   in_currentability;
-static  kbutton_t   in_prevability;
-static  kbutton_t   in_nextability;
-static  kbutton_t   in_ability1;
-static  kbutton_t   in_ability2;
-static  kbutton_t   in_ability3;
-static  kbutton_t   in_ability4;
-static  kbutton_t   in_ability5;
-#endif
-
-bool		joystick_forced_speed = false;
 
 /*
 ===========
@@ -227,12 +189,6 @@ IN_Joystick_Advanced_f
 void IN_Joystick_Advanced_f (const CCommand& args)
 {
 	::input->Joystick_Advanced( args.ArgC() == 2 );
-}
-
-
-void IN_JoystickChangedCallback_f( IConVar *pConVar, const char *pOldString, float flOldValue )
-{
-	::input->Joystick_Advanced( true );
 }
 
 /*
@@ -374,7 +330,6 @@ CInput::CInput( void )
 		m_PerUser[ i ].m_pCameraThirdData = NULL;
 		m_PerUser[ i ].m_pVerifiedCommands = NULL;
 	}
-	m_lastAutoAimValue = 1.0f; 
 }
 
 //-----------------------------------------------------------------------------
@@ -397,7 +352,6 @@ void CInput::Init_Keyboard( void )
 
 	AddKeyButton( "in_graph", &in_graph );
 	AddKeyButton( "in_jlook", &in_jlook );
-	AddKeyButton( "in_reload", &in_reload );
 }
 
 /*
@@ -503,6 +457,7 @@ void KeyUp( kbutton_t *b, const char *c )
 	data.state |= 4; 		// impulse up
 }
 
+#if defined( TERROR )
 void IN_ClearDuckToggle()
 {
 	if ( ::input->KeyState( &in_ducktoggle ) )
@@ -511,15 +466,10 @@ void IN_ClearDuckToggle()
 	}
 }
 
-void IN_ClearSpeedToggle()
-{
-	if ( ::input->KeyState( &in_speedtoggle ) )
-	{
-		KeyUp( &in_speedtoggle, NULL ); 
-	}
-}
-void IN_ForceSpeedDown( ) {joystick_forced_speed = true;}
-void IN_ForceSpeedUp( ) {joystick_forced_speed = false;}
+void IN_ForceSpeedDown( ) {KeyDown(&in_speed, NULL );}
+void IN_ForceSpeedUp( ) {KeyUp(&in_speed, NULL );}
+#endif
+
 void IN_CommanderMouseMoveDown( const CCommand &args ) {KeyDown(&in_commandermousemove, args[1] );}
 void IN_CommanderMouseMoveUp( const CCommand &args ) {KeyUp(&in_commandermousemove, args[1] );}
 void IN_BreakDown( const CCommand &args ) { KeyDown( &in_break , args[1] );}
@@ -554,6 +504,10 @@ void IN_MoveleftDown( const CCommand &args ) {KeyDown(&in_moveleft, args[1] );}
 void IN_MoveleftUp( const CCommand &args ) {KeyUp(&in_moveleft, args[1] );}
 void IN_MoverightDown( const CCommand &args ) {KeyDown(&in_moveright, args[1] );}
 void IN_MoverightUp( const CCommand &args ) {KeyUp(&in_moveright, args[1] );}
+void IN_WalkDown( const CCommand &args ) {KeyDown(&in_walk, args[1] );}
+void IN_WalkUp( const CCommand &args ) {KeyUp(&in_walk, args[1] );}
+void IN_SpeedDown( const CCommand &args ) {KeyDown(&in_speed, args[1] );}
+void IN_SpeedUp( const CCommand &args ) {KeyUp(&in_speed, args[1] );}
 void IN_StrafeDown( const CCommand &args ) {KeyDown(&in_strafe, args[1] );}
 void IN_StrafeUp( const CCommand &args ) {KeyUp(&in_strafe, args[1] );}
 void IN_Attack2Down( const CCommand &args ) { KeyDown(&in_attack2, args[1] );}
@@ -564,6 +518,9 @@ void IN_JumpDown ( const CCommand &args ) {KeyDown(&in_jump, args[1] );}
 void IN_JumpUp ( const CCommand &args ) 
 {	
 	KeyUp(&in_jump, args[1] );
+#if defined( TERROR )
+	IN_ClearDuckToggle(); //we only clear jump on the end in case we are jumping into a small opening.
+#endif
 }
 
 
@@ -581,75 +538,40 @@ void IN_DuckToggle( const CCommand &args )
 
 void IN_DuckDown( const CCommand &args ) 
 {
-	SplitScreenConVarRef option_duck_method_ss( "option_duck_method" );
+#if defined ( _X360 )
+	SplitScreenConVarRef option_duck_method( "option_duck_method" );
 
-	if ( option_duck_method_ss.IsValid() && option_duck_method_ss.GetBool( GET_ACTIVE_SPLITSCREEN_SLOT() ) )
+	if ( option_duck_method.IsValid() && option_duck_method.GetBool( GET_ACTIVE_SPLITSCREEN_SLOT() ) )
 	{
 		IN_DuckToggle( args );
 	}
 	else
+#endif
 	{
 		KeyDown(&in_duck, args[1] );
+#if defined( TERROR )
 		IN_ClearDuckToggle();
+#endif
 	}
 }
 void IN_DuckUp( const CCommand &args ) 
 {
-	SplitScreenConVarRef option_duck_method_ss( "option_duck_method" );
+#if defined ( _X360 )
+	SplitScreenConVarRef option_duck_method( "option_duck_method" );
 
-	if ( option_duck_method_ss.IsValid() && option_duck_method_ss.GetBool( GET_ACTIVE_SPLITSCREEN_SLOT() ) )
+	if ( option_duck_method.IsValid() && option_duck_method.GetBool( GET_ACTIVE_SPLITSCREEN_SLOT() ) )
 	{
 		// intentionally blank
 	}
 	else
+#endif
 	{
 		KeyUp(&in_duck, args[1] );
+#if defined( TERROR )
 		IN_ClearDuckToggle();
+#endif
 	}
 }
-
-
-void IN_SpeedToggle( const CCommand &args ) 
-{ 
-	if ( ::input->KeyState(&in_speedtoggle) )
-	{
-		IN_ClearSpeedToggle();
-	}
-	else
-	{
-		KeyDown( &in_speedtoggle, args[1] ); 
-	}
-}
-void IN_SpeedDown( const CCommand &args ) 
-{
-	SplitScreenConVarRef option_speed_method_ss( "option_speed_method" );
-
-	if ( option_speed_method_ss.IsValid() && option_speed_method_ss.GetBool( GET_ACTIVE_SPLITSCREEN_SLOT() ) )
-	{
-		IN_SpeedToggle( args );
-	}
-	else
-	{
-		KeyDown(&in_speed, args[1] );
-		IN_ClearSpeedToggle();
-	}
-}
-void IN_SpeedUp( const CCommand &args ) 
-{
-	SplitScreenConVarRef option_speed_method_ss( "option_speed_method" );
-	 
-	if ( option_speed_method_ss.IsValid() && option_speed_method_ss.GetBool( GET_ACTIVE_SPLITSCREEN_SLOT() ) )
-	{
-		// intentionally blank
-	}
-	else
-	{
-		KeyUp(&in_speed, args[1] );
-		IN_ClearSpeedToggle();
-	}
-}
-void IN_WalkDown( const CCommand &args ) {KeyDown(&in_walk, args[1] );}
-void IN_WalkUp( const CCommand &args ) {KeyUp(&in_walk, args[1] );}
 
 void IN_ReloadDown( const CCommand &args ) {KeyDown(&in_reload, args[1] );}
 void IN_ReloadUp( const CCommand &args ) {KeyUp(&in_reload, args[1] );}
@@ -661,93 +583,11 @@ void IN_GraphDown( const CCommand &args ) {KeyDown(&in_graph, args[1] );}
 void IN_GraphUp( const CCommand &args ) {KeyUp(&in_graph, args[1] );}
 void IN_ZoomDown( const CCommand &args ) {KeyDown(&in_zoom, args[1] );}
 void IN_ZoomUp( const CCommand &args ) {KeyUp(&in_zoom, args[1] );}
-void IN_ZoomInDown( const CCommand &args ) {KeyDown(&in_grenade1, args[1] );}
-void IN_ZoomInUp( const CCommand &args ) {KeyUp(&in_grenade1, args[1] );}
-void IN_ZoomOutDown( const CCommand &args ) {KeyDown(&in_grenade2, args[1] );}
-void IN_ZoomOutUp( const CCommand &args ) {KeyUp(&in_grenade2, args[1] );}
 void IN_Grenade1Up( const CCommand &args ) { KeyUp( &in_grenade1, args[1] ); }
 void IN_Grenade1Down( const CCommand &args ) { KeyDown( &in_grenade1, args[1] ); }
 void IN_Grenade2Up( const CCommand &args ) { KeyUp( &in_grenade2, args[1] ); }
 void IN_Grenade2Down( const CCommand &args ) { KeyDown( &in_grenade2, args[1] ); }
 void IN_XboxStub( const CCommand &args ) { /*do nothing*/ }
-
-#ifdef PORTAL2
-
-#if USE_SLOWTIME
-
-	// Slow-time
-	kbutton_t	in_slowtoggle;
-
-	void IN_SlowTimeUp( const CCommand &args ) { KeyUp( &in_slowtoggle, args[1] ); }
-	void IN_SlowTimeDown( const CCommand &args ) { KeyDown( &in_slowtoggle, args[1] ); }
-
-	static ConCommand startslowtime( "+slowtime", IN_SlowTimeDown );
-	static ConCommand endslowtime( "-slowtime", IN_SlowTimeUp );
-
-#endif // USE_SLOWTIME
-
-kbutton_t	in_remote_view_toggle;
-
-
-static bool g_bRemoteViewKeyWasUp = true;
-
-void IN_RemoteViewUp( const CCommand &args ) 
-{ 
-	g_bRemoteViewKeyWasUp = true;
-	KeyUp( &in_remote_view_toggle, args[1] ); 
-}
-void IN_RemoteViewDown( const CCommand &args ) 
-{
-	if ( g_bRemoteViewKeyWasUp )
-	{
-		g_bRemoteViewKeyWasUp = false;
-		IGameEvent * event = gameeventmanager->CreateEvent( "remote_view_activated" );
-		if ( event )
-		{
-			gameeventmanager->FireEvent( event );
-		}
-	}
-	KeyDown( &in_remote_view_toggle, args[1] ); 
-}
-
-static ConCommand startremoteview( "+remote_view", IN_RemoteViewDown );
-static ConCommand endremoteview( "-remote_view", IN_RemoteViewUp );
-
-extern bool g_bShowGhostedPortals;
-void IN_ShowPortalsUp( const CCommand &args ) { g_bShowGhostedPortals = false; }
-void IN_ShowPortalsDown( const CCommand &args ) { g_bShowGhostedPortals = true; }
-static ConCommand showportals( "+showportals", IN_ShowPortalsDown );
-static ConCommand hideportals( "-showportals", IN_ShowPortalsUp );
-
-kbutton_t	in_coop_ping;
-
-void IN_CoopPingUp( const CCommand &args) { KeyUp( &in_coop_ping, args[1] ); }
-void IN_CoopPingDown( const CCommand &args) { KeyDown( &in_coop_ping, args[1] ); }
-
-static ConCommand presscoopping( "+coop_ping", IN_CoopPingDown );
-static ConCommand unpresscoopping( "-coop_ping", IN_CoopPingUp );
-
-#endif // PORTAL2
-
-#ifdef INFESTED_DLL
-void IN_PrevAbilityUp( const CCommand &args ) { KeyUp( &in_prevability, args[1] ); }
-void IN_PrevAbilityDown( const CCommand &args ) { KeyDown( &in_prevability, args[1] ); }
-void IN_NextAbilityUp( const CCommand &args ) { KeyUp( &in_nextability, args[1] ); }
-void IN_NextAbilityDown( const CCommand &args ) { KeyDown( &in_nextability, args[1] ); }
-void IN_CurrentAbilityUp( const CCommand &args ) { KeyUp( &in_currentability, args[1] ); }
-void IN_CurrentAbilityDown( const CCommand &args ) { KeyDown( &in_currentability, args[1] ); }
-
-void IN_Ability1Up( const CCommand &args ) { KeyUp( &in_ability1, args[1] ); }
-void IN_Ability1Down( const CCommand &args ) { KeyDown( &in_ability1, args[1] ); }
-void IN_Ability2Up( const CCommand &args ) { KeyUp( &in_ability2, args[1] ); }
-void IN_Ability2Down( const CCommand &args ) { KeyDown( &in_ability2, args[1] ); }
-void IN_Ability3Up( const CCommand &args ) { KeyUp( &in_ability3, args[1] ); }
-void IN_Ability3Down( const CCommand &args ) { KeyDown( &in_ability3, args[1] ); }
-void IN_Ability4Up( const CCommand &args ) { KeyUp( &in_ability4, args[1] ); }
-void IN_Ability4Down( const CCommand &args ) { KeyDown( &in_ability4, args[1] ); }
-void IN_Ability5Up( const CCommand &args ) { KeyUp( &in_ability5, args[1] ); }
-void IN_Ability5Down( const CCommand &args ) { KeyDown( &in_ability5, args[1] ); }
-#endif
 
 void IN_AttackDown( const CCommand &args )
 {
@@ -771,89 +611,30 @@ void IN_Cancel( const CCommand &args )
 void IN_Impulse( const CCommand &args )
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
-	in_impulse[ GET_ACTIVE_SPLITSCREEN_SLOT() ] = atoi( args[ 1 ] );
+	in_impulse[ GET_ACTIVE_SPLITSCREEN_SLOT() ] = atoi( args[1] );
 }
-
-#ifdef PANORAMA_ENABLE
-static ConVar scoreboard_use_sf( "scoreboard_use_sf", "0", 0, "Use scaleform scoreboard" );
-#endif
 
 void IN_ScoreDown( const CCommand &args )
 {
-	KeyDown( &in_score, args[ 1 ] );
-
-#ifdef PANORAMA_ENABLE
-
-	if ( GameUI().IsPanoramaEnabled() && !scoreboard_use_sf.GetBool() )
+	KeyDown( &in_score, args[1] );
+	if ( GetViewPortInterface() )
 	{
-		// ignore TAB when end of match is open.
-		if ( !CCSGO_EndOfMatch::GetInstance()->IsOpen() )
-		{
-			if ( CSGameRules() && CSGameRules()->IsPlayingSurvival() )
-			{
-				C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-				if ( pPlayer && pPlayer->IsAlive() )
-				{
-					CBaseCombatWeapon* pCurrentWep = pPlayer->GetActiveWeapon();
-					CBaseCombatWeapon* pTablet = pPlayer->Weapon_OwnsThisType( "weapon_tablet" );
-					if ( pTablet )
-					{
-						if ( pCurrentWep != pTablet )
-						{
-							engine->ClientCmd( "use weapon_tablet" );
-						}
-						else
-						{
-							engine->ExecuteClientCmd( "lastinv" );
-						}
-					}
-				}
-				else
-				{
-					CCSGO_MapOverview *pMap = ( GET_HUDELEMENT( CCSGO_MapOverview ) );
-					if ( pMap )
-						pMap->ShowMapOverview( true );
-				}
-			}
-			else
-			{
-				CCSGO_Scoreboard::GetInstance()->OpenScoreboard();
-			}
-		}
-		
-		// For legacy reasons, +showscores should close the buymenu
-		panorama::DispatchEvent( EventCloseBuyMenu(), nullptr );
+		GetViewPortInterface()->ShowPanel( PANEL_SCOREBOARD, true );
 	}
-#endif
 }
 
 void IN_ScoreUp( const CCommand &args )
 {
-	KeyUp( &in_score, args[ 1 ] );
-
-#ifdef PANORAMA_ENABLE
-	if ( GameUI().IsPanoramaEnabled() && !scoreboard_use_sf.GetBool() )
+	KeyUp( &in_score, args[1] );
+	if ( GetViewPortInterface() )
 	{
-		if ( CSGameRules() && CSGameRules()->IsPlayingSurvival() )
-		{
-			CCSGO_MapOverview *pMap = ( GET_HUDELEMENT( CCSGO_MapOverview ) );
-			if ( pMap && pMap->IsMapOverviewShown() )
-				pMap->ShowMapOverview( false );
-		}
-		else
-		{
-			// ignore TAB when end of match is open.
-			if ( !CCSGO_EndOfMatch::GetInstance()->IsOpen() )
-			{
-				CCSGO_Scoreboard::GetInstance()->CloseScoreboard();
-			}
-		}
+		GetViewPortInterface()->ShowPanel( PANEL_SCOREBOARD, false );
+		GetClientVoiceMgr()->StopSquelchMode();
 	}
-#endif
 }
 
-void IN_LookSpinDown( const CCommand &args ) { KeyDown( &in_lookspin, args[ 1 ] ); }
-void IN_LookSpinUp( const CCommand &args ) { KeyUp( &in_lookspin, args[ 1 ] ); }
+void IN_LookSpinDown( const CCommand &args ) {KeyDown( &in_lookspin, args[1] );}
+void IN_LookSpinUp( const CCommand &args ) {KeyUp( &in_lookspin, args[1] );}
 
 /*
 ============
@@ -864,14 +645,10 @@ Return 1 to allow engine to process the key, otherwise, act on it as needed
 */
 int CInput::KeyEvent( int down, ButtonCode_t code, const char *pszCurrentBinding )
 {
-
 	// Deal with camera intercepting the mouse
-	if ( down && 
-		( ( code == MOUSE_LEFT ) || ( code == MOUSE_RIGHT ) || ( code == MOUSE_MIDDLE ) || ( code == MOUSE_WHEEL_UP ) || ( code == MOUSE_WHEEL_DOWN ) ) )
+	if ( ( code == MOUSE_LEFT ) || ( code == MOUSE_RIGHT ) )
 	{
-		ConVarRef cl_mouseenable( "cl_mouseenable" );
-		ConVarRef cl_mouseenable_buttons( "cl_mouseenable_buttons" );
-		if ( GetPerUser().m_fCameraInterceptingMouse || ( !cl_mouseenable.GetBool() && !cl_mouseenable_buttons.GetBool() ) )
+		if ( GetPerUser().m_fCameraInterceptingMouse )
 			return 0;
 	}
 
@@ -1066,8 +843,7 @@ void CInput::ClampAngles( QAngle& viewangles )
 		viewangles[PITCH] = -cl_pitchup.GetFloat();
 	}
 
-// Don't constrain Roll in Portal because the player can be upside down! -Jeep
-#if !defined( PORTAL )
+#ifndef PORTAL	// Don't constrain Roll in Portal because the player can be upside down! -Jeep
 	if ( viewangles[ROLL] > 50 )
 	{
 		viewangles[ROLL] = 50;
@@ -1101,17 +877,6 @@ void CInput::AdjustAngles ( int nSlot, float frametime )
 	// Retrieve latest view direction from engine
 	engine->GetViewAngles( viewangles );
 
-	// Undo tilting from previous frame
-	viewangles -= GetPerUser().m_angPreviousViewAnglesTilt;
-
-	// Apply tilting effects here (it affects aim)
-	QAngle vecAnglesBeforeTilt = viewangles;
-	GetViewEffects()->CalcTilt();
-	GetViewEffects()->ApplyTilt( viewangles, 1.0f );
-
-	// Remember the tilt delta so we can undo it before applying tilt next frame
-	GetPerUser().m_angPreviousViewAnglesTilt = viewangles - vecAnglesBeforeTilt;
-
 	// Adjust YAW
 	AdjustYaw( nSlot, speed, viewangles );
 
@@ -1143,11 +908,7 @@ void CInput::ComputeSideMove( int nSlot, CUserCmd *cmd )
 	// thirdperson screenspace movement
 	if ( CAM_IsThirdPerson() && thirdperson_screenspace.GetInt() )
 	{
-#ifdef INFESTED_DLL
-		float ideal_yaw = asw_cam_marine_yaw.GetFloat() - 90.0f;
-#else
 		float ideal_yaw = cam_idealyaw.GetFloat();
-#endif
 		float ideal_sin = sin(DEG2RAD(ideal_yaw));
 		float ideal_cos = cos(DEG2RAD(ideal_yaw));
 		
@@ -1210,11 +971,7 @@ void CInput::ComputeForwardMove( int nSlot, CUserCmd *cmd )
 	// thirdperson screenspace movement
 	if ( CAM_IsThirdPerson() && thirdperson_screenspace.GetInt() )
 	{
-#ifdef INFESTED_DLL
-		float ideal_yaw = asw_cam_marine_yaw.GetFloat() - 90.0f;
-#else
 		float ideal_yaw = cam_idealyaw.GetFloat();
-#endif
 		float ideal_sin = sin(DEG2RAD(ideal_yaw));
 		float ideal_cos = cos(DEG2RAD(ideal_yaw));
 		
@@ -1279,12 +1036,7 @@ ControllerMove
 */
 void CInput::ControllerMove( int nSlot, float frametime, CUserCmd *cmd )
 {
-	ConVarRef cl_mouseenable( "cl_mouseenable" );
-
-	if ( (IsPC() || IsPlatformPS3()) && 
-		 cl_mouseenable.GetBool() && 
-		 nSlot == in_forceuser.GetInt() && 
-		 g_pInputSystem->IsDeviceReadingInput( INPUT_DEVICE_KEYBOARD_MOUSE ) )
+	if ( IsPC() && nSlot == in_forceuser.GetInt() )
 	{
 		if ( !GetPerUser( nSlot ).m_fCameraInterceptingMouse && m_fMouseActive )
 		{
@@ -1293,8 +1045,6 @@ void CInput::ControllerMove( int nSlot, float frametime, CUserCmd *cmd )
 	}
 
 	JoyStickMove( frametime, cmd);
-
-	SteamControllerMove( frametime, cmd );
 }
 
 //-----------------------------------------------------------------------------
@@ -1344,64 +1094,26 @@ void CInput::ExtraMouseSample( float frametime, bool active )
 		AdjustAngles ( nSlot, frametime );
 
 		// Determine sideways movement
-		if ( g_pInputSystem->IsDeviceReadingInput( INPUT_DEVICE_KEYBOARD_MOUSE ) )
-			ComputeSideMove( nSlot, cmd );
+		ComputeSideMove( nSlot, cmd );
 
 		// Determine vertical movement
 		ComputeUpwardMove( nSlot, cmd );
 
 		// Determine forward movement
-		if ( g_pInputSystem->IsDeviceReadingInput( INPUT_DEVICE_KEYBOARD_MOUSE ) )
-			ComputeForwardMove( nSlot, cmd );
+		ComputeForwardMove( nSlot, cmd );
 
 		// Scale based on holding speed key or having too fast of a velocity based on client maximum speed.
 		ScaleMovements( cmd );
 
 		// Allow mice and other controllers to add their inputs
 		ControllerMove( nSlot, frametime, cmd );
-
-#ifdef SIXENSE
-			if ( nSlot == in_forceuser.GetInt() )
-			{
-			g_pSixenseInput->SixenseFrame( frametime, cmd ); 
-
-				if( g_pSixenseInput->IsEnabled() )
-				{
-					g_pSixenseInput->SetView( frametime, cmd );
-				}
-			}
-#endif
 	}
 
 	// Retrieve view angles from engine ( could have been set in AdjustAngles above )
 	engine->GetViewAngles( viewangles );
 
-	if ( round_start_reset_duck.GetBool( ) == true )
-	{
-		IN_ClearDuckToggle( );
-		round_start_reset_duck.SetValue( false );
-	}
-	
-	if ( round_start_reset_speed.GetBool( ) == true )
-	{
-		IN_ClearSpeedToggle( );
-		joystick_forced_speed = false;
-		round_start_reset_speed.SetValue( false );
-	}	// Set button and flag bits, don't blow away state
-
-#ifdef SIXENSE
-	if( g_pSixenseInput->IsEnabled() )
-	{
-		// Some buttons were set in SixenseUpdateKeys, so or in any real keypresses
-		cmd->buttons |= GetButtonBits( false );
-	}
-	else
-	{
-		cmd->buttons = GetButtonBits( false );
-	}
-#else
-	cmd->buttons = GetButtonBits( false );
-#endif
+	// Set button and flag bits, don't blow away state
+	cmd->buttons = GetButtonBits( 0 );
 
 	// Use new view angles if alive, otherwise user last angles we stored off.
 	VectorCopy( viewangles, cmd->viewangles );
@@ -1453,15 +1165,13 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 			AdjustAngles ( nSlot, input_sample_frametime );
 
 			// Determine sideways movement
-			if ( g_pInputSystem->IsDeviceReadingInput( INPUT_DEVICE_KEYBOARD_MOUSE ) )
-				ComputeSideMove( nSlot, cmd );
+			ComputeSideMove( nSlot, cmd );
 
 			// Determine vertical movement
 			ComputeUpwardMove( nSlot, cmd );
 
 			// Determine forward movement
-			if ( g_pInputSystem->IsDeviceReadingInput( INPUT_DEVICE_KEYBOARD_MOUSE ) )
-				ComputeForwardMove( nSlot, cmd );
+			ComputeForwardMove( nSlot, cmd );
 
 			// Scale based on holding speed key or having too fast of a velocity based on client maximum
 			//  speed.
@@ -1470,18 +1180,6 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 
 		// Allow mice and other controllers to add their inputs
 		ControllerMove( nSlot, input_sample_frametime, cmd );
-
-#ifdef SIXENSE
-		if ( nSlot == in_forceuser.GetInt() )
-		{
-			g_pSixenseInput->SixenseFrame( input_sample_frametime, cmd ); 
-
-			if( g_pSixenseInput->IsEnabled() )
-			{
-				g_pSixenseInput->SetView( input_sample_frametime, cmd );
-			}
-		}
-#endif
 	}
 	else
 	{
@@ -1511,27 +1209,11 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 		GetPerUser( nSlot ).m_hSelectedWeapon = NULL;
 	}
 
-#ifdef SIXENSE
-	if( g_pSixenseInput->IsEnabled() )
-	{
-		// Some buttons were set in SixenseUpdateKeys, so or in any real keypresses
-		cmd->buttons |= GetButtonBits( true );
-	}
-	else
-	{
-		cmd->buttons = GetButtonBits( true );
-	}
-#else
 	// Set button and flag bits
-	cmd->buttons = GetButtonBits( true );
-#endif
+	cmd->buttons = GetButtonBits( 1 );
 
 	// Using joystick?
-#ifdef SIXENSE
-	if ( g_pInputSystem->IsDeviceReadingInput( INPUT_DEVICE_GAMEPAD ) && ( in_joystick.GetInt() || g_pSixenseInput->IsEnabled() ) )
-#else
-	if ( ( g_pInputSystem->IsDeviceReadingInput( INPUT_DEVICE_GAMEPAD ) && in_joystick.GetInt() ) || g_pInputSystem->MotionControllerActive() || g_pInputSystem->IsSteamControllerActive() )
-#endif
+	if ( in_joystick.GetInt() )
 	{
 		if ( cmd->forwardmove > 0 )
 		{
@@ -1541,6 +1223,16 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 		{
 			cmd->buttons |= IN_BACK;
 		}
+
+		if ( cmd->sidemove > 0.0f )
+		{
+			cmd->buttons |= IN_MOVERIGHT;
+		}
+		else if ( cmd->sidemove < 0.0f )
+		{
+			cmd->buttons |= IN_MOVELEFT;
+		}
+
 	}
 
 	// Use new view angles if alive, otherwise user last angles we stored off.
@@ -1551,15 +1243,7 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 	if ( GetClientMode()->CreateMove( input_sample_frametime, cmd ) )
 	{
 		// Get current view angles after the client mode tweaks with it
-#ifdef SIXENSE
-		// Only set the engine angles if sixense is not enabled. It is done in SixenseInput::SetView otherwise.
-		if( !g_pSixenseInput->IsEnabled() )
-		{
-			engine->SetViewAngles( cmd->viewangles );
-		}
-#else
 		engine->SetViewAngles( cmd->viewangles );
-#endif
 	}
 
 	CheckPaused( cmd );
@@ -1736,10 +1420,11 @@ bool CInput::WriteUsercmdDeltaToBuffer( int nSlot, bf_write *buf, int from, int 
 	Assert( GetPerUser( nSlot ).m_pCommands );
 
 	CUserCmd nullcmd;
-	CUserCmd *f, *t;
-	int startbit;
 
-	startbit = buf->GetNumBitsWritten();
+	CUserCmd *f, *t;
+
+	int startbit = buf->GetNumBitsWritten();
+
 	if ( from == -1 )
 	{
 		f = &nullcmd;
@@ -1776,8 +1461,8 @@ bool CInput::WriteUsercmdDeltaToBuffer( int nSlot, bf_write *buf, int from, int 
 
 	if ( buf->IsOverflowed() )
 	{
-		int endbit;
-		endbit = buf->GetNumBitsWritten();
+		int endbit = buf->GetNumBitsWritten();
+
 		Msg( "WARNING! User command buffer overflow(%i %i), last cmd was %i bits long\n",
 			from, to,  endbit - startbit );
 
@@ -1840,6 +1525,7 @@ static void CalcButtonBits( int nSlot, int& bits, int in_button, int in_ignore, 
 	}
 }
 
+#pragma warning( disable : 4800 )	  //  warning C4800: 'int' : forcing value to bool 'true' or 'false' (performance warning)
 /*
 ============
 GetButtonBits
@@ -1848,13 +1534,12 @@ Returns appropriate button info for keyboard and mouse state
 Set bResetState to 1 to clear old state info
 ============
 */
-int CInput::GetButtonBits( bool bResetState )
+int CInput::GetButtonBits( int bResetState )
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	int nSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
 
 	int bits = 0;
-	
 
 	int ignore = GetPerUser( nSlot ).m_nClearInputState;
 	CalcButtonBits( nSlot, bits, IN_SPEED, ignore, &in_speed, bResetState );
@@ -1879,36 +1564,9 @@ int CInput::GetButtonBits( bool bResetState )
 	CalcButtonBits( nSlot, bits, IN_GRENADE2, ignore, &in_grenade2, bResetState );
 	CalcButtonBits( nSlot, bits, IN_LOOKSPIN, ignore, &in_lookspin, bResetState );
 
-#ifdef PORTAL2
-
-	#if USE_SLOWTIME
-		CalcButtonBits( nSlot, bits, IN_SLOWTIME, ignore, &in_slowtoggle, bResetState );
-	#endif // USE_SLOWTIME
-
-	CalcButtonBits( nSlot, bits, IN_COOP_PING, ignore, &in_coop_ping, bResetState );
-	CalcButtonBits( nSlot, bits, IN_REMOTE_VIEW, ignore, &in_remote_view_toggle, bResetState );
-#endif // PORTAL2
-
-#ifdef INFESTED_DLL
-	CalcButtonBits( nSlot, bits, IN_PREV_ABILITY, ignore, &in_prevability, bResetState );
-	CalcButtonBits( nSlot, bits, IN_NEXT_ABILITY, ignore, &in_nextability, bResetState );
-	CalcButtonBits( nSlot, bits, IN_CURRENT_ABILITY, ignore, &in_currentability, bResetState );
-	CalcButtonBits( nSlot, bits, IN_ABILITY1, ignore, &in_ability1, bResetState );
-	CalcButtonBits( nSlot, bits, IN_ABILITY2, ignore, &in_ability2, bResetState );
-	CalcButtonBits( nSlot, bits, IN_ABILITY3, ignore, &in_ability3, bResetState );
-	CalcButtonBits( nSlot, bits, IN_ABILITY4, ignore, &in_ability4, bResetState );
-	CalcButtonBits( nSlot, bits, IN_ABILITY5, ignore, &in_ability5, bResetState );
-#endif
-
 	if ( KeyState(&in_ducktoggle) )
 	{
 		bits |= IN_DUCK;
-	}
-
-	// dkorus: handle the toggle OR the joystick feature to force a move speed when going slow
-	if ( KeyState(&in_speedtoggle) || joystick_forced_speed )
-	{
-		bits |= IN_SPEED;
 	}
 
 	if ( in_cancel[ nSlot ] )
@@ -2065,35 +1723,15 @@ static ConCommand force_centerview("force_centerview", IN_CenterView_f);
 static ConCommand joyadvancedupdate("joyadvancedupdate", IN_Joystick_Advanced_f, "", FCVAR_CLIENTCMD_CAN_EXECUTE);
 static ConCommand startzoom("+zoom", IN_ZoomDown);
 static ConCommand endzoom("-zoom", IN_ZoomUp);
-static ConCommand startzoomin("+zoom_in", IN_ZoomInDown);
-static ConCommand endzoomin("-zoom_in", IN_ZoomInUp);
-static ConCommand startzoomout("+zoom_out", IN_ZoomOutDown);
-static ConCommand endzoomout("-zoom_out", IN_ZoomOutUp);
 static ConCommand endgrenade1( "-grenade1", IN_Grenade1Up );
 static ConCommand startgrenade1( "+grenade1", IN_Grenade1Down );
 static ConCommand endgrenade2( "-grenade2", IN_Grenade2Up );
 static ConCommand startgrenade2( "+grenade2", IN_Grenade2Down );
 static ConCommand startlookspin("+lookspin", IN_LookSpinDown);
 static ConCommand endlookspin("-lookspin", IN_LookSpinUp);
-static ConCommand toggle_duck( "toggle_duck", IN_DuckToggle );
 
-#ifdef INFESTED_DLL
-static ConCommand endprevability( "-prevability", IN_PrevAbilityUp );
-static ConCommand startprevability( "+prevability", IN_PrevAbilityDown );
-static ConCommand endnextability( "-nextability", IN_NextAbilityUp );
-static ConCommand startnextability( "+nextability", IN_NextAbilityDown );
-static ConCommand endcurrentability( "-currentability", IN_CurrentAbilityUp );
-static ConCommand startcurrentability( "+currentability", IN_CurrentAbilityDown );
-static ConCommand endability1( "-ability1", IN_Ability1Up );
-static ConCommand startability1( "+ability1", IN_Ability1Down );
-static ConCommand endability2( "-ability2", IN_Ability2Up );
-static ConCommand startability2( "+ability2", IN_Ability2Down );
-static ConCommand endability3( "-ability3", IN_Ability3Up );
-static ConCommand startability3( "+ability3", IN_Ability3Down );
-static ConCommand endability4( "-ability4", IN_Ability4Up );
-static ConCommand startability4( "+ability4", IN_Ability4Down );
-static ConCommand endability5( "-ability5", IN_Ability5Up );
-static ConCommand startability5( "+ability5", IN_Ability5Down );
+#if defined( TF_CLIENT_DLL ) || defined(TERROR)
+static ConCommand toggle_duck( "toggle_duck", IN_DuckToggle );
 #endif
 
 // Xbox 360 stub commands
@@ -2107,10 +1745,6 @@ Init_All
 */
 void CInput::Init_All (void)
 {
-	InitMouse( );
-
-	m_hInputContext = engine->GetInputContext( ENGINE_INPUT_CONTEXT_GAME );
-
 	for ( int i = 0; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 	{
 		Assert( !m_PerUser[ i ].m_pCommands );
@@ -2133,12 +1767,10 @@ void CInput::Init_All (void)
 
 	m_fMouseParmsValid	= false;
 	m_fJoystickAdvancedInit = false;
-	m_bControllerMode = !IsPC();
-	m_fAccumulatedMouseMove = 0.0f;
-	m_lastAutoAimValue = 1.0f;
+	m_fHadJoysticks = false;
 
 	// Initialize inputs
-	if ( IsPC() || IsPlatformPS3() )
+	if ( IsPC() )
 	{
 		Init_Mouse ();
 		Init_Keyboard();

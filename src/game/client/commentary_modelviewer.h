@@ -11,26 +11,13 @@
 #pragma once
 #endif
 
-#include <vgui_controls/Frame.h>
+#include <vgui_controls/frame.h>
 #include <game/client/iviewport.h>
-
-// FIXME!!!!!!
-//#include "basemodelpanel.h"
+#include "basemodelpanel.h"
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-
-/*
-// FIXME!!!!!!
-// FIXME!!!!!!
-// FIXME!!!!!!
-
-This should be using the NEW model panels... "CBaseModelPanel" in basemodel_panel.h/.cpp
-Need to comment this out so we can remove the dependence on the old CModelPanel from all but TF.
-This will make it so people don't accidently use it or get confused by its similar structure when
-working with the new class.
-
 class CCommentaryModelPanel : public CModelPanel
 {
 public:
@@ -39,8 +26,6 @@ public:
 	CCommentaryModelPanel( vgui::Panel *parent, const char *name );
 };
 
-*/
-
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -48,7 +33,7 @@ class CCommentaryModelViewer : public vgui::Frame, public IViewPortPanel
 {
 	DECLARE_CLASS_SIMPLE( CCommentaryModelViewer, vgui::Frame );
 public:
-	explicit CCommentaryModelViewer(IViewPort *pViewPort);
+	CCommentaryModelViewer(IViewPort *pViewPort);
 	virtual ~CCommentaryModelViewer();
 
 	virtual void	ApplySchemeSettings( vgui::IScheme *pScheme );
@@ -79,9 +64,7 @@ public:
 
 private:
 	IViewPort				*m_pViewPort;
-
-	// FIXME!!!!!!
-	//CCommentaryModelPanel	*m_pModelPanel;
+	CCommentaryModelPanel	*m_pModelPanel;
 
 	Vector					m_vecResetPos;
 	Vector					m_vecResetAngles;

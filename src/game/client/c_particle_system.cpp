@@ -1,8 +1,8 @@
-//====== Copyright (c) Valve Corporation, All rights reserved. =======
+//====== Copyright � 1996-2005, Valve Corporation, All rights reserved. =======
 //
 // Purpose: 
 //
-//====================================================================
+//=============================================================================
 
 #include "cbase.h"
 #include "particles/particles.h"
@@ -10,7 +10,6 @@
 #include "particles_new.h"
 #include "networkstringtable_clientdll.h"
 #include "tier0/vprof.h"
-#include "tier1/fmtstr.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -24,52 +23,34 @@ class C_ParticleSystem : public C_BaseEntity
 public:
 	DECLARE_CLIENTCLASS();
 
-	C_ParticleSystem( void );
-
-	virtual void PreDataUpdate( DataUpdateType_t updateType );
-	virtual void PostDataUpdate( DataUpdateType_t updateType );
-	virtual void ClientThink( void );
+	void PreDataUpdate( DataUpdateType_t updateType );
+	void PostDataUpdate( DataUpdateType_t updateType );
+	void ClientThink( void );
 
 protected:
-	~C_ParticleSystem( void );
-
 	int			m_iEffectIndex;
-	int			m_nStopType;
 	bool		m_bActive;
 	bool		m_bOldActive;
 	float		m_flStartTime;	// Time at which the effect started
-	char		m_szSnapshotFileName[ MAX_PATH ];
 
 	//server controlled control points (variables in particle effects instead of literal follow points)
 	Vector		m_vServerControlPoints[4];
 	uint8		m_iServerControlPointAssignments[4];
 
 	CUtlReference< CNewParticleEffect > m_pEffect;
-	CParticleSnapshot *m_pSnapshot;
 
 	enum { kMAXCONTROLPOINTS = 63 }; ///< actually one less than the total number of cpoints since 0 is assumed to be me
 
-	// stop types
-	enum 
-	{
-		STOP_NORMAL = 0,
-		STOP_DESTROY_IMMEDIATELY,
-		STOP_PLAY_ENDCAP,
-		NUM_STOP_TYPES
-	};
 	
 	EHANDLE		m_hControlPointEnts[kMAXCONTROLPOINTS];
 	//	SendPropArray3( SENDINFO_ARRAY3(m_iControlPointParents), SendPropInt( SENDINFO_ARRAY(m_iControlPointParents), 3, SPROP_UNSIGNED ) ),
 	unsigned char m_iControlPointParents[kMAXCONTROLPOINTS];
 };
 
-extern void RecvProxy_EffectFlags( const CRecvProxyData *pData, void *pStruct, void *pOut );
-
 IMPLEMENT_CLIENTCLASS(C_ParticleSystem, DT_ParticleSystem, CParticleSystem);
 
 BEGIN_RECV_TABLE_NOBASE( C_ParticleSystem, DT_ParticleSystem )
 	RecvPropVector( RECVINFO_NAME( m_vecNetworkOrigin, m_vecOrigin ) ),
-	RecvPropInt(RECVINFO(m_fEffects), 0, RecvProxy_EffectFlags ),
 	RecvPropEHandle( RECVINFO(m_hOwnerEntity) ),
 	RecvPropInt( RECVINFO_NAME(m_hNetworkMoveParent, moveparent), 0, RecvProxy_IntToMoveParent ),
 	RecvPropInt( RECVINFO( m_iParentAttachment ) ),
@@ -77,36 +58,13 @@ BEGIN_RECV_TABLE_NOBASE( C_ParticleSystem, DT_ParticleSystem )
 
 	RecvPropInt( RECVINFO( m_iEffectIndex ) ),
 	RecvPropBool( RECVINFO( m_bActive ) ),
-	RecvPropInt( RECVINFO( m_nStopType ) ),
 	RecvPropFloat( RECVINFO( m_flStartTime ) ),
-	RecvPropString( RECVINFO( m_szSnapshotFileName ) ),
 	RecvPropArray3( RECVINFO_ARRAY(m_vServerControlPoints), RecvPropVector( RECVINFO( m_vServerControlPoints[0] ) ) ),
 	RecvPropArray3( RECVINFO_ARRAY(m_iServerControlPointAssignments), RecvPropInt( RECVINFO(m_iServerControlPointAssignments[0]))), 
 
 	RecvPropArray3( RECVINFO_ARRAY(m_hControlPointEnts), RecvPropEHandle( RECVINFO( m_hControlPointEnts[0] ) ) ),
 	RecvPropArray3( RECVINFO_ARRAY(m_iControlPointParents), RecvPropInt( RECVINFO(m_iControlPointParents[0]))), 
 END_RECV_TABLE();
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-C_ParticleSystem::C_ParticleSystem( void )
- :	m_pSnapshot( NULL )
-{
-	memset( m_szSnapshotFileName, 0, sizeof( m_szSnapshotFileName ) );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-C_ParticleSystem::~C_ParticleSystem( void )
-{
-	if ( m_pSnapshot )
-	{
-		delete m_pSnapshot;
-		m_pSnapshot = NULL;
-	}
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -129,32 +87,10 @@ void C_ParticleSystem::PostDataUpdate( DataUpdateType_t updateType )
 	// FIXME: Does this play fairly with PVS?
 	if ( updateType == DATA_UPDATE_CREATED )
 	{
-		// TODO: !!HACK HACK HACK!! .PSF files should be loaded/refcounted through the CParticleSystemMgr (ala .PCFs).
-		//       The current code will duplicate a given .PSF file in memory for every info_particle_system that uses it!
-		if ( m_szSnapshotFileName[0] )
-		{
-			m_pSnapshot = new CParticleSnapshot();
-			if ( !m_pSnapshot->Unserialize( CFmtStr( "particles/%s.psf", m_szSnapshotFileName ) ) )
-			{
-				delete m_pSnapshot;
-				m_pSnapshot = NULL;
-			}
-		}
-
 		if ( m_bActive )
 		{
 			// Delayed here so that we don't get invalid abs queries on level init with active particle systems
 			SetNextClientThink( gpGlobals->curtime );
-
-			if ( m_flStartTime == 0 || m_flStartTime + 0.1f > gpGlobals->curtime || m_pEffect.IsValid() == false )
-			{
-				if ( m_pEffect && m_pEffect.IsValid() )
-				{
-					m_pEffect->StopEmission(false, true, false, false);
-					m_pEffect->StartEmission();
-					//m_pEffect->SkipToTime( 0.1f );
-				}
-			}
 		}
 	}
 	else
@@ -168,24 +104,7 @@ void C_ParticleSystem::PostDataUpdate( DataUpdateType_t updateType )
 			}
 			else
 			{
-				switch( m_nStopType )
-				{
-				case STOP_NORMAL:
-					{
-						ParticleProp()->StopEmission();
-					}
-					break;
-				case STOP_DESTROY_IMMEDIATELY:
-					{
-						ParticleProp()->StopEmissionAndDestroyImmediately();
-					}
-					break;
-				case STOP_PLAY_ENDCAP:
-					{
-						ParticleProp()->StopEmission( NULL, false, false, false, true);
-					}
-					break;
-				}
+				ParticleProp()->StopEmission();
 			}
 		}
 
@@ -212,12 +131,7 @@ void C_ParticleSystem::PostDataUpdate( DataUpdateType_t updateType )
 //-----------------------------------------------------------------------------
 void C_ParticleSystem::ClientThink( void )
 {
-	if ( m_bActive && m_pEffect.IsValid() && m_pEffect->IsEmitting() == false )
-	{
-		m_pEffect->Restart(RESTART_RESET_AND_MAKE_SURE_EMITS_HAPPEN);
-	}
-
-	if ( m_bActive && m_pEffect.IsValid() == false )
+	if ( m_bActive )
 	{
 		const char *pszName = GetParticleSystemNameFromIndex( m_iEffectIndex );
 		if ( pszName && pszName[0] )
@@ -258,13 +172,6 @@ void C_ParticleSystem::ClientThink( void )
 					}
 				}
 
-				// Attach our particle snapshot if we have one
-				Assert( m_pSnapshot || !m_szSnapshotFileName[0] ); // m_szSnapshotFileName shouldn't change after the create update
-				if ( m_pSnapshot )
-				{
-					pEffect->SetControlPointSnapshot( 0, m_pSnapshot );
-				}
-
 				// NOTE: What we really want here is to compare our lifetime and that of our children and see if this delta is
 				//		 already past the end of it, denoting that we're finished.  In that case, just destroy us and be done. -- jdw
 
@@ -276,7 +183,7 @@ void C_ParticleSystem::ClientThink( void )
 				if ( flTimeDelta > 0.01f )
 				{
 					VPROF_BUDGET( "C_ParticleSystem::ClientThink SkipToTime", "Particle Simulation" );
-					pEffect->SkipToTime( flTimeDelta );
+					// TERROR: pEffect->SkipToTime( flTimeDelta );
 				}
 			}
 		}
@@ -297,7 +204,7 @@ void StartParticleEffect( const CEffectData &data, int nSplitScreenPlayerSlot /*
 	if ( SuppressingParticleEffects() )
 		return; 
 
-	// Don't crash if we're passed an invalid particle system
+	// TERROR: don't crash if we're passed an invalid particle system
 	if ( data.m_nHitBox == 0 )
 		return;
 
@@ -308,34 +215,54 @@ void StartParticleEffect( const CEffectData &data, int nSplitScreenPlayerSlot /*
 			C_BaseEntity *pEnt = C_BaseEntity::Instance( data.m_hEntity );
 			// commented out assert. dormant entities have their particle system spawns stopped.
 			//Assert( pEnt && !pEnt->IsDormant() );
-			if ( pEnt && ( !pEnt->IsDormant() || ( data.m_fFlags & PARTICLE_DISPATCH_ALLOW_DORMANT ) ) )
+			if ( pEnt && !pEnt->IsDormant() )
 			{
 				if ( data.m_fFlags & PARTICLE_DISPATCH_RESET_PARTICLES )
 				{
 					pEnt->ParticleProp()->StopEmission();
 				}
-
-				CUtlReference<CNewParticleEffect> pEffect = pEnt->ParticleProp()->CreatePrecached( data.m_nHitBox, (ParticleAttachment_t)data.m_nDamageType, data.m_nAttachmentIndex );
-
-				if ( pEffect.IsValid() && pEffect->IsValid() )
+				if ( (ParticleAttachment_t)data.m_nDamageType == PATTACH_CUSTOMORIGIN_FOLLOW )
 				{
-					pEffect->SetDrawOnlyForSplitScreenUser( nSplitScreenPlayerSlot );
-					if ( (ParticleAttachment_t)data.m_nDamageType == PATTACH_CUSTOMORIGIN )
+					Vector vecForward, vecRight, vecUp;
+					AngleVectors( data.m_vAngles, &vecForward, &vecRight, &vecUp );
+					matrix3x4_t matIn, matOut, matWorldTransform;
+					matIn.Init( vecForward, vecRight, vecUp, data.m_vOrigin);
+					MatrixInvert( pEnt->RenderableToWorldTransform(), matWorldTransform );
+					MatrixMultiply ( matWorldTransform, matIn, matOut );
+					CUtlReference<CNewParticleEffect> pEffect ( pEnt->ParticleProp()->CreatePrecached( data.m_nHitBox, (ParticleAttachment_t)data.m_nDamageType, data.m_nAttachmentIndex, data.m_vOrigin, &matOut ) );
+					if ( pEffect.IsValid() && pEffect->IsValid() )
 					{
+						pEffect->SetDrawOnlyForSplitScreenUser( nSplitScreenPlayerSlot );
 						pEffect->SetSortOrigin( data.m_vOrigin );
 						pEffect->SetControlPoint( 0, data.m_vOrigin );
 						pEffect->SetControlPoint( 1, data.m_vStart );
-						Vector vecForward, vecRight, vecUp;
-						AngleVectors( data.m_vAngles, &vecForward, &vecRight, &vecUp );
 						pEffect->SetControlPointOrientation( 0, vecForward, vecRight, vecUp );
+						pEffect->SetControlPointEntity( 0, pEnt );
 					}
-					else if ( data.m_nOtherEntIndex > 0 )
+				}
+				else if ( (ParticleAttachment_t)data.m_nDamageType == PATTACH_WATERWAKE )
+				{
+					CUtlReference<CNewParticleEffect> pEffect( pEnt->ParticleProp()->CreatePrecached( data.m_nHitBox, (ParticleAttachment_t)data.m_nDamageType, data.m_nAttachmentIndex, data.m_vOrigin ) );
+					if ( pEffect.IsValid() && pEffect->IsValid() )
 					{
-						C_BaseEntity *pOtherEnt = ClientEntityList().GetEnt( data.m_nOtherEntIndex );
-					
-						if ( pOtherEnt )
+						pEffect->SetDrawOnlyForSplitScreenUser( nSplitScreenPlayerSlot );
+					}
+				}
+				else
+				{
+					CUtlReference<CNewParticleEffect> pEffect ( pEnt->ParticleProp()->CreatePrecached( data.m_nHitBox, (ParticleAttachment_t)data.m_nDamageType, data.m_nAttachmentIndex ) );
+
+					if ( pEffect.IsValid() && pEffect->IsValid() )
+					{
+						if ( (ParticleAttachment_t)data.m_nDamageType == PATTACH_CUSTOMORIGIN )
 						{
-							pEnt->ParticleProp()->AddControlPoint( pEffect, 1, pOtherEnt, PATTACH_ABSORIGIN_FOLLOW, NULL, Vector( 0, 0, 50 ) );
+							pEffect->SetDrawOnlyForSplitScreenUser( nSplitScreenPlayerSlot );
+							pEffect->SetSortOrigin( data.m_vOrigin );
+							pEffect->SetControlPoint( 0, data.m_vOrigin );
+							pEffect->SetControlPoint( 1, data.m_vStart );
+							Vector vecForward, vecRight, vecUp;
+							AngleVectors( data.m_vAngles, &vecForward, &vecRight, &vecUp );
+							pEffect->SetControlPointOrientation( 0, vecForward, vecRight, vecUp );
 						}
 					}
 				}
@@ -347,20 +274,27 @@ void StartParticleEffect( const CEffectData &data, int nSplitScreenPlayerSlot /*
 		CParticleSystemDefinition *pDef = g_pParticleSystemMgr->FindPrecachedParticleSystem( data.m_nHitBox );
 		if ( pDef )
 		{
-			CUtlReference<CNewParticleEffect> pEffect = CNewParticleEffect::CreateOrAggregate( NULL, pDef, data.m_vOrigin, NULL, nSplitScreenPlayerSlot );
+			CUtlReference<CNewParticleEffect> pEffect ( CNewParticleEffect::CreateOrAggregate( NULL, pDef, data.m_vOrigin, NULL, nSplitScreenPlayerSlot ) );
 			if ( pEffect.IsValid() && pEffect->IsValid() )
 			{
 				pEffect->SetSortOrigin( data.m_vOrigin );
 				pEffect->SetControlPoint( 0, data.m_vOrigin );
 				pEffect->SetControlPoint( 1, data.m_vStart );
 				Vector vecForward, vecRight, vecUp;
-				AngleVectors( data.m_vAngles, &vecForward, &vecRight, &vecUp );
+				if ( data.m_fFlags & PARTICLE_DISPATCH_SWAP_AXES )
+				{
+					AngleVectors( data.m_vAngles, &vecUp, &vecRight, &vecForward );
+				}
+				else
+				{
+					AngleVectors( data.m_vAngles, &vecForward, &vecRight, &vecUp );
+				}
 				pEffect->SetControlPointOrientation( 0, vecForward, vecRight, vecUp );
 			}
 		}
 		else
 		{
-			Warning( "StartParticleEffect:  Failed to find precached particle system for %d!!\n", data.m_nHitBox );
+			Error( "StartParticleEffect:  Failed to find precached particle system for %d!!\n", data.m_nHitBox );
 		}
 	}
 }
@@ -392,29 +326,7 @@ void ParticleEffectStopCallback( const CEffectData &data )
 		C_BaseEntity *pEnt = C_BaseEntity::Instance( data.m_hEntity );
 		if ( pEnt )
 		{
-			if ( data.m_nHitBox > 0 )
-			{
-				if ( pEnt->IsWorld() )
-				{
-					if ( data.m_nHitBox > 0 ) 
-					{
-						CNewParticleEffect::RemoveParticleEffect( data.m_nHitBox );
-					}
-				}
-				else
-				{
-					CParticleSystemDefinition *pDef = g_pParticleSystemMgr->FindPrecachedParticleSystem( data.m_nHitBox );
-
-					if ( pDef )
-					{
-						pEnt->ParticleProp()->StopParticlesNamed( pDef->GetName(), true );
-					}
-				}
-			}
-			else
-			{
-				pEnt->ParticleProp()->StopEmission( NULL, true, true, false, true );
-			}
+			pEnt->ParticleProp()->StopEmission();
 		}
 	}
 }

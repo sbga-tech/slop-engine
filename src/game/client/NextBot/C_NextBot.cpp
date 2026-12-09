@@ -4,7 +4,7 @@
 // Copyright (c) 2005 Turtle Rock Studios, Inc. - All Rights Reserved
 
 #include "cbase.h"
-#include "C_NextBot.h"
+#include "c_nextbot.h"
 #include "debugoverlay_shared.h"
 #include <bitbuf.h>
 #include "viewrender.h"
@@ -14,7 +14,8 @@
 
 #undef NextBot
 
-ConVar NextBotShadowDist( "nb_shadow_dist", "400" );
+ConVar nb_shadow_blobby_dist( "nb_shadow_blobby_dist", "400" );
+ConVar nb_shadow_cull_dist( "nb_shadow_cull_dist", IsX360() ? "800" : "1600" );
 
 //-----------------------------------------------------------------------------
 IMPLEMENT_CLIENTCLASS_DT( C_NextBotCombatCharacter, DT_NextBot, NextBotCombatCharacter )
@@ -72,26 +73,28 @@ void C_NextBotCombatCharacter::UpdateShadowLOD( void )
 	}
 	else
 	{
-#ifdef NEED_SPLITSCREEN_INTEGRATION
 		FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
 		{
 			C_BasePlayer *pl = C_BasePlayer::GetLocalPlayer(hh);
 			if ( pl )
 			{
 				Vector delta = GetAbsOrigin() - C_BasePlayer::GetLocalPlayer(hh)->GetAbsOrigin();
-#else
-		{
-			if ( C_BasePlayer::GetLocalPlayer() )
-			{
-				Vector delta = GetAbsOrigin() - C_BasePlayer::GetLocalPlayer()->GetAbsOrigin();
-#endif
-				if ( delta.IsLengthLessThan( NextBotShadowDist.GetFloat() ) )
+				float flLengthSquared = delta.LengthSqr();
+				float flThreshold1Squared = nb_shadow_blobby_dist.GetFloat();
+				flThreshold1Squared *= flThreshold1Squared;
+				float flThreshold2Squared = nb_shadow_cull_dist.GetFloat();
+				flThreshold2Squared *= flThreshold2Squared;
+				if ( flLengthSquared > flThreshold2Squared )
 				{
-					m_shadowType = SHADOWS_RENDER_TO_TEXTURE_DYNAMIC;
+					m_shadowType = SHADOWS_NONE;
+				}
+				else if ( flLengthSquared > flThreshold1Squared )
+				{
+					m_shadowType = SHADOWS_SIMPLE;
 				}
 				else
 				{
-					m_shadowType = SHADOWS_SIMPLE;
+					m_shadowType = SHADOWS_RENDER_TO_TEXTURE_DYNAMIC;
 				}
 			}
 			else
@@ -177,7 +180,6 @@ void C_NextBotManager::UnRegister( C_NextBotCombatCharacter *bot )
 //-----------------------------------------------------------------------------
 bool C_NextBotManager::SetupInFrustumData( void )
 {
-#ifdef ENABLE_AFTER_INTEGRATION
 	// Done already this frame.
 	if ( IsInFrustumDataValid() )
 		return true;
@@ -237,8 +239,6 @@ bool C_NextBotManager::SetupInFrustumData( void )
 
 	// Mark as setup this frame.
 	m_nInFrustumFrame = gpGlobals->framecount;
-#endif
-
 	return true;
 }
 

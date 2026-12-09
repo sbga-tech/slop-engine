@@ -36,6 +36,9 @@ public:
 	virtual int		GetFrags( int index ) = 0;
 	virtual int		GetTeam( int index ) = 0;
 	virtual int		GetHealth( int index ) = 0;
+
+	// L4D2 method, appended after the last 2019 slot
+	virtual int		GetPlayerScore( int index ) = 0;
 };
 
 extern IGameResources *GameResources( void ); // singelton accessor

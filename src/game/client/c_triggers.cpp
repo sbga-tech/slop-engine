@@ -67,7 +67,6 @@ public:
 	CFastTouchTriggers( C_BaseEntity *pEnt, T *pTriggers ) : m_pEnt( pEnt ), m_pTriggers( pTriggers )
 	{
 		m_pCollide = pEnt->GetCollideable();
-		m_nRequiredTriggerFlags = m_pCollide->GetRequiredTriggerFlags();
 		Assert( m_pCollide );
 
 		Vector vecMins, vecMaxs;
@@ -92,16 +91,14 @@ public:
 		}
 	}
 
-	FORCEINLINE void Check( T *pEntity, bool bIgnoreTriggerSolidFlags )
+	FORCEINLINE void Check( T *pEntity )
 	{
 		// Hmmm.. everything in this list should be a trigger....
 		ICollideable *pTriggerCollideable = pEntity->GetCollideable();
-		int nTriggerSolidFlags = pTriggerCollideable->GetSolidFlags();
-		if ( !bIgnoreTriggerSolidFlags
-			&& m_nRequiredTriggerFlags && ( nTriggerSolidFlags & m_nRequiredTriggerFlags ) == m_nRequiredTriggerFlags )
+		if ( !m_pEnt->CollisionProp()->ShouldTouchTrigger(pTriggerCollideable->GetSolidFlags()) )
 			return;
 
-		if ( nTriggerSolidFlags & FSOLID_USE_TRIGGER_BOUNDS )
+		if ( pTriggerCollideable->GetSolidFlags() & FSOLID_USE_TRIGGER_BOUNDS )
 		{
 			Vector vecTriggerMins, vecTriggerMaxs;
 			pTriggerCollideable->WorldSpaceTriggerBounds( &vecTriggerMins, &vecTriggerMaxs ); 
@@ -124,13 +121,13 @@ public:
 		m_pEnt->PhysicsMarkEntitiesAsTouching( pEntity, tr );
 	}
 
-	FORCEINLINE void Run( bool bIgnoreTriggerSolidFlags = false )
+	FORCEINLINE void Run()
 	{
 		for ( T *trigger = m_pTriggers; trigger ; trigger = trigger->m_pNext )
 		{
 			if ( trigger->IsDormant() )
 				continue;
-			Check( trigger, bIgnoreTriggerSolidFlags );
+			Check( trigger );
 		}
 	}
 
@@ -139,7 +136,6 @@ public:
 private:
 	C_BaseEntity			*m_pEnt;
 	ICollideable			*m_pCollide;
-	uint					m_nRequiredTriggerFlags;
 	T						*m_pTriggers;
 };
 
@@ -158,7 +154,7 @@ void C_TriggerPlayerMovement::UpdatePartitionListEntry()
 		return;
 	}
 
-	::partition->RemoveAndInsert( 
+	partition->RemoveAndInsert( 
 		PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS,  // remove
 		PARTITION_CLIENT_TRIGGER_ENTITIES,  // add
 		CollisionProp()->GetPartitionHandle() );
@@ -179,6 +175,11 @@ void C_TriggerPlayerMovement::StartTouch( C_BaseEntity *pOther )
 	if ( HasSpawnFlags( SF_TRIGGER_AUTO_WALK ) )
 	{
 		pPlayer->ForceButtons( IN_SPEED );
+	}
+
+	if ( HasSpawnFlags( SF_TRIGGER_DISABLE_JUMP) )
+	{
+		pPlayer->DisableButtons( IN_JUMP );
 	}
 
 	// UNDONE: Currently this is the only operation this trigger can do
@@ -204,132 +205,94 @@ void C_TriggerPlayerMovement::EndTouch( C_BaseEntity *pOther )
 		pPlayer->UnforceButtons( IN_SPEED );
 	}
 
+	if ( HasSpawnFlags( SF_TRIGGER_DISABLE_JUMP) )
+	{
+		pPlayer->EnableButtons( IN_JUMP );
+	}
+
 	if ( HasSpawnFlags( SF_TRIGGER_MOVE_AUTODISABLE ) )
 	{
 		pPlayer->m_Local.m_bAllowAutoMovement = true;
 	}
 }
 
-
-IMPLEMENT_CLIENTCLASS_DT( C_BaseVPhysicsTrigger, DT_BaseVPhysicsTrigger, CBaseVPhysicsTrigger )
-	//RecvPropBool	( RECVINFO( m_bDisabled ) )
-END_RECV_TABLE()
-
-
-//////////////////////////////////////////////////////////////////////////
-//
-// Sound operator trigger
-//
-
-class C_TriggerSoundOperator : public C_BaseTrigger
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+class C_FuncPlayerInfectedClip : public C_FuncBrush
 {
+	DECLARE_CLASS( C_FuncPlayerInfectedClip, C_FuncBrush );
 public:
-	DECLARE_CLASS( C_TriggerSoundOperator, C_BaseTrigger );
 	DECLARE_CLIENTCLASS();
 
-	C_TriggerSoundOperator();
-	~C_TriggerSoundOperator();
+	virtual int DrawModel( int flags );
 
-	void StartTouch( C_BaseEntity *pOther );
-	void EndTouch( C_BaseEntity *pOther );
-
-protected:
-	virtual void UpdatePartitionListEntry();
-
-	int m_nSoundOperator;
-	void UpdateSosVar( bool bTouchingNow );
-
-public:
-	C_TriggerSoundOperator	*m_pNext;
+	virtual bool ShouldCollide( int collisionGroup, int contentsMask ) const;
 };
 
-IMPLEMENT_CLIENTCLASS_DT( C_TriggerSoundOperator, DT_TriggerSoundOperator, CTriggerSoundOperator )
-	RecvPropInt( RECVINFO( m_nSoundOperator ) ),
+IMPLEMENT_CLIENTCLASS_DT( C_FuncPlayerInfectedClip, DT_FuncPlayerInfectedClip, CFuncPlayerInfectedClip )
 END_RECV_TABLE()
 
-C_EntityClassList< C_TriggerSoundOperator > g_TriggerSoundOperators;
-template<> C_TriggerSoundOperator *C_EntityClassList<C_TriggerSoundOperator>::m_pClassList = NULL;
 
-C_TriggerSoundOperator::C_TriggerSoundOperator()
+//-----------------------------------------------------------------------------
+// Purpose: Don't draw for friendly players
+//-----------------------------------------------------------------------------
+int C_FuncPlayerInfectedClip::DrawModel( int flags )
 {
-	g_TriggerSoundOperators.Insert( this );
-	m_nSoundOperator = 0;
+	return 0;
 }
 
-C_TriggerSoundOperator::~C_TriggerSoundOperator()
+//-----------------------------------------------------------------------------
+// Purpose: Enemy players collide with us, except in endround
+//-----------------------------------------------------------------------------
+bool C_FuncPlayerInfectedClip::ShouldCollide( int collisionGroup, int contentsMask ) const
 {
-	g_TriggerSoundOperators.Remove( this );
-}
-
-
-static char const * g_szTriggerSoundOperatorVariables[] = {
-	"sosVarCustomVolume1",
-	"sosVarCustomVolume2"
-};
-static bool g_bTriggerSoundOperatorVariablesSet[ Q_ARRAYSIZE( g_szTriggerSoundOperatorVariables ) ] = {
-};
-
-void TouchTriggerSoundOperator( C_BaseEntity *pEntity )
-{
-	CFastTouchTriggers< C_TriggerSoundOperator > helper( pEntity, g_TriggerSoundOperators.m_pClassList );
-	helper.Run( true );
-}
-
-void UntouchAllTriggerSoundOperator( C_BaseEntity *pEntity )
-{
-	for ( int j = 0; j < Q_ARRAYSIZE( g_szTriggerSoundOperatorVariables ); ++ j )
+	if ( collisionGroup == COLLISION_GROUP_PLAYER_MOVEMENT )
 	{
-		if ( g_bTriggerSoundOperatorVariablesSet[ j ] )
-		{
-			g_bTriggerSoundOperatorVariablesSet[ j ] = false;
-			engine->SOSSetOpvarFloat( g_szTriggerSoundOperatorVariables[ j ], 0.0f );
-		}
-	}
-}
-
-
-void C_TriggerSoundOperator::UpdatePartitionListEntry()
-{
-	if ( !m_bClientSidePredicted )
-	{
-		BaseClass::UpdatePartitionListEntry();
-		return;
+		if ( contentsMask & CONTENTS_PZ )
+			return true;
 	}
 
-	::partition->RemoveAndInsert(
-		PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS,  // remove
-		PARTITION_CLIENT_TRIGGER_ENTITIES,  // add
-		CollisionProp()->GetPartitionHandle() );
+	return false;
 }
 
-void C_TriggerSoundOperator::StartTouch( C_BaseEntity *pOther )
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+class C_FuncPlayerGhostInfectedClip : public C_FuncBrush
 {
-	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
-	if ( !pLocalPlayer || ( pOther != pLocalPlayer ) )
-		return;
+	DECLARE_CLASS( C_FuncPlayerGhostInfectedClip, C_FuncBrush );
+public:
+	DECLARE_CLIENTCLASS();
 
-	UpdateSosVar( true );
-}
+	virtual int DrawModel( int flags );
 
-void C_TriggerSoundOperator::EndTouch( C_BaseEntity *pOther )
+	virtual bool ShouldCollide( int collisionGroup, int contentsMask ) const;
+};
+
+IMPLEMENT_CLIENTCLASS_DT( C_FuncPlayerGhostInfectedClip, DT_FuncPlayerGhostInfectedClip, CFuncPlayerGhostInfectedClip )
+END_RECV_TABLE()
+
+
+//-----------------------------------------------------------------------------
+// Purpose: Don't draw for friendly players
+//-----------------------------------------------------------------------------
+int C_FuncPlayerGhostInfectedClip::DrawModel( int flags )
 {
-	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
-	if ( !pLocalPlayer || ( pOther != pLocalPlayer ) )
-		return;
-
-	UpdateSosVar( false );
+	return 0;
 }
 
-void C_TriggerSoundOperator::UpdateSosVar( bool bTouchingNow )
+//-----------------------------------------------------------------------------
+// Purpose: Enemy players collide with us, except in endround
+//-----------------------------------------------------------------------------
+bool C_FuncPlayerGhostInfectedClip::ShouldCollide( int collisionGroup, int contentsMask ) const
 {
-	int nVar = 0;
-	if ( ( m_nSoundOperator >= 0 )
-		&& ( m_nSoundOperator < Q_ARRAYSIZE( g_szTriggerSoundOperatorVariables ) ) )
-		nVar = m_nSoundOperator;
-	char const *szVar = g_szTriggerSoundOperatorVariables[ nVar ];
-	g_bTriggerSoundOperatorVariablesSet[ nVar ] = bTouchingNow;
-	engine->SOSSetOpvarFloat( szVar, bTouchingNow ? 1.0f : 0.0f );
+	if ( collisionGroup == COLLISION_GROUP_PLAYER_MOVEMENT )
+	{
+		if ( contentsMask & CONTENTS_GHOST )
+			return true;
+	}
+
+	return false;
 }
-
-
 

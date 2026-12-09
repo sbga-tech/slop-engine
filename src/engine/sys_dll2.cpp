@@ -777,8 +777,14 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 	// Set up the engineparms_t which contains global information about the mod
 	host_parms.basedir = const_cast<char*>( info.m_pBaseDirectory );
 
-	// Copy off all the startup info
+	// Copy off all the startup info. The launcher's mod and game names point into the command line
+	// (CommandLine()->ParmValue), which later AppendParm/RemoveParm calls rebuild, so keep our own copies.
 	m_StartupInfo = info;
+	static char s_szInitialMod[MAX_PATH], s_szInitialGame[MAX_PATH];
+	V_strncpy( s_szInitialMod, info.m_pInitialMod ? info.m_pInitialMod : "", sizeof( s_szInitialMod ) );
+	V_strncpy( s_szInitialGame, info.m_pInitialGame ? info.m_pInitialGame : "", sizeof( s_szInitialGame ) );
+	m_StartupInfo.m_pInitialMod = s_szInitialMod;
+	m_StartupInfo.m_pInitialGame = s_szInitialGame;
 
 #if defined( _PS3 ) && !defined( NO_STEAM )
 	{
@@ -857,6 +863,7 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 		g_pFullFileSystem->AddSearchPath( "lowviolence", "COMPAT:GAME", PATH_ADD_TO_HEAD );
 	}
 
+#ifdef ENABLE_PURE_SERVER
 	// Enable file tracking - client always does this in case it connects to a pure server.
 	// server only does this if sv_pure is set
 	if ( IsPC() )
@@ -878,6 +885,10 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 		}
 		modinfo->deleteThis();
 	}
+#else
+	// Pure-server file verification is compiled out (ENABLE_PURE_SERVER), so nothing needs file hashes.
+	g_pFileSystem->EnableWhitelistFileTracking( false, false, false );
+#endif
 
 	//
 	// Configure breakpad
@@ -2940,12 +2951,14 @@ bool CDedicatedServerAPI::ModInit( ModInfo_t &info )
 
 	// Set up the engineparms_t which contains global information about the mod
 	host_parms.basedir = const_cast<char*>(info.m_pBaseDirectory);
-	host_parms.mod = const_cast<char*>(GetModDirFromPath(info.m_pInitialMod));
-	host_parms.game = const_cast<char*>(info.m_pInitialGame);
+	// The mod and game names may point into the command line, which later AppendParm/RemoveParm calls rebuild
+	host_parms.mod = COM_StringCopy( GetModDirFromPath( info.m_pInitialMod ) );
+	host_parms.game = COM_StringCopy( info.m_pInitialGame );
 
 	g_bTextMode = info.m_bTextMode;
 
 	TRACEINIT( COM_InitFilesystem( info.m_pInitialMod ), COM_ShutdownFileSystem() );
+#ifdef ENABLE_PURE_SERVER
 	// set this up as early as possible, if the server isn't going to run pure, stop CRCing bits as we load them
 	// this happens even before the ConCommand's are processed, but we need to be sure to either CRC every file
 	// that is loaded, or not bother doing any
@@ -2976,6 +2989,10 @@ bool CDedicatedServerAPI::ModInit( ModInfo_t &info )
 	}
 	else
 		g_pFullFileSystem->EnableWhitelistFileTracking( false, false, false );
+#else
+	// Pure-server file verification is compiled out (ENABLE_PURE_SERVER), so nothing needs file or VPK hashes.
+	g_pFullFileSystem->EnableWhitelistFileTracking( false, false, false );
+#endif
 
 	materials->ModInit();
 

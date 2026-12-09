@@ -2,7 +2,6 @@
 #pragma once
 
 #include "materialsystem/imaterialsystem.h"
-#include "shaderapi/ishadershadow.h"
 #include "shaderapi/scene_constants_dx12.h"
 #include "tier1/utlstringtoken.h"
 #include <dxgiformat.h>
@@ -37,13 +36,41 @@ enum class DepthAccessDX12 : uint8
 	ReadOnlyDepthStencil,
 };
 
+// Stencil states cross the module boundary in this payload, so they carry the DX12 host's numbering rather than the
+// shaderapi enums: 2019's public ishaderapi.h and our internal ishadershadow.h give the same operations different
+// enumerator values (and some client files see the public header). 0 = NEVER..ALWAYS, 0 = KEEP..DECREMENT_WRAP;
+// shaderapidx12 converts them to D3D12 by adding one.
+enum class StencilCompareDX12 : uint8
+{
+	Never = 0,
+	Less,
+	Equal,
+	LessEqual,
+	Greater,
+	NotEqual,
+	GreaterEqual,
+	Always,
+};
+
+enum class StencilOpDX12 : uint8
+{
+	Keep = 0,
+	Zero,
+	Replace,
+	IncrementClamp,
+	DecrementClamp,
+	Invert,
+	IncrementWrap,
+	DecrementWrap,
+};
+
 struct StencilStateDX12
 {
 	bool enable = false;
-	ShaderStencilFunc_t comparison = SHADER_STENCILFUNC_ALWAYS;
-	ShaderStencilOp_t fail = SHADER_STENCILOP_KEEP;
-	ShaderStencilOp_t depthFail = SHADER_STENCILOP_KEEP;
-	ShaderStencilOp_t pass = SHADER_STENCILOP_KEEP;
+	StencilCompareDX12 comparison = StencilCompareDX12::Always;
+	StencilOpDX12 fail = StencilOpDX12::Keep;
+	StencilOpDX12 depthFail = StencilOpDX12::Keep;
+	StencilOpDX12 pass = StencilOpDX12::Keep;
 	uint8 reference = 0;
 	uint8 testMask = 0xff;
 	uint8 writeMask = 0xff;

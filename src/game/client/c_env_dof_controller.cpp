@@ -18,7 +18,7 @@ extern float g_flDOFFarBlurDepth;
 extern float g_flDOFNearBlurRadius;
 extern float g_flDOFFarBlurRadius;
 
-EHANDLE g_hDOFControllerInUse = INVALID_EHANDLE;
+EHANDLE g_hDOFControllerInUse = NULL;
 
 //-----------------------------------------------------------------------------
 // Purpose: 

@@ -35,9 +35,8 @@ BEGIN_NETWORK_TABLE_NOBASE( CFogController, DT_FogController )
 	RecvPropFloat( RECVINFO( m_fog.lerptime ) ),
 	RecvPropFloat( RECVINFO( m_fog.duration ) ),
 	RecvPropFloat( RECVINFO( m_fog.HDRColorScale ) ),
-
-	RecvPropFloat( RECVINFO( m_fog.ZoomFogScale ) ),
-	
+	RecvPropFloat( RECVINFO( m_fog.skyboxFogFactor ) ),
+	RecvPropFloat( RECVINFO( m_fog.skyboxFogFactorLerpTo ) ),
 END_NETWORK_TABLE()
 
 //-----------------------------------------------------------------------------

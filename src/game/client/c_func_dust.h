@@ -38,7 +38,7 @@ public:
 class CDustEffect : public CParticleEffect
 {
 public:
-	explicit CDustEffect( const char *pDebugName ) : CParticleEffect( pDebugName ) {}
+	CDustEffect( const char *pDebugName ) : CParticleEffect( pDebugName ) {}
 
 	virtual void RenderParticles( CParticleRenderIterator *pIterator );
 	virtual void SimulateParticles( CParticleSimulateIterator *pIterator );
@@ -90,7 +90,7 @@ public:
 	int				m_DistMax;
 
 	float			m_FallSpeed;	// extra 'gravity'
-	bool			m_bAffectedByWind;
+
 
 public:
 

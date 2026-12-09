@@ -3,7 +3,6 @@
 // Purpose: 
 //
 //=============================================================================
-#include "glow_outline_effect.h"
 
 #ifndef C_PROPS_H
 #define C_PROPS_H
@@ -13,8 +12,9 @@
 
 #include "c_breakableprop.h"
 #include "props_shared.h"
-#include "c_physicsprop.h"
-#include "c_physbox.h"
+
+#define CDynamicProp C_DynamicProp
+class C_TerrorPlayer;
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -29,17 +29,11 @@ public:
 	C_DynamicProp( void );
 	~C_DynamicProp( void );
 
-	virtual void	ClientThink( void );
-	virtual void OnDataChanged( DataUpdateType_t type );
-
 	void GetRenderBounds( Vector& theMins, Vector& theMaxs );
 	unsigned int ComputeClientSideAnimationFlags();
 	bool TestBoneFollowers( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr );
 	bool TestCollision( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr );
-
-	void ForceTurnOffGlow( void );
-	void UpdateGlow( void );
-	CGlowObject m_GlowObject;
+	virtual void OnDataChanged( DataUpdateType_t nUpdateType );
 
 private:
 	C_DynamicProp( const C_DynamicProp & );
@@ -48,16 +42,10 @@ private:
 	int		m_iCachedFrameCount;
 	Vector	m_vecCachedRenderMins;
 	Vector	m_vecCachedRenderMaxs;
-
-	float		m_flGlowMaxDist;
-	bool		m_bShouldGlow;
-	color32		m_clrGlow;
-	int			m_nGlowStyle;
 };
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
+
+//--------------------------------------------------------------------------------------------------------
 class C_BasePropDoor : public C_DynamicProp
 {
 	DECLARE_CLASS( C_BasePropDoor, C_DynamicProp );
@@ -70,83 +58,142 @@ public:
 
 	virtual void OnDataChanged( DataUpdateType_t type );
 	virtual void PostDataUpdate( DataUpdateType_t updateType );
-
+	virtual int	ObjectCaps( void );
 	virtual bool TestCollision( const Ray_t &ray, unsigned int mask, trace_t& trace );
+	virtual unsigned int PhysicsSolidMaskForEntity( void ) const
+	{
+		return BaseClass::PhysicsSolidMaskForEntity() | CONTENTS_IGNORE_GHOSTS;
+	}
+
+	virtual char *GetIDString( void );
+	virtual bool InSameTeam( C_BaseEntity *other );
+	virtual wchar_t *GetUseString( CBaseEntity *pActivator );
+	virtual bool IsAbleToGlow( void ) { return false; }
+
+	inline bool IsDoorOpen( void ) const;
+	inline bool IsDoorAjar( void ) const;
+	inline bool IsDoorOpening( void ) const;
+	inline bool IsDoorClosed( void ) const;
+	inline bool IsDoorClosing( void ) const;
+	inline bool IsDoorLocked( void ) const;
+
+	enum DoorInteractionType
+	{
+		OPEN_DOOR	= 1,
+		CLOSE_DOOR	= 2,
+		LOCK_DOOR	= 4,
+		UNLOCK_DOOR	= 8,
+	};
+	virtual int GetAvailableInteractions( C_TerrorPlayer *player );
 
 private:
 	C_BasePropDoor( const C_BasePropDoor & );
+
+protected:
+	enum DoorState_t
+	{
+		DOOR_STATE_CLOSED = 0,
+		DOOR_STATE_OPENING,
+		DOOR_STATE_OPEN,
+		DOOR_STATE_CLOSING,
+		DOOR_STATE_AJAR,
+	};
+
+	DoorState_t m_eDoorState;	// Holds whether the door is open, closed, opening, or closing.
+
+	int m_spawnflags;
 	bool m_modelChanged;
+	bool m_bLocked;
+	bool m_isRescueDoor;
+	CNetworkHandle( C_BasePropDoor, m_hMaster );
 };
 
 
-// ------------------------------------------------------------------------------------------ //
-// Special version of func_physbox.
-// ------------------------------------------------------------------------------------------ //
-class C_PhysBoxMultiplayer : public C_PhysBox, public IMultiplayerPhysics
+//--------------------------------------------------------------------------------------------------------
+class C_PropDoorRotatingCheckpoint : public C_BasePropDoor
 {
+	DECLARE_CLASS( C_PropDoorRotatingCheckpoint, C_BasePropDoor );
 public:
-	DECLARE_CLASS( C_PhysBoxMultiplayer, C_PhysBox );
+	DECLARE_CLIENTCLASS();
 
-	virtual int GetMultiplayerPhysicsMode()
+	// constructor, destructor
+	C_PropDoorRotatingCheckpoint( void )
 	{
-		return m_iPhysicsMode;
+		m_createdCrossbar = false;
+		m_crossbarBoneIndex = -1;
 	}
 
-	virtual float GetMass()
-	{
-		return m_fMass;
-	}
+	virtual ~C_PropDoorRotatingCheckpoint( void ) {}
 
-	virtual bool IsAsleep()
+	virtual bool InSameTeam( C_BaseEntity *other )
 	{
-		Assert( 0 );
 		return true;
 	}
 
-	CNetworkVar( int, m_iPhysicsMode );	// One of the PHYSICS_MULTIPLAYER_ defines.	
-	CNetworkVar( float, m_fMass );
+	virtual wchar_t *GetUseString( CBaseEntity *pActivator );
+	virtual void PostDataUpdate( DataUpdateType_t updateType );
+	virtual CStudioHdr *OnNewModel( void );
+	virtual void UpdateClientSideAnimation( void );
 
-	DECLARE_CLIENTCLASS();
+	virtual bool IsExitDoor( void ) const
+	{
+		return m_hasUnlockSequence;
+	}
+	virtual bool IsAbleToGlow( void ) { return !IsExitDoor(); }
+
+	virtual int GetAvailableInteractions( C_TerrorPlayer *player );
+
+	virtual UsePriorityType GetUsePriority( C_BaseEntity *pActivator )
+	{
+		// A checkpoint door that is open is a high priority use item, since there can
+		// exist a crucial need to close the door. We don't want other high priority
+		// items (incapped survivors) preventing that.
+		if ( IsDoorOpen() )
+			return USE_PRIORITY_HIGH;
+
+		return USE_PRIORITY_LOW;
+	}
+
+private:
+	C_PropDoorRotatingCheckpoint( const C_PropDoorRotatingCheckpoint & );
+
+	Vector m_startingBonePos;
+	QAngle m_startingBoneAngles;
+	bool m_hasUnlockSequence;
+	char m_crossbarModelName[256];
+	int m_crossbarBoneIndex;
+	Vector m_crossbarBonePosition;
+	Vector m_crossbarBoneVelocity;
+	float m_crossbarBoneTime;
+	bool m_firstTimeInitDone;
+	bool m_createdCrossbar;
 };
 
-class C_PhysicsPropMultiplayer : public C_PhysicsProp, public IMultiplayerPhysics
+
+//--------------------------------------------------------------------------------------------------------
+bool C_BasePropDoor::IsDoorOpen( void ) const
 {
-	DECLARE_CLASS( C_PhysicsPropMultiplayer, C_PhysicsProp );
+	return m_eDoorState == DOOR_STATE_OPEN;
+}
 
-	virtual int GetMultiplayerPhysicsMode()
-	{
-		Assert( m_iPhysicsMode != PHYSICS_MULTIPLAYER_CLIENTSIDE );
-		Assert( m_iPhysicsMode != PHYSICS_MULTIPLAYER_AUTODETECT );
-		return m_iPhysicsMode;
-	}
+bool C_BasePropDoor::IsDoorAjar( void ) const
+{
+	return ( m_eDoorState == DOOR_STATE_AJAR );
+}
 
-	virtual float GetMass()
-	{
-		return m_fMass;
-	}
+bool C_BasePropDoor::IsDoorOpening( void ) const
+{
+	return m_eDoorState == DOOR_STATE_OPENING;
+}
 
-	virtual bool IsAsleep()
-	{
-		return !m_bAwake;
-	}
+bool C_BasePropDoor::IsDoorClosed( void ) const
+{
+	return m_eDoorState == DOOR_STATE_CLOSED;
+}
 
-	virtual void ComputeWorldSpaceSurroundingBox( Vector *mins, Vector *maxs )
-	{
-		Assert( mins != NULL && maxs != NULL );
-		if ( !mins || !maxs )
-			return;
-
-		// Take our saved collision bounds, and transform into world space
-		TransformAABB( EntityToWorldTransform(), m_collisionMins, m_collisionMaxs, *mins, *maxs );
-	}
-
-	CNetworkVar( int, m_iPhysicsMode );	// One of the PHYSICS_MULTIPLAYER_ defines.	
-	CNetworkVar( float, m_fMass );
-	CNetworkVector( m_collisionMins );
-	CNetworkVector( m_collisionMaxs );
-
-	DECLARE_CLIENTCLASS();
-};
-
+bool C_BasePropDoor::IsDoorClosing( void ) const
+{
+	return m_eDoorState == DOOR_STATE_CLOSING;
+}
 
 #endif // C_PROPS_H

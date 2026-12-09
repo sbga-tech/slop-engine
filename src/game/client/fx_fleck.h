@@ -43,7 +43,7 @@ class CFleckParticles : public CSimpleEmitter
 {
 public:
 
-	explicit 				CFleckParticles( const char *pDebugName );
+							CFleckParticles( const char *pDebugName );
 							~CFleckParticles();
 	static CSmartPtr<CFleckParticles> Create( const char *pDebugName, const Vector &vCenter, const Vector &extents );
 

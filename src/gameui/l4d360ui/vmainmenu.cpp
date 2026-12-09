@@ -6,6 +6,7 @@
 
 #include "vmainmenu.h"
 #include "engineinterface.h"
+#include "matchmaking/mm_helpers.h"
 #include "vfooterpanel.h"
 #include "vhybridbutton.h"
 #include "vflyoutmenu.h"
@@ -1175,6 +1176,19 @@ void MainMenu::OnOpen()
 		connect_lobby.SetValue( "" );
 	}
 
+	// 2019's engine defers a command-line "+connect" until networking is up and leaves it to the front end to
+	// re-issue (CS:GO's base panel did), so queue it once, the first time the main menu opens; the command buffer
+	// runs it inside the frame loop, after net_time has started.
+	static bool s_bCommandLineConnectChecked = false;
+	if ( IsPC() && !s_bCommandLineConnectChecked )
+	{
+		s_bCommandLineConnectChecked = true;
+		if ( char const *szConnectAdr = CommandLine()->ParmValue( "+connect" ) )
+		{
+			engine->ClientCmd_Unrestricted( CFmtStr( "connect %s\n", szConnectAdr ) );
+		}
+	}
+
 	BaseClass::OnOpen();
 
 	SetFooterState();
@@ -1349,7 +1363,7 @@ void MainMenu::ApplySchemeSettings( IScheme *pScheme )
 			AssertMsg( false, "This branch run on a PC build without IS_WINDOWS_PC defined." );
 #endif
 
-			int32 availableBytes, totalBytes = 0;
+			uint64 availableBytes, totalBytes = 0;
 			if ( pRemoteStorage && pRemoteStorage->GetQuota( &totalBytes, &availableBytes ) )
 			{
 				if ( totalBytes > 0 )
@@ -1527,7 +1541,7 @@ void MainMenu::OnPlayerSeenBlogPost()
 			{
 				TitleData2 td2( *pTD2 );
 				td2.uiBlogPostSeenVersion = m_uiNewBlogPostVersion;
-				pPlayer->UpdatePlayerTitleData( 1, &td2.uiBlogPostSeenVersion, offsetof( TitleData2, uiBlogPostSeenVersion ), sizeof( td2.uiBlogPostSeenVersion ) );
+				pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.BLOGPOST.SEENVERSION" ), &td2.uiBlogPostSeenVersion, sizeof( td2.uiBlogPostSeenVersion ) );
 			}
 		}
 	}
@@ -1647,7 +1661,7 @@ void MainMenu::OnDeferredCommand( const char *lpszCommand )
 #ifndef _X360
 CON_COMMAND( openserverbrowser, "Opens server browser" )
 {
-	bool isSteam = IsPC() && steamapicontext->SteamFriends() && steamapicontext->SteamUtils();
+	bool isSteam = IsPC() && SteamFriends() && SteamUtils();
 	if ( isSteam )
 	{
 		// show the server browser

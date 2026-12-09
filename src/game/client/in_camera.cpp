@@ -11,14 +11,10 @@
 #include "kbutton.h"
 #include "input.h"
 
-#ifdef PORTAL2
-	#include "c_portal_player.h"
-	#include "portal_shareddefs.h"
-#endif
-
-#include <vgui/IInput.h>
-#include "vgui_controls/Controls.h"
+#include <vgui/iinput.h>
+#include "vgui_controls/controls.h"
 #include "tier0/vprof.h"
+#include "terrorgamerules.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -42,12 +38,10 @@ static Vector CAM_HULL_MAX( CAM_HULL_OFFSET, CAM_HULL_OFFSET, CAM_HULL_OFFSET);
 static ConVar cam_snapto( "cam_snapto", "0", FCVAR_ARCHIVE );	 // snap to thirdperson view
 static ConVar cam_ideallag( "cam_ideallag", "4.0", FCVAR_ARCHIVE, "Amount of lag used when matching offset to ideal angles in thirdperson view" );
 static ConVar cam_idealdelta( "cam_idealdelta", "4.0", FCVAR_ARCHIVE, "Controls the speed when matching offset to ideal angles in thirdperson view" );
-ConVar cam_idealyaw( "cam_idealyaw", "0", FCVAR_ARCHIVE | FCVAR_SERVER_CAN_EXECUTE );	 // thirdperson yaw
-ConVar cam_idealpitch( "cam_idealpitch", "0", FCVAR_ARCHIVE | FCVAR_SERVER_CAN_EXECUTE );	 // thirperson pitch
-ConVar cam_idealdist( "cam_idealdist", "150", FCVAR_ARCHIVE | FCVAR_SERVER_CAN_EXECUTE );	 // thirdperson distance
-ConVar cam_idealdistright( "cam_idealdistright", "0", FCVAR_ARCHIVE | FCVAR_SERVER_CAN_EXECUTE );	 // thirdperson distance right;
-ConVar cam_idealdistup( "cam_idealdistup", "0", FCVAR_ARCHIVE | FCVAR_SERVER_CAN_EXECUTE );	 // thirdperson distance up;
-static ConVar cam_collision( "cam_collision", "1", FCVAR_ARCHIVE | FCVAR_SERVER_CAN_EXECUTE, "When in thirdperson and cam_collision is set to 1, an attempt is made to keep the camera from passing though walls." );
+ConVar cam_idealyaw( "cam_idealyaw", "0", FCVAR_ARCHIVE );	 // thirdperson yaw
+ConVar cam_idealpitch( "cam_idealpitch", "0", FCVAR_ARCHIVE );	 // thirperson pitch
+ConVar cam_idealdist( "cam_idealdist", "150", FCVAR_ARCHIVE );	 // thirdperson distance
+static ConVar cam_collision( "cam_collision", "1", FCVAR_ARCHIVE, "When in thirdperson and cam_collision is set to 1, an attempt is made to keep the camera from passing though walls." );
 static ConVar cam_showangles( "cam_showangles", "0", FCVAR_CHEAT, "When in thirdperson, print viewangles/idealangles/cameraoffsets to the console." );
 static ConVar c_maxpitch( "c_maxpitch", "90", FCVAR_ARCHIVE );
 static ConVar c_minpitch( "c_minpitch", "0", FCVAR_ARCHIVE );
@@ -68,7 +62,25 @@ static kbutton_t cam_in, cam_out; // -- "cam_move" is unused
 
 extern const ConVar *sv_cheats;
 extern ConVar in_forceuser;
-extern ConVar sv_allow_thirdperson;
+
+int Get_cam_collision()
+{
+	static int iDefValue = atoi( cam_collision.GetDefault() );
+	return CTerrorGameRules::HasPlayerControlledZombies() ? iDefValue : cam_collision.GetInt();
+}
+
+bool Get_c_thirdpersonshoulder()
+{
+	static bool bDefValue = false;
+	return CTerrorGameRules::HasPlayerControlledZombies() ? bDefValue : c_thirdpersonshoulder.GetBool();
+}
+
+float Get_c_thirdpersonshoulderdist()
+{
+	static float fDefValue = atof( c_thirdpersonshoulderdist.GetDefault() );
+	return CTerrorGameRules::HasPlayerControlledZombies() ? fDefValue : c_thirdpersonshoulderdist.GetFloat();
+}
+
 
 CON_COMMAND_F( cam_command, "Tells camera to change modes", FCVAR_CHEAT )
 {
@@ -83,7 +95,7 @@ CON_COMMAND_F( cam_command, "Tells camera to change modes", FCVAR_CHEAT )
 // ==============================
 // CAM_ToThirdPerson
 // ==============================
-void CAM_ToThirdPerson(void)
+void Cmd_CAM_ToThirdPerson(void)
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	input->CAM_ToThirdPerson();
@@ -109,9 +121,9 @@ void CAM_ToThirdPerson_MayaMode(void)
 }
 
 // ==============================
-// CAM_ToFirstPerson
+// Cmd_CAM_ToFirstPerson
 // ==============================
-void CAM_ToFirstPerson(void) 
+void Cmd_CAM_ToFirstPerson(void) 
 { 
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	input->CAM_ToFirstPerson();
@@ -122,6 +134,7 @@ void CAM_ToFirstPerson(void)
 	{
 		localPlayer->ThirdPersonSwitch( false );
 	}
+
 	c_thirdpersonshoulder.SetValue( false );
 	cam_idealdist.SetValue( cam_idealdist.GetDefault() );
 }
@@ -132,17 +145,18 @@ CAM_ToThirdPersonShoulder
 
 ==============================
 */
-void CAM_ToThirdPersonShoulder(void)
+void Cmd_CAM_ToThirdPersonShoulder(void)
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	input->CAM_ToThirdPersonShoulder();
+
 }
 
 void CInput::CAM_ToThirdPersonShoulder()
 {
 	PerUserInput_t &user = GetPerUser();
 
-	if( c_thirdpersonshoulder.GetBool() )
+	if( Get_c_thirdpersonshoulder() )
 	{
 		user.m_nCamCommand = 2; // CAM_COMMAND_TOFIRSTPERSON
 		c_thirdpersonshoulder.SetValue( false );
@@ -152,70 +166,14 @@ void CInput::CAM_ToThirdPersonShoulder()
 	{
 		user.m_nCamCommand = 1; // CAM_COMMAND_TOTHIRDPERSON
 		c_thirdpersonshoulder.SetValue( true );
-		cam_idealdist.SetValue( c_thirdpersonshoulderdist.GetFloat() );
+		cam_idealdist.SetValue( Get_c_thirdpersonshoulderdist() );
 	}
-}
-
-/*
-==============================
-CAM_ToThirdPersonOverview
-
-==============================
-*/
-void CAM_ToThirdPersonOverview(void)
-{
-	ASSERT_LOCAL_PLAYER_RESOLVABLE();
-	input->CAM_ToThirdPersonOverview();
-}
-
-void CInput::CAM_ToThirdPersonOverview()
-{
-// 	PerUserInput_t &user = GetPerUser();
-// 
-// 	if( c_thirdpersonshoulder.GetBool() )
-// 	{
-// 		user.m_nCamCommand = 2; // CAM_COMMAND_TOFIRSTPERSON
-// 		c_thirdpersonshoulder.SetValue( false );
-// 		cam_idealdist.SetValue( cam_idealdist.GetDefault() );
-// 	}
-// 	else
-// 	{
-// 		user.m_nCamCommand = 1; // CAM_COMMAND_TOTHIRDPERSON
-// 		c_thirdpersonshoulder.SetValue( true );
-// 		cam_idealdist.SetValue( c_thirdpersonshoulderdist.GetFloat() );
-// 	}
-
-	//m_CameraIsThirdPersonOverview
-
-	ASSERT_LOCAL_PLAYER_RESOLVABLE();
-	PerUserInput_t &user = GetPerUser();
-	if ( !user.m_fCameraInThirdPerson )
-	{
-		user.m_fCameraInThirdPerson = true;
-		C_BaseEntity::UpdateVisibilityAllEntities();
-	}
-	user.m_CameraIsThirdPersonOverview = true;
-	user.m_nCamCommand = 0;
-}
-
-bool CInput::CAM_IsThirdPersonOverview( int nSlot /*=-1*/ )
-{
-	if ( !g_bEngineIsHLTV )
-		return false;
-
-	if ( nSlot == -1 )
-	{
-		ASSERT_LOCAL_PLAYER_RESOLVABLE();
-		PerUserInput_t &user = GetPerUser();
-		return user.m_CameraIsThirdPersonOverview;
-	}
-	return m_PerUser[ nSlot ].m_CameraIsThirdPersonOverview;
 }
 
 //==============================
-// CAM_ToOrthographic
+// Cmd_CAM_ToOrthographic
 // ==============================
-void CAM_ToOrthographic(void) 
+void Cmd_CAM_ToOrthographic(void) 
 { 
 	input->CAM_ToOrthographic();
 }
@@ -296,23 +254,10 @@ void CInput::CAM_Command( int command )
 
 void CInput::CAM_Think( void )
 {
-	VPROF( "CAM_Think" );
-
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	PerUserInput_t &user = GetPerUser();
 
-	if ( !sv_cheats )
-	{
-		sv_cheats = cvar->FindVar( "sv_cheats" );
-	}
-
-	// If cheats have been disabled, pull us back out of third-person view.
-	if ( sv_cheats && !sv_cheats->GetBool() && user.m_fCameraInThirdPerson && GameRules() && !GameRules()->AllowThirdPersonCamera() )
-	{
-		CAM_ToFirstPerson();
-		return;
-	}
-
+	VPROF("CAM_Think");
 	if ( user.m_pCameraThirdData )
 	{
 		return CAM_CameraThirdThink();
@@ -338,18 +283,36 @@ void CInput::CAM_Think( void )
 		break;
 	}
 	
-	if( !user.m_fCameraInThirdPerson )
+	if( !CAM_IsThirdPerson() )
 		return;
 
+	if ( !sv_cheats )
+	{
+		sv_cheats = cvar->FindVar( "sv_cheats" );
+	}
+
+	// If cheats have been disabled, pull us back out of third-person view.
+	if ( sv_cheats && !sv_cheats->GetBool() && !Get_c_thirdpersonshoulder() )
+	{
+		CAM_ToFirstPerson();
+		return;
+	}
+
 	C_BasePlayer* localPlayer = C_BasePlayer::GetLocalPlayer();
+	if ( localPlayer && !localPlayer->IsAlive() )
+	{
+		CAM_ToFirstPerson();
+		return;
+	}
+
 	// In Maya-mode
 	if ( Is_CAM_ThirdPerson_MayaMode() )
 	{
 		// Unless explicitly moving the camera, don't move it
 		user.m_fCameraInterceptingMouse = user.m_fCameraMovingWithMouse =
 			vgui::input()->IsKeyDown( KEY_LALT ) || vgui::input()->IsKeyDown( KEY_RALT );
-		//if ( !user.m_fCameraMovingWithMouse )
-		//	return;
+		if ( !user.m_fCameraMovingWithMouse )
+			return;
 
 		// Zero-out camera-control kbutton_t structures
 		memset( &cam_pitchup, 0, sizeof( cam_pitchup ) );
@@ -379,7 +342,7 @@ void CInput::CAM_Think( void )
 		{
 			// Neither left or right buttons down, don't do anything
 			ResetMouse();
-			//return;
+			return;
 		}
 	}
 	
@@ -393,10 +356,9 @@ void CInput::CAM_Think( void )
 	if ( user.m_fCameraMovingWithMouse )
 	{
 		int cpx, cpy;
-
 		//get windows cursor position
 		GetMousePos (cpx, cpy);
-
+		
 		user.m_nCameraX = cpx;
 		user.m_nCameraY = cpy;
 		
@@ -408,80 +370,58 @@ void CInput::CAM_Think( void )
 			int x, y;
 			GetWindowCenter( x,  y );
 			
-			if ( Is_CAM_ThirdPerson_MayaMode() )
+			//keep the camera within certain limits around the player (ie avoid certain bad viewing angles)  
+			if (user.m_nCameraX>x)
 			{
-				if (user.m_nCameraX>x)
+				//if ((idealAngles[YAW]>=225.0)||(idealAngles[YAW]<135.0))
+				if (idealAngles[YAW]<c_maxyaw.GetFloat())
 				{
 					idealAngles[ YAW ] += (CAM_ANGLE_MOVE)*((user.m_nCameraX-x)/2);
 				}
-				else if (user.m_nCameraX<x)
+				if (idealAngles[YAW]>c_maxyaw.GetFloat())
+				{
+					
+					idealAngles[YAW]=c_maxyaw.GetFloat();
+				}
+			}
+			else if (user.m_nCameraX<x)
+			{
+				//if ((idealAngles[YAW]<=135.0)||(idealAngles[YAW]>225.0))
+				if (idealAngles[YAW]>c_minyaw.GetFloat())
 				{
 					idealAngles[ YAW ] -= (CAM_ANGLE_MOVE)* ((x-user.m_nCameraX)/2);
+					
 				}
-				if (user.m_nCameraY > y)
+				if (idealAngles[YAW]<c_minyaw.GetFloat())
+				{
+					idealAngles[YAW]=c_minyaw.GetFloat();
+					
+				}
+			}
+			
+			//check for y delta values and adjust accordingly
+			//eventually adjust PITCH based on amount of movement
+			//also make sure camera is within bounds
+			if (user.m_nCameraY > y)
+			{
+				if(idealAngles[PITCH]<c_maxpitch.GetFloat())
 				{
 					idealAngles[PITCH] +=(CAM_ANGLE_MOVE)* ((user.m_nCameraY-y)/2);
 				}
-				else if  (user.m_nCameraY<y)
+				if (idealAngles[PITCH]>c_maxpitch.GetFloat())
+				{
+					idealAngles[PITCH]=c_maxpitch.GetFloat();
+				}
+			}
+			else if  (user.m_nCameraY<y)
+			{
+				if (idealAngles[PITCH]>c_minpitch.GetFloat())
 				{
 					idealAngles[PITCH] -= (CAM_ANGLE_MOVE)*((y-user.m_nCameraY)/2);
 				}
-			}
-			else
-			{
-				//keep the camera within certain limits around the player (ie avoid certain bad viewing angles)  
-				if (user.m_nCameraX>x)
+				if (idealAngles[PITCH]<c_minpitch.GetFloat())
 				{
-					//if ((idealAngles[YAW]>=225.0)||(idealAngles[YAW]<135.0))
-					if (idealAngles[YAW]<c_maxyaw.GetFloat())
-					{
-						idealAngles[ YAW ] += (CAM_ANGLE_MOVE)*((user.m_nCameraX-x)/2);
-					}
-					if (idealAngles[YAW]>c_maxyaw.GetFloat())
-					{
-					
-						idealAngles[YAW]=c_maxyaw.GetFloat();
-					}
-				}
-				else if (user.m_nCameraX<x)
-				{
-					//if ((idealAngles[YAW]<=135.0)||(idealAngles[YAW]>225.0))
-					if (idealAngles[YAW]>c_minyaw.GetFloat())
-					{
-						idealAngles[ YAW ] -= (CAM_ANGLE_MOVE)* ((x-user.m_nCameraX)/2);
-					
-					}
-					if (idealAngles[YAW]<c_minyaw.GetFloat())
-					{
-						idealAngles[YAW]=c_minyaw.GetFloat();
-					
-					}
-				}
-			
-				//check for y delta values and adjust accordingly
-				//eventually adjust PITCH based on amount of movement
-				//also make sure camera is within bounds
-				if (user.m_nCameraY > y)
-				{
-					if(idealAngles[PITCH]<c_maxpitch.GetFloat())
-					{
-						idealAngles[PITCH] +=(CAM_ANGLE_MOVE)* ((user.m_nCameraY-y)/2);
-					}
-					if (idealAngles[PITCH]>c_maxpitch.GetFloat())
-					{
-						idealAngles[PITCH]=c_maxpitch.GetFloat();
-					}
-				}
-				else if  (user.m_nCameraY<y)
-				{
-					if (idealAngles[PITCH]>c_minpitch.GetFloat())
-					{
-						idealAngles[PITCH] -= (CAM_ANGLE_MOVE)*((y-user.m_nCameraY)/2);
-					}
-					if (idealAngles[PITCH]<c_minpitch.GetFloat())
-					{
-						idealAngles[PITCH]=c_minpitch.GetFloat();
-					}
+					idealAngles[PITCH]=c_minpitch.GetFloat();
 				}
 			}
 			
@@ -528,7 +468,10 @@ void CInput::CAM_Think( void )
 	}
 	else if( input->KeyState( &cam_out ) )
 		idealAngles[ DIST ] += 2*cam_idealdelta.GetFloat();
-	
+
+	float c_maxdistance_val = c_maxdistance.GetFloat();
+	float c_mindistance_val = c_mindistance.GetFloat();
+
 	if (user.m_fCameraDistanceMove)
 	{
 		int x, y;
@@ -536,24 +479,24 @@ void CInput::CAM_Think( void )
 
 		if (user.m_nCameraY>y)
 		{
-			if(idealAngles[ DIST ]<c_maxdistance.GetFloat())
+			if(idealAngles[ DIST ]<c_maxdistance_val)
 			{
 				idealAngles[ DIST ] +=cam_idealdelta.GetFloat() * ((user.m_nCameraY-y)/2);
 			}
-			if (idealAngles[ DIST ]>c_maxdistance.GetFloat())
+			if (idealAngles[ DIST ]>c_maxdistance_val)
 			{
-				idealAngles[ DIST ]=c_maxdistance.GetFloat();
+				idealAngles[ DIST ]=c_maxdistance_val;
 			}
 		}
 		else if (user.m_nCameraY<y)
 		{
-			if (idealAngles[ DIST ]>c_mindistance.GetFloat())
+			if (idealAngles[ DIST ]>c_mindistance_val)
 			{
 				idealAngles[ DIST ] -= (cam_idealdelta.GetFloat())*((y-user.m_nCameraY)/2);
 			}
-			if (idealAngles[ DIST ]<c_mindistance.GetFloat())
+			if (idealAngles[ DIST ]<c_mindistance_val)
 			{
-				idealAngles[ DIST ]=c_mindistance.GetFloat();
+				idealAngles[ DIST ]=c_mindistance_val;
 			}
 		}
 		//set old mouse coordinates to current mouse coordinates
@@ -595,12 +538,9 @@ void CInput::CAM_Think( void )
 		idealAngles[ YAW ] += 360;
 
 	// clamp pitch, yaw and dist...
-	if ( !Is_CAM_ThirdPerson_MayaMode() )
-	{
-		idealAngles[ PITCH ] = clamp( idealAngles[ PITCH ], c_minpitch.GetFloat(), c_maxpitch.GetFloat() );
-		idealAngles[ YAW ]   = clamp( idealAngles[ YAW ], c_minyaw.GetFloat(), c_maxyaw.GetFloat() );
-		idealAngles[ DIST ]  = clamp( idealAngles[ DIST ], c_mindistance.GetFloat(), c_maxdistance.GetFloat() );
-	}
+	idealAngles[ PITCH ] = clamp( idealAngles[ PITCH ], c_minpitch.GetFloat(), c_maxpitch.GetFloat() );
+	idealAngles[ YAW ]   = clamp( idealAngles[ YAW ], c_minyaw.GetFloat(), c_maxyaw.GetFloat() );
+	idealAngles[ DIST ]  = clamp( idealAngles[ DIST ], c_mindistance_val, c_maxdistance_val );
 
 	// update ideal angles
 	cam_idealpitch.SetValue( idealAngles[ PITCH ] );
@@ -634,34 +574,39 @@ void CInput::CAM_Think( void )
 	}
 
 	// move the camera closer to the player if it hit something
-	if ( cam_collision.GetInt() && localPlayer )
+	if ( Get_cam_collision() && localPlayer )
 	{
-		Vector camForward;
+        trace_t trace;
+        C_BasePlayer* localPlayer = C_BasePlayer::GetLocalPlayer();
 
-		// find our player's origin, and from there, the eye position
-		Vector origin = localPlayer->GetLocalOrigin();
-		origin += localPlayer->GetViewOffset();
-
-		// get the forward vector
-		AngleVectors( QAngle(camOffset[ PITCH ], camOffset[ YAW ], 0), &camForward, NULL, NULL );
-
-		// use our previously #defined hull to collision trace
-		trace_t trace;
-		CTraceFilterSimple traceFilter( localPlayer, COLLISION_GROUP_NONE );
-		UTIL_TraceHull( origin, origin - (camForward * camOffset[ DIST ]),
-			CAM_HULL_MIN, CAM_HULL_MAX,
-			MASK_SOLID, &traceFilter, &trace );
-
-		// move the camera closer if it hit something
-		if( trace.fraction < 1.0 )
+		if ( localPlayer )
 		{
-			camOffset[ DIST ] *= trace.fraction;
-		}
+			Vector camForward;
 
-		// For now, I'd rather see the insade of a player model than punch the camera through a wall
-		// might try the fade out trick at some point
-		//if( camOffset[ DIST ] < CAM_MIN_DIST )
-		//    camOffset[ DIST ] = CAM_MIN_DIST; // clamp up to minimum
+			// find our player's origin, and from there, the eye position
+			Vector origin = localPlayer->GetLocalOrigin();
+			origin += localPlayer->GetViewOffset();
+
+			// get the forward vector
+			AngleVectors( QAngle(camOffset[ PITCH ], camOffset[ YAW ], 0), &camForward, NULL, NULL );
+
+			// use our previously #defined hull to collision trace
+			CTraceFilterNoNPCsOrPlayer traceFilter( localPlayer, COLLISION_GROUP_NONE );
+			UTIL_TraceHull( origin, origin - (camForward * camOffset[ DIST ]),
+				CAM_HULL_MIN, CAM_HULL_MAX,
+				MASK_OPAQUE, &traceFilter, &trace );
+
+			// move the camera closer if it hit something
+			if( trace.fraction < 1.0 )
+			{
+				camOffset[ DIST ] *= trace.fraction;
+			}
+
+			// For now, I'd rather see the insade of a player model than punch the camera through a wall
+			// might try the fade out trick at some point
+			//if( camOffset[ DIST ] < CAM_MIN_DIST )
+			//    camOffset[ DIST ] = CAM_MIN_DIST; // clamp up to minimum
+		}
 	}
 
 	if ( cam_showangles.GetInt() )
@@ -720,10 +665,6 @@ void CInput::CAM_CameraThirdThink( void )
 	if( !user.m_fCameraInThirdPerson )
 		return;
 
-	// Opting out of camera movement
-	if ( user.m_pCameraThirdData->m_flLag == -1.0f )
-		return;
-
 	// Obtain engine view angles and if they popped while the camera was static, fix the camera angles as well.
 	QAngle angView;
 	engine->GetViewAngles( angView );
@@ -757,34 +698,17 @@ void CInput::CAM_CameraThirdThink( void )
 		Vector vecForward;
 
 		// Find our player's origin, and from there, the eye position.
-		Vector vecOrigin = pLocalPlayer->GetThirdPersonViewPosition();
+		Vector vecOrigin = pLocalPlayer->GetLocalOrigin();
+		vecOrigin += pLocalPlayer->GetViewOffset();
 
 		// Get the forward vector
 		AngleVectors( QAngle( vecCamOffset[PITCH], vecCamOffset[YAW], 0 ), &vecForward, NULL, NULL );
 
 		// Collision trace and move the camera closer if we hit something.
-		CTraceFilterSkipTwoEntities filter( pLocalPlayer, NULL );
-
-#ifdef PORTAL2
-		C_Portal_Player *pPortalPlayer = static_cast< C_Portal_Player* >( pLocalPlayer );
-		if ( pPortalPlayer->GetTeamTauntState() >= TEAM_TAUNT_HAS_PARTNER )
-		{
-			for( int i = 1; i <= gpGlobals->maxClients; ++i )
-			{
-				C_Portal_Player *pOtherPlayer = ToPortalPlayer( UTIL_PlayerByIndex( i ) );
-
-				//If the other player does not exist or if the other player is the local player
-				if( pOtherPlayer == NULL || pOtherPlayer == pPortalPlayer )
-					continue;
-
-				filter.SetPassEntity2( pOtherPlayer );
-				return;
-			}
-		}
-#endif
-
 		trace_t trace;
-		UTIL_TraceHull( vecOrigin, vecOrigin - ( vecForward * vecCamOffset[DIST] ), user.m_pCameraThirdData->m_vecHullMin, user.m_pCameraThirdData->m_vecHullMax, MASK_SOLID, &filter, &trace );
+		UTIL_TraceHull( vecOrigin, vecOrigin - ( vecForward * vecCamOffset[DIST] ), user.m_pCameraThirdData->m_vecHullMin, 
+			user.m_pCameraThirdData->m_vecHullMax,	MASK_SOLID, pLocalPlayer, 
+			COLLISION_GROUP_NONE, &trace );
 
 		if( trace.fraction < 1.0 )
 		{
@@ -827,9 +751,7 @@ void CInput::CAM_ToThirdPerson(void)
 		
 		user.m_vecCameraOffset[ YAW ] = viewangles[ YAW ]; 
 		user.m_vecCameraOffset[ PITCH ] = viewangles[ PITCH ]; 
-		user.m_vecCameraOffset[ DIST ] = CAM_MIN_DIST;
-
-		C_BaseEntity::UpdateVisibilityAllEntities();
+		user.m_vecCameraOffset[ DIST ] = CAM_MIN_DIST; 
 	}
 
 	user.m_nCamCommand = 0;
@@ -839,11 +761,7 @@ void CInput::CAM_ToFirstPerson(void)
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	PerUserInput_t &user = GetPerUser();
-	if ( user.m_fCameraInThirdPerson )
-	{
-		user.m_fCameraInThirdPerson = false;
-		C_BaseEntity::UpdateVisibilityAllEntities();
-	}
+	user.m_fCameraInThirdPerson = false;
 	user.m_nCamCommand = 0;
 }
 
@@ -863,11 +781,7 @@ void CInput::CAM_ToOrthographic(void)
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	PerUserInput_t &user = GetPerUser();
-	if ( user.m_fCameraInThirdPerson )
-	{
-		user.m_fCameraInThirdPerson = false;
-		C_BaseEntity::UpdateVisibilityAllEntities();
-	}
+	user.m_fCameraInThirdPerson = false;
 	user.m_CameraIsOrthographic = true;
 	user.m_nCamCommand = 0;
 }
@@ -891,7 +805,6 @@ void CInput::CAM_StartMouseMove(void)
 			user.m_fCameraInterceptingMouse=true;
 
 			GetMousePos(cpx, cpy);
-
 			user.m_nCameraX = cpx;
 			user.m_nCameraY = cpy;
 
@@ -957,7 +870,6 @@ void CInput::CAM_StartDistance(void)
 		  user.m_fCameraInterceptingMouse=true;
 
 		  GetMousePos(cpx, cpy);
-
 		  user.m_nCameraX = cpx;
 		  user.m_nCameraY = cpy;
 
@@ -999,19 +911,16 @@ CAM_IsThirdPerson
 */
 int CInput::CAM_IsThirdPerson( int nSlot /*=-1*/ )
 {
+	if ( CTerrorGameRules::HasPlayerControlledZombies() )
+		return false;
+
 	if ( nSlot == -1 )
 	{
 		ASSERT_LOCAL_PLAYER_RESOLVABLE();
-		if ( GetPerUser().m_fCameraInThirdPerson || GetPerUser().m_CameraIsThirdPersonOverview )
-			return true;
-		else
-			return false;
+		PerUserInput_t &user = GetPerUser();
+		return user.m_fCameraInThirdPerson;
 	}
-
-	if ( m_PerUser[ nSlot ].m_fCameraInThirdPerson || m_PerUser[ nSlot ].m_CameraIsThirdPersonOverview )
-		return true;
-	else
-		return false;
+	return m_PerUser[ nSlot ].m_fCameraInThirdPerson;
 }
 
 /*
@@ -1052,12 +961,11 @@ static ConCommand startcamin( "+camin", CAM_InDown );
 static ConCommand endcamin( "-camin", CAM_InUp );
 static ConCommand startcamout( "+camout", CAM_OutDown );
 static ConCommand camout( "-camout", CAM_OutUp );
-static ConCommand thirdperson( "thirdperson", CAM_ToThirdPerson, "Switch to thirdperson camera.", FCVAR_CHEAT|FCVAR_SERVER_CAN_EXECUTE );
+static ConCommand thirdperson( "thirdperson", Cmd_CAM_ToThirdPerson, "Switch to thirdperson camera.", FCVAR_CHEAT );
 static ConCommand thirdperson_mayamode( "thirdperson_mayamode", ::CAM_ToThirdPerson_MayaMode, "Switch to thirdperson Maya-like camera controls.", FCVAR_CHEAT );
-static ConCommand firstperson( "firstperson", CAM_ToFirstPerson, "Switch to firstperson camera.", FCVAR_SERVER_CAN_EXECUTE );
-static ConCommand thirdpersonshoulder( "thirdpersonshoulder", CAM_ToThirdPersonShoulder, "Switch to thirdperson-shoulder camera.", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
-static ConCommand thirdpersonoverview( "thirdpersonoverview", CAM_ToThirdPersonOverview, "Switch to thirdperson-overview camera.", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
-static ConCommand camortho( "camortho", CAM_ToOrthographic, "Switch to orthographic camera.", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
+static ConCommand firstperson( "firstperson", Cmd_CAM_ToFirstPerson, "Switch to firstperson camera." );
+static ConCommand thirdpersonshoulder( "thirdpersonshoulder", Cmd_CAM_ToThirdPersonShoulder, "Switch to thirdperson-shoulder camera." );
+static ConCommand camortho( "camortho", Cmd_CAM_ToOrthographic, "Switch to orthographic camera.", FCVAR_CHEAT );
 static ConCommand startcammousemove( "+cammousemove",::CAM_StartMouseMove);
 static ConCommand endcammousemove( "-cammousemove",::CAM_EndMouseMove);
 static ConCommand startcamdistance( "+camdistance", ::CAM_StartDistance );
@@ -1074,6 +982,5 @@ void CInput::Init_Camera( void )
 	for ( int i = 0; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 	{
 		m_PerUser[ i ].m_CameraIsOrthographic = false;
-		m_PerUser[ i ].m_CameraIsThirdPersonOverview = false;
 	}
 }

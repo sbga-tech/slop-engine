@@ -56,9 +56,11 @@ int SV_FindOrAddGeneric(const char *name, bool preload );
 int SV_DecalIndex(const char *name);
 int SV_FindOrAddDecal(const char *name, bool preload );
 
+#ifdef ENABLE_FILE_CONSISTENCY
 void SV_ForceExactFile( const char *name );
 void SV_ForceSimpleMaterial( const char *name );
 void SV_ForceModelBounds( const char *name, const Vector &mins, const Vector &maxs );
+#endif
 
 void SV_Physics( bool bIsSimulating );
 void SV_PreClientUpdate( bool bIsSimulating );

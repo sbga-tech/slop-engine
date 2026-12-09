@@ -135,6 +135,8 @@ public:
 	bool FindDialogVisible();
 	int HorizontalScrollMax() { return m_scrollHorizontal.m_nMax; }
 	int VerticalScrollMax() { return m_scrollVertical.m_nMax; }
+	ScrollBar * GetHorizontalScrollBar() { return _hbar; }
+	ScrollBar * GetVerticalScrollBar() { return _vbar; }
 
 	void GetLinkAtPosition( int x, int y );
 

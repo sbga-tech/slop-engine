@@ -5,7 +5,7 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
-#include "sharedInterface.h"
+#include "sharedinterface.h"
 #include "materialsystem/imaterial.h"
 #include <keyvalues.h>
 #include "materialsystem/imaterialvar.h"
@@ -67,34 +67,6 @@ void CAddProxy::OnBind( void *pC_BaseEntity )
 }
 
 EXPOSE_MATERIAL_PROXY( CAddProxy, Add );
-
-
-//-----------------------------------------------------------------------------
-// modulo
-//-----------------------------------------------------------------------------
-
-class CModProxy : public CFunctionProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
-};
-
-bool CModProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-{
-	// Requires 2 args..
-	bool ok = CFunctionProxy::Init( pMaterial, pKeyValues );
-	ok = ok && m_pSrc2;
-	return ok;
-}
-
-void CModProxy::OnBind( void *pC_BaseEntity )
-{
-	Assert( m_pSrc1 && m_pSrc2 && m_pResult );
-	SetFloatResult(  fmod( m_pSrc1->GetFloatValue(), m_pSrc2->GetFloatValue() )  );
-}
-
-EXPOSE_MATERIAL_PROXY( CModProxy, Modulo );
 
 
 //-----------------------------------------------------------------------------
@@ -641,6 +613,7 @@ void CUniformNoiseProxy::OnBind( void *pC_BaseEntity )
 
 EXPOSE_MATERIAL_PROXY( CUniformNoiseProxy, UniformNoise );
 
+
 //-----------------------------------------------------------------------------
 // Gaussian noise proxy
 //-----------------------------------------------------------------------------
@@ -957,187 +930,3 @@ void CWrapMinMaxProxy::OnBind( void *pC_BaseEntity )
 }
 
 EXPOSE_MATERIAL_PROXY( CWrapMinMaxProxy, WrapMinMax );
-
-//-----------------------------------------------------------------------------
-// RemapValClamped
-//-----------------------------------------------------------------------------
-
-class CRemapValClampedProxy : public CFunctionProxy
-{
-public:
-	bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	void OnBind( void *pC_BaseEntity );
-
-private:
-	CFloatInput m_RangeInMin;
-	CFloatInput m_RangeInMax;
-	CFloatInput m_RangeOutMin;
-	CFloatInput m_RangeOutMax;
-};
-
-bool CRemapValClampedProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-{
-	if ( !CFunctionProxy::Init( pMaterial, pKeyValues ) )
-		return false;
-
-	if ( !m_RangeInMin.Init( pMaterial, pKeyValues, "range_in_min", 0 ) )
-		return false;
-
-	if ( !m_RangeInMax.Init( pMaterial, pKeyValues, "range_in_max", 1 ) )
-		return false;
-
-	if ( !m_RangeOutMin.Init( pMaterial, pKeyValues, "range_out_min", 0 ) )
-		return false;
-
-	if ( !m_RangeOutMax.Init( pMaterial, pKeyValues, "range_out_max", 1 ) )
-		return false;
-
-	return true;
-}
-
-void CRemapValClampedProxy::OnBind( void *pC_BaseEntity )
-{
-	Assert( m_pSrc1 && m_pResult );
-
-	MaterialVarType_t resultType;
-	int vecSize;
-	ComputeResultType( resultType, vecSize );
-
-	float flInMin = m_RangeInMin.GetFloat();
-	float flInMax = m_RangeInMax.GetFloat();
-	float flOutMin = m_RangeOutMin.GetFloat();
-	float flOutMax = m_RangeOutMax.GetFloat();
-	
-	switch ( resultType )
-	{
-	case MATERIAL_VAR_TYPE_FLOAT:
-		{
-			SetFloatResult( RemapValClamped( m_pSrc1->GetFloatValue(), flInMin, flInMax, flOutMin, flOutMax ) );
-		}
-		break;
-
-	case MATERIAL_VAR_TYPE_INT:
-		{
-			m_pResult->SetIntValue( (int)RemapValClamped( m_pSrc1->GetIntValue(), flInMin, flInMax, flOutMin, flOutMax ) );
-		}
-		break;
-	}
-}
-
-
-EXPOSE_MATERIAL_PROXY( CRemapValClampedProxy, RemapValClamp );
-
-
-class CSelectProxy : public CFunctionProxy
-{
-public:
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues ) OVERRIDE;
-	virtual void OnBind( void *pC_BaseEntity ) OVERRIDE;
-
-private:
-	struct SelectElement
-	{
-		int mEltIndex;
-		CValueInput mValue;
-	};
-
-	CUtlVector<SelectElement> mResults;
-	CValueInput mDefaultResult;
-};
-
-bool CSelectProxy::Init( IMaterial* pMaterial, KeyValues* pKeyValues )
-{
-	if ( !CFunctionProxy::Init( pMaterial, pKeyValues ) )
-		return false;
-
-	if ( !mDefaultResult.Init( pMaterial, pKeyValues, "default" ) )
-		return false;
-
-	FOR_EACH_SUBKEY( pKeyValues, pElement )
-	{
-		// get input value
-		const char* szName = pElement->GetName();
-		char* parseResult;
-		int eltIdx = strtol( pElement->GetName(), &parseResult, 10 );
-
-		// if the key isn't a number, skip it
-		if ( parseResult == szName )
-			continue;
-
-		SelectElement* pSelectElement = mResults.AddToTailGetPtr();
-		pSelectElement->mEltIndex = eltIdx;
-		if ( !pSelectElement->mValue.Init( pMaterial, pKeyValues, pElement->GetName() ) )
-			return false;
-	}
-
-	return true;
-}
-
-void CSelectProxy::OnBind( void* )
-{
-	Assert( m_pSrc1 && m_pResult );
-
-	int choice = m_pSrc1->GetIntValue();
-
-	// Find the element
-	CValueInput* pResult = &mDefaultResult;
-	FOR_EACH_VEC( mResults, i )
-	{
-		if ( mResults[i].mEltIndex == choice )
-		{
-			pResult = &mResults[i].mValue;
-			break;
-		}
-	}
-
-	pResult->AssignTo( m_pResult, m_ResultVecComp );
-}
-
-EXPOSE_MATERIAL_PROXY( CSelectProxy, Select );
-
-//-----------------------------------------------------------------------------
-// VectorComponent proxy
-//-----------------------------------------------------------------------------
-class CVectorComponentProxy : public CFunctionProxy
-{
-public:
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( void *pC_BaseEntity );
-
-private:
-	CValueInput	m_nComponent;
-};
-
-bool CVectorComponentProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-{
-	if ( !CFunctionProxy::Init( pMaterial, pKeyValues ) )
-		return false;
-
-	if ( !m_nComponent.Init( pMaterial, pKeyValues, "component", 0 ) )
-		return false;
-
-	return true;
-}
-
-void CVectorComponentProxy::OnBind( void *pC_BaseEntity )
-{
-	Assert( m_pSrc1 && m_pResult );
-
-	Vector src;
-	m_pSrc1->GetVecValue( src.Base(), m_pSrc1->VectorSize() );
-
-	if ( m_nComponent.GetInt() >= 2 )
-	{
-		SetFloatResult( src.z );
-	}
-	else if( m_nComponent.GetInt() == 1 )
-	{
-		SetFloatResult( src.y );
-	}
-	else
-	{
-		SetFloatResult( src.x );
-	}
-}
-
-EXPOSE_MATERIAL_PROXY( CVectorComponentProxy, VectorComponent );

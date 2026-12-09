@@ -1085,6 +1085,21 @@ int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdL
 		return 0;
 	}
 
+	// Put the module directory on PATH, as L4D2's launcher and our dedicated_main do: app systems the game DLLs
+	// list (e.g. scenefilecache) are loaded by bare name through Sys_LoadModule, which only looks in <cwd>\bin.
+	{
+		wchar_t wszPath[ 32768 ];
+		int nLen = wsprintfW( wszPath, L"%sbin%s;", g_pwchBaseDir,
+#ifdef _WIN64
+			L"\\x64"
+#else
+			L""
+#endif
+			);
+		GetEnvironmentVariableW( L"PATH", wszPath + nLen, DWORD( ARRAYSIZE( wszPath ) - nLen ) );
+		SetEnvironmentVariableW( L"PATH", wszPath );
+	}
+
 	// Assemble the full Unicode path to our "launcher.dll"
 	wchar_t wszLauncherDllPath[ MAX_PATH + 64 ];
 	wsprintfW( wszLauncherDllPath, L"%sbin%s\\launcher.dll", g_pwchBaseDir,

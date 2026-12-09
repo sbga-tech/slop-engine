@@ -9,7 +9,7 @@
 #include "c_smoke_trail.h"
 #include "fx.h"
 #include "engine/ivdebugoverlay.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "c_te_effect_dispatch.h"
 #include "glow_overlay.h"
 #include "fx_explosion.h"
@@ -370,12 +370,12 @@ void C_SmokeTrail::SimulateParticles( CParticleSimulateIterator *pIterator )
 // This is called after sending this entity's recording state
 //-----------------------------------------------------------------------------
 
-void C_SmokeTrail::CleanupToolRecordingState( KeyValues *pMsg )
+void C_SmokeTrail::CleanupToolRecordingState( KeyValues *msg )
 {
 	if ( !ToolsEnabled() )
 		return;
 
-	BaseClass::CleanupToolRecordingState( pMsg );
+	BaseClass::CleanupToolRecordingState( msg );
 
 	// Generally, this is used to allow the entity to clean up
 	// allocated state it put into the message, but here we're going
@@ -412,7 +412,7 @@ void C_SmokeTrail::CleanupToolRecordingState( KeyValues *pMsg )
 		pEmitterParent2->SetFloat( "randomamount", 0.5f );
 
 		KeyValues *pEmitter = pEmitterParent1->FindKey( "DmeSpriteEmitter", true );
-		pEmitter->SetString( "material", "particle/particle_smokegrenade" );
+		pEmitter->SetString( "material", "particle/white" );
 
 		KeyValues *pInitializers = pEmitter->FindKey( "initializers", true );
 
@@ -663,7 +663,8 @@ void C_RocketTrail::Update( float fTimeDelta )
 	CSmartPtr<CSimpleEmitter> pSimple = CSimpleEmitter::Create( "MuzzleFlash" );
 	pSimple->SetSortOrigin( GetAbsOrigin() );
 	
-	Vector			forward;
+	SimpleParticle *pParticle;
+	Vector			forward, offset;
 
 	AngleVectors( GetAbsAngles(), &forward );
 	
@@ -679,9 +680,9 @@ void C_RocketTrail::Update( float fTimeDelta )
 
 	for ( i = 1; i < 9; i++ )
 	{
-		Vector offset = GetAbsOrigin() + (forward * (i*2.0f*m_flFlareScale));
+		offset = GetAbsOrigin() + (forward * (i*2.0f*m_flFlareScale));
 
-		SimpleParticle *pParticle = (SimpleParticle *) pSimple->AddParticle( sizeof( SimpleParticle ), pSimple->GetPMaterial( VarArgs( "effects/muzzleflash%d", random->RandomInt(1,4) ) ), offset );
+		pParticle = (SimpleParticle *) pSimple->AddParticle( sizeof( SimpleParticle ), pSimple->GetPMaterial( VarArgs( "effects/muzzleflash%d", random->RandomInt(1,4) ) ), offset );
 			
 		if ( pParticle == NULL )
 			return;
@@ -724,11 +725,11 @@ void C_RocketTrail::Update( float fTimeDelta )
 		//Fill in the gaps
 		for ( i = 1; i < numPuffs+1; i++ )
 		{
-			Vector offset = m_vecLastPosition + ( moveDiff * step * i );
+			offset = m_vecLastPosition + ( moveDiff * step * i );
 
 			//debugoverlay->AddBoxOverlay( offset, -Vector(2,2,2), Vector(2,2,2), vec3_angle, i*4, i*4, i*4, true, 4.0f );
 			
-			SimpleParticle *pParticle = (SimpleParticle *) m_pRocketEmitter->AddParticle( sizeof( SimpleParticle ), m_MaterialHandle[random->RandomInt(0,1)], offset );
+			pParticle = (SimpleParticle *) m_pRocketEmitter->AddParticle( sizeof( SimpleParticle ), m_MaterialHandle[random->RandomInt(0,1)], offset );
 
 			if ( pParticle != NULL )
 			{
@@ -777,7 +778,9 @@ void C_RocketTrail::Update( float fTimeDelta )
 
 		pEmitter->SetSortOrigin( GetAbsOrigin() );
 
-		PMaterialHandle flameMaterial = m_pRocketEmitter->GetPMaterial( VarArgs( "sprites/flamelet%d", random->RandomInt( 1, 4 ) ) );
+		// Material cullign
+		PMaterialHandle flameMaterial = m_pRocketEmitter->GetPMaterial( "sprites/white" );
+		//PMaterialHandle flameMaterial = m_pRocketEmitter->GetPMaterial( VarArgs( "sprites/flamelet%d", random->RandomInt( 1, 4 ) ) );
 		
 		// Flames from the rocket
 		for ( i = 0; i < 8; i++ )
@@ -1452,11 +1455,11 @@ void C_FireTrail::Start( CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs 
 	m_hMaterial[FTRAIL_SMOKE1] = g_Mat_DustPuff[0];
 	m_hMaterial[FTRAIL_SMOKE2] = g_Mat_DustPuff[1];
 	
-	m_hMaterial[FTRAIL_FLAME1] = m_pTrailEmitter->GetPMaterial( "sprites/flamelet1" );
-	m_hMaterial[FTRAIL_FLAME2] = m_pTrailEmitter->GetPMaterial( "sprites/flamelet2" );
-	m_hMaterial[FTRAIL_FLAME3] = m_pTrailEmitter->GetPMaterial( "sprites/flamelet3" );
-	m_hMaterial[FTRAIL_FLAME4] = m_pTrailEmitter->GetPMaterial( "sprites/flamelet4" );
-	m_hMaterial[FTRAIL_FLAME5] = m_pTrailEmitter->GetPMaterial( "sprites/flamelet5" );
+	m_hMaterial[FTRAIL_FLAME1] = m_pTrailEmitter->GetPMaterial( "sprites/white" );
+	m_hMaterial[FTRAIL_FLAME2] = m_pTrailEmitter->GetPMaterial( "sprites/white" );
+	m_hMaterial[FTRAIL_FLAME3] = m_pTrailEmitter->GetPMaterial( "sprites/white" );
+	m_hMaterial[FTRAIL_FLAME4] = m_pTrailEmitter->GetPMaterial( "sprites/white" );
+	m_hMaterial[FTRAIL_FLAME5] = m_pTrailEmitter->GetPMaterial( "sprites/white" );
 
 	// Setup our smoke emitter
 	m_pSmokeEmitter = CSmokeParticle::Create( "FireTrail_Smoke" );
@@ -1490,6 +1493,8 @@ void C_FireTrail::Update( float fTimeDelta )
 	CSmartPtr<CSimpleEmitter> pSimple = CSimpleEmitter::Create( "FireTrail" );
 	pSimple->SetSortOrigin( GetAbsOrigin() );
 	
+	Vector			offset;
+
 #define	STARTSIZE			8
 #define	ENDSIZE				16
 #define	PARTICLE_LIFETIME	0.075f
@@ -1851,12 +1856,12 @@ void C_DustTrail::SimulateParticles( CParticleSimulateIterator *pIterator )
 // This is called after sending this entity's recording state
 //-----------------------------------------------------------------------------
 
-void C_DustTrail::CleanupToolRecordingState( KeyValues *pMsg )
+void C_DustTrail::CleanupToolRecordingState( KeyValues *msg )
 {
 	if ( !ToolsEnabled() )
 		return;
 
-	BaseClass::CleanupToolRecordingState( pMsg );
+	BaseClass::CleanupToolRecordingState( msg );
 
 	// Generally, this is used to allow the entity to clean up
 	// allocated state it put into the message, but here we're going

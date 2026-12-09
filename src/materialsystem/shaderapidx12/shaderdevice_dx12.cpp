@@ -25,6 +25,7 @@
 #include "tier1/tier1.h"
 #include "tier1/utlstring.h"
 #include "tier2/tier2.h"
+#include "vstdlib/ikeyvaluessystem.h"
 #include <windows.h>
 #include <d3d12sdklayers.h>
 #include <math.h>
@@ -32,6 +33,18 @@
 
 namespace shaderapidx12
 {
+// L4D2's shaderapidx9 published these resource conditionals for the back buffer of every mode it set
+// (CShaderDeviceDx8::SetPresentParameters); retail .res files select their widescreen and hi-def layouts by them.
+static void PublishModeExpressionSymbols( int nWidth, int nHeight )
+{
+	if ( nWidth <= 0 || nHeight <= 0 )
+		return;
+	const bool bHiDef = nHeight >= 720;
+	KeyValuesSystem()->SetKeyValuesExpressionSymbol( "WIN32WIDE", float( nWidth ) / float( nHeight ) >= 1.5999f );
+	KeyValuesSystem()->SetKeyValuesExpressionSymbol( "WIN32HIDEF", bHiDef );
+	KeyValuesSystem()->SetKeyValuesExpressionSymbol( "WIN32LODEF", !bHiDef );
+}
+
 // Optional PSO diagnostic: CPU start timestamps immediately before real DXGI
 // presents (not DXGI_PRESENT_TEST or enqueue times). Binary QPC milliseconds.
 static void TracePipelinePresent()
@@ -547,6 +560,7 @@ bool CShaderDeviceDX12::Initialize( void *hWnd, int nAdapter, const ShaderDevice
 	}
 	m_nWidth = m_pCurrentView->width;
 	m_nHeight = m_pCurrentView->height;
+	PublishModeExpressionSymbols( m_nWidth, m_nHeight );
 	g_pShaderDeviceDX12 = this;
 	s_bMemoryReportAccepting.store( true, std::memory_order_release );
 	StartSubmitThread();
@@ -1399,6 +1413,7 @@ bool CShaderDeviceDX12::ChangeMode( const ShaderDeviceInfo_t &info )
 		m_nWidth = m_pCurrentView->width;
 		m_nHeight = m_pCurrentView->height;
 	}
+	PublishModeExpressionSymbols( m_nWidth, m_nHeight );
 	// RT_SIZE_* textures belong to the material system. Rebuild them against
 	// the published framebuffer size, not the dimensions of the old swap chain.
 	if ( bResize && g_pShaderDeviceMgrDX12 && g_pShaderDeviceMgrDX12->HostShaderUtil() )

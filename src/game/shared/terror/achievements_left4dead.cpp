@@ -19,6 +19,8 @@
 #include "terror/weapons/terrormeleeweapon.h"
 #include "terrorgamerules.h"
 #include "matchmaking/left4dead/imatchext_l4d.h"
+#include "matchmaking/imatchframework.h"
+#include "matchmaking/mm_helpers.h"
 
 #include "filesystem.h"
 
@@ -888,8 +890,8 @@ public:
 		TitleData2 tdNew;
 		tdNew.iCountBeatCampaignsExpertMode = GetCount();
 		tdNew.iCompBeatCampaignsExpertMode = GetComponentBits();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountBeatCampaignsExpertMode, offsetof( TitleData2, iCountBeatCampaignsExpertMode ), sizeof( tdNew.iCountBeatCampaignsExpertMode ) );
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCompBeatCampaignsExpertMode, offsetof( TitleData2, iCompBeatCampaignsExpertMode ), sizeof( tdNew.iCompBeatCampaignsExpertMode ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_BEAT_CAMPAIGNS_EXPERT_MODE" ), &tdNew.iCountBeatCampaignsExpertMode, sizeof( tdNew.iCountBeatCampaignsExpertMode ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COMP.ACH_BEAT_CAMPAIGNS_EXPERT_MODE" ), &tdNew.iCompBeatCampaignsExpertMode, sizeof( tdNew.iCompBeatCampaignsExpertMode ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -1012,7 +1014,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountCutOffHeadsMelee = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountCutOffHeadsMelee, offsetof( TitleData2, iCountCutOffHeadsMelee ), sizeof( tdNew.iCountCutOffHeadsMelee ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_CUT_OFF_HEADS_MELEE" ), &tdNew.iCountCutOffHeadsMelee, sizeof( tdNew.iCountCutOffHeadsMelee ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -1106,8 +1108,8 @@ public:
 		TitleData2 tdNew;
 		tdNew.iCountKillWithEveryMelee = GetCount();
 		tdNew.iCompKillWithEveryMelee = GetComponentBits();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountKillWithEveryMelee, offsetof( TitleData2, iCountKillWithEveryMelee ), sizeof( tdNew.iCountKillWithEveryMelee ) );
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCompKillWithEveryMelee, offsetof( TitleData2, iCompKillWithEveryMelee ), sizeof( tdNew.iCompKillWithEveryMelee ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_KILL_WITH_EVERY_MELEE" ), &tdNew.iCountKillWithEveryMelee, sizeof( tdNew.iCountKillWithEveryMelee ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COMP.ACH_KILL_WITH_EVERY_MELEE" ), &tdNew.iCompKillWithEveryMelee, sizeof( tdNew.iCompKillWithEveryMelee ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -1164,7 +1166,7 @@ protected:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountKillInfectedWithChainsaw = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountKillInfectedWithChainsaw, offsetof( TitleData2, iCountKillInfectedWithChainsaw ), sizeof( tdNew.iCountKillInfectedWithChainsaw ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_KILL_INFECTED_WITH_CHAINSAW" ), &tdNew.iCountKillInfectedWithChainsaw, sizeof( tdNew.iCountKillInfectedWithChainsaw ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -1278,7 +1280,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountResSurvivorsWithDefib = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountResSurvivorsWithDefib, offsetof( TitleData2, iCountResSurvivorsWithDefib ), sizeof( tdNew.iCountResSurvivorsWithDefib ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_RES_SURVIVORS_WITH_DEFIB" ), &tdNew.iCountResSurvivorsWithDefib, sizeof( tdNew.iCountResSurvivorsWithDefib ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 
@@ -1364,7 +1366,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountSpeedReviveWithAdrenaline = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountSpeedReviveWithAdrenaline, offsetof( TitleData2, iCountSpeedReviveWithAdrenaline ), sizeof( tdNew.iCountSpeedReviveWithAdrenaline ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_SPEED_REVIVE_WITH_ADRENALINE" ), &tdNew.iCountSpeedReviveWithAdrenaline, sizeof( tdNew.iCountSpeedReviveWithAdrenaline ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 
@@ -1492,7 +1494,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountIgniteInfectedFireAmmo = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountIgniteInfectedFireAmmo, offsetof( TitleData2, iCountIgniteInfectedFireAmmo ), sizeof( tdNew.iCountIgniteInfectedFireAmmo ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_IGNITE_INFECTED_FIRE_AMMO" ), &tdNew.iCountIgniteInfectedFireAmmo, sizeof( tdNew.iCountIgniteInfectedFireAmmo ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 
@@ -1682,8 +1684,8 @@ public:
 		TitleData2 tdNew;
 		tdNew.iCountKillEveryUncommonInfected = GetCount();
 		tdNew.iCompKillEveryUncommonInfected = GetComponentBits();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountKillEveryUncommonInfected, offsetof( TitleData2, iCountKillEveryUncommonInfected ), sizeof( tdNew.iCountKillEveryUncommonInfected ) );
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCompKillEveryUncommonInfected, offsetof( TitleData2, iCompKillEveryUncommonInfected ), sizeof( tdNew.iCompKillEveryUncommonInfected ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_KILL_EVERY_UNCOMMON_INFECTED" ), &tdNew.iCountKillEveryUncommonInfected, sizeof( tdNew.iCountKillEveryUncommonInfected ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COMP.ACH_KILL_EVERY_UNCOMMON_INFECTED" ), &tdNew.iCompKillEveryUncommonInfected, sizeof( tdNew.iCompKillEveryUncommonInfected ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -1745,7 +1747,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountKillSubmergedMudmen = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountKillSubmergedMudmen, offsetof( TitleData2, iCountKillSubmergedMudmen ), sizeof( tdNew.iCountKillSubmergedMudmen ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_KILL_SUBMERGED_MUDMEN" ), &tdNew.iCountKillSubmergedMudmen, sizeof( tdNew.iCountKillSubmergedMudmen ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 
@@ -1812,7 +1814,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountCollectCEDAVials = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountCollectCEDAVials, offsetof( TitleData2, iCountCollectCEDAVials ), sizeof( tdNew.iCountCollectCEDAVials ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_COLLECT_CEDA_VIALS" ), &tdNew.iCountCollectCEDAVials, sizeof( tdNew.iCountCollectCEDAVials ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 
@@ -1862,7 +1864,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountHonkAClownsNose = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountHonkAClownsNose, offsetof( TitleData2, iCountHonkAClownsNose ), sizeof( tdNew.iCountHonkAClownsNose ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_HONK_A_CLOWNS_NOSE" ), &tdNew.iCountHonkAClownsNose, sizeof( tdNew.iCountHonkAClownsNose ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -3154,7 +3156,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountScavengeCollectCanGrind = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountScavengeCollectCanGrind, offsetof( TitleData2, iCountScavengeCollectCanGrind ), sizeof( tdNew.iCountScavengeCollectCanGrind ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_SCAVENGE_COLLECT_CAN_GRIND" ), &tdNew.iCountScavengeCollectCanGrind, sizeof( tdNew.iCountScavengeCollectCanGrind ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 
@@ -3379,7 +3381,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountScavengeCanDropGrind = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountScavengeCanDropGrind, offsetof( TitleData2, iCountScavengeCanDropGrind ), sizeof( tdNew.iCountScavengeCanDropGrind ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_SCAVENGE_CAN_DROP_GRIND" ), &tdNew.iCountScavengeCanDropGrind, sizeof( tdNew.iCountScavengeCanDropGrind ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 
@@ -3435,8 +3437,8 @@ public:
 		TitleData2 tdNew;
 		tdNew.iCountBeatCampaignsAnyMode = GetCount();
 		tdNew.iCompBeatCampaignsAnyMode = GetComponentBits();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountBeatCampaignsAnyMode, offsetof( TitleData2, iCountBeatCampaignsAnyMode ), sizeof( tdNew.iCountBeatCampaignsAnyMode ) );
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCompBeatCampaignsAnyMode, offsetof( TitleData2, iCompBeatCampaignsAnyMode ), sizeof( tdNew.iCompBeatCampaignsAnyMode ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ASSET_MED_KIT" ), &tdNew.iCountBeatCampaignsAnyMode, sizeof( tdNew.iCountBeatCampaignsAnyMode ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COMP.ASSET_MED_KIT" ), &tdNew.iCompBeatCampaignsAnyMode, sizeof( tdNew.iCompBeatCampaignsAnyMode ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -3486,7 +3488,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountKillTenThousandZombies = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountKillTenThousandZombies, offsetof( TitleData2, iCountKillTenThousandZombies ), sizeof( tdNew.iCountKillTenThousandZombies ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ASSET_PIPE_BOMB" ), &tdNew.iCountKillTenThousandZombies, sizeof( tdNew.iCountKillTenThousandZombies ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -3668,7 +3670,7 @@ protected:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountWinVersusMatches = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountWinVersusMatches, offsetof( TitleData2, iCountWinVersusMatches ), sizeof( tdNew.iCountWinVersusMatches ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ASSET_FRYING_PAN" ), &tdNew.iCountWinVersusMatches, sizeof( tdNew.iCountWinVersusMatches ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -3720,7 +3722,7 @@ protected:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountWinScavengerMatches = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountWinScavengerMatches, offsetof( TitleData2, iCountWinScavengerMatches ), sizeof( tdNew.iCountWinScavengerMatches ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ASSET_GAS_CAN" ), &tdNew.iCountWinScavengerMatches, sizeof( tdNew.iCountWinScavengerMatches ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -3947,7 +3949,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountCollectFallenSurvivorItems = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountCollectFallenSurvivorItems, offsetof( TitleData2, iCountCollectFallenSurvivorItems ), sizeof( tdNew.iCountCollectFallenSurvivorItems ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_SCAVENGE_FALLEN_SURVIVOR" ), &tdNew.iCountCollectFallenSurvivorItems, sizeof( tdNew.iCountCollectFallenSurvivorItems ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -4039,8 +4041,8 @@ public:
 		TitleData2 tdNew;
 		tdNew.iCountBeatChallengeModes = GetCount();
 		tdNew.iCompBeatChallengeModes = GetComponentBits();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountBeatChallengeModes, offsetof( TitleData2, iCountBeatChallengeModes ), sizeof( tdNew.iCountBeatChallengeModes ) );
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCompBeatChallengeModes, offsetof( TitleData2, iCompBeatChallengeModes ), sizeof( tdNew.iCompBeatChallengeModes ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_COMPLETE_CHALLENGE_MODES" ), &tdNew.iCountBeatChallengeModes, sizeof( tdNew.iCountBeatChallengeModes ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COMP.ACH_COMPLETE_CHALLENGE_MODES" ), &tdNew.iCompBeatChallengeModes, sizeof( tdNew.iCompBeatChallengeModes ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -4103,7 +4105,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountL4D2Hat = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountL4D2Hat, offsetof( TitleData2, iCountL4D2Hat ), sizeof( tdNew.iCountL4D2Hat ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ASSET_L4D2_HAT" ), &tdNew.iCountL4D2Hat, sizeof( tdNew.iCountL4D2Hat ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -4149,7 +4151,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountHeadsWithGolfClub = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountHeadsWithGolfClub, offsetof( TitleData2, iCountHeadsWithGolfClub ), sizeof( tdNew.iCountHeadsWithGolfClub ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_HEADS_WITH_GOLF_CLUB" ), &tdNew.iCountHeadsWithGolfClub, sizeof( tdNew.iCountHeadsWithGolfClub ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -4254,7 +4256,7 @@ public:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountOpenFootLockers = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountOpenFootLockers, offsetof( TitleData2, iCountOpenFootLockers ), sizeof( tdNew.iCountOpenFootLockers ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_OPEN_FOOT_LOCKERS" ), &tdNew.iCountOpenFootLockers, sizeof( tdNew.iCountOpenFootLockers ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 };
@@ -4314,7 +4316,7 @@ protected:
 	{
 		TitleData2 tdNew;
 		tdNew.iCountPlayC6Scavenge = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountPlayC6Scavenge, offsetof( TitleData2, iCountPlayC6Scavenge ), sizeof( tdNew.iCountPlayC6Scavenge ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_SCAVENGE_PLAY_C6_FINALE" ), &tdNew.iCountPlayC6Scavenge, sizeof( tdNew.iCountPlayC6Scavenge ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 
@@ -4631,7 +4633,7 @@ class CAchievementCollectHolidayGifts : public CLeft4DeadAchievement
 	{
 		TitleData2 tdNew;
 		tdNew.iCountCollectHolidayGifts = GetCount();
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountCollectHolidayGifts, offsetof( TitleData2, iCountCollectHolidayGifts ), sizeof( tdNew.iCountCollectHolidayGifts ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ACH_COLLECT_HOLIDAY_GIFTS" ), &tdNew.iCountCollectHolidayGifts, sizeof( tdNew.iCountCollectHolidayGifts ) );
 		return BaseClass::WriteProgress( pPlayer );
 	}
 

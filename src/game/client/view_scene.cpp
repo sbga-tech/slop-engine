@@ -11,7 +11,6 @@
 #include "rendertexture.h"
 #include "view_scene.h"
 #include "viewrender.h"
-#include "dangerzone_controller.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -23,18 +22,10 @@ ConVar r_updaterefracttexture( "r_updaterefracttexture", "1", FCVAR_CHEAT );
 ConVar r_depthoverlay( "r_depthoverlay", "0", FCVAR_CHEAT, "Replaces opaque objects with their grayscaled depth values. r_showz_power scales the output." );
 
 
-// frame we last updated the refract texture in (compared to gpGlobals->framecount)
 int g_viewscene_refractUpdateFrame = 0;
-
-// an index which is incremented once per portal render
-int g_nCurrentPortalRender = 0;
-// the value of g_nCurrentPortalRender when we last updated the refract texture 
-// (basically, portal renders invalidate the refract texture)
-int g_nRefractUpdatePortalRender = 0;
-
 bool g_bAllowMultipleRefractUpdatesPerScenePerFrame = false;
 
-#if defined( _GAMECONSOLE )
+#if defined( _X360 )
 class CAllowMultipleRefractsLogic : public CAutoGameSystem
 {
 public:
@@ -94,47 +85,28 @@ int ScreenTransform( const Vector& point, Vector& screen )
 }
 
 
-//-----------------------------------------------------------------------------
-// Helper for detecting if depth texture update required (only DZ uses it)
-// Just tests for DangerZone right now - add other dependencies as required here
-//-----------------------------------------------------------------------------
-static bool IsFullScreenDepthTextureRequired()
-{
-	CDangerZoneController *pZone = GetDangerZoneController();
-
-	return ( pZone ? true : false );
-}
-
 void UpdateFullScreenDepthTexture( void )
 {
 	if ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() <= 90 )
 		return;
 
-	if ( !IsFullScreenDepthTextureRequired() )
-		return;
-
-	// Only perform once per frame 
-	// This appears to avoid an AMD crash when using RESZ trick for fast depth resolve, but is probably good practice regardless
-	static int nLastFrame = -1;
-
-	if ( nLastFrame == gpGlobals->framecount )
-		return;
-
-	nLastFrame = gpGlobals->framecount;
-
 	ITexture *pDepthTex = GetFullFrameDepthTexture();
+	if ( !pDepthTex )
+	{
+		return;
+	}
 	CMatRenderContextPtr pRenderContext( materials );
 
 	Rect_t viewportRect;
 	pRenderContext->GetViewport( viewportRect.x, viewportRect.y, viewportRect.width, viewportRect.height );
 
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{	
 		pRenderContext->CopyRenderTargetToTextureEx( pDepthTex, -1, &viewportRect, &viewportRect );
 	}
 	else
 	{
-		pRenderContext->CopyRenderTargetToTextureEx( pDepthTex, -1, NULL, NULL );
+		pRenderContext->CopyRenderTargetToTextureEx( pDepthTex, 0, NULL, NULL );
 	}
 
 	pRenderContext->SetFullScreenDepthTextureValidityFlag( true );

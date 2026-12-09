@@ -73,6 +73,13 @@ public:
 	virtual const char *GetName() const = 0;
 	// Gets at the scheme's resource file name
 	virtual const char *GetFileName() const = 0;
+
+	// L4D2's scheme visualizer (vgui_schemevisualizer.cpp) enumerates borders, fonts and colors
+	virtual int GetBorderCount() const = 0;
+	virtual IBorder *GetBorderAtIndex( int iIndex ) = 0;
+	virtual int GetFontCount() const = 0;
+	virtual HFont GetFontAtIndex( int iIndex ) = 0;
+	virtual const KeyValues *GetColorData() const = 0;
 };
 
 

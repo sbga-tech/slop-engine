@@ -53,22 +53,6 @@
 // In the case of studio models, we need a separate operation to remove
 // the shadow from all studio models
 //
-// DEFERRED SHADOW RENDERING
-//
-// When deferred shadow rendering (currently 360 only) is enabled. The
-// ClientShadowMgr bypasses most calls to the engine shadow mgr to avoid the
-// CPU overhead of clipping world geometry against shadow frustums. Instead,
-// We render each shadow frustum and use the depth buffer to back-project each
-// covered screen pixel into shadow space and apply the shadow. This causes
-// everything that rendered into the depth buffer during the opaque renderables
-// pass to be a shadow receiver (shadows on static props are free). Because this
-// approach requires a lot of fill-rate, we impose the limitation that shadow
-// casters can't receive shadows. Shadow casters are marked in the stencil buffer
-// (using stencil mask 0x4) AND in the 360's heirarchical stencil buffer, which
-// is most important for controlling fill rate. Initializing the stencil mask
-// for shadow casters currently happens in several places: the staticpropmgr,
-// c_baseanimating rendering code, and L4D-specific entity classes.
-//
 //===========================================================================//
 
 
@@ -90,7 +74,7 @@
 #include "engine/ivmodelinfo.h"
 #include "view_shared.h"
 #include "engine/ivdebugoverlay.h"
-#include "engine/IStaticPropMgr.h"
+#include "engine/istaticpropmgr.h"
 #include "datacache/imdlcache.h"
 #include "viewrender.h"
 #include "tier0/icommandline.h"
@@ -102,24 +86,17 @@
 #include "rendertexture.h"
 #include "clientalphaproperty.h"
 #include "flashlighteffect.h"
-#include "c_env_projectedtexture.h"
+#include "modelrendersystem.h"
+#include "shadowmaps_dx12.h"
+#include "../../materialsystem/mod_impl/imatgpu_dx12.h"
+#include "../../materialsystem/mod_impl/imatsceneupload_dx12.h"
+#include "shaderapi/projected_light_scene_dx12.h"
 
 #include "imaterialproxydict.h"
-
-#include "c_env_cascade_light.h"
-
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-#ifdef CSTRIKE15
-// Slam blobby shadows to disabled in CS:GO (RTT shadows are also disabled too).
-static ConVar r_disable_update_shadow( "r_disable_update_shadow", "1", FCVAR_CHEAT );
-#else
-static ConVar r_disable_update_shadow( "r_disable_update_shadow", "0", FCVAR_CHEAT );
-#endif
-
 static ConVar r_flashlightdrawfrustum( "r_flashlightdrawfrustum", "0" );
-static ConVar r_flashlightdrawfrustumbbox( "r_flashlightdrawfrustumbbox", "0" );
 static ConVar r_flashlightmodels( "r_flashlightmodels", "1" );
 static ConVar r_shadowrendertotexture( "r_shadowrendertotexture", "0" );
 static ConVar r_shadow_lightpos_lerptime( "r_shadow_lightpos_lerptime", "0.5" );
@@ -127,41 +104,20 @@ static ConVar r_shadowfromworldlights_debug( "r_shadowfromworldlights_debug", "0
 static ConVar r_shadowfromanyworldlight( "r_shadowfromanyworldlight", "0", FCVAR_CHEAT );
 static ConVar r_shadow_shortenfactor( "r_shadow_shortenfactor", "2" , 0, "Makes shadows cast from local lights shorter" );
 
-// Flashlight culling code isn't Portal-aware, so they pop on/off when viewed through portals.		
-#ifdef PORTAL2
-ConVar r_flashlightenableculling( "r_flashlightenableculling", "0", 0, "Enable frustum culling of flashlights");
-#else
-ConVar r_flashlightenableculling( "r_flashlightenableculling", "1", 0, "Enable frustum culling of flashlights");
-#endif
-
 static void HalfUpdateRateCallback( IConVar *var, const char *pOldValue, float flOldValue );
-static ConVar r_shadow_half_update_rate( "r_shadow_half_update_rate", IsGameConsole() ? "1" : "0", 0, "Updates shadows at half the framerate", HalfUpdateRateCallback );
-
-static void DeferredShadowToggleCallback( IConVar *var, const char *pOldValue, float flOldValue );
-static void DeferredShadowDownsampleToggleCallback( IConVar *var, const char *pOldValue, float flOldValue );
-ConVar r_shadow_deferred( "r_shadow_deferred", "0", FCVAR_CHEAT, "Toggle deferred shadow rendering", DeferredShadowToggleCallback );
-static ConVar r_shadow_deferred_downsample( "r_shadow_deferred_downsample", "0", 0, "Toggle low-res deferred shadow rendering", DeferredShadowDownsampleToggleCallback );
-static ConVar r_shadow_deferred_simd( "r_shadow_deferred_simd", "0" );
-
+static ConVar r_shadow_half_update_rate( "r_shadow_half_update_rate", IsX360() ? "1" : "0", 0, "Updates shadows at half the framerate", HalfUpdateRateCallback );
 static ConVar r_shadow_debug_spew( "r_shadow_debug_spew", "0", FCVAR_CHEAT );
 
-static ConVar r_flashlight_info( "r_flashlight_info", "0", 0, "Information about currently enabled flashlights" );
 
-#if defined( _PS3 )
 ConVar r_flashlightdepthtexture( "r_flashlightdepthtexture", "1" );
-ConVar r_flashlightdepthreshigh( "r_flashlightdepthreshigh", "640" );
-ConVar r_flashlightdepthres( "r_flashlightdepthres", "640" );
-#elif defined( _X360 )
-ConVar r_flashlightdepthtexture( "r_flashlightdepthtexture", "1" );
-ConVar r_flashlightdepthreshigh( "r_flashlightdepthreshigh", "720" );
-ConVar r_flashlightdepthres( "r_flashlightdepthres", "720" );
+
+#if defined( _X360 )
+ConVar r_flashlightdepthres( "r_flashlightdepthres", "512" );
 #else
-ConVar r_flashlightdepthtexture( "r_flashlightdepthtexture", "1" );
-ConVar r_flashlightdepthreshigh( "r_flashlightdepthreshigh", "2048" );
 ConVar r_flashlightdepthres( "r_flashlightdepthres", "1024" );
 #endif
 
-#if defined( _GAMECONSOLE )
+#if defined( _X360 )
 #define RTT_TEXTURE_SIZE_640
 #endif
 
@@ -231,7 +187,7 @@ private:
 		TEXTURE_PAGE_SIZE	    = 1024,
 		MAX_TEXTURE_POWER    	= 8,
 #endif
-#if !defined( _GAMECONSOLE )
+#if !defined( _X360 )
 		MIN_TEXTURE_POWER	    = 4,
 #else
 		MIN_TEXTURE_POWER	    = 5,	// per resolve requirements to ensure 32x32 aligned offsets
@@ -333,11 +289,9 @@ void CTextureAllocator::InitRenderTargets( void )
 
 	// due to texture/surface size mismatch, ensure texture page is entirely cleared translucent
 	// otherwise border artifacts at edge of shadows due to pixel shader averaging of unwanted bits
-	// should also set m_bRenderTargetNeedsClear
 	m_TexturePage->ClearTexture( 0, 0, 0, 0 );
-
 #endif
-
+	
 }
 
 
@@ -388,7 +342,7 @@ void CTextureAllocator::Reset()
 	m_Blocks[24].m_FragmentPower = MAX_TEXTURE_POWER;	// 199 slots total
 #else
 	// FIXME: Improve heuristic?!?
-#if !defined( _GAMECONSOLE )
+#if !defined( _X360 )
 	m_Blocks[0].m_FragmentPower  = MAX_TEXTURE_POWER-4;	// 128 cells at ExE resolution
 #else
 	m_Blocks[0].m_FragmentPower  = MAX_TEXTURE_POWER-3;	// 64 cells at DxD resolution
@@ -795,12 +749,8 @@ void CTextureAllocator::GetTextureRect(TextureHandle_t handle, int& x, int& y, i
 #define SHADOW_CULL_TOLERANCE 0.5f
 
 static ConVar r_shadows( "r_shadows", "1" ); // hook into engine's cvars..
-static ConVar r_shadowmaxrendered("r_shadowmaxrendered", "32");
+static ConVar r_shadowmaxrendered("r_shadowmaxrendered", "32" );
 static ConVar r_shadows_gamecontrol( "r_shadows_gamecontrol", "-1", FCVAR_CHEAT );	 // hook into engine's cvars..
-
-#ifdef _PS3
-uint32 g_ps3_ShadowDepth_TextureCache;
-#endif
 
 //-----------------------------------------------------------------------------
 // The class responsible for dealing with shadows on the client side
@@ -809,7 +759,6 @@ uint32 g_ps3_ShadowDepth_TextureCache;
 //-----------------------------------------------------------------------------
 class CClientShadowMgr : public IClientShadowMgr
 {
-	friend bool ClientShadowMgrAcquireShadowDepthTexture( CTextureReference *pDummyColorTexture, CTextureReference *pShadowDepthTexture );
 public:
 	CClientShadowMgr();
 
@@ -845,16 +794,12 @@ public:
 	virtual ClientShadowHandle_t CreateFlashlight( const FlashlightState_t &lightState );
 	virtual void UpdateFlashlightState( ClientShadowHandle_t shadowHandle, const FlashlightState_t &lightState );
 	virtual void DestroyFlashlight( ClientShadowHandle_t shadowHandle );
-
-	// Create simple projected texture.  it is not a light or a shadow, but this system does most of the work already for it
-	virtual ClientShadowHandle_t CreateProjection( const FlashlightState_t &lightState );
-	virtual void UpdateProjectionState( ClientShadowHandle_t shadowHandle, const FlashlightState_t &lightState );
-	virtual void DestroyProjection( ClientShadowHandle_t shadowHandle );
+	virtual void SetFlashlightEffectOwned( ClientShadowHandle_t handle ) { m_Shadows[handle].m_bFlashlightEffectOwned = true; }
 
 	// Update a shadow
 	virtual void UpdateProjectedTexture( ClientShadowHandle_t handle, bool force );
 
-	void ComputeBoundingSphere( IClientRenderable* pRenderable, Vector& origin, float& radius );
+	void ComputeBoundingSphere( IClientRenderable* pRenderable, Vector& origin, float& radius, ShadowType_t shadowType );
 
 	virtual void AddToDirtyShadowList( ClientShadowHandle_t handle, bool bForce );
 	virtual void AddToDirtyShadowList( IClientRenderable *pRenderable, bool force );
@@ -873,12 +818,18 @@ public:
 	void ComputeShadowTextures( const CViewSetup &view, int leafCount, WorldListLeafData_t* pLeafList );
 
 	// Kicks off rendering into shadow depth maps (if any)
-	void ComputeShadowDepthTextures( const CViewSetup &view, bool bSetup = false );
+	void ComputeShadowDepthTextures( const CViewSetup &view );
+
+	// Publishes the view's projected lights (flashlight, env_projectedtexture) to the DX12 PBR shaders
+	void PublishProjectedLights( const CViewSetup &view, bool depthRenderedThisView ) override;
+	int GetProjectedLights( const ProjectedLightDX12 *&lights ) const override
+	{
+		lights = m_PublishedLights;
+		return MAX( 0, m_nPublishedLightCount );
+	}
 
 	// Kicks off rendering of volumetrics for the flashlights
-	void DrawVolumetrics( const CViewSetup &view );
-
-	void GetFrustumExtents( ClientShadowHandle_t handle, Vector &vecMin, Vector &vecMax );
+	void DrawVolumetrics();
 
 	// Frees shadow depth textures for use in subsequent view/frame
 	void FreeShadowDepthTextures();
@@ -914,7 +865,7 @@ public:
 	void RestoreRenderState();
 
 	// Computes a rough bounding box encompassing the volume of the shadow
-	void ComputeShadowBBox( IClientRenderable *pRenderable, ClientShadowHandle_t shadowHandle, const Vector &vecAbsCenter, float flRadius, Vector *pAbsMins, Vector *pAbsMaxs );
+	void ComputeShadowBBox( IClientRenderable *pRenderable, ClientShadowHandle_t shadowHandle, const Vector &vecAbsCenter, float flRadius, ShadowType_t shadowType, Vector *pAbsMins, Vector *pAbsMaxs );
 
 	bool WillParentRenderBlobbyShadow( IClientRenderable *pRenderable );
 
@@ -930,8 +881,6 @@ public:
 	virtual void SetShadowFromWorldLightsEnabled( bool bEnable );
 	void SuppressShadowFromWorldLights( bool bSuppress );
 	bool IsShadowingFromWorldLights() const { return m_bShadowFromWorldLights && !m_bSuppressShadowFromWorldLights; }
-
-	virtual void DrawDeferredShadows( const CViewSetup &view, int leafCount, WorldListLeafData_t* pLeafList );
 
 	virtual void UpdateSplitscreenLocalPlayerShadowSkip();
 
@@ -977,17 +926,19 @@ private:
 		VMatrix					m_WorldToTexture;
 
 		int						m_nSplitscreenOwner;
+
+		ITexture				*m_pFlashlightDepth = nullptr;	// shadow depth texture of the current main view (ComputeShadowDepthTextures); null when unshadowed
+		bool					m_bFlashlightEffectOwned = false;	// CFlashlightEffect light: selected from the reserved flashlight slots
 	};
 
 private:
-	friend void DeferredShadowToggleCallback( IConVar *var, const char *pOldValue, float flOldValue );
-	friend void DeferredShadowDownsampleToggleCallback( IConVar *var, const char *pOldValue, float flOldValue );
 	friend void HalfUpdateRateCallback( IConVar *var, const char *pOldValue, float flOldValue );
 
 	// Shadow update functions
 	void UpdateStudioShadow( IClientRenderable *pRenderable, ClientShadowHandle_t handle );
 	void UpdateBrushShadow( IClientRenderable *pRenderable, ClientShadowHandle_t handle );
 	void UpdateShadow( ClientShadowHandle_t handle, bool force );
+	void UpdateLegacyShadowSuppression();
 
 	// Updates shadow cast direction when shadowing from world lights
 	void UpdateShadowDirectionFromLocalLightSource( ClientShadowHandle_t shadowHandle );
@@ -1009,8 +960,6 @@ private:
 
 	void BuildPerspectiveWorldToFlashlightMatrix( VMatrix& matWorldToShadow, const FlashlightState_t &flashlightState );
 
-	void BuildOrthoWorldToFlashlightMatrix( VMatrix& matWorldToShadow, const FlashlightState_t &flashlightState );
-
 	// Update a shadow
 	void UpdateProjectedTextureInternal( ClientShadowHandle_t handle, bool force );
 
@@ -1026,11 +975,11 @@ private:
 	ShadowType_t GetActualShadowCastType( IClientRenderable *pRenderable ) const;
 
 	// Builds a simple blobby shadow
-	void BuildOrthoShadow( IClientRenderable* pRenderable, ClientShadowHandle_t handle, const Vector& mins, const Vector& maxs);
+	void BuildOrthoShadow( IClientRenderable* pRenderable, ClientShadowHandle_t handle, const Vector& mins, const Vector& maxs, ShadowType_t shadowType );
 
 	// Builds a more complex shadow...
 	void BuildRenderToTextureShadow( IClientRenderable* pRenderable, 
-			ClientShadowHandle_t handle, const Vector& mins, const Vector& maxs );
+			ClientShadowHandle_t handle, const Vector& mins, const Vector& maxs, ShadowType_t shadowType );
 
 	// Build a projected-texture flashlight
 	void BuildFlashlight( ClientShadowHandle_t handle );
@@ -1080,10 +1029,9 @@ private:
 	void AdvanceFrame();
 
 	// Returns renderable-specific shadow info
-	float GetShadowDistance( IClientRenderable *pRenderable ) const;
-	const Vector &GetShadowDirection( IClientRenderable *pRenderable ) const;
-
-	const Vector &GetShadowDirection( ClientShadowHandle_t shadowHandle ) const;
+	float GetShadowDistance( IClientRenderable *pRenderable, ShadowType_t shadowType ) const;
+	void GetShadowDirection( Vector *pDirection, IClientRenderable *pRenderable, ShadowType_t shadowType ) const;
+	void GetShadowDirection( Vector *pDirection, ClientShadowHandle_t shadowHandle, ShadowType_t shadowType ) const;
 
 	// Initialize, shutdown render-to-texture shadows
 	void InitDepthTextureShadows();
@@ -1093,20 +1041,15 @@ private:
 	void InitRenderToTextureShadows();
 	void ShutdownRenderToTextureShadows();
 
-	// Initialize, shutdown deferred render-to-texture shadows
-	void InitDeferredShadows();
-	void ShutdownDeferredShadows();
-
-	void ShutdownRenderTargets( void );
 	static bool ShadowHandleCompareFunc( const ClientShadowHandle_t& lhs, const ClientShadowHandle_t& rhs )
 	{
 		return lhs < rhs;
 	}
 
-	ClientShadowHandle_t CreateProjectedTexture( ClientEntityHandle_t entity, int nEntIndex, int flags, CBitVec< MAX_SPLITSCREEN_PLAYERS > *pSplitScreenBits, bool bShareProjectedTextureBetweenSplitscreenPlayers );
+	ClientShadowHandle_t CreateProjectedTexture( ClientEntityHandle_t entity, int nEntIndex, int flags, CBitVec< MAX_SPLITSCREEN_PLAYERS > *pSplitScreenBits );
 
 	// Lock down the usage of a shadow depth texture...must be unlocked use on subsequent views / frames
-	bool	LockShadowDepthTexture( CTextureReference *shadowDepthTexture, int nStartTexture );
+	bool	LockShadowDepthTexture( CTextureReference *shadowDepthTexture );
 	void	UnlockAllShadowDepthTextures();
 
 	// Set and clear flashlight target renderable
@@ -1118,10 +1061,12 @@ private:
 	bool	IsFlashlightTarget( ClientShadowHandle_t shadowHandle, IClientRenderable *pRenderable );
 
 	// Builds a list of active shadows requiring shadow depth renders
-	int		BuildActiveShadowDepthList( const CViewSetup &viewSetup, int nMaxDepthShadows, ClientShadowHandle_t *pActiveDepthShadows, int &nNumHighRes );
+	int		BuildActiveShadowDepthList( const CViewSetup &viewSetup, int nMaxDepthShadows, ClientShadowHandle_t *pActiveDepthShadows );
 
 	// Builds a list of active flashlights
 	int		BuildActiveFlashlightList( const CViewSetup &viewSetup, int nMaxFlashlights, ClientShadowHandle_t *pActiveFlashlights );
+	// Keeps the nearest projected lights the DX12 PBR shaders can take: ordinary ones and effect-owned flashlights apart
+	int		SelectProjectedLights( const CViewSetup &viewSetup, int nActiveCount, ClientShadowHandle_t *pActiveFlashlights );
 
 	// Sets the view's active flashlight render state
 	void	SetViewFlashlightState( int nActiveFlashlightCount, ClientShadowHandle_t* pActiveFlashlights );
@@ -1141,21 +1086,17 @@ private:
 	void	QueueShadowForDestruction( ClientShadowHandle_t handle );
 	void	DestroyQueuedShadows();
 
-	// Deferred RTT shadow rendering support
-	static void BuildCubeWithDegenerateEdgeQuads( CMeshBuilder& meshBuilder, const matrix3x4_t& objToWorld, const VMatrix& projToShadow, const CClientShadowMgr::ClientShadow_t& shadow );
-	bool SetupDeferredShadow( const ClientShadow_t& shadow, const Vector& camPos, matrix3x4_t* pObjToWorldMat ) const;
-	void DownsampleDepthBuffer( IMatRenderContext* pRenderContext, const VMatrix& invViewProjMat );
-	void CompositeDeferredShadows( IMatRenderContext* pRenderContext );
-	static void ComputeFalloffInfo( const ClientShadow_t& shadow, Vector* pShadowFalloffParams );
-
 private:
 	Vector	m_SimpleShadowDir;
 	color32	m_AmbientLightColor;
 	CMaterialReference m_SimpleShadow;
 	CMaterialReference m_RenderShadow;
 	CMaterialReference m_RenderModelShadow;
-	CMaterialReference m_RenderDeferredShadowMat;
-	CMaterialReference m_RenderDeferredSimpleShadowMat;
+	IMaterialSystemDX12 *m_pProjectedLightsDX12 = nullptr;
+	IMatSceneUploadDX12 *m_pSceneUpload = nullptr;
+	IComputeBuffer *m_pProjectedBuffer = nullptr;
+	int m_nPublishedLightCount = -1;	// lights in the projected-light packet last published (-1: none yet)
+	ProjectedLightDX12 m_PublishedLights[DX12_PBR_MAX_PROJECTED_LIGHTS];
 	CTextureReference m_DummyColorTexture;
 	CUtlLinkedList< ClientShadow_t, ClientShadowHandle_t >	m_Shadows;
 	CTextureAllocator m_ShadowAllocator;
@@ -1163,6 +1104,7 @@ private:
 	bool m_RenderToTextureActive;
 	bool m_bRenderTargetNeedsClear;
 	bool m_bUpdatingDirtyShadows;
+	bool m_bLegacyShadowsSuppressed;	// runtime shadow maps own entity shadowing; legacy projections are disabled
 	float m_flShadowCastDist;
 	float m_flMinShadowArea;
 
@@ -1170,7 +1112,7 @@ private:
 	ClientShadowHandleSet	m_DirtyShadows;
 	ClientShadowHandleSet	m_DirtyShadowsLeftOver;	// shadows left over to update from previous frame
 
-	CUtlVector< ClientShadowHandle_t > m_TransparentShadows;
+	CUtlVector< ClientShadowHandle_t > m_StillDirtyShadows;
 	CUtlVector< ClientShadowHandle_t > m_shadowsToDestroy;
 
 	int m_nPrevFrameCount;
@@ -1179,11 +1121,8 @@ private:
 	// If either changes in a frame, PreRender() will catch it and do the appropriate allocation, deallocation or reallocation
 	bool m_bDepthTextureActive;
 	int m_nDepthTextureResolution; // Assume square (height == width)
-	int m_nDepthTextureResolutionHigh; // Assume square (height == width)
-	int m_nLowResStart; // Place in the shadow render target where the low res shadows start
 
 	bool m_bDepthTexturesAllocated;
-	uint32 m_uiDepthTextureCache;
 	CUtlVector< CTextureReference > m_DepthTextureCache;
 	CUtlVector< bool > m_DepthTextureCacheLocks;
 	int	m_nMaxDepthTextureShadows;
@@ -1193,9 +1132,6 @@ private:
 
 	friend class CVisibleShadowList;
 	friend class CVisibleShadowFrustumList;
-
-	CTextureReference m_downSampledNormals;
-	CTextureReference m_downSampledDepth;
 
 	void CalculateRenderTargetsAndSizes( void );
 };
@@ -1220,23 +1156,20 @@ struct VisibleShadowInfo_t
 class CVisibleShadowList : public IClientLeafShadowEnum
 {
 public:
-
 	CVisibleShadowList();
 	int FindShadows( const CViewSetup *pView, int nLeafCount, WorldListLeafData_t *pLeafList );
 	int GetVisibleShadowCount() const;
-	int GetVisibleBlobbyShadowCount() const;
-
 	const VisibleShadowInfo_t &GetVisibleShadow( int i ) const;
-	const VisibleShadowInfo_t &GetVisibleBlobbyShadow( int i ) const;
 
 private:
 	void EnumShadow( unsigned short clientShadowHandle );
-	float ComputeScreenArea( const Vector &vecCenter, float r ) const;
-	void PrioritySort();
+	void PrioritySort( int nCount, VisibleShadowInfo_t *pShadowsInView );
+	void ComputeShadowsInView();
 
-	CUtlVector<VisibleShadowInfo_t> m_ShadowsInView;
-	CUtlVector<VisibleShadowInfo_t> m_BlobbyShadowsInView;
-	CUtlVector<int>	m_PriorityIndex;
+	ClientShadowHandle_t m_pFoundShadows[ MAX_EDICTS ];
+	VisibleShadowInfo_t m_pShadowsInView[ MAX_EDICTS ];
+	int	m_pPriorityIndex[ MAX_EDICTS ];
+	int m_nShadowCount;
 };
 
 
@@ -1254,38 +1187,18 @@ static CUtlVector<C_BaseAnimating *> s_NonNPCShadowBoneSetups;
 //-----------------------------------------------------------------------------
 // CVisibleShadowList - Constructor and Accessors
 //-----------------------------------------------------------------------------
-CVisibleShadowList::CVisibleShadowList() : m_ShadowsInView( 0, 64 ), m_PriorityIndex( 0, 64 ) 
+CVisibleShadowList::CVisibleShadowList()
 {
 }
 
 int CVisibleShadowList::GetVisibleShadowCount() const
 {
-	return m_ShadowsInView.Count();
+	return m_nShadowCount;
 }
 
 const VisibleShadowInfo_t &CVisibleShadowList::GetVisibleShadow( int i ) const
 {
-	return m_ShadowsInView[m_PriorityIndex[i]];
-}
-
-int CVisibleShadowList::GetVisibleBlobbyShadowCount() const
-{
-	return m_BlobbyShadowsInView.Count();
-}
-
-const VisibleShadowInfo_t &CVisibleShadowList::GetVisibleBlobbyShadow( int i ) const
-{
-	return m_BlobbyShadowsInView[i];
-}
-
-//-----------------------------------------------------------------------------
-// CVisibleShadowList - Computes approximate screen area of the shadow
-//-----------------------------------------------------------------------------
-float CVisibleShadowList::ComputeScreenArea( const Vector &vecCenter, float r ) const
-{
-	CMatRenderContextPtr pRenderContext( materials );
-	float flScreenDiameter = pRenderContext->ComputePixelDiameterOfSphere( vecCenter, r );
-	return flScreenDiameter * flScreenDiameter;
+	return m_pShadowsInView[ m_pPriorityIndex[i] ];
 }
 
 
@@ -1294,55 +1207,82 @@ float CVisibleShadowList::ComputeScreenArea( const Vector &vecCenter, float r ) 
 //-----------------------------------------------------------------------------
 void CVisibleShadowList::EnumShadow( unsigned short clientShadowHandle )
 {
-	CClientShadowMgr::ClientShadow_t& shadow = s_ClientShadowMgr.m_Shadows[clientShadowHandle];
+	m_pFoundShadows[ m_nShadowCount++ ] = clientShadowHandle;
+}
 
-	// Don't bother if we rendered it this frame, no matter which view it was rendered for
-	if ( shadow.m_nRenderFrame == gpGlobals->framecount )
+
+//-----------------------------------------------------------------------------
+// Compute the shadows in view
+//-----------------------------------------------------------------------------
+void CVisibleShadowList::ComputeShadowsInView()
+{
+	if ( m_nShadowCount == 0 )
 		return;
 
-	// Don't bother with flashlights
-	if ( ( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION )) != 0 )
-		return;
-
-	// We don't need to bother with it if it's not render-to-texture
-	ShadowType_t shadowType = s_ClientShadowMgr.GetActualShadowCastType( clientShadowHandle );
-	if ( shadowType != SHADOWS_RENDER_TO_TEXTURE && shadowType != SHADOWS_SIMPLE )
-		return;
-
-	// Don't bother with it if the shadow is totally transparent
-	if ( shadow.m_FalloffBias == 255 )
-		return;
-
-	IClientRenderable *pRenderable = ClientEntityList().GetClientRenderableFromHandle( shadow.m_Entity );
-	Assert( pRenderable );
-
-	// Don't bother with children of hierarchy; they will be drawn with their parents
-	if ( s_ClientShadowMgr.ShouldUseParentShadow( pRenderable ) || s_ClientShadowMgr.WillParentRenderBlobbyShadow( pRenderable ) )
-		return;
-
-	// Compute a sphere surrounding the shadow
-	// FIXME: This doesn't account for children of hierarchy... too bad!
 	Vector vecAbsCenter;
 	float flRadius;
-	s_ClientShadowMgr.ComputeBoundingSphere( pRenderable, vecAbsCenter, flRadius );
 
-	// Compute a box surrounding the shadow
-	Vector vecAbsMins, vecAbsMaxs;
-	s_ClientShadowMgr.ComputeShadowBBox( pRenderable, clientShadowHandle, vecAbsCenter, flRadius, &vecAbsMins, &vecAbsMaxs );
+	Frustum_t *pFrustum;
+	engine->GetFrustumList( &pFrustum, 1 );
 
-	// FIXME: Add distance check here?
+	ScreenSizeComputeInfo_t sizeInfo;
+	ComputeScreenSizeInfo( &sizeInfo );
 
-	// Make sure it's in the frustum. If it isn't it's not interesting
-	if (engine->CullBox( vecAbsMins, vecAbsMaxs ))
-		return;
-
-	if ( shadowType == SHADOWS_RENDER_TO_TEXTURE )
+	int nShadowCount = m_nShadowCount;
+	m_nShadowCount = 0;
+	for ( int i = 0; i < nShadowCount; ++i )
 	{
-		int i = m_ShadowsInView.AddToTail( );
-		VisibleShadowInfo_t &info = m_ShadowsInView[i];
+		ClientShadowHandle_t clientShadowHandle = m_pFoundShadows[i];
+		CClientShadowMgr::ClientShadow_t& shadow = s_ClientShadowMgr.m_Shadows[ clientShadowHandle ];
+
+		// Don't bother if we rendered it this frame, no matter which view it was rendered for
+		if ( shadow.m_nRenderFrame == gpGlobals->framecount )
+			continue;
+
+		// Don't bother with flashlights
+		if ( ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) != 0 )
+			continue;
+
+		// Don't bother with it if the shadow is totally transparent
+		if ( shadow.m_FalloffBias == 255 )
+			continue;
+
+		// We don't need to bother with it if it's not render-to-texture
+		ShadowType_t shadowType = s_ClientShadowMgr.GetActualShadowCastType( clientShadowHandle );
+		if ( shadowType != SHADOWS_RENDER_TO_TEXTURE )
+			continue;
+
+		IClientRenderable *pRenderable = ClientEntityList().GetClientRenderableFromHandle( shadow.m_Entity );
+		Assert( pRenderable );
+
+		if ( !pRenderable )
+		{
+			continue;
+		}
+
+		// Don't bother with children of hierarchy; they will be drawn with their parents
+		if ( s_ClientShadowMgr.ShouldUseParentShadow( pRenderable ) || s_ClientShadowMgr.WillParentRenderBlobbyShadow( pRenderable ) )
+			continue;
+
+		// Compute a sphere surrounding the shadow
+		// FIXME: This doesn't account for children of hierarchy... too bad!
+		s_ClientShadowMgr.ComputeBoundingSphere( pRenderable, vecAbsCenter, flRadius, shadowType );
+
+		// Compute a box surrounding the shadow
+		Vector vecAbsMins, vecAbsMaxs;
+		s_ClientShadowMgr.ComputeShadowBBox( pRenderable, clientShadowHandle, vecAbsCenter, flRadius, shadowType, &vecAbsMins, &vecAbsMaxs );
+
+		// FIXME: Add distance check here?
+
+		// Make sure it's in the frustum. If it isn't it's not interesting
+		if ( pFrustum->CullBox( vecAbsMins, vecAbsMaxs ) )
+			continue;
+
+		VisibleShadowInfo_t &info = m_pShadowsInView[ m_nShadowCount++ ];
 
 		info.m_hShadow = clientShadowHandle;
-		info.m_flArea = ComputeScreenArea( vecAbsCenter, flRadius );
+		info.m_flArea = ComputeScreenSize( vecAbsCenter, flRadius, sizeInfo );
+		info.m_flArea *= info.m_flArea;
 
 		// Har, har. When water is rendering (or any multipass technique), 
 		// we may well initially render from a viewpoint which doesn't include this shadow. 
@@ -1350,47 +1290,34 @@ void CVisibleShadowList::EnumShadow( unsigned short clientShadowHandle )
 		// the sphere + bbox multiply times though.
 		shadow.m_nRenderFrame = gpGlobals->framecount;
 	}
-	else
-	{
-		int i = m_BlobbyShadowsInView.AddToTail( );
-		VisibleShadowInfo_t &info = m_BlobbyShadowsInView[i];
-
-		info.m_hShadow = clientShadowHandle;
-		info.m_flArea = 0.0f;
-	}
 }
 
 
 //-----------------------------------------------------------------------------
 // CVisibleShadowList - Sort based on screen area/priority
 //-----------------------------------------------------------------------------
-void CVisibleShadowList::PrioritySort()
+void CVisibleShadowList::PrioritySort( int nCount, VisibleShadowInfo_t *pShadowsInView )
 {
-	int nCount = m_ShadowsInView.Count();
-	m_PriorityIndex.EnsureCapacity( nCount );
-
-	m_PriorityIndex.RemoveAll();
-
 	int i, j;
 	for ( i = 0; i < nCount; ++i )
 	{
-		m_PriorityIndex.AddToTail(i);
+		m_pPriorityIndex[i] = i;
 	}
 
 	for ( i = 0; i < nCount - 1; ++i )
 	{
 		int nLargestInd = i;
-		float flLargestArea = m_ShadowsInView[m_PriorityIndex[i]].m_flArea;
+		float flLargestArea = pShadowsInView[m_pPriorityIndex[i]].m_flArea;
 		for ( j = i + 1; j < nCount; ++j )
 		{
-			int nIndex = m_PriorityIndex[j];
-			if ( flLargestArea < m_ShadowsInView[nIndex].m_flArea )
+			int nIndex = m_pPriorityIndex[j];
+			if ( flLargestArea < pShadowsInView[nIndex].m_flArea )
 			{
 				nLargestInd = j;
-				flLargestArea = m_ShadowsInView[nIndex].m_flArea;
+				flLargestArea = pShadowsInView[nIndex].m_flArea;
 			}
 		}
-		V_swap( m_PriorityIndex[i], m_PriorityIndex[nLargestInd] );
+		V_swap( m_pPriorityIndex[i], m_pPriorityIndex[nLargestInd] );
 	}
 }
 
@@ -1402,17 +1329,14 @@ int CVisibleShadowList::FindShadows( const CViewSetup *pView, int nLeafCount, Wo
 {
 	VPROF_BUDGET( "CVisibleShadowList::FindShadows", VPROF_BUDGETGROUP_SHADOW_RENDERING );
 
-	m_ShadowsInView.RemoveAll();
-	m_BlobbyShadowsInView.RemoveAll();
+	m_nShadowCount = 0;
 	ClientLeafSystem()->EnumerateShadowsInLeaves( nLeafCount, pLeafList, this );
-
-	int nCount = m_ShadowsInView.Count();
-	if (nCount != 0)
+	if ( m_nShadowCount != 0 )
 	{
-		// Sort based on screen area/priority
-		PrioritySort();
+		ComputeShadowsInView();
+		PrioritySort( m_nShadowCount, m_pShadowsInView );
 	}
-	return nCount;
+	return m_nShadowCount;
 }
 
 
@@ -1423,13 +1347,14 @@ void CClientShadowMgr::CalculateRenderTargetsAndSizes( void )
 	bool bTools = CommandLine()->CheckParm( "-tools" ) != NULL;
 		
 	m_nDepthTextureResolution = r_flashlightdepthres.GetInt();
-	m_nDepthTextureResolutionHigh = r_flashlightdepthreshigh.GetInt();
 	if ( bTools )									// Higher resolution shadow maps in tools mode
 	{
 		char defaultRes[] = "2048";
 		m_nDepthTextureResolution = atoi( CommandLine()->ParmValue( "-sfm_shadowmapres", defaultRes ) );
 	}
-	m_nMaxDepthTextureShadows = bTools ? MAX_DEPTH_TEXTURE_SHADOWS_TOOLS : MAX_DEPTH_TEXTURE_SHADOWS;	// Just one shadow depth texture in games, more in tools
+	m_nMaxDepthTextureShadows = bTools ? 8 : 1;	// Just one shadow depth texture in games, more in tools
+	if ( m_pProjectedLightsDX12 )
+		m_nMaxDepthTextureShadows = DX12_PBR_MAX_PROJECTED_LIGHTS;	// every published projected light can be shadowed
 }
 //-----------------------------------------------------------------------------
 // Constructor
@@ -1439,11 +1364,11 @@ CClientShadowMgr::CClientShadowMgr() :
 	m_DirtyShadowsLeftOver( 0, 0, ShadowHandleCompareFunc ),
 	m_nPrevFrameCount( -1 ),
 	m_RenderToTextureActive( false ),
+	m_bLegacyShadowsSuppressed( false ),
 	m_bDepthTextureActive( false ),
 	m_bDepthTexturesAllocated( false ),
 	m_bShadowFromWorldLights( false ),
-	m_bSuppressShadowFromWorldLights( false ),
-	m_uiDepthTextureCache( 0 )
+	m_bSuppressShadowFromWorldLights( false )
 {
 
 	
@@ -1458,7 +1383,7 @@ CON_COMMAND_F( r_shadowdir, "Set shadow direction", FCVAR_CHEAT )
 	Vector dir;
 	if ( args.ArgC() == 1 )
 	{
-		dir = s_ClientShadowMgr.GetShadowDirection();
+		Vector dir = s_ClientShadowMgr.GetShadowDirection();
 		Msg( "%.2f %.2f %.2f\n", dir.x, dir.y, dir.z );
 		return;
 	}
@@ -1478,8 +1403,8 @@ CON_COMMAND_F( r_shadowangles, "Set shadow angles", FCVAR_CHEAT )
 	QAngle angles;
 	if (args.ArgC() == 1)
 	{
-		dir = s_ClientShadowMgr.GetShadowDirection();
-		angles;
+		Vector dir = s_ClientShadowMgr.GetShadowDirection();
+		QAngle angles;
 		VectorAngles( dir, angles );
 		Msg( "%.2f %.2f %.2f\n", angles.x, angles.y, angles.z );
 		return;
@@ -1518,8 +1443,7 @@ CON_COMMAND_F( r_shadowdist, "Set shadow distance", FCVAR_CHEAT )
 {
 	if (args.ArgC() == 1)
 	{
-		float flDist;
-		flDist = s_ClientShadowMgr.GetShadowDistance( );
+		float flDist = s_ClientShadowMgr.GetShadowDistance( );
 		Msg( "Shadow distance %.2f\n", flDist );
 		return;
 	}
@@ -1535,8 +1459,7 @@ CON_COMMAND_F( r_shadowblobbycutoff, "some shadow stuff", FCVAR_CHEAT )
 {
 	if (args.ArgC() == 1)
 	{
-		float flArea;
-		flArea = s_ClientShadowMgr.GetBlobbyCutoffArea( );
+		float flArea = s_ClientShadowMgr.GetBlobbyCutoffArea( );
 		Msg( "Cutoff area %.2f\n", flArea );
 		return;
 	}
@@ -1565,6 +1488,14 @@ static void ShadowRestoreFunc( int nChangeFlags )
 //-----------------------------------------------------------------------------
 bool CClientShadowMgr::Init() 
 {
+	m_pProjectedLightsDX12 = static_cast<IMaterialSystemDX12 *>(
+		materials->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) );
+	m_pSceneUpload = static_cast<IMatSceneUploadDX12 *>(
+		materials->QueryInterface( MATSCENEUPLOAD_DX12_INTERFACE_VERSION ) );
+	if ( m_pSceneUpload )
+		m_pProjectedBuffer = m_pSceneUpload->CreateUploadBuffer( DX12_PBR_MAX_PROJECTED_LIGHTS, sizeof( DX12ProjectedLightDesc ) );
+	if ( !m_pProjectedBuffer )
+		m_pProjectedLightsDX12 = nullptr;
 	return true;
 }
 
@@ -1572,6 +1503,7 @@ void CClientShadowMgr::InitRenderTargets()
 {
 	m_bRenderTargetNeedsClear = false;
 	m_SimpleShadow.Init( "decals/simpleshadow", TEXTURE_GROUP_DECAL );
+
 
 	Vector dir( 0.1, 0.1, -1 );
 	SetShadowDirection(dir);
@@ -1586,60 +1518,38 @@ void CClientShadowMgr::InitRenderTargets()
 	}
 
 	// If someone turned shadow depth mapping on but we can't do it, force it off
- 	if ( r_flashlightdepthtexture.GetBool() && !g_pMaterialSystemHardwareConfig->SupportsShadowDepthTextures() )
- 	{
- 		r_flashlightdepthtexture.SetValue( 0 );
- 		ShutdownDepthTextureShadows();	
- 	}
+	if ( r_flashlightdepthtexture.GetBool() && !g_pMaterialSystemHardwareConfig->SupportsShadowDepthTextures() )
+	{
+		r_flashlightdepthtexture.SetValue( 0 );
+		ShutdownDepthTextureShadows();	
+	}
 
 	InitDepthTextureShadows();
 
 	r_flashlightdepthres.SetValue( m_nDepthTextureResolution );
-	r_flashlightdepthreshigh.SetValue( m_nDepthTextureResolutionHigh );
 
 	if ( m_DepthTextureCache.Count() )
 	{
-		bool bTools = CommandLine()->CheckParm( "-tools" ) != NULL;
-		int nNumShadows = bTools ? MAX_DEPTH_TEXTURE_SHADOWS_TOOLS : MAX_DEPTH_TEXTURE_SHADOWS;
-		m_nLowResStart = bTools ? MAX_DEPTH_TEXTURE_HIGHRES_SHADOWS_TOOLS : MAX_DEPTH_TEXTURE_HIGHRES_SHADOWS;
-
-		if ( m_nLowResStart > nNumShadows )
-		{
-			// All shadow slots filled with high res
-			m_nLowResStart = 0;
-		}
-
 		// Shadow may be resized during allocation (due to resolution constraints etc)
-		m_nDepthTextureResolution = m_DepthTextureCache[ m_nLowResStart ]->GetActualWidth();
+		m_nDepthTextureResolution = m_DepthTextureCache[0]->GetActualWidth();
 		r_flashlightdepthres.SetValue( m_nDepthTextureResolution );
-
-		m_nDepthTextureResolutionHigh = m_DepthTextureCache[ 0 ]->GetActualWidth();
-		r_flashlightdepthreshigh.SetValue( m_nDepthTextureResolutionHigh );
 	}
-	InitDeferredShadows();
 
 	materials->AddRestoreFunc( ShadowRestoreFunc );
 }
 
-void CClientShadowMgr::ShutdownRenderTargets( void )
-{
-	if ( materials )										// ugh - this gets called during program shutdown, but with no mat system
-	{
-		materials->RemoveRestoreFunc( ShadowRestoreFunc );
-	}
-}
-
 void CClientShadowMgr::Shutdown()
 {
-	ShutdownRenderTargets();
 	m_SimpleShadow.Shutdown();
+	m_pProjectedLightsDX12 = nullptr;
+	m_pSceneUpload = nullptr;
+	SafeRelease( m_pProjectedBuffer );
 	m_Shadows.RemoveAll();
 	ShutdownRenderToTextureShadows();
 
 	ShutdownDepthTextureShadows();
 
-	ShutdownDeferredShadows();
-
+	materials->RemoveRestoreFunc( ShadowRestoreFunc );
 }
 
 
@@ -1658,7 +1568,7 @@ void CClientShadowMgr::InitDepthTextureShadows()
 	if ( !r_flashlightdepthtexture.GetBool() )
 		return;
 
-	if( !m_bDepthTexturesAllocated || m_nDepthTextureResolution != r_flashlightdepthres.GetInt() || m_nDepthTextureResolutionHigh != r_flashlightdepthreshigh.GetInt() )
+	if( !m_bDepthTexturesAllocated || ( m_nDepthTextureResolution != r_flashlightdepthres.GetInt() ) )
 	{
 		CalculateRenderTargetsAndSizes();
 		m_bDepthTexturesAllocated = true;
@@ -1668,24 +1578,14 @@ void CClientShadowMgr::InitDepthTextureShadows()
 		ImageFormat nullFormat = g_pMaterialSystemHardwareConfig->GetNullTextureFormat();			// Vendor-dependent null texture format (takes as little memory as possible)
 #endif
 		materials->BeginRenderTargetAllocation();
-		
-		RenderTargetSizeMode_t sizeMode = RT_SIZE_OFFSCREEN;
-		if ( IsPS3() || IsPC() )
-		{
-			// Don't allow the shadow buffer render target's to get resized to always be <= the size of the backbuffer on the PC.
-			// This allows us to use 1024x1024 or larger shadow depth buffers when 1024x768 backbuffers, for example.
-			sizeMode = RT_SIZE_NO_CHANGE;
-		}
-		
+
 #if defined( _X360 )
 		// For the 360, we'll be rendering depth directly into the dummy depth and Resolve()ing to the depth texture.
 		// only need the dummy surface, don't care about color results
-		m_DummyColorTexture.InitRenderTargetTexture( m_nDepthTextureResolution, m_nDepthTextureResolution, RT_SIZE_OFFSCREEN, IMAGE_FORMAT_BGR565, MATERIAL_RT_DEPTH_SHARED, false, "_rt_ShadowDummy", CREATERENDERTARGETFLAGS_ALIASCOLORANDDEPTHSURFACES );
-		m_DummyColorTexture.InitRenderTargetSurface( m_nDepthTextureResolution, m_nDepthTextureResolution, IMAGE_FORMAT_BGR565, false );
-#elif defined (_PS3)
-		m_DummyColorTexture.InitRenderTarget( 8, 8, sizeMode, nullFormat, MATERIAL_RT_DEPTH_NONE, false, "_rt_ShadowDummy" );
+		m_DummyColorTexture.InitRenderTargetTexture( m_nDepthTextureResolution, m_nDepthTextureResolution, RT_SIZE_OFFSCREEN, IMAGE_FORMAT_BGR565, MATERIAL_RT_DEPTH_SHARED, false, "_rt_ShadowDummy" );
+		m_DummyColorTexture.InitRenderTargetSurface( m_nDepthTextureResolution, m_nDepthTextureResolution, IMAGE_FORMAT_BGR565, true );
 #else
-		m_DummyColorTexture.InitRenderTarget( m_nDepthTextureResolution, m_nDepthTextureResolution, sizeMode, nullFormat, MATERIAL_RT_DEPTH_NONE, false, "_rt_ShadowDummy" );
+		m_DummyColorTexture.InitRenderTarget( m_nDepthTextureResolution, m_nDepthTextureResolution, RT_SIZE_OFFSCREEN, nullFormat, MATERIAL_RT_DEPTH_NONE, false, "_rt_ShadowDummy" );
 #endif
 
 		// Create some number of depth-stencil textures
@@ -1699,41 +1599,18 @@ void CClientShadowMgr::InitDepthTextureShadows()
 			char strRTName[64];
 			Q_snprintf( strRTName, ARRAYSIZE( strRTName ), "_rt_ShadowDepthTexture_%d", i );
 
-			int nTextureResolution = ( i < MAX_DEPTH_TEXTURE_HIGHRES_SHADOWS ? m_nDepthTextureResolutionHigh : m_nDepthTextureResolution );
-
 #if defined( _X360 )
 			// create a render target to use as a resolve target to get the shared depth buffer
 			// surface is effectively never used
-			depthTex.InitRenderTargetTexture( nTextureResolution, nTextureResolution, RT_SIZE_OFFSCREEN, dstFormat, MATERIAL_RT_DEPTH_NONE, false, strRTName );
+			depthTex.InitRenderTargetTexture( m_nDepthTextureResolution, m_nDepthTextureResolution, RT_SIZE_OFFSCREEN, dstFormat, MATERIAL_RT_DEPTH_NONE, false, strRTName );
 			depthTex.InitRenderTargetSurface( 1, 1, dstFormat, false );
 #else
-			depthTex.InitRenderTarget( nTextureResolution, nTextureResolution, sizeMode, dstFormat, MATERIAL_RT_DEPTH_NONE, false, strRTName );
+			depthTex.InitRenderTarget( m_nDepthTextureResolution, m_nDepthTextureResolution, RT_SIZE_OFFSCREEN, dstFormat, MATERIAL_RT_DEPTH_NONE, false, strRTName );
 #endif
 
 			m_DepthTextureCache.AddToTail( depthTex );
 			m_DepthTextureCacheLocks.AddToTail( bFalse );
 		}
-
-#if 0 // 7LTODO #ifdef _PS3
-		AssertFatalEquals( m_nMaxDepthTextureShadows, 1 );
-		for( int i=0; i < m_nMaxDepthTextureShadows; i++ )
-		{
-			CTextureReference depthTex;	// Depth-stencil surface
-			bool bFalse = false;
-
-			char strRTName[64];
-			Q_snprintf( strRTName, ARRAYSIZE( strRTName ), "_rt_ShadowDepthTexture_Cache%d", i );
-
-			int nTextureResolution = ( i < MAX_DEPTH_TEXTURE_HIGHRES_SHADOWS ? m_nDepthTextureResolutionHigh : m_nDepthTextureResolution );
-
-			depthTex.InitRenderTarget( nTextureResolution, nTextureResolution, sizeMode, dstFormat, MATERIAL_RT_DEPTH_NONE, false, strRTName );
-
-			m_DepthTextureCache.AddToTail( depthTex );
-			m_DepthTextureCacheLocks.AddToTail( bFalse );
-
-			g_ps3_ShadowDepth_TextureCache = m_uiDepthTextureCache = materials->EstablishGpuDataTransferCache( PS3GPU_DATA_TRANSFER_CREATECACHELINK, m_DepthTextureCache[0], depthTex );
-		}
-#endif
 
 		materials->EndRenderTargetAllocation();
 	}
@@ -1745,6 +1622,10 @@ void CClientShadowMgr::ShutdownDepthTextureShadows()
 	{
 		// Shut down the dummy texture
 		m_DummyColorTexture.Shutdown();
+
+		// The depth textures are released below: projected lights must not keep their pointers.
+		for ( ClientShadowHandle_t i = m_Shadows.Head(); i != m_Shadows.InvalidIndex(); i = m_Shadows.Next( i ) )
+			m_Shadows[i].m_pFlashlightDepth = nullptr;
 
 		while( m_DepthTextureCache.Count() )
 		{
@@ -1830,36 +1711,6 @@ void CClientShadowMgr::ShutdownRenderToTextureShadows()
 	}
 }
 
-#define DEFERRED_SHADOW_BUFFER_WIDTH 320
-#define DEFERRED_SHADOW_BUFFER_HEIGHT 180
-
-void CClientShadowMgr::InitDeferredShadows()
-{
-	if ( IsGameConsole() )
-	{
-		m_RenderDeferredShadowMat.Init( "engine/renderdeferredshadow", TEXTURE_GROUP_OTHER );
-		m_RenderDeferredSimpleShadowMat.Init( "engine/renderdeferredsimpleshadow", TEXTURE_GROUP_OTHER );
-	}
-
-	if ( r_shadow_deferred_downsample.GetBool() )
-	{
-#if defined( _X360 )
-		m_downSampledNormals.InitRenderTargetTexture( DEFERRED_SHADOW_BUFFER_WIDTH, DEFERRED_SHADOW_BUFFER_HEIGHT, RT_SIZE_OFFSCREEN, IMAGE_FORMAT_ARGB8888, MATERIAL_RT_DEPTH_SEPARATE, false, "_rt_DownsampledNormals" );
-		m_downSampledNormals.InitRenderTargetSurface( DEFERRED_SHADOW_BUFFER_WIDTH, DEFERRED_SHADOW_BUFFER_HEIGHT, IMAGE_FORMAT_ARGB8888, true );
-		m_downSampledDepth.InitRenderTargetTexture( DEFERRED_SHADOW_BUFFER_WIDTH, DEFERRED_SHADOW_BUFFER_HEIGHT, RT_SIZE_OFFSCREEN, IMAGE_FORMAT_D24FS8, MATERIAL_RT_DEPTH_NONE, false, "_rt_DownsampledDepth" );
-#endif
-	}
-}
-
-void CClientShadowMgr::ShutdownDeferredShadows()
-{
-	m_RenderDeferredShadowMat.Shutdown();
-	m_RenderDeferredSimpleShadowMat.Shutdown();
-
-	m_downSampledNormals.Shutdown();
-	m_downSampledDepth.Shutdown();
-}
-
 //-----------------------------------------------------------------------------
 // Sets the shadow color
 //-----------------------------------------------------------------------------
@@ -1882,12 +1733,6 @@ void CClientShadowMgr::SetShadowColor( unsigned char r, unsigned char g, unsigne
 		{
 			m_RenderModelShadow->ColorModulate( fr, fg, fb );
 		}
-
-		if ( IsGameConsole() )
-		{
-			m_RenderDeferredShadowMat->ColorModulate( fr, fg, fb );
-			m_RenderDeferredSimpleShadowMat->ColorModulate( fr, fg, fb );
-		}
 	}
 
 	m_AmbientLightColor.r = r;
@@ -1909,6 +1754,7 @@ void CClientShadowMgr::GetShadowColor( unsigned char *r, unsigned char *g, unsig
 void CClientShadowMgr::LevelInitPreEntity()
 {
 	m_bUpdatingDirtyShadows = false;
+	m_bLegacyShadowsSuppressed = false;
 
 	// Default setting for this, can be overridden by shadow control entities
 	SetShadowFromWorldLightsEnabled( true );
@@ -1945,6 +1791,7 @@ void CClientShadowMgr::LevelShutdownPostEntity()
 	{
 		FlashlightEffectManager( i ).TurnOffFlashlight( true );
 	}
+	ResetTerrorTeammateFlashlightsOnLevelShutdown();
 
 	// All shadows *should* have been cleaned up when the entities went away
 	// but, just in case....
@@ -2043,7 +1890,7 @@ void CClientShadowMgr::UpdateAllShadows()
 		ClientShadow_t& shadow = m_Shadows[i];
 
 		// Don't bother with flashlights
-		if ( ( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) != 0 )
+		if ( ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) != 0 )
 			continue;
 
 		IClientRenderable *pRenderable = ClientEntityList().GetClientRenderableFromHandle( shadow.m_Entity );
@@ -2062,7 +1909,7 @@ void CClientShadowMgr::RemoveAllShadowDecals()
 		ClientShadow_t& shadow = m_Shadows[i];
 
 		// Don't bother with flashlights
-		if ( ( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) != 0 )
+		if ( ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) != 0 )
 			continue;
 
 		shadowmgr->RemoveAllDecalsFromShadow( shadow.m_ShadowHandle );
@@ -2097,28 +1944,25 @@ const Vector &CClientShadowMgr::GetShadowDirection() const
 //-----------------------------------------------------------------------------
 // Gets shadow information for a particular renderable
 //-----------------------------------------------------------------------------
-float CClientShadowMgr::GetShadowDistance( IClientRenderable *pRenderable ) const
+float CClientShadowMgr::GetShadowDistance( IClientRenderable *pRenderable, ShadowType_t shadowType ) const
 {
 	float flDist = m_flShadowCastDist;
 
 	// Allow the renderable to override the default
-	pRenderable->GetShadowCastDistance( &flDist, GetActualShadowCastType( pRenderable ) );
+	pRenderable->GetShadowCastDistance( &flDist, shadowType );
 
 	return flDist;
 }
 
-const Vector &CClientShadowMgr::GetShadowDirection( IClientRenderable *pRenderable ) const
+void CClientShadowMgr::GetShadowDirection( Vector *pDirection, IClientRenderable *pRenderable, ShadowType_t shadowType ) const
 {
-	Vector &vecResult = AllocTempVector();
-	vecResult = GetShadowDirection();
+	*pDirection = GetShadowDirection();
 
 	// Allow the renderable to override the default
-	pRenderable->GetShadowCastDirection( &vecResult, GetActualShadowCastType( pRenderable ) );
-
-	return vecResult;
+	pRenderable->GetShadowCastDirection( pDirection, shadowType );
 }
 
-const Vector &CClientShadowMgr::GetShadowDirection( ClientShadowHandle_t shadowHandle ) const
+void CClientShadowMgr::GetShadowDirection( Vector *pDirection, ClientShadowHandle_t shadowHandle, ShadowType_t shadowType ) const
 {
 	Assert( shadowHandle != CLIENTSHADOW_INVALID_HANDLE );
 
@@ -2127,16 +1971,14 @@ const Vector &CClientShadowMgr::GetShadowDirection( ClientShadowHandle_t shadowH
 
 	if ( !IsShadowingFromWorldLights() )
 	{
-		return GetShadowDirection( pRenderable );
+		GetShadowDirection( pDirection, pRenderable, shadowType );
+		return;
 	}
 
-	Vector &vecResult = AllocTempVector();
-	vecResult = m_Shadows[shadowHandle].m_ShadowDir;
+	*pDirection = m_Shadows[shadowHandle].m_ShadowDir;
 	
 	// Allow the renderable to override the default
-	pRenderable->GetShadowCastDirection( &vecResult, GetActualShadowCastType( pRenderable ) );
-
-	return vecResult;
+	pRenderable->GetShadowCastDirection( pDirection, shadowType );
 }
 
 void CClientShadowMgr::UpdateShadowDirectionFromLocalLightSource( ClientShadowHandle_t shadowHandle )
@@ -2155,10 +1997,15 @@ void CClientShadowMgr::UpdateShadowDirectionFromLocalLightSource( ClientShadowHa
 		return;
 	}
 
-	Vector bbMin, bbMax;
-	pRenderable->GetRenderBoundsWorldspace( bbMin, bbMax );
-	Vector origin( 0.5f * ( bbMin + bbMax ) );
-	origin.z = bbMin.z;	// Putting origin at the bottom of the bounding box makes the shadows a little shorter
+	// It would be nice to be able to use the hierarchical bounds computed earlier,
+	// but it's in local space and I need world space
+	Vector vecMins, vecMaxs;
+	pRenderable->GetRenderBoundsWorldspace( vecMins, vecMaxs );
+	
+	Vector origin;
+	Vector2DAdd( vecMins.AsVector2D(), vecMaxs.AsVector2D(), origin.AsVector2D() );
+	origin.AsVector2D() *= 0.5f;
+	origin.z = vecMins.z;	// Putting origin at the bottom of the bounding box makes the shadows a little shorter
 
 	Vector lightPos;
 	Vector lightBrightness;
@@ -2185,46 +2032,47 @@ void CClientShadowMgr::UpdateShadowDirectionFromLocalLightSource( ClientShadowHa
 		// We're in the middle of a lerp from current to target light. Finish it.
 		shadow.m_LightPosLerp += gpGlobals->frametime * 1.0f/r_shadow_lightpos_lerptime.GetFloat();
 		shadow.m_LightPosLerp = clamp( shadow.m_LightPosLerp, 0.0f, 1.0f );
-
-		Vector currLightPos( shadow.m_CurrentLightPos );
-		Vector targetLightPos( shadow.m_TargetLightPos );
-		if ( currLightPos.x == FLT_MAX )
-		{
-			currLightPos = origin - 200.0f * GetShadowDirection();
-		}
-		if ( targetLightPos.x == FLT_MAX )
-		{
-			targetLightPos = origin - 200.0f * GetShadowDirection();
-		}
-
-		// lerp light pos
-		Vector v1 = origin - shadow.m_CurrentLightPos;
-		v1.NormalizeInPlace();
-
-		Vector v2 = origin - shadow.m_TargetLightPos;
-		v2.NormalizeInPlace();
-
-		if ( v1.Dot( v2 ) < 0.0f )
-		{
-			// if change in shadow angle is more than 90 degrees, lerp over the renderable's top to avoid long sweeping shadows
-			Vector fakeOverheadLightPos( origin.x, origin.y, origin.z + 200.0f );
-			if( shadow.m_LightPosLerp < 0.5f )
-			{
-				lightPos = Lerp( 2.0f * shadow.m_LightPosLerp, currLightPos, fakeOverheadLightPos );
-			}
-			else
-			{
-				lightPos = Lerp( 2.0f * shadow.m_LightPosLerp - 1.0f, fakeOverheadLightPos, targetLightPos );
-			}
-		}
-		else
-		{
-			lightPos = Lerp( shadow.m_LightPosLerp, currLightPos, targetLightPos );
-		}
-
 		if ( shadow.m_LightPosLerp >= 1.0f )
 		{
 			shadow.m_CurrentLightPos = shadow.m_TargetLightPos;
+			lightPos = shadow.m_CurrentLightPos;
+		}
+		else
+		{
+			Vector currLightPos( shadow.m_CurrentLightPos );
+			Vector targetLightPos( shadow.m_TargetLightPos );
+			if ( currLightPos.x == FLT_MAX )
+			{
+				currLightPos = origin - 200.0f * GetShadowDirection();
+			}
+			if ( targetLightPos.x == FLT_MAX )
+			{
+				targetLightPos = origin - 200.0f * GetShadowDirection();
+			}
+
+			// lerp light pos
+			Vector v1 = origin - shadow.m_CurrentLightPos;
+			Vector v2 = origin - shadow.m_TargetLightPos;
+			if ( v1.Dot( v2 ) < 0.0f )
+			{
+				// if change in shadow angle is more than 90 degrees, lerp over the renderable's top to avoid long sweeping shadows
+				Vector fakeOverheadLightPos( origin.x, origin.y, origin.z + 200.0f );
+				if( shadow.m_LightPosLerp < 0.5f )
+				{
+					lightPos = Lerp( 2.0f * shadow.m_LightPosLerp, currLightPos, fakeOverheadLightPos );
+				}
+				else
+				{
+					lightPos = Lerp( 2.0f * shadow.m_LightPosLerp - 1.0f, fakeOverheadLightPos, targetLightPos );
+				}
+			}
+			else
+			{
+				lightPos = Lerp( shadow.m_LightPosLerp, currLightPos, targetLightPos );
+			}
+
+			// If we're in the middle of a direction lerp, we have to be updated next time.
+			m_StillDirtyShadows.AddToTail( shadowHandle );
 		}
 	}
 	else if ( shadow.m_LightPosLerp >= 1.0f )
@@ -2237,6 +2085,9 @@ void CClientShadowMgr::UpdateShadowDirectionFromLocalLightSource( ClientShadowHa
 			// light position has changed, which means we got a new light source. Initiate a lerp
 			shadow.m_TargetLightPos = lightPos;
 			shadow.m_LightPosLerp = 0.0f;
+
+			// We're in the middle of a direction lerp, we have to be updated next time.
+			m_StillDirtyShadows.AddToTail( shadowHandle );
 		}
 
 		lightPos = shadow.m_CurrentLightPos;
@@ -2248,8 +2099,6 @@ void CClientShadowMgr::UpdateShadowDirectionFromLocalLightSource( ClientShadowHa
 	}
 
 	Vector vecResult( origin - lightPos );
-	vecResult.NormalizeInPlace();
-
 	vecResult.z *= r_shadow_shortenfactor.GetFloat();
 	vecResult.NormalizeInPlace();
 
@@ -2359,11 +2208,10 @@ void CClientShadowMgr::RenderShadowTexture( int w, int h )
 //-----------------------------------------------------------------------------
 // Create/destroy a shadow
 //-----------------------------------------------------------------------------
-ClientShadowHandle_t CClientShadowMgr::CreateProjectedTexture( ClientEntityHandle_t entity, int nEntIndex, int flags, CBitVec< MAX_SPLITSCREEN_PLAYERS > *pSplitScreenBits,
-															   bool bShareProjectedTextureBetweenSplitscreenPlayers )
+ClientShadowHandle_t CClientShadowMgr::CreateProjectedTexture( ClientEntityHandle_t entity, int nEntIndex, int flags, CBitVec< MAX_SPLITSCREEN_PLAYERS > *pSplitScreenBits )
 {
 	// We need to know if it's a brush model for shadows
-	if( ( flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) == 0 )
+	if( !( flags & SHADOW_FLAGS_FLASHLIGHT ) )
 	{
 		IClientRenderable *pRenderable = ClientEntityList().GetClientRenderableFromHandle( entity );
 		if ( !pRenderable )
@@ -2379,14 +2227,7 @@ ClientShadowHandle_t CClientShadowMgr::CreateProjectedTexture( ClientEntityHandl
 	ClientShadowHandle_t h = m_Shadows.AddToTail();
 	ClientShadow_t& shadow = m_Shadows[h];
 	shadow.m_Entity = entity;
-	if ( ( flags & SHADOW_FLAGS_SIMPLE_PROJECTION ) == 0 )
-	{
-		shadow.m_ClientLeafShadowHandle = ClientLeafSystem()->AddShadow( h, flags );
-	}
-	else
-	{
-		shadow.m_ClientLeafShadowHandle = CLIENT_LEAF_SHADOW_INVALID_HANDLE;
-	}
+	shadow.m_ClientLeafShadowHandle = ClientLeafSystem()->AddShadow( h, flags );
 	shadow.m_Flags = flags;
 	shadow.m_nRenderFrame = -1;
 	shadow.m_ShadowDir = GetShadowDirection();
@@ -2395,24 +2236,22 @@ ClientShadowHandle_t CClientShadowMgr::CreateProjectedTexture( ClientEntityHandl
 	shadow.m_CurrentLightPos.Init( FLT_MAX, FLT_MAX, FLT_MAX );
 	shadow.m_TargetLightPos.Init( FLT_MAX, FLT_MAX, FLT_MAX );
 	shadow.m_LightPosLerp = FLT_MAX;
-	Assert( ( ( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) == 0 ) != 
+	shadow.m_pFlashlightDepth = nullptr;
+	shadow.m_bFlashlightEffectOwned = false;
+	Assert( ( ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) == 0 ) != 
 			( ( shadow.m_Flags & SHADOW_FLAGS_SHADOW ) == 0 ) );
 
 	shadow.m_nLastUpdateFrame = 0;
 
-	shadow.m_nSplitscreenOwner = -1; // No one owns this texture, it will be shared between all splitscreen players
-
-	if ( !bShareProjectedTextureBetweenSplitscreenPlayers )
+	shadow.m_nSplitscreenOwner = -1; // No one owns this texture
+	if ( ( flags & SHADOW_FLAGS_FLASHLIGHT ) || ( flags & SHADOW_FLAGS_USE_DEPTH_TEXTURE ) )
 	{
-		if ( ( flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) || ( flags & SHADOW_FLAGS_USE_DEPTH_TEXTURE ) )
+		// The local player isn't always resolvable if this projected texture isn't the player's flashlight, so
+		// if the local player isn't resolvable, leave the splitscreen owner set to -1 so all splitscreen players render it
+		if ( engine->IsLocalPlayerResolvable() )
 		{
-			// The local player isn't always resolvable if this projected texture isn't the player's flashlight, so
-			// if the local player isn't resolvable, leave the splitscreen owner set to -1 so all splitscreen players render it
-			if ( engine->IsLocalPlayerResolvable() )
-			{
-				// Set ownership to this player
-				shadow.m_nSplitscreenOwner = GET_ACTIVE_SPLITSCREEN_SLOT();
-			}
+			// Set ownership to this player
+			shadow.m_nSplitscreenOwner = GET_ACTIVE_SPLITSCREEN_SLOT();
 		}
 	}
 
@@ -2430,7 +2269,7 @@ ClientShadowHandle_t CClientShadowMgr::CreateProjectedTexture( ClientEntityHandl
 		pShadowProxyData = (void*)(uintp)h;
 	}
 
-	if( ( flags & SHADOW_FLAGS_USE_DEPTH_TEXTURE ) || ( flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) )
+	if( ( flags & SHADOW_FLAGS_USE_DEPTH_TEXTURE ) || ( flags & SHADOW_FLAGS_FLASHLIGHT ) )
 	{
 		pShadowMaterial = NULL;		// these materials aren't used for shadow depth texture shadows.
 		pShadowModelMaterial = NULL;
@@ -2438,11 +2277,7 @@ ClientShadowHandle_t CClientShadowMgr::CreateProjectedTexture( ClientEntityHandl
 	}
 
 	int createShadowFlags;
-	if( flags & SHADOW_FLAGS_SIMPLE_PROJECTION )
-	{
-		createShadowFlags = SHADOW_SIMPLE_PROJECTION;
-	}
-	else if( flags & SHADOW_FLAGS_FLASHLIGHT )
+	if( flags & SHADOW_FLAGS_FLASHLIGHT )
 	{
 		// don't use SHADOW_CACHE_VERTS with projective lightsources since we expect that they will change every frame.
 		// FIXME: might want to make it cache optionally if it's an entity light that is static.
@@ -2451,11 +2286,6 @@ ClientShadowHandle_t CClientShadowMgr::CreateProjectedTexture( ClientEntityHandl
 	else
 	{
 		createShadowFlags = SHADOW_CACHE_VERTS;
-	}
-
-	if ( -1 == shadow.m_nSplitscreenOwner )
-	{
-		createShadowFlags |= SHADOW_ANY_SPLITSCREEN_SLOT;
 	}
 
 	shadow.m_ShadowHandle = shadowmgr->CreateShadowEx( pShadowMaterial, pShadowModelMaterial, pShadowProxyData, createShadowFlags, nEntIndex );
@@ -2479,19 +2309,22 @@ ClientShadowHandle_t CClientShadowMgr::CreateFlashlight( const FlashlightState_t
 		shadowFlags |= SHADOW_FLAGS_USE_DEPTH_TEXTURE;
 	}
 
-	ClientShadowHandle_t shadowHandle = CreateProjectedTexture( invalidHandle, -1, shadowFlags, NULL, lightState.m_bShareBetweenSplitscreenPlayers );
+	ClientShadowHandle_t shadowHandle = CreateProjectedTexture( invalidHandle, -1, shadowFlags, NULL );
 
 	UpdateFlashlightState( shadowHandle, lightState );
 	UpdateProjectedTexture( shadowHandle, true );
 	return shadowHandle;
 }
-
+		 
 ClientShadowHandle_t CClientShadowMgr::CreateShadow( ClientEntityHandle_t entity, int nEntIndex, int flags, CBitVec< MAX_SPLITSCREEN_PLAYERS > *pSplitScreenBits /*= NULL*/ )
 {
 	// We don't really need a model entity handle for a projective light source, so use an invalid one.
 	flags &= ~SHADOW_FLAGS_PROJECTED_TEXTURE_TYPE_MASK;
 	flags |= SHADOW_FLAGS_SHADOW | SHADOW_FLAGS_TEXTURE_DIRTY;
-	ClientShadowHandle_t shadowHandle = CreateProjectedTexture( entity, nEntIndex, flags, pSplitScreenBits, false );
+	ClientShadowHandle_t shadowHandle = CreateProjectedTexture( entity, nEntIndex, flags, pSplitScreenBits );
+	// Runtime shadow maps own entity shadowing: the legacy projection exists but stays disabled.
+	if ( shadowHandle != CLIENTSHADOW_INVALID_HANDLE && ShadowMapsDX12_ShadowsEnabled() )
+		shadowmgr->EnableShadow( m_Shadows[shadowHandle].m_ShadowHandle, false );
 
 	IClientRenderable *pRenderable = ClientEntityList().GetClientRenderableFromHandle( entity );
 	if ( pRenderable )
@@ -2528,66 +2361,12 @@ void CClientShadowMgr::UpdateFlashlightState( ClientShadowHandle_t shadowHandle,
 	{
 		m_Shadows[shadowHandle].m_Flags &= ~SHADOW_FLAGS_USE_DEPTH_TEXTURE;
 	}
-
-	if ( flashlightState.m_bOrtho )
-	{
-		BuildOrthoWorldToFlashlightMatrix( m_Shadows[shadowHandle].m_WorldToShadow, flashlightState );
-	}
-	else
-	{
-		BuildPerspectiveWorldToFlashlightMatrix( m_Shadows[shadowHandle].m_WorldToShadow, flashlightState );
-	}
+	BuildPerspectiveWorldToFlashlightMatrix( m_Shadows[shadowHandle].m_WorldToShadow, flashlightState );
 											
 	shadowmgr->UpdateFlashlightState( m_Shadows[shadowHandle].m_ShadowHandle, flashlightState );
 }
 
 void CClientShadowMgr::DestroyFlashlight( ClientShadowHandle_t shadowHandle )
-{
-	DestroyShadow( shadowHandle );
-}
-
-
-ClientShadowHandle_t CClientShadowMgr::CreateProjection( const FlashlightState_t &lightState )
-{
-//	return CreateFlashlight(lightState);
-
-	// We don't really need a model entity handle for a projective light source, so use an invalid one.
-	static ClientEntityHandle_t invalidHandle = INVALID_CLIENTENTITY_HANDLE;
-
-	int shadowFlags = SHADOW_FLAGS_SIMPLE_PROJECTION;
-
-	ClientShadowHandle_t shadowHandle = CreateProjectedTexture( invalidHandle, -1, shadowFlags, NULL, lightState.m_bShareBetweenSplitscreenPlayers );
-
-	UpdateFlashlightState( shadowHandle, lightState );
-	UpdateProjectedTexture( shadowHandle, true );
-
-	return shadowHandle;
-}
-
-
-//-----------------------------------------------------------------------------
-// Updates the flashlight direction and re-computes surfaces it should lie on
-//-----------------------------------------------------------------------------
-void CClientShadowMgr::UpdateProjectionState( ClientShadowHandle_t shadowHandle, const FlashlightState_t &flashlightState )
-{
-//	UpdateFlashlightState(shadowHandle, flashlightState );
-//	return;
-
-	VPROF_BUDGET( "CClientShadowMgr::UpdateProjectionState", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
-
-	if ( flashlightState.m_bOrtho )
-	{
-		BuildOrthoWorldToFlashlightMatrix( m_Shadows[shadowHandle].m_WorldToShadow, flashlightState );
-	}
-	else
-	{
-		BuildPerspectiveWorldToFlashlightMatrix( m_Shadows[shadowHandle].m_WorldToShadow, flashlightState );
-	}
-
-	shadowmgr->UpdateFlashlightState( m_Shadows[shadowHandle].m_ShadowHandle, flashlightState );
-}
-
-void CClientShadowMgr::DestroyProjection( ClientShadowHandle_t shadowHandle )
 {
 	DestroyShadow( shadowHandle );
 }
@@ -2649,10 +2428,7 @@ void CClientShadowMgr::DestroyShadow( ClientShadowHandle_t handle )
 		}
 	}
 	shadowmgr->DestroyShadow( m_Shadows[handle].m_ShadowHandle );
-	if ( m_Shadows[handle].m_ClientLeafShadowHandle != CLIENT_LEAF_SHADOW_INVALID_HANDLE )
-	{
-		ClientLeafSystem()->RemoveShadow( m_Shadows[handle].m_ClientLeafShadowHandle );
-	}
+	ClientLeafSystem()->RemoveShadow( m_Shadows[handle].m_ClientLeafShadowHandle );
 	CleanUpRenderToTextureShadow( handle );
 	m_Shadows.Remove(handle);
 }
@@ -2754,38 +2530,6 @@ void CClientShadowMgr::BuildPerspectiveWorldToFlashlightMatrix( VMatrix& matWorl
 	MatrixBuildPerspective( matPerspective, flashlightState.m_fHorizontalFOVDegrees,
 							flashlightState.m_fVerticalFOVDegrees,
 							flashlightState.m_NearZ, flashlightState.m_FarZ );
-
-	MatrixMultiply( matPerspective, matWorldToShadowView, matWorldToShadow );
-}
-
-void CClientShadowMgr::BuildOrthoWorldToFlashlightMatrix( VMatrix& matWorldToShadow, const FlashlightState_t &flashlightState )
-{
-	VPROF_BUDGET( "CClientShadowMgr::BuildPerspectiveWorldToFlashlightMatrix", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
-
-	// Buildworld to shadow matrix, then perspective projection and concatenate
-	VMatrix matWorldToShadowView, matPerspective;
-	BuildWorldToShadowMatrix( matWorldToShadowView, flashlightState.m_vecLightOrigin,
-		flashlightState.m_quatOrientation );
-
-	MatrixBuildOrtho( matPerspective, 
-					  flashlightState.m_fOrthoLeft, flashlightState.m_fOrthoTop, flashlightState.m_fOrthoRight, flashlightState.m_fOrthoBottom,
-					  flashlightState.m_NearZ, flashlightState.m_FarZ );
-
-	// Shift it z/y to 0 to -2 space
-	VMatrix addW;
-	addW.Identity();
-	addW[0][3] = -1.0f;
-	addW[1][3] = -1.0f;
-	addW[2][3] = 0.0f;
-	MatrixMultiply( addW, matPerspective, matPerspective );
-
-	// Flip x/y to positive 0 to 1... flip z to negative
-	VMatrix scaleHalf;
-	scaleHalf.Identity();
-	scaleHalf[0][0] = -0.5f;
-	scaleHalf[1][1] = -0.5f;
-	scaleHalf[2][2] = -1.0f;
-	MatrixMultiply( scaleHalf, matPerspective, matPerspective );
 
 	MatrixMultiply( matPerspective, matWorldToShadowView, matWorldToShadow );
 }
@@ -2930,14 +2674,12 @@ static void BuildOrthoWorldToShadowMatrix( VMatrix& worldToShadow,
 //-----------------------------------------------------------------------------
 void CClientShadowMgr::ClearExtraClipPlanes( ClientShadowHandle_t h )
 {
-	if ( !r_shadow_deferred.GetBool() )
-		shadowmgr->ClearExtraClipPlanes( m_Shadows[h].m_ShadowHandle );
+	shadowmgr->ClearExtraClipPlanes( m_Shadows[h].m_ShadowHandle );
 }
 
 void CClientShadowMgr::AddExtraClipPlane( ClientShadowHandle_t h, const Vector& normal, float dist )
 {
-	if ( !r_shadow_deferred.GetBool() )
-		shadowmgr->AddExtraClipPlane( m_Shadows[h].m_ShadowHandle, normal, dist );
+	shadowmgr->AddExtraClipPlane( m_Shadows[h].m_ShadowHandle, normal, dist );
 }
 
 
@@ -3071,18 +2813,29 @@ static void BuildShadowLeafList( CShadowLeafEnum *pEnum, const Vector& origin,
 }
 
 
+
+extern ConVar cl_drawshadowtexture;
+extern ConVar cl_shadowtextureoverlaysize;
+
 //-----------------------------------------------------------------------------
 // Builds a simple blobby shadow
 //-----------------------------------------------------------------------------
 void CClientShadowMgr::BuildOrthoShadow( IClientRenderable* pRenderable, 
-		ClientShadowHandle_t handle, const Vector& mins, const Vector& maxs)
+		ClientShadowHandle_t handle, const Vector& mins, const Vector& maxs, ShadowType_t shadowType )
 {
+	if ( cl_drawshadowtexture.GetInt() )
+	{
+		// Red wireframe bounding box around objects whose RTT shadows are being updated that frame
+		DrawRenderToTextureDebugInfo( pRenderable, mins, maxs );
+	}
+
 	// Get the object's basis
 	Vector vec[3];
 	AngleVectors( pRenderable->GetRenderAngles(), &vec[0], &vec[1], &vec[2] );
 	vec[1] *= -1.0f;
 
-	Vector vecShadowDir = GetShadowDirection( handle );
+	Vector vecShadowDir;
+	GetShadowDirection( &vecShadowDir, handle, shadowType );
 
 	// Project the shadow casting direction into the space of the object
 	Vector localShadowDir;
@@ -3158,7 +2911,7 @@ void CClientShadowMgr::BuildOrthoShadow( IClientRenderable* pRenderable,
 //	float shadowArea = size.x * size.y;	
 
 	// The entity may be overriding our shadow cast distance
-	float flShadowCastDistance = GetShadowDistance( pRenderable );
+	float flShadowCastDistance = GetShadowDistance( pRenderable, shadowType );
 	float maxHeight = flShadowCastDistance + falloffStart; //3.0f * sqrt( shadowArea );
 
 	CShadowLeafEnum leafList;
@@ -3166,11 +2919,8 @@ void CClientShadowMgr::BuildOrthoShadow( IClientRenderable* pRenderable,
 	int nCount = leafList.m_LeafList.Count();
 	const int *pLeafList = leafList.m_LeafList.Base();
 
-	if ( !r_shadow_deferred.GetBool() )
-	{
-		shadowmgr->ProjectShadow( m_Shadows[handle].m_ShadowHandle, worldOrigin,
-			vecShadowDir, matWorldToTexture, size, nCount, pLeafList, maxHeight, falloffStart, MAX_FALLOFF_AMOUNT, pRenderable->GetRenderOrigin() );
-	}
+	shadowmgr->ProjectShadow( m_Shadows[handle].m_ShadowHandle, worldOrigin,
+		vecShadowDir, matWorldToTexture, size, nCount, pLeafList, maxHeight, falloffStart, MAX_FALLOFF_AMOUNT, pRenderable->GetRenderOrigin() );
 
 	m_Shadows[handle].m_MaxDist = maxHeight;
 	m_Shadows[handle].m_FalloffStart = falloffStart;
@@ -3255,14 +3005,11 @@ void CClientShadowMgr::DrawRenderToTextureDebugInfo( IClientRenderable* pRendera
 }
 
 
-extern ConVar cl_drawshadowtexture;
-extern ConVar cl_shadowtextureoverlaysize;
-
 //-----------------------------------------------------------------------------
 // Builds a more complex shadow...
 //-----------------------------------------------------------------------------
 void CClientShadowMgr::BuildRenderToTextureShadow( IClientRenderable* pRenderable, 
-		ClientShadowHandle_t handle, const Vector& mins, const Vector& maxs)
+		ClientShadowHandle_t handle, const Vector& mins, const Vector& maxs, ShadowType_t shadowType )
 {
 	if ( cl_drawshadowtexture.GetInt() )
 	{
@@ -3275,7 +3022,8 @@ void CClientShadowMgr::BuildRenderToTextureShadow( IClientRenderable* pRenderabl
 	AngleVectors( pRenderable->GetRenderAngles(), &vec[0], &vec[1], &vec[2] );
 	vec[1] *= -1.0f;
 
-	Vector vecShadowDir = GetShadowDirection( handle );
+	Vector vecShadowDir;
+	GetShadowDirection( &vecShadowDir, handle, shadowType );
 
 //	Debugging aid
 //	const model_t *pModel = pRenderable->GetModel();
@@ -3347,7 +3095,7 @@ void CClientShadowMgr::BuildRenderToTextureShadow( IClientRenderable* pRenderabl
 //	float shadowArea = size.x * size.y;	
 
 	// The entity may be overriding our shadow cast distance
-	float flShadowCastDistance = GetShadowDistance( pRenderable );
+	float flShadowCastDistance = GetShadowDistance( pRenderable, shadowType );
 	float maxHeight = flShadowCastDistance + falloffStart; //3.0f * sqrt( shadowArea );
 
 	CShadowLeafEnum leafList;
@@ -3355,14 +3103,11 @@ void CClientShadowMgr::BuildRenderToTextureShadow( IClientRenderable* pRenderabl
 	int nCount = leafList.m_LeafList.Count();
 	const int *pLeafList = leafList.m_LeafList.Base();
 
-	if ( !r_shadow_deferred.GetBool() )
-	{
-		shadowmgr->ProjectShadow( m_Shadows[handle].m_ShadowHandle, worldOrigin, 
-			vecShadowDir, matWorldToTexture, size, nCount, pLeafList, maxHeight, falloffStart, MAX_FALLOFF_AMOUNT, pRenderable->GetRenderOrigin() );
+	shadowmgr->ProjectShadow( m_Shadows[handle].m_ShadowHandle, worldOrigin, 
+		vecShadowDir, matWorldToTexture, size, nCount, pLeafList, maxHeight, falloffStart, MAX_FALLOFF_AMOUNT, pRenderable->GetRenderOrigin() );
 
-		// Compute extra clip planes to prevent poke-thru
-		ComputeExtraClipPlanes( pRenderable, handle, vec, mins, maxs, localShadowDir );
-	}
+	// Compute extra clip planes to prevent poke-thru
+	ComputeExtraClipPlanes( pRenderable, handle, vec, mins, maxs, localShadowDir );
 
 	m_Shadows[handle].m_MaxDist = maxHeight;
 	m_Shadows[handle].m_FalloffStart = falloffStart;
@@ -4022,12 +3767,10 @@ static void BuildFlashlightLeafList( CShadowLeafEnum *pEnum, const Vector &vecOr
 
 void CClientShadowMgr::BuildFlashlight( ClientShadowHandle_t handle )
 {
-	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
-
 	// For the 360, we just draw flashlights with the main geometry
 	// and bypass the entire shadow casting system.
 	ClientShadow_t &shadow = m_Shadows[handle];
-	if ( shadowmgr->SinglePassFlashlightModeEnabled() && !pRenderContext->IsCullingEnabledForSinglePassFlashlight() )
+	if ( shadowmgr->SinglePassFlashlightModeEnabled() )
 	{
 		// This will update the matrices, but not do work to add the flashlight to surfaces
 		shadowmgr->ProjectFlashlight( shadow.m_ShadowHandle, shadow.m_WorldToShadow, 0, NULL );
@@ -4060,11 +3803,6 @@ void CClientShadowMgr::BuildFlashlight( ClientShadowHandle_t handle )
 		// This should clear all models and surfaces from this shadow
 		shadowmgr->EnableShadow( shadow.m_ShadowHandle, false );
 		shadowmgr->EnableShadow( shadow.m_ShadowHandle, true );
-	}
-
-	if( ( shadow.m_Flags & ( SHADOW_FLAGS_SIMPLE_PROJECTION ) ) != 0 )
-	{
-		return;
 	}
 
 	if ( !bLightModels )
@@ -4126,7 +3864,12 @@ void CClientShadowMgr::AddChildBounds( matrix3x4_t &matWorldToBBox, IClientRende
 		if ( GetActualShadowCastType( pChild ) != SHADOWS_NONE)
 		{
 			pChild->GetShadowRenderBounds( vecChildMins, vecChildMaxs, SHADOWS_RENDER_TO_TEXTURE );
+
 			ConcatTransforms( matWorldToBBox, pChild->RenderableToWorldTransform(), childToBBox );
+
+			// FIXME: RenderableToWorldTransform() doesn't give the right transform
+			// FIXME: the render transform for L4D and TF weapons doesn't take the attachment into account, resulting in incorrect accumulation of bounds
+			//ConcatTransforms( matWorldToBBox, pChild->RenderableToWorldTransform(), childToBBox );
 			TransformAABB( childToBBox, vecChildMins, vecChildMaxs, vecNewChildMins, vecNewChildMaxs );
 			VectorMin( vecMins, vecNewChildMins, vecMins );
 			VectorMax( vecMaxs, vecNewChildMaxs, vecMaxs );
@@ -4158,6 +3901,9 @@ void CClientShadowMgr::ComputeHierarchicalBounds( IClientRenderable *pRenderable
 		{
 			matrix3x4_t matWorldToBBox;
 			MatrixInvert( pRenderable->RenderableToWorldTransform(), matWorldToBBox );
+
+			// FIXME: RenderableToWorldTransform() doesn't give the right transform
+			//MatrixInvert( pRenderable->RenderableToWorldTransform(), matWorldToBBox );
 			AddChildBounds( matWorldToBBox, pRenderable, vecMins, vecMaxs );
 		}
 	}
@@ -4169,19 +3915,23 @@ void CClientShadowMgr::ComputeHierarchicalBounds( IClientRenderable *pRenderable
 //-----------------------------------------------------------------------------
 void CClientShadowMgr::UpdateStudioShadow( IClientRenderable *pRenderable, ClientShadowHandle_t handle )
 {
-	if( !( m_Shadows[handle].m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) )
+	if( !( m_Shadows[handle].m_Flags & SHADOW_FLAGS_FLASHLIGHT ) )
 	{
+		if ( IsShadowingFromWorldLights() )
+		{
+			UpdateShadowDirectionFromLocalLightSource( handle );
+		}
+
 		Vector mins, maxs;
 		ComputeHierarchicalBounds( pRenderable, mins, maxs );
-
 		ShadowType_t shadowType = GetActualShadowCastType( handle );
 		if ( shadowType != SHADOWS_RENDER_TO_TEXTURE )
 		{
-			BuildOrthoShadow( pRenderable, handle, mins, maxs );
+			BuildOrthoShadow( pRenderable, handle, mins, maxs, shadowType );
 		}
 		else
 		{
-			BuildRenderToTextureShadow( pRenderable, handle, mins, maxs );
+			BuildRenderToTextureShadow( pRenderable, handle, mins, maxs, shadowType );
 		}
 	}
 	else
@@ -4192,20 +3942,24 @@ void CClientShadowMgr::UpdateStudioShadow( IClientRenderable *pRenderable, Clien
 
 void CClientShadowMgr::UpdateBrushShadow( IClientRenderable *pRenderable, ClientShadowHandle_t handle )
 {
-	if( !( m_Shadows[handle].m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) )
+	if( !( m_Shadows[handle].m_Flags & SHADOW_FLAGS_FLASHLIGHT ) )
 	{
+		if ( IsShadowingFromWorldLights() )
+		{
+			UpdateShadowDirectionFromLocalLightSource( handle );
+		}
+
 		// Compute the bounding box in the space of the shadow...
 		Vector mins, maxs;
 		ComputeHierarchicalBounds( pRenderable, mins, maxs );
-
 		ShadowType_t shadowType = GetActualShadowCastType( handle );
 		if ( shadowType != SHADOWS_RENDER_TO_TEXTURE )
 		{
-			BuildOrthoShadow( pRenderable, handle, mins, maxs );
+			BuildOrthoShadow( pRenderable, handle, mins, maxs, shadowType );
 		}
 		else
 		{
-			BuildRenderToTextureShadow( pRenderable, handle, mins, maxs );
+			BuildRenderToTextureShadow( pRenderable, handle, mins, maxs, shadowType );
 		}
 	}
 	else
@@ -4275,6 +4029,39 @@ bool CClientShadowMgr::ShouldUseParentShadow( IClientRenderable *pRenderable )
 }
 
 //-----------------------------------------------------------------------------
+// Runtime shadow maps own entity shadowing while admitted and enabled. Entity-owned handles stay alive so ordinary
+// rendering can resume without recreating entities. Disabling the engine shadow removes existing world/model receiver
+// projections; skipping texture rendering alone would leave blobs.
+//-----------------------------------------------------------------------------
+void CClientShadowMgr::UpdateLegacyShadowSuppression()
+{
+	const bool suppressed = ShadowMapsDX12_ShadowsEnabled();
+	if ( suppressed == m_bLegacyShadowsSuppressed )
+		return;
+	m_bLegacyShadowsSuppressed = suppressed;
+
+	for ( ClientShadowHandle_t h = m_Shadows.Head(); h != m_Shadows.InvalidIndex(); h = m_Shadows.Next( h ) )
+	{
+		ClientShadow_t &shadow = m_Shadows[h];
+		if ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT )
+			continue;
+		if ( suppressed )
+		{
+			shadowmgr->EnableShadow( shadow.m_ShadowHandle, false );
+		}
+		else
+		{
+			// Force re-projection even for stationary, already-dirty entities:
+			// EnableShadow( true ) alone cannot rebuild the removed receiver cache.
+			shadow.m_LastAngles.Init( FLT_MAX, FLT_MAX, FLT_MAX );
+			shadow.m_Flags |= SHADOW_FLAGS_TEXTURE_DIRTY;
+		}
+	}
+	if ( !suppressed )
+		UpdateAllShadows();
+}
+
+//-----------------------------------------------------------------------------
 // Before we render any view, make sure all shadows are re-projected vs world
 //-----------------------------------------------------------------------------
 void CClientShadowMgr::ReprojectShadows()
@@ -4285,6 +4072,7 @@ void CClientShadowMgr::ReprojectShadows()
 
 	VPROF_BUDGET( "CClientShadowMgr::ReprojectShadows", VPROF_BUDGETGROUP_SHADOW_RENDERING );
 	MDLCACHE_CRITICAL_SECTION();
+	UpdateLegacyShadowSuppression();
 
 	//
 	// -- Shadow Depth Textures -----------------------
@@ -4295,18 +4083,17 @@ void CClientShadowMgr::ReprojectShadows()
 		//VPROF_BUDGET( "CClientShadowMgr::PreRender", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
 
 		// If someone turned shadow depth mapping on but we can't do it, force it off
- 		if ( r_flashlightdepthtexture.GetBool() && !g_pMaterialSystemHardwareConfig->SupportsShadowDepthTextures() )
- 		{
- 			r_flashlightdepthtexture.SetValue( 0 );
- 			ShutdownDepthTextureShadows();	
- 		}
+		if ( r_flashlightdepthtexture.GetBool() && !g_pMaterialSystemHardwareConfig->SupportsShadowDepthTextures() )
+		{
+			r_flashlightdepthtexture.SetValue( 0 );
+			ShutdownDepthTextureShadows();	
+		}
 
 		bool bDepthTextureActive     = r_flashlightdepthtexture.GetBool();
 		int  nDepthTextureResolution = r_flashlightdepthres.GetInt();
-		int  nDepthTextureResolutionHigh = r_flashlightdepthreshigh.GetInt();
 
 		if ( ( bDepthTextureActive == true ) && ( m_bDepthTextureActive == true ) &&
-			 ( nDepthTextureResolution != m_nDepthTextureResolution || nDepthTextureResolutionHigh != m_nDepthTextureResolutionHigh ) )
+			 ( nDepthTextureResolution != m_nDepthTextureResolution ) )
 		{
 			// If shadow depth texturing remains on, but resolution changed, shut down and reinitialize depth textures
 			ShutdownDepthTextureShadows();	
@@ -4328,20 +4115,13 @@ void CClientShadowMgr::ReprojectShadows()
 	//
 	// -- Render to Texture Shadows -----------------------
 	//
+
 	if ( !r_shadows.GetBool() )
 	{
 		return;
 	}
 
 	bool bRenderToTextureActive = r_shadowrendertotexture.GetBool();
-
-	#ifdef CSTRIKE15
-	// Slamming this to always disabled in cstrike, because every map has CSM now and this is causing problems with reloading envmaps from BSP's on the 2nd time through maps with a dedicated server.
-	// 3/28 - this is now slammed to 0 in CS:GO's cpu_level.csv
-	//if ( g_CascadeLightManager.IsEnabledAndActive() && engine->MapHasLightMapAlphaData() )
-	bRenderToTextureActive = false;
-	#endif
-
 	if ( !m_RenderToTextureActive && bRenderToTextureActive )
 	{
 		materials->ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly();
@@ -4396,13 +4176,18 @@ void CClientShadowMgr::UpdateDirtyShadows()
 	}
 	m_DirtyShadows.RemoveAll();
 
-	// Transparent shadows must remain dirty, since they were not re-projected
-	int nCount = m_TransparentShadows.Count();
-	for ( int j = 0; j < nCount; ++j )
+	// Some shadows must remain dirty, and need to be re-projected again
+	int nCount = m_StillDirtyShadows.Count();
+	for ( int i = 0; i < nCount; ++i )
 	{
-		m_DirtyShadows.Insert( m_TransparentShadows[j] );
+		ClientShadowHandle_t handle = m_StillDirtyShadows[ i ];
+		ClientShadow_t& shadow = m_Shadows[handle];
+		IClientRenderable* pRenderable = ClientEntityList().GetClientRenderableFromHandle( shadow.m_Entity );
+		pRenderable->MarkShadowDirty( true );
+		Assert( m_DirtyShadows.Find( m_StillDirtyShadows[i] ) == m_DirtyShadows.InvalidIndex() );
+		m_DirtyShadows.InsertIfNotFound( m_StillDirtyShadows[i] );
 	}
-	m_TransparentShadows.RemoveAll();
+	m_StillDirtyShadows.RemoveAll();
 }
 
 //-----------------------------------------------------------------------------
@@ -4410,7 +4195,7 @@ void CClientShadowMgr::UpdateDirtyShadows()
 //-----------------------------------------------------------------------------
 void CClientShadowMgr::UpdateDirtyShadowsHalfRate()
 {
-	ClientShadowHandleSet::IndexType_t i = m_DirtyShadowsLeftOver.FirstInorder();
+	unsigned short i = m_DirtyShadowsLeftOver.FirstInorder();
 	while ( i != m_DirtyShadowsLeftOver.InvalidIndex() )
 	{
 		MDLCACHE_CRITICAL_SECTION();
@@ -4458,19 +4243,26 @@ void CClientShadowMgr::UpdateDirtyShadowsHalfRate()
 	{
 		ClientShadowHandle_t& handle = m_DirtyShadows[ i ];
 		i = m_DirtyShadows.NextInorder( i );
-		m_DirtyShadowsLeftOver.Insert( handle );
+		Assert( m_DirtyShadowsLeftOver.Find( handle ) == m_DirtyShadowsLeftOver.InvalidIndex() );
+		m_DirtyShadowsLeftOver.InsertIfNotFound( handle );
 	}
 
 	m_DirtyShadows.RemoveAll();
 
 	// Transparent shadows must remain dirty, since they were not re-projected
-	int nCount = m_TransparentShadows.Count();
-	for ( int j = 0; j < nCount; ++j )
+	int nCount = m_StillDirtyShadows.Count();
+	for ( int i = 0; i < nCount; ++i )
 	{
-		m_DirtyShadows.Insert( m_TransparentShadows[j] );
+		ClientShadowHandle_t handle = m_StillDirtyShadows[ i ];
+		ClientShadow_t& shadow = m_Shadows[handle];
+		IClientRenderable* pRenderable = ClientEntityList().GetClientRenderableFromHandle( shadow.m_Entity );
+		pRenderable->MarkShadowDirty( true );
+		Assert( m_DirtyShadows.Find( handle ) == m_DirtyShadows.InvalidIndex() );
+		m_DirtyShadows.InsertIfNotFound( handle );
 	}
-	m_TransparentShadows.RemoveAll();
+	m_StillDirtyShadows.RemoveAll();
 }
+
 
 //-----------------------------------------------------------------------------
 // Updates a single dirty shadow
@@ -4478,10 +4270,6 @@ void CClientShadowMgr::UpdateDirtyShadowsHalfRate()
 void CClientShadowMgr::UpdateDirtyShadow( ClientShadowHandle_t handle )
 {
 	Assert( m_Shadows.IsValidIndex( handle ) );
-	if ( IsShadowingFromWorldLights() )
-	{
-		UpdateShadowDirectionFromLocalLightSource( handle );
-	}
 	UpdateProjectedTextureInternal( handle, false );
 }
 
@@ -4549,7 +4337,7 @@ void CClientShadowMgr::AddToDirtyShadowList( ClientShadowHandle_t handle, bool b
 	AUTO_LOCK( g_DirtyListAddMutex );
 
 	Assert( m_DirtyShadows.Find( handle ) == m_DirtyShadows.InvalidIndex() );
-	m_DirtyShadows.Insert( handle );
+	m_DirtyShadows.InsertIfNotFound( handle );
 
 	// This pretty much guarantees we'll recompute the shadow
 	if ( bForce )
@@ -4642,11 +4430,10 @@ void CClientShadowMgr::UpdateShadow( ClientShadowHandle_t handle, bool force )
 		DestroyShadow( handle );
 		return;
 	}
-
-	if ( r_disable_update_shadow.GetBool() ) 
+	if ( ShadowMapsDX12_ShadowsEnabled() )
 	{
-		pRenderable->MarkShadowDirty( false );
 		shadowmgr->EnableShadow( shadow.m_ShadowHandle, false );
+		pRenderable->MarkShadowDirty( false );
 		return;
 	}
 
@@ -4679,12 +4466,8 @@ void CClientShadowMgr::UpdateShadow( ClientShadowHandle_t handle, bool force )
 	// Don't bother with it if the shadow is totally transparent
 	if ( shadow.m_FalloffBias == 255 )
 	{
-		if ( !r_shadow_deferred.GetBool() )
-		{
-			shadowmgr->EnableShadow( shadow.m_ShadowHandle, false );
-		}
-
-		m_TransparentShadows.AddToTail( handle );
+		shadowmgr->EnableShadow( shadow.m_ShadowHandle, false );
+		m_StillDirtyShadows.AddToTail( handle );
 		return;
 	}
 
@@ -4698,18 +4481,12 @@ void CClientShadowMgr::UpdateShadow( ClientShadowHandle_t handle, bool force )
 	// Check to see if it's a child of an entity with a render-to-texture shadow...
 	if ( ShouldUseParentShadow( pRenderable ) || WillParentRenderBlobbyShadow( pRenderable ) )
 	{
-		if ( !r_shadow_deferred.GetBool() )
-		{
-			shadowmgr->EnableShadow( shadow.m_ShadowHandle, false );
-		}
+		shadowmgr->EnableShadow( shadow.m_ShadowHandle, false );
 		pRenderable->MarkShadowDirty( false );
 		return;
 	}
 
-	if ( !r_shadow_deferred.GetBool() )
-	{
-		shadowmgr->EnableShadow( shadow.m_ShadowHandle, true );
-	}
+	shadowmgr->EnableShadow( shadow.m_ShadowHandle, true );
 
 	// Figure out if the shadow moved...
 	// Even though we have dirty bits, some entities
@@ -4759,11 +4536,12 @@ void CClientShadowMgr::UpdateProjectedTextureInternal( ClientShadowHandle_t hand
 {
 	ClientShadow_t& shadow = m_Shadows[handle];
 
-	if( ( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) != 0 )
+	if( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT )
 	{
 		VPROF_BUDGET( "CClientShadowMgr::UpdateProjectedTextureInternal", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
 
 		Assert( ( shadow.m_Flags & SHADOW_FLAGS_SHADOW ) == 0 );
+		ClientShadow_t& shadow = m_Shadows[handle];
 
 		shadowmgr->EnableShadow( shadow.m_ShadowHandle, true );
 
@@ -4792,7 +4570,7 @@ void CClientShadowMgr::UpdateProjectedTexture( ClientShadowHandle_t handle, bool
 	// NOTE: This can only work for flashlights, since UpdateProjectedTextureInternal
 	// depends on the falloff offset to cull shadows.
 	ClientShadow_t &shadow = m_Shadows[ handle ];
-	if( ( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) == 0 )
+	if( ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) == 0 )
 	{
 		Warning( "CClientShadowMgr::UpdateProjectedTexture can only be used with flashlights!\n" );
 		return;
@@ -4806,11 +4584,11 @@ void CClientShadowMgr::UpdateProjectedTexture( ClientShadowHandle_t handle, bool
 //-----------------------------------------------------------------------------
 // Computes bounding sphere
 //-----------------------------------------------------------------------------
-void CClientShadowMgr::ComputeBoundingSphere( IClientRenderable* pRenderable, Vector& origin, float& radius )
+void CClientShadowMgr::ComputeBoundingSphere( IClientRenderable* pRenderable, Vector& origin, float& radius, ShadowType_t shadowType )
 {
 	Assert( pRenderable );
 	Vector mins, maxs;
-	pRenderable->GetShadowRenderBounds( mins, maxs, GetActualShadowCastType( pRenderable ) );
+	pRenderable->GetShadowRenderBounds( mins, maxs, shadowType );
 	Vector size;
 	VectorSubtract( maxs, mins, size );
 	radius = size.Length() * 0.5f;
@@ -4835,15 +4613,17 @@ void CClientShadowMgr::ComputeBoundingSphere( IClientRenderable* pRenderable, Ve
 //-----------------------------------------------------------------------------
 // Computes a rough AABB encompassing the volume of the shadow
 //-----------------------------------------------------------------------------
-void CClientShadowMgr::ComputeShadowBBox( IClientRenderable *pRenderable, ClientShadowHandle_t shadowHandle, const Vector &vecAbsCenter, float flRadius, Vector *pAbsMins, Vector *pAbsMaxs )
+void CClientShadowMgr::ComputeShadowBBox( IClientRenderable *pRenderable, ClientShadowHandle_t shadowHandle, 
+	const Vector &vecAbsCenter, float flRadius, ShadowType_t shadowType, Vector *pAbsMins, Vector *pAbsMaxs )
 {
 	// This is *really* rough. Basically we simply determine the
 	// maximum shadow casting length and extrude the box by that distance
 
-	Vector vecShadowDir = GetShadowDirection( shadowHandle );
+	Vector vecShadowDir;
+	GetShadowDirection( &vecShadowDir, shadowHandle, shadowType );
 	for (int i = 0; i < 3; ++i)
 	{
-		float flShadowCastDistance = GetShadowDistance( pRenderable );
+		float flShadowCastDistance = GetShadowDistance( pRenderable, shadowType );
 		float flDist = flShadowCastDistance * vecShadowDir[i];
 
 		if (vecShadowDir[i] < 0)
@@ -4882,7 +4662,7 @@ bool CClientShadowMgr::CullReceiver( ClientShadowHandle_t handle, IClientRendera
 									IClientRenderable* pSourceRenderable )
 {
 	// check flags here instead and assert !pSourceRenderable
-	if( m_Shadows[handle].m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) )
+	if( m_Shadows[handle].m_Flags & SHADOW_FLAGS_FLASHLIGHT )
 	{
 		VPROF_BUDGET( "CClientShadowMgr::CullReceiver", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
 
@@ -4899,7 +4679,8 @@ bool CClientShadowMgr::CullReceiver( ClientShadowHandle_t handle, IClientRendera
 	// Compute a bounding sphere for the renderable
 	Vector origin;
 	float radius;
-	ComputeBoundingSphere( pRenderable, origin, radius );
+	ShadowType_t hShadowType = GetActualShadowCastType( pRenderable );
+	ComputeBoundingSphere( pRenderable, origin, radius, hShadowType );
 
 	// Transform the sphere center into the space of the shadow
 	Vector localOrigin;
@@ -4918,7 +4699,7 @@ bool CClientShadowMgr::CullReceiver( ClientShadowHandle_t handle, IClientRendera
 
 	Vector originSource;
 	float radiusSource;
-	ComputeBoundingSphere( pSourceRenderable, originSource, radiusSource );
+	ComputeBoundingSphere( pSourceRenderable, originSource, radiusSource, hShadowType );
 
 	// Fast check for separating plane...
 	bool foundSeparatingPlane = false;
@@ -4938,7 +4719,8 @@ bool CClientShadowMgr::CullReceiver( ClientShadowHandle_t handle, IClientRendera
 	if (foundSeparatingPlane)
 	{
 		// Compute which side of the plane the renderable is on..
-		Vector vecShadowDir = GetShadowDirection( handle );
+		Vector vecShadowDir;
+		GetShadowDirection( &vecShadowDir, handle, GetActualShadowCastType( handle ) );
 		float shadowDot = DotProduct( vecShadowDir, plane.normal );
 		float receiverDot = DotProduct( plane.normal, origin );
 		float sourceDot = DotProduct( plane.normal, originSource );
@@ -5024,6 +4806,10 @@ void CClientShadowMgr::AddShadowToReceiver( ClientShadowHandle_t handle,
 	IClientRenderable* pRenderable, ShadowReceiver_t type )
 {
 	ClientShadow_t &shadow = m_Shadows[handle];
+	// Leaf associations can survive suppression and receivers can move later.
+	// Do not reattach a disabled legacy projection; flashlights remain distinct.
+	if ( !( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) && ShadowMapsDX12_ShadowsEnabled() )
+		return;
 
 	// Don't add a shadow cast by an object to itself...
 	IClientRenderable* pSourceRenderable = ClientEntityList().GetClientRenderableFromHandle( shadow.m_Entity );
@@ -5045,7 +4831,7 @@ void CClientShadowMgr::AddShadowToReceiver( ClientShadowHandle_t handle,
 	{
 	case SHADOW_RECEIVER_BRUSH_MODEL:
 
-		if( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) )
+		if( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT )
 		{
 			VPROF_BUDGET( "CClientShadowMgr::AddShadowToReceiver", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
 
@@ -5058,13 +4844,9 @@ void CClientShadowMgr::AddShadowToReceiver( ClientShadowHandle_t handle,
 		}
 		else
 		{
-			if ( !r_shadow_deferred.GetBool() )
-			{
-				shadowmgr->AddShadowToBrushModel( shadow.m_ShadowHandle, 
-					const_cast<model_t*>(pRenderable->GetModel()),
-					pRenderable->GetRenderOrigin(), pRenderable->GetRenderAngles() );
-
-			}
+			shadowmgr->AddShadowToBrushModel( shadow.m_ShadowHandle, 
+				const_cast<model_t*>(pRenderable->GetModel()),
+				pRenderable->GetRenderOrigin(), pRenderable->GetRenderAngles() );
 		}
 		break;
 
@@ -5072,18 +4854,15 @@ void CClientShadowMgr::AddShadowToReceiver( ClientShadowHandle_t handle,
 		// Don't add shadows to props if we're not using render-to-texture
 		if ( GetActualShadowCastType( handle ) == SHADOWS_RENDER_TO_TEXTURE )
 		{
-			if ( !r_shadow_deferred.GetBool() )
+			// Also don't add them unless an NPC or player casts them..
+			// They are wickedly expensive!!!
+			C_BaseEntity *pEnt = pSourceRenderable->GetIClientUnknown()->GetBaseEntity();
+			if ( pEnt && ( pEnt->GetFlags() & (FL_NPC | FL_CLIENT)) )
 			{
-				// Also don't add them unless an NPC or player casts them..
-				// They are wickedly expensive!!!
-				C_BaseEntity *pEnt = pSourceRenderable->GetIClientUnknown()->GetBaseEntity();
-				if ( pEnt && ( pEnt->GetFlags() & (FL_NPC | FL_CLIENT)) )
-				{
-					staticpropmgr->AddShadowToStaticProp( shadow.m_ShadowHandle, pRenderable );
-				}
+				staticpropmgr->AddShadowToStaticProp( shadow.m_ShadowHandle, pRenderable );
 			}
 		}
-		else if( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) )
+		else if( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT )
 		{
 			VPROF_BUDGET( "CClientShadowMgr::AddShadowToReceiver", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
 
@@ -5095,7 +4874,7 @@ void CClientShadowMgr::AddShadowToReceiver( ClientShadowHandle_t handle,
 		break;
 
 	case SHADOW_RECEIVER_STUDIO_MODEL:
-		if( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) )
+		if( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT )
 		{
 			VPROF_BUDGET( "CClientShadowMgr::AddShadowToReceiver", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
 
@@ -5287,14 +5066,28 @@ bool CClientShadowMgr::DrawShadowHierarchy( IClientRenderable *pRenderable, cons
 		}
 		else if ( bDrawModelShadow )
 		{
-			CMatRenderContextPtr pRenderContext( materials );
-			CMatRenderDataReference lock( pRenderContext );
-			DrawModelInfo_t info;
-			matrix3x4a_t *pBoneToWorld = modelrender->DrawModelShadowSetup( pRenderable, pRenderable->GetBody(), pRenderable->GetSkin(), &info );
-			if ( pBoneToWorld )
+			C_BaseEntity *pShadowEntity = pRenderable->GetIClientUnknown()->GetBaseEntity();
+			if ( !pShadowEntity || pShadowEntity->GetShadowDrawMaterial() == NULL )
 			{
-				modelrender->DrawModelShadow( pRenderable, info, pBoneToWorld );
+				CMatRenderContextPtr pRenderContext( materials );
+				CMatRenderDataReference lock( pRenderContext );
+				DrawModelInfo_t info;
+				matrix3x4a_t *pBoneToWorld = modelrender->DrawModelShadowSetup( pRenderable, pRenderable->GetBody(), pRenderable->GetSkin(), &info );
+				if ( pBoneToWorld )
+				{
+					modelrender->DrawModelShadow( pRenderable, info, pBoneToWorld );
+				}
 			}
+			else
+			{
+				// go through model fastpath with a single instance, to make sure we get the required render data for infected wounds passed down to the shader
+				ModelRenderSystemData_t modelRenderable;
+				modelRenderable.m_pRenderable = pRenderable;
+				modelRenderable.m_pModelRenderable = pRenderable->GetClientModelRenderable();
+				modelRenderable.m_InstanceData.m_nAlpha = pShadowEntity->GetRenderAlpha();
+				g_pModelRenderSystem->DrawModels( &modelRenderable, 1, MODEL_RENDER_MODE_RTT_SHADOWS );
+			}
+
 			bDrewTexture = true;
 		}
 		else if ( bDrawBrushShadow )
@@ -5384,7 +5177,7 @@ bool CClientShadowMgr::DrawRenderToTextureShadow( int nSlot, unsigned short clie
 		// Sets the viewport state
 		int x, y, w, h;
 		m_ShadowAllocator.GetTextureRect( shadow.m_ShadowTexture, x, y, w, h );
-		pRenderContext->Viewport( IsGameConsole() ? 0 : x, IsGameConsole() ? 0 : y, w, h ); 
+		pRenderContext->Viewport( IsX360() ? 0 : x, IsX360() ? 0 : y, w, h ); 
 
 		// Clear the selected viewport only (don't need to clear depth)
 		pRenderContext->ClearBuffers( true, false );
@@ -5395,7 +5188,7 @@ bool CClientShadowMgr::DrawRenderToTextureShadow( int nSlot, unsigned short clie
 		if ( DrawShadowHierarchy( pRenderable, shadow ) )
 		{
 			bDrewTexture = true;
-			if ( IsGameConsole() )
+			if ( IsX360() )
 			{
 				// resolve render target to system memory texture
 				Rect_t srcRect = { 0, 0, w, h };
@@ -5438,11 +5231,6 @@ bool CClientShadowMgr::DrawRenderToTextureShadow( int nSlot, unsigned short clie
 //-----------------------------------------------------------------------------
 void CClientShadowMgr::DrawRenderToTextureShadowLOD( int nSlot, unsigned short clientShadowHandle )
 {
-	if ( r_shadow_deferred.GetBool() )
-	{
-		return;
-	}
-
 	ClientShadow_t &shadow = m_Shadows[clientShadowHandle];
 	if ( shadow.m_bUseSplitScreenBits && 
 		!shadow.m_SplitScreenBits.IsBitSet( nSlot ) )
@@ -5454,7 +5242,7 @@ void CClientShadowMgr::DrawRenderToTextureShadowLOD( int nSlot, unsigned short c
 	{
 		shadowmgr->SetShadowMaterial( shadow.m_ShadowHandle, m_SimpleShadow, m_SimpleShadow, (void*)CLIENTSHADOW_INVALID_HANDLE );
 		shadowmgr->SetShadowTexCoord( shadow.m_ShadowHandle, 0, 0, 1, 1 );
-		ClearExtraClipPlanes( shadow.m_ShadowHandle );
+		ClearExtraClipPlanes( clientShadowHandle ); // this was ClearExtraClipPlanes( shadow.m_ShadowHandle ), fix is from Joe Demers
 		shadow.m_Flags |= SHADOW_FLAGS_USING_LOD_SHADOW;
 	}
 }
@@ -5473,29 +5261,15 @@ void CClientShadowMgr::AdvanceFrame()
 //-----------------------------------------------------------------------------
 // Re-render shadow depth textures that lie in the leaf list
 //-----------------------------------------------------------------------------
-int CClientShadowMgr::BuildActiveShadowDepthList( const CViewSetup &viewSetup, int nMaxDepthShadows, ClientShadowHandle_t *pActiveDepthShadows, int &nNumHighRes )
+int CClientShadowMgr::BuildActiveShadowDepthList( const CViewSetup &viewSetup, int nMaxDepthShadows, ClientShadowHandle_t *pActiveDepthShadows )
 {
-	float fDots[ 1024 ];
-
-	nNumHighRes = 0;
-
 	Frustum_t viewFrustum;
 	GeneratePerspectiveFrustum( viewSetup.origin, viewSetup.angles, viewSetup.zNear, viewSetup.zFar, viewSetup.fov, viewSetup.m_flAspectRatio, viewFrustum );
-
-	// Get a general look position for 
-	Vector vViewForward;
-	AngleVectors( viewSetup.angles, &vViewForward );
 
 	int nActiveDepthShadowCount = 0;
 
 	for ( ClientShadowHandle_t i = m_Shadows.Head(); i != m_Shadows.InvalidIndex(); i = m_Shadows.Next(i) )
 	{
-		if ( nActiveDepthShadowCount >= nMaxDepthShadows && nNumHighRes == nActiveDepthShadowCount )
-		{
-			// Easy out! There's nothing more we can do
-			break;
-		}
-
 		ClientShadow_t& shadow = m_Shadows[i];
 
 		// If this is not a flashlight which should use a shadow depth texture, skip!
@@ -5512,84 +5286,33 @@ int CClientShadowMgr::BuildActiveShadowDepthList( const CViewSetup &viewSetup, i
 		if ( !flashlightState.m_bEnableShadows )
 			continue;
 
-		if ( r_flashlightenableculling.GetBool() )
-		{
-			// Calculate an AABB around the shadow frustum
-			Vector vecAbsMins, vecAbsMaxs;
-			CalculateAABBFromProjectionMatrix( shadow.m_WorldToShadow, &vecAbsMins, &vecAbsMaxs );
+		// Calculate an AABB around the shadow frustum
+		Vector vecAbsMins, vecAbsMaxs;
+		CalculateAABBFromProjectionMatrix( shadow.m_WorldToShadow, &vecAbsMins, &vecAbsMaxs );
 
-			// FIXME: Could do other sorts of culling here, such as frustum-frustum test, distance etc.
-			// If it's not in the view frustum, move on
-			if ( !flashlightState.m_bOrtho && viewFrustum.CullBox( vecAbsMins, vecAbsMaxs ) )
-			{
-				shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, NULL, 0 );
-				continue;
-			}
+		// FIXME: Could do other sorts of culling here, such as frustum-frustum test, distance etc.
+		// If it's not in the view frustum, move on
+		if ( viewFrustum.CullBox( vecAbsMins, vecAbsMaxs ) )
+		{
+			shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, NULL, 0 );
+			continue;
 		}
 
 		if ( nActiveDepthShadowCount >= nMaxDepthShadows )
 		{
-			if ( !flashlightState.m_bShadowHighRes )
+			static bool s_bOverflowWarning = false;
+			if ( !s_bOverflowWarning )
 			{
-				// All active shadows are high res
-				static bool s_bOverflowWarning = false;
-				if ( !s_bOverflowWarning )
-				{
-					Warning( "Too many depth textures rendered in a single view!\n" );
-					Assert( 0 );
-					s_bOverflowWarning = true;
-				}
-				shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, NULL, 0 );
-				continue;
+				Warning( "Too many depth textures rendered in a single view!\n" );
+				Assert( 0 );
+				s_bOverflowWarning = true;
 			}
-			else
-			{
-				// Lets take the place of other non high res active shadows
-				for ( int j = nActiveDepthShadowCount - 1; j >= 0; --j )
-				{
-					// Find a low res one to replace
-					ClientShadow_t& prevShadow = m_Shadows[ pActiveDepthShadows[ j ] ];
-					const FlashlightState_t& prevFlashlightState = shadowmgr->GetFlashlightState( prevShadow.m_ShadowHandle );
-
-					if ( !prevFlashlightState.m_bShadowHighRes )
-					{
-						pActiveDepthShadows[ j ] = i;
-						++nNumHighRes;
-						break;
-					}
-				}
-
-				continue;
-			}
+			shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, NULL, 0 );
+			continue;
 		}
 
-		if ( flashlightState.m_bShadowHighRes )
-		{
-			++nNumHighRes;
-		}
-
-		// Calculate the approximate distance to the nearest side
-		Vector vLightDirection = flashlightState.m_vecLightOrigin - viewSetup.origin;
-		VectorNormalize( vLightDirection );
-		fDots[ nActiveDepthShadowCount ] = vLightDirection.Dot( vViewForward );
-
-		pActiveDepthShadows[ nActiveDepthShadowCount++ ] = i;
+		pActiveDepthShadows[nActiveDepthShadowCount++] = i;
 	}
-
-	// sort them
-	for ( int i = 0; i < nActiveDepthShadowCount - 1; i++ )
-	{
-		for ( int j = 0; j < nActiveDepthShadowCount - i - 1; j++ )
-		{
-			if ( fDots[ j ] < fDots[ j + 1 ] )
-			{
-				ClientShadowHandle_t nTemp = pActiveDepthShadows[ j ];
-				pActiveDepthShadows[ j ] = pActiveDepthShadows[ j + 1 ];
-				pActiveDepthShadows[ j + 1 ] = nTemp;
-			}
-		}
-	}
-
 	return nActiveDepthShadowCount;
 }
 
@@ -5604,7 +5327,7 @@ int CClientShadowMgr::BuildActiveFlashlightList( const CViewSetup &viewSetup, in
 	{
 		ClientShadow_t& shadow = m_Shadows[i];
 
-		if ( ( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) == 0 )
+		if ( ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) == 0 )
 			continue;
 		
 		ASSERT_LOCAL_PLAYER_RESOLVABLE();
@@ -5652,12 +5375,12 @@ void CClientShadowMgr::SetViewFlashlightState( int nActiveFlashlightCount, Clien
 	// set and don't render flashlights additively in the shadow mgr at a far later time
 	// because the CPU costs are prohibitive
 
-	shadowmgr->PushSinglePassFlashlightStateEnabled( IsGameConsole() );
+	shadowmgr->PushSinglePassFlashlightStateEnabled( IsX360() );
 
-	AssertOnce( nActiveFlashlightCount <= m_nMaxDepthTextureShadows ); 
+//	Assert( nActiveFlashlightCount <= m_nMaxDepthTextureShadows ); 
 	if ( nActiveFlashlightCount > 0 )
 	{
-		Assert( ( m_Shadows[ pActiveFlashlights[0] ].m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) != 0 );
+		Assert( ( m_Shadows[ pActiveFlashlights[0] ].m_Flags & SHADOW_FLAGS_FLASHLIGHT ) != 0 );
 		shadowmgr->SetSinglePassFlashlightRenderState( m_Shadows[ pActiveFlashlights[0] ].m_ShadowHandle );
 	}
 	else
@@ -5671,7 +5394,7 @@ void CClientShadowMgr::SetViewFlashlightState( int nActiveFlashlightCount, Clien
 //-----------------------------------------------------------------------------
 // Kicks off rendering of volumetrics for the flashlights
 //-----------------------------------------------------------------------------
-void CClientShadowMgr::DrawVolumetrics( const CViewSetup &viewSetup )
+void CClientShadowMgr::DrawVolumetrics()
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	PIXEVENT( pRenderContext, "Draw Flashlight Volumetrics" );
@@ -5680,48 +5403,11 @@ void CClientShadowMgr::DrawVolumetrics( const CViewSetup &viewSetup )
 }
 
 
-void AddPointToExtentsHelper( const VMatrix &flashlightToWorld, const Vector &vecPos, Vector &vecMin, Vector &vecMax )
-{
-	Vector worldSpacePos;
-
-	Vector3DMultiplyPositionProjective( flashlightToWorld, vecPos, worldSpacePos );
-	VectorMin( vecMin, worldSpacePos, vecMin );
-	VectorMax( vecMax, worldSpacePos, vecMax );
-}
-
-
-void CClientShadowMgr::GetFrustumExtents( ClientShadowHandle_t handle, Vector &vecMin, Vector &vecMax )
-{
-	Assert( m_Shadows.IsValidIndex( handle ) );
-
-	CClientShadowMgr::ClientShadow_t &shadow = m_Shadows[ handle ];
-
-	VMatrix flashlightToWorld;
-	MatrixInverseGeneral( shadow.m_WorldToShadow, flashlightToWorld );
-
-	vecMin = Vector( FLT_MAX, FLT_MAX, FLT_MAX );
-	vecMax = Vector( -FLT_MAX, -FLT_MAX, -FLT_MAX );
-
-	AddPointToExtentsHelper( flashlightToWorld, Vector( 0.0f, 0.0f, 0.0f ), vecMin, vecMax );
-	AddPointToExtentsHelper( flashlightToWorld, Vector( 0.0f, 0.0f, 1.0f ), vecMin, vecMax );
-	AddPointToExtentsHelper( flashlightToWorld, Vector( 0.0f, 1.0f, 0.0f ), vecMin, vecMax );
-	AddPointToExtentsHelper( flashlightToWorld, Vector( 1.0f, 0.0f, 0.0f ), vecMin, vecMax );
-	AddPointToExtentsHelper( flashlightToWorld, Vector( 0.0f, 1.0f, 1.0f ), vecMin, vecMax );
-	AddPointToExtentsHelper( flashlightToWorld, Vector( 1.0f, 0.0f, 1.0f ), vecMin, vecMax );
-	AddPointToExtentsHelper( flashlightToWorld, Vector( 1.0f, 1.0f, 0.0f ), vecMin, vecMax );
-	AddPointToExtentsHelper( flashlightToWorld, Vector( 1.0f, 1.0f, 1.0f ), vecMin, vecMax );
-}
 
 //-----------------------------------------------------------------------------
 // Re-render shadow depth textures that lie in the leaf list
-//
-// bSetup currently only used on PS3 - to support 2 pass Build/Draw rendering 
-// bSetup indicates whether to execute once per frame setup code, do this in the buildlist (1st pass) pass only
-// Needed since this will get called twice on PS3 if 2 pass drawing is on
-// bSetup = true otherwise
-//
 //-----------------------------------------------------------------------------
-void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup, bool bSetup )
+void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 {
 	if ( !r_flashlightdepthtexture.GetBool() )
 	{
@@ -5737,91 +5423,50 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup, 
 	CMatRenderContextPtr pRenderContext( materials );
 	PIXEVENT( pRenderContext, "Shadow Depth Textures" );
 
-	// Build list of active shadow depth textures / flashlights
-	int iNumHighRes = 0;
-	ClientShadowHandle_t pActiveDepthShadows[1024];
-	int nActiveDepthShadowCount = BuildActiveShadowDepthList( viewSetup, ARRAYSIZE( pActiveDepthShadows ), pActiveDepthShadows, iNumHighRes );
+	// Only the flashlights that get a depth texture below publish one to the PBR shaders
+	for ( ClientShadowHandle_t i = m_Shadows.Head(); i != m_Shadows.InvalidIndex(); i = m_Shadows.Next( i ) )
+		m_Shadows[i].m_pFlashlightDepth = nullptr;
 
-	int iLowResStart = ( iNumHighRes >= m_nMaxDepthTextureShadows ? 0 : iNumHighRes );
+	// Build list of active shadow depth textures / flashlights
+	ClientShadowHandle_t pActiveDepthShadows[1024];
+	int nActiveDepthShadowCount = BuildActiveShadowDepthList( viewSetup, ARRAYSIZE( pActiveDepthShadows ), pActiveDepthShadows );
+	if ( m_pProjectedLightsDX12 )
+		nActiveDepthShadowCount = SelectProjectedLights( viewSetup, nActiveDepthShadowCount, pActiveDepthShadows );
 
 	// Iterate over all existing textures and allocate shadow textures
 	bool bDebugFrustum = r_flashlightdrawfrustum.GetBool();
-	bool bDebugFrustumBBox = r_flashlightdrawfrustumbbox.GetBool();
-
-	bool bPrintFlashlightInfo = r_flashlight_info.GetBool();
-
-	if ( bPrintFlashlightInfo )
-	{
-		engine->Con_NPrintf( 0, "%d active flashlights", nActiveDepthShadowCount );
-	}
 	for ( int j = 0; j < nActiveDepthShadowCount; ++j )
 	{
 		ClientShadow_t& shadow = m_Shadows[ pActiveDepthShadows[j] ];
 
-		FlashlightState_t& flashlightState = const_cast<FlashlightState_t&>( shadowmgr->GetFlashlightState( shadow.m_ShadowHandle ) );
+		CTextureReference shadowDepthTexture;
+		bool bGotShadowDepthTexture = LockShadowDepthTexture( &shadowDepthTexture );
+		if ( !bGotShadowDepthTexture )
+		{
+			// If we don't get one, that means we have too many this frame so bind no depth texture
+			static int bitchCount = 0;
+			if( bitchCount < 10 )
+			{
+				Warning( "Too many shadow maps this frame!\n"  );
+				bitchCount++;
+			}
+
+			Assert(0);
+			shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, NULL, 0 );
+			continue;
+		}
 
 		CViewSetup shadowView;
-		CTextureReference shadowDepthTexture;
-
-		if( !bSetup )
-		{
-			bool bGotShadowDepthTexture = LockShadowDepthTexture( &shadowDepthTexture, flashlightState.m_bShadowHighRes ? 0 : iLowResStart );
-			if ( !bGotShadowDepthTexture )
-			{
-				// If we don't get one, that means we have too many this frame so bind no depth texture
-				static int bitchCount = 0;
-				if( bitchCount < 10 )
-				{
-					Warning( "Too many shadow maps this frame!\n"  );
-					bitchCount++;
-				}
-
-				AssertOnce(0);
-				shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, NULL, 0 );
-
-				if ( bPrintFlashlightInfo )
-				{
-					engine->Con_NPrintf( j + 1, "[ERROR - no shadow] %f %f %f ", flashlightState.m_vecLightOrigin.x, flashlightState.m_vecLightOrigin.y, flashlightState.m_vecLightOrigin.z );
-				}
-				continue;
-			}
-
-			if ( bPrintFlashlightInfo )
-			{
-				engine->Con_NPrintf( j + 1, "[shadow] %f %f %f ", flashlightState.m_vecLightOrigin.x, flashlightState.m_vecLightOrigin.y, flashlightState.m_vecLightOrigin.z );
-			}
-
-			shadowView.m_flAspectRatio = 1.0f;
-			shadowView.x = shadowView.y = 0;
-			shadowView.width = shadowDepthTexture->GetActualWidth();
-			shadowView.height = shadowDepthTexture->GetActualHeight();
-		}
-		else
-		{
-
-			shadowView.m_flAspectRatio = 1.0f;
-			shadowView.x = shadowView.y = 0;
-			shadowView.width = 0;
-			shadowView.height = 0;
-		}
-
-		// Copy flashlight parameters
-		if ( !flashlightState.m_bOrtho )
-		{
-			shadowView.m_bOrtho = false;
-		}
-		else
-		{
-			shadowView.m_bOrtho = true;
-			shadowView.m_OrthoLeft = flashlightState.m_fOrthoLeft;
-			shadowView.m_OrthoTop = flashlightState.m_fOrthoTop;
-			shadowView.m_OrthoRight = flashlightState.m_fOrthoRight;
-			shadowView.m_OrthoBottom = flashlightState.m_fOrthoBottom;
-		}
-
+		shadowView.m_flAspectRatio = 1.0f;
+		shadowView.x = shadowView.y = 0;
+		shadowView.width = shadowDepthTexture->GetActualWidth();
+		shadowView.height = shadowDepthTexture->GetActualHeight();
+		shadowView.m_bOrtho = false;
 		shadowView.m_bDoBloomAndToneMapping = false;
 		shadowView.m_nMotionBlurMode = MOTION_BLUR_DISABLE;
 
+		// Copy flashlight parameters
+		const FlashlightState_t& flashlightState = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );
 		shadowView.fov = shadowView.fovViewmodel = flashlightState.m_fHorizontalFOVDegrees;
 		shadowView.origin = flashlightState.m_vecLightOrigin;
 		QuaternionAngles( flashlightState.m_quatOrientation, shadowView.angles ); // Convert from Quaternion to QAngle
@@ -5830,7 +5475,7 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup, 
 		shadowView.zFar = shadowView.zFarViewmodel = flashlightState.m_FarZ;
 
 		// Can turn on all light frustum overlays or per light with flashlightState parameter...
-		if ( ( bDebugFrustum || flashlightState.m_bDrawShadowFrustum ) && !bSetup )
+		if ( bDebugFrustum || flashlightState.m_bDrawShadowFrustum )
 		{
 			if ( flashlightState.m_bUberlight )
 			{
@@ -5840,41 +5485,150 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup, 
 			DrawFrustum( shadowView.origin, shadow.m_WorldToShadow );
 		}
 
-		if ( bDebugFrustumBBox && !bSetup )
-		{
-			Vector vecExtentsMin, vecExtentsMax;
-			GetFrustumExtents( pActiveDepthShadows[j], vecExtentsMin, vecExtentsMax );
-
-			float flVisibleBBoxMinHeight = MIN( vecExtentsMax.z - 1.0f, C_EnvProjectedTexture::GetVisibleBBoxMinHeight() );
-			vecExtentsMin.z = MAX( vecExtentsMin.z, flVisibleBBoxMinHeight );
-
-			NDebugOverlay::Box( Vector( 0.0f, 0.0f, 0.0f ), vecExtentsMin, vecExtentsMax, 0, 0, 255, 100, 0.0f );
-		}
-
 		// Set depth bias factors specific to this flashlight
-		if( !bSetup )
-		{
-			CMatRenderContextPtr pShadowBiasRenderContext( materials );
-			pShadowBiasRenderContext->SetShadowDepthBiasFactors( flashlightState.m_flShadowSlopeScaleDepthBias, flashlightState.m_flShadowDepthBias );
+		CMatRenderContextPtr pRenderContext( materials );
+		pRenderContext->SetShadowDepthBiasFactors( flashlightState.m_flShadowSlopeScaleDepthBias, flashlightState.m_flShadowDepthBias );
 
-			// Render to the shadow depth texture with appropriate view
-			view->UpdateShadowDepthTexture( m_DummyColorTexture, shadowDepthTexture, shadowView );
-		}
-		else
-		{
-			// just build world/renderable lists
-			view->UpdateShadowDepthTexture( NULL, NULL, shadowView );
-		}
-
+		// Render to the shadow depth texture with appropriate view
+		view->UpdateShadowDepthTexture( m_DummyColorTexture, shadowDepthTexture, shadowView );
 
 		// Associate the shadow depth texture and stencil bit with the flashlight for use during scene rendering
-		if( !bSetup )
-		{
-			shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, shadowDepthTexture, 0 );
-		}
+		shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, shadowDepthTexture, 0 );
+		shadow.m_pFlashlightDepth = shadowDepthTexture;
 	}
 
 	SetViewFlashlightState( nActiveDepthShadowCount, pActiveDepthShadows );
+}
+
+//-----------------------------------------------------------------------------
+// Ordinary cookie spots keep their nearest-eight budget; effect-owned survivor flashlights have their own reserved
+// slots and cannot evict them. Each group is kept sorted nearest first.
+//-----------------------------------------------------------------------------
+int CClientShadowMgr::SelectProjectedLights( const CViewSetup &viewSetup, int nActiveCount, ClientShadowHandle_t *pActiveFlashlights )
+{
+	ClientShadowHandle_t selected[DX12_PBR_MAX_PROJECTED_LIGHTS];
+	int selectedCount = 0;
+	for ( int group = 0; group < 2; ++group )
+	{
+		const bool effectOwned = group != 0;
+		const int limit = effectOwned ? DX12_PBR_RESERVED_FLASHLIGHTS : DX12_PBR_ORDINARY_PROJECTED_LIGHTS;
+		const int begin = selectedCount;
+		for ( int i = 0; i < nActiveCount; ++i )
+		{
+			const ClientShadowHandle_t handle = pActiveFlashlights[i];
+			if ( m_Shadows[handle].m_bFlashlightEffectOwned != effectOwned )
+				continue;
+			const float distance = viewSetup.origin.DistToSqr( shadowmgr->GetFlashlightState( m_Shadows[handle].m_ShadowHandle ).m_vecLightOrigin );
+			int position = selectedCount;
+			while ( position > begin && distance < viewSetup.origin.DistToSqr( shadowmgr->GetFlashlightState( m_Shadows[selected[position - 1]].m_ShadowHandle ).m_vecLightOrigin ) )
+				--position;
+			if ( position >= begin + limit )
+				continue;
+			const int end = MIN( selectedCount, begin + limit - 1 );
+			for ( int j = end; j > position; --j )
+				selected[j] = selected[j - 1];
+			selected[position] = handle;
+			if ( selectedCount < begin + limit )
+				++selectedCount;
+		}
+	}
+	for ( int i = 0; i < selectedCount; ++i )
+		pActiveFlashlights[i] = selected[i];
+	return selectedCount;
+}
+
+//-----------------------------------------------------------------------------
+// Publishes the main view's projected lights (flashlight, env_projectedtexture) to the DX12 PBR shaders, which evaluate
+// them as ordinary cookie spotlights in their standard pass. Other views reuse this packet: the transforms are world
+// space and the depth textures are rewritten only by the next main view. A depth slot is published only when
+// depthRenderedThisView: ComputeShadowDepthTextures ran for this view, so m_pFlashlightDepth is never a stale pointer.
+// The volumetric bit is FlashlightState_t::m_bVolumetric and needs no depth slot: the volume pass then marches the
+// light unshadowed.
+//-----------------------------------------------------------------------------
+void CClientShadowMgr::PublishProjectedLights( const CViewSetup &viewSetup, bool depthRenderedThisView )
+{
+	if ( !m_pProjectedLightsDX12 )
+		return;
+
+	ClientShadowHandle_t pActiveFlashlights[1024];
+	int nActiveCount = BuildActiveFlashlightList( viewSetup, ARRAYSIZE( pActiveFlashlights ), pActiveFlashlights );
+
+	// The last packet stays current until the next one: after an empty packet, a view without lights has nothing to publish.
+	if ( nActiveCount == 0 && m_nPublishedLightCount == 0 )
+		return;
+	nActiveCount = SelectProjectedLights( viewSetup, nActiveCount, pActiveFlashlights );
+
+	CMatRenderContextPtr pRenderContext( materials );
+	IMatRenderContextDX12 *native = m_pProjectedLightsDX12->QueryRenderContext( pRenderContext, MATRENDERCONTEXT_DX12_INTERFACE_VERSION );
+	Assert( native );
+	if ( !native )
+		return;
+
+	// Same scaling the legacy flashlight shaders apply (SetFlashLightColorFromState, ShadowAttenFromState).
+	const bool bSRGBBlend = g_pMaterialSystemHardwareConfig->UsesSRGBCorrectBlending();
+	const float flColorScale = ( g_pMaterialSystemHardwareConfig->GetHDREnabled() ? 0.25f : 2.0f ) * ( bSRGBBlend ? 2.5f : 1.0f );
+	const float flShadowAttenScale = bSRGBBlend ? 0.1f : 1.0f;
+	const int nModelFlag = r_flashlightmodels.GetBool() ? DX12_PBR_LIGHT_MODELS : 0;
+
+	DX12ProjectedLightDesc records[DX12_PBR_MAX_PROJECTED_LIGHTS];
+	for ( int i = 0; i < nActiveCount; ++i )
+	{
+		const ClientShadow_t &shadow = m_Shadows[ pActiveFlashlights[i] ];
+		const FlashlightState_t &state = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );
+		// Depth is only current when this view actually ran ComputeShadowDepthTextures (never last frame's pointer).
+		ITexture *pDepth = ( depthRenderedThisView && state.m_bEnableShadows ) ? shadow.m_pFlashlightDepth : NULL;
+
+		ProjectedLightDX12 &input = m_PublishedLights[i];
+		DX12ProjectedLightDesc &light = input.light;
+		memcpy( light.worldToTexture, shadow.m_WorldToShadow.Base(), sizeof( light.worldToTexture ) );
+		state.m_vecLightOrigin.CopyToArray( light.origin );
+		light.farZ = state.m_FarZ;
+		light.color[0] = state.m_Color[0] * flColorScale;
+		light.color[1] = state.m_Color[1] * flColorScale;
+		light.color[2] = state.m_Color[2] * flColorScale;
+		light.constantAttn = state.m_fConstantAtten;
+		light.linearAttn = state.m_fLinearAtten;
+		light.quadraticAttn = state.m_fQuadraticAtten;
+		light.shadowAtten = state.m_flShadowAtten * flShadowAttenScale;
+		light.filterTexels = pDepth ? 1.0f / pDepth->GetActualWidth() : 0.0f;
+		light.cookieSlot = i;
+		light.depthSlot = pDepth ? i : -1;
+		light.flags = ( ( shadow.m_Flags & SHADOW_FLAGS_LIGHT_WORLD ) ? DX12_PBR_LIGHT_WORLD : 0 ) | nModelFlag;
+		// Low two bits are receiver flags. Upper bits identify the effect across packet reordering.
+		if ( shadow.m_bFlashlightEffectOwned )
+			light.flags |= ( uint32( pActiveFlashlights[i] ) + 1u ) << 8;
+		light.reserved = state.m_bVolumetric ? DX12_VOLUMETRIC_LIGHT_ENABLED : 0;
+
+		input.cookie = state.m_pSpotlightTexture;
+		input.cookieFrame = state.m_nSpotlightTextureFrame;
+		input.depth = pDepth;
+		records[i] = light;
+	}
+
+	const ProjectedLightSceneNamesDX12 &names = ProjectedLightSceneNames();
+	for ( int i = 0; i < nActiveCount; ++i )
+	{
+		TextureViewDX12 cookieView;
+		cookieView.srgb = true;
+		cookieView.frame = m_PublishedLights[i].cookieFrame;
+		native->SetSceneTextureView( names.cookies[i], m_PublishedLights[i].cookie, cookieView );
+		native->SetSceneTexture( names.depths[i], m_PublishedLights[i].depth );
+	}
+	for ( int i = nActiveCount; i < m_nPublishedLightCount; ++i )
+	{
+		native->SetSceneTexture( names.cookies[i], nullptr );
+		native->SetSceneTexture( names.depths[i], nullptr );
+	}
+	if ( nActiveCount )
+	{
+		m_pSceneUpload->UpdateUploadBuffer( m_pProjectedBuffer, records, static_cast<uint32>( nActiveCount ) );
+		native->SetSceneBuffer( names.table, { m_pProjectedBuffer, 0, static_cast<uint32>( nActiveCount ) } );
+	}
+	else
+	{
+		native->SetSceneBuffer( names.table, {} );
+	}
+	m_nPublishedLightCount = nActiveCount;
 }
 
 	
@@ -5887,19 +5641,32 @@ static void SetupBonesOnBaseAnimating( C_BaseAnimating *&pBaseAnimating )
 }
 
 
-void CClientShadowMgr::ComputeShadowTextures( const CViewSetup &viewSetup, int leafCount, WorldListLeafData_t* pLeafList )
+void CClientShadowMgr::ComputeShadowTextures( const CViewSetup &view, int leafCount, WorldListLeafData_t* pLeafList )
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	int nSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
 
 	VPROF_BUDGET( "CClientShadowMgr::ComputeShadowTextures", VPROF_BUDGETGROUP_SHADOW_RENDERING );
 
+	const bool wasSuppressed = m_bLegacyShadowsSuppressed;
+	UpdateLegacyShadowSuppression();
+	if ( m_bLegacyShadowsSuppressed )
+		return;
+	if ( wasSuppressed )
+	{
+		// Readmission can happen after this frame's ReprojectShadows: rebuild the invalidated projections before
+		// collecting visible textures.
+		m_bUpdatingDirtyShadows = true;
+		UpdateDirtyShadows();
+		m_bUpdatingDirtyShadows = false;
+	}
+
 	if ( !m_RenderToTextureActive || (r_shadows.GetInt() == 0) || r_shadows_gamecontrol.GetInt() == 0 )
 		return;
 
 	MDLCACHE_CRITICAL_SECTION();
 	// First grab all shadow textures we may want to render
-	int nCount = s_VisibleShadowList.FindShadows( &viewSetup, leafCount, pLeafList );
+	int nCount = s_VisibleShadowList.FindShadows( &view, leafCount, pLeafList );
 	if ( nCount == 0 )
 		return;
 
@@ -5930,7 +5697,7 @@ void CClientShadowMgr::ComputeShadowTextures( const CViewSetup &viewSetup, int l
 
 	pRenderContext->PushRenderTargetAndViewport( m_ShadowAllocator.GetTexture() );
 
-	if ( m_bRenderTargetNeedsClear )
+	if ( !IsX360() && m_bRenderTargetNeedsClear )
 	{
 		// don't need to clear absent depth buffer
 		pRenderContext->ClearBuffers( true, false );
@@ -5978,11 +5745,11 @@ void CClientShadowMgr::ComputeShadowTextures( const CViewSetup &viewSetup, int l
 //-------------------------------------------------------------------------------------------------------
 // Lock down the usage of a shadow depth texture...must be unlocked for use on subsequent views / frames
 //-------------------------------------------------------------------------------------------------------
-bool CClientShadowMgr::LockShadowDepthTexture( CTextureReference *shadowDepthTexture, int nStartTexture )
+bool CClientShadowMgr::LockShadowDepthTexture( CTextureReference *shadowDepthTexture )
 {
-	for ( int i = nStartTexture; i < m_DepthTextureCache.Count(); i++ )		// Search for cached shadow depth texture
+	for ( int i=0; i < m_DepthTextureCache.Count(); i++ )		// Search for cached shadow depth texture
 	{
-		if ( m_DepthTextureCacheLocks[i] == false && m_DepthTextureCache[i].IsValid() )				// If a free one is found
+		if ( m_DepthTextureCacheLocks[i] == false )				// If a free one is found
 		{
 			*shadowDepthTexture = m_DepthTextureCache[i];
 			m_DepthTextureCacheLocks[i] = true;
@@ -5991,28 +5758,6 @@ bool CClientShadowMgr::LockShadowDepthTexture( CTextureReference *shadowDepthTex
 	}
 
 	return false;												// Didn't find it...
-}
-
-bool ClientShadowMgrAcquireShadowDepthTexture( CTextureReference *pDummyColorTexture, CTextureReference *pShadowDepthTexture )
-{
-	if ( pDummyColorTexture )
-	{
-		*pDummyColorTexture = s_ClientShadowMgr.m_DummyColorTexture;
-	}
-
-	if ( pShadowDepthTexture )
-	{
-		if ( s_ClientShadowMgr.m_DepthTextureCache.Count() && s_ClientShadowMgr.m_DepthTextureCache[0].IsValid() )
-		{
-			*pShadowDepthTexture = s_ClientShadowMgr.m_DepthTextureCache[0];
-			return true;
-		}
-	}
-	else
-	{
-		s_ClientShadowMgr.UnlockAllShadowDepthTextures();
-	}
-	return false;
 }
 
 //------------------------------------------------------------------
@@ -6034,7 +5779,7 @@ void CClientShadowMgr::SetFlashlightTarget( ClientShadowHandle_t shadowHandle, E
 	Assert( m_Shadows.IsValidIndex( shadowHandle ) );
 
 	CClientShadowMgr::ClientShadow_t &shadow = m_Shadows[ shadowHandle ];
-	if( ( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) == 0 )
+	if( ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) == 0 )
 		return;
 
 //	shadow.m_pTargetRenderable = pRenderable;
@@ -6047,7 +5792,7 @@ void CClientShadowMgr::SetFlashlightLightWorld( ClientShadowHandle_t shadowHandl
 	Assert( m_Shadows.IsValidIndex( shadowHandle ) );
 
 	ClientShadow_t &shadow = m_Shadows[ shadowHandle ];
-	if( ( shadow.m_Flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) == 0 )
+	if( ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) == 0 )
 		return;
 
 	if ( bLightWorld )
@@ -6100,635 +5845,10 @@ void CClientShadowMgr::SuppressShadowFromWorldLights( bool bSuppress )
 	}
 }
 
-///////////////////////////////////////////////////////////////////////
-// Vertex and index data for cube with degenerate faces on each edge
-///////////////////////////////////////////////////////////////////////
-
-ALIGN16 static const float pShadowBoundVerts[] = 
-{
-	// +X face
-	 1.0f, -1.0f, -1.0f, 1.0f, 
-	 1.0f,  1.0f, -1.0f, 1.0f, 
-	 1.0f,  1.0f,  1.0f, 1.0f, 
-	 1.0f, -1.0f,  1.0f, 1.0f, 
-
-	// +Y face
-	-1.0f,  1.0f, -1.0f, 1.0f, 
-	-1.0f,  1.0f,  1.0f, 1.0f, 
-	 1.0f,  1.0f,  1.0f, 1.0f, 
-	 1.0f,  1.0f, -1.0f, 1.0f, 
-
-	// -X face
-	-1.0f, -1.0f,  1.0f, 1.0f, 
-	-1.0f,  1.0f,  1.0f, 1.0f, 
-	-1.0f,  1.0f, -1.0f, 1.0f, 
-	-1.0f, -1.0f, -1.0f, 1.0f, 
-
-	// -Y face
-	-1.0f, -1.0f, -1.0f, 1.0f, 
-	 1.0f, -1.0f, -1.0f, 1.0f, 
-	 1.0f, -1.0f,  1.0f, 1.0f, 
-	-1.0f, -1.0f,  1.0f, 1.0f, 
-	
-	// +Z face
-	-1.0f, -1.0f,  1.0f, 1.0f, 
-	 1.0f, -1.0f,  1.0f, 1.0f, 
-	 1.0f,  1.0f,  1.0f, 1.0f, 
-	-1.0f,  1.0f,  1.0f, 1.0f, 
-
-	// -Z face
-	 1.0f, -1.0f, -1.0f, 1.0f, 
-	-1.0f, -1.0f, -1.0f, 1.0f, 
-	-1.0f,  1.0f, -1.0f, 1.0f, 
-	 1.0f,  1.0f, -1.0f, 1.0f
-};
-
-ALIGN16 static const float pShadowBoundNormals[] = 
-{
-	1.0f, 0.0f, 0.0f, 0.0f,
-	0.0f, 1.0f, 0.0f, 0.0f,
-	-1.0f, 0.0f, 0.0f, 0.0f,
-	0.0f, -1.0f, 0.0f, 0.0f,
-
-	0.0f, 0.0f, 1.0f, 0.0f,
-	0.0f, 0.0f, -1.0f, 0.0f,
-
-};
-
-ALIGN16 static const unsigned short pShadowBoundIndices[] = 
-{
-	// box faces
-	0, 2, 1, 0, 3, 2,
-	4, 6, 5, 4, 7, 6,
-	8, 10, 9, 8, 11, 10,
-	12, 14, 13, 12, 15, 14,
-	16, 18, 17, 16, 19, 18,
-	20, 22, 21, 20, 23, 22,
-
-	// degenerate faces on edges
-	2, 7, 1, 2, 6, 7,
-	5, 10, 4, 5, 9, 10,
-	8, 12, 11, 8, 15, 12,
-	14, 0, 13, 14, 3, 0,
-
-	17, 2, 3, 17, 18, 2,
-	18, 5, 6, 18, 19, 5,
-	8, 19, 16, 8, 9, 19,
-	14, 16, 17, 14, 15, 16,
-
-	0, 23, 20, 0, 1, 23,
-	7, 22, 23, 7, 4, 22,
-	11, 21, 22, 11, 22, 10,
-	13, 21, 12, 13, 20, 21
-};
-
-// Adds a cube with degenerate edge quads to a mesh builder
-void CClientShadowMgr::BuildCubeWithDegenerateEdgeQuads( CMeshBuilder& meshBuilder, const matrix3x4_t& objToWorld, const VMatrix& projToShadow, const CClientShadowMgr::ClientShadow_t& shadow )
-{
-	static bool bSIMDDataInitialized = false;
-	static FourVectors srcPositions[6];
-	static FourVectors srcNormals[2];
-
-	if ( !bSIMDDataInitialized )
-	{
-		// convert vertex data into SIMD data
-		const float* RESTRICT pPos = pShadowBoundVerts;
-		const float* RESTRICT pNormal = pShadowBoundNormals;
-		for( int v = 0; v < 6; ++v )
-		{
-			srcPositions[v].LoadAndSwizzleAligned( pPos, pPos+4, pPos+8, pPos+12);
-			pPos += 16;
-		}
-
-		srcNormals[0].LoadAndSwizzleAligned( pNormal, pNormal+4, pNormal+8, pNormal+12);
-		pNormal += 16;
-		srcNormals[1].LoadAndSwizzleAligned( pNormal, pNormal+4, pNormal+4, pNormal+4);
-
-		bSIMDDataInitialized = true;
-	}
-
-	Vector fallOffParams;
-	ComputeFalloffInfo( shadow, &fallOffParams );
-
-	int nBaseVertIdx = meshBuilder.GetCurrentVertex();
-
-	float texCoord[4] = { shadow.m_TexCoordOffset.x, shadow.m_TexCoordOffset.y, shadow.m_TexCoordScale.x, shadow.m_TexCoordScale.y };
-	Vector shadowDir = shadow.m_ShadowDir * shadow.m_MaxDist;
-
-	if ( r_shadow_deferred_simd.GetBool() )
-	{
-		// FIXME: Something in here is buggy
-		FourVectors positions[6];
-		FourVectors normals[2];
-		positions[0] = srcPositions[0];
-		positions[1] = srcPositions[1];
-		positions[2] = srcPositions[2];
-		positions[3] = srcPositions[3];
-		positions[4] = srcPositions[4];
-		positions[5] = srcPositions[5];
-		positions[0].TransformBy( objToWorld );
-		positions[1].TransformBy( objToWorld );
-		positions[2].TransformBy( objToWorld );
-		positions[3].TransformBy( objToWorld );
-		positions[4].TransformBy( objToWorld );
-		positions[5].TransformBy( objToWorld );
-		//FourVectors::TransformManyBy( srcPositions, 6, objToWorld, positions );	// this doesn't work but the above does. What gives???
-		FourVectors::RotateManyBy( srcNormals, 2, objToWorld, normals );
-		normals[0].VectorNormalizeFast();		// optional, will throw asserts in debug if we don't normalize
-		normals[1].VectorNormalizeFast();
-
-		for( int v = 0; v < ARRAYSIZE( pShadowBoundVerts ) / 4; ++v )
-		{
-			meshBuilder.Position3fv( positions[v/4].Vec( v%4 ).Base() );
-			meshBuilder.Normal3fv( normals[v/16].Vec( (v/4)%4 ).Base() );
-			meshBuilder.TexCoord3fv( 0, shadowDir.Base() );
-			meshBuilder.TexCoord4fv( 1, texCoord );
-			meshBuilder.TexCoord4fv( 2, projToShadow[0] );
-			meshBuilder.TexCoord4fv( 3, projToShadow[1] );
-			meshBuilder.TexCoord4fv( 4, projToShadow[2] );
-			meshBuilder.TexCoord4fv( 5, projToShadow[3] );
-			meshBuilder.TexCoord3fv( 6, fallOffParams.Base() );
-			meshBuilder.AdvanceVertex();
-		}
-	}
-	else
-	{
-		const float* pPos = pShadowBoundVerts;
-		const float* pNormal = pShadowBoundNormals;
-		for( int v = 0; v < ARRAYSIZE( pShadowBoundVerts ) / 4; ++v )
-		{
-			Vector pos;
-			Vector normal;
-			VectorTransform( pPos, objToWorld, (float*)&pos );
-			VectorRotate( pNormal, objToWorld, (float*)&normal );
-
-			meshBuilder.Position3fv( pos.Base() );
-			meshBuilder.Normal3fv( normal.Base() );
-			meshBuilder.TexCoord3fv( 0, shadowDir.Base() );
-			meshBuilder.TexCoord4fv( 1, texCoord );
-			meshBuilder.TexCoord4fv( 2, projToShadow[0] );
-			meshBuilder.TexCoord4fv( 3, projToShadow[1] );
-			meshBuilder.TexCoord4fv( 4, projToShadow[2] );
-			meshBuilder.TexCoord4fv( 5, projToShadow[3] );
-			meshBuilder.TexCoord3fv( 6, fallOffParams.Base() );
-			meshBuilder.AdvanceVertex();
-
-			pPos += 4;
-			if ( v % 4 == 3)
-				pNormal += 4;
-		}
-	}
-
-	for( int i = 0; i < ARRAYSIZE( pShadowBoundIndices ) / 2; ++i )
-	{
-		// this causes alignment exception on 360?
-		//meshBuilder.FastIndex2( nBaseVertIdx + pShadowBoundIndices[2*i], nBaseVertIdx + pShadowBoundIndices[2*i+1] );
-		meshBuilder.FastIndex( nBaseVertIdx + pShadowBoundIndices[2*i] );
-		meshBuilder.FastIndex( nBaseVertIdx + pShadowBoundIndices[2*i+1] );
-	}
-}
-
-struct IntersectingShadowInfo_t
-{
-	ClientShadowHandle_t h;
-	matrix3x4_t objToWorld;
-};
-
-// Sets up rendering info for deferred shadows
-bool CClientShadowMgr::SetupDeferredShadow( const ClientShadow_t& shadow, const Vector& camPos, matrix3x4_t* pObjToWorldMat ) const
-{
-	IClientRenderable *pRenderable = ClientEntityList().GetClientRenderableFromHandle( shadow.m_Entity );
-
-	Vector mins;
-	Vector maxs;
-	pRenderable->GetShadowRenderBounds( mins, maxs, GetActualShadowCastType( pRenderable ) );
-	Vector center = mins + maxs;
-	center *= 0.5f;
-	Vector dims = maxs - mins;
-	dims *= 0.5f;
-
-	matrix3x4_t scaleAndOffset ( dims.x, 0.0f, 0.0f, center.x,
-		0.0f, dims.y, 0.0f, center.y,
-		0.0f, 0.0f, dims.z, center.z );
-
-	matrix3x4_t objToWorld;
-	AngleMatrix( pRenderable->GetRenderAngles(), pRenderable->GetRenderOrigin(), objToWorld );
-	matrix3x4_t worldToObj;
-	MatrixInvert( objToWorld, worldToObj );
-	MatrixMultiply( objToWorld, scaleAndOffset, objToWorld );
-	
-	MatrixCopy( objToWorld, *pObjToWorldMat );
-
-	// test if camera is inside shadow volume
-	Vector shadowDirObjSpace;
-	Vector camPosObjSpace;
-	VectorRotate( shadow.m_ShadowDir, worldToObj, shadowDirObjSpace );
-	VectorTransform( camPos, worldToObj, camPosObjSpace );
-	BoxTraceInfo_t ti;
-
-	if ( IntersectRayWithBox( camPosObjSpace, -shadow.m_MaxDist*shadowDirObjSpace, mins, maxs, 0.0f, &ti ) )
-	{
-		return true;
-	}
-
-	return false;
-}
-
-void CClientShadowMgr::DownsampleDepthBuffer( IMatRenderContext* pRenderContext, const VMatrix& invViewProjMat )
-{
-	int nScreenWidth, nScreenHeight, nDummy;
-	pRenderContext->GetViewport( nDummy, nDummy, nScreenWidth, nScreenHeight );
-
-	int nWidth = m_downSampledNormals->GetActualWidth();
-	int nHeight = m_downSampledNormals->GetActualHeight();
-	pRenderContext->PushRenderTargetAndViewport( m_downSampledNormals, 0, 0, nWidth, nHeight );
-	
-	IMaterial* pMat = materials->FindMaterial( "dev/downsampledepth", TEXTURE_GROUP_OTHER );
-	
-	// yes, this is stupid
-	IMaterialVar* pVar = pMat->FindVar( "$c0_x", NULL );
-	pVar->SetFloatValue( invViewProjMat[0][0] );
-	pVar = pMat->FindVar( "$c0_y", NULL );
-	pVar->SetFloatValue( invViewProjMat[0][1] );
-	pVar = pMat->FindVar( "$c0_z", NULL );
-	pVar->SetFloatValue( invViewProjMat[0][2] );
-	pVar = pMat->FindVar( "$c0_w", NULL );
-	pVar->SetFloatValue( invViewProjMat[0][3] );
-	pVar = pMat->FindVar( "$c1_x", NULL );
-	pVar->SetFloatValue( invViewProjMat[1][0] );
-	pVar = pMat->FindVar( "$c1_y", NULL );
-	pVar->SetFloatValue( invViewProjMat[1][1] );
-	pVar = pMat->FindVar( "$c1_z", NULL );
-	pVar->SetFloatValue( invViewProjMat[1][2] );
-	pVar = pMat->FindVar( "$c1_w", NULL );
-	pVar->SetFloatValue( invViewProjMat[1][3] );
-	pVar = pMat->FindVar( "$c2_x", NULL );
-	pVar->SetFloatValue( invViewProjMat[2][0] );
-	pVar = pMat->FindVar( "$c2_y", NULL );
-	pVar->SetFloatValue( invViewProjMat[2][1] );
-	pVar = pMat->FindVar( "$c2_z", NULL );
-	pVar->SetFloatValue( invViewProjMat[2][2] );
-	pVar = pMat->FindVar( "$c2_w", NULL );
-	pVar->SetFloatValue( invViewProjMat[2][3] );
-	pVar = pMat->FindVar( "$c3_x", NULL );
-	pVar->SetFloatValue( invViewProjMat[3][0] );
-	pVar = pMat->FindVar( "$c3_y", NULL );
-	pVar->SetFloatValue( invViewProjMat[3][1] );
-	pVar = pMat->FindVar( "$c3_z", NULL );
-	pVar->SetFloatValue( invViewProjMat[3][2] );
-	pVar = pMat->FindVar( "$c3_w", NULL );
-	pVar->SetFloatValue( invViewProjMat[3][3] );
-
-	pVar = pMat->FindVar( "$c4_x", NULL );
-	pVar->SetFloatValue( 1.0f / float( nScreenWidth ) );
-	pVar = pMat->FindVar( "$c4_y", NULL );
-	pVar->SetFloatValue( 1.0f / float( nScreenHeight ) );
-
-	pRenderContext->DrawScreenSpaceRectangle( pMat, 0, 0, nWidth, nHeight,
-		0, 0, 2*nWidth-2, 2*nHeight-2,
-		2*nWidth, 2*nHeight );
-
-	if ( IsGameConsole() )
-	{
-		pRenderContext->CopyRenderTargetToTextureEx( m_downSampledNormals, 0, NULL, NULL );
-		pRenderContext->CopyRenderTargetToTextureEx( m_downSampledDepth, -1, NULL, NULL );
-	}
-
-	pRenderContext->PopRenderTargetAndViewport();
-}
-
-void CClientShadowMgr::CompositeDeferredShadows( IMatRenderContext* pRenderContext )
-{
-	int nWidth, nHeight, nDummy;
-	pRenderContext->GetViewport( nDummy, nDummy, nWidth, nHeight );
-	IMaterial* pMat = materials->FindMaterial( "dev/compositedeferredshadow", TEXTURE_GROUP_OTHER );
-
-	/*
-	IMaterialVar* pMatVar = pMat->FindVar( "$basetexture", NULL, false );
-	if ( pMatVar )
-	{
-		ITexture *pFullScreen = materials->FindTexture( "_rt_FullFrameFB1", TEXTURE_GROUP_RENDER_TARGET );
-		pMatVar->SetTextureValue( pFullScreen );
-	}
-	*/
-
-	pRenderContext->DrawScreenSpaceRectangle( pMat, 0, 0, nWidth, nHeight,
-		0, 0, 2*nWidth-2, 2*nHeight-2,
-		2*nWidth, 2*nHeight );
-}
-
-void CClientShadowMgr::ComputeFalloffInfo( const ClientShadow_t& shadow, Vector* pShadowFalloffParams )
-{
-	float flFalloffOffset = 0.7f * shadow.m_FalloffStart;	// pull the offset in a little to hide the shadow darkness discontinuity
-
-	float flFalloffDist = shadow.m_MaxDist - flFalloffOffset;
-	float flOOZFalloffDist = ( flFalloffDist > 0.0f ) ? 1.0f / flFalloffDist : 1.0f;
-
-	// for use in the shader
-	pShadowFalloffParams->x = -flFalloffOffset * flOOZFalloffDist;
-	pShadowFalloffParams->y = flOOZFalloffDist;
-	pShadowFalloffParams->z = 1.0f/255.0f * shadow.m_FalloffBias;
-}
-
-void CClientShadowMgr::DrawDeferredShadows( const CViewSetup &viewSetup, int leafCount, WorldListLeafData_t* pLeafList )
-{
-	VPROF_BUDGET( __FUNCTION__, VPROF_BUDGETGROUP_SHADOW_RENDERING );
-
-	if ( !IsGameConsole() )
-	{
-		return;
-	}
-
-	// We assume the visible shadow list was updated in ComputeShadowTextures. This is only correct if we're not rendering from multiple view points.
-
-	int nNumShadows = s_VisibleShadowList.GetVisibleShadowCount();
-	if ( nNumShadows == 0 )
-	{
-		return;
-	}
-
-	IntersectingShadowInfo_t* pInsideVolume = (IntersectingShadowInfo_t*)stackalloc( nNumShadows * sizeof(IntersectingShadowInfo_t) );
-	int nNumInsideVolumes = 0;
-
-	CMatRenderContextPtr pRenderContext( materials );
-
-	PIXEVENT( pRenderContext, "DEFERRED_SHADOWS" );
-
-	matrix3x4_t viewMatrix;
-	pRenderContext->GetMatrix( MATERIAL_VIEW, &viewMatrix );
-
-	VMatrix projMatrix;
-	pRenderContext->GetMatrix( MATERIAL_PROJECTION, &projMatrix );
-
-	VMatrix viewProjMatrix;
-	VMatrix invViewProjMatrix;
-	MatrixMultiply( projMatrix, VMatrix(viewMatrix), viewProjMatrix );
-	MatrixInverseGeneral( viewProjMatrix, invViewProjMatrix );
-
-	ShaderStencilState_t state;
-	state.m_bEnable = true;
-	state.m_nWriteMask = 0xFF;
-	state.m_nTestMask = 0x1 << 2;
-	state.m_nReferenceValue = 0x0;
-	state.m_CompareFunc = SHADER_STENCILFUNC_EQUAL;
-	state.m_PassOp = SHADER_STENCILOP_KEEP;
-	state.m_FailOp = SHADER_STENCILOP_KEEP;
-	state.m_ZFailOp = SHADER_STENCILOP_KEEP;
-#if defined( _X360 )
-	state.m_bHiStencilEnable = true;
-	state.m_bHiStencilWriteEnable = false;
-	state.m_HiStencilCompareFunc = SHADER_HI_STENCILFUNC_EQUAL;
-	state.m_nHiStencilReferenceValue = 0;
-#endif
-
-#ifdef _X360
-	pRenderContext->PushVertexShaderGPRAllocation( 16 );
-#endif
-
-	if ( r_shadow_deferred_downsample.GetBool() )
-	{
-		DownsampleDepthBuffer( pRenderContext, invViewProjMatrix );
-
-		int nWidth = m_downSampledNormals->GetActualWidth();
-		int nHeight = m_downSampledNormals->GetActualHeight();
-		pRenderContext->PushRenderTargetAndViewport( m_downSampledNormals, 0, 0, nWidth, nHeight );
-	}
-	else
-	{
-		pRenderContext->SetStencilState( state );
-#if defined( _X360 )
-		pRenderContext->FlushHiStencil();
-#endif
-	}
-
-	pRenderContext->MatrixMode( MATERIAL_MODEL );
-	pRenderContext->PushMatrix();
-	pRenderContext->LoadIdentity();
-	
-	IMaterialVar* pTextureVar = m_RenderDeferredShadowMat->FindVar( "$basetexture", NULL, false );
-	if( pTextureVar )
-	{
-		pTextureVar->SetTextureValue( s_ClientShadowMgr.GetShadowTexture( CLIENTSHADOW_INVALID_HANDLE ) );
-	}
-	pTextureVar = m_RenderDeferredShadowMat->FindVar( "$depthtexture", NULL, false );
-	if( pTextureVar )
-	{
-		//pTextureVar->SetTextureValue( s_ClientShadowMgr.GetShadowTexture( CLIENTSHADOW_INVALID_HANDLE ) );
-		pTextureVar->SetTextureValue( GetFullFrameDepthTexture() );
-	}
-
-	IMaterialVar* pZFailVar = m_RenderDeferredShadowMat->FindVar( "$zfailenable", NULL, false );
-
-	if( pZFailVar )
-	{
-		pZFailVar->SetIntValue( 0 );
-	}
-	pRenderContext->Bind( m_RenderDeferredShadowMat );
-
-	Vector camPos;
-	pRenderContext->GetWorldSpaceCameraPosition( &camPos );
-
-	IMesh* pMesh = pRenderContext->GetDynamicMesh();
-	CMeshBuilder meshBuilder;
-
-	int nMaxVerts, nMaxIndices;
-	pRenderContext->GetMaxToRender( pMesh, false, &nMaxVerts, &nMaxIndices );
-	int nMaxShadowsPerBatch = MIN( nMaxVerts / ( ARRAYSIZE( pShadowBoundVerts ) / 4 ), nMaxIndices / ARRAYSIZE( pShadowBoundIndices ) );
-
-	meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundVerts ) / 4, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundIndices ) );
-	int nNumShadowsBatched = 0;
-	
-	// Z-Pass shadow volumes
-	for ( int i = 0; i < nNumShadows; ++i )
-	{
-		const VisibleShadowInfo_t& vsi = s_VisibleShadowList.GetVisibleShadow( i );
-		ClientShadow_t& shadow = m_Shadows[vsi.m_hShadow];
-
-		matrix3x4_t objToWorld;
-		if ( SetupDeferredShadow( shadow, camPos, &objToWorld ) )
-		{
-			pInsideVolume[nNumInsideVolumes].h = vsi.m_hShadow;
-			MatrixCopy( objToWorld, pInsideVolume[nNumInsideVolumes].objToWorld );
-			nNumInsideVolumes++;
-			continue;
-		}
-
-		VMatrix projToTextureMatrix;
-		MatrixMultiply( shadow.m_WorldToTexture, invViewProjMatrix, projToTextureMatrix );
-
-		// create extruded bounding geometry
-		BuildCubeWithDegenerateEdgeQuads( meshBuilder, objToWorld, projToTextureMatrix, shadow );
-		nNumShadowsBatched++;
-		if ( nNumShadowsBatched == nMaxShadowsPerBatch )
-		{
-			// flush
-			meshBuilder.End();
-			pMesh->Draw();
-			meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundVerts ) / 4, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundIndices ) );
-			nNumShadowsBatched = 0;
-		}
-	}
-
-	// render
-	meshBuilder.End();
-	if ( nNumShadowsBatched > 0 )
-	{
-		pMesh->Draw();
-		nNumShadowsBatched = 0;
-	}
-	else
-	{
-		pMesh->MarkAsDrawn();
-	}
-
-	// draw deferred blobby shadow volumes
-	if ( s_VisibleShadowList.GetVisibleBlobbyShadowCount() > 0 )
-	{
-		pRenderContext->Bind( m_RenderDeferredSimpleShadowMat );
-		pTextureVar = m_RenderDeferredSimpleShadowMat->FindVar( "$depthtexture", NULL, false );
-		if( pTextureVar )
-		{
-			pTextureVar->SetTextureValue( GetFullFrameDepthTexture() );
-		}
-
-		int nNumBlobbyShadows = s_VisibleShadowList.GetVisibleBlobbyShadowCount();
-		meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundVerts ) / 4, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundIndices ) );
-
-		for ( int i = 0; i < nNumBlobbyShadows; ++i )
-		{
-			const VisibleShadowInfo_t& vsi = s_VisibleShadowList.GetVisibleBlobbyShadow( i );
-			ClientShadow_t& shadow = m_Shadows[vsi.m_hShadow];
-
-			matrix3x4_t objToWorld;
-			if ( SetupDeferredShadow( shadow, camPos, &objToWorld ) )
-			{
-				//DevWarning( "Blobby shadow needs z-fail rendering. Skipped.\n" );
-				continue;
-			}
-
-			VMatrix projToTextureMatrix;
-			MatrixMultiply( shadow.m_WorldToTexture, invViewProjMatrix, projToTextureMatrix );
-
-			// create extruded bounding geometry
-			BuildCubeWithDegenerateEdgeQuads( meshBuilder, objToWorld, projToTextureMatrix, shadow );
-			nNumShadowsBatched++;
-			if ( nNumShadowsBatched == nMaxShadowsPerBatch )
-			{
-				// flush
-				meshBuilder.End();
-				pMesh->Draw();
-				meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundVerts ) / 4, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundIndices ) );
-				nNumShadowsBatched = 0;
-			}
-		}
-
-		// render
-		meshBuilder.End();
-		if ( nNumShadowsBatched > 0 )
-		{
-			pMesh->Draw();
-			nNumShadowsBatched = 0;
-		}
-		else
-		{
-			pMesh->MarkAsDrawn();
-		}
-	}
-
-	// draw zfail volumes
-	if ( nNumInsideVolumes > 0 )
-	{
-		pRenderContext->CullMode( MATERIAL_CULLMODE_CW );
-		if( pZFailVar )
-		{
-			pZFailVar->SetIntValue( 1 );
-		}
-		pRenderContext->Bind( m_RenderDeferredShadowMat );
-
-		//IMesh* pMesh = pRenderContext->GetDynamicMesh();
-		meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundVerts ) / 4, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundIndices ) );
-		for ( int i = 0; i < nNumInsideVolumes; ++i )
-		{
-			ClientShadow_t& shadow = m_Shadows[pInsideVolume[i].h];
-
-			VMatrix projToTextureMatrix;
-			MatrixMultiply( shadow.m_WorldToTexture, invViewProjMatrix, projToTextureMatrix );
-
-			// create extruded bounding geometry
-			BuildCubeWithDegenerateEdgeQuads( meshBuilder, pInsideVolume[i].objToWorld, projToTextureMatrix, shadow );
-			nNumShadowsBatched++;
-			if ( nNumShadowsBatched == nMaxShadowsPerBatch )
-			{
-				// flush
-				meshBuilder.End();
-				pMesh->Draw();
-				//pMesh = pRenderContext->GetDynamicMesh();
-				meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundVerts ) / 4, nMaxShadowsPerBatch * ARRAYSIZE( pShadowBoundIndices ) );
-				nNumShadowsBatched = 0;
-			}
-		}
-		meshBuilder.End();
-		if ( nNumShadowsBatched > 0 )
-		{
-			pMesh->Draw();
-			nNumShadowsBatched = 0;
-		}
-		else
-		{
-			pMesh->MarkAsDrawn();
-		}
-	}
-
-	pRenderContext->PopMatrix();
-	// reset culling
-	pRenderContext->CullMode( MATERIAL_CULLMODE_CCW );
-
-	if ( r_shadow_deferred_downsample.GetBool() )
-	{
-		pRenderContext->CopyRenderTargetToTextureEx( m_downSampledNormals, 0, NULL, NULL );
-		pRenderContext->PopRenderTargetAndViewport();
-
-		pRenderContext->SetStencilState( state );
-
-		CompositeDeferredShadows( pRenderContext );
-	}
-
-	ShaderStencilState_t stateDisable;
-	stateDisable.m_bEnable = false;
-#if defined( _X360 )
-	stateDisable.m_bHiStencilEnable = false;
-	stateDisable.m_bHiStencilWriteEnable = false;
-#endif
-	pRenderContext->SetStencilState( stateDisable );
-
-#ifdef _X360
-	pRenderContext->PopVertexShaderGPRAllocation();
-#endif
-
-	// NOTE: We could use geometry instancing for drawing the extruded bounding boxes
-}
-
-void DeferredShadowToggleCallback( IConVar*, const char *, float )
-{
-	if ( !IsGameConsole() )
-	{
-		DevMsg( "Deferred shadow rendering only supported on the 360.\n" );
-		return;
-	}
-
-	s_ClientShadowMgr.UpdateAllShadows();
-	s_ClientShadowMgr.RemoveAllShadowDecals();
-}
-
-void DeferredShadowDownsampleToggleCallback( IConVar *var, const char *pOldValue, float flOldValue )
-{
-	s_ClientShadowMgr.ShutdownDeferredShadows();
-	s_ClientShadowMgr.InitDeferredShadows();
-}
-
-
 void CClientShadowMgr::UpdateSplitscreenLocalPlayerShadowSkip()
 {
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
 	// Don't draw the current splitscreen player's own shadow
 	if ( engine->IsSplitScreenActive() )
 	{
@@ -6746,6 +5866,11 @@ void CClientShadowMgr::UpdateSplitscreenLocalPlayerShadowSkip()
 			{
 				pFirstPersonEnt = NULL;
 			}
+		}
+
+		if ( pFirstPersonEnt && pFirstPersonEnt->IsInThirdPersonView() )
+		{
+			pFirstPersonEnt = NULL;
 		}
 
 		// pFirstPersonEnt NULL only if the player is spectating, but not first-person-spectating
@@ -6805,7 +5930,7 @@ bool CShadowProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 
 void CShadowProxy::OnBind( void *pProxyData )
 {
-	unsigned short clientShadowHandle = ( unsigned short )(intp)pProxyData&0xffff;
+	unsigned short clientShadowHandle = ( unsigned short )(int)pProxyData&0xffff;
 	ITexture* pTex = s_ClientShadowMgr.GetShadowTexture( clientShadowHandle );
 	m_BaseTextureVar->SetTextureValue( pTex );
 	m_MaxFalloffAmountVar->SetFloatValue( MAX_FALLOFF_AMOUNT );
@@ -6886,7 +6011,7 @@ bool CShadowModelProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 
 void CShadowModelProxy::OnBind( void *pProxyData )
 {
-	unsigned short clientShadowHandle = ( unsigned short )((intp)pProxyData&0xffff);
+	unsigned short clientShadowHandle = ( unsigned short )((int)pProxyData&0xffff);
 	ITexture* pTex = s_ClientShadowMgr.GetShadowTexture( clientShadowHandle );
 	m_BaseTextureVar->SetTextureValue( pTex );
 

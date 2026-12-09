@@ -7,17 +7,14 @@
 #include "cbase.h"
 #include "c_world.h"
 #include "ivmodemanager.h"
+#include "activitylist.h"
 #include "decals.h"
 #include "engine/ivmodelinfo.h"
 #include "ivieweffects.h"
 #include "shake.h"
+#include "eventlist.h"
 #include "precache_register.h"
-#include "weapon_cache.h"
-
-#ifdef PORTAL2
-#include "paint_stream_manager.h"
-#endif
-
+#include "shadowmaps_dx12.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -27,7 +24,6 @@
 
 C_GameRules *g_pGameRules = NULL;
 static C_World *g_pClientWorld;
-static void ForceEnableDisplacementShadowRenderingForNewMaps();
 
 
 void ClientWorldFactoryInit()
@@ -64,14 +60,16 @@ BEGIN_RECV_TABLE( C_World, DT_World )
 	RecvPropString(RECVINFO(m_iszDetailSpriteMaterial)),
 	RecvPropInt(RECVINFO(m_bColdWorld)),
 	RecvPropInt(RECVINFO(m_iTimeOfDay)),
-#ifdef PORTAL2
-	RecvPropInt(RECVINFO(m_nMaxBlobCount)),
-#endif
+	RecvPropString(RECVINFO(m_iszMusicPostFix)),
+	RecvPropInt(RECVINFO(m_iStartMusicType)),
+	RecvPropBool(RECVINFO(m_bShadowMapTransmitReady)),
+
 END_RECV_TABLE()
 
 
 C_World::C_World( void )
 {
+	m_bShadowMapTransmitReady = false;
 }
 
 C_World::~C_World( void )
@@ -81,19 +79,19 @@ C_World::~C_World( void )
 bool C_World::Init( int entnum, int iSerialNum )
 {
 	m_flWaveHeight = 0.0f;
+	m_bShadowMapTransmitReady = false;
+	ShadowMapsDX12_SetServerTransmitReady( false );
+	ActivityList_Init();
+	EventList_Init();
 
 	return BaseClass::Init( entnum, iSerialNum );
 }
 
 void C_World::Release()
 {
-	// Manually reset the data changed event ref.
-	// CL_ProcessPacketEntities, during a full update, runs through it's entitylist
-	// deleting all entities, and then calls PurgeOnDataChangedEvents, which throws away all data
-	// changed event refs. g_pClientWorld is not part of the entitylist, and isn't deleted and recreated, 
-	// so ends up holding on to it's now-invalid data changed event ref, which causes a crash on 
-	// exit when C_World is deleted and ClearDataChangedEvent( invalidRef ) is called by ~C_BaseEntity()
-	ResetDataChangedEventRef();
+	m_bShadowMapTransmitReady = false;
+	ShadowMapsDX12_SetServerTransmitReady( false );
+	ActivityList_Free();
 	Term();
 }
 
@@ -105,6 +103,7 @@ void C_World::PreDataUpdate( DataUpdateType_t updateType )
 void C_World::OnDataChanged( DataUpdateType_t updateType )
 {
 	BaseClass::OnDataChanged( updateType );
+	ShadowMapsDX12_SetServerTransmitReady( m_bShadowMapTransmitReady );
 
 	// Always force reset to normal mode upon receipt of world in new map
 	if ( updateType == DATA_UPDATE_CREATED )
@@ -135,33 +134,31 @@ void C_World::OnDataChanged( DataUpdateType_t updateType )
 		engine->SetOcclusionParameters( params );
 
 		modelinfo->SetLevelScreenFadeRange( m_flMinPropScreenSpaceWidth, m_flMaxPropScreenSpaceWidth );
-
-#ifdef PORTAL2
-		PaintStreamManager.AllocatePaintBlobPool( m_nMaxBlobCount );
-#endif
 	}
+}
+
+void C_World::RegisterSharedActivities( void )
+{
+	ActivityList_RegisterSharedActivities();
+	EventList_RegisterSharedEvents();
 }
 
 // -----------------------------------------
 //	Sprite Index info
 // -----------------------------------------
-#if !defined( TF_DLL ) && !defined ( DOTA_DLL ) && !defined ( PORTAL2 )
 int		g_sModelIndexLaser;			// holds the index for the laser beam
 int		g_sModelIndexLaserDot;		// holds the index for the laser beam dot
 int		g_sModelIndexFireball;		// holds the index for the fireball
+int		g_sModelIndexSmoke;			// holds the index for the smoke cloud
 int		g_sModelIndexWExplosion;	// holds the index for the underwater explosion
 int		g_sModelIndexBubbles;		// holds the index for the bubbles model
-#endif 
-
-int		g_sModelIndexSmoke;			// holds the index for the smoke cloud
-int		g_sModelIndexBloodSpray;	// holds the sprite index for splattered blood
 int		g_sModelIndexBloodDrop;		// holds the sprite index for the initial blood
+int		g_sModelIndexBloodSpray;	// holds the sprite index for splattered blood
 
 //-----------------------------------------------------------------------------
 // Purpose: Precache global weapon resources
 //-----------------------------------------------------------------------------
 PRECACHE_REGISTER_BEGIN( GLOBAL, WeaponSprites )
-#if !defined( TF_DLL ) && !defined ( DOTA_DLL ) && !defined ( PORTAL2 )
 	PRECACHE_INDEX( MODEL, "sprites/zerogxplode.vmt", g_sModelIndexFireball )
 	PRECACHE_INDEX( MODEL, "sprites/WXplo1.vmt", g_sModelIndexWExplosion )
 	PRECACHE_INDEX( MODEL, "sprites/steam1.vmt", g_sModelIndexSmoke )
@@ -170,16 +167,27 @@ PRECACHE_REGISTER_BEGIN( GLOBAL, WeaponSprites )
 	PRECACHE_INDEX( MODEL, "sprites/blood.vmt", g_sModelIndexBloodDrop )
 	PRECACHE_INDEX( MODEL, "sprites/laserbeam.vmt", g_sModelIndexLaser )
 	PRECACHE_INDEX( MODEL, "sprites/laserdot.vmt", g_sModelIndexLaserDot )
-#endif
 PRECACHE_REGISTER_END()
 
 void W_Precache(void)
 {
-	g_pWeaponSystem->PrecacheWeaponClasses();
+	PrecacheFileWeaponInfoDatabase( filesystem, g_pGameRules->GetEncryptionKey() );
 }
 
 void C_World::Precache( void )
 {
+	// UNDONE: Make most of these things server systems or precache_registers
+	// =================================================
+	//	Activities
+	// =================================================
+	ActivityList_Free();
+	EventList_Free();
+
+	RegisterSharedActivities();
+
+	extern void RegisterTerrorActivities( void );
+	RegisterTerrorActivities();
+
 	// Get weapon precaches
 	W_Precache();	
 }
@@ -187,8 +195,8 @@ void C_World::Precache( void )
 void C_World::Spawn( void )
 {
 	Precache();
-	ForceEnableDisplacementShadowRenderingForNewMaps();
 }
+
 
 
 C_World *GetClientWorldEntity()
@@ -197,111 +205,3 @@ C_World *GetClientWorldEntity()
 	return g_pClientWorld;
 }
 
-/*static*/ C_World* C_World::GetWorldEntity()
-{
-	return ::GetClientWorldEntity();
-}
-
-// de_dust2 is not in here on purpose. It is the first map for which we are forcing displacement rendering
-// into shadow maps even on the "very low" shadow setting. Remove maps in this list as they get uprez-ed and
-// re-released if the map uses lots of displacements as walls.
-static const char* g_mapsWithoutDisplacementRenderingOnVeryLowShadowSettings[] =
-{
-	"ar_baggage",
-	"ar_dizzy",
-	"ar_monastery",
-	"ar_shoots",
-	"coop_cementplant",
-	"cs_agency",
-	"cs_assault",
-	"cs_backalley",
-	"cs_cruise",
-	"cs_downtown",
-	"cs_insertion",
-	"cs_italy",
-	"cs_militia",
-	"cs_motel",
-	"cs_office",
-	"cs_rush",
-	"cs_siege",
-	"cs_thunder",
-	"cs_workout",
-	"de_ali",
-	"de_austria",
-	"de_aztec",
-	"de_bank",
-	"de_bazaar",
-	"de_blackgold",
-	"de_cache",
-	"de_canals",
-	"de_castle",
-	"de_cbble",
-	"de_chinatown",
-	"de_coast",
-	"de_dust",
-	"de_empire",
-	"de_facade",
-	"de_favela",
-	"de_gwalior",
-	"de_inferno",
-	"de_lake",
-	"de_lite",
-	"de_log",
-	"de_marquis",
-	"de_mikla",
-	"de_mirage",
-	"de_mist",
-	"de_nuke",
-	"de_overgrown",
-	"de_overpass",
-	"de_rails",
-	"de_resort",
-	"de_royal",
-	"de_ruins",
-	"de_safehouse",
-	"de_santorini",
-	"de_seaside",
-	"de_season",
-	"de_shipped",
-	"de_shortdust",
-	"de_shorttrain",
-	"de_stmarc",
-	"de_sugarcane",
-	"de_thrill",
-	"de_train",
-	"de_tulip",
-	"de_vertigo",
-	"de_zoo",
-	"gd_assault",
-	"gd_bank",
-	"gd_cbble",
-	"gd_crashsite",
-	"gd_lake",
-	"gd_rialto",
-	"gd_sugarcane",
-	"training1",
-	nullptr
-};
-
-extern bool g_bCSMForceEnableDisplacements;	// exists and is used in viewrender.cpp
-
-static void ForceEnableDisplacementShadowRenderingForNewMaps()
-{
-	// Check map against whitelist and turn displacement rendering into csm on for all new maps
-	const char *pMapName = IGameSystem::MapName();
-	if ( !pMapName )
-		return;
-
-	const char **pCheckName = g_mapsWithoutDisplacementRenderingOnVeryLowShadowSettings;
-
-	g_bCSMForceEnableDisplacements = true;
-	while ( *pCheckName )
-	{
-		if ( V_stricmp( pMapName, *pCheckName ) == 0 )
-		{
-			g_bCSMForceEnableDisplacements = false;
-			break;
-		}
-		pCheckName++;
-	}
-}

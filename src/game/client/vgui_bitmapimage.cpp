@@ -6,12 +6,12 @@
 //=============================================================================//
 #include "cbase.h"
 #include "vgui_bitmapimage.h"
-#include <vgui_controls/Controls.h>
-#include <vgui/ISurface.h>
-#include <vgui_controls/Panel.h>
+#include <vgui_controls/controls.h>
+#include <vgui/isurface.h>
+#include <vgui_controls/panel.h>
 #include "panelmetaclassmgr.h"
 #include <keyvalues.h>
-#include <vgui/IPanel.h>
+#include <vgui/ipanel.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -38,23 +38,10 @@ BitmapImage::BitmapImage( vgui::VPANEL parent, const char *filename )
 	SetViewport( false, 0.0f, 0.0f, 0.0f, 0.0f );
 }
 
-BitmapImage::~BitmapImage( void )
-{
-	// Try not to leave crap lying around
-	if ( vgui::surface() && ( m_nTextureId != -1 ) )
-	{
-		vgui::surface()->DestroyTextureID( m_nTextureId );
-		m_nTextureId = -1;
-	}
-}
-
 bool BitmapImage::Init( vgui::VPANEL pParent, const char *pFileName )
 {
 	UsePanelRenderSize( pParent );
-	if ( m_nTextureId == -1 )
-	{
-		m_nTextureId = vgui::surface()->CreateNewTextureID();
-	}
+	m_nTextureId = vgui::surface()->CreateNewTextureID();
 	vgui::surface()->DrawSetTextureFile( m_nTextureId, pFileName , true, true);
 	GetSize( m_Size[0], m_Size[1] );
 	return true;

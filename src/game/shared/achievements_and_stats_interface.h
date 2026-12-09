@@ -11,12 +11,11 @@
 #pragma once
 #endif
 
-#include "vgui_controls/Panel.h"
-#include "vgui_controls/Panel.h"
-#include "vgui_controls/PHandle.h"
-#include "vgui_controls/MenuItem.h"
-#include "vgui_controls/MessageDialog.h"
-#include "vgui/ISurface.h"
+#include "vgui_controls/panel.h"
+#include "vgui_controls/phandle.h"
+#include "vgui_controls/menuitem.h"
+#include "vgui_controls/messagedialog.h"
+#include "vgui/isurface.h"
 
 class AchievementsAndStatsInterface
 {

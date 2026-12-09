@@ -7,7 +7,7 @@
 #include "cbase.h"
 #include "c_baseentity.h"
 #ifdef WIN32
-#include <typeinfo.h>
+#include <typeinfo>
 #endif
 #include "tier0/vprof.h"
 
@@ -299,7 +299,7 @@ extern ConVar think_limit;
 void C_BaseEntity::PhysicsDispatchThink( BASEPTR thinkFunc )
 {
 	float thinkLimit = think_limit.GetFloat();
-	double startTime = 0.0;
+	float startTime = 0.0;
 
 	/*
 	// This doesn't apply on the client, really

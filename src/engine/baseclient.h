@@ -147,7 +147,9 @@ public: // Message Handlers
 	virtual bool CLCMsg_RespondCvarValue( const CCLCMsg_RespondCvarValue& msg ) { Assert( 0 ); return true; }
 	bool CLCMsg_LoadingProgress( const CCLCMsg_LoadingProgress& msg );	
 	bool CLCMsg_SplitPlayerConnect( const CCLCMsg_SplitPlayerConnect& msg );
+#ifdef ENABLE_PURE_SERVER
 	virtual bool CLCMsg_FileCRCCheck( const CCLCMsg_FileCRCCheck& msg ) { Assert( 0 ); return true; }
+#endif
 	virtual bool CLCMsg_CmdKeyValues( const CCLCMsg_CmdKeyValues& msg );
 	virtual bool CLCMsg_HltvReplay( const CCLCMsg_HltvReplay &msg ) { return false; }
 	virtual bool CLCMsg_HltvFixupOperatorTick( const CCLCMsg_HltvFixupOperatorTick& msg ) { return false; }
@@ -167,7 +169,9 @@ public: // Message Handlers
 		NETMSG_ListenEvents,
 		NETMSG_RespondCvarValue,
 		NETMSG_SplitPlayerConnect,
+#ifdef ENABLE_PURE_SERVER
 		NETMSG_FileCRCCheck,
+#endif
 		NETMSG_LoadingProgress,
 		NETMSG_CmdKeyValues,
 		NETMSG_PlayerAvatarData,

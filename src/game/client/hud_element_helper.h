@@ -14,11 +14,8 @@
 class CHudElement;
 
 
-#define HUDELEMENT_SS_FULLSCREEN_ONLY		0x1	// hud element only created in fullscreen context
-#define HUDELEMENT_NOPANORAMA				0x2	// hud element is disabled when running with -panorama
-
-#define HUDELEMENT_DEFAULT					0	// default, hud elements present in all split contexts
-
+#define HUDELEMENT_DEFAULT		0	// default, hud elements present in all split contexts
+#define HUDELEMENT_SS_FULLSCREEN_ONLY		1	// hud element only created in fullscreen context
 
 
 //-----------------------------------------------------------------------------
@@ -58,54 +55,34 @@ private:
 // It them hooks that function up to the helper list so that the CHud objects can create
 //  the elements by name, with no header file dependency, etc.
 #define DECLARE_HUDELEMENT( className )											\
-	static CHudElement *Create_##className( void )							\
-		{																		\
-			return new className( #className );									\
-		};																		\
-	static CHudElementHelper g_##className##_Helper( Create_##className, 50 );
+	DECLARE_NAMED_HUDELEMENT_DEPTH_FLAGS( className, className, 50, 0 );
 
 #define DECLARE_HUDELEMENT_DEPTH( className, depth )							\
-	static CHudElement *Create_##className( void )							\
-		{																		\
-			return new className( #className );									\
-		};																		\
-	static CHudElementHelper g_##className##_Helper( Create_##className, depth );
+	DECLARE_NAMED_HUDELEMENT_DEPTH_FLAGS( className, className, depth, 0 );
 
-#define DECLARE_NAMED_HUDELEMENT( className, panelName )						\
-	static CHudElement *Create_##panelName( void )							\
-		{																		\
-			return new className( #panelName );									\
-		};																		\
-	static CHudElementHelper g_##panelName##_Helper( Create_##panelName, 50 );
-
-// Versions with flags
 #define DECLARE_HUDELEMENT_FLAGS( className, flags )							\
-	static CHudElement *Create_##className( void )							\
-		{																		\
-			return new className( #className );									\
-		};																		\
-	static CHudElementHelper g_##className##_Helper( Create_##className, 50, flags );
+	DECLARE_NAMED_HUDELEMENT_DEPTH_FLAGS( className, className, 50, flags );
 
 #define DECLARE_HUDELEMENT_DEPTH_FLAGS( className, depth, flags )				\
-	static CHudElement *Create_##className( void )							\
-{																		\
-	return new className( #className );									\
-};																		\
-	static CHudElementHelper g_##className##_Helper( Create_##className, depth );
+	DECLARE_NAMED_HUDELEMENT_DEPTH_FLAGS( className, className, depth, flags );
 
-#define DECLARE_NAMED_HUDELEMENT_FLAGS( className, panelName, flags )			\
+#define DECLARE_NAMED_HUDELEMENT( className, panelName )						\
+	DECLARE_NAMED_HUDELEMENT_DEPTH_FLAGS( className, panelName, 50, 0 );
+
+#define DECLARE_NAMED_HUDELEMENT_DEPTH_FLAGS( className, panelName, depth, flags )			\
 	static CHudElement *Create_##panelName( void )							\
 {																		\
 	return new className( #panelName );									\
 };																		\
-	static CHudElementHelper g_##panelName##_Helper( Create_##panelName, 50 );
+	static CHudElementHelper g_##panelName##_Helper( Create_##panelName, depth, flags );
+
 
 // This macro can be used to get a pointer to a specific hud element
 #define GET_HUDELEMENT( className )												\
-	(className*)GetHud().FindElement( #className )
+	((className*)GetHud().FindElement( #className ))
 
 #define GET_NAMED_HUDELEMENT( className, panelName )							\
-	(className*)GetHud().FindElement( #panelName )
+	((className*)GetHud().FindElement( #panelName ))
 
 #define GET_FULLSCREEN_HUDELEMENT( className )										\
 	((className*)GetHud( 0 ).FindElement( #className ))

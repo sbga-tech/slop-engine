@@ -816,7 +816,7 @@ IClientModelRenderable*	C_Infected::GetClientModelRenderable()
 
 ConVar ZombieGibLimbDistance( "z_gib_limb_distance", "400", FCVAR_CHEAT, "Rifles and sniper rifles can dismember at this range" );
 ConVar ZombieGibLimbDistanceZoomed( "z_gib_limb_distance_zoomed", "800", FCVAR_CHEAT, "Sniper rifles can dismember at this range when zoomed" );
-ConVar ZombieWoundClientDisabled( "z_wound_client_disabled", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX );
+ConVar ZombieWoundClientDisabled( "z_wound_client_disabled", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE );
 
 void C_Infected::CheckForRequestedWound()
 {
@@ -1071,7 +1071,7 @@ int FindBone( CStudioHdr *hdr, const char *boneName )
 {
 	for ( int i=0; i<hdr->numbones(); ++i )
 	{
-		mstudiobone_t *bone = hdr->pBone( i );
+		const mstudiobone_t *bone = hdr->pBone( i );
 		if ( FStrEq( boneName, bone->pszName() ) )
 		{
 			return i;
@@ -1459,8 +1459,8 @@ void C_Infected::EmitGibs( C_BaseAnimating *pEntity, bool bDoParticles )
 
 			const float boneDt = 0.1f;
 			
-			matrix3x4_t prevBones[MAXSTUDIOBONES];
-			matrix3x4_t currentBones[MAXSTUDIOBONES];
+			matrix3x4a_t prevBones[MAXSTUDIOBONES];
+			matrix3x4a_t currentBones[MAXSTUDIOBONES];
 			{
 				GIB_PROFILE("EG:GetRagdollInitBoneArrays");
 				GetRagdollInitBoneArrays( prevBones, currentBones, boneDt );
@@ -1481,7 +1481,7 @@ void C_Infected::EmitGibs( C_BaseAnimating *pEntity, bool bDoParticles )
 				for ( int subBoneIndex=0; subBoneIndex < numSubBones; ++subBoneIndex )
 				{
 					GIB_PROFILE("EG:FindBone");
-					mstudiobone_t *subBone = subHdr->pBone( subBoneIndex );
+					const mstudiobone_t *subBone = subHdr->pBone( subBoneIndex );
 					int mainBoneIndex = FindBone( mainHdr, subBone->pszName() );
 					if ( mainBoneIndex >= 0 )
 					{

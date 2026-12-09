@@ -17,7 +17,7 @@
 #include "c_pixel_visibility.h"
 
 #ifdef PORTAL
-#include "c_prop_portal.h" //MAX_PORTAL_RECURSIVE_VIEWS
+#include "c_prop_portal.h" //max_portal_recursive_views
 #endif
 
 extern float g_flOverlayRange;
@@ -57,9 +57,7 @@ public:
 
 	// If this is set, then the overlay is only visible if the ray to it hits the sky.
 	bool		m_bInSky;
-	float		m_skyObstructionScale[2];
-	float		m_flGlowDistanceScale;
-
+	float		m_skyObstructionScale;
 #ifdef PORTAL
 	float		m_skyObstructionScaleBackups[MAX_PORTAL_RECURSIVE_VIEWS]; //used in portal mod during stencil rendering to maintain obstructions while rendering recursive views
 #endif
@@ -79,8 +77,8 @@ public:
 	void			Deactivate();
 	
 	// Render all the active overlays.
-	static void		DrawOverlays( bool bCacheFullSceneState, int nSkyMode = 0 );
-	static void		UpdateSkyOverlays( float zFar, bool bCacheFullSceneState, int nSkyMode = 0 );
+	static void		DrawOverlays( bool bCacheFullSceneState );
+	static void		UpdateSkyOverlays( float zFar, bool bCacheFullSceneState );
 
 #ifdef PORTAL
 	static void		BackupSkyOverlayData( int iBackupToSlot );
@@ -89,8 +87,8 @@ public:
 
 protected:
 
-	void			UpdateGlowObstruction( const Vector &vToGlow, bool bCacheFullSceneState, int nSkyMode = 0 );
-	void			UpdateSkyGlowObstruction( float zFar, bool bCacheFullSceneState, int nSkyMode = 0 );
+	void			UpdateGlowObstruction( const Vector &vToGlow, bool bCacheFullSceneState );
+	void			UpdateSkyGlowObstruction( float zFar, bool bCacheFullSceneState );
 
 	virtual void	CalcSpriteColorAndSize( 
 		float flDot,
@@ -107,7 +105,7 @@ protected:
 		Vector &vUp,
 		Vector &vRight );
 
-	virtual void	Draw( bool bCacheFullSceneState, int nSkyMode = 0 );
+	virtual void	Draw( bool bCacheFullSceneState );
 	float			CalcGlowAspect();
 	
 	float			m_flGlowObstructionScale;	

@@ -1239,7 +1239,7 @@ void CBaseGameStats_Driver::ResetData()
 	pKV->SetString( "srcid", s_szPseudoUniqueID );
 
 #ifdef CLIENT_DLL
-	const CPUInformation &cpu = *GetCPUInformation();
+	const CPUInformation &cpu = GetCPUInformation();
 	OverWriteCharsWeHate( cpu.m_szProcessorID );
 	pKV->SetString( "CPUID", cpu.m_szProcessorID );
 	pKV->SetFloat( "CPUGhz", cpu.m_Speed * ( 1.0 / 1.0e9 ) );

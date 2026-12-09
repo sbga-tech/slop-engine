@@ -22,5 +22,8 @@ extern INetworkStringTable *g_StringTableEffectDispatch;
 extern INetworkStringTable *g_StringTableMaterials;
 extern INetworkStringTable *g_pStringTableInfoPanel;
 extern INetworkStringTable *g_pStringTableClientSideChoreoScenes;
+#if defined( TERROR )
+extern INetworkStringTable *g_pStringTableMeleeWeapons;
+#endif
 
 #endif // NETWORKSTRINGTABLE_CLIENTDLL_H

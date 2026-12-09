@@ -12,27 +12,19 @@
 #include "kbutton.h"
 #include <inetchannelinfo.h>
 #include "input.h"
-#include <vgui/IVGui.h>
-#include "VGuiMatSurface/IMatSystemSurface.h"
-#include <vgui_controls/Panel.h>
-#include <vgui_controls/Controls.h>
-#include <vgui/ISurface.h>
-#include <vgui/IScheme.h>
-#include <vgui/ILocalize.h>
+#include <vgui/ivgui.h>
+#include "vguimatsurface/imatsystemsurface.h"
+#include <vgui_controls/panel.h>
+#include <vgui_controls/controls.h>
+#include <vgui/isurface.h>
+#include <vgui/ischeme.h>
+#include <vgui/ilocalize.h>
 #include "tier0/vprof.h"
-#include "tier0/cpumonitoring.h"
 #include "cdll_bounded_cvars.h"
 
-#include "materialsystem/imaterialsystemstub.h"
+#include "materialsystem/imaterialsystem.h"
 #include "materialsystem/imesh.h"
 #include "materialsystem/imaterial.h"
-#include "matchmaking/imatchframework.h"
-
-#include "cs_gamerules.h"
-
-#ifdef _PS3
-#include "ps3/ps3_core.h"
-#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -46,15 +38,12 @@ static ConVar	net_graphtext		( "net_graphtext", "1", FCVAR_ARCHIVE, "Draw text f
 static ConVar	net_graphmsecs		( "net_graphmsecs", "400", FCVAR_ARCHIVE, "The latency graph represents this many milliseconds." );
 static ConVar	net_graphshowlatency( "net_graphshowlatency", "1", FCVAR_ARCHIVE, "Draw the ping/packet loss graph." );
 static ConVar	net_graphshowinterp ( "net_graphshowinterp", "1", FCVAR_ARCHIVE, "Draw the interpolation graph." );
-static ConVar	net_graphshowsvframerate ( "net_graphshowsvframerate", "0", FCVAR_ARCHIVE, "Draw the server framerate graph." );
-static ConVar	net_graphholdsvframerate ( "net_graphholdsvframerate", "0", FCVAR_ARCHIVE, "Hold worst case in server framerate line." );
 
-void NetgraphChangeCallback( IConVar *var, const char *pOldValue, float flOldValue );
+void NetgraphFontChangeCallback( IConVar *var, const char *pOldValue, float flOldValue );
 
-ConVar net_graph			( "net_graph","0", FCVAR_ARCHIVE, "Draw the network usage data, = 2 prints in/out data, = 3 draws data on payload,", NetgraphChangeCallback );
-static ConVar	net_graphipc		( "net_graphipc", "0", FCVAR_ARCHIVE, "Show IPCs on netgraph panel" );
-static ConVar	net_graphheight		( "net_graphheight", "64", FCVAR_ARCHIVE, "Height of netgraph panel", NetgraphChangeCallback );
-static ConVar	net_graphproportionalfont( "net_graphproportionalfont", "1", FCVAR_ARCHIVE, "Determines whether netgraph font is proportional or not", NetgraphChangeCallback );
+static ConVar	net_graph			( "net_graph","0", FCVAR_ARCHIVE, "Draw the network usage graph, = 2 draws data on payload, = 3 draws payload legend.", NetgraphFontChangeCallback );
+static ConVar	net_graphheight		( "net_graphheight", "64", FCVAR_ARCHIVE, "Height of netgraph panel", NetgraphFontChangeCallback );
+static ConVar	net_graphproportionalfont( "net_graphproportionalfont", "1", FCVAR_ARCHIVE, "Determines whether netgraph font is proportional or not", NetgraphFontChangeCallback );
 
 
 #define	TIMINGS	1024       // Number of values to track (must be power of 2) b/c of masking
@@ -110,35 +99,15 @@ private:
 		byte alpha;
 	} netcolor_t;
 
-	typedef struct 
-	{
-		float flSvFrameTime;
-		float flSvFrameRateStdDev;
-		float flSvFrameStartTimeStdDev;
-	} svframerate_t;
-
 	byte colors[ LERP_HEIGHT ][3];
 
 	byte sendcolor[ 3 ];
 	byte holdcolor[ 3 ];
 	byte extrap_base_color[ 3 ];
 
-	struct color
-	{
-		color(byte r_, byte g_, byte b_, byte a_) : r(r_), g(g_), b(b_), a(a_) {} 
-		color() {}
-		byte r, g, b, a;
-	};
-
-	color textColorDefault;
-	color textColorWarn1;
-	color textColorWarn2;
-	color textColorWarn3;
-
 	packet_latency_t	m_PacketLatency[ TIMINGS ];
 	cmdinfo_t			m_Cmdinfo[ TIMINGS ];
 	netbandwidthgraph_t	m_Graph[ TIMINGS ];
-	svframerate_t		m_SvFrameRate[ TIMINGS ];
 
 	float	m_Framerate;
 	float   m_AvgLatency;
@@ -165,7 +134,7 @@ private:
 	const ConVar		*cl_cmdrate;
 
 public:
-	explicit			CNetGraphPanel( VPANEL parent );
+						CNetGraphPanel( VPANEL parent );
 	virtual				~CNetGraphPanel( void );
 
 	virtual void		ApplySchemeSettings(IScheme *pScheme);
@@ -193,11 +162,11 @@ public:
 	void				DrawLineSegments();
 
 	int					DrawDataSegment( vrect_t *rcFill, int bytes, byte r, byte g, byte b, byte alpha = 255);
-	void				DrawServerType( int xright, int y );
+	void				DrawUpdateRate( int xright, int y );
+	void				DrawCmdRate( int xright, int y );
 	void				DrawHatches( int x, int y, int maxmsgbytes );
 	void				DrawStreamProgress( int x, int y, int width );
 	void				DrawTimes( vrect_t vrect, cmdinfo_t *cmdinfo, int x, int w, int graphtype );
-	void				DrawSvFrameRate( vrect_t vrect, svframerate_t *svframerate, int x, int w, int graphtype );
 	void				DrawTextFields( int graphvalue, int x, int y, int w, netbandwidthgraph_t *graph, cmdinfo_t *cmdinfo );
 	void				GraphGetXY( vrect_t *rect, int width, int *x, int *y );
 	void				GetCommandInfo( INetChannelInfo *netchannel, cmdinfo_t *cmdinfo );
@@ -206,18 +175,6 @@ public:
 	void				GetColorValues( int color, byte *cv, byte *alpha );
 
 	void				OnFontChanged();
-
-	inline void DrawColoredText( vgui::HFont font, int x, int y, color c, const char* sz )
-	{
-		g_pMatSystemSurface->DrawColoredText( font, x, y, c.r, c.g, c.b, c.a, "%s", sz );
-	}
-
-	inline int TextWidth( HFont font, const char* sz)
-	{
-		return g_pMatSystemSurface->DrawTextLen(font, "%s", sz);
-	}
-
-	color				GetColorFromVariance( float fValue, float fBase, float fVariance1, float fVariance2, float fVariance3 );
 
 private:
 
@@ -238,10 +195,8 @@ private:
 
 	int					m_nNetGraphHeight;
 
-	float				m_flServerFrameComputationTime;
+	float				m_flServerFramerate;
 	float				m_flServerFramerateStdDeviation;
-	float				m_flServerFrameStartTimeStdDeviation;
-	int					m_nServerFramerateSample;
 };
 
 CNetGraphPanel *g_pNetGraphPanel = NULL;
@@ -260,7 +215,7 @@ CNetGraphPanel::CNetGraphPanel( VPANEL parent )
 	SetSize( w, h );
 	SetPos( 0, 0 );
 	SetVisible( false );
-	SetCursor( 0 );
+	SetCursor( NULL );
 
 	m_hFont = 0;
 	m_hFontProportional = 0;
@@ -286,7 +241,6 @@ CNetGraphPanel::CNetGraphPanel( VPANEL parent )
 	memset( m_PacketLatency, 0, TIMINGS * sizeof( packet_latency_t ) );
 	memset( m_Cmdinfo, 0, TIMINGS * sizeof( cmdinfo_t ) );
 	memset( m_Graph, 0, TIMINGS * sizeof( netbandwidthgraph_t ) );
-	memset( m_SvFrameRate, 0, TIMINGS * sizeof( svframerate_t ) );
 
 	m_Framerate = 0.0f;
 	m_AvgLatency = 0.0f;
@@ -299,10 +253,8 @@ CNetGraphPanel::CNetGraphPanel( VPANEL parent )
 	m_OutgoingData = 0;
 	m_AvgPacketIn = 0.0f;
 	m_AvgPacketOut = 0.0f;
-	m_flServerFrameComputationTime = 0;
+	m_flServerFramerate = 0;
 	m_flServerFramerateStdDeviation = 0;
-	m_flServerFrameStartTimeStdDeviation = 0;
-	m_nServerFramerateSample = 0;
 
 	netcolors[COLOR_DROPPED].color[0] = 255;
 	netcolors[COLOR_DROPPED].color[1] = 0;
@@ -339,15 +291,8 @@ CNetGraphPanel::~CNetGraphPanel( void )
 	g_pNetGraphPanel = NULL;
 }
 
-extern ConVar sv_max_allowed_net_graph;
-void NetgraphChangeCallback( IConVar *var, const char *pOldValue, float flOldValue )
+void NetgraphFontChangeCallback( IConVar *var, const char *pOldValue, float flOldValue )
 {
-	if ( net_graph.GetInt() > sv_max_allowed_net_graph.GetInt() )
-	{
-		net_graph.SetValue( sv_max_allowed_net_graph.GetInt() );
-		Msg( "Server does not allow net_graph values above %d\n", sv_max_allowed_net_graph.GetInt() );
-	}
-	
 	if ( g_pNetGraphPanel )
 	{
 		g_pNetGraphPanel->OnFontChanged();
@@ -362,7 +307,7 @@ void CNetGraphPanel::OnFontChanged()
 	// Estimate the width of our panel.
 	char str[512];
 	wchar_t ustr[512];
-	Q_snprintf( str, sizeof( str ), "fps:  435  var: 4.091 ms  ping: 533 ms lerp 112.3 ms   0/0 offline" );
+	Q_snprintf( str, sizeof( str ), "fps:  435  ping: 533 ms lerp 112.3 ms   0/0" );
 	g_pVGuiLocalize->ConvertANSIToUnicode( str, ustr, sizeof( ustr ) );
 	int textTall;
 	g_pMatSystemSurface->GetTextSize( m_hFontProportional, ustr, m_EstimatedWidth, textTall );
@@ -393,10 +338,14 @@ void CNetGraphPanel::ComputeNetgraphHeight()
 	HFont fnt = GetNetgraphFont();
 	int tall = surface()->GetFontTall( fnt );
 
-	int lines = 4;
-	if ( net_graph.GetInt() > 1 )
+	int lines = 3;
+	if ( net_graph.GetInt() > 3 )
 	{
-		lines = 6;
+		lines = 5;
+	}
+	else if ( net_graph.GetInt() > 2 )
+	{
+		lines = 4;
 	}
 	m_nNetGraphHeight = MAX( lines * tall, m_nNetGraphHeight );
 }
@@ -509,11 +458,6 @@ void CNetGraphPanel::InitColors( void )
 			}
 		}
 	}
-
-	textColorDefault = color(GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE, 255);
-	textColorWarn1 = color(255, 255, 31, 255);
-	textColorWarn2 = color(255, 125, 31, 255);
-	textColorWarn3 = color(255, 31, 31, 255);
 }
 
 //-----------------------------------------------------------------------------
@@ -526,7 +470,7 @@ void CNetGraphPanel::InitColors( void )
 
 void CNetGraphPanel::DrawTimes( vrect_t vrect, cmdinfo_t *cmdinfo, int x, int w, int graphtype )
 {
-	if ( !net_graphshowinterp.GetBool() || graphtype < 3 || net_graphshowsvframerate.GetBool() )
+	if ( !net_graphshowinterp.GetBool() || graphtype <= 1 )
 		return;
 
 	int i;
@@ -543,10 +487,6 @@ void CNetGraphPanel::DrawTimes( vrect_t vrect, cmdinfo_t *cmdinfo, int x, int w,
 	{
 		i = ( m_OutgoingSequence - a ) & ( TIMINGS - 1 );
 		h = MIN( ( cmdinfo[i].cmd_lerp / 3.0 ) * LERP_HEIGHT, LERP_HEIGHT );
-        if ( h < 0 )
-        {
-            h = LERP_HEIGHT;
-        }
 
 		rcFill.x		= x + w -a - 1;
 		rcFill.width	= 1;
@@ -605,91 +545,6 @@ void CNetGraphPanel::DrawTimes( vrect_t vrect, cmdinfo_t *cmdinfo, int x, int w,
 		else
 		{
 			DrawLine( &rcFill, holdcolor, 200 );
-		}
-	}
-
-	DrawLineSegments();
-}
-
-void CNetGraphPanel::DrawSvFrameRate( vrect_t vrect, svframerate_t *svframerate, int x, int w, int graphtype )
-{
-	if ( !net_graphshowsvframerate.GetBool() || graphtype < 3 )
-		return;
-
-	int i;
-	int j;
-	int	extrap_point;
-	int a, h;
-	vrect_t  rcFill;
-
-	ResetLineSegments();
-
-	extrap_point = LERP_HEIGHT / 2;
-
-	float fTickInterval = gpGlobals->interval_per_tick;
-
-	for (a=0 ; a<w ; a++)
-	{
-		i = ( m_nServerFramerateSample - a ) & ( TIMINGS - 1 );
-		h = extrap_point + MAX( -LERP_HEIGHT/2, MIN( ( ( svframerate[i].flSvFrameTime - fTickInterval ) * net_graphshowsvframerate.GetInt() ) * LERP_HEIGHT/2, LERP_HEIGHT/2 ) );
-
-		rcFill.x		= x + w -a - 1;
-		rcFill.width	= 1;
-		rcFill.height	= 1;
-
-		rcFill.y = vrect.y + vrect.height - 4;
-
-		if ( h >= extrap_point )
-		{
-			int start = 0;
-
-			h -= extrap_point;
-			rcFill.y -= extrap_point;
-
-			if ( !net_graphsolid.GetInt() )
-			{
-				rcFill.y -= (h - 1);
-				start = (h - 1);
-			}
-
-			for ( j = start; j < h; j++ )
-			{
-				DrawLine(&rcFill, colors[j + extrap_point], 255 );	
-				rcFill.y--;
-			}
-		}
-		else
-		{
-			int oldh;
-			oldh = h;
-			rcFill.y -= h;
-			h = extrap_point - h;
-
-			if ( !net_graphsolid.GetInt() )
-			{
-				h = 1;
-			}
-
-			for ( j = 0; j < h; j++ )
-			{
-				DrawLine(&rcFill, colors[j + oldh], 255 );	
-				rcFill.y--;
-			}
-		}
-
-		rcFill.y = vrect.y + vrect.height - 4 - extrap_point;
-
-		DrawLine( &rcFill, extrap_base_color, 255 );
-
-		rcFill.y = vrect.y + vrect.height - 3;
-
-		if ( svframerate[ i ].flSvFrameRateStdDev > 1 )
-		{
-			DrawLine( &rcFill, sendcolor, 255 );
-		}
-		else
-		{
-			DrawLine( &rcFill, extrap_base_color, 200 );
 		}
 	}
 
@@ -852,11 +707,6 @@ void CNetGraphPanel::DrawTextFields( int graphvalue, int x, int y, int w, netban
 
 	static int lastout;
 
-	float fTickInterval = gpGlobals->interval_per_tick;
-	float fTickRate = (fTickInterval > 0) ? (1.0f / fTickInterval) : 0.0f;
-	if ( fTickRate <= 0.000001f )
-		fTickRate = 0.000001f;
-
 	char sz[ 256 ];
 	int out;
 
@@ -878,154 +728,116 @@ void CNetGraphPanel::DrawTextFields( int graphvalue, int x, int y, int w, netban
 
 	int textTall = surface()->GetFontTall( font );
 
-	Q_snprintf( sz, sizeof( sz ), "fps: %5i  var: %4.1f ms  ping: %i ms", (int)(1.0f / m_Framerate), gpGlobals->absoluteframestarttimestddev*1000.0f, (int)(m_AvgLatency*1000.0f) );
-	DrawColoredText( font, x, y, textColorDefault, sz );
+	Q_snprintf( sz, sizeof( sz ), "fps:%4i   ping: %i ms", (int)(1.0f / m_Framerate), (int)(m_AvgLatency*1000.0f) );
+	
+	g_pMatSystemSurface->DrawColoredText( font, x, y, GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE, 255, sz );
 
 	// Draw update rate
-	color upratecolor = textColorDefault;
-	if ( cl_updaterate->GetFloat() < fTickRate )
-		upratecolor = GetColorFromVariance(cl_updaterate->GetFloat(), fTickRate, 0.0f, 0.2f, 0.5f);
-	else if ( cl_updaterate->GetFloat() > fTickRate )
-		upratecolor = textColorWarn3;
-	Q_snprintf( sz, sizeof( sz ), "up:%5.1f/s", cl_updaterate->GetFloat() );
-	DrawColoredText( font, x + w - TextWidth(font, sz) - 1, y, upratecolor, sz );
+	DrawUpdateRate( x + w, y );
 
 	y += textTall;
 
-	int textWidth;
-
-	if ( graphvalue >= 2 )
+	out = cmdinfo[ ( ( m_OutgoingSequence - 1 ) & ( TIMINGS - 1 ) ) ].size;
+	if ( !out )
 	{
-		out = cmdinfo[ ( ( m_OutgoingSequence - 1 ) & ( TIMINGS - 1 ) ) ].size;
-		if ( !out )
-		{
-			out = lastout;
-		}
-		else
-		{
-			lastout = out;
-		}
-
-		int totalsize = graph[ ( m_IncomingSequence & ( TIMINGS - 1 ) ) ].msgbytes[INetChannelInfo::TOTAL];
-
-		Q_snprintf( sz, sizeof( sz ), "in:  %5i  %5.2fk/s ", totalsize, m_IncomingData );
-		DrawColoredText( font, x, y, textColorDefault, sz );
-
-		textWidth = TextWidth( font, sz );
-
-		color interpcolor = textColorDefault;
-		float flInterp = GetClientInterpAmount();
-		if ( flInterp > 0.001f )
-		{
-			// flInterp is below recommended setting!!!
-			if ( flInterp < ( 2.0f / cl_updaterate->GetFloat() ) )
-			{
-				interpcolor = GetColorFromVariance(flInterp, 2.0f / cl_updaterate->GetFloat(), 0.0f, 0.2f, 0.5f);
-			}
-			// Server tick rate lower than interp can possibly deal with
-			if ( flInterp < fTickInterval )
-			{
-				interpcolor = textColorWarn3;
-			}
-		}
-
-		Q_snprintf( sz, sizeof( sz ), "lerp: %4.1fms", GetClientInterpAmount() * 1000.0f );
-		DrawColoredText( font, x + textWidth, y, interpcolor, sz );
-
-		Q_snprintf( sz, sizeof( sz ), "%3.1f/s", m_AvgPacketIn );
-		DrawColoredText( font, x + w - TextWidth( font, sz ) - 1, y, textColorDefault, sz );
-
-		y += textTall;
-
-		Q_snprintf( sz, sizeof( sz ), "out: %5i  %5.2fk/s", out, m_OutgoingData );
-		DrawColoredText( font, x, y, textColorDefault, sz );
-
-		Q_snprintf( sz, sizeof( sz ), "%3.1f/s", m_AvgPacketOut );
-		DrawColoredText( font, x + w - TextWidth( font, sz ) - 1, y, textColorDefault, sz );
-
-		y += textTall;
+		out = lastout;
+	}
+	else
+	{
+		lastout = out;
 	}
 
-	color cmdratecolor = textColorDefault;
-	if ( cl_cmdrate->GetFloat() < fTickRate )
-		cmdratecolor = GetColorFromVariance(cl_cmdrate->GetFloat(), fTickRate, 0.0f, 0.2f, 0.5f);
-	else if ( cl_cmdrate->GetFloat() > fTickRate )
-		cmdratecolor = textColorWarn3;
-	Q_snprintf( sz, sizeof( sz ), "cmd:%5.1f/s", cl_cmdrate->GetFloat() );
-	DrawColoredText( GetNetgraphFont(), x + w - TextWidth(font, sz) - 1, y, cmdratecolor, sz );
+	int totalsize = graph[ ( m_IncomingSequence & ( TIMINGS - 1 ) ) ].msgbytes[INetChannelInfo::TOTAL];
+	
+	Q_snprintf( sz, sizeof( sz ), "in :%4i   %2.2f k/s ", totalsize, m_IncomingData );
 
-	DrawServerType( x + w, y + textTall );
+	int textWidth = g_pMatSystemSurface->DrawTextLen( font, "%s", sz );
 
-	Q_snprintf( sz, sizeof( sz ), "loss: %3i%%  choke: %2i%%", (int)(m_AvgPacketLoss*100.0f), (int)(m_AvgPacketChoke*100.0f) );
+	g_pMatSystemSurface->DrawColoredText( font, x, y, GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE, 255, sz );
 
-	textWidth = TextWidth(font, sz);
+	Q_snprintf( sz, sizeof( sz ), "lerp: %5.1f ms", GetClientInterpAmount() * 1000.0f );
 
-	DrawColoredText( font, x, y, textColorDefault, sz );
-
-	y += textTall;
-
-
-	Q_snprintf( sz, sizeof( sz ), "tick:%5.1f  ", fTickRate);
-	DrawColoredText( font, x, y, textColorDefault, sz );
-
-	int tickTextWide = TextWidth(font, sz);
-	color servercolor = textColorDefault;
-	if ( m_flServerFrameComputationTime > ( 1/fTickRate ) + 0.0001 )
-		servercolor = GetColorFromVariance( m_flServerFrameComputationTime, 1/fTickRate, 0.25f, 0.5f, 0.75f);
-
-	Q_snprintf( sz, sizeof( sz ), "sv:%5.1f %s%4.1f ms   var: %6.3f ms", m_flServerFrameComputationTime*1000.0f,
-		( net_graphholdsvframerate.GetBool() ? "~/" : "+-" ),
-		m_flServerFramerateStdDeviation * 1000.0f, m_flServerFrameStartTimeStdDeviation * 1000.0f );
-	DrawColoredText( font, x + tickTextWide, y, servercolor, sz );
-
-	y += textTall;
-
-	if ( net_graphipc.GetFloat() > 0 )
+	int interpcolor[ 3 ] = { GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE }; 
+	float flInterp = GetClientInterpAmount();
+	if ( flInterp > 0.001f )
 	{
-		// Track Steam IPC per-frame calls
-		static struct SteamIpcTracker_t {
-			double m_dblTimeStamp;
-			uint32 m_numIpcCalls;
-		}
-		s_SteamIpcTracker[ 4000 ] = {};
-		static uint32 s_nSteamIpcFrameCounter = 0;
-		SteamIpcTracker_t curIpcStats = { Plat_FloatTime(), steamapicontext->SteamUtils()->GetIPCCallCount() - 1 }; // querying IPC calls is +1 call, so we compensate for it here
-		s_SteamIpcTracker[ s_nSteamIpcFrameCounter % Q_ARRAYSIZE( s_SteamIpcTracker ) ] = curIpcStats;
-		SteamIpcTracker_t aggIpcStats = curIpcStats;
-		uint32 maxIpcCallsPerFrame = curIpcStats.m_numIpcCalls;
-		int numFrames = 1;
-		for ( int nCounter = s_nSteamIpcFrameCounter - 1;
-			( nCounter >= 0 );
-			-- nCounter )
+		// Server framerate is lower than interp can possibly deal with
+		if ( m_flServerFramerate < ( 1.0f / flInterp ) )
 		{
-			SteamIpcTracker_t const &ientry = s_SteamIpcTracker[ nCounter % Q_ARRAYSIZE( s_SteamIpcTracker ) ];
-			if ( ientry.m_dblTimeStamp < curIpcStats.m_dblTimeStamp - net_graphipc.GetFloat() ) break;
-			if ( nCounter % Q_ARRAYSIZE( s_SteamIpcTracker ) == s_nSteamIpcFrameCounter % Q_ARRAYSIZE( s_SteamIpcTracker ) ) break;
-
-			++ numFrames;
-			aggIpcStats.m_numIpcCalls += ientry.m_numIpcCalls;
-			aggIpcStats.m_dblTimeStamp = ientry.m_dblTimeStamp;
-			if ( ientry.m_numIpcCalls > maxIpcCallsPerFrame )
-				maxIpcCallsPerFrame = ientry.m_numIpcCalls;
+			interpcolor[ 0 ] = 255;
+			interpcolor[ 1 ] = 255;
+			interpcolor[ 2 ] = 31;
 		}
+		// flInterp is below recommended setting!!!
+		else if ( flInterp < ( 2.0f / cl_updaterate->GetFloat() ) )
+		{
+			interpcolor[ 0 ] = 255;
+			interpcolor[ 1 ] = 125;
+			interpcolor[ 2 ] = 31;
+		}
+	}
 
-		++ s_nSteamIpcFrameCounter;
+	g_pMatSystemSurface->DrawColoredText( font, x + textWidth, y, interpcolor[ 0 ], interpcolor[ 1 ], interpcolor[ 2 ], 255, sz );
 
-		Q_snprintf( sz, sizeof( sz ), "ipc: %-4d max %-4d avgps %-4.1f avgpf %-4.1f (%.1f s)",
-			curIpcStats.m_numIpcCalls,
-			maxIpcCallsPerFrame,
-			( aggIpcStats.m_dblTimeStamp < curIpcStats.m_dblTimeStamp ) ? ( double( aggIpcStats.m_numIpcCalls ) / ( curIpcStats.m_dblTimeStamp - aggIpcStats.m_dblTimeStamp ) ) : double( aggIpcStats.m_numIpcCalls ),
-			double( aggIpcStats.m_numIpcCalls ) / numFrames,
-			( curIpcStats.m_dblTimeStamp - aggIpcStats.m_dblTimeStamp ) );
-		DrawColoredText( font, x, y, servercolor, sz );
+	Q_snprintf( sz, sizeof( sz ), "%3.1f/s", m_AvgPacketIn );
+	textWidth = g_pMatSystemSurface->DrawTextLen( font, "%s", sz );
+
+	g_pMatSystemSurface->DrawColoredText( font, x + w - textWidth - 1, y, GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE, 255, sz );
+
+	y += textTall;
+
+	Q_snprintf( sz, sizeof( sz ), "out:%4i   %2.2f k/s", out, m_OutgoingData );
+
+	g_pMatSystemSurface->DrawColoredText( font, x, y, GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE, 255, sz );
+
+	Q_snprintf( sz, sizeof( sz ), "%3.1f/s", m_AvgPacketOut );
+	textWidth = g_pMatSystemSurface->DrawTextLen( font, "%s", sz );
+
+	g_pMatSystemSurface->DrawColoredText( font, x + w - textWidth - 1, y, GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE, 255, sz );
+
+	y += textTall;
+
+	DrawCmdRate( x + w, y );
+
+	if ( graphvalue > 2 )
+	{
+		Q_snprintf( sz, sizeof( sz ), "loss:%3i    choke: %2i ", (int)(m_AvgPacketLoss*100.0f), (int)(m_AvgPacketChoke*100.0f) );
+
+		textWidth = g_pMatSystemSurface->DrawTextLen( font, "%s", sz );
+
+		g_pMatSystemSurface->DrawColoredText( font, x, y, GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE, 255, sz );
 
 		y += textTall;
+
+		if ( graphvalue > 3 )
+		{
+			Q_snprintf( sz, sizeof( sz ), "sv  : %5.1f   var: %4.2f msec", m_flServerFramerate, m_flServerFramerateStdDeviation * 1000.0f );
+
+			int servercolor[ 3 ] = { GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE };
+
+			if ( m_flServerFramerate < 10.0f )
+			{
+				servercolor[ 0 ] = 255;
+				servercolor[ 1 ] = 31;
+				servercolor[ 2 ] = 31;
+			}
+			else if ( m_flServerFramerate < 20.0f )
+			{
+				servercolor[ 0 ] = 255;
+				servercolor[ 1 ] = 255;
+				servercolor[ 2 ] = 0;
+			}
+
+			g_pMatSystemSurface->DrawColoredText( font, x, y, servercolor[ 0 ], servercolor[ 1 ], servercolor[ 2 ], 255, sz );
+
+			y += textTall;
+		}
 	}
 
 	// Draw legend
 	if ( graphvalue >= 3 )
 	{
-		textTall = g_pMatSystemSurface->GetFontTall( m_hFontSmall );
+		int textTall = g_pMatSystemSurface->GetFontTall( m_hFontSmall );
 
 		y = saveY - textTall - 5;
 		int cw, ch;
@@ -1039,48 +851,28 @@ void CNetGraphPanel::DrawTextFields( int graphvalue, int x, int y, int w, netban
 			x -= cw;
 		}
 
-		DrawColoredText( m_hFontSmall, x, y, color(0, 0, 255, 255), "localplayer" );
+		g_pMatSystemSurface->DrawColoredText( m_hFontSmall, x, y, 0, 0, 255, 255, "localplayer" );
 		y -= textTall;
-		DrawColoredText( m_hFontSmall, x, y, color(0, 255, 0, 255), "otherplayers" );
+		g_pMatSystemSurface->DrawColoredText( m_hFontSmall, x, y, 0, 255, 0, 255, "otherplayers" );
 		y -= textTall;
-		DrawColoredText( m_hFontSmall, x, y, color(255, 0, 0, 255), "entities" );
+		g_pMatSystemSurface->DrawColoredText( m_hFontSmall, x, y, 255, 0, 0, 255, "entities" );
 		y -= textTall;
-		DrawColoredText( m_hFontSmall, x, y, color(255, 255, 0, 255), "sounds" );
+		g_pMatSystemSurface->DrawColoredText( m_hFontSmall, x, y, 255, 255, 0, 255, "sounds" );
 		y -= textTall;
-		DrawColoredText( m_hFontSmall, x, y, color(0, 255, 255, 255), "events" );
+		g_pMatSystemSurface->DrawColoredText( m_hFontSmall, x, y, 0, 255, 255, 255, "events" );
 		y -= textTall;
-		DrawColoredText( m_hFontSmall, x, y, color(255, 0, 255, 255), "tempents" );
+		g_pMatSystemSurface->DrawColoredText( m_hFontSmall, x, y, 255, 0, 255, 255, "tempents" );
 		y -= textTall;
-		DrawColoredText( m_hFontSmall, x, y, color(128, 128, 0, 255), "usermessages" );
+		g_pMatSystemSurface->DrawColoredText( m_hFontSmall, x, y, 128, 128, 0, 255, "usermessages" );
 		y -= textTall;
-		DrawColoredText( m_hFontSmall, x, y, color(0, 128, 128, 255), "entmessages" );
+		g_pMatSystemSurface->DrawColoredText( m_hFontSmall, x, y, 0, 128, 128, 255, "entmessages" );
 		y -= textTall;
-		DrawColoredText( m_hFontSmall, x, y, color(128, 0, 0, 255), "stringcmds" );
+		g_pMatSystemSurface->DrawColoredText( m_hFontSmall, x, y, 128, 0, 0, 255, "stringcmds" );
 		y -= textTall;
-		DrawColoredText( m_hFontSmall, x, y, color(0, 128, 0, 255), "stringtables" );
+		g_pMatSystemSurface->DrawColoredText( m_hFontSmall, x, y, 0, 128, 0, 255, "stringtables" );
 		y -= textTall;
-		DrawColoredText( m_hFontSmall, x, y, color(0, 0, 128, 255), "voice" );
+		g_pMatSystemSurface->DrawColoredText( m_hFontSmall, x, y, 0, 0, 128, 255, "voice" );
 		y -= textTall;
-	}
-	else
-	{
-		const CPUFrequencyResults frequency = GetCPUFrequencyResults();
-		double currentTime = Plat_FloatTime();
-		const double displayTime = 5.0f; // Display frequency results for this long.
-		if ( frequency.m_GHz > 0 && frequency.m_timeStamp + displayTime > currentTime )
-		{
-			// Optionally print out the CPU frequency monitoring data.
-			color cpuColor = textColorDefault;
-			if ( frequency.m_percentage < kCPUMonitoringWarning2 )
-				cpuColor = textColorWarn3;
-			else if ( frequency.m_percentage < kCPUMonitoringWarning1 )
-				cpuColor = textColorWarn2;
-			// Experimental fading out as data becomes stale. Probably too distracting.
-			//float age = currentTime - frequency.m_timeStamp;
-			//cpuColor.a *= ( displayTime - age ) / displayTime;
-			V_sprintf_safe( sz, "CPU frequency percent: %3.1f%%   Min percent: %3.1f%%", frequency.m_percentage, frequency.m_lowestPercentage );
-			DrawColoredText( font, x, y, cpuColor, sz );
-		}
 	}
 }
 
@@ -1101,7 +893,7 @@ int CNetGraphPanel::GraphValue( void )
 	// With +graph key, use max area
 	if ( !graphtype )
 	{
-		graphtype = Min( sv_max_allowed_net_graph.GetInt(), 3 );
+		graphtype = 2;
 	}
 
 	return graphtype;
@@ -1212,54 +1004,44 @@ void CNetGraphPanel::DrawHatches( int x, int y, int maxmsgbytes )
 	}
 }
 
-
 //-----------------------------------------------------------------------------
-// Purpose: State what type of server the user is playing on.  dedicated, listen, offline.
+// Purpose: State how many updates a second are being requested
 // Input  : x - 
 //			y - 
 //-----------------------------------------------------------------------------
-void CNetGraphPanel::DrawServerType( int xright, int y )
+void CNetGraphPanel::DrawUpdateRate( int xright, int y )
 {
-	char const *psz = "offline";
+	char sz[ 32 ];
+	Q_snprintf( sz, sizeof( sz ), "%i/s", cl_updaterate->GetInt() );
+	wchar_t unicode[ 32 ];
+	g_pVGuiLocalize->ConvertANSIToUnicode( sz, unicode, sizeof( unicode  ) );
 
-	bool bPlayingDemo = engine->IsPlayingDemo();
-	CDemoPlaybackParameters_t const *pParams = bPlayingDemo ? engine->GetDemoPlaybackParameters() : NULL;
-	bool bLiveBroadcast = bPlayingDemo && pParams && pParams->m_bPlayingLiveRemoteBroadcast;
-	if ( bPlayingDemo && !bLiveBroadcast )
-	{
-		psz = "demo";
-	}
-	else if ( engine->IsClientLocalToActiveServer() && !bLiveBroadcast )
-	{
-		psz = "local";
-	}
-	else if ( engine->IsInGame() )
-	{
-		INetChannelInfo *pInfo = engine->GetNetChannelInfo();
-		bool bP2P = ( netadr_t( pInfo ? pInfo->GetAddress() : "127.0.0.1" ).GetPort() == 1 );
-		if ( engine->IsHLTV() )
-		{
-			if ( CSGameRules() && CSGameRules()->IsValveDS() )
-				psz = bLiveBroadcast ? "Official GOTV+" : "Official GOTV";
-			else if ( bP2P )
-				psz = bLiveBroadcast ? "P2P GOTV+" : "P2P GOTV";
-			else
-				psz = bLiveBroadcast ? "GOTV+" : "GOTV";
-		}
-		else
-		{
-			if ( CSGameRules() && CSGameRules()->IsValveDS() )
-				psz = "Official DS";
-			else if ( bP2P )
-				psz = "P2P";
-			else
-				psz = "online";
-		}
-	}
-	else if ( engine->IsConnected() )
-		psz = "loading";
+	// Last one
+	int textWide, textTall;
 
-	DrawColoredText( GetNetgraphFont(), xright - TextWidth(GetNetgraphFont(), psz) - 1, y, textColorDefault, psz );
+	g_pMatSystemSurface->GetTextSize( GetNetgraphFont(), unicode, textWide, textTall );
+
+	g_pMatSystemSurface->DrawColoredText( GetNetgraphFont(), xright - textWide - 1, y, GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE, 255, "%s", sz );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: State how many updates a second are being requested
+// Input  : x - 
+//			y - 
+//-----------------------------------------------------------------------------
+void CNetGraphPanel::DrawCmdRate( int xright, int y )
+{
+	char sz[ 32 ];
+	Q_snprintf( sz, sizeof( sz ), "%i/s", cl_cmdrate->GetInt() );
+	wchar_t unicode[ 32 ];
+	g_pVGuiLocalize->ConvertANSIToUnicode( sz, unicode, sizeof( unicode  ) );
+
+	// Last one
+	int textWide, textTall;
+
+	g_pMatSystemSurface->GetTextSize( GetNetgraphFont(), unicode, textWide, textTall );
+
+	g_pMatSystemSurface->DrawColoredText( GetNetgraphFont(), xright - textWide - 1, y, GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE, 255, "%s", sz );
 }
 
 //-----------------------------------------------------------------------------
@@ -1299,11 +1081,7 @@ int CNetGraphPanel::DrawDataSegment( vrect_t *rcFill, int bytes, byte r, byte g,
 //-----------------------------------------------------------------------------
 void CNetGraphPanel::OnTick( void )
 {
-	bool bVisible = ShouldDraw();
-	if ( IsVisible() != bVisible )
-	{
-		SetVisible( bVisible );
-	}
+	SetVisible( ShouldDraw() );
 }
 
 bool CNetGraphPanel::ShouldDraw( void )
@@ -1336,14 +1114,14 @@ void CNetGraphPanel::DrawLargePacketSizes( int x, int w, int graphtype, float wa
 			char sz[ 32 ];
 			Q_snprintf( sz, sizeof( sz ), "%i", nTotalBytes );
 
-			int len = TextWidth(m_hFont, sz );
+			int len = g_pMatSystemSurface->DrawTextLen( m_hFont, sz );
 
 			int textx, texty;
 
 			textx = rcFill.x - len / 2;
 			texty = MAX( 0, rcFill.y - 11 );
 
-			DrawColoredText( m_hFont, textx, texty, color(255, 255, 255, 255), sz );
+			g_pMatSystemSurface->DrawColoredText( m_hFont, textx, texty, 255, 255, 255, 255, sz );
 		}
 	}
 }
@@ -1379,7 +1157,7 @@ void CNetGraphPanel::Paint()
 	int sw, sh;
 	surface()->GetScreenSize( sw, sh );
 
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
 		// shrink for titlesafe
 		int insetX = XBOX_MINBORDERSAFE * (float)sw;
@@ -1419,7 +1197,7 @@ void CNetGraphPanel::Paint()
 
 	GraphGetXY( &vrect, w, &x, &y );
 
-	if ( graphtype >= 3 )
+	if ( graphtype > 1 )
 	{
 		PaintLineArt( x, y, w, graphtype, maxmsgbytes );
 
@@ -1428,8 +1206,6 @@ void CNetGraphPanel::Paint()
 
 	// Draw client frame timing info
 	DrawTimes( vrect, m_Cmdinfo, x, w, graphtype );
-
-	DrawSvFrameRate( vrect, m_SvFrameRate, x, w, graphtype );
 
 	DrawTextFields( graphtype, x, y, w, m_Graph, m_Cmdinfo );
 }
@@ -1457,7 +1233,7 @@ void CNetGraphPanel::PaintLineArt( int x, int y, int w, int graphtype, int maxms
 		net_graphmsecs.SetValue( 50 );
 	}
 
-	bool bShowLatency = net_graphshowlatency.GetBool() && graphtype >= 3;
+	bool bShowLatency = net_graphshowlatency.GetBool() && graphtype >= 2;
 
 	for (int a=0 ; a<w ; a++)
 	{
@@ -1511,7 +1287,7 @@ void CNetGraphPanel::PaintLineArt( int x, int y, int w, int graphtype, int maxms
 
 		DrawLine( &rcFill, color, 160 );
 
-		if ( graphtype < 3 )
+		if ( graphtype < 2 )
 			continue;
 
 		// Draw a separator.
@@ -1565,9 +1341,6 @@ void CNetGraphPanel::PaintLineArt( int x, int y, int w, int graphtype, int maxms
 		if ( !DrawDataSegment( &rcFill, m_Graph[ i ].msgbytes[INetChannelInfo::VOICE], 0, 0, 128  ) )
 			continue;
 
-		if ( !DrawDataSegment( &rcFill, m_Graph[ i ].msgbytes[INetChannelInfo::PAINTMAP], 64, 0, 0 ) )
-			continue;
-
 		// Final data chunk is total size, don't use solid line routine for this
 		h = m_Graph[i].msgbytes[INetChannelInfo::TOTAL] / net_scale.GetFloat();
 
@@ -1586,7 +1359,7 @@ void CNetGraphPanel::PaintLineArt( int x, int y, int w, int graphtype, int maxms
 		m_Graph[i].sampleHeight = rcFill.height;
 	}
 
-	if ( graphtype >= 3 )
+	if ( graphtype >= 2 )
 	{
 		// Draw hatches for first one:
 		// on the far right side
@@ -1705,40 +1478,12 @@ void CNetGraphPanel::DrawLine2( vrect_t *rect, unsigned char *color, unsigned ch
 
 void CNetGraphPanel::UpdateEstimatedServerFramerate( INetChannelInfo *netchannel )
 {
-	netchannel->GetRemoteFramerate( &m_flServerFrameComputationTime, &m_flServerFramerateStdDeviation, &m_flServerFrameStartTimeStdDeviation );
-	m_SvFrameRate[ m_nServerFramerateSample % TIMINGS ].flSvFrameTime = m_flServerFrameComputationTime;
-	m_SvFrameRate[ m_nServerFramerateSample % TIMINGS ].flSvFrameRateStdDev = m_flServerFramerateStdDeviation;
-	m_SvFrameRate[ m_nServerFramerateSample % TIMINGS ].flSvFrameStartTimeStdDev = m_flServerFrameStartTimeStdDeviation;
-	++ m_nServerFramerateSample;
-
-	if ( net_graphholdsvframerate.GetBool() )
+	float flFrameTime;
+	netchannel->GetRemoteFramerate( &flFrameTime, &m_flServerFramerateStdDeviation, NULL );
+	if ( flFrameTime > 0.001f )
 	{
-		for ( int j = 0; j < TIMINGS; ++ j )
-		{
-			if ( m_SvFrameRate[j].flSvFrameTime > m_flServerFrameComputationTime )
-				m_flServerFrameComputationTime = m_SvFrameRate[j].flSvFrameTime;
-			if ( m_SvFrameRate[j].flSvFrameRateStdDev > m_flServerFramerateStdDeviation )
-				m_flServerFramerateStdDeviation = m_SvFrameRate[j].flSvFrameRateStdDev;
-			if ( m_SvFrameRate[ j ].flSvFrameStartTimeStdDev > m_flServerFrameStartTimeStdDeviation )
-				m_flServerFrameStartTimeStdDeviation = m_SvFrameRate[ j ].flSvFrameStartTimeStdDev;
-		}
+		m_flServerFramerate = 1.0f / flFrameTime;
 	}
-}
-
-CNetGraphPanel::color CNetGraphPanel::GetColorFromVariance( float fValue, float fBase, float fVariance1, float fVariance2, float fVariance3 )
-{
-	if ( fBase == 0.0f )
-		return textColorDefault;
-
-	float fDelta = fabsf(fBase - fValue);
-	float fDeltaFraction = fDelta / fBase;
-	if ( fDeltaFraction > fVariance3 )
-		return textColorWarn3;
-	if ( fDeltaFraction > fVariance2 )
-		return textColorWarn2;
-	if ( fDeltaFraction > fVariance1 )
-		return textColorWarn1;
-	return textColorDefault;
 }
 
 class CNetGraphPanelInterface : public INetGraphPanel
@@ -1760,6 +1505,7 @@ public:
 		{
 			netGraphPanel->SetParent( (Panel *)NULL );
 			delete netGraphPanel;
+			netGraphPanel = NULL;
 		}
 	}
 };

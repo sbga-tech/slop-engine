@@ -10,7 +10,7 @@
 #include "filesystem.h"
 #include "cdll_client_int.h"
 #include "colorcorrectionmgr.h"
-#include "materialsystem/MaterialSystemUtil.h"
+#include "materialsystem/materialsystemutil.h"
 #include "iclientmode.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -194,26 +194,6 @@ void C_ColorCorrection::EnableOnClient( bool bEnable, bool bSkipFade )
 	m_flCurWeightOnClient[nSlot] = Lerp( GetFadeRatio( nSlot ), m_flFadeStartWeight[nSlot], m_bFadingIn[nSlot] ? m_flMaxWeight : 0.0f );
 }
 
-Vector C_ColorCorrection::GetOrigin()
-{
-	return m_vecOrigin;
-}
-
-float C_ColorCorrection::GetMinFalloff()
-{
-	return m_minFalloff;
-}
-
-float C_ColorCorrection::GetMaxFalloff()
-{
-	return m_maxFalloff;
-}
-
-void C_ColorCorrection::SetWeight( float fWeight )
-{
-	g_pColorCorrectionMgr->SetColorCorrectionWeight( m_CCHandle, fWeight, false );
-}
-
 void C_ColorCorrection::StartFade( int nSplitScreenSlot, float flDuration )
 {
 	m_flFadeStartTime[nSplitScreenSlot] = gpGlobals->curtime;
@@ -238,8 +218,6 @@ bool C_ColorCorrection::IsFadeTimeElapsed( int nSplitScreenSlot ) const
 			( ( gpGlobals->curtime - m_flFadeStartTime[nSplitScreenSlot] ) < 0.0f );
 }
 
-#ifndef DOTA_DLL
-
 void UpdateColorCorrectionEntities( C_BasePlayer *pPlayer, float ccScale, C_ColorCorrection **pList, int listCount )
 {
 	for ( int i = 0; i < listCount; i++ )
@@ -247,5 +225,3 @@ void UpdateColorCorrectionEntities( C_BasePlayer *pPlayer, float ccScale, C_Colo
 		pList[i]->Update(pPlayer, ccScale);
 	}
 }
-
-#endif

@@ -10,7 +10,7 @@
 #pragma once
 #endif
 
-#include "Sprite.h"
+#include "sprite.h"
 #include "c_pixel_visibility.h"
 
 #endif // C_SPRITE_H

@@ -85,6 +85,8 @@
 #include "ixboxsystem.h"
 #include "matchmaking/imatchframework.h"
 #include "querycache.h"
+#include "shadowmap_transmit.h"
+#include "world.h"
 #include "particle_parse.h"
 #include "steam/steam_gameserver.h"
 #include "tier3/tier3.h"
@@ -1169,6 +1171,9 @@ bool CServerGameDLL::SupportsSaveRestore()
 bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, char const *pOldLevel, char const *pLandmarkName, bool loadGame, bool background )
 {
 	VPROF("CServerGameDLL::LevelInit");
+	ShadowMapTransmit_LevelShutdown();
+	if ( GetWorldEntity() )
+		GetWorldEntity()->RefreshShadowMapTransmitReady();
 	DebugDumpEntity( "level_init\t%s", pMapName );
 	ResetWindspeed();
 	UpdateChapterRestrictions( pMapName );
@@ -1281,6 +1286,9 @@ bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, 
 		g_pServerDemoSystem->OnInitLevel( pMapName );
 	}
 
+	ShadowMapTransmit_LevelInit();
+	if ( GetWorldEntity() )
+		GetWorldEntity()->RefreshShadowMapTransmitReady();
 	return true;
 }
 
@@ -1554,6 +1562,9 @@ void CServerGameDLL::OnQueryCvarValueFinished( QueryCvarCookie_t iCookie, edict_
 // Called when a level is shutdown (including changing levels)
 void CServerGameDLL::LevelShutdown( void )
 {
+	ShadowMapTransmit_LevelShutdown();
+	if ( GetWorldEntity() )
+		GetWorldEntity()->RefreshShadowMapTransmitReady();
 	MDLCACHE_CRITICAL_SECTION();
 	DebugDumpEntity( "level_shutdown" );
 	IGameSystem::LevelShutdownPreEntityAllSystems();
@@ -2953,6 +2964,11 @@ void CServerGameEnts::CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned s
 	Assert( bIsHLTV == ( pInfo->m_pTransmitAlways != NULL) );
 #endif
 
+	// Spatial state is shared across recipients, but permission never is.
+	// Snapshot after simulation, at the first transmit callback of this tick.
+	ShadowMapTransmit_BeginTick();
+	bool bShadowTransmitChecked = false;
+
 	for ( int i=0; i < nEdicts; i++ )
 	{
 		int iEdict = pEdictIndices[i];
@@ -3034,6 +3050,17 @@ void CServerGameEnts::CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned s
 
 		// don't send this entity
 		if ( !( nFlags & FL_EDICT_PVSCHECK ) )
+			continue;
+
+		// At this join the ordinary FULLCHECK / ShouldTransmit semantic rejections are complete; only spatial
+		// (PVS/area) culling remains. The batch also repeats those semantic checks for candidates absent from the
+		// engine list and validates every required network ancestor.
+		if ( !bShadowTransmitChecked && ShadowMapTransmit_Ready() )
+		{
+			ShadowMapTransmit_CheckTransmit( pInfo, pEdictIndices, nEdicts );
+			bShadowTransmitChecked = true;
+		}
+		if ( bShadowTransmitChecked && pInfo->m_pTransmitEdict->Get( iEdict ) )
 			continue;
 
 		// If the ent is PVS-only, but is in a steady state, force continous send w/o doing expensive checks
@@ -3174,6 +3201,11 @@ void CServerGameEnts::CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned s
 			check = check->GetNetworkParent();
 		}
 	}
+
+	// A wholly rejected/empty callback may still omit public eligible entities.
+	// The helper independently enforces recipient semantics for the full set.
+	if ( !bShadowTransmitChecked )
+		ShadowMapTransmit_CheckTransmit( pInfo, pEdictIndices, nEdicts );
 
 //	Msg("A:%i, N:%i, F: %i, P: %i\n", always, dontSend, fullCheck, PVS );
 }

@@ -1300,6 +1300,19 @@ void Label::ApplySettings( KeyValues *inResourceData )
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: clipping support
+//-----------------------------------------------------------------------------
+void Label::SetClipVertically( int16 iTop, int16 iBottom )
+{
+	_textImage->SetClipVertically( iTop, iBottom );
+}
+
+void Label::GetClipVertically( int16 &iTop, int16 &iBottom )
+{
+	_textImage->GetClipVertically( iTop, iBottom );
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Returns a description of the label string
 //-----------------------------------------------------------------------------
 const char *Label::GetDescription( void )

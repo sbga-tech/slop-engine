@@ -75,4 +75,3 @@ private:
 };
 
 EXPOSE_MATERIAL_PROXY( ParticleSphereProxy, ParticleSphereProxy );
-

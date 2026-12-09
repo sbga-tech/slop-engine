@@ -25,16 +25,6 @@ C_RecipientFilter::~C_RecipientFilter()
 {
 }
 
-bool C_RecipientFilter::IsLocalUIFilter() const
-{
-	return m_bIsLocalUIFilter;
-}
-
-void C_RecipientFilter::SetLocalUIFilter()
-{
-	m_bIsLocalUIFilter = true;
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : src - 
@@ -46,7 +36,6 @@ void C_RecipientFilter::CopyFrom( const C_RecipientFilter& src )
 
 	m_bUsingPredictionRules = src.IsUsingPredictionRules();
 	m_bIgnorePredictionCull = src.IgnorePredictionCull();
-	m_bIsLocalUIFilter = src.m_bIsLocalUIFilter;
 
 	int c = src.GetRecipientCount();
 	for ( int i = 0; i < c; ++i )
@@ -64,7 +53,6 @@ void C_RecipientFilter::Reset( void )
 	m_Recipients.RemoveAll();
 	m_bUsingPredictionRules = false;
 	m_bIgnorePredictionCull = false;
-	m_bIsLocalUIFilter = false;
 }
 
 void C_RecipientFilter::MakeReliable( void )
@@ -79,7 +67,7 @@ bool C_RecipientFilter::IsReliable( void ) const
 
 int C_RecipientFilter::GetRecipientCount( void ) const
 {
-	return m_Recipients.Count();
+	return m_Recipients.Size();
 }
 
 int	C_RecipientFilter::GetRecipientIndex( int slot ) const
@@ -155,6 +143,22 @@ void C_RecipientFilter::RemoveRecipientsByTeam( C_Team *team )
 	Assert ( 0 );
 }
 
+// remove player and anyone in-eye spectating him
+void C_RecipientFilter::RemoveRecipientsByInEyeState( C_BasePlayer *pPlayer )
+{
+	FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
+	{
+		C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer( hh );
+		if ( !pLocalPlayer )
+			continue;
+
+		if ( pLocalPlayer == pPlayer ||
+			(pLocalPlayer->GetObserverMode() == OBS_MODE_IN_EYE && pLocalPlayer->GetObserverTarget() == pPlayer ) )
+		{
+			RemoveRecipient( pLocalPlayer );
+		}
+	}
+}
 
 void C_RecipientFilter::AddPlayersFromBitMask( CPlayerBitVec& playerbits )
 {
@@ -228,43 +232,6 @@ void C_RecipientFilter::RemoveSplitScreenPlayers()
 	}
 }
 
-// THIS FUNCTION IS SUFFICIENT FOR PORTAL2 SPECIFIC CIRCUMSTANCES
-// AND MAY OR MAY NOT FUNCTION AS EXPECTED WHEN USED WITH MULTIPLE
-// SPLITSCREEN CLIENTS NETWORKED TOGETHER, ETC.
-void C_RecipientFilter::ReplaceSplitScreenPlayersWithOwners()
-{
-	// coop
-	if( gpGlobals->maxClients >= 2 && C_BasePlayer::HasAnyLocalPlayer() ) 
-	{
-		bool addedHostPlayer = false;
-		const int count = m_Recipients.Count();
-		for( int i = 0; i < count; ++i )
-		{
-			// If this is a split screen player
-			CBasePlayer* pPlayer = UTIL_PlayerByIndex( m_Recipients[i] );
-			if( pPlayer && pPlayer->IsSplitScreenPlayer() )
-			{
-				// Add the host player, if it exists, to the filter
-				C_BasePlayer* pHostPlayer = C_BasePlayer::GetLocalPlayer( 0 );
-				if( pHostPlayer )
-				{
-					m_Recipients.AddToTail( pHostPlayer->entindex() );
-					addedHostPlayer = true;
-				}
-				break;
-			}
-		}
-
-		if( addedHostPlayer )
-		{
-			// Remove all split screen players
-			RemoveSplitScreenPlayers();
-
-			// Remove duplicates
-			RemoveDuplicateRecipients();
-		}
-	}
-}
 bool C_RecipientFilter::IsUsingPredictionRules( void ) const
 {
 	return m_bUsingPredictionRules;
@@ -280,18 +247,6 @@ void C_RecipientFilter::SetIgnorePredictionCull( bool ignore )
 	m_bIgnorePredictionCull = ignore;
 }
 
-void C_RecipientFilter::RemoveDuplicateRecipients()
-{
-	for( int i = 0; i < m_Recipients.Count(); ++i )
-	{
-		int currentElem = m_Recipients[i];
-		for( int j = m_Recipients.Count() - 1; j > i ; --j )
-		{
-			if( m_Recipients[j] == currentElem )
-				m_Recipients.FastRemove( j );
-		}
-	}
-}
 
 CLocalPlayerFilter::CLocalPlayerFilter()
 {

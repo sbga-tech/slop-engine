@@ -8,12 +8,12 @@
 #include "cbase.h"
 #include "idebugoverlaypanel.h"
 #include "overlaytext.h"
-#include <vgui/IVGui.h>
+#include <vgui/ivgui.h>
 #include "engine/ivdebugoverlay.h"
-#include "VGuiMatSurface/IMatSystemSurface.h"
-#include <vgui_controls/Panel.h>
-#include <vgui_controls/Controls.h>
-#include <vgui/IScheme.h>
+#include "vguimatsurface/imatsystemsurface.h"
+#include <vgui_controls/panel.h>
+#include <vgui_controls/controls.h>
+#include <vgui/ischeme.h>
 #include "ienginevgui.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -24,7 +24,7 @@ class CDebugOverlay : public vgui::Panel
 	typedef vgui::Panel BaseClass;
 
 public:
-	explicit CDebugOverlay( vgui::VPANEL parent );
+	CDebugOverlay( vgui::VPANEL parent );
 	virtual ~CDebugOverlay( void );
 
 	virtual void ApplySchemeSettings(vgui::IScheme *pScheme);
@@ -51,7 +51,7 @@ CDebugOverlay::CDebugOverlay( vgui::VPANEL parent ) :
 	SetSize( w, h );
 	SetPos( 0, 0 );
 	SetVisible( false );
-	SetCursor( 0 );
+	SetCursor( NULL );
 
 	m_hFont = 0;
 	m_LineSpacing = 13;
@@ -76,7 +76,7 @@ void CDebugOverlay::ApplySchemeSettings(vgui::IScheme *pScheme)
 	BaseClass::ApplySchemeSettings(pScheme);
 
 	// Use a large font
-	m_hFont = pScheme->GetFont( IsGameConsole() ? "DebugFixed" : "DebugOverlay" );
+	m_hFont = pScheme->GetFont( "DebugOverlay" );
 	assert( m_hFont );
 	if ( m_hFont )
 	{
@@ -95,11 +95,7 @@ void CDebugOverlay::ApplySchemeSettings(vgui::IScheme *pScheme)
 //-----------------------------------------------------------------------------
 void CDebugOverlay::OnTick( void )
 {
-	bool bVisible = ShouldDraw();
-	if ( IsVisible() != bVisible )
-	{
-		SetVisible( bVisible );
-	}
+	SetVisible( ShouldDraw() );
 }
 
 bool CDebugOverlay::ShouldDraw( void )
@@ -107,6 +103,27 @@ bool CDebugOverlay::ShouldDraw( void )
 	if ( debugoverlay->GetFirst() )
 		return true;
 	return false;
+}
+
+//-----------------------------------------------------------------------------
+// 2019's IMatSystemSurface has no multi-line variant, so walk the newlines here
+// the way L4D2's DrawColoredTextMultiLine did: each line starts at the same x,
+// one line spacing below the previous one.
+//-----------------------------------------------------------------------------
+static void DrawColoredTextMultiLine( vgui::HFont hFont, int x, int y, int r, int g, int b, int a, int nLineSpacing, const char *pszText )
+{
+	while ( pszText )
+	{
+		const char *pchLineEnd = strchr( pszText, '\n' );
+		int nLength = pchLineEnd ? ( int )( pchLineEnd - pszText ) : V_strlen( pszText );
+		g_pMatSystemSurface->DrawColoredText( hFont, x, y, r, g, b, a, "%.*s", nLength, pszText );
+
+		if ( !pchLineEnd )
+			break;
+
+		y += nLineSpacing;
+		pszText = pchLineEnd + 1;
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -134,7 +151,7 @@ void CDebugOverlay::Paint()
 				{
 					float xPos = screenPos[0];
 					float yPos = screenPos[1] + ( pCurrText->lineOffset * m_LineSpacing ); 
-					g_pMatSystemSurface->DrawColoredText( m_hFont, xPos, yPos, r, g, b, a, "%s", pCurrText->text );
+					DrawColoredTextMultiLine( m_hFont, xPos, yPos, r, g, b, a, m_LineSpacing, pCurrText->text );
 				}
 			}
 			else
@@ -143,7 +160,7 @@ void CDebugOverlay::Paint()
 				{	
 					float xPos = screenPos[0];
 					float yPos = screenPos[1] + ( pCurrText->lineOffset * m_LineSpacing );
-					g_pMatSystemSurface->DrawColoredText( m_hFont, xPos, yPos, r, g, b, a, "%s", pCurrText->text );
+					DrawColoredTextMultiLine( m_hFont, xPos, yPos, r, g, b, a, m_LineSpacing, pCurrText->text );
 				}
 			}
 		}

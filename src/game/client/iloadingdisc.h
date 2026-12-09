@@ -32,12 +32,9 @@ public:
 	// paused disc
 	virtual void		SetPausedVisible( bool bVisible ) = 0;
 
-	// level loading progress, returns true if the screen needs updating
+	// TERROR: level loading progress, returns true if the screen needs updating
 	virtual bool		UpdateProgressBar( float progress, const char *statusText ) = 0;
 	virtual unsigned int	GetLoadingVPANEL( void ) = 0;
-
-	// fast forward disc
-	virtual void		SetFastForwardVisible( bool bVisible, bool bHighlight = false ) = 0;
 };
 
 extern ILoadingDisc *loadingdisc;

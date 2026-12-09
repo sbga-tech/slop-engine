@@ -22,7 +22,7 @@
 class CLitSmokeEmitter : public CSimpleEmitter
 {
 public:
-	explicit CLitSmokeEmitter( const char *pDebugName );
+	CLitSmokeEmitter( const char *pDebugName );
 
 	virtual void	Update( float flTimeDelta );
 	virtual void	StartRender( VMatrix &effectMatrix );

@@ -163,13 +163,48 @@ void C_PhysPropClientside::DestroyAll()
 {
 	C_BaseEntityIterator iterator;
 	C_BaseEntity *pEnt;
+	CUtlVector<C_BaseEntity *> list;
 	while ( (pEnt = iterator.Next()) != NULL )	
 	{
-		C_PhysPropClientside *pProp = dynamic_cast<C_PhysPropClientside *>(pEnt);
-		if ( pProp )
+		if ( C_PhysPropClientside *pProp = dynamic_cast<C_PhysPropClientside *>(pEnt) )
 		{
-			pProp->Release();
+			list.AddToTail(pEnt);
 		}
+		else
+		if( C_ClientRagdoll * pRagdoll = dynamic_cast<C_ClientRagdoll*>( pEnt ) )
+		{
+			list.AddToTail(pEnt);
+		}
+	}
+	for ( int i = 0; i < list.Count(); i++ )
+	{
+		UTIL_Remove( list[i] );
+	}
+}
+
+
+CON_COMMAND( cl_destroy_ragdolls, "Destroys all client-side ragdolls" )
+{
+	C_BaseEntityIterator iterator;
+	C_BaseEntity *pEnt;
+	CUtlVector<C_BaseEntity *> list;
+	while ( (pEnt = iterator.Next()) != NULL )	
+	{
+/*
+		if ( C_PhysPropClientside *pProp = dynamic_cast<C_PhysPropClientside *>(pEnt) )
+		{
+			list.AddToTail(pEnt);
+		}
+		else
+*/
+		if( C_ClientRagdoll * pRagdoll = dynamic_cast<C_ClientRagdoll*>( pEnt ) )
+		{
+			list.AddToTail(pEnt);
+		}
+	}
+	for ( int i = 0; i < list.Count(); i++ )
+	{
+		UTIL_Remove( list[i] );
 	}
 }
 
@@ -179,20 +214,28 @@ void C_PhysPropClientside::DestroyAll()
 //-----------------------------------------------------------------------------
 int C_PhysPropClientside::ParsePropData( void )
 {
-	KeyValues *pModelKV = modelinfo->GetModelKeyValues( GetModel() );
-	if ( !pModelKV )
+	MEM_ALLOC_CREDIT();
+	KeyValues *modelKeyValues = new KeyValues("");
+	if ( !modelKeyValues->LoadFromBuffer( modelinfo->GetModelName( GetModel() ), modelinfo->GetModelKeyValueText( GetModel() ) ) )
+	{
+		modelKeyValues->deleteThis();
 		return PARSE_FAILED_NO_DATA;
+	}
 
 	// Do we have a props section?
-	KeyValues *pkvPropData = pModelKV->FindKey("prop_data");
+	KeyValues *pkvPropData = modelKeyValues->FindKey("prop_data");
 	if ( !pkvPropData )
+	{
+		modelKeyValues->deleteThis();
 		return PARSE_FAILED_NO_DATA;
+	}
 
-	int iResult = g_PropDataSystem.ParsePropFromKV( this, this, pkvPropData, pModelKV );
+	int iResult = g_PropDataSystem.ParsePropFromKV( this, this, pkvPropData, modelKeyValues );
+	modelKeyValues->deleteThis();
 	return iResult;
 }
 
-bool C_PhysPropClientside::Initialize()
+bool C_PhysPropClientside::Initialize( CCallQueue *pPreSimulationQueue )
 {
 	if ( InitializeAsClientEntity( STRING(GetModelName()), false ) == false )
 	{
@@ -211,6 +254,8 @@ bool C_PhysPropClientside::Initialize()
 
 	// Create the object in the physics system
 
+	bool bWake = (m_spawnflags & SF_PHYSPROP_START_ASLEEP) ? false : true;
+
 	if ( !PhysModelParseSolid( tmpSolid, this, GetModelIndex() ) )
 	{
 		DevMsg("C_PhysPropClientside::Initialize: PhysModelParseSolid failed for entity %i.\n", GetModelIndex() );
@@ -218,12 +263,13 @@ bool C_PhysPropClientside::Initialize()
 	}
 	else
 	{
-		m_pPhysicsObject = VPhysicsInitNormal( SOLID_VPHYSICS, 0, m_spawnflags & SF_PHYSPROP_START_ASLEEP, &tmpSolid );
+		tmpSolid.params.enableCollisions = false;
+		m_pPhysicsObject = VPhysicsInitNormal( SOLID_VPHYSICS, FSOLID_PHYSICS2, true, &tmpSolid );
 	
 		if ( !m_pPhysicsObject )
 		{
 			// failed to create a physics object
-		DevMsg(" C_PhysPropClientside::Initialize: VPhysicsInitNormal() failed for %s.\n", STRING(GetModelName()) );
+			DevMsg(" C_PhysPropClientside::Initialize: VPhysicsInitNormal() failed for %s.\n", STRING(GetModelName()) );
 			return false;
 		}
 	}
@@ -232,11 +278,33 @@ bool C_PhysPropClientside::Initialize()
 	unsigned int flags = VPhysicsGetObject()->GetCallbackFlags();
 	VPhysicsGetObject()->SetCallbackFlags( flags | CALLBACK_GLOBAL_TOUCH_STATIC );
 
-	if ( m_spawnflags & SF_PHYSPROP_MOTIONDISABLED )
+	if ( pPreSimulationQueue )
 	{
-		m_pPhysicsObject->EnableMotion( false );
+		if ( m_spawnflags & SF_PHYSPROP_MOTIONDISABLED )
+		{
+			pPreSimulationQueue->QueueCall( m_pPhysicsObject, &IPhysicsObject::EnableMotion, false );
+		}
+
+		pPreSimulationQueue->QueueCall( m_pPhysicsObject, &IPhysicsObject::EnableCollisions, true );
+		if ( bWake == true )
+		{
+			pPreSimulationQueue->QueueCall( m_pPhysicsObject, &IPhysicsObject::Wake );
+		}
 	}
-		
+	else
+	{
+		if ( m_spawnflags & SF_PHYSPROP_MOTIONDISABLED )
+		{
+			m_pPhysicsObject->EnableMotion( false );
+		}
+
+		m_pPhysicsObject->EnableCollisions(true);
+		if ( bWake )
+		{
+			m_pPhysicsObject->Wake();
+		}
+	}
+
 	Spawn(); // loads breakable & prop data
 
 	if ( m_iPhysicsMode == PHYSICS_MULTIPLAYER_AUTODETECT )
@@ -278,8 +346,7 @@ bool C_PhysPropClientside::Initialize()
 	SetCollisionGroup( COLLISION_GROUP_PUSHAWAY );
 
 	UpdatePartitionListEntry();
-
-	CollisionProp()->UpdatePartition();
+	CollisionProp()->MarkPartitionHandleDirty();
 
 	SetBlocksLOS( false ); // this should be a small object
 
@@ -374,7 +441,7 @@ void C_PhysPropClientside::ClientThink( void )
 
 	if ( m_fDeathTime <= gpGlobals->curtime )
 	{
-		Release(); // Die
+		UTIL_Remove( this ); // Die
 		return;
 	}
 
@@ -439,9 +506,7 @@ void C_PhysPropClientside::Break()
 	// spwan break chunks
 	PropBreakableCreateAll( GetModelIndex(), pPhysics, params, this, -1, false );
 
-	STEAMWORKS_TESTSECRET_AMORTIZE(101);
-
-	Release(); // destroy object
+	UTIL_Remove( this ); // destroy object
 }
 
 void C_PhysPropClientside::Clone( Vector &velocity )
@@ -468,7 +533,7 @@ void C_PhysPropClientside::Clone( Vector &velocity )
 
 	if ( !pEntity->Initialize() )
 	{
-		pEntity->Release();
+		UTIL_Remove( pEntity );
 		return;
 	}
 
@@ -495,7 +560,7 @@ void C_PhysPropClientside::Clone( Vector &velocity )
 	else
 	{
 		// failed to create a physics object
-		pEntity->Release();
+		UTIL_Remove( pEntity );
 	}
 }
 
@@ -523,23 +588,27 @@ void C_PhysPropClientside::ImpactTrace( trace_t *pTrace, int iDamageType, char *
 		Vector hitpos;  
 	
 		VectorMA( pTrace->startpos, pTrace->fraction, dir, hitpos );
-		VectorNormalize( dir );
-
-		// guess avg damage
-		if ( iDamageType == DMG_BULLET )
+		if( dir != vec3_origin )
 		{
-			iDamage = 30;
-		}
-		else
-		{
-			iDamage = 50;
-		}
-		 
-		dir *= 4000;  // adjust impact strenght
+			VectorNormalize( dir );
 
-		// apply force where we hit it
-		pPhysicsObject->ApplyForceOffset( dir, hitpos );	
+			// guess avg damage
+			if ( iDamageType == DMG_BULLET )
+			{
+				iDamage = 30;
+			}
+			else
+			{
+				iDamage = 50;
+			}
+			 
+			dir *= 4000;  // adjust impact strenght
 
+			// apply force where we hit it
+			pPhysicsObject->ApplyForceOffset( dir, hitpos );	
+
+		}
+		
 		// Build the impact data
 		CEffectData data;
 		data.m_vOrigin = pTrace->endpos;
@@ -577,7 +646,8 @@ const char *C_PhysPropClientside::ParseEntity( const char *pEntData )
 		Error( "classname missing from entity!\n" );
 	}
 
-	if ( !Q_strcmp( className, "prop_physics_multiplayer" ) )
+	// TERROR: prop_physics can be client-side too
+	if ( !Q_strcmp( className, "prop_physics_multiplayer" ) || !Q_strcmp( className, "prop_physics" ) )
 	{
 		// always force clientside entitis placed in maps
 		C_PhysPropClientside *pEntity = C_PhysPropClientside::CreateNew( true ); 
@@ -587,7 +657,7 @@ const char *C_PhysPropClientside::ParseEntity( const char *pEntData )
 			pEntity->ParseMapData(&entData);
 			
 			if ( !pEntity->Initialize() )
-				pEntity->Release();
+				UTIL_Remove( pEntity );
 		
 			return entData.CurrentBufferPosition();
 		}
@@ -658,130 +728,9 @@ void C_PhysPropClientside::ParseAllEntities(const char *pMapData)
 	}
 }
 
-CBaseAnimating *BreakModelCreate_Ragdoll( CBaseEntity *pOwnerEnt, breakmodel_t *pModel, const Vector &position, const QAngle &angles, const Vector &velocity, const AngularImpulse &angVelocity )
-{
-	C_BaseAnimating *pOwner = dynamic_cast<C_BaseAnimating *>( pOwnerEnt );
-	if ( !pOwner )
-		return NULL;
-
-	C_ClientRagdoll *pRagdoll = new C_ClientRagdoll( false );
-	if ( pRagdoll == NULL )
-		return NULL;
-
-	const char *pModelName = pModel->modelName;
-	if ( pRagdoll->InitializeAsClientEntity( pModelName, false ) == false )
-	{
-		pRagdoll->Release();
-		return NULL;
-	}	
-
-	pRagdoll->SetAbsOrigin( position );
-	pRagdoll->SetAbsAngles( angles );
-
-	matrix3x4a_t boneDelta0[MAXSTUDIOBONES];
-	matrix3x4a_t boneDelta1[MAXSTUDIOBONES];
-	matrix3x4a_t currentBones[MAXSTUDIOBONES];
-	const float boneDt = 0.1f;
-
-	pRagdoll->SetParent( pOwner );
-	pRagdoll->ForceSetupBonesAtTime( boneDelta0, gpGlobals->curtime - boneDt );
-	pRagdoll->ForceSetupBonesAtTime( boneDelta1, gpGlobals->curtime );
-	pRagdoll->ForceSetupBonesAtTime( currentBones, gpGlobals->curtime );
-	pRagdoll->SetParent( NULL );
-
-	// We need to take these from the entity
-	//pRagdoll->SetAbsOrigin( position );
-	//pRagdoll->SetAbsAngles( angles );
-
-	pRagdoll->IgniteRagdoll( pOwner );
-	pRagdoll->TransferDissolveFrom( pOwner );
-	pRagdoll->InitModelEffects();
-
-	if ( pOwner->IsEffectActive( EF_NOSHADOW ) )
-	{
-		pRagdoll->AddEffects( EF_NOSHADOW );
-	}
-
-	pRagdoll->m_bClientSideRagdoll = true;
-	pRagdoll->SetRenderMode( pOwner->GetRenderMode() );
-	pRagdoll->SetRenderColor( pOwner->GetRenderColor().r, pOwner->GetRenderColor().g, pOwner->GetRenderColor().b );
-	pRagdoll->SetRenderAlpha( pOwner->GetRenderAlpha() );
-	pRagdoll->SetGlobalFadeScale( pOwner->GetGlobalFadeScale() );
-
-	pRagdoll->SetSkin( pOwner->GetSkin() );
-	//pRagdoll->m_vecForce = pOwner->m_vecForce;
-	//pRagdoll->m_nForceBone = 0; //pOwner->m_nForceBone;
-	pRagdoll->SetNextClientThink( CLIENT_THINK_ALWAYS );
-
-	pRagdoll->SetModelName( AllocPooledString( pModelName ) );
-	pRagdoll->ResetSequence( 0 );
-	pRagdoll->SetModelScale( pOwner->GetModelScale(), pOwner->GetModelScaleType() );
-	pRagdoll->SetCollisionGroup( COLLISION_GROUP_DEBRIS );
-	//pRagdoll->m_builtRagdoll = true;
-
-	CStudioHdr *hdr = pRagdoll->GetModelPtr();
-	if ( !hdr )
-	{
-		pRagdoll->Release();
-		return NULL;
-	}
-
-	pRagdoll->m_pRagdoll = CreateRagdoll( 
-		pRagdoll, 
-		hdr, 
-		vec3_origin, 
-		0, 
-		boneDelta0, 
-		boneDelta1, 
-		currentBones,
- 		boneDt );
-
-	IPhysicsObject *pPhysicsObject = pRagdoll->VPhysicsGetObject();
-	if ( pPhysicsObject )
-	{
-		// randomize velocity by 5%
-		float rndf = RandomFloat( -0.025, 0.025 );
-		Vector rndVel = velocity + rndf*velocity;
-
-		pPhysicsObject->AddVelocity( &rndVel, &angVelocity );
-	}
-	pRagdoll->ApplyLocalAngularVelocityImpulse( angVelocity );
-
-	if ( pRagdoll->m_pRagdoll )
-	{
-		pRagdoll->m_bImportant = false;
-		s_RagdollLRU.MoveToTopOfLRU( pRagdoll, pRagdoll->m_bImportant, pModel->fadeTime > 0.0f ? gpGlobals->curtime + pModel->fadeTime : 0.0f );
-		pRagdoll->m_bFadeOut = true;
-	}
-
-	// Cause the entity to recompute its shadow	type and make a
-	// version which only updates when physics state changes
-	// NOTE: We have to do this after m_pRagdoll is assigned above
-	// because that's what ShadowCastType uses to figure out which type of shadow to use.
-	pRagdoll->DestroyShadow();
-	pRagdoll->CreateShadow();
-
-	pRagdoll->SetAbsOrigin( position );
-	pRagdoll->SetAbsAngles( angles );
-
-	pRagdoll->SetPlaybackRate( 0 );
-	pRagdoll->UpdatePartitionListEntry();
-	pRagdoll->MarkRenderHandleDirty();
-
-	//pRagdoll->InitAsClientRagdoll( boneDelta0, boneDelta1, currentBones, boneDt );
-
-	return pRagdoll;
-}
-
 CBaseEntity *BreakModelCreateSingle( CBaseEntity *pOwner, breakmodel_t *pModel, const Vector &position, 
 	const QAngle &angles, const Vector &velocity, const AngularImpulse &angVelocity, int nSkin, const breakablepropparams_t &params )
 {
-	if ( pModel->isRagdoll )
-	{
-		CBaseEntity *pEntity = BreakModelCreate_Ragdoll( pOwner, pModel, position, angles, velocity, angVelocity );
-		return pEntity;
-	}
-
 	C_PhysPropClientside *pEntity = C_PhysPropClientside::CreateNew();
 
 	if ( !pEntity )
@@ -815,16 +764,30 @@ CBaseEntity *BreakModelCreateSingle( CBaseEntity *pOwner, breakmodel_t *pModel, 
 	pEntity->SetOwnerEntity( pOwner );
 	pEntity->SetPhysicsMode( PHYSICS_MULTIPLAYER_CLIENTSIDE );
 
-	if ( !pEntity->Initialize() )
+	if ( !pEntity->Initialize( g_pThreadedPreSimulation ) )
 	{
-		pEntity->Release();
+		UTIL_Remove( pEntity );
 		return NULL;
 	}
 
 	pEntity->SetSkin( nSkin );
 	pEntity->m_iHealth = pModel->health;
+	if ( pOwner )
+	{
+		color24 color = pOwner->GetRenderColor();
+		pEntity->SetRenderColor( color.r, color.g, color.b );
+	}
 
+#ifdef TERROR
+	// NGH: When chunks are broken in the same area, if we leave them at the
+	// default setting they will be COLLISION_GROUP_PUSHAWAY, which results in
+	// a _lot_ of close collisions and hurts frame rate.
 	pEntity->SetCollisionGroup( COLLISION_GROUP_DEBRIS );
+#endif
+
+#ifdef TF_CLIENT_DLL
+	pEntity->SetCollisionGroup( COLLISION_GROUP_DEBRIS );
+#endif
 
 	if ( pModel->health == 0 )
 	{
@@ -847,6 +810,12 @@ CBaseEntity *BreakModelCreateSingle( CBaseEntity *pOwner, breakmodel_t *pModel, 
 		pEntity->SetDistanceFade( pModel->fadeMinDist, pModel->fadeMaxDist );
 	}
 
+	if ( pModel->isRagdoll )
+	{
+		DevMsg( "BreakModelCreateSingle: clientside doesn't support ragdoll breakmodels.\n" );
+	}
+
+
 	IPhysicsObject *pPhysicsObject = pEntity->VPhysicsGetObject();
 
 	if( pPhysicsObject )
@@ -855,12 +824,13 @@ CBaseEntity *BreakModelCreateSingle( CBaseEntity *pOwner, breakmodel_t *pModel, 
 		float rndf = RandomFloat( -0.025, 0.025 );
 		Vector rndVel = velocity + rndf*velocity;
 
+		//DevMsg("Snd: %p->AddVelocity(%p,%p)\n", pPhysicsObject, &rndVel, &angVelocity);
 		pPhysicsObject->AddVelocity( &rndVel, &angVelocity );
 	}
 	else
 	{
 		// failed to create a physics object
-		pEntity->Release();
+		UTIL_Remove( pEntity );
 		return NULL;
 	}
 

@@ -356,7 +356,7 @@ void CLocatorTarget::SetBinding( const char *pszBinding )
 	{
 		// Get the first parameter
 		int iTokenBindingCount = 0;
-		const char *pchBinding = engine->Key_LookupBindingEx( szToken, nSlot, iTokenBindingCount, iAllowJoystick );
+		const char *pchBinding = engine->Key_LookupBindingEx( szToken, nSlot, iTokenBindingCount, (BindingLookupOption_t)iAllowJoystick );
 
 		if ( !pchBinding && iAllowJoystick == 1 )
 		{
@@ -368,7 +368,7 @@ void CLocatorTarget::SetBinding( const char *pszBinding )
 			// they'll realize that only a keyboard key is bound and fix it.
 			// -Jeep
 			iAllowJoystick = -1;
-			pchBinding = engine->Key_LookupBindingEx( szToken, nSlot, iTokenBindingCount, iAllowJoystick );
+			pchBinding = engine->Key_LookupBindingEx( szToken, nSlot, iTokenBindingCount, (BindingLookupOption_t)iAllowJoystick );
 		}
 
 		while ( m_iBindingChoicesCount < MAX_LOCATOR_BINDINGS_SHOWN && pchBinding )
@@ -377,7 +377,7 @@ void CLocatorTarget::SetBinding( const char *pszBinding )
 			++m_iBindingChoicesCount;
 			++iTokenBindingCount;
 
-			pchBinding = engine->Key_LookupBindingEx( szToken, nSlot, iTokenBindingCount, iAllowJoystick );
+			pchBinding = engine->Key_LookupBindingEx( szToken, nSlot, iTokenBindingCount, (BindingLookupOption_t)iAllowJoystick );
 		}
 
 		pchToken = nexttoken( szToken, pchToken, ';' );

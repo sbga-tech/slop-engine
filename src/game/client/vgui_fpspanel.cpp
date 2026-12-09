@@ -1,4 +1,4 @@
-//========= Copyright  1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -6,90 +6,24 @@
 
 #include "cbase.h"
 #include "ifpspanel.h"
-#include <vgui_controls/Panel.h>
+#include <vgui_controls/panel.h>
 #include "view.h"
-#include <vgui/IVGui.h>
-#include "VGuiMatSurface/IMatSystemSurface.h"
-#include <vgui_controls/Controls.h>
-#include <vgui/ISurface.h>
-#include <vgui/IScheme.h>
-#include <vgui/IPanel.h>
+#include <vgui/ivgui.h>
+#include "vguimatsurface/imatsystemsurface.h"
+#include <vgui_controls/controls.h>
+#include <vgui/isurface.h>
+#include <vgui/ischeme.h>
+#include <vgui/ipanel.h>
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "filesystem.h"
-#include "steam/steam_api.h"
 #include "../common/xbox/xboxstubs.h"
-#include "engineinterface.h"
-#include "tier0/perfstats.h"
-#include "tier0/cpumonitoring.h"
-#ifdef PORTAL
-#include "c_prop_portal.h"
-#include "iextpropportallocator.h"
-#include "matchmaking/imatchframework.h"
-#endif
+#include "utlmovingaverage.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-static ConVar cl_showfps( "cl_showfps", "0", FCVAR_RELEASE, "Draw fps meter (1 = fps, 2 = smooth, 3 = server, 4 = Show+LogToFile, 5 = Thread and wait times +10 = detailed )" );
+static ConVar cl_showfps( "cl_showfps", "0", FCVAR_RELEASE, "Draw fps meter at top of screen (1 = fps, 2 = smooth fps, 3 = server MS, 4 = Show FPS and Log to file )" );
 static ConVar cl_showpos( "cl_showpos", "0", FCVAR_RELEASE, "Draw current position at top of screen" );
-static ConVar cl_showbattery( "cl_showbattery", "0", 0, "Draw current battery level at top of screen when on battery power" );
-static ConVar cl_showfps5_disp_time( "cl_showfps5_disp_time", "1.0", 0, "Time interval (s) at which thread and wait times are sampled and display is updated" );
-static ConVar cl_showfps5_btlneck_disp_time( "cl_showfps5_btlneck_disp_time", "5.0", 0, "Time interval (s) for which main/render/gpu bottleneck times are displayed" );
-
-extern unsigned int g_nNumBonesSetupBlendingRulesOnly;
-extern unsigned int g_nNumBonesSetupAll;
-ConVar cl_countbones( "cl_countbones", "0", FCVAR_CHEAT, "" );
-
-#ifdef _GAMECONSOLE
-static ConVar cl_showlowmemory( "cl_showlowmemory", "0", FCVAR_CHEAT, "Set to N to display a warning message if we have less than N MB of free memory (0 disables)." );
-#endif
-
-struct PerfStatRecord
-{
-	float m_lastUpdateTime;
-	int	  m_fps;
-	float m_mainThreadTime;
-	float m_mainThreadWaitTime;
-	float m_renderThreadTime;
-	float m_renderThreadWaitTime;
-};
-
-template < int kNumSamples >
-class FpsSpikesTracker_t
-{
-public:
-	ApplicationPerformanceCountersInfo_t m_Samples[kNumSamples];
-	ApplicationPerformanceCountersInfo_t m_min, m_max, m_avg, m_cur;
-	int m_nSampleIdx;
-
-	void AddSample( const ApplicationPerformanceCountersInfo_t& x )
-	{
-		m_Samples[ m_nSampleIdx ] = m_cur = x;
-		m_nSampleIdx = ( m_nSampleIdx + 1 ) % kNumSamples;
-		RecomputeData();
-	}
-
-	void RecomputeField( float ApplicationPerformanceCountersInfo_t::*pfl, ApplicationPerformanceCountersInfo_t const &x )
-	{
-		m_min.*pfl = MIN( m_min.*pfl, x.*pfl );
-		m_max.*pfl = MAX( m_max.*pfl, x.*pfl );
-		m_avg.*pfl += x.*pfl / kNumSamples;
-	}
-
-	void RecomputeData()
-	{
-		V_memset( &m_avg, 0, sizeof( m_avg ) );
-		m_min = m_max = m_Samples[0];
-		for ( int k = 0; k < kNumSamples; ++ k )
-		{
-			RecomputeField( &ApplicationPerformanceCountersInfo_t::msMain, m_Samples[k] );
-			RecomputeField( &ApplicationPerformanceCountersInfo_t::msMST, m_Samples[k] );
-			RecomputeField( &ApplicationPerformanceCountersInfo_t::msGPU, m_Samples[k] );
-			RecomputeField( &ApplicationPerformanceCountersInfo_t::msFlip, m_Samples[k] );
-			RecomputeField( &ApplicationPerformanceCountersInfo_t::msTotal, m_Samples[k] );
-		}
-	}
-};
 
 extern bool g_bDisplayParticlePerformance;
 int GetParticlePerformance();
@@ -104,7 +38,7 @@ class CFPSPanel : public vgui::Panel
 	DECLARE_CLASS_SIMPLE( CFPSPanel, vgui::Panel );
 
 public:
-	explicit		CFPSPanel( vgui::VPANEL parent );
+	CFPSPanel( vgui::VPANEL parent );
 	virtual			~CFPSPanel( void );
 
 	virtual void	ApplySchemeSettings(vgui::IScheme *pScheme);
@@ -127,7 +61,9 @@ private:
 		m_high = -1;
 		m_low = -1;
 		memset( m_pServerTimes, 0, sizeof(m_pServerTimes) );
-		memset( m_perfStats, 0, sizeof( m_perfStats ) );
+		m_RealTimeMovingAverage60.Reset();
+		m_RealTimeMovingAverage240.Reset();
+		m_RealTimeMovingAverage1000.Reset();
 	}
 
 	enum { SERVER_TIME_HISTORY = 32 };
@@ -149,11 +85,12 @@ private:
 	int				m_nNumFramesTotal;
 	int				m_nNumFramesBucket[PERF_HISTOGRAM_BUCKET_SIZE];
 
-	int				m_BatteryPercent;
-	float			m_lastBatteryPercent;
-
-	PerfStatRecord	m_perfStats[4];
+	CUtlMovingAverage<60> m_RealTimeMovingAverage60;
+	CUtlMovingAverage<240> m_RealTimeMovingAverage240;
+	CUtlMovingAverage<1000> m_RealTimeMovingAverage1000;
 };
+
+#define FPS_PANEL_WIDTH 600
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -165,15 +102,13 @@ CFPSPanel::CFPSPanel( vgui::VPANEL parent ) : BaseClass( NULL, "CFPSPanel" )
 	m_nServerTimeIndex = 0;
 	SetParent( parent );
 	SetVisible( false );
-	SetCursor( 0 );
+	SetCursor( NULL );
 
 	SetFgColor( Color( 0, 0, 0, 255 ) );
 	SetPaintBackgroundEnabled( false );
 					    
 	m_hFont = 0;
 	m_nLinesNeeded = 5;		  
-	m_BatteryPercent = -1;
-	m_lastBatteryPercent = -1.0f;
 
 	ComputeSize();
 
@@ -184,6 +119,10 @@ CFPSPanel::CFPSPanel( vgui::VPANEL parent ) : BaseClass( NULL, "CFPSPanel" )
 	m_fhLog = FILESYSTEM_INVALID_HANDLE;
 	m_nNumFramesTotal = 0;
 	memset( m_nNumFramesBucket, 0, sizeof(m_nNumFramesBucket) );
+	
+	m_RealTimeMovingAverage60.Reset();
+	m_RealTimeMovingAverage240.Reset();
+	m_RealTimeMovingAverage1000.Reset();
 }
 
 //-----------------------------------------------------------------------------
@@ -212,24 +151,21 @@ void CFPSPanel::ComputeSize( void )
 
 	int x = 0;;
 	int y = 0;
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
 		x += XBOX_MINBORDERSAFE * wide;
 		y += XBOX_MINBORDERSAFE * tall;
 	}
 	SetPos( x, y );
-	SetSize(  wide, ( m_nLinesNeeded + 2 ) * vgui::surface()->GetFontTall( m_hFont ) + 4 );
+	SetSize( FPS_PANEL_WIDTH, ( m_nLinesNeeded + 2 ) * vgui::surface()->GetFontTall( m_hFont ) + 4 );
 }
 
 void CFPSPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
 {
 	BaseClass::ApplySchemeSettings(pScheme);
 
-#if defined( _GAMECONSOLE )
-	m_hFont = pScheme->GetFont( "CloseCaption_Normal" );
-#else
-	m_hFont = pScheme->GetFont( "MenuLarge" );
-#endif
+	// The "DefaultFixedOutline" font is too small and cuts off some chars (such as "f") for some reason.
+	m_hFont = pScheme->GetFont( "Default" );
 	Assert( m_hFont );
 
 	ComputeSize();
@@ -241,11 +177,7 @@ void CFPSPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
 //-----------------------------------------------------------------------------
 void CFPSPanel::OnTick( void )
 {
-	bool bVisible = ShouldDraw();
-	if ( IsVisible() != bVisible )
-	{
-		SetVisible( bVisible );
-	}
+	SetVisible( ShouldDraw() );
 }
 
 //-----------------------------------------------------------------------------
@@ -256,14 +188,8 @@ bool CFPSPanel::ShouldDraw( void )
 {
 	if ( g_bDisplayParticlePerformance )
 		return true;
-	if ( ( !cl_showfps.GetInt( ) || ( gpGlobals->absoluteframetime <= 0 ) ) && !cl_showpos.GetInt( ) 
-#ifdef CSTRIKE15		 
-		 && !cl_countbones.GetBool()
-#endif
-#ifdef _GAMECONSOLE
-		&& !cl_showlowmemory.GetInt()
-#endif
-	)
+	if ( ( !cl_showfps.GetInt() || ( gpGlobals->absoluteframetime <= 0 ) ) &&
+		 ( !cl_showpos.GetInt() ) )
 	{
 		m_bLastDraw = false;
 		return false;
@@ -286,11 +212,11 @@ void GetFPSColor( int nFps, unsigned char ucColor[3] )
 
 	int nFPSThreshold1 = 20;
 	int nFPSThreshold2 = 15;
-
-	if ( IsPC() )
+	
+	if ( IsPC() && g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 95 )
 	{
 		nFPSThreshold1 = 60;
-		nFPSThreshold2 = 30;
+		nFPSThreshold2 = 50;
 	}
 	else
 	{
@@ -301,42 +227,19 @@ void GetFPSColor( int nFps, unsigned char ucColor[3] )
 		}
 		else
 		{
-			nFPSThreshold1 = 59; //30; 29 shows up commonly when testing on the 360
-			nFPSThreshold2 = 29;
+			nFPSThreshold1 = 29; //30; 29 shows up commonly when testing on the 360
+			nFPSThreshold2 = 20;
 		}
 	}
 
 	if ( nFps >= nFPSThreshold1 )
 	{
-		ucColor[0] = 10; 
-		ucColor[1] = 200;
+		ucColor[0] = 0; 
+		ucColor[1] = 255;
 	}
 	else if ( nFps >= nFPSThreshold2 )
 	{
-		ucColor[0] = 220;
-		ucColor[1] = 220;
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Set the color appropriately based on the CPU's frequency percentage
-//-----------------------------------------------------------------------------
-void GetCPUColor( float cpuPercentage, unsigned char ucColor[3] )
-{
-	// These colors are for poor CPU performance
-	ucColor[0] = 255; ucColor[1] = 0; ucColor[2] = 0;
-
-	if ( cpuPercentage >= kCPUMonitoringWarning1 )
-	{
-		// Excellent CPU performance
-		ucColor[0] = 10; 
-		ucColor[1] = 200;
-	}
-	else if ( cpuPercentage >= kCPUMonitoringWarning2 )
-	{
-		// Medium CPU performance
-		ucColor[0] = 220;
-		ucColor[1] = 220;
+		ucColor[1] = 255;
 	}
 }
 
@@ -346,7 +249,7 @@ void GetCPUColor( float cpuPercentage, unsigned char ucColor[3] )
 //-----------------------------------------------------------------------------
 void CFPSPanel::Paint() 
 {
-	int i = 0;
+	int l = 6;
 	int x = 2;
 
 	int lineHeight = vgui::surface()->GetFontTall( m_hFont ) + 1;
@@ -358,28 +261,20 @@ void CFPSPanel::Paint()
 		{
 			unsigned char ucColor[3]={ 0,255,0 };
 			g_pMatSystemSurface->DrawColoredText(
-				m_hFont, x, 42,
+				m_hFont, x, 75 + l * lineHeight,
 				ucColor[0], ucColor[1], ucColor[2],
 				255, "Particle Performance Metric : %d", (nPerf+50)/100 );
 		}
 	}
+	
 	float realFrameTime = gpGlobals->realtime - m_lastRealTime;
+	m_RealTimeMovingAverage60.PushValue( realFrameTime );
+	m_RealTimeMovingAverage240.PushValue( realFrameTime );
+	m_RealTimeMovingAverage1000.PushValue( realFrameTime );
+	
+	int nFPSMode = cl_showfps.GetInt();
 
-	int nFPSMode = cl_showfps.GetInt()%10;
-
-	ApplicationPerformanceCountersInfo_t apci = { 0, 0, 0, 0, 0 };
-	ApplicationInstantCountersInfo_t aici = { 0, 0 };
-	uint32 uiAPCI = 0;
-	if ( cl_showfps.GetInt() >= 10 )
-	{
-		uiAPCI = g_pMaterialSystem->GetFrameTimestamps( apci, aici );
-	}
-
-
-	apci.msFlip = realFrameTime * 1000.0f;
-
-
-	if ( nFPSMode == 3 && (!uiAPCI))
+	if ( nFPSMode == 3 )
 	{
 		float flServerTime = engine->GetServerSimulationFrameTime();
 		if ( flServerTime != 0.0f )
@@ -392,12 +287,12 @@ void CFPSPanel::Paint()
 
 		float flTotalTime = 0.0f;
 		float flPeakTime = 0.0f;
-		for ( int j = 0; j < SERVER_TIME_HISTORY; ++j )
+		for ( int i = 0; i < SERVER_TIME_HISTORY; ++i )
 		{
-			flTotalTime += m_pServerTimes[j];
-			if ( flPeakTime < m_pServerTimes[j] )
+			flTotalTime += m_pServerTimes[i];
+			if ( flPeakTime < m_pServerTimes[i] )
 			{
-				flPeakTime = m_pServerTimes[j];
+				flPeakTime = m_pServerTimes[i];
 			}
 		}
 		flTotalTime /= SERVER_TIME_HISTORY;
@@ -405,8 +300,9 @@ void CFPSPanel::Paint()
 		unsigned char ucColor[3];
 		int nFps = static_cast<int>( 1.0f / ( flServerTime * 0.001f ) );
 		GetFPSColor( nFps, ucColor );
-		g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2, ucColor[0], ucColor[1], ucColor[2], 255, 
+		g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + l * lineHeight, ucColor[0], ucColor[1], ucColor[2], 255, 
 			"server %5.1f ms curr, %5.1f ave, %5.1f peak", flServerTime, flTotalTime, flPeakTime );
+		l++;
 	}
 	else if ( nFPSMode == 4 && m_lastRealTime > 0.0f && realFrameTime > 0.0f && engine->IsInGame() )
 	{
@@ -452,8 +348,9 @@ void CFPSPanel::Paint()
 
 		unsigned char ucColor[3];
 		GetFPSColor( nAvgFps, ucColor );
-		g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2, ucColor[0], ucColor[1], ucColor[2], 255, 
+		g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + l * lineHeight, ucColor[0], ucColor[1], ucColor[2], 255, 
 			"Avg FPS %3i, Frame MS %5.1f, Frame Server MS %5.1f", nAvgFps, flFrameMS, flServerTime );
+		l++;
 
 		if ( m_fhLog == FILESYSTEM_INVALID_HANDLE )
 		{
@@ -467,9 +364,8 @@ void CFPSPanel::Paint()
 
 		if ( ( m_tLogTimer.NextEvent( flCurTime ) && nFrameFps < 28.0f ) || nFrameFps < 15.0f )
 		{
-			// We always print data for two players so make sure the array always has room for at least two players.
-			Vector vecOrigin[MAX_SPLITSCREEN_PLAYERS > 2 ? MAX_SPLITSCREEN_PLAYERS : 2] = {};
-			QAngle angles[MAX_SPLITSCREEN_PLAYERS > 2 ? MAX_SPLITSCREEN_PLAYERS : 2] = {};
+			Vector vecOrigin[MAX_SPLITSCREEN_PLAYERS];
+			QAngle angles[MAX_SPLITSCREEN_PLAYERS];
 			FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
 			{
 				vecOrigin[hh] = MainViewOrigin(hh);
@@ -484,167 +380,36 @@ void CFPSPanel::Paint()
 				}
 			}
 
-			char outputString[256];
-			Q_snprintf( outputString, 256, "%5.1f,setpos %0.2f %0.2f %0.2f ; setang %0.2f %0.2f %0.2f,setpos %0.2f %0.2f %0.2f ; setang %0.2f %0.2f %0.2f,%3i,%3i,%4.1f,%4.1f,%5.1f\n", 
-				gpGlobals->curtime,vecOrigin[0].x, vecOrigin[0].y, vecOrigin[0].z, angles[0].x, angles[0].y, angles[0].z, 
-				vecOrigin[1].x, vecOrigin[1].y, vecOrigin[1].z, angles[1].x, angles[1].y, angles[1].z, nAvgFps, 
-				nFrameFps, flAverageMS, flFrameMS, flServerTime );
-
 			if ( m_fhLog != FILESYSTEM_INVALID_HANDLE )
 			{
-				g_pFullFileSystem->FPrintf( m_fhLog, "%s", outputString );
+				// The snprintf code assumes at least two players.
+				// Only compile it in this case to avoid warnings.
+#if MAX_SPLITSCREEN_PLAYERS >= 2
+				if ( MAX_SPLITSCREEN_PLAYERS >= 2 )
+				{
+					char outputString[256];
+					Q_snprintf( outputString, ARRAYSIZE(outputString), "%5.1f,setpos %0.2f %0.2f %0.2f ; setang %0.2f %0.2f %0.2f,setpos %0.2f %0.2f %0.2f ; setang %0.2f %0.2f %0.2f,%3i,%3i,%4.1f,%4.1f,%5.1f\n", 
+						gpGlobals->curtime,vecOrigin[0].x, vecOrigin[0].y, vecOrigin[0].z, angles[0].x, angles[0].y, angles[0].z, 
+						vecOrigin[1].x, vecOrigin[1].y, vecOrigin[1].z, angles[1].x, angles[1].y, angles[1].z, nAvgFps, 
+						nFrameFps, flAverageMS, flFrameMS, flServerTime );
+
+					g_pFullFileSystem->FPrintf( m_fhLog, "%s", outputString );
+				}
+#else
+				(void)flAverageMS;
+#endif
 			}
 		}
 
-	}
-	else if ( uiAPCI )
-	{
-		// Do not render old cl_showfps 2 if there's detailed perf information
-		-- i;
 	}
 	else if ( nFPSMode && realFrameTime > 0.0 )
 	{
-		if ( nFPSMode == 5 )
-		{
-			// Note trailing spaces unequal due to non-proportional font
-			char *perfStatTitle[4] = 
-			{
-				"Current ",
-				"Main   ",
-				"Render ",
-				"GPU	   "
-			};
-
-			static Color perfStatClr[4];
-			Color red( 255, 0, 0, 255 );
-			Color blue( 0, 0, 255, 255 );
-			Color black(0, 0, 0, 255 );
-
-			float dt = gpGlobals->realtime - m_perfStats[0].m_lastUpdateTime;
-			float eps = 0.015;	// ms
-
-			if ( dt >= cl_showfps5_disp_time.GetFloat() )
-			{
-				m_perfStats[0].m_lastUpdateTime = gpGlobals->realtime;
-
-				m_perfStats[0].m_mainThreadTime			=	g_PerfStats.m_Slots[PERF_STATS_SLOT_MAINTHREAD].m_PrevFrameTime.GetMillisecondsF();
-				m_perfStats[0].m_mainThreadWaitTime		=	g_PerfStats.m_Slots[PERF_STATS_SLOT_END_FRAME].m_PrevFrameTime.GetMillisecondsF();
-				m_perfStats[0].m_renderThreadTime		=	g_PerfStats.m_Slots[PERF_STATS_SLOT_RENDERTHREAD].m_PrevFrameTime.GetMillisecondsF();
-				m_perfStats[0].m_renderThreadWaitTime	= 	g_PerfStats.m_Slots[PERF_STATS_SLOT_FORCE_HARDWARE_SYNC].m_PrevFrameTime.GetMillisecondsF();
-
-				if ( m_perfStats[0].m_mainThreadWaitTime < eps )
-				{
-					 // Main thread didn't wait; it's the bottleneck.
-					if ( m_perfStats[1].m_mainThreadTime < m_perfStats[0].m_mainThreadTime)
-					{
-						m_perfStats[1] = m_perfStats[0];
-					}
-				}
-				else if ( m_perfStats[0].m_renderThreadWaitTime < eps )
-				{
-					// Main thread waited, but render thread didn't. Render thread is the bottleneck.
-					if ( m_perfStats[2].m_renderThreadTime < m_perfStats[0].m_renderThreadTime )
-					{
-						m_perfStats[2] = m_perfStats[0];
-					}
-				}
-				else
-				{
-					// Neither main nor render threads waited. GPU is the bottleneck.
-					if ( m_perfStats[3].m_renderThreadWaitTime < m_perfStats[0].m_renderThreadWaitTime )
-					{
-						m_perfStats[3] = m_perfStats[0];
-					}
-				}
-
-				// Determine perf stat clrs
-				perfStatClr[0] = black;
-				if ( m_perfStats[1].m_lastUpdateTime > m_perfStats[2].m_lastUpdateTime )
-				{
-					if ( m_perfStats[1].m_lastUpdateTime > m_perfStats[3].m_lastUpdateTime )
-					{
-						perfStatClr[1] = red;
-						perfStatClr[2] = blue;
-						perfStatClr[3] = blue;
-					}
-					else
-					{
-						perfStatClr[3] = red;
-						perfStatClr[1] = blue;
-						perfStatClr[2] = blue;
-					}
-				}
-				else
-				{
-					perfStatClr[1] = blue;
-
-					if ( m_perfStats[3].m_lastUpdateTime > m_perfStats[2].m_lastUpdateTime )
-					{
-						perfStatClr[3] = red;
-						perfStatClr[2] = blue;
-					}
-					else
-					{
-						perfStatClr[2] = red;
-						perfStatClr[3] = blue;
-					}
-				}
-			}
-
-			// Reset bottlenecks if time is up
-			for ( int j = 1; j < 4; j ++)
-			{
-				dt = gpGlobals->realtime - m_perfStats[j].m_lastUpdateTime;
-				if ( dt >= cl_showfps5_btlneck_disp_time.GetFloat() )
-				{
-					memset( &m_perfStats[j], 0, sizeof(m_perfStats[j]) );
-				}
-			}
-
-			int iy = 2;
-
-			g_pMatSystemSurface->DisableClipping( true );
-		
-			for ( int j = 0; j < 4; j++)
-			{
-				int fps = 0;
-				if ( m_perfStats[j].m_mainThreadTime > 0.0f )
-				{
-					fps = (int)(1000.0f / m_perfStats[j].m_mainThreadTime);
-				}
-
-				char buff[256];
-				Q_snprintf( buff, 256, "%s: Main total: %6.2f (%6.2f in EndFrame), Rdr total: %6.2f (%6.2f in ForceHardwareSync) (%3d fps) ", 
-					perfStatTitle[j],
-					m_perfStats[j].m_mainThreadTime, m_perfStats[j].m_mainThreadWaitTime,
-					m_perfStats[j].m_renderThreadTime, m_perfStats[j].m_renderThreadWaitTime, fps );
-
-				int len = g_pMatSystemSurface->DrawTextLen( m_hFont, buff );
-				int ht = 15;
-
-				g_pMatSystemSurface->DrawSetColor(0xff, 0xff, 0xff, 192 );
-				g_pMatSystemSurface->DrawFilledRect( x, iy, x + len, iy + ht );
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, iy, perfStatClr[j].r(), perfStatClr[j].g(), perfStatClr[j].b(), perfStatClr[j].a(), buff );
-
-				iy += ht;
-
-				if ( j == 0 )
-				{
-					g_pMatSystemSurface->DrawSetColor(0xff, 0xff, 0xff, 192 );
-					g_pMatSystemSurface->DrawFilledRect( x, iy, x + len, iy + ht );
-					g_pMatSystemSurface->DrawColoredText( m_hFont, x, iy, 0, 0, 0, 0xFF, 
-						"Recent threads/GPU bottleneck history:");
-
-					iy += ht;
-				}
-			}
-
-			g_pMatSystemSurface->DisableClipping( false );
-		}
-		else if ( m_lastRealTime != -1.0f )
+		if ( m_lastRealTime != -1.0f )
 		{
 			int nFps = -1;
 			unsigned char ucColor[3];
+			GetFPSColor( nFps, ucColor );
+
 			if ( nFPSMode == 2 )
 			{
 				const float NewWeight  = 0.1f;
@@ -667,7 +432,7 @@ void CFPSPanel::Paint()
 					m_AverageFPS *= ( 1.0f - NewWeight ) ;
 					m_AverageFPS += ( ( NewFrame ) * NewWeight );
 				}
-
+			
 				int NewFrameInt = (int)NewFrame;
 				if( NewFrameInt < m_low ) m_low = NewFrameInt;
 				if( NewFrameInt > m_high ) m_high = NewFrameInt;	
@@ -675,8 +440,8 @@ void CFPSPanel::Paint()
 				nFps = static_cast<int>( m_AverageFPS );
 				float averageMS = 1000.0f / m_AverageFPS;
 				float frameMS = realFrameTime * 1000.0f;
-				GetFPSColor( nFps, ucColor );
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2, ucColor[0], ucColor[1], ucColor[2], 255, "%3i fps (%3i, %3i) smth:%4.1f ms frm:%4.1f ms on %s", nFps, m_low, m_high, averageMS, frameMS, engine->GetLevelName() );
+				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + l * lineHeight, ucColor[0], ucColor[1], ucColor[2], 255, "%3i fps (%3i, %3i) smth:%4.1f ms frm:%4.1f ms on %s frames: %u", nFps, m_low, m_high, averageMS, frameMS, engine->GetLevelName() );
+				l++;
 			}
 			else
 			{
@@ -689,18 +454,28 @@ void CFPSPanel::Paint()
 					flFps = ceil( flFps );
 				}
 				nFps = static_cast<int>( flFps );
-				GetFPSColor( nFps, ucColor );
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2, ucColor[0], ucColor[1], ucColor[2], 255, "%3i fps on %s", nFps, engine->GetLevelName() );
+				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + l * lineHeight, ucColor[0], ucColor[1], ucColor[2], 255, "%3i fps on %s", nFps, engine->GetLevelName() );
+				l++;
 			}
 
-			const CPUFrequencyResults frequency = GetCPUFrequencyResults();
-			double currentTime = Plat_FloatTime();
-			const double displayTime = 5.0f; // Display frequency results for this long.
-			if ( frequency.m_GHz > 0 && frequency.m_timeStamp + displayTime > currentTime )
+			if ( nFPSMode >= 2 )
 			{
-				// Optionally print out the CPU frequency monitoring data.
-				GetCPUColor( frequency.m_percentage, ucColor );
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, lineHeight + 2, ucColor[0], ucColor[1], ucColor[2], 255, "CPU frequency percent: %3.1f%%   Min percent: %3.1f%%", frequency.m_percentage, frequency.m_lowestPercentage );
+				float flAve, flAbsRange, flMinTime, flMaxTime;
+			
+				m_RealTimeMovingAverage60.GetAverageAndAbsRange( &flAve, &flAbsRange, &flMinTime, &flMaxTime );
+				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + lineHeight*l, ucColor[0], ucColor[1], ucColor[2], 255, "60 frames: %3.1f fps, avg time:%3.2fms abs_range:%3.2fms, min_time:%3.2fms, max_time:%3.2fms", 
+					flAve ? 1.0f / flAve : 0.0f, flAve * 1000.0f, flAbsRange * 1000.0f, flMinTime * 1000.0f, flMaxTime * 1000.0f );
+				l++;
+							
+				m_RealTimeMovingAverage240.GetAverageAndAbsRange( &flAve, &flAbsRange, &flMinTime, &flMaxTime );
+				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + lineHeight*l, ucColor[0], ucColor[1], ucColor[2], 255, "240 frames: %3.1f fps, avg time:%3.2fms, abs_range:%3.2fms, min_time:%3.2fms, max_time:%3.2fms", 
+					flAve ? 1.0f / flAve : 0.0f, flAve * 1000.0f, flAbsRange * 1000.0f, flMinTime * 1000.0f, flMaxTime * 1000.0f );
+				l++;
+
+				flAve = m_RealTimeMovingAverage1000.GetAverage();
+				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + lineHeight*l, ucColor[0], ucColor[1], ucColor[2], 255, "1000 frames: %3.1f fps, avg time:%3.2fms, total frames: %u", 
+					flAve ? 1.0f / flAve : 0.0f, flAve * 1000.0f, m_RealTimeMovingAverage1000.GetTotalValuesPushed() );
+				l++;
 			}
 		}
 	}
@@ -710,73 +485,6 @@ void CFPSPanel::Paint()
 	}
 
 	m_lastRealTime = gpGlobals->realtime;
-
-	if ( uiAPCI )
-	{
-		static FpsSpikesTracker_t<100> s_tracker;
-		s_tracker.AddSample( apci );
-
-		struct FpsDetail_t { char *sz; float fl; };
-		static ConVarRef mat_queue_mode( "mat_queue_mode" );
-		static ConVarRef mat_vsync( "mat_vsync" );
-		int nMSTmode = mat_queue_mode.GetInt();
-		char *szMSTname = ( char * )( (nMSTmode == 2) ? "QMS2" : ( (nMSTmode == 1) ? "QMS1" : ( ( nMSTmode == -1 ) ? "QMS-" : "QMS0" ) ) );
-		char *szFlipName = ( char * ) ( mat_vsync.GetBool() ? "TOTAL" : "TOTAL" );
-		FpsDetail_t arrGrid[6][5] = {
-			{ { "PERF/ms",0 },		{ "MAX",0 },					{ "AVG",0 },					{ "MIN",0 },					{ "CUR",0 } },
-			{ { "MAIN",0 },			{ 0,s_tracker.m_max.msMain },	{ 0,s_tracker.m_avg.msMain },	{ 0,s_tracker.m_min.msMain },	{ 0,s_tracker.m_cur.msMain } },
-			{ { szMSTname,0 },		{ 0,s_tracker.m_max.msMST },	{ 0,s_tracker.m_avg.msMST },	{ 0,s_tracker.m_min.msMST },	{ 0,s_tracker.m_cur.msMST } },
-			{ { "GPU",0 },			{ 0,s_tracker.m_max.msGPU },	{ 0,s_tracker.m_avg.msGPU },	{ 0,s_tracker.m_min.msGPU },	{ 0,s_tracker.m_cur.msGPU } },
-			{ { szFlipName,0 },		{ 0,s_tracker.m_max.msFlip },	{ 0,s_tracker.m_avg.msFlip },	{ 0,s_tracker.m_min.msFlip },	{ 0,s_tracker.m_cur.msFlip } },
-			{ { "TOTAL",0 },		{ 0,s_tracker.m_max.msTotal },	{ 0,s_tracker.m_avg.msTotal },	{ 0,s_tracker.m_min.msTotal },	{ 0,s_tracker.m_cur.msTotal } }
-		};
-		int numRowsToDisplay = ( cl_showfps.GetInt() >= 20 ? 6 : 5 );
-		if (IsPS3() || IsX360() )
-		{
-			if(cl_showfps.GetInt() > 100) 
-			{
-				numRowsToDisplay = 2;
-				
-				int32 row = cl_showfps.GetInt() - 100;
-				row = MAX(row,1);
-				row = MIN(row,3);
-
-				V_memcpy(arrGrid[1], arrGrid[row], sizeof(arrGrid[1]));
-			}
-		}
-
-		for ( int iRow = 0; iRow < numRowsToDisplay; ++ iRow )
-		{
-			if ( iRow == 2 && !nMSTmode )
-				continue;
-			i++;
-			for ( int iCol = 0; iCol < 5; ++ iCol )
-			{
-				unsigned char ucColor[3] = { 255, 255, 255 };
-				if ( !arrGrid[iRow][iCol].sz ) GetFPSColor( ( arrGrid[iRow][iCol].fl > 0.1 ) ? ( 1000.0f / arrGrid[iRow][iCol].fl ) : 1000, ucColor );
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x + iCol*lineHeight*6, 2 + i * lineHeight, 
-					ucColor[0], ucColor[1], ucColor[2], 255, 
-					arrGrid[iRow][iCol].sz ? arrGrid[iRow][iCol].sz : (char*)"%0.2f", 
-					arrGrid[iRow][iCol].fl );
-			}
-			if ( iRow == 0 )
-			{
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x + 5*lineHeight*6, 2 + i * lineHeight, 
-					255, 255, 255, 255, 
-					"%s @ %dfps", 
-					engine->GetLevelNameShort(),
-					( s_tracker.m_avg.msFlip > 0.1 ) ? int( ( 1000.0f / s_tracker.m_avg.msFlip ) + 0.2 ) : 1000 );
-			}
-		}
-
-		i++;
-	}
-	if( aici.m_nDeferredWordsAllocated )
-	{
-		g_pMatSystemSurface->DrawColoredText( m_hFont, x + 6*lineHeight*6, 2 + 2 * lineHeight, 255, 255, 255, 255,
-			"defer %u kB", ( aici.m_nDeferredWordsAllocated + 255 ) / 256 );
-	}
-	
 
 	int nShowPosMode = cl_showpos.GetInt();
 	if ( nShowPosMode > 0 )
@@ -795,14 +503,6 @@ void CFPSPanel::Paint()
 				Q_strncpy( szName, pPlayer->GetPlayerName(), sizeof( szName ) );
 				vel = pPlayer->GetLocalVelocity();
 			}
-			if ( !engine->IsConnected() )
-			{
-				V_sprintf_safe( szName, "unconnected" );
-			}
-			else if ( engine->GetDemoPlaybackParameters() && engine->GetDemoPlaybackParameters()->m_bAnonymousPlayerIdentity )
-			{
-				V_sprintf_safe( szName, "unknown" );
-			}
 
 			if ( nShowPosMode == 2 && pPlayer )
 			{
@@ -810,149 +510,36 @@ void CFPSPanel::Paint()
 				angles = pPlayer->GetAbsAngles();
 			}
 
-			if ( uiAPCI )
-			{
-				i++;
+			l++;
 
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2+ i * lineHeight, 
-					255, 255, 255, 255, 
-					"pos:  %.02f %.02f %.02f   (%s)", 
-					vecOrigin.x, vecOrigin.y, vecOrigin.z, szName );
-				i++;
+			g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + l * lineHeight, 
+													255, 255, 255, 255, 
+													"name: %s", szName );
 
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * lineHeight, 
-					255, 255, 255, 255, 
-					"ang:  %.02f %.02f %.02f   (vel:  %.2f)", 
-					angles.x, angles.y, angles.z, vel.Length2D() );
-			}
-			else
-			{
-				i++;
+			l++;
 
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * lineHeight, 
-														255, 255, 255, 255, 
-														"name: %s", szName );
-				i++;
+			g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2+ l * lineHeight, 
+												  255, 255, 255, 255, 
+												  "pos:  %.02f %.02f %.02f", 
+												  vecOrigin.x, vecOrigin.y, vecOrigin.z );
+			l++;
 
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2+ i * lineHeight, 
-													  255, 255, 255, 255, 
-													  "pos:  %.02f %.02f %.02f", 
-													  vecOrigin.x, vecOrigin.y, vecOrigin.z );
-				i++;
+			g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + l * lineHeight, 
+												  255, 255, 255, 255, 
+												  "ang:  %.02f %.02f %.02f", 
+												  angles.x, angles.y, angles.z );
+			l++;
 
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * lineHeight, 
-													  255, 255, 255, 255, 
-													  "ang:  %.02f %.02f %.02f", 
-													  angles.x, angles.y, angles.z );
-				i++;
-
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * lineHeight, 
-													  255, 255, 255, 255, 
-													  "vel:  %.2f", 
-													  vel.Length2D() );
-			}
-		}
-		#ifdef PORTAL
-		if ( uiAPCI )
-		{
-			static IPortalServerDllPropPortalLocator *s_pPortalLocator;
-			if ( !s_pPortalLocator )
-			{
-				if ( g_pMatchFramework )
-				{
-					s_pPortalLocator = ( IPortalServerDllPropPortalLocator * )
-						g_pMatchFramework->GetMatchExtensions()->GetRegisteredExtensionInterface( IEXTPROPPORTALLOCATOR_INTERFACE_NAME );
-				}
-			}
-			if ( s_pPortalLocator )
-			{
-				CUtlVector < IPortalServerDllPropPortalLocator::PortalInfo_t > arrPortals;
-				arrPortals.EnsureCapacity( 4 );
-				s_pPortalLocator->LocateAllPortals( arrPortals );
-
-				i++;
-				for ( int j = 0; j < arrPortals.Count(); ++ j )
-				{
-					IPortalServerDllPropPortalLocator::PortalInfo_t const &pi = arrPortals[j];
-					i++;
-					g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * lineHeight, 
-						255, 255, 255, 255, 
-						"P %d %d %.02f %.02f %.02f %.02f %.02f %.02f", 
-						pi.iLinkageGroupId, pi.nPortal,
-						pi.vecOrigin.x, pi.vecOrigin.y, pi.vecOrigin.z,
-						pi.vecAngle.x, pi.vecAngle.y, pi.vecAngle.z
-						);
-				}
-			}
-		}
-		#endif
-	}
-
-#ifdef CSTRIKE15
-
-	if ( cl_countbones.GetBool() )
-	{
-		i++;
-		g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * lineHeight,
-				255, 255, 255, 255,
-				"All computed bones:  %i",
-				g_nNumBonesSetupAll );
-		i++;
-		g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * lineHeight,
-				255, 255, 255, 255,
-				"Blending rules only:  %i",
-				g_nNumBonesSetupBlendingRulesOnly );
-		
-	}
-
-#endif
-	
-	if ( cl_showbattery.GetInt() > 0 )
-	{
-		if ( steamapicontext && steamapicontext->SteamUtils() && 
-			( m_lastBatteryPercent == -1.0f || (gpGlobals->realtime - m_lastBatteryPercent) > 10.0f ) )
-		{
-			m_BatteryPercent = steamapicontext->SteamUtils()->GetCurrentBatteryPower();
-			m_lastBatteryPercent = gpGlobals->realtime;
-		}
-		
-		if ( m_BatteryPercent > 0 )
-		{
-			if ( m_BatteryPercent == 255 )
-			{
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * lineHeight, 
-													  255, 255, 255, 255,
-													  "battery: On AC" );
-			}
-			else
-			{
-				g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + i * lineHeight, 
-													  255, 255, 255, 255,
-													  "battery:  %d%%",
-													  m_BatteryPercent );	
-			}
+			g_pMatSystemSurface->DrawColoredText( m_hFont, x, 2 + l * lineHeight, 
+												  255, 255, 255, 255, 
+												  "vel:  %.2f", 
+												  vel.Length() );
 		}
 	}
 
-
-#ifdef _GAMECONSOLE
-	// Display a warning message if free memory dips below a certain threshold
-	size_t nUsedMem = 0, nFreeMem = 0, nMemoryThreshold = 1024*1024*cl_showlowmemory.GetInt();
-	if ( nMemoryThreshold )
+	if ( m_nLinesNeeded != l )
 	{
-		g_pMemAlloc->GlobalMemoryStatus( &nUsedMem, &nFreeMem );
-		if ( nFreeMem < nMemoryThreshold )
-		{
-			i += 2;
-			g_pMatSystemSurface->DrawColoredText(	m_hFont, x, 2 + i * lineHeight, 255, 150, 40, 255,
-													"WARNING: low memory! (%3.1fMB)  Report if seen at a test station...\n", nFreeMem/(float)(1024*1024) );
-		}
-	}
-#endif // _GAMECONSOLE
-
-	if ( m_nLinesNeeded != i )
-	{
-	    m_nLinesNeeded = i;
+	    m_nLinesNeeded = l;
 		ComputeSize();
 	}
 }
@@ -1003,6 +590,7 @@ public:
 		{
 			fpsPanel->SetParent( (vgui::Panel *)NULL );
 			delete fpsPanel;
+			fpsPanel = NULL;
 		}
 	}
 };
@@ -1086,7 +674,7 @@ CBlockingFileIOPanel::CBlockingFileIOPanel( vgui::VPANEL parent ) : BaseClass( N
 
 	int x = 2;
 	int y = 100;
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
 		x += XBOX_MAXBORDERSAFE * wide;
 		y += XBOX_MAXBORDERSAFE * tall;
@@ -1096,7 +684,7 @@ CBlockingFileIOPanel::CBlockingFileIOPanel( vgui::VPANEL parent ) : BaseClass( N
 	SetSize( IO_PANEL_WIDTH, 140 );
 
 	SetVisible( false );
-	SetCursor( 0 );
+	SetCursor( NULL );
 
 	SetFgColor( Color( 0, 0, 0, 255 ) );
 	SetPaintBackgroundEnabled( false );
@@ -1135,11 +723,7 @@ void CBlockingFileIOPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
 //-----------------------------------------------------------------------------
 void CBlockingFileIOPanel::OnTick( void )
 {
-	bool bVisible = ShouldDraw();
-	if ( IsVisible() != bVisible )
-	{
-		SetVisible( bVisible );
-	}
+	SetVisible( ShouldDraw() );
 }
 
 //-----------------------------------------------------------------------------
@@ -1421,6 +1005,7 @@ public:
 		{
 			ioPanel->SetParent( (vgui::Panel *)NULL );
 			delete ioPanel;
+			ioPanel = NULL;
 		}
 	}
 

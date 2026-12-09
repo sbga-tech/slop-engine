@@ -10,8 +10,6 @@
 #pragma once
 #endif
 
-#include "postprocess_shared.h"
-
 //=============================================================================
 //
 // Class Postprocess Controller:
@@ -29,8 +27,16 @@ public:
 
 	static C_PostProcessController* GetMasterController() { return ms_pMasterController; }
 
-	PostProcessParameters_t	m_PostProcessParameters;
-	
+	float m_fLocalContrastStrength;
+	float m_fLocalContrastEdgeStrength;
+	float m_fVignetteStart;
+	float m_fVignetteEnd;
+	float m_fVignetteBlurStrength;
+	float m_fFadeToBlackStrength;
+	float m_fGrainStrength;
+	float m_fTopVignetteStrength;	// the static vignette at the top of the screen
+	float m_fFadeTime;
+
 private:
 	bool m_bMaster;
 

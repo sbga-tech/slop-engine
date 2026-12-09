@@ -41,23 +41,18 @@ public:
 	float GetWaveHeight() const;
 	const char *GetDetailSpriteMaterial() const;
 
-	float GetLongest2DSide() const;
-	float GetShortest2DSide() const;
-
-	bool IsPointIn2DBounds( const Vector2D vecPt ) const;
-
-	void GetWorldBounds( Vector& vMin, Vector& vMax ) const;
-
-#ifdef PORTAL2
-	int GetMaxBlobCount() const { return m_nMaxBlobCount; }
-#endif
-
-	static C_World* GetWorldEntity();
+	const char *GetMusicPostFixString() const;
+	int GetStartMusicType( void );
 
 public:
 	enum
 	{
 		MAX_DETAIL_SPRITE_MATERIAL_NAME_LENGTH = 256,
+	};
+
+	enum
+	{
+		MAX_MUSIC_POSTFIX_STRING_LENGTH = 64,
 	};
 
 	float	m_flWaveHeight;
@@ -69,14 +64,14 @@ public:
 	float	m_flMinPropScreenSpaceWidth;
 	float	m_flMaxPropScreenSpaceWidth;
 	bool	m_bColdWorld;
+	bool	m_bShadowMapTransmitReady;
 	int		m_iTimeOfDay;
+	int		m_iStartMusicType;
 
 private:
+	void	RegisterSharedActivities( void );
 	char	m_iszDetailSpriteMaterial[MAX_DETAIL_SPRITE_MATERIAL_NAME_LENGTH];
-
-#ifdef PORTAL2
-	int		m_nMaxBlobCount;
-#endif
+	char	m_iszMusicPostFix[MAX_MUSIC_POSTFIX_STRING_LENGTH];
 };
 
 inline float C_World::GetWaveHeight() const
@@ -89,25 +84,13 @@ inline const char *C_World::GetDetailSpriteMaterial() const
 	return m_iszDetailSpriteMaterial;
 }
 
-inline float C_World::GetLongest2DSide() const
+inline const char *C_World::GetMusicPostFixString() const
 {
-	return MAX( m_WorldMaxs.x - m_WorldMins.x, m_WorldMaxs.y - m_WorldMins.y );
+	return m_iszMusicPostFix;
 }
-
-inline float C_World::GetShortest2DSide() const
+inline int C_World::GetStartMusicType( void )
 {
-	return MIN( m_WorldMaxs.x - m_WorldMins.x, m_WorldMaxs.y - m_WorldMins.y );
-}
-
-inline bool C_World::IsPointIn2DBounds( const Vector2D vecPt ) const
-{
-	return (vecPt.x >= m_WorldMins.x && vecPt.x <= m_WorldMaxs.x && vecPt.y >= m_WorldMins.y && vecPt.y <= m_WorldMaxs.y);
-}
-
-inline void C_World::GetWorldBounds( Vector& vecMins, Vector& vecMaxs ) const
-{
-	VectorCopy( m_WorldMins, vecMins );
-	VectorCopy( m_WorldMaxs, vecMaxs );
+	 return m_iStartMusicType;
 }
 
 void ClientWorldFactoryInit();

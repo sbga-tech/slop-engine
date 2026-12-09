@@ -11,7 +11,7 @@
 #pragma once
 #endif
 
-#include <vgui_controls/EditablePanel.h>
+#include <vgui_controls/editablepanel.h>
 #include "hudelement.h"
 
 using namespace vgui;
@@ -21,7 +21,7 @@ class CAchievementNotificationPanel : public CHudElement, public EditablePanel
 	DECLARE_CLASS_SIMPLE( CAchievementNotificationPanel, EditablePanel );
 
 public:
-	explicit CAchievementNotificationPanel( const char *pElementName );
+	CAchievementNotificationPanel( const char *pElementName );
 
 	virtual void	Init();
 	virtual void	ApplySchemeSettings( IScheme *scheme );

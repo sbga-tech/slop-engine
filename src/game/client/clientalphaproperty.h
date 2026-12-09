@@ -55,9 +55,6 @@ public:
 	bool IgnoresZBuffer( void ) const;
 
 private:
-	int ComputeRenderEffectBlend( int nRenderEffect ) const;
-
-private:
 	// NOTE: Be careful if you add data to this class.
 	// It needs to be no more than 32 bytes, which it is right now
 	// (remember the vtable adds 4 bytes). Try to restrict usage

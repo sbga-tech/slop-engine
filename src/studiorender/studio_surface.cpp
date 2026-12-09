@@ -1,5 +1,6 @@
 // Replays studio surface and projected-light passes through the public material context.
 #include "studio_surface.h"
+#include "../common/infectedwoundrenderdata.h"
 #include "../common/studio_draw_dx12.h"
 
 #include "materialsystem/imaterialsystemhardwareconfig.h"
@@ -516,6 +517,105 @@ IMaterial *SurfaceMaterial( IMatRenderContext &ctx, const CStudioPacket &draw, I
 	return pMaterial;
 }
 
+//-----------------------------------------------------------------------------
+// L4D2's per-instance infected cutouts
+//-----------------------------------------------------------------------------
+// L4D2's shaderapidx8 uploaded the packet carried in StudioArrayInstanceData_t as dedicated wound shader
+// constants. Our DX12 infected shaders build the same cutout frames from the $terrorwound*/$ellipsoid* material
+// parameters (infected_dx12.cpp, pbr_helper.cpp), so the packet becomes per-bind material state here. Materials
+// that were handed a packet are remembered so that the next unwounded instance of the same material gets the
+// neutral cutout values back instead of a stale one.
+namespace
+{
+enum WoundVar_t
+{
+	WOUND_ENABLED0, WOUND_ENABLED1,
+	WOUND_CENTER0, WOUND_CENTER1,
+	WOUND_LOOKAT0, WOUND_LOOKAT1,
+	WOUND_UP0, WOUND_UP1,
+	WOUND_SCALE0, WOUND_SCALE1,
+	WOUND_UVMAPPING0, WOUND_UVMAPPING1,
+	WOUND_UVSCALE0, WOUND_UVSCALE1,
+	WOUND_CULLTYPE,
+	WOUND_VAR_COUNT
+};
+
+const char *const s_pWoundVarNames[WOUND_VAR_COUNT] =
+{
+	"$terrorwoundenabled", "$terrorwoundenabled2",
+	"$ellipsoidcenter", "$ellipsoidcenter2",
+	"$ellipsoidlookat", "$ellipsoidlookat2",
+	"$ellipsoidup", "$ellipsoidup2",
+	"$ellipsoidscale", "$ellipsoidscale2",
+	"$terrorwounduvmapping", "$terrorwounduvmapping2",
+	"$terrorwounduvscale", "$terrorwounduvscale2",
+	"$ellipsoid2culltype",
+};
+
+CUtlVector<IMaterial *> s_WoundedMaterials;
+
+bool FindWoundVars( IMaterial &material, IMaterialVar **ppVars )
+{
+	for ( int i = 0; i < WOUND_VAR_COUNT; ++i )
+	{
+		bool bFound = false;
+		ppVars[i] = material.FindVar( s_pWoundVarNames[i], &bFound, false );
+		if ( !bFound )
+			return false;
+	}
+	return true;
+}
+
+void SetNeutralWoundVars( IMaterialVar **pVars )
+{
+	for ( int i = 0; i < 2; ++i )
+	{
+		pVars[WOUND_ENABLED0 + i]->SetIntValue( 0 );
+		pVars[WOUND_CENTER0 + i]->SetVecValue( 1000000.0f, 0.0f, 0.0f );
+		pVars[WOUND_LOOKAT0 + i]->SetVecValue( 1.0f, 0.0f, 0.0f );
+		pVars[WOUND_UP0 + i]->SetVecValue( 0.0f, 0.0f, 1.0f );
+		pVars[WOUND_SCALE0 + i]->SetVecValue( 10.0f, 10.0f, 10.0f );
+		pVars[WOUND_UVMAPPING0 + i]->SetVecValue( 1.0f, 1.0f, 0.0f, 0.0f );
+		pVars[WOUND_UVSCALE0 + i]->SetVecValue( 0.5f, 0.5f );
+	}
+	pVars[WOUND_CULLTYPE]->SetIntValue( 0 );
+}
+
+void ApplyWoundState( IMaterial &material, const InfectedWoundRenderData_t *pWound )
+{
+	const int nWounded = s_WoundedMaterials.Find( &material );
+	if ( !pWound )
+	{
+		if ( nWounded == s_WoundedMaterials.InvalidIndex() )
+			return;
+		s_WoundedMaterials.FastRemove( nWounded );
+		IMaterialVar *pVars[WOUND_VAR_COUNT];
+		if ( FindWoundVars( material, pVars ) )
+			SetNeutralWoundVars( pVars );
+		return;
+	}
+
+	IMaterialVar *pVars[WOUND_VAR_COUNT];
+	if ( !FindWoundVars( material, pVars ) )
+		return;
+	for ( int i = 0; i < 2; ++i )
+	{
+		pVars[WOUND_ENABLED0 + i]->SetIntValue( 1 );
+		pVars[WOUND_CENTER0 + i]->SetVecValue( pWound->m_ellipsoidCenter[i].Base(), 3 );
+		pVars[WOUND_LOOKAT0 + i]->SetVecValue( pWound->m_ellipsoidLookAt[i].Base(), 3 );
+		pVars[WOUND_UP0 + i]->SetVecValue( pWound->m_ellipsoidUp[i].Base(), 3 );
+		pVars[WOUND_SCALE0 + i]->SetVecValue( pWound->m_ellipsoidScale[i].Base(), 3 );
+		pVars[WOUND_UVMAPPING0 + i]->SetVecValue( pWound->m_ellipsoidUvScaleBias[i].Base(), 4 );
+		pVars[WOUND_UVSCALE0 + i]->SetVecValue( pWound->m_ellipsoidUvBiasPreClamp[i].Base(), 2 );
+	}
+	// L4D2 wrote the cull flag as the w component of the side-vector constant; the shaders negate the parameter,
+	// so pass the clean-cull flag through as is.
+	pVars[WOUND_CULLTYPE]->SetIntValue( pWound->m_bEllipsoid2IsCleanCull ? 1 : 0 );
+	if ( nWounded == s_WoundedMaterials.InvalidIndex() )
+		s_WoundedMaterials.AddToTail( &material );
+}
+} // namespace
+
 bool DrawSurfaceGroup( IMatRenderContext &ctx, const CStudioPacket &draw, const CPreparedStrip &strip,
     CStudioScratch &scratch, int group, int stripCount = 1 )
 {
@@ -534,7 +634,6 @@ bool DrawSurfaceGroup( IMatRenderContext &ctx, const CStudioPacket &draw, const 
 		DrawDepthGeometry( ctx, draw, strip, scratch, *pMaterial );
 		return false;
 	}
-
 	// An instance of an array draw carries its own baked lighting and local cubemap; a plain model draw
 	// leaves the caller's context state alone.
 	if ( draw.m_pLightingState )
@@ -552,6 +651,7 @@ bool DrawSurfaceGroup( IMatRenderContext &ctx, const CStudioPacket &draw, const 
 	if ( pMaterial == pOriginal && pMaterial != draw.m_State.m_pForcedMaterial &&
 	    !BindFaceMaterial( ctx, draw, strip, scratch, *pMaterial ) )
 		return false;
+	ApplyWoundState( *pMaterial, draw.m_pWound );
 	ctx.Bind( pMaterial, pProxyData );
 	const bool translucent = !debug && pMaterial->IsTranslucent();
 	if ( group != STUDIORENDER_DRAW_ENTIRE_MODEL && ( group == STUDIORENDER_DRAW_TRANSLUCENT_ONLY ) != translucent )

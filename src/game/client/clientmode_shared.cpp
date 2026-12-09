@@ -15,65 +15,34 @@
 #include "iviewrender.h"
 #include "hud_basechat.h"
 #include "weapon_selection.h"
-#include <vgui/IVGui.h>
-#include <vgui/Cursor.h>
-#include <vgui/IPanel.h>
-#include <vgui/IInput.h>
-#include "engine/IEngineSound.h"
+#include <vgui/ivgui.h>
+#include <vgui/cursor.h>
+#include <vgui/ipanel.h>
+#include <vgui/iinput.h>
+#include "engine/ienginesound.h"
 #include <keyvalues.h>
-#include <vgui_controls/AnimationController.h>
+#include <vgui_controls/animationcontroller.h>
 #include "vgui_int.h"
 #include "hud_macros.h"
+#include "hud_vote.h"
+#include "hud/pzendgamepanel.h"
 #include "hltvcamera.h"
-#include "hud.h"
-#include "hud_element_helper.h"
-
-// TODONOSF -- Took out all direct comms with these SF panels for now
-
-#if defined( INCLUDE_SCALEFORM )
-#include "Scaleform/HUD/sfhud_chat.h"
-#include "Scaleform/HUD/sfhudfreezepanel.h"
-#include "Scaleform/HUD/sfhud_teamcounter.h"
-#include "Scaleform/mapoverview.h"
-#endif
-
-#ifdef PANORAMA_ENABLE
-#include "panorama/csgo_mapoverview.h"
-#include "panorama/hud/csgo_hudchat.h"
-#include "panorama/hud/csgo_hudfreezepanel.h"
-#include "panorama/hud/csgo_hudteamcounter.h"
-#include "panorama/csgo_scoreboard.h"
-#include "panorama/hud/csgo_hudrosettaselector.h"
-#include "panorama/hud/csgo_hudspectator.h"
-#include "gameui_hudinterfaces.h"
-#include "uicomponents/uicomponent_gamestate.h"
-#endif
-
-#include "hltvreplaysystem.h"
-#include "netmessages.h"
 #include "particlemgr.h"
 #include "c_vguiscreen.h"
 #include "c_team.h"
 #include "c_rumble.h"
 #include "fmtstr.h"
+#include "achievementmgr.h"
 #include "c_playerresource.h"
-#include <localize/ilocalize.h>
-#include "gameui_interface.h"
-#include "menu.h" // CHudMenu
+#include <vgui/ilocalize.h>
 #if defined( _X360 )
 #include "xbox/xbox_console.h"
 #endif
 #include "matchmaking/imatchframework.h"
-#include "clientmode_csnormal.h"
-#include "gameui/uigamedata.h"
 
 #ifdef PORTAL2
 #include "c_basehlplayer.h"
 #endif // PORTAL2
-
-#ifdef CSTRIKE15
-#include "c_cs_playerresource.h"
-#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -85,20 +54,11 @@ static vgui::HContext s_hVGuiContext = DEFAULT_VGUI_CONTEXT;
 
 ConVar cl_drawhud( "cl_drawhud", "1", FCVAR_CHEAT, "Enable the rendering of the hud" );
 ConVar hud_takesshots( "hud_takesshots", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE, "Auto-save a scoreboard screenshot at the end of a map." );
-ConVar spec_dz_group_teams( "spec_dz_group_teams", "1", FCVAR_RELEASE, "If set, will group players into their teams for spectating, if 0, spectating numbers will be the default individual players" );
-ConVar spec_usenumberkeys_nobinds( "spec_usenumberkeys_nobinds", "1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE, "If set to 1, map voting and spectator view use the raw number keys instead of the weapon binds (slot1, slot2, etc)." );
-ConVar spec_cameraman_ui( "spec_cameraman_ui", "0", FCVAR_CLIENTDLL | FCVAR_CLIENTCMD_CAN_EXECUTE, "If a cameraman is active then use their UI commands (scoreboard, overview, etc.)" );
-ConVar spec_cameraman_xray( "spec_cameraman_xray", "0", FCVAR_CLIENTDLL | FCVAR_CLIENTCMD_CAN_EXECUTE, "If a cameraman is active then use their Xray state." );
-ConVar spec_cameraman_disable_with_user_control( "spec_cameraman_disable_with_user_control", "0", FCVAR_CLIENTDLL | FCVAR_CLIENTCMD_CAN_EXECUTE, "Disable cameraman UI control when user controls camera." );
 
-ConVar mapoverview_allow_client_draw( "mapoverview_allow_client_draw", "0", FCVAR_RELEASE, "Allow a client to draw on the map overview" );
-ConVar mapoverview_allow_grid_usage( "mapoverview_allow_grid_usage", "0", FCVAR_RELEASE, "When set to 1, allows turning on the (experimental) grid for drawing." );
-ConVar mapoverview_icon_scale( "mapoverview_icon_scale", "1.0", FCVAR_RELEASE | FCVAR_ARCHIVE, "Sets the icon scale multiplier for the overview map. Valid values are 0.5 to 3.0.", true, 0.5f, true, 3.0f );
-
+extern ConVar bot_mimic;
+ConVar bot_mimic_spec_buttons( "bot_mimic_spec_buttons", "1", FCVAR_CHEAT, "+attack, +jump etc are used for spectator control instead of being passed on to spectated bot" );
 
 extern ConVar v_viewmodel_fov;
-extern ConVar spec_show_xray;
-extern ConVar spec_hide_players;
 
 extern bool IsInCommentaryMode( void );
 
@@ -115,7 +75,7 @@ CON_COMMAND( hud_reloadscheme, "Reloads hud layout and animation scripts." )
 			mode->ReloadScheme();
 		}
 	}
-	ClientModeShared *mode = ( ClientModeShared * )GetFullscreenClientMode();
+	ClientModeShared *mode = ( ClientModeShared * )GetFullscreenClientModeNormal();
 	if ( mode )
 	{
 		mode->ReloadSchemeWithRoot( VGui_GetFullscreenRootVPANEL() );
@@ -140,7 +100,7 @@ CON_COMMAND_F( crash, "Crash the client. Optional parameter -- type of crash:\n 
 	case 1:
 		*((int *)NULL) = 42;
 		break;
-#if defined( _GAMECONSOLE )
+#if defined( _X360 )
 	case 2:
 		XBX_CrashDump( false );
 		break;
@@ -155,59 +115,74 @@ CON_COMMAND_F( crash, "Crash the client. Optional parameter -- type of crash:\n 
 }
 #endif // _DEBUG
 
-static bool __MsgFunc_Rumble( const CCSUsrMsg_Rumble &msg )
+static void __MsgFunc_Rumble( bf_read &msg )
 {
 	unsigned char waveformIndex;
 	unsigned char rumbleData;
 	unsigned char rumbleFlags;
 
-	waveformIndex = msg.index();
-	rumbleData = msg.data();
-	rumbleFlags = msg.flags();
+	waveformIndex = msg.ReadByte();
+	rumbleData = msg.ReadByte();
+	rumbleFlags = msg.ReadByte();
 
 	int userID = XBX_GetActiveUserId();
 
 	RumbleEffect( userID, waveformIndex, rumbleData, rumbleFlags );
-
-	return true;
 }
 
-static bool __MsgFunc_VGUIMenu( const CCSUsrMsg_VGUIMenu &msg )
+static void __MsgFunc_VGUIMenu( bf_read &msg )
 {
-	bool bShow = msg.show();
+	char panelname[2048]; 
+
+	msg.ReadString( panelname, sizeof(panelname) );
+
+	bool bShow = msg.ReadByte()!= 0;
 
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 
+	int count = msg.ReadByte();
+
 	KeyValues *keys = NULL;
 
-	if ( msg.subkeys_size() > 0 )
+	if ( count > 0 )
 	{
 		keys = new KeyValues("data");
 
-		for (int i = 0; i < msg.subkeys_size(); i ++ )
+		for ( int i=0; i<count; i++)
 		{
-			const CCSUsrMsg_VGUIMenu::Subkey& subkey = msg.subkeys( i );
-						
-			keys->SetString( subkey.name().c_str(), subkey.str().c_str() );
+			char name[255];
+			char data[255];
+
+			msg.ReadString( name, sizeof(name) );
+			msg.ReadString( data, sizeof(data) );
+
+			keys->SetString( name, data );
 		}
 	}
 
-	GetViewPortInterface()->ShowPanel( msg.name().c_str(), bShow, keys, true );
+	GetViewPortInterface()->ShowPanel( panelname, bShow, keys, true );
 
 	// Don't do this since ShowPanel auto-deletes the keys
 	// keys->deleteThis();
 
 	// is the server telling us to show the scoreboard (at the end of a map)?
-	if ( Q_stricmp( msg.name().c_str(), "scores" ) == 0 )
+	if ( Q_stricmp( panelname, "scores" ) == 0 )
 	{
 		if ( hud_takesshots.GetBool() == true )
 		{
 			GetHud().SetScreenShotTime( gpGlobals->curtime + 1.0 ); // take a screenshot in 1 second
 		}
 	}
-
-	return true;
 }
+
+//-----------------------------------------------------------------------------
+// Purpose: Updates which chapters we've linearly loaded to
+//-----------------------------------------------------------------------------
+void UpdateLevelProgression( const char *mapname )
+{
+	// DevMsg( "TODO: implement UpdateLevelProgression if needed.\n" );
+}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -218,6 +193,7 @@ ClientModeShared::ClientModeShared()
 	m_pChatElement = NULL;
 	m_pWeaponSelection = NULL;
 	m_nRootSize[ 0 ] = m_nRootSize[ 1 ] = -1;
+	m_keySlot = 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -265,26 +241,16 @@ void ClientModeShared::Init()
 	Assert( m_pViewport );
 	m_pViewport->LoadHudLayout();
 
-	ListenForGameEvent( "player_connect_full" );
 	ListenForGameEvent( "player_connect" );
 	ListenForGameEvent( "player_disconnect" );
 	ListenForGameEvent( "player_team" );
 	ListenForGameEvent( "server_cvar" );
 	ListenForGameEvent( "player_changename" );
-	ListenForGameEvent( "teamplay_broadcast_audio" );
-	ListenForGameEvent( "achievement_earned" );
-
-#if defined( TF_CLIENT_DLL ) || defined( CSTRIKE_CLIENT_DLL )
-	ListenForGameEvent( "item_found" );
-	ListenForGameEvent( "items_gifted" );
-#endif
-
-#if defined( INFESTED_DLL )
+#ifndef TERROR
 	ListenForGameEvent( "player_fullyjoined" );	
 #endif
-
-
-
+	ListenForGameEvent( "teamplay_broadcast_audio" );
+	ListenForGameEvent( "achievement_earned" );
 
 	HLTVCamera()->Init();
 
@@ -292,6 +258,11 @@ void ClientModeShared::Init()
 
 	HOOK_MESSAGE( VGUIMenu );
 	HOOK_MESSAGE( Rumble );
+
+#if defined( _X360 )
+	m_pVoteHud = ( CHudVote *)GET_HUDELEMENT( CHudVote );
+	Assert( m_pVoteHud );
+#endif
 }
 
 void ClientModeShared::InitChatHudElement()
@@ -369,10 +340,6 @@ void ClientModeShared::OverrideView( CViewSetup *pSetup )
 		Vector camForward, camRight, camUp;
 		AngleVectors( camAngles, &camForward, &camRight, &camUp );
 
-		float flSavedZ = pSetup->origin.z;
-		pSetup->origin = pPlayer->GetThirdPersonViewPosition();
-		pSetup->origin.z -= (pSetup->origin.z - flSavedZ);
-
 		VectorMA( pSetup->origin, -cam_ofs[ ROLL ], camForward, pSetup->origin );
 
 		static ConVarRef c_thirdpersonshoulder( "c_thirdpersonshoulder" );
@@ -431,10 +398,31 @@ bool ClientModeShared::ShouldDrawParticles( )
 void ClientModeShared::OverrideMouseInput( float *x, float *y )
 {
 	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-	C_BaseCombatWeapon *pWeapon = pPlayer ? pPlayer->GetActiveWeapon() : NULL;;
-	if ( pWeapon )
+	if ( pPlayer )
 	{
-		pWeapon->OverrideMouseInput( x, y );
+		pPlayer->OverrideMouseInput( x, y );
+		C_BaseCombatWeapon *pWeapon = pPlayer->GetActiveWeapon();
+		if ( pWeapon )
+		{
+			pWeapon->OverrideMouseInput( x, y );
+		}
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Allow weapons to override joystick input
+//-----------------------------------------------------------------------------
+void ClientModeShared::OverrideJoystickInput( float *pitch, float *yaw )
+{
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+	if ( pPlayer )
+	{
+		pPlayer->OverrideJoystickInput( pitch, yaw );
+		C_BaseCombatWeapon *pWeapon = pPlayer->GetActiveWeapon();
+		if ( pWeapon )
+		{
+			pWeapon->OverrideJoystickInput( pitch, yaw );
+		}
 	}
 }
 
@@ -443,6 +431,13 @@ void ClientModeShared::OverrideMouseInput( float *x, float *y )
 //-----------------------------------------------------------------------------
 bool ClientModeShared::ShouldDrawViewModel()
 {
+#ifdef PORTAL2
+	// Don't draw the viewmodel while zoomed in
+	C_BaseHLPlayer *pHLPlayer = (C_BaseHLPlayer *) C_BasePlayer::GetLocalPlayer();
+	if ( pHLPlayer && pHLPlayer->m_HL2Local.m_bZooming )
+		return false;
+#endif // PORTAL2
+
 	return true;
 }
 
@@ -507,6 +502,10 @@ void ClientModeShared::PostRenderVGui()
 {
 }
 
+void ClientModeShared::PreRenderViewModels( const CViewSetup *pSetup )
+{
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
@@ -518,6 +517,28 @@ void ClientModeShared::Update()
 	}
 
 	UpdateRumbleEffects( XBX_GetActiveUserId() );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void ClientModeShared::OnColorCorrectionWeightsReset( void )
+{
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+float ClientModeShared::GetColorCorrectionScale( void ) const
+{
+	return 0.0f;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+void ClientModeShared::OnResetHUD( void )
+{
 }
 
 //-----------------------------------------------------------------------------
@@ -559,32 +580,18 @@ int	ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCu
 		return 0;
 	}
 
-	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-
-	if ( IsJoystickCode( keynum ) )
-	{
-		keynum = GetBaseButtonCode( keynum );
-	}
-
-	// If SourceMod menu is open (they use CHudMenu), give it input priority.
-	bool bIsHudMenuOpen = false;
-	CHudMenu *pHudMenu = GET_HUDELEMENT( CHudMenu );
-	bIsHudMenuOpen = ( pHudMenu && pHudMenu->IsMenuOpen() );
-	if ( bIsHudMenuOpen && !HudElementKeyInput( down, keynum, pszCurrentBinding ) )
+	// Let game-specific hud elements get a crack at the key input
+	if ( !HudElementKeyInput( down, keynum, pszCurrentBinding ) )
 	{
 		return 0;
 	}
+
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
 
 	// if ingame spectator mode, let spectator input intercept key event here
 	if( pPlayer &&
 		( pPlayer->GetObserverMode() > OBS_MODE_DEATHCAM ) &&
 		!HandleSpectatorKeyInput( down, keynum, pszCurrentBinding ) )
-	{
-		return 0;
-	}
-
-	// Let game-specific hud elements get a crack at the key input
-	if ( !HudElementKeyInput( down, keynum, pszCurrentBinding ) )
 	{
 		return 0;
 	}
@@ -599,81 +606,78 @@ int	ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCu
 }
 
 //-----------------------------------------------------------------------------
+int	ClientModeShared::GetSlotForKeyInput()
+{
+	return m_keySlot;
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Helper to find if a binding exists in a possible chain of bindings
 //-----------------------------------------------------------------------------
-bool ContainsBinding( const char *pszBindingString, const char *pszBinding, bool bSearchAliases /*= false*/ )
+static bool ContainsBinding( const char *pszBindingString, const char *pszBinding )
 {
-	if ( !strchr( pszBindingString, ';' ) && !bSearchAliases )
+	if ( !strchr( pszBindingString, ';' ) )
 	{
 		return !Q_stricmp( pszBindingString, pszBinding );
 	}
 	else
 	{
 		// Tokenize the binding name
-		CUtlVectorAutoPurge< char *> cmdStrings;
-		V_SplitString( pszBindingString, ";", cmdStrings );
-		FOR_EACH_VEC( cmdStrings, i )
-		{
-			char* szCmd = cmdStrings[ i ];
-			if ( bSearchAliases )
-			{
-				// Search for command in any contained aliases. 
-				const char* szAliasCmd = engine->AliasToCommandString( szCmd );
-				// NOTE: we could use some kind of recursion guard, but recursive aliases already infinite loop 
-				// when being processed by the cmd system. 
-				if ( szAliasCmd )
-				{
-					CUtlString strCmd( szAliasCmd );
-					V_StripTrailingWhitespace( strCmd.Access() ); // Alias adds trailing spaces to commands, strip it here so the compare works
-					if ( ContainsBinding( strCmd.Get(), pszBinding, true ) )
-						return true;
-				}
-			}
+		char szBinding[ 256 ];
+		Q_strncpy( szBinding, pszBindingString, sizeof( szBinding ) );
 
-			if ( !Q_stricmp( pszBinding, szCmd ) )
+		const char *pToken = strtok( szBinding, ";" );
+
+		while ( pToken )
+		{
+			if ( !Q_stricmp( pszBinding, pToken ) )
 			{
 				return true;
 			}
+
+			pToken = strtok( NULL, ";" );
 		}
 		return false;
 	}
 }
-
-void ClientModeShared::UpdateCameraManUIState( int iType, int nOptionalParam, uint64 xuid )
-{
-	/* Removed for partner depot */
-}
-
-void SendCameraManUIStateChange( HltvUiType_t eventType, int nOptionalParam )
-{
-	// this sends a client command to the server which will then change the server side states and propagate that out to everyone
-	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-	if ( pPlayer && pPlayer->IsActiveCameraMan() )
-	{
-		char szTemp[ 256 ];
-		V_sprintf_safe( szTemp, "cameraman_ui_state %d %d", eventType, nOptionalParam );
-		engine->ClientCmd( szTemp );
-	}
-}
-
-void ClientModeShared::ScoreboardOff()
-{
-	//SendCameraManUIStateChange( HLTV_UI_SCOREBOARD_OFF );
-}
-
-void ClientModeShared::GraphPageChanged()
-{
-	/* Removed for partner depot */
-}
-
-
 
 //-----------------------------------------------------------------------------
 // Purpose: See if spectator input occurred. Return 0 if the key is swallowed.
 //-----------------------------------------------------------------------------
 int ClientModeShared::HandleSpectatorKeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding )
 {
-	/* Removed for partner depot */
+	if ( bot_mimic.GetBool() && !bot_mimic_spec_buttons.GetBool() )
+	{
+		return 1;
+	}
+
+	// we are in spectator mode, open spectator menu
+	if ( down && pszCurrentBinding && ContainsBinding( pszCurrentBinding, "+duck" ) )
+	{
+		m_pViewport->ShowPanel( PANEL_SPECMENU, true );
+		return 0; // we handled it, don't handle twice or send to server
+	}
+	else if ( down && pszCurrentBinding && ContainsBinding( pszCurrentBinding, "+attack" ) )
+	{
+		engine->ClientCmd( "spec_next" );
+		return 0;
+	}
+	else if ( down && pszCurrentBinding && ContainsBinding( pszCurrentBinding, "+attack2" ) )
+	{
+		engine->ClientCmd( "spec_prev" );
+		return 0;
+	}
+	else if ( down && pszCurrentBinding && ContainsBinding( pszCurrentBinding, "+jump" ) )
+	{
+		engine->ClientCmd( "spec_mode" );
+		return 0;
+	}
+	else if ( down && pszCurrentBinding && ContainsBinding( pszCurrentBinding, "+strafe" ) )
+	{
+		HLTVCamera()->SetAutoDirector( true );
+		return 0;
+	}
+
 	return 1;
 }
 
@@ -686,51 +690,23 @@ int ClientModeShared::HudElementKeyInput( int down, ButtonCode_t keynum, const c
 		!GetFullscreenClientMode()->HudElementKeyInput( down, keynum, pszCurrentBinding ) )
 		return 0;
 
-	if ( CSGameRules() && CSGameRules()->IsEndMatchVotingForNextMap() )
+	if ( down && ( keynum == KEY_XBUTTON_BACK || keynum == KEY_XBUTTON_START ) )
 	{
-		// this looks messy, but essentially, if the convar is set to true, use the bindings, if not use the raw keys
-		if ( down && (( spec_usenumberkeys_nobinds.GetBool() == false && pszCurrentBinding &&
-			( ContainsBinding( pszCurrentBinding, "slot1" ) ||
-			ContainsBinding( pszCurrentBinding, "slot2" ) ||
-			ContainsBinding( pszCurrentBinding, "slot3" ) ||
-			ContainsBinding( pszCurrentBinding, "slot4" ) ||
-			ContainsBinding( pszCurrentBinding, "slot5" ) ||
-			ContainsBinding( pszCurrentBinding, "slot6" ) ||
-			ContainsBinding( pszCurrentBinding, "slot7" ) ||
-			ContainsBinding( pszCurrentBinding, "slot8" ) ||
-			ContainsBinding( pszCurrentBinding, "slot9" ) ||
-			ContainsBinding( pszCurrentBinding, "slot10" ) ) )
-			||
-			( spec_usenumberkeys_nobinds.GetBool() == true &&
-			( keynum == KEY_1 ||
-			keynum == KEY_2 ||
-			keynum == KEY_3 ||
-			keynum == KEY_4 ||
-			keynum == KEY_5 ||
-			keynum == KEY_6 ||
-			keynum == KEY_7 ||
-			keynum == KEY_8 ||
-			keynum == KEY_9 ||
-			keynum == KEY_0 ) ) ) )
+		// See if there's a vote active
+		if ( m_pVoteHud )
 		{
-			int slotnum = 0;
-			if ( spec_usenumberkeys_nobinds.GetBool() )
+			if ( !m_pVoteHud->KeyInput( down, keynum, pszCurrentBinding ) )
 			{
-				slotnum = ( keynum - KEY_0 ) - 1;
+				return 0;
 			}
-			else
-			{
-				char* slotnumberchar = ( char * )pszCurrentBinding + strlen( pszCurrentBinding ) - 1;
-				slotnum = atoi( slotnumberchar ) - 1;
-			}
+		}
 
-			if ( slotnum < 0 )
-				slotnum = 10 + slotnum;
+	}	
 
-			char commandBuffer[32];
-			V_snprintf( commandBuffer, sizeof( commandBuffer ), "endmatch_votenextmap %d", slotnum );
-			engine->ClientCmd( commandBuffer );
-
+	if ( g_pPZEndGamePanel && g_pPZEndGamePanel->IsVisible() && down )
+	{
+		if ( !g_pPZEndGamePanel->KeyInput( down, keynum, pszCurrentBinding ) )
+		{
 			return 0;
 		}
 	}
@@ -741,7 +717,7 @@ int ClientModeShared::HudElementKeyInput( int down, ButtonCode_t keynum, const c
 		{
 			return 0;
 		}
-	}		
+	}
 
 	return 1;
 }
@@ -768,11 +744,9 @@ void ClientModeShared::StartMessageMode( int iMessageModeType )
 	{
 		return;
 	}
-
-	IHudChat* pHudChat = GetHudChat();
-	if ( pHudChat )
+	if ( m_pChatElement )
 	{
-		pHudChat->StartMessageMode( iMessageModeType );
+		m_pChatElement->StartMessageMode( iMessageModeType );
 	}
 }
 
@@ -794,6 +768,7 @@ void ClientModeShared::LevelInit( const char *newmap )
 	IGameEvent *event = gameeventmanager->CreateEvent( "game_newmap" );
 	if ( event )
 	{
+		MEM_ALLOC_CREDIT();
 		event->SetString("mapname", newmap );
 		gameeventmanager->FireEventClientSide( event );
 	}
@@ -807,6 +782,8 @@ void ClientModeShared::LevelInit( const char *newmap )
 	// Reset any player explosion/shock effects
 	CLocalPlayerFilter filter;
 	enginesound->SetPlayerDSP( filter, 0, true );
+
+	UpdateLevelProgression( newmap );
 }
 
 //-----------------------------------------------------------------------------
@@ -814,10 +791,12 @@ void ClientModeShared::LevelInit( const char *newmap )
 //-----------------------------------------------------------------------------
 void ClientModeShared::LevelShutdown( void )
 {
+	/* TERROR - this happens when the HUD is shut down...
 	if ( m_pChatElement )
 	{
 	m_pChatElement->LevelShutdown();
 	}
+	*/
 	if ( s_hVGuiContext != DEFAULT_VGUI_CONTEXT )
 	{
 		vgui::ivgui()->DestroyContext( s_hVGuiContext );
@@ -828,6 +807,17 @@ void ClientModeShared::LevelShutdown( void )
 	CLocalPlayerFilter filter;
 	enginesound->SetPlayerDSP( filter, 0, true );
 }
+
+void ClientModeShared::GameInit() 
+{
+
+}
+
+void ClientModeShared::GameShutdown() 
+{
+
+}
+
 
 void ClientModeShared::Enable()
 {
@@ -892,151 +882,9 @@ void ClientModeShared::Layout( bool bForce /*= false*/)
 	}
 }
 
-#ifdef IRONSIGHT
-#ifdef DEBUG
-	ConVar ironsight_scoped_viewmodel_fov( "ironsight_scoped_viewmodel_fov", "54", FCVAR_CHEAT, "The fov of the viewmodel when ironsighted" );
-#else
-	#define IRONSIGHT_SCOPED_FOV 54.0f
-#endif
-#endif
-
 float ClientModeShared::GetViewModelFOV( void )
 {
-
-#ifdef IRONSIGHT
-	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-	if ( pPlayer )
-	{
-		CWeaponCSBase *pIronSightWeapon = (CWeaponCSBase*)pPlayer->GetActiveWeapon();
-		if ( pIronSightWeapon )
-		{
-			CIronSightController* pIronSightController = pIronSightWeapon->GetIronSightController();
-			if ( pIronSightController && pIronSightController->IsInIronSight() )
-			{
-				return FLerp( v_viewmodel_fov.GetFloat(),	
-					#ifdef DEBUG
-						ironsight_scoped_viewmodel_fov.GetFloat(),
-					#else
-						IRONSIGHT_SCOPED_FOV,
-					#endif
-				pIronSightController->GetIronSightAmount() );
-			}
-		}
-	}
-#endif
-
 	return v_viewmodel_fov.GetFloat();
-}
-
-vgui::Panel *ClientModeShared::GetPanelFromViewport( const char *pchNamePath )
-{
-	char szTagetName[ 256 ];
-	Q_strncpy( szTagetName, pchNamePath, sizeof(szTagetName) );
-
-	char *pchName = szTagetName;
-
-	char *pchEndToken = strchr( pchName, ';' );
-	if ( pchEndToken )
-	{
-		*pchEndToken = '\0';
-	}
-
-	char *pchNextName = strchr( pchName, '/' );
-	if ( pchNextName )
-	{
-		*pchNextName = '\0';
-		pchNextName++;
-	}
-
-	// Comma means we want to count to a specific instance by name
-	int nInstance = 0;
-
-	char *pchInstancePos = strchr( pchName, ',' );
-	if ( pchInstancePos )
-	{
-		*pchInstancePos = '\0';
-		pchInstancePos++;
-
-		nInstance = atoi( pchInstancePos );
-	}
-
-	// Find the child
-	int nCurrentInstance = 0;
-	vgui::Panel *pPanel = NULL;
-
-	for ( int i = 0; i < GetViewport()->GetChildCount(); i++ )
-	{
-		Panel *pChild = GetViewport()->GetChild( i );
-		if ( !pChild )
-			continue;
-
-		if ( stricmp( pChild->GetName(), pchName ) == 0 )
-		{
-			nCurrentInstance++;
-
-			if ( nCurrentInstance > nInstance )
-			{
-				pPanel = pChild;
-				break;
-			}
-		}
-	}
-
-	pchName = pchNextName;
-
-	while ( pPanel )
-	{
-		if ( !pchName || pchName[ 0 ] == '\0' )
-		{
-			break;
-		}
-
-		pchNextName = strchr( pchName, '/' );
-		if ( pchNextName )
-		{
-			*pchNextName = '\0';
-			pchNextName++;
-		}
-
-		// Comma means we want to count to a specific instance by name
-		nInstance = 0;
-
-		pchInstancePos = strchr( pchName, ',' );
-		if ( pchInstancePos )
-		{
-			*pchInstancePos = '\0';
-			pchInstancePos++;
-
-			nInstance = atoi( pchInstancePos );
-		}
-
-		// Find the child
-		nCurrentInstance = 0;
-		vgui::Panel *pNextPanel = NULL;
-
-		for ( int i = 0; i < pPanel->GetChildCount(); i++ )
-		{
-			Panel *pChild = pPanel->GetChild( i );
-			if ( !pChild )
-				continue;
-
-			if ( stricmp( pChild->GetName(), pchName ) == 0 )
-			{
-				nCurrentInstance++;
-
-				if ( nCurrentInstance > nInstance )
-				{
-					pNextPanel = pChild;
-					break;
-				}
-			}
-		}
-
-		pPanel = pNextPanel;
-		pchName = pchNextName;
-	}
-
-	return pPanel;
 }
 
 class CHudChat;
@@ -1046,45 +894,13 @@ bool PlayerNameNotSetYet( const char *pszName )
 	if ( pszName && pszName[0] )
 	{
 		// Don't show "unconnected" if we haven't got the players name yet
-		if ( StringHasPrefix( pszName, "unconnected" ) )
+		if ( Q_strnicmp(pszName,"unconnected",11) == 0 )
 			return true;
-		if ( StringHasPrefix( pszName, "NULLNAME" ) )
+		if ( Q_strnicmp(pszName,"NULLNAME",11) == 0 )
 			return true;
 	}
 
 	return false;
-}
-
-static const char* RemapDisconnectReason( const char *pchRawText )
-{
-	RemapText_t arrText[] = {
-		{ "", NULL, RemapText_t::MATCH_FULL },
-		{ "For killing too many teammates", "#Player_DisconnectReason_TeamKilling", RemapText_t::MATCH_SUBSTR },
-		{ "For killing a teammate at round start", "#Player_DisconnectReason_TK_Start", RemapText_t::MATCH_SUBSTR },
-		{ "Account is Untrusted", "#Player_DisconnectReason_UntrustedAccount", RemapText_t::MATCH_SUBSTR },
-		{ "Account is Convicted", "#Player_DisconnectReason_ConvictedAccount", RemapText_t::MATCH_SUBSTR },
-		{ "Player has competitive matchmaking cooldown", "#Player_DisconnectReason_CompetitiveCooldown", RemapText_t::MATCH_SUBSTR },
-		{ "For doing too much team damage", "#Player_DisconnectReason_TeamHurting", RemapText_t::MATCH_SUBSTR },
-		{ "For killing too many hostages", "#Player_DisconnectReason_HostageKilling", RemapText_t::MATCH_SUBSTR },
-		{ "Connection to server timed out", "#Player_DisconnectReason_ServerTimeout", RemapText_t::MATCH_SUBSTR },
-		{ "Added to banned list", "#Player_DisconnectReason_AddBan", RemapText_t::MATCH_SUBSTR },
-		{ "Kicked and banned", "#Player_DisconnectReason_KickedBanned", RemapText_t::MATCH_SUBSTR },
-		{ "You have been voted off", "#Player_DisconnectReason_VotedOff", RemapText_t::MATCH_SUBSTR },
-		{ "VAC authentication error", "#Player_DisconnectReason_VAC", RemapText_t::MATCH_SUBSTR },
-		{ "Player idle", "#Player_DisconnectReason_Idle", RemapText_t::MATCH_SUBSTR },
-		{ "For suiciding too many times", "#Player_DisconnectReason_Suicide", RemapText_t::MATCH_SUBSTR },
-		{ "You must use matchmaking to connect to this CS:GO server", "#Player_DisconnectReason_MustUseMatchmaking", RemapText_t::MATCH_SUBSTR },
-		{ "You cannot connect to this CS:GO server because it is restricted to LAN connections only", "#Player_DisconnectReason_ServerLanRestricted", RemapText_t::MATCH_SUBSTR },
-		{ "timed out", "#Player_DisconnectReason_TimedOut", RemapText_t::MATCH_SUBSTR },
-		{ INVALID_STEAM_LOGON, "#Player_DisconnectReason_NoSteamLogin", RemapText_t::MATCH_SUBSTR },
-		{ INVALID_STEAM_TICKET, "#Player_DisconnectReason_NoSteamTicket", RemapText_t::MATCH_SUBSTR },
-		{ "Connection closing", "#Player_DisconnectReason_ConnectionClosing", RemapText_t::MATCH_SUBSTR },
-		{ "Kicked by", "#Player_DisconnectReason_Kicked", RemapText_t::MATCH_SUBSTR },	// Since many strings include "kicked by", insert messages above this one
-		{ "Disconnect", "#Player_DisconnectReason_Disconnect", RemapText_t::MATCH_FULL },
-		{ NULL, NULL, RemapText_t::MATCH_FULL }
-	};
-
-	return RemapText_t::RemapRawText( arrText, pchRawText );
 }
 
 void ClientModeShared::FireGameEvent( IGameEvent *event )
@@ -1097,14 +913,9 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 
 	if ( Q_strcmp( "player_connect", eventname ) == 0 )
 	{
-#ifdef PORTAL2
-		// dont show these message on the console at all
-		if ( IsGameConsole() )
-			return;
-#endif
-
 		if ( this == GetFullscreenClientMode() )
 			return;
+
 		if ( !hudChat )
 			return;
 		if ( PlayerNameNotSetYet(event->GetString("name")) )
@@ -1123,32 +934,12 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 			hudChat->Printf( CHAT_FILTER_JOINLEAVE, "%s", szLocalized );
 		}
 	}
-	else if ( Q_strcmp( "player_connect_full", eventname ) == 0 )
-	{
-		CLocalPlayerFilter filter;
-		C_BaseEntity::EmitSound( filter, SOUND_FROM_LOCAL_PLAYER, "Music.StopMenuMusic" );
-		GameUI().SetBackgroundMusicDesired( false );
-	}
 	else if ( Q_strcmp( "player_disconnect", eventname ) == 0 )
 	{
-#ifdef PORTAL2
-		// dont show these message on the console at all
-		if ( IsGameConsole() )
-			return;
-#endif
-
 		if ( this == GetFullscreenClientMode() )
 			return;
-		int userID = event->GetInt("userid");
-		C_BasePlayer *pPlayer = USERID2PLAYER( userID );
 
-		// don't show disconnects for bots in coop
-		if ( CSGameRules() && CSGameRules()->IsPlayingCooperativeGametype() && (pPlayer && pPlayer->IsBot()) )
-			return;
-
-		// don't alert if dead players leave survival
-		if ( CSGameRules() && CSGameRules()->IsPlayingSurvival() && pPlayer && (!pPlayer->IsAlive() || pPlayer->IsBot()) )
-			return;
+		C_BasePlayer *pPlayer = USERID2PLAYER( event->GetInt("userid") );
 
 		if ( !hudChat || !pPlayer )
 			return;
@@ -1157,49 +948,14 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 
 		if ( !IsInCommentaryMode() )
 		{
-
-#ifdef CSTRIKE15
-			wchar_t wszPlayerName[MAX_DECORATED_PLAYER_NAME_LENGTH];
-			C_CS_PlayerResource *pCSPR = ( C_CS_PlayerResource* )GameResources();
-			pCSPR->GetDecoratedPlayerName( pPlayer->entindex(), wszPlayerName, sizeof( wszPlayerName ), k_EDecoratedPlayerNameFlag_DontUseNameOfControllingPlayer | k_EDecoratedPlayerNameFlag_DontUseAssassinationTargetName | k_EDecoratedPlayerNameFlag_HTMLEscapeString );
-#else
 			wchar_t wszPlayerName[MAX_PLAYER_NAME_LENGTH];
 			g_pVGuiLocalize->ConvertANSIToUnicode( pPlayer->GetPlayerName(), wszPlayerName, sizeof(wszPlayerName) );
-#endif
 
-			wchar_t wszReasonBuf[256];
-			wchar_t const *wszReason = nullptr;
-			char const *szReasonToken = event->GetString("reason");
+			wchar_t wszReason[64];
+			g_pVGuiLocalize->ConvertANSIToUnicode( event->GetString("reason"), wszReason, sizeof(wszReason) );
 
-			if ( !(szReasonToken && szReasonToken[0] == '#' ) )
-			{
-				// Convert string to loc token if possible
-				szReasonToken = RemapDisconnectReason( szReasonToken );
-			}
-
-			// Check if reason is a loc token, then translate it
-			if ( szReasonToken && szReasonToken[0] == '#' )
-				wszReason = g_pVGuiLocalize->Find( szReasonToken );
-
-			// No translation?
-			if ( wszReason == nullptr )
-			{
-				// we don't localize reasons in Perfect World because they are supplied by server
-				static bool s_bPerfectWorld = !!CommandLine()->FindParm( "-perfectworld" );
-				if ( s_bPerfectWorld )
-				{
-					wszReason = g_pVGuiLocalize->FindSafe( "#SFUI_Disconnect_Title" );
-				}
-				else
-				{
-					// No translation, just convert English to unicode :(
-					g_pVGuiLocalize->ConvertANSIToUnicode( szReasonToken, wszReasonBuf, sizeof( wszReasonBuf ) );
-					wszReason = wszReasonBuf;
-				}
-			}
-
-			wchar_t wszLocalized[512];
-			if ( IsPC() )
+			wchar_t wszLocalized[100];
+			if (IsPC())
 			{
 				g_pVGuiLocalize->ConstructString( wszLocalized, sizeof( wszLocalized ), g_pVGuiLocalize->Find( "#game_player_left_game" ), 2, wszPlayerName, wszReason );
 			}
@@ -1214,13 +970,9 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 			hudChat->Printf( CHAT_FILTER_JOINLEAVE, "%s", szLocalized );
 		}
 	}
+#ifndef TERROR
 	else if ( Q_strcmp( "player_fullyjoined", eventname ) == 0 )
 	{
-#ifdef PORTAL2
-		// dont show these message on the console at all
-		if ( IsGameConsole() )
-			return;
-#endif
 		if ( !hudChat )
 			return;
 		if ( PlayerNameNotSetYet(event->GetString("name")) )
@@ -1236,6 +988,7 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 
 		hudChat->Printf( CHAT_FILTER_JOINLEAVE, "%s", szLocalized );
 	}
+#endif
 	else if ( Q_strcmp( "player_team", eventname ) == 0 )
 	{
 		if ( this == GetFullscreenClientMode() )
@@ -1273,7 +1026,7 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 			}
 			else
 			{
-				Q_snwprintf ( wszTeam, sizeof( wszTeam ) / sizeof( wchar_t ), L"%d", team );
+				_snwprintf ( wszTeam, sizeof( wszTeam ) / sizeof( wchar_t ), L"%d", team );
 			}
 
 			if ( !IsInCommentaryMode() )
@@ -1362,11 +1115,6 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 			bValidTeam = false;
 		}
 
-		if ( team == 255 )
-		{
-			bValidTeam = true;
-		}
-
 		if ( bValidTeam == true )
 		{
 			CLocalPlayerFilter filter;
@@ -1389,33 +1137,13 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 	}
 	else if ( Q_strcmp( "server_cvar", eventname ) == 0 )
 	{
-		if ( (IsGameConsole() && IsCert()) || (IsGameConsole() && developer.GetInt() < 2) )
+		if ( IsX360() && !developer.GetBool() )
 			return;
 
 		if ( this == GetFullscreenClientMode() )
 			return;
 
-		static bool s_bPerfectWorld = !!CommandLine()->FindParm( "-perfectworld" );
-		if ( s_bPerfectWorld )
-			return; // Perfect World cvars are not printed in client
-
-		char const *szCvarName = event->GetString("cvarname");
-		char const * arrIgnoredCvars[] = { "nextlevel", "nextmode" };
-		bool bIgnoredCvar = false;
-		for ( int ii = 0; ii < Q_ARRAYSIZE( arrIgnoredCvars ); ++ ii )
-		{
-			if ( !V_stricmp( szCvarName, arrIgnoredCvars[ii] ) )
-			{
-				bIgnoredCvar = true;
-				break;
-			}
-		}
-
-		// hack: don't notify on sv_deadtalk change in survival
-		if ( !bIgnoredCvar && CSGameRules() && CSGameRules()->IsPlayingSurvival() && !V_stricmp( szCvarName, "sv_deadtalk" ) )
-			bIgnoredCvar = true;
-
-		if ( !IsInCommentaryMode() && !bIgnoredCvar )
+		if ( !IsInCommentaryMode() )
 		{
 			wchar_t wszCvarName[64];
 			g_pVGuiLocalize->ConvertANSIToUnicode( event->GetString("cvarname"), wszCvarName, sizeof(wszCvarName) );
@@ -1446,8 +1174,12 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 
 		if ( !IsInCommentaryMode() )
 		{
-			char const *szAchievementName = NULL; // should arrive as part of event instead of achievement ID
-			if ( szAchievementName )
+			CAchievementMgr *pAchievementMgr = dynamic_cast<CAchievementMgr *>( engine->GetAchievementMgr() );
+			if ( !pAchievementMgr )
+				return;
+
+			IAchievement *pAchievement = pAchievementMgr->GetAchievementByID( iAchievement, GetSplitScreenPlayerSlot() );
+			if ( pAchievement )
 			{
 				if ( !pPlayer->IsDormant() )
 				{
@@ -1466,7 +1198,7 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 					wchar_t wszPlayerName[MAX_PLAYER_NAME_LENGTH];
 					g_pVGuiLocalize->ConvertANSIToUnicode( g_PR->GetPlayerName( iPlayerIndex ), wszPlayerName, sizeof( wszPlayerName ) );
 
-					const wchar_t *pchLocalizedAchievement = g_pVGuiLocalize->Find( CFmtStr( "#%s_T", szAchievementName ) );
+					const wchar_t *pchLocalizedAchievement = ACHIEVEMENT_LOCALIZED_NAME_FROM_STR( pAchievement->GetName() );
 					if ( pchLocalizedAchievement )
 					{
 						wchar_t wszLocalizedString[128];
@@ -1481,60 +1213,6 @@ void ClientModeShared::FireGameEvent( IGameEvent *event )
 			}
 		}
 	}
-#if defined( TF_CLIENT_DLL ) || defined( CSTRIKE_CLIENT_DLL )
-	else if ( Q_strcmp( "item_found", eventname ) == 0 )
-	{
-		int iPlayerIndex = event->GetInt( "player" );
-		//entityquality_t iItemQuality = event->GetInt( "quality" );
-		int iMethod = event->GetInt( "method" );
-		int iItemDef = event->GetInt( "itemdef" );
-		C_BasePlayer *pPlayer = UTIL_PlayerByIndex( iPlayerIndex );
-		const GameItemDefinition_t *pItemDefinition = dynamic_cast<const GameItemDefinition_t *>( GetItemSchema()->GetItemDefinition( iItemDef ) );
-
-		if ( !pPlayer || !pItemDefinition )
-			return;
-
-		if ( g_PR )
-		{
-			wchar_t wszPlayerName[MAX_PLAYER_NAME_LENGTH];
-			g_pVGuiLocalize->ConvertANSIToUnicode( g_PR->GetPlayerName( iPlayerIndex ), wszPlayerName, sizeof( wszPlayerName ) );
-
-			if ( iMethod < 0 || iMethod >= ARRAYSIZE( g_pszItemFoundMethodStrings ) )
-			{
-				iMethod = 0;
-			}
-
-			const char *pszLocString = g_pszItemFoundMethodStrings[iMethod];
-			if ( pszLocString )
-			{
-				wchar_t wszItemFound[256];
-				V_swprintf_safe( wszItemFound, L"%ls", g_pVGuiLocalize->Find( pszLocString ) );
-
-				wchar_t *colorMarker = wcsstr( wszItemFound, L"::" );
-				if ( colorMarker )
-				{
-					//const char *pszQualityColorString = EconQuality_GetColorString( (EEconItemQuality)iItemQuality );
-					//if ( pszQualityColorString )
-					//{
-					//	hudChat->SetCustomColor( pszQualityColorString );
-					//	*(colorMarker+1) = COLOR_CUSTOM;
-					//}
-
-					*(colorMarker+1) = wszItemFound[ 0 ];
-				}
-
-				// TODO: Update the localization strings to only have two format parameters since that's all we need.
-				wchar_t wszLocalizedString[256];
-				g_pVGuiLocalize->ConstructString( wszLocalizedString, sizeof( wszLocalizedString ), wszItemFound, 3, wszPlayerName, g_pVGuiLocalize->Find( pItemDefinition->GetItemBaseName() ), L"" );
-
-				char szLocalized[256];
-				g_pVGuiLocalize->ConvertUnicodeToANSI( wszLocalizedString, szLocalized, sizeof( szLocalized ) );
-
-				hudChat->ChatPrintf( iPlayerIndex, CHAT_FILTER_SERVERMSG, "%s", szLocalized );
-			}
-		}		
-	}
-#endif
 	else
 	{
 		DevMsg( 2, "Unhandled GameEvent in ClientModeShared::FireGameEvent - %s\n", event->GetName()  );

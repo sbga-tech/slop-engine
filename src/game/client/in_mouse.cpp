@@ -6,7 +6,7 @@
 // $Date:         $
 // $NoKeywords: $
 //===========================================================================//
-#if defined( WIN32 ) && !defined( _GAMECONSOLE )
+#if defined( WIN32 ) && !defined( _X360 )
 #define _WIN32_WINNT 0x0502
 #include <windows.h>
 #endif
@@ -22,20 +22,16 @@
 #include "iviewrender.h"
 #include "iclientmode.h"
 #include "tier0/icommandline.h"
-#include "vgui/ISurface.h"
-#include "vgui_controls/Controls.h"
-#include "vgui/Cursor.h"
+#include "vgui/isurface.h"
+#include "vgui_controls/controls.h"
+#include "vgui/cursor.h"
 #include "cdll_client_int.h"
 #include "cdll_util.h"
 #include "tier1/convar_serverbounded.h"
 #include "inputsystem/iinputsystem.h"
-#include "inputsystem/iinputstacksystem.h"
 
 #if defined( _X360 )
 #include "xbox/xbox_win32stubs.h"
-#endif
-#if defined( _PS3 )
-#include "ps3/ps3_win32stubs.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -46,14 +42,14 @@
 // left / right
 #define	YAW		1
 
+#ifdef PORTAL
+	bool g_bUpsideDown = false; // Set when the player is upside down in Portal to invert the mouse.
+#endif //#ifdef PORTAL
+
 extern ConVar lookstrafe;
 extern ConVar cl_pitchdown;
 extern ConVar cl_pitchup;
 extern const ConVar *sv_cheats;
-
-#if defined PORTAL
-ConVar cl_mouselook_roll_compensation( "cl_mouselook_roll_compensation", "1", 0, "In Portal and Paint, if your view is being rolled, compensate for that. So mouse movements are always relative to the screen." );
-#endif
 
 
 class ConVar_m_pitch : public ConVar_ServerBounded
@@ -97,11 +93,12 @@ extern ConVar cam_idealyaw;
 extern ConVar cam_idealpitch;
 extern ConVar thirdperson_platformer;
 
-ConVar sensitivity( "sensitivity","2.5", FCVAR_ARCHIVE, "Mouse sensitivity.", true, 0.0001f, true, 1000 );
+static ConVar m_filter( "m_filter","0", FCVAR_ARCHIVE | FCVAR_SS, "Mouse filtering (set this to 1 to average the mouse over 2 frames)." );
+ConVar sensitivity( "sensitivity","3", FCVAR_ARCHIVE, "Mouse sensitivity.", true, 0.0001f, true, 10000000 );
 
-static ConVar m_side( "m_side","0.8", FCVAR_ARCHIVE, "Mouse side factor.", true, 0.0001f, true, 1000 );
-static ConVar m_yaw( "m_yaw","0.022", FCVAR_ARCHIVE, "Mouse yaw factor.", true, 0.0001f, true, 1000 );
-static ConVar m_forward( "m_forward","1", FCVAR_ARCHIVE, "Mouse forward factor.", true, 0.0001f, true, 1000 );
+static ConVar m_side( "m_side","0.8", FCVAR_ARCHIVE, "Mouse side factor." );
+static ConVar m_yaw( "m_yaw","0.022", FCVAR_ARCHIVE, "Mouse yaw factor." );
+static ConVar m_forward( "m_forward","1", FCVAR_ARCHIVE, "Mouse forward factor." );
 
 static ConVar m_customaccel( "m_customaccel", "0", FCVAR_ARCHIVE, "Custom mouse acceleration:"
 	"\n0: custom accelaration disabled"
@@ -109,34 +106,29 @@ static ConVar m_customaccel( "m_customaccel", "0", FCVAR_ARCHIVE, "Custom mouse 
 	"\n2: Same as 1, with but x and y sensitivity are scaled by m_pitch and m_yaw respectively."
 	"\n3: mouse_acceleration = pow(raw_mouse_delta, m_customaccel_exponent - 1) * sensitivity"
 	);
-static ConVar m_customaccel_scale( "m_customaccel_scale", "0.04", FCVAR_ARCHIVE, "Custom mouse acceleration value.", true, 0, true, 10 );
+static ConVar m_customaccel_scale( "m_customaccel_scale", "0.04", FCVAR_ARCHIVE, "Custom mouse acceleration value.", true, 0, false, 0.0f );
 static ConVar m_customaccel_max( "m_customaccel_max", "0", FCVAR_ARCHIVE, "Max mouse move scale factor, 0 for no limit" );
-static ConVar m_customaccel_exponent( "m_customaccel_exponent", "1.05", FCVAR_ARCHIVE, "Mouse move is raised to this power before being scaled by scale factor.", true, 0.0001f, true, 10 );
+static ConVar m_customaccel_exponent( "m_customaccel_exponent", "1", FCVAR_ARCHIVE, "Mouse move is raised to this power before being scaled by scale factor.", true, 1.0f, false, 0.0f);
 
 static ConVar m_mousespeed( "m_mousespeed", "1", FCVAR_ARCHIVE, "Windows mouse acceleration (0 to disable, 1 to enable [Windows 2000: enable initial threshold], 2 to enable secondary threshold [Windows 2000 only]).", true, 0, true, 2 );
 static ConVar m_mouseaccel1( "m_mouseaccel1", "0", FCVAR_ARCHIVE, "Windows mouse acceleration initial threshold (2x movement).", true, 0, false, 0.0f );
 static ConVar m_mouseaccel2( "m_mouseaccel2", "0", FCVAR_ARCHIVE, "Windows mouse acceleration secondary threshold (4x movement).", true, 0, false, 0.0f );
 
-static ConVar m_rawinput( "m_rawinput", "1", FCVAR_ARCHIVE, "Use Raw Input for mouse input.");
+#if defined( OSX )
+// On OSX, this needs to stick at 0.
+static ConVar m_rawinput( "m_rawinput", "0", FCVAR_ARCHIVE, "Raw Mouse input is unavailable on OSX", true, 0.0, true, 0.0);
+#else
+static ConVar m_rawinput( "m_rawinput", "0", FCVAR_ARCHIVE, "Use Raw Input for mouse input.");
+#endif
 
-static ConVar m_limitedcapture_workaround( "m_limitedcapture_workaround", "0", FCVAR_NONE,
-                                           "Workaround limitations on mouse capture in some environments" );
-ConVar cl_mouselook( "cl_mouselook", "1", FCVAR_ARCHIVE | FCVAR_NOT_CONNECTED | FCVAR_SS, "Set to 1 to use mouse for look, 0 for keyboard look. Cannot be set while connected to a server." );
+ConVar cl_mouselook( "cl_mouselook", "1", FCVAR_ARCHIVE | FCVAR_NOT_CONNECTED | FCVAR_USERINFO | FCVAR_SS, "Set to 1 to use mouse for look, 0 for keyboard look. Cannot be set while connected to a server." );
 
-// Hide these from console, they aren't user-facing
-ConVar cl_mouseenable( "cl_mouseenable", "1", 0 );
-ConVar cl_mouseenable_buttons( "cl_mouseenable_buttons", "0", 0 ); // Enable mouse buttons even when mouse is disabled
 
-void cl_mouseenable_changed_callback( IConVar *var, const char *pOldValue, float flOldValue )
-{
-	if( cl_mouseenable.GetBool() == true )
-		input->ClearStates();
-}
+ConVar cl_mouseenable( "cl_mouseenable", "1", FCVAR_RELEASE );
 
-void CInput::InitMouse( void )
-{
-		cl_mouseenable.InstallChangeCallback( cl_mouseenable_changed_callback, false );
-}
+// From other modules...
+void GetVGUICursorPos( int& x, int& y );
+void SetVGUICursorPos( int x, int y );
 
 //-----------------------------------------------------------------------------
 // Purpose: Hides cursor and starts accumulation/re-centering
@@ -156,18 +148,22 @@ void CInput::ActivateMouse (void)
 		}
 		m_fMouseActive = true;
 
-		// re-center the mouse if we're controlling the camera with it, otherwise just reset the cursor
-		if ( GetPerUser().m_fCameraInterceptingMouse || cl_mouseenable.GetBool() )
-			ResetMouse();
-		else
-			g_pInputSystem->ResetCursorIcon();
-
-		g_pInputStackSystem->SetCursorIcon( m_hInputContext, INPUT_CURSOR_HANDLE_INVALID );
+		ResetMouse();
 #if defined( USE_SDL ) || defined( OSX )
-        int dx, dy;
+		int dx, dy;
 		engine->GetMouseDelta( dx, dy, true );
 #endif
-		ClearStates();
+		
+		// Clear accumulated error, too
+		for ( int hh = 0; hh < MAX_SPLITSCREEN_PLAYERS; ++hh )
+		{
+			GetPerUser( hh ).m_flAccumulatedMouseXMovement = 0;
+			GetPerUser( hh ).m_flAccumulatedMouseYMovement = 0;
+		}
+
+		// clear raw mouse accumulated data
+		int rawX, rawY;
+		inputsystem->GetRawMouseAccumulators(rawX, rawY);
 	}
 }
 
@@ -190,12 +186,12 @@ void CInput::DeactivateMouse (void)
 #endif
 		}
 		m_fMouseActive = false;
-		g_pInputStackSystem->SetCursorIcon( m_hInputContext, g_pInputSystem->GetStandardCursor( INPUT_CURSOR_ARROW ) );
+		vgui::surface()->SetCursor( vgui::dc_arrow );
 #if defined( USE_SDL ) || defined( OSX )
-        // now put the mouse back in the middle of the screen
+		// now put the mouse back in the middle of the screen
 		ResetMouse();
 #endif
-
+		
 		// Clear accumulated error, too
 		for ( int hh = 0; hh < MAX_SPLITSCREEN_PLAYERS; ++hh )
 		{
@@ -277,9 +273,12 @@ void CInput::Init_Mouse (void)
 	if ( CommandLine()->FindParm("-nomouse" ) ) 
 		return; 
 
-	// Should be calling ResetMouse() before using these
-	m_iCaptureWorkaroundLastMouseX = 0.f;
-	m_iCaptureWorkaroundLastMouseY = 0.f;
+	for ( int hh = 0; hh < MAX_SPLITSCREEN_PLAYERS; ++hh )
+	{
+		ACTIVE_SPLITSCREEN_PLAYER_GUARD( hh );
+		GetPerUser().m_flPreviousMouseXPosition = 0.0f;
+		GetPerUser().m_flPreviousMouseYPosition = 0.0f;
+	}
 
 	m_fMouseInitialized = true;
 
@@ -350,36 +349,7 @@ void CInput::ResetMouse( void )
 {
 	int x, y;
 	GetWindowCenter( x,  y );
-
-	// Under RDP in windows, possibly VNC, we can teleport the mouse back into our window, but not within our window.
-	// The cursor will appear to move, but the next RDP input will teleport it to the host's location.  Store off the
-	// last mouse location and use deltas until the mouse escapes, and everything seems to work.
-	if ( m_limitedcapture_workaround.GetBool() )
-	{
-		GetMousePos( m_iCaptureWorkaroundLastMouseX, m_iCaptureWorkaroundLastMouseY );
-		int w, h;
-		engine->GetScreenSize(w, h);
-		if ( m_iCaptureWorkaroundLastMouseX < w && m_iCaptureWorkaroundLastMouseY < h &&
-		     m_iCaptureWorkaroundLastMouseX > 0 && m_iCaptureWorkaroundLastMouseY > 0 )
-		{
-			return;
-		}
-
-		// Fall through to recapture
-		m_iCaptureWorkaroundLastMouseX = x;
-		m_iCaptureWorkaroundLastMouseY = y;
-	}
-
 	SetMousePos( x, y );	
-
-	// There are cases when coming back from an alt+tab, the mouse is outside of the client rect.  Because of this, our earlier call
-	// to SetCursorIcon is overridden, and we're stuck with a cursor on the screen in front of the crosshairs.  We should actually be calling
-	// ShowCursor to enable/disable the cursor, but that's another story.
-	//
-	// On WINDOWS_PC this should be ok to call every frame without a perf hit.  Inside ResetCursorIcon, we call ::SetCursor.  
-	// According to the msdn docs for SetCursor:
-	// "The cursor is set only if the new cursor is different from the previous cursor; otherwise, the function returns immediately."
-	g_pInputSystem->ResetCursorIcon();
 }
 
 
@@ -396,18 +366,16 @@ void CInput::GetAccumulatedMouseDeltasAndResetAccumulators( int nSlot, float *mx
 
 	PerUserInput_t &user = GetPerUser( nSlot );
 
+	*mx = user.m_flAccumulatedMouseXMovement;
+	*my = user.m_flAccumulatedMouseYMovement;
+
 	if ( m_rawinput.GetBool() )
 	{
 		int rawMouseX, rawMouseY;
-		inputsystem->GetRawMouseAccumulators(rawMouseX, rawMouseY);
+		inputsystem->GetRawMouseAccumulators( rawMouseX, rawMouseY );
 		*mx = (float)rawMouseX;
 		*my = (float)rawMouseY;
-    }
-	else
-	{
-		*mx = user.m_flAccumulatedMouseXMovement;
-		*my = user.m_flAccumulatedMouseYMovement;
-    }
+	}
 
 	user.m_flAccumulatedMouseXMovement = 0;
 	user.m_flAccumulatedMouseYMovement = 0;
@@ -425,8 +393,23 @@ void CInput::GetAccumulatedMouseDeltasAndResetAccumulators( int nSlot, float *mx
 void CInput::GetMouseDelta( int nSlot, float inmousex, float inmousey, float *pOutMouseX, float *pOutMouseY )
 {
 	// Apply filtering?
-	*pOutMouseX = inmousex;
-	*pOutMouseY = inmousey;
+	static SplitScreenConVarRef s_m_filter( "m_filter" );
+	if ( s_m_filter.GetBool( nSlot ) )
+	{
+		// Average over last two samples
+		*pOutMouseX = ( inmousex + GetPerUser().m_flPreviousMouseXPosition ) * 0.5f;
+		*pOutMouseY = ( inmousey + GetPerUser().m_flPreviousMouseYPosition ) * 0.5f;
+	}
+	else
+	{
+		*pOutMouseX = inmousex;
+		*pOutMouseY = inmousey;
+	}
+
+	// Latch previous
+	GetPerUser().m_flPreviousMouseXPosition = inmousex;
+	GetPerUser().m_flPreviousMouseYPosition = inmousey;
+
 }
 
 //-----------------------------------------------------------------------------
@@ -438,7 +421,7 @@ void CInput::GetMouseDelta( int nSlot, float inmousex, float inmousey, float *pO
 //-----------------------------------------------------------------------------
 void CInput::ScaleMouse( int nSlot, float *x, float *y )
 {
-    float mx = *x;
+	float mx = *x;
 	float my = *y;
 
 	float flHudSensitivity = GetHud( nSlot ).GetSensitivity();
@@ -498,58 +481,31 @@ void CInput::ApplyMouse( int nSlot, QAngle& viewangles, CUserCmd *cmd, float mou
 {
 	PerUserInput_t &user = GetPerUser( nSlot );
 
-	//roll the view angles so roll is 0 (the HL2 assumed state) and mouse adjustments are relative to the screen.
-	//Assuming roll is unchanging, we want mouse left to translate to screen left at all times (same for right, up, and down)
-	
-#if defined PORTAL //Portal sometimes rolls the player and we want a understandable way of aiming. 
-	//we want mouse left to translate to screen left at all times (same for right, up, and down)
-	//So we'll be transforming mouse inputs by the roll value
-	Quaternion quatRoll;
-	Quaternion quatInverseRoll;
-	QAngle roll( 0.0f, 0.0f, viewangles[ ROLL ] );
-	QAngle invroll( 0.0f, 0.0f, -viewangles[ ROLL ] );
-	AngleQuaternion( roll, quatRoll );
-	AngleQuaternion( invroll, quatInverseRoll );
-#endif	
-
 	if ( !((in_strafe.GetPerUser( nSlot ).state & 1) || lookstrafe.GetInt()) )
 	{
-		if ( CAM_IsThirdPerson() && thirdperson_platformer.GetInt() )
+#ifdef PORTAL
+		if ( g_bUpsideDown )
 		{
-			if ( mouse_x )
-			{
-				// use the mouse to orbit the camera around the player, and update the idealAngle
-				user.m_vecCameraOffset[ YAW ] -= m_yaw.GetFloat() * mouse_x;
-				cam_idealyaw.SetValue( user.m_vecCameraOffset[ YAW ] - viewangles[ YAW ] );
-
-				// why doesn't this work??? CInput::AdjustYaw is why
-				//cam_idealyaw.SetValue( cam_idealyaw.GetFloat() - m_yaw.GetFloat() * mouse_x );
-			}
+			viewangles[ YAW ] += m_yaw.GetFloat() * mouse_x;
 		}
 		else
+#endif //#ifdef PORTAL
 		{
-			// Otherwize, use mouse to spin around vertical axis
-
-#if defined PORTAL
-			if( cl_mouselook_roll_compensation.GetBool() ) //for portal, remap yaw/pitch adjustments to be relative to your current view roll so left/right on the mouse is left/right on the screen
+			if ( CAM_IsThirdPerson() && thirdperson_platformer.GetInt() )
 			{
-				QAngle qAngleTemp( 0.0f, -(m_yaw.GetFloat() * mouse_x), 0.0f );			
+				if ( mouse_x )
+				{
+					// use the mouse to orbit the camera around the player, and update the idealAngle
+					user.m_vecCameraOffset[ YAW ] -= m_yaw.GetFloat() * mouse_x;
+					cam_idealyaw.SetValue( user.m_vecCameraOffset[ YAW ] - viewangles[ YAW ] );
 
-				Quaternion quatTemp;
-				AngleQuaternion( qAngleTemp, quatTemp );
-
-				Quaternion qRollUndone[2];
-				QuaternionMult( quatTemp, quatInverseRoll, qRollUndone[0] );
-				QuaternionMult( quatRoll, qRollUndone[0], qRollUndone[1] );
-				QuaternionAngles( qRollUndone[1], qAngleTemp );
-
-				viewangles[0] += qAngleTemp[0];
-				viewangles[1] += qAngleTemp[1];
-				viewangles[2] += qAngleTemp[2];
+					// why doesn't this work??? CInput::AdjustYaw is why
+					//cam_idealyaw.SetValue( cam_idealyaw.GetFloat() - m_yaw.GetFloat() * mouse_x );
+				}
 			}
 			else
-#endif
 			{
+				// Otherwize, use mouse to spin around vertical axis
 				viewangles[YAW] -= m_yaw.GetFloat() * mouse_x;
 			}
 		}
@@ -565,39 +521,27 @@ void CInput::ApplyMouse( int nSlot, QAngle& viewangles, CUserCmd *cmd, float mou
 	//  to adjust view pitch.
 	if (!(in_strafe.GetPerUser( nSlot ).state & 1))
 	{
-		if ( CAM_IsThirdPerson() && thirdperson_platformer.GetInt() )
+#ifdef PORTAL
+		if ( g_bUpsideDown )
 		{
-			if ( mouse_y )
-			{
-				// use the mouse to orbit the camera around the player, and update the idealAngle
-				user.m_vecCameraOffset[ PITCH ] += m_pitch->GetFloat() * mouse_y;
-				cam_idealpitch.SetValue( user.m_vecCameraOffset[ PITCH ] - viewangles[ PITCH ] );
-
-				// why doesn't this work??? CInput::AdjustYaw is why
-				//cam_idealpitch.SetValue( cam_idealpitch.GetFloat() + m_pitch->GetFloat() * mouse_y );
-			}
+			viewangles[PITCH] -= m_pitch->GetFloat() * mouse_y;
 		}
 		else
+#endif //#ifdef PORTAL
 		{
-#if defined PORTAL
-			if( cl_mouselook_roll_compensation.GetBool() ) //for portal, remap yaw/pitch adjustments to be relative to your current view roll so left/right on the mouse is left/right on the screen
+			if ( CAM_IsThirdPerson() && thirdperson_platformer.GetInt() )
 			{
-				QAngle qAngleTemp( m_pitch->GetFloat() * mouse_y, 0.0f, 0.0f );
+				if ( mouse_y )
+				{
+					// use the mouse to orbit the camera around the player, and update the idealAngle
+					user.m_vecCameraOffset[ PITCH ] += m_pitch->GetFloat() * mouse_y;
+					cam_idealpitch.SetValue( user.m_vecCameraOffset[ PITCH ] - viewangles[ PITCH ] );
 
-				Quaternion quatTemp;
-				AngleQuaternion( qAngleTemp, quatTemp );
-
-				Quaternion qRollUndone[2];
-				QuaternionMult( quatTemp, quatInverseRoll, qRollUndone[0] );
-				QuaternionMult( quatRoll, qRollUndone[0], qRollUndone[1] );
-				QuaternionAngles( qRollUndone[1], qAngleTemp );
-
-				viewangles[0] += qAngleTemp[0];
-				viewangles[1] += qAngleTemp[1];
-				viewangles[2] += qAngleTemp[2];
+					// why doesn't this work??? CInput::AdjustYaw is why
+					//cam_idealpitch.SetValue( cam_idealpitch.GetFloat() + m_pitch->GetFloat() * mouse_y );
+				}
 			}
 			else
-#endif
 			{
 				viewangles[PITCH] += m_pitch->GetFloat() * mouse_y;
 			}
@@ -611,7 +555,7 @@ void CInput::ApplyMouse( int nSlot, QAngle& viewangles, CUserCmd *cmd, float mou
 			{
 				viewangles[PITCH] = -cl_pitchup.GetFloat();
 			}
-		}		
+		}
 	}
 	else
 	{
@@ -629,7 +573,7 @@ void CInput::ApplyMouse( int nSlot, QAngle& viewangles, CUserCmd *cmd, float mou
 
 	// Finally, add mouse state to usercmd.
 	// NOTE:  Does rounding to int cause any issues?  ywb 1/17/04
-    cmd->mousedx = (int)mouse_x;
+	cmd->mousedx = (int)mouse_x;
 	cmd->mousedy = (int)mouse_y;
 }
 
@@ -642,17 +586,17 @@ void CInput::AccumulateMouse( int nSlot )
 {
 	if( !cl_mouseenable.GetBool() )
 	{
-        return;
+		return;
 	}
 
 	if( !UsingMouselook( nSlot ) )
 	{
-        return;
+		return;
 	}
 
-	if ( m_rawinput.GetBool() ) 
+	if ( m_rawinput.GetBool() )
 	{
-        return;
+		return;
 	}
 
 	int w, h;
@@ -662,34 +606,25 @@ void CInput::AccumulateMouse( int nSlot )
 	int x = w >> 1;
 	int y = h >> 1;
 
-	// See comment in ResetMouse()
-	if ( m_limitedcapture_workaround.GetBool() )
-	{
-		x = m_iCaptureWorkaroundLastMouseX;
-		y = m_iCaptureWorkaroundLastMouseY;
-	}
-
 	//only accumulate mouse if we are not moving the camera with the mouse
 	PerUserInput_t &user = GetPerUser( nSlot );
 
 	if ( !user.m_fCameraInterceptingMouse && vgui::surface()->IsCursorLocked() )
 	{
 		//Assert( !vgui::surface()->IsCursorVisible() );
-#if defined( USE_SDL ) || defined( OSX )
-		int dx, dy;
-		engine->GetMouseDelta( dx, dy );
-		user.m_flAccumulatedMouseXMovement += dx;
-		user.m_flAccumulatedMouseYMovement += dy;
-#elif defined( WIN32 ) 
+
+#if defined( WIN32 ) && !defined( USE_SDL )
 		int current_posx, current_posy;
 
 		GetMousePos(current_posx, current_posy);
 
 		user.m_flAccumulatedMouseXMovement += current_posx - x;
 		user.m_flAccumulatedMouseYMovement += current_posy - y;
-#elif defined( _PS3 )
-#else
-#error
+#elif defined( USE_SDL ) || defined( OSX )
+		int dx, dy;
+		engine->GetMouseDelta( dx, dy );
+		user.m_flAccumulatedMouseXMovement += dx;
+		user.m_flAccumulatedMouseYMovement += dy;
 #endif
 		// force the mouse to the center, so there's room to move
 		ResetMouse();
@@ -699,11 +634,14 @@ void CInput::AccumulateMouse( int nSlot )
 		// Clamp
 		int ox, oy;
 		GetMousePos( ox, oy );
-        ox = clamp( ox, 0, w - 1 );
+		ox = clamp( ox, 0, w - 1 );
 		oy = clamp( oy, 0, h - 1 );
-        SetMousePos( ox, oy );
+		SetMousePos( ox, oy );
 	}
+
+
 }
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Get raw mouse position
@@ -712,7 +650,7 @@ void CInput::AccumulateMouse( int nSlot )
 //-----------------------------------------------------------------------------
 void CInput::GetMousePos(int &ox, int &oy)
 {
-	g_pInputSystem->GetCursorPosition( &ox, &oy );
+	GetVGUICursorPos( ox, oy );
 }
 
 //-----------------------------------------------------------------------------
@@ -720,9 +658,9 @@ void CInput::GetMousePos(int &ox, int &oy)
 // Input  : x - 
 //			y - 
 //-----------------------------------------------------------------------------
-void CInput::SetMousePos( int x, int y )
+void CInput::SetMousePos(int x, int y)
 {
-    g_pInputStackSystem->SetCursorPosition( m_hInputContext, x, y );
+	SetVGUICursorPos(x, y);
 }
 
 //-----------------------------------------------------------------------------
@@ -746,7 +684,7 @@ void CInput::MouseMove( int nSlot, CUserCmd *cmd )
 
 	//jjb - this disables normal mouse control if the user is trying to 
 	//      move the camera, or if the mouse cursor is visible 
-	if ( !GetPerUser( nSlot ).m_fCameraInterceptingMouse && g_pInputStackSystem->IsTopmostEnabledContext( m_hInputContext ) && cl_mouseenable.GetBool() )
+	if ( !GetPerUser( nSlot ).m_fCameraInterceptingMouse && !vgui::surface()->IsCursorVisible() )
 	{
 		// Sample mouse one more time
 		AccumulateMouse( nSlot );
@@ -756,22 +694,6 @@ void CInput::MouseMove( int nSlot, CUserCmd *cmd )
 
 		// Filter, etc. the delta values and place into mouse_x and mouse_y
 		GetMouseDelta( nSlot, mx, my, &mouse_x, &mouse_y );
-
-		if ( IsPC() )
-		{
-			if ( ControllerModeActive() )
-			{
-				// accumulate mouse movements and if we go over a certain threshold, switch out of controller mode
-				m_fAccumulatedMouseMove += fabsf( mouse_x ) + fabsf( mouse_y );
-
-				//Msg( "total_mouse_move = %f\n", m_fAccumulatedMouseMove );
-				if ( m_fAccumulatedMouseMove > 30.0f )
-				{
-					m_bControllerMode = false;
-					m_fAccumulatedMouseMove = 0.0f;
-				}
-			}
-		}
 
 		// Apply scaling factor
 		ScaleMouse( nSlot, &mouse_x, &mouse_y );
@@ -802,10 +724,10 @@ void CInput::GetFullscreenMousePos( int *mx, int *my, int *unclampedx /*=NULL*/,
 	Assert( mx );
 	Assert( my );
 
-#if !(INFESTED_DLL) && !(DOTA_CLIENT_DLL)
-	if ( g_pInputStackSystem->IsTopmostEnabledContext( m_hInputContext ) )
+	if ( !vgui::surface()->IsCursorVisible() )
+	{
 		return;
-#endif
+	}
 
 	int x, y;
 	GetWindowCenter( x,  y );

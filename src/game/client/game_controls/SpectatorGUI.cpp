@@ -9,17 +9,17 @@
 #include <cdll_client_int.h>
 #include <globalvars_base.h>
 #include <cdll_util.h>
-#include <KeyValues.h>
+#include <keyvalues.h>
 
 #include "spectatorgui.h"
 
-#include <vgui/IScheme.h>
-#include <vgui/ILocalize.h>
-#include <vgui/ISurface.h>
-#include <vgui/IPanel.h>
-#include <vgui_controls/ImageList.h>
-#include <vgui_controls/MenuItem.h>
-#include <vgui_controls/TextImage.h>
+#include <vgui/ischeme.h>
+#include <vgui/ilocalize.h>
+#include <vgui/isurface.h>
+#include <vgui/ipanel.h>
+#include <vgui_controls/imagelist.h>
+#include <vgui_controls/menuitem.h>
+#include <vgui_controls/textimage.h>
 
 #include <stdio.h> // _snprintf define
 
@@ -27,11 +27,11 @@
 #include "commandmenu.h"
 #include "hltvcamera.h"
 
-#include <vgui_controls/TextEntry.h>
-#include <vgui_controls/Panel.h>
-#include <vgui_controls/ImagePanel.h>
-#include <vgui_controls/Menu.h>
-#include "IGameUIFuncs.h" // for key bindings
+#include <vgui_controls/textentry.h>
+#include <vgui_controls/panel.h>
+#include <vgui_controls/imagepanel.h>
+#include <vgui_controls/menu.h>
+#include "igameuifuncs.h" // for key bindings
 #include <imapoverview.h>
 #include <shareddefs.h>
 #include <igameresources.h>
@@ -44,29 +44,20 @@ extern IGameUIFuncs *gameuifuncs; // for key binding details
 // void DuckMessage(const char *str); // from vgui_teamfortressviewport.cpp
 
 ConVar spec_scoreboard( "spec_scoreboard", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE );
+ConVar spec_allowroaming( "spec_allowroaming", "0", FCVAR_ARCHIVE | FCVAR_USERINFO );
 
 CSpectatorGUI *g_pSpectatorGUI = NULL;
 
-
-// NB disconnect between localization text and observer mode enums
-static char *s_SpectatorModes[] =
-{
-	"#Spec_Mode0",	// 	OBS_MODE_NONE = 0,	
-	"#Spec_Mode1",	// 	OBS_MODE_DEATHCAM,	
-	"",				// 	OBS_MODE_FREEZECAM,	
-	"#Spec_Mode2",	// 	OBS_MODE_FIXED,		
-	"#Spec_Mode3",	// 	OBS_MODE_IN_EYE,	
-	"#Spec_Mode4",	// 	OBS_MODE_CHASE,		
-	"#Spec_Mode5",	// 	OBS_MODE_ROAMING,	
-};
+static char *s_SpectatorModes[] = { "#Spec_Mode0", "#Spec_Mode1", "#Spec_Mode2", "#Spec_Mode3", "#Spec_Mode4", "#Spec_Mode5", "" };
 
 using namespace vgui;
 
-ConVar cl_spec_mode(
-	"cl_spec_mode",
-	"1",
-	FCVAR_ARCHIVE | FCVAR_USERINFO | FCVAR_SERVER_CAN_EXECUTE,
-	"spectator mode" );
+ConVar cl_ideal_spec_mode(
+	"cl_ideal_spec_mode",
+	"5",
+	FCVAR_USERINFO | FCVAR_SERVER_CAN_EXECUTE,
+	"desired spectator mode (4 = in-eye, 5 = chase, 6 = roaming)",
+	true, 4, true, 6 );
 
 
 
@@ -128,7 +119,7 @@ CSpectatorMenu::CSpectatorMenu( IViewPort *pViewPort ) : BaseClass( NULL, PANEL_
 	m_pConfigSettings->SetOpenDirection( Menu::UP );
 
 	// create view config menu
-	CommandMenu * menu = new CommandMenu(m_pConfigSettings, "spectatormenu", GetViewPortInterface());
+	CommandMenu * menu = new CommandMenu(m_pViewOptions, "spectatormenu", GetViewPortInterface());
 	menu->LoadFromFile( "Resource/spectatormenu.res" );
 	m_pConfigSettings->SetMenu( menu );	// attach menu to combo box
 
@@ -205,6 +196,8 @@ void CSpectatorMenu::OnTextChanged(KeyValues *data)
 
 void CSpectatorMenu::OnCommand( const char *command )
 {
+	CEG_PROTECT_VIRTUAL( CSpectatorMenu_OnCommand );
+
 	if (!stricmp(command, "specnext") )
 	{
 		engine->ClientCmd("spec_next");
@@ -284,9 +277,9 @@ void CSpectatorMenu::ShowPanel(bool bShow)
 
 	bool bIsEnabled = true;
 	
-	if ( g_bEngineIsHLTV && HLTVCamera()->IsPVSLocked() )
-	{
-		 // when watching HLTV or Replay with a locked PVS, some elements are disabled
+	 if ( g_bEngineIsHLTV && HLTVCamera()->IsPVSLocked() )
+	 {
+		 // when watching HLTV with a locked PVS, some elements are disabled
 		 bIsEnabled = false;
 	 }
 	
@@ -366,11 +359,6 @@ void CSpectatorMenu::Update( void )
 			break;
 		}
 	}
-
-	// make sure the view mode combo box is up to date - the spectator 
-	// mode can be changed multiple ways
-	int specmode = GetSpectatorMode();
-	m_pViewOptions->SetText(s_SpectatorModes[specmode]);
 }
 
 //-----------------------------------------------------------------------------
@@ -386,7 +374,6 @@ CSpectatorGUI::CSpectatorGUI(IViewPort *pViewPort) : EditablePanel( NULL, PANEL_
 // 	m_bHelpShown = false;
 //	m_bInsetVisible = false;
 //	m_iDuckKey = KEY_NONE;
-	SetSize( 10, 10 ); // Quiet "parent not sized yet" spew
 	m_bSpecScoreboard = false;
 
 	m_pViewPort = pViewPort;
@@ -437,8 +424,7 @@ CSpectatorGUI::~CSpectatorGUI()
 //-----------------------------------------------------------------------------
 void CSpectatorGUI::ApplySchemeSettings(IScheme *pScheme)
 {
-	LoadControlSettings( GetResFile() );
-
+	LoadControlSettings("Resource/UI/Spectator.res");
 	m_pBottomBarBlank->SetVisible( true );
 	m_pTopBar->SetVisible( true );
 
@@ -451,9 +437,6 @@ void CSpectatorGUI::ApplySchemeSettings(IScheme *pScheme)
 
 	SetBorder( NULL );
 
-#ifdef CSTRIKE_DLL
-	SetZPos(80);	// guarantee it shows above the scope
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -463,14 +446,12 @@ void CSpectatorGUI::PerformLayout()
 {
 	int w,h,x,y;
 	GetHudSize(w, h);
+	
+	// fill the screen
+	SetBounds(0,0,w,h);
 
-	//offset for title safe viewing zone
-	int safeX = 0;
-	int safeY = (int)floorf( ScreenHeight() * 0.075f );
-
-	SetBounds( safeX, safeY, w, h - ( safeY * 2 ) );
-
-	m_pBottomBarBlank->GetPos( x, y );
+	// stretch the bottom bar across the screen
+	m_pBottomBarBlank->GetPos(x,y);
 	m_pBottomBarBlank->SetSize( w, h - y );
 }
 
@@ -546,6 +527,8 @@ void CSpectatorGUI::MoveLabelToFront(const char *textEntryName)
 //-----------------------------------------------------------------------------
 void CSpectatorGUI::ShowPanel(bool bShow)
 {
+	CEG_PROTECT_VIRTUAL( CSpectatorGUI_ShowPanel );
+
 	if ( bShow && !IsVisible() )
 	{
 		m_bSpecScoreboard = false;
@@ -555,6 +538,41 @@ void CSpectatorGUI::ShowPanel(bool bShow)
 	{
 		GetViewPortInterface()->ShowPanel( PANEL_SCOREBOARD, false );
 	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Updates the observed player label
+//-----------------------------------------------------------------------------
+void CSpectatorGUI::UpdatePlayerLabel( int playerNum, vgui::Label *label )
+{
+	IGameResources *gr = GameResources();
+	if ( playerNum <= 0 || playerNum > gpGlobals->maxClients || !gr )
+	{
+		label->SetText( L"" );
+		return;
+	}
+
+	Color c = gr->GetTeamColor( gr->GetTeam(playerNum) ); // Player's team color
+
+	label->SetFgColor( c );
+
+	wchar_t playerText[ 80 ], playerName[ 64 ], health[ 10 ];
+	wcscpy( playerText, L"Unable to find #Spec_PlayerItem*" );
+	memset( playerName, 0x0, sizeof( playerName ) );
+
+	g_pVGuiLocalize->ConvertANSIToUnicode( UTIL_SafeName(gr->GetPlayerName( playerNum )), playerName, sizeof( playerName ) );
+	int iHealth = gr->GetHealth( playerNum );
+	if ( iHealth > 0  && gr->IsAlive(playerNum) )
+	{
+		_snwprintf( health, sizeof( health ), L"%i", iHealth );
+		g_pVGuiLocalize->ConstructString( playerText, sizeof( playerText ), g_pVGuiLocalize->Find( "#Spec_PlayerItem_Team" ), 2, playerName,  health );
+	}
+	else
+	{
+		g_pVGuiLocalize->ConstructString( playerText, sizeof( playerText ), g_pVGuiLocalize->Find( "#Spec_PlayerItem" ), 1, playerName );
+	}
+
+	label->SetText( playerText );
 }
 
 bool CSpectatorGUI::ShouldShowPlayerLabel( int specmode )
@@ -572,7 +590,6 @@ void CSpectatorGUI::Update()
 	GetHudSize(wide, tall);
 	m_pTopBar->GetBounds( bx, by, bwide, btall );
 
-	IGameResources *gr = GameResources();
 	int specmode = GetSpectatorMode();
 	int playernum = GetSpectatorTarget();
 
@@ -608,36 +625,8 @@ void CSpectatorGUI::Update()
 
 	m_pPlayerLabel->SetVisible( ShouldShowPlayerLabel(specmode) );
 
-	// update player name filed, text & color
-
-	if ( playernum > 0 && playernum <= gpGlobals->maxClients && gr )
-	{
-		Color c = gr->GetTeamColor( gr->GetTeam(playernum) ); // Player's team color
-
-		m_pPlayerLabel->SetFgColor( c );
-		
-		wchar_t playerText[ 80 ], playerName[ 64 ], health[ 10 ];
-		wcscpy( playerText, L"Unable to find #Spec_PlayerItem*" );
-		memset( playerName, 0x0, sizeof( playerName ) );
-
-		g_pVGuiLocalize->ConvertANSIToUnicode( UTIL_SafeName(gr->GetPlayerName( playernum )), playerName, sizeof( playerName ) );
-		int iHealth = gr->GetHealth( playernum );
-		if ( iHealth > 0  && gr->IsAlive(playernum) )
-		{
-			_snwprintf( health, ARRAYSIZE( health ), L"%i", iHealth );
-			g_pVGuiLocalize->ConstructString( playerText, sizeof( playerText ), g_pVGuiLocalize->Find( "#Spec_PlayerItem_Team" ), 2, playerName,  health );
-		}
-		else
-		{
-			g_pVGuiLocalize->ConstructString( playerText, sizeof( playerText ), g_pVGuiLocalize->Find( "#Spec_PlayerItem" ), 1, playerName );
-		}
-
-		m_pPlayerLabel->SetText( playerText );
-	}
-	else
-	{
-		m_pPlayerLabel->SetText( L"" );
-	}
+	// update player name field, text & color
+	UpdatePlayerLabel( playernum, m_pPlayerLabel );
 
 	// update extra info field
 	wchar_t szEtxraInfo[1024];
@@ -674,13 +663,13 @@ void CSpectatorGUI::Update()
 //-----------------------------------------------------------------------------
 void CSpectatorGUI::UpdateTimer()
 {
-	wchar_t szText[ 64 ];
+	wchar_t szText[ 63 ];
 
 	int timer = 0;
 
-	_snwprintf ( szText, ARRAYSIZE( szText ), L"%d:%02d\n", (timer / 60), (timer % 60) );
+	_snwprintf ( szText, sizeof( szText ), L"%d:%02d\n", (timer / 60), (timer % 60) );
 
-	szText[63] = 0;
+	szText[62] = 0;
 
 
 	SetLabelText("timerlabel", szText );

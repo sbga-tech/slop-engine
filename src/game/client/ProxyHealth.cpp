@@ -22,8 +22,6 @@ public:
 
 private:
 	CFloatInput	m_Factor;
-	bool m_bUseThreshold;
-	CFloatInput	m_Threshold;
 };
 
 bool CProxyHealth::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
@@ -33,9 +31,6 @@ bool CProxyHealth::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 
 	if (!m_Factor.Init( pMaterial, pKeyValues, "scale", 1 ))
 		return false;
-
-	m_Threshold.Init( pMaterial, pKeyValues, "threshold", 0 );
-	m_bUseThreshold = m_Threshold.GetFloat() > 0;
 
 	return true;
 }
@@ -47,24 +42,7 @@ void CProxyHealth::OnBind( void *pC_BaseEntity )
 
 	C_BaseEntity *pEntity = BindArgToEntity( pC_BaseEntity );
 
-	if ( !pEntity )
-		return;
-
 	Assert( m_pResult );
-
-	if ( m_bUseThreshold )
-	{
-		if ( pEntity->HealthFraction() * m_Factor.GetFloat() > m_Threshold.GetFloat() )
-		{
-			SetFloatResult( 0.0f );
-		}
-		else
-		{
-			SetFloatResult( 1.0f );
-		}
-		return;
-	}
-
 	SetFloatResult( pEntity->HealthFraction() * m_Factor.GetFloat() );
 }
 

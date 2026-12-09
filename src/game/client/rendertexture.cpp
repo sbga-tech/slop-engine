@@ -8,7 +8,7 @@
 
 #include "materialsystem/imesh.h"
 #include "materialsystem/itexture.h"
-#include "materialsystem/MaterialSystemUtil.h"
+#include "materialsystem/materialsystemutil.h"
 #include "tier1/strtools.h"
 #include "rendertexture.h"
 
@@ -28,30 +28,18 @@ void AddReleaseFunc( void )
 }
 
 //=============================================================================
-// Stereo Param Texture
-//=============================================================================
-static CTextureReference s_pStereoParamTexture;
-ITexture *GetStereoParamTexture( void )
-{
-	if ( !s_pStereoParamTexture )
-	{
-		s_pStereoParamTexture.Init( materials->FindTexture( "stereoparam", TEXTURE_GROUP_OTHER ) );
-		Assert( !IsErrorTexture( s_pStereoParamTexture ) );
-		AddReleaseFunc();
-	}
-
-	return s_pStereoParamTexture;
-}
-
-//=============================================================================
 // Power of Two Frame Buffer Texture
 //=============================================================================
 static CTextureReference s_pPowerOfTwoFrameBufferTexture;
 ITexture *GetPowerOfTwoFrameBufferTexture( void )
 {
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
+#ifdef TERROR
+		return GetFullFrameFrameBufferTexture( 0 );		// we're not using a second fullframe RT to save the memory
+#else
 		return GetFullFrameFrameBufferTexture( 1 );
+#endif
 	}
 
 	if ( !s_pPowerOfTwoFrameBufferTexture )
@@ -97,72 +85,18 @@ ITexture *GetCameraTexture( void )
 }
 
 //=============================================================================
-// Tablet Texture
-//=============================================================================
-static CTextureReference s_pTabletTexture;
-ITexture *GetTabletTexture( void )
-{
-	if ( !s_pTabletTexture )
-	{
-		s_pTabletTexture.Init( materials->FindTexture( "_rt_Tablet", TEXTURE_GROUP_RENDER_TARGET ) );
-		Assert( !IsErrorTexture( s_pTabletTexture ) );
-		AddReleaseFunc();
-	}
-
-	return s_pTabletTexture;
-}
-
-
-//=============================================================================
-// Grass Burn Texture
-//=============================================================================
-static CTextureReference s_pGrassBurnTexture;
-ITexture *GetGrassBurnTexture( void )
-{
-	if ( !s_pGrassBurnTexture )
-	{
-		s_pGrassBurnTexture.Init( materials->FindTexture( "_rt_GrassBurn", TEXTURE_GROUP_RENDER_TARGET ) );
-		Assert( !IsErrorTexture( s_pGrassBurnTexture ) );
-		AddReleaseFunc();
-	}
-
-	return s_pGrassBurnTexture;
-}
-
-//=============================================================================
-// Zone Projection Texture
-//=============================================================================
-static CTextureReference s_pZoneProjectionTexture;
-ITexture *GetZoneProjectionTexture( void )
-{
-	if ( !s_pZoneProjectionTexture )
-	{
-		s_pZoneProjectionTexture.Init( materials->FindTexture( "_rt_ZoneProjection", TEXTURE_GROUP_RENDER_TARGET ) );
-		Assert( !IsErrorTexture( s_pZoneProjectionTexture ) );
-		AddReleaseFunc();
-	}
-
-	return s_pZoneProjectionTexture;
-}
-static CTextureReference s_pZoneProjectionSpectatorTexture;
-ITexture *GetZoneProjectionSpectatorTexture( void )
-{
-	if ( !s_pZoneProjectionSpectatorTexture )
-	{
-		s_pZoneProjectionSpectatorTexture.Init( materials->FindTexture( "_rt_ZoneProjectionSpectator", TEXTURE_GROUP_RENDER_TARGET ) );
-		Assert( !IsErrorTexture( s_pZoneProjectionSpectatorTexture ) );
-		AddReleaseFunc();
-	}
-
-	return s_pZoneProjectionSpectatorTexture;
-}
-
-//=============================================================================
 // Full Frame Depth Texture
 //=============================================================================
 static CTextureReference s_pFullFrameDepthTexture;
 ITexture *GetFullFrameDepthTexture( void )
 {
+	// Don't create the depth texture.  We are looking at not using depth feathering to save memory.
+	static bool bNoDepthTexture = ( CommandLine()->FindParm( "-nodepthtexture" ) ) ? true : false;
+
+	if ( bNoDepthTexture )
+	{
+		return NULL;
+	}
 	if ( !s_pFullFrameDepthTexture )
 	{
 		s_pFullFrameDepthTexture.Init( materials->FindTexture( "_rt_FullFrameDepth", TEXTURE_GROUP_RENDER_TARGET ) );
@@ -179,12 +113,17 @@ ITexture *GetFullFrameDepthTexture( void )
 static CTextureReference s_pFullFrameFrameBufferTexture[MAX_FB_TEXTURES];
 ITexture *GetFullFrameFrameBufferTexture( int textureIndex )
 {
+	if ( textureIndex == 1 )
+	{
+		DevMsg( "Requested fullframeFB1\n" );
+		DebuggerBreakIfDebugging();
+	}
 	if ( !s_pFullFrameFrameBufferTexture[textureIndex] )
 	{
 		char name[256];
 		if( textureIndex != 0 )
 		{
-			Q_snprintf( name, ARRAYSIZE( name ), "_rt_FullFrameFB%d", textureIndex );
+			sprintf( name, "_rt_FullFrameFB%d", textureIndex );
 		}
 		else
 		{
@@ -229,38 +168,6 @@ ITexture *GetWaterRefractionTexture( void )
 	}
 	
 	return s_pWaterRefractionTexture;
-}
-
-//=============================================================================
-// Custom Weapon RT
-//=============================================================================
-static CTextureReference s_pCustomWeaponTexture;
-ITexture *GetCustomWeaponTexture( void )
-{ 
-	if ( !s_pCustomWeaponTexture )
-	{
-		s_pCustomWeaponTexture.Init( materials->FindTexture( "_rt_CustomWeapon", TEXTURE_GROUP_RENDER_TARGET ) );
-		Assert( !IsErrorTexture( s_pCustomWeaponTexture ) );
-		AddReleaseFunc();
-	}
-
-	return s_pCustomWeaponTexture;
-}
-
-//=============================================================================
-// Custom Weapon RT for exponent
-//=============================================================================
-static CTextureReference s_pCustomWeaponTextureExp;
-ITexture *GetCustomWeaponTextureExp( void )
-{ 
-	if ( !s_pCustomWeaponTextureExp )
-	{
-		s_pCustomWeaponTextureExp.Init( materials->FindTexture( "_rt_CustomWeaponExp", TEXTURE_GROUP_RENDER_TARGET ) );
-		Assert( !IsErrorTexture( s_pCustomWeaponTextureExp ) );
-		AddReleaseFunc();
-	}
-
-	return s_pCustomWeaponTextureExp;
 }
 
 //=============================================================================
@@ -333,7 +240,7 @@ ITexture *GetSmallBuffer1( void )
 static CTextureReference s_TeenyTextures[MAX_TEENY_TEXTURES];
 ITexture *GetTeenyTexture( int which )
 {
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
 		Assert( 0 );
 		return NULL;
@@ -344,7 +251,7 @@ ITexture *GetTeenyTexture( int which )
 	if ( !s_TeenyTextures[which] )
 	{
 		char nbuf[20];
-		Q_snprintf( nbuf, ARRAYSIZE( nbuf ), "_rt_TeenyFB%d", which );
+		sprintf( nbuf, "_rt_TeenyFB%d", which );
 		s_TeenyTextures[which].Init( materials->FindTexture( nbuf, TEXTURE_GROUP_RENDER_TARGET ) );
 		Assert( !IsErrorTexture( s_TeenyTextures[which] ) );
 		AddReleaseFunc();
@@ -359,16 +266,16 @@ void ReleaseRenderTargets( int nChangeFlags )
 
 	s_pPowerOfTwoFrameBufferTexture.Shutdown();
 	s_pCameraTexture.Shutdown();
-	s_pTabletTexture.Shutdown();
-	s_pGrassBurnTexture.Shutdown();
-	s_pZoneProjectionTexture.Shutdown();
-	s_pZoneProjectionSpectatorTexture.Shutdown();
-	s_pWaterReflectionTexture.Shutdown();
+	if ( ( CommandLine()->CheckParm( "-tools" ) != NULL ) && !IsX360() )
+	{
+		// we only use this now in SFM for reflect/refractive glass, so don't create otherwise.
+		s_pWaterReflectionTexture.Shutdown();
+	}
+	
 	s_pWaterRefractionTexture.Shutdown();
 	s_pQuarterSizedFB0.Shutdown();
 	s_pQuarterSizedFB1.Shutdown();
 	s_pFullFrameDepthTexture.Shutdown();
-	s_pCustomWeaponTexture.Shutdown();
 
 	for (int i=0; i<MAX_FB_TEXTURES; ++i)
 	{

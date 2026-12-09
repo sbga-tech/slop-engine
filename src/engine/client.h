@@ -108,9 +108,13 @@ public: // CBaseClientState overrides:
 
 	void StartUpdatingSteamResources();
 	void CheckUpdatingSteamResources();
+#ifdef ENABLE_PURE_SERVER
 	void CheckFileCRCsWithServer();
+#endif
 	void FinishSignonState_New();
+#ifdef ENABLE_FILE_CONSISTENCY
 	void ConsistencyCheck(bool bForce);
+#endif
 	void RunFrame();
 
 	void ReadDeletions( CEntityReadInfo &u );
@@ -271,14 +275,18 @@ public:
 	bool m_bShownSteamResourceUpdateProgress;
 	bool m_bDownloadResources;
 	bool m_bDownloadingUGCMap;
+#ifdef ENABLE_PURE_SERVER
 	bool m_bCheckCRCsWithServer;
 	float m_flLastCRCBatchTime;
+#endif
 
 	int m_modelIndexLoaded;
 	int m_lastModelPercent;
 
+#ifdef ENABLE_PURE_SERVER
 	// This is only kept around to print out the whitelist info if sv_pure is used.	
 	CPureServerWhitelist *m_pPureServerWhitelist;
+#endif
 
 	int m_nHltvReplayDelay;
 	int m_nHltvReplayStopAt;
@@ -292,9 +300,11 @@ private:
 	// then we'll copy its contents into m_chAreaBits in UpdateAreaBits_BackwardsCompatible.
 	byte		*m_pAreaBits;
 	
+#ifdef ENABLE_PURE_SERVER
 	// Set to false when we first connect to a server and true later on before we
 	// respond to a new whitelist.
 	bool		m_bMarkedCRCsUnverified;
+#endif
 };  //CClientState
 
 #ifndef DEDICATED

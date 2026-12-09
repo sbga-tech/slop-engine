@@ -10,7 +10,7 @@
 #include "cbase.h"
 #include "panelmetaclassmgr.h"
 #include <keyvalues.h>
-#include <vgui_controls/Panel.h>
+#include <vgui_controls/panel.h>
 #include "utldict.h"
 #include "filesystem.h"
 #include <keyvalues.h>
@@ -409,18 +409,7 @@ vgui::Panel *CPanelMetaClassMgrImp::CreatePanelMetaClass( const char* pMetaClass
 	// Now that we've got the metaclass, we can figure out what kind of
 	// panel to instantiate...
 	MetaClassDict_t &metaClass = m_MetaClassDict[i];
-	
-	if ( metaClass.m_TypeIndex == m_MetaClassDict.InvalidIndex() )
-	{
-		AssertMsg( "Type Index invalid for Meta class %s in m_MetaClassDict.", pMetaClassName );
-		return NULL;
-	}
 	IPanelFactory* pFactory = m_PanelTypeDict[metaClass.m_TypeIndex];
-	if ( pFactory == NULL )
-	{
-		AssertMsg( "Null factory found for Meta class %s in m_PanelTypeDict.", pMetaClassName );
-		return NULL;
-	}
 
 	// Set up the key values for use in initialization
 	if (pChainName)

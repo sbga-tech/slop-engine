@@ -37,7 +37,7 @@ public:
 public:
 
 	virtual void SetRefEHandle( const CBaseHandle &handle )	{ Assert( false ); }
-	virtual const CBaseHandle& GetRefEHandle() const		{ Assert( false ); return *( ( CBaseHandle* )0 ); }
+	virtual const CBaseHandle& GetRefEHandle() const		{ return *((CBaseHandle*)0); }
 
 	virtual IClientUnknown*		GetIClientUnknown()		{ return this; }
 	virtual ICollideable*		GetCollideable()		{ return 0; }
@@ -52,7 +52,7 @@ public:
 // IClientNetworkable overrides.
 public:
 
-	virtual void					Release();	
+	virtual void					Release();
 	virtual void					NotifyShouldTransmit( ShouldTransmitState_t state );
 	virtual void					PreDataUpdate( DataUpdateType_t updateType );
 	virtual void					PostDataUpdate( DataUpdateType_t updateType );

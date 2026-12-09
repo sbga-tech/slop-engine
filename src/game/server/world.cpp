@@ -40,6 +40,8 @@
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "shadowmap_transmit.h"
+
 #include "tier0/memdbgon.h"
 
 extern CBaseEntity				*g_pLastSpawn;
@@ -562,6 +564,7 @@ IMPLEMENT_SERVERCLASS_ST(CWorld, DT_WORLD)
 	SendPropInt		(SENDINFO(m_iStartMusicType), 1, SPROP_UNSIGNED ),
 	SendPropStringT (SENDINFO(m_iszMusicPostFix) ),
 	SendPropInt		(SENDINFO(m_bColdWorld), 1, SPROP_UNSIGNED ),
+	SendPropBool	(SENDINFO(m_bShadowMapTransmitReady) ),
 END_SEND_TABLE()
 
 //
@@ -637,6 +640,13 @@ CWorld::CWorld( )
 
 	// Set this in the constructor for legacy maps (sjb)
 	m_iTimeOfDay = (int)TIME_MIDNIGHT;
+	m_bShadowMapTransmitReady = false;
+}
+
+void CWorld::RefreshShadowMapTransmitReady()
+{
+	// Capability is derived from this map's verified server data, not saved.
+	m_bShadowMapTransmitReady = ShadowMapTransmit_Ready();
 }
 
 
@@ -693,6 +703,7 @@ void CWorld::RegisterSharedEvents( void )
 
 void CWorld::Spawn( void )
 {
+	m_bShadowMapTransmitReady = false;
 	SetLocalOrigin( vec3_origin );
 	SetLocalAngles( vec3_angle );
 	// NOTE:  SHOULD NEVER BE ANYTHING OTHER THAN 1!!!

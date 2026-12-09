@@ -5,16 +5,16 @@
 //=============================================================================//
 
 #include "cbase.h"
-#include <KeyValues.h>
-#include <vgui/ISurface.h>
-#include <vgui/ISystem.h>
-#include <vgui/IScheme.h>
-#include <vgui_controls/AnimationController.h>
-#include <vgui_controls/EditablePanel.h>
-#include <vgui_controls/ImagePanel.h>
-#include <vgui/ISurface.h>
-#include <vgui/IImage.h>
-#include <vgui_controls/Label.h>
+#include <keyvalues.h>
+#include <vgui/isurface.h>
+#include <vgui/isystem.h>
+#include <vgui/ischeme.h>
+#include <vgui_controls/animationcontroller.h>
+#include <vgui_controls/editablepanel.h>
+#include <vgui_controls/imagepanel.h>
+#include <vgui/isurface.h>
+#include <vgui/iimage.h>
+#include <vgui_controls/label.h>
 
 #include "materialsystem/imaterialsystem.h"
 #include "engine/ivmodelinfo.h"
@@ -509,14 +509,15 @@ void CModelPanel::Paint()
 {
 	BaseClass::Paint();
 
-	ASSERT_LOCAL_PLAYER_RESOLVABLE();
-	VGUI_ABSPOS_SPLITSCREEN_GUARD( GET_ACTIVE_SPLITSCREEN_SLOT() );
-
 	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
+
 	if ( !pLocalPlayer || !m_pModelInfo )
 		return;
 
 	MDLCACHE_CRITICAL_SECTION();
+
+	ASSERT_LOCAL_PLAYER_RESOLVABLE();
+	VGUI_ABSPOS_SPLITSCREEN_GUARD( GET_ACTIVE_SPLITSCREEN_SLOT() );
 
 	UpdateIfDirty();
 
@@ -628,7 +629,7 @@ void CModelPanel::Paint()
 	}
 
 	Frustum dummyFrustum;
-	render->Push3DView( view, 0, NULL, dummyFrustum );
+	render->Push3DView( pRenderContext, view, 0, NULL, dummyFrustum );
 
 	modelrender->SuppressEngineLighting( true );
 	float color[3] = { 1.0f, 1.0f, 1.0f };
@@ -648,7 +649,7 @@ void CModelPanel::Paint()
 
 	modelrender->SuppressEngineLighting( false );
 	
-	render->PopView( dummyFrustum );
+	render->PopView( pRenderContext, dummyFrustum );
 
 	pRenderContext->BindLocalCubemap( NULL );
 

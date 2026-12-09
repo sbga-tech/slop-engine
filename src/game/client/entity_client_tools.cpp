@@ -7,7 +7,7 @@
 #include "cbase.h"
 #include "toolframework/itoolentity.h"
 #include "tier1/keyvalues.h"
-#include "Sprite.h"
+#include "sprite.h"
 #include "enginesprite.h"
 #include "beamdraw.h"
 #include "toolframework_client.h"
@@ -15,11 +15,11 @@
 #include "particle_parse.h"
 #include "rendertexture.h"
 #include "model_types.h"
-#include "vstdlib/ikeyvaluessystem.h"
+#include "c_breakableprop.h"
+#include "terrorviewmodel.h"
 
 #ifdef PORTAL
 	#include "portalrender.h"
-	#include "c_portal_player.h"
 #endif
 
 // NOTE: This has to be the last file included!
@@ -37,8 +37,6 @@ void DrawSpriteModel( IClientEntity *baseentity, CEngineSprite *psprite,
 float StandardGlowBlend( const pixelvis_queryparams_t &params, pixelvis_handle_t *queryHandle,
 						int rendermode, int renderfx, int alpha, float *pscale );
 
-void HandleGameEntityKeyValues( KeyValues *pKeyValues );
-
 
 // Interface from engine to tools for manipulating entities
 class CClientTools : public IClientTools, public IClientEntityListener
@@ -50,7 +48,6 @@ public:
 	virtual void			DetachFromEntity( EntitySearchResult entityToDetach );
 	virtual EntitySearchResult	GetEntity( HTOOLHANDLE handle );
 	virtual bool			IsValidHandle( HTOOLHANDLE handle );
-
 
 	virtual int				GetNumRecordables();
 	virtual HTOOLHANDLE		GetRecordable( int index );
@@ -116,12 +113,12 @@ public:
 	virtual bool			IsCombatCharacter( EntitySearchResult entityToAttach );
 	virtual bool			IsNPC( EntitySearchResult entityToAttach );
 	virtual bool			IsRagdoll( EntitySearchResult currentEnt );
-	virtual bool			IsViewModel( EntitySearchResult entityToAttach );
-	virtual bool			IsViewModelOrAttachment( EntitySearchResult entityToAttach );
-	virtual bool			IsWeapon( EntitySearchResult entityToAttach );
-	virtual bool			IsSprite( EntitySearchResult entityToAttach );
-	virtual bool			IsProp( EntitySearchResult entityToAttach );
-	virtual bool			IsBrush( EntitySearchResult entityToAttach );
+	virtual bool			IsViewModel( EntitySearchResult currentEnt );
+	virtual bool			IsViewModelOrAttachment( EntitySearchResult currentEnt );
+	virtual bool			IsWeapon( EntitySearchResult currentEnt );
+	virtual bool			IsSprite( EntitySearchResult currentEnt );
+	virtual bool			IsProp( EntitySearchResult currentEnt );
+	virtual bool			IsBrush( EntitySearchResult currentEnt );
 
 	virtual Vector			GetAbsOrigin( HTOOLHANDLE handle );
 	virtual QAngle			GetAbsAngles( HTOOLHANDLE handle );
@@ -151,7 +148,7 @@ private:
 	struct HToolEntry_t
 	{
 		HToolEntry_t() : m_Handle( 0 ) {}
-		explicit HToolEntry_t( int handle, C_BaseEntity *pEntity = NULL )
+		HToolEntry_t( int handle, C_BaseEntity *pEntity = NULL )
 			: m_Handle( handle ), m_hEntity( pEntity )
 		{
 			if ( pEntity )
@@ -560,25 +557,20 @@ const char* CClientTools::GetClassname( HTOOLHANDLE handle )
 	return NULL;
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : handle - 
+//-----------------------------------------------------------------------------
 EntitySearchResult CClientTools::GetEntity( HTOOLHANDLE handle )
 {
 	int idx = m_Handles.Find( HToolEntry_t( handle ) );
 	if ( idx == m_Handles.InvalidIndex() )
 		return reinterpret_cast< EntitySearchResult >( NULL );
 
-	HToolEntry_t *slot = &m_Handles[ idx ];
-	Assert( slot );
-	if ( slot == NULL )
-		return reinterpret_cast< EntitySearchResult >( NULL );
-
-	C_BaseEntity *ent = slot->m_hEntity.Get();
+	C_BaseEntity *ent = m_Handles[ idx ].m_hEntity.Get();
 	return reinterpret_cast< EntitySearchResult >( ent );
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : handle - 
-//-----------------------------------------------------------------------------
 bool CClientTools::IsValidHandle( HTOOLHANDLE handle )
 {
 	return m_Handles.Find( HToolEntry_t( handle ) ) != m_Handles.InvalidIndex();
@@ -592,6 +584,7 @@ void CClientTools::OnEntityDeleted( CBaseEntity *pEntity )
 
 	if ( m_bInRecordingMode )
 	{
+		MEM_ALLOC_CREDIT();
 		// Send deletion message to tool interface
 		KeyValues *kv = new KeyValues( "deleted" );
 		ToolFramework_PostToolMessage( handle, kv );
@@ -603,6 +596,7 @@ void CClientTools::OnEntityDeleted( CBaseEntity *pEntity )
 
 void CClientTools::OnEntityCreated( CBaseEntity *pEntity )
 {
+	MEM_ALLOC_CREDIT();
 	if ( !ToolsEnabled() )
 		return;
 
@@ -753,11 +747,12 @@ bool CClientTools::IsNPC( EntitySearchResult currentEnt )
 	return ent ? ent->IsNPC() : false;
 }
 
+// 2019 asks the entity (IsClientRagdoll, IsViewModelOrAttachment, IsSprite, IsProp); L4D2's entities have no such
+// queries, so the same answers come from the classes 2019 overrides them in.
 bool CClientTools::IsRagdoll( EntitySearchResult currentEnt )
 {
 	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
-	C_BaseAnimating *pBaseAnimating = ent ? ent->GetBaseAnimating() : NULL;
-	return pBaseAnimating ? pBaseAnimating->IsClientRagdoll() : false;
+	return dynamic_cast< C_ClientRagdoll* >( ent ) != NULL;
 }
 
 bool CClientTools::IsViewModel( EntitySearchResult currentEnt )
@@ -770,8 +765,7 @@ bool CClientTools::IsViewModel( EntitySearchResult currentEnt )
 bool CClientTools::IsViewModelOrAttachment( EntitySearchResult currentEnt )
 {
 	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
-	C_BaseAnimating *pBaseAnimating = ent ? ent->GetBaseAnimating() : NULL;
-	return pBaseAnimating ? pBaseAnimating->IsViewModelOrAttachment() : false;
+	return IsViewModel( currentEnt ) || dynamic_cast< C_ViewmodelAttachmentModel* >( ent ) != NULL;
 }
 
 bool CClientTools::IsWeapon( EntitySearchResult currentEnt )
@@ -783,13 +777,13 @@ bool CClientTools::IsWeapon( EntitySearchResult currentEnt )
 bool CClientTools::IsSprite( EntitySearchResult currentEnt )
 {
 	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
-	return ent ? ent->IsSprite() : false;
+	return dynamic_cast< C_Sprite* >( ent ) != NULL;
 }
 
 bool CClientTools::IsProp( EntitySearchResult currentEnt )
 {
 	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
-	return ent ? ent->IsProp() : false;
+	return dynamic_cast< C_BreakableProp* >( ent ) != NULL;
 }
 
 bool CClientTools::IsBrush( EntitySearchResult currentEnt )
@@ -865,15 +859,10 @@ void CClientTools::PostToolMessage( KeyValues *pKeyValues )
 	
 	if ( !Q_stricmp( pKeyValues->GetName(), "query CPortalRenderer" ) )
 	{
-		pKeyValues->SetInt( "IsRenderingPortal", g_pPortalRender->GetViewRecursionLevel() );
+		pKeyValues->SetInt( "IsRenderingPortal", g_pPortalRender->IsRenderingPortal() ? 1 : 0 );
 		return;
 	}
 #endif
-
-	if ( !Q_strcmp( pKeyValues->GetName(), "Game Entity KeyValues" ) )
-	{
-		HandleGameEntityKeyValues( pKeyValues );
-	}
 }
 
 
@@ -912,8 +901,8 @@ void CClientTools::ReloadParticleDefintions( const char *pFileName, const void *
 	// slow, but necessary if we want live reloads to work - and doesn't happen too often
 	CUtlVector<CUtlString> systemNamesToReload;
 
-	CUtlBuffer bufSystemsInBuffer(pBufData, nLen, CUtlBuffer::READ_ONLY);
-	g_pParticleSystemMgr->GetParticleSystemsInBuffer( bufSystemsInBuffer, &systemNamesToReload );
+	CUtlBuffer buf(pBufData, nLen, CUtlBuffer::READ_ONLY);
+	g_pParticleSystemMgr->GetParticleSystemsInBuffer( buf, &systemNamesToReload );
 
 	CUtlVector<CNewParticleEffect*> toReplaceEffects;
 	CUtlVector<CUtlString> toReplaceNames;
@@ -934,27 +923,10 @@ void CClientTools::ReloadParticleDefintions( const char *pFileName, const void *
 		}
 	}
 
-	CUtlVector<CNonDrawingParticleSystem*> toReplaceEffectsNonDrawing;
-	CUtlVector<CUtlString> toReplaceNamesNonDrawing;
-	for( CNonDrawingParticleSystem *i = ParticleMgr()->m_NonDrawingParticleSystems.Head(); i ; i = i->m_pNext )
-	{
-		for( int j = 0; j < systemNamesToReload.Count(); ++j )
-		{
-			if ( i->Get()->DependsOnSystem( systemNamesToReload[j] ) )
-			{
-				if ( -1 == toReplaceEffectsNonDrawing.Find( i ) )
-				{
-					toReplaceNamesNonDrawing.AddToTail( i->Get()->GetName() );
-					toReplaceEffectsNonDrawing.AddToTail( i );
-				}
-			}
-		}
-	}
-
 	//////////////
 	// Load the data and stomp the old definitions
-	CUtlBuffer bufReadParticleConfigFile(pBufData, nLen, CUtlBuffer::READ_ONLY);
-	g_pParticleSystemMgr->ReadParticleConfigFile( bufReadParticleConfigFile, true );
+	CUtlBuffer bufP(pBufData, nLen, CUtlBuffer::READ_ONLY);
+	g_pParticleSystemMgr->ReadParticleConfigFile( bufP, true );
 
 	//////////////
 	// Now replace all of the systems with their new versions
@@ -965,210 +937,4 @@ void CClientTools::ReloadParticleDefintions( const char *pFileName, const void *
 		CNewParticleEffect *pEffect = toReplaceEffects[i];
 		pEffect->ReplaceWith( toReplaceNames[i] );
 	}
-
-	// update all the non-drawings ones
-	for( int i = 0; i < toReplaceNamesNonDrawing.Count(); i++ )
-	{
-		CNonDrawingParticleSystem *pEffect = toReplaceEffectsNonDrawing[i];
-		delete pEffect->m_pSystem;
-		pEffect->m_pSystem = g_pParticleSystemMgr->CreateParticleCollection( toReplaceNamesNonDrawing[i] );
-	}
 }
-
-
-CIFM_EntityKeyValuesHandler_AutoRegister::CIFM_EntityKeyValuesHandler_AutoRegister( const char *szHandlerID )
-: m_szHandlerID( szHandlerID )
-{
-#if defined( DBGFLAG_ASSERT )
-	const CIFM_EntityKeyValuesHandler_AutoRegister *pWalk = s_pRegisteredHandlers;
-	while( pWalk )
-	{
-		AssertMsg( strcmp( szHandlerID, pWalk->m_szHandlerID ) != 0, "Handler already registered for this ID" );
-		pWalk = pWalk->m_pNext;
-	}
-#endif
-	m_pNext = s_pRegisteredHandlers;
-	s_pRegisteredHandlers = this;
-}
-
-void CIFM_EntityKeyValuesHandler_AutoRegister::AllHandlers_PreUpdate( void )
-{
-	CIFM_EntityKeyValuesHandler_AutoRegister *pWalk = s_pRegisteredHandlers;
-	while( pWalk )
-	{
-		pWalk->HandleData_PreUpdate();
-		pWalk = pWalk->m_pNext;
-	}
-}
-
-void CIFM_EntityKeyValuesHandler_AutoRegister::FindAndCallHandler( const char *szHandlerID, KeyValues *pKeyValues )
-{
-	CIFM_EntityKeyValuesHandler_AutoRegister *pWalk = s_pRegisteredHandlers;
-	while( pWalk )
-	{
-		if( strcmp( szHandlerID, pWalk->m_szHandlerID ) == 0 )
-		{
-			pWalk->HandleData( pKeyValues );
-			return;
-		}
-		pWalk = pWalk->m_pNext;
-	}
-
-	AssertMsg( false, "Unhandled NonConformantData update" );
-}
-
-void CIFM_EntityKeyValuesHandler_AutoRegister::AllHandlers_PostUpdate( void )
-{
-	CIFM_EntityKeyValuesHandler_AutoRegister *pWalk = s_pRegisteredHandlers;
-	while( pWalk )
-	{
-		pWalk->HandleData_PostUpdate();
-		pWalk = pWalk->m_pNext;
-	}
-}
-
-void CIFM_EntityKeyValuesHandler_AutoRegister::AllHandlers_RemoveAll( void )
-{
-	CIFM_EntityKeyValuesHandler_AutoRegister *pWalk = s_pRegisteredHandlers;
-	while( pWalk )
-	{
-		pWalk->HandleData_RemoveAll();
-		pWalk = pWalk->m_pNext;
-	}
-}
-
-CIFM_EntityKeyValuesHandler_AutoRegister *CIFM_EntityKeyValuesHandler_AutoRegister::s_pRegisteredHandlers;
-
-HKeySymbol CIFM_EntityKeyValuesHandler_AutoRegister::GetGameKeyValuesKeySymbol( void )
-{
-	static HKeySymbol s_hNonConformantSymbol = KeyValuesSystem()->GetSymbolForString( GetGameKeyValuesKeyString() );
-	return s_hNonConformantSymbol;
-}
-
-const char *CIFM_EntityKeyValuesHandler_AutoRegister::GetGameKeyValuesKeyString( void )
-{
-	return "gamekeyvalues";
-}
-
-HKeySymbol CIFM_EntityKeyValuesHandler_AutoRegister::GetHandlerIDKeySymbol( void )
-{
-	static HKeySymbol s_hHandlerIDSymbol = KeyValuesSystem()->GetSymbolForString( GetHandlerIDKeyString() );
-	return s_hHandlerIDSymbol;
-}
-
-const char *CIFM_EntityKeyValuesHandler_AutoRegister::GetHandlerIDKeyString( void )
-{
-	return "handlerID";
-}
-
-
-
-KeyValues *CIFM_EntityKeyValuesHandler_AutoRegister::FindOrCreateNonConformantKeyValues( KeyValues *pParentKV )
-{
-	KeyValues *pReturn = pParentKV->FindKey( GetGameKeyValuesKeySymbol() );
-	if( !pReturn )
-	{
-		pReturn = pParentKV->FindKey( GetGameKeyValuesKeyString(), true );
-	}
-	
-	return pReturn;
-}
-
-void HandleGameEntityKeyValues( KeyValues *pKeyValues )
-{
-	if( pKeyValues->GetBool( "RemoveAll", false ) )
-	{
-		CIFM_EntityKeyValuesHandler_AutoRegister::AllHandlers_RemoveAll();
-	}
-	else
-	{
-		HKeySymbol handlerIDsym = CIFM_EntityKeyValuesHandler_AutoRegister::GetHandlerIDKeySymbol();
-
-		CIFM_EntityKeyValuesHandler_AutoRegister::AllHandlers_PreUpdate();
-
-		for ( KeyValues *pCurr = pKeyValues->GetFirstTrueSubKey(); pCurr; pCurr = pCurr->GetNextTrueSubKey() )
-		{
-			const char *szHandler = pCurr->GetString( handlerIDsym, "" );
-			CIFM_EntityKeyValuesHandler_AutoRegister::FindAndCallHandler( szHandler, pCurr );
-		}
-
-		CIFM_EntityKeyValuesHandler_AutoRegister::AllHandlers_PostUpdate();
-	}
-}
-
-
-
-
-
-
-
-
-CIFM_EntityKeyValuesHandler_RecreateEntities::CIFM_EntityKeyValuesHandler_RecreateEntities( const char *szHandlerID )
-: CIFM_EntityKeyValuesHandler_AutoRegister( szHandlerID )
-{
-}
-
-void CIFM_EntityKeyValuesHandler_RecreateEntities::HandleData_PreUpdate( void )
-{
-	for( int i = 0; i != m_PlaybackEntities.Count(); ++i )
-	{
-		m_PlaybackEntities[i].bTouched = false;
-	}
-}
-
-void CIFM_EntityKeyValuesHandler_RecreateEntities::HandleData_PostUpdate( void )
-{
-	for( int i = m_PlaybackEntities.Count(); --i >= 0; )
-	{
-		if( !m_PlaybackEntities[i].bTouched )
-		{
-			//not updated, clear it
-			DestroyInstance( m_PlaybackEntities[i].pEntity );
-			m_PlaybackEntities.FastRemove( i );
-		}
-	}
-}
-
-void CIFM_EntityKeyValuesHandler_RecreateEntities::HandleData( KeyValues *pKeyValues )
-{
-	int iEntIndex = pKeyValues->GetInt( "entIndex", -1 );
-	Assert( iEntIndex != -1 );
-	if( iEntIndex == -1 )
-		return;
-
-	for( int i = 0; i != m_PlaybackEntities.Count(); ++i )
-	{
-		if( m_PlaybackEntities[i].iEntIndex == iEntIndex )
-		{
-			HandleInstance( m_PlaybackEntities[i].pEntity, pKeyValues );
-			m_PlaybackEntities[i].bTouched = true;
-			return;
-		}
-	}
-
-	//didn't exist, create it.
-	RecordedEntity_t temp;
-	temp.iEntIndex = iEntIndex;
-	temp.pEntity = CreateInstance();
-	temp.bTouched = true;
-
-	m_PlaybackEntities.AddToTail( temp );
-	HandleInstance( temp.pEntity, pKeyValues );
-}
-
-
-void CIFM_EntityKeyValuesHandler_RecreateEntities::HandleData_RemoveAll( void )
-{
-	for( int i = m_PlaybackEntities.Count(); --i >= 0; )
-	{
-		DestroyInstance( m_PlaybackEntities[i].pEntity );
-	}
-	m_PlaybackEntities.RemoveAll();
-}
-
-
-	
-
-
-
-

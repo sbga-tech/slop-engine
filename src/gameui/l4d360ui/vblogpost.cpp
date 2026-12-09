@@ -7,6 +7,7 @@
 #include "vblogpost.h"
 #include "../l4d360ui/vgenericpanellist.h"
 #include "engineinterface.h"
+#include "matchmaking/mm_helpers.h"
 #include "../l4d360ui/vfooterpanel.h"
 #include "../l4d360ui/vhybridbutton.h"
 #include "../l4d360ui/vdropdownmenu.h"
@@ -1050,7 +1051,7 @@ public:
 		ReleaseCmdBatch();
 
 		// Create datacenter cmd batch
-		m_pCmdBatch = g_pMatchFramework->GetMatchSystem()->GetDatacenter()->CreateCmdBatch();
+		m_pCmdBatch = g_pMatchFramework->GetMatchSystem()->GetDatacenter()->CreateCmdBatch( false );
 		m_pCmdBatch->AddCommand( m_kvData );
 	}
 
@@ -1088,7 +1089,7 @@ public:
 										if ( uiVoteVersion > td2.uiBlogPostVoteCastVersion )
 										{
 											td2.uiBlogPostVoteCastVersion = uiVoteVersion;
-											pPlayer->UpdatePlayerTitleData( 1, &td2.uiBlogPostVoteCastVersion, offsetof( TitleData2, uiBlogPostVoteCastVersion ), sizeof( td2.uiBlogPostVoteCastVersion ) );
+											pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.BLOGPOST.VOTECASTVER" ), &td2.uiBlogPostVoteCastVersion, sizeof( td2.uiBlogPostVoteCastVersion ) );
 											DevMsg( "BlogPostVoteUploadController: updated player's vote cast version: %u\n", uiVoteVersion );
 
 											// TCR EXCEPTION: Can force the changed vote version to be saved to user profile
@@ -1149,7 +1150,7 @@ void CreateBlogPostVoteUploadController( BlogPostVoteUploadController *&rpResult
 			if ( uiBlogVersion > td2.uiBlogPostVoteCastVersion )
 			{
 				td2.uiBlogPostVoteCastVersion = uiBlogVersion;
-				pPlayer->UpdatePlayerTitleData( 1, &td2.uiBlogPostVoteCastVersion, offsetof( TitleData2, uiBlogPostVoteCastVersion ), sizeof( td2.uiBlogPostVoteCastVersion ) );
+				pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.BLOGPOST.VOTECASTVER" ), &td2.uiBlogPostVoteCastVersion, sizeof( td2.uiBlogPostVoteCastVersion ) );
 			}
 
 			if ( BlogPost *pWnd = ( BlogPost * ) CL4DBasePanel::GetSingleton().GetWindow( WT_BLOGPOST ) )

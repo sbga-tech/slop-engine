@@ -11,9 +11,8 @@
 #pragma once
 #endif
 
-#include <vgui_controls/WizardPanel.h>
+#include <vgui_controls/wizardpanel.h>
 #include <game/client/iviewport.h>
-#include "vgui/KeyCode.h"
 
 class CBuySubMenu;
 
@@ -47,7 +46,6 @@ public:
   	virtual bool IsVisible() { return BaseClass::IsVisible(); }
 	virtual void SetParent( vgui::VPANEL parent ) { BaseClass::SetParent( parent ); }
 	virtual bool WantsBackgroundBlurred( void ) { return false; }
-	virtual void OnKeyCodeTyped( vgui::KeyCode code );
 
 public:
 	virtual void OnClose();

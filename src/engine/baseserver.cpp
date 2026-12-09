@@ -973,22 +973,6 @@ bool CBaseServer::ProcessConnectionlessPacket(netpacket_t * packet)
 		case A2S_SERVERQUERY_GETCHALLENGE: ReplyServerChallenge( packet->from );
 							break;
 
-#if ENGINE_CONNECT_VIA_MMS
-		case C2S_VALIDATE_SESSION: {
-										int protocol = msg.ReadLong();
-										uint64 uiXuid = msg.ReadLongLong();
-										uint64 uiSessionId = msg.ReadLongLong();
-										Msg( "C2S_VALIDATE_SESSION from %llx, session %llx, protocol %d.\n", uiXuid, uiSessionId, protocol );
-
-										if ( GetHostVersion() == protocol )
-										{
-											extern void HostValidateSessionImpl();
-											HostValidateSessionImpl();
-										}
-								   }
-								   break;
-#endif
-
 		case C2S_CONNECT :	{	char cdkey[STEAM_KEYSIZE];
 								char name[256] = {};
 								char password[256] = {};
@@ -1219,10 +1203,8 @@ bool CBaseServer::ProcessConnectionlessPacket(netpacket_t * packet)
 		case A2A_CUSTOM	:	// TODO fire game event with string and adr so 3rd party tool can get it
 			break;
 
-#if ENGINE_CONNECT_VIA_MMS
 		case A2S_RESERVE :	ReplyReservationRequest( packet->from, msg );
 							break;
-#endif
 
 		case A2S_RESERVE_CHECK : ReplyReservationCheckRequest( packet->from, msg );
 								 break;
@@ -1713,14 +1695,13 @@ void CBaseServer::ReplyChallenge( const ns_address &adr, bf_read &inmsg )
 		msg.WriteByte( 0 );
 	}
 
-	bool bReloadServerMap = false;
-
 	if ( StringHasPrefix( context, "connect" ) )
 	{
 		bool bIsLocalConnection = adr.IsLoopback() || adr.IsLocalhost();
 		// A local player never has to enter a PW
 		bool bWillRequirePassword = ( GetPassword() != NULL ) && 
-			!bIsLocalConnection;
+			!bIsLocalConnection && 
+			!IsExclusiveToLobbyConnections();
 
 		// Validate the challenge if the challenge was passed as part of connect
 		// packet:
@@ -1731,27 +1712,6 @@ void CBaseServer::ReplyChallenge( const ns_address &adr, bf_read &inmsg )
 			char chValidateChallenge[ 9 ] = {0};
 			Q_strncpy( chValidateChallenge, pszValidate + 2, sizeof( chValidateChallenge ) );
 			nChallenge = strtoul( chValidateChallenge, NULL, 16 );
-		}
-
-		bool bAllowDC = !serverGameDLL->IsValveDS();	// Official DS direct connect disabled
-		if ( bAllowDC )
-			bAllowDC = serverGameDLL->ShouldAllowDirectConnect();	// let the ongoing game overrule direct connect
-
-		if ( bAllowDC )
-		{
-			//
-			// Game server must be logged on with a persistent GSLT unless LAN case
-			//
-			static const bool s_bAllowLanWhitelist = !CommandLine()->FindParm( "-ignorelanwhitelist" );
-			bool bWhitelistedClient = bIsLocalConnection															// localhost/loopback
-				|| ( s_bAllowLanWhitelist && (
-					adr.IsReservedAdr()																				// LAN RFC 1918
-				|| ( ( adr.GetAddressType() == NSAT_NETADR ) && ( adr.GetIP() == Steam3Server().GetPublicIP() ) )	// same public IP (pinhole NAT or same host in DMZ)
-				) );	
-			bool bPersistentGameServerAccount = !sv_lan.GetBool() && !Steam3Server().BLanOnly()
-				&& Steam3Server().GetGSSteamID().IsValid() && Steam3Server().GetGSSteamID().BPersistentGameServerAccount();
-			if ( IsDedicated() && !bWhitelistedClient && !bPersistentGameServerAccount )
-				bAllowDC = false;	// just fail direct connect
 		}
 
 		if ( IsExclusiveToLobbyConnections() && !GetReservationCookie() )
@@ -1769,61 +1729,12 @@ void CBaseServer::ReplyChallenge( const ns_address &adr, bf_read &inmsg )
 			// the required lobby and submit a reservation request
 			else
 			{
-				if ( !bAllowDC )
-				{
-					if ( serverGameDLL->IsValveDS() )
-					{
-						// Do not allow direct-connect to Valve dedicated servers
-						msg.WriteString( "connect-matchmaking-only" );
-						DevMsg( "Cannot direct-connect to Valve CS:GO Server\n" );
-					}
-					else
-					{
-						// Do not allow direct-connect to this community server
-						msg.WriteString( "connect-lan-only" );
-						DevMsg( "Cannot direct-connect to community CS:GO Server, visit http://steamcommunity.com/dev/managegameservers\n" );
+				msg.WriteString( "connect-granted" );
 
-						static bool s_bPrintedInfo = false;
-						if ( sv.IsDedicated() && !s_bPrintedInfo )
-						{
-							s_bPrintedInfo = true;
+				m_flTimeReservationGraceStarted = net_time;
+				m_adrReservationGraceStarted = adr.AsType<netadr_t>();
 
-							Warning( "****************************************************\n" );
-							Warning( "*  Client connections are restricted to LAN only.  *\n" );
-							Warning( "*  Double-check your sv_setsteamaccount setting.   *\n" );
-							Warning( "*  To create a game server account go to           *\n" );
-							Warning( "*  http://steamcommunity.com/dev/managegameservers *\n" );
-							Warning( "****************************************************\n" );
-						}
-					}
-				}
-				else
-				{
-					#if ENGINE_CONNECT_VIA_MMS
-					msg.WriteString( "connect-granted" );
-				
-					m_flTimeReservationGraceStarted = net_time;
-					m_adrReservationGraceStarted = adr;
-
-					DevMsg( "Server requires lobby reservation and is unreserved: granting reservation grace period to %s\n", ns_address_render( adr ).String() );
-					#else
-					if ( m_pnReservationCookieSession && *m_pnReservationCookieSession )
-					{
-						// Reserve in place
-						m_flReservationExpiryTime = net_time + sv_mmqueue_reservation_timeout.GetFloat();
-						SetReservationCookie( *m_pnReservationCookieSession, "[R] Connect from %s", ns_address_render( adr ).String() );
-						bReloadServerMap = true;
-						
-						// Reply with whatever context was requested
-						msg.WriteString( context );
-					}
-					else
-					{
-						DevMsg( "Server is not connected to matchmaking backend, ignoring challenge from %s\n", ns_address_render( adr ).String() );
-						return;
-					}
-					#endif
-				}
+				DevMsg( "Server requires lobby reservation and is unreserved: granting reservation grace period to %s\n", ns_address_render( adr ).String() );
 			}
 		}
 		else
@@ -1847,37 +1758,8 @@ void CBaseServer::ReplyChallenge( const ns_address &adr, bf_read &inmsg )
 
 		msg.WriteByte( bWillRequirePassword ? 1 : 0 );
 
-		#if ENGINE_CONNECT_VIA_MMS
-		if ( !bAllowDC )
-		{
-			msg.WriteLongLong( (uint64)-1 );
-			msg.WriteByte( 0 );
-		}
-		else
-		{
-			if ( !IsHLTV() )
-			{
-				msg.WriteLongLong( sv.GetReservationCookie() );
-			}
-			else
-			{
-				msg.WriteLongLong( 0 );
-			}
-			static ConVar *dcFriendsReqd = cvar->FindVar( "sv_dc_friends_reqd" );
-			
-			if ( !IsHLTV() && dcFriendsReqd )
-			{
-				msg.WriteByte( dcFriendsReqd->GetInt() );
-			}
-			else
-			{
-				msg.WriteByte( 0 );
-			}			
-		}
-		#else
-		msg.WriteLongLong( ( uint64 ) -1 );
+		msg.WriteLongLong( sv.GetReservationCookie() );
 		msg.WriteByte( 0 );
-		#endif
 
 		msg.WriteByte( serverGameDLL->IsValveDS() ? 1 : 0 );
 		
@@ -1907,16 +1789,6 @@ void CBaseServer::ReplyChallenge( const ns_address &adr, bf_read &inmsg )
 	}
 
 	NET_SendPacketToNsAddress( m_Socket, adr, msg.GetData(), msg.GetNumBytesWritten() );
-
-	//
-	// Force the map to be reloaded upon first connection
-	//
-	if ( bReloadServerMap && IsDedicated() )
-	{
-		Cbuf_AddText( CBUF_SERVER, CFmtStr( "nextlevel %s\n", GetMapName() ) ); // gamerules will clean it up when they construct for the next map
-		Cbuf_AddText( CBUF_SERVER, CFmtStr( "map %s reserved\n", GetMapName() ) );
-		Cbuf_Execute();
-	}
 }
 
 

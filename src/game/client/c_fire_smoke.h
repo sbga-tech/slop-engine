@@ -122,6 +122,7 @@ public:
 
 	void	StartClientOnly( void );
 	void	RemoveClientOnly( void );
+	void	ClientThink( void );
 
 protected:
 	void	Update( void );
@@ -191,7 +192,7 @@ class CFireOverlay : public CGlowOverlay
 public:
 	
 	//Constructor
-	explicit CFireOverlay( C_FireSmoke *owner )
+	CFireOverlay( C_FireSmoke *owner )
 	{
 		m_pOwner	= owner;
 		m_flScale	= 0.0f;
@@ -204,7 +205,7 @@ public:
 	//-----------------------------------------------------------------------------
 	float GetFlickerScale( void )
 	{
-		float	result;
+		float	result = 0.0f;
 
 		float	time = Helper_GetTime() + m_nGUID;
 

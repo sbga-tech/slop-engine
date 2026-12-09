@@ -12,28 +12,31 @@
 #include "engine/ivmodelinfo.h"
 #include "physics.h"
 #include "view.h"
+#include "props_shared.h"
 #include "c_physicsprop.h"
 #include "tier0/vprof.h"
 #include "ivrenderview.h"
-
-#if defined ( PORTAL2 )
-#include "portal2/portal_grabcontroller_shared.h"
-#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 IMPLEMENT_CLIENTCLASS_DT(C_PhysicsProp, DT_PhysicsProp, CPhysicsProp)
 	RecvPropBool( RECVINFO( m_bAwake ) ),
+	RecvPropBool( RECVINFO( m_hasTankGlow ) ),
+	RecvPropBool( RECVINFO( m_isCarryable ) ),
 	RecvPropInt( RECVINFO( m_spawnflags ) ),
 END_RECV_TABLE()
 
-// We discard VVD data on consoles to save memory, so we cannot compute static lighting for models at run-time:
-#if defined( _GAMECONSOLE )
-ConVar r_PhysPropStaticLighting( "r_PhysPropStaticLighting", "0" );
-#else
-ConVar r_PhysPropStaticLighting( "r_PhysPropStaticLighting", "0" ); // Disabled for CS:GO on the PC
-#endif // _GAMECONSOLE
+ConVar r_PhysPropStaticLighting( "r_PhysPropStaticLighting", "0", FCVAR_RELEASE );
+
+bool C_PhysicsProp::CanReuseRigidShadowDepth() const
+{
+	// OnInternalDrawModel changes only lighting, except that its sleep transition can reject the draw.
+	if ( !r_PhysPropStaticLighting.GetBool() || !m_bCanUseStaticLighting )
+		return true;
+	return !m_bAwake && !m_bAwakeLastTime;
+}
+ConVar cl_glow_physics_props( "cl_glow_physics_props", "0" );
 
 // @MULTICORE (toml 9/18/2006): this visualization will need to be implemented elsewhere
 ConVar r_visualizeproplightcaching( "r_visualizeproplightcaching", "0" );
@@ -60,22 +63,8 @@ C_PhysicsProp::~C_PhysicsProp( void )
 {
 }
 
-void C_PhysicsProp::OnPreDataChanged( DataUpdateType_t updateType )
-{
-#ifdef PORTAL2
-	// UNDONE: This was supposed to do something when the player had m_pHeldEntityClone set?
-	// It was causing problems in single player where the cube would freeze in place whenever this was true
-	/*
-	C_Portal_Player *pPlayer = static_cast<C_Portal_Player *>( GetPlayerHoldingEntity( this ) );
-	if ( pPlayer && pPlayer->IsUsingVMGrab() )
-	{
-		m_vecClientOrigin = GetAbsOrigin();
-		m_vecClientAngles = GetAbsAngles();
-	}
-	*/
-#endif
-}
 
+//-----------------------------------------------------------------------------
 // Used to indicate if we can use the static lighting baking
 //-----------------------------------------------------------------------------
 void C_PhysicsProp::OnDataChanged( DataUpdateType_t type )
@@ -87,21 +76,8 @@ void C_PhysicsProp::OnDataChanged( DataUpdateType_t type )
 	{
 		CreateModelInstance();
 	}
-
-#ifdef PORTAL2
-	// UNDONE: This was supposed to do something when the player had m_pHeldEntityClone set?
-	// It was causing problems in single player where the cube would freeze in place whenever this was true
-	/*
-	// Put these values back to the client simulated ones if we're player held
-	C_Portal_Player *pPlayer = static_cast<C_Portal_Player *>( GetPlayerHoldingEntity( this ) );
-	if ( pPlayer && pPlayer->IsUsingVMGrab() )
-	{
-		SetAbsOrigin( m_vecClientOrigin );
-		SetAbsAngles( m_vecClientAngles );
-	}
-	*/
-#endif
 }
+
 
 //-----------------------------------------------------------------------------
 // Hooks for the fast model rendering path
@@ -158,6 +134,42 @@ bool C_PhysicsProp::GetRenderData( void *pData, ModelDataCategory_t nCategory )
 
 
 //-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+bool C_PhysicsProp::IsAbleToGlow( void )
+{
+	if ( m_hasTankGlow )
+		return true;
+
+	return (ObjectCaps() & FCAP_ENABLE_GLOW) || cl_glow_physics_props.GetBool();
+}
+
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+int C_PhysicsProp::ObjectCaps( void )
+{
+	int caps = BaseClass::ObjectCaps();
+
+	if ( m_spawnflags & SF_PHYSPROP_ENABLE_GLOW )
+	{
+		caps |= FCAP_ENABLE_GLOW;
+	}
+
+	if ( m_hasTankGlow )
+	{
+		caps |= FCAP_USEABLE_BY_INFECTED;
+	}
+	else if ( m_isCarryable )
+	{
+		caps |= (FCAP_IMPULSE_USE | FCAP_USE_IN_RADIUS);
+	}
+
+	return caps;
+}
+
+
 //-----------------------------------------------------------------------------
 // Purpose: Draws the object
 // Input  : flags - 

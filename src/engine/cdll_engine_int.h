@@ -40,6 +40,7 @@ CreateInterfaceFn ClientDLL_GetFactory( void );
 void ClientDLL_OnActiveSplitscreenPlayerChanged( int slot );
 void ClientDLL_OnSplitScreenStateChanged();
 vgui::VPANEL ClientDLL_GetFullscreenClientDLLVPanel( void );
+void ClientDLL_DeleteNetworkedEntity( IClientNetworkable *pNet );
 
 //-----------------------------------------------------------------------------
 // slow routine to draw a physics model

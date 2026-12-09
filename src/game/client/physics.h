@@ -14,6 +14,7 @@
 
 #include "interface.h"
 #include "physics_shared.h"
+#include "tier1/callqueue.h"
 
 struct objectparams_t;
 struct solid_t;
@@ -22,12 +23,16 @@ struct solid_t;
 extern bool PhysicsDLLInit( CreateInterfaceFn physicsFactory );
 
 extern void PhysicsReset();
-extern void PhysicsSimulate();
+extern void PhysicsStartFrame();
+extern void PhysicsBeginSimulation();
+extern void PhysicsGatherResults();
 extern float PhysGetSyncCreateTime();
 extern void VPhysicsShadowDataChanged( bool bCreate, C_BaseEntity *pEntity );
+extern void VPhysicsShadowUpdateHierarchy( C_BaseEntity *pEntity, IPhysicsObject *pObject, const Vector &vPosition, const QAngle &angles, float flArrivalTime );
+extern void PhysicsDebugDraw();
 
-void PhysAddShadow( C_BaseEntity *pEntity );
-void PhysRemoveShadow( C_BaseEntity *pEntity );
-void PhysSetPredictionCommandNum( int iCommandNum );
+extern bool PhysicsIsQueued();
+extern CCallQueue g_SimulationQueue;
+extern CCallQueue *g_pThreadedPreSimulation;
 
 #endif // PHYSICS_H

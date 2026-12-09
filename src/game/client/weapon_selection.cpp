@@ -7,49 +7,62 @@
 #include "cbase.h"
 #include "weapon_selection.h"
 #include "hud_macros.h"
+#include "history_resource.h"
 #include "menu.h"
 #include "in_buttons.h"
 #include <keyvalues.h>
 #include "filesystem.h"
 #include "iinput.h"
 
+#ifndef	NO_STEAM
+#include	"CegClientWrapper.h"
+#endif
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 #define HISTORY_DRAW_TIME	"5"
 
-ConVar hud_fastswitch( "hud_fastswitch", "1", FCVAR_SS ); // [hpe:jason] Enabling weapon fastswitch by default
+ConVar hud_drawhistory_time( "hud_drawhistory_time", HISTORY_DRAW_TIME, 0 );
+ConVar next_weapon_timer("next_weapon_timer", "1.25", FCVAR_ARCHIVE, "", true, 0.0f, true, 5.0f);
+
+#ifdef TERROR
+	#if _X360
+		#define WEAPON_SELECTION_CLASS "CHudWeaponSelection"
+		ConVar hud_fastswitch( "hud_fastswitch", "1", FCVAR_ARCHIVE );
+		ConVar hud_backswap( "hud_backswap", "0", FCVAR_ARCHIVE );
+	#else // !_X360
+		ConVar hud_fastswitch( "hud_fastswitch", "1", FCVAR_UNREGISTERED );	// basically, let the code think it's still there, but pretend it doesn't exist to the user
+		ConVar hud_backswap( "hud_backswap", "0", FCVAR_UNREGISTERED );
+		#define WEAPON_SELECTION_CLASS "CHudWeaponSelection"
+	#endif // !_X360
+#else
+	ConVar hud_fastswitch( "hud_fastswitch", "0", FCVAR_ARCHIVE );
+#endif
+
+	// TERROR:
+extern ConVar spec_chasedistance;
+extern ConVar spec_chasedistancestep;
+extern ConVar bot_mimic;
 
 //-----------------------------------------------------------------------------
 // Purpose: Weapon Selection commands
 //-----------------------------------------------------------------------------
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot1, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot2, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot3, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot4, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot5, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot6, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot7, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot8, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot9, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot0, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot10, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot11, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot12, "CHudWeaponSelection" );
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot13, "CHudWeaponSelection" );
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Close, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, NextWeapon, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, PrevWeapon, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, LastWeapon, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, NextGrenadeWeapon, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, NextItemWeapon, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, NextNonGrenadeWeapon, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, GamePadSlot1, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, GamePadSlot2, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, GamePadSlot3, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, GamePadSlot4, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, GamePadSlot5, "CHudWeaponSelection");
-DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, GamePadSlot6, "CHudWeaponSelection");
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot1, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot2, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot3, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot4, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot5, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot6, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot7, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot8, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot9, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot0, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Slot10, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, Close, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, NextWeapon, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, PrevWeapon, WEAPON_SELECTION_CLASS);
+DECLARE_HUD_COMMAND_NAME(CBaseHudWeaponSelection, LastWeapon, WEAPON_SELECTION_CLASS);
 
 HOOK_COMMAND( slot1, Slot1 );
 HOOK_COMMAND( slot2, Slot2 );
@@ -62,35 +75,34 @@ HOOK_COMMAND( slot8, Slot8 );
 HOOK_COMMAND( slot9, Slot9 );
 HOOK_COMMAND( slot0, Slot0 );
 HOOK_COMMAND( slot10, Slot10 );
-HOOK_COMMAND( slot11, Slot11 );
-HOOK_COMMAND( slot12, Slot12 );
-HOOK_COMMAND( slot13, Slot13 );
-static ConCommand cancelselect( "cancelselect", __CmdFunc_Close, "", FCVAR_SERVER_CAN_EXECUTE | FCVAR_CLIENTCMD_CAN_EXECUTE ); // REI: Was HOOK_COMMAND( cancelselect, Close ), but that doesn't have CLIENTCMD_CAN_EXECUTE on it
+HOOK_COMMAND( cancelselect, Close );
 HOOK_COMMAND( invnext, NextWeapon );
 HOOK_COMMAND( invprev, PrevWeapon );
 HOOK_COMMAND( lastinv, LastWeapon );
-HOOK_COMMAND( invnextgrenade, NextGrenadeWeapon);
-HOOK_COMMAND( invnextitem, NextItemWeapon);
-HOOK_COMMAND( invnextnongrenade, NextNonGrenadeWeapon);
-HOOK_COMMAND( gamepadslot1, GamePadSlot1 );
-HOOK_COMMAND( gamepadslot2, GamePadSlot2 );
-HOOK_COMMAND( gamepadslot3, GamePadSlot3 );
-HOOK_COMMAND( gamepadslot4, GamePadSlot4 );
-HOOK_COMMAND( gamepadslot5, GamePadSlot5 );
-HOOK_COMMAND( gamepadslot6, GamePadSlot6 );
+
+// instance info
+CBaseHudWeaponSelection *CBaseHudWeaponSelection::s_pInstance[MAX_SPLITSCREEN_PLAYERS];
+CBaseHudWeaponSelection *CBaseHudWeaponSelection::GetInstance()
+{
+	return s_pInstance[GET_ACTIVE_SPLITSCREEN_SLOT()];
+}
+CBaseHudWeaponSelection *GetHudWeaponSelection()
+{
+	return CBaseHudWeaponSelection::GetInstance();
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
 CBaseHudWeaponSelection::CBaseHudWeaponSelection( const char *pElementName ) : CHudElement( pElementName )
 {
+	s_pInstance[GET_ACTIVE_SPLITSCREEN_SLOT()] = this;
+	
 #ifdef PORTAL2
 	SetHiddenBits( HIDEHUD_WEAPONSELECTION | HIDEHUD_PLAYERDEAD );
 #else
-	SetHiddenBits( HIDEHUD_WEAPONSELECTION | HIDEHUD_NEEDSUIT | HIDEHUD_PLAYERDEAD | HIDEHUD_INVEHICLE );
+		SetHiddenBits( HIDEHUD_WEAPONSELECTION | HIDEHUD_NEEDSUIT | HIDEHUD_PLAYERDEAD | HIDEHUD_INVEHICLE );
 #endif // PORTAL2
-
-	ListenForGameEvent( "weaponhud_selection" );
 }
 
 //-----------------------------------------------------------------------------
@@ -100,12 +112,11 @@ void CBaseHudWeaponSelection::Init(void)
 {
 	Reset();
 
-#if !defined( CSTRIKE15 )
 	// Initialise the weapons resource
 	gWR.Init();
-#endif
 
 	m_flSelectionTime = gpGlobals->curtime;
+	m_flSwitchTime = gpGlobals->curtime;
 }
 
 //-----------------------------------------------------------------------------
@@ -113,13 +124,12 @@ void CBaseHudWeaponSelection::Init(void)
 //-----------------------------------------------------------------------------
 void CBaseHudWeaponSelection::Reset(void)
 {
-#if !defined( CSTRIKE15 )
 	gWR.Reset();
-#endif
 
 	// Start hidden
 	m_bSelectionVisible = false;
 	m_flSelectionTime = gpGlobals->curtime;
+	m_flSwitchTime = gpGlobals->curtime;
 }
 
 //-----------------------------------------------------------------------------
@@ -135,17 +145,15 @@ void CBaseHudWeaponSelection::UpdateSelectionTime( void )
 //-----------------------------------------------------------------------------
 void CBaseHudWeaponSelection::VidInit(void)
 {
-#if !defined( CSTRIKE15 )
 	// If we've already loaded weapons, let's get new sprites
 	gWR.LoadAllWeaponSprites();
 
 	// set spacing of pickup history
 	CHudHistoryResource *pHudHR = GET_HUDELEMENT( CHudHistoryResource );
-	if( pHudHR )
+	if ( pHudHR )
 	{
 		pHudHR->SetHistoryGap( 21 );
 	}
-#endif // !CSTRIKE15
 
 	Reset();
 }
@@ -194,7 +202,7 @@ void CBaseHudWeaponSelection::ProcessInput()
 	}
 
 	// Has the player selected a weapon?
-	if ( GetHud().m_iKeyBits & ( IN_ATTACK | IN_ATTACK2 | IN_ZOOM ) )
+	if ( GetHud().m_iKeyBits & (IN_ATTACK | IN_ATTACK2) )
 	{
 		if ( IsWeaponSelectable() )
 		{
@@ -203,10 +211,9 @@ void CBaseHudWeaponSelection::ProcessInput()
 #endif
 			{
 				// Swallow the button
-				GetHud().m_iKeyBits &= ~( IN_ATTACK | IN_ATTACK2 | IN_ZOOM );
+				GetHud().m_iKeyBits &= ~(IN_ATTACK | IN_ATTACK2);
 				input->ClearInputButton( IN_ATTACK );
 				input->ClearInputButton( IN_ATTACK2 );
-				input->ClearInputButton( IN_ZOOM );
 			}
 
 			// select weapon
@@ -245,7 +252,7 @@ void CBaseHudWeaponSelection::HideSelection( void )
 bool CBaseHudWeaponSelection::CanBeSelectedInHUD( C_BaseCombatWeapon *pWeapon )
 {
 	// Xbox: In plus type, weapons without ammo can still be selected in the HUD
-	if( HUDTYPE_PLUS == hud_fastswitch.GetInt() )
+	if ( HUDTYPE_PLUS == hud_fastswitch.GetInt() )
 	{
 		return pWeapon->VisibleInWeaponSelection();
 	}
@@ -271,10 +278,9 @@ int	CBaseHudWeaponSelection::KeyInput( int down, ButtonCode_t keynum, const char
 		return 0;
 	}
 
-	// Redirect keys to active vgui menu
 	if ( down >= 1 && keynum >= KEY_1 && keynum <= KEY_9 )
 	{
-		if ( CHudMenu::HandleMenuInput( keynum - KEY_0 ) )
+		if ( HandleHudMenuInput( keynum - KEY_0 ) )
 			return 0;
 	}
 
@@ -288,9 +294,10 @@ int	CBaseHudWeaponSelection::KeyInput( int down, ButtonCode_t keynum, const char
 //-----------------------------------------------------------------------------
 void CBaseHudWeaponSelection::OnWeaponPickup( C_BaseCombatWeapon *pWeapon )
 {
-	RANDOM_CEG_TEST_SECRET_PERIOD( 2, 3 )
-
-#if !defined( CSTRIKE15 )
+#if !defined(NO_STEAM) && defined(USE_CEG)
+	Steamworks_TestSecret(); 
+	Steamworks_SelfCheck(); 
+#endif
 	// add to pickup history
 	CHudHistoryResource *pHudHR = GET_HUDELEMENT( CHudHistoryResource );
 	
@@ -298,7 +305,6 @@ void CBaseHudWeaponSelection::OnWeaponPickup( C_BaseCombatWeapon *pWeapon )
 	{
 		pHudHR->AddToHistory( pWeapon );
 	}
-#endif // !CSTRIKE15
 }
 
 //------------------------------------------------------------------------
@@ -306,7 +312,7 @@ void CBaseHudWeaponSelection::OnWeaponPickup( C_BaseCombatWeapon *pWeapon )
 //------------------------------------------------------------------------
 void CBaseHudWeaponSelection::UserCmd_Slot1(void)
 {
-	if( HUDTYPE_CAROUSEL == hud_fastswitch.GetInt() )
+	if ( HUDTYPE_CAROUSEL == hud_fastswitch.GetInt() )
 	{
 		UserCmd_LastWeapon();
 	}
@@ -318,7 +324,7 @@ void CBaseHudWeaponSelection::UserCmd_Slot1(void)
 
 void CBaseHudWeaponSelection::UserCmd_Slot2(void)
 {
-	if( HUDTYPE_CAROUSEL == hud_fastswitch.GetInt() )
+	if ( HUDTYPE_CAROUSEL == hud_fastswitch.GetInt() )
 	{
 		UserCmd_NextWeapon();
 	}
@@ -330,7 +336,7 @@ void CBaseHudWeaponSelection::UserCmd_Slot2(void)
 
 void CBaseHudWeaponSelection::UserCmd_Slot3(void)
 {
-	if( HUDTYPE_CAROUSEL == hud_fastswitch.GetInt() )
+	if ( HUDTYPE_CAROUSEL == hud_fastswitch.GetInt() )
 	{
 		engine->ClientCmd( "phys_swap" );
 	}
@@ -342,7 +348,7 @@ void CBaseHudWeaponSelection::UserCmd_Slot3(void)
 
 void CBaseHudWeaponSelection::UserCmd_Slot4(void)
 {
-	if( HUDTYPE_CAROUSEL == hud_fastswitch.GetInt() )
+	if ( HUDTYPE_CAROUSEL == hud_fastswitch.GetInt() )
 	{
 		UserCmd_PrevWeapon();
 	}
@@ -387,50 +393,42 @@ void CBaseHudWeaponSelection::UserCmd_Slot10(void)
 	SelectSlot( 10 );
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot11(void)
+//-----------------------------------------------------------------------------
+// Purpose: returns true if the CHudMenu should take slot1, etc commands
+//-----------------------------------------------------------------------------
+bool CBaseHudWeaponSelection::IsHudMenuTakingInput()
 {
-	SelectSlot( 11 );
+	CHudMenu *pHudMenu = GET_HUDELEMENT( CHudMenu );
+	return ( pHudMenu && pHudMenu->IsMenuOpen() );
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot12( void )
+//-----------------------------------------------------------------------------
+// Purpose: returns true if the CHudMenu handles the slot command
+//-----------------------------------------------------------------------------
+bool CBaseHudWeaponSelection::HandleHudMenuInput( int iSlot )
 {
-	SelectSlot( 12 );
+	CHudMenu *pHudMenu = GET_HUDELEMENT( CHudMenu );
+	if ( !pHudMenu || !pHudMenu->IsMenuOpen() )
+		return false;
+
+	pHudMenu->SelectMenuItem( iSlot );
+
+	return true;
 }
 
-void CBaseHudWeaponSelection::UserCmd_Slot13( void )
+//-----------------------------------------------------------------------------
+// Purpose: returns true if the weapon selection hud should be hidden because
+//          the CHudMenu is open
+//-----------------------------------------------------------------------------
+bool CBaseHudWeaponSelection::IsHudMenuPreventingWeaponSelection()
 {
-	SelectSlot( 13 );
-}
+	// Don't allow weapon selection if we're frozen in place
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+	if ( pPlayer->GetFlags() & FL_FROZEN || pPlayer->IsPlayerDead() )
+		return true;
 
-//void CBaseHudWeaponSelection::UserCmd_GamePadSlot1( void )
-//{
-//
-//}
-//
-//void CBaseHudWeaponSelection::UserCmd_GamePadSlot2( void )
-//{
-//
-//}
-//
-//void CBaseHudWeaponSelection::UserCmd_GamePadSlot3( void )
-//{
-//
-//}
-//
-//void CBaseHudWeaponSelection::UserCmd_GamePadSlot4( void )
-//{
-//
-//}
-//
-//void CBaseHudWeaponSelection::UserCmd_GamePadSlot5( void )
-//{
-//
-//}
-//
-//void CBaseHudWeaponSelection::UserCmd_GamePadSlot6( void )
-//{
-//
-//}
+	return IsHudMenuTakingInput();
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: Menu Selection Code
@@ -438,7 +436,7 @@ void CBaseHudWeaponSelection::UserCmd_Slot13( void )
 void CBaseHudWeaponSelection::SelectSlot( int iSlot )
 {
 	// A menu may be overriding weapon selection commands
-	if ( CHudMenu::HandleMenuInput( iSlot ) )
+	if ( HandleHudMenuInput( iSlot ) )
 	{
 		return;
 	}
@@ -466,71 +464,32 @@ void CBaseHudWeaponSelection::UserCmd_Close(void)
 //-----------------------------------------------------------------------------
 void CBaseHudWeaponSelection::UserCmd_NextWeapon(void)
 {
+	// TERROR: Try to zoom in spectator mode (since we're bound to the scroll-wheel by default
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+	if ( pPlayer && pPlayer->GetObserverMode() == OBS_MODE_CHASE && !bot_mimic.GetBool() )
+	{
+		float maxDistance;
+		if ( spec_chasedistance.GetMax( maxDistance ) )
+		{
+			spec_chasedistance.SetValue( MIN( maxDistance, spec_chasedistance.GetFloat() + spec_chasedistancestep.GetFloat() ) );
+			pPlayer->SetObserverChaseDistance( spec_chasedistance.GetFloat() );
+		}
+	}
+	else if ( pPlayer && ( pPlayer->GetObserverMode() == OBS_MODE_IN_EYE || pPlayer->GetObserverMode() == OBS_MODE_ROAMING || pPlayer->GetObserverMode() == OBS_MODE_CHASE ) )
+	{
+		if ( abs(bot_mimic.GetInt()) == pPlayer->entindex() )
+		{
+			// pass on to server
+			engine->ServerCmd( "invnext" );
+		}
+	}
+
 	// If we're not allowed to draw, ignore weapon selections
 	if ( !BaseClass::ShouldDraw() )
 		return;
 
 	CycleToNextWeapon();
-#if !defined ( CSTRIKE15 )
-	if( hud_fastswitch.GetInt() > 0 )
-#endif
-	{
-		SelectWeapon();
-	}
-	UpdateSelectionTime();
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Selects the next grenade or bom in the weapon menu
-//-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::UserCmd_NextGrenadeWeapon(void)
-{
-	// If we're not allowed to draw, ignore weapon selections
-	if ( !BaseClass::ShouldDraw() )
-		return;
-
-	CycleToNextGrenadeOrBomb();
-#if !defined ( CSTRIKE15 )
-	if( hud_fastswitch.GetInt() > 0 )
-#endif
-	{
-		SelectWeapon();
-	}
-	UpdateSelectionTime();
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Selects the next grenade, bomb or melee weapon in the weapon menu
-//-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::UserCmd_NextItemWeapon(void)
-{
-	// If we're not allowed to draw, ignore weapon selections
-	if ( !BaseClass::ShouldDraw() )
-		return;
-
-	CycleToNextGrenadeBombOrMelee();
-#if !defined ( CSTRIKE15 )
-	if( hud_fastswitch.GetInt() > 0 )
-#endif
-	{
-		SelectWeapon();
-	}
-	UpdateSelectionTime();
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Selects the next non grenade item in the weapon menu
-//-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::UserCmd_NextNonGrenadeWeapon(void)
-{
-	// If we're not allowed to draw, ignore weapon selections
-	if ( !BaseClass::ShouldDraw() )
-		return;
-
-	CycleToNextNonGrenadeOrBomb();
-#if !defined ( CSTRIKE15 )
-	if( hud_fastswitch.GetInt() > 0 )
-#endif
+	if ( hud_fastswitch.GetInt() > 0 )
 	{
 		SelectWeapon();
 	}
@@ -542,15 +501,33 @@ void CBaseHudWeaponSelection::UserCmd_NextNonGrenadeWeapon(void)
 //-----------------------------------------------------------------------------
 void CBaseHudWeaponSelection::UserCmd_PrevWeapon(void)
 {
+	// TERROR: Try to zoom in spectator mode (since we're bound to the scroll-wheel by default
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+	if ( pPlayer && pPlayer->GetObserverMode() == OBS_MODE_CHASE && !bot_mimic.GetBool() )
+	{
+		float minDistance;
+		if ( spec_chasedistance.GetMin( minDistance ) )
+		{
+			spec_chasedistance.SetValue( MAX( minDistance, spec_chasedistance.GetFloat() - spec_chasedistancestep.GetFloat() ) );
+			pPlayer->SetObserverChaseDistance( spec_chasedistance.GetFloat() );
+		}
+	}
+	else if ( pPlayer && ( pPlayer->GetObserverMode() == OBS_MODE_IN_EYE || pPlayer->GetObserverMode() == OBS_MODE_ROAMING || pPlayer->GetObserverMode() == OBS_MODE_CHASE ) )
+	{
+		if ( abs(bot_mimic.GetInt()) == pPlayer->entindex() )
+		{
+			// pass on to server
+			engine->ServerCmd( "invprev" );
+		}
+	}
+
 	// If we're not allowed to draw, ignore weapon selections
 	if ( !BaseClass::ShouldDraw() )
 		return;
 
 	CycleToPrevWeapon();
 
-#if !defined ( CSTRIKE15 )
-	if( hud_fastswitch.GetInt() > 0 )
-#endif
+	if ( hud_fastswitch.GetInt() > 0 )
 	{
 		SelectWeapon();
 	}
@@ -566,6 +543,13 @@ void CBaseHudWeaponSelection::UserCmd_LastWeapon(void)
 	// If we're not allowed to draw, ignore weapon selections
 	if ( !BaseClass::ShouldDraw() )
 		return;
+
+	/*
+	if ( IsHudMenuPreventingWeaponSelection() )	
+	{ 
+		return;
+	}
+	*/
 
 	SwitchToLastWeapon();
 }
@@ -622,18 +606,8 @@ void CBaseHudWeaponSelection::SelectWeapon( void )
 	
 		engine->ClientCmd( "cancelselect\n" );
 
-		if (player->GetTeamNumber() == TEAM_CT)
-		{
-			// Play the "weapon selected" sound
-			player->EmitSound( "Player.WeaponSelected_CT");
-
-		}
-		else
-		{
-			// Play the "weapon selected" sound
-			player->EmitSound( "Player.WeaponSelected_T");
-		}
-		
+		// Play the "weapon selected" sound
+		player->EmitSound( "Player.WeaponSelected" );
 	}
 }
 
@@ -655,21 +629,8 @@ void CBaseHudWeaponSelection::CancelWeaponSelection( void )
 
 		m_hSelectedWeapon = NULL;
 
-		// Play the "close weapon selection" sound based on faction
-		//player->EmitSound( "Player.WeaponSelectionClose" );
-
-		if (player->GetTeamNumber() == TEAM_CT)
-		{
-			// Play the CT Suit sound
-			player->EmitSound("Player.WeaponSelectionClose_CT");
-
-		}
-		else
-		{
-			// Play the T Suit sound
-			player->EmitSound("Player.WeaponSelectionClose_T");
-		}
-
+		// Play the "close weapon selection" sound
+		player->EmitSound( "Player.WeaponSelectionClose" );
 	}
 	else
 	{
@@ -682,7 +643,7 @@ void CBaseHudWeaponSelection::CancelWeaponSelection( void )
 //-----------------------------------------------------------------------------
 C_BaseCombatWeapon *CBaseHudWeaponSelection::GetFirstPos( int iSlot )
 {
-	int iLowestPosition = GEAR_SLOTPOSITION_MAX;
+	int iLowestPosition = MAX_WEAPON_POSITIONS;
 	C_BaseCombatWeapon *pFirstWeapon = NULL;
 
 	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
@@ -695,12 +656,12 @@ C_BaseCombatWeapon *CBaseHudWeaponSelection::GetFirstPos( int iSlot )
 		if ( !pWeapon )
 			continue;
 
-		if ( ( pWeapon->GetGearSlot() == iSlot ) && (pWeapon->VisibleInWeaponSelection()) )
+		if ( ( pWeapon->GetSlot() == iSlot ) && (pWeapon->VisibleInWeaponSelection()) )
 		{
 			// If this weapon is lower in the slot than the current lowest, it's our new winner
-			if ( pWeapon->GetGearSlotPosition() <= iLowestPosition )
+			if ( pWeapon->GetPosition() <= iLowestPosition )
 			{
-				iLowestPosition = pWeapon->GetGearSlotPosition();
+				iLowestPosition = pWeapon->GetPosition();
 				pFirstWeapon = pWeapon;
 			}
 		}
@@ -714,10 +675,10 @@ C_BaseCombatWeapon *CBaseHudWeaponSelection::GetFirstPos( int iSlot )
 //-----------------------------------------------------------------------------
 C_BaseCombatWeapon *CBaseHudWeaponSelection::GetNextActivePos( int iSlot, int iSlotPos )
 {
-	if ( iSlotPos >= GEAR_SLOTPOSITION_MAX || iSlot >= GEAR_SLOT_COUNT )
+	if ( iSlotPos >= MAX_WEAPON_POSITIONS || iSlot >= MAX_WEAPON_SLOTS )
 		return NULL;
 
-	int iLowestPosition = GEAR_SLOTPOSITION_MAX;
+	int iLowestPosition = MAX_WEAPON_POSITIONS;
 	C_BaseCombatWeapon *pNextWeapon = NULL;
 
 	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
@@ -729,12 +690,12 @@ C_BaseCombatWeapon *CBaseHudWeaponSelection::GetNextActivePos( int iSlot, int iS
 		if ( !pWeapon )
 			continue;
 
-		if ( CanBeSelectedInHUD( pWeapon ) && pWeapon->GetGearSlot() == iSlot )
+		if ( CanBeSelectedInHUD( pWeapon ) && pWeapon->GetSlot() == iSlot )
 		{
 			// If this weapon is lower in the slot than the current lowest, and above our desired position, it's our new winner
-			if ( pWeapon->GetGearSlotPosition() <= iLowestPosition && pWeapon->GetGearSlotPosition() >= iSlotPos )
+			if ( pWeapon->GetPosition() <= iLowestPosition && pWeapon->GetPosition() >= iSlotPos )
 			{
-				iLowestPosition = pWeapon->GetGearSlotPosition();
+				iLowestPosition = pWeapon->GetPosition();
 				pNextWeapon = pWeapon;
 			}
 		}
@@ -743,50 +704,123 @@ C_BaseCombatWeapon *CBaseHudWeaponSelection::GetNextActivePos( int iSlot, int iS
 	return pNextWeapon;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Update HUD when events happen that update weapon selection
-//-----------------------------------------------------------------------------
-void CBaseHudWeaponSelection::FireGameEvent( IGameEvent* pEvent )
+void CBaseHudWeaponSelection::UserCmd_InvAction( void )
 {
-	BaseClass::FireGameEvent( pEvent );
+	//   If the button has not been pressed recently do the normal behavior
+	//   If it has been pressed recently then do cycle weapons.
+	ConVarRef next_weapon_timer("next_weapon_timer");
 
-	if ( !V_strcmp( pEvent->GetName(), "weaponhud_selection" ) )
+	if ( (m_flSwitchTime + (next_weapon_timer.IsValid() ? next_weapon_timer.GetFloat() : 1.0f)) > gpGlobals->curtime )
 	{
-		// Look up the target player and verify that they belong to this HUD
-		C_BasePlayer* pPlayer = UTIL_PlayerByUserId( pEvent->GetInt( "userid" ) );
-		C_BasePlayer* pLocalPlayer = GetLocalOrObservedPlayer();
+		UserCmd_NextWeapon();
+	}
+	else
+	{
+		SwitchToLastWeapon();
+	}
+	m_flSwitchTime = gpGlobals->curtime;
+}
 
-		if ( !pPlayer || pPlayer != pLocalPlayer )
-			return;
+static bool invActionState = false;
+static bool inMouseMenuState = false;
+static bool activateMouseMenuState = false;
 
-		// Look up the weapon
-		int entindex = pEvent->GetInt( "entindex" );
-		C_BaseCombatWeapon *pWeapon = nullptr;
-		if ( entindex > 0 )
-		{
-			C_BaseEntity* pEntity = ClientEntityList().GetBaseEntity( entindex );
-			pWeapon = dynamic_cast< C_BaseCombatWeapon* >( pEntity );
+void IN_InvActionDown()
+{
+	invActionState = true;
+	activateMouseMenuState = false;
+															
+}
 
-			// if the event specified an entity but we didn't actually find a weapon with that entindex, abort
-			if ( !pWeapon )
-				return;
-		}
-
-		int mode = pEvent->GetInt( "mode" );
-		switch ( mode )
-		{
-		case kWeaponHud_Select_Switch:
-			OnWeaponSwitch( pWeapon );
-			break;
-		case kWeaponHud_Select_Pickup:
-			OnWeaponPickup( pWeapon );
-			break;
-		case kWeaponHud_Select_Drop:
-			OnWeaponDrop( pWeapon );
-			break;
-		default:
-			// invalid mode
-			break;
+void IN_InvActionUp()
+{
+	if (!activateMouseMenuState)
+	{
+		CHudElement *pElement = GetHud().FindElement( WEAPON_SELECTION_CLASS );
+		{															
+			((CBaseHudWeaponSelection*)pElement)->UserCmd_InvAction( );						
 		}
 	}
+	invActionState = false;
 }
+
+static ConCommand startInvAction("+invaction", IN_InvActionDown);
+static ConCommand endInvAction("-invaction", IN_InvActionUp);
+
+#if defined( TERROR ) && defined( _X360 )
+
+void IN_DPadUp_Down()
+{
+	activateMouseMenuState = true;
+	if (invActionState)
+	{
+		engine->ClientCmd("slot4");
+	}
+}
+
+void IN_DPadUp_Up()
+{
+}
+
+static ConCommand startDPadUp( "+dPadUp", IN_DPadUp_Down );
+static ConCommand endDPadUp( "-dPadUp", IN_DPadUp_Up );
+
+void IN_DPadDown_Down()
+{
+	activateMouseMenuState = true;
+	if (invActionState)
+	{
+		engine->ClientCmd( "slot1" );
+	}
+	else
+	{
+		//inMouseMenuState = true;
+		//engine->ClientCmd( "+mouse_menu Vote" );
+	}
+}
+
+void IN_DPadDown_Up()
+{
+	if ( inMouseMenuState )
+	{
+		engine->ClientCmd( "-mouse_menu Vote" );
+		inMouseMenuState = false;
+	}
+}
+
+static ConCommand startDPadDown( "+dPadDown", IN_DPadDown_Down );
+static ConCommand endDPadDown( "-dPadDown", IN_DPadDown_Up );
+
+void IN_DPadLeft_Down()
+{
+	activateMouseMenuState = true;
+	if ( invActionState )
+	{
+		engine->ClientCmd( "slot3" );
+	}
+}
+
+void IN_DPadLeft_Up()
+{
+}
+
+static ConCommand startDPadLeft( "+dPadLeft", IN_DPadLeft_Down );
+static ConCommand endDPadLeft( "-dPadLeft", IN_DPadLeft_Up );
+
+void IN_DPadRight_Down()
+{
+	activateMouseMenuState = true;
+	if ( invActionState )
+	{
+		engine->ClientCmd( "slot5" );
+	}
+}
+
+void IN_DPadRight_Up()
+{
+}
+
+static ConCommand startDPadRight( "+dPadRight", IN_DPadRight_Down );
+static ConCommand endDPadRight( "-dPadRight", IN_DPadRight_Up );
+
+#endif

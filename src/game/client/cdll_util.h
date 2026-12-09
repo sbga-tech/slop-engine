@@ -21,7 +21,7 @@
 #include "shake.h"
 #include "bitmap/imageformat.h"
 #include "ispatialpartition.h"
-#include "materialsystem/MaterialSystemUtil.h"
+#include "materialsystem/materialsystemutil.h"
 
 class Vector;
 class QAngle;
@@ -52,13 +52,6 @@ int		ScreenHeight( void );
 // ScreenWidth returns the width of the screen, in pixels
 int		ScreenWidth( void );
 
-inline void ConvertNormalizedScreenSpaceToPixelScreenSpace( Vector &in )
-{
-	in.x = ( ( 1.0f + in.x ) * 0.5f ) * ScreenWidth();
-	in.y = ScreenHeight() - ( ( ( 1.0f + in.y ) * 0.5f ) * ScreenHeight() );
-}
-
-
 #define XRES(x)	( x  * ( ( float )ScreenWidth() / 640.0 ) )
 #define YRES(y)	( y  * ( ( float )ScreenHeight() / 480.0 ) )
 
@@ -76,28 +69,31 @@ byte	*UTIL_LoadFileForMe( const char *filename, int *pLength );
 void	UTIL_FreeFile( byte *buffer );
 void	UTIL_MakeSafeName( const char *oldName, char *newName, int newNameBufSize );	///< Cleans up player names for putting in vgui controls (cleaned names can be up to original*2+1 in length)
 const char *UTIL_SafeName( const char *oldName );	///< Wraps UTIL_MakeSafeName, and returns a static buffer
-void	UTIL_ReplaceKeyBindings( const wchar_t *inbuf, int inbufsizebytes, OUT_Z_BYTECAP(outbufsizebytes) wchar_t *outbuf, int outbufsizebytes );
+void	UTIL_ReplaceKeyBindings( const wchar_t *inbuf, int inbufsizebytes, wchar_t *outbuf, int outbufsizebytes );
 void	UTIL_SetControlStringWithKeybindings( vgui::EditablePanel *panel, const char *controlName, const char *str );
-// These are utilities to match the behavior of IsKeyBoundedToBinding() in keys.cpp
-bool	UTIL_IsBindInBinding( const char* szCmd, const char* szBinding );
-bool	UTIL_ParseNextBind( char* szBind, int szBindBufSize, const char **szBindingPtr );
 
 void	UTIL_MessageText( C_BasePlayer *player, const char *text, Color color = Color( 0, 0, 0, 0 ) );
-
 
 // Fade out an entity based on distance fades
 unsigned char UTIL_ComputeEntityFade( C_BaseEntity *pEntity, float flMinDist, float flMaxDist, float flFadeScale );
 
 client_textmessage_t	*TextMessageGet( const char *pName );
 
-char	*VarArgs( PRINTF_FORMAT_STRING const char *format, ... );
+char	*VarArgs( char *format, ... );
 	
+//--------------------------------------------------------------------------------------------------------
+/**
+ * Simple utility function to allocate memory and duplicate a wide string
+ */
+inline wchar_t *CloneWString( const wchar_t *str )
+{
+	wchar_t *cloneStr = new wchar_t [ V_wcslen(str)+1 ];
+	V_wcsncpy( cloneStr, str, (V_wcslen(str)+1)*sizeof(wchar_t) );
+	return cloneStr;
+}
 
 // Get the entity the local player is spectating (can be a player or a ragdoll entity).
 int		GetSpectatorTarget();
-bool	CanControlSpectatedTarget( void );
-bool	CanSeeSpectatorOnlyTools( void );
-bool	CanToggleXRayView( void );
 int		GetSpectatorMode( void );
 bool	IsPlayerIndex( int index );
 int		GetLocalPlayerIndex( void );
@@ -106,6 +102,8 @@ bool	IsLocalPlayerSpectator( void );
 void	NormalizeAngles( QAngle& angles );
 void	InterpolateAngles( const QAngle& start, const QAngle& end, QAngle& output, float frac );
 void	InterpolateVector( float frac, const Vector& src, const Vector& dest, Vector& output );
+
+const char *nexttoken(char *token, const char *str, char sep);
 
 void UTIL_PrecacheOther( const char *szClassname );
 
@@ -120,13 +118,9 @@ void ClientPrint( C_BasePlayer *player, int msg_dest, const char *msg_name, cons
 
 C_BasePlayer* UTIL_PlayerByUserId( int userID );
 
-C_BaseEntity* UTIL_EntityFromUserMessageEHandle( long nEncodedEHandle );
-
 // Pass in an array of pointers and an array size, it fills the array and returns the number inserted
 int			UTIL_EntitiesInBox( C_BaseEntity **pList, int listMax, const Vector &mins, const Vector &maxs, int flagMask, int partitionMask = PARTITION_CLIENT_NON_STATIC_EDICTS );
 int			UTIL_EntitiesInSphere( C_BaseEntity **pList, int listMax, const Vector &center, float radius, int flagMask, int partitionMask = PARTITION_CLIENT_NON_STATIC_EDICTS );
-
-int			UTIL_RenderablesInBox( C_BaseEntity** pList, int listMax, const Vector &mins, const Vector &maxs );
 
 // make this a fixed size so it just sits on the stack
 #define MAX_SPHERE_QUERY	256
@@ -175,16 +169,83 @@ inline bool FStrEq(const char *sz1, const char *sz2)
 // Given a vector, clamps the scalar axes to MAX_COORD_FLOAT ranges from worldsize.h
 void UTIL_BoundToWorldSize( Vector *pVecPos );
 
+//--------------------------------------------------------------------------------------------------------------
+/**
+ * Simple class for tracking intervals of real time.
+ * Upon creation, the timer is invalidated.  To measure time intervals, start the timer via Start().
+ */
+class RealTimeIntervalTimer
+{
+public:
+	RealTimeIntervalTimer( void )
+	{
+		m_timestamp = -1.0f;
+	}
+
+	void Reset( void )
+	{
+		m_timestamp = Now();
+	}		
+
+	void Start( void )
+	{
+		m_timestamp = Now();
+	}
+
+	void StartFromTime( float startTime )
+	{
+		m_timestamp = startTime;
+	}
+
+	void Invalidate( void )
+	{
+		m_timestamp = -1.0f;
+	}		
+
+	bool HasStarted( void ) const
+	{
+		return (m_timestamp > 0.0f);
+	}
+
+	/// if not started, elapsed time is very large
+	float GetElapsedTime( void ) const
+	{
+		return (HasStarted()) ? (Now() - m_timestamp) : 99999.9f;
+	}
+
+	bool IsLessThan( float duration ) const
+	{
+		return (Now() - m_timestamp < duration) ? true : false;
+	}
+
+	bool IsGreaterThan( float duration ) const
+	{
+		return (Now() - m_timestamp > duration) ? true : false;
+	}
+
+	float GetStartTime( void ) const
+	{
+		return m_timestamp;
+	}
+
+private:
+	float m_timestamp;
+	float Now( void ) const;		// work-around since client header doesn't like inlined gpGlobals->realtime
+};
+
 void UTIL_ApproachTarget( float target, float increaseSpeed, float decreaseSpeed, float *val );
 void UTIL_ApproachTarget( const Vector &target, float increaseSpeed, float decreaseSpeed, Vector *val );
 
 
-// Returns true if the user has loaded any maps, false otherwise.
-bool UTIL_HasLoadedAnyMap();
+// Increments the passed key for the current map, eg "viewed" if TF holds the number of times the player has
+// viewed the intro movie for this map
+void UTIL_IncrementMapKey( const char *pszCustomKey );
+
+// Gets the value of the passed key for the current map, eg "viewed" for number of times the player has viewed
+// the intro movie for this map
+int UTIL_GetMapKeyCount( const char *pszCustomKey );
 
 wchar_t *UTIL_GetLocalizedKeyString( const char *command, const char *fmt, const wchar_t *arg1 = NULL, const wchar_t *arg2 = NULL, const wchar_t *arg3 = NULL );
-
-void UTIL_GetClientStatusText( char *buffer, int bufsize );
 
 class CGameTrace;
 typedef CGameTrace trace_t;

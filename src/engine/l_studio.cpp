@@ -38,6 +38,7 @@
 #include "vstdlib/random.h"
 #include "datacache/idatacache.h"
 #include "materialsystem/materialsystem_config.h"
+#include "utlhash.h"
 #include "IHammer.h"
 #if defined( _WIN32 ) && !defined( _X360 )
 #include <xmmintrin.h>
@@ -1899,12 +1900,54 @@ void CModelRender::ComputeAmbientBoost( int nCount, const LightingQuery_t *pQuer
 	}
 }
 
+//-----------------------------------------------------------------------------
+// L4D2 hands a bonemerged overlay (an infected wound model) its parent's lighting state. The model render system
+// sorts the query array by parent inheritance depth, so the parent's state is always computed earlier in the loop.
+//-----------------------------------------------------------------------------
+struct ModelInstanceHashPair_t
+{
+	ModelInstanceHandle_t m_key;
+	int m_nValue;
+
+	ModelInstanceHashPair_t( ModelInstanceHandle_t key, int nValue = 0 ) : m_key( key ), m_nValue( nValue ) {}
+	ModelInstanceHashPair_t() {}
+};
+
+static bool ModelInstanceHashCompare( const ModelInstanceHashPair_t &a, const ModelInstanceHashPair_t &b )
+{
+	return a.m_key == b.m_key;
+}
+
+static uint32 ModelInstanceHash( const ModelInstanceHashPair_t &pair )
+{
+	return static_cast< uint32 >( pair.m_key );
+}
+
 void CModelRender::ComputeLightingState( int nCount, const LightingQuery_t *pQuery, MaterialLightingState_t *pState, ITexture **ppEnvCubemapTexture )
 {
+	// efficient lookup from ModelInstanceHandle to query/state array index
+	CUtlHash< ModelInstanceHashPair_t > instanceToQueryLookup( nCount * 2, 0, 0, ModelInstanceHashCompare, ModelInstanceHash );
+
 	for ( int i = 0; i < nCount; ++i )
 	{
 		const LightingQuery_t &query = pQuery[i];
 		MaterialLightingState_t &state = pState[i];
+
+		instanceToQueryLookup.Insert( ModelInstanceHashPair_t( query.m_InstanceHandle, i ) );
+
+		if ( query.m_ParentInstanceHandle != MODEL_INSTANCE_INVALID )
+		{
+			// We want to use the parent's lighting environment, which is already in the array ahead of us.
+			UtlHashHandle_t hashHandle = instanceToQueryLookup.Find( ModelInstanceHashPair_t( query.m_ParentInstanceHandle, 0 ) );
+			if ( instanceToQueryLookup.IsValidHandle( hashHandle ) )
+			{
+				int nSrcIdx = instanceToQueryLookup[hashHandle].m_nValue;
+				state = pState[ nSrcIdx ];
+				ppEnvCubemapTexture[i] = ppEnvCubemapTexture[ nSrcIdx ];
+				continue;
+			}
+			// Didn't find the parent for some reason. Fall through and compute lighting ourselves.
+		}
 
 		state.m_nLocalLightCount = GetLightingConditions( query.m_LightingOrigin, 
 			state.m_vecAmbientCube, ARRAYSIZE( state.m_pLocalLightDesc ), state.m_pLocalLightDesc,

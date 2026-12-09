@@ -2806,6 +2806,17 @@ static int NET_SendLongPacketToNetChan( CNetChan *netchan, const void * buf, int
 	return nTotalBytesSent;
 }
 
+// The engine loopback buffers only ever carry a listen server's own local player,
+// i.e. a peer that lives in this process. A 127.0.0.1 peer of a dedicated server,
+// or of another client on this machine, is a real socket peer and must go on the wire.
+static bool NET_UsesLoopbackBuffers( const ns_address &to )
+{
+	if ( to.IsLoopback() )
+		return true;
+
+	return to.IsLocalhost() && sv.IsActive() && !sv.IsDedicated() && !net_usesocketsforloopback.GetBool();
+}
+
 int NET_SendNetChanPacket( INetChannel *iNetChan, const void *pvData, int length, bf_write *pVoicePayload, bool bUseCompression )
 {
 	int		ret;
@@ -2837,7 +2848,7 @@ int NET_SendNetChanPacket( INetChannel *iNetChan, const void *pvData, int length
 		}
 	}
 
-	if ( !NET_IsMultiplayer() || to.IsLoopback() || ( to.IsLocalhost() && !net_usesocketsforloopback.GetBool() ) )
+	if ( !NET_IsMultiplayer() || NET_UsesLoopbackBuffers( to ) )
 	{
 		Assert( !pVoicePayload );
 
@@ -3033,7 +3044,7 @@ int NET_SendPacketToNsAddress( int sock, const ns_address &to, const void *pvDat
 		}
 	}
 
-	if ( !NET_IsMultiplayer() || to.IsLoopback() || ( to.IsLocalhost() && !net_usesocketsforloopback.GetBool() ) )
+	if ( !NET_IsMultiplayer() || NET_UsesLoopbackBuffers( to ) )
 	{
 		NET_SendLoopPacket(sock, length, data );
 		return length;

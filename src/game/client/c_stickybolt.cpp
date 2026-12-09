@@ -17,10 +17,10 @@
 #include "fx.h"
 #include "decals.h"
 #include "iefx.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "materialsystem/imaterialvar.h"
-#include "IEffects.h"
-#include "engine/IEngineTrace.h"
+#include "ieffects.h"
+#include "engine/ienginetrace.h"
 #include "vphysics/constraints.h"
 #include "engine/ivmodelinfo.h"
 #include "tempent.h"
@@ -160,7 +160,7 @@ void StickRagdollNow( const Vector &vecOrigin, const Vector &vecDirection )
 	shotRay.Init( vecOrigin, vecEnd );
 
 	CRagdollBoltEnumerator	ragdollEnum( shotRay, vecOrigin );
-	::partition->EnumerateElementsAlongRay( PARTITION_CLIENT_RESPONSIVE_EDICTS, shotRay, false, &ragdollEnum );
+	partition->EnumerateElementsAlongRay( PARTITION_CLIENT_RESPONSIVE_EDICTS, shotRay, false, &ragdollEnum );
 	
 	CreateCrossbowBolt( vecOrigin, vecDirection );
 }

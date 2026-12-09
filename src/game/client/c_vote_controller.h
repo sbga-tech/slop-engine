@@ -1,6 +1,6 @@
 //========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
-// Purpose: Client VoteController
+// Purpose: CS's custom C_VoteController
 //
 // $NoKeywords: $
 //=============================================================================//
@@ -12,7 +12,7 @@
 #endif
 
 #include "shareddefs.h"
-#include "GameEventListener.h"
+#include "gameeventlistener.h"
 
 class C_VoteController : public C_BaseEntity, public CGameEventListener
 {
@@ -23,24 +23,26 @@ public:
 	C_VoteController();
 	virtual ~C_VoteController();
 
-	virtual void	Spawn( void );
-	virtual void	ClientThink( void );
+	virtual void Spawn( void );
+	virtual void ClientThink( void );
 
-	static void		RecvProxy_VoteType( const CRecvProxyData *pData, void *pStruct, void *pOut );
-	static void		RecvProxy_VoteOption( const CRecvProxyData *pData, void *pStruct, void *pOut );
+	static void RecvProxy_VoteType( const CRecvProxyData *pData, void *pStruct, void *pOut );
+	static void RecvProxy_VoteYes( const CRecvProxyData *pData, void *pStruct, void *pOut );
+	static void RecvProxy_VoteNo( const CRecvProxyData *pData, void *pStruct, void *pOut );
 
-	void			FireGameEvent( IGameEvent *event );
+	void FireGameEvent( IGameEvent *event );
 protected:
-	void			ResetData();
+	void ResetData();
 
-	int				m_iActiveIssueIndex;
-	int				m_iOnlyTeamToVote;
-	int				m_nVoteOptionCount[MAX_VOTE_OPTIONS];
-	int				m_iVoteChoiceIndex;
-	int				m_nPotentialVotes;
-	bool			m_bVotesDirty;	// Received a vote, so remember to tell the Hud
-	bool			m_bTypeDirty;	// Vote type changed, so show or hide the Hud
-	bool			m_bIsYesNoVote;
+	int m_activeIssueIndex;
+	int m_onlyTeamToVote;
+
+	int m_votesYes;
+	int m_votesNo;
+	int m_potentialVotes;
+
+	bool m_votesDirty;	// Received a vote, so remember to tell the Hud
+	bool m_typeDirty;	// Vote type changed, so show or hide the Hud
 };
 
 #endif // C_VoteController_H

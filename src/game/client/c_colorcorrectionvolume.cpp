@@ -8,10 +8,13 @@
 
 #include "filesystem.h"
 #include "cdll_client_int.h"
-#include "materialsystem/MaterialSystemUtil.h"
+#include "materialsystem/materialsystemutil.h"
 #include "colorcorrectionmgr.h"
+#include "iclientmode.h"
 #include "c_triggers.h"
-
+#ifdef TERROR
+#include "c_basedoor.h"
+#endif
 
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -44,14 +47,17 @@ public:
 	void EndTouch( C_BaseEntity *pOther );
 
 private:
+#ifdef TERROR
 	float	m_LastEnterWeight;
 	float	m_LastEnterTime;
 
 	float	m_LastExitWeight;
 	float	m_LastExitTime;
+
 	bool	m_bEnabled;
 	float	m_MaxWeight;
 	float	m_FadeDuration;
+#endif
 	float	m_Weight;
 	char	m_lookupFilename[MAX_PATH];
 
@@ -59,10 +65,13 @@ private:
 };
 
 IMPLEMENT_CLIENTCLASS_DT(C_ColorCorrectionVolume, DT_ColorCorrectionVolume, CColorCorrectionVolume)
+#ifdef TERROR
 	RecvPropBool( RECVINFO(m_bEnabled) ),
 	RecvPropFloat( RECVINFO(m_MaxWeight) ),
 	RecvPropFloat( RECVINFO(m_FadeDuration) ),
+#else
 	RecvPropFloat( RECVINFO(m_Weight) ),
+#endif
 	RecvPropString( RECVINFO(m_lookupFilename) ),
 END_RECV_TABLE()
 

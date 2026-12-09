@@ -11,6 +11,7 @@
 #include "materialsystem/imesh.h"
 #include "view.h"
 #include "precache_register.h"
+#include "tier0/vprof.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -30,7 +31,6 @@ void InitSmokeFogOverlay()
 	TermSmokeFogOverlay();
 	
 	g_SmokeFogOverlayAlpha = 0;
-	g_SmokeFogOverlayColor.Init( 0.0f, 0.0f, 0.0f );
 
 	if(materials)
 	{
@@ -55,6 +55,11 @@ void DrawSmokeFogOverlay()
 {
 	if(g_SmokeFogOverlayAlpha == 0 || !g_pSmokeFogMaterial || !materials)
 		return;
+
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
+	// Hard-coded for now..
+	g_SmokeFogOverlayColor.Init( 0.3, 0.3, 0.3 );
 	
 	CMatRenderContextPtr pRenderContext( materials );
 	PIXEVENT( pRenderContext, "DrawSmokeFogOverlay()" );
@@ -74,11 +79,7 @@ void DrawSmokeFogOverlay()
 
 	static float dist = 10;
 
-	// g_SmokeFogOverlayColor is the sum total of all the smoke colors weighted by their alpha contribution and added.
-	// Dividing by the g_SmokeFogOverlayAlpha gives us the weighted average color of all the smoke plumes that are influencing
-	// the fog overlay. 
-	Vector vColor = g_SmokeFogOverlayColor/* / g_SmokeFogOverlayAlpha*/;
-
+	Vector vColor = g_SmokeFogOverlayColor;
 	vColor.x = MIN(MAX(vColor.x, 0), 1);
 	vColor.y = MIN(MAX(vColor.y, 0), 1);
 	vColor.z = MIN(MAX(vColor.z, 0), 1);

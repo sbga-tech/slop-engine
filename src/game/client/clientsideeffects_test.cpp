@@ -6,7 +6,7 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "view.h"
 
 #include "fx_line.h"
@@ -14,7 +14,7 @@
 #include "fx_quad.h"
 #include "clientsideeffects.h"
 
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "tier0/vprof.h"
 #include "collisionutils.h"
 #include "precache_register.h"
@@ -26,8 +26,10 @@
 
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectsTest )
 PRECACHE( MATERIAL, "effects/spark" )
+#ifndef TERROR
 PRECACHE( MATERIAL, "effects/gunshiptracer" )
 PRECACHE( MATERIAL, "effects/bluespark" )
+#endif
 PRECACHE_REGISTER_END()
 
 //-----------------------------------------------------------------------------
@@ -200,6 +202,11 @@ public:
 // Client-side tracking for whiz noises
 CBulletWhizTimer g_BulletWhiz( "CBulletWhizTimer" );
 
+static HSOUNDSCRIPTHANDLE g_BulletWhizDefault = SOUNDEMITTER_INVALID_HANDLE;
+static HSOUNDSCRIPTHANDLE g_BulletWhizGunship = SOUNDEMITTER_INVALID_HANDLE;
+static HSOUNDSCRIPTHANDLE g_BulletWhizStrider = SOUNDEMITTER_INVALID_HANDLE;
+static HSOUNDSCRIPTHANDLE g_BulletWhizUnderwater = SOUNDEMITTER_INVALID_HANDLE;
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : &vecStart - 
@@ -212,6 +219,7 @@ ConVar cl_tracer_whiz_distance( "cl_tracer_whiz_distance", "72" );	// putting TR
 
 void FX_TracerSound( const Vector &start, const Vector &end, int iTracerType )
 {
+	HSOUNDSCRIPTHANDLE *pSoundHandle = NULL;
 	const char *pszSoundName = NULL;
 	float flWhizDist = TRACER_MAX_HEAR_DIST;
 	float flMinWhizTime = TRACER_SOUND_TIME_MIN;
@@ -223,6 +231,7 @@ void FX_TracerSound( const Vector &start, const Vector &end, int iTracerType )
 	case TRACER_TYPE_DEFAULT:
 		{
 			pszSoundName = "Bullets.DefaultNearmiss";
+			pSoundHandle = &g_BulletWhizDefault;
 			flWhizDist = cl_tracer_whiz_distance.GetFloat();	// was 24
 
 			Ray_t bullet, listener;
@@ -240,14 +249,17 @@ void FX_TracerSound( const Vector &start, const Vector &end, int iTracerType )
 		break;
 
 	case TRACER_TYPE_GUNSHIP:
+		pSoundHandle = &g_BulletWhizGunship;
 		pszSoundName = "Bullets.GunshipNearmiss";
 		break;
 
 	case TRACER_TYPE_STRIDER:
+		pSoundHandle = &g_BulletWhizStrider;
 		pszSoundName = "Bullets.StriderNearmiss";
 		break;
 
 	case TRACER_TYPE_WATERBULLET:
+		pSoundHandle = &g_BulletWhizUnderwater;
 		pszSoundName = "Underwater.BulletImpact";
 		flWhizDist = 48;
 		flMinWhizTime = 0.3f;
@@ -272,7 +284,7 @@ void FX_TracerSound( const Vector &start, const Vector &end, int iTracerType )
 		return;
 
 	CSoundParameters params;
-	if( C_BaseEntity::GetParametersForSound( pszSoundName, params, NULL ) )
+	if( C_BaseEntity::GetParametersForSound( pszSoundName, *pSoundHandle, params, NULL ) )
 	{
 		// Get shot direction
 		Vector shotDir;
@@ -280,8 +292,8 @@ void FX_TracerSound( const Vector &start, const Vector &end, int iTracerType )
 		VectorNormalize( shotDir );
 
 		CLocalPlayerFilter filter;
-		enginesound->EmitSound(	filter, SOUND_FROM_WORLD, CHAN_STATIC, pszSoundName, SOUNDEMITTER_INVALID_HASH, params.soundname, 
-			params.volume, SNDLVL_TO_ATTN(params.soundlevel), params.m_nRandomSeed, 0, params.pitch, &start, &shotDir, NULL);
+		enginesound->EmitSound(	filter, SOUND_FROM_WORLD, CHAN_STATIC, pszSoundName, *pSoundHandle, params.soundname,
+			params.volume, SNDLVL_TO_ATTN(params.soundlevel), 0, 0, params.pitch, &start, &shotDir, NULL );
 	}
 
 	// FIXME: This has a bad behavior when both bullet + strider shots are whizzing by at the same time

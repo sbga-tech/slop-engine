@@ -73,6 +73,14 @@ public:
 	// IMatchEventsSink
 	virtual void OnEvent( KeyValues *pEvent );
 
+	// IAchievementMgr profile slots serve CS:GO's Scaleform profile screen. L4D2 has no such screen and no
+	// write_user_profile/reset_user_profile events, so only the stored settings are kept.
+	virtual UIProfileInfo *GetUIProfileInfo() { return &m_UIProfileInfo; }
+	virtual void ResetProfileInfo();
+	virtual void SendWriteProfileEvent() {}
+	virtual void SendResetProfileEvent() {}
+	virtual bool GetWriteProfileResult() { return false; }
+
 #ifdef CLIENT_DLL
 	bool LoggedIntoSteam() { return ( SteamUser() && SteamUserStats() && SteamUser()->BLoggedOn() ); }
 #else
@@ -114,6 +122,8 @@ private:
 
 	bool m_bCheckSigninState;
 	bool m_bReadingFromTitleData;
+
+	UIProfileInfo m_UIProfileInfo;
 
 #ifdef _X360 
 	struct PendingAchievementInfo_t {

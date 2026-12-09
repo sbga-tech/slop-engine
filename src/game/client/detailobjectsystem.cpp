@@ -6,8 +6,6 @@
 // $NoKeywords: $
 //===========================================================================//
 #include "cbase.h"
-#undef max
-#undef min
 #include <algorithm>
 #include "detailobjectsystem.h"
 #include "gamebspfile.h"
@@ -25,6 +23,12 @@
 #include "tier0/icommandline.h"
 #include "tier1/callqueue.h"
 #include "c_world.h"
+#include "viewrender.h"
+#include "shadowmaps_dx12.h"
+#include "shadowmap_scene.h"
+#include "materialsystem/imaterialvar.h"
+#include "materialsystem/itexture.h"
+#include "tier1/KeyValues.h"
 
 #if defined(CSTRIKE_DLL)
 #define USE_DETAIL_SHAPES
@@ -71,7 +75,7 @@ inline DetailPropFlashlightMode_t DetailPropFlashlightMode( void )
 	{
 	case 1:
 		return DPFM_SINGLEPASS;
-#ifndef _GAMECONSOLE
+#ifndef _X360
 	case 2:
 		return DPFM_MULTIPASS;
 #endif
@@ -134,6 +138,7 @@ struct SpriteInfo_t
 class CDetailModel : public IClientUnknown, public IClientRenderable
 {
 	DECLARE_CLASS_NOBASE( CDetailModel );
+	friend class CDetailObjectSystem;
 
 public:
 	CDetailModel();
@@ -205,7 +210,6 @@ public:
 	virtual bool				GetAttachment( int number, matrix3x4_t &matrix );
 	virtual	bool				GetAttachment( int number, Vector &origin, QAngle &angles );
 	virtual bool				ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter );
-
 	virtual float *				GetRenderClipPlane() { return NULL; }
 	virtual int					GetSkin() { return 0; }
 	virtual void				RecordToolMessage() {}
@@ -216,19 +220,22 @@ public:
 	// Computes the render angles for screen alignment
 	void ComputeAngles( void );
 
-	// Calls the correct rendering func
-	void DrawSprite( CMeshBuilder &meshBuilder, uint8 nAlpha );
+	// Calls the correct rendering func. bShadowOnly draws the authored, immutable card for shadow depth
+	// (no avoidance or sway); footprint receives the submitted quads.
+	void DrawSprite( CMeshBuilder &meshBuilder, uint8 nAlpha, bool bShadowOnly = false, ShadowMapDepthFootprint_t *footprint = NULL );
+	// Feature-lit sprites (DX12_DetailShadowLit) carry their lighting point and normal in texcoords 1 and 2.
+	void ShadowTexCoords( CMeshBuilder &meshBuilder ) const;
 
 	// Returns the number of quads the sprite will draw
 	int QuadsToDraw() const;
 
 	// Draw functions for the different types of sprite
-	void DrawTypeSprite( CMeshBuilder &meshBuilder, uint8 nAlpha );
+	void DrawTypeSprite( CMeshBuilder &meshBuilder, uint8 nAlpha, bool bShadowOnly, ShadowMapDepthFootprint_t *footprint );
 
 
 #ifdef USE_DETAIL_SHAPES
-	void DrawTypeShapeCross( CMeshBuilder &meshBuilder, uint8 nAlpha );
-	void DrawTypeShapeTri( CMeshBuilder &meshBuilder, uint8 nAlpha );
+	void DrawTypeShapeCross( CMeshBuilder &meshBuilder, uint8 nAlpha, bool bShadowOnly, ShadowMapDepthFootprint_t *footprint );
+	void DrawTypeShapeTri( CMeshBuilder &meshBuilder, uint8 nAlpha, bool bShadowOnly, ShadowMapDepthFootprint_t *footprint );
 
 	// check for players nearby and angle away from them
 	void UpdatePlayerAvoid( void );
@@ -238,10 +245,23 @@ public:
 	void InitShapeCross();
 
 	void DrawSwayingQuad( CMeshBuilder &meshBuilder, Vector vecOrigin, Vector vecSway, Vector2D texul, Vector2D texlr, unsigned char *color,
-		Vector width, Vector height );
+		Vector width, Vector height, ShadowMapDepthFootprint_t *footprint );
 #endif
 
 	int GetType() const { return m_Type; }
+	bool ShadowOrientationDependent() const { return m_Orientation != 0; }
+	// Orients a view-facing card toward the receiver view of a shadow chart instead of the current view.
+	void ComputeShadowAngles( const ShadowMapDetailOrientation_t &orientation )
+	{
+		if ( !m_Orientation )
+			return;
+		Vector direction = orientation.m_vecViewOrigin - m_Origin;
+		if ( m_Orientation == 2 )
+			direction.z = 0;
+		if ( direction.LengthSqr() < 1.0e-8f )
+			direction = -orientation.m_vecViewForward;
+		VectorAngles( direction, m_Angles );
+	}
 
 	bool IsDetailModelTranslucent();
 
@@ -260,6 +280,8 @@ public:
 protected:
 	Vector	m_Origin;
 	QAngle	m_Angles;
+	Vector	m_ShadowLightingOrigin;		// feature-lit sprite lighting point (matches the baker's card center)
+	Vector	m_ShadowLightingNormal;
 
 	ColorRGBExp32	m_Color;
 
@@ -308,6 +330,8 @@ struct FastSpriteX4_t
 	fltx4 m_Height;
 	uint8 m_RGBColor[4][4];
 	DetailPropSpriteDict_t *m_pSpriteDefs[4];
+	Vector m_LightingOrigins[4];
+	Vector4D m_LightingNormals[4];		// w: orientation
 
 	void ReplicateFirstEntryToOthers( void )
 	{
@@ -319,6 +343,11 @@ struct FastSpriteX4_t
 			{
 				m_RGBColor[i][j] = m_RGBColor[0][j];
 			}
+		for ( int i = 1; i < 4; ++i )
+		{
+			m_LightingOrigins[i] = m_LightingOrigins[0];
+			m_LightingNormals[i] = m_LightingNormals[0];
+		}
 		m_Pos.x = ReplicateX4( SubFloat( m_Pos.x, 0 ) );
 		m_Pos.y = ReplicateX4( SubFloat( m_Pos.y, 0 ) );
 		m_Pos.z = ReplicateX4( SubFloat( m_Pos.z, 0 ) );
@@ -335,6 +364,8 @@ struct FastSpriteQuadBuildoutBufferX4_t
 	fltx4 m_Alpha;
 	DetailPropSpriteDict_t *m_pSpriteDefs[4];
 	Vector4D m_Normal;
+	Vector m_LightingOrigins[4];
+	Vector4D m_LightingNormals[4];
 };
 
 struct FastSpriteQuadBuildoutBufferNonSIMDView_t
@@ -349,6 +380,8 @@ struct FastSpriteQuadBuildoutBufferNonSIMDView_t
 	float m_Alpha[4];
 	DetailPropSpriteDict_t *m_pSpriteDefs[4];
 	Vector4D m_Normal;
+	Vector m_LightingOrigins[4];
+	Vector4D m_LightingNormals[4];
 };
 
 
@@ -385,9 +418,8 @@ class CFastDetailLeafSpriteList : public CClientLeafSubSystemData
 
 };
 
-#define CACHED_SPRITE_SUB_SPLIT_COUNT 16
 
-void ReleaseMaterialSystemObjects( int nChangeFlags );	// Called when losing the d3d device 
+
 
 //-----------------------------------------------------------------------------
 // Responsible for managing detail objects
@@ -408,8 +440,6 @@ public:
 	{
 		m_flDetailFadeStart = 0.0f;
 		m_flDetailFadeEnd = 0.0f;
-
-		g_pMaterialSystem->AddReleaseFunc( ReleaseMaterialSystemObjects );
 		return true;
 	}
 	void PostInit() {}
@@ -446,22 +476,18 @@ public:
 
 	DetailPropLightstylesLump_t& DetailLighting( int i ) { return m_DetailLighting[i]; }
 	DetailPropSpriteDict_t& DetailSpriteDict( int i ) { return m_DetailSpriteDict[i]; }
+	const ShadowMapDetailOrientation_t &SnapshotShadowOrientation( const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp );
+	void DrawShadowCasters( const ShadowCasterVolume_t &volume, const ShadowMapDetailOrientation_t &orientation, bool orientationDependent, ShadowMapDepthFootprint_t *footprint );
+	bool GetShadowCasterBounds( Vector &mins, Vector &maxs );
+	bool HasShadowCasters( const ShadowCasterVolume_t &volume, bool orientationDependent ) const;
+	bool UsesShadowLitSprites() const;
+	void GetShadowReport( ShadowReport_t &report ) const;
 
 	void RenderFastSprites( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t const * pLeafList );
-	bool BuildCachedSpriteMeshes( int nLeaf );
 
 	uint8 ComputeDistanceFade( float *pDistSqr, const DistanceFadeInfo_t &info, const Vector &vecViewOrigin, const Vector &vecRenderOrigin ) const;
 
 	void UpdateDetailFadeValues();
-
-#if defined(_PS3)
-	virtual bool ShouldDrawDetailObjects( void );
-	virtual void GetDetailFadeValues( float &flDetailFadeStart, float &flDetailFadeEnd );
-	int GetDetailObjectsCount( void ) { return m_DetailObjects.Count(); };
-	void *GetDetailObjectsBase( void ) { return (void *)m_DetailObjects.Base(); };
-	void *GetDetailObjectsOriginOffset( void ) { return (void *)&m_DetailObjects.Base()->GetRenderOrigin(); };
-	int GetCDetailModelStride( void ) { return sizeof(CDetailModel); };
-#endif
 
 private:
 	struct DetailModelDict_t
@@ -501,6 +527,44 @@ private:
 	void UnserializeDetailSprites( CUtlBuffer& buf );
 	void UnserializeModels( CUtlBuffer& buf );
 	void UnserializeModelLighting( CUtlBuffer& buf );
+	void InitShadowSpriteMaterials();
+	void DrawShadowLeaf( int leaf, const ShadowMapDetailOrientation_t &orientation, bool orientationDependent, ShadowMapDepthFootprint_t *footprint );
+	void CacheShadowCasterBounds();
+	struct ShadowBoundsNode_t
+	{
+		Vector mins, maxs;
+		int left, right;
+		unsigned char kinds; // bit 0 fixed, bit 1 receiver-oriented
+		ShadowBoundsNode_t() : left( -1 ), right( -1 ), kinds( 0 ) {}
+	};
+	struct ShadowBoundsCompare_t
+	{
+		int axis;
+		bool operator()( const ShadowBoundsNode_t &a, const ShadowBoundsNode_t &b ) const
+		{
+			return a.mins[axis] + a.maxs[axis] < b.mins[axis] + b.maxs[axis];
+		}
+	};
+	int BuildShadowBoundsTree( CUtlVector< ShadowBoundsNode_t > &entries, int first, int count );
+	bool QueryShadowBoundsTree( int node, const ShadowMapInfluenceVolume_t &volume, unsigned char kind ) const;
+	struct ShadowLeafEnumerator_t : public ISpatialLeafEnumerator
+	{
+		CUtlVector< int > leaves;
+		Vector mins, maxs;
+		bool valid = false;
+		bool EnumerateLeaf( int leaf, intp )
+		{
+			int first, count;
+			ClientLeafSystem()->GetDetailObjectsInLeaf( leaf, first, count );
+			if ( count || ClientLeafSystem()->GetSubSystemDataInLeaf( leaf, CLSUBSYSTEM_DETAILOBJECTS ) )
+				leaves.AddToTail( leaf );
+			return true;
+		}
+	};
+	// BSP detail registrations do not move during the level. Keep the exact ordered leaf visits for recurring
+	// light/cascade boxes, not view-facing geometry.
+	ShadowLeafEnumerator_t m_ShadowLeafSets[32];
+	unsigned m_NextShadowLeafSet = 0;
 
 	Vector GetSpriteMiddleBottomPosition( DetailObjectLump_t const &lump ) const;
 	// Count the number of detail sprites in the leaf list
@@ -530,6 +594,18 @@ private:
 	// Necessary to get sprites to batch correctly
 	CMaterialReference m_DetailSpriteMaterial;
 	CMaterialReference m_DetailWireframeMaterial;
+	CMaterialReference m_DetailShadowLitMaterial;
+	CMaterialReference m_DetailShadowDepthMaterial;
+	int m_nFastSpriteBlocks;
+	ShadowMapDetailOrientation_t m_ShadowOrientation;
+	enum { SHADOW_ORIENTATION_HISTORY = 8 };
+	ShadowMapDetailOrientation_t m_ShadowOrientationHistory[SHADOW_ORIENTATION_HISTORY];
+	int m_nShadowOrientationCount, m_nNextShadowOrientation;
+	uint32 m_nLastShadowOrientationGeneration;
+	Vector m_ShadowCasterMins, m_ShadowCasterMaxs;
+	bool m_bShadowCasterBounds;
+	CUtlVector< ShadowBoundsNode_t > m_ShadowBoundsTree;
+	ShadowReport_t m_ShadowReport;
 
 	// State stored off for rendering detail sprites in a single leaf
 	int m_nSpriteCount;
@@ -543,15 +619,6 @@ private:
 	bool m_bFirstLeaf;
 	float m_flDetailFadeStart;
 	float m_flDetailFadeEnd;
-
-	IMesh *m_pCachedSpriteMesh[MAX_MAP_LEAFS][CACHED_SPRITE_SUB_SPLIT_COUNT];
-	CUtlVector<IMesh**> m_nCachedSpriteMeshPtrs;
-
-	CUniformRandomStream m_randomStream;
-
-public:
-	void DestroyCachedSpriteMeshes( void );
-
 };
 
 
@@ -566,16 +633,53 @@ static void DetailFadeCallback( IConVar *var, const char *pOldValue, float flOld
 {
 	s_DetailObjectSystem.UpdateDetailFadeValues();
 }
-
-// Callback called when losing the d3d device
-void ReleaseMaterialSystemObjects( int nChangeFlags )
-{
-	s_DetailObjectSystem.DestroyCachedSpriteMeshes();
-}
 								   
-//ConVar cl_detaildist( "cl_detaildist", "2000", FCVAR_DEVELOPMENTONLY, "Distance at which detail props are no longer visible", DetailFadeCallback );
-//ConVar cl_detailfade( "cl_detailfade", "400", FCVAR_DEVELOPMENTONLY, "Distance across which detail props fade in", DetailFadeCallback );
+ConVar cl_detaildist( "cl_detaildist", "1200", 0, "Distance at which detail props are no longer visible", DetailFadeCallback );
+ConVar cl_detailfade( "cl_detailfade", "400", 0, "Distance across which detail props fade in", DetailFadeCallback );
 
+
+// Matches vrad_restir::ComputeWorldCenter; lighting never follows card vertices.
+static void DetailLightingPoint( const Vector &origin, const QAngle &angles,
+	const DetailPropSpriteDict_t &dict, float scale, int type, Vector &point, Vector &normal )
+{
+	Vector right;
+	AngleVectors( angles, NULL, &right, &normal );
+	point = origin;
+	if ( type == DETAIL_PROP_TYPE_SPRITE )
+	{
+		VectorMA( point, -0.5f * ( dict.m_UL.x + dict.m_LR.x ) * scale, right, point );
+		VectorMA( point, 0.5f * ( dict.m_UL.y + dict.m_LR.y ) * scale, normal, point );
+	}
+}
+
+static void DetailShadowTexCoords( CMeshBuilder &builder, const Vector &origin, const Vector4D &normal )
+{
+	if ( !s_DetailObjectSystem.UsesShadowLitSprites() )
+		return;
+	builder.TexCoord4f( 1, origin.x, origin.y, origin.z, 0 );
+	builder.TexCoord4fv( 2, normal.Base() );
+}
+
+void CDetailModel::ShadowTexCoords( CMeshBuilder &builder ) const
+{
+	DetailShadowTexCoords( builder, m_ShadowLightingOrigin,
+		Vector4D( m_ShadowLightingNormal.x, m_ShadowLightingNormal.y, m_ShadowLightingNormal.z, m_Orientation ) );
+}
+
+// Fast-path vertex advance: feature-lit sprites add their lighting point and normal as texcoords 1 and 2.
+static inline void AdvanceFastSpriteVertex( CMeshBuilder &meshBuilder, bool bShadowLit, const Vector &origin, const Vector4D &normal )
+{
+	if ( bShadowLit )
+	{
+		meshBuilder.TexCoord4f( 1, origin.x, origin.y, origin.z, 0 );
+		meshBuilder.TexCoord4fv( 2, normal.Base() );
+		meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 3>();
+	}
+	else
+	{
+		meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
+	}
+}
 
 //-----------------------------------------------------------------------------
 // Initialization
@@ -658,7 +762,6 @@ bool CDetailModel::ComputeLightingOrigin( int nAttachmentIndex, Vector modelLigh
 	}
 	return true;
 }
-
 
 bool CDetailModel::ShouldDraw()
 {
@@ -743,7 +846,7 @@ bool CDetailModel::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int
 		return false;
 
 	// Setup our transform.
-	matrix3x4a_t parentTransform;
+	matrix3x4_t parentTransform;
 	const QAngle &vRenderAngles = GetRenderAngles();
 	const Vector &vRenderOrigin = GetRenderOrigin();
 	AngleMatrix( vRenderAngles, parentTransform );
@@ -877,6 +980,8 @@ bool CDetailModel::InitSprite( int index, bool bFlipped, const Vector& org, cons
 	m_SpriteInfo.m_nSpriteIndex = nSpriteIndex;
 	m_Type = type;
 	m_SpriteInfo.m_flScale.SetFloat( flScale );
+	DetailLightingPoint( org, angles, s_DetailObjectSystem.DetailSpriteDict( nSpriteIndex ),
+		flScale, type, m_ShadowLightingOrigin, m_ShadowLightingNormal );
 	m_bIsTranslucent = true;
 
 #ifdef USE_DETAIL_SHAPES
@@ -1055,25 +1160,27 @@ void CDetailModel::ComputeAngles( void )
 //-----------------------------------------------------------------------------
 // Select which rendering func to call
 //-----------------------------------------------------------------------------
-void CDetailModel::DrawSprite( CMeshBuilder &meshBuilder, uint8 nAlpha )
+void CDetailModel::DrawSprite( CMeshBuilder &meshBuilder, uint8 nAlpha, bool bShadowOnly, ShadowMapDepthFootprint_t *footprint )
 {
 	switch( m_Type )
 	{
 #ifdef USE_DETAIL_SHAPES
 	case DETAIL_PROP_TYPE_SHAPE_CROSS:
-		DrawTypeShapeCross( meshBuilder, nAlpha );
+		DrawTypeShapeCross( meshBuilder, nAlpha, bShadowOnly, footprint );
 		break;
 
 	case DETAIL_PROP_TYPE_SHAPE_TRI:
-		DrawTypeShapeTri( meshBuilder, nAlpha );
+		DrawTypeShapeTri( meshBuilder, nAlpha, bShadowOnly, footprint );
 		break;
 #endif
 	case DETAIL_PROP_TYPE_SPRITE:
-		DrawTypeSprite( meshBuilder, nAlpha );
+		DrawTypeSprite( meshBuilder, nAlpha, bShadowOnly, footprint );
 		break;
 
 	default:
 		Assert(0);
+		if ( footprint )
+			footprint->SetFull();
 		break;
 	}
 }
@@ -1082,7 +1189,7 @@ void CDetailModel::DrawSprite( CMeshBuilder &meshBuilder, uint8 nAlpha )
 //-----------------------------------------------------------------------------
 // Draws the single sprite type
 //-----------------------------------------------------------------------------
-void CDetailModel::DrawTypeSprite( CMeshBuilder &meshBuilder, uint8 nAlpha )
+void CDetailModel::DrawTypeSprite( CMeshBuilder &meshBuilder, uint8 nAlpha, bool bShadowOnly, ShadowMapDepthFootprint_t *footprint )
 {
 	Assert( m_Type == DETAIL_PROP_TYPE_SPRITE );
 
@@ -1106,11 +1213,12 @@ void CDetailModel::DrawTypeSprite( CMeshBuilder &meshBuilder, uint8 nAlpha )
 	Vector2DMultiply( dict.m_LR, scale, lr );
 
 #ifdef USE_DETAIL_SHAPES
-	UpdatePlayerAvoid();
+	if ( !bShadowOnly )
+		UpdatePlayerAvoid();
 
 	Vector vecSway = vec3_origin;
 
-	if ( m_pAdvInfo )
+	if ( !bShadowOnly && m_pAdvInfo )
 	{
 		vecSway = m_pAdvInfo->m_vecCurrentAvoid * m_SpriteInfo.m_flScale.GetFloat();
 		float flSwayAmplitude = m_pAdvInfo->m_flSwayAmount * cl_detail_max_sway.GetFloat();
@@ -1137,41 +1245,52 @@ void CDetailModel::DrawTypeSprite( CMeshBuilder &meshBuilder, uint8 nAlpha )
 		texlr.x = dict.m_TexUL.x;
 	}
 
+	Vector quad[4];
 #ifndef USE_DETAIL_SHAPES
-	meshBuilder.Position3fv( vecOrigin.Base() );
+	quad[0] = vecOrigin;
 #else
-	meshBuilder.Position3fv( (vecOrigin+vecSway).Base() );
+	quad[0] = vecOrigin + vecSway;
 #endif
+	meshBuilder.Position3fv( quad[0].Base() );
 
 	meshBuilder.Color4ubv( color );
 	meshBuilder.TexCoord2fv( 0, texul.Base() );
 	meshBuilder.Normal3fv( &dz.x );
+	ShadowTexCoords( meshBuilder );
 	meshBuilder.AdvanceVertex();
 
 	vecOrigin += dy;
-	meshBuilder.Position3fv( vecOrigin.Base() );
+	quad[1] = vecOrigin;
+	meshBuilder.Position3fv( quad[1].Base() );
 	meshBuilder.Color4ubv( color );
 	meshBuilder.TexCoord2f( 0, texul.x, texlr.y );
 	meshBuilder.Normal3fv( &dz.x );
+	ShadowTexCoords( meshBuilder );
 	meshBuilder.AdvanceVertex();
 
 	vecOrigin += dx;
-	meshBuilder.Position3fv( vecOrigin.Base() );
+	quad[2] = vecOrigin;
+	meshBuilder.Position3fv( quad[2].Base() );
 	meshBuilder.Color4ubv( color );
 	meshBuilder.TexCoord2fv( 0, texlr.Base() );
 	meshBuilder.Normal3fv( &dz.x );
+	ShadowTexCoords( meshBuilder );
 	meshBuilder.AdvanceVertex();
 
 	vecOrigin -= dy;
 #ifndef USE_DETAIL_SHAPES
-	meshBuilder.Position3fv( vecOrigin.Base() );
+	quad[3] = vecOrigin;
 #else
-	meshBuilder.Position3fv( (vecOrigin+vecSway).Base() );
+	quad[3] = vecOrigin + vecSway;
 #endif
+	meshBuilder.Position3fv( quad[3].Base() );
 	meshBuilder.Color4ubv( color );
 	meshBuilder.TexCoord2f( 0, texlr.x, texul.y );
 	meshBuilder.Normal3fv( &dz.x );
+	ShadowTexCoords( meshBuilder );
 	meshBuilder.AdvanceVertex();
+	if ( footprint )
+		footprint->AddQuad( quad );
 }
 
 //-----------------------------------------------------------------------------
@@ -1179,7 +1298,7 @@ void CDetailModel::DrawTypeSprite( CMeshBuilder &meshBuilder, uint8 nAlpha )
 // two perpendicular sprites
 //-----------------------------------------------------------------------------
 #ifdef USE_DETAIL_SHAPES
-void CDetailModel::DrawTypeShapeCross( CMeshBuilder &meshBuilder, uint8 nAlpha )
+void CDetailModel::DrawTypeShapeCross( CMeshBuilder &meshBuilder, uint8 nAlpha, bool bShadowOnly, ShadowMapDepthFootprint_t *footprint )
 {
 	Assert( m_Type == DETAIL_PROP_TYPE_SHAPE_CROSS );
 
@@ -1222,14 +1341,16 @@ void CDetailModel::DrawTypeShapeCross( CMeshBuilder &meshBuilder, uint8 nAlpha )
 	float flSizeX = ( lr.x - ul.x ) / 2;
 	float flSizeY = ( lr.y - ul.y );
 
-	UpdatePlayerAvoid();
-
-	// sway based on time plus a random seed that is constant for this instance of the sprite
-	Vector vecSway = ( m_pAdvInfo->m_vecCurrentAvoid * flSizeX * 2 );
-	float flSwayAmplitude = m_pAdvInfo->m_flSwayAmount * cl_detail_max_sway.GetFloat();
-	if ( flSwayAmplitude > 0 )
+	// Cached caster cards have authored, immutable geometry. Only the
+	// ordinary receiver pass updates avoidance or evaluates time-based sway.
+	Vector vecSway = vec3_origin;
+	if ( !bShadowOnly )
 	{
-		vecSway += UTIL_YawToVector( m_pAdvInfo->m_flSwayYaw ) * sin(gpGlobals->curtime+m_Origin.x) * flSwayAmplitude;
+		UpdatePlayerAvoid();
+		vecSway = m_pAdvInfo->m_vecCurrentAvoid * flSizeX * 2;
+		float flSwayAmplitude = m_pAdvInfo->m_flSwayAmount * cl_detail_max_sway.GetFloat();
+		if ( flSwayAmplitude > 0 )
+			vecSway += UTIL_YawToVector( m_pAdvInfo->m_flSwayYaw ) * sin(gpGlobals->curtime+m_Origin.x) * flSwayAmplitude;
 	}
 
 	Vector vecOrigin;
@@ -1254,7 +1375,7 @@ void CDetailModel::DrawTypeShapeCross( CMeshBuilder &meshBuilder, uint8 nAlpha )
 	*/ 
 	// eg if they are in quadrant 0, set iBranch to 0, and the draw order will be
 	// 0, 1, 2, 3, or South, west, north, east
-	Vector viewOffset = CurrentViewOrigin() - m_Origin;
+	Vector viewOffset = bShadowOnly ? vec3_origin : CurrentViewOrigin() - m_Origin;
 	bool bForward = ( DotProduct( forward, viewOffset ) > 0 );
 	bool bRight = ( DotProduct( right, viewOffset ) > 0 );	
 	int iBranch = bForward ? ( bRight ? 0 : 3 ) : ( bRight ? 1 : 2 );
@@ -1268,16 +1389,16 @@ void CDetailModel::DrawTypeShapeCross( CMeshBuilder &meshBuilder, uint8 nAlpha )
 		switch( iBranch )
 		{
 		case 0:		// south
-			DrawSwayingQuad( meshBuilder, vecOrigin, vecSway, texumid, texlr, color, -forward, up );
+			DrawSwayingQuad( meshBuilder, vecOrigin, vecSway, texumid, texlr, color, -forward, up, footprint );
 			break;
 		case 1:		// west
-			DrawSwayingQuad( meshBuilder, vecOrigin, vecSway, texumid, texll, color, -right, up );
+			DrawSwayingQuad( meshBuilder, vecOrigin, vecSway, texumid, texll, color, -right, up, footprint );
 			break;
 		case 2:		// north
-			DrawSwayingQuad( meshBuilder, vecOrigin, vecSway, texumid, texll, color, forward, up );
+			DrawSwayingQuad( meshBuilder, vecOrigin, vecSway, texumid, texll, color, forward, up, footprint );
 			break;
 		case 3:		// east
-			DrawSwayingQuad( meshBuilder, vecOrigin, vecSway, texumid, texlr, color, right, up );
+			DrawSwayingQuad( meshBuilder, vecOrigin, vecSway, texumid, texlr, color, right, up, footprint );
 			break;
 		}
 
@@ -1293,7 +1414,7 @@ void CDetailModel::DrawTypeShapeCross( CMeshBuilder &meshBuilder, uint8 nAlpha )
 // draws a procedural model, tri shape
 //-----------------------------------------------------------------------------
 #ifdef USE_DETAIL_SHAPES
-void CDetailModel::DrawTypeShapeTri( CMeshBuilder &meshBuilder, uint8 nAlpha )
+void CDetailModel::DrawTypeShapeTri( CMeshBuilder &meshBuilder, uint8 nAlpha, bool bShadowOnly, ShadowMapDepthFootprint_t *footprint )
 {
 	Assert( m_Type == DETAIL_PROP_TYPE_SHAPE_TRI );
 
@@ -1325,7 +1446,7 @@ void CDetailModel::DrawTypeShapeTri( CMeshBuilder &meshBuilder, uint8 nAlpha )
 	Vector2DMultiply( dict.m_LR, flScale, lr );
 
 	// sort the sides relative to the view origin
-	Vector viewOffset = CurrentViewOrigin() - m_Origin;
+	Vector viewOffset = bShadowOnly ? vec3_origin : CurrentViewOrigin() - m_Origin;
 
 	// three sides, A, B, C, counter-clockwise from A is the unrotated side
 	bool bOutsideA = DotProduct( m_pAdvInfo->m_vecAnglesForward[0], viewOffset ) > 0;
@@ -1342,14 +1463,17 @@ void CDetailModel::DrawTypeShapeTri( CMeshBuilder &meshBuilder, uint8 nAlpha )
 	flHeight = (lr.y - ul.y);
 	flWidth = (lr.x - ul.x);
 
-	Vector vecSway;
 	Vector vecOrigin;
 	Vector vecHeight, vecWidth;
 
-	UpdatePlayerAvoid();
-
-	Vector vecSwayYaw = UTIL_YawToVector( m_pAdvInfo->m_flSwayYaw );
-	float flSwayAmplitude = m_pAdvInfo->m_flSwayAmount * cl_detail_max_sway.GetFloat();
+	Vector vecSwayYaw = vec3_origin;
+	float flSwayAmplitude = 0;
+	if ( !bShadowOnly )
+	{
+		UpdatePlayerAvoid();
+		vecSwayYaw = UTIL_YawToVector( m_pAdvInfo->m_flSwayYaw );
+		flSwayAmplitude = m_pAdvInfo->m_flSwayAmount * cl_detail_max_sway.GetFloat();
+	}
 
 	int iDrawn = 0;
 	while( iDrawn < 3 )
@@ -1361,11 +1485,15 @@ void CDetailModel::DrawTypeShapeTri( CMeshBuilder &meshBuilder, uint8 nAlpha )
 		VectorMA( vecOrigin, ul.y, m_pAdvInfo->m_vecAnglesUp[iBranch], vecOrigin );
 		VectorMA( vecOrigin, m_pAdvInfo->m_flShapeSize*flWidth, m_pAdvInfo->m_vecAnglesForward[iBranch], vecOrigin );
 
-		// sway is calculated per side so they don't sway exactly the same
-		Vector vecSway = ( m_pAdvInfo->m_vecCurrentAvoid * flWidth ) + 
-			vecSwayYaw * sin(gpGlobals->curtime+m_Origin.x+iBranch) * flSwayAmplitude;
+		Vector vecSway = vec3_origin;
+		if ( !bShadowOnly )
+		{
+			// Receiver sway varies per side; shadow-only geometry stays fixed.
+			vecSway = m_pAdvInfo->m_vecCurrentAvoid * flWidth +
+				vecSwayYaw * sin(gpGlobals->curtime+m_Origin.x+iBranch) * flSwayAmplitude;
+		}
 
-		DrawSwayingQuad( meshBuilder, vecOrigin, vecSway, texul, texlr, color, vecWidth, vecHeight );
+		DrawSwayingQuad( meshBuilder, vecOrigin, vecSway, texul, texlr, color, vecWidth, vecHeight, footprint );
 		
 		iDrawn++;
 		iBranch++;
@@ -1400,7 +1528,7 @@ void CDetailModel::UpdatePlayerAvoid( void )
 	Vector vecMaxAvoid(0,0,0);
 
 	CPlayerEnumerator avoid( flRadius, m_Origin );
-	::partition->EnumerateElementsInSphere( PARTITION_CLIENT_SOLID_EDICTS, m_Origin, flRadius, false, &avoid );
+	partition->EnumerateElementsInSphere( PARTITION_CLIENT_SOLID_EDICTS, m_Origin, flRadius, false, &avoid );
 
 	// Okay, decide how to avoid if there's anything close by
 	int c = avoid.GetObjectCount();
@@ -1449,30 +1577,41 @@ void CDetailModel::UpdatePlayerAvoid( void )
 //-----------------------------------------------------------------------------
 #ifdef USE_DETAIL_SHAPES
 void CDetailModel::DrawSwayingQuad( CMeshBuilder &meshBuilder, Vector vecOrigin, Vector vecSway, Vector2D texul, Vector2D texlr, unsigned char *color,
-								   Vector width, Vector height )
+								   Vector width, Vector height, ShadowMapDepthFootprint_t *footprint )
 {
-	meshBuilder.Position3fv( (vecOrigin + vecSway).Base() );
+	Vector quad[4];
+	quad[0] = vecOrigin + vecSway;
+	meshBuilder.Position3fv( quad[0].Base() );
 	meshBuilder.TexCoord2fv( 0, texul.Base() );
 	meshBuilder.Color4ubv( color );
+	ShadowTexCoords( meshBuilder );
 	meshBuilder.AdvanceVertex();
 
 	vecOrigin += height;
-	meshBuilder.Position3fv( vecOrigin.Base() );
+	quad[1] = vecOrigin;
+	meshBuilder.Position3fv( quad[1].Base() );
 	meshBuilder.TexCoord2f( 0, texul.x, texlr.y );
 	meshBuilder.Color4ubv( color );
+	ShadowTexCoords( meshBuilder );
 	meshBuilder.AdvanceVertex();
 
 	vecOrigin += width;
-	meshBuilder.Position3fv( vecOrigin.Base() );
+	quad[2] = vecOrigin;
+	meshBuilder.Position3fv( quad[2].Base() );
 	meshBuilder.TexCoord2fv( 0, texlr.Base() );
 	meshBuilder.Color4ubv( color );
+	ShadowTexCoords( meshBuilder );
 	meshBuilder.AdvanceVertex();
 
 	vecOrigin -= height;
-	meshBuilder.Position3fv( (vecOrigin + vecSway).Base() );
+	quad[3] = vecOrigin + vecSway;
+	meshBuilder.Position3fv( quad[3].Base() );
 	meshBuilder.TexCoord2f( 0, texlr.x, texul.y );
 	meshBuilder.Color4ubv( color );
+	ShadowTexCoords( meshBuilder );
 	meshBuilder.AdvanceVertex();
+	if ( footprint )
+		footprint->AddQuad( quad );
 }
 #endif
 
@@ -1485,24 +1624,12 @@ CDetailObjectSystem::CDetailObjectSystem() : m_DetailSpriteDict( 0, 32 ), m_Deta
 	m_pSortInfo = NULL;
 	m_pFastSortInfo = NULL;
 	m_pBuildoutBuffer = NULL;
-
-	memset( m_pCachedSpriteMesh, 0, sizeof( m_pCachedSpriteMesh ) );
-	m_nCachedSpriteMeshPtrs.RemoveAll();
-}
-
-void CDetailObjectSystem::DestroyCachedSpriteMeshes( void )
-{
-	if ( m_nCachedSpriteMeshPtrs.Count() )
-	{
-		CMatRenderContextPtr pRenderContext( materials );
-		FOR_EACH_VEC( m_nCachedSpriteMeshPtrs, n )
-		{
-			Assert( m_nCachedSpriteMeshPtrs[n] );
-			pRenderContext->DestroyStaticMesh( *m_nCachedSpriteMeshPtrs[n] );
-			*m_nCachedSpriteMeshPtrs[n] = NULL;
-		}
-		m_nCachedSpriteMeshPtrs.Purge();
-	}
+	m_nFastSpriteBlocks = 0;
+	memset( &m_ShadowOrientation, 0, sizeof( m_ShadowOrientation ) );
+	m_nShadowOrientationCount = m_nNextShadowOrientation = 0;
+	m_nLastShadowOrientationGeneration = 0;
+	m_bShadowCasterBounds = false;
+	memset( &m_ShadowReport, 0, sizeof( m_ShadowReport ) );
 }
 
 void CDetailObjectSystem::FreeSortBuffers( void )
@@ -1532,7 +1659,7 @@ CDetailObjectSystem::~CDetailObjectSystem()
 		m_pFastSpriteData = NULL;
 	}
 	FreeSortBuffers();
-	DestroyCachedSpriteMeshes();
+
 }
 
 	   
@@ -1547,7 +1674,6 @@ void CDetailObjectSystem::LevelInitPreEntity()
 		m_pFastSpriteData = NULL;
 	}
 	FreeSortBuffers();
-	DestroyCachedSpriteMeshes();
 
 	// Prepare the translucent detail sprite material; we only have 1!
 	const char *pDetailSpriteMaterial = DETAIL_SPRITE_MATERIAL;
@@ -1583,6 +1709,7 @@ void CDetailObjectSystem::LevelInitPreEntity()
 		case 4:
 			UnserializeDetailSprites( buf );
 			UnserializeModels( buf );
+			CacheShadowCasterBounds();
 			break;
 		}
 	}
@@ -1591,9 +1718,6 @@ void CDetailObjectSystem::LevelInitPreEntity()
 	{
 		// There are detail objects in the level, so precache the material
 		PrecacheMaterial( DETAIL_SPRITE_MATERIAL );
-		
-#if 0 // [wills] I'm disabling this check. We have detail sprite materials that are intentionally non-square
-
 		IMaterial *pMat = m_DetailSpriteMaterial;
 		// adjust for non-square textures (cropped)
 		float flRatio = pMat->GetMappingWidth() / pMat->GetMappingHeight();
@@ -1607,7 +1731,6 @@ void CDetailObjectSystem::LevelInitPreEntity()
 				m_DetailSpriteDictFlipped[i].m_TexLR.y *= flRatio;
 			}
 		}
-#endif
 	}
 
 	int detailPropLightingLump;
@@ -1632,9 +1755,8 @@ void CDetailObjectSystem::LevelInitPreEntity()
 
 void CDetailObjectSystem::UpdateDetailFadeValues()
 {
-	// FIXME: pipe through to the vertex shader
-	m_flDetailFadeEnd = 6000;//cl_detaildist.GetInt();
-	m_flDetailFadeStart = 5000;//m_flDetailFadeEnd - cl_detailfade.GetInt();
+	m_flDetailFadeEnd = cl_detaildist.GetInt();
+	m_flDetailFadeStart = m_flDetailFadeEnd - cl_detailfade.GetInt();
 	if ( m_flDetailFadeStart < 0 )
 	{
 		m_flDetailFadeStart = 0;
@@ -1642,8 +1764,8 @@ void CDetailObjectSystem::UpdateDetailFadeValues()
 
 	if ( GetDetailController() )
 	{
-		m_flDetailFadeStart = Min( m_flDetailFadeStart, GetDetailController()->m_flFadeStartDist.Get() );
-		m_flDetailFadeEnd = Min( m_flDetailFadeEnd, GetDetailController()->m_flFadeEndDist.Get() );
+		m_flDetailFadeStart = MIN( m_flDetailFadeStart, GetDetailController()->m_flFadeStartDist );
+		m_flDetailFadeEnd = MIN( m_flDetailFadeEnd, GetDetailController()->m_flFadeEndDist );
 	}
 }
 
@@ -1656,6 +1778,7 @@ void CDetailObjectSystem::LevelInitPostEntity()
 		pDetailSpriteMaterial = pWorld->GetDetailSpriteMaterial(); 
 	}
 	m_DetailSpriteMaterial.Init( pDetailSpriteMaterial, TEXTURE_GROUP_OTHER );
+	InitShadowSpriteMaterials();
 	UpdateDetailFadeValues();
 }
 
@@ -1666,14 +1789,27 @@ void CDetailObjectSystem::LevelShutdownPreEntity()
 	m_DetailSpriteDict.Purge();
 	m_DetailSpriteDictFlipped.Purge();
 	m_DetailLighting.Purge();
+	m_DetailSpriteMaterial.Shutdown();
+	m_DetailShadowLitMaterial.Shutdown();
+	m_DetailShadowDepthMaterial.Shutdown();
+	m_nFastSpriteBlocks = 0;
+	m_bShadowCasterBounds = false;
+	m_ShadowBoundsTree.Purge();
+	for ( ShadowLeafEnumerator_t &set : m_ShadowLeafSets )
+	{
+		set.valid = false;
+		set.leaves.Purge();
+	}
+	memset( &m_ShadowOrientation, 0, sizeof( m_ShadowOrientation ) );
+	m_nShadowOrientationCount = m_nNextShadowOrientation = 0;
+	m_nLastShadowOrientationGeneration = 0;
+	memset( &m_ShadowReport, 0, sizeof( m_ShadowReport ) );
+
 }
 
 void CDetailObjectSystem::LevelShutdownPostEntity()
 {
-	m_DetailSpriteMaterial.Shutdown();
 	m_DetailWireframeMaterial.Shutdown();
-
-	DestroyCachedSpriteMeshes();
 }
 
 
@@ -1790,17 +1926,16 @@ ConVar cl_fastdetailsprites( "cl_fastdetailsprites", "1", FCVAR_CHEAT, "whether 
 
 static bool DetailObjectIsFastSprite( DetailObjectLump_t const & lump )
 {
-	// For now, we're ALWAYS fast, since we'll do sprite orienting in the vertex shader.
-	return ( lump.m_Type == DETAIL_PROP_TYPE_SPRITE );
-	
-	//return (
-	//	( cl_fastdetailsprites.GetInt() ) &&
-	//	( lump.m_Type == DETAIL_PROP_TYPE_SPRITE ) &&
-	//	( lump.m_LightStyleCount == 0 ) &&
-	//	( lump.m_Orientation == 2 ) &&
-	//	( lump.m_ShapeAngle == 0 ) &&
-	//	( lump.m_ShapeSize == 0 ) &&
-	//	( lump.m_SwayAmount == 0 ) );
+	return (
+		( cl_fastdetailsprites.GetInt() ) &&
+		( lump.m_Type == DETAIL_PROP_TYPE_SPRITE ) &&
+		//FIXME - lightstyles were kicking detail props out of fastpath
+		//need to determine why they're having this set and fastpath lightstyles or remove from detail props
+		//( lump.m_LightStyleCount == 0 ) &&  
+		( lump.m_Orientation == 2 ) &&
+		( lump.m_ShapeAngle == 0 ) &&
+		( lump.m_ShapeSize == 0 ) &&
+		( lump.m_SwayAmount == 0 ) );
 }
 
 
@@ -1881,6 +2016,7 @@ void CDetailObjectSystem::UnserializeModels( CUtlBuffer& buf )
 	int nMaxOldInLeaf;
 	int nMaxFastInLeaf;
 	ScanForCounts( buf, &nNumOldStyleObjects, &nNumFastSpritesToAllocate, &nMaxOldInLeaf, &nMaxFastInLeaf );
+	m_nFastSpriteBlocks = nNumFastSpritesToAllocate >> 2;
 
 	FreeSortBuffers();
 
@@ -1966,8 +2102,6 @@ void CDetailObjectSystem::UnserializeModels( CUtlBuffer& buf )
 
 		if ( DetailObjectIsFastSprite( lump ) )
 		{
-			m_randomStream.SetSeed( lump.m_Leaf );
-
 			for( int i =0 ; i < SPRITE_MULTIPLIER ; i++)
 			{
 				FastSpriteX4_t *pSpritex4 = m_pFastSpriteData +  (nCurFastObject >> 2 );
@@ -1975,12 +2109,8 @@ void CDetailObjectSystem::UnserializeModels( CUtlBuffer& buf )
 				Vector pos(0,0,0);
 				if ( i ) 
 				{
-					pos.x += m_randomStream.RandomInt(0,1) ? m_randomStream.RandomFloat( 10, 40 ) : m_randomStream.RandomFloat( -10, -40 );
-					pos.y += m_randomStream.RandomInt(0,1) ? m_randomStream.RandomFloat( 10, 40 ) : m_randomStream.RandomFloat( -10, -40 );
-					
-					pos.z -= (abs(pos.x) + abs(pos.y)) * 0.25f;
-
-					bFlipped = m_randomStream.RandomInt(0,1) == 0;
+					pos += RandomVector( -50, 50 );
+					pos.z = 0;
 				}
 				UnserializeFastSprite( pSpritex4, nSubField, lump, bFlipped, pos );
 				if ( nSubField == 0 )
@@ -2001,6 +2131,7 @@ void CDetailObjectSystem::UnserializeModels( CUtlBuffer& buf )
 						m_DetailObjectDict[lump.m_DetailModel].m_pModel, lump.m_Lighting,
 						lump.m_LightStyles, lump.m_LightStyleCount, lump.m_Orientation );
 					++detailObjectCount;
+					++m_ShadowReport.m_nModels;
 				}
 				break;
 
@@ -2023,6 +2154,7 @@ void CDetailObjectSystem::UnserializeModels( CUtlBuffer& buf )
 							lump.m_LightStyles, lump.m_LightStyleCount, lump.m_Orientation, lump.m_flScale,
 							lump.m_Type, lump.m_ShapeAngle, lump.m_ShapeSize, lump.m_SwayAmount );
 						++detailObjectCount;
+						++m_ShadowReport.m_nOrdinarySprites;
 					}
 				}
 				break;
@@ -2086,12 +2218,18 @@ Vector CDetailObjectSystem::GetSpriteMiddleBottomPosition( DetailObjectLump_t co
 
 void CDetailObjectSystem::UnserializeFastSprite( FastSpriteX4_t *pSpritex4, int nSubField, DetailObjectLump_t const &lump, bool bFlipped, Vector const &posOffset )
 {
-	Vector pos = GetSpriteMiddleBottomPosition( lump ) + posOffset;
+	++m_ShadowReport.m_nFastSprites;
+	Vector pos = lump.m_Origin + posOffset;
+	pos = GetSpriteMiddleBottomPosition( lump ) + posOffset;
 
 	pSpritex4->m_Pos.X( nSubField ) = pos.x;
 	pSpritex4->m_Pos.Y( nSubField ) = pos.y;
 	pSpritex4->m_Pos.Z( nSubField ) = pos.z;
 	DetailPropSpriteDict_t *pSDef = &m_DetailSpriteDict[lump.m_DetailModel];
+	Vector normal;
+	DetailLightingPoint( lump.m_Origin + posOffset, lump.m_Angles, *pSDef, lump.m_flScale,
+		lump.m_Type, pSpritex4->m_LightingOrigins[nSubField], normal );
+	pSpritex4->m_LightingNormals[nSubField].Init( normal.x, normal.y, normal.z, lump.m_Orientation );
 
 	SubFloat( pSpritex4->m_HalfWidth, nSubField ) = 0.5 * lump.m_flScale * ( pSDef->m_LR.x - pSDef->m_UL.x );
 	SubFloat( pSpritex4->m_Height, nSubField ) = lump.m_flScale * ( pSDef->m_LR.y - pSDef->m_UL.y );
@@ -2106,9 +2244,10 @@ void CDetailObjectSystem::UnserializeFastSprite( FastSpriteX4_t *pSpritex4, int 
 	color[1] = TexLightToLinear( rgbcolor.g, rgbcolor.exponent );
 	color[2] = TexLightToLinear( rgbcolor.b, rgbcolor.exponent );
 	color[3] = 255;
-	pSpritex4->m_RGBColor[nSubField][0] = (uint8) clamp( 255.0 * LinearToGammaFullRange( color[0] ), 0, 255 );
-	pSpritex4->m_RGBColor[nSubField][1] = (uint8) clamp( 255.0 * LinearToGammaFullRange( color[1] ), 0, 255 );
-	pSpritex4->m_RGBColor[nSubField][2] = (uint8) clamp( 255.0 * LinearToGammaFullRange( color[2] ), 0, 255 );
+	engine->LinearToGamma( color, color );
+	pSpritex4->m_RGBColor[nSubField][0] = 255.0 * color[0];
+	pSpritex4->m_RGBColor[nSubField][1] = 255.0 * color[1];
+	pSpritex4->m_RGBColor[nSubField][2] = 255.0 * color[2];
 	pSpritex4->m_RGBColor[nSubField][3] = 255;
 
 	pSpritex4->m_pSpriteDefs[nSubField] = pSDef;
@@ -2250,7 +2389,7 @@ int CDetailObjectSystem::SortSpritesBackToFront( int nLeaf, const Vector &viewOr
 static fltx4 Four_MagicNumbers={ MAGIC_NUMBER, MAGIC_NUMBER, MAGIC_NUMBER, MAGIC_NUMBER };
 static fltx4 Four_255s={ 255.0, 255.0, 255.0, 255.0 };
 
-static ALIGN16 int32 And255Mask[4] ALIGN16_POST = {0xff,0xff,0xff,0xff};
+static ALIGN16 int32 And255Mask[4]= {0xff,0xff,0xff,0xff};
 #define PIXMASK ( * ( reinterpret_cast< fltx4 *>( &And255Mask ) ) )
 
 int CDetailObjectSystem::BuildOutSortedSprites( CFastDetailLeafSpriteList *pData,
@@ -2329,6 +2468,14 @@ int CDetailObjectSystem::BuildOutSortedSprites( CFastDetailLeafSpriteList *pData
 
 			fetch4 = *( ( fltx4 *) ( &pSprites->m_RGBColor[0][0] ) );
 			*( (fltx4 *) ( & ( pQuadBufferOut->m_RGBColor[0][0] ) ) ) = fetch4;
+			if ( UsesShadowLitSprites() )
+			{
+				for ( int k = 0; k < 4; ++k )
+				{
+					pQuadBufferOut->m_LightingOrigins[k] = pSprites->m_LightingOrigins[k];
+					pQuadBufferOut->m_LightingNormals[k] = pSprites->m_LightingNormals[k];
+				}
+			}
 
 			//!! bug!! store distance
 			// !! speed!! simd?
@@ -2370,140 +2517,10 @@ static void s_RenderFastSpriteGuts( CDetailObjectSystem *pThis, DistanceFadeInfo
 
 }
 
-static void UTIL_MeshBuildSpriteQuad( CMeshBuilder* meshBuilder, const Vector &vecPos, const float &flHalfWidth, const float &flHeight, const DetailPropSpriteDict_t *spriteDef, const uint8 *vecRBGColor )
-{
-	meshBuilder->Position3f( vecPos.x, vecPos.y, vecPos.z );
-	meshBuilder->Color4ubv( vecRBGColor );
-	meshBuilder->TexCoord4f( 0, spriteDef->m_TexLR.x, spriteDef->m_TexLR.y, flHalfWidth, 0 );
-	meshBuilder->AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 1>();
-
-	meshBuilder->Position3f( vecPos.x, vecPos.y, vecPos.z );
-	meshBuilder->Color4ubv( vecRBGColor );
-	meshBuilder->TexCoord4f( 0, spriteDef->m_TexLR.x, spriteDef->m_TexUL.y, flHalfWidth, flHeight);
-	meshBuilder->AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 1>();
-
-	meshBuilder->Position3f( vecPos.x, vecPos.y, vecPos.z );
-	meshBuilder->Color4ubv( vecRBGColor );
-	meshBuilder->TexCoord4f( 0, spriteDef->m_TexUL.x, spriteDef->m_TexUL.y, -flHalfWidth, flHeight);
-	meshBuilder->AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 1>();
-
-	meshBuilder->Position3f( vecPos.x, vecPos.y, vecPos.z );
-	meshBuilder->Color4ubv( vecRBGColor );
-	meshBuilder->TexCoord4f( 0, spriteDef->m_TexUL.x, spriteDef->m_TexLR.y, -flHalfWidth, 0 );
-	meshBuilder->AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 1>();
-}
-
-#define CACHED_SPRITE_MESH_QUADS_PER_BATCH 4096
-
-bool CDetailObjectSystem::BuildCachedSpriteMeshes( int nLeaf )
-{
-	if ( m_pCachedSpriteMesh[nLeaf][0] != NULL )
-		return true;
-
-	CFastDetailLeafSpriteList *pData = reinterpret_cast<CFastDetailLeafSpriteList *> (ClientLeafSystem()->GetSubSystemDataInLeaf( nLeaf, CLSUBSYSTEM_DETAILOBJECTS ));
-
-	if ( !pData || !pData->m_nNumSIMDSprites || !pData->m_nNumSprites )
-		return false;
-
-	IMaterial *pMaterial = m_DetailSpriteMaterial;
-
-	if ( !pMaterial || pMaterial->IsErrorMaterial() )
-		return false;
-
-#if !defined( DX_TO_GL_ABSTRACTION )
-	MaterialLock_t hLock = materials->Lock();
-#endif
-
-	IMesh *pMesh = NULL;
-	CMatRenderContextPtr pRenderContext( materials );
-
-	//Msg( "Building CachedSpriteMesh for leaf: %i, [%i sprites][vtxfmt %i]\n", nLeaf, pData->m_nNumSprites, pMaterial->GetVertexFormat() & ~VERTEX_FORMAT_COMPRESSED );
-
-	m_pCachedSpriteMesh[nLeaf][0] = pRenderContext->CreateStaticMesh( pMaterial->GetVertexFormat() & ~VERTEX_FORMAT_COMPRESSED, TEXTURE_GROUP_STATIC_VERTEX_BUFFER_OTHER, pMaterial );
-
-	Assert( m_pCachedSpriteMesh[nLeaf][0] );
-
-	m_nCachedSpriteMeshPtrs.AddToTail( &m_pCachedSpriteMesh[nLeaf][0] );
-	pMesh = m_pCachedSpriteMesh[nLeaf][0];
-
-	int nCount = pData->m_nNumSIMDSprites;
-
-	CMeshBuilder meshBuilder;
-	meshBuilder.Begin( pMesh, MATERIAL_QUADS, MIN( pData->m_nNumSprites, CACHED_SPRITE_MESH_QUADS_PER_BATCH ) );
-
-	if ( IsPC() && meshBuilder.VertexSize() == 0 )
-	{
-		Assert( false );
-	}
-
-	int nSubSplit = 0;
-	int nQuadsBuiltInThisBatch = 0;
-	int nQuadsLeft = pData->m_nNumSprites;
-
-	FastSpriteX4_t const *pSprites = pData->m_pSprites;
-	int x4;
-
-	do
-	{
-		for ( x4 = 0; x4 < 4; x4++ )
-		{
-			if ( nQuadsLeft )
-			{
-				UTIL_MeshBuildSpriteQuad( &meshBuilder,
-					pSprites->m_Pos.Vec( x4 ),
-					SubFloat( pSprites->m_HalfWidth, x4 ),
-					SubFloat( pSprites->m_Height, x4 ),
-					pSprites->m_pSpriteDefs[x4],
-					pSprites->m_RGBColor[x4] );
-
-				nQuadsBuiltInThisBatch++; nQuadsLeft--;
-			}
-			else
-			{
-				break;
-			}
-		}
-
-		if ( nQuadsBuiltInThisBatch >= CACHED_SPRITE_MESH_QUADS_PER_BATCH )
-		{
-			meshBuilder.End();
-
-			nSubSplit++;
-
-			if ( nSubSplit >= CACHED_SPRITE_SUB_SPLIT_COUNT )
-			{
-				AssertMsg( 0, "Detail sprite mesh exceeds 128,000 tris in a single leaf! This is too heavy, even for the gpu." );
-				break;
-			}
-
-			m_pCachedSpriteMesh[nLeaf][nSubSplit] = pRenderContext->CreateStaticMesh( pMaterial->GetVertexFormat() & ~VERTEX_FORMAT_COMPRESSED, TEXTURE_GROUP_STATIC_VERTEX_BUFFER_OTHER, pMaterial );
-
-			Assert( m_pCachedSpriteMesh[nLeaf][nSubSplit] );
-
-			m_nCachedSpriteMeshPtrs.AddToTail( &m_pCachedSpriteMesh[nLeaf][nSubSplit] );
-			pMesh = m_pCachedSpriteMesh[nLeaf][nSubSplit];
-
-			meshBuilder.Begin( pMesh, MATERIAL_QUADS, MIN( nQuadsLeft, CACHED_SPRITE_MESH_QUADS_PER_BATCH ) );
-
-			nQuadsBuiltInThisBatch = 0;
-		}
-
-		pSprites++;
-
-	} while ( --nCount );
-
-	meshBuilder.End();
-
-#if !defined( DX_TO_GL_ABSTRACTION )
-	materials->Unlock( hLock );
-#endif
-
-	return true;
-}
-
 void CDetailObjectSystem::RenderFastSprites( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t const * pLeafList )
 {
-	// Here, we must draw all detail objects
+	// Here, we must draw all detail objects back-to-front
+	// FIXME: Cache off a sorted list so we don't have to re-sort every frame
 
 	// Count the total # of detail quads we possibly could render
 	int nMaxInLeaf;
@@ -2511,69 +2528,145 @@ void CDetailObjectSystem::RenderFastSprites( const DistanceFadeInfo_t &info, con
 	int nQuadCount = CountFastSpritesInLeafList( nLeafCount, pLeafList, &nMaxInLeaf );
 	if ( nQuadCount == 0 )
 		return;
-	
-	Assert( m_pFastSortInfo );
-
 	if  ( r_DrawDetailProps.GetInt() == 0 )
 		return;
-
-	IMaterial *pMaterial = m_DetailSpriteMaterial;
-
-	if ( pMaterial == NULL )
-	{
-		// Should never happen, but we crash if this fails so abort here as a failsafe.
-		// (I believe this bug is fixed elsewhere but I like to be thorough, especially
-		// with crashes -- REI)
-		Assert( false );
-		return;
-	}
 
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->MatrixMode( MATERIAL_MODEL );
 	pRenderContext->PushMatrix();
 	pRenderContext->LoadIdentity();
 
-	pRenderContext->Bind( pMaterial );
-	
-	//DetailPropFlashlightMode_t flashlightMode = DetailPropFlashlightMode();
+	const bool bShadowLit = UsesShadowLitSprites();
+	IMaterial *pMaterial = bShadowLit ? m_DetailShadowLitMaterial : m_DetailSpriteMaterial;
+	if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
+	{
+		pMaterial = m_DetailWireframeMaterial;
+	}
 
-	// render detail sprites per leaf in cached batches
+	CMeshBuilder meshBuilder;
+	DetailPropFlashlightMode_t flashlightMode = DetailPropFlashlightMode();
+	IMesh *pMesh = pRenderContext->GetDynamicMesh( flashlightMode != DPFM_MULTIPASS, NULL, NULL, pMaterial );
+
+	
+	int nMaxVerts, nMaxIndices;
+	pRenderContext->GetMaxToRender( pMesh, false, &nMaxVerts, &nMaxIndices );
+	int nMaxQuadsToDraw = nMaxIndices / 6;
+	if ( nMaxQuadsToDraw > nMaxVerts / 4 ) 
+	{
+		nMaxQuadsToDraw = nMaxVerts / 4;
+	}
+
+	int nQuadsToDraw = MIN( nQuadCount, nMaxQuadsToDraw );
+	int nQuadsRemaining = nQuadsToDraw;
+
+	meshBuilder.Begin( pMesh, MATERIAL_QUADS, nQuadsToDraw );
+
+
+
+	// Sort detail sprites in each leaf independently; then render them
 	for ( int i = 0; i < nLeafCount; ++i )
 	{
 		int nLeaf = pLeafList[i];
 
-		if ( BuildCachedSpriteMeshes( nLeaf ) )
+		CFastDetailLeafSpriteList *pData = reinterpret_cast<CFastDetailLeafSpriteList *> (
+			ClientLeafSystem()->GetSubSystemDataInLeaf( nLeaf, CLSUBSYSTEM_DETAILOBJECTS ) );
+
+		if ( pData )
 		{
-			for ( int n = 0; m_pCachedSpriteMesh[nLeaf][n] != NULL && n < CACHED_SPRITE_SUB_SPLIT_COUNT; n++ )
+			Assert( pData->m_nNumSprites );					// ptr with no sprites?
+
+			int nCount = BuildOutSortedSprites( pData, info, viewOrigin, viewForward, viewRight, viewUp );
+
+			// part 3 - stuff the sorted sprites into the vb
+			SortInfo_t const *pDraw = m_pFastSortInfo;
+			FastSpriteQuadBuildoutBufferNonSIMDView_t const *pQuadBuffer =
+				( FastSpriteQuadBuildoutBufferNonSIMDView_t const *) m_pBuildoutBuffer;
+
+			COMPILE_TIME_ASSERT( sizeof( FastSpriteQuadBuildoutBufferNonSIMDView_t ) ==
+								 sizeof( FastSpriteQuadBuildoutBufferX4_t ) );
+
+			while( nCount )
 			{
-				IMesh *pCachedMesh = m_pCachedSpriteMesh[nLeaf][n];
-
-				Assert( pCachedMesh );
-
-				if ( pCachedMesh )
+				if ( ! nQuadsRemaining )					// no room left?
 				{
-					pCachedMesh->Draw();
+					meshBuilder.End();
+					pMesh->Draw();
+					if( flashlightMode == DPFM_MULTIPASS )
+						shadowmgr->FlashlightDrawCallback( DrawMeshCallback, pMesh );
+					nQuadsRemaining = nQuadsToDraw;
+					meshBuilder.Begin( pMesh, MATERIAL_QUADS, nQuadsToDraw );
+				}
+				int nToDraw = MIN( nCount, nQuadsRemaining );
+				nCount -= nToDraw;
+				nQuadsRemaining -= nToDraw;
+				while( nToDraw-- )
+				{
+					// draw the sucker
+					int nSIMDIdx = pDraw->m_nIndex >> 2;
+					int nSubIdx = pDraw->m_nIndex & 3;
+
+					FastSpriteQuadBuildoutBufferNonSIMDView_t const *pquad = pQuadBuffer+nSIMDIdx;
+					const Vector4D &vNormal = pquad->m_Normal;
+					const Vector &vLightOrigin = pquad->m_LightingOrigins[nSubIdx];
+					const Vector4D &vLightNormal = pquad->m_LightingNormals[nSubIdx];
+
+					// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
+					pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
+					uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
+
+					uint8 color[4];
+					color[0] = pquad->m_RGBColor[0][0];
+					color[1] = pquad->m_RGBColor[0][1];
+					color[2] = pquad->m_RGBColor[0][2];
+					color[3] = pColorsCasted[MANTISSA_LSB_OFFSET];
+
+					DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[0];
+
+					meshBuilder.Position3f( pquad->m_flX0[0], pquad->m_flY0[0], pquad->m_flZ0[0] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexLR.y );
+					meshBuilder.Normal3fv( vNormal.Base() );
+					AdvanceFastSpriteVertex( meshBuilder, bShadowLit, vLightOrigin, vLightNormal );
+
+					meshBuilder.Position3f( pquad->m_flX1[0], pquad->m_flY1[0], pquad->m_flZ1[0] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexUL.y );
+					meshBuilder.Normal3fv( vNormal.Base() );
+					AdvanceFastSpriteVertex( meshBuilder, bShadowLit, vLightOrigin, vLightNormal );
+
+					meshBuilder.Position3f( pquad->m_flX2[0], pquad->m_flY2[0], pquad->m_flZ2[0] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexUL.y );
+					meshBuilder.Normal3fv( vNormal.Base() );
+					AdvanceFastSpriteVertex( meshBuilder, bShadowLit, vLightOrigin, vLightNormal );
+
+					meshBuilder.Position3f( pquad->m_flX3[0], pquad->m_flY3[0], pquad->m_flZ3[0] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexLR.y );
+					meshBuilder.Normal3fv( vNormal.Base() );
+					AdvanceFastSpriteVertex( meshBuilder, bShadowLit, vLightOrigin, vLightNormal );
+					pDraw++;
 				}
 			}
 		}
-		else
-		{
-			Assert( false );
-		}
 	}
+	meshBuilder.End();
+	pMesh->Draw();
+	if( flashlightMode == DPFM_MULTIPASS )
+		shadowmgr->FlashlightDrawCallback( DrawMeshCallback, pMesh );
 
 	pRenderContext->PopMatrix();
 }
 
 static void PushSinglePassFlashLightState( DetailPropFlashlightMode_t nMode )
 {
-//#ifndef _GAMECONSOLE
+//#ifndef _X360
 	shadowmgr->PushSinglePassFlashlightStateEnabled( nMode == DPFM_SINGLEPASS );
 //#endif
 }
 static void PopSinglePassFlashLightState( void )
 {
-//#ifndef _GAMECONSOLE
+//#ifndef _X360
 	shadowmgr->PopSinglePassFlashlightStateEnabled();
 //#endif
 }
@@ -2593,15 +2686,14 @@ void CDetailObjectSystem::RenderTranslucentDetailObjects( const DistanceFadeInfo
 	PushSinglePassFlashLightState( flashlightMode );
 	// Here, we must draw all detail objects back-to-front
 	CMatRenderContextPtr pRenderContext( materials );
+	Assert( m_pFastSortInfo );
 	ICallQueue *pQueue = pRenderContext->GetCallQueue();
 	if ( pQueue && r_ThreadedDetailProps.GetInt() )
 	{
 		pQueue->QueueCall( s_RenderFastSpriteGuts, this, info, viewOrigin, viewForward, viewRight, viewUp, nLeafCount, CUtlEnvelope<LeafIndex_t>( pLeafList, nLeafCount ) );
 	}
 	else
-	{
 		RenderFastSprites( info, viewOrigin, viewForward, viewRight, viewUp, nLeafCount, pLeafList );
-	}
 	PopSinglePassFlashLightState();
 
 	// FIXME: Cache off a sorted list so we don't have to re-sort every frame
@@ -2616,11 +2708,11 @@ void CDetailObjectSystem::RenderTranslucentDetailObjects( const DistanceFadeInfo
 	pRenderContext->PushMatrix();
 	pRenderContext->LoadIdentity();
 
-	IMaterial *pMaterial = m_DetailSpriteMaterial;
-	//if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
-	//{
-	//	pMaterial = m_DetailWireframeMaterial;
-	//}
+	IMaterial *pMaterial = UsesShadowLitSprites() ? m_DetailShadowLitMaterial : m_DetailSpriteMaterial;
+	if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
+	{
+		pMaterial = m_DetailWireframeMaterial;
+	}
 
 	CMeshBuilder meshBuilder;
 	IMesh *pMesh = pRenderContext->GetDynamicMesh( flashlightMode != DPFM_MULTIPASS, NULL, NULL, pMaterial );
@@ -2632,9 +2724,6 @@ void CDetailObjectSystem::RenderTranslucentDetailObjects( const DistanceFadeInfo
 	{
 		nMaxQuadsToDraw = nMaxVerts / 4;
 	}
-
-	if ( nMaxQuadsToDraw == 0 )
-		return;
 
 	int nQuadsToDraw = nQuadCount;
 	if ( nQuadsToDraw > nMaxQuadsToDraw )
@@ -2698,6 +2787,7 @@ void CDetailObjectSystem::RenderTranslucentDetailObjects( const DistanceFadeInfo
 
 void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailLeafSpriteList *pData, const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeaf, const Vector &vecClosestPoint, bool bFirstCallThisFrame )
 {
+
 	if ( bFirstCallThisFrame || ( m_nSortedFastLeaf != nLeaf ) )
 	{
 		m_nSortedFastLeaf = nLeaf;
@@ -2728,11 +2818,12 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 	pRenderContext->PushMatrix();
 	pRenderContext->LoadIdentity();
 		
-	IMaterial *pMaterial = m_DetailSpriteMaterial;
-	//if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
-	//{
-	//	pMaterial = m_DetailWireframeMaterial;
-	//}
+	const bool bShadowLit = UsesShadowLitSprites();
+	IMaterial *pMaterial = bShadowLit ? m_DetailShadowLitMaterial : m_DetailSpriteMaterial;
+	if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
+	{
+		pMaterial = m_DetailWireframeMaterial;
+	}
 		
 	CMeshBuilder meshBuilder;
 	DetailPropFlashlightMode_t flashlightMode = DetailPropFlashlightMode();
@@ -2747,9 +2838,6 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 	{
 		nMaxQuadsToDraw = nMaxVerts / 4;
 	}
-	
-	if ( nMaxQuadsToDraw == 0 )
-		return;
 		
 	int nQuadsToDraw = MIN( nCount, nMaxQuadsToDraw );
 	int nQuadsRemaining = nQuadsToDraw;
@@ -2784,9 +2872,11 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 			FastSpriteQuadBuildoutBufferNonSIMDView_t const *pquad = pQuadBuffer+nSIMDIdx;
 
 			const Vector4D &vNormal = pquad->m_Normal;
+			const Vector &vLightOrigin = pquad->m_LightingOrigins[nSubIdx];
+			const Vector4D &vLightNormal = pquad->m_LightingNormals[nSubIdx];
 
 			// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
-			pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (intp) ( pquad ) )+ ( nSubIdx << 2 ) );
+			pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
 			uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
 
 			uint8 color[4];
@@ -2801,25 +2891,25 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexLR.y );
 			meshBuilder.Normal3fv( vNormal.Base() );
-			meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
+			AdvanceFastSpriteVertex( meshBuilder, bShadowLit, vLightOrigin, vLightNormal );
 
 			meshBuilder.Position3f( pquad->m_flX1[0], pquad->m_flY1[0], pquad->m_flZ1[0] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexUL.y );
 			meshBuilder.Normal3fv( vNormal.Base() );
-			meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
+			AdvanceFastSpriteVertex( meshBuilder, bShadowLit, vLightOrigin, vLightNormal );
 
 			meshBuilder.Position3f( pquad->m_flX2[0], pquad->m_flY2[0], pquad->m_flZ2[0] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexUL.y );
 			meshBuilder.Normal3fv( vNormal.Base() );
-			meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
+			AdvanceFastSpriteVertex( meshBuilder, bShadowLit, vLightOrigin, vLightNormal );
 
 			meshBuilder.Position3f( pquad->m_flX3[0], pquad->m_flY3[0], pquad->m_flZ3[0] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexLR.y );
 			meshBuilder.Normal3fv( vNormal.Base() );
-			meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR | VTX_HAVENORMAL, 1>();
+			AdvanceFastSpriteVertex( meshBuilder, bShadowLit, vLightOrigin, vLightNormal );
 			pDraw++;
 		}
 	}
@@ -2842,13 +2932,6 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeaf, const Vector *pVecClosestPoint )
 {
 	VPROF_BUDGET( "CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf", VPROF_BUDGETGROUP_DETAILPROP_RENDERING );
-
-	// FIXME: how to interleave around translucent props if we're not regenerating the cached sprite mesh? Could use a clipping plane?
-	{
-		LeafIndex_t oneLeaf[1] = { nLeaf };
-		RenderTranslucentDetailObjects( info, viewOrigin, viewForward, viewRight, viewUp, 1, oneLeaf );
-		return;
-	}
 
 	if  ( r_DrawDetailProps.GetInt() == 0 )
 		return;
@@ -2921,11 +3004,11 @@ void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const DistanceFa
 	pRenderContext->PushMatrix();
 	pRenderContext->LoadIdentity();
 
-	IMaterial *pMaterial = m_DetailSpriteMaterial;
-	//if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
-	//{
-	//	pMaterial = m_DetailWireframeMaterial;
-	//}
+	IMaterial *pMaterial = UsesShadowLitSprites() ? m_DetailShadowLitMaterial : m_DetailSpriteMaterial;
+	if ( ShouldDrawInWireFrameMode() || r_DrawDetailProps.GetInt() == 2 )
+	{
+		pMaterial = m_DetailWireframeMaterial;
+	}
 
 	CMeshBuilder meshBuilder;
 	IMesh *pMesh = pRenderContext->GetDynamicMesh( flashlightMode != DPFM_MULTIPASS, NULL, NULL, pMaterial );
@@ -2942,10 +3025,6 @@ void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const DistanceFa
 	{
 		nMaxQuadsToDraw = nMaxVerts / 4;
 	}
-
-	if ( nMaxQuadsToDraw == 0 )
-		return;
-
 	int nQuadsToDraw = nQuadCount;
 	if ( nQuadsToDraw > nMaxQuadsToDraw )
 	{
@@ -3014,8 +3093,6 @@ float CDetailObjectSystem::ComputeDetailFadeInfo( DistanceFadeInfo_t *pInfo )
 //-----------------------------------------------------------------------------
 void CDetailObjectSystem::BuildRenderingData( DetailRenderableList_t &list, const SetupRenderInfo_t &info, float flDetailDist, const DistanceFadeInfo_t &fadeInfo )
 {
-	SNPROF("CDetailObjectSystem::BuildRenderingData");
-
 	// Don't bother if we turned off detail props
 	if ( !GetClientMode()->ShouldDrawDetailObjects() || ( r_DrawDetailProps.GetInt() == 0 ) )
 		return;
@@ -3094,23 +3171,434 @@ void CDetailObjectSystem::BuildRenderingData( DetailRenderableList_t &list, cons
 }
 
 
-#if defined(_PS3)
-
 //-----------------------------------------------------------------------------
-// Helper for SPU job header
+// Runtime shadow maps: detail props as shadow casters
 //-----------------------------------------------------------------------------
-bool CDetailObjectSystem::ShouldDrawDetailObjects( void )
+bool CDetailObjectSystem::UsesShadowLitSprites() const
 {
-	return( GetClientMode()->ShouldDrawDetailObjects() && ( r_DrawDetailProps.GetInt() != 0 ) );
+	return ShadowMapsDX12_MapState().runtimeActive;
 }
 
-//-----------------------------------------------------------------------------
-// Helper for SPU job header
-//-----------------------------------------------------------------------------
-void CDetailObjectSystem::GetDetailFadeValues( float &flDetailFadeStart, float &flDetailFadeEnd )
-{ 
-	flDetailFadeStart = m_flDetailFadeStart; 
-	flDetailFadeEnd   = m_flDetailFadeEnd;
-};
+void CDetailObjectSystem::GetShadowReport( ShadowReport_t &report ) const
+{
+	VPROF_BUDGET( "CDetailObjectSystem::GetShadowReport", "Shadowmaps" );
+	report = m_ShadowReport;
+	report.m_bShadowLitSprites = UsesShadowLitSprites();
+	report.m_nOrientationGeneration = m_ShadowOrientation.m_nGeneration;
+}
 
+const ShadowMapDetailOrientation_t &CDetailObjectSystem::SnapshotShadowOrientation(
+	const Vector &origin, const Vector &forward, const Vector &right, const Vector &up )
+{
+	VPROF_BUDGET( "CDetailObjectSystem::SnapshotShadowOrientation", "Shadowmaps" );
+	const float epsilonSquared = 1.0e-8f;
+	// Generation names an immutable receiver tuple, not an active-view switch. Fixed history avoids allocation and
+	// preserves main/monitor identities across nested receiver restoration.
+	for ( int i = 0; i < m_nShadowOrientationCount; ++i )
+	{
+		const ShadowMapDetailOrientation_t &snapshot = m_ShadowOrientationHistory[i];
+		if ( ( origin - snapshot.m_vecViewOrigin ).LengthSqr() <= epsilonSquared &&
+			( forward - snapshot.m_vecViewForward ).LengthSqr() <= epsilonSquared &&
+			( right - snapshot.m_vecViewRight ).LengthSqr() <= epsilonSquared &&
+			( up - snapshot.m_vecViewUp ).LengthSqr() <= epsilonSquared )
+		{
+			m_ShadowOrientation = snapshot;
+			return m_ShadowOrientation;
+		}
+	}
+	if ( ++m_nLastShadowOrientationGeneration == 0 )
+		++m_nLastShadowOrientationGeneration;
+	m_ShadowOrientation.m_nGeneration = m_nLastShadowOrientationGeneration;
+	m_ShadowOrientation.m_vecViewOrigin = origin;
+	m_ShadowOrientation.m_vecViewForward = forward;
+	m_ShadowOrientation.m_vecViewRight = right;
+	m_ShadowOrientation.m_nShadowSkyRegion = -1;
+	m_ShadowOrientation.m_vecViewUp = up;
+	m_ShadowOrientationHistory[m_nNextShadowOrientation] = m_ShadowOrientation;
+	m_nNextShadowOrientation = ( m_nNextShadowOrientation + 1 ) % SHADOW_ORIENTATION_HISTORY;
+	if ( m_nShadowOrientationCount < SHADOW_ORIENTATION_HISTORY )
+		++m_nShadowOrientationCount;
+	return m_ShadowOrientation;
+}
+
+// The feature-lit sprite material and its shadow-depth twin are built from the map's detail sprite material.
+void CDetailObjectSystem::InitShadowSpriteMaterials()
+{
+	if ( !UsesShadowLitSprites() )
+		return;
+	IMaterial *source = m_DetailSpriteMaterial;
+	// FindVar only parses the VMT; the shader converts $basetexture into a texture var during Precache(),
+	// which public getters such as GetMappingWidth() force. Before that the var still holds the texture name.
+	source->GetMappingWidth();
+	bool found = false;
+	IMaterialVar *base = source->FindVar( "$basetexture", &found, false );
+	const char *pszBaseTexture = NULL;
+	if ( found && base->IsTexture() && base->GetTextureValue() )
+		pszBaseTexture = base->GetTextureValue()->GetName();
+	else if ( found && base->GetType() == MATERIAL_VAR_TYPE_STRING && base->GetStringValue()[0] )
+		pszBaseTexture = base->GetStringValue();
+	if ( !pszBaseTexture )
+		Error( "Runtime shadow maps: detail sprite material %s has no base texture\n", source->GetName() );
+	bool referenceFound = false;
+	IMaterialVar *reference = source->FindVar( "$alphatestreference", &referenceFound, false );
+	for ( int pass = 0; pass < 2; ++pass )
+	{
+		KeyValues *kv = new KeyValues( "DX12_DetailShadowLit" );
+		kv->SetString( "$basetexture", pszBaseTexture );
+		kv->SetInt( "$alphatest", source->IsAlphaTested() );
+		kv->SetFloat( "$alphatestreference", referenceFound ? reference->GetFloatValue() : 0.5f );
+		kv->SetInt( "$translucent", source->IsTranslucent() );
+		kv->SetInt( "$additive", source->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) );
+		bool alphaFound = false, colorFound = false;
+		IMaterialVar *alpha = source->FindVar( "$alpha", &alphaFound, false );
+		IMaterialVar *color = source->FindVar( "$color", &colorFound, false );
+		if ( alphaFound )
+			kv->SetFloat( "$alpha", alpha->GetFloatValue() );
+		if ( colorFound )
+		{
+			float tint[3];
+			color->GetVecValue( tint, 3 );
+			char value[96];
+			V_snprintf( value, sizeof( value ), "[%g %g %g]", tint[0], tint[1], tint[2] );
+			kv->SetString( "$color", value );
+		}
+		kv->SetInt( "$shadowdepth", pass );
+		kv->SetInt( "$nocull", 1 );
+		char name[96];
+		V_snprintf( name, sizeof( name ), "dx12/detailshadow_%u_%d", ShadowMapsDX12_MapState().mapGeneration, pass );
+		CMaterialReference &material = pass ? m_DetailShadowDepthMaterial : m_DetailShadowLitMaterial;
+		material.Init( name, kv );
+	}
+}
+
+static void DetailUnionBounds( const Vector &mins, const Vector &maxs, Vector &outMins, Vector &outMaxs, bool &valid )
+{
+	if ( !valid )
+	{
+		outMins = mins;
+		outMaxs = maxs;
+		valid = true;
+		return;
+	}
+	VectorMin( outMins, mins, outMins );
+	VectorMax( outMaxs, maxs, outMaxs );
+}
+
+void CDetailObjectSystem::CacheShadowCasterBounds()
+{
+	m_bShadowCasterBounds = false;
+	m_ShadowBoundsTree.RemoveAll();
+	CUtlVector< ShadowBoundsNode_t > entries;
+	entries.EnsureCapacity( m_DetailObjects.Count() + m_nFastSpriteBlocks * 4 );
+	IMaterial *source = m_DetailSpriteMaterial;
+	const bool cardsCast = UsesShadowLitSprites() && !( source->IsTranslucent() && !source->IsAlphaTested() );
+	for ( int i = 0; i < m_DetailObjects.Count(); ++i )
+	{
+		CDetailModel &model = m_DetailObjects[i];
+		if ( model.GetType() != DETAIL_PROP_TYPE_MODEL && !cardsCast )
+			continue;
+		Vector mins, maxs;
+		if ( model.GetType() == DETAIL_PROP_TYPE_MODEL )
+		{
+			if ( model.ShadowOrientationDependent() )
+			{
+				model.GetRenderBounds( mins, maxs );
+				Vector extent( MAX( fabsf( mins.x ), fabsf( maxs.x ) ), MAX( fabsf( mins.y ), fabsf( maxs.y ) ), MAX( fabsf( mins.z ), fabsf( maxs.z ) ) );
+				float radius = extent.Length();
+				extent.Init( radius, radius, radius );
+				mins = model.m_Origin - extent;
+				maxs = model.m_Origin + extent;
+			}
+			else
+			{
+				model.GetRenderBoundsWorldspace( mins, maxs );
+			}
+		}
+		else
+		{
+			const DetailPropSpriteDict_t &dict = m_DetailSpriteDict[model.m_SpriteInfo.m_nSpriteIndex];
+			float radius = MAX( dict.m_UL.Length(), dict.m_LR.Length() ) * fabsf( model.m_SpriteInfo.m_flScale.GetFloat() );
+#ifdef USE_DETAIL_SHAPES
+			if ( model.m_pAdvInfo )
+				radius += radius * ( 1 + model.m_pAdvInfo->m_flShapeSize ) + cl_detail_max_sway.GetFloat();
 #endif
+			Vector extent( radius, radius, radius );
+			mins = model.m_Origin - extent;
+			maxs = model.m_Origin + extent;
+		}
+		DetailUnionBounds( mins, maxs, m_ShadowCasterMins, m_ShadowCasterMaxs, m_bShadowCasterBounds );
+		ShadowBoundsNode_t entry;
+		entry.mins = mins;
+		entry.maxs = maxs;
+		entry.kinds = model.ShadowOrientationDependent() ? 2 : 1;
+		entries.AddToTail( entry );
+	}
+	for ( int i = 0; cardsCast && i < m_nFastSpriteBlocks; ++i )
+	{
+		// Padded SIMD lanes replicate the first real card in the block; their duplicate bounds do not enlarge the union.
+		FastSpriteX4_t &sprite = m_pFastSpriteData[i];
+		for ( int sub = 0; sub < 4; ++sub )
+		{
+			Vector origin( sprite.m_Pos.X( sub ), sprite.m_Pos.Y( sub ), sprite.m_Pos.Z( sub ) );
+			float width = SubFloat( sprite.m_HalfWidth, sub ), height = SubFloat( sprite.m_Height, sub );
+			float radius = sqrtf( width * width + height * height );
+			Vector extent( radius, radius, radius );
+			DetailUnionBounds( origin - extent, origin + extent, m_ShadowCasterMins, m_ShadowCasterMaxs, m_bShadowCasterBounds );
+			ShadowBoundsNode_t entry;
+			entry.mins = origin - extent;
+			entry.maxs = origin + extent;
+			entry.kinds = 2;
+			entries.AddToTail( entry );
+		}
+	}
+	if ( entries.Count() )
+	{
+		m_ShadowBoundsTree.EnsureCapacity( entries.Count() * 2 - 1 );
+		BuildShadowBoundsTree( entries, 0, entries.Count() );
+	}
+}
+
+bool CDetailObjectSystem::GetShadowCasterBounds( Vector &mins, Vector &maxs )
+{
+	VPROF_BUDGET( "CDetailObjectSystem::GetShadowCasterBounds", "Shadowmaps" );
+	if ( !m_bShadowCasterBounds )
+		return false;
+	mins = m_ShadowCasterMins;
+	maxs = m_ShadowCasterMaxs;
+	return true;
+}
+
+int CDetailObjectSystem::BuildShadowBoundsTree( CUtlVector< ShadowBoundsNode_t > &entries, int first, int count )
+{
+	const int index = m_ShadowBoundsTree.AddToTail();
+	ShadowBoundsNode_t &node = m_ShadowBoundsTree[index];
+	node = entries[first];
+	for ( int i = first + 1; i < first + count; ++i )
+	{
+		VectorMin( node.mins, entries[i].mins, node.mins );
+		VectorMax( node.maxs, entries[i].maxs, node.maxs );
+		node.kinds |= entries[i].kinds;
+	}
+	if ( count > 1 )
+	{
+		Vector extent = node.maxs - node.mins;
+		ShadowBoundsCompare_t compare;
+		compare.axis = extent.x > extent.y ? 0 : 1;
+		if ( extent.z > extent[compare.axis] )
+			compare.axis = 2;
+		const int half = count / 2;
+		std::nth_element( entries.Base() + first, entries.Base() + first + half, entries.Base() + first + count, compare );
+		// The tree was reserved for every node: node stays valid across the recursive appends.
+		node.left = BuildShadowBoundsTree( entries, first, half );
+		node.right = BuildShadowBoundsTree( entries, first + half, count - half );
+	}
+	return index;
+}
+
+bool CDetailObjectSystem::QueryShadowBoundsTree( int index, const ShadowMapInfluenceVolume_t &volume, unsigned char kind ) const
+{
+	const ShadowBoundsNode_t &node = m_ShadowBoundsTree[index];
+	if ( !( node.kinds & kind ) || !ShadowMapScene_VolumeIntersectsBox( volume, node.mins, node.maxs ) )
+		return false;
+	return node.left < 0 || QueryShadowBoundsTree( node.left, volume, kind ) || QueryShadowBoundsTree( node.right, volume, kind );
+}
+
+bool CDetailObjectSystem::HasShadowCasters( const ShadowCasterVolume_t &volume, bool orientationDependent ) const
+{
+	VPROF_BUDGET( "CDetailObjectSystem::HasShadowCasters", "Shadowmaps" );
+	if ( !m_ShadowBoundsTree.Count() )
+		return false;
+	ShadowMapInfluenceVolume_t influence;
+	influence.mins = volume.m_vecMins;
+	influence.maxs = volume.m_vecMaxs;
+	influence.planeCount = volume.m_nPlaneCount;
+	memcpy( influence.planes, volume.m_Planes, sizeof( influence.planes ) );
+	return QueryShadowBoundsTree( 0, influence, orientationDependent ? 2 : 1 );
+}
+
+void CDetailObjectSystem::DrawShadowCasters( const ShadowCasterVolume_t &volume, const ShadowMapDetailOrientation_t &orientation, bool orientationDependent, ShadowMapDepthFootprint_t *footprint )
+{
+	VPROF_BUDGET( "CDetailObjectSystem::DrawShadowCasters", "Shadowmaps" );
+	m_ShadowReport.m_nLastDrawModels = m_ShadowReport.m_nLastDrawCards = 0;
+	ShadowLeafEnumerator_t *set = NULL;
+	for ( ShadowLeafEnumerator_t &entry : m_ShadowLeafSets )
+	{
+		if ( entry.valid && entry.mins == volume.m_vecMins && entry.maxs == volume.m_vecMaxs )
+		{
+			set = &entry;
+			break;
+		}
+	}
+	if ( !set )
+	{
+		set = &m_ShadowLeafSets[m_NextShadowLeafSet++ % ARRAYSIZE( m_ShadowLeafSets )];
+		set->leaves.RemoveAll();
+		set->mins = volume.m_vecMins;
+		set->maxs = volume.m_vecMaxs;
+		engine->GetBSPTreeQuery()->EnumerateLeavesInBox( set->mins, set->maxs, set, 0 );
+		set->valid = true;
+	}
+	for ( int i = 0; i < set->leaves.Count(); ++i )
+		DrawShadowLeaf( set->leaves[i], orientation, orientationDependent, footprint );
+}
+
+void CDetailObjectSystem::DrawShadowLeaf( int leaf, const ShadowMapDetailOrientation_t &orientation, bool orientationDependent, ShadowMapDepthFootprint_t *footprint )
+{
+	int first, count;
+	ClientLeafSystem()->GetDetailObjectsInLeaf( leaf, first, count );
+	int quads = 0;
+	RenderableInstance_t opaque;
+	opaque.m_nAlpha = 255;
+	for ( int i = first; i < first + count; ++i )
+	{
+		CDetailModel &model = m_DetailObjects[i];
+		if ( model.ShadowOrientationDependent() != orientationDependent )
+			continue;
+		if ( model.GetType() == DETAIL_PROP_TYPE_MODEL )
+		{
+			const QAngle savedAngles = model.m_Angles;
+			model.ComputeShadowAngles( orientation );
+			if ( orientation.m_nShadowSkyRegion >= 0 )
+				ShadowMapsDX12_SetShadowCasterSkyClipExempt( ShadowMapsDX12_IsSkyClipExempt( &model, orientation.m_nShadowSkyRegion ) );
+			model.DrawModel( STUDIO_RENDER | STUDIO_SHADOWDEPTHTEXTURE, opaque );
+			if ( footprint )
+			{
+				const model_t *renderModel = model.GetModel();
+				const int modelType = renderModel ? modelinfo->GetModelType( renderModel ) : mod_bad;
+				if ( modelType == mod_studio || modelType == mod_brush )
+				{
+					Vector mins, maxs;
+					model.GetRenderBounds( mins, maxs );
+					if ( !mins.IsValid() || !maxs.IsValid() || mins.x > maxs.x || mins.y > maxs.y || mins.z > maxs.z )
+					{
+						footprint->SetFull( !mins.IsValid() || !maxs.IsValid() ? SHADOWMAP_FOOTPRINT_NONFINITE : SHADOWMAP_FOOTPRINT_INVALID_BOUNDS );
+					}
+					else
+					{
+						// Use the draw's temporary orientation, not the restored receiver angles.
+						matrix3x4_t modelToWorld;
+						AngleMatrix( model.GetRenderAngles(), model.GetRenderOrigin(), modelToWorld );
+						Vector worldMins, worldMaxs;
+						TransformAABB( modelToWorld, mins, maxs, worldMins, worldMaxs );
+						footprint->AddBounds( worldMins, worldMaxs );
+					}
+				}
+				else
+				{
+					footprint->SetFull( SHADOWMAP_FOOTPRINT_CUSTOM_DRAW );
+				}
+			}
+			model.m_Angles = savedAngles;
+			++m_ShadowReport.m_nLastDrawModels;
+		}
+		else
+		{
+			quads += model.QuadsToDraw();
+		}
+	}
+	IMaterial *source = m_DetailSpriteMaterial;
+	// Non-cutout alpha-blended cards intentionally do not cast.
+	if ( !UsesShadowLitSprites() || ( source->IsTranslucent() && !source->IsAlphaTested() ) )
+		return;
+	CFastDetailLeafSpriteList *data = (CFastDetailLeafSpriteList *)ClientLeafSystem()->GetSubSystemDataInLeaf( leaf, CLSUBSYSTEM_DETAILOBJECTS );
+	if ( data && orientationDependent )
+		quads += data->m_nNumSprites;
+	if ( !quads )
+		return;
+	CMatRenderContextPtr context( materials );
+	context->MatrixMode( MATERIAL_MODEL );
+	context->PushMatrix();
+	context->LoadIdentity();
+	IMesh *mesh = context->GetDynamicMesh( true, NULL, NULL, m_DetailShadowDepthMaterial );
+	int maxVerts, maxIndices;
+	context->GetMaxToRender( mesh, false, &maxVerts, &maxIndices );
+	const int capacity = MIN( maxVerts / 4, maxIndices / 6 );
+	if ( capacity < 4 )
+		Error( "Runtime shadow maps: detail depth mesh cannot hold a shaped card\n" );
+	CMeshBuilder builder;
+	int batch = MIN( quads, capacity ), written = 0;
+	bool batchSkyExempt = false, batchSkyStateSet = false;
+	auto flushBatch = [&]()
+	{
+		builder.End();
+		mesh->Draw();
+		quads -= written;
+		batch = MIN( quads, capacity );
+		written = 0;
+		builder.Begin( mesh, MATERIAL_QUADS, batch );
+	};
+	builder.Begin( mesh, MATERIAL_QUADS, batch );
+	for ( int i = first; i < first + count; ++i )
+	{
+		CDetailModel &model = m_DetailObjects[i];
+		if ( model.ShadowOrientationDependent() != orientationDependent || model.GetType() == DETAIL_PROP_TYPE_MODEL )
+			continue;
+		const int n = model.QuadsToDraw();
+		const bool skyExempt = orientation.m_nShadowSkyRegion >= 0 &&
+			ShadowMapsDX12_IsSkyClipExempt( &model, orientation.m_nShadowSkyRegion );
+		if ( !batchSkyStateSet || ( skyExempt != batchSkyExempt && written ) )
+		{
+			if ( batchSkyStateSet && written )
+				flushBatch();
+			batchSkyExempt = skyExempt;
+			batchSkyStateSet = true;
+			if ( orientation.m_nShadowSkyRegion >= 0 )
+				ShadowMapsDX12_SetShadowCasterSkyClipExempt( skyExempt );
+		}
+		if ( written + n > batch )
+			flushBatch();
+		QAngle savedAngles = model.m_Angles;
+		model.ComputeShadowAngles( orientation );
+		model.DrawSprite( builder, 255, true, footprint );
+		model.m_Angles = savedAngles;
+		written += n;
+		m_ShadowReport.m_nLastDrawCards += n;
+	}
+	for ( int i = 0; orientationDependent && data && i < data->m_nNumSprites; ++i )
+	{
+		FastSpriteX4_t &sprite = data->m_pSprites[i >> 2];
+		const int sub = i & 3;
+		Vector origin( sprite.m_Pos.X( sub ), sprite.m_Pos.Y( sub ), sprite.m_Pos.Z( sub ) );
+		const bool skyExempt = orientation.m_nShadowSkyRegion >= 0 &&
+			ShadowMapsDX12_IsSkyClipExemptAtPoint( leaf, origin, orientation.m_nShadowSkyRegion );
+		if ( !batchSkyStateSet || ( skyExempt != batchSkyExempt && written ) )
+		{
+			if ( batchSkyStateSet && written )
+				flushBatch();
+			batchSkyExempt = skyExempt;
+			batchSkyStateSet = true;
+			if ( orientation.m_nShadowSkyRegion >= 0 )
+				ShadowMapsDX12_SetShadowCasterSkyClipExempt( skyExempt );
+		}
+		if ( written == batch )
+			flushBatch();
+		Vector direction = origin - orientation.m_vecViewOrigin;
+		Vector right( -direction.y, direction.x, 0 );
+		if ( VectorNormalize( right ) < 1.0e-4f )
+		{
+			right = orientation.m_vecViewRight;
+			right.z = 0;
+			VectorNormalize( right );
+		}
+		right *= SubFloat( sprite.m_HalfWidth, sub );
+		Vector height( 0, 0, SubFloat( sprite.m_Height, sub ) );
+		Vector vertices[4] = { origin + right, origin + right - height, origin - right - height, origin - right };
+		DetailPropSpriteDict_t &dict = *sprite.m_pSpriteDefs[sub];
+		Vector2D uv[4] = { dict.m_TexLR, Vector2D( dict.m_TexLR.x, dict.m_TexUL.y ), dict.m_TexUL, Vector2D( dict.m_TexUL.x, dict.m_TexLR.y ) };
+		for ( int v = 0; v < 4; ++v )
+		{
+			builder.Position3fv( vertices[v].Base() );
+			builder.Color4ub( 255, 255, 255, 255 );
+			builder.TexCoord2fv( 0, uv[v].Base() );
+			DetailShadowTexCoords( builder, sprite.m_LightingOrigins[sub], sprite.m_LightingNormals[sub] );
+			builder.AdvanceVertex();
+		}
+		if ( footprint )
+			footprint->AddQuad( vertices );
+		++written;
+		++m_ShadowReport.m_nLastDrawCards;
+	}
+	builder.End();
+	mesh->Draw();
+	context->PopMatrix();
+}

@@ -10,7 +10,6 @@
 #include "voice_banmgr.h"
 #include "filesystem.h"
 #include "cdll_client_int.h"
-#include "cs_app_lifetime_gamestats.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -130,8 +129,6 @@ void CVoiceBanMgr::SetPlayerBan(char const playerID[SIGNED_GUID_LEN], bool bSque
 		// Is this guy already squelched?
 		if(GetPlayerBan(playerID))
 			return;
-
-//		CSAppLifetimeGameStats()->RecordUIEvent("MutedPlayer");
 	
 		AddBannedPlayer(playerID);
 	}

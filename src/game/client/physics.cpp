@@ -8,9 +8,9 @@
 #include "cbase.h"
 #include "vcollide_parse.h"
 #include "filesystem.h"
-#include "engine/IStaticPropMgr.h"
+#include "engine/istaticpropmgr.h"
 #include "solidsetdefaults.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "vphysics_sound.h"
 #include "movevars_shared.h"
 #include "engine/ivmodelinfo.h"
@@ -25,57 +25,42 @@
 #include "vphysics/constraints.h"
 #include "tier0/miniprofiler.h"
 #include "engine/ivdebugoverlay.h"
-#ifdef IVP_MINIPROFILER
+#include "view.h"
+#include "vstdlib/jobthread.h"
+#if 0
 #include "../ivp/ivp_utility/ivu_miniprofiler.h"
-#else
-#define PHYS_PROFILE(ID)
 #endif
 #include "tier1/fmtstr.h"
 #include "vphysics/friction.h"
-#include "prediction.h"
+#include "vphysics2_interface_flags.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 // file system interface
 extern IFileSystem *filesystem;
 
-void PhysicsUpdateGravity();
-void ClRagdollGravityChanged( IConVar* var, const char* pOldValue, float flOldValue )
-{
-	PhysicsUpdateGravity();
-}
-
 static ConVar	cl_phys_timescale( "cl_phys_timescale", "1.0", FCVAR_CHEAT, "Sets the scale of time for client-side physics (ragdolls)" );
-static ConVar	cl_phys_maxticks( "cl_phys_maxticks", IsGameConsole() ? "2" : "0", FCVAR_NONE, "Sets the max number of physics ticks allowed for client-side physics (ragdolls)" );
-ConVar	cl_ragdoll_gravity( "cl_ragdoll_gravity", "600", FCVAR_CHEAT, "Sets the gravity client-side ragdolls", ClRagdollGravityChanged );
-ConVar phys_debug_check_contacts("phys_debug_check_contacts", "0", FCVAR_CHEAT|FCVAR_REPLICATED);
+static ConVar	cl_phys_maxticks( "cl_phys_maxticks", IsX360() ? "2" : "0", FCVAR_NONE, "Sets the max number of physics ticks allowed for client-side physics (ragdolls)" );
+static ConVar	cl_ragdoll_gravity( "cl_ragdoll_gravity", "386", FCVAR_CHEAT, "Sets the gravity client-side ragdolls" );
 
 // blocked entity detecting
-static ConVar cl_phys_block_fraction("cl_phys_block_fraction", "0.1");
-static ConVar cl_phys_block_dist("cl_phys_block_dist","1.0");
+static ConVar cl_phys_block_fraction( "cl_phys_block_fraction", "0.1" );
+static ConVar cl_phys_block_dist( "cl_phys_block_dist", "1.0" );
 
 void PrecachePhysicsSounds( void );
 
 //FIXME: Replicated from server end, consolidate?
 
 
-CUtlLinkedList<C_BaseEntity *> g_ShadowEntities;
-
-void PhysAddShadow( C_BaseEntity *pEntity )
-{
-	if( g_ShadowEntities.Find( pEntity ) == g_ShadowEntities.InvalidIndex() )
-	{
-		g_ShadowEntities.AddToTail( pEntity );
-	}
-}
-
-void PhysRemoveShadow( C_BaseEntity *pEntity )
-{
-	g_ShadowEntities.FindAndRemove( pEntity );
-}
-
-
 extern IVEngineClient *engine;
+CCallQueue g_SimulationQueue;
+
+// This is a queue for moving stuff over to the physics thread just before physenv->Simulate
+// Currently we use this to enable collisions (searches BVH) on ragdolls on the async thread to 
+// save CPU on the main client thread, but it is generally useful to defer calls into physics environments/objects
+// for processing on the async thread
+CCallQueue g_ThreadedPhysicsCalls;
+CCallQueue *g_pThreadedPreSimulation = NULL;
 
 struct penetrateevent_t
 {
@@ -96,13 +81,28 @@ public:
 	void	PostCollision( vcollisionevent_t *pEvent );
 	void	Friction( IPhysicsObject *pObject, float energy, int surfaceProps, int surfacePropsHit, IPhysicsCollisionData *pData );
 
-	void	BufferTouchEvents( bool enable ) { m_bBufferTouchEvents = enable; }
+	void	BufferTouchEvents( bool enable )
+	{
+		m_bBufferTouchEvents = enable;
+	}
 
 	void	StartTouch( IPhysicsObject *pObject1, IPhysicsObject *pObject2, IPhysicsCollisionData *pTouchData );
 	void	EndTouch( IPhysicsObject *pObject1, IPhysicsObject *pObject2, IPhysicsCollisionData *pTouchData );
 
-	void	FluidStartTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid );
-	void	FluidEndTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid );
+	void	FluidStartTouchGuts( IPhysicsObject *pObject, IPhysicsFluidController *pFluid );
+	void	FluidStartTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid )
+	{
+		if ( PhysicsIsQueued() )
+		{
+			g_SimulationQueue.QueueCall( this, &CCollisionEvent::FluidStartTouchGuts, pObject, pFluid );
+		}
+		else
+		{
+			FluidStartTouchGuts( pObject, pFluid );
+		}
+
+	}
+	void	FluidEndTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid ) {}
 	void	PostSimulationFrame() {}
 
 	virtual void ObjectEnterTrigger( IPhysicsObject *pTrigger, IPhysicsObject *pObject ) {}
@@ -131,25 +131,55 @@ public:
 			return false;
 		return true;
 	}
-	int		AdditionalCollisionChecksThisTick( int currentChecksDone ) { return 0; }
-	bool ShouldFreezeContacts( IPhysicsObject **pObjectList, int objectCount )  { return true; }
+	int		AdditionalCollisionChecksThisTick( int currentChecksDone )
+	{
+		return 0;
+	}
+	bool ShouldFreezeContacts( IPhysicsObject **pObjectList, int objectCount )
+	{
+		return true;
+	}
 
 	// IPhysicsObjectEvent
-	virtual void ObjectWake( IPhysicsObject *pObject )
+	void ObjectWakeGuts( IPhysicsObject *pObject )
 	{
-		C_BaseEntity *pEntity = static_cast<C_BaseEntity *>(pObject->GetGameData());
-		if (pEntity && pEntity->HasDataObjectType(VPHYSICSWATCHER))
+		C_BaseEntity *pEntity = static_cast<C_BaseEntity *>( pObject->GetGameData() );
+		if ( pEntity && pEntity->HasDataObjectType( VPHYSICSWATCHER ) )
 		{
 			ReportVPhysicsStateChanged( pObject, pEntity, true );
 		}
 	}
 
-	virtual void ObjectSleep( IPhysicsObject *pObject )
+	void ObjectSleepGuts( IPhysicsObject *pObject )
 	{
-		C_BaseEntity *pEntity = static_cast<C_BaseEntity *>(pObject->GetGameData());
+		C_BaseEntity *pEntity = static_cast<C_BaseEntity *>( pObject->GetGameData() );
 		if ( pEntity && pEntity->HasDataObjectType( VPHYSICSWATCHER ) )
 		{
 			ReportVPhysicsStateChanged( pObject, pEntity, false );
+		}
+	}
+
+	virtual void ObjectWake( IPhysicsObject *pObject )
+	{
+		if ( PhysicsIsQueued() )
+		{
+			g_SimulationQueue.QueueCall( this, &CCollisionEvent::ObjectWakeGuts, pObject );
+		}
+		else
+		{
+			ObjectWakeGuts( pObject );
+		}
+	}
+
+	virtual void ObjectSleep( IPhysicsObject *pObject )
+	{
+		if ( PhysicsIsQueued() )
+		{
+			g_SimulationQueue.QueueCall( this, &CCollisionEvent::ObjectSleepGuts, pObject );
+		}
+		else
+		{
+			ObjectSleepGuts( pObject );
 		}
 	}
 
@@ -157,13 +187,16 @@ public:
 	friction_t *FindFriction( CBaseEntity *pObject );
 	void ShutdownFriction( friction_t &friction );
 	void UpdateFrictionSounds();
-	bool IsInCallback() { return m_inCallback > 0 ? true : false; }
+	bool IsInCallback()
+	{
+		return m_inCallback > 0 ? true : false;
+	}
 
 private:
 	class CallbackContext
 	{
 	public:
-		explicit CallbackContext(CCollisionEvent *pOuter)
+		CallbackContext( CCollisionEvent *pOuter )
 		{
 			m_pOuter = pOuter;
 			m_pOuter->m_inCallback++;
@@ -176,7 +209,7 @@ private:
 		CCollisionEvent *m_pOuter;
 	};
 	friend class CallbackContext;
-	
+
 	void	AddTouchEvent( C_BaseEntity *pEntity0, C_BaseEntity *pEntity1, int touchType, const Vector &point, const Vector &normal );
 	void	DispatchStartTouch( C_BaseEntity *pEntity0, C_BaseEntity *pEntity1, const Vector &point, const Vector &normal );
 	void	DispatchEndTouch( C_BaseEntity *pEntity0, C_BaseEntity *pEntity1 );
@@ -188,15 +221,54 @@ private:
 	CUtlVector<penetrateevent_t> m_penetrateEvents;
 	int							m_inCallback;
 	bool						m_bBufferTouchEvents;
-
-	float						m_flLastSplashTime;
 };
 
 CCollisionEvent g_Collisions;
 
+static IThreadPool * g_pPhysThreadPool = NULL;
+static CJob *g_pAsyncPhysicsJob = NULL;
+
+void CreatePhysThreadPool()
+{
+	if( !g_pPhysThreadPool )
+	{
+		ThreadPoolStartParams_t startParams;
+		// 360 overrides defaults, 2 computation threads distributed to core 1 and 2
+		startParams.nThreads = 1;
+		startParams.nStackSize = 256*1024; // TODO: Tune. Don't forget about 150kb charge in Ipion constraint solver.
+		startParams.fDistribute = TRS_TRUE;
+		if( IsX360() )
+		{
+			static int nOtherProcessors[2] = {XBOX_PROCESSOR_2, XBOX_PROCESSOR_4};
+			int nAvailableThread = engine->GetAvailableAsyncThread();
+			int nProcessor = XBOX_PROCESSOR_1;
+			// if the engine isn't also running a server, use the server's core for physics
+			if ( nAvailableThread >= 0 && nAvailableThread < ARRAYSIZE(nOtherProcessors) )
+			{
+				nProcessor = nOtherProcessors[nAvailableThread];
+			}
+			startParams.bUseAffinityTable = true;
+			startParams.iAffinityTable[0] = nProcessor;
+		}
+		g_pPhysThreadPool = CreateNewThreadPool();
+		g_pPhysThreadPool->Start( startParams, "Physics" );
+	}
+}
+
+void DestroyPhysThreadPool()
+{	
+	if( g_pPhysThreadPool )
+	{
+		g_pPhysThreadPool->Stop();
+		DestroyThreadPool( g_pPhysThreadPool );
+		g_pPhysThreadPool = NULL;
+	}
+}
+
+
 bool PhysIsInCallback()
 {
-	if ( (physenv && physenv->IsInSimulation()) || g_Collisions.IsInCallback() )
+	if ( ( physenv && physenv->IsInSimulation() ) || g_Collisions.IsInCallback() )
 		return true;
 
 	return false;
@@ -204,63 +276,50 @@ bool PhysIsInCallback()
 
 bool PhysicsDLLInit( CreateInterfaceFn physicsFactory )
 {
-	if ((physics = (IPhysics *)physicsFactory( VPHYSICS_INTERFACE_VERSION, NULL )) == NULL ||
-		(physprops = (IPhysicsSurfaceProps *)physicsFactory( VPHYSICS_SURFACEPROPS_INTERFACE_VERSION, NULL )) == NULL ||
-		(physcollision = (IPhysicsCollision *)physicsFactory( VPHYSICS_COLLISION_INTERFACE_VERSION, NULL )) == NULL )
+	if ( ( physics = ( IPhysics * )physicsFactory( VPHYSICS_INTERFACE_VERSION, NULL ) ) == NULL ||
+	        ( physprops = ( IPhysicsSurfaceProps * )physicsFactory( VPHYSICS_SURFACEPROPS_INTERFACE_VERSION, NULL ) ) == NULL ||
+	        ( physcollision = ( IPhysicsCollision * )physicsFactory( VPHYSICS_COLLISION_INTERFACE_VERSION, NULL ) ) == NULL )
 	{
 		return false;
 	}
-
 
 	PhysParseSurfaceData( physprops, filesystem );
 	return true;
 }
 
-extern ConVar_ServerBounded *cl_predict;
-ConVar cl_predictphysics( "cl_predictphysics", "0", 0, "Use a prediction-friendly physics interface on the client" );
-
 void PhysicsLevelInit( void )
 {
 	physenv = physics->CreateEnvironment();
-	assert( physenv );
-	if( gpGlobals->IsRemoteClient() && g_pGameRules->IsMultiplayer() && cl_predictphysics.GetBool() )
-	{
-		physenv->SetPredicted( true );
-	}
 
 #ifdef PORTAL
 	physenv_main = physenv;
 #endif
 	{
-	MEM_ALLOC_CREDIT();
-	g_EntityCollisionHash = physics->CreateObjectPairHash();
+		MEM_ALLOC_CREDIT();
+		g_EntityCollisionHash = physics->CreateObjectPairHash();
 	}
 
-	// TODO: need to get the right factory function here
-	//physenv->SetDebugOverlay( appSystemFactory );
-	physenv->SetGravity( Vector(0, 0, -sv_gravity.GetFloat() ) );
-	physenv->SetAlternateGravity( Vector(0, 0, -cl_ragdoll_gravity.GetFloat() ) );
-	
-	// NOTE: Always run client physics at a rate >= 45Hz - helps keep ragdolls stable
-	const float defaultPhysicsTick = 1.0f / 60.0f; // 60Hz to stay in sync with x360 framerate of 30Hz
-	physenv->SetSimulationTimestep( defaultPhysicsTick );
+	if( physenv )
+	{
+		// TODO: need to get the right factory function here
+		//physenv->SetDebugOverlay( appSystemFactory );
+		physenv->SetGravity( Vector( 0, 0, -sv_gravity.GetFloat() ) );
+		physenv->SetAlternateGravity( Vector( 0, 0, -cl_ragdoll_gravity.GetFloat() ) );
 
-	physenv->SetCollisionEventHandler( &g_Collisions );
-	physenv->SetCollisionSolver( &g_Collisions );
+		// NOTE: Always run client physics at a rate >= 45Hz - helps keep ragdolls stable
+		const float defaultPhysicsTick = 1.0f / 60.0f; // 60Hz to stay in sync with x360 framerate of 30Hz
+		physenv->SetSimulationTimestep( defaultPhysicsTick );
+		physenv->SetCollisionEventHandler( &g_Collisions );
+		physenv->SetCollisionSolver( &g_Collisions );
 
-	C_World *pWorld = GetClientWorldEntity();
-	g_PhysWorldObject = PhysCreateWorld_Shared( pWorld, modelinfo->GetVCollide(1), g_PhysDefaultObjectParams );
+		g_PhysWorldObject = PhysCreateWorld_Shared( GetClientWorldEntity(), modelinfo->GetVCollide( 1 ), g_PhysDefaultObjectParams );
+	}
+	else
+	{
+		g_PhysWorldObject = NULL;
+	}
 
-	staticpropmgr->CreateVPhysicsRepresentations( physenv, &g_SolidSetup, pWorld );
-}
-
-void PhysicsUpdateGravity( void )
-{
-	if ( !physenv )
-		return;
-
-	physenv->SetGravity( Vector( 0, 0, -sv_gravity.GetFloat() ) );
-	physenv->SetAlternateGravity( Vector( 0, 0, -cl_ragdoll_gravity.GetFloat() ) );
+	staticpropmgr->CreateVPhysicsRepresentations( physenv, &g_SolidSetup, GetClientWorldEntity() );
 }
 
 void PhysicsReset()
@@ -279,10 +338,10 @@ static CBaseEntity *FindPhysicsBlocker( IPhysicsObject *pPhysics )
 	float maxVel = 10.0f;
 	while ( pSnapshot->IsValid() )
 	{
-		IPhysicsObject *pOther = pSnapshot->GetObject(1);
+		IPhysicsObject *pOther = pSnapshot->GetObject( 1 );
 		if ( pOther->IsMoveable() )
 		{
-			CBaseEntity *pOtherEntity = static_cast<CBaseEntity *>(pOther->GetGameData());
+			CBaseEntity *pOtherEntity = static_cast<CBaseEntity *>( pOther->GetGameData() );
 			// dot with this if you have a direction
 			//Vector normal;
 			//pSnapshot->GetSurfaceNormal(normal);
@@ -303,23 +362,23 @@ static CBaseEntity *FindPhysicsBlocker( IPhysicsObject *pPhysics )
 }
 
 
-ConVar cl_ragdoll_collide( "cl_ragdoll_collide", "0" );
+extern ConVar ragdoll_collide;
 
 int CCollisionEvent::ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 )
 #if _DEBUG
 {
-	int x0 = ShouldCollide_2(pObj0, pObj1, pGameData0, pGameData1);
-	int x1 = ShouldCollide_2(pObj1, pObj0, pGameData1, pGameData0);
-	Assert(x0==x1);
+	int x0 = ShouldCollide_2( pObj0, pObj1, pGameData0, pGameData1 );
+	int x1 = ShouldCollide_2( pObj1, pObj0, pGameData1, pGameData0 );
+	Assert( x0 == x1 );
 	return x0;
 }
 int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 )
 #endif
 {
-	CallbackContext callback(this);
+	CallbackContext callback( this );
 
-	C_BaseEntity *pEntity0 = static_cast<C_BaseEntity *>(pGameData0);
-	C_BaseEntity *pEntity1 = static_cast<C_BaseEntity *>(pGameData1);
+	CBaseEntity *pEntity0 = static_cast<CBaseEntity *>( pGameData0 );
+	CBaseEntity *pEntity1 = static_cast<CBaseEntity *>( pGameData1 );
 
 	if ( !pEntity0 || !pEntity1 )
 		return 1;
@@ -330,7 +389,7 @@ int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pOb
 	if ( pEntity0 == pEntity1 )
 	{
 		// allow all-or-nothing per-entity disable
-		if ( (gameFlags0 | gameFlags1) & FVPHYSICS_NO_SELF_COLLISIONS )
+		if ( ( gameFlags0 | gameFlags1 ) & FVPHYSICS_NO_SELF_COLLISIONS )
 			return 0;
 
 		IPhysicsCollisionSet *pSet = physics->FindCollisionSet( pEntity0->GetModelIndex() );
@@ -339,21 +398,21 @@ int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pOb
 
 		return 1;
 	}
-	if ( (pObj0->GetGameFlags() & FVPHYSICS_PART_OF_RAGDOLL) && (pObj1->GetGameFlags() & FVPHYSICS_PART_OF_RAGDOLL) )
+	if ( ( pObj0->GetGameFlags() & FVPHYSICS_PART_OF_RAGDOLL ) && ( pObj1->GetGameFlags() & FVPHYSICS_PART_OF_RAGDOLL ) )
 	{
-		return cl_ragdoll_collide.GetBool();
+		return ragdoll_collide.GetBool();
 	}
 
 	// Obey collision group rules
-	Assert(GameRules());
+	Assert( GameRules() );
 	if ( GameRules() )
 	{
-		if (!GameRules()->ShouldCollide( pEntity0->GetCollisionGroup(), pEntity1->GetCollisionGroup() ))
+		if ( !GameRules()->ShouldCollide( pEntity0->GetCollisionGroup(), pEntity1->GetCollisionGroup() ) )
 			return 0;
 	}
 
 	// check contents
-	if ( !(pObj0->GetContents() & pEntity1->PhysicsSolidMaskForEntity()) || !(pObj1->GetContents() & pEntity0->PhysicsSolidMaskForEntity()) )
+	if ( !( pObj0->GetContents() & pEntity1->PhysicsSolidMaskForEntity() ) || !( pObj1->GetContents() & pEntity0->PhysicsSolidMaskForEntity() ) )
 		return 0;
 
 	if ( g_EntityCollisionHash->IsObjectPairInHash( pGameData0, pGameData1 ) )
@@ -362,54 +421,33 @@ int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pOb
 	if ( g_EntityCollisionHash->IsObjectPairInHash( pObj0, pObj1 ) )
 		return 0;
 
-#if 0
-	int solid0 = pEntity0->GetSolid();
-	int solid1 = pEntity1->GetSolid();
-	int nSolidFlags0 = pEntity0->GetSolidFlags();
-	int nSolidFlags1 = pEntity1->GetSolidFlags();
-#endif
-
-	int movetype0 = pEntity0->GetMoveType();
-	int movetype1 = pEntity1->GetMoveType();
-
 	// entities with non-physical move parents or entities with MOVETYPE_PUSH
 	// are considered as "AI movers".  They are unchanged by collision; they exert
 	// physics forces on the rest of the system.
-	bool aiMove0 = (movetype0 == MOVETYPE_PUSH || movetype0 == MOVETYPE_NONE) ? true : false;
-	bool aiMove1 = (movetype1 == MOVETYPE_PUSH || movetype1 == MOVETYPE_NONE) ? true : false;
-	
+	bool aiMove0 = ( pEntity0->GetMoveType() == MOVETYPE_PUSH ) ? true : false;
+	bool aiMove1 = ( pEntity1->GetMoveType() == MOVETYPE_PUSH ) ? true : false;
 	// Anything with custom movement and a shadow controller is assumed to do its own world/AI collisions
-	if ( movetype0 == MOVETYPE_CUSTOM && pObj0->GetShadowController() )
+	if ( pEntity0->GetMoveType() == MOVETYPE_CUSTOM && pObj0->GetShadowController() )
 	{
 		aiMove0 = true;
 	}
-	if ( movetype1 == MOVETYPE_CUSTOM && pObj1->GetShadowController() )
+	if ( pEntity1->GetMoveType() == MOVETYPE_CUSTOM && pObj1->GetShadowController() )
+	{
+		aiMove1 = true;
+	}
+	if ( pEntity0->GetMoveParent() && !( pEntity0->GetMoveType() == MOVETYPE_VPHYSICS && pEntity0->GetRootMoveParent()->GetMoveType() == MOVETYPE_VPHYSICS ) )
+	{
+		aiMove0 = true;
+	}
+	if ( pEntity1->GetMoveParent() && !( pEntity1->GetMoveType() == MOVETYPE_VPHYSICS && pEntity1->GetRootMoveParent()->GetMoveType() == MOVETYPE_VPHYSICS ) )
 	{
 		aiMove1 = true;
 	}
 
-	if ( pEntity0->GetMoveParent() )
-	{
-		// if the object & its parent are both MOVETYPE_VPHYSICS, then this must be a special case
-		// like a prop_ragdoll_attached
-		if ( !(movetype0 == MOVETYPE_VPHYSICS && pEntity0->GetRootMoveParent()->GetMoveType() == MOVETYPE_VPHYSICS) )
-		{
-			aiMove0 = true;
-		}
-	}
-	if ( pEntity1->GetMoveParent() )
-	{
-		// if the object & its parent are both MOVETYPE_VPHYSICS, then this must be a special case.
-		if ( !(movetype1 == MOVETYPE_VPHYSICS && pEntity1->GetRootMoveParent()->GetMoveType() == MOVETYPE_VPHYSICS) )
-		{
-			aiMove1 = true;
-		}
-	}
-
 	// AI movers don't collide with the world/static/pinned objects or other AI movers
-	if ( (aiMove0 && !pObj1->IsMoveable()) ||
-		(aiMove1 && !pObj0->IsMoveable()) ||
-		(aiMove0 && aiMove1) )
+	if ( ( aiMove0 && !pObj1->IsMoveable() ) ||
+	        ( aiMove1 && !pObj0->IsMoveable() ) ||
+	        ( aiMove0 && aiMove1 ) )
 		return 0;
 
 	// two objects under shadow control should not collide.  The AI will figure it out
@@ -420,9 +458,9 @@ int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pOb
 
 int CCollisionEvent::ShouldSolvePenetration( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, float dt )
 {
-	CallbackContext callback(this);
-	C_BaseEntity *pEntity0 = static_cast<C_BaseEntity *>(pGameData0);
-	C_BaseEntity *pEntity1 = static_cast<C_BaseEntity *>(pGameData1);
+	CallbackContext callback( this );
+	C_BaseEntity *pEntity0 = static_cast<C_BaseEntity *>( pGameData0 );
+	C_BaseEntity *pEntity1 = static_cast<C_BaseEntity *>( pGameData1 );
 
 	// solve it yourself here and return 0, or have the default implementation do it
 	if ( pEntity0 > pEntity1 )
@@ -448,21 +486,17 @@ int CCollisionEvent::ShouldSolvePenetration( IPhysicsObject *pObj0, IPhysicsObje
 		if ( gameFlags0 & FVPHYSICS_PART_OF_RAGDOLL )
 		{
 			// this is a ragdoll, self penetrating
-			C_BaseEntity *pEnt = reinterpret_cast<C_BaseEntity *>(pGameData0);
+			C_BaseEntity *pEnt = reinterpret_cast<C_BaseEntity *>( pGameData0 );
 			C_BaseAnimating *pAnim = pEnt->GetBaseAnimating();
 
 			if ( pAnim && pAnim->m_pRagdoll )
 			{
-				IPhysicsConstraintGroup *pGroup = pAnim->m_pRagdoll->GetConstraintGroup();
-				if ( pGroup )
-				{
-					pGroup->SolvePenetration( pObj0, pObj1 );
+				if ( !pAnim->m_pRagdoll->SolvePenetrations( pObj0, pObj1 ) )
 					return false;
-				}
 			}
 		}
 	}
-	else if ( (gameFlags0|gameFlags1) & FVPHYSICS_PART_OF_RAGDOLL )
+	else if ( ( gameFlags0 | gameFlags1 ) & FVPHYSICS_PART_OF_RAGDOLL )
 	{
 		// ragdoll penetrating shadow object, just give up for now
 		if ( pObj0->GetShadowController() || pObj1->GetShadowController() )
@@ -481,7 +515,7 @@ int CCollisionEvent::ShouldSolvePenetration( IPhysicsObject *pObj0, IPhysicsObje
 class CPhysicsSystem : public CAutoGameSystemPerFrame
 {
 public:
-	explicit CPhysicsSystem( char const *name ) : CAutoGameSystemPerFrame( name )
+	CPhysicsSystem( char const *name ) : CAutoGameSystemPerFrame( name )
 	{
 	}
 
@@ -495,17 +529,22 @@ public:
 
 	// The level is shutdown in two parts
 	virtual void LevelShutdownPreEntity();
-	
+
 	virtual void LevelShutdownPostEntity();
 
 	void AddImpactSound( void *pGameData, IPhysicsObject *pObject, int surfaceProps, int surfacePropsHit, float volume, float speed );
 
 	virtual void Update( float frametime );
 
-	void PhysicsSimulate();
+	void PhysicsSimulateStart();
+	void PhysicsSimulateFinish();
 
+	void DebugDraw( Physics2DebugRenderableData_t &data );
 private:
 	physicssound::soundlist_t m_impactSounds;
+	CMaterialReference	m_ModulateSingleColor;
+	int m_nFleshProps;
+	float m_flLastFleshSoundTime;
 };
 
 static CPhysicsSystem g_PhysicsSystem( "CPhysicsSystem" );
@@ -531,6 +570,9 @@ void CPhysicsSystem::LevelInitPreEntity( void )
 {
 	m_impactSounds.RemoveAll();
 	PrecachePhysicsSounds();
+	m_nFleshProps = physprops->GetSurfaceIndex("flesh");
+	m_flLastFleshSoundTime = gpGlobals->curtime;
+
 }
 
 void CPhysicsSystem::LevelInitPostEntity( void )
@@ -543,7 +585,7 @@ void CPhysicsSystem::LevelShutdownPreEntity()
 {
 	if ( physenv )
 	{
-		// we may have deleted multiple objects including the world by now, so 
+		// we may have deleted multiple objects including the world by now, so
 		// don't try to wake them up
 		physenv->SetQuickDelete( true );
 	}
@@ -551,6 +593,12 @@ void CPhysicsSystem::LevelShutdownPreEntity()
 
 void CPhysicsSystem::LevelShutdownPostEntity()
 {
+	// defensive call to this.  It should be empty, but just in case we exit without finishing the frame.
+	if ( g_ThreadedPhysicsCalls.Count() )
+	{
+		DebuggerBreakIfDebugging();
+		g_ThreadedPhysicsCalls.Flush();
+	}
 	g_Collisions.LevelShutdown();
 	if ( physenv )
 	{
@@ -558,6 +606,7 @@ void CPhysicsSystem::LevelShutdownPostEntity()
 		// entities are gone, so this is safe now
 		physics->DestroyEnvironment( physenv );
 	}
+	g_pPhys2World = NULL;
 	physics->DestroyObjectPairHash( g_EntityCollisionHash );
 	g_EntityCollisionHash = NULL;
 
@@ -565,10 +614,23 @@ void CPhysicsSystem::LevelShutdownPostEntity()
 
 	physenv = NULL;
 	g_PhysWorldObject = NULL;
+	DestroyPhysThreadPool();
 }
+
+// keeps ragdoll flesh impact sounds from using too many sound channels
+ConVar cl_flesh_sound_frequency("cl_flesh_sound_frequency", "0.120");
 
 void CPhysicsSystem::AddImpactSound( void *pGameData, IPhysicsObject *pObject, int surfaceProps, int surfacePropsHit, float volume, float speed )
 {
+	if ( surfaceProps == m_nFleshProps )
+	{
+		// number of frames since last flesh impact
+		float dt = gpGlobals->curtime - m_flLastFleshSoundTime;
+		if ( dt > 0 && dt < cl_flesh_sound_frequency.GetFloat() )
+			return;
+		m_flLastFleshSoundTime = gpGlobals->curtime;
+	}
+
 	physicssound::AddImpactSound( m_impactSounds, pGameData, SOUND_FROM_WORLD, CHAN_STATIC, pObject, surfaceProps, surfacePropsHit, volume, speed );
 }
 
@@ -579,13 +641,9 @@ void CPhysicsSystem::Update( float frametime )
 	//PhysicsSimulate();
 }
 
-//#ifdef _LINUX
-//DLL_IMPORT CLinkedMiniProfiler *g_pPhysicsMiniProfilers;
-//#else
-CLinkedMiniProfiler *g_pPhysicsMiniProfilers;
-//#endif
-CLinkedMiniProfiler g_mp_PhysicsSimulate("PhysicsSimulate",&g_pPhysicsMiniProfilers);
-CLinkedMiniProfiler g_mp_active_object_count("active_object_count",&g_pPhysicsMiniProfilers);
+DLL_IMPORT CLinkedMiniProfiler *g_pPhysicsMiniProfilers;
+CLinkedMiniProfiler g_mp_PhysicsSimulate( "Client.dll PhysicsSimulate", &g_pPhysicsMiniProfilers );
+CLinkedMiniProfiler g_mp_active_object_count( "client.dll active_object_count", &g_pPhysicsMiniProfilers );
 
 //ConVar cl_visualize_physics_shadows("cl_visualize_physics_shadows","0");
 
@@ -599,7 +657,7 @@ static blocklist_t g_BlockList[4];
 
 bool IsBlockedShouldDisableCollisions( C_BaseEntity *pEntity )
 {
-	int listCount = ARRAYSIZE(g_BlockList);
+	int listCount = ARRAYSIZE( g_BlockList );
 	int available = -1;
 	for ( int i = 0; i < listCount; i++ )
 	{
@@ -628,96 +686,243 @@ bool IsBlockedShouldDisableCollisions( C_BaseEntity *pEntity )
 	return false;
 }
 
-ConVar cl_phys_show_active( "cl_phys_show_active", "0", FCVAR_CHEAT );
 
-void CPhysicsSystem::PhysicsSimulate()
+ConVar phys2_debug_draw("phys2_debug_draw", "0");
+ConVar phys2_debug_draw_scale("phys2_debug_draw_scale", "1.0");
+
+class CPhysicsMeshBuilder: public CMeshBuilder
 {
-	CMiniProfilerGuard mpg(&g_mp_PhysicsSimulate);
-	VPROF_BUDGET( "CPhysicsSystem::PhysicsSimulate", VPROF_BUDGETGROUP_PHYSICS );
-	float frametime = gpGlobals->frametime;
-
-	if ( physenv )
+public:
+	
+	void Add(const Vector &v, uint nColor)
 	{
-		if( physenv->IsPredicted() )
+		float flScale = phys2_debug_draw_scale.GetFloat();
+		Position3f( v.x * flScale, v.y * flScale, v.z * flScale );
+		Color3ub((uint8)(nColor >> 16), (uint8)(nColor>>8), (uint8)(nColor));
+		AdvanceVertex();
+	}
+
+	void Add(int a, int b, int c)
+	{
+		Index(a);
+		AdvanceIndex();
+		Index(b);
+		AdvanceIndex();
+		Index(c);
+		AdvanceIndex();
+	}
+};
+
+
+
+/*
+static Vector test_forward(0,0,0), test_right(0,0,0), test_up(0,0,0), test_pos(0,0,0);
+
+
+CON_COMMAND_F( phys2_debug_draw_test, "Test phys2 debug draw.", FCVAR_CHEAT )
+{
+	CBasePlayer *commandIssuer = UTIL_GetCommandClient();
+	if( commandIssuer == NULL )
+		return ;
+	
+	commandIssuer->EyeVectors( &test_forward, &test_right, &test_up );
+	test_pos = commandIssuer->EyePosition();
+}
+
+*/
+
+void CPhysicsSystem::DebugDraw( Physics2DebugRenderableData_t &data )
+{
+	CMatRenderContextPtr pRenderContext( materials );
+	if( !m_ModulateSingleColor.IsValid() )
+	{
+		m_ModulateSingleColor.Init( "Debug/debugwireframevertexcolor.vmt", TEXTURE_GROUP_OTHER );
+	}
+	pRenderContext->Bind( m_ModulateSingleColor );
+	pRenderContext->MatrixMode( MATERIAL_MODEL );
+	pRenderContext->LoadIdentity();
+
+/*
+	{
+		IMesh* pMesh = pRenderContext->GetDynamicMesh( );
+		CPhysicsMeshBuilder meshBuilder;
+		meshBuilder.Begin( pMesh, MATERIAL_LINE_LOOP, 4 * 2 );
+		meshBuilder.Add(test_pos);
+		meshBuilder.Add(test_pos + 40 * test_right);
+		meshBuilder.Add(test_pos + 40 * test_up);
+		meshBuilder.Add(test_pos - 40 * test_right);
+		meshBuilder.Add(test_pos - 40 * test_up);
+		meshBuilder.End();
+		pMesh->Draw();
+	}
+*/
+
+	if( data.m_nPointCount )
+	{
+		data.m_nPointCount  = MIN(data.m_nPointCount, 2000);
+		IMesh* pMesh = pRenderContext->GetDynamicMesh( );
+		CPhysicsMeshBuilder meshBuilder;
+		meshBuilder.Begin( pMesh, MATERIAL_POINTS, data.m_nPointCount );
+		for( uint i = 0; i < data.m_nPointCount; ++i )
 		{
-			if( !prediction->InPrediction() )
-				return;
-
-			if( !prediction->IsFirstTimePredicted() )
-			{
-				//Don't actually simulate. Fake it while restoring results from the first time
-				physenv->RestorePredictedSimulation();
-
-				int activeCount = physenv->GetActiveObjectCount();
-				if ( activeCount )
-				{
-					IPhysicsObject **pActiveList = NULL;
-					pActiveList = (IPhysicsObject **)stackalloc( sizeof(IPhysicsObject *)*activeCount );
-					physenv->GetActiveObjects( pActiveList );
-
-					for ( int i = 0; i < activeCount; i++ )
-					{
-						CBaseEntity *pEntity = reinterpret_cast<CBaseEntity *>(pActiveList[i]->GetGameData());
-						if ( pEntity )
-						{
-							if ( pEntity->CollisionProp()->DoesVPhysicsInvalidateSurroundingBox() )
-							{
-								pEntity->CollisionProp()->MarkSurroundingBoundsDirty();
-							}
-							pEntity->VPhysicsUpdate( pActiveList[i] );
-						}
-					}
-					stackfree( pActiveList );
-				}
-
-				if( g_ShadowEntities.Count() > 0 )
-				{
-					VPROF( "PhysFrame VPhysicsShadowUpdate" );
-					for ( int i = g_ShadowEntities.Head(); i != g_ShadowEntities.InvalidIndex(); i = g_ShadowEntities.Next(i) )
-					{
-						CBaseEntity *pEntity = g_ShadowEntities[i];
-
-						IPhysicsObject *pPhysics = pEntity->VPhysicsGetObject();
-						// apply updates
-						if ( pPhysics && !pPhysics->IsAsleep() )
-						{
-							pEntity->VPhysicsShadowUpdate( pPhysics );
-						}
-					}
-				}
-
-				return;
-			}
+			meshBuilder.Add(data.m_pPoints[i].p, data.m_pPoints[i].color);
 		}
+		meshBuilder.End();
+		pMesh->Draw();
+	}
 
-		g_Collisions.BufferTouchEvents( true );
-		if( phys_debug_check_contacts.GetBool() && physenv )
+
+	//if( data.m_nLineCount)
+	{
+		data.m_nLineCount = MIN(data.m_nLineCount, 2000);
+
+		IMesh* pMesh = pRenderContext->GetDynamicMesh( );
+		CPhysicsMeshBuilder meshBuilder;
+		meshBuilder.Begin( pMesh, MATERIAL_LINES, data.m_nLineCount + 3 );
+		/*static float flWide = 10000;
+		meshBuilder.Add(Vector(-flWide,0,0), 0xFF00FFFF);
+		meshBuilder.Add(Vector( flWide,0,0), 0xFF00FFFF);
+		meshBuilder.Add(Vector(0,-flWide,0), 0xFFFF00FF);
+		meshBuilder.Add(Vector(0, flWide,0), 0xFFFF00FF);
+		meshBuilder.Add(Vector(0,0,-flWide), 0xFFFFFFFF);
+		meshBuilder.Add(Vector(0,0, flWide), 0xFFFFFFFF);*/
+		for( uint i = 0; i < data.m_nLineCount; ++i )
 		{
-			physenv->DebugCheckContacts();
+			meshBuilder.Add(data.m_pLines[i].p0 * data.m_flScale, 0xFFFFFFFF/*data.m_pLines[i].color*/);
+			meshBuilder.Add(data.m_pLines[i].p1 * data.m_flScale, 0xFFFFFFFF/*data.m_pLines[i].color*/);
 		}
-		frametime *= cl_phys_timescale.GetFloat();
+		meshBuilder.End();
+		pMesh->Draw();
+	}
 
+	{
+		IMesh* pMesh = pRenderContext->GetDynamicMesh( );
+		CPhysicsMeshBuilder meshBuilder;
+		int numNests = 5;
+		meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, 4*numNests, 4 * 3 * numNests);
+		static float s_flWidthStart = 10, s_flWidthStep = 4;
+		float w = s_flWidthStart;
+
+		for(int i = 0; i < numNests; ++i)
+		{
+			meshBuilder.Add(Vector(-w,-w,w), 0xFFFFFFFF);
+			meshBuilder.Add(Vector(w,w,w), 0xFFFFFFFF);
+			meshBuilder.Add(Vector(w,-w,-w), 0xFFFFFFFF);
+			meshBuilder.Add(Vector(-w,w,-w), 0xFFFFFFFF);
+			meshBuilder.Add(0,1,2);
+			meshBuilder.Add(1,0,3);
+			meshBuilder.Add(2,3,0);
+			meshBuilder.Add(3,2,1);
+			w *= s_flWidthStep;
+		}
+		meshBuilder.End();
+		pMesh->Draw();
+	}
+
+
+	if( data.m_nTriangleCount)
+	{
+		data.m_nTriangleCount  = MIN(data.m_nTriangleCount, 2000);
+		IMesh* pMesh = pRenderContext->GetDynamicMesh( );
+		CPhysicsMeshBuilder meshBuilder;
+		meshBuilder.Begin( pMesh, MATERIAL_TRIANGLES, data.m_nTriangleCount );
+		for( uint i = 0; i < data.m_nTriangleCount; ++i )
+		{
+			meshBuilder.Add(data.m_pTriangles[i].p0, data.m_pTriangles[i].color);
+			meshBuilder.Add(data.m_pTriangles[i].p1, data.m_pTriangles[i].color);
+			meshBuilder.Add(data.m_pTriangles[i].p2, data.m_pTriangles[i].color);
+		}
+		meshBuilder.End();
+		pMesh->Draw();
+	}
+}
+
+
+
+void PhysicsDebugDraw()
+{
+	if( phys2_debug_draw.GetBool() && g_pPhys2World )
+	{
+		Physics2DebugRenderableData_t debugData;
+		if( g_pPhys2World->GetDebugRenderableData( &debugData ) )
+		{
+			g_PhysicsSystem.DebugDraw(debugData);
+		}
+	}
+}
+
+
+ConVar phys_debug_check_contacts( "phys_debug_check_contacts", "0" );
+
+void CPhysicsSystem::PhysicsSimulateStart()
+{
+	CMiniProfilerGuard mpg( &g_mp_PhysicsSimulate );
+	VPROF_BUDGET( "CPhysicsSystem::PhysicsSimulate", VPROF_BUDGETGROUP_PHYSICS );
+	float flFrameTime = gpGlobals->frametime;
+
+	g_Collisions.BufferTouchEvents( true );
+	g_ThreadedPhysicsCalls.CallQueued();
+	if( phys_debug_check_contacts.GetBool() && physenv )
+	{
+		physenv->DebugCheckContacts();
+	}
+	flFrameTime *= cl_phys_timescale.GetFloat();
+
+	if( physenv )
+	{
 		int maxTicks = cl_phys_maxticks.GetInt();
 		if ( maxTicks )
 		{
 			float maxFrameTime = physenv->GetDeltaFrameTime( maxTicks ) - 1e-4f;
-			frametime = clamp( frametime, 0, maxFrameTime );
+			flFrameTime = clamp( flFrameTime, 0, maxFrameTime );
 		}
 
-		physenv->Simulate( frametime );
+		physenv->Simulate( flFrameTime );
+	}
+	if ( g_pPhys2World )
+	{
+		int nTotalActors = g_pPhys2World->NumActors();
+		IPhysics2Actor **ppActors = ( IPhysics2Actor ** )stackalloc( sizeof( IPhysics2Actor * ) * MAX(nTotalActors,1) );
+		int nActiveActors = g_pPhys2World->StepFetch( flFrameTime, ppActors );
+		if ( nActiveActors )
+		{
+			// numActiveActors <= numActors
+			for ( int i = 0; i < nActiveActors; ++i )
+			{
+				if ( IPhysics2Actor *pActor = ppActors[i] )
+				{
+					if ( CBaseEntity *pEntity = ( CBaseEntity* )( pActor->GetUserData() ) )
+					{
+						pEntity->VPhysicsUpdate( pActor->GetPhysicsObject() );
+					}
+				}
+			}
+		}
+		g_pPhys2World->StepCommit( flFrameTime );
+	}
+}
+
+void CPhysicsSystem::PhysicsSimulateFinish()
+{
+	VPROF_BUDGET( "CPhysicsSystem::PhysicsSimulateFinish", VPROF_BUDGETGROUP_PHYSICS );
+	if ( physenv )
+	{
+		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s %d", __FUNCTION__, physenv->GetActiveObjectCount() );
 
 		int activeCount = physenv->GetActiveObjectCount();
-		g_mp_active_object_count.Add(activeCount);
+		g_mp_active_object_count.Add( activeCount );
 		IPhysicsObject **pActiveList = NULL;
 		if ( activeCount )
 		{
-			PHYS_PROFILE(aUpdateActiveObjects)
-			pActiveList = (IPhysicsObject **)stackalloc( sizeof(IPhysicsObject *)*activeCount );
+#if 0
+			PHYS_PROFILE( aUpdateActiveObjects )
+#endif
+			pActiveList = ( IPhysicsObject ** )stackalloc( sizeof( IPhysicsObject * ) * activeCount );
 			physenv->GetActiveObjects( pActiveList );
 
 			for ( int i = 0; i < activeCount; i++ )
 			{
-				C_BaseEntity *pEntity = reinterpret_cast<C_BaseEntity *>(pActiveList[i]->GetGameData());
+				C_BaseEntity *pEntity = reinterpret_cast<C_BaseEntity *>( pActiveList[i]->GetGameData() );
 				if ( pEntity )
 				{
 					//const CCollisionProperty *collProp = pEntity->CollisionProp();
@@ -734,16 +939,21 @@ void CPhysicsSystem::PhysicsSimulate()
 						// active shadow object, check for error
 						Vector pos, targetPos;
 						QAngle rot, targetAngles;
+
+						// BUGBUG: The target position is usually in the future due to interpolation
+						// So this really needs the current sim interval error to detect real blocking
+						// on the server this isn't a problem because the shadow updates are usually next frame
+						// and every server frame is a physics frame.
 						pShadow->GetTargetPosition( &targetPos, &targetAngles );
 						pActiveList[i]->GetPosition( &pos, &rot );
 						Vector delta = targetPos - pos;
-						float dist = VectorNormalize(delta);
+						float dist = VectorNormalize( delta );
 						bool bBlocked = false;
 						if ( dist > cl_phys_block_dist.GetFloat() )
 						{
 							Vector vel;
 							pActiveList[i]->GetImplicitVelocity( &vel, NULL );
-							float proj = DotProduct(vel, delta);
+							float proj = DotProduct( vel, delta );
 							if ( proj < dist * cl_phys_block_fraction.GetFloat() )
 							{
 								bBlocked = true;
@@ -753,18 +963,18 @@ void CPhysicsSystem::PhysicsSimulate()
 						Vector targetAxis;
 						float deltaTargetAngle;
 						RotationDeltaAxisAngle( rot, targetAngles, targetAxis, deltaTargetAngle );
-						if ( fabsf(deltaTargetAngle) > 0.5f )
+						if ( fabsf( deltaTargetAngle ) > 0.5f )
 						{
 							AngularImpulse angVel;
 							pActiveList[i]->GetImplicitVelocity( NULL, &angVel );
-							float proj = DotProduct( angVel, targetAxis ) * Sign(deltaTargetAngle);
-							if ( proj < (fabsf(deltaTargetAngle) * cl_phys_block_fraction.GetFloat()) )
+							float proj = DotProduct( angVel, targetAxis ) * Sign( deltaTargetAngle );
+							if ( proj < ( fabsf( deltaTargetAngle ) * cl_phys_block_fraction.GetFloat() ) )
 							{
 								bBlocked = true;
 								//Msg("%s was rot blocked %.3f proj %.3f!\n", pEntity->GetClassname(), deltaTargetAngle, proj );
 							}
 						}
-					
+
 						if ( bBlocked )
 						{
 							C_BaseEntity *pBlocker = FindPhysicsBlocker( pActiveList[i] );
@@ -782,85 +992,116 @@ void CPhysicsSystem::PhysicsSimulate()
 					}
 				}
 			}
-			if ( cl_phys_show_active.GetBool() )
-			{
-				for ( int i = 0; i < activeCount; i++ )
-				{
-					CBaseEntity *pEntity = reinterpret_cast<CBaseEntity *>(pActiveList[i]->GetGameData());
-					if ( pEntity )
-					{
-						//debugoverlay->Cross3D( pEntity->GetAbsOrigin(), 12, 255, 0, 0, false, 0 );
-						debugoverlay->AddBoxOverlay( pEntity->GetAbsOrigin(), pEntity->CollisionProp()->OBBMins(), pEntity->CollisionProp()->OBBMaxs(), pEntity->GetAbsAngles(), 255, 255, 0, 8, 0 );
-					}
-				}
-			}
 		}
+	}
 
-		if( g_ShadowEntities.Count() > 0 )
-		{
-			VPROF( "PhysFrame VPhysicsShadowUpdate" );
-			for ( int i = g_ShadowEntities.Head(); i != g_ShadowEntities.InvalidIndex(); i = g_ShadowEntities.Next(i) )
-			{
-				CBaseEntity *pEntity = g_ShadowEntities[i];
-				
-				IPhysicsObject *pPhysics = pEntity->VPhysicsGetObject();
-				// apply updates
-				if ( pPhysics && !pPhysics->IsAsleep() )
-				{
-					pEntity->VPhysicsShadowUpdate( pPhysics );
-				}
-			}
-		}
+	Assert( g_ThreadedPhysicsCalls.Count() == 0 );
+	g_ThreadedPhysicsCalls.CallQueued();
 
 #if 0
-		if ( cl_visualize_physics_shadows.GetBool() )
+	if ( cl_visualize_physics_shadows.GetBool() )
+	{
+		int entityCount = NUM_ENT_ENTRIES;
+		for ( int i = 0; i < entityCount; i++ )
 		{
-			int entityCount = NUM_ENT_ENTRIES;
-			for ( int i = 0; i < entityCount; i++ )
-			{
-				IClientEntity *pClientEnt = cl_entitylist->GetClientEntity(i);
-				if ( !pClientEnt )
-					continue;
-				C_BaseEntity *pEntity = pClientEnt->GetBaseEntity();
-				if ( !pEntity )
-					continue;
+			IClientEntity *pClientEnt = cl_entitylist->GetClientEntity( i );
+			if ( !pClientEnt )
+				continue;
+			C_BaseEntity *pEntity = pClientEnt->GetBaseEntity();
+			if ( !pEntity )
+				continue;
 
-				Vector pos;
-				QAngle angle;
-				IPhysicsObject *pObj = pEntity->VPhysicsGetObject();
-				if ( !pObj || !pObj->GetShadowController() )
-					continue;
+			Vector pos;
+			QAngle angle;
+			IPhysicsObject *pObj = pEntity->VPhysicsGetObject();
+			if ( !pObj || !pObj->GetShadowController() )
+				continue;
 
-				pObj->GetShadowPosition( &pos, &angle );
-				debugoverlay->AddBoxOverlay( pos, pEntity->CollisionProp()->OBBMins(), pEntity->CollisionProp()->OBBMaxs(), angle, 255, 255, 0, 32, 0 );
-				char tmp[256];
-				V_snprintf( tmp, sizeof(tmp),"%s, (%s)\n", pEntity->GetClassname(), VecToString(angle) );
-				debugoverlay->AddTextOverlay( pos, 0, tmp );
-			}
+			pObj->GetShadowPosition( &pos, &angle );
+			debugoverlay->AddBoxOverlay( pos, pEntity->CollisionProp()->OBBMins(), pEntity->CollisionProp()->OBBMaxs(), angle, 255, 255, 0, 32, 0 );
+			char tmp[256];
+			V_snprintf( tmp, sizeof( tmp ), "%s, (%s)\n", pEntity->GetClassname(), VecToString( angle ) );
+			debugoverlay->AddTextOverlay( pos, 0, tmp );
 		}
-#endif
-		g_Collisions.BufferTouchEvents( false );
-		g_Collisions.FrameUpdate();
 	}
+#endif
+	// flush bbox operations on physics objects
+	UpdateDirtySpatialPartitionEntities();
+	g_Collisions.BufferTouchEvents( false );
+	g_Collisions.FrameUpdate();
 	physicssound::PlayImpactSounds( m_impactSounds );
 }
 
 
-void PhysicsSimulate()
+// JAY: Threaded vphysics on client
+static ConVar vphysics_client_threaded("vphysics_client_threaded", "1");
+static ConVar vphysics_client_threaded_min_cpus( "vphysics_client_threaded_min_cpus", "4", FCVAR_DEVELOPMENTONLY );
+
+void CallPhysicsSimulate()
 {
-	g_PhysicsSystem.PhysicsSimulate();
+	g_PhysicsSystem.PhysicsSimulateStart();
 }
 
-void PhysSetPredictionCommandNum( int iCommandNum )
+void PhysicsStartFrame()
 {
-	physenv->SetPredictionCommandNum( iCommandNum );
+	if( g_pPhysics2 )
+	{
+		g_pPhysics2->OnFrameEvent( PHYSICS2_FRAME_LOCK_JOB_POOLS );
+	}
+
+	if( vphysics_client_threaded.GetBool() && physenv && ( IsX360() || GetCPUInformation().m_nLogicalProcessors >= vphysics_client_threaded_min_cpus.GetInt() ) )
+	{
+		g_pThreadedPreSimulation = &g_ThreadedPhysicsCalls;
+		ClientEntityList().QueueDeletes( true );
+	}
+}
+
+void PhysicsBeginSimulation()
+{
+	if ( g_pThreadedPreSimulation )
+	{
+		g_pThreadedPreSimulation = NULL;
+		// flush bbox operations on physics objects
+		UpdateDirtySpatialPartitionEntities();
+		g_SimulationQueue.DisableQueue( false );
+		CreatePhysThreadPool();
+
+		// don't queue anything else here
+		g_pAsyncPhysicsJob = new CFunctorJob( CreateFunctor( CallPhysicsSimulate ), "CallPhysicsSimulate" );
+		g_pPhysThreadPool->AddJob( g_pAsyncPhysicsJob );
+	}
+	else
+	{
+		Assert(!g_pAsyncPhysicsJob);
+		g_PhysicsSystem.PhysicsSimulateStart();
+		g_PhysicsSystem.PhysicsSimulateFinish();
+		g_SimulationQueue.DisableQueue( true );
+		g_SimulationQueue.CallQueued();
+	}
+}
+
+void PhysicsGatherResults()
+{
+	VPROF_BUDGET( "CPhysicsSystem::PhysicsGatherResults", VPROF_BUDGETGROUP_PHYSICS );
+	if ( g_pAsyncPhysicsJob )
+	{
+		g_pAsyncPhysicsJob->WaitForFinishAndRelease();
+		g_pAsyncPhysicsJob = NULL;
+		g_PhysicsSystem.PhysicsSimulateFinish();
+		g_SimulationQueue.DisableQueue( true );
+		g_SimulationQueue.CallQueued();
+		ClientEntityList().QueueDeletes( false );
+	}
+}
+
+bool PhysicsIsQueued()
+{
+	return g_pAsyncPhysicsJob != NULL ? true : false;
 }
 
 
-
-CCollisionEvent::CCollisionEvent( void ) 
-{ 
-	m_flLastSplashTime = 0.0f;
+CCollisionEvent::CCollisionEvent( void )
+{
 }
 
 void CCollisionEvent::ObjectSound( int index, vcollisionevent_t *pEvent )
@@ -873,11 +1114,11 @@ void CCollisionEvent::ObjectSound( int index, vcollisionevent_t *pEvent )
 	int surfaceProps = pEvent->surfaceProps[index];
 
 	void *pGameData = pObject->GetGameData();
-		
+
 	if ( pGameData )
 	{
-		float volume = speed * (1.0f/(320.0f*320.0f));	// max volume at 320 in/s
-		
+		float volume = speed * ( 1.0f / ( 320.0f * 320.0f ) );	// max volume at 320 in/s
+
 		if ( volume > 1.0f )
 			volume = 1.0f;
 
@@ -890,7 +1131,7 @@ void CCollisionEvent::ObjectSound( int index, vcollisionevent_t *pEvent )
 
 void CCollisionEvent::PostCollision( vcollisionevent_t *pEvent )
 {
-	CallbackContext callback(this);
+	CallbackContext callback( this );
 	if ( pEvent->deltaCollisionTime > 0.1f && pEvent->collisionSpeed > 70 )
 	{
 		ObjectSound( 0, pEvent );
@@ -899,7 +1140,7 @@ void CCollisionEvent::PostCollision( vcollisionevent_t *pEvent )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
+// Purpose:
 //-----------------------------------------------------------------------------
 void CCollisionEvent::FrameUpdate( void )
 {
@@ -912,11 +1153,10 @@ void CCollisionEvent::FrameUpdate( void )
 void CCollisionEvent::LevelShutdown()
 {
 	m_penetrateEvents.RemoveAll();
-	m_flLastSplashTime = 0.0f;
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
+// Purpose:
 //-----------------------------------------------------------------------------
 void CCollisionEvent::UpdateTouchEvents( void )
 {
@@ -942,10 +1182,10 @@ void CCollisionEvent::UpdateTouchEvents( void )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pEntity0 - 
-//			*pEntity1 - 
-//			touchType - 
+// Purpose:
+// Input  : *pEntity0 -
+//			*pEntity1 -
+//			touchType -
 //-----------------------------------------------------------------------------
 void CCollisionEvent::AddTouchEvent( C_BaseEntity *pEntity0, C_BaseEntity *pEntity1, int touchType, const Vector &point, const Vector &normal )
 {
@@ -962,16 +1202,16 @@ void CCollisionEvent::AddTouchEvent( C_BaseEntity *pEntity0, C_BaseEntity *pEnti
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pObject1 - 
-//			*pObject2 - 
-//			*pTouchData - 
+// Purpose:
+// Input  : *pObject1 -
+//			*pObject2 -
+//			*pTouchData -
 //-----------------------------------------------------------------------------
 void CCollisionEvent::StartTouch( IPhysicsObject *pObject1, IPhysicsObject *pObject2, IPhysicsCollisionData *pTouchData )
 {
-	CallbackContext callback(this);
-	C_BaseEntity *pEntity1 = static_cast<C_BaseEntity *>(pObject1->GetGameData());
-	C_BaseEntity *pEntity2 = static_cast<C_BaseEntity *>(pObject2->GetGameData());
+	CallbackContext callback( this );
+	C_BaseEntity *pEntity1 = static_cast<C_BaseEntity *>( pObject1->GetGameData() );
+	C_BaseEntity *pEntity2 = static_cast<C_BaseEntity *>( pObject2->GetGameData() );
 
 	if ( !pEntity1 || !pEntity2 )
 		return;
@@ -990,14 +1230,14 @@ void CCollisionEvent::StartTouch( IPhysicsObject *pObject1, IPhysicsObject *pObj
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pEntity0 - 
-//			*pEntity1 - 
+// Purpose:
+// Input  : *pEntity0 -
+//			*pEntity1 -
 //-----------------------------------------------------------------------------
 void CCollisionEvent::DispatchStartTouch( C_BaseEntity *pEntity0, C_BaseEntity *pEntity1, const Vector &point, const Vector &normal )
 {
 	trace_t trace;
-	memset( &trace, 0, sizeof(trace) );
+	memset( &trace, 0, sizeof( trace ) );
 	trace.endpos = point;
 	trace.plane.dist = DotProduct( point, normal );
 	trace.plane.normal = normal;
@@ -1007,16 +1247,16 @@ void CCollisionEvent::DispatchStartTouch( C_BaseEntity *pEntity0, C_BaseEntity *
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pObject1 - 
-//			*pObject2 - 
-//			*pTouchData - 
+// Purpose:
+// Input  : *pObject1 -
+//			*pObject2 -
+//			*pTouchData -
 //-----------------------------------------------------------------------------
 void CCollisionEvent::EndTouch( IPhysicsObject *pObject1, IPhysicsObject *pObject2, IPhysicsCollisionData *pTouchData )
 {
-	CallbackContext callback(this);
-	C_BaseEntity *pEntity1 = static_cast<C_BaseEntity *>(pObject1->GetGameData());
-	C_BaseEntity *pEntity2 = static_cast<C_BaseEntity *>(pObject2->GetGameData());
+	CallbackContext callback( this );
+	C_BaseEntity *pEntity1 = static_cast<C_BaseEntity *>( pObject1->GetGameData() );
+	C_BaseEntity *pEntity2 = static_cast<C_BaseEntity *>( pObject2->GetGameData() );
 
 	if ( !pEntity1 || !pEntity2 )
 		return;
@@ -1032,9 +1272,9 @@ void CCollisionEvent::EndTouch( IPhysicsObject *pObject1, IPhysicsObject *pObjec
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pEntity0 - 
-//			*pEntity1 - 
+// Purpose:
+// Input  : *pEntity0 -
+//			*pEntity1 -
 //-----------------------------------------------------------------------------
 void CCollisionEvent::DispatchEndTouch( C_BaseEntity *pEntity0, C_BaseEntity *pEntity1 )
 {
@@ -1067,12 +1307,12 @@ void CCollisionEvent::UpdatePenetrateEvents()
 {
 	const float MAX_PENETRATION_TIME = 3.0f;
 
-	for ( int i = m_penetrateEvents.Count()-1; i >= 0; --i )
+	for ( int i = m_penetrateEvents.Count() - 1; i >= 0; --i )
 	{
 		float timeSincePenetration = gpGlobals->curtime - m_penetrateEvents[i].timeStamp;
 		if ( timeSincePenetration > 0.1f )
 		{
-			m_penetrateEvents.FastRemove(i);
+			m_penetrateEvents.FastRemove( i );
 			continue;
 		}
 		float timeInPenetration = m_penetrateEvents[i].timeStamp - m_penetrateEvents[i].startTime;
@@ -1080,7 +1320,7 @@ void CCollisionEvent::UpdatePenetrateEvents()
 		if ( timeInPenetration > MAX_PENETRATION_TIME )
 		{
 			PhysDisableEntityCollisions( m_penetrateEvents[i].pEntity0, m_penetrateEvents[i].pEntity1 );
-			m_penetrateEvents.FastRemove(i);
+			m_penetrateEvents.FastRemove( i );
 			continue;
 		}
 	}
@@ -1088,7 +1328,7 @@ void CCollisionEvent::UpdatePenetrateEvents()
 
 void CCollisionEvent::Friction( IPhysicsObject *pObject, float energy, int surfaceProps, int surfacePropsHit, IPhysicsCollisionData *pData )
 {
-	CallbackContext callback(this);
+	CallbackContext callback( this );
 	if ( energy < 0.05f || surfaceProps < 0 )
 		return;
 
@@ -1097,23 +1337,24 @@ void CCollisionEvent::Friction( IPhysicsObject *pObject, float energy, int surfa
 	pData->GetContactPoint( vecPos );
 	pObject->GetVelocityAtPoint( vecPos, &vecVel );
 
-	CBaseEntity *pEntity = reinterpret_cast<CBaseEntity *>(pObject->GetGameData());
-		
+	CBaseEntity *pEntity = reinterpret_cast<CBaseEntity *>( pObject->GetGameData() );
+
 	if ( pEntity  )
 	{
+		// TERROR: cut down on dust/sounds playing
 		if ( pEntity->m_bClientSideRagdoll )
 			return;
 
 		friction_t *pFriction = g_Collisions.FindFriction( pEntity );
 
-		if ( (gpGlobals->maxClients > 1) && pFriction && pFriction->pObject) 
+		if ( ( gpGlobals->maxClients > 1 ) && pFriction && pFriction->pObject )
 		{
 			// in MP mode play sound and effects once every 500 msecs,
 			// no ongoing updates, takes too much bandwidth
-			if ( (pFriction->flLastEffectTime + 0.5f) > gpGlobals->curtime)
+			if ( ( pFriction->flLastEffectTime + 0.5f ) > gpGlobals->curtime )
 			{
 				pFriction->flLastUpdateTime = gpGlobals->curtime;
-				return; 			
+				return;
 			}
 		}
 
@@ -1127,7 +1368,7 @@ friction_t *CCollisionEvent::FindFriction( CBaseEntity *pObject )
 {
 	friction_t *pFree = NULL;
 
-	for ( int i = 0; i < ARRAYSIZE(m_current); i++ )
+	for ( int i = 0; i < ARRAYSIZE( m_current ); i++ )
 	{
 		if ( !m_current[i].pObject && !pFree )
 			pFree = &m_current[i];
@@ -1149,11 +1390,11 @@ void CCollisionEvent::ShutdownFriction( friction_t &friction )
 
 void CCollisionEvent::UpdateFrictionSounds( void )
 {
-	for ( int i = 0; i < ARRAYSIZE(m_current); i++ )
+	for ( int i = 0; i < ARRAYSIZE( m_current ); i++ )
 	{
 		if ( m_current[i].patch )
 		{
-			if ( m_current[i].flLastUpdateTime < (gpGlobals->curtime-0.1f) )
+			if ( m_current[i].flLastUpdateTime < ( gpGlobals->curtime - 0.1f ) )
 			{
 				// friction wasn't updated the last 100msec, assume fiction finished
 				ShutdownFriction( m_current[i] );
@@ -1163,9 +1404,9 @@ void CCollisionEvent::UpdateFrictionSounds( void )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : &matrix - 
-//			&normal - 
+// Purpose:
+// Input  : &matrix -
+//			&normal -
 // Output : static int
 //-----------------------------------------------------------------------------
 static int BestAxisMatchingNormal( matrix3x4_t &matrix, const Vector &normal )
@@ -1176,7 +1417,7 @@ static int BestAxisMatchingNormal( matrix3x4_t &matrix, const Vector &normal )
 	{
 		Vector tmp;
 		MatrixGetColumn( matrix, i, tmp );
-		float dot = fabs(DotProduct( tmp, normal ));
+		float dot = fabs( DotProduct( tmp, normal ) );
 		if ( dot > bestDot )
 		{
 			bestDot = dot;
@@ -1188,10 +1429,10 @@ static int BestAxisMatchingNormal( matrix3x4_t &matrix, const Vector &normal )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pFluid - 
-//			*pObject - 
-//			*pEntity - 
+// Purpose:
+// Input  : *pFluid -
+//			*pObject -
+//			*pEntity -
 //-----------------------------------------------------------------------------
 void PhysicsSplash( IPhysicsFluidController *pFluid, IPhysicsObject *pObject, CBaseEntity *pEntity )
 {
@@ -1201,7 +1442,7 @@ void PhysicsSplash( IPhysicsFluidController *pFluid, IPhysicsObject *pObject, CB
 
 	Vector velocity;
 	pObject->GetVelocity( &velocity, NULL );
-	
+
 	float impactSpeed = velocity.Length();
 
 	if ( impactSpeed < 25.0f )
@@ -1212,12 +1453,12 @@ void PhysicsSplash( IPhysicsFluidController *pFluid, IPhysicsObject *pObject, CB
 	pFluid->GetSurfacePlane( &normal, &dist );
 
 	matrix3x4_t &matrix = pEntity->EntityToWorldTransform();
-	
+
 	// Find the local axis that best matches the water surface normal
 	int bestAxis = BestAxisMatchingNormal( matrix, normal );
 
 	Vector tangent, binormal;
-	MatrixGetColumn( matrix, (bestAxis+1)%3, tangent );
+	MatrixGetColumn( matrix, ( bestAxis + 1 ) % 3, tangent );
 	binormal = CrossProduct( normal, tangent );
 	VectorNormalize( binormal );
 	tangent = CrossProduct( binormal, normal );
@@ -1225,7 +1466,7 @@ void PhysicsSplash( IPhysicsFluidController *pFluid, IPhysicsObject *pObject, CB
 
 	// Now we have a basis tangent to the surface that matches the object's local orientation as well as possible
 	// compute an OBB using this basis
-	
+
 	// Get object extents in basis
 	Vector tanPts[2], binPts[2];
 	tanPts[0] = physcollision->CollideGetExtent( pObject->GetCollide(), pEntity->GetAbsOrigin(), pEntity->GetAbsAngles(), -tangent );
@@ -1241,8 +1482,8 @@ void PhysicsSplash( IPhysicsFluidController *pFluid, IPhysicsObject *pObject, CB
 	mins[1] = DotProduct( binPts[0], binormal );
 	maxs[1] = DotProduct( binPts[1], binormal );
 
-	center[0] = 0.5 * (mins[0] + maxs[0]);
-	center[1] = 0.5 * (mins[1] + maxs[1]);
+	center[0] = 0.5 * ( mins[0] + maxs[0] );
+	center[1] = 0.5 * ( mins[1] + maxs[1] );
 
 	extents[0] = maxs[0] - center[0];
 	extents[1] = maxs[1] - center[1];
@@ -1250,8 +1491,8 @@ void PhysicsSplash( IPhysicsFluidController *pFluid, IPhysicsObject *pObject, CB
 	Vector centerPoint = center[0] * tangent + center[1] * binormal + dist * normal;
 
 	Vector axes[2];
-	axes[0] = (maxs[0] - center[0]) * tangent;
-	axes[1] = (maxs[1] - center[1]) * binormal;
+	axes[0] = ( maxs[0] - center[0] ) * tangent;
+	axes[1] = ( maxs[1] - center[1] ) * binormal;
 
 	// visualize OBB hit
 	/*
@@ -1272,13 +1513,13 @@ void PhysicsSplash( IPhysicsFluidController *pFluid, IPhysicsObject *pObject, CB
 	corner[2] = centerPoint + axes[0] + axes[1];
 	corner[3] = centerPoint - axes[0] + axes[1];
 
-	int contents = enginetrace->GetPointContents( centerPoint-Vector(0,0,2), MASK_WATER );
+	int contents = enginetrace->GetPointContents( centerPoint - Vector( 0, 0, 2 ), MASK_WATER );
 
 	bool bInSlime = ( contents & CONTENTS_SLIME ) ? true : false;
 
 	Vector	color = vec3_origin;
 	float	luminosity = 1.0f;
-	
+
 	if ( !bInSlime )
 	{
 		// Get our lighting information
@@ -1300,7 +1541,7 @@ void PhysicsSplash( IPhysicsFluidController *pFluid, IPhysicsObject *pObject, CB
 	{
 		FX_WaterRipple( centerPoint, 1.5f, &color, 1.5f, luminosity );
 	}
-	
+
 	int		splashes = 4;
 	Vector	point;
 
@@ -1330,27 +1571,27 @@ void PhysicsSplash( IPhysicsFluidController *pFluid, IPhysicsObject *pObject, CB
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
+// Purpose:
 //-----------------------------------------------------------------------------
 void CCollisionEvent::UpdateFluidEvents( void )
 {
-	for ( int i = m_fluidEvents.Count()-1; i >= 0; --i )
+	for ( int i = m_fluidEvents.Count() - 1; i >= 0; --i )
 	{
-		if ( (gpGlobals->curtime - m_fluidEvents[i].impactTime) > FLUID_TIME_MAX )
+		if ( ( gpGlobals->curtime - m_fluidEvents[i].impactTime ) > FLUID_TIME_MAX )
 		{
-			m_fluidEvents.FastRemove(i);
+			m_fluidEvents.FastRemove( i );
 		}
 	}
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pEntity - 
+// Purpose:
+// Input  : *pEntity -
 // Output : float
 //-----------------------------------------------------------------------------
 float CCollisionEvent::DeltaTimeSinceLastFluid( CBaseEntity *pEntity )
 {
-	for ( int i = m_fluidEvents.Count()-1; i >= 0; --i )
+	for ( int i = m_fluidEvents.Count() - 1; i >= 0; --i )
 	{
 		if ( m_fluidEvents[i].hEntity.Get() == pEntity )
 		{
@@ -1365,49 +1606,27 @@ float CCollisionEvent::DeltaTimeSinceLastFluid( CBaseEntity *pEntity )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pObject - 
-//			*pFluid - 
+// Purpose:
+// Input  : *pObject -
+//			*pFluid -
 //-----------------------------------------------------------------------------
-void CCollisionEvent::FluidStartTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid )
+void CCollisionEvent::FluidStartTouchGuts( IPhysicsObject *pObject, IPhysicsFluidController *pFluid )
 {
-	CallbackContext callback(this);
+	CallbackContext callback( this );
 	if ( ( pObject == NULL ) || ( pFluid == NULL ) )
 		return;
 
-	CBaseEntity *pEntity = static_cast<CBaseEntity *>(pObject->GetGameData());
-	
+	CBaseEntity *pEntity = static_cast<CBaseEntity *>( pObject->GetGameData() );
+
 	if ( pEntity )
 	{
 		float timeSinceLastCollision = DeltaTimeSinceLastFluid( pEntity );
-		
+
 		if ( timeSinceLastCollision < 0.5f )
 			return;
 
-		// We are generating too many splashes in CStrike15 as well, so enable this
-#if defined( INFESTED_DLL ) || defined( CSTRIKE15 )
-		// prevent too many splashes spawning at once across different entities
-		float flGlobalTimeSinceLastSplash = gpGlobals->curtime - m_flLastSplashTime;
-		if ( flGlobalTimeSinceLastSplash < 0.1f )
-			return;
-#endif
-
-		//Msg( "ent %d %s doing splash. delta = %f\n", pEntity->entindex(), pEntity->GetModelName(), timeSinceLastCollision );
 		PhysicsSplash( pFluid, pObject, pEntity );
-
-		m_flLastSplashTime = gpGlobals->curtime;
 	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *pObject - 
-//			*pFluid - 
-//-----------------------------------------------------------------------------
-void CCollisionEvent::FluidEndTouch( IPhysicsObject *pObject, IPhysicsFluidController *pFluid )
-{
-	CallbackContext callback(this);
-	//FIXME: Do nothing for now
 }
 
 IPhysicsObject *GetWorldPhysObject ( void )
@@ -1415,15 +1634,15 @@ IPhysicsObject *GetWorldPhysObject ( void )
 	return g_PhysWorldObject;
 }
 
-void PhysFrictionSound( CBaseEntity *pEntity, IPhysicsObject *pObject, const char *pSoundName, HSOUNDSCRIPTHASH& handle, float flVolume )
+void PhysFrictionSound( CBaseEntity *pEntity, IPhysicsObject *pObject, const char *pSoundName, HSOUNDSCRIPTHANDLE& handle, float flVolume )
 {
 	if ( !pEntity )
 		return;
-	
+
 	// cut out the quiet sounds
 	// UNDONE: Separate threshold for starting a sound vs. continuing?
 	flVolume = clamp( flVolume, 0.0f, 1.0f );
-	if ( flVolume > (1.0f/128.0f) )
+	if ( flVolume > ( 1.0f / 128.0f ) )
 	{
 		friction_t *pFriction = g_Collisions.FindFriction( pEntity );
 		if ( !pFriction )
@@ -1447,13 +1666,13 @@ void PhysFrictionSound( CBaseEntity *pEntity, IPhysicsObject *pObject, const cha
 			if ( entindex < 0 )
 				entindex = 0;
 
-			pFriction->patch = CSoundEnvelopeController::GetController().SoundCreate( 
-				filter, entindex, CHAN_BODY, pSoundName, params.soundlevel );
+			pFriction->patch = CSoundEnvelopeController::GetController().SoundCreate(
+			                       filter, entindex, CHAN_BODY, pSoundName, params.soundlevel );
 			CSoundEnvelopeController::GetController().Play( pFriction->patch, params.volume * flVolume, params.pitch );
 		}
 		else
 		{
-			float pitch = (flVolume * (params.pitchhigh - params.pitchlow)) + params.pitchlow;
+			float pitch = ( flVolume * ( params.pitchhigh - params.pitchlow ) ) + params.pitchlow;
 			CSoundEnvelopeController::GetController().SoundChangeVolume( pFriction->patch, params.volume * flVolume, 0.1f );
 			CSoundEnvelopeController::GetController().SoundChangePitch( pFriction->patch, pitch, 0.1f );
 		}
@@ -1474,12 +1693,12 @@ void PhysCleanupFrictionSounds( CBaseEntity *pEntity )
 
 float PhysGetNextSimTime()
 {
-	return physenv->GetSimulationTime() + gpGlobals->frametime * cl_phys_timescale.GetFloat();
+	return ( physenv ? physenv->GetSimulationTime() : g_pPhys2World->GetSimulationTime() ) + gpGlobals->frametime * cl_phys_timescale.GetFloat();
 }
 
 float PhysGetSyncCreateTime()
 {
-	float nextTime = physenv->GetNextFrameTime();
+	float nextTime = physenv ? physenv->GetNextFrameTime() : g_pPhys2World->GetNextFrameTime() ;
 	float simTime = PhysGetNextSimTime();
 	if ( nextTime < simTime )
 	{
@@ -1492,14 +1711,75 @@ float PhysGetSyncCreateTime()
 	return gpGlobals->curtime;
 }
 
+
+void VPhysicsShadowUpdateHierarchy( C_BaseEntity *pEntity, IPhysicsObject *pObject, const Vector &vPosition, const QAngle &angles, float flArrivalTime )
+{
+	CUtlVector< C_BaseEntity * > childUpdateList;
+	for ( C_BaseEntity *pChild = pEntity->FirstMoveChild(); pChild; pChild = pChild->NextMovePeer() )
+	{
+		IPhysicsObject *pChildPhys = pChild->VPhysicsGetObject();
+		if ( pChildPhys && pChildPhys->GetShadowController() )
+		{
+			childUpdateList.AddToTail( pChild );
+		}
+	}
+
+	if ( childUpdateList.Count() )
+	{
+		ALIGN16 matrix3x4_t matParent ALIGN16_POST;
+		AngleMatrix( angles, vPosition, matParent );
+		for ( int i = 0; i < childUpdateList.Count(); i++ )
+		{
+			ALIGN16 matrix3x4_t matTransform ALIGN16_POST;
+			ALIGN16 matrix3x4_t matEntityToParent ALIGN16_POST;
+			Vector vChildOrg;
+			QAngle childAngles;
+
+			C_BaseEntity *pChild = childUpdateList[i];
+			IPhysicsObject *pChildPhys = pChild->VPhysicsGetObject();
+			AngleMatrix( pChild->GetNetworkAngles(), pChild->GetNetworkOrigin(), matEntityToParent );
+			ConcatTransforms( matParent, matEntityToParent, matTransform );
+			MatrixAngles( matTransform, childAngles, vChildOrg );
+			pChildPhys->UpdateShadow( vChildOrg, childAngles, false, flArrivalTime );
+		}
+	}
+
+	C_BaseEntity *pParent = pEntity->GetMoveParent();
+	if ( pParent )
+	{
+		ALIGN16 matrix3x4_t matEntityToParent ALIGN16_POST;
+		AngleMatrix( angles, matEntityToParent );
+		MatrixSetColumn( vPosition, 3, matEntityToParent );
+
+		// concatenate with our parent's transform
+		ALIGN16 matrix3x4_t matParentTransform ALIGN16_POST;
+		MatrixCopy( pParent->EntityToWorldTransform(), matParentTransform );
+		if ( !pParent->GetMoveParent() )
+		{
+			MatrixSetColumn( pParent->GetNetworkOrigin(), 3, matParentTransform );
+		}
+		ALIGN16 matrix3x4_t matTransform ALIGN16_POST;
+		ConcatTransforms( matParentTransform, matEntityToParent, matTransform );
+		Vector vAbsPosition;
+		QAngle absAngles;
+		MatrixAngles( matTransform, absAngles, vAbsPosition );
+		pEntity->VPhysicsGetObject()->UpdateShadow( vAbsPosition, absAngles, false, flArrivalTime );
+	}
+	else
+	{
+		pEntity->VPhysicsGetObject()->UpdateShadow( vPosition, angles, false, flArrivalTime );
+	}
+}
+
+
 void VPhysicsShadowDataChanged( bool bCreate, C_BaseEntity *pEntity )
 {
 	// client-side vphysics shadow management
-	if ( bCreate && !pEntity->VPhysicsGetObject() && !(pEntity->GetSolidFlags() & FSOLID_NOT_SOLID) )
+	if ( bCreate && !pEntity->VPhysicsGetObject() && !( pEntity->GetSolidFlags() & FSOLID_NOT_SOLID ) )
 	{
 		if ( pEntity->GetSolid() != SOLID_BSP )
 		{
-			pEntity->SetSolid(SOLID_VPHYSICS);
+			pEntity->SetSolid( SOLID_VPHYSICS );
 		}
 		if ( pEntity->GetSolidFlags() & FSOLID_NOT_MOVEABLE )
 		{
@@ -1509,21 +1789,26 @@ void VPhysicsShadowDataChanged( bool bCreate, C_BaseEntity *pEntity )
 		{
 			pEntity->VPhysicsInitShadow( false, false );
 		}
+		pEntity->CollisionRulesChanged();
 	}
 	else if ( pEntity->VPhysicsGetObject() && !pEntity->VPhysicsGetObject()->IsStatic() )
 	{
-		float interpTime = pEntity->GetInterpolationAmount(LATCH_SIMULATION_VAR);
+		float flCurrentSimTime = physenv->GetSimulationTime();
+		float flNextSimTime = physenv->GetNextFrameTime();
+
+		float interpTime = pEntity->GetInterpolationAmount( LATCH_SIMULATION_VAR );
 		// this is the client time the network origin will become the entity's render origin
 		float schedTime = pEntity->m_flSimulationTime + interpTime;
 		// how far is that from now
 		float deltaTime = schedTime - gpGlobals->curtime;
 		// Compute that time on the client vphysics clock
-		float physTime = physenv->GetSimulationTime() + deltaTime + gpGlobals->frametime;
+		float physTime = flCurrentSimTime + deltaTime;
 		// arrival time is relative to the next tick
-		float arrivalTime = physTime - physenv->GetNextFrameTime();
-		if ( arrivalTime < 0 )
-			arrivalTime = 0;
-		pEntity->VPhysicsGetObject()->UpdateShadow( pEntity->GetNetworkOrigin(), pEntity->GetNetworkAngles(), false, arrivalTime );
+		float flArrivalTime = physTime - flNextSimTime;
+		if ( flArrivalTime < 0 )
+			flArrivalTime = 0;
+		VPhysicsShadowUpdateHierarchy( pEntity, pEntity->VPhysicsGetObject(), pEntity->GetNetworkOrigin(), pEntity->GetNetworkAngles(), flArrivalTime );
 	}
 }
+
 

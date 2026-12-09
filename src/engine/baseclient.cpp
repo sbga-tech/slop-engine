@@ -1025,7 +1025,9 @@ void CBaseClient::ConnectionStart(INetChannel *chan)
 	m_NetMessages[ NETMSG_BaselineAck ].Bind< CCLCMsg_BaselineAck_t >( chan, UtlMakeDelegate( this, &CBaseClient::CLCMsg_BaselineAck ) );
 	m_NetMessages[ NETMSG_ListenEvents ].Bind< CCLCMsg_ListenEvents_t >( chan, UtlMakeDelegate( this, &CBaseClient::CLCMsg_ListenEvents ), CNetMessageRatelimitPolicy( MINIMUM_TICK_INTERVAL, 10, 1024 ) );
 	m_NetMessages[ NETMSG_RespondCvarValue ].Bind< CCLCMsg_RespondCvarValue_t >( chan, UtlMakeDelegate( this, &CBaseClient::CLCMsg_RespondCvarValue ) );
+#ifdef ENABLE_PURE_SERVER
 	m_NetMessages[ NETMSG_FileCRCCheck ].Bind< CCLCMsg_FileCRCCheck_t >( chan, UtlMakeDelegate( this, &CBaseClient::CLCMsg_FileCRCCheck ) );
+#endif
 	m_NetMessages[ NETMSG_SplitPlayerConnect ].Bind< CCLCMsg_SplitPlayerConnect_t >( chan, UtlMakeDelegate( this, &CBaseClient::CLCMsg_SplitPlayerConnect ) );
 	m_NetMessages[ NETMSG_LoadingProgress ].Bind< CCLCMsg_LoadingProgress_t >( chan, UtlMakeDelegate( this, &CBaseClient::CLCMsg_LoadingProgress ) );	
 	m_NetMessages[ NETMSG_CmdKeyValues ].Bind< CCLCMsg_CmdKeyValues_t >( chan, UtlMakeDelegate( this, &CBaseClient::CLCMsg_CmdKeyValues ), CNetMessageRatelimitPolicy( MINIMUM_TICK_INTERVAL, 3, 512 ) );
@@ -1049,7 +1051,9 @@ void CBaseClient::ConnectionStop( )
 	m_NetMessages[ NETMSG_BaselineAck ].Unbind();
 	m_NetMessages[ NETMSG_ListenEvents ].Unbind();
 	m_NetMessages[ NETMSG_RespondCvarValue ].Unbind();
+#ifdef ENABLE_PURE_SERVER
 	m_NetMessages[ NETMSG_FileCRCCheck ].Unbind();
+#endif
 	m_NetMessages[ NETMSG_SplitPlayerConnect ].Unbind();
 	m_NetMessages[ NETMSG_LoadingProgress ].Unbind();
 	m_NetMessages[ NETMSG_CmdKeyValues ].Unbind();

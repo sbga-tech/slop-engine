@@ -38,6 +38,7 @@
 #include "cdkeyentrydialog.h"
 #include "modinfo.h"
 #include "game/client/igameclientexports.h"
+#include "game/client/igameclientgraphicsdx12.h"
 #include "materialsystem/imaterialsystem.h"
 #include "matchmaking/imatchframework.h"
 #include "ixboxsystem.h"
@@ -93,14 +94,9 @@ IAchievementMgr *achievementmgr = NULL;
 
 IMatchExtL4D *g_pIMatchExtL4D = NULL;
 
-IBik *bik = NULL;
-
 #if !defined( NO_STEAM )
 IWorkshop *workshop = NULL;
 #endif //!NO_STEAM
-
-static CSteamAPIContext g_SteamAPIContext;
-CSteamAPIContext *steamapicontext = &g_SteamAPIContext;
 
 class CGameUI;
 CGameUI *g_pGameUI = NULL;
@@ -117,6 +113,12 @@ static IGameClientExports *g_pGameClientExports = NULL;
 IGameClientExports *GameClientExports()
 {
 	return g_pGameClientExports;
+}
+
+static IGameClientGraphicsDX12 *g_pGameClientGraphicsDX12 = NULL;
+IGameClientGraphicsDX12 *GameClientGraphicsDX12()
+{
+	return g_pGameClientGraphicsDX12;
 }
 
 //-----------------------------------------------------------------------------
@@ -179,7 +181,6 @@ void CGameUI::Initialize( CreateInterfaceFn factory )
 
 	enginesound = (IEngineSound *)factory(IENGINESOUND_CLIENT_INTERFACE_VERSION, NULL);
 	engine = (IVEngineClient *)factory( VENGINE_CLIENT_INTERFACE_VERSION, NULL );
-	bik = (IBik*)factory( BIK_INTERFACE_VERSION, NULL );
 
 #if !defined( NO_STEAM )
 	workshop = (IWorkshop*)factory( WORKSHOP_INTERFACE_VERSION, NULL );
@@ -187,7 +188,6 @@ void CGameUI::Initialize( CreateInterfaceFn factory )
 
 #ifndef _X360
 	SteamAPI_InitSafe();
-	steamapicontext->Init();
 #endif
 
 	CGameUIConVarRef var( "gameui_xbox" );
@@ -281,10 +281,11 @@ void CGameUI::SetLoadingBackgroundDialog( vgui::VPANEL panel )
 void CGameUI::Connect( CreateInterfaceFn gameFactory )
 {
 	g_pGameClientExports = (IGameClientExports *)gameFactory(GAMECLIENTEXPORTS_INTERFACE_VERSION, NULL);
+	g_pGameClientGraphicsDX12 = (IGameClientGraphicsDX12 *)gameFactory(GAMECLIENTGRAPHICSDX12_INTERFACE_VERSION, NULL);
 
 	achievementmgr = engine->GetAchievementMgr();
 
-	if (!g_pGameClientExports)
+	if (!g_pGameClientExports || !g_pGameClientGraphicsDX12)
 	{
 		Error("CGameUI::Initialize() failed to get necessary interfaces\n");
 	}
@@ -537,7 +538,6 @@ void CGameUI::Shutdown()
 		Sys_ReleaseMutex(g_hWaitMutex);
 	}
 
-	steamapicontext->Clear();
 #ifndef _X360
 	// SteamAPI_Shutdown(); << Steam shutdown is controlled by engine
 #endif
@@ -838,9 +838,109 @@ void CGameUI::OnLevelLoadingFinished(bool bError, const char *failureReason, con
 // Purpose: Updates progress bar
 // Output : Returns true if screen should be redrawn
 //-----------------------------------------------------------------------------
-bool CGameUI::UpdateProgressBar(float progress, const char *statusText)
+bool CGameUI::UpdateProgressBar(float progress, const char *statusText, bool showDialog)
 {
+	// L4D2 decides whether to show the loading dialog in OnLevelLoadingStarted, so there
+	// is no dialog left to create or skip here.
 	return L4D360UI::CL4DBasePanel::GetSingleton().UpdateProgressBar(progress, statusText);
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 2019 IGameUI entry points mapped onto L4D2's loading UI
+//-----------------------------------------------------------------------------
+void CGameUI::StartLoadingScreenForCommand( const char* command )
+{
+	// L4D2 opens its loading screen from the engine's OnLevelLoadingStarted when the
+	// load begins; the command (a connect) still has to run for that load to start.
+	engine->ClientCmd_Unrestricted( command );
+}
+
+void CGameUI::StartLoadingScreenForKeyValues( KeyValues* keyValues )
+{
+	if ( !keyValues )
+		return;
+
+	// Starting a local server from a reservation. L4D2 applies the settings here and
+	// leaves the loading screen to the engine's level load.
+	if ( !engine->IsTransitioningToLoad() && ( !engine->IsConnected() || engine->IsClientLocalToActiveServer() ) )
+	{
+		g_pMatchFramework->ApplySettings( keyValues );
+	}
+}
+
+bool CGameUI::UpdateSecondaryProgressBar( float progress, const wchar_t *desc )
+{
+	// L4D2's loading screen has one progress bar, so a download's secondary progress
+	// has nowhere to go.
+	return false;
+}
+
+void CGameUI::ShowMessageDialog( const uint nType, vgui::Panel *pOwner )
+{
+}
+
+void CGameUI::ShowMessageDialog( const char* messageID, const char* titleID )
+{
+	L4D360UI::CUIGameData::Get()->DisplayOkOnlyMsgBox( NULL, titleID, messageID );
+}
+
+void CGameUI::CreateCommandMsgBox( const char* pszTitle, const char* pszMessage, bool showOk, bool showCancel, const char* okCommand, const char* cancelCommand, const char* closedCommand, const char* pszLegend, const char* szPanelID )
+{
+	// 2019's own body is empty without Panorama or Scaleform, which this build does not
+	// use, and L4D2's confirmation dialog has no console command strings.
+}
+
+void CGameUI::CreateCommandMsgBoxInSlot( ECommandMsgBoxSlot slot, const char* pszTitle, const char* pszMessage, bool showOk, bool showCancel, const char* okCommand, const char* cancelCommand, const char* closedCommand, const char* pszLegend )
+{
+	// See CreateCommandMsgBox.
+}
+
+bool CGameUI::LoadingProgressWantsIsolatedRender( bool bContextValid )
+{
+	// 2019 yields false when its Scaleform loading screen is not up; L4D2's loading
+	// panel is drawn by the engine's normal progress render.
+	return false;
+}
+
+bool CGameUI::IsPlayingFullScreenVideo()
+{
+	return false;
+}
+
+bool CGameUI::IsTransitionEffectEnabled()
+{
+	return false;
+}
+
+void CGameUI::RestoreTopLevelMenu()
+{
+	L4D360UI::CL4DBasePanel::GetSingleton().OpenFrontScreen();
+}
+
+void CGameUI::SetBackgroundMusicDesired( bool bPlayMusic, bool bAllowFinishCurrentTrack )
+{
+	// L4D2 loops its menu music, so there is no track to let finish.
+	if ( bPlayMusic )
+	{
+		L4D360UI::CL4DBasePanel::GetSingleton().StartBackgroundMusic( 1.0f );
+	}
+	else
+	{
+		L4D360UI::CL4DBasePanel::GetSingleton().ReleaseBackgroundMusic();
+	}
+}
+
+void CGameUI::ShowCustomProgress()
+{
+	// Same entry as a level load, the way L4D2's engine opens the loading screen for
+	// downloads and sound cache building.
+	OnLevelLoadingStarted( NULL, true );
+}
+
+bool CGameUI::IsInGameUiFrontEndInteractiveState()
+{
+	// The front end can be interacted with while the GameUI is up.
+	return m_bActivatedUI;
 }
 
 

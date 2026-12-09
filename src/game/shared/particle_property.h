@@ -21,13 +21,6 @@
 class CBaseEntity;
 class CNewParticleEffect;
 
-// Argh: Server considers -1 to be an invalid attachment, whereas the client uses 0
-#ifdef CLIENT_DLL
-#define INVALID_PARTICLE_ATTACHMENT			0
-#else
-#define INVALID_PARTICLE_ATTACHMENT			-1
-#endif
-
 struct ParticleControlPoint_t
 {
 	ParticleControlPoint_t()
@@ -89,11 +82,11 @@ public:
 	void				SetControlPointParent( int iEffectIndex, int whichControlPoint, int parentIdx );
 
 	// Commands
-	void				StopEmission( CNewParticleEffect *pEffect = NULL, bool bWakeOnStop = false, bool bDestroyAsleepSystems = false, bool bForceRemoveInstantly = false, bool bPlayEndCap = false );
+	void				StopEmission( CNewParticleEffect *pEffect = NULL, bool bWakeOnStop = false, bool bDestroyAsleepSystems = false );
 	void				StopEmissionAndDestroyImmediately( CNewParticleEffect *pEffect = NULL );
 
 	// kill all particle systems involving a given entity for their control points
-	void				StopParticlesInvolving( CBaseEntity *pEntity, bool bForceRemoveInstantly = false );
+	void				StopParticlesInvolving( CBaseEntity *pEntity );
 	void				StopParticlesNamed( const char *pszEffectName, bool bForceRemoveInstantly = false, int nSplitScreenPlayerSlot = -1 ); ///< kills all particles using the given definition name
 
 	// Particle System hooks
@@ -112,12 +105,11 @@ public:
 
 	bool				IsValidEffect( const CNewParticleEffect *pEffect ); //is this effect still alive?
 
-	int					FindEffect( CNewParticleEffect *pEffect );
-	int					FindEffect( const char *pEffectName );
-
 private:
 	CNewParticleEffect *Create( CParticleSystemDefinition *pDef, ParticleAttachment_t iAttachType, int iAttachmentPoint, Vector vecOriginOffset, matrix3x4_t *matOffset = NULL );
 	int					GetParticleAttachment( C_BaseEntity *pEntity, const char *pszAttachmentName, const char *pszParticleName );
+	int					FindEffect( CNewParticleEffect *pEffect );
+	int					FindEffect( const char *pEffectName );
 	void				UpdateParticleEffect( ParticleEffectList_t *pEffect, bool bInitializing = false, int iOnlyThisControlPoint = -1 );
 	void				UpdateControlPoint( ParticleEffectList_t *pEffect, int iPoint, bool bInitializing );
 	inline CNewParticleEffect *GetParticleEffectFromIdx( int idx );

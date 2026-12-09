@@ -66,4 +66,7 @@ private:
 	bool			m_bHit;
 };
 
+extern HSOUNDSCRIPTHANDLE g_WaterSplashHandle;
+extern int g_ImpactWaterParticleIndex;
+
 #endif // FX_IMPACT_H

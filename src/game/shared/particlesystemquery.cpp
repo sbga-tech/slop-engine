@@ -20,7 +20,6 @@
 #include "view.h"
 #include "viewrender.h"
 #include "model_types.h"
-#include "c_env_projectedtexture.h"
 #endif
 
 
@@ -39,22 +38,6 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-
-#if defined( CLIENT_DLL )
-
-typedef struct SProjectedTextureInfo
-{
-	int						m_nParticleID;
-	IMaterial				*m_pMaterial;
-	Vector					m_vOrigin;
-	float					m_flSize;
-	float					m_flRotation;
-	float					m_r, m_g, m_b, m_a;
-	C_EnvProjectedTexture	*m_pEntity;
-	bool					m_bUsedThisFrame;
-} TProjectedTextureInfo;
-
-#endif // #if defined( CLIENT_DLL )
 
 
 
@@ -161,14 +144,6 @@ public:
 	virtual void *GetModel( char const *pMdlName );
 
 	virtual void UpdateProjectedTexture( const int nParticleID, IMaterial *pMaterial, Vector &vOrigin, float flRadius, float flRotation, float r, float g, float b, float a, void *&pUserVar );
-
-private:
-#if defined( CLIENT_DLL )
-
-	CTSQueue< TProjectedTextureInfo * > m_ProjectedInfoAdds;
-	CUtlVector< TProjectedTextureInfo * > m_ActiveProjectedInfos;
-
-#endif // #if defined( CLIENT_DLL )
 };
 
 
@@ -1082,75 +1057,21 @@ void *CParticleSystemQuery::GetModel( char const *pMdlName )
 }
 
 
-void CParticleSystemQuery::PreSimulate( ) 
-{ 
-#if defined( CLIENT_DLL )
-	for( int i = 0; i < m_ActiveProjectedInfos.Count(); i++ )
-	{
-		m_ActiveProjectedInfos[ i ]->m_bUsedThisFrame = false;
-	}
-#endif // #if defined( CLIENT_DLL )
+void CParticleSystemQuery::PreSimulate( )
+{
 }
 
 
-void CParticleSystemQuery::PostSimulate( ) 
+// Only 2019's "Render projected" particle renderer feeds these. L4D2's particle library has no such operator and
+// L4D2's C_EnvProjectedTexture cannot be spawned client-side, so particle projected textures stay off as on the
+// server.
+void CParticleSystemQuery::PostSimulate( )
 {
-#if defined( CLIENT_DLL )
-	TProjectedTextureInfo *pInfo = NULL;
-
-	while( m_ProjectedInfoAdds.PopItem( &pInfo ) == true )
-	{
-		m_ActiveProjectedInfos.AddToTail( pInfo );
-	}
-
-	for( int i = 0; i < m_ActiveProjectedInfos.Count(); i++ )
-	{
-		if ( m_ActiveProjectedInfos[ i ]->m_bUsedThisFrame == false )
-		{
-			delete m_ActiveProjectedInfos[ i ]->m_pEntity;
-			m_ActiveProjectedInfos.Remove( i );
-			i--;
-			continue;
-		}
-		if ( m_ActiveProjectedInfos[ i ]->m_pEntity == NULL )
-		{
-			m_ActiveProjectedInfos[ i ]->m_pEntity = C_EnvProjectedTexture::Create();
-		}
-
-		m_ActiveProjectedInfos[ i ]->m_pEntity->SetAbsOrigin( m_ActiveProjectedInfos[ i ]->m_vOrigin );
-		m_ActiveProjectedInfos[ i ]->m_pEntity->SetMaterial( m_ActiveProjectedInfos[ i ]->m_pMaterial );
-		m_ActiveProjectedInfos[ i ]->m_pEntity->SetLightColor( m_ActiveProjectedInfos[ i ]->m_r * 255, m_ActiveProjectedInfos[ i ]->m_g * 255, m_ActiveProjectedInfos[ i ]->m_b * 255, m_ActiveProjectedInfos[ i ]->m_a * 255 );
-		m_ActiveProjectedInfos[ i ]->m_pEntity->SetSize( m_ActiveProjectedInfos[ i ]->m_flSize );
-		m_ActiveProjectedInfos[ i ]->m_pEntity->SetRotation( m_ActiveProjectedInfos[ i ]->m_flRotation );
-	}
-#endif // #if defined( CLIENT_DLL )
 }
 
 
 void CParticleSystemQuery::UpdateProjectedTexture( const int nParticleID, IMaterial *pMaterial, Vector &vOrigin, float flRadius, float flRotation, float r, float g, float b, float a, void *&pUserVar )
 {
-#if defined( CLIENT_DLL )
-	TProjectedTextureInfo *pInfo = reinterpret_cast< TProjectedTextureInfo * >( pUserVar );
-	if ( pInfo == NULL )
-	{
-		pUserVar = pInfo = new TProjectedTextureInfo;
-		memset( pInfo, 0, sizeof( *pInfo ) );
-		m_ProjectedInfoAdds.PushItem( pInfo );
-	}
-
-	pInfo->m_nParticleID = nParticleID;
-	pInfo->m_pMaterial = pMaterial;
-	pInfo->m_vOrigin = vOrigin;
-	pInfo->m_flSize = flRadius;
-	pInfo->m_flRotation = flRotation;
-	pInfo->m_r = r;
-	pInfo->m_g = g;
-	pInfo->m_b = b;
-	pInfo->m_a = a;
-	pInfo->m_bUsedThisFrame = true;
-
-//	ClientEntityList().AddNonNetworkableEntity( this );
-#endif // #if defined( CLIENT_DLL )
 }
 
 

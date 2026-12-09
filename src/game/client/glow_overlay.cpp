@@ -58,11 +58,6 @@ ConVar cl_ShowSunVectors( "cl_ShowSunVectors", "0", 0 );
 
 ConVar cl_sun_decay_rate( "cl_sun_decay_rate", "0.05", FCVAR_CHEAT );
 
-// temporary for JeffB/Randy to visualize sun glow in reflection (to demonstrate phong/spec component to water shader is ideally required).
-ConVar cl_sun_in_reflection_h_scale( "cl_sun_in_reflection_h_scale", "2.0", FCVAR_CHEAT );
-ConVar cl_sun_in_reflection_v_scale( "cl_sun_in_reflection_v_scale", "2.0", FCVAR_CHEAT );
-
-
 // Dot product space the overlays are drawn in.
 // Here it's setup to allow you to see it if you're looking within 40 degrees of the source.
 float g_flOverlayRange = cos( DEG2RAD( 40 ) );
@@ -91,12 +86,10 @@ CGlowOverlay::CGlowOverlay()
 	m_flGlowObstructionScale = 0.0f;
 	m_bDirectional = false;
 	m_bInSky = false;
-	m_skyObstructionScale[ 0 ] = 1.0f;
-	m_skyObstructionScale[ 1 ] = 1.0f;
+	m_skyObstructionScale = 1.0f;
 	m_bActivated = false;
 
 	m_flProxyRadius = 2.0f;
-	m_flGlowDistanceScale = 0.98f;
 
 	m_queryHandle = 0;
 
@@ -131,12 +124,7 @@ bool CGlowOverlay::Update()
 	return true;
 }
 
-void BuildingCubemapsChanged( IConVar *var, const char *pOldValue, float flOldValue )
-{
-	C_BaseEntity::UpdateVisibilityAllEntities();
-}
-
-ConVar building_cubemaps( "building_cubemaps", "0", FCVAR_CHEAT, "Indicates we're building cubemaps", BuildingCubemapsChanged );
+ConVar building_cubemaps( "building_cubemaps", "0" );
 
 float CGlowOverlay::CalcGlowAspect()
 {
@@ -148,7 +136,7 @@ float CGlowOverlay::CalcGlowAspect()
 	return 1.0f;
 }
 
-void CGlowOverlay::UpdateSkyGlowObstruction( float zFar, bool bCacheFullSceneState, int nSkyMode )
+void CGlowOverlay::UpdateSkyGlowObstruction( float zFar, bool bCacheFullSceneState )
 {
 	Assert( m_bInSky );
 
@@ -171,14 +159,14 @@ void CGlowOverlay::UpdateSkyGlowObstruction( float zFar, bool bCacheFullSceneSta
 	if ( PixelVisibility_IsAvailable() )
 	{
 		// Trace a ray at the object. 
-		Vector pos = CurrentViewOrigin() + m_vDirection * zFar * m_flGlowDistanceScale ;
+		Vector pos = CurrentViewOrigin() + m_vDirection * zFar * 0.99f;
 
 		// UNDONE: Can probably do only the pixelvis query in this case if you can figure out where
 		// to put it - or save the position of this trace
 		pixelvis_queryparams_t params;
 		params.Init( pos, m_flProxyRadius );
 		params.bSizeInScreenspace = true;
-		m_skyObstructionScale[ nSkyMode ] = PixelVisibility_FractionVisible( params, &m_queryHandle );
+		m_skyObstructionScale = PixelVisibility_FractionVisible( params, &m_queryHandle );
 		return;
 	}
 	// Trace a ray at the object.
@@ -189,16 +177,16 @@ void CGlowOverlay::UpdateSkyGlowObstruction( float zFar, bool bCacheFullSceneSta
 	// back the trace with a pixel query to occlude with models
 	if ( trace.surface.flags & SURF_SKY )
 	{
-		m_skyObstructionScale[ nSkyMode ] = 1.0f;
+		m_skyObstructionScale = 1.0f;
 	}
 	else
 	{
-		m_skyObstructionScale[ nSkyMode ] = 0.0f;
+		m_skyObstructionScale = 0.0f;
 	}
 }
 
 
-void CGlowOverlay::UpdateGlowObstruction( const Vector &vToGlow, bool bCacheFullSceneState, int nSkyMode )
+void CGlowOverlay::UpdateGlowObstruction( const Vector &vToGlow, bool bCacheFullSceneState )
 {
 	// If we already cached the glow obstruction and are still using that, early-out
 	if ( bCacheFullSceneState && m_bCacheGlowObstruction )
@@ -219,12 +207,12 @@ void CGlowOverlay::UpdateGlowObstruction( const Vector &vToGlow, bool bCacheFull
 		if ( m_bInSky )
 		{
 			const CViewSetup *pViewSetup = view->GetViewSetup();
-			Vector pos = CurrentViewOrigin() + m_vDirection * ( pViewSetup->zFar * 0.999f ); // it's okay to leave the 0.999f literal here, don't use m_flGlowDistanceScale as that is configured for occlusion when rendering the map's 3d skybox (which is usually scaled much smaller than the world)
+			Vector pos = CurrentViewOrigin() + m_vDirection * (pViewSetup->zFar * 0.999f);
 			pixelvis_queryparams_t params;
 			params.Init( pos, m_flProxyRadius, CalcGlowAspect() );
 			params.bSizeInScreenspace = true;
 			// use a pixel query to occlude with models
-			m_flGlowObstructionScale = PixelVisibility_FractionVisible( params, &m_queryHandle ) * m_skyObstructionScale[ nSkyMode ];
+			m_flGlowObstructionScale = PixelVisibility_FractionVisible( params, &m_queryHandle ) * m_skyObstructionScale;
 		}
 		else
 		{
@@ -355,7 +343,7 @@ void CGlowOverlay::CalcBasis(
 }
 
 
-void CGlowOverlay::Draw( bool bCacheFullSceneState, int nSkyMode )
+void CGlowOverlay::Draw( bool bCacheFullSceneState )
 {
 	extern ConVar	r_drawsprites;
 	if( !r_drawsprites.GetBool() )
@@ -373,7 +361,7 @@ void CGlowOverlay::Draw( bool bCacheFullSceneState, int nSkyMode )
 
 	float flDot = vToGlow.Dot( CurrentViewForward() );
 
-	UpdateGlowObstruction( vToGlow, bCacheFullSceneState, nSkyMode );
+	UpdateGlowObstruction( vToGlow, bCacheFullSceneState );
 	if( m_flGlowObstructionScale == 0 )
 		return;
 	
@@ -390,12 +378,6 @@ void CGlowOverlay::Draw( bool bCacheFullSceneState, int nSkyMode )
 		Vector vColor;
 		CalcSpriteColorAndSize( flDot, pSprite, &flHorzSize, &flVertSize, &vColor );
 	
-		if ( nSkyMode != 0 )
-		{
-			flHorzSize *= cl_sun_in_reflection_h_scale.GetFloat();
-			flVertSize *= cl_sun_in_reflection_v_scale.GetFloat();
-		}
-
 		// If we're alpha'd out, then don't bother
 		if ( vColor.LengthSqr() < 0.00001f )
 			continue;
@@ -512,7 +494,7 @@ void CGlowOverlay::Deactivate()
 }
 
 
-void CGlowOverlay::DrawOverlays( bool bCacheFullSceneState, int nSkyMode )
+void CGlowOverlay::DrawOverlays( bool bCacheFullSceneState )
 {
 	VPROF("CGlowOverlay::DrawOverlays()");
 
@@ -532,7 +514,7 @@ void CGlowOverlay::DrawOverlays( bool bCacheFullSceneState, int nSkyMode )
 		if( pOverlay->Update() )
 		{
 			pRenderContext->EnableClipping( ((pOverlay->m_bInSky) ? (false):(bClippingEnabled)) ); //disable clipping in skybox, restore clipping to pre-existing state when not in skybox (it may be off as well)
-			pOverlay->Draw( bCacheFullSceneState, nSkyMode );
+			pOverlay->Draw( bCacheFullSceneState );
 		}
 		else
 		{
@@ -543,7 +525,7 @@ void CGlowOverlay::DrawOverlays( bool bCacheFullSceneState, int nSkyMode )
 	pRenderContext->EnableClipping( bClippingEnabled ); //restore clipping to original state
 }
 
-void CGlowOverlay::UpdateSkyOverlays( float zFar, bool bCacheFullSceneState, int nSkyMode )
+void CGlowOverlay::UpdateSkyOverlays( float zFar, bool bCacheFullSceneState )
 {
 	unsigned short iNext;
 	for( unsigned short i=g_GlowOverlaySystem.m_GlowOverlays.Head(); i != g_GlowOverlaySystem.m_GlowOverlays.InvalidIndex(); i = iNext )
@@ -554,7 +536,7 @@ void CGlowOverlay::UpdateSkyOverlays( float zFar, bool bCacheFullSceneState, int
 		if( !pOverlay->m_bActivated || !pOverlay->m_bDirectional || !pOverlay->m_bInSky )
 			continue;
 
-		pOverlay->UpdateSkyGlowObstruction( zFar, bCacheFullSceneState, nSkyMode );
+		pOverlay->UpdateSkyGlowObstruction( zFar, bCacheFullSceneState );
 	}
 }
 

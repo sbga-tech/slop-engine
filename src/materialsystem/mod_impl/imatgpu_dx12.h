@@ -2,6 +2,7 @@
 #pragma once
 
 #include "shaderapi/shaderpass_dx12.h"
+#include "shaderapi/shaderdepthfunc.h"
 
 #define MATERIALSYSTEM_DX12_INTERFACE_VERSION "MaterialSystemDX12_004"
 #define MATRENDERCONTEXT_DX12_INTERFACE_VERSION "MatRenderContextDX12_011"
@@ -141,4 +142,7 @@ public:
 	// for model materials through it.
 	virtual IMaterial *FindMaterialEx( const char *pMaterialName, const char *pTextureGroupName, int nContext,
 	    bool complain = true, const char *pComplainPrefix = NULL ) = 0;
+	// 2019's IMaterialInternal::IsPrecached: the shader instance is initialized. Refreshing a material that is not
+	// precached would precache it.
+	virtual bool IsMaterialPrecached( IMaterial *material ) = 0;
 };

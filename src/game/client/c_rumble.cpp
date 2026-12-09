@@ -10,19 +10,27 @@
 #include "c_rumble.h"
 #include "rumble_shared.h"
 #include "inputsystem/iinputsystem.h"
-#include "iinput.h"
-
-#ifdef _PS3
-#include "ps3/ps3_core.h"
-#endif
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
 void StopAllRumbleEffects( int userID );
 
+#if !defined( _X360 ) && !defined( OSX )
 
-ConVar cl_rumblescale( "cl_rumblescale", "1.0", FCVAR_ARCHIVE | FCVAR_SS, "Scale sensitivity of rumble effects (0 to 1.0)" ); 
+// Stub these to nothing on the PC.
+void RumbleEffect( int userID, unsigned char effectIndex, unsigned char rumbleData, unsigned char rumbleFlags ) {};
+void UpdateRumbleEffects( int userID )																			{};
+void UpdateScreenShakeRumble( int userID, float shake, float balance )											{};
+void EnableRumbleOutput( int userID, bool bEnable )																{};
+void StopAllRumbleEffects( int userID )																			{};
+#else
+
+ConVar cl_rumblescale( "cl_rumblescale", "1.0", FCVAR_ARCHIVE | FCVAR_SS
+#if defined( VALVE_X360_GAME_THAT_EDITS_THIS_CONVAR )
+					  | FCVAR_ARCHIVE_GAMECONSOLE
+#endif
+					  , "Scale sensitivity of rumble effects (0 to 1.0)" ); 
 ConVar cl_debugrumble( "cl_debugrumble", "0", FCVAR_ARCHIVE, "Turn on rumble debugging spew" );
 
 #define MAX_RUMBLE_CHANNELS 3	// Max concurrent rumble effects per player
@@ -315,19 +323,23 @@ void CRumbleEffects::Init()
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_JEEP_ENGINE_LOOP], params );
 
 	// Pistol
-	params.Set( 1, 1.0f, false, 0.0f, 0.6f );
+	params.Set( 1, 1.0f, false, 0.0f, 0.5f );
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_PISTOL], params );
 	TerminateWaveform( &m_Waveforms[RUMBLE_PISTOL], 1 );
 
+	params.Set( 1, 1.0f, true, 0.0f, 0.5f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_PISTOL_LEFT], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_L4D_PISTOL_LEFT], 1 );
+
 	// SMG1
-	params.Set( 1, 1.0f, true, 0.0f, 0.4f );
+	params.Set( 1, 1.0f, true, 0.0f, 0.2f );
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_SMG1], params );
-	params.Set( 1, 1.0f, false, 0.0f, 0.3f );
+	params.Set( 1, 1.0f, false, 0.0f, 0.2f );
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_SMG1], params );
 	TerminateWaveform( &m_Waveforms[RUMBLE_SMG1], 1 );
 
-	// AR2
-	params.Set( 1, 1.0f, true, 0.0f, 0.55f );
+	// AR2 / Rifle
+	params.Set( 1, 1.0f, true, 0.0f, 0.3f );
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_AR2], params );
 	params.Set( 1, 1.0f, false, 0.0f, 0.3f );
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_AR2], params );
@@ -350,17 +362,17 @@ void CRumbleEffects::Init()
 	TerminateWaveform( &m_Waveforms[RUMBLE_357], 2 );
 
 	// Shotgun
-	params.Set( 1, 1.0f, true, 0.0f, 0.7f );
+	params.Set( 1, 1.0f, true, 0.0f, 0.8f );
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_SHOTGUN_SINGLE], params );
-	params.Set( 1, 1.0f, false, 0.0f, 0.7f );
+	params.Set( 1, 1.0f, false, 0.0f, 0.8f );
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_SHOTGUN_SINGLE], params );
-	TerminateWaveform( &m_Waveforms[RUMBLE_SHOTGUN_SINGLE], 3 );
+	TerminateWaveform( &m_Waveforms[RUMBLE_SHOTGUN_SINGLE], 1 );
 
-	params.Set( 1, 1.0f, true, 0.0f, 1.0f );
+	params.Set( 1, 1.0f, true, 0.0f, 0.9f );
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_SHOTGUN_DOUBLE], params );
-	params.Set( 1, 1.0f, false, 0.0f, 1.0f );
+	params.Set( 1, 1.0f, false, 0.0f, 0.9f );
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_SHOTGUN_DOUBLE], params );
-	TerminateWaveform( &m_Waveforms[RUMBLE_SHOTGUN_DOUBLE], 3 );
+	TerminateWaveform( &m_Waveforms[RUMBLE_SHOTGUN_DOUBLE], 2 );
 
 	// RPG Missile
 	params.Set( 1, 1.0f, false, 0.0f, 0.3f );
@@ -382,7 +394,7 @@ void CRumbleEffects::Init()
 	// Crowbar
 	params.Set( 1, 1.0f, false, 0.0f, 0.25f );
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_CROWBAR_SWING], params );
-	EaseOutWaveform( &m_Waveforms[RUMBLE_CROWBAR_SWING], 30, false );
+	EaseOutWaveform( &m_Waveforms[RUMBLE_CROWBAR_SWING], 20, false );
 	TerminateWaveform( &m_Waveforms[RUMBLE_CROWBAR_SWING], 3 );
 
 	// Airboat gun
@@ -428,29 +440,162 @@ void CRumbleEffects::Init()
 	TerminateWaveform( &m_Waveforms[RUMBLE_PORTALGUN_RIGHT], 2 );
 
 	// Portal failed to place feedback
-	params.Set( 4, 1.0f, true, 0.0f, 0.25f );
+	params.Set( 12, 1.0f, true, 0.0f, 1.0f );
 	GenerateSquareWaveEffect( &m_Waveforms[RUMBLE_PORTAL_PLACEMENT_FAILURE], params );
-	params.Set( 4, 1.0f, false, 0.0f, 0.25f );
+	params.Set( 12, 1.0f, false, 0.0f, 1.0f );
 	GenerateSquareWaveEffect( &m_Waveforms[RUMBLE_PORTAL_PLACEMENT_FAILURE], params );
 	TerminateWaveform( &m_Waveforms[RUMBLE_PORTAL_PLACEMENT_FAILURE], 6 );
+	
+	// ==== Damage rumbles ==== 
 
+	// Large
+	params.Set( 1, 1.0f, true, 0.0f, 1.0f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_DMG_HIGH], params );
+	params.Set( 1, 1.0f, false, 0.0f, 1.0f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_DMG_HIGH], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_DMG_HIGH], 3 );
 
-	// RUMBLE_DMG_LOW (copied from 357)
+	// Medium
 	params.Set( 1, 1.0f, true, 0.0f, 0.75f );
-	GenerateFlatEffect( &m_Waveforms[RUMBLE_DMG_LOW], params );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_DMG_MED], params );
+	params.Set( 1, 1.0f, false, 0.0f, 0.75f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_DMG_MED], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_DMG_MED], 3 );
+
+	// Small
 	params.Set( 1, 1.0f, false, 0.0f, 0.75f );
 	GenerateFlatEffect( &m_Waveforms[RUMBLE_DMG_LOW], params );
-	TerminateWaveform( &m_Waveforms[RUMBLE_DMG_LOW], 2 );
+	TerminateWaveform( &m_Waveforms[RUMBLE_DMG_LOW], 1 );
 
-	// RUMBLE_DMG_HIGH (copied from AR2)
+	// ==========================================
+	//  L4D Rumbles
+	// ==========================================
+
+	// ==== Weapon rumbles ====
+
+	// Chainsaw deploy
 	params.Set( 1, 1.0f, true, 0.0f, 0.5f );
-	GenerateFlatEffect( &m_Waveforms[RUMBLE_DMG_HIGH], params );
+	GenerateSineWaveEffect( &m_Waveforms[RUMBLE_L4D_CHAINSAW_START], params );
+	params.Set( 1, 1.0f, false, 0.0f, 0.5f );
+	GenerateSineWaveEffect( &m_Waveforms[RUMBLE_L4D_CHAINSAW_START], params );
+	EaseOutWaveform( &m_Waveforms[RUMBLE_L4D_CHAINSAW_START], 1, false );
+	EaseOutWaveform( &m_Waveforms[RUMBLE_L4D_CHAINSAW_START], 1, true );
+
+	// Chainsaw idle
+	params.Set( 1, 1.0f, false, 0.0f, 0.15f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_CHAINSAW_IDLE], params );
+
+	// Chainsaw active
 	params.Set( 1, 1.0f, false, 0.0f, 0.3f );
-	GenerateFlatEffect( &m_Waveforms[RUMBLE_DMG_HIGH], params );
-	TerminateWaveform( &m_Waveforms[RUMBLE_DMG_HIGH], 1 );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_CHAINSAW_ACTIVE], params );
 
+	// ==== Generic rumbles ==== 
+
+	// Large
+	params.Set( 1, 1.0f, true, 0.0f, 1.0f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_STINGER_LARGE], params );
+	params.Set( 1, 1.0f, false, 0.0f, 1.0f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_STINGER_LARGE], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_L4D_STINGER_LARGE], 3 );
+
+	// Medium
+	params.Set( 1, 1.0f, true, 0.0f, 0.75f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_STINGER_MEDIUM], params );
+	params.Set( 1, 1.0f, false, 0.0f, 0.75f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_STINGER_MEDIUM], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_L4D_STINGER_MEDIUM], 3 );
+
+	// Small
+	params.Set( 1, 1.0f, false, 0.0f, 0.8f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_STINGER_SMALL], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_L4D_STINGER_SMALL], 1 );
+
+	// ==== L4D Player rumbles ====
+
+	// Melee hit
+	params.Set( 1, 1.0f, true, 0.0f, 0.8f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_PLAYER_MELEE_HIT], params );
+	params.Set( 1, 1.0f, false, 0.0f, 0.25f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_PLAYER_MELEE_HIT], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_L4D_PLAYER_MELEE_HIT], 1 );
+
+	// Adrenaline
+	params.Set( 3, 1.0f, true, 0.0f, 0.25f );
+	GenerateSineWaveEffect( &m_Waveforms[RUMBLE_L4D_PLAYER_USE_ADRENALINE], params );
+	params.Set( 8, 0.5f, false, 0.0f, 0.25f );
+	GenerateSineWaveEffect( &m_Waveforms[RUMBLE_L4D_PLAYER_USE_ADRENALINE], params );
+	EaseOutWaveform( &m_Waveforms[RUMBLE_L4D_PLAYER_USE_ADRENALINE], 30, false );
+	EaseOutWaveform( &m_Waveforms[RUMBLE_L4D_PLAYER_USE_ADRENALINE], 20, true );
+
+	// Vomitted Upon
+	params.Set( 2, 1.0f, true, 0.0f, 0.5f );
+	GenerateSineWaveEffect( &m_Waveforms[RUMBLE_L4D_PLAYER_VOMITTED_UPON], params );
+	params.Set( 8, 0.5f, false, 0.0f, 0.25f );
+	GenerateSineWaveEffect( &m_Waveforms[RUMBLE_L4D_PLAYER_VOMITTED_UPON], params );
+	EaseOutWaveform( &m_Waveforms[RUMBLE_L4D_PLAYER_VOMITTED_UPON], 30, false );
+	EaseOutWaveform( &m_Waveforms[RUMBLE_L4D_PLAYER_VOMITTED_UPON], 10, true );
+
+	// Pounced on
+	params.Set( 1, 1.0f, true, 0.0f, 0.5f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_PLAYER_POUNCED], params );
+	params.Set( 1, 1.0f, false, 0.0f, 0.75f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_PLAYER_POUNCED], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_L4D_PLAYER_POUNCED], 3 );
 	
+	// Mounted gun
+	params.Set( 1, 1.0f, true, 0.0f, 0.4f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_MOUNTED_GUN], params );
+	params.Set( 1, 1.0f, false, 0.0f, 0.2f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_MOUNTED_GUN], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_L4D_MOUNTED_GUN], 1 );
 
+	// ==== L4D Infected rumbles ==== 
+
+	// Boomer Vomit
+	params.Set( 7, 1.0f, true, 0.0f, 1.0f );
+	GenerateSquareWaveEffect( &m_Waveforms[RUMBLE_L4D_BOOMER_VOMIT], params );
+	params.Set( 6, 1.0f, false, 0.0f, 0.1f );
+	GenerateSineWaveEffect( &m_Waveforms[RUMBLE_L4D_BOOMER_VOMIT], params );
+	EaseOutWaveform( &m_Waveforms[RUMBLE_L4D_BOOMER_VOMIT], 30, false );
+	EaseOutWaveform( &m_Waveforms[RUMBLE_L4D_BOOMER_VOMIT], 30, true );
+
+	// Hunter Pounce
+	params.Set( 1, 1.0f, true, 0.0f, 0.5f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_HUNTER_POUNCE], params );
+	params.Set( 1, 1.0f, false, 0.0f, 0.5f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_HUNTER_POUNCE], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_L4D_HUNTER_POUNCE], 1 );
+
+	// Smoker Ensnare Victim
+	params.Set( 1, 1.0f, false, 0.0f, 0.1f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_SMOKER_ENSNARE], params );
+
+	// Charger impacts and begins to carry victim
+	params.Set( 1, 1.0f, false, 0.0f, 0.75f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_CHARGER_CARRY], params );
+	params.Set( 1, 1.0f, true, 0.0f, 0.75f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_CHARGER_CARRY], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_L4D_CHARGER_CARRY], 3 );
+	
+	// Jockey Ride Victim
+	params.Set( 1, 1.0f, true, 0.0f, 0.2f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_JOCKEY_RIDE], params );
+	params.Set( 1, 1.0f, false, 0.0f, 0.1f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_JOCKEY_RIDE], params );
+
+	// Spitter spitting spit
+	params.Set( 1, 1.0f, true, 0.0f, 0.7f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_SPITTER_SPIT], params );
+	params.Set( 1, 1.0f, false, 0.0f, 0.7f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_SPITTER_SPIT], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_L4D_SPITTER_SPIT], 3 );
+
+	// Special infected claw swipe
+	params.Set( 1, 1.0f, false, 0.0f, 0.75f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_SPECIAL_CLAW_HIT], params );
+	params.Set( 1, 1.0f, true, 0.0f, 0.55f );
+	GenerateFlatEffect( &m_Waveforms[RUMBLE_L4D_SPECIAL_CLAW_HIT], params );
+	TerminateWaveform( &m_Waveforms[RUMBLE_L4D_SPECIAL_CLAW_HIT], 1 );
 }
 
 //---------------------------------------------------------
@@ -570,9 +715,6 @@ void CRumbleEffects::StartEffect( int userID, unsigned char effectIndex, unsigne
 		return;
 	}
 
-	if ( !input->ControllerModeActive() )
-		return;
-
 	int priority = 1;
 	RumbleChannel_t *pChannel = NULL;
 
@@ -611,6 +753,11 @@ void CRumbleEffects::StartEffect( int userID, unsigned char effectIndex, unsigne
 		pChannel = FindAvailableChannel( userID, priority );
 	}
 
+	if( cl_debugrumble.GetBool() )
+	{
+		Msg("Rumble Start %d %d %d %d\n", userID, effectIndex, rumbleData, rumbleFlags );
+	}
+
 	if( pChannel )
 	{
 		pChannel->waveformIndex = effectIndex;
@@ -640,6 +787,11 @@ void CRumbleEffects::StartEffect( int userID, unsigned char effectIndex, unsigne
 //---------------------------------------------------------
 void CRumbleEffects::StopEffect( int userID, int effectIndex )
 {
+	if( cl_debugrumble.GetBool() )
+	{
+		Msg("Rumble Stop %d %d\n", userID, effectIndex );
+	}
+
 	for( int i = 0 ; i < MAX_RUMBLE_CHANNELS ; i++ )
 	{
 		if( m_Channels[userID][i].in_use && m_Channels[userID][i].waveformIndex == effectIndex )
@@ -653,6 +805,12 @@ void CRumbleEffects::StopEffect( int userID, int effectIndex )
 //---------------------------------------------------------
 void CRumbleEffects::StopAllEffects( int userID )
 {
+	if( cl_debugrumble.GetBool() )
+	{
+		Msg("Rumble Stop ALL %d \n", userID );
+	}
+
+
 	for( int i = 0 ; i < MAX_RUMBLE_CHANNELS ; i++ )
 	{
 		m_Channels[userID][i].in_use = false;
@@ -691,8 +849,9 @@ void CRumbleEffects::ComputeAmplitudes( RumbleChannel_t *pChannel, float curtime
 	int sample = (int)(elapsed*10.0f);
 
 	// Get the fraction bit.
-	float fraction, left, right;
-	fraction = elapsed - seconds;
+	float fraction = elapsed - seconds;
+
+	float left, right;
 
 	if( sample == m_Waveforms[pChannel->waveformIndex].numSamples )
 	{
@@ -770,7 +929,7 @@ void CRumbleEffects::UpdateEffects( int userID, float curtime )
 
 		if( pChannel->in_use )
 		{
-			float left = 0, right = 0;
+			float left, right;
 
 			ComputeAmplitudes( pChannel, curtime, &left, &right );
 			
@@ -800,12 +959,13 @@ void CRumbleEffects::UpdateEffects( int userID, float curtime )
 	fLeftMotor *= cl_rumblescale.GetFloat();
 	fRightMotor *= cl_rumblescale.GetFloat();
 
-	if ( engine->IsPaused() || !input->ControllerModeActive() )
+	if( engine->IsPaused() )
 	{
-		// Send nothing when paused or vibration disabled or not using controller.
+		// Send nothing when paused.
 		fLeftMotor = 0.0f;
 		fRightMotor = 0.0f;
 	}
+
 	inputsystem->SetRumble( fLeftMotor, fRightMotor, userID );
 }
 
@@ -827,23 +987,26 @@ void RumbleEffect( int userID, unsigned char effectIndex, unsigned char rumbleDa
 	g_RumbleEffects.StartEffect( userID, effectIndex, rumbleData, rumbleFlags );	
 }
 
+#ifdef OSX
+int XBX_GetSlotByUserId( int ignored )
+{
+	return 0;
+}
+#endif
+
 //---------------------------------------------------------
 //---------------------------------------------------------
 void UpdateRumbleEffects( int userID )
 {
+	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer( XBX_GetSlotByUserId( userID ) );
 
-// dkorus: maybe only stop weapon driven rumble effects?
-// this was short circuiting the damage rumbles when being killed
-    C_BasePlayer *player = C_BasePlayer::GetLocalPlayer( XBX_GetSlotByUserId( userID ) );
-
-	if( !player )
+	if( !player || !player->IsAlive() )
 	{
 		StopAllRumbleEffects( userID );
 		return;
 	}
 
 	g_RumbleEffects.UpdateEffects( userID, gpGlobals->curtime );
-	
 }
 
 //---------------------------------------------------------
@@ -866,3 +1029,4 @@ void EnableRumbleOutput( bool bEnable )
 {
 	g_RumbleEffects.SetOutputEnabled( bEnable );
 }
+#endif//_X360

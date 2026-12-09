@@ -33,6 +33,7 @@ CColorCorrectionMgr::CColorCorrectionMgr()
 	m_nActiveWeightCount = 0;
 }
 
+
 //------------------------------------------------------------------------------
 // Creates, destroys color corrections
 //------------------------------------------------------------------------------
@@ -69,15 +70,6 @@ void CColorCorrectionMgr::RemoveColorCorrection( ClientCCHandle_t h )
 	}
 }
 
-ClientCCHandle_t CColorCorrectionMgr::FindColorCorrection( const char *pName )
-{
-	CMatRenderContextPtr pRenderContext( g_pMaterialSystem );
-
-	ColorCorrectionHandle_t ccHandle = pRenderContext->FindLookup( pName );
-	
-	return (ClientCCHandle_t)ccHandle;
-}
-
 ClientCCHandle_t CColorCorrectionMgr::AddColorCorrectionEntity( C_ColorCorrection *pEntity, const char *pName, const char *pFileName )
 {
 	ClientCCHandle_t h = AddColorCorrection(pName, pFileName);
@@ -93,6 +85,15 @@ void CColorCorrectionMgr::RemoveColorCorrectionEntity( C_ColorCorrection *pEntit
 {
 	RemoveColorCorrection(h);
 	g_ColorCorrectionList.FindAndFastRemove(pEntity);
+	for ( int hh = 0; hh < MAX_SPLITSCREEN_PLAYERS; ++hh )
+	{
+		ACTIVE_SPLITSCREEN_PLAYER_GUARD( hh );
+		IClientMode *pClientMode = GetClientMode();
+		if ( pClientMode )
+		{
+			pClientMode->OnRemoveColorCorrectionEntity( pEntity );
+		}
+	}
 }
 
 ClientCCHandle_t CColorCorrectionMgr::AddColorCorrectionVolume( C_ColorCorrectionVolume *pVolume, const char *pName, const char *pFileName )

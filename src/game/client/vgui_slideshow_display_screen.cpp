@@ -8,13 +8,13 @@
 
 #include "cbase.h"
 #include "c_vguiscreen.h"
-#include "vgui_controls/Label.h"
+#include "vgui_controls/label.h"
 #include "vgui_bitmappanel.h"
-#include <vgui/IVGui.h>
+#include <vgui/ivgui.h>
 #include "c_slideshow_display.h"
 #include "ienginevgui.h"
 #include "fmtstr.h"
-#include "vgui_controls/ImagePanel.h"
+#include "vgui_controls/imagepanel.h"
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"

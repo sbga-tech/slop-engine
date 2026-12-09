@@ -12,7 +12,7 @@
 #endif
 
 
-#include <vgui_controls/Panel.h>
+#include <vgui_controls/panel.h>
 #include <vgui_controls/label.h>
 
 

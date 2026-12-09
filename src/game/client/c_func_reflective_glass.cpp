@@ -62,6 +62,7 @@ bool C_FuncReflectiveGlass::ShouldDraw()
 	return true;
 }
 
+ConVar IgnoreReflectGlassFrustumCheck( "IgnoreReflectGlassFrustumCheck", "0" );
 
 //-----------------------------------------------------------------------------
 // Do we have reflective glass in view?
@@ -85,10 +86,13 @@ bool IsReflectiveGlassInView( const CViewSetup& view, cplane_t &plane )
 		if ( pReflectiveGlass->IsDormant() )
 			continue;
 
-		Vector vecMins, vecMaxs;
-		pReflectiveGlass->GetRenderBoundsWorldspace( vecMins, vecMaxs );
-		if ( frustum.CullBox( vecMins, vecMaxs ) )
-			continue;
+		if ( !IgnoreReflectGlassFrustumCheck.GetBool() )
+		{
+			Vector vecMins, vecMaxs;
+			pReflectiveGlass->GetRenderBoundsWorldspace( vecMins, vecMaxs );
+			if ( frustum.CullBox( vecMins, vecMaxs ) )
+				continue;
+		}
 
 		const model_t *pModel = pReflectiveGlass->GetModel();
 		const matrix3x4_t& mat = pReflectiveGlass->EntityToWorldTransform();

@@ -95,7 +95,7 @@ template< class CPanel, class CInitData >
 class CPanelFactory : public IPanelFactory
 {
 public:
-	explicit CPanelFactory( const char *pTypeName )
+	CPanelFactory( const char *pTypeName )
 	{
 		// Hook us up baby
 		Assert( pTypeName );

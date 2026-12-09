@@ -69,14 +69,16 @@
 #endif
 
 #include "matchmaking/imatchframework.h"
+#include "matchmaking/mm_helpers.h"
 
 #include "matchmaking/left4dead/imatchext_l4d.h"
 
 #ifndef	NO_STEAM
-#include	"cegclient.h"
+#include	"CegClientWrapper.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "flashlighteffect.h"
 #include "tier0/memdbgon.h"
 
 //--------------------------------------------------------------------------------------------------------
@@ -276,7 +278,7 @@ CON_COMMAND( r_skyboxfogfactor, "Lerp between 2D skybox rendering and fog color.
 	if ( args.ArgC() == 2 )
 	{
 		float flFogFactor = V_atof( args.Arg( 1 ) );
-		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_2D_SKYBOX_FOG_FACTOR, flFogFactor );
+		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_L4D2_2D_SKYBOX_FOG_FACTOR, flFogFactor );
 	}
 }
 
@@ -800,13 +802,14 @@ C_TerrorPlayer::C_TerrorPlayer() : m_music( this ), m_boneScaleList( 0, 4 ), m_b
 	m_fJockeyAttachTime = 0.0f;
 
 	m_bForceNoPrediction = false;
-	m_hBuildableButtonUseEnt = NULL;
+	m_hBuildableButtonUseEnt = nullptr;
 }
 
 
 //--------------------------------------------------------------------------------------------------------
 C_TerrorPlayer::~C_TerrorPlayer()
 {
+	RemoveTerrorTeammateFlashlight( entindex() );
 	// Make sure stats are saved even when player disconnects
 	FOR_EACH_VALID_SPLITSCREEN_PLAYER( i )
 	{
@@ -901,24 +904,24 @@ void C_TerrorPlayer::SavePerformanceStats( PlayerStatsReason_t iReason, Scenario
 		if ( IPlayerLocal *pMmPlayer = g_pMatchFramework->GetMatchSystem()->GetPlayerManager()->GetLocalPlayer( iCtrlr ) )
 		{
 			TitleData1 td1 = * ( TitleData1 const * ) pMmPlayer->GetPlayerTitleData( 0 );
-#define TD1UPDATE( fieldname ) pMmPlayer->UpdatePlayerTitleData( 0, &td1.fieldname, offsetof( TitleData1, fieldname ), sizeof( td1.fieldname ) )
+#define TD1UPDATE( fieldname, fieldname_string ) pMmPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), fieldname_string ), &td1.fieldname, sizeof( td1.fieldname ) )
 			if ( bIsVersusChapterEnd )
 			{
 				// total games played
 				++ td1.vsRoundsPlayed;
-				TD1UPDATE( vsRoundsPlayed );
+				TD1UPDATE( vsRoundsPlayed, "TD1.VS.COUNT" );
 
 				// total wins counter
 				if ( bVsWin )
 				{
 					++ td1.vsRoundsWon;
-					TD1UPDATE( vsRoundsWon );
+					TD1UPDATE( vsRoundsWon, "TD1.VS.WINS" );
 				}
 
 				// last games streak
 				td1.vsRoundsStreak01 <<= 1ull;
 				td1.vsRoundsStreak01 |= ( bVsWin ? 1ull : 0ull );
-				TD1UPDATE( vsRoundsStreak01 );
+				TD1UPDATE( vsRoundsStreak01, "TD1.VS.STREAK01" );
 
 #if 0
 				DevMsg( "sk_versus UPDATE [%s]: wins = %d/%d, streak = %llx\n",
@@ -1847,8 +1850,8 @@ static bool IsRunningSteamBeta()
 {
 #ifdef IS_WINDOWS_PC
 	static bool s_bRunningSteamBeta =
-		steamapicontext->SteamUtils() ?
-			( k_EUniverseBeta == steamapicontext->SteamUtils()->GetConnectedUniverse() ) :
+		SteamUtils() ?
+			( k_EUniverseBeta == SteamUtils()->GetConnectedUniverse() ) :
 			false;
 
 	return s_bRunningSteamBeta;
@@ -2202,6 +2205,7 @@ void C_TerrorPlayer::OnSetDormant( bool bDormant )
 		ReleaseFlashlight();
 		TurnOffFlashlight();
 	}
+	RemoveTerrorTeammateFlashlight( entindex() );
 
 	for ( int i = 0 ; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 	{
@@ -2694,6 +2698,8 @@ void C_TerrorPlayer::SimulateFlashlight( void )
 				m_pFlashlightEffect[hh]->SetControlPoint( 1, vecOrigin );
 				m_pFlashlightEffect[hh]->SetControlPoint( 2, tr.endpos );
 				m_pFlashlightEffect[hh]->SetControlPointForwardVector ( 1, vUp );
+				// DX12: the beam particle points along the attachment's up axis; project the spot the same way.
+				UpdateTerrorTeammateFlashlight( entindex(), vecOrigin, vUp, vRight, -vForward );
 			}
 			else // Else, their flashlight is off
 			{
@@ -2759,6 +2765,10 @@ void C_TerrorPlayer::SimulateFlashlight( void )
 			m_pFlashlightEffectFP[hh] = NULL;
 		}
 	}
+
+	// A teammate's spot stays only while its third-person beam was updated this frame.
+	if ( C_BasePlayer::GetLocalPlayer() != this )
+		RemoveTerrorTeammateFlashlight( entindex(), true );
 }
 
 
@@ -4286,25 +4296,25 @@ int C_TerrorPlayer::GetValidSequence( int networkSequence ) const
 //--------------------------------------------------------------------------------------------------------
 // Purpose: Don't add layers if they are behind us.
 //--------------------------------------------------------------------------------------------------------
-void C_TerrorPlayer::AccumulateLayers( CStudioHdr *hdr, Vector pos[], Quaternion q[], float poseparam[], float currentTime, int boneMask )
+void C_TerrorPlayer::AccumulateLayers( IBoneSetup &boneSetup, Vector pos[], Quaternion q[], float currentTime )
 {
 	if ( !IsBehindLocalPlayer() )
 	{
-		BaseClass::AccumulateLayers( hdr, pos, q, poseparam, currentTime, boneMask );
+		BaseClass::AccumulateLayers( boneSetup, pos, q, currentTime );
 	}
 }
 
 //--------------------------------------------------------------------------------------------------------
 // Purpose: Clear transitions when "they" are behind us.
 //--------------------------------------------------------------------------------------------------------
-void C_TerrorPlayer::MaintainSequenceTransitions( CStudioHdr *hdr, float flCycle, float flPoseParameter[], Vector pos[], Quaternion q[], int boneMask )
+void C_TerrorPlayer::MaintainSequenceTransitions( IBoneSetup &boneSetup, float flCycle, Vector pos[], Quaternion q[] )
 {
 	if ( IsBehindLocalPlayer() )
 	{
 		m_SequenceTransitioner.RemoveAll();
 	}
 
-	BaseClass::MaintainSequenceTransitions( hdr, flCycle, flPoseParameter, pos, q, boneMask );
+	BaseClass::MaintainSequenceTransitions( boneSetup, flCycle, pos, q );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -5737,7 +5747,7 @@ void C_TerrorPlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quatern
 
 			for ( int i = 0; i < hdr->numbones(); i++ )
 			{
-				mstudiobone_t *pBone = hdr->pBone( i );
+				const mstudiobone_t *pBone = hdr->pBone( i );
 
 				if ( pBone == NULL )
 					continue;
@@ -5766,7 +5776,7 @@ void C_TerrorPlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quatern
 		{
 			for ( int i = 0; i < m_boneScaleList.Count(); i++ )
 			{
-				mstudiobone_t *pBone = hdr->pBone( m_boneScaleList[i] );
+				const mstudiobone_t *pBone = hdr->pBone( m_boneScaleList[i] );
 
 				if ( pBone && pBone->flags & m_BoneAccessor.GetWritableBones() )
 				{
@@ -5780,8 +5790,8 @@ void C_TerrorPlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quatern
 
 			for ( int i = 0; i < m_bonePosScaleList.Count(); i++ )
 			{
-				mstudiobone_t *pBone = hdr->pBone( m_bonePosScaleList[i] );
-				mstudiobone_t *pParentBone = hdr->pBone( pBone->parent );
+				const mstudiobone_t *pBone = hdr->pBone( m_bonePosScaleList[i] );
+				const mstudiobone_t *pParentBone = hdr->pBone( pBone->parent );
 
 				if ( pBone && pBone->flags & m_BoneAccessor.GetWritableBones() && 
 					 pParentBone && pParentBone->flags & m_BoneAccessor.GetWritableBones() )

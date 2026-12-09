@@ -33,4 +33,6 @@ public:
 	float	m_flRadius;
 };
 
+extern void ExplodeRagdollsInSphere( const Vector &vOrigin, float flRadius, float flMagnitude );
+
 #endif // RAGDOLLEXPLOSIONENUMERATOR_H

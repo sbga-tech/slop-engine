@@ -15,6 +15,7 @@
 #include "viewrender.h"
 #include "utlmultilist.h"
 #include "vprof.h"
+#include "clientterrorplayer.h"
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
@@ -23,9 +24,6 @@
 static void PixelvisDrawChanged( IConVar *pPixelvisVar, const char *pOld, float flOldValue );
 
 ConVar r_pixelvisibility_partial( "r_pixelvisibility_partial", "1" );
-//#if defined( DX_TO_GL_ABSTRACTION ) 
-//ConVar r_dopixelvisibility( "r_dopixelvisibility", "1" );
-//#else
 ConVar r_dopixelvisibility( "r_dopixelvisibility", "1" );
 ConVar r_drawpixelvisibility( "r_drawpixelvisibility", "0", 0, "Show the occlusion proxies", PixelvisDrawChanged );
 ConVar r_pixelvisibility_spew( "r_pixelvisibility_spew", "0" );
@@ -48,43 +46,11 @@ ConVar r_pixelvisibility_spew( "r_pixelvisibility_spew", "0" );
 
 extern ConVar building_cubemaps;
 
-#ifndef _GAMECONSOLE
+#ifndef _X360
 const float MIN_PROXY_PIXELS = 5.0f;
 #else
 const float MIN_PROXY_PIXELS = 25.0f;
 #endif
-
-
-extern view_id_t CurrentViewID();
-
-struct OcclusionHandleViewIDPair_t
-{
-	OcclusionQueryObjectHandle_t hOcclusionHandle;
-	int iViewID;
-	int iLastFrameRendered;
-};
-
-struct OcclusionQueryHiddenData_t
-{
-	COcclusionQuerySet *pOwner;
-	CUtlVector<OcclusionHandleViewIDPair_t> occlusionHandles[MAX_SPLITSCREEN_PLAYERS];
-};
-
-static CUtlVector<OcclusionQueryHiddenData_t> s_OcclusionQueries;
-static inline int FindQueryHandlePairIndex( OcclusionQueryHiddenData_t *pData, int iViewID, int iSplitScreenSlot )
-{
-	int iPairCount = pData->occlusionHandles[iSplitScreenSlot].Count();
-	OcclusionHandleViewIDPair_t *pPairs = pData->occlusionHandles[iSplitScreenSlot].Base();
-	
-	for( int i = 0; i != iPairCount; ++i )
-	{
-		if( pPairs[i].iViewID == iViewID )
-			return i;
-	}
-
-	return pData->occlusionHandles[iSplitScreenSlot].InvalidIndex();
-}
-
 
 float PixelVisibility_DrawProxy( IMatRenderContext *pRenderContext, OcclusionQueryObjectHandle_t queryHandle, Vector origin, float scale, float proxyAspect, IMaterial *pMaterial, bool screenspace )
 {
@@ -277,7 +243,7 @@ public:
 	void SetView( int nPlayerSlot, int viewID ) 
 	{
 		// This is necessary since player slot is stored in 2 bits
-		COMPILE_TIME_ASSERT( MAX_SPLITSCREEN_PLAYERS <= 4 );
+		COMPILE_TIME_ASSERT( MAX_SPLITSCREEN_PLAYERS < 4 );
 
 		Assert( nPlayerSlot >= 0 && nPlayerSlot < MAX_SPLITSCREEN_PLAYERS );
 		m_viewID = viewID;	
@@ -390,7 +356,7 @@ float CPixelVisibilityQuery::GetFractionVisible( float fadeTimeInv )
 
 			if ( r_pixelvisibility_spew.GetBool() && CurrentViewID() == 0 ) 
 			{
-				DevMsg( 1, "Pixels visible: %d (qh:%p) Pixels possible: %d (qh:%p) (frame:%d)\n", pixels, m_queryHandle, pixelsPossible, m_queryHandleCount, gpGlobals->framecount );
+				DevMsg( 1, "Pixels visible: %d (qh:%d) Pixels possible: %d (qh:%d) (frame:%d)\n", pixels, (int)m_queryHandle, pixelsPossible, (int)m_queryHandleCount, gpGlobals->framecount );
 			}
 
 			if ( pixels < 0 || pixelsPossible < 0 )
@@ -421,7 +387,7 @@ float CPixelVisibilityQuery::GetFractionVisible( float fadeTimeInv )
 
 			if ( r_pixelvisibility_spew.GetBool() && CurrentViewID() == 0 ) 
 			{
-				DevMsg( 1, "Pixels visible: %d (qh:%p) (frame:%d)\n", pixels, m_queryHandle, gpGlobals->framecount );
+				DevMsg( 1, "Pixels visible: %d (qh:%d) (frame:%d)\n", pixels, (int)m_queryHandle, gpGlobals->framecount );
 			}
 
 			if ( pixels < 0 )
@@ -460,7 +426,7 @@ void CPixelVisibilityQuery::IssueQuery( IMatRenderContext *pRenderContext, float
 
 		if ( r_pixelvisibility_spew.GetBool() && CurrentViewID() == 0 ) 
 		{
-			DevMsg( 1, "Draw Proxy: qh:%p org:<%d,%d,%d> (frame:%d)\n", m_queryHandle, (int)m_origin[0], (int)m_origin[1], (int)m_origin[2], gpGlobals->framecount );
+			DevMsg( 1, "Draw Proxy: qh:%d org:<%d,%d,%d> (frame:%d)\n", (int)m_queryHandle, (int)m_origin[0], (int)m_origin[1], (int)m_origin[2], gpGlobals->framecount );
 		}
 
 		m_clipFraction = PixelVisibility_DrawProxy( pRenderContext, m_queryHandle, m_origin, proxySize, proxyAspect, pMaterial, sizeIsScreenSpace );
@@ -566,7 +532,10 @@ CPixelVisibilitySystem::CPixelVisibilitySystem() : CAutoGameSystem( "CPixelVisib
 // Level init, shutdown
 void CPixelVisibilitySystem::LevelInitPreEntity()
 {
-	m_hwCanTestGlows = r_dopixelvisibility.GetBool();
+	bool fastqueries = HasFastQueries();
+	// printf("\n ** fast queries: %s **", fastqueries?"true":"false" );
+	
+	m_hwCanTestGlows = r_dopixelvisibility.GetBool() && fastqueries;	// this has a "&& engine->GetDXSupportLevel() >= 80;" clause on rel_hl2.. ??
 	if ( m_hwCanTestGlows )
 	{
 		CMatRenderContextPtr pRenderContext( materials );
@@ -613,7 +582,10 @@ float CPixelVisibilitySystem::GetFractionVisible( const pixelvis_queryparams_t &
 	}
 
 	if ( CurrentViewID() < 0 )
+	{
+		AssertMsgOnce( 0, "Should really have a valid viewid here." );
 		return 0.0f;
+	}
 
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 	int nPlayerSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
@@ -825,8 +797,36 @@ public:
 	{
 		IClientUnknown *pUnk = (IClientUnknown*)pHandleEntity;
 		ICollideable *pCollide = pUnk->GetCollideable();
-		if ( pCollide->GetSolid() != SOLID_VPHYSICS && pCollide->GetSolid() != SOLID_BSP )
+		SolidType_t solidType = pCollide->GetSolid();
+		switch ( solidType )
+		{
+		case SOLID_BBOX:
+			{
+				// SOLID_BBOX should hit combat characters except for the local/in-eye player
+				C_BaseEntity *entity = EntityFromEntityHandle( pHandleEntity );
+				C_BasePlayer *player = ToBasePlayer( entity );
+				if ( !player )
+				{
+					C_BaseCombatCharacter *character = ToBaseCombatCharacter( entity );
+					if ( !character )
+					{
+						return false;
+					}
+				}
+
+				if ( C_BasePlayer::IsLocalPlayer( player ) || player == C_TerrorPlayer::GetLocalOrInEyeTerrorPlayer() )
+					return false;
+			}
+			break;
+
+		case SOLID_VPHYSICS:
+		case SOLID_BSP:
+			break;
+
+		default:
 			return false;
+		}
+
 		return BaseClass::ShouldHitEntity( pHandleEntity, contentsMask );
 	}
 };
@@ -848,7 +848,7 @@ float GlowSightDistance( const Vector &glowOrigin, bool bShouldTrace )
 		{
 			end -= CurrentViewForward()*4;
 		}
-		int traceFlags = MASK_OPAQUE|CONTENTS_MONSTER|CONTENTS_DEBRIS;
+		int traceFlags = MASK_OPAQUE|CONTENTS_MONSTER|CONTENTS_DEBRIS|CONTENTS_HITBOX;
 		
 		CTraceFilterGlow filter(NULL, COLLISION_GROUP_NONE);
 		trace_t tr;
@@ -867,6 +867,8 @@ void PixelVisibility_EndCurrentView()
 
 void PixelVisibility_EndScene()
 {
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
 	g_PixelVisibilitySystem.EndScene();
 }
 
@@ -884,9 +886,9 @@ float PixelVisibility_FractionVisible( const pixelvis_queryparams_t &params, pix
 
 bool PixelVisibility_IsAvailable()
 {
-	return r_dopixelvisibility.GetBool() && g_PixelVisibilitySystem.SupportsOcclusion();
+	bool fastqueries = HasFastQueries();
+	return r_dopixelvisibility.GetBool() && fastqueries && g_PixelVisibilitySystem.SupportsOcclusion();
 }
-
 
 //this originally called a class function of CPixelVisibiltySystem to keep the work clean, but that function needed friend access to CPixelVisibilityQuery 
 //and I didn't want to make the whole class a friend or shift all the functions and class declarations around in this file
@@ -921,239 +923,7 @@ void PixelVisibility_ShiftVisibilityViews( int nPlayerSlot, int iSourceViewID, i
 
 		node = next;
 	}
-
-	for( int i = 0; i != s_OcclusionQueries.Count(); ++i )
-	{
-		int iPairCount = s_OcclusionQueries[i].occlusionHandles[nPlayerSlot].Count();
-		OcclusionHandleViewIDPair_t *pPairs = s_OcclusionQueries[i].occlusionHandles[nPlayerSlot].Base();
-		int iSourceIndex, iDestIndex, iInvalidIndex;
-		iDestIndex = iSourceIndex = iInvalidIndex = s_OcclusionQueries[i].occlusionHandles[nPlayerSlot].InvalidIndex();
-		for( int j = 0; j != iPairCount; ++j )
-		{
-			if( pPairs[j].iViewID == iSourceViewID )
-			{
-				iSourceIndex = j;
-				if( iDestIndex != iInvalidIndex )
-					break;
-			}
-
-			if( pPairs[j].iViewID == iDestViewID )
-			{
-				iDestIndex = j;
-				if( iSourceIndex != iInvalidIndex )
-					break;
-			}
-		}
-
-		if( iSourceIndex != iInvalidIndex )
-		{
-			//change view id on source
-			pPairs[iSourceIndex].iViewID = iDestViewID;
-		}
-		
-		if( iDestIndex != iInvalidIndex )
-		{
-			//destroy dest
-			materials->GetRenderContext()->DestroyOcclusionQueryObject( pPairs[iDestIndex].hOcclusionHandle );
-			s_OcclusionQueries[i].occlusionHandles[nPlayerSlot].FastRemove( iDestIndex );
-		}
-	}
 }
-
-
-
-COcclusionQuerySet::COcclusionQuerySet( void )
-{	
-	OcclusionQueryHiddenData_t &data = s_OcclusionQueries[s_OcclusionQueries.AddToTail()];
-	data.pOwner = this;
-	m_pManagedData = &data;
-
-	//handle base address shifting
-	if( s_OcclusionQueries.Count() > 1 )
-	{
-		OcclusionQueryHiddenData_t &baseData = s_OcclusionQueries[0];
-		if( baseData.pOwner->m_pManagedData != &baseData )
-		{
-			for( int i = 0; i != s_OcclusionQueries.Count(); ++i )
-			{
-				s_OcclusionQueries[i].pOwner->m_pManagedData = &s_OcclusionQueries[i];
-			}
-		}
-	}
-}
-
-COcclusionQuerySet::~COcclusionQuerySet( void )
-{
-	int iIndex;
-	for( iIndex = 0; iIndex != s_OcclusionQueries.Count(); ++iIndex )
-	{
-		if( &s_OcclusionQueries[iIndex] == m_pManagedData )
-			break;
-	}
-	if( iIndex != s_OcclusionQueries.Count() )
-	{
-		//destroy query handles
-		{
-			CMatRenderContextPtr pRenderContext( materials );
-			OcclusionQueryHiddenData_t &data = s_OcclusionQueries[iIndex];
-			for( int i = 0; i != MAX_SPLITSCREEN_PLAYERS; ++i )
-			{
-				for( int j = 0; j != data.occlusionHandles[i].Count(); ++j )
-				{
-					pRenderContext->DestroyOcclusionQueryObject( data.occlusionHandles[i].Element(j).hOcclusionHandle );
-				}
-			}
-		}
-
-		s_OcclusionQueries.FastRemove( iIndex );
-		if( s_OcclusionQueries.Count() != 0 )
-		{
-			s_OcclusionQueries[iIndex].pOwner->m_pManagedData = &s_OcclusionQueries[iIndex];
-			//handle base address shifting
-			if( s_OcclusionQueries.Count() > 1 )
-			{
-				OcclusionQueryHiddenData_t &baseData = s_OcclusionQueries[iIndex == 0 ? 1 : 0];
-				if( baseData.pOwner->m_pManagedData != &baseData )
-				{
-					for( int i = 0; i != s_OcclusionQueries.Count(); ++i )
-					{
-						s_OcclusionQueries[i].pOwner->m_pManagedData = &s_OcclusionQueries[i];
-					}
-				}
-			}
-		}
-	}
-}
-
-
-
-void COcclusionQuerySet::BeginQueryDrawing( int iViewID, int iSplitScreenSlot )
-{
-	OcclusionQueryHiddenData_t *pData = (OcclusionQueryHiddenData_t *)m_pManagedData;
-
-	int iIndex = FindQueryHandlePairIndex( pData, iViewID, iSplitScreenSlot );
-	if( iIndex == pData->occlusionHandles[iSplitScreenSlot].InvalidIndex() )
-	{
-		//create a new one
-		iIndex = pData->occlusionHandles[iSplitScreenSlot].AddToTail();
-		OcclusionHandleViewIDPair_t &Entry = pData->occlusionHandles[iSplitScreenSlot].Element(iIndex);
-		Entry.iViewID = iViewID;
-		Entry.hOcclusionHandle = materials->GetRenderContext()->CreateOcclusionQueryObject();	
-		materials->GetRenderContext()->ResetOcclusionQueryObject( Entry.hOcclusionHandle );
-	}
-
-	materials->GetRenderContext()->BeginOcclusionQueryDrawing( pData->occlusionHandles[iSplitScreenSlot].Element(iIndex).hOcclusionHandle );
-	pData->occlusionHandles[iSplitScreenSlot].Element(iIndex).iLastFrameRendered = gpGlobals->framecount;
-}
-
-void COcclusionQuerySet::BeginQueryDrawing( void )
-{
-	return BeginQueryDrawing( CurrentViewID(), GET_ACTIVE_SPLITSCREEN_SLOT() );
-}
-
-
-
-void COcclusionQuerySet::EndQueryDrawing( int iViewID, int iSplitScreenSlot )
-{
-	OcclusionQueryHiddenData_t *pData = (OcclusionQueryHiddenData_t *)m_pManagedData;
-
-	int iIndex = FindQueryHandlePairIndex( pData, iViewID, iSplitScreenSlot );
-	if( iIndex != pData->occlusionHandles[iSplitScreenSlot].InvalidIndex() )
-	{
-		materials->GetRenderContext()->EndOcclusionQueryDrawing( pData->occlusionHandles[iSplitScreenSlot].Element(iIndex).hOcclusionHandle );
-	}
-}
-
-void COcclusionQuerySet::EndQueryDrawing( void )
-{
-	return EndQueryDrawing( CurrentViewID(), GET_ACTIVE_SPLITSCREEN_SLOT() );
-}
-
-
-
-int COcclusionQuerySet::QueryNumPixelsRendered( int iViewID, int iSplitScreenSlot )
-{
-	OcclusionQueryHiddenData_t *pData = (OcclusionQueryHiddenData_t *)m_pManagedData;
-
-	int iIndex = FindQueryHandlePairIndex( pData, iViewID, iSplitScreenSlot );
-	if( iIndex != pData->occlusionHandles[iSplitScreenSlot].InvalidIndex() )
-	{
-		return materials->GetRenderContext()->OcclusionQuery_GetNumPixelsRendered( pData->occlusionHandles[iSplitScreenSlot].Element(iIndex).hOcclusionHandle );
-	}
-
-	return 0;
-}
-
-int COcclusionQuerySet::QueryNumPixelsRendered( void )
-{
-	return QueryNumPixelsRendered( CurrentViewID(), GET_ACTIVE_SPLITSCREEN_SLOT() );
-}
-
-
-
-float COcclusionQuerySet::QueryPercentageOfScreenRendered( int iViewID, int iSplitScreenSlot )
-{
-	OcclusionQueryHiddenData_t *pData = (OcclusionQueryHiddenData_t *)m_pManagedData;
-
-	int iIndex = FindQueryHandlePairIndex( pData, iViewID, iSplitScreenSlot );
-	if( iIndex != pData->occlusionHandles[iSplitScreenSlot].InvalidIndex() )
-	{
-		int iX, iY, iWidth, iHeight;
-		materials->GetRenderContext()->GetViewport( iX, iY, iWidth, iHeight );
-		return ((float)materials->GetRenderContext()->OcclusionQuery_GetNumPixelsRendered( pData->occlusionHandles[iSplitScreenSlot].Element(iIndex).hOcclusionHandle )) / ((float)(iWidth * iHeight));
-	}
-
-	return 0.0f;
-}
-
-float COcclusionQuerySet::QueryPercentageOfScreenRendered( void )
-{
-	return QueryPercentageOfScreenRendered( CurrentViewID(), GET_ACTIVE_SPLITSCREEN_SLOT() );
-}
-
-int COcclusionQuerySet::QueryNumPixelsRenderedForAllViewsLastFrame( int iSplitScreenSlot )
-{
-	OcclusionQueryHiddenData_t *pData = (OcclusionQueryHiddenData_t *)m_pManagedData;
-	int iMatchFrame = gpGlobals->framecount - 1;
-	int iResult = 0;
-	CMatRenderContextPtr pRenderContext( materials );
-	
-	for( int i = 0; i != pData->occlusionHandles[iSplitScreenSlot].Count(); ++i )
-	{
-		if( pData->occlusionHandles[iSplitScreenSlot].Element(i).iLastFrameRendered == iMatchFrame )
-		{
-			iResult += pRenderContext->OcclusionQuery_GetNumPixelsRendered( pData->occlusionHandles[iSplitScreenSlot].Element(i).hOcclusionHandle );
-		}
-	}
-
-	return iResult;
-}
-
-int COcclusionQuerySet::QueryNumPixelsRenderedForAllViewsLastFrame( void )
-{
-	return QueryNumPixelsRenderedForAllViewsLastFrame( GET_ACTIVE_SPLITSCREEN_SLOT() );
-}
-
-
-int COcclusionQuerySet::GetLastFrameDrawn( int iViewID, int iSplitScreenSlot )
-{
-	OcclusionQueryHiddenData_t *pData = (OcclusionQueryHiddenData_t *)m_pManagedData;
-
-	int iIndex = FindQueryHandlePairIndex( pData, iViewID, iSplitScreenSlot );
-	if( iIndex != pData->occlusionHandles[iSplitScreenSlot].InvalidIndex() )
-	{
-		return pData->occlusionHandles[iSplitScreenSlot].Element(iIndex).iLastFrameRendered;
-	}
-
-	return -1;
-}
-
-int COcclusionQuerySet::GetLastFrameDrawn( void )
-{
-	return GetLastFrameDrawn( CurrentViewID(), GET_ACTIVE_SPLITSCREEN_SLOT() );
-}
-
-
 
 CON_COMMAND( pixelvis_debug, "Dump debug info" )
 {

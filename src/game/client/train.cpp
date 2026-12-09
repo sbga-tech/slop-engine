@@ -14,9 +14,9 @@
 #include "hudelement.h"
 #include "hud_macros.h"
 #include "iclientmode.h"
-#include <vgui_controls/Controls.h>
-#include <vgui_controls/Panel.h>
-#include <vgui/ISurface.h>
+#include <vgui_controls/controls.h>
+#include <vgui_controls/panel.h>
+#include <vgui/isurface.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -27,15 +27,13 @@ class CHudTrain: public CHudElement, public vgui::Panel
 {
 	DECLARE_CLASS_SIMPLE( CHudTrain, vgui::Panel );
 public:
-	explicit CHudTrain( const char *pElementName );
+	CHudTrain( const char *pElementName );
 	void Init( void );
 	void VidInit( void );
 	bool ShouldDraw( void );
 	virtual void	ApplySchemeSettings( vgui::IScheme *scheme );
 	virtual void	Paint( void );
-	bool MsgFunc_Train(const CCSUsrMsg_Train &msg);
-
-	CUserMessageBinder m_UMCMsgTrain;
+	void MsgFunc_Train(bf_read &msg);
 
 private:
 	int m_iPos;
@@ -108,9 +106,8 @@ void CHudTrain::Paint()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-bool CHudTrain::MsgFunc_Train( const CCSUsrMsg_Train &msg )
+void CHudTrain::MsgFunc_Train( bf_read &msg )
 {
 	// update Train data
-	m_iPos = msg.train();
-	return true;
+	m_iPos = msg.ReadByte();
 }

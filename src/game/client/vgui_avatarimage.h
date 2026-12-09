@@ -10,27 +10,25 @@
 #pragma once
 #endif
 
-#include <vgui_controls/Image.h>
-#include <vgui_controls/ImagePanel.h>
+#include <vgui_controls/image.h>
+#include <vgui_controls/imagepanel.h>
 #include "steam/steam_api.h"
 #include "c_baseplayer.h"
 
-// size of the friend background frame (see texture ico_friend_indicator_avatar)
-#define FRIEND_ICON_SIZE_X	(55)	
-#define FRIEND_ICON_SIZE_Y	(34)
+// Avatar images, and avatar images with friends, don't scale with resolution.
+#define AVATAR_INDENT_X			(22)
+#define AVATAR_INDENT_Y			(1)
+#define AVATAR_POSTDENT_X		(1)
+#define AVATAR_POSTDENT_Y		(1)
 
-// offset of avatar within the friend icon
-#define FRIEND_ICON_AVATAR_INDENT_X	(22)
-#define FRIEND_ICON_AVATAR_INDENT_Y	(1)
-
-// size of the standard avatar icon (unless override by SetAvatarSize)
-#define DEFAULT_AVATAR_SIZE		(32)
-
+//-----------------------------------------------------------------------------
+// Purpose: avatar sizes, formerly used in ISteamFriends, but now only used in game code
+//-----------------------------------------------------------------------------
 enum EAvatarSize
 {
-	eAvatarSmall,
-	eAvatarMedium,
-	eAvatarLarge
+	k_EAvatarSize32x32 = 0,
+	k_EAvatarSize64x64 = 1,
+	k_EAvatarSize184x184 = 2,
 };
 
 //-----------------------------------------------------------------------------
@@ -42,7 +40,7 @@ public:
 	CAvatarImage( void );
 
 	// Call this to set the steam ID associated with the avatar
-	bool SetAvatarSteamID( CSteamID steamIDUser, EAvatarSize avatarSize = eAvatarSmall );
+	bool SetAvatarSteamID( CSteamID steamIDUser );
 	void UpdateFriendStatus( void );
 	void ClearAvatarSteamID( void );
 
@@ -60,8 +58,8 @@ public:
 	// Gets the size of the content
 	virtual void GetContentSize(int &wide, int &tall)
 	{
-		wide = m_wide;
-		tall = m_tall;
+		wide = m_nWide;
+		tall = m_nTall;
 	}
 
 	// Get the size the image will actually draw in (usually defaults to the content size)
@@ -71,108 +69,79 @@ public:
 	}
 
 	// Sets the size of the image
-	virtual void SetSize(int wide, int tall);
+	virtual void SetSize(int wide, int tall)	
+	{ 
+		m_nWide = wide; 
+		m_nTall = tall; 
 
-	void SetAvatarSize(int wide, int tall);
-
-	// Set the draw color
-	virtual void SetColor(Color col)
-	{
-		m_Color = col;
+		m_iAvatarSize = tall;
 	}
 
-	bool	IsValid() { return m_bValid; }
+	void SetAvatarDrawSize( int size )	
+	{
+		m_iAvatarSize = size;
+	}
 
-	int		GetWide() { return m_wide; }
-	int		GetTall() { return m_tall; }
-	int		GetAvatarWide() { return m_avatarWide; }
-	int		GetAvatarTall() { return m_avatarTall; }
+	// Set the draw color 
+	virtual void SetColor(Color col)			
+	{ 
+		m_Color = col; 
+	}
 
-	// [tj] simple setter for drawing friend icon
-	void	SetDrawFriend(bool drawFriend) { m_bDrawFriend = drawFriend; }
+	void SetAvatarSize( EAvatarSize size )
+	{
+		m_SourceArtSize = size;
+	}
 
-	// [pmf] specify the default (fallback) image
-	void 	SetDefaultImage(vgui::IImage* pImage) { m_pDefaultImage = pImage; }
+	bool IsValid( void ) { return m_bValid; }
 
-	virtual bool Evict( void ) { return false; }
-	virtual int GetNumFrames( void ) { return 0; }
+	virtual bool Evict() { return false; }
+	virtual int GetNumFrames() { return 0; }
 	virtual void SetFrame( int nFrame ) {}
-	virtual vgui::HTexture GetID( void ) { return m_iTextureID; }
-	virtual void SetRotation( int iRotation ) {}
+	virtual vgui::HTexture GetID() { return m_iTextureID; }
+	virtual void SetRotation( int iRotation ) { return; }
+	int		GetWide( void ) { return m_nWide; }
 
 protected:
 	void InitFromRGBA( const byte *rgba, int width, int height );
 
 private:
-	void LoadAvatarImage();
-
+	CSteamID m_steamIDUser;
 	Color m_Color;
 	int m_iTextureID;
-	int m_nX, m_nY;
-	int m_wide, m_tall;
-	int	m_avatarWide, m_avatarTall;
+	int m_nWide, m_nTall;
 	bool m_bValid;
 	bool m_bFriend;
-	bool m_bLoadPending;
-	float m_fNextLoadTime;	// used to throttle load attempts
-
-	EAvatarSize m_AvatarSize;
 	CHudTexture *m_pFriendIcon;
+	float m_flFriendIconSizeRatio;
+	int	 m_iAvatarSize;
 	CSteamID	m_SteamID;
-
-	// [tj] Whether or not we should draw the friend icon
-	bool m_bDrawFriend;
-
-	// [pmf] image to use as a fallback when get from steam fails (or not called)
-	vgui::IImage* m_pDefaultImage;
+	EAvatarSize m_SourceArtSize;
+	int m_nX;
+	int m_nY;
 };
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-class CAvatarImagePanel : public vgui::Panel
+class CAvatarImagePanel : public vgui::ImagePanel
 {
 public:
-	DECLARE_CLASS_SIMPLE( CAvatarImagePanel, vgui::Panel );
+	DECLARE_CLASS_SIMPLE( CAvatarImagePanel, vgui::ImagePanel );
 
 	CAvatarImagePanel( vgui::Panel *parent, const char *name );
 
-	// reset the image to its default value, clearing any info retrieved from Steam
-	void ClearAvatar();
-
 	// Set the player that this Avatar should display for
-	void SetPlayer( C_BasePlayer *pPlayer, EAvatarSize avatarSize = eAvatarSmall );
-	void SetPlayerByIndex( int entityIndex, EAvatarSize avatarSize = eAvatarSmall );
-	void SetPlayerBySteamID( CSteamID steamIDForPlayer, EAvatarSize avatarSize );
+	void SetPlayer( C_BasePlayer *pPlayer );
+	void SetPlayerByIndex( int iIndex );
+	void SetPlayerByFriendsID( uint32 friendsID );
 
-	// sets whether or not the image should scale to fit the size of the ImagePanel (defaults to false)
-	void SetShouldScaleImage( bool bScaleImage );
-
-	// sets whether to automatically draw the friend icon behind the avatar for Steam friends
-	void SetShouldDrawFriendIcon( bool bDrawFriend );
-
-	// specify the size of the avatar portion of the image (the actual image may be larger than this
-	// when it incorporates the friend icon)
-	void SetAvatarSize( int width, int height);
-
-	// specify a fallback image to use
-	void SetDefaultAvatar(vgui::IImage* pDefaultAvatar);
-
-	virtual void OnSizeChanged(int newWide, int newTall);
 
 	virtual void PaintBackground( void );
-	bool	IsValid() { return ( m_pImage && m_pImage->IsValid() ); }
+	bool	IsValid( void ) { return (GetImage() && ((CAvatarImage*)GetImage())->IsValid()); }
 
 protected:
 	CPanelAnimationVar( Color, m_clrOutline, "color_outline", "Black" );
-	virtual void ApplySettings(KeyValues *inResourceData);
-
-	void UpdateSize();
-
-private:
-	CAvatarImage *m_pImage;
-	bool m_bScaleImage;
-	bool m_bSizeDirty;
 };
 
 #endif // VGUI_AVATARIMAGE_H

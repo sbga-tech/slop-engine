@@ -45,6 +45,7 @@ namespace OptimizedModel { struct FileHeader_t; }
 class IPooledVBAllocator;
 struct MeshInstanceData_t;
 struct ShaderStencilState_t;
+struct InfectedWoundRenderData_t;
 
 
 // undone: what's the standard for function type naming?
@@ -258,6 +259,9 @@ struct StudioShadowArrayInstanceData_t
 	matrix3x4a_t *m_pPoseToWorld;
 	float *m_pFlexWeights;
 	float *m_pDelayedFlexWeights;
+	// L4D2's per-instance infected cutout packet. Our DX12 infected shaders take the same fields from the
+	// $terrorwound*/$ellipsoid* material parameters, which studiorender writes per instance (studio_surface.cpp).
+	InfectedWoundRenderData_t *m_pWoundRenderData;
 };
 
 struct StudioArrayInstanceData_t : public StudioShadowArrayInstanceData_t 

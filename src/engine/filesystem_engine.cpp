@@ -18,6 +18,7 @@
 #include "filesystem_init.h"
 #include "keyvalues.h"
 #include "host.h"
+#include "cdll_engine_int.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -456,6 +457,14 @@ void FileSystem_UpdateAddonSearchPaths( IFileSystem *pFileSystem )
 
 		pAddonList->deleteThis();
 	}
+
+#ifndef DEDICATED
+	// Let the client reload its particle definitions
+	if ( g_ClientDLL )
+	{
+		g_ClientDLL->ReloadClientParticleDefinitions();
+	}
+#endif
 
 	modelloader->Studio_ReloadModels( IModelLoader::RELOAD_EVERYTHING );
 	materials->UncacheAllMaterials();

@@ -19,7 +19,6 @@ struct model_t;
 #include "mempool.h"
 #include "utllinkedlist.h"
 
-extern color24 white24;
 #if defined( CSTRIKE_DLL ) || defined( SDK_DLL )
 enum
 {
@@ -48,8 +47,6 @@ public:
 	virtual void				Update( void ) = 0;
 	virtual void				Clear( void ) = 0;
 
-	virtual C_LocalTempEntity	*FindTempEntByID( int nID, int nSubID ) = 0;
-
 	virtual void				BloodSprite( const Vector &org, int r, int g, int b, int a, int modelIndex, int modelIndex2, float size ) = 0;
 	virtual void				RicochetSprite( const Vector &pos, model_t *pmodel, float duration, float scale ) = 0;
 	virtual void				MuzzleFlash( int type, ClientEntityHandle_t hEntity, int attachmentIndex, bool firstPerson ) = 0;
@@ -69,7 +66,7 @@ public:
 	virtual void				Sprite_Trail( const Vector &vecStart, const Vector &vecEnd, int modelIndex, int nCount, float flLife, float flSize, float flAmplitude, int nRenderamt, float flSpeed ) = 0;
 	virtual void				RocketFlare( const Vector& pos ) = 0;	
 	virtual void				PlaySound ( C_LocalTempEntity *pTemp, float damp ) = 0;
-	virtual void				PhysicsProp( int modelindex, int skin, const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects = 0, color24 renderColor = white24 ) = 0;
+	virtual void				PhysicsProp( int modelindex, int skin, const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects = 0, int r = 255, int g = 255, int b = 255 ) = 0;
 	virtual C_LocalTempEntity	*ClientProjectile( const Vector& vecOrigin, const Vector& vecVelocity, const Vector& vecAccel, int modelindex, int lifetime, CBaseEntity *pOwner, const char *pszImpactEffect = NULL, const char *pszParticleEffect = NULL ) = 0;
 };
 
@@ -95,8 +92,6 @@ public:
 	virtual void			Update( void );
 	virtual void			Clear( void );
 
-	virtual C_LocalTempEntity	*FindTempEntByID( int nID, int nSubID );
-
 	// Legacy temp entities still supported
 	virtual void			BloodSprite( const Vector &org, int r, int g, int b, int a, int modelIndex, int modelIndex2, float size );
 	virtual void			RicochetSprite( const Vector &pos, model_t *pmodel, float duration, float scale );
@@ -120,17 +115,18 @@ public:
 	virtual void			PlaySound ( C_LocalTempEntity *pTemp, float damp );
 	virtual C_LocalTempEntity		*SpawnTempModel( model_t *pModel, const Vector &vecOrigin, const QAngle &vecAngles, const Vector &vecVelocity, float flLifeTime, int iFlags );
 	void					RocketFlare( const Vector& pos );
-	void					PhysicsProp( int modelindex, int skin, const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects = 0, color24 renderColor = white24 );
+	void					PhysicsProp( int modelindex, int skin, const Vector& pos, const QAngle &angles, const Vector& vel, int flags, int effects = 0, int r = 255, int g = 255, int b = 255 );
 	C_LocalTempEntity		*ClientProjectile( const Vector& vecOrigin, const Vector& vecVelocity, const Vector& vecAcceleration, int modelindex, int lifetime, CBaseEntity *pOwner, const char *pszImpactEffect = NULL, const char *pszParticleEffect = NULL );
 
 // Data
+private:
 	enum
 	{ 
 		MAX_TEMP_ENTITIES = 500,
 		MAX_TEMP_ENTITY_SPRITES = 200,
 		MAX_TEMP_ENTITY_STUDIOMODEL = 50,
 	};
-private:
+
 	// Global temp entity pool
 	CClassMemoryPool< C_LocalTempEntity >	m_TempEntsPool;
 	CUtlLinkedList< C_LocalTempEntity *, unsigned short >	m_TempEnts;

@@ -74,6 +74,7 @@ private:
 
 	bool m_bSpotlightOn;
 	bool m_bHasDynamicLight;
+	bool m_bNoFog;
 
 	float m_flSpotlightMaxLength;
 	float m_flSpotlightGoalWidth;
@@ -81,7 +82,7 @@ private:
 
 	Vector	m_vSpotlightTargetPos;
 	Vector	m_vSpotlightCurrentPos;
-	Vector	m_vSpotlightDir;
+	QAngle	m_vSpotlightAngles;
 
 	CHandle<C_Beam>	m_hSpotlight;
 	
@@ -95,10 +96,13 @@ private:
 	CSpotlightTraceCacheEntry *m_pCache;
 };
 
+LINK_ENTITY_TO_CLASS( beam_spotlight, C_BeamSpotLight );
+
 IMPLEMENT_CLIENTCLASS_DT( C_BeamSpotLight, DT_BeamSpotlight, CBeamSpotlight )
 	RecvPropInt(   RECVINFO(m_nHaloIndex) ),
 	RecvPropBool(  RECVINFO(m_bSpotlightOn) ),
 	RecvPropBool(  RECVINFO(m_bHasDynamicLight) ),
+	RecvPropBool(  RECVINFO(m_bNoFog) ),
 	RecvPropFloat( RECVINFO(m_flSpotlightMaxLength) ),
 	RecvPropFloat( RECVINFO(m_flSpotlightGoalWidth) ),
 	RecvPropFloat( RECVINFO(m_flHDRColorScale) ),
@@ -106,20 +110,17 @@ IMPLEMENT_CLIENTCLASS_DT( C_BeamSpotLight, DT_BeamSpotlight, CBeamSpotlight )
 	RecvPropFloat( RECVINFO(m_flRotationSpeed) ),
 END_RECV_TABLE()
 
-
-LINK_ENTITY_TO_CLASS( beam_spotlight, C_BeamSpotLight );
-
 //-----------------------------------------------------------------------------
 C_BeamSpotLight::C_BeamSpotLight()
 : m_vSpotlightTargetPos( vec3_origin )
 , m_vSpotlightCurrentPos( vec3_origin )
-, m_vSpotlightDir( vec3_origin )
 , m_flSpotlightCurLength( 0.0f )
 , m_flLightScale( 100.0f )
 , m_pDynamicLight( NULL )
 , m_lastTime( 0.0f )
 , m_pCache(NULL)
 {
+	m_vSpotlightAngles.Init();
 }
 
 C_BeamSpotLight::~C_BeamSpotLight()
@@ -170,16 +171,14 @@ void C_BeamSpotLight::ClientThink( void )
 	// update rotation
 	if ( m_flRotationSpeed != 0.0f )
 	{
-		QAngle angles = GetAbsAngles();
-		angles[m_nRotationAxis] += m_flRotationSpeed * dt;
-		angles[m_nRotationAxis] = anglemod(angles[m_nRotationAxis]);
+		m_vSpotlightAngles[m_nRotationAxis] += m_flRotationSpeed * dt;
+		m_vSpotlightAngles[m_nRotationAxis] = anglemod(m_vSpotlightAngles[m_nRotationAxis]);
 		if ( !m_pCache )
 		{
 			m_pCache = new CSpotlightTraceCacheEntry[NUM_CACHE_ENTRIES];
 		}
-
-		SetAbsAngles( angles );
 	}
+
 	m_vSpotlightCurrentPos = SpotlightCurrentPos();
 
 	Assert( m_hSpotlight );
@@ -235,7 +234,15 @@ void C_BeamSpotLight::SpotlightCreate(void)
 
 	{
 		//C_Beam *beam = CBeam::BeamCreate( "sprites/spotlight.vmt", m_flSpotlightGoalWidth );
-		C_Beam *beam = C_Beam::BeamCreate( "sprites/glow_test02.vmt", m_flSpotlightGoalWidth );
+		C_Beam *beam;
+		if ( m_bNoFog )
+		{
+			beam = C_Beam::BeamCreate( "sprites/glow_test02_nofog.vmt", m_flSpotlightGoalWidth );
+		}
+		else
+		{
+			beam = C_Beam::BeamCreate( "sprites/glow_test02.vmt", m_flSpotlightGoalWidth );
+		}
 		// Beam only exists client side
 		ClientEntityList().AddNonNetworkableEntity( beam );
 		m_hSpotlight = beam;
@@ -243,7 +250,7 @@ void C_BeamSpotLight::SpotlightCreate(void)
 
 	// Set the temporary spawnflag on the beam so it doesn't save (we'll recreate it on restore)
 	m_hSpotlight->SetHDRColorScale( m_flHDRColorScale );
-	const color24 c = GetRenderColor();
+	color24 c = GetRenderColor();
 	m_hSpotlight->SetColor( c.r, c.g, c.b ); 
 	m_hSpotlight->SetHaloTexture(m_nHaloIndex);
 	m_hSpotlight->SetHaloScale(60);
@@ -251,6 +258,8 @@ void C_BeamSpotLight::SpotlightCreate(void)
 	m_hSpotlight->SetBeamFlags( (FBEAM_SHADEOUT|FBEAM_NOTILE) );
 	m_hSpotlight->SetBrightness( 64 );
 	m_hSpotlight->SetNoise( 0 );
+	m_hSpotlight->SetCPULevels( GetMinCPULevel(), GetMaxCPULevel() );
+	m_hSpotlight->SetGPULevels( GetMinGPULevel(), GetMaxGPULevel() );
 
 	m_hSpotlight->PointsInit( GetAbsOrigin(), m_vSpotlightTargetPos );
 }
@@ -260,7 +269,7 @@ void C_BeamSpotLight::SpotlightDestroy(void)
 {
 	if ( m_hSpotlight )
 	{
-		UTIL_Remove( m_hSpotlight );
+		UTIL_Remove( m_hSpotlight.Get() );
 		m_hSpotlight.Term();
 	}
 }
@@ -268,23 +277,41 @@ void C_BeamSpotLight::SpotlightDestroy(void)
 //------------------------------------------------------------------------------
 Vector C_BeamSpotLight::SpotlightCurrentPos(void)
 {
-	QAngle angles = GetAbsAngles();
-	GetVectors( &m_vSpotlightDir, NULL, NULL );
 	Vector position = GetAbsOrigin();
+	QAngle angles = GetAbsAngles();
+	matrix3x4_t absAnglesMatrix;
+	AngleMatrix( angles, absAnglesMatrix );
+
+	matrix3x4_t spotlightAnglesMatrix;
+	AngleMatrix( m_vSpotlightAngles, spotlightAnglesMatrix );
+
+	// Concat the rotations
+	matrix3x4_t anglesMat;
+	ConcatTransforms( spotlightAnglesMatrix, absAnglesMatrix, anglesMat );
+
+	Vector targetPos;
+
 	int cacheIndex = -1;
 	if ( m_pCache )
 	{
-		cacheIndex = int( angles[m_nRotationAxis] * float(NUM_CACHE_ENTRIES) * (1.0f / 360.0f)) & (NUM_CACHE_ENTRIES - 1);
+		cacheIndex = int( m_vSpotlightAngles[m_nRotationAxis] * float(NUM_CACHE_ENTRIES) * (1.0f / 360.0f)) & (NUM_CACHE_ENTRIES - 1);
 		if ( m_pCache[cacheIndex].IsValidFor(GetAbsOrigin()) )
 		{
-			return position + m_vSpotlightDir * m_pCache[cacheIndex].m_radius;
+			Vector vecSpotLightLine( m_pCache[cacheIndex].m_radius, 0.0f, 0.0f );
+			VectorRotate( vecSpotLightLine, anglesMat, targetPos );
+			return targetPos + position;
 		}
 	}
 
+	Vector vecSpotLightLine( m_flSpotlightMaxLength * 2, 0.0f, 0.0f );
+	VectorRotate( vecSpotLightLine, anglesMat, targetPos );
+
+	// And move the line to its final position
+	targetPos += position;
 
 	//	Get beam end point.  Only collide with solid objects, not npcs
 	trace_t tr;
-	UTIL_TraceLine( position, position + (m_vSpotlightDir * 2 * m_flSpotlightMaxLength), MASK_SOLID_BRUSHONLY, this, COLLISION_GROUP_NONE, &tr );
+	UTIL_TraceLine( position, targetPos, MASK_SOLID_BRUSHONLY, this, COLLISION_GROUP_NONE, &tr );
 	if ( cacheIndex >= 0 )
 	{
 		m_pCache[cacheIndex].Cache(position, tr);
@@ -327,7 +354,7 @@ void C_BeamSpotLight::ComputeRenderInfo()
 
 		if ( m_flLightScale > 0 ) 
 		{
-			const color24 c = GetRenderColor();
+			color24 c = GetRenderColor();
 			float a = GetRenderAlpha() / 255.0f;
 			ColorRGBExp32 color;
 			color.r	= c.r * a;

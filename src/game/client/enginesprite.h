@@ -53,6 +53,7 @@ public:
 	bool IsAVI();
 	bool IsBIK();
 	void GetTexCoordRange( float *pMinU, float *pMinV, float *pMaxU, float *pMaxV );
+	bool IsValid() { return m_bIsValid; }
 
 private:
 	AVIMaterial_t m_hAVIMaterial;
@@ -64,6 +65,7 @@ private:
 	int m_orientation;
 	float m_hudSpriteColor[3];
 	float up, down, left, right;
+	bool m_bIsValid;
 };
 
 #endif // ENGINESPRITE_H

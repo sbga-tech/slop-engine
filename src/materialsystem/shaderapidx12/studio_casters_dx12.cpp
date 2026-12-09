@@ -358,8 +358,7 @@ void CShaderAPIDX12::BeginCasterDepth( ITexture *clipMap, int chartX, int chartY
 		if ( !storage )
 			Error( "Shadow caster render-data pool exhausted\n" );
 		auto *command = new ( storage ) ClipCommand( *this, clipMap, chartX, chartY, bias );
-		queue->QueueFunctor( command );
-		command->Release();
+		queue->QueueFunctor( command ); // the queue takes over the reference, the replay releases it
 		context->UnlockRenderData( storage );
 	}
 	else
@@ -483,8 +482,7 @@ void CShaderAPIDX12::SubmitCasterControl( CasterControl op, uint64 key, int fram
 		if ( !storage )
 			Error( "Shadow caster render-data pool exhausted\n" );
 		auto *command = new ( storage ) Command( *this, op, key, frame );
-		queue->QueueFunctor( command );
-		command->Release();
+		queue->QueueFunctor( command ); // the queue takes over the reference, the replay releases it
 		context->UnlockRenderData( storage );
 	}
 	else

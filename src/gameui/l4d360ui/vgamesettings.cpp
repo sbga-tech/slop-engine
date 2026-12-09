@@ -994,8 +994,8 @@ void GameSettings::OnCommand(const char *command)
 		// We store the spot light campaign data as an achievement. This let's us get strings from steam easily.
 		// All we have to do to change a spot light campaign is change the achievement name and desc
 #if !defined( _X360 )
-		const char *pszDisplayTitle = steamapicontext->SteamUserStats()->GetAchievementDisplayAttribute( "SPOT_LIGHT_NAME", "name" );
-		const char *pszDetails = steamapicontext->SteamUserStats()->GetAchievementDisplayAttribute( "SPOT_LIGHT_NAME", "desc" );
+		const char *pszDisplayTitle = SteamUserStats()->GetAchievementDisplayAttribute( "SPOT_LIGHT_NAME", "name" );
+		const char *pszDetails = SteamUserStats()->GetAchievementDisplayAttribute( "SPOT_LIGHT_NAME", "desc" );
 		CSplitString AuthorWebVersionFileName( pszDetails, ";" );
 
 		if ( AuthorWebVersionFileName.Count() == 4 )
@@ -1097,7 +1097,7 @@ void GameSettings::OnCommand(const char *command)
 		Q_snprintf( chBuffer, sizeof( chBuffer ), "%s", szServerTypeValue );
 		for ( char *pszUpper = chBuffer; *pszUpper; ++ pszUpper )
 		{
-			if ( isupper( *pszUpper ) )
+			if ( V_isupper( *pszUpper ) )
 				*pszUpper = tolower( *pszUpper );
 		}
 
@@ -1231,8 +1231,8 @@ void GameSettings::OnMissionSelected( char const *szMissionItem, bool bConfirmat
 			{
 				// We store the spot light campaign data as an achievement. This let's us get strings from steam easily.
 				// All we have to do to change a spot light campaign is change the achievement name and desc
-				const char *pszDisplayTitle = steamapicontext->SteamUserStats()->GetAchievementDisplayAttribute( "SPOT_LIGHT_NAME", "name" );
-				const char *pszDetails = steamapicontext->SteamUserStats()->GetAchievementDisplayAttribute( "SPOT_LIGHT_NAME", "desc" );
+				const char *pszDisplayTitle = SteamUserStats()->GetAchievementDisplayAttribute( "SPOT_LIGHT_NAME", "name" );
+				const char *pszDetails = SteamUserStats()->GetAchievementDisplayAttribute( "SPOT_LIGHT_NAME", "desc" );
 				CSplitString AuthorWebVersionFileName( pszDetails, ";" );
 
 				if ( AuthorWebVersionFileName.Count() == 4 )
@@ -1669,7 +1669,7 @@ void GameSettings::OnNotifyChildFocus( vgui::Panel* child )
 				{
 					// We store the spot light campaign data as an achievement. This let's us get strings from steam easily.
 					// All we have to do to change a spot light campaign is change the achievement name and desc
-					const char *pszDetails = steamapicontext->SteamUserStats()->GetAchievementDisplayAttribute( "SPOT_LIGHT_NAME", "desc" );
+					const char *pszDetails = SteamUserStats()->GetAchievementDisplayAttribute( "SPOT_LIGHT_NAME", "desc" );
 					CSplitString AuthorWebVersionFileName( pszDetails, ";" );
 
 					if ( AuthorWebVersionFileName.Count() == 4 )

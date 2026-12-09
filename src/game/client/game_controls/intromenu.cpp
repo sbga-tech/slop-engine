@@ -8,9 +8,9 @@
 #include "intromenu.h"
 #include <networkstringtabledefs.h>
 #include <cdll_client_int.h>
-#include <vgui/IScheme.h>
-#include <vgui/ILocalize.h>
-#include <vgui/ISurface.h>
+#include <vgui/ischeme.h>
+#include <vgui/ilocalize.h>
+#include <vgui/isurface.h>
 #include <filesystem.h>
 #include <keyvalues.h>
 #include <convar.h>

@@ -21,6 +21,11 @@
 #include "iviewrender.h"
 #include "view_shared.h"
 #include "viewrender.h"
+#include "shadowmaps_dx12.h"
+
+#ifdef PORTAL
+	#include "prop_portal_shared.h"
+#endif
 
 ConVar r_DrawBeams( "r_DrawBeams", "1", FCVAR_CHEAT, "0=Off, 1=Normal, 2=Wireframe" );
 
@@ -47,6 +52,7 @@ bool BeamCreationAllowed( void )
 	return g_BeamCreationAllowed;
 }
 
+extern IViewEffects *vieweffects;
 
 //-----------------------------------------------------------------------------
 // Purpose: Implements beam rendering apis
@@ -114,7 +120,7 @@ public:
 
 private:
 	void					FreeDeadTrails( BeamTrail_t **trail );
-	void					UpdateBeam( Beam_t *pbeam, float frametime, C_Beam *pcbeam = NULL );
+	void					UpdateBeam( Beam_t *pbeam, float frametime );
 	void					DrawBeamWithHalo( Beam_t* pbeam,int frame,int rendermode,float *color, float *srcColor, const model_t *sprite,const model_t *halosprite, float flHDRColorScale );
 	void					DrawBeamFollow( const model_t* pSprite, Beam_t *pbeam, int frame, int rendermode, float frametime, const float* color, float flHDRColorScale = 1.0f );
 	void					DrawLaser( Beam_t* pBeam, int frame, int rendermode, float* color, model_t const* sprite, model_t const* halosprite, float flHDRColorScale = 1.0f );
@@ -123,9 +129,6 @@ private:
 	bool					RecomputeBeamEndpoints( Beam_t *pbeam );
 
 	int						CullBeam( const Vector &start, const Vector &end, int pvsOnly );
-
-	// special case clipping to geometry behavior
-	void					ClipBeam( C_Beam *pcbeam, Beam_t *pbeamt );
 
 	// Creation
 	Beam_t					*CreateGenericBeam( BeamInfo_t &beamInfo );
@@ -213,7 +216,8 @@ bool ComputeBeamEntPosition( C_BaseEntity *pEnt, int nAttachment, bool bInterpre
 
 	if ( !bInterpretAttachmentIndexAsHitboxIndex )
 	{
-		if ( pEnt->GetAttachment( nAttachment, pt ) )
+		QAngle angles;
+		if ( pEnt->GetAttachment( nAttachment, pt, angles ) )
 			return true;
 	}
 	else
@@ -272,6 +276,11 @@ bool ComputeBeamEntPosition( C_BaseEntity *pEnt, int nAttachment, bool bInterpre
 
 Beam_t::Beam_t()
 {
+#ifdef PORTAL
+	m_bDrawInMainRender = true;
+	m_bDrawInPortalRender = true;
+#endif
+
 	Reset();
 }
 
@@ -410,6 +419,14 @@ extern ConVar r_drawviewmodel;
 
 int Beam_t::DrawModel( int flags, const RenderableInstance_t &instance )
 {
+#ifdef PORTAL
+	if ( ( !g_pPortalRender->IsRenderingPortal() && !m_bDrawInMainRender ) || 
+		( g_pPortalRender->IsRenderingPortal() && !m_bDrawInPortalRender ) )
+	{
+		return 0;
+	}
+#endif //#ifdef PORTAL
+
 	// Tracker 16432:  If rendering a savegame screenshot don't draw beams 
 	//   who have viewmodels as their attached entity
 	if ( g_bRenderingScreenshot || !r_drawviewmodel.GetBool() )
@@ -677,7 +694,7 @@ void CViewRenderBeams::SetupBeam( Beam_t *pBeam, const BeamInfo_t &beamInfo )
 	pBeam->brightness		= beamInfo.m_flBrightness;
 	pBeam->speed			= beamInfo.m_flSpeed;
 	pBeam->life				= beamInfo.m_flLife;
-	pBeam->flags			= beamInfo.m_nFlags;
+	pBeam->flags			= 0;
 
 	VectorCopy( beamInfo.m_vecStart, pBeam->attachment[0] );
 	VectorCopy( beamInfo.m_vecEnd, pBeam->attachment[1] );
@@ -1428,7 +1445,7 @@ void CViewRenderBeams::FreeDeadTrails( BeamTrail_t **trail )
 //-----------------------------------------------------------------------------
 // Updates beam state
 //-----------------------------------------------------------------------------
-void CViewRenderBeams::UpdateBeam( Beam_t *pbeam, float frametime, C_Beam *pcbeam )
+void CViewRenderBeams::UpdateBeam( Beam_t *pbeam, float frametime )
 {
 	if ( pbeam->modelIndex < 0 )
 	{
@@ -1480,12 +1497,6 @@ void CViewRenderBeams::UpdateBeam( Beam_t *pbeam, float frametime, C_Beam *pcbea
 		// Makes sure attachment[0] + attachment[1] are valid
 		if (!RecomputeBeamEndpoints( pbeam ))
 			return;
-
-		// clip if requested
-		if ( pcbeam && pcbeam->GetClipStyle() != CBeam::kNOCLIP )
-		{
-			ClipBeam( pcbeam, pbeam );
-		}
 
 		// Compute segments from the new endpoints
 		VectorSubtract( pbeam->attachment[1], pbeam->attachment[0], pbeam->delta );
@@ -1771,7 +1782,7 @@ void CViewRenderBeams::DrawBeamWithHalo(	Beam_t*			pbeam,
 
 	distToLine = ( CurrentViewOrigin() - out ).Length();
 
-	float scaleColor[3];
+	float scaleColor[4];
 	float dotScale = 1.0f;
 	
 	// Use beam width
@@ -1786,6 +1797,7 @@ void CViewRenderBeams::DrawBeamWithHalo(	Beam_t*			pbeam,
 	scaleColor[0] = color[0] * dotScale;
 	scaleColor[1] = color[1] * dotScale;
 	scaleColor[2] = color[2] * dotScale;
+	scaleColor[3] = color[3] * dotScale;
 
 	if( pbeam->flags & FBEAM_HALOBEAM )
 	{
@@ -1820,7 +1832,7 @@ void CViewRenderBeams::DrawBeamWithHalo(	Beam_t*			pbeam,
 		colorFade = clamp( colorFade, 0, 1 );
 
 		float haloColor[3];
-		VectorScale( color, colorFade * haloFractionVisible, haloColor );
+		VectorScale( srcColor, colorFade * haloFractionVisible, haloColor );
 
 		BeamDrawHalo( halosprite, frame, kRenderGlow, vSource, haloScale, haloColor, flHDRColorScale );
 	}
@@ -1967,18 +1979,16 @@ void CViewRenderBeams::DrawBeam( Beam_t *pbeam )
 		break;
 
 	case TE_BEAMPOINTS:
+		if (halosprite)
+		{	
+			DrawBeamWithHalo( pbeam, frame, rendermode, color, srcColor, sprite, halosprite, pbeam->m_flHDRColorScale );
+		}
+		else
 		{
-			if (halosprite)
-			{	
-				DrawBeamWithHalo( pbeam, frame, rendermode, color, srcColor, sprite, halosprite, pbeam->m_flHDRColorScale );
-			}
-			else
-			{
-				DrawSegs( NOISE_DIVISIONS, pbeam->rgNoise, sprite, frame, rendermode, 
-					pbeam->attachment[0], pbeam->delta, pbeam->width, pbeam->endWidth, 
-					pbeam->amplitude, pbeam->freq, pbeam->speed, pbeam->segments, 
-					pbeam->flags, color, pbeam->fadeLength, pbeam->m_flHDRColorScale );
-			}
+			DrawSegs( NOISE_DIVISIONS, pbeam->rgNoise, sprite, frame, rendermode, 
+				pbeam->attachment[0], pbeam->delta, pbeam->width, pbeam->endWidth, 
+				pbeam->amplitude, pbeam->freq, pbeam->speed, pbeam->segments, 
+				pbeam->flags, color, pbeam->fadeLength, pbeam->m_flHDRColorScale );
 		}
 		break;
 
@@ -2080,63 +2090,18 @@ bool CViewRenderBeams::RecomputeBeamEndpoints( Beam_t *pbeam )
 	return true;
 }
 
-#include "debugoverlay_shared.h"
-#ifdef VPROF_ENABLED
-ConVar cl_beam_test_traces( "cl_beam_test_traces", "0", FCVAR_DEVELOPMENTONLY, "Enable debug overlay on traces that determine where the client-side visible env_beam is drawn. Has no bearing on the server-side damage-causing part of the beam." );
-static inline bool BeamDebugOverlay() { return cl_beam_test_traces.GetBool(); }
-#else
-static inline bool BeamDebugOverlay() { return false; }
+#ifdef PORTAL
+	bool bBeamDrawingThroughPortal = false;
 #endif
-
-void CViewRenderBeams::ClipBeam( C_Beam * RESTRICT pcbeam, Beam_t * RESTRICT pbeam )
-{
-	// Assert( pbeam->GetClipStyle() != C_Beam::kNOCLIP );
-	int colmask = 0;
-	int colgroup = COLLISION_GROUP_NONE;
-	switch ( pcbeam->GetClipStyle() )
-	{
-	case C_Beam::kGEOCLIP:
-		colmask = CONTENTS_SOLID; // lasers go through gates and windows.
-		break;
-	case C_Beam::kMODELCLIP:
-		colmask = MASK_SOLID; 
-		break;
-	default:
-		AssertMsg1(false, "Unknown beam clipping type %d\n", pcbeam->GetClipStyle() );
-		return;
-	}
-
-	trace_t tr;
-	Vector &vstart = pbeam->attachment[0];
-	Vector &vend = pbeam->attachment[1];
-	// start the trace from a few inches ahead of the start position (in case of coplanarity)
-	// use a fast estimated normalize ( i'll push this into mathlib later )
-	Vector delta = vend - vstart;
-	delta *= 8.0f * FastRSqrtFast((delta).LengthSqr()) ;
-	if ( BeamDebugOverlay() )
-	{
-		NDebugOverlay::Line( vstart + delta, vend, 255, 255, 0, true, 0.2f );
-	}
-
-	UTIL_TraceLine( vstart + delta , vend, colmask, NULL, colgroup, &tr );
-
-	if ( tr.fraction < 1.0f )
-	{
-		// move the endpoint to wherever the trace stopped
-		// if ( test_spam.GetBool() ) Msg( "(%s) %s\n", tr.startsolid ? "x" : " ", tr.m_pEnt->GetDebugName() );
-		if ( BeamDebugOverlay() )
-			NDebugOverlay::Cross( tr.endpos, 8, 255, 255, 0, false, 0.2f );
-
-		vend = tr.endpos;
-	}
-}
 
 //-----------------------------------------------------------------------------
 // Draws a single beam
 //-----------------------------------------------------------------------------
 void CViewRenderBeams::DrawBeam( C_Beam* pbeam, const RenderableInstance_t &instance, ITraceFilter *pEntityBeamTraceFilter )
 {
-	if ( !r_DrawBeams.GetInt() )
+	// A point_spotlight fake beam paired with a shadowed volumetric light in the current main bracket is replaced
+	// by the raymarched volume; every other case (off, non-DX12, no chart, other views) draws the stock beam.
+	if ( ( pbeam->GetBeamFlags() & FBEAM_POINT_SPOTLIGHT ) && ShadowMapsDX12_ReplaceSpotlightBeam( pbeam ) )
 		return;
 
 	Beam_t beam;
@@ -2156,15 +2121,116 @@ void CViewRenderBeams::DrawBeam( C_Beam* pbeam, const RenderableInstance_t &inst
 	beamInfo.m_flEndWidth = pbeam->GetEndWidth();
 	beamInfo.m_flFadeLength = pbeam->GetFadeLength();
 	beamInfo.m_flAmplitude = pbeam->GetNoise();
-	beamInfo.m_flBrightness = instance.m_nAlpha * (pbeam->GetRenderAlpha() / 255.0f);
+	beamInfo.m_flBrightness = instance.m_nAlpha;
 	beamInfo.m_flSpeed = pbeam->GetScrollRate();
-	beamInfo.m_nFlags = pbeam->GetBeamFlags();
 
-	if ( pbeam->GetBeamFlags() & FBEAM_REVERSED )
+#ifdef PORTAL	// Beams need to recursively draw through portals
+	// Trace to see if we've intersected a portal
+	float fEndFraction;
+	Ray_t rayBeam;
+
+	bool bIsReversed = ( pbeam->GetBeamFlags() & FBEAM_REVERSED ) != 0x0;
+
+	Vector vRayStartPoint, vRayEndPoint;
+
+	vRayStartPoint = beamInfo.m_vecStart;
+	vRayEndPoint = beamInfo.m_vecEnd;
+
+	if ( beamType == BEAM_ENTPOINT || beamType == BEAM_ENTS || beamType == BEAM_LASER )
 	{
-		V_swap( beamInfo.m_vecStart, beamInfo.m_vecEnd );
-		V_swap( beamInfo.m_flWidth, beamInfo.m_flEndWidth );
+		ComputeBeamEntPosition( pbeam->m_hAttachEntity[0], pbeam->m_nAttachIndex[0], false, vRayStartPoint );
+		ComputeBeamEntPosition( pbeam->m_hAttachEntity[1], pbeam->m_nAttachIndex[1], false, vRayEndPoint );
 	}
+
+	if ( !bIsReversed )
+		rayBeam.Init( vRayStartPoint, vRayEndPoint );
+	else
+		rayBeam.Init( vRayEndPoint, vRayStartPoint );
+
+	CBaseEntity *pStartEntity = pbeam->GetStartEntityPtr();
+
+	CTraceFilterSkipClassname traceFilter( pStartEntity, "prop_energy_ball", COLLISION_GROUP_NONE );
+
+	if ( !pEntityBeamTraceFilter && pStartEntity )
+		pEntityBeamTraceFilter = pStartEntity->GetBeamTraceFilter();
+
+	CTraceFilterChain traceFilterChain( &traceFilter, pEntityBeamTraceFilter );
+
+	C_Prop_Portal *pPortal = UTIL_Portal_TraceRay_Beam( rayBeam, MASK_SHOT, &traceFilterChain, &fEndFraction );
+
+	// Get the point that we hit a portal or wall
+	Vector vEndPoint = rayBeam.m_Start + rayBeam.m_Delta * fEndFraction;
+
+	if ( pPortal )
+	{
+		// Prevent infinite recursion by lower the brightness each call
+		int iOldBrightness = pbeam->GetBrightness();
+
+		if ( iOldBrightness > 16 )
+		{
+			// Remember the old values of the beam before changing it for the next call
+			Vector vOldStart = pbeam->GetAbsStartPos();
+			Vector vOldEnd = pbeam->GetAbsEndPos();
+			//float fOldWidth = pbeam->GetEndWidth();
+			C_BaseEntity *pOldStartEntity = pbeam->GetStartEntityPtr();
+			C_BaseEntity *pOldEndEntity = pbeam->GetEndEntityPtr();
+			int iOldStartAttachement = pbeam->GetStartAttachment();
+			int iOldEndAttachement = pbeam->GetEndAttachment();
+			int iOldType = pbeam->GetType();
+
+			// Get the transformed positions of the sub beam in the other portal's space
+			Vector vTransformedStart, vTransformedEnd;
+			VMatrix matThisToLinked = pPortal->MatrixThisToLinked();
+			UTIL_Portal_PointTransform( matThisToLinked, vEndPoint, vTransformedStart );
+			UTIL_Portal_PointTransform( matThisToLinked, rayBeam.m_Start + rayBeam.m_Delta, vTransformedEnd );
+
+			// Set up the sub beam for the next call
+			pbeam->SetBrightness( iOldBrightness - 16 );
+			if ( bIsReversed )
+				pbeam->PointsInit( vTransformedEnd, vTransformedStart );
+			else
+				pbeam->PointsInit( vTransformedStart, vTransformedEnd );
+			if ( bIsReversed )
+				pbeam->SetEndWidth( pbeam->GetWidth() );
+			pbeam->SetStartEntity( pPortal->m_hLinkedPortal );
+
+			// Draw the sub beam
+			bBeamDrawingThroughPortal = true;
+			DrawBeam( pbeam, instance.m_nAlpha, pEntityBeamTraceFilter );
+			bBeamDrawingThroughPortal = true;
+
+			// Restore the original values
+			pbeam->SetBrightness( iOldBrightness );
+			pbeam->SetStartPos( vOldStart );
+			pbeam->SetEndPos( vOldEnd );
+			//if ( bIsReversed )
+			//	pbeam->SetEndWidth( fOldWidth );
+			if ( pOldStartEntity )
+				pbeam->SetStartEntity( pOldStartEntity );
+			if ( pOldEndEntity )
+				pbeam->SetEndEntity( pOldEndEntity );
+			pbeam->SetStartAttachment( iOldStartAttachement );
+			pbeam->SetEndAttachment( iOldEndAttachement );
+			pbeam->SetType( iOldType );
+
+			// Doesn't use a hallow or taper the beam because we recursed
+			beamInfo.m_nHaloIndex = 0;
+			if ( !bIsReversed )
+				beamInfo.m_flEndWidth = beamInfo.m_flWidth;
+		}
+	}
+
+	// Clip to the traced end point (portal or wall)
+	if ( bBeamDrawingThroughPortal )
+	{
+		if ( bIsReversed )
+			beamInfo.m_vecStart = vEndPoint;
+		else
+			beamInfo.m_vecEnd = vEndPoint;
+	}
+
+	bBeamDrawingThroughPortal = false;
+#endif
 
 	SetupBeam( &beam, beamInfo );
 
@@ -2264,9 +2330,7 @@ void CViewRenderBeams::DrawBeam( C_Beam* pbeam, const RenderableInstance_t &inst
 
 	beam.m_flHDRColorScale = pbeam->GetHDRColorScale();
 
-	// per-frame update
-	UpdateBeam( &beam, gpGlobals->frametime, pbeam  );
-
-	// draw!
+	// Draw it
+	UpdateBeam( &beam, gpGlobals->frametime );
 	DrawBeam( &beam );
 }

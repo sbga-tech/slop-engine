@@ -47,7 +47,7 @@ public:
 	// Remove all messages with the specified ID (passed into DrawStringForTime).
 	virtual void		RemoveStringsByID( int messageID ) = 0;
 
-	virtual void		GetStringLength( vgui::HFont pCustomFont, int *width, int *height, PRINTF_FORMAT_STRING const char *fmt, ... ) = 0;
+	virtual void		GetStringLength( vgui::HFont pCustomFont, int *width, int *height, const char *fmt, ... ) = 0;
 
 	virtual void		Clear( void ) = 0;
 };

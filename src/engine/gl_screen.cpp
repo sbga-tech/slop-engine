@@ -130,6 +130,7 @@ void SCR_BeginLoadingPlaque( const char *levelName /*= NULL*/ )
 		{
 			g_ClientDLL->CenterStringOff();
 			g_ClientDLL->HudText( NULL );
+			g_ClientDLL->OnLevelLoadingStarted();
 		}
 
 		// let everybody know we're starting loading

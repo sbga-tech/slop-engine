@@ -8,11 +8,11 @@
 #include "cbase.h"
 #include "decals.h"
 #include "materialsystem/imaterialvar.h"
-#include "IEffects.h"
+#include "ieffects.h"
 #include "fx.h"
 #include "fx_impact.h"
 #include "view.h"
-#include "engine/IStaticPropMgr.h"
+#include "engine/istaticpropmgr.h"
 #include "datacache/imdlcache.h"
 #include "debugoverlay_shared.h"
 #include "c_impact_effects.h"
@@ -21,8 +21,9 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+
+static ConVar r_impactparticles( "r_impactparticles", "1" );
 static ConVar  r_drawflecks( "r_drawflecks", "1" );
-static ConVar  r_impacts_alt_orientation ( "r_impacts_alt_orientation", "1" );
 extern ConVar r_drawmodeldecals;
 
 ImpactSoundRouteFn g_pImpactSoundRouteFn = NULL;
@@ -81,7 +82,7 @@ bool FX_AffectRagdolls( Vector vecOrigin, Vector vecStart, int iDamageType )
 	shotRay.Init( vecStart, vecOrigin );
 
 	CRagdollEnumerator ragdollEnum( shotRay, iDamageType );
-	::partition->EnumerateElementsAlongRay( PARTITION_CLIENT_RESPONSIVE_EDICTS, shotRay, false, &ragdollEnum );
+	partition->EnumerateElementsAlongRay( PARTITION_CLIENT_RESPONSIVE_EDICTS, shotRay, false, &ragdollEnum );
 
 	return ragdollEnum.Hit();
 }
@@ -105,12 +106,6 @@ bool Impact( Vector &vecOrigin, Vector &vecStart, int iMaterial, int iDamageType
 	VPROF( "Impact" );
 
 	Assert ( pEntity );
-
-
-	static ConVarRef mp_damage_headshot_only( "mp_damage_headshot_only" );
-	if ( pEntity && pEntity->IsPlayer() && mp_damage_headshot_only.GetBool() )
-		return false;
-
 
 	MDLCACHE_CRITICAL_SECTION();
 
@@ -197,9 +192,18 @@ char const *GetImpactDecal( C_BaseEntity *pEntity, int iMaterial, int iDamageTyp
 	return decalsystem->TranslateDecalForGameMaterial( decalName, iMaterial );
 }
 
+//--------------------------------------------------------------------------------------------------------
+int s_maxImpactEffects = -1;
+void SetMaxImpactEffects( int count )
+{
+	s_maxImpactEffects = count;
+}
+
+
 //-----------------------------------------------------------------------------
 // Purpose: Perform custom effects based on the Decal index
 //-----------------------------------------------------------------------------
+static ConVar cl_new_impact_effects( "cl_new_impact_effects", "1" );
 
 struct ImpactEffect_t
 {
@@ -209,57 +213,54 @@ struct ImpactEffect_t
 
 static ImpactEffect_t s_pImpactEffect[26] = 
 {
-#ifndef DOTA_DLL
 	{ NULL,					NULL },							// CHAR_TEX_ANTLION
 	{ NULL,					NULL },							// CHAR_TEX_BLOODYFLESH	
-	{ "impact_concrete",	"impact_concrete" },		// CHAR_TEX_CONCRETE		
-	{ "impact_dirt",		"impact_dirt" },			// CHAR_TEX_DIRT			
+	{ "impact_concrete",	"impact_concrete_cheap" },		// CHAR_TEX_CONCRETE		
+	{ "impact_dirt",		"impact_dirt_cheap" },			// CHAR_TEX_DIRT			
 	{ NULL,					NULL },							// CHAR_TEX_EGGSHELL		
 	{ NULL,					NULL },							// CHAR_TEX_FLESH			
-	{ "impact_metal",		"impact_metal" },			// CHAR_TEX_GRATE			
+	{ "impact_metal",		"impact_metal_cheap" },			// CHAR_TEX_GRATE			
 	{ NULL,					NULL },							// CHAR_TEX_ALIENFLESH		
 	{ NULL,					NULL },							// CHAR_TEX_CLIP			
-	{ "impact_grass",		"impact_grass" },			// CHAR_TEX_GRASS		
-	{ "impact_snow",		"impact_snow" },			// CHAR_TEX_SNOW
-	{ "impact_plastic",		"impact_plastic" },		// CHAR_TEX_PLASTIC		
-	{ "impact_metal",		"impact_metal" },			// CHAR_TEX_METAL			
-	{ "impact_sand",		"impact_sand" },			// CHAR_TEX_SAND			
-	{ "impact_leaves",		"impact_leaves" },		// CHAR_TEX_FOLIAGE		
-	{ "impact_computer",	"impact_computer" },		// CHAR_TEX_COMPUTER		
-	{ "impact_asphalt",		"impact_asphalt" },		// CHAR_TEX_ASPHALT		
-	{ "impact_brick",		"impact_brick" },			// CHAR_TEX_BRICK		
-	{ "impact_wet",			"impact_wet" },			// CHAR_TEX_SLOSH			
-	{ "impact_tile",		"impact_tile" },			// CHAR_TEX_TILE			
-	{ "impact_cardboard",	"impact_cardboard" },		// CHAR_TEX_CARDBOARD		
-	{ "impact_metal",		"impact_metal" },			// CHAR_TEX_VENT			
-	{ "impact_wood",		"impact_wood" },			// CHAR_TEX_WOOD			
+	{ "impact_grass",		"impact_grass_cheap" },			// CHAR_TEX_GRASS		
+	{ "impact_mud",			"impact_mud_cheap" },			// CHAR_TEX_MUD		
+	{ "impact_plastic",		"impact_plastic_cheap" },		// CHAR_TEX_PLASTIC		
+	{ "impact_metal",		"impact_metal_cheap" },			// CHAR_TEX_METAL			
+	{ "impact_sand",		"impact_sand_cheap" },			// CHAR_TEX_SAND			
+	{ "impact_leaves",		"impact_leaves_cheap" },		// CHAR_TEX_LEAVES		
+	{ "impact_computer",	"impact_computer_cheap" },		// CHAR_TEX_COMPUTER		
+	{ "impact_asphalt",		"impact_asphalt_cheap" },		// CHAR_TEX_ASPHALT		
+	{ "impact_brick",		"impact_brick_cheap" },			// CHAR_TEX_BRICK		
+	{ "impact_wet",			"impact_wet_cheap" },			// CHAR_TEX_SLOSH			
+	{ "impact_tile",		"impact_tile_cheap" },			// CHAR_TEX_TILE			
+	{ "impact_cardboard",	"impact_cardboard_cheap" },		// CHAR_TEX_CARDBOARD		
+	{ "impact_metal",		"impact_metal_cheap" },			// CHAR_TEX_VENT			
+	{ "impact_wood",		"impact_wood_cheap" },			// CHAR_TEX_WOOD			
 	{ NULL,					NULL },							// CHAR_TEX_FAKE		
-	{ "impact_glass",		"impact_glass" },			// CHAR_TEX_GLASS			
-	{ NULL,					NULL },							// CHAR_TEX_WARPSHIELD	
-#endif
+	{ "impact_glass",		"impact_glass_cheap" },			// CHAR_TEX_GLASS			
+	{ NULL,					NULL },							// CHAR_TEX_WARPSHIELD		
 };
 
-static ImpactEffect_t s_pImpactEffect2[13] = 
+static ImpactEffect_t s_pImpactEffect2[10] = 
 {
-#ifndef DOTA_DLL
-	{ "impact_clay",		"impact_clay" },			// CHAR_TEX_CLAY
-	{ "impact_plaster",		"impact_plaster" },		// CHAR_TEX_PLASTER	
-	{ "impact_rock",		"impact_rock" },			// CHAR_TEX_ROCK		
-	{ "impact_rubber",		"impact_rubber" },		// CHAR_TEX_RUBBER			
-	{ "impact_sheetrock",	"impact_sheetrock" },		// CHAR_TEX_SHEETROCK		
-	{ "impact_cloth",		"impact_cloth" },			// CHAR_TEX_CLOTH			
-	{ "impact_carpet",		"impact_carpet" },		// CHAR_TEX_CARPET			
-	{ "impact_paper",		"impact_paper" },			// CHAR_TEX_PAPER		
-	{ "impact_upholstery",	"impact_upholstery" },	// CHAR_TEX_UPHOLSTERY				
-	{ "impact_puddle",		"impact_puddle" },		// CHAR_TEX_PUDDLE
-	{ "impact_mud",			"impact_mud" },			// CHAR_TEX_MUD	
-	{ "impact_sandbarrel",	"impact_sandbarrel" },	// CHAR_TEX_SANDBARREL	
-	{ "impact_wood",		"impact_wood" },		// CHAR_TEX_DENSEWOOD			
-#endif
+	{ "impact_clay",		"impact_clay_cheap" },			// CHAR_TEX_CLAY
+	{ "impact_plaster",		"impact_plaster_cheap" },		// CHAR_TEX_PLASTER	
+	{ "impact_rock",		"impact_rock_cheap" },			// CHAR_TEX_ROCK		
+	{ "impact_rubber",		"impact_rubber_cheap" },		// CHAR_TEX_RUBBER			
+	{ "impact_sheetrock",	"impact_sheetrock_cheap" },		// CHAR_TEX_SHEETROCK		
+	{ "impact_cloth",		"impact_cloth_cheap" },			// CHAR_TEX_CLOTH			
+	{ "impact_carpet",		"impact_carpet_cheap" },		// CHAR_TEX_CARPET			
+	{ "impact_paper",		"impact_paper_cheap" },			// CHAR_TEX_PAPER		
+	{ "impact_upholstery",	"impact_upholstery_cheap" },	// CHAR_TEX_UPHOLSTERY				
+	{ "impact_puddle",		"impact_puddle_cheap" },		// CHAR_TEX_PUDDLE
 };
 
 static int s_pImpactEffectIndex[ ARRAYSIZE( s_pImpactEffect ) ][2];
 static int s_pImpactEffect2Index[ ARRAYSIZE( s_pImpactEffect2 ) ][2];
+
+int g_ImpactWaterParticleIndex = -1;
+
+HSOUNDSCRIPTHANDLE g_WaterSplashHandle = SOUNDEMITTER_INVALID_HANDLE;
 
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheImpacts )
 	for ( int i = 0; i < ARRAYSIZE( s_pImpactEffect ); ++i )
@@ -285,6 +286,10 @@ PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheImpacts )
 			PRECACHE_INDEX( PARTICLE_SYSTEM, s_pImpactEffect2[i].m_pNameNoFlecks, s_pImpactEffect2Index[i][1] );
 		}
 	}
+	int nTempHandle = 0;
+	PRECACHE_INDEX( GAMESOUND, "Physics.WaterSplash", nTempHandle );
+	g_WaterSplashHandle = (short)nTempHandle;
+	PRECACHE_INDEX( PARTICLE_SYSTEM, "impact_water", g_ImpactWaterParticleIndex );
 PRECACHE_REGISTER_END()
 
 static void SetImpactControlPoint( CNewParticleEffect *pEffect, int nPoint, const Vector &vecImpactPoint, const Vector &vecForward, C_BaseEntity *pEntity )
@@ -294,11 +299,11 @@ static void SetImpactControlPoint( CNewParticleEffect *pEffect, int nPoint, cons
 	vecImpactY *= -1.0f;
 
 	pEffect->SetControlPoint( nPoint, vecImpactPoint );
-
-	if ( r_impacts_alt_orientation.GetBool() )
-		pEffect->SetControlPointOrientation( nPoint, vecImpactZ, vecImpactY, vecForward );
-	else
-		pEffect->SetControlPointOrientation( nPoint, vecForward, vecImpactY, vecImpactZ );
+#ifdef TERROR
+	pEffect->SetControlPointOrientation( nPoint, vecImpactZ, vecImpactY, vecForward );
+#else
+	pEffect->SetControlPointOrientation( nPoint, vecForward, vecImpactY, vecImpactZ );
+#endif
 	pEffect->SetControlPointEntity( nPoint, pEntity );
 }
 
@@ -314,16 +319,16 @@ static void PerformNewCustomEffects( const Vector &vecOrigin, trace_t &tr, const
 	ImpactEffect_t *pEffectList;
 	int *pEffectIndex;
 	int nOffset;
-	if ( iMaterial >= FIRST_L4D_CHAR_TEX && iMaterial <= LAST_L4D_CHAR_TEX )
+	if ( iMaterial >= 1 && iMaterial <= 10 )
 	{
 		pEffectList = s_pImpactEffect2;
 		nOffset = 1;
 		pEffectIndex = s_pImpactEffect2Index[iMaterial - nOffset];
 	}
-	else if ( ( iMaterial >= FIRST_CHAR_TEX ) && ( iMaterial <= LAST_CHAR_TEX ) )
+	else if ( ( iMaterial >= 'A' ) && ( iMaterial <= 'Z' ) )
 	{
 		pEffectList = s_pImpactEffect;
-		nOffset = FIRST_CHAR_TEX;
+		nOffset = 'A';
 		pEffectIndex = s_pImpactEffectIndex[iMaterial - nOffset];
 	}
 	else
@@ -352,39 +357,204 @@ static void PerformNewCustomEffects( const Vector &vecOrigin, trace_t &tr, const
 	VectorMultiply( shotDir, -1.0f, vecShotBackward );
 		
 	Vector vecImpactPoint = ( tr.fraction != 1.0f ) ? tr.endpos : vecOrigin;
-#ifdef _DEBUG
-	if(!VectorsAreEqual( vecOrigin, tr.endpos, 1.0f ))
-	{
-		Warning("Impact decal drawn too far from the surface impacted." );
-	}
-#endif
+	Assert( VectorsAreEqual( vecOrigin, tr.endpos, 1e-1 ) );
 
-	CSmartPtr<CNewParticleEffect> pEffect = CNewParticleEffect::CreateOrAggregatePrecached( NULL, nEffectIndex, vecImpactPoint );
+	CNewParticleEffect *pEffect = CNewParticleEffect::CreateOrAggregatePrecached( NULL, nEffectIndex, vecImpactPoint );
 	if ( !pEffect->IsValid() )
 		return;
 
-	SetImpactControlPoint( pEffect.GetObject(), 0, vecImpactPoint, tr.plane.normal, tr.m_pEnt ); 
-	SetImpactControlPoint( pEffect.GetObject(), 1, vecImpactPoint, vecReflect,		tr.m_pEnt ); 
-	SetImpactControlPoint( pEffect.GetObject(), 2, vecImpactPoint, vecShotBackward,	tr.m_pEnt ); 
+	SetImpactControlPoint( pEffect, 0, vecImpactPoint, tr.plane.normal, tr.m_pEnt ); 
+	SetImpactControlPoint( pEffect, 1, vecImpactPoint, vecReflect,		tr.m_pEnt ); 
+	SetImpactControlPoint( pEffect, 2, vecImpactPoint, vecShotBackward,	tr.m_pEnt ); 
 	pEffect->SetControlPoint( 3, Vector( iScale, iScale, iScale ) );
-
 	if ( pEffect->m_pDef->ReadsControlPoint( 4 ) )
 	{
 		Vector vecColor;
 		GetColorForSurface( &tr, &vecColor );
 		pEffect->SetControlPoint( 4, vecColor );
 	}
-
 }
 
 void PerformCustomEffects( const Vector &vecOrigin, trace_t &tr, const Vector &shotDir, int iMaterial, int iScale, int nFlags )
 {
 	// Throw out the effect if any of these are true
+#ifdef TERROR
+	const int noEffectsFlags = (SURF_SKY|SURF_HINT|SURF_SKIP);	// some nodraw surfaces need effects in terror
+#else
 	const int noEffectsFlags = (SURF_SKY|SURF_NODRAW|SURF_HINT|SURF_SKIP);
+#endif
+
 	if ( tr.surface.flags & noEffectsFlags )
 		return;
 
-	PerformNewCustomEffects( vecOrigin, tr, shotDir, iMaterial, iScale, nFlags );
+	if ( cl_new_impact_effects.GetInt() )
+	{
+		PerformNewCustomEffects( vecOrigin, tr, shotDir, iMaterial, iScale, nFlags );
+		return;
+	}
+
+	if ( s_maxImpactEffects == 0 && r_impactparticles.GetBool() )
+		return;
+
+	--s_maxImpactEffects;
+
+	bool bNoFlecks = !r_drawflecks.GetBool();
+	if ( !bNoFlecks )
+	{
+		bNoFlecks = ( ( nFlags & FLAGS_CUSTIOM_EFFECTS_NOFLECKS ) != 0  );
+	}
+
+	// L4D impact effects:
+	if ( r_impactparticles.GetBool() )
+	{
+		QAngle vecAngles;
+		VectorAngles( tr.plane.normal, vecAngles );
+
+		const char *particleSystemName = NULL;
+		switch ( iMaterial )
+		{
+		case CHAR_TEX_ANTLION:
+		case CHAR_TEX_ALIENFLESH:
+		case CHAR_TEX_WARPSHIELD:
+		case CHAR_TEX_FAKE:
+		case CHAR_TEX_CLIP:
+		case CHAR_TEX_GRATE:
+		case CHAR_TEX_SLOSH:
+		case CHAR_TEX_BLOODYFLESH:
+		case CHAR_TEX_FLESH:
+			break; // No effect
+		case CHAR_TEX_CONCRETE:
+			particleSystemName = "impact_concrete";
+			break;
+		case CHAR_TEX_TILE:
+			particleSystemName = "impact_tile";
+			break;
+		case CHAR_TEX_WOOD:
+			particleSystemName = "impact_wood";
+			break;
+		case CHAR_TEX_DIRT:
+			particleSystemName = "impact_dirt";
+			break;
+		case CHAR_TEX_SAND:
+			particleSystemName = "impact_dirt";
+			break;
+		case CHAR_TEX_METAL:
+		case CHAR_TEX_VENT:
+			particleSystemName = "impact_metal";
+			break;
+		case CHAR_TEX_COMPUTER:
+			particleSystemName = "impact_electronic";
+			break;
+		case CHAR_TEX_GRASS:
+			particleSystemName = "impact_grass";
+			break;
+		case CHAR_TEX_LEAVES:
+			particleSystemName = "impact_leaves";
+			break;
+		case CHAR_TEX_MUD:
+			particleSystemName = "impact_mud";
+			break;
+		case CHAR_TEX_PLASTIC:
+			particleSystemName = "impact_plastic";
+			break;
+		case CHAR_TEX_GLASS:
+			particleSystemName = "impact_glass";
+			break;
+		case CHAR_TEX_ASPHALT:
+			particleSystemName = "impact_asphalt";
+			break;
+		case CHAR_TEX_BRICK:
+			particleSystemName = "impact_brick";
+			break;
+		case CHAR_TEX_CARDBOARD:
+			particleSystemName = "impact_cardboard";
+			break;
+		case CHAR_TEX_CLAY:
+			particleSystemName = "impact_clay";
+			break;
+		case CHAR_TEX_PLASTER:
+			particleSystemName = "impact_plaster";
+			break;
+		case CHAR_TEX_ROCK:
+			particleSystemName = "impact_rock";
+			break;
+		case CHAR_TEX_RUBBER:
+			particleSystemName = "impact_rubber";
+			break;
+		case CHAR_TEX_SHEETROCK:
+			particleSystemName = "impact_sheetrock";
+			break;
+		case CHAR_TEX_CLOTH:
+			particleSystemName = "impact_cloth";
+			break;
+		case CHAR_TEX_CARPET:
+			particleSystemName = "impact_carpet";
+			break;
+		case CHAR_TEX_PAPER:
+			particleSystemName = "impact_paper";
+			break;
+		case CHAR_TEX_UPHOLSTERY:
+			particleSystemName = "impact_upholstery";
+			break;
+		case CHAR_TEX_PUDDLE:
+			particleSystemName = "impact_puddle";
+			break;
+		default:
+			particleSystemName = "impact_concrete";
+			break;
+		}
+
+		if ( particleSystemName )
+		{
+			DispatchParticleEffect( particleSystemName, vecOrigin, vecAngles, NULL, true );
+		}
+
+		return;
+	}
+
+	// Cement and wood have dust and flecks
+	if ( ( iMaterial == CHAR_TEX_CONCRETE ) || ( iMaterial == CHAR_TEX_TILE ) )
+	{
+		FX_DebrisFlecks( vecOrigin, &tr, iMaterial, iScale, bNoFlecks );
+	}
+	else if ( iMaterial == CHAR_TEX_WOOD )
+	{
+		FX_DebrisFlecks( vecOrigin, &tr, iMaterial, iScale, bNoFlecks );
+	}
+	else if ( ( iMaterial == CHAR_TEX_DIRT ) || ( iMaterial == CHAR_TEX_SAND ) )
+	{
+		FX_DustImpact( vecOrigin, &tr, iScale );
+	}
+#ifndef TERROR
+	else if ( iMaterial == CHAR_TEX_ANTLION )
+	{
+		FX_AntlionImpact( vecOrigin, &tr );
+	}
+#endif
+	else if ( ( iMaterial == CHAR_TEX_METAL ) || ( iMaterial == CHAR_TEX_VENT ) )
+	{
+		Vector	reflect;
+		float	dot = shotDir.Dot( tr.plane.normal );
+		reflect = shotDir + ( tr.plane.normal * ( dot*-2.0f ) );
+
+		reflect[0] += random->RandomFloat( -0.2f, 0.2f );
+		reflect[1] += random->RandomFloat( -0.2f, 0.2f );
+		reflect[2] += random->RandomFloat( -0.2f, 0.2f );
+
+		FX_MetalSpark( vecOrigin, reflect, tr.plane.normal, iScale );
+	}
+	else if ( iMaterial == CHAR_TEX_COMPUTER )
+	{
+		Vector	offset = vecOrigin + ( tr.plane.normal * 1.0f );
+
+		g_pEffects->Sparks( offset );
+	}
+	else if ( iMaterial == CHAR_TEX_WARPSHIELD )
+	{
+		QAngle vecAngles;
+		VectorAngles( -shotDir, vecAngles );
+		DispatchParticleEffect( "warp_shield_impact", vecOrigin, vecAngles );
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -396,9 +566,6 @@ void PlayImpactSound( CBaseEntity *pEntity, trace_t &tr, Vector &vecServerOrigin
 	VPROF( "PlayImpactSound" );
 	surfacedata_t *pdata;
 	Vector vecOrigin;
-
-	if (pEntity->IsDormant())
-		return;
 
 	// If the client-side trace hit a different entity than the server, or
 	// the server didn't specify a surfaceprop, then use the client-side trace 
@@ -432,43 +599,6 @@ void PlayImpactSound( CBaseEntity *pEntity, trace_t &tr, Vector &vecServerOrigin
 			C_BaseEntity::EmitSound( filter, NULL, pbulletImpactSoundName, pdata->soundhandles.bulletImpact, &vecOrigin );
 		}
 
-#if defined( CSTRIKE15 )
-		// play a ricochet based on the material
-		float flRicoChance = 0.0f;
-		switch( pdata->game.material )
-		{
-			case CHAR_TEX_METAL:
-			case CHAR_TEX_CONCRETE:
-			case CHAR_TEX_COMPUTER:
-			case CHAR_TEX_BRICK:
-			case CHAR_TEX_TILE:
-			case CHAR_TEX_ROCK:
-			case CHAR_TEX_ASPHALT:
-				flRicoChance = 5.0;
-				break;
-
-			case CHAR_TEX_GRATE:
-			case CHAR_TEX_VENT:
-			case CHAR_TEX_WOOD:
-			case CHAR_TEX_RUBBER:
-			case CHAR_TEX_SHEETROCK:
-			case CHAR_TEX_CARPET:
-				flRicoChance = 3.0;
-				break;
-				
-			case CHAR_TEX_DIRT:
-			case CHAR_TEX_PLASTIC:
-			case CHAR_TEX_CLAY:
-			case CHAR_TEX_PLASTER:
-				flRicoChance = 1.0;
-				break;
-		}
-
-		if ( RandomFloat(0, 10) <= flRicoChance )
-		{
-			FX_RicochetSound( vecOrigin );
-		}
-#endif
 		return;
 	}
 
@@ -498,18 +628,8 @@ C_BaseEntity *ParseImpactData( const CEffectData &data, Vector *vecOrigin, Vecto
 	Vector *vecShotDir, short &nSurfaceProp, int &iMaterial, int &iDamageType, int &iHitbox )
 {
 	C_BaseEntity *pEntity = data.GetEntity( );
-
-	if ( data.m_bPositionsAreRelativeToEntity && pEntity )
-	{
-		*vecOrigin = data.m_vOrigin + pEntity->GetAbsOrigin();
-		*vecStart = data.m_vStart + pEntity->GetAbsOrigin();
-	}
-	else
-	{
-		*vecOrigin = data.m_vOrigin;
-		*vecStart = data.m_vStart;
-	}
-
+	*vecOrigin = data.m_vOrigin;
+	*vecStart = data.m_vStart;
 	nSurfaceProp = data.m_nSurfaceProp;
 	iDamageType = data.m_nDamageType;
 	iHitbox = data.m_nHitBox;

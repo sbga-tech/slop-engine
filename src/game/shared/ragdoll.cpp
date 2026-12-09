@@ -226,7 +226,7 @@ CRagdoll::~CRagdoll( void )
 }
 
 
-void CRagdoll::RagdollBone( CBaseEntity *ent, mstudiobone_t *pbones, int boneCount, bool *boneSimulated, CBoneAccessor &pBoneToWorld )
+void CRagdoll::RagdollBone( CBaseEntity *ent, const mstudiobone_t *pbones, int boneCount, bool *boneSimulated, CBoneAccessor &pBoneToWorld )
 {
 	for ( int i = 0; i < m_ragdoll.listCount; i++ )
 	{

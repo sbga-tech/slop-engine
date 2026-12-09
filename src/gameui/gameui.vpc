@@ -5,23 +5,28 @@
 //-----------------------------------------------------------------------------
 
 $macro SRCDIR		".."
-$Macro OUTBINDIR	"$SRCDIR\..\game\bin"
+$Macro GAMENAME	"left4slop2"
+$Macro GENERATED_PROTO_DIR	"generated_proto"
+$Macro OUTBINNAME	"gameui"
+$Macro OUTBINDIR	"$SRCDIR\..\game\$GAMENAME\bin"
 
 $include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
-$include "$SRCDIR\vpc_scripts\source_video_base.vpc"
+$include "$SRCDIR\vpc_scripts\protobuf_builder.vpc"
+$include "$SRCDIR\vpc_scripts\netmessages_include.vpc"
+$include "$SRCDIR\vpc_scripts\networkbasetypes_include.vpc"
 
 
 $Configuration
 {
 	$Compiler
 	{
-		$AdditionalIncludeDirectories	"$BASE;.\"
+		$AdditionalIncludeDirectories	"$BASE;.\;$SRCDIR\binkmovie;$SRCDIR\thirdparty\protobuf-2.5.0\src"
 		$PreprocessorDefinitions		"$BASE;GAMEUI_EXPORTS;VERSION_SAFE_STEAM_API_INTERFACES"
 	}
 
 	$Linker
 	{
-		$AdditionalDependencies			"$BASE Ws2_32.lib odbc32.lib odbccp32.lib Shlwapi.lib" [$WIN32]
+		$AdditionalDependencies			"$BASE Ws2_32.lib odbc32.lib odbccp32.lib Shlwapi.lib" [$WINDOWS]
 		$SystemLibraries                "iconv" [$OSXALL]
 		$SystemLibraries				"SDL2;rt" [$LINUXALL && !$DEDICATED]
 		$GCC_ExtraLinkerFlags			"-L/usr/lib32 -L/usr/lib" [$LINUXALL && !$DEDICATED]
@@ -238,13 +243,13 @@ $Project "gameui"
 		$File	"l4d360ui\uigamedata_invite.cpp"
 		$File	"l4d360ui\uigamedata_storage.cpp"
 		$File	"l4d360ui\uigamedata.h"
-		$File	"l4d360ui\uiavatarimage.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\uiavatarimage.cpp"			[$WINDOWS]
 		$File	"l4d360ui\uiavatarimage.h"
 		$File	"l4d360ui\vachievements.h"
 		$File	"l4d360ui\vachievements.cpp"
-		$File	"l4d360ui\vaddonassociation.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\vaddonassociation.cpp"			[$WINDOWS]
 		$File	"l4d360ui\vaddonassociation.h"
-		$File	"l4d360ui\vaddons.cpp"					[$WIN32||$POSIX]
+		$File	"l4d360ui\vaddons.cpp"					[$WINDOWS]
 		$File	"l4d360ui\vaddons.h"
 		$File	"l4d360ui\vattractscreen.cpp"
 		$File	"l4d360ui\vattractscreen.h"
@@ -255,7 +260,7 @@ $Project "gameui"
 		$File	"l4d360ui\vblogpost.cpp"
 		$File	"l4d360ui\vblogpost.h"
 		$File	"l4d360ui\vcloud.h"
-		$File	"l4d360ui\vcloud.cpp"					[$WIN32||$POSIX]
+		$File	"l4d360ui\vcloud.cpp"					[$WINDOWS]
 		$File	"l4d360ui\vcontrolleroptions.h"
 		$File	"l4d360ui\vcontrolleroptions.cpp"
 		$File	"l4d360ui\vcontrolleroptionsbuttons.h"
@@ -263,11 +268,11 @@ $Project "gameui"
 		$File	"l4d360ui\vcontrolleroptionssticks.h"
 		$File	"l4d360ui\vcontrolleroptionssticks.cpp"
 		$File	"l4d360ui\vcustomcampaigns.h"
-		$File	"l4d360ui\vcustomcampaigns.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\vcustomcampaigns.cpp"			[$WINDOWS]
 		$File	"l4d360ui\vdownloadcampaign.h"
-		$File	"l4d360ui\vdownloadcampaign.cpp"		[$WIN32||$POSIX]
+		$File	"l4d360ui\vdownloadcampaign.cpp"		[$WINDOWS]
 		$File	"l4d360ui\vdownloads.h"
-		$File	"l4d360ui\vdownloads.cpp"				[$WIN32||$POSIX]
+		$File	"l4d360ui\vdownloads.cpp"				[$WINDOWS]
 		$File	"l4d360ui\vdropdownmenu.h"
 		$File	"l4d360ui\vdropdownmenu.cpp"
 		$File	"l4d360ui\vflyoutmenu.h"
@@ -294,7 +299,7 @@ $Project "gameui"
 		$File	"l4d360ui\vgenericpanellist.cpp"
 		$File	"l4d360ui\vgenericwaitscreen.h"
 		$File	"l4d360ui\vgenericwaitscreen.cpp"
-		$File	"l4d360ui\vgetlegacydata.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\vgetlegacydata.cpp"			[$WINDOWS]
 		$File	"l4d360ui\vgetlegacydata.h"
 		$File	"l4d360ui\vhybridbutton.h"
 		$File	"l4d360ui\vhybridbutton.cpp"
@@ -307,7 +312,7 @@ $Project "gameui"
 		$File	"l4d360ui\vingamekickplayerlist.h"
 		$File	"l4d360ui\vingamekickplayerlist.cpp"
 		$File	"l4d360ui\vkeyboardmouse.h"
-		$File	"l4d360ui\vkeyboardmouse.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\vkeyboardmouse.cpp"			[$WINDOWS]
 		$File	"l4d360ui\vvoteoptions.h"
 		$File	"l4d360ui\vvoteoptions.cpp"
 		$File	"l4d360ui\vleaderboard.h"
@@ -328,7 +333,7 @@ $Project "gameui"
 		$File	"l4d360ui\vquickjoingroups.h"
 		$File 	"l4d360ui\vquickjoingroups.cpp"
 		$File	"l4d360ui\vscriptedmodes.h"
-		$File	"l4d360ui\vscriptedmodes.cpp"			[$WIN32||$POSIX]
+		$File	"l4d360ui\vscriptedmodes.cpp"			[$WINDOWS]
 		$File	"l4d360ui\vsignindialog.h"
 		$File	"l4d360ui\vsignindialog.cpp"
 		$File	"l4d360ui\vslidercontrol.h"
@@ -340,11 +345,13 @@ $Project "gameui"
 		$File	"l4d360ui\vvideo.h"
 		$File	"l4d360ui\vvideo.cpp"
 		$File	"l4d360ui\vsteamcloudconfirmation.h"
-		$File	"l4d360ui\vsteamcloudconfirmation.cpp"	[$WIN32||$POSIX]
+		$File	"l4d360ui\vsteamcloudconfirmation.cpp"	[$WINDOWS]
 	}
 	
 	$Folder	"Link Libraries"
 	{
+		$Lib binkdec
+		$Lib binkmovie
 		$Lib bitmap
 		$Lib dmxloader
 		$Lib mathlib
@@ -352,14 +359,12 @@ $Project "gameui"
 		$Lib tier2
 		$Lib tier3
 		$Lib vgui_controls
-		$Lib videocfg [$WIN32||$POSIX]
-		$Lib vpklib [$WIN32||$POSIX]
+		$Lib videocfg [$WINDOWS]
+		$Lib vpklib [$WINDOWS]
 		$Lib vtf
-		$ImpLib  steam_api [$WIN32||$POSIX]
+		$ImpLibExternal	steam_api64	[ $WIN64 && !$NO_STEAM ]
 		
-		$Lib	"$SRCDIR\lib\common\vc8\cryptlib" [$WIN32]
-		$Lib	"$SRCDIR\lib\common\jpeglib" [$WIN32]
-		$Lib	"$LIBCOMMON/jpeglib" [$POSIX && !$DEDICATED]
-		$Lib 	SDL2 [$WIN32 && $GL]
+		$Lib	"$LIBCOMMON/jpeglib" [$WINDOWS]
+		$LibExternal	$LIBPUBLIC\2015\libprotobuf
 	}
 }

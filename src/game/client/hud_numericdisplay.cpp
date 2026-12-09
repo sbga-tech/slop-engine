@@ -10,9 +10,9 @@
 
 #include <color.h>
 #include <keyvalues.h>
-#include <vgui/ISurface.h>
-#include <vgui/ISystem.h>
-#include <vgui/IVGui.h>
+#include <vgui/isurface.h>
+#include <vgui/isystem.h>
+#include <vgui/ivgui.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"

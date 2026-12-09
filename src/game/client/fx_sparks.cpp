@@ -24,17 +24,17 @@
 
 //Precahce the effects
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectSparks )
-#ifndef DOTA_DLL
-	PRECACHE( MATERIAL, "effects/spark" )
-	PRECACHE( MATERIAL, "effects/energysplash" )
-	PRECACHE( MATERIAL, "effects/energyball" )
-	PRECACHE( MATERIAL, "sprites/rico1" )
-	PRECACHE( MATERIAL, "sprites/rico1_noz" )
-	PRECACHE( MATERIAL, "sprites/blueflare1" )
-	PRECACHE( MATERIAL, "effects/yellowflare" )
-	PRECACHE( MATERIAL, "effects/combinemuzzle1_nocull" )
-	PRECACHE( MATERIAL, "effects/combinemuzzle2_nocull" )
-	PRECACHE( MATERIAL, "effects/yellowflare_noz" )
+PRECACHE( MATERIAL, "effects/spark" )
+#ifndef TERROR
+PRECACHE( MATERIAL, "effects/energysplash" )
+PRECACHE( MATERIAL, "effects/energyball" )
+PRECACHE( MATERIAL, "sprites/rico1" )
+PRECACHE( MATERIAL, "sprites/rico1_noz" )
+PRECACHE( MATERIAL, "sprites/blueflare1" )
+PRECACHE( MATERIAL, "effects/yellowflare" )
+PRECACHE( MATERIAL, "effects/combinemuzzle1_nocull" )
+PRECACHE( MATERIAL, "effects/combinemuzzle2_nocull" )
+PRECACHE( MATERIAL, "effects/yellowflare_noz" )
 #endif
 PRECACHE_REGISTER_END()
 
@@ -241,7 +241,8 @@ void CTrailParticles::RenderParticles( CParticleRenderIterator *pIterator )
 		float	flWidth	 = ( flLength < pParticle->m_flWidth ) ? flLength : pParticle->m_flWidth;
 
 		//See if we should fade
-		Tracer_Draw( pIterator->GetParticleDraw(), start, (delta*scale), flWidth, color );
+        Vector vecScaledDelta = delta*scale;
+		Tracer_Draw( pIterator->GetParticleDraw(), start, vecScaledDelta, flWidth, color );
 		
 		pParticle = (const TrailParticle*)pIterator->GetNext( sortKey );
 	}

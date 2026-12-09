@@ -25,7 +25,7 @@ class CPlayerAndObjectEnumerator : public IPartitionEnumerator
 	DECLARE_CLASS_NOBASE( CPlayerAndObjectEnumerator );
 public:
 	//Forced constructor
-	explicit CPlayerAndObjectEnumerator( float radius );
+	CPlayerAndObjectEnumerator( float radius );
 
 	//Actual work code
 	virtual IterationRetval_t EnumElement( IHandleEntity *pHandleEntity );

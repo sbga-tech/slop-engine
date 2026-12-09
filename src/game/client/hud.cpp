@@ -12,54 +12,23 @@
 //
 #include "cbase.h"
 #include "hud_macros.h"
-#include "hudelement.h"
+#include "history_resource.h"
 #include "iinput.h"
 #include "clientmode.h"
 #include "in_buttons.h"
-#include <vgui_controls/Controls.h>
-#include <vgui/ISurface.h>
+#include <vgui_controls/controls.h>
+#include <vgui/isurface.h>
 #include <keyvalues.h>
 #include "itextmessage.h"
 #include "mempool.h"
 #include <keyvalues.h>
 #include "filesystem.h"
-#include <vgui_controls/AnimationController.h>
-#include <vgui/ISurface.h>
+#include <vgui_controls/animationcontroller.h>
+#include <vgui/isurface.h>
 #include "hud_lcd.h"
-#if defined( CSTRIKE15 )
-	#include "c_cs_player.h"
-	#include "cs_gamerules.h"
-#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
-
-//-----------------------------------------------------------------------------
-// HUD alternate ticks. HUD think alternates with Panorama PaintTraverse. 
-//
-// HUD elements are panels, derived from CPanel2D, and most have the m_bForceBuildPaintCmdCache 
-// bool set via CPanoramaHudElement. This bool when set overrides the PaintTraverse paint cmd 
-// list caching heuristic, so PaintTraverse builds a paint cmd cache for these panels. Most HUD 
-// elements also have the m_bAltTicks bool set, also via CPanoramaHudElement. Then, the alt ticks 
-// work as follows. On one frame the HUD skips think for all elements that have the m_bAltTicks 
-// bool set, and PaintTraverse runs in it's entirety, building paint cmd list caches for HUD 
-// elements that have the m_bForceBuildPaintCmdCache bool set. The next frame, the hud thinks 
-// all elements, while PaintTraverse just draws the caches for panels that have them, and early 
-// outs. This works because most of the HUD does not change at high frequency. The exception is 
-// markers in the world over player heads. This particular feature is part of the HUD Reticle, 
-// which does not have the m_bForceBuildPaintCmdCache or the m_bAltTicks bools set, so is 
-// processed normally every frame
-//
-// Styles and layout. Important to apply styles every frame, otherwise get glitches in
-// animations. Further optimisation is to not perform layout on fast-paint frames, which also 
-// seems to make sense if we're going to draw cached results
-//-----------------------------------------------------------------------------
-
-#ifdef INCLUDE_SCALEFORM
-	ConVar hud_altticks( "hud_alt_ticks", "0", FCVAR_DEVELOPMENTONLY );
-#else
-	ConVar hud_altticks( "hud_alt_ticks", "1", FCVAR_DEVELOPMENTONLY );
-#endif
 
 static 	CClassMemoryPool< CHudTexture >	 g_HudTextureMemoryPool( 128 );
 
@@ -68,6 +37,7 @@ static 	CClassMemoryPool< CHudTexture >	 g_HudTextureMemoryPool( 128 );
 //-----------------------------------------------------------------------------
 void LoadHudTextures( CUtlDict< CHudTexture *, int >& list, char *szFilenameWithoutExtension, const unsigned char *pICEKey )
 {
+	MEM_ALLOC_CREDIT();
 	KeyValues *pTemp, *pTextureSection;
 
 	KeyValues *pKeyValuesData = ReadEncryptedKVFile( filesystem, szFilenameWithoutExtension, pICEKey );
@@ -88,7 +58,7 @@ void LoadHudTextures( CUtlDict< CHudTexture *, int >& list, char *szFilenameWith
 				{
 					// it's a font-based icon
 					tex->bRenderUsingFont = true;
-					tex->cCharacterInFont = *( pTemp->GetString( "character", "" ));
+					tex->cCharacterInFont = *(pTemp->GetString("character", ""));
 					Q_strncpy( tex->szTextureFile, pTemp->GetString( "font" ), sizeof( tex->szTextureFile ) );
 				}
 				else
@@ -141,7 +111,7 @@ typedef struct hudelement_hidden_s
 	int		iHiddenBits;	// Bits in which this hud element is hidden
 } hudelement_hidden_t;
 
-ConVar hidehud( "hidehud", "0", FCVAR_CHEAT | FCVAR_SS );
+ConVar hidehud( "hidehud", "0", FCVAR_CHEAT, "bitmask: 1=weapon selection, 2=flashlight, 4=all, 8=health, 16=player dead, 32=needssuit, 64=misc, 128=chat, 256=crosshair, 512=vehicle crosshair, 1024=in vehicle" );
 
 //=======================================================================================================================
 //  CHudElement
@@ -152,11 +122,6 @@ ConVar hidehud( "hidehud", "0", FCVAR_CHEAT | FCVAR_SS );
 //-----------------------------------------------------------------------------
 CHudElement::CHudElement( const char *pElementName )
 {
-	InitCHudElementAfterConstruction( pElementName );
-}
-
-void CHudElement::InitCHudElementAfterConstruction( const char* pElementName )
-{
 	m_pHud = NULL;
 	m_bActive = false;
 	m_iHiddenBits = 0;
@@ -164,17 +129,12 @@ void CHudElement::InitCHudElementAfterConstruction( const char* pElementName )
 	m_nSplitScreenPlayerSlot = -1;
 	SetNeedsRemove( false );
 	m_bIsParentedToClientDLLRootPanel = false;
-	m_ignoreGlobalHudDisable = false;
-    m_bWantLateUpdate = false;
-	m_nType = HUD_ELEMENT_TYPE_VGUI;
-	m_bAltTicks = false;
 
 	// Make this for all hud elements, but when its a bit safer
 #if defined( TF_CLIENT_DLL )
 	RegisterForRenderGroup( "global" );
 #endif
 }
-
 
 //-----------------------------------------------------------------------------
 // Purpose: Remove this hud element from the global list in CHUD
@@ -220,33 +180,17 @@ void CHudElement::SetHiddenBits( int iBits )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CHudElement::SetIgnoreGlobalHudDisable( bool hide )
-{
-	m_ignoreGlobalHudDisable = hide;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-bool CHudElement::GetIgnoreGlobalHudDisable( void )
-{
-	return m_ignoreGlobalHudDisable;
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
 bool CHudElement::ShouldDraw( void )
 {
-	bool bShouldDraw = m_pHud && !m_pHud->IsHidden( m_iHiddenBits );
+	bool bShouldDraw = ( !m_pHud->IsHidden( m_iHiddenBits ) );
+
 	if ( bShouldDraw )
 	{
 		// for each render group
 		int iNumGroups = m_HudRenderGroups.Count();
 		for ( int iGroupIndex = 0; iGroupIndex < iNumGroups; iGroupIndex++ )
 		{
-			if ( GetHud().IsRenderGroupLockedFor( this, m_HudRenderGroups.Element( iGroupIndex ) ) )
+			if ( GetHud().IsRenderGroupLockedFor( this, m_HudRenderGroups.Element(iGroupIndex ) ) )
 				return false;
 		}
 	}
@@ -335,32 +279,6 @@ void CHudElement::SetSplitScreenPlayerSlot( int nSlot )
 	m_nSplitScreenPlayerSlot = nSlot;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Get the player that the HUD should be showing the state of
-//-----------------------------------------------------------------------------
-C_BasePlayer* CHudElement::GetLocalOrObservedPlayer( int nSplitScreenPlayerSlot )
-{
-	C_BasePlayer* pLocalPlayer = C_BasePlayer::GetLocalPlayer( nSplitScreenPlayerSlot );
-
-#ifdef CSTRIKE15
-	// In CS:GO you can observe players which makes the HUD display as if it was from that player's point of view
-	C_CSPlayer *pLocalCSPlayer = ToCSPlayer( pLocalPlayer );
-	if ( pLocalCSPlayer && ( pLocalCSPlayer->GetObserverMode() == OBS_MODE_IN_EYE || pLocalCSPlayer->GetObserverMode() == OBS_MODE_CHASE ) )
-	{
-		C_BaseEntity *target = pLocalCSPlayer->GetObserverTarget();
-		if ( target && target->IsPlayer() )
-			pLocalPlayer = ToCSPlayer( target );
-	}
-#endif
-
-	return pLocalPlayer;
-}
-
-C_BasePlayer* CHudElement::GetLocalOrObservedPlayer()
-{
-	return GetLocalOrObservedPlayer( m_nSplitScreenPlayerSlot );
-}
-
 CHud gHUD[ MAX_SPLITSCREEN_PLAYERS ];  // global HUD objects
 
 CHud &GetHud( int nSlot /*= -1*/ )
@@ -373,32 +291,49 @@ CHud &GetHud( int nSlot /*= -1*/ )
 	return gHUD[ nSlot ];
 }
 
-bool MsgFunc_ResetHUD( const CCSUsrMsg_ResetHud& msg )
+void MsgFunc_ResetHUD( bf_read &msg )
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
-	return gHUD[ GET_ACTIVE_SPLITSCREEN_SLOT() ].MsgFunc_ResetHUD( msg );
+	gHUD[ GET_ACTIVE_SPLITSCREEN_SLOT() ].MsgFunc_ResetHUD( msg );
 }
 
 #ifdef CSTRIKE_DLL
-bool MsgFunc_SendAudio( const CCSUsrMsg_SendAudio& msg )
+void MsgFunc_SendAudio( bf_read &msg )
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
-	return gHUD[ GET_ACTIVE_SPLITSCREEN_SLOT() ].MsgFunc_SendAudio( msg );
+	gHUD[ GET_ACTIVE_SPLITSCREEN_SLOT() ].MsgFunc_SendAudio( msg );
 }
 #endif
 
+#ifdef TERROR
+void MsgFunc_TransitionRestore( bf_read &msg )
+{
+	ASSERT_LOCAL_PLAYER_RESOLVABLE();
+	gHUD[ GET_ACTIVE_SPLITSCREEN_SLOT() ].MsgFunc_TransitionRestore( msg );
+}
+
+
+void MsgFunc_Spawn( bf_read &msg )
+{
+	ASSERT_LOCAL_PLAYER_RESOLVABLE();
+	gHUD[ GET_ACTIVE_SPLITSCREEN_SLOT() ].MsgFunc_Spawn( msg );
+}
+#endif
 
 class CSplitHudHelper
 {
 public:
-	CUserMessageBinder m_UMCMsgResetHud;
-	CUserMessageBinder m_UMCMsgSendAudio;
-
 	void Init()
 	{
-		m_UMCMsgResetHud.Bind< CS_UM_ResetHud, CCSUsrMsg_ResetHud >( UtlMakeDelegate( MsgFunc_ResetHUD ) );
+		usermessages->HookMessage( "ResetHUD", MsgFunc_ResetHUD );
+
+#ifdef TERROR
+		usermessages->HookMessage( "TransitionRestore", MsgFunc_TransitionRestore );
+		usermessages->HookMessage( "Spawn", MsgFunc_Spawn );
+#endif
+
 #ifdef CSTRIKE_DLL
-		m_UMCMsgSendAudio.Bind< CS_UM_SendAudio, CCSUsrMsg_SendAudio >( UtlMakeDelegate( MsgFunc_SendAudio ) );
+		usermessages->HookMessage( "SendAudio", MsgFunc_SendAudio );
 #endif
 	}
 
@@ -414,9 +349,6 @@ CHud::CHud()
 	m_flScreenShotTime = -1;
 	m_nSplitScreenSlot = -1;
 	m_bEngineIsInGame = false;
-	m_bHudElementsShouldThink = true;
-	m_bHudElementsDidThink = false;
-	m_bActive = false;
 }
 
 CUtlVector< CHudElement * > &CHud::GetHudList()
@@ -446,11 +378,10 @@ void CHud::Init( void )
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 
+	MEM_ALLOC_CREDIT();
 	m_nSplitScreenSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
 	g_HudHelper.Init();
-
-	m_iDisabledCount = 0;
-
+	
 	InitFonts();
 
 	// Create all the Hud elements
@@ -475,20 +406,17 @@ void CHud::Init( void )
 			{
 				CHudElement *element = GetHudList()[i];
 				vgui::Panel *pPanel = GetHudPanelList()[i];
-				if ( pPanel )
+				KeyValues *key = kv->FindKey( pPanel->GetName(), false );
+				if ( !key )
 				{
-					KeyValues *key = kv->FindKey( pPanel->GetName(), false );
-					if ( !key )
-					{
-						Msg( "Hud element '%s' doesn't have an entry '%s' in scripts/HudLayout.res\n", element->GetName(), pPanel->GetName() );
-					}
+					Msg( "Hud element '%s' doesn't have an entry '%s' in scripts/HudLayout.res\n", element->GetName(), pPanel->GetName() );
+				}
 
-					// Note:  When a panel is parented to the module root, it's "parent" is returned as NULL.
-					if ( !element->IsParentedToClientDLLRootPanel() && 
-						 !pPanel->GetParent() )
-					{
-						DevMsg( "Hud element '%s'/'%s' doesn't have a parent\n", element->GetName(), pPanel->GetName() );
-					}
+				// Note:  When a panel is parented to the module root, it's "parent" is returned as NULL.
+				if ( !element->IsParentedToClientDLLRootPanel() && 
+					 !pPanel->GetParent() )
+				{
+					DevMsg( "Hud element '%s'/'%s' doesn't have a parent\n", element->GetName(), pPanel->GetName() );
 				}
 			}
 		}
@@ -521,7 +449,7 @@ void CHud::InitFonts()
 {
 	vgui::HScheme scheme = vgui::scheme()->GetScheme( "ClientScheme" );
 	vgui::IScheme *pScheme = vgui::scheme()->GetIScheme( scheme );
-	g_hFontTrebuchet24 = pScheme->GetFont( "DefaultLarge", true );
+	g_hFontTrebuchet24 = pScheme->GetFont("CenterPrintText", true);
 }
 
 //-----------------------------------------------------------------------------
@@ -531,17 +459,13 @@ void CHud::Shutdown( void )
 {
 	gLCD.Shutdown();
 
-	// Delete all the Hud elements
-	int iMax = GetHudList().Count();
-	for ( int i = iMax-1; i >= 0; i-- )
+	// Deleting hudlist items can result in them being removed from the same hudlist (m_bNeedsRemove).
+	//	So go through and kill the last item until the array is empty.
+	while ( m_HudList.Size() > 0 )
 	{
-		CHudElement* pElement = GetHudList()[i];
-		if (pElement->GetType() != HUD_ELEMENT_TYPE_PANORAMA)
-		{
-			// Panorama is responsible for creation/deletion of HUD elements
-			delete GetHudList()[i];
-		}
+		delete m_HudList.Tail();
 	}
+
 	GetHudList().Purge();
 	GetHudPanelList().Purge();
 
@@ -594,7 +518,7 @@ CHud::~CHud()
 	for ( int i = c - 1; i >= 0; i-- )
 	{
 		CHudRenderGroup *group = m_RenderGroups[ i ];
-		m_RenderGroups.RemoveAt( i );
+		m_RenderGroups.RemoveAt(i);
 		delete group;
 	}
 }
@@ -605,53 +529,48 @@ void CHudTexture::Precache( void )
 	if ( bRenderUsingFont && !bPrecached && hFont != vgui::INVALID_FONT )
 	{
 		wchar_t wideChars[2];
-		wideChars[0] = ( wchar_t )cCharacterInFont;
+		wideChars[0] = (wchar_t)cCharacterInFont;
 		wideChars[1] = 0;
 		vgui::surface()->PrecacheFontCharacters( hFont, wideChars );
 		bPrecached = true;
 	}
 }
 
-void CHudTexture::DrawSelf( int x, int y, const Color& clr, float flApparentZ ) const
+void CHudTexture::DrawSelf( int x, int y, const Color& clr ) const
 {
-	DrawSelf( x, y, Width(), Height(), clr, flApparentZ );
+	DrawSelf( x, y, Width(), Height(), clr );
 }
 
-void CHudTexture::DrawSelf( int x, int y, int w, int h, const Color& clr, float flApparentZ ) const
+void CHudTexture::DrawSelf( int x, int y, int w, int h, const Color& clr ) const
 {
 	if ( bRenderUsingFont )
 	{
-		vgui::surface()->DrawSetApparentDepth( flApparentZ );
 		vgui::surface()->DrawSetTextFont( hFont );
 		vgui::surface()->DrawSetTextColor( clr );
 		vgui::surface()->DrawSetTextPos( x, y );
 		vgui::surface()->DrawUnicodeChar( cCharacterInFont );
-		vgui::surface()->DrawClearApparentDepth();
 	}
 	else
 	{
 		if ( textureId == -1 )
 			return;
 
-		vgui::surface()->DrawSetApparentDepth( flApparentZ );
 		vgui::surface()->DrawSetTexture( textureId );
 		vgui::surface()->DrawSetColor( clr );
 		vgui::surface()->DrawTexturedSubRect( x, y, x + w, y + h, 
 			texCoords[ 0 ], texCoords[ 1 ], texCoords[ 2 ], texCoords[ 3 ] );
-		vgui::surface()->DrawClearApparentDepth();
 	}
 }
 
-void CHudTexture::DrawSelfCropped( int x, int y, int cropx, int cropy, int cropw, int croph, int finalWidth, int finalHeight, Color clr, float flApparentZ ) const
+void CHudTexture::DrawSelfCropped( int x, int y, int cropx, int cropy, int cropw, int croph, int finalWidth, int finalHeight, Color clr ) const
 {
 	if ( bRenderUsingFont )
 	{
 		// work out how much we've been cropped
 		int height = vgui::surface()->GetFontTall( hFont );
-		float frac = ( height - croph ) / ( float )height;
+		float frac = (height - croph) / (float)height;
 		y -= cropy;
 
-		vgui::surface()->DrawSetApparentDepth( flApparentZ );
 		vgui::surface()->DrawSetTextFont( hFont );
 		vgui::surface()->DrawSetTextColor( clr );
 		vgui::surface()->DrawSetTextPos( x, y );
@@ -669,29 +588,27 @@ void CHudTexture::DrawSelfCropped( int x, int y, int cropx, int cropy, int cropw
 				info.verts[1].m_Position.y = Lerp( 1.0f - frac, info.verts[0].m_Position.y, info.verts[1].m_Position.y );
 				info.verts[1].m_TexCoord.y = Lerp( 1.0f - frac, info.verts[0].m_TexCoord.y, info.verts[1].m_TexCoord.y );
 			}
-			vgui::surface()->DrawRenderCharFromInfo( info );
+			vgui::surface()->DrawRenderCharFromInfo(info);
 		}
-		vgui::surface()->DrawClearApparentDepth();
 	}
 	else
 	{
 		if ( textureId == -1 )
 			return;
 
-		float fw = ( float )Width();
-		float fh = ( float )Height();
+		float fw = (float)Width();
+		float fh = (float)Height();
 
 		float twidth	= texCoords[ 2 ] - texCoords[ 0 ];
 		float theight	= texCoords[ 3 ] - texCoords[ 1 ];
 
 		// Interpolate coords
 		float tCoords[ 4 ];
-		tCoords[ 0 ] = texCoords[ 0 ] + ( ( float )cropx / fw ) * twidth;
-		tCoords[ 1 ] = texCoords[ 1 ] + ( ( float )cropy / fh ) * theight;
-		tCoords[ 2 ] = texCoords[ 0 ] + ( ( float )( cropx + cropw ) / fw ) * twidth;
-		tCoords[ 3 ] = texCoords[ 1 ] + ( ( float )( cropy + croph ) / fh ) * theight;
+		tCoords[ 0 ] = texCoords[ 0 ] + ( (float)cropx / fw ) * twidth;
+		tCoords[ 1 ] = texCoords[ 1 ] + ( (float)cropy / fh ) * theight;
+		tCoords[ 2 ] = texCoords[ 0 ] + ( (float)(cropx + cropw ) / fw ) * twidth;
+		tCoords[ 3 ] = texCoords[ 1 ] + ( (float)(cropy + croph ) / fh ) * theight;
 
-		vgui::surface()->DrawSetApparentDepth( flApparentZ );
 		vgui::surface()->DrawSetTexture( textureId );
 		vgui::surface()->DrawSetColor( clr );
 		vgui::surface()->DrawTexturedSubRect( 
@@ -699,17 +616,16 @@ void CHudTexture::DrawSelfCropped( int x, int y, int cropx, int cropy, int cropw
 			x + finalWidth, y + finalHeight, 
 			tCoords[ 0 ], tCoords[ 1 ], 
 			tCoords[ 2 ], tCoords[ 3 ] );
-		vgui::surface()->DrawClearApparentDepth();
 	}
 }
 
-void CHudTexture::DrawSelfCropped( int x, int y, int cropx, int cropy, int cropw, int croph, Color clr, float flApparentZ ) const
+void CHudTexture::DrawSelfCropped( int x, int y, int cropx, int cropy, int cropw, int croph, Color clr ) const
 {
-	DrawSelfCropped( x, y, cropx, cropy, cropw, croph, cropw, croph, clr, flApparentZ );
+	DrawSelfCropped( x, y, cropx, cropy, cropw, croph, cropw, croph, clr );
 }
 
 
-void CHudTexture::DrawSelfScalableCorners( int drawX, int drawY, int w, int h, int iSrcCornerW, int iSrcCornerH, int iDrawCornerW, int iDrawCornerH, Color clr, float flApparentZ ) const
+void CHudTexture::DrawSelfScalableCorners( int drawX, int drawY, int w, int h, int iSrcCornerW, int iSrcCornerH, int iDrawCornerW, int iDrawCornerH, Color clr ) const
 {
 	if ( bRenderUsingFont )
 	{
@@ -720,11 +636,11 @@ void CHudTexture::DrawSelfScalableCorners( int drawX, int drawY, int w, int h, i
 	if ( textureId == -1 )
 		return;
 
-	float fw = ( float )Width();
-	float fh = ( float )Height();
+	float fw = (float)Width();
+	float fh = (float)Height();
 
-	float flCornerWidthPercent = ( fw > 0 ) ? ( ( float )iSrcCornerW / fw ) : 0;
-	float flCornerHeightPercent = ( fh > 0 ) ? ( ( float )iSrcCornerH / fh ) : 0;
+	float flCornerWidthPercent = ( fw > 0 ) ? ( (float)iSrcCornerW / fw ) : 0;
+	float flCornerHeightPercent = ( fh > 0 ) ? ( (float)iSrcCornerH / fh ) : 0;
 
 	vgui::surface()->DrawSetColor( clr );
 	vgui::surface()->DrawSetTexture( textureId );
@@ -793,19 +709,19 @@ void CHudTexture::DrawSelfScalableCorners( int drawX, int drawY, int w, int h, i
 		uvy += uvh;
 	}
 
-	vgui::surface()->DrawSetTexture( 0 );
+	vgui::surface()->DrawSetTexture(0);
 }
 
 
 //-----------------------------------------------------------------------------
-// Purpose: returns width of texture with scale factor applied.  ( If rendered
-//			using font, scale factor is ignored. )
+// Purpose: returns width of texture with scale factor applied.  (If rendered
+//			using font, scale factor is ignored.)
 //-----------------------------------------------------------------------------
 int CHudTexture::EffectiveWidth( float flScale ) const
 {
 	if ( !bRenderUsingFont )
 	{
-		return ( int ) ( Width() * flScale );
+		return (int) ( Width() * flScale );
 	}
 	else
 	{
@@ -814,14 +730,14 @@ int CHudTexture::EffectiveWidth( float flScale ) const
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: returns height of texture with scale factor applied.  ( If rendered
-//			using font, scale factor is ignored. )
+// Purpose: returns height of texture with scale factor applied.  (If rendered
+//			using font, scale factor is ignored.)
 //-----------------------------------------------------------------------------
 int CHudTexture::EffectiveHeight( float flScale ) const
 {
 	if ( !bRenderUsingFont )
 	{
-		return ( int ) ( Height() * flScale );
+		return (int) ( Height() * flScale );
 	}
 	else
 	{
@@ -861,8 +777,8 @@ CHudElement *CHud::FindElement( const char *pName )
 			return GetHudList()[i];
 	}
 
-	DevWarning( 1, "[%d] Could not find Hud Element: %s\n", m_nSplitScreenSlot, pName );
-	Assert( 0 );
+	DevWarning(1, "[%d] Could not find Hud Element: %s\n", m_nSplitScreenSlot, pName );
+	Assert(0);
 	return NULL;
 }
 
@@ -877,6 +793,10 @@ void CHud::AddHudElement( CHudElement *pHudElement )
 	GetHudList().AddToTail( pHudElement );
 
 	vgui::Panel *pPanel = dynamic_cast< vgui::Panel * >( pHudElement );
+	if ( !pPanel )
+	{
+		Error( "All hud elements must derive from vgui::Panel * (%s)\n", pHudElement->GetName() );
+	}
 	
 	GetHudPanelList().AddToTail( pPanel );
 
@@ -889,9 +809,8 @@ void CHud::AddHudElement( CHudElement *pHudElement )
 //-----------------------------------------------------------------------------
 void CHud::RemoveHudElement( CHudElement *pHudElement ) 
 {
-	int location = GetHudList().Find( pHudElement );
-	GetHudList().Remove( location );
-	GetHudPanelList().Remove( location );
+	GetHudList().FindAndRemove( pHudElement );
+	GetHudPanelList().FindAndRemove( dynamic_cast< vgui::Panel * >( pHudElement ) );
 }
 
 //-----------------------------------------------------------------------------
@@ -900,35 +819,17 @@ void CHud::RemoveHudElement( CHudElement *pHudElement )
 //-----------------------------------------------------------------------------
 float CHud::GetSensitivity( void )
 {
+#ifndef _X360
 	return m_flMouseSensitivity;
+#else
+	return 1.0f;
+#endif
 }
 
 float CHud::GetFOVSensitivityAdjust()
 {
 	return m_flFOVSensitivityAdjust;
 }
-
-void CHud::DisableHud( void )
-{
-	if ( m_iDisabledCount < 1 )
-		m_iDisabledCount = 1;
-	else
-		m_iDisabledCount++;
-}
-
-void CHud::EnableHud( void )
-{
-	if ( m_iDisabledCount <= 0 )
-		DebuggerBreakIfDebugging();
-
-	m_iDisabledCount--;
-}
-
-bool CHud::HudDisabled( void )
-{
-	return m_iDisabledCount > 0;
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Return true if the passed in sections of the HUD shouldn't be drawn
 //-----------------------------------------------------------------------------
@@ -938,42 +839,28 @@ bool CHud::IsHidden( int iHudFlags )
 	if ( !m_bEngineIsInGame )
 		return true;
 
-	// Grab the local or observed player
-	C_BasePlayer *pPlayer = GetHudPlayer();
-
-	// Grab the local player
-	C_CSPlayer *localPlayer = C_CSPlayer::GetLocalCSPlayer();
-
+	// No local player yet?
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer( m_nSplitScreenSlot );
 	if ( !pPlayer )
 		return true;
 
+	// Get current hidden flags
 	int iHideHud = pPlayer->m_Local.m_iHideHUD;
-	ConVarRef hidehudref( "hidehud" );
-	if ( hidehudref.GetInt() )
+	if ( hidehud.GetInt() )
 	{
-		iHideHud = hidehudref.GetInt();
-	}
-
-	// Everything hidden?
-	if ( iHideHud & HIDEHUD_ALL )
-		return true;
-
-	// hide health if not chasing a target
-	if ( localPlayer->GetObserverMode() == OBS_MODE_ROAMING || 
-		localPlayer->GetObserverMode() == OBS_MODE_FIXED || 
-		localPlayer->GetObserverMode() == OBS_MODE_FREEZECAM || 
-		localPlayer->GetObserverMode() == OBS_MODE_DEATHCAM )
-	{
-		if ( (iHudFlags & HIDEHUD_HEALTH) || (iHudFlags & HIDEHUD_WEAPONSELECTION) )
-			return true;
+		iHideHud = hidehud.GetInt();
 	}
 
 	// Hide all hud elements if we're blurring the background, since they don't blur properly
 	if ( GetClientMode()->GetBlurFade() )
 		return true;
 
+	// Everything hidden?
+	if ( iHideHud & HIDEHUD_ALL )
+		return true;
+
 	// Don't show hud elements when we're at the mainmenu with a background map running
-	if ( engine->IsLevelMainMenuBackground() )
+	if (engine->IsLevelMainMenuBackground())
 		return true;
 
 	// Local player dead?
@@ -984,21 +871,7 @@ bool CHud::IsHidden( int iHudFlags )
 	if ( ( iHudFlags & HIDEHUD_NEEDSUIT ) && ( !pPlayer->IsSuitEquipped() ) )
 		return true;
 
-#if defined( CSTRIKE15 )
-	if ( CSGameRules() && CSGameRules()->IsPlayingTraining() )
-	{
-		C_CSPlayer *pCSPlayer = static_cast<C_CSPlayer *>( pPlayer );
-		// hide the mini scoreboard?
-		if ( ( iHudFlags & HIDEHUD_MINISCOREBOARD ) && ( pCSPlayer && pCSPlayer->IsMiniScoreHidden() ) )
-			return true;
-
-		// hide the radar?
-		if ( ( iHudFlags & HIDEHUD_RADAR ) && ( pCSPlayer && pCSPlayer->IsRadarHidden() ) )
-			return true;
-	}
-#endif
-
-	return ( ( iHudFlags & iHideHud ) != 0 );
+	return ( ( iHudFlags & iHideHud ) != 0);
 }
 
 //-----------------------------------------------------------------------------
@@ -1008,7 +881,7 @@ void CHud::ProcessInput( bool bActive )
 {
 	if ( bActive )
 	{
-		m_iKeyBits = input->GetButtonBits( false );
+		m_iKeyBits = input->GetButtonBits( 0 );
 
 		// Weaponbits need to be sent down as a UserMsg now.
 		GetHud().Think();
@@ -1017,11 +890,7 @@ void CHud::ProcessInput( bool bActive )
 
 int CHud::LookupRenderGroupIndexByName( const char *pszGroupName )
 {
-	int iIndex = m_RenderGroupNames.Find( pszGroupName );
-
-	Assert( m_RenderGroupNames.IsValidIndex( iIndex ) );
-
-	return iIndex;
+	return m_RenderGroupNames.Find( pszGroupName );
 }
 
 //-----------------------------------------------------------------------------
@@ -1031,14 +900,14 @@ int CHud::LookupRenderGroupIndexByName( const char *pszGroupName )
 bool CHud::LockRenderGroup( int iGroupIndex, CHudElement *pLocker /* = NULL */ )
 {
 	// does this index exist?
-	if ( !DoesRenderGroupExist( iGroupIndex ) )
+	if ( !DoesRenderGroupExist(iGroupIndex) )
 		return false;
 
 	int i = m_RenderGroups.Find( iGroupIndex );
 
-	Assert( m_RenderGroups.IsValidIndex( i ) );
+	Assert( m_RenderGroups.IsValidIndex(i) );
 
-	CHudRenderGroup *group = m_RenderGroups.Element( i );
+	CHudRenderGroup *group = m_RenderGroups.Element(i);
 
 	Assert( group );
 
@@ -1054,9 +923,9 @@ bool CHud::LockRenderGroup( int iGroupIndex, CHudElement *pLocker /* = NULL */ )
 			bool bFound = false;
 			// See if we have it locked already
 			int iNumLockers = group->m_pLockingElements.Count();
-			for ( int j=0;j<iNumLockers;j++ )
+			for ( int i=0;i<iNumLockers;i++ )
 			{
-				if ( pLocker == group->m_pLockingElements.Element( j ) )
+				if ( pLocker == group->m_pLockingElements.Element(i) )
 				{
 					bFound = true;
 					break;
@@ -1080,14 +949,14 @@ bool CHud::LockRenderGroup( int iGroupIndex, CHudElement *pLocker /* = NULL */ )
 bool CHud::UnlockRenderGroup( int iGroupIndex, CHudElement *pLocker /* = NULL */ )
 {
 	// does this index exist?
-	if ( !DoesRenderGroupExist( iGroupIndex ) )
+	if ( !DoesRenderGroupExist(iGroupIndex) )
 		return false;
 
 	int i = m_RenderGroups.Find( iGroupIndex );
 
-	Assert( m_RenderGroups.IsValidIndex( i ) );
+	Assert( m_RenderGroups.IsValidIndex(i) );
 
-	CHudRenderGroup *group = m_RenderGroups.Element( i );
+	CHudRenderGroup *group = m_RenderGroups.Element(i);
 
 	if ( group )
 	{
@@ -1099,11 +968,11 @@ bool CHud::UnlockRenderGroup( int iGroupIndex, CHudElement *pLocker /* = NULL */
 		}
 
 		int iNumLockers = group->m_pLockingElements.Count();
-		for ( int j=0;j<iNumLockers;j++ )
+		for ( int i=0;i<iNumLockers;i++ )
 		{
-			if ( pLocker == group->m_pLockingElements.Element( j ) )
+			if ( pLocker == group->m_pLockingElements.Element(i) )
 			{
-				group->m_pLockingElements.RemoveAt( j );
+				group->m_pLockingElements.RemoveAt( i );
 				return true;
 			}
 		}
@@ -1119,14 +988,14 @@ bool CHud::UnlockRenderGroup( int iGroupIndex, CHudElement *pLocker /* = NULL */
 bool CHud::IsRenderGroupLockedFor( CHudElement *pHudElement, int iGroupIndex )
 {
 	// does this index exist?
-	if ( !DoesRenderGroupExist( iGroupIndex ) )
+	if ( !DoesRenderGroupExist(iGroupIndex) )
 		return false;
 
 	int i = m_RenderGroups.Find( iGroupIndex );
 
-	Assert( m_RenderGroups.IsValidIndex( i ) );
+	Assert( m_RenderGroups.IsValidIndex(i) );
 
-	CHudRenderGroup *group = m_RenderGroups.Element( i );
+	CHudRenderGroup *group = m_RenderGroups.Element(i);
 
 	if ( !group )
 		return false;
@@ -1194,23 +1063,11 @@ bool CHud::DoesRenderGroupExist( int iGroupIndex )
 void CHud::UpdateHud( bool bActive )
 {
 	// clear the weapon bits.
-	m_iKeyBits &= ( ~( IN_WEAPON1|IN_WEAPON2 ));
+	m_iKeyBits &= (~(IN_WEAPON1|IN_WEAPON2));
 
 	GetClientMode()->Update();
 
 	gLCD.Update();
-
-	m_bActive = bActive;
-
-	if ( hud_altticks.GetBool() && m_bActive )
-	{
-		m_bHudElementsShouldThink = !m_bHudElementsDidThink;
-		m_bHudElementsDidThink = false;
-	}
-	else
-	{
-		m_bHudElementsShouldThink = true;
-	}
 }
 
 void CHud::OnSplitScreenStateChanged()
@@ -1228,7 +1085,7 @@ CON_COMMAND_F( testhudanim, "Test a hud element animation.\n\tArguments: <anim n
 {
 	if ( args.ArgC() != 2 )
 	{
-		Msg( "Usage:\n   testhudanim <anim name>\n" );
+		Msg("Usage:\n   testhudanim <anim name>\n");
 		return;
 	}
 
@@ -1262,12 +1119,6 @@ void CHudIcons::Init()
 	// check to see if we have sprites for this res; if not, step down
 	LoadHudTextures( textureList, "scripts/hud_textures", NULL );
 	LoadHudTextures( textureList, "scripts/mod_textures", NULL );
-	LoadHudTextures( textureList, "scripts/instructor_textures", NULL );
-	LoadHudTextures( textureList, "scripts/instructor_modtextures", NULL );
-#ifdef PORTAL2
-	LoadHudTextures( textureList, "scripts/signifier_textures", NULL );
-#endif
-	// PORTAL2
 
 	int c = textureList.Count();
 	for ( int index = 0; index < c; index++ )
@@ -1357,8 +1208,8 @@ void CHudIcons::SetupNewHudTexture( CHudTexture *t )
 {
 	if ( t->bRenderUsingFont )
 	{
-		vgui::HScheme scheme = vgui::scheme()->GetScheme( "basemodui_scheme" );
-		t->hFont = vgui::scheme()->GetIScheme( scheme )->GetFont( t->szTextureFile, true );
+		vgui::HScheme scheme = vgui::scheme()->GetScheme( "ClientScheme" );
+		t->hFont = vgui::scheme()->GetIScheme(scheme)->GetFont( t->szTextureFile, true );
 		t->rc.top = 0;
 		t->rc.left = 0;
 		t->rc.right = vgui::surface()->GetCharacterWidth( t->hFont, t->cCharacterInFont );
@@ -1373,10 +1224,10 @@ void CHudIcons::SetupNewHudTexture( CHudTexture *t )
 		int wide, tall;
 		vgui::surface()->DrawGetTextureSize( t->textureId, wide, tall );
 
-		t->texCoords[ 0 ] = ( float )( t->rc.left + 0.5f ) / ( float )wide;
-		t->texCoords[ 1 ] = ( float )( t->rc.top + 0.5f ) / ( float )tall;
-		t->texCoords[ 2 ] = ( float )( t->rc.right - 0.5f ) / ( float )wide;
-		t->texCoords[ 3 ] = ( float )( t->rc.bottom - 0.5f ) / ( float )tall;
+		t->texCoords[ 0 ] = (float)(t->rc.left + 0.5f) / (float)wide;
+		t->texCoords[ 1 ] = (float)(t->rc.top + 0.5f) / (float)tall;
+		t->texCoords[ 2 ] = (float)(t->rc.right - 0.5f) / (float)wide;
+		t->texCoords[ 3 ] = (float)(t->rc.bottom - 0.5f) / (float)tall;
 	}
 }
 
@@ -1396,7 +1247,6 @@ void CHudIcons::RefreshHudTextures()
 	// check to see if we have sprites for this res; if not, step down
 	LoadHudTextures( textureList, "scripts/hud_textures", NULL );
 	LoadHudTextures( textureList, "scripts/mod_textures", NULL );
-	LoadHudTextures( textureList, "scripts/instructor_textures", NULL );
 
 	// fix up all the texture icons first
 	int c = textureList.Count();
@@ -1425,18 +1275,18 @@ void CHudIcons::RefreshHudTextures()
 			vgui::surface()->DrawGetTextureSize( icon->textureId, wide, tall );
 
 			// Assign coords
-			icon->texCoords[ 0 ] = ( float )( icon->rc.left + 0.5f ) / ( float )wide;
-			icon->texCoords[ 1 ] = ( float )( icon->rc.top + 0.5f ) / ( float )tall;
-			icon->texCoords[ 2 ] = ( float )( icon->rc.right - 0.5f ) / ( float )wide;
-			icon->texCoords[ 3 ] = ( float )( icon->rc.bottom - 0.5f ) / ( float )tall;
+			icon->texCoords[ 0 ] = (float)(icon->rc.left + 0.5f) / (float)wide;
+			icon->texCoords[ 1 ] = (float)(icon->rc.top + 0.5f) / (float)tall;
+			icon->texCoords[ 2 ] = (float)(icon->rc.right - 0.5f) / (float)wide;
+			icon->texCoords[ 3 ] = (float)(icon->rc.bottom - 0.5f) / (float)tall;
 		}
 	}
 
 	FreeHudTextureList( textureList );
 
 	// fixup all the font icons
-	vgui::HScheme scheme = vgui::scheme()->GetScheme( "basemodui_scheme" );
-	for ( int i = m_Icons.First(); m_Icons.IsValidIndex( i ); i = m_Icons.Next( i ))
+	vgui::HScheme scheme = vgui::scheme()->GetScheme( "ClientScheme" );
+	for (int i = m_Icons.First(); m_Icons.IsValidIndex(i); i = m_Icons.Next(i))
 	{
 		CHudTexture *icon = m_Icons[i];
 		if ( !icon )
@@ -1445,7 +1295,7 @@ void CHudIcons::RefreshHudTextures()
 		// Update file
 		if ( icon->bRenderUsingFont )
 		{
-			icon->hFont = vgui::scheme()->GetIScheme( scheme )->GetFont( icon->szTextureFile, true );
+			icon->hFont = vgui::scheme()->GetIScheme(scheme)->GetFont( icon->szTextureFile, true );
 			icon->rc.top = 0;
 			icon->rc.left = 0;
 			icon->rc.right = vgui::surface()->GetCharacterWidth( icon->hFont, icon->cCharacterInFont );

@@ -1,8 +1,8 @@
-//========== Copyright (c) 2008, Valve Corporation, All rights reserved. ==========
+//========== Copyright © 2008, Valve Corporation, All rights reserved. ==========
 //
 // Purpose:
 //
-//=================================================================================
+//==============================================================================
 
 #include "cbase.h"
 
@@ -22,14 +22,14 @@
 #include "model_types.h"
 #include "bitmap/tgawriter.h"
 #include "filesystem.h"
+#include "tier0/vprof.h"
 
-#ifdef PORTAL2
-#include "c_portal_player.h"
-#endif
-
-#ifdef CSTRIKE15
-#include "weapon_csbase.h"
-#include "c_cs_player.h"
+#ifdef TERROR
+#include "clientterrorplayer.h"
+#include "iclientmode.h"
+#include "motionvectors_dx12.h"
+#include "upscaler_dx12.h"
+#include "postprocess_dx12.h"
 #endif
 
 // NOTE: This has to be the last file included!
@@ -49,22 +49,12 @@ float g_flCustomAutoExposureMax = 0;
 float g_flCustomBloomScale = 0.0f;
 float g_flCustomBloomScaleMinimum = 0.0f;
 
+// TERROR:
 float g_flBloomExponent = 2.5f;
 float g_flBloomSaturation = 1.0f;
-float g_flTonemapPercentBrightPixels = 2.0f;
+float g_flTonemapPercentTarget = 45.0f;
+float g_flTonemapPercentBrightPixels = 1.0f;
 float g_flTonemapMinAvgLum = 3.0f;
-float g_flTonemapRate = 1.0f;
-
-#if defined( _X360 )
-#if defined( CSTRIKE15 )
-float g_flTonemapPercentTarget = 60.0f;
-#else
-// Move "up" the percent target to make X360 a bit brighter than it's been to compensate for our bad 8-bit histogram utilization and to also compensate for the non-PWL texture change.
-float g_flTonemapPercentTarget = 80.0f
-#endif
-#else
-float g_flTonemapPercentTarget = 60.0f;
-#endif
 
 extern void GetTonemapSettingsFromEnvTonemapController( void );
 
@@ -79,46 +69,43 @@ float g_flDOFFarBlurRadius = 5.0f;
 
 bool g_bFlashlightIsOn = false;
 
+extern bool IsWallhackVisionActive( int teamNumber );
+
 // hdr parameters
-ConVar mat_bloomscale( "mat_bloomscale", "1", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
+ConVar mat_bloomscale( "mat_bloomscale", "1" );
 
-ConVar mat_hdr_level( "mat_hdr_level", "2", FCVAR_DEVELOPMENTONLY );
+ConVar mat_hdr_level( "mat_hdr_level", "2" );
 ConVar mat_bloomamount_rate( "mat_bloomamount_rate", "0.05f", FCVAR_CHEAT );
-static ConVar debug_postproc( "mat_debug_postprocessing_effects", "0", FCVAR_CHEAT, "0 = off, 1 = show post-processing passes in quadrants of the screen, 2 = only apply post-processing to the centre of the screen" );
+static ConVar debug_postproc( "mat_debug_postprocessing_effects", "0", FCVAR_NONE, "0 = off, 1 = show post-processing passes in quadrants of the screen, 2 = only apply post-processing to the centre of the screen" );
 static ConVar mat_dynamic_tonemapping( "mat_dynamic_tonemapping", "1", FCVAR_CHEAT );
-static ConVar mat_tonemapping_occlusion_use_stencil( "mat_tonemapping_occlusion_use_stencil", "0", FCVAR_DEVELOPMENTONLY  );
+static ConVar mat_tonemapping_occlusion_use_stencil( "mat_tonemapping_occlusion_use_stencil", "0" );
 
-static ConVar mat_autoexposure_max( "mat_autoexposure_max", "2", FCVAR_CHEAT );
-#if defined( _X360 )
-
-#if defined( CSTRIKE15 )
-static ConVar mat_autoexposure_max_multiplier("mat_autoexposure_max_multiplier","1.0", FCVAR_CHEAT);
+#ifdef TERROR
+	static ConVar mat_autoexposure_max( "mat_autoexposure_max", "8" );
+	static ConVar mat_autoexposure_min( "mat_autoexposure_min", "0.1" );
 #else
-// Allow the max. pixel shader multiplier to be 50% higher to better utilize the available 8-bit output range, and to help compensate for the gamma ramp adjustments we've made. (At some point we should also adjust the PS3.)
-static ConVar mat_autoexposure_max_multiplier("mat_autoexposure_max_multiplier","1.5", FCVAR_CHEAT );
+	static ConVar mat_autoexposure_max( "mat_autoexposure_max", "2" );
+	static ConVar mat_autoexposure_min( "mat_autoexposure_min", "0.5" );
 #endif
 
-#else
-static ConVar mat_autoexposure_max_multiplier("mat_autoexposure_max_multiplier","1.0", FCVAR_CHEAT );
-#endif
-static ConVar mat_autoexposure_min( "mat_autoexposure_min", "0.5", FCVAR_CHEAT );
-static ConVar mat_show_histogram( "mat_show_histogram", "0", FCVAR_CHEAT );
+static ConVar mat_show_histogram( "mat_show_histogram", "0" );
 ConVar mat_hdr_uncapexposure( "mat_hdr_uncapexposure", "0", FCVAR_CHEAT );
-ConVar mat_force_bloom("mat_force_bloom","0", FCVAR_CHEAT );
+ConVar mat_force_bloom("mat_force_bloom","0", FCVAR_CHEAT);
 
-ConVar mat_disable_bloom("mat_disable_bloom","0", FCVAR_CHEAT );
+ConVar mat_disable_bloom("mat_disable_bloom","0");
 ConVar mat_debug_bloom("mat_debug_bloom","0", FCVAR_CHEAT);
-ConVar mat_colorcorrection( "mat_colorcorrection", "1", FCVAR_CHEAT );
+ConVar mat_colorcorrection( "mat_colorcorrection", "1", FCVAR_DEVELOPMENTONLY );
 
-ConVar mat_accelerate_adjust_exposure_down( "mat_accelerate_adjust_exposure_down", "40.0", FCVAR_CHEAT );
+ConVar mat_accelerate_adjust_exposure_down( "mat_accelerate_adjust_exposure_down", "3.0", FCVAR_CHEAT );
+ConVar mat_hdr_manual_tonemap_rate( "mat_hdr_manual_tonemap_rate", "1.0" );
 
 // fudge factor to make non-hdr bloom more closely match hdr bloom. Because of auto-exposure, high
 // bloomscales don't blow out as much in hdr. this factor was derived by comparing images in a
 // reference scene.
-ConVar mat_non_hdr_bloom_scalefactor("mat_non_hdr_bloom_scalefactor",".3", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
+ConVar mat_non_hdr_bloom_scalefactor("mat_non_hdr_bloom_scalefactor",".3");
 
 // Apply addition scale to the final bloom scale
-static ConVar mat_bloom_scalefactor_scalar( "mat_bloom_scalefactor_scalar", "1.0", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
+static ConVar mat_bloom_scalefactor_scalar( "mat_bloom_scalefactor_scalar", "1.0", FCVAR_RELEASE );
 
 //ConVar mat_exposure_center_region_x( "mat_exposure_center_region_x","0.75", FCVAR_CHEAT );
 //ConVar mat_exposure_center_region_y( "mat_exposure_center_region_y","0.80", FCVAR_CHEAT );
@@ -127,405 +114,26 @@ ConVar mat_exposure_center_region_x( "mat_exposure_center_region_x","0.9", FCVAR
 ConVar mat_exposure_center_region_y( "mat_exposure_center_region_y","0.85", FCVAR_CHEAT );
 
 ConVar mat_tonemap_algorithm( "mat_tonemap_algorithm", "1", FCVAR_CHEAT, "0 = Original Algorithm 1 = New Algorithm" );
-ConVar mat_force_tonemap_percent_target( "mat_force_tonemap_percent_target", "-1", FCVAR_CHEAT, "Override. Old default was 60." );
-ConVar mat_force_tonemap_percent_bright_pixels( "mat_force_tonemap_percent_bright_pixels", "-1", FCVAR_CHEAT, "Override. Old value was 2.0" );
+ConVar mat_force_tonemap_percent_target( "mat_force_tonemap_percent_target", "-1", FCVAR_CHEAT, "Override. Old default was 45." ); // TERROR: was 60.0
+ConVar mat_force_tonemap_percent_bright_pixels( "mat_force_tonemap_percent_bright_pixels", "-1", FCVAR_CHEAT, "Override. Old value was 1.0" ); // TERROR: was 2.0
 ConVar mat_force_tonemap_min_avglum( "mat_force_tonemap_min_avglum", "-1", FCVAR_CHEAT, "Override. Old default was 3.0" );
 ConVar mat_force_tonemap_scale( "mat_force_tonemap_scale", "0.0", FCVAR_CHEAT );
 ConVar mat_fullbright( "mat_fullbright", "0", FCVAR_CHEAT );
 
-ConVar mat_grain_enable( "mat_grain_enable", "1" );
-//ConVar mat_vignette_enable( "mat_vignette_enable", "1", FCVAR_RELEASE | FCVAR_REPLICATED );
-ConVar mat_local_contrast_enable( "mat_local_contrast_enable", "1", FCVAR_DEVELOPMENTONLY );
-
-ConVar mat_blur_r( "mat_blur_r", "0.7" );
-ConVar mat_blur_g( "mat_blur_g", "0.7" );
-ConVar mat_blur_b( "mat_blur_b", "0.7" );
-
-#if defined(_PS3)
-ConVar mat_PS3_findpostvarsfast( "mat_PS3_findpostvarsfast", "1" );
+#ifdef TERROR
+	ConVar mat_grain_enable( "mat_grain_enable", "1" );
+	ConVar mat_vignette_enable( "mat_vignette_enable", "1" );
+	ConVar mat_local_contrast_enable( "mat_local_contrast_enable", "1" );
+#else
+	ConVar mat_grain_enable( "mat_grain_enable", "0" );
+	ConVar mat_vignette_enable( "mat_vignette_enable", "0" );
+	ConVar mat_local_contrast_enable( "mat_local_contrast_enable", "0" );
 #endif
-
-
-
-// These material proxies + the GetXXXMaterial calls within have been added for PS3 for perf reasons (to avoid the expensive PS3 mutexes on Find_Var, Find_Material) 
-// gives us almost 0.5ms saving from main thread, could be added to other platforms - need to test
-// FIXME: also need to test in and out of levels, but that is not currently working without this change on the current PS3 CS:GO build anyway
-
-//=====================================================================================================================
-// LumCompare material proxy ============================================================================================
-//=====================================================================================================================
-
-class CLumCompareMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CLumCompareMaterialProxy();
-	virtual ~CLumCompareMaterialProxy() {};
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( C_BaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-	static IMaterial *GetLumCompareMaterial( IMaterialSystem * materials );
-	static void SetupLumCompareMaterial( float flTestRangeMin, float flTestRangeMax );
-
-private:
-	static IMaterialVar	*s_pMaterialParam_C0_X;
-	static IMaterialVar	*s_pMaterialParam_C0_Y;
-
-	static float		s_C0_X;
-	static float		s_C0_Y;
-
-	static IMaterial	*s_pLumCompareMaterial;
-};
-
-
-IMaterialVar *CLumCompareMaterialProxy::s_pMaterialParam_C0_X = NULL;
-IMaterialVar *CLumCompareMaterialProxy::s_pMaterialParam_C0_Y = NULL;
- 
-float CLumCompareMaterialProxy::s_C0_X = -1e20f;
-float CLumCompareMaterialProxy::s_C0_Y = 1e20f;
- 
-IMaterial	*CLumCompareMaterialProxy::s_pLumCompareMaterial = NULL;
-
-CLumCompareMaterialProxy::CLumCompareMaterialProxy()
-{
-	s_pMaterialParam_C0_X = NULL;
-	s_pMaterialParam_C0_Y = NULL;
-
-	s_pLumCompareMaterial = NULL;
-}
-
-bool CLumCompareMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-{
-	bool bFoundVar = false;
-
-	s_pLumCompareMaterial = materials->FindMaterial( "dev/lumcompare", TEXTURE_GROUP_OTHER, true );
-
-	s_pMaterialParam_C0_X = pMaterial->FindVar( "$C0_X", &bFoundVar, false );
-	s_pMaterialParam_C0_Y = pMaterial->FindVar( "$C0_Y", &bFoundVar, false );
-
-	return true;
-}
-
-void CLumCompareMaterialProxy::OnBind( C_BaseEntity *pEnt )
-{
-}
-
-IMaterial *CLumCompareMaterialProxy::GetMaterial()
-{
-	if ( s_pMaterialParam_C0_X == NULL)
-		return NULL;
-
-	return s_pMaterialParam_C0_X->GetOwningMaterial();
-}
-
-IMaterial *CLumCompareMaterialProxy::GetLumCompareMaterial( IMaterialSystem * materials )
-{
-	if( s_pLumCompareMaterial == NULL)
-	{
-		s_pLumCompareMaterial = materials->FindMaterial( "dev/lumcompare", TEXTURE_GROUP_OTHER, true );
-	}
-
-	return s_pLumCompareMaterial;
-}
-
-void CLumCompareMaterialProxy::SetupLumCompareMaterial( float flTestRangeMin, float flTestRangeMax )
-{
-	s_C0_X = flTestRangeMin;
-	s_C0_Y = flTestRangeMax;
-
-	s_pMaterialParam_C0_X->SetFloatValue( s_C0_X );
-	s_pMaterialParam_C0_Y->SetFloatValue( s_C0_Y );
-}
-
-
-EXPOSE_MATERIAL_PROXY( CLumCompareMaterialProxy, LumCompare );
-
-//=====================================================================================================================
-// LumCompareStencil material proxy ============================================================================================
-//=====================================================================================================================
-
-class CLumCompareStencilMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CLumCompareStencilMaterialProxy();
-	virtual ~CLumCompareStencilMaterialProxy() {};
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( C_BaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-private:
-
-public:
- 	static IMaterial *GetLumCompareStencilMaterial( IMaterialSystem * materials );
-
-private:
-
-	static IMaterial *s_pLumCompareStencilMaterial;
-};
-
-
-IMaterial	*CLumCompareStencilMaterialProxy::s_pLumCompareStencilMaterial = NULL;
-
-CLumCompareStencilMaterialProxy::CLumCompareStencilMaterialProxy()
-{
-	s_pLumCompareStencilMaterial = NULL;
-}
-
-bool CLumCompareStencilMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-{
-	return true;
-}
-
-void CLumCompareStencilMaterialProxy::OnBind( C_BaseEntity *pEnt )
-{
-}
-
-IMaterial *CLumCompareStencilMaterialProxy::GetMaterial()
-{
-	if( s_pLumCompareStencilMaterial == NULL)
-	{
-		s_pLumCompareStencilMaterial = materials->FindMaterial( "dev/no_pixel_write", TEXTURE_GROUP_OTHER, true );
-	}
-
-	return s_pLumCompareStencilMaterial;
-}
-
-IMaterial *CLumCompareStencilMaterialProxy::GetLumCompareStencilMaterial( IMaterialSystem * materials )
-{
-	if( s_pLumCompareStencilMaterial == NULL)
-	{
-		s_pLumCompareStencilMaterial = materials->FindMaterial( "dev/no_pixel_write", TEXTURE_GROUP_OTHER, true );
-	}
-
-	return s_pLumCompareStencilMaterial;
-}
-
-
-EXPOSE_MATERIAL_PROXY( CLumCompareStencilMaterialProxy, no_pixel_write );
-
-//=====================================================================================================================
-// Downsample material proxy ============================================================================================
-//=====================================================================================================================
-
-class CDownsampleMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CDownsampleMaterialProxy();
-	virtual ~CDownsampleMaterialProxy() {};
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( C_BaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-public:
-	static IMaterial *GetDownsampleMaterial( IMaterialSystem * materials );
-	static void	SetupDownsampleMaterial( float flBloomExponent, float flBloomSaturation );
-
-private:
-	static IMaterialVar	*s_pMaterialParam_bloomexp;
-	static IMaterialVar	*s_pMaterialParam_bloomsaturation;
-
-	static float		s_bloomexp;
-	static float		s_bloomsaturation;
-
-	static IMaterial	*s_pDownsampleMaterial;
-};
-
-IMaterialVar *CDownsampleMaterialProxy::s_pMaterialParam_bloomexp = NULL;
-IMaterialVar *CDownsampleMaterialProxy::s_pMaterialParam_bloomsaturation = NULL;
- 
-float CDownsampleMaterialProxy::s_bloomexp			= 2.5f;
-float CDownsampleMaterialProxy::s_bloomsaturation	= 1.0f;
- 
-IMaterial	*CDownsampleMaterialProxy::s_pDownsampleMaterial = NULL;
-
-
-CDownsampleMaterialProxy::CDownsampleMaterialProxy()
-{
-	s_pMaterialParam_bloomexp		 = NULL;
-	s_pMaterialParam_bloomsaturation = NULL;
-
-	s_pDownsampleMaterial			 = NULL;
-}
-
-bool CDownsampleMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-{
-	bool bFoundVar = false;
-
-	s_pMaterialParam_bloomexp		 = pMaterial->FindVar( "$bloomexp", &bFoundVar, false );
-	s_pMaterialParam_bloomsaturation = pMaterial->FindVar( "$bloomsaturation", &bFoundVar, false );
-
-	s_bloomexp = 2.5f;
-	s_bloomsaturation = 1.0f;
-
-	return true;
-}
-
-void CDownsampleMaterialProxy::OnBind( C_BaseEntity *pEnt )
-{
-}
-
-IMaterial *CDownsampleMaterialProxy::GetMaterial()
-{
-	if ( s_pMaterialParam_bloomexp == NULL)
-		return NULL;
-
-	return s_pMaterialParam_bloomexp->GetOwningMaterial();
-}
-
-IMaterial *CDownsampleMaterialProxy::GetDownsampleMaterial( IMaterialSystem * materials )
-{
-	if( s_pDownsampleMaterial == NULL)
-	{
-		// FIXME: doesn't support dev/downsample (bFloathdr == true) path on PS3 here yet...
-		s_pDownsampleMaterial = materials->FindMaterial( "dev/downsample_non_hdr", TEXTURE_GROUP_OTHER, true );
-	}
-
-	return s_pDownsampleMaterial;
-}
-
-void CDownsampleMaterialProxy::SetupDownsampleMaterial( float flBloomExponent, float flBloomSaturation )
-{
-	s_bloomexp			= flBloomExponent;
-	s_bloomsaturation	= flBloomSaturation;
-
-	s_pMaterialParam_bloomexp->SetFloatValue( s_bloomexp );
-	s_pMaterialParam_bloomsaturation->SetFloatValue( s_bloomsaturation );
-}
-
-
-EXPOSE_MATERIAL_PROXY( CDownsampleMaterialProxy, downsample_non_hdr );
-
-
-//=====================================================================================================================
-// XBlur material proxy ============================================================================================
-//=====================================================================================================================
-
-class CXBlurMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CXBlurMaterialProxy();
-	virtual ~CXBlurMaterialProxy() {};
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( C_BaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-private:
-
-public:
- 	static IMaterial *GetXBlurMaterial( IMaterialSystem * materials );
-
-private:
-
-	static IMaterial	*s_pXBlurMaterial;
-};
-
-
-IMaterial	*CXBlurMaterialProxy::s_pXBlurMaterial = NULL;
-
-CXBlurMaterialProxy::CXBlurMaterialProxy()
-{
-	s_pXBlurMaterial = NULL;
-}
-
-bool CXBlurMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-{
-	return true;
-}
-
-void CXBlurMaterialProxy::OnBind( C_BaseEntity *pEnt )
-{
-}
-
-IMaterial *CXBlurMaterialProxy::GetMaterial()
-{
-	if( s_pXBlurMaterial == NULL)
-	{
-		s_pXBlurMaterial = materials->FindMaterial( "dev/blurfilterx_nohdr", TEXTURE_GROUP_OTHER, true );
-	}
-
-	return s_pXBlurMaterial;
-}
-
-IMaterial *CXBlurMaterialProxy::GetXBlurMaterial( IMaterialSystem * materials )
-{
-	if( s_pXBlurMaterial == NULL)
-	{
-		s_pXBlurMaterial = materials->FindMaterial( "dev/blurfilterx_nohdr", TEXTURE_GROUP_OTHER, true );
-	}
-
-	return s_pXBlurMaterial;
-}
-
-
-EXPOSE_MATERIAL_PROXY( CXBlurMaterialProxy, blurfilterx );
-
-//=====================================================================================================================
-// YBlur material proxy ============================================================================================
-//=====================================================================================================================
-
-class CYBlurMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CYBlurMaterialProxy();
-	virtual ~CYBlurMaterialProxy() {};
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues );
-	virtual void OnBind( C_BaseEntity *pEntity );
-	virtual IMaterial *GetMaterial();
-
-private:
-
-public:
-	static IMaterial *GetYBlurMaterial( IMaterialSystem * materials );
-
-private:
-
-	static IMaterial	*s_pYBlurMaterial;
-};
-
-
-IMaterial	*CYBlurMaterialProxy::s_pYBlurMaterial = NULL;
-
-CYBlurMaterialProxy::CYBlurMaterialProxy()
-{
-	s_pYBlurMaterial = NULL;
-}
-
-bool CYBlurMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-{
-	return true;
-}
-
-void CYBlurMaterialProxy::OnBind( C_BaseEntity *pEnt )
-{
-}
-
-IMaterial *CYBlurMaterialProxy::GetMaterial()
-{
-	if( s_pYBlurMaterial == NULL)
-	{
-		s_pYBlurMaterial = materials->FindMaterial( "dev/blurfiltery_nohdr", TEXTURE_GROUP_OTHER, true );
-	}
-
-	return s_pYBlurMaterial;
-}
-
-IMaterial *CYBlurMaterialProxy::GetYBlurMaterial( IMaterialSystem * materials )
-{
-	if( s_pYBlurMaterial == NULL)
-	{
-		s_pYBlurMaterial = materials->FindMaterial( "dev/blurfiltery_nohdr", TEXTURE_GROUP_OTHER, true );
-	}
-
-	return s_pYBlurMaterial;
-}
-
-
-EXPOSE_MATERIAL_PROXY( CYBlurMaterialProxy, blurfiltery );
-
-
 
 static void SetRenderTargetAndViewPort(ITexture *rt)
 {
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->SetRenderTarget(rt);
 	if ( rt )
@@ -581,26 +189,18 @@ void CHistogramBucket::IssueQuery( int nFrameNum )
 	float flTestRangeMax = ( m_flMaxLuminance == 1.0f ) ? 1e20f : m_flMaxLuminance; // Count all pixels >1.0 as 1.0
 
 	// Set stencil bits where the colors match
-	IMaterial *pLumCompareMaterial;
+	IMaterial *pLumCompareMaterial = materials->FindMaterial( "dev/lumcompare", TEXTURE_GROUP_OTHER, true );
 
-#if defined(_PS3)
-	if( mat_PS3_findpostvarsfast.GetInt() )
-	{
-		pLumCompareMaterial = CLumCompareMaterialProxy::GetLumCompareMaterial( materials );
-		CLumCompareMaterialProxy::SetupLumCompareMaterial( flTestRangeMin, flTestRangeMax );
-	}
-	else
-#endif
-	{
-		pLumCompareMaterial = materials->FindMaterial( "dev/lumcompare", TEXTURE_GROUP_OTHER, true );
+	IMaterialVar *pMinVar = pLumCompareMaterial->FindVar( "$C0_X", NULL );
+	pMinVar->SetFloatValue( flTestRangeMin );
 
-		IMaterialVar *pMinVar = pLumCompareMaterial->FindVar( "$C0_X", NULL );
-		pMinVar->SetFloatValue( flTestRangeMin );
+	IMaterialVar *pMaxVar = pLumCompareMaterial->FindVar( "$C0_Y", NULL );
+	pMaxVar->SetFloatValue( flTestRangeMax );
 
-		IMaterialVar *pMaxVar = pLumCompareMaterial->FindVar( "$C0_Y", NULL );
-		pMaxVar->SetFloatValue( flTestRangeMax );
-	}
-
+	// The comparison shader scales the sampled colour by $C0_Z (L4D2's had no scale). The scene it samples is
+	// already exposed, so compare it unscaled.
+	IMaterialVar *pScaleVar = pLumCompareMaterial->FindVar( "$C0_Z", NULL );
+	pScaleVar->SetFloatValue( 1.0f );
 
 	int nScreenMinX = FLerp( nViewportX, ( nViewportX + nViewportWidth - 1 ), 0, 1, m_flScreenMinX );
 	int nScreenMaxX = FLerp( nViewportX, ( nViewportX + nViewportWidth - 1 ), 0, 1, m_flScreenMaxX );
@@ -628,8 +228,7 @@ void CHistogramBucket::IssueQuery( int nFrameNum )
 		state.m_CompareFunc = SHADER_STENCILFUNC_ALWAYS;
 		state.m_FailOp = SHADER_STENCILOP_KEEP;
 		state.m_ZFailOp = SHADER_STENCILOP_KEEP;
-		state.m_nReferenceValue = 0x80;
-		state.m_nWriteMask = 0x80;
+		state.m_nReferenceValue = 1;
 		pRenderContext->SetStencilState( state );
 	}
 	else
@@ -660,22 +259,15 @@ void CHistogramBucket::IssueQuery( int nFrameNum )
 
 		// Issue an occlusion query using stencil as the mask
 		state.m_bEnable = true;
-		state.m_nTestMask = 0x80;
+		state.m_nTestMask = 1;
 		state.m_PassOp = SHADER_STENCILOP_KEEP;
 		state.m_CompareFunc = SHADER_STENCILFUNC_EQUAL;
 		state.m_FailOp = SHADER_STENCILOP_KEEP;
 		state.m_ZFailOp = SHADER_STENCILOP_KEEP;
-		state.m_nReferenceValue = 0x80;
+		state.m_nReferenceValue = 1;
 		pRenderContext->SetStencilState( state );
 
-		IMaterial *pLumCompareStencilMaterial;
-#if defined(_PS3)
-		if( mat_PS3_findpostvarsfast.GetInt() )
-			pLumCompareStencilMaterial = CLumCompareStencilMaterialProxy::GetLumCompareStencilMaterial( materials );
-		else
-#endif
-		pLumCompareStencilMaterial = materials->FindMaterial( "dev/no_pixel_write", TEXTURE_GROUP_OTHER, true);
-
+		IMaterial *pLumCompareStencilMaterial = materials->FindMaterial( "dev/no_pixel_write", TEXTURE_GROUP_OTHER, true);
 		pRenderContext->DrawScreenSpaceRectangle( pLumCompareStencilMaterial,
 												  nScreenMinX, nScreenMinY,
 												  1 + nScreenMaxX - nScreenMinX,
@@ -1007,8 +599,6 @@ static void GetExposureRange( float *pflAutoExposureMin, float *pflAutoExposureM
 		*pflAutoExposureMax = mat_autoexposure_max.GetFloat();
 	}
 
-	*pflAutoExposureMax *= mat_autoexposure_max_multiplier.GetFloat();
-
 	// Override
 	if ( mat_hdr_uncapexposure.GetInt() )
 	{
@@ -1112,6 +702,7 @@ void CTonemapSystem::SetOverrideTonemapScale( bool bEnableOverride, float flTone
 	m_flOverrideTonemapScale = flTonemapScale;
 }
 
+
 void CTonemapSystem::DisplayHistogram()
 {
 	if ( !mat_show_histogram.GetInt() || !mat_dynamic_tonemapping.GetInt() || ( g_pMaterialSystemHardwareConfig->GetHDRType() == HDR_TYPE_NONE ) )
@@ -1157,98 +748,95 @@ void CTonemapSystem::DisplayHistogram()
 	//pRenderContext->ClearBuffers( true, true );
 
 	// Output some text data
-	if ( !IsGameConsole() && ( mat_show_histogram.GetInt() == 1 ) )
+	if ( !IsX360() )
 	{
 		float flTonemapMinAvgLum = mat_force_tonemap_min_avglum.GetFloat() >= 0.0f ? mat_force_tonemap_min_avglum.GetFloat() : g_flTonemapMinAvgLum;
 		engine->Con_NPrintf( 23 + ( nViewportY / 10 ), "(Histogram luminance is in linear space)" );
 
-		engine->Con_NPrintf( 27 + ( nViewportY / 10 ), "AvgLum @ %4.2f%%  flTonemapMinAvgLum = %4.2f%%  Using %d pixels  Override(%s): %4.2f", 
+		engine->Con_NPrintf( 27 + ( nViewportY / 10 ), "AvgLum @ %4.2f%%  mat_tonemap_min_avglum = %4.2f%%  Using %d pixels  Override(%s): %4.2f", 
 			MAX( 0.0f, FindLocationOfPercentBrightPixels( 50.0f ) ) * 100.0f, flTonemapMinAvgLum, nTotalValidPixels, m_bOverrideTonemapScaleEnabled ? "On" : "Off", m_flOverrideTonemapScale );
-		engine->Con_NPrintf( 29 + ( nViewportY / 10 ), "BloomScale = %4.2f  flTonemapRate = %4.2f  mat_accelerate_adjust_exposure_down = %4.2f", 
-			GetCurrentBloomScale(), g_flTonemapRate, mat_accelerate_adjust_exposure_down.GetFloat() );
+		engine->Con_NPrintf( 29 + ( nViewportY / 10 ), "BloomScale = %4.2f  mat_hdr_manual_tonemap_rate = %4.2f  mat_accelerate_adjust_exposure_down = %4.2f", 
+			GetCurrentBloomScale(), mat_hdr_manual_tonemap_rate.GetFloat(), mat_accelerate_adjust_exposure_down.GetFloat() );
 	}
 
 	int xpStart = nViewportX + nViewportWidth - nTotalGraphPixelsWide - 10;
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
 		xpStart -= 50;
 	}
 
 	int yOffset = 4 + nViewportY;
 
-	if ( mat_show_histogram.GetInt() == 1 )
+	int xp = xpStart;
+	for ( int nBucket = 0; nBucket < nNumHistogramBuckets; nBucket++ )
 	{
-		int xp = xpStart;
-		for ( int nBucket = 0; nBucket < nNumHistogramBuckets; nBucket++ )
-		{
-			int np = 0;
-			CHistogramBucket &e = m_histogramBucketArray[ nBucket ];
-			if ( e.ContainsValidData() )
-				np += e.m_nPixelsInRange;
-			int width = MAX( 1, 500 * ( e.m_flMaxLuminance - e.m_flMinLuminance ) );
-	
-			//Warning( "Bucket %d: min/max %f / %f.  m_nPixelsInRange=%d   m_nPixels=%d\n", nBucket, e.m_flMinLuminance, e.m_flMaxLuminance, e.m_nPixelsInRange, e.m_nPixels );
-	
-			if ( np )
-			{
-				int height = MAX( 1, MIN( HISTOGRAM_BAR_SIZE, ( (float)np / (float)nMaxValidPixels ) * HISTOGRAM_BAR_SIZE ) );
-	
-				pRenderContext->ClearColor3ub( 255, 0, 0 );
-				pRenderContext->Viewport( xp, yOffset + HISTOGRAM_BAR_SIZE - height, width, height );
-				pRenderContext->ClearBuffers( true, true );
-			}
-			else
-			{
-				int height = 1;
-				pRenderContext->ClearColor3ub( 0, 0, 0 );
-				pRenderContext->Viewport( xp, yOffset + HISTOGRAM_BAR_SIZE - height, width, height );
-				pRenderContext->ClearBuffers( true, true );
-			}
-			xp += width + 2;
-		}
-	
-		if ( mat_tonemap_algorithm.GetInt() == 1 ) // New algorithm only
-		{
-			float flTonemapPercentTarget = mat_force_tonemap_percent_target.GetFloat() >= 0.0f ? mat_force_tonemap_percent_target.GetFloat() : g_flTonemapPercentTarget;
-			float flYellowTargetPixelStart = ( xpStart + ( float( nTotalGraphPixelsWide ) * flTonemapPercentTarget / 100.0f ) );
+		int np = 0;
+		CHistogramBucket &e = m_histogramBucketArray[ nBucket ];
+		if ( e.ContainsValidData() )
+			np += e.m_nPixelsInRange;
+		int width = MAX( 1, 500 * ( e.m_flMaxLuminance - e.m_flMinLuminance ) );
 
-			float flTonemapMinAvgLum = mat_force_tonemap_min_avglum.GetFloat() >= 0.0f ? mat_force_tonemap_min_avglum.GetFloat() : g_flTonemapMinAvgLum;
-			float flYellowAveragePixelStart = ( xpStart + ( float( nTotalGraphPixelsWide ) * flTonemapMinAvgLum / 100.0f ) );
+		//Warning( "Bucket %d: min/max %f / %f.  m_nPixelsInRange=%d   m_nPixels=%d\n", nBucket, e.m_flMinLuminance, e.m_flMaxLuminance, e.m_nPixelsInRange, e.m_nPixels );
 
-			float flTonemapPercentBrightPixels = mat_force_tonemap_percent_bright_pixels.GetFloat() >= 0.0f ? mat_force_tonemap_percent_bright_pixels.GetFloat() : g_flTonemapPercentBrightPixels;
-			float flTargetPixelStart = ( xpStart + ( float( nTotalGraphPixelsWide ) * FindLocationOfPercentBrightPixels( flTonemapPercentBrightPixels, flTonemapPercentTarget ) ) );
-			float flAveragePixelStart = ( xpStart + ( float( nTotalGraphPixelsWide ) * FindLocationOfPercentBrightPixels( 50.0f ) ) );
-	
-			// Draw target yellow border bar
-			int nHeight = HISTOGRAM_BAR_SIZE * 3 / 4;
-			int nHeightOffset = -( HISTOGRAM_BAR_SIZE - nHeight ) / 2;
-	
-			// Green is current percent target location
-			pRenderContext->Viewport( flYellowTargetPixelStart-1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight - 2, 8, nHeight + 4 );
-			pRenderContext->ClearColor3ub( 0, 127, 0 );
-			pRenderContext->ClearBuffers( true, true );
-			
-			pRenderContext->Viewport( flYellowTargetPixelStart+1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight, 4, nHeight );
-			pRenderContext->ClearColor3ub( 0, 0, 0 );
-			pRenderContext->ClearBuffers( true, true );
-	
-			pRenderContext->Viewport( flTargetPixelStart+1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight, 4, nHeight );
-			pRenderContext->ClearColor3ub( 0, 255, 0 );
-			pRenderContext->ClearBuffers( true, true );
-			
-			// Blue is average luminance location
-			pRenderContext->Viewport( flYellowAveragePixelStart-1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight - 2, 8, nHeight + 4 );
-			pRenderContext->ClearColor3ub( 0, 114, 188 );
-			pRenderContext->ClearBuffers( true, true );
-			
-			pRenderContext->Viewport( flYellowAveragePixelStart+1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight, 4, nHeight );
-			pRenderContext->ClearColor3ub( 0, 0, 0 );
-			pRenderContext->ClearBuffers( true, true );
-	
-			pRenderContext->Viewport( flAveragePixelStart+1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight, 4, nHeight );
-			pRenderContext->ClearColor3ub( 0, 191, 243 );
+		if ( np )
+		{
+			int height = MAX( 1, MIN( HISTOGRAM_BAR_SIZE, ( (float)np / (float)nMaxValidPixels ) * HISTOGRAM_BAR_SIZE ) );
+
+			pRenderContext->ClearColor3ub( 255, 0, 0 );
+			pRenderContext->Viewport( xp, yOffset + HISTOGRAM_BAR_SIZE - height, width, height );
 			pRenderContext->ClearBuffers( true, true );
 		}
+		else
+		{
+			int height = 1;
+			pRenderContext->ClearColor3ub( 0, 0, 0 );
+			pRenderContext->Viewport( xp, yOffset + HISTOGRAM_BAR_SIZE - height, width, height );
+			pRenderContext->ClearBuffers( true, true );
+		}
+		xp += width + 2;
+	}
+
+	if ( mat_tonemap_algorithm.GetInt() == 1 ) // New algorithm only
+	{
+		float flTonemapPercentTarget = mat_force_tonemap_percent_target.GetFloat() >= 0.0f ? mat_force_tonemap_percent_target.GetFloat() : g_flTonemapPercentTarget;
+		float flYellowTargetPixelStart = ( xpStart + ( float( nTotalGraphPixelsWide ) * flTonemapPercentTarget / 100.0f ) );
+
+		float flTonemapMinAvgLum = mat_force_tonemap_min_avglum.GetFloat() >= 0.0f ? mat_force_tonemap_min_avglum.GetFloat() : g_flTonemapMinAvgLum;
+		float flYellowAveragePixelStart = ( xpStart + ( float( nTotalGraphPixelsWide ) * flTonemapMinAvgLum / 100.0f ) );
+
+		float flTonemapPercentBrightPixels = mat_force_tonemap_percent_bright_pixels.GetFloat() >= 0.0f ? mat_force_tonemap_percent_bright_pixels.GetFloat() : g_flTonemapPercentBrightPixels;
+		float flTargetPixelStart = ( xpStart + ( float( nTotalGraphPixelsWide ) * FindLocationOfPercentBrightPixels( flTonemapPercentBrightPixels, flTonemapPercentTarget ) ) );
+		float flAveragePixelStart = ( xpStart + ( float( nTotalGraphPixelsWide ) * FindLocationOfPercentBrightPixels( 50.0f ) ) );
+
+		// Draw target yellow border bar
+		int nHeight = HISTOGRAM_BAR_SIZE * 3 / 4;
+		int nHeightOffset = -( HISTOGRAM_BAR_SIZE - nHeight ) / 2;
+
+		// Green is current percent target location
+		pRenderContext->Viewport( flYellowTargetPixelStart-1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight - 2, 8, nHeight + 4 );
+		pRenderContext->ClearColor3ub( 0, 127, 0 );
+		pRenderContext->ClearBuffers( true, true );
+		
+		pRenderContext->Viewport( flYellowTargetPixelStart+1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight, 4, nHeight );
+		pRenderContext->ClearColor3ub( 0, 0, 0 );
+		pRenderContext->ClearBuffers( true, true );
+
+		pRenderContext->Viewport( flTargetPixelStart+1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight, 4, nHeight );
+		pRenderContext->ClearColor3ub( 0, 255, 0 );
+		pRenderContext->ClearBuffers( true, true );
+		
+		// Blue is average luminance location
+		pRenderContext->Viewport( flYellowAveragePixelStart-1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight - 2, 8, nHeight + 4 );
+		pRenderContext->ClearColor3ub( 0, 114, 188 );
+		pRenderContext->ClearBuffers( true, true );
+		
+		pRenderContext->Viewport( flYellowAveragePixelStart+1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight, 4, nHeight );
+		pRenderContext->ClearColor3ub( 0, 0, 0 );
+		pRenderContext->ClearBuffers( true, true );
+
+		pRenderContext->Viewport( flAveragePixelStart+1, yOffset + nHeightOffset + HISTOGRAM_BAR_SIZE - nHeight, 4, nHeight );
+		pRenderContext->ClearColor3ub( 0, 191, 243 );
+		pRenderContext->ClearBuffers( true, true );
 	}
 
 	// Show actual tonemap value
@@ -1261,41 +849,26 @@ void CTonemapSystem::DisplayHistogram()
 		float flBarWidth = nTotalGraphPixelsWide;
 		float flBarStart = xpStart;
 
-		float flHistogramBarSize = HISTOGRAM_BAR_SIZE;
-		if ( mat_show_histogram.GetInt() == 2 ) // No histogram
-		{
-			flHistogramBarSize = 0.0f;
-		}
-
-		pRenderContext->Viewport( flBarStart, yOffset + flHistogramBarSize - 4 + 20, flBarWidth, 4 );
+		pRenderContext->Viewport( flBarStart, yOffset + HISTOGRAM_BAR_SIZE - 4 + 20, flBarWidth, 4 );
 		pRenderContext->ClearColor3ub( 200, 200, 200 );
 		pRenderContext->ClearBuffers( true, true );
 
-		pRenderContext->Viewport( flBarStart, yOffset + flHistogramBarSize - 4 + 20 + 1, flBarWidth, 2 );
+		pRenderContext->Viewport( flBarStart, yOffset + HISTOGRAM_BAR_SIZE - 4 + 20 + 1, flBarWidth, 2 );
 		pRenderContext->ClearColor3ub( 0, 0, 0 );
 		pRenderContext->ClearBuffers( true, true );
 
 		pRenderContext->Viewport( flBarStart + ( flBarWidth * ( ( m_flCurrentTonemapScale - flAutoExposureMin ) / ( flAutoExposureMax - flAutoExposureMin ) ) ) - 1,
-								  yOffset + flHistogramBarSize - 4 + 20 - 6 - 1, 4 + 2, 16 + 2 );
+								  yOffset + HISTOGRAM_BAR_SIZE - 4 + 20 - 6 - 1, 4 + 2, 16 + 2 );
 		pRenderContext->ClearColor3ub( 0, 0, 0 );
 		pRenderContext->ClearBuffers( true, true );
 
 		pRenderContext->Viewport( flBarStart + ( flBarWidth * ( ( m_flCurrentTonemapScale - flAutoExposureMin ) / ( flAutoExposureMax - flAutoExposureMin ) ) ),
-								  yOffset + flHistogramBarSize - 4 + 20 - 6, 4, 16 );
+								  yOffset + HISTOGRAM_BAR_SIZE - 4 + 20 - 6, 4, 16 );
 		pRenderContext->ClearColor3ub( 255, 255, 0 );
 		pRenderContext->ClearBuffers( true, true );
 
-		if ( !IsGameConsole() )
-		{
-			int nHeight = 21;
-			if ( mat_show_histogram.GetInt() == 2 ) // No histogram
-			{
-				nHeight = 1;
-			}
-
-			engine->Con_NPrintf( nHeight + ( nViewportY / 10 ), "%.2f                                                                             %.2f                                                                           %.2f",
-								 flAutoExposureMin, ( flAutoExposureMax + flAutoExposureMin ) / 2.0f, flAutoExposureMax );
-		}
+		if ( !IsX360() )
+			engine->Con_NPrintf( 21 + ( nViewportY / 10 ), "%.2f                                                                             %.2f                                                                           %.2f", flAutoExposureMin, ( flAutoExposureMax + flAutoExposureMin ) / 2.0f, flAutoExposureMax );
 	}
 
 	// Last bar doesn't clear properly so draw an extra pixel
@@ -1311,6 +884,8 @@ static bool s_bOverridePostProcessingDisable = false;
 
 void UpdateMaterialSystemTonemapScalar()
 {
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
 	GetCurrentTonemappingSystem()->UpdateMaterialSystemTonemapScalar();
 }
 
@@ -1395,7 +970,14 @@ void CTonemapSystem::SetTargetTonemappingScale( float flTonemapScale )
 }
 
 // Local contrast setting
-PostProcessParameters_t s_LocalPostProcessParameters[ MAX_SPLITSCREEN_PLAYERS ];
+static float s_flLocalContrastStrength[ MAX_SPLITSCREEN_PLAYERS ];
+static float s_flLocalContrastEdgeStrength[ MAX_SPLITSCREEN_PLAYERS ];
+static float s_flVignetteStart[ MAX_SPLITSCREEN_PLAYERS ];
+static float s_flVignetteEnd[ MAX_SPLITSCREEN_PLAYERS ];
+static float s_flVignetteBlurStrength[ MAX_SPLITSCREEN_PLAYERS ];
+static float s_flFadeToBlackStrength[ MAX_SPLITSCREEN_PLAYERS ];
+static float s_flGrainStrength[ MAX_SPLITSCREEN_PLAYERS ];
+static float s_flTopVignetteStrength[ MAX_SPLITSCREEN_PLAYERS ];
 
 // view fade param settings
 static Vector4D s_viewFadeColor[ MAX_SPLITSCREEN_PLAYERS ];
@@ -1408,6 +990,15 @@ public:
 	{
 		for ( int i = 0; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 		{
+			s_flLocalContrastStrength[ i ] = 0.0f;
+			s_flLocalContrastEdgeStrength[ i ] = 0.0f;
+			s_flVignetteStart[ i ] = 0.8f;
+			s_flVignetteEnd[ i ] = 1.1f;
+			s_flVignetteBlurStrength[ i ] = 0.0f;
+			s_flFadeToBlackStrength[ i ] = 0.0f;
+			s_flGrainStrength[ i ] = 1.0f;
+			s_flTopVignetteStrength[ i ] = 1.0f;
+
 			s_viewFadeColor[ i ].Init( 0.0f, 0.0f, 0.0f, 0.0f );
 			s_bViewFadeModulate[ i ] = false;
 		}
@@ -1474,7 +1065,7 @@ void CTonemapSystem::SetTonemapScale( IMatRenderContext *pRenderContext, float f
 	// Smoothly lerp to the target over time //
 	//=======================================//
 	float flElapsedTime = MAX( gpGlobals->frametime, 0.0f ); // Clamp to positive
-	float flRate = g_flTonemapRate;
+	float flRate = mat_hdr_manual_tonemap_rate.GetFloat();
 
 	if ( mat_tonemap_algorithm.GetInt() == 1 )
 	{
@@ -1546,11 +1137,20 @@ void SetOverridePostProcessingDisable( bool bForceOff )
 	s_bOverridePostProcessingDisable = bForceOff;
 }
 
-void SetPostProcessParams( const PostProcessParameters_t *pPostProcessParameters )
+void SetPostProcessParams(	float flLocalContrastStrength, float flLocalContrastEdgeStrength, float flVignetteStart, 
+							float flVignetteEnd, float flVignetteBlurStrength, float flFadeToBlackStrength, float flGrainStrength,
+							float flTopVignetteStrength )
 {
 	int nSplitScreenSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
 
-	s_LocalPostProcessParameters[ nSplitScreenSlot ] = *pPostProcessParameters;
+	s_flLocalContrastStrength[nSplitScreenSlot] = flLocalContrastStrength;
+	s_flLocalContrastEdgeStrength[nSplitScreenSlot] = flLocalContrastEdgeStrength;
+	s_flVignetteStart[nSplitScreenSlot] = flVignetteStart;
+	s_flVignetteEnd[nSplitScreenSlot] = flVignetteEnd;
+	s_flVignetteBlurStrength[nSplitScreenSlot] = flVignetteBlurStrength;
+	s_flFadeToBlackStrength[nSplitScreenSlot] = flFadeToBlackStrength;
+	s_flGrainStrength[nSplitScreenSlot] = flGrainStrength;
+	s_flTopVignetteStrength[nSplitScreenSlot] = flTopVignetteStrength;
 }
 
 void SetViewFadeParams( byte r, byte g, byte b, byte a, bool bModulate )
@@ -1620,22 +1220,13 @@ EXPOSE_MATERIAL_PROXY( CBloomAddMaterialProxy, BloomAdd );
 // Engine_Post material proxy ============================================================================================
 //=====================================================================================================================
 
+static ConVar mat_software_aa_strength( "mat_software_aa_strength", "-1.0", 0, "Software AA - perform a software anti-aliasing post-process (an alternative/supplement to MSAA). This value sets the strength of the effect: (0.0 - off), (1.0 - full)" );
 static ConVar mat_software_aa_quality( "mat_software_aa_quality", "0", 0, "Software AA quality mode: (0 - 5-tap filter), (1 - 9-tap filter)" );
 static ConVar mat_software_aa_edge_threshold( "mat_software_aa_edge_threshold", "1.0", 0, "Software AA - adjusts the sensitivity of the software AA shader's edge detection (default 1.0 - a lower value will soften more edges, a higher value will soften fewer)" );
 static ConVar mat_software_aa_blur_one_pixel_lines( "mat_software_aa_blur_one_pixel_lines", "0.5", 0, "How much software AA should blur one-pixel thick lines: (0.0 - none), (1.0 - lots)" );
 static ConVar mat_software_aa_tap_offset( "mat_software_aa_tap_offset", "1.0", 0, "Software AA - adjusts the displacement of the taps used by the software AA shader (default 1.0 - a lower value will make the image sharper, higher will make it blurrier)" );
 static ConVar mat_software_aa_debug( "mat_software_aa_debug", "0", 0, "Software AA debug mode: (0 - off), (1 - show number of 'unlike' samples: 0->black, 1->red, 2->green, 3->blue), (2 - show anti-alias blend strength), (3 - show averaged 'unlike' colour)" );
 static ConVar mat_software_aa_strength_vgui( "mat_software_aa_strength_vgui", "-1.0", 0, "Same as mat_software_aa_strength, but forced to this value when called by the post vgui AA pass." );
-
-// FXAA convars - defaults taken from 3.11 implementation
-static ConVar mat_fxaa_subpixel_C( "mat_fxaa_subpixel_C", "0.5", 0, "Effects sub-pixel AA quality and inversely sharpness (only used on FXAA Console): (0.33 - sharper), (0.5 - default)" );
-static ConVar mat_fxaa_edge_sharpness_C( "mat_fxaa_edge_sharpness_C", "8.0", 0, "Does not affect PS3 which uses FXAA_CONSOLE_PS3_EDGE_SHARPNESS define due to being ALU bound (and only safe values are 2, 4, 8). On X360, (2.0 - really soft, good for vector graphics inputs), (4.0 - is softer), (8.0 - is sharper, default)" );
-static ConVar mat_fxaa_edge_threshold_C( "mat_fxaa_edge_threshold_C", "0.125", 0, "Does not affect PS3 which uses FXAA_CONSOLE_PS3_EDGE_THRESHOLD define due to being ALU bound (and only safe values are 1/4, 1/8). On X360, (0.125 - default, leaves less aliasing, but is softer, 0.25 - leaves more aliasing and is sharper)" );
-static ConVar mat_fxaa_edge_threshold_min_C( "mat_fxaa_edge_threshold_min_C", "0.0", 0, "Trims the algorithm from processing darks. Does not affect PS3 due to being ALU bound. (0.04 - slower and less aliasing in darks, 0.05 - default, 0.06 - faster but more aliasing in darks). Special note: when using FXAA_GREEN_AS_LUMA likely want to set this to zero" );
-static ConVar mat_fxaa_subpixel_Q( "mat_fxaa_subpixel_Q", "0.75", 0, "Effects sub-pixel AA quality and inversely sharpness (only used on FXAA Quality): (0.0 - off), (1.0 - upper limit, softer), default = 0.75" );
-static ConVar mat_fxaa_edge_threshold_Q( "mat_fxaa_edge_threshold_Q", IsGameConsole() ? "0.166" : ".35", 0, "The minimum amount of local contrast required to apply algorithm: (0.063 - overkill, slower), (0.125 - high quality), (0.166 - default), (0.250 - low quality), (0.333 - too little, faster)" );
-static ConVar mat_fxaa_edge_threshold_min_Q( "mat_fxaa_edge_threshold_min_Q", "0.0", 0, "Trims the algorithm from processing darks: (0.0312 - visible limit, slower), (0.0625 - high quality, faster), (0.0833 - upper limit, the start of fisible unfiltered edges). Special note: when using FXAA_GREEN_AS_LUMA, likely want to set this to zero" );
-
 
 class CEnginePostMaterialProxy : public CEntityMaterialProxy
 {
@@ -1647,8 +1238,6 @@ public:
 	virtual IMaterial *GetMaterial();
 
 private:
-	IMaterialVar *m_pMaterialParam_FXAAValuesC;
-	IMaterialVar *m_pMaterialParam_FXAAValuesQ;
 	IMaterialVar *m_pMaterialParam_AAValues;
 	IMaterialVar *m_pMaterialParam_AAValues2;
 	IMaterialVar *m_pMaterialParam_BloomEnable;
@@ -1665,13 +1254,9 @@ private:
 	IMaterialVar *m_pMaterialParam_VignetteBlurEnable;
 	IMaterialVar *m_pMaterialParam_VignetteBlurStrength;
 	IMaterialVar *m_pMaterialParam_FadeToBlackStrength;
-	IMaterialVar *m_pMaterialParam_DepthBlurFocalDistance;
-	IMaterialVar *m_pMaterialParam_DepthBlurStrength;
-	IMaterialVar *m_pMaterialParam_ScreenBlurStrength;
-	IMaterialVar *m_pMaterialParam_FilmGrainStrength;
+	IMaterialVar *m_pMaterialParam_GrainStrength;
+	IMaterialVar *m_pMaterialParam_TopVignetteStrength;
 	IMaterialVar *m_pMaterialParam_VomitEnable;
-	IMaterialVar *m_pMaterialParam_VomitColor1;
-	IMaterialVar *m_pMaterialParam_VomitColor2;
 	IMaterialVar *m_pMaterialParam_FadeColor;
 	IMaterialVar *m_pMaterialParam_FadeType;
 
@@ -1681,54 +1266,22 @@ public:
 	static void SetupEnginePostMaterialAA( bool bPerformSoftwareAA, float flAAStrength );
 	static void SetupEnginePostMaterialTextureTransform( const Vector4D & fullViewportBloomUVs, const Vector4D & fullViewportFBUVs, Vector2D destTexSize );
 
-#if defined(_PS3)
-	static IMaterial *GetEnginePostMaterial( IMaterialSystem * materials );
-	static int		 GetLocalContrastEnable( IMaterialSystem * materials );
-	static ITexture  *GetSrcTexture( IMaterialSystem * materials );
-	static ITexture  *GetSrcPS3Texture( IMaterialSystem * materials );
-	static ITexture  *GetDstRT0Texture( IMaterialSystem * materials );
-	static ITexture  *GetDstRT1Texture( IMaterialSystem * materials );
-#endif
-
 private:
 	static float s_vBloomAAValues[4];
 	static float s_vBloomAAValues2[4];
-	static float s_vFXAAValuesC[4];
-	static float s_vFXAAValuesQ[4];
 	static float s_vBloomUVTransform[4];
 	static int   s_PostBloomEnable;
 	static float s_PostBloomAmount;
-
-#if defined(_PS3)
-	static IMaterial	*s_pEnginePostMaterial;
-	static ITexture		*s_pSrcTexture;
-	static ITexture		*s_pSrcPS3Texture;
-	static ITexture		*s_pDstRT0Texture;
-	static ITexture		*s_pDstRT1Texture;
-	static IMaterialVar	*s_pMaterialParam_LocalContrastEnable;
-#endif
 };
 
 float CEnginePostMaterialProxy::s_vBloomAAValues[4]					= { 0.0f, 0.0f, 0.0f, 0.0f };
 float CEnginePostMaterialProxy::s_vBloomAAValues2[4]				= { 0.0f, 0.0f, 0.0f, 0.0f };
-float CEnginePostMaterialProxy::s_vFXAAValuesC[4]					= { 0.0f, 0.0f, 0.0f, 0.0f };
-float CEnginePostMaterialProxy::s_vFXAAValuesQ[4]					= { 0.0f, 0.0f, 0.0f, 0.0f };
 float CEnginePostMaterialProxy::s_vBloomUVTransform[4]				= { 0.0f, 0.0f, 0.0f, 0.0f };
 int   CEnginePostMaterialProxy::s_PostBloomEnable					= 1;
 float CEnginePostMaterialProxy::s_PostBloomAmount					= 1.0f;
-#if defined(_PS3)
-IMaterial *CEnginePostMaterialProxy::s_pEnginePostMaterial			= NULL;
-ITexture *CEnginePostMaterialProxy::s_pSrcTexture					= NULL;
-ITexture *CEnginePostMaterialProxy::s_pSrcPS3Texture				= NULL;
-ITexture *CEnginePostMaterialProxy::s_pDstRT0Texture				= NULL;
-ITexture *CEnginePostMaterialProxy::s_pDstRT1Texture				= NULL;
-IMaterialVar *CEnginePostMaterialProxy::s_pMaterialParam_LocalContrastEnable = NULL;
-#endif
 
 CEnginePostMaterialProxy::CEnginePostMaterialProxy()
 {
-	m_pMaterialParam_FXAAValuesC				= NULL;
-	m_pMaterialParam_FXAAValuesQ				= NULL;
 	m_pMaterialParam_AAValues					= NULL;
 	m_pMaterialParam_AAValues2					= NULL;
 	m_pMaterialParam_BloomUVTransform			= NULL;
@@ -1745,19 +1298,8 @@ CEnginePostMaterialProxy::CEnginePostMaterialProxy()
 	m_pMaterialParam_VignetteBlurEnable			= NULL;
 	m_pMaterialParam_VignetteBlurStrength		= NULL;
 	m_pMaterialParam_FadeToBlackStrength		= NULL;
-	m_pMaterialParam_DepthBlurFocalDistance		= NULL;
-	m_pMaterialParam_DepthBlurStrength			= NULL;
-	m_pMaterialParam_ScreenBlurStrength			= NULL;
-	m_pMaterialParam_FilmGrainStrength			= NULL;
-
-#if defined(_PS3)
-	s_pMaterialParam_LocalContrastEnable		= NULL;
-	s_pEnginePostMaterial						= NULL;
-	s_pSrcTexture								= NULL;
-	s_pSrcPS3Texture							= NULL;
-	s_pDstRT0Texture							= NULL;
-	s_pDstRT1Texture							= NULL;
-#endif
+	m_pMaterialParam_GrainStrength				= NULL;
+	m_pMaterialParam_TopVignetteStrength		= NULL;
 }
 
 CEnginePostMaterialProxy::~CEnginePostMaterialProxy()
@@ -1769,8 +1311,6 @@ bool CEnginePostMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues
 {
 	bool bFoundVar = false;
 
-	m_pMaterialParam_FXAAValuesC = pMaterial->FindVar( "$FXAAInternalC", &bFoundVar, false );
-	m_pMaterialParam_FXAAValuesQ = pMaterial->FindVar( "$FXAAInternalQ", &bFoundVar, false );
 	m_pMaterialParam_AAValues = pMaterial->FindVar( "$AAInternal1", &bFoundVar, false );
 	m_pMaterialParam_AAValues2 = pMaterial->FindVar( "$AAInternal3", &bFoundVar, false );
 	m_pMaterialParam_BloomUVTransform = pMaterial->FindVar( "$AAInternal2", &bFoundVar, false );
@@ -1787,37 +1327,17 @@ bool CEnginePostMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues
 	m_pMaterialParam_VignetteBlurEnable = pMaterial->FindVar( "$blurredVignetteEnable", &bFoundVar, false );
 	m_pMaterialParam_VignetteBlurStrength = pMaterial->FindVar( "$blurredVignetteScale", &bFoundVar, false );
 	m_pMaterialParam_FadeToBlackStrength = pMaterial->FindVar( "$fadeToBlackScale", &bFoundVar, false );
-	m_pMaterialParam_DepthBlurFocalDistance = pMaterial->FindVar( "$depthBlurFocalDistance", &bFoundVar, false );
-	m_pMaterialParam_DepthBlurStrength = pMaterial->FindVar( "$depthBlurStrength", &bFoundVar, false );
-	m_pMaterialParam_ScreenBlurStrength = pMaterial->FindVar( "$screenBlurStrength", &bFoundVar, false );
-	m_pMaterialParam_FilmGrainStrength = pMaterial->FindVar( "$noiseScale", &bFoundVar, false );
+	m_pMaterialParam_GrainStrength = pMaterial->FindVar( "$noiseScale", &bFoundVar, false );
+	m_pMaterialParam_TopVignetteStrength = pMaterial->FindVar( "$topVignetteScale", &bFoundVar, false );
 	m_pMaterialParam_VomitEnable = pMaterial->FindVar( "$vomitEnable", &bFoundVar, false );
-	m_pMaterialParam_VomitColor1 = pMaterial->FindVar( "$vomitColor1", &bFoundVar, false );
-	m_pMaterialParam_VomitColor2 = pMaterial->FindVar( "$vomitColor2", &bFoundVar, false );
 	m_pMaterialParam_FadeColor = pMaterial->FindVar( "$fadeColor", &bFoundVar, false );
 	m_pMaterialParam_FadeType = pMaterial->FindVar( "$fade", &bFoundVar, false );
-
-#if defined(_PS3)
-	s_pEnginePostMaterial				 = NULL;
-	s_pSrcTexture						 = NULL;
-	s_pSrcPS3Texture					 = NULL;
-	s_pDstRT0Texture					 = NULL;
-	s_pDstRT1Texture					 = NULL;
-	s_pMaterialParam_LocalContrastEnable = NULL;
-#endif
-
 	return true;
 }
 
 void CEnginePostMaterialProxy::OnBind( C_BaseEntity *pEnt )
 {
 	int nSplitScreenSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
-
-	if ( m_pMaterialParam_FXAAValuesC )
-		m_pMaterialParam_FXAAValuesC->SetVecValue( s_vFXAAValuesC, 4 );
-
-	if ( m_pMaterialParam_FXAAValuesQ )
-		m_pMaterialParam_FXAAValuesQ->SetVecValue( s_vFXAAValuesQ, 4 );
 
 	if ( m_pMaterialParam_AAValues )
 		m_pMaterialParam_AAValues->SetVecValue( s_vBloomAAValues, 4 );
@@ -1835,51 +1355,35 @@ void CEnginePostMaterialProxy::OnBind( C_BaseEntity *pEnt )
 		m_pMaterialParam_BloomAmount->SetFloatValue( s_PostBloomAmount );
 
 	if ( m_pMaterialParam_LocalContrastStrength )
-		m_pMaterialParam_LocalContrastStrength->SetFloatValue( s_LocalPostProcessParameters[ nSplitScreenSlot ].m_flParameters[ PPPN_LOCAL_CONTRAST_STRENGTH ] );
+		m_pMaterialParam_LocalContrastStrength->SetFloatValue( s_flLocalContrastStrength[nSplitScreenSlot] );
 
 	if ( m_pMaterialParam_LocalContrastEdgeStrength )
-		m_pMaterialParam_LocalContrastEdgeStrength->SetFloatValue( s_LocalPostProcessParameters[ nSplitScreenSlot ].m_flParameters[ PPPN_LOCAL_CONTRAST_EDGE_STRENGTH ] );
+		m_pMaterialParam_LocalContrastEdgeStrength->SetFloatValue( s_flLocalContrastEdgeStrength[nSplitScreenSlot] );
 
 	if ( m_pMaterialParam_VignetteStart )
-		m_pMaterialParam_VignetteStart->SetFloatValue( s_LocalPostProcessParameters[ nSplitScreenSlot ].m_flParameters[ PPPN_VIGNETTE_START ] );
+		m_pMaterialParam_VignetteStart->SetFloatValue( s_flVignetteStart[nSplitScreenSlot] );
 
 	if ( m_pMaterialParam_VignetteEnd )
-		m_pMaterialParam_VignetteEnd->SetFloatValue( s_LocalPostProcessParameters[ nSplitScreenSlot ].m_flParameters[ PPPN_VIGNETTE_END ] );
+		m_pMaterialParam_VignetteEnd->SetFloatValue( s_flVignetteEnd[nSplitScreenSlot] );
 
 	if ( m_pMaterialParam_VignetteBlurEnable )
-		m_pMaterialParam_VignetteBlurEnable->SetIntValue( s_LocalPostProcessParameters[ nSplitScreenSlot ].m_flParameters[ PPPN_VIGNETTE_BLUR_STRENGTH ] > 0.0f ? 1 : 0 );
+		m_pMaterialParam_VignetteBlurEnable->SetIntValue( s_flVignetteBlurStrength[nSplitScreenSlot] > 0.0f ? 1 : 0 );
 
 	if ( m_pMaterialParam_VignetteBlurStrength )
-		m_pMaterialParam_VignetteBlurStrength->SetFloatValue( s_LocalPostProcessParameters[ nSplitScreenSlot ].m_flParameters[ PPPN_VIGNETTE_BLUR_STRENGTH ] );
+		m_pMaterialParam_VignetteBlurStrength->SetFloatValue( s_flVignetteBlurStrength[nSplitScreenSlot] );
 
 	if ( m_pMaterialParam_FadeToBlackStrength )
-		m_pMaterialParam_FadeToBlackStrength->SetFloatValue( s_LocalPostProcessParameters[ nSplitScreenSlot ].m_flParameters[ PPPN_FADE_TO_BLACK_STRENGTH ] );
+		m_pMaterialParam_FadeToBlackStrength->SetFloatValue( s_flFadeToBlackStrength[nSplitScreenSlot] );
 
-	if ( m_pMaterialParam_DepthBlurFocalDistance )
-		m_pMaterialParam_DepthBlurFocalDistance->SetFloatValue( s_LocalPostProcessParameters[ nSplitScreenSlot ].m_flParameters[ PPPN_DEPTH_BLUR_FOCAL_DISTANCE ] );
+	if ( m_pMaterialParam_GrainStrength )
+		m_pMaterialParam_GrainStrength->SetFloatValue( s_flGrainStrength[nSplitScreenSlot] );
 
-	if ( m_pMaterialParam_DepthBlurStrength )
-		m_pMaterialParam_DepthBlurStrength->SetFloatValue( s_LocalPostProcessParameters[ nSplitScreenSlot ].m_flParameters[ PPPN_DEPTH_BLUR_STRENGTH ] );
+	if ( m_pMaterialParam_TopVignetteStrength )
+		m_pMaterialParam_TopVignetteStrength->SetFloatValue( s_flTopVignetteStrength[nSplitScreenSlot] );
 
-	if ( m_pMaterialParam_ScreenBlurStrength )
-		m_pMaterialParam_ScreenBlurStrength->SetFloatValue( s_LocalPostProcessParameters[ nSplitScreenSlot ].m_flParameters[ PPPN_SCREEN_BLUR_STRENGTH ] );
-
-	if ( m_pMaterialParam_FilmGrainStrength )
-		m_pMaterialParam_FilmGrainStrength->SetFloatValue( s_LocalPostProcessParameters[ nSplitScreenSlot ].m_flParameters[ PPPN_FILM_GRAIN_STRENGTH ] );
-
-	#ifdef PORTAL2
-	const C_Portal_Player* pLocalPlayer = C_Portal_Player::GetLocalPortalPlayer();
-	const bool bScreenSpacePaintEffectIsActive = pLocalPlayer && pLocalPlayer->ScreenSpacePaintEffectIsActive();
+	C_TerrorPlayer* pLocalPlayer = C_TerrorPlayer::GetLocalOrInEyeTerrorPlayer();
 	if ( m_pMaterialParam_VomitEnable )
-	{
-		m_pMaterialParam_VomitEnable->SetIntValue( bScreenSpacePaintEffectIsActive ? 1 : 0 );
-	}
-
-	if ( bScreenSpacePaintEffectIsActive && m_pMaterialParam_VomitColor1 && m_pMaterialParam_VomitColor2 )
-	{
-		pLocalPlayer->SetScreenSpacePaintEffectColors( m_pMaterialParam_VomitColor1, m_pMaterialParam_VomitColor2 );
-	}
-	#endif
+		m_pMaterialParam_VomitEnable->SetIntValue( ( pLocalPlayer && pLocalPlayer->AreScreenSpaceVomitParticlesActive() ) ? 1 : 0 );
 
 	if ( m_pMaterialParam_FadeType )
 	{
@@ -1902,95 +1406,11 @@ IMaterial *CEnginePostMaterialProxy::GetMaterial()
 	return m_pMaterialParam_AAValues->GetOwningMaterial();
 }
 
-#if defined(_PS3 )
-
-IMaterial *CEnginePostMaterialProxy::GetEnginePostMaterial( IMaterialSystem * materials )
-{
-	if( s_pEnginePostMaterial == NULL)
-	{
-		s_pEnginePostMaterial = materials->FindMaterial( "dev/engine_post", TEXTURE_GROUP_OTHER, true );
-	}
-
-	return s_pEnginePostMaterial;
-}
-
-int CEnginePostMaterialProxy::GetLocalContrastEnable( IMaterialSystem * materials )
-{
-	if( s_pMaterialParam_LocalContrastEnable == NULL )
-	{
-		s_pMaterialParam_LocalContrastEnable = GetEnginePostMaterial( materials )->FindVar( "$localcontrastenable", NULL, false );
-	}
-
-	return s_pMaterialParam_LocalContrastEnable->GetIntValueFast();
-}
-
-ITexture *CEnginePostMaterialProxy::GetSrcTexture( IMaterialSystem * materials )
-{
-	if( s_pSrcTexture == NULL )
-	{	
-		s_pSrcTexture = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
-	}
-
-	return s_pSrcTexture;
-}
-
-ITexture *CEnginePostMaterialProxy::GetSrcPS3Texture( IMaterialSystem * materials )
-{
-	if( s_pSrcPS3Texture == NULL )
-	{	
-		s_pSrcPS3Texture = materials->FindTexture( "^PS3^BACKBUFFER", TEXTURE_GROUP_RENDER_TARGET );
-	}
-
-	return s_pSrcPS3Texture;
-}
-
-ITexture *CEnginePostMaterialProxy::GetDstRT0Texture( IMaterialSystem * materials )
-{
-	if( s_pDstRT0Texture == NULL )
-	{	
-		s_pDstRT0Texture = materials->FindTexture( "_rt_SmallFB0", TEXTURE_GROUP_RENDER_TARGET );
-	}
-
-	return s_pDstRT0Texture;
-}
-
-ITexture *CEnginePostMaterialProxy::GetDstRT1Texture( IMaterialSystem * materials )
-{
-	if( s_pDstRT1Texture == NULL )
-	{	
-		s_pDstRT1Texture = materials->FindTexture( "_rt_SmallFB1", TEXTURE_GROUP_RENDER_TARGET );
-	}
-
-	return s_pDstRT1Texture;
-}
-
-
-#endif
-
-
-
 void CEnginePostMaterialProxy::SetupEnginePostMaterialAA( bool bPerformSoftwareAA, float flAAStrength )
 {
 	if ( bPerformSoftwareAA )
 	{
 		// Pass ConVars to the material by proxy
-
-		// FXAA
-
-		// Console
-		s_vFXAAValuesC[0] = mat_fxaa_subpixel_C.GetFloat();
-		s_vFXAAValuesC[1] = mat_fxaa_edge_sharpness_C.GetFloat();
-		s_vFXAAValuesC[2] = mat_fxaa_edge_threshold_C.GetFloat();
-		s_vFXAAValuesC[3] = mat_fxaa_edge_threshold_min_C.GetFloat();
-
-		// Quality
-		s_vFXAAValuesQ[0] = mat_fxaa_subpixel_Q.GetFloat();
-		s_vFXAAValuesC[1] = 0.0f; // unused
-		s_vFXAAValuesQ[2] = mat_fxaa_edge_threshold_Q.GetFloat();
-		s_vFXAAValuesC[3] = mat_fxaa_edge_threshold_min_Q.GetFloat();
-
-		// Software AA (old)
-
 		//  - the strength of the AA effect (from 0 to 1)
 		//  - how much to allow 1-pixel lines to be blurred (from 0 to 1)
 		//  - pick one of the two quality modes (5-tap or 9-tap filter)
@@ -2004,7 +1424,6 @@ void CEnginePostMaterialProxy::SetupEnginePostMaterialAA( bool bPerformSoftwareA
 		s_vBloomAAValues2[1] = mat_software_aa_tap_offset.GetFloat();
 		//s_vBloomAAValues2[2] = unused;
 		//s_vBloomAAValues2[3] = unused;
-
 	}
 	else
 	{
@@ -2051,8 +1470,15 @@ void CEnginePostMaterialProxy::SetupEnginePostMaterialTextureTransform( const Ve
 void CEnginePostMaterialProxy::SetupEnginePostMaterial(	const Vector4D & fullViewportBloomUVs, const Vector4D & fullViewportFBUVs, const Vector2D & destTexSize,
 														bool bPerformSoftwareAA, bool bPerformBloom, bool bPerformColCorrect, float flAAStrength, float flBloomAmount )
 {
+#ifdef TERROR
+	// Bloom is not supported in L4D: We're using the smallFB RGB channels for boomer puke data. 
+	// Local contrast still works, it uses the A channel.
+	s_PostBloomEnable = 0;
+	s_PostBloomAmount = 0.0f;
+#else
 	s_PostBloomEnable = bPerformBloom ? 1 : 0;
 	s_PostBloomAmount = flBloomAmount;
+#endif
 
 	SetupEnginePostMaterialAA( bPerformSoftwareAA, flAAStrength );
 
@@ -2061,12 +1487,11 @@ void CEnginePostMaterialProxy::SetupEnginePostMaterial(	const Vector4D & fullVie
 
 EXPOSE_MATERIAL_PROXY( CEnginePostMaterialProxy, engine_post );
 
-
 static void DrawBloomDebugBoxes( IMatRenderContext *pRenderContext, int nX, int nY, int nWidth, int nHeight )
 {
 	// draw inset rects which should have a centered bloom 
 	pRenderContext->PushRenderTargetAndViewport();
-	pRenderContext->SetRenderTarget( IsPS3() ? materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET ) : NULL );
+	pRenderContext->SetRenderTarget(NULL);
 
 	// full screen clear
 	pRenderContext->Viewport( nX, nY, nWidth, nHeight );
@@ -2135,7 +1560,7 @@ static float GetBloomAmount( void )
 		currentBloomAmount = GetCurrentBloomScale() * rate + ( 1.0f - rate ) * currentBloomAmount;
 		flBloomAmount = currentBloomAmount;
 
-		if (IsGameConsole())
+		if (IsX360())
 		{
 			//we want to scale the bloom effect down because the effect textures are lower reolution on the 360.
 			//target match 1280x1024
@@ -2160,13 +1585,14 @@ static float GetBloomAmount( void )
 	return flBloomAmount;
 }
 
+
 // Control for dumping render targets to files for debugging
 static ConVar mat_dump_rts( "mat_dump_rts", "0", FCVAR_DEVELOPMENTONLY );
-static bool s_bDumpRenderTargets = false;
 static int s_nRTIndex = 0;
+bool g_bDumpRenderTargets = false;
 
 // Dump a rendertarget to a TGA.  Useful for looking at intermediate render target results.
-static void DumpTGAofRenderTarget( const int width, const int height, const char *pFilename )
+void DumpTGAofRenderTarget( const int width, const int height, const char *pFilename )
 {
 	// Ensure that mat_queue_mode is zero...this ConVarRef lookup isn't cheap, but this is rarely-run debug code
 	ConVarRef mat_queue_mode( "mat_queue_mode" );
@@ -2216,37 +1642,27 @@ static void DownsampleFBQuarterSize( IMatRenderContext *pRenderContext, int nSrc
 {
 	Assert( pRenderContext );
 	Assert( pDest );
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
+	IMaterial *downsample_mat = materials->FindMaterial( bFloatHDR ? "dev/downsample" : "dev/downsample_non_hdr", TEXTURE_GROUP_OTHER, true );
 
 	// *Everything* in here relies on the small RTs being exactly 1/4 the full FB res
 	Assert( pDest->GetActualWidth()  == nSrcWidth  / 4 );
 	Assert( pDest->GetActualHeight() == nSrcHeight / 4 );
 
-	IMaterial *downsample_mat;
-#if defined(_PS3)
-	if( mat_PS3_findpostvarsfast.GetInt() )
+	// TERROR:
+	bool bFound;
+	IMaterialVar *pbloomexpvar = downsample_mat->FindVar( "$bloomexp", &bFound, false );
+	if ( bFound )
 	{
-		downsample_mat = CDownsampleMaterialProxy::GetDownsampleMaterial( materials );
-		CDownsampleMaterialProxy::SetupDownsampleMaterial( g_flBloomExponent, g_flBloomSaturation );
-	}
-	else
-#endif
-	{
-		downsample_mat = materials->FindMaterial( bFloatHDR ? "dev/downsample" : "dev/downsample_non_hdr", TEXTURE_GROUP_OTHER, true );
-
-		bool bFound;
-		IMaterialVar *pbloomexpvar = downsample_mat->FindVar( "$bloomexp", &bFound, false );
-		if ( bFound )
-		{
-			pbloomexpvar->SetFloatValue( g_flBloomExponent );
-		}
-
-		IMaterialVar *pbloomsaturationvar = downsample_mat->FindVar( "$bloomsaturation", &bFound, false );
-		if ( bFound )
-		{
-			pbloomsaturationvar->SetFloatValue( g_flBloomSaturation );
-		}
+		pbloomexpvar->SetFloatValue( g_flBloomExponent );
 	}
 
+	IMaterialVar *pbloomsaturationvar = downsample_mat->FindVar( "$bloomsaturation", &bFound, false );
+	if ( bFound )
+	{
+		pbloomsaturationvar->SetFloatValue( g_flBloomSaturation );
+	}
 
 	// downsample fb to rt0
 	SetRenderTargetAndViewPort( pDest );
@@ -2260,7 +1676,7 @@ static void DownsampleFBQuarterSize( IMatRenderContext *pRenderContext, int nSrc
 	{
 		pRenderContext->CopyRenderTargetToTextureEx( pDest, 0, NULL, NULL );
 	}
-	else if ( s_bDumpRenderTargets )
+	else if ( g_bDumpRenderTargets )
 	{
 		DumpTGAofRenderTarget( nSrcWidth/4, nSrcHeight/4, "QuarterSizeFB" );
 	}
@@ -2269,53 +1685,25 @@ static void DownsampleFBQuarterSize( IMatRenderContext *pRenderContext, int nSrc
 static void Generate8BitBloomTexture( IMatRenderContext *pRenderContext, 
 										int x, int y, int w, int h, bool bExtractBloomRange, bool bClearRGB = true )
 {
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
 	pRenderContext->PushRenderTargetAndViewport();
-
-
-
-	ITexture *pSrc;
-	IMaterial *xblur_mat;
-	IMaterial *yblur_mat;
-	ITexture *dest_rt0;
-	ITexture *dest_rt1;
-
-#if defined(_PS3)
-	if( mat_PS3_findpostvarsfast.GetInt() )
-	{
-		pSrc = CEnginePostMaterialProxy::GetSrcTexture( materials );
-
-		// FIXME: assumes bClearRGB = false here
-
-		xblur_mat = CXBlurMaterialProxy::GetXBlurMaterial( materials );
-		yblur_mat = CYBlurMaterialProxy::GetYBlurMaterial( materials );
-
-		dest_rt0 = CEnginePostMaterialProxy::GetDstRT0Texture( materials );
-		dest_rt1 = CEnginePostMaterialProxy::GetDstRT1Texture( materials );
-	}
-	else
-#endif
-	{
-		pSrc = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
-
-		xblur_mat = materials->FindMaterial( "dev/blurfilterx_nohdr", TEXTURE_GROUP_OTHER, true );
-		yblur_mat = NULL;
-		if ( bClearRGB )
-		{
-			yblur_mat = materials->FindMaterial( "dev/blurfiltery_nohdr_clear", TEXTURE_GROUP_OTHER, true );
-		}
-		else
-		{
-			yblur_mat = materials->FindMaterial( "dev/blurfiltery_nohdr", TEXTURE_GROUP_OTHER, true );
-		}
-
-		dest_rt0 = materials->FindTexture( "_rt_SmallFB0", TEXTURE_GROUP_RENDER_TARGET );
-		dest_rt1 = materials->FindTexture( "_rt_SmallFB1", TEXTURE_GROUP_RENDER_TARGET );
-	}
-
-
+	ITexture *pSrc = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 	int nSrcWidth = pSrc->GetActualWidth();
 	int nSrcHeight = pSrc->GetActualHeight(); //,nViewportHeight;
 
+	IMaterial *xblur_mat = materials->FindMaterial( "dev/blurfilterx_nohdr", TEXTURE_GROUP_OTHER, true );
+	IMaterial *yblur_mat = NULL;
+	if ( bClearRGB )
+	{
+		yblur_mat = materials->FindMaterial( "dev/blurfiltery_nohdr_clear", TEXTURE_GROUP_OTHER, true );
+	}
+	else
+	{
+		yblur_mat = materials->FindMaterial( "dev/blurfiltery_nohdr", TEXTURE_GROUP_OTHER, true );
+	}
+	ITexture *dest_rt0 = materials->FindTexture( "_rt_SmallFB0", TEXTURE_GROUP_RENDER_TARGET );
+	ITexture *dest_rt1 = materials->FindTexture( "_rt_SmallFB1", TEXTURE_GROUP_RENDER_TARGET );
 
 	// *Everything* in here relies on the small RTs being exactly 1/4 the full FB res
 	Assert( dest_rt0->GetActualWidth()  == pSrc->GetActualWidth()  / 4 );
@@ -2323,7 +1711,7 @@ static void Generate8BitBloomTexture( IMatRenderContext *pRenderContext,
 	Assert( dest_rt1->GetActualWidth()  == pSrc->GetActualWidth()  / 4 );
 	Assert( dest_rt1->GetActualHeight() == pSrc->GetActualHeight() / 4 );
 
-	// downsample fb to rt0
+	// Downsample fb to rt0
 	if ( bExtractBloomRange )
 	{
 		DownsampleFBQuarterSize( pRenderContext, nSrcWidth, nSrcHeight, dest_rt0 );
@@ -2343,13 +1731,17 @@ static void Generate8BitBloomTexture( IMatRenderContext *pRenderContext,
 	{
 		pRenderContext->CopyRenderTargetToTextureEx( dest_rt1, 0, NULL, NULL );
 	}
-	else if ( s_bDumpRenderTargets )
+	else if ( g_bDumpRenderTargets )
 	{
 		DumpTGAofRenderTarget( nSrcWidth/4, nSrcHeight/4, "BlurX" );
 	}
 
 	// Gaussian blur y rt1 to rt0
 	SetRenderTargetAndViewPort( dest_rt0 );
+//	pRenderContext->Viewport( x, y, w, h );
+
+	// L4D: The y blur material is set up to clear the RGB channels to (0.5 0.5 0).
+	// This is required for RenderVomitScreenSpaceParticles to work as expected.
 	IMaterialVar *pBloomAmountVar = yblur_mat->FindVar( "$bloomamount", NULL );
 	pBloomAmountVar->SetFloatValue( 1.0f );	// the bloom amount is now applied in engine_post or bloomadd materials
 	pRenderContext->DrawScreenSpaceRectangle(	yblur_mat, 0, 0, nSrcWidth / 4, nSrcHeight / 4,
@@ -2360,9 +1752,34 @@ static void Generate8BitBloomTexture( IMatRenderContext *pRenderContext,
 	{
 		pRenderContext->CopyRenderTargetToTextureEx( dest_rt0, 0, NULL, NULL );
 	}
-	else if ( s_bDumpRenderTargets )
+	else if ( g_bDumpRenderTargets )
 	{
 		DumpTGAofRenderTarget( nSrcWidth/4, nSrcHeight/4, "BlurYAndBloom" );
+	}
+
+	pRenderContext->PopRenderTargetAndViewport();
+}
+
+static void RenderVomitScreenSpaceParticles( IMatRenderContext *pRenderContext, int x, int y, int w, int h )
+{
+	C_TerrorPlayer* pLocalPlayer = C_TerrorPlayer::GetLocalOrInEyeTerrorPlayer();
+
+	if ( !pLocalPlayer )
+	{
+		return;
+	}
+
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
+	pRenderContext->PushRenderTargetAndViewport();
+	ITexture *dest_rt0 = materials->FindTexture( "_rt_SmallFB0", TEXTURE_GROUP_RENDER_TARGET );
+
+	SetRenderTargetAndViewPort( dest_rt0 );
+	pLocalPlayer->DrawScreenSpaceVomitParticles();
+
+	if ( IsX360() )
+	{
+		pRenderContext->CopyRenderTargetToTextureEx( dest_rt0, 0, NULL, NULL );
 	}
 
 	pRenderContext->PopRenderTargetAndViewport();
@@ -2377,7 +1794,9 @@ static void DoTonemapping( IMatRenderContext *pRenderContext, int nX, int nY, in
 	// Update HDR histogram
 	if ( mat_dynamic_tonemapping.GetInt() )
 	{
-		if ( s_bScreenEffectTextureIsUpdated == false && !IsPS3() )
+        tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
+		if ( s_bScreenEffectTextureIsUpdated == false )
 		{
 			// FIXME: nX/nY/nWidth/nHeight are used here, but the equivalent parameters are ignored in Generate8BitBloomTexture
 			UpdateScreenEffectTexture( 0, nX, nY, nWidth, nHeight, false );
@@ -2395,8 +1814,9 @@ static void DoTonemapping( IMatRenderContext *pRenderContext, int nX, int nY, in
 		{
 			float flTonemapPercentTarget = mat_force_tonemap_percent_target.GetFloat() >= 0.0f ? mat_force_tonemap_percent_target.GetFloat() : g_flTonemapPercentTarget;
 			float flTonemapPercentBrightPixels = mat_force_tonemap_percent_bright_pixels.GetFloat() >= 0.0f ? mat_force_tonemap_percent_bright_pixels.GetFloat() : g_flTonemapPercentBrightPixels;
-			bool bDrawTextThisFrame = ( mat_show_histogram.GetInt() == 1 );
-			if ( IsGameConsole() )
+
+			bool bDrawTextThisFrame = true;
+			if ( IsX360() )
 			{
 				static float s_flLastTimeUpdate = 0.0f;
 				if ( int( gpGlobals->curtime ) - int( s_flLastTimeUpdate ) >= 2 )
@@ -2419,7 +1839,7 @@ static void DoTonemapping( IMatRenderContext *pRenderContext, int nX, int nY, in
 				}
 				else
 				{
-					if ( IsGameConsole() )
+					if ( IsX360() )
 					{
 						engine->Con_NPrintf( 25 + ( nY / 10 ), "[mat_show_histogram]  Target Scalar = %4.2f  Min/Max( %4.2f, %4.2f )  Final Scalar: %4.2f\n",
 							GetCurrentTonemappingSystem()->ComputeTargetTonemapScalar( true ), flAutoExposureMin, flAutoExposureMax, GetCurrentTonemappingSystem()->GetCurrentTonemappingScale() );
@@ -2447,33 +1867,6 @@ static void CenterScaleQuadUVs( Vector4D & quadUVs, const Vector2D & uvScale )
 	quadUVs.w		= uvMid.y + uvScale.y*uvRange.y;
 }
 
-#ifdef IRONSIGHT
-bool ApplyIronSightScopeEffect( int x, int y, int w, int h, CViewSetup *pViewSetup, bool bPreparationStage )
-{
-	//the preparation stage returns true if following steps like rendering the scope stencil shape are necessary.
-	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-	if (pPlayer)
-	{
-		C_WeaponCSBase *pWeapon = (C_WeaponCSBase *)pPlayer->GetActiveWeapon();
-		if (pWeapon)
-		{
-			if ( pWeapon->GetIronSightController() )
-			{
-				if ( bPreparationStage )
-				{
-					return pWeapon->GetIronSightController()->PrepareScopeEffect( x, y, w, h, pViewSetup );
-				}
-				else
-				{
-					pWeapon->GetIronSightController()->RenderScopeEffect( x, y, w, h, pViewSetup );
-				}
-			}
-		}
-	}
-	return false;
-}
-#endif
-
 static ConVar r_queued_post_processing( "r_queued_post_processing", "0" );
 
 // How much to dice up the screen during post-processing on 360
@@ -2482,28 +1875,29 @@ static ConVar mat_postprocess_x( "mat_postprocess_x", "4" );
 static ConVar mat_postprocess_y( "mat_postprocess_y", "1" );
 static ConVar mat_postprocess_enable( "mat_postprocess_enable", "1", FCVAR_CHEAT );
 
-bool DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, bool bPostVGui )
+void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, bool bPostVGui )
 {
 	// don't do this if disabled or in alt-tab
 	if ( s_bOverridePostProcessingDisable || w <=0 || h <= 0 )
 	{
-		return false;
+		return;
 	}
 
-	if ( s_bDumpRenderTargets )
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+
+	if ( g_bDumpRenderTargets )
 	{
-		s_bDumpRenderTargets = false;	// Turn off from previous frame
+		g_bDumpRenderTargets = false;	// Turn off from previous frame
 	}
 
 	if ( mat_dump_rts.GetBool() )
 	{
-		s_bDumpRenderTargets = true;	// Dump intermediate render targets this frame
+		g_bDumpRenderTargets = true;	// Dump intermediate render targets this frame
 		s_nRTIndex = 0;					// Used for numbering the TGA files for easy browsing
 		mat_dump_rts.SetValue( 0 );		// We only want to capture one frame, on rising edge of this convar
 	}
-	
+
 	CMatRenderContextPtr pRenderContext( materials );
-	PIXEVENT( pRenderContext, "DoEnginePostProcessing" );
 
 	if ( r_queued_post_processing.GetInt() )
 	{
@@ -2511,12 +1905,15 @@ bool DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 		if ( pCallQueue )
 		{
 			pCallQueue->QueueCall( DoEnginePostProcessing, x, y, w, h, bFlashlightIsOn, bPostVGui );
-			return false;
+			return;
 		}
 	}
 
 	#if defined( _X360 )
+	{	
+		PIXEVENT( pRenderContext, "PushGPR DoEnginePostProcessing" );
 		pRenderContext->PushVertexShaderGPRAllocation( 16 ); //max out pixel shader threads
+	}
 	#endif
 
 	GetTonemapSettingsFromEnvTonemapController();
@@ -2545,15 +1942,13 @@ bool DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 			pRenderContext->PopVertexShaderGPRAllocation();
 		#endif
 
-		return false;
+		return;
 	}
-
-	ConVarRef mat_software_aa_strength( "mat_software_aa_strength" );
 
 	// Set software-AA on by default for 360
 	if ( mat_software_aa_strength.GetFloat() == -1.0f )
 	{
-		if ( IsGameConsole() )
+		if ( IsX360() )
 		{
 			mat_software_aa_strength.SetValue( 1.0f );
 			if ( g_pMaterialSystem->GetCurrentConfigForVideoCard().m_VideoMode.m_Height > 480 )
@@ -2578,7 +1973,7 @@ bool DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 	// Same trick for setting up the vgui aa strength
 	if ( mat_software_aa_strength_vgui.GetFloat() == -1.0f )
 	{
-		if ( IsGameConsole() && (g_pMaterialSystem->GetCurrentConfigForVideoCard().m_VideoMode.m_Height == 720) )
+		if ( IsX360() && (g_pMaterialSystem->GetCurrentConfigForVideoCard().m_VideoMode.m_Height == 720) )
 		{
 			mat_software_aa_strength_vgui.SetValue( 2.0f );
 		}
@@ -2591,7 +1986,7 @@ bool DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 	float flAAStrength;
 
 	// We do a second AA blur pass over the TF intro menus. use mat_software_aa_strength_vgui there instead
-	if ( IsGameConsole() && bPostVGui )
+	if ( IsX360() && bPostVGui )
 	{
 		flAAStrength = mat_software_aa_strength_vgui.GetFloat();
 	}
@@ -2608,6 +2003,20 @@ bool DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 								  g_pColorCorrectionMgr->HasNonZeroColorCorrectionWeights() &&
 								  mat_colorcorrection.GetInt();
 
+	// The DX12 post stack owns bloom, lens effects, the tone curve and colour correction (mat_postfx_dx12). The
+	// engine post pass below then only applies local contrast, vignette, grain, vomit and fade to its result.
+	if ( !bPostVGui && PostProcessDX12_Active() )
+	{
+		const CViewSetup *pPostView = view ? view->GetViewSetup() : NULL;
+		const float flPostFov = pPostView ? pPostView->fov : 90.f;
+		const float flPostAspect = pPostView && pPostView->m_flAspectRatio > 0.f ? pPostView->m_flAspectRatio : static_cast<float>( w ) / MAX( h, 1 );
+		pRenderContext->SetRenderTarget( NULL );
+		PostProcessDX12_Render( pRenderContext, x, y, w, h, flBloomScale, bPerformColCorrect, flPostFov, flPostAspect );
+		s_bScreenEffectTextureIsUpdated = false;
+		bPerformBloom = false;
+		bPerformColCorrect = false;
+	}
+
 	pRenderContext->EnableColorCorrection( bPerformColCorrect );
 
 	bool bPerformLocalContrastEnhancement = false;
@@ -2615,98 +2024,56 @@ bool DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 	if ( engine->IsSplitScreenActive() )
 		pPostMat = materials->FindMaterial( "dev/engine_post_splitscreen", TEXTURE_GROUP_OTHER, true );
 	else
-	{
-#if defined(_PS3)
-
-		if( mat_PS3_findpostvarsfast.GetInt() )
-			pPostMat = CEnginePostMaterialProxy::GetEnginePostMaterial( materials );
-		else
-			pPostMat = materials->FindMaterial( "dev/engine_post", TEXTURE_GROUP_OTHER, true );
-
-#else
 		pPostMat = materials->FindMaterial( "dev/engine_post", TEXTURE_GROUP_OTHER, true );
-#endif
-	}
-
 	if ( pPostMat )
 	{
-
-#if defined(_PS3)
-
-		if( mat_PS3_findpostvarsfast.GetInt() )
-		{
-			bPerformLocalContrastEnhancement = CEnginePostMaterialProxy::GetLocalContrastEnable( materials ) && mat_local_contrast_enable.GetBool();
-		}
-		else
-		{
-			IMaterialVar* pMatVar = pPostMat->FindVar( "$localcontrastenable", NULL, false );
-
-			if ( pMatVar )
-			{
-				bPerformLocalContrastEnhancement = pMatVar->GetIntValue() && mat_local_contrast_enable.GetBool();
-			}
-		}
-#else
 		IMaterialVar* pMatVar = pPostMat->FindVar( "$localcontrastenable", NULL, false );
-
 		if ( pMatVar )
 		{
 			bPerformLocalContrastEnhancement = pMatVar->GetIntValue() && mat_local_contrast_enable.GetBool();
 		}
-#endif
 	}
-
-	bool bPerformedPostProcessPass = false;
 
 	if ( true )
 	{
-		ITexture *pSrc;
-#if defined(_PS3)
-		if( mat_PS3_findpostvarsfast.GetInt() )
-			pSrc = CEnginePostMaterialProxy::GetSrcTexture( materials );
-		else
-#endif
-		pSrc = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
-
+		ITexture *pSrc = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 		int nSrcWidth = pSrc->GetActualWidth();
 		int nSrcHeight = pSrc->GetActualHeight();
 
-		ITexture *dest_rt1;
-#if defined(_PS3)
-		if( mat_PS3_findpostvarsfast.GetInt() )
-			dest_rt1 = CEnginePostMaterialProxy::GetDstRT1Texture( materials );
-		else
-#endif
-		dest_rt1 = materials->FindTexture( "_rt_SmallFB1", TEXTURE_GROUP_RENDER_TARGET );
+		ITexture *dest_rt1 = materials->FindTexture( "_rt_SmallFB1", TEXTURE_GROUP_RENDER_TARGET );
 
-		if ( !s_bScreenEffectTextureIsUpdated && !IsPS3() )
+		if ( !s_bScreenEffectTextureIsUpdated )
 		{
 			UpdateScreenEffectTexture( 0, x, y, w, h, false );
 			s_bScreenEffectTextureIsUpdated = true;
 		}
 
-		if ( s_bDumpRenderTargets )
+		if ( g_bDumpRenderTargets )
 		{
 			DumpTGAofRenderTarget( nSrcWidth, nSrcHeight, "FullFrameFB" );
 		}
+		
+		bool bScreenSpaceVomitEnable = false;
+#ifdef TERROR
+		C_TerrorPlayer* pLocalPlayer = C_TerrorPlayer::GetLocalOrInEyeTerrorPlayer();
+		bScreenSpaceVomitEnable = ( pLocalPlayer && pLocalPlayer->AreScreenSpaceVomitParticlesActive() );
+#endif
 
-		if ( bPerformBloom || bPerformLocalContrastEnhancement )
+		if ( bPerformBloom || bPerformLocalContrastEnhancement || bScreenSpaceVomitEnable )
 		{
-			Generate8BitBloomTexture( pRenderContext, x, y, w, h, true, false );
+			Generate8BitBloomTexture( pRenderContext, x, y, w, h, true );
 		}
 
-		#ifdef PORTAL2
-		// Note: the C_Portal_Player::RenderScreenSpaceEffect() call must stay right after
-		// Generate8BitBloomTexture(), because on the 360 it relies on the contents of the low-res blur buffer
-		// staying in EDRAM unaltered between the two calls. (Screenspace paint uses RGB channels, local contrast
-		// uses A of the low-res render target). Or at least this is roughly what the comment said for L4D when I
-		// acquired the Boomer vomit particle system by way of my actions.
-		// -Ted
-		C_Portal_Player::RenderLocalScreenSpaceEffect( PAINT_SCREEN_SPACE_EFFECT, pRenderContext, x, y, w, h );
-		#else if CSTRIKE15
-		C_CSPlayer::RenderLocalScreenSpaceEffect( AR_LEADER_SCREEN_SPACE_EFFECT, pRenderContext, x, y, w, h );
-		#endif
-
+#ifdef TERROR
+		// NOTE: the RenderVomitScreenSpaceParticles() call must stay right after Generate8BitBloomTexture(),
+		// because on the 360 it relies on the contents of the low-res blur buffer staying in EDRAM unaltered
+		// between the two calls. (Screenspace vomit uses RGB channels, local contrast uses A of the low-res
+		// render target)
+		if ( bScreenSpaceVomitEnable )
+		{
+			RenderVomitScreenSpaceParticles( pRenderContext, x, y, w, h );
+		}
+#endif
 
 		// Now add bloom (dest_rt0) to the framebuffer and perform software anti-aliasing and
 		// colour correction, all in one pass (improves performance, reduces quantization errors)
@@ -2751,9 +2118,11 @@ bool DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 		// when run outside the debugger for some mods (DoD). This forces it to skip
 		// a frame, ensuring we don't get the weird texture crash we otherwise would.
 		// FIXME: This will be removed when the true cause is found [added: Main CL 144694]
-		static bool bFirstFrame = !IsGameConsole();
+		static bool bFirstFrame = !IsX360();
 		if ( !bFirstFrame || !bPerformColCorrect )
 		{
+            tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "ColorCorrection" );
+
 			HDRType_t hdrType = g_pMaterialSystemHardwareConfig->GetHDRType();
 			if ( hdrType == HDR_TYPE_FLOAT )
 			{
@@ -2778,9 +2147,7 @@ bool DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 													  GetClientWorldEntity()->GetClientRenderable(),
 													  mat_postprocess_x.GetInt(), mat_postprocess_y.GetInt() );
 
-			bPerformedPostProcessPass = true;
-
-			if ( s_bDumpRenderTargets )
+			if ( g_bDumpRenderTargets )
 			{
 				DumpTGAofRenderTarget( partialViewportPostDestRect.width, partialViewportPostDestRect.height, "EnginePost" );
 			}
@@ -2793,8 +2160,6 @@ bool DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 	#if defined( _X360 )
 		pRenderContext->PopVertexShaderGPRAllocation();
 	#endif
-
-	return bPerformedPostProcessPass;
 }
 
 void DoBlurFade( float flStrength, float flDesaturate, int x, int y, int w, int h )
@@ -2818,43 +2183,23 @@ void DoBlurFade( float flStrength, float flDesaturate, int x, int y, int w, int 
 	IMaterial* pMat = materials->FindMaterial( "dev/fade_blur", TEXTURE_GROUP_OTHER, true );
 	bool bFound = false;
 	IMaterialVar* pVar = pMat->FindVar( "$c0_x", &bFound );
-	if ( pVar && bFound )
+	if ( pVar )
 	{
 		pVar->SetFloatValue( flStrength );
 	}
 
 	// Desaturate strength
 	pVar = pMat->FindVar( "$c1_x", &bFound );
-	if ( pVar && bFound )
+	if ( pVar )
 	{
 		pVar->SetFloatValue( flDesaturate );
 	}
 
-	// Color fade
-	pVar = pMat->FindVar( "$c2_x", &bFound );
-	if ( pVar && bFound )
-	{
-		pVar->SetFloatValue( mat_blur_r.GetFloat() );
-	}
-
-	pVar = pMat->FindVar( "$c2_y", &bFound );
-	if ( pVar && bFound )
-	{
-		pVar->SetFloatValue( mat_blur_g.GetFloat() );
-	}
-
-	pVar = pMat->FindVar( "$c2_z", &bFound );
-	if ( pVar && bFound )
-	{
-		pVar->SetFloatValue( mat_blur_b.GetFloat() );
-	}
-
-	// Draw
 	pRenderContext->DrawScreenSpaceRectangle(	pMat, 0, 0, nViewportWidth, nViewportHeight,
 												nViewportX, nViewportY,
 												nViewportX + nViewportWidth - 1, nViewportY + nViewportHeight - 1,
 												nRtWidth, nRtHeight );
-	if ( s_bDumpRenderTargets )
+	if ( g_bDumpRenderTargets )
 	{
 		DumpTGAofRenderTarget( nViewportWidth, nViewportHeight, "BlurFade" );
 	}
@@ -2872,31 +2217,14 @@ public:
 	virtual void OnBind( C_BaseEntity *pEntity );
 	virtual IMaterial *GetMaterial();
 
-#if defined(_PS3)
-	static IMaterial *GetMotionBlurMaterial( IMaterialSystem * materials );
-#endif
-
 private:
 	IMaterialVar *m_pMaterialParam;
 	IMaterialVar *m_pMaterialParamViewport;
-
-#if defined(_PS3)
-	static IMaterial	*s_pMotionBlurMaterial;
-#endif
 };
-
-
-#if defined(_PS3)
-IMaterial *CMotionBlurMaterialProxy::s_pMotionBlurMaterial = NULL;
-#endif
 
 CMotionBlurMaterialProxy::CMotionBlurMaterialProxy()
 {
-	m_pMaterialParam		= NULL;
-
-#if defined(_PS3)
-	s_pMotionBlurMaterial	= NULL;
-#endif
+	m_pMaterialParam = NULL;
 }
 
 CMotionBlurMaterialProxy::~CMotionBlurMaterialProxy()
@@ -2940,32 +2268,14 @@ IMaterial *CMotionBlurMaterialProxy::GetMaterial()
 	return m_pMaterialParam->GetOwningMaterial();
 }
 
-#if defined(_PS3)
-
-IMaterial *CMotionBlurMaterialProxy::GetMotionBlurMaterial( IMaterialSystem * materials )
-{
-	if( s_pMotionBlurMaterial == NULL)
-	{
-		s_pMotionBlurMaterial = materials->FindMaterial( "dev/motion_blur", TEXTURE_GROUP_OTHER, true );
-	}
-
-	return s_pMotionBlurMaterial;
-}
-
-#endif
-
 EXPOSE_MATERIAL_PROXY( CMotionBlurMaterialProxy, MotionBlur );
 
 //=====================================================================================================================
 // Image-space Motion Blur ============================================================================================
 //=====================================================================================================================
-#ifdef PORTAL2
-ConVar mat_motion_blur_forward_enabled( "mat_motion_blur_forward_enabled", "1" );
-ConVar mat_motion_blur_falling_min( "mat_motion_blur_falling_min", "8.0" );
-#else
+ConVar mat_motion_blur_enabled( "mat_motion_blur_enabled", "1" );
 ConVar mat_motion_blur_forward_enabled( "mat_motion_blur_forward_enabled", "0" );
 ConVar mat_motion_blur_falling_min( "mat_motion_blur_falling_min", "10.0" );
-#endif
 ConVar mat_motion_blur_falling_max( "mat_motion_blur_falling_max", "20.0" );
 ConVar mat_motion_blur_falling_intensity( "mat_motion_blur_falling_intensity", "1.0" );
 //ConVar mat_motion_blur_roll_intensity( "mat_motion_blur_roll_intensity", "1.0" );
@@ -2993,24 +2303,168 @@ struct MotionBlurHistory_t
 	float m_flNoRotationalMotionBlurUntil;
 };
 
-bool DoImageSpaceMotionBlur( const CViewSetup &view )
-{
-#ifdef PORTAL2
-	// DEMO HACKS!!!
-	if( gpGlobals->maxClients == 2 )
-		return false;
-#endif
+ConVar mat_motion_blur_shutter_time( "mat_motion_blur_shutter_time", "0.016667", FCVAR_ARCHIVE, "DX12 velocity motion blur exposure time in seconds.", true, 0.0f, false, 0.0f );
+ConVar mat_motion_blur_viewmodel_strength( "mat_motion_blur_viewmodel_strength", "1", FCVAR_ARCHIVE,
+	"DX12 velocity motion blur: scale of the first-person viewmodel's own blur (0 keeps it sharp); the world and the viewmodel blur as separate layers", true, 0.0f, true, 2.0f );
+ConVar mat_motion_blur_static_skip( "mat_motion_blur_static_skip", "1", FCVAR_CHEAT, "Skip CPU-certified stationary DX12 velocity blur; 0 retains the reference pass for comparisons." );
 
-	ConVarRef mat_motion_blur_enabled( "mat_motion_blur_enabled" );
-	if ( ( !mat_motion_blur_enabled.GetInt() ) || ( view.m_nMotionBlurMode == MOTION_BLUR_DISABLE ) )
+struct MotionBlurReplayDX12
+{
+	IMaterial *pMaterial;
+	int x, y, w, h;
+	int nVelocityWidth, nVelocityHeight;
+	float flScale, flMaxBlurLength;
+	bool bWholeScreenHot, bStaticSkip;
+	MotionBlurStaticCandidateDX12 staticCandidate;
+};
+
+// pDestination draws into the half-resolution gather target; pBlurTexture is the gather result the full-resolution
+// reconstruction reads.
+static void DrawMotionBlurQuadDX12( IMaterial *pMaterial, ITexture *pSource, ITexture *pDestination, ITexture *pBlurTexture )
+{
+	CMatRenderContextPtr pRenderContext( materials );
+	int dest_width, dest_height, nDummy;
+	pRenderContext->GetViewport( nDummy, nDummy, dest_width, dest_height );
+	if ( IMaterialVar *pBlur = pMaterial->FindVar( "$blurtexture", NULL, false ) )
 	{
-		return false;
+		// The gather writes the half target it would otherwise bind; it never reads it.
+		ITexture *pBlurSource = pDestination ? pSource : pBlurTexture;
+		if ( pBlurSource )
+			pBlur->SetTextureValue( pBlurSource );
+	}
+	if ( pDestination )
+	{
+		pRenderContext->PushRenderTargetAndViewport( pDestination );
+		dest_width = pDestination->GetActualWidth();
+		dest_height = pDestination->GetActualHeight();
+	}
+	const int nSrcWidth = pSource->GetActualWidth(), nSrcHeight = pSource->GetActualHeight();
+	pRenderContext->DrawScreenSpaceRectangle( pMaterial, 0, 0, dest_width, dest_height,
+		0, 0, nSrcWidth - 1, nSrcHeight - 1, nSrcWidth, nSrcHeight, GetClientWorldEntity()->GetClientRenderable() );
+	if ( pDestination )
+		pRenderContext->PopRenderTargetAndViewport();
+}
+
+static void DrawVelocityMotionBlurDX12( MotionBlurReplayDX12 blur )
+{
+	CMatRenderContextPtr pRenderContext( materials );
+	if ( ICallQueue *pQueue = pRenderContext->GetCallQueue() )
+	{
+		// Resolve, copy, tiles and gather must share the current ordered replay frame. A client-thread query in
+		// queued mode would only see the previous frame's producer.
+		pQueue->QueueCall( DrawVelocityMotionBlurDX12, blur );
+		return;
+	}
+	if ( blur.bStaticSkip && !blur.bWholeScreenHot &&
+		MotionVectorsDX12_BlurIsStatic( blur.staticCandidate, blur.flScale, blur.flMaxBlurLength,
+			blur.nVelocityWidth, blur.nVelocityHeight ) )
+		return;
+	float flValues[4] = { blur.flScale, blur.flMaxBlurLength, 0.f, 0.f };
+	int nTileX = 0, nTileY = 0;
+	if ( !blur.bWholeScreenHot )
+		MotionVectorsDX12_BuildBlurTiles( pRenderContext, blur.flMaxBlurLength, blur.nVelocityWidth,
+			blur.nVelocityHeight, nTileX, nTileY );
+	// The valid motion-vector region in texels: it differs from the target under a temporal render scale, where the
+	// blur runs on the upscaled frame.
+	const float flVelocityRegion[4] = { static_cast<float>( blur.nVelocityWidth ), static_cast<float>( blur.nVelocityHeight ),
+		MAX( mat_motion_blur_viewmodel_strength.GetFloat(), 0.f ), 1.f };
+	if ( IMaterialVar *pRegion = blur.pMaterial->FindVar( "$velocityregion", NULL, false ) )
+		pRegion->SetVecValue( flVelocityRegion, 4 );
+	IMaterialVar *pMotion = blur.pMaterial->FindVar( "$motionblurinternal", NULL, false );
+
+	// Non-float HDR copies the backbuffer into _rt_FullFrameFB; an upscaled frame is read from the upscaler's target.
+	ITexture *pSource = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
+	IMaterialVar *pBase = NULL;
+	ITexture *pSavedBase = NULL;
+	if ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT )
+	{
+		UpdateScreenEffectTexture( 0, blur.x, blur.y, blur.w, blur.h, true );
+	}
+	else if ( ITexture *pUpscaled = UpscalerDX12_OutputTexture() )
+	{
+		pSource = pUpscaled;
+		pBase = blur.pMaterial->FindVar( "$basetexture", NULL, false );
+		if ( pBase )
+		{
+			pSavedBase = pBase->GetTextureValue();
+			pBase->SetTextureValue( pUpscaled );
+		}
 	}
 
-	int x = view.x;
-	int y = view.y;
-	int w = view.width;
-	int h = view.height;
+	ITexture *pHalf = MotionVectorsDX12_BlurHalfTarget();
+	flValues[2] = static_cast<float>( nTileX );
+	flValues[3] = static_cast<float>( nTileY );
+	if ( pMotion )
+		pMotion->SetVecValue( flValues, 4 );
+	if ( pHalf && !pHalf->IsError() && pMotion )
+	{
+		// Half-resolution gather, then a full-resolution blend from the half result and the
+		// per-pixel velocity. A negative tile-Y count selects reconstruction in the shader.
+		DrawMotionBlurQuadDX12( blur.pMaterial, pSource, pHalf, NULL );
+		flValues[3] = -static_cast<float>( nTileY > 0 ? nTileY : 1 );
+		pMotion->SetVecValue( flValues, 4 );
+		DrawMotionBlurQuadDX12( blur.pMaterial, pSource, NULL, pHalf );
+	}
+	else
+	{
+		// Targets unavailable: keep the full-resolution gather as the single-draw path.
+		DrawMotionBlurQuadDX12( blur.pMaterial, pSource, NULL, NULL );
+	}
+	if ( pBase && pSavedBase )
+		pBase->SetTextureValue( pSavedBase );
+}
+
+// DX12 velocity blur: blur vectors come from _rt_MotionVectors, scaled to an exposure of mat_motion_blur_shutter_time.
+// x/y/w/h is the post viewport; view keeps the 3D render size, the valid motion-vector region.
+static void DoVelocityMotionBlurDX12( const CViewSetup &view, int x, int y, int w, int h, float flMotionVectorDelta )
+{
+	static ConVarRef mat_motion_blur_percent_of_screen_max( "mat_motion_blur_percent_of_screen_max", true );
+	const float flMaxBlurLength = mat_motion_blur_percent_of_screen_max.IsValid() ?
+		( mat_motion_blur_percent_of_screen_max.GetFloat() / 100.0f ) : 0.04f;
+	// No blur across hitches (same policy as the legacy path: slower than 15 fps).
+	const float flMotionBlurScale = ( flMotionVectorDelta > 0.0f && flMotionVectorDelta <= ( 1.0f / 15.0f ) ) ?
+		( mat_motion_blur_strength.GetFloat() * mat_motion_blur_shutter_time.GetFloat() / flMotionVectorDelta ) : 0.0f;
+	// Yaw and pitch shift every pixel, least at the screen centre. Once that centre shift
+	// is several times the gather-skip threshold the tile pass would only report "all hot".
+	static QAngle s_angLast( 0, 0, 0 );
+	static bool s_bHaveLast = false;
+	bool bWholeScreenHot = false;
+	if ( s_bHaveLast && flMotionBlurScale != 0.0f )
+	{
+		const float flFov = MAX( view.fov, 1.0f );
+		const float flYaw = fabsf( AngleDiff( view.angles[YAW], s_angLast[YAW] ) );
+		const float flPitch = fabsf( AngleDiff( view.angles[PITCH], s_angLast[PITCH] ) );
+		const float flCenterDeg = FastSqrt( flYaw * flYaw + flPitch * flPitch );
+		const float flCenterUv = ( flCenterDeg / flFov ) * flMotionBlurScale;
+		const float flSkipUv = 0.5f / MAX( MAX( w, h ), 1 );
+		bWholeScreenHot = flCenterUv > flSkipUv * 4.0f;
+	}
+	s_angLast = view.angles;
+	s_bHaveLast = true;
+	if ( flMotionBlurScale == 0.0f )
+		return;
+	IMaterial *pMaterial = materials->FindMaterial( "dev/motion_blur_mv", TEXTURE_GROUP_OTHER, true );
+	if ( !pMaterial || pMaterial->IsErrorMaterial() )
+		return;
+	const MotionBlurReplayDX12 blur = { pMaterial, x, y, w, h, view.width, view.height,
+		flMotionBlurScale, flMaxBlurLength, bWholeScreenHot, mat_motion_blur_static_skip.GetBool(),
+		MotionVectorsDX12_BlurStaticCandidate() };
+	DrawVelocityMotionBlurDX12( blur );
+}
+
+void DoImageSpaceMotionBlur( const CViewSetup &view, int x, int y, int w, int h )
+{
+	if ( ( !mat_motion_blur_enabled.GetInt() ) || ( view.m_nMotionBlurMode == MOTION_BLUR_DISABLE ) )
+	{
+		return;
+	}
+
+	float flMotionVectorDelta = 0.0f;
+	if ( MotionVectorsDX12_Enabled() && MotionVectorsDX12_FrameValid( &flMotionVectorDelta ) )
+	{
+		DoVelocityMotionBlurDX12( view, x, y, w, h, flMotionVectorDelta );
+		return;
+	}
 
 	bool bSFMBlur = ( view.m_nMotionBlurMode == MOTION_BLUR_SFM );
 
@@ -3073,47 +2527,6 @@ bool DoImageSpaceMotionBlur( const CViewSetup &view )
 			flTimeElapsed = gpGlobals->realtime - history.m_flLastTimeUpdate;
 		}
 
-#ifdef PORTAL2
-		float flCurrentPitch = view.angles[PITCH];
-		float flCurrentYaw = view.angles[YAW];
-		CPortal_Player *pPortalPlayer = ToPortalPlayer( C_BasePlayer::GetLocalPlayer() );
-		if ( pPortalPlayer )
-		{
-			Vector vUp = pPortalPlayer->GetPortalPlayerLocalData().m_Up;
-
-			// compute flCurrentPitch by getting angle between forward vector and up vector
-			matrix3x4_t mCurrentBasisVectors;
-			AngleMatrix( view.angles, mCurrentBasisVectors );
-			Vector vCurrentForward( mCurrentBasisVectors[0][0], mCurrentBasisVectors[1][0], mCurrentBasisVectors[2][0] );
-			Vector vCurrentRight(  mCurrentBasisVectors[0][1], mCurrentBasisVectors[1][1], mCurrentBasisVectors[2][1] );
-			AngleVectors( view.angles, &vCurrentForward );
-			flCurrentPitch = RAD2DEG( acosf( DotProduct( vUp, vCurrentForward ) ) ) - 90.f;
-
-			// compute flCurrentYaw by accumulating the offset
-			Vector vOldRight( history.m_mPreviousFrameBasisVectors[0][1], history.m_mPreviousFrameBasisVectors[1][1], history.m_mPreviousFrameBasisVectors[2][1] );
-			float flDot = DotProduct( vCurrentRight, vOldRight );
-			flDot = clamp( flDot, -1.f, 1.f );
-			if ( vCurrentRight == vOldRight )
-				flDot = 1.f;
-			float flAcos = acosf( flDot );
-
-			Vector vCross = CrossProduct( vCurrentRight, vOldRight );
-			float flSign = -clamp( DotProduct( vCross, vUp ), -1.f, 1.f );
-			float flYawOffset = Sign( flSign ) * RAD2DEG( flAcos );			
-			flCurrentYaw = history.m_flPreviousYaw + flYawOffset;
-		}
-
-		// wrap pitch and yaw to +-180
-		while ( flCurrentPitch > 180.0f )
-			flCurrentPitch -= 360.0f;
-		while ( flCurrentPitch < -180.0f )
-			flCurrentPitch += 360.0f;
-
-		while ( flCurrentYaw > 180.0f )
-			flCurrentYaw -= 360.0f;
-		while ( flCurrentYaw < -180.0f )
-			flCurrentYaw += 360.0f;
-#else
 		//===================================//
 		// Get current pitch & wrap to +-180 //
 		//===================================//
@@ -3135,12 +2548,9 @@ bool DoImageSpaceMotionBlur( const CViewSetup &view )
 			flCurrentYaw -= 360.0f;
 		while ( flCurrentYaw < -180.0f )
 			flCurrentYaw += 360.0f;
-#endif
 
-
-		/*engine->Con_NPrintf( 0, "Blur Pitch: %6.2f   Yaw: %6.2f", flCurrentPitch, flCurrentYaw );
-		engine->Con_NPrintf( 1, "Blur FOV: %6.2f   Aspect: %6.2f   Ortho: %s", view.fov, view.m_flAspectRatio, view.m_bOrtho ? "Yes" : "No" );
-		engine->Con_NPrintf( 2, "View Angles: %6.2f %6.2f %6.2f", XYZ(view.angles) );*/
+		//engine->Con_NPrintf( 0, "Blur Pitch: %6.2f   Yaw: %6.2f", flCurrentPitch, flCurrentYaw );
+		//engine->Con_NPrintf( 1, "Blur FOV: %6.2f   Aspect: %6.2f   Ortho: %s", view.fov, view.m_flAspectRatio, view.m_bOrtho ? "Yes" : "No" );
 
 		//===========================//
 		// Get current basis vectors //
@@ -3307,7 +2717,7 @@ bool DoImageSpaceMotionBlur( const CViewSetup &view )
 			//===============================================================//
 			// Dampen motion blur from 100%-0% as fps drops from 50fps-30fps //
 			//===============================================================//
-			if ( !IsGameConsole() && !bSFMBlur ) // I'm not doing this on the 360 yet since I can't test it.  SFM doesn't need it either
+			if ( !IsX360() && !bSFMBlur ) // I'm not doing this on the 360 yet since I can't test it.  SFM doesn't need it either
 			{
 				float flSlowFps = 30.0f;
 				float flFastFps = 50.0f;
@@ -3369,27 +2779,12 @@ bool DoImageSpaceMotionBlur( const CViewSetup &view )
 
 	//engine->Con_NPrintf( 6, "Final values: { %6.2f%%, %6.2f%%, %6.2f%%, %6.2f%% }", g_vMotionBlurValues[0]*100.0f, g_vMotionBlurValues[1]*100.0f, g_vMotionBlurValues[2]*100.0f, g_vMotionBlurValues[3]*100.0f );
 
-#if defined ( PORTAL2 )
-	C_Portal_Player* pLocalPlayer = C_Portal_Player::GetLocalPortalPlayer( GET_ACTIVE_SPLITSCREEN_SLOT() );
-	if ( pLocalPlayer && pLocalPlayer->GetMotionBlurAmount() > 0.0f )
-	{
-		g_vMotionBlurValues[2] = pLocalPlayer->GetMotionBlurAmount();
-	}
-#endif
-
 	//==========================================//
 	// Set global g_vMotionBlurViewportValues[] //
 	//==========================================//
 	if ( true )
 	{
-		ITexture *pSrc;
-#if defined(_PS3)
-		if( mat_PS3_findpostvarsfast.GetInt() )
-			pSrc = CEnginePostMaterialProxy::GetSrcTexture( materials );
-		else
-#endif
-		pSrc = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
-
+		ITexture *pSrc = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 		float flSrcWidth = ( float )pSrc->GetActualWidth();
 		float flSrcHeight = ( float )pSrc->GetActualHeight();
 
@@ -3428,59 +2823,38 @@ bool DoImageSpaceMotionBlur( const CViewSetup &view )
 	//=============================================================================================//
 	// Render quad and let material proxy pick up the g_vMotionBlurValues[4] values just set above //
 	//=============================================================================================//
-	bool bPerformedMotionBlur = false;
 	if ( true )
 	{
 		CMatRenderContextPtr pRenderContext( materials );
-					
-		ITexture *pSrc;
-#if defined(_PS3)
-		if( mat_PS3_findpostvarsfast.GetInt() )
-			pSrc = CEnginePostMaterialProxy::GetSrcPS3Texture( materials );
-		else
-#endif
-		pSrc = materials->FindTexture( IsPS3() ? "^PS3^BACKBUFFER" : "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
-
+		//pRenderContext->PushRenderTargetAndViewport();
+		ITexture *pSrc = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 		int nSrcWidth = pSrc->GetActualWidth();
 		int nSrcHeight = pSrc->GetActualHeight();
 		int nViewportWidth, nViewportHeight, nDummy;
 		pRenderContext->GetViewport( nDummy, nDummy, nViewportWidth, nViewportHeight );
 
-		if ( !IsPS3() )
-		{
-			UpdateScreenEffectTexture( 0, x, y, w, h, false );
-		}
-		
+		UpdateScreenEffectTexture( 0, x, y, w, h, false );
+
 		// Get material pointer
-		IMaterial *pMatMotionBlur;
-#if defined(_PS3)
-		if( mat_PS3_findpostvarsfast.GetInt() )
-			pMatMotionBlur = CMotionBlurMaterialProxy::GetMotionBlurMaterial( materials );
-		else
-#endif
-		pMatMotionBlur = materials->FindMaterial( "dev/motion_blur", TEXTURE_GROUP_OTHER, true );
+		IMaterial *pMatMotionBlur = materials->FindMaterial( "dev/motion_blur", TEXTURE_GROUP_OTHER, true );
 
 		//SetRenderTargetAndViewPort( dest_rt0 );
 		//pRenderContext->PopRenderTargetAndViewport();
 
-		if ( pMatMotionBlur != NULL && nSrcWidth > 0 && nSrcHeight > 0 )
+		if ( pMatMotionBlur != NULL )
 		{
 			pRenderContext->DrawScreenSpaceRectangle(
 				pMatMotionBlur,
 				0, 0, nViewportWidth, nViewportHeight,
 				x, y, x + w-1, y + h-1,
 				nSrcWidth, nSrcHeight, GetClientWorldEntity()->GetClientRenderable() );
-			
-			bPerformedMotionBlur = true;
 
-			if ( s_bDumpRenderTargets )
+			if ( g_bDumpRenderTargets )
 			{
 				DumpTGAofRenderTarget( nViewportWidth, nViewportHeight, "MotionBlur" );
 			}
 		}
 	}
-
-	return bPerformedMotionBlur;
 }
 
 //=====================================================================================================================
@@ -3628,7 +3002,7 @@ void DoDepthOfField( const CViewSetup &view )
 		DownsampleFBQuarterSize( pRenderContext, nSrcWidth, nSrcHeight, dest_rt0, true );
 		
 		//////////////////////////////////////
-		// Additional blur using 3x3 Gaussian
+		// Additional blur using 3x3 gaussian
 		//////////////////////////////////////
 
 		IMaterial *pMat = materials->FindMaterial( "dev/blurgaussian_3x3", TEXTURE_GROUP_OTHER, true );
@@ -3649,7 +3023,7 @@ void DoDepthOfField( const CViewSetup &view )
 			0, 0, dest_rt0->GetActualWidth()-1, dest_rt0->GetActualHeight()-1,
 			dest_rt0->GetActualWidth(), dest_rt0->GetActualHeight() );
 
-		if ( IsGameConsole() )
+		if ( IsX360() )
 		{
 			pRenderContext->CopyRenderTargetToTextureEx( dest_rt1, 0, NULL, NULL );
 		}
@@ -3891,7 +3265,7 @@ void BlurEntity( IClientRenderable *pRenderable, bool bPreDraw, int drawFlags, c
 				0, 0, dest_rt[iSrc]->GetActualWidth()-1, dest_rt[iSrc]->GetActualHeight()-1,
 				dest_rt[iSrc]->GetActualWidth(), dest_rt[iSrc]->GetActualHeight() );
 
-			if ( IsGameConsole() )
+			if ( IsX360() )
 			{
 				pRenderContext->CopyRenderTargetToTextureEx( dest_rt[iDest], 0, NULL, NULL );
 			}
@@ -3945,62 +3319,3 @@ void BlurEntity( IClientRenderable *pRenderable, bool bPreDraw, int drawFlags, c
 		modelrender->ForcedMaterialOverride( NULL );
 	}
 }
-
-
-ConVar cl_teamid( "cl_teamid", "0" );
-
-class CTeamIdMaterialProxy : public CEntityMaterialProxy
-{
-public:
-	CTeamIdMaterialProxy()
-	{
-		m_pMaterial = NULL;
-		m_pVar = NULL;
-	}
-
-	virtual ~CTeamIdMaterialProxy()
-	{
-	}
-
-	virtual bool Init( IMaterial *pMaterial, KeyValues *pKeyValues )
-	{
-		m_pMaterial = pMaterial;
-		bool found;
-		m_pVar = m_pMaterial->FindVar( "$SelfIllumFresnelEnabledThisFrame", &found );
-		if ( !found )
-		{
-			m_pVar = NULL;
-			return false;
-		}
-		return true;
-	}
-
-	virtual void OnBind( C_BaseEntity *pC_BaseEntity )
-	{
-		if ( cl_teamid.GetInt() == 0 )
-		{
-			m_pVar->SetIntValue( 0 );
-			return;
-		}
-
-		if ( pC_BaseEntity->InLocalTeam() )
-		{
-			m_pVar->SetIntValue( 1 );
-		}
-		else
-		{
-			m_pVar->SetIntValue( 0 );
-		}
-	}
-
-	virtual IMaterial *GetMaterial()
-	{
-		return m_pMaterial;
-	}
-
-protected:
-	IMaterial *m_pMaterial;
-	IMaterialVar *m_pVar;
-};
-
-EXPOSE_MATERIAL_PROXY( CTeamIdMaterialProxy, TeamIdMaterialProxy );

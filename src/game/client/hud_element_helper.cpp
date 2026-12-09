@@ -6,8 +6,6 @@
 //=============================================================================//
 #include "cbase.h"
 #include "hud_element_helper.h"
-#include "hud.h"
-#include "gameui_interface.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -75,17 +73,15 @@ CHudElementHelper *CHudElementHelper::GetNext( void )
 void CHudElementHelper::CreateAllElements( void )
 {
 	// Start of list
-	for ( CHudElementHelper* p = m_sHelpers; p != nullptr; p = p->GetNext() )
+	CHudElementHelper *p = m_sHelpers;
+	while ( p )
 	{
-#ifdef PANORAMA_ENABLE
-		// Only create this element if not running with -panorama
-		if ( ( p->m_iFlags & HUDELEMENT_NOPANORAMA ) && GameUI().IsPanoramaEnabled() )
-			continue;
-#endif
-
 		// only create this element in slot 0
 		if ( ( p->m_iFlags & HUDELEMENT_SS_FULLSCREEN_ONLY ) && ( GET_ACTIVE_SPLITSCREEN_SLOT() != 0 ) )
+		{
+			p = p->m_pNext;
 			continue;
+		}
 
 		// Dispatch creation function directly
 		CHudElement *( *fCreate )( void ) = p->m_pfnCreate;
@@ -94,6 +90,7 @@ void CHudElementHelper::CreateAllElements( void )
 		{
 			GetHud().AddHudElement( newElement );				
 		}
+		p = p->GetNext();
 	}
 }
 

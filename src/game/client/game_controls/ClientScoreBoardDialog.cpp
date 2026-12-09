@@ -12,21 +12,21 @@
 #include <cdll_util.h>
 #include <globalvars_base.h>
 #include <igameresources.h>
-#include "IGameUIFuncs.h" // for key bindings
+#include "igameuifuncs.h" // for key bindings
 #include "inputsystem/iinputsystem.h"
 #include "clientscoreboarddialog.h"
 #include <voice_status.h>
 
-#include <vgui/IScheme.h>
-#include <vgui/ILocalize.h>
-#include <vgui/ISurface.h>
-#include <vgui/IVGui.h>
+#include <vgui/ischeme.h>
+#include <vgui/ilocalize.h>
+#include <vgui/isurface.h>
+#include <vgui/ivgui.h>
 #include <vstdlib/ikeyvaluessystem.h>
 
 #include <keyvalues.h>
-#include <vgui_controls/ImageList.h>
-#include <vgui_controls/Label.h>
-#include <vgui_controls/SectionedListPanel.h>
+#include <vgui_controls/imagelist.h>
+#include <vgui_controls/label.h>
+#include <vgui_controls/sectionedlistpanel.h>
 
 #include <game/client/iviewport.h>
 #include <igameresources.h>
@@ -54,7 +54,6 @@ CClientScoreBoardDialog::CClientScoreBoardDialog(IViewPort *pViewPort) : Editabl
 	//memset(s_VoiceImage, 0x0, sizeof( s_VoiceImage ));
 	TrackerImage = 0;
 	m_pViewPort = pViewPort;
-	m_alignment = vgui::Label::a_center;
 
 	// initialize dialog
 	SetProportional(true);
@@ -72,7 +71,6 @@ CClientScoreBoardDialog::CClientScoreBoardDialog(IViewPort *pViewPort) : Editabl
 	m_pPlayerList->SetVisible( false ); // hide this until we load the images in applyschemesettings
 
 	m_HLTVSpectators = 0;
-	m_ReplaySpectators = 0;
 	
 	// update scoreboard instantly if on of these events occure
 	ListenForGameEvent( "hltv_status" );
@@ -291,14 +289,10 @@ void CClientScoreBoardDialog::FireGameEvent( IGameEvent *event )
 		m_HLTVSpectators -= event->GetInt( "proxies" );
 	}
 
-	else if ( Q_strcmp(type, "replay_status") == 0 )
-	{
-		// spectators = clients - proxies
-		m_ReplaySpectators = event->GetInt( "clients" );
-		m_ReplaySpectators -= event->GetInt( "proxies" );
-	}
-
-	else if ( Q_strcmp(type, "server_spawn") == 0 )
+	// TERROR: support hostname_changed also.
+	// We don't add a listener for it in the base CClientScoreBoardDialog, though,
+	// since not all mods define it.
+	else if ( Q_strcmp(type, "server_spawn") == 0 || Q_strcmp(type, "hostname_changed") == 0 )
 	{
 		// We'll post the message ourselves instead of using SetControlString()
 		// so we don't try to translate the hostname.
@@ -550,18 +544,17 @@ bool CClientScoreBoardDialog::GetPlayerScoreInfo(int playerIndex, KeyValues *kv)
 void CClientScoreBoardDialog::UpdatePlayerAvatar( int playerIndex, KeyValues *kv )
 {
 	// Update their avatar
-#ifndef NO_STEAM
-	if ( kv && ShowAvatars() && steamapicontext->SteamFriends() && steamapicontext->SteamUtils() )
+	if ( kv && ShowAvatars() && SteamFriends() && SteamUtils() )
 	{
 		player_info_t pi;
 		if ( engine->GetPlayerInfo( playerIndex, &pi ) )
 		{
 			if ( pi.friendsID )
 			{
-				CSteamID steamIDForPlayer( pi.friendsID, 1, steamapicontext->SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
+				CSteamID steamIDForPlayer( pi.friendsID, 1, SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
 
 				// See if the avatar's changed
-				int iAvatar = steamapicontext->SteamFriends()->GetSmallFriendAvatar( steamIDForPlayer );
+				int iAvatar = SteamFriends()->GetSmallFriendAvatar( steamIDForPlayer );
 				if ( m_iImageAvatars[playerIndex] != iAvatar )
 				{
 					m_iImageAvatars[playerIndex] = iAvatar;
@@ -572,7 +565,7 @@ void CClientScoreBoardDialog::UpdatePlayerAvatar( int playerIndex, KeyValues *kv
 					{
 						CAvatarImage *pImage = new CAvatarImage();
 						pImage->SetAvatarSteamID( steamIDForPlayer );
-						pImage->SetAvatarSize( 32, 32 );	// Deliberately non scaling
+						pImage->SetAvatarDrawSize( 32 );	// Deliberately non scaling
 						int iImageIndex = m_pImageList->AddImage( pImage );
 
 						m_mapAvatarsToImageList.Insert( iAvatar, iImageIndex );
@@ -591,7 +584,6 @@ void CClientScoreBoardDialog::UpdatePlayerAvatar( int playerIndex, KeyValues *kv
 			}
 		}
 	}
-#endif
 }
 
 //-----------------------------------------------------------------------------

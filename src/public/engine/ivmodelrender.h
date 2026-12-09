@@ -104,6 +104,10 @@ struct LightingQuery_t
 	Vector m_LightingOrigin;
 	ModelInstanceHandle_t m_InstanceHandle;
 	bool m_bAmbientBoost;
+	// L4D2: a bonemerged model (infected wound overlay) reuses its parent's lighting state so the wound and the
+	// body it is embedded in are lit identically. The client fills this in and the engine's
+	// CModelRender::ComputeLightingState consumes it (engine/l_studio.cpp).
+	ModelInstanceHandle_t m_ParentInstanceHandle;
 };
 
 struct StaticLightingQuery_t : public LightingQuery_t

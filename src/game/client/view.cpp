@@ -1,4 +1,4 @@
-//===== Copyright  1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: 
 //
@@ -6,6 +6,9 @@
 
 #include "cbase.h"
 #include "view.h"
+#include "postprocess_dx12.h"
+#include "ssr_dx12.h"
+#include "upscaler_dx12.h"
 #include "iviewrender.h"
 #include "iviewrender_beams.h"
 #include "view_shared.h"
@@ -18,7 +21,7 @@
 #include "cl_mat_stub.h"
 #include "tier0/vprof.h"
 #include "iclientvehicle.h"
-#include "engine/IEngineTrace.h"
+#include "engine/ienginetrace.h"
 #include "mathlib/vmatrix.h"
 #include "rendertexture.h"
 #include "c_world.h"
@@ -33,28 +36,14 @@
 #include "toolframework_client.h"
 #include "tier0/icommandline.h"
 #include "ienginevgui.h"
-#include <vgui_controls/Controls.h>
-#include <vgui/ISurface.h>
-#include "ScreenSpaceEffects.h"
+#include <vgui_controls/controls.h>
+#include <vgui/isurface.h>
+#include "screenspaceeffects.h"
 #include "vgui_int.h"
-#include "engine/SndInfo.h"
-#include "hud.h"
-#if defined( CSTRIKE15 )
-#include "c_cs_player.h"
-#endif
-#ifdef GAMEUI_UISYSTEM2_ENABLED
-#include "gameui.h"
-#endif
-#ifdef GAMEUI_EMBEDDED
-#if defined( PORTAL2 )
-#include "gameui/basemodpanel.h"
-#elif defined( SWARM_DLL )
-#include "swarm/gameui/swarm/basemodpanel.h"
-#elif defined( CSTRIKE15 )
-#include "gameui/basemodpanel.h"
-#else
-#error "GAMEUI_EMBEDDED"
-#endif
+#include "engine/sndinfo.h"
+
+#ifdef TERROR
+#include "weapons/terrorweapon.h"
 #endif
 
 #if defined( HL2_CLIENT_DLL ) || defined( CSTRIKE_DLL ) || defined( INFESTED_DLL )
@@ -62,10 +51,9 @@
 #endif
 
 #ifdef PORTAL
-#include "C_Prop_Portal.h" //portal surface rendering functions
+#include "c_prop_portal.h" //portal surface rendering functions
 #endif
 
-#include "gameui_interface.h"
 	
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -78,14 +66,17 @@ bool ToolFramework_SetupEngineMicrophone( Vector &origin, QAngle &angles );
 extern ConVar default_fov;
 extern bool g_bRenderingScreenshot;
 
-#define SAVEGAME_SCREENSHOT_WIDTH	256
-#define SAVEGAME_SCREENSHOT_HEIGHT	256
+#if !defined( _X360 )
+#define SAVEGAME_SCREENSHOT_WIDTH	180
+#define SAVEGAME_SCREENSHOT_HEIGHT	100
+#else
+#define SAVEGAME_SCREENSHOT_WIDTH	128
+#define SAVEGAME_SCREENSHOT_HEIGHT	128
+#endif
 
 extern ConVar sensitivity;
 
-ConVar zoom_sensitivity_ratio_joystick( "zoom_sensitivity_ratio_joystick", "1.0", FCVAR_ARCHIVE | FCVAR_SS, "Additional controller sensitivity scale factor applied when FOV is zoomed in." );
-ConVar zoom_sensitivity_ratio_mouse( "zoom_sensitivity_ratio_mouse", "1.0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE | FCVAR_SS, "Additional mouse sensitivity scale factor applied when FOV is zoomed in." );
-
+ConVar zoom_sensitivity_ratio( "zoom_sensitivity_ratio", "1.0", 0, "Additional mouse sensitivity scale factor applied when FOV is zoomed in." );
 
 // Each MOD implements GetViewRenderInstance() and provides either a default object or a subclassed object!!!
 IViewRender *view = NULL;	// set in cldll_client_init.cpp if no mod creates their own
@@ -106,12 +97,19 @@ extern ConVar cl_forwardspeed;
 static ConVar v_centermove( "v_centermove", "0.15");
 static ConVar v_centerspeed( "v_centerspeed","500" );
 
+#if defined( CSTRIKE2_DLL )
+// 
+ConVar v_viewmodel_fov( "viewmodel_fov", "68", FCVAR_CHEAT );
+#elif defined( TERROR )
+ConVar v_viewmodel_fov( "viewmodel_fov", "50", FCVAR_CHEAT );
+#elif defined( CSTRIKE_DLL )
+ConVar v_viewmodel_fov( "viewmodel_fov", "74", FCVAR_CHEAT );
+#else
 // 54 degrees approximates a 35mm camera - we determined that this makes the viewmodels
 // and motions look the most natural.
-ConVar v_viewmodel_fov( "viewmodel_fov", "54", FCVAR_ARCHIVE );
-
-ConVar mat_viewportscale( "mat_viewportscale", "1.0", FCVAR_CHEAT, "Scale down the main viewport (to reduce GPU impact on CPU profiling)",
-								  true, (1.0f / 640.0f), true, 1.0f );
+ConVar v_viewmodel_fov( "viewmodel_fov", "54", FCVAR_CHEAT );
+#endif
+ConVar mat_viewportscale( "mat_viewportscale", "1.0", FCVAR_CHEAT, "Scale down the main viewport (to reduce GPU impact on CPU profiling)", true, (1.0f / 640.0f), true, 1.0f );
 ConVar mat_viewportupscale( "mat_viewportupscale", "1", FCVAR_CHEAT, "Scale the viewport back up" );
 ConVar cl_leveloverview( "cl_leveloverview", "0", FCVAR_CHEAT );
 
@@ -122,25 +120,16 @@ static ConVar cl_camera_follow_bone_index( "cl_camera_follow_bone_index"  , "-2"
 Vector g_cameraFollowPos;
 
 // UNDONE: Delete this or move to the material system?
-ConVar	gl_clear( "gl_clear", "0",
-#if defined( ALLOW_TEXT_MODE )
-	FCVAR_RELEASE
-#else
-	0
-#endif
-);
+ConVar	gl_clear( "gl_clear","0");
 ConVar	gl_clear_randomcolor( "gl_clear_randomcolor", "0", FCVAR_CHEAT, "Clear the back buffer to random colors every frame. Helps spot open seams in geometry." );
+ConVar	gl_clear_gray( "gl_clear_gray", "0", FCVAR_CHEAT, "Clear the back buffer to gray every frame." );
 
+static ConVar r_nearz( "r_nearz", "-1", FCVAR_CHEAT, "Override the near clipping plane. -1 means to use the default value." );
 static ConVar r_farz( "r_farz", "-1", FCVAR_CHEAT, "Override the far clipping plane. -1 means to use the value in env_fog_controller." );
-#ifdef _DEBUG
-static ConVar r_nearz( "r_nearz", "-1", FCVAR_CHEAT, "Override the near clipping plane. -1 means to not override." );
-#endif
 static ConVar cl_demoviewoverride( "cl_demoviewoverride", "0", 0, "Override view during demo playback" );
 
 static Vector s_DemoView;
 static QAngle s_DemoAngle;
-
-ConVar cl_lock_camera( "cl_lock_camera", "0", FCVAR_CHEAT );
 
 static void CalcDemoViewOverride( Vector &origin, QAngle &angles )
 {
@@ -297,7 +286,8 @@ void CViewRender::Init( void )
 	m_TranslucentSingleColor.Init( "debug/debugtranslucentsinglecolor", TEXTURE_GROUP_OTHER );
 	m_ModulateSingleColor.Init( "engine/modulatesinglecolor", TEXTURE_GROUP_OTHER );
 	m_WhiteMaterial.Init( "vgui/white", TEXTURE_GROUP_OTHER );
-	
+	m_BlackCheapMaterial.Init( "dev/black_cheap", TEXTURE_GROUP_OTHER );
+
 	extern CMaterialReference g_material_WriteZ;
 	g_material_WriteZ.Init( "engine/writez", TEXTURE_GROUP_OTHER );
 
@@ -311,6 +301,13 @@ void CViewRender::Init( void )
 		g_vecVRight[ i ].Init();
 		g_vecVUp[ i ].Init();
 		g_matCamInverse[ i ].Identity();
+
+		m_currentlyVisibleFogVolumeInfo[ i ].m_nVisibleFogVolume = -1;
+		m_currentlyVisibleFogVolumeInfo[ i ].m_nVisibleFogVolumeLeaf = -1;
+		m_currentlyVisibleFogVolumeInfo[ i ].m_bEyeInFogVolume = false;
+		m_currentlyVisibleFogVolumeInfo[ i ].m_flDistanceToWater = 0.0f;
+		m_currentlyVisibleFogVolumeInfo[ i ].m_flWaterHeight = 0.0f;
+		m_currentlyVisibleFogVolumeInfo[ i ].m_pFogVolumeMaterial = NULL;
 	}
 }
 
@@ -334,6 +331,13 @@ void CViewRender::LevelInit( void )
 	{
 		m_FreezeParams[ i ].m_bTakeFreezeFrame = false;
 		m_FreezeParams[ i ].m_flFreezeFrameUntil = 0;
+
+		m_currentlyVisibleFogVolumeInfo[ i ].m_nVisibleFogVolume = -1;
+		m_currentlyVisibleFogVolumeInfo[ i ].m_nVisibleFogVolumeLeaf = -1;
+		m_currentlyVisibleFogVolumeInfo[ i ].m_bEyeInFogVolume = false;
+		m_currentlyVisibleFogVolumeInfo[ i ].m_flDistanceToWater = 0.0f;
+		m_currentlyVisibleFogVolumeInfo[ i ].m_flWaterHeight = 0.0f;
+		m_currentlyVisibleFogVolumeInfo[ i ].m_pFogVolumeMaterial = NULL;
 	}
 
 	// Clear our overlay materials
@@ -350,6 +354,7 @@ void CViewRender::LevelInit( void )
 //-----------------------------------------------------------------------------
 void CViewRender::LevelShutdown( void )
 {
+	SSRDX12_LevelShutdown();
 	g_pScreenSpaceEffects->ShutdownScreenSpaceEffects( );
 }
 
@@ -358,12 +363,10 @@ void CViewRender::LevelShutdown( void )
 //-----------------------------------------------------------------------------
 void CViewRender::Shutdown( void )
 {
-
 	m_TranslucentSingleColor.Shutdown();
 	m_ModulateSingleColor.Shutdown();
-	m_ScreenOverlayMaterial.Shutdown();
-	m_UnderWaterOverlayMaterial.Shutdown();
 	m_WhiteMaterial.Shutdown();
+	m_BlackCheapMaterial.Shutdown();
 
 	beams->ShutdownBeams();
 	tempents->Shutdown();
@@ -486,7 +489,6 @@ void CViewRender::DriftPitch (void)
 void CViewRender::OnRenderStart()
 {
 	VPROF_("CViewRender::OnRenderStart", 2, VPROF_BUDGETGROUP_OTHER_UNACCOUNTED, false, 0);
-	IterateRemoteSplitScreenViewSlots_Push( true );
 	FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
 	{
 		ACTIVE_SPLITSCREEN_PLAYER_GUARD_VGUI( hh );
@@ -495,35 +497,20 @@ void CViewRender::OnRenderStart()
 		SetUpView();
 
 		// Adjust mouse sensitivity based upon the current FOV
-#if defined( CSTRIKE15 )
-		C_CSPlayer *player = C_CSPlayer::GetLocalCSPlayer();
-#else
 		C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
-#endif
 		if ( player )
 		{
 			default_fov.SetValue( player->m_iDefaultFOV );
 
 			//Update our FOV, including any zooms going on
-			int iDefaultFOV = default_fov.GetInt();
+			int iDefaultFOV = player->GetDefaultFOV(); //default_fov.GetInt();
 			int	localFOV	= player->GetFOV();
 			int min_fov		= player->GetMinFOV();
-			bool bZoomed = (  player->GetFOV() != player->GetDefaultFOV() );
-
-			// 'scoped' mode is handled by the ironsight system
-/*
-#if defined( CSTRIKE15 )
-			bool bScoped = player->m_bIsScoped;
-#else
-			bool bScoped = bZoomed;
-#endif
-*/
 
 			// Don't let it go too low
 			localFOV = MAX( min_fov, localFOV );
 
 			GetHud().m_flFOVSensitivityAdjust = 1.0f;
-			
 			if ( GetHud().m_flMouseSensitivityFactor )
 			{
 				GetHud().m_flMouseSensitivity = sensitivity.GetFloat() * GetHud().m_flMouseSensitivityFactor;
@@ -531,7 +518,7 @@ void CViewRender::OnRenderStart()
 			else
 			{
 				// No override, don't use huge sensitivity
-				if ( bZoomed == false /*&& bScoped == false*/ )
+				if ( localFOV == iDefaultFOV )
 				{
 					// reset to saved sensitivity
 					GetHud().m_flMouseSensitivity = 0;
@@ -545,19 +532,29 @@ void CViewRender::OnRenderStart()
 						Assert(0); // would divide by zero, something is broken with iDefatulFOV
 						iDefaultFOV = 1;
 					}
-					float zoomSensitivity = zoom_sensitivity_ratio_mouse.GetFloat();
-					if( input->ControllerModeActive() )
-					{
-						zoomSensitivity = zoom_sensitivity_ratio_joystick.GetFloat();
-					}
 
+	#ifndef _X360
 					GetHud().m_flFOVSensitivityAdjust = 
 						((float)localFOV / (float)iDefaultFOV) * // linear fov downscale
-						zoomSensitivity; // sensitivity scale factor
+						zoom_sensitivity_ratio.GetFloat(); // sensitivity scale factor
+	#else
+					GetHud().m_flFOVSensitivityAdjust = ((float)localFOV / (float)iDefaultFOV); // linear fov downscale
+
+#ifdef TERROR
+					CTerrorWeapon *pWeapon = ToTerrorPlayer( player )->GetActiveTerrorWeapon();
+					if ( pWeapon && pWeapon->GetWeaponType() == WEAPONTYPE_SNIPER_RIFLE )
+					{
+						// If the player is wielding the Hunting Rifle, then scale the FOV Sensitivity Adjust by the value
+						// of the ConVar. Otherwise, do the default behavior (do not scale the value at all, since the value
+						// of the ConVar was 1.0 by default, before this change).
+						GetHud().m_flFOVSensitivityAdjust *= zoom_sensitivity_ratio.GetFloat(); // sensitivity scale factor
+					}
+#endif
+
+	#endif
 					GetHud().m_flMouseSensitivity = GetHud().m_flFOVSensitivityAdjust * sensitivity.GetFloat(); // regular sensitivity
 				}
 			}
-
 		}
 	}
 
@@ -570,8 +567,6 @@ void CViewRender::OnRenderStart()
 	}
 	FrustumCache()->SetUpdated();
 	m_bAllowViewAccess = false;
-
-	IterateRemoteSplitScreenViewSlots_Pop();
 }
 
 
@@ -617,20 +612,13 @@ static QAngle s_DbgSetupAngles[ MAX_SPLITSCREEN_PLAYERS ];
 //-----------------------------------------------------------------------------
 float CViewRender::GetZNear()
 {
-#ifdef _DEBUG
-	if ( r_nearz.GetFloat() >= 0 )
-		return r_nearz.GetFloat();
-#endif
-
-	// Compute aspect ratio
-	bool bMegaWideAspectRatio = ( ( float( m_CurrentView.width ) / float( m_CurrentView.height + 1 ) ) > 2.0f );
-	if ( !bMegaWideAspectRatio )
+	const float nearz = r_nearz.GetFloat();
+	if ( nearz > -1 )
 	{
-		static ConVarRef r_aspectratio( "r_aspectratio" );
-		if ( r_aspectratio.GetFloat() > 2.0f )	// If client is overriding aspect ratio then force znear as well
-			bMegaWideAspectRatio = true;
+		return nearz;
 	}
-	return bMegaWideAspectRatio ? 1 : VIEW_NEARZ;
+
+	return VIEW_NEARZ;
 }
 
 float CViewRender::GetZFar()
@@ -686,20 +674,13 @@ void CViewRender::SetUpView()
 	view.m_bOrtho			= false;
 
 	// Enable spatial partition access to edicts
-	::partition->SuppressLists( PARTITION_ALL_CLIENT_EDICTS, false );
+	partition->SuppressLists( PARTITION_ALL_CLIENT_EDICTS, false );
 
 	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
 
-	bool bNoViewEnt = false;
-	if( pPlayer == NULL )
-	{
-		pPlayer = GetSplitScreenViewPlayer( nSlot );
-		bNoViewEnt = true;
-	}
-
 	if ( g_bEngineIsHLTV )
 	{
-		HLTVCamera()->CalcView( &view );
+		HLTVCamera()->CalcView( view.origin, view.angles, view.fov );
 	}
 	else
 	{
@@ -712,15 +693,13 @@ void CViewRender::SetUpView()
 			// If we are looking through another entities eyes, then override the angles/origin for GetView()
 			int viewentity = render->GetViewEntity();
 
-			if ( !bNoViewEnt && !g_nKillCamMode && (pPlayer->entindex() != viewentity) )
+			if ( !g_nKillCamMode && (pPlayer->entindex() != viewentity) )
 			{
 				C_BaseEntity *ve = cl_entitylist->GetEnt( viewentity );
 				if ( ve )
 				{
 					VectorCopy( ve->GetAbsOrigin(), view.origin );
 					VectorCopy( ve->GetAbsAngles(), view.angles );
-
-					GetViewEffects()->ApplyShake( view.origin, view.angles, 1.0 );
 				}
 			}
 
@@ -737,24 +716,6 @@ void CViewRender::SetUpView()
 		// for keeping the camera control during pause.
 		GetClientMode()->OverrideView( &GetView() );
 	}
-
-#if defined ( CSTRIKE15 )
-	CBasePlayer *pCameraMan = NULL;
-	if ( g_bEngineIsHLTV )
-		pCameraMan = HLTVCamera()->GetCameraMan();
-
-	C_CSPlayer *pCSPlayer = ( g_bEngineIsHLTV && pCameraMan ) ? static_cast< C_CSPlayer* >( pCameraMan ) : C_CSPlayer::GetLocalCSPlayer();
-	if ( pCSPlayer && pCSPlayer->ShouldInterpolateObserverChanges() )
-	{
-		pCSPlayer->InterpolateObserverView( view.origin, view.angles );
-		pCSPlayer->CalcViewModelView( view.origin, view.angles );
-	}
-
-	if ( pCSPlayer )
-	{
-		pCSPlayer->PostOverrideView( &GetView() );
-	}
-#endif
 
 	// give the toolsystem a chance to override the view
 	ToolFramework_SetupEngineView( view.origin, view.angles, view.fov );
@@ -773,27 +734,15 @@ void CViewRender::SetUpView()
 		}
 	}
 
-	static Vector vecDbgOrigin = vec3_origin;
-	static QAngle angDbgAngle = vec3_angle;
-	if ( !cl_lock_camera.GetBool() )
-	{
-		vecDbgOrigin = view.origin;
-		angDbgAngle = view.angles;
-	}
-	else
-	{
-		view.origin = vecDbgOrigin;
-		view.angles = angDbgAngle;
-	}
-
 	// Disable spatial partition access
-	::partition->SuppressLists( PARTITION_ALL_CLIENT_EDICTS, true );
+	partition->SuppressLists( PARTITION_ALL_CLIENT_EDICTS, true );
 
 	//Find the offset our current FOV is from the default value
 	float flFOVOffset = pPlayer ? ( pPlayer->GetDefaultFOV() - view.fov ) : 0.0f;
 
 	//Adjust the viewmodel's FOV to move with any FOV offsets on the viewer's end
 	view.fovViewmodel = GetClientMode()->GetViewModelFOV() - flFOVOffset;
+	view.fovViewmodel = MAX( view.fovViewmodel, 5.0f );
 
 	// Compute the world->main camera transform
 	ComputeCameraVariables( view.origin, view.angles, 
@@ -828,73 +777,38 @@ void CViewRender::SetUpView()
 
 void CViewRender::WriteSaveGameScreenshotOfSize( const char *pFilename, int width, int height )
 {
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->MatrixMode( MATERIAL_PROJECTION );
+	pRenderContext->PushMatrix();
+	
+	pRenderContext->MatrixMode( MATERIAL_VIEW );
+	pRenderContext->PushMatrix();
+
 	g_bRenderingScreenshot = true;
 	m_bAllowViewAccess = true;
 
-	{
-		CMatRenderContextPtr pRenderContext( materials );
-		pRenderContext->MatrixMode( MATERIAL_PROJECTION );
-		pRenderContext->PushMatrix();
-	
-		pRenderContext->MatrixMode( MATERIAL_VIEW );
-		pRenderContext->PushMatrix();
-				
-		// Push back buffer on the stack with small viewport
-		pRenderContext->PushRenderTargetAndViewport( NULL, 0, 0, width, height );
+	// Push back buffer on the stack with small viewport
+	pRenderContext->PushRenderTargetAndViewport( NULL, 0, 0, width, height );
 
-		// render out to the backbuffer
-		CViewSetup viewSetup = GetView();
-		viewSetup.x = 0;
-		viewSetup.y = 0;
-		viewSetup.width = width;
-		viewSetup.height = height;
-		viewSetup.fov = ScaleFOVByWidthRatio( GetView().fov, ( (float)width / (float)height ) / ( 4.0f / 3.0f ) );
-		viewSetup.m_bRenderToSubrectOfLargerScreen = true;
+	// render out to the backbuffer
+	CViewSetup viewSetup = GetView();
+	viewSetup.x = 0;
+	viewSetup.y = 0;
+	viewSetup.width = width;
+	viewSetup.height = height;
+	viewSetup.fov = ScaleFOVByWidthRatio( GetView().fov, ( (float)width / (float)height ) / ( 4.0f / 3.0f ) );
+	viewSetup.m_bRenderToSubrectOfLargerScreen = true;
 
-		float flSavedBlurFade = GetClientMode()->GetBlurFade();
-		GetClientMode()->SetBlurFade( 0.0f );
-	
-		// draw out the scene
-		// Don't draw the HUD or the viewmodel
-		// Note: The original code here just cleared DEPTH and COLOR, but this was somehow failing to clear the depth buffer before the Z-Prepass in non-water views on X360, corrupting the screenshot.
-		RenderView( viewSetup, viewSetup, VIEW_CLEAR_DEPTH | VIEW_CLEAR_STENCIL, 0 );
+	// draw out the scene
+	// Don't draw the HUD or the viewmodel
+	RenderView( viewSetup, viewSetup, VIEW_CLEAR_DEPTH | VIEW_CLEAR_COLOR, 0 );
 
-		GetClientMode()->SetBlurFade( flSavedBlurFade );
-
-		// restore our previous state
-		pRenderContext->PopRenderTargetAndViewport();
-
-		pRenderContext->MatrixMode( MATERIAL_PROJECTION );
-		pRenderContext->PopMatrix();
-
-		pRenderContext->MatrixMode( MATERIAL_VIEW );
-		pRenderContext->PopMatrix();
-
-		pRenderContext->AntiAliasingHint( AA_HINT_MESHES );
-	}
-	
-	// FIXME: Disable material system threading, to better emulate how regular screenshots are made.
-	// The API requires us to know the nMaterialSystemThread index, which is only available in engine, and I don't 
-	// want to modify IMaterialSystem just to get savegame screenshots to work. Find another way.
-	int nMaterialSystemThread = 0;
-	if ( CommandLine()->FindParm( "-swapcores" ) && !IsPS3() )
-	{
-		nMaterialSystemThread = 1;
-	}
-	bool bThreadingEnabled = materials->AllowThreading( false, nMaterialSystemThread );
-		
 	// get the data from the backbuffer and save to disk
 	// bitmap bits
 	unsigned char *pImage = ( unsigned char * )malloc( width * 3 * height );
 
-	{
-		CMatRenderContextPtr pRenderContext( materials );
-
-		// Get Bits from the material system
-		pRenderContext->ReadPixels( 0, 0, width, height, pImage, IMAGE_FORMAT_RGB888 );
-	}
-
-	materials->AllowThreading( bThreadingEnabled, nMaterialSystemThread );
+	// Get Bits from the material system
+	pRenderContext->ReadPixels( 0, 0, width, height, pImage, IMAGE_FORMAT_RGB888 );
 
 	// allocate a buffer to write the tga into
 	int iMaxTGASize = 1024 + (width * height * 4);
@@ -910,12 +824,18 @@ void CViewRender::WriteSaveGameScreenshotOfSize( const char *pFilename, int widt
 
 	// async write to disk (this will take ownership of the memory)
 	char szPathedFileName[_MAX_PATH];
-	if ( !IsGameConsole() )
-	{
-		Q_snprintf( szPathedFileName, sizeof(szPathedFileName), "//MOD/%s", pFilename );
-	}
+	Q_snprintf( szPathedFileName, sizeof(szPathedFileName), "//MOD/%s", pFilename );
 
-	filesystem->AsyncWrite( !IsGameConsole() ? szPathedFileName : pFilename, buffer.Base(), buffer.TellPut(), true );
+	filesystem->AsyncWrite( szPathedFileName, buffer.Base(), buffer.TellPut(), true );
+
+	// restore our previous state
+	pRenderContext->PopRenderTargetAndViewport();
+	
+	pRenderContext->MatrixMode( MATERIAL_PROJECTION );
+	pRenderContext->PopMatrix();
+	
+	pRenderContext->MatrixMode( MATERIAL_VIEW );
+	pRenderContext->PopMatrix();
 
 	g_bRenderingScreenshot = false;
 	m_bAllowViewAccess = false;
@@ -951,36 +871,9 @@ void CViewRender::SetUpOverView()
 
 	float aspect = (float)GetView().width/(float)GetView().height;
 
-	int size_y = 0;
-
-	if( cl_leveloverview.GetInt() < 0 )
-	{
-		// Fit the level into ortho view bounds
-		float fWorldWidth = GetClientWorldEntity()->m_WorldMaxs.x - GetClientWorldEntity()->m_WorldMins.x;
-		float fWorldHeight = GetClientWorldEntity()->m_WorldMaxs.y - GetClientWorldEntity()->m_WorldMins.y;
-		if( fWorldWidth / aspect < fWorldHeight )
-		{
-			size_y = 1.05f * fWorldHeight;
-		}
-		else
-		{
-			size_y = ( 1.05f * fWorldWidth ) / aspect;
-			if( size_y < fWorldHeight )
-			{
-				Msg("Bad news bears!\n");
-			}
-
-		}
-		GetView().origin.x = GetClientWorldEntity()->m_WorldMins.x + fWorldWidth / 2;
-		GetView().origin.y = GetClientWorldEntity()->m_WorldMins.y + fWorldHeight / 2;
-		GetView().origin.z = GetClientWorldEntity()->GetAbsOrigin().z + GetClientWorldEntity()->m_WorldMaxs.z;
-	}
-	else
-	{
-		size_y = 1024.0f * cl_leveloverview.GetFloat(); // scale factor, 1024 = OVERVIEW_MAP_SIZE
-	}
-
+	int size_y = 1024.0f * cl_leveloverview.GetFloat(); // scale factor, 1024 = OVERVIEW_MAP_SIZE
 	int	size_x = size_y * aspect;	// standard screen aspect 
+
 	GetView().origin.x -= size_x / 2;
 	GetView().origin.y += size_y / 2;
 
@@ -1006,58 +899,16 @@ void CViewRender::SetUpOverView()
 	// render->DrawTopView( true );
 }
 
-void CViewRender::SetUpChaseOverview()
-{
-// 	C_BasePlayer *pPlayer = UTIL_PlayerByIndex( m_iTarget1 );
-// 
-// 	if ( !pPlayer )
-// 		return;
-
-//	GetView().origin = m_vCamOrigin;
-//	GetView().angles = m_aCamAngle;
-//	GetView().fov = m_flFOV;
-
-	float flTransTime = 1.0f;
-	if ( m_flNextIdealOverviewScaleUpdate < gpGlobals->curtime )
-	{
-		m_flOldChaseOverviewScale = m_flIdealChaseOverviewScale;
-		m_flIdealChaseOverviewScale = HLTVCamera()->GetIdealOverviewScale();	
-		m_flNextIdealOverviewScaleUpdate = gpGlobals->curtime + flTransTime;
-	}
-
-	float flInterp = clamp( ( gpGlobals->curtime - (m_flNextIdealOverviewScaleUpdate - flTransTime) ) / flTransTime, 0.0f, 1.0f );
-	float flScale = m_flOldChaseOverviewScale + ((m_flIdealChaseOverviewScale-m_flOldChaseOverviewScale) * flInterp);
-
-	GetView().m_bOrtho = true;
-	float aspect = (float)GetView().width/(float)GetView().height;
-
-	int size_y = 1024.0f * flScale; // scale factor, 1024 = OVERVIEW_MAP_SIZE
-	int	size_x = size_y * aspect;	// standard screen aspect 
-	GetView().origin.x -= size_x / 2;
-	GetView().origin.y += size_y / 2;
-	GetView().angles = QAngle( 90, 90, 0 );
-
-	GetView().m_OrthoLeft   = 0;
-	GetView().m_OrthoTop    = -size_y;
-	GetView().m_OrthoRight  = size_x;
-	GetView().m_OrthoBottom = 0;
-
-	CMatRenderContextPtr pRenderContext( materials );
-	pRenderContext->ClearColor4ub( 0, 255, 0, 255 );
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Render current view into specified rectangle
 // Input  : *rect - 
 //-----------------------------------------------------------------------------
-
-extern bool gbPanoramaDrawnInGame;
-
-
 ConVar ss_debug_draw_player( "ss_debug_draw_player", "-1", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
 void CViewRender::Render( vrect_t *rect )
 {
+	PostProcessDX12_SubmitFrameConfig();
 	VPROF_BUDGET( "CViewRender::Render", "CViewRender::Render" );
+    tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
 	m_bAllowViewAccess = true;
 
@@ -1071,14 +922,15 @@ void CViewRender::Render( vrect_t *rect )
 	// Assume normal vis
 	m_bForceNoVis			= false;
 
-	float flViewportScale = mat_viewportscale.GetFloat();
+	// The temporal upscaler's render scale shrinks the 3D viewport like mat_viewportscale; RenderView switches back
+	// to the unscaled viewport once the upscaler has reconstructed the frame.
+	float flViewportScale = mat_viewportscale.GetFloat() * UpscalerDX12_RenderScale();
 
 	vrect_t engineRect = *rect;
 
 	// The tool framework wants to adjust the entire 3d viewport, not the per-split screen one from below
 	ToolFramework_AdjustEngineViewport( engineRect.x, engineRect.y, engineRect.width, engineRect.height );
 
-	IterateRemoteSplitScreenViewSlots_Push( true );
 	FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
 	{
 		ACTIVE_SPLITSCREEN_PLAYER_GUARD_VGUI( hh );
@@ -1098,19 +950,23 @@ void CViewRender::Render( vrect_t *rect )
 		view.fov = ScaleFOVByWidthRatio( view.fov,  aspectRatio );
 		view.fovViewmodel = ScaleFOVByWidthRatio( view.fovViewmodel, aspectRatio );
 
+#if !defined( LEFT4DEAD )
 		// Let the client mode hook stuff.
 		GetClientMode()->PreRender( &view );
 		GetClientMode()->AdjustEngineViewport( view.x, view.y, view.width, view.height );
+#endif
 
 		view.m_nUnscaledX = view.x;
 		view.m_nUnscaledY = view.y;
 		view.m_nUnscaledWidth = view.width;
 		view.m_nUnscaledHeight = view.height;
 
-
+		view.x *= flViewportScale;
+		view.y *= flViewportScale;
 		view.width *= flViewportScale;
 		view.height *= flViewportScale;
-		if ( IsGameConsole() )
+
+		if ( IsX360() )
 		{
 			// view must be compliant to resolve restrictions
 			view.width = AlignValue( view.width, GPU_RESOLVE_ALIGNMENT );
@@ -1124,7 +980,14 @@ void CViewRender::Render( vrect_t *rect )
 		if ( gl_clear_randomcolor.GetBool() )
 		{
 			CMatRenderContextPtr pRenderContext( materials );
-			pRenderContext->ClearColor3ub( RandomInt(0, 255), RandomInt(0, 255), RandomInt(0, 255) );
+			pRenderContext->ClearColor3ub( rand()%256, rand()%256, rand()%256 );
+			pRenderContext->ClearBuffers( true, false, false );
+			pRenderContext->Release();
+		}
+		else if ( gl_clear_gray.GetBool() )
+		{
+			CMatRenderContextPtr pRenderContext( materials );
+			pRenderContext->ClearColor3ub( 127, 127, 127 );
 			pRenderContext->ClearBuffers( true, false, false );
 			pRenderContext->Release();
 		}
@@ -1146,20 +1009,16 @@ void CViewRender::Render( vrect_t *rect )
 			}
 		}
 
-		if ( cl_leveloverview.GetInt() != 0 || input->CAM_IsThirdPersonOverview() )
+		if ( cl_leveloverview.GetFloat() > 0 )
 		{
-			if ( cl_leveloverview.GetInt() != 0 )
-				SetUpOverView();
-			else
-				SetUpChaseOverview();
-
+			SetUpOverView();		
 			nClearFlags |= VIEW_CLEAR_COLOR;
 			drawViewModel = false;
 		}
 
 		render->SetMainView( view.origin, view.angles );
 
-		int flags = (pPlayer == NULL) ? 0 : RENDERVIEW_DRAWHUD;
+		int flags = RENDERVIEW_DRAWHUD;
 		if ( drawViewModel )
 		{
 			flags |= RENDERVIEW_DRAWVIEWMODEL;
@@ -1177,118 +1036,37 @@ void CViewRender::Render( vrect_t *rect )
 
 		GetClientMode()->PostRender();
 	}
-	IterateRemoteSplitScreenViewSlots_Pop();
 
 	engine->EngineStats_EndFrame();
 
-#if !defined( _GAMECONSOLE )
+#if !defined( _X360 )
 	// Stop stubbing the material system so we can see the budget panel
 	matStub.End();
-#endif
-
-	// Render the new-style embedded UI
-	// TODO: when embedded UI will be used for HUD, we will need it to maintain
-	// a separate screen for HUD and a separate screen stack for pause menu & main menu.
-	// for now only render embedded UI in pause menu & main menu
-#if defined( GAMEUI_UISYSTEM2_ENABLED ) && 0
-	BaseModUI::CBaseModPanel *pBaseModPanel = BaseModUI::CBaseModPanel::GetSingletonPtr();
-	// render the new-style embedded UI only if base mod panel is not visible (game-hud)
-	// otherwise base mod panel will render the embedded UI on top of video/productscreen
-	if ( !pBaseModPanel || !pBaseModPanel->IsVisible() )
-	{
-		Rect_t uiViewport;
-		uiViewport.x		= rect->x;
-		uiViewport.y		= rect->y;
-		uiViewport.width	= rect->width;
-		uiViewport.height	= rect->height;
-		g_pGameUIGameSystem->Render( uiViewport, gpGlobals->curtime );
-	}
 #endif
 
 	// Draw all of the UI stuff "fullscreen"
 	if ( true ) // For PIXEVENT
 	{
-#if defined( INCLUDE_SCALEFORM )
-		// Render Scaleform after game and HUD, but before VGui 
+		#if PIX_ENABLE
 		{
 			CMatRenderContextPtr pRenderContext( materials );
-#if PIX_ENABLE
-			{
-				PIXEVENT( pRenderContext, "Scaleform UI" );
-			}
-#endif
-
-			pRenderContext->SetScaleformSlotViewport( SF_FULL_SCREEN_SLOT, rect->x, rect->y, rect->width, rect->height );
-			pRenderContext->AdvanceAndRenderScaleformSlot( SF_FULL_SCREEN_SLOT );
-
-			pRenderContext->Flush();
-			pRenderContext.SafeRelease();
+			PIXEVENT( pRenderContext, "VGui UI" );
 		}
-#endif
+		#endif
 
-
-#ifdef PANORAMA_ENABLE
+		CMatRenderContextPtr pRenderContext( materials );
+		CViewSetup view2d;
+		view2d.x				= rect->x;
+		view2d.y				= rect->y;
+		view2d.width			= rect->width;
+		view2d.height			= rect->height;
+		render->Push2DView( pRenderContext, view2d, 0, NULL, GetFrustum() );
+		render->VGui_Paint( PAINT_UIPANELS );
 		{
-			CMatRenderContextPtr pRenderContext( materials );
-
-			// Can't include panoramaenginehandler.h in this file on win64 build for some reason
-			// Just look at command line instead
-			// if ( PanoramaEngineHandler().IsPanoramaEnabled() )
-			if ( !CommandLine()->CheckParm( "-scaleform" ) )
-			{
- 				if ( ( GameUI().GetGameUIState() != CSGO_GAME_UI_STATE_INGAME) || (!gbPanoramaDrawnInGame) )
- 				{
- 					pRenderContext->PanoramaRunFrame( k_EPanoramaSlotInGameMenus );
- 					pRenderContext->PanoramaRenderFrame( k_EPanoramaSlotInGameMenus );
- 				}
-			}
+			// The engine here is trying to access CurrentView() etc. which is bogus
+			ACTIVE_SPLITSCREEN_PLAYER_GUARD( 0 );
+			render->PopView( pRenderContext, GetFrustum() );
 		}
-
-		gbPanoramaDrawnInGame = false;
-
-#endif
-
-		{
-			CMatRenderContextPtr pRenderContext( materials );
-#if PIX_ENABLE
-			{
-				PIXEVENT( pRenderContext, "VGui UI" );
-			}
-#endif
-
-			CViewSetup view2d;
-			view2d.x				= rect->x;
-			view2d.y				= rect->y;
-			view2d.width			= rect->width;
-			view2d.height			= rect->height;
-			render->Push2DView( pRenderContext, view2d, 0, NULL, GetFrustum() );
-			render->VGui_Paint( PAINT_UIPANELS );
-			{
-				// The engine here is trying to access CurrentView() etc. which is bogus
-				ACTIVE_SPLITSCREEN_PLAYER_GUARD( 0 );
-				render->PopView( pRenderContext, GetFrustum() );
-			}
-			pRenderContext->Flush();
-			pRenderContext.SafeRelease();
-		}
-
-#if defined( INCLUDE_SCALEFORM )
-		// Render Scaleform cursor after VGui 
-		{
-			CMatRenderContextPtr pRenderContext( materials );
-#if PIX_ENABLE
-			{
-				PIXEVENT( pRenderContext, "Scaleform Cursor UI" );
-			}
-#endif
-
-			pRenderContext->SetScaleformCursorViewport( rect->x, rect->y, rect->width, rect->height );
-			pRenderContext->AdvanceAndRenderScaleformCursor();
-
-			pRenderContext->Flush();
-			pRenderContext.SafeRelease();
-		}
-#endif
 	}
 
 	m_bAllowViewAccess = false;
@@ -1315,7 +1093,7 @@ CON_COMMAND( spec_pos, "dump position and angles to the console" )
 	Vector vecOrigin;
 	QAngle angles;
 	GetPos( args, vecOrigin, angles );
-	Warning( "%.1f %.1f %.1f %.1f %.1f\n", vecOrigin.x, vecOrigin.y, 
+	Warning( "spec_goto %.1f %.1f %.1f %.1f %.1f\n", vecOrigin.x, vecOrigin.y, 
 		vecOrigin.z, angles.x, angles.y );
 }
 
@@ -1333,147 +1111,7 @@ CON_COMMAND( getpos, "dump position and angles to the console" )
 		pCommand2 = "setang_exact";
 	}
 
-	Warning( "%s %f %f %f;", pCommand1, vecOrigin.x, vecOrigin.y, vecOrigin.z );
-	Warning( "%s %f %f %f\n", pCommand2, angles.x, angles.y, angles.z );
+	Warning( "%s %f %f %f;%s %f %f %f\n", pCommand1, vecOrigin.x, vecOrigin.y, vecOrigin.z, pCommand2, angles.x, angles.y, angles.z );
 }
 
 ConCommand getpos_exact( "getpos_exact", getpos, "dump origin and angles to the console" );
-
-static void PlayDistance_Callback( IConVar *pConVar, const char *pOldString, float flOldValue )
-{
-	// diabled for now, reenable if we have specific things we need to change for "play distance"
-/*
-	ConVarRef var( pConVar );
-
-	if ( var.GetFloat() == 1  )
-	{
-		// 2ft							
-		ConVarRef m_hudscaling( "hud_scaling" );
-		m_hudscaling.SetValue( 0.75f );
-
-		ConVarRef m_vmfov( "viewmodel_fov" );
-		m_vmfov.SetValue( 60 );
-
-		ConVarRef m_vmoffsetx( "viewmodel_offset_x" );
-		m_vmoffsetx.SetValue( 1 );
-
-		ConVarRef m_vmoffsety( "viewmodel_offset_y" );
-		m_vmoffsety.SetValue( 1 );
-
-		ConVarRef m_vmoffsetz( "viewmodel_offset_z" );
-		m_vmoffsetz.SetValue( -1 );
-	}
-	else if ( var.GetFloat() == 2  )
-	{
-		//10ft
-		ConVarRef m_hudscaling( "hud_scaling" );
-		m_hudscaling.SetValue( 1.0f );
-
-		ConVarRef m_vmfov( "viewmodel_fov" );
-		m_vmfov.SetValue( 54 );
-
-		ConVarRef m_vmoffsetx( "viewmodel_offset_x" );
-		m_vmoffsetx.SetValue( 0 );
-
-		ConVarRef m_vmoffsety( "viewmodel_offset_y" );
-		m_vmoffsety.SetValue( 0 );
-
-		ConVarRef m_vmoffsetz( "viewmodel_offset_z" );
-		m_vmoffsetz.SetValue( 0 );
-	}
-	else
-	{
-		Warning( "Valid options: 1 = 2ft, 2 = 10ft.\n" );
-	}
-*/
-}
-
-static ConVar play_distance( "play_distance", IsGameConsole() ? "2" : "1", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE, "Set to 1:\"2 foot\" or 2:\"10 foot\" presets.", PlayDistance_Callback );
-
-/*
-static void HudPresetSize_Callback( IConVar *pConVar, const char *pOldString, float flOldValue )
-{
-	ConVarRef var( pConVar );
-
-	if ( var.GetFloat() == 1  )
-	{
-		// 2ft							
-		ConVarRef m_hudscaling( "hud_scaling" );
-		m_hudscaling.SetValue( 0.75f );
-	}
-	else if ( var.GetFloat() == 2  )
-	{
-		//10ft
-		ConVarRef m_hudscaling( "hud_scaling" );
-		m_hudscaling.SetValue( 0.85f );
-	}
-	else if ( var.GetFloat() == 3  )
-	{
-		//10ft
-		ConVarRef m_hudscaling( "hud_scaling" );
-		m_hudscaling.SetValue( 1.0f );
-	}
-	else
-	{
-		Warning( "Valid options: 1 = 2ft, 2 = 10ft.\n" );
-	}
-
-}
-
-static ConVar play_distance( "play_distance", "2", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE, "1:\"Small\", 2:\"Medium\", 3:\"Couch\" ", HudPresetSize_Callback );
-*/
-
-static void ViewmodelPresetPos_Callback( IConVar *pConVar, const char *pOldString, float flOldValue )
-{
-	ConVarRef var( pConVar );
-
-	if ( var.GetFloat() == 1  )
-	{
-		ConVarRef m_vmfov( "viewmodel_fov" );
-		m_vmfov.SetValue( 60 );
-
-		ConVarRef m_vmoffsetx( "viewmodel_offset_x" );
-		m_vmoffsetx.SetValue( 1 );
-
-		ConVarRef m_vmoffsety( "viewmodel_offset_y" );
-		m_vmoffsety.SetValue( 1 );
-
-		ConVarRef m_vmoffsetz( "viewmodel_offset_z" );
-		m_vmoffsetz.SetValue( -1 );
-	}
-	else if ( var.GetFloat() == 2  )
-	{
-		ConVarRef m_vmfov( "viewmodel_fov" );
-		m_vmfov.SetValue( 54 );
-
-		ConVarRef m_vmoffsetx( "viewmodel_offset_x" );
-		m_vmoffsetx.SetValue( 0 );
-
-		ConVarRef m_vmoffsety( "viewmodel_offset_y" );
-		m_vmoffsety.SetValue( 0 );
-
-		ConVarRef m_vmoffsetz( "viewmodel_offset_z" );
-		m_vmoffsetz.SetValue( 0 );
-	}
-	else if ( var.GetFloat() == 3  )
-	{
-		ConVarRef m_vmfov( "viewmodel_fov" );
-		m_vmfov.SetValue( 68 );
-
-		ConVarRef m_vmoffsetx( "viewmodel_offset_x" );
-		m_vmoffsetx.SetValue( 2.5f );
-
-		ConVarRef m_vmoffsety( "viewmodel_offset_y" );
-		m_vmoffsety.SetValue( 0 );
-
-		ConVarRef m_vmoffsetz( "viewmodel_offset_z" );
-		m_vmoffsetz.SetValue( -1.5f );
-	}
-	else
-	{
-		Warning( "Valid options: 1 = Desktop, 2 = Couch, 3 = Classic.\n" );
-	}
-
-}
-
-static ConVar viewmodel_presetpos( "viewmodel_presetpos", "1", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE, "1:\"Desktop\", 2:\"Couch\", 3:\"Classic\" ", ViewmodelPresetPos_Callback );

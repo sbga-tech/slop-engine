@@ -12,7 +12,7 @@
 #include "c_te_effect_dispatch.h"
 #include "particles_ez.h"
 #include "decals.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "fx_quad.h"
 #include "engine/ivdebugoverlay.h"
 #include "shareddefs.h"
@@ -535,8 +535,10 @@ void BloodImpactCallback( const CEffectData & data )
 
 DECLARE_CLIENT_EFFECT_BEGIN( BloodImpact, BloodImpactCallback )
 	PRECACHE( PARTICLE_SYSTEM, "blood_impact_red_01" )
+#ifndef TERROR
 	PRECACHE( PARTICLE_SYSTEM, "blood_impact_green_01" )
 	PRECACHE( PARTICLE_SYSTEM, "blood_impact_yellow_01" )
+#endif
 #if defined( HL2_EPISODIC )
 	PRECACHE( PARTICLE_SYSTEM, "blood_impact_antlion_01" )			// FIXME: Move to Base HL2
 	PRECACHE( PARTICLE_SYSTEM, "blood_impact_zombie_01" )			// FIXME: Move to Base HL2
@@ -546,6 +548,7 @@ DECLARE_CLIENT_EFFECT_END()
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
+#ifndef TERROR
 void HunterDamageCallback( const CEffectData &data )
 {
 	CSmartPtr<CSimple3DEmitter> pGlassEmitter = CSimple3DEmitter::Create( "HunterDamage" );
@@ -602,3 +605,4 @@ void HunterDamageCallback( const CEffectData &data )
 }
 
 DECLARE_CLIENT_EFFECT( HunterDamage, HunterDamageCallback );
+#endif

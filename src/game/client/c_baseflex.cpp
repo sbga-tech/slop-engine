@@ -20,6 +20,7 @@
 #include "choreoscene.h"
 #include "choreoactor.h"
 #include "toolframework_client.h"
+#include "c_sceneentity.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -31,6 +32,7 @@ ConVar g_CV_PhonemeFilter("phonemefilter", "0.08", 0, "Time duration of box filt
 ConVar g_CV_FlexRules("flex_rules", "1", 0, "Allow flex animation rules to run." );
 ConVar g_CV_BlinkDuration("blink_duration", "0.2", 0, "How many seconds an eye blink will last." );
 ConVar g_CV_FlexSmooth("flex_smooth", "1", 0, "Applies smoothing/decay curve to flex animation controller changes." );
+ConVar cl_viewtarget_clamp( "cl_viewtarget_clamp", "1" ); // TERROR
 
 #if defined( CBaseFlex )
 #undef CBaseFlex
@@ -133,7 +135,7 @@ C_BaseFlex::C_BaseFlex() :
 #endif
 
 	AddVar( &m_viewtarget, &m_iv_viewtarget, LATCH_ANIMATION_VAR | INTERPOLATE_LINEAR_ONLY );
-	AddVar( m_flexWeight, &m_iv_flexWeight, LATCH_ANIMATION_VAR );
+	//AddVar( m_flexWeight, &m_iv_flexWeight, LATCH_ANIMATION_VAR );
 
 	// Fill in phoneme class lookup
 	SetupMappings( "phonemes" );
@@ -223,6 +225,7 @@ CStudioHdr *C_BaseFlex::OnNewModel()
 	m_iEyeUpdown = LocalFlexController_t(-1);
 	m_iEyeRightleft = LocalFlexController_t(-1);
 	m_iMouthAttachment = 0;
+	m_iEyeAttachment = 0;
 
 	if ( m_flFlexDelayedWeight )
 	{
@@ -243,8 +246,9 @@ CStudioHdr *C_BaseFlex::OnNewModel()
 			memset( m_CachedDelayedFlexWeights.Base(), 0, nFlexDescCount * sizeof(float) );
 		}
 
-		m_iv_flexWeight.SetMaxCount( gpGlobals->curtime, hdr->numflexcontrollers() );
+		m_iv_flexWeight.SetMaxCount( hdr->numflexcontrollers() );
 		m_iMouthAttachment = LookupAttachment( "mouth" );
+		m_iEyeAttachment = LookupAttachment( "eyes" );
 
 		// NOTE: Eye updown/right left controllers are *local*
 		// blink is global
@@ -257,7 +261,7 @@ CStudioHdr *C_BaseFlex::OnNewModel()
 }
 
 
-void C_BaseFlex::StandardBlendingRules( CStudioHdr *hdr, BoneVector pos[], BoneQuaternionAligned q[], float currentTime, int boneMask )
+void C_BaseFlex::StandardBlendingRules( CStudioHdr *hdr, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask )
 {
 	BaseClass::StandardBlendingRules( hdr, pos, q, currentTime, boneMask );
 
@@ -314,6 +318,8 @@ void C_BaseFlex::StandardBlendingRules( CStudioHdr *hdr, BoneVector pos[], BoneQ
 bool C_BaseFlex::GetSoundSpatialization( SpatializationInfo_t& info )
 {
 	bool bret = BaseClass::GetSoundSpatialization( info );
+	
+#ifndef TERROR
 	// Default things it's audible, put it at a better spot?
 	if ( bret )
 	{
@@ -338,6 +344,7 @@ bool C_BaseFlex::GetSoundSpatialization( SpatializationInfo_t& info )
 			}
 		}
 	}
+#endif
 
 	return bret;
 }
@@ -364,7 +371,7 @@ void C_BaseFlex::RunFlexRules( CStudioHdr *hdr, const float *pGlobalFlexWeight, 
 	{
 		nFlexRulesToRun = atoi(pszExpression); // 0 will be returned if not a numeric string
 	}
-*/
+//*/
 
 	hdr->RunFlexRules( pGlobalFlexWeight, dest );
 }
@@ -375,62 +382,6 @@ public:
 
 	CFlexSceneFileManager() : CAutoGameSystem( "CFlexSceneFileManager" )
 	{
-	}
-
-	virtual bool InitRecursive( const char *pFolder )
-	{
-		if ( pFolder == NULL )
-		{
-			pFolder = "expressions";
-
-#if defined( PORTAL2 )
-			if ( IsGameConsole() )
-			{
-				return false;
-			}
-#endif
-		}
-
-		char directory[ MAX_PATH ];
-		Q_snprintf( directory, sizeof( directory ), "%s/*.*", pFolder );
-
-		FileFindHandle_t fh;
-		const char *fn;
-		
-		for (fn = g_pFullFileSystem->FindFirst( directory, &fh ); fn; fn = g_pFullFileSystem->FindNext( fh ) )
-		{
-			if ( !stricmp( fn, ".") || !stricmp( fn, "..") )
-			{
-				continue;
-			}
-
-			if ( g_pFullFileSystem->FindIsDirectory( fh ) )
-			{
-				char folderpath[MAX_PATH];
-				Q_snprintf( folderpath, sizeof( folderpath ), "%s/%s", pFolder, fn );
-
-				InitRecursive( folderpath );
-				continue;
-			}
-
-			const char *pExt = Q_GetFileExtension( fn );
-			if ( pExt && Q_stricmp( pExt, "vfe" ) )
-			{
-				continue;
-			}
-
-			char fullFileName[MAX_PATH];
-			Q_snprintf( fullFileName, sizeof(fullFileName), "%s/%s", pFolder, fn );
-
-			// strip default folder and extension
-			int index = V_strlen( "expressions/" );
-			char vfeName[ MAX_PATH ];
-			V_StripExtension( &fullFileName[index], vfeName, sizeof( vfeName ) );
-			V_FixSlashes( vfeName );
-
-			FindSceneFile( NULL, vfeName, true );
-		}
-		return true;
 	}
 
 	virtual bool Init()
@@ -470,7 +421,7 @@ public:
 			Q_snprintf( fn, sizeof( fn ), "player/%s/phonemes/phonemes_strong", pTFClasses[i] );
 			FindSceneFile( NULL, fn, true );
 
-			if ( !IsGameConsole() )
+			if ( !IsX360() )
 			{
 				Q_snprintf( fn, sizeof( fn ), "player/hwm/%s/phonemes/phonemes", pTFClasses[i] );
 				FindSceneFile( NULL, fn, true );
@@ -482,7 +433,7 @@ public:
 
 			Q_snprintf( fn, sizeof( fn ), "player/%s/emotion/emotion", pTFClasses[i] );
 			FindSceneFile( NULL, fn, true );
-			if ( !IsGameConsole() )
+			if ( !IsX360() )
 			{
 				Q_snprintf( fn, sizeof( fn ), "player/hwm/%s/emotion/emotion", pTFClasses[i] );
 				FindSceneFile( NULL, fn, true );
@@ -490,7 +441,38 @@ public:
 		}
 #endif
 
-		InitRecursive( NULL );
+#if defined( TERROR )
+		char const *pL4DClasses[] = 
+		{
+			"biker",
+			"coach",
+			"gambler",
+			"manager",
+			"mechanic",
+			"namvet",
+			"producer",
+			"teenangst",
+		};
+
+		char const *pL4DClassesShort[] = 
+		{
+			"biker",
+			"coach",
+			"gambler",
+			"manager",
+			"mechanic",
+			"namvet",
+			"producer",
+			"teen", // bah, this one doesn't match!! the directory name convention!!!
+		};
+
+		char fn[ MAX_PATH ];
+		for ( int i = 0; i < ARRAYSIZE( pL4DClasses ); ++i )
+		{
+			Q_snprintf( fn, sizeof( fn ), "survivors/survivor_%s/%s_expressions", pL4DClasses[i], pL4DClassesShort[i] );
+			FindSceneFile( NULL, fn, true );
+		}
+#endif
 		return true;
 	}
 
@@ -517,7 +499,7 @@ public:
 		}
 	}
 
-	const void *FindSceneFile( C_BaseFlex *instance, const char *filename, bool allowBlockingIO )
+	void *FindSceneFile( C_BaseFlex *instance, const char *filename, bool allowBlockingIO )
 	{
 		char szFilename[MAX_PATH];
 		Assert( V_strlen( filename ) < MAX_PATH );
@@ -534,10 +516,11 @@ public:
 		Q_FixSlashes( szFilename );
 
 		// See if it's already loaded
-		for ( int i = 0; i < m_FileList.Count(); i++ )
+		int i;
+		for ( i = 0; i < m_FileList.Count(); i++ )
 		{
 			CFlexSceneFile *file = m_FileList[ i ];
-			if ( file && !V_stricmp( file->filename, szFilename ) )
+			if ( file && !Q_stricmp( file->filename, szFilename ) )
 			{
 				// Make sure translations (local to global flex controller) are set up for this instance
 				EnsureTranslations( instance, ( const flexsettinghdr_t * )file->buffer );
@@ -567,7 +550,7 @@ public:
 		m_FileList.AddToTail( pfile );
 
 		// Swap the entire file
-		if ( IsGameConsole() )
+		if ( IsX360() )
 		{
 			CByteswap swap;
 			swap.ActivateByteSwapping( true );
@@ -630,59 +613,9 @@ CFlexSceneFileManager g_FlexSceneFileManager;
 // Purpose: 
 // Input  : *filename - 
 //-----------------------------------------------------------------------------
-const void *C_BaseFlex::FindSceneFile( const char *filename )
+void *C_BaseFlex::FindSceneFile( const char *filename )
 {
-	// Ask manager to get the globally cached scene instead.
-
-	// hunt up the tree for the filename starting with our model name prepended as the path
-	static char szExtendedPath[MAX_PATH];
-
-	const char *pModelName = NULL;
-	CStudioHdr *pStudioHdr = GetModelPtr();
-	if ( pStudioHdr )
-	{
-		pModelName = pStudioHdr->pszName();
-	}
-	if ( !pModelName )
-	{
-		return g_FlexSceneFileManager.FindSceneFile( this, filename, false );
-	}
-
-	if ( StringHasPrefix( pModelName, "models" ) )
-	{
-		strcpy( szExtendedPath, StringAfterPrefix( pModelName, "models" ) + 1 );
-	}
-	else
-	{
-		strcpy( szExtendedPath, pModelName );
-	}
-	V_StripExtension( szExtendedPath, szExtendedPath, sizeof( szExtendedPath ) );
-	V_FixupPathName( szExtendedPath, sizeof( szExtendedPath ), szExtendedPath );
-
-	const void *pSceneFile = NULL;
-	// FIXME: V_StripLastDir returns "./" path when it strips out the last one.  That don't resolve on FindSceneFile 
-	while ( V_strlen( szExtendedPath ) > 2 )
-	{
-		static char szExtendedName[MAX_PATH];
-
-		V_ComposeFileName( szExtendedPath, filename, szExtendedName, sizeof( szExtendedName ) );
-
-		pSceneFile = g_FlexSceneFileManager.FindSceneFile( this, szExtendedName, false );
-
-		if ( pSceneFile )
-			break;
-
-		if ( !V_StripLastDir( szExtendedPath, sizeof( szExtendedPath ) ) )
-			break;
-	}
-
-	if ( !pSceneFile )
-	{
-		// just ask for it by name
-		pSceneFile = g_FlexSceneFileManager.FindSceneFile( this, filename, false );
-	}
-
-	return pSceneFile;
+	return g_FlexSceneFileManager.FindSceneFile( this, filename, false );
 }
 
 
@@ -694,6 +627,13 @@ Vector C_BaseFlex::SetViewTarget( CStudioHdr *pStudioHdr, const float *pGlobalFl
   	if ( !pStudioHdr )
   		return Vector( 0, 0, 0);
 
+	// TERROR:
+	if ( IsPlayer() && !cl_viewtarget_clamp.GetBool() )
+	{
+		modelrender->SetViewTarget( GetModelPtr(), GetBody(), m_viewtarget );
+		return m_viewtarget;
+	}
+
 	// aim the eyes
 	Vector tmp = m_viewtarget;
 
@@ -704,6 +644,17 @@ Vector C_BaseFlex::SetViewTarget( CStudioHdr *pStudioHdr, const float *pGlobalFl
 		{
 			return Vector( 0, 0, 0);
 		}
+
+		/*
+		{
+			Vector pos;
+			Vector forward;
+			QAngle angles;
+			GetAttachment( m_iEyeAttachment, pos, angles );
+			AngleVectors( angles, &forward );
+			debugoverlay->AddLineOverlay( pos, pos+forward*10, 255, 255, 255, true, -1.0f );
+		}
+		*/
 
 		Vector local;
 		VectorITransform( tmp, attToWorld, local );
@@ -1268,33 +1219,6 @@ bool C_BaseFlex::IsFlexCacheValid() const
 
 
 //-----------------------------------------------------------------------------
-// Purpose: Use the local bone positions to set flex control weights
-//          via boneflexdrivers specified in the model
-//-----------------------------------------------------------------------------
-void C_BaseFlex::BuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[], const matrix3x4_t& cameraTransform, int boneMask, CBoneBitList &boneComputed )
-{
-	const int nBoneFlexDriverCount = pStudioHdr->BoneFlexDriverCount();
-
-	for ( int i = 0; i < nBoneFlexDriverCount; ++i )
-	{
-		const mstudioboneflexdriver_t *pBoneFlexDriver = pStudioHdr->BoneFlexDriver( i );
-		const Vector &position = pos[ pBoneFlexDriver->m_nBoneIndex ];
-
-		const int nControllerCount = pBoneFlexDriver->m_nControlCount;
-		for ( int j = 0; j < nControllerCount; ++j )
-		{
-			const mstudioboneflexdrivercontrol_t *pController = pBoneFlexDriver->pBoneFlexDriverControl( j );
-			Assert( pController->m_nFlexControllerIndex >= 0 && pController->m_nFlexControllerIndex < pStudioHdr->numflexcontrollers() );
-			Assert( pController->m_nBoneComponent >= 0 && pController->m_nBoneComponent <= 2 );
-			SetFlexWeight( static_cast< LocalFlexController_t >( pController->m_nFlexControllerIndex ), RemapValClamped( position[pController->m_nBoneComponent], pController->m_flMin, pController->m_flMax, 0.0f, 1.0f ) );
-		}
-	}
-
-	BaseClass::BuildTransformations( pStudioHdr, pos, q, cameraTransform, boneMask, boneComputed );
-}
-
-
-//-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 void C_BaseFlex::SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights )
@@ -1386,6 +1310,9 @@ void C_BaseFlex::SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightC
 			s_pGlobalFlexWeight[m_iBlink] = clamp( s_pGlobalFlexWeight[m_iBlink] + t, 0.0, 1.0 );
 		}
 	}
+
+	// TERROR: allow ents to override their blink weight
+	s_pGlobalFlexWeight[m_iBlink] = OverrideBlinkWeight( s_pGlobalFlexWeight[m_iBlink] );
 
 	// Drive the mouth from .wav file playback...
 	ProcessVisemes( m_PhonemeClasses, s_pGlobalFlexWeight );
@@ -1539,9 +1466,14 @@ void C_BaseFlex::ClearSceneEvents( CChoreoScene *scene, bool canceled )
 		Assert( info );
 		Assert( info->m_pScene );
 		Assert( info->m_pEvent );
+		Assert( info->m_hSceneEntity.Get() );
 
-		if ( info->m_pScene != scene )
-			continue;
+		// if the scene is still alive and not the one to delete, leave it alone
+		if ( info->m_hSceneEntity.Get() )
+		{
+			if ( info->m_pScene != scene )
+				continue;
+		}
 
 		if ( !ClearSceneEvent( info, false, canceled ))
 		{
@@ -1733,15 +1665,15 @@ bool C_BaseFlex::CheckSceneEventCompletion( CSceneEventInfo *info, float current
 	return true;
 }
 
-void C_BaseFlex::SetFlexWeight( LocalFlexController_t idx, float value )
+void C_BaseFlex::SetFlexWeight( LocalFlexController_t index, float value )
 {
-	if (idx >= 0 && idx < GetNumFlexControllers())
+	if (index >= 0 && index < GetNumFlexControllers())
 	{
 		CStudioHdr *pstudiohdr = GetModelPtr( );
 		if (! pstudiohdr)
 			return;
 
-		mstudioflexcontroller_t *pflexcontroller = pstudiohdr->pFlexcontroller( idx );
+		mstudioflexcontroller_t *pflexcontroller = pstudiohdr->pFlexcontroller( index );
 
 		if (pflexcontroller->max != pflexcontroller->min)
 		{
@@ -1750,26 +1682,30 @@ void C_BaseFlex::SetFlexWeight( LocalFlexController_t idx, float value )
 		}
 
 		Assert( IsFinite( value ) );
-		m_flexWeight[ idx ] = value;
+		if ( !IsFinite( value ) )
+		{
+			value = 0.5f;
+		}
+		m_flexWeight[ index ] = value;
 	}
 }
 
-float C_BaseFlex::GetFlexWeight( LocalFlexController_t idx )
+float C_BaseFlex::GetFlexWeight( LocalFlexController_t index )
 {
-	if (idx >= 0 && idx < GetNumFlexControllers())
+	if (index >= 0 && index < GetNumFlexControllers())
 	{
 		CStudioHdr *pstudiohdr = GetModelPtr( );
 		if (! pstudiohdr)
 			return 0;
 
-		mstudioflexcontroller_t *pflexcontroller = pstudiohdr->pFlexcontroller( idx );
+		mstudioflexcontroller_t *pflexcontroller = pstudiohdr->pFlexcontroller( index );
 
 		if (pflexcontroller->max != pflexcontroller->min)
 		{
-			return m_flexWeight[idx] * (pflexcontroller->max - pflexcontroller->min) + pflexcontroller->min;
+			return m_flexWeight[index] * (pflexcontroller->max - pflexcontroller->min) + pflexcontroller->min;
 		}
 				
-		return m_flexWeight[idx];
+		return m_flexWeight[index];
 	}
 	return 0.0;
 }
@@ -1813,6 +1749,15 @@ void C_BaseFlex::ProcessSceneEvents( bool bFlexEvents, float *pGlobalFlexWeight 
 		CSceneEventInfo *info = &m_SceneEvents[ i ];
 		Assert( info );
 
+		Assert( info->m_hSceneEntity.Get() );
+		if ( info->m_hSceneEntity.Get() == NULL )
+		{
+			// the scene we want to process died without telling us, bail
+			ClearSceneEvents( info->m_pScene, true );
+			RemoveChoreoScene( info->m_pScene );
+			return;
+		}
+
 		// FIXME:  Need a safe handle to m_pEvent in case of memory deletion?
 		CChoreoEvent *event = info->m_pEvent;
 		Assert( event );
@@ -1855,19 +1800,16 @@ bool C_BaseFlex::ProcessFlexSettingSceneEvent( float *pGlobalFlexWeight, CSceneE
 	// Have to find both strings
 	if ( scenefile && name )
 	{
-		if ( info->m_pExpHdr == NULL) 
-		{
-			info->m_pExpHdr = ( const flexsettinghdr_t * )FindSceneFile( scenefile );
-		}
-
-		if ( info->m_pExpHdr )
+		// Find the scene file
+		const flexsettinghdr_t *pExpHdr = ( const flexsettinghdr_t * )g_FlexSceneFileManager.FindSceneFile( this, scenefile, true );
+		if ( pExpHdr )
 		{
 			float scenetime = scene->GetTime();
 			
 			float scale = event->GetIntensity( scenetime );
 			
 			// Add the named expression
-			AddFlexSetting( pGlobalFlexWeight, name, scale, info->m_pExpHdr, !info->m_bStarted );
+			AddFlexSetting( pGlobalFlexWeight, name, scale, pExpHdr, !info->m_bStarted );
 		}
 	}
 
@@ -1938,7 +1880,8 @@ int C_BaseFlex::FlexControllerLocalToGlobal( const flexsettinghdr_t *pSettinghdr
 	FS_LocalToGlobal_t& result = m_LocalToGlobal[ idx ];
 	// Validate lookup
 	Assert( result.m_nCount != 0 && key < result.m_nCount );
-	return result.m_Mapping[ key ];
+	int index = result.m_Mapping[ key ];
+	return index;
 }
 
 //-----------------------------------------------------------------------------
@@ -1979,11 +1922,11 @@ void C_BaseFlex::AddFlexSetting( float *pGlobalFlexWeight, const char *expr, flo
 	{
 		// Translate to local flex controller
 		// this is translating from the settings's local index to the models local index
-		int idx = FlexControllerLocalToGlobal( pSettinghdr, pWeights->key );
+		int index = FlexControllerLocalToGlobal( pSettinghdr, pWeights->key );
 
 		// blend scaled weighting in to total
 		float s = clamp( scale * pWeights->influence, 0.0f, 1.0f );
-		pGlobalFlexWeight[idx] = pGlobalFlexWeight[idx] * (1.0f - s) + pWeights->weight * s;
+		pGlobalFlexWeight[index] = pGlobalFlexWeight[index] * (1.0f - s) + pWeights->weight * s;
 	}
 }
 
@@ -2153,7 +2096,15 @@ void C_BaseFlex::AddFlexAnimation( CSceneEventInfo *info )
 
 void CSceneEventInfo::InitWeight( C_BaseFlex *pActor )
 {
-	m_flWeight = 1.0;
+	// TERROR: when a client-side choreo scene is owned by the actor, slowly blend it in
+	if ( m_bClientSide )
+	{
+		m_flWeight = 0.0;
+	}
+	else
+	{
+		m_flWeight = 1.0f;
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -2162,7 +2113,33 @@ void CSceneEventInfo::InitWeight( C_BaseFlex *pActor )
 
 float CSceneEventInfo::UpdateWeight( C_BaseFlex *pActor )
 {
-	m_flWeight = MIN( m_flWeight + 0.1, 1.0 );
+	// TERROR: when a client-side choreo scene is abandoned by the actor, slowly blend it out
+	if ( m_bClientSide )
+	{
+		if ( pActor->OwnsChoreoScene( m_pScene ) )
+		{
+			m_flWeight = MIN( m_flWeight + 0.05f, 1.0f );
+		}
+		else
+		{
+			m_flWeight = MAX( m_flWeight - 0.05f, 0.0f );
+
+			if ( m_flWeight == 0.0f )
+			{
+				Assert( m_hSceneEntity.Get() );
+				C_SceneEntity *sceneEntity = m_hSceneEntity.Get();
+				if ( sceneEntity )
+				{
+					sceneEntity->StopClientOnlyScene();
+					UTIL_Remove( sceneEntity );
+				}
+			}
+		}
+	}
+	else
+	{
+		m_flWeight = MAX( m_flWeight - 0.05f, 0.0f );
+	}
 	return m_flWeight;
 }
 

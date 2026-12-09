@@ -23,7 +23,7 @@ public:
 	// Assign a value to the handle.
 	const CHudTextureHandle& operator=( const CHudTexture *t )
 	{
-		m_pValue = const_cast<CHudTexture *>(t);
+		m_pValue = (CHudTexture *)t;
 		return *this;
 	}
 

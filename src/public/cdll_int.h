@@ -71,6 +71,7 @@ struct WriteReplayScreenshotParams_t;
 class IMaterialProxy;
 struct InputEvent_t;
 struct SpatializationInfo_t;
+class IClientNetworkable;
 // #if defined( INCLUDE_SCALEFORM_ )
 class IScaleformSlotInitController;
 // #endif
@@ -869,6 +870,13 @@ public:
 	//Interface to control player voice volume.
 	virtual float GetPlayerVoiceVolume(XUID player_id) = 0;
 	virtual void SetPlayerVoiceVolume(XUID player_id, float fVol) = 0;
+
+	// L4D2 methods, appended after the last 2019 slot
+	virtual void SetTimescale( float flTimescale ) = 0;
+	virtual int GetAvailableAsyncThread() = 0;
+	virtual void ManageAddonsForActiveSession( bool bIsVanilla, const char *pMissionName, const char *pGameMode ) = 0;
+	virtual void GetBackgroundMovie( char *pOutBuff, int nOutBuffSize ) = 0;
+	virtual void GetBackgroundMusic( char *pOutBuff, int nOutBuffSize, bool bMono ) = 0;
 };
 
 
@@ -1189,6 +1197,17 @@ public:
 	virtual bool PlayerDeathInfo(IClientEntity* e, float* timeSinceDeath) = 0;
 
 	virtual bool PlayerOnSameTeamAsLocalPlayer(IClientEntity* e) = 0;
+
+	// L4D2 methods, appended after the last 2019 slot
+	virtual bool			UpdateProgressBar( float progress, const char *statusText ) = 0;
+	virtual void			GameInit() = 0;
+	virtual void			GameShutdown() = 0;
+	virtual void			GenerateLumpFileName( const char *bspfilename, char *lumpfilename, int iBufferSize, int iIndex ) = 0;
+	virtual void			GetBugReportInfo( char *buf, int buflen ) = 0;
+	virtual void			DeleteNetworkedEntity( IClientNetworkable *pNet ) = 0;
+	virtual void			OnLevelLoadingStarted( void ) = 0;
+	virtual bool			CheckStrictBindingTokens( char const *szType, char const *szToken ) = 0;
+	virtual void			ReloadClientParticleDefinitions( void ) = 0;
 };
 
 #define CLIENT_DLL_INTERFACE_VERSION		"VClient018"

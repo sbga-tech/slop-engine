@@ -52,23 +52,10 @@ protected:
 	// Used for monitors
 	CTextureReference		m_CameraTexture;
 
-	CTextureReference		m_RenderToRTHelperTexture;
-
 	// Init functions for the common render targets
 	ITexture* CreateWaterReflectionTexture( IMaterialSystem* pMaterialSystem, int iSize = 1024 );
 	ITexture* CreateWaterRefractionTexture( IMaterialSystem* pMaterialSystem, int iSize = 1024 );
 	ITexture* CreateCameraTexture( IMaterialSystem* pMaterialSystem, int iSize = 256 );
-
-	CTextureReference		m_TabletTexture;
-	ITexture* CreateTabletTexture( IMaterialSystem* pMaterialSystem, int iSize = 1024 );
-
-	CTextureReference		m_GrassBurnTexture;
-	ITexture* CreateGrassBurnTexture( IMaterialSystem* pMaterialSystem, int iSize = 512 );
-
-	CTextureReference		m_ZoneProjectionTexture;
-	ITexture* CreateZoneProjectionTexture( IMaterialSystem* pMaterialSystem, int iSize = 512 );
-	CTextureReference		m_ZoneProjectionSpectatorTexture;
-	ITexture* CreateZoneProjectionSpectatorTexture( IMaterialSystem* pMaterialSystem, int iSize = 512 );
 
 };
 

@@ -18,6 +18,7 @@
 #define DOWNLOADABLE_FILE_TABLENAME	"downloadables"
 #define MAX_DOWNLOADABLE_FILES 8192
 
+#ifdef ENABLE_FILE_CONSISTENCY
 enum ConsistencyType
 {
 	CONSISTENCY_NONE,
@@ -38,6 +39,7 @@ struct ModelBoundsUserData
 	Vector mins;
 	Vector maxs;
 };
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Handles collating lists of resources on level load
@@ -59,8 +61,10 @@ public:
 	void OnModelPrecached(const char *relativePathFileName);
 	void OnSoundPrecached(const char *relativePathFileName);
 
+#ifdef ENABLE_FILE_CONSISTENCY
 	void ForceExactFile( const char *relativePathFileName, ConsistencyType consistency );
 	void ForceModelBounds( const char *relativePathFileName, const Vector &mins, const Vector &maxs );
+#endif
 
 private:
 	char m_gameDir[256];

@@ -1,4 +1,4 @@
-//========= Copyright (c) Valve Corporation, All rights reserved. ============//
+//========= Copyright � 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -10,17 +10,13 @@
 #if !defined( NO_ENTITY_PREDICTION )
 
 #include "igamesystem.h"
-#ifndef _PS3
 #ifdef WIN32
-#include <typeinfo.h>
+#include <typeinfo>
 #else
 #include <typeinfo>
 #endif
-#endif
 #include "cdll_int.h"
-#ifndef _PS3
 #include <memory.h>
-#endif
 #include <stdarg.h>
 #include "tier0/dbg.h"
 #include "tier1/strtools.h"
@@ -431,9 +427,9 @@ inline CPredictionCopy::difftype_t CPredictionCopy::CompareField( const typedesc
 		{
 			Vector delta = outvalue[ i ] - invalue[ i ];
 
-			if ( fabs( delta.x ) <= tolerance &&
-				fabs( delta.y ) <= tolerance &&
-				fabs( delta.z ) <= tolerance )
+			if ( delta.x <= tolerance &&
+				delta.y <= tolerance &&
+				delta.z <= tolerance )
 			{
 				retval = WITHINTOLERANCE;
 				continue;
@@ -475,10 +471,10 @@ inline CPredictionCopy::difftype_t CPredictionCopy::CompareField( const typedesc
 				delta[i] = outvalue[i][j] - invalue[i][j];
 			}
 
-			if ( fabs( delta.x ) <= tolerance &&
-				fabs( delta.y ) <= tolerance &&
-				fabs( delta.z ) <= tolerance &&
-				fabs( delta.w ) <= tolerance )
+			if ( delta.x <= tolerance &&
+				delta.y <= tolerance &&
+				delta.z <= tolerance &&
+				delta.w <= tolerance )
 			{
 				retval = WITHINTOLERANCE;
 				continue;
@@ -845,7 +841,7 @@ void CPredictionCopy::DescribeFields( const CUtlVector< const datamap_t * > &vec
 
 	for ( i = 0; i < fieldCount; ++i, pField++ )
 	{
-#ifdef _GAMECONSOLE
+#if _X360
 		if ( !(i & 0xF) )
 		{
 			PREFETCH360(pField, 128);
@@ -865,7 +861,7 @@ void CPredictionCopy::DescribeFields( const CUtlVector< const datamap_t * > &vec
 		pInputData = (m_pSrc + fieldOffsetSrc );
 
 		const datamap_t *sourceGroup = pCurrentMap;
-		if ( pField->flatGroup < vecGroups.Count() )
+		if ( pField->flatGroup >= 0 && pField->flatGroup < vecGroups.Count() )
 		{
 			sourceGroup = vecGroups[ pField->flatGroup ];
 		}
@@ -1010,14 +1006,7 @@ static void BuildFlattenedChains_R(
 		if ( pField->fieldType != FIELD_EMBEDDED )
 		{
 			if ( pField->flags & FTYPEDESC_PRIVATE )
-			{
-				if ( pField->flags & FTYPEDESC_OVERRIDE )
-				{
-					// Find previous field targeting same offset
-					RemoveFieldsByName( pField->fieldName, build );
-				}
 				continue;
-			}
 
 			// For PC_NON_NETWORKED_ONLYs skip any fields that are present in the network send tables
 			if ( nPredictionCopyType == PC_NON_NETWORKED_ONLY && ( pField->flags & FTYPEDESC_INSENDTABLE ) )
@@ -1111,8 +1100,6 @@ static int BuildPackedFlattenedOffsets( int nStartOffset, flattenedoffsets_t &fl
 		case FIELD_INTEGER:
 		case FIELD_EHANDLE:
 		case FIELD_COLOR32:
-		case FIELD_VMATRIX:
-		case FIELD_VECTOR4D:
 			{
 				current_position = ALIGN_VALUE( current_position, 4 );
 				field->flatOffset[ TD_OFFSET_PACKED ] = current_position;
@@ -1197,7 +1184,7 @@ static void BuildDataRuns( datamap_t *dmap )
 				run.m_nStartOffset[ TD_OFFSET_PACKED ] = flat.m_Flattened[ nRunStartField ].flatOffset[ TD_OFFSET_PACKED ];
 				run.m_nLength = nLastFieldEndOffset - nCurrentRunStartOffset;
 
-#ifdef _GAMECONSOLE 
+#ifdef _X360 
 				if ( vecRuns.Count() > 0 )
 				{
 					for ( int td = 0; td < TD_OFFSET_COUNT; ++td )
@@ -1225,7 +1212,7 @@ static void BuildDataRuns( datamap_t *dmap )
 			run.m_nStartOffset[ TD_OFFSET_PACKED ] = flat.m_Flattened[ nRunStartField ].flatOffset[ TD_OFFSET_PACKED ];
 			run.m_nLength = nLastFieldEndOffset - nCurrentRunStartOffset;
 
-#ifdef _GAMECONSOLE 
+#ifdef _X360 
 			if ( vecRuns.Count() > 0 )
 			{
 				for ( int td = 0; td < TD_OFFSET_COUNT; ++td )
@@ -1306,25 +1293,22 @@ const tokenset_t< int > s_PredPackType[] =
 
 static void DescribeRuns( const datamap_t *dmap, int nPredictionCopyType, int packType )
 {
-	const flattenedoffsets_t *flat;
-	const datarun_t *run;
 	const datacopyruns_t &runs = dmap->m_pOptimizedDataMap->m_Info[ nPredictionCopyType ].m_CopyRuns;
-	flat = &dmap->m_pOptimizedDataMap->m_Info[ nPredictionCopyType ].m_Flat;
+	const flattenedoffsets_t &flat = dmap->m_pOptimizedDataMap->m_Info[ nPredictionCopyType ].m_Flat;
 	Msg( "   Runs for copy type: %s, packing: %s\n", s_PredCopyType->GetNameByToken( nPredictionCopyType ), s_PredPackType->GetNameByToken( packType ) );
 	for ( int i = 0; i < runs.m_vecRuns.Count(); ++i )
 	{
-		run = &runs.m_vecRuns[ i ];
+		const datarun_t *run = &runs.m_vecRuns[ i ];
 		Msg( "     %5d:  %5d -> %5d (%5d bytes): %s to %s\n",
 			i, run->m_nStartOffset[ packType ], run->m_nStartOffset[ packType ] + run->m_nLength, run->m_nLength,
-			flat->m_Flattened[ run->m_nStartFlatField ].fieldName,
-			flat->m_Flattened[ run->m_nEndFlatField ].fieldName );
+			flat.m_Flattened[ run->m_nStartFlatField ].fieldName,
+			flat.m_Flattened[ run->m_nEndFlatField ].fieldName );
 	}
 }
 
 static void DescribeFlattenedList( const datamap_t *dmap, int nPredictionCopyType, int packType )
 {
-	char const *prefix;
-	prefix = dmap->dataClassName;
+	char const *prefix = dmap->dataClassName;
 
 	Msg( "->Sorted %s for copy type: %s, packing: %s\n", prefix, s_PredCopyType->GetNameByToken( nPredictionCopyType ), s_PredPackType->GetNameByToken( packType ) );
 	// Now dump the flattened list
@@ -1376,8 +1360,10 @@ static void DescribeFlattenedList( const datamap_t *dmap, int nPredictionCopyTyp
 
 	if ( nRuns > 0 )
 	{
+		float flAvgBytesPerRun = (float)nBytesInRuns/(float)nRuns;
+
 		Msg( "%d runs, %d bytes in runs, %f avg bytes per run\n",
-			nRuns, nBytesInRuns, nBytesInRuns/(float)nRuns );
+			nRuns, nBytesInRuns, flAvgBytesPerRun );
 	}
 	Msg( "->\n" );
 
@@ -1408,7 +1394,7 @@ void CPredictionCopy::CopyFlatFieldsUsingRuns( const datamap_t *pCurrentMap, int
 		pOutputData = pDest + fieldOffsetDest;
 		pInputData = pSrc + fieldOffsetSrc;
 
-#ifdef _GAMECONSOLE
+#ifdef _X360
 		PREFETCH360( pDest + run->m_nPrefetchOffset[ m_nDestOffsetIndex ], 0 );
 		PREFETCH360( pSrc + run->m_nPrefetchOffset[ m_nSrcOffsetIndex ], 0 );
 #endif
@@ -1478,7 +1464,7 @@ void CPredictionCopy::ErrorCheckFlatFields_NoSpew( const datamap_t *pCurrentMap,
 		if ( flags & FTYPEDESC_NOERRORCHECK )
 			continue;
 
-#ifdef _GAMECONSOLE
+#if _X360
 		if ( !(i & 0xF) )
 		{
 			PREFETCH360(pField, 128);
@@ -1530,7 +1516,7 @@ void CPredictionCopy::ErrorCheckFlatFields_Spew( const datamap_t *pCurrentMap, i
 		if ( flags & FTYPEDESC_NOERRORCHECK )
 			continue;
 
-#ifdef _GAMECONSOLE
+#if _X360
 		if ( !(i & 0xF) )
 		{
 			PREFETCH360(pField, 128);

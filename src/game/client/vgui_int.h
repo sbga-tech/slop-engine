@@ -40,8 +40,6 @@ int VGUI_FindSlotForRootPanel( vgui::Panel *pRoot );
 void VGui_GetTrueScreenSize( int &w, int &h );
 void VGui_OnScreenSizeChanged();
 bool VGui_IsSplitScreen();
-bool VGui_IsSplitScreenPIP();
-bool IsWidescreen( void );
 
 void VGui_OnSplitScreenStateChanged();
 

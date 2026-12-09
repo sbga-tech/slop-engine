@@ -22,10 +22,10 @@ public:
 	C_PhysPropClientside();
 	virtual ~C_PhysPropClientside();
 
-			bool			Initialize();
+			bool			Initialize( CCallQueue *pPreSimulationQueue = NULL );
 			void			Spawn();
 			int				ParsePropData( void );
-	virtual bool			IsDormant( void ) { return false; } // we could add a PVS check here
+	virtual bool			IsDormant( void ) const { return false; } // we could add a PVS check here
 	virtual void			ClientThink( void );
 	virtual CollideType_t	GetCollideType( void ) { return ENTITY_SHOULD_RESPOND; }
 	virtual void			StartTouch( C_BaseEntity *pOther );
@@ -35,7 +35,11 @@ public:
 	virtual int				GetMultiplayerPhysicsMode() { return m_iPhysicsMode; }
 	virtual float			GetMass();
 	virtual bool			IsAsleep();
-	
+	virtual unsigned int PhysicsSolidMaskForEntity( void ) const
+	{
+		return BaseClass::PhysicsSolidMaskForEntity() | CONTENTS_IGNORE_GHOSTS;
+	}
+
 	virtual bool			KeyValue( const char *szKeyName, const char *szValue );
 
 	virtual	void			OnTakeDamage( int iDamage ); // very simple version
@@ -61,6 +65,12 @@ public:
 	void			SetExplosiveDamage( float flDamage ) { m_explodeDamage = flDamage; }
 	float			GetExplosiveRadius( void ) { return m_explodeRadius; }
 	float			GetExplosiveDamage( void ) { return m_explodeDamage; }
+	void			SetExplosionType( explosion_t type ) {}					// TERROR
+	explosion_t		GetExplosionType( void ) { return EXPLOSION_DEFAULT; }	// TERROR
+	void			SetExplosionDelay( float delay ) {}
+	float			GetExplosionDelay( void ) { return 0.0f; }
+	void			SetExplosionBuildupSound( string_t sound ) {}
+	string_t		GetExplosionBuildupSound( void ) { return NULL_STRING; }
 	void			SetPhysicsDamageTable( string_t iszTableName ) { m_iszPhysicsDamageTableName = iszTableName; }
 	string_t		GetPhysicsDamageTable( void ) { return m_iszPhysicsDamageTableName; }
 	void			SetBreakableModel( string_t iszModel ) { m_iszBreakableModel = iszModel; }
@@ -81,7 +91,7 @@ public:
 	int				GetPhysicsMode() { return m_iPhysicsMode; }
 	void			SetMultiplayerBreakMode( mp_break_t mode ) {}
 	mp_break_t		GetMultiplayerBreakMode( void ) const { return MULTIPLAYER_BREAK_DEFAULT; }
-
+	int				GetMinHealthDamage( void ) { return -1; }	// FIXME: This needs to come down properly from the server!
 
 // static management fucntions:
 	static void RecreateAll(); // recreate all clientside props in map

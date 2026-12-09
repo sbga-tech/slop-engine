@@ -1,4 +1,4 @@
-//========= Copyright 1996-2005, Valve Corporation, All rights reserved. ============//
+//========= Copyright © 1996-2005, Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
 //
@@ -12,13 +12,13 @@
 #endif
 
 #include "hudelement.h"
-#include <vgui_controls/Panel.h>
+#include <vgui_controls/panel.h>
 #include "vgui_basepanel.h"
-#include "vgui_controls/Frame.h"
-#include <vgui_controls/TextEntry.h>
-#include <vgui_controls/RichText.h>
-#include <vgui_controls/Button.h>
-#include <vgui_controls/CheckButton.h>
+#include "vgui_controls/frame.h"
+#include <vgui_controls/textentry.h>
+#include <vgui_controls/richtext.h>
+#include <vgui_controls/button.h>
+#include <vgui_controls/checkbutton.h>
 
 class CBaseHudChatInputLine;
 class CBaseHudChatEntry;
@@ -50,40 +50,26 @@ extern ConVar cl_showtextmsg;
 
 enum ChatFilters
 {
-	CHAT_FILTER_NONE		= 0,
-	CHAT_FILTER_JOINLEAVE	= 0x000001,
-	CHAT_FILTER_NAMECHANGE	= 0x000002,
-	CHAT_FILTER_PUBLICCHAT	= 0x000004,
-	CHAT_FILTER_SERVERMSG	= 0x000008,
-	CHAT_FILTER_TEAMCHANGE	= 0x000010,
-	CHAT_FILTER_ACHIEVEMENT	= 0x000020,
+	CHAT_FILTER_NONE = 0,
+	CHAT_FILTER_JOINLEAVE = 1,
+	CHAT_FILTER_NAMECHANGE = 2,
+	CHAT_FILTER_PUBLICCHAT = 4,
+	CHAT_FILTER_SERVERMSG = 8,
+	CHAT_FILTER_TEAMCHANGE = 16
 };
 
 
 //-----------------------------------------------------------------------------
 enum TextColor
 {
-	COLOR_NORMAL =			1,
-	COLOR_USEOLDCOLORS =	2,
-	COLOR_PLAYERNAME =		3,
-	COLOR_LOCATION =		4,
-	COLOR_ACHIEVEMENT =		5,
-	COLOR_AWARD =			6,
-	COLOR_PENALTY =			7,
-	COLOR_SILVER =			8,
-	COLOR_GOLD =			9,
-
-	COLOR_RARITY_FIRST =	10,
-	COLOR_COMMON =			COLOR_RARITY_FIRST,
-	COLOR_UNCOMMON =		11,
-	COLOR_RARE =			12,
-	COLOR_MYTHICAL =		13,
-	COLOR_LEGENDARY =		14,
-	COLOR_ANCIENT =			15,
-	COLOR_IMMORTAL =		16,
-
-	COLOR_RARITY_LAST =		COLOR_IMMORTAL,
-
+	COLOR_NORMAL = 1,
+	COLOR_USEOLDCOLORS = 2,
+	COLOR_PLAYERNAME = 3,
+	COLOR_LOCATION = 4,
+	COLOR_ACHIEVEMENT = 5,
+	// TERROR-SPECIFIC:
+	COLOR_SURVIVOR = 6,
+	COLOR_ZOMBIE = 7,
 	COLOR_MAX
 };
 
@@ -100,23 +86,9 @@ void StripEndNewlineFromString( wchar_t *str );
 
 char* ConvertCRtoNL( char *str );
 wchar_t* ConvertCRtoNL( wchar_t *str );
-wchar_t* ReadLocalizedString( const char *szString, OUT_Z_BYTECAP(outSizeInBytes) wchar_t *pOut, int outSizeInBytes, bool bStripNewline, char *originalString = NULL, int originalSize = 0 );
-wchar_t* ReadChatTextString( const char *szString, OUT_Z_BYTECAP(outSizeInBytes) wchar_t *pOut, int outSizeInBytes, bool stripBugData = false );
+wchar_t* ReadLocalizedString( bf_read &msg, wchar_t *pOut, int outSize, bool bStripNewline, char *originalString = NULL, int originalSize = 0 );
+wchar_t* ReadChatTextString( bf_read &msg, wchar_t *pOut, int outSize, bool stripBugData = false );
 char* RemoveColorMarkup( char *str );
-
-// This function was moved to hud_basechat from sfhudvoicestatus.cpp so it can be called from Panorama 
-uint64 Helper_GlobalChat_UMID();
-
-//--------------------------------------------------------------------------------------------------------
-/**
- * Simple utility function to allocate memory and duplicate a wide string
- */
-inline wchar_t *CloneWString( const wchar_t *str )
-{
-	wchar_t *cloneStr = new wchar_t [ wcslen(str)+1 ];
-	wcscpy( cloneStr, str );
-	return cloneStr;
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: An output/display line of the chat interface
@@ -188,7 +160,6 @@ public:
 	CHudChatHistory( vgui::Panel *pParent, const char *panelName );
 
 	virtual void	ApplySchemeSettings(vgui::IScheme *pScheme);
-	virtual void	ApplySettings( KeyValues *inResourceData );
 	virtual void Paint();
 };
 
@@ -234,7 +205,7 @@ public:
 		MAX_CHARS_PER_LINE = 128
 	};
 
-	explicit CBaseHudChat( const char *pElementName );
+	CBaseHudChat( const char *pElementName );
 	~CBaseHudChat();
 
 	static CBaseHudChat *GetHudChat( void );
@@ -249,12 +220,11 @@ public:
 
 	void			MsgFunc_TextMsg(const char *pszName, int iSize, void *pbuf);
 	
-	virtual void	Printf( int iFilter, PRINTF_FORMAT_STRING const char *fmt, ... );
-	virtual void	ChatPrintf( int iPlayerIndex, int iFilter, PRINTF_FORMAT_STRING const char *fmt, ... ) FMTFUNCTION( 4, 5 );
-	virtual void	ChatPrintfW( int iPlayerIndex, int iFilter, const wchar_t *wszNotice );
+	virtual void	Printf( int iFilter, const char *fmt, ... );
+	virtual void	ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, ... );
 	
-	virtual void	StartMessageMode( int iMessageModeType );
-	virtual void	StopMessageMode( bool bFade = true );
+	void			StartMessageMode( int iMessageModeType );
+	void			StopMessageMode( bool bFade = true );
 	void			Send( void );
 
 	virtual void	ApplySchemeSettings(vgui::IScheme *pScheme);
@@ -271,15 +241,18 @@ public:
 	// IGameEventListener interface:
 	virtual void FireGameEvent( IGameEvent *event);
 
+	// TERROR:
+	int				GetMessageMode( void ) const { return m_nMessageMode; }
+
 	CHudChatHistory			*GetChatHistory();
 
 	void					FadeChatHistory();
 	float					m_flHistoryFadeTime;
 	float					m_flHistoryIdleTime;
 
-	virtual bool			MsgFunc_SayText( const CCSUsrMsg_SayText &msg );
-	virtual bool			MsgFunc_SayText2( const CCSUsrMsg_SayText2 &msg );
-	virtual bool			MsgFunc_TextMsg( const CCSUsrMsg_TextMsg &msg );
+	virtual void			MsgFunc_SayText( bf_read &msg );
+	virtual void			MsgFunc_SayText2( bf_read &msg );
+	virtual void			MsgFunc_TextMsg( bf_read &msg );
 	virtual void			MsgFunc_VoiceSubtitle( bf_read &msg );
 
 	
@@ -288,8 +261,6 @@ public:
 
 	virtual int				GetFilterFlags( void ) { return m_iFilterFlags; }
 	void					SetFilterFlag( int iFilter );
-
-	virtual void		SetChatPrompt( int iMessageModeType );
 
 	//-----------------------------------------------------------------------------
 	virtual Color	GetDefaultTextColor( void );
@@ -392,9 +363,10 @@ public:
 	CBaseHudChatInputLine( CBaseHudChat *parent, char const *panelName );
 
 	void			SetPrompt( const wchar_t *prompt );
+	void			SetPrompt( const char *prompt );	// TERROR
 	void			ClearEntry( void );
 	void			SetEntry( const wchar_t *entry );
-	void			GetMessageText( OUT_Z_BYTECAP(buffersizebytes) wchar_t *buffer, int buffersizebytes );
+	void			GetMessageText( wchar_t *buffer, int buffersizebytes );
 
 	virtual void	PerformLayout();
 	virtual void	ApplySchemeSettings(vgui::IScheme *pScheme);

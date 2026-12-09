@@ -16,6 +16,6 @@
 # libraries the tree builds itself that src/.gitignore misses, and VPC/MSBuild intermediates
 /src/lib/public/x64/libz.lib
 /src/lib/win64/
-*.lib.recipe
+*.recipe
 /src/materialsystem/stdshaders_dx12/generated/
 *.vcxproj.FileListAbsolute.txt

@@ -15,6 +15,7 @@ class CViewSetup;
 class C_BaseEntity;
 class C_BasePlayer;
 class CUserCmd;
+class C_ColorCorrection;
 
 namespace vgui
 {
@@ -48,6 +49,8 @@ public:
 
 	// One time call when dll is shutting down
 	virtual void	Shutdown()=0;
+	virtual void	GameInit() = 0;
+	virtual void	GameShutdown() = 0;
 
 	// Called when switching from one IClientMode to another.
 	// This can re-layout the view and such.
@@ -64,9 +67,6 @@ public:
 
 	// Gets at the viewport, if there is one...
 	virtual vgui::Panel *GetViewport() = 0;
-
-	// Gets a panel hierarchically below the viewport by name like so "ASWHudInventoryMode/SuitAbilityPanel/ItemPanel1"...
-	virtual vgui::Panel *GetPanelFromViewport( const char *pchNamePath ) = 0;
 
 	// Gets at the viewports vgui panel animation controller, if there is one...
 	virtual vgui::AnimationController *GetViewportAnimationController() = 0;
@@ -87,9 +87,11 @@ public:
 	virtual void	OverrideView( CViewSetup *pSetup ) = 0;
 	virtual void	OverrideAudioState( AudioState_t *pAudioState ) = 0;
 	virtual int		KeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding ) = 0;
+	virtual int		GetSlotForKeyInput() = 0; // Return the slot associated with a key input currently being processed
 	virtual void	StartMessageMode( int iMessageModeType ) = 0;
 	virtual vgui::Panel *GetMessagePanel() = 0;
 	virtual void	OverrideMouseInput( float *x, float *y ) = 0;
+	virtual void	OverrideJoystickInput( float *pitch, float *yaw ) = 0;
 	virtual bool	CreateMove( float flInputSampleTime, CUserCmd *cmd ) = 0;
 
 	virtual void	LevelInit( const char *newmap ) = 0;
@@ -109,6 +111,8 @@ public:
 	virtual void	PostRender( void ) = 0;
 
 	virtual void	PostRenderVGui() = 0;
+	virtual void	PreRenderViewModels( const CViewSetup *pSetup ) = 0;
+	virtual void	DoPostScreenSpaceEffects( const CViewSetup *pSetup ) = 0;
 
 	virtual void	ActivateInGameVGuiContext( vgui::Panel *pPanel ) = 0;
 	virtual void	DeactivateInGameVGuiContext() = 0;
@@ -116,21 +120,13 @@ public:
 
 	virtual bool	CanRecordDemo( char *errorMsg, int length ) const = 0;
 
-	virtual wchar_t*	GetServerName( void ) = 0;
-	virtual void		SetServerName( wchar_t *name ) = 0;
-	virtual wchar_t*	GetMapName( void ) = 0;
-	virtual void		SetMapName( wchar_t *name ) = 0;
-
 	virtual void	OnColorCorrectionWeightsReset( void ) = 0;
+	virtual void	OnRemoveColorCorrectionEntity( C_ColorCorrection *pEntity ) = 0;
 	virtual float	GetColorCorrectionScale( void ) const = 0;
 
+	virtual void	OnResetHUD( void ) = 0;
+
 	virtual int		HudElementKeyInput( int down, ButtonCode_t keynum, const char *pszCurrentBinding ) = 0;
-
-	virtual void	DoPostScreenSpaceEffects( const CViewSetup *pSetup ) = 0;
-
-	virtual void	UpdateCameraManUIState( int iType, int nOptionalParam, uint64 xuid ) = 0;
-	virtual void	ScoreboardOff( void ) = 0;
-	virtual void	GraphPageChanged( void ) = 0;
 
 // Updates.
 public:
@@ -140,6 +136,9 @@ public:
 
 	virtual void	SetBlurFade( float scale ) = 0;
 	virtual float	GetBlurFade( void ) = 0;
+	virtual void	ClearBlurFade( void ) = 0;
+
+	virtual void	OnLevelLoadingStarted( void ) = 0;
 };	
 
 extern IClientMode *GetClientMode();

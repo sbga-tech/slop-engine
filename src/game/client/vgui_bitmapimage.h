@@ -11,7 +11,7 @@
 #pragma once
 #endif
 
-#include <vgui_controls/Image.h>
+#include <vgui_controls/image.h>
 
 namespace vgui
 {
@@ -28,7 +28,6 @@ class BitmapImage : public vgui::Image
 public:
 	BitmapImage();
 	BitmapImage( vgui::VPANEL pPanelSize, const char *pFileName );
-	virtual ~BitmapImage( void );
 	bool Init( vgui::VPANEL pParent, const char *pFileName );
 	bool Init( vgui::VPANEL pParent, KeyValues* pInitData );
 

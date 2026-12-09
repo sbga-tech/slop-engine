@@ -45,6 +45,7 @@ CClientEntityList::CClientEntityList( void ) :
 {
 	m_iMaxUsedServerIndex = -1;
 	m_iMaxServerEnts = 0;
+	m_nQueueDeletes = 0;
 	Release();
 
 }
@@ -67,22 +68,14 @@ void CClientEntityList::Release( void )
 	while( iter != InvalidHandle() )
 	{
 		// Try to call release on anything we can.
-		IClientNetworkable *pNet = GetClientNetworkableFromHandle( iter );
-		if ( pNet )
+		C_BaseEntity *pEnt = GetBaseEntityFromHandle( iter );
+		Assert( pEnt );
+		if ( pEnt )
 		{
-			pNet->Release();
+			pEnt->Release();
 		}
-		else
-		{
-			// Try to call release on anything we can.
-			IClientThinkable *pThinkable = GetClientThinkableFromHandle( iter );
-			if ( pThinkable )
-			{
-				pThinkable->Release();
-			}
-		}
-		RemoveEntity( iter );
 
+		RemoveEntity( iter );
 		iter = FirstHandle();
 	}
 
@@ -147,7 +140,7 @@ int CClientEntityList::GetMaxEntities( void )
 //-----------------------------------------------------------------------------
 int CClientEntityList::HandleToEntIndex( ClientEntityHandle_t handle )
 {
-	if ( handle == INVALID_EHANDLE )
+	if ( handle == ClientEntityHandle_t( INVALID_EHANDLE ) )
 		return -1;
 	C_BaseEntity *pEnt = GetBaseEntityFromHandle( handle );
 	return pEnt ? pEnt->entindex() : -1; 
@@ -463,6 +456,57 @@ C_BaseEntity* CClientEntityList::NextBaseEntity( C_BaseEntity *pEnt ) const
 	return NULL; 
 }
 
+void CClientEntityList::QueueDeletes( bool bQueue )
+{
+	if( bQueue )
+	{
+		m_nQueueDeletes++;
+	}
+	else
+	{
+		Assert( m_nQueueDeletes > 0 );
+		m_nQueueDeletes--;
+		if( !m_nQueueDeletes )
+		{
+			CleanUpDeleteList();
+		}
+	}
+}
+
+void CClientEntityList::DeleteEntity( C_BaseEntity *pEntity )
+{
+	// Sanity check!
+	// Check to see if the entity is already being removed!
+	if ( !pEntity || pEntity->IsMarkedForDeletion() )
+		return;
+
+	if ( m_nQueueDeletes )
+	{
+		m_deleteList.AddToTail( pEntity );
+		pEntity->SetRemovalFlag( true );
+	}
+	else
+	{
+		pEntity->Release();
+	}
+}
+
+void CClientEntityList::CleanUpDeleteList()
+{
+	Assert( !m_nQueueDeletes );
+	int nThinkCount = m_deleteList.Count();
+	for ( int iThink = 0; iThink < nThinkCount; ++iThink )
+	{
+		C_BaseEntity *pEntity = m_deleteList[iThink];
+		if ( pEntity )
+		{
+			pEntity->SetRemovalFlag( false );
+		}
+		pEntity->Release();
+	}
+
+	m_deleteList.RemoveAll();
+}
 
 
 // -------------------------------------------------------------------------------------------------- //

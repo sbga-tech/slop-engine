@@ -590,10 +590,12 @@ void CL4DFrame::LoadControlSettings( const char *dialogResourceName, const char 
 		}
 		if ( bSuccess )
 		{
+#if defined( _X360 )
 			if ( IsX360() )
 			{
 				rDat->ProcessResolutionKeys( surface()->GetResolutionKey() );
 			}
+#endif
 
 			if ( pConditions && pConditions->GetFirstSubKey() )
 			{
@@ -777,13 +779,13 @@ bool CL4DFrame::CheckAndDisplayErrorIfNotLoggedIn()
 #ifndef _X360
 #ifndef SWDS
 	// if we have Steam interfaces and user is logged on, everything is OK
-	if ( steamapicontext && steamapicontext->SteamUser() && steamapicontext->SteamMatchmaking() )
+	if ( SteamUser() && SteamMatchmaking() )
 	{
 		/*
 		// Try starting to log on
-		if ( !steamapicontext->SteamUser()->BLoggedOn() )
+		if ( !SteamUser()->BLoggedOn() )
 		{
-		steamapicontext->SteamUser()->LogOn();
+		SteamUser()->LogOn();
 		}
 		*/
 

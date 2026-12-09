@@ -11,7 +11,7 @@
 #include "dlight.h"
 #include "tempentity.h"
 #include "iefx.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "engine/ivdebugoverlay.h"
 #include "c_te_effect_dispatch.h"
 #include "fx.h"
@@ -25,17 +25,18 @@
 #define	__EXPLOSION_DEBUG	0
 
 PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheEffectExplosion )
-#ifndef DOTA_DLL
-	PRECACHE( MATERIAL, "effects/fire_cloud1" )
-	PRECACHE( MATERIAL, "effects/fire_cloud2" )
-	PRECACHE( MATERIAL, "effects/fire_embers1" )
-	PRECACHE( MATERIAL, "effects/fire_embers2" )
-	PRECACHE( MATERIAL, "effects/fire_embers3" )
-	PRECACHE( MATERIAL, "effects/splash3" )
-	PRECACHE( MATERIAL, "effects/splashwake1" )
-	PRECACHE( MATERIAL, "particle/particle_smokegrenade" )
-	PRECACHE( MATERIAL, "particle/particle_smokegrenade1" )
+#ifndef TERROR
+PRECACHE( MATERIAL, "effects/fire_cloud1" )
+PRECACHE( MATERIAL, "effects/fire_cloud2" )
+PRECACHE( MATERIAL, "effects/fire_embers1" )
+PRECACHE( MATERIAL, "effects/fire_embers2" )
+PRECACHE( MATERIAL, "effects/fire_embers3" )
+PRECACHE( MATERIAL, "effects/splash3" )
+PRECACHE( MATERIAL, "effects/splashwake1" )
+PRECACHE( MATERIAL, "particle/particle_smoker" )
 #endif
+PRECACHE( MATERIAL, "particle/particle_smokegrenade" )
+PRECACHE( MATERIAL, "particle/particle_smokegrenade1" )
 PRECACHE_REGISTER_END()
 
 //
@@ -176,22 +177,14 @@ void C_BaseExplosionEffect::Create( const Vector &position, float force, float s
 	m_fFlags	= flags;
 
 	//if explosion is an ice explosion skip all the other stuff and draw a particle system
-	if ( m_fFlags & TE_EXPLFLAG_ICE )
+	/*if ( m_fFlags & TE_EXPLFLAG_ICE )
 	{
 		QAngle	vecAngles;
 		//DispatchParticleEffect( "freeze_explosion", m_vecOrigin , vecAngles );
 		PlaySound();
 		return;
-	}
+	}*/
 
-	if ( m_fFlags & TE_EXPLFLAG_SCALEPARTICLES )
-	{
-		m_flScale = scale;
-	}
-	else
-	{
-		m_flScale = 1.0f;
-	}
 
 	//Find the force of the explosion
 	GetForceDirection( m_vecOrigin, force, &m_vecDirection, &m_flForce );
@@ -222,8 +215,8 @@ void C_BaseExplosionEffect::CreateCore( void )
 	if ( m_fFlags & TE_EXPLFLAG_NOFIREBALL )
 		return;
 
-	if ( m_fFlags & TE_EXPLFLAG_ICE )
-		return;
+	/*if ( m_fFlags & TE_EXPLFLAG_ICE )
+		return;*/
 	
 	Vector	offset;
 	int		i;
@@ -307,7 +300,6 @@ void C_BaseExplosionEffect::CreateCore( void )
 				ScaleForceByDeviation( pParticle->m_vecVelocity, m_vecDirection, spread, &fForce );
 
 				pParticle->m_vecVelocity *= fForce;
-				pParticle->m_vecVelocity *= m_flScale;
 				
 				#if __EXPLOSION_DEBUG
 				debugoverlay->AddLineOverlay( m_vecOrigin, m_vecOrigin + pParticle->m_vecVelocity, 255, 0, 0, false, 3 );
@@ -318,7 +310,7 @@ void C_BaseExplosionEffect::CreateCore( void )
 				pParticle->m_uchColor[1] = ( worldLight[1] * nColor );
 				pParticle->m_uchColor[2] = ( worldLight[2] * nColor );
 				
-				pParticle->m_uchStartSize	= 72 * m_flScale;
+				pParticle->m_uchStartSize	= 72;
 				pParticle->m_uchEndSize		= pParticle->m_uchStartSize * 2;
 				
 				pParticle->m_uchStartAlpha	= 255;
@@ -337,7 +329,6 @@ void C_BaseExplosionEffect::CreateCore( void )
 		for ( i = 0; i < 8; i++ )
 		{
 			offset.Random( -16.0f, 16.0f );
-			offset *= m_flScale;
 			offset += m_vecOrigin;
 
 			pParticle = (SimpleParticle *) pSimple->AddParticle( sizeof( SimpleParticle ), m_Material_Smoke, offset );
@@ -363,7 +354,6 @@ void C_BaseExplosionEffect::CreateCore( void )
 				ScaleForceByDeviation( pParticle->m_vecVelocity, m_vecDirection, spread, &fForce );
 
 				pParticle->m_vecVelocity *= fForce;
-				pParticle->m_vecVelocity *= m_flScale;
 				
 				#if __EXPLOSION_DEBUG
 				debugoverlay->AddLineOverlay( m_vecOrigin, m_vecOrigin + pParticle->m_vecVelocity, 255, 0, 0, false, 3 );
@@ -374,7 +364,7 @@ void C_BaseExplosionEffect::CreateCore( void )
 				pParticle->m_uchColor[1] = ( worldLight[1] * nColor );
 				pParticle->m_uchColor[2] = ( worldLight[2] * nColor );
 						
-				pParticle->m_uchStartSize	= random->RandomInt( 32, 64 ) * m_flScale;
+				pParticle->m_uchStartSize	= random->RandomInt( 32, 64 );
 				pParticle->m_uchEndSize		= pParticle->m_uchStartSize * 2;
 
 				pParticle->m_uchStartAlpha	= random->RandomFloat( 128, 255 );
@@ -407,7 +397,7 @@ void C_BaseExplosionEffect::CreateCore( void )
 			SinCos( flYaw, &forward.y, &forward.x );
 			forward.z = 0.0f;
 
-			offset = ( ( RandomVector( -4.0f, 4.0f ) * m_flScale ) + m_vecOrigin ) + ( m_flScale * forward * random->RandomFloat( 8.0f, 16.0f ) );
+			offset = ( RandomVector( -4.0f, 4.0f ) + m_vecOrigin ) + ( forward * random->RandomFloat( 8.0f, 16.0f ) );
 
 			pParticle = (SimpleParticle *) pSimple->AddParticle( sizeof( SimpleParticle ), m_Material_Smoke, offset );
 
@@ -424,7 +414,6 @@ void C_BaseExplosionEffect::CreateCore( void )
 				ScaleForceByDeviation( pParticle->m_vecVelocity, pParticle->m_vecVelocity, spread, &fForce );
 
 				pParticle->m_vecVelocity *= fForce;
-				pParticle->m_vecVelocity *= m_flScale;
 				
 				#if __EXPLOSION_DEBUG
 				debugoverlay->AddLineOverlay( m_vecOrigin, m_vecOrigin + pParticle->m_vecVelocity, 255, 0, 0, false, 3 );
@@ -435,7 +424,7 @@ void C_BaseExplosionEffect::CreateCore( void )
 				pParticle->m_uchColor[1] = ( worldLight[1] * nColor );
 				pParticle->m_uchColor[2] = ( worldLight[2] * nColor );
 
-				pParticle->m_uchStartSize	= random->RandomInt( 16, 32 ) * m_flScale;
+				pParticle->m_uchStartSize	= random->RandomInt( 16, 32 );
 				pParticle->m_uchEndSize		= pParticle->m_uchStartSize * 4;
 
 				pParticle->m_uchStartAlpha	= random->RandomFloat( 16, 32 );
@@ -465,7 +454,6 @@ void C_BaseExplosionEffect::CreateCore( void )
 	for ( i = 0; i < 16; i++ )
 	{
 		offset.Random( -32.0f, 32.0f );
-		offset *= m_flScale;
 		offset += m_vecOrigin;
 
 		pParticle = (SimpleParticle *) pSimple->AddParticle( sizeof( SimpleParticle ), m_Material_Embers[random->RandomInt(0,1)], offset );
@@ -486,7 +474,6 @@ void C_BaseExplosionEffect::CreateCore( void )
 			float	vDev = ScaleForceByDeviation( pParticle->m_vecVelocity, m_vecDirection, spread );
 
 			pParticle->m_vecVelocity *= fForce * ( 16.0f * (vDev*vDev*0.5f) );
-			pParticle->m_vecVelocity *= m_flScale;
 			
 			#if __EXPLOSION_DEBUG
 			debugoverlay->AddLineOverlay( m_vecOrigin, m_vecOrigin + pParticle->m_vecVelocity, 255, 0, 0, false, 3 );
@@ -497,7 +484,7 @@ void C_BaseExplosionEffect::CreateCore( void )
 			
 			pParticle->m_uchStartSize	= random->RandomInt( 8, 16 ) * vDev;
 
-			pParticle->m_uchStartSize	= clamp( pParticle->m_uchStartSize, 4, 32 ) * m_flScale;
+			pParticle->m_uchStartSize	= clamp( pParticle->m_uchStartSize, 4, 32 );
 
 			pParticle->m_uchEndSize		= pParticle->m_uchStartSize;
 			
@@ -523,7 +510,6 @@ void C_BaseExplosionEffect::CreateCore( void )
 	for ( i = 0; i < numFireballs; i++ )
 	{
 		offset.Random( -48.0f, 48.0f );
-		offset *= m_flScale;
 		offset += m_vecOrigin;
 
 		pParticle = (SimpleParticle *) pSimple->AddParticle( sizeof( SimpleParticle ), m_Material_FireCloud, offset );
@@ -544,7 +530,6 @@ void C_BaseExplosionEffect::CreateCore( void )
 			float	vDev = ScaleForceByDeviation( pParticle->m_vecVelocity, m_vecDirection, spread );
 
 			pParticle->m_vecVelocity *= fForce * ( 16.0f * (vDev*vDev*0.5f) );
-			pParticle->m_vecVelocity *= m_flScale;
 
 			#if __EXPLOSION_DEBUG
 			debugoverlay->AddLineOverlay( m_vecOrigin, m_vecOrigin + pParticle->m_vecVelocity, 255, 0, 0, false, 3 );
@@ -555,7 +540,7 @@ void C_BaseExplosionEffect::CreateCore( void )
 			
 			pParticle->m_uchStartSize	= random->RandomInt( 32, 85 ) * vDev;
 
-			pParticle->m_uchStartSize	= clamp( pParticle->m_uchStartSize, 32, 85 ) * m_flScale;
+			pParticle->m_uchStartSize	= clamp( pParticle->m_uchStartSize, 32, 85 );
 
 			pParticle->m_uchEndSize		= (int)((float)pParticle->m_uchStartSize * 1.5f);
 			
@@ -623,11 +608,10 @@ void C_BaseExplosionEffect::CreateDebris( void )
 		dir += m_vecDirection;
 		VectorNormalize( dir );
 		
-		tParticle->m_flWidth		= random->RandomFloat( 2.0f, 16.0f ) * m_flScale;
-		tParticle->m_flLength		= random->RandomFloat( 0.05f, 0.1f ) * m_flScale;
+		tParticle->m_flWidth		= random->RandomFloat( 2.0f, 16.0f );
+		tParticle->m_flLength		= random->RandomFloat( 0.05f, 0.1f );
 		
 		tParticle->m_vecVelocity	= dir * random->RandomFloat( 1500, 2500 );
-		tParticle->m_vecVelocity *= m_flScale;
 
 		Color32Init( tParticle->m_color, 255, 255, 255, 255 );
 	}
@@ -637,7 +621,7 @@ void C_BaseExplosionEffect::CreateDebris( void )
 	//
 
 	Vector	offset;
-	CSmartPtr<CFleckParticles> fleckEmitter = CFleckParticles::Create( "CreateDebris 2", m_vecOrigin, Vector(128,128,128) * m_flScale );
+	CSmartPtr<CFleckParticles> fleckEmitter = CFleckParticles::Create( "CreateDebris 2", m_vecOrigin, Vector(128,128,128) );
 	if ( !fleckEmitter )
 		return;
 
@@ -649,13 +633,11 @@ void C_BaseExplosionEffect::CreateDebris( void )
 	// Dump out flecks
 	for ( i = 0; i < numFlecks; i++ )
 	{
-		offset = ( m_vecDirection * 16.0f );
+		offset = m_vecOrigin + ( m_vecDirection * 16.0f );
 
 		offset[0] += random->RandomFloat( -8.0f, 8.0f );
 		offset[1] += random->RandomFloat( -8.0f, 8.0f );
 		offset[2] += random->RandomFloat( -8.0f, 8.0f );
-		offset *= m_flScale;
-		offset += m_vecOrigin;
 
 		FleckParticle *pParticle = (FleckParticle *) fleckEmitter->AddParticle( sizeof(FleckParticle), g_Mat_Fleck_Cement[random->RandomInt(0,1)], offset );
 
@@ -669,7 +651,7 @@ void C_BaseExplosionEffect::CreateDebris( void )
 		dir[1] = m_vecDirection[1] + random->RandomFloat( -1.0f, 1.0f );
 		dir[2] = m_vecDirection[2] + random->RandomFloat( -1.0f, 1.0f );
 
-		pParticle->m_uchSize		= random->RandomInt( 1, 3 ) * m_flScale;
+		pParticle->m_uchSize		= random->RandomInt( 1, 3 );
 
 		VectorNormalize( dir );
 
@@ -678,7 +660,6 @@ void C_BaseExplosionEffect::CreateDebris( void )
 		float	fDev = ScaleForceByDeviation( dir, m_vecDirection, 0.8f );
 
 		pParticle->m_vecVelocity = dir * ( fForce * ( 16.0f * (fDev*fDev*0.5f) ) );
-		pParticle->m_vecVelocity *= m_flScale;
 
 		pParticle->m_flRoll			= random->RandomFloat( 0, 360 );
 		pParticle->m_flRollDelta	= random->RandomFloat( 0, 360 );
@@ -709,7 +690,7 @@ void C_BaseExplosionEffect::CreateDynamicLight( void )
 		VectorCopy (m_vecOrigin, dl->origin);
 		
 		dl->decay	= 200;
-		dl->radius	= 255 * m_flScale;
+		dl->radius	= 255;
 		dl->color.r = 255;
 		dl->color.g = 220;
 		dl->color.b = 128;
@@ -727,11 +708,11 @@ void C_BaseExplosionEffect::PlaySound( void )
 
 	CLocalPlayerFilter filter;
 
-	if ( m_fFlags & TE_EXPLFLAG_ICE )
+	/*if ( m_fFlags & TE_EXPLFLAG_ICE )
 	{
 		C_BaseEntity::EmitSound( filter, SOUND_FROM_WORLD, "explode_3", &m_vecOrigin );
 		return;
-	}
+	}*/
 	
 	C_BaseEntity::EmitSound( filter, SOUND_FROM_WORLD, "BaseExplosionEffect.Sound", &m_vecOrigin );
 }
@@ -998,7 +979,7 @@ void C_WaterExplosionEffect::CreateCore( void )
 	
 	float radius = 50.0f;
 
-	unsigned int flags = 0;
+	unsigned int flags;
 
 	// Base vertical shaft
 	FXLineData_t lineData;

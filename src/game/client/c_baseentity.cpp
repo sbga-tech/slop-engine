@@ -1,4 +1,4 @@
-//====== Copyright 1996-2005, Valve Corporation, All rights reserved. =======//
+//===== Copyright 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: 
 //
@@ -16,8 +16,8 @@
 #include "c_team.h"
 #include "clientmode.h"
 #include "usercmd.h"
-#include "engine/IEngineSound.h"
-#include "engine/IEngineTrace.h"
+#include "engine/ienginesound.h"
+#include "engine/ienginetrace.h"
 #include "engine/ivmodelinfo.h"
 #include "tier0/vprof.h"
 #include "fx_line.h"
@@ -26,7 +26,7 @@
 #include "soundinfo.h"
 #include "mathlib/vmatrix.h"
 #include "isaverestore.h"
-#include "tier2/interval.h"
+#include "interval.h"
 #include "engine/ivdebugoverlay.h"
 #include "c_ai_basenpc.h"
 #include "apparent_velocity_helper.h"
@@ -41,16 +41,8 @@
 #include "inetchannelinfo.h"
 #include "clientalphaproperty.h"
 #include "cellcoord.h"
-#include "gamestringpool.h"
-#include "tier1/callqueue.h"
-
-#if defined ( CSTRIKE15 )
-#include "cs_gamerules.h"
-#include "c_cs_player.h"
-#endif
-
-#ifdef DOTA_DLL
-#include "dota_in_main.h"
+#ifdef WIN32
+#include "crtdbg.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -65,6 +57,9 @@
 
 static bool g_bWasSkipping = (bool)-1;
 static bool g_bWasThreaded =(bool)-1;
+static int  g_nThreadModeTicks = 0;
+static ConVar cl_interp_threadmodeticks( "cl_interp_threadmodeticks", "0", 0, "Additional interpolation ticks to use when interpolating with threaded engine mode set." );
+
 
 void cc_cl_interp_all_changed( IConVar *pConVar, const char *pOldString, float flOldValue )
 {
@@ -94,24 +89,17 @@ C_BasePlayer *C_BaseEntity::m_pPredictionPlayer = NULL;
 bool C_BaseEntity::s_bAbsQueriesValid = true;
 bool C_BaseEntity::s_bAbsRecomputationEnabled = true;
 bool C_BaseEntity::s_bInterpolate = true;
-int C_BaseEntity::s_nIncomingPacketCommandsAcknowledged = -1;
 
 bool C_BaseEntity::sm_bDisableTouchFuncs = false;	// Disables PhysicsTouch and PhysicsStartTouch function calls
 
-static ConVar  r_drawrenderboxes( "r_drawrenderboxes", "0", FCVAR_CHEAT, "(0 - off) (1 - Draws the bounding box of entities) (2 - Draws the axis aligned bounding box used for culling) (3 - draws both bounding boxes)" );  
+static ConVar  r_drawrenderboxes( "r_drawrenderboxes", "0", FCVAR_CHEAT );  
 
 static bool g_bAbsRecomputationStack[8];
 static unsigned short g_iAbsRecomputationStackPos = 0;
 
 // All the entities that want Interpolate() called on them.
 static CUtlLinkedList<C_BaseEntity*, unsigned short> g_EntityLists[NUM_ENTITY_LISTS];
-static bool s_bImmediateRemovesAllowed = true;
-bool SetImmediateEntityRemovesAllowed( bool bAllowed )
-{
-	bool bOldValue = s_bImmediateRemovesAllowed;
-	s_bImmediateRemovesAllowed = bAllowed;
-	return bOldValue;
-}
+CUtlVector<C_BaseEntity *> C_BaseEntity::gm_UsableObjects;
 
 #if !defined( NO_ENTITY_PREDICTION )
 
@@ -119,7 +107,6 @@ bool SetImmediateEntityRemovesAllowed( bool bAllowed )
 static CPredictableList g_Predictables[ MAX_SPLITSCREEN_PLAYERS ];
 CPredictableList *GetPredictables( int nSlot )
 {
-	AssertMsg1( nSlot >= 0, "Tried to get prediction slot for player %d. This probably means you are predicting something that isn't local. Crash ensues.", nSlot );
 	return &g_Predictables[ nSlot ];
 }
 
@@ -157,22 +144,20 @@ void CPredictableList::RemoveFromPredictablesList( C_BaseEntity *remove )
 static C_BaseEntity *FindPreviouslyCreatedEntity( CPredictableId& testId )
 {
 #if defined( USE_PREDICTABLEID )
-	FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
+	Assert( 0 ); // FIXME!!!
+	int c = GetPredictables( 0 )->GetPredictableCount();
+
+	int i;
+	for ( i = 0; i < c; i++ )
 	{
-		int c = GetPredictables( hh )->GetPredictableCount();
+		C_BaseEntity *e = GetPredictables( 0 )->GetPredictable( i );
+		if ( !e || !e->IsClientCreated() )
+			continue;
 
-		int i;
-		for ( i = 0; i < c; i++ )
+		// Found it, note use of operator ==
+		if ( testId == e->m_PredictableID )
 		{
-			C_BaseEntity *e = GetPredictables( hh )->GetPredictable( i );
-			if ( !e || !e->IsClientCreated() )
-				continue;
-
-			// Found it, note use of operator ==
-			if ( testId == e->m_PredictableID )
-			{
-				return e;
-			}
+			return e;
 		}
 	}
 #endif
@@ -337,22 +322,16 @@ void RecvProxy_SimulationTime( const CRecvProxyData *pData, void *pStruct, void 
 	while (t > gpGlobals->tickcount + 127)
 		t -= 256;
 	
-	float simtime = ( t * TICK_INTERVAL );
-
-	if ( simtime != pEntity->m_flSimulationTime )
-	{
-		pEntity->OnSimulationTimeChanging( pEntity->m_flSimulationTime, simtime );
-		pEntity->m_flSimulationTime = simtime;
-	}
+	pEntity->m_flSimulationTime = ( t * TICK_INTERVAL );
 }
 
 void C_BaseEntity::RecvProxy_CellBits( const CRecvProxyData *pData, void *pStruct, void *pOut )
 {
 	CBaseEntity *pEnt = (CBaseEntity *)pStruct;
 
-	if ( pEnt->SetCellBits( pData->m_Value.m_Int ) )
+	if ( pEnt->ShouldRegenerateOriginFromCellBits() )
 	{
-		if ( pEnt->ShouldRegenerateOriginFromCellBits() )
+		if ( pEnt->SetCellBits( pData->m_Value.m_Int ) )
 		{
 			pEnt->m_vecNetworkOrigin.x = CoordFromCell( pEnt->m_cellwidth, pEnt->m_cellX, pEnt->m_vecCellOrigin.x );
 			pEnt->m_vecNetworkOrigin.y = CoordFromCell( pEnt->m_cellwidth, pEnt->m_cellY, pEnt->m_vecCellOrigin.y );
@@ -528,26 +507,9 @@ void RecvProxy_ClrRender( const CRecvProxyData *pData, void *pStruct, void *pOut
 	pEnt->SetRenderAlpha( c.a );
 }
 
-void C_BaseEntity::RecvProxyOldSpottedByMask( const CRecvProxyData *pData, void *pStruct, void *pOut )
-{
-	// Well this is fun.  pStruct points to the start of the array, so we have to work back to get base entity
-	C_BaseEntity *pEnt = (C_BaseEntity*) ( (byte*)pStruct - offsetof( C_BaseEntity, m_bSpottedBy ) );
-	RecvProxy_Int32ToInt32( pData, pStruct, pOut );
-	int nPlayerIndex = (bool*)pOut - pEnt->m_bSpottedBy;
-	pEnt->SetIsSpottedBy( nPlayerIndex );
-}
-
 BEGIN_RECV_TABLE_NOBASE( C_BaseEntity, DT_AnimTimeMustBeFirst )
 	RecvPropInt( RECVINFO(m_flAnimTime), 0, RecvProxy_AnimTime ),
 END_RECV_TABLE()
-
-BEGIN_ENT_SCRIPTDESC_ROOT( C_BaseEntity, "Root class of all client-side entities" )
-	DEFINE_SCRIPTFUNC_NAMED( GetAbsOrigin, "GetOrigin", ""  )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetForward, "GetForwardVector", "Get the forward vector of the entity"  )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetLeft, "GetLeftVector", "Get the left vector of the entity"  )
-	DEFINE_SCRIPTFUNC_NAMED( ScriptGetUp, "GetUpVector", "Get the up vector of the entity"  )
-	DEFINE_SCRIPTFUNC( GetTeamNumber, "Gets this entity's team" )
-END_SCRIPTDESC();
 
 
 #if !defined( NO_ENTITY_PREDICTION ) && defined( USE_PREDICTABLEID )
@@ -560,9 +522,8 @@ END_RECV_TABLE()
 BEGIN_RECV_TABLE_NOBASE(C_BaseEntity, DT_BaseEntity)
 	RecvPropDataTable( "AnimTimeMustBeFirst", 0, 0, &REFERENCE_RECV_TABLE(DT_AnimTimeMustBeFirst) ),
 	RecvPropInt( RECVINFO(m_flSimulationTime), 0, RecvProxy_SimulationTime ),
-#if defined(ENABLE_CREATE_TIME)
 	RecvPropFloat( RECVINFO( m_flCreateTime ) ),
-#endif
+
 	RecvPropInt( RECVINFO( m_cellbits ), 0, C_BaseEntity::RecvProxy_CellBits ),
 //	RecvPropArray( RecvPropInt( RECVINFO(m_cellXY[0]) ), m_cellXY ),
 	RecvPropInt( RECVINFO( m_cellX ), 0, C_BaseEntity::RecvProxy_CellX ),
@@ -581,7 +542,6 @@ BEGIN_RECV_TABLE_NOBASE(C_BaseEntity, DT_BaseEntity)
 	RecvPropInt(RECVINFO(m_nRenderFX)),
 	RecvPropInt(RECVINFO(m_clrRender), 0, RecvProxy_ClrRender ),
 	RecvPropInt(RECVINFO(m_iTeamNum)),
-	RecvPropInt(RECVINFO(m_iPendingTeamNum)),
 	RecvPropInt(RECVINFO(m_CollisionGroup)),
 	RecvPropFloat(RECVINFO(m_flElasticity)),
 	RecvPropFloat(RECVINFO(m_flShadowCastDistance)),
@@ -590,55 +550,36 @@ BEGIN_RECV_TABLE_NOBASE(C_BaseEntity, DT_BaseEntity)
 	RecvPropInt( RECVINFO_NAME(m_hNetworkMoveParent, moveparent), 0, RecvProxy_IntToMoveParent ),
 	RecvPropInt( RECVINFO( m_iParentAttachment ) ),
 
-	RecvPropString( RECVINFO( m_iName ) ),
-
-#if defined ( PORTAL2 )
-	RecvPropString( RECVINFO( m_iSignifierName ) ),
-#endif
+	RecvPropEHandle( RECVINFO(m_hScriptUseTarget) ),
 
 	RecvPropInt( "movetype", 0, SIZEOF_IGNORE, 0, RecvProxy_MoveType ),
 	RecvPropInt( "movecollide", 0, SIZEOF_IGNORE, 0, RecvProxy_MoveCollide ),
 	RecvPropDataTable( RECVINFO_DT( m_Collision ), 0, &REFERENCE_RECV_TABLE(DT_CollisionProperty) ),
+	RecvPropDataTable( RECVINFO_DT( m_Glow ), 0, &REFERENCE_RECV_TABLE(DT_GlowProperty) ),
 	
 	RecvPropInt( RECVINFO ( m_iTextureFrameIndex ) ),
-	
-#if defined ( PORTAL2 )
-	RecvPropInt		( RECVINFO( m_iObjectCapsCache ) ),
-#endif
-	
 #if !defined( NO_ENTITY_PREDICTION ) && defined( USE_PREDICTABLEID )
-	RecvPropEHandle (RECVINFO(m_hPlayerSimulationOwner)),
 	RecvPropDataTable( "predictable_id", 0, 0, &REFERENCE_RECV_TABLE( DT_PredictableId ) ),
 #endif
 
 	RecvPropInt		( RECVINFO( m_bSimulatedEveryTick ), 0, RecvProxy_InterpolationAmountChanged ),
 	RecvPropInt		( RECVINFO( m_bAnimatedEveryTick ), 0, RecvProxy_InterpolationAmountChanged ),
 	RecvPropBool	( RECVINFO( m_bAlternateSorting ) ),
-	RecvPropBool	( RECVINFO( m_bSpotted ) ),
-	RecvPropArray3	( RECVINFO_ARRAY( m_bSpottedBy ), RecvPropInt( RECVINFO( m_bSpottedBy[0] ), SPROP_UNSIGNED, C_BaseEntity::RecvProxyOldSpottedByMask ) ), // OLD SPOTTED BY FOR DEMOS
-	RecvPropArray3  ( RECVINFO_ARRAY( m_bSpottedByMask ), RecvPropInt( RECVINFO( m_bSpottedByMask[0] ), SPROP_UNSIGNED ) ),
+	RecvPropInt     ( RECVINFO( m_bGlowBackfaceMult ) ),
 
-	RecvPropBool	( RECVINFO( m_bIsAutoaimTarget ) ),
+	RecvPropInt( RECVINFO( m_Gender ) ),
 
 	RecvPropFloat( RECVINFO( m_fadeMinDist ) ), 
 	RecvPropFloat( RECVINFO( m_fadeMaxDist ) ), 
 	RecvPropFloat( RECVINFO( m_flFadeScale ) ), 
 
 #if 1
-// #ifndef _GAMECONSOLE -- X360 client and Win32 XLSP dedicated server need equivalent SendTables
+// #ifndef _X360 -- X360 client and Win32 XLSP dedicated server need equivalent SendTables
 	RecvPropInt( RECVINFO( m_nMinCPULevel ) ), 
 	RecvPropInt( RECVINFO( m_nMaxCPULevel ) ), 
 	RecvPropInt( RECVINFO( m_nMinGPULevel ) ), 
 	RecvPropInt( RECVINFO( m_nMaxGPULevel ) ), 
 #endif
-
-	RecvPropFloat( RECVINFO( m_flUseLookAtAngle ) ),
-
-	RecvPropFloat( RECVINFO( m_flLastMadeNoiseTime ) ),
-
-	RecvPropFloat( RECVINFO( m_flMaxFallVelocity ) ),
-
-	RecvPropBool( RECVINFO( m_bEligibleForScreenHighlight ) ),
 
 END_RECV_TABLE()
 
@@ -664,10 +605,7 @@ BEGIN_PREDICTION_DATA_NO_BASE( C_BaseEntity )
 	DEFINE_PRED_FIELD( m_nModelIndex, FIELD_SHORT, FTYPEDESC_INSENDTABLE | FTYPEDESC_MODELINDEX ),
 	DEFINE_PRED_FIELD( m_flFriction, FIELD_FLOAT, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_iTeamNum, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
-	DEFINE_PRED_FIELD( m_iPendingTeamNum, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
-#ifndef INFESTED_DLL // alien swarm is temporarily unpredicting health to see if prediction is cause of a bug
 	DEFINE_FIELD( m_iHealth, FIELD_INTEGER ),
-#endif
 	DEFINE_PRED_FIELD( m_hOwnerEntity, FIELD_EHANDLE, FTYPEDESC_INSENDTABLE ),
 
 //	DEFINE_FIELD( m_nSimulationTick, FIELD_INTEGER ),
@@ -678,14 +616,21 @@ BEGIN_PREDICTION_DATA_NO_BASE( C_BaseEntity )
 //	DEFINE_PRED_FIELD( m_pMovePeer, FIELD_EHANDLE ),
 //	DEFINE_PRED_FIELD( m_pMovePrevPeer, FIELD_EHANDLE ),
 
+// TERROR:
+#ifndef PREDICT_ORIGIN_SPLIT
 	DEFINE_PRED_FIELD_TOL( m_vecNetworkOrigin, FIELD_VECTOR, FTYPEDESC_INSENDTABLE, coordTolerance ),
+#else
+	DEFINE_PRED_FIELD_TOL( m_vecNetworkOrigin.x, FIELD_FLOAT, FTYPEDESC_INSENDTABLE, coordTolerance ),
+	DEFINE_PRED_FIELD_TOL( m_vecNetworkOrigin.y, FIELD_FLOAT, FTYPEDESC_INSENDTABLE, coordTolerance ),
+	DEFINE_PRED_FIELD_TOL( m_vecNetworkOrigin.z, FIELD_FLOAT, FTYPEDESC_INSENDTABLE, coordTolerance ),
+#endif
 	DEFINE_PRED_FIELD( m_angNetworkAngles, FIELD_VECTOR, FTYPEDESC_INSENDTABLE | FTYPEDESC_NOERRORCHECK ),
 	DEFINE_FIELD( m_vecAbsOrigin, FIELD_VECTOR ),
 	DEFINE_FIELD( m_angAbsRotation, FIELD_VECTOR ),
 	DEFINE_FIELD( m_vecOrigin, FIELD_VECTOR ),
 	DEFINE_FIELD( m_angRotation, FIELD_VECTOR ),
 
-	DEFINE_FIELD( m_hGroundEntity, FIELD_EHANDLE ),
+//	DEFINE_FIELD( m_hGroundEntity, FIELD_EHANDLE ),
 	DEFINE_FIELD( m_nWaterLevel, FIELD_CHARACTER ),
 	DEFINE_FIELD( m_nWaterType, FIELD_CHARACTER ),
 	DEFINE_FIELD( m_vecAngVelocity, FIELD_VECTOR ),
@@ -710,10 +655,7 @@ BEGIN_PREDICTION_DATA_NO_BASE( C_BaseEntity )
 //	DEFINE_FIELD( m_ModelInstance, FIELD_SHORT ),
 	DEFINE_FIELD( m_flProxyRandomValue, FIELD_FLOAT ),
 
-	DEFINE_FIELD( m_bEverHadPredictionErrorsForThisCommand, FIELD_BOOLEAN ),
-
 #if defined( USE_PREDICTABLEID )
-	DEFINE_PRED_FIELD( m_hPlayerSimulationOwner, FIELD_EHANDLE, FTYPEDESC_INSENDTABLE ),	
 //	DEFINE_FIELD( m_PredictableID, FIELD_INTEGER ),
 //	DEFINE_FIELD( m_pPredictionContext, FIELD_POINTER ),
 #endif
@@ -737,8 +679,6 @@ BEGIN_PREDICTION_DATA_NO_BASE( C_BaseEntity )
 #if !defined( CLIENT_DLL )
 	// DEFINE_FIELD( m_bPredictionEligible, FIELD_BOOLEAN ),
 #endif
-	DEFINE_FIELD( m_flUseLookAtAngle, FIELD_FLOAT ),
-	DEFINE_PRED_FIELD( m_flMaxFallVelocity, FIELD_FLOAT, FTYPEDESC_INSENDTABLE ),
 END_PREDICTION_DATA()
 
 //-----------------------------------------------------------------------------
@@ -753,12 +693,12 @@ void SpewInterpolatedVar( CInterpolatedVar< Vector > *pVar )
 	float prevtime = 0.0f;
 	while ( 1 )
 	{
-		float changetime, vel;
+		float changetime;
 		Vector *pVal = pVar->GetHistoryValue( i, changetime );
 		if ( !pVal )
 			break;
 
-		vel = apparent.AddSample( changetime, *pVal );
+		float vel = apparent.AddSample( changetime, *pVal );
 		Msg( "%6.6f: (%.2f %.2f %.2f), vel: %.2f [dt %.1f]\n", changetime, VectorExpand( *pVal ), vel, prevtime == 0.0f ? 0.0f : 1000.0f * ( changetime - prevtime ) );
 		i = pVar->GetNext( i );
 		prevtime = changetime;
@@ -779,7 +719,7 @@ void SpewInterpolatedVar( CInterpolatedVar< Vector > *pVar, float flNow, float f
 
 	while ( 1 )
 	{
-		float changetime, vel;
+		float changetime;
 		Vector *pVal = pVar->GetHistoryValue( i, changetime );
 		if ( !pVal )
 			break;
@@ -825,7 +765,7 @@ void SpewInterpolatedVar( CInterpolatedVar< Vector > *pVar, float flNow, float f
 			}
 		}
 
-		vel = apparent.AddSample( changetime, *pVal );
+		float vel = apparent.AddSample( changetime, *pVal );
 		if ( bSpewAllEntries )
 		{
 			Msg( "    %6.6f: (%.2f %.2f %.2f), vel: %.2f [dt %.1f]\n", changetime, VectorExpand( *pVal ), vel, newtime == 999999.0f ? 0.0f : 1000.0f * ( newtime - changetime ) );
@@ -843,12 +783,12 @@ void SpewInterpolatedVar( CInterpolatedVar< float > *pVar )
 	CApparentVelocity<float> apparent;
 	while ( 1 )
 	{
-		float changetime, vel;
+		float changetime;
 		float *pVal = pVar->GetHistoryValue( i, changetime );
 		if ( !pVal )
 			break;
 
-		vel = apparent.AddSample( changetime, *pVal );
+		float vel = apparent.AddSample( changetime, *pVal );
 		Msg( "%6.6f: (%.2f), vel: %.2f\n", changetime, *pVal, vel );
 		i = pVar->GetNext( i );
 	}
@@ -983,7 +923,7 @@ void C_BaseEntity::Interp_SetupMappings( VarMapping_t *map )
 	}
 }
 
-void C_BaseEntity::Interp_RestoreToLastNetworked( VarMapping_t *map, int flags )
+void C_BaseEntity::Interp_RestoreToLastNetworked( VarMapping_t *map )
 {
 	PREDICTION_TRACKVALUECHANGESCOPE_ENTITY( this, "restoretolastnetworked" );
 
@@ -995,11 +935,6 @@ void C_BaseEntity::Interp_RestoreToLastNetworked( VarMapping_t *map, int flags )
 	{
 		VarMapEntry_t *e = &map->m_Entries[ i ];
 		IInterpolatedVar *watcher = e->watcher;
-
-		int type = watcher->GetType();
-		if ( flags && !(type & flags) )
-			continue;
-
 		watcher->RestoreToLastNetworked();
 	}
 
@@ -1074,10 +1009,6 @@ C_BaseEntity::C_BaseEntity() :
 	AddVar( &m_vecOrigin, &m_iv_vecOrigin, LATCH_SIMULATION_VAR );
 	AddVar( &m_angRotation, &m_iv_angRotation, LATCH_SIMULATION_VAR );
 
-	// made noise 'a long time ago'
-	m_flLastMadeNoiseTime = -99999.0f;
-
-	m_iTeamNum = TEAM_UNASSIGNED;
 	m_nMinCPULevel = m_nMaxCPULevel = 0;
 	m_nMinGPULevel = m_nMaxGPULevel = 0;
 
@@ -1085,10 +1016,9 @@ C_BaseEntity::C_BaseEntity() :
 	m_fadeMinDist = m_fadeMaxDist = 0.0f;
 	m_pClientAlphaProperty = NULL;
 	m_nSplitUserPlayerPredictionSlot = 0;
-	ResetDataChangedEventRef();
+	m_DataChangeEventRef = -1;
 	m_EntClientFlags = 0;
 	m_bRenderWithViewModels = false;
-	m_bRenderPostSkyboxPreMainScene = false;
 	m_bDisableCachedRenderBounds = false;
 	m_iParentAttachment = 0;
 	m_bIsValidIKAttachment = false;
@@ -1099,10 +1029,6 @@ C_BaseEntity::C_BaseEntity() :
 	m_bSimulatedEveryTick = false;
 	m_bAnimatedEveryTick = false;
 	m_pPhysicsObject = NULL;
-	m_bDisableSimulationFix = false;
-	m_bSpotted = false;
-	for ( int i = 0; i < kNumSpottedByMask; i++ )
-		m_bSpottedByMask.Set( i, 0 );
 
 #ifdef _DEBUG
 	m_vecAbsOrigin = vec3_origin;
@@ -1124,7 +1050,8 @@ C_BaseEntity::C_BaseEntity() :
 
 	// Assume drawing everything
 	m_bReadyToDraw = true;
-	m_bClientSideRagdoll = false;
+	m_nShadowDepthRevision = 0;
+	m_nShadowDepthRegistrationRevision = 0;
 	m_flProxyRandomValue = 0.0f;
 
 	m_fBBoxVisFlags = 0;
@@ -1152,11 +1079,8 @@ C_BaseEntity::C_BaseEntity() :
 	ParticleProp()->Init( this );
 
 	m_spawnflags = 0;
-#if defined(ENABLE_CREATE_TIME)
-	m_flCreateTime = 0.0f;
-#endif
 
-	m_flUseLookAtAngle = DEFAULT_LOOK_AT_USE_ANGLE;
+	m_flCreateTime = 0.0f;
 }
 
 
@@ -1195,7 +1119,7 @@ C_BaseEntity::~C_BaseEntity()
 void C_BaseEntity::Clear( void )
 {
 	m_bDormant = true;
-	m_bCanUseBrushModelFastPath = false;
+
 	m_nCreationTick = -1;
 	m_RefEHandle.Term();
 	m_ModelInstance = MODEL_INSTANCE_INVALID;
@@ -1234,11 +1158,15 @@ void C_BaseEntity::Clear( void )
 	SetRenderFX( kRenderFxNone );
 	m_flFriction = 0.0f;       
 	m_flGravity = 0.0f;
-	m_flMaxFallVelocity = 0.0f;
 	SetCheckUntouch( false );
 	m_ShadowDirUseOtherEntity = NULL;
 
 	m_nLastThinkTick = gpGlobals->tickcount;
+
+	// TrackIR
+	m_vecEyeOffset.Init();
+	m_EyeAngleOffset.Init();
+	// TrackIR
 
 	// Remove prediction context if it exists
 #if !defined( NO_ENTITY_PREDICTION ) && defined( USE_PREDICTABLEID )
@@ -1290,6 +1218,23 @@ void C_BaseEntity::Precache( void )
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: 
+//-----------------------------------------------------------------------------
+bool C_BaseEntity::IsPotentiallyUsable( void )
+{
+	bool bSaveDormant = m_bDormant;
+	m_bDormant = false;
+	int caps = ObjectCaps();
+	m_bDormant = bSaveDormant;
+	if ( caps & (FCAP_IMPULSE_USE|FCAP_CONTINUOUS_USE|FCAP_ONOFF_USE|FCAP_DIRECTIONAL_USE|FCAP_USEABLE_BY_INFECTED) )
+	{
+		return true;
+	}
+
+	return false;
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Attach to entity
 // Input  : *pEnt - 
 // Output : Returns true on success, false on failure.
@@ -1310,9 +1255,6 @@ bool C_BaseEntity::Init( int entnum, int iSerialNum )
 	Interp_SetupMappings( GetVarMapping() );
 
 	m_nCreationTick = gpGlobals->tickcount;
-
-	m_hScriptInstance = NULL;
-	
 	return true;
 }
 					  
@@ -1388,9 +1330,9 @@ void C_BaseEntity::Term()
 	}
 
 	// If it's play simulated, remove from simulation list if the player still exists...
-	if ( IsPlayerSimulated() )
+	if ( IsPlayerSimulated() && C_BasePlayer::GetLocalPlayer() )
 	{
-		UnsetPlayerSimulated();
+		C_BasePlayer::GetLocalPlayer()->RemoveFromPlayerSimulationList( this );
 	}
 #endif
 
@@ -1423,12 +1365,6 @@ void C_BaseEntity::Term()
 	RemoveFromLeafSystem();
 
 	RemoveFromAimEntsList();
-
-	if ( m_hScriptInstance )
-	{
-		g_pScriptVM->RemoveInstance( m_hScriptInstance );
-		m_hScriptInstance = NULL;
-	}
 }
 
 
@@ -1448,6 +1384,10 @@ const CBaseHandle& C_BaseEntity::GetRefEHandle() const
 //-----------------------------------------------------------------------------
 void C_BaseEntity::Release()
 {
+	if ( IsMarkedForDeletion() )
+		return;
+
+	Assert( !ClientEntityList().ShouldQueueDelete() );
 	{
 		C_BaseAnimating::AutoAllowBoneAccess boneaccess( true, true );
 		UnlinkFromHierarchy();
@@ -1606,81 +1546,19 @@ bool C_BaseEntity::VPhysicsIsFlesh( void )
 	return false;
 }
 
-void C_BaseEntity::VPhysicsCompensateForPredictionErrors( const byte *predicted_state_data )
+void C_BaseEntity::VPhysicsSwapObject( IPhysicsObject *pSwap )
 {
-	Assert( GetPredictable() );
-
-#if defined( DBGFLAG_ASSERT )
-	const byte *networked_state_data = (const byte *)GetOriginalNetworkDataObject();
-#endif
-
-#if 0
+	if ( !pSwap )
 	{
-		int iSavedCommand;
-		int iNetworkedCommand;
-		{
-			const typedescription_t *tdSavedCommand = CPredictionCopy::FindFlatFieldByName( "m_SavedCommandNum", GetPredDescMap() );
-			Assert( tdSavedCommand );
-			Q_memcpy( &iSavedCommand, predicted_state_data + tdSavedCommand->flatOffset[ TD_OFFSET_PACKED ], sizeof( int ) );
-			Q_memcpy( &iNetworkedCommand, networked_state_data + tdSavedCommand->flatOffset[ TD_OFFSET_PACKED ], sizeof( int ) );
-		}
-		Assert( iNetworkedCommand == iSavedCommand );
+		VPhysicsSetObject( pSwap );
+		return;
 	}
-#endif
 
-	IPhysicsObject *pPhysicsObject = VPhysicsGetObject();
-	IPredictedPhysicsObject *pPredictedObject = pPhysicsObject ? pPhysicsObject->GetPredictedInterface() : NULL;
-	if( pPredictedObject )
+	if ( !m_pPhysicsObject )
 	{
-		Vector vPredictedOrigin;
-		
-		{
-			const typedescription_t *tdOrigin = CPredictionCopy::FindFlatFieldByName( "m_vecNetworkOrigin", GetPredDescMap() );
-			Assert( tdOrigin );
-			Q_memcpy( &vPredictedOrigin, predicted_state_data + tdOrigin->flatOffset[ TD_OFFSET_PACKED ], sizeof( Vector ) );
-
-#if defined( DBGFLAG_ASSERT )
-			Vector vNetworkedOrigin;
-			Q_memcpy( &vNetworkedOrigin, networked_state_data + tdOrigin->flatOffset[ TD_OFFSET_PACKED ], sizeof( Vector ) );
-			Assert( vNetworkedOrigin == m_vecNetworkOrigin );
-#endif
-		}
-
-		Vector vOriginDelta = m_vecNetworkOrigin - vPredictedOrigin;
-
-		
-
-		Vector vPredictedVelocity;
-		{
-			const typedescription_t *tdVelocity = CPredictionCopy::FindFlatFieldByName( "m_vecAbsVelocity", GetPredDescMap() );			
-			Assert( tdVelocity );
-			Q_memcpy( &vPredictedVelocity, predicted_state_data + tdVelocity->flatOffset[ TD_OFFSET_PACKED ], sizeof( Vector ) );
-		}
-
-		Vector vVelocityDelta = m_vecAbsVelocity - vPredictedVelocity;
-
-#if defined( DEBUG_MOTION_CONTROLLERS )
-		extern void DebugVelocity( const char *szString, const Vector &vStart, const Vector &vEnd, uint8 iRed, uint8 iGreen, uint8 iBlue );
-		extern void DebugBox( const char *szString, const Vector &vPos, const Vector &vSize, uint8 iRed, uint8 iGreen, uint8 iBlue, uint8 iAlpha );
-		if( (GetFlags() & FL_ONGROUND) == 0 )
-		{
-			DebugVelocity( "Compensate", vPredictedOrigin, m_vecNetworkOrigin, 0, 0, 255 );
-			DebugBox( "Compensate", m_vecNetworkOrigin, Vector( 0.25f, 0.25f, 0.25f ), 0, 255, 0, 100 );
-		}
-#endif
-
-#if 0
-		const float kMaxVelocityDelta = 50.0f;
-		float fVelocityLengthSqr = vVelocityDelta.LengthSqr();
-		if( vVelocityDelta.LengthSqr() > (kMaxVelocityDelta * kMaxVelocityDelta) )
-		{
-			vVelocityDelta *= (kMaxVelocityDelta / sqrtf(fVelocityLengthSqr));
-		}
-#endif
-		
-		pPredictedObject->SetErrorDelta_Position( vOriginDelta );
-		pPredictedObject->SetErrorDelta_Velocity( vVelocityDelta );
-	}	
+		DevWarning( "Bad vphysics swap for %s\n", STRING(m_iClassname) );
+	}
+	m_pPhysicsObject = pSwap;
 }
 
 //-----------------------------------------------------------------------------
@@ -1748,29 +1626,6 @@ void C_BaseEntity::RenderWithViewModels( bool bEnable )
 	g_pClientLeafSystem->RenderWithViewModels( m_hRender, bEnable );
 }
 
-void C_BaseEntity::RenderPostSkyboxPreMainScene( bool bEnable )
-{
-	m_bRenderPostSkyboxPreMainScene = bEnable;
-	g_pClientLeafSystem->RenderPostSkyboxPreMainScene( m_hRender, bEnable );
-}
-
-bool C_BaseEntity::IsRenderingPostSkyboxPreMainScene() const
-{
-	Assert( (m_hRender == INVALID_CLIENT_RENDER_HANDLE) ||
-		(m_bRenderPostSkyboxPreMainScene == g_pClientLeafSystem->IsRenderingPostSkyboxPreMainScene( m_hRender )) );
-	return m_bRenderPostSkyboxPreMainScene;
-}
-
-void C_BaseEntity::RenderForceOpaquePass( bool bEnable )
-{
-	g_pClientLeafSystem->EnableForceOpaquePass( m_hRender, bEnable );
-}
-
-bool C_BaseEntity::IsRenderForceOpaquePass() const
-{
-	return (m_hRender != INVALID_CLIENT_RENDER_HANDLE && g_pClientLeafSystem->IsEnableForceOpaquePass( m_hRender ));
-}
-
 bool C_BaseEntity::IsRenderingWithViewModels() const
 {
 	Assert( ( m_hRender == INVALID_CLIENT_RENDER_HANDLE ) || 
@@ -1796,39 +1651,17 @@ void C_BaseEntity::UpdateVisibility()
 #endif
 
 	m_VisibilityBits.ClearAll();
-	
-	// NOTE: Do not reactivate this. We need to use ShouldSuppressForSplitScreenPlayer
-	// for make portals work. Make sure ShouldDraw always returns true
-	bool bDraw;
+	int nBitsSet = 0;
+	FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
 	{
-		CSetActiveSplitScreenPlayerGuard g( __FILE__, __LINE__ );
-		bDraw = ( ShouldDraw() && !IsDormant() && ( !ToolsEnabled() || IsEnabledInToolView() ) );
-	}
-	if ( bDraw )
-	{
-		bool bIsSplitScreenActive = engine->IsSplitScreenActive();
-		if ( !bIsSplitScreenActive )
+		ACTIVE_SPLITSCREEN_PLAYER_GUARD( hh );
+		bool bDraw = ( ShouldDraw() && !IsDormant() && ( !ToolsEnabled() || IsEnabledInToolView() ) );
+		if ( bDraw )
 		{
-			C_BasePlayer::SetRemoteSplitScreenPlayerViewsAreLocalPlayer( true );
-			IterateRemoteSplitScreenViewSlots_Push( true );
-		}
-
-		FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
-		{
-			bool bShouldSkip = ShouldSuppressForSplitScreenPlayer( hh );
-			if ( !bShouldSkip )
-			{
-				m_VisibilityBits.Set( hh );
-			}
-		}
-
-		if ( !bIsSplitScreenActive )
-		{
-			IterateRemoteSplitScreenViewSlots_Pop();
-			C_BasePlayer::SetRemoteSplitScreenPlayerViewsAreLocalPlayer( false );
+			m_VisibilityBits.Set( hh );
+			++nBitsSet;
 		}
 	}
-
 
 #if MAX_SPLITSCREEN_PLAYERS > 1
 	if ( nPreviousValue != m_VisibilityBits.GetDWord( 0 ) )
@@ -1837,7 +1670,7 @@ void C_BaseEntity::UpdateVisibility()
 	}
 #endif
 
-	if ( bDraw )
+	if ( nBitsSet > 0 || ( ShouldCastShadowWhileHidden() && !IsDormant() ) )
 	{
 		// add/update leafsystem
 		AddToLeafSystem();
@@ -1852,40 +1685,6 @@ void C_BaseEntity::UpdateVisibility()
 bool C_BaseEntity::ShouldDrawForSplitScreenUser( int nSlot )
 { 
 	return m_VisibilityBits.IsBitSet( nSlot );
-}
-
-
-//-----------------------------------------------------------------------------
-// Hooks into the fast path render system
-//-----------------------------------------------------------------------------
-IClientModelRenderable*	C_BaseEntity::GetClientModelRenderable()
-{
-	if ( !m_bReadyToDraw || !m_bCanUseBrushModelFastPath )
-		return NULL;
-
-#ifdef PORTAL
-	// Cannot participate if it has a render clip plane
-	if ( GetRenderClipPlane() != NULL )
-		return NULL;
-#endif
-
-	return this; 
-}
-
-
-//----------------------------------------------------------------------------
-// Hooks into the fast path render system
-//----------------------------------------------------------------------------
-bool C_BaseEntity::GetRenderData( void *pData, ModelDataCategory_t nCategory )
-{
-	switch ( nCategory )
-	{
-	case MODEL_DATA_STENCIL:
-		return false; //ComputeStencilState( (ShaderStencilState_t*)pData );
-
-	default:
-		return false;
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -1904,7 +1703,7 @@ bool C_BaseEntity::ShouldDraw()
 	if ( m_nRenderMode == kRenderNone )
 		return false;
 
-	if ( !IsGameConsole() )
+	if ( !IsX360() )
 	{
 		CPULevel_t nCPULevel = GetCPULevel();
 		bool bNoDraw = ( m_nMinCPULevel && m_nMinCPULevel-1 > nCPULevel );
@@ -1980,63 +1779,6 @@ ShadowType_t C_BaseEntity::ShadowCastType()
 	return (modelType == mod_studio) ? SHADOWS_RENDER_TO_TEXTURE : SHADOWS_NONE;
 }
 
-//-----------------------------------------------------------------------------
-// Fast reflections
-//-----------------------------------------------------------------------------
-bool C_BaseEntity::ComputeIsRenderingInFastReflections() const
-{
-	if ( IsEffectActive( EF_MARKED_FOR_FAST_REFLECTION ) )
-		return true;
-
-	C_BaseEntity *pParent = GetMoveParent();
-	if ( pParent )
-		return pParent->ComputeIsRenderingInFastReflections();
-	return false;
-}
-
-bool C_BaseEntity::IsRenderingInFastReflections() const
-{
-	Assert( ( m_hRender == INVALID_CLIENT_RENDER_HANDLE ) || 
-		( ComputeIsRenderingInFastReflections() == g_pClientLeafSystem->IsRenderingInFastReflections( m_hRender ) ) );
-	return ComputeIsRenderingInFastReflections();
-}
-
-void C_BaseEntity::OnFastReflectionRenderingChanged()
-{
-	bool bIsReflecting = ComputeIsRenderingInFastReflections();
-
-	bool bChanged = ( m_hRender == INVALID_CLIENT_RENDER_HANDLE ) ||
-		( bIsReflecting != g_pClientLeafSystem->IsRenderingInFastReflections( m_hRender ) );
-	if ( bChanged )
-	{
-		g_pClientLeafSystem->RenderInFastReflections( m_hRender, bIsReflecting );
-
-		// Children must also update
-		for ( C_BaseEntity *pChild = FirstMoveChild(); pChild; pChild = pChild->NextMovePeer() )
-		{
-			pChild->OnFastReflectionRenderingChanged();
-		}
-	}
-}
-
-void C_BaseEntity::OnDisableShadowDepthRenderingChanged()
-{
-	bool bIsShadowDepthRenderingDisabled = IsEffectActive( EF_NOSHADOWDEPTH );
-	g_pClientLeafSystem->DisableShadowDepthRendering( m_hRender, bIsShadowDepthRenderingDisabled );
-}
-
-void C_BaseEntity::OnDisableCSMRenderingChanged()
-{
-	bool bIsCSMRenderingDisabled = IsEffectActive( EF_NOCSM );
-	g_pClientLeafSystem->DisableCSMRendering( m_hRender, bIsCSMRenderingDisabled );
-}
-
-void C_BaseEntity::OnShadowDepthRenderingCacheableStateChanged()
-{
-	bool bIsShadowDepthRenderingCacheDisabled = IsEffectActive( EF_SHADOWDEPTH_NOCACHE );
-	g_pClientLeafSystem->DisableShadowDepthCaching( m_hRender, bIsShadowDepthRenderingCacheDisabled );
-}
-
 
 //-----------------------------------------------------------------------------
 // Per-entity shadow cast distance + direction
@@ -2067,12 +1809,12 @@ void C_BaseEntity::SetShadowUseOtherEntity( C_BaseEntity *pEntity )
 	m_ShadowDirUseOtherEntity = pEntity;
 }
 
-CDiscontinuousInterpolatedVar< QAngle >& C_BaseEntity::GetRotationInterpolator()
+CInterpolatedVar< QAngle >& C_BaseEntity::GetRotationInterpolator()
 {
 	return m_iv_angRotation;
 }
 
-CDiscontinuousInterpolatedVar< Vector >& C_BaseEntity::GetOriginInterpolator()
+CInterpolatedVar< Vector >& C_BaseEntity::GetOriginInterpolator()
 {
 	return m_iv_vecOrigin;
 }
@@ -2099,10 +1841,7 @@ bool C_BaseEntity::ShouldReceiveProjectedTextures( int flags )
 	if ( IsEffectActive( EF_NODRAW ) )
 		 return false;
 
- 	if ( IsEffectActive( EF_NOFLASHLIGHT ) )
- 		 return false;
-
-	if( ( flags & ( SHADOW_FLAGS_FLASHLIGHT | SHADOW_FLAGS_SIMPLE_PROJECTION ) ) != 0 )
+	if( flags & SHADOW_FLAGS_FLASHLIGHT )
 	{
 		if ( GetRenderMode() > kRenderNormal && GetRenderAlpha() == 0 )
 			 return false;
@@ -2344,9 +2083,9 @@ int C_BaseEntity::GetModelIndex( void ) const
 // Purpose: 
 // Input  : index - 
 //-----------------------------------------------------------------------------
-void C_BaseEntity::SetModelIndex( int idx )
+void C_BaseEntity::SetModelIndex( int index )
 {
-	m_nModelIndex = idx;
+	m_nModelIndex = index;
 	const model_t *pModel = modelinfo->GetModel( m_nModelIndex );
 	SetModelPointer( pModel );
 }
@@ -2360,6 +2099,13 @@ void C_BaseEntity::SetModelPointer( const model_t *pModel )
 		OnNewModel();
 		UpdateVisibility();
 	}
+}
+
+//-----------------------------------------------------------------------------
+
+gender_t C_BaseEntity::GetGender( void ) const
+{
+	return m_Gender;
 }
 
 //-----------------------------------------------------------------------------
@@ -2386,15 +2132,6 @@ void C_BaseEntity::SetMoveCollide( MoveCollide_t val )
 	m_MoveCollide = val;
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: Get rendermode
-// Output : int - the render mode
-//-----------------------------------------------------------------------------
-bool C_BaseEntity::IsTransparent( void )
-{
-	bool modelIsTransparent = modelinfo->IsTranslucent(model);
-	return modelIsTransparent || (m_nRenderMode != kRenderNormal);
-}
 
 //-----------------------------------------------------------------------------
 // Default implementation of compute translucency type
@@ -2433,15 +2170,7 @@ void C_BaseEntity::OnSplitscreenRenderingChanged()
 
 int C_BaseEntity::GetRenderFlags( void )
 {
-	const model_t *pModel = GetModel();
-	if ( pModel && render->DoesBrushModelNeedPowerOf2Framebuffer( pModel ) )
-	{
-		return ERENDERFLAGS_NEEDS_POWER_OF_TWO_FB;
-	}
-	else
-	{
-		return 0;
-	}
+	return 0;
 }
 
 
@@ -2553,6 +2282,7 @@ bool C_BaseEntity::ComputeLightingOrigin( int nAttachmentIndex, Vector modelLigh
 	return true;
 }
 
+
 //-----------------------------------------------------------------------------
 // Purpose: Get this entity's rendering clip plane if one is defined
 // Output : float * - The clip plane to use, or NULL if no clip plane is defined
@@ -2569,35 +2299,19 @@ float *C_BaseEntity::GetRenderClipPlane( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-int C_BaseEntity::DrawBrushModel( bool bDrawingTranslucency, int nFlags, bool bTwoPass )
+int C_BaseEntity::DrawBrushModel( bool bSort, bool bShadowDepth )
 {
 	VPROF_BUDGET( "C_BaseEntity::DrawBrushModel", VPROF_BUDGETGROUP_BRUSHMODEL_RENDERING );
 	// Identity brushes are drawn in view->DrawWorld as an optimization
 	Assert ( modelinfo->GetModelType( model ) == mod_brush );
 
-	ERenderDepthMode_t DepthMode = DEPTH_MODE_NORMAL;
-	if ( ( nFlags & STUDIO_SSAODEPTHTEXTURE ) != 0 )
+	if ( bShadowDepth )
 	{
-		DepthMode = DEPTH_MODE_SSA0;
-	}
-	else if ( ( nFlags & STUDIO_SHADOWDEPTHTEXTURE ) != 0 )
-	{
-		DepthMode = DEPTH_MODE_SHADOW;
-	}
-
-
-	if ( DepthMode != DEPTH_MODE_NORMAL )
-	{
-		render->DrawBrushModelShadowDepth( this, (model_t *)model, GetAbsOrigin(), GetAbsAngles(), DepthMode );
+		render->DrawBrushModelShadowDepth( this, (model_t *)model, GetAbsOrigin(), GetAbsAngles(), DEPTH_MODE_SHADOW );
 	}
 	else
 	{
-		DrawBrushModelMode_t mode = DBM_DRAW_ALL;
-		if ( bTwoPass )
-		{
-			mode = bDrawingTranslucency ? DBM_DRAW_TRANSLUCENT_ONLY : DBM_DRAW_OPAQUE_ONLY;
-		}
-		render->DrawBrushModelEx( this, (model_t *)model, GetAbsOrigin(), GetAbsAngles(), mode );
+		render->DrawBrushModel( this, (model_t *)model, GetAbsOrigin(), GetAbsAngles(), bSort );
 	}
 
 	return 1;
@@ -2623,7 +2337,7 @@ int C_BaseEntity::DrawModel( int flags, const RenderableInstance_t &instance )
 	{
 	case mod_brush:
 		render->SetBlend( ( flags & STUDIO_SHADOWDEPTHTEXTURE ) ? 1.0f : (float)instance.m_nAlpha * ( 1.0f / 255.0f ) );
-		drawn = DrawBrushModel( ( flags & STUDIO_TRANSPARENCY ) ? true : false, ( flags & STUDIO_SHADOWDEPTHTEXTURE ) ? true : false, ( flags & STUDIO_TWOPASS ) ? true : false );
+		drawn = DrawBrushModel( flags & STUDIO_TRANSPARENCY ? true : false, flags & STUDIO_SHADOWDEPTHTEXTURE ? true : false );
 		break;
 	case mod_studio:
 		// All studio models must be derived from C_BaseAnimating.  Issue warning.
@@ -2686,7 +2400,7 @@ void C_BaseEntity::UpdatePartitionListEntry()
 	}
 
 	// add the entity to the KD tree so we will collide against it
-	::partition->RemoveAndInsert( PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS | PARTITION_CLIENT_IK_ATTACHMENT, list, CollisionProp()->GetPartitionHandle() );
+	partition->RemoveAndInsert( PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS | PARTITION_CLIENT_IK_ATTACHMENT, list, CollisionProp()->GetPartitionHandle() );
 }
 
 
@@ -2725,7 +2439,7 @@ void C_BaseEntity::NotifyShouldTransmit( ShouldTransmitState_t state )
 					if ( OnPredictedEntityRemove( false, otherEntity ) )
 					{
 						// Mark it for delete after receive all network data
-						otherEntity->Release();
+						UTIL_Remove( otherEntity );
 					}
 				}
 			}
@@ -2742,7 +2456,7 @@ void C_BaseEntity::NotifyShouldTransmit( ShouldTransmitState_t state )
 			SetDormant( true );
 			
 			// remove the entity from the KD tree so we won't collide against it
-			::partition->Remove( PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS, CollisionProp()->GetPartitionHandle() );
+			partition->Remove( PARTITION_CLIENT_SOLID_EDICTS | PARTITION_CLIENT_RESPONSIVE_EDICTS | PARTITION_CLIENT_NON_STATIC_EDICTS, CollisionProp()->GetPartitionHandle() );
 		
 		}
 		break;
@@ -2781,7 +2495,7 @@ void C_BaseEntity::PreDataUpdate( DataUpdateType_t updateType )
 
 	if ( !bnewentity )
 	{
-		Interp_RestoreToLastNetworked( GetVarMapping(), 0 /*both simulation and animation vars*/ );
+		Interp_RestoreToLastNetworked( GetVarMapping() );
 	}
 
 	if ( bnewentity && !IsClientCreated() )
@@ -2850,7 +2564,6 @@ void C_BaseEntity::UnlinkChild( C_BaseEntity *pParent, C_BaseEntity *pChild )
 	pChild->m_pMovePrevPeer = NULL;
 	pChild->m_pMoveParent = NULL;
 	pChild->RemoveFromAimEntsList();
-	pChild->OnFastReflectionRenderingChanged();
 
 	Interp_HierarchyUpdateInterpolationAmounts();
 }
@@ -2880,7 +2593,6 @@ void C_BaseEntity::LinkChild( C_BaseEntity *pParent, C_BaseEntity *pChild )
 	pParent->m_pMoveChild = pChild;
 	pChild->m_pMoveParent = pParent;
 	pChild->AddToAimEntsList();
-	pChild->OnFastReflectionRenderingChanged();
 
 	Interp_HierarchyUpdateInterpolationAmounts();
 }
@@ -3067,11 +2779,6 @@ void C_BaseEntity::SetParent( C_BaseEntity *pParentEntity, int iParentAttachment
 		LinkChild( pParentEntity, this );
 	}
 
-	if ( !IsServerEntity() )
-	{
-		m_hNetworkMoveParent = pParentEntity;
-	}
-	
 	m_iParentAttachment = iParentAttachment;
 	
 	m_vecAbsOrigin.Init( FLT_MAX, FLT_MAX, FLT_MAX );
@@ -3218,13 +2925,16 @@ void C_BaseEntity::PostDataUpdate( DataUpdateType_t updateType )
 		m_nCreationTick = gpGlobals->tickcount;
 	}
 
+	CheckInitPredictable( "PostDataUpdate" );
+
 #if !defined( NO_ENTITY_PREDICTION )
 	// It's possible that a new entity will need to be forceably added to the 
 	//   player simulation list.  If so, do this here
-	if ( IsPlayerSimulated() && C_BasePlayer::IsLocalPlayer( m_hPlayerSimulationOwner ) )
+	if ( IsPlayerSimulated() &&
+		C_BasePlayer::IsLocalPlayer( m_hOwnerEntity ) )
 	{
 		// Make sure player is driving simulation (field is only ever sent to local player)
-		SetPlayerSimulated( ToBasePlayer( m_hPlayerSimulationOwner ) );
+		SetPlayerSimulated( ToBasePlayer( m_hOwnerEntity ) );
 	}
 #endif
 
@@ -3244,77 +2954,14 @@ void C_BaseEntity::PostDataUpdate( DataUpdateType_t updateType )
 	}
 }
 
-static ConVar cl_simulationtimefix( "cl_simulationtimefix", "1", FCVAR_DEVELOPMENTONLY );
-void C_BaseEntity::OnSimulationTimeChanging( float flPreviousSimulationTime, float flNextSimulationTime )
-{
-	if ( m_bDisableSimulationFix )
-		return;
-
-	if ( !cl_simulationtimefix.GetBool() )
-	{
-		return;
-	}
-
-	if ( GetPredictable() || IsClientCreated() )
-	{
-		return;
-	}
-
-	if ( !ShouldDraw() )
-	{
-		return;
-	}
-
-	// If the m_flSimulationTime is changing faster than or in lockstep with the interpolation amount, then never do a fixup
-	float flOriginInterpolationAmount = m_iv_vecOrigin.GetInterpolationAmount();
-	float dtSimulationTimestamps = ROUND_TO_TICKS( flNextSimulationTime - flPreviousSimulationTime );
-	if ( dtSimulationTimestamps <= flOriginInterpolationAmount )
-		return;
-
-	// In the worst case (w/o packet loss) the engine could hit a slow frame and have to run off 0.1 (MAX_FRAMETIME) seconds worth of ticks.
-	// Thus, something moving would get new m_flSimulationTime sample up to ROUND_TO_TICKS( 0.1f ) seconds from the previous time which
-	//  is longer than the interpolation interval but still considered "smooth" and continuous motion.  We don't want to mess that case up, so what we
-	//  do is to see how far in the past the previous packet time stamp was and if the simulation time delta is even greater than that only then do we 
-	//  add some fixup samples.
-
-	// Since we haven't called PostDataUpdate, m_flLastMessageTime is the timestamp of the last packet containing this entity and engine->GetLastTimeStamp() is the timestamp of the currently being 
-	//  processed packet
-	// TBD:  Avoid the call into the engine-> virtual interface!!!
-	float dtFromLastPacket = ROUND_TO_TICKS( engine->GetLastTimeStamp() - m_flLastMessageTime );
-
-	// If the m_flSimulationTime time will have changed more quickly than the timestamps of the last two packets received, also skip fixup
-	if ( dtSimulationTimestamps <= dtFromLastPacket )
-		return;
-
-	// Worst case backfill is 100 msecs (default multiplayer interpolation amount)
-	float flSampleBackFillMaxTime = ROUND_TO_TICKS( 0.1f );
-
-	m_iv_vecOrigin.RestoreToLastNetworked();
-	m_iv_angRotation.RestoreToLastNetworked();
-
-	float flTimeBeforeWhichToLeaveOldSamples = flPreviousSimulationTime + TICK_INTERVAL * 0.5f;
-
-	for ( float simtime = flNextSimulationTime - flSampleBackFillMaxTime;  
-		  simtime < flNextSimulationTime; 
-		  simtime += TICK_INTERVAL )
-	{
-		// Don't stomp preexisting data, though
-		if ( simtime < flTimeBeforeWhichToLeaveOldSamples )
-			continue;
-
-		m_iv_vecOrigin.NoteChanged( gpGlobals->curtime, simtime, false );
-		m_iv_angRotation.NoteChanged( gpGlobals->curtime, simtime, false );
-	}
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Latch simulation values when the entity has not changed
 //-----------------------------------------------------------------------------
 void C_BaseEntity::OnDataUnchangedInPVS()
 {
 	Assert( m_hNetworkMoveParent.Get() || !m_hNetworkMoveParent.IsValid() );
-	HierarchySetParent(m_hNetworkMoveParent);
-	
+	HierarchySetParent( m_hNetworkMoveParent );
+
 	MarkMessageReceived();
 }
 
@@ -3374,26 +3021,6 @@ void C_BaseEntity::CheckInitPredictable( const char *context )
 
 	InitPredictable( pOwner );
 #endif
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: See if a predictable should stop predicting
-// Input  : *context - 
-//-----------------------------------------------------------------------------
-void C_BaseEntity::CheckShutdownPredictable( const char *context )
-{
-	if ( IsClientCreated() )
-		return;
-
-	if ( !ShouldPredict() || 
-		!GetPredictionEligible() ||
-		(GetPredictionOwner() == NULL) )
-	{
-		if( IsIntermediateDataAllocated() )
-		{
-			ShutdownPredictable();
-		}
-	}
 }
 
 //-----------------------------------------------------------------------------
@@ -3472,17 +3099,7 @@ void C_BaseEntity::OnStoreLastNetworkedValue()
 
 	// Kind of a hack, but we want to latch the actual networked value for origin/angles, not what's sitting in m_vecOrigin in the
 	//  ragdoll case where we don't copy it over in MoveToLastNetworkOrigin
-#if defined( CSTRIKE15 )
-	bool bIsGhost = false;
-	if ( IsPlayer() )
-	{
-		C_CSPlayer *pCSPlayer = static_cast< C_CSPlayer* >( this );
-		bIsGhost = pCSPlayer && pCSPlayer->IsPlayerGhost();
-	}
-	if ( m_bClientSideRagdoll && GetPredictable() && !bIsGhost )
-#else
 	if ( m_bClientSideRagdoll && GetPredictable() )
-#endif
 	{
 		bRestore = true;
 		savePos = GetLocalOrigin();
@@ -3540,7 +3157,7 @@ void C_BaseEntity::OnLatchInterpolatedVariables( int flags )
 		if ( type & EXCLUDE_AUTO_LATCH )
 			continue;
 
-		if ( watcher->NoteChanged( gpGlobals->curtime, changetime, bUpdateLastNetworkedValue ) )
+		if ( watcher->NoteChanged( changetime, bUpdateLastNetworkedValue ) )
 			e->m_bNeedsToInterpolate = true;
 	}
 	
@@ -3549,26 +3166,6 @@ void C_BaseEntity::OnLatchInterpolatedVariables( int flags )
 		AddToEntityList(ENTITY_LIST_INTERPOLATE);
 	}
 }
-
-float CBaseEntity::GetEffectiveInterpolationCurTime( float currentTime )
-{
-	if ( GetPredictable() || IsClientCreated() )
-	{
-		int slot = GetSplitUserPlayerPredictionSlot();
-		Assert( slot != -1 );
-		C_BasePlayer *localplayer = C_BasePlayer::GetLocalPlayer( slot );
-		if ( localplayer )
-		{
-			currentTime = localplayer->GetFinalPredictedTime();
-			currentTime -= TICK_INTERVAL;
-			currentTime += ( gpGlobals->interpolation_amount * TICK_INTERVAL );
-		}
-	}
-
-	return currentTime;
-}
-
-static ConVar cl_interp_watch( "cl_interp_watch", "-2", 0 );
 
 int CBaseEntity::BaseInterpolatePart1( float &currentTime, Vector &oldOrigin, QAngle &oldAngles, int &bNoMoreChanges )
 {
@@ -3598,39 +3195,12 @@ int CBaseEntity::BaseInterpolatePart1( float &currentTime, Vector &oldOrigin, QA
 		}
 	}
 
-	//
-	// When playing GOTV demo or watching HLTV make sure that the IN_EYE
-	// entity and their weapon don't interpolate causing lag behind shots
-	//
-	if ( HLTVCamera() && engine->IsPlayingDemo() && engine->GetDemoPlaybackParameters() && engine->GetDemoPlaybackParameters()->m_bAnonymousPlayerIdentity &&
-		( HLTVCamera()->GetMode() == OBS_MODE_IN_EYE ) )
-	{
-		static const ConVar *s_pUpdateRate = g_pCVar->FindVar( "cl_updaterate" );
-		C_BaseEntity *pInEyeEntity = HLTVCamera()->GetPrimaryTarget();
-		if ( pInEyeEntity && pInEyeEntity->IsPlayer() && s_pUpdateRate )
-		{
-			float flAdjustDirection = ( ( this == pInEyeEntity ) || ( this->GetMoveParent() == pInEyeEntity ) ) ? 1.0f : -1.0f;
-			float flTimeAdjustment = ( 1.0f / s_pUpdateRate->GetFloat() ); // ( 1/16 ) / ( 1/64 ) = 4
-			currentTime += flTimeAdjustment * flAdjustDirection; // differently interpolate IN_EYE observed entity and children
-		}
-	}
-
-	//
-	// Run normal calculations to compute interpolation amount
-	//
-
 	oldOrigin = m_vecOrigin;
 	oldAngles = m_angRotation;
 
 	bNoMoreChanges = Interp_Interpolate( GetVarMapping(), currentTime );
 	if ( cl_interp_all.GetInt() || (m_EntClientFlags & ENTCLIENTFLAG_ALWAYS_INTERPOLATE) )
 		bNoMoreChanges = 0;
-
-	if ( cl_interp_watch.GetInt() == index )
-	{
-		SpewInterpolatedVar( &m_iv_vecOrigin, currentTime, m_iv_vecOrigin.GetInterpolationAmount(), true );
-
-	}
 
 	return INTERPOLATE_CONTINUE;
 }
@@ -3688,12 +3258,6 @@ CStudioHdr *C_BaseEntity::OnNewModel()
 	g_pClientLeafSystem->SetModelType( m_hRender );
 	InvalidatePhysicsRecursive( BOUNDS_CHANGED | SEQUENCE_CHANGED );
 	SetGlobalFadeScale( GetGlobalFadeScale() );
-
-	// Can we use the model fast path?
-	const model_t *pModel = GetModel();
-	m_bCanUseBrushModelFastPath = pModel && ( modelinfo->GetModelType( pModel ) == mod_brush ) &&
-		!modelinfo->ModelHasMaterialProxy( pModel );
-
 	return NULL;
 }
 
@@ -3780,18 +3344,7 @@ bool C_BaseEntity::CreateLightEffects( void )
 
 void C_BaseEntity::MoveToLastReceivedPosition( bool force )
 {
-#if defined( CSTRIKE15 )
-	bool bIsGhost = false;
-	if ( IsPlayer() )
-	{
-		C_CSPlayer *pCSPlayer = static_cast< C_CSPlayer* >( this );
-		bIsGhost = pCSPlayer && pCSPlayer->IsPlayerGhost();
-	}
-
-	if ( force || ( !m_bClientSideRagdoll ) || ( m_bClientSideRagdoll && bIsGhost ) )
-#else
 	if ( force || ( !m_bClientSideRagdoll ) )
-#endif
 	{
 		SetLocalOrigin( GetNetworkOrigin() );
 		SetLocalAngles( GetNetworkAngles() );
@@ -3967,12 +3520,8 @@ void C_BaseEntity::ClientThink()
 {
 }
 
-static ConVar hermite( "hermite_fix", "1", FCVAR_DEVELOPMENTONLY, "Don't interpolate previous hermite sample when fixing up times." );
-
-extern bool g_bHermiteFix;
-
 // Defined in engine
-static ConVar cl_interpolate( "cl_interpolate", "1", FCVAR_RELEASE, "Enables or disables interpolation on listen servers or during demo playback" );
+static ConVar cl_interpolate( "cl_interpolate", "1.0f", FCVAR_USERINFO | FCVAR_DEVELOPMENTONLY );
 // (static function)
 void C_BaseEntity::InterpolateServerEntities()
 {
@@ -3980,17 +3529,7 @@ void C_BaseEntity::InterpolateServerEntities()
 
 	bool bPrevInterpolate = s_bInterpolate;
 
-	bool bHermiteFix = hermite.GetBool();
-	if ( bHermiteFix != g_bHermiteFix )
-	{
-		g_bHermiteFix = bHermiteFix;
-	}
-
-	// Determine whether interpolation is enabled
-	bool bInterpolate = cl_interpolate.GetBool();
-	if ( !bInterpolate && engine->IsConnected() && !engine->IsPlayingDemo() && !engine->IsClientLocalToActiveServer() )
-		bInterpolate = true; // client is connected and not playing demo and not on listen server, force interpolation ON
-	s_bInterpolate = bInterpolate;
+	s_bInterpolate = cl_interpolate.GetBool();
 
 	// Don't interpolate during timedemo playback or when engine is paused
 	if ( engine->IsPlayingTimeDemo() || engine->IsPaused() )
@@ -4005,10 +3544,13 @@ void C_BaseEntity::InterpolateServerEntities()
 		s_bInterpolate = false;
 	}
 
-	if ( IsSimulatingOnAlternateTicks() != g_bWasSkipping || IsEngineThreaded() != g_bWasThreaded )
+	if ( IsSimulatingOnAlternateTicks() != g_bWasSkipping ||
+		 IsEngineThreaded() != g_bWasThreaded ||
+		 cl_interp_threadmodeticks.GetInt() != g_nThreadModeTicks )
 	{
 		g_bWasSkipping = IsSimulatingOnAlternateTicks();
 		g_bWasThreaded = IsEngineThreaded();
+		g_nThreadModeTicks = cl_interp_threadmodeticks.GetInt();
 
 		C_BaseEntityIterator iterator;
 		C_BaseEntity *pEnt;
@@ -4050,28 +3592,26 @@ void C_BaseEntity::AddVisibleEntities()
 	VPROF_BUDGET( "C_BaseEntity::AddVisibleEntities", VPROF_BUDGETGROUP_WORLD_RENDERING );
 
 	// Let non-dormant client created predictables get added, too
-	FOR_EACH_VALID_SPLITSCREEN_PLAYER( hh )
+	Assert( 0 ); // FIXME
+	int c = GetPredictables( 0 )->GetPredictableCount();
+	for ( int i = 0 ; i < c ; i++ )
 	{
-		int c = GetPredictables( hh )->GetPredictableCount();
-		for ( int i = 0 ; i < c ; i++ )
-		{
-			C_BaseEntity *pEnt = GetPredictables( hh )->GetPredictable( i );
-			if ( !pEnt )
-				continue;
+		C_BaseEntity *pEnt = GetPredictables( 0 )->GetPredictable( i );
+		if ( !pEnt )
+			continue;
 
-			if ( !pEnt->IsClientCreated() )
-				continue;
+		if ( !pEnt->IsClientCreated() )
+			continue;
 
-			// Only draw until it's ack'd since that means a real entity has arrived
-			if ( pEnt->m_PredictableID.GetAcknowledged() )
-				continue;
+		// Only draw until it's ack'd since that means a real entity has arrived
+		if ( pEnt->m_PredictableID.GetAcknowledged() )
+			continue;
 
-			// Don't draw if dormant
-			if ( pEnt->IsDormantPredictable() )
-				continue;
+		// Don't draw if dormant
+		if ( pEnt->IsDormantPredictable() )
+			continue;
 
-			pEnt->UpdateVisibility();	
-		}
+		pEnt->UpdateVisibility();	
 	}
 #endif
 }
@@ -4089,13 +3629,28 @@ void C_BaseEntity::OnPreDataChanged( DataUpdateType_t type )
 
 void C_BaseEntity::OnDataChanged( DataUpdateType_t type )
 {
-	// Set up shadows; do it here so that objects can change shadowcasting state
-	CreateShadow();
+	// See if it needs to allocate prediction stuff
+	CheckInitPredictable( "OnDataChanged" );
 
 	if ( type == DATA_UPDATE_CREATED )
 	{
 		UpdateVisibility();
+
+		// Now we can poll the object properly for whether or not it's usable
+		if ( IsPotentiallyUsable() )
+		{
+			// This can be multiply called in some circumstance, so make sure we don't doubly add!
+			if ( gm_UsableObjects.Find( this ) == gm_UsableObjects.InvalidIndex() )
+			{
+				gm_UsableObjects.AddToTail( this );
+			}
+		}
 	}
+
+	// Set up shadows; do it here so that objects can change shadowcasting state
+	// NOTE: Visibility must be set up prior to creating shadows; we can't create
+	// a shadow if it's not in the leaf system.
+	CreateShadow();
 
 	// These may have changed in the network update
 	AlphaProp()->SetRenderFX( GetRenderFX(), GetRenderMode() );
@@ -4168,7 +3723,7 @@ bool C_BaseEntity::IsBrushModel() const
 // This method works when we've got a studio model
 //-----------------------------------------------------------------------------
 void C_BaseEntity::AddStudioDecal( const Ray_t& ray, int hitbox, int decalIndex, 
-								  bool doTrace, trace_t& tr, int maxLODToDecal, int nAdditionalDecalFlags )
+								  bool doTrace, trace_t& tr, int maxLODToDecal )
 {
 	if (doTrace)
 	{
@@ -4190,7 +3745,7 @@ void C_BaseEntity::AddStudioDecal( const Ray_t& ray, int hitbox, int decalIndex,
 	CreateModelInstance();
 
 	// FIXME: Pass in decal up?
-	Vector up(0, 0, 1);
+	Vector up(0, 0, -1);	// TERROR: inverting to fix upside-down bullet holes
 
 	if (doTrace && (GetSolid() == SOLID_VPHYSICS) && !tr.startsolid && !tr.allsolid)
 	{
@@ -4208,22 +3763,12 @@ void C_BaseEntity::AddStudioDecal( const Ray_t& ray, int hitbox, int decalIndex,
 	}
 }
 
-void C_BaseEntity::AddStudioMaterialDecal( const Ray_t& ray, IMaterial *pDecalMaterial, float flInputRadius, Vector vec_up )
-{
-	
-	if ( !r_drawmodeldecals.GetBool() || pDecalMaterial == NULL )
-		return;
-
-	// Found the point, now lets apply the decals
-	CreateModelInstance();
-	modelrender->AddDecal( m_ModelInstance, ray, -vec_up, -1, GetStudioBody(), false, ADDDECAL_TO_ALL_LODS, pDecalMaterial, flInputRadius, flInputRadius );
-}
 
 //-----------------------------------------------------------------------------
 // This method works when we've got a brush model
 //-----------------------------------------------------------------------------
 void C_BaseEntity::AddBrushModelDecal( const Ray_t& ray, const Vector& decalCenter, 
-									  int decalIndex, bool doTrace, trace_t& tr, const Vector *saxis, int nAdditionalDecalFlags  )
+									  int decalIndex, bool doTrace, trace_t& tr )
 {
 	Vector vecNormal;
 	if ( doTrace )
@@ -4241,7 +3786,7 @@ void C_BaseEntity::AddBrushModelDecal( const Ray_t& ray, const Vector& decalCent
 	}
 
 	effects->DecalShoot( decalIndex, index, 
-		model, GetAbsOrigin(), GetAbsAngles(), decalCenter, saxis, 0, &vecNormal, nAdditionalDecalFlags );
+		model, GetAbsOrigin(), GetAbsAngles(), decalCenter, NULL, 0, &vecNormal );
 }
 
 
@@ -4249,7 +3794,7 @@ void C_BaseEntity::AddBrushModelDecal( const Ray_t& ray, const Vector& decalCent
 // A method to apply a decal to an entity
 //-----------------------------------------------------------------------------
 void C_BaseEntity::AddDecal( const Vector& rayStart, const Vector& rayEnd,
-		const Vector& decalCenter, int hitbox, int decalIndex, bool doTrace, trace_t& tr, int maxLODToDecal, const Vector *saxis, int nAdditionalDecalFlags )
+		const Vector& decalCenter, int hitbox, int decalIndex, bool doTrace, trace_t& tr, int maxLODToDecal )
 {
 	Ray_t ray;
 	ray.Init( rayStart, rayEnd );
@@ -4262,11 +3807,11 @@ void C_BaseEntity::AddDecal( const Vector& rayStart, const Vector& rayEnd,
 	switch ( modelType )
 	{
 	case mod_studio:
-		AddStudioDecal( ray, hitbox, decalIndex, doTrace, tr, maxLODToDecal, nAdditionalDecalFlags );
+		AddStudioDecal( ray, hitbox, decalIndex, doTrace, tr, maxLODToDecal );
 		break;
 
 	case mod_brush:
-		AddBrushModelDecal( ray, decalCenter, decalIndex, doTrace, tr, saxis, nAdditionalDecalFlags );
+		AddBrushModelDecal( ray, decalCenter, decalIndex, doTrace, tr );
 		break;
 
 	default:
@@ -4317,7 +3862,7 @@ void *C_BaseEntity::operator new( size_t stAllocateBlock )
 {
 	Assert( stAllocateBlock != 0 );	
 	MEM_ALLOC_CREDIT();
-	void *pMem = MemAlloc_AllocAligned( stAllocateBlock, 16 );
+	void *pMem = MemAlloc_Alloc( stAllocateBlock );
 	memset( pMem, 0, stAllocateBlock );
 	return pMem;												
 }
@@ -4326,7 +3871,7 @@ void *C_BaseEntity::operator new[]( size_t stAllocateBlock )
 {
 	Assert( stAllocateBlock != 0 );				
 	MEM_ALLOC_CREDIT();
-	void *pMem = MemAlloc_AllocAligned( stAllocateBlock, 16 );
+	void *pMem = MemAlloc_Alloc( stAllocateBlock );
 	memset( pMem, 0, stAllocateBlock );
 	return pMem;												
 }
@@ -4334,7 +3879,7 @@ void *C_BaseEntity::operator new[]( size_t stAllocateBlock )
 void *C_BaseEntity::operator new( size_t stAllocateBlock, int nBlockUse, const char *pFileName, int nLine )
 {
 	Assert( stAllocateBlock != 0 );	
-	void *pMem = MemAlloc_AllocAlignedFileLine( stAllocateBlock, 16, pFileName, nLine );
+	void *pMem = MemAlloc_Alloc( stAllocateBlock, pFileName, nLine );
 	memset( pMem, 0, stAllocateBlock );
 	return pMem;												
 }
@@ -4342,7 +3887,7 @@ void *C_BaseEntity::operator new( size_t stAllocateBlock, int nBlockUse, const c
 void *C_BaseEntity::operator new[]( size_t stAllocateBlock, int nBlockUse, const char *pFileName, int nLine )
 {
 	Assert( stAllocateBlock != 0 );				
-	void *pMem = MemAlloc_AllocAlignedFileLine( stAllocateBlock, 16, pFileName, nLine );
+	void *pMem = MemAlloc_Alloc( stAllocateBlock, pFileName, nLine );
 	memset( pMem, 0, stAllocateBlock );
 	return pMem;												
 }
@@ -4354,14 +3899,8 @@ void *C_BaseEntity::operator new[]( size_t stAllocateBlock, int nBlockUse, const
 //-----------------------------------------------------------------------------
 void C_BaseEntity::operator delete( void *pMem )
 {
-#ifdef _DEBUG
-	// set the memory to a known value
-	int size = MemAlloc_GetSizeAligned( pMem );
-	Q_memset( pMem, 0xdd, size );
-#endif
-
 	// get the engine to free the memory
-	MemAlloc_FreeAligned( pMem );
+	MemAlloc_Free( pMem );
 }
 
 #include "tier0/memdbgon.h"
@@ -4381,15 +3920,6 @@ C_Team *C_BaseEntity::GetTeam( void )
 int C_BaseEntity::GetTeamNumber( void ) const
 {
 	return m_iTeamNum;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Output : int
-//-----------------------------------------------------------------------------
-int C_BaseEntity::GetPendingTeamNumber( void ) const
-{
-	return m_iPendingTeamNum;
 }
 
 //-----------------------------------------------------------------------------
@@ -4450,10 +3980,6 @@ void C_BaseEntity::AddToLeafSystem( bool bRenderWithViewModels )
 		ClientLeafSystem()->SetModelType( m_hRender );
 		ClientLeafSystem()->DisableCachedRenderBounds( m_hRender, m_bDisableCachedRenderBounds );
 	}
-	OnFastReflectionRenderingChanged();
-	OnDisableShadowDepthRenderingChanged();
-	OnDisableCSMRenderingChanged();
-	OnShadowDepthRenderingCacheableStateChanged();
 }
 
 
@@ -4462,6 +3988,10 @@ void C_BaseEntity::AddToLeafSystem( bool bRenderWithViewModels )
 //-----------------------------------------------------------------------------
 void C_BaseEntity::CreateShadow()
 {
+	// Can't create shadows for things that aren't in the leaf system
+	if ( m_hRender == INVALID_CLIENT_RENDER_HANDLE )
+		return;
+
 	CBitVec< MAX_SPLITSCREEN_PLAYERS > bvPrevBits;
 	bvPrevBits.Copy( m_ShadowBits );
 	m_ShadowBits.ClearAll();
@@ -4814,30 +4344,6 @@ void C_BaseEntity::SetLocalAngularVelocity( const QAngle &vecAngVelocity )
 }
 
 
-void C_BaseEntity::Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity )
-{
-	//TODO: Beef this up to work more like the server version.
-	Assert( GetPredictable() ); //does this even make sense unless we're predicting the teleportation?
-	int iEffects = GetEffects();
-	if( newPosition )
-	{
-		SetNetworkOrigin( *newPosition );
-		iEffects |= EF_NOINTERP;
-	}
-	if( newAngles )
-	{
-		SetNetworkAngles( *newAngles );
-		iEffects |= EF_NOINTERP;
-	}
-	if( newVelocity )
-	{
-		SetLocalVelocity( *newVelocity );
-		iEffects |= EF_NOINTERP;
-	}
-	SetEffects( iEffects );
-}
-
-
 //-----------------------------------------------------------------------------
 // Sets the local position from a transform
 //-----------------------------------------------------------------------------
@@ -4895,6 +4401,9 @@ matrix3x4_t& C_BaseEntity::GetParentToWorldTransform( matrix3x4_t &tempMatrix )
 	{
 		Vector vOrigin;
 		QAngle vAngles;
+
+		C_BaseAnimating::AutoAllowBoneAccess boneaccess( true, false );
+
 		if ( pMoveParent->GetAttachment( m_iParentAttachment, vOrigin, vAngles ) )
 		{
 			AngleMatrix( vAngles, vOrigin, tempMatrix );
@@ -4961,7 +4470,6 @@ void C_BaseEntity::CalcAbsolutePosition( )
 	MatrixSetColumn( GetLocalOrigin(), 3, matEntityToParent );
 
 	// concatenate with our parent's transform
-	m_pMoveParent->CalcAbsolutePosition();
 	ALIGN16 matrix3x4_t scratchMatrix ALIGN16_POST;
 	ConcatTransforms( GetParentToWorldTransform( scratchMatrix ), matEntityToParent, m_rgflCoordinateFrame );
 
@@ -5279,12 +4787,6 @@ bool C_BaseEntity::PostNetworkDataReceived( int commands_acknowledged )
 	return haderrors;
 }
 
-void C_BaseEntity::HandlePredictionError( bool bErrorInThisEntity )
-{
-
-}
-
-
 // Stuff implemented for weapon prediction code
 void C_BaseEntity::SetSize( const Vector &vecMin, const Vector &vecMax )
 {
@@ -5307,10 +4809,6 @@ int C_BaseEntity::PrecacheModel( const char *name )
 //-----------------------------------------------------------------------------
 void C_BaseEntity::Remove( )
 {
-	if ( IsMarkedForDeletion( ) )
-		return;
-	AddEFlags( EFL_KILLME );	// Make sure to ignore further calls into here or UTIL_Remove.
-
 	// Nothing for now, if it's a predicted entity, could flag as "delete" or dormant
 	if ( GetPredictable() || IsClientCreated() )
 	{
@@ -5319,13 +4817,7 @@ void C_BaseEntity::Remove( )
 		SetMoveType( MOVETYPE_NONE );
 	}
 
-	if ( !s_bImmediateRemovesAllowed )
-	{
-		AddToEntityList( ENTITY_LIST_DELETE );
-		return;
-	}
-
-	Release();
+	UTIL_Remove( this );
 }
 
 
@@ -5361,7 +4853,7 @@ C_BaseEntity *C_BaseEntity::Instance( int iEnt )
 
 #ifdef WIN32
 #pragma warning( push )
-#include <typeinfo.h>
+#include <typeinfo>
 #pragma warning( pop )
 #endif
 
@@ -5374,17 +4866,13 @@ const char *C_BaseEntity::GetClassname( void )
 	static char outstr[ 256 ];
 	outstr[ 0 ] = 0;
 	bool gotname = false;
-	ClientClass *pClientClass = GetClientClass();
-	if ( pClientClass && pClientClass->m_pMapClassname )
-		return pClientClass->m_pMapClassname;
-
 #ifndef NO_ENTITY_PREDICTION
 	if ( GetPredDescMap() )
 	{
 		const char *mapname =  GetClassMap().Lookup( GetPredDescMap()->dataClassName );
 		if ( mapname && mapname[ 0 ] ) 
 		{
-			Q_strncpy( outstr, mapname, sizeof( outstr ) );
+			Q_snprintf( outstr, sizeof( outstr ), "%s", mapname );
 			gotname = true;
 		}
 	}
@@ -5486,9 +4974,6 @@ C_BaseEntity *C_BaseEntity::CreatePredictedEntityByName( const char *classname, 
 #if !defined( NO_ENTITY_PREDICTION ) && defined( USE_PREDICTABLEID )
 	C_BasePlayer *player = C_BaseEntity::GetPredictionPlayer();
 
-	int slot = C_BasePlayer::GetSplitScreenSlotForPlayer( player );
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD( slot );
-
 	Assert( player );
 	Assert( player->m_pCurrentCommand );
 	Assert( prediction->InPrediction() );
@@ -5528,7 +5013,7 @@ C_BaseEntity *C_BaseEntity::CreatePredictedEntityByName( const char *classname, 
 	}
 
 	// It's predictable
-	ent->SetPredictionEligible( true );	
+	ent->SetPredictionEligible( true );
 
 	// Set up "shared" id number
 	ent->m_PredictableID.SetRaw( testId.GetRaw() );
@@ -5542,13 +5027,12 @@ C_BaseEntity *C_BaseEntity::CreatePredictedEntityByName( const char *classname, 
 
 	// Attach to entity
 	ent->m_pPredictionContext = context;
-	ent->m_nSplitUserPlayerPredictionSlot = slot;
 
 	// Add to client entity list
 	ClientEntityList().AddNonNetworkableEntity( ent );
 
 	//  and predictables
-	GetPredictables( slot )->AddToPredictableList( ent );
+	g_Predictables.AddToPredictableList( ent );
 
 	// Duhhhh..., but might as well be safe
 	Assert( !ent->GetPredictable() );
@@ -5664,6 +5148,7 @@ void C_BaseEntity::UpdateOnRemove( void )
 	Assert( !GetMoveParent() );
 	UnlinkFromHierarchy();
 	SetGroundEntity( NULL );
+	gm_UsableObjects.FindAndFastRemove( this );
 }
 
 //-----------------------------------------------------------------------------
@@ -5774,24 +5259,13 @@ void C_BaseEntity::AllocateIntermediateData( void )
 
 	m_pOriginalData = new unsigned char[ allocsize ];
 	Q_memset( m_pOriginalData, 0, allocsize );
-	for ( int i = 0; i < ARRAYSIZE( m_pIntermediateData ); i++ )
+	for ( int i = 0; i < MULTIPLAYER_BACKUP; i++ )
 	{
 		m_pIntermediateData[ i ] = new unsigned char[ allocsize ];
 		Q_memset( m_pIntermediateData[ i ], 0, allocsize );
 	}
 
-	if( !physenv || physenv->IsPredicted() ) //either predicted physics or don't know if we're predicting physics
-	{
-		for ( int i = 0; i < ARRAYSIZE( m_pIntermediateData_FirstPredicted ); i++ )
-		{
-			m_pIntermediateData_FirstPredicted[i] = new unsigned char[ allocsize ];
-			Q_memset( m_pIntermediateData_FirstPredicted[ i ], 0, allocsize );
-		}
-
-		m_nIntermediateData_FirstPredictedShiftMarker = -1;
-	}
-
-	m_nIntermediateDataCount = -1;
+	m_nIntermediateDataCount = 0;
 #endif
 }
 
@@ -5803,25 +5277,15 @@ void C_BaseEntity::DestroyIntermediateData( void )
 #if !defined( NO_ENTITY_PREDICTION )
 	if ( !m_pOriginalData )
 		return;
-	for ( int i = 0; i < ARRAYSIZE( m_pIntermediateData ); i++ )
+	for ( int i = 0; i < MULTIPLAYER_BACKUP; i++ )
 	{
 		delete[] m_pIntermediateData[ i ];
 		m_pIntermediateData[ i ] = NULL;
 	}
-
-	if( m_pIntermediateData_FirstPredicted[0] != NULL )
-	{
-		for ( int i = 0; i < ARRAYSIZE( m_pIntermediateData_FirstPredicted ); i++ )
-		{
-			delete[] m_pIntermediateData_FirstPredicted[ i ];
-			m_pIntermediateData_FirstPredicted[ i ] = NULL;
-		}		
-	}
-
 	delete[] m_pOriginalData;
 	m_pOriginalData = NULL;
 
-	m_nIntermediateDataCount = -1;
+	m_nIntermediateDataCount = 0;
 #endif
 }
 
@@ -5840,7 +5304,7 @@ void C_BaseEntity::ShiftIntermediateDataForward( int slots_to_remove, int number
 	Assert( number_of_commands_run >= slots_to_remove );
 
 	// Just moving pointers, yeah
-	byte *saved[ ARRAYSIZE( m_pIntermediateData ) ];
+	byte *saved[ MULTIPLAYER_BACKUP ];
 
 	// Remember first slots
 	int i = 0;
@@ -5862,152 +5326,6 @@ void C_BaseEntity::ShiftIntermediateDataForward( int slots_to_remove, int number
 
 		m_pIntermediateData[ slot ] = saved[ i ];
 	}
-
-	m_nIntermediateDataCount -= slots_to_remove;
-	if( m_nIntermediateDataCount < -1 )
-	{
-		m_nIntermediateDataCount = -1;
-	}
-#endif
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : slots_to_remove -  
-//-----------------------------------------------------------------------------
-void C_BaseEntity::ShiftFirstPredictedIntermediateDataForward( int slots_to_remove )
-{
-#if !defined( NO_ENTITY_PREDICTION )
-	if ( !m_pIntermediateData_FirstPredicted[0] || m_nIntermediateData_FirstPredictedShiftMarker == -1 )
-		return;
-
-	if( m_nIntermediateData_FirstPredictedShiftMarker <= slots_to_remove ) //acknowledged more commands than we predicted, early out
-	{
-		m_nIntermediateData_FirstPredictedShiftMarker = 0;
-		return;
-	}
-
-	// Just moving pointers, yeah
-	byte *saved_FirstPredicted[ ARRAYSIZE( m_pIntermediateData_FirstPredicted ) ];
-
-	// Remember first slots
-	int i = 0;
-	for ( ; i < slots_to_remove; i++ )
-	{
-		saved_FirstPredicted[ i ] = m_pIntermediateData_FirstPredicted[ i ];
-	}
-
-	// Move rest of slots forward up to last slot
-	for ( ; i <= m_nIntermediateData_FirstPredictedShiftMarker; i++ )
-	{
-		m_pIntermediateData_FirstPredicted[ i - slots_to_remove ] = m_pIntermediateData_FirstPredicted[ i ];
-	}
-
-	int iEndBase = (m_nIntermediateData_FirstPredictedShiftMarker + 1) - slots_to_remove;
-
-	Assert( iEndBase >= 0 );
-
-	// Put remembered slots onto end
-	for ( i = 0; i < slots_to_remove; i++ )
-	{
-		m_pIntermediateData_FirstPredicted[ iEndBase + i ] = saved_FirstPredicted[ i ];
-	}
-
-	m_nIntermediateData_FirstPredictedShiftMarker -= slots_to_remove;
-	
-#endif
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: For a predicted entity that is physically simulated, compensate for the prediction frames being coupled to player commands
-//			by shifting them around if there's an unequal number of ticks and player commands executed on the server
-// Input  : delta - number of server ticks elapsed minus the number of player commands acknowledged
-//			last_slot - the number of valid frames currently stored in m_pIntermediateData
-//-----------------------------------------------------------------------------
-void C_BaseEntity::ShiftIntermediateData_TickAdjust( int delta, int last_slot )
-{
-#if !defined( NO_ENTITY_PREDICTION )
-	Assert( m_pIntermediateData );
-	if ( !m_pIntermediateData || (last_slot == 0) )
-		return;
-
-	//Warning( "C_BaseEntity::ShiftIntermediateData_TickAdjust( %f ) delta: %i  last: %i\n", gpGlobals->curtime, delta, last_slot );
-
-	if( delta > last_slot )
-	{
-		delta = last_slot;
-	}
-	else if( delta < -last_slot )
-	{
-		return; //acknowledged more commands than we predicted. Won't be restoring frames anyway
-	}
-
-	//Warning( "\t" );
-
-	size_t allocsize = GetIntermediateDataSize();
-
-#if defined( DBGFLAG_ASSERT ) && 1
-	// Remember starting configuration
-	byte *debugCheck[ ARRAYSIZE( m_pIntermediateData ) ];
-	memcpy( debugCheck, m_pIntermediateData, ARRAYSIZE( m_pIntermediateData ) * sizeof( byte * ) );
-#endif
-
-	byte *saved[ ARRAYSIZE( m_pIntermediateData ) ];
-	memcpy( saved, m_pIntermediateData, last_slot * sizeof( byte * ) );
-
-	if( delta < 0 ) //more commands acknowledged than ticks run, slots indices should increment in value by negative delta
-	{
-		int i = 0;
-		int iStop = last_slot + delta;
-		for( ; i < iStop; ++i )
-		{
-			//Warning( "%i<-%i,", i - delta, i );
-			m_pIntermediateData[i - delta] = saved[i];
-		}
-
-		for( ; i < last_slot; ++i )
-		{
-			//Warning( "%i<-%i,", i - iStop, i );
-			m_pIntermediateData[i - iStop] = saved[i];
-			memcpy( m_pIntermediateData[i - iStop], saved[0], allocsize ); //make duplicates of the first frame we have available
-		}
-	}
-	else //more ticks run than commands acknowledged, slot indices should decrement by delta
-	{
-		int i = 0;
-		int iStop = last_slot - delta;
-		for( ; i < iStop; ++i )
-		{
-			//Warning( "%i<-%i,", i, i + delta );
-			m_pIntermediateData[i] = saved[i + delta];
-		}
-
-		for( ; i < last_slot; ++i )
-		{
-			//Warning( "%i<-%i,", i, i - iStop );
-			m_pIntermediateData[i] = saved[i - iStop];
-			memcpy( m_pIntermediateData[i], saved[last_slot - 1], allocsize ); //make duplicates of the last frame we have available
-		}
-	}
-
-	//Warning( "\n" );
-
-#if defined( DBGFLAG_ASSERT ) && 1
-	for( int i = 0; i < ARRAYSIZE( m_pIntermediateData ); ++i )
-	{
-		int j = 0;
-		for( ; j < ARRAYSIZE( m_pIntermediateData ); ++j )
-		{
-			if( m_pIntermediateData[i] == debugCheck[j] )
-				break;
-		}
-
-		Assert( j != ARRAYSIZE( m_pIntermediateData ) );
-	}
-#endif
-
 #endif
 }
 
@@ -6025,32 +5343,10 @@ void *C_BaseEntity::GetPredictedFrame( int framenumber )
 		Assert( 0 );
 		return NULL;
 	}
-	return (void *)m_pIntermediateData[ framenumber % ARRAYSIZE( m_pIntermediateData ) ];
+	return (void *)m_pIntermediateData[ framenumber % MULTIPLAYER_BACKUP ];
 #else
 	return NULL;
 #endif
-}
-
-void *C_BaseEntity::GetFirstPredictedFrame( int framenumber )
-{
-#if !defined( NO_ENTITY_PREDICTION )
-	Assert( framenumber >= 0 );
-	Assert( m_pIntermediateData_FirstPredicted[0] != 0 );
-
-	return (void *)m_pIntermediateData_FirstPredicted[ framenumber % ARRAYSIZE( m_pIntermediateData_FirstPredicted ) ];
-#else
-	return NULL;
-#endif
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: Get the range of predicted frames we may restore from in prediction
-//-----------------------------------------------------------------------------
-void C_BaseEntity::GetUnacknowledgedPredictedFrameRange( int &iStart, int &iEnd )
-{
-	iStart = MAX( s_nIncomingPacketCommandsAcknowledged, 0 );
-	iEnd = m_nIntermediateDataCount;
 }
 
 //-----------------------------------------------------------------------------
@@ -6122,11 +5418,6 @@ void C_BaseEntity::SUB_Remove( void )
 
 CBaseEntity *FindEntityInFrontOfLocalPlayer()
 {
-#if DOTA_DLL
-	// Get the entity under our mouse cursor
-	return DOTAInput()->GetCrosshairEntity();
-#endif
-
 	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
 	if ( pPlayer )
 	{
@@ -6254,26 +5545,12 @@ void C_BaseEntity::DrawBBoxVisualizations( void )
 			vecSurroundMaxs, vec3_angle, 0, 255, 255, 0, 0.01 );
 	}
 
-	if ( m_fBBoxVisFlags & VISUALIZE_RENDER_BOUNDS || r_drawrenderboxes.GetInt() > 0 )
+	if ( m_fBBoxVisFlags & VISUALIZE_RENDER_BOUNDS || r_drawrenderboxes.GetInt() )
 	{
 		Vector vecRenderMins, vecRenderMaxs;
-
-		if ( (r_drawrenderboxes.GetInt() & 0x1) > 0 )
-		{
-			GetRenderBounds( vecRenderMins, vecRenderMaxs );
-
-			debugoverlay->AddBoxOverlay( GetRenderOrigin(), vecRenderMins, vecRenderMaxs,
-				GetRenderAngles(), 255, 0, 255, 0, 0.01 );
-		}
-
-		if ( (r_drawrenderboxes.GetInt() & 0x2) > 0 )
-		{
-			GetRenderBoundsWorldspace( vecRenderMins, vecRenderMaxs );
-
-			// Now draw the AABB 
-			debugoverlay->AddBoxOverlay( vec3_origin, vecRenderMins, vecRenderMaxs,
-				vec3_angle, 0, 255, 0, 0, 0.01 );
-		}
+		GetRenderBounds( vecRenderMins, vecRenderMaxs );
+		debugoverlay->AddBoxOverlay( GetRenderOrigin(), vecRenderMins, vecRenderMaxs,
+			GetRenderAngles(), 255, 0, 255, 0, 0.01 );
 	}
 }
 
@@ -6400,7 +5677,7 @@ void C_BaseEntity::EstimateAbsVelocity( Vector& vel )
 
 	CInterpolationContext context;
 	context.EnableExtrapolation( true );
-	m_iv_vecOrigin.GetDerivative_SmoothVelocity( &vel, gpGlobals->curtime, !IsPlayer() ); //disable Hermite interpolation fix for the velocity estimation for players. Fixes bugbait #82165. Limiting to players only to reduce risk of regressions
+	m_iv_vecOrigin.GetDerivative_SmoothVelocity( &vel, gpGlobals->curtime );
 }
 
 void C_BaseEntity::Interp_Reset( VarMapping_t *map )
@@ -6412,7 +5689,7 @@ void C_BaseEntity::Interp_Reset( VarMapping_t *map )
 		VarMapEntry_t *e = &map->m_Entries[ i ];
 		IInterpolatedVar *watcher = e->watcher;
 
-		watcher->Reset( gpGlobals->curtime );
+		watcher->Reset();
 	}
 }
 
@@ -6441,7 +5718,7 @@ static float AdjustInterpolationAmount( C_BaseEntity *pEntity, float baseInterpo
 		{
 			while ( pEntity )
 			{
-				if ( pEntity->IsNPC() )
+				if ( pEntity->IsNPC() || pEntity->IsNextBot() )
 					return minNPCInterpolation;
 
 				pEntity = pEntity->GetMoveParent();
@@ -6468,13 +5745,17 @@ float C_BaseEntity::GetInterpolationAmount( int flags )
 	}
 
 	// Always fully interpolate during multi-player or during demo playback...
-	if ( ( gpGlobals->maxClients > 1 && gpGlobals->IsRemoteClient() ) || engine->IsPlayingDemo() )
+	if ( ( gpGlobals->maxClients > 1 ) || 
+		engine->IsPlayingDemo() )
 	{
-		int numTicksToInterpolate = TIME_TO_TICKS( GetClientInterpAmount() ) + serverTickMultiple;
-		return AdjustInterpolationAmount( this, TICKS_TO_TIME( numTicksToInterpolate ) );
+		return AdjustInterpolationAmount( this, TICKS_TO_TIME ( TIME_TO_TICKS( GetClientInterpAmount() ) + serverTickMultiple ) );
 	}
 
 	int expandedServerTickMultiple = serverTickMultiple;
+	if ( IsEngineThreaded() )
+	{
+		expandedServerTickMultiple += cl_interp_threadmodeticks.GetInt();
+	}
 
 	if ( IsAnimatedEveryTick() && IsSimulatedEveryTick() )
 	{
@@ -6707,7 +5988,6 @@ void C_BaseEntity::SetToolRecording( bool recording )
 	if ( m_bToolRecording )
 	{
 		recordinglist->AddToList( GetClientHandle() );
-		OnToolStartRecording();
 	}
 	else
 	{
@@ -6737,7 +6017,6 @@ void C_BaseEntity::GetToolRecordingState( KeyValues *msg )
 	C_BaseEntity *pOwner = m_hOwnerEntity;
 
 	static BaseEntityRecordingState_t state;
-
 	state.m_flTime = gpGlobals->curtime;
 	state.m_pModelName = modelinfo->GetModelName( GetModel() );
 	state.m_nOwner = pOwner ? pOwner->entindex() : -1;
@@ -6803,8 +6082,6 @@ void C_BaseEntity::ToolRecordEntities()
 	if ( !ToolsEnabled() || !clienttools->IsInRecordingMode() )
 		return;
 
-	ACTIVE_SPLITSCREEN_PLAYER_GUARD( 0 );
-
 	// Let non-dormant client created predictables get added, too
 	int c = recordinglist->Count();
 	for ( int i = 0 ; i < c ; i++ )
@@ -6817,25 +6094,6 @@ void C_BaseEntity::ToolRecordEntities()
 	}
 }
 
-#ifdef _DEBUG
-static entity_list_ids_t s_nSuppressChanges = NUM_ENTITY_LISTS;
-#endif
-
-void C_BaseEntity::SetIsSpottedBy( int nPlayerIndex )
-{
-	if ( engine->IsPlayingDemo() && nPlayerIndex == 64 ) // old demo artifact
-	{
-		return;
-	}
-
-	Assert( nPlayerIndex >= 0 && nPlayerIndex < MAX_PLAYERS );
-	if ( nPlayerIndex >= 0 && nPlayerIndex < MAX_PLAYERS )
-	{
-		int maskBitIndex = nPlayerIndex;
-		int maskIndex = BitVec_Int( maskBitIndex );
-		m_bSpottedByMask.Set( maskIndex, m_bSpottedByMask.Get( maskIndex ) | BitVec_Bit( maskBitIndex ) );
-	}
-}
 
 void C_BaseEntity::AddToEntityList( entity_list_ids_t listId )
 {
@@ -6848,8 +6106,6 @@ void C_BaseEntity::AddToEntityList( entity_list_ids_t listId )
 
 void C_BaseEntity::RemoveFromEntityList( entity_list_ids_t listId )
 {
-	Assert( s_nSuppressChanges != listId );
-	Assert( listId < NUM_ENTITY_LISTS );
 	if ( m_ListEntry[listId] != 0xFFFF )
 	{
 		g_EntityLists[listId].Remove( m_ListEntry[listId] );
@@ -6965,19 +6221,9 @@ int C_BaseEntity::GetCreationTick() const
 	return m_nCreationTick;
 }
 
-
-static CCallQueue s_SimulateEntitiesCallQueue;
-
-CCallQueue *C_BaseEntity::GetSimulateCallQueue( void )
-{
-	return &s_SimulateEntitiesCallQueue;
-}
-
 // static method
 void C_BaseEntity::SimulateEntities()
 {
-	s_bImmediateRemovesAllowed = false;
-
 	if ( !report_cliententitysim.GetBool() )
 	{
 		int iNext;
@@ -6985,17 +6231,7 @@ void C_BaseEntity::SimulateEntities()
 		{
 			iNext = g_EntityLists[ENTITY_LIST_SIMULATE].Next( iCur );
 			C_BaseEntity *pCur = g_EntityLists[ENTITY_LIST_SIMULATE].Element(iCur);
-			if ( pCur->IsEFlagSet( EFL_KILLME ) )
-				continue;
-
-#ifdef _DEBUG
-			s_nSuppressChanges = ENTITY_LIST_SIMULATE;
-#endif
-			bool bRemove = !pCur->Simulate();
-#ifdef _DEBUG
-			s_nSuppressChanges = NUM_ENTITY_LISTS;
-#endif
-			if ( bRemove )
+			if ( !pCur->Simulate() )
 			{
 				pCur->RemoveFromEntityList(ENTITY_LIST_SIMULATE);
 			}
@@ -7010,18 +6246,9 @@ void C_BaseEntity::SimulateEntities()
 		{
 			iNext = g_EntityLists[ENTITY_LIST_SIMULATE].Next( iCur );
 			C_BaseEntity *pCur = g_EntityLists[ENTITY_LIST_SIMULATE].Element(iCur);
-			if ( pCur->IsEFlagSet( EFL_KILLME ) )
-				continue;
 
 			fastTimer.Start();
-#ifdef _DEBUG
-			s_nSuppressChanges = ENTITY_LIST_SIMULATE;
-#endif
-			bool bRemove = !pCur->Simulate();
-#ifdef _DEBUG
-			s_nSuppressChanges = NUM_ENTITY_LISTS;
-#endif
-			if ( bRemove )
+			if ( !pCur->Simulate() )
 			{
 				pCur->RemoveFromEntityList(ENTITY_LIST_SIMULATE);
 			}
@@ -7032,24 +6259,6 @@ void C_BaseEntity::SimulateEntities()
 		// Report only once per turn on.
 		report_cliententitysim.SetValue( 0 );
 	}
-
-	s_SimulateEntitiesCallQueue.CallQueued();
-
-	s_bImmediateRemovesAllowed = true;
-	PurgeRemovedEntities();
-}
-
-// static method
-void C_BaseEntity::PurgeRemovedEntities()
-{
-	int iNext;
-	for ( int iCur = g_EntityLists[ENTITY_LIST_DELETE].Head(); iCur != g_EntityLists[ENTITY_LIST_DELETE].InvalidIndex(); iCur = iNext )
-	{
-		iNext = g_EntityLists[ENTITY_LIST_DELETE].Next( iCur );
-		C_BaseEntity *pCur = g_EntityLists[ENTITY_LIST_DELETE].Element(iCur);
-		pCur->Release();
-	}
-	g_EntityLists[ENTITY_LIST_DELETE].RemoveAll();
 }
 
 // static method
@@ -7063,19 +6272,11 @@ void C_BaseEntity::PreRenderEntities( int nSplitScreenPlayerSlot )
 		iNext = g_EntityLists[ENTITY_LIST_PRERENDER].Next( iCur );
 		C_BaseEntity *pCur = g_EntityLists[ENTITY_LIST_PRERENDER].Element(iCur);
 
-#ifdef _DEBUG
-		s_nSuppressChanges = ENTITY_LIST_PRERENDER;
-#endif
-		bool bRemove = !pCur->PreRender(nSplitScreenPlayerSlot);
-#ifdef _DEBUG
-		s_nSuppressChanges = NUM_ENTITY_LISTS;
-#endif	
-		if ( bRemove )
+		if ( !pCur->PreRender(nSplitScreenPlayerSlot) )
 		{
 			pCur->RemoveFromEntityList(ENTITY_LIST_PRERENDER);
 		}
 	}
-
 }
 
 
@@ -7136,35 +6337,19 @@ bool C_BaseEntity::SetCellBits( int cellbits )
 
 bool C_BaseEntity::ShouldRegenerateOriginFromCellBits() const
 {
+	if ( !IsPlayer() )
+		return true;
+
+	// Don't use cell bits for local players.
+	if ( C_BasePlayer::IsLocalPlayer( this ) )
+	{
+		return false;
+	}
+
 	return true;
 }
 
 
-
-//-----------------------------------------------------------------------------
-//
-//-----------------------------------------------------------------------------
-HSCRIPT C_BaseEntity::GetScriptInstance()
-{
-	if ( !m_hScriptInstance )
-	{
-		if ( m_iszScriptId == NULL_STRING )
-		{
-			char *szName = (char *)stackalloc( 1024 );
-			g_pScriptVM->GenerateUniqueKey( ( m_iName != NULL_STRING ) ? STRING(GetEntityName()) : GetClassname(), szName, 1024 );
-			m_iszScriptId = AllocPooledString( szName );
-		}
-
-		m_hScriptInstance = g_pScriptVM->RegisterInstance( GetScriptDesc(), this );
-		g_pScriptVM->SetInstanceUniqeId( m_hScriptInstance, STRING(m_iszScriptId) );
-	}
-	return m_hScriptInstance;
-}
-
-bool C_BaseEntity::IsAutoaimTarget( void ) const
-{
-	return m_bIsAutoaimTarget;
-}
 
 //------------------------------------------------------------------------------
 void CC_CL_Find_Ent( const CCommand& args )
@@ -7217,8 +6402,7 @@ void CC_CL_Find_Ent_Index( const CCommand& args )
 	C_BaseEntity *ent = ClientEntityList().GetBaseEntity( iIndex );
 	if ( ent )
 	{
-		const char *pszClassname;
-		pszClassname = ent->GetClassname();
+		const char *pszClassname = ent->GetClassname();
 		Msg("   '%s' (entindex %d) %s \n", pszClassname ? pszClassname : "[NO NAME]", iIndex, ent->IsDormant() ? "(DORMANT)" : "" );
 	}
 	else

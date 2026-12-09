@@ -1,4 +1,4 @@
-//====== Copyright ï¿½ 1996-2008, Valve Corporation, All rights reserved. =======
+//====== Copyright © 1996-2008, Valve Corporation, All rights reserved. =======
 //
 // Purpose: 
 //
@@ -7,7 +7,7 @@
 #include "cbase.h"
 #include "imaterialproxydict.h"
 #include "materialsystem/imaterialproxy.h"
-#include "tier1/UtlStringMap.h"
+#include "tier1/utlstringmap.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"

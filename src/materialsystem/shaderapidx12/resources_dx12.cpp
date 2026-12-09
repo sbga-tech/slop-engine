@@ -601,8 +601,7 @@ void CShaderAPIDX12::QueueBufferWrite( IComputeBuffer *handle, BufferWriteDX12 k
 		auto *command = new ( storage ) Command( *this, buffer, kind, value );
 		if ( bytes )
 			memcpy( command + 1, data, bytes );
-		queue->QueueFunctor( command );
-		command->Release();
+		queue->QueueFunctor( command ); // the queue takes over the reference, the replay releases it
 		context->UnlockRenderData( storage );
 	}
 	else

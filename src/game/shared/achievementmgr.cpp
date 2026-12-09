@@ -133,11 +133,24 @@ CAchievementMgr::CAchievementMgr() : CAutoGameSystemPerFrame( "CAchievementMgr" 
 
 	m_bCheckSigninState = true;
 	m_bReadingFromTitleData = false;
+	ResetProfileInfo();
 
 #ifdef _X360
 	// Mark that we're not waiting for an async call to finish
 	m_pendingAchievementState.Purge();
 #endif // _X360
+}
+
+void CAchievementMgr::ResetProfileInfo()
+{
+	m_UIProfileInfo.m_BotDifficulty = 0;
+	m_UIProfileInfo.m_GameMode = 0;
+	m_UIProfileInfo.m_IsPublic = true;
+	m_UIProfileInfo.m_Map = 0;
+
+	m_UIProfileInfo.m_LeaderboardFilter = 0;
+	m_UIProfileInfo.m_LeaderboardMode = 0;
+	m_UIProfileInfo.m_LeaderboardType = 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -511,11 +524,8 @@ void CAchievementMgr::UserConnected( int nUserSlot )
 	if ( IsPC() )
 	{
 		// ASSERT( STEAM_PLAYER_SLOT == nUserSlot )
-		if ( SteamUserStats() )
-		{
-			// request stat download; will get called back at OnUserStatsReceived when complete
-			SteamUserStats()->RequestCurrentStats();
-		}
+		// SDK 1.65 synchronizes the player's stats and achievements with Steam before
+		// the game process starts, so there is no download to request here.
 
 		m_bUserSlotActive[STEAM_PLAYER_SLOT] = true;
 

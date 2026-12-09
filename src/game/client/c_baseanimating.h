@@ -1,4 +1,4 @@
-//===== Copyright  1996-2005, Valve Corporation, All rights reserved. ======//
+//===== Copyright © 1996-2005, Valve Corporation, All rights reserved. ======//
 //
 // Purpose: 
 //
@@ -12,6 +12,7 @@
 #pragma once
 #endif
 
+#include "c_baseentity.h"
 #include "studio.h"
 #include "utlvector.h"
 #include "ragdoll.h"
@@ -19,19 +20,16 @@
 // Shared activities
 #include "ai_activity.h"
 #include "animationlayer.h"
-#include "sequence_Transitioner.h"
+#include "sequence_transitioner.h"
 #include "bone_accessor.h"
 #include "bone_merge_cache.h"
 #include "ragdoll_shared.h"
 #include "tier0/threadtools.h"
 #include "datacache/idatacache.h"
 #include "toolframework/itoolframework.h"
-#include "materialsystem/custommaterialowner.h"
 
 #define LIPSYNC_POSEPARAM_NAME "mouth"
 #define NUM_HITBOX_FIRES	10
-
-class C_BaseEntity;
 
 /*
 class C_BaseClientShader
@@ -47,22 +45,15 @@ class CIKState;
 class ConVar;
 class C_RopeKeyframe;
 class CBoneBitList;
+class IBoneSetup;
 class CBoneList;
 class KeyValues;
 class CJiggleBones;
-class IBoneSetup;
-class C_BaseAnimatingOverlay;
-
-#if defined( _PS3 )
-class IBoneSetup_PS3;
-#endif
-
-
 FORWARD_DECLARE_HANDLE( memhandle_t );
 typedef unsigned short MDLHandle_t;
 
 extern ConVar vcollide_wireframe;
-extern IDataCache *datacache;
+
 
 struct ClientModelRenderInfo_t : public ModelRenderInfo_t
 {
@@ -71,6 +62,9 @@ struct ClientModelRenderInfo_t : public ModelRenderInfo_t
 
 	// Added space for model to world matrix. Just allocated space, need to set base pointer
 	matrix3x4_t modelToWorld;
+
+	// TERROR: Added space for ambient lighting override. Just allocated space, need to set base pointer
+	Vector ambientLighting[6];
 };
 
 struct RagdollInfo_t
@@ -78,18 +72,10 @@ struct RagdollInfo_t
 	bool		m_bActive;
 	float		m_flSaveTime;
 	int			m_nNumBones;
-	BoneVector		m_rgBonePos[MAXSTUDIOBONES];
-	BoneQuaternion	m_rgBoneQuaternion[MAXSTUDIOBONES];
+	Vector		m_rgBonePos[MAXSTUDIOBONES];
+	Quaternion	m_rgBoneQuaternion[MAXSTUDIOBONES];
 };
 
-enum {
-		ANIMLODFLAG_DISTANT					= 0x01,
-		ANIMLODFLAG_OUTSIDEVIEWFRUSTUM		= 0x02,
-		ANIMLODFLAG_INVISIBLELOCALPLAYER	= 0x04,
-		ANIMLODFLAG_DORMANT					= 0x08,
-		//ANIMLODFLAG_UNUSED			= 0x10,
-		//ANIMLODFLAG_UNUSED			= 0x20,
-	};
 
 class CAttachmentData
 {
@@ -98,14 +84,16 @@ public:
 	QAngle	m_angRotation;
 	Vector	m_vOriginVelocity;
 	int		m_nLastFramecount : 31;
-	bool	m_bAnglesComputed : 1;
+	int		m_bAnglesComputed : 1;
 };
+
 
 typedef unsigned int			ClientSideAnimationListHandle_t;
 
 #define		INVALID_CLIENTSIDEANIMATION_LIST_HANDLE	(ClientSideAnimationListHandle_t)~0
 
-class C_BaseAnimating : public C_BaseEntity, public CCustomMaterialOwner
+
+class C_BaseAnimating : public C_BaseEntity, public IClientModelRenderable
 {
 public:
 	DECLARE_CLASS( C_BaseAnimating, C_BaseEntity );
@@ -113,7 +101,6 @@ public:
 	DECLARE_PREDICTABLE();
 	DECLARE_INTERPOLATION();
 	DECLARE_FRIEND_DATADESC_ACCESS();
-	DECLARE_ENT_SCRIPTDESC();
 
 	enum
 	{
@@ -133,13 +120,7 @@ public:
 	C_BaseAnimating();
 	~C_BaseAnimating();
 
-#ifdef DEBUG
-	CUtlVector<float> m_flBoneSetupPerfHistory;
-#endif
-
 	virtual C_BaseAnimating*		GetBaseAnimating() { return this; }
-
-	bool UsesPowerOfTwoFrameBufferTexture( void );
 
 	int GetRenderFlags( void );
 
@@ -170,25 +151,13 @@ public:
 	// base model functionality
 	float		  ClampCycle( float cycle, bool isLooping );
 	virtual void GetPoseParameters( CStudioHdr *pStudioHdr, float poseParameter[MAXSTUDIOPOSEPARAM] );
-	void CalcBoneMerge( int boneMask );
-	virtual void BuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[], const matrix3x4_t& cameraTransform, int boneMask, CBoneBitList &boneComputed );
-	void BuildJiggleTransformations( int boneIndex, const mstudiojigglebone_t *jiggleParams, const matrix3x4_t &goalMX, bool coordSystemIsFlipped );
+	virtual void BuildTransformations( CStudioHdr *pStudioHdr, Vector *pos, Quaternion q[], const matrix3x4_t& cameraTransform, int boneMask, CBoneBitList &boneComputed );
+	void BuildJiggleTransformations( int boneIndex, const mstudiojigglebone_t *jiggleParams, const matrix3x4_t &goalMX );
 	virtual void ApplyBoneMatrixTransform( matrix3x4_t& transform );
  	virtual int	VPhysicsGetObjectList( IPhysicsObject **pList, int listMax );
 
 	// model specific
 	virtual bool SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
-#if defined( _PS3 )
-	virtual bool StandardBlendingRules_Pass1( CStudioHdr *hdr, float currentTime, int nMaxBones, int boneMask, int bonesMaskNeedRecalc, int oldReadableBones, matrix3x4_t &parentTransform );
-	virtual bool StandardBlendingRules_Pass2( void );
-
-	virtual bool SetupBones_Pass1( float currentTime );
-	virtual bool SetupBones_Pass2( void );
-
-	void MaintainSequenceTransitions_AddPoseCalls( IBoneSetup_PS3 &boneSetup, float flCycle, BoneVector pos[], BoneQuaternion q[] );
-	virtual void AccumulateLayers_AddPoseCalls( IBoneSetup_PS3 &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime );
-#endif
-
 	virtual void UpdateIKLocks( float currentTime );
 	virtual void CalculateIKLocks( float currentTime );
 	virtual int DrawModel( int flags, const RenderableInstance_t &instance );
@@ -201,13 +170,10 @@ public:
 	virtual CMouthInfo *GetMouth();
 	virtual void	ControlMouth( CStudioHdr *pStudioHdr );
 	
-	virtual void DoExtraBoneProcessing( CStudioHdr *pStudioHdr, BoneVector pos[], BoneQuaternion q[], matrix3x4a_t boneToWorld[], CBoneBitList &boneComputed, CIKContext *pIKContext ) { Assert(false); }
-
 	// override in sub-classes
 	virtual void DoAnimationEvents( CStudioHdr *pStudio );
 	virtual void FireEvent( const Vector& origin, const QAngle& angles, int event, const char *options );
 	virtual void FireObsoleteEvent( const Vector& origin, const QAngle& angles, int event, const char *options );
-	virtual const char* ModifyEventParticles( const char* token ) { return token; }
 
 	// Parses and distributes muzzle flash events
 	virtual bool DispatchMuzzleEffect( const char *options, bool isFirstPerson );
@@ -218,7 +184,7 @@ public:
 
 	virtual CStudioHdr *OnNewModel( void );
 	CStudioHdr	*GetModelPtr() const;
-	virtual void InvalidateMdlCache() { UnlockStudioHdr(); delete m_pStudioHdr; m_pStudioHdr = NULL; }
+	void InvalidateMdlCache();
 	
 	virtual void SetPredictable( bool state );
 	void UseClientSideAnimation();
@@ -226,12 +192,11 @@ public:
 
 	// C_BaseClientShader **p_ClientShaders;
 
-	virtual	void StandardBlendingRules( CStudioHdr *pStudioHdr, BoneVector pos[], BoneQuaternionAligned q[], float currentTime, int boneMask );
-	void UnragdollBlend( CStudioHdr *hdr, BoneVector pos[], BoneQuaternion q[], float currentTime );
+	virtual	void StandardBlendingRules( CStudioHdr *pStudioHdr, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask );
+	void UnragdollBlend( CStudioHdr *hdr, Vector pos[], Quaternion q[], float currentTime );
 
-	bool m_bMaintainSequenceTransitions; // kill-switch so entities can opt out of automatic transitions
-	void MaintainSequenceTransitions( IBoneSetup &boneSetup, float flCycle, BoneVector pos[], BoneQuaternion q[] );
-	virtual void AccumulateLayers( IBoneSetup &boneSetup, BoneVector pos[], BoneQuaternion q[], float currentTime );
+	virtual void MaintainSequenceTransitions( IBoneSetup &boneSetup, float flCycle, Vector pos[], Quaternion q[] );
+	virtual void AccumulateLayers( IBoneSetup &boneSetup, Vector pos[], Quaternion q[], float currentTime );
 
 	// Attachments
 	virtual int	LookupAttachment( const char *pAttachmentName );
@@ -244,41 +209,23 @@ public:
 	inline float SetPoseParameter( const char *szName, float flValue ) { return SetPoseParameter( GetModelPtr(), szName, flValue ); }
 	float	SetPoseParameter( CStudioHdr *pStudioHdr, int iParameter, float flValue );
 	inline float SetPoseParameter( int iParameter, float flValue ) { return SetPoseParameter( GetModelPtr(), iParameter, flValue ); }
-	float	GetPoseParameter( int iParameter );
 
-	float	GetPoseParameterRaw( int iPoseParameter );  // returns raw 0..1 value
+	float	GetPoseParameter( int iPoseParameter );
+	float	GetPoseParameterFull( CStudioHdr *pStudioHdr, int iPoseParameter );
+
 	bool	GetPoseParameterRange( int iPoseParameter, float &minValue, float &maxValue );
+
+	// This will be called when the animating's model is set, so you can
+	// perform any necessary LookupPoseParameters to cache off in members.
+	virtual void CachePoseParameters( void ) ;
 
 	int		LookupBone( const char *szName );
 	void	GetBonePosition( int iBone, Vector &origin, QAngle &angles );
-	void	GetBonePosition( int iBone, Vector &origin );
 	void	GetBoneTransform( int iBone, matrix3x4_t &pBoneToWorld );
-	int		GetHitboxBone( int hitboxIndex );
 	
-	void	GetHitboxBonePosition( int iBone, Vector &origin, QAngle &angles, QAngle hitboxOrientation );
-	void	GetHitboxBoneTransform( int iBone, QAngle hitboxOrientation, matrix3x4_t &pOut );
-
 	void	CopySequenceTransitions( C_BaseAnimating *pCopyFrom );
 	//bool solveIK(float a, float b, const Vector &Foot, const Vector &Knee1, Vector &Knee2);
 	//void DebugIK( mstudioikchain_t *pikchain );
-
-	// Bone attachments
-	virtual void		AttachEntityToBone( C_BaseAnimating* attachTarget, int boneIndexAttached=-1, Vector bonePosition=Vector(0,0,0), QAngle boneAngles=QAngle(0,0,0) );
-	void				AddBoneAttachment( C_BaseAnimating* newBoneAttachment );
-	void				RemoveBoneAttachment( C_BaseAnimating* boneAttachment );
-	void				RemoveBoneAttachments();
-	void				DestroyBoneAttachments();
-	void				MoveBoneAttachments( C_BaseAnimating* attachTarget );
-	int					GetNumBoneAttachments();
-	C_BaseAnimating*	GetBoneAttachment( int i );
-	virtual void		NotifyBoneAttached( C_BaseAnimating* attachTarget );
-
-	virtual void		PostBuildTransformations( CStudioHdr *pStudioHdr, BoneVector *pos, BoneQuaternion q[] ) {}
-
-private:
-	virtual void		UpdateBoneAttachments( void );
-
-public:
 
 	virtual void					PreDataUpdate( DataUpdateType_t updateType );
 	virtual void					PostDataUpdate( DataUpdateType_t updateType );
@@ -298,7 +245,6 @@ public:
 	virtual void					ResetLatched();
 
 	// implements these so ragdolls can handle frustum culling & leaf visibility
-	virtual Vector					GetThirdPersonViewPosition( void );
 	virtual void					GetRenderBounds( Vector& theMins, Vector& theMaxs );
 	virtual const Vector&			GetRenderOrigin( void );
 	virtual const QAngle&			GetRenderAngles( void );
@@ -314,8 +260,6 @@ public:
 	virtual bool					GetAttachment( int number, Vector &origin, QAngle &angles );
 	virtual bool					GetAttachment( int number, matrix3x4_t &matrix );
 	virtual bool					GetAttachmentVelocity( int number, Vector &originVel, Quaternion &angleVel );
-	virtual bool					ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter );
-
 	virtual void					InvalidateAttachments();
 	
 	// Returns the attachment in local space
@@ -332,49 +276,47 @@ public:
 	virtual bool					TestCollision( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr );
 	virtual bool					TestHitboxes( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr );
 
-	// returns true if we are of type C_ClientRagdoll
-	virtual bool					IsClientRagdoll() const { return false; }
-
 	// returns true if we're currently being ragdolled
 	bool							IsRagdoll() const;
-	virtual C_BaseAnimating			*BecomeRagdollOnClient();
+	virtual C_BaseAnimating			*BecomeRagdollOnClient( RagdollType ragdollType );						// TERROR: adding RagdollType
+	C_BaseAnimating					*CreateRagdollCopy( RagdollType ragdollType, bool hideEntity = true );	// TERROR: adding RagdollType and hideEntity
 	virtual C_ClientRagdoll			*CreateClientRagdoll( bool bRestoring = false );
-	C_BaseAnimating					*CreateRagdollCopy();
-	bool							InitAsClientRagdoll( const matrix3x4_t *pDeltaBones0, const matrix3x4_t *pDeltaBones1, const matrix3x4_t *pCurrentBonePosition, float boneDt, Vector vecForceOverride, bool bleedOut=true );
-	bool							InitAsClientRagdoll( const matrix3x4_t *pDeltaBones0, const matrix3x4_t *pDeltaBones1, const matrix3x4_t *pCurrentBonePosition, float boneDt, bool bleedOut=true );
+	virtual RagdollType				GetRagdollType( void ) const;
+	bool							InitAsClientRagdoll( const matrix3x4_t *pDeltaBones0, const matrix3x4_t *pDeltaBones1, const matrix3x4_t *pCurrentBonePosition, float boneDt );
+	bool							InitAsClientRagdoll( const matrix3x4_t *pPrevBonePosition, const matrix3x4_t *pCurrentBonePosition, float boneDt );
+	bool							InitAsClientRagdoll( C_BaseAnimating *pCreator, const matrix3x4_t *pDeltaBones0, const matrix3x4_t *pDeltaBones1, const matrix3x4_t *pCurrentBonePosition, float boneDt , float flScale );
 	void							IgniteRagdoll( C_BaseAnimating *pSource );
 	void							TransferDissolveFrom( C_BaseAnimating *pSource );
 	virtual void					SaveRagdollInfo( int numbones, const matrix3x4_t &cameraTransform, CBoneAccessor &pBoneToWorld );
-	virtual bool					RetrieveRagdollInfo( BoneVector *pos, BoneQuaternion *q );
+	virtual bool					RetrieveRagdollInfo( Vector *pos, Quaternion *q );
 	virtual void					Clear( void );
 	void							ClearRagdoll();
 	void							CreateUnragdollInfo( C_BaseAnimating *pRagdoll );
 	void							ForceSetupBonesAtTime( matrix3x4a_t *pBonesOut, float flTime );
 	virtual void					GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt );
+	void							GetRagdollInitBoneArrays( matrix3x4a_t *pPrevBones, matrix3x4a_t *pCurrentBones, float boneDt );
+
+	void							UpdateFireDlight( void );
 
 	// For shadows rendering the correct body + sequence...
 	virtual int GetBody()			{ return m_nBody; }
 	virtual int GetSkin()			{ return m_nSkin; }
 
 	bool							IsOnFire() { return ( (GetFlags() & FL_ONFIRE) != 0 ); }
-	float							GetFrozenAmount() { return m_flFrozen; }
 
-	inline float					GetPlaybackRate() const;
+	inline float					GetPlaybackRate();
 	inline void						SetPlaybackRate( float rate );
 
-	void							SetModelScale( float scale, ModelScaleType_t scaleType = HIERARCHICAL_MODEL_SCALE );
-	inline float					GetModelScale() const { return m_flModelScale; }
-	float							GetModelHierarchyScale() const;	// Get the overall scale of the entire hierarchy (model scale can be local, per-bone)
-
-	ModelScaleType_t GetModelScaleType() const;
-	void SetModelScaleType( ModelScaleType_t scaleType );
-
-	inline bool						IsModelScaleFractional() const;  /// very fast way to ask if the model scale is < 1.0f  (faster than if (GetModelScale() < 1.0f) )
+	void							SetModelScale( float scale );
+	float							GetModelScale() const;
+	// 2019 asks for the scale applied to the whole hierarchy, which L4D2 always applies (SetModelScale has no
+	// per-bone mode). game/shared/particlesystemquery.cpp (2019's copy) calls it.
+	float							GetModelHierarchyScale() const;
 
 	int								GetSequence();
-	virtual void					SetSequence(int nSequence);
+	void							SetSequence(int nSequence);
 	inline void						ResetSequence(int nSequence);
-	void							OnNewSequence( );
+	virtual void					OnNewSequence( );
 	float							GetSequenceGroundSpeed( CStudioHdr *pStudioHdr, int iSequence );
 	inline float					GetSequenceGroundSpeed( int iSequence ) { return GetSequenceGroundSpeed(GetModelPtr(), iSequence); }
 	bool							IsSequenceLooping( CStudioHdr *pStudioHdr, int iSequence );
@@ -384,12 +326,9 @@ public:
 	float							GetSequenceLinearMotionAndDuration( int iSequence, Vector *pVec );
 	bool							GetSequenceMovement( int nSequence, float fromCycle, float toCycle, Vector &deltaPosition, QAngle &deltaAngles );
 	void							GetBlendedLinearVelocity( Vector *pVec );
-	void							SetMovementPoseParams( const Vector &vecLocalVelocity, int iMoveX, int iMoveY, int iXSign = 1, int iYSign = 1 );
+	void							SetMovementPoseParams( const Vector &vecLocalVelocity, int iMoveX, int iMoveY, int iXSign = 1, int iYSign = 1, bool bConverg = true );
 	int								LookupSequence ( const char *label );
-	int								LookupSequence ( CStudioHdr* pHdr, const char *label );
 	int								LookupActivity( const char *label );
-	float							GetFirstSequenceAnimTag( int sequence, int nDesiredTag, float flStart = 0, float flEnd = 1 );
-	float							GetAnySequenceAnimTag( int sequence, int nDesiredTag, float flDefault );
 	char const						*GetSequenceName( int iSequence ); 
 	char const						*GetSequenceActivityName( int iSequence );
 	Activity						GetSequenceActivity( int iSequence );
@@ -399,7 +338,6 @@ public:
 	// Clientside animation
 	virtual float					FrameAdvance( float flInterval = 0.0f );
 	virtual float					GetSequenceCycleRate( CStudioHdr *pStudioHdr, int iSequence );
-	virtual float					GetLayerSequenceCycleRate( C_AnimationLayer *pLayer, int iSequence ) { return GetSequenceCycleRate(GetModelPtr(),iSequence); }
 	virtual void					UpdateClientSideAnimation();
 	void							ClientSideAnimationChanged();
 	virtual unsigned int			ComputeClientSideAnimationFlags();
@@ -411,7 +349,6 @@ public:
 
 	void SetBodygroup( int iGroup, int iValue );
 	int GetBodygroup( int iGroup );
-	void SetBodygroupPreset( char const *szName );
 
 	void SetSkin( int iSkin );
 	void SetBody( int iBody );
@@ -450,14 +387,13 @@ public:
 	bool							IsBoneCacheValid() const;	// Returns true if the bone cache is considered good for this frame.
 	void							GetCachedBoneMatrix( int boneIndex, matrix3x4_t &out );
 
-
 	// Wrappers for CBoneAccessor.
 	const matrix3x4a_t&				GetBone( int iBone ) const;
 	matrix3x4a_t&					GetBoneForWrite( int iBone );
 	matrix3x4a_t*					GetBoneArrayForWrite();
 
-	bool							isBoneAvailableForRead( int iBone ) const;
-	bool							isBoneAvailableForWrite( int iBone ) const;
+	// Someone has a reason to allow the server to set the cycle, even if we are self animating.
+	void							AllowServerCycleChange( void ){ m_serverCycleChangeException = true; }
 
 	// Used for debugging. Will produce asserts if someone tries to setup bones or
 	// attachments before it's allowed.
@@ -477,28 +413,8 @@ public:
 	void							MarkForThreadedBoneSetup();
 	static void						SetupBonesOnBaseAnimating( C_BaseAnimating *&pBaseAnimating );
 
-#if defined( _PS3 )
-	void							SaveSetupBones_PS3( void );
-	void							RestoreSetupBones_PS3( void );
-	static int						InitAllPS3BoneJobs( int nCount );
-
-	void							PS3BoneJob_PreInit( void );
-	void							PS3BoneJob_Start( float currentTime );
-	void							PS3BoneJob_End( void );
-	void							PS3BoneJob_Run( CStudioHdr *hdr, float currentTime, float fCycle, int nMaxBones, int boneMask, int bonesMaskNeedRecalc, int oldReadableBones, matrix3x4_t &parentTransform, float* poseparam );
-	void							PS3BoneJob_WaitForFinish( void );
-	void							PS3BoneJob_RestartPPU( void );
-
-	static void						ThreadedBoneSetup_PS3( int nCount );
-	static int						SetupBonesOnBaseAnimating_PS3( C_BaseAnimating *&pBaseAnimating, int nGen );
-#endif
-
 	// Invalidate bone caches so all SetupBones() calls force bone transforms to be regenerated.
 	static void						InvalidateBoneCaches();
-	// Enable/Disable use of stale data, instead of updating contents of bonecache
-	static void						EnableNewBoneSetupRequest( bool bEnable ) { s_bEnableNewBoneSetupRequest = bEnable; };
-	// Enable/Disable Invalidation of Bone Caches
-	static void						EnableInvalidateBoneCache( bool bEnable ) { s_bEnableInvalidateBoneCache = bEnable; };
 
 	// Purpose: My physics object has been updated, react or extract data
 	virtual void					VPhysicsUpdate( IPhysicsObject *pPhysics );
@@ -522,9 +438,7 @@ public:
 	virtual float GetServerIntendedCycle( void ) { return -1.0f; }
 
 	// For prediction
-	int								SelectHeaviestSequence( Activity activity );
-	int								SelectWeightedSequence ( Activity activity );
-	int								SelectWeightedSequenceFromModifiers( Activity activity, CUtlSymbol *pActivityModifiers, int iModifierCount );
+	int								SelectWeightedSequence ( int activity );
 	void							ResetSequenceInfo( void );
 	float							SequenceDuration( void );
 	float							SequenceDuration( CStudioHdr *pStudioHdr, int iSequence );
@@ -540,29 +454,12 @@ public:
 	virtual bool					ShouldResetSequenceOnNewModel( void );
 
 	// View models say yes to this.
-	virtual bool					IsViewModel( void ) const;
-	virtual bool					ShouldFlipModel( void ) { return false; }
-
-	// viewmodel or viewmodelattachmentmodel or lowerbody
-	virtual bool					IsViewModelOrAttachment( void ) const;
+	virtual bool					IsViewModel() const;
 
 	void							EnableJiggleBones( void );
 	void							DisableJiggleBones( void );
 
-	void							ScriptSetPoseParameter( const char *szName, float fValue );
-
-	void							SetRenderOriginOverride( const Vector &vec );
-	void							DisableRenderOriginOverride( void );
-	bool							IsUsingRenderOriginOverride( void ) { return m_vecRenderOriginOverride != vec3_invalid; }
-
-	virtual C_BaseAnimating *		GetBoneSetupDependancy( void ) { return GetMoveParent() ? GetMoveParent()->GetBaseAnimating() : NULL; }
-	
-	bool							GetRootBone( matrix3x4_t &rootBone );
-	inline void						SetUseParentLightingOrigin( bool value ){ m_bUseParentLightingOrigin = value; }
-
-	virtual void					SetCustomMaterial( ICustomMaterial *pCustomMaterial, int nIndex = 0 ) OVERRIDE;
-
-	virtual void					SetAllowFastPath( bool bAllow ) { m_bCanUseFastPath = bAllow; }
+	virtual C_BaseAnimating			*GetAdditionalBoneSetupEnt( void ) { return NULL; }
 
 protected:
 	// View models scale their attachment positions to account for FOV. To get the unmodified
@@ -581,11 +478,9 @@ protected:
 
 	virtual bool					CalcAttachments();
 
+	// Computes stencil settings
 	virtual bool					ComputeStencilState( ShaderStencilState_t *pStencilState );
-
-	virtual bool					WantsInterpolatedVars() { return true; }
-
-	virtual void					ResetSequenceLooping() { m_bSequenceFinished = false; }
+	bool							ComputeGlowStencilState( C_BasePlayer *pOwner, ShaderStencilState_t *pStencilState );
 
 private:
 	// This method should return true if the bones have changed + SetupBones needs to be called
@@ -603,70 +498,38 @@ private:
 	void							AddBaseAnimatingInterpolatedVars();
 	void							RemoveBaseAnimatingInterpolatedVars();
 
-
 	void							LockStudioHdr();
 	void							UnlockStudioHdr();
 
 public:
-	CRagdoll						*m_pRagdoll;
-	CBaseAnimating					*m_pClientsideRagdoll;
+	IRagdoll *m_pRagdoll;
 
 	// Hitbox set to use (default 0)
 	int								m_nHitboxSet;
 
 	CSequenceTransitioner			m_SequenceTransitioner;
+
 private:
 
 // BEGIN PREDICTION DATA COMPACTION (these fields are together to allow for faster copying in prediction system)
 // FTYPEDESC_INSENDTABLE STUFF
+	int								m_nPrevSequence;
 protected:
 
-	//float							m_flCycle;
-	// This needs to be ranged checked because some interpolation edge cases
-	// can assign it to values far out of range. Interpolation vars will only
-	// clamp range checked vars.
-	CRangeCheckedVar<float, -2, 2, 0>		m_flCycle;
+	float							m_flCycle;
 	float							m_flPlaybackRate;// Animation playback framerate
 
 // FTYPEDESC_INSENDTABLE STUFF (end)
-public:
 	int								m_nSkin;// Texture group to use
 	int								m_nBody;// Object bodygroup
-
-	int								m_nCustomBlendingRuleMask;
-
-	unsigned int					m_nAnimLODflags;
-	unsigned int					m_nAnimLODflagsOld;
-
-	inline void SetAnimLODflag( unsigned int nNewFlag )		{ m_nAnimLODflags |= (nNewFlag); }
-	inline void UnSetAnimLODflag( unsigned int nNewFlag )	{ m_nAnimLODflags &= (~nNewFlag); }
-	inline bool IsAnimLODflagSet( unsigned int nFlag )		{ return (m_nAnimLODflags & (nFlag)) != 0; }
-	inline void ClearAnimLODflags( void )					{ m_nAnimLODflags = 0; }
-
-	int								m_nComputedLODframe;
-	float							m_flDistanceFromCamera;
-
-	CNetworkVar( int, m_nHighlightColorR );
-	CNetworkVar( int, m_nHighlightColorG );
-	CNetworkVar( int, m_nHighlightColorB );
-
-protected:
 	int								m_nNewSequenceParity;
 	int								m_nResetEventsParity;
-	int								m_nPrevNewSequenceParity;
-	int								m_nPrevResetEventsParity;
 
 	float							m_flEncodedController[MAXSTUDIOBONECTRLS];	
 private:
 	// This is compared against m_nOldMuzzleFlashParity to determine if the entity should muzzle flash.
 	unsigned char					m_nMuzzleFlashParity;
 // END PREDICTION DATA COMPACTION
-
-	bool							ShouldSkipAnimationFrame( float currentTime );
-	int								m_nLastNonSkippedFrame;
-
-	BoneVector						m_pos_cached[MAXSTUDIOBONES];
-	BoneQuaternionAligned			m_q_cached[MAXSTUDIOBONES];
 
 protected:
 	CIKContext						*m_pIk;
@@ -688,9 +551,6 @@ protected:
 	int								m_iPrevBoneMask;
 	int								m_iAccumulatedBoneMask;
 
-	static bool						s_bEnableInvalidateBoneCache;
-	static bool						s_bEnableNewBoneSetupRequest;
-
 	CBoneAccessor					m_BoneAccessor;
 	CThreadFastMutex				m_BoneSetupLock;
 
@@ -699,20 +559,10 @@ protected:
 	// Client-side animation
 	bool							m_bClientSideFrameReset;
 
-	// Bone attachments. Used for attaching one BaseAnimating to another's bones.
-	// Client side only.
-	CUtlVector<CHandle<C_BaseAnimating> > m_BoneAttachments;
-	int								m_boneIndexAttached;
-	Vector							m_bonePosition;
-	QAngle							m_boneAngles;
-	CHandle<C_BaseAnimating>		m_pAttachedTo;
-
 protected:
+	void							ResetPoseParameterInterpolation( void );	// TERROR: hack to fix jittery pose params in spectated viewmodels
 
 	float							m_flFrozen;
-
-	// Can we use the fast rendering path?
-	bool							m_bCanUseFastPath;
 
 private:
 	float							m_flGroundSpeed;	// computed linear movement rate for current sequence
@@ -720,13 +570,22 @@ private:
 	bool							m_bSequenceFinished;// flag set when StudioAdvanceFrame moves across a frame boundry
 	bool							m_bSequenceLoops;	// true if the sequence loops
 
+	// Can we use the fast rendering path?
+	bool							m_bCanUseFastPath;
 	bool							m_bIsUsingRelativeLighting;
 
 	// Mouth lipsync/envelope following values
 	CMouthInfo						m_mouth;
 
 	CNetworkVar( float, m_flModelScale );
-	CNetworkVar( ModelScaleType_t, m_ScaleType );
+
+	// Animation blending factors
+	float							m_flPoseParameter[MAXSTUDIOPOSEPARAM];
+	CInterpolatedVarArray< float, MAXSTUDIOPOSEPARAM >		m_iv_flPoseParameter;
+	float							m_flOldPoseParameters[MAXSTUDIOPOSEPARAM];
+
+
+	int								m_nRestoreSequence;
 
 	// Ropes that got spawned when the model was created.
 	CUtlLinkedList<C_RopeKeyframe*,unsigned short> m_Ropes;
@@ -735,19 +594,16 @@ private:
 	float							m_flPrevEventCycle;
 	int								m_nEventSequence;
 
-	// Animation blending factors
-protected:
-	float							m_flPoseParameter[MAXSTUDIOPOSEPARAM];
-	CInterpolatedVarArray< float, MAXSTUDIOPOSEPARAM >		m_iv_flPoseParameter;
-	float							m_flOldPoseParameters[MAXSTUDIOPOSEPARAM];
 
 	CInterpolatedVarArray< float, MAXSTUDIOBONECTRLS >		m_iv_flEncodedController;
 	float							m_flOldEncodedController[MAXSTUDIOBONECTRLS];
 
-private:
 	// Clientside animation
 	bool							m_bClientSideAnimation;
 	bool							m_bLastClientSideFrameReset;
+
+	int								m_nPrevNewSequenceParity;
+	int								m_nPrevResetEventsParity;
 
 	Vector							m_vecPreRagdollMins;
 	Vector							m_vecPreRagdollMaxs;
@@ -760,8 +616,7 @@ private:
 
 	// Current cycle location from server
 protected:
-	CInterpolatedVar< CRangeCheckedVar<float, -2, 2, 0> >		m_iv_flCycle;
-	//CInterpolatedVar< float >		m_iv_flCycle;
+	CInterpolatedVar< float >		m_iv_flCycle;
 	float							m_flOldCycle;
 	float							m_prevClientCycle;
 	float							m_prevClientAnimTime;
@@ -769,17 +624,11 @@ protected:
 	// True if bone setup should latch bones for demo polish subsystem
 	bool							m_bBonePolishSetup;
 
-	virtual bool UpdateBlending( int flags, const RenderableInstance_t &instance );
-	
-	void CheckIfEntityShouldForceRTTShadows( void );
-	ShadowType_t GetShadowCastTypeForStudio( CStudioHdr *pStudioHdr );
-	bool m_bForceRTTShadows;
-
 private:
 	int m_nPrevBody;
 	int m_nPrevSkin;
 
-	float							m_flOldModelScale;
+	bool							m_serverCycleChangeException;// Even if we are a client animating thing, go ahead and let the server set our cycle, just this once.
 	int								m_nOldSequence;
 	CBoneMergeCache					*m_pBoneMergeCache;	// This caches the strcmp lookups that it has to do
 														// when merg
@@ -793,6 +642,7 @@ private:
 	CUtlVector<CAttachmentData>		m_Attachments;
 
 	void							SetupBones_AttachmentHelper( CStudioHdr *pStudioHdr );
+
 	EHANDLE							m_hLightingOrigin;
 
 	unsigned char					m_nOldMuzzleFlashParity;
@@ -802,44 +652,13 @@ private:
 	static bool						m_bBoneListInUse;
 	static CBoneList				m_recordingBoneList;
 
-	bool							m_bSuppressAnimSounds;
-
 private:
 	mutable CStudioHdr				*m_pStudioHdr;
 	mutable MDLHandle_t				m_hStudioHdr;
 	CThreadFastMutex				m_StudioHdrInitLock;
 
 	CUtlReference<CNewParticleEffect>	m_ejectBrassEffect;
-	int								m_iEjectBrassAttachment;
-
-	Vector							m_vecRenderOriginOverride;
-	bool							m_bUseParentLightingOrigin;
-public:
-	EHANDLE							m_hLightingOriginOverride;
-private:
-
-#if defined( DBGFLAG_ASSERT )
-	Vector m_vBoneSetupCachedOrigin;
-	QAngle m_qBoneSetupCachedAngles;
-#endif
-
-
-#if defined( _PS3 )
-	int								m_iPS3BoneJob_ID;			// index into bone job data, -1 => not running 
-	int								m_iPS3BoneJob_DependantID;	// id of job that must complete before me
-	int								m_iPS3BoneJob_Gen;			// generation (for sorting)
-	int								m_iPS3BoneJob_Port;			// for syncing SPU jobs
-
-	// SAVE DATA, used to reset C_BaseAnimating so we can run again
-	unsigned long					m_iMostRecentModelBoneCounter_SAVE;
-	unsigned long					m_iMostRecentBoneSetupRequest_SAVE;
-	int								m_iPrevBoneMask_SAVE;
-	int								m_iAccumulatedBoneMask_SAVE;
-	int								m_iOldReadableBones_SAVE;
-	int								m_iOldWriteableBones_SAVE;
-	float							m_flLastBoneSetupTime_SAVE;
-#endif
-	friend class C_BaseAnimatingOverlay;
+	int									m_iEjectBrassAttachment;
 };
 
 enum 
@@ -882,16 +701,32 @@ public:
 	void	FadeOut( void );
 	virtual float LastBoneChangedTime();
 
-	inline bool IsFadingOut() { return m_bFadingOut; }
+	virtual ShadowType_t ShadowCastType();								// TERROR
+	void ForceShadowCastType( bool bForce, ShadowType_t shadowType );	// TERROR
 
 	bool m_bFadeOut;
 	bool m_bImportant;
 	float m_flEffectTime;
 
-	// returns true if we are of type C_ClientRagdoll
-	virtual bool					IsClientRagdoll() const { return true; }
+	// TERROR:
+	virtual RagdollType GetRagdollType( void ) const
+	{
+		return m_ragdollType;
+	}
+	RagdollType m_ragdollType;
 
-private:
+	float m_burnPercent;
+	float m_bbqPercent;
+	float m_itPercent;
+	float m_camoflagePercent;
+	float m_bloodyHandsPercent;
+
+	float m_gibDespawnTime;
+
+	// this is so we can declare the datamap
+	friend class C_ClientRagdoll1;
+	friend class C_ClientRagdoll2;
+protected:
 	int m_iCurrentFriction;
 	int m_iMinFriction;
 	int m_iMaxFriction;
@@ -906,7 +741,26 @@ private:
 	float m_flScaleEnd[NUM_HITBOX_FIRES];
 	float m_flScaleTimeStart[NUM_HITBOX_FIRES];
 	float m_flScaleTimeEnd[NUM_HITBOX_FIRES];
+
+	bool			m_bForceShadowCastType;
+	ShadowType_t	m_forcedShadowCastType;
 };
+
+/*
+class C_ClientRagdoll1 : public C_ClientRagdoll
+{
+public:
+	C_ClientRagdoll1(bool bRestoring = true ): C_ClientRagdoll(bRestoring){}
+};
+*/
+
+class C_ClientRagdoll2 : public C_ClientRagdoll
+{
+public:
+	DECLARE_DATADESC();
+	C_ClientRagdoll2(bool bRestoring = true );
+};
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Serves the 90% case of calling SetSequence / ResetSequenceInfo.
@@ -917,7 +771,7 @@ inline void C_BaseAnimating::ResetSequence(int nSequence)
 	ResetSequenceInfo();
 }
 
-inline float C_BaseAnimating::GetPlaybackRate() const
+inline float C_BaseAnimating::GetPlaybackRate()
 {
 	return m_flPlaybackRate * clamp( 1.0f - m_flFrozen, 0.0f, 1.0f );
 }
@@ -942,16 +796,6 @@ inline matrix3x4a_t* C_BaseAnimating::GetBoneArrayForWrite()
 	return m_BoneAccessor.GetBoneArrayForWrite();
 }
 
-inline bool C_BaseAnimating::isBoneAvailableForRead( int iBone ) const
-{
-	return m_BoneAccessor.isBoneAvailableForRead( iBone );
-}
-
-inline bool C_BaseAnimating::isBoneAvailableForWrite( int iBone ) const
-{
-	return m_BoneAccessor.isBoneAvailableForWrite( iBone );
-}
-
 inline bool C_BaseAnimating::ShouldMuzzleFlash() const
 {
 	return m_nOldMuzzleFlashParity != m_nMuzzleFlashParity;
@@ -969,9 +813,9 @@ inline float C_BaseAnimating::GetCycle() const
 inline CStudioHdr *C_BaseAnimating::GetModelPtr() const
 { 
 #ifdef _DEBUG
-#ifndef _GAMECONSOLE
-	// Consoles don't need to lock the modeldata cache since it never flushes
-	static IDataCacheSection *pModelCache = g_pDataCache->FindSection( "ModelData" );
+#ifndef _X360
+	// 360's don't need to lock the modeldata cache since it never flushes
+	static IDataCacheSection *pModelCache = datacache->FindSection( "ModelData" );
 	AssertOnce( pModelCache->IsFrameLocking() );
 #endif
 #endif
@@ -983,10 +827,15 @@ inline CStudioHdr *C_BaseAnimating::GetModelPtr() const
 	return ( m_pStudioHdr && m_pStudioHdr->IsValid() ) ? m_pStudioHdr : NULL;
 }
 
-inline bool C_BaseAnimating::IsModelScaleFractional() const   /// very fast way to ask if the model scale is < 1.0f
+
+inline void C_BaseAnimating::InvalidateMdlCache()
 {
-	COMPILE_TIME_ASSERT( sizeof( m_flModelScale ) == sizeof( int ) );
-	return *((const int *) &m_flModelScale) < 0x3f800000;
+	UnlockStudioHdr();
+	if ( m_pStudioHdr != NULL )
+	{
+		delete m_pStudioHdr;
+		m_pStudioHdr = NULL;
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -1023,9 +872,7 @@ void SetColumn( Vector &src, int column, matrix3x4_t& dest );
 
 EXTERN_RECV_TABLE(DT_BaseAnimating);
 
-
-extern void DevMsgRT( PRINTF_FORMAT_STRING char const* pMsg, ... );
-
-
+extern void DevMsgRT( char const* pMsg, ... );
+void DebugSequenceMsg( float flTime, char const *pSequenceName, float flCycle, float flWeight, char const *pContext );
 
 #endif // C_BASEANIMATING_H

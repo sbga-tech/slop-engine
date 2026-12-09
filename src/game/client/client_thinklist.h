@@ -49,10 +49,6 @@ public:
 	// This is called after network updating and before rendering.
 	void					PerformThinkFunctions();
 
-	// Call this to destroy a thinkable object - deletes the object post think.
-	void					AddToDeleteList( ClientEntityHandle_t hEnt );	
-	void					RemoveFromDeleteList( ClientEntityHandle_t hEnt );
-
 // IClientSystem implementation.
 public:
 
@@ -92,7 +88,6 @@ private:
 	void			RemoveThinkable( ClientThinkHandle_t hThink );
 	void			PerformThinkFunction( ThinkEntry_t *pEntry, float curtime );
 	ThinkEntry_t*	GetThinkEntry( ClientThinkHandle_t hThink );
-	void			CleanUpDeleteList();
 
 	// Add entity to frame think list
 	void			AddEntityToFrameThinkList( ThinkEntry_t *pEntry, bool bAlwaysChain, int &nCount, ThinkEntry_t **ppFrameThinkList );
@@ -100,7 +95,6 @@ private:
 private:
 	CUtlLinkedList<ThinkEntry_t, unsigned short>	m_ThinkEntries;
 
-	CUtlVector<ClientEntityHandle_t>	m_aDeleteList;
 	CUtlVector<ThinkListChanges_t>		m_aChangeList;
 
 	// Makes sure the entries are thinked once per frame in the face of hierarchy

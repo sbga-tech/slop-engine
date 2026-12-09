@@ -1103,6 +1103,11 @@ private:
 	bool GetLastGpuFrameMs( float &flGpuMs, unsigned int &nFrameSeq ) override;
 	void RegisterStaticPropLightingOrigin( uint64 renderableToken, const float modelToWorld[12],
 	    const float lightingOrigin[3], const uint64 *meshTokens, uint32 meshCount ) override;
+	int FrameEpoch() override;
+	int UpscaleStatus() override;
+	int UpscaleCaps() override;
+	int RayReconstructionStatus() override;
+	void RequestUpscaleProbe() override;
 
 	// Selective equality is valid only after a normal-geometry replay of the same scene depth.
 	bool m_bDepthPrepassResolved = false;

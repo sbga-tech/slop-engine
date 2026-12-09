@@ -10,7 +10,7 @@
 #pragma once
 #endif
 
-#include <vgui_controls/Panel.h>
+#include <vgui_controls/panel.h>
 #include "hudelement.h"
 #include "tier1/utlsortvector.h"
 
@@ -30,7 +30,7 @@ public:
 		DUMP_STRING_SIZE = 128,
 	};
 
-	explicit CPDumpPanel( const char *pElementName );
+	CPDumpPanel( const char *pElementName );
 	~CPDumpPanel();
 
 	DECLARE_MULTIPLY_INHERITED();

@@ -66,7 +66,9 @@ public:
 	bool	SpawnServer( char *mapname, char *mapGroupNmae, char *startspot );
 	void	SetMapGroupName( char const *mapGroupName );
 	void	SetQueryPortFromSteamServer();
+#ifdef ENABLE_PURE_SERVER
 	void	CopyPureServerWhitelistToStringTable();
+#endif
 	void 	RemoveClientFromGame( CBaseClient *client );
 
 	void	SyncClientUpdates();
@@ -77,9 +79,11 @@ public:
 	void	BroadcastSound( SoundInfo_t &sound, IRecipientFilter &filter );
 	bool	IsLevelMainMenuBackground( void )	{ return m_bIsLevelMainMenuBackground; }
 
+#ifdef ENABLE_PURE_SERVER
 	// This is true when we start a level and sv_pure is set to 1.
 	bool	IsInPureServerMode() const;
 	CPureServerWhitelist * GetPureServerWhitelist() const;
+#endif
 	
 	inline  CGameClient *Client( int i ) { return static_cast<CGameClient*>(m_Clients[i]); };
 
@@ -89,8 +93,10 @@ public:
 
 protected :
 
+#ifdef ENABLE_PURE_SERVER
 	// Reload the whitelist files for pure server mode.
 	void		ReloadWhitelist( const char *pMapName );
+#endif
 
 	CBaseClient *CreateNewClient( int slot );
 	bool		FinishCertificateCheck( netadr_t &adr, int nAuthProtocol, const char *szRawCertificate );
@@ -180,7 +186,9 @@ private:
 	INetworkStringTable *m_pGenericPrecacheTable;
 	INetworkStringTable *m_pDecalPrecacheTable;
 
+#ifdef ENABLE_PURE_SERVER
 	CPureServerWhitelist *m_pPureServerWhitelist;
+#endif
 	bool m_bUpdateHibernationStateDeferred;
 	bool m_bHibernating; 	// Are we hibernating.  Hibernation makes server process consume approx 0 CPU when no clients are connected
 };

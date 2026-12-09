@@ -43,6 +43,7 @@ IGameConsole *IGameConsole()
 CGameConsole::CGameConsole()
 {
 	m_bInitialized = false;
+	m_pConsole = NULL;
 }
 
 //-----------------------------------------------------------------------------
@@ -131,12 +132,25 @@ void CGameConsole::ActivateDelayed(float time)
 	m_pConsole->PostMessage(m_pConsole, new KeyValues("Activate"), time);
 }
 
-void CGameConsole::SetParent( int parent )
+//-----------------------------------------------------------------------------
+// Purpose: hides and deletes the console panel (engine shutdown)
+//-----------------------------------------------------------------------------
+void CGameConsole::Shutdown( void )
+{
+	if ( !m_pConsole )
+		return;
+
+	m_pConsole->MarkForDeletion();
+	m_pConsole = NULL;
+	m_bInitialized = false;
+}
+
+void CGameConsole::SetParent( vgui::VPANEL parent )
 {	
 	if (!m_bInitialized)
 		return;
 
-	m_pConsole->SetParent( static_cast<vgui::VPANEL>( parent ));
+	m_pConsole->SetParent( parent );
 }
 
 //-----------------------------------------------------------------------------

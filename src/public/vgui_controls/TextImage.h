@@ -95,6 +95,10 @@ public:
 	void SetUseFallbackFont( bool bState, HFont hFallback );
 
 	void SetAllCaps( bool bAllCaps );
+
+	// clip the drawn text to a vertical band (the scrolling blog post)
+	void SetClipVertically( int16 iTop, int16 iBottom );
+	void GetClipVertically( int16 &iTop, int16 &iBottom );
 	
 	void SetCenterWrap( bool bWrap );
 	void RecalculateCenterWrapIndents();
@@ -139,6 +143,8 @@ private:
 	bool m_bAllCaps : 1;
 	bool m_bNoShortcutSyntax : 1;
 	bool m_bUseAsianWordWrapping : 1;
+
+	int16 m_iClipTop, m_iClipBottom;
 
 	CUtlVector<wchar_t *>		m_LineBreaks;		// an array that holds the index in the buffer to wrap lines at
 

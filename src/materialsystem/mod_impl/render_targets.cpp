@@ -85,6 +85,7 @@ TextureExtent TargetMappingSize( const TargetRequest &request )
 		}
 		break;
 	case RT_SIZE_NO_CHANGE:
+	case RT_SIZE_LITERAL:
 		break;
 	}
 	return { w, h, 1 };

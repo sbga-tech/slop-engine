@@ -67,6 +67,12 @@ public:
 	const char *GetName() const { return m_tag.String(); }
 	const char *GetFileName() const { return m_fileName.String(); }
 
+	int GetBorderCount() const { return m_BorderList.Count(); }
+	IBorder *GetBorderAtIndex( int iIndex ) { return m_BorderList.IsValidIndex( iIndex ) ? m_BorderList[iIndex].border : NULL; }
+	int GetFontCount() const { return m_FontAliases.Count(); }
+	HFont GetFontAtIndex( int iIndex ) { return m_FontAliases.IsValidIndex( iIndex ) ? m_FontAliases[iIndex]._font : INVALID_FONT; }
+	const KeyValues *GetColorData() const { return m_pkvColors; }
+
 	char const *GetFontName( const HFont& font );
 
 	VPANEL		GetSizingPanel() { return m_SizingPanel; }

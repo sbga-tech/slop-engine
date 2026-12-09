@@ -100,41 +100,13 @@ public:
 	}
 
 	// gets the in-game name of another user, returns NULL if that user doesn't exists
-	virtual const char *GetPlayerName(int trackerID, char *name, int namelen)
+	virtual const char *GetPlayerName(int friendsID)
 	{
-		// find the player by their friendsID
-		player_info_t pi;
-		for (int i = 0; i < engine->GetMaxClients(); i++)
-		{
-			if  (engine->GetPlayerInfo(i, &pi ))
-			{
-				if (pi.friendsID == (uint)trackerID)
-				{
-					Q_strncpy( name, pi.name, namelen );
-					return name;
-				}
-			}
-		}
-
 		return NULL;
 	}
 
-	virtual const char *GetPlayerFriendsName(int trackerID, char *name, int namelen)
+	virtual const char *GetPlayerFriendsName(int friendsID)
 	{
-		// find the player by their friendsID
-		player_info_t pi;
-		for (int i = 0; i < engine->GetMaxClients(); i++)
-		{
-			if  (engine->GetPlayerInfo(i, &pi ))
-			{
-				if (pi.friendsID == (uint)trackerID)
-				{
-					Q_strncpy( name, pi.friendsName, namelen );
-					return name;
-				}
-			}
-		}
-
 		return NULL;
 	}
 

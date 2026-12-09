@@ -9,10 +9,10 @@
 #include "c_slideshow_display.h"
 #include "c_te_legacytempents.h"
 #include "tempent.h"
-#include "engine/IEngineSound.h"
+#include "engine/ienginesound.h"
 #include "dlight.h"
 #include "iefx.h"
-#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include "soundemittersystem/isoundemittersystembase.h"
 #include "filesystem.h"
 #include "keyvalues.h"
 
@@ -202,7 +202,7 @@ void C_SlideshowDisplay::BuildSlideShowImagesList( void )
 	char szFileBuffer[ SLIDESHOW_LIST_BUFFER_MAX ];
 	char *pchCurrentLine = NULL;
 
-	if ( IsGameConsole() )
+	if ( IsX360() )
 	{
 		Q_snprintf( szDirectory, sizeof( szDirectory ), "materials/vgui/%s/slides.txt", m_szSlideshowDirectory );
 
@@ -269,10 +269,11 @@ void C_SlideshowDisplay::BuildSlideShowImagesList( void )
 
 		KeyValues *pMaterialKeys = new KeyValues( "material" );
 		bool bLoaded = pMaterialKeys->LoadFromFile( g_pFullFileSystem, szFullFileName, NULL );
+
 		if ( bLoaded )
 		{
 			char szKeywords[ 256 ];
-			V_strcpy_safe( szKeywords, pMaterialKeys->GetString( "%keywords", "" ) );
+			Q_strcpy( szKeywords, pMaterialKeys->GetString( "%keywords", "" ) );
 
 			char *pchKeyword = szKeywords;
 
@@ -305,7 +306,7 @@ void C_SlideshowDisplay::BuildSlideShowImagesList( void )
 				{
 					// Couldn't find the list, so create it
 					iList = m_SlideMaterialLists.AddToTail( new SlideMaterialList_t );
-					V_strcpy_safe( m_SlideMaterialLists[ iList ]->szSlideKeyword, pchKeyword );
+					Q_strcpy( m_SlideMaterialLists[ iList ]->szSlideKeyword, pchKeyword );
 				}
 
 				// Add material index to this list
@@ -315,8 +316,6 @@ void C_SlideshowDisplay::BuildSlideShowImagesList( void )
 				pchKeyword = pNextKeyword;
 			}
 		}
-		pMaterialKeys->deleteThis();
-		pMaterialKeys = NULL;
 
 		// Find the generic list
 		int iList;
@@ -330,14 +329,14 @@ void C_SlideshowDisplay::BuildSlideShowImagesList( void )
 		{
 			// Couldn't find the generic list, so create it
 			iList = m_SlideMaterialLists.AddToHead( new SlideMaterialList_t );
-			V_strcpy_safe( m_SlideMaterialLists[ iList ]->szSlideKeyword, "" );
+			Q_strcpy( m_SlideMaterialLists[ iList ]->szSlideKeyword, "" );
 		}
 
 		// Add material index to this list
 		m_SlideMaterialLists[ iList ]->iSlideMaterials.AddToTail( iMatIndex );
 		m_SlideMaterialLists[ iList ]->iSlideIndex.AddToTail( iSlideIndex );
 		
-		if ( IsGameConsole() )
+		if ( IsX360() )
 		{
 			// Seek to end of first line
 			char *pchNextLine = pchCurrentLine;
@@ -371,7 +370,7 @@ void C_SlideshowDisplay::BuildSlideShowImagesList( void )
 		++iSlideIndex;
 	}
 
-	if ( !IsGameConsole() )
+	if ( !IsX360() )
 	{
 		g_pFullFileSystem->FindClose( matHandle );
 	}

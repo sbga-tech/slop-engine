@@ -222,10 +222,12 @@ void CShaderShadowDX12::SetStencilState( const StencilStateDX12 &state )
 {
 	m_bNativeStencil = true;
 	m_bStencil = state.enable;
-	m_StencilFunc = state.comparison;
-	m_StencilFail = state.fail;
-	m_StencilDepthFail = state.depthFail;
-	m_StencilPass = state.pass;
+	// The payload carries the DX12 numbering (0-based); the shadow state keeps the internal enum, which
+	// RenderShaderState adds one to.
+	m_StencilFunc = static_cast<ShaderStencilFunc_t>( state.comparison );
+	m_StencilFail = static_cast<ShaderStencilOp_t>( state.fail );
+	m_StencilDepthFail = static_cast<ShaderStencilOp_t>( state.depthFail );
+	m_StencilPass = static_cast<ShaderStencilOp_t>( state.pass );
 	m_nStencilReference = state.reference;
 	m_nStencilMask = state.testMask;
 	m_nStencilWriteMask = state.writeMask;

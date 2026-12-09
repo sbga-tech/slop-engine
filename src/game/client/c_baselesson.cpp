@@ -1,26 +1,19 @@
-//========= Copyright (c) Valve Corporation, All rights reserved. ============//
+//========= Copyright � 1996-2008, Valve Corporation, All rights reserved. ============//
 //
 // Purpose:		Client handler implementations for instruction players how to play
 //
-//============================================================================//
+//=============================================================================//
 
 #include "cbase.h"
 
 #include "c_baselesson.h"
 #include "c_gameinstructor.h"
 
-#include "hud_locator_target.h"
+#include "hud/locator.h"
 #include "c_world.h"
-#include "iinput.h"
 #include "ammodef.h"
 #include "vprof.h"
-#include "view.h"
-#include "vstdlib/ikeyvaluessystem.h"
-
-#ifdef INFESTED_DLL
-	#include "c_asw_marine.h"
-	#include "c_asw_marine_resource.h"
-#endif
+#include "survivorbot/survivorbotclient.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -38,19 +31,11 @@ IMPLEMENT_PRIVATE_SYMBOLTYPE( CGameInstructorSymbol );
 extern ConVar gameinstructor_verbose;
 extern ConVar gameinstructor_verbose_lesson;
 extern ConVar gameinstructor_find_errors;
+extern ConVar in_joystick;
 
 //
 // CGameInstructorLesson
 //
-
-Color CBaseLesson::m_rgbaVerboseHeader = Color( 255, 128, 64, 255 );
-Color CBaseLesson::m_rgbaVerbosePlain = Color( 64, 128, 255, 255 );
-Color CBaseLesson::m_rgbaVerboseName = Color( 255, 255, 255, 255 );
-Color CBaseLesson::m_rgbaVerboseOpen = Color( 0, 255, 0, 255 );
-Color CBaseLesson::m_rgbaVerboseClose = Color( 255, 0, 0, 255 );
-Color CBaseLesson::m_rgbaVerboseSuccess = Color( 255, 255, 0, 255 );
-Color CBaseLesson::m_rgbaVerboseUpdate = Color( 255, 0, 255, 255  );
-
 
 CBaseLesson::CBaseLesson( const char *pchName, bool bIsDefaultHolder, bool bIsOpenOpportunity, int nSplitScreenSlot )
 {
@@ -58,7 +43,6 @@ CBaseLesson::CBaseLesson( const char *pchName, bool bIsDefaultHolder, bool bIsOp
 
 	m_nSplitScreenSlot = nSplitScreenSlot;
 	m_stringName = pchName;
-	m_stringReplaceKey = "";
 	m_bIsDefaultHolder = bIsDefaultHolder;
 	m_bIsOpenOpportunity = bIsOpenOpportunity;
 
@@ -87,10 +71,10 @@ void CBaseLesson::AddPrerequisite( const char *pchLessonName )
 {
 	if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 	{
-		ConColorMsg( CBaseLesson::m_rgbaVerboseHeader, "\t%s: ", GetName() );
-		ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "Adding prereq " );
-		ConColorMsg( CBaseLesson::m_rgbaVerboseOpen, "\"%s\"", pchLessonName );
-		ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ".\n" );
+		ConColorMsg( Color( 255, 128, 64, 255 ), "\t%s: ", GetName() );
+		ConColorMsg( Color( 64, 128, 255, 255 ), "Adding prereq " );
+		ConColorMsg( Color( 0, 255, 0, 255 ), "\"%s\"", pchLessonName );
+		ConColorMsg( Color( 64, 128, 255, 255 ), ".\n" );
 	}
 
 	const CBaseLesson *pPrerequisite = GetGameInstructor().GetLesson( pchLessonName );
@@ -107,10 +91,25 @@ void CBaseLesson::SetRoot( CBaseLesson *pRoot )
 {
 	m_pRoot = pRoot;
 
-	if ( m_pRoot && m_pRoot->m_OpenOpportunities.Find( this ) == -1 )
+	if ( m_pRoot->m_OpenOpportunities.Find( this ) == -1 )
 	{
 		m_pRoot->m_OpenOpportunities.AddToTail( this );
 	}
+}
+
+float CBaseLesson::GetInitTime( void )
+{
+	return m_fInitTime;
+}
+
+void CBaseLesson::SetStartTime( void )
+{
+	m_fStartTime = gpGlobals->curtime;
+}
+
+void CBaseLesson::ResetStartTime( void )
+{
+	m_fStartTime = 0.0f;
 }
 
 bool CBaseLesson::ShouldShowSpew( void )
@@ -124,6 +123,16 @@ bool CBaseLesson::ShouldShowSpew( void )
 bool CBaseLesson::NoPriority( void ) const
 {
 	return ( m_iPriority == LESSON_PRIORITY_NONE );
+}
+
+bool CBaseLesson::IsDefaultHolder( void ) const
+{
+	return m_bIsDefaultHolder;
+}
+
+bool CBaseLesson::IsOpenOpportunity( void ) const
+{
+	return m_bIsOpenOpportunity;
 }
 
 bool CBaseLesson::IsLocked( void ) const
@@ -144,8 +153,24 @@ bool CBaseLesson::IsLocked( void ) const
 	return ( gpGlobals->curtime > m_fStartTime + LESSON_MIN_TIME_BEFORE_LOCK_ALLOWED && gpGlobals->curtime < fLockTime + m_fLockDuration );
 }
 
+bool CBaseLesson::CanOpenWhenDead( void ) const
+{
+	return m_bCanOpenWhenDead;
+}
+
+bool CBaseLesson::IsInstructing( void ) const
+{
+	return ( m_fStartTime > 0.0f );
+}
+
 bool CBaseLesson::IsLearned( void ) const
 {
+	if( IsPressDemoMode() )
+	{
+		// Always display all lessons in pressdemo mode.
+		return false;
+	}
+
 	if ( m_iDisplayLimit > 0 && m_iDisplayCount >= m_iDisplayLimit )
 		return true;
 
@@ -215,6 +240,26 @@ bool CBaseLesson::IsTimedOut( void )
 	return bTimedOut;
 }
 
+int CBaseLesson::InstanceType( void ) const
+{
+	return m_iInstanceType;
+}
+
+int CBaseLesson::GetFixedInstancesMax( void ) const
+{
+	return m_iFixedInstancesMax;
+}
+
+void CBaseLesson::SetInstanceActive( bool bInstanceActive )
+{
+	m_bInstanceActive = bInstanceActive;
+}
+
+bool CBaseLesson::IsInstanceActive( void ) const
+{
+	return m_bInstanceActive;
+}
+
 void CBaseLesson::ResetDisplaysAndSuccesses( void )
 {
 	m_iDisplayCount = 0;
@@ -255,11 +300,7 @@ void CBaseLesson::Init( void )
 	m_iPriority = LESSON_PRIORITY_MAX; // Set to invalid value to ensure that it is actually set later on
 	m_iInstanceType = LESSON_INSTANCE_MULTIPLE;
 	m_iFixedInstancesMax = 1;
-	m_bReplaceOnlyWhenStopped = false;
 	m_iTeam = TEAM_ANY;
-	m_bOnlyKeyboard = false;
-	m_bOnlyGamepad = false;
-	m_bNoSplitscreen = false;
 
 	m_iDisplayLimit = 0;
 	m_iDisplayCount = 0;
@@ -271,9 +312,7 @@ void CBaseLesson::Init( void )
 	m_fLockDuration = 0.0f;
 	m_bCanOpenWhenDead = false;
 	m_bBumpWithTimeoutWhenLearned = false;
-	m_bOnceLearnedNeverOpen = false;
 	m_bCanTimeoutWhileInactive = false;
-	m_bUsableInMidair = false;
 	m_fTimeout = 0.0f;
 
 	m_fInitTime = gpGlobals->curtime;
@@ -281,8 +320,6 @@ void CBaseLesson::Init( void )
 	m_fLockTime = 0.0f;
 
 	m_fUpdateInterval = 0.5;
-
-	m_bHasPlayedSound = false;
 
 	m_szStartSound = "Instructor.LessonStart";
 	m_szLessonGroup = "";
@@ -326,14 +363,14 @@ bool CBaseLesson::DoDelayedPlayerSwaps( void ) const
 			// There is still no client representation of the new player, we'll have to try again later
 			if ( gameinstructor_verbose.GetInt() > 1 )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tFailed delayed player swap!" );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tFailed delayed player swap!" );
 			}
 			return false;
 		}
 
 		if ( gameinstructor_verbose.GetInt() > 1 )
 		{
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tSuccessful delayed player swap!" );
+			ConColorMsg( Color( 64, 128, 255, 255 ), "\tSuccessful delayed player swap!" );
 		}
 
 		m_pDelayedPlayerSwap[ m_iNumDelayedPlayerSwaps - 1 ].phHandleToChange->Set( pNewPlayer );
@@ -344,6 +381,10 @@ bool CBaseLesson::DoDelayedPlayerSwaps( void ) const
 	return true;
 }
 
+int CBaseLesson::GetSplitScreenSlot() const
+{
+	return m_nSplitScreenSlot;
+}
 
 //
 // CTextLesson
@@ -377,12 +418,8 @@ void CTextLesson::Stop( void )
 void CIconLesson::Init( void )
 {
 	m_hIconTarget = NULL;
-	m_szVguiTargetName = "";
-	m_szVguiTargetLookup = "";
-	m_nVguiTargetEdge = 0;
 
 	m_hLocatorTarget = -1;
-	m_bFixedPosition = false;
 	m_bNoIconTarget = false;
 	m_bAllowNodrawTarget = false;
 
@@ -394,10 +431,7 @@ void CIconLesson::Init( void )
 	m_szOnscreenIcon = "";
 	m_szOffscreenIcon = "";
 
-	m_flUpOffset = 0.0f;
-	m_flRelativeUpOffset = 0.0f;
-	m_fFixedPositionX = 0.0f;
-	m_fFixedPositionY = 0.0f;
+	m_vecIconOffset = vec3_origin;
 
 	m_fRange = 0.0f;
 	m_fCurrentDistance = 0.0f;
@@ -406,6 +440,8 @@ void CIconLesson::Init( void )
 	m_fUpdateDistanceTime = 0.0f;
 
 	m_iFlags = LOCATOR_ICON_FX_NONE;
+
+	m_bSuppressRest = false;
 
 	m_szCaptionColor = "255,255,255";// Default to white
 }
@@ -435,7 +471,7 @@ void CIconLesson::Start( void )
 		if ( ( pIconTarget->IsEffectActive( EF_NODRAW ) || pIconTarget->IsDormant() ) && !m_bAllowNodrawTarget )
 		{
 			// We don't allow no draw entities
-			CloseOpportunity( "Icon Target is using effect NODRAW and allow_nodraw_target is false!" );
+			CloseOpportunity( "Icon Target is using effect NODRAW and m_bAllowNodrawTarget is false!" );
 			return;
 		}
 	}
@@ -467,11 +503,23 @@ void CIconLesson::Start( void )
 		return;
 	}
 
+	if( m_bSuppressRest )
+	{
+		// Normally a new lesson icon will 'rest' in the center of the screen
+		// before lerping into position over its target. If the designer has 
+		// suppressed this behavior we have to pass the flag along to the locator
+		// target so that it knows not to rest.
+		pLocatorTarget->AddIconEffects( LOCATOR_ICON_FX_DONT_REST );
+	}
+	else 
+	{
+		// Make sure the flag is un-set in the case of a recycled lesson
+		pLocatorTarget->RemoveIconEffects( LOCATOR_ICON_FX_DONT_REST );
+	}
+
 	pLocatorTarget->AddIconEffects( m_iFlags );
 
 	pLocatorTarget->SetCaptionColor( GetCaptionColorString() );
-
-	pLocatorTarget->SetIconNoTarget( m_bNoIconTarget );
 
 	UpdateLocatorTarget( pLocatorTarget, pIconTarget );
 
@@ -518,7 +566,7 @@ void CIconLesson::Update( void )
 		if ( ( pIconTarget->IsEffectActive( EF_NODRAW ) || pIconTarget->IsDormant() ) && !m_bAllowNodrawTarget )
 		{
 			// We don't allow no draw entities
-			CloseOpportunity( "Icon Target is using effect NODRAW and allow_nodraw_target is false!" );
+			CloseOpportunity( "Icon Target is using effect NODRAW and m_bAllowNodrawTarget is false!" );
 			return;
 		}
 	}
@@ -537,7 +585,6 @@ void CIconLesson::Update( void )
 	}
 
 	UpdateLocatorTarget( pLocatorTarget, pIconTarget );
-	C_BasePlayer *pLocalPlayer = GetGameInstructor().GetLocalPlayer();
 
 	// Check if it has been onscreen long enough to count as being displayed
 	if ( m_fOnScreenStartTime == 0.0f )
@@ -565,6 +612,7 @@ void CIconLesson::Update( void )
 	if ( m_fUpdateDistanceTime < gpGlobals->curtime )
 	{
 		// Update it's distance from the local player
+		C_BaseEntity *pLocalPlayer = GetGameInstructor().GetLocalPlayer();
 		C_BaseEntity *pTarget = m_hIconTarget.Get();
 
 		if ( !pLocalPlayer || !pTarget || pLocalPlayer == pTarget )
@@ -573,7 +621,7 @@ void CIconLesson::Update( void )
 		}
 		else
 		{
-			m_fCurrentDistance = pLocalPlayer->ActivePlayerCombatCharacter()->EyePosition().DistTo( pTarget->WorldSpaceCenter() );
+			m_fCurrentDistance = pLocalPlayer->WorldSpaceCenter().DistTo( pTarget->WorldSpaceCenter() );
 		}
 
 		m_fUpdateDistanceTime = gpGlobals->curtime + LESSON_DISTANCE_UPDATE_RATE;
@@ -606,13 +654,13 @@ void CIconLesson::UpdateInactive( void )
 			if ( ( pIconTarget->IsEffectActive( EF_NODRAW ) || pIconTarget->IsDormant() ) && !m_bAllowNodrawTarget )
 			{
 				// We don't allow no draw entities
-				CloseOpportunity( "Icon Target is using effect NODRAW and allow_nodraw_target is false!" );
+				CloseOpportunity( "Icon Target is using effect NODRAW and m_bAllowNodrawTarget is false!" );
 				return;
 			}
 		}
 
 		// Update it's distance from the local player
-		C_BasePlayer *pLocalPlayer = GetGameInstructor().GetLocalPlayer();
+		C_BaseEntity *pLocalPlayer = GetGameInstructor().GetLocalPlayer();
 
 		if ( !pLocalPlayer || pLocalPlayer == pIconTarget )
 		{
@@ -620,7 +668,7 @@ void CIconLesson::UpdateInactive( void )
 		}
 		else
 		{
-			m_fCurrentDistance = pLocalPlayer->ActivePlayerCombatCharacter()->EyePosition().DistTo( pIconTarget->WorldSpaceCenter() );
+			m_fCurrentDistance = pLocalPlayer->WorldSpaceCenter().DistTo( pIconTarget->WorldSpaceCenter() );
 		}
 
 		m_fUpdateDistanceTime = gpGlobals->curtime + LESSON_DISTANCE_UPDATE_RATE;
@@ -650,23 +698,6 @@ bool CIconLesson::ShouldDisplay( void ) const
 		{
 			// Target is occluded and doesn't want to be shown when occluded
 			return false;
-		}
-	}
-
-	C_BasePlayer *pLocalPlayer = GetGameInstructor().GetLocalPlayer();
-	if ( !IsUsableInMidair() )
-	{
-		if ( !pLocalPlayer )
-		{
-			return false;
-		}
-		else
-		{
-			float flAirTime = pLocalPlayer->GetAirTime();
-			if ( flAirTime > 0.75f )
-			{
-				return false;
-			}
 		}
 	}
 
@@ -747,7 +778,7 @@ void CIconLesson::TakePlaceOf( CBaseLesson *pLesson )
 
 void CIconLesson::SetLocatorBinding( CLocatorTarget * pLocatorTarget )
 {
-	if ( IsGameConsole() || input->ControllerModeActive() )
+	if ( IsX360() || in_joystick.GetInt() )
 	{
 		// Try to use gamepad bindings first
 		if ( m_szGamepadBinding.String()[ 0 ] != '\0' )
@@ -781,19 +812,6 @@ bool CIconLesson::IsPresentComplete( void )
 	return !pLocatorTarget->IsPresenting();
 }
 
-void CIconLesson::PresentStart( void )
-{
-	if ( m_hLocatorTarget == -1 )
-		return;
-
-	CLocatorTarget *pLocatorTarget = Locator_GetTargetFromHandle( m_hLocatorTarget );
-
-	if ( !pLocatorTarget )
-		return;
-
-	pLocatorTarget->StartPresent();
-}
-
 void CIconLesson::PresentEnd( void )
 {
 	if ( m_hLocatorTarget == -1 )
@@ -809,26 +827,9 @@ void CIconLesson::PresentEnd( void )
 
 void CIconLesson::UpdateLocatorTarget( CLocatorTarget *pLocatorTarget, C_BaseEntity *pIconTarget )
 {
-	if ( m_bFixedPosition )
-	{
-		pLocatorTarget->m_bOriginInScreenspace = true;
-		pLocatorTarget->m_vecOrigin.x = m_fFixedPositionX;
-		pLocatorTarget->m_vecOrigin.y = m_fFixedPositionY;
-		pLocatorTarget->SetVguiTargetName( m_szVguiTargetName.String() );
-		pLocatorTarget->SetVguiTargetLookup( m_szVguiTargetLookup.String() );
-		pLocatorTarget->SetVguiTargetEdge( m_nVguiTargetEdge );
-	}
-	else
-	{
-		pLocatorTarget->m_bOriginInScreenspace = false;
-		pLocatorTarget->m_vecOrigin = pIconTarget->EyePosition() + MainViewUp( 0 ) * m_flRelativeUpOffset + Vector( 0.0f, 0.0f, m_flUpOffset );
-		pLocatorTarget->SetVguiTargetName( "" );
-	}
+	pLocatorTarget->m_vecOrigin = pIconTarget->WorldSpaceCenter() + m_vecIconOffset;
 
 	const char *pchDisplayParamText = m_szDisplayParamText.String();
-#ifdef INFESTED_DLL
-	char szCustomName[ 256 ];
-#endif
 
 	// Check if the parameter is the be the player display name
 	if ( Q_stricmp( pchDisplayParamText, "use_name" ) == 0 )
@@ -837,31 +838,20 @@ void CIconLesson::UpdateLocatorTarget( CLocatorTarget *pLocatorTarget, C_BaseEnt
 		C_BasePlayer *pPlayer = ToBasePlayer( pIconTarget );
 		if ( pPlayer )
 		{
-			pchDisplayParamText = pPlayer->GetPlayerName();
+			C_SurvivorBot *pBot = dynamic_cast< C_SurvivorBot *>( pPlayer );
+			if ( pBot && !pBot->HasAHumanSpectator() )
+			{
+				pchDisplayParamText = SurvivorCharacterLocalizedDisplayName( pBot->GetCharacter() );
+			}
+			else
+			{
+				pchDisplayParamText = pPlayer->GetPlayerName();
+			}
 		}
 		else
 		{
-			bool bNoName = true;
-
-#ifdef INFESTED_DLL
-			C_ASW_Marine *pMarine = dynamic_cast< C_ASW_Marine* >( pIconTarget );
-			if ( pMarine )
-			{
-				C_ASW_Marine_Resource *pMR = pMarine->GetMarineResource();
-				if ( pMR )
-				{
-					pMR->GetDisplayName( szCustomName, sizeof( szCustomName ) );
-					pchDisplayParamText = szCustomName;
-					bNoName = false;
-				}
-			}
-#endif
-
-			if ( bNoName )
-			{
-				// It's not a player!
-				pchDisplayParamText = "";
-			}
+			// It's not a player!
+			pchDisplayParamText = "";
 		}
 	}
 
@@ -873,9 +863,7 @@ void CIconLesson::UpdateLocatorTarget( CLocatorTarget *pLocatorTarget, C_BaseEnt
 
 	C_BasePlayer *pLocalPlayer = GetGameInstructor().GetLocalPlayer();
 
-	if( !m_bFixedPosition && 
-		( ( pLocalPlayer != NULL && pLocalPlayer == m_hIconTarget ) || 
-		  GetClientWorldEntity() == m_hIconTarget ) )
+	if( pLocalPlayer != NULL && pLocalPlayer == m_hIconTarget )
 	{
 		// Mark this icon as a static icon that draws in a fixed 
 		// location on the hud rather than tracking an object
@@ -906,20 +894,13 @@ void CIconLesson::UpdateLocatorTarget( CLocatorTarget *pLocatorTarget, C_BaseEnt
 	}
 
 	pLocatorTarget->Update();
-
-	if ( pLocatorTarget->m_bIsDrawing )
-	{
-		if ( !m_bHasPlayedSound )
-		{
-			GetGameInstructor().PlaySound( m_szStartSound.String() );
-			m_bHasPlayedSound = true;
-		}
-	}
 }
 
 //
 // CScriptedIconLesson
 //
+
+#pragma warning( disable : 4800 ) // warning C4800: 'float' : forcing value to bool 'true' or 'false' (performance warning)
 
 // Linking variables to scriptable entries is done here!
 // The first parameter correlates to the case insensitive string name read from scripts.
@@ -928,7 +909,7 @@ void CIconLesson::UpdateLocatorTarget( CLocatorTarget *pLocatorTarget, C_BaseEnt
 	LESSON_VARIABLE_MACRO_EHANDLE( VOID, m_hLocalPlayer, EHANDLE )	\
 																	\
 	LESSON_VARIABLE_MACRO_EHANDLE( LOCAL_PLAYER, m_hLocalPlayer, EHANDLE )	\
-	LESSON_VARIABLE_MACRO( OUTPUT, m_fOutput, float )						\
+	LESSON_VARIABLE_MACRO( DISTANCE, m_fDistance, float )					\
 																			\
 	LESSON_VARIABLE_MACRO_EHANDLE( ENTITY1, m_hEntity1, EHANDLE )				\
 	LESSON_VARIABLE_MACRO_EHANDLE( ENTITY2, m_hEntity2, EHANDLE )				\
@@ -939,25 +920,21 @@ void CIconLesson::UpdateLocatorTarget( CLocatorTarget *pLocatorTarget, C_BaseEnt
 	LESSON_VARIABLE_MACRO( FLOAT1, m_fFloat1, float )							\
 	LESSON_VARIABLE_MACRO( FLOAT2, m_fFloat2, float )							\
 																				\
-	LESSON_VARIABLE_MACRO_EHANDLE( ICON_TARGET, m_hIconTarget, EHANDLE )							\
-	LESSON_VARIABLE_MACRO_STRING( VGUI_TARGET_NAME, m_szVguiTargetName, CGameInstructorSymbol )		\
-	LESSON_VARIABLE_MACRO_STRING( VGUI_TARGET_LOOKUP, m_szVguiTargetLookup, CGameInstructorSymbol )	\
-	LESSON_VARIABLE_MACRO( VGUI_TARGET_EDGE, m_nVguiTargetEdge, int )								\
-	LESSON_VARIABLE_MACRO( FIXED_POSITION_X, m_fFixedPositionX, float )								\
-	LESSON_VARIABLE_MACRO( FIXED_POSITION_Y, m_fFixedPositionY, float )								\
-	LESSON_VARIABLE_MACRO_BOOL( FIXED_POSITION, m_bFixedPosition, bool )							\
-	LESSON_VARIABLE_MACRO_BOOL( NO_ICON_TARGET, m_bNoIconTarget, bool )								\
-	LESSON_VARIABLE_MACRO_BOOL( ALLOW_NODRAW_TARGET, m_bAllowNodrawTarget, bool )					\
-	LESSON_VARIABLE_MACRO_BOOL( VISIBLE, m_bVisible, bool )											\
-	LESSON_VARIABLE_MACRO_BOOL( SHOW_WHEN_OCCLUDED, m_bShowWhenOccluded, bool )						\
-	LESSON_VARIABLE_MACRO_BOOL( NO_OFFSCREEN, m_bNoOffscreen, bool )								\
-	LESSON_VARIABLE_MACRO_BOOL( FORCE_CAPTION, m_bForceCaption, bool )								\
-	LESSON_VARIABLE_MACRO_STRING( ONSCREEN_ICON, m_szOnscreenIcon, CGameInstructorSymbol )			\
-	LESSON_VARIABLE_MACRO_STRING( OFFSCREEN_ICON, m_szOffscreenIcon, CGameInstructorSymbol )		\
-	LESSON_VARIABLE_MACRO( ICON_OFFSET, m_flUpOffset, float )										\
-	LESSON_VARIABLE_MACRO( ICON_RELATIVE_OFFSET, m_flRelativeUpOffset, float )						\
-	LESSON_VARIABLE_MACRO( RANGE, m_fRange, float )													\
-																									\
+	LESSON_VARIABLE_MACRO_EHANDLE( ICON_TARGET, m_hIconTarget, EHANDLE )						\
+	LESSON_VARIABLE_MACRO( NO_ICON_TARGET, m_bNoIconTarget, bool )								\
+	LESSON_VARIABLE_MACRO( ALLOW_NODRAW_TARGET, m_bAllowNodrawTarget, bool )					\
+	LESSON_VARIABLE_MACRO( VISIBLE, m_bVisible, bool )											\
+	LESSON_VARIABLE_MACRO( SHOW_WHEN_OCCLUDED, m_bShowWhenOccluded, bool )						\
+	LESSON_VARIABLE_MACRO( NO_OFFSCREEN, m_bNoOffscreen, bool )									\
+	LESSON_VARIABLE_MACRO( FORCE_CAPTION, m_bForceCaption, bool )								\
+	LESSON_VARIABLE_MACRO( SUPPRESS_REST, m_bSuppressRest, bool )								\
+	LESSON_VARIABLE_MACRO_STRING( ONSCREEN_ICON, m_szOnscreenIcon, CGameInstructorSymbol )		\
+	LESSON_VARIABLE_MACRO_STRING( OFFSCREEN_ICON, m_szOffscreenIcon, CGameInstructorSymbol )	\
+	LESSON_VARIABLE_MACRO( ICON_OFFSET, m_vecIconOffset.z, float )								\
+	LESSON_VARIABLE_MACRO( RANGE, m_fRange, float )												\
+	LESSON_VARIABLE_MACRO( INSTANCE_TYPE, m_iInstanceType, int )									\
+	LESSON_VARIABLE_MACRO( DISPLAY_LIMIT, m_iDisplayLimit, int )									\
+																							\
 	LESSON_VARIABLE_MACRO( FLAGS, m_iFlags, int )											\
 	LESSON_VARIABLE_MACRO_STRING( CAPTION_COLOR, m_szCaptionColor, CGameInstructorSymbol )	\
 	LESSON_VARIABLE_MACRO_STRING( GROUP, m_szLessonGroup, CGameInstructorSymbol )			\
@@ -967,18 +944,15 @@ void CIconLesson::UpdateLocatorTarget( CLocatorTarget *pLocatorTarget, C_BaseEnt
 	LESSON_VARIABLE_MACRO_STRING( BINDING, m_szBinding, CGameInstructorSymbol )					\
 	LESSON_VARIABLE_MACRO_STRING( GAMEPAD_BINDING, m_szGamepadBinding, CGameInstructorSymbol )	\
 																								\
-	LESSON_VARIABLE_MACRO( PRIORITY, m_iPriority, int )										\
-	LESSON_VARIABLE_MACRO_STRING( REPLACE_KEY, m_stringReplaceKey, CGameInstructorSymbol )	\
-																							\
-	LESSON_VARIABLE_MACRO( LOCK_DURATION, m_fLockDuration, float )										\
-	LESSON_VARIABLE_MACRO_BOOL( CAN_OPEN_WHEN_DEAD, m_bCanOpenWhenDead, bool )							\
-	LESSON_VARIABLE_MACRO_BOOL( BUMP_WITH_TIMEOUT_WHEN_LEARNED, m_bBumpWithTimeoutWhenLearned, bool )	\
-	LESSON_VARIABLE_MACRO_BOOL( ONCE_LEARNED_NEVER_OPEN, m_bOnceLearnedNeverOpen, bool )				\
-	LESSON_VARIABLE_MACRO_BOOL( CAN_TIMEOUT_WHILE_INACTIVE, m_bCanTimeoutWhileInactive, bool )			\
-	LESSON_VARIABLE_MACRO_BOOL( USABLE_IN_MIDAIR, m_bUsableInMidair, bool)								\
-	LESSON_VARIABLE_MACRO( TIMEOUT, m_fTimeout, float )													\
-	LESSON_VARIABLE_MACRO( UPDATE_INTERVAL, m_fUpdateInterval, float )									\
-	LESSON_VARIABLE_MACRO_STRING( START_SOUND, m_szStartSound, CGameInstructorSymbol )					\
+	LESSON_VARIABLE_MACRO( PRIORITY, m_iPriority, int )		\
+															\
+	LESSON_VARIABLE_MACRO( LOCK_DURATION, m_fLockDuration, float )									\
+	LESSON_VARIABLE_MACRO( CAN_OPEN_WHEN_DEAD, m_bCanOpenWhenDead, bool )							\
+	LESSON_VARIABLE_MACRO( BUMP_WITH_TIMEOUT_WHEN_LEARNED, m_bBumpWithTimeoutWhenLearned, bool )	\
+	LESSON_VARIABLE_MACRO( CAN_TIMEOUT_WHILE_INACTIVE, m_bCanTimeoutWhileInactive, bool )			\
+	LESSON_VARIABLE_MACRO( TIMEOUT, m_fTimeout, float )												\
+	LESSON_VARIABLE_MACRO( UPDATE_INTERVAL, m_fUpdateInterval, float )								\
+	LESSON_VARIABLE_MACRO_STRING( START_SOUND, m_szStartSound, CGameInstructorSymbol )				\
 
 
 // Create keyvalues name symbol
@@ -996,17 +970,10 @@ void CIconLesson::UpdateLocatorTarget( CLocatorTarget *pLocatorTarget, C_BaseEnt
 
 // Init info
 #define LESSON_VARIABLE_INIT_INFO( _varEnum, _varName, _varType ) \
-	void Init_##_varEnum( void ) \
+	void Init_##_varEnum ( void ) \
 	{ \
 		iOffset = offsetof( CScriptedIconLesson, CScriptedIconLesson::_varName ); \
 		varType = LessonParamTypeFromString( #_varType ); \
-	}
-
-#define LESSON_VARIABLE_INIT_INFO_BOOL( _varEnum, _varName, _varType ) \
-	void Init_##_varEnum( void ) \
-	{ \
-		iOffset = offsetof( CScriptedIconLesson, CScriptedIconLesson::_varName ); \
-		varType = FIELD_BOOLEAN; \
 	}
 
 #define LESSON_VARIABLE_INIT_INFO_EHANDLE( _varEnum, _varName, _varType ) \
@@ -1022,19 +989,6 @@ void CIconLesson::UpdateLocatorTarget( CLocatorTarget *pLocatorTarget, C_BaseEnt
 		iOffset = offsetof( CScriptedIconLesson, CScriptedIconLesson::_varName ); \
 		varType = FIELD_STRING; \
 	}
-
-// Data desc
-#define DEFINE_GAMEINSTRUCTOR_SYMBOL(name) \
-	{ FIELD_CUSTOM, #name, offsetof(classNameTypedef,name), 1, FTYPEDESC_SAVE, NULL, GetGameInstructorSymbolSaveRestoreOps( ), NULL }
-
-#define LESSON_VARIABLE_DATADESC_INFO( _varEnum, _varName, _varType ) \
-	DEFINE_FIELD( _varName, LessonParamTypeFromString( #_varType ) ),
-
-#define LESSON_VARIABLE_DATADESC_INFO_EHANDLE( _varEnum, _varName, _varType ) \
-	DEFINE_FIELD( _varName, FIELD_EHANDLE ),
-
-#define LESSON_VARIABLE_DATADESC_INFO_STRING( _varEnum, _varName, _varType ) \
-	DEFINE_GAMEINSTRUCTOR_SYMBOL(_varName),
 
 // Copy defaults into this scripted lesson into a new one
 #define LESSON_VARIABLE_DEFAULT( _varEnum, _varName, _varType ) ( _varName = m_pDefaultHolder->_varName );
@@ -1088,12 +1042,6 @@ void CIconLesson::UpdateLocatorTarget( CLocatorTarget *pLocatorTarget, C_BaseEnt
 		} \
 	}
 
-#define LESSON_VARIABLE_INIT_BOOL( _varEnum, _varName, _varType ) \
-	else if ( Q_stricmp( #_varEnum, pSubKey->GetName() ) == 0 ) \
-	{ \
-		_varName = pSubKey->GetBool(); \
-	}
-
 #define LESSON_VARIABLE_INIT_EHANDLE( _varEnum, _varName, _varType ) \
 	else if ( g_n##_varEnum##Symbol == pSubKey->GetNameSymbol() ) \
 	{ \
@@ -1131,12 +1079,10 @@ enum LessonVariable
 {
 	// Run enum macros on all scriptable variables (see: LESSON_VARIABLE_FACTORY definition)
 #define LESSON_VARIABLE_MACRO			LESSON_VARIABLE_ENUM
-#define LESSON_VARIABLE_MACRO_BOOL		LESSON_VARIABLE_ENUM
 #define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_VARIABLE_ENUM
 #define LESSON_VARIABLE_MACRO_STRING	LESSON_VARIABLE_ENUM
 	LESSON_VARIABLE_FACTORY
 #undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
 #undef LESSON_VARIABLE_MACRO_EHANDLE
 #undef LESSON_VARIABLE_MACRO_STRING
 
@@ -1145,39 +1091,35 @@ enum LessonVariable
 
 // Declare the keyvalues symbols for the keynames
 #define LESSON_VARIABLE_MACRO			LESSON_VARIABLE_SYMBOL
-#define LESSON_VARIABLE_MACRO_BOOL		LESSON_VARIABLE_SYMBOL
 #define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_VARIABLE_SYMBOL
 #define LESSON_VARIABLE_MACRO_STRING	LESSON_VARIABLE_SYMBOL
-	LESSON_VARIABLE_FACTORY
+LESSON_VARIABLE_FACTORY
 #undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
 #undef LESSON_VARIABLE_MACRO_EHANDLE
 #undef LESSON_VARIABLE_MACRO_STRING
 
 // String lookup prototypes
 LessonVariable LessonVariableFromString( const char *pchName, bool bWarnOnInvalidNames = true );
 _fieldtypes LessonParamTypeFromString( const char *pchName );
-int LessonActionFromString( const char *pchName );
+LessonAction LessonActionFromString( const char *pchName );
 
 
 // This is used to get type info an variable offsets from the variable enumerated value
-class LessonVariableInfo
+class LessonVaraiableInfo
 {
 public:
 
-	LessonVariableInfo( void ) 
+	LessonVaraiableInfo( void ) 
 		: iOffset( 0 ), varType( FIELD_VOID )
 	{
 	}
 
 	// Run init info macros on all scriptable variables (see: LESSON_VARIABLE_FACTORY definition)
 #define LESSON_VARIABLE_MACRO			LESSON_VARIABLE_INIT_INFO
-#define LESSON_VARIABLE_MACRO_BOOL		LESSON_VARIABLE_INIT_INFO_BOOL
 #define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_VARIABLE_INIT_INFO_EHANDLE
 #define LESSON_VARIABLE_MACRO_STRING	LESSON_VARIABLE_INIT_INFO_STRING
 	LESSON_VARIABLE_FACTORY
 #undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
 #undef LESSON_VARIABLE_MACRO_EHANDLE
 #undef LESSON_VARIABLE_MACRO_STRING
 
@@ -1187,10 +1129,10 @@ public:
 	_fieldtypes varType;
 };
 
-LessonVariableInfo g_pLessonVariableInfo[ LESSON_VARIABLE_TOTAL ];
+LessonVaraiableInfo g_pLessonVariableInfo[ LESSON_VARIABLE_TOTAL ];
 
 
-const LessonVariableInfo *GetLessonVariableInfo( int iLessonVariable )
+const LessonVaraiableInfo *GetLessonVariableInfo( int iLessonVariable )
 {
 	Assert( iLessonVariable >= 0 && iLessonVariable < LESSON_VARIABLE_TOTAL );
 
@@ -1198,12 +1140,10 @@ const LessonVariableInfo *GetLessonVariableInfo( int iLessonVariable )
 	{
 		// Run init info call macros on all scriptable variables (see: LESSON_VARIABLE_FACTORY definition)
 #define LESSON_VARIABLE_MACRO			LESSON_VARIABLE_INIT_INFO_CALL
-#define LESSON_VARIABLE_MACRO_BOOL		LESSON_VARIABLE_INIT_INFO_CALL
 #define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_VARIABLE_INIT_INFO_CALL
 #define LESSON_VARIABLE_MACRO_STRING	LESSON_VARIABLE_INIT_INFO_CALL
 		LESSON_VARIABLE_FACTORY
 #undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
 #undef LESSON_VARIABLE_MACRO_EHANDLE
 #undef LESSON_VARIABLE_MACRO_STRING
 	}
@@ -1213,75 +1153,7 @@ const LessonVariableInfo *GetLessonVariableInfo( int iLessonVariable )
 
 static CUtlDict< LessonVariable, int > g_NameToTypeMap;
 static CUtlDict< fieldtype_t, int > g_TypeToParamTypeMap;
-CUtlDict< int, int > CScriptedIconLesson::LessonActionMap;
-
-
-//-----------------------------------------------------------------------------
-// Queues up game instructor symbols to save/load
-//-----------------------------------------------------------------------------
-class CGameInstructorSymbolSaveRestoreOps : public CDefSaveRestoreOps
-{
-public:
-	virtual void Save( const SaveRestoreFieldInfo_t &fieldInfo, ISave *pSave )
-	{
-		pSave->StartBlock();
-
-		CGameInstructorSymbol *pSymbol = (CGameInstructorSymbol*)fieldInfo.pField;
-
-		int nNumChars = pSymbol->String() != NULL ? V_strlen( pSymbol->String() ) + 1 : 0;
-		pSave->WriteInt( &nNumChars );
-
-		if ( nNumChars > 0 )
-		{
-			pSave->WriteData( pSymbol->String(), nNumChars );
-		}
-
-		pSave->EndBlock();
-	}
-
-	virtual void Restore( const SaveRestoreFieldInfo_t &fieldInfo, IRestore *pRestore )
-	{
-		pRestore->StartBlock();
-
-		int nNumChars;
-		pRestore->ReadInt( &nNumChars );
-
-		if ( nNumChars > 0 )
-		{
-			char *pchTemp = ((char*)stackalloc(nNumChars));
-			pRestore->ReadData( pchTemp, nNumChars, nNumChars );
-
-			CGameInstructorSymbol *pSymbol = (CGameInstructorSymbol*)fieldInfo.pField;
-			*pSymbol = pchTemp;
-		}
-
-		pRestore->EndBlock();
-	}
-};
-
-static CGameInstructorSymbolSaveRestoreOps s_GameInstructorSymbolSaveRestoreOps;
-ISaveRestoreOps *GetGameInstructorSymbolSaveRestoreOps( )
-{
-	return &s_GameInstructorSymbolSaveRestoreOps;
-}
-
-
-BEGIN_SIMPLE_DATADESC( CScriptedIconLesson )
-
-	DEFINE_GAMEINSTRUCTOR_SYMBOL( m_stringName ),
-
-#define LESSON_VARIABLE_MACRO			LESSON_VARIABLE_DATADESC_INFO
-#define LESSON_VARIABLE_MACRO_BOOL		LESSON_VARIABLE_DATADESC_INFO
-#define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_VARIABLE_DATADESC_INFO_EHANDLE
-#define LESSON_VARIABLE_MACRO_STRING	LESSON_VARIABLE_DATADESC_INFO_STRING
-	LESSON_VARIABLE_FACTORY
-#undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
-#undef LESSON_VARIABLE_MACRO_EHANDLE
-#undef LESSON_VARIABLE_MACRO_STRING
-
-END_DATADESC()
-
+static CUtlDict< LessonAction, int > g_LessonActionMap;
 
 CScriptedIconLesson::~CScriptedIconLesson( void )
 {
@@ -1296,7 +1168,7 @@ CScriptedIconLesson::~CScriptedIconLesson( void )
 void CScriptedIconLesson::Init( void )
 {
 	m_hLocalPlayer.Set( NULL );
-	m_fOutput = 0.0f;
+	m_fDistance = 0.0f;
 	m_hEntity1.Set( NULL );
 	m_hEntity2.Set( NULL );
 	m_szString1 = "";
@@ -1309,14 +1181,12 @@ void CScriptedIconLesson::Init( void )
 	m_fUpdateEventTime = 0.0f;
 	m_pDefaultHolder = NULL;
 	
-	m_iScopeDepth = 0;
-
 	if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 	{
-		ConColorMsg( CBaseLesson::m_rgbaVerboseHeader, "GAME INSTRUCTOR: " );
-		ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "Initializing scripted lesson " );
-		ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"", GetName() );
-		ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "...\n" );
+		ConColorMsg( Color( 255, 128, 64, 255 ), "GAME INSTRUCTOR: " );
+		ConColorMsg( Color( 64, 128, 255, 255 ), "Initializing scripted lesson " );
+		ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\"", GetName() );
+		ConColorMsg( Color( 64, 128, 255, 255 ), "...\n" );
 	}
 
 	if ( !IsDefaultHolder() )
@@ -1337,12 +1207,10 @@ void CScriptedIconLesson::Init( void )
 
 			// Run copy macros on all default scriptable variables (see: LESSON_VARIABLE_FACTORY definition)
 #define LESSON_VARIABLE_MACRO			LESSON_VARIABLE_COPY
-#define LESSON_VARIABLE_MACRO_BOOL		LESSON_VARIABLE_COPY
 #define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_VARIABLE_COPY
 #define LESSON_VARIABLE_MACRO_STRING	LESSON_VARIABLE_COPY
 			LESSON_VARIABLE_FACTORY
 #undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
 #undef LESSON_VARIABLE_MACRO_EHANDLE
 #undef LESSON_VARIABLE_MACRO_STRING
 
@@ -1354,9 +1222,9 @@ void CScriptedIconLesson::Init( void )
 
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tListen for open event " );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseOpen, "\"%s\"", pLessonEvent->szEventName.String());
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ".\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tListen for open event " );
+					ConColorMsg( Color( 0, 255, 0, 255 ), "\"%s\"", pLessonEvent->szEventName.String());
+					ConColorMsg( Color( 64, 128, 255, 255 ), ".\n" );
 				}
 			}
 
@@ -1368,9 +1236,9 @@ void CScriptedIconLesson::Init( void )
 
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tListen for close event " );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\"%s\"", pLessonEvent->szEventName.String());
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ".\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tListen for close event " );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\"%s\"", pLessonEvent->szEventName.String());
+					ConColorMsg( Color( 64, 128, 255, 255 ), ".\n" );
 				}
 			}
 
@@ -1382,9 +1250,9 @@ void CScriptedIconLesson::Init( void )
 
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tListen for success event " );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseSuccess, "\"%s\"", pLessonEvent->szEventName.String());
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ".\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tListen for success event " );
+					ConColorMsg( Color( 255, 255, 0, 255 ), "\"%s\"", pLessonEvent->szEventName.String());
+					ConColorMsg( Color( 64, 128, 255, 255 ), ".\n" );
 				}
 			}
 		}
@@ -1401,10 +1269,10 @@ void CScriptedIconLesson::InitPrerequisites( void )
 {
 	if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 	{
-		ConColorMsg( CBaseLesson::m_rgbaVerboseHeader, "GAME INSTRUCTOR: " );
-		ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "Initializing prereqs for scripted lesson " );
-		ConColorMsg( CBaseLesson::m_rgbaVerboseOpen, "\"%s\"", GetName() );
-		ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "...\n" );
+		ConColorMsg( Color( 255, 128, 64, 255 ), "GAME INSTRUCTOR: " );
+		ConColorMsg( Color( 64, 128, 255, 255 ), "Initializing prereqs for scripted lesson " );
+		ConColorMsg( Color( 0, 255, 0, 255 ), "\"%s\"", GetName() );
+		ConColorMsg( Color( 64, 128, 255, 255 ), "...\n" );
 	}
 
 	for ( int iPrerequisit = 0; iPrerequisit < m_PrerequisiteNames.Count(); ++iPrerequisit )
@@ -1473,10 +1341,10 @@ void CScriptedIconLesson::Update( void )
 
 			if ( bShowSpew )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerboseHeader, "GAME INSTRUCTOR: " );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "Update event " );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseUpdate, "\"%s\"", pLessonEvent->szEventName.String());
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "received for lesson \"%s\"...\n", GetName() );
+				ConColorMsg( Color( 255, 128, 64, 255 ), "GAME INSTRUCTOR: " );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "Update event " );
+				ConColorMsg( Color( 255, 0, 255, 255 ), "\"%s\"", pLessonEvent->szEventName.String());
+				ConColorMsg( Color( 64, 128, 255, 255 ), "received for lesson \"%s\"...\n", GetName() );
 			}
 
 			ProcessElements( NULL, &(pLessonEvent->elements) );
@@ -1535,6 +1403,44 @@ void CScriptedIconLesson::SwapOutPlayers( int iOldUserID, int iNewUserID )
 	}
 }
 
+void CScriptedIconLesson::CreateServerHintRoot( IGameEvent *event )
+{
+	// Create a new unique root hint, copied from the "Serverside Hint" lesson.
+	// All subsequent server hints with the same name will use this as their root.
+	CScriptedIconLesson *pOpenLesson = new CScriptedIconLesson( event->GetString( "hint_name" ), false, false, GetSplitScreenSlot() );
+	GetGameInstructor().DefineLesson( pOpenLesson );
+	pOpenLesson->SetEnabled( true );
+
+	// Run copy macros on all scriptable variables (see: LESSON_VARIABLE_FACTORY definition)
+#define LESSON_VARIABLE_MACRO			LESSON_VARIABLE_COPY
+#define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_VARIABLE_COPY
+#define LESSON_VARIABLE_MACRO_STRING	LESSON_VARIABLE_COPY
+	LESSON_VARIABLE_FACTORY
+#undef LESSON_VARIABLE_MACRO
+#undef LESSON_VARIABLE_MACRO_EHANDLE
+#undef LESSON_VARIABLE_MACRO_STRING
+
+	for ( int iLessonEvent = 0; iLessonEvent < m_OpenEvents.Count(); ++iLessonEvent )
+	{
+		const LessonEvent_t *pLessonEvent = &(m_OpenEvents[ iLessonEvent ]);
+		LessonEvent_t *pNewEvent = pOpenLesson->AddOpenEvent();
+		pNewEvent->szEventName = "instructor_server_hint_create";
+		pOpenLesson->ListenForGameEvent( pNewEvent->szEventName.String() );
+
+		InitElementsFromElements( &(pNewEvent->elements), &(pLessonEvent->elements) );
+	}
+
+	for ( int iLessonEvent = 0; iLessonEvent < m_CloseEvents.Count(); ++iLessonEvent )
+	{
+		const LessonEvent_t *pLessonEvent = &(m_CloseEvents[ iLessonEvent ]);
+		LessonEvent_t *pNewEvent = pOpenLesson->AddCloseEvent();
+		pNewEvent->szEventName = "instructor_server_hint_stop";
+		pOpenLesson->ListenForGameEvent( pNewEvent->szEventName.String() );
+
+		InitElementsFromElements( &(pNewEvent->elements), &(pLessonEvent->elements) );
+	}
+}
+
 void CScriptedIconLesson::FireGameEvent( IGameEvent *event )
 {
 	VPROF_BUDGET( "CScriptedIconLesson::FireGameEvent", "GameInstructor" );
@@ -1552,16 +1458,6 @@ void CScriptedIconLesson::FireGameEvent( IGameEvent *event )
 	if ( !C_BasePlayer::GetLocalPlayer() )
 		return;
 
-	// Check that this lesson is allowed for the current input device
-	if( m_bOnlyKeyboard && input->ControllerModeActive() )
-		return;
-
-	if( m_bOnlyGamepad && !input->ControllerModeActive() )
-		return;
-
-	if( m_bNoSplitscreen && XBX_GetNumGameUsers() > 1 )
-		return;
-
 	// Check that this lesson is for the proper team
 	CBasePlayer *pLocalPlayer = GetGameInstructor().GetLocalPlayer();
 
@@ -1572,6 +1468,26 @@ void CScriptedIconLesson::FireGameEvent( IGameEvent *event )
 	}
 
 	const char *name = event->GetName();
+	if ( FStrEq( "instructor_server_hint_create", name ) )
+	{
+		// Only show the hint to the player that activated it. A userid of 0 means show to everyone. 
+		int userid = event->GetInt( "userid", 0 );
+		if ( userid > 0 && ( !pLocalPlayer || pLocalPlayer->GetUserID() != userid ) )
+		{
+			return;
+		}
+
+		// If we don't already have a root lesson by this name, create a new one and forward the game event
+		const char *pLessonName = event->GetString( "hint_name" );
+		if ( !GetGameInstructor().GetLesson( pLessonName ) )
+		{
+			CreateServerHintRoot( event );
+		}
+
+		// All server hints listen for this event - only open the matching lesson
+		if ( !FStrEq( pLessonName, GetName() ) )
+			return;
+	}
 
 	// Open events run on the root
 	ProcessOpenGameEvents( this, name, event );
@@ -1589,20 +1505,6 @@ void CScriptedIconLesson::FireGameEvent( IGameEvent *event )
 
 void CScriptedIconLesson::ProcessOpenGameEvents( const CScriptedIconLesson *pRootLesson, const char *name, IGameEvent *event )
 {
-	if ( pRootLesson->InstanceType() == LESSON_INSTANCE_SINGLE_OPEN && GetGameInstructor().IsLessonOfSameTypeOpen( this ) )
-	{
-		// We don't want more than one of this type, and there is already one open
-		if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-		{
-			ConColorMsg( CBaseLesson::m_rgbaVerboseHeader, "GAME INSTRUCTOR: " );
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "Opportunity " );
-			ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\"%s\" ", pRootLesson->GetName() );
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "open events NOT processed (there is already an open lesson of this type).\n" );
-		}
-
-		return;
-	}
-
 	for ( int iLessonEvent = 0; iLessonEvent < pRootLesson->m_OpenEvents.Count(); ++iLessonEvent )
 	{
 		const LessonEvent_t *pLessonEvent = &(pRootLesson->m_OpenEvents[ iLessonEvent ]);
@@ -1611,22 +1513,20 @@ void CScriptedIconLesson::ProcessOpenGameEvents( const CScriptedIconLesson *pRoo
 		{
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerboseHeader, "GAME INSTRUCTOR: " );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "Open event " );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseOpen, "\"%s\"", pLessonEvent->szEventName.String());
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "received for lesson \"%s\"...\n", GetName() );
+				ConColorMsg( Color( 255, 128, 64, 255 ), "GAME INSTRUCTOR: " );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "Open event " );
+				ConColorMsg( Color( 0, 255, 0, 255 ), "\"%s\"", pLessonEvent->szEventName.String());
+				ConColorMsg( Color( 64, 128, 255, 255 ), "received for lesson \"%s\"...\n", GetName() );
 			}
 
 			if ( m_pDefaultHolder )
 			{
 				// Run copy from default macros on all scriptable variables (see: LESSON_VARIABLE_FACTORY definition)
 #define LESSON_VARIABLE_MACRO			LESSON_VARIABLE_DEFAULT
-#define LESSON_VARIABLE_MACRO_BOOL		LESSON_VARIABLE_DEFAULT
 #define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_VARIABLE_DEFAULT
 #define LESSON_VARIABLE_MACRO_STRING	LESSON_VARIABLE_DEFAULT
 				LESSON_VARIABLE_FACTORY
 #undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
 #undef LESSON_VARIABLE_MACRO_EHANDLE
 #undef LESSON_VARIABLE_MACRO_STRING
 			}
@@ -1635,7 +1535,7 @@ void CScriptedIconLesson::ProcessOpenGameEvents( const CScriptedIconLesson *pRoo
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerboseOpen, "\tAll elements returned true. Opening!\n" );
+					ConColorMsg( Color( 0, 255, 0, 255 ), "\tAll elements returned true. Opening!\n" );
 				}
 
 				MEM_ALLOC_CREDIT();
@@ -1643,25 +1543,16 @@ void CScriptedIconLesson::ProcessOpenGameEvents( const CScriptedIconLesson *pRoo
 
 				// Run copy macros on all scriptable variables (see: LESSON_VARIABLE_FACTORY definition)
 #define LESSON_VARIABLE_MACRO			LESSON_VARIABLE_COPY
-#define LESSON_VARIABLE_MACRO_BOOL		LESSON_VARIABLE_COPY
 #define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_VARIABLE_COPY
 #define LESSON_VARIABLE_MACRO_STRING	LESSON_VARIABLE_COPY
 				LESSON_VARIABLE_FACTORY
 #undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
 #undef LESSON_VARIABLE_MACRO_EHANDLE
 #undef LESSON_VARIABLE_MACRO_STRING
 
 				if ( GetGameInstructor().OpenOpportunity( pOpenLesson ) )
 				{
 					pOpenLesson->OnOpen();
-
-					if ( pRootLesson->InstanceType() == LESSON_INSTANCE_SINGLE_OPEN )
-					{
-						// This one is open and we only want one! So, we're done.
-						// Other open events may be listening for the same events... skip them!
-						return;
-					}
 				}
 			}
 		}
@@ -1678,17 +1569,17 @@ void CScriptedIconLesson::ProcessCloseGameEvents( const CScriptedIconLesson *pRo
 		{
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerboseHeader, "GAME INSTRUCTOR: " );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "Close event " );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\"%s\"", pLessonEvent->szEventName.String());
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "received for lesson \"%s\"...\n", GetName() );
+				ConColorMsg( Color( 255, 128, 64, 255 ), "GAME INSTRUCTOR: " );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "Close event " );
+				ConColorMsg( Color( 255, 0, 0, 255 ), "\"%s\"", pLessonEvent->szEventName.String());
+				ConColorMsg( Color( 64, 128, 255, 255 ), "received for lesson \"%s\"...\n", GetName() );
 			}
 
 			if ( ProcessElements( event, &(pLessonEvent->elements) ) )
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tAll elements returned true. Closing!\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tAll elements returned true. Closing!\n" );
 				}
 
 				CloseOpportunity( "Close event elements completed." );
@@ -1707,17 +1598,17 @@ void CScriptedIconLesson::ProcessSuccessGameEvents( const CScriptedIconLesson *p
 		{
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerboseHeader, "GAME INSTRUCTOR: " );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "Success event " );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseSuccess, "\"%s\"", pLessonEvent->szEventName.String());
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "received for lesson \"%s\"...\n", GetName() );
+				ConColorMsg( Color( 255, 128, 64, 255 ), "GAME INSTRUCTOR: " );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "Success event " );
+				ConColorMsg( Color( 255, 255, 0, 255 ), "\"%s\"", pLessonEvent->szEventName.String());
+				ConColorMsg( Color( 64, 128, 255, 255 ), "received for lesson \"%s\"...\n", GetName() );
 			}
 
 			if ( ProcessElements( event, &(pLessonEvent->elements) ) )
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerboseSuccess, "\tAll elements returned true. Succeeding!\n" );
+					ConColorMsg( Color( 255, 255, 0, 255 ), "\tAll elements returned true. Succeeding!\n" );
 				}
 
 				MarkSucceeded();
@@ -1734,7 +1625,6 @@ LessonVariable LessonVariableFromString( const char *pchName, bool bWarnOnInvali
 
 	if ( bWarnOnInvalidNames )
 	{
-		AssertMsg( 0, "Invalid scripted lesson variable!" );
 		DevWarning( "Invalid scripted lesson variable: %s\n", pchName );
 	}
 	
@@ -1743,11 +1633,6 @@ LessonVariable LessonVariableFromString( const char *pchName, bool bWarnOnInvali
 
 _fieldtypes LessonParamTypeFromString( const char *pchName )
 {
-	if ( g_TypeToParamTypeMap.Count() == 0 )
-	{
-		CScriptedIconLesson::PreReadLessonsFromFile();
-	}
-
 	int slot = g_TypeToParamTypeMap.Find( pchName );
 	if ( slot != g_TypeToParamTypeMap.InvalidIndex() )
 		return g_TypeToParamTypeMap[ slot ];
@@ -1756,14 +1641,14 @@ _fieldtypes LessonParamTypeFromString( const char *pchName )
 	return FIELD_VOID;
 }
 
-int LessonActionFromString( const char *pchName )
+LessonAction LessonActionFromString( const char *pchName )
 {
-	int slot = CScriptedIconLesson::LessonActionMap.Find( pchName );
-	if ( slot != CScriptedIconLesson::LessonActionMap.InvalidIndex() )
-		return CScriptedIconLesson::LessonActionMap[ slot ];
+	int slot = g_LessonActionMap.Find( pchName );
+	if ( slot != g_LessonActionMap.InvalidIndex() )
+		return g_LessonActionMap[ slot ];
 
 	DevWarning( "Invalid scripted lesson action: %s\n", pchName );
-	return LESSON_ACTION_NONE;
+	return LESSON_ACTION_TOTAL;
 }
 
 void CScriptedIconLesson::InitElementsFromKeys( CUtlVector< LessonElement_t > *pLessonElements, KeyValues *pKey )
@@ -1772,15 +1657,14 @@ void CScriptedIconLesson::InitElementsFromKeys( CUtlVector< LessonElement_t > *p
 	for ( pSubKey = pKey->GetFirstSubKey(); pSubKey; pSubKey = pSubKey->GetNextKey() )
 	{
 		char szSubKeyName[ 256 ];
-		V_strcpy_safe( szSubKeyName, pSubKey->GetName() );
+		Q_strcpy( szSubKeyName, pSubKey->GetName() );
 
 		char *pchToken = strtok( szSubKeyName, " " );
 		LessonVariable iVariable = LessonVariableFromString( pchToken );
 
 		pchToken = strtok ( NULL, "" );
-		int iAction = LESSON_ACTION_NONE;
+		LessonAction iAction = LESSON_ACTION_TOTAL;
 		bool bNot = false;
-		bool bOptionalParam = false;
 		
 		if ( !pchToken || pchToken[ 0 ] == '\0' )
 		{
@@ -1788,12 +1672,6 @@ void CScriptedIconLesson::InitElementsFromKeys( CUtlVector< LessonElement_t > *p
 		}
 		else
 		{
-			if ( pchToken[ 0 ] == '?' )
-			{
-				pchToken++;
-				bOptionalParam = true;
-			}
-
 			if ( pchToken[ 0 ] == '!' )
 			{
 				pchToken++;
@@ -1803,7 +1681,7 @@ void CScriptedIconLesson::InitElementsFromKeys( CUtlVector< LessonElement_t > *p
 			iAction = LessonActionFromString( pchToken );
 		}
 
-		V_strcpy_safe( szSubKeyName, pSubKey->GetString() );
+		Q_strcpy( szSubKeyName, pSubKey->GetString() );
 
 		pchToken = strtok( szSubKeyName, " " );
 		_fieldtypes paramType = LessonParamTypeFromString( pchToken );
@@ -1824,13 +1702,13 @@ void CScriptedIconLesson::InitElementsFromKeys( CUtlVector< LessonElement_t > *p
 		{
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t\tElement \"%s %s\" added.\n", pSubKey->GetName(), pSubKey->GetString() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t\tElement \"%s %s\" added.\n", pSubKey->GetName(), pSubKey->GetString() );
 			}
 
 			// See if our param is a scripted var
 			LessonVariable iParamVarIndex = LessonVariableFromString( pchParam, false );
 
-			pLessonElements->AddToTail( LessonElement_t( iVariable, iAction, bNot, bOptionalParam, pchParam, iParamVarIndex, paramType ) );
+			pLessonElements->AddToTail( LessonElement_t( iVariable, iAction, bNot, pchParam, iParamVarIndex, paramType ) );
 		}
 	}
 }
@@ -1849,13 +1727,8 @@ void CScriptedIconLesson::InitFromKeys( KeyValues *pKey )
 		return;
 
 	static int s_nInstanceTypeSymbol = KeyValuesSystem()->GetSymbolForString( "instance_type" );
-	static int s_nReplaceKeySymbol = KeyValuesSystem()->GetSymbolForString( "replace_key" );
 	static int s_nFixedInstancesMaxSymbol = KeyValuesSystem()->GetSymbolForString( "fixed_instances_max" );
-	static int s_nReplaceOnlyWhenStopped = KeyValuesSystem()->GetSymbolForString( "replace_only_when_stopped" );
 	static int s_nTeamSymbol = KeyValuesSystem()->GetSymbolForString( "team" );
-	static int s_nOnlyKeyboardSymbol = KeyValuesSystem()->GetSymbolForString( "only_keyboard" );
-	static int s_nOnlyGamepadSymbol = KeyValuesSystem()->GetSymbolForString( "only_gamepad" );
-	static int s_nNoSplitscreenSymbol = KeyValuesSystem()->GetSymbolForString( "no_splitscreen" );
 	static int s_nDisplayLimitSymbol = KeyValuesSystem()->GetSymbolForString( "display_limit" );
 	static int s_nSuccessLimitSymbol = KeyValuesSystem()->GetSymbolForString( "success_limit" );
 	static int s_nPreReqSymbol = KeyValuesSystem()->GetSymbolForString( "prereq" );
@@ -1870,35 +1743,15 @@ void CScriptedIconLesson::InitFromKeys( KeyValues *pKey )
 	{
 		if ( pSubKey->GetNameSymbol() == s_nInstanceTypeSymbol )
 		{
-			m_iInstanceType = LessonInstanceType( pSubKey->GetInt() );
-		}
-		else if ( pSubKey->GetNameSymbol() == s_nReplaceKeySymbol )
-		{
-			m_stringReplaceKey = pSubKey->GetString();
+			m_iInstanceType = pSubKey->GetInt();
 		}
 		else if ( pSubKey->GetNameSymbol() == s_nFixedInstancesMaxSymbol )
 		{
 			m_iFixedInstancesMax = pSubKey->GetInt();
 		}
-		else if ( pSubKey->GetNameSymbol() == s_nReplaceOnlyWhenStopped )
-		{
-			m_bReplaceOnlyWhenStopped = pSubKey->GetBool();
-		}
 		else if ( pSubKey->GetNameSymbol() == s_nTeamSymbol )
 		{
 			m_iTeam = pSubKey->GetInt();
-		}
-		else if ( pSubKey->GetNameSymbol() == s_nOnlyKeyboardSymbol )
-		{
-			m_bOnlyKeyboard = pSubKey->GetBool();
-		}
-		else if ( pSubKey->GetNameSymbol() == s_nOnlyGamepadSymbol )
-		{
-			m_bOnlyGamepad = pSubKey->GetBool();
-		}
-		else if ( pSubKey->GetNameSymbol() == s_nNoSplitscreenSymbol )
-		{
-			m_bNoSplitscreen = pSubKey->GetBool();
 		}
 		else if ( pSubKey->GetNameSymbol() == s_nDisplayLimitSymbol )
 		{
@@ -1924,9 +1777,9 @@ void CScriptedIconLesson::InitFromKeys( KeyValues *pKey )
 
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tAdding open event " );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseOpen, "\"%s\" ", pLessonEvent->szEventName.String());
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "...\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tAdding open event " );
+					ConColorMsg( Color( 0, 255, 0, 255 ), "\"%s\" ", pLessonEvent->szEventName.String());
+					ConColorMsg( Color( 64, 128, 255, 255 ), "...\n" );
 				}
 
 				InitElementsFromKeys( &(pLessonEvent->elements), pEventKey );
@@ -1942,9 +1795,9 @@ void CScriptedIconLesson::InitFromKeys( KeyValues *pKey )
 
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tAdding close event " );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\"%s\" ", pLessonEvent->szEventName.String());
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "...\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tAdding close event " );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\"%s\" ", pLessonEvent->szEventName.String());
+					ConColorMsg( Color( 64, 128, 255, 255 ), "...\n" );
 				}
 
 				InitElementsFromKeys( &(pLessonEvent->elements), pEventKey );
@@ -1960,9 +1813,9 @@ void CScriptedIconLesson::InitFromKeys( KeyValues *pKey )
 
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tAdding success event " );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseSuccess, "\"%s\" ", pLessonEvent->szEventName.String());
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "...\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tAdding success event " );
+					ConColorMsg( Color( 255, 255, 0, 255 ), "\"%s\" ", pLessonEvent->szEventName.String());
+					ConColorMsg( Color( 64, 128, 255, 255 ), "...\n" );
 				}
 
 				InitElementsFromKeys( &(pLessonEvent->elements), pEventKey );
@@ -1978,9 +1831,9 @@ void CScriptedIconLesson::InitFromKeys( KeyValues *pKey )
 
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tAdding onopen event " );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseOpen, "\"%s\" ", pLessonEvent->szEventName.String());
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "...\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tAdding onopen event " );
+					ConColorMsg( Color( 255, 0, 255, 255 ), "\"%s\" ", pLessonEvent->szEventName.String());
+					ConColorMsg( Color( 64, 128, 255, 255 ), "...\n" );
 				}
 
 				InitElementsFromKeys( &(pLessonEvent->elements), pEventKey );
@@ -1996,9 +1849,9 @@ void CScriptedIconLesson::InitFromKeys( KeyValues *pKey )
 
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tAdding update event " );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseUpdate, "\"%s\" ", pLessonEvent->szEventName.String());
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "...\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tAdding update event " );
+					ConColorMsg( Color( 255, 0, 255, 255 ), "\"%s\" ", pLessonEvent->szEventName.String());
+					ConColorMsg( Color( 64, 128, 255, 255 ), "...\n" );
 				}
 
 				InitElementsFromKeys( &(pLessonEvent->elements), pEventKey );
@@ -2007,12 +1860,10 @@ void CScriptedIconLesson::InitFromKeys( KeyValues *pKey )
 
 		// Run intialize from key macros on all scriptable variables (see: LESSON_VARIABLE_FACTORY definition)
 #define LESSON_VARIABLE_MACRO			LESSON_VARIABLE_INIT
-#define LESSON_VARIABLE_MACRO_BOOL		LESSON_VARIABLE_INIT_BOOL
 #define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_VARIABLE_INIT_EHANDLE
 #define LESSON_VARIABLE_MACRO_STRING	LESSON_VARIABLE_INIT_STRING
 		LESSON_VARIABLE_FACTORY
 #undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
 #undef LESSON_VARIABLE_MACRO_EHANDLE
 #undef LESSON_VARIABLE_MACRO_STRING
 	}
@@ -2024,175 +1875,112 @@ bool CScriptedIconLesson::ProcessElements( IGameEvent *event, const CUtlVector< 
 
 	m_hLocalPlayer = GetGameInstructor().GetLocalPlayer();
 
-	bool bSuccess = true;
-	int nContinueScope = -1;
-	m_iScopeDepth = 0;
-
 	if ( gameinstructor_find_errors.GetBool() )
 	{
 		// Just run them all to check for errors!
 		for ( int iElement = 0; iElement < pElements->Count(); ++iElement )
 		{
-			ProcessElement( event, &((*pElements)[ iElement ] ), false );
+			ProcessElement( event, &((*pElements)[ iElement ] ) );
 		}
 
 		return false;
 	}
 
 	// Process each element until a step fails
-	for ( int iElement = 0; iElement < pElements->Count(); ++iElement )
-	{
-		if ( nContinueScope == m_iScopeDepth )
-		{
-			nContinueScope = -1;
-		}
+	bool bContinue = true;
 
-		if ( !ProcessElement( event, &((*pElements)[ iElement ]), nContinueScope != -1 ) )
+	for ( int iElement = 0; iElement < pElements->Count() && bContinue; ++iElement )
+	{
+		if ( !ProcessElement( event, &((*pElements)[ iElement ] ) ) )
 		{
 			// This element failed
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tPrevious element returned false.\n" );
+				ConColorMsg( Color( 255, 0, 0, 255 ), "\tPrevious element returned false.\n" );
 			}
 
-			nContinueScope = m_iScopeDepth - 1;
-
-			if ( nContinueScope < 0 )
-			{
-				// No outer scope to worry about, we're done
-				bSuccess = false;
-				break;
-			}
+			bContinue = false;
 		}
 	}
 
-	return bSuccess;
+	return bContinue;
 }
 
-bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement_t *pLessonElement, bool bInFailedScope )
+bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement_t *pLessonElement )
 {
 	ACTIVE_SPLITSCREEN_PLAYER_GUARD( GetSplitScreenSlot() );
 
 	VPROF_BUDGET( "CScriptedIconLesson::ProcessElement", "GameInstructor" );
 
-	if ( pLessonElement->iAction == LESSON_ACTION_SCOPE_IN )
+	switch ( pLessonElement->iAction )
 	{
-		// Special case for closing (we don't need variables for this)
-		if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+		case LESSON_ACTION_CLOSE:
 		{
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tScopeIn()\n" );
+			// Special case for closing (we don't need variables for this)
+			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+			{
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tCloseOpportunity()\n" );
+			}
+
+			CloseOpportunity( "Close action." );
+			return true;
 		}
 
-		m_iScopeDepth++;
-		return true;
-	}
-	else if ( pLessonElement->iAction == LESSON_ACTION_SCOPE_OUT )
-	{
-		// Special case for closing (we don't need variables for this)
-		if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+		case LESSON_ACTION_SUCCESS:
 		{
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tScopeOut()\n" );
+			// Special case for succeeding (we don't need variables for this)
+			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+			{
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tMarkSucceeded()\n" );
+			}
+
+			MarkSucceeded();
+			return true;
 		}
 
-		m_iScopeDepth--;
-		return true;
-	}
-
-	if ( bInFailedScope )
-	{
-		// Only scope upkeep is done when we're in a failing scope... bail!
-		return true;
-	}
-
-	if ( pLessonElement->iAction == LESSON_ACTION_CLOSE )
-	{
-		// Special case for closing (we don't need variables for this)
-		if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+		case LESSON_ACTION_LOCK:
 		{
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tCloseOpportunity()\n" );
+			// Special case for setting the starting point for the lesson to stay locked from (we don't need variables for this)
+			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+			{
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tm_fLockTime = gpGlobals->curtime\n" );
+			}
+
+			m_fLockTime = gpGlobals->curtime;
+			return true;
 		}
 
-		CloseOpportunity( "Close action." );
-		return true;
-	}
-	else if ( pLessonElement->iAction == LESSON_ACTION_SUCCESS )
-	{
-		// Special case for succeeding (we don't need variables for this)
-		if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+		case LESSON_ACTION_PRESENT_COMPLETE:
 		{
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tMarkSucceeded()\n" );
+			// Special case for checking presentation status (we don't need variables for this)
+			bool bPresentComplete = IsPresentComplete();
+
+			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+			{
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tIsPresentComplete() " );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%s ", ( bPresentComplete ) ? ( "true" ) : ( "false" ) );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( pLessonElement->bNot ) ? ( "!= true\n" ) : ( "== true\n" ) );
+			}
+
+			return ( pLessonElement->bNot ) ? ( !bPresentComplete ) : ( bPresentComplete );
 		}
 
-		MarkSucceeded();
-		return true;
-	}
-	else if ( pLessonElement->iAction == LESSON_ACTION_LOCK )
-	{
-		// Special case for setting the starting point for the lesson to stay locked from (we don't need variables for this)
-		if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+		case LESSON_ACTION_PRESENT_END:
 		{
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tm_fLockTime = gpGlobals->curtime\n" );
+			// Special case for setting presentation status (we don't need variables for this)
+			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+			{
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tPresentEnd()\n" );
+			}
+
+			PresentEnd();
+			return true;
 		}
-
-		m_fLockTime = gpGlobals->curtime;
-		return true;
-	}
-	else if ( pLessonElement->iAction == LESSON_ACTION_PRESENT_COMPLETE )
-	{
-		// Special case for checking presentation status (we don't need variables for this)
-		bool bPresentComplete = IsPresentComplete();
-
-		if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-		{
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tIsPresentComplete() " );
-			ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%s ", ( bPresentComplete ) ? ( "true" ) : ( "false" ) );
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( pLessonElement->bNot ) ? ( "!= true\n" ) : ( "== true\n" ) );
-		}
-
-		return ( pLessonElement->bNot ) ? ( !bPresentComplete ) : ( bPresentComplete );
-	}
-	else if ( pLessonElement->iAction == LESSON_ACTION_PRESENT_START )
-	{
-		// Special case for setting presentation status (we don't need variables for this)
-		if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-		{
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tPresentStart()\n" );
-		}
-
-		PresentStart();
-		return true;
-	}
-	else if ( pLessonElement->iAction == LESSON_ACTION_PRESENT_END )
-	{
-		// Special case for setting presentation status (we don't need variables for this)
-		if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-		{
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tPresentEnd()\n" );
-		}
-
-		PresentEnd();
-		return true;
-	}
-	else if ( pLessonElement->iAction == LESSON_ACTION_IS_MULTIPLAYER )
-	{
-		// Special case for checking if the gamerules are multiplayer
-		bool bIsMultiplayer = ( GameRules() && GameRules()->IsMultiplayer() );
-
-		if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-		{
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tGameRules()->IsMultiplayer() " );
-			ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%s ", ( bIsMultiplayer ) ? ( "true" ) : ( "false" ) );
-			ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( pLessonElement->bNot ) ? ( "!= true\n" ) : ( "== true\n" ) );
-		}
-
-		return ( pLessonElement->bNot ) ? ( !bIsMultiplayer ) : ( bIsMultiplayer );
 	}
 
 	// These values temporarily hold the parameter's value
-	const char *pParamName = pLessonElement->szParam.String();
 	float eventParam_float = 0.0f;
 	char eventParam_string[ 256 ];
-	eventParam_string[ 0 ] = '\0';
 	C_BaseEntity *eventParam_BaseEntity = NULL;
 
 	// Get the value from the event parameter based on its type
@@ -2202,7 +1990,7 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 		if ( pLessonElement->iParamVarIndex < LESSON_VARIABLE_TOTAL )
 		{
 			// The parameter is a scripted var
-			const LessonVariableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
+			const LessonVaraiableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
 
 			switch ( pInfo->varType )
 			{
@@ -2215,32 +2003,26 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 			case FIELD_BOOLEAN:
 				eventParam_float = static_cast<float>( LESSON_VARIABLE_GET_FROM_OFFSET( bool, pInfo->iOffset ) );
 				break;
-			case FIELD_STRING:
-				eventParam_float = static_cast<float>( atoi( &LESSON_VARIABLE_GET_FROM_OFFSET( CGameInstructorSymbol, pInfo->iOffset )->String() ) );
-				break;
 			case FIELD_EHANDLE:
+			case FIELD_STRING:
 			case FIELD_FUNCTION:
 				DevWarning( "Can't use this variable type with this parameter type in lesson script.\n" );
 				break;
 			}
 		}
-		else if ( event && !(event->IsEmpty( pParamName )) )
+		else if ( event && !(event->IsEmpty( pLessonElement->szParam.String() )) )
 		{
-			eventParam_float = event->GetFloat( pParamName );
+			eventParam_float = event->GetFloat( pLessonElement->szParam.String() );
 		}
-		else if ( pLessonElement->bOptionalParam )
-		{
-			// We don't want to interpret this and not finding the param is still ok
-			return true;
-		}
-		else if ( ( pParamName[ 0 ] >= '0' && pParamName[ 0 ] <= '9' ) || pParamName[ 0 ] == '-' || pParamName[ 0 ] == '.' )
+		else if ( ( pLessonElement->szParam.String()[ 0 ] >= '0' && pLessonElement->szParam.String()[ 0 ] <= '9' ) || pLessonElement->szParam.String()[ 0 ] == '-' || pLessonElement->szParam.String()[ 0 ] == '.' )
 		{
 			// This param doesn't exist, try parsing the string
-			eventParam_float = Q_atof( pParamName );
+			eventParam_float = Q_atof( pLessonElement->szParam.String() );
 		}
 		else
 		{
-			DevWarning( "Invalid event field name and not a float \"%s\".\n", pParamName );
+			// FIXME: Disabling until I can figure out why this is sometimes crashing with garbage
+			//DevWarning( "Invalid event field name and not a float \"%s\".\n", pLessonElement->szParam.String() );
 			return false;
 		}
 		break;
@@ -2249,7 +2031,7 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 		if ( pLessonElement->iParamVarIndex < LESSON_VARIABLE_TOTAL )
 		{
 			// The parameter is a scripted var
-			const LessonVariableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
+			const LessonVaraiableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
 
 			switch ( pInfo->varType )
 			{
@@ -2262,32 +2044,26 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 			case FIELD_BOOLEAN:
 				eventParam_float = static_cast<int>( LESSON_VARIABLE_GET_FROM_OFFSET( bool, pInfo->iOffset ) );
 				break;
-			case FIELD_STRING:
-				eventParam_float = atof( &LESSON_VARIABLE_GET_FROM_OFFSET( CGameInstructorSymbol, pInfo->iOffset )->String() );
-				break;
 			case FIELD_EHANDLE:
+			case FIELD_STRING:
 			case FIELD_FUNCTION:
 				DevWarning( "Can't use this variable type with this parameter type in lesson script.\n" );
 				break;
 			}
 		}
-		else if ( event && !(event->IsEmpty( pParamName )) )
+		else if ( event && !(event->IsEmpty( pLessonElement->szParam.String() )) )
 		{
-			eventParam_float = static_cast<float>( event->GetInt( pParamName ) );
+			eventParam_float = static_cast<float>( event->GetInt( pLessonElement->szParam.String() ) );
 		}
-		else if ( pLessonElement->bOptionalParam )
-		{
-			// We don't want to interpret this and not finding the param is still ok
-			return true;
-		}
-		else if ( ( pParamName[ 0 ] >= '0' && pParamName[ 0 ] <= '9' ) || pParamName[ 0 ] == '-' )
+		else if ( ( pLessonElement->szParam.String()[ 0 ] >= '0' && pLessonElement->szParam.String()[ 0 ] <= '9' ) || pLessonElement->szParam.String()[ 0 ] == '-' )
 		{
 			// This param doesn't exist, try parsing the string
-			eventParam_float = static_cast<float>( Q_atoi( pParamName ) );
+			eventParam_float = static_cast<float>( Q_atoi( pLessonElement->szParam.String() ) );
 		}
 		else
 		{
-			DevWarning( "Invalid event field name and not an integer \"%s\".\n", pParamName );
+			// FIXME: Disabling until I can figure out why this is sometimes crashing with garbage
+			//DevWarning( "Invalid event field name and not an integer \"%s\".\n", pLessonElement->szParam.String() );
 			return false;
 		}
 		break;
@@ -2296,7 +2072,7 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 		if ( pLessonElement->iParamVarIndex < LESSON_VARIABLE_TOTAL )
 		{
 			// The parameter is a scripted var
-			const LessonVariableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
+			const LessonVaraiableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
 
 			switch ( pInfo->varType )
 			{
@@ -2304,11 +2080,7 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 				Q_strncpy( eventParam_string, &LESSON_VARIABLE_GET_FROM_OFFSET( CGameInstructorSymbol, pInfo->iOffset )->String(), sizeof( eventParam_string ) );
 				break;
 			case FIELD_FLOAT:
-				Q_snprintf( eventParam_string, sizeof( eventParam_string ), "%f", LESSON_VARIABLE_GET_FROM_OFFSET( float, pInfo->iOffset ) );
-				break;
 			case FIELD_INTEGER:
-				Q_snprintf( eventParam_string, sizeof( eventParam_string ), "%i", LESSON_VARIABLE_GET_FROM_OFFSET( int, pInfo->iOffset ) );
-				break;
 			case FIELD_BOOLEAN:
 			case FIELD_EHANDLE:
 			case FIELD_FUNCTION:
@@ -2316,29 +2088,14 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 				break;
 			}
 		}
+		else if ( event && !(event->IsEmpty( pLessonElement->szParam.String() )) )
+		{
+			Q_strncpy( eventParam_string, event->GetString( pLessonElement->szParam.String() ), sizeof( eventParam_string ) );
+		}
 		else
 		{
-			const char *pchEventString = NULL;
-
-			if ( event && !(event->IsEmpty( pParamName )) )
-			{
-				pchEventString = event->GetString( pParamName );
-			}
-
-			if ( pchEventString && pchEventString[0] )
-			{
-				V_strcpy_safe( eventParam_string, pchEventString );
-			}
-			else if ( pLessonElement->bOptionalParam )
-			{
-				// We don't want to interpret this and not finding the param is still ok
-				return true;
-			}
-			else
-			{
-				// This param doesn't exist, try parsing the string
-				Q_strncpy( eventParam_string, pParamName, sizeof( eventParam_string ) );
-			}
+			// This param doesn't exist, try parsing the string
+			Q_strncpy( eventParam_string, pLessonElement->szParam.String(), sizeof( eventParam_string ) );
 		}
 		break;
 
@@ -2346,7 +2103,7 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 		if ( pLessonElement->iParamVarIndex < LESSON_VARIABLE_TOTAL )
 		{
 			// The parameter is a scripted var
-			const LessonVariableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
+			const LessonVaraiableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
 
 			switch ( pInfo->varType )
 			{
@@ -2366,23 +2123,19 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 				break;
 			}
 		}
-		else if ( event && !(event->IsEmpty( pParamName )) )
+		else if ( event && !(event->IsEmpty( pLessonElement->szParam.String() )) )
 		{
-			eventParam_float = ( event->GetBool( pParamName ) ) ? ( 1.0f ) : ( 0.0f );
+			eventParam_float = ( event->GetBool( pLessonElement->szParam.String() ) ) ? ( 1.0f ) : ( 0.0f );
 		}
-		else if ( pLessonElement->bOptionalParam )
-		{
-			// We don't want to interpret this and not finding the param is still ok
-			return true;
-		}
-		else if ( pParamName[ 0 ] == '0' || pParamName[ 0 ] == '1' )
+		else if ( pLessonElement->szParam.String()[ 0 ] == '0' || pLessonElement->szParam.String()[ 0 ] == '1' )
 		{
 			// This param doesn't exist, try parsing the string
-			eventParam_float = ( Q_atof( pParamName ) != 0.0f ) ? 1.0f : 0.0f;
+			eventParam_float = Q_atof( pLessonElement->szParam.String() ) != 0.0f;
 		}
 		else
 		{
-			DevWarning( "Invalid event field name and not an boolean \"%s\".\n", pParamName );
+			// FIXME: Disabling until I can figure out why this is sometimes crashing with garbage
+			//DevWarning( "Invalid event field name and not an boolean \"%s\".\n", pLessonElement->szParam.String() );
 			return false;
 		}
 		break;
@@ -2391,7 +2144,7 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 		if ( pLessonElement->iParamVarIndex < LESSON_VARIABLE_TOTAL )
 		{
 			// The parameter is a scripted var
-			const LessonVariableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
+			const LessonVaraiableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
 
 			switch ( pInfo->varType )
 			{
@@ -2399,15 +2152,9 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 				eventParam_BaseEntity = ( LESSON_VARIABLE_GET_FROM_OFFSET( EHANDLE, pInfo->iOffset ) ).Get();
 				if ( !eventParam_BaseEntity )
 				{
-					if ( pLessonElement->bOptionalParam )
-					{
-						// Not having an entity is fine
-						return true;
-					}
-
 					if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 					{
-						ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tPlayer param \"%s\" returned NULL.\n", pParamName );
+						ConColorMsg( Color( 64, 128, 255, 255 ), "\tPlayer param \"%s\" returned NULL.\n", pLessonElement->szParam.String() );
 					}
 					return false;
 				}
@@ -2421,37 +2168,27 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 				break;
 			}
 		}
-		else if ( event && !(event->IsEmpty( pParamName )) )
+		else if ( event && !(event->IsEmpty( pLessonElement->szParam.String() )) )
 		{
-			eventParam_BaseEntity = UTIL_PlayerByUserId( event->GetInt( pParamName ) );
+			eventParam_BaseEntity = UTIL_PlayerByUserId( event->GetInt( pLessonElement->szParam.String() ) );
 			if ( !eventParam_BaseEntity )
 			{
-				if ( pLessonElement->bOptionalParam )
-				{
-					// Not having an entity is fine
-					return true;
-				}
-
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tPlayer param \"%s\" returned NULL.\n", pParamName );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tPlayer param \"%s\" returned NULL.\n", pLessonElement->szParam.String() );
 				}
 				return false;
 			}
 		}
-		else if ( pLessonElement->bOptionalParam )
-		{
-			// We don't want to interpret this and not finding the param is still ok
-			return true;
-		}
-		else if ( Q_stricmp( pParamName, "null" ) == 0 )
+		else if ( Q_stricmp( pLessonElement->szParam.String(), "null" ) == 0 )
 		{
 			// They explicitly want a null pointer
 			eventParam_BaseEntity = NULL;
 		}
 		else
 		{
-			DevWarning( "Invalid event field name \"%s\".\n", pParamName );
+			// FIXME: Disabling until I can figure out why this is sometimes crashing with garbage
+			//DevWarning( "Invalid event field name \"%s\".\n", pLessonElement->szParam.String() );
 			return false;
 		}
 		break;
@@ -2460,7 +2197,7 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 		if ( pLessonElement->iParamVarIndex < LESSON_VARIABLE_TOTAL )
 		{
 			// The parameter is a scripted var
-			const LessonVariableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
+			const LessonVaraiableInfo *pInfo = GetLessonVariableInfo( pLessonElement->iParamVarIndex );
 
 			switch ( pInfo->varType )
 			{
@@ -2468,15 +2205,9 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 				eventParam_BaseEntity = ( LESSON_VARIABLE_GET_FROM_OFFSET( EHANDLE, pInfo->iOffset ) ).Get();
 				if ( !eventParam_BaseEntity )
 				{
-					if ( pLessonElement->bOptionalParam )
-					{
-						// Not having an entity is fine
-						return true;
-					}
-
 					if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 					{
-						ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tEntity param \"%s\" returned NULL.\n", pParamName );
+						ConColorMsg( Color( 64, 128, 255, 255 ), "\tPlayer param \"%s\" returned NULL.\n", pLessonElement->szParam.String() );
 					}
 					return false;
 				}
@@ -2490,50 +2221,41 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 				break;
 			}
 		}
-		else if ( event && !(event->IsEmpty( pParamName ))  )
+		else if ( event && !(event->IsEmpty( pLessonElement->szParam.String() ))  )
 		{
-			int iEntID = event->GetInt( pParamName );
+			int iEntID = event->GetInt( pLessonElement->szParam.String() );
 			if ( iEntID >= NUM_ENT_ENTRIES )
 			{
 				AssertMsg( 0, "Invalid entity ID used in game event field!" );
-				DevWarning( "Invalid entity ID used in game event (%s) for param (%s).", event->GetName(), pParamName );
+				// FIXME: Disabling until I can figure out why this is sometimes crashing with garbage
+				//DevWarning( "Invalid entity ID used in game event (%s) for param (%s).", event->GetName(), pLessonElement->szParam.String() );
 				return false;
 			}
 
 			eventParam_BaseEntity = C_BaseEntity::Instance( iEntID );
 			if ( !eventParam_BaseEntity )
 			{
-				if ( pLessonElement->bOptionalParam )
-				{
-					// Not having an entity is fine
-					return true;
-				}
-
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tEntity param \"%s\" returned NULL.\n", pParamName );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tEntity param \"%s\" returned NULL.\n", pLessonElement->szParam.String() );
 				}
 				return false;
 			}
 		}
-		else if ( pLessonElement->bOptionalParam )
-		{
-			// We don't want to interpret this and not finding the param is still ok
-			return true;
-		}
-		else if ( Q_stricmp( pParamName, "null" ) == 0 )
+		else if ( Q_stricmp( pLessonElement->szParam.String(), "null" ) == 0 )
 		{
 			// They explicitly want a null pointer
 			eventParam_BaseEntity = NULL;
 		}
-		else if ( Q_stricmp( pParamName, "world" ) == 0 )
+		else if ( Q_stricmp( pLessonElement->szParam.String(), "world" ) == 0 )
 		{
 			// They explicitly want the world
 			eventParam_BaseEntity = GetClientWorldEntity();
 		}
 		else
 		{
-			DevWarning( "Invalid event field name \"%s\".\n", pParamName );
+			// FIXME: Disabling until I can figure out why this is sometimes crashing
+			//DevWarning( "Invalid event field name \"%s\".\n", pLessonElement->szParam.String() );
 			return false;
 		}
 		break;
@@ -2541,7 +2263,7 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 	case FIELD_EMBEDDED:
 		{
 			// The parameter is a convar
-			ConVarRef tempCVar( pParamName );
+			ConVarRef tempCVar( pLessonElement->szParam.String() );
 			if ( tempCVar.IsValid() )
 			{
 				eventParam_float = tempCVar.GetFloat();
@@ -2549,7 +2271,8 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 			}
 			else
 			{
-				DevWarning( "Invalid convar name \"%s\".\n", pParamName );
+				// FIXME: Disabling until I can figure out why this is sometimes crashing
+				//DevWarning( "Invalid convar name \"%s\".\n", pLessonElement->szParam.String() );
 				return false;
 			}
 		}
@@ -2561,12 +2284,10 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 	{
 		// Run process action macros on all scriptable variables (see: LESSON_VARIABLE_FACTORY definition)
 #define LESSON_VARIABLE_MACRO			PROCESS_LESSON_ACTION
-#define LESSON_VARIABLE_MACRO_BOOL		PROCESS_LESSON_ACTION
 #define LESSON_VARIABLE_MACRO_EHANDLE	PROCESS_LESSON_ACTION_EHANDLE
 #define LESSON_VARIABLE_MACRO_STRING	PROCESS_LESSON_ACTION_STRING
 		LESSON_VARIABLE_FACTORY;
 #undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
 #undef LESSON_VARIABLE_MACRO_EHANDLE
 #undef LESSON_VARIABLE_MACRO_STRING
 	}
@@ -2574,15 +2295,15 @@ bool CScriptedIconLesson::ProcessElement( IGameEvent *event, const LessonElement
 	return true;
 }
 
-bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const char *pchVarName, float &fVar, const CGameInstructorSymbol *pchParamName, float fParam )
+bool CScriptedIconLesson::ProcessElementAction( LessonAction iAction, bool bNot, const char *pchVarName, float &fVar, const CGameInstructorSymbol *pchParamName, float fParam )
 {
 	switch ( iAction )
 	{
 		case LESSON_ACTION_SET:
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] = [%s] ", pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", fParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] = [%s] ", pchVarName, pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%f\n", fParam );
 			}
 
 			fVar = fParam;
@@ -2591,8 +2312,8 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 		case LESSON_ACTION_ADD:
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] += [%s] ", pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", fParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] += [%s] ", pchVarName, pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%f\n", fParam );
 			}
 
 			fVar += fParam;
@@ -2601,8 +2322,8 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 		case LESSON_ACTION_SUBTRACT:
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] -= [%s] ", pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", fParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] -= [%s] ", pchVarName, pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%f\n", fParam );
 			}
 
 			fVar -= fParam;
@@ -2611,8 +2332,8 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 		case LESSON_ACTION_MULTIPLY:
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] *= [%s] ", pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", fParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] *= [%s] ", pchVarName, pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%f\n", fParam );
 			}
 
 			fVar *= fParam;
@@ -2621,10 +2342,10 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 		case LESSON_ACTION_IS:
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f ", fVar );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", fParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] ", pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%f ", fVar );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%f\n", fParam );
 			}
 
 			return ( bNot ) ? ( fVar != fParam ) : ( fVar == fParam );
@@ -2632,10 +2353,10 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 		case LESSON_ACTION_LESS_THAN:
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f ", fVar );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", fParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] ", pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%f ", fVar );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%f\n", fParam );
 			}
 
 			return ( bNot ) ? ( fVar >= fParam ) : ( fVar < fParam );
@@ -2647,46 +2368,14 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t([%s] ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "0x%X ", iTemp1 );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "& [%s] ", pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "0x%X", iTemp2 );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ") == 0\n" ) : ( ") != 0\n" ) );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t([%s] ", pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "0x%X ", iTemp1 );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "& [%s] ", pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "0x%X", iTemp2 );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ") == 0\n" ) : ( ") != 0\n" ) );
 			}
 
 			return ( bNot ) ? ( ( iTemp1 & iTemp2 ) == 0 ) : ( ( iTemp1 & iTemp2 ) != 0 );
-		}
-
-		case LESSON_ACTION_BIT_COUNT_IS:
-		{
-			int iTemp1 = UTIL_CountNumBitsSet( static_cast<unsigned int>( fVar ) );
-			int iTemp2 = static_cast<int>( fParam );
-
-			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tUTIL_CountNumBitsSet([%s]) ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i ", iTemp1 );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( " != [%s] " ) : ( " == [%s] " ), pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i\n", iTemp2 );
-			}
-
-			return ( bNot ) ? ( iTemp1 != iTemp2 ) : ( iTemp1 == iTemp2 );
-		}
-
-		case LESSON_ACTION_BIT_COUNT_LESS_THAN:
-		{
-			int iTemp1 = UTIL_CountNumBitsSet( static_cast<unsigned int>( fVar ) );
-			int iTemp2 = static_cast<int>( fParam );
-
-			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tUTIL_CountNumBitsSet([%s]) ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i ", iTemp1 );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( " >= [%s] " ) : ( " < [%s] " ), pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i\n", iTemp2 );
-			}
-
-			return ( bNot ) ? ( iTemp1 >= iTemp2 ) : ( iTemp1 < iTemp2 );
 		}
 	}
 
@@ -2695,7 +2384,7 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 	return false;
 }
 
-bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const char *pchVarName, int &iVar, const CGameInstructorSymbol *pchParamName, float fParam )
+bool CScriptedIconLesson::ProcessElementAction( LessonAction iAction, bool bNot, const char *pchVarName, int &iVar, const CGameInstructorSymbol *pchParamName, float fParam )
 {
 	float fTemp = static_cast<float>( iVar );
 	bool bRetVal = ProcessElementAction( iAction, bNot, pchVarName, fTemp, pchParamName, fParam );
@@ -2704,7 +2393,7 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 	return bRetVal;
 }
 
-bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const char *pchVarName, bool &bVar, const CGameInstructorSymbol *pchParamName, float fParam )
+bool CScriptedIconLesson::ProcessElementAction( LessonAction iAction, bool bNot, const char *pchVarName, bool &bVar, const CGameInstructorSymbol *pchParamName, float fParam )
 {
 	float fTemp = ( bVar ) ? ( 1.0f ) : ( 0.0f );
 	bool bRetVal = ProcessElementAction( iAction, bNot, pchVarName, fTemp, pchParamName, fParam );
@@ -2713,17 +2402,8 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 	return bRetVal;
 }
 
-bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const char *pchVarName, EHANDLE &hVar, const CGameInstructorSymbol *pchParamName, float fParam, C_BaseEntity *pParam, const char *pchParam )
+bool CScriptedIconLesson::ProcessElementAction( LessonAction iAction, bool bNot, const char *pchVarName, EHANDLE &hVar, const CGameInstructorSymbol *pchParamName, float fParam, C_BaseEntity *pParam, const char *pchParam )
 {
-	// First try to let the mod act on the action
-	bool bModHandled = false;
-	bool bModReturn = Mod_ProcessElementAction( iAction, bNot, pchVarName, hVar, pchParamName, fParam, pParam, pchParam, bModHandled );
-
-	if ( bModHandled )
-	{
-		return bModReturn;
-	}
-
 	C_BaseEntity *pVar = hVar.Get();
 
 	switch ( iAction )
@@ -2732,7 +2412,7 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 		{
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] = [%s]\n", pchVarName, pchParamName->String() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] = [%s]\n", pchVarName, pchParamName->String() );
 			}
 
 			hVar = pParam;
@@ -2742,7 +2422,7 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 		case LESSON_ACTION_IS:
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t[%s] != [%s]\n" ) : ( "\t[%s] == [%s]\n" ), pchVarName, pchParamName->String() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t[%s] != [%s]\n" ) : ( "\t[%s] == [%s]\n" ), pchVarName, pchParamName->String() );
 			}
 
 			return ( bNot ) ? ( pVar != pParam ) : ( pVar == pParam );
@@ -2753,26 +2433,20 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[output] = [%s]->DistTo( [%s] )", pchVarName, pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "...\n" );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle or Param handle returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[distance] = [%s]->DistTo( [%s] )", pchVarName, pchParamName->String() );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "...\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle or Param handle returned NULL!\n" );
 				}
 
 				return false;
 			}
-			
-			C_BasePlayer *pVarPlayer = ( pVar->IsPlayer() ? static_cast< C_BasePlayer* >( pVar ) : NULL );
-			C_BasePlayer *pParamPlayer = ( pParam->IsPlayer() ? static_cast< C_BasePlayer* >( pParam ) : NULL );
 
-			Vector vVarPos = ( pVarPlayer ? pVarPlayer->ActivePlayerCombatCharacter()->EyePosition() : pVar->WorldSpaceCenter() );
-			Vector vParamPos = ( pParamPlayer ? pParamPlayer->ActivePlayerCombatCharacter()->EyePosition() : pParam->WorldSpaceCenter() );
-
-			m_fOutput = vVarPos.DistTo( vParamPos );
+			m_fDistance = pVar->WorldSpaceCenter().DistTo( pParam->WorldSpaceCenter() );
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[output] = [%s]->DistTo( [%s] ) ", pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", m_fOutput );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[distance] = [%s]->DistTo( [%s] ) ", pchVarName, pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%f\n", m_fDistance );
 			}
 
 			return true;
@@ -2784,41 +2458,87 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[output] = [%s]->AngularDistTo( [%s] )", pchVarName, pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "...\n" );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle or Param handle returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[distance] = [%s]->AngularDistTo( [%s] )", pchVarName, pchParamName->String() );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "...\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle or Param handle returned NULL!\n" );
 				}
 
 				return false;
 			}
 
-			C_BasePlayer *pVarPlayer = ( pVar->IsPlayer() ? static_cast< C_BasePlayer* >( pVar ) : NULL );
-			C_BasePlayer *pParamPlayer = ( pParam->IsPlayer() ? static_cast< C_BasePlayer* >( pParam ) : NULL );
-
-			Vector vVarPos = ( pVarPlayer ? pVarPlayer->ActivePlayerCombatCharacter()->EyePosition() : pVar->WorldSpaceCenter() );
-			Vector vParamPos = ( pParamPlayer ? pParamPlayer->ActivePlayerCombatCharacter()->EyePosition() : pParam->WorldSpaceCenter() );
-
-			Vector vVarToParam = vParamPos - vVarPos;
+			Vector vVarToParam = pParam->WorldSpaceCenter() - pVar->WorldSpaceCenter();
 			VectorNormalize( vVarToParam );
 
 			Vector vVarForward;
-
-			if ( pVar->IsPlayer() )
-			{
-				AngleVectors( static_cast< C_BasePlayer* >( pVar )->ActivePlayerCombatCharacter()->EyeAngles(), &vVarForward, NULL, NULL );
-			}
-			else
-			{
-				pVar->GetVectors( &vVarForward, NULL, NULL );
-			}
+			pVar->GetVectors( &vVarForward, NULL, NULL );
 
 			// Set the distance in degrees
-			m_fOutput = ( vVarToParam.Dot( vVarForward ) - 1.0f ) * -90.0f;
+			m_fDistance = ( vVarToParam.Dot( vVarForward ) - 1.0f ) * -90.0f;
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[output] = [%s]->AngularDistTo( [%s] ) ", pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", m_fOutput );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[distance] = [%s]->AngularDistTo( [%s] ) ", pchVarName, pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%f\n", m_fDistance );
+			}
+
+			return true;
+		}
+
+		case LESSON_ACTION_GET_CHARACTER_DISPLAY_NAME:
+		{
+			int iTemp = static_cast<int>( fParam );
+
+			if ( iTemp < 0 || iTemp > 2 )
+			{
+				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+				{
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tQ_strcpy( [stringINVALID], [%s]->GetCharacterDisplayName() ", pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "... " );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ")\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tParam selecting string is out of range!\n" );
+				}
+
+				return false;
+			}
+
+			// Use string2 if it was specified, otherwise, use string1
+			CGameInstructorSymbol *pString;
+
+			char const *pchParamNameTemp = NULL;
+			
+			if ( iTemp == 2 )
+			{
+				pString = &m_szString2;
+				pchParamNameTemp = "string2";
+			}
+			else
+			{
+				pString = &m_szString1;
+				pchParamNameTemp = "string1";
+			}
+
+			C_BasePlayer *pPlayer = ToBasePlayer( pVar );
+
+			if ( !pPlayer )
+			{
+				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+				{
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tQ_strcpy( [%s], [%s]->GetCharacterDisplayName() ", pchParamNameTemp, pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "... " );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ")\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as Player returned NULL!\n" );
+				}
+
+				return false;
+			}
+
+			*pString = pPlayer->GetCharacterDisplayName();
+
+			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+			{
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tQ_strcpy( [%s], [%s]->GetCharacterDisplayName() ", pchParamNameTemp, pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\" ", pString->String() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ")\n" );
 			}
 
 			return true;
@@ -2828,14 +2548,14 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 		{
 			int iTemp = static_cast<int>( fParam );
 
-			if ( iTemp <= 0 || iTemp > 2 )
+			if ( iTemp < 0 || iTemp > 2 )
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tQ_strcpy( [stringINVALID], [%s]->GetPlayerName() ", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "... " );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")\n" );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tParam selecting string is out of range!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tQ_strcpy( [stringINVALID], [%s]->GetPlayerName() ", pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "... " );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ")\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tParam selecting string is out of range!\n" );
 				}
 
 				return false;
@@ -2856,26 +2576,36 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 				pchParamNameTemp = "string1";
 			}
 
-			if ( !pVar )
+			C_BasePlayer *pPlayer = ToBasePlayer( pVar );
+
+			if ( !pPlayer )
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tQ_strcpy( [%s], [%s]->GetPlayerName() ", pchParamNameTemp, pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "... " );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")\n" );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tQ_strcpy( [%s], [%s]->GetPlayerName() ", pchParamNameTemp, pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "... " );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ")\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as Player returned NULL!\n" );
 				}
 
 				return false;
 			}
 
-			*pString = pVar->GetPlayerName();
+			C_SurvivorBot *pBot = dynamic_cast< C_SurvivorBot *>( pPlayer );
+			if ( pBot && !pBot->HasAHumanSpectator() )
+			{
+				*pString = SurvivorCharacterLocalizedDisplayName( pBot->GetCharacter() );
+			}
+			else
+			{
+				*pString = pPlayer->GetPlayerName();
+			}
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tQ_strcpy( [%s], [%s]->GetPlayerName() ", pchParamNameTemp, pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\" ", pString->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")\n" );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tQ_strcpy( [%s], [%s]->GetPlayerName() ", pchParamNameTemp, pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\" ", pString->String() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ")\n" );
 			}
 
 			return true;
@@ -2887,13 +2617,13 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t!FClassnameIs( [%s] " ) : ( "\tFClassnameIs( [%s] " ), pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "..." );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ", [%s] ", pchParamName->String()  );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\" ", pchParam );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t!FClassnameIs( [%s] " ) : ( "\tFClassnameIs( [%s] " ), pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "..." );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ", [%s] ", pchParamName->String()  );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\" ", pchParam );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ")\n" );
 
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle returned NULL!\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle returned NULL!\n" );
 				}
 
 				return false;
@@ -2901,43 +2631,14 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t!FClassnameIs( [%s] " ) : ( "\tFClassnameIs( [%s] " ), pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%s", pVar->GetClassname() );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ", [%s] ", pchParamName->String()  );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\" ", pchParam );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")\n" );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t!FClassnameIs( [%s] " ) : ( "\tFClassnameIs( [%s] " ), pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%s", pVar->GetClassname() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ", [%s] ", pchParamName->String()  );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\" ", pchParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ")\n" );
 			}
 
 			return ( bNot ) ? ( !FClassnameIs( pVar, pchParam ) ) : ( FClassnameIs( pVar, pchParam ) );
-		}
-
-		case LESSON_ACTION_TEAM_IS:
-		{
-			int iTemp = static_cast<int>( fParam );
-
-			if ( !pVar )
-			{
-				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetTeamNumber() ", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "... " );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i\n", iTemp );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle returned NULL!\n" );
-				}
-
-				return false;
-			}
-
-			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetTeamNumber() ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i ", pVar->GetTeamNumber() );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i\n", iTemp );
-			}
-
-			return ( bNot ) ? ( pVar->GetTeamNumber() != iTemp ) : ( pVar->GetTeamNumber() == iTemp );
 		}
 
 		case LESSON_ACTION_MODELNAME_IS:
@@ -2948,12 +2649,13 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tQ_stricmp( [%s]->ModelName() ", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "..." );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ", [%s] ", pchParamName->String()  );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\" ", pchParam );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ") != 0\n" ) : ( ") == 0\n" ) );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BaseAnimating returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\tQ_stricmp( [%s]->ModelName() ", pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "..." );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ", [%s] ", pchParamName->String()  );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\" ", pchParam );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ") != 0\n" ) : ( ") == 0\n" ) );
+
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as BaseAnimating returned NULL!\n" );
 				}
 
 				return false;
@@ -2972,16 +2674,45 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tQ_stricmp( [%s]->ModelName() ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%s", pchModelName );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ", [%s] ", pchParamName->String()  );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\" ", pchParam );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ") != 0\n" ) : ( ") == 0\n" ) );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tQ_stricmp( [%s]->ModelName() ", pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%s", pchModelName );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ", [%s] ", pchParamName->String()  );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\" ", pchParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ") != 0\n" ) : ( ") == 0\n" ) );
 			}
 
 			return ( bNot ) ? ( Q_stricmp( pchModelName, pchParam ) != 0 ) : ( Q_stricmp( pchModelName, pchParam ) == 0 );
 		}
-		
+
+		case LESSON_ACTION_TEAM_IS:
+		{
+			int iTemp = static_cast<int>( fParam );
+
+			if ( !pVar )
+			{
+				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+				{
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetTeamNumber() ", pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "... " );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "%i\n", iTemp );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle returned NULL!\n" );
+				}
+
+				return false;
+			}
+
+			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
+			{
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetTeamNumber() ", pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%i ", pVar->GetTeamNumber() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%i\n", iTemp );
+			}
+
+			return ( bNot ) ? ( pVar->GetTeamNumber() != iTemp ) : ( pVar->GetTeamNumber() == iTemp );
+		}
+
 		case LESSON_ACTION_HEALTH_LESS_THAN:
 		{
 			int iTemp = static_cast<int>( fParam );
@@ -2990,40 +2721,11 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetHealth() ", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "... " );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i\n", iTemp );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle returned NULL!\n" );
-				}
-
-				return false;
-			}
-
-			int iHealth = pVar->GetHealth();
-
-			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetHealth() ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i ", iHealth );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i\n", iTemp );
-			}
-
-			return ( bNot ) ? ( iHealth >= iTemp ) : ( iHealth < iTemp );
-		}
-
-		case LESSON_ACTION_HEALTH_PERCENTAGE_LESS_THAN:
-		{
-			if ( !pVar )
-			{
-				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->HealthFraction() ", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "... " );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", fParam );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetActualHealth() ", pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "... " );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "%i\n", iTemp );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle returned NULL!\n" );
 				}
 
 				return false;
@@ -3031,32 +2733,25 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->HealthFraction() ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f ", pVar->HealthFraction() );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", fParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetActualHealth() ", pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%i ", pVar->GetActualHealth() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%i\n", iTemp );
 			}
 
-			float fHealthPercentage = 1.0f;
-			
-			if ( pVar->GetMaxHealth() != 0.0f )
-			{
-				fHealthPercentage = pVar->HealthFraction();
-			}
-
-			return ( bNot ) ? ( fHealthPercentage >= fParam ) : ( fHealthPercentage < fParam );
+			return ( bNot ) ? ( pVar->GetActualHealth() >= iTemp ) : ( pVar->GetActualHealth() < iTemp );
 		}
 
 		case LESSON_ACTION_GET_ACTIVE_WEAPON:
 		{
 			int iTemp = static_cast<int>( fParam );
 
-			if ( iTemp <= 0 || iTemp > 2 )
+			if ( iTemp < 0 || iTemp > 2 )
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[entityINVALID] = [%s]->GetActiveWeapon()\n", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tParam selecting string is out of range!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[entityINVALID] = [%s]->GetActiveWeapon()\n", pchVarName );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tParam selecting string is out of range!\n" );
 				}
 
 				return false;
@@ -3089,8 +2784,8 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] = [%s]->GetActiveWeapon()", pchParamNameTemp, pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BaseCombatCharacter returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] = [%s]->GetActiveWeapon()", pchParamNameTemp, pchVarName );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as BaseCombatCharacter returned NULL!\n" );
 				}
 
 				return false;
@@ -3100,8 +2795,8 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] = [%s]->GetActiveWeapon()", pchParamNameTemp, pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"\n", pchParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] = [%s]->GetActiveWeapon()", pchParamNameTemp, pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\"\n", pchParam );
 			}
 
 			return true;
@@ -3120,11 +2815,11 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetActiveWeapon()->GetName() ", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "... " );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"\n", pchParam );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BaseCombatCharacter returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetActiveWeapon()->GetName() ", pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "... " );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\"\n", pchParam );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as BaseCombatCharacter returned NULL!\n" );
 				}
 
 				return false;
@@ -3136,11 +2831,11 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetActiveWeapon()->GetName() ", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "... " );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"\n", pchParam );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar GetActiveWeapon returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetActiveWeapon()->GetName() ", pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "... " );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\"\n", pchParam );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar GetActiveWeapon returned NULL!\n" );
 				}
 
 				return false;
@@ -3148,13 +2843,13 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetActiveWeapon()->GetWeaponName() ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\" ", pBaseCombatWeapon->GetWeaponName() );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"\n", pchParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetActiveWeapon()->GetName() ", pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\" ", pBaseCombatWeapon->GetName() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "!= [%s] " ) : ( "== [%s] " ), pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\"\n", pchParam );
 			}
 
-			return ( bNot ) ? ( Q_stricmp( pBaseCombatWeapon->GetWeaponName(), pchParam ) != 0 ) : ( Q_stricmp( pBaseCombatWeapon->GetWeaponName(), pchParam ) == 0 );
+			return ( bNot ) ? ( Q_stricmp( pBaseCombatWeapon->GetName(), pchParam ) != 0 ) : ( Q_stricmp( pBaseCombatWeapon->GetName(), pchParam ) == 0 );
 		}
 
 		case LESSON_ACTION_WEAPON_HAS:
@@ -3170,10 +2865,10 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t![%s]->Weapon_OwnsThisType([%s] " ) : ( "\t[%s]->Weapon_OwnsThisType([%s] " ), pchVarName, pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"", pchParam );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")\n" );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BaseCombatCharacter returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t![%s]->Weapon_OwnsThisType([%s] " ) : ( "\t[%s]->Weapon_OwnsThisType([%s] " ), pchVarName, pchParamName->String() );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\"", pchParam );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ")\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as BaseCombatCharacter returned NULL!\n" );
 				}
 
 				return false;
@@ -3181,17 +2876,19 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t![%s]->Weapon_OwnsThisType([%s] " ) : ( "\t[%s]->Weapon_OwnsThisType([%s] " ), pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"", pchParam );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")\n" );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t![%s]->Weapon_OwnsThisType([%s] " ) : ( "\t[%s]->Weapon_OwnsThisType([%s] " ), pchVarName, pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\"", pchParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ")\n" );
 			}
 
-			return ( bNot ) ? ( pBaseCombatCharacter->Weapon_OwnsThisType( pchParam ) == NULL ) : ( pBaseCombatCharacter->Weapon_OwnsThisType( pchParam ) != NULL );
+			return ( bNot ) ? ( !( pBaseCombatCharacter->Weapon_OwnsThisType( pchParam ) ? true : false ) ) : ( ( pBaseCombatCharacter->Weapon_OwnsThisType( pchParam ) ? true : false ) );
 		}
 
-		case LESSON_ACTION_GET_ACTIVE_WEAPON_SLOT:
+		case LESSON_ACTION_WEAPON_SLOT_OCCUPIED:
 		{
 			C_BaseCombatCharacter *pBaseCombatCharacter = NULL;
+
+			int iSlot = (int)fParam;
 
 			if ( pVar )
 			{
@@ -3202,107 +2899,19 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[output] = [%s]->Weapon_GetActiveSlot() ...\n", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BaseCombatCharacter returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t![%s]->Weapon_GetSlot([%d] " ) : ( "\t[%s]->Weapon_GetSlot([%i])\n" ), pchVarName, iSlot );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as BaseCombatCharacter returned NULL!\n" );
 				}
 
 				return false;
 			}
-
-			C_BaseCombatWeapon *pWeapon = pBaseCombatCharacter->GetActiveWeapon();
-
-			if ( !pWeapon )
-			{
-				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[output] = [%s]->Weapon_GetActiveSlot() ...\n", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar GetActiveWeapon returned NULL!\n" );
-				}
-
-				return false;
-			}
-
-			m_fOutput = pWeapon->GetGearSlot();
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[output] = [%s]->Weapon_GetSlot() ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", m_fOutput );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t![%s]->Weapon_GetSlot([%i])\n" ) : ( "\t[%s]->Weapon_GetSlot([%i])\n" ), pchVarName, iSlot );
 			}
 
-			return true;
-		}
-
-		case LESSON_ACTION_GET_WEAPON_SLOT:
-		{
-			C_BaseCombatCharacter *pBaseCombatCharacter = NULL;
-
-			if ( pVar )
-			{
-				pBaseCombatCharacter = pVar->MyCombatCharacterPointer();
-			}
-
-			if ( !pBaseCombatCharacter )
-			{
-				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[output] = [%s]->Weapon_GetSlot([%s] ", pchVarName, pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"", pchParam );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ") ...\n" );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BaseCombatCharacter returned NULL!\n" );
-				}
-
-				return false;
-			}
-
-			C_BaseCombatWeapon *pWeapon = pBaseCombatCharacter->Weapon_OwnsThisType( pchParam );
-			m_fOutput = (pWeapon != NULL) ? pWeapon->GetGearSlot() : 0.0f;
-
-			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[output] = [%s]->Weapon_GetSlot([%s] ", pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"", pchParam );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ") " );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", m_fOutput );
-			}
-
-			return true;
-		}
-
-		case LESSON_ACTION_GET_WEAPON_IN_SLOT:
-		{
-			int nTemp = static_cast<int>( fParam );
-
-			C_BaseCombatCharacter *pBaseCombatCharacter = NULL;
-
-			if ( pVar )
-			{
-				pBaseCombatCharacter = pVar->MyCombatCharacterPointer();
-			}
-
-			if ( !pBaseCombatCharacter )
-			{
-				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[entity1] = [%s]->GetWeapon([%s] ", pchVarName, pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%i\"", nTemp );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")\n" );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BaseCombatCharacter returned NULL!\n" );
-				}
-
-				return false;
-			}
-
-			m_hEntity1 = pBaseCombatCharacter->GetWeapon( nTemp );
-
-			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[entity1] = [%s]->GetWeapon([%s] ", pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%i\"", nTemp );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")\n" );
-			}
-
-			return true;
+			return ( bNot ) ? ( !( pBaseCombatCharacter->Weapon_GetSlot( iSlot ) ? true : false ) ) : ( ( pBaseCombatCharacter->Weapon_GetSlot( iSlot ) ? true : false ) );
 		}
 
 		case LESSON_ACTION_CLIP_PERCENTAGE_LESS_THAN:
@@ -3318,11 +2927,11 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetActiveWeapon()->Clip1Percentage() ", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "... " );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%.1f\n", fParam );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BaseCombatCharacter returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetActiveWeapon()->Clip1Percentage() ", pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "... " );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "%.1f\n", fParam );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as BaseCombatCharacter returned NULL!\n" );
 				}
 
 				return false;
@@ -3334,11 +2943,11 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetActiveWeapon()->Clip1Percentage() ", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "... " );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%.1f\n", fParam );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar GetActiveWeapon returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetActiveWeapon()->Clip1Percentage() ", pchVarName );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "... " );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
+					ConColorMsg( Color( 255, 255, 255, 255 ), "%.1f\n", fParam );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar GetActiveWeapon returned NULL!\n" );
 				}
 
 				return false;
@@ -3353,10 +2962,10 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetActiveWeapon()->Clip1Percentage() ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%.1f ", fClip1Percentage );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%.1f\n", fParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetActiveWeapon()->Clip1Percentage() ", pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%.1f ", fClip1Percentage );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ">= [%s] " ) : ( "< [%s] " ), pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "%.1f\n", fParam );
 			}
 
 			return ( bNot ) ? ( fClip1Percentage >= fParam ) : ( fClip1Percentage < fParam );
@@ -3372,10 +2981,10 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetWeaponInSlot( ", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i ", iTemp );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ")->AmmoPercentage() >= 30\n" ) : ( ")->AmmoPercentage() < 30\n" ) );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BasePlayer returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetWeaponInSlot( ", pchVarName );
+					ConColorMsg( Color( 255, 255, 0, 255 ), "%i ", iTemp );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ")->AmmoPercentage() >= 30\n" ) : ( ")->AmmoPercentage() < 30\n" ) );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as BasePlayer returned NULL!\n" );
 				}
 
 				return false;
@@ -3386,10 +2995,10 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			// Get the weapon in variable slot
 			for ( int iWeapon = 0; iWeapon < MAX_WEAPONS; iWeapon++ )
 			{
-				CBaseCombatWeapon *pBaseCombatWeaponTemp = pBasePlayer->ActivePlayerCombatCharacter()->GetWeapon( iWeapon );
+				CBaseCombatWeapon *pBaseCombatWeaponTemp = pBasePlayer->GetWeapon( iWeapon );
 				if ( pBaseCombatWeaponTemp )
 				{
-					if ( pBaseCombatWeaponTemp->GetGearSlot() == iTemp )
+					if ( pBaseCombatWeaponTemp->GetSlot() == iTemp )
 					{
 						pBaseCombatWeapon = pBaseCombatWeaponTemp;
 						break;
@@ -3401,19 +3010,19 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetWeaponInSlot( ", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i ", iTemp );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ")->AmmoPercentage() >= 30\n" ) : ( ")->AmmoPercentage() < 30\n" ) );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar GetActiveWeapon returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetWeaponInSlot( ", pchVarName );
+					ConColorMsg( Color( 255, 255, 0, 255 ), "%i ", iTemp );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ")->AmmoPercentage() >= 30\n" ) : ( ")->AmmoPercentage() < 30\n" ) );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar GetActiveWeapon returned NULL!\n" );
 				}
 
 				return false;
 			}
 
 			// Check if the ammo is full
-			int iMaxAmmo = pBaseCombatWeapon->GetReserveAmmoMax( AMMO_POSITION_PRIMARY );
-			int iPlayerAmmo = pBaseCombatWeapon->GetReserveAmmoCount( AMMO_POSITION_PRIMARY );
-
+			int iAmmoType = pBaseCombatWeapon->GetPrimaryAmmoType();
+			int iMaxAmmo = GetAmmoDef()->MaxCarry( iAmmoType, pBasePlayer );
+			int iPlayerAmmo = pBasePlayer->GetAmmoCount( iAmmoType );
 
 			bool bAmmoLow = ( iPlayerAmmo < ( iMaxAmmo / 3 ) );
 
@@ -3424,10 +3033,10 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s]->GetWeaponInSlot( ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%i ", iTemp );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ")->AmmoPercentage() >= 30 " ) : ( ")->AmmoPercentage() < 30 " ) );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bAmmoLow ) ? ( "true\n" ) : ( "false\n" ) );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s]->GetWeaponInSlot( ", pchVarName );
+				ConColorMsg( Color( 255, 255, 0, 255 ), "%i ", iTemp );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ")->AmmoPercentage() >= 30 " ) : ( ")->AmmoPercentage() < 30 " ) );
+				ConColorMsg( Color( 255, 255, 255, 255 ), ( bAmmoLow ) ? ( "true\n" ) : ( "false\n" ) );
 			}
 
 			return bAmmoLow;
@@ -3443,10 +3052,10 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t![%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseSuccess, "%i ", iTemp );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")->AmmoFull()\n" );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BasePlayer returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t![%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
+					ConColorMsg( Color( 255, 255, 0, 255 ), "%i ", iTemp );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ")->AmmoFull()\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as BasePlayer returned NULL!\n" );
 				}
 
 				return false;
@@ -3457,10 +3066,10 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			// Get the weapon in variable slot
 			for ( int iWeapon = 0; iWeapon < MAX_WEAPONS; iWeapon++ )
 			{
-				CBaseCombatWeapon *pBaseCombatWeaponTemp = pBasePlayer->ActivePlayerCombatCharacter()->GetWeapon( iWeapon );
+				CBaseCombatWeapon *pBaseCombatWeaponTemp = pBasePlayer->GetWeapon( iWeapon );
 				if ( pBaseCombatWeaponTemp )
 				{
-					if ( pBaseCombatWeaponTemp->GetGearSlot() == iTemp )
+					if ( pBaseCombatWeaponTemp->GetSlot() == iTemp )
 					{
 						pBaseCombatWeapon = pBaseCombatWeaponTemp;
 						break;
@@ -3472,27 +3081,28 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t![%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseSuccess, "%i ", iTemp );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")->AmmoFull()\n" );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar GetWeaponInSlot returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t![%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
+					ConColorMsg( Color( 255, 255, 0, 255 ), "%i ", iTemp );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ")->AmmoFull()\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar GetActiveWeapon returned NULL!\n" );
 				}
 
 				return false;
 			}
 
 			// Check if the ammo is full
-			int iMaxAmmo = pBaseCombatWeapon->GetReserveAmmoMax( AMMO_POSITION_PRIMARY );
-			int iPlayerAmmo = pBaseCombatWeapon->GetReserveAmmoCount( AMMO_POSITION_PRIMARY );
+			int iAmmoType = pBaseCombatWeapon->GetPrimaryAmmoType();
+			int iMaxAmmo = GetAmmoDef()->MaxCarry( iAmmoType, pBasePlayer );
+			int iPlayerAmmo = pBasePlayer->GetAmmoCount( iAmmoType );
 
 			bool bAmmoFull = ( iPlayerAmmo >= iMaxAmmo );
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t![%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseSuccess, "%i ", iTemp );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")->AmmoFull() " );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, ( bAmmoFull ) ? ( "true\n" ) : ( "false\n" ) );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t![%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
+				ConColorMsg( Color( 255, 255, 0, 255 ), "%i ", iTemp );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ")->AmmoFull() " );
+				ConColorMsg( Color( 255, 255, 255, 255 ), ( bAmmoFull ) ? ( "true\n" ) : ( "false\n" ) );
 			}
 
 			return ( bNot ) ? ( !bAmmoFull ) : ( bAmmoFull );
@@ -3508,10 +3118,10 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t![%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseSuccess, "%i ", iTemp );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")->AmmoEmpty()\n" );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BasePlayer returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t!( [%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
+					ConColorMsg( Color( 255, 255, 0, 255 ), "%i ", iTemp );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ")->AmmoEmpty() )\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as BasePlayer returned NULL!\n" );
 				}
 
 				return false;
@@ -3522,10 +3132,10 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			// Get the weapon in variable slot
 			for ( int iWeapon = 0; iWeapon < MAX_WEAPONS; iWeapon++ )
 			{
-				CBaseCombatWeapon *pBaseCombatWeaponTemp = pBasePlayer->ActivePlayerCombatCharacter()->GetWeapon( iWeapon );
+				CBaseCombatWeapon *pBaseCombatWeaponTemp = pBasePlayer->GetWeapon( iWeapon );
 				if ( pBaseCombatWeaponTemp )
 				{
-					if ( pBaseCombatWeaponTemp->GetGearSlot() == iTemp )
+					if ( pBaseCombatWeaponTemp->GetSlot() == iTemp )
 					{
 						pBaseCombatWeapon = pBaseCombatWeaponTemp;
 						break;
@@ -3537,68 +3147,31 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t![%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseSuccess, "%i ", iTemp );
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")->AmmoEmpty()\n" );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar GetWeaponInSlot returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t!( [%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
+					ConColorMsg( Color( 255, 255, 0, 255 ), "%i ", iTemp );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ")->AmmoEmpty() )\n" );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar GetActiveWeapon returned NULL!\n" );
 				}
 
 				return false;
 			}
 
 			// Check if the ammo is empty
-			int iPlayerAmmo = pBaseCombatWeapon->GetReserveAmmoCount( AMMO_POSITION_PRIMARY );
+			int iAmmoType = pBaseCombatWeapon->GetPrimaryAmmoType();
+			int iPlayerAmmo = pBasePlayer->GetAmmoCount( iAmmoType );
 
 			bool bAmmoEmpty = ( iPlayerAmmo <= 0 );
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t![%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseSuccess, "%i ", iTemp );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")->AmmoEmpty() " );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, ( bAmmoEmpty ) ? ( "true" ) : ( "false" ) );
-				ConColorMsg(CBaseLesson::m_rgbaVerbosePlain, " )\n" );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\t!( [%s]->GetWeaponInSlot( " ) : ( "\t[%s]->GetWeaponInSlot( " ), pchVarName );
+				ConColorMsg( Color( 255, 255, 0, 255 ), "%i ", iTemp );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ")->AmmoEmpty() " );
+				ConColorMsg( Color( 255, 255, 255, 255 ), ( bAmmoEmpty ) ? ( "true" ) : ( "false" ) );
+				ConColorMsg( Color( 64, 128, 255, 255 ), " )\n" );
 			}
 
 			return ( bNot ) ? ( !bAmmoEmpty ) : ( bAmmoEmpty );
-		}
-
-		case LESSON_ACTION_WEAPON_CAN_USE:
-		{
-			C_BaseCombatWeapon *pBaseCombatWeapon = dynamic_cast<C_BaseCombatWeapon*>( pParam );
-			C_BasePlayer *pBasePlayer = ToBasePlayer( pVar );
-
-			if ( !pBasePlayer )
-			{
-				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t![%s]->Weapon_CanUse([%s])\n" ) : ( "\t[%s]->Weapon_CanUse([%s])\n" ), pchVarName, pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BasePlayer returned NULL!\n" );
-				}
-
-				return false;
-			}
-
-			if ( !pBaseCombatWeapon )
-			{
-				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t![%s]->Weapon_CanUse([%s])\n" ) : ( "\t[%s]->Weapon_CanUse([%s])\n" ), pchVarName, pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tParam BaseCombatWeapon returned NULL!\n" );
-				}
-
-				return false;
-			}
-
-			bool bCanEquip = pBasePlayer->Weapon_CanUse( pBaseCombatWeapon );
-
-			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\t![%s]->Weapon_CanUse([%s]) " ) : ( "\t[%s]->Weapon_CanUse([%s]) " ), pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, ( bCanEquip ) ? ( "true\n" ) : ( "false\n" ) );
-			}
-
-			return ( bNot ) ? ( !bCanEquip ) : ( bCanEquip );
 		}
 
 		case LESSON_ACTION_USE_TARGET_IS:
@@ -3609,8 +3182,8 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\tC_BaseEntity::Instance([%s]->GetUseEntity()) != [%s]\n" ) : ( "\tC_BaseEntity::Instance([%s]->GetUseEntity()) == [%s]\n" ), pchVarName, pchParamName->String() );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as Player returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\tC_BaseEntity::Instance([%s]->GetUseTarget()) != [%s]\n" ) : ( "\tC_BaseEntity::Instance([%s]->GetUseTarget()) == [%s]\n" ), pchVarName, pchParamName->String() );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as Player returned NULL!\n" );
 				}
 
 				return false;
@@ -3618,22 +3191,22 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( "\tC_BaseEntity::Instance([%s]->GetUseEntity()) != [%s]\n" ) : ( "\tC_BaseEntity::Instance([%s]->GetUseEntity()) == [%s]\n" ), pchVarName, pchParamName->String() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( "\tC_BaseEntity::Instance([%s]->GetUseTarget()) != [%s]\n" ) : ( "\tC_BaseEntity::Instance([%s]->GetUseTarget()) == [%s]\n" ), pchVarName, pchParamName->String() );
 			}
 
-			return ( bNot ) ? ( C_BaseEntity::Instance( pBasePlayer->GetUseEntity() ) != pParam ) : ( C_BaseEntity::Instance( pBasePlayer->GetUseEntity() ) == pParam );
+			return ( bNot ) ? ( C_BaseEntity::Instance( pBasePlayer->GetUseTarget() ) != pParam ) : ( C_BaseEntity::Instance( pBasePlayer->GetUseTarget() ) == pParam );
 		}
 
 		case LESSON_ACTION_GET_USE_TARGET:
 		{
 			int iTemp = static_cast<int>( fParam );
 
-			if ( iTemp <= 0 || iTemp > 2 )
+			if ( iTemp < 0 || iTemp > 2 )
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[entityINVALID] = C_BaseEntity::Instance([%s]->GetUseEntity())\n", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tParam selecting string is out of range!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[entityINVALID] = C_BaseEntity::Instance([%s]->GetPotentialUseTarget())\n", pchVarName );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tParam selecting string is out of range!\n" );
 				}
 
 				return false;
@@ -3660,18 +3233,18 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] = C_BaseEntity::Instance([%s]->GetUseEntity())\n", pchParamNameTemp, pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as Player returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] = C_BaseEntity::Instance([%s]->GetUseTarget())\n", pchParamNameTemp, pchVarName );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as Player returned NULL!\n" );
 				}
 
 				return false;
 			}
 
-			pHandle->Set( C_BaseEntity::Instance( pBasePlayer->GetUseEntity() ) );
+			pHandle->Set( C_BaseEntity::Instance( pBasePlayer->GetUseTarget() ) );
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] = C_BaseEntity::Instance([%s]->GetUseEntity())\n", pchParamNameTemp, pchVarName );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] = C_BaseEntity::Instance([%s]->GetUseTarget())\n", pchParamNameTemp, pchVarName );
 			}
 
 			return true;
@@ -3681,12 +3254,12 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 		{
 			int iTemp = static_cast<int>( fParam );
 
-			if ( iTemp <= 0 || iTemp > 2 )
+			if ( iTemp < 0 || iTemp > 2 )
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[entityINVALID] = C_BaseEntity::Instance([%s]->GetPotentialUseEntity())\n", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tParam selecting string is out of range!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[entityINVALID] = C_BaseEntity::Instance([%s]->GetPotentialUseTarget())\n", pchVarName );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tParam selecting string is out of range!\n" );
 				}
 
 				return false;
@@ -3713,49 +3286,18 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 			{
 				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] = C_BaseEntity::Instance([%s]->GetPotentialUseEntity())\n", pchParamNameTemp, pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as Player returned NULL!\n" );
+					ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] = C_BaseEntity::Instance([%s]->GetPotentialUseTarget())\n", pchParamNameTemp, pchVarName );
+					ConColorMsg( Color( 255, 0, 0, 255 ), "\tVar handle as Player returned NULL!\n" );
 				}
 
 				return false;
 			}
 
-			pHandle->Set( C_BaseEntity::Instance( pBasePlayer->GetPotentialUseEntity() ) );
+			pHandle->Set( C_BaseEntity::Instance( pBasePlayer->GetPotentialUseTarget() ) );
 
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[%s] = C_BaseEntity::Instance([%s]->GetPotentialUseEntity())\n", pchParamNameTemp, pchVarName );
-			}
-
-			return true;
-		}
-
-		case LESSON_ACTION_GET_TIME_SINCE_LAST_INJURY:
-		{
-			C_BaseCombatCharacter *pBaseCombatCharacter = NULL;
-
-			if ( pVar )
-			{
-				pBaseCombatCharacter = pVar->MyCombatCharacterPointer();
-			}
-
-			if ( !pBaseCombatCharacter )
-			{
-				if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-				{
-					ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[output] = [%s]->GetTimeSinceLastInjury()", pchVarName );
-					ConColorMsg( CBaseLesson::m_rgbaVerboseClose, "\tVar handle as BaseCombatCharacter returned NULL!\n" );
-				}
-
-				return false;
-			}
-
-			m_fOutput = pBaseCombatCharacter->GetTimeSinceLastInjury();
-
-			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\t[output] = [%s]->GetTimeSinceLastInjury()", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "%f\n", m_fOutput );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\t[%s] = C_BaseEntity::Instance([%s]->GetPotentialUseTarget())\n", pchParamNameTemp, pchVarName );
 			}
 
 			return true;
@@ -3767,7 +3309,7 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 	return false;
 }
 
-bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const char *pchVarName, CGameInstructorSymbol *pchVar, const CGameInstructorSymbol *pchParamName, const char *pchParam )
+bool CScriptedIconLesson::ProcessElementAction( LessonAction iAction, bool bNot, const char *pchVarName, CGameInstructorSymbol *pchVar, const CGameInstructorSymbol *pchParamName, const char *pchParam )
 {
 	switch ( iAction )
 	{
@@ -3793,61 +3335,34 @@ bool CScriptedIconLesson::ProcessElementAction( int iAction, bool bNot, const ch
 		case LESSON_ACTION_SET:
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tQ_strcpy([%s], [%s] ", pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"", pchParam );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")\n" );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tQ_strcpy([%s], [%s] ", pchVarName, pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\"", pchParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ")\n" );
 			}
 
 			*pchVar = pchParam;
 			return true;
 
-		case LESSON_ACTION_ADD:
-			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tQ_strcat([%s], [%s] ", pchVarName, pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"", pchParam );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ")\n" );
-			}
-
-			char szTemp[ 256 ];
-			Q_strncpy( szTemp, pchVar->String(), sizeof( szTemp ) );
-			Q_strncat( szTemp, pchParam, sizeof( szTemp ) );
-
-			*pchVar = szTemp;
-			return true;
-
 		case LESSON_ACTION_IS:
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tQ_strcmp([%s] ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"", pchVar->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ", [%s] ", pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"", pchParam );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ") != 0\n" ) : ( ") == 0\n" ) );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tQ_strcmp([%s] ", pchVarName );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\"", pchVar->String() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ", [%s] ", pchParamName->String() );
+				ConColorMsg( Color( 255, 255, 255, 255 ), "\"%s\"", pchParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ") != 0\n" ) : ( ") == 0\n" ) );
 			}
 
 			return ( bNot ) ? ( Q_strcmp( pchVar->String(), pchParam ) != 0 ) : ( Q_strcmp( pchVar->String(), pchParam ) == 0 );
 
-		case LESSON_ACTION_HAS_PREFIX:
-			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
-			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tStringHasPrefix([%s] ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"", pchVar->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ", [%s] ", pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerboseName, "\"%s\"", pchParam );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ") == false\n" ) : ( ") == true\n" ) );
-			}
-
-			return ( bNot ) ? ( !StringHasPrefix( pchVar->String(), pchParam ) ) : ( StringHasPrefix( pchVar->String(), pchParam ) );
-
 		case LESSON_ACTION_LESS_THAN:
 			if ( gameinstructor_verbose.GetInt() > 0 && ShouldShowSpew() )
 			{
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\tQ_strcmp([%s] ", pchVarName );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\"%s\"", pchVar->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ", [%s] ", pchParamName->String() );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, "\"%s\"", pchParam );
-				ConColorMsg( CBaseLesson::m_rgbaVerbosePlain, ( bNot ) ? ( ") >= 0\n" ) : ( ") < 0\n" ) );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\tQ_strcmp([%s] ", pchVarName );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\"%s\"", pchVar->String() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ", [%s] ", pchParamName->String() );
+				ConColorMsg( Color( 64, 128, 255, 255 ), "\"%s\"", pchParam );
+				ConColorMsg( Color( 64, 128, 255, 255 ), ( bNot ) ? ( ") >= 0\n" ) : ( ") < 0\n" ) );
 			}
 
 			return ( bNot ) ? ( Q_strcmp( pchVar->String(), pchParam ) >= 0 ) : ( Q_strcmp( pchVar->String(), pchParam ) < 0 );
@@ -3898,24 +3413,23 @@ void CScriptedIconLesson::PreReadLessonsFromFile()
 
 	// Run init info call macros on all scriptable variables (see: LESSON_VARIABLE_FACTORY definition)
 #define LESSON_VARIABLE_MACRO			LESSON_VARIABLE_INIT_SYMBOL
-#define LESSON_VARIABLE_MACRO_BOOL		LESSON_VARIABLE_INIT_SYMBOL
 #define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_VARIABLE_INIT_SYMBOL
 #define LESSON_VARIABLE_MACRO_STRING	LESSON_VARIABLE_INIT_SYMBOL
 	LESSON_VARIABLE_FACTORY
+
 #undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
 #undef LESSON_VARIABLE_MACRO_EHANDLE
 #undef LESSON_VARIABLE_MACRO_STRING
 
 	// And build the map of variable name to enum
 	// Run string to int macros on all scriptable variables (see: LESSON_VARIABLE_FACTORY definition)
 #define LESSON_VARIABLE_MACRO			LESSON_SCRIPT_STRING_ADD_TO_MAP
-#define LESSON_VARIABLE_MACRO_BOOL		LESSON_SCRIPT_STRING_ADD_TO_MAP
 #define LESSON_VARIABLE_MACRO_EHANDLE	LESSON_SCRIPT_STRING_ADD_TO_MAP
 #define LESSON_VARIABLE_MACRO_STRING	LESSON_SCRIPT_STRING_ADD_TO_MAP
+
 	LESSON_VARIABLE_FACTORY
+
 #undef LESSON_VARIABLE_MACRO
-#undef LESSON_VARIABLE_MACRO_BOOL
 #undef LESSON_VARIABLE_MACRO_EHANDLE
 #undef LESSON_VARIABLE_MACRO_STRING
 
@@ -3934,54 +3448,36 @@ void CScriptedIconLesson::PreReadLessonsFromFile()
 
 	// Set up the lesson action map
 	
-	CScriptedIconLesson::LessonActionMap.Insert( "scope in", LESSON_ACTION_SCOPE_IN );
-	CScriptedIconLesson::LessonActionMap.Insert( "scope out", LESSON_ACTION_SCOPE_OUT );
-	CScriptedIconLesson::LessonActionMap.Insert( "close", LESSON_ACTION_CLOSE );
-	CScriptedIconLesson::LessonActionMap.Insert( "success", LESSON_ACTION_SUCCESS );
-	CScriptedIconLesson::LessonActionMap.Insert( "lock", LESSON_ACTION_LOCK );
-	CScriptedIconLesson::LessonActionMap.Insert( "present complete", LESSON_ACTION_PRESENT_COMPLETE );
-	CScriptedIconLesson::LessonActionMap.Insert( "present start", LESSON_ACTION_PRESENT_START );
-	CScriptedIconLesson::LessonActionMap.Insert( "present end", LESSON_ACTION_PRESENT_END );
-
-	CScriptedIconLesson::LessonActionMap.Insert( "reference open", LESSON_ACTION_REFERENCE_OPEN );
-
-	CScriptedIconLesson::LessonActionMap.Insert( "is multiplayer", LESSON_ACTION_IS_MULTIPLAYER );
-
-	CScriptedIconLesson::LessonActionMap.Insert( "set", LESSON_ACTION_SET );
-	CScriptedIconLesson::LessonActionMap.Insert( "add", LESSON_ACTION_ADD );
-	CScriptedIconLesson::LessonActionMap.Insert( "subtract", LESSON_ACTION_SUBTRACT );
-	CScriptedIconLesson::LessonActionMap.Insert( "multiply", LESSON_ACTION_MULTIPLY );
-	CScriptedIconLesson::LessonActionMap.Insert( "is", LESSON_ACTION_IS );
-	CScriptedIconLesson::LessonActionMap.Insert( "less than", LESSON_ACTION_LESS_THAN );
-	CScriptedIconLesson::LessonActionMap.Insert( "has prefix", LESSON_ACTION_HAS_PREFIX );
-	CScriptedIconLesson::LessonActionMap.Insert( "has bit", LESSON_ACTION_HAS_BIT );
-	CScriptedIconLesson::LessonActionMap.Insert( "bit count is", LESSON_ACTION_BIT_COUNT_IS );
-	CScriptedIconLesson::LessonActionMap.Insert( "bit count less than", LESSON_ACTION_BIT_COUNT_LESS_THAN );
-
-	CScriptedIconLesson::LessonActionMap.Insert( "get distance", LESSON_ACTION_GET_DISTANCE );
-	CScriptedIconLesson::LessonActionMap.Insert( "get angular distance", LESSON_ACTION_GET_ANGULAR_DISTANCE );
-	CScriptedIconLesson::LessonActionMap.Insert( "get player display name", LESSON_ACTION_GET_PLAYER_DISPLAY_NAME );
-	CScriptedIconLesson::LessonActionMap.Insert( "classname is", LESSON_ACTION_CLASSNAME_IS );
-	CScriptedIconLesson::LessonActionMap.Insert( "modelname is", LESSON_ACTION_MODELNAME_IS );
-	CScriptedIconLesson::LessonActionMap.Insert( "team is", LESSON_ACTION_TEAM_IS );
-	CScriptedIconLesson::LessonActionMap.Insert( "health less than", LESSON_ACTION_HEALTH_LESS_THAN );
-	CScriptedIconLesson::LessonActionMap.Insert( "health percentage less than", LESSON_ACTION_HEALTH_PERCENTAGE_LESS_THAN );
-	CScriptedIconLesson::LessonActionMap.Insert( "get active weapon", LESSON_ACTION_GET_ACTIVE_WEAPON );
-	CScriptedIconLesson::LessonActionMap.Insert( "weapon is", LESSON_ACTION_WEAPON_IS );
-	CScriptedIconLesson::LessonActionMap.Insert( "weapon has", LESSON_ACTION_WEAPON_HAS );
-	CScriptedIconLesson::LessonActionMap.Insert( "get active weapon slot", LESSON_ACTION_GET_ACTIVE_WEAPON_SLOT );
-	CScriptedIconLesson::LessonActionMap.Insert( "get weapon slot", LESSON_ACTION_GET_WEAPON_SLOT );
-	CScriptedIconLesson::LessonActionMap.Insert( "get weapon in slot", LESSON_ACTION_GET_WEAPON_IN_SLOT );
-	CScriptedIconLesson::LessonActionMap.Insert( "clip percentage less than", LESSON_ACTION_CLIP_PERCENTAGE_LESS_THAN);
-	CScriptedIconLesson::LessonActionMap.Insert( "weapon ammo low", LESSON_ACTION_WEAPON_AMMO_LOW );
-	CScriptedIconLesson::LessonActionMap.Insert( "weapon ammo full", LESSON_ACTION_WEAPON_AMMO_FULL );
-	CScriptedIconLesson::LessonActionMap.Insert( "weapon ammo empty", LESSON_ACTION_WEAPON_AMMO_EMPTY );
-	CScriptedIconLesson::LessonActionMap.Insert( "weapon can use", LESSON_ACTION_WEAPON_CAN_USE );
-	CScriptedIconLesson::LessonActionMap.Insert( "use target is", LESSON_ACTION_USE_TARGET_IS );
-	CScriptedIconLesson::LessonActionMap.Insert( "get use target", LESSON_ACTION_GET_USE_TARGET );
-	CScriptedIconLesson::LessonActionMap.Insert( "get potential use target", LESSON_ACTION_GET_POTENTIAL_USE_TARGET );
-	CScriptedIconLesson::LessonActionMap.Insert( "get time since last injury", LESSON_ACTION_GET_TIME_SINCE_LAST_INJURY );
-
-	// Add mod actions to the map
-	Mod_PreReadLessonsFromFile();
+	g_LessonActionMap.Insert( "close", LESSON_ACTION_CLOSE );
+	g_LessonActionMap.Insert( "success", LESSON_ACTION_SUCCESS );
+	g_LessonActionMap.Insert( "lock", LESSON_ACTION_LOCK );
+	g_LessonActionMap.Insert( "present complete", LESSON_ACTION_PRESENT_COMPLETE );
+	g_LessonActionMap.Insert( "present end", LESSON_ACTION_PRESENT_END );
+	g_LessonActionMap.Insert( "reference open", LESSON_ACTION_REFERENCE_OPEN );
+	g_LessonActionMap.Insert( "set", LESSON_ACTION_SET );
+	g_LessonActionMap.Insert( "add", LESSON_ACTION_ADD );
+	g_LessonActionMap.Insert( "subtract", LESSON_ACTION_SUBTRACT );
+	g_LessonActionMap.Insert( "multiply", LESSON_ACTION_MULTIPLY );
+	g_LessonActionMap.Insert( "is", LESSON_ACTION_IS );
+	g_LessonActionMap.Insert( "less than", LESSON_ACTION_LESS_THAN );
+	g_LessonActionMap.Insert( "has bit", LESSON_ACTION_HAS_BIT );
+	g_LessonActionMap.Insert( "get distance", LESSON_ACTION_GET_DISTANCE );
+	g_LessonActionMap.Insert( "get angular distance", LESSON_ACTION_GET_ANGULAR_DISTANCE );
+	g_LessonActionMap.Insert( "get character display name", LESSON_ACTION_GET_CHARACTER_DISPLAY_NAME);
+	g_LessonActionMap.Insert( "get player display name", LESSON_ACTION_GET_PLAYER_DISPLAY_NAME );
+	g_LessonActionMap.Insert( "classname is", LESSON_ACTION_CLASSNAME_IS );
+	g_LessonActionMap.Insert( "modelname is", LESSON_ACTION_MODELNAME_IS );
+	g_LessonActionMap.Insert( "team is", LESSON_ACTION_TEAM_IS );
+	g_LessonActionMap.Insert( "health less than", LESSON_ACTION_HEALTH_LESS_THAN );
+	g_LessonActionMap.Insert( "get active weapon", LESSON_ACTION_GET_ACTIVE_WEAPON );
+	g_LessonActionMap.Insert( "weapon is", LESSON_ACTION_WEAPON_IS );
+	g_LessonActionMap.Insert( "weapon has", LESSON_ACTION_WEAPON_HAS );
+	g_LessonActionMap.Insert( "clip percentage less than", LESSON_ACTION_CLIP_PERCENTAGE_LESS_THAN);
+	g_LessonActionMap.Insert( "weapon ammo low", LESSON_ACTION_WEAPON_AMMO_LOW );
+	g_LessonActionMap.Insert( "weapon ammo full", LESSON_ACTION_WEAPON_AMMO_FULL );
+	g_LessonActionMap.Insert( "weapon ammo empty", LESSON_ACTION_WEAPON_AMMO_EMPTY );
+	g_LessonActionMap.Insert( "use target is", LESSON_ACTION_USE_TARGET_IS );
+	g_LessonActionMap.Insert( "get use target", LESSON_ACTION_GET_USE_TARGET );
+	g_LessonActionMap.Insert( "get potential use target", LESSON_ACTION_GET_POTENTIAL_USE_TARGET );
+	g_LessonActionMap.Insert( "has weapon in slot", LESSON_ACTION_WEAPON_SLOT_OCCUPIED );
 }

@@ -157,7 +157,7 @@ static void RecordEffect( const char *pEffectName, const CEffectData &data )
  		msg->SetInt( "attachmentindex", data.m_nAttachmentIndex );
 
 		// NOTE: Ptrs are our way of indicating it's an entindex
-		msg->SetPtr( "entindex", (void*)(intp)data.entindex() );
+		msg->SetPtr( "entindex", (void*)data.entindex() );
 
 		ToolFramework_PostToolMessage( HTOOLHANDLE_INVALID, msg );
 		msg->deleteThis();
@@ -171,6 +171,12 @@ static void RecordEffect( const char *pEffectName, const CEffectData &data )
 void C_TEEffectDispatch::PostDataUpdate( DataUpdateType_t updateType )
 {
 	VPROF( "C_TEEffectDispatch::PostDataUpdate" );
+
+	if ( !g_StringTableEffectDispatch )
+	{
+		Warning( "C_TEEffectDispatch - missing g_StringTableEffectDispatch\n" );
+		return;
+	}
 
 	// Find the effect name.
 	const char *pEffectName = g_StringTableEffectDispatch->GetString( m_EffectData.GetEffectNameIndex() );
