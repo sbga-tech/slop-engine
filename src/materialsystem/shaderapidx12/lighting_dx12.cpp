@@ -606,12 +606,14 @@ void CLightingDX12::Enqueue( LightingPacketDX12 *packet )
 		// marker; this is not a GPU wait or lifecycle quiescence operation.
 		context->Flush( false );
 		if ( ICallQueue *queue = context->GetCallQueue() )
-			queue->QueueFunctor( packet ); // The recycled packet itself supplies the queue's owning reference.
-		else
-			( *packet )();
+		{
+			// The queue takes over our reference; the replay releases it.
+			queue->QueueFunctor( packet );
+			return;
+		}
 	}
-	else
-		( *packet )();
+
+	( *packet )();
 	packet->Release();
 }
 
