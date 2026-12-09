@@ -93,8 +93,6 @@ IAchievementMgr *achievementmgr = NULL;
 
 IMatchExtL4D *g_pIMatchExtL4D = NULL;
 
-IBik *bik = NULL;
-
 #if !defined( NO_STEAM )
 IWorkshop *workshop = NULL;
 #endif //!NO_STEAM
@@ -176,7 +174,6 @@ void CGameUI::Initialize( CreateInterfaceFn factory )
 
 	enginesound = (IEngineSound *)factory(IENGINESOUND_CLIENT_INTERFACE_VERSION, NULL);
 	engine = (IVEngineClient *)factory( VENGINE_CLIENT_INTERFACE_VERSION, NULL );
-	bik = (IBik*)factory( BIK_INTERFACE_VERSION, NULL );
 
 #if !defined( NO_STEAM )
 	workshop = (IWorkshop*)factory( WORKSHOP_INTERFACE_VERSION, NULL );

@@ -86,7 +86,7 @@ VideoPanel::~VideoPanel( void )
 {
 	g_vecVideoPanels.FindAndRemove( this );
 
-#if !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 )
+#if defined( BINK_VIDEO ) && ( !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 ) )
 	// Shut down this video
 	if ( m_BIKHandle != BIKHANDLE_INVALID )
 	{
@@ -102,7 +102,7 @@ VideoPanel::~VideoPanel( void )
 //-----------------------------------------------------------------------------
 bool VideoPanel::BeginPlayback( const char *pFilename )
 {
-#if !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 )
+#if defined( BINK_VIDEO ) && ( !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 ) )
 
 #if defined( _X360 ) && !defined( LEFT4DEAD )
 	// for 50Hz PAL, load a 25Hz version of the ep1_recap movie.
@@ -283,7 +283,7 @@ void VideoPanel::Paint( void )
 	if ( m_BIKHandle == BIKHANDLE_INVALID )
 		return;
 
-#if !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 )
+#if defined( BINK_VIDEO ) && ( !defined( _X360 ) || defined( BINK_ENABLED_FOR_X360 ) )
 	// Update our frame, but only if Bink is ready for us to process another frame.
 	// We aren't really swapping here, but ReadyForSwap is a good way to throttle.
 	// We'd rather throttle this way so that we don't limit the overall frame rate of the system.

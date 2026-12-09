@@ -14,15 +14,14 @@ $include "$SRCDIR\vpc_scripts\source_dll_base.vpc"
 $include "$SRCDIR\vpc_scripts\protobuf_builder.vpc"
 $include "$SRCDIR\vpc_scripts\netmessages_include.vpc"
 $include "$SRCDIR\vpc_scripts\networkbasetypes_include.vpc"
-$include "$SRCDIR\vpc_scripts\source_video_base.vpc"
 
 
 $Configuration
 {
 	$Compiler
 	{
-		$AdditionalIncludeDirectories	"$BASE;.\;$SRCDIR\thirdparty\protobuf-2.5.0\src"
-		$PreprocessorDefinitions		"$BASE;GAMEUI_EXPORTS;VERSION_SAFE_STEAM_API_INTERFACES;BINK_VIDEO"
+		$AdditionalIncludeDirectories	"$BASE;.\;$SRCDIR\binkmovie;$SRCDIR\thirdparty\protobuf-2.5.0\src"
+		$PreprocessorDefinitions		"$BASE;GAMEUI_EXPORTS;VERSION_SAFE_STEAM_API_INTERFACES"
 	}
 
 	$Linker
@@ -351,6 +350,8 @@ $Project "gameui"
 	
 	$Folder	"Link Libraries"
 	{
+		$Lib binkdec
+		$Lib binkmovie
 		$Lib bitmap
 		$Lib dmxloader
 		$Lib mathlib

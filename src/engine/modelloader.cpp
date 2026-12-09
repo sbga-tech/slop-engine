@@ -5639,7 +5639,7 @@ static void GetSpriteInfo( const char *pName, bool bIsAVI, bool bIsBIK, int &nWi
 	// is that this code gets run on dedicated servers also.
 	IMaterial *pMaterial = NULL;
 	AVIMaterial_t hAVIMaterial = AVIMATERIAL_INVALID; 
-#if !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE )
+#if defined( BINK_VIDEO ) && ( !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE ) )
 	BIKMaterial_t hBIKMaterial = BIKMATERIAL_INVALID; 
 #endif
 	if ( bIsAVI )
@@ -5652,7 +5652,7 @@ static void GetSpriteInfo( const char *pName, bool bIsAVI, bool bIsBIK, int &nWi
 			pMaterial = avi->GetMaterial( hAVIMaterial );
 		}
 	}
-#if !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE )
+#if defined( BINK_VIDEO ) && ( !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE ) )
 	else if ( bIsBIK )
 	{
 		hBIKMaterial = bik->CreateMaterial( pName, pName, "GAME" );
@@ -5686,7 +5686,7 @@ static void GetSpriteInfo( const char *pName, bool bIsAVI, bool bIsBIK, int &nWi
 		avi->DestroyAVIMaterial( hAVIMaterial );
 	}
 
-#if !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE )
+#if defined( BINK_VIDEO ) && ( !defined( _GAMECONSOLE ) || defined( BINK_ENABLED_FOR_CONSOLE ) )
 	if ( hBIKMaterial != BIKMATERIAL_INVALID )
 	{
 		bik->DestroyMaterial( hBIKMaterial );

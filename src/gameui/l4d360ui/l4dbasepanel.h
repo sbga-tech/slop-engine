@@ -13,8 +13,8 @@
 #include "tier1/utllinkedlist.h"
 #include "optionsdialog.h"
 #include "optionssubkeyboard.h"
-#include "avi/ibik.h"
 #include "avi/iquicktime.h"
+#include "terror_bink_movie.h"
 #include "ixboxsystem.h"
 #include "matchmaking/imatchframework.h"
 
@@ -215,18 +215,15 @@ namespace L4D360UI
 		// Background movie playback
 		bool			InitBackgroundMovie( void );
 		void			CalculateMovieParameters( void );
-		bool			RenderBackgroundMovie( float *pflFadeDelta );	// Render and update our BIK movie in the background
+		bool			RenderBackgroundMovie( float *pflFadeDelta );	// Render and update our movie in the background
 		void			ShutdownBackgroundMovie( void );
 
 #if defined ( QUICKTIME_VIDEO )
 		QUICKTIMEMaterial_t	m_VideoHandle;
 		static const QUICKTIMEMaterial_t s_InvalidVideoHandle = QUICKTIMEMATERIAL_INVALID;
 		IQuickTime *m_pVideoPlayer;
-		
-#elif defined ( BINK_VIDEO )
-		BIKMaterial_t	m_VideoHandle;
-		static const BIKMaterial_t s_InvalidVideoHandle = BIKHANDLE_INVALID;
-		IBik *m_pVideoPlayer;
+#else
+		CTerrorBinkMovie m_Movie;
 #endif
 		IMaterial		*m_pMovieMaterial;
 		float			m_flU0, m_flV0, m_flU1, m_flV1;

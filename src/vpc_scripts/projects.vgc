@@ -1397,6 +1397,16 @@ $Project "dx12_shaderconv"
 	"thirdparty/dx12_shaderconv/dx12_shaderconv.vpc" [$WIN64]
 }
 
+$Project "binkdec"
+{
+	"thirdparty/libbinkdec/binkdec.vpc" [$WIN64]
+}
+
+$Project "binkmovie"
+{
+	"binkmovie/binkmovie.vpc" [$WIN64]
+}
+
 $Project "togl"
 {
 	"togl/togl.vpc" [$GL||$OSXALL||($LINUX&&!$DEDICATED)]

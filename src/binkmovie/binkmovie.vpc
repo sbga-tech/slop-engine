@@ -1,0 +1,38 @@
+//-----------------------------------------------------------------------------
+//	BINKMOVIE.VPC
+//
+//	CTerrorBinkMovie: Bink 1 playback on libbinkdec through the stock Bik
+//	shader. A static lib so gameui and the client share one decode path.
+//-----------------------------------------------------------------------------
+
+$Macro SRCDIR		".."
+$Macro OUTLIBNAME	"binkmovie"
+
+$Include "$SRCDIR\vpc_scripts\source_lib_base.vpc"
+
+$Configuration
+{
+	$Compiler
+	{
+		$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+		$ForceIncludes					" "
+		$AdditionalIncludeDirectories	"$BASE;$SRCDIR\thirdparty\libbinkdec\interface"
+		$PreprocessorDefinitions		"$BASE"
+	}
+}
+
+$Project "binkmovie"
+{
+	$Folder "Source Files"
+	{
+		$File "terror_bink_movie.cpp"
+	}
+	$Folder "Header Files"
+	{
+		$File "terror_bink_movie.h"
+	}
+	$Folder "Link Libraries"
+	{
+		$Lib binkdec
+	}
+}

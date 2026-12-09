@@ -211,7 +211,9 @@ CL4DBasePanel::CL4DBasePanel(): BaseClass(0, "CL4DBasePanel"),
 	m_flLastBlurTime = 0;
 
 	// Background movie
+#if defined ( QUICKTIME_VIDEO )
 	m_VideoHandle = s_InvalidVideoHandle;
+#endif
 	m_pMovieMaterial = NULL;
 	m_flU0 = m_flV0 = m_flU1 = m_flV1 = 0.0f;
 	m_bMovieFailed = false;
@@ -907,7 +909,11 @@ bool CL4DBasePanel::ActivateBackgroundEffects()
 	}
 
 	// bring up the video if we haven't before
+#if defined ( QUICKTIME_VIDEO )
 	if ( m_VideoHandle == s_InvalidVideoHandle )
+#else
+	if ( !m_Movie.IsOpen() )
+#endif
 	{
 		if ( !InitBackgroundMovie() )
 		{
@@ -2130,7 +2136,11 @@ void CL4DBasePanel::DrawCopyStats()
 //-----------------------------------------------------------------------------
 bool CL4DBasePanel::IsMenuBackgroundMovieValid( void )
 {
+#if defined ( QUICKTIME_VIDEO )
 	if ( !m_bMovieFailed && m_VideoHandle != s_InvalidVideoHandle )
+#else
+	if ( !m_bMovieFailed && m_Movie.IsOpen() )
+#endif
 	{
 		return true;
 	}
@@ -2141,9 +2151,10 @@ bool CL4DBasePanel::IsMenuBackgroundMovieValid( void )
 //=============================================================================
 void CL4DBasePanel::CalculateMovieParameters( void )
 {
+#if defined ( QUICKTIME_VIDEO )
 	if ( m_VideoHandle == s_InvalidVideoHandle )
 		return;
-	
+
 	m_flU0 = m_flV0 = 0.0f;
 	m_pVideoPlayer->GetTexCoordRange( m_VideoHandle, &m_flU1, &m_flV1 );
 
@@ -2151,6 +2162,18 @@ void CL4DBasePanel::CalculateMovieParameters( void )
 
 	int nWidth, nHeight;
 	m_pVideoPlayer->GetFrameSize( m_VideoHandle, &nWidth, &nHeight );
+#else
+	if ( !m_Movie.IsOpen() )
+		return;
+
+	m_flU0 = m_flV0 = 0.0f;
+	m_Movie.GetTexCoordRange( m_flU1, m_flV1 );
+
+	m_pMovieMaterial = m_Movie.GetMaterial();
+
+	int nWidth = m_Movie.GetWidth();
+	int nHeight = m_Movie.GetHeight();
+#endif
 
 	float flFrameRatio = ( (float) GetWide() / (float) GetTall() );
 	float flVideoRatio = ( (float) nWidth / (float) nHeight );
@@ -2176,12 +2199,6 @@ void CL4DBasePanel::CalculateMovieParameters( void )
 //=============================================================================
 bool CL4DBasePanel::InitBackgroundMovie( void )
 {
-#if defined ( QUICKTIME_VIDEO )
-	m_pVideoPlayer = g_pQuickTime;	
-#elif defined ( BINK_VIDEO )
-	m_pVideoPlayer = g_pBIK;
-#endif
-
 	static bool bDisplayOnce = true;
 	if ( bDisplayOnce )
 	{
@@ -2221,11 +2238,15 @@ bool CL4DBasePanel::InitBackgroundMovie( void )
 		return false;
 
 	// Destroy any previously allocated video
+#if defined ( QUICKTIME_VIDEO )
 	if ( m_VideoHandle != s_InvalidVideoHandle )
 	{
 		m_pVideoPlayer->DestroyMaterial( m_VideoHandle );
 		m_VideoHandle = s_InvalidVideoHandle;
 	}
+#else
+	m_Movie.Close();
+#endif
 
 	const char *pFilename;
 	char movieFilename[MAX_PATH];
@@ -2250,18 +2271,23 @@ bool CL4DBasePanel::InitBackgroundMovie( void )
 		materials->UncacheAllMaterials();
 #endif
 #endif
+#if defined ( QUICKTIME_VIDEO )
 	m_VideoHandle = s_InvalidVideoHandle;
 	if ( m_pVideoPlayer )
-#if defined ( QUICKTIME_VIDEO )
 		m_VideoHandle = m_pVideoPlayer->CreateMaterial( "VideoqtMaterial_Background", pFilename, "GAME",  QUICKTIME_LOOP_MOVIE );	
-#elif defined ( BINK_VIDEO )
-		m_VideoHandle = m_pVideoPlayer->CreateMaterial( "VideoBIKMaterial_Background", pFilename, "GAME", BIK_LOOP | BIK_PRELOAD );
-#endif
 	if ( m_VideoHandle == s_InvalidVideoHandle )
 	{
 		m_bMovieFailed = true;
 		return false;
 	}
+#else
+	// The player keeps the whole file in memory and loops on its decode thread.
+	if ( !m_Movie.Open( pFilename, "GAME" ) )
+	{
+		m_bMovieFailed = true;
+		return false;
+	}
+#endif
 
 	COM_TimestampedLog( "Load Background Movie - End" );
 
@@ -2274,12 +2300,16 @@ bool CL4DBasePanel::InitBackgroundMovie( void )
 //=============================================================================
 void CL4DBasePanel::ShutdownBackgroundMovie( void )
 {
+#if defined ( QUICKTIME_VIDEO )
 	if ( m_VideoHandle != s_InvalidVideoHandle )
 	{
 		// FIXME: Make sure the m_pMaterial is actually destroyed at this point!
 		m_pVideoPlayer->DestroyMaterial( m_VideoHandle );
 		m_VideoHandle = s_InvalidVideoHandle;
 	}
+#else
+	m_Movie.Close();
+#endif
 
 	// allow a retry
 	m_bMovieFailed = false;
@@ -2295,11 +2325,19 @@ bool CL4DBasePanel::RenderBackgroundMovie( float *pflFadeDelta )
 	// callers may have other overlay elements to sync
 	*pflFadeDelta = 1.0f;
 
+#if defined ( QUICKTIME_VIDEO )
 	if ( IsX360() &&  m_VideoHandle == s_InvalidVideoHandle )
 	{
 		// should have already started, cannot be started now
 		return false;
 	}
+#else
+	if ( IsX360() && !m_Movie.IsOpen() )
+	{
+		// should have already started, cannot be started now
+		return false;
+	}
+#endif
 
 	if ( IsPC() )
 	{
@@ -2325,7 +2363,8 @@ bool CL4DBasePanel::RenderBackgroundMovie( float *pflFadeDelta )
 		CalculateMovieParameters();
 	}
 
-	// Update our frame, but only if Bink is ready for us to process another frame.
+#if defined ( QUICKTIME_VIDEO )
+	// Update our frame, but only if QuickTime is ready for us to process another frame.
 	// We aren't really swapping here, but ReadyForSwap is a good way to throttle.
 	// We'd rather throttle this way so that we don't limit the overall frame rate of the system.
 
@@ -2338,6 +2377,15 @@ bool CL4DBasePanel::RenderBackgroundMovie( float *pflFadeDelta )
 			return false;
 		}
 	}
+#else
+	// The player presents at the movie's frame rate and keeps the previous frame otherwise.
+	if ( !m_Movie.IsOpen() )
+	{
+		ShutdownBackgroundMovie();
+		return false;
+	}
+	m_Movie.Update();
+#endif
 
 	// Draw the polys to draw the movie out
 	CMatRenderContextPtr pRenderContext( materials );
@@ -2350,7 +2398,16 @@ bool CL4DBasePanel::RenderBackgroundMovie( float *pflFadeDelta )
 	pRenderContext->PushMatrix();
 	pRenderContext->LoadIdentity();
 
+#if defined ( QUICKTIME_VIDEO )
 	IMaterial *pMaterial = m_pVideoPlayer->GetMaterial( m_VideoHandle );
+#else
+	IMaterial *pMaterial = m_Movie.GetMaterial();
+	if ( !pMaterial )
+	{
+		ShutdownBackgroundMovie();
+		return false;
+	}
+#endif
 	pRenderContext->Bind( pMaterial, NULL );
 
 	CMeshBuilder meshBuilder;
@@ -2427,19 +2484,6 @@ bool CL4DBasePanel::RenderBackgroundMovie( float *pflFadeDelta )
 		}
 
 		*pflFadeDelta = flFadeDelta;
-	}
-
-	if ( ENABLE_BIK_PERF_SPEW )
-	{
-		// timing debug code for bink playback
-		static double flPreviousTime = -1.0;
-		double flTime = Plat_FloatTime();
-		double flDeltaTime = flTime - flPreviousTime;
-		if ( flDeltaTime > 0.0 )
-		{
-			Warning( "%0.2lf sec*60 %0.2lf fps\n", flDeltaTime * 60.0, 1.0 / flDeltaTime );
-		}
-		flPreviousTime = flTime;
 	}
 
 	return true;
