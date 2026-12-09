@@ -156,7 +156,6 @@ BaseClass(parent, panelName)
 
 	m_btn3rdPartyCredits = NULL;
 	m_btnGraphicsDX12 = NULL;
-	iBtnGraphicsDX12YPos = 0;
 
 	CGameUIConVarRef mat_grain_scale_override( "mat_grain_scale_override" );
 	m_flFilmGrainInitialValue = mat_grain_scale_override.GetFloat();
@@ -988,9 +987,8 @@ void Video::OnCommand(const char *command)
 
 		if ( m_btnGraphicsDX12 )
 		{
-			int iXPos, iYPos;
-			m_btnGraphicsDX12->GetPos( iXPos, iYPos );
-			m_btnGraphicsDX12->SetPos( iXPos, iBtnGraphicsDX12YPos );
+			// the expanded list is full; the dialog keeps its retail height and the entry is collapsed-only
+			m_btnGraphicsDX12->SetVisible( false );
 		}
 
 		if ( m_btnUseRecommended )
@@ -1658,8 +1656,8 @@ void Video::ApplySchemeSettings( vgui::IScheme *pScheme )
 
 	if ( m_btnGraphicsDX12 )
 	{
-		int iXPos;
-		m_btnGraphicsDX12->GetPos( iXPos, iBtnGraphicsDX12YPos );
+		int iXPos, iStoredY;
+		m_btnGraphicsDX12->GetPos( iXPos, iStoredY );
 		m_btnGraphicsDX12->SetPos( iXPos, iNextButtonPos );
 
 		iNextButtonPos += iButtonSpacing;
@@ -1726,20 +1724,6 @@ void Video::LoadControlSettings( const char *dialogResourceName, const char *pat
 			above->SetString( "navDown", "BtnGraphicsDX12" );
 		recommended->SetString( "navUp", "BtnGraphicsDX12" );
 		data->AddSubKey( graphics );
-
-		const int nRowTall = 20;
-		const char *const taller[] = { GetName(), "ImgBackground" };
-		for ( int i = 0; i < ARRAYSIZE( taller ); ++i )
-		{
-			if ( KeyValues *control = data->FindKey( taller[i] ) )
-				control->SetInt( "tall", control->GetInt( "tall" ) + nRowTall );
-		}
-		const char *const lower[] = { "BtnUseRecommended", "BtnCancel", "BtnDone", "Btn3rdPartyCredits" };
-		for ( int i = 0; i < ARRAYSIZE( lower ); ++i )
-		{
-			if ( KeyValues *control = data->FindKey( lower[i] ) )
-				control->SetInt( "ypos", control->GetInt( "ypos" ) + nRowTall );
-		}
 	}
 	BaseClass::LoadControlSettings( dialogResourceName, pathID, data, pConditions );
 }

@@ -130,7 +130,6 @@ private:
 	int iBtnUseRecommendedYPos;
 	int iBtnCancelYPos;
 	int iBtnDoneYPos;
-	int iBtnGraphicsDX12YPos;
 
 	bool	m_bDirtyValues;
 	int		m_iAspectRatio;

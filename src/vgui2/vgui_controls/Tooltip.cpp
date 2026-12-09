@@ -89,7 +89,9 @@ void BaseTooltip::SetTooltipFormatToMultiLine()
 //-----------------------------------------------------------------------------
 void BaseTooltip::ShowTooltip(Panel *currentPanel)
 {
-	_makeVisible = true;
+	// L4D2's Tooltip::ShowTooltip only made a tooltip visible while it was enabled; console-style
+	// panels (the whole L4D360UI) turn theirs off, so their tooltip text is footer help only.
+	_makeVisible = _enabled;
 
 	PerformLayout();
 }
