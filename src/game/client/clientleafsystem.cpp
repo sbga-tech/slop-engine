@@ -26,6 +26,15 @@
 #include "clientalphaproperty.h"
 #include "collisionutils.h"
 #include "con_nprint.h"
+#include "istudiorender.h"
+#include "studio.h"
+#include "bitvec.h"
+#include "worldsize.h"
+#include "gamebspfile.h"
+#include "tier1/utlrbtree.h"
+#include "materialsystem/imaterial.h"
+#include "c_breakableprop.h"
+#include "shadowmaps_dx12.h"
 //#include "tier0/miniprofiler.h" 
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -47,6 +56,7 @@ static ConVar r_portalsopenall( "r_portalsopenall", "0", FCVAR_CHEAT, "Open all 
 static ConVar r_shadows_on_renderables_enable( "r_shadows_on_renderables_enable", "0", 0, "Support casting RTT shadows onto other renderables" );
 
 static ConVar cl_leafsystemvis( "cl_leafsystemvis", "0", FCVAR_CHEAT );
+static ConVar r_shadowmap_validate_casters( "r_shadowmap_validate_casters", "0", FCVAR_CHEAT, "Compare shadow caster queries with an exhaustive registration/AABB scan." );
 
 DEFINE_FIXEDSIZE_ALLOCATOR( CClientRenderablesList, 1, CUtlMemoryPool::GROW_SLOW );
 
@@ -155,6 +165,12 @@ public:
 
 	// Find all shadow casters in a set of leaves
 	virtual void EnumerateShadowsInLeaves( int leafCount, WorldListLeafData_t* pLeaves, IClientLeafShadowEnum* pEnum );
+	virtual void EnumerateShadowCasters( const ShadowCasterVolume_t &volume, IShadowCasterSink &sink );
+	virtual void EnumerateShadowCastersExhaustive( const ShadowCasterVolume_t &volume, IShadowCasterSink &sink );
+	virtual uint64 StaticCasterRevision() const { return m_StaticCasterRevision; }
+	virtual void EnumerateDynamicShadowCasters( const ShadowCasterVolume_t &volume, IShadowCasterSink &sink,
+		const CUtlVector<ClientRenderHandle_t> &liveProps );
+	virtual void GetShadowPropCandidates( CUtlVector<ClientRenderHandle_t> &props ) const;
 	virtual void RecomputeRenderableLeaves();
 	virtual void DisableLeafReinsertion( bool bDisable );
 
@@ -193,6 +209,7 @@ private:
 		RENDER_FLAGS_BLOAT_BOUNDS			= 0x10,
 		RENDER_FLAGS_BOUNDS_VALID			= 0x20,
 		RENDER_FLAGS_BOUNDS_ALWAYS_RECOMPUTE = 0x40,
+		RENDER_FLAGS_PROP					= 0x80,	// C_BreakableProp: may cast native shadow depth despite EF_NOSHADOW
 	};
 
 	// All the information associated with a particular handle
@@ -213,12 +230,24 @@ private:
 		Vector				m_vecBloatedAbsMaxs;
 		Vector				m_vecAbsMins;			// NOTE: These members are not threadsafe!!
 		Vector				m_vecAbsMaxs;			// They can be updated from any viewpoint (based on RENDER_FLAGS_BOUNDS_VALID)
+
+		// Runtime shadow maps: query stamps and registration bookkeeping, independent of render frames
+		unsigned short		m_DynamicLeaves;			// leaves in m_DynamicInLeaf (non-static-prop registrations)
+		uint64				m_ShadowCasterTestStamp;
+		uint64				m_ShadowCasterReportStamp;
+		int					m_UnlinkedShadowCasterIndex;
+		Vector				m_ShadowCasterMins, m_ShadowCasterMaxs;
+		int					m_ShadowStaticPropIndex;
+		bool				m_bShadowCasterBoundsValid;
+		bool				m_bUpdatingShadowCasterBounds;
+		bool				m_bShadowCasterBoundsDirty;
 	};
 
 	// The leaf contains an index into a list of renderables
 	struct ClientLeaf_t
 	{
 		unsigned short	m_FirstElement;
+		unsigned short	m_FirstDynamic;
 		unsigned short	m_FirstShadow;
 
 		unsigned short	m_FirstDetailProp;
@@ -281,6 +310,37 @@ private:
 	void RemoveFromTree( ClientRenderHandle_t handle );
 	void InsertIntoTree( ClientRenderHandle_t &handle, const Vector &absMins, const Vector &absMaxs );
 
+	// Runtime shadow maps use their own stamps and registration bookkeeping.
+	static bool IsStaticProp( const RenderableInfo_t &info ) { return info.m_nModelType == RENDERABLE_MODEL_STATIC_PROP; }
+	void UpdateUnlinkedShadowCaster( ClientRenderHandle_t handle );
+	void RemoveUnlinkedShadowCaster( ClientRenderHandle_t handle );
+	void UpdateShadowCasterBounds( ClientRenderHandle_t handle );
+	void RecordShadowCasterBounds( ClientRenderHandle_t handle, const Vector &mins, const Vector &maxs );
+	const char *InitShadowStaticProps();
+	bool IsEligibleShadowCaster( ClientRenderHandle_t handle );
+	void CollectShadowCaster( ClientRenderHandle_t handle, const ShadowCasterVolume_t &volume );
+	bool EnumerateShadowCasterLeaf( int leaf, const ShadowCasterVolume_t &volume );
+	void EnumerateSunCasterLeaves( const ShadowCasterVolume_t &volume );
+	void ValidateShadowCasters( const ShadowCasterVolume_t &volume );
+	void BeginShadowCasterQuery( const ShadowCasterVolume_t &volume );
+	void EmitShadowCasters( IShadowCasterSink &sink );
+	void InvalidateShadowCasterQuery()
+	{
+		if ( ++m_ShadowCasterGeneration == 0 )
+			++m_ShadowCasterGeneration;
+		m_CachedShadowCasterFrame = -1;
+	}
+
+	class CShadowCasterLeafEnumerator : public ISpatialLeafEnumerator
+	{
+	public:
+		CShadowCasterLeafEnumerator( CClientLeafSystem &system, const ShadowCasterVolume_t &volume ) : m_System( system ), m_Volume( volume ) {}
+		virtual bool EnumerateLeaf( int leaf, intp ) { return m_System.EnumerateShadowCasterLeaf( leaf, m_Volume ); }
+	private:
+		CClientLeafSystem &m_System;
+		const ShadowCasterVolume_t &m_Volume;
+	};
+
 	// Adds, removes renderables from view model list
 	void AddToViewModelList( ClientRenderHandle_t handle );
 	void RemoveFromViewModelList( ClientRenderHandle_t handle );
@@ -326,6 +386,16 @@ private:
 	{ 
 		return s_ClientLeafSystem.m_Renderables[renderable].m_LeafList;
 	}
+	static unsigned short& FirstDynamicInLeaf( int leaf )
+	{
+		return s_ClientLeafSystem.m_Leaf[leaf].m_FirstDynamic;
+	}
+
+	static unsigned short& FirstDynamicLeaf( unsigned short renderable )
+	{
+		return s_ClientLeafSystem.m_Renderables[renderable].m_DynamicLeaves;
+	}
+
 
 	static unsigned short& FirstShadowInLeaf( int leaf ) 
 	{ 
@@ -368,6 +438,10 @@ private:
 
 	// Maintains the list of all renderables in a particular leaf
 	CBidirectionalSet< int, ClientRenderHandle_t, unsigned short, unsigned int >	m_RenderablesInLeaf;
+	// Non-static-prop registrations per leaf: the warm sun query visits only these
+	CBidirectionalSet< int, ClientRenderHandle_t, unsigned short, unsigned int >	m_DynamicInLeaf;
+	uint64 m_StaticCasterRevision = 1;	// bumps whenever an engine static-prop registration could have changed
+
 
 	// Maintains a list of all shadows in a particular leaf 
 	CBidirectionalSet< int, ClientLeafShadowHandle_t, unsigned short, unsigned int >	m_ShadowsInLeaf;
@@ -377,6 +451,26 @@ private:
 
 	// Dirty list of renderables
 	CUtlVector< ClientRenderHandle_t >	m_DirtyRenderables;
+
+	// Runtime shadow-map caster queries (main thread). Capacity is retained between lights; query results never use
+	// render-list limits.
+	CUtlVector< ClientRenderHandle_t >	m_UnlinkedShadowCasters;
+	CUtlVector< ClientRenderHandle_t >	m_ShadowCasters[2];	// entities, then contiguous engine static props
+	CUtlVector< IMaterial * >			m_ShadowCasterMaterials;
+	// Validated sprp receiver identities, keyed by the engine's public collideables.
+	CUtlRBTree< ICollideable *, int >	m_ShadowStaticProps;
+	uint64								m_ShadowCasterQueryStamp;
+	// Retain every first-visited registration, including ineligible casters. Reuse only spatial traversal:
+	// eligibility, live bounds and sink content are evaluated again, since materials/opacity need not relink a handle.
+	CUtlVector< ClientRenderHandle_t >	m_ShadowCasterCandidates;
+	// Map-wide sun probes always have the same BSP traversal order. Index occupancy by that order, not leaf number
+	// (which would reorder draws).
+	CUtlVector< int >					m_SunLeaves, m_SunLeafRanks;
+	CLargeVarBitVec						m_OccupiedSunRanks;
+	uint64								m_ShadowCasterGeneration, m_CachedShadowCasterGeneration;
+	int									m_CachedShadowCasterFrame;
+	ShadowCasterVolume_t				m_CachedShadowCasterVolume;
+	bool								m_bRecordShadowCasterCandidates;
 
 	// List of renderables in view model render groups
 	CUtlVector< ClientRenderHandle_t >	m_ViewModels;
@@ -536,11 +630,14 @@ void CalcRenderableWorldSpaceAABB_Fast( IClientRenderable *pRenderable, Vector &
 //-----------------------------------------------------------------------------
 // constructor, destructor
 //-----------------------------------------------------------------------------
-CClientLeafSystem::CClientLeafSystem() : m_DrawStaticProps(true), m_DrawSmallObjects(true), 
+CClientLeafSystem::CClientLeafSystem() : m_ShadowStaticProps( DefLessFunc( ICollideable * ) ), m_ShadowCasterQueryStamp( 0 ),
+	m_ShadowCasterGeneration( 0 ), m_CachedShadowCasterGeneration( 0 ), m_CachedShadowCasterFrame( -1 ),
+	m_bRecordShadowCasterCandidates( false ), m_DrawStaticProps(true), m_DrawSmallObjects(true), 
 	m_AlphaPropertyPool( sizeof( CClientAlphaProperty ), 1024, CUtlMemoryPool::GROW_SLOW, "CClientAlphaProperty" ) 
 {
 	// Set up the bi-directional lists...
 	m_RenderablesInLeaf.Init( FirstRenderableInLeaf, FirstLeafInRenderable );
+	m_DynamicInLeaf.Init( FirstDynamicInLeaf, FirstDynamicLeaf );
 	m_ShadowsInLeaf.Init( FirstShadowInLeaf, FirstLeafInShadow ); 
 	m_ShadowsOnRenderable.Init( FirstShadowOnRenderable, FirstRenderableInShadow );
 	m_nAlternateSortCount = 0;
@@ -549,6 +646,107 @@ CClientLeafSystem::CClientLeafSystem() : m_DrawStaticProps(true), m_DrawSmallObj
 
 CClientLeafSystem::~CClientLeafSystem()
 {
+}
+
+//-----------------------------------------------------------------------------
+// sprp arrays are count-prefixed. Check before advancing or multiplying, rather than trusting the engine's
+// deserializer to validate authored caster metadata.
+//-----------------------------------------------------------------------------
+static bool ReadShadowStaticPropArray( const uint8 *bytes, int size, int &offset, int stride,
+	int &count, const uint8 *&records )
+{
+	if ( offset > size || size - offset < (int)sizeof( int ) )
+		return false;
+	memcpy( &count, bytes + offset, sizeof( count ) );
+	offset += sizeof( count );
+	if ( count < 0 || count > ( size - offset ) / stride )
+		return false;
+	records = bytes + offset;
+	offset += count * stride;
+	return true;
+}
+
+// Every older sprp record is a prefix of StaticPropLump_t; the fields it lacks take the values
+// CStaticPropMgr::UnserializeModels gives them, so the record matches the engine's own prop.
+static void ReadShadowStaticPropRecord( int version, const uint8 *bytes, int stride, StaticPropLump_t &prop )
+{
+	memcpy( &prop, bytes, stride );
+	if ( version < 5 )
+		prop.m_flForcedFadeScale = 1.0f;
+	if ( version < 8 )
+		prop.m_nMinCPULevel = prop.m_nMaxCPULevel = prop.m_nMinGPULevel = prop.m_nMaxGPULevel = 0;
+	if ( version < 7 )
+		prop.m_DiffuseModulation.r = prop.m_DiffuseModulation.g = prop.m_DiffuseModulation.b = prop.m_DiffuseModulation.a = 255;
+	if ( version < 9 )
+		prop.m_bDisableX360 = false;
+	if ( version < 10 )
+		prop.m_FlagsEx = 0;
+	if ( version < 11 )
+		prop.m_flScale = 1.0f;
+}
+
+const char *CClientLeafSystem::InitShadowStaticProps()
+{
+	if ( !staticpropmgr )
+		return SHADOWMAP_ERR_INVALID_METADATA ": static-prop manager unavailable for receiver registration";
+
+	CUtlVector< ICollideable * > props;
+	staticpropmgr->GetAllStaticProps( &props );
+	const int size = engine->GameLumpSize( GAMELUMP_STATIC_PROPS );
+	if ( size == 0 && props.Count() == 0 )
+		return NULL;
+	if ( size <= 0 )
+		return SHADOWMAP_ERR_INVALID_METADATA ": missing sprp receiver data";
+
+	// The engine reads every version as a prefix of StaticPropLump_t; Left 4 Dead 2's v8/v9 records have the same layout.
+	const int version = engine->GameLumpVersion( GAMELUMP_STATIC_PROPS );
+	int stride;
+	switch ( version )
+	{
+	case 4: stride = sizeof( StaticPropLumpV4_t ); break;
+	case 5: stride = sizeof( StaticPropLumpV5_t ); break;
+	case 6: stride = sizeof( StaticPropLumpV6_t ); break;
+	case 7: stride = sizeof( StaticPropLumpV7_t ); break;
+	case 8: stride = sizeof( StaticPropLumpV8_t ); break;
+	case 9: stride = sizeof( StaticPropLumpV9_t ); break;
+	case 10: stride = sizeof( StaticPropLumpV10_t ); break;
+	case 11: stride = sizeof( StaticPropLump_t ); break;
+	default:
+		return SHADOWMAP_ERR_INVALID_METADATA ": unsupported sprp version for receiver registration (supported: 4-11)";
+	}
+
+	CUtlMemory< uint8 > bytes;
+	bytes.EnsureCapacity( size );
+	if ( !engine->LoadGameLump( GAMELUMP_STATIC_PROPS, bytes.Base(), size ) )
+		return SHADOWMAP_ERR_INVALID_METADATA ": cannot load engine-resolved sprp receiver data";
+
+	int offset = 0, dictCount, leafCount, propCount;
+	const uint8 *records;
+	if ( !ReadShadowStaticPropArray( bytes.Base(), size, offset, sizeof( StaticPropDictLump_t ), dictCount, records ) ||
+		!ReadShadowStaticPropArray( bytes.Base(), size, offset, sizeof( StaticPropLeafLump_t ), leafCount, records ) ||
+		!ReadShadowStaticPropArray( bytes.Base(), size, offset, stride, propCount, records ) || offset != size )
+		return SHADOWMAP_ERR_INVALID_METADATA ": malformed sprp arrays for receiver registration";
+	if ( propCount != props.Count() )
+		return SHADOWMAP_ERR_INVALID_METADATA ": sprp receiver and public static-prop counts differ";
+
+	m_ShadowStaticProps.EnsureCapacity( propCount );
+	for ( int i = 0; i < propCount; ++i )
+	{
+		StaticPropLump_t prop;
+		ReadShadowStaticPropRecord( version, records + i * stride, stride, prop );
+		if ( prop.m_PropType >= dictCount || prop.m_FirstLeaf > leafCount ||
+			prop.m_LeafCount > leafCount - prop.m_FirstLeaf )
+			return SHADOWMAP_ERR_INVALID_METADATA ": malformed sprp record for receiver registration";
+
+		// Engine GetAllStaticProps enumerates the same disk-indexed vector as GetStaticPropByIndex. Compare the public
+		// interfaces, never addresses inferred from private object strides, model names or positions.
+		ICollideable *pProp = staticpropmgr->GetStaticPropByIndex( i );
+		if ( !pProp || pProp != props[i] || m_ShadowStaticProps.Find( pProp ) != m_ShadowStaticProps.InvalidIndex() )
+			return SHADOWMAP_ERR_INVALID_METADATA ": public static-prop receiver identity mismatch";
+		m_ShadowStaticProps.Insert( pProp );
+		ShadowMapsDX12_RegisterStaticPropReceiver( i, pProp, prop );
+	}
+	return NULL;
 }
 
 //-----------------------------------------------------------------------------
@@ -577,11 +775,26 @@ void CClientLeafSystem::LevelInitPreEntity()
 {
 	MEM_ALLOC_CREDIT();
 
+	m_ShadowStaticProps.Purge();
+	if ( ShadowMapsDX12_MapState().featureMap )
+	{
+		const char *error = InitShadowStaticProps();
+		if ( error )
+		{
+			m_ShadowStaticProps.Purge();
+			ShadowMapsDX12_RejectMap( error );
+		}
+	}
+
 	m_Renderables.EnsureCapacity( 1024 );
 	m_RenderablesInLeaf.EnsureCapacity( 1024 );
 	m_ShadowsInLeaf.EnsureCapacity( 256 );
 	m_ShadowsOnRenderable.EnsureCapacity( 256 );
 	m_DirtyRenderables.EnsureCapacity( 256 );
+	m_UnlinkedShadowCasters.EnsureCapacity( 1024 );
+	m_ShadowCasters[0].EnsureCapacity( 1024 );
+	m_ShadowCasters[1].EnsureCapacity( 1024 );
+	m_ShadowCasterCandidates.EnsureCapacity( 1024 );
 
 	// Add all the leaves we'll need
 	int leafCount = engine->LevelLeafCount();
@@ -589,6 +802,7 @@ void CClientLeafSystem::LevelInitPreEntity()
 
 	ClientLeaf_t newLeaf;
 	newLeaf.m_FirstElement = m_RenderablesInLeaf.InvalidIndex();
+	newLeaf.m_FirstDynamic = m_DynamicInLeaf.InvalidIndex();
 	newLeaf.m_FirstShadow = m_ShadowsInLeaf.InvalidIndex();
 	memset( newLeaf.m_pSubSystemData, 0, sizeof( newLeaf.m_pSubSystemData ) );
 	newLeaf.m_FirstDetailProp = 0;
@@ -610,6 +824,8 @@ void CClientLeafSystem::LevelShutdownPostEntity()
 	m_ViewModels.Purge();
 	m_Renderables.Purge();
 	m_RenderablesInLeaf.Purge();
+	m_DynamicInLeaf.Purge();
+	++m_StaticCasterRevision;
 	m_Shadows.Purge();
 
 	// delete subsystem data
@@ -628,6 +844,18 @@ void CClientLeafSystem::LevelShutdownPostEntity()
 	m_ShadowsInLeaf.Purge();
 	m_ShadowsOnRenderable.Purge();
 	m_DirtyRenderables.Purge();
+	m_UnlinkedShadowCasters.Purge();
+	m_ShadowCasters[0].Purge();
+	m_ShadowCasters[1].Purge();
+	m_ShadowCasterMaterials.Purge();
+	m_ShadowStaticProps.Purge();
+	m_ShadowCasterQueryStamp = 0;
+	m_ShadowCasterCandidates.Purge();
+	m_SunLeaves.Purge();
+	m_SunLeafRanks.Purge();
+	m_OccupiedSunRanks.Resize( 0 );
+	InvalidateShadowCasterQuery();
+	m_bRecordShadowCasterCandidates = false;
 }
 
 
@@ -717,20 +945,24 @@ void CClientLeafSystem::RecomputeRenderableLeaves()
 			// See note below
 			info.m_Flags &= ~RENDER_FLAGS_HASCHANGED;
 
-			if ( info.m_Flags & RENDER_FLAGS_RENDER_WITH_VIEWMODELS )
-				continue;
-
-			CalcRenderableWorldSpaceAABB_Bloated( info, absMins, absMaxs );
-			if ( absMins != info.m_vecBloatedAbsMins || absMaxs != info.m_vecBloatedAbsMaxs )
+			if ( ( info.m_Flags & RENDER_FLAGS_RENDER_WITH_VIEWMODELS ) == 0 )
 			{
-				// Update position in leaf system
-				RemoveFromTree( handle );
-				InsertIntoTree( m_DirtyRenderables[i], absMins, absMaxs );
-				if ( bDebugLeafSystem )
+				CalcRenderableWorldSpaceAABB_Bloated( info, absMins, absMaxs );
+				if ( absMins != info.m_vecBloatedAbsMins || absMaxs != info.m_vecBloatedAbsMaxs )
 				{
-					debugoverlay->AddBoxOverlay( vec3_origin, absMins, absMaxs, QAngle( 0, 0, 0 ), 0, 255, 0, 0, 0 );
+					// Update position in leaf system
+					RemoveFromTree( handle );
+					InsertIntoTree( m_DirtyRenderables[i], absMins, absMaxs );
+					if ( bDebugLeafSystem )
+					{
+						debugoverlay->AddBoxOverlay( vec3_origin, absMins, absMaxs, QAngle( 0, 0, 0 ), 0, 255, 0, 0, 0 );
+					}
 				}
 			}
+			UpdateUnlinkedShadowCaster( handle );
+			// Entity setters notify before committing their transform. Sample bounds
+			// only at this flush or in the shadow query, never from the notification.
+			UpdateShadowCasterBounds( handle );
 		}
 
 		s_bIsInRecomputeRenderableLeaves = false;
@@ -762,6 +994,8 @@ void CClientLeafSystem::CreateRenderableHandle( IClientRenderable* pRenderable, 
 {
 	Assert( pRenderable );
 	Assert( pRenderable->RenderHandle() == INVALID_CLIENT_RENDER_HANDLE );
+	InvalidateShadowCasterQuery();
+	ShadowMapsDX12_InvalidateCasterRegistration( pRenderable );
 
 	ClientRenderHandle_t handle = m_Renderables.AddToTail();
 	RenderableInfo_t &info = m_Renderables[handle];
@@ -793,6 +1027,11 @@ void CClientLeafSystem::CreateRenderableHandle( IClientRenderable* pRenderable, 
 	info.m_FirstShadow = m_ShadowsOnRenderable.InvalidIndex();
 	info.m_LeafList = m_RenderablesInLeaf.InvalidIndex();
 	info.m_Flags = 0;
+	// The C++ prop identity is stable for this registration. Model type and visibility remain live, since networked
+	// props can change both.
+	C_BaseEntity *pEntity = pRenderable->GetIClientUnknown()->GetBaseEntity();
+	if ( pEntity && dynamic_cast< C_BreakableProp * >( pEntity ) )
+		info.m_Flags |= RENDER_FLAGS_PROP;
 	info.m_nRenderFrame = -1;
 	info.m_EnumCount = 0;
 	info.m_nSplitscreenEnabled = nSplitscreenEnabled & 0x3;
@@ -802,9 +1041,31 @@ void CClientLeafSystem::CreateRenderableHandle( IClientRenderable* pRenderable, 
 	info.m_vecBloatedAbsMaxs.Init( -FLT_MAX, -FLT_MAX, -FLT_MAX );
 	info.m_vecAbsMins.Init();
 	info.m_vecAbsMaxs.Init();
+	info.m_DynamicLeaves = m_DynamicInLeaf.InvalidIndex();
+	info.m_ShadowCasterTestStamp = 0;
+	info.m_ShadowCasterReportStamp = 0;
+	info.m_UnlinkedShadowCasterIndex = -1;
+	info.m_ShadowStaticPropIndex = -1;
+	info.m_bShadowCasterBoundsValid = false;
+	info.m_bUpdatingShadowCasterBounds = false;
+	info.m_bShadowCasterBoundsDirty = true;
+	if ( nModelType == RENDERABLE_MODEL_STATIC_PROP )
+		++m_StaticCasterRevision;
 
 	pRenderable->RenderHandle() = handle;
 	RenderWithViewModels( handle, bRenderWithViewModels );
+
+	// Reserve at registration time, not once per light.
+	int nRenderableCount = m_Renderables.Count();
+	if ( nRenderableCount > m_ShadowCasters[0].NumAllocated() )
+	{
+		int nCapacity = MAX( nRenderableCount, MAX( 1024, m_ShadowCasters[0].NumAllocated() * 2 ) );
+		m_UnlinkedShadowCasters.EnsureCapacity( nCapacity );
+		m_ShadowCasters[0].EnsureCapacity( nCapacity );
+		m_ShadowCasters[1].EnsureCapacity( nCapacity );
+		m_ShadowCasterCandidates.EnsureCapacity( nCapacity );
+	}
+	UpdateUnlinkedShadowCaster( handle );
 }
 
 
@@ -817,6 +1078,13 @@ void CClientLeafSystem::SetTranslucencyType( ClientRenderHandle_t handle, Render
 		return;
 
 	RenderableInfo_t &info = m_Renderables[handle];
+	if ( info.m_nTranslucencyType != nType )
+	{
+		InvalidateShadowCasterQuery();
+		if ( IsStaticProp( info ) )
+			++m_StaticCasterRevision;
+		ShadowMapsDX12_InvalidateCasterRegistration( info.m_pRenderable );
+	}
 	info.m_nTranslucencyType = nType;
 }
 
@@ -998,6 +1266,11 @@ void CClientLeafSystem::RemoveRenderable( ClientRenderHandle_t handle )
 	// This can happen upon level shutdown
 	if (!m_Renderables.IsValidIndex(handle))
 		return;
+	InvalidateShadowCasterQuery();
+	ShadowMapsDX12_InvalidateCasterRegistration( m_Renderables[handle].m_pRenderable );
+
+	// Invalidate both the last observed bounds and the current bounds before unlinking.
+	UpdateShadowCasterBounds( handle );
 
 	// Reset the render handle in the entity.
 	IClientRenderable *pRenderable = m_Renderables[handle].m_pRenderable;
@@ -1028,6 +1301,7 @@ void CClientLeafSystem::RemoveRenderable( ClientRenderHandle_t handle )
 	}
 
 	RemoveFromTree( handle );
+	RemoveUnlinkedShadowCaster( handle );
 	m_Renderables.Remove( handle );
 }
 
@@ -1386,6 +1660,14 @@ void CClientLeafSystem::AddRenderableToLeaf( int leaf, ClientRenderHandle_t rend
 	m_RenderablesInLeaf.ValidateAddElementToBucket( leaf, renderable );
 #endif
 	m_RenderablesInLeaf.AddElementToBucket( leaf, renderable );
+	InvalidateShadowCasterQuery();
+	if ( IsStaticProp( m_Renderables[renderable] ) )
+		++m_StaticCasterRevision;
+	else
+		m_DynamicInLeaf.AddElementToBucket( leaf, renderable );
+	if ( m_SunLeafRanks.Count() && m_SunLeafRanks[leaf] >= 0 )
+		m_OccupiedSunRanks.Set( m_SunLeafRanks[leaf] );
+	RemoveUnlinkedShadowCaster( renderable );
 
 	bool bShadowsOnRenderables = r_shadows_on_renderables_enable.GetBool();
 
@@ -1450,6 +1732,7 @@ void CClientLeafSystem::AddRenderableToLeaves( ClientRenderHandle_t handle, int 
 	}
 
 	m_Renderables[handle].m_Area = engine->GetLeavesArea( pLeaves, nLeafCount );
+	UpdateUnlinkedShadowCaster( handle );
 }
 
 void CClientLeafSystem::AddRenderableToLeaves( ClientRenderHandle_t handle, int nLeafCount, unsigned short *pLeaves )
@@ -1535,6 +1818,10 @@ void CClientLeafSystem::InsertIntoTree( ClientRenderHandle_t &handle, const Vect
 	}
 
 	AddRenderableToLeaves( handle, leafCount, leafList, bReceiveShadows );
+	UpdateUnlinkedShadowCaster( handle );
+	// Entity setters notify before committing their transform. Sample bounds
+	// only at this flush or in the shadow query, never from the notification.
+	UpdateShadowCasterBounds( handle );
 }
 
 //-----------------------------------------------------------------------------
@@ -1542,7 +1829,12 @@ void CClientLeafSystem::InsertIntoTree( ClientRenderHandle_t &handle, const Vect
 //-----------------------------------------------------------------------------
 void CClientLeafSystem::RemoveFromTree( ClientRenderHandle_t handle )
 {
+	InvalidateShadowCasterQuery();
+	if ( IsStaticProp( m_Renderables[handle] ) )
+		++m_StaticCasterRevision;
+	m_DynamicInLeaf.RemoveElement( handle );
 	m_RenderablesInLeaf.RemoveElement( handle );
+	UpdateUnlinkedShadowCaster( handle );
 
 	// Remove all shadows cast onto the object
 	m_ShadowsOnRenderable.RemoveBucket( handle );
@@ -1583,6 +1875,9 @@ void CClientLeafSystem::RenderableChanged( ClientRenderHandle_t handle )
 
 	RenderableInfo_t &info = m_Renderables[handle]; 
 	LOCAL_THREAD_LOCK();
+	InvalidateShadowCasterQuery();
+	if ( IsStaticProp( info ) )
+		++m_StaticCasterRevision;
 	info.m_Flags &= ~RENDER_FLAGS_BOUNDS_VALID;
 	if ( ( info.m_Flags & RENDER_FLAGS_HASCHANGED ) == 0 )
 	{
@@ -1609,6 +1904,496 @@ void CClientLeafSystem::RenderableChanged( ClientRenderHandle_t handle )
 		Assert( m_DirtyRenderables.Find( handle ) != m_DirtyRenderables.InvalidIndex() );
 	}
 //#endif
+	UpdateUnlinkedShadowCaster( handle );
+	// Sampling here can clear a parent's dirty absolute transform before its
+	// setter commits the local value. Preserve pose-only changes for the flush.
+	info.m_bShadowCasterBoundsDirty = true;
+}
+
+//-----------------------------------------------------------------------------
+// Runtime shadow-map caster bookkeeping and spatial enumeration, independent of the camera render lists.
+//-----------------------------------------------------------------------------
+void CClientLeafSystem::RemoveUnlinkedShadowCaster( ClientRenderHandle_t handle )
+{
+	RenderableInfo_t &info = m_Renderables[handle];
+	int index = info.m_UnlinkedShadowCasterIndex;
+	if ( index < 0 )
+		return;
+
+	ClientRenderHandle_t tail = m_UnlinkedShadowCasters.Tail();
+	m_UnlinkedShadowCasters.FastRemove( index );
+	if ( index < m_UnlinkedShadowCasters.Count() )
+	{
+		m_Renderables[tail].m_UnlinkedShadowCasterIndex = index;
+	}
+	info.m_UnlinkedShadowCasterIndex = -1;
+	InvalidateShadowCasterQuery();
+}
+
+void CClientLeafSystem::UpdateUnlinkedShadowCaster( ClientRenderHandle_t handle )
+{
+	RenderableInfo_t &info = m_Renderables[handle];
+	if ( info.m_LeafList != m_RenderablesInLeaf.InvalidIndex() )
+	{
+		RemoveUnlinkedShadowCaster( handle );
+	}
+	else if ( info.m_UnlinkedShadowCasterIndex < 0 )
+	{
+		info.m_UnlinkedShadowCasterIndex = m_UnlinkedShadowCasters.AddToTail( handle );
+		InvalidateShadowCasterQuery();
+	}
+}
+
+void CClientLeafSystem::UpdateShadowCasterBounds( ClientRenderHandle_t handle )
+{
+	if ( !ShadowMapsDX12_Active() )
+		return;
+	if ( !m_Renderables[handle].m_bShadowCasterBoundsDirty && m_Renderables[handle].m_bShadowCasterBoundsValid )
+		return;
+	if ( !IsEligibleShadowCaster( handle ) )
+		return;
+
+	// Following actors can set up their parent's bones while obtaining world bounds.
+	// A nested RenderableChanged still marks the registration dirty, but must not recurse.
+	if ( m_Renderables[handle].m_bUpdatingShadowCasterBounds )
+		return;
+
+	IClientRenderable *pRenderable = m_Renderables[handle].m_pRenderable;
+	m_Renderables[handle].m_bUpdatingShadowCasterBounds = true;
+	// A nested notification must survive this sample for a later refresh.
+	m_Renderables[handle].m_bShadowCasterBoundsDirty = false;
+	Vector newMins, newMaxs;
+	CalcRenderableWorldSpaceAABB( pRenderable, newMins, newMaxs );
+
+	// World-bound callbacks may allocate registrations. Do not retain a linked-list
+	// element reference across them (its backing storage can move).
+	if ( !m_Renderables.IsValidIndex( handle ) || m_Renderables[handle].m_pRenderable != pRenderable )
+		return;
+	m_Renderables[handle].m_bUpdatingShadowCasterBounds = false;
+	RecordShadowCasterBounds( handle, newMins, newMaxs );
+}
+
+void CClientLeafSystem::RecordShadowCasterBounds( ClientRenderHandle_t handle, const Vector &mins, const Vector &maxs )
+{
+	if ( !ShadowMapsDX12_Active() )
+		return;
+	InvalidateShadowCasterQuery();
+
+	RenderableInfo_t &info = m_Renderables[handle];
+	Vector oldMins = info.m_bShadowCasterBoundsValid ? info.m_ShadowCasterMins : mins;
+	Vector oldMaxs = info.m_bShadowCasterBoundsValid ? info.m_ShadowCasterMaxs : maxs;
+	info.m_ShadowCasterMins = mins;
+	info.m_ShadowCasterMaxs = maxs;
+	info.m_bShadowCasterBoundsValid = true;
+	// Deliberately notify even for identical bounds: animation/alpha changes can
+	// alter a silhouette without altering the root's bounding box.
+	ShadowMapsDX12_OnCasterMoved( info.m_pRenderable, oldMins, oldMaxs, mins, maxs );
+}
+
+bool CClientLeafSystem::IsEligibleShadowCaster( ClientRenderHandle_t handle )
+{
+	if ( handle == DETAIL_PROP_RENDER_HANDLE || !m_Renderables.IsValidIndex( handle ) )
+		return false;
+
+	const RenderableInfo_t &info = m_Renderables[handle];
+	IClientRenderable *pRenderable = info.m_pRenderable;
+	const int flags = info.m_Flags;
+	if ( !pRenderable || pRenderable->RenderHandle() == DETAIL_PROP_RENDER_HANDLE || ( flags & RENDER_FLAGS_RENDER_WITH_VIEWMODELS ) )
+		return false;
+
+	IClientUnknown *pUnknown = pRenderable->GetIClientUnknown();
+	C_BaseEntity *pEntity = pUnknown ? pUnknown->GetBaseEntity() : NULL;
+	if ( pEntity && pEntity->IsEffectActive( EF_NODRAW ) )
+		return false;
+	if ( ( flags & RENDER_FLAGS_PROP ) && ( flags & RENDER_FLAGS_DISABLE_RENDERING ) )
+		return false;
+
+	const bool bStaticProp = IsStaticProp( info );
+	const model_t *pModel = pRenderable->GetModel();
+	const int modelType = pModel ? modelinfo->GetModelType( pModel ) : mod_bad;
+	// Ignore authored EF_NOSHADOW only for native depth and only for studio
+	// props. Brush models and non-prop entities retain authored eligibility.
+	if ( pEntity && pEntity->IsEffectActive( EF_NOSHADOW ) &&
+		( !( flags & RENDER_FLAGS_PROP ) || modelType != mod_studio || !ShadowMapsDX12_Active() ) )
+		return false;
+
+	if ( bStaticProp && ShadowMapsDX12_MapState().featureMap )
+	{
+		ICollideable *pCollideable = pUnknown ? pUnknown->GetCollideable() : NULL;
+		// All static props can cast regardless of STATIC_PROP_NO_SHADOW.
+		// Keep validating the live identity against the admitted receiver table.
+		int index = info.m_ShadowStaticPropIndex;
+		if ( !m_ShadowStaticProps.IsValidIndex( index ) || m_ShadowStaticProps.Element( index ) != pCollideable )
+		{
+			index = m_ShadowStaticProps.Find( pCollideable );
+			m_Renderables[handle].m_ShadowStaticPropIndex = index;
+		}
+		if ( index == m_ShadowStaticProps.InvalidIndex() )
+		{
+			ShadowMapsDX12_RejectMap( SHADOWMAP_ERR_INVALID_METADATA ": static-prop caster identity is not in the admitted sprp table" );
+			return false;
+		}
+	}
+
+	if ( info.m_nTranslucencyType == RENDERABLE_IS_TWO_PASS )
+		return true;
+
+	// Do not use the ordinary render list or alpha fades here: distance-faded engine static props can be in the
+	// translucent list while their materials are opaque.
+	bool bTranslucent = pModel && modelinfo->IsTranslucent( pModel );
+	if ( !bStaticProp )
+		bTranslucent = bTranslucent || info.m_nTranslucencyType != RENDERABLE_IS_OPAQUE;
+	if ( !bTranslucent )
+		return true;
+
+	// Most eligible registrations are opaque. Only resolve the additional
+	// two-pass exceptions if the ordinary opaque test didn't admit this one.
+	if ( ( modelType == mod_studio || modelType == mod_brush ) && modelinfo->IsTranslucentTwoPass( pModel ) )
+		return true;
+
+	// Actual cutout materials have a depth path even if the registration is marked translucent. In particular,
+	// ShadowCastType()==SHADOWS_NONE does not disqualify brush models; their ordinary brush depth draw does not use
+	// projected shadows.
+	if ( !pModel )
+		return false;
+	int nMaterials = modelinfo->GetModelMaterialCount( pModel );
+	if ( nMaterials )
+	{
+		m_ShadowCasterMaterials.SetCount( nMaterials );
+		modelinfo->GetModelMaterials( pModel, nMaterials, m_ShadowCasterMaterials.Base() );
+	}
+	else if ( modelType == mod_studio && ( bStaticProp || ( flags & RENDER_FLAGS_PROP ) ) && ShadowMapsDX12_Active() )
+	{
+		// The model-info count can be zero for a studio model whose
+		// materials are all translucent, including alpha-tested fences.
+		studiohdr_t *pStudio = modelinfo->GetStudiomodel( pModel );
+		if ( pStudio && pStudio->numtextures > 0 )
+		{
+			m_ShadowCasterMaterials.SetCount( pStudio->numtextures );
+			nMaterials = g_pStudioRender->GetMaterialListFromBodyAndSkin( modelinfo->GetCacheHandle( pModel ),
+				pRenderable->GetSkin(), pRenderable->GetBody(), m_ShadowCasterMaterials.Count(), m_ShadowCasterMaterials.Base() );
+		}
+	}
+	for ( int i = 0; i < nMaterials; ++i )
+	{
+		IMaterial *pMaterial = m_ShadowCasterMaterials[i];
+		if ( pMaterial && !pMaterial->GetMaterialVarFlag( MATERIAL_VAR_NO_DRAW ) && pMaterial->IsAlphaTested() )
+			return true;
+	}
+	return false;
+}
+
+static bool ShadowCasterIntersectsVolume( const Vector &mins, const Vector &maxs, const ShadowCasterVolume_t &volume )
+{
+	for ( int axis = 0; axis < 3; ++axis )
+	{
+		if ( maxs[axis] < volume.m_vecMins[axis] || mins[axis] > volume.m_vecMaxs[axis] )
+			return false;
+	}
+	for ( int i = 0; i < volume.m_nPlaneCount; ++i )
+	{
+		const VPlane &plane = volume.m_Planes[i];
+		Vector positiveVertex;
+		for ( int axis = 0; axis < 3; ++axis )
+		{
+			positiveVertex[axis] = plane.m_Normal[axis] >= 0.0f ? maxs[axis] : mins[axis];
+		}
+		// Inward normals: only a box whose furthest vertex is behind the plane
+		// is fully outside. Touching boxes and plane-straddling boxes participate.
+		if ( plane.DistTo( positiveVertex ) < 0.0f )
+			return false;
+	}
+	return true;
+}
+
+void CClientLeafSystem::CollectShadowCaster( ClientRenderHandle_t handle, const ShadowCasterVolume_t &volume )
+{
+	if ( handle == DETAIL_PROP_RENDER_HANDLE || !m_Renderables.IsValidIndex( handle ) )
+		return;
+	if ( m_Renderables[handle].m_ShadowCasterTestStamp == m_ShadowCasterQueryStamp )
+		return;
+	m_Renderables[handle].m_ShadowCasterTestStamp = m_ShadowCasterQueryStamp;
+	if ( m_bRecordShadowCasterCandidates )
+		m_ShadowCasterCandidates.AddToTail( handle );
+	if ( !IsEligibleShadowCaster( handle ) )
+		return;
+
+	IClientRenderable *pRenderable = m_Renderables[handle].m_pRenderable;
+	Vector mins, maxs;
+	// Consume this notification once, even if the silhouette changes without
+	// changing bounds. Nested notifications remain pending for the next query.
+	bool boundsDirty = m_Renderables[handle].m_bShadowCasterBoundsDirty;
+	m_Renderables[handle].m_bShadowCasterBoundsDirty = false;
+	// Never use cached registration bounds or the bloated insertion bounds for
+	// this test. Parented actors need their current world bounds.
+	CalcRenderableWorldSpaceAABB( pRenderable, mins, maxs );
+	if ( !m_Renderables.IsValidIndex( handle ) || m_Renderables[handle].m_pRenderable != pRenderable )
+		return;
+	if ( boundsDirty || !m_Renderables[handle].m_bShadowCasterBoundsValid ||
+		m_Renderables[handle].m_ShadowCasterMins != mins || m_Renderables[handle].m_ShadowCasterMaxs != maxs )
+	{
+		// Include transforms committed after RenderableChanged, even when this query
+		// precedes the ordinary flush. This also invalidates the light the caster left.
+		RecordShadowCasterBounds( handle, mins, maxs );
+	}
+	if ( !ShadowCasterIntersectsVolume( mins, maxs, volume ) )
+		return;
+
+	m_Renderables[handle].m_ShadowCasterReportStamp = m_ShadowCasterQueryStamp;
+	int group = IsStaticProp( m_Renderables[handle] ) ? 1 : 0;
+	m_ShadowCasters[group].AddToTail( handle );
+}
+
+void CClientLeafSystem::EnumerateSunCasterLeaves( const ShadowCasterVolume_t &volume )
+{
+	if ( !m_SunLeafRanks.Count() )
+	{
+		class CLeafOrder : public ISpatialLeafEnumerator
+		{
+		public:
+			CLeafOrder( CUtlVector< int > &leaves ) : m_Leaves( leaves ) {}
+			virtual bool EnumerateLeaf( int leaf, intp ) { m_Leaves.AddToTail( leaf ); return true; }
+		private:
+			CUtlVector< int > &m_Leaves;
+		} order( m_SunLeaves );
+		engine->GetBSPTreeQuery()->EnumerateLeavesInBox( volume.m_vecMins, volume.m_vecMaxs, &order, 0 );
+		m_SunLeafRanks.SetCount( m_Leaf.Count() );
+		m_SunLeafRanks.FillWithValue( -1 );
+		m_OccupiedSunRanks.Resize( m_SunLeaves.Count(), true );
+		for ( int i = 0; i < m_SunLeaves.Count(); ++i )
+		{
+			int leaf = m_SunLeaves[i];
+			// BSPs may share a solid leaf. Keep every occurrence of such a
+			// leaf live rather than losing its first-visit order after a relink.
+			int previous = m_SunLeafRanks[leaf];
+			if ( previous != -1 )
+			{
+				if ( previous >= 0 )
+					m_OccupiedSunRanks.Set( previous );
+				m_OccupiedSunRanks.Set( i );
+				m_SunLeafRanks[leaf] = -2;
+				continue;
+			}
+			m_SunLeafRanks[leaf] = i;
+			if ( m_RenderablesInLeaf.FirstElement( leaf ) != m_RenderablesInLeaf.InvalidIndex() )
+				m_OccupiedSunRanks.Set( i );
+		}
+	}
+	// Adds set the bit immediately; removals can only leave a false positive.
+	// Read the next bit after callbacks so a relink into a later leaf is visible.
+	for ( int i = m_OccupiedSunRanks.FindNextSetBit( 0 ); i >= 0; i = m_OccupiedSunRanks.FindNextSetBit( i + 1 ) )
+	{
+		int leaf = m_SunLeaves[i];
+		if ( m_RenderablesInLeaf.FirstElement( leaf ) == m_RenderablesInLeaf.InvalidIndex() )
+		{
+			if ( m_SunLeafRanks[leaf] >= 0 )
+				m_OccupiedSunRanks.Clear( i );
+		}
+		else
+		{
+			EnumerateShadowCasterLeaf( leaf, volume );
+		}
+	}
+}
+
+bool CClientLeafSystem::EnumerateShadowCasterLeaf( int leaf, const ShadowCasterVolume_t &volume )
+{
+	for ( unsigned short index = m_RenderablesInLeaf.FirstElement( leaf );
+		index != m_RenderablesInLeaf.InvalidIndex(); index = m_RenderablesInLeaf.NextElement( index ) )
+	{
+		CollectShadowCaster( m_RenderablesInLeaf.Element( index ), volume );
+	}
+	return true;
+}
+
+void CClientLeafSystem::ValidateShadowCasters( const ShadowCasterVolume_t &volume )
+{
+	int nTested = 0, nExpected = 0, nMismatches = 0;
+	for ( ClientRenderHandle_t handle = m_Renderables.Head(); handle != m_Renderables.InvalidIndex(); handle = m_Renderables.Next( handle ) )
+	{
+		++nTested;
+		bool bExpected = IsEligibleShadowCaster( handle );
+		Vector mins, maxs;
+		CalcRenderableWorldSpaceAABB( m_Renderables[handle].m_pRenderable, mins, maxs );
+		bExpected = bExpected && ShadowCasterIntersectsVolume( mins, maxs, volume );
+		bool bReported = m_Renderables[handle].m_ShadowCasterReportStamp == m_ShadowCasterQueryStamp;
+		if ( bExpected )
+			++nExpected;
+		if ( bExpected != bReported )
+		{
+			++nMismatches;
+			Warning( "ShadowMapCasterValidationMismatch: handle=%u expected=%d reported=%d mins=(%g,%g,%g) maxs=(%g,%g,%g)\n",
+				(unsigned int)handle, (int)bExpected, (int)bReported, mins.x, mins.y, mins.z, maxs.x, maxs.y, maxs.z );
+		}
+	}
+	int nReported = m_ShadowCasters[0].Count() + m_ShadowCasters[1].Count();
+	Msg( "ShadowMapCasterValidation: testedCount=%d reportedCount=%d exhaustiveCount=%d mismatchCount=%d exceeds4096=%d\n",
+		nTested, nReported, nExpected, nMismatches, (int)( nReported > 4096 ) );
+	Assert( nMismatches == 0 );
+}
+
+void CClientLeafSystem::EnumerateShadowCasters( const ShadowCasterVolume_t &volume, IShadowCasterSink &sink )
+{
+	VPROF_BUDGET( "EnumerateShadowCasters", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
+
+	// A stable registration/leaf generation proves the same first-visit order. Do not cache eligibility or bounds:
+	// even unnotified material changes are observed by CollectShadowCaster and EmitShadowCasters on every receiver.
+	const uint64 generation = m_ShadowCasterGeneration;
+	// Only the ordered candidate handles are reused. Dynamic bounds and live material eligibility still run below on
+	// every query.
+	bool sameVolume = m_CachedShadowCasterFrame >= 0 &&
+		m_CachedShadowCasterGeneration == generation &&
+		m_CachedShadowCasterVolume.m_vecMins == volume.m_vecMins &&
+		m_CachedShadowCasterVolume.m_vecMaxs == volume.m_vecMaxs &&
+		m_CachedShadowCasterVolume.m_nPlaneCount == volume.m_nPlaneCount;
+	for ( int p = 0; sameVolume && p < volume.m_nPlaneCount; ++p )
+		sameVolume = m_CachedShadowCasterVolume.m_Planes[p].m_Normal == volume.m_Planes[p].m_Normal &&
+			m_CachedShadowCasterVolume.m_Planes[p].m_Dist == volume.m_Planes[p].m_Dist;
+	bool reused = false;
+	if ( sameVolume && !r_shadowmap_validate_casters.GetBool() )
+	{
+		VPROF_BUDGET( "EnumerateShadowCasters.ReuseSpatialQuery", "Shadowmaps" );
+		BeginShadowCasterQuery( volume );
+		for ( int i = 0; i < m_ShadowCasterCandidates.Count(); ++i )
+			CollectShadowCaster( m_ShadowCasterCandidates[i], volume );
+		// Bounds callbacks can register/relink casters while being queried.
+		// Restart normal spatial enumeration if that proof changed mid-query.
+		reused = m_ShadowCasterGeneration == generation;
+	}
+	if ( !reused )
+	{
+		m_ShadowCasterCandidates.RemoveAll();
+		m_bRecordShadowCasterCandidates = true;
+		{
+			VPROF_BUDGET( "EnumerateShadowCasters.BeginQuery", "Shadowmaps" );
+			BeginShadowCasterQuery( volume );
+		}
+		{
+			VPROF_BUDGET( "EnumerateShadowCasters.SpatialQuery", "Shadowmaps" );
+			const Vector worldMins( MIN_COORD_FLOAT, MIN_COORD_FLOAT, MIN_COORD_FLOAT );
+			const Vector worldMaxs( MAX_COORD_FLOAT, MAX_COORD_FLOAT, MAX_COORD_FLOAT );
+			if ( volume.m_vecMins == worldMins && volume.m_vecMaxs == worldMaxs )
+			{
+				EnumerateSunCasterLeaves( volume );
+			}
+			else
+			{
+				CShadowCasterLeafEnumerator enumerator( *this, volume );
+				engine->GetBSPTreeQuery()->EnumerateLeavesInBox( volume.m_vecMins, volume.m_vecMaxs, &enumerator, 0 );
+			}
+		}
+
+		// Callers flush ordinary registrations before querying, but the ten-iteration
+		// warning and registrations/moves after that flush cannot authorize an omission.
+		{
+			VPROF_BUDGET( "EnumerateShadowCasters.DirtyAndUnlinked", "Shadowmaps" );
+			for ( int i = 0; i < m_DirtyRenderables.Count(); ++i )
+			{
+				CollectShadowCaster( m_DirtyRenderables[i], volume );
+			}
+			for ( int i = 0; i < m_UnlinkedShadowCasters.Count(); ++i )
+			{
+				CollectShadowCaster( m_UnlinkedShadowCasters[i], volume );
+			}
+		}
+		if ( r_shadowmap_validate_casters.GetBool() )
+		{
+			VPROF_BUDGET( "EnumerateShadowCasters.Validate", "Shadowmaps" );
+			ValidateShadowCasters( volume );
+		}
+		m_bRecordShadowCasterCandidates = false;
+		m_CachedShadowCasterVolume = volume;
+		m_CachedShadowCasterGeneration = generation;
+		m_CachedShadowCasterFrame = gpGlobals->framecount;
+	}
+
+	{
+		VPROF_BUDGET( "EnumerateShadowCasters.Emit", "Shadowmaps" );
+		EmitShadowCasters( sink );
+	}
+}
+
+void CClientLeafSystem::GetShadowPropCandidates( CUtlVector< ClientRenderHandle_t > &props ) const
+{
+	props.RemoveAll();
+	for ( int i = 0; i < m_ShadowCasterCandidates.Count(); ++i )
+	{
+		ClientRenderHandle_t h = m_ShadowCasterCandidates[i];
+		if ( m_Renderables.IsValidIndex( h ) && IsStaticProp( m_Renderables[h] ) )
+			props.AddToTail( h );
+	}
+}
+
+void CClientLeafSystem::EnumerateDynamicShadowCasters( const ShadowCasterVolume_t &volume, IShadowCasterSink &sink,
+	const CUtlVector< ClientRenderHandle_t > &liveProps )
+{
+	VPROF_BUDGET( "EnumerateDynamicShadowCasters", "Shadowmaps" );
+	BeginShadowCasterQuery( volume );
+	// Only used after a complete world-volume walk established the leaf
+	// order. Filtering at insertion preserves first-visit order on relinks.
+	for ( int r = m_OccupiedSunRanks.FindNextSetBit( 0 ); r >= 0; r = m_OccupiedSunRanks.FindNextSetBit( r + 1 ) )
+	{
+		for ( unsigned short i = m_DynamicInLeaf.FirstElement( m_SunLeaves[r] ); i != m_DynamicInLeaf.InvalidIndex(); i = m_DynamicInLeaf.NextElement( i ) )
+			CollectShadowCaster( m_DynamicInLeaf.Element( i ), volume );
+	}
+	for ( int i = 0; i < m_DirtyRenderables.Count(); ++i )
+	{
+		if ( !IsStaticProp( m_Renderables[m_DirtyRenderables[i]] ) )
+			CollectShadowCaster( m_DirtyRenderables[i], volume );
+	}
+	for ( int i = 0; i < m_UnlinkedShadowCasters.Count(); ++i )
+	{
+		if ( !IsStaticProp( m_Renderables[m_UnlinkedShadowCasters[i]] ) )
+			CollectShadowCaster( m_UnlinkedShadowCasters[i], volume );
+	}
+	for ( int i = 0; i < liveProps.Count(); ++i )
+		CollectShadowCaster( liveProps[i], volume );
+	EmitShadowCasters( sink );
+}
+
+void CClientLeafSystem::EnumerateShadowCastersExhaustive( const ShadowCasterVolume_t &volume, IShadowCasterSink &sink )
+{
+	BeginShadowCasterQuery( volume );
+	// Deliberately bypass leaves, dirty lists, unlinked lists and all camera state.
+	for ( ClientRenderHandle_t handle = m_Renderables.Head(); handle != m_Renderables.InvalidIndex(); handle = m_Renderables.Next( handle ) )
+	{
+		CollectShadowCaster( handle, volume );
+	}
+	EmitShadowCasters( sink );
+}
+
+void CClientLeafSystem::BeginShadowCasterQuery( const ShadowCasterVolume_t &volume )
+{
+	Assert( volume.m_nPlaneCount >= 0 && volume.m_nPlaneCount <= ARRAYSIZE( volume.m_Planes ) );
+	// This stamp is unrelated to camera render/detail frames or projected shadows.
+	if ( ++m_ShadowCasterQueryStamp == 0 )
+	{
+		for ( ClientRenderHandle_t handle = m_Renderables.Head(); handle != m_Renderables.InvalidIndex(); handle = m_Renderables.Next( handle ) )
+		{
+			m_Renderables[handle].m_ShadowCasterTestStamp = 0;
+			m_Renderables[handle].m_ShadowCasterReportStamp = 0;
+		}
+		++m_ShadowCasterQueryStamp;
+	}
+	m_ShadowCasters[0].RemoveAll();
+	m_ShadowCasters[1].RemoveAll();
+}
+
+void CClientLeafSystem::EmitShadowCasters( IShadowCasterSink &sink )
+{
+	// Static registrations are contiguous, so consumers can issue their existing
+	// 512-prop batches. Neither vector truncates when there are more than 4096.
+	for ( int group = 0; group < ARRAYSIZE( m_ShadowCasters ); ++group )
+	{
+		for ( int i = 0; i < m_ShadowCasters[group].Count(); ++i )
+		{
+			ClientRenderHandle_t handle = m_ShadowCasters[group][i];
+			if ( m_Renderables.IsValidIndex( handle ) )
+			{
+				sink.Add( m_Renderables[handle].m_pRenderable, group == 1 );
+			}
+		}
+	}
 }
 
 

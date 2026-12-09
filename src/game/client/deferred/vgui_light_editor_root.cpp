@@ -204,7 +204,7 @@ void CVGUILightEditor::NotifySelectionChanged()
 	PostActionSignal( new KeyValues( "LightSelectionChanged" ) );
 }
 
-bool CVGUILightEditor::IsWorldTarget( VPANEL over ) const
+bool CVGUILightEditor::IsWorldTarget( VPANEL over )
 {
 	if ( !over || over == GetVPanel() )
 		return true;

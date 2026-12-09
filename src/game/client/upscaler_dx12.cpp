@@ -16,7 +16,7 @@
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/itexture.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
-#include "shaderapi/ishaderapi.h"
+#include "shaderapi/ishaderapidx12.h"
 #include "tier1/interface.h"
 #include "tier1/KeyValues.h"
 #include "tier1/fmtstr.h"
@@ -28,7 +28,7 @@
 #include "renderparm.h"
 #include "view_shared.h"
 #ifdef L4D2
-#include "l4d2/effects/terror_depth_of_field.h"
+#include "viewpostprocess.h"
 #endif
 
 #include <math.h>
@@ -38,7 +38,7 @@
 #include "tier0/memdbgon.h"
 
 static bool s_bDX12 = false;
-static IShaderAPI *s_pShaderAPI = nullptr;
+static IShaderAPIDX12 *s_pShaderAPIDX12 = nullptr;
 // History gap: the next dispatch must carry reset (level load, cvar/mode change, view or frame discontinuity).
 static bool s_bResetPending = true;
 static bool s_bLastFrameEligible = false;
@@ -224,7 +224,7 @@ void CreateLuts( IMaterialSystem &system )
 	}
 	const auto upload = [&]( CTextureReference &ref, const char *name, int w, int h, ImageFormat fmt, int size, byte *data )
 	{
-		ITexture *texture = system.CreateNamedTextureFromBitsEx( name, TEXTURE_GROUP_OTHER, w, h, 1, fmt, size, data,
+		ITexture *texture = s_pGpu->CreateNamedTextureFromBitsEx( name, TEXTURE_GROUP_OTHER, w, h, 1, fmt, size, data,
 			TEXTUREFLAGS_SINGLECOPY | TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT );
 		ref.Init( texture );
 		if ( texture ) texture->DecrementReferenceCount();
@@ -468,7 +468,7 @@ void UpscalerDX12_Init( IMaterialSystem *system, IMaterialSystemHardwareConfig *
 	if ( !s_bDX12 )
 		return;
 	CreateInterfaceFn factory = Sys_GetFactory( "shaderapidx12" );
-	s_pShaderAPI = factory ? static_cast<IShaderAPI *>( factory( SHADERAPI_INTERFACE_VERSION, nullptr ) ) : nullptr;
+	s_pShaderAPIDX12 = factory ? static_cast<IShaderAPIDX12 *>( factory( SHADERAPIDX12_INTERFACE_VERSION, nullptr ) ) : nullptr;
 	s_pCommands = factory ? static_cast<SDK::EntryPoints *>( factory( UPSCALER_PROVIDER_DX12_INTERFACE_VERSION, nullptr ) ) : nullptr;
 	s_pGpu = static_cast<IMaterialSystemDX12 *>( system->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) );
 	if ( s_pGpu )
@@ -490,7 +490,7 @@ void UpscalerDX12_Shutdown()
 	s_AreaLut.Shutdown();
 	s_SearchLut.Shutdown();
 	s_bDX12 = false;
-	s_pShaderAPI = nullptr;
+	s_pShaderAPIDX12 = nullptr;
 	s_pGpu = nullptr;
 	s_pCommands = nullptr;
 	s_bResetPending = true;
@@ -579,7 +579,7 @@ void UpscalerDX12_BeginFrame( IMatRenderContext *pRenderContext, bool bMainTempo
 #ifdef L4D2
 	// L4D2 DoF operates on render-resolution world depth before drawing the sharp viewmodel.
 	// Without a DoF guide, blurred input must not be passed to RR.
-	if ( mode == 7 && Terror_IsDepthOfFieldEnabled( &view ) ) mode = 2;
+	if ( mode == 7 && IsDepthOfFieldEnabled() ) mode = 2;
 #endif
 	const int caps = UpscalerDX12_Capabilities();
 	s_FrameMode = ResolveMode( mode, caps );
@@ -728,7 +728,7 @@ bool UpscalerDX12_Dispatch( IMatRenderContext *context, const CViewSetup &view, 
 		Warning( "r_upscaler_scale: upscaler failed at %dx%d -> %dx%d (status %d); rendering at native resolution\n",
 			view.width, view.height, view.m_nUnscaledWidth, view.m_nUnscaledHeight, status );
 	}
-	const int nrStatus = s_pShaderAPI ? s_pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DX12_NR_STATUS ) : 0;
+	const int nrStatus = s_pShaderAPIDX12 ? s_pShaderAPIDX12->RayReconstructionStatus() : 0;
 	if ( nrStatus != s_nLastNrStatus )
 		DevMsg( "r_dlss_nr: status %d -> %d\n", s_nLastNrStatus, nrStatus );
 	s_nLastNrStatus = nrStatus;
@@ -758,15 +758,15 @@ float UpscalerDX12_RenderScale()
 
 int UpscalerDX12_Capabilities()
 {
-	if ( !s_bDX12 || !s_pShaderAPI )
+	if ( !s_bDX12 || !s_pShaderAPIDX12 )
 		return 0;
-	return s_pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DX12_UPSCALE_CAPS );
+	return s_pShaderAPIDX12->UpscaleCaps();
 }
 
 void UpscalerDX12_RequestCapabilityProbe()
 {
-	if ( s_bDX12 && s_pShaderAPI && !( UpscalerDX12_Capabilities() & DX12_UPSCALE_CAP_NR_CHECKED ) )
-		s_pShaderAPI->SetIntRenderingParameter( INT_RENDERPARM_DX12_UPSCALE_PROBE, 1 );
+	if ( s_bDX12 && s_pShaderAPIDX12 && !( UpscalerDX12_Capabilities() & DX12_UPSCALE_CAP_NR_CHECKED ) )
+		s_pShaderAPIDX12->RequestUpscaleProbe();
 }
 
 bool UpscalerDX12_IsTechniqueAvailable( int mode )
@@ -802,12 +802,12 @@ UpscalerDX12NrAvailability_t UpscalerDX12_NrAvailability()
 
 int UpscalerDX12_Status()
 {
-	return s_pShaderAPI ? s_pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DX12_UPSCALE_STATUS ) : 0;
+	return s_pShaderAPIDX12 ? s_pShaderAPIDX12->UpscaleStatus() : 0;
 }
 
 int UpscalerDX12_NrStatus()
 {
-	return s_pShaderAPI ? s_pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DX12_NR_STATUS ) : 0;
+	return s_pShaderAPIDX12 ? s_pShaderAPIDX12->RayReconstructionStatus() : 0;
 }
 
 static void UpscalerDX12_PrintStatus( const CCommand & )

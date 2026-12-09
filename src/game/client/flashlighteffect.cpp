@@ -30,6 +30,8 @@ extern ConVar r_flashlightdepthres;
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "shadowmaps_dx12.h"
+#include "shaderapi/projected_light_limits.h"
 #include "tier0/memdbgon.h"
 
 extern ConVar r_flashlightdepthtexture;
@@ -247,6 +249,8 @@ void CFlashlightEffect::UpdateLightTopDown(const Vector &vecPos, const Vector &v
 	if( m_FlashlightHandle == CLIENTSHADOW_INVALID_HANDLE )
 	{
 		m_FlashlightHandle = g_pClientShadowMgr->CreateFlashlight( state );
+		if ( m_FlashlightHandle != CLIENTSHADOW_INVALID_HANDLE )
+			g_pClientShadowMgr->SetFlashlightEffectOwned( m_FlashlightHandle );
 	}
 	else
 	{
@@ -320,6 +324,8 @@ void CFlashlightEffect::UpdateLight(	int nEntIdx, const Vector &vecPos, const Ve
 	if( m_FlashlightHandle == CLIENTSHADOW_INVALID_HANDLE )
 	{
 		m_FlashlightHandle = g_pClientShadowMgr->CreateFlashlight( state );
+		if ( m_FlashlightHandle != CLIENTSHADOW_INVALID_HANDLE )
+			g_pClientShadowMgr->SetFlashlightEffectOwned( m_FlashlightHandle );
 	}
 	else
 	{
@@ -381,6 +387,8 @@ void CFlashlightEffect::UpdateLight(	int nEntIdx, const Vector &vecPos, const Ve
 	if( m_FlashlightHandle == CLIENTSHADOW_INVALID_HANDLE )
 	{
 		m_FlashlightHandle = g_pClientShadowMgr->CreateFlashlight( state );
+		if ( m_FlashlightHandle != CLIENTSHADOW_INVALID_HANDLE )
+			g_pClientShadowMgr->SetFlashlightEffectOwned( m_FlashlightHandle );
 	}
 	else
 	{
@@ -830,3 +838,94 @@ void CHeadlightEffect::UpdateLight( const Vector &vecPos, const Vector &vecDir, 
 	g_pClientShadowMgr->UpdateProjectedTexture( GetFlashlightHandle(), true );
 }
 
+static ConVar r_flashlight_teammate_max( "r_flashlight_teammate_max", "0", FCVAR_ARCHIVE,
+	"DX12: maximum projected flashlight spots for other survivors; 0 = off (their beams and glows stay)", true, 0, true, MAX_TERROR_TEAMMATE_FLASHLIGHTS );
+
+struct TerrorTeammateFlashlight_t
+{
+	CFlashlightEffect *m_pEffect;
+	int m_nEntIndex, m_nLastFrame;
+	float m_flDistanceSqr;
+	TerrorTeammateFlashlight_t() : m_pEffect( NULL ), m_nEntIndex( -1 ), m_nLastFrame( -1 ), m_flDistanceSqr( FLT_MAX ) {}
+};
+static TerrorTeammateFlashlight_t s_TeammateFlashlights[MAX_TERROR_TEAMMATE_FLASHLIGHTS];
+static int s_nLastTeammateDisabledResetFrame = -1;
+
+static void ReleaseTerrorTeammateFlashlight( TerrorTeammateFlashlight_t &light )
+{
+	delete light.m_pEffect;
+	light = TerrorTeammateFlashlight_t();
+}
+
+void UpdateTerrorTeammateFlashlight( int entIndex, const Vector &origin, const Vector &forward,
+	const Vector &right, const Vector &up )
+{
+	if ( !ShadowMapsDX12_ProjectedLightsAvailable() || r_flashlight_teammate_max.GetInt() <= 0 )
+	{
+		if ( s_nLastTeammateDisabledResetFrame != gpGlobals->framecount )
+		{
+			for ( int i = 0; i < ARRAYSIZE( s_TeammateFlashlights ); ++i )
+				ReleaseTerrorTeammateFlashlight( s_TeammateFlashlights[i] );
+			s_nLastTeammateDisabledResetFrame = gpGlobals->framecount;
+		}
+		return;
+	}
+	C_BasePlayer *local = C_BasePlayer::GetLocalPlayer();
+	if ( !local || local->entindex() == entIndex )
+		return;
+	s_nLastTeammateDisabledResetFrame = -1;
+	const int maxLights = MIN( r_flashlight_teammate_max.GetInt(), (int)ARRAYSIZE( s_TeammateFlashlights ) );
+	for ( int i = maxLights; i < ARRAYSIZE( s_TeammateFlashlights ); ++i )
+		ReleaseTerrorTeammateFlashlight( s_TeammateFlashlights[i] );
+	const float distanceSqr = ( origin - local->EyePosition() ).LengthSqr();
+	int slot = -1;
+	for ( int i = 0; i < maxLights; ++i )
+	{
+		if ( s_TeammateFlashlights[i].m_nEntIndex == entIndex || s_TeammateFlashlights[i].m_nLastFrame != gpGlobals->framecount )
+		{
+			slot = i;
+			break;
+		}
+	}
+	if ( slot < 0 )
+	{
+		// Every slot is lit this frame: replace the farthest when this survivor is nearer.
+		slot = 0;
+		for ( int i = 1; i < maxLights; ++i )
+		{
+			if ( s_TeammateFlashlights[i].m_flDistanceSqr > s_TeammateFlashlights[slot].m_flDistanceSqr )
+				slot = i;
+		}
+		if ( distanceSqr >= s_TeammateFlashlights[slot].m_flDistanceSqr )
+			return;
+		ReleaseTerrorTeammateFlashlight( s_TeammateFlashlights[slot] );
+	}
+	TerrorTeammateFlashlight_t &light = s_TeammateFlashlights[slot];
+	if ( light.m_nEntIndex != entIndex )
+		ReleaseTerrorTeammateFlashlight( light );
+	if ( !light.m_pEffect )
+	{
+		light.m_pEffect = new CFlashlightEffect( entIndex, NULL, 53.0f, 750.0f, 100.0f );
+		light.m_pEffect->TurnOn();
+	}
+	light.m_pEffect->UpdateLight( entIndex, origin, forward, right, up, 53.0f, 750.0f, 100.0f, true, NULL );
+	light.m_nEntIndex = entIndex;
+	light.m_nLastFrame = gpGlobals->framecount;
+	light.m_flDistanceSqr = distanceSqr;
+}
+
+void RemoveTerrorTeammateFlashlight( int entIndex, bool bStaleOnly )
+{
+	for ( int i = 0; i < ARRAYSIZE( s_TeammateFlashlights ); ++i )
+	{
+		TerrorTeammateFlashlight_t &light = s_TeammateFlashlights[i];
+		if ( light.m_nEntIndex == entIndex && ( !bStaleOnly || light.m_nLastFrame != gpGlobals->framecount ) )
+			ReleaseTerrorTeammateFlashlight( light );
+	}
+}
+
+void ResetTerrorTeammateFlashlightsOnLevelShutdown()
+{
+	for ( int i = 0; i < ARRAYSIZE( s_TeammateFlashlights ); ++i )
+		ReleaseTerrorTeammateFlashlight( s_TeammateFlashlights[i] );
+}

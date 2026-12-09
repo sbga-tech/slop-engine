@@ -281,4 +281,11 @@ public:
 
 CFlashlightEffectManager & FlashlightEffectManager( int32 nSplitscreenPlayerOverride = -1 );
 
+// DX12: projected flashlight spots for other survivors (r_flashlight_teammate_max), nearest first.
+void UpdateTerrorTeammateFlashlight( int entIndex, const Vector &origin, const Vector &forward,
+	const Vector &right, const Vector &up );
+// Turns a survivor's spot off; bStaleOnly keeps it while it was updated this frame.
+void RemoveTerrorTeammateFlashlight( int entIndex, bool bStaleOnly = false );
+void ResetTerrorTeammateFlashlightsOnLevelShutdown();
+
 #endif // FLASHLIGHTEFFECT_H

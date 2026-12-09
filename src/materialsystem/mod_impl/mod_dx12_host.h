@@ -2,8 +2,11 @@
 #pragma once
 
 #include "materialsystem/imaterial.h"
-#include "shaderapi/ishaderdynamic.h"
+#include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "shaderapi/shaderpass_dx12.h"
+
+// Same typedef as the private shaderapi headers; the client includes this header without them.
+typedef intp ShaderAPITextureHandle_t;
 
 namespace shaderapidx12
 {

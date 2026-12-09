@@ -8,6 +8,7 @@
 #include "c_rope.h"
 #include "beamdraw.h"
 #include "view.h"
+#include "viewrender.h"
 #include "env_wind_shared.h"
 #include "input.h"
 #include "rope_helpers.h"
@@ -21,6 +22,7 @@
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "tier1/callqueue.h"
 #include "tier1/memstack.h"
+#include "tier1/smartptr.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -129,6 +131,35 @@ public:
 static float g_flLockAmount = 0.1;
 static float g_flLockFalloff = 0.3;
 
+// A SplineRope's shadow footprint bounds the shader's minimum-width expansion only up to rope_min_pixel_diameter 8
+// (the cvar belongs to the shader DLL). DrawRenderCache samples it on the main thread; the queued replay reads it.
+static bool s_bSplineRopeFootprintBounded = false;
+
+class CShadowMapRopeReplayScope
+{
+public:
+	explicit CShadowMapRopeReplayScope( CShadowMapRopeFootprint *pRecord )
+		: m_pRecord( pRecord ), m_pFootprint( pRecord ? pRecord->BeginReplay() : NULL )
+	{
+	}
+
+	~CShadowMapRopeReplayScope()
+	{
+		if ( m_pRecord )
+			m_pRecord->EndReplay();
+	}
+
+	ShadowMapDepthFootprint_t *GetFootprint() const { return m_pFootprint; }
+
+private:
+	CShadowMapRopeReplayScope( const CShadowMapRopeReplayScope & );
+	CShadowMapRopeReplayScope &operator=( const CShadowMapRopeReplayScope & );
+
+	// The callback's owning argument outlives this scope and its feedback pointer.
+	CShadowMapRopeFootprint *m_pRecord;
+	ShadowMapDepthFootprint_t *m_pFootprint;
+};
+
 //=============================================================================
 //
 // Rope mananger.
@@ -142,7 +173,7 @@ public:
 
 	void ResetRenderCache( void );
 	void AddToRenderCache( C_RopeKeyframe *pRope );
-	void DrawRenderCache( bool bShadowDepth );
+	void DrawRenderCache( bool bShadowDepth, CShadowMapRopeFootprint *footprint = NULL );
 	
 	enum { MAX_ROPE_RENDERCACHE	= 128 };
 
@@ -164,7 +195,8 @@ private:
 		RopeQueuedRenderCache_t( void ) : pCaches(NULL), iCacheCount(0) { };
 	};
 
-	void DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_t *pRenderCache, int nRenderCacheCount, const Vector &vCurrentViewForward, const Vector &vCurrentViewOrigin, C_RopeKeyframe::BuildRopeQueuedData_t *pBuildRopeQueuedData, CThreadFastMutex *pRopeDataMutex );
+	void DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_t *pRenderCache, int nRenderCacheCount, const Vector &vCurrentViewForward, const Vector &vCurrentViewOrigin, C_RopeKeyframe::BuildRopeQueuedData_t *pBuildRopeQueuedData, CThreadFastMutex *pRopeDataMutex, CSmartPtr<CShadowMapRopeFootprint> replayFootprint );
+	void ProjectQueuedRopeBounds( CShadowMapRopeFootprint *record, C_RopeKeyframe *pRope );
 
 	CUtlVector<RopeRenderData_t>	m_aRenderCache;
 	
@@ -280,9 +312,13 @@ void CRopeManager::AddToRenderCache( C_RopeKeyframe *pRope )
 	meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 5>(); 
 
 
-void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_t *pRenderCache, int nRenderCacheCount, const Vector &vCurrentViewForward, const Vector &vCurrentViewOrigin, C_RopeKeyframe::BuildRopeQueuedData_t *pBuildRopeQueuedData, CThreadFastMutex *pRopeDataMutex )
+void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_t *pRenderCache, int nRenderCacheCount, const Vector &vCurrentViewForward, const Vector &vCurrentViewOrigin, C_RopeKeyframe::BuildRopeQueuedData_t *pBuildRopeQueuedData, CThreadFastMutex *pRopeDataMutex, CSmartPtr<CShadowMapRopeFootprint> replayFootprint )
 {
 	VPROF_BUDGET( "CRopeManager::DrawRenderCache", VPROF_BUDGETGROUP_ROPES );
+	CShadowMapRopeReplayScope replayScope( bShadowDepth ? replayFootprint.GetObject() : NULL );
+	ShadowMapDepthFootprint_t *footprint = replayScope.GetFootprint();
+	if ( footprint && !s_bSplineRopeFootprintBounded )
+		footprint->SetFull( SHADOWMAP_FOOTPRINT_ROPE | SHADOWMAP_FOOTPRINT_UNKNOWN );
 	MEM_ALLOC_CREDIT();
 	
 	CThreadFastMutex dummyMutex;
@@ -429,6 +465,25 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 					float flT = 0;
 					do
 					{
+						// Shadow overlay footprint: the vertex shader evaluates the Catmull-Rom span of these four control
+						// points, which lies inside the hull of its Bezier form (p1, p1 + (p2-p0)/6, p2 - (p3-p1)/6, p2), and
+						// offsets the ribbon half a width from it. A thin rope is widened to rope_min_pixel_diameter / 2
+						// pixels at most, a quarter of it per side, which AddBounds' two-pixel margin covers (checked above).
+						if ( footprint && !footprint->full )
+						{
+							const Vector &vControl1 = vecP1.AsVector3D(), &vControl2 = vecP2.AsVector3D();
+							const Vector vBezier1 = vControl1 + ( vControl2 - vecP0.AsVector3D() ) * ( 1.0f / 6.0f );
+							const Vector vBezier2 = vControl2 - ( vecP3.AsVector3D() - vControl1 ) * ( 1.0f / 6.0f );
+							Vector vMins = vControl1, vMaxs = vControl1;
+							VectorMin( vMins, vBezier1, vMins ); VectorMax( vMaxs, vBezier1, vMaxs );
+							VectorMin( vMins, vBezier2, vMins ); VectorMax( vMaxs, vBezier2, vMaxs );
+							VectorMin( vMins, vControl2, vMins ); VectorMax( vMaxs, vControl2, vMaxs );
+							const float flPad = MAX( width, 1.0f );
+							const Vector vPad( flPad, flPad, flPad );
+							footprint->AddBounds( vMins - vPad, vMaxs + vPad );
+							if ( footprint->full )
+								footprint->SetFull( SHADOWMAP_FOOTPRINT_ROPE );
+						}
 						if ( ! nSegmentsAvailableInBuffer )
 						{
 							meshBuilder.End();
@@ -531,12 +586,17 @@ ConVar r_queued_ropes( "r_queued_ropes", "1" );
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void CRopeManager::DrawRenderCache( bool bShadowDepth )
+void CRopeManager::DrawRenderCache( bool bShadowDepth, CShadowMapRopeFootprint *footprint )
 {
 	int iRenderCacheCount = m_aRenderCache.Count();
 
 	if( iRenderCacheCount == 0 )
 		return;
+	if ( bShadowDepth && footprint )
+	{
+		static ConVarRef rope_min_pixel_diameter( "rope_min_pixel_diameter" );
+		s_bSplineRopeFootprintBounded = rope_min_pixel_diameter.IsValid() && rope_min_pixel_diameter.GetFloat() <= 8.0f;
+	}
 
 	// Check to see if we want to render the ropes.
 	if( !r_drawropes.GetBool() )
@@ -609,6 +669,8 @@ void CRopeManager::DrawRenderCache( bool bShadowDepth )
 
 				pWriteCache->m_aCache[pWriteCache->m_nCacheCount] = pRope;
 				++pWriteCache->m_nCacheCount;
+				if ( footprint )
+					ProjectQueuedRopeBounds( footprint, pRope );
 
 				int iNodes = pRope->m_RopePhysics.NumNodes();
 
@@ -638,11 +700,15 @@ void CRopeManager::DrawRenderCache( bool bShadowDepth )
 		m_RopeQueuedRenderCaches_Mutex.Unlock();
 
 		Assert( ((void *)pVectorWrite == (void *)(((uint8 *)pMemory) + iMemoryNeeded)) && ((void *)pWriteRopeQueuedData == (void *)pVectorDataStart));		
-		pCallQueue->QueueCall( this, &CRopeManager::DrawRenderCache_NonQueued, bShadowDepth, pRenderCachesStart, iRenderCacheCount, vForward, vOrigin, pBuildRopeQueuedDataStart, pRopeDataMutex );
+		// Keep the footprint alive until replay releases the queued call.
+		CSmartPtr<CShadowMapRopeFootprint> replayFootprint( bShadowDepth ? footprint : NULL );
+		if ( replayFootprint.IsValid() )
+			replayFootprint->BeginQueued();
+		pCallQueue->QueueCall( this, &CRopeManager::DrawRenderCache_NonQueued, bShadowDepth, pRenderCachesStart, iRenderCacheCount, vForward, vOrigin, pBuildRopeQueuedDataStart, pRopeDataMutex, replayFootprint );
 	}
 	else
 	{
-		DrawRenderCache_NonQueued( bShadowDepth, m_aRenderCache.Base(), iRenderCacheCount, vForward, vOrigin, NULL, NULL );
+		DrawRenderCache_NonQueued( bShadowDepth, m_aRenderCache.Base(), iRenderCacheCount, vForward, vOrigin, NULL, NULL, CSmartPtr<CShadowMapRopeFootprint>( bShadowDepth ? footprint : NULL ) );
 	}
 }
 
@@ -1544,6 +1610,61 @@ inline void Catmull_Rom_Eval( const catmull_t &spline, const Vector &t, Vector &
 	Assert(spline.t2.IsValid());
 	Assert(spline.t3.IsValid());
 	output = spline.c + (t.x * spline.t) + (t.y*spline.t2) + (t.z * spline.t3);
+}
+
+void CRopeManager::ProjectQueuedRopeBounds( CShadowMapRopeFootprint *record, C_RopeKeyframe *pRope )
+{
+	const int nodeCount = pRope->m_RopePhysics.NumNodes();
+	if ( nodeCount <= 0 )
+		return;
+	// The same subdivision the spline draw uses (DrawRenderCache_NonQueued).
+	const int nSubdivs = ( pRope->m_Subdiv != 255 ? pRope->m_Subdiv : rope_subdiv.GetInt() ) + 1;
+	// The ribbon sits half a width off the centerline, and a far rope can be widened
+	// to a few pixels. The pad covers that plus segment joins; the samples cover the spline.
+	const float pad = MAX( pRope->m_Width, 1.0f ) + 32.0f;
+	Vector mins( FLT_MAX, FLT_MAX, FLT_MAX ), maxs( -FLT_MAX, -FLT_MAX, -FLT_MAX );
+	const int last = nodeCount - 1;
+	int prev = 0;
+	for ( int i = 0; i < nodeCount; ++i )
+	{
+		const Vector &node = pRope->m_RopePhysics.GetNode( i )->m_vPredicted;
+		if ( !node.IsValid() )
+		{
+			Vector invalid;
+			invalid.Invalidate();
+			record->AddConservativeBounds( invalid, invalid );
+			return;
+		}
+		VectorMin( mins, node, mins );
+		VectorMax( maxs, node, maxs );
+		if ( i < last && nSubdivs > 0 )
+		{
+			const int next = MIN( i + 1, last );
+			const int next2 = MIN( i + 2, last );
+			catmull_t spline;
+			Catmull_Rom_Spline_Matrix( pRope->m_RopePhysics.GetNode( prev )->m_vPredicted, node,
+				pRope->m_RopePhysics.GetNode( next )->m_vPredicted,
+				pRope->m_RopePhysics.GetNode( next2 )->m_vPredicted, spline );
+			for ( int s = 0; s < nSubdivs; ++s )
+			{
+				const float t = float( s ) / float( nSubdivs );
+				Vector pos;
+				Catmull_Rom_Eval( spline, Vector( t, t * t, t * t * t ), pos );
+				if ( !pos.IsValid() )
+				{
+					Vector invalid;
+					invalid.Invalidate();
+					record->AddConservativeBounds( invalid, invalid );
+					return;
+				}
+				VectorMin( mins, pos, mins );
+				VectorMax( maxs, pos, maxs );
+			}
+			prev = i;
+		}
+	}
+	const Vector padv( pad, pad, pad );
+	record->AddConservativeBounds( mins - padv, maxs + padv );
 }
 
 

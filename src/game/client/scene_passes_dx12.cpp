@@ -46,9 +46,9 @@ bool EnsureSSRTargets()
 		return true;
 
 	const MaterialLock_t lock = materials->Lock();
-	materials->OverrideRenderTargetAllocation( true );
+	s_pSceneSystem->OverrideRenderTargetAllocation( true );
 	s_DirectSpecular.Init( CreateGuideTarget( "_rt_PbrSsrSpecular", IMAGE_FORMAT_RGBA32323232F, 0, true ) );
-	materials->OverrideRenderTargetAllocation( false );
+	s_pSceneSystem->OverrideRenderTargetAllocation( false );
 	materials->Unlock( lock );
 	return s_DirectSpecular.IsValid();
 }
@@ -58,9 +58,9 @@ void DrawSkyDepth( IMatRenderContext *context, IMatRenderContextDX12 *native, bo
 	StencilStateDX12 stencil;
 	stencil.enable = true;
 	stencil.reference = stencil.testMask = stencil.writeMask = kSkyStencil;
-	stencil.comparison = restore ? SHADER_STENCILFUNC_EQUAL : SHADER_STENCILFUNC_ALWAYS;
-	stencil.depthFail = restore ? SHADER_STENCILOP_KEEP : SHADER_STENCILOP_ZERO;
-	stencil.pass = restore ? SHADER_STENCILOP_ZERO : SHADER_STENCILOP_SET_TO_REFERENCE;
+	stencil.comparison = restore ? StencilCompareDX12::Equal : StencilCompareDX12::Always;
+	stencil.depthFail = restore ? StencilOpDX12::Keep : StencilOpDX12::Zero;
+	stencil.pass = restore ? StencilOpDX12::Zero : StencilOpDX12::Replace;
 	native->OverrideStencil( &stencil );
 
 	// The admission sweep touches all depth samples, including the region outside a scaled viewport.
@@ -144,7 +144,7 @@ void SceneDX12_BeginSkybox( IMatRenderContext *context, IMatRenderContextDX12 *n
 	DrawSkyDepth( context, native, false );
 	StencilStateDX12 stencil;
 	stencil.enable = true;
-	stencil.comparison = SHADER_STENCILFUNC_EQUAL;
+	stencil.comparison = StencilCompareDX12::Equal;
 	stencil.reference = stencil.testMask = kSkyStencil;
 	stencil.writeMask = 0;
 	native->OverrideStencil( &stencil );
@@ -178,7 +178,7 @@ void SceneDX12_SetGBufferStencil( IMatRenderContextDX12 *native, bool enable, bo
 	stencil.enable = enable;
 	stencil.testMask = stencil.writeMask = deferred ? kValidGBufferStencil | kPendingLightStencil : kValidGBufferStencil;
 	stencil.reference = valid ? stencil.writeMask : 0;
-	stencil.pass = SHADER_STENCILOP_SET_TO_REFERENCE;
+	stencil.pass = StencilOpDX12::Replace;
 	native->OverrideStencil( enable ? &stencil : nullptr );
 }
 
@@ -186,9 +186,9 @@ void SceneDX12_TakePendingLightStencil( IMatRenderContextDX12 *native, bool enab
 {
 	StencilStateDX12 stencil;
 	stencil.enable = enable;
-	stencil.comparison = SHADER_STENCILFUNC_EQUAL;
+	stencil.comparison = StencilCompareDX12::Equal;
 	stencil.reference = stencil.testMask = stencil.writeMask = kPendingLightStencil;
-	stencil.pass = SHADER_STENCILOP_ZERO;
+	stencil.pass = StencilOpDX12::Zero;
 	native->OverrideStencil( enable ? &stencil : nullptr );
 }
 

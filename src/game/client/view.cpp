@@ -6,6 +6,9 @@
 
 #include "cbase.h"
 #include "view.h"
+#include "postprocess_dx12.h"
+#include "ssr_dx12.h"
+#include "upscaler_dx12.h"
 #include "iviewrender.h"
 #include "iviewrender_beams.h"
 #include "view_shared.h"
@@ -351,6 +354,7 @@ void CViewRender::LevelInit( void )
 //-----------------------------------------------------------------------------
 void CViewRender::LevelShutdown( void )
 {
+	SSRDX12_LevelShutdown();
 	g_pScreenSpaceEffects->ShutdownScreenSpaceEffects( );
 }
 
@@ -902,6 +906,7 @@ void CViewRender::SetUpOverView()
 ConVar ss_debug_draw_player( "ss_debug_draw_player", "-1", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
 void CViewRender::Render( vrect_t *rect )
 {
+	PostProcessDX12_SubmitFrameConfig();
 	VPROF_BUDGET( "CViewRender::Render", "CViewRender::Render" );
     tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
@@ -917,7 +922,9 @@ void CViewRender::Render( vrect_t *rect )
 	// Assume normal vis
 	m_bForceNoVis			= false;
 
-	float flViewportScale = mat_viewportscale.GetFloat();
+	// The temporal upscaler's render scale shrinks the 3D viewport like mat_viewportscale; RenderView switches back
+	// to the unscaled viewport once the upscaler has reconstructed the frame.
+	float flViewportScale = mat_viewportscale.GetFloat() * UpscalerDX12_RenderScale();
 
 	vrect_t engineRect = *rect;
 

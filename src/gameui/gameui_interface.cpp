@@ -38,6 +38,7 @@
 #include "cdkeyentrydialog.h"
 #include "modinfo.h"
 #include "game/client/igameclientexports.h"
+#include "game/client/igameclientgraphicsdx12.h"
 #include "materialsystem/imaterialsystem.h"
 #include "matchmaking/imatchframework.h"
 #include "ixboxsystem.h"
@@ -112,6 +113,12 @@ static IGameClientExports *g_pGameClientExports = NULL;
 IGameClientExports *GameClientExports()
 {
 	return g_pGameClientExports;
+}
+
+static IGameClientGraphicsDX12 *g_pGameClientGraphicsDX12 = NULL;
+IGameClientGraphicsDX12 *GameClientGraphicsDX12()
+{
+	return g_pGameClientGraphicsDX12;
 }
 
 //-----------------------------------------------------------------------------
@@ -274,10 +281,11 @@ void CGameUI::SetLoadingBackgroundDialog( vgui::VPANEL panel )
 void CGameUI::Connect( CreateInterfaceFn gameFactory )
 {
 	g_pGameClientExports = (IGameClientExports *)gameFactory(GAMECLIENTEXPORTS_INTERFACE_VERSION, NULL);
+	g_pGameClientGraphicsDX12 = (IGameClientGraphicsDX12 *)gameFactory(GAMECLIENTGRAPHICSDX12_INTERFACE_VERSION, NULL);
 
 	achievementmgr = engine->GetAchievementMgr();
 
-	if (!g_pGameClientExports)
+	if (!g_pGameClientExports || !g_pGameClientGraphicsDX12)
 	{
 		Error("CGameUI::Initialize() failed to get necessary interfaces\n");
 	}

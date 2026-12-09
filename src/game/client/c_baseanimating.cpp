@@ -966,6 +966,10 @@ C_BaseAnimating::C_BaseAnimating() :
 //-----------------------------------------------------------------------------
 C_BaseAnimating::~C_BaseAnimating()
 {
+	// UpdateOnRemove normally unregisters; an entity freed on another path (level-shutdown teardown) must not leave a
+	// dangling entry for the next UpdateClientSideAnimations. No-op when already removed.
+	RemoveFromClientSideAnimationList();
+
 	Assert( !g_bInThreadedBoneSetup );
 	if ( m_iMostRecentBoneSetupRequest == g_iPreviousBoneCounter )
 	{

@@ -15,6 +15,10 @@
 #include "tier2/tier2.h"
 #include "iviewrender.h"
 #include "view_shared.h"
+#include "clientleafsystem.h"
+#include "detailobjectsystem.h"
+#include "tier1/refcount.h"
+#include <atomic>
 
 
 //-----------------------------------------------------------------------------
@@ -34,6 +38,115 @@ class C_BaseEntity;
 #ifdef HL2_EPISODIC
 	class CStunEffect;
 #endif // HL2_EPISODIC
+
+// Client-owned private-depth scene views (runtime shadow maps). The list is gathered once per receiver,
+// independently of the camera lists, then classified against each expanded face.
+struct ShadowMapSceneCaster_t
+{
+	IClientRenderable *renderable;
+	Vector mins, maxs;
+	bool staticProp;
+	bool immutable;
+	bool rigid; // Current chart's unchanged certified subset, not mere geometric rigidity.
+	bool culled; // Current chart: no receiver of the frame can show its shadow.
+	int skyRegion; // cached origin region; compared with the receiver's sealed sky region for sun-chart exemption
+};
+
+enum ShadowMapDynamicLayer_t
+{
+	SHADOWMAP_DYNAMIC_ALL,		// every dynamic caster
+	SHADOWMAP_DYNAMIC_RIGID,	// the retained layer: certified casters, culled or not
+	SHADOWMAP_DYNAMIC_OVERLAY,	// uncertified casters that are not culled
+	SHADOWMAP_DYNAMIC_RECEIVED	// every caster that is not culled (no rigid layer)
+};
+
+enum ShadowMapDepthFootprintFullReason_t
+{
+	SHADOWMAP_FOOTPRINT_UNKNOWN = 1, SHADOWMAP_FOOTPRINT_ROPE = 2, SHADOWMAP_FOOTPRINT_CUSTOM_DRAW = 4,
+	SHADOWMAP_FOOTPRINT_NONFINITE = 8, SHADOWMAP_FOOTPRINT_W_NONPOSITIVE = 16,
+	SHADOWMAP_FOOTPRINT_INVALID_BOUNDS = 32, SHADOWMAP_FOOTPRINT_QUEUED_ROPE = 64
+};
+
+// Synchronous feedback from the actual overlay draw; coordinates are chart-local. An empty rectangle wrote no pixels.
+// A vertex behind the light is clipped to the near plane with its triangle or bounds; it does not expand the whole
+// chart. Unknown geometry is full.
+struct ShadowMapDepthFootprint_t
+{
+	void Reset( const float *clip, int chartSize );
+	void AddPoint( const Vector &worldPoint );
+	void AddBounds( const Vector &worldMins, const Vector &worldMaxs );
+	void AddTriangle( const Vector &a, const Vector &b, const Vector &c );
+	void AddQuad( const Vector v[4] );
+	void SetFull( uint32 reason = SHADOWMAP_FOOTPRINT_UNKNOWN );
+	const float *matrix;
+	int size, x0, y0, x1, y1;
+	bool full;
+	uint32 reasons;
+};
+
+// Replay owns this record, never a caller's stack footprint or mutable cache matrix. CPU geometry stays separate;
+// merge the precise rope result only after IsComplete. AddConservativeBounds is main-thread only, before the queue,
+// and stays readable while the replay is still pending.
+class CShadowMapRopeFootprint : public CRefCounted<>
+{
+public:
+	CShadowMapRopeFootprint() : m_Complete( true ), m_HasConservative( false ) {}
+	void Reset( const float *clip, int size );
+	void BeginQueued();
+	ShadowMapDepthFootprint_t *BeginReplay();
+	void EndReplay();
+	bool IsComplete() const;
+	bool CanReset();
+	void AddConservativeBounds( const Vector &mins, const Vector &maxs );
+	bool CopyConservative( int &x0, int &y0, int &x1, int &y1, bool &full, uint32 &reasons ) const;
+	const ShadowMapDepthFootprint_t &GetFootprint() const { return m_Footprint; }
+private:
+	float m_Matrix[16];
+	ShadowMapDepthFootprint_t m_Footprint;
+	std::atomic<bool> m_Complete;
+	std::atomic<bool> m_HasConservative;
+	int m_ConservativeX0, m_ConservativeY0, m_ConservativeX1, m_ConservativeY1;
+	bool m_ConservativeFull;
+	uint32 m_ConservativeReasons;
+};
+
+class IMatCasterDX12;
+class IMaterialSystemDX12;
+class ITexture;
+
+struct DX12ShadowSkyClip
+{
+	ITexture *target;
+	const float *clipPositions;
+	uint32 vertexCount;
+	float depthBias;
+};
+
+struct ShadowMapDepthScene_t
+{
+	CViewSetup lightView, receiverView;
+	ShadowCasterVolume_t volume;
+	ShadowMapDetailOrientation_t detail;
+	const CUtlVector<ShadowMapSceneCaster_t> *casters;
+	const CUtlVector<int> *candidateIndices;
+	int candidateFirst, candidateCount;
+	IMaterialSystemDX12 *passMaterials;
+	IMatCasterDX12 *casterDraw;
+	ITexture *target;
+	int x, y, size;
+	bool clear, drawWorld, drawStatic, drawDynamic, drawDetail, orientedDetail, instanceCasters;
+	ShadowMapDynamicLayer_t dynamicLayer;
+	uint32 *overlayCasterDraws;
+	ShadowMapDepthFootprint_t *overlayFootprint;
+	CShadowMapRopeFootprint *overlayRopeFootprint;
+	const DX12ShadowSkyClip *skyClip; // null for unclipped charts
+	int skyRegion; // receiver's sealed region; only meaningful when skyClip is non-NULL
+};
+
+// Draws one shadow-map chart of a receiver view as a nested private-depth view.
+void ViewRender_DrawShadowMapScene( const ShadowMapDepthScene_t &scene );
+// Release map-scoped world-list scratch without waiting for engine/backend leases.
+void ViewRender_ClearShadowMapScenes();
 
 //-----------------------------------------------------------------------------
 // Data specific to intro mode to control rendering.
@@ -209,6 +322,7 @@ public:
 	virtual ~CRendering3dView() { ReleaseLists(); }
 
 	void Setup( const CViewSetup &setup );
+	ViewCustomVisibility_t *GetCustomVisibility() const { return m_pCustomVisibility; }
 
 	// What are we currently rendering? Returns a combination of DF_ flags.
 	virtual int		GetDrawFlags();
@@ -338,6 +452,12 @@ public:
 	IMaterial*		GetBlackCheap() { return m_BlackCheapMaterial; }
 
 	virtual void	InitFadeData( void );
+	bool			DrawDeferredSkybox();
+	// Opaque viewmodel depth inside the main view's opaque depth prepass (see viewrender.cpp).
+	void			DrawViewModelDepthPrepass();
+	// The viewmodels' view when this scene's depth prepass drew their depth (their pixels then hold real depth in the
+	// front DX12_VIEWMODEL_DEPTH_MAX of the range, which GTAO reads); else NULL.
+	const CViewSetup *ViewModelDepthInScene() const { return m_bViewModelDepthInScene ? &m_ViewModelDepthSetup : NULL; }
 
 protected:
 	// Sets up the view parameters
@@ -468,7 +588,8 @@ private:
 
 	// Water-related methods
 	void			DrawWorldAndEntities( bool bDrawSkybox, const CViewSetup &viewIn, int nClearFlags, VisibleFogVolumeInfo_t &fogVolumeInfo,
-										  const WaterRenderInfo_t &waterRenderInfo, ViewCustomVisibility_t *pCustomVisibility = NULL );
+										  const WaterRenderInfo_t &waterRenderInfo, ViewCustomVisibility_t *pCustomVisibility = NULL,
+										  bool bPreserveSkyColor = false );
 
 	virtual void	ViewDrawScene_Intro( const CViewSetup &view, int nClearFlags, const IntroData_t &introData );
 
@@ -487,6 +608,7 @@ private:
 
 	bool			UpdateRefractIfNeededByList( CViewModelRenderablesList::RenderGroups_t &list );
 	void			DrawRenderablesInList( CViewModelRenderablesList::RenderGroups_t &list, int flags = 0 );
+	void			DrawViewModelMotionVectors( const CViewSetup &viewRender, CViewModelRenderablesList::RenderGroups_t &list, bool bDepthHack );
 
 	// Sets up, cleans up the main 3D view
 	void			SetupMain3DView( int nSlot, const CViewSetup &view, const CViewSetup &hudViewSetup, int &nClearFlags, ITexture *pRenderTarget );
@@ -536,6 +658,10 @@ private:
 	Frustum m_Frustum;
 
 	CBase3dView *m_pActiveRenderer;
+	CRendering3dView *m_pDeferredSkybox; // Non-owning; the RenderView stack retains the sky view.
+	const CViewSetup *m_pViewModelPrepassView; // The main scene's view while ViewDrawScene draws a scene whose viewmodels follow it; else NULL.
+	bool m_bViewModelDepthInScene; // DrawViewModelDepthPrepass drew into the current scene (m_ViewModelDepthSetup)
+	CViewSetup m_ViewModelDepthSetup;
 	CSimpleRenderExecutor m_SimpleExecutor;
 
 	struct FreezeParams_t

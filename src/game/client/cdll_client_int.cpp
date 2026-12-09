@@ -144,6 +144,10 @@
 #endif // !NO_STEAM
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "framegen_dx12.h"
+#include "postprocess_dx12.h"
+#include "shadowmaps_dx12.h"
+
 #include "tier0/memdbgon.h"
 
 extern IClientMode *GetClientModeNormal();
@@ -1319,6 +1323,10 @@ bool InitGameSystems( CreateInterfaceFn appSystemFactory )
 	if ( !IGameSystem::InitAllSystems() )
 		return false;
 
+	// Runtime shadow maps: resolve the DX12 lighting interface before any map can load.
+	// A missing interface only disables feature-map admission.
+	ShadowMapsDX12_Init();
+
 	for ( int hh = 0; hh < MAX_SPLITSCREEN_PLAYERS; ++hh )
 	{
 		ACTIVE_SPLITSCREEN_PLAYER_GUARD_VGUI( hh );
@@ -1644,6 +1652,9 @@ void CHLClient::Shutdown( void )
 
 	C_BaseAnimating::ShutdownBoneSetupThreadPool();
 	ClientWorldFactoryShutdown();
+
+	// Runtime shadow maps: drain and release backend state before this DLL unloads.
+	ShadowMapsDX12_Shutdown();
 
 	g_pGameSaveRestoreBlockSet->RemoveBlockHandler( GetViewEffectsRestoreBlockHandler() );
 	g_pGameSaveRestoreBlockSet->RemoveBlockHandler( GetPhysSaveRestoreBlockHandler() );
@@ -2201,7 +2212,21 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 		return;
 	g_bLevelInitialized = true;
 
+	PostProcessDX12_ValidateConfig();
+
 	engine->TickProgressBar();
+
+	// Validate the shadow-map manifest and require exact native high-resolution admission before client systems
+	// initialize. A map whose enhanced lighting cannot be admitted keeps its own lighting; only a rejected native
+	// bridge disconnects.
+	{
+		char szShadowError[256] = {};
+		if ( !ShadowMapsDX12_LevelInitPreEntity( pMapName, szShadowError, sizeof( szShadowError ) ) )
+		{
+			Warning( "%s\n", szShadowError );
+			engine->ClientCmd_Unrestricted( "disconnect\n" );
+		}
+	}
 
 	input->LevelInit();
 
@@ -2278,6 +2303,7 @@ void CHLClient::LevelInitPostEntity( )
 
 	IGameSystem::LevelInitPostEntityAllSystems();
 	C_PhysPropClientside::RecreateAll();
+	ShadowMapsDX12_PrepareStaticPropReceivers();
 	for ( int hh = 0; hh < MAX_SPLITSCREEN_PLAYERS; ++hh )
 	{
 		ACTIVE_SPLITSCREEN_PLAYER_GUARD( hh );
@@ -2325,6 +2351,10 @@ void CHLClient::LevelShutdown( void )
 	DebugDumpEntity( "level_shutdown\t" );
 	g_bLevelInitialized = false;
 
+	// Disable admission and drain native material/client views while entities and
+	// the leaf system still exist. Keep this bracket through all level teardown.
+	ShadowMapsDX12_BeginClientLevelShutdown();
+
 	// Disable abs recomputations when everything is shutting down
 	CBaseEntity::EnableAbsRecomputations( false );
 
@@ -2352,6 +2382,7 @@ void CHLClient::LevelShutdown( void )
 
 	// Now do the post-entity shutdown of all systems
 	IGameSystem::LevelShutdownPostEntityAllSystems();
+	ShadowMapsDX12_LevelShutdown();
 
 	view->LevelShutdown();
 	beams->ClearBeams();
@@ -2386,6 +2417,7 @@ void CHLClient::LevelShutdown( void )
 	ResetStringTablePointers();
 
 	CStudioHdr::CActivityToSequenceMapping::ResetMappings();
+	ShadowMapsDX12_EndClientLevelShutdown();
 }
 
 void CHLClient::OnLevelLoadingStarted( void )
@@ -2997,6 +3029,8 @@ void OnRenderEnd()
 void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 {
 	g_CurFrameStage = curStage;
+	// Reflex/XeLL latency markers for DX12 frame generation (time-critical, straight to the shader API).
+	FrameGenDX12_FrameStage( curStage );
 	g_bEngineIsHLTV = engine->IsHLTV();
 
 	tmZoneFiltered( TELEMETRY_LEVEL0, 50, TMZF_NONE, "%s curStage:%d", __FUNCTION__, curStage );
@@ -3069,6 +3103,8 @@ void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 		break;
 	case FRAME_START:
 		{
+			ShadowMapsDX12_OnDeviceReset();
+			ShadowMapsDX12_CommitPbrOverride();
 			// Mark the frame as open for client fx additions
 			SetFXCreationAllowed( true );
 			SetBeamCreationAllowed( true );

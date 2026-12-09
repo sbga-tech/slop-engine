@@ -7098,6 +7098,31 @@ float CShaderAPIDX12::GetFloatRenderingParameter( int parm_number ) const
 	return parm_number >= 0 && parm_number < (int)ARRAYSIZE( m_RenderingFloats ) ? m_RenderingFloats[parm_number] : 0.0f;
 }
 
+int CShaderAPIDX12::FrameEpoch()
+{
+	return GetIntRenderingParameter( INT_RENDERPARM_DX12_FRAME_EPOCH );
+}
+
+int CShaderAPIDX12::UpscaleStatus()
+{
+	return GetIntRenderingParameter( INT_RENDERPARM_DX12_UPSCALE_STATUS );
+}
+
+int CShaderAPIDX12::UpscaleCaps()
+{
+	return GetIntRenderingParameter( INT_RENDERPARM_DX12_UPSCALE_CAPS );
+}
+
+int CShaderAPIDX12::RayReconstructionStatus()
+{
+	return GetIntRenderingParameter( INT_RENDERPARM_DX12_NR_STATUS );
+}
+
+void CShaderAPIDX12::RequestUpscaleProbe()
+{
+	SetIntRenderingParameter( INT_RENDERPARM_DX12_UPSCALE_PROBE, 1 );
+}
+
 int CShaderAPIDX12::GetIntRenderingParameter( int parm_number ) const
 {
 	if ( parm_number == INT_RENDERPARM_DX12_UPSCALE_CAPS )

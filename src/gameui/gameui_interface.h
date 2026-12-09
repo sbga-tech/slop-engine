@@ -16,6 +16,7 @@
 #include "convar.h"
 
 class IGameClientExports;
+class IGameClientGraphicsDX12;
 class CCommand;
 
 //-----------------------------------------------------------------------------
@@ -146,5 +147,6 @@ extern CGameUI &GameUI();
 
 // expose client interface
 extern IGameClientExports *GameClientExports();
+extern IGameClientGraphicsDX12 *GameClientGraphicsDX12();
 
 #endif // GAMEUI_INTERFACE_H

@@ -28,6 +28,14 @@ IMPLEMENT_CLIENTCLASS_DT(C_PhysicsProp, DT_PhysicsProp, CPhysicsProp)
 END_RECV_TABLE()
 
 ConVar r_PhysPropStaticLighting( "r_PhysPropStaticLighting", "0", FCVAR_RELEASE );
+
+bool C_PhysicsProp::CanReuseRigidShadowDepth() const
+{
+	// OnInternalDrawModel changes only lighting, except that its sleep transition can reject the draw.
+	if ( !r_PhysPropStaticLighting.GetBool() || !m_bCanUseStaticLighting )
+		return true;
+	return !m_bAwake && !m_bAwakeLastTime;
+}
 ConVar cl_glow_physics_props( "cl_glow_physics_props", "0" );
 
 // @MULTICORE (toml 9/18/2006): this visualization will need to be implemented elsewhere

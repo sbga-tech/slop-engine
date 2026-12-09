@@ -46,6 +46,7 @@ private:
 	bool	m_bState;
 	float	m_flLightFOV;
 	bool	m_bEnableShadows;
+	bool	m_bVolumetric;
 	bool	m_bLightOnlyTarget;
 	bool	m_bLightWorld;
 	bool	m_bCameraSpace;
@@ -63,6 +64,7 @@ IMPLEMENT_CLIENTCLASS_DT( C_EnvProjectedTexture, DT_EnvProjectedTexture, CEnvPro
 	RecvPropBool(	 RECVINFO( m_bState )			),
 	RecvPropFloat(	 RECVINFO( m_flLightFOV )		),
 	RecvPropBool(	 RECVINFO( m_bEnableShadows )	),
+	RecvPropBool(	 RECVINFO( m_bVolumetric )		),
 	RecvPropBool(	 RECVINFO( m_bLightOnlyTarget ) ),
 	RecvPropBool(	 RECVINFO( m_bLightWorld )		),
 	RecvPropBool(	 RECVINFO( m_bCameraSpace )		),
@@ -195,6 +197,8 @@ void C_EnvProjectedTexture::UpdateLight( bool bForceUpdate )
 	state.m_nSpotlightTextureFrame = m_nSpotlightTextureFrame;
 
 	state.m_nShadowQuality = m_nShadowQuality; // Allow entity to affect shadow quality
+	// DX12 volumetric opt-in, published with the projected light (DX12_VOLUMETRIC_LIGHT_ENABLED).
+	state.m_bVolumetric = m_bVolumetric;
 
 	if( m_LightHandle == CLIENTSHADOW_INVALID_HANDLE )
 	{

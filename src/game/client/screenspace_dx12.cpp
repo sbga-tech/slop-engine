@@ -407,7 +407,7 @@ void ScreenSpaceDX12_DrawDeferredLighting( IMatRenderContext *context )
 void ScreenSpaceDX12_BeginVolumetrics( const CViewSetup &view )
 {
 	if ( !ScreenSpaceDX12_Available() || ScreenSpaceDX12_ContactDebug() ||
-	    !r_volumetric.GetBool() || CurrentViewID() != VIEW_MAIN || view.m_eStereoEye != STEREO_EYE_MONO ||
+	    !r_volumetric.GetBool() || CurrentViewID() != VIEW_MAIN ||
 	    building_cubemaps.GetBool() || g_pIntroData )
 		return;
 	CMatRenderContextPtr pRenderContext( materials );

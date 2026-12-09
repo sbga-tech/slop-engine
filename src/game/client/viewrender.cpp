@@ -14,6 +14,17 @@
 #include "clientsideeffects.h"
 #include "particlemgr.h"
 #include "viewrender.h"
+#include "motionvectors_dx12.h"
+#include "upscaler_dx12.h"
+#include "postprocess_dx12.h"
+#include "../../materialsystem/mod_impl/imatgpu_dx12.h"
+#include "../../materialsystem/mod_impl/imatcaster_dx12.h"
+#include "gtao_dx12.h"
+#include "pbr_debug_dx12.h"
+#include "screenspace_dx12.h"
+#include "scene_passes_dx12.h"
+#include "ssr_dx12.h"
+#include "framegen_dx12.h"
 #include "iclientmode.h"
 #include "voice_status.h"
 #include "glow_overlay.h"
@@ -25,6 +36,7 @@
 #include "detailobjectsystem.h"
 #include "tier0/vprof.h"
 #include "tier1/mempool.h"
+#include "tier1/utlhashtable.h"
 #include "vstdlib/jobthread.h"
 #include "datacache/imdlcache.h"
 #include "engine/ienginetrace.h"
@@ -73,6 +85,8 @@
 
 // Projective textures
 #include "c_env_projected_texture.h"
+#include "shadowmaps_dx12.h"
+#include "shadowmap_scene.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -83,6 +97,37 @@ static void testfreezeframe_f( void )
 	view->FreezeFrame( 3.0 );
 }
 static ConCommand test_freezeframe( "test_freezeframe", testfreezeframe_f, "Test the freeze frame code.", FCVAR_CHEAT );
+
+class CShadowMapReceiverScope
+{
+public:
+	CShadowMapReceiverScope() : m_bBegun( false ) {}
+	CShadowMapReceiverScope( const CViewSetup &setup, ShadowMapReceiverViewKind_t kind )
+		: m_bBegun( false ) { Begin( setup, kind ); }
+	~CShadowMapReceiverScope() { Finish(); }
+	// The 2019 engine restores the outer view's near/far in PopView, so no metadata refresh is needed here.
+	void Begin( const CViewSetup &setup, ShadowMapReceiverViewKind_t kind, float maxReceiverDepth = FLT_MAX,
+		const ShadowMapViewModelCasters_t *viewModel = NULL )
+	{
+		Finish();
+		m_bBegun = ShadowMapsDX12_BeginReceiverView( setup, kind, maxReceiverDepth, viewModel );
+	}
+	bool CanDraw() const { return ShadowMapsDX12_CanDrawReceiverViews(); }
+	void Finish() { if ( m_bBegun ) { ShadowMapsDX12_EndReceiverView(); m_bBegun = false; } }
+private:
+	bool m_bBegun;
+};
+
+static ShadowMapReceiverViewKind_t ShadowMapViewKind( view_id_t id, int flags )
+{
+	if ( flags & DF_RENDER_REFLECTION ) return SHADOWMAP_VIEW_REFLECTION;
+	if ( flags & DF_RENDER_REFRACTION ) return SHADOWMAP_VIEW_REFRACTION;
+	if ( id == VIEW_MONITOR ) return SHADOWMAP_VIEW_MONITOR;
+	if ( id == VIEW_REFLECTION ) return SHADOWMAP_VIEW_REFLECTION;
+	if ( id == VIEW_REFRACTION ) return SHADOWMAP_VIEW_REFRACTION;
+	if ( id == VIEW_INTRO_PLAYER || id == VIEW_INTRO_CAMERA ) return SHADOWMAP_VIEW_INTRO;
+	return SHADOWMAP_VIEW_MAIN;
+}
 
 //-----------------------------------------------------------------------------
 
@@ -112,6 +157,39 @@ static ConVar r_skybox( "r_skybox","1", FCVAR_CHEAT, "Enable the rendering of sk
 ConVar r_drawviewmodel( "r_drawviewmodel","1", FCVAR_CHEAT );
 static ConVar r_drawtranslucentrenderables( "r_drawtranslucentrenderables", "1", FCVAR_CHEAT );
 static ConVar r_drawopaquerenderables( "r_drawopaquerenderables", "1", FCVAR_CHEAT );
+static ConVar r_viewmodel_depth_prepass( "r_viewmodel_depth_prepass", "1", FCVAR_ARCHIVE, "DX12: draw the opaque first-person viewmodels into depth with the main view's opaque depth prepass (r_depth_prepass), so the scene is not shaded under them", true, 0, true, 1 );
+static ConVar r_threaded_renderables( "r_threaded_renderables", "1", 0,
+	"Use client workers to cull large shadow draws and project caster footprints." );
+// The local flashlight starts a few units from the eye (r_flashlightoffset*: ~7 high, ~19 low), so seen from that eye
+// any caster's flashlight shadow falls almost exactly behind the caster itself: the visible sliver is the light-to-eye
+// offset projected across the caster's distance. Far casters only cost depth-pass work (a horde, a street of props).
+static ConVar r_flashlight_shadow_caster_dist( "r_flashlight_shadow_caster_dist", "400", FCVAR_ARCHIVE,
+	"Models and static props whose bounds are all farther than this (and than 16x the flashlight's offset from the eye) "
+	"from the local player's flashlight do not cast into its shadow depth texture; 0 keeps every caster" );
+
+// True while the local player's own flashlight depth texture is rendering (other projected lights are seen from the
+// side and keep every caster) for a caster whose nearest bounds point is beyond the cutoff.
+static bool SkipFlashlightCaster( IClientRenderable *pRenderable )
+{
+	const float cutoff = r_flashlight_shadow_caster_dist.GetFloat();
+	if ( cutoff <= 0.0f || CurrentViewID() != VIEW_SHADOW_DEPTH_TEXTURE )
+		return false;
+	C_BasePlayer *pLocal = C_BasePlayer::GetLocalPlayer();
+	if ( !pLocal )
+		return false;
+	const Vector &light = CurrentViewOrigin();
+	const float offset = light.DistTo( pLocal->EyePosition() );
+	if ( offset > 128.0f )
+		return false;
+	// 16x the offset keeps the shadow's parallax from the eye under ~3.6 degrees past the cutoff.
+	const float maxDistance = MAX( cutoff, 16.0f * offset );
+	Vector mins, maxs;
+	pRenderable->GetRenderBoundsWorldspace( mins, maxs );
+	Vector nearest;
+	for ( int axis = 0; axis < 3; ++axis )
+		nearest[axis] = clamp( light[axis], mins[axis], maxs[axis] );
+	return nearest.DistToSqr( light ) > maxDistance * maxDistance;
+}
 
 ConVar r_flashlightvolumetrics( "r_flashlightvolumetrics", "1" );
 ConVar r_flashlightvolumetricsdrawnatend( "r_flashlightvolumetricsdrawnatend", "1" );
@@ -442,17 +520,21 @@ class CBaseWorldView : public CRendering3dView
 	DECLARE_CLASS( CBaseWorldView, CRendering3dView );
 protected:
 	CBaseWorldView(CViewRender *pMainView) : CRendering3dView( pMainView ), m_flWaterFogFar( 0.0f ) {}
+	CShadowMapReceiverScope m_ShadowReceiverScope;
 
 	virtual bool	AdjustView( float waterHeight );
 
 	void			DrawSetup( float waterHeight, int flags, float waterZAdjust, int iForceViewLeaf = -1 );
-	void			DrawExecute( float waterHeight, view_id_t viewID, float waterZAdjust, float flWaterFogEnd );
+	void			DrawExecute( float waterHeight, view_id_t viewID, float waterZAdjust, float flWaterFogEnd, bool bCheapWaterView = false );
 
 	virtual void	PushView( float waterHeight );
 	virtual void	PopView();
 
 protected:
 	void DrawWaterFogFarPlane( float flWaterFogEnd );
+	void			CollectMotionVectorRenderables( CUtlVector< CClientRenderablesList::CEntry > &list );
+	void			DrawMotionVectors( const CUtlVector< CClientRenderablesList::CEntry > &list );
+	void			DrawDeferredSkybox( view_id_t viewID );
 
 	float m_flWaterFogFar;
 };
@@ -472,7 +554,7 @@ public:
 	  {
 	  }
 
-	bool			Setup( const CViewSetup &view, int *pClearFlags, SkyboxVisibility_t *pSkyboxVisible );
+	bool			Setup( const CViewSetup &view, int *pClearFlags, SkyboxVisibility_t *pSkyboxVisible, bool bDeferred = false );
 	void			Draw();
 
 protected:
@@ -810,7 +892,7 @@ public:
 		m_TranslucentEntitiesAboveWaterView( pMainView )
 	{}
 
-	void Setup(  const CViewSetup &view, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t& waterInfo );
+	void Setup( const CViewSetup &view, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t &waterInfo, bool bPreserveSkyColor );
 	void			Draw();
 
 	class CReflectionView : public CBaseWorldView
@@ -1097,6 +1179,7 @@ PRECACHE_REGISTER_BEGIN( GLOBAL, PrecachePostProcessingEffects )
 	PRECACHE( MATERIAL, "dev/engine_post" )
 	PRECACHE( MATERIAL, "dev/engine_post_splitscreen" )
 	PRECACHE( MATERIAL, "dev/motion_blur" )
+	PRECACHE( MATERIAL, "dev/motion_blur_mv" )
 	PRECACHE( MATERIAL, "dev/halo_add_to_screen" )
 	PRECACHE( MATERIAL, "dev/depth_of_field" )
 	PRECACHE( MATERIAL, "dev/blurgaussian_3x3" )
@@ -1260,6 +1343,9 @@ CViewRender::CViewRender()
 	m_flCheapWaterEndDistance = 0.1f;
 	m_BaseDrawFlags = 0;
 	m_pActiveRenderer = NULL;
+	m_pDeferredSkybox = NULL;
+	m_pViewModelPrepassView = NULL;
+	m_bViewModelDepthInScene = false;
 	m_pCurrentlyDrawingEntity = NULL;
 	m_bAllowViewAccess = false;
 }
@@ -1354,6 +1440,112 @@ void CViewRender::DrawRenderablesInList( CViewModelRenderablesList::RenderGroups
 	m_pCurrentlyDrawingEntity = NULL;
 }
 
+// Viewmodels are drawn into the front of the depth range so nothing of the scene intersects them. The screen-space
+// effects read native depth below this as "no geometry" (DX12_VIEWMODEL_DEPTH_MAX, viewmodel_depth.hlsli).
+static const float kViewModelDepthRangeMax = 0.1f;
+
+void CViewRender::DrawViewModelMotionVectors( const CViewSetup &viewRender, CViewModelRenderablesList::RenderGroups_t &list, bool bDepthHack )
+{
+	VPROF_BUDGET( "CViewRender::DrawViewModelMotionVectors", VPROF_BUDGETGROUP_OTHER_UNACCOUNTED );
+
+	// Empty automatic passes advance camera history without copying unchanged
+	// motion. Force mode retains the ordinary pass for custom target users.
+
+	CMatRenderContextPtr pRenderContext( materials );
+	// The pushed viewport is 0..1 deep. The viewmodels were drawn (and, with r_viewmodel_depth_prepass, put into the
+	// depth buffer) through DepthRange( 0, kViewModelDepthRangeMax ): their velocity draws must land on that same depth
+	// or the LEQUAL test rejects them, leaving the camera reprojection of their compressed depth (a large bogus velocity
+	// that motion blur smears the weapon with).
+	if ( bDepthHack )
+		pRenderContext->DepthRange( 0.0f, kViewModelDepthRangeMax );
+	const Rect_t viewport = { viewRender.x, viewRender.y, viewRender.width, viewRender.height };
+	if ( !MotionVectorsDX12_BeginPass( pRenderContext, viewport, true, list.Count() != 0 ) )
+		return;
+
+	Assert( m_pCurrentlyDrawingEntity == NULL );
+	for ( int i = 0; i < list.Count(); ++i )
+	{
+		IClientRenderable *pRenderable = list[i].m_pRenderable;
+		if ( pRenderable->ShouldDraw() )
+		{
+			MotionVectorsDX12_SetObject( pRenderable );
+			m_pCurrentlyDrawingEntity = pRenderable->GetIClientUnknown()->GetBaseEntity();
+			pRenderable->DrawModel( STUDIO_RENDER, list[i].m_InstanceData );
+		}
+	}
+	m_pCurrentlyDrawingEntity = NULL;
+
+	MotionVectorsDX12_EndPass( pRenderContext );
+}
+
+// The projection the viewmodels are drawn with: the main view through their own field of view and depth planes.
+static CViewSetup ViewModelViewSetup( const CViewSetup &view )
+{
+	CViewSetup viewModelSetup( view );
+	viewModelSetup.zNear = view.zNearViewmodel;
+	viewModelSetup.zFar = view.zFarViewmodel;
+	viewModelSetup.fov = view.fovViewmodel;
+	viewModelSetup.m_flAspectRatio = engine->GetScreenAspectRatio( view.width, view.height );
+	return viewModelSetup;
+}
+
+static bool ViewModelListNeedsFrameBuffer( const CViewModelRenderablesList::RenderGroups_t &list )
+{
+	for ( int i = 0; i < list.Count(); ++i )
+	{
+		if ( list[i].m_pRenderable->GetRenderFlags() & ERENDERFLAGS_NEEDS_POWER_OF_TWO_FB )
+			return true;
+	}
+	return false;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Opaque viewmodel depth, drawn inside the main view's opaque depth prepass with the projection, depth
+//			range and submission DrawViewModels uses after the scene. Nothing of the 3D scene shows through an
+//			opaque viewmodel, so the world, renderables and translucents are then not shaded under it, and the
+//			viewmodels' own colour pass has no overdraw.
+//-----------------------------------------------------------------------------
+void CViewRender::DrawViewModelDepthPrepass()
+{
+#ifndef PORTAL // Near a portal the viewmodels clear depth instead of using the depth range this relies on.
+	if ( !m_pViewModelPrepassView || !r_viewmodel_depth_prepass.GetBool() || ToolsEnabled() || !ShouldDrawViewModel( true ) )
+		return;
+	// Depth of field filters the scene before the viewmodels are drawn, so it needs the scene behind them.
+	if ( IsDepthOfFieldEnabled() )
+		return;
+	CViewModelRenderablesList list;
+	ClientLeafSystem()->CollateViewModelRenderables( &list );
+	CViewModelRenderablesList::RenderGroups_t &opaqueList = list.m_RenderGroups[ CViewModelRenderablesList::VM_GROUP_OPAQUE ];
+	if ( opaqueList.Count() == 0 )
+		return;
+	// A refracting viewmodel samples the scene behind it (UpdateRefractIfNeededByList).
+	if ( ViewModelListNeedsFrameBuffer( opaqueList ) ||
+		ViewModelListNeedsFrameBuffer( list.m_RenderGroups[ CViewModelRenderablesList::VM_GROUP_TRANSLUCENT ] ) )
+		return;
+
+	CMatRenderContextPtr pRenderContext( materials );
+	// Water fog selects another vertex shader combo than the fog-free colour pass; only identical vertex programs
+	// are relied on to reproduce the depth.
+	if ( pRenderContext->GetFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z )
+		return;
+	pRenderContext->MatrixMode( MATERIAL_PROJECTION );
+	pRenderContext->PushMatrix();
+	m_ViewModelDepthSetup = ViewModelViewSetup( *m_pViewModelPrepassView );
+	render->Push3DView( pRenderContext, m_ViewModelDepthSetup, 0, NULL, GetFrustum() );
+	pRenderContext->DepthRange( 0.0f, kViewModelDepthRangeMax );
+	DrawRenderablesInList( opaqueList );
+	m_bViewModelDepthInScene = true;
+	pRenderContext->DepthRange( 0.0f, 1.0f );
+	render->PopView( pRenderContext, GetFrustum() );
+	pRenderContext->MatrixMode( MATERIAL_PROJECTION );
+	pRenderContext->PopMatrix();
+	// DrawRenderablesInList leaves the viewmodels' alpha and colour modulation set.
+	static const float one[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	render->SetColorModulation( one );
+	render->SetBlend( 1.0f );
+#endif
+}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Actually draw the view model
@@ -1390,13 +1582,10 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel )
 	pRenderContext->MatrixMode( MATERIAL_PROJECTION );
 	pRenderContext->PushMatrix();
 
-	CViewSetup viewModelSetup( view );
-	viewModelSetup.zNear = view.zNearViewmodel;
-	viewModelSetup.zFar = view.zFarViewmodel;
-	viewModelSetup.fov = view.fovViewmodel;
-	viewModelSetup.m_flAspectRatio = engine->GetScreenAspectRatio( view.width, view.height );
+	CViewSetup viewModelSetup = ViewModelViewSetup( view );
 
 	render->Push3DView( pRenderContext, viewModelSetup, 0, NULL, GetFrustum() );
+	CShadowMapReceiverScope shadowScope;
 
 #ifdef PORTAL //the depth range hack doesn't work well enough for the portal mod (and messing with the depth hack values makes some models draw incorrectly)
 				//step up to a full depth clear if we're extremely close to a portal (in a portal environment)
@@ -1412,10 +1601,6 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel )
 	float depthmin = 0.0f;
 	float depthmax = 1.0f;
 
-	// HACK HACK:  Munge the depth range to prevent view model from poking into walls, etc.
-	// Force clipped down range
-	if( bUseDepthHack )
-		pRenderContext->DepthRange( 0.0f, 0.1f );
 	
 	CViewModelRenderablesList list;
 	ClientLeafSystem()->CollateViewModelRenderables( &list );
@@ -1447,26 +1632,133 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel )
 		}
 	}
 
-	// Update refract for opaque models & draw
-	bool bUpdatedRefractForOpaque = UpdateRefractIfNeededByList( opaqueList );
-	DrawRenderablesInList( opaqueList );
-
-	// Update refract for translucent models (if we didn't already update it above) & draw
-	if ( !bUpdatedRefractForOpaque ) // Only do this once for better perf
+	// Collation may contain hidden or model-less viewmodels. Match the draw
+	// predicate before preparing shadows for a receiver that will not exist.
+	bool hasReceiver = false;
+	bool hasOpaqueReceiver = false;
+	// Camera-forward extent of the drawn viewmodels: no viewmodel pixel lies beyond it.
+	float maxReceiverDepth = 0.0f;
+	// Opaque studio viewmodels (weapon, arms) cast sun shadows onto the viewmodel only.
+	CUtlVector< IClientRenderable * > selfCasters( 0, 8 );
+	Vector receiverMins( FLT_MAX, FLT_MAX, FLT_MAX ), receiverMaxs( -FLT_MAX, -FLT_MAX, -FLT_MAX );
+	Vector viewForward;
+	AngleVectors( viewModelSetup.angles, &viewForward );
+	auto addReceiver = [&]( IClientRenderable *pRenderable, bool opaque )
 	{
-		UpdateRefractIfNeededByList( translucentList );
+		if ( !pRenderable->ShouldDraw() )
+			return;
+		hasReceiver = true;
+		hasOpaqueReceiver |= opaque;
+		const model_t *model = pRenderable->GetModel();
+		if ( opaque && model && modelinfo->GetModelType( model ) == mod_studio )
+			selfCasters.AddToTail( pRenderable );
+		Vector mins, maxs;
+		pRenderable->GetRenderBoundsWorldspace( mins, maxs );
+		VectorMin( receiverMins, mins, receiverMins );
+		VectorMax( receiverMaxs, maxs, receiverMaxs );
+		for ( int c = 0; c < 8; ++c )
+		{
+			const Vector corner( ( c & 1 ) ? maxs.x : mins.x, ( c & 2 ) ? maxs.y : mins.y, ( c & 4 ) ? maxs.z : mins.z );
+			maxReceiverDepth = MAX( maxReceiverDepth, DotProduct( corner - viewModelSetup.origin, viewForward ) );
+		}
+	};
+	for ( int i = 0; i < opaqueList.Count(); ++i )
+		addReceiver( opaqueList[i].m_pRenderable, true );
+	for ( int i = 0; i < translucentList.Count(); ++i )
+		addReceiver( translucentList[i].m_pRenderable, false );
+	if ( hasReceiver )
+	{
+		PIXEVENT( pRenderContext, "Viewmodel shadow setup" );
+		const ShadowMapViewModelCasters_t viewModel = { selfCasters.Base(), selfCasters.Count(), receiverMins, receiverMaxs };
+		shadowScope.Begin( viewModelSetup, SHADOWMAP_VIEW_VIEWMODEL, maxReceiverDepth, &viewModel );
 	}
-	DrawRenderablesInList( translucentList, STUDIO_TRANSPARENCY );
+
+	// HACK HACK:  Munge the depth range to prevent view model from poking into walls, etc.
+	// Force clipped down range. Nested shadow views reset the context depth range to 0..1, so apply the
+	// override after their depth work has finished.
+	if( bUseDepthHack )
+		pRenderContext->DepthRange( 0.0f, kViewModelDepthRangeMax );
+
+	if ( shadowScope.CanDraw() )
+	{
+		// Update refract for opaque models, or else for translucent models (only once for better perf)
+		if ( !UpdateRefractIfNeededByList( opaqueList ) )
+		{
+			UpdateRefractIfNeededByList( translucentList );
+		}
+
+		static const float one[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+		const bool bMainBackBuffer = CurrentViewID() == VIEW_MAIN && pRenderContext->GetRenderTarget() == nullptr;
+		// Contacts need the viewmodel projection and compressed depth, not the world bracket's depth.
+		// Refraction captures the scene first; the optional replay uses the exact colour-pass list.
+		IMatRenderContextDX12 *pNativeScene = nullptr;
+		bool bViewModelContacts = false, bViewModelBounce = false;
+		if ( bShouldDrawPlayerViewModel && hasOpaqueReceiver && bUseDepthHack && !bShouldDrawToolViewModels &&
+			bMainBackBuffer && !view.m_bOrtho && !building_cubemaps.GetBool() && !g_pIntroData )
+		{
+			bViewModelContacts = ScreenSpaceDX12_ViewModelContacts();
+			bViewModelBounce = ScreenSpaceDX12_ViewModelBounce();
+			if ( bViewModelContacts || bViewModelBounce )
+				pNativeScene = ScreenSpaceDX12_NativeContext( pRenderContext );
+			if ( pNativeScene && bViewModelContacts )
+			{
+				PIXEVENT( pRenderContext, "Viewmodel contact depth" );
+				if ( ScreenSpaceDX12_BeginContacts( pRenderContext, true, m_bViewModelDepthInScene, false ) )
+				{
+					DrawRenderablesInList( opaqueList );
+					// The replay's alpha/modulation must not leak into its first colour draw.
+					render->SetColorModulation( one );
+					render->SetBlend( 1.0f );
+				}
+				ScreenSpaceDX12_EndContacts( pRenderContext );
+			}
+		}
+
+		IMatRenderContextDX12 *forward = bUseDepthHack && bMainBackBuffer ? ScreenSpaceDX12_NativeContext( pRenderContext ) : nullptr;
+		if ( forward )
+			SSRDX12_BeginForward( pRenderContext, *forward, true );
+		const bool rayReconstruction = UpscalerDX12_RayReconstructionView();
+		IMatRenderContextDX12 *pGuideContext = SceneDX12_Context( pRenderContext );
+		const bool captureViewModel = pGuideContext && pRenderContext->GetRenderTarget() == nullptr &&
+			( rayReconstruction || bViewModelBounce ) && SceneDX12_GetGBufferTargets().albedo &&
+			SceneDX12_BeginGBuffer( pRenderContext, pGuideContext, false, false, !rayReconstruction, true );
+		{
+			PIXEVENT( pRenderContext, "Viewmodel opaque lighting" );
+			DrawRenderablesInList( opaqueList );
+		}
+		if ( captureViewModel )
+		{
+			PIXEVENT( pRenderContext, "Viewmodel material guides" );
+			SceneDX12_EndGBuffer( pRenderContext, pGuideContext );
+			if ( pNativeScene && bViewModelBounce )
+				ScreenSpaceDX12_DrawBounce( pRenderContext, true );
+		}
+		if ( MotionVectorsDX12_Enabled() && !building_cubemaps.GetBool() )
+		{
+			PIXEVENT( pRenderContext, "Viewmodel velocity" );
+			DrawViewModelMotionVectors( view, opaqueList, bUseDepthHack );
+		}
+		{
+			PIXEVENT( pRenderContext, "Viewmodel transparency" );
+			DrawRenderablesInList( translucentList, STUDIO_TRANSPARENCY );
+		}
+		if ( forward )
+			SSRDX12_EndForward( *forward );
+		if ( pNativeScene && bViewModelContacts )
+			ScreenSpaceDX12_ClearContacts( pRenderContext );
+	}
 
 	// Reset the depth range to the original values
 	if( bUseDepthHack )
 		pRenderContext->DepthRange( depthmin, depthmax );
 
+	shadowScope.Finish();
 	render->PopView( pRenderContext, GetFrustum() );
 
 	// Restore the matrices
 	pRenderContext->MatrixMode( MATERIAL_PROJECTION );
 	pRenderContext->PopMatrix();
+	m_bViewModelDepthInScene = false;
 
 	#if defined( _X360 )
 		pRenderContext->PopVertexShaderGPRAllocation();
@@ -1719,6 +2011,12 @@ void CViewRender::ViewDrawScene( bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxV
 		g_pClientShadowMgr->ComputeShadowDepthTextures( view );
 	}
 
+	// PBR shaders evaluate every projected light (flashlight, env_projectedtexture) in their standard pass; other views reuse this packet
+	if ( ( viewID == VIEW_MAIN ) && ( !view.m_bDrawWorldNormal ) )
+	{
+		g_pClientShadowMgr->PublishProjectedLights( view, r_flashlightdepthtexture.GetBool() );
+	}
+
 	m_BaseDrawFlags = baseDrawFlags;
 
 	SetupCurrentView( view.origin, view.angles, viewID, view.m_bDrawWorldNormal, view.m_bCullFrontFaces );
@@ -1746,7 +2044,12 @@ void CViewRender::ViewDrawScene( bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxV
 
 	ParticleMgr()->IncrementFrameCode();
 
-	DrawWorldAndEntities( drawSkybox, view, nClearFlags, fogVolumeInfo, waterRenderInfo, pCustomVisibility );
+	ScreenSpaceDX12_BeginVolumetrics( view );
+	m_pViewModelPrepassView = ( bDrawViewModel && viewID == VIEW_MAIN ) ? &view : NULL;
+	m_bViewModelDepthInScene = false;
+	DrawWorldAndEntities( drawSkybox, view, nClearFlags, fogVolumeInfo, waterRenderInfo, pCustomVisibility, bDrew3dSkybox );
+	m_pViewModelPrepassView = NULL;
+	ScreenSpaceDX12_EndVolumetrics();
 
 	// Disable fog for the rest of the stuff
 	DisableFog();
@@ -2651,6 +2954,8 @@ void PositionHudPanels( CUtlVector< vgui::VPANEL > &list, const CViewSetup &view
 // This renders the entire 3D view.
 void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewSetup, int nClearFlags, int whatToDraw )
 {
+	// Special/intro/frozen views must never inherit a previous main view's depth-prepass result.
+	m_bViewModelDepthInScene = false;
 	m_UnderWaterOverlayMaterial.Shutdown();					// underwater view will set
 
 
@@ -2658,6 +2963,8 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 	int slot = GET_ACTIVE_SPLITSCREEN_SLOT();
 
 	m_CurrentView = view;
+	// Set when the upscaler reconstructed a scaled main view at its unscaled size (no viewport stretch afterwards).
+	bool bTemporalUpscaled = false;
 	if( g_pPhysics2 )
 	{
 		Vector vecViewForward, vecViewRight, vecViewUp; 
@@ -2722,6 +3029,8 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 	else
 	{
 		g_flFreezeFlash[ slot ] = 0.0f;
+		const CViewSetup *pPlayerView = GetPlayerViewSetup();
+		ShadowMapsDX12_PrepareMainView( pPlayerView ? *pPlayerView : view );
 
 	#ifdef USE_MONITORS
 		if ( cl_drawmonitors.GetBool() && 
@@ -2761,7 +3070,43 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		g_pColorCorrectionMgr->UpdateColorCorrection();
 
 		// Send the current tonemap scalar to the material system
-		UpdateMaterialSystemTonemapScalar();
+		pRenderContext.GetFrom( materials );
+		static IMaterialSystemDX12 *const nativeSystem = static_cast<IMaterialSystemDX12 *>(
+			materials->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) );
+		IMatRenderContextDX12 *native = nativeSystem ? nativeSystem->QueryRenderContext( pRenderContext, MATRENDERCONTEXT_DX12_INTERFACE_VERSION ) : nullptr;
+		if ( native )
+		{
+			native->BeginSceneView();
+			SSRDX12_BeginFrame( *native );
+			ScreenSpaceDX12_BeginFrame();
+		}
+		SceneDX12_ResetGBuffer();
+		// The native integer-HDR capture sets an exposure bracket before each view and divides by it
+		// when merging the readbacks. Don't replace it with the player camera's exposure.
+		const bool bDX12HDRCubemap = building_cubemaps.GetBool() && ScreenSpaceDX12_Available() &&
+			g_pMaterialSystemHardwareConfig->GetHDRType() == HDR_TYPE_INTEGER;
+		if ( !bDX12HDRCubemap )
+		{
+			// Send the current tonemap scalar to the material system
+			UpdateMaterialSystemTonemapScalar();
+		}
+		// Native-AA latch for this RenderView: the mode (or 0) is submitted before the skybox and every 3D draw, so
+		// monitor/intro/loading/render-target views never leave a provider armed for later draws.
+		const bool mainView = !building_cubemaps.GetBool() && view.m_bDoBloomAndToneMapping && !view.m_bDrawWorldNormal &&
+			saveRenderTarget == NULL && !g_pIntroData && !engine->IsDrawingLoadingImage();
+		const bool bMainTemporalViewEligible = mainView && UpscalerDX12_Enabled();
+		UpscalerDX12_BeginFrame( pRenderContext, bMainTemporalViewEligible, view );
+		if ( mainView && native )
+			SSRDX12_PrepareTargets( *native, { view.x, view.y, view.width, view.height } );
+		// Frame generation: the same main-view gate, minus paused/menu/background-map frames, which keep the provider
+		// selected but present in pass-through (the interpolators must not see static or UI-only frames).
+		const bool bFrameGenEligible = mainView && FrameGenDX12_Enabled() && !engine->IsPaused() &&
+			!engine->IsLevelMainMenuBackground() && !enginevgui->IsGameUIVisible();
+		FrameGenDX12_BeginFrame( pRenderContext, bFrameGenEligible );
+		const bool bMotionBlurAllowed = !building_cubemaps.GetBool() && view.m_nMotionBlurMode != MOTION_BLUR_DISABLE &&
+			mat_motion_blur_enabled.GetInt() && !PostProcessDX12_BodycamActive();
+		MotionVectorsDX12_BeginFrame( bMotionBlurAllowed );
+		pRenderContext.SafeRelease();
 
 		// clear happens here probably
 		SetupMain3DView( slot, view, hudViewSetup, nClearFlags, saveRenderTarget );
@@ -2776,6 +3121,28 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 
 		WaterRenderInfo_t waterRenderInfo;
 		DetermineWaterRenderInfo( fogVolumeInfo, waterRenderInfo );
+
+		bool bViewInSolid;
+		{
+			MDLCACHE_CRITICAL_SECTION();
+			bViewInSolid = enginetrace->GetPointContents( view.origin ) == CONTENTS_SOLID;
+		}
+		// Keep auxiliary/water views on the sky-first path: their refraction/fog scene must already contain the sky.
+		bool bDeferSkybox = ScreenSpaceDX12_Available() && !view.m_bDrawWorldNormal && !building_cubemaps.GetBool() &&
+			!g_pIntroData && saveRenderTarget == NULL && !bViewInSolid &&
+			g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT;
+#ifdef PORTAL
+		bDeferSkybox = false; // Portal recursion owns the stencil/depth partition.
+#endif
+		if ( bDeferSkybox )
+		{
+			cplane_t glassPlane;
+			bDeferSkybox = fogVolumeInfo.m_nVisibleFogVolume == -1 && !IsReflectiveGlassInView( view, glassPlane );
+		}
+		CRendering3dView *pSavedDeferredSkybox = m_pDeferredSkybox;
+		m_pDeferredSkybox = NULL;
+		// The deferred sky view is drawn from the main scene, so it outlives the sky block.
+		CRefPtr<CSkyboxView> pSkyView;
 
 		// Don't bother with the skybox if we're drawing an ND buffer for the SFM
 		if ( !view.m_bDrawWorldNormal )
@@ -2799,12 +3166,14 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 				}
 				else
 				{
-					CSkyboxView *pSkyView = new CSkyboxView( this );
-					if ( ( bDrew3dSkybox = pSkyView->Setup( view, &nClearFlags, &nSkyboxVisible ) ) != false )
+					pSkyView = new CSkyboxView( this );
+					if ( ( bDrew3dSkybox = pSkyView->Setup( view, &nClearFlags, &nSkyboxVisible, bDeferSkybox ) ) != false )
 					{
-						AddViewToScene( pSkyView );
+						if ( bDeferSkybox )
+							m_pDeferredSkybox = pSkyView;
+						else
+							AddViewToScene( pSkyView );
 					}
-					SafeRelease( pSkyView );
 				}
 			}
 		}
@@ -2841,6 +3210,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 			#endif
 			ViewDrawScene_Intro( view, nClearFlags, *g_pIntroData );
 		}
+		m_pDeferredSkybox = pSavedDeferredSkybox;
 
 		// Get the visible fog volume here. It'll be one frame delayed, but we need to call it after we're sure the vis is set up for this view.
 		#ifdef PORTAL //in portal, we can't use the fog volume for the camera since it's almost never in the same fog volume as what's in front of the portal
@@ -2897,12 +3267,14 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 				pRenderContext.SafeRelease();
 			}
 
-			if ( ( view.m_nMotionBlurMode != MOTION_BLUR_DISABLE ) && ( mat_motion_blur_enabled.GetInt() ) )
+			// The legacy camera-angle blur keeps its original point in the frame. The DX12 velocity blur runs after
+			// DrawViewModels instead, so both the colour and the velocity buffers it reads contain the viewmodel.
+			if ( bMotionBlurAllowed && !MotionVectorsDX12_Enabled() )
 			{
 				pRenderContext.GetFrom( materials );
 				{
 					PIXEVENT( pRenderContext, "DoImageSpaceMotionBlur()" );
-					DoImageSpaceMotionBlur( view );
+					DoImageSpaceMotionBlur( view, view.x, view.y, view.width, view.height );
 				}
 				pRenderContext.SafeRelease();
 			}
@@ -2920,6 +3292,38 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 
 		// Now actually draw the viewmodel
 		DrawViewModels( view, whatToDraw & RENDERVIEW_DRAWVIEWMODEL );
+
+		// The temporal upscaler runs on the complete opaque+viewmodel scene, before velocity blur and every overlay/post pass.
+		// MotionVectorsDX12_FrameValid only drives the reset: the backend decides the rest itself.
+		if ( bMainTemporalViewEligible )
+		{
+			pRenderContext.GetFrom( materials );
+			bTemporalUpscaled = UpscalerDX12_Dispatch( pRenderContext, view, !MotionVectorsDX12_FrameValid( NULL ) );
+			pRenderContext.SafeRelease();
+		}
+
+		// A scaled main view now holds the full-size reconstruction: velocity blur, overlays, post-processing and frame
+		// generation run on the unscaled viewport. view keeps the 3D render size (the valid motion-vector region).
+		CViewSetup viewPost = view;
+		if ( bTemporalUpscaled )
+		{
+			viewPost.x = view.m_nUnscaledX;
+			viewPost.y = view.m_nUnscaledY;
+			viewPost.width = view.m_nUnscaledWidth;
+			viewPost.height = view.m_nUnscaledHeight;
+			m_CurrentView = viewPost;
+			pRenderContext.GetFrom( materials );
+			pRenderContext->Viewport( viewPost.x, viewPost.y, viewPost.width, viewPost.height );
+			pRenderContext.SafeRelease();
+		}
+
+		if ( bMotionBlurAllowed && MotionVectorsDX12_Enabled() )
+		{
+			pRenderContext.GetFrom( materials );
+			PIXEVENT( pRenderContext, "DoImageSpaceMotionBlur()" );
+			DoImageSpaceMotionBlur( view, viewPost.x, viewPost.y, viewPost.width, viewPost.height );
+			pRenderContext.SafeRelease();
+		}
 
 		DrawUnderwaterOverlay();
 
@@ -2946,7 +3350,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		DrawSmokeFogOverlay();
 
 		// Overlay screen fade on entire screen
-		PerformScreenOverlay( view.x, view.y, view.width, view.height );
+		PerformScreenOverlay( viewPost.x, viewPost.y, viewPost.width, viewPost.height );
 
 		// Prevent sound stutter if going slow
 		engine->Sound_ExtraUpdate();	
@@ -2981,7 +3385,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 				{
 					bFlashlightIsOn = pLocal->IsEffectActive( EF_DIMLIGHT );
 				}
-				DoEnginePostProcessing( view.x, view.y, view.width, view.height, bFlashlightIsOn );
+				DoEnginePostProcessing( viewPost.x, viewPost.y, viewPost.width, viewPost.height, bFlashlightIsOn );
 			}
 			pRenderContext.SafeRelease();
 		}
@@ -2993,10 +3397,25 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
             tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "GrabPreColorCorrectedFrame" );
 
 			// Grab the pre-color corrected frame for editing purposes
-			engine->GrabPreColorCorrectedFrame( view.x, view.y, view.width, view.height );
+			engine->GrabPreColorCorrectedFrame( viewPost.x, viewPost.y, viewPost.width, viewPost.height );
 		}
 
-		PerformScreenSpaceEffects( view.x, view.y, view.width, view.height );
+		PerformScreenSpaceEffects( viewPost.x, viewPost.y, viewPost.width, viewPost.height );
+
+		// r_pbr_deferred_debug: the deferred pass's raw light-count window bypasses tonemapping and post, so copy it
+		// over the finished frame here, after every post pass and before the HUD.
+		static ConVarRef r_pbr_deferred_debug( "r_pbr_deferred_debug", true );
+		if ( r_pbr_deferred_debug.IsValid() && r_pbr_deferred_debug.GetBool() )
+			PBRDebugDX12_DispatchDeferredCounts( viewPost.x, viewPost.y, viewPost.width, viewPost.height );
+
+		// Frame generation reads the finished 3D image from the back buffer: this is the last point before the HUD
+		// and VGUI draw over it. The reset follows the motion-vector history like the upscaler.
+		if ( bFrameGenEligible )
+		{
+			pRenderContext.GetFrom( materials );
+			FrameGenDX12_Dispatch( pRenderContext, viewPost, !MotionVectorsDX12_FrameValid( NULL ) );
+			pRenderContext.SafeRelease();
+		}
 
 
 		#if defined( _X360 )
@@ -3027,6 +3446,12 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 			}
 			else
 			{
+				// The post chain reads the upscaler's own target, so RT0 no longer holds the upscaled scene.
+				if ( ITexture *pUpscaled = UpscalerDX12_OutputTexture() )
+				{
+					Rect_t rect = { viewPost.x, viewPost.y, viewPost.width, viewPost.height };
+					pRenderContext->CopyTextureToRenderTargetEx( 0, pUpscaled, &rect, &rect );
+				}
 				pRenderContext->CopyRenderTargetToTextureEx( GetFullscreenTexture(), 0, NULL, NULL );
 			}
 			pRenderContext.SafeRelease();
@@ -3034,6 +3459,8 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		}
 
 		pRenderContext = materials->GetRenderContext();
+		if ( nativeSystem )
+			nativeSystem->QueryRenderContext( pRenderContext, MATRENDERCONTEXT_DX12_INTERFACE_VERSION )->EndSceneView();
 		pRenderContext->SetRenderTarget( saveRenderTarget );
 		pRenderContext.SafeRelease();
 
@@ -3054,8 +3481,14 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		}
 	}
 
+	// A scaled view the upscaler did not reconstruct (r_upscaler_scale on an ineligible view) is stretched back
+	// to the unscaled viewport.
+	const bool bViewScaled = view.width != view.m_nUnscaledWidth || view.height != view.m_nUnscaledHeight;
+	bool bStretchView = !bTemporalUpscaled && bViewScaled && UpscalerDX12_RenderScale() < 1.0f;
 #if defined( USE_SDL )
-	if ( mat_viewportupscale.GetBool() && mat_viewportscale.GetFloat() < 1.0f ) 
+	bStretchView |= mat_viewportupscale.GetBool() && mat_viewportscale.GetFloat() < 1.0f;
+#endif
+	if ( bStretchView )
 	{
 		CMatRenderContextPtr pRenderContext( materials );
 
@@ -3076,7 +3509,6 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		pRenderContext->CopyRenderTargetToTextureEx( pFullFrameFB1, 0, &DownscaleRect, &DownscaleRect );
 		pRenderContext->CopyTextureToRenderTargetEx( 0, pFullFrameFB1, &DownscaleRect, &UpscaleRect );
 	}
-#endif
 
 	// Clear a row of pixels at the edge of the viewport if it isn't at the edge of the screen
 	if ( VGui_IsSplitScreen() )
@@ -3382,7 +3814,7 @@ void CViewRender::DetermineWaterRenderInfo( const VisibleFogVolumeInfo_t &fogVol
 // Draws the world and all entities
 //-----------------------------------------------------------------------------
 void CViewRender::DrawWorldAndEntities( bool bDrawSkybox, const CViewSetup &viewIn, int nClearFlags, VisibleFogVolumeInfo_t &fogVolumeInfo,
-									    const WaterRenderInfo_t &waterRenderInfo, ViewCustomVisibility_t *pCustomVisibility )
+									    const WaterRenderInfo_t &waterRenderInfo, ViewCustomVisibility_t *pCustomVisibility, bool bPreserveSkyColor )
 {
 	MDLCACHE_CRITICAL_SECTION();
     tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
@@ -3423,7 +3855,7 @@ void CViewRender::DrawWorldAndEntities( bool bDrawSkybox, const CViewSetup &view
 	{
         tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "CAboveWaterView" );
 		CRefPtr<CAboveWaterView> pAboveWaterView = new CAboveWaterView( this );
-		pAboveWaterView->Setup( viewIn, bDrawSkybox, fogVolumeInfo, waterRenderInfo );
+		pAboveWaterView->Setup( viewIn, bDrawSkybox, fogVolumeInfo, waterRenderInfo, bPreserveSkyColor );
 		AddViewToScene( pAboveWaterView );
 	}
 	else
@@ -3616,7 +4048,7 @@ void CViewRender::ViewDrawScene_PortalStencil( const CViewSetup &viewIn, ViewCus
 		if ( !fogInfo.m_bEyeInFogVolume )
 		{
 			CRefPtr<CAboveWaterView> pAboveWaterView = new CAboveWaterView( this );
-			pAboveWaterView->Setup( viewIn, drawSkybox, fogInfo, waterInfo );
+			pAboveWaterView->Setup( viewIn, drawSkybox, fogInfo, waterInfo, false );
 			AddViewToScene( pAboveWaterView );
 		}
 		else
@@ -4085,7 +4517,9 @@ void CRendering3dView::BuildWorldRenderLists( bool bDrawEntities, int iForceView
 	m_pMainView->IncWorldListsNumber();
 	// Override vis data if specified this render, otherwise use default behavior with NULL
 	VisOverrideData_t* pVisData = ( m_pCustomVisibility && m_pCustomVisibility->m_VisData.m_fDistToAreaPortalTolerance != FLT_MAX ) ?  &m_pCustomVisibility->m_VisData : NULL;
-	bool bUseCache = ( bUseCacheIfEnabled && r_worldlistcache.GetBool() );
+	// Engine cached surface lists do not own the global decal/overlay lists. An enhanced caster traversal replaces
+	// those globals; reconstruct them once for this receiver, never replay a pre-shadow cached generation.
+	bool bUseCache = ( bUseCacheIfEnabled && r_worldlistcache.GetBool() && !ShadowMapsDX12_Active() );
 	if ( !bUseCache || pVisData || !g_WorldListCache.Find( *this, &m_pWorldRenderList, &m_pWorldListInfo ) )
 	{
         // @MULTICORE (toml 8/18/2006): when make parallel, will have to change caching to be atomic, where follow ons receive a pointer to a list that is not yet built
@@ -4542,6 +4976,7 @@ static inline void DrawOpaqueRenderable( IClientRenderable *pEnt, bool bTwoPass,
 	{
 		pEnt->GetColorModulation( color );
 		render->SetColorModulation(	color );
+		ShadowMapsDX12_PrepareStaticPropReceiver( pEnt );
 	}
 	
 	RenderableInstance_t instance;
@@ -4567,6 +5002,15 @@ static void DrawOpaqueRenderables_DrawBrushModels( int nCount, CClientRenderable
 	}
 }
 
+// Shadow-map hooks for a static prop about to be drawn; false when it must be skipped.
+static bool PrepareStaticPropDraw( IClientRenderable *pRenderable, bool bShadowDepth, IMatRenderContext *pRenderContext )
+{
+	if ( bShadowDepth )
+		return !SkipFlashlightCaster( pRenderable );
+	ShadowMapsDX12_PrepareStaticPropReceiver( pRenderable );
+	return !ShadowMapsDX12_PropCulled( pRenderable, pRenderContext );
+}
+
 static void DrawOpaqueRenderables_DrawStaticProps( int nCount, CClientRenderablesList::CEntry **ppEntities, bool bShadowDepth )
 {
 	if ( nCount == 0 )
@@ -4581,6 +5025,7 @@ static void DrawOpaqueRenderables_DrawStaticProps( int nCount, CClientRenderable
 	RenderableInstance_t pInstances[ MAX_STATICS_PER_BATCH ];
 	
 	int numScheduled = 0, numAvailable = MAX_STATICS_PER_BATCH;
+	CMatRenderContextPtr pRenderContext( materials );
 
 	for( int i = 0; i < nCount; ++i )
 	{
@@ -4588,6 +5033,9 @@ static void DrawOpaqueRenderables_DrawStaticProps( int nCount, CClientRenderable
 		if ( itEntity->m_pRenderable )
 			NULL;
 		else
+			continue;
+
+		if ( !PrepareStaticPropDraw( itEntity->m_pRenderable, bShadowDepth, pRenderContext ) )
 			continue;
 
 		pInstances[ numScheduled ] = itEntity->m_InstanceData;
@@ -4609,7 +5057,7 @@ static void DrawOpaqueRenderables_Range( int nCount, CClientRenderablesList::CEn
 	for ( int i = 0; i < nCount; ++i )
 	{
 		CClientRenderablesList::CEntry *itEntity = ppEntities[i]; 
-		if ( itEntity->m_pRenderable )
+		if ( itEntity->m_pRenderable && !( bShadowDepth && SkipFlashlightCaster( itEntity->m_pRenderable ) ) )
 		{
 			DrawOpaqueRenderable( itEntity->m_pRenderable, ( itEntity->m_TwoPass != 0 ), bShadowDepth );
 		}
@@ -4690,6 +5138,12 @@ void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 			itEntity = otherRenderables[i];
 			if ( !itEntity->m_pRenderable )
 				continue;
+			if ( bShadowDepth && SkipFlashlightCaster( itEntity->m_pRenderable ) )
+			{
+				otherRenderables.FastRemove( i );
+				--i; --numOpaqueEnts;
+				continue;
+			}
 
 			IClientUnknown *pUnknown = itEntity->m_pRenderable->GetIClientUnknown();
 			IClientModelRenderable *pModelRenderable = itEntity->m_pRenderable->GetClientModelRenderable();
@@ -4699,6 +5153,8 @@ void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 			// which is what the last case in this if statement is for
 			if ( bUseFastPath && pModelRenderable )
 			{
+				if ( !bShadowDepth )
+					ShadowMapsDX12_PrepareStaticPropReceiver( itEntity->m_pRenderable );
 				ModelRenderSystemData_t data;
 				data.m_pRenderable = itEntity->m_pRenderable;
 				data.m_pModelRenderable = pModelRenderable;
@@ -4725,6 +5181,7 @@ void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 	// Queue up the static props to be rendered later.
 	if ( !vcollide_wireframe.GetBool() || !g_pPhysics2 )
 	{
+		CMatRenderContextPtr pRenderContext( materials );
 		for ( int i = 0; i < nStaticPropCount; ++i )
 		{
 			itEntity = staticProps[i];
@@ -4734,6 +5191,12 @@ void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 			IClientModelRenderable *pModelRenderable = itEntity->m_pRenderable->GetClientModelRenderable();
 			if ( !bUseFastPath || !pModelRenderable )
 				continue;
+			if ( !PrepareStaticPropDraw( itEntity->m_pRenderable, bShadowDepth, pRenderContext ) )
+			{
+				staticProps.FastRemove( i );
+				--i; --nStaticPropCount;
+				continue;
+			}
 
 			ModelRenderSystemData_t data;
 			data.m_pRenderable = itEntity->m_pRenderable;
@@ -4881,6 +5344,8 @@ static inline void DrawTranslucentRenderable( IClientRenderable *pEnt, const Ren
 
 	if ( bShadowDepth )
 		flags |= STUDIO_SHADOWDEPTHTEXTURE;
+	else
+		ShadowMapsDX12_PrepareStaticPropReceiver( pEnt );
 
 	DrawRenderable( pEnt, flags, instance );
 }
@@ -5571,20 +6036,30 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 		IGameSystem::PreRenderAllSystems();
 	}
 
+	CShadowMapReceiverScope shadowScope( *this, SHADOWMAP_VIEW_SKY3D );
+	// Shadow traversal changed visibility as well as global decal/overlay lists.
+	if ( ShadowMapsDX12_Active() )
+		render->ViewSetupVis( false, 1, &m_pSky3dParams->origin.Get() );
+
 	render->BeginUpdateLightmaps();
 	BuildWorldRenderLists( true, -1, true );
 	BuildRenderableRenderLists( iSkyBoxViewID );
 	render->EndUpdateLightmaps();
 
 
-	DrawWorld( 0.0f );
+	// The lighting packet is already active; no caster traversal may follow the sky receiver list build.
+	if ( shadowScope.CanDraw() )
+	{
+		DrawWorld( 0.0f );
 
-	// Iterate over all leaves and render objects in those leaves
-	DrawOpaqueRenderables( false );
+		// Iterate over all leaves and render objects in those leaves
+		DrawOpaqueRenderables( false );
 
-	// Iterate over all leaves and render objects in those leaves
-	DrawTranslucentRenderables( true, false );
-	DrawNoZBufferTranslucentRenderables();
+		// Iterate over all leaves and render objects in those leaves
+		DrawTranslucentRenderables( true, false );
+		DrawNoZBufferTranslucentRenderables();
+	}
+	shadowScope.Finish();
 
 	m_pMainView->DisableFog();
 
@@ -5635,7 +6110,7 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 //-----------------------------------------------------------------------------
 // 
 //-----------------------------------------------------------------------------
-bool CSkyboxView::Setup( const CViewSetup &view, int *pClearFlags, SkyboxVisibility_t *pSkyboxVisible )
+bool CSkyboxView::Setup( const CViewSetup &view, int *pClearFlags, SkyboxVisibility_t *pSkyboxVisible, bool bDeferred )
 {
 	BaseClass::Setup( view );
 
@@ -5656,11 +6131,20 @@ bool CSkyboxView::Setup( const CViewSetup &view, int *pClearFlags, SkyboxVisibil
 		float flScale = clamp( m_pSky3dParams->scale.Get(), 1, 4 );
 		zNear = view.zNear / flScale;
 	}
-	// At this point, we've cleared everything we need to clear
-	// The next path will need to clear depth, though.
-	m_ClearFlags = *pClearFlags;
-	*pClearFlags &= ~( VIEW_CLEAR_COLOR | VIEW_CLEAR_DEPTH | VIEW_CLEAR_STENCIL | VIEW_CLEAR_FULL_TARGET );
-	*pClearFlags |= VIEW_CLEAR_DEPTH; // Need to clear depth after rednering the skybox
+	if ( bDeferred )
+	{
+		// Main clear/fog behaviour stays with the main view. The visibility mask admits only depth-clear pixels;
+		// they are already a cleared sky depth surface, so Push3DView must not clear the main depth/stencil.
+		m_ClearFlags = 0;
+	}
+	else
+	{
+		// At this point, we've cleared everything we need to clear
+		// The next path will need to clear depth, though.
+		m_ClearFlags = *pClearFlags;
+		*pClearFlags &= ~( VIEW_CLEAR_COLOR | VIEW_CLEAR_DEPTH | VIEW_CLEAR_STENCIL | VIEW_CLEAR_FULL_TARGET );
+		*pClearFlags |= VIEW_CLEAR_DEPTH; // Need to clear depth after rednering the skybox
+	}
 
 	m_DrawFlags = DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_RENDER_WATER;
 	if( r_skybox.GetBool() )
@@ -5680,6 +6164,541 @@ void CSkyboxView::Draw()
 	VPROF_BUDGET( "CViewRender::Draw3dSkyboxworld", "3D Skybox" );
 
 	DrawInternal();
+}
+
+bool CViewRender::DrawDeferredSkybox()
+{
+	CRendering3dView *pSkybox = m_pDeferredSkybox;
+	if ( !pSkybox )
+		return false;
+	m_pDeferredSkybox = NULL;
+	CMatRenderContextPtr context( materials );
+	IMatRenderContextDX12 *native = SceneDX12_Context( context );
+	Assert( native );
+	SceneDX12_BeginSkybox( context, native );
+	AddViewToScene( pSkybox );
+	SceneDX12_EndSkybox( context, native );
+	return true;
+}
+
+void CShadowMapRopeFootprint::Reset( const float *clip, int size )
+{
+	memcpy( m_Matrix, clip, sizeof( m_Matrix ) );
+	m_Footprint.Reset( m_Matrix, size );
+	m_HasConservative.store( false, std::memory_order_release );
+	m_Complete.store( true, std::memory_order_release );
+}
+void CShadowMapRopeFootprint::BeginQueued()
+{
+	m_Complete.store( false, std::memory_order_release );
+}
+ShadowMapDepthFootprint_t *CShadowMapRopeFootprint::BeginReplay()
+{
+	m_Complete.store( false, std::memory_order_release );
+	return &m_Footprint;
+}
+void CShadowMapRopeFootprint::EndReplay()
+{
+	m_Complete.store( true, std::memory_order_release );
+}
+bool CShadowMapRopeFootprint::IsComplete() const
+{
+	return m_Complete.load( std::memory_order_acquire );
+}
+bool CShadowMapRopeFootprint::CanReset()
+{
+	// The pool owns one reference. Existing queue/cached readers own every other
+	// reference; only the main thread can acquire new ones after this check.
+	const int references = AddRef(); Release();
+	return references == 2;
+}
+void CShadowMapRopeFootprint::AddConservativeBounds( const Vector &mins, const Vector &maxs )
+{
+	ShadowMapDepthFootprint_t clip;
+	clip.Reset( m_Matrix, m_Footprint.size );
+	if ( m_HasConservative.load( std::memory_order_relaxed ) )
+	{
+		clip.x0 = m_ConservativeX0; clip.y0 = m_ConservativeY0; clip.x1 = m_ConservativeX1; clip.y1 = m_ConservativeY1;
+		clip.full = m_ConservativeFull; clip.reasons = m_ConservativeReasons;
+	}
+	clip.AddBounds( mins, maxs );
+	m_ConservativeX0 = clip.x0; m_ConservativeY0 = clip.y0; m_ConservativeX1 = clip.x1; m_ConservativeY1 = clip.y1;
+	m_ConservativeFull = clip.full; m_ConservativeReasons = clip.reasons;
+	m_HasConservative.store( true, std::memory_order_release );
+}
+bool CShadowMapRopeFootprint::CopyConservative( int &x0, int &y0, int &x1, int &y1, bool &full, uint32 &reasons ) const
+{
+	if ( !m_HasConservative.load( std::memory_order_acquire ) ) return false;
+	x0 = m_ConservativeX0; y0 = m_ConservativeY0; x1 = m_ConservativeX1; y1 = m_ConservativeY1;
+	full = m_ConservativeFull; reasons = m_ConservativeReasons;
+	return true;
+}
+
+void ShadowMapDepthFootprint_t::Reset( const float *clip, int chartSize )
+{
+	matrix = clip; size = chartSize; x0 = y0 = size; x1 = y1 = 0; full = false; reasons = 0;
+}
+void ShadowMapDepthFootprint_t::SetFull( uint32 reason )
+{
+	full = true; reasons |= reason; x0 = y0 = 0; x1 = y1 = size;
+}
+static bool FootprintHomogeneous( const float *matrix, const Vector &point, float out[4] )
+{
+	if ( !point.IsValid() ) return false;
+	out[0] = matrix[0] * point.x + matrix[1] * point.y + matrix[2] * point.z + matrix[3];
+	out[1] = matrix[4] * point.x + matrix[5] * point.y + matrix[6] * point.z + matrix[7];
+	out[2] = matrix[8] * point.x + matrix[9] * point.y + matrix[10] * point.z + matrix[11];
+	out[3] = matrix[12] * point.x + matrix[13] * point.y + matrix[14] * point.z + matrix[15];
+	return ShadowMap_IsFiniteFloat( out[0] ) && ShadowMap_IsFiniteFloat( out[1] ) &&
+		ShadowMap_IsFiniteFloat( out[2] ) && ShadowMap_IsFiniteFloat( out[3] );
+}
+static void IncludeClipPoint( ShadowMapDepthFootprint_t &footprint, float cx, float cy, float w )
+{
+	if ( footprint.full ) return;
+	const float px = ( cx / w * 0.5f + 0.5f ) * footprint.size, py = ( 0.5f - cy / w * 0.5f ) * footprint.size;
+	if ( !ShadowMap_IsFiniteFloat( px ) || !ShadowMap_IsFiniteFloat( py ) ) { footprint.SetFull( SHADOWMAP_FOOTPRINT_NONFINITE ); return; }
+	footprint.x0 = MIN( footprint.x0, int( floorf( clamp( px - 2.0f, 0.0f, float( footprint.size ) ) ) ) );
+	footprint.y0 = MIN( footprint.y0, int( floorf( clamp( py - 2.0f, 0.0f, float( footprint.size ) ) ) ) );
+	footprint.x1 = MAX( footprint.x1, int( ceilf( clamp( px + 2.0f, 0.0f, float( footprint.size ) ) ) ) );
+	footprint.y1 = MAX( footprint.y1, int( ceilf( clamp( py + 2.0f, 0.0f, float( footprint.size ) ) ) ) );
+}
+// Points with w at or below this are behind the light's near plane and are not projected.
+static const float kFootprintNearW = 1.0e-4f;
+static void IncludeClippedSegment( ShadowMapDepthFootprint_t &footprint, const float a[4], const float b[4] )
+{
+	if ( footprint.full ) return;
+	const bool frontA = a[3] > kFootprintNearW, frontB = b[3] > kFootprintNearW;
+	if ( frontA && frontB )
+	{
+		IncludeClipPoint( footprint, a[0], a[1], a[3] );
+		IncludeClipPoint( footprint, b[0], b[1], b[3] );
+		return;
+	}
+	if ( !frontA && !frontB ) return;
+	const float t = ( kFootprintNearW - a[3] ) / ( b[3] - a[3] );
+	float c[4];
+	for ( int i = 0; i < 4; ++i ) c[i] = a[i] + ( b[i] - a[i] ) * t;
+	IncludeClipPoint( footprint, c[0], c[1], kFootprintNearW );
+	if ( frontA ) IncludeClipPoint( footprint, a[0], a[1], a[3] );
+	else IncludeClipPoint( footprint, b[0], b[1], b[3] );
+}
+void ShadowMapDepthFootprint_t::AddPoint( const Vector &point )
+{
+	if ( full ) return;
+	float c[4];
+	if ( !FootprintHomogeneous( matrix, point, c ) ) { SetFull( SHADOWMAP_FOOTPRINT_NONFINITE ); return; }
+	// A lone vertex has no edge to clip. Callers with connectivity use AddTriangle/AddBounds.
+	if ( c[3] <= 0 ) { SetFull( SHADOWMAP_FOOTPRINT_W_NONPOSITIVE ); return; }
+	IncludeClipPoint( *this, c[0], c[1], c[3] );
+}
+void ShadowMapDepthFootprint_t::AddBounds( const Vector &mins, const Vector &maxs )
+{
+	if ( full ) return;
+	if ( !mins.IsValid() || !maxs.IsValid() ) { SetFull( SHADOWMAP_FOOTPRINT_NONFINITE ); return; }
+	if ( mins.x > maxs.x || mins.y > maxs.y || mins.z > maxs.z ) { SetFull( SHADOWMAP_FOOTPRINT_INVALID_BOUNDS ); return; }
+	float corner[8][4];
+	for ( int i = 0; i < 8; ++i )
+	{
+		if ( !FootprintHomogeneous( matrix, Vector( i & 1 ? maxs.x : mins.x, i & 2 ? maxs.y : mins.y, i & 4 ? maxs.z : mins.z ), corner[i] ) )
+		{
+			SetFull( SHADOWMAP_FOOTPRINT_NONFINITE );
+			return;
+		}
+	}
+	// An unclipped box reaches its projected extrema at its corners. Visit eight vertices once and round only the
+	// final extrema. Keep the edge clipper for near-plane crossings.
+	float minX = FLT_MAX, minY = FLT_MAX, maxX = -FLT_MAX, maxY = -FLT_MAX;
+	int i = 0;
+	for ( ; i < ARRAYSIZE( corner ); ++i )
+	{
+		const float *p = corner[i];
+		if ( p[3] <= kFootprintNearW )
+			break;
+		const float px = ( p[0] / p[3] * 0.5f + 0.5f ) * size;
+		const float py = ( 0.5f - p[1] / p[3] * 0.5f ) * size;
+		if ( !ShadowMap_IsFiniteFloat( px ) || !ShadowMap_IsFiniteFloat( py ) )
+		{
+			SetFull( SHADOWMAP_FOOTPRINT_NONFINITE );
+			return;
+		}
+		minX = MIN( minX, px );
+		minY = MIN( minY, py );
+		maxX = MAX( maxX, px );
+		maxY = MAX( maxY, py );
+	}
+	if ( i == ARRAYSIZE( corner ) )
+	{
+		x0 = MIN( x0, int( floorf( clamp( minX - 2.0f, 0.0f, float( size ) ) ) ) );
+		y0 = MIN( y0, int( floorf( clamp( minY - 2.0f, 0.0f, float( size ) ) ) ) );
+		x1 = MAX( x1, int( ceilf( clamp( maxX + 2.0f, 0.0f, float( size ) ) ) ) );
+		y1 = MAX( y1, int( ceilf( clamp( maxY + 2.0f, 0.0f, float( size ) ) ) ) );
+		return;
+	}
+	static const int edges[12][2] = { {0,1},{0,2},{0,4},{1,3},{1,5},{2,3},{2,6},{3,7},{4,5},{4,6},{5,7},{6,7} };
+	for ( int e = 0; e < 12 && !full; ++e )
+		IncludeClippedSegment( *this, corner[edges[e][0]], corner[edges[e][1]] );
+}
+void ShadowMapDepthFootprint_t::AddTriangle( const Vector &a, const Vector &b, const Vector &c )
+{
+	if ( full ) return;
+	float ca[4], cb[4], cc[4];
+	if ( !FootprintHomogeneous( matrix, a, ca ) || !FootprintHomogeneous( matrix, b, cb ) || !FootprintHomogeneous( matrix, c, cc ) )
+	{
+		SetFull( SHADOWMAP_FOOTPRINT_NONFINITE );
+		return;
+	}
+	IncludeClippedSegment( *this, ca, cb );
+	IncludeClippedSegment( *this, cb, cc );
+	IncludeClippedSegment( *this, cc, ca );
+}
+void ShadowMapDepthFootprint_t::AddQuad( const Vector v[4] )
+{
+	AddTriangle( v[0], v[1], v[2] );
+	AddTriangle( v[0], v[2], v[3] );
+}
+
+// Replay only when this renderable's capture completed in this frame and depth-view kind.
+// A pending or incomplete capture leaves the engine draw intact in subsequent charts.
+static ConVar r_shadowmap_caster_reuse( "r_shadowmap_caster_reuse", "1", FCVAR_NONE,
+	"Reuse completed moving-caster draws in later shadow charts of the same frame and depth-view kind" );
+struct ShadowCasterReuse_t : CUtlHashtable<uint64>
+{
+	void BeginFrame( int nextFrame )
+	{
+		if ( frame != nextFrame )
+		{
+			frame = nextFrame;
+			RemoveAll();
+			// The first insertion into an empty table would otherwise shrink it.
+			m_nMinSize = MAX( m_nMinSize, m_table.Count() );
+		}
+	}
+
+	int frame = -1;
+};
+// Owned by the client view producer.
+static ShadowCasterReuse_t s_ShadowCasterReuse;
+static uint64 ShadowCasterReuseKey( IClientRenderable *renderable )
+{
+	IClientUnknown *unknown = renderable->GetIClientUnknown();
+	C_BaseEntity *entity = unknown ? unknown->GetBaseEntity() : NULL;
+	C_BaseAnimating *animating = entity ? entity->GetBaseAnimating() : NULL;
+	if ( !animating ) return 0;
+	const uint64 context = ShadowMapsDX12_InViewModelDepthView() ? 1 : 0;
+	return ( uint64( (uintp)renderable ) << 1 ) | context;
+}
+struct ShadowDrawCandidate_t
+{
+	int index; // -1 when rejected
+	ShadowMapDepthFootprint_t bounds;
+};
+
+struct ShadowDrawBatch_t
+{
+	const ShadowMapDepthScene_t *scene;
+	const ShadowMapInfluenceVolume_t *volume;
+	ShadowDrawCandidate_t *output;
+	int first, end;
+};
+
+static void ClassifyShadowDrawBatch( ShadowDrawBatch_t &batch )
+{
+	// Only read the receiver's frozen bounds/layer snapshot. In particular,
+	// no virtual renderable calls, MDL cache locks, render context or shared
+	// append counters on workers. Each job owns a disjoint output interval.
+	const ShadowMapDepthScene_t &s = *batch.scene;
+	for ( int i = batch.first; i < batch.end; ++i )
+	{
+		int index = s.candidateIndices ? ( *s.candidateIndices )[s.candidateFirst + i] : i;
+		const ShadowMapSceneCaster_t &caster = ( *s.casters )[index];
+		ShadowDrawCandidate_t &out = batch.output[i];
+		out.index = -1;
+		if ( caster.immutable ? !s.drawStatic : !s.drawDynamic ) continue;
+		if ( !caster.immutable &&
+			( ( s.dynamicLayer == SHADOWMAP_DYNAMIC_RIGID && !caster.rigid ) ||
+			  ( s.dynamicLayer == SHADOWMAP_DYNAMIC_OVERLAY && ( caster.rigid || caster.culled ) ) ||
+			  ( s.dynamicLayer == SHADOWMAP_DYNAMIC_RECEIVED && caster.culled ) ) ) continue;
+		if ( !ShadowMapScene_VolumeIntersectsBox( *batch.volume, caster.mins, caster.maxs ) ) continue;
+		out.index = index;
+		if ( s.overlayFootprint )
+		{
+			out.bounds.Reset( s.overlayFootprint->matrix, s.overlayFootprint->size );
+			out.bounds.AddBounds( caster.mins, caster.maxs );
+		}
+	}
+}
+
+static bool BeginShadowOverlayCaster( ShadowMapDepthFootprint_t &footprint, const ShadowMapSceneCaster_t &caster,
+	const ShadowMapDepthFootprint_t &projected, bool ropesTracked )
+{
+	if ( footprint.full ) return false;
+	IClientUnknown *unknown = caster.renderable->GetIClientUnknown();
+	C_BaseEntity *entity = unknown ? unknown->GetBaseEntity() : NULL;
+	// Ropes report the generated mesh through their deferred draw, not the node
+	// AABB (which does not include spline overshoot or view-dependent width).
+	if ( entity && dynamic_cast<C_RopeKeyframe *>( entity ) )
+	{
+		if ( !ropesTracked ) footprint.SetFull( SHADOWMAP_FOOTPRINT_ROPE );
+		return false;
+	}
+	if ( !caster.staticProp && !entity ) { footprint.SetFull( SHADOWMAP_FOOTPRINT_CUSTOM_DRAW ); return false; }
+	if ( projected.full ) { footprint.SetFull( projected.reasons ); return false; }
+	footprint.x0 = MIN( footprint.x0, projected.x0 ); footprint.x1 = MAX( footprint.x1, projected.x1 );
+	footprint.y0 = MIN( footprint.y0, projected.y0 ); footprint.y1 = MAX( footprint.y1, projected.y1 );
+	return true;
+}
+
+static void AddChangedShadowBounds( ShadowMapDepthFootprint_t &footprint, const ShadowMapSceneCaster_t &caster )
+{
+	if ( footprint.full ) return;
+	Vector mins, maxs;
+	caster.renderable->GetRenderBoundsWorldspace( mins, maxs );
+	if ( mins != caster.mins || maxs != caster.maxs ) footprint.AddBounds( mins, maxs );
+}
+
+// The ordinary flashlight view retains its engine textures and camera lists. Feature views own neither:
+// private native depth is bound AFTER Push3DView.
+class CFeatureShadowDepthView : public CRendering3dView
+{
+public:
+	explicit CFeatureShadowDepthView( CViewRender *mainView )
+		: CRendering3dView( mainView ), m_pScene( nullptr ), m_pReceiverVis( nullptr )
+	{
+	}
+	~CFeatureShadowDepthView() { ClearWorldScratch(); }
+	void ClearWorldScratch()
+	{
+		// Base pointers are non-owning aliases of these retained scratch entries.
+		m_pWorldRenderList = NULL; m_pWorldListInfo = NULL;
+		for ( int i = 0; i < m_WorldScratch.Count(); ++i )
+		{
+			m_WorldScratch[i].list->Release();
+			m_WorldScratch[i].info->Release();
+		}
+		m_WorldScratch.RemoveAll(); m_pScene = NULL; m_pReceiverVis = NULL;
+	}
+	void SetScene( const ShadowMapDepthScene_t &scene, ViewCustomVisibility_t *receiverVis )
+	{
+		// CRendering3dView::Setup releases lists and allocates a camera renderable list on every call. Feature
+		// draws use the manager's caster arrays instead; retain only reusable world-list scratch here.
+		m_pScene = &scene; m_pReceiverVis = receiverVis;
+		*static_cast<CViewSetup *>( this ) = scene.lightView;
+	}
+	virtual void Draw()
+	{
+		VPROF_BUDGET( "CFeatureShadowDepthView::Draw", "Shadowmaps" );
+		const ShadowMapDepthScene_t &s = *m_pScene;
+		Vector savedOrigin = g_vecCurrentRenderOrigin;
+		QAngle savedAngles = g_vecCurrentRenderAngles;
+		view_id_t savedId = (view_id_t)g_CurrentViewID;
+		bool savedAccess = s_bCanAccessCurrentView;
+		VPlane savedFrustum[6];
+		memcpy( savedFrustum, GetFrustum(), sizeof( savedFrustum ) );
+		float savedBlend = render->GetBlend(), savedColor[3];
+		render->GetColorModulation( savedColor );
+		unsigned char **areaBits = render->GetAreaBits();
+		unsigned char *savedAreaBits = *areaBits;
+		unsigned char allAreas[32]; memset( allAreas, 255, sizeof( allAreas ) );
+		*areaBits = allAreas;
+		SetupCurrentView( origin, angles, VIEW_SHADOW_DEPTH_TEXTURE );
+		ShadowMapsDX12_SetInFeatureDepthView( true );
+		unsigned int visFlags = 0;
+		// Explicit caster arrays and spatial detail queries do not consume BSP
+		// visibility marks. Only a world traversal needs full-map visibility.
+		if ( s.drawWorld )
+			render->ViewSetupVisEx( true, 1, &origin, visFlags );
+		CMatRenderContextPtr context( materials );
+		render->Push3DView( context, *this, 0, NULL, GetFrustum() );
+		MaterialHeightClipMode_t savedHeightClip = context->GetHeightClipMode();
+		MaterialFogMode_t savedFog = context->GetFogMode();
+		bool savedClipping = context->EnableClipping( false );
+		context->SetHeightClipMode( MATERIAL_HEIGHTCLIPMODE_DISABLE );
+		context->FogMode( MATERIAL_FOG_NONE );
+		IMatRenderContextDX12 *native = s.passMaterials->QueryRenderContext( context, MATRENDERCONTEXT_DX12_INTERFACE_VERSION );
+		const RenderPassStateDX12 savedPass = native->GetPassState();
+		if ( s.skyClip )
+			ShadowMapsDX12_RasterSkyClip( *context, *native, *s.skyClip, s.size );
+		context->PushRenderTargetAndViewport( s.target, s.target, s.x, s.y, s.size, s.size );
+		native->SetPassState( { RenderPassDX12::DepthOnly, RenderViewDX12::Main, 0 } );
+		if ( s.clear ) native->ClearDepthRect( { s.x, s.y, s.size, s.size }, 1.f );
+		s.casterDraw->BeginCasterDepth( s.skyClip ? s.skyClip->target : nullptr, s.x, s.y,
+			s.skyClip ? s.skyClip->depthBias : 0.f );
+		MDLCACHE_CRITICAL_SECTION();
+		if ( s.drawWorld )
+		{
+			// Never reuse a list retained by queued engine draws; no camera cache,
+			// camera renderable-list allocation or pruned water leaves.
+			AcquireWorldScratch();
+			VisOverrideData_t visibility;
+			visibility.m_vecVisOrigin = origin;
+			visibility.m_fDistToAreaPortalTolerance = FLT_MAX;
+			static ConVarRef portalsOpenAll( "r_portalsopenall" );
+			int previousPortals = portalsOpenAll.GetInt();
+			portalsOpenAll.SetValue( 1 );
+			render->BuildWorldLists( m_pWorldRenderList, m_pWorldListInfo, -1, &visibility, true, NULL );
+			portalsOpenAll.SetValue( previousPortals );
+			m_DrawFlags = DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_SHADOW_DEPTH_MAP;
+			render->DrawWorldLists( context, m_pWorldRenderList, BuildEngineDrawWorldListFlags( m_DrawFlags ), 0 );
+			DrawTranslucentWorldInLeaves( true );
+		}
+		modelrender->ForcedMaterialOverride( NULL, OVERRIDE_DEPTH_WRITE );
+		render->SetBlend( 1.0f );
+		static const float white[3] = { 1.0f, 1.0f, 1.0f };
+		IClientRenderable *statics[512], *exemptStatics[512];
+		RenderableInstance_t instances[512];
+		for ( int i = 0; i < ARRAYSIZE( instances ); ++i )
+			instances[i].m_nAlpha = 255;
+		int count = 0, exemptCount = 0;
+		auto drawStaticBatch = [&]( IClientRenderable **props, int &batchCount, bool exempt )
+		{
+			if ( !batchCount ) return;
+			render->SetColorModulation( white );
+			if ( s.skyClip ) s.casterDraw->SetCasterClipExempt( exempt );
+			staticpropmgr->DrawStaticProps( props, instances, batchCount, true, false, false );
+			batchCount = 0;
+		};
+		ShadowMapInfluenceVolume_t volume;
+		volume.mins = s.volume.m_vecMins; volume.maxs = s.volume.m_vecMaxs;
+		volume.planeCount = s.volume.m_nPlaneCount;
+		memcpy( volume.planes, s.volume.m_Planes, sizeof( volume.planes ) );
+		// DrawModel defers ropes and particles into per-view caches. Match the ordinary opaque pass so successive
+		// light views neither accumulate duplicate entries nor leave their depth geometry undrawn. Rigid opaque
+		// depthwrite casters inside the markers are batched into instanced draws by the backend
+		// (r_shadowmap_instancing); ropes/particles and detail casters below use other shaders and stay outside.
+		if ( s.instanceCasters ) s.casterDraw->BeginCasterBatch();
+		{
+			RopeManager()->ResetRenderCache();
+			g_pParticleSystemMgr->ResetRenderCache();
+			const int candidateCount = s.candidateIndices ? s.candidateCount : s.casters->Count();
+			m_Candidates.SetCount( candidateCount );
+			const int batchSize = 64;
+			const int batches = ( candidateCount + batchSize - 1 ) / batchSize;
+			m_Batches.SetCount( batches );
+			for ( int b = 0; b < batches; ++b )
+			{
+				ShadowDrawBatch_t &job = m_Batches[b];
+				job.scene = &s; job.volume = &volume; job.output = m_Candidates.Base();
+				job.first = b * batchSize; job.end = MIN( job.first + batchSize, candidateCount );
+			}
+			// Workers classify disjoint intervals; the caller joins before any entity/rope/particle/material callback.
+			if ( batches >= 4 && r_threaded_renderables.GetBool() )
+				ParallelProcess( m_Batches.Base(), batches, &ClassifyShadowDrawBatch, NULL, NULL, 3 );
+			else
+			{
+				for ( int b = 0; b < batches; ++b )
+					ClassifyShadowDrawBatch( m_Batches[b] );
+			}
+			ShadowCasterReuse_t &reuse = s_ShadowCasterReuse;
+			reuse.BeginFrame( gpGlobals->framecount );
+			for ( int i = 0; i < candidateCount; ++i )
+			{
+				int casterIndex = m_Candidates[i].index;
+				if ( casterIndex < 0 ) continue;
+				const ShadowMapSceneCaster_t &caster = ( *s.casters )[casterIndex];
+				if ( !caster.immutable && s.overlayCasterDraws ) ++*s.overlayCasterDraws;
+				const bool sampleBounds = s.overlayFootprint &&
+					BeginShadowOverlayCaster( *s.overlayFootprint, caster, m_Candidates[i].bounds, s.overlayRopeFootprint != NULL );
+				if ( sampleBounds ) AddChangedShadowBounds( *s.overlayFootprint, caster );
+				if ( caster.staticProp )
+				{
+					const bool skyExempt = s.skyClip && caster.skyRegion >= 0 && caster.skyRegion == s.skyRegion;
+					IClientRenderable **batch = skyExempt ? exemptStatics : statics;
+					int &batchCount = skyExempt ? exemptCount : count;
+					batch[batchCount++] = caster.renderable;
+					if ( batchCount == ARRAYSIZE( statics ) )
+						drawStaticBatch( batch, batchCount, skyExempt );
+				}
+				else
+				{
+					const model_t *model = caster.renderable->GetModel();
+					const bool modelCaster = model && modelinfo->GetModelType( model ) == mod_studio;
+					if ( s.skyClip ) s.casterDraw->SetCasterClipExempt( modelCaster && caster.skyRegion >= 0 && caster.skyRegion == s.skyRegion );
+					const uint64 key = modelCaster && s.instanceCasters && r_shadowmap_caster_reuse.GetBool() ?
+						ShadowCasterReuseKey( caster.renderable ) : 0;
+					const int state = key ? s.casterDraw->CasterReplayState( key, gpGlobals->framecount ) : 2;
+					const bool captured = key && reuse.HasElement( key );
+					if ( captured && state == 1 )
+						s.casterDraw->ReplayCaster( key );
+					else
+					{
+						const bool capture = key && !captured && state != 2;
+						if ( capture ) s.casterDraw->BeginCasterCapture( key, gpGlobals->framecount );
+						DrawOpaqueRenderable( caster.renderable, modelinfo->IsTranslucentTwoPass( model ), true );
+						if ( capture )
+						{
+							s.casterDraw->EndCasterCapture();
+							reuse.Insert( key );
+						}
+					}
+					// SetupBones/custom draw callbacks can refresh bounds during drawing.
+					if ( sampleBounds ) AddChangedShadowBounds( *s.overlayFootprint, caster );
+				}
+			}
+			drawStaticBatch( statics, count, false );
+			drawStaticBatch( exemptStatics, exemptCount, true );
+		}
+		if ( s.instanceCasters ) s.casterDraw->EndCasterBatch();
+		if ( s.skyClip ) s.casterDraw->SetCasterClipExempt( false );
+		RopeManager()->DrawRenderCache( true, s.overlayRopeFootprint );
+		g_pParticleSystemMgr->DrawRenderCache( context, true );
+		if ( s.drawDetail )
+			DetailObjectSystem()->DrawShadowCasters( s.volume, s.detail, s.orientedDetail, s.overlayFootprint );
+		modelrender->ForcedMaterialOverride( NULL );
+		s.casterDraw->EndCasterDepth();
+		native->SetPassState( savedPass );
+		context->PopRenderTargetAndViewport();
+		context->EnableClipping( savedClipping );
+		context->SetHeightClipMode( savedHeightClip );
+		context->FogMode( savedFog );
+		render->PopView( context, GetFrustum() );
+		*areaBits = savedAreaBits;
+		memcpy( GetFrustum(), savedFrustum, sizeof( savedFrustum ) );
+		if ( s.drawWorld )
+			m_pMainView->SetupVis( s.receiverView, visFlags, m_pReceiverVis );
+		SetupCurrentView( savedOrigin, savedAngles, savedId );
+		ShadowMapsDX12_SetInFeatureDepthView( false );
+		s_bCanAccessCurrentView = savedAccess;
+		render->SetBlend( savedBlend ); render->SetColorModulation( savedColor );
+	}
+private:
+	CUtlVector<ShadowDrawBatch_t> m_Batches;
+	CUtlVector<ShadowDrawCandidate_t> m_Candidates;
+	struct WorldScratch_t { IWorldRenderList *list; ClientWorldListInfo_t *info; };
+	CUtlVector<WorldScratch_t> m_WorldScratch;
+	void AcquireWorldScratch()
+	{
+		for ( int i = 0; i < m_WorldScratch.Count(); ++i )
+		{
+			WorldScratch_t &scratch = m_WorldScratch[i];
+			int refs = scratch.list->AddRef(); scratch.list->Release();
+			if ( refs != 2 ) continue; // pool owner + this temporary probe
+			m_pWorldRenderList = scratch.list; m_pWorldListInfo = scratch.info;
+			return;
+		}
+		WorldScratch_t scratch;
+		scratch.list = render->CreateWorldList(); scratch.info = new ClientWorldListInfo_t;
+		m_WorldScratch.AddToTail( scratch );
+		m_pWorldRenderList = scratch.list; m_pWorldListInfo = scratch.info;
+	}
+	const ShadowMapDepthScene_t *m_pScene;
+	ViewCustomVisibility_t *m_pReceiverVis;
+};
+
+static CFeatureShadowDepthView *s_pFeatureShadowDepthView = NULL;
+
+void ViewRender_ClearShadowMapScenes()
+{
+	if ( s_pFeatureShadowDepthView ) s_pFeatureShadowDepthView->ClearWorldScratch();
+}
+
+void ViewRender_DrawShadowMapScene( const ShadowMapDepthScene_t &scene )
+{
+	static CFeatureShadowDepthView shadowView( CViewRender::GetMainView() );
+	s_pFeatureShadowDepthView = &shadowView;
+	CBase3dView *active = CViewRender::GetMainView()->GetActiveRenderer();
+	ViewCustomVisibility_t *customVis = active ? static_cast<CRendering3dView *>( active )->GetCustomVisibility() : NULL;
+	shadowView.SetScene( scene, customVis );
+	CViewRender::GetMainView()->AddViewToScene( &shadowView );
 }
 
 
@@ -6264,6 +7283,10 @@ void CBaseWorldView::DrawSetup( float waterHeight, int nSetupFlags, float waterZ
 		render->Push3DView( pRenderContext, *this, 0, NULL, GetFrustum() );
 	}
 
+	// Build caster worlds before Shader_WorldBegin creates this receiver's decal/overlay lists. Keep the packet
+	// alive through DrawExecute; water, monitor and intro views have independent instances/scopes.
+	m_ShadowReceiverScope.Begin( *this, ShadowMapViewKind( (view_id_t)savedViewID, nSetupFlags ) );
+
 	render->BeginUpdateLightmaps();
 
 	bool bDrawEntities = ( nSetupFlags & DF_DRAW_ENTITITES ) != 0;
@@ -6357,8 +7380,74 @@ void CBaseWorldView::DrawWaterFogFarPlane( float flWaterFogEnd )
 	pMesh->Draw();
 }
 
-void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float waterZAdjust, float flWaterFogEnd )
+void CBaseWorldView::CollectMotionVectorRenderables( CUtlVector< CClientRenderablesList::CEntry > &list )
 {
+	list.RemoveAll();
+	const int nCount = m_pRenderablesList->m_RenderGroupCounts[RENDER_GROUP_OPAQUE];
+	const CClientRenderablesList::CEntry *pEntries = m_pRenderablesList->m_RenderGroups[RENDER_GROUP_OPAQUE];
+	for ( int i = 0; i < nCount; ++i )
+	{
+		IClientRenderable *pRenderable = pEntries[i].m_pRenderable;
+		if ( pEntries[i].m_nModelType != RENDERABLE_MODEL_STATIC_PROP && pRenderable && pRenderable->GetIClientUnknown()->GetBaseEntity() )
+			list.AddToTail( pEntries[i] );
+	}
+}
+
+void CBaseWorldView::DrawMotionVectors( const CUtlVector< CClientRenderablesList::CEntry > &list )
+{
+	VPROF_BUDGET( "CBaseWorldView::DrawMotionVectors", VPROF_BUDGETGROUP_OTHER_UNACCOUNTED );
+
+	CMatRenderContextPtr pRenderContext( materials );
+	PIXEVENT( pRenderContext, "Motion vectors" );
+	const Rect_t viewport = { x, y, width, height };
+	if ( !MotionVectorsDX12_BeginPass( pRenderContext, viewport, false, true ) )
+		return;
+
+	for ( int i = 0; i < list.Count(); ++i )
+	{
+		MotionVectorsDX12_SetObject( list[i].m_pRenderable );
+		DrawOpaqueRenderable( list[i].m_pRenderable, list[i].m_TwoPass != 0, false );
+	}
+
+	MotionVectorsDX12_EndPass( pRenderContext );
+}
+
+void CBaseWorldView::DrawDeferredSkybox( view_id_t viewID )
+{
+	if ( viewID != VIEW_MAIN || !m_pMainView->DrawDeferredSkybox() )
+		return;
+
+	// Matrices, near/far and enhanced receiver packets are stacked; client current-view globals and visibility
+	// are not. Opaque decals/overlays are already consumed; main translucent surfaces use the retained world list.
+	SetupCurrentView( origin, angles, viewID, m_bDrawWorldNormal, m_bCullFrontFaces );
+	unsigned int visFlags;
+	m_pMainView->SetupVis( *this, visFlags, m_pCustomVisibility );
+	if ( m_DrawFlags & DF_DRAW_ENTITITES )
+	{
+		render->BeginUpdateLightmaps();
+		BuildRenderableRenderLists( viewID );
+		render->EndUpdateLightmaps();
+	}
+	EnableWorldFog();
+}
+
+void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float waterZAdjust, float flWaterFogEnd, bool bCheapWaterView )
+{
+	// Publish the classification before shadow preparation and restore the containing view on exit.
+	const int drawFlags = m_DrawFlags | m_pMainView->GetBaseDrawFlags();
+	CMatRenderContextPtr pRenderContext( materials );
+	IMatRenderContextDX12 *nativeView = SceneDX12_Context( pRenderContext );
+	RenderPassStateDX12 savedPass = {};
+	if ( nativeView )
+	{
+		savedPass = nativeView->GetPassState();
+		RenderPassStateDX12 pass = savedPass;
+		pass.view = ( drawFlags & DF_RENDER_REFLECTION ) ? RenderViewDX12::Reflection :
+			( drawFlags & DF_RENDER_REFRACTION ) ? RenderViewDX12::Refraction : RenderViewDX12::Main;
+		nativeView->SetPassState( pass );
+	}
+	pRenderContext.SafeRelease();
+
 	// @MULTICORE (toml 8/16/2006): rethink how, where, and when this is done...
 	if ( ( viewID == VIEW_MAIN ) || ( viewID == VIEW_MONITOR ) )
 	{
@@ -6371,100 +7460,243 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 	int savedViewID = g_CurrentViewID;
 	g_CurrentViewID = viewID;
 
-	CMatRenderContextPtr pRenderContext( materials );
-	if ( m_DrawFlags & DF_ABOVEWATER_RENDERING_HACK )
-	{
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_L4D2_WRITE_WATER_FOG_TO_DESTALPHA, 1 );
-	}
-
 	// Update our render view flags.
 	int iDrawFlagsBackup = m_DrawFlags;
 	m_DrawFlags |= m_pMainView->GetBaseDrawFlags();
 
 	PushView( waterHeight );
+	CShadowMapReceiverScope &shadowScope = m_ShadowReceiverScope;
 
+	pRenderContext.GetFrom( materials );
 #if defined( _X360 )
 	pRenderContext->PushVertexShaderGPRAllocation( 32 );
 #endif
 
 	ITexture *pSaveFrameBufferCopyTexture = pRenderContext->GetFrameBufferCopyTexture( 0 );
 	pRenderContext->SetFrameBufferCopyTexture( GetPowerOfTwoFrameBufferTexture() );
+
+	const bool bMainSceneView = viewID == VIEW_MAIN && !m_bDrawWorldNormal && !building_cubemaps.GetBool() &&
+		!g_pIntroData && !( m_DrawFlags & ( DF_RENDER_REFLECTION | DF_RENDER_REFRACTION ) );
+	// Cheap water in the main view takes the SSR water pass: draw it after the opaque scene like the refracting path.
+	const bool bCheapWaterSSR = bCheapWaterView && bMainSceneView && ( m_DrawFlags & DF_RENDER_WATER ) &&
+		( m_DrawFlags & DF_DRAW_ENTITITES ) && r_drawopaqueworld.GetBool() &&
+		pRenderContext->GetRenderTarget() == nullptr && SSRDX12_WaterEnabled();
+	if ( bCheapWaterSSR )
+		m_DrawFlags &= ~DF_RENDER_WATER;
+	const bool bWaterFrameBuffer = ( m_DrawFlags & DF_ABOVEWATER_RENDERING_HACK ) != 0;
 	pRenderContext.SafeRelease();
 
-	Begin360ZPass();
-	m_DrawFlags |= DF_SKIP_WORLD_DECALS_AND_OVERLAYS;
-	DrawWorld( waterZAdjust );
-	m_DrawFlags &= ~DF_SKIP_WORLD_DECALS_AND_OVERLAYS;
-
-	bool bUnderWaterView = ( ( m_DrawFlags & DF_CLIP_Z ) && !( m_DrawFlags & DF_CLIP_BELOW ) );
-
-	if ( bUnderWaterView )
+	if ( shadowScope.CanDraw() )
 	{
-		DrawWaterFogFarPlane( flWaterFogEnd );
-	}
+		const bool bDrawEntities = ( m_DrawFlags & DF_DRAW_ENTITITES ) != 0;
 
-	if ( m_DrawFlags & DF_DRAW_ENTITITES )
-	{
-		DrawOpaqueRenderables( false );
-	}
-	End360ZPass();		// DrawOpaqueRenderables currently already calls End360ZPass. No harm in calling it again to make sure we're always ending it
-
-	// Only draw decals on opaque surfaces after now. Benefit is two-fold: Early Z benefits on PC, and
-	// we're pulling out stuff that uses the dynamic VB from the 360 Z pass
-	// (which can lead to rendering corruption if we overflow the dyn. VB ring buffer).
-	m_DrawFlags |= DF_SKIP_WORLD;
-	DrawWorld( waterZAdjust );
-	m_DrawFlags &= ~DF_SKIP_WORLD;
-	
-	if ( m_DrawFlags & DF_ABOVEWATER_RENDERING_HACK )
-	{
-		pRenderContext.GetFrom( materials );
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_L4D2_WRITE_WATER_FOG_TO_DESTALPHA, 0 );
-
-		Rect_t viewportRect;
-		viewportRect.x = x; viewportRect.y = y; viewportRect.width = width; viewportRect.height = height;
-
-		static bool bToolsMode = !IsX360() && ( CommandLine()->CheckParm( "-tools" ) != NULL );
-
-		// copy the backbuffer to the refract render target.
-		if ( bToolsMode )
+		if ( bWaterFrameBuffer )
 		{
-			// Copy from the SFM subrect to the whole power of two frame buffer texture.
-			pRenderContext->CopyRenderTargetToTextureEx( GetPowerOfTwoFrameBufferTexture(), 0, &viewportRect, NULL );
-		}
-		else
-		{
-			pRenderContext->CopyRenderTargetToTextureEx( GetFullFrameFrameBufferTexture( 0 ), 0, &viewportRect, &viewportRect );
+			pRenderContext.GetFrom( materials );
+			pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_L4D2_WRITE_WATER_FOG_TO_DESTALPHA, 1 );
+			pRenderContext.SafeRelease();
 		}
 
-		pRenderContext.SafeRelease( );
-	
-		// Render the water surface only here.
-		int nSaveDrawFlags = m_DrawFlags;
-		m_DrawFlags = DF_RENDER_WATER | DF_FUDGE_UP | DF_NO_Z_PREPASS;
-		shadowmgr->PushSinglePassFlashlightStateEnabled( true );
+		// Use the normal world/model submission, never the flashlight shadow list or shadow-LOD studio path.
+		// The backend changes only pixel coverage/color writes, so vertex transforms, skinning, flex and LOD match.
+		bool bDepthPrepass = false;
+		if ( bMainSceneView && nativeView && SceneDX12_DepthPrepassEnabled() )
+		{
+			CMatRenderContextPtr pDepthContext( materials );
+			if ( pDepthContext->GetRenderTarget() == nullptr )
+			{
+				PIXEVENT( pDepthContext, "Opaque depth prepass" );
+				const RenderPassStateDX12 pass = nativeView->GetPassState();
+				RenderPassStateDX12 depth = pass;
+				depth.pass = RenderPassDX12::DepthOnly;
+				nativeView->SetPassState( depth );
+				// Viewmodels first: neither the rest of this prepass nor the scene then shades under them.
+				m_pMainView->DrawViewModelDepthPrepass();
+				if ( r_drawopaqueworld.GetBool() )
+				{
+					const unsigned long flags = BuildEngineDrawWorldListFlags( m_DrawFlags | DF_SKIP_WORLD_DECALS_AND_OVERLAYS ) &
+						~( DRAWWORLDLISTS_DRAW_SKYBOX | DRAWWORLDLISTS_DRAW_WATERSURFACE );
+					render->DrawWorldLists( pDepthContext, m_pWorldRenderList, flags, waterZAdjust );
+				}
+				if ( bDrawEntities )
+					DrawOpaqueRenderables( false );
+				nativeView->SetPassState( pass );
+				nativeView->OverrideDepthFunc( true, SHADER_DEPTHFUNC_EQUAL );
+				bDepthPrepass = true;
+			}
+		}
+
+		CMatRenderContextPtr pEffectContext( materials );
+		IMatRenderContextDX12 *pNativeScene = nullptr;
+		bool bContacts = false, bSSR = false;
+		const bool bBounce = bDrawEntities && bMainSceneView && ScreenSpaceDX12_WantsBounce();
+		if ( bDrawEntities && bMainSceneView && !pEffectContext->GetRenderTarget() )
+		{
+			pNativeScene = ScreenSpaceDX12_NativeContext( pEffectContext );
+			if ( pNativeScene )
+			{
+				Vector forward;
+				AngleVectors( angles, &forward );
+				bContacts = ScreenSpaceDX12_BeginEffects( pEffectContext, origin, forward );
+				bSSR = SSRDX12_Enabled();
+			}
+		}
+		if ( pNativeScene && bContacts )
+		{
+			if ( ScreenSpaceDX12_BeginContacts( pEffectContext, false, m_pMainView->ViewModelDepthInScene() != NULL, bDepthPrepass ) )
+			{
+				DrawWorld( waterZAdjust );
+				DrawOpaqueRenderables( false );
+			}
+			ScreenSpaceDX12_EndContacts( pEffectContext );
+		}
+
+		const int gbufferDebug = pNativeScene && !ScreenSpaceDX12_ContactDebug() ? PBRDebugDX12_GBufferChannel() : 0;
+		// The main opaque pass writes the PBR G-buffer and leaves its realtime light to the deferred pass below. A
+		// multisampled scene has no per-sample deferred pass: its receivers stay forward.
+		const bool bDeferred = pNativeScene && pNativeScene->GetSceneTargets().sampleCount == 1;
+		const bool bAlbedoGuide = pNativeScene && ( bBounce || UpscalerDX12_RayReconstructionView() );
+		const bool bGBuffer = pNativeScene && ( bDeferred || bSSR || bAlbedoGuide || gbufferDebug ) &&
+			SceneDX12_BeginGBuffer( pEffectContext, pNativeScene, bSSR, bDeferred, bAlbedoGuide );
+
+		Begin360ZPass();
+		m_DrawFlags |= DF_SKIP_WORLD_DECALS_AND_OVERLAYS;
 		DrawWorld( waterZAdjust );
-		shadowmgr->PopSinglePassFlashlightStateEnabled();
-		m_DrawFlags = nSaveDrawFlags;
-	}
+		m_DrawFlags &= ~DF_SKIP_WORLD_DECALS_AND_OVERLAYS;
 
-	// Draw volumetrics for shadowed flashlights
-	if ( r_flashlightvolumetrics.GetBool() && !r_flashlightvolumetricsdrawnatend.GetBool() && ( viewID != VIEW_SHADOW_DEPTH_TEXTURE ) && !m_bDrawWorldNormal )
-	{
-		g_pClientShadowMgr->DrawVolumetrics();
-	}
-
-	if ( !m_bDrawWorldNormal )
-	{
-		if ( m_DrawFlags & DF_DRAW_ENTITITES )
+		bool bUnderWaterView = ( ( m_DrawFlags & DF_CLIP_Z ) && !( m_DrawFlags & DF_CLIP_BELOW ) );
+		if ( bUnderWaterView )
 		{
-			DrawTranslucentRenderables( false, false );
-			DrawNoZBufferTranslucentRenderables();
+			DrawWaterFogFarPlane( flWaterFogEnd );
 		}
-		else
+
+		CUtlVector< CClientRenderablesList::CEntry > motionEntries;
+		const bool bMotionVectors = bDrawEntities && viewID == VIEW_MAIN && !m_bDrawWorldNormal &&
+			MotionVectorsDX12_Enabled() && !building_cubemaps.GetBool();
+		if ( bMotionVectors )
+			CollectMotionVectorRenderables( motionEntries );
+		if ( bDrawEntities )
 		{
-			// Draw translucent world brushes only, no entities
-			DrawTranslucentWorldInLeaves( false );
+			DrawOpaqueRenderables( false );
+		}
+		End360ZPass();		// DrawOpaqueRenderables currently already calls End360ZPass. No harm in calling it again to make sure we're always ending it
+
+		// Only draw decals on opaque surfaces after now. Benefit is two-fold: Early Z benefits on PC, and
+		// we're pulling out stuff that uses the dynamic VB from the 360 Z pass
+		// (which can lead to rendering corruption if we overflow the dyn. VB ring buffer).
+		m_DrawFlags |= DF_SKIP_WORLD;
+		DrawWorld( waterZAdjust );
+		m_DrawFlags &= ~DF_SKIP_WORLD;
+
+		if ( bGBuffer )
+			SceneDX12_EndGBuffer( pEffectContext, pNativeScene );
+		if ( bDepthPrepass )
+			nativeView->OverrideDepthFunc( false );
+		// Before anything reads the lit opaque scene: the water's refraction copy, SSR, the motion and post passes.
+		if ( bGBuffer && bDeferred )
+			ScreenSpaceDX12_DrawDeferredLighting( pEffectContext );
+		if ( bMotionVectors )
+			DrawMotionVectors( motionEntries );
+
+		if ( bWaterFrameBuffer || bCheapWaterSSR )
+		{
+			pRenderContext.GetFrom( materials );
+			if ( bWaterFrameBuffer )
+				pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_L4D2_WRITE_WATER_FOG_TO_DESTALPHA, 0 );
+
+			Rect_t viewportRect;
+			viewportRect.x = x; viewportRect.y = y; viewportRect.width = width; viewportRect.height = height;
+
+			static bool bToolsMode = !IsX360() && ( CommandLine()->CheckParm( "-tools" ) != NULL );
+
+			// copy the backbuffer to the refract render target.
+			ITexture *pOpaqueColor = NULL;
+			if ( bToolsMode )
+			{
+				// Copy from the SFM subrect to the whole power of two frame buffer texture. Tools downsample into a
+				// different rectangle; only the full-size copy aligns one-to-one with depth.
+				pRenderContext->CopyRenderTargetToTextureEx( GetPowerOfTwoFrameBufferTexture(), 0, &viewportRect, NULL );
+			}
+			else
+			{
+				pOpaqueColor = GetFullFrameFrameBufferTexture( 0 );
+				pRenderContext->CopyRenderTargetToTextureEx( pOpaqueColor, 0, &viewportRect, &viewportRect );
+			}
+			const bool bWaterScope = pNativeScene && bSSR && r_drawopaqueworld.GetBool();
+			if ( bWaterScope )
+				SSRDX12_BeginWater( pRenderContext, *pNativeScene, pOpaqueColor );
+			pRenderContext.SafeRelease( );
+
+			// Render the water surface only here.
+			int nSaveDrawFlags = m_DrawFlags;
+			if ( bWaterFrameBuffer )
+			{
+				m_DrawFlags = DF_RENDER_WATER | DF_FUDGE_UP | DF_NO_Z_PREPASS;
+				shadowmgr->PushSinglePassFlashlightStateEnabled( true );
+				DrawWorld( waterZAdjust );
+				shadowmgr->PopSinglePassFlashlightStateEnabled();
+			}
+			else
+			{
+				m_DrawFlags = DF_RENDER_WATER;
+				DrawWorld( waterZAdjust );
+			}
+			if ( bWaterScope )
+				SSRDX12_EndWater( *pNativeScene );
+			m_DrawFlags = nSaveDrawFlags | ( bCheapWaterSSR ? DF_RENDER_WATER : 0 );
+		}
+
+		// Draw volumetrics for shadowed flashlights
+		if ( r_flashlightvolumetrics.GetBool() && !r_flashlightvolumetricsdrawnatend.GetBool() && ( viewID != VIEW_SHADOW_DEPTH_TEXTURE ) && !m_bDrawWorldNormal )
+		{
+			g_pClientShadowMgr->DrawVolumetrics();
+		}
+
+		DrawDeferredSkybox( viewID );
+
+		if ( !m_bDrawWorldNormal )
+		{
+			if ( bDrawEntities )
+			{
+				// GTAO over the complete opaque scene, before any translucency; the client latches repeats within a frame. The
+				// AO term is computed before SSR, which occludes its reflected hits with it, and applied after SSR's correction.
+				const bool bGtao = bMainSceneView && !ScreenSpaceDX12_ContactDebug() && GTAODX12_Enabled();
+				if ( bGtao )
+				{
+					CMatRenderContextPtr pGtaoContext( materials );
+					PIXEVENT( pGtaoContext, "GTAO compute" );
+					GTAODX12_Compute( pGtaoContext, m_pMainView->ViewModelDepthInScene() );
+				}
+				if ( pNativeScene )
+				{
+					if ( bBounce )
+						ScreenSpaceDX12_DrawBounce( pEffectContext, false );
+					if ( bSSR )
+						SSRDX12_Draw( pEffectContext, *pNativeScene, bMotionVectors );
+					ScreenSpaceDX12_ClearContacts( pEffectContext );
+				}
+				if ( bGtao )
+				{
+					CMatRenderContextPtr pGtaoContext( materials );
+					PIXEVENT( pGtaoContext, "GTAO apply" );
+					GTAODX12_Apply( pGtaoContext );
+				}
+				// mat_pbr_showgbuffer replaces the opaque scene color with the selected G-buffer channel (after GTAO, so AO does not tint it).
+				if ( bGBuffer && gbufferDebug )
+					PBRDebugDX12_Dispatch( gbufferDebug );
+
+				if ( pNativeScene )
+					SSRDX12_BeginForward( pEffectContext, *pNativeScene, false );
+				DrawTranslucentRenderables( false, false );
+				DrawNoZBufferTranslucentRenderables();
+				if ( pNativeScene )
+					SSRDX12_EndForward( *pNativeScene );
+			}
+			else
+			{
+				// Draw translucent world brushes only, no entities
+				DrawTranslucentWorldInLeaves( false );
+			}
 		}
 	}
 
@@ -6476,7 +7708,13 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 
 	pRenderContext.GetFrom( materials );
 	pRenderContext->SetFrameBufferCopyTexture( pSaveFrameBufferCopyTexture );
+	// Use the still-active receiver lighting packet after the last scene draw.
+	if ( bMainSceneView && shadowScope.CanDraw() )
+		ScreenSpaceDX12_DrawVolumetrics( pRenderContext );
+	shadowScope.Finish();
 	PopView();
+	if ( nativeView )
+		nativeView->SetPassState( savedPass );
 
 	m_DrawFlags = iDrawFlagsBackup;
 
@@ -6573,7 +7811,7 @@ void CSimpleWorldView::Draw()
 
 	pRenderContext.SafeRelease();
 
-	DrawExecute( 0, CurrentViewID(), 0, 0.0f );
+	DrawExecute( 0, CurrentViewID(), 0, 0.0f, !m_fogInfo.m_bEyeInFogVolume );
 
 	pRenderContext.GetFrom( materials );
 	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
@@ -6643,7 +7881,7 @@ void CBaseWaterView::CSoftwareIntersectionView::Draw()
 //-----------------------------------------------------------------------------
 // Draws the scene when the view point is above the level of the water
 //-----------------------------------------------------------------------------
-void CAboveWaterView::Setup( const CViewSetup &view, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t& waterInfo )
+void CAboveWaterView::Setup( const CViewSetup &view, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t& waterInfo, bool bPreserveSkyColor )
 {
 	BaseClass::Setup( view );
 
@@ -6659,6 +7897,10 @@ void CAboveWaterView::Setup( const CViewSetup &view, bool bDrawSkybox, const Vis
 
 	m_DrawFlags = DF_DRAW_ENTITITES;
 	m_ClearFlags = VIEW_CLEAR_DEPTH;
+	// DX12 scene: a sky-first 3D view has already written the scene color, and DF_DRAWSKYBOX only asks for another
+	// 2D sky draw; otherwise give the scene a defined background. Retail (no DX12 scene system) keeps depth-only.
+	if ( ScreenSpaceDX12_Available() && !waterInfo.m_bRefract && !bDrawSkybox && !bPreserveSkyColor )
+		m_ClearFlags |= VIEW_CLEAR_COLOR;
 
 #ifdef PORTAL
 	if( g_pPortalRender->ShouldObeyStencilForClears() )

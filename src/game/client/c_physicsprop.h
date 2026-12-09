@@ -48,6 +48,8 @@ public:
 		return USE_PRIORITY_LOW;
 	}
 	virtual bool IsAbleToGlow( void );
+	// True when the shadow-map caster cache may reuse this prop's depth: its draw does not change with the lighting state.
+	bool CanReuseRigidShadowDepth() const;
 
 protected:
 	// Networked vars.

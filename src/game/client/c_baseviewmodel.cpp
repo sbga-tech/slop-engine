@@ -492,25 +492,31 @@ int C_BaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance 
 		render->SetColorModulation(	color );
 	}
 
-	QAngle angCamera;
-
-	if ( vm_camera.GetBool() && m_iCameraAttachment > 0 )
+	// A sun shadow-depth draw (viewmodel self-shadowing) precedes the visible draw each frame; only the visible draw
+	// advances the camera attachment interpolation, the animation parity and the vm_debug output.
+	const bool shadowDepth = ( flags & STUDIO_SHADOWDEPTHTEXTURE ) != 0;
+	if ( !shadowDepth )
 	{
-		Vector vecDummy;
-		GetAttachmentLocal( m_iCameraAttachment, vecDummy, angCamera );
-	}
-	else
-	{
-		angCamera = vec3_angle;
+		QAngle angCamera;
+
+		if ( vm_camera.GetBool() && m_iCameraAttachment > 0 )
+		{
+			Vector vecDummy;
+			GetAttachmentLocal( m_iCameraAttachment, vecDummy, angCamera );
+		}
+		else
+		{
+			angCamera = vec3_angle;
+		}
+
+		// Approach the desired camera angle - solves popping when we switch to a weapon that doesn't
+		// have camera animations
+		const float approachSpeed = vm_camera_interp_speed.GetFloat();
+		UTIL_ApproachTarget( angCamera.x, approachSpeed, approachSpeed, &m_vecLastCameraAngles.x );
+		UTIL_ApproachTarget( angCamera.y, approachSpeed, approachSpeed, &m_vecLastCameraAngles.y );
+		UTIL_ApproachTarget( angCamera.z, approachSpeed, approachSpeed, &m_vecLastCameraAngles.z );
 	}
 
-	// Approach the desired camera angle - solves popping when we switch to a weapon that doesn't 
-	// have camera animations
-	const float approachSpeed = vm_camera_interp_speed.GetFloat();
-	UTIL_ApproachTarget( angCamera.x, approachSpeed, approachSpeed, &m_vecLastCameraAngles.x );
-	UTIL_ApproachTarget( angCamera.y, approachSpeed, approachSpeed, &m_vecLastCameraAngles.y );
-	UTIL_ApproachTarget( angCamera.z, approachSpeed, approachSpeed, &m_vecLastCameraAngles.z );
-	
 	CMatRenderContextPtr pRenderContext( materials );
 	
 	if ( ShouldFlipViewModel() )
@@ -539,7 +545,7 @@ int C_BaseViewModel::DrawModel( int flags, const RenderableInstance_t &instance 
 	pRenderContext->CullMode( MATERIAL_CULLMODE_CCW );
 
 	// Now that we've rendered, reset the animation restart flag
-	if ( flags & STUDIO_RENDER )
+	if ( ( flags & STUDIO_RENDER ) && !shadowDepth )
 	{
 		if ( m_nOldAnimationParity != m_nAnimationParity )
 		{

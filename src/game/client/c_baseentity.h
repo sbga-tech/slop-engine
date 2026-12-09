@@ -839,6 +839,10 @@ public:
 	inline	bool					IsVisible() const;
 	inline bool						IsVisibleToAnyPlayer() const;
 			void					UpdateVisibility();
+	// An entity hidden from the local view that still casts native shadowmaps: UpdateVisibility keeps it registered
+	// in the leaf system with its visibility bits clear, so view lists skip it and shadow caster queries still
+	// collect it.
+	virtual bool					ShouldCastShadowWhileHidden() { return false; }
 	
 	// Returns true if the entity changes its position every frame on the server but it doesn't
 	// set animtime. In that case, the client returns true here so it copies the server time to
@@ -1665,6 +1669,13 @@ public:
 	bool							m_bReadyToDraw;
 	bool							m_bClientSideRagdoll;
 
+	// Changes whenever the entity's shadow depth input changes; the shadow map registration caches the revision it
+	// last built its depth from, so an unchanged caster can be reused.
+	uint64 GetShadowDepthRevision() const { return m_nShadowDepthRevision; }
+	bool AdvanceShadowDepthRevision() { return ++m_nShadowDepthRevision != 0; }
+	uint64 GetShadowDepthRegistrationRevision() const { return m_nShadowDepthRegistrationRevision; }
+	void SetShadowDepthRegistrationRevision( uint64 revision ) { m_nShadowDepthRegistrationRevision = revision; }
+
 	// Should we be interpolating?
 	static bool						IsInterpolationEnabled();
 
@@ -1958,6 +1969,8 @@ private:
 
 	// Bbox visualization
 	unsigned char					m_fBBoxVisFlags;
+	uint64							m_nShadowDepthRevision;
+	uint64							m_nShadowDepthRegistrationRevision;
 
 	bool							m_bIsValidIKAttachment;
 

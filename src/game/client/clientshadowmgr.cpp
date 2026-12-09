@@ -87,6 +87,10 @@
 #include "clientalphaproperty.h"
 #include "flashlighteffect.h"
 #include "modelrendersystem.h"
+#include "shadowmaps_dx12.h"
+#include "../../materialsystem/mod_impl/imatgpu_dx12.h"
+#include "../../materialsystem/mod_impl/imatsceneupload_dx12.h"
+#include "shaderapi/projected_light_scene_dx12.h"
 
 #include "imaterialproxydict.h"
 // memdbgon must be the last include file in a .cpp file!!!
@@ -790,6 +794,7 @@ public:
 	virtual ClientShadowHandle_t CreateFlashlight( const FlashlightState_t &lightState );
 	virtual void UpdateFlashlightState( ClientShadowHandle_t shadowHandle, const FlashlightState_t &lightState );
 	virtual void DestroyFlashlight( ClientShadowHandle_t shadowHandle );
+	virtual void SetFlashlightEffectOwned( ClientShadowHandle_t handle ) { m_Shadows[handle].m_bFlashlightEffectOwned = true; }
 
 	// Update a shadow
 	virtual void UpdateProjectedTexture( ClientShadowHandle_t handle, bool force );
@@ -814,6 +819,14 @@ public:
 
 	// Kicks off rendering into shadow depth maps (if any)
 	void ComputeShadowDepthTextures( const CViewSetup &view );
+
+	// Publishes the view's projected lights (flashlight, env_projectedtexture) to the DX12 PBR shaders
+	void PublishProjectedLights( const CViewSetup &view, bool depthRenderedThisView ) override;
+	int GetProjectedLights( const ProjectedLightDX12 *&lights ) const override
+	{
+		lights = m_PublishedLights;
+		return MAX( 0, m_nPublishedLightCount );
+	}
 
 	// Kicks off rendering of volumetrics for the flashlights
 	void DrawVolumetrics();
@@ -913,6 +926,9 @@ private:
 		VMatrix					m_WorldToTexture;
 
 		int						m_nSplitscreenOwner;
+
+		ITexture				*m_pFlashlightDepth = nullptr;	// shadow depth texture of the current main view (ComputeShadowDepthTextures); null when unshadowed
+		bool					m_bFlashlightEffectOwned = false;	// CFlashlightEffect light: selected from the reserved flashlight slots
 	};
 
 private:
@@ -922,6 +938,7 @@ private:
 	void UpdateStudioShadow( IClientRenderable *pRenderable, ClientShadowHandle_t handle );
 	void UpdateBrushShadow( IClientRenderable *pRenderable, ClientShadowHandle_t handle );
 	void UpdateShadow( ClientShadowHandle_t handle, bool force );
+	void UpdateLegacyShadowSuppression();
 
 	// Updates shadow cast direction when shadowing from world lights
 	void UpdateShadowDirectionFromLocalLightSource( ClientShadowHandle_t shadowHandle );
@@ -1048,6 +1065,8 @@ private:
 
 	// Builds a list of active flashlights
 	int		BuildActiveFlashlightList( const CViewSetup &viewSetup, int nMaxFlashlights, ClientShadowHandle_t *pActiveFlashlights );
+	// Keeps the nearest projected lights the DX12 PBR shaders can take: ordinary ones and effect-owned flashlights apart
+	int		SelectProjectedLights( const CViewSetup &viewSetup, int nActiveCount, ClientShadowHandle_t *pActiveFlashlights );
 
 	// Sets the view's active flashlight render state
 	void	SetViewFlashlightState( int nActiveFlashlightCount, ClientShadowHandle_t* pActiveFlashlights );
@@ -1073,6 +1092,11 @@ private:
 	CMaterialReference m_SimpleShadow;
 	CMaterialReference m_RenderShadow;
 	CMaterialReference m_RenderModelShadow;
+	IMaterialSystemDX12 *m_pProjectedLightsDX12 = nullptr;
+	IMatSceneUploadDX12 *m_pSceneUpload = nullptr;
+	IComputeBuffer *m_pProjectedBuffer = nullptr;
+	int m_nPublishedLightCount = -1;	// lights in the projected-light packet last published (-1: none yet)
+	ProjectedLightDX12 m_PublishedLights[DX12_PBR_MAX_PROJECTED_LIGHTS];
 	CTextureReference m_DummyColorTexture;
 	CUtlLinkedList< ClientShadow_t, ClientShadowHandle_t >	m_Shadows;
 	CTextureAllocator m_ShadowAllocator;
@@ -1080,6 +1104,7 @@ private:
 	bool m_RenderToTextureActive;
 	bool m_bRenderTargetNeedsClear;
 	bool m_bUpdatingDirtyShadows;
+	bool m_bLegacyShadowsSuppressed;	// runtime shadow maps own entity shadowing; legacy projections are disabled
 	float m_flShadowCastDist;
 	float m_flMinShadowArea;
 
@@ -1328,6 +1353,8 @@ void CClientShadowMgr::CalculateRenderTargetsAndSizes( void )
 		m_nDepthTextureResolution = atoi( CommandLine()->ParmValue( "-sfm_shadowmapres", defaultRes ) );
 	}
 	m_nMaxDepthTextureShadows = bTools ? 8 : 1;	// Just one shadow depth texture in games, more in tools
+	if ( m_pProjectedLightsDX12 )
+		m_nMaxDepthTextureShadows = DX12_PBR_MAX_PROJECTED_LIGHTS;	// every published projected light can be shadowed
 }
 //-----------------------------------------------------------------------------
 // Constructor
@@ -1337,6 +1364,7 @@ CClientShadowMgr::CClientShadowMgr() :
 	m_DirtyShadowsLeftOver( 0, 0, ShadowHandleCompareFunc ),
 	m_nPrevFrameCount( -1 ),
 	m_RenderToTextureActive( false ),
+	m_bLegacyShadowsSuppressed( false ),
 	m_bDepthTextureActive( false ),
 	m_bDepthTexturesAllocated( false ),
 	m_bShadowFromWorldLights( false ),
@@ -1460,6 +1488,14 @@ static void ShadowRestoreFunc( int nChangeFlags )
 //-----------------------------------------------------------------------------
 bool CClientShadowMgr::Init() 
 {
+	m_pProjectedLightsDX12 = static_cast<IMaterialSystemDX12 *>(
+		materials->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) );
+	m_pSceneUpload = static_cast<IMatSceneUploadDX12 *>(
+		materials->QueryInterface( MATSCENEUPLOAD_DX12_INTERFACE_VERSION ) );
+	if ( m_pSceneUpload )
+		m_pProjectedBuffer = m_pSceneUpload->CreateUploadBuffer( DX12_PBR_MAX_PROJECTED_LIGHTS, sizeof( DX12ProjectedLightDesc ) );
+	if ( !m_pProjectedBuffer )
+		m_pProjectedLightsDX12 = nullptr;
 	return true;
 }
 
@@ -1505,6 +1541,9 @@ void CClientShadowMgr::InitRenderTargets()
 void CClientShadowMgr::Shutdown()
 {
 	m_SimpleShadow.Shutdown();
+	m_pProjectedLightsDX12 = nullptr;
+	m_pSceneUpload = nullptr;
+	SafeRelease( m_pProjectedBuffer );
 	m_Shadows.RemoveAll();
 	ShutdownRenderToTextureShadows();
 
@@ -1583,6 +1622,10 @@ void CClientShadowMgr::ShutdownDepthTextureShadows()
 	{
 		// Shut down the dummy texture
 		m_DummyColorTexture.Shutdown();
+
+		// The depth textures are released below: projected lights must not keep their pointers.
+		for ( ClientShadowHandle_t i = m_Shadows.Head(); i != m_Shadows.InvalidIndex(); i = m_Shadows.Next( i ) )
+			m_Shadows[i].m_pFlashlightDepth = nullptr;
 
 		while( m_DepthTextureCache.Count() )
 		{
@@ -1711,6 +1754,7 @@ void CClientShadowMgr::GetShadowColor( unsigned char *r, unsigned char *g, unsig
 void CClientShadowMgr::LevelInitPreEntity()
 {
 	m_bUpdatingDirtyShadows = false;
+	m_bLegacyShadowsSuppressed = false;
 
 	// Default setting for this, can be overridden by shadow control entities
 	SetShadowFromWorldLightsEnabled( true );
@@ -1747,6 +1791,7 @@ void CClientShadowMgr::LevelShutdownPostEntity()
 	{
 		FlashlightEffectManager( i ).TurnOffFlashlight( true );
 	}
+	ResetTerrorTeammateFlashlightsOnLevelShutdown();
 
 	// All shadows *should* have been cleaned up when the entities went away
 	// but, just in case....
@@ -2191,6 +2236,8 @@ ClientShadowHandle_t CClientShadowMgr::CreateProjectedTexture( ClientEntityHandl
 	shadow.m_CurrentLightPos.Init( FLT_MAX, FLT_MAX, FLT_MAX );
 	shadow.m_TargetLightPos.Init( FLT_MAX, FLT_MAX, FLT_MAX );
 	shadow.m_LightPosLerp = FLT_MAX;
+	shadow.m_pFlashlightDepth = nullptr;
+	shadow.m_bFlashlightEffectOwned = false;
 	Assert( ( ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) == 0 ) != 
 			( ( shadow.m_Flags & SHADOW_FLAGS_SHADOW ) == 0 ) );
 
@@ -2275,6 +2322,9 @@ ClientShadowHandle_t CClientShadowMgr::CreateShadow( ClientEntityHandle_t entity
 	flags &= ~SHADOW_FLAGS_PROJECTED_TEXTURE_TYPE_MASK;
 	flags |= SHADOW_FLAGS_SHADOW | SHADOW_FLAGS_TEXTURE_DIRTY;
 	ClientShadowHandle_t shadowHandle = CreateProjectedTexture( entity, nEntIndex, flags, pSplitScreenBits );
+	// Runtime shadow maps own entity shadowing: the legacy projection exists but stays disabled.
+	if ( shadowHandle != CLIENTSHADOW_INVALID_HANDLE && ShadowMapsDX12_ShadowsEnabled() )
+		shadowmgr->EnableShadow( m_Shadows[shadowHandle].m_ShadowHandle, false );
 
 	IClientRenderable *pRenderable = ClientEntityList().GetClientRenderableFromHandle( entity );
 	if ( pRenderable )
@@ -3979,6 +4029,39 @@ bool CClientShadowMgr::ShouldUseParentShadow( IClientRenderable *pRenderable )
 }
 
 //-----------------------------------------------------------------------------
+// Runtime shadow maps own entity shadowing while admitted and enabled. Entity-owned handles stay alive so ordinary
+// rendering can resume without recreating entities. Disabling the engine shadow removes existing world/model receiver
+// projections; skipping texture rendering alone would leave blobs.
+//-----------------------------------------------------------------------------
+void CClientShadowMgr::UpdateLegacyShadowSuppression()
+{
+	const bool suppressed = ShadowMapsDX12_ShadowsEnabled();
+	if ( suppressed == m_bLegacyShadowsSuppressed )
+		return;
+	m_bLegacyShadowsSuppressed = suppressed;
+
+	for ( ClientShadowHandle_t h = m_Shadows.Head(); h != m_Shadows.InvalidIndex(); h = m_Shadows.Next( h ) )
+	{
+		ClientShadow_t &shadow = m_Shadows[h];
+		if ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT )
+			continue;
+		if ( suppressed )
+		{
+			shadowmgr->EnableShadow( shadow.m_ShadowHandle, false );
+		}
+		else
+		{
+			// Force re-projection even for stationary, already-dirty entities:
+			// EnableShadow( true ) alone cannot rebuild the removed receiver cache.
+			shadow.m_LastAngles.Init( FLT_MAX, FLT_MAX, FLT_MAX );
+			shadow.m_Flags |= SHADOW_FLAGS_TEXTURE_DIRTY;
+		}
+	}
+	if ( !suppressed )
+		UpdateAllShadows();
+}
+
+//-----------------------------------------------------------------------------
 // Before we render any view, make sure all shadows are re-projected vs world
 //-----------------------------------------------------------------------------
 void CClientShadowMgr::ReprojectShadows()
@@ -3989,6 +4072,7 @@ void CClientShadowMgr::ReprojectShadows()
 
 	VPROF_BUDGET( "CClientShadowMgr::ReprojectShadows", VPROF_BUDGETGROUP_SHADOW_RENDERING );
 	MDLCACHE_CRITICAL_SECTION();
+	UpdateLegacyShadowSuppression();
 
 	//
 	// -- Shadow Depth Textures -----------------------
@@ -4344,6 +4428,12 @@ void CClientShadowMgr::UpdateShadow( ClientShadowHandle_t handle, bool force )
 	{
 		// Retire the shadow if the entity is gone
 		DestroyShadow( handle );
+		return;
+	}
+	if ( ShadowMapsDX12_ShadowsEnabled() )
+	{
+		shadowmgr->EnableShadow( shadow.m_ShadowHandle, false );
+		pRenderable->MarkShadowDirty( false );
 		return;
 	}
 
@@ -4716,6 +4806,10 @@ void CClientShadowMgr::AddShadowToReceiver( ClientShadowHandle_t handle,
 	IClientRenderable* pRenderable, ShadowReceiver_t type )
 {
 	ClientShadow_t &shadow = m_Shadows[handle];
+	// Leaf associations can survive suppression and receivers can move later.
+	// Do not reattach a disabled legacy projection; flashlights remain distinct.
+	if ( !( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) && ShadowMapsDX12_ShadowsEnabled() )
+		return;
 
 	// Don't add a shadow cast by an object to itself...
 	IClientRenderable* pSourceRenderable = ClientEntityList().GetClientRenderableFromHandle( shadow.m_Entity );
@@ -5329,9 +5423,15 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 	CMatRenderContextPtr pRenderContext( materials );
 	PIXEVENT( pRenderContext, "Shadow Depth Textures" );
 
+	// Only the flashlights that get a depth texture below publish one to the PBR shaders
+	for ( ClientShadowHandle_t i = m_Shadows.Head(); i != m_Shadows.InvalidIndex(); i = m_Shadows.Next( i ) )
+		m_Shadows[i].m_pFlashlightDepth = nullptr;
+
 	// Build list of active shadow depth textures / flashlights
 	ClientShadowHandle_t pActiveDepthShadows[1024];
 	int nActiveDepthShadowCount = BuildActiveShadowDepthList( viewSetup, ARRAYSIZE( pActiveDepthShadows ), pActiveDepthShadows );
+	if ( m_pProjectedLightsDX12 )
+		nActiveDepthShadowCount = SelectProjectedLights( viewSetup, nActiveDepthShadowCount, pActiveDepthShadows );
 
 	// Iterate over all existing textures and allocate shadow textures
 	bool bDebugFrustum = r_flashlightdrawfrustum.GetBool();
@@ -5394,9 +5494,141 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 
 		// Associate the shadow depth texture and stencil bit with the flashlight for use during scene rendering
 		shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, shadowDepthTexture, 0 );
+		shadow.m_pFlashlightDepth = shadowDepthTexture;
 	}
 
 	SetViewFlashlightState( nActiveDepthShadowCount, pActiveDepthShadows );
+}
+
+//-----------------------------------------------------------------------------
+// Ordinary cookie spots keep their nearest-eight budget; effect-owned survivor flashlights have their own reserved
+// slots and cannot evict them. Each group is kept sorted nearest first.
+//-----------------------------------------------------------------------------
+int CClientShadowMgr::SelectProjectedLights( const CViewSetup &viewSetup, int nActiveCount, ClientShadowHandle_t *pActiveFlashlights )
+{
+	ClientShadowHandle_t selected[DX12_PBR_MAX_PROJECTED_LIGHTS];
+	int selectedCount = 0;
+	for ( int group = 0; group < 2; ++group )
+	{
+		const bool effectOwned = group != 0;
+		const int limit = effectOwned ? DX12_PBR_RESERVED_FLASHLIGHTS : DX12_PBR_ORDINARY_PROJECTED_LIGHTS;
+		const int begin = selectedCount;
+		for ( int i = 0; i < nActiveCount; ++i )
+		{
+			const ClientShadowHandle_t handle = pActiveFlashlights[i];
+			if ( m_Shadows[handle].m_bFlashlightEffectOwned != effectOwned )
+				continue;
+			const float distance = viewSetup.origin.DistToSqr( shadowmgr->GetFlashlightState( m_Shadows[handle].m_ShadowHandle ).m_vecLightOrigin );
+			int position = selectedCount;
+			while ( position > begin && distance < viewSetup.origin.DistToSqr( shadowmgr->GetFlashlightState( m_Shadows[selected[position - 1]].m_ShadowHandle ).m_vecLightOrigin ) )
+				--position;
+			if ( position >= begin + limit )
+				continue;
+			const int end = MIN( selectedCount, begin + limit - 1 );
+			for ( int j = end; j > position; --j )
+				selected[j] = selected[j - 1];
+			selected[position] = handle;
+			if ( selectedCount < begin + limit )
+				++selectedCount;
+		}
+	}
+	for ( int i = 0; i < selectedCount; ++i )
+		pActiveFlashlights[i] = selected[i];
+	return selectedCount;
+}
+
+//-----------------------------------------------------------------------------
+// Publishes the main view's projected lights (flashlight, env_projectedtexture) to the DX12 PBR shaders, which evaluate
+// them as ordinary cookie spotlights in their standard pass. Other views reuse this packet: the transforms are world
+// space and the depth textures are rewritten only by the next main view. A depth slot is published only when
+// depthRenderedThisView: ComputeShadowDepthTextures ran for this view, so m_pFlashlightDepth is never a stale pointer.
+// The volumetric bit is FlashlightState_t::m_bVolumetric and needs no depth slot: the volume pass then marches the
+// light unshadowed.
+//-----------------------------------------------------------------------------
+void CClientShadowMgr::PublishProjectedLights( const CViewSetup &viewSetup, bool depthRenderedThisView )
+{
+	if ( !m_pProjectedLightsDX12 )
+		return;
+
+	ClientShadowHandle_t pActiveFlashlights[1024];
+	int nActiveCount = BuildActiveFlashlightList( viewSetup, ARRAYSIZE( pActiveFlashlights ), pActiveFlashlights );
+
+	// The last packet stays current until the next one: after an empty packet, a view without lights has nothing to publish.
+	if ( nActiveCount == 0 && m_nPublishedLightCount == 0 )
+		return;
+	nActiveCount = SelectProjectedLights( viewSetup, nActiveCount, pActiveFlashlights );
+
+	CMatRenderContextPtr pRenderContext( materials );
+	IMatRenderContextDX12 *native = m_pProjectedLightsDX12->QueryRenderContext( pRenderContext, MATRENDERCONTEXT_DX12_INTERFACE_VERSION );
+	Assert( native );
+	if ( !native )
+		return;
+
+	// Same scaling the legacy flashlight shaders apply (SetFlashLightColorFromState, ShadowAttenFromState).
+	const bool bSRGBBlend = g_pMaterialSystemHardwareConfig->UsesSRGBCorrectBlending();
+	const float flColorScale = ( g_pMaterialSystemHardwareConfig->GetHDREnabled() ? 0.25f : 2.0f ) * ( bSRGBBlend ? 2.5f : 1.0f );
+	const float flShadowAttenScale = bSRGBBlend ? 0.1f : 1.0f;
+	const int nModelFlag = r_flashlightmodels.GetBool() ? DX12_PBR_LIGHT_MODELS : 0;
+
+	DX12ProjectedLightDesc records[DX12_PBR_MAX_PROJECTED_LIGHTS];
+	for ( int i = 0; i < nActiveCount; ++i )
+	{
+		const ClientShadow_t &shadow = m_Shadows[ pActiveFlashlights[i] ];
+		const FlashlightState_t &state = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );
+		// Depth is only current when this view actually ran ComputeShadowDepthTextures (never last frame's pointer).
+		ITexture *pDepth = ( depthRenderedThisView && state.m_bEnableShadows ) ? shadow.m_pFlashlightDepth : NULL;
+
+		ProjectedLightDX12 &input = m_PublishedLights[i];
+		DX12ProjectedLightDesc &light = input.light;
+		memcpy( light.worldToTexture, shadow.m_WorldToShadow.Base(), sizeof( light.worldToTexture ) );
+		state.m_vecLightOrigin.CopyToArray( light.origin );
+		light.farZ = state.m_FarZ;
+		light.color[0] = state.m_Color[0] * flColorScale;
+		light.color[1] = state.m_Color[1] * flColorScale;
+		light.color[2] = state.m_Color[2] * flColorScale;
+		light.constantAttn = state.m_fConstantAtten;
+		light.linearAttn = state.m_fLinearAtten;
+		light.quadraticAttn = state.m_fQuadraticAtten;
+		light.shadowAtten = state.m_flShadowAtten * flShadowAttenScale;
+		light.filterTexels = pDepth ? 1.0f / pDepth->GetActualWidth() : 0.0f;
+		light.cookieSlot = i;
+		light.depthSlot = pDepth ? i : -1;
+		light.flags = ( ( shadow.m_Flags & SHADOW_FLAGS_LIGHT_WORLD ) ? DX12_PBR_LIGHT_WORLD : 0 ) | nModelFlag;
+		// Low two bits are receiver flags. Upper bits identify the effect across packet reordering.
+		if ( shadow.m_bFlashlightEffectOwned )
+			light.flags |= ( uint32( pActiveFlashlights[i] ) + 1u ) << 8;
+		light.reserved = state.m_bVolumetric ? DX12_VOLUMETRIC_LIGHT_ENABLED : 0;
+
+		input.cookie = state.m_pSpotlightTexture;
+		input.cookieFrame = state.m_nSpotlightTextureFrame;
+		input.depth = pDepth;
+		records[i] = light;
+	}
+
+	const ProjectedLightSceneNamesDX12 &names = ProjectedLightSceneNames();
+	for ( int i = 0; i < nActiveCount; ++i )
+	{
+		TextureViewDX12 cookieView;
+		cookieView.srgb = true;
+		cookieView.frame = m_PublishedLights[i].cookieFrame;
+		native->SetSceneTextureView( names.cookies[i], m_PublishedLights[i].cookie, cookieView );
+		native->SetSceneTexture( names.depths[i], m_PublishedLights[i].depth );
+	}
+	for ( int i = nActiveCount; i < m_nPublishedLightCount; ++i )
+	{
+		native->SetSceneTexture( names.cookies[i], nullptr );
+		native->SetSceneTexture( names.depths[i], nullptr );
+	}
+	if ( nActiveCount )
+	{
+		m_pSceneUpload->UpdateUploadBuffer( m_pProjectedBuffer, records, static_cast<uint32>( nActiveCount ) );
+		native->SetSceneBuffer( names.table, { m_pProjectedBuffer, 0, static_cast<uint32>( nActiveCount ) } );
+	}
+	else
+	{
+		native->SetSceneBuffer( names.table, {} );
+	}
+	m_nPublishedLightCount = nActiveCount;
 }
 
 	
@@ -5415,6 +5647,19 @@ void CClientShadowMgr::ComputeShadowTextures( const CViewSetup &view, int leafCo
 	int nSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
 
 	VPROF_BUDGET( "CClientShadowMgr::ComputeShadowTextures", VPROF_BUDGETGROUP_SHADOW_RENDERING );
+
+	const bool wasSuppressed = m_bLegacyShadowsSuppressed;
+	UpdateLegacyShadowSuppression();
+	if ( m_bLegacyShadowsSuppressed )
+		return;
+	if ( wasSuppressed )
+	{
+		// Readmission can happen after this frame's ReprojectShadows: rebuild the invalidated projections before
+		// collecting visible textures.
+		m_bUpdatingDirtyShadows = true;
+		UpdateDirtyShadows();
+		m_bUpdatingDirtyShadows = false;
+	}
 
 	if ( !m_RenderToTextureActive || (r_shadows.GetInt() == 0) || r_shadows_gamecontrol.GetInt() == 0 )
 		return;

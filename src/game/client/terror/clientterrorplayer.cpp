@@ -78,6 +78,7 @@
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "flashlighteffect.h"
 #include "tier0/memdbgon.h"
 
 //--------------------------------------------------------------------------------------------------------
@@ -808,6 +809,7 @@ C_TerrorPlayer::C_TerrorPlayer() : m_music( this ), m_boneScaleList( 0, 4 ), m_b
 //--------------------------------------------------------------------------------------------------------
 C_TerrorPlayer::~C_TerrorPlayer()
 {
+	RemoveTerrorTeammateFlashlight( entindex() );
 	// Make sure stats are saved even when player disconnects
 	FOR_EACH_VALID_SPLITSCREEN_PLAYER( i )
 	{
@@ -2203,6 +2205,7 @@ void C_TerrorPlayer::OnSetDormant( bool bDormant )
 		ReleaseFlashlight();
 		TurnOffFlashlight();
 	}
+	RemoveTerrorTeammateFlashlight( entindex() );
 
 	for ( int i = 0 ; i < MAX_SPLITSCREEN_PLAYERS; ++i )
 	{
@@ -2695,6 +2698,8 @@ void C_TerrorPlayer::SimulateFlashlight( void )
 				m_pFlashlightEffect[hh]->SetControlPoint( 1, vecOrigin );
 				m_pFlashlightEffect[hh]->SetControlPoint( 2, tr.endpos );
 				m_pFlashlightEffect[hh]->SetControlPointForwardVector ( 1, vUp );
+				// DX12: the beam particle points along the attachment's up axis; project the spot the same way.
+				UpdateTerrorTeammateFlashlight( entindex(), vecOrigin, vUp, vRight, -vForward );
 			}
 			else // Else, their flashlight is off
 			{
@@ -2760,6 +2765,10 @@ void C_TerrorPlayer::SimulateFlashlight( void )
 			m_pFlashlightEffectFP[hh] = NULL;
 		}
 	}
+
+	// A teammate's spot stays only while its third-person beam was updated this frame.
+	if ( C_BasePlayer::GetLocalPlayer() != this )
+		RemoveTerrorTeammateFlashlight( entindex(), true );
 }
 
 

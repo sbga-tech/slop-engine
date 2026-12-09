@@ -27,6 +27,9 @@
 #ifdef TERROR
 #include "clientterrorplayer.h"
 #include "iclientmode.h"
+#include "motionvectors_dx12.h"
+#include "upscaler_dx12.h"
+#include "postprocess_dx12.h"
 #endif
 
 // NOTE: This has to be the last file included!
@@ -1995,6 +1998,20 @@ void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 								  g_pColorCorrectionMgr->HasNonZeroColorCorrectionWeights() &&
 								  mat_colorcorrection.GetInt();
 
+	// The DX12 post stack owns bloom, lens effects, the tone curve and colour correction (mat_postfx_dx12). The
+	// engine post pass below then only applies local contrast, vignette, grain, vomit and fade to its result.
+	if ( !bPostVGui && PostProcessDX12_Active() )
+	{
+		const CViewSetup *pPostView = view ? view->GetViewSetup() : NULL;
+		const float flPostFov = pPostView ? pPostView->fov : 90.f;
+		const float flPostAspect = pPostView && pPostView->m_flAspectRatio > 0.f ? pPostView->m_flAspectRatio : static_cast<float>( w ) / MAX( h, 1 );
+		pRenderContext->SetRenderTarget( NULL );
+		PostProcessDX12_Render( pRenderContext, x, y, w, h, flBloomScale, bPerformColCorrect, flPostFov, flPostAspect );
+		s_bScreenEffectTextureIsUpdated = false;
+		bPerformBloom = false;
+		bPerformColCorrect = false;
+	}
+
 	pRenderContext->EnableColorCorrection( bPerformColCorrect );
 
 	bool bPerformLocalContrastEnhancement = false;
@@ -2281,17 +2298,168 @@ struct MotionBlurHistory_t
 	float m_flNoRotationalMotionBlurUntil;
 };
 
-void DoImageSpaceMotionBlur( const CViewSetup &view )
+ConVar mat_motion_blur_shutter_time( "mat_motion_blur_shutter_time", "0.016667", FCVAR_ARCHIVE, "DX12 velocity motion blur exposure time in seconds.", true, 0.0f, false, 0.0f );
+ConVar mat_motion_blur_viewmodel_strength( "mat_motion_blur_viewmodel_strength", "1", FCVAR_ARCHIVE,
+	"DX12 velocity motion blur: scale of the first-person viewmodel's own blur (0 keeps it sharp); the world and the viewmodel blur as separate layers", true, 0.0f, true, 2.0f );
+ConVar mat_motion_blur_static_skip( "mat_motion_blur_static_skip", "1", FCVAR_CHEAT, "Skip CPU-certified stationary DX12 velocity blur; 0 retains the reference pass for comparisons." );
+
+struct MotionBlurReplayDX12
+{
+	IMaterial *pMaterial;
+	int x, y, w, h;
+	int nVelocityWidth, nVelocityHeight;
+	float flScale, flMaxBlurLength;
+	bool bWholeScreenHot, bStaticSkip;
+	MotionBlurStaticCandidateDX12 staticCandidate;
+};
+
+// pDestination draws into the half-resolution gather target; pBlurTexture is the gather result the full-resolution
+// reconstruction reads.
+static void DrawMotionBlurQuadDX12( IMaterial *pMaterial, ITexture *pSource, ITexture *pDestination, ITexture *pBlurTexture )
+{
+	CMatRenderContextPtr pRenderContext( materials );
+	int dest_width, dest_height, nDummy;
+	pRenderContext->GetViewport( nDummy, nDummy, dest_width, dest_height );
+	if ( IMaterialVar *pBlur = pMaterial->FindVar( "$blurtexture", NULL, false ) )
+	{
+		// The gather writes the half target it would otherwise bind; it never reads it.
+		ITexture *pBlurSource = pDestination ? pSource : pBlurTexture;
+		if ( pBlurSource )
+			pBlur->SetTextureValue( pBlurSource );
+	}
+	if ( pDestination )
+	{
+		pRenderContext->PushRenderTargetAndViewport( pDestination );
+		dest_width = pDestination->GetActualWidth();
+		dest_height = pDestination->GetActualHeight();
+	}
+	const int nSrcWidth = pSource->GetActualWidth(), nSrcHeight = pSource->GetActualHeight();
+	pRenderContext->DrawScreenSpaceRectangle( pMaterial, 0, 0, dest_width, dest_height,
+		0, 0, nSrcWidth - 1, nSrcHeight - 1, nSrcWidth, nSrcHeight, GetClientWorldEntity()->GetClientRenderable() );
+	if ( pDestination )
+		pRenderContext->PopRenderTargetAndViewport();
+}
+
+static void DrawVelocityMotionBlurDX12( MotionBlurReplayDX12 blur )
+{
+	CMatRenderContextPtr pRenderContext( materials );
+	if ( ICallQueue *pQueue = pRenderContext->GetCallQueue() )
+	{
+		// Resolve, copy, tiles and gather must share the current ordered replay frame. A client-thread query in
+		// queued mode would only see the previous frame's producer.
+		pQueue->QueueCall( DrawVelocityMotionBlurDX12, blur );
+		return;
+	}
+	if ( blur.bStaticSkip && !blur.bWholeScreenHot &&
+		MotionVectorsDX12_BlurIsStatic( blur.staticCandidate, blur.flScale, blur.flMaxBlurLength,
+			blur.nVelocityWidth, blur.nVelocityHeight ) )
+		return;
+	float flValues[4] = { blur.flScale, blur.flMaxBlurLength, 0.f, 0.f };
+	int nTileX = 0, nTileY = 0;
+	if ( !blur.bWholeScreenHot )
+		MotionVectorsDX12_BuildBlurTiles( pRenderContext, blur.flMaxBlurLength, blur.nVelocityWidth,
+			blur.nVelocityHeight, nTileX, nTileY );
+	// The valid motion-vector region in texels: it differs from the target under a temporal render scale, where the
+	// blur runs on the upscaled frame.
+	const float flVelocityRegion[4] = { static_cast<float>( blur.nVelocityWidth ), static_cast<float>( blur.nVelocityHeight ),
+		MAX( mat_motion_blur_viewmodel_strength.GetFloat(), 0.f ), 1.f };
+	if ( IMaterialVar *pRegion = blur.pMaterial->FindVar( "$velocityregion", NULL, false ) )
+		pRegion->SetVecValue( flVelocityRegion, 4 );
+	IMaterialVar *pMotion = blur.pMaterial->FindVar( "$motionblurinternal", NULL, false );
+
+	// Non-float HDR copies the backbuffer into _rt_FullFrameFB; an upscaled frame is read from the upscaler's target.
+	ITexture *pSource = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
+	IMaterialVar *pBase = NULL;
+	ITexture *pSavedBase = NULL;
+	if ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT )
+	{
+		UpdateScreenEffectTexture( 0, blur.x, blur.y, blur.w, blur.h, true );
+	}
+	else if ( ITexture *pUpscaled = UpscalerDX12_OutputTexture() )
+	{
+		pSource = pUpscaled;
+		pBase = blur.pMaterial->FindVar( "$basetexture", NULL, false );
+		if ( pBase )
+		{
+			pSavedBase = pBase->GetTextureValue();
+			pBase->SetTextureValue( pUpscaled );
+		}
+	}
+
+	ITexture *pHalf = MotionVectorsDX12_BlurHalfTarget();
+	flValues[2] = static_cast<float>( nTileX );
+	flValues[3] = static_cast<float>( nTileY );
+	if ( pMotion )
+		pMotion->SetVecValue( flValues, 4 );
+	if ( pHalf && !pHalf->IsError() && pMotion )
+	{
+		// Half-resolution gather, then a full-resolution blend from the half result and the
+		// per-pixel velocity. A negative tile-Y count selects reconstruction in the shader.
+		DrawMotionBlurQuadDX12( blur.pMaterial, pSource, pHalf, NULL );
+		flValues[3] = -static_cast<float>( nTileY > 0 ? nTileY : 1 );
+		pMotion->SetVecValue( flValues, 4 );
+		DrawMotionBlurQuadDX12( blur.pMaterial, pSource, NULL, pHalf );
+	}
+	else
+	{
+		// Targets unavailable: keep the full-resolution gather as the single-draw path.
+		DrawMotionBlurQuadDX12( blur.pMaterial, pSource, NULL, NULL );
+	}
+	if ( pBase && pSavedBase )
+		pBase->SetTextureValue( pSavedBase );
+}
+
+// DX12 velocity blur: blur vectors come from _rt_MotionVectors, scaled to an exposure of mat_motion_blur_shutter_time.
+// x/y/w/h is the post viewport; view keeps the 3D render size, the valid motion-vector region.
+static void DoVelocityMotionBlurDX12( const CViewSetup &view, int x, int y, int w, int h, float flMotionVectorDelta )
+{
+	static ConVarRef mat_motion_blur_percent_of_screen_max( "mat_motion_blur_percent_of_screen_max", true );
+	const float flMaxBlurLength = mat_motion_blur_percent_of_screen_max.IsValid() ?
+		( mat_motion_blur_percent_of_screen_max.GetFloat() / 100.0f ) : 0.04f;
+	// No blur across hitches (same policy as the legacy path: slower than 15 fps).
+	const float flMotionBlurScale = ( flMotionVectorDelta > 0.0f && flMotionVectorDelta <= ( 1.0f / 15.0f ) ) ?
+		( mat_motion_blur_strength.GetFloat() * mat_motion_blur_shutter_time.GetFloat() / flMotionVectorDelta ) : 0.0f;
+	// Yaw and pitch shift every pixel, least at the screen centre. Once that centre shift
+	// is several times the gather-skip threshold the tile pass would only report "all hot".
+	static QAngle s_angLast( 0, 0, 0 );
+	static bool s_bHaveLast = false;
+	bool bWholeScreenHot = false;
+	if ( s_bHaveLast && flMotionBlurScale != 0.0f )
+	{
+		const float flFov = MAX( view.fov, 1.0f );
+		const float flYaw = fabsf( AngleDiff( view.angles[YAW], s_angLast[YAW] ) );
+		const float flPitch = fabsf( AngleDiff( view.angles[PITCH], s_angLast[PITCH] ) );
+		const float flCenterDeg = FastSqrt( flYaw * flYaw + flPitch * flPitch );
+		const float flCenterUv = ( flCenterDeg / flFov ) * flMotionBlurScale;
+		const float flSkipUv = 0.5f / MAX( MAX( w, h ), 1 );
+		bWholeScreenHot = flCenterUv > flSkipUv * 4.0f;
+	}
+	s_angLast = view.angles;
+	s_bHaveLast = true;
+	if ( flMotionBlurScale == 0.0f )
+		return;
+	IMaterial *pMaterial = materials->FindMaterial( "dev/motion_blur_mv", TEXTURE_GROUP_OTHER, true );
+	if ( !pMaterial || pMaterial->IsErrorMaterial() )
+		return;
+	const MotionBlurReplayDX12 blur = { pMaterial, x, y, w, h, view.width, view.height,
+		flMotionBlurScale, flMaxBlurLength, bWholeScreenHot, mat_motion_blur_static_skip.GetBool(),
+		MotionVectorsDX12_BlurStaticCandidate() };
+	DrawVelocityMotionBlurDX12( blur );
+}
+
+void DoImageSpaceMotionBlur( const CViewSetup &view, int x, int y, int w, int h )
 {
 	if ( ( !mat_motion_blur_enabled.GetInt() ) || ( view.m_nMotionBlurMode == MOTION_BLUR_DISABLE ) )
 	{
 		return;
 	}
 
-	int x = view.x;
-	int y = view.y;
-	int w = view.width;
-	int h = view.height;
+	float flMotionVectorDelta = 0.0f;
+	if ( MotionVectorsDX12_Enabled() && MotionVectorsDX12_FrameValid( &flMotionVectorDelta ) )
+	{
+		DoVelocityMotionBlurDX12( view, x, y, w, h, flMotionVectorDelta );
+		return;
+	}
 
 	bool bSFMBlur = ( view.m_nMotionBlurMode == MOTION_BLUR_SFM );
 

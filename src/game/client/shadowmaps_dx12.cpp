@@ -6,7 +6,7 @@
 #include "c_props.h"
 #include "c_basedoor.h"
 #if defined( L4D2 )
-#include "l4d2/entities/c_terror_func_brush.h"
+#include "c_func_brush.h"
 #endif
 #include <typeinfo>
 #include <algorithm>
@@ -704,7 +704,6 @@ class CShadowMapFixtureRenderable : public C_BaseAnimating
 public:
 	CShadowMapFixtureRenderable()
 	{
-		EnableDynamicModels();
 		SetPlaybackRate( 0 );
 	}
 };
@@ -853,11 +852,11 @@ void RefreshAllPrecachedMaterials()
 	for ( MaterialHandle_t h=materials->FirstMaterial(); h!=materials->InvalidMaterial(); h=materials->NextMaterial(h) )
 	{
 		IMaterial *material=materials->GetMaterial(h);
-		if ( material && material->IsPrecached() ) material->RefreshPreservingMaterialVars();
+		if ( material && g_PassMaterials->IsMaterialPrecached( material ) ) material->RefreshPreservingMaterialVars();
 	}
 }
 
-void ShadowMapReleaseFunc()
+void ShadowMapReleaseFunc( int /* nChangeFlags */ )
 {
 	if ( !ThreadInMainThread() ) Error("Shadowmaps: material release callback left the main thread\n");
 	if ( g_ClientLevelShutdown || !g_State.runtimeActive || g_Error[0] ) return;
@@ -1150,7 +1149,7 @@ ShadowPage CreateShadowDepthPage( const char *label, int width, int height )
 	char name[128];
 	V_snprintf( name, sizeof( name ), "%s_%llu", label, static_cast<unsigned long long>( ++serial ) );
 	ITexture *page = materials->CreateNamedRenderTargetTextureEx( name, width, height, RT_SIZE_LITERAL,
-		IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, TEXTUREFLAGS_IMMEDIATE_CLEANUP, 0 );
+		IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0, 0 );
 	if ( page )
 	{
 		CMatRenderContextPtr context( materials );
@@ -1169,7 +1168,7 @@ void DestroyTarget( ShadowPage &target )
 	if ( !target ) return;
 	// Retiring a page can run before the next receiver view or during teardown.
 	// Don't recache an uncached material just to clear a binding it no longer owns.
-	if ( g_DepthRestore.IsValid() && g_DepthRestore->IsPrecached() )
+	if ( g_DepthRestore.IsValid() )
 	{
 		RefreshDepthRestoreVars();
 		if ( g_RestoreSource->IsTexture() && g_RestoreSource->GetTextureValue() == target )
@@ -1790,11 +1789,11 @@ void SelectRealtimeLocals( CShadowViewData &data )
 bool SameReceiverGeometry( const CViewSetup &a, const CViewSetup &b )
 {
 	if ( a.origin!=b.origin || a.angles!=b.angles || a.fov!=b.fov || a.zNear!=b.zNear || a.zFar!=b.zFar ||
-		a.width!=b.width || a.height!=b.height || a.m_flAspectRatio!=b.m_flAspectRatio || a.m_eStereoEye!=b.m_eStereoEye ||
-		a.m_bOrtho!=b.m_bOrtho || a.m_bOffCenter!=b.m_bOffCenter || a.m_bViewToProjectionOverride!=b.m_bViewToProjectionOverride ) return false;
+		a.width!=b.width || a.height!=b.height || a.m_flAspectRatio!=b.m_flAspectRatio ||
+		a.m_bOrtho!=b.m_bOrtho || a.m_bOffCenter!=b.m_bOffCenter || a.m_bCustomProjMatrix!=b.m_bCustomProjMatrix ) return false;
 	if ( a.m_bOrtho && (a.m_OrthoLeft!=b.m_OrthoLeft || a.m_OrthoRight!=b.m_OrthoRight || a.m_OrthoTop!=b.m_OrthoTop || a.m_OrthoBottom!=b.m_OrthoBottom) ) return false;
 	if ( a.m_bOffCenter && (a.m_flOffCenterLeft!=b.m_flOffCenterLeft || a.m_flOffCenterRight!=b.m_flOffCenterRight || a.m_flOffCenterTop!=b.m_flOffCenterTop || a.m_flOffCenterBottom!=b.m_flOffCenterBottom) ) return false;
-	return !a.m_bViewToProjectionOverride || !memcmp(&a.m_ViewToProjection[0][0],&b.m_ViewToProjection[0][0],16*sizeof(float));
+	return !a.m_bCustomProjMatrix || !memcmp(a.m_matCustomProjMatrix.Base(),b.m_matCustomProjMatrix.Base(),16*sizeof(float));
 }
 
 CShadowViewData *AcquireView( const CViewSetup &setup, ShadowMapReceiverViewKind_t kind )
@@ -2072,7 +2071,7 @@ bool BuildRigidCasterContent( CUtlVector<unsigned char> &content, const ShadowMa
 	if ( caster.staticProp || !entity || !model || renderable!=entity->GetClientRenderable() ||
 		renderable->GetRenderClipPlane() || entity->IsFollowingEntity() ||
 		( entity->GetMoveParent() && ( entity->GetParentAttachment() || entity->IsEffectActive(EF_BONEMERGE) ) ) ||
-		entity->m_nRenderFX!=kRenderFxNone || entity->GetRenderMode()!=kRenderNormal || entity->HasBBoxVisualization() ) return false;
+		entity->GetRenderFX()!=kRenderFxNone || entity->GetRenderMode()!=kRenderNormal ) return false;
 	// Handle resolution makes post-draw proof safe across arbitrary removal.
 	EHANDLE entityHandle(entity);
 	if ( entityHandle.Get()!=entity ) return false;
@@ -2089,13 +2088,13 @@ bool BuildRigidCasterContent( CUtlVector<unsigned char> &content, const ShadowMa
 		if ( drawClass!=RIGID_STUDIO && drawClass!=RIGID_PHYSICS ) return false;
 		animating=static_cast<C_BaseAnimating *>(entity);
 		CStudioHdr *drawStudio=animating->GetModelPtr();
-		if ( !drawStudio || !drawStudio->SequencesAvailable() || animating->IsDynamicModelLoading() ) return false;
+		if ( !drawStudio || !drawStudio->SequencesAvailable() ) return false;
 		studiohdr_t *studio=modelinfo->GetStudiomodel(model);
 		// The static-prop SetupBones branch writes only the rigid root transform;
 		// frozen cycles alone do NOT prove IK/transitions/layers/jiggle immutable.
 		if ( !studio || !(studio->flags&STUDIOHDR_FLAGS_STATIC_PROP) || studio->numbones!=1 ||
 			studio->numflexdesc || studio->numflexcontrollers || studio->numflexrules ||
-			animating->IsRagdoll() || animating->IsAboutToRagdoll() || animating->GetModelScale()!=1.0f ) return false;
+			animating->IsRagdoll() || animating->GetModelScale()!=1.0f ) return false;
 		// This one audited OnInternalDrawModel override changes lighting only,
 		// except its sleep transition can reject the draw; never certify it then.
 		if ( drawClass==RIGID_PHYSICS && !static_cast<C_PhysicsProp *>(entity)->CanReuseRigidShadowDepth() ) return false;
@@ -2112,8 +2111,8 @@ bool BuildRigidCasterContent( CUtlVector<unsigned char> &content, const ShadowMa
 	renderable->GetColorModulation(key.modulation);
 	key.entitySerial=entity->GetRefEHandle().ToInt(); key.renderHandle=renderable->RenderHandle();
 	key.skin=renderable->GetSkin(); key.body=renderable->GetBody();
-	key.mode=entity->GetRenderMode(); key.fx=entity->m_nRenderFX; key.blend=renderable->GetFxBlend();
-	key.color=entity->GetRenderColor(); key.effects=entity->GetEffects(); key.ready=entity->m_bReadyToDraw;
+	key.mode=entity->GetRenderMode(); key.fx=entity->GetRenderFX(); key.blend=entity->GetRenderAlpha();
+	const color24 renderColor=entity->GetRenderColor(); key.color.r=renderColor.r; key.color.g=renderColor.g; key.color.b=renderColor.b; key.effects=entity->GetEffects(); key.ready=entity->m_bReadyToDraw;
 	static ConVarRef drawEntities("r_drawentities"), drawOtherModels("r_drawothermodels"), drawBrushModels("r_drawbrushmodels");
 	static ConVarRef lod("r_lod"), rootLod("r_rootlod"), physicsLighting("r_PhysPropStaticLighting");
 	key.drawEntities=drawEntities.GetInt(); key.drawOtherModels=drawOtherModels.GetInt(); key.drawBrushModels=drawBrushModels.GetInt();
@@ -2696,10 +2695,10 @@ void SetupLightView( CViewSetup &setup, const Vector &origin, const Vector &forw
 	setup.m_bOrtho=ortho; setup.m_OrthoLeft=-halfExtent; setup.m_OrthoRight=halfExtent;
 	setup.m_OrthoTop=-halfExtent; setup.m_OrthoBottom=halfExtent;
 	setup.m_bDoBloomAndToneMapping=false;
-	setup.m_bViewToProjectionOverride=true; setup.m_ViewToProjection=projection;
+	setup.m_bCustomProjMatrix=true; setup.m_matCustomProjMatrix=projection;
 	// The engine camera convention is right/up/-forward, unlike the shared
 	// +forward chart. Convert ONLY this engine projection; GPU records stay P*V.
-	for ( int row=0;row<4;++row ) setup.m_ViewToProjection[row][2]=-projection[row][2];
+	for ( int row=0;row<4;++row ) setup.m_matCustomProjMatrix[row][2]=-projection[row][2];
 }
 // S3: the frozen shadow camera range of a light, shared by its static chart, its work chart and its record so all
 // three describe the same projection planes (the arithmetic of BuildLocal's gpu.shadowNear/shadowFar/nominalTan).
@@ -2937,7 +2936,7 @@ bool BuildSunSkyClip( CShadowViewData &data, const ShadowCache_t &cache, int cha
 		const int size = MAX( g_ShadowRes.csm, g_ShadowRes.sun );
 		materials->BeginRenderTargetAllocation();
 		g_SunSkyTarget = g_PassMaterials->CreateRenderTarget( { "shadow_sun_sky_clip", size, size,
-			RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, TEXTUREFLAGS_IMMEDIATE_CLEANUP,
+			RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
 			0, RenderTargetDescDX12::ClearDepthZero } );
 		if ( g_SunSkyTarget ) g_SunSkyTarget->AddRef();
 		materials->EndRenderTargetAllocation();
@@ -3342,7 +3341,7 @@ bool CreateStaticAtlasTarget()
 	if ( g_StaticAtlas.target ) return true;
 	materials->BeginRenderTargetAllocation();
 	g_StaticAtlas.target=g_PassMaterials->CreateRenderTarget( { "shadow_static_atlas", kStaticAtlasWidth, kStaticAtlasHeight,
-		RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, TEXTUREFLAGS_IMMEDIATE_CLEANUP,
+		RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
 		0, RenderTargetDescDX12::ClearDepthZero } );
 	if ( g_StaticAtlas.target ) g_StaticAtlas.target->AddRef();
 	materials->EndRenderTargetAllocation();
@@ -4589,7 +4588,7 @@ void AppendDynamicLights( CShadowViewData &data, const ShadowCasterVolume_t &rec
 	{
 		LocalLight_t &light=g_Dynamic[i];
 		light.relevant=light.world.radius<=0 || (BoxInVolume(receiverVolume,light.influence.mins,light.influence.maxs) && ShadowMapScene_VolumeIntersectsBox(light.influence,receiverVolume.m_vecMins,receiverVolume.m_vecMaxs));
-		if ( light.relevant && light.world.radius>0 && kind!=SHADOWMAP_VIEW_VIEWMODEL && !setup.m_bOrtho && engine->IsOccluded(light.influence.mins,light.influence.maxs) )
+		if ( light.relevant && light.world.radius>0 && kind!=SHADOWMAP_VIEW_VIEWMODEL && !setup.m_bOrtho && engine->IsOccluded(0,light.influence.mins,light.influence.maxs) )
 			light.relevant=false;
 		if ( !light.relevant ) continue;
 		data.relevant.AddToTail( i|kDynamicOwnerBit );
@@ -4769,11 +4768,11 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 		if ( selected.type!=DX12_SHADOW_LIGHT_SUN )
 		{
 			LocalLight_t &local=g_Locals[g_Locals.AddToTail()];
-			local.world=disk.light;
+			local.world=ShadowMapToWorldLight(disk.light);
 			local.cullRadius=disk.cullRadius;
 			local.castShadow=(disk.flags&SHADOWMAP_LIGHT_CASTS_SHADOWS)!=0;
 			if ( local.world.radius<1.0f )
-				local.world.radius=ShadowMapScene_EffectiveRadius(disk.light,g_State.selectedMode==SHADOWMAP_MODE_HDR);
+				local.world.radius=ShadowMapScene_EffectiveRadius(local.world,g_State.selectedMode==SHADOWMAP_MODE_HDR);
 			local.selected=selected; local.selected.attenuationRadius=local.world.radius; local.bakedLightIndex=i;
 			g_BakedLightToLocal[i]=g_Locals.Count()-1;
 			ShadowMapScene_LocalInfluence(local.world,g_State.worldMins,g_State.worldMaxs,local.influence);
@@ -5361,7 +5360,7 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			// pushed engine view owns occlusion here, before any shadow traversal.
 			// Viewmodel projection is not world visibility; keep its lights.
 			if ( light.relevant && light.world.radius>0 && kind!=SHADOWMAP_VIEW_VIEWMODEL &&
-				!setup.m_bOrtho && engine->IsOccluded(light.influence.mins,light.influence.maxs) )
+				!setup.m_bOrtho && engine->IsOccluded(0,light.influence.mins,light.influence.maxs) )
 				light.relevant=false;
 			if ( !light.relevant ) continue;
 			data->relevant.AddToTail(i);
@@ -5821,7 +5820,7 @@ void ShadowSpawnRenderablesCommand( const CCommand &args )
 	for ( int i = 0; i < count; ++i )
 	{
 		CShadowMapFixtureRenderable *entity = new CShadowMapFixtureRenderable;
-		if ( !entity->InitializeAsClientEntity( modelName, RENDER_GROUP_OPAQUE_ENTITY ) )
+		if ( !entity->InitializeAsClientEntity( modelName, false ) )
 		{
 			entity->Release();
 			DestroySpawnedRenderables();
@@ -5831,7 +5830,7 @@ void ShadowSpawnRenderablesCommand( const CCommand &args )
 		entity->SetAbsOrigin( origin + Vector( ( i % gridX ) * spacing.x, ( i / gridX ) * spacing.y, spacing.z ) );
 		entity->SetAbsAngles( vec3_angle );
 		// Refresh the registered leaf-system bounds after positioning; no think/update loop is needed.
-		entity->AddToLeafSystem( RENDER_GROUP_OPAQUE_ENTITY );
+		entity->AddToLeafSystem( false );
 		EHANDLE handle = entity;
 		g_SpawnedRenderables.AddToTail( handle );
 	}

@@ -17,7 +17,7 @@
 #include "materialsystem/itexture.h"
 #include "materialsystem/MaterialSystemUtil.h"
 #include "rendertexture.h"
-#include "shaderapi/ishaderapi.h"
+#include "shaderapi/ishaderapidx12.h"
 #include "iclientrenderable.h"
 #include "tier1/interface.h"
 #include "tier1/keyvalues.h"
@@ -46,7 +46,7 @@ static Extent s_TileVelocityExtent = {};
 static MotionTileLayout s_TileLayout = {};
 static bool s_bTilesReady = false;
 static bool s_bDX12 = false;
-static IShaderAPI *s_pShaderAPI = nullptr;
+static IShaderAPIDX12 *s_pShaderAPIDX12 = nullptr;
 static int s_nMotionVectorFrame = -1;
 static int s_nConsumerFrame = -1;
 static bool s_bFrameHasConsumer = false;
@@ -364,7 +364,7 @@ void MotionVectorsDX12_CreateRenderTarget( IMaterialSystem *pMaterialSystem, IMa
 		return;
 
 	CreateInterfaceFn f = Sys_GetFactory( "shaderapidx12" );
-	s_pShaderAPI = f ? static_cast< IShaderAPI * >( f( SHADERAPI_INTERFACE_VERSION, nullptr ) ) : nullptr;
+	s_pShaderAPIDX12 = f ? static_cast< IShaderAPIDX12 * >( f( SHADERAPIDX12_INTERFACE_VERSION, nullptr ) ) : nullptr;
 
 	s_pTileSystem = static_cast<IMaterialSystemDX12 *>( pMaterialSystem->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) );
 	if ( !s_pTileSystem )
@@ -386,7 +386,7 @@ void MotionVectorsDX12_CreateRenderTarget( IMaterialSystem *pMaterialSystem, IMa
 	// The full-resolution reconstruction bilinearly upsamples the half gather, so this target
 	// keeps default linear filtering rather than the point sampling the tile targets need.
 	int frameWidth = 1, frameHeight = 1;
-	pMaterialSystem->GetRenderTargetFrameBufferDimensions( frameWidth, frameHeight );
+	s_pTileSystem->GetRenderTargetFrameBufferDimensions( frameWidth, frameHeight );
 	s_MotionBlurHalf.Init( s_pTileSystem->CreateRenderTarget( { "_rt_MotionBlurHalf",
 		MAX( 1, ( frameWidth + 1 ) / 2 ), MAX( 1, ( frameHeight + 1 ) / 2 ), RT_SIZE_LITERAL,
 		IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT, 0, 0 } ) );
@@ -442,7 +442,7 @@ void MotionVectorsDX12_ShutdownRenderTarget()
 	s_TileVelocityExtent = {};
 	s_bTilesReady = false;
 	s_bDX12 = false;
-	s_pShaderAPI = nullptr;
+	s_pShaderAPIDX12 = nullptr;
 	s_nConsumerFrame = s_nPreviousMainPassFrame = -1;
 	s_bFrameHasConsumer = false;
 	s_nMotionVectorFrame = -1;
@@ -583,7 +583,7 @@ bool MotionVectorsDX12_BlurIsStatic( MotionBlurStaticCandidateDX12 candidate, fl
 
 int MotionVectorsDX12_FrameEpoch()
 {
-	return s_bDX12 && s_pShaderAPI ? s_pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DX12_FRAME_EPOCH ) : -1;
+	return s_bDX12 && s_pShaderAPIDX12 ? s_pShaderAPIDX12->FrameEpoch() : -1;
 }
 
 CON_COMMAND_F( r_motionvectors_report, "Report DX12 motion consumer/producer frame latches (diagnostic only)", FCVAR_CHEAT )

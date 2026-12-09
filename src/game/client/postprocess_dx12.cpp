@@ -472,7 +472,7 @@ void PostProcessDX12_CreateRenderTargets( IMaterialSystem *pMaterialSystem, IMat
 	int bloomWidth = 1, bloomHeight = 1;
 	if ( s_bRebaseBloom )
 	{
-		pMaterialSystem->GetRenderTargetFrameBufferDimensions( bloomWidth, bloomHeight );
+		s_pPostSystem->GetRenderTargetFrameBufferDimensions( bloomWidth, bloomHeight );
 		bloomWidth = MAX( 1, bloomWidth >> 1 );
 		bloomHeight = MAX( 1, bloomHeight >> 1 );
 	}

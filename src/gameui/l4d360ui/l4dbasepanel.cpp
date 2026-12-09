@@ -171,6 +171,10 @@ CL4DBasePanel::CL4DBasePanel(): BaseClass(0, "CL4DBasePanel"),
 
 	g_pVGuiLocalize->AddFile( "Resource/l4d360ui_%language%.txt");
 	g_pVGuiLocalize->AddFile( "Resource/l4d360ui_tu_%language%.txt" );
+	// Mod-shipped strings for the DX12 graphics options page (Video > Graphics (DX12)...).
+	g_pVGuiLocalize->AddFile( "resource/graphicsoptions_%language%.txt" );
+	g_pVGuiLocalize->AddFile( "resource/graphicsoptions_gpu_%language%.txt" );
+	g_pVGuiLocalize->AddFile( "resource/graphicsoptions_perf_%language%.txt" );
 
 	m_LevelLoading = false;
 	
@@ -480,6 +484,10 @@ CL4DFrame* CL4DBasePanel::OpenWindow(const WINDOW_TYPE & wt, CL4DFrame * caller,
 
 		case WT_VIDEO:
 			m_Frames[wt] = new Video(this, "Video");
+			break;
+
+		case WT_GRAPHICSDX12:
+			m_Frames[wt] = new GraphicsDX12( this, "GraphicsDX12" );
 			break;
 
 		case WT_STEAMCLOUDCONFIRM:

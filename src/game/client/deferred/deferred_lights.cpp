@@ -234,14 +234,14 @@ void CDeferredLightManager::Update( float frametime )
 static void DeferredLightAdd()
 {
 	Vector forward;
-	AngleVectors( MainViewAngles(), &forward );
-	const Vector start = MainViewOrigin();
+	AngleVectors( MainViewAngles( GET_ACTIVE_SPLITSCREEN_SLOT() ), &forward );
+	const Vector start = MainViewOrigin( GET_ACTIVE_SPLITSCREEN_SLOT() );
 	trace_t tr;
 	UTIL_TraceLine( start, start + forward * 4096.0f, MASK_SOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &tr );
 	DeferredLight_t light;
 	memset( &light, 0, sizeof( light ) );
 	light.origin = tr.fraction < 1.0f ? tr.endpos + tr.plane.normal * 8.0f : start + forward * 128.0f;
-	light.angles = MainViewAngles();
+	light.angles = MainViewAngles( GET_ACTIVE_SPLITSCREEN_SLOT() );
 	light.color.Init( 1, 1, 1 );
 	light.intensity = 10000;
 	light.radius = 256;

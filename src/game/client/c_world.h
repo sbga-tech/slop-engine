@@ -64,6 +64,7 @@ public:
 	float	m_flMinPropScreenSpaceWidth;
 	float	m_flMaxPropScreenSpaceWidth;
 	bool	m_bColdWorld;
+	bool	m_bShadowMapTransmitReady;
 	int		m_iTimeOfDay;
 	int		m_iStartMusicType;
 

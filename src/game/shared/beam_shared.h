@@ -162,6 +162,7 @@ public:
 	virtual int			DrawModel( int flags, const RenderableInstance_t &instance );
 	virtual RenderableTranslucencyType_t ComputeTranslucencyType();
 	virtual void		OnDataChanged( DataUpdateType_t updateType );
+	virtual void		UpdateOnRemove( void );
 
 	virtual bool		OnPredictedEntityRemove( bool isbeingremoved, C_BaseEntity *predicted );
 

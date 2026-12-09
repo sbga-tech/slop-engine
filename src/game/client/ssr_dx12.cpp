@@ -165,7 +165,8 @@ const CUtlStringToken kDepthToken = MakeStringToken( kViewDepth );
 const CUtlStringToken kRawToken = MakeStringToken( kRawDelta );
 const CUtlStringToken kAOToken = MakeStringToken( kViewModelAO );
 
-void InvalidateHistory()
+// Also the material release callback (MaterialBufferReleaseFunc_t): every change kind invalidates the history.
+void InvalidateHistory( int /* nChangeFlags */ = 0 )
 {
 	s_PreviousFrame = -1;
 	s_Next = 0;
@@ -227,11 +228,11 @@ bool Resize( Target &target, int w, int h, ImageFormat format, const char *name,
 {
 	if ( target.Matches( w, h ) )
 		return true;
-	s_Materials->OverrideRenderTargetAllocation( true );
+	s_System->OverrideRenderTargetAllocation( true );
 	ITexture *p = s_System->CreateRenderTarget( { name, w, h, RT_SIZE_LITERAL, format, MATERIAL_RT_DEPTH_NONE,
 		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT, 0,
 		RenderTargetDescDX12::AllowUAV | ( mips ? RenderTargetDescDX12::FullMipChain : 0u ) } );
-	s_Materials->OverrideRenderTargetAllocation( false );
+	s_System->OverrideRenderTargetAllocation( false );
 	if ( !p || p->IsError() )
 		return false;
 	if ( target.texture != p )

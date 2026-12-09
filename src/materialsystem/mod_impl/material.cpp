@@ -1673,6 +1673,15 @@ IMaterial *CMaterialSystem::FindMaterial( const char *name, const char *group, b
 	return FindMaterialEx( name, group, MATERIAL_FINDCONTEXT_NONE, complain, prefix );
 }
 
+bool CMaterialSystem::IsMaterialPrecached( IMaterial *material )
+{
+	if ( !material )
+		return false;
+	// A paged material precaches through its page (CMaterialRegistry::Precache).
+	const auto &state = CMaterialRegistry::Get( *material );
+	return state.ready || ( state.page && CMaterialRegistry::Get( *state.page ).ready );
+}
+
 IMaterial *CMaterialSystem::FindMaterialEx( const char *name, const char *group, int context, bool complain,
     const char *prefix )
 {

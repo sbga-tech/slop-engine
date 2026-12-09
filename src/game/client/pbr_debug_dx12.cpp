@@ -184,10 +184,10 @@ ITexture *PBRDebugDX12_EnsureDeferredCounts( int width, int height )
 		return s_DeferredCounts;
 	constexpr uint32 kFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE;
 	const MaterialLock_t lock = materials->Lock();
-	materials->OverrideRenderTargetAllocation( true );
+	s_pNativeSystem->OverrideRenderTargetAllocation( true );
 	s_DeferredCounts.Init( s_pNativeSystem->CreateRenderTarget( { "_rt_PBRDeferredDebugCounts", width, height,
 	    RT_SIZE_LITERAL, IMAGE_FORMAT_RGBA16161616, MATERIAL_RT_DEPTH_NONE, kFlags, 0, 0 } ) );
-	materials->OverrideRenderTargetAllocation( false );
+	s_pNativeSystem->OverrideRenderTargetAllocation( false );
 	materials->Unlock( lock );
 	if ( !s_DeferredCounts.IsValid() )
 		return nullptr;

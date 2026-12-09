@@ -210,7 +210,8 @@ bool EnsureTarget( ITexture *&target, const char *name, int width, int height, I
 	return target != nullptr;
 }
 
-void InvalidateEffectHistory()
+// Also the material release callback (MaterialBufferReleaseFunc_t): every change kind invalidates the history.
+void InvalidateEffectHistory( int /* nChangeFlags */ = 0 )
 {
 	s_MainCameraFrame = s_ContactCopyFrame = s_BounceFrame = s_VolumeHistoryFrame = -1;
 	for ( auto &history : s_BounceHistory )

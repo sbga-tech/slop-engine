@@ -21,6 +21,7 @@
 #include "iclientmode.h"
 #include "viewrender.h"
 #include "view.h"
+#include "shadowmaps_dx12.h"
 
 #ifdef PORTAL
 	#include "c_prop_portal.h"
@@ -1073,6 +1074,19 @@ void CBeam::OnDataChanged( DataUpdateType_t updateType )
 	ComputeBounds( mins, maxs );
 	SetCollisionBounds( mins, maxs );
 	AddToEntityList( ENTITY_LIST_SIMULATE );
+
+	// Networked fake spotlight beams come only from point_spotlight; they join the DX12 replacement registry and a
+	// cleared marker leaves it.
+	if ( GetBeamFlags() & FBEAM_POINT_SPOTLIGHT )
+		ShadowMapsDX12_UpdateSpotlightBeam( this, hspot::kPointSpotlight );
+	else
+		ShadowMapsDX12_RemoveSpotlightBeam( this );
+}
+
+void CBeam::UpdateOnRemove( void )
+{
+	ShadowMapsDX12_RemoveSpotlightBeam( this );
+	BaseClass::UpdateOnRemove();
 }
 
 RenderableTranslucencyType_t CBeam::ComputeTranslucencyType() 

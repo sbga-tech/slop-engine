@@ -59,6 +59,7 @@ public:
 
 	void SetDisplayTitle( bool display );
 	void SetStartDark( bool startdark );
+	void RefreshShadowMapTransmitReady();
 
 	int GetTimeOfDay() const;
 	void SetTimeOfDay( int iTimeOfDay );
@@ -89,6 +90,7 @@ private:
 	// start flags
 	CNetworkVar( bool, m_bStartDark );
 	CNetworkVar( bool, m_bColdWorld );
+	CNetworkVar( bool, m_bShadowMapTransmitReady );
 	CNetworkVar( int, m_iTimeOfDay );
 
 	// identify per map music

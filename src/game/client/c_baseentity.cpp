@@ -1050,6 +1050,8 @@ C_BaseEntity::C_BaseEntity() :
 
 	// Assume drawing everything
 	m_bReadyToDraw = true;
+	m_nShadowDepthRevision = 0;
+	m_nShadowDepthRegistrationRevision = 0;
 	m_flProxyRandomValue = 0.0f;
 
 	m_fBBoxVisFlags = 0;
@@ -1668,7 +1670,7 @@ void C_BaseEntity::UpdateVisibility()
 	}
 #endif
 
-	if ( nBitsSet > 0 )
+	if ( nBitsSet > 0 || ( ShouldCastShadowWhileHidden() && !IsDormant() ) )
 	{
 		// add/update leafsystem
 		AddToLeafSystem();

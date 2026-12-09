@@ -179,7 +179,7 @@ bool ShadowMapScene_VolumeIntersectsBox( const ShadowMapInfluenceVolume_t &v, co
 
 bool ShadowMapScene_SelectedLightFromWorldLight( const ShadowMapLightDiskV7 &record, uint32 lightIndex, DX12LightingSelectedLight &out )
 {
-	const dworldlight_t &light = record.light;
+	const ShadowMapWorldLight_t &light = record.light;
 	memset( &out, 0, sizeof(out) );
 	if ( light.type != emit_point && light.type != emit_spotlight && light.type != emit_skylight ) return false;
 	out.lightId = lightIndex;

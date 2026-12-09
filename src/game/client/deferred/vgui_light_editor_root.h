@@ -55,7 +55,7 @@ private:
 	void StopDrag();
 	void GetDragBounds( int *pi2_min, int *pi2_max );
 	Vector GetDragWorldPos( int x, int y );
-	bool IsWorldTarget( vgui::VPANEL over ) const;
+	bool IsWorldTarget( vgui::VPANEL over );
 	bool ActivateEditorInteractionMode( int mode );
 	void UpdateMapName();
 	void NotifySelectionChanged();

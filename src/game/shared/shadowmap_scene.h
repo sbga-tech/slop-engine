@@ -76,6 +76,19 @@ struct ShadowMapInfluenceVolume_t
 	float	tanRenderedHalfFov;	// per face (cube) or the narrow spot's expanded tan
 };
 
+// The 2019 dworldlight_t carries shadow_cast_offset ahead of the fields the 88-byte disk record stores.
+inline dworldlight_t ShadowMapToWorldLight( const ShadowMapWorldLight_t &disk )
+{
+	dworldlight_t light;
+	light.origin = disk.origin; light.intensity = disk.intensity; light.normal = disk.normal;
+	light.shadow_cast_offset = vec3_origin;
+	light.cluster = disk.cluster; light.type = disk.type; light.style = disk.style;
+	light.stopdot = disk.stopdot; light.stopdot2 = disk.stopdot2; light.exponent = disk.exponent; light.radius = disk.radius;
+	light.constant_attn = disk.constant_attn; light.linear_attn = disk.linear_attn; light.quadratic_attn = disk.quadratic_attn;
+	light.flags = disk.flags; light.texinfo = disk.texinfo; light.owner = disk.owner;
+	return light;
+}
+
 float ShadowMapScene_LocalFar( const dworldlight_t &light, const Vector &worldMins, const Vector &worldMaxs );
 // Engine ComputeLightRadius (gl_drawlights.cpp). radius >= 1 is kept. radius < 1 is solved from
 // attenuation so intensity*falloff equals 0.03 (0.015 in HDR) in VRAD units. Disk intensity is already

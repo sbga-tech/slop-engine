@@ -170,5 +170,13 @@ public:
 	virtual void RegisterStaticPropLightingOrigin( uint64 renderableToken, const float modelToWorld[12],
 	    const float lightingOrigin[3], const uint64 *meshTokens, uint32 meshCount ) = 0;
 
+	// Client-facing values of the internal shader API's INT_RENDERPARM_DX12_* render parameters, so game code does
+	// not have to include the private shaderapi headers. See renderparm.h for the meanings.
+	virtual int FrameEpoch() = 0;
+	virtual int UpscaleStatus() = 0;
+	virtual int UpscaleCaps() = 0;
+	virtual int RayReconstructionStatus() = 0;
+	// Asks the backend to evaluate upscaler support on its next frame.
+	virtual void RequestUpscaleProbe() = 0;
 };
 #endif // ISHADERAPIDX12_H
