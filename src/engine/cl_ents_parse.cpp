@@ -131,8 +131,7 @@ void CL_DeleteDLLEntity( int iEnt, char *reason, bool bOnRecreatingAllEntities )
 			pNet->SetDestroyedOnRecreateEntities();
 		}
 
-		pNet->Release();
-		Assert( !entitylist->GetClientNetworkable( iEnt ) );
+		ClientDLL_DeleteNetworkedEntity( pNet );
 	}
 }
 

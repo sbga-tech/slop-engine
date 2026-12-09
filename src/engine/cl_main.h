@@ -188,6 +188,8 @@ void CL_CheckForPureServerWhitelist();
 void CL_HandlePureServerWhitelist( CPureServerWhitelist *pWhitelist );
 
 void CL_GetStartupImage( char *pOutBuffer, int nOutBufferSize );
+void CL_GetBackgroundMovie( char *pOutBuffer, int nOutBufferSize );
+void CL_GetBackgroundMusic( char *pOutBuffer, int nOutBufferSize, bool bMono );
 
 // Special mode where the client uses a console window and has no graphics. Useful for stress-testing a server
 // without having to round up 32 people.

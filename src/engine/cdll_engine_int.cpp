@@ -50,6 +50,7 @@
 #include "testscriptmgr.h"
 #include "r_areaportal.h"
 #include "host.h"
+#include "enginethreads.h"
 #include "vox.h"
 #include "iprediction.h"
 #include "icliententitylist.h"
@@ -738,6 +739,13 @@ public:
 	//Interface to control player voice volume.
 	virtual float GetPlayerVoiceVolume(XUID player_id) OVERRIDE;
 	virtual void SetPlayerVoiceVolume(XUID player_id, float fVol) OVERRIDE;
+
+	// L4D2 methods, appended after the last 2019 slot
+	virtual void SetTimescale( float flTimescale ) OVERRIDE;
+	virtual int GetAvailableAsyncThread() OVERRIDE;
+	virtual void ManageAddonsForActiveSession( bool bIsVanilla, const char *pMissionName, const char *pGameMode ) OVERRIDE;
+	virtual void GetBackgroundMovie( char *pOutBuff, int nOutBuffSize ) OVERRIDE;
+	virtual void GetBackgroundMusic( char *pOutBuff, int nOutBuffSize, bool bMono ) OVERRIDE;
 };
 
 
@@ -2707,6 +2715,36 @@ void CEngineClient::SetPlayerVoiceVolume(XUID player_id, float fVol)
 	Voice_SetPlayerVoiceVolume( player_id, fVol );
 }
 
+void CEngineClient::SetTimescale( float flTimescale )
+{
+	sv.SetTimescale( flTimescale );
+}
+
+int CEngineClient::GetAvailableAsyncThread()
+{
+	// Host_RunningServer() in L4D2's engine: the local server thread is not free while a server runs
+	if ( Host_IsLocalServer() )
+	{
+		return -1;
+	}
+	return g_nServerThread;
+}
+
+// No addon layer in this engine yet: addons are mounted by stage 5, not here.
+void CEngineClient::ManageAddonsForActiveSession( bool bIsVanilla, const char *pMissionName, const char *pGameMode )
+{
+}
+
+void CEngineClient::GetBackgroundMovie( char *pOutBuff, int nOutBuffSize )
+{
+	CL_GetBackgroundMovie( pOutBuff, nOutBuffSize );
+}
+
+void CEngineClient::GetBackgroundMusic( char *pOutBuff, int nOutBuffSize, bool bMono )
+{
+	CL_GetBackgroundMusic( pOutBuff, nOutBuffSize, bMono );
+}
+
 
 //-----------------------------------------------------------------------------
 // The client DLL serves out this interface
@@ -2848,7 +2886,7 @@ void ClientDLL_GameInit()
 {
 	if ( g_ClientDLL )
 	{
-//		g_ClientDLL->GameInit();
+		g_ClientDLL->GameInit();
 	}
 }
 
@@ -2856,7 +2894,7 @@ void ClientDLL_GameShutdown()
 {
 	if ( g_ClientDLL )
 	{
-//		g_ClientDLL->GameShutdown();
+		g_ClientDLL->GameShutdown();
 	}
 }
 
@@ -3195,6 +3233,14 @@ vgui::VPANEL ClientDLL_GetFullscreenClientDLLVPanel( void )
 		return g_ClientDLL->GetFullscreenClientDLLVPanel();
 	}
 	return false;
+}
+
+void ClientDLL_DeleteNetworkedEntity( IClientNetworkable *pNet )
+{
+	if ( g_ClientDLL )
+	{
+		g_ClientDLL->DeleteNetworkedEntity( pNet );
+	}
 }
 
 #if defined ( _PS3 )

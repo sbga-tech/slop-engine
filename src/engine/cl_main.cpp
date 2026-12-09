@@ -3188,6 +3188,31 @@ void CL_GetStartupImage( char *pOutBuffer, int nOutBufferSize )
 }
 
 //-----------------------------------------------------------------------------
+// Tied to product backgrounds
+//-----------------------------------------------------------------------------
+void CL_GetBackgroundMovie( char *pOutBuffer, int nOutBufferSize )
+{
+	unsigned int nWhich = CL_GetCampaignStartupIndex();
+	V_snprintf( pOutBuffer, nOutBufferSize, "media/l4d2_background%02d.bik", nWhich );
+}
+
+//-----------------------------------------------------------------------------
+// Tied to product backgrounds
+//-----------------------------------------------------------------------------
+void CL_GetBackgroundMusic( char *pOutBuffer, int nOutBufferSize, bool bMono )
+{
+	unsigned int nWhich = CL_GetCampaignStartupIndex();
+	if ( IsX360() )
+	{
+		V_snprintf( pOutBuffer, nOutBufferSize, "*#music/l4d2/l4d2_c%d%s.wav", nWhich, bMono ? "_mono" : "" );
+	}
+	else
+	{
+		V_snprintf( pOutBuffer, nOutBufferSize, "*#music/l4d2/l4d2_c%d_pc.mp3", nWhich );
+	}
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Callback to open the game menus
 //-----------------------------------------------------------------------------
 void CL_CheckToDisplayStartupMenus( const CCommand &args )

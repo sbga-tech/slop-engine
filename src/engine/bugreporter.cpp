@@ -2025,6 +2025,15 @@ void CBugUIPanel::OnSubmit()
 			bufDescription.Printf( "%s", gamedlldata );
 		}
 
+		// Call into the client.dll for localized player bug info
+		if ( g_ClientDLL )
+		{
+			char clientdlldata[ 4096 ];
+			Q_memset( clientdlldata, 0, sizeof( clientdlldata ) );
+			g_ClientDLL->GetBugReportInfo( clientdlldata, sizeof( clientdlldata ) );
+			bufDescription.Printf( "%s", clientdlldata );
+		}
+
 		// Call into matchmaking.dll for matchmaking bug info
 		bufDescription.Printf( "matchmaking.dll info\n" );
 		if ( g_pMatchFramework )

@@ -120,7 +120,7 @@ void CLocalNetworkBackdoor::EndEntityStateUpdate()
 					{
 						if ( m_CachedEntState[iEdict].m_pNetworkable )
 						{
-							m_CachedEntState[iEdict].m_pNetworkable->Release();
+							ClientDLL_DeleteNetworkedEntity( m_CachedEntState[iEdict].m_pNetworkable );
 							m_CachedEntState[iEdict].m_pNetworkable = NULL;
 						}
 						else
@@ -191,7 +191,7 @@ void CLocalNetworkBackdoor::EntityDormant( int iEnt, int iSerialNum )
 		}
 		else
 		{
-			pNet->Release();
+			ClientDLL_DeleteNetworkedEntity( pNet );
 			pCached->m_pNetworkable = NULL;
 			m_PrevEntsAlive.Clear( iEnt ); 
 		}
@@ -280,7 +280,7 @@ void CLocalNetworkBackdoor::ForceFlushEntity( int iEntity )
 	CCachedEntState *pCached = &m_CachedEntState[iEntity];
 	
 	if ( pCached->m_pNetworkable )
-		pCached->m_pNetworkable->Release();
+		ClientDLL_DeleteNetworkedEntity( pCached->m_pNetworkable );
 
 	pCached->m_pNetworkable = NULL;
 	pCached->m_iSerialNumber = -1;

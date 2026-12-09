@@ -678,7 +678,19 @@ void CMapLoadHelper::Init( model_t *pMapModel, const char *pPathName )
 			lumpfileheader_t lumpHeader;
 			char lumpfilename[MAX_PATH];
 
-			GenerateLumpFileName( s_szMapPathName, lumpfilename, MAX_PATH, iIndex );
+#ifndef DEDICATED
+			if ( g_ClientDLL )
+			{
+				g_ClientDLL->GenerateLumpFileName( s_szMapPathName, lumpfilename, MAX_PATH, iIndex );
+			}
+			else
+#endif
+			{
+				if ( serverGameDLL )
+				{
+					serverGameDLL->GenerateLumpFileName( s_szMapPathName, lumpfilename, MAX_PATH, iIndex );
+				}
+			}
 			if ( !g_pFileSystem->FileExists( lumpfilename ) )
 				break;
 
@@ -979,7 +991,19 @@ CMapLoadHelper::CMapLoadHelper( int lumpToLoad, bool bUncompress )
 		m_nLumpVersion = s_MapLumpFiles[lumpToLoad].header.lumpVersion;
 
 		// Store off the lump file name
-		GenerateLumpFileName( s_szMapPathName, m_szLumpFilename, sizeof( m_szLumpFilename ), s_MapLumpFiles[lumpToLoad].lumpfileindex );
+#ifndef DEDICATED
+		if ( g_ClientDLL )
+		{
+			g_ClientDLL->GenerateLumpFileName( s_szMapPathName, m_szLumpFilename, sizeof( m_szLumpFilename ), s_MapLumpFiles[lumpToLoad].lumpfileindex );
+		}
+		else
+#endif
+		{
+			if ( serverGameDLL )
+			{
+				serverGameDLL->GenerateLumpFileName( s_szMapPathName, m_szLumpFilename, sizeof( m_szLumpFilename ), s_MapLumpFiles[lumpToLoad].lumpfileindex );
+			}
+		}
 	}
 
 	if ( !m_nLumpSize )
