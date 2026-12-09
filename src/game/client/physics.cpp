@@ -117,9 +117,9 @@ public:
 
 	void	LevelShutdown();
 	// IPhysicsCollisionSolver
-	int		ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, const PhysicsCollisionRulesCache_t &cache0, const PhysicsCollisionRulesCache_t &cache1 );
+	int		ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 );
 #if _DEBUG
-	int		ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, const PhysicsCollisionRulesCache_t &cache0, const PhysicsCollisionRulesCache_t &cache1 );
+	int		ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 );
 #endif
 	// debugging collision problem in TF2
 	int		ShouldSolvePenetration( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, float dt );
@@ -250,7 +250,7 @@ void CreatePhysThreadPool()
 			startParams.bUseAffinityTable = true;
 			startParams.iAffinityTable[0] = nProcessor;
 		}
-		g_pPhysThreadPool = CreateThreadPool();
+		g_pPhysThreadPool = CreateNewThreadPool();
 		g_pPhysThreadPool->Start( startParams, "Physics" );
 	}
 }
@@ -260,7 +260,7 @@ void DestroyPhysThreadPool()
 	if( g_pPhysThreadPool )
 	{
 		g_pPhysThreadPool->Stop();
-		delete g_pPhysThreadPool;
+		DestroyThreadPool( g_pPhysThreadPool );
 		g_pPhysThreadPool = NULL;
 	}
 }
@@ -289,16 +289,7 @@ bool PhysicsDLLInit( CreateInterfaceFn physicsFactory )
 
 void PhysicsLevelInit( void )
 {
-	if( !g_pPhysics2 || g_pPhysics2->GetSupportLevel() < 5 )
-	{
-		physenv = physics->CreateEnvironment();
-	}
-	
-	if ( g_pPhysics2 )
-	{
-		g_pPhys2World = g_pPhysics2->CreateWorld( PHYSICS2_CREATE_CLIENT_WORLD, physenv, g_PhysWorldObject );
-		enginetrace->SetPhysics2World( g_pPhys2World );
-	}
+	physenv = physics->CreateEnvironment();
 
 #ifdef PORTAL
 	physenv_main = physenv;
@@ -327,24 +318,12 @@ void PhysicsLevelInit( void )
 	{
 		g_PhysWorldObject = NULL;
 	}
-	if( g_pPhys2World )
-	{
-		g_pPhys2World->Connect( physenv, g_PhysWorldObject, GetClientWorldEntity() );
-	}
 
-	PhysicsCollisionRulesCache_t ccrc ;
-	if( GetClientWorldEntity() )
-	{
-		GetClientWorldEntity()->GetPhysicsCollisionRulesCache( ccrc );
-	}
-	staticpropmgr->CreateVPhysicsRepresentations( physenv, g_pPhys2World , &g_SolidSetup, GetClientWorldEntity(), ccrc );
+	staticpropmgr->CreateVPhysicsRepresentations( physenv, &g_SolidSetup, GetClientWorldEntity() );
 }
 
 void PhysicsReset()
 {
-	if ( g_pPhys2World )
-		g_pPhys2World->Reset();
-
 	if ( !physenv )
 		return;
 
@@ -385,32 +364,35 @@ static CBaseEntity *FindPhysicsBlocker( IPhysicsObject *pPhysics )
 
 extern ConVar ragdoll_collide;
 
-int CCollisionEvent::ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, const PhysicsCollisionRulesCache_t &cache0, const PhysicsCollisionRulesCache_t &cache1 )
+int CCollisionEvent::ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 )
 #if _DEBUG
 {
-	int x0 = ShouldCollide_2( pObj0, pObj1, pGameData0, pGameData1, cache0, cache1 );
-	int x1 = ShouldCollide_2( pObj1, pObj0, pGameData1, pGameData0, cache1, cache0 );
+	int x0 = ShouldCollide_2( pObj0, pObj1, pGameData0, pGameData1 );
+	int x1 = ShouldCollide_2( pObj1, pObj0, pGameData1, pGameData0 );
 	Assert( x0 == x1 );
 	return x0;
 }
-int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, const PhysicsCollisionRulesCache_t &cache0, const PhysicsCollisionRulesCache_t &cache1 )
+int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 )
 #endif
 {
 	CallbackContext callback( this );
 
-	if ( !pGameData0 || !pGameData1 )
+	CBaseEntity *pEntity0 = static_cast<CBaseEntity *>( pGameData0 );
+	CBaseEntity *pEntity1 = static_cast<CBaseEntity *>( pGameData1 );
+
+	if ( !pEntity0 || !pEntity1 )
 		return 1;
 
 	unsigned short gameFlags0 = pObj0->GetGameFlags();
 	unsigned short gameFlags1 = pObj1->GetGameFlags();
 
-	if ( pGameData0 == pGameData1 )
+	if ( pEntity0 == pEntity1 )
 	{
 		// allow all-or-nothing per-entity disable
 		if ( ( gameFlags0 | gameFlags1 ) & FVPHYSICS_NO_SELF_COLLISIONS )
 			return 0;
 
-		IPhysicsCollisionSet *pSet = physics->FindCollisionSet( cache0.m_nModelIndex );
+		IPhysicsCollisionSet *pSet = physics->FindCollisionSet( pEntity0->GetModelIndex() );
 		if ( pSet )
 			return pSet->ShouldCollide( pObj0->GetGameIndex(), pObj1->GetGameIndex() );
 
@@ -425,12 +407,12 @@ int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pOb
 	Assert( GameRules() );
 	if ( GameRules() )
 	{
-		if ( !GameRules()->ShouldCollide( cache0.m_nCollisionGroup, cache1.m_nCollisionGroup ) )
+		if ( !GameRules()->ShouldCollide( pEntity0->GetCollisionGroup(), pEntity1->GetCollisionGroup() ) )
 			return 0;
 	}
 
 	// check contents
-	if ( !( pObj0->GetContents() & cache1.m_nPhysicsSolidMaskForEntity ) || !( pObj1->GetContents() & cache0.m_nPhysicsSolidMaskForEntity ) )
+	if ( !( pObj0->GetContents() & pEntity1->PhysicsSolidMaskForEntity() ) || !( pObj1->GetContents() & pEntity0->PhysicsSolidMaskForEntity() ) )
 		return 0;
 
 	if ( g_EntityCollisionHash->IsObjectPairInHash( pGameData0, pGameData1 ) )
@@ -442,8 +424,25 @@ int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pOb
 	// entities with non-physical move parents or entities with MOVETYPE_PUSH
 	// are considered as "AI movers".  They are unchanged by collision; they exert
 	// physics forces on the rest of the system.
-	bool aiMove0 = cache0.m_aiMoveTrue;
-	bool aiMove1 = cache1.m_aiMoveTrue;
+	bool aiMove0 = ( pEntity0->GetMoveType() == MOVETYPE_PUSH ) ? true : false;
+	bool aiMove1 = ( pEntity1->GetMoveType() == MOVETYPE_PUSH ) ? true : false;
+	// Anything with custom movement and a shadow controller is assumed to do its own world/AI collisions
+	if ( pEntity0->GetMoveType() == MOVETYPE_CUSTOM && pObj0->GetShadowController() )
+	{
+		aiMove0 = true;
+	}
+	if ( pEntity1->GetMoveType() == MOVETYPE_CUSTOM && pObj1->GetShadowController() )
+	{
+		aiMove1 = true;
+	}
+	if ( pEntity0->GetMoveParent() && !( pEntity0->GetMoveType() == MOVETYPE_VPHYSICS && pEntity0->GetRootMoveParent()->GetMoveType() == MOVETYPE_VPHYSICS ) )
+	{
+		aiMove0 = true;
+	}
+	if ( pEntity1->GetMoveParent() && !( pEntity1->GetMoveType() == MOVETYPE_VPHYSICS && pEntity1->GetRootMoveParent()->GetMoveType() == MOVETYPE_VPHYSICS ) )
+	{
+		aiMove1 = true;
+	}
 
 	// AI movers don't collide with the world/static/pinned objects or other AI movers
 	if ( ( aiMove0 && !pObj1->IsMoveable() ) ||
@@ -606,11 +605,6 @@ void CPhysicsSystem::LevelShutdownPostEntity()
 		// environment destroys all objects
 		// entities are gone, so this is safe now
 		physics->DestroyEnvironment( physenv );
-	}
-	if ( g_pPhys2World )
-	{
-		enginetrace->SetPhysics2World( NULL );
-		g_pPhysics2->Destroy( g_pPhys2World );
 	}
 	g_pPhys2World = NULL;
 	physics->DestroyObjectPairHash( g_EntityCollisionHash );
@@ -883,7 +877,7 @@ void CPhysicsSystem::PhysicsSimulateStart()
 			flFrameTime = clamp( flFrameTime, 0, maxFrameTime );
 		}
 
-		physenv->SimulateAsyncBegin( flFrameTime );
+		physenv->Simulate( flFrameTime );
 	}
 	if ( g_pPhys2World )
 	{
@@ -915,7 +909,6 @@ void CPhysicsSystem::PhysicsSimulateFinish()
 	{
 		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s %d", __FUNCTION__, physenv->GetActiveObjectCount() );
 
-		physenv->SimulateAsyncEnd();
 		int activeCount = physenv->GetActiveObjectCount();
 		g_mp_active_object_count.Add( activeCount );
 		IPhysicsObject **pActiveList = NULL;
@@ -1056,7 +1049,7 @@ void PhysicsStartFrame()
 		g_pPhysics2->OnFrameEvent( PHYSICS2_FRAME_LOCK_JOB_POOLS );
 	}
 
-	if( vphysics_client_threaded.GetBool() && physenv && ( IsX360() || GetCPUInformation()->m_nLogicalProcessors >= vphysics_client_threaded_min_cpus.GetInt() ) )
+	if( vphysics_client_threaded.GetBool() && physenv && ( IsX360() || GetCPUInformation().m_nLogicalProcessors >= vphysics_client_threaded_min_cpus.GetInt() ) )
 	{
 		g_pThreadedPreSimulation = &g_ThreadedPhysicsCalls;
 		ClientEntityList().QueueDeletes( true );
@@ -1800,18 +1793,8 @@ void VPhysicsShadowDataChanged( bool bCreate, C_BaseEntity *pEntity )
 	}
 	else if ( pEntity->VPhysicsGetObject() && !pEntity->VPhysicsGetObject()->IsStatic() )
 	{
-		float flCurrentSimTime = 0.0f;
-		float flNextSimTime = 0.0f;
-		if ( pEntity->VPhysicsGetObject()->GetPhysics2Actor() )
-		{
-			flCurrentSimTime = g_pPhys2World->GetSimulationTime();
-			flNextSimTime = g_pPhys2World->GetNextFrameTime();
-		}
-		else
-		{
-			flCurrentSimTime = physenv->GetSimulationTime();
-			flNextSimTime = physenv->GetNextFrameTime();
-		}
+		float flCurrentSimTime = physenv->GetSimulationTime();
+		float flNextSimTime = physenv->GetNextFrameTime();
 
 		float interpTime = pEntity->GetInterpolationAmount( LATCH_SIMULATION_VAR );
 		// this is the client time the network origin will become the entity's render origin

@@ -1413,50 +1413,27 @@ void CClient_Precipitation::InitializeParticlePrecip( void )
 	rtEnvRainBlocker->Flags |= RTE_FLAGS_DONT_STORE_TRIANGLE_COLORS;		// save some ram
 
 	int nTriCount = 1;
-	
-	bool bUsePhys2 = g_pPhys2World && g_pPhys2World->GetSupportLevel() >= 4;	
-	
+
 	for ( int i=0; i<g_Precipitations.Count(); ++i )
 	{
 		CClient_Precipitation *volume = g_Precipitations[i];
-		
-		if( bUsePhys2 )
-		{
-			const Physics2VCollide_t *pCollide2 = modelinfo->GetPhysics2VCollide( volume->GetModelIndex() );
-			if( pCollide2 && pCollide2->m_nShapeCount )
-			{
-				Vector *outVerts;
-				int vertCount = g_pPhysics2ResourceManager->CreateDebugMesh( pCollide2->m_ppShapes[0], &outVerts );
 
-				if ( vertCount )
-				{
-					for ( int j = 0; j < vertCount; j += 3 )
-					{
-						rtEnvRainEmission->AddTriangle( nTriCount++, outVerts[j], outVerts[j + 1], outVerts[j + 2], Vector( 1, 1, 1 ) );
-					}
-				}
-				g_pPhysics2ResourceManager->DestroyDebugMesh( vertCount, outVerts );
+		vcollide_t *pCollide = modelinfo->GetVCollide( volume->GetModelIndex() );
+
+		if ( !pCollide || pCollide->solidCount <= 0 )
+			continue;
+
+		Vector *outVerts;
+		int vertCount = g_pPhysicsCollision->CreateDebugMesh( pCollide->solids[0], &outVerts );
+
+		if ( vertCount )
+		{
+			for ( int j = 0; j < vertCount; j += 3 )
+			{
+				rtEnvRainEmission->AddTriangle( nTriCount++, outVerts[j], outVerts[j + 1], outVerts[j + 2], Vector( 1, 1, 1 ) );
 			}
 		}
-		else
-		{
-			vcollide_t *pCollide = modelinfo->GetVCollide( volume->GetModelIndex() );
-
-			if ( !pCollide || pCollide->solidCount <= 0 )
-				continue;
-
-			Vector *outVerts;
-			int vertCount = g_pPhysicsCollision->CreateDebugMesh( pCollide->solids[0], &outVerts );
-
-			if ( vertCount )
-			{
-				for ( int j = 0; j < vertCount; j += 3 )
-				{
-					rtEnvRainEmission->AddTriangle( nTriCount++, outVerts[j], outVerts[j + 1], outVerts[j + 2], Vector( 1, 1, 1 ) );
-				}
-			}
-			physcollision->DestroyDebugMesh( vertCount, outVerts );
-		}
+		physcollision->DestroyDebugMesh( vertCount, outVerts );
 	}
 	rtEnvRainEmission->SetupAccelerationStructure();
 
@@ -1465,44 +1442,23 @@ void CClient_Precipitation::InitializeParticlePrecip( void )
 	for ( int i=0; i<g_PrecipitationBlockers.Count(); ++i )
 	{
 		C_PrecipitationBlocker *blocker = g_PrecipitationBlockers[i];
-		
-		if( bUsePhys2 )
-		{
-			const Physics2VCollide_t *pCollide2 = modelinfo->GetPhysics2VCollide( blocker->GetModelIndex() );
-			if( pCollide2 && pCollide2->m_nShapeCount )
-			{
-				Vector *outVerts;
-				int vertCount = g_pPhysics2ResourceManager->CreateDebugMesh( pCollide2->m_ppShapes[0], &outVerts );
 
-				if ( vertCount )
-				{
-					for ( int j = 0; j < vertCount; j += 3 )
-					{
-						rtEnvRainBlocker->AddTriangle( nTriCount++, outVerts[j], outVerts[j + 1], outVerts[j + 2], Vector( 1, 1, 1 ) );
-					}
-				}
-				g_pPhysics2ResourceManager->DestroyDebugMesh( vertCount, outVerts );
+		vcollide_t *pCollide = modelinfo->GetVCollide( blocker->GetModelIndex() );
+
+		if ( !pCollide || pCollide->solidCount <= 0 )
+			continue;
+
+		Vector *outVerts;
+		int vertCount = g_pPhysicsCollision->CreateDebugMesh( pCollide->solids[0], &outVerts );
+
+		if ( vertCount )
+		{
+			for ( int j = 0; j < vertCount; j += 3 )
+			{
+				rtEnvRainBlocker->AddTriangle( nTriCount++, outVerts[j], outVerts[j + 1], outVerts[j + 2], Vector( 1, 1, 1 ) );
 			}
 		}
-		else
-		{
-			vcollide_t *pCollide = modelinfo->GetVCollide( blocker->GetModelIndex() );
-
-			if ( !pCollide || pCollide->solidCount <= 0 )
-				continue;
-
-			Vector *outVerts;
-			int vertCount = g_pPhysicsCollision->CreateDebugMesh( pCollide->solids[0], &outVerts );
-
-			if ( vertCount )
-			{
-				for ( int j = 0; j < vertCount; j += 3 )
-				{
-					rtEnvRainBlocker->AddTriangle( nTriCount++, outVerts[j], outVerts[j + 1], outVerts[j + 2], Vector( 1, 1, 1 ) );
-				}
-			}
-			physcollision->DestroyDebugMesh( vertCount, outVerts );
-		}
+		physcollision->DestroyDebugMesh( vertCount, outVerts );
 	}
 
 	rtEnvRainBlocker->SetupAccelerationStructure();

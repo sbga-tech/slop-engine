@@ -2872,9 +2872,9 @@ void C_BaseAnimating::ThreadedBoneSetup()
 			g_bInThreadedBoneSetup = true;
 			if ( cl_threaded_bone_setup.GetInt() == 1 )
 			{
-				CParallelProcessor<C_BaseAnimating *, CFuncJobItemProcessor<C_BaseAnimating *>, 2 > processor( "C_BaseAnimating" );
+				CParallelProcessor<C_BaseAnimating *, CFuncJobItemProcessor<C_BaseAnimating *>, 2 > processor;
 				processor.m_ItemProcessor.Init( &SetupBonesOnBaseAnimating, &PreThreadedBoneSetup, &PostThreadedBoneSetup );
-				processor.Run( g_PreviousBoneSetups.Base(), nCount, INT_MAX, g_pBoneSetupThreadPool );
+				processor.Run( g_PreviousBoneSetups.Base(), nCount, 1, INT_MAX, g_pBoneSetupThreadPool );
 			}
 			else
 			{
@@ -3570,33 +3570,6 @@ void C_BaseAnimating::DoInternalDrawModel( ClientModelRenderInfo_t *pInfo, DrawM
 					matrix3x4_t matrix;
 					VPhysicsGetObject()->GetPositionMatrix( &matrix );
 					engine->DebugDrawPhysCollide( pCollide->solids[0], NULL, matrix, debugColorPhys );
-				}
-			}
-		}
-	}
-
-	if ( phys2_debug_wireframe.GetBool() )
-	{
-		if ( IsRagdoll() )
-		{
-			m_pRagdoll->DrawWireframe();
-		}
-		else if ( IsSolid() && CollisionProp()->GetSolid() == SOLID_VPHYSICS )
-		{
-			const Physics2VCollide_t *pCollide = modelinfo->GetPhysics2VCollide( GetModelIndex() );
-			if( pCollide )
-			for( uint i = 0; i < pCollide->m_nShapeCount; ++i )
-			{
-				static color32 debugColor = {64, 255, 128, 0};
-				matrix3x4_t matrix;
-				AngleMatrix( GetAbsAngles(), GetAbsOrigin(), matrix );
-				engine->DebugDrawPhysCollide( pCollide->m_ppShapes[i], NULL, matrix, debugColor );
-				if ( VPhysicsGetObject() )
-				{
-					static color32 debugColorPhys = {192, 192, 0, 0};
-					matrix3x4_t matrix;
-					VPhysicsGetObject()->GetPositionMatrix( &matrix );
-					engine->DebugDrawPhysCollide( pCollide->m_ppShapes[i], NULL, matrix, debugColorPhys );
 				}
 			}
 		}
@@ -5143,7 +5116,7 @@ C_BaseAnimating *C_BaseAnimating::CreateRagdollCopy( RagdollType ragdollType, bo
 	const model_t *model = GetModel();
 	if( cl_ragdoll_reload.GetBool() )
 	{
-		modelinfo->ReloadVCollide( model );
+		mdlcache->ReloadVCollide( modelinfo->GetCacheHandle( model ) );
 	}
 	const char *pModelName = modelinfo->GetModelName( model );
 
@@ -6755,30 +6728,15 @@ int C_BoneFollower::DrawModel( int flags, const RenderableInstance_t &instance )
 
 bool C_BoneFollower::TestCollision( const Ray_t &ray, unsigned int mask, trace_t& trace )
 {
-	if( g_pPhysics2 && g_pPhysics2->GetSupportLevel() >= 4 )
+	vcollide_t *pCollide = modelinfo->GetVCollide( m_modelIndex );
+	Assert( pCollide && pCollide->solidCount > m_solidIndex );
+	if ( !pCollide )
 	{
-		const Physics2VCollide_t *pCollide2 = modelinfo->GetPhysics2VCollide( m_modelIndex );
-		Assert( pCollide2 && pCollide2->m_nShapeCount > m_solidIndex );
-		if ( !pCollide2 )
-		{
-			DevWarning( "Failed to get collision model (%d, %d), %s (%s)\n", m_modelIndex, m_solidIndex, modelinfo->GetModelName( modelinfo->GetModel( m_modelIndex ) ), IsDormant() ? "dormant" : "active" );
-			return false;
-		}
-
-		physcollision->TraceBox2( ray, pCollide2->m_ppShapes[m_solidIndex], GetAbsOrigin(), GetAbsAngles(), &trace );
+		DevWarning( "Failed to get collision model (%d, %d), %s (%s)\n", m_modelIndex, m_solidIndex, modelinfo->GetModelName( modelinfo->GetModel( m_modelIndex ) ), IsDormant() ? "dormant" : "active" );
+		return false;
 	}
-	else
-	{
-		vcollide_t *pCollide = modelinfo->GetVCollide( m_modelIndex );
-		Assert( pCollide && pCollide->solidCount > m_solidIndex );
-		if ( !pCollide )
-		{
-			DevWarning( "Failed to get collision model (%d, %d), %s (%s)\n", m_modelIndex, m_solidIndex, modelinfo->GetModelName( modelinfo->GetModel( m_modelIndex ) ), IsDormant() ? "dormant" : "active" );
-			return false;
-		}
 
-		physcollision->TraceBox( ray, pCollide->solids[m_solidIndex], GetAbsOrigin(), GetAbsAngles(), &trace );
-	}
+	physcollision->TraceBox( ray, pCollide->solids[m_solidIndex], GetAbsOrigin(), GetAbsAngles(), &trace );
 	if ( trace.fraction >= 1 )
 		return false;
 

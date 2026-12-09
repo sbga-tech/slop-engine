@@ -155,7 +155,7 @@ void __MsgFunc_Shake( bf_read &msg )
 {
 	ScreenShake_t shake;
 
-	shake.command	= msg.ReadByte();
+	shake.command	= (ShakeCommand_t)msg.ReadByte();
 	shake.amplitude = msg.ReadFloat();
 	shake.frequency = msg.ReadFloat();
 	shake.duration	= msg.ReadFloat();

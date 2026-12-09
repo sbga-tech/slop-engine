@@ -274,17 +274,6 @@ void C_BasePropDoor::OnDataChanged( DataUpdateType_t type )
 		bCreate = true;
 	}
 	VPhysicsShadowDataChanged(bCreate, this);
-	
-	// upon physics object creation, we mark it to have ragdolls ignore it
-	if( bCreate && m_pPhysicsObject )
-	{
-		if( IPhysics2Actor *pActor = m_pPhysicsObject->GetPhysics2Actor() )
-		{
-			pActor->SetCollisionGroup( PHYSICS2_COLLISION_GROUP_DOOR );
-			// turn off automatic collision group assignment
-			CCollisionProperty().SetAutoCollisionGroup( false );
-		}
-	}
 }
 
 
@@ -299,15 +288,7 @@ bool C_BasePropDoor::TestCollision( const Ray_t &ray, unsigned int mask, trace_t
 	if (!pStudioHdr)
 		return false;
 
-	CPhysics2ActorArraySingleActor phys2driver( VPhysicsGetObject()->GetPhysics2Actor() );
-	if( phys2driver.m_pActor )
-	{
-		physcollision->TraceBox( ray, &phys2driver, GetAbsOrigin(), GetAbsAngles(), &trace );
-	}
-	else
-	{
-		physcollision->TraceBox( ray, VPhysicsGetObject()->GetCollide(), GetAbsOrigin(), GetAbsAngles(), &trace );
-	}
+	physcollision->TraceBox( ray, VPhysicsGetObject()->GetCollide(), GetAbsOrigin(), GetAbsAngles(), &trace );
 
 	if ( trace.DidHit() )
 	{

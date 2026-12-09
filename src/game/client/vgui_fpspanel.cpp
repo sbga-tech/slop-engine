@@ -102,7 +102,7 @@ CFPSPanel::CFPSPanel( vgui::VPANEL parent ) : BaseClass( NULL, "CFPSPanel" )
 	m_nServerTimeIndex = 0;
 	SetParent( parent );
 	SetVisible( false );
-	SetCursor( null );
+	SetCursor( NULL );
 
 	SetFgColor( Color( 0, 0, 0, 255 ) );
 	SetPaintBackgroundEnabled( false );
@@ -684,7 +684,7 @@ CBlockingFileIOPanel::CBlockingFileIOPanel( vgui::VPANEL parent ) : BaseClass( N
 	SetSize( IO_PANEL_WIDTH, 140 );
 
 	SetVisible( false );
-	SetCursor( null );
+	SetCursor( NULL );
 
 	SetFgColor( Color( 0, 0, 0, 255 ) );
 	SetPaintBackgroundEnabled( false );

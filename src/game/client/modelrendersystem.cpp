@@ -180,7 +180,7 @@ IModelRenderSystem *g_pModelRenderSystem = &s_ModelRenderSystem;
 CModelRenderSystem::CModelRenderSystem()
 {
 	m_bHasInstanceData = false;
-	m_BoneToWorld.Init( 1 * 1024 * 1024, 32 * 1024, 0, 32 );
+	m_BoneToWorld.Init( "CModelRenderSystem::m_BoneToWorld", 1 * 1024 * 1024, 32 * 1024, 0, 32 );
 }
 
 CModelRenderSystem::~CModelRenderSystem()
