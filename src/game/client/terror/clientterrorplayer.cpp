@@ -69,6 +69,7 @@
 #endif
 
 #include "matchmaking/imatchframework.h"
+#include "matchmaking/mm_helpers.h"
 
 #include "matchmaking/left4dead/imatchext_l4d.h"
 
@@ -901,24 +902,24 @@ void C_TerrorPlayer::SavePerformanceStats( PlayerStatsReason_t iReason, Scenario
 		if ( IPlayerLocal *pMmPlayer = g_pMatchFramework->GetMatchSystem()->GetPlayerManager()->GetLocalPlayer( iCtrlr ) )
 		{
 			TitleData1 td1 = * ( TitleData1 const * ) pMmPlayer->GetPlayerTitleData( 0 );
-#define TD1UPDATE( fieldname ) pMmPlayer->UpdatePlayerTitleData( 0, &td1.fieldname, offsetof( TitleData1, fieldname ), sizeof( td1.fieldname ) )
+#define TD1UPDATE( fieldname, fieldname_string ) pMmPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), fieldname_string ), &td1.fieldname, sizeof( td1.fieldname ) )
 			if ( bIsVersusChapterEnd )
 			{
 				// total games played
 				++ td1.vsRoundsPlayed;
-				TD1UPDATE( vsRoundsPlayed );
+				TD1UPDATE( vsRoundsPlayed, "TD1.VS.COUNT" );
 
 				// total wins counter
 				if ( bVsWin )
 				{
 					++ td1.vsRoundsWon;
-					TD1UPDATE( vsRoundsWon );
+					TD1UPDATE( vsRoundsWon, "TD1.VS.WINS" );
 				}
 
 				// last games streak
 				td1.vsRoundsStreak01 <<= 1ull;
 				td1.vsRoundsStreak01 |= ( bVsWin ? 1ull : 0ull );
-				TD1UPDATE( vsRoundsStreak01 );
+				TD1UPDATE( vsRoundsStreak01, "TD1.VS.STREAK01" );
 
 #if 0
 				DevMsg( "sk_versus UPDATE [%s]: wins = %d/%d, streak = %llx\n",
@@ -1847,8 +1848,8 @@ static bool IsRunningSteamBeta()
 {
 #ifdef IS_WINDOWS_PC
 	static bool s_bRunningSteamBeta =
-		steamapicontext->SteamUtils() ?
-			( k_EUniverseBeta == steamapicontext->SteamUtils()->GetConnectedUniverse() ) :
+		SteamUtils() ?
+			( k_EUniverseBeta == SteamUtils()->GetConnectedUniverse() ) :
 			false;
 
 	return s_bRunningSteamBeta;

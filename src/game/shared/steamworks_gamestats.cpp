@@ -764,7 +764,7 @@ ISteamGameStats* CSteamWorksGameStatsUploader::GetInterface( void )
 		m_UserID = SteamUser()->GetSteamID().ConvertToUint64();
 		m_iAppID = SteamUtils()->GetAppID();
 		hSteamUser = SteamUser()->GetHSteamUser();
-		hSteamPipe = GetHSteamPipe();
+		hSteamPipe = SteamAPI_GetHSteamPipe();
 	}
 #endif
 

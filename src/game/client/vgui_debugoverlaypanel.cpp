@@ -106,6 +106,27 @@ bool CDebugOverlay::ShouldDraw( void )
 }
 
 //-----------------------------------------------------------------------------
+// 2019's IMatSystemSurface has no multi-line variant, so walk the newlines here
+// the way L4D2's DrawColoredTextMultiLine did: each line starts at the same x,
+// one line spacing below the previous one.
+//-----------------------------------------------------------------------------
+static void DrawColoredTextMultiLine( vgui::HFont hFont, int x, int y, int r, int g, int b, int a, int nLineSpacing, const char *pszText )
+{
+	while ( pszText )
+	{
+		const char *pchLineEnd = strchr( pszText, '\n' );
+		int nLength = pchLineEnd ? ( int )( pchLineEnd - pszText ) : V_strlen( pszText );
+		g_pMatSystemSurface->DrawColoredText( hFont, x, y, r, g, b, a, "%.*s", nLength, pszText );
+
+		if ( !pchLineEnd )
+			break;
+
+		y += nLineSpacing;
+		pszText = pchLineEnd + 1;
+	}
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Paints the 2D overlay items to the screen
 //-----------------------------------------------------------------------------
 void CDebugOverlay::Paint()
@@ -130,7 +151,7 @@ void CDebugOverlay::Paint()
 				{
 					float xPos = screenPos[0];
 					float yPos = screenPos[1] + ( pCurrText->lineOffset * m_LineSpacing ); 
-					g_pMatSystemSurface->DrawColoredTextMultiLine( m_hFont, xPos, yPos, r, g, b, a, m_LineSpacing, pCurrText->text );
+					DrawColoredTextMultiLine( m_hFont, xPos, yPos, r, g, b, a, m_LineSpacing, pCurrText->text );
 				}
 			}
 			else
@@ -139,7 +160,7 @@ void CDebugOverlay::Paint()
 				{	
 					float xPos = screenPos[0];
 					float yPos = screenPos[1] + ( pCurrText->lineOffset * m_LineSpacing );
-					g_pMatSystemSurface->DrawColoredTextMultiLine( m_hFont, xPos, yPos, r, g, b, a, m_LineSpacing, pCurrText->text );
+					DrawColoredTextMultiLine( m_hFont, xPos, yPos, r, g, b, a, m_LineSpacing, pCurrText->text );
 				}
 			}
 		}

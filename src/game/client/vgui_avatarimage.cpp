@@ -55,7 +55,7 @@ bool CAvatarImage::SetAvatarSteamID( CSteamID steamIDUser )
 	ClearAvatarSteamID();
 	m_steamIDUser = steamIDUser;
 
-	if ( steamapicontext->SteamFriends() && steamapicontext->SteamUtils() )
+	if ( SteamFriends() && SteamUtils() )
 	{
 		m_SteamID = steamIDUser;
 
@@ -65,15 +65,15 @@ bool CAvatarImage::SetAvatarSteamID( CSteamID steamIDUser )
 		{
 		case k_EAvatarSize32x32: 
 			expectedDimension = 32;
-			iAvatar = steamapicontext->SteamFriends()->GetSmallFriendAvatar( m_SteamID );
+			iAvatar = SteamFriends()->GetSmallFriendAvatar( m_SteamID );
 			break;
 		case k_EAvatarSize64x64: 
 			expectedDimension = 64;
-			iAvatar = steamapicontext->SteamFriends()->GetMediumFriendAvatar( m_SteamID );
+			iAvatar = SteamFriends()->GetMediumFriendAvatar( m_SteamID );
 			break;
 		case k_EAvatarSize184x184: 
 			expectedDimension = 184;
-			iAvatar = steamapicontext->SteamFriends()->GetLargeFriendAvatar( m_SteamID );
+			iAvatar = SteamFriends()->GetLargeFriendAvatar( m_SteamID );
 			break;
 		}
 
@@ -82,7 +82,7 @@ bool CAvatarImage::SetAvatarSteamID( CSteamID steamIDUser )
 		*/
 
 		uint32 wide, tall;
-		if ( steamapicontext->SteamUtils()->GetImageSize( iAvatar, &wide, &tall ) )
+		if ( SteamUtils()->GetImageSize( iAvatar, &wide, &tall ) )
 		{
 			bool bUseSteamImage = true;
 			if ( wide == 0 || tall == 0 || wide != expectedDimension || tall != expectedDimension )
@@ -117,7 +117,7 @@ bool CAvatarImage::SetAvatarSteamID( CSteamID steamIDUser )
 				byte *rgubDest = (byte*)malloc( cubImage );
 				if ( bUseSteamImage )
 				{
-					steamapicontext->SteamUtils()->GetImageRGBA( iAvatar, rgubDest, cubImage );
+					SteamUtils()->GetImageRGBA( iAvatar, rgubDest, cubImage );
 				}
 				else
 				{
@@ -143,9 +143,9 @@ void CAvatarImage::UpdateFriendStatus( void )
 	if ( !m_SteamID.IsValid() )
 		return;
 
-	if ( steamapicontext->SteamFriends() && steamapicontext->SteamUtils() )
+	if ( SteamFriends() && SteamUtils() )
 	{
-		m_bFriend = steamapicontext->SteamFriends()->HasFriend( m_SteamID, k_EFriendFlagImmediate );
+		m_bFriend = SteamFriends()->HasFriend( m_SteamID, k_EFriendFlagImmediate );
 		if ( m_bFriend && !m_pFriendIcon )
 		{
 			m_pFriendIcon = HudIcons().GetIcon( "ico_friend_indicator_avatar" );
@@ -242,9 +242,9 @@ void CAvatarImagePanel::SetPlayerByIndex( int iIndex )
 //-----------------------------------------------------------------------------
 void CAvatarImagePanel::SetPlayerByFriendsID( uint32 friendsID )
 {
-	if ( friendsID && steamapicontext->SteamUtils() )
+	if ( friendsID && SteamUtils() )
 	{
-		CSteamID steamIDForPlayer( friendsID, 1, steamapicontext->SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
+		CSteamID steamIDForPlayer( friendsID, 1, SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
 
 		if ( !GetImage() )
 		{

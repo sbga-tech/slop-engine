@@ -511,11 +511,8 @@ void CAchievementMgr::UserConnected( int nUserSlot )
 	if ( IsPC() )
 	{
 		// ASSERT( STEAM_PLAYER_SLOT == nUserSlot )
-		if ( SteamUserStats() )
-		{
-			// request stat download; will get called back at OnUserStatsReceived when complete
-			SteamUserStats()->RequestCurrentStats();
-		}
+		// SDK 1.65 synchronizes the player's stats and achievements with Steam before
+		// the game process starts, so there is no download to request here.
 
 		m_bUserSlotActive[STEAM_PLAYER_SLOT] = true;
 

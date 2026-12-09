@@ -97,7 +97,6 @@ class ISceneFileCache;
 class IXboxSystem;	// Xbox 360 only
 class IAvi;
 class IBik;
-class CSteamAPIContext;
 
 extern IVModelRender *modelrender;
 extern IVEngineClient	*engine;
@@ -129,7 +128,6 @@ extern IInputSystem *inputsystem;
 extern ISceneFileCache *scenefilecache;
 extern IXboxSystem *xboxsystem;	// Xbox 360 only
 extern IUploadGameStats *gamestatsuploader;
-extern CSteamAPIContext *steamapicontext;
 
 #ifdef INFESTED_DLL
 class IASW_Mission_Chooser;

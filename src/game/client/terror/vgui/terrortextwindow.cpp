@@ -131,11 +131,11 @@ void CTerrorTextWindow::OnCommand( const char *command)
 		if ( TerrorGameRules() )
 		{
 			int nClanAccountID = TerrorGameRules()->GetServerSteamGroup();
-			CSteamID steamIDClan( nClanAccountID, 0, steamapicontext->SteamUtils()->GetConnectedUniverse(), k_EAccountTypeClan );
+			CSteamID steamIDClan( nClanAccountID, 0, SteamUtils()->GetConnectedUniverse(), k_EAccountTypeClan );
 			
 			char steamCmd[64];
 			Q_snprintf( steamCmd, sizeof( steamCmd ), "steamid/%llu", steamIDClan.ConvertToUint64() );
-			steamapicontext->SteamFriends()->ActivateGameOverlay( steamCmd );
+			SteamFriends()->ActivateGameOverlay( steamCmd );
 		}
 
 		return;

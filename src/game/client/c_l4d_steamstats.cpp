@@ -396,7 +396,7 @@ bool C_SteamUserStats::WriteIntStat( const char* statName, int value )
 	}
 	else
 	{
-		return steamapicontext->SteamUserStats()->SetStat( statName, value );
+		return SteamUserStats()->SetStat( statName, value );
 	}
 }
 
@@ -414,7 +414,7 @@ bool C_SteamUserStats::WriteFloatStat( const char* statName, float value )
 	}
 	else
 	{
-		return steamapicontext->SteamUserStats()->SetStat( statName, value );
+		return SteamUserStats()->SetStat( statName, value );
 	}	
 }
 
@@ -429,7 +429,7 @@ bool C_SteamUserStats::ReadIntStat( const char* statName, int* value )
 		return false;
 	}
 
-	bool ret = steamapicontext->SteamUserStats()->GetStat( statName, value );
+	bool ret = SteamUserStats()->GetStat( statName, value );
 
 	if ( false == ret )
 	{
@@ -450,7 +450,7 @@ bool C_SteamUserStats::ReadFloatStat( const char* statName, float* value )
 		return false;
 	}
 
-	bool ret = steamapicontext->SteamUserStats()->GetStat( statName, value );
+	bool ret = SteamUserStats()->GetStat( statName, value );
 
 	if ( false == ret )
 	{
@@ -791,7 +791,7 @@ void C_SteamUserStats::SetAvgStats( void )
 {
 	// We skip the first element, because that's an AVGRATE element
 	int zombiesKilled = m_SurvivorStats[SURV_INFECTED_KILLED];
-	steamapicontext->SteamUserStats()->UpdateAvgRateStat( "Stat.InfectedKilledHour.Avg", zombiesKilled, 3600  );
+	SteamUserStats()->UpdateAvgRateStat( "Stat.InfectedKilledHour.Avg", zombiesKilled, 3600  );
 	
 	for ( int k=AVG_STAT_START; k < AVG_STAT_END; ++k )
 	{
@@ -941,7 +941,7 @@ void C_SteamUserStats::UploadStats( void )
 		return;
 	}
 
-	if ( steamapicontext && steamapicontext->SteamUserStats() )
+	if ( SteamUserStats() )
 	{
 		// Allocate the keyvalue if we already haven't done so. 
 		if ( steam_stats_write_to_keyvalue.GetBool() && m_KVStatData == NULL )
@@ -981,7 +981,7 @@ void C_SteamUserStats::UploadStats( void )
 		{
 			// This call actually performs the finalization of the stats uploading.
 			// This MUST be called in order for the user's stats to be updated.
-			steamapicontext->SteamUserStats()->StoreStats();
+			SteamUserStats()->StoreStats();
 		}
 	}
 }
@@ -998,7 +998,7 @@ void C_SteamUserStats::UploadStats( void )
 */
 void C_SteamUserStats::UploadWeaponStats( void )
 {
-	if ( steamapicontext && steamapicontext->SteamUserStats() )
+	if ( SteamUserStats() )
 	{
 		if ( steam_stats_write_to_keyvalue.GetBool() && m_KVStatData == NULL )
 		{
@@ -1018,7 +1018,7 @@ void C_SteamUserStats::UploadWeaponStats( void )
 		}
 		else
 		{
-			steamapicontext->SteamUserStats()->StoreStats();
+			SteamUserStats()->StoreStats();
 		}
 	}
 }
@@ -1031,10 +1031,10 @@ void C_SteamUserStats::UploadWeaponStats( void )
 */
 void C_SteamUserStats::RequestSteamStats( void )
 {
-	// Let's get our steam user stats. This function will callback
-	if ( steamapicontext && steamapicontext->SteamUserStats() )
+	// SDK 1.65 synchronizes the player's stats with Steam before the game process
+	// starts; the UserStatsReceived callback still marks our download complete.
+	if ( SteamUserStats() )
 	{
-		steamapicontext->SteamUserStats()->RequestCurrentStats();
 		m_RequestedStats = true;
 	}
 }
@@ -2068,7 +2068,7 @@ void C_SteamUserStats::CalculateWeaponStats( void )
 void C_SteamUserStats::Steam_OnSteamUserStatsReceived( UserStatsReceived_t *pUserStatsReceived )
 {
 	// If we don't have access to the steam api or if we haven't requested stats, don't do anything
-	if ( !steamapicontext || !steamapicontext->SteamUserStats() || !m_RequestedStats )
+	if ( !SteamUserStats() || !m_RequestedStats )
 	{
 		return;
 	}

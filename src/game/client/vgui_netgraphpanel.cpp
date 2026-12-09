@@ -1479,7 +1479,7 @@ void CNetGraphPanel::DrawLine2( vrect_t *rect, unsigned char *color, unsigned ch
 void CNetGraphPanel::UpdateEstimatedServerFramerate( INetChannelInfo *netchannel )
 {
 	float flFrameTime;
-	netchannel->GetRemoteFramerate( &flFrameTime, &m_flServerFramerateStdDeviation );
+	netchannel->GetRemoteFramerate( &flFrameTime, &m_flServerFramerateStdDeviation, NULL );
 	if ( flFrameTime > 0.001f )
 	{
 		m_flServerFramerate = 1.0f / flFrameTime;

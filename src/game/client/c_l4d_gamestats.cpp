@@ -193,8 +193,8 @@ static int GetAliveHumanSurvivorCnt( void )
 static bool LoggedIntoSteam( void )
 {
 
-	return ( steamapicontext && steamapicontext->SteamUser() && steamapicontext->SteamFriends() && 
-		steamapicontext->SteamMatchmaking() && steamapicontext->SteamUser()->BLoggedOn() );
+	return ( SteamUser() && SteamFriends() && 
+		SteamMatchmaking() && SteamUser()->BLoggedOn() );
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -280,25 +280,25 @@ void C_SessionStats::UpdateFriendCnt( void )
 	{
 		// Let's get our game info so we can use that to test if our friends are connected to the same game as us
 		FriendGameInfo_t myGameInfo;
-		steamapicontext->SteamFriends()->GetFriendGamePlayed( m_SteamID, &myGameInfo );
-		CSteamID myLobby = steamapicontext->SteamMatchmaking()->GetLobbyOwner( myGameInfo.m_steamIDLobby );
+		SteamFriends()->GetFriendGamePlayed( m_SteamID, &myGameInfo );
+		CSteamID myLobby = SteamMatchmaking()->GetLobbyOwner( myGameInfo.m_steamIDLobby );
 
 		// This returns the number of friends that are playing a game
-		int activeFriendCnt = steamapicontext->SteamFriends()->GetFriendCount( k_EFriendFlagImmediate );
+		int activeFriendCnt = SteamFriends()->GetFriendCount( k_EFriendFlagImmediate );
 		
 		// Check each active friend's lobby ID to see if they are in our game
 		for ( int h=0; h< activeFriendCnt ; ++h )
 		{
 			FriendGameInfo_t friendInfo;
-			CSteamID friendID = steamapicontext->SteamFriends()->GetFriendByIndex( h, k_EFriendFlagImmediate );
+			CSteamID friendID = SteamFriends()->GetFriendByIndex( h, k_EFriendFlagImmediate );
 
-			if ( steamapicontext->SteamFriends()->GetFriendGamePlayed( friendID, &friendInfo ) )
+			if ( SteamFriends()->GetFriendGamePlayed( friendID, &friendInfo ) )
 			{
 				// Does our friend have a valid lobby ID?
 				if ( friendInfo.m_gameID.IsValid() )
 				{
 					// Get our friend's lobby info
-					CSteamID friendLobby = steamapicontext->SteamMatchmaking()->GetLobbyOwner( friendInfo.m_steamIDLobby );
+					CSteamID friendLobby = SteamMatchmaking()->GetLobbyOwner( friendInfo.m_steamIDLobby );
 
 					// Double check the validity of the friend lobby ID then check to see if they are in our game
 					if ( friendLobby.IsValid() && myLobby == friendLobby )
@@ -323,8 +323,8 @@ void C_SessionStats::UpdateIsLobbyLeader( void )
 	{
 		// Lets get our game info and check to see if we are the lobby owner
 		FriendGameInfo_t myGameInfo;
-		steamapicontext->SteamFriends()->GetFriendGamePlayed( m_SteamID, &myGameInfo );
-		CSteamID lobbyID = steamapicontext->SteamMatchmaking()->GetLobbyOwner( myGameInfo.m_steamIDLobby );
+		SteamFriends()->GetFriendGamePlayed( m_SteamID, &myGameInfo );
+		CSteamID lobbyID = SteamMatchmaking()->GetLobbyOwner( myGameInfo.m_steamIDLobby );
 
 		// are we the lobby leader?
 		if ( m_SteamID == lobbyID )
@@ -566,10 +566,10 @@ void C_CL4DGameStats::GetInitialSpawnData( void )
 
 
 	// Lets get the steam language
-	if ( engine && steamapicontext && steamapicontext->SteamApps() && steamapicontext->SteamUtils() )
+	if ( engine && SteamApps() && SteamUtils() )
 	{
 		// We want to track the country code to help with localization
-		const char * countryCode = steamapicontext->SteamUtils()->GetIPCountry();
+		const char * countryCode = SteamUtils()->GetIPCountry();
 		if ( countryCode != NULL )
 		{
 			V_strncpy( m_SessionStats.m_ConfigStats.m_CountryCode, countryCode, ARRAYSIZE( m_SessionStats.m_ConfigStats.m_CountryCode ) );
@@ -578,7 +578,7 @@ void C_CL4DGameStats::GetInitialSpawnData( void )
 		engine->GetUILanguage( m_SessionStats.m_ConfigStats.m_TextLanguage, sizeof( m_SessionStats.m_ConfigStats.m_TextLanguage ) );
 		
 		// Have steam tell us which audio language we are using
-		const char* audioLanguage = steamapicontext->SteamApps()->GetCurrentGameLanguage();
+		const char* audioLanguage = SteamApps()->GetCurrentGameLanguage();
 		if ( audioLanguage )
 		{
 			V_strncpy( m_SessionStats.m_ConfigStats.m_AudioLanguage, audioLanguage, ARRAYSIZE(m_SessionStats.m_ConfigStats.m_AudioLanguage) );
@@ -643,7 +643,7 @@ void C_CL4DGameStats::GetInitialSpawnData( void )
 	// Store off the local player's unique steam ID
 	if ( LoggedIntoSteam() )
 	{
-		m_SessionStats.m_SteamID = steamapicontext->SteamUser()->GetSteamID();
+		m_SessionStats.m_SteamID = SteamUser()->GetSteamID();
 
 		// If we have a valid steam ID, then lets determine if we are the lobby leader and how many friends we have in game
 		if ( m_SessionStats.m_SteamID.IsValid() )
@@ -883,7 +883,7 @@ void C_CL4DGameStats::Event_LevelShutdown( float flElapsed )
 	m_DeathDataForBugs.Clear();
 
 	// If we are connected to SteamBeta we always want our stats
-	if ( steamapicontext && steamapicontext->SteamUtils() && (steamapicontext->SteamUtils()->GetConnectedUniverse() == k_EUniverseBeta) )
+	if ( SteamUtils() && (SteamUtils()->GetConnectedUniverse() == k_EUniverseBeta) )
 	{
 		m_bValidData = true;
 	}

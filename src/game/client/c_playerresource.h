@@ -42,6 +42,7 @@ public : // IGameResources intreface
 
 	virtual const char *GetPlayerName( int index );
 	virtual int		GetPing( int index );
+	virtual int		GetKills( int index );
 //	virtual int		GetPacketloss( int index );
 	virtual int		GetPlayerScore( int index );
 	virtual int		GetTankTickets( int index );

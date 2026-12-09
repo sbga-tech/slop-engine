@@ -10,6 +10,8 @@
 #include <vgui_controls/cvartogglecheckbutton.h>
 #include "iclientmode.h"
 #include "matchmaking/left4dead/imatchext_l4d.h"
+#include "matchmaking/imatchframework.h"
+#include "matchmaking/mm_helpers.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -79,31 +81,31 @@ int IncrementSpawnPanelViewCount( IPlayerLocal *pPlayer, ZombieClassType zombieT
 		{
 		case ZOMBIE_NORMAL:
 			tdNew.iCountZombiePanelIntro = pTitleData->iCountZombiePanelIntro + 1;
-			pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelIntro, offsetof( TitleData2, iCountZombiePanelIntro ), sizeof( tdNew.iCountZombiePanelIntro ) );
+			pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_INTRO" ), &tdNew.iCountZombiePanelIntro, sizeof( tdNew.iCountZombiePanelIntro ) );
 			break;
 		case ZOMBIE_SMOKER:
 			tdNew.iCountZombiePanelSmoker = pTitleData->iCountZombiePanelSmoker + 1;
-			pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelSmoker, offsetof( TitleData2, iCountZombiePanelSmoker ), sizeof( tdNew.iCountZombiePanelSmoker ) );
+			pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_SMOKER" ), &tdNew.iCountZombiePanelSmoker, sizeof( tdNew.iCountZombiePanelSmoker ) );
 			break;
 		case ZOMBIE_BOOMER:
 			tdNew.iCountZombiePanelBoomer = pTitleData->iCountZombiePanelBoomer + 1;
-			pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelBoomer, offsetof( TitleData2, iCountZombiePanelBoomer ), sizeof( tdNew.iCountZombiePanelBoomer ) );
+			pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_BOOMER" ), &tdNew.iCountZombiePanelBoomer, sizeof( tdNew.iCountZombiePanelBoomer ) );
 			break;
 		case ZOMBIE_HUNTER:
 			tdNew.iCountZombiePanelHunter = pTitleData->iCountZombiePanelHunter + 1;
-			pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelHunter, offsetof( TitleData2, iCountZombiePanelHunter ), sizeof( tdNew.iCountZombiePanelHunter ) );
+			pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_HUNTER" ), &tdNew.iCountZombiePanelHunter, sizeof( tdNew.iCountZombiePanelHunter ) );
 			break;
 		case ZOMBIE_SPITTER:
 			tdNew.iCountZombiePanelSpitter = pTitleData->iCountZombiePanelSpitter + 1;
-			pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelSpitter, offsetof( TitleData2, iCountZombiePanelSpitter ), sizeof( tdNew.iCountZombiePanelSpitter ) );
+			pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_SPITTER" ), &tdNew.iCountZombiePanelSpitter, sizeof( tdNew.iCountZombiePanelSpitter ) );
 			break;
 		case ZOMBIE_JOCKEY:
 			tdNew.iCountZombiePanelJockey = pTitleData->iCountZombiePanelJockey + 1;
-			pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelJockey, offsetof( TitleData2, iCountZombiePanelJockey ), sizeof( tdNew.iCountZombiePanelJockey ) );
+			pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_JOCKEY" ), &tdNew.iCountZombiePanelJockey, sizeof( tdNew.iCountZombiePanelJockey ) );
 			break;
 		case ZOMBIE_CHARGER:
 			tdNew.iCountZombiePanelCharger = pTitleData->iCountZombiePanelCharger + 1;
-			pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelCharger, offsetof( TitleData2, iCountZombiePanelCharger ), sizeof( tdNew.iCountZombiePanelCharger ) );
+			pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_CHARGER" ), &tdNew.iCountZombiePanelCharger, sizeof( tdNew.iCountZombiePanelCharger ) );
 			break;
 		default:
 			break;
@@ -138,25 +140,25 @@ static void ResetSpawnMenuViewCounts()
 		TitleData2 tdNew;
 
 		tdNew.iCountZombiePanelIntro = 0;
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelIntro, offsetof( TitleData2, iCountZombiePanelIntro ), sizeof( tdNew.iCountZombiePanelIntro ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_INTRO" ), &tdNew.iCountZombiePanelIntro, sizeof( tdNew.iCountZombiePanelIntro ) );
 
 		tdNew.iCountZombiePanelSmoker = 0;
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelSmoker, offsetof( TitleData2, iCountZombiePanelSmoker ), sizeof( tdNew.iCountZombiePanelSmoker ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_SMOKER" ), &tdNew.iCountZombiePanelSmoker, sizeof( tdNew.iCountZombiePanelSmoker ) );
 
 		tdNew.iCountZombiePanelBoomer = 0;
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelBoomer, offsetof( TitleData2, iCountZombiePanelBoomer ), sizeof( tdNew.iCountZombiePanelBoomer ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_BOOMER" ), &tdNew.iCountZombiePanelBoomer, sizeof( tdNew.iCountZombiePanelBoomer ) );
 
 		tdNew.iCountZombiePanelHunter = 0;
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelHunter, offsetof( TitleData2, iCountZombiePanelHunter ), sizeof( tdNew.iCountZombiePanelHunter ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_HUNTER" ), &tdNew.iCountZombiePanelHunter, sizeof( tdNew.iCountZombiePanelHunter ) );
 
 		tdNew.iCountZombiePanelSpitter = 0;
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelSpitter, offsetof( TitleData2, iCountZombiePanelSpitter ), sizeof( tdNew.iCountZombiePanelSpitter ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_SPITTER" ), &tdNew.iCountZombiePanelSpitter, sizeof( tdNew.iCountZombiePanelSpitter ) );
 
 		tdNew.iCountZombiePanelJockey = 0;
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelJockey, offsetof( TitleData2, iCountZombiePanelJockey ), sizeof( tdNew.iCountZombiePanelJockey ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_JOCKEY" ), &tdNew.iCountZombiePanelJockey, sizeof( tdNew.iCountZombiePanelJockey ) );
 
 		tdNew.iCountZombiePanelCharger = 0;
-		pPlayer->UpdatePlayerTitleData( 1, &tdNew.iCountZombiePanelCharger, offsetof( TitleData2, iCountZombiePanelCharger ), sizeof( tdNew.iCountZombiePanelCharger ) );
+		pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.COUNT.ZOMBIE_PANEL_CHARGER" ), &tdNew.iCountZombiePanelCharger, sizeof( tdNew.iCountZombiePanelCharger ) );
 	}
 }
 

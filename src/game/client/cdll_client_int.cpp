@@ -197,9 +197,6 @@ IGameSystem *SoundEmitterSystem();
 IGameSystem *ToolFrameworkClientSystem();
 IViewRender *GetViewRenderInstance();
 
-static CSteamAPIContext g_SteamAPIContext;
-CSteamAPIContext *steamapicontext = &g_SteamAPIContext;
-
 CCallQueue g_ClientSimulationQueue;
 
 bool g_bEngineIsHLTV = false;
@@ -595,66 +592,6 @@ public:
 		return false;
 	}
 
-	bool GetPlayerCharacterIdByUserId( int userId, int& foundPlayerCharacterId )
-	{
-		for (int i = 1; i<=gpGlobals->maxClients; i++ )
-		{
-			C_TerrorPlayer *pTerrorPlayer = ToTerrorPlayer( UTIL_PlayerByIndex( i ) );
-
-			if ( !pTerrorPlayer )
-				continue;
-
-			if ( pTerrorPlayer->GetUserID() == userId && pTerrorPlayer->GetTeamNumber() == TEAM_SURVIVOR )
-			{
-				foundPlayerCharacterId = pTerrorPlayer->GetCharacter();
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	bool GetPlayerClassIdByUserId( int userId, int& foundPlayerClassId )
-	{
-		for (int i = 1; i<=gpGlobals->maxClients; i++ )
-		{
-			C_TerrorPlayer *pTerrorPlayer = ToTerrorPlayer( UTIL_PlayerByIndex( i ) );
-
-			if ( !pTerrorPlayer )
-				continue;
-
-			if ( pTerrorPlayer->GetUserID() == userId && pTerrorPlayer->GetTeamNumber() == TEAM_ZOMBIE )
-			{
-				foundPlayerClassId = pTerrorPlayer->GetClass();
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	bool IsChooseClassAllowed()
-	{
-		bool bResult = false;
-		C_TerrorPlayer *pPlayer = C_TerrorPlayer::GetLocalTerrorPlayer();
-		if ( pPlayer && pPlayer->CanShowClassMenu() )
-		{
-			if ( pPlayer->GetTeamNumber() == TEAM_SURVIVOR )
-			{
-				if ( pPlayer->IsInMissionStartArea() && pPlayer->IsAlive() )
-				{
-					bResult = true;
-				}
-			}
-		}
-		return bResult;
-	}
-
-	void PreloadMaterial( const char* materialName )
-	{
-		PrecacheMaterial( materialName );
-	}
-
 	bool IsPlayerKickableByLocalPlayer( int iTargetEntIndex )
 	{
 		C_BasePlayer *pLocalPlayer = CBasePlayer::GetLocalPlayer();
@@ -710,25 +647,6 @@ public:
 	}
 
 #endif
-
-	bool GetPlayerIsAliveUserId( int userId, bool& aliveState )
-	{
-		for (int i = 1; i<=gpGlobals->maxClients; i++ )
-		{
-			C_TerrorPlayer *pTerrorPlayer = ToTerrorPlayer( UTIL_PlayerByIndex( i ) );
-
-			if ( !pTerrorPlayer )
-				continue;
-
-			if ( pTerrorPlayer->GetUserID() == userId )
-			{
-				aliveState = pTerrorPlayer->IsAlive();
-				return true;
-			}
-		}
-
-		return false;
-	}
 
 	int GetNumPlayersAliveHumanPlayersOnTeam( int iTeam )
 	{
@@ -1014,7 +932,7 @@ public:
 
 	virtual void					FrameStageNotify( ClientFrameStage_t curStage );
 
-	virtual bool					DispatchUserMessage( int msg_type, bf_read &msg_data );
+	virtual bool					DispatchUserMessage( int msg_type, int32 nFlags, int size, const void *msg );
 
 	// Save/restore system hooks
 	virtual CSaveRestoreData  *SaveInit( int size );
@@ -1110,6 +1028,60 @@ public:
 
 	//  Called when we want to reload particles_manifest.tt
 	virtual void			ReloadClientParticleDefinitions( void );
+
+	// 2019 IBaseClientDLL slots L4D2 lacks. Bodies are 2019's ported onto the L4D2
+	// client, or the value 2019's body yields with its feature off (see the ledger).
+	virtual void			Disconnect();
+	virtual bool			HudShouldPaintThisFrame();
+	virtual bool			PlayerAudible( int iPlayerIndex );
+	virtual void			OnDemoPlaybackRestart();
+	virtual void			SetDemoPlaybackHighlightXuid( uint64 xuid, bool bLowlights );
+	virtual void			ShowHighlightSkippingMessage( bool bState, int nCurrentTick = 0, int nTickStart = 0, int nTickStop = 0 );
+	virtual bool			HandleGameUIEvent( const InputEvent_t &event );
+	virtual bool			GetSoundSpatialization( SpatializationInfo_t& info );
+	virtual void			Hud_SaveStarted();
+	virtual void			ShutdownMovies();
+	virtual void			GetStatus( char *buffer, int bufsize );
+	virtual bool			IsChatRaised( void );
+	virtual bool			IsRadioPanelRaised( void );
+	virtual bool			IsBindMenuRaised( void );
+	virtual bool			IsTeamMenuRaised( void );
+	virtual bool			IsLoadingScreenRaised( void );
+	virtual bool			IsBindWidgetCapturingInput( void );
+	virtual bool			HandleBindWidgetInputCapture( const InputEvent_t &inputEvent );
+	virtual bool			IsBuildWRThreaded( void );
+	virtual void			QueueBuildWorldListJob( CJob* pJob );
+	virtual void			CacheFrustumData( const Frustum_t& frustum, const CUtlVector< Frustum_t, CUtlMemoryAligned< Frustum_t,16 > >& aeraFrustums );
+	virtual const Frustum_t* GetBuildViewFrustum( void ) const;
+	virtual const CUtlVector< Frustum_t, CUtlMemoryAligned< Frustum_t,16 > >* GetBuildViewAeraFrustums( void ) const;
+	virtual bool			IsSubscribedMap( const char *pchMapName, bool bOnlyOnDisk );
+	virtual bool			IsFeaturedMap( const char *pchMapName, bool bOnlyOnDisk );
+	virtual void			DownloadCommunityMapFile( PublishedFileId_t id );
+	virtual float			GetUGCFileDownloadProgress( PublishedFileId_t id );
+	virtual void			RecordUIEvent( const char* szEvent );
+	virtual float			FindInventoryItemWithMaxAttributeValue( char const *szItemType, char const *szAttrClass );
+	virtual void			DetermineSubscriptionKvToAdvertise( KeyValues *pSettings, const char *szReason );
+	virtual bool			ValidateSignedEvidenceHeader( char const *szKey, void const *pvHeader, CDemoPlaybackParameters_t *pPlaybackParameters );
+	virtual void			PrepareSignedEvidenceData( void *pvData, int numBytes, CDemoPlaybackParameters_t const *pPlaybackParameters );
+	virtual bool			ShouldSkipEvidencePlayback( CDemoPlaybackParameters_t const *pPlaybackParameters );
+	virtual bool			IsConnectedUserInfoChangeAllowed( IConVar *pCvar );
+	virtual char const *	GetRichPresenceStatusString();
+	virtual bool			CanStopRecordDemo( char *errorMsg, int length ) const;
+	virtual void			OnHltvReplay( const CSVCMsg_HltvReplay &msg );
+	virtual void			OnHltvReplayTick();
+	virtual int				GetHltvReplayDelay();
+	virtual void			OnDemoPlaybackTimeJump();
+	virtual void			OnCommandDuringPlayback( char const *cmd );
+	virtual void			RetireAllPlayerDecals( bool bRenderContextValid );
+	virtual void			EngineGotvSyncPacket( const CEngineGotvSyncPacket *pPkt );
+	virtual int				GetInEyeEntity() const;
+	virtual void			OnTickPre( int tickcount );
+	virtual void			OnHltvFixupOperatorStatus( const CSVCMsg_HltvFixupOperatorStatus &msg );
+	virtual const char *	AllocateCensoredString( char const *msg );
+	virtual IAvatarImageMgr *GetAvatarImageMgr();
+	virtual void			IN_PreKeyEvent( int eventcode, ButtonCode_t keynum, const char *pszCurrentBinding );
+	virtual bool			PlayerDeathInfo( IClientEntity *e, float *timeSinceDeath );
+	virtual bool			PlayerOnSameTeamAsLocalPlayer( IClientEntity *e );
 
 public:
 	void PrecacheMaterial( const char *pMaterialName );
@@ -1430,7 +1402,6 @@ int CHLClient::Connect( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGl
 #ifndef _X360
 	SteamAPI_InitSafe();
 	SteamAPI_SetTryCatchCallbacks( false ); // We don't use exceptions, so tell steam not to use try/catch in callback handlers
-	g_SteamAPIContext.Init();
 #endif
 
 	// Initialize the console variables.
@@ -1735,7 +1706,6 @@ void CHLClient::Shutdown( void )
 	ClearKeyValuesCache();
 
 #ifndef NO_STEAM
-	g_SteamAPIContext.Clear();
 	// SteamAPI_Shutdown(); << Steam shutdown is controlled by engine
 #endif
 	
@@ -2722,8 +2692,10 @@ void CHLClient::UncacheAllMaterials( )
 //			*pbuf - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CHLClient::DispatchUserMessage( int msg_type, bf_read &msg_data )
+bool CHLClient::DispatchUserMessage( int msg_type, int32 nFlags, int size, const void *msg )
 {
+	// 2019 hands over the payload as whole bytes; L4D2's dispatcher reads a bf_read.
+	bf_read msg_data( msg, size );
 	return usermessages->DispatchUserMessage( msg_type, msg_data );
 }
 
@@ -3844,6 +3816,296 @@ void CHLClient::ReloadClientParticleDefinitions( )
 	ReloadParticleEffects( true );
 }
 
+//-----------------------------------------------------------------------------
+// 2019 IBaseClientDLL slots L4D2 lacks
+//-----------------------------------------------------------------------------
+void CHLClient::Disconnect()
+{
+	ConVar_Unregister();
+
+	STEAMWORKS_UNREGISTERTHREAD();
+	STEAMWORKS_TERMCEGLIBRARY();
+}
+
+bool CHLClient::HudShouldPaintThisFrame()
+{
+	// 2019 returns true whenever hud_altticks is off, which is the only mode the
+	// L4D2 hud has: every frame paints.
+	return true;
+}
+
+bool CHLClient::PlayerAudible( int iPlayerIndex )
+{
+	return GetClientVoiceMgr()->IsPlayerAudible( iPlayerIndex );
+}
+
+void CHLClient::OnDemoPlaybackRestart()
+{
+}
+
+void CHLClient::SetDemoPlaybackHighlightXuid( uint64 xuid, bool bLowlights )
+{
+}
+
+void CHLClient::ShowHighlightSkippingMessage( bool bState, int nCurrentTick, int nTickStart, int nTickStop )
+{
+}
+
+bool CHLClient::HandleGameUIEvent( const InputEvent_t &event )
+{
+	// 2019's body only forwards to its embedded UI system, which this client does not build.
+	return false;
+}
+
+bool CHLClient::GetSoundSpatialization( SpatializationInfo_t& info )
+{
+	// 2019's body only rewrites sound positions with PORTAL2; elsewhere it returns true.
+	return true;
+}
+
+void CHLClient::Hud_SaveStarted()
+{
+	// 2019's body feeds CHudSaveStatus, which is not part of the L4D2 client project.
+}
+
+void CHLClient::ShutdownMovies()
+{
+}
+
+void CHLClient::GetStatus( char *buffer, int bufsize )
+{
+	if ( !buffer || !bufsize )
+		return;
+
+	// 2019's status text is CS:GO's player list, so its body leaves the buffer empty.
+	buffer[0] = 0;
+}
+
+bool CHLClient::IsChatRaised( void )
+{
+	return false;
+}
+
+bool CHLClient::IsRadioPanelRaised( void )
+{
+	return false;
+}
+
+bool CHLClient::IsBindMenuRaised( void )
+{
+	return false;
+}
+
+bool CHLClient::IsTeamMenuRaised( void )
+{
+	return false;
+}
+
+bool CHLClient::IsLoadingScreenRaised( void )
+{
+	return false;
+}
+
+bool CHLClient::IsBindWidgetCapturingInput( void )
+{
+	return false;
+}
+
+bool CHLClient::HandleBindWidgetInputCapture( const InputEvent_t &inputEvent )
+{
+	return false;
+}
+
+bool CHLClient::IsBuildWRThreaded( void )
+{
+	// The 2019 view builder is not threaded in this client, so the engine keeps using
+	// the synchronous world list path and none of the calls below are made.
+	return false;
+}
+
+void CHLClient::QueueBuildWorldListJob( CJob* pJob )
+{
+}
+
+void CHLClient::CacheFrustumData( const Frustum_t& frustum, const CUtlVector< Frustum_t, CUtlMemoryAligned< Frustum_t,16 > >& aeraFrustums )
+{
+}
+
+const Frustum_t* CHLClient::GetBuildViewFrustum( void ) const
+{
+	return NULL;
+}
+
+const CUtlVector< Frustum_t, CUtlMemoryAligned< Frustum_t,16 > >* CHLClient::GetBuildViewAeraFrustums( void ) const
+{
+	return NULL;
+}
+
+bool CHLClient::IsSubscribedMap( const char *pchMapName, bool bOnlyOnDisk )
+{
+	// 2019 answers through its CS:GO workshop manager; without it the answer is false.
+	return false;
+}
+
+bool CHLClient::IsFeaturedMap( const char *pchMapName, bool bOnlyOnDisk )
+{
+	return false;
+}
+
+void CHLClient::DownloadCommunityMapFile( PublishedFileId_t id )
+{
+}
+
+float CHLClient::GetUGCFileDownloadProgress( PublishedFileId_t id )
+{
+	// 2019's body has no return with its workshop manager compiled out; -1 is its
+	// documented "not downloading" value.
+	return -1.0f;
+}
+
+void CHLClient::RecordUIEvent( const char* szEvent )
+{
+}
+
+float CHLClient::FindInventoryItemWithMaxAttributeValue( char const *szItemType, char const *szAttrClass )
+{
+	// No CS:GO inventory; 2019 returns -1 when it has no local inventory.
+	return -1.0f;
+}
+
+void CHLClient::DetermineSubscriptionKvToAdvertise( KeyValues *pSettings, const char *szReason )
+{
+}
+
+bool CHLClient::ValidateSignedEvidenceHeader( char const *szKey, void const *pvHeader, CDemoPlaybackParameters_t *pPlaybackParameters )
+{
+	return true;
+}
+
+void CHLClient::PrepareSignedEvidenceData( void *pvData, int numBytes, CDemoPlaybackParameters_t const *pPlaybackParameters )
+{
+}
+
+bool CHLClient::ShouldSkipEvidencePlayback( CDemoPlaybackParameters_t const *pPlaybackParameters )
+{
+	return true;
+}
+
+bool CHLClient::IsConnectedUserInfoChangeAllowed( IConVar *pCvar )
+{
+	// 2019 only denies this through CS:GO game rules; there is no such rule here.
+	return true;
+}
+
+char const *CHLClient::GetRichPresenceStatusString()
+{
+	// 2019 builds a CS:GO map-name status string; L4D2 has none.
+	return "";
+}
+
+bool CHLClient::CanStopRecordDemo( char *errorMsg, int length ) const
+{
+	return true;
+}
+
+void CHLClient::OnHltvReplay( const CSVCMsg_HltvReplay &msg )
+{
+}
+
+void CHLClient::OnHltvReplayTick()
+{
+}
+
+int CHLClient::GetHltvReplayDelay()
+{
+	return 0;
+}
+
+void CHLClient::OnDemoPlaybackTimeJump()
+{
+}
+
+void CHLClient::OnCommandDuringPlayback( char const *cmd )
+{
+}
+
+void CHLClient::RetireAllPlayerDecals( bool bRenderContextValid )
+{
+	// 2019 retires CS:GO's per-player decals, which L4D2 does not have.
+}
+
+void CHLClient::EngineGotvSyncPacket( const CEngineGotvSyncPacket *pPkt )
+{
+}
+
+int CHLClient::GetInEyeEntity() const
+{
+	// 2019's GetLocalOrInEyeCSPlayer: the local player, or the player being spectated
+	// in eye. Sound spatialization asks for this to place in-eye sounds.
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+	if ( !pPlayer )
+		return -1;
+
+	if ( pPlayer->GetObserverMode() == OBS_MODE_IN_EYE )
+	{
+		CBaseEntity *pTarget = pPlayer->GetObserverTarget();
+		if ( pTarget && pTarget->IsPlayer() )
+			return pTarget->entindex();
+	}
+
+	return pPlayer->entindex();
+}
+
+void CHLClient::OnTickPre( int tickcount )
+{
+}
+
+void CHLClient::OnHltvFixupOperatorStatus( const CSVCMsg_HltvFixupOperatorStatus &msg )
+{
+}
+
+const char *CHLClient::AllocateCensoredString( char const *msg )
+{
+	// 2019 only censors through CS:GO's banned-words manager, which is not initialized here.
+	return msg;
+}
+
+IAvatarImageMgr *CHLClient::GetAvatarImageMgr()
+{
+	return NULL;
+}
+
+void CHLClient::IN_PreKeyEvent( int eventcode, ButtonCode_t keynum, const char *pszCurrentBinding )
+{
+}
+
+bool CHLClient::PlayerDeathInfo( IClientEntity *e, float *timeSinceDeath )
+{
+	C_BasePlayer *pPlayer = dynamic_cast< C_BasePlayer * >( e );
+	if ( !pPlayer || !pPlayer->IsPlayerDead() )
+		return false;
+
+	if ( timeSinceDeath )
+	{
+		*timeSinceDeath = gpGlobals->curtime - pPlayer->GetDeathTime();
+	}
+
+	return true;
+}
+
+bool CHLClient::PlayerOnSameTeamAsLocalPlayer( IClientEntity *e )
+{
+	C_BasePlayer *pPlayer = dynamic_cast< C_BasePlayer * >( e );
+	if ( !pPlayer )
+		return false;
+
+	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
+	if ( !pLocalPlayer )
+		return false;
+
+	return pLocalPlayer->GetTeamNumber() == pPlayer->GetTeamNumber();
+}
+
 extern IViewRender *view;
 
 //-----------------------------------------------------------------------------
@@ -3859,7 +4121,28 @@ class CClientMaterialSystem : public IClientMaterialSystem
 		if ( !clienttools->IsInRecordingMode() )
 			return HTOOLHANDLE_INVALID;
 
-		C_BaseEntity *pEnt = view->GetCurrentlyDrawingEntity();
+		const C_BaseEntity *pEnt = NULL;
+		if ( m_pProxyData ) //dynamic_cast not possible with void *. Just going to have to search to verify that it actually is an entity
+		{
+			CClientEntityList &entList = ClientEntityList();
+			C_BaseEntity *pIter = entList.FirstBaseEntity();
+			while ( pIter )
+			{
+				if ( ( pIter == m_pProxyData ) || ( pIter->GetClientRenderable() == m_pProxyData ) )
+				{
+					pEnt = pIter;
+					break;
+				}
+
+				pIter = entList.NextBaseEntity( pIter );
+			}
+		}
+
+		if ( !pEnt && ( materials->GetThreadMode() == MATERIAL_SINGLE_THREADED ) )
+		{
+			pEnt = view->GetCurrentlyDrawingEntity();
+		}
+
 		if ( !pEnt || !pEnt->IsToolRecording() )
 			return HTOOLHANDLE_INVALID;
 
@@ -3869,6 +4152,12 @@ class CClientMaterialSystem : public IClientMaterialSystem
 	{
 		ToolFramework_PostToolMessage( hEntity, pMsg );
 	}
+	virtual void SetMaterialProxyData( void *pProxyData )
+	{
+		m_pProxyData = pProxyData;
+	}
+
+	void *m_pProxyData;
 };
 
 //-----------------------------------------------------------------------------

@@ -194,6 +194,12 @@ int C_PlayerResource::GetFrags(int index )
 	return 666;
 }
 
+int C_PlayerResource::GetKills( int iIndex )
+{
+	// L4D2 tracks score, not kill counts.
+	return 0;
+}
+
 bool C_PlayerResource::IsLocalPlayer(int index)
 {
 	C_BasePlayer *pPlayer =	C_BasePlayer::GetLocalPlayer();

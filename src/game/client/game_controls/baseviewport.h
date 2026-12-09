@@ -45,6 +45,7 @@ public:
 	virtual bool AddNewPanel( IViewPortPanel* pPanel, char const *pchDebugName );
 	virtual void CreateDefaultPanels( void );
 	virtual void UpdateAllPanels( void );
+	virtual void LevelInit( void );
 	virtual void PostMessageToPanel( const char *pName, KeyValues *pKeyValues );
 
 	virtual void Start( IGameUIFuncs *pGameUIFuncs, IGameEventManager2 *pGameEventManager );

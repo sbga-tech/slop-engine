@@ -225,6 +225,18 @@ void CBaseViewport::CreateDefaultPanels( void )
 	// AddNewPanel( CreatePanelByName( PANEL_BUY ), "PANEL_BUY" );
 }
 
+void CBaseViewport::LevelInit( void )
+{
+	for ( int i = 0; i < m_UnorderedPanels.Count(); ++i )
+	{
+		IViewPortPanel *p = m_UnorderedPanels[i];
+		if ( p )
+		{
+			p->LevelInit();
+		}
+	}
+}
+
 void CBaseViewport::UpdateAllPanels( void )
 {
 	int nSlot = vgui::ipanel()->GetMessageContextId( GetVPanel() );
