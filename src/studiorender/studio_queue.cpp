@@ -308,8 +308,7 @@ public:
 	{
 		auto *pCommand = new ( m_pStorage ) CStudioFunctor<T>( *m_pSlab, data );
 		m_pSlab = nullptr; // The queue retains the slab pin until replay or discard.
-		queue.QueueFunctor( pCommand );
-		pCommand->Release();
+		queue.QueueFunctor( pCommand ); // The queue owns the reference; replay or discard releases it.
 	}
 
 	template <typename T>
