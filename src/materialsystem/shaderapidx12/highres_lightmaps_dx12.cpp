@@ -1572,8 +1572,8 @@ struct CHighresLightmapsDX12::Impl
 			const auto &placement = atlas->placements[f];
 			const auto &face = domain->faces[f];
 			const uint32 width = face.extents[0] + 1, height = face.extents[1] + 1;
-			const uint32 paddedWidth = width + 2, paddedHeight = height + 2;
-			const uint32 pitch = ( paddedWidth * 16 + 255 ) & ~255u;
+			// The engine packs planes edge to edge without a border; the shader samples only this face's texel centres.
+			const uint32 pitch = ( width * 16 + 255 ) & ~255u;
 			// The capture can execute only the base plane even on a bumped allocation.
 			// Uncaptured tail planes have never been written and stay zero.
 			const size_t samples = size_t( width ) * height * 3;
@@ -1581,19 +1581,18 @@ struct CHighresLightmapsDX12::Impl
 			for ( uint32 plane = 0; plane < std::min( placement.planeCount, capturedPlanes ); ++plane )
 			{
 				const float *rgb = dynamic.rgb.data() + size_t( plane ) * samples;
-				for ( uint32 row = 0; row < paddedHeight; row += 128 )
+				for ( uint32 row = 0; row < height; row += 128 )
 				{
-					const uint32 rows = std::min( 128u, paddedHeight - row );
+					const uint32 rows = std::min( 128u, height - row );
 					const size_t bytes = ( size_t( pitch ) * rows + 511 ) & ~size_t( 511 );
 					if ( bytes > scratch.size() )
 						return false;
 					memset( scratch.data(), 0, bytes );
 					for ( uint32 y = 0; y < rows; ++y )
-						for ( uint32 x = 0; x < paddedWidth; ++x )
+						for ( uint32 x = 0; x < width; ++x )
 						{
-							const uint32 sx = std::min( width - 1, x ? x - 1 : 0 ), sy = std::min( height - 1, row + y ? row + y - 1 : 0 );
 							float *dst = reinterpret_cast<float *>( scratch.data() + size_t( y ) * pitch + x * 16 );
-							memcpy( dst, rgb + ( size_t( sy ) * width + sx ) * 3, 12 );
+							memcpy( dst, rgb + ( size_t( row + y ) * width + x ) * 3, 12 );
 						}
 					ID3D12Resource *upload = nullptr;
 					uint64 offset = 0;
@@ -1606,10 +1605,10 @@ struct CHighresLightmapsDX12::Impl
 					src.pResource = upload;
 					src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
 					src.PlacedFootprint.Offset = offset;
-					src.PlacedFootprint.Footprint = { DXGI_FORMAT_R32G32B32A32_FLOAT, paddedWidth, rows, 1, pitch };
+					src.PlacedFootprint.Footprint = { DXGI_FORMAT_R32G32B32A32_FLOAT, width, rows, 1, pitch };
 					dst.pResource = page.dynamic.resource.Get();
 					dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-					device->CommandList()->CopyTextureRegion( &dst, placement.origin[0] - 1 + plane * paddedWidth, placement.origin[1] - 1 + row, 0, &src, nullptr );
+					device->CommandList()->CopyTextureRegion( &dst, placement.origin[0] + plane * width, placement.origin[1] + row, 0, &src, nullptr );
 				}
 			}
 			page.dirtyHead = dynamic.nextDirty;
@@ -2181,8 +2180,7 @@ void CHighresLightmapsDX12::OnNativeAtlas( std::shared_ptr<const HlightNativeAtl
 				continue;
 			}
 			const bool baked = ( face.flags & hlight::kFaceHasLighting ) != 0;
-			if ( uint32( place.page ) >= s.pages.size() || ( place.planeCount != 1 && place.planeCount != 4 ) ||
-			    !place.origin[0] || !place.origin[1] )
+			if ( uint32( place.page ) >= s.pages.size() || ( place.planeCount != 1 && place.planeCount != 4 ) )
 			{
 				s.Fail( "Highres lightmaps: invalid native face placement" );
 				return;
@@ -2202,10 +2200,11 @@ void CHighresLightmapsDX12::OnNativeAtlas( std::shared_ptr<const HlightNativeAtl
 						gpu.tiles[style * hlight::kPlaneSlots + plane] = gpu.tiles[style * hlight::kPlaneSlots];
 			}
 			auto &page = s.pages[place.page];
-			const uint32 w = native.extents[0] + 3, h = native.extents[1] + 3, x = place.origin[0] - 1, y = place.origin[1] - 1;
+			// The engine packs the planes edge to edge with no border: the base plane is the face's owner.
+			const uint32 w = native.extents[0] + 1, h = native.extents[1] + 1, x = place.origin[0], y = place.origin[1];
 			if ( uint64( x ) + uint64( w ) * place.planeCount > page.ids.width || uint64( y ) + h > page.ids.height )
 			{
-				s.Fail( "Highres lightmaps: padded native allocation out of bounds" );
+				s.Fail( "Highres lightmaps: native allocation out of bounds" );
 				return;
 			}
 			for ( uint32 row = y; row < y + h; ++row )

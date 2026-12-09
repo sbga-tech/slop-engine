@@ -26,11 +26,10 @@ struct HlightNativeLumpIdentity
 	uint32 crc32;
 };
 
-// Face selection flags. The values are the renderer's own hlight::kFace* bits, restated so the engine does not
-// include the sidecar format header.
+// Face selection flag: the renderer's own hlight::kFaceDisplacement bit, restated so the engine does not include the
+// sidecar format header. Bumped allocations are reported per placement, once R_LevelInit registered the lightmaps.
 enum HlightNativeFaceFlags
 {
-	HLIGHT_FACE_BUMPED = 1,       // SURFDRAW_BUMPLIGHT: four native lightmap planes
 	HLIGHT_FACE_DISPLACEMENT = 2, // SURFDRAW_HAS_DISP: interpolated lightmap UVs
 };
 
@@ -54,8 +53,8 @@ struct HlightNativeDomainView
 };
 
 // Where the engine placed a face's lightmap rectangle. page is the material-system lightmap page ID; native special
-// pages are negative (MATERIAL_SYSTEM_LIGHTMAP_PAGE_WHITE and friends). origin is the interior rectangle inside the
-// page, excluding the one-texel border, and planeCount is 1 or 4.
+// pages are negative (MATERIAL_SYSTEM_LIGHTMAP_PAGE_WHITE and friends). origin is MSurf_OffsetIntoLightmapPage, the
+// first luxel of the base plane; planeCount is 1 or 4, and the planes lie edge to edge, extents[0] + 1 luxels apart.
 struct HlightNativePlacement
 {
 	int32 page;

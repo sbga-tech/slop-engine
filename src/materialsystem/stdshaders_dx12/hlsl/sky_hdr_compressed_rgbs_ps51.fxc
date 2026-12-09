@@ -19,7 +19,11 @@ cbuffer sky_hdr_compressed_rgbs_ps2x : register( b1, space1 )
 	HALF4 InputScale; // @legacy ps:c0
 	float2 texWidthHeight; // @legacy ps:c1
 	float4 texOffsets; // @legacy ps:c2
+	float g_flFogFactor; // @legacy ps:c3
 };
+
+
+// Left 4 Dead 2 lerps the sky toward the fog colour by FLOAT_RENDERPARM_L4D2_2D_SKYBOX_FOG_FACTOR (weather, fog volumes).
 
 
 struct PS_INPUT
@@ -106,6 +110,8 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	result = lerp(s00, s01, fracCoord.y); 
 //#endif
  
-	// This is never fogged.
-	return DX12FinishPixel( FinalOutput( float4( InputScale*result, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_LINEAR, WRITE_DEPTH_TO_DESTALPHA, 1e20 ), 0.0f ); //when writing depth to dest alpha, write a value guaranteed to saturate
+	// The only fogging done here is that lerp; FinalOutput itself never fogs the sky.
+	float4 o = FinalOutput( float4( InputScale*result, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_LINEAR, WRITE_DEPTH_TO_DESTALPHA, 1e20 ); //when writing depth to dest alpha, write a value guaranteed to saturate
+	o.rgb = lerp( o.rgb, g_LinearFogColor.rgb, g_flFogFactor );
+	return DX12FinishPixel( o, 0.0f );
 }

@@ -240,11 +240,13 @@ inline bool ShadowMap_ReadBspDirectory( ShadowMapBspReadFn read, void *context, 
 		return false;
 	for ( int i = 0; i < HEADER_LUMPS; ++i )
 	{
-		// Version 21 (Left 4 Dead 2) stores each lump header as version, fileofs, filelen.
+		// 2019's lump_t is version 21's order (version, fileofs, filelen); versions 19 and 20 (a baked .light) store
+		// fileofs, filelen, version in the same three words.
 		const lump_t &lump = h->lumps[i];
-		const int fileofs = h->m_nVersion == 21 ? lump.filelen : lump.fileofs;
-		const int filelen = h->m_nVersion == 21 ? lump.version : lump.filelen;
-		const int version = h->m_nVersion == 21 ? lump.fileofs : lump.version;
+		const bool v21 = h->m_nVersion == 21;
+		const int fileofs = v21 ? lump.fileofs : lump.version;
+		const int filelen = v21 ? lump.filelen : lump.fileofs;
+		const int version = v21 ? lump.version : lump.filelen;
 		// 2019 keeps the fourth word as fourCC (engine/modelloader.cpp reads it the same way: the uncompressed size
 		// of a compressed lump). Version 21 stores the uncompressed length there.
 		uint32 uncompressedSize;

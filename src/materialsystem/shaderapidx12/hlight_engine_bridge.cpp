@@ -24,8 +24,7 @@ namespace shaderapidx12
 namespace
 {
 static_assert( HEADER_LUMPS == HLIGHT_NATIVE_LUMPS, "The engine interface reports one identity per native BSP lump" );
-static_assert( HLIGHT_FACE_BUMPED == hlight::kFaceBumped && HLIGHT_FACE_DISPLACEMENT == hlight::kFaceDisplacement,
-    "Face selection flags are the renderer's own bits" );
+static_assert( HLIGHT_FACE_DISPLACEMENT == hlight::kFaceDisplacement, "Face selection flags are the renderer's own bits" );
 
 constexpr uint32 kMaxLuxels = 16384; // One native blocklights plane
 constexpr size_t kPackedStride = 3;
@@ -237,18 +236,19 @@ bool SnapshotAtlas( const HlightNativeAtlasView &view, std::shared_ptr<HlightNat
 				return false;
 			continue;
 		}
-		if ( in.page >= count || !in.origin[0] || !in.origin[1] )
+		if ( in.page >= count )
 			return false;
 		placement.origin[0] = in.origin[0];
 		placement.origin[1] = in.origin[1];
-		placement.planeCount = ( face.flags & hlight::kFaceBumped ) ? 4 : 1;
-		if ( in.planeCount != placement.planeCount )
+		// The engine decides bumped allocations when it registers the lightmaps, after the face domain was captured.
+		if ( in.planeCount != 1 && in.planeCount != 4 )
 			return false;
+		placement.planeCount = in.planeCount;
+		// The engine packs a face's planes edge to edge, extents + 1 luxels apart, with no border.
 		const auto &page = atlas->pages[placement.page];
-		const uint64 width = ( uint64( face.extents[0] ) + 3 ) * placement.planeCount;
-		const uint64 height = uint64( face.extents[1] ) + 3;
-		if ( uint64( placement.origin[0] ) - 1 + width > page.width ||
-		    uint64( placement.origin[1] ) - 1 + height > page.height )
+		const uint64 width = ( uint64( face.extents[0] ) + 1 ) * placement.planeCount;
+		const uint64 height = uint64( face.extents[1] ) + 1;
+		if ( placement.origin[0] + width > page.width || placement.origin[1] + height > page.height )
 			return false;
 	}
 	atlas->models.resize( view.modelCount );
@@ -362,8 +362,8 @@ bool WriteLocal( const HlightNativeAtlas &atlas, const HlightOverlayFragment &fr
 			if ( !ShadowMap_IsFiniteFloat( uv ) )
 				return false;
 			pixel[a] = page ? double( uv ) * ( a ? page->height : page->width ) : 0;
-			outside[a] = page && ( pixel[a] < double( place.origin[a] ) - 1.0 ||
-			                       pixel[a] >= double( place.origin[a] ) + face.extents[a] + 2.0 );
+			outside[a] = page && ( pixel[a] < double( place.origin[a] ) ||
+			                       pixel[a] >= double( place.origin[a] ) + face.extents[a] + 1.0 );
 		}
 		if ( outside[0] || outside[1] )
 		{
@@ -740,8 +740,6 @@ public:
 			    V_strncpy( domain->mapName, view.mapName, sizeof( domain->mapName ) );
 			    domain->faceLump = view.faceLump;
 			    domain->lightingLump = view.lightingLump;
-			    domain->identities = g.identities;
-			    domain->identityPresent = g.identityPresent;
 			    domain->faces.assign( view.faces, view.faces + view.faceCount );
 			    g.pendingDomain = std::move( domain );
 			    return true;
@@ -768,6 +766,10 @@ public:
 			else
 			{
 				domain->mapGeneration = g.nextMapGeneration++;
+				// Mod_LoadFaces runs before the engine loads the worldlights and the rest of the map, so the lump
+				// identities the sidecar is checked against are taken once the whole map is in.
+				domain->identities = g.identities;
+				domain->identityPresent = g.identityPresent;
 				g.domain = domain;
 				g.compatibility[0] = 0;
 				// The sink admits the domain; a false answer keeps the map on its own lighting.

@@ -3119,60 +3119,69 @@ void COverlayMgr::CollectLightmapFragments( CUtlVector<HlightOverlayFragment> &f
 {
 	fragments.RemoveAll();
 	vertices.RemoveAll();
-	int total = 0;
-	for ( OverlayFragmentHandle_t h = m_aFragments.Head(); h != m_aFragments.InvalidIndex(); h = m_aFragments.Next( h ) )
-		total += m_aFragments[h].m_aPrimVerts.Count();
-	vertices.SetCount( total );
-	fragments.EnsureCapacity( m_aFragments.Count() );
-	int first = 0;
-	for ( OverlayFragmentHandle_t h = m_aFragments.Head(); h != m_aFragments.InvalidIndex(); h = m_aFragments.Next( h ) )
+	// m_aFragments is a multilist whose links chain one surface's fragments, so its Head() names no complete list.
+	// Every fragment the engine renders hangs off exactly one overlay.
+	int total = 0, fragmentCount = 0;
+	for ( int i = 0; i < m_aOverlays.Count(); ++i )
 	{
-		const moverlayfragment_t &fragment = m_aFragments[h];
-		const int count = fragment.m_aPrimVerts.Count();
-		if ( !count || !IS_SURF_VALID( fragment.m_SurfId ) )
-			continue;
-		HlightOverlayFragment out = {};
-		out.overlay = uint32( fragment.m_iOverlay );
-		out.fragment = uint32( h );
-		out.face = uint32( MSurf_Index( fragment.m_SurfId ) );
-		out.vertices = &vertices[first];
-		out.vertexCount = uint32( count );
-		const mtexinfo_t *pTexInfo = MSurf_TexInfo( fragment.m_SurfId );
-		out.projectable = !SurfaceHasDispInfo( fragment.m_SurfId ) && pTexInfo;
-		if ( out.projectable )
+		for ( int hFrag = m_aOverlays[i].m_hFirstFragment; hFrag != OVERLAY_FRAGMENT_LIST_INVALID; hFrag = m_OverlayFragments.Next( hFrag ) )
 		{
-			for ( int a = 0; a != 2; ++a )
-			{
-				const Vector4D &vec = pTexInfo->lightmapVecsLuxelsPerWorldUnits[a];
-				out.luxelsPerWorldUnits[a][0] = vec.x;
-				out.luxelsPerWorldUnits[a][1] = vec.y;
-				out.luxelsPerWorldUnits[a][2] = vec.z;
-				out.luxelsPerWorldUnits[a][3] = vec.w;
-			}
+			total += m_aFragments[m_OverlayFragments[hFrag]].m_aPrimVerts.Count();
+			++fragmentCount;
 		}
-		for ( int v = 0; v < count; ++v, ++first )
-		{
-			const overlayvert_t &native = fragment.m_aPrimVerts[v];
-			HlightOverlayVertex &vertex = vertices[first];
-			for ( int a = 0; a != 3; ++a )
-			{
-				vertex.position[a] = native.pos[a];
-				vertex.normal[a] = native.normal[a];
-			}
-			for ( int a = 0; a != 2; ++a )
-			{
-				vertex.texCoord[a][0] = native.texCoord[a].x;
-				vertex.texCoord[a][1] = native.texCoord[a].y;
-			}
-			vertex.dispUV[0] = native.tmpDispUV.x;
-			vertex.dispUV[1] = native.tmpDispUV.y;
-			vertex.lightCoord[0] = native.lightCoord[0];
-			vertex.lightCoord[1] = native.lightCoord[1];
-			vertex.packedColor = uint32( native.packedColor );
-		}
-		fragments.AddToTail( out );
 	}
-	vertices.SetCount( first );
+	vertices.SetCount( total );
+	fragments.EnsureCapacity( fragmentCount );
+	int first = 0;
+	for ( int i = 0; i < m_aOverlays.Count(); ++i )
+	{
+		for ( int hFrag = m_aOverlays[i].m_hFirstFragment; hFrag != OVERLAY_FRAGMENT_LIST_INVALID; hFrag = m_OverlayFragments.Next( hFrag ) )
+		{
+			const OverlayFragmentHandle_t h = m_OverlayFragments[hFrag];
+			const moverlayfragment_t &fragment = m_aFragments[h];
+			const int count = fragment.m_aPrimVerts.Count();
+			HlightOverlayFragment out = {};
+			out.overlay = uint32( fragment.m_iOverlay );
+			out.fragment = uint32( h );
+			out.face = uint32( MSurf_Index( fragment.m_SurfId ) );
+			out.vertices = &vertices[first];
+			out.vertexCount = uint32( count );
+			const mtexinfo_t *pTexInfo = MSurf_TexInfo( fragment.m_SurfId );
+			out.projectable = !SurfaceHasDispInfo( fragment.m_SurfId );
+			if ( out.projectable )
+			{
+				for ( int a = 0; a != 2; ++a )
+				{
+					const Vector4D &vec = pTexInfo->lightmapVecsLuxelsPerWorldUnits[a];
+					out.luxelsPerWorldUnits[a][0] = vec.x;
+					out.luxelsPerWorldUnits[a][1] = vec.y;
+					out.luxelsPerWorldUnits[a][2] = vec.z;
+					out.luxelsPerWorldUnits[a][3] = vec.w;
+				}
+			}
+			for ( int v = 0; v < count; ++v, ++first )
+			{
+				const overlayvert_t &native = fragment.m_aPrimVerts[v];
+				HlightOverlayVertex &vertex = vertices[first];
+				for ( int a = 0; a != 3; ++a )
+				{
+					vertex.position[a] = native.pos[a];
+					vertex.normal[a] = native.normal[a];
+				}
+				for ( int a = 0; a != 2; ++a )
+				{
+					vertex.texCoord[a][0] = native.texCoord[a].x;
+					vertex.texCoord[a][1] = native.texCoord[a].y;
+				}
+				vertex.dispUV[0] = native.tmpDispUV.x;
+				vertex.dispUV[1] = native.tmpDispUV.y;
+				vertex.lightCoord[0] = native.lightCoord[0];
+				vertex.lightCoord[1] = native.lightCoord[1];
+				vertex.packedColor = uint32( native.packedColor );
+			}
+			fragments.AddToTail( out );
+		}
+	}
 }
 
 void COverlayMgr::ApplyLightmapFragments( const CUtlVector<HlightOverlayFragment> &fragments )
@@ -3180,12 +3189,7 @@ void COverlayMgr::ApplyLightmapFragments( const CUtlVector<HlightOverlayFragment
 	for ( int i = 0; i < fragments.Count(); ++i )
 	{
 		const HlightOverlayFragment &in = fragments[i];
-		const OverlayFragmentHandle_t h = OverlayFragmentHandle_t( in.fragment );
-		if ( !m_aFragments.IsValidIndex( h ) || !in.vertices )
-			continue;
-		moverlayfragment_t &fragment = m_aFragments[h];
-		if ( uint32( fragment.m_aPrimVerts.Count() ) != in.vertexCount )
-			continue;
+		moverlayfragment_t &fragment = m_aFragments[OverlayFragmentHandle_t( in.fragment )];
 		for ( uint32 v = 0; v < in.vertexCount; ++v )
 		{
 			fragment.m_aPrimVerts[v].lightCoord[0] = in.vertices[v].lightCoord[0];

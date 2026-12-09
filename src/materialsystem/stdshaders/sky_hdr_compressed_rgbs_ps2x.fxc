@@ -15,6 +15,9 @@ float2 texWidthHeight : register( c1 );
 
 float4 texOffsets : register( c2 );
 
+// Left 4 Dead 2 lerps the sky toward the fog colour by FLOAT_RENDERPARM_L4D2_2D_SKYBOX_FOG_FACTOR (weather, fog volumes).
+float g_flFogFactor : register( c3 );
+
 struct PS_INPUT
 {
 //#if defined( _X360 )
@@ -76,6 +79,8 @@ float4 main( PS_INPUT i ) : COLOR
 	result = lerp(s00, s01, fracCoord.y); 
 //#endif
  
-	// This is never fogged.
-	return FinalOutput( float4( InputScale*result, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_LINEAR, WRITE_DEPTH_TO_DESTALPHA, 1e20 ); //when writing depth to dest alpha, write a value guaranteed to saturate
+	// The only fogging done here is that lerp; FinalOutput itself never fogs the sky.
+	float4 o = FinalOutput( float4( InputScale*result, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_LINEAR, WRITE_DEPTH_TO_DESTALPHA, 1e20 ); //when writing depth to dest alpha, write a value guaranteed to saturate
+	o.rgb = lerp( o.rgb, g_LinearFogColor.rgb, g_flFogFactor );
+	return o;
 }

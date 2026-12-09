@@ -3,6 +3,7 @@
 #include "hlight_engine.h"
 #include "Overlay.h"
 #include "bspfile.h"
+#include "modelloader.h"
 #include "materialsystem/imaterialsystem.h"
 #include "materialsystem/imaterialsystemhlight_dx12.h"
 #include "tier0/dbg.h"
@@ -109,22 +110,34 @@ void NoteLump( const char *mapName, int lump, int version, const void *data, int
 	hlight->OnLump( uint32( lump ), uint32( version ), data, bytes > 0 ? uint32( bytes ) : 0 );
 }
 
-bool DropsBakedPropLighting( const char *mapName )
+// Mod_LoadWorldlights, main thread: whether the loaded worldlight array is the HDR lump the .light is checked against.
+static bool s_bWorldlightsHDR = false;
+
+void NoteWorldlights( bool isHDR )
 {
-	IMaterialSystemHlightDX12 *hlight = CachedInterface();
-	return hlight && mapName && hlight->SidecarDropsBakedPropLighting( mapName );
+	s_bWorldlightsHDR = isHDR;
 }
 
-void FilterWorldlights( const char *mapName, bool isHDR, dworldlight_t *lights, int &count )
+#if !defined( DEDICATED )
+
+namespace
 {
-	IMaterialSystemHlightDX12 *hlight = CachedInterface();
-	if ( !hlight || !isHDR || !lights || !mapName || count <= 0 )
+// The renderer accepted the map: the lights its manifest lists leave the engine's worldlight array (they are drawn by
+// the runtime shadow-mapped lights), and static props are lit from the remaining worldlights instead of the BSP's
+// VHVs, which still contain the handed lights. Runs before CL_FullyConnected computes static prop lighting.
+void HandLightsToRenderer( IMaterialSystemHlightDX12 *hlight )
+{
+	worldbrushdata_t *brush = host_state.worldbrush;
+	const char *mapName = host_state.worldmodel ? host_state.worldmodel->szPathName : nullptr;
+	if ( !brush || !mapName || !s_bWorldlightsHDR || !brush->worldlights || brush->numworldlights <= 0 )
 		return;
 	uint32 crc = 0;
 	const uint32 *removed = nullptr;
 	uint32 removedCount = 0;
 	if ( !hlight->SidecarWorldlights( mapName, crc, &removed, removedCount ) )
 		return;
+	dworldlight_t *lights = brush->worldlights;
+	const int count = brush->numworldlights;
 	int kept = 0;
 	uint32 next = 0;
 	for ( int i = 0; i < count; ++i )
@@ -141,9 +154,9 @@ void FilterWorldlights( const char *mapName, bool isHDR, dworldlight_t *lights, 
 	const int handed = count - kept;
 	if ( !kept )
 	{
-		// Level init treats a map whose HDR worldlight lump is empty as unlit and forces mat_fullbright. One inert
-		// point record keeps the level lit by its own lightmaps: zero intensity contributes nothing while a constant
-		// attenuation, radius and exponent of 1 keep the engine's falloff finite.
+		// A map whose worldlight array is empty counts as unlit. One inert point record keeps the level lit by its own
+		// lightmaps: zero intensity contributes nothing while a constant attenuation, radius and exponent of 1 keep the
+		// engine's falloff finite.
 		dworldlight_t inert = {};
 		inert.type = emit_point;
 		inert.exponent = 1.0f;
@@ -151,13 +164,16 @@ void FilterWorldlights( const char *mapName, bool isHDR, dworldlight_t *lights, 
 		inert.constant_attn = 1.0f;
 		lights[0] = inert;
 		kept = 1;
-		Msg( "High-resolution lightmaps: %s: level stays lit with one inert worldlight (every worldlight is runtime)\n",
-		    mapName );
 	}
-	count = kept;
-	Msg( "High-resolution lightmaps: %s: %d of %d worldlights handed to the runtime shadow-mapped lights\n", mapName,
-	    handed, handed + kept );
+	brush->numworldlights = kept;
+	g_bLoadedMapHasBakedPropLighting = false;
+	Msg( "High-resolution lightmaps: %s: %d of %d worldlights handed to the runtime shadow-mapped lights; static props "
+	     "are lit from the remaining worldlights\n",
+	    mapName, handed, count );
 }
+} // namespace
+
+#endif
 
 void FacesLoaded( const char *mapName, const worldbrushdata_t *brush, int faceLump, int lightingLump )
 {
@@ -177,8 +193,7 @@ void FacesLoaded( const char *mapName, const worldbrushdata_t *brush, int faceLu
 			face.extents[a] = uint32( light.m_LightmapExtents[a] );
 		}
 		V_memcpy( face.styles, light.m_nStyles, sizeof( face.styles ) );
-		face.flags = ( ( surface.flags & SURFDRAW_BUMPLIGHT ) ? HLIGHT_FACE_BUMPED : 0 ) |
-		    ( ( surface.flags & SURFDRAW_HAS_DISP ) ? HLIGHT_FACE_DISPLACEMENT : 0 );
+		face.flags = ( surface.flags & SURFDRAW_HAS_DISP ) ? HLIGHT_FACE_DISPLACEMENT : 0;
 	}
 	HlightNativeDomainView view = { mapName, uint32( faceLump ), uint32( lightingLump ), faces.Base(),
 		uint32( faces.Count() ) };
@@ -196,7 +211,8 @@ void LevelInitEnter()
 
 void LevelInitExit()
 {
-	PublishAtlas( HLIGHT_ATLAS_INITIAL );
+	if ( PublishAtlas( HLIGHT_ATLAS_INITIAL ) )
+		HandLightsToRenderer( CachedInterface() );
 }
 
 bool GeometryEnter()

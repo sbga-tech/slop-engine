@@ -328,11 +328,12 @@ float3 HighresLightmap_RGB(HlightReceiver r, uint plane)
         if (tile == 0xffffffff) continue;
         rgb += (styleSlot == 0 && plane == 0 ? r.style0BaseRGB : HighresLightmap_Tile(tile, r.q).rgb) * cHlightStyles[style / 4][style % 4];
     }
-    // Captured actual native dynamic additions use the native padded bumped stride, not highres coordinates.
+    // Captured actual native dynamic additions use the engine's bumped stride (planes edge to edge), not highres
+    // coordinates.
     [branch] if ((cHlightRoute.x & 2) != 0)
     {
         float2 dynamicPixel = r.nativeRect.xy + r.q * r.nativeRect.zw + 0.5;
-        dynamicPixel.x += plane * (r.nativeRect.z + 3);
+        dynamicPixel.x += plane * (r.nativeRect.z + 1);
         uint dynamicWidth, dynamicHeight;
         HlightDynamic.GetDimensions(dynamicWidth, dynamicHeight);
         rgb += HlightDynamic.SampleLevel(HlightLinear, dynamicPixel / float2(dynamicWidth, dynamicHeight), 0).rgb;
@@ -383,7 +384,8 @@ void HighresLightmap_BumpedRGB(HlightReceiver r, float3 weights, out float3 weig
 		rgb1 += slot1 * tint;
 		rgb2 += slot2 * tint;
 	}
-	// Captured actual native dynamic additions use the native padded bumped stride, not highres coordinates.
+	// Captured actual native dynamic additions use the engine's bumped stride (planes edge to edge), not highres
+	// coordinates.
 	[branch] if ((cHlightRoute.x & 2) != 0)
 	{
 		float2 dynamicPixel = r.nativeRect.xy + r.q * r.nativeRect.zw + 0.5;
@@ -394,7 +396,7 @@ void HighresLightmap_BumpedRGB(HlightReceiver r, float3 weights, out float3 weig
 		{
 			float weight = plane == 0 ? weights.x : plane == 1 ? weights.y : weights.z;
 			if (!(weight > 0.0)) continue;
-			float2 planePixel = dynamicPixel + float2((plane + 1) * (r.nativeRect.z + 3), 0);
+			float2 planePixel = dynamicPixel + float2((plane + 1) * (r.nativeRect.z + 1), 0);
 			float3 sample = HlightDynamic.SampleLevel(HlightLinear, planePixel * invDynamic, 0).rgb;
 			weighted += weight * sample;
 			if (plane == 0) rgb0 += sample;

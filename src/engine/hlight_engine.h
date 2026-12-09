@@ -22,16 +22,15 @@ IMaterialSystemHlightDX12 *Interface();
 // CMapLoadHelper: the map's first effective lump announces the load; every lump records its effective identity.
 void NoteLump( const char *mapName, int lump, int version, const void *data, int bytes );
 
-// Map_CheckFeatureFlags: a validated .light lights static props from the worldlights instead of the BSP's VHVs.
-bool DropsBakedPropLighting( const char *mapName );
-
-// Mod_LoadWorldlights: the selected lights leave the engine's worldlight array.
-void FilterWorldlights( const char *mapName, bool isHDR, dworldlight_t *lights, int &count );
+// Mod_LoadWorldlights: whether the worldlight array came from the HDR lump. Once the renderer accepts the map
+// (LevelInitExit), the selected lights leave that array and static props stop using the BSP's baked VHVs.
+void NoteWorldlights( bool isHDR );
 
 // End of Mod_LoadFaces, from the brush the face lump was written into.
 void FacesLoaded( const char *mapName, const worldbrushdata_t *brush, int faceLump, int lightingLump );
 
-// R_LevelInit entry and exit: the domain must exist before world meshes are built, the lightmap pages after.
+// R_LevelInit entry and exit: the domain must exist before world meshes are built, the lightmap pages after. Static
+// prop lighting (CL_FullyConnected) and the light cache come after the exit.
 void LevelInitEnter();
 void LevelInitExit();
 

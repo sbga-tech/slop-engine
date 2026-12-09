@@ -176,6 +176,9 @@ BEGIN_VS_SHADER( Sky_HDR_DX9, "Help for Sky_HDR_DX9 shader" )
 			pShaderShadow->EnableSRGBWrite( true );
 
 			pShaderShadow->EnableAlphaWrites( true );
+
+			// The sky is never fogged, but Left 4 Dead 2 lerps it toward the fog colour (weather, fog volumes).
+			FogToFogColor();
 		}
 
 		DYNAMIC_STATE
@@ -208,6 +211,11 @@ BEGIN_VS_SHADER( Sky_HDR_DX9, "Help for Sky_HDR_DX9 shader" )
 				c0[0]*=8.0;
 				c0[1]*=8.0;
 				c0[2]*=8.0;
+				// Below a water fog plane the sky stays unfogged, as in Left 4 Dead 2's sky_hdr_dx9.
+				const float fogFactor = pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z ? 0.0f :
+					clamp( pShaderAPI->GetFloatRenderingParameter( FLOAT_RENDERPARM_L4D2_2D_SKYBOX_FOG_FACTOR ), 0.0f, 1.0f );
+				const float c3[4] = { fogFactor, fogFactor, fogFactor, fogFactor };
+				DX12SetPixelShaderConstant( 3, c3, 1 );
 				{
 					DECLARE_DYNAMIC_PIXEL_SHADER( sky_hdr_compressed_rgbs_ps51 );
 					SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITE_DEPTH_TO_DESTALPHA, pShaderAPI->ShouldWriteDepthToDestAlpha() );

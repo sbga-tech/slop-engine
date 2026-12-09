@@ -2463,10 +2463,9 @@ int CDetailObjectSystem::BuildOutSortedSprites( CFastDetailLeafSpriteList *pData
 			vecPos0 += vecDy;
 			pQuadBufferOut->m_Coords[3] = vecPos0;
 
-			fltx4 fetch4 = *( ( fltx4 *) ( &pSprites->m_pSpriteDefs[0] ) );
-			*( (fltx4 *) ( & ( pQuadBufferOut->m_pSpriteDefs[0] ) ) ) = fetch4;
+			memcpy( pQuadBufferOut->m_pSpriteDefs, pSprites->m_pSpriteDefs, sizeof( pSprites->m_pSpriteDefs ) );
 
-			fetch4 = *( ( fltx4 *) ( &pSprites->m_RGBColor[0][0] ) );
+			fltx4 fetch4 = *( ( fltx4 *) ( &pSprites->m_RGBColor[0][0] ) );
 			*( (fltx4 *) ( & ( pQuadBufferOut->m_RGBColor[0][0] ) ) ) = fetch4;
 			if ( UsesShadowLitSprites() )
 			{
@@ -2609,9 +2608,10 @@ void CDetailObjectSystem::RenderFastSprites( const DistanceFadeInfo_t &info, con
 					const Vector4D &vNormal = pquad->m_Normal;
 					const Vector &vLightOrigin = pquad->m_LightingOrigins[nSubIdx];
 					const Vector4D &vLightNormal = pquad->m_LightingNormals[nSubIdx];
+					DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[nSubIdx];
 
-					// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
-					pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
+					// voodoo - since every 4-byte field is in 4s, offset structure pointer by a couple of floats to handle sub-index
+					pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (intp) ( pquad ) )+ ( nSubIdx << 2 ) );
 					uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
 
 					uint8 color[4];
@@ -2619,9 +2619,6 @@ void CDetailObjectSystem::RenderFastSprites( const DistanceFadeInfo_t &info, con
 					color[1] = pquad->m_RGBColor[0][1];
 					color[2] = pquad->m_RGBColor[0][2];
 					color[3] = pColorsCasted[MANTISSA_LSB_OFFSET];
-
-					DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[0];
-
 					meshBuilder.Position3f( pquad->m_flX0[0], pquad->m_flY0[0], pquad->m_flZ0[0] );
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexLR.y );
@@ -2874,9 +2871,10 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 			const Vector4D &vNormal = pquad->m_Normal;
 			const Vector &vLightOrigin = pquad->m_LightingOrigins[nSubIdx];
 			const Vector4D &vLightNormal = pquad->m_LightingNormals[nSubIdx];
+			DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[nSubIdx];
 
-			// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
-			pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
+			// voodoo - since every 4-byte field is in 4s, offset structure pointer by a couple of floats to handle sub-index
+			pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (intp) ( pquad ) )+ ( nSubIdx << 2 ) );
 			uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
 
 			uint8 color[4];
@@ -2884,9 +2882,6 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( CFastDetailL
 			color[1] = pquad->m_RGBColor[0][1];
 			color[2] = pquad->m_RGBColor[0][2];
 			color[3] = pColorsCasted[MANTISSA_LSB_OFFSET];
-
-			DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[0];
-
 			meshBuilder.Position3f( pquad->m_flX0[0], pquad->m_flY0[0], pquad->m_flZ0[0] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexLR.y );

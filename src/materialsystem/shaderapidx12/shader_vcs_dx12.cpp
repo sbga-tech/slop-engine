@@ -833,7 +833,7 @@ bool ShaderVcsFile::DecodeBlocks( uint32_t nStaticIndex, uint32_t nRecordID, siz
 					break;
 				const unsigned int produced = stream.total_out_lo32;
 				const unsigned int capacity = MIN( unsigned( unpacked.Count() ) * 2u, kMaxDecodedShaderBlockBytes );
-				unpacked.SetCount( capacity );
+				unpacked.SetCountNonDestructively( capacity );
 				stream.next_out = reinterpret_cast<char *>( unpacked.Base() + produced );
 				stream.avail_out = capacity - produced;
 			}

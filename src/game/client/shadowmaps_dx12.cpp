@@ -1877,7 +1877,7 @@ bool PollCompletedViews()
 			}
 			data->ReleaseLeases(); data->Release();
 		}
-		g_PendingViews.SetCount(pending);
+		g_PendingViews.SetCountNonDestructively(pending);
 	}
 	RetireDetachedPages();
 	return !g_Error[0];
@@ -2177,7 +2177,7 @@ void CollectRigidCasterContent( CShadowViewData &data, ShadowMapSceneCaster_t &c
 	if ( key.certified ) key.contentBytes=data.casterContent.Count()-key.contentFirst;
 	else
 	{
-		data.casterContent.SetCount(key.contentFirst);
+		data.casterContent.SetCountNonDestructively(key.contentFirst);
 		if ( !caster.immutable ) ++data.stats.uncertifiedCasters;
 	}
 	data.casterKeys.AddToTail(key);
@@ -2281,7 +2281,7 @@ void CollectSpatialCasters( CShadowViewData &data, const ShadowCasterVolume_t &q
 	int n=0;
 	for ( int i=0;i<stream.exceptions.Count();++i )
 		if ( !retained.Get(stream.exceptions[i]) ) stream.exceptions[n++]=stream.exceptions[i];
-	stream.exceptions.SetCount(n);
+	stream.exceptions.SetCountNonDestructively(n);
 	stream.map=g_MapGeneration; stream.generation=generation; stream.revision=revision;
 }
 

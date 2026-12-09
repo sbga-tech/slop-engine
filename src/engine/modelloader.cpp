@@ -1283,15 +1283,6 @@ void Map_CheckFeatureFlags()
 		dflagslump_t flags_lump;
 		flags_lump = *( (dflagslump_t *)( lh.LumpBase() ) );
 
-		// §5.5 high-resolution lightmaps: a validated .light hands the baked lights to the runtime shadow-mapped
-		// lights, so the BSP's baked static-prop lighting must not take effect (its VHVs still contain them).
-		if ( hlight_engine::DropsBakedPropLighting( lh.GetMapPathName() ) )
-		{
-			flags_lump.m_LevelFlags &= ~( LVLFLAGS_BAKED_STATIC_PROP_LIGHTING_HDR |
-			                             LVLFLAGS_BAKED_STATIC_PROP_LIGHTING_NONHDR );
-			Msg( "High-resolution lightmaps: static props are lit from the worldlights, not the BSP's VHVs\n" );
-		}
-
 		// check if loaded map has baked static prop lighting
 		g_bLoadedMapHasBakedPropLighting = 
 			( flags_lump.m_LevelFlags & LVLFLAGS_BAKED_STATIC_PROP_LIGHTING_NONHDR ) != 0 ||
@@ -1546,9 +1537,9 @@ void Mod_LoadWorldlights( CMapLoadHelper &lh, bool bIsHDR )
 			break;
 	}
 
-	// §5.5 high-resolution lightmaps: the selected lights are drawn by the runtime shadow-mapped lights instead.
-	hlight_engine::FilterWorldlights( lh.GetMapPathName(), bIsHDR, lh.GetMap()->worldlights,
-	    lh.GetMap()->numworldlights );
+	// §5.5 high-resolution lightmaps: the renderer hands the selected lights to its shadow-mapped lights once it
+	// accepted the map (hlight_engine::LevelInitExit); until then they stay in the engine's lighting.
+	hlight_engine::NoteWorldlights( bIsHDR );
 
 #if !defined( DEDICATED )
 	if ( r_lightcache_zbuffercache.GetInt() )
