@@ -1,0 +1,97 @@
+//-----------------------------------------------------------------------------
+//	SPEEX.VPC
+//
+//	Project Script
+//-----------------------------------------------------------------------------
+
+$Macro SRCDIR		"..\..\.."
+$Macro OUTLIBDIR	"$LIBPUBLIC"
+
+$Include "$SRCDIR\vpc_scripts\source_lib_base.vpc"
+
+$Configuration
+{
+	$Compiler
+	{
+		$AdditionalIncludeDirectories		"$BASE;.\source\libspeex"
+		$CompileAs							"Compile as C Code (/TC)"
+	}
+}
+
+// vaudio_speex builds in this directory too, so keep the two projects' object files apart.
+$Configuration "Debug"
+{
+	$General
+	{
+		$IntermediateDirectory	".\Debug_Speex$PLATSUBDIR"
+	}
+}
+
+$Configuration "Release"
+{
+	$General
+	{
+		$IntermediateDirectory	".\Release_Speex$PLATSUBDIR"
+	}
+}
+
+$Project "speex"
+{
+	$Folder	"Source Files"
+	{
+		$File	"source\libspeex\bits.c"
+		$File	"source\libspeex\cb_search.c"
+		$File	"source\libspeex\exc_10_16_table.c"
+		$File	"source\libspeex\exc_10_32_table.c"
+		$File	"source\libspeex\exc_20_32_table.c"
+		$File	"source\libspeex\exc_5_256_table.c"
+		$File	"source\libspeex\exc_5_64_table.c"
+		$File	"source\libspeex\exc_8_128_table.c"
+		$File	"source\libspeex\filters.c"
+		$File	"source\libspeex\gain_table.c"
+		$File	"source\libspeex\gain_table_lbr.c"
+		$File	"source\libspeex\hexc_10_32_table.c"
+		$File	"source\libspeex\hexc_table.c"
+		$File	"source\libspeex\high_lsp_tables.c"
+		$File	"source\libspeex\lpc.c"
+		$File	"source\libspeex\lsp.c"
+		$File	"source\libspeex\lsp_tables_nb.c"
+		$File	"source\libspeex\ltp.c"
+		$File	"source\libspeex\math_approx.c"
+		$File	"source\libspeex\misc.c"
+		$File	"source\libspeex\modes.c"
+		$File	"source\libspeex\nb_celp.c"
+		$File	"source\libspeex\quant_lsp.c"
+		$File	"source\libspeex\sb_celp.c"
+		$File	"source\libspeex\speex_callbacks.c"
+		$File	"source\libspeex\speex_header.c"
+		$File	"source\libspeex\stereo.c"
+		$File	"source\libspeex\vbr.c"
+		$File	"source\libspeex\vq.c"
+	}
+
+	$Folder	"Header Files"
+	{
+		$File	"source\libspeex\cb_search.h"
+		$File	"source\libspeex\filters.h"
+		$File	"source\libspeex\filters_sse.h"
+		$File	"source\libspeex\lpc.h"
+		$File	"source\libspeex\lsp.h"
+		$File	"source\libspeex\ltp.h"
+		$File	"source\libspeex\ltp_sse.h"
+		$File	"source\libspeex\math_approx.h"
+		$File	"source\libspeex\misc.h"
+		$File	"source\libspeex\modes.h"
+		$File	"source\libspeex\nb_celp.h"
+		$File	"source\libspeex\quant_lsp.h"
+		$File	"source\libspeex\sb_celp.h"
+		$File	"source\libspeex\speex.h"
+		$File	"source\libspeex\speex_bits.h"
+		$File	"source\libspeex\speex_callbacks.h"
+		$File	"source\libspeex\speex_header.h"
+		$File	"source\libspeex\speex_stereo.h"
+		$File	"source\libspeex\stack_alloc.h"
+		$File	"source\libspeex\vbr.h"
+		$File	"source\libspeex\vq.h"
+	}
+}

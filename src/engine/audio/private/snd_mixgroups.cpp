@@ -93,7 +93,7 @@ static ConVar snd_disable_mixer_solo("snd_disable_mixer_solo", "0", FCVAR_CHEAT 
 #define CMXRGROUPMAX		128					// up to n mixgroups
 #define CMXRGROUPRULESMAX	(CMXRGROUPMAX + 16)	// max number of group rules
 #define	CMXRSOUNDMIXERSMAX	32					// up to n sound mixers per project
-#define	CMXRMIXLAYERSMAX	16					// up to n mix layers per project
+#define	CMXRMIXLAYERSMAX	32					// up to n mix layers per project
 
 // mix groups - these equivalent to submixes on an audio mixer
 
@@ -1681,6 +1681,15 @@ void MXR_AssignGroupIds( void )
 		{
 			// groupname is not yet assigned, provide a unique mixgroupid.
 
+			if ( cmixgroupid >= CMXRGROUPMAX )
+			{
+				// More unique names than the mixer arrays can index: leave this one unresolved
+				// instead of writing g_mapMixgroupidToGrouprulesid out of bounds.
+				g_grouprules[i].mixgroupid = -1;
+				DevMsg( "Error: Too many mix groups! MixGroup %s has no id\n", g_grouprules[i].szmixgroup );
+				continue;
+			}
+
 			g_grouprules[i].mixgroupid = cmixgroupid;
 
 			// save reverse mapping, from mixgroupid to the first grouprules entry for this name
@@ -2294,7 +2303,7 @@ bool MXR_LoadAllSoundMixers( void )
 		}
 		else if ( currentMxrParse == MXRPARSE_MIXGROUPS )
 		{
-			if (g_cgrouprules > CMXRGROUPRULESMAX)
+			if (g_cgrouprules >= CMXRGROUPRULESMAX)
 			{
 				// UNDONE: error! too many rules
 				DevMsg("Error: Too many mix groups! MixGroup %s ignored\n", com_token);  
@@ -2317,7 +2326,7 @@ bool MXR_LoadAllSoundMixers( void )
 		else if ( currentMxrParse == MXRPARSE_SOUNDMIXERS && currentParseLevel < 2 )
 		{
 			// save name in soundmixer
-			if (g_csoundmixers > CMXRSOUNDMIXERSMAX)
+			if (g_csoundmixers >= CMXRSOUNDMIXERSMAX)
 			{
 				DevMsg("Error: Too many sound mixers! SoundMixer %s ignored\n", com_token);  	
 				continue;
@@ -2341,7 +2350,7 @@ bool MXR_LoadAllSoundMixers( void )
 		else if ( currentMxrParse == MXRPARSE_MIXLAYERS && currentParseLevel < 2 )
 		{
 			// save name in soundmixer
-			if (g_cmixlayers > CMXRMIXLAYERSMAX)
+			if (g_cmixlayers >= CMXRMIXLAYERSMAX)
 			{
 				DevMsg("Error: Too many mix layers! MixLayer %s ignored\n", com_token);  	
 				continue;

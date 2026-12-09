@@ -40,7 +40,7 @@ $Project "vaudio_speex"
 
 	$Folder	"Link Libraries"
 	{
-		$File "source\win32\libspeex\release\libspeex.lib" [$WINDOWS]
+		$Lib "speex" [$WINDOWS]
 		$File "source\osx\libspeex.a" [$OSX32 || $OSX64]
 		$File "source\linux\libspeex.a" [$LINUX]
 	}

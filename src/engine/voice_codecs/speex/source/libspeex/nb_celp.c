@@ -1007,7 +1007,7 @@ int nb_decode(void *state, SpeexBits *bits, float *out)
 {
    DecState *st;
    int i, sub;
-   int pitch;
+   int pitch=0;
    float pitch_gain[3];
    float ol_gain=0;
    int ol_pitch=0;
