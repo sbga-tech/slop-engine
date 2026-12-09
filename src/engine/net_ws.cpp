@@ -3637,7 +3637,8 @@ static void OpenSocketInternal( int nModule, int nSetPort, int nDefaultPort, con
 		g_pSteamSocketMgr->OpenSocket( *handle, nModule, nSetPort, nDefaultPort, pName, nProtocol, bTryAny );
 	}
 	#ifndef DEDICATED
-		if ( nModule == NS_CLIENT )
+		// A dedicated server is never a client: it gets its relay access with the game server.
+		if ( nModule == NS_CLIENT && !NET_IsDedicated() && !sv.IsDedicated() )
 			CheckInitSteamRelayNetworkAccess();
 	#endif
 }
@@ -4587,9 +4588,10 @@ void NET_Init( bool bIsDedicated )
 		pNetUtils->SetConfigValue( k_ESteamNetworkingConfig_SendRateMax, k_ESteamNetworkingConfig_Global, 0, k_ESteamNetworkingConfig_Int32, &nRate );
 	}
 
-	// Go ahead and create steam datagram client, and start measuring pings to data centers
+	// Go ahead and create steam datagram client, and start measuring pings to data centers.
+	// A dedicated server gets relay access with its game server, not as a client.
 	#ifndef DEDICATED
-	if ( CheckInitSteamRelayNetworkAccess() && ::SteamNetworkingUtils() )
+	if ( !bIsDedicated && !sv.IsDedicated() && CheckInitSteamRelayNetworkAccess() && ::SteamNetworkingUtils() )
 		::SteamNetworkingUtils()->CheckPingDataUpToDate( 0.0f );
 	#endif
 }
@@ -4860,7 +4862,7 @@ bool NET_GetPublicAdr( netadr_t &adr )
 			adr.SetPort( port );
 	}
 #if !defined( _X360 ) && !defined( NO_STEAM )
-	else if ( NET_IsDedicated() &&
+	else if ( NET_IsDedicated() && SteamGameServer() &&
 		SteamIPAddressToIPv4( SteamGameServer()->GetPublicIP() ) != 0u )
 	{
 		bRet = true;

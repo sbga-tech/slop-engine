@@ -98,6 +98,7 @@ CSteam3Server::CSteam3Server()
     m_bInitialized = false;
 	m_bLogOnFinished = false;
 	m_bMasterServerUpdaterSharingGameSocket = false;
+	m_bLanMode = false;
 	m_steamIDLanOnly.InstancedSet( 0,0, k_EUniversePublic, k_EAccountTypeInvalid );
 	m_SteamIDGS.InstancedSet( 1, 0, k_EUniverseInvalid, k_EAccountTypeInvalid );
 	m_QueryPort = 0;
@@ -109,8 +110,8 @@ CSteam3Server::CSteam3Server()
 //-----------------------------------------------------------------------------
 EServerMode CSteam3Server::GetCurrentServerMode()
 {
-	// This build never logs on to the Steam game server and never runs VAC, so there is no mode to pick:
-	// neither +sv_lan 1 nor -insecure is needed to get here.
+	// This build never runs VAC and never registers with the master servers, so the only mode
+	// is an anonymous game server logon. Activate() skips even that for a LAN server.
 	return eServerModeNoAuthentication;
 }
 
@@ -136,20 +137,32 @@ void CSteam3Server::DeactivateAndLogoff()
 }
 
 
+// sv_lan can change while the server is running; follow it both ways.
+static void SV_LanChanged( IConVar *pConVar, const char *pOldValue, float flOldValue )
+{
+	Steam3Server().Activate();
+}
+
+
 void CSteam3Server::Activate()
 {
-	// we are active, check if sv_lan changed
-	if ( GetCurrentServerMode() == m_eServerMode )
+	static bool s_bLanCallbackInstalled = false;
+	if ( !s_bLanCallbackInstalled )
 	{
-		// we are active and LANmode didnt change. done.
-		return;
+		s_bLanCallbackInstalled = true;
+		sv_lan.InstallChangeCallback( SV_LanChanged, false );
 	}
 
+	const bool bLan = sv_lan.GetBool();
+
+	// We are active and the LAN setting did not change. Done.
+	if ( m_eServerMode != eServerModeInvalid && bLan == m_bLanMode )
+		return;
+
+	// Changing modes: log off and close SDR before the new mode takes over.
+	m_bLanMode = bLan;
 	if ( BIsActive() )
-	{
-		// shut down before we change server mode
-		Shutdown();
-	}
+		DeactivateAndLogoff();
 
 	m_unIP = INADDR_ANY;
 	m_usPort = 26900;
@@ -183,6 +196,14 @@ void CSteam3Server::Activate()
 	}
 
 	m_eServerMode = GetCurrentServerMode();
+
+	if ( bLan )
+	{
+		// A LAN server uses no Steam game-server service at all: no logon, no relay network
+		// access and no SDR listen socket.
+		m_QueryPort = NET_GetUDPPort( NS_SERVER );
+		return;
+	}
 
 	char gamedir[MAX_OSPATH];
 	Q_FileBase( com_gamedir, gamedir, sizeof( gamedir ) );
@@ -878,9 +899,6 @@ CBaseClient *CSteam3Server::ClientFindFromSteamID( CSteamID & steamIDFind )
 //-----------------------------------------------------------------------------
 bool CSteam3Server::NotifyClientConnect( CBaseClient *client, uint32 unUserID, const ns_address & adr, const void *pvCookie, uint32 ucbCookie )
 {
-	if ( !BIsActive() ) 
-		return true;
-
 	if ( !client || client->IsFakeClient() )
 		return false;
 
@@ -889,31 +907,37 @@ bool CSteam3Server::NotifyClientConnect( CBaseClient *client, uint32 unUserID, c
 	uint64 ulSteamID = LittleQWord( buffer.GetInt64() );
 
 	CSteamID steamID( ulSteamID );
-	// skip the steamID
-	pvCookie = (uint8 *)pvCookie + sizeof( uint64 );
-	ucbCookie -= sizeof( uint64 );
-	EBeginAuthSessionResult eResult = SteamGameServer()->BeginAuthSession( pvCookie, ucbCookie, steamID );
-	switch ( eResult )
+
+	// With no game server (sv_lan) there is no backend to validate the ticket against,
+	// but the identity still comes from it so LAN players keep their SteamID.
+	if ( BIsActive() )
 	{
-	case k_EBeginAuthSessionResultOK:
-		//Msg("S3: BeginAuthSession request for %x was good.\n", steamID.ConvertToUint64( ) );
-		break;
-	case k_EBeginAuthSessionResultInvalidTicket:
-		Msg("S3: Client connected with invalid ticket: UserID: %x\n", unUserID );
-		return false;
-	case k_EBeginAuthSessionResultDuplicateRequest:
-		Msg("S3: Duplicate client connection: UserID: %x SteamID %llx\n", unUserID, steamID.ConvertToUint64( ) );
-		return false;
-	case k_EBeginAuthSessionResultInvalidVersion:
-		Msg("S3: Client connected with invalid ticket ( old version ): UserID: %x\n", unUserID );
-		return false;
-	case k_EBeginAuthSessionResultGameMismatch:
-		// This error would be very useful to present to the client.
-		Msg("S3: Client connected with ticket for the wrong game: UserID: %x\n", unUserID );
-		return false;
-	case k_EBeginAuthSessionResultExpiredTicket:
-		Msg("S3: Client connected with expired ticket: UserID: %x\n", unUserID );
-		return false;
+		// skip the steamID
+		pvCookie = (uint8 *)pvCookie + sizeof( uint64 );
+		ucbCookie -= sizeof( uint64 );
+		EBeginAuthSessionResult eResult = SteamGameServer()->BeginAuthSession( pvCookie, ucbCookie, steamID );
+		switch ( eResult )
+		{
+		case k_EBeginAuthSessionResultOK:
+			//Msg("S3: BeginAuthSession request for %x was good.\n", steamID.ConvertToUint64( ) );
+			break;
+		case k_EBeginAuthSessionResultInvalidTicket:
+			Msg("S3: Client connected with invalid ticket: UserID: %x\n", unUserID );
+			return false;
+		case k_EBeginAuthSessionResultDuplicateRequest:
+			Msg("S3: Duplicate client connection: UserID: %x SteamID %llx\n", unUserID, steamID.ConvertToUint64( ) );
+			return false;
+		case k_EBeginAuthSessionResultInvalidVersion:
+			Msg("S3: Client connected with invalid ticket ( old version ): UserID: %x\n", unUserID );
+			return false;
+		case k_EBeginAuthSessionResultGameMismatch:
+			// This error would be very useful to present to the client.
+			Msg("S3: Client connected with ticket for the wrong game: UserID: %x\n", unUserID );
+			return false;
+		case k_EBeginAuthSessionResultExpiredTicket:
+			Msg("S3: Client connected with expired ticket: UserID: %x\n", unUserID );
+			return false;
+		}
 	}
 
 	extern ConVar sv_mmqueue_reservation;
@@ -1045,6 +1069,10 @@ void CSteam3Server::NotifyOfServerNameChange()
 //-----------------------------------------------------------------------------
 void CSteam3Server::RunFrame()
 {
+	// A LAN server has no Steam game server to pump.
+	if ( !BIsActive() )
+		return;
+
 	bool bHasPlayers = ( sv.GetNumClients() > 0 );
 
 	if ( m_bHasActivePlayers != bHasPlayers )

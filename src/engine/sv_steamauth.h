@@ -88,6 +88,7 @@ private:
 	EServerMode	m_eServerMode;
 
 	bool m_bMasterServerUpdaterSharingGameSocket;
+	bool m_bLanMode;
 	bool m_bLogOnFinished;
 	bool m_bLoggedOn;
 	bool		m_bLogOnResult;		// if true, show logon result

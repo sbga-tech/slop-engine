@@ -962,9 +962,9 @@ bool CBaseServer::ProcessConnectionlessPacket(netpacket_t * packet)
 
 		case A2S_GETCHALLENGE :  
 #if !defined(NO_STEAM)
-			// Drop packet if we don't yet have our Steam ID
-			// because we're still logging on
-			if ( !Steam3Server().BHasLogonResult() )
+			// Drop packet if we don't yet have our Steam ID because we're still logging on.
+			// A LAN server never logs on, so it has no ID to wait for.
+			if ( !sv_lan.GetBool() && !Steam3Server().BHasLogonResult() )
 				break;
 #endif
 			ReplyChallenge( packet->from, msg );

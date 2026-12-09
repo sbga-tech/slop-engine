@@ -638,10 +638,11 @@ void Host_PrintStatus( cmd_source_t commandSource, void ( *print )(const char *f
 		{
 			print( "udp/ip  : %s:%i%s\n", net_local_adr.ToString( true ), sv.GetUDPPort(), sPublicIPInfo.String() );
 
-			uint16 nSDRPort = SteamGameServerNetworkingSockets()->GetHostedDedicatedServerPort();
+			ISteamNetworkingSockets *pGameServerSockets = SteamGameServerNetworkingSockets();
+			uint16 nSDRPort = pGameServerSockets ? pGameServerSockets->GetHostedDedicatedServerPort() : 0;
 			if ( nSDRPort )
 			{
-				SteamNetworkingPOPID popID = SteamGameServerNetworkingSockets()->GetHostedDedicatedServerPOPID();
+				SteamNetworkingPOPID popID = pGameServerSockets->GetHostedDedicatedServerPOPID();
 				char szPoPID[ 8 ];
 				GetSteamNetworkingLocationPOPStringFromID( popID, szPoPID );
 				print( "sdr     : =%s on port %d (%s)\n", Steam3Server().GetGSSteamID().Render(), nSDRPort, szPoPID );
