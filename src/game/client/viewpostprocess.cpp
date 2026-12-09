@@ -197,6 +197,11 @@ void CHistogramBucket::IssueQuery( int nFrameNum )
 	IMaterialVar *pMaxVar = pLumCompareMaterial->FindVar( "$C0_Y", NULL );
 	pMaxVar->SetFloatValue( flTestRangeMax );
 
+	// The comparison shader scales the sampled colour by $C0_Z (L4D2's had no scale). The scene it samples is
+	// already exposed, so compare it unscaled.
+	IMaterialVar *pScaleVar = pLumCompareMaterial->FindVar( "$C0_Z", NULL );
+	pScaleVar->SetFloatValue( 1.0f );
+
 	int nScreenMinX = FLerp( nViewportX, ( nViewportX + nViewportWidth - 1 ), 0, 1, m_flScreenMinX );
 	int nScreenMaxX = FLerp( nViewportX, ( nViewportX + nViewportWidth - 1 ), 0, 1, m_flScreenMaxX );
 	int nScreenMinY = FLerp( nViewportY, ( nViewportY + nViewportHeight - 1 ), 0, 1, m_flScreenMinY );

@@ -4529,6 +4529,7 @@ void CRendering3dView::BuildWorldRenderLists( bool bDrawEntities, int iForceView
 		render->BuildWorldLists( m_pWorldRenderList, m_pWorldListInfo, 
 			( m_pCustomVisibility ) ? m_pCustomVisibility->m_iForceViewLeaf : iForceViewLeaf, 
 			pVisData, bShadowDepth, pReflectionWaterHeight );
+		render->BuildWorldLists_Epilogue( m_pWorldRenderList, m_pWorldListInfo, bShadowDepth );
 
 		if ( bUseCache && !pVisData )
 		{
@@ -6536,6 +6537,7 @@ public:
 			int previousPortals = portalsOpenAll.GetInt();
 			portalsOpenAll.SetValue( 1 );
 			render->BuildWorldLists( m_pWorldRenderList, m_pWorldListInfo, -1, &visibility, true, NULL );
+			render->BuildWorldLists_Epilogue( m_pWorldRenderList, m_pWorldListInfo, true );
 			portalsOpenAll.SetValue( previousPortals );
 			m_DrawFlags = DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_SHADOW_DEPTH_MAP;
 			render->DrawWorldLists( context, m_pWorldRenderList, BuildEngineDrawWorldListFlags( m_DrawFlags ), 0 );

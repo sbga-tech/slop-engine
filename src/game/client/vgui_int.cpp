@@ -30,6 +30,7 @@ void MP3Player_Create( vgui::VPANEL parent );
 void MP3Player_Destroy();
 
 #include <vgui/iinputinternal.h>
+#include <vgui/ILocalize.h>
 vgui::IInputInternal *g_InputInternal = NULL;
 
 #include <vgui_controls/controls.h>
@@ -474,6 +475,12 @@ bool VGui_Startup( CreateInterfaceFn appSystemFactory )
 {
 	if ( !vgui::VGui_InitInterfacesList( "CLIENT", &appSystemFactory, 1 ) )
 		return false;
+
+#ifdef LEFT4DEAD
+	// Retail loads the title strings as its mod file, resource/<mod>_<language>.txt; our mod directory has another
+	// name, so load L4D2's file by its own name.
+	g_pVGuiLocalize->AddFile( "resource/left4dead2_%language%.txt", "GAME", true );
+#endif
 
 	if ( !vgui::VGui_InitMatSysInterfacesList( "CLIENT", &appSystemFactory, 1 ) )
 		return false;

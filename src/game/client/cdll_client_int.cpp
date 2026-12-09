@@ -3952,29 +3952,37 @@ bool CHLClient::HandleBindWidgetInputCapture( const InputEvent_t &inputEvent )
 	return false;
 }
 
+// The 2019 engine hands its world-list traversal to the client's view builder: it caches the view frustums here,
+// then queues the job. This client builds its views synchronously, so the job runs at once against the engine's
+// frustums, and the caller finishes the lists with IVRenderView::BuildWorldLists_Epilogue.
+// Main thread only: set and read inside one R_BuildWorldLists call.
+static const Frustum_t *s_pBuildViewFrustum;
+static const CUtlVector< Frustum_t, CUtlMemoryAligned< Frustum_t,16 > > *s_pBuildViewAreaFrustums;
+
 bool CHLClient::IsBuildWRThreaded( void )
 {
-	// The 2019 view builder is not threaded in this client, so the engine keeps using
-	// the synchronous world list path and none of the calls below are made.
 	return false;
 }
 
 void CHLClient::QueueBuildWorldListJob( CJob* pJob )
 {
+	pJob->Execute();
 }
 
 void CHLClient::CacheFrustumData( const Frustum_t& frustum, const CUtlVector< Frustum_t, CUtlMemoryAligned< Frustum_t,16 > >& aeraFrustums )
 {
+	s_pBuildViewFrustum = &frustum;
+	s_pBuildViewAreaFrustums = &aeraFrustums;
 }
 
 const Frustum_t* CHLClient::GetBuildViewFrustum( void ) const
 {
-	return NULL;
+	return s_pBuildViewFrustum;
 }
 
 const CUtlVector< Frustum_t, CUtlMemoryAligned< Frustum_t,16 > >* CHLClient::GetBuildViewAeraFrustums( void ) const
 {
-	return NULL;
+	return s_pBuildViewAreaFrustums;
 }
 
 bool CHLClient::IsSubscribedMap( const char *pchMapName, bool bOnlyOnDisk )
