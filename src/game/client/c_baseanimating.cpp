@@ -3542,11 +3542,11 @@ bool C_BaseAnimating::OnInternalDrawModel( ClientModelRenderInfo_t *pInfo )
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-void C_BaseAnimating::DoInternalDrawModel( ClientModelRenderInfo_t *pInfo, DrawModelState_t *pState, matrix3x4_t *pBoneToWorldArray )
+void C_BaseAnimating::DoInternalDrawModel( IMatRenderContext *pRenderContext, ClientModelRenderInfo_t *pInfo, DrawModelState_t *pState, matrix3x4_t *pBoneToWorldArray )
 {
 	if ( pState )
 	{
-		modelrender->DrawModelExecute( *pState, *pInfo, pBoneToWorldArray );
+		modelrender->DrawModelExecute( pRenderContext, *pState, *pInfo, pBoneToWorldArray );
 	}
 
 	if ( vcollide_wireframe.GetBool() )
@@ -3715,7 +3715,7 @@ int C_BaseAnimating::InternalDrawModel( int flags, const RenderableInstance_t &i
 		CMatRenderDataReference rd( pRenderContext );
 		DrawModelState_t state;
 		matrix3x4_t *pBoneToWorld;
-		bMarkAsDrawn = modelrender->DrawModelSetup( *pInfo, &state, &pBoneToWorld );
+		bMarkAsDrawn = modelrender->DrawModelSetup( pRenderContext, *pInfo, &state, &pBoneToWorld );
 
 		// Scale the base transform if we don't have a bone hierarchy
 		if ( GetModelScale() > 1.0f + FLT_EPSILON || GetModelScale() < 1.0f - FLT_EPSILON )
@@ -3731,7 +3731,7 @@ int C_BaseAnimating::InternalDrawModel( int flags, const RenderableInstance_t &i
 			}
 		}
 
-		DoInternalDrawModel( pInfo, ( bMarkAsDrawn && ( pInfo->flags & STUDIO_RENDER ) ) ? &state : NULL, pBoneToWorld );
+		DoInternalDrawModel( pRenderContext, pInfo, ( bMarkAsDrawn && ( pInfo->flags & STUDIO_RENDER ) ) ? &state : NULL, pBoneToWorld );
 	}
 
 	if ( bUsingStencil )
@@ -6663,6 +6663,15 @@ void C_BaseAnimating::SetModelScale( float scale )
 //-----------------------------------------------------------------------------
 float C_BaseAnimating::GetModelScale() const
 {
+	return m_flModelScale;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: scale applied to the entire bone hierarchy
+//-----------------------------------------------------------------------------
+float C_BaseAnimating::GetModelHierarchyScale() const
+{
+	// L4D2 has no per-bone model scale mode: SetModelScale( scale ) always scales the whole hierarchy.
 	return m_flModelScale;
 }
 

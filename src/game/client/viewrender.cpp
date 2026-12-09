@@ -1396,7 +1396,7 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel )
 	viewModelSetup.fov = view.fovViewmodel;
 	viewModelSetup.m_flAspectRatio = engine->GetScreenAspectRatio( view.width, view.height );
 
-	render->Push3DView( viewModelSetup, 0, NULL, GetFrustum() );
+	render->Push3DView( pRenderContext, viewModelSetup, 0, NULL, GetFrustum() );
 
 #ifdef PORTAL //the depth range hack doesn't work well enough for the portal mod (and messing with the depth hack values makes some models draw incorrectly)
 				//step up to a full depth clear if we're extremely close to a portal (in a portal environment)
@@ -1462,7 +1462,7 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel )
 	if( bUseDepthHack )
 		pRenderContext->DepthRange( depthmin, depthmax );
 
-	render->PopView( GetFrustum() );
+	render->PopView( pRenderContext, GetFrustum() );
 
 	// Restore the matrices
 	pRenderContext->MatrixMode( MATERIAL_PROJECTION );
@@ -2526,6 +2526,7 @@ void CViewRender::SetupMain3DView( int nSlot, const CViewSetup &view, const CVie
 		nClearFlags |= nDepthStencilFlags; // Add them back in if we're clearing color
 	}
 
+	CMatRenderContextPtr pRenderContext( materials );
 	// See if this view needs borders
 	CUtlVector< vrect_t > letterbox;
 	GetLetterBoxRectangles( nSlot, view, letterbox );
@@ -2535,11 +2536,11 @@ void CViewRender::SetupMain3DView( int nSlot, const CViewSetup &view, const CVie
 		letterBoxViewSetup.x = 0;
 		letterBoxViewSetup.y = 0;
 		VGui_GetTrueScreenSize( letterBoxViewSetup.width, letterBoxViewSetup.height );
-		render->Push2DView( letterBoxViewSetup, 0, pRenderTarget, GetFrustum() );
+		render->Push2DView( pRenderContext, letterBoxViewSetup, 0, pRenderTarget, GetFrustum() );
 		
 		DrawLetterBoxRectangles( nSlot, letterbox );
 
-		render->PopView( GetFrustum() );
+		render->PopView( pRenderContext, GetFrustum() );
 	}
 
 	// If we are using HDR, we render to the HDR backbuffer
@@ -2549,20 +2550,19 @@ void CViewRender::SetupMain3DView( int nSlot, const CViewSetup &view, const CVie
 		// Indicates that the render target is already HDR
 		if ( view.m_bHDRTarget )
 		{
-			render->Push3DView( view, nClearFlags, pRenderTarget, GetFrustum() );
+			render->Push3DView( pRenderContext, view, nClearFlags, pRenderTarget, GetFrustum() );
 		}
 		else
 		{
-			CMatRenderContextPtr pRenderContext( materials );
 			pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_BACK_BUFFER_INDEX, BACK_BUFFER_INDEX_HDR );
-			pRenderContext.SafeRelease(); // don't want to hold for long periods in case in a locking active share thread mode
-			render->Push3DView( view, nClearFlags, NULL, GetFrustum() );
+			render->Push3DView( pRenderContext, view, nClearFlags, NULL, GetFrustum() );
 		}
 	}
 	else
 	{
-		render->Push3DView( view, nClearFlags, NULL, GetFrustum() );
+		render->Push3DView( pRenderContext, view, nClearFlags, NULL, GetFrustum() );
 	}
+	pRenderContext.SafeRelease(); // don't want to hold for long periods in case in a locking active share thread mode
 
 	// If we didn't clear the depth here, we'll need to clear it later
 	nClearFlags ^= nDepthStencilFlags; // Toggle these bits
@@ -2576,14 +2576,14 @@ void CViewRender::SetupMain3DView( int nSlot, const CViewSetup &view, const CVie
 void CViewRender::CleanupMain3DView( const CViewSetup &view )
 {
 	// Make sure we reset from the HDR rendertarget back to the main backbuffer
+	CMatRenderContextPtr pRenderContext( materials );
 	if( g_pMaterialSystemHardwareConfig->GetHDRType() == HDR_TYPE_FLOAT )
 	{
-		CMatRenderContextPtr pRenderContext( materials );
 		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_BACK_BUFFER_INDEX, BACK_BUFFER_INDEX_DEFAULT );
-		pRenderContext.SafeRelease(); // don't want to hold for long periods in case in a locking active share thread mode
 	}
 
-	render->PopView( GetFrustum() );
+	render->PopView( pRenderContext, GetFrustum() );
+	pRenderContext.SafeRelease(); // don't want to hold for long periods in case in a locking active share thread mode
 }
 
 
@@ -2846,14 +2846,14 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		#ifdef PORTAL //in portal, we can't use the fog volume for the camera since it's almost never in the same fog volume as what's in front of the portal
 			if( g_pPortalRender->GetViewRecursionLevel() == 0 )
 			{
-				render->GetVisibleFogVolume( view.origin, &m_currentlyVisibleFogVolumeInfo[ GET_ACTIVE_SPLITSCREEN_SLOT() ] );
+				render->GetVisibleFogVolume( view.origin, NULL, &m_currentlyVisibleFogVolumeInfo[ GET_ACTIVE_SPLITSCREEN_SLOT() ] );
 			}
 			else
 			{
-				render->GetVisibleFogVolume( g_pPortalRender->GetExitPortalFogOrigin(), &m_currentlyVisibleFogVolumeInfo[ GET_ACTIVE_SPLITSCREEN_SLOT() ] );
+				render->GetVisibleFogVolume( g_pPortalRender->GetExitPortalFogOrigin(), NULL, &m_currentlyVisibleFogVolumeInfo[ GET_ACTIVE_SPLITSCREEN_SLOT() ] );
 			}
 		#else
-			render->GetVisibleFogVolume( view.origin, &m_currentlyVisibleFogVolumeInfo[ GET_ACTIVE_SPLITSCREEN_SLOT() ] );
+			render->GetVisibleFogVolume( view.origin, NULL, &m_currentlyVisibleFogVolumeInfo[ GET_ACTIVE_SPLITSCREEN_SLOT() ] );
 		#endif
 
 		// We can still use the 'current view' stuff set up in ViewDrawScene
@@ -3132,7 +3132,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		PIXEVENT( pRenderContext, "2D Client Rendering" );
         tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "2D Client Rendering" );
 
-		render->Push2DView( hudViewSetup, 0, saveRenderTarget, GetFrustum() );
+		render->Push2DView( pRenderContext, hudViewSetup, 0, saveRenderTarget, GetFrustum() );
 
 		Render2DEffectsPreHUD( hudViewSetup );
 
@@ -3190,7 +3190,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 			CDebugViewRender::GenerateOverdrawForTesting();
 		}
 
-		render->PopView( GetFrustum() );
+		render->PopView( pRenderContext, GetFrustum() );
 	}
 	pRenderContext.SafeRelease();
 
@@ -3357,6 +3357,18 @@ void CViewRender::DetermineWaterRenderInfo( const VisibleFogVolumeInfo_t &fogVol
 		if ( pWaterFogVar )
 		{
 			info.m_flWaterFogFar = pWaterFogVar->GetFloatValue();
+		}
+
+		// L4D2's IVRenderView::SetWaterFogNearFar handed the same fog volume's $fogstart/$fogend to
+		// IMatRenderContext::FogStartWater/FogEndWater, which 2019 dropped; the DX12 L4D2 shaders read the pair
+		// from VECTOR_RENDERPARM_L4D2_WATER_FOG_RANGE instead.
+		IMaterialVar *pWaterFogStartVar = pWaterMaterial->FindVar( "$fogstart", NULL, false );
+		const float flWaterFogStart = pWaterFogStartVar ? pWaterFogStartVar->GetFloatValue() : 0.0f;
+		if ( info.m_flWaterFogFar > flWaterFogStart )
+		{
+			Vector vecWaterFogRange( flWaterFogStart, info.m_flWaterFogFar, 0.0f );
+			CMatRenderContextPtr pRenderContext( materials );
+			pRenderContext->SetVectorRenderingParameter( VECTOR_RENDERPARM_L4D2_WATER_FOG_RANGE, vecWaterFogRange );
 		}
 	}
 
@@ -4201,7 +4213,8 @@ void CRendering3dView::DrawWorld( float waterZAdjust )
 
 	unsigned long engineFlags = BuildEngineDrawWorldListFlags( m_DrawFlags );
 
-	render->DrawWorldLists( m_pWorldRenderList, engineFlags, waterZAdjust );
+	CMatRenderContextPtr pRenderContext( materials );
+	render->DrawWorldLists( pRenderContext, m_pWorldRenderList, engineFlags, waterZAdjust );
 }
 
 //-----------------------------------------------------------------------------
@@ -4582,13 +4595,13 @@ static void DrawOpaqueRenderables_DrawStaticProps( int nCount, CClientRenderable
 		if ( -- numAvailable > 0 )
 			continue; // place a hint for compiler to predict more common case in the loop
 		
-		staticpropmgr->DrawStaticProps( pStatics, pInstances, numScheduled, bShadowDepth, vcollide_wireframe.GetBool() );
+		staticpropmgr->DrawStaticProps( pStatics, pInstances, numScheduled, bShadowDepth, false, vcollide_wireframe.GetBool() );
 		numScheduled = 0;
 		numAvailable = MAX_STATICS_PER_BATCH;
 	}
 	
 	if ( numScheduled )
-		staticpropmgr->DrawStaticProps( pStatics, pInstances, numScheduled, bShadowDepth, vcollide_wireframe.GetBool() );
+		staticpropmgr->DrawStaticProps( pStatics, pInstances, numScheduled, bShadowDepth, false, vcollide_wireframe.GetBool() );
 }
 
 static void DrawOpaqueRenderables_Range( int nCount, CClientRenderablesList::CEntry **ppEntities, bool bShadowDepth )
@@ -4759,7 +4772,10 @@ void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 	// Ropes and particles
 	//
 	RopeManager()->DrawRenderCache( bShadowDepth );
-	g_pParticleSystemMgr->DrawRenderCache( bShadowDepth );
+	{
+		CMatRenderContextPtr pRenderContext( materials );
+		g_pParticleSystemMgr->DrawRenderCache( pRenderContext, bShadowDepth );
+	}
 }
 
 
@@ -4786,7 +4802,8 @@ void CRendering3dView::DrawTranslucentWorldInLeaves( bool bShadowDepth )
 	if ( transSortIndexList.Count() )
 	{
 		// Now draw the surfaces in this leaf
-		render->DrawTranslucentSurfaces( m_pWorldRenderList, transSortIndexList.Base(), transSortIndexList.Count(), m_DrawFlags );
+		CMatRenderContextPtr pRenderContext( materials );
+		render->DrawTranslucentSurfaces( pRenderContext, m_pWorldRenderList, transSortIndexList.Base(), transSortIndexList.Count(), m_DrawFlags );
 	}
 }
 
@@ -4801,6 +4818,7 @@ void CRendering3dView::DrawTranslucentWorldAndDetailPropsInLeaves( int iCurLeafI
 
 	CUtlVectorFixedGrowable<int, 32> transSortIndexList;
 	VPROF_BUDGET( "CViewRender::DrawTranslucentWorldAndDetailPropsInLeaves", VPROF_BUDGETGROUP_WORLD_RENDERING );
+	CMatRenderContextPtr pRenderContext( materials );
 	const ClientWorldListInfo_t& info = *m_pWorldListInfo;
 	for( ; iCurLeafIndex >= iFinalLeafIndex; iCurLeafIndex-- )
 	{
@@ -4823,7 +4841,7 @@ void CRendering3dView::DrawTranslucentWorldAndDetailPropsInLeaves( int iCurLeafI
 			if ( transSortIndexList.Count() )
 			{
 				// Now draw the surfaces in this leaf
-				render->DrawTranslucentSurfaces( m_pWorldRenderList, transSortIndexList.Base(), transSortIndexList.Count(), nEngineDrawFlags );
+				render->DrawTranslucentSurfaces( pRenderContext, m_pWorldRenderList, transSortIndexList.Base(), transSortIndexList.Count(), nEngineDrawFlags );
 			}
 			pDetailLeafList[nDetailLeafCount] = info.m_pLeafDataList[iCurLeafIndex].leafIndex;
 			++nDetailLeafCount;
@@ -4832,7 +4850,7 @@ void CRendering3dView::DrawTranslucentWorldAndDetailPropsInLeaves( int iCurLeafI
 	if ( transSortIndexList.Count() )
 	{
 		// Now draw the surfaces in this leaf
-		render->DrawTranslucentSurfaces( m_pWorldRenderList, transSortIndexList.Base(), transSortIndexList.Count(), nEngineDrawFlags );
+		render->DrawTranslucentSurfaces( pRenderContext, m_pWorldRenderList, transSortIndexList.Base(), transSortIndexList.Count(), nEngineDrawFlags );
 	}
 }
 
@@ -5296,7 +5314,10 @@ void CRendering3dView::EnableWorldFog( int nFogVolumeID )
 	if ( nFogVolumeID != -1 )
 	{
 		render->SetFogVolumeState( nFogVolumeID, true );
-		render->SetWaterFogNearFar( nFogVolumeID );
+		// L4D2 also called IVRenderView::SetWaterFogNearFar here, which pushed this fog volume's
+		// $fogstart/$fogend into IMatRenderContext::FogStartWater/FogEndWater; 2019 dropped both. The pair is
+		// published as VECTOR_RENDERPARM_L4D2_WATER_FOG_RANGE where the water material is known
+		// (CViewRender::DetermineWaterRenderInfo).
 	}
 
 	if( GetFogEnable( pFogParams ) )
@@ -5308,7 +5329,7 @@ void CRendering3dView::EnableWorldFog( int nFogVolumeID )
 		pRenderContext->FogStart( GetFogStart( pFogParams ) );
 		pRenderContext->FogEnd( GetFogEnd( pFogParams ) );
 		pRenderContext->FogMaxDensity( GetFogMaxDensity( pFogParams ) );
-		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_2D_SKYBOX_FOG_FACTOR, Get2DSkyboxFogFactor( pFogParams ) );
+		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_L4D2_2D_SKYBOX_FOG_FACTOR, Get2DSkyboxFogFactor( pFogParams ) );
 	}
 	else
 	{
@@ -5416,7 +5437,7 @@ void CSkyboxView::Enable3dSkyboxFog( void )
 		pRenderContext->FogStart( GetSkyboxFogStart() * scale );
 		pRenderContext->FogEnd( GetSkyboxFogEnd() * scale );
 		pRenderContext->FogMaxDensity( GetSkyboxFogMaxDensity() );
-		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_2D_SKYBOX_FOG_FACTOR, Get2DSkyboxFogFactor( pWorldFogParams ) );
+		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_L4D2_2D_SKYBOX_FOG_FACTOR, Get2DSkyboxFogFactor( pWorldFogParams ) );
 	}
 	else
 	{
@@ -5531,7 +5552,8 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 	// cluster with sky.  Then we could just connect the areas to do our vis.
 	//m_bOverrideVisOrigin could hose us here, so call direct
 	render->ViewSetupVis( false, 1, &m_pSky3dParams->origin.Get() );
-	render->Push3DView( (*this), m_ClearFlags, pRenderTarget, GetFrustum() );
+	CMatRenderContextPtr pRenderContext( materials );
+	render->Push3DView( pRenderContext, (*this), m_ClearFlags, pRenderTarget, GetFrustum() );
 
 	// Store off view origin and angles
 	SetupCurrentView( origin, angles, iSkyBoxViewID );
@@ -5594,7 +5616,6 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 			int nWidth = 0;
 			int nHeight = 0;
 			int nDummy = 0;
-			CMatRenderContextPtr pRenderContext( materials );
 			pRenderContext->GetViewport( nDummy, nDummy, nWidth, nHeight );
 
 			pRenderContext->DrawScreenSpaceRectangle(
@@ -5605,7 +5626,7 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 		}
 	}
 
-	render->PopView( GetFrustum() );
+	render->PopView( pRenderContext, GetFrustum() );
 
 #if defined( _X360 )
 	pRenderContext.GetFrom( materials );
@@ -5940,14 +5961,15 @@ void CShadowDepthView::Draw()
 
 	pRenderContext.SafeRelease();
 
+	pRenderContext.GetFrom( materials );
 	if( IsPC() )
 	{
-		render->Push3DView( (*this), VIEW_CLEAR_DEPTH, m_pRenderTarget, GetFrustum(), m_pDepthTexture );
+		render->Push3DView( pRenderContext, (*this), VIEW_CLEAR_DEPTH, m_pRenderTarget, GetFrustum(), m_pDepthTexture );
 	}
 	else if( IsX360() )
 	{
 		//for the 360, the dummy render target has a separate depth buffer which we Resolve() from afterward
-		render->Push3DView( (*this), VIEW_CLEAR_DEPTH, m_pRenderTarget, GetFrustum() );
+		render->Push3DView( pRenderContext, (*this), VIEW_CLEAR_DEPTH, m_pRenderTarget, GetFrustum() );
 	}
 
 	SetupCurrentView( origin, angles, VIEW_SHADOW_DEPTH_TEXTURE );
@@ -5994,7 +6016,7 @@ void CShadowDepthView::Draw()
 		pRenderContext->CopyRenderTargetToTextureEx( m_pDepthTexture, -1, NULL, NULL );
 	}
 
-	render->PopView( GetFrustum() );
+	render->PopView( pRenderContext, GetFrustum() );
 
 #if defined( _X360 )
 	pRenderContext->PopVertexShaderGPRAllocation();
@@ -6144,7 +6166,7 @@ void CBaseWorldView::PushView( float waterHeight )
 		pRenderContext->SetHeightClipMode( clipMode );
 
 		// Have to re-set up the view since we reset the size
-		render->Push3DView( *this, m_ClearFlags, GetWaterRefractionTexture(), GetFrustum() );
+		render->Push3DView( pRenderContext, *this, m_ClearFlags, GetWaterRefractionTexture(), GetFrustum() );
 
 		return;
 	}
@@ -6164,7 +6186,7 @@ void CBaseWorldView::PushView( float waterHeight )
 		pRenderContext->SetHeightClipZ( waterHeight );
 		pRenderContext->SetHeightClipMode( clipMode );
 
-		render->Push3DView( *this, m_ClearFlags, pTexture, GetFrustum() );
+		render->Push3DView( pRenderContext, *this, m_ClearFlags, pTexture, GetFrustum() );
 
 		SetLightmapScaleForWater();
 		return;
@@ -6218,7 +6240,7 @@ void CBaseWorldView::PopView()
 			}
 		}
 
-		render->PopView( GetFrustum() );
+		render->PopView( pRenderContext, GetFrustum() );
 		if (s_vSavedLinearLightMapScale.x>=0)
 		{
 			pRenderContext->SetToneMappingScaleLinear(s_vSavedLinearLightMapScale);
@@ -6238,9 +6260,10 @@ void CBaseWorldView::DrawSetup( float waterHeight, int nSetupFlags, float waterZ
 
 	bool bViewChanged = AdjustView( waterHeight );
 
+	CMatRenderContextPtr pRenderContext( materials );
 	if ( bViewChanged )
 	{
-		render->Push3DView( *this, 0, NULL, GetFrustum() );
+		render->Push3DView( pRenderContext, *this, 0, NULL, GetFrustum() );
 	}
 
 	render->BeginUpdateLightmaps();
@@ -6260,7 +6283,7 @@ void CBaseWorldView::DrawSetup( float waterHeight, int nSetupFlags, float waterZ
 
 	if ( bViewChanged )
 	{
-		render->PopView( GetFrustum() );
+		render->PopView( pRenderContext, GetFrustum() );
 	}
 
 	g_CurrentViewID = savedViewID;
@@ -6353,7 +6376,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 	CMatRenderContextPtr pRenderContext( materials );
 	if ( m_DrawFlags & DF_ABOVEWATER_RENDERING_HACK )
 	{
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_WRITE_FOG_FACTOR_TO_DEST_ALPHA, 1 );
+		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_L4D2_WRITE_WATER_FOG_TO_DESTALPHA, 1 );
 	}
 
 	// Update our render view flags.
@@ -6398,7 +6421,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 	if ( m_DrawFlags & DF_ABOVEWATER_RENDERING_HACK )
 	{
 		pRenderContext.GetFrom( materials );
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_WRITE_FOG_FACTOR_TO_DEST_ALPHA, 0 );
+		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_L4D2_WRITE_WATER_FOG_TO_DESTALPHA, 0 );
 
 		Rect_t viewportRect;
 		viewportRect.x = x; viewportRect.y = y; viewportRect.width = width; viewportRect.height = height;
@@ -7083,13 +7106,13 @@ bool CReflectiveGlassView::AdjustView( float flWaterHeight )
 
 void CReflectiveGlassView::PushView( float waterHeight )
 {
-	render->Push3DView( *this, m_ClearFlags, GetWaterReflectionTexture(), GetFrustum() );
+	CMatRenderContextPtr pRenderContext( materials );
+	render->Push3DView( pRenderContext, *this, m_ClearFlags, GetWaterReflectionTexture(), GetFrustum() );
 	 
 	Vector4D plane;
 	VectorCopy( m_ReflectionPlane.normal, plane.AsVector3D() );
 	plane.w = m_ReflectionPlane.dist + 0.1f;
 
-	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->PushCustomClipPlane( plane.Base() );
 }
 
@@ -7097,7 +7120,7 @@ void CReflectiveGlassView::PopView( )
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->PopCustomClipPlane( );
-	render->PopView( GetFrustum() );
+	render->PopView( pRenderContext, GetFrustum() );
 }
 
 
@@ -7150,13 +7173,13 @@ bool CRefractiveGlassView::AdjustView( float flWaterHeight )
 
 void CRefractiveGlassView::PushView( float waterHeight )
 {
-	render->Push3DView( *this, m_ClearFlags, GetWaterRefractionTexture(), GetFrustum() );
+	CMatRenderContextPtr pRenderContext( materials );
+	render->Push3DView( pRenderContext, *this, m_ClearFlags, GetWaterRefractionTexture(), GetFrustum() );
 
 	Vector4D plane;
 	VectorMultiply( m_ReflectionPlane.normal, -1, plane.AsVector3D() );
 	plane.w = -m_ReflectionPlane.dist + 0.1f;
 
-	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->PushCustomClipPlane( plane.Base() );
 }
 
@@ -7165,7 +7188,7 @@ void CRefractiveGlassView::PopView( )
 {
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->PopCustomClipPlane( );
-	render->PopView( GetFrustum() );
+	render->PopView( pRenderContext, GetFrustum() );
 }
 
 

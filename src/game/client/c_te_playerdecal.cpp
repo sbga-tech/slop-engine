@@ -233,7 +233,8 @@ void TE_PlayerDecal( IRecipientFilter& filter, float delay,
 		*pos, 
 		0, 
 		0,
-		rgbaColor );
+		rgbaColor,
+		0 );
 }
 
 //-----------------------------------------------------------------------------

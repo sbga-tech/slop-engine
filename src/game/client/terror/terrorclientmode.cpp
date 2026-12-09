@@ -2657,12 +2657,12 @@ public:
 		Frustum dummyFrustum;
 		float flSavedBlend;
 
-		render->Push3DView( *m_pGlowViewSetup, 0, NULL, dummyFrustum );
+		CMatRenderContextPtr pRenderContext( materials );
+		render->Push3DView( pRenderContext, *m_pGlowViewSetup, 0, NULL, dummyFrustum );
 		flSavedBlend = render->GetBlend();
 
 		render->SetBlend( 0 );
 
-		CMatRenderContextPtr pRenderContext( materials );
 		RenderableInstance_t instance;
 		ShaderStencilState_t state;
 		state.m_bEnable = true;
@@ -2705,7 +2705,7 @@ public:
 		pRenderContext->SetStencilState( stateDisable );
 
 		render->SetBlend( flSavedBlend );
-		render->PopView( dummyFrustum );
+		render->PopView( pRenderContext, dummyFrustum );
 	}
 
 private:
@@ -2864,7 +2864,7 @@ void TerrorClientMode::ApplyEntityGlowEffects( const CViewSetup *pSetup, CMatRen
 	glowViewSetup.zFar = 9999999.0f;
 
 	Frustum dummyFrustum;
-	render->Push3DView( glowViewSetup, 0, NULL, dummyFrustum );
+	render->Push3DView( pRenderContext, glowViewSetup, 0, NULL, dummyFrustum );
 
 	//=======================================================//
 	// Render players out of PVS and use target into stencil //
@@ -3021,7 +3021,7 @@ void TerrorClientMode::ApplyEntityGlowEffects( const CViewSetup *pSetup, CMatRen
 	//======================================================//
 	// Pop the glowViewSetup that has far z pushed far away //
 	//======================================================//
-	render->PopView( dummyFrustum );
+	render->PopView( pRenderContext, dummyFrustum );
 
 	//============================================================================================//
 	// If nothing needs to glow, return early before doing any of the image space rendering below //

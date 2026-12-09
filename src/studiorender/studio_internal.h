@@ -292,6 +292,8 @@ struct CStudioInstance
 	const MaterialLightingState_t *m_pDecalLightingState;
 	ITexture *m_pEnvCubemap;
 	Vector4D m_DiffuseModulation;
+	// L4D2 per-instance infected cutout packet; null for every model that is not a wounded infected.
+	const InfectedWoundRenderData_t *m_pWound;
 };
 
 struct CStudioPacket
@@ -318,6 +320,7 @@ struct CStudioPacket
 	const MaterialLightingState_t *m_pLightingState;
 	const MaterialLightingState_t *m_pDecalLightingState;
 	ITexture *m_pEnvCubemap; // local cubemap of the instance being replayed
+	const InfectedWoundRenderData_t *m_pWound; // L4D2 infected cutout packet of the instance being replayed
 };
 
 // A packet reduced to one of its instances. Poses, colour tables and per-instance overrides move with it.
@@ -338,6 +341,7 @@ inline CStudioPacket InstancePacket( const CStudioPacket &draw, int index )
 		view.m_pLightingState = instance.m_pLightingState;
 		view.m_pDecalLightingState = instance.m_pDecalLightingState;
 		view.m_pEnvCubemap = instance.m_pEnvCubemap;
+		view.m_pWound = instance.m_pWound;
 	}
 	if ( draw.m_pColors )
 		view.m_pColors += index * draw.m_List.m_pModel->m_ColorMeshCount;

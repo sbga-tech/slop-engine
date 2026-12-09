@@ -213,6 +213,7 @@ enum ModelDataCategory_t
 {
 	MODEL_DATA_LIGHTING_MODEL,	// data type returned is a RenderableLightingModel_t
 	MODEL_DATA_STENCIL,			// data type returned is a ShaderStencilState_t
+	MODEL_DATA_INFECTED_WOUNDS,	// data type returned is a InfectedWoundRenderData_t (L4D2)
 
 	MODEL_DATA_CATEGORY_COUNT,
 };

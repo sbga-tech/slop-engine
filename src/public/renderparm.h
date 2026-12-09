@@ -113,6 +113,9 @@ enum RenderParamFloat_t
 	// Frame-stable shader clock published by the L4D2 client at FRAME_RENDER_START (tree sway, water, engine post).
 	// It follows the DX12 slots so neither backend reinterprets the other's values.
 	FLOAT_RENDERPARM_L4D2_CURRENT_TIME = FLOAT_RENDERPARM_DX12_UPSCALE_LOD_BIAS + 2,
+	// L4D2's 2D skybox fog lerp (fogparams_t::m_fl2DSkyboxFogFactor); L4D2 kept it at float slot 0, which is 2019's
+	// FLOAT_RENDERPARM_DEST_ALPHA_DEPTH_SCALE. The DX12 sky shaders keep 2019's unfogged sky for now.
+	FLOAT_RENDERPARM_L4D2_2D_SKYBOX_FOG_FACTOR,
 
 	MAX_FLOAT_RENDER_PARMS = 20
 };

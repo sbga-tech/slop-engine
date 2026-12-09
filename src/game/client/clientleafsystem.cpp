@@ -161,7 +161,7 @@ public:
 	// methods of ISpatialLeafEnumerator
 public:
 
-	bool EnumerateLeaf( int leaf, int context );
+	bool EnumerateLeaf( int leaf, intp context );
 
 	// Adds a shadow to a leaf
 	void AddShadowToLeaf( int leaf, ClientLeafShadowHandle_t handle, bool bFlashlight );
@@ -1455,7 +1455,7 @@ void CClientLeafSystem::AddRenderableToLeaves( ClientRenderHandle_t handle, int 
 //-----------------------------------------------------------------------------
 // Inserts an element into the tree
 //-----------------------------------------------------------------------------
-bool CClientLeafSystem::EnumerateLeaf( int leaf, int context )
+bool CClientLeafSystem::EnumerateLeaf( int leaf, intp context )
 {
 	EnumResultList_t *pList = (EnumResultList_t *)context;
 	if ( ThreadInMainThread() )
@@ -2383,7 +2383,14 @@ int CClientLeafSystem::ExtractCulledRenderables( const SetupRenderInfo_t &info, 
 				// because we want to cache off the sq distance for fade computations
 				fltx4 f4Mins = LoadUnalignedSIMD( &rlInfo.m_vecMins.x );
 				fltx4 f4Maxs = LoadUnalignedSIMD( &rlInfo.m_vecMaxs.x );
-				fltx4 f4DistSq = CalcSqrDistanceToAABB( f4Mins, f4Maxs, f4Center );
+				// L4D2's collisionutils.h has a SIMD CalcSqrDistanceToAABB; 2019's has only the Vector version, with the
+				// same body inlined into IsBoxIntersectingSphere. Expand L4D2's helper here so both stay one formula.
+				fltx4 f4MinDelta = SubSIMD( f4Mins, f4Center );
+				fltx4 f4MaxDelta = SubSIMD( f4Center, f4Maxs );
+				f4MinDelta = MaxSIMD( f4MinDelta, Four_Zeros );
+				f4MaxDelta = MaxSIMD( f4MaxDelta, Four_Zeros );
+				fltx4 f4Delta = AddSIMD( f4MinDelta, f4MaxDelta );
+				fltx4 f4DistSq = Dot3SIMD( f4Delta, f4Delta );
 				if ( !IsAllGreaterThan( f4RadiusSq, f4DistSq ) )
 				{
 					// Necessary for dependent models to be grabbed

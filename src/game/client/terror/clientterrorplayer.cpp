@@ -276,7 +276,7 @@ CON_COMMAND( r_skyboxfogfactor, "Lerp between 2D skybox rendering and fog color.
 	if ( args.ArgC() == 2 )
 	{
 		float flFogFactor = V_atof( args.Arg( 1 ) );
-		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_2D_SKYBOX_FOG_FACTOR, flFogFactor );
+		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_L4D2_2D_SKYBOX_FOG_FACTOR, flFogFactor );
 	}
 }
 

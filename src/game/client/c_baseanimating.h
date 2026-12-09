@@ -163,7 +163,7 @@ public:
 	virtual int	InternalDrawModel( int flags, const RenderableInstance_t &instance );
 	virtual bool OnInternalDrawModel( ClientModelRenderInfo_t *pInfo );
 	virtual bool OnPostInternalDrawModel( ClientModelRenderInfo_t *pInfo );
-	void		DoInternalDrawModel( ClientModelRenderInfo_t *pInfo, DrawModelState_t *pState, matrix3x4_t *pBoneToWorldArray = NULL );
+	void		DoInternalDrawModel( class IMatRenderContext *pRenderContext, ClientModelRenderInfo_t *pInfo, DrawModelState_t *pState, matrix3x4_t *pBoneToWorldArray = NULL );
 
 	//
 	virtual CMouthInfo *GetMouth();
@@ -308,6 +308,9 @@ public:
 
 	void							SetModelScale( float scale );
 	float							GetModelScale() const;
+	// 2019 asks for the scale applied to the whole hierarchy, which L4D2 always applies (SetModelScale has no
+	// per-bone mode). game/shared/particlesystemquery.cpp (2019's copy) calls it.
+	float							GetModelHierarchyScale() const;
 
 	int								GetSequence();
 	void							SetSequence(int nSequence);
