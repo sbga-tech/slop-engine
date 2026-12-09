@@ -2934,12 +2934,15 @@ bool BuildSunSkyClip( CShadowViewData &data, const ShadowCache_t &cache, int cha
 	if ( !g_SunSkyTarget )
 	{
 		const int size = MAX( g_ShadowRes.csm, g_ShadowRes.sun );
+		// Created on the first shadowed view of a map; the startup allocation phase is closed by then.
+		materials->ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly();
 		materials->BeginRenderTargetAllocation();
 		g_SunSkyTarget = g_PassMaterials->CreateRenderTarget( { "shadow_sun_sky_clip", size, size,
 			RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
 			0, RenderTargetDescDX12::ClearDepthZero } );
 		if ( g_SunSkyTarget ) g_SunSkyTarget->AddRef();
 		materials->EndRenderTargetAllocation();
+		materials->FinishRenderTargetAllocation();
 		if ( !g_SunSkyTarget ) return Fail( SHADOWMAP_ERR_RESIDENCY );
 	}
 	data.Lease( g_SunSkyTarget );
@@ -3339,12 +3342,15 @@ int StaticPendingCompare( const StaticChartPlace_t *a, const StaticChartPlace_t 
 bool CreateStaticAtlasTarget()
 {
 	if ( g_StaticAtlas.target ) return true;
+	// Created on the first shadowed view of a map; the startup allocation phase is closed by then.
+	materials->ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly();
 	materials->BeginRenderTargetAllocation();
 	g_StaticAtlas.target=g_PassMaterials->CreateRenderTarget( { "shadow_static_atlas", kStaticAtlasWidth, kStaticAtlasHeight,
 		RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
 		0, RenderTargetDescDX12::ClearDepthZero } );
 	if ( g_StaticAtlas.target ) g_StaticAtlas.target->AddRef();
 	materials->EndRenderTargetAllocation();
+	materials->FinishRenderTargetAllocation();
 	return g_StaticAtlas.target!=NULL;
 }
 // One chart's static layer: world, static props, the certified rigid (unanimated) casters and fixed detail.

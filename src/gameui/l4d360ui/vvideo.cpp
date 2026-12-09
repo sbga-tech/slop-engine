@@ -1806,6 +1806,15 @@ static const Choice_t kMulticore[] =
 	{ "#GraphicsOptions_Enabled", { -1, 0, 0, 0, 0 } },
 };
 
+// cl_showperf: the standalone renderer's performance meter levels.
+static const Choice_t kPerfOverlay[] =
+{
+	{ "#GraphicsOptions_PerfOff", { 0, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_PerfFps", { 1, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_PerfStats", { 2, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_PerfBreakdown", { 3, 0, 0, 0, 0 } },
+};
+
 static const Choice_t kQuality4[] =
 {
 	{ "#GraphicsOptions_Low", { 0, 0, 0, 0, 0 } },
@@ -1999,6 +2008,7 @@ static const RowDef_t g_Rows[] =
 	{ "#GraphicsOptions_Multicore", TAB_DISPLAY, ROW_COMBO, { "mat_queue_mode", NULL, NULL, NULL, NULL }, kMulticore, ARRAYSIZE( kMulticore ), 0, 0, 0, "#GraphicsOptions_Restart", ROWF_NONE },
 	{ "#GraphicsOptions_VSync", TAB_DISPLAY, ROW_CHECK, { "mat_vsync", NULL, NULL, NULL, NULL }, NULL, 0, 0, 0, 0, NULL, ROWF_NONE },
 	{ "#GraphicsOptions_Fps", TAB_DISPLAY, ROW_SLIDER, { "fps_max", NULL, NULL, NULL, NULL }, NULL, 0, 0, 1000, 1, "#GraphicsOptions_FpsNote", ROWF_NONE },
+	{ "#GraphicsOptions_PerfOverlay", TAB_DISPLAY, ROW_COMBO, { "cl_showperf", NULL, NULL, NULL, NULL }, kPerfOverlay, ARRAYSIZE( kPerfOverlay ), 0, 0, 0, NULL, ROWF_NONE },
 	{ "#GraphicsOptions_PBR", TAB_DISPLAY, ROW_CHECK, { "mat_pbr_override", NULL, NULL, NULL, NULL }, NULL, 0, 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_Bicubic", TAB_DISPLAY, ROW_CHECK, { "r_lightmap_bicubic", NULL, NULL, NULL, NULL }, NULL, 0, 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_Detail", TAB_DISPLAY, ROW_SLIDER, { "cl_detaildist", NULL, NULL, NULL, NULL }, NULL, 0, 0, 4000, 50, NULL, ROWF_NONE },

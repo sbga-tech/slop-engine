@@ -1328,7 +1328,10 @@ void InitMaterialSystem( void )
 
 	UpdateMaterialSystemConfig();
 
+	// Recreating the well-known targets after startup needs the allocation phase the engine closed for the session.
+	materials->ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly();
 	InitWellKnownRenderTargets();
+	materials->FinishRenderTargetAllocation();
 
 	InitDebugMaterials();
 }

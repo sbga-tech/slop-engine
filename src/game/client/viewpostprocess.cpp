@@ -130,6 +130,119 @@ ConVar mat_fullbright( "mat_fullbright", "0", FCVAR_CHEAT );
 	ConVar mat_local_contrast_enable( "mat_local_contrast_enable", "0" );
 #endif
 
+//-----------------------------------------------------------------------------
+// L4D2's engine post material. Its dev/engine_post.vmt carries the local contrast, vignette, grain, vomit and fade
+// parameters; the stock 2019 engine post has none of them. Load the mod's VMT and re-point it at the native
+// TerrorEnginePost shader, which both the DX12 renderer and stdshader_dx9 register.
+//-----------------------------------------------------------------------------
+class CTerrorPostMaterials : public CAutoGameSystem
+{
+public:
+	enum GradeVar_t
+	{
+		GRADE_ALLOW_LOCAL_CONTRAST = 0,
+		GRADE_LOCAL_CONTRAST_ENABLE,
+		GRADE_ALLOW_NOISE,
+		GRADE_NOISE_ENABLE,
+		GRADE_ALLOW_VIGNETTE,
+		GRADE_VIGNETTE_ENABLE,
+		GRADE_NOISE_TEXTURE,
+		GRADE_VIGNETTE_TEXTURE,
+		GRADE_BLOOM_ENABLE,
+		GRADE_VOMIT_COLOR1,
+		GRADE_VOMIT_COLOR2,
+		GRADE_VOMIT_REFRACT,
+		GRADE_VAR_COUNT
+	};
+
+	CTerrorPostMaterials() : CAutoGameSystem( "TerrorPostMaterials" ), m_bEngineBloomAuthored( true ), m_bGradeVarsValid( false )
+	{
+		for ( int i = 0; i < GRADE_VAR_COUNT; ++i )
+			m_nGradeVarTokens[i] = 0;
+	}
+
+	IMaterial *GetEnginePost()
+	{
+		if ( !m_Engine.IsValid() )
+		{
+			KeyValues *material = new KeyValues( "TerrorEnginePost" );
+			if ( !material->LoadFromFile( filesystem, "materials/dev/engine_post.vmt", "GAME" ) )
+			{
+				material->deleteThis();
+				// L4D2's native owner falls back to FindMaterial, which yields its error material.
+				m_Engine.Init( "dev/engine_post", TEXTURE_GROUP_OTHER );
+				m_bGradeVarsValid = false;
+				return m_Engine;
+			}
+			material->SetName( "TerrorEnginePost" );
+			m_Engine.Init( "__l4d2/engine_post", material );
+			m_bGradeVarsValid = true;
+			IMaterialVar *pBloomEnable = GetGradeVar( GRADE_BLOOM_ENABLE );
+			m_bEngineBloomAuthored = pBloomEnable && pBloomEnable->GetIntValue() != 0;
+		}
+		return m_Engine;
+	}
+
+	virtual bool Init() OVERRIDE
+	{
+		GetEnginePost();
+		return true;
+	}
+
+	IMaterialVar *GetGradeVar( GradeVar_t var )
+	{
+		if ( !m_bGradeVarsValid )
+			return NULL;
+		static const char *const names[GRADE_VAR_COUNT] = {
+			"$allowlocalcontrast", "$localcontrastenable", "$allownoise", "$noiseenable",
+			"$allowvignette", "$vignetteenable", "$noisetexture", "$internal_vignettetexture",
+			"$bloomenable", "$vomitcolor1", "$vomitcolor2", "$vomitrefractscale" };
+		// A material reload replaces the variables even while m_Engine stays valid.
+		IMaterialVar *pVar = m_Engine->FindVarFast( names[var], &m_nGradeVarTokens[var] );
+		return pVar && pVar->IsDefined() ? pVar : NULL;
+	}
+
+	// The DX12 post stack owns bloom; the engine post keeps its authored bloom only when it is the sole bloom.
+	void SetEngineBloomEnabled( bool enable )
+	{
+		IMaterialVar *pBloomEnable = GetGradeVar( GRADE_BLOOM_ENABLE );
+		if ( pBloomEnable )
+			pBloomEnable->SetIntValue( enable && m_bEngineBloomAuthored );
+	}
+
+	IMaterial *GetPrepare( int pass )
+	{
+		if ( !m_Prepare[pass].IsValid() )
+		{
+			static const char *names[5] = { "__l4d2/post_downsample", "__l4d2/post_blur_x", "__l4d2/post_blur_y_clear",
+				"__l4d2/post_downsample_hdr", "__l4d2/post_blur_y" };
+			KeyValues *material = new KeyValues( "TerrorPostPrepare" );
+			material->SetString( "$basetexture", ( pass == 0 || pass == 3 ) ? "_rt_FullFrameFB" : pass == 1 ? "_rt_SmallFB0" : "_rt_SmallFB1" );
+			material->SetInt( "$pass", pass );
+			material->SetInt( "$ignorez", 1 );
+			m_Prepare[pass].Init( names[pass], material );
+		}
+		return m_Prepare[pass];
+	}
+
+	virtual void Shutdown() OVERRIDE
+	{
+		m_Engine.Shutdown();
+		for ( int i = 0; i < 5; ++i )
+			m_Prepare[i].Shutdown();
+		m_bGradeVarsValid = false;
+	}
+
+private:
+	CMaterialReference m_Engine;
+	CMaterialReference m_Prepare[5];
+	unsigned int m_nGradeVarTokens[GRADE_VAR_COUNT];
+	bool m_bEngineBloomAuthored;
+	bool m_bGradeVarsValid;
+};
+
+static CTerrorPostMaterials g_TerrorPostMaterials;
+
 static void SetRenderTargetAndViewPort(ITexture *rt)
 {
     tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
@@ -1875,6 +1988,184 @@ static ConVar mat_postprocess_x( "mat_postprocess_x", "4" );
 static ConVar mat_postprocess_y( "mat_postprocess_y", "1" );
 static ConVar mat_postprocess_enable( "mat_postprocess_enable", "1", FCVAR_CHEAT );
 
+#ifdef TERROR
+static bool Terror_HasVomitScreenSpaceParticles()
+{
+	C_TerrorPlayer *pPlayer = C_TerrorPlayer::GetLocalOrInEyeTerrorPlayer();
+	return pPlayer && pPlayer->AreScreenSpaceVomitParticlesActive();
+}
+#else
+static bool Terror_HasVomitScreenSpaceParticles()
+{
+	return false;
+}
+#endif
+
+// L4D2's EnginePost preparation: full frame to the quarter buffer, X blur, then Y blur that also clears RGB to the
+// particle canvas colour. The alpha of the last pass is the local luminance base the material contrasts against.
+static void Terror_PrepareEnginePost( IMatRenderContext *pRenderContext )
+{
+	ITexture *pFull = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
+	ITexture *pSmall0 = materials->FindTexture( "_rt_SmallFB0", TEXTURE_GROUP_RENDER_TARGET );
+	ITexture *pSmall1 = materials->FindTexture( "_rt_SmallFB1", TEXTURE_GROUP_RENDER_TARGET );
+	const int nWidth = pFull->GetActualWidth();
+	const int nHeight = pFull->GetActualHeight();
+	const int nQuarterWidth = nWidth / 4;
+	const int nQuarterHeight = nHeight / 4;
+
+	pRenderContext->PushRenderTargetAndViewport();
+	SetRenderTargetAndViewPort( pSmall0 );
+	pRenderContext->DrawScreenSpaceRectangle( g_TerrorPostMaterials.GetPrepare( 0 ), 0, 0, nQuarterWidth, nQuarterHeight,
+		0, 0, nWidth - 2, nHeight - 2, nWidth, nHeight );
+	SetRenderTargetAndViewPort( pSmall1 );
+	pRenderContext->DrawScreenSpaceRectangle( g_TerrorPostMaterials.GetPrepare( 1 ), 0, 0, nQuarterWidth, nQuarterHeight,
+		0, 0, nQuarterWidth - 1, nQuarterHeight - 1, nQuarterWidth, nQuarterHeight );
+	SetRenderTargetAndViewPort( pSmall0 );
+	pRenderContext->DrawScreenSpaceRectangle( g_TerrorPostMaterials.GetPrepare( 2 ), 0, 0, nQuarterWidth, nQuarterHeight,
+		0, 0, nQuarterWidth - 1, nQuarterHeight - 1, nQuarterWidth, nQuarterHeight );
+	pRenderContext->PopRenderTargetAndViewport();
+}
+
+// The grade the DX12 composite can fuse into its own output. Only a full-viewport, non-HDR composite qualifies; any
+// view fade keeps the material path so its exact composition stays intact.
+static bool Terror_GetCompactGrade( PostGradeDX12_t &grade, int nHeight )
+{
+	const int nSlot = GET_ACTIVE_SPLITSCREEN_SLOT();
+	if ( s_viewFadeColor[nSlot][3] > 0.0f || s_flFadeToBlackStrength[nSlot] != 0.0f )
+		return false;
+	IMaterial *pPost = g_TerrorPostMaterials.GetEnginePost();
+	if ( !pPost || pPost->IsErrorMaterial() || V_stricmp( pPost->GetShaderName(), "TerrorEnginePost" ) )
+		return false;
+
+	static ConVarRef contrastScale( "mat_local_contrast_scale_override" );
+	static ConVarRef edgeScale( "mat_local_contrast_edge_scale_override" );
+	static ConVarRef vignetteStart( "mat_local_contrast_vignette_start_override" );
+	static ConVarRef vignetteEnd( "mat_local_contrast_vignette_end_override" );
+	static ConVarRef grainScale( "mat_grain_scale_override" );
+	IMaterialVar *pAllowLocalContrast = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_ALLOW_LOCAL_CONTRAST );
+	IMaterialVar *pLocalContrastEnable = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_LOCAL_CONTRAST_ENABLE );
+	IMaterialVar *pAllowNoise = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_ALLOW_NOISE );
+	IMaterialVar *pNoiseEnable = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_NOISE_ENABLE );
+	IMaterialVar *pAllowVignette = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_ALLOW_VIGNETTE );
+	IMaterialVar *pVignetteEnable = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_VIGNETTE_ENABLE );
+	if ( !pAllowLocalContrast || !pLocalContrastEnable || !pAllowNoise || !pNoiseEnable ||
+		!pAllowVignette || !pVignetteEnable )
+		return false;
+
+	const bool bLocalContrast = pAllowLocalContrast->GetIntValue() && pLocalContrastEnable->GetIntValue();
+	grade.contrast[0] = bLocalContrast ? ( contrastScale.GetFloat() == 0.f ? s_flLocalContrastStrength[nSlot] : contrastScale.GetFloat() ) : 0.f;
+	grade.contrast[1] = bLocalContrast ? ( edgeScale.GetFloat() < -1.f ? s_flLocalContrastEdgeStrength[nSlot] : edgeScale.GetFloat() ) : 0.f;
+	grade.contrast[2] = bLocalContrast ? ( vignetteStart.GetFloat() < 0.f ? s_flVignetteStart[nSlot] : vignetteStart.GetFloat() ) : 0.f;
+	grade.contrast[3] = bLocalContrast ? ( vignetteEnd.GetFloat() < 0.f ? s_flVignetteEnd[nSlot] : vignetteEnd.GetFloat() ) : 1.f;
+	if ( bLocalContrast && ( !mat_local_contrast_enable.GetBool() || grade.contrast[3] <= grade.contrast[2] ) )
+		return false;
+
+	const bool bNoise = nHeight >= 720 && pAllowNoise->GetIntValue() && pNoiseEnable->GetIntValue();
+	const bool bVignette = pAllowVignette->GetIntValue() && pVignetteEnable->GetIntValue();
+	grade.finish[0] = bNoise ? s_flGrainStrength[nSlot] * ( grainScale.GetFloat() == -1.f ? 1.f : grainScale.GetFloat() ) : 0.f;
+	grade.finish[1] = fmodf( gpGlobals->curtime, 1000.f );
+	grade.finish[2] = bVignette ? s_flTopVignetteStrength[nSlot] : 0.f;
+	grade.finish[3] = 1.f;
+	grade.controller[0] = bLocalContrast && s_flVignetteBlurStrength[nSlot] > 0.f ? s_flVignetteBlurStrength[nSlot] : 0.f;
+	grade.pNoise = NULL;
+	if ( grade.finish[0] > 0.f )
+	{
+		IMaterialVar *pNoiseTexture = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_NOISE_TEXTURE );
+		if ( !pNoiseTexture || !pNoiseTexture->IsTexture() )
+			return false;
+		grade.pNoise = pNoiseTexture->GetTextureValue();
+	}
+	grade.pVignette = NULL;
+	if ( grade.finish[2] != 0.f )
+	{
+		IMaterialVar *pVignetteTexture = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_VIGNETTE_TEXTURE );
+		if ( !pVignetteTexture || !pVignetteTexture->IsTexture() )
+			return false;
+		grade.pVignette = pVignetteTexture->GetTextureValue();
+	}
+	if ( ( grade.pNoise && grade.pNoise->IsError() ) || ( grade.pVignette && grade.pVignette->IsError() ) )
+		return false;
+
+	grade.pVomit = NULL;
+	if ( Terror_HasVomitScreenSpaceParticles() )
+	{
+		IMaterialVar *pColor1 = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_VOMIT_COLOR1 );
+		IMaterialVar *pColor2 = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_VOMIT_COLOR2 );
+		IMaterialVar *pRefract = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_VOMIT_REFRACT );
+		if ( !pColor1 || !pColor2 || !pRefract )
+			return false;
+		grade.pVomit = materials->FindTexture( "_rt_SmallFB0", TEXTURE_GROUP_RENDER_TARGET );
+		if ( !grade.pVomit || grade.pVomit->IsError() )
+			return false;
+		pColor1->GetVecValue( grade.vomitColor1, 3 );
+		pColor2->GetVecValue( grade.vomitColor2, 3 );
+		grade.vomitColor1[3] = pRefract->GetFloatValue();
+		grade.controller[3] = 1.f;
+		// Coverage and refraction come from the same first-person particle canvas the material path builds.
+		CMatRenderContextPtr pRenderContext( materials );
+		pRenderContext->PushRenderTargetAndViewport( grade.pVomit );
+		pRenderContext->ClearColor4ub( 128, 128, 0, 0 );
+		pRenderContext->ClearBuffers( true, false, false );
+		pRenderContext->PopRenderTargetAndViewport();
+		RenderVomitScreenSpaceParticles( pRenderContext, 0, 0, nHeight, nHeight );
+	}
+	return true;
+}
+
+// The material path used whenever the composite cannot fuse the grade: the same L4D2 effects over the post stack's
+// result, or the whole engine post under -dx9 and mat_postfx_dx12 0.
+static void Terror_RenderEnginePost( IMatRenderContext *pRenderContext, int x, int y, int w, int h,
+	bool bPostVGui, float flBloomScale, bool bEngineBloom )
+{
+	PIXEVENT( pRenderContext, "Terror engine post" );
+
+	const bool bColorCorrection = !bPostVGui && g_pColorCorrectionMgr->HasNonZeroColorCorrectionWeights() &&
+		mat_colorcorrection.GetInt();
+	pRenderContext->EnableColorCorrection( bColorCorrection );
+
+	g_TerrorPostMaterials.SetEngineBloomEnabled( bEngineBloom );
+
+	IMaterial *pPost = g_TerrorPostMaterials.GetEnginePost();
+	IMaterialVar *pLocalContrast = g_TerrorPostMaterials.GetGradeVar( CTerrorPostMaterials::GRADE_LOCAL_CONTRAST_ENABLE );
+	const bool bLocalContrast = pLocalContrast && pLocalContrast->GetIntValue() != 0 && mat_local_contrast_enable.GetBool();
+	const bool bVomit = Terror_HasVomitScreenSpaceParticles();
+
+	if ( !s_bScreenEffectTextureIsUpdated )
+	{
+		UpdateScreenEffectTexture( 0, x, y, w, h, false );
+		s_bScreenEffectTextureIsUpdated = true;
+	}
+	if ( bLocalContrast || bVomit )
+	{
+		Terror_PrepareEnginePost( pRenderContext );
+		if ( bVomit )
+		{
+			RenderVomitScreenSpaceParticles( pRenderContext, x, y, w, h );
+		}
+	}
+
+	ITexture *pSrc = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
+	ITexture *pSmall = materials->FindTexture( "_rt_SmallFB0", TEXTURE_GROUP_RENDER_TARGET );
+	const int nSrcWidth = pSrc->GetActualWidth();
+	const int nSrcHeight = pSrc->GetActualHeight();
+	Vector4D fullViewportBloomUVs( x * 0.25f, y * 0.25f - 0.5f, ( x + w ) * 0.25f - 1.0f, ( y + h ) * 0.25f - 1.0f );
+	Vector4D fullViewportFBUVs( x, y, x + w - 1, y + h - 1 );
+	Vector2D destTexSize( nSrcWidth, nSrcHeight );
+
+	// 2019's Engine_Post crashed on the first frame when colour correction ran outside the debugger; retain that guard.
+	static bool bFirstFrame = !IsX360();
+	if ( !bFirstFrame || !bColorCorrection )
+	{
+		CEnginePostMaterialProxy::SetupEnginePostMaterial( fullViewportBloomUVs, fullViewportFBUVs, destTexSize,
+			false, false, bColorCorrection, 0.0f, flBloomScale );
+		pRenderContext->DrawScreenSpaceRectangle( pPost, 0, 0, w, h,
+			fullViewportBloomUVs[0], fullViewportBloomUVs[1], fullViewportBloomUVs[2], fullViewportBloomUVs[3],
+			pSmall->GetActualWidth(), pSmall->GetActualHeight(),
+			GetClientWorldEntity()->GetClientRenderable(), mat_postprocess_x.GetInt(), mat_postprocess_y.GetInt() );
+	}
+	bFirstFrame = false;
+}
+
 void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, bool bPostVGui )
 {
 	// don't do this if disabled or in alt-tab
@@ -1945,214 +2236,32 @@ void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 		return;
 	}
 
-	// Set software-AA on by default for 360
-	if ( mat_software_aa_strength.GetFloat() == -1.0f )
-	{
-		if ( IsX360() )
-		{
-			mat_software_aa_strength.SetValue( 1.0f );
-			if ( g_pMaterialSystem->GetCurrentConfigForVideoCard().m_VideoMode.m_Height > 480 )
-			{
-				mat_software_aa_quality.SetValue( 0 );
-			}
-			else
-			{
-				// For standard-def, we have fewer pixels so we can afford 'high quality' mode (5->9 taps/pixel)
-				mat_software_aa_quality.SetValue( 1 );
+	// L4D2's engine post material owns local contrast, vignette, grain, vomit and fade. The native post stack owns
+	// bloom, the tone curve and colour correction (mat_postfx_dx12), so the material keeps bloom only when it is the
+	// sole bloom.
+	const float flBloomScale = GetBloomAmount();
+	const bool bPostProcessDX12 = !bPostVGui && PostProcessDX12_Active();
 
-				// Disable in 480p for now
-				mat_software_aa_strength.SetValue( 0.0f );
-			}
-		}
-		else
-		{
-			mat_software_aa_strength.SetValue( 0.0f );
-		}
-	}
-
-	// Same trick for setting up the vgui aa strength
-	if ( mat_software_aa_strength_vgui.GetFloat() == -1.0f )
-	{
-		if ( IsX360() && (g_pMaterialSystem->GetCurrentConfigForVideoCard().m_VideoMode.m_Height == 720) )
-		{
-			mat_software_aa_strength_vgui.SetValue( 2.0f );
-		}
-		else
-		{
-			mat_software_aa_strength_vgui.SetValue( 1.0f );
-		}
-	}
-
-	float flAAStrength;
-
-	// We do a second AA blur pass over the TF intro menus. use mat_software_aa_strength_vgui there instead
-	if ( IsX360() && bPostVGui )
-	{
-		flAAStrength = mat_software_aa_strength_vgui.GetFloat();
-	}
-	else
-	{
-		flAAStrength = mat_software_aa_strength.GetFloat();
-	}
-
-	// Bloom, software-AA and color-correction (applied in 1 pass, after generation of the bloom texture)
-	float flBloomScale = GetBloomAmount();
-	bool  bPerformSoftwareAA	= ( flAAStrength != 0.0f );
-	bool  bPerformBloom			= !bPostVGui && ( flBloomScale > 0.0f );
-	bool  bPerformColCorrect	= !bPostVGui && 
-								  g_pColorCorrectionMgr->HasNonZeroColorCorrectionWeights() &&
-								  mat_colorcorrection.GetInt();
-
-	// The DX12 post stack owns bloom, lens effects, the tone curve and colour correction (mat_postfx_dx12). The
-	// engine post pass below then only applies local contrast, vignette, grain, vomit and fade to its result.
-	if ( !bPostVGui && PostProcessDX12_Active() )
+	PostGradeDX12_t grade = {};
+	const bool bFuseGrade = bPostProcessDX12 && PostProcessDX12_CanFuseGrade( x, y, w, h, flBloomScale ) &&
+		Terror_GetCompactGrade( grade, h );
+	if ( bPostProcessDX12 )
 	{
 		const CViewSetup *pPostView = view ? view->GetViewSetup() : NULL;
 		const float flPostFov = pPostView ? pPostView->fov : 90.f;
 		const float flPostAspect = pPostView && pPostView->m_flAspectRatio > 0.f ? pPostView->m_flAspectRatio : static_cast<float>( w ) / MAX( h, 1 );
+		// The composite applies L4D2's colour correction only when it also fuses the grade.
+		const bool bColorCorrection = bFuseGrade && g_pColorCorrectionMgr->HasNonZeroColorCorrectionWeights() &&
+			mat_colorcorrection.GetInt();
 		pRenderContext->SetRenderTarget( NULL );
-		PostProcessDX12_Render( pRenderContext, x, y, w, h, flBloomScale, bPerformColCorrect, flPostFov, flPostAspect );
+		PostProcessDX12_Render( pRenderContext, x, y, w, h, flBloomScale, bColorCorrection, flPostFov, flPostAspect,
+			NULL, bFuseGrade ? &grade : NULL );
 		s_bScreenEffectTextureIsUpdated = false;
-		bPerformBloom = false;
-		bPerformColCorrect = false;
 	}
-
-	pRenderContext->EnableColorCorrection( bPerformColCorrect );
-
-	bool bPerformLocalContrastEnhancement = false;
-	IMaterial* pPostMat;
-	if ( engine->IsSplitScreenActive() )
-		pPostMat = materials->FindMaterial( "dev/engine_post_splitscreen", TEXTURE_GROUP_OTHER, true );
-	else
-		pPostMat = materials->FindMaterial( "dev/engine_post", TEXTURE_GROUP_OTHER, true );
-	if ( pPostMat )
+	if ( !bFuseGrade )
 	{
-		IMaterialVar* pMatVar = pPostMat->FindVar( "$localcontrastenable", NULL, false );
-		if ( pMatVar )
-		{
-			bPerformLocalContrastEnhancement = pMatVar->GetIntValue() && mat_local_contrast_enable.GetBool();
-		}
-	}
-
-	if ( true )
-	{
-		ITexture *pSrc = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
-		int nSrcWidth = pSrc->GetActualWidth();
-		int nSrcHeight = pSrc->GetActualHeight();
-
-		ITexture *dest_rt1 = materials->FindTexture( "_rt_SmallFB1", TEXTURE_GROUP_RENDER_TARGET );
-
-		if ( !s_bScreenEffectTextureIsUpdated )
-		{
-			UpdateScreenEffectTexture( 0, x, y, w, h, false );
-			s_bScreenEffectTextureIsUpdated = true;
-		}
-
-		if ( g_bDumpRenderTargets )
-		{
-			DumpTGAofRenderTarget( nSrcWidth, nSrcHeight, "FullFrameFB" );
-		}
-		
-		bool bScreenSpaceVomitEnable = false;
-#ifdef TERROR
-		C_TerrorPlayer* pLocalPlayer = C_TerrorPlayer::GetLocalOrInEyeTerrorPlayer();
-		bScreenSpaceVomitEnable = ( pLocalPlayer && pLocalPlayer->AreScreenSpaceVomitParticlesActive() );
-#endif
-
-		if ( bPerformBloom || bPerformLocalContrastEnhancement || bScreenSpaceVomitEnable )
-		{
-			Generate8BitBloomTexture( pRenderContext, x, y, w, h, true );
-		}
-
-#ifdef TERROR
-		// NOTE: the RenderVomitScreenSpaceParticles() call must stay right after Generate8BitBloomTexture(),
-		// because on the 360 it relies on the contents of the low-res blur buffer staying in EDRAM unaltered
-		// between the two calls. (Screenspace vomit uses RGB channels, local contrast uses A of the low-res
-		// render target)
-		if ( bScreenSpaceVomitEnable )
-		{
-			RenderVomitScreenSpaceParticles( pRenderContext, x, y, w, h );
-		}
-#endif
-
-		// Now add bloom (dest_rt0) to the framebuffer and perform software anti-aliasing and
-		// colour correction, all in one pass (improves performance, reduces quantization errors)
-		//
-		// First, set up texel coords (in the bloom and fb textures) at the centres of the outer pixel of the viewport:
-		float flFbWidth = ( float )pSrc->GetActualWidth();
-		float flFbHeight = ( float )pSrc->GetActualHeight();
-
-		Vector4D fullViewportPostSrcCorners(	0.0f,	-0.5f,	nSrcWidth/4-1,	nSrcHeight/4-1 );
-		Vector4D fullViewportPostSrcRect( nSrcWidth * ( ( x + 0 ) / flFbWidth ) / 4.0f + 0.0f, nSrcHeight * ( ( y + 0 ) / flFbHeight ) / 4.0f - 0.5f,
-										  nSrcWidth * ( ( x + w ) / flFbWidth ) / 4.0f - 1.0f, nSrcHeight * ( ( y + h ) / flFbHeight ) / 4.0f - 1.0f );
-		Vector4D fullViewportPostDestCorners(	0.0f,	 0.0f,	nSrcWidth - 1,	nSrcHeight - 1 );
-		Rect_t   fullViewportPostDestRect = {	x,		 y,		w,				h };
-		Vector2D destTexSize(									nSrcWidth,		nSrcHeight );
-
-		// When the viewport is not fullscreen, the UV-space size of a pixel changes
-		// (due to a stretchrect blit being used in UpdateScreenEffectTexture()), so
-		// we need to adjust the corner-pixel UVs sent to our drawrect call:
-		Vector2D uvScale(	( nSrcWidth  - ( nSrcWidth  / (float)w ) ) / ( nSrcWidth  - 1 ),
-							( nSrcHeight - ( nSrcHeight / (float)h ) ) / ( nSrcHeight - 1 ) );
-		CenterScaleQuadUVs( fullViewportPostSrcCorners,  uvScale );
-		CenterScaleQuadUVs( fullViewportPostDestCorners, uvScale );
-
-		Rect_t   partialViewportPostDestRect   = fullViewportPostDestRect;
-		Vector4D partialViewportPostSrcCorners = fullViewportPostSrcCorners;
-		if ( debug_postproc.GetInt() == 2 )
-		{
-			// Restrict the post effects to the centre quarter of the screen
-			// (we only use a portion of the bloom texture, so this *does* affect bloom texture UVs)
-			partialViewportPostDestRect.x		+= 0.25f*fullViewportPostDestRect.width;
-			partialViewportPostDestRect.y		+= 0.25f*fullViewportPostDestRect.height;
-			partialViewportPostDestRect.width	-= 0.50f*fullViewportPostDestRect.width;
-			partialViewportPostDestRect.height	-= 0.50f*fullViewportPostDestRect.height;
-
-			// This math interprets texel coords as being at corner pixel centers (*not* at corner vertices):
-			Vector2D uvScale(	1.0f - ( (w / 2) / (float)(w - 1) ),
-								1.0f - ( (h / 2) / (float)(h - 1) ) );
-			CenterScaleQuadUVs( partialViewportPostSrcCorners, uvScale );
-		}
-
-		// Temporary hack... Color correction was crashing on the first frame 
-		// when run outside the debugger for some mods (DoD). This forces it to skip
-		// a frame, ensuring we don't get the weird texture crash we otherwise would.
-		// FIXME: This will be removed when the true cause is found [added: Main CL 144694]
-		static bool bFirstFrame = !IsX360();
-		if ( !bFirstFrame || !bPerformColCorrect )
-		{
-            tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "ColorCorrection" );
-
-			HDRType_t hdrType = g_pMaterialSystemHardwareConfig->GetHDRType();
-			if ( hdrType == HDR_TYPE_FLOAT )
-			{
-				// reset to render the final combine passes to the "real" display backbuffer
-				pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_BACK_BUFFER_INDEX, BACK_BUFFER_INDEX_DEFAULT );
-				pRenderContext->SetRenderTarget( NULL );
-			}
-
-			Vector4D v4dFullViewportPostDestRect( fullViewportPostDestRect.x, fullViewportPostDestRect.y,
-												  fullViewportPostDestRect.x + fullViewportPostDestRect.width - 1,
-												  fullViewportPostDestRect.y + fullViewportPostDestRect.height - 1 );
-
-			CEnginePostMaterialProxy::SetupEnginePostMaterial( fullViewportPostSrcRect, v4dFullViewportPostDestRect, destTexSize, bPerformSoftwareAA, bPerformBloom, bPerformColCorrect, flAAStrength, flBloomScale );
-
-			pRenderContext->DrawScreenSpaceRectangle( pPostMat,
-													  0, 0,
-													  partialViewportPostDestRect.width, partialViewportPostDestRect.height,
-													  fullViewportPostSrcRect.x, fullViewportPostSrcRect.y,
-													  fullViewportPostSrcRect.z, fullViewportPostSrcRect.w,
-
-													  dest_rt1->GetActualWidth(), dest_rt1->GetActualHeight(),
-													  GetClientWorldEntity()->GetClientRenderable(),
-													  mat_postprocess_x.GetInt(), mat_postprocess_y.GetInt() );
-
-			if ( g_bDumpRenderTargets )
-			{
-				DumpTGAofRenderTarget( partialViewportPostDestRect.width, partialViewportPostDestRect.height, "EnginePost" );
-			}
-		}
-		bFirstFrame = false;
+		Terror_RenderEnginePost( pRenderContext, x, y, w, h, bPostVGui,
+			bPostProcessDX12 ? 0.0f : flBloomScale, !bPostProcessDX12 );
 	}
 
 	GetCurrentTonemappingSystem()->DisplayHistogram();

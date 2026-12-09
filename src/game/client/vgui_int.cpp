@@ -435,6 +435,7 @@ static void VGui_VideoMode_AdjustForModeChange( void )
 	iopanel->Destroy();
 #endif
 	fps->Destroy();
+	ShowPerfPanel_Destroy();
 	messagechars->Destroy();
 	loadingdisc->Destroy();
 
@@ -450,6 +451,7 @@ static void VGui_VideoMode_AdjustForModeChange( void )
 
 	// Debugging or related tool
 	fps->Create( toolParent );
+	ShowPerfPanel_Create( toolParent );
 #if defined( TRACK_BLOCKING_IO )
 	iopanel->Create( gameDLLPanel );
 #endif
@@ -544,6 +546,7 @@ void VGui_CreateGlobalPanels( void )
 
 	// Debugging or related tool
 	fps->Create( toolParent );
+	ShowPerfPanel_Create( toolParent );
 #if defined( TRACK_BLOCKING_IO )
 	iopanel->Create( gameDLLPanel );
 #endif
@@ -568,6 +571,7 @@ void VGui_Shutdown()
 	iopanel->Destroy();
 #endif
 	fps->Destroy();
+	ShowPerfPanel_Destroy();
 
 	messagechars->Destroy();
 	loadingdisc->Destroy();

@@ -419,6 +419,7 @@ $Project
 			$File	"vgui_consolepanel.cpp"
 			$File	"vgui_debugoverlaypanel.cpp"
 			$File	"vgui_fpspanel.cpp"
+			$File	"vgui_showperf.cpp"
 			$File	"vgui_game_viewport.cpp"
 			$File	"vgui_grid.cpp"
 			$File	"vgui_int.cpp"

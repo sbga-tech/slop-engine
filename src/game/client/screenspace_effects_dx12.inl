@@ -196,6 +196,8 @@ bool EnsureTarget( ITexture *&target, const char *name, int width, int height, I
 {
 	if ( target && target->GetActualWidth() == width && target->GetActualHeight() == height )
 		return true;
+	// First use is in a game frame, after the engine closed the startup allocation phase for the session.
+	s_pEffectMaterialSystem->ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly();
 	s_pEffectMaterialSystem->BeginRenderTargetAllocation();
 	ITexture *next = s_pSceneSystem->CreateRenderTarget( { name, width, height, RT_SIZE_LITERAL, format, depth,
 		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | textureFlags, 0, flags } );
@@ -207,6 +209,7 @@ bool EnsureTarget( ITexture *&target, const char *name, int width, int height, I
 		target = next;
 	}
 	s_pEffectMaterialSystem->EndRenderTargetAllocation();
+	s_pEffectMaterialSystem->FinishRenderTargetAllocation();
 	return target != nullptr;
 }
 

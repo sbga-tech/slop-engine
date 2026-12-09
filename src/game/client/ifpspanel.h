@@ -41,4 +41,9 @@ public:
 extern IFPSPanel *fps;
 extern IShowBlockingPanel *iopanel;
 
+// cl_showperf's own panel; the retail cl_showfps panel and cvar are untouched.
+void ShowPerfPanel_Create( vgui::VPANEL parent );
+void ShowPerfPanel_Destroy();
+void ShowPerfPanel_OnFrameStage( int nStage );
+
 #endif // IFPSPANEL_H

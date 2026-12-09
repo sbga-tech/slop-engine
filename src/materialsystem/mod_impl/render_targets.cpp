@@ -440,7 +440,7 @@ ITexture *CMaterialSystem::CreateNamedRenderTargetTextureEx2( const char *name, 
 {
 	if ( !s_Allocating )
 	{
-		Warning( "CreateNamedRenderTargetTextureEx2 called outside render-target allocation\n" );
+		Warning( "CreateNamedRenderTargetTextureEx2 called outside render-target allocation: %s\n", name ? name : "(null)" );
 		return nullptr;
 	}
 	MaterialTransaction transaction;

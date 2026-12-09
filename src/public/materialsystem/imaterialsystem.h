@@ -2173,12 +2173,9 @@ private:
 };
 
 
-// [mhansen] Enable PIX only in debug and profile builds for Xbox 360
-#if ( defined( _X360 ) && ( defined( PROFILE ) || defined( _DEBUG ) ) )
-#define PIX_ENABLE 1		// set this to 1 and build engine/studiorender to enable pix events in the engine
-#else
-#define PIX_ENABLE 0
-#endif
+// The DX12 renderer's performance overlay and its GPU pass breakdown are driven by these markers, so they stay on
+// for every build the renderer ships in.
+#define PIX_ENABLE 1
 
 
 #if PIX_ENABLE

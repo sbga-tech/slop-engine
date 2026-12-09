@@ -34,6 +34,7 @@ static void RestoreComputeTargets( int /* nChangeFlags */ )
 {
 	// The material system has drained the queue and restored the physical framebuffer.
 	// The literal motion tiles and compact bloom chains must be sized from that new extent.
+	materials->ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly();
 	materials->BeginRenderTargetAllocation();
 	MotionVectorsDX12_ShutdownRenderTarget();
 	MotionVectorsDX12_CreateRenderTarget( materials, g_pMaterialSystemHardwareConfig );
@@ -44,10 +45,15 @@ static void RestoreComputeTargets( int /* nChangeFlags */ )
 	PostProcessDX12_Init( g_pMaterialSystemHardwareConfig );
 	PostProcessDX12_CreateRenderTargets( materials, g_pMaterialSystemHardwareConfig );
 	materials->EndRenderTargetAllocation();
+	materials->FinishRenderTargetAllocation();
 }
 
 void CTerrorRenderTargets::InitClientRenderTargets( IMaterialSystem* pMaterialSystem, IMaterialSystemHardwareConfig* pHardwareConfig )
 {
+	// The client render-target owner is the allocation owner: L4D2 creates every client target here, whatever the
+	// engine's own phase is when this callback runs.
+	pMaterialSystem->ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly();
+
 	// Water effects. No camera texture needed.
 
 	SetupClientRenderTargets( pMaterialSystem, pHardwareConfig, 1024, 0 );
@@ -64,8 +70,12 @@ void CTerrorRenderTargets::InitClientRenderTargets( IMaterialSystem* pMaterialSy
 	SceneDX12_Init( pMaterialSystem );
 	PostProcessDX12_Init( pHardwareConfig );
 	PostProcessDX12_CreateRenderTargets( pMaterialSystem, pHardwareConfig );
-	if ( pMaterialSystem->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) )
+	// The DX12 providers allocate through the native override, which clears the material system's allocation flag.
+	// The engine keeps creating its own targets (tablet, grass burn, zone projections) after this callback, so the
+	// phase it opened must still be open when they do.
+	if ( IMaterialSystemDX12 *pDX12 = static_cast<IMaterialSystemDX12 *>( pMaterialSystem->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) ) )
 	{
+		pDX12->OverrideRenderTargetAllocation( true );
 		s_pRestoreMaterialSystem = pMaterialSystem;
 		s_pRestoreMaterialSystem->AddRestoreFunc( RestoreComputeTargets );
 	}

@@ -25,6 +25,10 @@ BEGIN_VS_SHADER_FLAGS( Downsample_nohdr, "Help for Downsample_nohdr", SHADER_NOT
 
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( BLOOMTINTENABLE, SHADER_PARAM_TYPE_INTEGER, "1", "" )
+		// L4D2's Downsample_nohdr; shipped L4D2 materials select type 0, whose luminance tint is the CSTRIKE==0 math.
+		SHADER_PARAM( BLOOMTYPE, SHADER_PARAM_TYPE_INTEGER, "0", "" )
+		SHADER_PARAM( BLOOMEXP, SHADER_PARAM_TYPE_FLOAT, "2.5", "" )
+		SHADER_PARAM( BLOOMSATURATION, SHADER_PARAM_TYPE_FLOAT, "1.0", "" )
 		SHADER_PARAM( CSTRIKE, SHADER_PARAM_TYPE_INTEGER, "0", "" )
 	END_SHADER_PARAMS
 
@@ -33,6 +37,18 @@ BEGIN_VS_SHADER_FLAGS( Downsample_nohdr, "Help for Downsample_nohdr", SHADER_NOT
 		if ( !params[ BLOOMTINTENABLE ]->IsDefined() )
 		{
 			params[ BLOOMTINTENABLE ]->SetIntValue( 1 );
+		}
+		if ( !params[ BLOOMTYPE ]->IsDefined() )
+		{
+			params[ BLOOMTYPE ]->SetIntValue( 0 );
+		}
+		if ( !params[ BLOOMEXP ]->IsDefined() )
+		{
+			params[ BLOOMEXP ]->SetFloatValue( 2.5f );
+		}
+		if ( !params[ BLOOMSATURATION ]->IsDefined() )
+		{
+			params[ BLOOMSATURATION ]->SetFloatValue( 1.0f );
 		}
 	}
 
@@ -101,9 +117,10 @@ BEGIN_VS_SHADER_FLAGS( Downsample_nohdr, "Help for Downsample_nohdr", SHADER_NOT
 											 r_bloomtintexponent.GetFloat() };
 			if ( params[ BLOOMTINTENABLE ]->GetIntValue() == 0 )
 			{
-				flPixelShaderParams[0] = 0.333f;
-				flPixelShaderParams[1] = 0.333f;
-				flPixelShaderParams[2] = 0.333f;
+				// L4D2 weights the taps evenly instead of Counter-Strike's 1/3 luminance tint.
+				flPixelShaderParams[0] = 1.0f;
+				flPixelShaderParams[1] = 1.0f;
+				flPixelShaderParams[2] = 1.0f;
 				flPixelShaderParams[3] = 1.0f;
 			}
 			DX12SetPixelShaderConstant( 0, flPixelShaderParams, 1 );

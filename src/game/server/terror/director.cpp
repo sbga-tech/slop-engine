@@ -6689,10 +6689,12 @@ void CDirector::FireGameEvent( IGameEvent *gameEvent )
 	{
 		CTerrorPlayer *player = ToTerrorPlayer( UTIL_PlayerByUserId( gameEvent->GetInt( "userid" ) ) );
 
+#ifdef ENABLE_FILE_CONSISTENCY
 		if ( player && !player->IsBot() )
 		{
 			engine->ClientCommand( player->edict(), "cl_consistencycheck" );	
 		}
+#endif
 	}
 }
 
