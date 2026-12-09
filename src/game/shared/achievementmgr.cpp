@@ -133,11 +133,24 @@ CAchievementMgr::CAchievementMgr() : CAutoGameSystemPerFrame( "CAchievementMgr" 
 
 	m_bCheckSigninState = true;
 	m_bReadingFromTitleData = false;
+	ResetProfileInfo();
 
 #ifdef _X360
 	// Mark that we're not waiting for an async call to finish
 	m_pendingAchievementState.Purge();
 #endif // _X360
+}
+
+void CAchievementMgr::ResetProfileInfo()
+{
+	m_UIProfileInfo.m_BotDifficulty = 0;
+	m_UIProfileInfo.m_GameMode = 0;
+	m_UIProfileInfo.m_IsPublic = true;
+	m_UIProfileInfo.m_Map = 0;
+
+	m_UIProfileInfo.m_LeaderboardFilter = 0;
+	m_UIProfileInfo.m_LeaderboardMode = 0;
+	m_UIProfileInfo.m_LeaderboardType = 0;
 }
 
 //-----------------------------------------------------------------------------

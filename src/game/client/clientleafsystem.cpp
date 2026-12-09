@@ -2450,6 +2450,8 @@ int CClientLeafSystem::ExtractOccludedRenderables( int nCount, RenderableInfo_t 
 	if ( !r_occlusion.GetBool() )
 		return nCount;
 
+	// The engine keeps occlusion per view; test against the view being built
+	const int nOcclusionViewId = engine->GetOcclusionViewId();
 	int nUniqueCount = 0;
 	for ( int i = 0; i < nCount; ++i )
 	{
@@ -2460,7 +2462,7 @@ int CClientLeafSystem::ExtractOccludedRenderables( int nCount, RenderableInfo_t 
 			if ( rlInfo.m_bPerformOcclusionTest )
 			{
 				// test to see if this renderable is occluded by the engine's occlusion system
-				if ( engine->IsOccluded( rlInfo.m_vecMins, rlInfo.m_vecMaxs ) )
+				if ( engine->IsOccluded( nOcclusionViewId, rlInfo.m_vecMins, rlInfo.m_vecMaxs ) )
 				{
 					// Necessary for dependent models to be grabbed
 					pInfo->m_nRenderFrame--;

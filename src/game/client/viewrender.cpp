@@ -5653,7 +5653,7 @@ bool CSkyboxView::Setup( const CViewSetup &view, int *pClearFlags, SkyboxVisibil
 	{
 		// note: In testing it appears that we only need to move the near plane in a little bit to solve
 		// the problems we have.  Clamp this to a scale of 4 so it is less likely to cause precision problems
-		float flScale = clamp( m_pSky3dParams->scale, 1, 4 );
+		float flScale = clamp( m_pSky3dParams->scale.Get(), 1, 4 );
 		zNear = view.zNear / flScale;
 	}
 	// At this point, we've cleared everything we need to clear

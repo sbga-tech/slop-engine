@@ -15,6 +15,8 @@
 #include "particle_parse.h"
 #include "rendertexture.h"
 #include "model_types.h"
+#include "c_breakableprop.h"
+#include "terrorviewmodel.h"
 
 #ifdef PORTAL
 	#include "portalrender.h"
@@ -44,6 +46,7 @@ public:
 
 	virtual HTOOLHANDLE		AttachToEntity( EntitySearchResult entityToAttach );
 	virtual void			DetachFromEntity( EntitySearchResult entityToDetach );
+	virtual EntitySearchResult	GetEntity( HTOOLHANDLE handle );
 	virtual bool			IsValidHandle( HTOOLHANDLE handle );
 
 	virtual int				GetNumRecordables();
@@ -107,8 +110,15 @@ public:
 
 	// common and useful types to query for hierarchically
 	virtual bool			IsPlayer( EntitySearchResult entityToAttach );
-	virtual bool			IsBaseCombatCharacter( EntitySearchResult entityToAttach );
+	virtual bool			IsCombatCharacter( EntitySearchResult entityToAttach );
 	virtual bool			IsNPC( EntitySearchResult entityToAttach );
+	virtual bool			IsRagdoll( EntitySearchResult currentEnt );
+	virtual bool			IsViewModel( EntitySearchResult currentEnt );
+	virtual bool			IsViewModelOrAttachment( EntitySearchResult currentEnt );
+	virtual bool			IsWeapon( EntitySearchResult currentEnt );
+	virtual bool			IsSprite( EntitySearchResult currentEnt );
+	virtual bool			IsProp( EntitySearchResult currentEnt );
+	virtual bool			IsBrush( EntitySearchResult currentEnt );
 
 	virtual Vector			GetAbsOrigin( HTOOLHANDLE handle );
 	virtual QAngle			GetAbsAngles( HTOOLHANDLE handle );
@@ -551,6 +561,16 @@ const char* CClientTools::GetClassname( HTOOLHANDLE handle )
 // Purpose: 
 // Input  : handle - 
 //-----------------------------------------------------------------------------
+EntitySearchResult CClientTools::GetEntity( HTOOLHANDLE handle )
+{
+	int idx = m_Handles.Find( HToolEntry_t( handle ) );
+	if ( idx == m_Handles.InvalidIndex() )
+		return reinterpret_cast< EntitySearchResult >( NULL );
+
+	C_BaseEntity *ent = m_Handles[ idx ].m_hEntity.Get();
+	return reinterpret_cast< EntitySearchResult >( ent );
+}
+
 bool CClientTools::IsValidHandle( HTOOLHANDLE handle )
 {
 	return m_Handles.Find( HToolEntry_t( handle ) ) != m_Handles.InvalidIndex();
@@ -715,7 +735,7 @@ bool CClientTools::IsPlayer( EntitySearchResult currentEnt )
 	return ent ? ent->IsPlayer() : false;
 }
 
-bool CClientTools::IsBaseCombatCharacter( EntitySearchResult currentEnt )
+bool CClientTools::IsCombatCharacter( EntitySearchResult currentEnt )
 {
 	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
 	return ent ? ent->IsBaseCombatCharacter() : false;
@@ -725,6 +745,51 @@ bool CClientTools::IsNPC( EntitySearchResult currentEnt )
 {
 	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
 	return ent ? ent->IsNPC() : false;
+}
+
+// 2019 asks the entity (IsClientRagdoll, IsViewModelOrAttachment, IsSprite, IsProp); L4D2's entities have no such
+// queries, so the same answers come from the classes 2019 overrides them in.
+bool CClientTools::IsRagdoll( EntitySearchResult currentEnt )
+{
+	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
+	return dynamic_cast< C_ClientRagdoll* >( ent ) != NULL;
+}
+
+bool CClientTools::IsViewModel( EntitySearchResult currentEnt )
+{
+	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
+	C_BaseAnimating *pBaseAnimating = ent ? ent->GetBaseAnimating() : NULL;
+	return pBaseAnimating ? pBaseAnimating->IsViewModel() : false;
+}
+
+bool CClientTools::IsViewModelOrAttachment( EntitySearchResult currentEnt )
+{
+	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
+	return IsViewModel( currentEnt ) || dynamic_cast< C_ViewmodelAttachmentModel* >( ent ) != NULL;
+}
+
+bool CClientTools::IsWeapon( EntitySearchResult currentEnt )
+{
+	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
+	return ent ? ent->IsBaseCombatWeapon() : false;
+}
+
+bool CClientTools::IsSprite( EntitySearchResult currentEnt )
+{
+	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
+	return dynamic_cast< C_Sprite* >( ent ) != NULL;
+}
+
+bool CClientTools::IsProp( EntitySearchResult currentEnt )
+{
+	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
+	return dynamic_cast< C_BreakableProp* >( ent ) != NULL;
+}
+
+bool CClientTools::IsBrush( EntitySearchResult currentEnt )
+{
+	C_BaseEntity *ent = reinterpret_cast< C_BaseEntity* >( currentEnt );
+	return ent ? ent->IsBrushModel() : false;
 }
 
 Vector CClientTools::GetAbsOrigin( HTOOLHANDLE handle )

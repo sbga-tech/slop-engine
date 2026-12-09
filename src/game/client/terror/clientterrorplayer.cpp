@@ -801,7 +801,7 @@ C_TerrorPlayer::C_TerrorPlayer() : m_music( this ), m_boneScaleList( 0, 4 ), m_b
 	m_fJockeyAttachTime = 0.0f;
 
 	m_bForceNoPrediction = false;
-	m_hBuildableButtonUseEnt = NULL;
+	m_hBuildableButtonUseEnt = nullptr;
 }
 
 
