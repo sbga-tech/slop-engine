@@ -13,6 +13,8 @@
 #include "tier0/threadtools.h"
 #include "tier1/memstack.h"
 #include "tier1/convar.h"
+#include "tier0/icommandline.h"
+#include <stdlib.h>
 
 #ifdef _PS3
 #include "ps3/ps3_core.h"
@@ -566,6 +568,30 @@ bool CKeyValuesSystem::GetKeyValuesExpressionSymbol( const char *name )
 #else
 		return false;
 #endif
+	}
+
+	// [$DECK] selects retail L4D2's Steam Deck / gamepad UI resource variants. Same rule as the Source SDK's
+	// IsSteamDeck(): -gamepadui / -nogamepadui decide, otherwise Steam's SteamDeck and SteamTenFoot environment.
+	if ( !V_stricmp( name, "DECK" ) )
+	{
+		if ( CommandLine()->CheckParm( "-nogamepadui" ) )
+			return false;
+		if ( CommandLine()->CheckParm( "-gamepadui" ) )
+			return true;
+		for ( const char *pszVar : { "SteamDeck", "SteamTenFoot" } )
+		{
+			const char *pszValue = getenv( pszVar );
+			if ( pszValue && atoi( pszValue ) != 0 )
+				return true;
+		}
+		return false;
+	}
+
+	// L4D2's resource files use the Xbox 360 names; L4D2's vstdlib answered them false on PC.
+	if ( !V_stricmp( name, "X360HIDEF" ) || !V_stricmp( name, "X360LODEF" ) || !V_stricmp( name, "X360WIDE" ) ||
+		 !V_stricmp( name, "X360SPLITSCREEN" ) || !V_stricmp( name, "X360GUEST" ) )
+	{
+		return false;
 	}
 
 	if ( !V_stricmp( name, "ENGLISH" ) ||
