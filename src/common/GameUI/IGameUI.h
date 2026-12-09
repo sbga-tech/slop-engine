@@ -142,6 +142,9 @@ public:
 
 	virtual bool IsInGameUiFrontEndInteractiveState() = 0; // returns true if we want most of main menu functionality (like friends updating, etc.)
 
+	// left 4 dead 2: the client hands its HUD panel to the menu background
+	virtual void DisplayHudPanel( vgui::Panel* hudPanel ) = 0;
+
 };
 
 #define GAMEUI_INTERFACE_VERSION "GameUI011"

@@ -37,7 +37,6 @@ extern class IXboxSystem  *xboxsystem;
 extern class IXOnline  *xonline;
 #endif
 extern class IAchievementMgr *achievementmgr; 
-extern class CSteamAPIContext *steamapicontext;
 
 extern class IMatchExtL4D *g_pIMatchExtL4D;
 

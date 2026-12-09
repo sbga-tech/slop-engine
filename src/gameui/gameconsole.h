@@ -41,6 +41,8 @@ public:
 	void ActivateDelayed(float time);
 
 	void SetParent( int parent );
+	// hides and deletes the console panel (engine shutdown)
+	virtual void Shutdown( void );
 
 	static void OnCmdCondump();
 private:

@@ -6,6 +6,7 @@
 
 #include "vmainmenu.h"
 #include "engineinterface.h"
+#include "matchmaking/mm_helpers.h"
 #include "vfooterpanel.h"
 #include "vhybridbutton.h"
 #include "vflyoutmenu.h"
@@ -1349,7 +1350,7 @@ void MainMenu::ApplySchemeSettings( IScheme *pScheme )
 			AssertMsg( false, "This branch run on a PC build without IS_WINDOWS_PC defined." );
 #endif
 
-			int32 availableBytes, totalBytes = 0;
+			uint64 availableBytes, totalBytes = 0;
 			if ( pRemoteStorage && pRemoteStorage->GetQuota( &totalBytes, &availableBytes ) )
 			{
 				if ( totalBytes > 0 )
@@ -1527,7 +1528,7 @@ void MainMenu::OnPlayerSeenBlogPost()
 			{
 				TitleData2 td2( *pTD2 );
 				td2.uiBlogPostSeenVersion = m_uiNewBlogPostVersion;
-				pPlayer->UpdatePlayerTitleData( 1, &td2.uiBlogPostSeenVersion, offsetof( TitleData2, uiBlogPostSeenVersion ), sizeof( td2.uiBlogPostSeenVersion ) );
+				pPlayer->UpdatePlayerTitleData( TitleDataFieldsDescriptionFindByString( g_pMatchFramework->GetMatchTitle()->DescribeTitleDataStorage(), "TD2.BLOGPOST.SEENVERSION" ), &td2.uiBlogPostSeenVersion, sizeof( td2.uiBlogPostSeenVersion ) );
 			}
 		}
 	}
@@ -1647,7 +1648,7 @@ void MainMenu::OnDeferredCommand( const char *lpszCommand )
 #ifndef _X360
 CON_COMMAND( openserverbrowser, "Opens server browser" )
 {
-	bool isSteam = IsPC() && steamapicontext->SteamFriends() && steamapicontext->SteamUtils();
+	bool isSteam = IsPC() && SteamFriends() && SteamUtils();
 	if ( isSteam )
 	{
 		// show the server browser

@@ -58,7 +58,7 @@ public:
 	virtual void OnDisconnectFromServer_OLD( uint8 eSteamLoginFailure, const char *username ) { OnDisconnectFromServer( eSteamLoginFailure ); }
 
 	// progress
-	virtual bool UpdateProgressBar(float progress, const char *statusText);
+	virtual bool UpdateProgressBar(float progress, const char *statusText, bool showDialog = true);
 	// Shows progress desc, returns previous setting... (used with custom progress bars )
 	virtual bool SetShowProgressText( bool show );
 
@@ -71,13 +71,29 @@ public:
 
  	virtual void SetProgressOnStart();
  	virtual void DisplayHudPanel( vgui::Panel* hudPanel );
+
+	// 2019 IGameUI methods that L4D2's gameui did not export
+	virtual void StartLoadingScreenForCommand( const char* command );
+	virtual void StartLoadingScreenForKeyValues( KeyValues* keyValues );
+	virtual bool UpdateSecondaryProgressBar( float progress, const wchar_t *desc );
+	virtual void ShowMessageDialog( const uint nType, vgui::Panel *pOwner );
+	virtual void ShowMessageDialog( const char* messageID, const char* titleID );
+	virtual void CreateCommandMsgBox( const char* pszTitle, const char* pszMessage, bool showOk = true, bool showCancel = false, const char* okCommand = NULL, const char* cancelCommand = NULL, const char* closedCommand = NULL, const char* pszLegend = NULL, const char* szPanelID = NULL );
+	virtual void CreateCommandMsgBoxInSlot( ECommandMsgBoxSlot slot, const char* pszTitle, const char* pszMessage, bool showOk = true, bool showCancel = false, const char* okCommand = NULL, const char* cancelCommand = NULL, const char* closedCommand = NULL, const char* pszLegend = NULL );
+	virtual bool LoadingProgressWantsIsolatedRender( bool bContextValid );
+	virtual bool IsPlayingFullScreenVideo();
+	virtual bool IsTransitionEffectEnabled();
+	virtual void RestoreTopLevelMenu();
+	virtual void SetBackgroundMusicDesired( bool bPlayMusic, bool bAllowFinishCurrentTrack = false );
+	virtual void ShowCustomProgress();
+	virtual bool IsInGameUiFrontEndInteractiveState();
  
 #if defined( _X360 ) && defined( _DEMO )
 	virtual void OnDemoTimeout();
 #endif
 
  	// state
- 	bool IsInLevel();
+ 	virtual bool IsInLevel();
  	bool IsInBackgroundLevel();
  	bool IsInMultiplayer();
  	bool IsConsoleUI();

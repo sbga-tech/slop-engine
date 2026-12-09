@@ -56,6 +56,7 @@ TextImage::TextImage(const char *text) : Image()
 	m_bAllCaps = false;
 	m_bUseAsianWordWrapping = false;
 	m_bRecalculateTruncation = true;
+	m_iClipTop = m_iClipBottom = 0;
 	
 	SetText(text); // set the text.
 }
@@ -83,6 +84,7 @@ TextImage::TextImage(const wchar_t *wszText) : Image()
 	m_bAllCaps = false;
 	m_bUseAsianWordWrapping = false;
 	m_bRecalculateTruncation = true;
+	m_iClipTop = m_iClipBottom = 0;
 
 	SetText(wszText); // set the text.
 }
@@ -468,7 +470,15 @@ void TextImage::Paint()
 		surface()->DrawUnicodeChar(ch);
 #else
 		surface()->DrawSetTextPos( x + px, y + py);
-		surface()->DrawUnicodeChar(ch);
+
+		// Check if the character satisfies clipping rules
+		bool bRender = true;
+		if ( bRender && ( m_iClipTop || m_iClipBottom ) )
+			bRender = ( y >= m_iClipTop && y + lineHeight <= m_iClipBottom );
+
+		if ( bRender )
+			surface()->DrawUnicodeChar(ch);
+
 		x+= surface()->GetCharacterWidth(font, ch);
 #endif
 	}
@@ -901,6 +911,18 @@ void TextImage::SetUseFallbackFont( bool bState, HFont hFallback )
 void TextImage::SetAllCaps( bool bAllCaps )
 {
 	m_bAllCaps = bAllCaps;
+}
+
+void TextImage::SetClipVertically( int16 iTop, int16 iBottom )
+{
+	m_iClipTop = iTop;
+	m_iClipBottom = iBottom;
+}
+
+void TextImage::GetClipVertically( int16 &iTop, int16 &iBottom )
+{
+	iTop = m_iClipTop;
+	iBottom = m_iClipBottom;
 }
 
 void TextImage::ResizeImageToContentMaxWidth( int nMaxWidth )

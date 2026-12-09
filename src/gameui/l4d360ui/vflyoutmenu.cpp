@@ -396,10 +396,12 @@ void FlyoutMenu::LoadControlSettings( const char *dialogResourceName, const char
 		}
 		if ( bSuccess )
 		{
+#if defined( _X360 )
 			if ( IsX360() )
 			{
 				rDat->ProcessResolutionKeys( surface()->GetResolutionKey() );
 			}
+#endif
 		}
 
 

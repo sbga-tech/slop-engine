@@ -162,6 +162,10 @@ public:
 
 	void SetAllCaps( bool bAllCaps );
 
+	// clipping support, forwarded to the label's text image
+	void SetClipVertically( int16 iTop, int16 iBottom );
+	void GetClipVertically( int16 &iTop, int16 &iBottom );
+
 	virtual void GetSizerMinimumSize(int &wide, int &tall);
 
 protected:

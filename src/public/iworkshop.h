@@ -13,6 +13,8 @@
 class IWorkshopManager; // the engine side lives in engine/workshop.h, which includes this header
 struct PublishedFileInfo_t; // the game's workshop manager defines it; only pointers cross this interface
 #include "appframework/iappsystem.h"
+#include "../engine/ugc_workshop_manager.h" // L4D2 does the same: the manager types cross this interface
+#include "steam/isteamremotestorage.h"
 
 #define NUM_SERVER_WORKSHOP_ITEMS	4	// FIXME: Move
 

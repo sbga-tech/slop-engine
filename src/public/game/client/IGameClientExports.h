@@ -35,6 +35,13 @@ public:
 
 	// if true, the gameui applies the blur effect
 	virtual bool ClientWantsBlurEffect( void ) = 0;
+
+	// left 4 dead 2: team ids and per-player team queries the gameui needs
+	virtual int GetTeamId_Survivor() = 0;
+	virtual int GetTeamId_Infected() = 0;
+	virtual bool GetPlayerTeamIdByUserId( int userId, int& foundPlayerTeamId ) = 0;
+	virtual bool IsPlayerKickableByLocalPlayer( int iTargetEntIndex ) = 0;
+	virtual int GetNumPlayersAliveHumanPlayersOnTeam( int iTeam ) = 0;
 };
 
 #define GAMECLIENTEXPORTS_INTERFACE_VERSION "GameClientExports001"

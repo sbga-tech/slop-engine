@@ -415,8 +415,8 @@ Addons::~Addons()
 void Addons::GetPersonaNameForSteamID( wchar_t *pDest, size_t nDestSize, uint64 unSteamID )
 {
 	// Setup our author name
-	CSteamID steamID( unSteamID, steamapicontext->SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
-	g_pVGuiLocalize->ConvertANSIToUnicode( steamapicontext->SteamFriends()->GetFriendPersonaName( steamID ), pDest, nDestSize );
+	CSteamID steamID( unSteamID, SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
+	g_pVGuiLocalize->ConvertANSIToUnicode( SteamFriends()->GetFriendPersonaName( steamID ), pDest, nDestSize );
 }
 #endif
 
@@ -1037,14 +1037,14 @@ const Addons::AddonInfo *Addons::GetCurrentlySelectedAddonInfo( void ) const
 //-----------------------------------------------------------------------------
 bool ViewAddOnInWorkshop( PublishedFileId_t nFileID )
 {
-	if ( steamapicontext && steamapicontext->SteamUser() && steamapicontext->SteamUtils() && steamapicontext->SteamFriends() && steamapicontext->SteamUtils() )
+	if ( SteamUser() && SteamUtils() && SteamFriends() && SteamUtils() )
 	{
 		// Overlay is disabled
-		if( !steamapicontext->SteamUtils()->IsOverlayEnabled() )
+		if( !SteamUtils()->IsOverlayEnabled() )
 			return false;
 
-		EUniverse eUniverse = steamapicontext && steamapicontext->SteamUtils()
-			? steamapicontext->SteamUtils()->GetConnectedUniverse()
+		EUniverse eUniverse = SteamUtils()
+			? SteamUtils()->GetConnectedUniverse()
 			: k_EUniverseInvalid;
 
 		if ( eUniverse == k_EUniverseInvalid )
@@ -1054,7 +1054,7 @@ bool ViewAddOnInWorkshop( PublishedFileId_t nFileID )
 		const char *lpszDomanPrefix = ( eUniverse == k_EUniverseBeta ) ? "beta" : "www";
 		V_snprintf( szDestURL, ARRAYSIZE(szDestURL), "http://%s.steamcommunity.com/sharedfiles/filedetails/?id=%llu", lpszDomanPrefix, nFileID );
 
-		steamapicontext->SteamFriends()->ActivateGameOverlayToWebPage( szDestURL );
+		SteamFriends()->ActivateGameOverlayToWebPage( szDestURL );
 
 		return true;
 	}	
@@ -1067,14 +1067,14 @@ bool ViewAddOnInWorkshop( PublishedFileId_t nFileID )
 //-----------------------------------------------------------------------------
 void Addons::BrowseWorkshop( void )
 {
-	if ( steamapicontext && steamapicontext->SteamUser() && steamapicontext->SteamUtils() && steamapicontext->SteamFriends() && steamapicontext->SteamUtils() )
+	if ( SteamUser() && SteamUtils() && SteamFriends() && SteamUtils() )
 	{
 		// Overlay is disabled
-		if( !steamapicontext->SteamUtils()->IsOverlayEnabled() )
+		if( !SteamUtils()->IsOverlayEnabled() )
 			return;
 
-		EUniverse eUniverse = steamapicontext && steamapicontext->SteamUtils()
-			? steamapicontext->SteamUtils()->GetConnectedUniverse()
+		EUniverse eUniverse = SteamUtils()
+			? SteamUtils()->GetConnectedUniverse()
 			: k_EUniverseInvalid;
 
 		if ( eUniverse == k_EUniverseInvalid )
@@ -1082,9 +1082,9 @@ void Addons::BrowseWorkshop( void )
 
 		char szDestURL[MAX_PATH];
 		const char *lpszDomanPrefix = ( eUniverse == k_EUniverseBeta ) ? "beta" : "www";
-		V_snprintf( szDestURL, ARRAYSIZE(szDestURL), "http://%s.steamcommunity.com/workshop/browse?appid=%d", lpszDomanPrefix, steamapicontext->SteamUtils()->GetAppID() );
+		V_snprintf( szDestURL, ARRAYSIZE(szDestURL), "http://%s.steamcommunity.com/workshop/browse?appid=%d", lpszDomanPrefix, SteamUtils()->GetAppID() );
 
-		steamapicontext->SteamFriends()->ActivateGameOverlayToWebPage( szDestURL );
+		SteamFriends()->ActivateGameOverlayToWebPage( szDestURL );
 	}	
 }
 
@@ -1720,7 +1720,8 @@ void Addons::ValidateInstalledVPKs( bool bShowWarning )
 
 			// Construct path to the VPK and create the object
 			V_snprintf( szAddonVPKFullPath, sizeof( szAddonVPKFullPath ), "%s%s%c%s", szModPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, m_addonInfoList[itr].szDirectory );
-			CPackedStore mypack( szAddonVPKFullPath, g_pFullFileSystem );
+			char szAddonVPKName[MAX_PATH];
+			CPackedStore mypack( szAddonVPKFullPath, szAddonVPKName, g_pFullFileSystem );
 			if ( mypack.IsEmpty() == false )
 			{
 				// Pull our file list out of the VPK in question

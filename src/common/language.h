@@ -56,6 +56,7 @@ enum ELanguage : int32
 ELanguage PchLanguageToELanguage(const char *pchShortName, ELanguage eDefault = k_Lang_English );
 ELanguage PchLanguageICUCodeToELanguage( const char *pchICUCode, ELanguage eDefault = k_Lang_English );
 const char *GetLanguageShortName( ELanguage eLang );
+const char *GetLanguageName( ELanguage eLang );
 const char *GetLanguageICUName( ELanguage eLang );
 const char *GetLanguageVGUILocalization( ELanguage eLang );
 const char *GetLangugeCLocaleName( ELanguage eLang );

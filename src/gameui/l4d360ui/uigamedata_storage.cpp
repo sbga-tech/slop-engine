@@ -735,7 +735,7 @@ void CUIGameData::OnCompletedAsyncDeviceAttached( CAsyncCtxUIOnDeviceAttached * 
 //-------------------------
 // Purpose: Job wrapper
 //-------------------------
-static unsigned UIGameDataJobWrapperFn( void *pvContext )
+static uintp UIGameDataJobWrapperFn( void *pvContext )
 {
 	CUIGameData::CAsyncJobContext *pAsync = reinterpret_cast< CUIGameData::CAsyncJobContext * >( pvContext );
 

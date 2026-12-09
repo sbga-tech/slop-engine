@@ -1065,7 +1065,9 @@ void CAttractScreen::ShowSignInDialog( int iPrimaryUser, int iSecondaryUser, Bla
 
 	// Whoever presses start becomes the primary user
 	// and determines who's config we load, etc.
+#if defined( _X360 )
 	g_pInputSystem->SetPrimaryUserId( iPrimaryUser );
+#endif
 
 	// Lock the UI convar options to a particular splitscreen player slot
 	SetGameUIActiveSplitScreenPlayerSlot( 0 );

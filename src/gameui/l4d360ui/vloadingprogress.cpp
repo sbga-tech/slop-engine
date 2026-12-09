@@ -420,10 +420,8 @@ void LoadingProgress::SetupControlStates()
 		}
 		else
 		{
-			int screenWide, screenTall;
-			surface()->GetScreenSize( screenWide, screenTall );
 			char filename[MAX_PATH];
-			engine->GetStartupImage( filename, sizeof( filename ), screenWide, screenTall );
+			engine->GetStartupImage( filename, sizeof( filename ) );
 			m_pBGImage->SetImage( CFmtStr( "../%s", filename ) );
 		}
 

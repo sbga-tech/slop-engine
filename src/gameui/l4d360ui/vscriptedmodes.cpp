@@ -270,8 +270,8 @@ ScriptedModes::~ScriptedModes()
 void ScriptedModes::GetPersonaNameForSteamID( wchar_t *pDest, size_t nDestSize, uint64 unSteamID )
 {
 	// Setup our author name
-	CSteamID steamID( unSteamID, steamapicontext->SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
-	g_pVGuiLocalize->ConvertANSIToUnicode( steamapicontext->SteamFriends()->GetFriendPersonaName( steamID ), pDest, nDestSize );
+	CSteamID steamID( unSteamID, SteamUtils()->GetConnectedUniverse(), k_EAccountTypeIndividual );
+	g_pVGuiLocalize->ConvertANSIToUnicode( SteamFriends()->GetFriendPersonaName( steamID ), pDest, nDestSize );
 }
 
 #endif // !NO_STEAM
