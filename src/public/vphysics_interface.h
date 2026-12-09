@@ -51,11 +51,13 @@
 const float VPHYSICS_MIN_MASS = 0.1f;
 const float VPHYSICS_MAX_MASS = 5e4f;
 
-class IPhysicsObject;
+// Pinned to the single-inheritance member pointer: vgui's pointers_to_members pragma would otherwise widen these
+// in some translation units only, and call-queue functors over them would get two layouts under one name.
+class SINGLE_INHERITANCE IPhysicsObject;
 class IPhysicsEnvironment;
 class IPhysicsSurfaceProps;
 class IPhysicsConstraint;
-class IPhysicsConstraintGroup;
+class SINGLE_INHERITANCE IPhysicsConstraintGroup;
 class IPhysicsFluidController;
 class IPhysicsSpring;
 class IPhysicsVehicleController;

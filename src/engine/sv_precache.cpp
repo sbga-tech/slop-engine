@@ -141,6 +141,7 @@ int SV_FindOrAddDecal(const char *name, bool preload )
 }
 
 
+#ifdef ENABLE_FILE_CONSISTENCY
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : *name - 
@@ -171,6 +172,7 @@ void SV_ForceModelBounds( const char *name, const Vector &mins, const Vector &ma
 {
 	DownloadListGenerator().ForceModelBounds( name, mins, maxs );
 }
+#endif
 
 
 //-----------------------------------------------------------------------------

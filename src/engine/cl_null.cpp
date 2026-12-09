@@ -194,7 +194,9 @@ float CClientState::GetTime() const { return 0.0f;}
 void CClientState::FileDenied(const char *fileName, unsigned int transferID, bool bIsReplayDemoFile ){}
 void CClientState::FileReceived( const char * fileName, unsigned int transferID, bool bIsReplayDemoFile ) {}
 void CClientState::RunFrame() {}
+#ifdef ENABLE_FILE_CONSISTENCY
 void CClientState::ConsistencyCheck( bool bChanged ) {}
+#endif
 bool CClientState::HookClientStringTable( char const *tableName ) { return false; }
 
 CClientState	cl;

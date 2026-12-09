@@ -297,6 +297,7 @@ void CDownloadListGenerator::OnResourcePrecached( const char *pRelativePathFileN
 }
 
 
+#ifdef ENABLE_FILE_CONSISTENCY
 //-----------------------------------------------------------------------------
 // Purpose: marks a precached file as needing a specific CRC on the client
 //-----------------------------------------------------------------------------
@@ -409,6 +410,7 @@ void CDownloadListGenerator::ForceModelBounds( const char *relativePathFileName,
 		m_pStringTable->AddString( true, relativeFileName, sizeof( ModelBoundsUserData ), &userData );
 	}
 }
+#endif
 
 
 

@@ -72,8 +72,10 @@ static ConVar spec_replay_on_death( "spec_replay_on_death", "0", FCVAR_RELEASE |
 extern ConVar sv_maxreplay;
 extern ConVar tv_snapshotrate;
 extern ConVar tv_transmitall;
+#ifdef ENABLE_PURE_SERVER
 extern ConVar sv_pure_kick_clients;
 extern ConVar sv_pure_trace;
+#endif
 
 // static ConVar sv_failuretime( "sv_failuretime", "0.5", 0, "After this long without a packet from client, don't send any more until client starts sending again" );
 
@@ -407,6 +409,7 @@ bool CGameClient::CLCMsg_RespondCvarValue( const CCLCMsg_RespondCvarValue& msg )
 	return true;
 }
 
+#ifdef ENABLE_PURE_SERVER
 #include "pure_server.h"
 bool CGameClient::CLCMsg_FileCRCCheck( const CCLCMsg_FileCRCCheck& msg )
 {
@@ -471,6 +474,7 @@ bool CGameClient::CLCMsg_FileCRCCheck( const CCLCMsg_FileCRCCheck& msg )
 
 	return true;
 }
+#endif
 void CGameClient::DownloadCustomizations()
 {
 	if ( !cl_allowdownload.GetBool() )

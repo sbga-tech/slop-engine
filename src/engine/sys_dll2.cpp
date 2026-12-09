@@ -863,6 +863,7 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 		g_pFullFileSystem->AddSearchPath( "lowviolence", "COMPAT:GAME", PATH_ADD_TO_HEAD );
 	}
 
+#ifdef ENABLE_PURE_SERVER
 	// Enable file tracking - client always does this in case it connects to a pure server.
 	// server only does this if sv_pure is set
 	if ( IsPC() )
@@ -884,6 +885,10 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 		}
 		modinfo->deleteThis();
 	}
+#else
+	// Pure-server file verification is compiled out (ENABLE_PURE_SERVER), so nothing needs file hashes.
+	g_pFileSystem->EnableWhitelistFileTracking( false, false, false );
+#endif
 
 	//
 	// Configure breakpad
@@ -2953,6 +2958,7 @@ bool CDedicatedServerAPI::ModInit( ModInfo_t &info )
 	g_bTextMode = info.m_bTextMode;
 
 	TRACEINIT( COM_InitFilesystem( info.m_pInitialMod ), COM_ShutdownFileSystem() );
+#ifdef ENABLE_PURE_SERVER
 	// set this up as early as possible, if the server isn't going to run pure, stop CRCing bits as we load them
 	// this happens even before the ConCommand's are processed, but we need to be sure to either CRC every file
 	// that is loaded, or not bother doing any
@@ -2983,6 +2989,10 @@ bool CDedicatedServerAPI::ModInit( ModInfo_t &info )
 	}
 	else
 		g_pFullFileSystem->EnableWhitelistFileTracking( false, false, false );
+#else
+	// Pure-server file verification is compiled out (ENABLE_PURE_SERVER), so nothing needs file or VPK hashes.
+	g_pFullFileSystem->EnableWhitelistFileTracking( false, false, false );
+#endif
 
 	materials->ModInit();
 

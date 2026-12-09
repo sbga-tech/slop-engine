@@ -69,7 +69,9 @@
 #include "enginethreads.h"
 #include "tier1/functors.h"
 #include "vstdlib/jobthread.h"
+#ifdef ENABLE_PURE_SERVER
 #include "pure_server.h"
+#endif
 #include "datacache/idatacache.h"
 #include "filesystem/IQueuedLoader.h"
 #include "vstdlib/jobthread.h"
@@ -167,6 +169,9 @@ static void SV_CheatsChanged_f( IConVar *pConVar, const char *pOldString, float 
 	}
 }
 
+// The sv_pure command and cvars exist only with ENABLE_PURE_SERVER, sv_consistency only with ENABLE_FILE_CONSISTENCY;
+// neither macro is defined by default.
+#ifdef ENABLE_PURE_SERVER
 static int g_sv_pure_mode = 1; // default to on
 static void SV_Pure_f( const CCommand &args )
 {
@@ -244,6 +249,7 @@ ConVar	sv_pure_kick_clients( "sv_pure_kick_clients", "1", FCVAR_RELEASE, "If set
 ConVar	sv_pure_trace( "sv_pure_trace", "0", FCVAR_RELEASE, "If set to 1, the server will print a message whenever a client is verifying a CRC for a file." );
 ConVar	sv_pure_consensus( "sv_pure_consensus", "99999999", FCVAR_RELEASE, "Minimum number of file hashes to agree to form a consensus." );
 ConVar	sv_pure_retiretime( "sv_pure_retiretime", "900", FCVAR_RELEASE, "Seconds of server idle time to flush the sv_pure file hash cache." );
+#endif
 
 ConVar  sv_cheats( "sv_cheats", "0", FCVAR_NOTIFY|FCVAR_REPLICATED | FCVAR_RELEASE, "Allow cheats on server", SV_CheatsChanged_f );
 ConVar  sv_lan( "sv_lan", "0", FCVAR_RELEASE, "Server is a lan server ( no heartbeat, no authentication, no non-class C addresses )" );
@@ -255,7 +261,9 @@ static	ConVar	sv_cacheencodedents("sv_cacheencodedents", "1", 0, "If set to 1, d
         ConVar	sv_voicecodec("sv_voicecodec", "vaudio_celt", FCVAR_RELEASE | FCVAR_REPLICATED, "Specifies which voice codec DLL to use in a game. Set to the name of the DLL without the extension.");
 static	ConVar	sv_voiceenable( "sv_voiceenable", "1", FCVAR_ARCHIVE|FCVAR_NOTIFY  | FCVAR_RELEASE ); // set to 0 to disable all voice forwarding.
         ConVar  sv_downloadurl( "sv_downloadurl", "", FCVAR_REPLICATED | FCVAR_RELEASE, "Location from which clients can download missing files" );
+#ifdef ENABLE_FILE_CONSISTENCY
         ConVar  sv_consistency( "sv_consistency", "0", FCVAR_REPLICATED | FCVAR_RELEASE, "Whether the server enforces file consistency for critical files" );
+#endif
         ConVar	sv_maxreplay("sv_maxreplay", "0", 0, "Maximum replay time in seconds", true, 0, true, 30 );
 
 ConVar  sv_mincmdrate( "sv_mincmdrate", "64", FCVAR_REPLICATED | FCVAR_RELEASE, "This sets the minimum value for cl_cmdrate. 0 == unlimited." );
@@ -649,7 +657,9 @@ void CGameServer::CreateEngineStringTables( void )
         SERVER_STARTUP_DATA_TABLENAME,
         4 );
     SetQueryPortFromSteamServer();
+#ifdef ENABLE_PURE_SERVER
     CopyPureServerWhitelistToStringTable();
+#endif
 
 
     Assert ( m_pModelPrecacheTable && 
@@ -690,6 +700,7 @@ void CGameServer::SetQueryPortFromSteamServer()
     m_pServerStartupTable->AddString( true, "QueryPort", sizeof( queryPort ), &queryPort );
 }
 
+#ifdef ENABLE_PURE_SERVER
 void CGameServer::CopyPureServerWhitelistToStringTable()
 {
     if ( !m_pPureServerWhitelist )
@@ -699,6 +710,7 @@ void CGameServer::CopyPureServerWhitelistToStringTable()
     m_pPureServerWhitelist->Encode( buf );
     m_pServerStartupTable->AddString( true, "PureServerWhitelist", buf.TellPut(), buf.Base() );
 }
+#endif
 
 
 void SV_InstallClientStringTableMirrors( void )
@@ -1533,7 +1545,9 @@ CGameServer::CGameServer()
 {
     m_nMinClientsLimit = 0;
     m_nMaxClientsLimit = 0;
+#ifdef ENABLE_PURE_SERVER
     m_pPureServerWhitelist = NULL;
+#endif
     m_bHibernating = false;
     m_bLoadedPlugins = false;
 	m_bUpdateHibernationStateDeferred = false;
@@ -1543,10 +1557,12 @@ CGameServer::CGameServer()
 
 CGameServer::~CGameServer()
 {
+#ifdef ENABLE_PURE_SERVER
     if ( m_pPureServerWhitelist )
     {
         m_pPureServerWhitelist->Release();
     }
+#endif
 }
 
 
@@ -1755,6 +1771,7 @@ void CGameServer::BroadcastSound( SoundInfo_t &sound, IRecipientFilter &filter )
     }
 }
 
+#ifdef ENABLE_PURE_SERVER
 bool CGameServer::IsInPureServerMode() const
 {
     return (m_pPureServerWhitelist != NULL);
@@ -1764,6 +1781,7 @@ CPureServerWhitelist * CGameServer::GetPureServerWhitelist() const
 {
     return m_pPureServerWhitelist;
 }
+#endif
 
 void OnHibernateWhenEmptyChanged( IConVar *var, const char *pOldValue, float flOldValue )
 {
@@ -2916,6 +2934,7 @@ static void SV_AllocateEdicts()
 #include "tier0/memdbgon.h"
 
 
+#ifdef ENABLE_PURE_SERVER
 void CGameServer::ReloadWhitelist( const char *pMapName )
 {
 	// listen servers should not ever run sv_pure
@@ -2981,6 +3000,7 @@ void CGameServer::ReloadWhitelist( const char *pMapName )
     }
 
 }
+#endif
 
 
 //-----------------------------------------------------------------------------
@@ -3070,7 +3090,9 @@ bool CGameServer::SpawnServer( char *mapname, char * mapGroupName, char *startsp
 //  		fps_max.SetValue( 60 );
 //  	}
 
+#ifdef ENABLE_PURE_SERVER
     ReloadWhitelist( mapname );
+#endif
 
     COM_TimestampedLog( "SV_SpawnServer(%s)", mapname );
 #ifndef DEDICATED

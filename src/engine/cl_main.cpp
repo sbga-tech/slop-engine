@@ -58,7 +58,9 @@
 #include "host_state.h"
 #include "enginethreads.h"
 #include "vgui/ISystem.h"
+#ifdef ENABLE_PURE_SERVER
 #include "pure_server.h"
+#endif
 #include "SoundEmitterSystem/isoundemittersystembase.h"
 #include "LoadScreenUpdate.h"
 #include "tier0/systeminformation.h"
@@ -144,6 +146,7 @@ ConVar cameraman_override( "cameraman_override", "0", FCVAR_RELEASE, "Set to 1 w
 
 
 
+#ifdef ENABLE_PURE_SERVER
 // 
 // This is called when a client receives the whitelist from a pure server (on map change).
 // Each pure server (and each map on the server) has a whitelist that says which files a 
@@ -263,6 +266,7 @@ void whitelist_f( const CCommand &args )
 }
 ConCommand whitelist( "whitelist", whitelist_f );
 #endif
+#endif // ENABLE_PURE_SERVER
 
 
 const CPrecacheUserData* CL_GetPrecacheUserData( INetworkStringTable *table, int index )
@@ -565,8 +569,10 @@ void CL_ReadPackets ( bool bFinalTick )
 //-----------------------------------------------------------------------------
 void CL_ClearState ( void )
 {
+#ifdef ENABLE_PURE_SERVER
 	// clear out the current whitelist
 	CL_HandlePureServerWhitelist( NULL );
+#endif
 
 	CL_TextureListPanel_ClearState();
 
@@ -1474,6 +1480,7 @@ void CL_SetupMapName( const char* pName, char* pFixedName, int maxlen )
 }
 
 
+#ifdef ENABLE_PURE_SERVER
 CPureServerWhitelist* CL_LoadWhitelist( INetworkStringTable *pTable, const char *pName )
 {
 	// If there is no entry for the pure server whitelist, then sv_pure is off and the client can do whatever it wants.
@@ -1527,6 +1534,7 @@ void CL_CheckForPureServerWhitelist()
 		CL_HandlePureServerWhitelist( NULL );
 	}
 }
+#endif
 
 
 int CL_GetServerQueryPort()

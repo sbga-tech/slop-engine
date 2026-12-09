@@ -10,7 +10,9 @@
 #include <checksum_md5.h>
 #include <iregistry.h>
 #include "userid.h"
+#ifdef ENABLE_PURE_SERVER
 #include "pure_server.h"
+#endif
 #include "netmessages.h"
 #include "cl_demo.h"
 #include "host_state.h"
@@ -64,7 +66,9 @@ static ConVar cl_download_demoplayer( "cl_download_demoplayer", "1", FCVAR_RELEA
 ConVar cl_debug_ugc_downloads( "cl_debug_ugc_downloads", "0", FCVAR_RELEASE );
 
 extern ConVar sv_downloadurl;
+#ifdef ENABLE_FILE_CONSISTENCY
 extern ConVar sv_consistency;
+#endif
 extern ConVar cl_hideserverip;
 
 extern bool g_bServerGameDLLGreaterThanV5;
@@ -75,7 +79,9 @@ extern bool g_bServerGameDLLGreaterThanV5;
 
 CClientState::CClientState()
 {
+#ifdef ENABLE_PURE_SERVER
 	m_bMarkedCRCsUnverified = false;
+#endif
 	demonum = -1;
 	m_tickRemainder = 0;
 	m_frameTime = 0;
@@ -83,9 +89,11 @@ CClientState::CClientState()
 	m_hWaitForResourcesHandle = NULL;
 	m_bUpdateSteamResources = false;
 	m_bShownSteamResourceUpdateProgress = false;
+#ifdef ENABLE_PURE_SERVER
 	m_pPureServerWhitelist = NULL;
 	m_bCheckCRCsWithServer = false;
 	m_flLastCRCBatchTime = 0;
+#endif
 	m_nFriendsID = 0;
 	m_FriendsName[ 0 ] = 0;
 	m_flLastServerTickTime = -1.0f;
@@ -135,8 +143,10 @@ void CClientState::ResetHltvReplayState()
 
 CClientState::~CClientState()
 {
+#ifdef ENABLE_PURE_SERVER
 	if ( m_pPureServerWhitelist )
 		m_pPureServerWhitelist->Release();
+#endif
 }
 
 // HL1 CD Key
@@ -292,8 +302,10 @@ bool CClientState::SetSignonState ( int state, int count, const CNETMsg_SignonSt
 	switch ( m_nSignonState )
 	{
 		case SIGNONSTATE_CHALLENGE	:	
+#ifdef ENABLE_PURE_SERVER
 			m_bMarkedCRCsUnverified = false;	// Remember that we just connected to a new server so it'll 
 												// reverify any necessary file CRCs on this server.
+#endif
 			EngineVGui()->UpdateProgressBar(PROGRESS_SIGNONCHALLENGE);
 			break;
 
@@ -1822,6 +1834,9 @@ void CClientState::CheckUpdatingSteamResources()
 }
 
 
+// Pure-server file verification (CLC_FileCRCCheck, whitelist) is compiled out unless ENABLE_PURE_SERVER is defined;
+// sv_consistency file checks unless ENABLE_FILE_CONSISTENCY is. Neither is defined by default.
+#ifdef ENABLE_PURE_SERVER
 //-----------------------------------------------------------------------------
 // Purpose: At a certain rate, this function will verify any unverified
 // file CRCs with the server.
@@ -1868,8 +1883,10 @@ void CClientState::CheckFileCRCsWithServer()
 		m_NetChannel->SendNetMsg( crcCheck );
 	}
 }
+#endif
 
 
+#ifdef ENABLE_FILE_CONSISTENCY
 //-----------------------------------------------------------------------------
 // Purpose: sanity-checks the variables in a VMT file to prevent the client from
 // making player etc. textures that glow or show through walls etc.  Anything
@@ -1990,6 +2007,7 @@ bool CheckCRCs( unsigned char *userData, int length, const char *filename )
 
 	return false;
 }
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: completes the SIGNONSTATE_NEW state
@@ -2008,6 +2026,7 @@ void CClientState::FinishSignonState_New()
 	VPROF_BUDGET( "FinishSignonState_New", VPROF_BUDGETGROUP_STEAM );
 
 
+#ifdef ENABLE_PURE_SERVER
 	if ( !m_bMarkedCRCsUnverified )
 	{
 		// Mark all file CRCs unverified once per server. We may have verified CRCs for certain files on
@@ -2020,6 +2039,7 @@ void CClientState::FinishSignonState_New()
 	// the client may have loaded some files w/o the proper whitelist restrictions and we'd have to reload them.
 	m_bCheckCRCsWithServer = false;	// Don't check CRCs yet.. wait until we got a whitelist and cleaned out our files based on it to send CRCs.
 	CL_CheckForPureServerWhitelist();
+#endif
 	
 	// Verify the map and player .mdl crc's now that we've finished downloading missing resources (maps etc)
 	if ( !CL_CheckCRCs( m_szLevelName ) )
@@ -2073,9 +2093,11 @@ void CClientState::FinishSignonState_New()
 
 	materials->CacheUsedMaterials();
 
+#ifdef ENABLE_FILE_CONSISTENCY
 	COM_TimestampedLog( "ConsistencyCheck" );
 	// force a consistency check
 	ConsistencyCheck( true );
+#endif
 	
 	COM_TimestampedLog( "CL_RegisterResources" );
 	CL_RegisterResources();
@@ -2100,6 +2122,7 @@ void CClientState::FinishSignonState_New()
 }
 
 
+#ifdef ENABLE_FILE_CONSISTENCY
 //-----------------------------------------------------------------------------
 // Purpose: run a file consistency check if enforced by server
 //-----------------------------------------------------------------------------
@@ -2255,6 +2278,7 @@ void CClientState::ConsistencyCheck(bool bChanged )
 		Host_Error( "Server is enforcing file consistency for %s\n", errorFilenameBuf );
 	}
 }
+#endif
 
 void CClientState::UpdateAreaBits_BackwardsCompatible()
 {
@@ -2286,7 +2310,9 @@ void CClientState::RunFrame()
 	if ( m_NetChannel )
 		m_NetChannel->SetDataRate( cl_rate->GetFloat() );
 
+#ifdef ENABLE_FILE_CONSISTENCY
 	ConsistencyCheck( false );
+#endif
 
 	// Check if paged pool is low ( < 8% free )
 	static bool s_bLowPagedPoolMemoryWarning = false;

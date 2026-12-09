@@ -3354,7 +3354,9 @@ void _Host_RunFrame_Client( bool framefinished )
 	CL_ReadPackets( framefinished );
 
 	GetBaseLocalClient().CheckUpdatingSteamResources();
+#ifdef ENABLE_PURE_SERVER
 	GetBaseLocalClient().CheckFileCRCsWithServer();
+#endif
 
 	// Resend connection request if needed.
 	GetBaseLocalClient().RunFrame();

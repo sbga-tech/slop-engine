@@ -154,10 +154,12 @@ bool CHLTVClient::CLCMsg_RespondCvarValue( const CCLCMsg_RespondCvarValue& msg )
 	return true;
 }
 
+#ifdef ENABLE_PURE_SERVER
 bool CHLTVClient::CLCMsg_FileCRCCheck( const CCLCMsg_FileCRCCheck& msg )
 {
 	return true;
 }
+#endif
 
 bool CHLTVClient::CLCMsg_VoiceData(const CCLCMsg_VoiceData& msg)
 {

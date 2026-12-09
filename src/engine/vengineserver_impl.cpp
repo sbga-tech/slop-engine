@@ -489,19 +489,28 @@ public:
 	virtual void ForceExactFile( const char *s )
 	{
 		PR_CheckEmptyString( s );
+#ifdef ENABLE_FILE_CONSISTENCY
 		SV_ForceExactFile( s );
+#endif
 	}
 
 	virtual void ForceModelBounds( const char *s, const Vector &mins, const Vector &maxs )
 	{
 		PR_CheckEmptyString( s );
+#ifdef ENABLE_FILE_CONSISTENCY
 		SV_ForceModelBounds( s, mins, maxs );
+#else
+		NOTE_UNUSED( mins );
+		NOTE_UNUSED( maxs );
+#endif
 	}
 
 	virtual void ForceSimpleMaterial( const char *s )
 	{
 		PR_CheckEmptyString( s );
+#ifdef ENABLE_FILE_CONSISTENCY
 		SV_ForceSimpleMaterial( s );
+#endif
 	}
 
 	virtual bool IsInternalBuild( void )
