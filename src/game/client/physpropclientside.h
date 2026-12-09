@@ -25,7 +25,7 @@ public:
 			bool			Initialize( CCallQueue *pPreSimulationQueue = NULL );
 			void			Spawn();
 			int				ParsePropData( void );
-	virtual bool			IsDormant( void ) { return false; } // we could add a PVS check here
+	virtual bool			IsDormant( void ) const { return false; } // we could add a PVS check here
 	virtual void			ClientThink( void );
 	virtual CollideType_t	GetCollideType( void ) { return ENTITY_SHOULD_RESPOND; }
 	virtual void			StartTouch( C_BaseEntity *pOther );

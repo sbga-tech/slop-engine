@@ -309,7 +309,7 @@ IClientModelRenderable*	C_CSRagdoll::GetClientModelRenderable()
 	return NULL;
 }
 
-void C_CSPlayer::GetRagdollInitBoneArrays( matrix3x4_t *pDeltaBones0, matrix3x4_t *pDeltaBones1, matrix3x4_t *pCurrentBones, float boneDt )
+void C_CSPlayer::GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt )
 {
 	// otherwise use the death pose to set up the ragdoll
 	if ( IsLocalPlayer( this ) )
@@ -536,9 +536,9 @@ C_BaseAnimating *C_CSRagdoll::CreateGib( RagdollType ragdollType, int modelIndex
 		return NULL;
 
 	const float boneDt = 0.1f;
-	matrix3x4_t boneDelta0[MAXSTUDIOBONES];
-	matrix3x4_t boneDelta1[MAXSTUDIOBONES];
-	matrix3x4_t currentBones[MAXSTUDIOBONES];
+	matrix3x4a_t boneDelta0[MAXSTUDIOBONES];
+	matrix3x4a_t boneDelta1[MAXSTUDIOBONES];
+	matrix3x4a_t currentBones[MAXSTUDIOBONES];
 	GetRagdollInitBoneArrays( boneDelta0, boneDelta1, currentBones, boneDt );
 
 	subRagdoll->SetModelByIndex( modelIndex );
@@ -555,7 +555,7 @@ C_BaseAnimating *C_CSRagdoll::CreateGib( RagdollType ragdollType, int modelIndex
 	memset( subCurrentBones, 0, sizeof( subCurrentBones ) );
 	for ( int subBoneIndex=0; subBoneIndex<numSubBones; ++subBoneIndex )
 	{
-		mstudiobone_t *subBone = subHdr->pBone( subBoneIndex );
+		const mstudiobone_t *subBone = subHdr->pBone( subBoneIndex );
 		int mainBoneIndex = FindBone( mainHdr, subBone->pszName() );
 		if ( mainBoneIndex >= 0 )
 		{

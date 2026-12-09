@@ -4692,7 +4692,7 @@ void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 				continue;
 
 			IClientUnknown *pUnknown = itEntity->m_pRenderable->GetIClientUnknown();
-			IClientModelRenderable *pModelRenderable = pUnknown->GetClientModelRenderable();
+			IClientModelRenderable *pModelRenderable = itEntity->m_pRenderable->GetClientModelRenderable();
 			C_BaseEntity *pEntity = pUnknown->GetBaseEntity();
 
 			// FIXME: Strangely, some static props are in the non-static prop bucket
@@ -4731,8 +4731,7 @@ void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 			if ( !itEntity->m_pRenderable )
 				continue;
 
-			IClientUnknown *pUnknown = itEntity->m_pRenderable->GetIClientUnknown();
-			IClientModelRenderable *pModelRenderable = pUnknown->GetClientModelRenderable();
+			IClientModelRenderable *pModelRenderable = itEntity->m_pRenderable->GetClientModelRenderable();
 			if ( !bUseFastPath || !pModelRenderable )
 				continue;
 
@@ -5140,8 +5139,7 @@ void CRendering3dView::DrawTranslucentRenderables( bool bInSkybox, bool bShadowD
 			{
 				Assert( pEntities[i].m_pRenderable );
 				IClientRenderable *pRenderable = pEntities[i].m_pRenderable;
-				IClientUnknown *pUnknown = pRenderable->GetIClientUnknown();
-				IClientModelRenderable *pModelRenderable = pUnknown->GetClientModelRenderable();
+				IClientModelRenderable *pModelRenderable = pRenderable->GetClientModelRenderable();
 				if ( pModelRenderable )
 				{
 					int j = fastPathData.AddToTail( );

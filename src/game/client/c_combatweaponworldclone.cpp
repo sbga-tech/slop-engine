@@ -57,7 +57,7 @@ bool C_CombatWeaponClone::ShouldDraw( void )
 	return m_pWeaponParent->ShouldDrawThisOrWorldModelClone() && m_pWeaponParent->GetOwner() && !m_pWeaponParent->IsDormant() && BaseClass::ShouldDraw();
 }
 
-bool C_CombatWeaponClone::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
+bool C_CombatWeaponClone::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 {
 	UpdateClone();
 	return BaseClass::SetupBones( pBoneToWorldOut, nMaxBones, boneMask, currentTime );

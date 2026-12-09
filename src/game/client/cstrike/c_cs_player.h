@@ -187,7 +187,7 @@ public:
 
 	virtual C_BaseAnimating * BecomeRagdollOnClient( RagdollType ragdollType );
 	virtual IRagdoll* GetRepresentativeRagdoll() const;
-	virtual void GetRagdollInitBoneArrays( matrix3x4_t *pDeltaBones0, matrix3x4_t *pDeltaBones1, matrix3x4_t *pCurrentBones, float boneDt );
+	virtual void GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt );
 	void SetDeathPose( int pose, int frame )
 	{
 		m_iDeathPose = pose;

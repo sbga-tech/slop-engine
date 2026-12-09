@@ -891,7 +891,7 @@ void CRagdoll2::AddConstraints( float flJointFrictionScale, cache_ragdollsolid_t
 
 
 
-void CRagdoll2::RagdollBone( CBaseEntity *ent, mstudiobone_t *pbones, int boneCount, bool *boneSimulated, CBoneAccessor &pBoneToWorld )
+void CRagdoll2::RagdollBone( CBaseEntity *ent, const mstudiobone_t *pbones, int boneCount, bool *boneSimulated, CBoneAccessor &pBoneToWorld )
 {
 	for ( int i = 0; i < m_ragdoll.listCount; i++ )
 	{

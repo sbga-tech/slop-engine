@@ -175,7 +175,7 @@ public:
 	virtual void				OnThreadedDrawSetup() {}
 	virtual const model_t*		GetModel( ) const;
 	virtual int					DrawModel( int flags, const RenderableInstance_t &instance );
-	virtual bool				SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
+	virtual bool				SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
 	virtual void				SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights );
 	virtual bool				UsesFlexDelayedWeights() { return false; }
 	virtual void				DoAnimationEvents( void );
@@ -197,12 +197,12 @@ public:
 	virtual IClientRenderable *FirstShadowChild(){ return NULL; }
 	virtual IClientRenderable *NextShadowPeer()  { return NULL; }
 	virtual ShadowType_t		ShadowCastType() { return SHADOWS_NONE; }
-	virtual IMaterial*			GetShadowDrawMaterial() { return NULL; }
 	virtual void CreateModelInstance()			 {}
 	virtual ModelInstanceHandle_t GetModelInstance() { return MODEL_INSTANCE_INVALID; }
 	virtual int					LookupAttachment( const char *pAttachmentName ) { return -1; }
 	virtual bool				GetAttachment( int number, matrix3x4_t &matrix );
 	virtual	bool				GetAttachment( int number, Vector &origin, QAngle &angles );
+	virtual bool				ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter );
 	virtual float *				GetRenderClipPlane() { return NULL; }
 	virtual int					GetSkin() { return 0; }
 	virtual void				RecordToolMessage() {}
@@ -613,6 +613,21 @@ bool CDetailModel::GetAttachment( int number, Vector &origin, QAngle &angles )
 	return true;
 }
 
+bool CDetailModel::ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter )
+{
+	if ( nAttachmentIndex <= 0 )
+	{
+		VectorTransform( modelLightingCenter, matrix, transformedLightingCenter );
+	}
+	else
+	{
+		matrix3x4_t attachmentTransform;
+		GetAttachment( nAttachmentIndex, attachmentTransform );
+		VectorTransform( modelLightingCenter, attachmentTransform, transformedLightingCenter );
+	}
+	return true;
+}
+
 bool CDetailModel::ShouldDraw()
 {
 	// Don't draw in commander mode
@@ -690,7 +705,7 @@ ClientRenderHandle_t& CDetailModel::RenderHandle()
 //-----------------------------------------------------------------------------
 // Render setup
 //-----------------------------------------------------------------------------
-bool CDetailModel::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
+bool CDetailModel::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 {
 	if (!m_pModel)
 		return false;

@@ -4287,25 +4287,25 @@ int C_TerrorPlayer::GetValidSequence( int networkSequence ) const
 //--------------------------------------------------------------------------------------------------------
 // Purpose: Don't add layers if they are behind us.
 //--------------------------------------------------------------------------------------------------------
-void C_TerrorPlayer::AccumulateLayers( CStudioHdr *hdr, Vector pos[], Quaternion q[], float poseparam[], float currentTime, int boneMask )
+void C_TerrorPlayer::AccumulateLayers( IBoneSetup &boneSetup, Vector pos[], Quaternion q[], float currentTime )
 {
 	if ( !IsBehindLocalPlayer() )
 	{
-		BaseClass::AccumulateLayers( hdr, pos, q, poseparam, currentTime, boneMask );
+		BaseClass::AccumulateLayers( boneSetup, pos, q, currentTime );
 	}
 }
 
 //--------------------------------------------------------------------------------------------------------
 // Purpose: Clear transitions when "they" are behind us.
 //--------------------------------------------------------------------------------------------------------
-void C_TerrorPlayer::MaintainSequenceTransitions( CStudioHdr *hdr, float flCycle, float flPoseParameter[], Vector pos[], Quaternion q[], int boneMask )
+void C_TerrorPlayer::MaintainSequenceTransitions( IBoneSetup &boneSetup, float flCycle, Vector pos[], Quaternion q[] )
 {
 	if ( IsBehindLocalPlayer() )
 	{
 		m_SequenceTransitioner.RemoveAll();
 	}
 
-	BaseClass::MaintainSequenceTransitions( hdr, flCycle, flPoseParameter, pos, q, boneMask );
+	BaseClass::MaintainSequenceTransitions( boneSetup, flCycle, pos, q );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -5738,7 +5738,7 @@ void C_TerrorPlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quatern
 
 			for ( int i = 0; i < hdr->numbones(); i++ )
 			{
-				mstudiobone_t *pBone = hdr->pBone( i );
+				const mstudiobone_t *pBone = hdr->pBone( i );
 
 				if ( pBone == NULL )
 					continue;
@@ -5767,7 +5767,7 @@ void C_TerrorPlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quatern
 		{
 			for ( int i = 0; i < m_boneScaleList.Count(); i++ )
 			{
-				mstudiobone_t *pBone = hdr->pBone( m_boneScaleList[i] );
+				const mstudiobone_t *pBone = hdr->pBone( m_boneScaleList[i] );
 
 				if ( pBone && pBone->flags & m_BoneAccessor.GetWritableBones() )
 				{
@@ -5781,8 +5781,8 @@ void C_TerrorPlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quatern
 
 			for ( int i = 0; i < m_bonePosScaleList.Count(); i++ )
 			{
-				mstudiobone_t *pBone = hdr->pBone( m_bonePosScaleList[i] );
-				mstudiobone_t *pParentBone = hdr->pBone( pBone->parent );
+				const mstudiobone_t *pBone = hdr->pBone( m_bonePosScaleList[i] );
+				const mstudiobone_t *pParentBone = hdr->pBone( pBone->parent );
 
 				if ( pBone && pBone->flags & m_BoneAccessor.GetWritableBones() && 
 					 pParentBone && pParentBone->flags & m_BoneAccessor.GetWritableBones() )

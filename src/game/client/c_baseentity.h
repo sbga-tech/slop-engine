@@ -394,12 +394,13 @@ public:
 	// save out interpolated values
 	virtual void					PreDataUpdate( DataUpdateType_t updateType );
 	virtual void					PostDataUpdate( DataUpdateType_t updateType );
+	virtual void					OnDataUnchangedInPVS();
 
 	virtual void					ValidateModelIndex( void );
 
 	// pvs info. NOTE: Do not override these!!
 	virtual void					SetDormant( bool bDormant );
-	virtual bool					IsDormant( void );
+	virtual bool					IsDormant( void ) const;
 
 	virtual void					OnSetDormant( bool bDormant ) {}
 
@@ -520,7 +521,7 @@ public:
 
 // IClientEntity implementation.
 public:
-	virtual bool					SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
+	virtual bool					SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
 	virtual void					SetupWeights( const matrix3x4_t *pBoneToWorld, int nFlexWeightCount, float *pFlexWeights, float *pFlexDelayedWeights );
 	virtual bool					UsesFlexDelayedWeights()
 	{
@@ -649,6 +650,7 @@ public:
 	virtual bool					GetAttachment( int number, Vector &origin );
 	virtual	bool					GetAttachment( int number, Vector &origin, QAngle &angles );
 	virtual bool					GetAttachmentVelocity( int number, Vector &originVel, Quaternion &angleVel );
+	virtual bool					ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter );
 	virtual void					InvalidateAttachments() {}
 
 	// Team handling
@@ -798,7 +800,7 @@ public:
 	{
 		return ClientEntityHandle_t( m_RefEHandle );
 	}
-	inline bool						IsServerEntity( void );
+	inline bool						IsServerEntity( void ) const;
 
 	void							RenderWithViewModels( bool bEnable );
 	bool							IsRenderingWithViewModels() const;
@@ -1489,8 +1491,7 @@ public:
 	// Collision group accessors
 	int GetCollisionGroup() const;
 	void SetCollisionGroup( int collisionGroup );
-	void CollisionRulesChanged( bool bForce = false );
-	void GetPhysicsCollisionRulesCache( struct PhysicsCollisionRulesCache_t & ccrc );
+	void CollisionRulesChanged();
 
 	static C_BaseEntity				*Instance( int iEnt );
 	// Doesn't do much, but helps with trace results
@@ -2085,7 +2086,7 @@ inline const CParticleProperty *C_BaseEntity::ParticleProp() const
 //-----------------------------------------------------------------------------
 // Purpose: Returns whether this entity was created on the client.
 //-----------------------------------------------------------------------------
-inline bool C_BaseEntity::IsServerEntity( void )
+inline bool C_BaseEntity::IsServerEntity( void ) const
 {
 	return index != -1;
 }

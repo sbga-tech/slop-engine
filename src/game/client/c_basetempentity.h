@@ -52,13 +52,15 @@ public:
 // IClientNetworkable overrides.
 public:
 
+	virtual void					Release();
 	virtual void					NotifyShouldTransmit( ShouldTransmitState_t state );
 	virtual void					PreDataUpdate( DataUpdateType_t updateType );
 	virtual void					PostDataUpdate( DataUpdateType_t updateType );
+	virtual void					OnDataUnchangedInPVS( void ) { }
 	virtual void					OnPreDataChanged( DataUpdateType_t updateType );
 	virtual void					OnDataChanged( DataUpdateType_t updateType );
 	virtual void					SetDormant( bool bDormant );
-	virtual bool					IsDormant( void );
+	virtual bool					IsDormant( void ) const;
 	virtual int						entindex( void ) const;
 	virtual void					ReceiveMessage( int classID, bf_read &msg );
 	virtual void*					GetDataTableBasePtr();

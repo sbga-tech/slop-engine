@@ -169,9 +169,9 @@ CStudioHdr *C_PropMountedGun::OnNewModel( void )
 
 
 //--------------------------------------------------------------------------------------------------------
-void C_PropMountedGun::StandardBlendingRules( CStudioHdr *hdr, const matrix3x4_t &rootTransform, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask )
+void C_PropMountedGun::StandardBlendingRules( CStudioHdr *hdr, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask )
 {
-	BaseClass::StandardBlendingRules( hdr, rootTransform, pos, q, currentTime, boneMask );
+	BaseClass::StandardBlendingRules( hdr, pos, q, currentTime, boneMask );
 
 	if (m_barrelBone != -1)
 	{

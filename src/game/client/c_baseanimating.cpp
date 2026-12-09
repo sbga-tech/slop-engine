@@ -1146,7 +1146,7 @@ void C_BaseAnimating::LockStudioHdr()
 
 			if ( pStudioHdrContainer && pStudioHdrContainer->GetVirtualModel() )
 			{
-				MDLHandle_t hVirtualModel = ( MDLHandle_t )( (int)pStudioHdrContainer->GetRenderHdr()->virtualModel&0xffff);
+				MDLHandle_t hVirtualModel = VoidPtrToMDLHandle( pStudioHdrContainer->GetRenderHdr()->VirtualModel() );
 				mdlcache->LockStudioHdr( hVirtualModel );
 			}
 			m_pStudioHdr = pStudioHdrContainer; // must be last to ensure virtual model correctly set up
@@ -1164,7 +1164,7 @@ void C_BaseAnimating::UnlockStudioHdr()
 			mdlcache->UnlockStudioHdr( m_hStudioHdr );
 			if ( m_pStudioHdr->GetVirtualModel() )
 			{
-				MDLHandle_t hVirtualModel = ( MDLHandle_t )( (int)m_pStudioHdr->GetRenderHdr()->virtualModel&0xffff);
+				MDLHandle_t hVirtualModel = VoidPtrToMDLHandle( m_pStudioHdr->GetRenderHdr()->VirtualModel() );
 				mdlcache->UnlockStudioHdr( hVirtualModel );
 			}
 		}
@@ -1582,12 +1582,12 @@ void C_BaseAnimating::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quater
 	if ( !hdr )
 		return;
 
-	ALIGN16 matrix3x4_t bonematrix ALIGN16_POST;
+	matrix3x4a_t bonematrix;
 	bool boneSimulated[MAXSTUDIOBONES];
 
 	// no bones have been simulated
 	memset( boneSimulated, 0, sizeof( boneSimulated ) );
-	mstudiobone_t *pbones = hdr->pBone( 0 );
+	const mstudiobone_t *pbones = hdr->pBone( 0 );
 	bool bFixupSimulatedPositions = false;
 	int nRagdollRoot = -1;
 	if ( m_pRagdoll )
@@ -1694,11 +1694,11 @@ void C_BaseAnimating::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quater
 				//
 
 				// compute desired bone orientation
-				ALIGN16 matrix3x4_t goalMX ALIGN16_POST;
+				matrix3x4a_t goalMX;
 
 				if ( pbones[i].parent == -1 )
 				{
-					ConcatTransforms_Aligned( cameraTransform, bonematrix, goalMX );
+					ConcatTransforms( cameraTransform, bonematrix, goalMX );
 				}
 				else
 				{
@@ -1714,12 +1714,12 @@ void C_BaseAnimating::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quater
 				}
 
 				// do jiggle physics
-				m_pJiggleBones->BuildJiggleTransformations( i, gpGlobals->curtime, jiggleInfo, goalMX, GetBoneForWrite( i ) );
+				m_pJiggleBones->BuildJiggleTransformations( i, gpGlobals->curtime, jiggleInfo, goalMX, GetBoneForWrite( i ), false );
 
 			}
 			else if ( hdr->boneParent( i ) == -1 )
 			{
-				ConcatTransforms_Aligned( cameraTransform, bonematrix, GetBoneForWrite( i ) );
+				ConcatTransforms( cameraTransform, bonematrix, GetBoneForWrite( i ) );
 			}
 			else
 			{
@@ -1846,7 +1846,7 @@ void C_BaseAnimating::SaveRagdollInfo( int numbones, const matrix3x4_t &cameraTr
 		memset( m_pRagdollInfo, 0, sizeof( *m_pRagdollInfo ) );
 	}
 
-	mstudiobone_t *pbones = hdr->pBone( 0 );
+	const mstudiobone_t *pbones = hdr->pBone( 0 );
 
 	m_pRagdollInfo->m_bActive = true;
 	m_pRagdollInfo->m_flSaveTime = gpGlobals->curtime;
@@ -1904,10 +1904,11 @@ CollideType_t C_BaseAnimating::GetCollideType( void )
 //-----------------------------------------------------------------------------
 // Purpose: if the active sequence changes, keep track of the previous ones and decay them based on their decay rate
 //-----------------------------------------------------------------------------
-void C_BaseAnimating::MaintainSequenceTransitions( CStudioHdr *hdr, float flCycle, float flPoseParameter[], Vector pos[], Quaternion q[], int boneMask )
+void C_BaseAnimating::MaintainSequenceTransitions( IBoneSetup &boneSetup, float flCycle, Vector pos[], Quaternion q[] )
 {
 	VPROF( "C_BaseAnimating::MaintainSequenceTransitions" );
 
+	CStudioHdr *hdr = boneSetup.GetStudioHdr();
 	if ( !hdr )
 		return;
 
@@ -1952,7 +1953,7 @@ void C_BaseAnimating::MaintainSequenceTransitions( CStudioHdr *hdr, float flCycl
 		}
 #endif
 
-		AccumulatePose( hdr, m_pIk, pos, q, blend->GetSequence(), flCycle, flPoseParameter, boneMask, blend->GetWeight(), gpGlobals->curtime );
+		boneSetup.AccumulatePose( pos, q, blend->GetSequence(), flCycle, blend->GetWeight(), gpGlobals->curtime, m_pIk );
 	}
 }
 
@@ -1991,7 +1992,7 @@ void C_BaseAnimating::UnragdollBlend( CStudioHdr *hdr, Vector pos[], Quaternion 
 	}
 }
 
-void C_BaseAnimating::AccumulateLayers( CStudioHdr *hdr, Vector pos[], Quaternion q[], float poseparam[], float currentTime, int boneMask )
+void C_BaseAnimating::AccumulateLayers( IBoneSetup &boneSetup, Vector pos[], Quaternion q[], float currentTime )
 {
 	// Nothing here
 }
@@ -2000,7 +2001,7 @@ void C_BaseAnimating::AccumulateLayers( CStudioHdr *hdr, Vector pos[], Quaternio
 //-----------------------------------------------------------------------------
 // Purpose: Do the default sequence blending rules as done in HL1
 //-----------------------------------------------------------------------------
-void C_BaseAnimating::StandardBlendingRules( CStudioHdr *hdr, const matrix3x4_t &rootTransform, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask )
+void C_BaseAnimating::StandardBlendingRules( CStudioHdr *hdr, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask )
 {
 	VPROF( "C_BaseAnimating::StandardBlendingRules" );
 
@@ -2031,24 +2032,25 @@ void C_BaseAnimating::StandardBlendingRules( CStudioHdr *hdr, const matrix3x4_t 
 	}
 #endif
 
-	InitPose( hdr, pos, q, boneMask );
+	IBoneSetup boneSetup( hdr, boneMask, poseparam );
+	boneSetup.InitPose( pos, q );
 
 	VPROF_SCOPE_BEGIN( "AccumulatePose" );
-	AccumulatePose( hdr, m_pIk, pos, q, GetSequence(), fCycle, poseparam, boneMask, 1.0, currentTime );
+	boneSetup.AccumulatePose( pos, q, GetSequence(), fCycle, 1.0, currentTime, m_pIk );
 	VPROF_SCOPE_END();
 
 	// debugoverlay->AddTextOverlay( GetAbsOrigin() + Vector( 0, 0, 64 ), 0, 0, "%30s %6.2f : %6.2f", hdr->pSeqdesc( GetSequence() )->pszLabel( ), fCycle, 1.0 );
 
-	MaintainSequenceTransitions( hdr, fCycle, poseparam, pos, q, boneMask );
+	MaintainSequenceTransitions( boneSetup, fCycle, pos, q );
 
 	VPROF_SCOPE_BEGIN( "AccumulateLayers" );
-	AccumulateLayers( hdr, pos, q, poseparam, currentTime, boneMask );
+	AccumulateLayers( boneSetup, pos, q, currentTime );
 	VPROF_SCOPE_END();
 
 	VPROF_SCOPE_BEGIN( "CalcAutoplaySequences" );
 	CIKContext auto_ik;
-	auto_ik.Init( hdr, rootTransform, currentTime, gpGlobals->framecount, boneMask );
-	CalcAutoplaySequences( hdr, &auto_ik, pos, q, poseparam, boneMask, currentTime );
+	auto_ik.Init( hdr, GetRenderAngles(), GetRenderOrigin(), currentTime, gpGlobals->framecount, boneMask );
+	boneSetup.CalcAutoplaySequences( pos, q, currentTime, &auto_ik );
 	VPROF_SCOPE_END();
 
 	VPROF_SCOPE_BEGIN( "CalcBoneAdj" );
@@ -2056,7 +2058,7 @@ void C_BaseAnimating::StandardBlendingRules( CStudioHdr *hdr, const matrix3x4_t 
 	{
 		float controllers[MAXSTUDIOBONECTRLS];
 		GetBoneControllers( controllers );
-		CalcBoneAdj( hdr, pos, q, controllers, boneMask );
+		boneSetup.CalcBoneAdj( pos, q, controllers );
 	}
 	VPROF_SCOPE_END();
 
@@ -2906,7 +2908,7 @@ bool C_BaseAnimating::InThreadedBoneSetup()
 	return g_bInThreadedBoneSetup;
 }
 
-bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
+bool C_BaseAnimating::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 {
 	VPROF_BUDGET( "C_BaseAnimating::SetupBones", ( !g_bInThreadedBoneSetup ) ? VPROF_BUDGETGROUP_CLIENT_ANIMATION : "Client_Animation_Threaded" );
 
@@ -3108,13 +3110,13 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 					m_pIk->ClearTargets();
 				}
 
-				m_pIk->Init( hdr, parentTransform, currentTime, gpGlobals->framecount, bonesMaskNeedRecalc );
+				m_pIk->Init( hdr, GetRenderAngles(), GetRenderOrigin(), currentTime, gpGlobals->framecount, bonesMaskNeedRecalc );
 			}
 
 			// Let pose debugger know that we are blending
 			g_pPoseDebugger->StartBlending( this, hdr );
 
-			StandardBlendingRules( hdr, parentTransform, pos, q, currentTime, bonesMaskNeedRecalc );
+			StandardBlendingRules( hdr, pos, q, currentTime, bonesMaskNeedRecalc );
 
 			CBoneBitList boneComputed;
 
@@ -4991,7 +4993,7 @@ void C_BaseAnimating::OnPreDataChanged( DataUpdateType_t updateType )
 	m_bLastClientSideFrameReset = m_bClientSideFrameReset;
 }
 
-void C_BaseAnimating::ForceSetupBonesAtTime( matrix3x4_t *pBonesOut, float flTime )
+void C_BaseAnimating::ForceSetupBonesAtTime( matrix3x4a_t *pBonesOut, float flTime )
 {
 	// blow the cached prev bones
 	InvalidateBoneCache();
@@ -5021,7 +5023,7 @@ void C_BaseAnimating::ForceSetupBonesAtTime( matrix3x4_t *pBonesOut, float flTim
 	}
 }
 
-void C_BaseAnimating::GetRagdollInitBoneArrays( matrix3x4_t *pDeltaBones0, matrix3x4_t *pDeltaBones1, matrix3x4_t *pCurrentBones, float boneDt )
+void C_BaseAnimating::GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt )
 {
 	ForceSetupBonesAtTime( pDeltaBones0, gpGlobals->curtime - boneDt );
 	ForceSetupBonesAtTime( pDeltaBones1, gpGlobals->curtime );
@@ -5045,7 +5047,7 @@ void C_BaseAnimating::GetRagdollInitBoneArrays( matrix3x4_t *pDeltaBones0, matri
 // and the bones at currentime - boneDt.  This is expected to be used with the
 // InitAsClientRagdoll that only takes two arrays of matrices.
 //-----------------------------------------------------------------------------
-void C_BaseAnimating::GetRagdollInitBoneArrays( matrix3x4_t *pPrevBones, matrix3x4_t *pCurrentBones, float boneDt )
+void C_BaseAnimating::GetRagdollInitBoneArrays( matrix3x4a_t *pPrevBones, matrix3x4a_t *pCurrentBones, float boneDt )
 {
 	float flCurrentTime = gpGlobals->curtime;
 	float ragdollCreateTime = PhysGetSyncCreateTime();
@@ -5192,9 +5194,9 @@ C_BaseAnimating *C_BaseAnimating::BecomeRagdollOnClient( RagdollType ragdollType
 		return NULL;
 
 
-	matrix3x4_t boneDelta0[MAXSTUDIOBONES];
-	matrix3x4_t boneDelta1[MAXSTUDIOBONES];
-	matrix3x4_t currentBones[MAXSTUDIOBONES];
+	matrix3x4a_t boneDelta0[MAXSTUDIOBONES];
+	matrix3x4a_t boneDelta1[MAXSTUDIOBONES];
+	matrix3x4a_t currentBones[MAXSTUDIOBONES];
 	const float boneDt = 0.1f;
 	// If we are currently in a bad animation, SetupBones will not actually do anything with the above matrices.
 	// Go into sequence 0 so that bones get set up.
@@ -5599,7 +5601,7 @@ bool C_BaseAnimating::TestHitboxes( const Ray_t &ray, unsigned int fContentsMask
 	if ( TraceToStudio( physprops, ray, pStudioHdr, set, hitboxbones, fContentsMask, GetRenderOrigin(), GetModelScale(), tr ) )
 	{
 		mstudiobbox_t *pbox = set->pHitbox( tr.hitbox );
-		mstudiobone_t *pBone = pStudioHdr->pBone( pbox->bone );
+		const mstudiobone_t *pBone = pStudioHdr->pBone( pbox->bone );
 		tr.surface.name = "**studio**";
 		tr.surface.flags = SURF_HITBOX;
 		tr.surface.surfaceProps = pBone->GetSurfaceProp();
@@ -6860,7 +6862,7 @@ CBoneList *C_BaseAnimating::RecordBones( CStudioHdr *hdr, matrix3x4_t *pBoneStat
 		matrix3x4_t inverted;
 		matrix3x4_t output;
 
-		mstudiobone_t *bone = hdr->pBone( i );
+		const mstudiobone_t *bone = hdr->pBone( i );
 
 		// Only update bones referenced during setup
 		if ( !( bone->flags & BONE_USED_BY_ANYTHING ) )
@@ -6899,7 +6901,7 @@ void C_BaseAnimating::GetToolRecordingState( KeyValues *msg )
 
 	// Force the animation to drive bones
 	CStudioHdr *hdr = GetModelPtr();
-	matrix3x4_t *pBones = ( matrix3x4_t* )stackalloc( ( hdr ? hdr->numbones() : 1 ) * sizeof( matrix3x4_t ) );
+	matrix3x4a_t *pBones = ( matrix3x4a_t* )stackalloc( ( hdr ? hdr->numbones() : 1 ) * sizeof( matrix3x4a_t ) );
 	if ( hdr )
 	{
 		SetupBones( pBones, hdr->numbones(), BONE_USED_BY_ANYTHING, gpGlobals->curtime );

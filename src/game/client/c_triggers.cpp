@@ -95,7 +95,7 @@ public:
 	{
 		// Hmmm.. everything in this list should be a trigger....
 		ICollideable *pTriggerCollideable = pEntity->GetCollideable();
-		if ( !m_pCollide->ShouldTouchTrigger(pTriggerCollideable->GetSolidFlags()) )
+		if ( !m_pEnt->CollisionProp()->ShouldTouchTrigger(pTriggerCollideable->GetSolidFlags()) )
 			return;
 
 		if ( pTriggerCollideable->GetSolidFlags() & FSOLID_USE_TRIGGER_BOUNDS )

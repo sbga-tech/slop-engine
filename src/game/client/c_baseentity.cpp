@@ -2265,6 +2265,21 @@ bool C_BaseEntity::GetAttachmentVelocity( int number, Vector &originVel, Quatern
 	return true;
 }
 
+bool C_BaseEntity::ComputeLightingOrigin( int nAttachmentIndex, Vector modelLightingCenter, const matrix3x4_t &matrix, Vector &transformedLightingCenter )
+{
+	if ( nAttachmentIndex <= 0 )
+	{
+		VectorTransform( modelLightingCenter, matrix, transformedLightingCenter );
+	}
+	else
+	{
+		matrix3x4_t attachmentTransform;
+		GetAttachment( nAttachmentIndex, attachmentTransform );
+		VectorTransform( modelLightingCenter, attachmentTransform, transformedLightingCenter );
+	}
+	return true;
+}
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Get this entity's rendering clip plane if one is defined
@@ -2290,7 +2305,7 @@ int C_BaseEntity::DrawBrushModel( bool bSort, bool bShadowDepth )
 
 	if ( bShadowDepth )
 	{
-		render->DrawBrushModelShadowDepth( this, (model_t *)model, GetAbsOrigin(), GetAbsAngles(), bSort );
+		render->DrawBrushModelShadowDepth( this, (model_t *)model, GetAbsOrigin(), GetAbsAngles(), DEPTH_MODE_SHADOW );
 	}
 	else
 	{
@@ -2344,7 +2359,7 @@ int C_BaseEntity::DrawModel( int flags, const RenderableInstance_t &instance )
 //-----------------------------------------------------------------------------
 // Purpose: Setup the bones for drawing
 //-----------------------------------------------------------------------------
-bool C_BaseEntity::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
+bool C_BaseEntity::SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 {
 	return true;
 }
@@ -2935,6 +2950,17 @@ void C_BaseEntity::PostDataUpdate( DataUpdateType_t updateType )
 	{
 		UpdateVisibility();
 	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Latch simulation values when the entity has not changed
+//-----------------------------------------------------------------------------
+void C_BaseEntity::OnDataUnchangedInPVS()
+{
+	Assert( m_hNetworkMoveParent.Get() || !m_hNetworkMoveParent.IsValid() );
+	HierarchySetParent( m_hNetworkMoveParent );
+
+	MarkMessageReceived();
 }
 
 //-----------------------------------------------------------------------------
@@ -4070,7 +4096,7 @@ void C_BaseEntity::SetDormant( bool bDormant )
 //			dormant when they leave the PVS on the server. Client side entities
 //			can decide for themselves whether to become dormant.
 //-----------------------------------------------------------------------------
-bool C_BaseEntity::IsDormant( void )
+bool C_BaseEntity::IsDormant( void ) const
 {
 	if ( IsServerEntity() )
 	{
@@ -5997,7 +6023,6 @@ void C_BaseEntity::GetToolRecordingState( KeyValues *msg )
 	state.m_bRecordFinalVisibleSample = false;
 	state.m_vecRenderOrigin = GetRenderOrigin();
 	state.m_vecRenderAngles = GetRenderAngles();
-	GetColorModulation( state.m_vecColorModulation.Base() );
 	state.m_numEffects = 0;
 	state.m_pEffects = NULL;
 

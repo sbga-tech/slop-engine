@@ -194,9 +194,11 @@ bool C_ServerRagdoll::Simulate( void )
 	return bRet;
 }
 
-void C_ServerRagdoll::AccumulateLayers( CStudioHdr *hdr, Vector pos[], Quaternion q[], float poseparam[], float currentTime, int boneMask )
+void C_ServerRagdoll::AccumulateLayers( IBoneSetup &boneSetup, Vector pos[], Quaternion q[], float currentTime )
 {
-	BaseClass::AccumulateLayers( hdr, pos, q, poseparam, currentTime, boneMask );
+	BaseClass::AccumulateLayers( boneSetup, pos, q, currentTime );
+
+	CStudioHdr *hdr = boneSetup.GetStudioHdr();
 
 	if ( m_nOverlaySequence >= 0 && m_nOverlaySequence < hdr->GetNumSeq() )
 	{
@@ -204,7 +206,7 @@ void C_ServerRagdoll::AccumulateLayers( CStudioHdr *hdr, Vector pos[], Quaternio
 		{
 			DevMsgRT( "%8.4f : %30s : %5.3f : %4.2f\n", currentTime, hdr->pSeqdesc( m_nOverlaySequence ).pszLabel(), GetCycle(), m_flBlendWeightCurrent );
 		}
-		AccumulatePose( hdr, m_pIk, pos, q, m_nOverlaySequence, GetCycle(), poseparam, boneMask, m_flBlendWeightCurrent, currentTime );
+		boneSetup.AccumulatePose( pos, q, m_nOverlaySequence, GetCycle(), m_flBlendWeightCurrent, currentTime, m_pIk );
 	}
 }
 
@@ -212,12 +214,12 @@ void C_ServerRagdoll::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quater
 {
 	if ( !hdr )
 		return;
-	ALIGN16 matrix3x4_t bonematrix ALIGN16_POST;
+	matrix3x4a_t bonematrix;
 	bool boneSimulated[MAXSTUDIOBONES];
 
 	// no bones have been simulated
 	memset( boneSimulated, 0, sizeof(boneSimulated) );
-	mstudiobone_t *pbones = hdr->pBone( 0 );
+	const mstudiobone_t *pbones = hdr->pBone( 0 );
 
 	mstudioseqdesc_t *pSeqDesc = NULL;
 	if ( m_nOverlaySequence >= 0 && m_nOverlaySequence < hdr->GetNumSeq() )
@@ -332,7 +334,7 @@ public:
 		m_vecOffset.Init();
 	}
 	DECLARE_CLIENTCLASS();
-	bool SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
+	bool SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime )
 	{
 		if ( GetMoveParent() )
 		{

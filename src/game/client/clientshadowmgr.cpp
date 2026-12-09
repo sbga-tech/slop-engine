@@ -4972,12 +4972,13 @@ bool CClientShadowMgr::DrawShadowHierarchy( IClientRenderable *pRenderable, cons
 		}
 		else if ( bDrawModelShadow )
 		{
-			if ( pRenderable->GetShadowDrawMaterial() == NULL )
+			C_BaseEntity *pShadowEntity = pRenderable->GetIClientUnknown()->GetBaseEntity();
+			if ( !pShadowEntity || pShadowEntity->GetShadowDrawMaterial() == NULL )
 			{
 				CMatRenderContextPtr pRenderContext( materials );
 				CMatRenderDataReference lock( pRenderContext );
 				DrawModelInfo_t info;
-				matrix3x4_t *pBoneToWorld = modelrender->DrawModelShadowSetup( pRenderable, pRenderable->GetBody(), pRenderable->GetSkin(), &info );
+				matrix3x4a_t *pBoneToWorld = modelrender->DrawModelShadowSetup( pRenderable, pRenderable->GetBody(), pRenderable->GetSkin(), &info );
 				if ( pBoneToWorld )
 				{
 					modelrender->DrawModelShadow( pRenderable, info, pBoneToWorld );
@@ -4988,8 +4989,8 @@ bool CClientShadowMgr::DrawShadowHierarchy( IClientRenderable *pRenderable, cons
 				// go through model fastpath with a single instance, to make sure we get the required render data for infected wounds passed down to the shader
 				ModelRenderSystemData_t modelRenderable;
 				modelRenderable.m_pRenderable = pRenderable;
-				modelRenderable.m_pModelRenderable = pRenderable->GetIClientUnknown()->GetClientModelRenderable();
-				modelRenderable.m_InstanceData.m_nAlpha = pRenderable->GetIClientUnknown()->GetBaseEntity()->GetRenderAlpha();
+				modelRenderable.m_pModelRenderable = pRenderable->GetClientModelRenderable();
+				modelRenderable.m_InstanceData.m_nAlpha = pShadowEntity->GetRenderAlpha();
 				g_pModelRenderSystem->DrawModels( &modelRenderable, 1, MODEL_RENDER_MODE_RTT_SHADOWS );
 			}
 

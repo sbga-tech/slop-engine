@@ -416,9 +416,10 @@ void C_BaseAnimatingOverlay::CheckForLayerChanges( CStudioHdr *hdr, float curren
 
 
 //#define DEBUG_TF2_OVERLAYS
-void C_BaseAnimatingOverlay::AccumulateLayers( CStudioHdr *hdr, Vector pos[], Quaternion q[], float poseparam[], float currentTime, int boneMask )
+void C_BaseAnimatingOverlay::AccumulateLayers( IBoneSetup &boneSetup, Vector pos[], Quaternion q[], float currentTime )
 {
-	BaseClass::AccumulateLayers( hdr, pos, q, poseparam, currentTime, boneMask );
+	BaseClass::AccumulateLayers( boneSetup, pos, q, currentTime );
+	CStudioHdr *hdr = boneSetup.GetStudioHdr();
 	int i;
 
 	// resort the layers
@@ -500,7 +501,7 @@ void C_BaseAnimatingOverlay::AccumulateLayers( CStudioHdr *hdr, Vector pos[], Qu
 			fWeight = 1.0f;
 		}
 
-		AccumulatePose( hdr, m_pIk, pos, q, m_AnimOverlay[i].m_nSequence, fCycle, poseparam, boneMask, fWeight, currentTime );
+		boneSetup.AccumulatePose( pos, q, m_AnimOverlay[i].m_nSequence, fCycle, fWeight, currentTime, m_pIk );
 
 #if defined( DEBUG_TF2_OVERLAYS )
 		engine->Con_NPrintf( 10 + j, "%30s %6.2f : %6.2f : %1d", hdr->pSeqdesc( m_AnimOverlay[i].m_nSequence ).pszLabel(), fCycle, fWeight, i );

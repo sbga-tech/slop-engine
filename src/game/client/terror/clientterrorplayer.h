@@ -121,8 +121,8 @@ public:
 	virtual bool IsAbleToHaveFireEffect( void ) const;
 
 	int GetValidSequence( int networkSequence ) const;	// does low-violence translations of sequences from the server
-	virtual void MaintainSequenceTransitions( CStudioHdr *hdr, float flCycle, float flPoseParameter[], Vector pos[], Quaternion q[], int boneMask );
-	virtual void AccumulateLayers( CStudioHdr *hdr, Vector pos[], Quaternion q[], float poseparam[], float currentTime, int boneMask );
+	virtual void MaintainSequenceTransitions( IBoneSetup &boneSetup, float flCycle, Vector pos[], Quaternion q[] );
+	virtual void AccumulateLayers( IBoneSetup &boneSetup, Vector pos[], Quaternion q[], float currentTime );
 
 	virtual CBaseCombatWeapon *Weapon_GetSlot( int slot ) const;	// only valid for the local player on the client
 

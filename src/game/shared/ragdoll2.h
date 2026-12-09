@@ -47,7 +47,7 @@ public:
 	           float flScale );
 	void ApplyAnimationVelocity( const matrix3x4_t *pPrevBones, const matrix3x4_t *pCurrentBones, float dt );
 	void ApplyAnimationVelocity( const CUtlVector<AddVel_t>  &angVel );
-	virtual void RagdollBone( CBaseEntity *ent, mstudiobone_t *pbones, int boneCount, bool *boneSimulated, CBoneAccessor &pBoneToWorld );
+	virtual void RagdollBone( CBaseEntity *ent, const mstudiobone_t *pbones, int boneCount, bool *boneSimulated, CBoneAccessor &pBoneToWorld );
 	virtual const Vector& GetRagdollOrigin( );
 	virtual void GetRagdollBounds( Vector &mins, Vector &maxs );
 	virtual int RagdollBoneCount() const;

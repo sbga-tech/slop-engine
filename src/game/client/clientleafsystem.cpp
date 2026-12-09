@@ -129,6 +129,13 @@ public:
 	virtual bool IsRenderingWithViewModels( ClientRenderHandle_t handle ) const;
 	virtual void SetTranslucencyType( ClientRenderHandle_t handle, RenderableTranslucencyType_t nType );
 	virtual RenderableTranslucencyType_t GetTranslucencyType( ClientRenderHandle_t handle ) const;
+
+	// The engine forwards CS:GO static prop flags here. L4D2's leaf system has no fast-reflection, CSM or
+	// shadow-depth-skip passes, and L4D2 maps never set these flags, so they have no consumer.
+	virtual void RenderInFastReflections( ClientRenderHandle_t handle, bool bRenderInFastReflections ) {}
+	virtual void DisableShadowDepthRendering( ClientRenderHandle_t handle, bool bDisable ) {}
+	virtual void DisableCSMRendering( ClientRenderHandle_t handle, bool bDisable ) {}
+
 	virtual void SetModelType( ClientRenderHandle_t handle, RenderableModelType_t nType );
 	virtual void EnableSplitscreenRendering( ClientRenderHandle_t handle, uint32 nFlags );
 	virtual void EnableRendering( ClientRenderHandle_t handle, bool bEnable );

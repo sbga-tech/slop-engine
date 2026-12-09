@@ -29,7 +29,7 @@ public:
 	virtual IClientModelRenderable*	GetClientModelRenderable();
 	virtual int DrawModel( int flags, const RenderableInstance_t &instance );
 	virtual bool ShouldDraw();
-	virtual bool SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
+	virtual bool SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
 	virtual bool ComputeStencilState( ShaderStencilState_t *pStencilState );
 
 	void UpdateClone( void );

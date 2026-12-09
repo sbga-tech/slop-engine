@@ -27,7 +27,7 @@ class C_BaseAnimatingOverlay : public C_BaseAnimating
 
 	// Inherited from C_BaseAnimating
 public:
-	virtual void	AccumulateLayers( CStudioHdr *hdr, Vector pos[], Quaternion q[], float poseparam[], float currentTime, int boneMask );
+	virtual void	AccumulateLayers( IBoneSetup &boneSetup, Vector pos[], Quaternion q[], float currentTime );
 	virtual void	DoAnimationEvents( CStudioHdr *pStudioHdr );
 	virtual void	GetRenderBounds( Vector& theMins, Vector& theMaxs );
 	virtual CStudioHdr *OnNewModel();

@@ -72,7 +72,7 @@ private:
 	{
 		ModelRenderSystemData_t m_Entry;
 		ModelInstanceHandle_t m_hInstance;
-		matrix3x4_t* m_pBoneToWorld;
+		matrix3x4a_t* m_pBoneToWorld;
 		uint32 m_nInitialListIndex : 24;
 		uint32 m_bSetupBonesOnly : 1;
 		uint32 m_bBoneMerge : 1;
@@ -629,7 +629,7 @@ void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pMo
 {
 	// FIXME: Can we make parallel bone setup faster? Yes, we can!
 	const float flCurTime = gpGlobals->curtime;
-	matrix3x4_t ALIGN16 pPoseToBone[MAXSTUDIOBONES] ALIGN16_POST;
+	matrix3x4a_t pPoseToBone[MAXSTUDIOBONES];
 
 	for ( int i = 0; i < nModelTypeCount; ++i )
 	{
@@ -642,7 +642,7 @@ void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pMo
 		{
 			RenderModelInfo_t *pModel = &list.m_pRenderModels[j];
 			const int nBoneMask = BONE_USED_BY_VERTEX_AT_LOD( pModel->m_nLOD ) | nAttachmentMask;
-			pModel->m_pBoneToWorld = (matrix3x4_t*)m_BoneToWorld.Alloc( nBoneCount * sizeof(matrix3x4_t) );
+			pModel->m_pBoneToWorld = (matrix3x4a_t*)m_BoneToWorld.Alloc( nBoneCount * sizeof(matrix3x4a_t) );
 			const bool bOk = pModel->m_Entry.m_pRenderable->SetupBones( pModel->m_pBoneToWorld, nBoneCount, nBoneMask, flCurTime );
 			if ( !bOk )
 			{
@@ -662,7 +662,7 @@ void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pMo
 			// convert bone to world transformations into pose to world transformations
 			for (int k = 0; k < nBoneCount; k++)
 			{
-				mstudiobone_t *pCurBone = list.m_pStudioHdr->pBone( k );
+				const mstudiobone_t *pCurBone = list.m_pStudioHdr->pBone( k );
 				MatrixCopy( pCurBone->poseToBone, pPoseToBone[k] );
 			}
 		}
@@ -683,7 +683,7 @@ void CModelRenderSystem::SetupBones( int nModelTypeCount, ModelListByType_t *pMo
 		for ( int j = 0; j < list.m_nCount; ++j )
 		{
 			RenderModelInfo_t *pModel = &list.m_pRenderModels[j];
-			CMatRenderData< matrix3x4_t > rdPoseToWorld( m_pRenderContext, nBoneCount );
+			CMatRenderData< matrix3x4a_t > rdPoseToWorld( m_pRenderContext, nBoneCount );
 			pModel->m_pPoseToWorld = rdPoseToWorld.Base();
 			for ( int b = 0; b < nBoneCount; b++ )
 			{
@@ -1376,7 +1376,8 @@ void CModelRenderSystem::RenderModels( StudioModelArrayInfo2_t *pInfo, int nMode
         tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "RTT_SHADOWS %d", nModelTypeCount );
 
 		// HACK: Assume all models in this batch use the same material. This only works because we submit batches of 1 model from the client shadow manager at the moment
-		IMaterial* pShadowDrawMaterial = pModelList[0].m_pFirstNode->m_Entry.m_pRenderable->GetShadowDrawMaterial();
+		C_BaseEntity *pShadowEntity = pModelList[0].m_pFirstNode->m_Entry.m_pRenderable->GetIClientUnknown()->GetBaseEntity();
+		IMaterial* pShadowDrawMaterial = pShadowEntity ? pShadowEntity->GetShadowDrawMaterial() : NULL;
 		g_pStudioRender->ForcedMaterialOverride( pShadowDrawMaterial ? pShadowDrawMaterial : m_ShadowBuild, OVERRIDE_BUILD_SHADOWS );
 
 		for ( int i = 0; i < nModelTypeCount; ++i )

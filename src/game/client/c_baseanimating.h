@@ -45,6 +45,7 @@ class CIKState;
 class ConVar;
 class C_RopeKeyframe;
 class CBoneBitList;
+class IBoneSetup;
 class CBoneList;
 class KeyValues;
 class CJiggleBones;
@@ -156,7 +157,7 @@ public:
  	virtual int	VPhysicsGetObjectList( IPhysicsObject **pList, int listMax );
 
 	// model specific
-	virtual bool SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
+	virtual bool SetupBones( matrix3x4a_t *pBoneToWorldOut, int nMaxBones, int boneMask, float currentTime );
 	virtual void UpdateIKLocks( float currentTime );
 	virtual void CalculateIKLocks( float currentTime );
 	virtual int DrawModel( int flags, const RenderableInstance_t &instance );
@@ -191,11 +192,11 @@ public:
 
 	// C_BaseClientShader **p_ClientShaders;
 
-	virtual	void StandardBlendingRules( CStudioHdr *pStudioHdr, const matrix3x4_t &rootTransform, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask );
+	virtual	void StandardBlendingRules( CStudioHdr *pStudioHdr, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask );
 	void UnragdollBlend( CStudioHdr *hdr, Vector pos[], Quaternion q[], float currentTime );
 
-	virtual void MaintainSequenceTransitions( CStudioHdr *hdr, float flCycle, float flPoseParameter[], Vector pos[], Quaternion q[], int boneMask );
-	virtual void AccumulateLayers( CStudioHdr *hdr, Vector pos[], Quaternion q[], float poseparam[], float currentTime, int boneMask );
+	virtual void MaintainSequenceTransitions( IBoneSetup &boneSetup, float flCycle, Vector pos[], Quaternion q[] );
+	virtual void AccumulateLayers( IBoneSetup &boneSetup, Vector pos[], Quaternion q[], float currentTime );
 
 	// Attachments
 	virtual int	LookupAttachment( const char *pAttachmentName );
@@ -291,9 +292,9 @@ public:
 	virtual void					Clear( void );
 	void							ClearRagdoll();
 	void							CreateUnragdollInfo( C_BaseAnimating *pRagdoll );
-	void							ForceSetupBonesAtTime( matrix3x4_t *pBonesOut, float flTime );
-	virtual void					GetRagdollInitBoneArrays( matrix3x4_t *pDeltaBones0, matrix3x4_t *pDeltaBones1, matrix3x4_t *pCurrentBones, float boneDt );
-	void							GetRagdollInitBoneArrays( matrix3x4_t *pPrevBones, matrix3x4_t *pCurrentBones, float boneDt );
+	void							ForceSetupBonesAtTime( matrix3x4a_t *pBonesOut, float flTime );
+	virtual void					GetRagdollInitBoneArrays( matrix3x4a_t *pDeltaBones0, matrix3x4a_t *pDeltaBones1, matrix3x4a_t *pCurrentBones, float boneDt );
+	void							GetRagdollInitBoneArrays( matrix3x4a_t *pPrevBones, matrix3x4a_t *pCurrentBones, float boneDt );
 
 	void							UpdateFireDlight( void );
 
@@ -387,9 +388,9 @@ public:
 	void							GetCachedBoneMatrix( int boneIndex, matrix3x4_t &out );
 
 	// Wrappers for CBoneAccessor.
-	const matrix3x4_t&				GetBone( int iBone ) const;
-	matrix3x4_t&					GetBoneForWrite( int iBone );
-	matrix3x4_t*					GetBoneArrayForWrite();
+	const matrix3x4a_t&				GetBone( int iBone ) const;
+	matrix3x4a_t&					GetBoneForWrite( int iBone );
+	matrix3x4a_t*					GetBoneArrayForWrite();
 
 	// Someone has a reason to allow the server to set the cycle, even if we are self animating.
 	void							AllowServerCycleChange( void ){ m_serverCycleChangeException = true; }
@@ -632,7 +633,7 @@ private:
 	CBoneMergeCache					*m_pBoneMergeCache;	// This caches the strcmp lookups that it has to do
 														// when merg
 	
-	CUtlVector< matrix3x4_t, CUtlMemoryAligned<matrix3x4_t,16> >		m_CachedBoneData; // never access this directly. Use m_BoneAccessor.
+	CUtlVector< matrix3x4a_t, CUtlMemoryAligned<matrix3x4a_t,16> >		m_CachedBoneData; // never access this directly. Use m_BoneAccessor.
 	float							m_flLastBoneSetupTime;
 	CJiggleBones					*m_pJiggleBones;
 	bool							m_isJiggleBonesEnabled;
@@ -780,17 +781,17 @@ inline void C_BaseAnimating::SetPlaybackRate( float rate )
 	m_flPlaybackRate = rate;
 }
 
-inline const matrix3x4_t& C_BaseAnimating::GetBone( int iBone ) const
+inline const matrix3x4a_t& C_BaseAnimating::GetBone( int iBone ) const
 {
 	return m_BoneAccessor.GetBone( iBone );
 }
 
-inline matrix3x4_t& C_BaseAnimating::GetBoneForWrite( int iBone )
+inline matrix3x4a_t& C_BaseAnimating::GetBoneForWrite( int iBone )
 {
 	return m_BoneAccessor.GetBoneForWrite( iBone );
 }
 
-inline matrix3x4_t* C_BaseAnimating::GetBoneArrayForWrite()
+inline matrix3x4a_t* C_BaseAnimating::GetBoneArrayForWrite()
 {
 	return m_BoneAccessor.GetBoneArrayForWrite();
 }

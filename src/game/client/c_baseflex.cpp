@@ -261,9 +261,9 @@ CStudioHdr *C_BaseFlex::OnNewModel()
 }
 
 
-void C_BaseFlex::StandardBlendingRules( CStudioHdr *hdr, const matrix3x4_t &rootTransform, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask )
+void C_BaseFlex::StandardBlendingRules( CStudioHdr *hdr, Vector pos[], QuaternionAligned q[], float currentTime, int boneMask )
 {
-	BaseClass::StandardBlendingRules( hdr, rootTransform, pos, q, currentTime, boneMask );
+	BaseClass::StandardBlendingRules( hdr, pos, q, currentTime, boneMask );
 
 #ifdef HL2_CLIENT_DLL
 	// shift pelvis, rotate body

@@ -32,7 +32,7 @@ public:
 	typedef class C_BaseEntity CBaseEntity;
 #endif
 
-	virtual void RagdollBone( CBaseEntity *ent, mstudiobone_t *pbones, int boneCount, bool *boneSimulated, CBoneAccessor &pBoneToWorld ) = 0;
+	virtual void RagdollBone( CBaseEntity *ent, const mstudiobone_t *pbones, int boneCount, bool *boneSimulated, CBoneAccessor &pBoneToWorld ) = 0;
 	virtual const Vector& GetRagdollOrigin( ) = 0;
 	virtual void GetRagdollBounds( Vector &mins, Vector &maxs ) = 0;
 	virtual int RagdollBoneCount() const = 0;
