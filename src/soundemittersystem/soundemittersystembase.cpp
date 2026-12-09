@@ -31,6 +31,10 @@
 #define MANIFEST_FILE				"scripts/game_sounds_manifest.txt"
 #define GAME_SOUNDS_HEADER_BLOCK	"scripts/game_sounds_header.txt"
 
+// L4D2: survivor voice waves use $gender for male/female and $survivor for the character variants
+#define SOUNDSURVIVOR_MACRO			"$survivor"
+#define SOUNDSURVIVOR_MACRO_LENGTH	9		// Length of above including $
+
 BEGIN_DEFINE_LOGGING_CHANNEL( LOG_SOUNDEMITTER_SYSTEM, "SoundEmitterSystem", LCF_CONSOLE_ONLY, LS_MESSAGE );
 END_DEFINE_LOGGING_CHANNEL();
 
@@ -468,8 +472,22 @@ int	CSoundEmitterSystemBase::FindBestSoundForGender( SoundFile *pSoundnames, int
 			int nRandomIndex = randomStream->RandomInt( 0, slots.Count() - 1 );
 
 			idx = slots[ nRandomIndex ];
+		}
+		else
+		{
+			// L4D2: a wave that carries no gender still has to play for an emitter with a real gender
+			// (infected are male or female, survivors are characters), so fall back to any wave, as L4D2 does.
+			idx = randomStream->RandomInt( 0, c - 1 );
+		}
 
-			// create random MSB for full res seed
+		// create random MSB for full res seed
+		if ( idx + 1 > MAX_SOUND_SEED_VALUE )
+		{
+			// The seed cannot describe this index; let both sides pick independently.
+			nRandomSeed = 0;
+		}
+		else
+		{
 			int nMaxBitDiv = MAX_SOUND_SEED_VALUE / c;
 			int nRandomMSB = randomStream->RandomInt( 0, nMaxBitDiv );
 			int nRandomSum = ( nRandomMSB * c ) + idx;
@@ -481,14 +499,6 @@ int	CSoundEmitterSystemBase::FindBestSoundForGender( SoundFile *pSoundnames, int
 				nRandomSum -= c;
 			}
 			nRandomSeed = nRandomSum;
-#if 0
-			Msg( "nRandomIndex %i : nRandomMSB %i : nRandomSum %i : ", nRandomIndex, nRandomMSB, nRandomSum );
-#endif
-		}
-		else
-		{
-			idx = -1;
-			nRandomSeed = 0;
 		}
 	}
 
@@ -609,6 +619,14 @@ static const char *FindGenderMacro( const char *wavename, int *duration )
 	{
 		*duration = SOUNDGENDER_MACRO_LENGTH;
 	}
+	else
+	{
+		p = Q_stristr( wavename, SOUNDSURVIVOR_MACRO );
+		if ( p )
+		{
+			*duration = SOUNDSURVIVOR_MACRO_LENGTH;
+		}
+	}
 
 	return p;
 }
@@ -640,10 +658,32 @@ void CSoundEmitterSystemBase::ExpandSoundNameMacros( CSoundParametersInternal& p
 	SplitName( wavename, offset, duration, before, sizeof( before ), after, sizeof( after ) );
 
 	char temp[ 256 ];
-	Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "male", after );
-	AddSoundName( params, temp, GENDER_MALE );
-	Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "female", after );
-	AddSoundName( params, temp, GENDER_FEMALE );
+	if ( Q_strnicmp( p, SOUNDSURVIVOR_MACRO, SOUNDSURVIVOR_MACRO_LENGTH ) == 0 )
+	{
+		Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "Gambler", after );
+		AddSoundName( params, temp, GENDER_GAMBLER );
+		Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "Producer", after );
+		AddSoundName( params, temp, GENDER_PRODUCER );
+		Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "Coach", after );
+		AddSoundName( params, temp, GENDER_COACH );
+		Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "Mechanic", after );
+		AddSoundName( params, temp, GENDER_MECHANIC );
+		Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "NamVet", after );
+		AddSoundName( params, temp, GENDER_NAMVET );
+		Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "TeenGirl", after );
+		AddSoundName( params, temp, GENDER_TEENGIRL );
+		Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "Biker", after );
+		AddSoundName( params, temp, GENDER_BIKER );
+		Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "Manager", after );
+		AddSoundName( params, temp, GENDER_MANAGER );
+	}
+	else
+	{
+		Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "male", after );
+		AddSoundName( params, temp, GENDER_MALE );
+		Q_snprintf( temp, sizeof( temp ), "%s%s%s", before, "female", after );
+		AddSoundName( params, temp, GENDER_FEMALE );
+	}
 
 	// Add the conversion entry with the gender tags still in it
 	CUtlSymbol sym = m_Waves.AddString( wavename );
@@ -699,6 +739,26 @@ void CSoundEmitterSystemBase::GenderExpandString( gender_t gender, char const *i
 			Q_snprintf( out, maxlen, "%s%s%s", before, "female", after );
 		}
 		break;
+	case GENDER_NAMVET:
+		{
+			Q_snprintf( out, maxlen, "%s%s%s", before, "namvet", after );
+		}
+		break;
+	case GENDER_TEENGIRL:
+		{
+			Q_snprintf( out, maxlen, "%s%s%s", before, "teengirl", after );
+		}
+		break;
+	case GENDER_BIKER:
+		{
+			Q_snprintf( out, maxlen, "%s%s%s", before, "biker", after );
+		}
+		break;
+	case GENDER_MANAGER:
+		{
+			Q_snprintf( out, maxlen, "%s%s%s", before, "manager", after );
+		}
+		break;
 	}
 }
 
@@ -735,6 +795,7 @@ void CSoundEmitterSystemBase::LoadGlobalActors()
 					break;
 				}
 
+				// L4D2: the character and uncommon voice variants use their own gender values
 				gender_t gender = GENDER_NONE;
 				if ( !Q_stricmp( pvkActor->GetString(), "male" ) )
 				{
@@ -743,6 +804,74 @@ void CSoundEmitterSystemBase::LoadGlobalActors()
 				else if (!Q_stricmp( pvkActor->GetString(), "female" ) )
 				{
 					gender = GENDER_FEMALE;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "namvet" ) )
+				{
+					gender = GENDER_NAMVET;
+				}
+				else if (!Q_stricmp( pvkActor->GetString(), "teengirl" ) )
+				{
+					gender = GENDER_TEENGIRL;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "biker" ) )
+				{
+					gender = GENDER_BIKER;
+				}
+				else if (!Q_stricmp( pvkActor->GetString(), "manager" ) )
+				{
+					gender = GENDER_MANAGER;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "gambler" ) )
+				{
+					gender = GENDER_GAMBLER;
+				}
+				else if (!Q_stricmp( pvkActor->GetString(), "producer" ) )
+				{
+					gender = GENDER_PRODUCER;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "coach" ) )
+				{
+					gender = GENDER_COACH;
+				}
+				else if (!Q_stricmp( pvkActor->GetString(), "mechanic" ) )
+				{
+					gender = GENDER_MECHANIC;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "ceda" ) )
+				{
+					gender = GENDER_CEDA;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "clown" ) )
+				{
+					gender = GENDER_CLOWN;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "crawler" ) )
+				{
+					gender = GENDER_CRAWLER;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "undistractable" ) )
+				{
+					gender = GENDER_UNDISTRACTABLE;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "fallen" ) )
+				{
+					gender = GENDER_FALLEN;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "riot_control" ) )
+				{
+					gender = GENDER_RIOT_CONTROL;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "jimmy" ) )
+				{
+					gender = GENDER_JIMMY;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "bride" ) )
+				{
+					gender = GENDER_BRIDE;
+				}
+				else if ( !Q_stricmp( pvkActor->GetString(), "hospital_patient" ) )
+				{
+					gender = GENDER_HOSPITAL_PATIENT;
 				}
 				m_ActorGenders.Insert( pvkActor->GetName(), gender );
 			}
