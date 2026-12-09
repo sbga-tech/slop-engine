@@ -531,9 +531,7 @@ CBaseClientState::CBaseClientState() :
 	m_nReservationMsgRetryNumber = 0;
 	m_bEnteredPassword = false;
 	m_bWaitingForPassword = false;
-#if ENGINE_CONNECT_VIA_MMS
 	m_bWaitingForServerGameDetails = false;
-#endif
 	m_nServerReservationCookie = 0;
 	m_pKVGameSettings = NULL;
 	m_unUGCMapFileID = 0;
@@ -1233,9 +1231,7 @@ void CBaseClientState::Disconnect( bool bShowMainMenu )
 {
 	m_DeferredConnection.m_bActive = false;
 	m_bWaitingForPassword = false;
-#if ENGINE_CONNECT_VIA_MMS
 	m_bWaitingForServerGameDetails = false;
-#endif
 	m_bEnteredPassword = false;
 	m_flConnectTime = -FLT_MAX;
 	m_nRetryNumber = 0;
@@ -1458,7 +1454,6 @@ void CBaseClientState::CheckForResend ( bool bForceResendNow /* = false */ )
 	}
 
 #ifndef DEDICATED
-#if ENGINE_CONNECT_VIA_MMS
 	if ( m_bWaitingForServerGameDetails )
 		// This is a special handler for when we need to fetch server game details
 		// before we can connect to the server
@@ -1472,7 +1467,6 @@ void CBaseClientState::CheckForResend ( bool bForceResendNow /* = false */ )
 		++m_nRetryNumber;
 		return;
 	}
-#endif
 #endif
 
 	char payload[ 128 ];
@@ -1842,28 +1836,7 @@ bool CBaseClientState::ProcessConnectionlessPacket( netpacket_t *packet )
 					dc.m_bRequiresPassword ? "yes" : "no",
 					dc.m_unLobbyID );
 
-				#if ENGINE_CONNECT_VIA_MMS
-				// Check if server is denying dc. If it sent us a -1 then we have to use our own reservation id.
-				// This will work if we joined the right lobby, otherwise it will fail
-				if ( dc.m_unLobbyID == (uint64)(-1) )
-				{
-					// GSidhu - Detect the case when we are trying to direct connect - ensure the reservation
-					// cookie we are holding is reset to 0 between session
-
-					//if ( m_nServerReservationCookie == 0 )
-					//{
-					//	COM_ExplainDisconnection( true, "Connecting to a Competitive mode game on a Valve CS:GO server is not allowed, use matchmaking instead.\n" );
-					//	Disconnect();
-					//	break;
-					//}
-					// else
-					{
-						dc.m_unLobbyID = m_nServerReservationCookie;
-					}
-				}
-
 				RememberIPAddressForLobby( dc.m_unLobbyID, dc.m_adrServerAddress );
-				#endif
 
 				if ( !dc.m_chLobbyType[0] && !dc.m_unLobbyID && dc.m_bRequiresPassword &&
 					( !password.GetString()[ 0 ] ) )
@@ -1893,22 +1866,6 @@ bool CBaseClientState::ProcessConnectionlessPacket( netpacket_t *packet )
 				{
 					Msg( "Grace request retry for unreserved server...\n" );
 					CheckForResend( true );	// force a resend with the correct challenge nr
-				}
-				else if ( StringHasPrefix( context, "connect-matchmaking-only" ) )
-					// This response is sent by Valve CS:GO servers - we cannot 
-					// direct-connect and need to go via matchmaking instead
-				{
-					COM_ExplainDisconnection( true, "You must use matchmaking to connect to this CS:GO server.\n" );
-					Disconnect();
-					break;
-				}
-				else if ( StringHasPrefix( context, "connect-lan-only" ) )
-					// This response is sent by anonymous community servers - we cannot 
-					// direct-connect unless we are on the same LAN network
-				{
-					COM_ExplainDisconnection( true, "You cannot connect to this CS:GO server because it is restricted to LAN connections only.\n" );
-					Disconnect();
-					break;
 				}
 				else if ( !StringHasPrefix( context, "connect-granted" ) &&
 						  dc.m_chLobbyType[0] && !sv.IsActive() && !dc.m_unLobbyID )
@@ -2133,9 +2090,9 @@ bool CBaseClientState::ProcessConnectionlessPacket( netpacket_t *packet )
 
 void CBaseClientState::OnEvent( KeyValues *pEvent )
 {
-#if ENGINE_CONNECT_VIA_MMS
+#ifndef DEDICATED
 	char const *szEvent = pEvent->GetName();
-	
+
 	if ( !Q_stricmp( "OnNetLanConnectionlessPacket", szEvent ) )
 	{
 		if ( KeyValues *pGameDetailsServer = pEvent->FindKey( "GameDetailsServer" ) )
@@ -2148,8 +2105,7 @@ void CBaseClientState::OnEvent( KeyValues *pEvent )
 			int idxRemoteReconnect = -1;
 			for ( int i = 0; i < m_Remote.Count(); ++i )
 			{
-				const netadr_t &adr = m_Remote.Get( i ).m_adrRemote;
-				if ( !Q_stricmp( adr.ToString(), szDetailsAdr ) )
+				if ( !Q_stricmp( ns_address_render( m_Remote.Get( i ).m_adrRemote ).String(), szDetailsAdr ) )
 				{
 					idxRemoteReconnect = i;
 					break;
@@ -2162,12 +2118,12 @@ void CBaseClientState::OnEvent( KeyValues *pEvent )
 				m_bWaitingForServerGameDetails = false;
 				Msg( "Received game details information from %s...\n",
 					m_Remote.Get( idxRemoteReconnect ).m_szRetryAddress.String() );
-				Disconnect( false );	// disconnect the current attempt, will retry with reservation
+				Disconnect();	// disconnect the current attempt, will retry with reservation
 
 				//
 				// Prepare the settings
 				//
-				pGameDetailsServer->SetName( "settings" );
+				pGameDetailsServer->SetName( "Settings" );
 
 				if ( KeyValues *kvLanSearch = pGameDetailsServer->FindKey( "ConnectServerDetailsRequest" ) )
 				{
@@ -2176,17 +2132,11 @@ void CBaseClientState::OnEvent( KeyValues *pEvent )
 					kvLanSearch->deleteThis();
 				}
 
-				// Add the bypass lobby flag
-				KeyValues *optionsKey = pGameDetailsServer->FindKey( "options", true);
-				optionsKey->SetInt( "bypasslobby", 1 );
-
-				Disconnect( false );
+				Disconnect( true );
 				g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( new KeyValues(
 					"OnEngineLevelLoadingSession", "reason", "CreateSession" ) );
-
 				g_pMatchFramework->CreateSession( pGameDetailsServer );
 			}
-
 		}
 	}
 #endif
@@ -2235,27 +2185,22 @@ void CBaseClientState::HandleDeferredConnection()
 	// If we started a listen server then we should connect no matter what
 	if ( ( dc.m_chLobbyType[0] || dc.m_unLobbyID ) && !sv.IsActive() )
 	{
-#if ENGINE_CONNECT_VIA_MMS
 		if ( dc.m_unLobbyID )
 		{
 			IMatchSession *pMatchSession = g_pMatchFramework->GetMatchSession();
 			KeyValues *pSessionSysData = pMatchSession ? pMatchSession->GetSessionSystemData() : NULL;
 			uint64 xuidSessionReservation = pSessionSysData ? pSessionSysData->GetUint64( "xuidReserve" ) : 0ull;
-			if ( dc.m_bOfficialValveServer || ( xuidSessionReservation == dc.m_unLobbyID ) )	// Force the connection to official server, they aren't direct-connectable otherwise
+			if ( xuidSessionReservation == dc.m_unLobbyID )
 			{
 				SendConnectPacket ( dc.m_adrServerAddress, dc.m_nChallenge, dc.m_nAuthprotocol, dc.m_unGSSteamID, dc.m_bGSSecure );
 			}
 			else
 			{
-				KeyValues *pSettings = new KeyValues( "settings" );
+				KeyValues *pSettings = new KeyValues( "Settings" );
 				KeyValues::AutoDelete autodelete( pSettings );
-				pSettings->SetString( "system/network", "LIVE" );
-				pSettings->SetString( "options/action", "joinsession" );
-				pSettings->SetUint64( "options/sessionid", dc.m_unLobbyID );
-				pSettings->SetBool( "options/dcFriendsRed", dc.m_bDCFriendsReqd );
-				if ( !dc.m_bOfficialValveServer )
-					pSettings->SetInt( "game/hosted", 1 );
-				pSettings->SetString( "options/server", dc.m_bOfficialValveServer ? "official" : "dedicated" );
+				pSettings->FindKey( "System", true )->SetString( "network", "LIVE" );
+				pSettings->FindKey( "Options", true )->SetString( "action", "joinsession" );
+				pSettings->FindKey( "Options" )->SetUint64( "sessionid", dc.m_unLobbyID );
 
 				Disconnect( true );
 				g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( new KeyValues(
@@ -2266,83 +2211,12 @@ void CBaseClientState::HandleDeferredConnection()
 		else
 		{
 			// Server has no lobby but needs one, we need to enter through the UI.
-			Msg( "Retrying connection to %s, server requires lobby reservation but is unreserved.\n", dc.m_adrServerAddress.ToString() );
+			Msg( "Retrying connection to %s, server requires lobby reservation but is unreserved.\n", ns_address_render( dc.m_adrServerAddress ).String() );
 
 			// Prevent resending the challenges to the server
 			m_bWaitingForServerGameDetails = true;
 			ResendGameDetailsRequest( dc.m_adrServerAddress );
 		}
-#else
-		bool bCanSendConnectPacketRightNow = false;
-		
-		// Always allow to connect if we have a reservation in m_nServerReservationCookie
-		if ( m_nServerReservationCookie )
-			bCanSendConnectPacketRightNow = true;
-
-		// Always allow to connect to listen server peer SteamID
-		if ( m_ListenServerSteamID )
-			bCanSendConnectPacketRightNow = true;
-
-		// Always allow to connect from dedicated or ValveDS or GOTV relay
-		if ( IsClientStateTv() || NET_IsDedicated() || sv.IsDedicated() || ( serverGameDLL && serverGameDLL->IsValveDS() ) )
-			bCanSendConnectPacketRightNow = true;
-
-		if ( !bCanSendConnectPacketRightNow && (
-			!dc.m_unGSSteamID ||														// Connecting to GOTV relay
-			( CSteamID( dc.m_unGSSteamID ).GetEAccountType() == k_EAccountTypeInvalid )	// Connecting to sv_lan 1 server
-			) )
-		{
-			static const bool s_bAllowLanWhitelist = !CommandLine()->FindParm( "-ignorelanwhitelist" );
-			bCanSendConnectPacketRightNow = // only allow for LAN server setup to bypass GC auth
-				dc.m_adrServerAddress.IsLocalhost() || dc.m_adrServerAddress.IsLoopback()		// localhost/loopback
-				|| ( s_bAllowLanWhitelist && dc.m_adrServerAddress.IsReservedAdr() )			// LAN RFC 1918
-				;
-		}
-
-		// If we determined that client is good to go then just follow up with a real connect packet
-		if ( bCanSendConnectPacketRightNow )
-		{
-			SendConnectPacket( dc.m_adrServerAddress, dc.m_nChallenge, dc.m_nAuthprotocol, dc.m_unGSSteamID, dc.m_bGSSecure );
-			return;
-		}
-
-		// Check that if we are falling through we have a good game server Steam ID to ask GC about
-		if ( !dc.m_unGSSteamID || !CSteamID( dc.m_unGSSteamID ).BGameServerAccount() )
-		{
-			Disconnect( true ); // cannot retry this attempt - the GS SteamID is not good
-			COM_ExplainDisconnection( true, "You cannot connect to this CS:GO server because it is restricted to LAN connections only.\n" );
-			return;
-		}
-		
-		//
-		// Otherwise we require that client obtained a GS cookie from GC
-		// which allows GC to deny connections to blacklisted game servers
-		//
-		uint64 uiReservationCookie = 0ull;
-		{
-			KeyValues *kvCreateSession = new KeyValues( "OnEngineLevelLoadingSession" );
-			kvCreateSession->SetString( "reason", "CreateSession" );
-			kvCreateSession->SetString( "adr", ns_address_render( dc.m_adrServerAddress ).String() );
-			kvCreateSession->SetUint64( "gsid", dc.m_unGSSteamID );
-			kvCreateSession->SetPtr( "ptr", &uiReservationCookie );
-			g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( kvCreateSession );
-		}
-
-		if ( !uiReservationCookie )
-		{
-			Disconnect( true );	// disconnect the current attempt, will retry with GC reservation
-			{
-				KeyValues *kvCreateSession = new KeyValues( "OnEngineLevelLoadingSession" );
-				kvCreateSession->SetString( "reason", "CreateSession" );
-				kvCreateSession->SetString( "adr", ns_address_render( dc.m_adrServerAddress ).String() );
-				kvCreateSession->SetUint64( "gsid", dc.m_unGSSteamID );
-				// NO PTR HERE, FORCE COOKIE: kvCreateSession->SetPtr( "ptr", &uiReservationCookie );
-				g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( kvCreateSession );
-			}
-		}
-		else
-			SendConnectPacket( dc.m_adrServerAddress, dc.m_nChallenge, dc.m_nAuthprotocol, dc.m_unGSSteamID, dc.m_bGSSecure );
-#endif
 	}
 	else
 #endif
@@ -2350,7 +2224,6 @@ void CBaseClientState::HandleDeferredConnection()
 		SendConnectPacket ( dc.m_adrServerAddress, dc.m_nChallenge, dc.m_nAuthprotocol, dc.m_unGSSteamID, dc.m_bGSSecure );
 	}
 }
-
 
 bool CBaseClientState::NETMsg_Tick( const CNETMsg_Tick& msg )
 {

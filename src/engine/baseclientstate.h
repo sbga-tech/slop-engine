@@ -532,9 +532,7 @@ public:
 	bool	m_bEnteredPassword;
 	bool	m_bWaitingForPassword;
 
-#if ENGINE_CONNECT_VIA_MMS
 	bool	m_bWaitingForServerGameDetails;
-#endif
 
 	DeferredConnection_t			m_DeferredConnection;
 	CUtlMap< int32, byte*, int32, CDefLess< int32 > > m_mapGeneratedEncryptionKeys;
