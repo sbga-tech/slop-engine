@@ -323,7 +323,7 @@ public:
 		LoadServerCaptions();
 #endif // !defined( CLIENT_DLL )
 
-		return soundemitterbase->ModInit();
+		return true;
 	}
 
 #if !defined( CLIENT_DLL )
@@ -373,7 +373,6 @@ public:
 #if !defined( CLIENT_DLL )
 		FinishLog();
 #endif
-		soundemitterbase->ModShutdown();
 	}
 
 	void Flush()
@@ -528,14 +527,14 @@ public:
 				}
 			}
 #endif
-			return (HSOUNDSCRIPTHANDLE)soundIndex;
+			return SOUNDEMITTER_INVALID_HANDLE;
 		}
 #if !defined( CLIENT_DLL )
 		LogPrecache( soundname );
 #endif
 
 		InternalPrecacheWaves( soundIndex );
-		return (HSOUNDSCRIPTHANDLE)soundIndex;
+		return soundemitterbase->HashSoundName( soundname );
 	}
 
 	void PrefetchScriptSound( const char *soundname )
@@ -671,9 +670,12 @@ public:
 			filter, 
 			entindex, 
 			params.channel, 
-			params.soundname,
+			ep.m_pSoundName,		// sound script
+			handle,					// sound script handle
+			params.soundname,		// sound file
 			params.volume,
 			(soundlevel_t)params.soundlevel,
+			params.m_nRandomSeed,
 			ep.m_nFlags,
 			params.pitch,
 			ep.m_pOrigin,
@@ -778,8 +780,11 @@ public:
 				entindex, 
 				ep.m_nChannel, 
 				ep.m_pSoundName, 
+				ep.m_hSoundScriptHandle, 
+				ep.m_pSoundName, 
 				ep.m_flVolume, 
 				ep.m_SoundLevel, 
+				0, 
 				ep.m_nFlags, 
 				ep.m_nPitch, 
 				ep.m_pOrigin,
@@ -819,11 +824,8 @@ public:
 
 		if ( ep.m_hSoundScriptHandle == SOUNDEMITTER_INVALID_HANDLE )
 		{
-			ep.m_hSoundScriptHandle = (HSOUNDSCRIPTHANDLE)soundemitterbase->GetSoundIndex( ep.m_pSoundName );
+			ep.m_hSoundScriptHandle = soundemitterbase->HashSoundName( ep.m_pSoundName );
 		}
-
-		if ( ep.m_hSoundScriptHandle == -1 )
-			return;
 
 		EmitSoundByHandle( filter, entindex, ep, ep.m_hSoundScriptHandle );
 	}
@@ -1096,15 +1098,13 @@ public:
 	{
 		if ( handle == SOUNDEMITTER_INVALID_HANDLE )
 		{
-			handle = (HSOUNDSCRIPTHANDLE)soundemitterbase->GetSoundIndex( soundname );
+			handle = soundemitterbase->HashSoundName( soundname );
 		}
 
-		if ( handle == SOUNDEMITTER_INVALID_HANDLE )
-			return;
-
+		// 2019's emitter hands out hashes, not the short indices L4D2 used
 		CSoundParametersInternal *params;
 
-		params = soundemitterbase->InternalGetParametersForSound( (int)handle );
+		params = soundemitterbase->InternalGetParametersForSound( soundemitterbase->GetSoundIndexForHash( handle ) );
 		if ( !params )
 		{
 			return;
@@ -1129,12 +1129,7 @@ public:
 
 	void StopSound( int entindex, const char *soundname )
 	{
-		HSOUNDSCRIPTHANDLE handle = (HSOUNDSCRIPTHANDLE)soundemitterbase->GetSoundIndex( soundname );
-		if ( handle == SOUNDEMITTER_INVALID_HANDLE )
-		{
-			return;
-		}
-
+		HSOUNDSCRIPTHANDLE handle = SOUNDEMITTER_INVALID_HANDLE;
 		StopSoundByHandle( entindex, soundname, handle );
 	}
 
@@ -1260,17 +1255,11 @@ IGameSystem *SoundEmitterSystem()
 #if defined( CLIENT_DLL )
 CON_COMMAND( cl_soundemitter_reload, "Flushes the sounds.txt system" )
 {
-	// Extra call here
-	soundemitterbase->ModShutdown();
-
 	// kill the system
 	g_SoundEmitterSystem.Shutdown();
 
 	// restart the system
 	g_SoundEmitterSystem.Init();
-
-	// Extra call here
-	soundemitterbase->ModInit();
 }
 #endif
 
