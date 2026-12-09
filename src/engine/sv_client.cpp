@@ -46,7 +46,8 @@ static ConVar	sv_minrate( "sv_minrate", STRINGIFY( MIN_RATE ), FCVAR_REPLICATED 
 	   ConVar	sv_stressbots("sv_stressbots", "0", FCVAR_RELEASE, "If set to 1, the server calculates data and fills packets to bots. Used for perf testing.");
 	   ConVar	sv_replaybots( "sv_replaybots", "1", FCVAR_RELEASE, "If set to 1, the server records data needed to replay network stream from bot's perspective" );
 static ConVar	sv_allowdownload ("sv_allowdownload", "1", FCVAR_RELEASE, "Allow clients to download files");
-static ConVar	sv_allowupload ("sv_allowupload", "0", FCVAR_RELEASE, "Allow clients to upload customizations files");
+// L4D2 default: players' sprays (cl_logofile) reach the server.
+static ConVar	sv_allowupload ("sv_allowupload", "1", FCVAR_RELEASE, "Allow clients to upload customizations files");
 	   ConVar	sv_sendtables ( "sv_sendtables", "0", FCVAR_DEVELOPMENTONLY, "Force full sendtable sending path." );
 #if HLTV_REPLAY_ENABLED
 	   ConVar	spec_replay_enable( "spec_replay_enable", "0", FCVAR_RELEASE|FCVAR_REPLICATED, "Enable Killer Replay, requires hltv server running (0:off, 1:default, 2:force)" );

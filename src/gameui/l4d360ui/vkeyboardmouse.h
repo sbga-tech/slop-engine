@@ -57,6 +57,8 @@ private:
 	SliderControl		*m_sldGamepadVSensitivity;
 	DropDownMenu		*m_drpGamepadYInvert;
 	DropDownMenu		*m_drpGamepadSwapSticks;
+	DropDownMenu		*m_drpGamepadAutoAim;
+	DropDownMenu		*m_drpGamepadVibration;
 
 	L4D360HybridButton	*m_btnCancel;
 };

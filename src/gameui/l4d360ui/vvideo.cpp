@@ -135,6 +135,7 @@ BaseClass(parent, panelName)
 	m_drpResolution = NULL;
 	m_drpDisplayMode = NULL;
 	m_sldFilmGrain = NULL;
+	m_sldBrightness = NULL;
 
 	m_btnAdvanced = NULL;
 
@@ -159,6 +160,9 @@ BaseClass(parent, panelName)
 
 	CGameUIConVarRef mat_grain_scale_override( "mat_grain_scale_override" );
 	m_flFilmGrainInitialValue = mat_grain_scale_override.GetFloat();
+
+	CGameUIConVarRef mat_monitorgamma( "mat_monitorgamma" );
+	m_flGammaInitialValue = mat_monitorgamma.GetFloat();
 
 	m_bDirtyValues = false;
 }
@@ -328,6 +332,9 @@ void Video::Activate( bool bRecommendedSettings )
 		}
 	}
 
+	// retail L4D2: monitor gamma only applies fullscreen
+	SetControlEnabled( "SldBrightness", !m_bWindowed );
+
 	if ( m_drpDisplayMode )
 	{
 		FlyoutMenu *pFlyout = m_drpDisplayMode->GetCurrentFlyout();
@@ -410,6 +417,11 @@ void Video::Activate( bool bRecommendedSettings )
 		{
 			pFlyout->SetListener( this );
 		}
+	}
+
+	if ( m_sldBrightness )
+	{
+		m_sldBrightness->Reset();
 	}
 
 	if ( m_sldFilmGrain )
@@ -751,6 +763,12 @@ void Video::OnThink()
 
 	bool needsActivate = false;
 
+	if( !m_sldBrightness )
+	{
+		m_sldBrightness = dynamic_cast< SliderControl* >( FindChildByName( "SldBrightness" ) );
+		needsActivate = true;
+	}
+
 	if( !m_drpAspectRatio )
 	{
 		m_drpAspectRatio = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpAspectRatio" ) );
@@ -929,6 +947,7 @@ void Video::OnCommand(const char *command)
 		m_bDirtyValues = true;
 
 		PrepareResolutionList();
+		SetControlEnabled( "SldBrightness", !m_bWindowed );
 	}
 	else if ( !Q_strcmp( command, "#L4D360UI_VideoOptions_Windowed_NoBorder" ) )
 	{
@@ -936,6 +955,7 @@ void Video::OnCommand(const char *command)
 		m_bNoBorder = true;
 		m_bDirtyValues = true;
 		PrepareResolutionList();
+		SetControlEnabled( "SldBrightness", !m_bWindowed );
 	}
 	else if ( !Q_strncmp( command, strGameUIFullscreenCmd, ARRAYSIZE( strGameUIFullscreenCmd ) - 1 ) )
 	{
@@ -945,6 +965,7 @@ void Video::OnCommand(const char *command)
 		m_iFullscreenIndex = V_atoi( &command[ ARRAYSIZE( strGameUIFullscreenCmd ) - 1 ] );
 
 		PrepareResolutionList();
+		SetControlEnabled( "SldBrightness", !m_bWindowed );
 	}
 	else if ( !Q_strcmp( command, "ShowAdvanced" ) )
 	{
@@ -1467,6 +1488,9 @@ void Video::ApplyChanges()
 		// Revert slider
 		CGameUIConVarRef mat_grain_scale_override( "mat_grain_scale_override" );
 		mat_grain_scale_override.SetValue( m_flFilmGrainInitialValue );
+
+		CGameUIConVarRef mat_monitorgamma( "mat_monitorgamma" );
+		mat_monitorgamma.SetValue( m_flGammaInitialValue );
 
 		// No need to apply settings
 		return;

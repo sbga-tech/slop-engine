@@ -701,6 +701,12 @@ void CInput::MouseMove( int nSlot, CUserCmd *cmd )
 		// Let the client mode at the mouse input before it's used
 		GetClientMode()->OverrideMouseInput( &mouse_x, &mouse_y );
 
+		if ( mouse_x || mouse_y )
+		{
+			static SplitScreenConVarRef s_cl_inputmode( "cl_inputmode" );
+			s_cl_inputmode.SetValue( nSlot, 0 );
+		}
+
 		// Add mouse X/Y movement to cmd
 		ApplyMouse( nSlot, viewangles, cmd, mouse_x, mouse_y );
 

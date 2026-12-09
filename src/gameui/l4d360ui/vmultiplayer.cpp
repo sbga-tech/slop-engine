@@ -72,6 +72,10 @@ BaseClass(parent, panelName)
 
 	m_btnCancel = NULL;
 
+	m_sldFOV = NULL;
+	m_btnFOVCurrentValue = NULL;
+	m_flLastFOV = 0.0f;
+
 	m_hImportSprayDialog = NULL;
 	m_hSelectSprayDialog = NULL;
 }
@@ -317,10 +321,37 @@ void Multiplayer::OnThink()
 		needsActivate = true;
 	}
 
+	if ( !m_sldFOV )
+	{
+		m_sldFOV = dynamic_cast< SliderControl* >( FindChildByName( "SldFOV" ) );
+		needsActivate = true;
+	}
+
+	if ( !m_btnFOVCurrentValue )
+	{
+		if ( m_sldFOV )
+		{
+			m_btnFOVCurrentValue = dynamic_cast< L4D360HybridButton* >( m_sldFOV->FindChildByName( "BtnFOVCurrentValue" ) );
+		}
+		needsActivate = true;
+	}
+
 	if ( !m_drpGore )
 	{
 		m_drpGore = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpGore" ) );
 		needsActivate = true;
+	}
+
+	if ( m_btnFOVCurrentValue )
+	{
+		static CGameUIConVarRef fov_desired( "fov_desired" );
+
+		float flFOV = fov_desired.GetFloat();
+		if ( flFOV != m_flLastFOV )
+		{
+			m_btnFOVCurrentValue->SetText( CFmtStr( "%d", RoundFloatToInt( flFOV ) ) );
+			m_flLastFOV = flFOV;
+		}
 	}
 
 	if ( needsActivate )

@@ -76,6 +76,11 @@ private:
 	L4D360HybridButton	*m_btnBrowseSpraypaint;
 	L4D360HybridButton	*m_btnCancel;
 
+	// retail L4D2's FOV slider and the value label OnThink keeps in step with fov_desired
+	SliderControl		*m_sldFOV;
+	L4D360HybridButton	*m_btnFOVCurrentValue;
+	float				m_flLastFOV;
+
 	vgui::FileOpenDialog *m_hImportSprayDialog;
 	vgui::FileOpenDialog *m_hSelectSprayDialog;
 };

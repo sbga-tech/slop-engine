@@ -160,6 +160,7 @@
 
 extern IXboxSystem *g_pXboxSystem;
 extern ConVar cl_cloud_settings;
+extern ConVar cl_logofile;
 
 #ifndef DEDICATED
 extern IVAudio *vaudio;
@@ -867,6 +868,50 @@ bool GetFileFromRemoteStorage( ISteamRemoteStorage *pRemoteStorage, const char *
 
 	return bSuccess;
 }
+
+#ifndef DEDICATED
+// L4D2: with the Steam Cloud spray setting, the spray (cl_logofile .vtf and .vmt) is stored as this cloud file.
+static const char g_szCloudLogoFileName[] = "materials/vgui/logos/spray";
+static const char *const g_pLogoFileExtensions[] = { ".vtf", ".vmt" };
+
+static bool Host_CloudSyncsSpray()
+{
+	return cl_cloud_settings.GetInt() != -1 && ( cl_cloud_settings.GetInt() & STEAMREMOTESTORAGE_CLOUD_SPRAY );
+}
+
+static void Host_WriteLogoToRemoteStorage( ISteamRemoteStorage *pRemoteStorage )
+{
+	char szLogoFileName[MAX_PATH];
+	V_strcpy_safe( szLogoFileName, cl_logofile.GetString() );
+	if ( !g_pFileSystem->FileExists( szLogoFileName, "MOD" ) )
+		return;
+
+	for ( int i = 0; i < ARRAYSIZE( g_pLogoFileExtensions ); ++i )
+	{
+		V_SetExtension( szLogoFileName, g_pLogoFileExtensions[i], sizeof( szLogoFileName ) );
+
+		CUtlBuffer buf;
+		if ( g_pFileSystem->ReadFile( szLogoFileName, "MOD", buf ) )
+		{
+			pRemoteStorage->FileWrite( CFmtStr( "%s%s", g_szCloudLogoFileName, g_pLogoFileExtensions[i] ), buf.Base(),
+				buf.TellMaxPut() );
+		}
+	}
+}
+
+static void Host_ReadLogoFromRemoteStorage( ISteamRemoteStorage *pRemoteStorage )
+{
+	char szLogoFileName[MAX_PATH];
+	V_strcpy_safe( szLogoFileName, cl_logofile.GetString() );
+
+	for ( int i = 0; i < ARRAYSIZE( g_pLogoFileExtensions ); ++i )
+	{
+		V_SetExtension( szLogoFileName, g_pLogoFileExtensions[i], sizeof( szLogoFileName ) );
+		GetFileFromRemoteStorage( pRemoteStorage, CFmtStr( "%s%s", g_szCloudLogoFileName, g_pLogoFileExtensions[i] ),
+			szLogoFileName, "MOD" );
+	}
+}
+#endif
 
 
 void CCommonHostState::SetWorldModel( model_t *pModel )
@@ -1668,6 +1713,11 @@ void Host_WriteConfiguration( const int iController, const char *filename )
 							DevMsg( "[Cloud]: FAILED saving %s in remote storage\n", szFileName );
 						}
 					}
+
+					if ( Host_CloudSyncsSpray() )
+					{
+						Host_WriteLogoToRemoteStorage( pRemoteStorage );
+					}
 				}
 			}
 
@@ -2056,6 +2106,11 @@ void Host_ReadConfiguration( const int iController, const bool readDefault )
 	}
 	
 	Cbuf_Execute();
+
+	if ( pRemoteStorage && Host_CloudSyncsSpray() )
+	{
+		Host_ReadLogoFromRemoteStorage( pRemoteStorage );
+	}
 
 	// check to see if we actually set any keys, if not, load defaults from kb_def.lst
 	// so we at least have basics setup.

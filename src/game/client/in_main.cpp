@@ -59,6 +59,8 @@ ConVar thirdperson_screenspace( "thirdperson_screenspace", "0", 0, "Movement wil
 
 ConVar sv_noclipduringpause( "sv_noclipduringpause", "0", FCVAR_REPLICATED | FCVAR_CHEAT, "If cheats are enabled, then you can noclip with the game paused (for doing screenshots, etc.)." );
 static ConVar cl_lagcomp_errorcheck( "cl_lagcomp_errorcheck", "0", 0, "Player index of other player to check for position errors." );
+// Retail L4D2: the device the player last aimed with (0 mouse, 1 stick); the server's autoaim reads it with cl_autoaim.
+static ConVar cl_inputmode( "cl_inputmode", "0", FCVAR_HIDDEN | FCVAR_USERINFO | FCVAR_SS, "" );
 
 #if defined ( _X360 )
 static ConVar option_duck_method( "option_duck_method", "1", FCVAR_ARCHIVE_GAMECONSOLE | FCVAR_SS  );// 0 = HOLD to duck, 1 = Duck is a toggle

@@ -859,15 +859,9 @@ void VGui_OnSplitScreenStateChanged()
 		cl_viewmodelfovsurvivor.SetValue( flViewModelFOVSurvivor );
 	}
 
-	static SplitScreenConVarRef fov_desired( "fov_desired" );
-
+	// Retail L4D2 leaves fov_desired to the player (Multiplayer page FOV slider); the layout sets cl_fov only.
 	FOR_EACH_VALID_SPLITSCREEN_PLAYER( i )
 	{
-		if ( fov_desired.IsValid() )
-		{
-			fov_desired.SetValue( i, flFOV );
-		}
-
 		// The actual viewport panels are all at the top left of the screen, but sized appropriately
 		int x, y, w, h;
 		VGui_GetHudBounds( i, x, y, w, h);

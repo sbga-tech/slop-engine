@@ -105,6 +105,7 @@ private:
 	DropDownMenu		*m_drpResolution;
 	DropDownMenu		*m_drpDisplayMode;
 	SliderControl		*m_sldFilmGrain;
+	SliderControl		*m_sldBrightness;
 
 	L4D360HybridButton	*m_btnAdvanced;
 
@@ -152,6 +153,7 @@ private:
 	int		m_flFilmGrain;
 
 	float	m_flFilmGrainInitialValue;
+	float	m_flGammaInitialValue;
 
 	vgui::DHANDLE<class COptionsSubVideoThirdPartyCreditsDlg> m_OptionsSubVideoThirdPartyCreditsDlg;
 };

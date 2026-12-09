@@ -83,6 +83,8 @@ static ConVar joy_accelscale( "joy_accelscale", "0.6", FCVAR_ARCHIVE);
 static ConVar joy_accelmax( "joy_accelmax", "1.0", FCVAR_ARCHIVE);
 static ConVar joy_autoaimdampenrange( "joy_autoaimdampenrange", "0", FCVAR_ARCHIVE, "The stick range where autoaim dampening is applied. 0 = off" );
 ConVar joy_autoaimdampen( "joy_autoaimdampen", "0", FCVAR_ARCHIVE | FCVAR_USERINFO, "How much to scale user stick input when the gun is pointing at a valid target." );
+// Retail L4D2: the server autoaims a survivor who plays with a stick (cl_inputmode) when this is 1.
+static ConVar cl_autoaim( "cl_autoaim", "1", FCVAR_ARCHIVE | FCVAR_USERINFO | FCVAR_SS, "Set to 1 to use autoaim on joysticks, 0 to disable" );
 
 static ConVar joy_vehicle_turn_lowend("joy_vehicle_turn_lowend", "0.7");
 static ConVar joy_vehicle_turn_lowmap("joy_vehicle_turn_lowmap", "0.4");
@@ -304,11 +306,12 @@ static float ResponseCurve( int curve, float x, int axis, float sensitivity )
 //
 // This assists the player staying on target.
 //-----------------------------------------------
-float AutoAimDampening( float x, int axis, float dist )
+float AutoAimDampening( int nSlot, float x, int axis, float dist )
 {
 	// Help the user stay on target if the feature is enabled and the user
 	// is not making a gross stick movement.
-	if ( joy_autoaimdampen.GetFloat() > 0.0f && fabs(x) < joy_autoaimdampenrange.GetFloat() )
+	static SplitScreenConVarRef s_cl_autoaim( "cl_autoaim" );
+	if ( s_cl_autoaim.GetBool( nSlot ) && joy_autoaimdampen.GetFloat() > 0.0f && fabs(x) < joy_autoaimdampenrange.GetFloat() )
 	{
 		// Get the player
 		C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
@@ -421,7 +424,7 @@ static float ResponseCurveLookDefault( int nSlot, float x, int axis, float other
 		x = joy_lowmap.GetFloat() * factor;
 	}
 
-	x *= AutoAimDampening( input, axis, dist );
+	x *= AutoAimDampening( nSlot, input, axis, dist );
 
 	if( axis == YAW && x > 0.0f && joy_display_input.GetBool() )
 	{
@@ -490,7 +493,7 @@ static float ResponseCurveLookAccelerated( int nSlot, float x, int axis, float o
 		x = joy_lowmap.GetFloat() + (delta * envelope.envelopeScale[axis]);
 	}
 
-	x *= AutoAimDampening( input, axis, dist );
+	x *= AutoAimDampening( nSlot, input, axis, dist );
 
 	if( axis == YAW && input != 0.0f && joy_display_input.GetBool() )
 	{
@@ -509,6 +512,13 @@ static float ResponseCurveLookAccelerated( int nSlot, float x, int axis, float o
 //-----------------------------------------------
 static float ResponseCurveLook( int nSlot, int curve, float x, int axis, float otherAxis, float dist, float frametime )
 {
+	// A deliberate look-stick push makes the stick the player's input mode, which the server's autoaim reads.
+	if ( fabs( x ) > 0.5f )
+	{
+		static SplitScreenConVarRef s_cl_inputmode( "cl_inputmode" );
+		s_cl_inputmode.SetValue( nSlot, 1 );
+	}
+
 	switch( curve )
 	{
 	case 1://Promotion of acceleration

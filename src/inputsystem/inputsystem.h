@@ -347,6 +347,8 @@ private:
 
 	steampad_t m_SteamControllerDevice[MAX_STEAM_CONTROLLERS];
 	uint32 m_unNumSteamControllerConnected;
+	// Steam controller that last pressed a button (0 if none or disconnected); rumble goes to it. Main thread.
+	uint64 m_hLastSteamController;
 
 	bool	m_bControllerModeActive;
 
@@ -433,6 +435,7 @@ public:
 
 	bool IsSteamControllerActive() const;
 	void SetSteamControllerMode( const char *pSteamControllerMode, const void *obj );
+	void SetSteamControllerRumble( float fLeftMotor, float fRightMotor, int userId );
 
 private:
 

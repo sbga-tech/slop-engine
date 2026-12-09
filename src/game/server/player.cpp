@@ -7250,8 +7250,9 @@ bool CBasePlayer::ShouldAutoaim( void )
 	}
 #endif
 
-	// autoaim if the client isn't using mouse.
-	if ( atoi( engine->GetClientConVarValue( entindex(), "cl_mouselook" ) ) == 0 )
+	// Retail L4D2: autoaim if the client wants it and is aiming with a stick.
+	if ( atoi( engine->GetClientConVarValue( entindex(), "cl_autoaim" ) ) == 1 &&
+		 atoi( engine->GetClientConVarValue( entindex(), "cl_inputmode" ) ) > 0 )
 		return true;
 
 	// cannot be in multiplayer

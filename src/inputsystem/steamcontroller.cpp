@@ -104,6 +104,16 @@ bool CInputSystem::PollSteamControllers( void )
 				s_bInitialized = true;
 			}
 
+			bool bLastControllerConnected = false;
+			for ( int j = 0; j < nControllers; ++j )
+			{
+				bLastControllerConnected = bLastControllerConnected || handles[ j ] == m_hLastSteamController;
+			}
+			if ( !bLastControllerConnected )
+			{
+				m_hLastSteamController = 0;
+			}
+
 			for ( int i = 0; i != ARRAYSIZE( g_DigitalMenuActions ); ++i )
 			{
 				SDigitalMenuAction& action = g_DigitalMenuActions[ i ];
@@ -122,6 +132,10 @@ bool CInputSystem::PollSteamControllers( void )
 					if ( data.bState && data.bActive )
 					{
 						bNewState = true;
+						if ( !action.bState )
+						{
+							m_hLastSteamController = handles[ j ];
+						}
 					}
 				}
 
@@ -161,6 +175,26 @@ bool CInputSystem::IsSteamControllerActive() const
 
 	return false;
 }
+
+// Retail L4D2: vibrate the Steam controller in use, else the one in the user's slot.
+void CInputSystem::SetSteamControllerRumble( float fLeftMotor, float fRightMotor, int userId )
+{
+	if ( userId < 0 || userId >= MAX_STEAM_CONTROLLERS || !SteamController() )
+		return;
+
+	ControllerHandle_t hController = m_hLastSteamController;
+	if ( !hController )
+	{
+		ControllerHandle_t handles[STEAM_CONTROLLER_MAX_COUNT];
+		if ( userId >= SteamController()->GetConnectedControllers( handles ) )
+			return;
+		hController = handles[userId];
+	}
+
+	SteamController()->TriggerVibration( hController, (unsigned short)( fLeftMotor * 32767.0f ),
+		(unsigned short)( fRightMotor * 32767.0f ) );
+}
+
 
 static const int g_nControllerModeMaxStackSize = 16;
 static const void *g_pControllerModeObjectStack[g_nControllerModeMaxStackSize];

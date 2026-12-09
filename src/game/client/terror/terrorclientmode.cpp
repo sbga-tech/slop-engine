@@ -104,7 +104,8 @@ extern ConVar voice_modenable;
 
 void DrawClientPaths( void );
 
-ConVar fov_desired( "fov_desired", "90", FCVAR_USERINFO | FCVAR_SS, "Sets the base field-of-view.", true, 75.0, true, 110.0 );
+// Retail L4D2: archived, 75..120, driven by the Multiplayer page's FOV slider and read by C_TerrorPlayer::GetDefaultFOV.
+ConVar fov_desired( "fov_desired", "90", FCVAR_ARCHIVE | FCVAR_USERINFO, "Sets the base field-of-view for non-splitscreen.", true, 75.0, true, 120.0 );
 ConVar voice_spatialize( "voice_spatialize", "0", FCVAR_USERINFO, "Spatializes voice chat", true, 0, true, 1 );
 
 ConVar r_bloomtintexponent( "r_bloomtintexponent", "2.2" );

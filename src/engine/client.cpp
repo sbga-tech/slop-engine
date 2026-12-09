@@ -59,6 +59,9 @@ ConVar cl_timeout( "cl_timeout", "30", FCVAR_ARCHIVE, "After this many seconds w
 	, true, 4, true, 30
 #endif
 	);
+// L4D2's player customization files: the spray (Multiplayer page) and jingle, sent to servers as custom file CRCs.
+ConVar cl_logofile( "cl_logofile", "materials/vgui/logos/spray_bullseye.vtf", FCVAR_ARCHIVE, "Spraypoint logo decal." );
+static ConVar cl_soundfile( "cl_soundfile", "", FCVAR_ARCHIVE, "Jingle sound file." );
 static ConVar cl_forcepreload( "cl_forcepreload", "0", FCVAR_ARCHIVE, "Whether we should force preloading.");
 static ConVar cl_downloadfilter( "cl_downloadfilter", "all", FCVAR_ARCHIVE, "Determines which files can be downloaded from the server (all, none, nosounds)" );
 static ConVar cl_download_demoplayer( "cl_download_demoplayer", "1", FCVAR_RELEASE, "Determines whether downloads of external resources are allowed during demo playback (0:no,1:workshop,2:all)" );
@@ -1313,6 +1316,15 @@ void CClientState::CheckOwnCustomFiles()
 {
 	// clear file CRCs
 	Q_memset( m_nCustomFiles, 0, sizeof(m_nCustomFiles) );
+
+	if ( m_nMaxClients == 1 )
+		return;	// not in singleplayer
+
+	if ( IsPC() )
+	{
+		AddCustomFile( 0, cl_logofile.GetString() );
+		AddCustomFile( 1, cl_soundfile.GetString() );
+	}
 }
 
 //-----------------------------------------------------------------------------

@@ -16,22 +16,14 @@
 
 void StopAllRumbleEffects( int userID );
 
-#if !defined( _X360 ) && !defined( OSX )
-
-// Stub these to nothing on the PC.
-void RumbleEffect( int userID, unsigned char effectIndex, unsigned char rumbleData, unsigned char rumbleFlags ) {};
-void UpdateRumbleEffects( int userID )																			{};
-void UpdateScreenShakeRumble( int userID, float shake, float balance )											{};
-void EnableRumbleOutput( int userID, bool bEnable )																{};
-void StopAllRumbleEffects( int userID )																			{};
-#else
-
 ConVar cl_rumblescale( "cl_rumblescale", "1.0", FCVAR_ARCHIVE | FCVAR_SS
 #if defined( VALVE_X360_GAME_THAT_EDITS_THIS_CONVAR )
 					  | FCVAR_ARCHIVE_GAMECONSOLE
 #endif
 					  , "Scale sensitivity of rumble effects (0 to 1.0)" ); 
 ConVar cl_debugrumble( "cl_debugrumble", "0", FCVAR_ARCHIVE, "Turn on rumble debugging spew" );
+// Retail L4D2 PC: the Keyboard/Mouse page's vibration toggle; off silences every rumble output.
+ConVar joy_vibration( "joy_vibration", "1", FCVAR_ARCHIVE | FCVAR_SS | FCVAR_RELEASE, "Controller vibration." );
 
 #define MAX_RUMBLE_CHANNELS 3	// Max concurrent rumble effects per player
 #define NUM_WAVE_SAMPLES 30		// Effects play at 10hz
@@ -715,6 +707,10 @@ void CRumbleEffects::StartEffect( int userID, unsigned char effectIndex, unsigne
 		return;
 	}
 
+	// Retail L4D2 PC starts effects only while vibration is on and a Steam controller is the current input.
+	if ( !joy_vibration.GetBool() || inputsystem->GetCurrentInputDevice() != INPUT_DEVICE_STEAM_CONTROLLER )
+		return;
+
 	int priority = 1;
 	RumbleChannel_t *pChannel = NULL;
 
@@ -959,7 +955,7 @@ void CRumbleEffects::UpdateEffects( int userID, float curtime )
 	fLeftMotor *= cl_rumblescale.GetFloat();
 	fRightMotor *= cl_rumblescale.GetFloat();
 
-	if( engine->IsPaused() )
+	if( engine->IsPaused() || !joy_vibration.GetBool() )
 	{
 		// Send nothing when paused.
 		fLeftMotor = 0.0f;
@@ -1029,4 +1025,3 @@ void EnableRumbleOutput( bool bEnable )
 {
 	g_RumbleEffects.SetOutputEnabled( bEnable );
 }
-#endif//_X360

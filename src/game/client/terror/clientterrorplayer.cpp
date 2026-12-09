@@ -60,6 +60,7 @@
 #include "clientsurvivorrescue.h"
 #include "weapons/carriedprop.h"
 #include "ienginevgui.h"
+#include "vgui_int.h"
 
 #include <ctype.h>
 
@@ -91,6 +92,7 @@ static void FOVChangeCallback( IConVar *var, const char *pOldValue, float flOldV
 ConVar spec_cinematic( "spec_cinematic", "0", FCVAR_ARCHIVE | FCVAR_USERINFO );
 ConVar cl_fov( "cl_fov", "90", FCVAR_DEVELOPMENTONLY, "Client-side fov control that is global for all splitscreen players on this machine.  This gets overriden via splitscreen_config.txt for splitscreen.", FOVChangeCallback );
 extern ConVar spec_chasedistance;
+extern ConVar fov_desired;
 
 ConVar HealViewChangeDuration( "first_aid_kit_view_duration", "0.5", FCVAR_NONE, "time it takes to rotate the view when healing others", true, 0.1f, true, 2.0f );
 
@@ -6532,12 +6534,14 @@ void C_TerrorPlayer::ResetMaxSpeed( void )
 	SetMaxSpeed( GetRunTopSpeed() );
 }
 
-// Override the default fov so that the fov from the splitscreen_config.txt is the one used.
-// FIXME: Need to make other splitscreen-cabable games use this method.  
-// It doesn't currently support user-controllable FOV overrides though like TF2, so only using this for L4D at the moment.
+// Splitscreen uses the fov from splitscreen_config.txt; otherwise retail L4D2 uses the player's fov_desired
+// (Multiplayer page FOV slider).
 int C_TerrorPlayer::GetDefaultFOV( void ) const
-{ 
-	return cl_fov.GetFloat();
+{
+	if ( VGui_IsSplitScreen() )
+		return cl_fov.GetFloat();
+
+	return (int)clamp( fov_desired.GetFloat(), 75.0f, 120.0f );
 }
 
 //--------------------------------------------------------------------------------------------------------

@@ -266,6 +266,7 @@ InitReturnVal_t CInputSystem::Init()
     // The Steam client API comes up on the first PollInputState. A dedicated server never polls input, so it
     // never opens a Steam user pipe that nothing would shut down before process exit.
     m_unNumSteamControllerConnected = 0;
+    m_hLastSteamController = 0;
     m_bSteamController = false;
 
 	if ( CommandLine()->HasParm( "-noime" ) )
@@ -664,6 +665,17 @@ void CInputSystem::PostButtonPressedEvent( InputEventType_t nType, int nTick, Bu
 			// so just digital produce a key typed message
 			PostEvent( IE_KeyCodeTyped, nTick, scanCode );
 		}
+	}
+
+	// Retail L4D2: the device of the last pressed button is the current input; rumble follows it (SetRumble).
+	if ( IsKeyCode( scanCode ) )
+	{
+		m_currentInputDevice = INPUT_DEVICE_KEYBOARD_MOUSE;
+	}
+	else if ( IsJoystickCode( scanCode ) )
+	{
+		const bool bSteamController = scanCode >= STEAMCONTROLLER_FIRST || IsInputDeviceConnected( INPUT_DEVICE_STEAM_CONTROLLER );
+		m_currentInputDevice = bSteamController ? INPUT_DEVICE_STEAM_CONTROLLER : INPUT_DEVICE_GAMEPAD;
 	}
 }
 
@@ -1184,6 +1196,13 @@ void CInputSystem::SampleDevices( void )
 //-----------------------------------------------------------------------------
 void CInputSystem::SetRumble( float fLeftMotor, float fRightMotor, int userId )
 {
+	// Retail L4D2: a Steam controller in use gets the rumble instead of XInput.
+	if ( m_currentInputDevice == INPUT_DEVICE_STEAM_CONTROLLER )
+	{
+		SetSteamControllerRumble( fLeftMotor, fRightMotor, userId );
+		return;
+	}
+
 #ifndef LINUX
 	// TODO: send force feedback to rumble-enabled joysticks
 	SetXDeviceRumble( fLeftMotor, fRightMotor, userId );

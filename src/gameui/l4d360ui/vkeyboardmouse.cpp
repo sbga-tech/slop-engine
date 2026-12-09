@@ -55,6 +55,8 @@ BaseClass(parent, panelName)
 	m_sldGamepadVSensitivity = NULL;
 	m_drpGamepadYInvert = NULL;
 	m_drpGamepadSwapSticks = NULL;
+	m_drpGamepadAutoAim = NULL;
+	m_drpGamepadVibration = NULL;
 
 	m_btnCancel = NULL;
 }
@@ -265,6 +267,34 @@ void KeyboardMouse::Activate()
 		}
 	}
 
+	if ( m_drpGamepadAutoAim )
+	{
+		CGameUIConVarRef cl_autoaim( "cl_autoaim" );
+
+		m_drpGamepadAutoAim->SetCurrentSelection( cl_autoaim.GetBool() ? "GamepadAutoAimEnabled" : "GamepadAutoAimDisabled" );
+		m_drpGamepadAutoAim->SetEnabled( joystick.GetBool() );
+
+		FlyoutMenu *pFlyout = m_drpGamepadAutoAim->GetCurrentFlyout();
+		if ( pFlyout )
+		{
+			pFlyout->SetListener( this );
+		}
+	}
+
+	if ( m_drpGamepadVibration )
+	{
+		CGameUIConVarRef joy_vibration( "joy_vibration" );
+
+		m_drpGamepadVibration->SetCurrentSelection( joy_vibration.GetBool() ? "GamepadVibrationEnabled" : "GamepadVibrationDisabled" );
+		m_drpGamepadVibration->SetEnabled( joystick.GetBool() );
+
+		FlyoutMenu *pFlyout = m_drpGamepadVibration->GetCurrentFlyout();
+		if ( pFlyout )
+		{
+			pFlyout->SetListener( this );
+		}
+	}
+
 	UpdateFooter( true );
 
 	if ( m_btnEditBindings )
@@ -373,6 +403,18 @@ void KeyboardMouse::OnThink()
 	if( !m_drpGamepadSwapSticks )
 	{
 		m_drpGamepadSwapSticks = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpGamepadSwapSticks" ) );
+		needsActivate = true;
+	}
+
+	if( !m_drpGamepadAutoAim )
+	{
+		m_drpGamepadAutoAim = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpGamepadAutoAim" ) );
+		needsActivate = true;
+	}
+
+	if( !m_drpGamepadVibration )
+	{
+		m_drpGamepadVibration = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpGamepadVibration" ) );
 		needsActivate = true;
 	}
 
@@ -495,6 +537,8 @@ void KeyboardMouse::OnCommand(const char *command)
 		SetControlEnabled( "SldGamepadVSensitivity", true );
 		SetControlEnabled( "DrpGamepadYInvert", true );
 		SetControlEnabled( "DrpGamepadSwapSticks", true );
+		SetControlEnabled( "DrpGamepadAutoAim", true );
+		SetControlEnabled( "DrpGamepadVibration", true );
 	}
 	else if( Q_stricmp( "GamepadDisabled", command ) == 0 )
 	{
@@ -525,6 +569,18 @@ void KeyboardMouse::OnCommand(const char *command)
 			m_drpGamepadSwapSticks->CloseDropDown();
 			m_drpGamepadSwapSticks->SetEnabled( false );
 		}
+
+		if ( m_drpGamepadAutoAim )
+		{
+			m_drpGamepadAutoAim->CloseDropDown();
+			m_drpGamepadAutoAim->SetEnabled( false );
+		}
+
+		if ( m_drpGamepadVibration )
+		{
+			m_drpGamepadVibration->CloseDropDown();
+			m_drpGamepadVibration->SetEnabled( false );
+		}
 	}
 	else if( Q_stricmp( "GamepadYInvertEnabled", command ) == 0 )
 	{
@@ -545,6 +601,26 @@ void KeyboardMouse::OnCommand(const char *command)
 	{
 		CGameUIConVarRef joy_movement_stick("joy_movement_stick");
 		joy_movement_stick.SetValue( false );
+	}
+	else if( Q_stricmp( "GamepadAutoAimEnabled", command ) == 0 )
+	{
+		CGameUIConVarRef cl_autoaim( "cl_autoaim" );
+		cl_autoaim.SetValue( true );
+	}
+	else if( Q_stricmp( "GamepadAutoAimDisabled", command ) == 0 )
+	{
+		CGameUIConVarRef cl_autoaim( "cl_autoaim" );
+		cl_autoaim.SetValue( false );
+	}
+	else if( Q_stricmp( "GamepadVibrationEnabled", command ) == 0 )
+	{
+		CGameUIConVarRef joy_vibration( "joy_vibration" );
+		joy_vibration.SetValue( true );
+	}
+	else if( Q_stricmp( "GamepadVibrationDisabled", command ) == 0 )
+	{
+		CGameUIConVarRef joy_vibration( "joy_vibration" );
+		joy_vibration.SetValue( false );
 	}
 	else if( Q_stricmp( "Back", command ) == 0 )
 	{
