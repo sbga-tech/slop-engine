@@ -19,7 +19,7 @@
 #include "inputsystem/analogcode.h"
 #include "shareddefs.h"
 
-typedef unsigned long CRC32_t;
+typedef uint32 CRC32_t;
 
 // TrackIR
 extern QAngle	g_angleCenter;

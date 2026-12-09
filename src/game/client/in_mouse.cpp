@@ -372,11 +372,9 @@ void CInput::GetAccumulatedMouseDeltasAndResetAccumulators( int nSlot, float *mx
 	if ( m_rawinput.GetBool() )
 	{
 		int rawMouseX, rawMouseY;
-		if ( inputsystem->GetRawMouseAccumulators( rawMouseX, rawMouseY ) )
-		{
-			*mx = (float)rawMouseX;
-			*my = (float)rawMouseY;
-		}
+		inputsystem->GetRawMouseAccumulators( rawMouseX, rawMouseY );
+		*mx = (float)rawMouseX;
+		*my = (float)rawMouseY;
 	}
 
 	user.m_flAccumulatedMouseXMovement = 0;

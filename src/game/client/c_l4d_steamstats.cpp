@@ -7,7 +7,7 @@
 #include "iclientmode.h"
 
 #ifndef	NO_STEAM
-#include	"cegclient.h"
+#include	"CegClientWrapper.h"
 #endif
 
 // NOTE: This has to be the last file included!

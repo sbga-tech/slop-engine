@@ -90,7 +90,7 @@
 #include "tier0/vprof.h"
 
 #ifndef	NO_STEAM
-#include	"cegclient.h"
+#include	"CegClientWrapper.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -2351,7 +2351,7 @@ bool TerrorClientMode::RenderGlowModels( const CViewSetup *pSetup, CMatRenderCon
 						QAngle ent_angles = pEnt->GetAbsAngles();
 						Vector delta_pos = localPlayer->GetAbsOrigin() - pEnt->GetAbsOrigin();
 						Vector ent_forward;
-						AngleVectors(ent_angles, &ent_forward, null, null);
+						AngleVectors(ent_angles, &ent_forward, NULL, NULL);
 						vec_t dotval = DotProduct( ent_forward, delta_pos);
 						if (dotval < 0)
 						{
@@ -2416,7 +2416,7 @@ bool TerrorClientMode::RenderGlowModels( const CViewSetup *pSetup, CMatRenderCon
 				QAngle ent_angles = pEnt->GetAbsAngles();
 				Vector delta_pos = localPlayer->GetAbsOrigin() - pEnt->GetAbsOrigin();
 				Vector ent_forward;
-				AngleVectors(ent_angles, &ent_forward, null, null);
+				AngleVectors(ent_angles, &ent_forward, NULL, NULL);
 				vec_t dotval = DotProduct( ent_forward, delta_pos);
 				if (dotval < 0)
 				{
@@ -3074,13 +3074,13 @@ void TerrorClientMode::ApplyEntityGlowEffects( const CViewSetup *pSetup, CMatRen
 	// Set the viewport
 	SetRenderTargetAndViewPort( pRtQuarterSize0, pSetup->width / 4, pSetup->height / 4 );
 
-	IMaterialVar *pbloomexpvar = pMatDownsample->FindVar( "$bloomexp", null );
+	IMaterialVar *pbloomexpvar = pMatDownsample->FindVar( "$bloomexp", NULL );
 	if ( pbloomexpvar != NULL )
 	{
 		pbloomexpvar->SetFloatValue( 2.5f );
 	}
 
-	IMaterialVar *pbloomsaturationvar = pMatDownsample->FindVar( "$bloomsaturation", null );
+	IMaterialVar *pbloomsaturationvar = pMatDownsample->FindVar( "$bloomsaturation", NULL );
 	if ( pbloomsaturationvar != NULL )
 	{
 		pbloomsaturationvar->SetFloatValue( 1.0f );

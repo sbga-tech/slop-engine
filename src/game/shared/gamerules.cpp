@@ -583,7 +583,7 @@ void CGameRules::FrameUpdatePostEntityThink()
 // Hook into the convar from the engine
 ConVar skill( "skill", "1", FCVAR_ARCHIVE
 #if !defined(LEFT4DEAD)
-			 | FCVAR_ARCHIVE_XBOX | FCVAR_SS
+			 | FCVAR_ARCHIVE_GAMECONSOLE | FCVAR_SS
 #endif
 			 , "Game skill level (1-3).", true, 1, true, 3 );
 

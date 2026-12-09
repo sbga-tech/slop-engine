@@ -382,7 +382,7 @@ bool CHudMenu::IsMenuItem( int index )
 	ProcessedLine *line = &m_Processed[ index ];
 	
 	//there really needs to be a better way to do this, if the line begins with a number, it is a menu item...
-	if( isdigit( g_szMenuString[ line->startchar ] ) )
+	if( V_isdigit( g_szMenuString[ line->startchar ] ) )
 	{
 		return true;
 	}
@@ -400,7 +400,7 @@ int CHudMenu::GetMenuSelectionFromLine( int index )
 	ProcessedLine *line = &m_Processed[ index ];
 	
 	//there really needs to be a better way to do this, if the line begins with a number, it is a menu item...
-	if( isdigit( g_szMenuString[ line->startchar ] ) )
+	if( V_isdigit( g_szMenuString[ line->startchar ] ) )
 	{
 		return g_szMenuString[ line->startchar ] - '0' ;
 	}

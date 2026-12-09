@@ -73,7 +73,7 @@
 #include "matchmaking/left4dead/imatchext_l4d.h"
 
 #ifndef	NO_STEAM
-#include	"cegclient.h"
+#include	"CegClientWrapper.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!

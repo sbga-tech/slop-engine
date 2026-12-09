@@ -106,7 +106,7 @@
 #include "viewpostprocess.h"
 #include "c_buginfo.cpp"
 #ifndef NO_STEAM
-#include "cegclient.h"
+#include "CegClientWrapper.h"
 #endif
 
 #include "achievements_and_stats_interface.h"

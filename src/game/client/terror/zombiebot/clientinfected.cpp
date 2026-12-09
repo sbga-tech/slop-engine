@@ -816,7 +816,7 @@ IClientModelRenderable*	C_Infected::GetClientModelRenderable()
 
 ConVar ZombieGibLimbDistance( "z_gib_limb_distance", "400", FCVAR_CHEAT, "Rifles and sniper rifles can dismember at this range" );
 ConVar ZombieGibLimbDistanceZoomed( "z_gib_limb_distance_zoomed", "800", FCVAR_CHEAT, "Sniper rifles can dismember at this range when zoomed" );
-ConVar ZombieWoundClientDisabled( "z_wound_client_disabled", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX );
+ConVar ZombieWoundClientDisabled( "z_wound_client_disabled", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE );
 
 void C_Infected::CheckForRequestedWound()
 {

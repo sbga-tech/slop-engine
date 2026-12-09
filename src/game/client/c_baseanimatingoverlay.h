@@ -11,6 +11,7 @@
 #pragma once
 
 #include "c_baseanimating.h"
+#include "serverdemo_types.h"
 #include "toolframework/itoolframework.h"
 
 // For shared code.

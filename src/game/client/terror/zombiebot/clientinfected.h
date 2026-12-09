@@ -9,6 +9,8 @@
 #include "zombiebot/zombiebotactivityflags.h"
 #include "c_guts.h"
 
+struct InfectedWoundRenderData_t;
+
 #define INFECTED_CLIENT_SIDE_ANIMATION
 
 class C_Infected;

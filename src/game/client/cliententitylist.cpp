@@ -140,7 +140,7 @@ int CClientEntityList::GetMaxEntities( void )
 //-----------------------------------------------------------------------------
 int CClientEntityList::HandleToEntIndex( ClientEntityHandle_t handle )
 {
-	if ( handle == INVALID_EHANDLE_INDEX )
+	if ( handle == ClientEntityHandle_t( INVALID_EHANDLE ) )
 		return -1;
 	C_BaseEntity *pEnt = GetBaseEntityFromHandle( handle );
 	return pEnt ? pEnt->entindex() : -1; 

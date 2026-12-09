@@ -245,7 +245,7 @@ HudMessageLabel::HudMessageLabel( vgui::Panel *parent, Color fgColor, const char
 	m_isBlank = true;
 	while ( *text )
 	{
-		if ( isgraph( *text ) )
+		if ( V_isgraph( *text ) )
 		{
 			m_isBlank = false;
 		}

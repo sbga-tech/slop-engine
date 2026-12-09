@@ -11,7 +11,7 @@
 
 #include "igamesystem.h"
 #ifdef WIN32
-#include <typeinfo.h>
+#include <typeinfo>
 #else
 #include <typeinfo>
 #endif

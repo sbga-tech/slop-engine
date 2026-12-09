@@ -61,7 +61,7 @@ ConVar sv_noclipduringpause( "sv_noclipduringpause", "0", FCVAR_REPLICATED | FCV
 static ConVar cl_lagcomp_errorcheck( "cl_lagcomp_errorcheck", "0", 0, "Player index of other player to check for position errors." );
 
 #if defined ( _X360 )
-static ConVar option_duck_method( "option_duck_method", "1", FCVAR_ARCHIVE_XBOX | FCVAR_SS  );// 0 = HOLD to duck, 1 = Duck is a toggle
+static ConVar option_duck_method( "option_duck_method", "1", FCVAR_ARCHIVE_GAMECONSOLE | FCVAR_SS  );// 0 = HOLD to duck, 1 = Duck is a toggle
 #endif
 
 bool UsingMouselook( int nSlot ) 
@@ -220,7 +220,7 @@ int KB_ConvertString( char *in, char **ppout )
 		if ( *p == '+' )
 		{
 			pEnd = binding;
-			while ( *p && ( isalnum( *p ) || ( pEnd == binding ) ) && ( ( pEnd - binding ) < 63 ) )
+			while ( *p && ( V_isalnum( *p ) || ( pEnd == binding ) ) && ( ( pEnd - binding ) < 63 ) )
 			{
 				*pEnd++ = *p++;
 			}

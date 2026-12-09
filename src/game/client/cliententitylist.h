@@ -78,7 +78,7 @@ public:
 
 
 // Maximum size of entity list
-#define INVALID_CLIENTENTITY_HANDLE CBaseHandle( INVALID_EHANDLE_INDEX )
+#define INVALID_CLIENTENTITY_HANDLE CBaseHandle( INVALID_EHANDLE )
 
 
 //
@@ -276,9 +276,9 @@ inline CUtlLinkedList<CClientEntityList::CPVSNotifyInfo,unsigned short>& CClient
 inline ClientEntityHandle_t CClientEntityList::EntIndexToHandle( int entnum )
 {
 	if ( entnum < -1 )
-		return INVALID_EHANDLE_INDEX;
+		return ClientEntityHandle_t( INVALID_EHANDLE );
 	IClientUnknown *pUnk = GetListedEntity( entnum );
-	return pUnk ? pUnk->GetRefEHandle() : INVALID_EHANDLE_INDEX; 
+	return pUnk ? pUnk->GetRefEHandle() : ClientEntityHandle_t( INVALID_EHANDLE ); 
 }
 
 

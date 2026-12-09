@@ -28,7 +28,7 @@ void StopAllRumbleEffects( int userID )																			{};
 
 ConVar cl_rumblescale( "cl_rumblescale", "1.0", FCVAR_ARCHIVE | FCVAR_SS
 #if defined( VALVE_X360_GAME_THAT_EDITS_THIS_CONVAR )
-					  | FCVAR_ARCHIVE_XBOX
+					  | FCVAR_ARCHIVE_GAMECONSOLE
 #endif
 					  , "Scale sensitivity of rumble effects (0 to 1.0)" ); 
 ConVar cl_debugrumble( "cl_debugrumble", "0", FCVAR_ARCHIVE, "Turn on rumble debugging spew" );

@@ -3,6 +3,8 @@
 #ifndef INFECTEDRAGOLL_H
 #define INFECTEDRAGOLL_H
 
+struct InfectedWoundRenderData_t;
+
 class C_Guts;
 
 #ifdef _WIN32
