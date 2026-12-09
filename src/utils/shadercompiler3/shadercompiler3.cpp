@@ -148,6 +148,26 @@ std::string Sha256( const std::string &data )
 	return Hex( digest, sizeof( digest ) );
 }
 
+// Digest of the shader sources generated\ is built from, written as generated\inputs.sha256 and recomputed by
+// stdshaders_dx12\tools\check_generated_inputs.ps1: SHA-256 over "<path relative to root, '/'>\t<SHA-256 of the
+// file>\n" lines of every file under manifests, hlsl, native_src and legacy_reference, sorted ordinally by path.
+// Content, not timestamps, so a fresh checkout of unchanged sources still matches.
+std::string InputsDigest( const fs::path &root )
+{
+	std::vector<std::pair<std::string, std::string>> files;
+	for ( const char *dir : { "manifests", "hlsl", "native_src", "legacy_reference" } )
+	{
+		if ( !fs::exists( root / dir ) ) continue;
+		for ( const auto &entry : fs::recursive_directory_iterator( root / dir ) )
+			if ( entry.is_regular_file() )
+				files.emplace_back( fs::relative( entry.path(), root ).generic_string(), Sha256( ReadFile( entry.path() ) ) );
+	}
+	std::sort( files.begin(), files.end() );
+	std::string lines;
+	for ( const auto &[path, hash] : files ) lines += path + '\t' + hash + '\n';
+	return Sha256( lines );
+}
+
 //-----------------------------------------------------------------------------
 // Source trees: file name (case-insensitive) -> text
 //-----------------------------------------------------------------------------
@@ -1234,6 +1254,7 @@ void Run( const Options &options )
 		for ( const auto &entry : fs::directory_iterator( options.staging / "native" ) )
 			if ( entry.is_directory() && !logicals.count( entry.path().filename().string() ) ) fs::remove_all( entry.path() );
 	sc3::PackAndPublish( options.root, options.staging, options.destination );
+	WriteFile( options.root / "generated" / "inputs.sha256", InputsDigest( options.root ) + "\n" );
 	std::cout << "ShaderCompiler3: done in " << int( std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count() ) << " s\n";
 }
 

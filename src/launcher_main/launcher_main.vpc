@@ -43,6 +43,12 @@ $CustomBuildStep "vp"
 
 $Configuration
 {
+	$General
+	{
+		// the post-build step runs newdat on the exe
+		$AdditionalProjectDependencies	"$BASE;newdat"	[$WINDOWS]
+	}
+
 	$Compiler
 	{
 		$ForceIncludes				" "
