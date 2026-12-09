@@ -2483,7 +2483,7 @@ void GetCorrectionMatrices(
 	matrix3x4_t &mElbowCorrection
 	)
 {
-	extern void Studio_AlignIKMatrix( matrix3x4_t &mMat, const Vector &vAlignTo );
+	extern void Studio_AlignIKMatrix( matrix3x4a_t &mMat, const Vector &vAlignTo );
 
 	// Get the positions of each node so we can get the direction vectors.
 	Vector vShoulder, vElbow, vHand;
@@ -2498,8 +2498,8 @@ void GetCorrectionMatrices(
 	MatrixSetColumn( Vector( 0, 0, 0 ), 3, mOriginalElbow );
 
 	// Let the IK code align them like it would if we did IK on the joint.
-	matrix3x4_t mAlignedShoulder = mOriginalShoulder;
-	matrix3x4_t mAlignedElbow = mOriginalElbow;
+	matrix3x4a_t mAlignedShoulder = mOriginalShoulder;
+	matrix3x4a_t mAlignedElbow = mOriginalElbow;
 	Studio_AlignIKMatrix( mAlignedShoulder, vElbow-vShoulder );
 	Studio_AlignIKMatrix( mAlignedElbow, vHand-vElbow );
 

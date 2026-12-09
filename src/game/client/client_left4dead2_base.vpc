@@ -569,7 +569,7 @@ $Project
 		}
 	}
 
-	$Folder	"MP3" [$WIN32||$POSIX]
+	$Folder	"MP3" [$WINDOWS||$POSIX]
 	{
 		$File	"mp3player.cpp"
 		$File	"mp3player.h"
@@ -1161,6 +1161,8 @@ $Project
 		$Lib	choreoobjects
 		$Lib	dmxloader
 		$Lib	mathlib
+		$Lib	mathlib_extended
+		$Lib	resourcefile
 		$Lib	matsys_controls
 		$Lib	particles
 		$Lib	raytrace

@@ -1371,3 +1371,12 @@ void UTIL_ClearTrace( trace_t &trace )
 	trace.fractionleftsolid = 0;
 	trace.surface = g_NullSurface;
 }
+
+
+//-----------------------------------------------------------------------------
+// Also in cdll so linked libs (particles) can extern it
+//-----------------------------------------------------------------------------
+bool UTIL_IsDedicatedServer( void )
+{
+	return false;
+}

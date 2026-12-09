@@ -366,10 +366,7 @@ bool C_BaseViewModel::Interpolate( float currentTime )
 }
 
 
-#ifdef WIN32
-inline
-#endif
- bool C_BaseViewModel::ShouldFlipViewModel()
+bool C_BaseViewModel::ShouldFlipViewModel()
 {
 #if defined(CSTRIKE_DLL) && !defined(TERROR)
 	// If cl_righthand is set, then we want them all right-handed.

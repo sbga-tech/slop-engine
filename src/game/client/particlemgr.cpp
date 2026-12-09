@@ -1443,7 +1443,6 @@ static ConVar r_particle_sim_spike_threshold_ms( "r_particle_sim_spike_threshold
 
 void EndSimulateParticles( void )
 {
-	g_pParticleSystemMgr->FrameUpdate();
 	float flETime = Plat_FloatTime() - g_flStartSimTime;
 
 	if ( g_bMeasureParticlePerformance )
