@@ -777,8 +777,14 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 	// Set up the engineparms_t which contains global information about the mod
 	host_parms.basedir = const_cast<char*>( info.m_pBaseDirectory );
 
-	// Copy off all the startup info
+	// Copy off all the startup info. The launcher's mod and game names point into the command line
+	// (CommandLine()->ParmValue), which later AppendParm/RemoveParm calls rebuild, so keep our own copies.
 	m_StartupInfo = info;
+	static char s_szInitialMod[MAX_PATH], s_szInitialGame[MAX_PATH];
+	V_strncpy( s_szInitialMod, info.m_pInitialMod ? info.m_pInitialMod : "", sizeof( s_szInitialMod ) );
+	V_strncpy( s_szInitialGame, info.m_pInitialGame ? info.m_pInitialGame : "", sizeof( s_szInitialGame ) );
+	m_StartupInfo.m_pInitialMod = s_szInitialMod;
+	m_StartupInfo.m_pInitialGame = s_szInitialGame;
 
 #if defined( _PS3 ) && !defined( NO_STEAM )
 	{
@@ -2940,8 +2946,9 @@ bool CDedicatedServerAPI::ModInit( ModInfo_t &info )
 
 	// Set up the engineparms_t which contains global information about the mod
 	host_parms.basedir = const_cast<char*>(info.m_pBaseDirectory);
-	host_parms.mod = const_cast<char*>(GetModDirFromPath(info.m_pInitialMod));
-	host_parms.game = const_cast<char*>(info.m_pInitialGame);
+	// The mod and game names may point into the command line, which later AppendParm/RemoveParm calls rebuild
+	host_parms.mod = COM_StringCopy( GetModDirFromPath( info.m_pInitialMod ) );
+	host_parms.game = COM_StringCopy( info.m_pInitialGame );
 
 	g_bTextMode = info.m_bTextMode;
 
