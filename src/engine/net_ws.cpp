@@ -120,6 +120,7 @@ extern ConVar net_showudp_oob;
 extern ConVar net_showudp_remoteonly;
 extern ConVar net_showtcp;
 extern ConVar net_blocksize;
+extern ConVar sv_lan;
 extern int host_framecount;
 
 extern bool ShouldChecksumPackets();
@@ -3381,11 +3382,16 @@ static void RegisterSdrSpewFunc()
 
 // Ask the relay network for the network config and start measuring ping to the relays.
 // The SteamRelayNetworkStatus_t callback reports when it is ready.
-static bool CheckInitSteamRelayNetworkAccess()
+// Access is lazy and stays off entirely while sv_lan keeps this process on the LAN; only
+// a caller that really needs a relayed connection passes bRequired and ignores that.
+static bool CheckInitSteamRelayNetworkAccess( bool bRequired )
 {
 	static bool bInittedNetwork = false;
 	if ( bInittedNetwork )
 		return true;
+
+	if ( !bRequired && sv_lan.GetBool() )
+		return false;
 
 	ISteamNetworkingUtils *pUtils = SteamNetworkingUtils();
 	if ( !pUtils )
@@ -3400,6 +3406,24 @@ static bool CheckInitSteamRelayNetworkAccess()
 	RegisterSdrSpewFunc();
 
 	return true;
+}
+
+// Bring relay network access up when this process starts needing it: the client socket
+// opening, process startup, or sv_lan dropping back to 0 while hosting. While sv_lan is 1
+// this does nothing, so a LAN server, its listen host and the main menu stay offline.
+void NET_EnsureSteamRelayNetworkAccess()
+{
+#ifndef DEDICATED
+	// A dedicated server is never a client: it gets its relay access with the game server.
+	if ( NET_IsDedicated() || sv.IsDedicated() )
+		return;
+
+	if ( !CheckInitSteamRelayNetworkAccess( false ) )
+		return;
+
+	// Go ahead and create steam datagram client, and start measuring pings to data centers.
+	SteamNetworkingUtils()->CheckPingDataUpToDate( 0.0f );
+#endif
 }
 
 #ifndef DEDICATED
@@ -3535,6 +3559,11 @@ bool NET_InitSteamDatagramProxiedGameserverConnection( int sock, const ns_addres
 	Assert( s.m_hSteamNetConnectionBoundPeer == k_HSteamNetConnection_Invalid );
 	Assert( !s.m_adrBoundPeer.IsValid() );
 
+	// The target is only reachable through the relay network, so it must come up even if
+	// sv_lan said this process stays on the LAN.
+	if ( !CheckInitSteamRelayNetworkAccess( true ) )
+		return false;
+
 	SteamNetworkingIdentity identityTarget;
 	identityTarget.SetSteamID( adr.m_steamID.GetSteamID() );
 	s.m_hSteamNetConnectionBoundPeer = SteamNetworkingSockets()->ConnectToHostedDedicatedServer( identityTarget, adr.m_steamID.GetSteamChannel(), 0, nullptr );
@@ -3638,8 +3667,8 @@ static void OpenSocketInternal( int nModule, int nSetPort, int nDefaultPort, con
 	}
 	#ifndef DEDICATED
 		// A dedicated server is never a client: it gets its relay access with the game server.
-		if ( nModule == NS_CLIENT && !NET_IsDedicated() && !sv.IsDedicated() )
-			CheckInitSteamRelayNetworkAccess();
+		if ( nModule == NS_CLIENT )
+			NET_EnsureSteamRelayNetworkAccess();
 	#endif
 }
 
@@ -4588,12 +4617,8 @@ void NET_Init( bool bIsDedicated )
 		pNetUtils->SetConfigValue( k_ESteamNetworkingConfig_SendRateMax, k_ESteamNetworkingConfig_Global, 0, k_ESteamNetworkingConfig_Int32, &nRate );
 	}
 
-	// Go ahead and create steam datagram client, and start measuring pings to data centers.
-	// A dedicated server gets relay access with its game server, not as a client.
-	#ifndef DEDICATED
-	if ( !bIsDedicated && !sv.IsDedicated() && CheckInitSteamRelayNetworkAccess() && ::SteamNetworkingUtils() )
-		::SteamNetworkingUtils()->CheckPingDataUpToDate( 0.0f );
-	#endif
+	// Relay access is lazy: nothing is requested while sv_lan keeps us on the LAN.
+	NET_EnsureSteamRelayNetworkAccess();
 }
 
 /*
@@ -4878,7 +4903,7 @@ void NET_SteamDatagramServerListen( int sock, int nVirtualPort )
 	static bool bOnce = false;
 	if ( !bOnce )
 	{
-		if ( !CheckInitSteamRelayNetworkAccess() )
+		if ( !CheckInitSteamRelayNetworkAccess( true ) )
 			Plat_FatalError( "Can't initialize the steam relay network for a hosted SDR listen socket\n" );
 		bOnce = true;
 	}

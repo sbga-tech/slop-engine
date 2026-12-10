@@ -125,6 +125,11 @@ void CSteam3Server::DeactivateAndLogoff()
 static void SV_LanChanged( IConVar *pConVar, const char *pOldValue, float flOldValue )
 {
 	Steam3Server().Activate();
+
+	// Leaving LAN mode means this process is online again: bring the client's relay
+	// network access up now, the same as it would have been at startup.
+	if ( !sv_lan.GetBool() )
+		NET_EnsureSteamRelayNetworkAccess();
 }
 
 

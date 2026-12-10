@@ -184,6 +184,10 @@ bool NET_GetPublicAdr( netadr_t &adr );
 /// Start listening for Steam datagram, if the convar tells us to
 void NET_SteamDatagramServerListen( int sock, int nVirtualPort );
 
+/// Bring up Steam relay network access if sv_lan allows it. Lazy: called when the process
+/// starts needing the relay network, not at startup.
+void NET_EnsureSteamRelayNetworkAccess();
+
 /// The SDK instance that owns this connection: the game server instance owns the ones
 /// accepted on the hosted SDR listen socket, the process' own instance owns the rest.
 ISteamNetworkingSockets *NET_GetSteamNetSocketsForConnection( HSteamNetConnection hConn );
