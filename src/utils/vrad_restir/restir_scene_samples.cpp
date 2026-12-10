@@ -219,7 +219,14 @@ Vector ReSTIR_ScenePhongNormal( const ReSTIRSceneBuildContext &context, int face
 		const float bb = DotProduct( v2, v2 );
 		const float ab = DotProduct( v1, v2 );
 		const float denominator = aa * bb - ab * ab;
-		// Preserve VRAD's barycentric arithmetic, including degenerate edge wedges.
+		// A wedge whose two edges are collinear (a vertex in the middle of a straight edge) has no area, and its
+		// barycentric weights are 0/0 or x/0: VRAD's arithmetic turns them into a NaN normal, and a NaN sample normal
+		// sends every hemisphere ray through the whole BVH. Whether the rounding residual of aa*bb - ab*ab is exactly
+		// zero depends on FMA contraction, so the wedge is tested against that residual, not against zero.
+		if ( denominator <= FLT_EPSILON * aa * bb )
+		{
+			continue;
+		}
 		const float a1 = ( bb * DotProduct( v1, spot ) - ab * DotProduct( spot, v2 ) ) / denominator;
 		const float a2 = ( DotProduct( spot, v2 ) - a1 * ab ) / bb;
 		if ( a1 >= 0.0f && a2 >= 0.0f )

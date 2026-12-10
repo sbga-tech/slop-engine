@@ -355,6 +355,23 @@ CCmdLibStandardLoggingListener g_CmdLibOutputLoggingListener;
 CCmdLibFileLoggingListener g_CmdLibFileLoggingListener;
 bool g_bInstalledSpewFunction = false;
 
+// tier0 answers LS_ERROR with LR_ABORT, and Plat_ExitProcess faults on purpose for any nonzero code. A tool's Error()
+// ends the process with exit code 1 instead, as the SDK 2013 spew function did; every listener has logged it by now.
+class CCmdLibLoggingResponsePolicy : public CDefaultLoggingResponsePolicy
+{
+public:
+	virtual LoggingResponse_t OnLog( const LoggingContext_t *pContext )
+	{
+		if ( pContext->m_Severity == LS_ERROR )
+		{
+			TerminateProcess( GetCurrentProcess(), 1 );
+		}
+		return CDefaultLoggingResponsePolicy::OnLog( pContext );
+	}
+};
+
+static CCmdLibLoggingResponsePolicy g_CmdLibLoggingResponsePolicy;
+
 void InstallSpewFunction()
 {
 	Assert( !g_bInstalledSpewFunction );
@@ -365,6 +382,7 @@ void InstallSpewFunction()
 		setvbuf( stderr, NULL, _IONBF, 0 );
 
 		LoggingSystem_PushLoggingState();
+		LoggingSystem_SetLoggingResponsePolicy( &g_CmdLibLoggingResponsePolicy );
 		LoggingSystem_RegisterLoggingListener( &g_CmdLibOutputLoggingListener );
 		LoggingSystem_RegisterLoggingListener( &g_CmdLibFileLoggingListener );
 		GetInitialColors();
