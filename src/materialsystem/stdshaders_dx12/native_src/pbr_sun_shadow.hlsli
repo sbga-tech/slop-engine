@@ -49,14 +49,14 @@ cbuffer DX12LightingViewConstantsV1 : register( b0, space2 )
 	uint4 cShadowView1;             // tileCountX, tileCountY, recordCount, DX12_SHADOW_VIEW_* flags
 	float4 cShadowViewport;         // viewportX, viewportY, 1/viewportWidth, 1/viewportHeight
 	float4 cSunRadiance;            // rgb styled linear irradiance, w = tan(sun angular radius)
-	float4 cSunTravel;              // xyz light->receiver, w = CSM far f
-	float4 cSunBasisX;              // xyz stable light-space X, w = 0.9*f
+	float4 cSunTravel;              // xyz light->receiver, w = eye distance where the cascades end
+	float4 cSunBasisX;              // xyz stable light-space X, w = eye distance where their fade starts
 	float4 cSunBasisY;              // xyz stable light-space Y, w = 0
 	float4 cEyePosition;            // xyz; w = CSM near n
 	float4 cViewForward;            // xyz; w = shadow filter dither control
-	float4 cCascadeSplits;          // s1, s2, s3, s4 (= f)
-	float4 cCascadeBlend;           // w1, w2, w3 half blend widths; w = 0
-	float4 cShadowDepthRecords[DX12_SHADOW_SUN_MAP_COUNT]; // near, far, worldUnitsPerTexel, axial bias in texels
+	float4 cCascadeSplits;          // per-cascade slope-scaled depth bias
+	float4 cCascadeBlend;           // per-cascade constant depth bias
+	float4 cShadowDepthRecords[DX12_SHADOW_SUN_MAP_COUNT]; // near, far, worldUnitsPerTexel, 0
 	row_major float4x4 cSunWorldToClip[DX12_SHADOW_CSM_CASCADES];
 	row_major float4x4 cStaticSunWorldToClip;
 	uint4 cCascadeRects[DX12_SHADOW_CSM_CASCADES];          // slotX, slotY, slotSize, 0
@@ -146,17 +146,17 @@ float ShadowMap_CappedRadius( float emitter, float ratio )
 	}
 	return result;
 }
-float3 ShadowMap_SunReceiverCenter( float3 p, float3 planeNormal, float4 depth )
+// The static sun map starts the receiver half a texel off its plane.
+float3 ShadowMap_StaticSunReceiverCenter( float3 p, float3 planeNormal, float4 depth )
 {
-	const float3 offset = depth.w > 0.0 ? -cSunTravel.xyz * depth.w : planeNormal * 0.5;
-	return p + offset * depth.z;
+	return p + planeNormal * ( 0.5 * depth.z );
 }
-bool ShadowMap_SunProjectionValid( row_major float4x4 worldToClip, float4 depth, uint size, float3 p, float3 normal )
+bool ShadowMap_SunProjectionValid( row_major float4x4 worldToClip, float4 depth, uint size, float3 p, float3 center )
 {
 	bool result = false;
 	if ( !( depth.y <= depth.x || depth.z <= 0.0 || !ShadowMap_InCore( mul( worldToClip, float4( p, 1.0 ) ), size ) ) )
 	{
-		float4 centerClip = mul( worldToClip, float4( ShadowMap_SunReceiverCenter( p, normal, depth ), 1.0 ) );
+		float4 centerClip = mul( worldToClip, float4( center, 1.0 ) );
 		result = centerClip.w > 0.0 && centerClip.z >= 0.0 && centerClip.z <= centerClip.w;
 	}
 	return result;
@@ -195,8 +195,9 @@ ShadowMapSunChart ShadowMap_MakeSunChart( uint mapIndex, float3 p, float3 normal
 {
 	ShadowMapSunChart c = (ShadowMapSunChart)0;
 	c.mapIndex = mapIndex;
+	const bool cascade = mapIndex < DX12_SHADOW_CSM_CASCADES;
 	row_major float4x4 worldToClip;
-	if ( mapIndex < DX12_SHADOW_CSM_CASCADES )
+	if ( cascade )
 	{
 		worldToClip = cSunWorldToClip[mapIndex];
 		c.rect = cCascadeRects[mapIndex];
@@ -207,14 +208,14 @@ ShadowMapSunChart ShadowMap_MakeSunChart( uint mapIndex, float3 p, float3 normal
 		c.rect = cStaticSunRect;
 	}
 	c.depth = cShadowDepthRecords[mapIndex];
-	c.valid = ShadowMap_SunSlotInitialized( mapIndex ) && ShadowMap_SunProjectionValid( worldToClip, c.depth, c.rect.z, p, normal );
+	const float3 center = cascade ? p : ShadowMap_StaticSunReceiverCenter( p, normal, c.depth );
+	c.valid = ShadowMap_SunSlotInitialized( mapIndex ) && ShadowMap_SunProjectionValid( worldToClip, c.depth, c.rect.z, p, center );
 	float planeDenominator = dot( normal, cSunTravel.xyz );
-	c.clipCenter = mul( worldToClip, float4( ShadowMap_SunReceiverCenter( p, normal, c.depth ), 1.0 ) );
+	c.clipCenter = mul( worldToClip, float4( center, 1.0 ) );
 	c.centerAxial = c.depth.x;
 	c.atlasSize = 1.0;
 	if ( c.valid )
 	{
-		c.centerAxial += ( c.clipCenter.z / c.clipCenter.w ) * ( c.depth.y - c.depth.x );
 		// Texture v points down, whereas the world basis Y / clip Y points up.
 		float3 dx = cSunBasisX.xyz * c.depth.z;
 		float3 dy = -cSunBasisY.xyz * c.depth.z;
@@ -231,8 +232,16 @@ ShadowMapSunChart ShadowMap_MakeSunChart( uint mapIndex, float3 p, float3 normal
 			c.clipPlaneY = mul( worldToClip, float4( dy, 0.0 ) );
 			c.depthGradient = float2( c.clipPlaneX.z, c.clipPlaneY.z ) / c.clipCenter.w;
 		}
+		// CS:GO's cascade depth bias: the constant and slope-scaled raster bias it renders each cascade with, plus its
+		// texture-matrix bias, all moving the comparison toward the sun.
+		if ( cascade )
+		{
+			float slope = c.planeValid ? max( abs( c.depthGradient.x ), abs( c.depthGradient.y ) ) : 0.0;
+			c.clipCenter.z -= ( cCascadeBlend[mapIndex] + cCascadeSplits[mapIndex] * slope ) * c.clipCenter.w;
+		}
+		c.centerAxial += ( c.clipCenter.z / c.clipCenter.w ) * ( c.depth.y - c.depth.x );
 		uint width = 0, height = 0;
-		if ( mapIndex < DX12_SHADOW_CSM_CASCADES ) g_PbrCascadeAtlas.GetDimensions( width, height );
+		if ( cascade ) g_PbrCascadeAtlas.GetDimensions( width, height );
 		else g_PbrStaticSun.GetDimensions( width, height );
 		c.atlasSize = float2( width, height );
 	}
@@ -422,99 +431,102 @@ float SampleSunPCSS( ShadowMapSunChart c, out float2 diagnostics )
 #endif
 	return result;
 }
-// Select by camera-forward distance, NEVER Euclidean camera distance.
-uint ShadowMap_Cascade( float distance )
+// CS:GO's cascade choice and blend (csm_common_pc_fxc.h, CSMComputeShadowing at CSM_MODE_HIGH). A cascade's square is the
+// one ShadowMapsCSM_Fit fitted, [0,1] here; the guard band lies outside it.
+float2 ShadowMap_CascadeUV( float4 clip, uint size )
 {
-	uint result = 3;
-	if ( distance < cCascadeSplits.x ) result = 0;
-	else if ( distance < cCascadeSplits.y ) result = 1;
-	else if ( distance < cCascadeSplits.z ) result = 2;
+	const float scale = float( size ) / float( size - 2 * DX12_SHADOW_GUARD_TEXELS );
+	return clip.xy / clip.w * ( scale * float2( 0.5, -0.5 ) ) + 0.5;
+}
+// CSMRangeTestNonExpanded.
+bool ShadowMap_CascadeHolds( float2 uv )
+{
+	return all( uv == saturate( uv ) );
+}
+// CSMComputeSplitLerpFactor with cl_csm_shadow_split_lerp_factor_range: 1 inside the inner square, falling to 0 over
+// the outer fifth toward each edge.
+static const float DX12_SUN_CSM_SPLIT_LERP_RANGE = 0.2;
+float ShadowMap_CascadeSplitLerp( float2 uv )
+{
+	float2 inner = 1.0 - saturate( ( abs( uv - 0.5 ) - ( 0.5 - DX12_SUN_CSM_SPLIT_LERP_RANGE ) ) / DX12_SUN_CSM_SPLIT_LERP_RANGE );
+	return inner.x * inner.y;
+}
+// The next cascade an edge blends into: the static sun map (4) after the last, where CS:GO fades to unshadowed.
+uint ShadowMap_NextSunCascade( uint cascade )
+{
+	const uint next = cascade + 1;
+	uint result = 4;
+	if ( next < DX12_SHADOW_CSM_CASCADES && cCascadeRects[next].z > 0 ) result = next;
 	return result;
 }
-bool ShadowMap_SunMapValid( uint mapIndex, float3 p, float3 normal )
+// The first initialized cascade whose square holds p (4: none) and the share it keeps against the next one.
+uint ShadowMap_SunCascade( float3 p, out float keep )
 {
-	bool result = false;
-	if ( ShadowMap_SunSlotInitialized( mapIndex ) )
+	uint result = 4;
+	keep = 1.0;
+	if ( ( cShadowView1.w & DX12_SHADOW_VIEW_CSM_VALID ) != 0 )
 	{
-		if ( mapIndex < DX12_SHADOW_CSM_CASCADES ) result = ShadowMap_SunProjectionValid( cSunWorldToClip[mapIndex], cShadowDepthRecords[mapIndex], cCascadeRects[mapIndex].z, p, normal );
-		else result = ShadowMap_SunProjectionValid( cStaticSunWorldToClip, cShadowDepthRecords[4], cStaticSunRect.z, p, normal );
+		[loop] for ( uint i = 0; i < DX12_SHADOW_CSM_CASCADES; ++i )
+		{
+			if ( cCascadeRects[i].z == 0 ) continue;
+			float2 uv = ShadowMap_CascadeUV( mul( cSunWorldToClip[i], float4( p, 1.0 ) ), cCascadeRects[i].z );
+			if ( ShadowMap_CascadeHolds( uv ) )
+			{
+				result = i;
+				keep = ShadowMap_CascadeSplitLerp( uv );
+				break;
+			}
+		}
 	}
+	return result;
+}
+// CS:GO's quadratic radial fade between cSunBasisX.w and cSunTravel.w from the eye; 1 leaves only the static sun map.
+float ShadowMap_SunCascadeFade( float3 p )
+{
+	const float3 delta = p - cEyePosition.xyz;
+	const float start = cSunBasisX.w, end = cSunTravel.w;
+	float result = 1.0;
+	if ( end > start ) result = saturate( ( dot( delta, delta ) - start * start ) / ( end * end - start * start ) );
 	return result;
 }
 // Complete results (visibility, blocker fraction, filter radius) share selection and blending. Invalid CSM never
-// dilutes the static visibility with white. charted reports whether any entry sampled a valid chart; csmWeight is the
-// summed weight of valid cascade entries.
+// dilutes the static visibility with white: its share goes to the static sun map. charted reports whether any entry
+// sampled a valid chart; csmWeight is the summed weight of valid cascade entries.
 float3 ShadowMap_SunResultCharted( ShadowMapReceiver r, float invalidVisibility, out bool charted, out float csmWeight )
 {
-	uint map0 = 4, map1 = 4, map2 = 4;
-	float weight0 = 1.0, weight1 = 0.0, weight2 = 0.0;
-	uint entryCount = 1;
-	float distance = dot( r.positionWS - cEyePosition.xyz, cViewForward.xyz );
-	float farDistance = cSunTravel.w;
-	// Every chart includes the receiver's own mesh: start the footprint outside the faceted surface, two texels along
+	float keep;
+	const uint first = ShadowMap_SunCascade( r.positionWS, keep );
+	const bool cascaded = first < DX12_SHADOW_CSM_CASCADES;
+	const uint second = cascaded ? ShadowMap_NextSunCascade( first ) : 4;
+	const float fade = cascaded ? ShadowMap_SunCascadeFade( r.positionWS ) : 1.0;
+	// The static map holds the receiver's own mesh: its footprint starts outside the faceted surface, two texels along
 	// the projected vertex normal.
-	float3 lateral = r.vertexNormalWS - cSunTravel.xyz * dot( r.vertexNormalWS, cSunTravel.xyz );
-	if ( ( cShadowView1.w & DX12_SHADOW_VIEW_CSM_VALID ) != 0 && farDistance > cEyePosition.w && distance >= cEyePosition.w && distance < farDistance )
-	{
-		uint first = ShadowMap_Cascade( distance );
-		uint second = first;
-		float blend = 0.0;
-		[loop] for ( uint i = 0; i < 3; ++i )
-		{
-			float split = cCascadeSplits[i];
-			float width = cCascadeBlend[i];
-			if ( width > 0.0 && distance >= split - width && distance <= split + width )
-			{
-				first = i;
-				second = i + 1;
-				blend = saturate( ( distance - ( split - width ) ) / ( 2.0 * width ) );
-			}
-		}
-		bool firstValid = ShadowMap_SunMapValid( first, r.positionWS + lateral * ( 2.0 * cShadowDepthRecords[first].z ), r.planeNormalWS );
-		bool secondValid = second != first && ShadowMap_SunMapValid( second, r.positionWS + lateral * ( 2.0 * cShadowDepthRecords[second].z ), r.planeNormalWS );
-		if ( firstValid || secondValid )
-		{
-			float coverage = 1.0 - smoothstep( 0.9 * farDistance, farDistance, distance );
-			entryCount = 0;
-			if ( firstValid )
-			{
-				map0 = first;
-				weight0 = coverage * ( secondValid ? 1.0 - blend : 1.0 );
-				entryCount = 1;
-			}
-			if ( secondValid )
-			{
-				float secondWeight = coverage * ( firstValid ? blend : 1.0 );
-				if ( entryCount == 0 ) { map0 = second; weight0 = secondWeight; }
-				else { map1 = second; weight1 = secondWeight; }
-				++entryCount;
-			}
-			if ( coverage < 1.0 )
-			{
-				if ( entryCount == 1 ) { map1 = 4; weight1 = 1.0 - coverage; }
-				else { map2 = 4; weight2 = 1.0 - coverage; }
-				++entryCount;
-			}
-		}
-	}
+	const float3 lateral = r.vertexNormalWS - cSunTravel.xyz * dot( r.vertexNormalWS, cSunTravel.xyz );
 	float3 result = 0.0;
 	charted = false;
 	csmWeight = 0.0;
-	[loop] for ( uint entry = 0; entry < entryCount; ++entry )
+	float staticWeight = fade;
+	// Entries: the cascade, the one its edge blends into, then the static sun map, which takes every share the others
+	// could not serve.
+	[loop] for ( uint entry = 0; entry < 3; ++entry )
 	{
-		float weight = entry == 0 ? weight0 : entry == 1 ? weight1 : weight2;
+		const uint mapIndex = entry == 0 ? first : entry == 1 ? second : 4;
+		const float weight = entry == 2 ? staticWeight : ( 1.0 - fade ) * ( entry == 0 ? keep : 1.0 - keep );
 		if ( weight <= 0.0 ) continue;
-		uint mapIndex = entry == 0 ? map0 : entry == 1 ? map1 : map2;
+		const bool cascade = mapIndex < DX12_SHADOW_CSM_CASCADES;
+		if ( entry < 2 && !cascade ) { staticWeight += weight; continue; }
+		const float3 p = cascade ? r.positionWS : r.positionWS + lateral * ( 2.0 * cShadowDepthRecords[4].z );
+		ShadowMapSunChart c = ShadowMap_MakeSunChart( mapIndex, p, r.planeNormalWS );
 		float3 mapResult = float3( invalidVisibility, 0.0, 0.0 );
-		ShadowMapSunChart c = ShadowMap_MakeSunChart( mapIndex, r.positionWS + lateral * ( 2.0 * cShadowDepthRecords[mapIndex].z ), r.planeNormalWS );
 		if ( c.valid )
 		{
 			float2 diagnostics;
 			float visibility = SampleSunPCSS( c, diagnostics );
 			mapResult = float3( visibility, diagnostics );
 			charted = true;
-			if ( mapIndex < DX12_SHADOW_CSM_CASCADES ) csmWeight += weight;
+			if ( cascade ) csmWeight += weight;
 		}
+		else if ( cascade ) { staticWeight += weight; continue; }
 		result += weight * mapResult;
 	}
 	return result;

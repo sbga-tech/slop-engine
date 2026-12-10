@@ -1842,27 +1842,28 @@ static const Choice_t kShadowFilter[] =
 	{ "#GraphicsOptions_Soft", { 1, 0, 0, 0, 0 } },
 };
 
-// (r_shadowmap_enable, r_shadowmap_filter_quality, r_csm_cascades, r_csm_eye_centered, r_csm_split_log); Off disables
-// runtime shadow maps and matches the enable cvar alone (ROWF_OFF_ENABLE_ONLY). The quality selects the soft-shadow
-// (PCSS) sample budget of the PBR receivers and how far the dynamic sun cascades reach before the static sun map takes
-// over. High and above fit the cascades to the view slice and pack the splits nearer the camera. Low and Medium match
-// the GPU-tier presets (gpu_optimized_settings.cpp), so a preset never reads back as Custom.
+// (r_shadowmap_enable, r_shadowmap_filter_quality, r_csm_cascades); Off disables runtime shadow maps and matches the
+// enable cvar alone (ROWF_OFF_ENABLE_ONLY). The quality selects the soft-shadow (PCSS) sample budget of the PBR
+// receivers and how many of CS:GO's sun cascades are kept, farthest first (High is CS:GO's three, Medium its low
+// quality's two): more give sharper near shadows at the same reach. Low and Medium match the GPU-tier presets
+// (gpu_optimized_settings.cpp), so a preset never reads back as Custom.
 static const Choice_t kShadowQuality[] =
 {
-	{ "#GraphicsOptions_Off", { 0, 1, 2, 1, 0.6f } },
-	{ "#GraphicsOptions_Low", { 1, 0, 1, 1, 0.6f } },
-	{ "#GraphicsOptions_Medium", { 1, 1, 2, 1, 0.6f } },
-	{ "#GraphicsOptions_High", { 1, 2, 3, 0, 0.8f } },
-	{ "#GraphicsOptions_Extra", { 1, 3, 4, 0, 0.85f } },
+	{ "#GraphicsOptions_Off", { 0, 1, 2, 0, 0 } },
+	{ "#GraphicsOptions_Low", { 1, 0, 1, 0, 0 } },
+	{ "#GraphicsOptions_Medium", { 1, 1, 2, 0, 0 } },
+	{ "#GraphicsOptions_High", { 1, 2, 3, 0, 0 } },
+	{ "#GraphicsOptions_Extra", { 1, 3, 4, 0, 0 } },
 };
 
+// r_csm_max_shadow_dist: the cascades' split range; 560 is CS:GO's high-quality sun shadow distance.
 static const Choice_t kSunDistance[] =
 {
-	{ "1024", { 1024, 0, 0, 0, 0 } },
-	{ "2048", { 2048, 0, 0, 0, 0 } },
-	{ "4096", { 4096, 0, 0, 0, 0 } },
-	{ "8192", { 8192, 0, 0, 0, 0 } },
-	{ "16384", { 16384, 0, 0, 0, 0 } },
+	{ "400", { 400, 0, 0, 0, 0 } },
+	{ "560", { 560, 0, 0, 0, 0 } },
+	{ "800", { 800, 0, 0, 0, 0 } },
+	{ "1200", { 1200, 0, 0, 0, 0 } },
+	{ "1600", { 1600, 0, 0, 0, 0 } },
 };
 
 static const Choice_t kRealtimeLights[] =
@@ -2018,10 +2019,10 @@ static const RowDef_t g_Rows[] =
 	{ "#GraphicsOptions_Detail", TAB_DISPLAY, ROW_SLIDER, { "cl_detaildist", NULL, NULL, NULL, NULL }, NULL, 0, 0, 4000, 50, NULL, ROWF_NONE },
 
 	{ "Compact PBR lighting", TAB_LIGHTING, ROW_CHECK, { "r_pbr_lean_lighting", NULL, NULL, NULL, NULL }, NULL, 0, 0, 0, 0, NULL, ROWF_DX12_ONLY },
-	{ "#GraphicsOptions_Shadows", TAB_LIGHTING, ROW_COMBO, { "r_shadowmap_enable", "r_shadowmap_filter_quality", "r_csm_cascades", "r_csm_eye_centered", "r_csm_split_log" }, kShadowQuality, ARRAYSIZE( kShadowQuality ), 0, 0, 0, NULL, ROWF_OFF_ENABLE_ONLY | ROWF_DX12_ONLY },
+	{ "#GraphicsOptions_Shadows", TAB_LIGHTING, ROW_COMBO, { "r_shadowmap_enable", "r_shadowmap_filter_quality", "r_csm_cascades", NULL, NULL }, kShadowQuality, ARRAYSIZE( kShadowQuality ), 0, 0, 0, NULL, ROWF_OFF_ENABLE_ONLY | ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_ShadowRes", TAB_LIGHTING, ROW_COMBO, { "r_shadowmap_resolution", NULL, NULL, NULL, NULL }, kQuality4, ARRAYSIZE( kQuality4 ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_ShadowFilter", TAB_LIGHTING, ROW_COMBO, { "r_shadowmap_filter", NULL, NULL, NULL, NULL }, kShadowFilter, ARRAYSIZE( kShadowFilter ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
-	{ "#GraphicsOptions_SunDist", TAB_LIGHTING, ROW_COMBO, { "r_csm_distance", NULL, NULL, NULL, NULL }, kSunDistance, ARRAYSIZE( kSunDistance ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
+	{ "#GraphicsOptions_SunDist", TAB_LIGHTING, ROW_COMBO, { "r_csm_max_shadow_dist", NULL, NULL, NULL, NULL }, kSunDistance, ARRAYSIZE( kSunDistance ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_MaxLights", TAB_LIGHTING, ROW_COMBO, { "r_shadowmap_max_realtime_lights", NULL, NULL, NULL, NULL }, kRealtimeLights, ARRAYSIZE( kRealtimeLights ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_EditorLights", TAB_LIGHTING, ROW_SLIDER, { "r_editor_lights_max_shadowed", NULL, NULL, NULL, NULL }, NULL, 0, 0, 32, 1, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_AO", TAB_LIGHTING, ROW_COMBO, { "r_gtao", "r_gtao_resolution", "r_gtao_slices", "r_gtao_steps", "r_gtao_denoise" }, kGtao, ARRAYSIZE( kGtao ), 0, 0, 0, NULL, ROWF_OFF_ENABLE_ONLY | ROWF_DX12_ONLY },
@@ -2092,7 +2093,7 @@ static const char *PerformanceTip( const RowDef_t &row )
 		{ "r_shadowmap_enable", "#GraphicsOptions_PerfShadows" },
 		{ "r_shadowmap_resolution", "#GraphicsOptions_PerfShadowRes" },
 		{ "r_shadowmap_filter", "#GraphicsOptions_PerfShadowFilter" },
-		{ "r_csm_distance", "#GraphicsOptions_PerfShadowDistance" },
+		{ "r_csm_max_shadow_dist", "#GraphicsOptions_PerfShadowDistance" },
 		{ "r_shadowmap_max_realtime_lights", "#GraphicsOptions_PerfLights" },
 		{ "r_editor_lights_max_shadowed", "#GraphicsOptions_PerfEditorLights" },
 		{ "r_gtao", "#GraphicsOptions_PerfGTAO" },

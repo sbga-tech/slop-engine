@@ -59,6 +59,7 @@
 #include "materialsystem/MaterialSystemUtil.h"
 #include "../../materialsystem/mod_impl/mod_dx12_host.h"
 #include "light_cull_dx12.h"
+#include "shadowmaps_csm_dx12.h"
 #include "tier0/memdbgon.h"
 
 
@@ -70,16 +71,12 @@ static void OnPbrNmsChanged( IConVar *, const char *, float )
 ConVar r_shadowmap_enable( "r_shadowmap_enable", "1", FCVAR_ARCHIVE, "Enable runtime shadow maps; 0 retains selected direct lighting and all baked visibility", true, 0, true, 1 );
 ConVar r_shadowmap_max_realtime_lights( "r_shadowmap_max_realtime_lights", "4", FCVAR_ARCHIVE, "Moving-caster overlay cap: lights whose shadow of a character or other animated caster reaches the view first, then lights whose emitter or traced spot aim is in front of the main camera, then PVS-eligible lights behind it, nearest anchor first within each; the cap chooses only the per-frame work chart and wide filter (every runtime light is lit by its record regardless); 0 has no budget limit; invalid values use 4; sun excluded" );
 ConVar r_shadowmap_realtime_fade_seconds( "r_shadowmap_realtime_fade_seconds", "0.5", FCVAR_ARCHIVE, "Real-time seconds for a full overlay handoff: parallel fade-out then fade-in, half each; 0 switches immediately; invalid values use 0.5" );
-ConVar r_csm_distance( "r_csm_distance", "4096", FCVAR_ARCHIVE, "Sun cascade receiver distance", true, 128, true, 32768 );
-ConVar r_csm_cascades( "r_csm_cascades", "2", FCVAR_ARCHIVE, "Dynamic sun cascades (1-4). Fewer cascades keep the nearest splits of r_csm_distance; receivers beyond them use the static sun map, which has no dynamic casters", true, 1, true, 4 );
-ConVar r_csm_split_log( "r_csm_split_log", "0.6", FCVAR_ARCHIVE, "Logarithmic share of the sun cascade split scheme (0 uniform, 1 logarithmic); higher packs the near cascades tighter around the camera (sharper near shadows) and shortens the reach of a given cascade count", true, 0, true, 1 );
 ConVar r_pbr_nms( "r_pbr_nms", "1", FCVAR_ARCHIVE,
 	"Normal Mapping Shadows on bumped PBR materials for the sun and the local lights each pixel evaluates (realtime, unbaked and baked-specular terms); 0 off, 1 on", true, 0, true, 1, OnPbrNmsChanged );
 ConVar r_pbr_nms_length( "r_pbr_nms_length", "4", FCVAR_ARCHIVE,
 	"Normal Mapping Shadows world-space trace length", true, 0, true, 32 );
 ConVar r_pbr_nms_steps( "r_pbr_nms_steps", "8", FCVAR_ARCHIVE,
 	"Normal Mapping Shadows maximum normal-map trace samples", true, 1, true, 16 );
-ConVar r_csm_eye_centered( "r_csm_eye_centered", "1", FCVAR_ARCHIVE, "Fit each dynamic sun cascade around the camera position instead of around its view slice: about a fifth coarser shadow texels, but turning the camera no longer re-renders the cascades", true, 0, true, 1 );
 ConVar r_shadowmap_resolution( "r_shadowmap_resolution", "1", FCVAR_ARCHIVE, "Shadow map resolution: 0 low, 1 medium, 2 high, 3 ultra. High matches the original 2048 cascade slot, 512 local slot and 4096 static sun", true, 0, true, 3 );
 ConVar r_shadowmap_filter( "r_shadowmap_filter", "1", FCVAR_ARCHIVE, "Sun shadows: 0 four-tap PCF, 1 bounded contact-hardening PCSS (local lights: r_shadowmap_local_filter)", true, 0, true, 1 );
 ConVar r_shadowmap_local_filter( "r_shadowmap_local_filter", "1", FCVAR_ARCHIVE, "Local light shadows: 0 four bilinear taps (dithered), 1 hard edge along a smooth contour (sharpened cubic 4x4 PCF, same 16 texels, no texel staircase)", true, 0, true, 1 );
@@ -333,12 +330,11 @@ WorkPage_t g_WorkPage;
 struct WorkPageSpare_t { ShadowPage page; int size; };
 CUtlVector<WorkPageSpare_t> g_WorkPagePool;
 CUtlVector<int> g_WorkSlotsFree;
+// The sun travel range a committed cascade was rendered over (the viewmodel chart resamples cascade 0 without a remap).
 struct SunCascadeFit_t
 {
 	bool valid = false;
-	Vector center;
-	float radius = 0;
-	Vector depthMins, depthMaxs;
+	float depthLo = 0, depthHi = 0;
 };
 struct SunCascadeTargets_t
 {
@@ -364,7 +360,7 @@ struct MainSunCascades_t
 {
 	int frame;
 	ShadowPage target;	// null: no valid cascade
-	float farDepth, splits[4], blend[4];
+	float fadeEnd, fadeStart, slopeBias[4], depthBias[4];	// cSunTravel.w, cSunBasisX.w, cCascadeSplits, cCascadeBlend
 	float depth[DX12_SHADOW_CSM_CASCADES][4], worldToClip[DX12_SHADOW_CSM_CASCADES][16];
 	uint32 rects[DX12_SHADOW_CSM_CASCADES][4];
 };
@@ -1559,12 +1555,10 @@ public:
 	const ShadowMapInfluenceVolume_t *cleanLight = NULL;
 	Vector cleanLightOrigin;	// cleanLight's emitter: its housing fixture stays out of its clean depth (ShadowCasterHousesLight).
 	bool cleanLightCollected = false;
-	CUtlVector<int> sunDepthOutliers;
 	ShadowCasterCull_t casterCull;	// The chart being collected (BuildLocal, BuildSun).
 	bool cullCasters = false;
 	int drawCandidateFirst, drawCandidateCount;
 	CUtlVector<CHandle<C_Beam>> suppressedBeams; // §9 paired beams this main bracket replaces with the volume (empty for other kinds)
-	SunCascadeFit_t cascadeFits[4];
 	IDetailObjectSystem::ShadowReport_t detailReport;
 	int sunSkyRegion;				// Receiver's sealed region for the sun sky clip (BuildSun).
 	ProjectedSkyMesh_t skyMesh[5]; // Four cascades and the static sun.
@@ -2545,8 +2539,6 @@ void ApplyShadowResolution()
 	ResetWorkPage();
 	ResetSunTargets();
 	ResetStaticCharts();
-	for ( int v=0;v<g_ViewPool.Count();++v )
-		for ( int c=0;c<4;++c ) g_ViewPool[v]->cascadeFits[c]=SunCascadeFit_t();
 	DestroyTarget(g_SunSkyTarget);
 	g_ShadowResLevel=level; g_ShadowRes=kShadowResolution[level];
 	InvalidateShadowDepthCaches();
@@ -3756,8 +3748,6 @@ void ReceiverCorners( const CViewSetup &setup, const VMatrix &clip, const Vector
 		corners[i]=a+step*(nearDepth-da); corners[i+4]=a+step*(farDepth-da);
 	}
 }
-// Sun cascade square half-size relative to its slice's bounding sphere (BuildSun keeps a fit while the slice stays inside).
-static const float kSunCascadeMargin=1.2f;
 Vector SnapSunCenter( const Vector &center, float nominalRadius, const Vector &basisX, const Vector &basisY, int useful )
 {
 	float units=2*nominalRadius/useful, x=DotProduct(center,basisX), y=DotProduct(center,basisY);
@@ -3772,15 +3762,20 @@ bool SunBoxOverlapsSquare( const ShadowMapSceneCaster_t &caster, const Vector &c
 	return fabsf(DotProduct(offset,basisX))<=halfExtent+xRadius+0.01f && fabsf(DotProduct(offset,basisY))<=halfExtent+yRadius+0.01f;
 }
 
-void SunProjection( const Vector &boundsMins, const Vector &boundsMaxs, const Vector &snapped, float nominalRadius,
+void SunTravelRange( const Vector &mins, const Vector &maxs, const Vector &travel, float &lo, float &hi )
+{
+	lo=FLT_MAX; hi=-FLT_MAX;
+	for ( int i=0;i<8;++i ) { float d=DotProduct(BoxCorner(mins,maxs,i),travel); lo=MIN(lo,d); hi=MAX(hi,d); }
+}
+
+// Orthographic sun chart over [lo, hi] along travel, centered on snapped in the light-space plane.
+void SunProjection( float lo, float hi, const Vector &snapped, float nominalRadius,
 	const Vector &travel, const Vector &basisX, const Vector &basisY, int S, int U,
 	VMatrix &clip, VMatrix &clipToWorld, CViewSetup &setup, float depth[4] )
 {
 	float units=2*nominalRadius/U;
-	float minimum=FLT_MAX, maximum=-FLT_MAX;
-	for ( int i=0;i<8;++i ) { float d=DotProduct(BoxCorner(boundsMins,boundsMaxs,i),travel); minimum=MIN(minimum,d); maximum=MAX(maximum,d); }
-	Vector origin=snapped+travel*(minimum-1-DotProduct(snapped,travel));
-	depth[0]=0.1f; depth[1]=MAX(1.1f,maximum-minimum+2); depth[2]=units; depth[3]=0;
+	Vector origin=snapped+travel*(lo-1-DotProduct(snapped,travel));
+	depth[0]=0.1f; depth[1]=MAX(1.1f,hi-lo+2); depth[2]=units; depth[3]=0;
 	float rendered=ShadowMapScene_RenderedOrthoHalfExtent(nominalRadius,S,U);
 	VMatrix view,projection;
 	ShadowMapScene_BuildViewMatrix(origin,travel,basisY,view);
@@ -3852,18 +3847,15 @@ bool BuildViewModelSun( CShadowViewData &data, const Vector &travel, const Vecto
 	if ( !main.rects[0][2] || !source.valid || !sourceFit.valid || memcmp(source.matrix,main.worldToClip[0],sizeof(source.matrix)) )
 		return false;
 	const int size=kViewModelSunSize, useful=size-2*DX12_SHADOW_GUARD_TEXELS;
-	// One cascade over the viewmodel's own depth range: every receiver lies before 0.9 of it, where the coverage fade
-	// towards the static sun map starts.
-	const float farDepth=MIN(MIN(data.receiver.zFar,r_csm_distance.GetFloat()),MAX(data.receiverMaxDepth/0.9f,2.0f*data.receiver.zNear));
 	const Vector receiverCenter=(data.selfReceiverMins+data.selfReceiverMaxs)*0.5f;
 	// Steps of eight units, so the texel grid holds while the animated bounds breathe.
 	float radius=ceilf((data.selfReceiverMaxs-data.selfReceiverMins).Length()*0.5f/8.0f)*8.0f;
-	if ( !(farDepth>data.receiver.zNear) || !receiverCenter.IsValid() || !ShadowMap_IsFiniteFloat(radius) || radius<=0 ) return false;
+	if ( !receiverCenter.IsValid() || !ShadowMap_IsFiniteFloat(radius) || radius<=0 ) return false;
 	// Include half-texel snapping slack in the nominal square itself.
 	radius+=2*radius/useful;
 	const Vector snapped=SnapSunCenter(receiverCenter,radius,basisX,basisY,useful);
 	VMatrix clip, clipToWorld; CViewSetup lightView; float depth[4],matrix[16];
-	SunProjection(sourceFit.depthMins,sourceFit.depthMaxs,snapped,radius,travel,basisX,basisY,size,useful,clip,clipToWorld,lightView,depth);
+	SunProjection(sourceFit.depthLo,sourceFit.depthHi,snapped,radius,travel,basisX,basisY,size,useful,clip,clipToWorld,lightView,depth);
 	CopyMatrix(clip,matrix);
 	ShadowCasterVolume_t volume; if ( !ExtractVolume(clip,volume,&clipToWorld) ) return false;
 	AddReportVolume(data,-1,volume);
@@ -3897,21 +3889,24 @@ bool BuildViewModelSun( CShadowViewData &data, const Vector &travel, const Vecto
 	DrawDepthResample(g_ViewModelSun,size,g_SunCascades.clean,(last-first)*(1.0f/size),first,main.rects[0]);
 	DrawViewModelChart(data,g_ViewModelSun,0,0,size,lightView,volume);
 	if ( ShadowWorkFailed() ) return false;
-	constants.cSunTravel[3]=farDepth; constants.cSunBasisX[3]=0.9f*farDepth;
-	for ( int i=0;i<4;++i ) constants.cCascadeSplits[i]=farDepth;
-	memcpy(constants.cSunWorldToClip[0],matrix,sizeof(matrix));
-	memcpy(constants.cShadowDepthRecords[0],depth,sizeof(depth));
+	// The main view's radial fade; the viewmodel lies well inside it.
+	constants.cSunTravel[3]=main.fadeEnd; constants.cSunBasisX[3]=main.fadeStart;
+	ShadowMapsCSM_WriteViewModelBias(constants);
 	// DX12Position in the studio depth shader moves clip.xy by (+1,-1)/viewportSize
 	// for D3D9 raster compatibility. Match its texel centers in the private receiver
 	// chart: a half-texel XY error becomes a signed, face-dependent depth error
-	// in a receiver-plane comparison. This is independent of the axial acne bias.
+	// in a receiver-plane comparison.
 	const float halfPixelClip=1.0f/size;
-	constants.cSunWorldToClip[0][3]+=halfPixelClip;
-	constants.cSunWorldToClip[0][7]-=halfPixelClip;
-	// Axial bias always moves the comparison toward the sun. Normal bias
-	// moves back-facing triangles away from it at a smooth terminator.
-	constants.cShadowDepthRecords[0][3]=0.5f;
-	constants.cCascadeRects[0][2]=size;
+	matrix[3]+=halfPixelClip;
+	matrix[7]-=halfPixelClip;
+	// Every cascade entry holds the chart, as CS:GO's viewmodel cascade sets all cascades to its first: the shader's
+	// blend toward the next cascade then stays on it.
+	for ( int i=0;i<DX12_SHADOW_CSM_CASCADES;++i )
+	{
+		memcpy(constants.cSunWorldToClip[i],matrix,sizeof(matrix));
+		memcpy(constants.cShadowDepthRecords[i],depth,sizeof(depth));
+		constants.cCascadeRects[i][0]=0; constants.cCascadeRects[i][1]=0; constants.cCascadeRects[i][2]=size;
+	}
 	data.packet.cascadeAtlasTarget=g_ViewModelSun; constants.cShadowView1[3]|=DX12_SHADOW_VIEW_CSM_VALID;
 	return true;
 }
@@ -3965,8 +3960,9 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 	}
 	// Include half-texel snapping slack in the nominal square itself.
 	radius+=2*radius/g_ShadowRes.sunUseful;
-	VMatrix staticClip, staticClipToWorld; CViewSetup staticView; float staticDepth[4],staticMatrix[16];
-	SunProjection(staticMins,staticMaxs,SnapSunCenter(center,radius,basisX,basisY,g_ShadowRes.sunUseful),radius,travel,basisX,basisY,g_ShadowRes.sun,g_ShadowRes.sunUseful,staticClip,staticClipToWorld,staticView,staticDepth);
+	VMatrix staticClip, staticClipToWorld; CViewSetup staticView; float staticDepth[4],staticMatrix[16],staticLo,staticHi;
+	SunTravelRange(staticMins,staticMaxs,travel,staticLo,staticHi);
+	SunProjection(staticLo,staticHi,SnapSunCenter(center,radius,basisX,basisY,g_ShadowRes.sunUseful),radius,travel,basisX,basisY,g_ShadowRes.sun,g_ShadowRes.sunUseful,staticClip,staticClipToWorld,staticView,staticDepth);
 	CopyMatrix(staticClip,staticMatrix);
 	ShadowCasterVolume_t staticVolume; if ( !ExtractVolume(staticClip,staticVolume,&staticClipToWorld) ) return false;
 	AddReportVolume(data,-5,staticVolume);
@@ -4024,8 +4020,8 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 		}
 		// No chart of its own: the main view's cascades. A receiver outside their cores (a viewmodel field of view
 		// wider than the main one) falls back to the static sun map.
-		constants.cSunTravel[3]=main.farDepth; constants.cSunBasisX[3]=0.9f*main.farDepth;
-		memcpy(constants.cCascadeSplits,main.splits,sizeof(main.splits)); memcpy(constants.cCascadeBlend,main.blend,sizeof(main.blend));
+		constants.cSunTravel[3]=main.fadeEnd; constants.cSunBasisX[3]=main.fadeStart;
+		memcpy(constants.cCascadeSplits,main.slopeBias,sizeof(main.slopeBias)); memcpy(constants.cCascadeBlend,main.depthBias,sizeof(main.depthBias));
 		memcpy(constants.cShadowDepthRecords,main.depth,sizeof(main.depth));
 		memcpy(constants.cSunWorldToClip,main.worldToClip,sizeof(main.worldToClip)); memcpy(constants.cCascadeRects,main.rects,sizeof(main.rects));
 		data.Lease( main.target );
@@ -4034,18 +4030,15 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 	}
 	SunCascadeTargets_t &cascade=g_SunCascades;
 	const int atlasSize=g_ShadowRes.atlas;
-	float splits[5],blend[3],farDepth=MIN(data.receiver.zFar,r_csm_distance.GetFloat());
-	const bool haveSplits=ShadowMapScene_CascadeSplits(data.receiver.zNear,farDepth,r_csm_split_log.GetFloat(),splits,blend);
-	// Fewer cascades keep the near splits unchanged and end the dynamic range at the last kept split; the shader's
-	// existing coverage fade (0.9-1.0 of the far distance) then hands receivers over to the static sun map.
-	const int cascadeCount=r_csm_cascades.GetInt();
-	if ( haveSplits && cascadeCount<4 )
+	ShadowCsmView_t csmView;
 	{
-		farDepth=splits[cascadeCount];
-		for ( int i=cascadeCount-1;i<3;++i ) blend[i]=0;
+		Vector corners[8]; ReceiverCorners(data.receiver,receiverClip,forward,data.receiver.zNear,data.receiver.zNear+1,corners);
+		for ( int k=0;k<4;++k ) { csmView.nearCorners[k]=corners[k]; csmView.rays[k]=corners[k+4]-corners[k]; }
 	}
-	constants.cSunTravel[3]=farDepth; constants.cSunBasisX[3]=0.9f*farDepth;
-	if ( !haveSplits )
+	csmView.zNear=data.receiver.zNear; csmView.zFar=data.receiver.zFar;
+	csmView.travel=travel; csmView.basisX=basisX; csmView.basisY=basisY; csmView.useful=g_ShadowRes.csmUseful;
+	ShadowCsmFit_t fit;
+	if ( !ShadowMapsCSM_Fit(csmView,fit) )
 	{
 		for ( int i=0;i<4;++i )
 		{
@@ -4054,112 +4047,32 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 		}
 		return true;
 	}
-	// Every cascade starts at the static/world box. A caster contained by
-	// that box cannot enlarge it, irrespective of the cascade square.
-	CUtlVector<int> &outliers=data.sunDepthOutliers;
-	outliers.RemoveAll();
-	for ( int c=0;c<data.casters.Count();++c )
-	{
-		const ShadowMapSceneCaster_t &caster=data.casters[c];
-		if ( !caster.immutable && !(caster.mins.x>=staticMins.x && caster.mins.y>=staticMins.y && caster.mins.z>=staticMins.z &&
-			caster.maxs.x<=staticMaxs.x && caster.maxs.y<=staticMaxs.y && caster.maxs.z<=staticMaxs.z) )
-			outliers.AddToTail(c);
-	}
-	for ( int i=0;i<4;++i ) constants.cCascadeSplits[i]=splits[i+1];
-	for ( int i=0;i<3;++i ) constants.cCascadeBlend[i]=blend[i];
+	ShadowMapsCSM_WriteConstants(fit,constants);
 	if ( !CreateSunTarget(cascade.clean,kCascadeTargetNames[0],atlasSize) || !CreateSunTarget(cascade.work,kCascadeTargetNames[1],atlasSize) )
 		return Fail(SHADOWMAP_ERR_RESIDENCY);
 	cascade.size=atlasSize;
 	bool anyCascade=false;
-	for ( int i=0;i<cascadeCount;++i )
+	for ( int i=0;i<fit.count;++i )
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::BuildSun.Cascade", "Shadowmaps" );
-		float nearSlice=splits[i]-(i?blend[i-1]:0), farSlice=splits[i+1]+(i<3?blend[i]:0);
-		// The shader reaches cascade i only at camera-forward distances >= nearSlice; no receiver of this view lies
-		// there, so it is never sampled. Its cache stays untouched and its packet entry wholly zero (absent).
-		if ( nearSlice>data.receiverMaxDepth ) continue;
-		Vector corners[8]; ReceiverCorners(data.receiver,receiverClip,forward,nearSlice,farSlice,corners);
-		// The slice's bounding sphere, or (r_csm_eye_centered) the sphere around the eye that holds the slice. The
-		// second does not move when the camera turns, so turning never leaves a kept square: every refit re-renders
-		// the chart's static, rigid and overlay layers. It is about a fifth larger.
-		const bool eyeCentered=r_csm_eye_centered.GetBool();
-		Vector sphereCenter(0,0,0);
-		if ( eyeCentered ) sphereCenter=data.receiver.origin;
-		else { for ( int c=0;c<8;++c ) sphereCenter+=corners[c]; sphereCenter*=1.0f/8; }
-		float sphereRadius=1; for ( int c=0;c<8;++c ) sphereRadius=MAX(sphereRadius,(corners[c]-sphereCenter).Length());
-		sphereRadius=ceilf(sphereRadius*16)/16; sphereRadius+=2*sphereRadius/g_ShadowRes.csmUseful;
-		// The square keeps a margin around the slice sphere. Keep that square (and its chart) while the sphere and the
-		// receiver/caster depth range stay inside it and it is at most one more margin too large (FOV zoom). The quantized
-		// sphere radius jitters as the camera turns, so it is not an equality key.
-		const float squareRadius=sphereRadius*kSunCascadeMargin;
-		// Extend upstream through world and RELEVANT dynamic bounds. An actor
-		// outside this XY square must not perturb the other cascades' caches.
-		float halfExtent=0;
-		auto depthBounds=[&]( const Vector &center, Vector &mins, Vector &maxs )
-		{
-			mins=staticMins; maxs=staticMaxs;
-			for ( int c=0;c<outliers.Count();++c )
-			{
-				const ShadowMapSceneCaster_t &caster=data.casters[outliers[c]];
-				if ( SunBoxOverlapsSquare(caster,center,halfExtent,basisX,basisY) ) AddBounds(mins,maxs,caster.mins,caster.maxs);
-			}
-			// The eye sphere's own box, not the slice corners inside it: the depth range must not depend on the view direction either.
-			const Vector sphereExtent(sphereRadius,sphereRadius,sphereRadius);
-			if ( eyeCentered ) AddBounds(mins,maxs,sphereCenter-sphereExtent,sphereCenter+sphereExtent);
-			else for ( int c=0;c<8;++c ) AddBounds(mins,maxs,corners[c],corners[c]);
-		};
-		auto travelRange=[&]( const Vector &mins, const Vector &maxs, float &lo, float &hi )
-		{
-			lo=FLT_MAX; hi=-FLT_MAX;
-			for ( int c=0;c<8;++c ) { float d=DotProduct(BoxCorner(mins,maxs,c),travel); lo=MIN(lo,d); hi=MAX(hi,d); }
-		};
-		SunCascadeFit_t &fit=cascade.fits[i];
-		auto covers=[&]( const SunCascadeFit_t &candidate )
-		{
-			return candidate.valid && candidate.radius<=squareRadius*kSunCascadeMargin &&
-				fabsf(DotProduct(sphereCenter-candidate.center,basisX))+sphereRadius<=candidate.radius &&
-				fabsf(DotProduct(sphereCenter-candidate.center,basisY))+sphereRadius<=candidate.radius;
-		};
-		// AcquireView pins the last completed packet, so consecutive MAIN packets
-		// alternate pooled entries. Prefer the physical cache's fit whenever it
-		// still covers this receiver; otherwise this entry computes a new exact fit.
-		if ( covers(cascade.fits[i]) ) fit=cascade.fits[i];
-		bool keep=covers(fit);
-		Vector snapped,depthMins,depthMaxs;
-		if ( keep )
-		{
-			halfExtent=ShadowMapScene_RenderedOrthoHalfExtent(fit.radius,g_ShadowRes.csm,g_ShadowRes.csmUseful);
-			depthBounds(fit.center,depthMins,depthMaxs);
-			float lo,hi,fitLo,fitHi;
-			travelRange(depthMins,depthMaxs,lo,hi); travelRange(fit.depthMins,fit.depthMaxs,fitLo,fitHi);
-			keep=lo>=fitLo && hi<=fitHi;
-		}
-		float usedRadius=squareRadius;
-		if ( keep )
-		{
-			snapped=fit.center; depthMins=fit.depthMins; depthMaxs=fit.depthMaxs; usedRadius=fit.radius;
-		}
-		else
-		{
-			snapped=SnapSunCenter(sphereCenter,squareRadius,basisX,basisY,g_ShadowRes.csmUseful);
-			halfExtent=ShadowMapScene_RenderedOrthoHalfExtent(squareRadius,g_ShadowRes.csm,g_ShadowRes.csmUseful);
-			depthBounds(snapped,depthMins,depthMaxs);
-			// Pad by the margin so receiver corners moving inside the square do not leave the depth range.
-			const Vector pad(squareRadius-sphereRadius,squareRadius-sphereRadius,squareRadius-sphereRadius);
-			depthMins-=pad; depthMaxs+=pad;
-			fit.valid=true; fit.center=snapped; fit.radius=squareRadius; fit.depthMins=depthMins; fit.depthMaxs=depthMaxs;
-		}
+		const ShadowCsmCascade_t &fitted=fit.cascades[i];
+		// No receiver of this view is as far as the first one that can sample the cascade, so it is never sampled. Its
+		// cache stays untouched and its packet entry wholly zero (absent).
+		if ( fitted.sampledFrom>data.receiverMaxDepth ) continue;
 		VMatrix clip, clipToWorld; CViewSetup lightView; float depth[4],matrix[16];
-		SunProjection(depthMins,depthMaxs,snapped,usedRadius,travel,basisX,basisY,g_ShadowRes.csm,g_ShadowRes.csmUseful,clip,clipToWorld,lightView,depth);
+		SunProjection(fit.depthLo,fit.depthHi,fitted.center,fitted.halfExtent,travel,basisX,basisY,g_ShadowRes.csm,g_ShadowRes.csmUseful,clip,clipToWorld,lightView,depth);
 		CopyMatrix(clip,matrix);
 		int x=(i&1)*g_ShadowRes.csm,y=(i/2)*g_ShadowRes.csm;
 		ShadowCasterVolume_t volume; if ( !ExtractVolume(clip,volume,&clipToWorld) ) return false;
 		AddReportVolume(data,-1-i,volume);
 		ShadowCache_t &cache=cascade.caches[i];
-		// Only the casters whose shadow reaches this cascade's receiver slice; the first also serves the viewmodel.
-		Vector receivers[12];
-		int receiverCount=8;
-		memcpy(receivers,corners,sizeof(corners));
+		// Only the casters whose shadow reaches a receiver the cascade's square holds, down to the deepest receiver of
+		// the fit; the first cascade also serves the viewmodel.
+		Vector receivers[8];
+		int receiverCount=4;
+		for ( int k=0;k<4;++k )
+			receivers[k]=fitted.center+basisX*((k&1)?fitted.halfExtent:-fitted.halfExtent)+
+				basisY*((k&2)?fitted.halfExtent:-fitted.halfExtent)+travel*fit.depthHi;
 		for ( int k=0;k<4 && i==0;++k )
 			receivers[receiverCount++]=data.receiver.origin+basisX*((k&1)?kReceiverEyeRadius:-kReceiverEyeRadius)+
 				basisY*((k&2)?kReceiverEyeRadius:-kReceiverEyeRadius)+travel*kReceiverEyeRadius;
@@ -4190,7 +4103,7 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 		if ( cache.pending && cache.pendingReady )
 		{
 			cascade.volumes[i]=cache.pendingVolume;
-			cascade.fits[i]=fit;
+			cascade.fits[i].valid=true; cascade.fits[i].depthLo=fit.depthLo; cascade.fits[i].depthHi=fit.depthHi;
 			CommitChart(data,cache,-1-i);
 		}
 		if ( cache.pending ) ++data.stats.deferredCharts;
@@ -4209,8 +4122,8 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 		data.packet.cascadeAtlasTarget=cascade.work; constants.cShadowView1[3]|=DX12_SHADOW_VIEW_CSM_VALID;
 	}
 	MainSunCascades_t &main=g_MainSunCascades;
-	main.frame=gpGlobals->framecount; main.target=data.packet.cascadeAtlasTarget; main.farDepth=farDepth;
-	memcpy(main.splits,constants.cCascadeSplits,sizeof(main.splits)); memcpy(main.blend,constants.cCascadeBlend,sizeof(main.blend));
+	main.frame=gpGlobals->framecount; main.target=data.packet.cascadeAtlasTarget; main.fadeEnd=fit.fadeEnd; main.fadeStart=fit.fadeStart;
+	memcpy(main.slopeBias,constants.cCascadeSplits,sizeof(main.slopeBias)); memcpy(main.depthBias,constants.cCascadeBlend,sizeof(main.depthBias));
 	memcpy(main.depth,constants.cShadowDepthRecords,sizeof(main.depth));
 	memcpy(main.worldToClip,constants.cSunWorldToClip,sizeof(main.worldToClip)); memcpy(main.rects,constants.cCascadeRects,sizeof(main.rects));
 	return true;
@@ -4473,10 +4386,6 @@ void ProjectionSelfCheck()
 			Assert(fabsf((axis?guardPoint.y:guardPoint.x)-expected)<0.00001f);
 		}
 	}
-	float splits[5],blend[3];
-	Assert(ShadowMapScene_CascadeSplits(1,4096,0.6f,splits,blend));
-	for ( int i=1;i<4;++i ) Assert(fabsf(blend[i-1]-0.05f*MIN(splits[i]-splits[i-1],splits[i+1]-splits[i]))<0.00001f);
-	Assert(!ShadowMapScene_CascadeSplits(1,1,0.6f,splits,blend));
 	Msg("Shadowmaps: numerical projection assertions completed\n");
 }
 #endif

@@ -627,13 +627,14 @@ packet pool; unshadowed monitor, reflection and sky receivers allocate no sun ta
 The viewmodel receiver view samples the main view's cascades of the same frame (same
 eye and forward, a projection inside the main one, so its receivers lie inside those
 charts; one outside their cores falls back to the static sun map): it copies the
-published splits, matrices, depth records and rectangles and leases the main atlas.
+published fade, depth bias, matrices, depth records and rectangles and leases the main atlas.
 The viewmodel is no caster of the main view's charts, so it never shadows the world (the third-person body already
 does). `r_shadowmap_viewmodel_self` (archived, default 1) gives it sun self-shadowing instead: in the main charts the
 whole weapon covers about ten texels (c1m2, low tier), so the viewmodel view renders one 1024-texel chart of its own
-(`shadow_cascade_viewmodel`, `BuildViewModelSun`), fitted to the viewmodel's bounds along the sun and published as a
-single cascade over `[zNear, maxReceiverDepth / 0.9]`. It keeps no clean layer: every frame the main view's first
-cascade, whose sun basis and depth range the chart shares, is resampled into it from that cascade's clean layer
+(`shadow_cascade_viewmodel`, `BuildViewModelSun`), fitted to the viewmodel's bounds along the sun and published in
+every cascade entry, as CS:GO's viewmodel cascade is, with CS:GO's viewmodel depth bias. It keeps no clean layer:
+every frame the main view's first cascade, whose sun basis and depth range the chart shares, is resampled into it
+from that cascade's clean layer
 (`shadow_depth_resample_ps51`, bilinear, no depth remap), so the world's shadow on the weapon has the main view's
 texel size and no world is drawn: 4 MiB instead of the earlier 4 x 16 MiB at High. A frame without viewmodel casters
 samples the main cascades. `AddViewModelSelfLocals` builds a private chart for every realtime local-light chart face
@@ -661,17 +662,20 @@ archived, default 0.9) therefore steps the used shadow resolution down while the
 (`IShaderAPIDX12::GetVideoMemory`, `ShaderAPIDX12_005`). The setting itself is kept and re-evaluated when it changes
 or a map loads; the console names the level used.
 
-Each dynamic cascade is a light-space square that `BuildSun` keeps (with its cached static and rigid depth) while the
-sphere it must cover stays inside it, 1.2 times that sphere's radius. `r_csm_eye_centered` (archived, default 1)
-makes that sphere the one around the camera position that holds the cascade's view slice, instead of the slice's
-own bounding sphere: about a fifth larger (1.52 against 1.25 far distances at 90 degrees, 16:9), so shadow texels
-are that much coarser, but it does not move when the camera turns. The slice sphere's centre lies half the cascade's
-depth ahead of the eye, so a turning camera kept carrying it out of its square (by the margin's geometry about
-every 30 degrees), and each time the cascade's three layers were re-rendered. Sun cascade ms on the GTX 1050 in
-c1m1 at 1280x720 (`fps_max 60`, 2-3 launches each), standing /
-turning with `+right`: roof 0.93 / 1.56 -> 0.93 / 0.93, corridor 0.64 / 1.23 -> 0.64 / 0.61; GPU frame while
-turning 18.75 -> 17.83 and 19.47 -> 18.70. The depth range of a kept square uses the sphere's box rather than
-the slice corners, so it does not depend on the view direction either.
+The dynamic cascades follow CS:GO 2019 (`game/client/shadowmaps_csm_dx12.cpp`, from `csm_parallel_split.cpp` and
+`c_env_cascade_light.cpp`). CS:GO always splits `r_csm_max_shadow_dist` (archived, default 560, its env_cascade_light
+distance at high quality) ahead of the camera three ways with its 94% logarithmic scheme, and its low quality drops
+the nearest cascade; `r_csm_cascades` (archived, default 2) keeps that many of the three, farthest first, and 4 splits
+four ways. Each
+cascade is a light-space square whose side is its view slice's longest diagonal, so turning never changes its texel
+size, centred on the slice and snapped to an even texel of a world-anchored grid, so moving never shifts the texels
+under a shadow. All cascades share one depth range: the receivers out to the radial fade plus 5000 units toward the
+sun. The fit is redone from the view every frame; when it is unchanged the cached chart is reused, otherwise its
+static, rigid and overlay layers are re-rendered. The receiver takes the first cascade whose square holds it, blends
+toward the next one over the outer fifth of the square (the last blends into the static sun map) and fades to the
+static sun map between 0.85 and 1 of 1.42 times the frustum diagonal up to the last split. The cascade comparison
+carries CS:GO's per-cascade constant and slope-scaled depth bias; the static sun map keeps its half-texel normal
+offset.
 
 A nested receiver gets a work-only
 copy-on-write target before writing a parent-sampled atlas, with queue ordering and

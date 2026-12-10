@@ -280,9 +280,8 @@ float4 ShadowMap_Debug( ShadowMapReceiver r, ShadowMapDirect d, float4 lit )
 	float3 color = lit.rgb;
 	if ( mode == 1 )
 	{
-		float distance = dot( r.positionWS - cEyePosition.xyz, cViewForward.xyz );
-		uint cascade = ( cShadowView1.w & DX12_SHADOW_VIEW_HAS_SUN ) != 0 &&
-			distance >= cEyePosition.w && distance < cSunTravel.w ? ShadowMap_Cascade( distance ) : 4;
+		float keep;
+		uint cascade = ( cShadowView1.w & DX12_SHADOW_VIEW_HAS_SUN ) != 0 ? ShadowMap_SunCascade( r.positionWS, keep ) : 4;
 		color = ShadowMap_DebugCascadeColor( cascade );
 	}
 	else if ( mode == 2 ) color = d.sunVisibility.xxx;

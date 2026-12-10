@@ -10,8 +10,8 @@
 // Henyey-Greenstein phase, density * strength * ds. Shadowing: a chart published for this view (positive realtime
 // weight, not UNSHADOWED, chart.valid) gives lerp( 1, PCF, realtimeWeight ) so the ramp fades the shadow in; a light
 // without one is marched unshadowed (visibility 1). Projected lights without a depth slot are unshadowed too. With
-// valid cascades the sun march ends at the farthest cascade's distance; a sample outside every cascade core falls back
-// to the static chart, and a view without cascades marches the static chart alone.
+// valid cascades the sun march ends where the cascades fade out; a sample no cascade holds falls back to the static
+// chart, and a view without cascades marches the static chart alone.
 // DYNAMIC: "MSAA" "0..1"
 // DYNAMIC: "QUARTER" "0..1"
 #define DX12_SHADOWMAPS 1
@@ -140,62 +140,39 @@ float Volume_SunPCF( uint mapIndex, float3 clip, float2 cascadeTexel, float2 sta
 	}
 	return visibility * 0.25;
 }
-float Volume_SunVisibility( VolumeSunRays rays, float sampleIndex, float distance, float2 cascadeTexel, float2 staticTexel )
+float Volume_SunVisibility( VolumeSunRays rays, float sampleIndex, float2 cascadeTexel, float2 staticTexel )
 {
-	// Validity/blend table of ShadowMap_SunResultCharted with invalidVisibility = 1, minus its coverage fade to the static
-	// chart: the march ends at the farthest cascade (see main), so its last tenth keeps the cascades.
+	// The cascade choice and split blend of ShadowMap_SunResultCharted with invalidVisibility = 1, minus its radial fade
+	// to the static chart: the march ends where that fade does (see main).
 	uint map0 = 4, map1 = 4;
 	float weight0 = 1.0, weight1 = 0.0;
-	uint entryCount = 1;
-	float farDistance = cSunTravel.w;
-	if ( ( cShadowView1.w & DX12_SHADOW_VIEW_CSM_VALID ) != 0 && farDistance > cEyePosition.w &&
-		distance >= cEyePosition.w && distance < farDistance )
+	if ( ( cShadowView1.w & DX12_SHADOW_VIEW_CSM_VALID ) != 0 )
 	{
-		uint first = ShadowMap_Cascade( distance );
-		uint second = first;
-		float blend = 0.0;
-		[unroll] for ( uint splitIndex = 0; splitIndex < 3; ++splitIndex )
+		[loop] for ( uint i = 0; i < DX12_SHADOW_CSM_CASCADES; ++i )
 		{
-			float split = cCascadeSplits[splitIndex];
-			float width = cCascadeBlend[splitIndex];
-			if ( width > 0.0 && distance >= split - width && distance <= split + width )
+			if ( cCascadeRects[i].z == 0 ) continue;
+			float2 uv = ShadowMap_CascadeUV( float4( Volume_SunClip( rays, i, sampleIndex ), 1.0 ), cCascadeRects[i].z );
+			if ( ShadowMap_CascadeHolds( uv ) )
 			{
-				first = splitIndex;
-				second = splitIndex + 1;
-				blend = saturate( ( distance - ( split - width ) ) / ( 2.0 * width ) );
-			}
-		}
-		bool firstValid = Volume_SunMapValid( first, Volume_SunClip( rays, first, sampleIndex ) );
-		bool secondValid = second != first && Volume_SunMapValid( second, Volume_SunClip( rays, second, sampleIndex ) );
-		if ( firstValid || secondValid )
-		{
-			entryCount = 0;
-			if ( firstValid )
-			{
-				map0 = first;
-				weight0 = secondValid ? 1.0 - blend : 1.0;
-				entryCount = 1;
-			}
-			if ( secondValid )
-			{
-				float secondWeight = firstValid ? blend : 1.0;
-				if ( entryCount == 0 ) { map0 = second; weight0 = secondWeight; }
-				else { map1 = second; weight1 = secondWeight; }
-				++entryCount;
+				map0 = i;
+				weight0 = ShadowMap_CascadeSplitLerp( uv );
+				map1 = ShadowMap_NextSunCascade( i );
+				weight1 = 1.0 - weight0;
+				break;
 			}
 		}
 	}
-	float visibility = 0.0;
-	[loop] for ( uint entry = 0; entry < entryCount; ++entry )
+	// A share no cascade can serve goes to the static chart, sampled last.
+	float visibility = 0.0, staticWeight = 0.0;
+	[loop] for ( uint entry = 0; entry < 3; ++entry )
 	{
-		float weight = entry == 0 ? weight0 : weight1;
+		const uint mapIndex = entry == 0 ? map0 : entry == 1 ? map1 : 4;
+		const float weight = entry == 0 ? weight0 : entry == 1 ? weight1 : staticWeight;
 		if ( weight <= 0.0 ) continue;
-		uint mapIndex = entry == 0 ? map0 : map1;
 		float3 clip = Volume_SunClip( rays, mapIndex, sampleIndex );
-		float mapVisibility = 1.0;
-		if ( Volume_SunMapValid( mapIndex, clip ) )
-			mapVisibility = Volume_SunPCF( mapIndex, clip, cascadeTexel, staticTexel );
-		visibility += weight * mapVisibility;
+		const bool valid = Volume_SunMapValid( mapIndex, clip );
+		if ( entry < 2 && ( mapIndex == 4 || !valid ) ) { staticWeight += weight; continue; }
+		visibility += weight * ( valid ? Volume_SunPCF( mapIndex, clip, cascadeTexel, staticTexel ) : 1.0 );
 	}
 	return visibility;
 }
@@ -372,16 +349,11 @@ PS_OUTPUT main( PS_INPUT i )
 		}
 	}
 
-	// Sun: its own medium and ray limit, cut at the farthest cascade's view distance when cascades are valid.
+	// Sun: its own medium and ray limit, cut where the cascades fade out when they are valid.
 	float sunScatter = cVolumeSunMedium.x * cVolumeSunMedium.y;
 	float sunLimit = min( opaqueDistance, cVolumeSunMedium.w );
-	if ( ( cShadowView1.w & DX12_SHADOW_VIEW_CSM_VALID ) != 0 && cSunTravel.w > cEyePosition.w )
-	{
-		// View distance along D: dot( eye - cEyePosition, forward ) + t * dot( D, forward ).
-		float forwardRate = dot( D, cViewForward.xyz );
-		float cascadeEnd = cSunTravel.w - dot( eye - cEyePosition.xyz, cViewForward.xyz );
-		sunLimit = forwardRate > 0.0 ? min( sunLimit, max( cascadeEnd, 0.0 ) / forwardRate ) : sunLimit;
-	}
+	if ( ( cShadowView1.w & DX12_SHADOW_VIEW_CSM_VALID ) != 0 && cSunTravel.w > 0.0 )
+		sunLimit = min( sunLimit, cSunTravel.w );
 	[branch] if ( cVolumeControl.y != 0 && sunScatter > 0.0 && sunLimit > 0.0 && ( cShadowView1.w & DX12_SHADOW_VIEW_HAS_SUN ) != 0 )
 	{
 		float ds = sunLimit / float( steps );
@@ -392,8 +364,6 @@ PS_OUTPUT main( PS_INPUT i )
 		rays.cascade2 = Volume_MakeSunRay( cSunWorldToClip[2], eye, rayStep );
 		rays.cascade3 = Volume_MakeSunRay( cSunWorldToClip[3], eye, rayStep );
 		rays.staticSun = Volume_MakeSunRay( cStaticSunWorldToClip, eye, rayStep );
-		float distanceStart = dot( eye - cEyePosition.xyz, cViewForward.xyz );
-		float distanceStep = dot( rayStep, cViewForward.xyz );
 		uint cascadeWidth, cascadeHeight, staticWidth, staticHeight;
 		g_PbrCascadeAtlas.GetDimensions( cascadeWidth, cascadeHeight );
 		g_PbrStaticSun.GetDimensions( staticWidth, staticHeight );
@@ -405,8 +375,7 @@ PS_OUTPUT main( PS_INPUT i )
 		{
 			float sampleJitter = Volume_Noise( float2( texel ) + stepNoiseStride * float( k ) + VOLUME_NOISE_FRAME * float( noiseFrame ) );
 			float sampleIndex = float( k ) + sampleJitter;
-			float distance = distanceStart + distanceStep * sampleIndex;
-			visibilitySum += saturate( Volume_SunVisibility( rays, sampleIndex, distance, cascadeTexel, staticTexel ) );
+			visibilitySum += saturate( Volume_SunVisibility( rays, sampleIndex, cascadeTexel, staticTexel ) );
 		}
 		delta += cSunRadiance.rgb * ( visibilitySum * phase * sunScatter * ds );
 	}

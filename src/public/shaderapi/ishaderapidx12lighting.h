@@ -130,14 +130,14 @@ struct DX12LightingViewConstantsV1		// 672 bytes, cbuffer b0 space2 (see HLSL tw
 	uint32	cShadowView1[4];			// tileCountX, tileCountY, recordCount, DX12_SHADOW_VIEW_* flags
 	float	cShadowViewport[4];			// viewportX, viewportY, 1/viewportWidth, 1/viewportHeight (tile = floor((pixel-xy)/16))
 	float	cSunRadiance[4];			// rgb linear irradiance * LightStyleValue(sun.style) applied once; w = tan(sunAngularRadius)
-	float	cSunTravel[4];				// xyz light->receiver (receiverToLight = -xyz); w = CSM far distance f
-	float	cSunBasisX[4];				// xyz stable light-space X; w = 0.9*f (static blend start)
+	float	cSunTravel[4];				// xyz light->receiver (receiverToLight = -xyz); w = eye distance where the cascades end (0 none)
+	float	cSunBasisX[4];				// xyz stable light-space X; w = eye distance where the cascades start fading to the static sun
 	float	cSunBasisY[4];				// xyz stable light-space Y; w = unused (zero)
 	float	cEyePosition[4];			// xyz; w = CSM near n
 	float	cViewForward[4];			// xyz; receiverDistance = dot(positionWS - eye, xyz); w = shadow filter dither: 0 off, 1 + noise index (shadow_dither.hlsli)
-	float	cCascadeSplits[4];			// s1, s2, s3, s4 (= f)
-	float	cCascadeBlend[4];			// w1, w2, w3 half blend widths at interior splits; w = 0
-	float	cShadowDepthRecords[DX12_SHADOW_SUN_MAP_COUNT][4];	// near, far, worldUnitsPerTexel, axial bias in texels (viewmodel self only)
+	float	cCascadeSplits[4];			// per-cascade slope-scaled depth bias, in multiples of the receiver's depth slope per texel
+	float	cCascadeBlend[4];			// per-cascade constant depth bias, in [0,1] chart depth
+	float	cShadowDepthRecords[DX12_SHADOW_SUN_MAP_COUNT][4];	// near, far, worldUnitsPerTexel, 0
 	float	cSunWorldToClip[DX12_SHADOW_CSM_CASCADES][16];		// rendered projection * view per cascade
 	float	cStaticSunWorldToClip[16];
 	uint32	cCascadeRects[DX12_SHADOW_CSM_CASCADES][4];			// slotX, slotY, slotSize, 0 inside the cascade atlas

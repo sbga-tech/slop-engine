@@ -49,21 +49,6 @@ void ShadowMapScene_BuildOrtho( float x, float y, float n, float f, VMatrix &m )
 	m.Init( 1/x,0,0,0, 0,1/y,0,0, 0,0,1/(f-n),-n/(f-n), 0,0,0,1 );
 }
 
-bool ShadowMapScene_CascadeSplits( float n, float f, float logWeight, float splits[5], float blend[3] )
-{
-	memset( splits, 0, 5 * sizeof(float) );
-	memset( blend, 0, 3 * sizeof(float) );
-	if ( n <= 0 || f <= n ) return false;
-	splits[0] = n; splits[4] = f;
-	for ( int i = 1; i < 4; ++i )
-	{
-		float a = i / 4.0f;
-		splits[i] = logWeight*n*powf( f/n, a ) + ( 1.0f - logWeight )*(n+(f-n)*a);
-	}
-	for ( int i = 1; i < 4; ++i ) blend[i-1] = 0.05f*MIN( splits[i]-splits[i-1], splits[i+1]-splits[i] );
-	return true;
-}
-
 void ShadowMapScene_SunBasis( const Vector &travel, Vector &x, Vector &y )
 {
 	Vector f = travel; VectorNormalize( f );
