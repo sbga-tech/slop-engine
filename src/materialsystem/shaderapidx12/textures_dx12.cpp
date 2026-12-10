@@ -2767,7 +2767,8 @@ void CShaderAPIDX12::DrawMaskedClear( const RenderTargetBindingDX12 &target, con
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Clears the bound targets, optionally limited to the top-left width x height
+// Purpose: Clears the current viewport of the bound targets (D3D9 Clear semantics: the render-to-texture shadow
+//          atlas clears one caster's fragment at a time), optionally limited to the top-left width x height
 //-----------------------------------------------------------------------------
 void CShaderAPIDX12::ClearBuffers( bool color, bool depth, bool stencil, int width, int height )
 {
@@ -2777,6 +2778,14 @@ void CShaderAPIDX12::ClearBuffers( bool color, bool depth, bool stencil, int wid
 	if ( !PrepareRenderTargets( binding, false ) )
 		return;
 	D3D12_RECT rect{ 0, 0, width > 0 ? MIN( width, binding.width ) : binding.width, height > 0 ? MIN( height, binding.height ) : binding.height };
+	if ( m_nViewportCount > 0 )
+	{
+		const ShaderViewport_t &viewport = m_Viewports[0];
+		rect.left = clamp( viewport.m_nTopLeftX, 0, rect.right );
+		rect.top = clamp( viewport.m_nTopLeftY, 0, rect.bottom );
+		rect.right = clamp( viewport.m_nTopLeftX + viewport.m_nWidth, rect.left, rect.right );
+		rect.bottom = clamp( viewport.m_nTopLeftY + viewport.m_nHeight, rect.top, rect.bottom );
+	}
 	if ( color )
 	{
 		for ( int index = 0; index < binding.colorCount; ++index )

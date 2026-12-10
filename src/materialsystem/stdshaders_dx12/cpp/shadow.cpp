@@ -1,5 +1,7 @@
-// Native SM5 port of materialsystem/stdshaders/shadow.cpp (cport.py + review): constants stage into the
-// legacy register file of BaseVSShaderDX12; hardware-config branches are resolved for the DX12 config.
+// Shadow material for the engine's shadow decals. engine/shadowmgr.cpp writes the projection distance and the falloff
+// parameters per vertex (TEXCOORD0.z, TEXCOORD1) and the client's Shadow proxy sets $maxfalloffamount, so the falloff
+// is evaluated in shadow_ps51 rather than read from a CPU-computed vertex alpha. Constants stage into the legacy
+// register file of BaseVSShaderDX12.
 //========= Copyright Valve Corporation, All rights reserved. ============//
 //
 // Purpose: 
@@ -16,6 +18,8 @@
 BEGIN_VS_SHADER_FLAGS( Shadow, "Help for Shadow", SHADER_NOT_EDITABLE )
 
 	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( MAXFALLOFFAMOUNT, SHADER_PARAM_TYPE_FLOAT, "240", "" )
+		SHADER_PARAM( BLOBBYSHADOWS, SHADER_PARAM_TYPE_BOOL, "0", "" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -32,6 +36,11 @@ BEGIN_VS_SHADER_FLAGS( Shadow, "Help for Shadow", SHADER_NOT_EDITABLE )
 		Src Color * Dst Color + Dst Color * (1-Src Alpha)	
 		(src color = C * A, Src Alpha = A)
 		*/
+		INIT_FLOAT_PARM( MAXFALLOFFAMOUNT, 240.0f );
+		if ( !params[BLOBBYSHADOWS]->IsDefined() )
+		{
+			params[BLOBBYSHADOWS]->SetIntValue( 0 );
+		}
 	}
 
 	SHADER_FALLBACK
@@ -60,15 +69,17 @@ BEGIN_VS_SHADER_FLAGS( Shadow, "Help for Shadow", SHADER_NOT_EDITABLE )
 			EnableAlphaBlending( SHADER_BLEND_ZERO, SHADER_BLEND_SRC_COLOR );
 
 
-			unsigned int flags = VERTEX_POSITION | VERTEX_COLOR;
-			int numTexCoords = 1;
-			pShaderShadow->VertexShaderVertexFormat( flags, numTexCoords, 0, 0 );
+			unsigned int flags = VERTEX_POSITION;
+			int numTexCoords = 2;
+			int texCoordDims[2] = { 3, 3 };
+			pShaderShadow->VertexShaderVertexFormat( flags, numTexCoords, texCoordDims, 0 );
 
 			DECLARE_STATIC_VERTEX_SHADER( shadow_vs51 );
 			SET_STATIC_VERTEX_SHADER( shadow_vs51 );
 
 			{
 				DECLARE_STATIC_PIXEL_SHADER( shadow_ps51 );
+				SET_STATIC_PIXEL_SHADER_COMBO( BLOBBY_SHADOWS, params[BLOBBYSHADOWS]->GetIntValue() != 0 );
 				SET_STATIC_PIXEL_SHADER( shadow_ps51 );
 			}
 
@@ -117,6 +128,9 @@ BEGIN_VS_SHADER_FLAGS( Shadow, "Help for Shadow", SHADER_NOT_EDITABLE )
 			pShaderAPI->GetWorldSpaceCameraPosition( eyePos );
 			DX12SetPixelShaderConstant( 2, eyePos, 1 );
 			pShaderAPI->SetPixelShaderFogParams( 3 );
+
+			const float falloff[4] = { params[MAXFALLOFFAMOUNT]->GetFloatValue() / 255.0f, 0.0f, 0.0f, 0.0f };
+			DX12SetPixelShaderConstant( 4, falloff, 1 );
 		}
 		Draw( );
 	}

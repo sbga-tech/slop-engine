@@ -7,7 +7,6 @@ SCREENSPACE = [
     pair('screenspace', 'debugmrttexture_vs20', 'debugmrttexture_ps20b', ['debugmrttexture.cpp']),
     pair('screenspace', 'depthwrite_vs30', 'depthwrite_ps30', ['depthwrite.cpp']),
     pair('screenspace', 'rendertargetblit_vs20', 'rendertargetblit_ps20b', ['rendertargetblit_x360.cpp']),
-    pair('screenspace', 'shadow_vs20', 'shadow_ps20b', ['shadow.cpp']),
     pair('screenspace', 'unlitgeneric_vs20', 'shadowbuildtexture_ps20b', ['shadowbuild_dx9.cpp']),
     pair('screenspace', 'shadowmodel_vs20', 'shadowmodel_ps20', ['shadowmodel_dx9.cpp'], no_parity='legacy-translated-pair-crashes-dxilconv(ps reads T0.w the vs never writes)'),
     pair('screenspace', 'showz_vs20', 'showz_ps20b', ['showz.cpp']),
@@ -140,6 +139,10 @@ NATIVE_ONLY = [
     native_only('screenspace', 'debugluxel_ps51.fxc', 'ps', 'debugluxel_ps51'),
     # The generic halo VMT and L4D2_HaloAdd use the same sampler, dim constant, and alpha curve.
     native_only('screenspace', 'l4d2_glow_haloadd_ps51.fxc', 'ps', 'haloadd_ps51'),
+    # The engine's shadow decals carry the projection distance and falloff per vertex (engine/shadowmgr.cpp);
+    # the SDK 2013 shadow_vs20/ps2x read a CPU falloff from the vertex alpha instead.
+    native_only('screenspace', 'shadow_vs51.fxc', 'vs', 'shadow_vs51'),
+    native_only('screenspace', 'shadow_ps51.fxc', 'ps', 'shadow_ps51'),
     native_only('upscale', 'upscale_smaa_edges_cs51.fxc', 'cs', 'upscale_smaa_edges_cs51'),
     native_only('upscale', 'upscale_smaa_weights_cs51.fxc', 'cs', 'upscale_smaa_weights_cs51'),
     native_only('upscale', 'upscale_smaa_neighborhood_cs51.fxc', 'cs', 'upscale_smaa_neighborhood_cs51'),

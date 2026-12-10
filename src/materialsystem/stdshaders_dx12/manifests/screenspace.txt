@@ -20,9 +20,6 @@ depthwrite_ps51.fxc ps depthwrite_ps51 30 depthwrite_ps2x.fxc
 rendertargetblit_vs51.fxc vs rendertargetblit_vs51 20b rendertargetblit_vs20.fxc
 rendertargetblit_ps51.fxc ps rendertargetblit_ps51 20b rendertargetblit_ps2x.fxc
 # pair rendertargetblit_vs51 rendertargetblit_ps51
-shadow_vs51.fxc vs shadow_vs51 20b shadow_vs20.fxc
-shadow_ps51.fxc ps shadow_ps51 20b shadow_ps2x.fxc
-# pair shadow_vs51 shadow_ps51 @fog=c3
 unlitgeneric_vs51.fxc vs unlitgeneric_vs51 20b unlitgeneric_vs20.fxc
 shadowbuildtexture_ps51.fxc ps shadowbuildtexture_ps51 20b shadowbuildtexture_ps2x.fxc
 # pair unlitgeneric_vs51 shadowbuildtexture_ps51
@@ -63,6 +60,10 @@ debugluxel_ps51.fxc ps debugluxel_ps51 native -
 # noparity debugluxel_ps51 - native-only
 l4d2_glow_haloadd_ps51.fxc ps haloadd_ps51 native -
 # noparity haloadd_ps51 - native-only
+shadow_vs51.fxc vs shadow_vs51 native -
+# noparity shadow_vs51 - native-only
+shadow_ps51.fxc ps shadow_ps51 native -
+# noparity shadow_ps51 - native-only
 motion_object_vs51.fxc vs motion_object_vs51 native -
 motion_object_ps51.fxc ps motion_object_ps51 native -
 scene_fullscreen_vs51.fxc vs scene_fullscreen_vs51 native -

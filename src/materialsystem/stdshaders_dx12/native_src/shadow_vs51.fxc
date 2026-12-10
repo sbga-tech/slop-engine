@@ -1,0 +1,76 @@
+// Native SM5.1 Shadow vertex shader for the engine's shadow decals (engine/shadowmgr.cpp, disp_interface.cpp): each
+// vertex carries TEXCOORD0 = (atlas u, atlas v, distance along the projection) and TEXCOORD1 = the shadow's falloff
+// parameters, so the distance falloff is evaluated per pixel. The SDK 2013 shader instead read a CPU falloff from the
+// vertex alpha, which this engine never writes.
+#define DX12_LEGACY_VS20 1
+#include "dx12_preamble.h"
+//	DYNAMIC: "DOWATERFOG"				"0..1"
+
+#include "common_vs_fxc.h"
+
+static const int g_FogType = DOWATERFOG;
+
+
+cbuffer shadow_vs20 : register( b2, space1 )
+{
+	float4 cBaseTexCoordTransform[2]; // @legacy vs:c48
+	float4 cTextureJitter[2]; // @legacy vs:c50
+};
+
+
+struct DX12_VS_INPUT
+{
+	float4 vPos : POSITION;
+	float4 vTexCoord0 : TEXCOORD0;
+	float3 vFalloffParams : TEXCOORD1;
+};
+
+
+struct VS_OUTPUT
+{
+	float4 projPos : SV_Position;
+	float fog : FOG;
+	float4 worldPos_projPosZ : TEXCOORD0;
+	centroid float4 vFalloffParams : TEXCOORD1;	// xyz: falloff offset, 1/falloff distance, bias; w: distance
+	centroid float2 texCoord0 : TEXCOORD2;
+	centroid float4 texCoord1_2 : TEXCOORD3;
+	float4 texCoord3_4 : TEXCOORD4;
+	DX12ClipDistances dx12Clip;	// SV_ClipDistance0/1 (trailing; pixel inputs omit it)
+};
+VS_OUTPUT DX12FinishVertex( VS_OUTPUT o )
+{
+	o.dx12Clip = DX12UserClipDistances( o.projPos );
+	o.projPos = DX12Position( o.projPos );
+	return o;
+}
+
+
+VS_OUTPUT main( const DX12_VS_INPUT v )
+{
+	VS_OUTPUT o = ( VS_OUTPUT )0;
+
+	float3 worldPos = mul( v.vPos, cModel[0] );
+	float4 projPos = mul( float4( worldPos, 1 ), cViewProj );
+	o.projPos = projPos;
+	projPos.z = dot( float4( worldPos, 1 ), cViewProjZ );
+
+	// NOTE: CalcFog returns 1 for non-water fog, so it's ok to use fog
+	// It returns the real fog for range fog, since we do vertex fog
+	o.fog = CalcFog( worldPos, projPos.xyz, g_FogType );
+	o.worldPos_projPosZ = float4( worldPos, projPos.z );
+
+	o.vFalloffParams.xyz = v.vFalloffParams;
+	o.vFalloffParams.w = v.vTexCoord0.z;
+
+	float2 texCoord;
+	texCoord.x = dot( v.vTexCoord0, cBaseTexCoordTransform[0] );
+	texCoord.y = dot( v.vTexCoord0, cBaseTexCoordTransform[1] );
+
+	o.texCoord0 = texCoord;
+	o.texCoord1_2.xy = texCoord + cTextureJitter[0].xy;
+	o.texCoord1_2.wz = texCoord - cTextureJitter[0].xy;
+	o.texCoord3_4.xy = texCoord + cTextureJitter[1].xy;
+	o.texCoord3_4.wz = texCoord - cTextureJitter[1].xy;
+
+	return DX12FinishVertex( o );
+}
