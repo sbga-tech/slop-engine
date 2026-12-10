@@ -425,16 +425,6 @@ static void OverrideMaterialSystemConfigFromCommandLine( MaterialSystem_Config_t
 		mat_aaquality.SetValue( config.m_nAAQuality );
 	}
 
-	if ( CommandLine()->FindParm( "-csm_quality_level" ) )
-	{
-		int nCSMQuality = CommandLine()->ParmValue( "-csm_quality_level", CSMQUALITY_VERY_LOW );
-		config.m_nCSMQuality = (CSMQualityMode_t)clamp( nCSMQuality, CSMQUALITY_VERY_LOW, CSMQUALITY_TOTAL_MODES - 1 );
-		
-		// Just slam the convar because CMaterialSystem::ReadConfigFromConVars() just overrides the config anyway. ARGH.
-		ConVarRef csm_quality_level( "csm_quality_level" );
-		csm_quality_level.SetValue( config.m_nCSMQuality );
-	}
-	
 	if ( CommandLine()->FindParm( "-mat_resolveFullFrameDepth" ) )
 	{
 		// allow users to specify depth resolve on cmd line (allows AMD to reproduce driver crashes)

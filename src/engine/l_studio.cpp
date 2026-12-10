@@ -3765,12 +3765,13 @@ int CModelRender::DrawStaticPropArrayFast( StaticPropRenderInfo_t *pProps, int c
 //-----------------------------------------------------------------------------
 // Shadow rendering
 //-----------------------------------------------------------------------------
+static ConVar r_shadowlod( "r_shadowlod", IsX360() ? "-2" : "-1" ); // Cheapest option for perf
+static ConVar r_shadowlodbias( "r_shadowlodbias", "2" );
+
 matrix3x4a_t* CModelRender::DrawModelShadowSetup( IClientRenderable *pRenderable, int body, int skin, DrawModelInfo_t *pInfo, matrix3x4a_t *pCustomBoneToWorld )
 {
 #ifndef DEDICATED
 	DrawModelInfo_t &info = *pInfo;
-	static ConVar r_shadowlod("r_shadowlod", "-1");
-	static ConVar r_shadowlodbias("r_shadowlodbias", "2");
 
 	model_t const* pModel = pRenderable->GetModel();
 	if ( !pModel )

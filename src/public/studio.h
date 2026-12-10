@@ -1948,13 +1948,8 @@ struct studiohwdata_t
 	inline float LODMetric( float unitSphereSize ) const { return ( unitSphereSize != 0.0f ) ? (100.0f / unitSphereSize) : 0.0f; }
 	inline int GetLODForMetric( float lodMetric ) const
 	{
-		static ConVarRef r_lod_switch_scale( "r_lod_switch_scale" );
-
 		if ( !m_NumLODs )
 			return 0;
-
-		// On low GPU levels, we pull in the LOD transitions with a scale factor
-		float flSwitchPointModifier = r_lod_switch_scale.IsValid() ? r_lod_switch_scale.GetFloat() : 1.0f;
 
 		// shadow lod is specified on the last lod with a negative switch
 		// never consider shadow lod as viable candidate
@@ -1962,7 +1957,7 @@ struct studiohwdata_t
 
 		for ( int i = m_RootLOD; i < numLODs-1; i++ )
 		{
-			if ( ( m_pLODs[i+1].m_SwitchPoint * flSwitchPointModifier ) > lodMetric )
+			if ( m_pLODs[i+1].m_SwitchPoint > lodMetric )
 				return i;
 		}
 

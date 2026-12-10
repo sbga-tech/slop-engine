@@ -33,6 +33,7 @@
 
 #ifdef TERROR
 #include "director.h"
+#include "terrorgamerules.h"
 #include "director_challenge.h"
 #endif
 #if defined( _WIN32 ) || defined ( POSIX )
@@ -1397,6 +1398,16 @@ static int Script_GetFrameCount( void )
 	return gpGlobals->framecount;
 }
 
+static bool Script_IsModelPrecached( const char *pszModelName )
+{
+	return engine->IsModelPrecached( pszModelName );
+}
+
+static bool Script_HasPlayerControlledZombies()
+{
+	return CTerrorGameRules::HasPlayerControlledZombies();
+}
+
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
@@ -1451,6 +1462,8 @@ bool VScriptServerInit()
 				ScriptRegisterFunction( g_pScriptVM, EntIndexToHScript, "Turn an entity index integer to an HScript representing that entity's script instance." );
 				ScriptRegisterFunction( g_pScriptVM, PlayerInstanceFromIndex, "Get a script instance of a player by index." );
 				ScriptRegisterFunctionNamed( g_pScriptVM, ScriptFireGameEvent, "FireGameEvent", "Fire a game event to a listening callback function in script. Parameters are passed in a squirrel table." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_IsModelPrecached, "IsModelPrecached", "Checks if the modelname is precached." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_HasPlayerControlledZombies, "HasPlayerControlledZombies", "Does the current game mode have humans playing as zombies?" );
 
 				ScriptRegisterFunctionNamed( g_pScriptVM, Script_SpawnEntityFromTable, "SpawnEntityFromTable", "Spawn entity from KeyValues in table - 'name' is entity name, rest are KeyValues for spawn." );
 				ScriptRegisterFunctionNamed( g_pScriptVM, Script_SpawnEntityGroupFromTable, "SpawnEntityGroupFromTable", "Hierarchically spawn an entity group from a set of spawn tables." );

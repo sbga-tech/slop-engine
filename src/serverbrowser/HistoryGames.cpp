@@ -15,9 +15,9 @@ CHistoryGames::CHistoryGames(vgui::Panel *parent) :
 	CBaseGamesPage(parent, "HistoryGames", eHistoryServer )
 {
 	m_bRefreshOnListReload = false;
-	m_pGameList->AddColumnHeader(9, "LastPlayed", "#ServerBrowser_LastPlayed", 100);
-	m_pGameList->SetSortFunc(9, LastPlayedCompare);
-	m_pGameList->SetSortColumn(9);
+	m_pGameList->AddColumnHeader(7, "LastPlayed", "#ServerBrowser_LastPlayed", 100);
+	m_pGameList->SetSortFunc(7, LastPlayedCompare);
+	m_pGameList->SetSortColumn(7);
 
 	if ( !IsSteamGameServerBrowsingEnabled() )
 	{

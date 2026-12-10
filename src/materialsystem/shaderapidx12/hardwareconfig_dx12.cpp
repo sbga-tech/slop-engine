@@ -18,8 +18,8 @@ CHardwareConfigDX12 *g_pHardwareConfigDX12 = nullptr;
 // 2019 dropped the shadow-map bias from MaterialSystem_Config_t: its getters read these two convars, whose PC
 // defaults are shaderdevicedx8.cpp's. The DX12 depth bias conversion in shaderapi_dx12.cpp takes the slope
 // directly and the depth bias in depth units, which is the form they are authored in.
-ConVar mat_slopescaledepthbias_shadowmap( "mat_slopescaledepthbias_shadowmap", "3", FCVAR_NONE );
-ConVar mat_depthbias_shadowmap( "mat_depthbias_shadowmap", ".000025", FCVAR_NONE );
+ConVar mat_slopescaledepthbias_shadowmap( "mat_slopescaledepthbias_shadowmap", "3", FCVAR_CHEAT );
+ConVar mat_depthbias_shadowmap( "mat_depthbias_shadowmap", ".000025", FCVAR_CHEAT );
 
 //-----------------------------------------------------------------------------
 // Constructor

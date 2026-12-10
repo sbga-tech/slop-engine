@@ -2205,16 +2205,21 @@ bool V_RemoveDotSlashes( char *pFilename, char separator )
 			char *pEndOfDots = pIn + 2;
 			char *pStart = pIn - 2;
 
+			// Nothing precedes the dots: this ".." walks up from the root.
+			if ( pStart < pFilename )
+				return false;
+
 			// Ok, now scan back for the path separator that starts the preceding directory.
-			while ( 1 )
-			{
-				if ( pStart < pFilename )
-					return false;
-
-				if ( PATHSEPARATOR( *pStart ) )
-					break;
-
+			while ( pStart >= pFilename && !PATHSEPARATOR( *pStart ) )
 				--pStart;
+
+			if ( pStart < pFilename )
+			{
+				// The directory being removed starts at the root, so drop the separator that
+				// follows the dots along with the directory itself.
+				pStart = pFilename;
+				if ( PATHSEPARATOR( *pEndOfDots ) )
+					++pEndOfDots;
 			}
 
 			// Now slide the string down to get rid of the previous directory and the ".."

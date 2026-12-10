@@ -4457,7 +4457,7 @@ bool CShaderDeviceMgrDX12::Connect( CreateInterfaceFn factory )
 	// Register renderer cvars and commands in the host console.
 	if ( g_pCVar )
 	{
-		ConVar_Register( FCVAR_CHEAT );
+		ConVar_Register();
 		g_pCVar->InstallGlobalChangeCallback( EnforceNativeLightingTier );
 		ConVarRef hdrLevel( "mat_hdr_level", true );
 		if ( hdrLevel.IsValid() && hdrLevel.GetInt() != 2 )

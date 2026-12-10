@@ -83,7 +83,7 @@ LoadingProgress::LoadingProgress(Panel *parent, const char *panelName, LoadingWi
 
 	MEM_ALLOC_CREDIT();
 	m_pDefaultPosterDataKV = new KeyValues( "DefaultPosterData" );
-	if ( !m_pDefaultPosterDataKV->LoadFromFile( g_pFullFileSystem, "resource/UI/L4D360UI/LoadingPosterDefault.res", "MOD" ) )
+	if ( !m_pDefaultPosterDataKV->LoadFromFile( g_pFullFileSystem, "resource/UI/L4D360UI/LoadingPosterDefault.res", "GAME" ) )
 	{
 		DevWarning( "Failed to load default poster information!\n" );
 		m_pDefaultPosterDataKV->deleteThis();

@@ -166,43 +166,42 @@ void SCR_EndLoadingPlaque( void )
 	// MATCHMAKING:UNDONE: This pattern came over from l4d but needed to change since the new clients don't have the same mission/game structure
 	if ( scr_drawloading )
 	{
+		// The client DLL keeps the plaque up until it is actually ready (e.g. after the team unfreezes).
+		if ( !g_ClientDLL || g_ClientDLL->ShouldHideLoadingPlaque() )
+		{
 #if defined( _DEMO ) && defined( _X360 )
-		// allow demo timeouts
-		Host_EnableDemoTimeout( true );
+			// allow demo timeouts
+			Host_EnableDemoTimeout( true );
 #endif
 
-		scr_engineevent_loadingstarted = false;
-
-		EngineVGui()->HideLoadingPlaque();
-
-		if ( g_pMatchFramework )
-		{
 			scr_engineevent_loadingstarted = false;
+
 			EngineVGui()->HideLoadingPlaque();
 
-			KeyValues *kv = new KeyValues( "OnEngineLevelLoadingFinished" );
-			if ( gfExtendedError )
+			if ( g_pMatchFramework )
 			{
-				kv->SetInt( "error", gfExtendedError );
-				kv->SetString( "reason", gszDisconnectReason );
-			}
+				KeyValues *kv = new KeyValues( "OnEngineLevelLoadingFinished" );
+				if ( gfExtendedError )
+				{
+					kv->SetInt( "error", gfExtendedError );
+					kv->SetString( "reason", gszDisconnectReason );
+				}
 
 #ifndef NO_TOOLFRAMEWORK
-			if ( toolframework->InToolMode() )
-			{				
-				// Make a copy of the message to send to the tools framework
-				KeyValues *pToolMsg = kv->MakeCopy();
+				if ( toolframework->InToolMode() )
+				{
+					// Make a copy of the message to send to the tools framework
+					KeyValues *pToolMsg = kv->MakeCopy();
 
-				// Notify the active tool that the level has finished loading
-				toolframework->PostMessage( pToolMsg );
-				pToolMsg->deleteThis();
-			}
+					// Notify the active tool that the level has finished loading
+					toolframework->PostMessage( pToolMsg );
+					pToolMsg->deleteThis();
+				}
 #endif
 
-			g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( kv );
-			return;
+				g_pMatchFramework->GetEventsSubscription()->BroadcastEvent( kv );
+			}
 		}
-		return;
 	}
 	else if ( gfExtendedError )
 	{

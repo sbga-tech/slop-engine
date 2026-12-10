@@ -17,9 +17,9 @@ CFavoriteGames::CFavoriteGames(vgui::Panel *parent) :
 {
 	m_bRefreshOnListReload = false;
 
-	m_pGameList->AddColumnHeader(10, "Tags", "#ServerBrowser_Tags", 200);
-	m_pGameList->SetSortFunc(10, TagsCompare);
-	m_pGameList->SetSortColumn(9);
+	m_pGameList->AddColumnHeader(8, "Tags", "#ServerBrowser_Tags", 200);
+	m_pGameList->SetSortFunc(8, TagsCompare);
+	m_pGameList->SetSortColumn(7);
 }
 
 //-----------------------------------------------------------------------------

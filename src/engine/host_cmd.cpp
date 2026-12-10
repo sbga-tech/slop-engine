@@ -1556,13 +1556,7 @@ void Host_Changelevel_f( const CCommand &args )
 	char mapname[MAX_PATH];
 	Q_StripExtension( args[ 1 ], mapname, sizeof( mapname ) );
 
-	bool bMapMustExist = true;
-	static ConVarRef sv_workshop_allow_other_maps( "sv_workshop_allow_other_maps" );
-	if ( StringHasPrefix( mapname, "workshop" ) && ( ( mapname[8] == '/' ) || ( mapname[8] == '\\' ) ) &&
-		sv_workshop_allow_other_maps.GetBool() )
-		bMapMustExist = false;
-
-	if ( bMapMustExist && !modelloader->Map_IsValid( mapname, true ) )
+	if ( !modelloader->Map_IsValid( mapname, true ) )
 	{
 		Host_Map_Helper_FuzzyName( args, mapname, sizeof( mapname ) );
 		if ( !modelloader->Map_IsValid( mapname ) )

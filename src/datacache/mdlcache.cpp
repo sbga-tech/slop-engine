@@ -676,13 +676,13 @@ public:
 
 	virtual void DumpDictionaryState();
 
+	// Returns the *actual* name of the model (could be an error model if the requested model didn't load)
+	virtual const char *GetActualModelName( MDLHandle_t handle );
+
 private:
 	// Inits, shuts downs studiodata_t
 	void InitStudioData( MDLHandle_t handle );
 	void ShutdownStudioData( MDLHandle_t handle, bool bImmediate );
-
-	// Returns the *actual* name of the model (could be an error model if the requested model didn't load)
-	const char *GetActualModelName( MDLHandle_t handle );
 
 	// Attempts to load a MDL file, validates that it's ok.
 	bool ReadMDLFile( MDLHandle_t handle, const char *pMDLFileName, CMDLCacheData &cacheData );
@@ -1977,7 +1977,6 @@ unsigned char *CMDLCache::UnserializeAnimBlock( MDLHandle_t handle, bool bUseAsy
 		{
 			// Null will yield file system allocating an optimal read buffer
 			pData = NULL;
-			Warning( "%s(%d): MDL Cache allocation outside the pool. %s : %d.\n", __FILE__, __LINE__, pStudioHdr->pszName(), nSize );
 		}
 
 		LoadData( pFileName, "GAME", pData, nSize, pBlock->datastart, bUseAsync, &info.hControl, handle );

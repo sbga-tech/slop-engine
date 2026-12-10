@@ -901,10 +901,7 @@ bool BuildModel( studiohdr_t &hdr, const void *pVtx, studiohwdata_t &hw, CPrepar
 	// mounted sidecar bytes, never apply this file's length to the borrowed cache pointer.
 	const auto handle = VoidPtrToMDLHandle( hdr.VirtualModel() );
 	char path[MAX_PATH];
-	if ( ModelCache().IsErrorModel( handle ) )
-		V_strncpy( path, hdr.name, sizeof( path ) );
-	else
-		V_strncpy( path, ModelCache().GetModelName( handle ), sizeof( path ) );
+	V_strncpy( path, ModelCache().GetActualModelName( handle ), sizeof( path ) );
 	V_SetExtension( path, ".dx90.vtx", sizeof( path ) );
 	CUtlBuffer vtxBytes;
 	if ( !FileSystem().ReadFile( path, "GAME", vtxBytes ) )

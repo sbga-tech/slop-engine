@@ -442,12 +442,10 @@ void CEngine::Frame( void )
 #else
 	static const bool cbTextMode = false;
 #endif
-	static ConVarRef cl_embedded_stream_video_playing( "cl_embedded_stream_video_playing" );
 	if ( IsPC() && !game->IsActiveApp() && !sv.IsDedicated() 
 #ifndef DEDICATED
 		&& !scr_drawloading
 #endif
-		&& !( cl_embedded_stream_video_playing.IsValid() && ( cl_embedded_stream_video_playing.GetFloat() > 0 ) )
 		&& engine_no_focus_sleep.GetInt() > 0 
 		&& !cbTextMode )
 	{

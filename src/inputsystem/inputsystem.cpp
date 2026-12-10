@@ -1174,15 +1174,13 @@ void CInputSystem::SampleDevices( void )
 {
 	m_nLastSampleTick = ComputeSampleTick();
 
-	static ConVarRef joystick_force_disabled( "joystick_force_disabled" );
 #if !defined( PLATFORM_POSIX ) || defined( _GAMECONSOLE )
-	if ( joystick_force_disabled.IsValid() && joystick_force_disabled.GetBool() == false )
+	if ( m_bXController )
 	{
 		PollXDevices();
 	}
-	
+	else
 #endif
-	if ( m_bXController == false && joystick_force_disabled.IsValid() && joystick_force_disabled.GetBool() == false  )
 	{
 		PollJoystick();
 	}

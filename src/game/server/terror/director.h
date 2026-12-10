@@ -346,6 +346,9 @@ public:
 
 	const char *GetGameMode();
 	const char *GetGameModeBase();
+	const char *GetMapName();
+	int GetSurvivorSet();
+	bool IsL4D1Campaign();
 	bool IsSinglePlayerGame();
 	bool IsPlayingOnConsole();
 

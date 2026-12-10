@@ -21,9 +21,9 @@ CLanGames::CLanGames(vgui::Panel *parent, bool bAutoRefresh, const char *pCustom
 	m_bRequesting = false;
 	m_bAutoRefresh = bAutoRefresh;
 
-	m_pGameList->AddColumnHeader(10, "Tags", "#ServerBrowser_Tags", 200);
-	m_pGameList->SetSortFunc(10, TagsCompare);
-	m_pGameList->SetSortColumn(9);
+	m_pGameList->AddColumnHeader(8, "Tags", "#ServerBrowser_Tags", 200);
+	m_pGameList->SetSortFunc(8, TagsCompare);
+	m_pGameList->SetSortColumn(7);
 }
 
 //-----------------------------------------------------------------------------

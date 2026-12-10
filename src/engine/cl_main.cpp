@@ -3394,7 +3394,6 @@ void CL_SetSteamCrashComment()
 	ConVarRef r_shadowrendertotexture( "r_shadowrendertotexture" );
 	ConVarRef r_flashlightdepthtexture( "r_flashlightdepthtexture" );
 #ifndef _X360
-	ConVarRef csm_quality_level( "csm_quality_level" );
 	ConVarRef r_waterforceexpensive( "r_waterforceexpensive" );
 #endif
 	ConVarRef r_waterforcereflectentities( "r_waterforcereflectentities" );
@@ -3403,8 +3402,6 @@ void CL_SetSteamCrashComment()
 	ConVarRef mat_motion_blur_enabled( "mat_motion_blur_enabled" );
 	ConVarRef mat_queue_mode( "mat_queue_mode" );
 	ConVarRef mat_triplebuffered( "mat_triplebuffered" );
-	ConVarRef game_type( "game_type" );
-	ConVarRef game_mode( "game_mode" );
 
 
 #ifdef _X360
@@ -3414,10 +3411,10 @@ void CL_SetSteamCrashComment()
 				r_flashlightdepthtexture.GetInt(), r_waterforcereflectentities.GetInt(), mat_motion_blur_enabled.GetInt(), mat_triplebuffered.GetInt() );
 #else
 	Q_snprintf( videoinfo, sizeof(videoinfo), "picmip: %i\nforceaniso: %i\nantialias: %i (%i)\nvsync: %i\nrootlod: %i\nshadowrendertotexture: %i\nr_flashlightdepthtexture %i\n"\
-				"waterforceexpensive: %i\nwaterforcereflectentities: %i\nmat_motion_blur_enabled: %i\nmat_queue_mode %i\nmat_triplebuffered: %i\ncsm_quality_level: %i",
+				"waterforceexpensive: %i\nwaterforcereflectentities: %i\nmat_motion_blur_enabled: %i\nmat_queue_mode %i\nmat_triplebuffered: %i\n",
 				mat_picmip.GetInt(), mat_forceaniso.GetInt(), mat_antialias.GetInt(), mat_aaquality.GetInt(), mat_vsync.GetInt(), r_rootlod.GetInt(), r_shadowrendertotexture.GetInt(),
 				r_flashlightdepthtexture.GetInt(), r_waterforceexpensive.GetInt(), r_waterforcereflectentities.GetInt(), mat_motion_blur_enabled.GetInt(), mat_queue_mode.GetInt(), 
-				mat_triplebuffered.GetInt(), csm_quality_level.GetInt() );
+				mat_triplebuffered.GetInt() );
 #endif
 	int latency = 0;
 	if ( GetBaseLocalClient().m_NetChannel )
@@ -3425,13 +3422,12 @@ void CL_SetSteamCrashComment()
 		latency = (int)( 1000.0f * GetBaseLocalClient().m_NetChannel->GetAvgLatency( FLOW_OUTGOING ) );
 	}
 
-	Q_snprintf( misc, sizeof( misc ), "skill:%i rate %i update %i cmd %i latency %i msec gt %i gm %i", 
+	Q_snprintf( misc, sizeof( misc ), "skill:%i rate %i update %i cmd %i latency %i msec", 
 		skill.GetInt(),
 		cl_rate->GetInt(),
 		(int)cl_updaterate->GetFloat(),
 		(int)cl_cmdrate->GetFloat(),
-		latency,
-		game_type.GetInt(), game_mode.GetInt()
+		latency
 	);
 
 	const char *pNetChannel = "Not Connected";

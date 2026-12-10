@@ -40,23 +40,17 @@
 
 #define MIN_SBH_BLOCK	8
 #define MIN_SBH_ALIGN	8
+// L4D2's cap: anything larger bypasses the small block heap and goes to the regular heap.
+#define MAX_SBH_BLOCK	2048
 #ifdef PLATFORM_WINDOWS_PC64
-#define MAX_SBH_BLOCK	(16*1024*1024)
 #define SBH_BLOCK_LOOKUP_GRANULARITY 4
 #else
-#define MAX_SBH_BLOCK	2048
 #define SBH_BLOCK_LOOKUP_GRANULARITY 2
 #endif
 //#define MAX_POOL_REGION (4*1024*1024)
 
-#if defined( PLATFORM_WINDOWS_PC64 )
-#define SBH_LARGE_MEM 1
-#endif
-
-
-
 #ifdef PLATFORM_WINDOWS_PC64
-#define NUM_POOLS		47 // block sizes are more granular on 64-bit
+#define NUM_POOLS		34 // block sizes are more granular on 64-bit
 #else
 #define NUM_POOLS		42
 #endif
@@ -89,7 +83,7 @@
 #else // _X360 | _PS3
 
 #ifdef PLATFORM_WINDOWS_PC64
-// in 64-bit server , with huge pages and many pools, we need a lot to start with, otherwise we'll start falling into fallback SBH right away
+// 64-bit blocks are 16-byte granular and pointers are twice as large, so this is well above L4D2's 32-bit SBH
 #define MBYTES_PRIMARY_SBH 256
 #else
 
@@ -353,13 +347,8 @@ public:
 	public:
 		enum
 		{
-#if SBH_LARGE_MEM
-			BYTES_PAGE			= ( 16 * 1024 * 1024 ),
-			TOTAL_BYTES			= ( 1ull * 1024 * 1024 * 1024 ),
-#else
 			BYTES_PAGE			= (64*1024),
 			TOTAL_BYTES			= (32*1024*1024),
-#endif
 			MIN_RESERVE_PAGES	= 4,
 		};
 
@@ -415,11 +404,7 @@ public:
 	public:
 		enum
 		{
-#if SBH_LARGE_MEM
-			BYTES_PAGE			= ( 16 * 1024 * 1024 ), // use really coarse pages on 64-bit GC
-#else
 			BYTES_PAGE			= (16*1024),
-#endif
 		};
 
 	private:

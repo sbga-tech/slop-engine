@@ -67,13 +67,11 @@ CAI_Expresser *CFlexExpresser::CreateExpresser( void )
 void CFlexExpresser::Spawn( void )
 {
 	const char *szModel = (char *)STRING( GetModelName() );
-	if (!szModel || !*szModel)
+	if ( szModel && *szModel )
 	{
-		Warning( "WARNING: %s at %.0f %.0f %0.f missing modelname\n", GetDebugName(), GetAbsOrigin().x, GetAbsOrigin().y, GetAbsOrigin().z );
+		PrecacheModel( szModel );
+		SetModel( szModel );
 	}
-
-	PrecacheModel( szModel );
-	SetModel( szModel );
 	Precache();
 
 	if ( m_spawnflags & FCYCLER_NOTSOLID )

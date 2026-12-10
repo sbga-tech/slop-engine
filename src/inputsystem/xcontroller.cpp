@@ -1555,29 +1555,7 @@ void CInputSystem::PollXDevices( void )
 	if ( m_bXController )
 		flCheckDelay = 0;
 
-	static ConVarRef joystick_force_disabled( "joystick_force_disabled" );
-	if ( joystick_force_disabled.IsValid() && joystick_force_disabled.GetBool() )
-	{
-		if ( m_bXController )
-		{
-			xdevice_t* pXDevice = m_XDevices;
-			m_bXController = false;
-			for ( int userId = 0; userId < XUSER_MAX_COUNT; ++userId, ++pXDevice )
-			{
-				// Get input data in the form of Xbox controller data (for PS3, map onto Xbox struct)
-				DWORD result = XINPUTGETSTATE( userId, &pXDevice->states[pXDevice->newState] );
-				if ( result == ERROR_SUCCESS )
-				{
-					ReleaseAllButtons( JOYSTICK_BUTTON_INTERNAL( pXDevice->userId, JOYSTICK_FIRST ), JOYSTICK_BUTTON_INTERNAL( pXDevice->userId + 1, JOYSTICK_FIRST ) - 1 );
-					ZeroAnalogState( JOYSTICK_AXIS_INTERNAL( pXDevice->userId, JOYSTICK_FIRST_AXIS ), JOYSTICK_AXIS_INTERNAL( pXDevice->userId, JOYSTICK_FIRST_AXIS ) - 1 );
-					memset( &m_appXKeys[pXDevice->userId][0], 0, XK_MAX_KEYS * sizeof(appKey_t) );
-				}
-			}
-		}
-		m_flLastControllerPollTime = -1;
-		return;
-	}
-	else if ( m_flLastControllerPollTime != -1 && m_flLastControllerPollTime + flCheckDelay <= Plat_FloatTime() )
+	if ( m_flLastControllerPollTime != -1 && m_flLastControllerPollTime + flCheckDelay <= Plat_FloatTime() )
 	{
 		bool bAnyActive = false;
 #ifdef PLATFORM_PS3

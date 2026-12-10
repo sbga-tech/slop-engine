@@ -66,12 +66,9 @@ struct gametypes_t
 	{
 		delete[] m_szPrefix;
 		delete[] m_szGametypeName;
-		delete[] m_szGametypeIcon;
 	}
 	const char *m_szPrefix;
 	const char *m_szGametypeName;
-	const char *m_szGametypeIcon;
-	int m_iIconImageIndex;
 };
 
 //-----------------------------------------------------------------------------
@@ -278,8 +275,6 @@ private:
 	bool m_bFilterNoPasswordedServers;
 	int m_iSecureFilter;
 	int m_iServersBlacklisted;
-
-	int m_iWorkshopIconIndex;
 
 	CGameID m_iLimitToAppID;
 };

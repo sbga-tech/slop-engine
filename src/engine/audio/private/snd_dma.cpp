@@ -2761,7 +2761,6 @@ float SND_GetGainFromMult( float gain, float dist_mult, vec_t dist );
 // NOTE: may NOT BE TRUE, only effects compression?? and only from master volume control!
 ConVar snd_preGainDistFalloff( "snd_pre_gain_dist_falloff", "1", FCVAR_CHEAT );	// showstart always skips info on player footsteps!
 DEVELOPMENT_ONLY_CONVAR( devonly_snd_music_lerp_default_duration, 1.0 );
-DEVELOPMENT_ONLY_CONVAR( devonly_snd_music_lerp_voip_duration, 0.17 );
 
 // gain curve construction
 static float SND_GetMusicVolumeGainMultiplierInOverlay()
@@ -2779,19 +2778,8 @@ static float SND_GetMusicVolumeGainMultiplierInOverlay()
 	if ( flTimeNow - s_flLastUpdateTime > 0.1 )
 	{
 		// Update every 0.1 sec
-		static ConVarRef cl_embedded_stream_video_playing( "cl_embedded_stream_video_playing" );
-		static ConVarRef cl_voip_lobby_audio_volume( "cl_voip_lobby_audio_volume" );
-		float flCurrentTakeoverVolume = 0.0f;
-		bool bPartyVoiceChat = ( cl_voip_lobby_audio_volume.IsValid() && cl_voip_lobby_audio_volume.GetBool() );
 		bool bGameOverlayActive = Steam3Client().IsGameOverlayActive();
-		
-		// honor main menu embedded stream volume
-		if ( cl_embedded_stream_video_playing.IsValid() )
-			flCurrentTakeoverVolume = cl_embedded_stream_video_playing.GetFloat();
-
-		// but if it is negligible then in-game overlay or lobby voip will duck music somewhat
-		if ( flCurrentTakeoverVolume < 0.09f )
-			flCurrentTakeoverVolume = ( bGameOverlayActive || bPartyVoiceChat ) ? 0.001f : 0.0f;
+		float flCurrentTakeoverVolume = bGameOverlayActive ? 0.001f : 0.0f;
 
 		if ( s_flLastKnownTakeoverVolume != flCurrentTakeoverVolume )
 		{
@@ -2804,8 +2792,6 @@ static float SND_GetMusicVolumeGainMultiplierInOverlay()
 
 			// How fast do we fade?
 			s_flTargetUpdateDuration = devonly_snd_music_lerp_default_duration.GetFloat();
-			if ( bPartyVoiceChat && ( s_flMusicVolumeOverlayMultiplierTarget < s_flMusicVolumeOverlayMultiplierPrevious ) )
-				s_flTargetUpdateDuration = devonly_snd_music_lerp_voip_duration.GetFloat();	// duck music faster for voice
 		}
 	}
 	return ( ( s_flTargetUpdateDuration <= 0 ) || ( flTimeNow > s_flLastUpdateTime + s_flTargetUpdateDuration ) )
@@ -6430,9 +6416,7 @@ void S_SetChannelWavtype( channel_t *target_chan, const char *pSndName )
 	if ( TestSoundChar( pSndName, CHAR_MUSIC ) )
 		target_chan->wavtype = CHAR_MUSIC;
 
-	static ConVarRef panorama_sound_pos("@panorama_sound_pos");
-
-	if ( ( IsUsingHRTF() || snd_occlusion.GetBool() ) && (TestSoundChar(pSndName, CHAR_HRTF) || TestSoundChar(pSndName, CHAR_HRTF_BLEND) || TestSoundChar(pSndName, CHAR_HRTF_FORCE)) && (!IsSoundSourceViewEntity(target_chan->soundsource) || TestSoundChar(pSndName, CHAR_HRTF_FORCE) || (TestSoundChar(pSndName, CHAR_RADIO) && panorama_sound_pos.GetBool()) || target_chan->hrtf.lock_position))
+	if ( ( IsUsingHRTF() || snd_occlusion.GetBool() ) && (TestSoundChar(pSndName, CHAR_HRTF) || TestSoundChar(pSndName, CHAR_HRTF_BLEND) || TestSoundChar(pSndName, CHAR_HRTF_FORCE)) && (!IsSoundSourceViewEntity(target_chan->soundsource) || TestSoundChar(pSndName, CHAR_HRTF_FORCE) || target_chan->hrtf.lock_position))
 	{
 		target_chan->wavtype = TestSoundChar(pSndName, CHAR_HRTF_BLEND) ? CHAR_HRTF_BLEND : CHAR_HRTF;
 		target_chan->hrtf.lerp = 1.0; //snd_hrtf_ratio.GetFloat();

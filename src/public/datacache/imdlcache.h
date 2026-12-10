@@ -407,6 +407,9 @@ public:
 
 	// Dump out resident combiner info
 	virtual void		DebugCombinerInfo( ) = 0;
+
+	// Returns the name of the file the data actually came from (models/error.mdl for a failed model)
+	virtual const char *GetActualModelName( MDLHandle_t handle ) = 0;
 };
 
 DECLARE_TIER3_INTERFACE( IMDLCache, g_pMDLCache );

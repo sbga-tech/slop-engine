@@ -990,19 +990,9 @@ void CEngineVGui::Init()
 
 	char szFileName[MAX_PATH];
 
-	// We also want to load the localization file for the base game.  Nomrally, all these values would already be in valve_language.txt, but
-	// with CSGO we decided to move them into csgo_language (which is NOT a mod).
-	Q_snprintf( szFileName, sizeof( szFileName ) - 1, "resource/%s_%%language%%.txt", GetCurrentGame() );
-	szFileName[ sizeof( szFileName ) - 1 ] = '\0';
-	g_pVGuiLocalize->AddFile( szFileName );
-
-
-	// don't need to load the "valve" localization file twice
-	// Each mod can have its own language.txt in addition to the valve_%%langauge%%.txt file under defaultgamedir.
-	// load mod-specific localization file for kb_act.lst, user.scr, settings.scr, etc.
-	Q_snprintf( szFileName, sizeof( szFileName ) - 1, "resource/%s_%%language%%.txt", GetCurrentMod() );
-	szFileName[ sizeof( szFileName ) - 1 ] = '\0';
-	g_pVGuiLocalize->AddFile( szFileName );
+	// Retail loads the title strings as its mod file, resource/<mod>_<language>.txt; our mod directory has
+	// another name, so load L4D2's file by its own name, as the client's VGui_Startup does.
+	g_pVGuiLocalize->AddFile( "resource/left4dead2_%language%.txt" );
 
 	// Load a low-violence-specific string file to override strings in the mod string file
 	if ( g_bLowViolence )

@@ -2495,9 +2495,6 @@ void CDemoPlayer::WriteTimeDemoResults( void )
 	static ConVarRef mat_antialias( "mat_antialias" );
 	static ConVarRef mat_forceaniso( "mat_forceaniso" );
 	static ConVarRef mat_picmip( "mat_picmip" );
-	static ConVarRef cl_csm_enabled( "cl_csm_enabled" );
-	static ConVarRef csm_quality_level( "csm_quality_level" );
-	static ConVarRef mat_software_aa_strength( "mat_software_aa_strength" );
 	static ConVarRef mat_motion_blur_enabled( "mat_motion_blur_enabled" );
 	
 	int width, height;
@@ -2538,9 +2535,6 @@ void CDemoPlayer::WriteTimeDemoResults( void )
 	g_pFileSystem->FPrintf( fileHandle, "%d,", gpu_level.GetInt() );
 	g_pFileSystem->FPrintf( fileHandle, "%d,", cpu_level.GetInt() );
 	g_pFileSystem->FPrintf( fileHandle, "%s,", dateString.Access() );
-	g_pFileSystem->FPrintf( fileHandle, "%i,", cl_csm_enabled.GetInt() );
-	g_pFileSystem->FPrintf( fileHandle, "%i,", csm_quality_level.GetInt() );
-	g_pFileSystem->FPrintf( fileHandle, "%i,", mat_software_aa_strength.GetInt() );
 	g_pFileSystem->FPrintf( fileHandle, "%i,", mat_motion_blur_enabled.GetInt() );
 	g_pFileSystem->FPrintf( fileHandle, "\n" );
 	g_pFileSystem->Close( fileHandle );

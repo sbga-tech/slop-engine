@@ -463,11 +463,7 @@ bool CModelInfo::UsesStaticLighting( const model_t *model ) const
 	bool bUsesBumpMapping = ( model->flags & MODELFLAG_STUDIOHDR_USES_BUMPMAPPING ) != 0;
 	int numLightingComponents = r_staticlight_streams.GetInt();
 
-	// statlight_mode 2 => ignore 3 color streams, revert to non-statically lit for bump mapped props (dynamic lighting only)
-	static ConVarRef r_staticlight_mode("r_staticlight_mode");
-	bool bEnableStaticLight3 = r_staticlight_mode.GetInt() != 2;
-
-	return ( !bUsesBumpMapping || ((numLightingComponents > 1) && bEnableStaticLight3 ) );
+	return ( !bUsesBumpMapping || (numLightingComponents > 1) );
 }
 
 

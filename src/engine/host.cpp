@@ -1590,18 +1590,6 @@ Writes key bindings and archived cvars to config.cfg
 
 void Host_WriteConfiguration( const int iController, const char *filename )
 {
-	// Set the joystick being force disabled just as we write the config
-	// This allows us to chose this option in the menu with a controller without accidentally disabling our only mode of input
-	static ConVarRef joystick_force_disabled( "joystick_force_disabled" );
-	static ConVarRef joystick_force_disabled_set_from_options( "joystick_force_disabled_set_from_options" );
-	if ( joystick_force_disabled.IsValid() && joystick_force_disabled_set_from_options.IsValid() )
-	{
-		if ( joystick_force_disabled.GetBool() != joystick_force_disabled_set_from_options.GetBool() )
-		{
-			joystick_force_disabled.SetValue( joystick_force_disabled_set_from_options.GetBool() );
-		}
-	}
-
 	if ( !filename )
 		filename = "config.cfg";
 	// Write to internal storage on the 360

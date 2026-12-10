@@ -55,7 +55,7 @@ void ObserveRecordingOwner()
 		s_Owner.store( id, std::memory_order_relaxed );
 }
 
-CON_COMMAND( dx12_worker_stats, "Report active caster-worker lanes, cumulative draws and counted allocations." )
+CON_COMMAND_F( dx12_worker_stats, "Report active caster-worker lanes, cumulative draws and counted allocations.", FCVAR_CHEAT )
 {
 	const auto &topology = CasterProcessorTopology();
 	Msg( "Stage6 workers: owner %lu segments %llu draws %llu countedDraws %llu allocations %llu"

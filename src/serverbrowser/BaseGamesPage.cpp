@@ -126,47 +126,38 @@ CBaseGamesPage::CBaseGamesPage( vgui::Panel *parent, const char *name, EPageType
 	m_pGameList->AddColumnHeader(0, "Password", "#ServerBrowser_Password", 16, ListPanel::COLUMN_FIXEDSIZE | ListPanel::COLUMN_IMAGE);
 	m_pGameList->AddColumnHeader(1, "Bots", "#ServerBrowser_Bots", 16, ListPanel::COLUMN_FIXEDSIZE | ListPanel::COLUMN_HIDDEN);
 	m_pGameList->AddColumnHeader(2, "Secure", "#ServerBrowser_Secure", 16, ListPanel::COLUMN_FIXEDSIZE | ListPanel::COLUMN_IMAGE);
-	m_pGameList->AddColumnHeader(3, "Mode", "#ServerBrowser_Mode", 16, ListPanel::COLUMN_FIXEDSIZE | ListPanel::COLUMN_IMAGE);
-	m_pGameList->AddColumnHeader(4, "Name", "#ServerBrowser_Servers", 50, ListPanel::COLUMN_RESIZEWITHWINDOW | ListPanel::COLUMN_UNHIDABLE);
-	m_pGameList->AddColumnHeader(5, "IPAddr", "#ServerBrowser_IPAddress", 64, ListPanel::COLUMN_HIDDEN);
-	m_pGameList->AddColumnHeader(6, "Players", "#ServerBrowser_Players", 55, ListPanel::COLUMN_FIXEDSIZE);
-	m_pGameList->AddColumnHeader(7, "Workshop", "#ServerBrowser_Workshop", 16, ListPanel::COLUMN_FIXEDSIZE | ListPanel::COLUMN_IMAGE);
-	m_pGameList->AddColumnHeader(8, "Map", "#ServerBrowser_Map", 90, 
+	m_pGameList->AddColumnHeader(3, "Name", "#ServerBrowser_Servers", 50, ListPanel::COLUMN_RESIZEWITHWINDOW | ListPanel::COLUMN_UNHIDABLE);
+	m_pGameList->AddColumnHeader(4, "IPAddr", "#ServerBrowser_IPAddress", 64, ListPanel::COLUMN_HIDDEN);
+	m_pGameList->AddColumnHeader(5, "Players", "#ServerBrowser_Players", 55, ListPanel::COLUMN_FIXEDSIZE);
+	m_pGameList->AddColumnHeader(6, "Map", "#ServerBrowser_Map", 90, 
 		90,		// minwidth
 		300,	// maxwidth
 		0		// flags
 		);
-	//m_pGameList->AddColumnHeader(7, "WorkshopId", "#ServerBrowser_WorkshopId", 75, ListPanel::COLUMN_FIXEDSIZE );
-	m_pGameList->AddColumnHeader(9, "Ping", "#ServerBrowser_Latency", 55, ListPanel::COLUMN_FIXEDSIZE);
+	m_pGameList->AddColumnHeader(7, "Ping", "#ServerBrowser_Latency", 55, ListPanel::COLUMN_FIXEDSIZE);
 
 	m_pGameList->SetColumnHeaderTooltip(0, "#ServerBrowser_PasswordColumn_Tooltip" );
 	m_pGameList->SetColumnHeaderTooltip(1, "#ServerBrowser_BotColumn_Tooltip" );
 	m_pGameList->SetColumnHeaderTooltip(2, "#ServerBrowser_SecureColumn_Tooltip" );
-	m_pGameList->SetColumnHeaderTooltip(3, "#ServerBrowser_ModeColumn_Tooltip" );
-	m_pGameList->SetColumnHeaderTooltip(7, "#ServerBrowser_WorkshopColumn_Tooltip" );
 
 	// setup fast sort functions
 	m_pGameList->SetSortFunc(0, PasswordCompare);
 	m_pGameList->SetSortFunc(1, BotsCompare);
 	m_pGameList->SetSortFunc(2, SecureCompare);
-	m_pGameList->SetSortFunc(3, ModeCompare);
-	m_pGameList->SetSortFunc(4, ServerNameCompare);
-	m_pGameList->SetSortFunc(5, IPAddressCompare);
-	m_pGameList->SetSortFunc(6, PlayersCompare);
-	m_pGameList->SetSortFunc(7, WorkshopCompare);
-	m_pGameList->SetSortFunc(8, MapCompare);
-	m_pGameList->SetSortFunc(9, PingCompare);
+	m_pGameList->SetSortFunc(3, ServerNameCompare);
+	m_pGameList->SetSortFunc(4, IPAddressCompare);
+	m_pGameList->SetSortFunc(5, PlayersCompare);
+	m_pGameList->SetSortFunc(6, MapCompare);
+	m_pGameList->SetSortFunc(7, PingCompare);
 
 	// Sort by ping time by default
-	m_pGameList->SetSortColumn(9);
+	m_pGameList->SetSortColumn(7);
 
  	CreateFilters();
 	LoadFilterSettings();
 	LoadGameTypes();
 
 	m_bAutoSelectFirstItemInGameList = false;
-
-	m_iWorkshopIconIndex = 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -205,8 +196,6 @@ void LoadGameTypes( void )
 
 		gametype.m_szPrefix = CloneString( pData->GetString( "prefix", "" ) );
 		gametype.m_szGametypeName = CloneString( pData->GetString( "name", "" ) );
-		gametype.m_szGametypeIcon = CloneString( pData->GetString( "icon", "" ) );
-		gametype.m_iIconImageIndex = 0; // This gets set later when we register icons with vgui
 	}
 	
 
@@ -348,8 +337,6 @@ void CBaseGamesPage::ApplySchemeSettings(IScheme *pScheme)
 	int passwordColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_password_column", false));
 	int botColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_bots_column", false));
 	int secureColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_robotron_column", false));
-	int gamemodeColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_mod_header", false));
-	int workshopColumnImage = imageList->AddImage(scheme()->GetImage("servers/icon_workshop_header", false));
 
 	m_pGameList->SetImageList(imageList, true);
 	m_hFont = pScheme->GetFont( "ListSmall", IsProportional() );
@@ -360,21 +347,6 @@ void CBaseGamesPage::ApplySchemeSettings(IScheme *pScheme)
 	m_pGameList->SetColumnHeaderImage( 0, passwordColumnImage );
 	m_pGameList->SetColumnHeaderImage( 1, botColumnImage );
 	m_pGameList->SetColumnHeaderImage( 2, secureColumnImage );
-	m_pGameList->SetColumnHeaderImage( 3, gamemodeColumnImage );
-	m_pGameList->SetColumnHeaderImage( 7, workshopColumnImage );
-
-	m_iWorkshopIconIndex = imageList->AddImage( scheme()->GetImage( "servers/icon_workshop_column", false ) );
-
-	// Load up all images from script file for different custom game modes
-	FOR_EACH_VEC( g_GameTypes, i )
-	{
-		gametypes_t &type = g_GameTypes[ i ];
-		if ( type.m_szGametypeIcon && type.m_szGametypeIcon[ 0 ] )
-		{
-			g_GameTypes[ i ].m_iIconImageIndex = imageList->AddImage( scheme()->GetImage( type.m_szGametypeIcon, false ) );
-		}
-	}
-
 }
 
 struct serverqualitysort_t
@@ -925,22 +897,6 @@ void CBaseGamesPage::ServerResponded( int iServer, gameserveritem_t *pServerItem
 	}
 
 	kv->SetString( "IPAddr", pServerItem->m_NetAdr.GetConnectionAddressString() );
-
-	// Set the game type icon if it matches a registered prefix
-	FOR_EACH_VEC( g_GameTypes, i )
-	{
-		gametypes_t &type = g_GameTypes[ i ];
-		if ( type.m_iIconImageIndex > 0 && StringHasPrefix( V_UnqualifiedFileName( pServerItem->m_szMap ), type.m_szPrefix ) )
-		{
-			kv->SetInt( "Mode", type.m_iIconImageIndex );
-		}
-	}
-
-	// Mark this map as using workshop as appropriate
-	if ( GetMapIDFromMapPath( pServerItem->m_szMap ) != 0 )
-	{
-		kv->SetInt( "Workshop", m_iWorkshopIconIndex );
-	}
 
 	int nAdjustedForBotsPlayers = MAX( 0, pServerItem->m_nPlayers - pServerItem->m_nBotPlayers );
 	int nAdjustedForBotsMaxPlayers = MAX( 0, pServerItem->m_nMaxPlayers - pServerItem->m_nBotPlayers );

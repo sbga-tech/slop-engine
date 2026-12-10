@@ -577,6 +577,10 @@ DEFINE_SCRIPTFUNC( GetAveragedSurvivorSpeed, "Get the rate at which the lead sur
 DEFINE_SCRIPTFUNC( GetFurthestSurvivorFlow, "Get the maximum distance along the flow that the survivors have reached" )
 DEFINE_SCRIPTFUNC( HasAnySurvivorLeftSafeArea, "True when one or more survivors have left the starting safe area" )
 DEFINE_SCRIPTFUNC( GetGameMode, "Get the current game mode" )
+DEFINE_SCRIPTFUNC( GetGameModeBase, "Get the current base game mode" )
+DEFINE_SCRIPTFUNC( GetMapName, "" )
+DEFINE_SCRIPTFUNC( GetSurvivorSet, "1=L4D1 Survivors, 2=L4D2 Survivors" )
+DEFINE_SCRIPTFUNC( IsL4D1Campaign, "Return true is the current campaign is originally from L4D1" )
 DEFINE_SCRIPTFUNC( IsSinglePlayerGame, "Return true if game is in single player" )
 DEFINE_SCRIPTFUNC( IsPlayingOnConsole, "Return true if game is running on a console (such as Xbox 360)" )
 DEFINE_SCRIPTFUNC( L4D1SurvivorGiveItem, "Let the L4D1 survivors know that now is a good time to give the players an item" );
@@ -930,6 +934,12 @@ const char *CDirector::GetGameMode()
 }
 
 //--------------------------------------------------------------------------------------------------------
+const char *CDirector::GetMapName()
+{
+	return STRING( gpGlobals->mapname );
+}
+
+//--------------------------------------------------------------------------------------------------------
 const char *CDirector::GetGameModeBase()
 {
 	extern ConVar mp_gamemode;
@@ -940,6 +950,18 @@ const char *CDirector::GetGameModeBase()
 		pMode = gameMode->GetString( "base" );
 	}
 	return pMode;
+}
+
+//--------------------------------------------------------------------------------------------------------
+int CDirector::GetSurvivorSet()
+{
+	return CTerrorGameRules::GetSurvivorSet();
+}
+
+//--------------------------------------------------------------------------------------------------------
+bool CDirector::IsL4D1Campaign()
+{
+	return CTerrorGameRules::IsL4D1Campaign();
 }
 
 //--------------------------------------------------------------------------------------------------------

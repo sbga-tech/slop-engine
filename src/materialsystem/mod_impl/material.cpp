@@ -80,6 +80,8 @@ IMaterialVar *Param( const CUtlVector<IMaterialVar *> &vars, int index )
 	return index >= 0 ? vars[index] : nullptr;
 }
 
+ConVar mat_reduceparticles( "mat_reduceparticles", "0" );
+
 VmtCaps CurrentVmtCaps()
 {
 	const auto &hw = HardwareCaps();
