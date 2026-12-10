@@ -1340,6 +1340,10 @@ void CConsoleDialog::Hide()
 
 	OnClose();
 	m_pConsolePanel->Hide();
+
+	// Hide the dialog itself as well: the engine asks the console whether it is visible to decide whether
+	// the toggle key opens or closes it, so hiding only the inner panel leaves it permanently "visible".
+	SetVisible( false );
 }
 
 

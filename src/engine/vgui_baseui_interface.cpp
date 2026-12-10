@@ -1408,6 +1408,10 @@ void CEngineVGui::ShowConsole()
 	if ( IsGameConsole() )
 		return;
 
+	// The console is a child of the game UI root panel, which is hidden while playing: L4D2 shows the game UI
+	// first so that the console has a visible parent to paint through.
+	ActivateGameUI();
+
 	if ( staticGameConsole )
 	{
 		if( !staticGameConsole->IsConsoleVisible() )
@@ -1427,7 +1431,8 @@ bool CEngineVGui::IsConsoleVisible()
 {
 	if ( IsPC() )
 	{
-		return staticGameConsole && staticGameConsole->IsConsoleVisible();
+		// Retail L4D2 only counts the console as open while the game UI that parents it is up.
+		return IsGameUIVisible() && staticGameConsole && staticGameConsole->IsConsoleVisible();
 	}
 	else
 	{
