@@ -247,6 +247,9 @@ public:
 	bool ConsumeGpuStageStats( GpuStageStatsDX12 &stats );
 
 	// Inclusive named ranges. D3D12 events are recorded whenever a list is open; timestamps only for -dx12stats.
+	// A frame of the main view with its shadow, screen-space and post passes opens over 64 distinct names; names past
+	// the table are timed together as "(other)".
+	static constexpr uint32_t kGpuEventNames = 128;
 	struct GpuEventStatDX12
 	{
 		char name[64] = {};
@@ -257,7 +260,7 @@ public:
 
 	struct GpuEventStatsDX12
 	{
-		GpuEventStatDX12 events[48] = {};
+		GpuEventStatDX12 events[kGpuEventNames + 1] = {};
 		uint32_t count = 0;
 		double coveredMsPerFrame = 0;
 		uint32_t presentedFrames = 0;
@@ -652,7 +655,6 @@ private:
 	// runtime cl_showfps 3 request.
 	static constexpr uint32_t kGpuEventSlots = 4096;
 	static constexpr uint32_t kGpuEventStack = 64;
-	static constexpr uint32_t kGpuEventNames = 48;
 	static constexpr uint32_t kGpuEventCover = 0xffffffffu;
 
 	struct GpuPixScopeDX12

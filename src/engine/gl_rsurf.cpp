@@ -3320,6 +3320,16 @@ void DrawSimpleWorldModel( unsigned long flags )
 
 }
 
+// PIX labels of the decal and overlay pass, in s_pMatSortGroupsString order. They differ from the opaque pass's so GPU
+// timing reports the two apart: the decal pass also holds the deferred lighting flush its first translucent bind runs.
+static const char *const s_pDecalSortGroupsString[] =
+{
+	"Decals: Abovewater",
+	"Decals: Underwater",
+	"Decals: IntersectsWater",
+	"Decals: WaterSurface",
+};
+
 //-----------------------------------------------------------------------------
 // Call this after lists of stuff to render are made; it renders opaque surfaces
 //-----------------------------------------------------------------------------
@@ -3471,7 +3481,7 @@ static void Shader_DrawWorldDecalsAndOverlays( IMatRenderContext *pRenderContext
 		if ( !( flags & ( 1 << i ) ) )
 			continue;
 
-		PIXEVENT( pRenderContext, s_pMatSortGroupsString[ i ] );
+		PIXEVENT( pRenderContext, s_pDecalSortGroupsString[ i ] );
 
 		int nSortGroup = s_DrawWorldListsToSortGroup[i];
 		if ( nSortGroup == MAT_SORT_GROUP_WATERSURFACE  )
