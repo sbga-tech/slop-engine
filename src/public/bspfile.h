@@ -151,8 +151,9 @@
 #endif // BSP_USE_LESS_MEMORY
 
 // key / value pair sizes
-#define	MAX_KEY		32
 #define	MAX_VALUE	1024
+// Left 4 Dead 2 entity keys reach MAX_VALUE (c1m1_hotel has clip_3D_skybox_near_to_world_far); 2019 caps them at 32.
+#define	MAX_KEY		MAX_VALUE
 
 
 // ------------------------------------------------------------------------------------------------ //

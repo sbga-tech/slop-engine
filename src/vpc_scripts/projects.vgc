@@ -2072,6 +2072,16 @@ $Project "vrad_launcher"
 	"utils/vrad_launcher/vrad_launcher.vpc" [$WINDOWS]
 }
 
+$Project "vrad_restir"
+{
+	"utils/vrad_restir/vrad_restir.vpc" [$WIN64]
+}
+
+$Project "vrad_restir_launcher"
+{
+	"utils/vrad_restir/vrad_restir_launcher.vpc" [$WIN64]
+}
+
 $Project "vsblendeditor_maya2009"
 {
 	"sdktools/maya/vsBlendEditor/vsBlendEditor_Maya2009.vpc" [$WINDOWS]

@@ -39,3 +39,7 @@
 /src/materialsystem/shaderapidx12/Release/
 /src/materialsystem/stdshaders_dx12/Release_dx12/
 /src/vscript/languages/squirrel3/sqdbg/serialize_state.inl
+
+# vrad_restir build trees
+/src/utils/vrad_restir/Release*/
+/src/utils/vrad_restir/Debug*/
