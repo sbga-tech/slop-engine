@@ -2016,24 +2016,17 @@ bool CEngineVGui::Key_Event( const InputEvent_t &event )
 	{
 		if ( IsPC() )
 		{
-			if ( cv_console_window_open.GetBool() )
+			// L4D2: escape hides the whole game UI (the console and the pause menu under it) while in a level.
+			if ( IsGameUIVisible() )
 			{
-				HideConsole();
-			}
-			else if ( IsGameUIVisible()  )
-			{
-				// gameui_hide on console start button but not ESC key.
-				if ( baseButtonCode != KEY_ESCAPE )
+				// Don't allow hiding of the game ui if there's no level
+				const char *pLevelName = engineClient->GetLevelName();
+				if ( pLevelName && pLevelName[0] )
 				{
-					// Don't allow hiding of the game ui if there's no level
-					const char *pLevelName = engineClient->GetLevelName();
-					if ( pLevelName && pLevelName[0] )
+					Cbuf_AddText( Cbuf_GetCurrentPlayer(), "gameui_hide" );
+					if ( IsDebugSystemVisible() )
 					{
-						Cbuf_AddText( Cbuf_GetCurrentPlayer(), "gameui_hide" );
-						if ( IsDebugSystemVisible() )
-						{
-							Cbuf_AddText( Cbuf_GetCurrentPlayer(), "debugsystemui 0" );
-						}
+						Cbuf_AddText( Cbuf_GetCurrentPlayer(), "debugsystemui 0" );
 					}
 				}
 			}
