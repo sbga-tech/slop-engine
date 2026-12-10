@@ -739,8 +739,8 @@ void DrawModelDebug( IMatRenderContext &ctx, const CStudioPacket &draw )
 			if ( parent < 0 )
 				continue;
 			Vector a, b;
-			MatrixGetColumn( draw.m_pBones[parent], 3, a );
-			MatrixGetColumn( draw.m_pBones[bone], 3, b );
+			MatrixGetColumn( BoneToWorld( draw, parent ), 3, a );
+			MatrixGetColumn( BoneToWorld( draw, bone ), 3, b );
 			WriteDebugLine( builder, a, b, 255, 255, 255 );
 		}
 		builder.End( false, true );
@@ -752,12 +752,13 @@ void DrawModelDebug( IMatRenderContext &ctx, const CStudioPacket &draw )
 		for ( int i = bounds.m_First; i < bounds.m_First + bounds.m_Count; ++i )
 		{
 			const auto &box = model.m_Hitboxes[i];
+			const matrix3x4_t bone = BoneToWorld( draw, box.m_Bone );
 			Vector corners[8];
 			for ( int j = 0; j < 8; ++j )
 			{
 				const Vector pos( j & 1 ? box.m_Max.x : box.m_Min.x, j & 2 ? box.m_Max.y : box.m_Min.y,
 				    j & 4 ? box.m_Max.z : box.m_Min.z );
-				VectorTransform( pos, draw.m_pBones[box.m_Bone], corners[j] );
+				VectorTransform( pos, bone, corners[j] );
 			}
 			IMesh *pMesh = ctx.GetDynamicMeshEx( VERTEX_POSITION | VERTEX_COLOR, false );
 			CMeshBuilder builder;
@@ -828,8 +829,8 @@ void DrawShadows( IMatRenderContext &ctx, const CStudioPacket &draw, CStudioScra
 
 void PrepareInstance( const CStudioPacket &draw, CStudioScratch &scratch )
 {
-	if ( draw.m_Op == StudioOp::DrawModel )
-		BuildPose( *draw.m_List.m_pModel, draw.m_List.m_Lod, draw.m_pBones, scratch.m_Pose.Base() );
+	if ( draw.m_Op == StudioOp::DrawModel || draw.m_PoseToWorld )
+		BuildInstancePose( draw, scratch.m_Pose.Base() );
 	else
 		scratch.m_Pose[0] = draw.m_pBones[0];
 	BeginFaceDraw( draw, scratch );

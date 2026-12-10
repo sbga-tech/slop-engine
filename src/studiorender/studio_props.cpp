@@ -134,7 +134,7 @@ void DrawPropGroup( IMatRenderContext &ctx, const CStudioPacket &draw, int submo
 		if ( draw.m_Op == StudioOp::DrawStaticProp )
 			scratch.m_Pose[0] = instance.m_pBones[0];
 		else
-			BuildPose( model, draw.m_List.m_Lod, instance.m_pBones, scratch.m_Pose.Base() );
+			BuildInstancePose( instance, scratch.m_Pose.Base() );
 		BeginFaceDraw( instance, scratch );
 		EvaluateFace( instance, submodel, scratch );
 		for ( int s = firstStrip; s < endStrip; ++s )

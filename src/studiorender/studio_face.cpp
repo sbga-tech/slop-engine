@@ -75,7 +75,7 @@ void AimEye( const CPreparedEye &eye, const CStudioPacket &draw, CStudioEyeState
 {
 	const auto &state = draw.m_State;
 	const auto &config = state.m_Config;
-	const auto &bone = draw.m_pBones[eye.m_Bone];
+	const matrix3x4_t bone = BoneToWorld( draw, eye.m_Bone );
 	Vector origin( Shift( eye.m_Origin.x, config.fEyeShiftX ), Shift( eye.m_Origin.y, config.fEyeShiftY ),
 	    Shift( eye.m_Origin.z, config.fEyeShiftZ ) );
 	VectorTransform( origin, bone, out.m_Origin );
@@ -311,7 +311,7 @@ void BeginFaceDraw( const CStudioPacket &draw, CStudioScratch &scratch )
 		const float illumination = clamp( Weight( draw.m_pFlexWeights, draw.m_FlexCount, mouth.m_Flex ), 0.0f, 1.0f );
 		scratch.m_MouthIllumination = illumination;
 		scratch.m_MouthGammaIllumination = static_cast<float>( LinearToTexture( illumination ) ) * kByteWeight;
-		VectorRotate( mouth.m_Forward, draw.m_pBones[mouth.m_Bone], scratch.m_MouthInward );
+		VectorRotate( mouth.m_Forward, BoneToWorld( draw, mouth.m_Bone ), scratch.m_MouthInward );
 		scratch.m_MouthInward.Negate();
 	}
 
@@ -349,7 +349,7 @@ void EvaluateFace( const CStudioPacket &draw, int submodel, CStudioScratch &scra
 		AimEye( eye, draw, pose );
 		if ( eye.m_NonFACS || !draw.m_State.m_Config.bFlex || ( draw.m_Flags & STUDIORENDER_DRAW_NO_FLEXES ) )
 			continue;
-		const auto &bone = draw.m_pBones[eye.m_Bone];
+		const matrix3x4_t bone = BoneToWorld( draw, eye.m_Bone );
 		Vector headUp, headForward;
 		VectorIRotate( pose.m_Up, bone, headUp );
 		VectorIRotate( pose.m_Forward, bone, headForward );

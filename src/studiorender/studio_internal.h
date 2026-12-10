@@ -303,6 +303,9 @@ struct CStudioPacket
 	CStudioState m_State;
 	int m_Flags, m_HitboxSet;
 	const matrix3x4_t *m_pBones; // flat instance-major rows, m_BoneCount matrices per instance
+	// Array draws pass 2019's StudioArrayInstanceData_t::m_pPoseToWorld: rows that already include the inverse
+	// binds. Every other packet carries bone-to-world rows.
+	bool m_PoseToWorld;
 	int m_BoneCount, m_InstanceCount;
 	const float *m_pFlexWeights, *m_pFlexDelayedWeights;
 	int m_FlexCount;
@@ -413,6 +416,9 @@ void SubmitDestroyDecalList( CStudioDecalHandle &handle );
 
 // Replay helpers share the prepared geometry and the current recording-owner scratch.
 void BuildPose( const CPreparedModel &model, int lod, const matrix3x4_t *pBones, matrix3x4_t *pPose );
+void BuildInstancePose( const CStudioPacket &draw, matrix3x4_t *pPose );
+// The packet's bone-to-world row, whichever form the packet carries.
+matrix3x4_t BoneToWorld( const CStudioPacket &draw, int bone );
 void BeginFaceDraw( const CStudioPacket &draw, CStudioScratch &scratch );
 void EvaluateFace( const CStudioPacket &draw, int submodel, CStudioScratch &scratch );
 void FlexMesh( const CStudioPacket &draw, int mesh, CStudioScratch &scratch, bool resolveCpu = true );

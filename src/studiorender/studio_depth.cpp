@@ -174,7 +174,7 @@ void DrawStudioDepth( IMatRenderContext &ctx, const CStudioPacket &draw, CStudio
 	{
 		// Every instance of an array draw has its own pose and flex weights.
 		const CStudioPacket view = InstancePacket( draw, instance );
-		BuildPose( model, draw.m_List.m_Lod, view.m_pBones, scratch.m_Pose.Base() );
+		BuildInstancePose( view, scratch.m_Pose.Base() );
 		BeginFaceDraw( draw, scratch );
 		for ( int part = 0; part < model.m_BodyParts.Count(); ++part )
 		{

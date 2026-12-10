@@ -700,6 +700,7 @@ void CStudioRender::SubmitArray( StudioOp op, studiohwdata_t *pHW, int count,
 		const float pixels = ctx->ComputePixelWidthOfSphere( origin, 0.5f );
 		const auto list = SelectList( *pModel, pRun->m_nLOD, pRun->m_nBody, Skin( pRun->m_nSkin ) );
 		auto draw = DrawPacket( list, op, flags, nullptr, boneCount, last - first, origin, pixels );
+		draw.m_PoseToWorld = true;
 		draw.m_FlexCount = pModel->m_FlexCount;
 		draw.m_StaticLighting = pRun->m_pLightingState != nullptr;
 		SubmitArrayDraw( *ctx, draw, pRun, instanceStride );
@@ -720,6 +721,7 @@ void CStudioRender::DrawModelArrayStaticProp( const DrawModelInfo_t &info, int c
 	float metric;
 	const auto list = SelectDrawList( *pModel, info, pixels, metric );
 	auto draw = DrawPacket( list, StudioOp::DrawArray, 0, nullptr, pInstances[0].m_nBoneCount, count, origin, pixels );
+	draw.m_PoseToWorld = true;
 	// 2019's fast path never flexes or wireframes, whatever the studio config says.
 	draw.m_State.m_Config.bFlex = false;
 	draw.m_State.m_Config.bWireframe = false;
