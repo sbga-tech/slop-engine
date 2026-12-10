@@ -854,10 +854,10 @@ inline bool C_BasePlayer::IsHLTV() const
 //-----------------------------------------------------------------------------
 inline bool	C_BasePlayer::IsBehindLocalPlayer( void )
 {
-	// Valid data?
-	if ( m_nBehindLocalPlayerFrame != gpGlobals->framecount )
-		return false;
-
+	// Every query in a frame gets the same answer: bone setup can run before this player's client-side animation
+	// update (the third-person camera's collision trace sets up bones), so test here rather than reporting
+	// "not behind" until the update runs.
+	TestBehindLocalPlayer();
 	return m_bBehindLocalPlayer;
 }
 
