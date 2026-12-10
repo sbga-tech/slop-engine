@@ -12,6 +12,14 @@
 /game/**/*.exe
 /game/**/*.pdb
 /game/bin/x64/sdk2013/
+/game/*.dat
+/game/left4slop2/shaders/
+/game/left4slop2/console.log
+/game/left4slop2/demoheader.tmp
+/game/left4slop2/modelsounds.cache
+/game/left4slop2/serverconfig.vdf
+/game/left4slop2/stats.txt
+/game/left4slop2/voice_ban.dt
 
 # libraries the tree builds itself that src/.gitignore misses, and VPC/MSBuild intermediates
 /src/lib/public/x64/libz.lib
@@ -19,3 +27,15 @@
 *.recipe
 /src/materialsystem/stdshaders_dx12/generated/
 *.vcxproj.FileListAbsolute.txt
+/src/lib/common/vc8/
+/src/lib/common/x64/bzip2.lib
+/src/lib/common/x64/mxtoolkitwin32.lib
+/src/lib/public/x64/binkdec.lib
+/src/lib/public/x64/binkmovie.lib
+/src/lib/public/x64/particles_server.lib
+/src/lib/public/x64/responselib.lib
+/src/lib/public/x64/speex.lib
+/src/matchmaking/Release_*/
+/src/materialsystem/shaderapidx12/Release/
+/src/materialsystem/stdshaders_dx12/Release_dx12/
+/src/vscript/languages/squirrel3/sqdbg/serialize_state.inl
