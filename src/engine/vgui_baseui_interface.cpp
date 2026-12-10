@@ -2506,8 +2506,13 @@ void VGui_ActivateMouse()
 	if ( !g_ClientDLL )
 		return;
 
-	// Don't mess with mouse if not active
-	if ( !game->IsActiveApp() )
+	// Don't mess with mouse if not active. A window shown while the user works in another app still gets
+	// WM_ACTIVATEAPP, so the game only takes the mouse while its window is the foreground window.
+	bool bActive = game->IsActiveApp();
+#ifdef IS_WINDOWS_PC
+	bActive = bActive && ::GetForegroundWindow() == (HWND)game->GetMainWindow();
+#endif
+	if ( !bActive )
 	{
 		g_ClientDLL->IN_DeactivateMouse ();
 		return;

@@ -17,6 +17,7 @@
 #include "kbutton.h"
 #include "ehandle.h"
 #include "inputsystem/analogcode.h"
+#include "inputsystem/iinputstacksystem.h"
 #include "shareddefs.h"
 
 typedef uint32 CRC32_t;
@@ -210,6 +211,8 @@ protected:
 	bool		m_fMouseInitialized;
 	// Is the mosue active?
 	bool		m_fMouseActive;
+	// The engine's game input context: cursor recentring and hiding only take effect while it is topmost.
+	InputContextHandle_t m_hInputContext;
 	// Has the joystick advanced initialization been run?
 	bool		m_fJoystickAdvancedInit;
 	// Used to support hotplugging by reinitializing the advanced joystick system when we toggle between some/none joysticks.

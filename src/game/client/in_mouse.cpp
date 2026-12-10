@@ -126,10 +126,6 @@ ConVar cl_mouselook( "cl_mouselook", "1", FCVAR_ARCHIVE | FCVAR_NOT_CONNECTED | 
 
 ConVar cl_mouseenable( "cl_mouseenable", "1", FCVAR_RELEASE );
 
-// From other modules...
-void GetVGUICursorPos( int& x, int& y );
-void SetVGUICursorPos( int x, int y );
-
 //-----------------------------------------------------------------------------
 // Purpose: Hides cursor and starts accumulation/re-centering
 //-----------------------------------------------------------------------------
@@ -149,6 +145,7 @@ void CInput::ActivateMouse (void)
 		m_fMouseActive = true;
 
 		ResetMouse();
+		g_pInputStackSystem->SetCursorIcon( m_hInputContext, INPUT_CURSOR_HANDLE_INVALID );
 #if defined( USE_SDL ) || defined( OSX )
 		int dx, dy;
 		engine->GetMouseDelta( dx, dy, true );
@@ -186,7 +183,7 @@ void CInput::DeactivateMouse (void)
 #endif
 		}
 		m_fMouseActive = false;
-		vgui::surface()->SetCursor( vgui::dc_arrow );
+		g_pInputStackSystem->SetCursorIcon( m_hInputContext, inputsystem->GetStandardCursor( INPUT_CURSOR_ARROW ) );
 #if defined( USE_SDL ) || defined( OSX )
 		// now put the mouse back in the middle of the screen
 		ResetMouse();
@@ -650,17 +647,17 @@ void CInput::AccumulateMouse( int nSlot )
 //-----------------------------------------------------------------------------
 void CInput::GetMousePos(int &ox, int &oy)
 {
-	GetVGUICursorPos( ox, oy );
+	inputsystem->GetCursorPosition( &ox, &oy );
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Force raw mouse position
+// Purpose: Force raw mouse position; only takes effect while the game's input context is topmost
 // Input  : x - 
 //			y - 
 //-----------------------------------------------------------------------------
 void CInput::SetMousePos(int x, int y)
 {
-	SetVGUICursorPos(x, y);
+	g_pInputStackSystem->SetCursorPosition( m_hInputContext, x, y );
 }
 
 //-----------------------------------------------------------------------------
@@ -683,8 +680,8 @@ void CInput::MouseMove( int nSlot, CUserCmd *cmd )
 	view->StopPitchDrift ();
 
 	//jjb - this disables normal mouse control if the user is trying to 
-	//      move the camera, or if the mouse cursor is visible 
-	if ( !GetPerUser( nSlot ).m_fCameraInterceptingMouse && !vgui::surface()->IsCursorVisible() )
+	//      move the camera, or if something above the game (vgui) owns the cursor
+	if ( !GetPerUser( nSlot ).m_fCameraInterceptingMouse && g_pInputStackSystem->IsTopmostEnabledContext( m_hInputContext ) )
 	{
 		// Sample mouse one more time
 		AccumulateMouse( nSlot );

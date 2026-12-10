@@ -97,19 +97,6 @@ void ss_splitmode_changed( IConVar *pConVar, const char *pOldString, float flOld
 static ConVar ss_splitmode( "ss_splitmode", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_GAMECONSOLE, "Two player split screen mode (0 - recommended settings base on the width, 1 - horizontal, 2 - vertical (only allowed in widescreen)", ss_splitmode_changed );
 
 
-void GetVGUICursorPos( int& x, int& y )
-{
-	vgui::input()->GetCursorPos(x, y);
-}
-
-void SetVGUICursorPos( int x, int y )
-{
-	if ( !g_bTextMode )
-	{
-		vgui::input()->SetCursorPos(x, y);
-	}
-}
-
 class CHudTextureHandleProperty : public vgui::IPanelAnimationPropertyConverter
 {
 public:

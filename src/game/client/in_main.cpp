@@ -1759,6 +1759,7 @@ void CInput::Init_All (void)
 	m_fMouseInitialized	= false;
 	m_fRestoreSPI		= false;
 	m_fMouseActive		= false;
+	m_hInputContext		= engine->GetInputContext( ENGINE_INPUT_CONTEXT_GAME );
 	Q_memset( m_rgOrigMouseParms, 0, sizeof( m_rgOrigMouseParms ) );
 	Q_memset( m_rgNewMouseParms, 0, sizeof( m_rgNewMouseParms ) );
 	Q_memset( m_rgCheckMouseParam, 0, sizeof( m_rgCheckMouseParam ) );
