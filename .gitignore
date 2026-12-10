@@ -12,6 +12,7 @@
 /game/**/*.exe
 /game/**/*.pdb
 /game/bin/x64/sdk2013/
+/game/bin/x64/vrad_restir_shaders/
 /game/*.dat
 /game/left4slop2/shaders/
 /game/left4slop2/console.log
@@ -20,6 +21,8 @@
 /game/left4slop2/serverconfig.vdf
 /game/left4slop2/stats.txt
 /game/left4slop2/voice_ban.dt
+/game/left4slop2/cfg/config.cfg
+/game/left4slop2/cfg/video.txt
 
 # libraries the tree builds itself that src/.gitignore misses, and VPC/MSBuild intermediates
 /src/lib/public/x64/libz.lib
