@@ -68,7 +68,7 @@ static void OnPbrNmsChanged( IConVar *, const char *, float )
 		mode->Request( mode->Enabled() );
 }
 ConVar r_shadowmap_enable( "r_shadowmap_enable", "1", FCVAR_ARCHIVE, "Enable runtime shadow maps; 0 retains selected direct lighting and all baked visibility", true, 0, true, 1 );
-ConVar r_shadowmap_max_realtime_lights( "r_shadowmap_max_realtime_lights", "4", FCVAR_ARCHIVE, "Moving-caster overlay cap: lights whose emitter or traced spot aim is in front of the main camera first, then PVS-eligible lights behind it, nearest anchor first within each; the cap chooses only the per-frame work chart and wide filter (every runtime light is lit by its record regardless); 0 has no budget limit; invalid values use 4; sun excluded" );
+ConVar r_shadowmap_max_realtime_lights( "r_shadowmap_max_realtime_lights", "4", FCVAR_ARCHIVE, "Moving-caster overlay cap: lights whose shadow of a character or other animated caster reaches the view first, then lights whose emitter or traced spot aim is in front of the main camera, then PVS-eligible lights behind it, nearest anchor first within each; the cap chooses only the per-frame work chart and wide filter (every runtime light is lit by its record regardless); 0 has no budget limit; invalid values use 4; sun excluded" );
 ConVar r_shadowmap_realtime_fade_seconds( "r_shadowmap_realtime_fade_seconds", "0.5", FCVAR_ARCHIVE, "Real-time seconds for a full overlay handoff: parallel fade-out then fade-in, half each; 0 switches immediately; invalid values use 0.5" );
 ConVar r_csm_distance( "r_csm_distance", "4096", FCVAR_ARCHIVE, "Sun cascade receiver distance", true, 128, true, 32768 );
 ConVar r_csm_cascades( "r_csm_cascades", "2", FCVAR_ARCHIVE, "Dynamic sun cascades (1-4). Fewer cascades keep the nearest splits of r_csm_distance; receivers beyond them use the static sun map, which has no dynamic casters", true, 1, true, 4 );
@@ -1625,6 +1625,10 @@ static const float kSelectionFrustumPadDegrees=15.0f;
 // aim point is inside that view. The aim point prevents a wall-mounted spotlight whose source is just outside the
 // camera frustum from losing every chart slot to unrelated emitters that happen to be in front of the camera.
 static const float kSelectionFacedPriority=1.0e6f;
+// Above both tiers: lights whose shadow of a moving caster reaches the view. Only the overlay draws those casters
+// (their static charts hold none), so the budget goes to the lights that actually ground characters.
+static const float kSelectionMovingCasterPriority=1.0e12f;
+bool LocalShadowsMovingCaster( const LocalLight_t &local );
 
 bool SelectionFrustumVolume( const CViewSetup &setup, ShadowCasterVolume_t &volume )
 {
@@ -1727,6 +1731,7 @@ void UpdateRealtimeSelection( const CViewSetup &setup )
 			ShadowLocalProximityScore(setup.origin,local.world.origin,local.selectionAim,eligible,styledRadiance) :
 			ShadowLocalProximityScore(setup.origin,local.world.origin,eligible,styledRadiance);
 		if ( LocalEmitterFaced(local,frustum) ) local.score*=kSelectionFacedPriority;
+		if ( local.score>0 && LocalShadowsMovingCaster(local) ) local.score*=kSelectionMovingCasterPriority;
 		// S3: every PVS-eligible shadowed runtime light reaching the padded frustum wants a static chart, independent
 		// of the top-N residency and of r_shadowmap_enable (4.3 keeps the static charts with shadows off).
 		const float chartRadius=MAX(local.influence.zFar,1.0f);
@@ -2727,6 +2732,26 @@ bool LocalFaceProjection( const LocalLight_t &local, int face, int size, int use
 	else { forward=local.world.normal; VectorNormalize(forward); ShadowMapScene_SunBasis(forward,right,up); }
 	SetupLightView(view,local.world.origin,forward,up,projection,nearDepth,farDepth,size,false,0,tanRenderedHalfFov);
 	return ExtractVolume(clip,volume);
+}
+// Whether one of the last caster query's uncertified (animated, deforming) casters lies in the light's influence with
+// a shadow that reaches the last main view's receiver region. Those casters exist only in the per-frame overlay.
+bool LocalShadowsMovingCaster( const LocalLight_t &local )
+{
+	const ShadowCasterSnapshot_t &snapshot=g_CasterSnapshot;
+	if ( snapshot.mapGeneration!=g_MapGeneration ) return false;
+	ShadowCasterCull_t cull;
+	float nearDepth,nominalTan;
+	if ( !LocalShadowRange(local,0.1f,nearDepth,cull.farDistance,nominalTan) ) return false;
+	cull.sun=false; cull.margin=kReceiverMargin; cull.origin=local.world.origin; cull.tanMargin=0;
+	const bool region=g_ReceiverRegion.frame>=0;
+	for ( int i=0;i<snapshot.casters.Count();++i )
+	{
+		const ShadowMapSceneCaster_t &caster=snapshot.casters[i];
+		if ( caster.immutable || snapshot.keys[i].certified ) continue;
+		if ( !ShadowMapScene_VolumeIntersectsBox(local.influence,caster.mins,caster.maxs) ) continue;
+		if ( !region || !CasterCulled(cull,caster) ) return true;
+	}
+	return false;
 }
 bool StaticChartSamplable( const LocalLight_t &local, int face, float nearDepth, float farDepth )
 {
@@ -5383,6 +5408,20 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	query.m_vecMins.Init(FLT_MAX,FLT_MAX,FLT_MAX); query.m_vecMaxs.Init(-FLT_MAX,-FLT_MAX,-FLT_MAX);
 	const bool staticDirty=(data->shadowsEnabled || data->staticSunOnly) && g_StaticPendingCharts>0;
 	bool needsCasters=g_Sun>=0;
+	// Overlay selection looks for moving casters in every candidate light (LocalShadowsMovingCaster reads this query's
+	// snapshot next frame), so cover the candidates as well as the resident lights.
+	for ( int i=0;data->shadowsEnabled && i<g_Locals.Count();++i )
+	{
+		const LocalLight_t &light=g_Locals[i];
+		if ( !(light.score>0) ) continue;
+		needsCasters=true;
+		if ( light.world.radius<=0 )
+		{
+			query.m_vecMins.Init(MIN_COORD_FLOAT,MIN_COORD_FLOAT,MIN_COORD_FLOAT);
+			query.m_vecMaxs.Init(MAX_COORD_FLOAT,MAX_COORD_FLOAT,MAX_COORD_FLOAT);
+		}
+		else AddBounds(query.m_vecMins,query.m_vecMaxs,light.influence.mins,light.influence.maxs);
+	}
 	for ( int i=0;i<data->relevant.Count();++i )
 	{
 		if ( !data->realtimeLocals[i] ) continue;

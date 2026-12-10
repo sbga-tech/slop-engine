@@ -34,6 +34,17 @@ float PBR_ShadowStaticCompare( uint slots, float3 lightToReceiver, float3 positi
 	g_PbrStaticAtlas.GetDimensions( width, height );
 	return g_PbrStaticAtlas.SampleCmpLevelZero( g_ShadowCmpSampler, texelDepth.xy / float2( width, height ), texelDepth.z );
 }
+// The same single comparison against a top-N light's work chart (its overlay slots), for the compact variant.
+float PBR_ShadowOverlayCompare( uint slots, float3 lightToReceiver, float3 positionWS )
+{
+	const uint slot = PBR_LightOverlaySlot( slots ) + PBR_LightSlotFace( slots, lightToReceiver );
+	float3 texelDepth;
+	if ( !PBR_ShadowSlotProject( slot, positionWS, texelDepth ) )
+		return 1.0;
+	uint width, height;
+	g_PbrWorkPage.GetDimensions( width, height );
+	return g_PbrWorkPage.SampleCmpLevelZero( g_ShadowCmpSampler, texelDepth.xy / float2( width, height ), texelDepth.z );
+}
 
 // The work chart of a top-N light around one receiver: the home face's projection and the receiver-plane depth
 // gradient the cubic filter needs. The chart's matrices, rects and planes come from the light's overlay slots
@@ -102,12 +113,12 @@ PBRShadowChart PBR_MakeShadowChart( uint lightIndex, PBRLightRecord light, uint 
 		// The receiver itself may lie on another face than its offset center; that face's projection decides the core.
 		uint originalFace = c.faceCount == 6u ? PBR_CubeFace( p - light.originRadius.xyz ) : 0u;
 		bool otherFace = originalFace != c.homeFace;
-		c.valid = c.valid && ( otherFace || ShadowMap_InCore( originalClip, c.homeRect.w ) );
+		c.valid = c.valid && ( otherFace || ShadowMap_InCore( originalClip, c.homeRect.z ) );
 		if ( c.valid )
 		{
 			c.homePlane = clip.xy / clip.w * c.tanHalfFov;
 			c.centerDepth = clip.z / clip.w;
-			c.centerPixel = ShadowMap_ClipUV( clip ) * float( c.homeRect.w ) - 0.5;
+			c.centerPixel = ShadowMap_ClipUV( clip ) * float( c.homeRect.z ) - 0.5;
 			c.forward = normalize( forwardAxis );
 			c.right = normalize( rightAxis );
 			c.up = normalize( upAxis );
@@ -123,7 +134,7 @@ PBRShadowChart PBR_MakeShadowChart( uint lightIndex, PBRLightRecord light, uint 
 				otherClip.y = dot( g_LightShadowSlots[base + originalFace].worldToClip[1], originalPoint );
 				otherClip.z = dot( g_LightShadowSlots[base + originalFace].worldToClip[2], originalPoint );
 				otherClip.w = dot( g_LightShadowSlots[base + originalFace].worldToClip[3], originalPoint );
-				c.valid = ShadowMap_InCore( otherClip, g_LightShadowSlots[base + originalFace].rect.w );
+				c.valid = ShadowMap_InCore( otherClip, g_LightShadowSlots[base + originalFace].rect.z );
 			}
 		}
 	}
@@ -156,7 +167,7 @@ float PBR_ShadowOverlayCubic( PBRShadowChart c )
 	float2 w2 = 1.0 - w0 - w1 - w3;
 	float4 wx = float4( w0.x, w1.x, w2.x, w3.x );
 	float4 wy = float4( w0.y, w1.y, w2.y, w3.y );
-	int2 origin = int2( base ) + int2( c.homeRect.yz ) - 1;
+	int2 origin = int2( base ) + int2( c.homeRect.xy ) - 1;
 	float4 columnReference = ( c.centerDepth + dot( c.homeDepthGradient, jitter - f - 1.0 ) ) + c.homeDepthGradient.x * float4( 0.0, 1.0, 2.0, 3.0 );
 	float visibility = 0.0;
 	[unroll] for ( uint rowIdx = 0; rowIdx < 4; rowIdx += 2 )
@@ -174,6 +185,7 @@ float PBR_ShadowOverlayCubic( PBRShadowChart c )
 // 4.3: V = lerp( V_static, min( wideFilter * contact, V_static ), overlayWeight ). A light without a static chart is
 // unshadowed on the static side; a top-N light without a valid work chart keeps its static visibility. contact: the
 // receiver has a per-pixel surface whose Bend masks this frame (a detail sprite gathered in the vertex stage has not).
+// The compact variant (PBR_LEAN) replaces the wide filter and contact mask with one comparison of the work chart.
 float PBR_LocalVisibility( uint lightIndex, PBRLightRecord light, uint slots, float3 positionWS, float3 normal, float2 screenPos, bool sample, bool contact, inout uint samples )
 {
 	[branch] if ( !sample )
@@ -186,22 +198,26 @@ float PBR_LocalVisibility( uint lightIndex, PBRLightRecord light, uint slots, fl
 		++samples;
 	}
 	float visibility = staticVisibility;
-#if !defined( PBR_LEAN )
 	uint overlaySlot = PBR_LightOverlaySlot( slots );
 	[branch] if ( overlaySlot != PBR_LIGHT_SLOT_NONE )
 	{
+		float weight = saturate( g_LightShadowSlots[overlaySlot].depthPlaneWeight.w );
+#if defined( PBR_LEAN )
+		float dynamicVisibility = min( PBR_ShadowOverlayCompare( slots, positionWS - light.originRadius.xyz, positionWS ), staticVisibility );
+		visibility = lerp( staticVisibility, dynamicVisibility, weight );
+		++samples;
+#else
 		PBRShadowChart chart = PBR_MakeShadowChart( lightIndex, light, slots, positionWS, normal );
 		[branch] if ( chart.valid )
 		{
 			// The contact masks are keyed by the record's static chart slot (the frozen record carries no lightId).
 			float contactVisibility = contact ? DX12_LocalContactVisibility( screenPos, staticSlot ) : 1.0;
 			float dynamicVisibility = min( PBR_ShadowOverlayCubic( chart ) * contactVisibility, staticVisibility );
-			float weight = saturate( g_LightShadowSlots[overlaySlot].depthPlaneWeight.w );
 			visibility = lerp( staticVisibility, dynamicVisibility, weight );
 			samples += 16;
 		}
-	}
 #endif
+	}
 	return visibility;
 }
 
