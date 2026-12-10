@@ -34,17 +34,23 @@ float PBR_ShadowStaticCompare( uint slots, float3 lightToReceiver, float3 positi
 	g_PbrStaticAtlas.GetDimensions( width, height );
 	return g_PbrStaticAtlas.SampleCmpLevelZero( g_ShadowCmpSampler, texelDepth.xy / float2( width, height ), texelDepth.z );
 }
-// The same single comparison against a top-N light's work chart (its overlay slots), for the compact variant.
-float PBR_ShadowOverlayCompare( uint slots, float3 lightToReceiver, float3 positionWS )
+#if defined( PBR_LEAN )
+// The same single comparison against a top-N light's work chart (its overlay slots), for the compact variant. Moving
+// casters receive their own shadow here, so the lookup point moves 1.5 texels along the receiver normal: the 2x2
+// comparison footprint then clears the receiver's own depth (the cubic filter offsets and slopes its reference instead).
+float PBR_ShadowOverlayCompare( uint slots, float3 lightToReceiver, float3 positionWS, float3 normal )
 {
 	const uint slot = PBR_LightOverlaySlot( slots ) + PBR_LightSlotFace( slots, lightToReceiver );
+	const float planeToTexel = g_LightShadowSlots[slot].depthPlaneWeight.z;
 	float3 texelDepth;
-	if ( !PBR_ShadowSlotProject( slot, positionWS, texelDepth ) )
+	if ( !( planeToTexel > 0.0 ) ||
+		!PBR_ShadowSlotProject( slot, positionWS + normal * ( 1.5 * length( lightToReceiver ) / planeToTexel ), texelDepth ) )
 		return 1.0;
 	uint width, height;
 	g_PbrWorkPage.GetDimensions( width, height );
 	return g_PbrWorkPage.SampleCmpLevelZero( g_ShadowCmpSampler, texelDepth.xy / float2( width, height ), texelDepth.z );
 }
+#endif
 
 // The work chart of a top-N light around one receiver: the home face's projection and the receiver-plane depth
 // gradient the cubic filter needs. The chart's matrices, rects and planes come from the light's overlay slots
@@ -203,7 +209,7 @@ float PBR_LocalVisibility( uint lightIndex, PBRLightRecord light, uint slots, fl
 	{
 		float weight = saturate( g_LightShadowSlots[overlaySlot].depthPlaneWeight.w );
 #if defined( PBR_LEAN )
-		float dynamicVisibility = min( PBR_ShadowOverlayCompare( slots, positionWS - light.originRadius.xyz, positionWS ), staticVisibility );
+		float dynamicVisibility = min( PBR_ShadowOverlayCompare( slots, positionWS - light.originRadius.xyz, positionWS, normal ), staticVisibility );
 		visibility = lerp( staticVisibility, dynamicVisibility, weight );
 		++samples;
 #else
