@@ -196,6 +196,24 @@ void CPrecacheHandler::PrecachePhysicsSounds( const char *pName, bool bPrecache,
 void CPrecacheHandler::CacheResource( PrecacheResourceType_t nType, const char *pName, 
 	bool bPrecache, ResourceList_t hResourceList, int *pIndex )
 {
+	// PRECACHE_INDEX hands a PARTICLE_MATERIAL's PMaterialHandle in through an int *. The handle is a pointer, so it is
+	// stored pointer-wide: an int store keeps only its low half on x64 and leaves a dangling handle behind.
+	if ( nType == PARTICLE_MATERIAL )
+	{
+		void *hMaterial = NULL;
+#ifdef CLIENT_DLL
+		if ( bPrecache )
+		{
+			hMaterial = ParticleMgr()->GetPMaterial( pName );
+		}
+#endif
+		if ( pIndex )
+		{
+			*reinterpret_cast< void ** >( pIndex ) = hMaterial;
+		}
+		return;
+	}
+
 	if ( bPrecache )
 	{
 		if ( pIndex )
@@ -217,23 +235,6 @@ void CPrecacheHandler::CacheResource( PrecacheResourceType_t nType, const char *
 			if ( hResourceList != RESOURCE_LIST_INVALID )
 			{
 				g_pResourceAccessControl->AddResource( hResourceList, RESOURCE_MATERIAL, pName );
-			}
-			break;
-
-		case PARTICLE_MATERIAL:
-			{
-#ifdef CLIENT_DLL
-				// FIXME: NOTE! This is not 64-bit safe.
-				// Hopefully we can remove PARTICLE_MATERIAL soon though.
-				// It can go away once we retire the old-style particle system
-				int nIndex = (int)( ParticleMgr()->GetPMaterial( pName ) );
-#else
-				int nIndex = 0;
-#endif
-				if ( pIndex )
-				{
-					*pIndex = nIndex;
-				}
 			}
 			break;
 

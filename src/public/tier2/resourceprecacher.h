@@ -161,7 +161,7 @@ public:													\
 // NOTE: PRECACHE_INDEX_CONDITIONAL doesn't initialize the index to 0
 // on the assumption that some other conditional will
 
-//MCCLEANUP //NOTE: PRECACHE_INDEX and PRECACHE_INDEX_CONDITIONAL won't work in 64 bit because the old-school particle mgr is sending ptr data types into here. Hopefully the old-school particle mgr will die before this is an issue.
+// For PARTICLE_MATERIAL, _index is the old particle system's PMaterialHandle; the handler stores it pointer-wide.
 
 #define	PRECACHE_INDEX( _type, _name, _index )	pPrecacheHandler->CacheResource( _type, _name, bPrecache, hResourceList, (int*)( &(_index) ) ); 
 #define	PRECACHE_CONDITIONAL( _type, _name, _condition )			\
