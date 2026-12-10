@@ -26,7 +26,7 @@
 
 #define DEFAULT_TICK_INTERVAL_X360	(1.0 / 29.970030) // This matches x360 refresh, but is not critical
 #define DEFAULT_TICK_INTERVAL_PS3	(1.0 / 30.0)
-#define DEFAULT_TICK_INTERVAL_PC	(1.0 / 64.0)
+#define DEFAULT_TICK_INTERVAL_PC	(1.0 / 60.0)	// L4D2's base; its server doubles it to 30 ticks/s
 
 // This is the default, see shareddefs.h for mod-specific value, which can override this
 #if defined( _X360 )
