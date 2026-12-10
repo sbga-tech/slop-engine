@@ -30,6 +30,7 @@ public:
 		m_topLeftArea = NULL;
 		m_topBehindArea = NULL;
 		m_bottomArea = NULL;
+		m_hScriptInstance = NULL;
 
 		// set an ID for interactive editing - loads will overwrite this
 		m_id = m_nextID++;
@@ -92,6 +93,23 @@ public:
 	bool IsUsableByTeam( int teamNumber ) const;
 	CBaseEntity *GetLadderEntity( void ) const;
 
+	// Script access ("CNavLadder" in the VM). The instance lives until the ladder or the VM goes away.
+	HSCRIPT GetScriptInstance( void );
+	void ReleaseScriptInstance( void );
+	int ScriptGetID( void ) const { return GetID(); }
+	void ScriptConnectTo( HSCRIPT hArea );
+	void ScriptDisconnect( HSCRIPT hArea );
+	bool ScriptIsConnected( HSCRIPT hArea, int dir ) const;
+	Vector ScriptGetBottomOrigin( void ) const { return m_bottom; }
+	Vector ScriptGetTopOrigin( void ) const { return m_top; }
+	HSCRIPT ScriptGetBottomArea( void ) const;
+	HSCRIPT ScriptGetTopArea( void ) const;
+	HSCRIPT ScriptGetLadderEntity( void ) const;
+	bool ScriptIsInUse( HSCRIPT hIgnore ) const;
+	float ScriptGetLength( void ) const { return m_length; }
+	float ScriptGetWidth( void ) const { return m_width; }
+	int ScriptGetDir( void ) const { return m_dir; }
+
 private:
 	void FindLadderEntity( void );
 
@@ -115,6 +133,7 @@ private:
 
 	static unsigned int m_nextID;					///< used to allocate unique IDs
 	unsigned int m_id;								///< unique area ID
+	HSCRIPT m_hScriptInstance;						///< owned by g_pScriptVM; NULL until a script asks for this ladder
 };
 typedef CUtlVector< CNavLadder * > NavLadderVector;
 

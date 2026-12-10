@@ -55,6 +55,10 @@ C_BaseEntity *C_BaseButton::GetGlowEntity( void )
 	return m_glowEntity.Get();
 }
 
+//--------------------------------------------------------------------------------------------------------
+IMPLEMENT_CLIENTCLASS_DT( C_ScriptBaseButton, DT_ScriptBaseButton, CScriptBaseButton )
+END_RECV_TABLE()
+
 
 
 //--------------------------------------------------------------------------------------------------------

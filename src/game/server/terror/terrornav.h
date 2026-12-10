@@ -144,6 +144,12 @@ public:
 	void ScriptSetPlaceName( const char *pszName );
 	void ScriptMarkAreaCleared( HSCRIPT hPlayer );
 	bool ScriptIsCleared( HSCRIPT hPlayer ) const;
+	void ScriptConnectToLadder( HSCRIPT hLadder );
+	void ScriptDisconnectLadder( HSCRIPT hLadder );
+	bool ScriptIsConnectedLadder( HSCRIPT hLadder, int dir ) const;
+	void ScriptGetLadders( int dir, HSCRIPT hTable ) const;
+	HSCRIPT ScriptGetElevator( void ) const;
+	void ScriptGetElevatorAreas( HSCRIPT hTable ) const;
 	
 	enum TerrorNavAttributeType
 	{
@@ -732,6 +738,18 @@ public:
 	void ScriptGetAllAreas( HSCRIPT hTable ) const;
 	void ScriptGetNavAreasInRadius( const Vector &pos, float radius, HSCRIPT hTable );
 	void ScriptGetAreasWithAttributes( int bits, HSCRIPT hTable ) const;
+	HSCRIPT ScriptGetLadderByID( int id ) const;
+	HSCRIPT ScriptFindNavAreaAlongRay( const Vector &start, const Vector &end, HSCRIPT hIgnoreArea );
+	void ScriptGetObstructingEntities( HSCRIPT hTable ) const;
+	bool ScriptNavAreaBuildPath( HSCRIPT hStartArea, HSCRIPT hGoalArea, const Vector &goalPos, float maxPathLength, int teamID, bool ignoreNavBlockers ) const;
+	float ScriptNavAreaTravelDistance( HSCRIPT hStartArea, HSCRIPT hEndArea, float maxPathLength ) const;
+	int ScriptGetLadderCount( void ) { return GetLadders().Count(); }
+	void ScriptGetAllLadders( HSCRIPT hTable );
+	HSCRIPT ScriptFindLadderAlongRay( const Vector &start, const Vector &end, HSCRIPT hIgnoreArea );
+	bool ScriptGetNavAreasFromBuildPath( HSCRIPT hStartArea, HSCRIPT hGoalArea, const Vector &goalPos, float maxPathLength, int teamID, bool ignoreNavBlockers, HSCRIPT hTable ) const;
+	void ScriptRegisterAvoidanceObstacle( HSCRIPT hEntity );
+	void ScriptUnregisterAvoidanceObstacle( HSCRIPT hEntity );
+	void ScriptGetNavAreasOverlappingEntityExtent( HSCRIPT hEntity, HSCRIPT hTable );
 
 protected:
 	virtual void BeginCustomAnalysis( bool bIncremental );

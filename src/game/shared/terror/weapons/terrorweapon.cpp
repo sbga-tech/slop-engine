@@ -175,6 +175,19 @@ BEGIN_DATADESC( CTerrorWeapon )
 	//DEFINE_FUNCTION( GiveThink ),
 END_DATADESC()
 
+BEGIN_ENT_SCRIPTDESC( CTerrorWeapon, CBaseAnimating, "Weapon" )
+	DEFINE_SCRIPTFUNC( GetMaxClip1, "" )
+	DEFINE_SCRIPTFUNC( GetMaxClip2, "" )
+	DEFINE_SCRIPTFUNC( GetDefaultClip1, "" )
+	DEFINE_SCRIPTFUNC( GetDefaultClip2, "" )
+	DEFINE_SCRIPTFUNC( Clip1, "" )
+	DEFINE_SCRIPTFUNC( Clip2, "" )
+	DEFINE_SCRIPTFUNC( GiveDefaultAmmo, "" )
+	DEFINE_SCRIPTFUNC( Reload, "" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptSetClip1, "SetClip1", "" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptSetClip2, "SetClip2", "" )
+END_SCRIPTDESC();
+
 #endif
 
 

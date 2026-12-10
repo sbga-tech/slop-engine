@@ -91,6 +91,45 @@ IMPLEMENT_SERVERCLASS_ST( CBaseButton, DT_BaseButton )
 END_SEND_TABLE()
 
 
+//-----------------------------------------------------------------------------
+// Script version, uses extents instead of brushes. It has no model to put it in a PVS, so it is always sent.
+//-----------------------------------------------------------------------------
+class CScriptBaseButton : public CBaseButton
+{
+	DECLARE_CLASS( CScriptBaseButton, CBaseButton );
+	DECLARE_SERVERCLASS();
+	DECLARE_DATADESC();
+
+public:
+	void Spawn( void )
+	{
+		BaseClass::Spawn();
+		SetSolid( SOLID_OBB );
+		CollisionProp()->SetCollisionBounds( -m_vExtent, m_vExtent );
+		VPhysicsInitShadow( false, false );
+		SetSolidFlags( FSOLID_NOT_SOLID | FSOLID_NOT_MOVEABLE );
+		DispatchUpdateTransmitState();
+	}
+
+	virtual int UpdateTransmitState( void )
+	{
+		return SetTransmitState( FL_EDICT_ALWAYS );
+	}
+
+private:
+	Vector m_vExtent;
+};
+
+BEGIN_DATADESC( CScriptBaseButton )
+	DEFINE_KEYFIELD( m_vExtent, FIELD_VECTOR, "extent" ),
+END_DATADESC()
+
+LINK_ENTITY_TO_CLASS( script_func_button, CScriptBaseButton );
+
+IMPLEMENT_SERVERCLASS_ST( CScriptBaseButton, DT_ScriptBaseButton )
+END_SEND_TABLE()
+
+
 void CBaseButton::Precache( void )
 {
 	// get door button sounds, for doors which require buttons to open

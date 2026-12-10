@@ -167,6 +167,8 @@ void CNavLadder::ConnectTo( CNavArea *area )
  */
 CNavLadder::~CNavLadder()
 {
+	ReleaseScriptInstance();
+
 	// tell the other areas we are going away
 	FOR_EACH_VEC( TheNavAreas, it )
 	{

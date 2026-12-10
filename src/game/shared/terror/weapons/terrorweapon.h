@@ -134,6 +134,7 @@ public:
 
 #ifndef CLIENT_DLL
 	DECLARE_DATADESC();
+	DECLARE_ENT_SCRIPTDESC();
 #endif
 
 	CTerrorWeapon();
@@ -179,6 +180,9 @@ public:
 	virtual CBaseCombatCharacter *GetDropTarget( void ) const;
 
 	void SetPickedUpOnTransition( void ) { m_bPickedUpOnTransition = true; }
+
+	void ScriptSetClip1( int clip ) { m_iClip1 = clip; }
+	void ScriptSetClip2( int clip ) { m_iClip2 = clip; }
 #endif
 
 	CTerrorPlayer* GetPlayerOwner( void ) const;

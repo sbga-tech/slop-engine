@@ -6045,6 +6045,9 @@ public:
 	bool m_bPrecise;
 	bool m_bCrouch;
 	bool m_bStairs;
+	bool m_bTankOnly;
+	bool m_bMobOnly;
+	bool m_bRemoveAttributes;
 };
 
 
@@ -6054,6 +6057,9 @@ BEGIN_DATADESC( CFuncNavAttributeRegion )
 	DEFINE_KEYFIELD( m_bPrecise, FIELD_BOOLEAN, "precise" ),
 	DEFINE_KEYFIELD( m_bCrouch, FIELD_BOOLEAN, "crouch" ),
 	DEFINE_KEYFIELD( m_bStairs, FIELD_BOOLEAN, "stairs" ),
+	DEFINE_KEYFIELD( m_bTankOnly, FIELD_BOOLEAN, "tank_only" ),
+	DEFINE_KEYFIELD( m_bMobOnly, FIELD_BOOLEAN, "mob_only" ),
+	DEFINE_KEYFIELD( m_bRemoveAttributes, FIELD_BOOLEAN, "remove_attributes" ),
 END_DATADESC()
 
 
@@ -6062,6 +6068,34 @@ LINK_ENTITY_TO_CLASS( func_nav_attribute_region, CFuncNavAttributeRegion );
 // The point version of the nav attribute region is functionally identical to the brush version. The benefit of the point
 // version is that it can be spawned dynamically through the commentary system in order to "patch" attributes on the nav.
 LINK_ENTITY_TO_CLASS( point_nav_attribute_region, CFuncNavAttributeRegion );
+
+
+//--------------------------------------------------------------------------------------------------------
+// Identical to func_nav_attribute_region but doesn't require brushes (useful for spawning from script)
+//--------------------------------------------------------------------------------------------------------
+class CScriptNavAttributeRegion : public CFuncNavAttributeRegion
+{
+	DECLARE_DATADESC();
+	DECLARE_CLASS( CScriptNavAttributeRegion, CFuncNavAttributeRegion );
+
+public:
+	virtual void Spawn( void )
+	{
+		BaseClass::Spawn();
+		SetSolid( SOLID_OBB );
+		CollisionProp()->SetCollisionBounds( -m_vExtent, m_vExtent );
+		VPhysicsInitShadow( false, false );
+	}
+
+private:
+	Vector m_vExtent;
+};
+
+BEGIN_DATADESC( CScriptNavAttributeRegion )
+	DEFINE_KEYFIELD( m_vExtent, FIELD_VECTOR, "extent" ),
+END_DATADESC()
+
+LINK_ENTITY_TO_CLASS( script_nav_attribute_region, CScriptNavAttributeRegion );
 
 
 //--------------------------------------------------------------------------------------------------------
@@ -6105,9 +6139,31 @@ void CFuncNavAttributeRegion::InputApplyNavAttributes( inputdata_t &inputdata )
 
 	regionExtent.Init( this );
 
+	int attributes = 0;
+	if ( m_bPrecise )
+	{
+		attributes |= NAV_MESH_PRECISE;
+	}
+	if ( m_bCrouch )
+	{
+		attributes |= NAV_MESH_CROUCH;
+	}
+	if ( m_bStairs )
+	{
+		attributes |= NAV_MESH_STAIRS;
+	}
+	if ( m_bTankOnly )
+	{
+		attributes |= TerrorNavArea::NAV_TANK_ONLY;
+	}
+	if ( m_bMobOnly )
+	{
+		attributes |= TerrorNavArea::NAV_MOB_ONLY;
+	}
+
 	RemoveSolidFlags( FSOLID_NOT_SOLID );
 
-	// Iterate over all areas and set spawn attributes for the ones overlapping the region.
+	// Iterate over all areas and set (or remove) attributes for the ones overlapping the region.
 	// NOTE: DO NOT USE TheNavMesh->ForAllAreasOverlappingExtent, since we want to add a fudge
 	// factor to accommodate regions that are flush with the ground (and areas).
 	FOR_EACH_VEC( TheNavAreas, it )
@@ -6125,18 +6181,15 @@ void CFuncNavAttributeRegion::InputApplyNavAttributes( inputdata_t &inputdata )
 			enginetrace->ClipRayToEntity( ray, MASK_ALL, this, &tr );
 			if ( tr.startsolid )
 			{
-				area->SetSpawnAttributes( area->GetSpawnAttributes() | m_spawnflags );
-				if ( m_bPrecise )
+				if ( m_bRemoveAttributes )
 				{
-					area->SetAttributes( area->GetAttributes() | NAV_MESH_PRECISE );
+					area->RemoveSpawnAttributes( m_spawnflags );
+					area->RemoveAttributes( attributes );
 				}
-				if ( m_bCrouch )
+				else
 				{
-					area->SetAttributes( area->GetAttributes() | NAV_MESH_CROUCH );
-				}
-				if ( m_bStairs )
-				{
-					area->SetAttributes( area->GetAttributes() | NAV_MESH_STAIRS );
+					area->SetSpawnAttributes( area->GetSpawnAttributes() | m_spawnflags );
+					area->SetAttributes( area->GetAttributes() | attributes );
 				}
 			}
 		}
@@ -6174,10 +6227,16 @@ int CFuncNavAttributeRegion::DrawDebugTextOverlays( void )
 // Script access
 //--------------------------------------------------------------------------------------------------------
 template <> ScriptClassDesc_t *GetScriptDesc<TerrorNavArea>( TerrorNavArea * );
+template <> ScriptClassDesc_t *GetScriptDesc<CNavLadder>( CNavLadder * );
 
 static TerrorNavArea *ToNavArea( HSCRIPT hArea )
 {
 	return hArea ? (TerrorNavArea *)g_pScriptVM->GetInstanceValue( hArea, GetScriptDescForClass( TerrorNavArea ) ) : NULL;
+}
+
+static CNavLadder *ToNavLadder( HSCRIPT hLadder )
+{
+	return hLadder ? (CNavLadder *)g_pScriptVM->GetInstanceValue( hLadder, GetScriptDescForClass( CNavLadder ) ) : NULL;
 }
 
 static HSCRIPT ToHScript( CNavArea *area )
@@ -6185,27 +6244,33 @@ static HSCRIPT ToHScript( CNavArea *area )
 	return area ? static_cast< TerrorNavArea * >( area )->GetScriptInstance() : NULL;
 }
 
-// Adds an area to a script table under "area<ID>".
-static void AddAreaToTable( HSCRIPT hTable, CNavArea *area )
+static HSCRIPT ToHScript( CNavLadder *ladder )
+{
+	return ladder ? ladder->GetScriptInstance() : NULL;
+}
+
+// Adds a value to a script table under "<prefix><index>", the keys retail uses ("area0", "ladder3", ...).
+static void AddToTable( HSCRIPT hTable, const char *pszPrefix, int index, HSCRIPT hValue )
 {
 	char szKey[32];
-	V_snprintf( szKey, sizeof( szKey ), "area%u", area->GetID() );
-	g_pScriptVM->SetValue( hTable, szKey, ToHScript( area ) );
+	V_snprintf( szKey, sizeof( szKey ), "%s%d", pszPrefix, index );
+	g_pScriptVM->SetValue( hTable, szKey, hValue );
 }
 
 class CScriptAreaTableFiller
 {
 public:
-	CScriptAreaTableFiller( HSCRIPT hTable ) : m_hTable( hTable ) {}
+	CScriptAreaTableFiller( HSCRIPT hTable ) : m_hTable( hTable ), m_count( 0 ) {}
 
 	bool operator()( CNavArea *area )
 	{
-		AddAreaToTable( m_hTable, area );
+		AddToTable( m_hTable, "area", m_count++, ToHScript( area ) );
 		return true;
 	}
 
 private:
 	HSCRIPT m_hTable;
+	int m_count;
 };
 
 static bool IsValidDirection( int dir )
@@ -6283,7 +6348,7 @@ void TerrorNavArea::ScriptGetAdjacentAreas( int dir, HSCRIPT hTable ) const
 
 	for ( int i = 0; i < GetAdjacentCount( (NavDirType)dir ); ++i )
 	{
-		AddAreaToTable( hTable, GetAdjacentArea( (NavDirType)dir, i ) );
+		AddToTable( hTable, "area", i, ToHScript( GetAdjacentArea( (NavDirType)dir, i ) ) );
 	}
 }
 
@@ -6334,7 +6399,7 @@ void TerrorNavArea::ScriptGetIncomingConnections( int dir, HSCRIPT hTable ) cons
 	const NavConnectVector *pIncoming = GetIncomingConnections( (NavDirType)dir );
 	FOR_EACH_VEC( *pIncoming, it )
 	{
-		AddAreaToTable( hTable, pIncoming->Element( it ).area );
+		AddToTable( hTable, "area", it, ToHScript( pIncoming->Element( it ).area ) );
 	}
 }
 
@@ -6373,6 +6438,59 @@ void TerrorNavArea::ScriptMarkAreaCleared( HSCRIPT hPlayer )
 bool TerrorNavArea::ScriptIsCleared( HSCRIPT hPlayer ) const
 {
 	return IsCleared( ToTerrorPlayer( ToEnt( hPlayer ) ) );
+}
+
+void TerrorNavArea::ScriptConnectToLadder( HSCRIPT hLadder )
+{
+	CNavLadder *ladder = ToNavLadder( hLadder );
+	if ( ladder )
+	{
+		ConnectTo( ladder );
+	}
+}
+
+void TerrorNavArea::ScriptDisconnectLadder( HSCRIPT hLadder )
+{
+	CNavLadder *ladder = ToNavLadder( hLadder );
+	if ( ladder )
+	{
+		Disconnect( ladder );
+	}
+}
+
+bool TerrorNavArea::ScriptIsConnectedLadder( HSCRIPT hLadder, int dir ) const
+{
+	CNavLadder *ladder = ToNavLadder( hLadder );
+	return ladder && dir >= 0 && dir < CNavLadder::NUM_LADDER_DIRECTIONS && IsConnected( ladder, (CNavLadder::LadderDirectionType)dir );
+}
+
+void TerrorNavArea::ScriptGetLadders( int dir, HSCRIPT hTable ) const
+{
+	if ( dir < 0 || dir >= CNavLadder::NUM_LADDER_DIRECTIONS || !hTable )
+		return;
+
+	const NavLadderConnectVector *pLadders = GetLadders( (CNavLadder::LadderDirectionType)dir );
+	FOR_EACH_VEC( *pLadders, it )
+	{
+		AddToTable( hTable, "ladder", it, ToHScript( pLadders->Element( it ).ladder ) );
+	}
+}
+
+HSCRIPT TerrorNavArea::ScriptGetElevator( void ) const
+{
+	return ToHScript( GetElevator() );
+}
+
+void TerrorNavArea::ScriptGetElevatorAreas( HSCRIPT hTable ) const
+{
+	if ( !hTable )
+		return;
+
+	const NavConnectVector &areas = GetElevatorAreas();
+	FOR_EACH_VEC( areas, it )
+	{
+		AddToTable( hTable, "area", it, ToHScript( areas[ it ].area ) );
+	}
 }
 
 BEGIN_SCRIPTDESC_ROOT( TerrorNavArea, "Navigation areas class" )
@@ -6438,6 +6556,106 @@ BEGIN_SCRIPTDESC_ROOT( TerrorNavArea, "Navigation areas class" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptIsVisible, "IsVisible", "( point ) - Return true if area is visible from the given eyepoint" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetPlaceName, "GetPlaceName", "Get place name" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptSetPlaceName, "SetPlaceName", "( name ) - Set place name" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptConnectToLadder, "ConnectToLadder", "( ladder, dir ) - Connect this area to given ladder" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptDisconnectLadder, "DisconnectLadder", "( ladder ) - Disconnect this area from given ladder" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsConnectedLadder, "IsConnectedLadder", "( ladder, dir ) - Return true if given area is connected to ladder in given direction" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetLadders, "GetLadders", "( table ) - Fills a passed in table of ladders in direction" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetElevator, "GetElevator", "Returns the elevator if in an elevator's path" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetElevatorAreas, "GetElevatorAreas", "( table ) - Fills table with a collection of areas reachable via elevator from this area" )
+END_SCRIPTDESC();
+
+
+//--------------------------------------------------------------------------------------------------------
+HSCRIPT CNavLadder::GetScriptInstance( void )
+{
+	if ( !m_hScriptInstance )
+	{
+		m_hScriptInstance = g_pScriptVM->RegisterInstance( this );
+	}
+	return m_hScriptInstance;
+}
+
+void CNavLadder::ReleaseScriptInstance( void )
+{
+	if ( m_hScriptInstance )
+	{
+		g_pScriptVM->RemoveInstance( m_hScriptInstance );
+		m_hScriptInstance = NULL;
+	}
+}
+
+void CNavLadder::ScriptConnectTo( HSCRIPT hArea )
+{
+	TerrorNavArea *area = ToNavArea( hArea );
+	if ( area )
+	{
+		ConnectTo( area );
+	}
+}
+
+void CNavLadder::ScriptDisconnect( HSCRIPT hArea )
+{
+	TerrorNavArea *area = ToNavArea( hArea );
+	if ( area )
+	{
+		Disconnect( area );
+	}
+}
+
+bool CNavLadder::ScriptIsConnected( HSCRIPT hArea, int dir ) const
+{
+	TerrorNavArea *area = ToNavArea( hArea );
+	return area && dir >= 0 && dir < NUM_LADDER_DIRECTIONS && IsConnected( area, (LadderDirectionType)dir );
+}
+
+HSCRIPT CNavLadder::ScriptGetBottomArea( void ) const
+{
+	return ToHScript( m_bottomArea );
+}
+
+HSCRIPT CNavLadder::ScriptGetTopArea( void ) const
+{
+	return ToHScript( m_topForwardArea );
+}
+
+HSCRIPT CNavLadder::ScriptGetLadderEntity( void ) const
+{
+	return ToHScript( GetLadderEntity() );
+}
+
+bool CNavLadder::ScriptIsInUse( HSCRIPT hIgnore ) const
+{
+	return IsInUse( ToBasePlayer( ToEnt( hIgnore ) ) );
+}
+
+class CNavLadderScriptInstanceHelper : public IScriptInstanceHelper
+{
+	bool ToString( void *p, char *pBuf, int bufSize )
+	{
+		V_snprintf( pBuf, bufSize, "([%u] Ladder)", static_cast< CNavLadder * >( p )->GetID() );
+		return true;
+	}
+};
+
+static CNavLadderScriptInstanceHelper g_NavLadderScriptInstanceHelper;
+
+BEGIN_SCRIPTDESC_ROOT( CNavLadder, "Navigation ladders class" )
+	DEFINE_SCRIPT_INSTANCE_HELPER( &g_NavLadderScriptInstanceHelper )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetID, "GetID", "Get ladder ID." )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptConnectTo, "ConnectTo", "Connect this ladder to given area" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptDisconnect, "Disconnect", "Disconnect this ladder from given area" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsConnected, "IsConnected", "Return true if given ladder is connected in given direction" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetBottomOrigin, "GetBottomOrigin", "World coords of the bottom of the ladder" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetTopOrigin, "GetTopOrigin", "World coords of the top of the ladder" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetBottomArea, "GetBottomArea", "Area of the bottom of the ladder" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetTopArea, "GetTopArea", "Area of the top of the ladder" )
+	DEFINE_SCRIPTFUNC( IsUsableByTeam, "Returns true if ladder is usable for team" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetLadderEntity, "GetLadderEntity", "Returns the ladder entity" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsInUse, "IsInUse", "Return true if someone is on this ladder (other than 'ignore')" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetLength, "GetLength", "Return the length of the ladder" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetWidth, "GetWidth", "Return the width of the ladder" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetDir, "GetDir", "Return the way the ladder faces (ie: surface normal of climbable side)" )
+	DEFINE_SCRIPTFUNC( GetPosAtHeight, "Return x,y coordinate of the ladder at a given height" )
 END_SCRIPTDESC();
 
 
@@ -6447,6 +6665,10 @@ void TerrorNavMesh::ReleaseScriptInstances( void )
 	FOR_EACH_VEC( TheNavAreas, it )
 	{
 		static_cast< TerrorNavArea * >( TheNavAreas[ it ] )->ReleaseScriptInstance();
+	}
+	FOR_EACH_VEC( GetLadders(), it )
+	{
+		GetLadders()[ it ]->ReleaseScriptInstance();
 	}
 }
 
@@ -6469,7 +6691,7 @@ void TerrorNavMesh::ScriptGetAllAreas( HSCRIPT hTable ) const
 {
 	FOR_EACH_VEC( TheNavAreas, it )
 	{
-		AddAreaToTable( hTable, TheNavAreas[ it ] );
+		AddToTable( hTable, "area", it, ToHScript( TheNavAreas[ it ] ) );
 	}
 }
 
@@ -6485,9 +6707,127 @@ void TerrorNavMesh::ScriptGetAreasWithAttributes( int bits, HSCRIPT hTable ) con
 	{
 		if ( TheNavAreas[ it ]->HasAttributes( bits ) )
 		{
-			AddAreaToTable( hTable, TheNavAreas[ it ] );
+			AddToTable( hTable, "area", it, ToHScript( TheNavAreas[ it ] ) );
 		}
 	}
+}
+
+HSCRIPT TerrorNavMesh::ScriptGetLadderByID( int id ) const
+{
+	return ToHScript( GetLadderByID( id ) );
+}
+
+HSCRIPT TerrorNavMesh::ScriptFindNavAreaAlongRay( const Vector &start, const Vector &end, HSCRIPT hIgnoreArea )
+{
+	CNavArea *area;
+	CNavLadder *ladder;
+	return FindNavAreaOrLadderAlongRay( start, end, &area, &ladder, ToNavArea( hIgnoreArea ) ) ? ToHScript( area ) : NULL;
+}
+
+HSCRIPT TerrorNavMesh::ScriptFindLadderAlongRay( const Vector &start, const Vector &end, HSCRIPT hIgnoreArea )
+{
+	CNavArea *area;
+	CNavLadder *ladder;
+	return FindNavAreaOrLadderAlongRay( start, end, &area, &ladder, ToNavArea( hIgnoreArea ) ) ? ToHScript( ladder ) : NULL;
+}
+
+void TerrorNavMesh::ScriptGetObstructingEntities( HSCRIPT hTable ) const
+{
+	if ( !hTable )
+		return;
+
+	const CUtlVector< INavAvoidanceObstacle * > &obstacles = GetObstructions();
+	FOR_EACH_VEC( obstacles, it )
+	{
+		CBaseEntity *entity = obstacles[ it ]->GetObstructingEntity();
+		if ( entity )
+		{
+			AddToTable( hTable, "obstruction", it, ToHScript( entity ) );
+		}
+	}
+}
+
+// A zero goal position means "path to the goal area's center".
+bool TerrorNavMesh::ScriptNavAreaBuildPath( HSCRIPT hStartArea, HSCRIPT hGoalArea, const Vector &goalPos, float maxPathLength, int teamID, bool ignoreNavBlockers ) const
+{
+	ShortestPathCost cost;
+	return NavAreaBuildPath( ToNavArea( hStartArea ), ToNavArea( hGoalArea ), NULL, goalPos == vec3_origin ? NULL : &goalPos, cost, NULL, maxPathLength, teamID, ignoreNavBlockers );
+}
+
+float TerrorNavMesh::ScriptNavAreaTravelDistance( HSCRIPT hStartArea, HSCRIPT hEndArea, float maxPathLength ) const
+{
+	ShortestPathCost cost;
+	return NavAreaTravelDistance( ToNavArea( hStartArea ), ToNavArea( hEndArea ), cost, maxPathLength );
+}
+
+void TerrorNavMesh::ScriptGetAllLadders( HSCRIPT hTable )
+{
+	if ( !hTable )
+		return;
+
+	FOR_EACH_VEC( GetLadders(), it )
+	{
+		AddToTable( hTable, "ladder", it, ToHScript( GetLadders()[ it ] ) );
+	}
+}
+
+// Fills the table with the path's areas from the goal (or the area closest to goalPos) back to, but not including,
+// the start area.
+bool TerrorNavMesh::ScriptGetNavAreasFromBuildPath( HSCRIPT hStartArea, HSCRIPT hGoalArea, const Vector &goalPos, float maxPathLength, int teamID, bool ignoreNavBlockers, HSCRIPT hTable ) const
+{
+	CNavArea *startArea = ToNavArea( hStartArea );
+	CNavArea *goalArea = ToNavArea( hGoalArea );
+	bool hasGoalPos = goalPos != vec3_origin;
+	if ( !startArea || ( !goalArea && !hasGoalPos ) || !hTable )
+		return false;
+
+	ShortestPathCost cost;
+	CNavArea *closestArea = NULL;
+	if ( !NavAreaBuildPath( startArea, goalArea, NULL, hasGoalPos ? &goalPos : NULL, cost, &closestArea, maxPathLength, teamID, ignoreNavBlockers ) )
+		return false;
+
+	int count = 0;
+	for ( CNavArea *area = goalArea ? goalArea : closestArea; area && area->GetParent(); area = area->GetParent() )
+	{
+		AddToTable( hTable, "area", count++, ToHScript( area ) );
+	}
+	return true;
+}
+
+void TerrorNavMesh::ScriptRegisterAvoidanceObstacle( HSCRIPT hEntity )
+{
+	INavAvoidanceObstacle *obstacle = dynamic_cast< INavAvoidanceObstacle * >( ToEnt( hEntity ) );
+	if ( obstacle )
+	{
+		RegisterAvoidanceObstacle( obstacle );
+	}
+}
+
+void TerrorNavMesh::ScriptUnregisterAvoidanceObstacle( HSCRIPT hEntity )
+{
+	INavAvoidanceObstacle *obstacle = dynamic_cast< INavAvoidanceObstacle * >( ToEnt( hEntity ) );
+	if ( obstacle )
+	{
+		UnregisterAvoidanceObstacle( obstacle );
+	}
+}
+
+void TerrorNavMesh::ScriptGetNavAreasOverlappingEntityExtent( HSCRIPT hEntity, HSCRIPT hTable )
+{
+	CBaseEntity *entity = ToEnt( hEntity );
+	if ( !entity || !hTable )
+		return;
+
+	Extent extent;
+	extent.Init( entity );
+	// Physics props and hurt triggers float above the areas they stand on or cover; reach down a player's height.
+	if ( FClassnameIs( entity, "prop_physics" ) || FClassnameIs( entity, "trigger_hurt" ) )
+	{
+		extent.lo.z -= 71.0f;
+	}
+
+	CScriptAreaTableFiller filler( hTable );
+	ForAllAreasOverlappingExtent( filler, extent );
 }
 
 BEGIN_SCRIPTDESC( TerrorNavMesh, CNavMesh, "The nav mesh" )
@@ -6498,4 +6838,16 @@ BEGIN_SCRIPTDESC( TerrorNavMesh, CNavMesh, "The nav mesh" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetAllAreas, "GetAllAreas", "Arguments: ( table ) - fills a passed in table of all nav areas" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetNavAreasInRadius, "GetNavAreasInRadius", "Arguments: ( origin, radius, table ) - fills a passed in table of nav areas within radius" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetAreasWithAttributes, "GetAreasWithAttributes", "Arguments: ( bits, table ) - fills a passed in table of all nav areas that have the specified attributes" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetLadderByID, "GetLadderByID", "Arguments: ( ladderID ) - get nav ladder by ID" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptFindNavAreaAlongRay, "FindNavAreaAlongRay", "Arguments: ( startpos, endpos, ignoreAreaID ) - get nav area from ray" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetObstructingEntities, "GetObstructingEntities", "Arguments: ( table ) - fills a passed in table of all obstructing entities" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptNavAreaBuildPath, "NavAreaBuildPath", "Arguments: ( area, area, goalPos, flMaxPathLength, teamID, ignoreNavBlockers ) - returns true if a path exists" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptNavAreaTravelDistance, "NavAreaTravelDistance", "Arguments: ( area, area, flMaxPathLength ) - compute distance between two areas. Return -1 if can't reach 'endArea' from 'startArea'" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetLadderCount, "GetLadderCount", "return total number of nav ladders" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetAllLadders, "GetAllLadders", "Arguments: ( table ) - fills a passed in table of all nav ladders" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptFindLadderAlongRay, "FindLadderAlongRay", "Arguments: ( startpos, endpos, ignoreArea ) - get nav ladder from ray" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetNavAreasFromBuildPath, "GetNavAreasFromBuildPath", "Arguments: ( table ) - Fills the table with areas from a path. Returns whether a path was found" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptRegisterAvoidanceObstacle, "RegisterAvoidanceObstacle", "Arguments: ( entity ) - registers avoidance obstacle" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptUnregisterAvoidanceObstacle, "UnregisterAvoidanceObstacle", "Arguments: ( entity ) - unregisters avoidance obstacle" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetNavAreasOverlappingEntityExtent, "GetNavAreasOverlappingEntityExtent", "Arguments: ( entity, table ) - fills passed in table with areas overlapping entity's extent" )
 END_SCRIPTDESC();
