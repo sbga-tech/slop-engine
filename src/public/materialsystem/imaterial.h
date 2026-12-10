@@ -383,8 +383,6 @@ enum MaterialVarFlags_t
 	MATERIAL_VAR_DECAL					  = (1 << 16),
 	MATERIAL_VAR_ENVMAPSPHERE			  = (1 << 17), // OBSOLETE
 	MATERIAL_VAR_AOPREPASS				  = (1 << 18),
-	// SDK 2013 name for the 1 << 18 bit; the DX12 shaders test it. 2019 renamed it AOPREPASS.
-	MATERIAL_VAR_NOALPHAMOD				  = (1 << 18),
 	MATERIAL_VAR_ENVMAPCAMERASPACE	      = (1 << 19), // OBSOLETE
 	MATERIAL_VAR_BASEALPHAENVMAPMASK	  = (1 << 20),
 	MATERIAL_VAR_TRANSLUCENT              = (1 << 21),
@@ -397,9 +395,6 @@ enum MaterialVarFlags_t
 	MATERIAL_VAR_WIREFRAME                = (1 << 28),
 	MATERIAL_VAR_ALLOWALPHATOCOVERAGE     = (1 << 29),
 	MATERIAL_VAR_ALPHA_MODIFIED_BY_PROXY  = (1 << 30),
-	// SDK 2013 name for the 1 << 30 bit; the DX12 stdshaders set it. The L4D2 proxies set the same bit through
-	// MATERIAL_VAR_ALPHA_MODIFIED_BY_PROXY.
-	MATERIAL_VAR_IGNORE_ALPHA_MODULATION  = (1 << 30),
 	MATERIAL_VAR_VERTEXFOG				  = (1 << 31),
 
 	// NOTE: Only add flags here that either should be read from

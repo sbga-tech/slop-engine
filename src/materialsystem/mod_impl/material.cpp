@@ -1215,7 +1215,7 @@ void CMaterial::SetMaterialVarFlag( MaterialVarFlags_t flag, bool on )
 	const uint32 updated = on ? value | bit : value & ~bit;
 	if ( updated == value )
 		return;
-	constexpr uint32 kDynamicFlags = MATERIAL_VAR_DEBUG | MATERIAL_VAR_NO_DRAW | MATERIAL_VAR_IGNORE_ALPHA_MODULATION;
+	constexpr uint32 kDynamicFlags = MATERIAL_VAR_DEBUG | MATERIAL_VAR_NO_DRAW | MATERIAL_VAR_ALPHA_MODIFIED_BY_PROXY;
 	const bool rebuild = state.ready && ( bit & ~kDynamicFlags ) != 0;
 	const bool transact = rebuild && !CMaterialVarBank::InReplay();
 	if ( transact )

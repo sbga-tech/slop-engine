@@ -175,13 +175,13 @@ void DrawStudioDepth( IMatRenderContext &ctx, const CStudioPacket &draw, CStudio
 		// Every instance of an array draw has its own pose and flex weights.
 		const CStudioPacket view = InstancePacket( draw, instance );
 		BuildInstancePose( view, scratch.m_Pose.Base() );
-		BeginFaceDraw( draw, scratch );
+		BeginFaceDraw( view, scratch );
 		for ( int part = 0; part < model.m_BodyParts.Count(); ++part )
 		{
 			const CStudioRange range = draw.m_List.Strips( part );
 			if ( !range.m_Count )
 				continue;
-			EvaluateFace( draw, draw.m_List.Submodel( part ), scratch );
+			EvaluateFace( view, draw.m_List.Submodel( part ), scratch );
 			scratch.m_FlexedMesh = -1;
 			int lastMesh = -1, lastSlot = -1;
 			CStudioCasterStrip caster{};
@@ -238,7 +238,7 @@ void DrawStudioDepth( IMatRenderContext &ctx, const CStudioPacket &draw, CStudio
 					pushedModelMatrix = true;
 				}
 				SetDepthVars( caster );
-				DrawDepthGeometry( ctx, draw, strip, scratch, *caster.m_pDepthMaterial );
+				DrawDepthGeometry( ctx, view, strip, scratch, *caster.m_pDepthMaterial );
 			}
 		}
 	}

@@ -351,7 +351,7 @@ BEGIN_VS_SHADER( PBR_Infected, "L4D2 Infected through the PBR model shaders" )
 		INIT_FLOAT_PARM( CUTOUTTEXTUREBIAS, 0.9f );
 		if ( params[DISABLEVARIATION]->GetIntValue() && params[BUMPMAP]->IsDefined() && !g_pConfig->m_bFastNoBump )
 			SET_FLAGS2( MATERIAL_VAR2_NEEDS_TANGENT_SPACES );
-		SET_FLAGS( MATERIAL_VAR_IGNORE_ALPHA_MODULATION );
+		SET_FLAGS( MATERIAL_VAR_VERTEXFOG );
 		InitParamsPBRDefaults( params, Vars() );
 	}
 

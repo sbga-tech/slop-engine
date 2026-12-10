@@ -482,9 +482,6 @@ float CBaseShader::GetAlpha( IMaterialVar** params /* = NULL */ )
 	if ( !params )
 		return 1.0f;
 
-	if ( params[FLAGS]->GetIntValue() & MATERIAL_VAR_NOALPHAMOD )
-		return 1.0f;
-
 	float alpha = params[ALPHA]->GetFloatValue();
 	alpha = clamp( alpha, 0.0f, 1.0f );
 	return alpha;
@@ -539,8 +536,8 @@ int CBaseShader::ComputeModulationFlags( IMaterialVar** params, IShaderDynamicAP
 
 	int mod = 0;
 
-	// Alpha modulation: a non-opaque $alpha, unless the material opts out.
-	if ( params && !( params[FLAGS]->GetIntValue() & MATERIAL_VAR_NOALPHAMOD ) )
+	// Alpha modulation: a non-opaque $alpha.
+	if ( params )
 	{
 		const float alpha = clamp( params[ALPHA]->GetFloatValue(), 0.0f, 1.0f );
 		if ( alpha < 1.0f )

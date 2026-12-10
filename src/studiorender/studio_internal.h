@@ -431,6 +431,7 @@ bool BindFaceMaterial( IMatRenderContext &ctx, const CStudioPacket &draw, const 
     CStudioScratch &scratch, IMaterial &material );
 void DrawSurface( IMatRenderContext &ctx, const CStudioPacket &draw, const CPreparedStrip &strip,
     CStudioScratch &scratch );
+bool HasDecals( const CStudioPacket &draw );
 void DrawDecals( IMatRenderContext &ctx, const CStudioPacket &draw, CStudioScratch &scratch );
 void DrawStudioDepth( IMatRenderContext &ctx, const CStudioPacket &draw, CStudioScratch &scratch );
 // Base ranges only; DrawSurface is the public fallback. ReplayDraw owns postpasses once per prop.

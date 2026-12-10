@@ -10,7 +10,7 @@ namespace materialsystem_mod
 {
 namespace
 {
-// These are names of flag bits, not shader parameter indices.
+// These are names of flag bits, not shader parameter indices: 2019's CShaderSystem::ShaderStateString table.
 constexpr const char *kMaterialFlags[] = {
     "$debug",
     "$no_fullbright",
@@ -21,7 +21,7 @@ constexpr const char *kMaterialFlags[] = {
     "$selfillum",
     "$additive",
     "$alphatest",
-    "$multipass",
+    "$pseudotranslucent",
     "$znearer",
     "$model",
     "$flat",
@@ -30,21 +30,22 @@ constexpr const char *kMaterialFlags[] = {
     "$ignorez",
     "$decal",
     "$envmapsphere",
-    "$noalphamod",
+    "$xxxxxxunusedxxxxx",
     "$envmapcameraspace",
     "$basealphaenvmapmask",
     "$translucent",
     "$normalmapalphaenvmapmask",
     "$softwareskin",
     "$opaquetexture",
-    "$envmapmode",
+    "$multiply",
     "$nodecal",
     "$halflambert",
     "$wireframe",
     "$allowalphatocoverage",
-    "$ignore_alpha_modulation",
+    "$alphamodifiedbyproxy_DO_NOT_SET_IN_VMT",
+    "$vertexfog",
 };
-static_assert( ( 1u << ( ARRAYSIZE( kMaterialFlags ) - 1 ) ) == MATERIAL_VAR_IGNORE_ALPHA_MODULATION );
+static_assert( ( 1u << ( ARRAYSIZE( kMaterialFlags ) - 1 ) ) == MATERIAL_VAR_VERTEXFOG );
 
 bool HasMountQualifier( const char *path )
 {

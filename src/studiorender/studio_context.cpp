@@ -702,7 +702,6 @@ void CStudioRender::SubmitArray( StudioOp op, studiohwdata_t *pHW, int count,
 		auto draw = DrawPacket( list, op, flags, nullptr, boneCount, last - first, origin, pixels );
 		draw.m_PoseToWorld = true;
 		draw.m_FlexCount = pModel->m_FlexCount;
-		draw.m_StaticLighting = pRun->m_pLightingState != nullptr;
 		SubmitArrayDraw( *ctx, draw, pRun, instanceStride );
 		first = last;
 	}

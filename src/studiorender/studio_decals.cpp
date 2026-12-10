@@ -667,18 +667,20 @@ void ProjectDecal( IMatRenderContext &, const CStudioPacket &draw, CStudioScratc
 	Publish( hit, list );
 }
 
+bool HasDecals( const CStudioPacket &draw )
+{
+	return draw.m_pDecals && draw.m_pDecals->m_pModel == draw.m_List.m_pModel && draw.m_pDecals->m_pList->m_Head;
+}
+
 void DrawDecals( IMatRenderContext &ctx, const CStudioPacket &draw, CStudioScratch &scratch )
 {
-	if ( !draw.m_pDecals || draw.m_pDecals->m_pModel != draw.m_List.m_pModel || draw.m_State.m_pForcedMaterial ||
-	    draw.m_State.m_OverrideType != OVERRIDE_NORMAL ||
+	if ( !HasDecals( draw ) || draw.m_State.m_pForcedMaterial || draw.m_State.m_OverrideType != OVERRIDE_NORMAL ||
 	    ( draw.m_Flags & ( STUDIORENDER_SHADOWDEPTHTEXTURE | STUDIORENDER_SSAODEPTHTEXTURE ) ) ||
 	    ( draw.m_Flags & STUDIORENDER_DRAW_GROUP_MASK ) == STUDIORENDER_DRAW_TRANSLUCENT_ONLY )
 	{
 		return;
 	}
 	const auto &list = *draw.m_pDecals->m_pList;
-	if ( !list.m_Head )
-		return;
 
 	if ( draw.m_StaticLighting && draw.m_pDecalLightingState )
 	{

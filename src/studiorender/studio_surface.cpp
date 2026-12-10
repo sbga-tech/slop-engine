@@ -835,6 +835,23 @@ void PrepareInstance( const CStudioPacket &draw, CStudioScratch &scratch )
 		scratch.m_Pose[0] = draw.m_pBones[0];
 	BeginFaceDraw( draw, scratch );
 }
+
+// 2019's DrawModelArrayDecals: each instance's decals under its own pose, lit by its decal lighting state or, failing
+// that, its model lighting state.
+void DrawArrayDecals( IMatRenderContext &ctx, const CStudioPacket &draw, CStudioScratch &scratch )
+{
+	for ( int i = 0; i < draw.m_InstanceCount; ++i )
+	{
+		const CStudioPacket instance = InstancePacket( draw, i );
+		if ( !HasDecals( instance ) )
+			continue;
+		if ( const MaterialLightingState_t *pLighting =
+		         instance.m_pDecalLightingState ? instance.m_pDecalLightingState : instance.m_pLightingState )
+			ctx.SetLightingState( *pLighting );
+		PrepareInstance( instance, scratch );
+		DrawDecals( ctx, instance, scratch );
+	}
+}
 } // namespace
 
 void InitStudioResources()
@@ -960,6 +977,8 @@ void ReplayDraw( IMatRenderContext &ctx, const CStudioPacket &draw )
 	if ( draw.m_Op == StudioOp::DrawArray )
 	{
 		DrawProps( ctx, draw );
+		if ( opaque && !depth && !draw.m_State.m_pForcedMaterial )
+			DrawArrayDecals( ctx, draw, scratch );
 		return;
 	}
 	const bool decals = opaque && draw.m_pDecals && !depth && !draw.m_State.m_pForcedMaterial;
