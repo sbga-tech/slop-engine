@@ -1164,23 +1164,37 @@ void CL4DBasePanel::RunFrame()
 		bDoBlur = false;
 	}
 
-	if ( !bDoBlur )
+	GraphicsDX12 *pGraphics = ( wt == WT_GRAPHICSDX12 ) ? static_cast< GraphicsDX12 * >( GetWindow( WT_GRAPHICSDX12 ) ) : NULL;
+	if ( pGraphics && pGraphics->HasLivePreview() )
 	{
-		bDoBlur = GameClientExports()->ClientWantsBlurEffect();
+		// The live preview must show the scene as rendered, so the blur drops at once instead of fading.
+		m_flLastBlurTime = Plat_FloatTime();
+		if ( m_flBlurScale != 0.0f )
+		{
+			m_flBlurScale = 0.0f;
+			engine->SetBlurFade( 0.0f );
+		}
 	}
-
-	float nowTime = Plat_FloatTime();
-	float deltaTime = nowTime - m_flLastBlurTime;
-	if ( deltaTime > 0 )
+	else
 	{
-		m_flLastBlurTime = nowTime;
-		// The parentheses below were probably not intended, but since the code was checked
-		// in without parentheses and since the precedence implies them it was safest to add
-		// them so that the structure of the code matches its behavior, rather than changing
-		// the behavior.
-		m_flBlurScale += ( deltaTime * bDoBlur ) ? 0.05f : -0.05f;
-		m_flBlurScale = clamp( m_flBlurScale, 0, 0.85f );
-		engine->SetBlurFade( m_flBlurScale );
+		if ( !bDoBlur )
+		{
+			bDoBlur = GameClientExports()->ClientWantsBlurEffect();
+		}
+
+		float nowTime = Plat_FloatTime();
+		float deltaTime = nowTime - m_flLastBlurTime;
+		if ( deltaTime > 0 )
+		{
+			m_flLastBlurTime = nowTime;
+			// The parentheses below were probably not intended, but since the code was checked
+			// in without parentheses and since the precedence implies them it was safest to add
+			// them so that the structure of the code matches its behavior, rather than changing
+			// the behavior.
+			m_flBlurScale += ( deltaTime * bDoBlur ) ? 0.05f : -0.05f;
+			m_flBlurScale = clamp( m_flBlurScale, 0, 0.85f );
+			engine->SetBlurFade( m_flBlurScale );
+		}
 	}
 
 	if ( IsX360() && m_ExitingFrameCount )

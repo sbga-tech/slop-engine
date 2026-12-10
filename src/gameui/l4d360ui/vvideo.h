@@ -172,6 +172,9 @@ public:
 	virtual vgui::Panel *NavigateBack();
 	virtual void OnMouseWheeled( int delta );
 
+	// In game on DX12 the page sits beside the live scene so setting changes can be judged; no blur over it.
+	bool HasLivePreview() const { return m_bLivePreview; }
+
 	// Scrolls a focused row or button fully into the list.
 	void RevealRow( vgui::Panel *row );
 
