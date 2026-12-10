@@ -383,8 +383,14 @@ public:
 
 	void SetUseDirFile() { m_bUseDirFile = true; }
 
+	// Search path (CSearchPath::m_storeId) whose directory this pack was mounted from, or -1 if it was
+	// mounted outside every search path. Only that search path's packs may shadow its loose files.
+	int GetSearchPathStoreID() const { return m_nSearchPathStoreID; }
+	void SetSearchPathStoreID( int nStoreID ) { m_nSearchPathStoreID = nStoreID; }
+
 	int m_PackFileID;
 private:
+	int m_nSearchPathStoreID;
 	char m_pszFileBaseName[MAX_PATH];
 	char m_pszFullPathName[MAX_PATH];
 	int m_nEmbeddedChunkOffset;		// where data embedded in the dir file starts: dir header (v1 or v2) + directory tree

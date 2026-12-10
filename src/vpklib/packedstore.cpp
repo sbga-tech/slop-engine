@@ -215,6 +215,7 @@ void CPackedStore::Init( void )
 	memset( m_pExtensionData, 0, sizeof( m_pExtensionData ) );
 	m_nEmbeddedChunkOffset = 0;
 	m_nWriteChunkSize = k_nVPKDefaultChunkSize;
+	m_nSearchPathStoreID = -1;
 
 	m_nSizeOfSignedData = 0;
 	m_Signature.Purge();

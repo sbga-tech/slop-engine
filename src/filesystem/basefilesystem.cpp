@@ -1304,8 +1304,25 @@ void CBaseFileSystem::AddVPKFile( char const *pBasename, SearchPathAdd_t addType
 			return;											// already have this one
 		}
 	}
+	// A pack mounted from a search path's own directory may only shadow that path's loose files: a
+	// loose file in a path searched earlier must still win, as in L4D2. Remember which path that is.
+	char szVPKPath[MAX_PATH];
+	V_strncpy( szVPKPath, nameBuf, sizeof( szVPKPath ) );
+	V_StripFilename( szVPKPath );
+	V_AppendSlash( szVPKPath, sizeof( szVPKPath ) );
+	int nStoreID = -1;
+	for ( int i = 0; i < m_SearchPaths.Count(); i++ )
+	{
+		if ( !V_strcmp( m_SearchPaths[i].GetPathString(), szVPKPath ) )
+		{
+			nStoreID = m_SearchPaths[i].m_storeId;
+			break;
+		}
+	}
+
 	char pszFName[MAX_PATH];
 	CPackedStore *pNew = new CPackedStore( nameBuf, pszFName, this ); 
+	pNew->SetSearchPathStoreID( nStoreID );
 	pNew->RegisterFileTracker( (IThreadedFileMD5Processor *)&m_FileTracker2 );
 	if ( pNew->IsEmpty() )
 	{
@@ -3849,6 +3866,16 @@ void CBaseFileSystem::LogFileAccess( const char *pFullFileName )
 #endif
 }
 
+#ifdef SUPPORT_VPK
+// A pack mounted from a search path's directory may only shadow that path's loose files; a pack mounted
+// outside every search path (addon, COMPAT:) still applies everywhere, as before.
+static bool VPKAppliesToSearchPath( const CPackedStore *pVPK, const CBaseFileSystem::CSearchPath *pPath )
+{
+	const int nStoreID = pVPK->GetSearchPathStoreID();
+	return nStoreID == -1 || nStoreID == pPath->m_storeId;
+}
+#endif
+
 class CFileOpenInfo
 {
 public:
@@ -4223,6 +4250,9 @@ FileHandle_t CBaseFileSystem::FindFile(
 #ifdef SUPPORT_VPK
 		for( int i = 0 ; i < m_VPKFiles.Count(); i++ )
 		{
+			if ( !VPKAppliesToSearchPath( m_VPKFiles[i], path ) )
+				continue;
+
 			CPackedStoreFileHandle fHandle = m_VPKFiles[i]->OpenFile( pFileName );
 			if ( fHandle )
 			{
@@ -4821,6 +4851,9 @@ long CBaseFileSystem::FastFileTime( const CSearchPath *path, const char *pFileNa
 				// check vpk file
 				for ( int i = 0; i < m_VPKFiles.Count(); i++ )
 				{
+					if ( !VPKAppliesToSearchPath( m_VPKFiles[i], path ) )
+						continue;
+
 					CPackedStoreFileHandle fHandle = m_VPKFiles[i]->OpenFile( tempFileName );
 					if ( fHandle )
 					{
@@ -4907,6 +4940,9 @@ int CBaseFileSystem::FastFindFile( const CSearchPath *path, const char *pFileNam
 		// check vpk file
 		for( int i = 0 ; i < m_VPKFiles.Count(); i++ )
 		{
+			if ( !VPKAppliesToSearchPath( m_VPKFiles[i], path ) )
+				continue;
+
 			CPackedStoreFileHandle fHandle = m_VPKFiles[i]->OpenFile( tempFileName );
 			if ( fHandle )
 			{
