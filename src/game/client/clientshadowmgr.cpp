@@ -1353,7 +1353,8 @@ void CClientShadowMgr::CalculateRenderTargetsAndSizes( void )
 		m_nDepthTextureResolution = atoi( CommandLine()->ParmValue( "-sfm_shadowmapres", defaultRes ) );
 	}
 	m_nMaxDepthTextureShadows = bTools ? 8 : 1;	// Just one shadow depth texture in games, more in tools
-	if ( m_pProjectedLightsDX12 )
+	// Render targets are allocated before Init() acquires m_pProjectedLightsDX12, so ask the material system itself.
+	if ( materials->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) )
 		m_nMaxDepthTextureShadows = DX12_PBR_MAX_PROJECTED_LIGHTS;	// every published projected light can be shadowed
 }
 //-----------------------------------------------------------------------------
