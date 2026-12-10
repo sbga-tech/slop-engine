@@ -567,20 +567,8 @@ void Host_PrintStatus( cmd_source_t commandSource, void ( *print )(const char *f
 	// Server status information.
 	print( "hostname: %s\n", host_name.GetString() );
 
-	const char *pchSecureReasonString = "";
 	const char *pchUniverse = "";
 	bool bGSSecure = Steam3Server().BSecure();
-	if ( !bGSSecure && Steam3Server().BWantsSecure() )
-	{
-		if ( Steam3Server().BLoggedOn() )
-		{
-			pchSecureReasonString = "(secure mode enabled, connected to Steam3)";
-		}
-		else
-		{
-			pchSecureReasonString = "(secure mode enabled, disconnected from Steam3)";
-		}
-	}
 
 	switch ( GetSteamUniverse() )
 	{
@@ -608,10 +596,10 @@ void Host_PrintStatus( cmd_source_t commandSource, void ( *print )(const char *f
 	
 	if ( bWithAddresses )
 	{
-		print( "version : %s/%d %d/%d %s %s %s %s\n",
+		print( "version : %s/%d %d/%d %s %s %s\n",
 			Sys_GetVersionString(), GetHostVersion(),
 			GetServerVersion(), build_number(),
-			bGSSecure ? "secure" : "insecure", pchSecureReasonString,
+			bGSSecure ? "secure" : "insecure",
 			Steam3Server().GetGSSteamID().IsValid() ? Steam3Server().GetGSSteamID().Render() : "[INVALID_STEAMID]", pchUniverse );
 	}
 	else

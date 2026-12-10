@@ -54,12 +54,10 @@ public:
 
 	bool BSecure() { return SteamGameServer() && SteamGameServer()->BSecure(); }
 	bool BIsActive() { return SteamGameServer() && ( m_eServerMode >= eServerModeNoAuthentication ); }
-	bool BLanOnly() const { return m_eServerMode == eServerModeNoAuthentication; }
-	bool BWantsSecure() { return m_eServerMode == eServerModeAuthenticationAndSecure; }
+	bool BLanOnly() const { return m_bLanMode; }
 	bool BLoggedOn() { return SteamGameServer() && SteamGameServer()->BLoggedOn(); }
 	bool CompareUserID( const USERID_t & id1, const USERID_t & id2 );
 	const CSteamID& GetGSSteamID() const;
-	bool BHasLogonResult() const { return m_bLogOnResult; }
 	
 	uint16 GetQueryPort() const	{ return m_QueryPort; }
 
@@ -81,9 +79,6 @@ private:
 	
 	bool CheckForDuplicateSteamID( const CBaseClient *client );
 	CBaseClient *ClientFindFromSteamID( CSteamID & steamIDFind );
-	void OnValidateAuthTicketResponseHelper( CBaseClient *cl, EAuthSessionResponse eAuthSessionResponse );
-	void OnInvalidSteamLogonErrorForClient( CBaseClient *cl );
-	EServerMode GetCurrentServerMode();
 
 	EServerMode	m_eServerMode;
 
@@ -96,7 +91,6 @@ private:
 	CSteamID m_SteamIDGS;
 	CSteamID m_steamIDLanOnly;
 	bool m_bActive;
-    bool m_bWantsSecure;
     bool m_bInitialized;
     
     // The port that we are listening for queries on.

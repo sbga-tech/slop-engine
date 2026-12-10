@@ -63,10 +63,6 @@ ConVar sv_master_share_game_socket( "sv_master_share_game_socket", "1", 0,
 	"If this is 0, then it will create a socket on -steamport + 1 "
 	"to communicate to the master server on." );
 
-ConVar sv_steamauth_enforce( "sv_steamauth_enforce", "2", FCVAR_RELEASE,
-	"By default, player must maintain a reliable connection to Steam servers. When player Steam session drops, enforce it: "
-	"2 = instantly kick, 1 = kick at next spawn, 0 = do not kick." );
-
 
 //-----------------------------------------------------------------------------
 // Purpose: singleton accessor
@@ -94,7 +90,6 @@ CSteam3Server::CSteam3Server()
 	m_bHasActivePlayers = false;
 	m_bLogOnResult = false;
 	m_eServerMode = eServerModeInvalid;
-    m_bWantsSecure = false;		// default to insecure currently, this may change
     m_bInitialized = false;
 	m_bLogOnFinished = false;
 	m_bMasterServerUpdaterSharingGameSocket = false;
@@ -102,17 +97,6 @@ CSteam3Server::CSteam3Server()
 	m_steamIDLanOnly.InstancedSet( 0,0, k_EUniversePublic, k_EAccountTypeInvalid );
 	m_SteamIDGS.InstancedSet( 1, 0, k_EUniverseInvalid, k_EAccountTypeInvalid );
 	m_QueryPort = 0;
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose: detect current server mode based on cvars & settings
-//-----------------------------------------------------------------------------
-EServerMode CSteam3Server::GetCurrentServerMode()
-{
-	// This build never runs VAC and never registers with the master servers, so the only mode
-	// is an anonymous game server logon. Activate() skips even that for a LAN server.
-	return eServerModeNoAuthentication;
 }
 
 
@@ -195,7 +179,9 @@ void CSteam3Server::Activate()
 		}
 	}
 
-	m_eServerMode = GetCurrentServerMode();
+	// This build never checks tickets, never runs VAC and never registers with the master servers,
+	// so the only mode is an anonymous game server logon (for SDR). A LAN server skips even that.
+	m_eServerMode = eServerModeNoAuthentication;
 
 	if ( bLan )
 	{
@@ -247,22 +233,7 @@ void CSteam3Server::Activate()
 	return;
 	#else
 
-	switch ( m_eServerMode )
-	{
-		case eServerModeNoAuthentication:
-			Msg( "Initializing Steam libraries for LAN server\n" );
-			break;
-		case eServerModeAuthentication:
-			Msg( "Initializing Steam libraries for INSECURE Internet server.  Authentication and VAC not requested.\n" );
-			break;
-		case eServerModeAuthenticationAndSecure:
-			Msg( "Initializing Steam libraries for secure Internet server\n" );
-			break;
-		default:
-			Warning( "Bogus eServermode %d!\n", m_eServerMode );
-			Assert( !"Bogus server mode?!" );
-			break;
-	}
+	Msg( "Initializing Steam libraries for an anonymous game server (no ticket checks, no VAC).\n" );
 
 	#ifdef _PS3
 	extern SteamPS3Params_t g_EngineSteamPS3Params;
@@ -348,14 +319,9 @@ steam_no_good:
 
 #endif
 
-	extern ConVar tv_enable;
-	extern ConVar tv_enable1;
-	NET_SteamDatagramServerListen( NS_SERVER, STEAM_P2P_CHANNEL_DEFAULT );
-	if ( tv_enable.GetBool() )
-		NET_SteamDatagramServerListen( NS_HLTV, STEAM_P2P_CHANNEL_HLTV );
-	//if ( tv_enable1.GetBool() )
-	//	NET_SteamDatagramServerListen( NS_HLTV1, STEAM_P2P_CHANNEL_HLTV1 );
-
+	// The SDR listen socket is created from RunFrame once the game server has logged on
+	// and the relay network config is available; starting it here would make the logon
+	// result wait on that config fetch (api.steamchina.com can time out for 40s or more).
 	SendUpdatedServerDetails();
 }
 
@@ -713,26 +679,9 @@ void CSteam3Server::OnValidateAuthTicketResponse( ValidateAuthTicketResponse_t *
 	if ( !client )
 		return;
 
-#if !defined( NO_STEAM )
-#ifndef DEDICATED
-	if ( !NET_IsDedicated()
-		&& ( pValidateAuthTicketResponse->m_eAuthSessionResponse == k_EAuthSessionResponseNoLicenseOrExpired ) && pValidateAuthTicketResponse->m_SteamID.IsValid()
-		&& Steam3Client().IsInitialized() && SteamUser()
-		&& ( SteamUser()->GetSteamID() == pValidateAuthTicketResponse->m_SteamID ) )
-	{
-#if DEVELOPMENT_ONLY
-		DevMsg( "Debug spew: allowing local user to play without a license or expired license!\n" );
-#endif
-		return;
-	}
-#endif
-#endif
-
+	// Ticket results never reject or kick anyone (see NotifyClientConnect).
 	if ( pValidateAuthTicketResponse->m_eAuthSessionResponse != k_EAuthSessionResponseOK )
-	{
-		OnValidateAuthTicketResponseHelper( client, pValidateAuthTicketResponse->m_eAuthSessionResponse );
 		return;
-	}
 
 	if ( Filter_IsUserBanned( client->GetNetworkID() ) )
 	{
@@ -765,103 +714,6 @@ void CSteam3Server::OnValidateAuthTicketResponse( ValidateAuthTicketResponse_t *
 
 }
 
-
-//-----------------------------------------------------------------------------
-// Purpose: invalid steam logon errors can be enforced differently, this function takes care of all the rules
-//-----------------------------------------------------------------------------
-void CSteam3Server::OnInvalidSteamLogonErrorForClient( CBaseClient *cl )
-{
-	if ( BLanOnly() )
-		return;
-
-	bool bDisconnectRightNow = true;
-	if ( cl->IsFullyAuthenticated() )
-	{
-		if ( sv_steamauth_enforce.GetInt() == 0 )
-		{
-			bDisconnectRightNow = false;
-		}
-		else if ( sv_steamauth_enforce.GetInt() == 1 )
-		{
-			KeyValues *kvCommand = new KeyValues( "InvalidSteamLogon" );
-			KeyValues::AutoDeleteInline autodelete( kvCommand );
-			serverGameClients->ClientCommandKeyValues( EDICT_NUM( cl->m_nEntityIndex ), kvCommand );
-			if ( !kvCommand->GetBool( "disconnect" ) )
-				bDisconnectRightNow = false;
-		}
-	}
-
-	if ( bDisconnectRightNow )
-	{
-		cl->Disconnect( INVALID_STEAM_LOGON );
-	}
-	else
-	{
-		Warning( "STEAMAUTH: Client %s not immediately kicked because sv_steamauth_enforce=%d\n", cl->GetClientName(), sv_steamauth_enforce.GetInt() );
-		g_Log.Printf( "STEAMAUTH: Client %s not immediately kicked because sv_steamauth_enforce=%d\n", cl->GetClientName(), sv_steamauth_enforce.GetInt() );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: helper for receiving a response to authenticating a user
-// Input  : steamID
-//			eAuthSessionResponse - reason
-//-----------------------------------------------------------------------------
-void CSteam3Server::OnValidateAuthTicketResponseHelper( CBaseClient *cl, EAuthSessionResponse eAuthSessionResponse )
-{
-	INetChannel *netchan = cl->GetNetChannel();
-
-	// If the client is timing out, the Steam failure is probably related (e.g. game crashed). Let's just print that the client timed out.
-	if ( netchan && netchan->IsTimingOut() )
-	{
-		cl->Disconnect( CFmtStr( "%s timed out", cl->GetClientName() ) );
-		return;
-	}
-
-	// Emit a more detailed diagnostic.
-	Warning( "STEAMAUTH: Client %s received failure code %d\n", cl->GetClientName(), (int)eAuthSessionResponse );
-	g_Log.Printf( "STEAMAUTH: Client %s received failure code %d\n", cl->GetClientName(), (int)eAuthSessionResponse );
-
-	switch ( eAuthSessionResponse )
-	{
-	case k_EAuthSessionResponseUserNotConnectedToSteam:
-		OnInvalidSteamLogonErrorForClient( cl );
-		break;
-	case k_EAuthSessionResponseLoggedInElseWhere:
-		if ( !BLanOnly() ) 
-			cl->Disconnect( INVALID_STEAM_LOGGED_IN_ELSEWHERE );
-		break;
-	case k_EAuthSessionResponseNoLicenseOrExpired:
-		cl->Disconnect( "This Steam account does not own this game. Please login to the correct Steam account" );
-		break;
-	case k_EAuthSessionResponseVACBanned:
-		if ( !BLanOnly() ) 
-			cl->Disconnect( INVALID_STEAM_VACBANSTATE );
-		break;
-	case k_EAuthSessionResponseAuthTicketCanceled:
-		OnInvalidSteamLogonErrorForClient( cl );
-		break;
-	case k_EAuthSessionResponseAuthTicketInvalidAlreadyUsed:
-	case k_EAuthSessionResponseAuthTicketInvalid:
-		OnInvalidSteamLogonErrorForClient( cl );
-		break;
-	case k_EAuthSessionResponseVACCheckTimedOut:
-		switch ( sv_steamauth_enforce.GetInt() )
-		{
-		case 0:
-		case 1:	// we may need to defer the kick till a bit later
-			OnInvalidSteamLogonErrorForClient( cl );
-			break;
-		default:
-			cl->Disconnect( "VAC authentication error" );
-			break;
-		}
-		break;
-	default:
-		cl->Disconnect( "Client dropped by server" );
-		break;
-	}
-}
 #endif
 
 //-----------------------------------------------------------------------------
@@ -908,36 +760,18 @@ bool CSteam3Server::NotifyClientConnect( CBaseClient *client, uint32 unUserID, c
 
 	CSteamID steamID( ulSteamID );
 
-	// With no game server (sv_lan) there is no backend to validate the ticket against,
-	// but the identity still comes from it so LAN players keep their SteamID.
 	if ( BIsActive() )
 	{
 		// skip the steamID
 		pvCookie = (uint8 *)pvCookie + sizeof( uint64 );
 		ucbCookie -= sizeof( uint64 );
+
+		// No ticket checks, ever (the user's decision): the game server is told about the player,
+		// but neither this result nor a failed ValidateAuthTicketResponse_t rejects or kicks anyone.
+		// The SteamID comes from the ticket either way, as on a LAN server.
 		EBeginAuthSessionResult eResult = SteamGameServer()->BeginAuthSession( pvCookie, ucbCookie, steamID );
-		switch ( eResult )
-		{
-		case k_EBeginAuthSessionResultOK:
-			//Msg("S3: BeginAuthSession request for %x was good.\n", steamID.ConvertToUint64( ) );
-			break;
-		case k_EBeginAuthSessionResultInvalidTicket:
-			Msg("S3: Client connected with invalid ticket: UserID: %x\n", unUserID );
-			return false;
-		case k_EBeginAuthSessionResultDuplicateRequest:
-			Msg("S3: Duplicate client connection: UserID: %x SteamID %llx\n", unUserID, steamID.ConvertToUint64( ) );
-			return false;
-		case k_EBeginAuthSessionResultInvalidVersion:
-			Msg("S3: Client connected with invalid ticket ( old version ): UserID: %x\n", unUserID );
-			return false;
-		case k_EBeginAuthSessionResultGameMismatch:
-			// This error would be very useful to present to the client.
-			Msg("S3: Client connected with ticket for the wrong game: UserID: %x\n", unUserID );
-			return false;
-		case k_EBeginAuthSessionResultExpiredTicket:
-			Msg("S3: Client connected with expired ticket: UserID: %x\n", unUserID );
-			return false;
-		}
+		if ( eResult != k_EBeginAuthSessionResultOK )
+			Msg( "S3: BeginAuthSession for UserID %x returned %d; tickets are not checked.\n", unUserID, (int)eResult );
 	}
 
 	extern ConVar sv_mmqueue_reservation;
@@ -1090,6 +924,17 @@ void CSteam3Server::RunFrame()
 		extern void NET_InitSteamNetworkingCallbacks( bool bGameServer );
 		NET_InitSteamNetworkingCallbacks( true );
 		SteamGameServer_RunCallbacks();
+
+		// Open the hosted SDR listen socket only after the logon result, and retry until
+		// the relay network has handed out the port: GetHostedDedicatedServerPort() stays
+		// zero until the config arrives, so this never waits for the fetch.
+		if ( m_bLogOnResult )
+		{
+			extern ConVar tv_enable;
+			NET_SteamDatagramServerListen( NS_SERVER, STEAM_P2P_CHANNEL_DEFAULT );
+			if ( tv_enable.GetBool() )
+				NET_SteamDatagramServerListen( NS_HLTV, STEAM_P2P_CHANNEL_HLTV );
+		}
 #endif
 	}
 }
