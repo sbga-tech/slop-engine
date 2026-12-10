@@ -285,12 +285,6 @@ void InGameMainMenu::OnCommand( const char *command )
 		m_ActiveControl->NavigateFrom( );
 		CL4DBasePanel::GetSingleton().OpenWindow(WT_MULTIPLAYER, this, true );
 	}
-	else if (!Q_strcmp(command, "CloudSettings"))
-	{
-		// standalone cloud settings dialog, PC only
-		m_ActiveControl->NavigateFrom( );
-		CL4DBasePanel::GetSingleton().OpenWindow(WT_CLOUD, this, true );
-	}
 	else if ( !Q_strcmp( command, "EnableSplitscreen" ) || !Q_strcmp( command, "DisableSplitscreen" ) )
 	{
 		GenericConfirmation* confirmation = 

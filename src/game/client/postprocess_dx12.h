@@ -30,8 +30,6 @@ void PostProcessDX12_CreateRenderTargets( IMaterialSystem *pMaterialSystem, IMat
 void PostProcessDX12_Shutdown();
 bool PostProcessDX12_Active();
 bool PostProcessDX12_BodycamActive();
-// First level init (config.cfg loaded): re-enables mat_postfx_dx12 once for a config saved before it was validated.
-void PostProcessDX12_ValidateConfig();
 void PostProcessDX12_SubmitFrameConfig();
 void PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, int w, int h, float flBloomScale, bool bColorCorrection,
 	float flHorizontalFov, float flAspectRatio, ITexture *pOutput = nullptr, const PostGradeDX12_t *pGrade = nullptr,

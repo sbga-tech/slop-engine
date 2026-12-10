@@ -77,8 +77,6 @@
 #include "xbox/xbox_launch.h"
 #endif
 
-#include "ConfigManager.h"
-
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -3542,56 +3540,6 @@ void CL_InitLanguageCvar()
 	cl_language.SetValue( language );
 }
 
-void CL_ChangeCloudSettingsCvar( IConVar *var, const char *pOldValue, float flOldValue )
-{
-	// !! bug do i need to do something linux-wise here.
-	if ( IsPC() && SteamUtils() )
-	{
-#ifdef PLATFORM_WINDOWS
-		char szRegistryKeyLocation[ 256 ];
-		Q_snprintf( szRegistryKeyLocation, sizeof( szRegistryKeyLocation ), "HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\%d\\Cloud", SteamUtils()->GetAppID() );
-
-		ConVarRef ref( var->GetName() );
-		vgui::system()->SetRegistryInteger( szRegistryKeyLocation, ref.GetInt() );
-#endif
-	}
-}
-
-ConVar cl_cloud_settings( "cl_cloud_settings", "-1", FCVAR_HIDDEN, "Cloud enabled from (from HKCU\\Software\\Valve\\Steam\\Apps\\appid\\Cloud)", CL_ChangeCloudSettingsCvar );
-void CL_InitCloudSettingsCvar()
-{
-	if ( IsPC()	&& SteamUtils() )
-	{
-		int iCloudSettings = -1;
-#ifdef PLATFORM_WINDOWS
-		char szRegistryKeyLocation[ 256 ];
-		Q_snprintf( szRegistryKeyLocation, sizeof( szRegistryKeyLocation ), "HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\%d\\Cloud", SteamUtils()->GetAppID() );
-
-		bool bFound = vgui::system()->GetRegistryInteger( szRegistryKeyLocation, iCloudSettings );
-
-		if ( !bFound )
-		{
-			#ifndef PORTAL2
-			// No key yet, use the uninitialized value
-			iCloudSettings = -1;
-			#else
-			// Portal 2 will cloud everything by default if no registry key
-			iCloudSettings = STEAMREMOTESTORAGE_CLOUD_ALL;
-			#endif
-		}
-#else
-		iCloudSettings = STEAMREMOTESTORAGE_CLOUD_ALL;
-#endif
-		
-		cl_cloud_settings.SetValue( iCloudSettings );
-	}
-	else
-	{
-		// If not on PC or steam not available, set to 0 to make sure no replication occurs or is attempted
-		cl_cloud_settings.SetValue( 0 );
-	}
-}
-
 
 /*
 =================
@@ -3607,7 +3555,6 @@ void CL_Init( void )
 	}
 
 	CL_InitLanguageCvar();
-	CL_InitCloudSettingsCvar();
 }
 
 //-----------------------------------------------------------------------------

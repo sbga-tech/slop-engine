@@ -63,7 +63,7 @@ protected:
 private:
 	void		StartTestMicrophone();
 	void		EndTestMicrophone();
-	void		UpdateFooter( bool bEnableCloud );
+	void		UpdateFooter();
 
 	void OpenThirdPartySoundCreditsDialog();
 

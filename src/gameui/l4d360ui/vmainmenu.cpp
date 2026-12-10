@@ -15,7 +15,6 @@
 #include "l4dbasepanel.h"
 #include "uigamedata.h"
 #include "vgamesettings.h"
-#include "vsteamcloudconfirmation.h"
 #include "l4d360ui/vblogpost.h"
 #include "vaddonassociation.h"
 #include "vaddons.h"
@@ -32,7 +31,6 @@
 #include "vgui_controls/imagepanel.h"
 #include "vgui_controls/image.h"
 
-#include "steam/isteamremotestorage.h"
 #include "steam/isteamcontroller.h"
 #include "inputsystem/iinputsystem.h"
 #include "materialsystem/materialsystem_config.h"
@@ -819,15 +817,6 @@ void MainMenu::OnCommand( const char *command )
 			CL4DBasePanel::GetSingleton().OpenWindow(WT_MULTIPLAYER, this, true );
 		}
 	}
-	else if (!Q_strcmp(command, "CloudSettings"))
-	{
-		// standalone cloud settings dialog, PC only
-		if ( m_ActiveControl )
-		{
-			m_ActiveControl->NavigateFrom( );
-		}
-		CL4DBasePanel::GetSingleton().OpenWindow(WT_CLOUD, this, true );
-	}
 	else if (!Q_strcmp(command, "SeeAll"))
 	{
 		if ( CheckAndDisplayErrorIfNotLoggedIn() )
@@ -1206,23 +1195,9 @@ void MainMenu::OnOpen()
 	SetFooterState();
 
 #ifndef _X360
-	bool bSteamCloudVisible = false;
-
+	if ( AddonAssociation::CheckAndSeeIfShouldShow() )
 	{
-		static CGameUIConVarRef cl_cloud_settings( "cl_cloud_settings" );
-		if ( cl_cloud_settings.GetInt() == -1 )
-		{
-			CL4DBasePanel::GetSingleton().OpenWindow( WT_STEAMCLOUDCONFIRM, this, false );
-			bSteamCloudVisible = true;
-		}
-	}
-
-	if ( !bSteamCloudVisible )
-	{
-		if ( AddonAssociation::CheckAndSeeIfShouldShow() )
-		{
-			CL4DBasePanel::GetSingleton().OpenWindow( WT_ADDONASSOCIATION, this, false );
-		}
+		CL4DBasePanel::GetSingleton().OpenWindow( WT_ADDONASSOCIATION, this, false );
 	}
 #endif
 }
@@ -1359,34 +1334,6 @@ void MainMenu::ApplySchemeSettings( IScheme *pScheme )
 		}
 	}
 #endif
-
-	if ( IsPC() )
-	{
-		FlyoutMenu *pFlyout = dynamic_cast< FlyoutMenu* >( FindChildByName( "FlmOptionsFlyout" ) );
-		if ( pFlyout )
-		{
-			bool bUsesCloud = false;
-
-#if defined(IS_WINDOWS_PC) || defined(POSIX)
-			ISteamRemoteStorage *pRemoteStorage = SteamClient()?(ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
-				SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
-#else
-			ISteamRemoteStorage *pRemoteStorage =  NULL; 
-			AssertMsg( false, "This branch run on a PC build without IS_WINDOWS_PC defined." );
-#endif
-
-			uint64 availableBytes, totalBytes = 0;
-			if ( pRemoteStorage && pRemoteStorage->GetQuota( &totalBytes, &availableBytes ) )
-			{
-				if ( totalBytes > 0 )
-				{
-					bUsesCloud = true;
-				}
-			}
-
-			pFlyout->SetControlEnabled( "BtnCloud", bUsesCloud );
-		}
-	}
 
 	SetFooterState();
 

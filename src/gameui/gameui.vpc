@@ -197,7 +197,6 @@ $Project "gameui"
 					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\AudioVideo.res"				\
 					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\ChangeClass.res"			\
 					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\ChangeTeam.res"				\
-					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\Cloud.res"					\
 					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\Controller.res"				\
 					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\ControllerOptions.res"		\
 					"$SRCDIR\..\game\left4dead2\resource\ui\l4d360ui\ControllerOptionsSticks.res"	\
@@ -259,8 +258,6 @@ $Project "gameui"
 		$File	"l4d360ui\vaudiovideo.cpp"
 		$File	"l4d360ui\vblogpost.cpp"
 		$File	"l4d360ui\vblogpost.h"
-		$File	"l4d360ui\vcloud.h"
-		$File	"l4d360ui\vcloud.cpp"					[$WINDOWS]
 		$File	"l4d360ui\vcontrolleroptions.h"
 		$File	"l4d360ui\vcontrolleroptions.cpp"
 		$File	"l4d360ui\vcontrolleroptionsbuttons.h"
@@ -344,8 +341,6 @@ $Project "gameui"
 		$File	"l4d360ui\vtransitionscreen.h"
 		$File	"l4d360ui\vvideo.h"
 		$File	"l4d360ui\vvideo.cpp"
-		$File	"l4d360ui\vsteamcloudconfirmation.h"
-		$File	"l4d360ui\vsteamcloudconfirmation.cpp"	[$WINDOWS]
 	}
 	
 	$Folder	"Link Libraries"

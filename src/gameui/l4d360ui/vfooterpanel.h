@@ -91,7 +91,6 @@ public:
 	void			GetPosition( int &x, int &y );
 	bool			HasContent( void );
 
-	void			SetShowCloud( bool bShow );
 
 protected:
 	virtual void	ApplySchemeSettings( vgui::IScheme * pScheme );

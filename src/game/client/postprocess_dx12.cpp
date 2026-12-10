@@ -322,11 +322,10 @@ static void RunPostPass( IMatRenderContextDX12 &native, PostComputePass &pass,
 }
 }
 
-static ConVar mat_postfx_dx12( "mat_postfx_dx12", "1", FCVAR_ARCHIVE, "DX12 post stack (HDR bloom, AgX, lens effects, LUT); 0 = legacy engine_post" );
-// A config.cfg saved before this flag existed may carry mat_postfx_dx12 0 that no option of the current build wrote
-// (a GTX 1070 perftest config did). PostProcessDX12_ValidateConfig turns the stack back on once for such a config;
-// afterwards the archived mat_postfx_dx12 is the user's choice.
-static ConVar mat_postfx_dx12_set( "mat_postfx_dx12_set", "0", FCVAR_ARCHIVE | FCVAR_HIDDEN, "Set once the DX12 post stack was validated for this config" );
+// Not archived and not in the options: the post stack is on every session, and 0 is a console comparison for one.
+// FCVAR_RELEASE keeps it reachable: the engine culls cvars without archive, cheat or release flags to development-only.
+static ConVar mat_postfx_dx12( "mat_postfx_dx12", "1", FCVAR_RELEASE,
+    "DX12 post stack (HDR bloom, AgX, lens effects, LUT); 0 = legacy engine_post" );
 static ConVar mat_postfx_exposure( "mat_postfx_exposure", "0", FCVAR_ARCHIVE, "EV bias applied before bloom/tonemap; the bloom threshold rises with it, so a brighter exposure does not make diffuse surfaces bloom" );
 static ConVar mat_postfx_bloom_intensity( "mat_postfx_bloom_intensity", "300", FCVAR_ARCHIVE, "DX12 post bloom exposure: the bloom layer average is multiplied by this before its filmic tonemap (default 300; MagicBloom's 100; 0 off, 25..400 useful)" );
 static ConVar mat_postfx_bloom_threshold( "mat_postfx_bloom_threshold", "1.25", FCVAR_ARCHIVE, "DX12 post bloom threshold: scene luma (before mat_postfx_exposure) above which pixels feed the bloom, weighted by luma - threshold (MagicBloom uses 1)", true, 0.f, true, 10.f );
@@ -335,7 +334,8 @@ static ConVar mat_postfx_bloom_quality( "mat_postfx_bloom_quality", "2", FCVAR_A
 // The threshold is compared with the exposed scene, so it carries the EV bias: the same surfaces feed the bloom at any
 // mat_postfx_exposure (only brighter), and a raised exposure does not screen a white veil over every diffuse white.
 static float BloomThreshold() { return mat_postfx_bloom_threshold.GetFloat() * exp2f( mat_postfx_exposure.GetFloat() ); }
-static ConVar mat_postfx_compact( "mat_postfx_compact", "1", FCVAR_ARCHIVE,
+// Not archived and not in the options: Normal is the shipped post, Extra a console comparison for one session.
+static ConVar mat_postfx_compact( "mat_postfx_compact", "1", FCVAR_RELEASE,
 	"DX12 post quality: 1 Normal (one fused composite with the L4D2 grade, coarse bloom mip, detail sharpen before tonemapping), "
 	"0 Extra (separate native post passes followed by the original L4D2 engine post)" );
 static ConVar mat_postfx_lensdirt( "mat_postfx_lensdirt", "0.5", FCVAR_ARCHIVE, "DX12 post lens dirt intensity (screens the dirt into the bloom)" );
@@ -550,17 +550,6 @@ void PostProcessDX12_Shutdown()
 bool PostProcessDX12_Active()
 {
 	return s_bDX12 && mat_postfx_dx12.GetBool() && s_bRenderTargetsReady && s_bMaterialsReady && s_pShaderAPIDX12;
-}
-
-void PostProcessDX12_ValidateConfig()
-{
-	if ( !s_bDX12 || mat_postfx_dx12_set.GetBool() )
-		return;
-	mat_postfx_dx12_set.SetValue( 1 );
-	if ( mat_postfx_dx12.GetBool() )
-		return;
-	mat_postfx_dx12.SetValue( 1 );
-	Msg( "DX12 post: config.cfg predates mat_postfx_dx12_set and had the post stack off; re-enabled mat_postfx_dx12\n" );
 }
 
 // Per-frame settings read outside this file: the renderer's HDR output state (a plain store, no render context)

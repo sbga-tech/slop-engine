@@ -95,7 +95,7 @@ Audio::~Audio()
 
 	EndTestMicrophone();
 
-	UpdateFooter( false );
+	UpdateFooter();
 
 	if ( m_pchUpdatedAudioLanguage[ 0 ] != '\0' )
 	{
@@ -405,7 +405,7 @@ void Audio::Activate()
 		}
 	}
 
-	UpdateFooter( true );
+	UpdateFooter();
 
 	if ( m_sldGameVolume )
 	{
@@ -847,7 +847,7 @@ void Audio::OnNotifyChildFocus( vgui::Panel* child )
 {
 }
 
-void Audio::UpdateFooter( bool bEnableCloud )
+void Audio::UpdateFooter()
 {
 	if ( !L4D360UI::CL4DBasePanel::GetSingletonPtr() )
 		return;
@@ -858,14 +858,12 @@ void Audio::UpdateFooter( bool bEnableCloud )
 		footer->SetButtons( FB_ABUTTON | FB_BBUTTON, FF_AB_ONLY, false );
 		footer->SetButtonText( FB_ABUTTON, "#L4D360UI_Select" );
 		footer->SetButtonText( FB_BBUTTON, "#L4D360UI_Controller_Done" );
-
-		footer->SetShowCloud( bEnableCloud );
 	}
 }
 
 void Audio::OnFlyoutMenuClose( vgui::Panel* flyTo )
 {
-	UpdateFooter( true );
+	UpdateFooter();
 }
 
 void Audio::OnFlyoutMenuCancelled()

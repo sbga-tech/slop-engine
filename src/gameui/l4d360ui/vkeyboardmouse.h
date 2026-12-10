@@ -42,7 +42,7 @@ protected:
 	virtual void OnCommand( const char *command );
 
 private:
-	void UpdateFooter( bool bEnableCloud );	
+	void UpdateFooter();	
 
 	L4D360HybridButton	*m_btnEditBindings;
 	DropDownMenu		*m_drpMouseYInvert;

@@ -29,12 +29,12 @@
 #define VIDEOCONFIG_FILENAME_BACKUP		"cfg\\video.bak"
 #endif
 
-#define VIDEOCONFIG_PATHID				"USRLOCAL"
+#define VIDEOCONFIG_PATHID "MOD"
 
 static void WriteVideoCfgDataToFile( char const *pszFile, CUtlBuffer &buf )
 {
-	// Video defaults and video settings detection runs very early, so we need to create cfg path in USRLOCAL storage
-	g_pFullFileSystem->CreateDirHierarchy( "cfg", "USRLOCAL" );
+	// Video defaults and video settings detection runs very early, so the cfg directory may not exist yet
+	g_pFullFileSystem->CreateDirHierarchy( "cfg", VIDEOCONFIG_PATHID );
 	g_pFullFileSystem->WriteFile( pszFile, VIDEOCONFIG_PATHID, buf );
 }
 

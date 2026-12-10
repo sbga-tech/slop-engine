@@ -933,28 +933,6 @@ bool CEngineAPI::SetStartupInfo( StartupInfo_t &info )
 		g_pFullFileSystem->AddSearchPath( "perfectworld", "COMPAT:GAME", PATH_ADD_TO_HEAD );
 		g_pFullFileSystem->AddSearchPath( "audiochinese", "COMPAT:GAME", PATH_ADD_TO_HEAD );
 	}
-
-	//
-	// Setup a search path for USRLOCAL data (configs / save games / etc.) that isn't intended to be shared across multiple accounts
-	//
-	if ( g_pFileSystem )
-	{
-		char chUserLocalDataFolder[ MAX_PATH ] = {};
-		if ( char const * pszLocalOverride = getenv( "USRLOCAL" DLLExtTokenPaste2( VPCGAMECAPS ) ) )
-		{
-			Msg( "USRLOCAL path using environment setting '%s':\n%s\n", "USRLOCAL" DLLExtTokenPaste2( VPCGAMECAPS ), pszLocalOverride );
-			g_pFileSystem->AddSearchPath( pszLocalOverride, "USRLOCAL" );
-		}
-		else if ( SteamUser()->GetUserDataFolder( chUserLocalDataFolder, sizeof( chUserLocalDataFolder ) ) )
-		{
-			Msg( "USRLOCAL path using Steam profile data folder:\n%s\n", chUserLocalDataFolder );
-			g_pFileSystem->AddSearchPath( chUserLocalDataFolder, "USRLOCAL" );
-		}
-		else
-		{
-			Warning( "USRLOCAL path not found!\n" );
-		}
-	}
 #endif
 
 	return true;

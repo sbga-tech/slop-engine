@@ -57,7 +57,7 @@ protected:
 	MESSAGE_FUNC( OnFileSelectionCancelled, "FileSelectionCancelled" );
 
 private:
-	void				UpdateFooter( bool bEnableCloud );
+	void				UpdateFooter();
 
 	int					m_nNumSpraypaintLogos;
 	SprayPaintLogo_t	m_nSpraypaint[ MAX_SPRAYPAINT_LOGOS ];

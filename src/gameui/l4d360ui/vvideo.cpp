@@ -1892,16 +1892,6 @@ static const Choice_t kQuality3[] =
 	{ "#GraphicsOptions_High", { 2, 0, 0, 0, 0 } },
 };
 
-// Native stack enable, compact composition. Normal is the fused compact composite (the default); Extra runs the
-// separate native passes and the original L4D2 engine post. The donor's exposure sampling interval
-// (mat_postfx_meter_stride, owned by its viewpostprocess.cpp) is not part of this client's L4D2 histogram.
-static const Choice_t kPostQuality[] =
-{
-	{ "#GraphicsOptions_Off", { 0, 0, 0, 0, 0 } },
-	{ "#GraphicsOptions_Normal", { 1, 1, 0, 0, 0 } },
-	{ "#GraphicsOptions_Extra", { 1, 0, 0, 0, 0 } },
-};
-
 static const Choice_t kMotionQuality[] =
 {
 	{ "#GraphicsOptions_MotionVeryLow", { -1, 0, 0, 0, 0 } },
@@ -2040,7 +2030,6 @@ static const RowDef_t g_Rows[] =
 	{ "#GraphicsOptions_FlashlightBounce", TAB_LIGHTING, ROW_CHECK, { "r_flashlight_bounce", NULL, NULL, NULL, NULL }, NULL, 0, 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_Volumetric", TAB_LIGHTING, ROW_COMBO, { "r_volumetric", "r_volumetric_quality", NULL, NULL, NULL }, kScreenSpaceEffect, ARRAYSIZE( kScreenSpaceEffect ), 0, 0, 0, NULL, ROWF_OFF_ENABLE_ONLY | ROWF_DX12_ONLY },
 
-	{ "#GraphicsOptions_PostFx", TAB_POST, ROW_COMBO, { "mat_postfx_dx12", "mat_postfx_compact", NULL, NULL, NULL }, kPostQuality, ARRAYSIZE( kPostQuality ), 0, 0, 0, NULL, ROWF_OFF_ENABLE_ONLY | ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_BloomQuality", TAB_POST, ROW_COMBO, { "mat_postfx_bloom_quality", NULL, NULL, NULL, NULL }, kQuality3, ARRAYSIZE( kQuality3 ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_Bloom", TAB_POST, ROW_SLIDER, { "mat_postfx_bloom_intensity", NULL, NULL, NULL, NULL }, NULL, 0, 0, 400, 5, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_Dirt", TAB_POST, ROW_CHECK, { "mat_postfx_lensdirt_enable", NULL, NULL, NULL, NULL }, NULL, 0, 0, 0, 0, NULL, ROWF_DX12_ONLY },
@@ -2111,7 +2100,6 @@ static const char *PerformanceTip( const RowDef_t &row )
 		{ "r_ssr", "#GraphicsOptions_PerfSSR" },
 		{ "r_flashlight_bounce", "#GraphicsOptions_PerfBounce" },
 		{ "r_volumetric", "#GraphicsOptions_PerfVolumetric" },
-		{ "mat_postfx_dx12", "#GraphicsOptions_PerfPost" },
 		{ "mat_postfx_bloom_quality", "#GraphicsOptions_PerfBloom" },
 		{ "mat_motion_blur_enabled", "#GraphicsOptions_PerfMotionToggle" },
 		{ "mat_motion_blur_quality", "#GraphicsOptions_PerfMotion" },

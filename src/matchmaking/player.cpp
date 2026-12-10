@@ -2981,11 +2981,6 @@ CON_COMMAND_F( ms_player_unaward, "UnAwards the current player an award", FCVAR_
 	{
 		SteamUserStats()->ResetAllStats( false );
 		SteamUserStats()->ResetAllStats( true );
-		while ( SteamRemoteStorage()->GetFileCount() > 0 )
-		{
-			int nUnused;
-			SteamRemoteStorage()->FileDelete( SteamRemoteStorage()->GetFileNameAndSize( 0, &nUnused ) );
-		}
 		SteamUserStats()->StoreStats();
 		Msg( "Everything was reset!\n" );
 		if ( !IsGameConsole() )

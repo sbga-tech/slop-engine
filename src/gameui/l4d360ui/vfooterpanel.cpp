@@ -241,15 +241,6 @@ bool CL4DFooterPanel::HasContent( void )
 			return true;
 	}
 
-	if ( IsPC() )
-	{
-		vgui::Panel *pCloudLabel = FindChildByName( "UsesCloudLabel" );
-		if ( pCloudLabel && pCloudLabel->IsVisible() )
-		{
-			return true;
-		}
-	}
-
 	return false;
 }
 
@@ -344,15 +335,6 @@ void CL4DFooterPanel::SetButtons( CL4DFooterPanel::FooterButtons_t flags, Footer
 
 	// caller can only enable/disable what is allowed by the format
 	m_Buttons = flags & g_ButtonLayouts[m_Format].buttons;	
-}
-
-void CL4DFooterPanel::SetShowCloud( bool bShow )
-{
-	if ( IsPC() )
-	{
-		SetControlVisible( "ImageCloud", bShow );
-		SetControlVisible( "UsesCloudLabel", bShow );
-	}
 }
 
 CL4DFooterPanel::FooterButtons_t CL4DFooterPanel::GetButtons()

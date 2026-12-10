@@ -146,7 +146,6 @@
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "framegen_dx12.h"
-#include "postprocess_dx12.h"
 #include "shadowmaps_dx12.h"
 
 #include "tier0/memdbgon.h"
@@ -2212,8 +2211,6 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 	if (g_bLevelInitialized)
 		return;
 	g_bLevelInitialized = true;
-
-	PostProcessDX12_ValidateConfig();
 
 	engine->TickProgressBar();
 

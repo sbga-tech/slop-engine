@@ -65,7 +65,7 @@ BaseClass(parent, panelName)
 KeyboardMouse::~KeyboardMouse()
 {
 	GameUI().AllowEngineHideGameUI();
-	UpdateFooter( false );
+	UpdateFooter();
 }
 
 //=============================================================================
@@ -295,7 +295,7 @@ void KeyboardMouse::Activate()
 		}
 	}
 
-	UpdateFooter( true );
+	UpdateFooter();
 
 	if ( m_btnEditBindings )
 	{
@@ -306,7 +306,7 @@ void KeyboardMouse::Activate()
 	}
 }
 
-void KeyboardMouse::UpdateFooter( bool bEnableCloud )
+void KeyboardMouse::UpdateFooter()
 {
 	if ( !L4D360UI::CL4DBasePanel::GetSingletonPtr() )
 		return;
@@ -317,8 +317,6 @@ void KeyboardMouse::UpdateFooter( bool bEnableCloud )
 		footer->SetButtons( FB_ABUTTON | FB_BBUTTON, FF_AB_ONLY, false );
 		footer->SetButtonText( FB_ABUTTON, "#L4D360UI_Select" );
 		footer->SetButtonText( FB_BBUTTON, "#L4D360UI_Controller_Done" );
-
-		footer->SetShowCloud( bEnableCloud );
 	}
 }
 
@@ -638,7 +636,7 @@ void KeyboardMouse::OnNotifyChildFocus( vgui::Panel* child )
 
 void KeyboardMouse::OnFlyoutMenuClose( vgui::Panel* flyTo )
 {
-	UpdateFooter( true );
+	UpdateFooter();
 }
 
 void KeyboardMouse::OnFlyoutMenuCancelled()

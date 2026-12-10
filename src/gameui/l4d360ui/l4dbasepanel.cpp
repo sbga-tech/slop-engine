@@ -32,7 +32,6 @@
 #include "vaudio.h"
 #include "vaudiovideo.h"
 #include "../l4d360ui/vblogpost.h"
-#include "vcloud.h"
 #include "vcontrolleroptions.h"
 #include "vcontrolleroptionsbuttons.h"
 #include "vcontrolleroptionssticks.h"
@@ -60,7 +59,6 @@
 #include "vfooterpanel.h"
 #include "vpasswordentry.h"
 #include "vvideo.h"
-#include "vsteamcloudconfirmation.h"
 #include "vcustomcampaigns.h"
 #include "vdownloadcampaign.h"
 #include "vscriptedmodes.h"
@@ -356,16 +354,6 @@ CL4DFrame* CL4DBasePanel::OpenWindow(const WINDOW_TYPE & wt, CL4DFrame * caller,
 			m_Frames[wt] = new AudioVideo(this, "AudioVideo");
 			break;
 
-		case WT_CLOUD:
-#if defined( _X360 )
-			// not for xbox
-			Assert( 0 );
-			break;
-#else
-			m_Frames[wt] = new Cloud(this, "Cloud");
-#endif
-			break;
-
 		case WT_CONTROLLER:
 			m_Frames[wt] = new ControllerOptions(this, "ControllerOptions");
 			break;
@@ -488,16 +476,6 @@ CL4DFrame* CL4DBasePanel::OpenWindow(const WINDOW_TYPE & wt, CL4DFrame * caller,
 
 		case WT_GRAPHICSDX12:
 			m_Frames[wt] = new GraphicsDX12( this, "GraphicsDX12" );
-			break;
-
-		case WT_STEAMCLOUDCONFIRM:
-#if defined( _X360 )
-			// not for xbox
-			Assert( 0 );
-			break;
-#else
-			m_Frames[wt] = new SteamCloudConfirmation(this, "SteamCloudConfirmation");
-#endif
 			break;
 
 		case WT_STEAMGROUPSERVERS:

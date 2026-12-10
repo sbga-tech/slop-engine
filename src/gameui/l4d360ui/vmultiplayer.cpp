@@ -97,7 +97,7 @@ Multiplayer::~Multiplayer()
 		m_hSelectSprayDialog = NULL;
 	}
 
-	UpdateFooter( false );
+	UpdateFooter();
 }
 
 //=============================================================================
@@ -235,11 +235,11 @@ void Multiplayer::Activate()
 		}
 	}
 
-	UpdateFooter( true );
+	UpdateFooter();
 }
 
 
-void Multiplayer::UpdateFooter( bool bEnableCloud )
+void Multiplayer::UpdateFooter()
 {
 	if ( !L4D360UI::CL4DBasePanel::GetSingletonPtr() )
 		return;
@@ -250,8 +250,6 @@ void Multiplayer::UpdateFooter( bool bEnableCloud )
 		footer->SetButtons( FB_ABUTTON | FB_BBUTTON, FF_AB_ONLY, false );
 		footer->SetButtonText( FB_ABUTTON, "#L4D360UI_Select" );
 		footer->SetButtonText( FB_BBUTTON, "#L4D360UI_Controller_Done" );
-
-		footer->SetShowCloud( bEnableCloud );
 	}
 }
 
@@ -712,7 +710,7 @@ void Multiplayer::OnNotifyChildFocus( vgui::Panel* child )
 
 void Multiplayer::OnFlyoutMenuClose( vgui::Panel* flyTo )
 {
-	UpdateFooter( true );
+	UpdateFooter();
 }
 
 void Multiplayer::OnFlyoutMenuCancelled()

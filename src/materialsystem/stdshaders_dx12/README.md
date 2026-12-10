@@ -1605,9 +1605,9 @@ flare (one pass feeds both chains). `postfx_upsample_cs51` sums layers instead o
 `mat_postfx_lensflare * 0.1` before AgX; the output is `peak * screen( AgX( scene ) / peak, saturate( bloomT ) )`
 ahead of the LUT, dither and HDR scale. Debug view 1 shows `bloomT`.
 
-**Compact output post.** Advanced Graphics > Post > PostFX quality selects Normal (`mat_postfx_compact 1`,
-`mat_postfx_meter_stride 4`, the default on every tier) or Extra (`0`, `1`: separate native passes followed by
-the original L4D2 engine post), separately from bloom quality and blur quality.
+**Compact output post.** `mat_postfx_compact` selects Normal (`1`, `mat_postfx_meter_stride 4`, the default on every
+tier) or Extra (`0`, `1`: separate native passes followed by the original L4D2 engine post), separately from bloom
+quality and blur quality. It has no options row and is not archived, so Extra is a console comparison for one session.
 Normal can sample the bloom layer sum at the first acquired mip; it need not upsample empty fine layers just
 to reach mip 1. On an ordinary full-size SDR view the bloom extraction's second output supplies approximate
 display luma for local contrast. AgX, layer composition, local contrast, the authored LUT, vignette and grain
@@ -1805,9 +1805,9 @@ visibility sampling, spatial SH-L1 probes, isotropic GGX with Lambert diffuse, n
 bilinear comparison on the realtime sun/local charts, and per-vertex lighting of matte leaf cards.
 It omits the separate viewmodel screen-space contact pass, not the world contact mask or the flashlight.
 High-tier adapters keep the defaults. `-dx12adaptertier 0|1` forces the class.
-A config.cfg saved before `mat_postfx_dx12_set` existed gets `mat_postfx_dx12 1` once on the first level load
-(`PostProcessDX12_ValidateConfig`); later changes to `mat_postfx_dx12` stick. When the post stack cannot create its
-render targets or materials, the console says so and the legacy engine post runs.
+`mat_postfx_dx12` (default 1) has no options row and is not archived; `0` from the console turns the post stack off for
+that session. When the post stack cannot create its render targets or materials, the console says so and the legacy
+engine post runs.
 The high-resolution lightmap role check runs after legacy shader
 translation, so disabled color-correction LUT slots in the engine post are
 not mistaken for lightmap reads when those slots still hold previous draw state.

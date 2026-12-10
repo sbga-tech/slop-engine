@@ -363,6 +363,40 @@ void FlyoutMenu::ApplySchemeSettings( vgui::IScheme* pScheme )
 	SetPaintBackgroundEnabled( true );
 }
 
+// Settings live in the mod directory and never sync through Steam Cloud, so the retail options flyout loses its
+// Steam Cloud row: the rows below it move up and the navigation that pointed at it skips over it.
+static void RemoveCloudSettingsButton( KeyValues *pData )
+{
+	KeyValues *pCloud = NULL;
+	for ( KeyValues *pKey = pData->GetFirstTrueSubKey(); pKey && !pCloud; pKey = pKey->GetNextTrueSubKey() )
+	{
+		if ( !V_stricmp( pKey->GetString( "command" ), "CloudSettings" ) )
+			pCloud = pKey;
+	}
+	if ( !pCloud )
+		return;
+
+	const char *pszName = pCloud->GetName();
+	const int nYPos = pCloud->GetInt( "ypos" );
+	const int nTall = pCloud->GetInt( "tall" );
+	for ( KeyValues *pKey = pData->GetFirstTrueSubKey(); pKey; pKey = pKey->GetNextTrueSubKey() )
+	{
+		if ( pKey == pCloud )
+			continue;
+		if ( !V_stricmp( pKey->GetString( "navUp" ), pszName ) )
+			pKey->SetString( "navUp", pCloud->GetString( "navUp" ) );
+		if ( !V_stricmp( pKey->GetString( "navDown" ), pszName ) )
+			pKey->SetString( "navDown", pCloud->GetString( "navDown" ) );
+		if ( pKey->GetInt( "ypos" ) > nYPos )
+			pKey->SetInt( "ypos", pKey->GetInt( "ypos" ) - nTall );
+	}
+	if ( KeyValues *pBkgndTall = pData->FindKey( "PnlBackground/tall" ) )
+		pBkgndTall->SetInt( NULL, pBkgndTall->GetInt() - nTall );
+
+	pData->RemoveSubKey( pCloud );
+	pCloud->deleteThis();
+}
+
 // Load the control settings 
 void FlyoutMenu::LoadControlSettings( const char *dialogResourceName, const char *pathID, KeyValues *pPreloadedKeyValues, KeyValues *pConditions )
 {
@@ -440,6 +474,14 @@ void FlyoutMenu::LoadControlSettings( const char *dialogResourceName, const char
 			pHook->deleteThis();
 		}
 	}
+	else if ( !rDat )
+	{
+		// Same search as BuildGroup::LoadControlSettings: the skin directory first unless a path is given.
+		rDat = new KeyValues( dialogResourceName );
+		if ( pathID || !rDat->LoadFromFile( g_pFullFileSystem, dialogResourceName, "SKIN" ) )
+			rDat->LoadFromFile( g_pFullFileSystem, dialogResourceName, pathID );
+	}
+	RemoveCloudSettingsButton( rDat );
 
 	// Load the setting for whether left-right blind navigation is supported
 	bool bNoLeftRightAutoNavigation = false;

@@ -129,8 +129,6 @@
 #include "filesystem/IQueuedLoader.h"
 #include "filesystem/IXboxInstaller.h"
 #include "soundservice.h"
-#include "steam/isteamremotestorage.h"
-#include "ConfigManager.h"
 #include "materialsystem/idebugtextureinfo.h"
 #if defined( _X360 )
 #include "xbox/xbox_win32stubs.h"
@@ -159,8 +157,6 @@
 #endif
 
 extern IXboxSystem *g_pXboxSystem;
-extern ConVar cl_cloud_settings;
-extern ConVar cl_logofile;
 
 #ifndef DEDICATED
 extern IVAudio *vaudio;
@@ -834,85 +830,6 @@ ConVar host_runframe_input_parcelremainder( "host_runframe_input_parcelremainder
 #ifndef DEDICATED
 void CL_CheckToDisplayStartupMenus(); // in cl_main.cpp
 #endif
-
-
-bool GetFileFromRemoteStorage( ISteamRemoteStorage *pRemoteStorage, const char *pszRemoteFileName, const char *pszLocalFileName, char const *pathID )
-{
-	bool bSuccess = false;
-
-	// check if file exists in Steam Cloud first
-	int32 nFileSize = pRemoteStorage->GetFileSize( pszRemoteFileName );
-
-	if ( nFileSize > 0 )
-	{
-		CUtlMemory<char> buf( 0, nFileSize );
-		if ( pRemoteStorage->FileRead( pszRemoteFileName, buf.Base(), nFileSize ) == nFileSize )
-		{
-			FileHandle_t hFile = g_pFileSystem->Open( pszLocalFileName, "wb", pathID );
-			if( hFile )
-			{
-				bSuccess = g_pFileSystem->Write( buf.Base(), nFileSize, hFile ) == nFileSize;
-				g_pFileSystem->Close( hFile );
-
-				if ( bSuccess )
-				{
-					DevMsg( "[Cloud]: SUCCEESS retrieved %s from remote storage into %s\n", pszRemoteFileName, pszLocalFileName );
-				}
-				else
-				{
-					DevMsg( "[Cloud]: FAILED retrieved %s from remote storage into %s\n", pszRemoteFileName, pszLocalFileName );
-				}
-			}
-		}
-	}
-
-	return bSuccess;
-}
-
-#ifndef DEDICATED
-// L4D2: with the Steam Cloud spray setting, the spray (cl_logofile .vtf and .vmt) is stored as this cloud file.
-static const char g_szCloudLogoFileName[] = "materials/vgui/logos/spray";
-static const char *const g_pLogoFileExtensions[] = { ".vtf", ".vmt" };
-
-static bool Host_CloudSyncsSpray()
-{
-	return cl_cloud_settings.GetInt() != -1 && ( cl_cloud_settings.GetInt() & STEAMREMOTESTORAGE_CLOUD_SPRAY );
-}
-
-static void Host_WriteLogoToRemoteStorage( ISteamRemoteStorage *pRemoteStorage )
-{
-	char szLogoFileName[MAX_PATH];
-	V_strcpy_safe( szLogoFileName, cl_logofile.GetString() );
-	if ( !g_pFileSystem->FileExists( szLogoFileName, "MOD" ) )
-		return;
-
-	for ( int i = 0; i < ARRAYSIZE( g_pLogoFileExtensions ); ++i )
-	{
-		V_SetExtension( szLogoFileName, g_pLogoFileExtensions[i], sizeof( szLogoFileName ) );
-
-		CUtlBuffer buf;
-		if ( g_pFileSystem->ReadFile( szLogoFileName, "MOD", buf ) )
-		{
-			pRemoteStorage->FileWrite( CFmtStr( "%s%s", g_szCloudLogoFileName, g_pLogoFileExtensions[i] ), buf.Base(),
-				buf.TellMaxPut() );
-		}
-	}
-}
-
-static void Host_ReadLogoFromRemoteStorage( ISteamRemoteStorage *pRemoteStorage )
-{
-	char szLogoFileName[MAX_PATH];
-	V_strcpy_safe( szLogoFileName, cl_logofile.GetString() );
-
-	for ( int i = 0; i < ARRAYSIZE( g_pLogoFileExtensions ); ++i )
-	{
-		V_SetExtension( szLogoFileName, g_pLogoFileExtensions[i], sizeof( szLogoFileName ) );
-		GetFileFromRemoteStorage( pRemoteStorage, CFmtStr( "%s%s", g_szCloudLogoFileName, g_pLogoFileExtensions[i] ),
-			szLogoFileName, "MOD" );
-	}
-}
-#endif
-
 
 void CCommonHostState::SetWorldModel( model_t *pModel )
 {
@@ -1634,8 +1551,8 @@ void Host_WriteConfiguration( const int iController, const char *filename )
 		CUtlBuffer	configBuff( 0, 0, CUtlBuffer::TEXT_BUFFER);
 
 		Q_snprintf( szFileName, sizeof(szFileName), "cfg/%s", filename );
-		g_pFileSystem->CreateDirHierarchy( "cfg", "USRLOCAL" );
-		if ( g_pFileSystem->FileExists( szFileName, "USRLOCAL" ) && !g_pFileSystem->IsFileWritable( szFileName, "USRLOCAL" ) )
+		g_pFileSystem->CreateDirHierarchy( "cfg", "MOD" );
+		if ( g_pFileSystem->FileExists( szFileName, "MOD" ) && !g_pFileSystem->IsFileWritable( szFileName, "MOD" ) )
 		{
 			ConMsg( "Config file %s is read-only!!\n", szFileName );
 			return;
@@ -1665,62 +1582,13 @@ void Host_WriteConfiguration( const int iController, const char *filename )
 			return;
 		}
 
-#if defined(NO_STEAM)
-		AssertMsg( false, "SteamCloud not available on Xbox 360. Badger Martin to fix this." );
-#else
-		ISteamRemoteStorage *pRemoteStorage =
-#ifdef _PS3
-			::SteamRemoteStorage();
-#else
-			SteamClient() ? (ISteamRemoteStorage *) SteamClient()->GetISteamGenericInterface(
-			SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
-#endif
-
-		if ( pRemoteStorage )
-		{
-			uint64 availableBytes, totalBytes = 0;
-			if ( pRemoteStorage->GetQuota( &totalBytes, &availableBytes ) )
-			{
-				if ( totalBytes > 0 )
-				{
-
-					if ( cl_cloud_settings.GetInt() != -1 && ( cl_cloud_settings.GetInt() & STEAMREMOTESTORAGE_CLOUD_CONFIG ) )
-					{
-						// TODO put MOD dir in pathname
-						if ( pRemoteStorage->FileWrite( szFileName, configBuff.Base(), configBuff.TellMaxPut() ) )
-						{
-							// Refresh local copy so that on next game boot Host_ReadPreStartupConfiguration() will avoid loading the stale config.cfg
-							// which will only get downloaded & refreshed later during Host_ReadConfiguration()
-							GetFileFromRemoteStorage( pRemoteStorage, "cfg/config.cfg", "cfg/config.cfg", "USRLOCAL" );
-
-							DevMsg( "[Cloud]: SUCCEESS saving %s in remote storage\n", szFileName );
-						}
-						else
-						{
-							// probably a quota issue. TODO what to do ?
-							DevMsg( "[Cloud]: FAILED saving %s in remote storage\n", szFileName );
-						}
-					}
-
-					if ( Host_CloudSyncsSpray() )
-					{
-						Host_WriteLogoToRemoteStorage( pRemoteStorage );
-					}
-				}
-			}
-
-			// even if SteamCloud worked we still safe the same file locally
-		}
-#endif
-
-
 		// make a persistent copy that async will use and free
 		char *tempBlock = new char[configBuff.TellMaxPut()];
 		Q_memcpy( tempBlock, configBuff.Base(), configBuff.TellMaxPut() );
 
 		// async write the buffer, and then free it
 		char		szFileNameToWriteLocal[MAX_PATH] = {};
-		g_pFileSystem->GetSearchPath( "USRLOCAL", false, szFileNameToWriteLocal, sizeof( szFileNameToWriteLocal ) );
+		g_pFileSystem->GetSearchPath( "MOD", false, szFileNameToWriteLocal, sizeof( szFileNameToWriteLocal ) );
 		V_strcat_safe( szFileNameToWriteLocal, szFileName );
 		g_pFileSystem->AsyncWrite( szFileNameToWriteLocal, tempBlock, configBuff.TellMaxPut(), true );
 
@@ -2058,32 +1926,7 @@ void Host_ReadConfiguration( const int iController, const bool readDefault )
 #else
 	bool saveconfig = false;
 
-	ISteamRemoteStorage *pRemoteStorage = SteamClient() ? (ISteamRemoteStorage *)SteamClient()->GetISteamGenericInterface(
-		SteamAPI_GetHSteamUser(), SteamAPI_GetHSteamPipe(), STEAMREMOTESTORAGE_INTERFACE_VERSION ):NULL;
-
-	if ( pRemoteStorage )
-	{
-		// if cloud settings is default but remote storage does not exist yet, set it to sync all because this is the first
-		// computer the game is run on--default to copying everything to the cloud
-		if ( cl_cloud_settings.GetInt() == -1 && !pRemoteStorage->FileExists( "cfg/config.cfg" ) )
-		{
-			DevMsg( "[Cloud]: Default setting with remote data non-existent, sync all\n" );
-			cl_cloud_settings.SetValue( STEAMREMOTESTORAGE_CLOUD_ALL );
-		}
-
-		if ( cl_cloud_settings.GetInt() != -1 && ( cl_cloud_settings.GetInt() & STEAMREMOTESTORAGE_CLOUD_CONFIG ) )
-		{
-			// config files are run through the exec command which got pretty complicated with all the splitscreen
-			// stuff. Steam UFS doens't support split screen well (2 users ?)
-			GetFileFromRemoteStorage( pRemoteStorage, "cfg/config.cfg", "cfg/config.cfg", "USRLOCAL" );
-		}
-	}
-
-	if ( g_pFileSystem->FileExists( "//usrlocal/cfg/config.cfg" ) )
-	{
-		Cbuf_AddText( Cbuf_GetCurrentPlayer(), "exec config.cfg usrlocal\n" );
-	}
-	else if ( g_pFileSystem->FileExists( "//mod/cfg/config.cfg" ) )
+	if ( g_pFileSystem->FileExists( "//mod/cfg/config.cfg" ) )
 	{
 		Cbuf_AddText( Cbuf_GetCurrentPlayer(), "exec config.cfg mod\n" );
 	}
@@ -2094,11 +1937,6 @@ void Host_ReadConfiguration( const int iController, const bool readDefault )
 	}
 	
 	Cbuf_Execute();
-
-	if ( pRemoteStorage && Host_CloudSyncsSpray() )
-	{
-		Host_ReadLogoFromRemoteStorage( pRemoteStorage );
-	}
 
 	// check to see if we actually set any keys, if not, load defaults from kb_def.lst
 	// so we at least have basics setup.
@@ -2241,9 +2079,7 @@ void Host_ReadPreStartupConfiguration()
 	}
 	else
 	{
-		f = g_pFileSystem->Open( "//usrlocal/cfg/config.cfg", "rt" );
-		if ( !f )
-			f = g_pFileSystem->Open( "//mod/cfg/config.cfg", "rt" );
+		f = g_pFileSystem->Open( "//mod/cfg/config.cfg", "rt" );
 	}
 
 	if ( !f )
