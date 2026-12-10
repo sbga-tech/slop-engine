@@ -151,15 +151,11 @@ float3 ShadowMap_StaticSunReceiverCenter( float3 p, float3 planeNormal, float4 d
 {
 	return p + planeNormal * ( 0.5 * depth.z );
 }
-bool ShadowMap_SunProjectionValid( row_major float4x4 worldToClip, float4 depth, uint size, float3 p, float3 center )
+// clip: the receiver's clip position, centerClip: the chart center's (the static map's sits off the receiver plane).
+bool ShadowMap_SunProjectionValid( float4 depth, uint size, float4 clip, float4 centerClip )
 {
-	bool result = false;
-	if ( !( depth.y <= depth.x || depth.z <= 0.0 || !ShadowMap_InCore( mul( worldToClip, float4( p, 1.0 ) ), size ) ) )
-	{
-		float4 centerClip = mul( worldToClip, float4( center, 1.0 ) );
-		result = centerClip.w > 0.0 && centerClip.z >= 0.0 && centerClip.z <= centerClip.w;
-	}
-	return result;
+	return !( depth.y <= depth.x || depth.z <= 0.0 || !ShadowMap_InCore( clip, size ) ) && centerClip.w > 0.0 &&
+		centerClip.z >= 0.0 && centerClip.z <= centerClip.w;
 }
 bool ShadowMap_SunSlotInitialized( uint mapIndex )
 {
@@ -181,46 +177,55 @@ struct ShadowMapSunChart
 {
 	uint4 rect;
 	float4 depth;
-	float2 atlasSize;
 	float centerAxial;
 	float4 clipCenter;
 	float4 clipAxisX, clipAxisY;
 	float4 clipPlaneX, clipPlaneY;
 	float2 depthGradient;
 	bool planeValid;
-	uint mapIndex;
 	bool valid;
 };
+// The sun maps are orthographic: their world-to-clip's last row is (0, 0, 0, 1), so clip w is exactly 1 for a point
+// and 0 for a direction, and only rows 0..2 need evaluating.
+float4 ShadowMap_SunPointClip( row_major float3x4 worldToClip, float3 p )
+{
+	return float4( mul( worldToClip, float4( p, 1.0 ) ), 1.0 );
+}
+float4 ShadowMap_SunDirectionClip( row_major float3x4 worldToClip, float3 direction )
+{
+	return float4( mul( worldToClip, float4( direction, 0.0 ) ), 0.0 );
+}
 ShadowMapSunChart ShadowMap_MakeSunChart( uint mapIndex, float3 p, float3 normal )
 {
 	ShadowMapSunChart c = (ShadowMapSunChart)0;
-	c.mapIndex = mapIndex;
 	const bool cascade = mapIndex < DX12_SHADOW_CSM_CASCADES;
-	row_major float4x4 worldToClip;
+	row_major float3x4 worldToClip;
 	if ( cascade )
 	{
-		worldToClip = cSunWorldToClip[mapIndex];
+		worldToClip = (row_major float3x4)cSunWorldToClip[mapIndex];
 		c.rect = cCascadeRects[mapIndex];
 	}
 	else
 	{
-		worldToClip = cStaticSunWorldToClip;
+		worldToClip = (row_major float3x4)cStaticSunWorldToClip;
 		c.rect = cStaticSunRect;
 	}
 	c.depth = cShadowDepthRecords[mapIndex];
-	const float3 center = cascade ? p : ShadowMap_StaticSunReceiverCenter( p, normal, c.depth );
-	c.valid = ShadowMap_SunSlotInitialized( mapIndex ) && ShadowMap_SunProjectionValid( worldToClip, c.depth, c.rect.z, p, center );
+	const float4 clip = ShadowMap_SunPointClip( worldToClip, p );
+	c.clipCenter = clip;
+	if ( !cascade )
+		c.clipCenter = ShadowMap_SunPointClip( worldToClip, ShadowMap_StaticSunReceiverCenter( p, normal, c.depth ) );
+	c.valid = ShadowMap_SunSlotInitialized( mapIndex ) &&
+		ShadowMap_SunProjectionValid( c.depth, c.rect.z, clip, c.clipCenter );
 	float planeDenominator = dot( normal, cSunTravel.xyz );
-	c.clipCenter = mul( worldToClip, float4( center, 1.0 ) );
 	c.centerAxial = c.depth.x;
-	c.atlasSize = 1.0;
 	if ( c.valid )
 	{
 		// Texture v points down, whereas the world basis Y / clip Y points up.
 		float3 dx = cSunBasisX.xyz * c.depth.z;
 		float3 dy = -cSunBasisY.xyz * c.depth.z;
-		c.clipAxisX = mul( worldToClip, float4( dx, 0.0 ) );
-		c.clipAxisY = mul( worldToClip, float4( dy, 0.0 ) );
+		c.clipAxisX = ShadowMap_SunDirectionClip( worldToClip, dx );
+		c.clipAxisY = ShadowMap_SunDirectionClip( worldToClip, dy );
 		c.clipPlaneX = c.clipAxisX;
 		c.clipPlaneY = c.clipAxisY;
 		c.planeValid = planeDenominator != 0.0 && abs( planeDenominator ) >= 1e-4 * length( cSunTravel.xyz );
@@ -228,30 +233,28 @@ ShadowMapSunChart ShadowMap_MakeSunChart( uint mapIndex, float3 p, float3 normal
 		{
 			dx -= cSunTravel.xyz * ( dot( normal, dx ) / planeDenominator );
 			dy -= cSunTravel.xyz * ( dot( normal, dy ) / planeDenominator );
-			c.clipPlaneX = mul( worldToClip, float4( dx, 0.0 ) );
-			c.clipPlaneY = mul( worldToClip, float4( dy, 0.0 ) );
-			c.depthGradient = float2( c.clipPlaneX.z, c.clipPlaneY.z ) / c.clipCenter.w;
+			c.clipPlaneX = ShadowMap_SunDirectionClip( worldToClip, dx );
+			c.clipPlaneY = ShadowMap_SunDirectionClip( worldToClip, dy );
+			c.depthGradient = float2( c.clipPlaneX.z, c.clipPlaneY.z );
 		}
 		// CS:GO's cascade depth bias: the constant and slope-scaled raster bias it renders each cascade with, plus its
 		// texture-matrix bias, all moving the comparison toward the sun.
 		if ( cascade )
 		{
 			float slope = c.planeValid ? max( abs( c.depthGradient.x ), abs( c.depthGradient.y ) ) : 0.0;
-			c.clipCenter.z -= ( cCascadeBlend[mapIndex] + cCascadeSplits[mapIndex] * slope ) * c.clipCenter.w;
+			c.clipCenter.z -= cCascadeBlend[mapIndex] + cCascadeSplits[mapIndex] * slope;
 		}
-		c.centerAxial += ( c.clipCenter.z / c.clipCenter.w ) * ( c.depth.y - c.depth.x );
-		uint width = 0, height = 0;
-		if ( cascade ) g_PbrCascadeAtlas.GetDimensions( width, height );
-		else g_PbrStaticSun.GetDimensions( width, height );
-		c.atlasSize = float2( width, height );
+		c.centerAxial += c.clipCenter.z * ( c.depth.y - c.depth.x );
 	}
 	return c;
 }
-float4 ShadowMap_SunClip( ShadowMapSunChart c, float2 offset, bool usePlane )
+// A tap is its map UV and its clip depth (w is 1, see ShadowMap_SunPointClip).
+float3 ShadowMap_SunTap( ShadowMapSunChart c, float2 offset, bool usePlane )
 {
 	float4 stepX = usePlane ? c.clipPlaneX : c.clipAxisX;
 	float4 stepY = usePlane ? c.clipPlaneY : c.clipAxisY;
-	return c.clipCenter + offset.x * stepX + offset.y * stepY;
+	float3 clip = c.clipCenter.xyz + offset.x * stepX.xyz + offset.y * stepY.xyz;
+	return float3( clip.xy * float2( 0.5, -0.5 ) + 0.5, clip.z );
 }
 // The receiver plane is admitted only while every footprint tap stays inside the cascade AND within a few checked
 // footprints of the center depth.
@@ -261,12 +264,21 @@ bool ShadowMap_SunPreflight( ShadowMapSunChart c, float footprint )
 	if ( result )
 	{
 		float planeAxialLimit = 4.0 * max( footprint, 1.0 ) * c.depth.z;
-		[loop] for ( uint i = 0; i < 4; ++i )
+		// The full kernel runs faster with the corners unrolled, the compact variant with the loop kept (measured).
+#if defined( PBR_LEAN )
+		[loop]
+#else
+		[unroll]
+#endif
+		for ( uint i = 0; i < 4; ++i )
 		{
-			float4 clip = ShadowMap_SunClip( c, g_ShadowPCFOffsets[i] * ( 2.0 * footprint ), true );
-			if ( clip.w <= 0.0 ) { result = false; break; }
-			float axial = c.depth.x + clip.z / clip.w * ( c.depth.y - c.depth.x );
-			if ( axial <= 0.0 || axial < c.depth.x || axial > c.depth.y || abs( axial - c.centerAxial ) > planeAxialLimit ) { result = false; break; }
+			float3 tap = ShadowMap_SunTap( c, g_ShadowPCFOffsets[i] * ( 2.0 * footprint ), true );
+			float axial = c.depth.x + tap.z * ( c.depth.y - c.depth.x );
+			if ( axial <= 0.0 || axial < c.depth.x || axial > c.depth.y || abs( axial - c.centerAxial ) > planeAxialLimit )
+			{
+				result = false;
+				break;
+			}
 		}
 	}
 	return result;
@@ -279,49 +291,83 @@ float ShadowMap_ComparePlaneTexels( float4 stored, float reference, float2 gradi
 	return lerp( lerp( visibility.x, visibility.y, fraction.x ), lerp( visibility.z, visibility.w, fraction.x ), fraction.y );
 }
 // The four physical texel centers, ordered top-left, top-right, bottom-left, bottom-right.
-float4 ShadowMap_SunDepthFootprint( ShadowMapSunChart c, int2 first )
+float4 ShadowMap_SunDepthFootprint( Texture2D<float> map, int2 first )
 {
-	if ( c.mapIndex < DX12_SHADOW_CSM_CASCADES )
-		return float4( g_PbrCascadeAtlas.Load( int3( first, 0 ) ),
-			g_PbrCascadeAtlas.Load( int3( first + int2( 1, 0 ), 0 ) ),
-			g_PbrCascadeAtlas.Load( int3( first + int2( 0, 1 ), 0 ) ),
-			g_PbrCascadeAtlas.Load( int3( first + int2( 1, 1 ), 0 ) ) );
-	return float4( g_PbrStaticSun.Load( int3( first, 0 ) ),
-		g_PbrStaticSun.Load( int3( first + int2( 1, 0 ), 0 ) ),
-		g_PbrStaticSun.Load( int3( first + int2( 0, 1 ), 0 ) ),
-		g_PbrStaticSun.Load( int3( first + int2( 1, 1 ), 0 ) ) );
+	const int3 location = int3( first, 0 );
+	return float4( map.Load( location ), map.Load( location, int2( 1, 0 ) ), map.Load( location, int2( 0, 1 ) ),
+		map.Load( location, int2( 1, 1 ) ) );
 }
-float ShadowMap_SunCompare( ShadowMapSunChart c, float2 offset, bool usePlane )
+// The sampling below takes the chart's map as a parameter: the caller picks the cascade atlas or the static sun map
+// once per chart, so no tap branches between the two textures.
+float ShadowMap_SunCompare( ShadowMapSunChart c, Texture2D<float> map, float2 offset, bool usePlane )
 {
 	float result = 1.0;
 	if ( c.valid )
 	{
-		float4 clip = ShadowMap_SunClip( c, offset, usePlane );
-		float2 atlasUV = ( float2( c.rect.xy ) + ShadowMap_ClipUV( clip ) * c.rect.z ) / c.atlasSize;
-		float reference = usePlane ? clip.z / clip.w : ( c.centerAxial - c.depth.x ) / ( c.depth.y - c.depth.x );
+		float3 tap = ShadowMap_SunTap( c, offset, usePlane );
+		float reference = usePlane ? tap.z : ( c.centerAxial - c.depth.x ) / ( c.depth.y - c.depth.x );
 		if ( usePlane )
 		{
-			float2 pixel = ShadowMap_ClipUV( clip ) * c.rect.z - 0.5;
+			float2 pixel = tap.xy * c.rect.z - 0.5;
 			int2 first = int2( floor( pixel ) ) + int2( c.rect.xy );
-			float4 stored = ShadowMap_SunDepthFootprint( c, first );
+			float4 stored = ShadowMap_SunDepthFootprint( map, first );
 			result = ShadowMap_ComparePlaneTexels( stored, reference, c.depthGradient, frac( pixel ) );
 		}
-		else if ( c.mapIndex < DX12_SHADOW_CSM_CASCADES ) result = g_PbrCascadeAtlas.SampleCmpLevelZero( g_ShadowCmpSampler, atlasUV, reference );
-		else result = g_PbrStaticSun.SampleCmpLevelZero( g_ShadowCmpSampler, atlasUV, reference );
+		else
+		{
+			uint width, height;
+			map.GetDimensions( width, height );
+			float2 atlasUV = ( float2( c.rect.xy ) + tap.xy * c.rect.z ) / float2( width, height );
+			result = map.SampleCmpLevelZero( g_ShadowCmpSampler, atlasUV, reference );
+		}
 	}
 	return result;
 }
-float ShadowMap_SunPCFChart( ShadowMapSunChart c )
+float ShadowMap_SunPCFChart( ShadowMapSunChart c, Texture2D<float> map )
 {
 	float result = 1.0;
 	if ( c.valid )
 	{
-		bool usePlane = ShadowMap_SunPreflight( c, 0.5 * ShadowDither_PCFPreflightScale() );
+		const bool usePlane = ShadowMap_SunPreflight( c, 0.5 * ShadowDither_PCFPreflightScale() );
 		float visibility = 0.0;
-		[loop] for ( uint i = 0; i < 4; ++i ) visibility += ShadowMap_SunCompare( c, ShadowDither_Rotate( g_ShadowPCFOffsets[i] ), usePlane );
+		// The plane choice sits outside the unrolled taps, so all four issue their loads together.
+		[branch] if ( usePlane )
+		{
+			[unroll] for ( uint i = 0; i < 4; ++i )
+				visibility += ShadowMap_SunCompare( c, map, ShadowDither_Rotate( g_ShadowPCFOffsets[i] ), true );
+		}
+		else
+		{
+			[unroll] for ( uint i = 0; i < 4; ++i )
+				visibility += ShadowMap_SunCompare( c, map, ShadowDither_Rotate( g_ShadowPCFOffsets[i] ), false );
+		}
 		result = visibility * 0.25;
 	}
 	return result;
+}
+// A PCSS pass's taps in map texels: disk point d lands on pixel + d.x * pixelU + d.y * pixelV and compares at clip
+// depth depth + d.x * depthU + d.y * depthV, with the dither rotation, the radius and the texel scale folded in once
+// per pass. pixelShift 0.5 puts the bilinear footprint's first texel at floor( pixel ).
+struct ShadowMapSunPass
+{
+	float2 pixel, pixelU, pixelV;
+	float depth, depthU, depthV;
+};
+ShadowMapSunPass ShadowMap_SunPass( ShadowMapSunChart c, float radius, float pixelShift )
+{
+	const float2 rotateU = ShadowDither_Rotate( float2( radius, 0.0 ) );
+	const float2 rotateV = ShadowDither_Rotate( float2( 0.0, radius ) );
+	const float3 u = rotateU.x * c.clipPlaneX.xyz + rotateU.y * c.clipPlaneY.xyz;
+	const float3 v = rotateV.x * c.clipPlaneX.xyz + rotateV.y * c.clipPlaneY.xyz;
+	const float2 scale = float2( 0.5, -0.5 ) * c.rect.z;
+	ShadowMapSunPass pass;
+	pass.pixel = c.clipCenter.xy * scale + ( 0.5 * c.rect.z - pixelShift );
+	pass.pixelU = u.xy * scale;
+	pass.pixelV = v.xy * scale;
+	pass.depth = c.clipCenter.z;
+	pass.depthU = u.z;
+	pass.depthV = v.z;
+	return pass;
 }
 struct ShadowMapSunBlockers
 {
@@ -329,28 +375,25 @@ struct ShadowMapSunBlockers
 	uint count;
 	float nearest, farthest;
 };
-ShadowMapSunBlockers ShadowMap_SunBlockers( ShadowMapSunChart c, float searchRadius )
+ShadowMapSunBlockers ShadowMap_SunBlockers( ShadowMapSunChart c, Texture2D<float> map, float searchRadius )
 {
+	const ShadowMapSunPass pass = ShadowMap_SunPass( c, searchRadius, 0.0 );
 	ShadowMapSunBlockers b = (ShadowMapSunBlockers)0;
 	b.farthest = 1.0;
-	float2 centerUV = ShadowMap_ClipUV( c.clipCenter );
+	const float2 centerPixel = pass.pixel;
 	float depthRange = c.depth.y - c.depth.x;
 	[loop] for ( uint base = 0; base < DX12_SUN_PCSS_BLOCKER_TAPS; base += 4 )
 	{
 		[unroll] for ( uint tap = 0; tap < 4; ++tap )
 		{
-			uint i = base + tap;
-			float2 offset = ShadowDither_Rotate( g_ShadowBlockerDisk[i] ) * searchRadius;
-			float4 clip = ShadowMap_SunClip( c, offset, true );
-			int2 texel = clamp( int2( floor( ShadowMap_ClipUV( clip ) * c.rect.z ) ), int2( 0, 0 ), int2( c.rect.z - 1, c.rect.z - 1 ) );
+			const float2 disk = g_ShadowBlockerDisk[base + tap];
+			const float2 pixel = pass.pixel + disk.x * pass.pixelU + disk.y * pass.pixelV;
+			int2 texel = clamp( int2( floor( pixel ) ), int2( 0, 0 ), int2( c.rect.z - 1, c.rect.z - 1 ) );
 			int3 address = int3( int2( c.rect.xy ) + texel, 0 );
-			float stored = 1.0;
-			if ( c.mapIndex < DX12_SHADOW_CSM_CASCADES ) stored = g_PbrCascadeAtlas.Load( address );
-			else stored = g_PbrStaticSun.Load( address );
+			float stored = map.Load( address );
 			// Reference is on the ACTUAL point-loaded texel center, not the Vogel ray.
-			float2 loadedOffset = float2( texel ) + 0.5 - centerUV * c.rect.z;
-			float4 loadedClip = ShadowMap_SunClip( c, loadedOffset, true );
-			float reference = loadedClip.z / loadedClip.w;
+			float2 loadedOffset = float2( texel ) + 0.5 - centerPixel;
+			float reference = ShadowMap_SunTap( c, loadedOffset, true ).z;
 			if ( stored < 1.0 && stored < reference )
 			{
 				b.sum += c.depth.x + stored * depthRange;
@@ -364,14 +407,14 @@ ShadowMapSunBlockers ShadowMap_SunBlockers( ShadowMapSunChart c, float searchRad
 }
 // One plane-corrected bilinear PCSS tap, evaluated three ways from one set of loads: x every blocker, y only
 // near-layer blockers (stored >= splitStored), z only far-layer blockers.
-float3 ShadowMap_SunCompareLayers( ShadowMapSunChart c, float2 offset, float splitStored )
+float3 ShadowMap_SunCompareLayers( ShadowMapSunChart c, Texture2D<float> map, ShadowMapSunPass pass, float2 disk,
+	float splitStored )
 {
-	float4 clip = ShadowMap_SunClip( c, offset, true );
-	float2 pixel = ShadowMap_ClipUV( clip ) * c.rect.z - 0.5;
+	float2 pixel = pass.pixel + disk.x * pass.pixelU + disk.y * pass.pixelV;
 	int2 first = int2( floor( pixel ) ) + int2( c.rect.xy );
-	float4 stored = ShadowMap_SunDepthFootprint( c, first );
+	float4 stored = ShadowMap_SunDepthFootprint( map, first );
 	float2 fraction = frac( pixel );
-	float firstReference = clip.z / clip.w - dot( c.depthGradient, fraction );
+	float firstReference = pass.depth + disk.x * pass.depthU + disk.y * pass.depthV - dot( c.depthGradient, fraction );
 	float4 references = firstReference + float4( 0.0, c.depthGradient.x, c.depthGradient.y, c.depthGradient.x + c.depthGradient.y );
 	float4 lit = float4( references <= stored );
 	float4 nearBlocker = float4( stored >= splitStored );
@@ -379,33 +422,34 @@ float3 ShadowMap_SunCompareLayers( ShadowMapSunChart c, float2 offset, float spl
 		( 1.0 - fraction.x ) * fraction.y, fraction.x * fraction.y );
 	return float3( dot( lit, weights ), dot( max( lit, 1.0 - nearBlocker ), weights ), dot( max( lit, nearBlocker ), weights ) );
 }
-float3 ShadowMap_SunFilter( ShadowMapSunChart c, float filterRadius, float splitStored )
+float3 ShadowMap_SunFilter( ShadowMapSunChart c, Texture2D<float> map, float filterRadius, float splitStored )
 {
+	const ShadowMapSunPass pass = ShadowMap_SunPass( c, filterRadius, 0.5 );
 	float3 visibility = 0.0;
 	[loop] for ( uint base = 0; base < DX12_SUN_PCSS_FILTER_TAPS; base += 2 )
 	{
 		[unroll] for ( uint tap = 0; tap < 2; ++tap )
-			visibility += ShadowMap_SunCompareLayers( c, ShadowDither_Rotate( g_ShadowFilterDisk[base + tap] ) * filterRadius, splitStored );
+			visibility += ShadowMap_SunCompareLayers( c, map, pass, g_ShadowFilterDisk[base + tap], splitStored );
 	}
 	return visibility / DX12_SUN_PCSS_FILTER_TAPS;
 }
 static const float DX12_SUN_PCSS_LAYER_RATIO_START = 6.0;
 static const float DX12_SUN_PCSS_LAYER_RATIO_WIDTH = 4.0;
 // Called with a valid chart only, so the map validity is evaluated once.
-float SampleSunPCSS( ShadowMapSunChart c, out float2 diagnostics )
+float SampleSunPCSS( ShadowMapSunChart c, Texture2D<float> map, out float2 diagnostics )
 {
 	float result = 1.0;
 	diagnostics = 0.0;
 #if defined( PBR_LEAN )
 	// The compact path keeps the affine depth compare for broad/grazing surfaces without restoring the kernel.
-	result = ShadowMap_SunCompare( c, 0.0, ShadowMap_SunPreflight( c, 0.5 ) );
+	result = ShadowMap_SunCompare( c, map, 0.0, ShadowMap_SunPreflight( c, 0.5 ) );
 #else
 	bool pcss = cShadowView0.z == DX12_SHADOW_FILTER_PCSS && cSunRadiance.w > 0.0;
 	if ( pcss ) pcss = ShadowMap_SunPreflight( c, DX12_SHADOW_GUARD_TEXELS );
 	if ( pcss )
 	{
 		float searchRadius = ShadowMap_CappedRadius( cSunRadiance.w, max( 0.0, c.centerAxial - c.depth.x ) / c.depth.z );
-		ShadowMapSunBlockers b = ShadowMap_SunBlockers( c, searchRadius );
+		ShadowMapSunBlockers b = ShadowMap_SunBlockers( c, map, searchRadius );
 		diagnostics.x = float( b.count ) / DX12_SUN_PCSS_BLOCKER_TAPS;
 		if ( b.count > 0 )
 		{
@@ -417,17 +461,17 @@ float SampleSunPCSS( ShadowMapSunChart c, out float2 diagnostics )
 			float farthestDistance = max( c.centerAxial - ( c.depth.x + b.farthest * depthRange ), c.depth.z );
 			float layered = saturate( ( farthestDistance / nearestDistance - DX12_SUN_PCSS_LAYER_RATIO_START ) / DX12_SUN_PCSS_LAYER_RATIO_WIDTH );
 			float splitStored = ( c.centerAxial - sqrt( nearestDistance * farthestDistance ) - c.depth.x ) / depthRange;
-			float2 classic = ShadowMap_SunFilter( c, filterRadius, splitStored ).xz;
+			float2 classic = ShadowMap_SunFilter( c, map, filterRadius, splitStored ).xz;
 			result = classic.x;
 			[branch] if ( layered > 0.0 && classic.x > 1.0 / 255.0 && classic.x < 254.0 / 255.0 )
 			{
 				float nearRadius = ShadowMap_CappedRadius( cSunRadiance.w, nearestDistance / c.depth.z );
-				float nearVisibility = ShadowMap_SunFilter( c, nearRadius, splitStored ).y;
+				float nearVisibility = ShadowMap_SunFilter( c, map, nearRadius, splitStored ).y;
 				result = lerp( classic.x, nearVisibility * classic.y, layered );
 			}
 		}
 	}
-	else result = ShadowMap_SunPCFChart( c );
+	else result = ShadowMap_SunPCFChart( c, map );
 #endif
 	return result;
 }
@@ -521,7 +565,9 @@ float3 ShadowMap_SunResultCharted( ShadowMapReceiver r, float invalidVisibility,
 		if ( c.valid )
 		{
 			float2 diagnostics;
-			float visibility = SampleSunPCSS( c, diagnostics );
+			float visibility;
+			[branch] if ( cascade ) visibility = SampleSunPCSS( c, g_PbrCascadeAtlas, diagnostics );
+			else visibility = SampleSunPCSS( c, g_PbrStaticSun, diagnostics );
 			mapResult = float3( visibility, diagnostics );
 			charted = true;
 			if ( cascade ) csmWeight += weight;
