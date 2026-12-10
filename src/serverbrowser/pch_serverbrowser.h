@@ -58,7 +58,6 @@
 
 // game list
 #include "BaseGamesPage.h"
-#include "blacklistedservers.h"
 #include "InternetGames.h"
 #include "FavoriteGames.h"
 #include "SpectateGames.h"

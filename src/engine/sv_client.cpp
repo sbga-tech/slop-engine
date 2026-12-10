@@ -1405,11 +1405,7 @@ static CUtlStringToken s_HltvQueueableEvents[] = {
 	"teamplay_round_start","teamplay_round_end",
 	MakeStringToken( "endmatch_cmm_start_reveal_items" ),
 	"announce_phase_end",
-	"cs_match_end_restart",
-	"round_freeze_end",
-	"cs_win_panel_round",
-	"cs_win_panel_match",
-	"cs_intermission"
+	"round_freeze_end"
 };
 
 static CUtlStringToken s_HltvPassThroughRealtimeEvents[] = {

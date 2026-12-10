@@ -73,20 +73,18 @@ CServerBrowserDialog::CServerBrowserDialog(vgui::Panel *parent) : Frame(parent, 
 	m_pSavedData = NULL;
 	m_pFilterData = NULL;
 	m_pFavorites = NULL;
-	m_pBlacklist = NULL;
 	m_pHistory = NULL;
-
-	// Do this before LoadUserData() so it loads the blacklist file properly
-	m_pBlacklist = new CBlacklistedServers(this);
+	m_pCustomGames = NULL;
 
 	LoadUserData();
 
-	m_pInternetGames = new CCustomGames(this);
+	m_pInternetGames = new CInternetGames(this);
 	m_pFavorites = new CFavoriteGames(this);
 	m_pHistory = new CHistoryGames(this);
 	m_pSpectateGames = new CSpectateGames(this);
 	m_pLanGames = new CLanGames(this);
 	m_pFriendsGames = new CFriendsGames(this);
+	m_pCustomGames = new CCustomGames(this);
 
 	SetMinimumSize( BROWSER_WIDTH, BROWSER_HEIGHT );
 	SetSize( BROWSER_WIDTH, BROWSER_HEIGHT );
@@ -99,15 +97,12 @@ CServerBrowserDialog::CServerBrowserDialog(vgui::Panel *parent) : Frame(parent, 
 	m_pTabPanel = new PropertySheet(this, "GameTabs");
 	m_pTabPanel->SetTabWidth(72);
 	m_pTabPanel->AddPage(m_pInternetGames, "#ServerBrowser_InternetTab");
+	m_pTabPanel->AddPage(m_pCustomGames, "#ServerBrowser_CustomTab");
 	m_pTabPanel->AddPage(m_pFavorites, "#ServerBrowser_FavoritesTab");
 	m_pTabPanel->AddPage(m_pHistory, "#ServerBrowser_HistoryTab");
 	m_pTabPanel->AddPage(m_pSpectateGames, "#ServerBrowser_SpectateTab");
 	m_pTabPanel->AddPage(m_pLanGames, "#ServerBrowser_LanTab");
 	m_pTabPanel->AddPage(m_pFriendsGames, "#ServerBrowser_FriendsTab");
-	if ( m_pBlacklist )
-	{
-		m_pTabPanel->AddPage(m_pBlacklist, "#ServerBrowser_BlacklistTab");
-	}
 	m_pTabPanel->AddActionSignalTarget(this);
 
 	m_pStatusLabel = new Label(this, "StatusLabel", "");
@@ -139,9 +134,9 @@ CServerBrowserDialog::CServerBrowserDialog(vgui::Panel *parent) : Frame(parent, 
 	{
 		m_pTabPanel->SetActivePage(m_pFriendsGames);
 	}
-	else if (!Q_stricmp(gameList, "blacklist"))
+	else if (!Q_stricmp(gameList, "custom"))
 	{
-		m_pTabPanel->SetActivePage(m_pBlacklist);
+		m_pTabPanel->SetActivePage(m_pCustomGames);
 	}
 	else
 	{
@@ -287,11 +282,6 @@ void CServerBrowserDialog::LoadUserData()
 			m_pFavorites->StartRefresh();
 	}
 
-	if ( m_pBlacklist )
-	{
-		m_pBlacklist->LoadBlacklistedList();
-	}
-
 	InvalidateLayout();
 	Repaint();
 }
@@ -334,11 +324,6 @@ void CServerBrowserDialog::SaveUserData()
 	m_pSavedData->AddSubKey( m_pFilterData->MakeCopy() );
 	m_pSavedData->SaveToFile( g_pFullFileSystem, "ServerBrowser.vdf", "CONFIG");
 
-	if ( m_pBlacklist )
-	{
-		m_pBlacklist->SaveBlacklistedList();
-	}
-
 	// save per-page config
 	SaveUserConfig();
 }
@@ -352,14 +337,6 @@ void CServerBrowserDialog::RefreshCurrentPage()
 	{
 		m_pGameList->StartRefresh();
 	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-void CServerBrowserDialog::BlacklistsChanged()
-{
-	m_pInternetGames->ApplyGameFilters();
 }
 
 //-----------------------------------------------------------------------------
@@ -443,27 +420,6 @@ void CServerBrowserDialog::AddServerToFavorites(gameserveritem_t &server)
 			k_unFavoriteFlagFavorite, 
 			time( NULL ) );
 	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Adds a server to our list of blacklisted servers
-//-----------------------------------------------------------------------------
-void CServerBrowserDialog::AddServerToBlacklist(gameserveritem_t &server)
-{
-	if ( m_pBlacklist )
-	{
-		m_pBlacklist->AddServer( server );
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-bool CServerBrowserDialog::IsServerBlacklisted(gameserveritem_t &server)
-{
-	if ( m_pBlacklist )
-		return m_pBlacklist->IsServerBlacklisted( server );
-	return false;
 }
 
 //-----------------------------------------------------------------------------
@@ -682,10 +638,6 @@ void CServerBrowserDialog::OnConnectToGame( KeyValues *pMessageValues )
 
 	// forward to favorites
 	m_pFavorites->OnConnectToGame();
-	if ( m_pBlacklist )
-	{
-		m_pBlacklist->OnConnectToGame();
-	}
 
 	m_bCurrentlyConnected = true;
 
@@ -730,10 +682,6 @@ void CServerBrowserDialog::OnDisconnectFromGame( void )
 
 	// forward to favorites
 	m_pFavorites->OnDisconnectFromGame();
-	if ( m_pBlacklist )
-	{
-		m_pBlacklist->OnDisconnectFromGame();
-	}
 }
 
 //-----------------------------------------------------------------------------

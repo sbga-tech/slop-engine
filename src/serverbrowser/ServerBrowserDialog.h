@@ -50,9 +50,6 @@ public:
 
 	// Adds a server to the list of favorites
 	void AddServerToFavorites(gameserveritem_t &server);
-	// Adds a server to our list of blacklisted servers
-	void AddServerToBlacklist(gameserveritem_t &server);
-	bool IsServerBlacklisted(gameserveritem_t &server); 
 
 	// begins the process of joining a server from a game list
 	// the game info dialog it opens will also update the game list
@@ -92,9 +89,6 @@ public:
 		return &m_CurrentConnection;
 	}
 
-	void		BlacklistsChanged();
-	CBlacklistedServers *GetBlacklistPage( void ) { return m_pBlacklist; }
-
 	virtual void OnKeyCodePressed( vgui::KeyCode code );
 	virtual void OnKeyCodeTyped( vgui::KeyCode code );
 	virtual void OnClose();
@@ -133,12 +127,12 @@ private:
 	// property sheet
 	vgui::PropertySheet *m_pTabPanel;
 	CFavoriteGames *m_pFavorites;
-	CBlacklistedServers *m_pBlacklist;
 	CHistoryGames *m_pHistory;
 	CInternetGames *m_pInternetGames;
 	CSpectateGames *m_pSpectateGames;
 	CLanGames *m_pLanGames;
 	CFriendsGames *m_pFriendsGames;
+	CCustomGames *m_pCustomGames;
 
 	KeyValues *m_pSavedData;
 	KeyValues *m_pFilterData;

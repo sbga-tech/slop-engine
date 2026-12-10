@@ -1095,8 +1095,6 @@ void CBaseGamesPage::ApplyGameFilters()
 	if ( !SteamMatchmakingServers() )
 		return;
 
-	m_iServersBlacklisted = 0;
-
 	// loop through all the servers checking filters
 	FOR_EACH_MAP_FAST( m_mapServers, i )
 	{
@@ -1175,11 +1173,9 @@ void CBaseGamesPage::UpdateStatus()
 	{
 		wchar_t header[256];
 		wchar_t count[128];
-		wchar_t blacklistcount[128];
 
 		_snwprintf( count, Q_ARRAYSIZE(count), L"%d", m_pGameList->GetItemCount() );
-		_snwprintf( blacklistcount, Q_ARRAYSIZE(blacklistcount), L"%d", m_iServersBlacklisted );
-		g_pVGuiLocalize->ConstructString( header, sizeof( header ), g_pVGuiLocalize->Find( "#ServerBrowser_ServersCountWithBlacklist"), 2, count, blacklistcount );
+		g_pVGuiLocalize->ConstructString( header, sizeof( header ), g_pVGuiLocalize->Find( "#ServerBrowser_ServersCount"), 1, count );
 		m_pGameList->SetColumnHeaderText(3, header);
 	}
 	else
@@ -1449,13 +1445,6 @@ bool CBaseGamesPage::CheckPrimaryFilters( gameserveritem_t &server )
 
 	if ( server.m_nAppID < 200 || ( server.m_nAppID > 900 && server.m_nAppID != 4000 ) )
 		return false;
-
-	// If it's blacklisted, we ignore it too
-	if ( ServerBrowserDialog().IsServerBlacklisted( server ) )
-	{
-		m_iServersBlacklisted++;
-		return false;
-	}
 
 	// In CSGO we always want to filter out matchmaking servers from the server browser.
 	if ( Q_strnistr( server.m_szGameTags, "valve_ds", MAX_TAG_CHARACTERS ) != NULL )
@@ -1790,29 +1779,6 @@ void CBaseGamesPage::OnAddToFavorites()
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: adds a server to the blacklist
-//-----------------------------------------------------------------------------
-void CBaseGamesPage::OnAddToBlacklist()
-{
-	if ( !SteamMatchmakingServers() )
-		return;
-
-	// loop through all the selected favorites
-	for (int i = 0; i < m_pGameList->GetSelectedItemsCount(); i++)
-	{
-		int serverID = m_pGameList->GetItemUserData(m_pGameList->GetSelectedItem(i));
-
-		gameserveritem_t *pServer = SteamMatchmakingServers()->GetServerDetails( m_hRequest, serverID );
-		if ( pServer )
-		{
-			ServerBrowserDialog().AddServerToBlacklist(*pServer);
-		}
-	}
-	ServerBrowserDialog().BlacklistsChanged();
-}
-
-
-//-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 void CBaseGamesPage::ServerFailedToRespond( HServerListRequest hReq, int iServer )
@@ -1947,7 +1913,6 @@ void CBaseGamesPage::ClearServerList()
 	m_mapServers.RemoveAll(); 
 	m_mapServerIP.RemoveAll();
 	m_pGameList->RemoveAll();
-	m_iServersBlacklisted = 0;
 
 	ClearQuickList();
 }

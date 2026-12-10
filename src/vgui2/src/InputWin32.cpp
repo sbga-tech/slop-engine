@@ -44,7 +44,6 @@
 uint16 System_GetKeyState( int virtualKeyCode ); // in System.cpp, a hack to only have g_pVCR in system.cpp
 
 bool IsDispatchingMessageQueue( void );
-extern IGameEventManager2* g_pGameEventManager;
 
 using namespace vgui;
 
@@ -2879,15 +2878,6 @@ void CInputWin32::OnIMEComposition( int flags )
 				{
 					InternalKeyTyped( tempstr[ i ] );
 				}
-
-				IGameEvent* pEvent = g_pGameEventManager->CreateEventA( "cs_handle_ime_event" );
-
-				if ( pEvent )
-				{
-					pEvent->SetString("eventtype", "addchars");
-					pEvent->SetWString("eventdata", tempstr);
-					g_pGameEventManager->FireEventClientSide( pEvent );
-				}
 			}
 		}
 		if ( flags & VGUI_GCS_COMPSTR )
@@ -2903,15 +2893,6 @@ void CInputWin32::OnIMEComposition( int flags )
 				tempstr[ numchars ] = L'\0';
 
 				InternalSetCompositionString( tempstr );
-
-				IGameEvent* pEvent = g_pGameEventManager->CreateEventA( "cs_handle_ime_event" );
-
-				if ( pEvent )
-				{
-					pEvent->SetString("eventtype", "setcomposition");
-					pEvent->SetWString("eventdata", tempstr);
-					g_pGameEventManager->FireEventClientSide( pEvent );
-				}
 			}
 		}
 
@@ -2928,15 +2909,6 @@ void CInputWin32::OnIMEEndComposition()
 	{
 		// tell the current focused panel that a key was typed
 		PostKeyMessage( new KeyValues( "DoCompositionString", "string", L"" ) );
-	}
-
-	IGameEvent* pEvent = g_pGameEventManager->CreateEventA( "cs_handle_ime_event" );
-
-	if ( pEvent )
-	{
-		pEvent->SetString("eventtype", "cancelcomposition");
-		pEvent->SetWString("eventdata", L"");
-		g_pGameEventManager->FireEventClientSide( pEvent );
 	}
 	
 #endif
