@@ -25,6 +25,8 @@ class CBaseTrigger : public CBaseToggle
 	DECLARE_CLASS( CBaseTrigger, CBaseToggle );
 	DECLARE_SERVERCLASS();
 public:
+	DECLARE_ENT_SCRIPTDESC();
+	bool ScriptIsTouching( HSCRIPT hEntity ) { return IsTouching( ToEnt( hEntity ) ); }
 	CBaseTrigger();
 	
 	void Activate( void );

@@ -103,6 +103,47 @@ public:
 	void ClearSpawnCount( void );
 	int GetSpawnCount( void ) const;
 	bool IsValidForWanderingPopulation( void ) const;			// return true if wandering Infected should be populated here
+
+	// Script access ("TerrorNavArea" in the VM). The instance lives until the area or the VM goes away.
+	HSCRIPT GetScriptInstance( void );
+	void ReleaseScriptInstance( void );
+	int ScriptGetID( void ) const { return GetID(); }
+	int ScriptGetSpawnAttributes( void ) const { return GetSpawnAttributes(); }
+	bool ScriptHasSpawnAttributes( int bits ) const { return HasSpawnAttributes( bits ); }
+	void ScriptSetSpawnAttributes( int bits ) { SetSpawnAttributes( bits ); }
+	void ScriptRemoveSpawnAttributes( int bits ) { RemoveSpawnAttributes( bits ); }
+	Vector ScriptGetCorner( int corner ) const;
+	float ScriptGetZ( const Vector &pos ) const { return GetZ( pos ); }
+	bool ScriptIsBlocked( int team ) const { return IsBlocked( team ); }
+	void ScriptMarkAsBlocked( int team ) { MarkAsBlocked( team, NULL ); }
+	bool ScriptContainsOrigin( const Vector &pos ) const { return Contains( pos ); }
+	bool ScriptContains( HSCRIPT hArea ) const;
+	bool ScriptIsOverlappingOrigin( const Vector &pos, float tolerance ) const { return IsOverlapping( pos, tolerance ); }
+	bool ScriptIsOverlapping( HSCRIPT hArea ) const;
+	bool ScriptIsCoplanar( HSCRIPT hArea ) const;
+	bool ScriptIsEdge( int dir ) const;
+	int ScriptGetAdjacentCount( int dir ) const;
+	HSCRIPT ScriptGetAdjacentArea( int dir, int n ) const;
+	HSCRIPT ScriptGetRandomAdjacentArea( int dir ) const;
+	void ScriptGetAdjacentAreas( int dir, HSCRIPT hTable ) const;
+	bool ScriptIsConnected( HSCRIPT hArea, int dir ) const;
+	int ScriptComputeDirection( const Vector &point ) const;
+	int ScriptGetPlayerCount( int team ) const { return GetPlayerCount( team ); }
+	bool ScriptHasAvoidanceObstacle( float maxHeight ) const { return HasAvoidanceObstacle( maxHeight ); }
+	void ScriptDrawFilled( int r, int g, int b, int a, float duration, bool noDepthTest ) const { DrawFilled( r, g, b, a, duration, noDepthTest ); }
+	HSCRIPT ScriptGetDoor( void ) const { return ToHScript( GetDoor() ); }
+	void ScriptConnectTo( HSCRIPT hArea, int dir );
+	void ScriptDisconnect( HSCRIPT hArea );
+	void ScriptRemoveOrthogonalConnections( int dir );
+	void ScriptGetIncomingConnections( int dir, HSCRIPT hTable ) const;
+	void ScriptAddIncomingConnection( HSCRIPT hArea, int dir );
+	HSCRIPT ScriptGetParent( void ) const;
+	int ScriptGetParentHow( void ) const { return GetParentHow(); }
+	bool ScriptIsVisible( const Vector &eye ) const { return IsVisible( eye ); }
+	const char *ScriptGetPlaceName( void ) const;
+	void ScriptSetPlaceName( const char *pszName );
+	void ScriptMarkAreaCleared( HSCRIPT hPlayer );
+	bool ScriptIsCleared( HSCRIPT hPlayer ) const;
 	
 	enum TerrorNavAttributeType
 	{
@@ -458,13 +499,14 @@ private:
 	static uint32 s_nCurrVisTestCounter;
 
 	EHANDLE m_hDoor;
+	HSCRIPT m_hScriptInstance;									// owned by g_pScriptVM; NULL until a script asks for this area
 
 #if defined( PLATFORM_64BITS )
-	byte m_padToCacheLine[104]; // m_hDoor ends at 536; brings to 640 (5 cache lines)
+	byte m_padToCacheLine[96]; // m_hScriptInstance ends at 544; brings to 640 (5 cache lines)
 #elif defined( POSIX )
-	byte m_padToCacheLine[6]; // Brings to 384
+	byte m_padToCacheLine[2]; // Brings to 384
 #else
-	byte m_padToCacheLine[14]; // Brings to 384
+	byte m_padToCacheLine[10]; // Brings to 384
 #endif
 };
 
@@ -680,6 +722,16 @@ public:
 	void RemoveWanderersInActiveAreaSet( void );						// remove all yet-to-spawn wanderers in the AAS
 
 	void SetRequiresReanalyze() { m_requiresReanalyze = true; }
+
+	// Script access ("NavMesh" in the VM)
+	void ReleaseScriptInstances( void );								// the VM is going away
+	HSCRIPT ScriptGetNavAreaByID( int id ) const;
+	HSCRIPT ScriptGetNavArea( const Vector &pos, float beneathLimit ) const;
+	HSCRIPT ScriptGetNearestNavArea( const Vector &pos, float maxDist, bool checkLOS, bool checkGround ) const;
+	int ScriptGetNavAreaCount( void ) const { return GetNavAreaCount(); }
+	void ScriptGetAllAreas( HSCRIPT hTable ) const;
+	void ScriptGetNavAreasInRadius( const Vector &pos, float radius, HSCRIPT hTable );
+	void ScriptGetAreasWithAttributes( int bits, HSCRIPT hTable ) const;
 
 protected:
 	virtual void BeginCustomAnalysis( bool bIncremental );

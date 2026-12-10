@@ -373,11 +373,13 @@ BEGIN_DATADESC( CTerrorPlayer )
 
 END_DATADESC()
 
-BEGIN_ENT_SCRIPTDESC( CTerrorPlayer, CBaseEntity, "Terror Player!" )
+BEGIN_ENT_SCRIPTDESC( CTerrorPlayer, CBaseCombatCharacter, "Terror Player!" )
 	DEFINE_SCRIPTFUNC_NAMED( IsOnASurvivorTeam, "IsSurvivor", "On the survivor team (Otherwise, infected)." )
 	DEFINE_SCRIPTFUNC( GetPlayerName, "Get the player's name" )
+	DEFINE_SCRIPTFUNC( GetNetworkIDString, "Get the player's network (i.e. Steam) ID." )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGivePrimaryAmmo, "GiveAmmo", "Give this much ammo for your primary weapon" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGiveNamedItem, "GiveItem", "Give an item/weapon to the player" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGiveNamedItemWithSkin, "GiveItemWithSkin", "Give an item/weapon to the player with a skin value" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptAddUpgrade, "GiveUpgrade", "Give a weapon upgrade by name" );
 	DEFINE_SCRIPTFUNC_NAMED( ScriptRemoveUpgrade, "RemoveUpgrade", "Remove a weapon upgrade by name" );
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetButtons, "GetButtonMask", "Get the player's mask of pressed buttons" )
@@ -405,7 +407,54 @@ BEGIN_ENT_SCRIPTDESC( CTerrorPlayer, CBaseEntity, "Terror Player!" )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptStaggerPlayer, "Stagger", "Stagger a player, optionally from a vector position" )
 	DEFINE_SCRIPTFUNC( IsOnFire, "Returns whether a player is on fire" )
 	DEFINE_SCRIPTFUNC( Extinguish, "Extinguish a burning player" )
+	DEFINE_SCRIPTFUNC( SnapEyeAngles, "Sets the view angles." )
+	DEFINE_SCRIPTFUNC_NAMED( SuppressFallingDamage, "IsSuppressingFallingDamage", "Returns true if falling damage is currently suppressed" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptSwitchToItem, "SwitchToItem", "Make the player switch to an item/weapon" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptDropItem, "DropItem", "Make the player drop an item/weapon" )
+	DEFINE_SCRIPTFUNC( IsIT, "Return true if currently IT from bile" )
+	DEFINE_SCRIPTFUNC( IsAdrenalineActive, "Return true if adrenaline is active" )
+	DEFINE_SCRIPTFUNC( IsGettingUp, "Return true if player is currently getting up" )
+	DEFINE_SCRIPTFUNC( IsImmobilized, "Return true if currently immobilized" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsInCombat, "IsInCombat", "Return true if currently in combat" )
+	DEFINE_SCRIPTFUNC( IsOnThirdStrike, "Return true if on third-strike" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetSpecialInfectedDominatingMe, "GetSpecialInfectedDominatingMe", "Get the Special Infected dominating this Survivor" )
+	DEFINE_SCRIPTFUNC( IsDominatedBySpecialInfected, "Return true if being dominated by a Special Infected" )
+	DEFINE_SCRIPTFUNC( IsFiringWeapon, "Return true if player is firing a weapon" )
+	DEFINE_SCRIPTFUNC( IsStaggering, "Return true if player is staggering" )
+	DEFINE_SCRIPTFUNC( GetAliveDuration, "Returns the time the character has been alive (only valid when alive)" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptHasEverBeenInjured, "HasEverBeenInjured", "Returns true if the character has ever been injured by a member of the given team" )
 END_SCRIPTDESC()
+
+//--------------------------------------------------------------------------------------------------------
+void CTerrorPlayer::ScriptGiveNamedItemWithSkin( const char *pszName, int nSkin )
+{
+	CBaseEntity *pItem = GiveNamedItem( pszName );
+	CBaseAnimating *pAnimating = pItem ? pItem->GetBaseAnimating() : NULL;
+	if ( pAnimating )
+	{
+		pAnimating->m_nSkin = nSkin;
+	}
+}
+
+//--------------------------------------------------------------------------------------------------------
+void CTerrorPlayer::ScriptSwitchToItem( const char *pszName )
+{
+	CBaseCombatWeapon *pWeapon = Weapon_OwnsThisType( pszName );
+	if ( pWeapon )
+	{
+		Weapon_Switch( pWeapon );
+	}
+}
+
+//--------------------------------------------------------------------------------------------------------
+void CTerrorPlayer::ScriptDropItem( const char *pszName )
+{
+	CBaseCombatWeapon *pWeapon = Weapon_OwnsThisType( pszName );
+	if ( pWeapon )
+	{
+		Weapon_Drop( pWeapon, NULL, NULL );
+	}
+}
 
 //--------------------------------------------------------------------------------------------------------
 void IncapLog( const char *fmt, CTerrorPlayer *p1, CTerrorPlayer *p2 = NULL )

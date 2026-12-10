@@ -403,6 +403,12 @@ public:
 
 	HSCRIPT ScriptGetActiveWeapon( void ) { return ToHScript( GetActiveWeapon() ); }
 	int ScriptGetPlayerUserId( void ) { return engine->GetPlayerUserId( edict() ); }
+	void ScriptGiveNamedItemWithSkin( const char *pszName, int nSkin );
+	void ScriptSwitchToItem( const char *pszName );
+	void ScriptDropItem( const char *pszName );
+	HSCRIPT ScriptGetSpecialInfectedDominatingMe( void ) { return ToHScript( GetSpecialInfectedDominatingMe() ); }
+	bool ScriptIsInCombat( void ) const { return IsInCombat(); }
+	bool ScriptHasEverBeenInjured( int team ) const { return HasEverBeenInjured( team ); }
 
 	KeyValues *GetPopulatedDeathEvent( void ) const
 	{

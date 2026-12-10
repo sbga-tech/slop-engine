@@ -49,6 +49,14 @@ public:
 	DECLARE_SERVERCLASS();
 	DECLARE_ENT_SCRIPTDESC();
 
+	// Script access
+	float ScriptSetPoseParameter( int iParameter, float flValue ) { return SetPoseParameter( iParameter, flValue ); }
+	float ScriptGetSequenceDuration( int iSequence ) { return SequenceDuration( iSequence ); }
+	Vector ScriptGetAttachmentOrigin( int iAttachment );
+	Vector ScriptGetAttachmentAngles( int iAttachment );
+	Vector ScriptGetBoneOrigin( int iBone );
+	Vector ScriptGetBoneAngles( int iBone );
+
 	virtual void SetModel( const char *szModelName );
 	virtual void Activate();
 	virtual void Spawn();

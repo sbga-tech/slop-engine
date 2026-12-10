@@ -54,6 +54,7 @@
 
 #ifdef TERROR
 #include "weapons/terrorweapon.h"
+#include "terrornav.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -75,6 +76,18 @@ ConVar ai_use_visibility_cache( "ai_use_visibility_cache", "1" );
 #define ShouldUseVisibilityCache() ai_use_visibility_cache.GetBool()
 #else
 #define ShouldUseVisibilityCache() true
+#endif
+
+#ifdef TERROR
+BEGIN_ENT_SCRIPTDESC( CBaseCombatCharacter, CBaseAnimating, "Base combat characters." )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetLastKnownArea, "GetLastKnownArea", "Return the last nav area occupied - NULL if unknown" )
+END_SCRIPTDESC();
+
+HSCRIPT CBaseCombatCharacter::ScriptGetLastKnownArea( void ) const
+{
+	TerrorNavArea *area = static_cast< TerrorNavArea * >( GetLastKnownArea() );
+	return area ? area->GetScriptInstance() : NULL;
+}
 #endif
 
 BEGIN_DATADESC( CBaseCombatCharacter )

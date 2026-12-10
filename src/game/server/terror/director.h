@@ -779,6 +779,20 @@ public:
 	void ScriptUserDefinedEvent2() const;
 	void ScriptUserDefinedEvent3() const;
 	void ScriptUserDefinedEvent4() const;
+	bool ScriptAreAllSurvivorsInBattlefield() const;
+	HSCRIPT ScriptGetClosestCharacterWhoIsIT( HSCRIPT hActor ) const;
+	HSCRIPT ScriptGetClosestSurvivorOrigin( const Vector &pos, bool includeIncap, bool includeOnRescueVehicle ) const;
+	HSCRIPT ScriptGetHighestFlowSurvivor() const;
+	HSCRIPT ScriptGetLowestFlowSurvivor() const;
+	HSCRIPT ScriptGetRandomSurvivor() const;
+	float ScriptGetTimeSinceSpecialZombieKilled( int zombieClass ) const;
+	void ScriptRegisterForbiddenTarget( HSCRIPT hTarget );
+	void ScriptUnregisterForbiddenTarget( HSCRIPT hTarget );
+	HSCRIPT ScriptGetClosestActivePipeBomb( const Vector &pos ) const;
+	void WarpAllSurvivorsToCheckpoint() const;
+	void WarpAllSurvivorsToBattlefield() const;
+	void WarpAllSurvivorsToFinale() const;
+	void SetScavengeItemsRemaining( int count );						// keeps the director's count and the networked count in step
 
 	void ResetMobTimer();
 	void PlayMegaMobWarningSounds();

@@ -145,6 +145,7 @@ TerrorNavArea::TerrorNavArea( void )
 {
 	m_spawnAttributes = 0;
 	m_spawnCount = 0;
+	m_hScriptInstance = NULL;
 	m_terrorMark = 0;
 	m_fogPlace = UNDEFINED_PLACE;
 
@@ -167,6 +168,8 @@ TerrorNavArea::TerrorNavArea( void )
 //--------------------------------------------------------------------------------------------------------
 TerrorNavArea::~TerrorNavArea()
 {
+	ReleaseScriptInstance();
+
 	if ( TheDirector )
 	{
 		TheDirector->OnNavAreaRemoved( this );
@@ -6165,3 +6168,334 @@ int CFuncNavAttributeRegion::DrawDebugTextOverlays( void )
 
 	return offset;
 }
+
+
+//--------------------------------------------------------------------------------------------------------
+// Script access
+//--------------------------------------------------------------------------------------------------------
+template <> ScriptClassDesc_t *GetScriptDesc<TerrorNavArea>( TerrorNavArea * );
+
+static TerrorNavArea *ToNavArea( HSCRIPT hArea )
+{
+	return hArea ? (TerrorNavArea *)g_pScriptVM->GetInstanceValue( hArea, GetScriptDescForClass( TerrorNavArea ) ) : NULL;
+}
+
+static HSCRIPT ToHScript( CNavArea *area )
+{
+	return area ? static_cast< TerrorNavArea * >( area )->GetScriptInstance() : NULL;
+}
+
+// Adds an area to a script table under "area<ID>".
+static void AddAreaToTable( HSCRIPT hTable, CNavArea *area )
+{
+	char szKey[32];
+	V_snprintf( szKey, sizeof( szKey ), "area%u", area->GetID() );
+	g_pScriptVM->SetValue( hTable, szKey, ToHScript( area ) );
+}
+
+class CScriptAreaTableFiller
+{
+public:
+	CScriptAreaTableFiller( HSCRIPT hTable ) : m_hTable( hTable ) {}
+
+	bool operator()( CNavArea *area )
+	{
+		AddAreaToTable( m_hTable, area );
+		return true;
+	}
+
+private:
+	HSCRIPT m_hTable;
+};
+
+static bool IsValidDirection( int dir )
+{
+	return dir >= 0 && dir < NUM_DIRECTIONS;
+}
+
+HSCRIPT TerrorNavArea::GetScriptInstance( void )
+{
+	if ( !m_hScriptInstance )
+	{
+		m_hScriptInstance = g_pScriptVM->RegisterInstance( this );
+	}
+	return m_hScriptInstance;
+}
+
+void TerrorNavArea::ReleaseScriptInstance( void )
+{
+	if ( m_hScriptInstance )
+	{
+		g_pScriptVM->RemoveInstance( m_hScriptInstance );
+		m_hScriptInstance = NULL;
+	}
+}
+
+Vector TerrorNavArea::ScriptGetCorner( int corner ) const
+{
+	return ( corner >= 0 && corner < NUM_CORNERS ) ? GetCorner( (NavCornerType)corner ) : vec3_origin;
+}
+
+bool TerrorNavArea::ScriptContains( HSCRIPT hArea ) const
+{
+	TerrorNavArea *area = ToNavArea( hArea );
+	return area && Contains( area );
+}
+
+bool TerrorNavArea::ScriptIsOverlapping( HSCRIPT hArea ) const
+{
+	TerrorNavArea *area = ToNavArea( hArea );
+	return area && IsOverlapping( area );
+}
+
+bool TerrorNavArea::ScriptIsCoplanar( HSCRIPT hArea ) const
+{
+	TerrorNavArea *area = ToNavArea( hArea );
+	return area && IsCoplanar( area );
+}
+
+bool TerrorNavArea::ScriptIsEdge( int dir ) const
+{
+	return IsValidDirection( dir ) && IsEdge( (NavDirType)dir );
+}
+
+int TerrorNavArea::ScriptGetAdjacentCount( int dir ) const
+{
+	return IsValidDirection( dir ) ? GetAdjacentCount( (NavDirType)dir ) : 0;
+}
+
+HSCRIPT TerrorNavArea::ScriptGetAdjacentArea( int dir, int n ) const
+{
+	if ( !IsValidDirection( dir ) || n < 0 || n >= GetAdjacentCount( (NavDirType)dir ) )
+		return NULL;
+	return ToHScript( GetAdjacentArea( (NavDirType)dir, n ) );
+}
+
+HSCRIPT TerrorNavArea::ScriptGetRandomAdjacentArea( int dir ) const
+{
+	return IsValidDirection( dir ) ? ToHScript( GetRandomAdjacentArea( (NavDirType)dir ) ) : NULL;
+}
+
+void TerrorNavArea::ScriptGetAdjacentAreas( int dir, HSCRIPT hTable ) const
+{
+	if ( !IsValidDirection( dir ) )
+		return;
+
+	for ( int i = 0; i < GetAdjacentCount( (NavDirType)dir ); ++i )
+	{
+		AddAreaToTable( hTable, GetAdjacentArea( (NavDirType)dir, i ) );
+	}
+}
+
+bool TerrorNavArea::ScriptIsConnected( HSCRIPT hArea, int dir ) const
+{
+	TerrorNavArea *area = ToNavArea( hArea );
+	// NUM_DIRECTIONS asks for a connection in any direction
+	return area && dir >= 0 && dir <= NUM_DIRECTIONS && IsConnected( area, (NavDirType)dir );
+}
+
+int TerrorNavArea::ScriptComputeDirection( const Vector &point ) const
+{
+	Vector pos = point;
+	return ComputeDirection( &pos );
+}
+
+void TerrorNavArea::ScriptConnectTo( HSCRIPT hArea, int dir )
+{
+	TerrorNavArea *area = ToNavArea( hArea );
+	if ( area && IsValidDirection( dir ) )
+	{
+		ConnectTo( area, (NavDirType)dir );
+	}
+}
+
+void TerrorNavArea::ScriptDisconnect( HSCRIPT hArea )
+{
+	TerrorNavArea *area = ToNavArea( hArea );
+	if ( area )
+	{
+		Disconnect( area );
+	}
+}
+
+void TerrorNavArea::ScriptRemoveOrthogonalConnections( int dir )
+{
+	if ( IsValidDirection( dir ) )
+	{
+		RemoveOrthogonalConnections( (NavDirType)dir );
+	}
+}
+
+void TerrorNavArea::ScriptGetIncomingConnections( int dir, HSCRIPT hTable ) const
+{
+	if ( !IsValidDirection( dir ) )
+		return;
+
+	const NavConnectVector *pIncoming = GetIncomingConnections( (NavDirType)dir );
+	FOR_EACH_VEC( *pIncoming, it )
+	{
+		AddAreaToTable( hTable, pIncoming->Element( it ).area );
+	}
+}
+
+void TerrorNavArea::ScriptAddIncomingConnection( HSCRIPT hArea, int dir )
+{
+	TerrorNavArea *area = ToNavArea( hArea );
+	if ( area && IsValidDirection( dir ) )
+	{
+		AddIncomingConnection( area, (NavDirType)dir );
+	}
+}
+
+HSCRIPT TerrorNavArea::ScriptGetParent( void ) const
+{
+	return ToHScript( GetParent() );
+}
+
+const char *TerrorNavArea::ScriptGetPlaceName( void ) const
+{
+	const char *pszName = TheNavMesh->PlaceToName( GetPlace() );
+	return pszName ? pszName : "";
+}
+
+void TerrorNavArea::ScriptSetPlaceName( const char *pszName )
+{
+	SetPlace( TheNavMesh->NameToPlace( pszName ) );
+}
+
+// A null player marks the area cleared for the whole team.
+void TerrorNavArea::ScriptMarkAreaCleared( HSCRIPT hPlayer )
+{
+	MarkAreaCleared( ToTerrorPlayer( ToEnt( hPlayer ) ) );
+}
+
+// A null player asks whether any Survivor cleared the area.
+bool TerrorNavArea::ScriptIsCleared( HSCRIPT hPlayer ) const
+{
+	return IsCleared( ToTerrorPlayer( ToEnt( hPlayer ) ) );
+}
+
+BEGIN_SCRIPTDESC_ROOT( TerrorNavArea, "Navigation areas class" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetID, "GetID", "Get area ID." )
+	DEFINE_SCRIPTFUNC( GetAttributes, "Get area attribute bits" )
+	DEFINE_SCRIPTFUNC( SetAttributes, "Set area attribute bits" )
+	DEFINE_SCRIPTFUNC( HasAttributes, "Has area attribute bits" )
+	DEFINE_SCRIPTFUNC( RemoveAttributes, "Removes area attribute bits" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetSpawnAttributes, "GetSpawnAttributes", "Get spawn attribute bits" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptHasSpawnAttributes, "HasSpawnAttributes", "( attributes ) - Has spawn attribute bits" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptSetSpawnAttributes, "SetSpawnAttributes", "( attributes ) - Set spawn attribute bits" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptRemoveSpawnAttributes, "RemoveSpawnAttributes", "( attributes ) - Remove spawn attribute bits" )
+	DEFINE_SCRIPTFUNC( GetCenter, "Get center origin of area" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetCorner, "GetCorner", "( corner ) - Get corner origin of area" )
+	DEFINE_SCRIPTFUNC( FindRandomSpot, "Get random origin within extent of area" )
+	DEFINE_SCRIPTFUNC( GetSizeX, "Return the area size along the X axis" )
+	DEFINE_SCRIPTFUNC( GetSizeY, "Return the area size along the Y axis" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetZ, "GetZ", "( pos ) - Return Z of area at (x,y) of 'pos'" )
+	DEFINE_SCRIPTFUNC( GetDistanceSquaredToPoint, "( pos ) - Return shortest distance between point and this area" )
+	DEFINE_SCRIPTFUNC( IsFlat, "Return true if this area is approximately flat" )
+	DEFINE_SCRIPTFUNC( IsRoughlySquare, "Return true if this area is approximately square" )
+	DEFINE_SCRIPTFUNC( IsDegenerate, "Return true if this area is badly formed" )
+	DEFINE_SCRIPTFUNC( IsUnderwater, "Return true if area is underwater" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsBlocked, "IsBlocked", "( team ) - Return true if team is blocked in this area" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptMarkAsBlocked, "MarkAsBlocked", "( team ) - Mark this area as blocked for team" )
+	DEFINE_SCRIPTFUNC( UnblockArea, "Unblocks this area" )
+	DEFINE_SCRIPTFUNC( IsDamaging, "Return true if continuous damage (ie: fire) is in this area" )
+	DEFINE_SCRIPTFUNC( MarkAsDamaging, "( duration ) - Mark this area is damaging for the next 'duration' seconds" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptContainsOrigin, "ContainsOrigin", "( point ) - Return true if given point is on or above this area, but no others" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptContains, "Contains", "( area ) - Return true if other area is on or above this area, but no others" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsOverlappingOrigin, "IsOverlappingOrigin", "( pos, tolerance ) - Return true if 'pos' is within 2D extents of area" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsOverlapping, "IsOverlapping", "( area ) - Return true if 'area' overlaps our 2D extents" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsCoplanar, "IsCoplanar", "( area ) - Return true if this area and given area are approximately co-planar" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsEdge, "IsEdge", "( dir ) - Return true if there are no bi-directional links on the given side" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetAdjacentCount, "GetAdjacentCount", "( dir ) - Get the number of adjacent areas in the given direction" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetAdjacentArea, "GetAdjacentArea", "( dir, n ) - Return the i'th adjacent area in the given direction" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetRandomAdjacentArea, "GetRandomAdjacentArea", "( dir ) - Return a random adjacent area in the given direction" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetAdjacentAreas, "GetAdjacentAreas", "( dir, table ) - Fills a passed in table with all adjacent areas in the given direction" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsConnected, "IsConnected", "( area, dir ) - Return true if given area is connected in given direction" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptComputeDirection, "ComputeDirection", "( point ) - Return direction from this area to the given point" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetPlayerCount, "GetPlayerCount", "( team ) - Return number of players of given team currently within this area (team of zero means any/all)" )
+	DEFINE_SCRIPTFUNC( IsPotentiallyVisibleToTeam, "( team ) - Return true if any portion of this area is visible to anyone on the given team" )
+	DEFINE_SCRIPTFUNC( IsCompletelyVisibleToTeam, "( team ) - Return true if given area is completely visible from somewhere in this area by someone on the team" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptHasAvoidanceObstacle, "HasAvoidanceObstacle", "( maxheight ) - Returns true if there's a large, immobile object obstructing this area" )
+	DEFINE_SCRIPTFUNC( GetAvoidanceObstacleHeight, "Returns the maximum height of the obstruction above the ground" )
+	DEFINE_SCRIPTFUNC( MarkObstacleToAvoid, "( height ) - Marks the obstructed status of the nav area" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptDrawFilled, "DebugDrawFilled", "Draw area as a filled rect of the given color" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetDoor, "GetDoor", "Returns the door entity above the area" )
+	DEFINE_SCRIPTFUNC( IsSpawningAllowed, "Returns true if spawning is allowed" )
+	DEFINE_SCRIPTFUNC( IsBottleneck, "Returns true if area is a bottleneck" )
+	DEFINE_SCRIPTFUNC( IsValidForWanderingPopulation, "Returns true if area is valid for wandering population" )
+	DEFINE_SCRIPTFUNC( GetTimeSinceCleared, "Returns the time since the area was cleared" )
+	DEFINE_SCRIPTFUNC( MarkAreaNotCleared, "Mark this area as not cleared" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptMarkAreaCleared, "MarkAreaCleared", "( player ) - Mark this area as cleared for the player" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsCleared, "IsCleared", "( player ) - Returns true if this area has been cleared for the player" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptConnectTo, "ConnectTo", "( area, dir ) - Connect this area to given area in given direction" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptDisconnect, "Disconnect", "( area ) - Disconnect this area from given area" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptRemoveOrthogonalConnections, "RemoveOrthogonalConnections", "( dir ) - Removes all connections in directions to left and right of specified direction" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetIncomingConnections, "GetIncomingConnections", "( dir, table ) - Fills a passed in table with areas connected TO this area by a ONE-WAY link (ie: we have no connection back to them)" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptAddIncomingConnection, "AddIncomingConnection", "( area, dir ) - Add areas that connect TO this area by a ONE-WAY link" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetParent, "GetParent", "Returns the area just prior to this one in the search path" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetParentHow, "GetParentHow", "Returns how we get from parent to us" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsVisible, "IsVisible", "( point ) - Return true if area is visible from the given eyepoint" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetPlaceName, "GetPlaceName", "Get place name" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptSetPlaceName, "SetPlaceName", "( name ) - Set place name" )
+END_SCRIPTDESC();
+
+
+//--------------------------------------------------------------------------------------------------------
+void TerrorNavMesh::ReleaseScriptInstances( void )
+{
+	FOR_EACH_VEC( TheNavAreas, it )
+	{
+		static_cast< TerrorNavArea * >( TheNavAreas[ it ] )->ReleaseScriptInstance();
+	}
+}
+
+HSCRIPT TerrorNavMesh::ScriptGetNavAreaByID( int id ) const
+{
+	return ToHScript( GetNavAreaByID( id ) );
+}
+
+HSCRIPT TerrorNavMesh::ScriptGetNavArea( const Vector &pos, float beneathLimit ) const
+{
+	return ToHScript( GetNavArea( pos, beneathLimit ) );
+}
+
+HSCRIPT TerrorNavMesh::ScriptGetNearestNavArea( const Vector &pos, float maxDist, bool checkLOS, bool checkGround ) const
+{
+	return ToHScript( GetNearestNavArea( pos, false, maxDist, checkLOS, checkGround ) );
+}
+
+void TerrorNavMesh::ScriptGetAllAreas( HSCRIPT hTable ) const
+{
+	FOR_EACH_VEC( TheNavAreas, it )
+	{
+		AddAreaToTable( hTable, TheNavAreas[ it ] );
+	}
+}
+
+void TerrorNavMesh::ScriptGetNavAreasInRadius( const Vector &pos, float radius, HSCRIPT hTable )
+{
+	CScriptAreaTableFiller filler( hTable );
+	ForAllAreasInRadius( filler, pos, radius );
+}
+
+void TerrorNavMesh::ScriptGetAreasWithAttributes( int bits, HSCRIPT hTable ) const
+{
+	FOR_EACH_VEC( TheNavAreas, it )
+	{
+		if ( TheNavAreas[ it ]->HasAttributes( bits ) )
+		{
+			AddAreaToTable( hTable, TheNavAreas[ it ] );
+		}
+	}
+}
+
+BEGIN_SCRIPTDESC( TerrorNavMesh, CNavMesh, "The nav mesh" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetNavAreaByID, "GetNavAreaByID", "Arguments: ( areaID ) - get nav area by ID" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetNavArea, "GetNavArea", "Arguments: ( origin, flBeneath ) - given a position in the world, return the nav area that is closest to or below that height." )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetNearestNavArea, "GetNearestNavArea", "Arguments: ( origin, maxDist, checkLOS, checkGround ) - given a position in the world, return the nav area that is closest to or below that height." )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetNavAreaCount, "GetNavAreaCount", "return total number of nav areas" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetAllAreas, "GetAllAreas", "Arguments: ( table ) - fills a passed in table of all nav areas" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetNavAreasInRadius, "GetNavAreasInRadius", "Arguments: ( origin, radius, table ) - fills a passed in table of nav areas within radius" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetAreasWithAttributes, "GetAreasWithAttributes", "Arguments: ( bits, table ) - fills a passed in table of all nav areas that have the specified attributes" )
+END_SCRIPTDESC();

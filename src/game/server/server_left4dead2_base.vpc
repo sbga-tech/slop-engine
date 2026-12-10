@@ -367,6 +367,8 @@ $Project
 			$File	"$SRCDIR\game\shared\multiplay_gamerules.h"
 			$file	"ndebugoverlay.cpp"
 			$file	"ndebugoverlay.h"
+			$File	"netpropmanager.cpp"
+			$File	"netpropmanager.h"
 			$File	"networkstringtable_gamedll.h"
 			$file	"$srcdir\public\networkstringtabledefs.h"
 			$File	"$SRCDIR\game\shared\obstacle_pushaway.cpp"

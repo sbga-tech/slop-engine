@@ -1627,7 +1627,7 @@ CBaseEntityOutput *CBaseEntity::FindNamedOutput( const char *pszOutput )
 			typedescription_t *dataDesc = &dmap->dataDesc[i];
 			if ( ( dataDesc->fieldType == FIELD_CUSTOM ) && ( dataDesc->flags & FTYPEDESC_OUTPUT ) )
 			{
-				CBaseEntityOutput *pOutput = ( CBaseEntityOutput * )( ( int )this + ( int )dataDesc->fieldOffset );
+				CBaseEntityOutput *pOutput = (CBaseEntityOutput *)( (char *)this + dataDesc->fieldOffset );
 				if ( !Q_stricmp( dataDesc->externalName, pszOutput ) )
 				{
 					return pOutput;
@@ -2331,13 +2331,18 @@ BEGIN_ENT_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all server-side entities"
 	
 	DEFINE_SCRIPTFUNC( GetHealth, "" )
 	DEFINE_SCRIPTFUNC( SetHealth, "" )
+	DEFINE_SCRIPTFUNC( GetMaxHealth, "" )
+	DEFINE_SCRIPTFUNC( SetMaxHealth, "" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptTakeDamage, "TakeDamage", "(flDamage, nDamageType, hAttacker)" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptTakeDamageEx, "TakeDamageEx", "(hInflictor, hAttacker, hWeapon, vecDamageForce, vecDamagePosition, flDamage, nDamageType)" )
 
 	DEFINE_SCRIPTFUNC( IsPlayer, "" )
 	DEFINE_SCRIPTFUNC_NAMED( entindex, "GetEntityIndex", "" )
 
 	DEFINE_SCRIPTFUNC_NAMED( ScriptPrecacheModel, "PrecacheModel", "" )    
 	DEFINE_SCRIPTFUNC_NAMED( Script_PrecacheScriptSound, "PrecacheScriptSound", "" )    
-	// dota had a SetModel here too, but i dont think we need it
+	DEFINE_SCRIPTFUNC( SetModel, "Set a model for this entity" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptGetModelName, "GetModelName", "" )
 	
 	DEFINE_SCRIPTFUNC_NAMED( ScriptInputKill, "Kill", "" )
 	DEFINE_SCRIPTFUNC( GetClassname, "" )
@@ -2349,6 +2354,7 @@ BEGIN_ENT_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all server-side entities"
 	DEFINE_SCRIPTFUNC_NAMED( ScriptSetOrigin, "SetOrigin", ""  )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptGetForward, "GetForwardVector", "Get the forward vector of the entity"  )
 	DEFINE_SCRIPTFUNC_NAMED( ScriptSetForward, "SetForwardVector", "Set the orientation of the entity to have this forward vector"  )
+	DEFINE_SCRIPTFUNC_NAMED( WorldSpaceCenter, "GetCenter", "Get world space center of object - absolute coords" )
 
 	// im not sure these do anything useful...
 	DEFINE_SCRIPTFUNC_NAMED( GetAbsVelocity, "GetVelocity", ""  )
@@ -2372,6 +2378,10 @@ BEGIN_ENT_SCRIPTDESC_ROOT( CBaseEntity, "Root class of all server-side entities"
 
 	DEFINE_SCRIPTFUNC_NAMED( GetAbsAngles, "GetAngles", "" )
 	DEFINE_SCRIPTFUNC_NAMED( SetAbsAngles, "SetAngles", "" )
+	DEFINE_SCRIPTFUNC( GetLocalOrigin, "" )
+	DEFINE_SCRIPTFUNC( SetLocalOrigin, "" )
+	DEFINE_SCRIPTFUNC( GetLocalAngles, "" )
+	DEFINE_SCRIPTFUNC( SetLocalAngles, "" )
 
 	DEFINE_SCRIPTFUNC_NAMED( AddContextForScript, "SetContext", "SetContext( name , value, duration ): store any key/value pair in this entity's dialog contexts. Value must be a string. Will last for duration (set 0 to mean 'forever')." )
 	DEFINE_SCRIPTFUNC_NAMED( AddContextForScriptNumeric, "SetContextNum", "SetContext( name , value, duration ): store any key/value pair in this entity's dialog contexts. Value must be a number (int or float). Will last for duration (set 0 to mean 'forever')." )
@@ -7302,6 +7312,23 @@ void CBaseEntity::DisconnectOutputFromScript( const char *pszOutput, const char 
 		}
 		pAction = pAction->m_pNext;
 	}
+}
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+void CBaseEntity::ScriptTakeDamage( float flDamage, int nDamageType, HSCRIPT hAttacker )
+{
+	CBaseEntity *pAttacker = ToEnt( hAttacker );
+	TakeDamage( CTakeDamageInfo( pAttacker, pAttacker, flDamage, nDamageType ) );
+}
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+void CBaseEntity::ScriptTakeDamageEx( HSCRIPT hInflictor, HSCRIPT hAttacker, HSCRIPT hWeapon, const Vector &vecDamageForce,
+	const Vector &vecDamagePosition, float flDamage, int nDamageType )
+{
+	TakeDamage( CTakeDamageInfo( ToEnt( hInflictor ), ToEnt( hAttacker ), ToEnt( hWeapon ), vecDamageForce, vecDamagePosition,
+		flDamage, nDamageType ) );
 }
 
 //-----------------------------------------------------------------------------

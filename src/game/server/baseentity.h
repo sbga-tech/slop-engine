@@ -1997,6 +1997,10 @@ public:
 	void ScriptSetOrigin( const Vector &v ) { Teleport( &v, NULL, NULL ); }
 	void ScriptSetForward( const Vector &v ) { QAngle angles; VectorAngles( v, angles ); Teleport( NULL, &angles, NULL ); }
 	const Vector &ScriptGetForward( void ) { static Vector vecForward; GetVectors( &vecForward, NULL, NULL ); return vecForward; }
+	const char *ScriptGetModelName( void ) const { return STRING( GetModelName() ); }
+	void ScriptTakeDamage( float flDamage, int nDamageType, HSCRIPT hAttacker );
+	void ScriptTakeDamageEx( HSCRIPT hInflictor, HSCRIPT hAttacker, HSCRIPT hWeapon, const Vector &vecDamageForce,
+		const Vector &vecDamagePosition, float flDamage, int nDamageType );
 
 	string_t		m_iszVScripts;
 	string_t		m_iszScriptThinkFunction;

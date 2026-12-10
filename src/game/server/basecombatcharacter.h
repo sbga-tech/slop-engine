@@ -122,6 +122,10 @@ public:
 	DECLARE_SERVERCLASS();
 	DECLARE_DATADESC();
 	DECLARE_PREDICTABLE();
+#ifdef TERROR
+	DECLARE_ENT_SCRIPTDESC();
+	HSCRIPT ScriptGetLastKnownArea( void ) const;
+#endif
 
 public:
 

@@ -136,6 +136,10 @@ IMPLEMENT_SERVERCLASS_ST( CBaseTrigger, DT_BaseTrigger )
 	SendPropInt( SENDINFO(m_spawnflags), -1, SPROP_NOSCALE )
 END_SEND_TABLE()
 
+BEGIN_ENT_SCRIPTDESC( CBaseTrigger, CBaseEntity, "Trigger entities" )
+	DEFINE_SCRIPTFUNC_NAMED( ScriptIsTouching, "IsTouching", "Is the passed entity touching this trigger?" )
+END_SCRIPTDESC();
+
 CBaseTrigger::CBaseTrigger()
 {
 	AddEFlags( EFL_USE_PARTITION_WHEN_NOT_SOLID );

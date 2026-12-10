@@ -27,6 +27,12 @@
 #include "terrorfunctorutils.h"
 #include "weapons/spitterprojectile.h"
 #include "weapons/molotovprojectile.h"
+#include "netpropmanager.h"
+#include "triggers.h"
+#include "engine/IEngineSound.h"
+#include "entityoutput.h"
+#include "ai_criteria.h"
+#include "ai_speechqueue.h"
 
 
 //#include "client.h"       // for attempt at host_say - but the prototype there is actually wrong for this branch... investigate!
@@ -35,6 +41,9 @@
 #include "director.h"
 #include "terrorgamerules.h"
 #include "director_challenge.h"
+#include "director_scavenge.h"
+#include "director_survival.h"
+#include "director_versus.h"
 #endif
 #if defined( _WIN32 ) || defined ( POSIX )
 #include "vscript_server_nut.h"
@@ -122,6 +131,159 @@ DEFINE_SCRIPTFUNC( GetFloat, "GetFloat(name) : returns the convar as a float. Ma
 DEFINE_SCRIPTFUNC( GetStr, "GetFloat(name) : returns the convar as a string. May return null if no such convar." )
 DEFINE_SCRIPTFUNC( GetClientConvarValue, "GetClientConvarValue(name) : returns the convar value for the entindex as a string." )
 DEFINE_SCRIPTFUNC( SetValue, "SetValue(name, value) : sets the value of the convar. Supported types are bool, int, float, string." )
+END_SCRIPTDESC()
+
+//-----------------------------------------------------------------------------
+// Exposes entity outputs to script: the actions connected to a named output can be read, added and removed.
+//-----------------------------------------------------------------------------
+class CScriptEntityOutputs
+{
+public:
+	int GetNumElements( HSCRIPT hEntity, const char *pszOutput )
+	{
+		CBaseEntityOutput *pOutput = FindOutput( hEntity, pszOutput );
+		return pOutput ? pOutput->NumberOfElements() : -1;
+	}
+
+	void GetOutputTable( HSCRIPT hEntity, const char *pszOutput, HSCRIPT hTable, int nElement )
+	{
+		CBaseEntityOutput *pOutput = FindOutput( hEntity, pszOutput );
+		if ( !pOutput || nElement < 0 )
+			return;
+
+		CEventAction *pAction = pOutput->GetFirstAction();
+		for ( ; pAction && nElement > 0; --nElement )
+		{
+			pAction = pAction->m_pNext;
+		}
+		if ( !pAction )
+			return;
+
+		g_pScriptVM->SetValue( hTable, "target", STRING( pAction->m_iTarget ) );
+		g_pScriptVM->SetValue( hTable, "input", STRING( pAction->m_iTargetInput ) );
+		g_pScriptVM->SetValue( hTable, "parameter", STRING( pAction->m_iParameter ) );
+		g_pScriptVM->SetValue( hTable, "delay", pAction->m_flDelay );
+		g_pScriptVM->SetValue( hTable, "times_to_fire", pAction->m_nTimesToFire );
+	}
+
+	bool HasOutput( HSCRIPT hEntity, const char *pszOutput )
+	{
+		return FindOutput( hEntity, pszOutput ) != NULL;
+	}
+
+	bool HasAction( HSCRIPT hEntity, const char *pszOutput )
+	{
+		CBaseEntityOutput *pOutput = FindOutput( hEntity, pszOutput );
+		return pOutput && pOutput->GetFirstAction();
+	}
+
+	void AddOutput( HSCRIPT hEntity, const char *pszOutput, const char *pszTarget, const char *pszInput,
+		const char *pszParameter, float flDelay, int nTimesToFire )
+	{
+		CBaseEntityOutput *pOutput = FindOutput( hEntity, pszOutput );
+		if ( !pOutput )
+			return;
+
+		CEventAction *pAction = new CEventAction( NULL );
+		pAction->m_iTarget = AllocPooledString( pszTarget );
+		pAction->m_iTargetInput = AllocPooledString( pszInput );
+		pAction->m_iParameter = AllocPooledString( pszParameter );
+		pAction->m_flDelay = flDelay;
+		pAction->m_nTimesToFire = nTimesToFire;
+		pOutput->AddEventAction( pAction );
+	}
+
+	// An empty input or parameter matches any.
+	void RemoveOutput( HSCRIPT hEntity, const char *pszOutput, const char *pszTarget, const char *pszInput,
+		const char *pszParameter )
+	{
+		CBaseEntityOutput *pOutput = FindOutput( hEntity, pszOutput );
+		if ( !pOutput )
+			return;
+
+		CEventAction *pAction = pOutput->GetFirstAction();
+		while ( pAction )
+		{
+			CEventAction *pNext = pAction->m_pNext;
+			if ( !V_stricmp( STRING( pAction->m_iTarget ), pszTarget ) &&
+				 ( !*pszInput || !V_stricmp( STRING( pAction->m_iTargetInput ), pszInput ) ) &&
+				 ( !*pszParameter || !V_strcmp( STRING( pAction->m_iParameter ), pszParameter ) ) )
+			{
+				pOutput->RemoveEventAction( pAction );
+				delete pAction;
+			}
+			pAction = pNext;
+		}
+	}
+
+private:
+	static CBaseEntityOutput *FindOutput( HSCRIPT hEntity, const char *pszOutput )
+	{
+		CBaseEntity *pEntity = ToEnt( hEntity );
+		return pEntity ? pEntity->FindNamedOutput( pszOutput ) : NULL;
+	}
+} g_ScriptEntityOutputs;
+
+BEGIN_SCRIPTDESC_ROOT_NAMED( CScriptEntityOutputs, "CScriptEntityOutputs", SCRIPT_SINGLETON "Used to access entity output data" )
+	DEFINE_SCRIPTFUNC( GetNumElements, "Arguments: ( entity, outputName ) - returns the number of array elements" )
+	DEFINE_SCRIPTFUNC( GetOutputTable, "Arguments: ( entity, outputName, table, arrayElement ) - returns a table of output information" )
+	DEFINE_SCRIPTFUNC( HasOutput, "Arguments: ( entity, outputName ) - returns true if the output exists" )
+	DEFINE_SCRIPTFUNC( HasAction, "Arguments: ( entity, outputName ) - returns true if an action exists for the output" )
+	DEFINE_SCRIPTFUNC( AddOutput, "Arguments: ( entity, outputName, targetName, inputName, parameter, delay, timesToFire ) - add a new output to the entity" )
+	DEFINE_SCRIPTFUNC( RemoveOutput, "Arguments: ( entity, outputName, targetName, inputName, parameter ) - remove an output from the entity" )
+END_SCRIPTDESC()
+
+//-----------------------------------------------------------------------------
+// Exposes the response criteria an entity presents to the response system.
+//-----------------------------------------------------------------------------
+class CScriptResponseCriteria
+{
+public:
+	const char *GetValue( HSCRIPT hEntity, const char *pszCriterion )
+	{
+		static char s_szValue[256];
+		AI_CriteriaSet set;
+		int i = GatherCriteria( hEntity, set ) ? set.FindCriterionIndex( pszCriterion ) : -1;
+		if ( !set.IsValidIndex( i ) )
+			return "";
+		V_strncpy( s_szValue, set.GetValue( i ), sizeof( s_szValue ) );
+		return s_szValue;
+	}
+
+	void GetTable( HSCRIPT hEntity, HSCRIPT hTable )
+	{
+		AI_CriteriaSet set;
+		if ( !GatherCriteria( hEntity, set ) )
+			return;
+
+		for ( int i = set.Head(); set.IsValidIndex( i ); i = set.Next( i ) )
+		{
+			g_pScriptVM->SetValue( hTable, set.GetName( i ), set.GetValue( i ) );
+		}
+	}
+
+	bool HasCriterion( HSCRIPT hEntity, const char *pszCriterion )
+	{
+		AI_CriteriaSet set;
+		return GatherCriteria( hEntity, set ) && set.IsValidIndex( set.FindCriterionIndex( pszCriterion ) );
+	}
+
+private:
+	static bool GatherCriteria( HSCRIPT hEntity, AI_CriteriaSet &set )
+	{
+		CBaseEntity *pEntity = ToEnt( hEntity );
+		if ( !pEntity )
+			return false;
+		pEntity->ModifyOrAppendCriteria( set );
+		pEntity->ModifyOrAppendDerivedCriteria( set );
+		return true;
+	}
+} g_ScriptResponseCriteria;
+
+BEGIN_SCRIPTDESC_ROOT_NAMED( CScriptResponseCriteria, "CScriptResponseCriteria", SCRIPT_SINGLETON "Used to get response criteria" )
+	DEFINE_SCRIPTFUNC( GetValue, "Arguments: ( entity, criteriaName ) - returns a string" )
+	DEFINE_SCRIPTFUNC( GetTable, "Arguments: ( entity, table ) - returns a table of all criteria" )
+	DEFINE_SCRIPTFUNC( HasCriterion, "Arguments: ( entity, criteriaName ) - returns true if the criterion exists" )
 END_SCRIPTDESC()
 
 //-----------------------------------------------------------------------------
@@ -1409,6 +1571,211 @@ static bool Script_HasPlayerControlledZombies()
 }
 
 //-----------------------------------------------------------------------------
+// Globals retail L4D2 added after 2.1 (The Last Stand and later)
+//-----------------------------------------------------------------------------
+static bool Script_HasConfigurableDifficultySetting()
+{
+	return CTerrorGameRules::HasConfigurableDifficultySetting();
+}
+
+static int Script_GetDifficulty()
+{
+	return GetDifficulty();
+}
+
+static const char *Script_GetDifficultyString()
+{
+	return GetDifficultyString( GetDifficulty() );
+}
+
+static bool Script_IsMissionFinalMap()
+{
+	return CTerrorGameRules::IsMissionFinalMap();
+}
+
+static int Script_GetScavengeItemsRemaining()
+{
+	return TerrorGameRules()->GetScavengeItemsRemaining();
+}
+
+static int Script_GetScavengeItemsGoal()
+{
+	return TerrorGameRules()->GetScavengeItemsGoal();
+}
+
+static void Script_SetScavengeItemsRemaining( int nCount )
+{
+	TheDirector->SetScavengeItemsRemaining( nCount );
+}
+
+static void Script_SetScavengeItemsGoal( int nCount )
+{
+	TerrorGameRules()->SetScavengeItemsGoal( nCount );
+}
+
+static HSCRIPT Script_FindRescueAreaTrigger()
+{
+	return ToHScript( TheDirector->GetChallengeMode()->FindRescueAreaTrigger() );
+}
+
+static void Script_RushVictim( HSCRIPT hVictim, float flRange )
+{
+	CTerrorPlayer *pVictim = ToTerrorPlayer( ToEnt( hVictim ) );
+	if ( pVictim )
+	{
+		TheNextBots().RushVictim( pVictim, flRange );
+	}
+}
+
+static void Script_QueueSpeak( HSCRIPT hEntity, const char *pszConcept, float flDelay, const char *pszCriteria )
+{
+	CBaseEntity *pEntity = ToEnt( hEntity );
+	if ( !pEntity )
+		return;
+
+	AI_CriteriaSet criteria;
+	criteria.Merge( pszCriteria );
+	QueueSpeak( pszConcept, EHANDLE( pEntity ), flDelay, criteria );
+}
+
+static void Script_ForceVersusStart()
+{
+	TheDirector->GetVersusMode()->ForceVersusStart();
+}
+
+static void Script_ForceSurvivalStart()
+{
+	TheDirector->GetSurvivalMode()->OnSurvivalRoundStarted( CDirectorSurvivalMode::SURVIVAL_TRIGGER_BATTLEFIELD );
+}
+
+static void Script_ForceScavengeStart()
+{
+	TheDirector->GetScavengeMode()->OnEndRoundSetupTime();
+	TheDirector->GetScavengeMode()->OnScavengeRoundStarted();
+}
+
+static void Script_GetLocalTime( HSCRIPT hTable )
+{
+	struct tm now;
+	Plat_GetLocalTime( &now );
+	g_pScriptVM->SetValue( hTable, "second", now.tm_sec );
+	g_pScriptVM->SetValue( hTable, "minute", now.tm_min );
+	g_pScriptVM->SetValue( hTable, "hour", now.tm_hour );
+	g_pScriptVM->SetValue( hTable, "day", now.tm_mday );
+	g_pScriptVM->SetValue( hTable, "month", now.tm_mon + 1 );
+	g_pScriptVM->SetValue( hTable, "year", now.tm_year + 1900 );
+	g_pScriptVM->SetValue( hTable, "dayofweek", now.tm_wday );
+	g_pScriptVM->SetValue( hTable, "dayofyear", now.tm_yday );
+	g_pScriptVM->SetValue( hTable, "daylightsavings", now.tm_isdst );
+}
+
+static bool Script_IsSoundPrecached( const char *pszSoundName )
+{
+	return enginesound->IsSoundPrecached( pszSoundName );
+}
+
+static float Script_GetSoundDuration( const char *pszSoundName, const char *pszActorModel )
+{
+	return CBaseEntity::GetSoundDuration( pszSoundName, pszActorModel );
+}
+
+static HSCRIPT Script_GetListenServerHost()
+{
+	return ToHScript( UTIL_GetListenServerHost() );
+}
+
+static bool Script_IsDedicatedServer()
+{
+	return engine->IsDedicatedServer();
+}
+
+static int Script_GetModelIndex( const char *pszModelName )
+{
+	return modelinfo->GetModelIndex( pszModelName );
+}
+
+static void Script_PrecacheSound( const char *pszSoundName )
+{
+	CBaseEntity::PrecacheSound( pszSoundName );
+}
+
+static void Script_PrecacheModel( const char *pszModelName )
+{
+	CBaseEntity::PrecacheModel( pszModelName );
+}
+
+// A null player fades everyone.
+static void Script_ScreenFade( HSCRIPT hPlayer, int r, int g, int b, int a, float flFadeTime, float flFadeHold, int nFlags )
+{
+	color32 color = { (byte)r, (byte)g, (byte)b, (byte)a };
+	CBaseEntity *pPlayer = ToEnt( hPlayer );
+	if ( pPlayer )
+	{
+		UTIL_ScreenFade( pPlayer, color, flFadeTime, flFadeHold, nFlags );
+	}
+	else
+	{
+		UTIL_ScreenFadeAll( color, flFadeTime, flFadeHold, nFlags );
+	}
+}
+
+static void Script_ScreenShake( const Vector &vecCenter, float flAmplitude, float flFrequency, float flDuration, float flRadius,
+	int nCommand, bool bAirShake )
+{
+	UTIL_ScreenShake( vecCenter, flAmplitude, flFrequency, flDuration, flRadius, (ShakeCommand_t)nCommand, bAirShake );
+}
+
+static void Script_SetFakeClientConVarValue( HSCRIPT hPlayer, const char *pszConVar, const char *pszValue )
+{
+	CBasePlayer *pPlayer = ToBasePlayer( ToEnt( hPlayer ) );
+	if ( pPlayer && pPlayer->IsFakeClient() )
+	{
+		engine->SetFakeClientConVarValue( pPlayer->edict(), pszConVar, pszValue );
+	}
+}
+
+static void ScriptEmitAmbientSoundOn( const char *pszSoundName, float flVolume, int nSoundLevel, int nPitch, HSCRIPT hEntity )
+{
+	CBaseEntity *pEntity = ToEnt( hEntity );
+	if ( pEntity )
+	{
+		UTIL_EmitAmbientSound( pEntity->entindex(), pEntity->GetAbsOrigin(), pszSoundName, flVolume, (soundlevel_t)nSoundLevel,
+			SND_NOFLAGS, nPitch );
+	}
+}
+
+static void ScriptStopAmbientSoundOn( const char *pszSoundName, HSCRIPT hEntity )
+{
+	CBaseEntity *pEntity = ToEnt( hEntity );
+	if ( pEntity )
+	{
+		UTIL_EmitAmbientSound( pEntity->entindex(), pEntity->GetAbsOrigin(), pszSoundName, 0.0f, SNDLVL_NONE, SND_STOP, 0 );
+	}
+}
+
+// A null player prints to everyone.
+static void Script_ClientPrint( HSCRIPT hPlayer, int nDestination, const char *pszMessage )
+{
+	if ( !hPlayer )
+	{
+		UTIL_ClientPrintAll( nDestination, pszMessage );
+		return;
+	}
+
+	CBasePlayer *pPlayer = ToBasePlayer( ToEnt( hPlayer ) );
+	if ( pPlayer )
+	{
+		ClientPrint( pPlayer, nDestination, pszMessage );
+	}
+}
+
+static void Script_OverlayBoxAngles( const Vector &vCenter, const Vector &vMin, const Vector &vMax, const QAngle &angles,
+	const Vector &vCol, float flAlpha, float flDur )
+{
+	NDebugOverlay::BoxAngles( vCenter, vMin, vMax, angles, (int)vCol.x, (int)vCol.y, (int)vCol.z, (int)flAlpha, flDur );
+}
+
+//-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
 
@@ -1464,6 +1831,36 @@ bool VScriptServerInit()
 				ScriptRegisterFunctionNamed( g_pScriptVM, ScriptFireGameEvent, "FireGameEvent", "Fire a game event to a listening callback function in script. Parameters are passed in a squirrel table." );
 				ScriptRegisterFunctionNamed( g_pScriptVM, Script_IsModelPrecached, "IsModelPrecached", "Checks if the modelname is precached." );
 				ScriptRegisterFunctionNamed( g_pScriptVM, Script_HasPlayerControlledZombies, "HasPlayerControlledZombies", "Does the current game mode have humans playing as zombies?" );
+
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_HasConfigurableDifficultySetting, "HasConfigurableDifficultySetting", "Returns true if the mode has more than a single difficulty." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_SetScavengeItemsRemaining, "SetScavengeItemsRemaining", "Set the number of Scavenge items remaining." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_SetScavengeItemsGoal, "SetScavengeItemsGoal", "Set the number of Scavenge items needed." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_GetScavengeItemsRemaining, "GetScavengeItemsRemaining", "Returns number of Scavenge items remaining." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_GetScavengeItemsGoal, "GetScavengeItemsGoal", "Returns number of Scavenge items needed." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_GetDifficultyString, "GetDifficultyString", "Returns the current difficulty as a string." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_GetDifficulty, "GetDifficulty", "Returns the current difficulty as a numeric value." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_FindRescueAreaTrigger, "FindRescueAreaTrigger", "Returns the trigger for the rescue area" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_IsMissionFinalMap, "IsMissionFinalMap", "True if the current map is the final map of the campaign" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_RushVictim, "RushVictim", "(hVictim, flRange) Make all common zombies in range rush the victim" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_QueueSpeak, "QueueSpeak", "(hEntity, szConcept, flDelay, szCriteria) Queue a speech concept" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_ForceScavengeStart, "ForceScavengeStart", "Starts the scavenge round, even if the setup timer hasn't elapsed" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_ForceSurvivalStart, "ForceSurvivalStart", "Starts the survival round, even if the survivors haven't activated the radio" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_ForceVersusStart, "ForceVersusStart", "Starts the versus round, even if the survivors haven't left the safe room" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_GetLocalTime, "LocalTime", "Fills out a table with the local time (second, minute, hour, day, month, year, dayofweek, dayofyear, daylightsavings)" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_IsSoundPrecached, "IsSoundPrecached", "Takes a sound name" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_GetSoundDuration, "GetSoundDuration", "Returns float duration of the sound. Takes soundname and optional actormodelname." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_GetListenServerHost, "GetListenServerHost", "Get the local player on a listen server." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_IsDedicatedServer, "IsDedicatedServer", "Returns true if this server is a dedicated server." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_GetModelIndex, "GetModelIndex", "Returns the index of the named model." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_PrecacheSound, "PrecacheSound", "Precache a sound." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_PrecacheModel, "PrecacheModel", "Precache a model." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_ScreenFade, "ScreenFade", "Start a screenfade with the following parameters. player, red, green, blue, alpha, flFadeTime, flFadeHold, flags" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_ScreenShake, "ScreenShake", "Start a screenshake with the following parameters. vecCenter, flAmplitude, flFrequency, flDuration, flRadius, eCommand( SHAKE_START = 0, SHAKE_STOP = 1 ), bAirShake" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_SetFakeClientConVarValue, "SetFakeClientConVarValue", "Sets a USERINFO client ConVar for a fakeclient" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, ScriptStopAmbientSoundOn, "StopAmbientSoundOn", "Stop named ambient sound on an entity." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, ScriptEmitAmbientSoundOn, "EmitAmbientSoundOn", "Play named ambient sound on an entity." );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_ClientPrint, "ClientPrint", "Print a client message" );
+				ScriptRegisterFunctionNamed( g_pScriptVM, Script_OverlayBoxAngles, "DebugDrawBoxAngles", "Draw a debug oriented box (cent, min, max, angles(p,y,r), vRgb, a, duration)" );
 
 				ScriptRegisterFunctionNamed( g_pScriptVM, Script_SpawnEntityFromTable, "SpawnEntityFromTable", "Spawn entity from KeyValues in table - 'name' is entity name, rest are KeyValues for spawn." );
 				ScriptRegisterFunctionNamed( g_pScriptVM, Script_SpawnEntityGroupFromTable, "SpawnEntityGroupFromTable", "Hierarchically spawn an entity group from a set of spawn tables." );
@@ -1536,10 +1933,13 @@ bool VScriptServerInit()
 
 #ifdef TERROR // @TODO: get rid of this pattern [2/13/2009 tom]
 				g_pScriptVM->RegisterInstance( TheDirector, "Director" );
-				g_pScriptVM->RegisterInstance( TheNavMesh, "NavMesh" );
+				g_pScriptVM->RegisterInstance( TheTerrorNavMesh(), "NavMesh" );
 #endif
 				g_pScriptVM->RegisterInstance( &g_ScriptEntityIterator, "Entities" );
 				g_pScriptVM->RegisterInstance( &g_ScriptConvars, "Convars" ) ;
+				g_pScriptVM->RegisterInstance( &g_ScriptEntityOutputs, "EntityOutputs" );
+				g_pScriptVM->RegisterInstance( &g_NetPropManager, "NetProps" );
+				g_pScriptVM->RegisterInstance( &g_ScriptResponseCriteria, "ResponseCriteria" );
 				g_pScriptVM->RegisterClass( GetScriptDescForClass( CRuleScriptBridge ) ) ;
 				g_pScriptVM->Run( g_Script_vscript_server );
 				g_VScriptGameEventListener.Init();
@@ -1572,6 +1972,7 @@ void VScriptServerTerm()
 		{
 #ifdef TERROR // @TODO: get rid of this pattern [2/13/2009 tom]
 			TheDirector->TermScripts();
+			TheTerrorNavMesh()->ReleaseScriptInstances();
 #endif
 			g_ExpresserRRScriptBridge.Term();
 			scriptmanager->DestroyVM( g_pScriptVM );

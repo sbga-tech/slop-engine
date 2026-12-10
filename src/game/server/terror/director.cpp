@@ -596,6 +596,35 @@ DEFINE_SCRIPTFUNC_NAMED( ScriptUserDefinedEvent1, "UserDefinedEvent1", "generic 
 DEFINE_SCRIPTFUNC_NAMED( ScriptUserDefinedEvent2, "UserDefinedEvent2", "generic user defined event fired from a squirrel script" );
 DEFINE_SCRIPTFUNC_NAMED( ScriptUserDefinedEvent3, "UserDefinedEvent3", "generic user defined event fired from a squirrel script" );
 DEFINE_SCRIPTFUNC_NAMED( ScriptUserDefinedEvent4, "UserDefinedEvent4", "generic user defined event fired from a squirrel script" );
+DEFINE_SCRIPTFUNC( WarpAllSurvivorsToCheckpoint, "Warp the survivors to the next checkpoint" );
+DEFINE_SCRIPTFUNC( WarpAllSurvivorsToBattlefield, "Warp the survivors to the crescendo event" );
+DEFINE_SCRIPTFUNC( WarpAllSurvivorsToFinale, "Warp the survivors to the finale area" );
+DEFINE_SCRIPTFUNC( AreAllSurvivorsInFinaleArea, "True when all survivors are within the finale area" );
+DEFINE_SCRIPTFUNC( AreTeamsFlipped, "True when teams are flipped in Versus modes" );
+DEFINE_SCRIPTFUNC( GetMapNumber, "Return the current map number" );
+DEFINE_SCRIPTFUNC( IsAnySurvivorBypassingTank, "True when one or more survivors are bypassing the Tank" );
+DEFINE_SCRIPTFUNC( IsAnySurvivorInExitCheckpoint, "True when one or more survivors are in the exit checkpoint" );
+DEFINE_SCRIPTFUNC( IsAnySurvivorInStartArea, "True when one or more survivors are in the starting safe area" );
+DEFINE_SCRIPTFUNC( IsFinale, "True when the finale has started" );
+DEFINE_SCRIPTFUNC( IsFinaleEscapeInProgress, "True when the finale escape is in progress" );
+DEFINE_SCRIPTFUNC( IsFinaleVehicleReady, "True when the finale vehicle is ready" );
+DEFINE_SCRIPTFUNC( IsFirstMapInScenario, "True if the first map in a scenario" );
+DEFINE_SCRIPTFUNC( IsPlayingIntro, "True if the intro is currently playing" );
+DEFINE_SCRIPTFUNC( IsSessionStartMap, "True if the map is the start of the session" );
+DEFINE_SCRIPTFUNC( GetTotalElapsedMissionTime, "Returns the total elapsed mission time" );
+DEFINE_SCRIPTFUNC( IsFinaleWon, "Returns true if the finale has been won" );
+DEFINE_SCRIPTFUNC( GetMissionWipes, "Returns the current number of mission wipes" );
+DEFINE_SCRIPTFUNC_NAMED( ScriptAreAllSurvivorsInBattlefield, "AreAllSurvivorsInBattlefield", "Returns true if all Survivors are in the battlefield" );
+DEFINE_SCRIPTFUNC_NAMED( ScriptGetClosestCharacterWhoIsIT, "GetClosestCharacterWhoIsIT", "Returns the closest character who is IT" );
+DEFINE_SCRIPTFUNC_NAMED( ScriptGetClosestSurvivorOrigin, "GetClosestSurvivor", "Returns the closest Survivor to the passed origin" );
+DEFINE_SCRIPTFUNC_NAMED( ScriptGetHighestFlowSurvivor, "GetHighestFlowSurvivor", "Returns the Survivor with the highest flow" );
+DEFINE_SCRIPTFUNC_NAMED( ScriptGetLowestFlowSurvivor, "GetLowestFlowSurvivor", "Returns the Survivor with the lowest flow" );
+DEFINE_SCRIPTFUNC_NAMED( ScriptGetRandomSurvivor, "GetRandomSurvivor", "Returns a random Survivor" );
+DEFINE_SCRIPTFUNC( IsLocationFoggedToSurvivors, "Returns true if the passed location is fogged to Survivors" );
+DEFINE_SCRIPTFUNC_NAMED( ScriptGetTimeSinceSpecialZombieKilled, "GetTimeSinceSpecialZombieKilled", "Returns the time since the passed zombie type was killed" );
+DEFINE_SCRIPTFUNC_NAMED( ScriptRegisterForbiddenTarget, "RegisterForbiddenTarget", "Registers a target entity as forbidden" );
+DEFINE_SCRIPTFUNC_NAMED( ScriptUnregisterForbiddenTarget, "UnregisterForbiddenTarget", "Unregisters a target entity as forbidden" );
+DEFINE_SCRIPTFUNC_NAMED( ScriptGetClosestActivePipeBomb, "GetClosestActivePipeBomb", "Returns the closest active pipe bomb from this origin" );
 END_SCRIPTDESC();
 
 //--------------------------------------------------------------------------------------------------------
@@ -1037,6 +1066,106 @@ void CDirector::ScriptUserDefinedEvent4() const
 	{
 		info_director->OnUserDefinedScriptEvent(3);
 	}
+}
+
+//--------------------------------------------------------------------------------------------------------
+bool CDirector::ScriptAreAllSurvivorsInBattlefield() const
+{
+	return GetScriptedEventManager()->AreAllSurvivorsInBattlefield();
+}
+
+//--------------------------------------------------------------------------------------------------------
+HSCRIPT CDirector::ScriptGetClosestCharacterWhoIsIT( HSCRIPT hActor ) const
+{
+	CBaseEntity *pActor = ToEnt( hActor );
+	CBaseCombatCharacter *pCharacter = pActor ? pActor->MyCombatCharacterPointer() : NULL;
+	return pCharacter ? ToHScript( GetTacticalServices()->GetClosestCharacterWhoIsIT( pCharacter ) ) : NULL;
+}
+
+//--------------------------------------------------------------------------------------------------------
+HSCRIPT CDirector::ScriptGetClosestSurvivorOrigin( const Vector &pos, bool includeIncap, bool includeOnRescueVehicle ) const
+{
+	return ToHScript( GetTacticalServices()->GetClosestSurvivor( pos, includeIncap, includeOnRescueVehicle ) );
+}
+
+//--------------------------------------------------------------------------------------------------------
+HSCRIPT CDirector::ScriptGetHighestFlowSurvivor() const
+{
+	return ToHScript( GetTacticalServices()->GetHighestFlowSurvivor() );
+}
+
+//--------------------------------------------------------------------------------------------------------
+HSCRIPT CDirector::ScriptGetLowestFlowSurvivor() const
+{
+	return ToHScript( GetTacticalServices()->GetLowestFlowSurvivor() );
+}
+
+//--------------------------------------------------------------------------------------------------------
+HSCRIPT CDirector::ScriptGetRandomSurvivor() const
+{
+	return ToHScript( GetTacticalServices()->GetRandomSurvivor() );
+}
+
+//--------------------------------------------------------------------------------------------------------
+float CDirector::ScriptGetTimeSinceSpecialZombieKilled( int zombieClass ) const
+{
+	if ( zombieClass < 0 || zombieClass >= NUM_ZOMBIE_CLASSES )
+		return 0.0f;
+	return GetTimeSinceSpecialZombieKilled( (ZombieClassType)zombieClass );
+}
+
+//--------------------------------------------------------------------------------------------------------
+void CDirector::ScriptRegisterForbiddenTarget( HSCRIPT hTarget )
+{
+	CBaseEntity *pTarget = ToEnt( hTarget );
+	if ( pTarget )
+	{
+		RegisterForbiddenTarget( pTarget );
+	}
+}
+
+//--------------------------------------------------------------------------------------------------------
+void CDirector::ScriptUnregisterForbiddenTarget( HSCRIPT hTarget )
+{
+	CBaseEntity *pTarget = ToEnt( hTarget );
+	if ( pTarget )
+	{
+		UnregisterForbiddenTarget( pTarget );
+	}
+}
+
+//--------------------------------------------------------------------------------------------------------
+HSCRIPT CDirector::ScriptGetClosestActivePipeBomb( const Vector &pos ) const
+{
+	return ToHScript( GetClosestActivePipeBomb( pos ) );
+}
+
+//--------------------------------------------------------------------------------------------------------
+// The warp_all_survivors_to_* commands (playerrespawn.cpp)
+extern void WarpToCheckpoint( void );
+extern void WarpToBattlefield( void );
+extern void WarpToFinale( void );
+
+void CDirector::WarpAllSurvivorsToCheckpoint() const
+{
+	WarpToCheckpoint();
+}
+
+void CDirector::WarpAllSurvivorsToBattlefield() const
+{
+	WarpToBattlefield();
+}
+
+void CDirector::WarpAllSurvivorsToFinale() const
+{
+	WarpToFinale();
+}
+
+//--------------------------------------------------------------------------------------------------------
+void CDirector::SetScavengeItemsRemaining( int count )
+{
+	m_nScavengeItemsRemaining = count;
+	TerrorGameRules()->SetScavengeItemsRemaining( count );
 }
 
 //--------------------------------------------------------------------------------------------------------
