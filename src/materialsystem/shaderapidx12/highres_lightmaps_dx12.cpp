@@ -1417,7 +1417,8 @@ struct CHighresLightmapsDX12::Impl
 		};
 		const uint32 width = uint32( probeMoves.size() ) * kSide;
 		bool ok = true;
-		for ( uint32 i = 0; ok && i < DX12_PROBE_TABLE_COUNT; ++i )
+		// A box move whose wanted bricks are all resident rebuilds only the indirection: there is no brick to upload.
+		for ( uint32 i = 0; ok && width && i < DX12_PROBE_TABLE_COUNT; ++i )
 		{
 			if ( i == DX12_PROBE_T_INDIRECTION )
 				continue;
@@ -2735,13 +2736,8 @@ bool CHighresLightmapsDX12::PrepareDraw( uint32 samplerMask, const float modelTo
 		s.Fail( "Highres lightmaps: native upload failed" );
 		return false;
 	}
-	if ( !pipeline.ReserveResourceDescriptors( HIGHRES_ATLAS_SRV_COUNT + 32 + 16, fence ) )
-	{
-		s.Fail( "Highres lightmaps: descriptor residency failed" );
-		return false;
-	}
-	const uint64 heap = pipeline.ResourceHeapGeneration();
-	if ( page.tableFence != fence || page.table.generation != heap )
+	// DrawBuffers reserved this table with the draw's others; a page table of an older heap is taken again.
+	if ( page.tableFence != fence || page.table.generation != pipeline.ResourceHeapGeneration() )
 	{
 		page.table = pipeline.AllocateTransientResources( HIGHRES_ATLAS_SRV_COUNT, fence );
 		if ( page.table.count != HIGHRES_ATLAS_SRV_COUNT )
@@ -2827,10 +2823,9 @@ bool CHighresLightmapsDX12::PrepareProbeDraw( CPipelineCacheDX12::BindingInputDX
 	if ( !views && Heap( device, views, DX12_PROBE_TABLE_COUNT ) )
 		for ( uint32 i = 0; i < DX12_PROBE_TABLE_COUNT; ++i )
 			Texture3DView( device, nullptr, kProbeFormats[i], Slot( device, views.Get(), i ) );
-	if ( !views || !pipeline.ReserveResourceDescriptors( DX12_PROBE_TABLE_COUNT + 32 + 16, fence ) )
+	if ( !views )
 		return false;
-	const uint64 heap = pipeline.ResourceHeapGeneration();
-	if ( s.probeTableFence != fence || s.probeTable.generation != heap )
+	if ( s.probeTableFence != fence || s.probeTable.generation != pipeline.ResourceHeapGeneration() )
 	{
 		s.probeTable = pipeline.AllocateTransientResources( DX12_PROBE_TABLE_COUNT, fence );
 		if ( s.probeTable.count != DX12_PROBE_TABLE_COUNT )

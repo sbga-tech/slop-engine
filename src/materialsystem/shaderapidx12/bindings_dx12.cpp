@@ -80,7 +80,9 @@ void CDescriptorAllocatorDX12::Shutdown()
 	m_AvailableHeaps.Purge();
 	m_pDevice.Reset();
 	m_Type = {};
-	m_nStride = m_nCapacity = m_nHead = m_nUsed = 0;
+	m_nStride = m_nCapacity = m_nHead = m_nUsed = m_nPeakUsed = 0;
+	m_nAllocated = 0;
+	m_nHeapsCreated = 1;
 	m_nHeapFence = 0;
 	m_nGeneration = 1;
 }
@@ -110,6 +112,7 @@ bool CDescriptorAllocatorDX12::EnsureCapacity( uint32_t nCount, uint64_t nRetire
 			desc.Flags = m_bShaderVisible ? D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE : D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
 			if ( FAILED( m_pDevice->CreateDescriptorHeap( &desc, IID_PPV_ARGS( &pNext ) ) ) )
 				return false;
+			++m_nHeapsCreated;
 		}
 		RetiredHeap &retiredHeap = m_RetiredHeaps[m_RetiredHeaps.AddToTail()];
 		retiredHeap.heap.Swap( m_pHeap );
@@ -146,6 +149,8 @@ DescriptorRangeDX12 CDescriptorAllocatorDX12::Allocate( uint32_t nCount, uint64_
 	}
 	m_nHead += nCount;
 	m_nUsed += nCount;
+	m_nAllocated += nCount;
+	m_nPeakUsed = MAX( m_nPeakUsed, m_nUsed );
 	// Consecutive allocations for one fence retire together; the queue receives one entry per run.
 	m_nHeapFence = MAX( nRetireFence, m_nHeapFence );
 	if ( m_Pending.count && m_Pending.fence == nRetireFence && m_Pending.first + m_Pending.count == out.index )

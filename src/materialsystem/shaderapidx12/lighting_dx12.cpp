@@ -1052,18 +1052,13 @@ void CLightingDX12::GetSunVisibilityStats( uint32, DX12LightingSunVisibilityStat
 }
 
 // Space-2 tables, view constants and structured buffers of one view state, rebuilt per recording fence / heap
-// generation.
+// generation. A caller binding further tables with this one reserved them all beforehand.
 bool CLightingDX12::PrepareViewTables( LightingViewStateDX12 &scope, bool cheapAuxiliary, CPipelineCacheDX12::BindingInputDX12 &input )
 {
 	Impl &s = *m_Impl;
 	const DX12LightingViewPacketV2 &view = scope.packet->view;
 	CPipelineCacheDX12 &pipeline = s.api->m_Pipeline;
 	const uint64_t fence = s.device->NextFenceValue();
-	if ( !pipeline.ReserveResourceDescriptors( DX12_LIGHTING_V7_TABLE_COUNT + DX12_PBR_TABLE_COUNT + DX12_PROBE_TABLE_COUNT + DX12_SCREENSPACE_TABLE_COUNT + 32 + 16, fence ) )
-	{
-		s.Fail( SHADOWMAP_ERR_RESIDENCY );
-		return false;
-	}
 	const uint64_t heapGeneration = pipeline.ResourceHeapGeneration();
 	ID3D12Device *device = s.device->NativeDevice();
 	const UINT stride = device->GetDescriptorHandleIncrementSize( D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV );
@@ -1137,7 +1132,7 @@ bool CLightingDX12::PrepareViewTables( LightingViewStateDX12 &scope, bool cheapA
 			device->CreateShaderResourceView( scope.structured[i], &srv, Offset( scope.table.cpu, DX12_LIGHTING_V7_T_RECORDS + i, stride ) );
 		}
 		scope.fence = fence;
-		scope.heap = heapGeneration;
+		scope.heap = scope.table.generation;
 	}
 	// Returning to a parent whose depth was used in an intervening pass requires transitions, but not descriptor copies.
 	if ( !cheapAuxiliary )

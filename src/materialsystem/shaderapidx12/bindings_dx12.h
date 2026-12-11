@@ -91,6 +91,21 @@ public:
 	// Changes whenever EnsureCapacity or Allocate switches to a fresh heap.
 	uint64_t Generation() const { return m_nGeneration; }
 
+	// -dx12stats: transient descriptors handed out (monotonic), heap capacity, heaps created, and the most descriptors
+	// live in one heap since the previous TakePeakUsed.
+	uint64_t Allocated() const { return m_nAllocated; }
+
+	uint32_t Capacity() const { return m_nCapacity; }
+
+	uint64_t HeapsCreated() const { return m_nHeapsCreated; }
+
+	uint32_t TakePeakUsed()
+	{
+		const uint32_t peak = m_nPeakUsed;
+		m_nPeakUsed = m_nUsed;
+		return peak;
+	}
+
 private:
 	struct Retired
 	{
@@ -112,7 +127,8 @@ private:
 	uint64_t m_nHeapFence = 0;
 	Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_pHeap;
 	D3D12_DESCRIPTOR_HEAP_TYPE m_Type{};
-	uint32_t m_nStride = 0, m_nCapacity = 0, m_nHead = 0, m_nUsed = 0;
+	uint32_t m_nStride = 0, m_nCapacity = 0, m_nHead = 0, m_nUsed = 0, m_nPeakUsed = 0;
+	uint64_t m_nAllocated = 0, m_nHeapsCreated = 1;
 	bool m_bShaderVisible = false;
 	CUtlQueue<Retired> m_Retired;
 	// Newest retirement run, not yet queued (see Allocate).

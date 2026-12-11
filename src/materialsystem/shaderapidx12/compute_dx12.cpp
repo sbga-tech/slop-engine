@@ -592,20 +592,17 @@ bool CShaderAPIDX12::PrepareComputeProjectedTable( const NativeComputeShaderDX12
 }
 
 // Lighting root arguments of the current view, from the same per-fence tables and constants graphics draws bind.
-// Every table it returns lives in the current descriptor heap.
+// Every table it returns lives in the current descriptor heap: all are reserved before the first is taken.
 bool CShaderAPIDX12::PrepareComputeLighting( const NativeComputeShaderDX12 &shader, uint64 *lighting )
 {
 	using Lighting = LightingRootLayoutDX12;
 	CPipelineCacheDX12::BindingInputDX12 input( m_DrawBindingNull );
 	DescriptorRangeDX12 projected;
-	if ( ( shader.lightingView && !m_pDevice->Lighting().PrepareViewDraw( input ) ) ||
+	if ( !m_Pipeline.ReserveResourceDescriptors( DX12_LIGHTING_V7_TABLE_COUNT + DX12_PROBE_TABLE_COUNT + DX12_PBR_TABLE_COUNT,
+	         m_pDevice->NextFenceValue() ) ||
+	    ( shader.lightingView && !m_pDevice->Lighting().PrepareViewDraw( input ) ) ||
 	    ( shader.probes && !m_pDevice->Highres().PrepareProbeDraw( input ) ) ||
 	    ( shader.projected.Count() && !PrepareComputeProjectedTable( shader, projected ) ) )
-		return false;
-	const uint64 heap = m_Pipeline.ResourceHeapGeneration();
-	if ( ( shader.lightingView && input.lightingViewTable.generation != heap ) ||
-	    ( shader.probes && input.probeTable.generation != heap ) ||
-	    ( shader.projected.Count() && projected.generation != heap ) )
 		return false;
 	if ( shader.lightingView )
 	{

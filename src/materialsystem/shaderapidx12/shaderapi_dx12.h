@@ -809,6 +809,8 @@ public:
 		uint64_t hardwareFlushes = 0, forcedSyncs = 0, occlusionFlushes = 0;
 		// Draws that ran out of shader-visible sampler tables and submitted + waited for the GPU to recycle them.
 		uint64_t samplerStalls = 0;
+		// Most transient resource descriptors allocated in one frame.
+		uint64_t maxFrameDescriptors = 0;
 		uint64_t nativePropPassDraws = 0;
 		uint64_t replayRunDraws = 0; // draws that continued the current pass's resolved state
 		// Replayed prepass draws that drew several props of one mesh and material at once, and the props they drew.
@@ -818,6 +820,7 @@ public:
 	uint32_t m_nDrawStatsFrames = 0;
 	uint64_t m_nBarrierStatsBase = 0;
 	uint64_t m_nSamplerTablesCreatedBase = 0, m_nSamplerTablesRecycledBase = 0;
+	uint64_t m_nDescriptorStatsBase = 0, m_nDescriptorFrameBase = 0, m_nDescriptorGenerationBase = 0;
 	uint64_t m_nFrameStartFence = 0;
 	// Direct-mapped pipeline memo. Entries are valid for the current epoch, which is bumped whenever
 	// shader records, snapshots or the device go away; PSO lifetime is tracked by the pipeline epoch.

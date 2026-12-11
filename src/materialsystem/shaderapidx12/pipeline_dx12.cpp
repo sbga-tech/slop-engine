@@ -969,14 +969,9 @@ bool CPipelineCacheDX12::PrepareBindings( CCommandRecorderDX12 *pList, const Bin
 		return false;
 	if ( !input.samplerTables.Valid() || !m_nZeroConstantAddress )
 		return false;
-	// Reserve every ordinary draw table before consulting generation-keyed caches. A later SRV
-	// allocation must not roll the heap after either stage has captured its native CBV table.
+	// The caller reserved kBindingDescriptors with the draw's other tables, so no allocation below moves to a fresh
+	// heap after either stage has captured its native CBV table.
 	const bool neutralTable = input.screenSpaceTable.count == 0;
-	const bool neutralTableStale = neutralTable && ( m_nScreenSpaceNullTableFence != input.retireFence || m_ScreenSpaceNullTable.generation != ResourceHeapGeneration() );
-	const uint32_t descriptorCount = 34u + ( input.nativeStage[0] ? 8u : 0u ) + ( input.nativeStage[1] ? 8u : 0u ) +
-	    ( neutralTableStale ? DX12_SCREENSPACE_TABLE_COUNT : 0u );
-	if ( !ReserveResourceDescriptors( descriptorCount, input.retireFence ) )
-		return false;
 	if ( neutralTable ? !PrepareScreenSpaceNullTable( input.retireFence ) :
 	                    ( input.screenSpaceTable.count != DX12_SCREENSPACE_TABLE_COUNT || !input.screenSpaceTable.gpu.ptr || input.screenSpaceTable.generation != ResourceHeapGeneration() ) )
 		return false;

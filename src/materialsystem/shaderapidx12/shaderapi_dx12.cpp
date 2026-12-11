@@ -47,6 +47,13 @@
 
 using namespace shaderapidx12;
 
+// Every transient resource descriptor one DrawBuffers draw can take: the caster sky-clip table, the lighting view,
+// highres atlas and probe tables, the material's space-5 and space-6 tables and PrepareBindings' own. The draw reserves
+// them before taking the first: a switch to a fresh heap in between would strand the earlier tables in the old one.
+constexpr uint32_t kDrawResourceDescriptors = DX12_SCREENSPACE_TABLE_COUNT + DX12_LIGHTING_V7_TABLE_COUNT +
+    HIGHRES_ATLAS_SRV_COUNT + DX12_PROBE_TABLE_COUNT + DX12_PBR_TABLE_COUNT + DX12_SCREENSPACE_TABLE_COUNT +
+    CPipelineCacheDX12::kBindingDescriptors;
+
 PreparedModelRangeDX12 *CShaderAPIDX12::BeginPreparedModelRange( unsigned uploadBytes )
 {
 	Assert( m_pDevice->IsRecordingOwner() && !m_PreparedRange );
@@ -3039,12 +3046,7 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 	bindingInput.pbrSpotsTable = {};
 	bindingInput.screenSpaceView = bindingInput.volumetricConstants = bindingInput.shadowSkyClipConstants =
 	    bindingInput.sceneConstants = 0;
-	const bool hasReflectedSceneBindings = psRecord &&
-	    ( psRecord->projectedSceneMask || ( m_nSceneInputRevision && psRecord->hasSceneSrvs ) );
-	if ( ( m_PixelBindingMasks[1] || m_PixelBindingMasks[2] || hasReflectedSceneBindings ) &&
-	    !m_Pipeline.ReserveResourceDescriptors( DX12_LIGHTING_V7_TABLE_COUNT + 2 * DX12_PBR_TABLE_COUNT +
-	            3 * DX12_SCREENSPACE_TABLE_COUNT + DX12_PROBE_TABLE_COUNT + 8 + 32 + 16 + 3,
-	        retireFence ) )
+	if ( !m_Pipeline.ReserveResourceDescriptors( kDrawResourceDescriptors, retireFence ) )
 		return;
 	// Sky-clipped sun chart passes bind their sky map / constants (t4, b2 space 6) to every caster draw.
 	if ( shadowPass && !PrepareCasterClipDraw( bindingInput ) )
@@ -3083,11 +3085,14 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 		ZoneNamedN( ___tracy_scoped_zone, "DX12 PrepareBindings", DX12_DRAW_ZONES_ACTIVE );
 		if ( !m_Pipeline.PrepareBindings( list, bindingInput, m_PreparedRange != nullptr ) )
 		{
-			if ( highresMap )
-				m_pDevice->Highres().DisableMap( "highres draw descriptor allocation failed" );
-			else if ( shadowPass || bindingInput.lightingAbi )
-				m_pDevice->Lighting().FailRecording( SHADOWMAP_ERR_RESIDENCY );
-			Warning( "ShaderAPIDX12: binding descriptors unavailable\n" );
+			// The draw's tables were reserved up front; what can still fail here (upload memory, a malformed constant
+			// block) loses this draw only. Map and lighting state stay as they are, so the next frame draws normally.
+			static bool s_bReported = false;
+			if ( !s_bReported )
+			{
+				s_bReported = true;
+				Warning( "ShaderAPIDX12: binding descriptors unavailable\n" );
+			}
 			return;
 		}
 	}
@@ -3870,9 +3875,13 @@ bool CShaderAPIDX12::ReplayRunDraw( const VertexBindingDX12 ( &bindings )[16], C
 			input.constantVersions[3 + bank] = m_ConstantVersions[3 + bank];
 	}
 	AssignNativeBlocks( run.vs, run.ps, false, false, run.drawClipMask, run.rasterFog, run.pass == 1 );
-	// Preparing the view tables may have moved on to the next descriptor heap: the tables kept from the run's first
-	// draw are of the old one then.
-	if ( !m_pDevice->Lighting().PrepareReceiverDraw( run.lightingAbi, input, false ) || run.heapGeneration != m_Pipeline.ResourceHeapGeneration() )
+	// Reserve the view, probe and binding tables before the first of them. A reservation that moved on to the next
+	// descriptor heap leaves the tables kept from the run's first draw in the old one: the run ends there.
+	if ( !m_Pipeline.ReserveResourceDescriptors( DX12_LIGHTING_V7_TABLE_COUNT + DX12_PROBE_TABLE_COUNT +
+	             CPipelineCacheDX12::kBindingDescriptors,
+	         run.fence ) ||
+	    run.heapGeneration != m_Pipeline.ResourceHeapGeneration() ||
+	    !m_pDevice->Lighting().PrepareReceiverDraw( run.lightingAbi, input, false ) )
 		return false;
 	if ( run.probe && !m_pDevice->Highres().PrepareProbeDraw( input ) )
 		return false;
@@ -6368,6 +6377,9 @@ void CShaderAPIDX12::EndFrame()
 			const uint64_t frameSubmits = m_pDevice->NextFenceValue() - m_nFrameStartFence;
 			m_DrawStats.submits += frameSubmits;
 			m_DrawStats.maxFrameSubmits = MAX( m_DrawStats.maxFrameSubmits, frameSubmits );
+			const uint64_t descriptors = m_Pipeline.ResourceDescriptors().Allocated();
+			m_DrawStats.maxFrameDescriptors = MAX( m_DrawStats.maxFrameDescriptors, descriptors - m_nDescriptorFrameBase );
+			m_nDescriptorFrameBase = descriptors;
 		}
 		if ( s_bStatsEnabled && ++m_nDrawStatsFrames >= s_nStatsFrames )
 		{
@@ -6418,6 +6430,15 @@ void CShaderAPIDX12::EndFrame()
 			m_nSamplerTablesCreatedBase = m_Pipeline.Bindings().SamplerTablesCreated();
 			m_nSamplerTablesRecycledBase = m_Pipeline.Bindings().SamplerTablesRecycled();
 			m_nBarrierStatsBase = m_pDevice ? m_pDevice->RecordedBarriers() : 0;
+			{
+				CDescriptorAllocatorDX12 &descriptors = m_Pipeline.ResourceDescriptors();
+				Msg( "ShaderAPIDX12 descriptors: heap capacity %u peakLive %u | transient/frame %.0f (max %llu) heapSwitches/frame %.2f heapsCreated %llu\n",
+				    descriptors.Capacity(), descriptors.TakePeakUsed(), ( descriptors.Allocated() - m_nDescriptorStatsBase ) / n,
+				    static_cast<unsigned long long>( m_DrawStats.maxFrameDescriptors ),
+				    ( descriptors.Generation() - m_nDescriptorGenerationBase ) / n, static_cast<unsigned long long>( descriptors.HeapsCreated() ) );
+				m_nDescriptorStatsBase = descriptors.Allocated();
+				m_nDescriptorGenerationBase = descriptors.Generation();
+			}
 			CShaderDeviceDX12::GpuEventStatsDX12 gpuEvents;
 			const bool bGpuEvents = m_pDevice && m_pDevice->ConsumeGpuEventStats( gpuEvents );
 			double gpuMs = 0.0;

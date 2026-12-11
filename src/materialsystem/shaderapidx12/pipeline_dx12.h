@@ -293,6 +293,11 @@ public:
 		bool texturesUnchanged = false;
 	};
 
+	// Transient resource descriptors PrepareBindings can take: the scene CBV pair, the neutral space-6 table, both
+	// native CBV tables and the SRV table. The caller reserves them together with every other table of the draw
+	// (ReserveResourceDescriptors) before taking the first one.
+	static constexpr uint32_t kBindingDescriptors = 2 + DX12_SCREENSPACE_TABLE_COUNT + 2 * 8 + 32;
+
 	bool PrepareBindings( CCommandRecorderDX12 *pList, const BindingInputDX12 &input, bool publish = false );
 
 	const CCommandRecorderDX12::DrawBindings &PreparedRoots() const { return m_LastBindings.packet; }
@@ -450,6 +455,8 @@ public:
 	bool ReserveResourceDescriptors( uint32_t nCount, uint64_t nRetireFence ) { return m_Bindings.ResourceHeap().EnsureCapacity( nCount, nRetireFence ); }
 
 	uint64_t ResourceHeapGeneration() const { return m_Bindings.ResourceHeap().Generation(); }
+
+	CDescriptorAllocatorDX12 &ResourceDescriptors() { return m_Bindings.ResourceHeap(); }
 
 	D3D12_GPU_DESCRIPTOR_HANDLE LinearClampSampler() const { return m_LinearClampSampler; }
 

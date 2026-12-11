@@ -407,10 +407,6 @@ bool CShaderAPIDX12::PrepareCasterClipDraw( CPipelineCacheDX12::BindingInputDX12
 	if ( !clip.texture )
 		return true;
 	const uint64 fence = m_pDevice->NextFenceValue();
-	if ( !m_Pipeline.ReserveResourceDescriptors( DX12_SCREENSPACE_TABLE_COUNT + 8 + DX12_PBR_TABLE_COUNT +
-	             DX12_PROBE_TABLE_COUNT + DX12_SCREENSPACE_TABLE_COUNT + 32 + 16,
-	         fence ) )
-		return false;
 	if ( clip.fence != fence )
 	{
 		clip.constants[0] = clip.constants[1] = 0;
