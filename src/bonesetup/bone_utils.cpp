@@ -513,7 +513,12 @@ void WorldSpaceSlerp(
 			}
 		}
 
-		if ( s2 > 0.0 || s1 > 0.0 )
+		if ( s1 == 1.0 && s2 == 1.0 )
+		{
+			pos1[i] = pos2[i];
+			q1[i] = q2[i];
+		}
+		else if ( s2 > 0.0 )
 		{
 			Quaternion srcQ, destQ;
 			Vector srcPos, destPos;
