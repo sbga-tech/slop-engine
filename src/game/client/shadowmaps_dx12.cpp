@@ -3599,16 +3599,16 @@ void BuildViewShadowSlots( CShadowViewData &data )
 
 // Explicit map/editor opt-ins use the ordinary medium. A map light_spot without an explicit setting uses the
 // beam medium only while a live fake beam baked to it (.hspot) is at its authored pose. Residency is not required:
-// a published light without sampled charts is marched unshadowed.
+// a published light without sampled charts is marched unshadowed. Returns DX12LightRecordV1::slots flag bits.
 uint32 VolumetricLightFlags( const LocalLight_t &local )
 {
 	if ( !g_VolumeScope || !ScreenSpaceDX12_Available() ) return 0;
-	if ( local.dynamic ) return local.volumetric ? DX12_VOLUMETRIC_LIGHT_ENABLED : 0;
+	if ( local.dynamic ) return local.volumetric ? DX12_LIGHT_SLOT_VOLUMETRIC : 0;
 	if ( local.bakedLightIndex>=(uint32)g_LightEntities.Count() ) return 0;
 	const MapLightEntity_t &entity=g_LightEntities[local.bakedLightIndex];
-	if ( entity.volumetric>=0 ) return entity.volumetric==1 ? DX12_VOLUMETRIC_LIGHT_ENABLED : 0;
+	if ( entity.volumetric>=0 ) return entity.volumetric==1 ? DX12_LIGHT_SLOT_VOLUMETRIC : 0;
 	return entity.classname==MAPLIGHT_SPOT && local.spotlightPaired ?
-		DX12_VOLUMETRIC_LIGHT_ENABLED | DX12_VOLUMETRIC_LIGHT_BEAM : 0;
+		DX12_LIGHT_SLOT_VOLUMETRIC | DX12_LIGHT_SLOT_VOLUMETRIC_BEAM : 0;
 }
 
 bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
@@ -5128,7 +5128,7 @@ void PublishSuppressedBeams( CShadowViewData &data )
 	data.suppressedBeams.RemoveAll();
 	const DX12VolumetricSettings *settings=g_VolumeScope && data.kind==SHADOWMAP_VIEW_MAIN ? ScreenSpaceDX12_GetVolumetricSettings() : NULL;
 	if ( !settings || !settings->control[2] || !(settings->beamMedium[0]>0 && settings->beamMedium[1]>0) || !g_SpotlightPairs.Count() ) return;
-	const uint32 beamFlags=DX12_VOLUMETRIC_LIGHT_ENABLED | DX12_VOLUMETRIC_LIGHT_BEAM;
+	const uint32 beamFlags=DX12_LIGHT_SLOT_VOLUMETRIC | DX12_LIGHT_SLOT_VOLUMETRIC_BEAM;
 	for ( int i=0;i<data.relevant.Count();++i )
 	{
 		const LocalLight_t &local=LightByOwner(data.relevant[i]);
@@ -5691,10 +5691,6 @@ int ShadowMapsDX12_CasterSkyRegion( IClientRenderable *renderable )
 	C_BaseEntity *entity = unknown ? unknown->GetBaseEntity() : NULL;
 	const Vector &origin = entity ? entity->GetAbsOrigin() : renderable->GetRenderOrigin();
 	return CacheCasterSkyRegion( renderable, origin );
-}
-bool ShadowMapsDX12_IsSkyClipExempt( IClientRenderable *renderable, int receiverRegion )
-{
-	return receiverRegion >= 0 && ShadowMapsDX12_CasterSkyRegion( renderable ) == receiverRegion;
 }
 bool ShadowMapsDX12_IsSkyClipExemptAtPoint( int leaf, const Vector &point, int receiverRegion )
 {

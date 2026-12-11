@@ -3454,7 +3454,8 @@ void CDetailObjectSystem::DrawShadowLeaf( int leaf, const ShadowMapDetailOrienta
 			const QAngle savedAngles = model.m_Angles;
 			model.ComputeShadowAngles( orientation );
 			if ( orientation.m_nShadowSkyRegion >= 0 )
-				ShadowMapsDX12_SetShadowCasterSkyClipExempt( ShadowMapsDX12_IsSkyClipExempt( &model, orientation.m_nShadowSkyRegion ) );
+				ShadowMapsDX12_SetShadowCasterSkyClipExempt(
+					ShadowMapsDX12_IsSkyClipExemptAtPoint( leaf, model.GetRenderOrigin(), orientation.m_nShadowSkyRegion ) );
 			model.DrawModel( STUDIO_RENDER | STUDIO_SHADOWDEPTHTEXTURE, opaque );
 			if ( footprint )
 			{
@@ -3530,7 +3531,7 @@ void CDetailObjectSystem::DrawShadowLeaf( int leaf, const ShadowMapDetailOrienta
 			continue;
 		const int n = model.QuadsToDraw();
 		const bool skyExempt = orientation.m_nShadowSkyRegion >= 0 &&
-			ShadowMapsDX12_IsSkyClipExempt( &model, orientation.m_nShadowSkyRegion );
+			ShadowMapsDX12_IsSkyClipExemptAtPoint( leaf, model.GetRenderOrigin(), orientation.m_nShadowSkyRegion );
 		if ( !batchSkyStateSet || ( skyExempt != batchSkyExempt && written ) )
 		{
 			if ( batchSkyStateSet && written )
