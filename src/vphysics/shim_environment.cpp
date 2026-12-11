@@ -14,7 +14,6 @@ CPhysicsEnvironmentShim::CPhysicsEnvironmentShim( stock::IPhysicsEnvironment *pE
       m_bQueueDeleteObject( false ),
       m_AlternateGravity( 0.0f, 0.0f, 0.0f ),
       m_bHasAlternateGravity( false ),
-      m_flDeltaFrameTime( 0.0f ),
       m_pCollisionEvent( new CPhysicsCollisionEventAdapter( NULL ) ),
       m_pObjectEvent( new CPhysicsObjectEventAdapter( NULL ) ),
       m_pConstraintEvent( new CPhysicsConstraintEventAdapter( NULL ) ),
@@ -393,7 +392,6 @@ void CPhysicsEnvironmentShim::SetCollisionSolver( IPhysicsCollisionSolver *pSolv
 
 void CPhysicsEnvironmentShim::Simulate( float deltaTime )
 {
-	m_flDeltaFrameTime = deltaTime;
 	ApplyAlternateGravity( deltaTime );
 	m_pStock->Simulate( deltaTime );
 
@@ -435,12 +433,15 @@ void CPhysicsEnvironmentShim::ApplyAlternateGravity( float deltaTime )
 	for ( int i = 0; i < m_Objects.Count(); i++ )
 	{
 		CPhysicsObjectShim *pObject = m_Objects[i];
-		if ( !pObject->UsesAlternateGravity() )
+		stock::IPhysicsObject *pStock = pObject->StockObject();
+
+		// Solver gravity only acts on simulated cores; the impulse would wake a sleeping object every frame,
+		// so ragdolls at rest could never go to sleep.
+		if ( !pObject->UsesAlternateGravity() || pStock->IsAsleep() )
 		{
 			continue;
 		}
 
-		stock::IPhysicsObject *pStock = pObject->StockObject();
 		Vector impulse = m_AlternateGravity * ( pStock->GetMass() * deltaTime );
 		pStock->ApplyForceCenter( impulse );
 	}

@@ -173,7 +173,13 @@ public:
 		*pGravityVector = m_AlternateGravity;
 	}
 
-	virtual float GetDeltaFrameTime( int maxTicks ) const override { return m_flDeltaFrameTime; }
+	// The frame time that runs at most maxTicks more steps: what is left until the next step plus maxTicks steps.
+	// The client clamps its physics frame to this (cl_phys_maxticks), so it must not depend on the last frame.
+	virtual float GetDeltaFrameTime( int maxTicks ) const override
+	{
+		return maxTicks * m_pStock->GetSimulationTimestep() +
+		    ( m_pStock->GetNextFrameTime() - m_pStock->GetSimulationTime() );
+	}
 
 	virtual void ForceObjectsToSleep( IPhysicsObject **pList, int listCount ) override;
 
@@ -218,7 +224,6 @@ private:
 
 	Vector m_AlternateGravity;
 	bool m_bHasAlternateGravity;
-	float m_flDeltaFrameTime;
 
 	CPhysicsTraceFilterAdapter m_TraceFilterAdapter;
 	CPhysicsCollisionEventAdapter *m_pCollisionEvent;
