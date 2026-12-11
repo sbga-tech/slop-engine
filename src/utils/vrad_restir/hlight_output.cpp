@@ -393,7 +393,7 @@ bool CubemapOverrides::BindFaces(const dface_t *source, int count, const char *m
     if (count > MAX_MAP_FACES || world.firstface < 0 || world.firstface > count || world.numfaces < 0 ||
         world.numfaces > count-world.firstface) return Fail("invalid cubemap world model face range");
     const int skipFlags = SURF_SKY | SURF_SKY2D | SURF_WARP | SURF_TRANS | SURF_NODRAW | SURF_HINT | SURF_SKIP | SURF_TRIGGER | SURF_HITBOX;
-    static_assert(MAX_MAP_TEXINFO <= SHRT_MAX+1,"texinfo must fit in a dface_t");
+    static_assert(MAX_MAP_TEXINFO_RUNTIME <= SHRT_MAX+1,"texinfo must fit in a dface_t");
     for (int f = world.firstface; f < world.firstface+world.numfaces; ++f)
     {
         const dface_t &face = source[f];
@@ -413,8 +413,8 @@ bool CubemapOverrides::BindFaces(const dface_t *source, int count, const char *m
             index = infoClones[found];
         else
         {
-            if (texinfo.Count()+infos.Count() >= MAX_MAP_TEXINFO)
-                return Fail("cubemap clones exceed BSP texinfo limit; narrow the material set with -restir_cubemap_materials or -restir_cubemap_exclude");
+            if (texinfo.Count()+infos.Count() >= MAX_MAP_TEXINFO_RUNTIME)
+                return Fail("cubemap clones exceed the engine's texinfo limit; narrow the material set with -restir_cubemap_materials or -restir_cubemap_exclude");
             texinfo_t clone = info;
             clone.texdata = CloneTexture(info.texdata,probe,map,material,zip);
             if (clone.texdata < 0) return false;
@@ -486,7 +486,8 @@ bool CubemapOverrides::Build(const ReSTIROptions &options, IZip &zip)
         !memcmp(dfaces,dfaces_hdr,numfaces*sizeof(dface_t));
     if (identicalFaces) ldrBound = hdrBound;
     else if (numfaces && !BindFaces(dfaces,numfaces,map,materials,probes,zip,ldrFaces,ldrBound)) return false;
-    Msg("Hlight: cubemaps bound %d HDR faces and %d LDR faces (%d material patches)\n",hdrBound,ldrBound,textures.Count());
+    Msg("Hlight: cubemaps bound %d HDR faces and %d LDR faces (%d texinfo clones, %d material patches)\n",hdrBound,ldrBound,
+        infos.Count(),textures.Count());
     if (!textures.Count()) return true;
     AppendLump(LUMP_TEXDATA,dtexdata,numtexdata,textures);
     AppendLump(LUMP_TEXINFO,texinfo.Base(),texinfo.Count(),infos);

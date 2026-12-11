@@ -35,7 +35,8 @@ inline uint32 MaxBytes( uint32 id )
 	switch ( id )
 	{
 	case LUMP_FACES: case LUMP_FACES_HDR: return MAX_MAP_FACES * sizeof( dface_t );
-	case LUMP_TEXINFO: return MAX_MAP_TEXINFO * sizeof( texinfo_t );
+	case LUMP_TEXINFO:
+		return MAX_MAP_TEXINFO_RUNTIME * sizeof( texinfo_t );
 	case LUMP_TEXDATA: return MAX_MAP_TEXDATA * sizeof( dtexdata_t );
 	case LUMP_TEXDATA_STRING_TABLE: return MAX_MAP_TEXDATA_STRING_TABLE * sizeof( int );
 	case LUMP_TEXDATA_STRING_DATA: return MAX_MAP_TEXDATA_STRING_DATA;

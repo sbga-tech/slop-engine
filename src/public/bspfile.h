@@ -150,6 +150,10 @@
 
 #endif // BSP_USE_LESS_MEMORY
 
+// The engine's in-memory texinfo limit: dface_t::texinfo is a short and msurface2_t::texinfo 15 bits. A BSP holds at
+// most MAX_MAP_TEXINFO; the cubemap clones of a map's .light sidecar extend its loaded texinfo table up to this.
+#define MAX_MAP_TEXINFO_RUNTIME 32768
+
 // key / value pair sizes
 #define	MAX_VALUE	1024
 // Left 4 Dead 2 entity keys reach MAX_VALUE (c1m1_hotel has clip_3D_skybox_near_to_world_far); 2019 caps them at 32.

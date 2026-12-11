@@ -5244,7 +5244,8 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 		}
 		return;
 	}
-	if ( texinfoCount > MAX_MAP_TEXINFO )
+	// The sidecar's cubemap binding (Map_LoadCubemapSidecar) may extend a BSP's texinfo table past MAX_MAP_TEXINFO.
+	if ( texinfoCount > MAX_MAP_TEXINFO_RUNTIME )
 		Sys_Error( "Map_LoadModelGuts: Map has too many surfaces, %s", mod->szPathName );
 
 	// Load the collision model

@@ -156,7 +156,9 @@ authored sample in front of its winding center, or the closest sample anywhere i
 sample index. A map with no authored samples or no eligible faces gets an ordinary `.light`. In-BSP bakes do not bind cubemaps.
 
 Both material lists take exact BSP names relative to `materials/`, without `.vmt`, as one comma-separated argument.
-Exclusions take precedence. If the automatic bindings exceed the BSP texture table limits, the bake fails without
+Exclusions take precedence. Each bound (texinfo, sample) pair appends one texinfo, so the loaded texinfo table may grow
+past the BSP's 12288 up to the engine's in-memory limit of 32768 (`MAX_MAP_TEXINFO_RUNTIME`); texdata and the texture
+string tables keep the BSP limits. If the automatic bindings exceed these limits, the bake fails without
 replacing the previous sidecar; narrow the set with one of these lists.
 
 The sidecar appends texture table entries and emits replacement face lumps changing only `texinfo` indices, plus stored `materials/maps/<map>/restir_cube_<texdata>_<sample>.vmt` patches that include the original VMTs. The `cubo` v1 game lump binds the replacement lumps to the original BSP lump sizes and CRCs. `rshd`, `.hlight`, and `.hprobe` still identify the original geometry and lighting. Different LDR and HDR face arrays are matched independently; an LDR-only map uses its loaded LDR stand-in for the HDR replacement.

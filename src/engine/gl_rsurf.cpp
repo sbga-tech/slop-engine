@@ -2635,11 +2635,27 @@ static void Shader_WorldShadowDepthFill( IMatRenderContext *pRenderContext, CWor
 	}
 }
 
-struct WorldShadowMeshInfo_t
+enum WorldShadowGroup_t
 {
-	IMesh *m_pMesh;
-	CCopyableUtlVectorFixed< const surfacesortgroup_t *, 1024 > m_Groups;
+	WORLD_SHADOW_GROUP_SKIP,
+	WORLD_SHADOW_GROUP_ALPHATESTED, // drawn afterwards through its own material
+	WORLD_SHADOW_GROUP_MESH,        // batched into the depth mesh returned in pMesh
 };
+
+static WorldShadowGroup_t ClassifyWorldShadowGroup( const CMSurfaceSortList &sortList, const surfacesortgroup_t &group,
+    IMesh *&pMesh )
+{
+	// Don't bother with empty groups
+	if ( ( group.triangleCount == 0 ) || ( group.vertexCount == 0 ) )
+		return WORLD_SHADOW_GROUP_SKIP;
+
+	SurfaceHandle_t surfID = sortList.GetSurfaceAtHead( group );
+	IMaterial *pMaterial = MSurf_TexInfo( surfID )->material;
+	pMesh = g_DepthMeshForSortID[MSurf_MaterialSortID( surfID )];
+	if ( ( MSurf_Flags( surfID ) & SURFDRAW_WATERSURFACE ) || !pMesh || pMaterial->IsTranslucent() )
+		return WORLD_SHADOW_GROUP_SKIP;
+	return pMaterial->IsAlphaTested() ? WORLD_SHADOW_GROUP_ALPHATESTED : WORLD_SHADOW_GROUP_MESH;
+}
 
 // Minimize the number of draw calls - try to have one draw call per shadow mesh (cf g_Meshes build in WorldStaticMeshCreate)
 static void Shader_WorldShadowDepthFillFast( IMatRenderContext *pRenderContext, CWorldRenderList *pRenderList, unsigned long flags )
@@ -2678,7 +2694,9 @@ static void Shader_WorldShadowDepthFillFast( IMatRenderContext *pRenderContext, 
 	int nMaxIndices = pRenderContext->GetMaxIndicesToRender();
 	
 	CUtlVectorFixedGrowable< const surfacesortgroup_t *, 1024 > alphatestedGroups;
-	CUtlVectorFixedGrowable< WorldShadowMeshInfo_t, 32 > meshinfos;
+	// One draw per depth mesh. Each mesh's groups are found again rather than listed: the world's sort groups (one per
+	// material and lightmap page) have no fixed bound, and the cubemap clones of a .light sidecar add thousands.
+	CUtlVectorFixedGrowable<IMesh *, 32> meshes;
 	const CMSurfaceSortList &sortList = pRenderList->m_SortList;
 	for ( int g = 0; g < MAX_MAT_SORT_GROUPS; ++g )
 	{
@@ -2686,61 +2704,31 @@ static void Shader_WorldShadowDepthFillFast( IMatRenderContext *pRenderContext, 
 			continue;
 
 		int nSortGroup = s_DrawWorldListsToSortGroup[g];
+		IMesh *pMesh;
 		MSL_FOREACH_GROUP_BEGIN(sortList, nSortGroup, group )
 		{
-			// Don't bother with empty groups
-			if ( ( group.triangleCount == 0 ) || ( group.vertexCount == 0 ) )
-				continue;
-			
-			SurfaceHandle_t surfID = sortList.GetSurfaceAtHead(group);
-			int nFlags = MSurf_Flags( surfID );
-			IMaterial *pMaterial = MSurf_TexInfo( surfID )->material;
-			int sortID = MSurf_MaterialSortID( surfID );
-			IMesh* pMesh = g_DepthMeshForSortID[sortID];
-			if ( ( nFlags & SURFDRAW_WATERSURFACE ) || !pMesh || pMaterial->IsTranslucent() )
-			{
-				continue;
-			}
-
-			if ( pMaterial->IsAlphaTested() )
-			{
+			const WorldShadowGroup_t type = ClassifyWorldShadowGroup( sortList, group, pMesh );
+			if ( type == WORLD_SHADOW_GROUP_ALPHATESTED )
 				alphatestedGroups.AddToTail( &group );
-				continue;
-			}
-
-			// Sort group per mesh
-			// (Search by iterating over the vector (since the vector contains very few element - replace with a map if it becomes a bottleneck))
-			bool bFound = false;
-			for ( int i = 0; i < meshinfos.Count(); ++i )
-			{
-				if ( meshinfos[i].m_pMesh == pMesh )
-				{
-					meshinfos[i].m_Groups.AddToTail( &group );
-					bFound = true;
-				}
-			}
-			if ( !bFound )
-			{
-				meshinfos.AddToTail();
-				meshinfos.Tail().m_pMesh = pMesh;
-				meshinfos.Tail().m_Groups.AddToTail( &group );
-			}
+			else if ( type == WORLD_SHADOW_GROUP_MESH && meshes.Find( pMesh ) == meshes.InvalidIndex() )
+				meshes.AddToTail( pMesh );
 		}
 		MSL_FOREACH_GROUP_END()
 
 		CMeshBuilder meshBuilder;
-		for ( int i = 0; i < meshinfos.Count(); i++ )
+		for ( int i = 0; i < meshes.Count(); i++ )
 		{
-			WorldShadowMeshInfo_t& meshinfo = meshinfos[i];
+			IMesh *pDepthMesh = meshes[i];
 
 			IMesh *pBuildMesh = pRenderContext->GetDynamicMesh( false );
 			meshBuilder.Begin( pBuildMesh, MATERIAL_TRIANGLES, 0, nMaxIndices );
 
 			int nIndexCount = 0;
 			int nBatchIndexCount  = nMaxIndices;
-			for ( int j = 0; j < meshinfo.m_Groups.Count(); ++j )
+			MSL_FOREACH_GROUP_BEGIN( sortList, nSortGroup, group )
 			{
-				const surfacesortgroup_t &group = *meshinfo.m_Groups[j];
+				if ( ClassifyWorldShadowGroup( sortList, group, pMesh ) != WORLD_SHADOW_GROUP_MESH || pMesh != pDepthMesh )
+					continue;
 				int nGroupIndexCount = group.triangleCount*3;
 				const SurfaceHandle_t surfID = sortList.GetSurfaceAtHead(group);
 				NOTE_UNUSED( surfID );
@@ -2757,7 +2745,7 @@ static void Shader_WorldShadowDepthFillFast( IMatRenderContext *pRenderContext, 
 						meshBuilder.End( false, false );
 
 						pRenderContext->BeginBatch( pBuildMesh );
-						pRenderContext->BindBatch( meshinfo.m_pMesh, pDrawMaterial );
+						pRenderContext->BindBatch( pDepthMesh, pDrawMaterial );
 						pRenderContext->Bind( pDrawMaterial, NULL );
 						pRenderContext->DrawBatch( MATERIAL_TRIANGLES, 0, nIndexCount );
 						pRenderContext->EndBatch();
@@ -2789,7 +2777,7 @@ static void Shader_WorldShadowDepthFillFast( IMatRenderContext *pRenderContext, 
 							meshBuilder.End( false, false );
 							
 							pRenderContext->BeginBatch( pBuildMesh );
-							pRenderContext->BindBatch( meshinfo.m_pMesh, pDrawMaterial );
+							pRenderContext->BindBatch( pDepthMesh, pDrawMaterial );
 							pRenderContext->Bind( pDrawMaterial, NULL );
 							pRenderContext->DrawBatch( MATERIAL_TRIANGLES, 0, nIndexCount );
 							pRenderContext->EndBatch();
@@ -2808,18 +2796,17 @@ static void Shader_WorldShadowDepthFillFast( IMatRenderContext *pRenderContext, 
 				}
 				MSL_FOREACH_SURFACE_IN_GROUP_END()
 			}
+			MSL_FOREACH_GROUP_END()
 
 			meshBuilder.End( false, false );
 
 			pRenderContext->BeginBatch( pBuildMesh );
-			pRenderContext->BindBatch( meshinfo.m_pMesh, pDrawMaterial );
+			pRenderContext->BindBatch( pDepthMesh, pDrawMaterial );
 			pRenderContext->Bind( pDrawMaterial, NULL );
 			pRenderContext->DrawBatch( MATERIAL_TRIANGLES, 0, nIndexCount );
 			pRenderContext->EndBatch();
-
-			meshinfo.m_Groups.RemoveAll();
 		}
-		meshinfos.RemoveAll();
+		meshes.RemoveAll();
 	}
 	
 	// Now draw the alpha-tested groups we stored away earlier
