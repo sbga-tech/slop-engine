@@ -31,6 +31,7 @@ UpgradeLog.htm
 # Windows build products
 *.dll
 *.exe
+!/thirdparty/vulkan_sdk/Bin/*.exe
 **/Release/*.lib
 **/Release/*.res
 **/Release_dbg/*.lib
