@@ -588,7 +588,17 @@ void UpscalerDX12_BeginFrame( IMatRenderContext *pRenderContext, bool bMainTempo
 		UpscalerDX12_RequestCapabilityProbe();
 	if ( mode )
 	{
-		SampleJitter( s_FrameMode, view );
+		// s_RasterJitter is the frame's only raster offset: the backend applies it to the scene draws, and the temporal
+		// dispatch and every screen-space reconstruction (deferred lighting, SSR, contacts, volumetrics) read it back
+		// through UpscalerDX12_RasterJitter. A frame without a resolved provider or with a multisampled scene is
+		// rasterized unjittered, so it publishes no jitter; otherwise those passes would rebuild positions off the
+		// surface (grazing walls flip into local-shadow acne on some phases).
+		auto *native = s_pGpu ? s_pGpu->QueryRenderContext( pRenderContext, MATRENDERCONTEXT_DX12_INTERFACE_VERSION ) :
+			nullptr;
+		if ( s_FrameMode && native && native->GetSceneTargets().sampleCount == 1 )
+			SampleJitter( s_FrameMode, view );
+		else
+			s_RasterJitter.Init();
 		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_RENDER_WIDTH, float( view.width ) );
 		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_RENDER_HEIGHT, float( view.height ) );
 	}
