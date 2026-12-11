@@ -9,6 +9,7 @@
 #include "materialsystem/materialsystem_config.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "materialsystem/imaterialproxyfactory.h"
+#include "materialsystem/imaterialsystemmapfiles.h"
 #include "shaderapi/IShaderDevice.h"
 #include "shaderapi/gpumemorystats.h"
 #include "shaderapi/ishadershadow.h"
@@ -187,6 +188,17 @@ public:
 };
 
 CDX12Host s_DX12Host;
+
+class CMapFiles final : public IMaterialSystemMapFiles
+{
+public:
+	void SetMapFileSource( IMaterialMapFileSource *source ) override { m_Source = source; }
+
+	// Written by the engine's main thread before any map material loads; read by every loading thread.
+	IMaterialMapFileSource *m_Source = nullptr;
+};
+
+CMapFiles s_MapFiles;
 ConVar mat_dxlevel( "mat_dxlevel", "0", 0 );
 ConVar mat_queue_mode( "mat_queue_mode", "-1", FCVAR_ARCHIVE,
     "Material queue mode: -1 = engine policy, 0 = immediate, 2 = queued renderer. "
@@ -556,6 +568,11 @@ bool HasTextureBackend()
 	return s_TextureBackend != nullptr;
 }
 
+bool ReadMapFile( const char *path, CUtlBuffer &buffer )
+{
+	return s_MapFiles.m_Source && s_MapFiles.m_Source->ReadMapFile( path, buffer );
+}
+
 IMaterialSystemHardwareConfig &HardwareCaps()
 {
 	return *s_HardwareCaps;
@@ -575,6 +592,8 @@ void *CreateOwnedInterface( const char *name, int *result )
 		return InterfaceResult( s_HardwareCaps, result );
 	if ( !V_strcmp( name, kDX12HostVersion ) )
 		return InterfaceResult( static_cast<IMaterialSystemDX12Host *>( &s_DX12Host ), result );
+	if ( !V_strcmp( name, MATERIALSYSTEM_MAP_FILES_INTERFACE_VERSION ) )
+		return InterfaceResult( static_cast<IMaterialSystemMapFiles *>( &s_MapFiles ), result );
 	if ( !V_strcmp( name, kShaderSystemVersion ) )
 		return InterfaceResult( &ShaderSystemInterface(), result );
 	if ( !V_strcmp( name, COLORCORRECTION_INTERFACE_VERSION ) )

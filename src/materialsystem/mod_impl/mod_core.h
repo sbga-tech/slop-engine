@@ -7,6 +7,7 @@
 #include "tier1/utlvector.h"
 
 class CBasePerMaterialContextData;
+class CUtlBuffer;
 
 namespace shaderapidx12
 {
@@ -30,6 +31,8 @@ IMaterialSystemHardwareConfig &HardwareCaps();
 shaderapidx12::IMatSysBackendDX12 &TextureBackend();
 bool HasTextureBackend();
 CMaterialSystem &MaterialSystem();
+// Map-owned material file served by the engine (IMaterialMapFileSource); false sends the read to the filesystem.
+bool ReadMapFile( const char *path, CUtlBuffer &buffer );
 void ReleaseShaderObjects();
 void RestoreShaderObjects( CreateInterfaceFn factory, int changeFlags );
 void HandleShaderThreadEvent( uint32 event );

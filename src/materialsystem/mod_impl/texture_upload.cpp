@@ -508,7 +508,7 @@ bool DownloadTextureNow( CTexture &texture, Rect_t *rect, uint32 flags )
 		TextureFilename( texture, filename, sizeof( filename ) );
 		CUtlBuffer bytes;
 		CVtfReader reader;
-		if ( !g_pFullFileSystem->ReadFile( filename, nullptr, bytes ) )
+		if ( !ReadMapFile( filename, bytes ) && !g_pFullFileSystem->ReadFile( filename, nullptr, bytes ) )
 			WarnTexture( state, "not found" );
 		else if ( const char *error = reader.Load( bytes.Base(), bytes.TellMaxPut() ) )
 			WarnTexture( state, error );

@@ -1,9 +1,11 @@
 // Resolve mounted material definitions, includes and shader fallbacks.
 #include "material_internal.h"
+#include "mod_core.h"
 
 #include "filesystem_passthru.h"
 #include "materialsystem/imaterial.h"
 #include "tier1/KeyValues.h"
+#include "tier1/utlbuffer.h"
 #include "tier1/strtools.h"
 
 namespace materialsystem_mod
@@ -181,6 +183,15 @@ struct VmtParent
 	const VmtParent *parent;
 };
 
+// A map-owned VMT (the cubemap sidecar's material patches) comes from the engine; everything else through fs.
+bool LoadVmtFile( KeyValues &keys, CVmtFilesystem &fs, const char *path, const char *pathId )
+{
+	CUtlBuffer text( 0, 0, CUtlBuffer::TEXT_BUFFER );
+	if ( ReadMapFile( path, text ) )
+		return keys.LoadFromBuffer( path, text, &fs, pathId ) && !fs.Failed();
+	return keys.LoadFromFile( &fs, path, pathId ) && !fs.Failed();
+}
+
 KeyValues *ResolveVmt( CVmtFilesystem &fs, const char *name, const VmtParent *parent, KeyValues *definition )
 {
 	for ( const VmtParent *it = parent; it; it = it->parent )
@@ -194,7 +205,7 @@ KeyValues *ResolveVmt( CVmtFilesystem &fs, const char *name, const VmtParent *pa
 	{
 		char path[kMaterialNameLength + 16];
 		const char *pathId = FormatMaterialAssetPath( name, "vmt", path, sizeof( path ) );
-		if ( !keys->LoadFromFile( &fs, path, pathId ) || fs.Failed() || !*keys->GetName() )
+		if ( !LoadVmtFile( *keys, fs, path, pathId ) || !*keys->GetName() )
 		{
 			keys->deleteThis();
 			return nullptr;
@@ -301,7 +312,7 @@ bool LoadVmtKeyValues( KeyValues &keys, const char *name, bool absolutePath )
 	VmtFiles files;
 	CVmtFilesystem fs( *g_pFullFileSystem, files );
 	KeyValues *definition = new KeyValues( "" );
-	if ( !definition->LoadFromFile( &fs, path, pathId ) || fs.Failed() )
+	if ( !LoadVmtFile( *definition, fs, path, pathId ) )
 	{
 		definition->deleteThis();
 		return false;

@@ -9,6 +9,9 @@
 #include "common.h"
 #include "modelloader.h"
 #include "hlight_engine.h"
+#ifndef DEDICATED
+#include "cubemap_sidecar.h"
+#endif
 #include "sysexternal.h"
 #include "cmd.h"
 #include "istudiorender.h"
@@ -823,6 +826,47 @@ void CMapLoadHelper::Shutdown( void )
 	}
 }
 
+#ifndef DEDICATED
+//-----------------------------------------------------------------------------
+// Plan §5.5 cubemap sidecar: the world serves its sidecar's cubemaps, and the sidecar's validated cubemap binding
+// replaces the BSP's face, texinfo and texdata lumps through the external-lump slots (the binding refuses a lump an
+// .lmp file already replaces). Each bound lump reads its own handle on the .light; Shutdown closes them all.
+//-----------------------------------------------------------------------------
+static void Map_LoadCubemapSidecar()
+{
+	bool externalLumps[HEADER_LUMPS];
+	for ( int i = 0; i < HEADER_LUMPS; ++i )
+		externalLumps[i] = s_MapLumpFiles[i].file != FILESYSTEM_INVALID_HANDLE;
+	CUtlVector<cubemap_sidecar::BoundLump> bound;
+	char lightPath[MAX_PATH];
+	cubemap_sidecar::LoadWorld( s_szMapPathName, s_MapFileHandle, externalLumps, bound, lightPath, sizeof( lightPath ) );
+	FileHandle_t files[HEADER_LUMPS];
+	for ( int i = 0; i < bound.Count(); ++i )
+	{
+		files[i] = g_pFileSystem->Open( lightPath, "rb" );
+		if ( files[i] == FILESYSTEM_INVALID_HANDLE )
+		{
+			Warning( "Cubemap sidecar: cannot reopen %s; %s keeps its own cubemap materials\n", lightPath, s_szMapPathName );
+			while ( i-- )
+				g_pFileSystem->Close( files[i] );
+			return;
+		}
+	}
+	for ( int i = 0; i < bound.Count(); ++i )
+	{
+		const cubemap_sidecar::BoundLump &lump = bound[i];
+		lumpfiles_t &slot = s_MapLumpFiles[lump.id];
+		slot.file = files[i];
+		slot.lumpfileindex = -1; // no .lmp name
+		slot.header.lumpOffset = lump.offset;
+		slot.header.lumpID = lump.id;
+		slot.header.lumpVersion = lump.version;
+		slot.header.lumpLength = lump.bytes;
+		slot.header.mapRevision = s_MapHeader.mapRevision;
+	}
+}
+#endif
+
 //-----------------------------------------------------------------------------
 // Free the lighting lump (increases free memory during loading on 360)
 //-----------------------------------------------------------------------------
@@ -1453,26 +1497,6 @@ void Mod_LoadLighting( bool bLoadHDR )
 	{
 		// Free the lighting lump, to increase the amount of memory free during the rest of loading
 		CMapLoadHelper::FreeLightingLump();
-	}
-}
-
-void Mod_LoadFaceBrushes()
-{
-	{
-		CMapLoadHelper lh( LUMP_FACEBRUSHLIST );
-		if ( !lh.LumpSize() )
-		{
-			lh.GetMap()->m_pSurfaceBrushes = NULL;
-			lh.GetMap()->m_pSurfaceBrushList = NULL;
-			return;
-		}
-		lh.GetMap()->m_pSurfaceBrushList = (dfacebrushlist_t *)Hunk_AllocName( lh.LumpSize(), "FaceBrushLists", false );
-		memcpy( lh.GetMap()->m_pSurfaceBrushList, lh.LumpBase(), lh.LumpSize() );
-	}
-	{
-		CMapLoadHelper lh( LUMP_FACEBRUSHES );
-		lh.GetMap()->m_pSurfaceBrushes = (uint16 *)Hunk_AllocName( lh.LumpSize(), "FaceBrushes", false );
-		memcpy( lh.GetMap()->m_pSurfaceBrushes, lh.LumpBase(), lh.LumpSize() );
 	}
 }
 
@@ -5179,6 +5203,9 @@ void CModelLoader::Map_LoadModel( model_t *mod )
 	mod->type = mod_brush;
 	mod->nLoadFlags |= FMODELLOADER_LOADED;
 	CMapLoadHelper::Init( mod, mod->szPathName );
+#ifndef DEDICATED
+	Map_LoadCubemapSidecar();
+#endif
 	Map_LoadModelGuts( mod );
 	// Close map file, etc.
 	CMapLoadHelper::Shutdown();
@@ -5307,7 +5334,6 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 		MEM_ALLOC_CREDIT_("Mod_LoadFaces");
 		COM_TimestampedLog( "  Mod_LoadFaces" );
 		Mod_LoadFaces();
-		Mod_LoadFaceBrushes();
 	}
 
 	{

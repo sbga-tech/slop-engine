@@ -80,21 +80,14 @@ struct DecalMaterialBucket_t
 	int			m_nCheckCount;
 };
 
+// Strict material-then-lightmap-page order. Page -1 is MATERIAL_SYSTEM_LIGHTMAP_PAGE_WHITE, a real page for a lit decal
+// on a fullbright surface (an unlit decal's key always holds -1): treating it as a wildcard made every page of a
+// material equal to it, so lit decals of different pages shared one bucket and drew with its head's lightmap page.
 inline bool DecalSortTreeSortLessFunc( const DecalMaterialSortData_t &decal1, const DecalMaterialSortData_t &decal2 )
 {
-	if ( ( decal1.m_iLightmapPage == -1 ) || ( decal2.m_iLightmapPage == -1 ) )
-	{
-		return ( ( intp )decal1.m_pMaterial < ( intp )decal2.m_pMaterial );
-	}
-
-	if ( ( intp )decal1.m_pMaterial == ( intp )decal2.m_pMaterial )
-	{
-		return ( decal1.m_iLightmapPage < decal2.m_iLightmapPage );
-	}
-	else
-	{
-		return ( ( intp )decal1.m_pMaterial < ( intp )decal2.m_pMaterial );
-	}
+	if ( decal1.m_pMaterial != decal2.m_pMaterial )
+		return ( intp )decal1.m_pMaterial < ( intp )decal2.m_pMaterial;
+	return decal1.m_iLightmapPage < decal2.m_iLightmapPage;
 }
 
 struct DecalSortTrees_t

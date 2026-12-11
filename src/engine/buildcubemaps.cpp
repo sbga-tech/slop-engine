@@ -43,7 +43,7 @@
 #include "bitmap/floatbitmap.h"
 #include "tier2/tier2.h"
 #include "../utils/common/bsplib.h"
-#include "ibsppack.h"
+#include "cubemap_sidecar.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -622,7 +622,7 @@ static bool LoadSrcVTFFiles( IVTFTexture *pSrcVTFTextures[6], const char *pSkybo
 
 #define DEFAULT_CUBEMAP_SIZE 32
 
-void Cubemap_CreateDefaultCubemap( const char *pMapName, IBSPPack *iBSPPack )
+void Cubemap_CreateDefaultCubemap( const char *pMapName )
 {
 	if ( IsGameConsole() )
 		return;
@@ -796,7 +796,7 @@ void Cubemap_CreateDefaultCubemap( const char *pMapName, IBSPPack *iBSPPack )
 	}
 
 	// spit out the default one.
-	iBSPPack->AddBufferToPack( dstVTFFileName, outputBuf.Base(), outputBuf.TellPut(), false );
+	cubemap_sidecar::PackBuffer( dstVTFFileName, outputBuf.Base(), outputBuf.TellPut() );
 
 	// Clean up the textures
 	for( i = 0; i < 6; i++ )
@@ -807,7 +807,7 @@ void Cubemap_CreateDefaultCubemap( const char *pMapName, IBSPPack *iBSPPack )
 #endif
 }	
 
-static void AddSampleToBSPFile( bool bHDR, mcubemapsample_t *pSample, const char *matDir, IBSPPack *iBSPPack, CCubemapCollection *pCC )
+static void AddSampleToPack( bool bHDR, mcubemapsample_t *pSample, const char *matDir, CCubemapCollection *pCC )
 {
 	if ( IsGameConsole() )
 		return;
@@ -823,17 +823,17 @@ static void AddSampleToBSPFile( bool bHDR, mcubemapsample_t *pSample, const char
 	char localPath[1024] = {};
 	if ( !g_pFileSystem->RelativePathToFullPath( inputTextureName, "DEFAULT_WRITE_PATH", localPath, sizeof( localPath ) ) || !*localPath )
 	{
-		Warning( "vtex failed to compile cubemap '%s'!\n", inputTextureName );
+		cubemap_sidecar::RejectPack( "vtex failed to compile the cubemap", inputTextureName );
 	}
 	else
 	{
-		// Rename the cubemap for storage in the BPS ( "blah_hdr.vtf" -> "blah.hdr.vtf" )
+		// Rename the cubemap for storage in the pack ( "blah_hdr.vtf" -> "blah.hdr.vtf" )
 		char outputTextureName[512];
 		const char *pHDRExtension = bHDR ? ".hdr" : "";
 		Q_snprintf( outputTextureName, sizeof( outputTextureName ), "%s/c%d_%d_%d%s.vtf", matDir, ( int )pSample->origin[0], 
 			( int )pSample->origin[1], ( int )pSample->origin[2], pHDRExtension );
 		Q_FixSlashes( localPath );
-		iBSPPack->AddFileToPack( outputTextureName, localPath );
+		cubemap_sidecar::PackFile( outputTextureName, localPath );
 	}
 	g_pFileSystem->RemoveFile( inputTextureName, "DEFAULT_WRITE_PATH" );
 }
@@ -1029,13 +1029,10 @@ void R_BuildCubemapSamples( int numIterations )
 	if ( IsGameConsole() )
 		return;
 
-	// Make sure that the file is writable before building cubemaps.
-	Assert( g_pFileSystem->FileExists( GetBaseLocalClient().m_szLevelName, "GAME" ) );
-	if( !g_pFileSystem->IsFileWritable( GetBaseLocalClient().m_szLevelName, "GAME" ) )
-	{
-		Warning( "%s is not writable!!!  Check it out before running buildcubemaps.\n", GetBaseLocalClient().m_szLevelName );
+	// A retail BSP is read-only: the cubemaps go into the map's sidecar (cubemap_sidecar.h), which must exist.
+	if ( !cubemap_sidecar::BeginPack( GetBaseLocalClient().m_szLevelName,
+			g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE ) )
 		return;
-	}
 	
 	R_BuildCubemapSamples_PreBuild();
 
@@ -1152,45 +1149,32 @@ void R_BuildCubemapSamples( int numIterations )
 
 		VTex_Unload( pModule );
 
-		// load the bsppack dll
-		IBSPPack *iBSPPack = NULL;
-		pModule = FileSystem_LoadModule( "bsppack" );
-		if ( pModule )
+		// Every bounce after the first rereads the sidecar its predecessor replaced.
+		char mapPath[1024];
+		Q_snprintf( mapPath, sizeof( mapPath ), "maps/%s.bsp", mapName );
+		if ( bounce && !cubemap_sidecar::BeginPack( mapPath, bSupportsHDR ) )
 		{
-			CreateInterfaceFn factory = Sys_GetFactory( pModule );
-			if ( factory )
-			{
-				iBSPPack = ( IBSPPack * )factory( IBSPPACK_VERSION_STRING, NULL );
-			}
-		}
-		if( !iBSPPack )
-		{
-			ConMsg( "Can't load bsppack.dll\n" );
-			R_BuildCubemapSamples_PostBuild(); 
+			R_BuildCubemapSamples_PostBuild();
 			return;
 		}
 
-		iBSPPack->SetHDRMode( bSupportsHDR );
-
-		char mapPath[1024];
-		Q_snprintf( mapPath, sizeof( mapPath ), "maps/%s.bsp", mapName );
-		iBSPPack->LoadBSPFile( g_pFileSystem, mapPath );
-		
-		// Cram the textures into the bsp.
+		// Pack the textures into the sidecar.
 		Q_snprintf( matDir, sizeof(matDir), "materials/maps/%s", mapName );
 
 		for ( i=0 ; i < pWorldModel->brush.pShared->m_nCubemapSamples ; i++ )
 		{
 			mcubemapsample_t *pSample = &pWorldModel->brush.pShared->m_pCubemapSamples[i];
-			AddSampleToBSPFile( bSupportsHDR, pSample, matDir, iBSPPack, &uniqueCubemaps );
+			AddSampleToPack( bSupportsHDR, pSample, matDir, &uniqueCubemaps );
 		}
-		uniqueCubemaps.Purge(); // Finished adding cubemaps to BSP file
+		uniqueCubemaps.Purge(); // Finished adding cubemaps to the pack
 
-		Cubemap_CreateDefaultCubemap( mapName, iBSPPack );
-		
-		iBSPPack->WriteBSPFile( mapPath );
-		iBSPPack->ClearPackFile();
-		FileSystem_UnloadModule( pModule );
+		Cubemap_CreateDefaultCubemap( mapName );
+
+		if ( !cubemap_sidecar::WritePack() )
+		{
+			R_BuildCubemapSamples_PostBuild();
+			return;
+		}
 
 		if ( Host_IsSinglePlayerGame() )
 		{

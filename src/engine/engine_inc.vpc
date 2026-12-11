@@ -167,6 +167,7 @@ $Project $EPROJ
 		}
 		
 		$File	"$ESRCDIR\buildcubemaps.cpp"		[!$DEDICATED]\
+				"$ESRCDIR\cubemap_sidecar.cpp"		[!$DEDICATED]\
 				"$ESRCDIR\buildmodelforworld.cpp"	[!$DEDICATED]\
 				"$ESRCDIR\debug_leafvis.cpp"		[!$DEDICATED]\
 				"$ESRCDIR\debugoverlay.cpp"			[!$DEDICATED]\
@@ -824,6 +825,7 @@ $Project $EPROJ
 		$File	"$ESRCDIR\brushbatchrender.h"
 		$File	"$ESRCDIR\gl_shader.h"
 		$File	"$ESRCDIR\gl_water.h"
+		$File	"$ESRCDIR\cubemap_sidecar.h"
 		$File	"$ESRCDIR\hlight_engine.h"
 		$File	"$ESRCDIR\hltvclient.h"
 		$File	"$ESRCDIR\hltvclientstate.h"
