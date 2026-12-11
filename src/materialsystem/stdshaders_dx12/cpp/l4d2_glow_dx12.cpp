@@ -204,15 +204,19 @@ BEGIN_VS_SHADER_FLAGS( L4D2_HaloAdd, "Native L4D2 halo overlay", SHADER_NOT_EDIT
 		SHADER_PARAM( ALPHA_BLEND_COLOR_OVERLAY, SHADER_PARAM_TYPE_INTEGER, "0", "" )
 		SHADER_PARAM( LINEARREAD_BASETEXTURE, SHADER_PARAM_TYPE_INTEGER, "0", "" )
 		SHADER_PARAM( LINEARWRITE, SHADER_PARAM_TYPE_INTEGER, "0", "" )
+		SHADER_PARAM( FRAMETEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "Copy of the frame under the halo: blend in gamma" )
 	END_SHADER_PARAMS
 	SHADER_INIT
 	{
 		if ( params[BASETEXTURE]->IsDefined() ) LoadTexture( BASETEXTURE );
+		if ( params[FRAMETEXTURE]->IsDefined() ) LoadTexture( FRAMETEXTURE );
 	}
 	SHADER_FALLBACK { return NULL; }
 	SHADER_DRAW
 	{
 
+		// The native blend is gamma-space; with a frame copy the shader blends itself and replaces the pixel.
+		const bool bGammaComposite = params[FRAMETEXTURE]->IsDefined();
 		SHADOW_STATE
 		{
 			// screenspace_general defaults: WRITEDEPTH/WRITEALPHA/DEPTHTEST/CULL = 0.
@@ -222,23 +226,29 @@ BEGIN_VS_SHADER_FLAGS( L4D2_HaloAdd, "Native L4D2 halo overlay", SHADER_NOT_EDIT
 			pShaderShadow->EnableCulling( false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, params[LINEARREAD_BASETEXTURE]->GetIntValue() == 0 );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER1, bGammaComposite );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
 			pShaderShadow->EnableSRGBWrite( params[LINEARWRITE]->GetFloatValue() == 0.0f );
 			int nTexCoordSize = 2;
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, &nTexCoordSize, 0 );
 			pShaderShadow->EnableBlending( false );
-			if ( IS_FLAG_SET( MATERIAL_VAR_ADDITIVE ) ) EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
+			if ( !bGammaComposite && IS_FLAG_SET( MATERIAL_VAR_ADDITIVE ) )
+				EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
 			pShaderShadow->EnableAlphaTest( true );
 			pShaderShadow->AlphaFunc( SHADER_ALPHAFUNC_GREATER, 0.0f );
-			if ( params[ALPHA_BLEND_COLOR_OVERLAY]->GetIntValue() )
+			if ( !bGammaComposite && params[ALPHA_BLEND_COLOR_OVERLAY]->GetIntValue() )
 				EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
 			DECLARE_STATIC_VERTEX_SHADER( l4d2_glow_haloadd_vs51 );
 			SET_STATIC_VERTEX_SHADER( l4d2_glow_haloadd_vs51 );
 			DECLARE_STATIC_PIXEL_SHADER( l4d2_glow_haloadd_ps51 );
+			SET_STATIC_PIXEL_SHADER_COMBO( GAMMA_COMPOSITE, bGammaComposite );
 			SET_STATIC_PIXEL_SHADER( l4d2_glow_haloadd_ps51 );
 		}
 		DYNAMIC_STATE
 		{
 			BindTexture( SHADER_SAMPLER0, BASETEXTURE, -1 );
+			if ( bGammaComposite )
+				BindTexture( SHADER_SAMPLER1, FRAMETEXTURE, -1 );
 			const float vConstants[4] = { params[C0_X]->GetFloatValue(), params[C0_Y]->GetFloatValue(), params[C0_Z]->GetFloatValue(), params[C0_W]->GetFloatValue() };
 			DX12SetPixelShaderConstant( 0, vConstants );
 			DECLARE_DYNAMIC_VERTEX_SHADER( l4d2_glow_haloadd_vs51 );

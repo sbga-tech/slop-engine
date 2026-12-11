@@ -56,6 +56,7 @@
 #include "view_scene.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/materialsystem_config.h"
+#include "materialsystem/MaterialSystemUtil.h"
 
 #include "abilities/baseability.h"
 #include "debugoverlay_shared.h"
@@ -167,6 +168,65 @@ extern ConVar spec_keep_team_cc;
 extern ConVar spec_keep_team_glows;
 
 ConVar cl_transition_blur_fade_time( "cl_transition_blur_fade_time", "2.0" );
+
+//-----------------------------------------------------------------------------
+// L4D2's dev/glow_downsample, dev/glow_blur_x and dev/glow_blur_y name Downsample_nohdr and BlurFilterX/Y. In this
+// engine those are CS:GO's: they ignore $kernel and blur with the 13-tap bloom kernel, about four times wider than
+// the $kernel 1 taps the VMTs ask for. Load the mounted VMTs and re-point them at the native L4D2 shaders.
+// dev/halo_add_to_screen blends in gamma space, but the DX12 frame is linear: its native shader takes a copy of the
+// frame and blends there.
+//-----------------------------------------------------------------------------
+class CTerrorGlowMaterials : public CAutoGameSystem
+{
+public:
+	enum Material_t
+	{
+		GLOW_DOWNSAMPLE = 0,
+		GLOW_BLUR_X,
+		GLOW_BLUR_Y,
+		GLOW_HALO_ADD,
+		GLOW_MATERIAL_COUNT
+	};
+
+	CTerrorGlowMaterials() : CAutoGameSystem( "TerrorGlowMaterials" ) {}
+
+	IMaterial *Get( Material_t material )
+	{
+		if ( !m_Materials[material].IsValid() )
+		{
+			static const char *const originals[GLOW_MATERIAL_COUNT] = {
+				"dev/glow_downsample", "dev/glow_blur_x", "dev/glow_blur_y", "dev/halo_add_to_screen" };
+			static const char *const shaders[GLOW_MATERIAL_COUNT] = {
+				"L4D2_Downsample_nohdr", "L4D2_BlurFilterX", "L4D2_BlurFilterY", "L4D2_HaloAdd" };
+			static const char *const names[GLOW_MATERIAL_COUNT] = {
+				"__l4d2/glow_downsample", "__l4d2/glow_blur_x", "__l4d2/glow_blur_y", "__l4d2/halo_add_to_screen" };
+			KeyValues *pVMT = new KeyValues( shaders[material] );
+			if ( !pVMT->LoadFromFile( filesystem, CFmtStr( "materials/%s.vmt", originals[material] ), "GAME" ) )
+			{
+				// Like L4D2's own lookup, a missing VMT yields the error material.
+				pVMT->deleteThis();
+				m_Materials[material].Init( originals[material], TEXTURE_GROUP_OTHER );
+				return m_Materials[material];
+			}
+			pVMT->SetName( shaders[material] );
+			if ( material == GLOW_HALO_ADD )
+				pVMT->SetString( "$frametexture", "_rt_FullFrameFB" );
+			m_Materials[material].Init( names[material], pVMT );
+		}
+		return m_Materials[material];
+	}
+
+	virtual void Shutdown() OVERRIDE
+	{
+		for ( int i = 0; i < GLOW_MATERIAL_COUNT; ++i )
+			m_Materials[i].Shutdown();
+	}
+
+private:
+	CMaterialReference m_Materials[GLOW_MATERIAL_COUNT];
+};
+
+static CTerrorGlowMaterials g_TerrorGlowMaterials;
 
 #define GLOW_MASK 0xFA // bit 0 is used for tone mapping, and bit 2 is used for the deferred shadow mask, so ignore them
 
@@ -3052,9 +3112,9 @@ void TerrorClientMode::ApplyEntityGlowEffects( const CViewSetup *pSetup, CMatRen
 	pRenderContext->GetViewport( nViewportX, nViewportY, nViewportWidth, nViewportHeight );
 
 	// Get material and texture pointers
-	IMaterial *pMatDownsample = materials->FindMaterial( "dev/glow_downsample", TEXTURE_GROUP_OTHER, true);
-	IMaterial *pMatBlurX = materials->FindMaterial( "dev/glow_blur_x", TEXTURE_GROUP_OTHER, true );
-	IMaterial *pMatBlurY = materials->FindMaterial( "dev/glow_blur_y", TEXTURE_GROUP_OTHER, true );
+	IMaterial *pMatDownsample = g_TerrorGlowMaterials.Get( CTerrorGlowMaterials::GLOW_DOWNSAMPLE );
+	IMaterial *pMatBlurX = g_TerrorGlowMaterials.Get( CTerrorGlowMaterials::GLOW_BLUR_X );
+	IMaterial *pMatBlurY = g_TerrorGlowMaterials.Get( CTerrorGlowMaterials::GLOW_BLUR_Y );
 
 	ITexture *pRtFullFrame = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 	ITexture *pRtQuarterSize0 = materials->FindTexture( "_rt_SmallFB0", TEXTURE_GROUP_RENDER_TARGET );
@@ -3167,7 +3227,7 @@ void TerrorClientMode::ApplyEntityGlowEffects( const CViewSetup *pSetup, CMatRen
 	// blobs. Now we need to stencil out the original objects by only writing pixels that have no            //
 	// stencil bits set in the range we care about.                                                          //
 	//=======================================================================================================//
-	IMaterial *pMatHaloAddToScreen = materials->FindMaterial( "dev/halo_add_to_screen", TEXTURE_GROUP_OTHER, true);
+	IMaterial *pMatHaloAddToScreen = g_TerrorGlowMaterials.Get( CTerrorGlowMaterials::GLOW_HALO_ADD );
 
 	// Fade the glows out when vomit starts dripping on our screen, and fade back in when it's gone
 	IMaterialVar *pDimVar = pMatHaloAddToScreen->FindVar( "$C0_X", NULL );
@@ -3199,6 +3259,9 @@ void TerrorClientMode::ApplyEntityGlowEffects( const CViewSetup *pSetup, CMatRen
 	state.m_FailOp = SHADER_STENCILOP_KEEP;
 	state.m_ZFailOp = SHADER_STENCILOP_KEEP;
 	pRenderContext->SetStencilState( state );
+
+	// The halo blends over a copy of the frame; the glow colours in _rt_FullFrameFB are no longer needed.
+	pRenderContext->CopyRenderTargetToTextureEx( pRtFullFrame, 0, NULL, NULL );
 
 	// Draw quad
 	pRenderContext->DrawScreenSpaceRectangle( pMatHaloAddToScreen, 0, 0, nViewportWidth, nViewportHeight,

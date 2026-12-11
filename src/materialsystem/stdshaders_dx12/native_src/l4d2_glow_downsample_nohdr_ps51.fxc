@@ -83,5 +83,6 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 #if SRGB_ADAPTER
 	color.rgb = pow( color.rgb, 2.20000005f );
 #endif
-	return DX12FinishPixel( color, 0.0f );
+	// The native glow passes wrote 8-bit UNORM targets, which clamp the tinted average; _rt_SmallFB* is FP16 here.
+	return DX12FinishPixel( saturate( color ), 0.0f );
 }
