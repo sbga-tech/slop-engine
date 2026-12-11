@@ -121,9 +121,9 @@ public:
 	virtual const IPhysicsObject **GetObjectList( int *pOutputObjectCount ) const override;
 	virtual bool TransferObject( IPhysicsObject *pObject, IPhysicsEnvironment *pDestinationEnvironment ) override;
 
-	virtual void CleanupDeleteList() override { m_pStock->CleanupDeleteList(); }
+	virtual void CleanupDeleteList() override;
 
-	virtual void EnableDeleteQueue( bool enable ) override { m_pStock->EnableDeleteQueue( enable ); }
+	virtual void EnableDeleteQueue( bool enable ) override;
 
 	// Save and restore are not carried through the shim; L4D2 has no save games.
 	virtual bool Save( const physsaveparams_t &params ) override { return false; }
@@ -200,10 +200,17 @@ public:
 
 private:
 	void ApplyAlternateGravity( float deltaTime );
+	void DeleteDeadObjects();
 
 	stock::IPhysicsEnvironment *m_pStock;
 
 	CUtlVector<CPhysicsObjectShim *> m_Objects;
+
+	// Wrappers of objects the game destroyed but the stock environment still holds on its delete list. Until
+	// that list is flushed the stock object keeps colliding and reaching the callbacks with this wrapper as
+	// its game data, so the wrapper is freed with it. Main thread, like every environment call.
+	CUtlVector<CPhysicsObjectShim *> m_DeadObjects;
+	bool m_bQueueDeleteObject;
 
 	// Scratch for the two list calls, which fill a caller-sized array per call.
 	mutable CUtlVector<const IPhysicsObject *> m_ObjectList;

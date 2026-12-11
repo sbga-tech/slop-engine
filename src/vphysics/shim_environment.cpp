@@ -11,6 +11,7 @@ namespace vps
 
 CPhysicsEnvironmentShim::CPhysicsEnvironmentShim( stock::IPhysicsEnvironment *pEnvironment )
     : m_pStock( pEnvironment ),
+      m_bQueueDeleteObject( false ),
       m_AlternateGravity( 0.0f, 0.0f, 0.0f ),
       m_bHasAlternateGravity( false ),
       m_flDeltaFrameTime( 0.0f ),
@@ -28,12 +29,13 @@ CPhysicsEnvironmentShim::~CPhysicsEnvironmentShim()
 	delete m_pConstraintEvent;
 	delete m_pCollisionSolver;
 
-	// Objects still registered die with the stock environment; only the wrappers are ours.
+	// Objects still registered or queued die with the stock environment; only the wrappers are ours.
 	for ( int i = 0; i < m_Objects.Count(); i++ )
 	{
 		delete m_Objects[i];
 	}
 	m_Objects.RemoveAll();
+	DeleteDeadObjects();
 }
 
 void CPhysicsEnvironmentShim::AddObject( CPhysicsObjectShim *pObject )
@@ -134,7 +136,16 @@ void CPhysicsEnvironmentShim::DestroyObject( IPhysicsObject *pObject )
 
 	RemoveObject( pShim );
 	m_pStock->DestroyObject( pStock );
-	delete pShim;
+
+	// The stock environment defers the delete exactly in these two cases.
+	if ( m_bQueueDeleteObject || m_pStock->IsInSimulation() )
+	{
+		m_DeadObjects.AddToTail( pShim );
+	}
+	else
+	{
+		delete pShim;
+	}
 }
 
 IPhysicsFluidController *CPhysicsEnvironmentShim::CreateFluidController( IPhysicsObject *pFluidObject,
@@ -385,6 +396,33 @@ void CPhysicsEnvironmentShim::Simulate( float deltaTime )
 	m_flDeltaFrameTime = deltaTime;
 	ApplyAlternateGravity( deltaTime );
 	m_pStock->Simulate( deltaTime );
+
+	// Without the queue the stock environment flushes what it deferred during the step before returning.
+	if ( !m_bQueueDeleteObject )
+	{
+		DeleteDeadObjects();
+	}
+}
+
+void CPhysicsEnvironmentShim::CleanupDeleteList()
+{
+	m_pStock->CleanupDeleteList();
+	DeleteDeadObjects();
+}
+
+void CPhysicsEnvironmentShim::EnableDeleteQueue( bool enable )
+{
+	m_bQueueDeleteObject = enable;
+	m_pStock->EnableDeleteQueue( enable );
+}
+
+void CPhysicsEnvironmentShim::DeleteDeadObjects()
+{
+	for ( int i = 0; i < m_DeadObjects.Count(); i++ )
+	{
+		delete m_DeadObjects[i];
+	}
+	m_DeadObjects.RemoveAll();
 }
 
 void CPhysicsEnvironmentShim::ApplyAlternateGravity( float deltaTime )

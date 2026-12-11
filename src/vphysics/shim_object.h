@@ -143,14 +143,23 @@ public:
 
 	virtual Vector GetMassCenterLocalSpace() const override { return m_pStock->GetMassCenterLocalSpace(); }
 
+	// The stock core beams the object without checking the target, and a non-finite one turns the hull
+	// event times it derives from the distance moved into NaN; the next step then reads past an empty event
+	// hash. Such a teleport is refused and the object stays where it is.
 	virtual void SetPosition( const Vector &worldPosition, const QAngle &angles, bool isTeleport ) override
 	{
-		m_pStock->SetPosition( worldPosition, angles, isTeleport );
+		if ( AcceptsTarget( worldPosition.IsValid() && angles.IsValid() ) )
+		{
+			m_pStock->SetPosition( worldPosition, angles, isTeleport );
+		}
 	}
 
 	virtual void SetPositionMatrix( const matrix3x4_t &matrix, bool isTeleport ) override
 	{
-		m_pStock->SetPositionMatrix( matrix, isTeleport );
+		if ( AcceptsTarget( matrix.IsValid() ) )
+		{
+			m_pStock->SetPositionMatrix( matrix, isTeleport );
+		}
 	}
 
 	virtual void GetPosition( Vector *worldPosition, QAngle *angles ) const override
@@ -313,6 +322,9 @@ public:
 	virtual void SyncWith( IPhysicsObject *pOther ) override {}
 
 private:
+	// Warns once per process about a refused target.
+	bool AcceptsTarget( bool bFinite ) const;
+
 	stock::IPhysicsObject *m_pStock;
 	CPhysicsEnvironmentShim *m_pEnvironment;
 	void *m_pGameData;

@@ -32,6 +32,17 @@ void CPhysicsObjectShim::SetUseAlternateGravity( bool bSet )
 	m_pStock->EnableGravity( !bSet );
 }
 
+bool CPhysicsObjectShim::AcceptsTarget( bool bFinite ) const
+{
+	static bool s_bWarned = false;
+	if ( !bFinite && !s_bWarned )
+	{
+		s_bWarned = true;
+		Warning( "vphysics shim: refused a non-finite position for %s\n", m_pStock->GetName() );
+	}
+	return bFinite;
+}
+
 bool CPhysicsObjectShim::GetContactPoint( Vector *contactPoint, IPhysicsObject **contactObject ) const
 {
 	stock::IPhysicsObject *pStockObject = NULL;
