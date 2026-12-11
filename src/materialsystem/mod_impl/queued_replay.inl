@@ -430,6 +430,9 @@ void ReplayPacket( const PacketHeader &header, void *immediate )
 	case Tag::SetFlexMesh:
 	case Tag::SetColorMesh:
 	case Tag::MeshMarkDrawn:
+	case Tag::DestroyStaticMesh:
+	case Tag::DestroyVertexBuffer:
+	case Tag::DestroyIndexBuffer:
 	case Tag::BindVertexBuffer:
 	case Tag::BindIndexBuffer:
 	case Tag::DrawBuffers:

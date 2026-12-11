@@ -428,9 +428,12 @@ IMesh *NewMesh( CFrameSlot &slot, VertexFormat_t format, MaterialIndexFormat_t i
 	    MeshReference( slot, indices ) );
 }
 
+// Destroys replay after every packet that may still draw the object, as 2019 queues DestroyStaticMesh, so the
+// producer never joins the worker here. Callers may hold locks the replay needs: datacache notifications free
+// color meshes and model hardware data under the shared cache mutex while queued callbacks unlock cache handles.
 void CQueuedContext::DestroyStaticMesh( IMesh *mesh )
 {
-	CImmediateAccess()->DestroyStaticMesh( mesh );
+	Queue( Tag::DestroyStaticMesh, mesh );
 }
 
 IVertexBuffer *CQueuedContext::CreateStaticVertexBuffer( VertexFormat_t format, int count, const char *group )
@@ -443,14 +446,22 @@ IIndexBuffer *CQueuedContext::CreateStaticIndexBuffer( MaterialIndexFormat_t for
 	return CImmediateAccess()->CreateStaticIndexBuffer( format, count, group );
 }
 
+// The replayed destroy unbinds the buffer on the immediate side; the mirror drops it now to match.
 void CQueuedContext::DestroyVertexBuffer( IVertexBuffer *buffer )
 {
-	CImmediateAccess()->DestroyVertexBuffer( buffer );
+	for ( auto &bound : State().m_VertexBuffers )
+	{
+		if ( bound == buffer )
+			bound = nullptr;
+	}
+	Queue( Tag::DestroyVertexBuffer, buffer );
 }
 
 void CQueuedContext::DestroyIndexBuffer( IIndexBuffer *buffer )
 {
-	CImmediateAccess()->DestroyIndexBuffer( buffer );
+	if ( State().m_IndexBuffer == buffer )
+		State().m_IndexBuffer = nullptr;
+	Queue( Tag::DestroyIndexBuffer, buffer );
 }
 
 IMesh *CQueuedContext::GetDynamicMesh( bool buffered, IMesh *vertices, IMesh *indices, IMaterial *autoBind )
@@ -609,6 +620,15 @@ void ReplayGeometryPacket( const PacketHeader &header, CMatRenderContext &contex
 	}
 	case Tag::MeshMarkDrawn:
 		ResolveMesh( Read<packet::MeshRef>( header ) )->MarkAsDrawn();
+		break;
+	case Tag::DestroyStaticMesh:
+		context.DestroyStaticMesh( Read<IMesh *>( header ) );
+		break;
+	case Tag::DestroyVertexBuffer:
+		context.DestroyVertexBuffer( Read<IVertexBuffer *>( header ) );
+		break;
+	case Tag::DestroyIndexBuffer:
+		context.DestroyIndexBuffer( Read<IIndexBuffer *>( header ) );
 		break;
 	case Tag::BindVertexBuffer:
 	{
