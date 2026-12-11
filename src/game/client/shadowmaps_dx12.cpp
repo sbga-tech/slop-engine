@@ -754,17 +754,14 @@ bool HighresRejected()
 	return native.state==DX12_HIGHRES_REJECTED;
 }
 
+void DropReceiverGeneration( bool disableHighres );
 // The map continues on its own lighting: enhanced lighting off in the backend, the lighting map unloaded (its failed
 // status would otherwise block presentation), and no client runtime. g_State.error keeps the reason for r_shadowmap_stats.
 void FallBackToNativeLighting()
 {
 	Warning( "Shadowmaps: %s continues with its own lighting\n", g_MapName[0] ? g_MapName : "the map" );
-	if ( g_Highres ) g_Highres->DisableMap( g_Error );
-	if ( g_Lighting )
-	{
-		g_Lighting->SetReceiverFeatureGeneration(0);
-		if ( g_MapGeneration ) g_Lighting->UnloadMap(g_MapGeneration);
-	}
+	DropReceiverGeneration( true );
+	if ( g_Lighting && g_MapGeneration ) g_Lighting->UnloadMap(g_MapGeneration);
 	g_MapGeneration=0; g_State.mapGeneration=0;
 	g_Admitted=false; g_State.runtimeActive=false;
 	g_Error[0]='\0';
@@ -850,6 +847,20 @@ void RefreshAllPrecachedMaterials()
 		IMaterial *material=materials->GetMaterial(h);
 		if ( material && g_PassMaterials->IsMaterialPrecached( material ) ) material->RefreshPreservingMaterialVars();
 	}
+}
+// Receivers leave the enhanced route while a map runs (a map load re-snapshots in shaderapidx12 at R_LevelInit): every
+// material snapshot records the receiver and native generations it was built for, so inside one material transaction
+// (the old generation's queued draws drain first) both change and every precached material re-snapshots for native
+// lighting. Without the refresh each later draw of a lit shader is refused as stale.
+void DropReceiverGeneration( bool disableHighres )
+{
+	auto *host = g_PassMaterials ? static_cast<materialsystem_mod::IMaterialSystemDX12Host *>(
+		materials->QueryInterface( materialsystem_mod::kDX12HostVersion ) ) : nullptr;
+	if ( host ) host->BeginMaterialTransaction();
+	if ( disableHighres && g_Highres ) g_Highres->DisableMap( g_Error );
+	if ( g_Lighting ) g_Lighting->SetReceiverFeatureGeneration(0);
+	if ( g_PassMaterials ) RefreshAllPrecachedMaterials();
+	if ( host ) host->EndMaterialTransaction();
 }
 
 void ShadowMapReleaseFunc( int /* nChangeFlags */ )
@@ -1838,7 +1849,7 @@ bool PollCompletedViews()
 				Warning("Highres lightmaps: enhanced sidecar disabled; continuing map with native lighting (%s)\n",error);
 			else
 				Warning("Highres lightmaps: enhanced sidecar disabled; continuing map with native lighting\n");
-			g_Lighting->SetReceiverFeatureGeneration(0);
+			DropReceiverGeneration( false );
 			g_State.runtimeActive=false;
 			g_Admitted=false;
 		}
@@ -3694,12 +3705,13 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 				// regions (not their full textures) are the ones that correspond.
 				const int staticUseful=chart.size-2*DX12_SHADOW_GUARD_TEXELS;
 				const float texel=float(staticUseful)/float(g_ShadowRes.localUseful);
+				// The work slot's corner in atlas texels: the chart's own corner plus the guard difference.
 				const float origin=(float(chart.size)-float(g_ShadowRes.local)*texel)*0.5f;
 				const uint32 sourceRect[4]={ (uint32)chart.x, (uint32)chart.y, (uint32)chart.size, 0 };
 				const uint64 pixels=uint64(g_ShadowRes.local)*g_ShadowRes.local;
 				data.Lease( workPage ); data.Lease( g_StaticAtlas.target );
 				DrawDepthResampleTo(workPage,x,y,g_ShadowRes.local,g_StaticAtlas.target,Vector2D(texel,texel),
-					Vector2D(origin,origin),sourceRect);
+					Vector2D(chart.x+origin,chart.y+origin),sourceRect);
 				++data.stats.depthCopies; data.stats.depthCopyPixels+=pixels; g_FrameDepthCopyPixels+=pixels;
 				if ( !RenderDepth(data,workPage,x,y,g_ShadowRes.local,lightView,volume,false,false,false,true,
 					billboards,true,SHADOWMAP_DYNAMIC_RECEIVED,NULL,NULL,NULL) ) return false;
