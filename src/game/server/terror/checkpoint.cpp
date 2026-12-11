@@ -534,21 +534,8 @@ bool Checkpoint::GetSpawnPosition( Vector *pos, QAngle *angles, TerrorNavArea **
 	for ( int i=0; i<m_spawnAreas.Count(); ++i )
 	{
 		TerrorNavArea *area = m_spawnAreas[i];
-		bool bValidArea = true;
-		for ( int d=0; d<m_propDoors.Count(); ++d )
-		{
-			CBasePropDoor *door = m_propDoors[d];
-			if ( door )
-			{
-				if ( area->IsBlocked( TEAM_ANY ) || area->IsOverlapping( door->WorldSpaceCenter() ) )
-				{
-					bValidArea = false;
-					break;
-				}
-			}
-		}
-
-		if ( bValidArea )
+		// as in retail, blocked areas are skipped only in checkpoints that have doors
+		if ( !m_propDoors.Count() || !area->IsBlocked( TEAM_ANY ) )
 		{
 			activeAreas.AddToTail( area );
 			totalArea += area->GetSizeX() * area->GetSizeY();
@@ -591,10 +578,10 @@ bool Checkpoint::GetSpawnPosition( Vector *pos, QAngle *angles, TerrorNavArea **
 		spot.y = RandomFloat( extent.lo.y, extent.hi.y );
 		spot.z = whichArea->GetZ( spot.x, spot.y );
 
-		// check that there is room to put a survivor here
+		// check that there is room to put a survivor here, clear of the checkpoint doors
 		trace_t trace;
 		UTIL_TraceHull( spot, spot, VEC_HULL_MIN, VEC_HULL_MAX, MASK_SURVIVORSOLID, NULL, COLLISION_GROUP_PLAYER_MOVEMENT, &trace );
-		if (!trace.startsolid && trace.fraction >= 1.0f)
+		if ( !trace.startsolid && trace.fraction >= 1.0f && !IsInDoorSweep( spot ) )
 		{
 			// found a valid spot
 			*pos = spot;
@@ -618,6 +605,32 @@ bool Checkpoint::GetSpawnPosition( Vector *pos, QAngle *angles, TerrorNavArea **
 
 
 	Warning( "Checkpoint::GetSpawnPosition: Failed after many tries\n" );
+	return false;
+}
+
+
+//-----------------------------------------------------------------------------------------------------------------------------
+/**
+ * Return true if a checkpoint door swings through the given spot. A rotating door turns about its origin (the hinge) and
+ * its leaf reaches twice as far as its center, so it sweeps a disc that wide whether it is open or closed. Testing spots
+ * rather than whole nav areas keeps a saferoom that is a single large area spawnable while its door stands open in it.
+ */
+bool Checkpoint::IsInDoorSweep( const Vector &spot ) const
+{
+	for ( int d=0; d<m_propDoors.Count(); ++d )
+	{
+		CBasePropDoor *door = m_propDoors[d];
+		if ( door )
+		{
+			const Vector &hinge = door->GetAbsOrigin();
+			float reach = 2.0f * ( door->WorldSpaceCenter() - hinge ).Length2D() + HalfHumanWidth;
+			if ( ( spot - hinge ).Length2DSqr() < reach * reach )
+			{
+				return true;
+			}
+		}
+	}
+
 	return false;
 }
 

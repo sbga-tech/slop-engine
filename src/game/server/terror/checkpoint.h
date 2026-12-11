@@ -58,6 +58,7 @@ private:
 	float m_totalSpawnArea;					// total surface area of the areas in the spawnable list
 
 	Vector FindInterestingLookAtTarget( const Vector &origin ) const;	// from a spawn point, find something interesting to look at
+	bool IsInDoorSweep( const Vector &spot ) const;	// true if a checkpoint door swings through the spot
 
 	CUtlVector< CHandle< CBasePropDoor > > m_propDoors;
 
