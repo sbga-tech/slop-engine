@@ -530,8 +530,9 @@ void CReSTIRVulkanDevice::Impl::AllocateHeaps()
 			available += fixedTotals[0];
 		if ( retainStaging && memoryProperties.memoryTypes[fixedTypes[2]].heapIndex == workHeap )
 			available += fixedTotals[2];
-		if ( options.vramBudgetMB > 0 )
-			available = MIN( available, (VkDeviceSize)options.vramBudgetMB * 1024ull * 1024ull );
+		// The headroom leaves the driver and other processes room inside the queried budget; -restir_vram_budget
+		// caps this process's own heaps, which the dispatch check below holds to without headroom.
+		const VkDeviceSize cap = options.vramBudgetMB > 0 ? (VkDeviceSize)options.vramBudgetMB * 1024ull * 1024ull : available;
 		VkDeviceSize fixedRequested = 0;
 		for ( int i = 0; i < 3; ++i )
 			if ( memoryProperties.memoryTypes[fixedTypes[i]].heapIndex == workHeap )
@@ -543,10 +544,11 @@ void CReSTIRVulkanDevice::Impl::AllocateHeaps()
 		fullPage.outputCount = scene->numOutputValues;
 		const VkDeviceSize unpagedHeadroom = 128ull * 1024ull * 1024ull;
 		const bool fitsUnpaged = available > unpagedHeadroom &&
-			fixedRequested + PageBytes( fullPage, options.shadowMaps && scene->shadowLights.Count() ) <= available - unpagedHeadroom;
+			fixedRequested + PageBytes( fullPage, options.shadowMaps && scene->shadowLights.Count() ) <=
+				MIN( available - unpagedHeadroom, cap );
 		const VkDeviceSize headroom = fitsUnpaged ? unpagedHeadroom :
 			MAX( (VkDeviceSize)512ull * 1024ull * 1024ull, available / 10 );
-		const VkDeviceSize usable = available > headroom ? available - headroom : 0;
+		const VkDeviceSize usable = MIN( available > headroom ? available - headroom : 0, cap );
 		const VkDeviceSize room = usable > fixedRequested ? usable - fixedRequested : 0;
 		BuildPages( room );
 		RebuildPageBufferSizes();

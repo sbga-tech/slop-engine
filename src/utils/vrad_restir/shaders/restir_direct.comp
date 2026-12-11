@@ -17,38 +17,11 @@ layout( local_size_x = RESTIR_WORKGROUP_SIZE ) in;
 //   bounce feedback (directIrradiance); the sampled sums it is added to start at zero.
 // Pass 1 (after the iterations): add the exact sums to both accumulations, scaled by their
 //   iteration count so the reconstructed mean is exact direct + mean of the sampled terms.
-// Static prop triangles are small diffuse patches without a lightmap. Cache a
-// full-source style-0 estimate (runtime lights also generate bounce).
-void BakePropPatch( uint index )
-{
-	ReSTIRGpuTriangle tri = triangles[index];
-	if ( ( tri.flags & RESTIR_TRI_STATICPROP ) == 0u )
-		return;
-	vec3 n = SafeNormal( cross( tri.v1.xyz - tri.v0.xyz, tri.v2.xyz - tri.v0.xyz ) );
-	vec3 origin = ( tri.v0.xyz + tri.v1.xyz + tri.v2.xyz ) / 3.0 + n * RESTIR_DIST_EPSILON;
-	vec3 irradiance = vec3( 0.0 );
-	for ( uint i = 0u; i < pc.numLights; ++i )
-	{
-		ReSTIRGpuLight light = lights[i];
-		if ( light.style != 0 )
-			continue;
-		uint count = light.type == EMIT_SURFACE || light.type == EMIT_SKYAMBIENT ? pc.candidates : 1u;
-		uint key = Hash( pc.seed ^ Hash( index ) ^ i );
-		for ( uint k = 0u; k < count; ++k )
-		{
-			vec3 u = vec3( ( float( k ) + 0.5 ) / float( count ), SobolPoint( k, uvec2( key, Hash( key ) ) ) );
-			ReSTIRLightSample s;
-			if ( SampleLight( i, origin, n, u, s ) && s.radiance.w > 0.0 && s.sourcePdf > 0.0 &&
-				LightVisibility( i, origin, s.samplePos.xyz, s.emitterTri, RESTIR_NO_HIT ) )
-				irradiance += s.radiance.rgb * max( dot( n, SafeNormal( s.samplePos.xyz - origin ) ), 0.0 ) / ( s.sourcePdf * float( count ) );
-		}
-	}
-	propExitance[index] = vec4( irradiance * materials[tri.material].reflectivity.rgb, 0.0 );
-}
-
 // A nearby masked emitter may occupy thousands of triangles; selecting it
 // uniformly from a map-wide list gives it only a handful of visits per bounce
-// generation. Allocate samples by receiver-dependent power / distance^2.
+// generation. Allocate samples by receiver-dependent power / distance^2. Zero only
+// when the emitter's bounding sphere lies wholly behind the receiver plane, where
+// it cannot contribute.
 float SurfacePriority( ReSTIRGpuLight light, vec3 origin, vec3 normal )
 {
 	vec3 offset = light.origin.xyz - origin;
@@ -59,6 +32,72 @@ float SurfacePriority( ReSTIRGpuLight light, vec3 origin, vec3 normal )
 	// Power is estimated from the material. Use it only for allocation, not
 	// a cutoff: even a dark or partially masked emitter gets a sample.
 	return clamp( light.intensity.w / ( distance * distance ), 0.0001, 255.0 );
+}
+
+// Static prop triangles are small diffuse patches without a lightmap. Cache a
+// full-source style-0 estimate (runtime lights also generate bounce). A map can
+// hold millions of prop triangles and hundreds of material emitters, so the
+// emitters share pc.candidates samples drawn from one SurfacePriority
+// distribution: the cost per triangle does not grow with the emitter count.
+void BakePropPatch( uint index )
+{
+	ReSTIRGpuTriangle tri = triangles[index];
+	if ( ( tri.flags & RESTIR_TRI_STATICPROP ) == 0u )
+		return;
+	vec3 n = SafeNormal( cross( tri.v1.xyz - tri.v0.xyz, tri.v2.xyz - tri.v0.xyz ) );
+	vec3 origin = ( tri.v0.xyz + tri.v1.xyz + tri.v2.xyz ) / 3.0 + n * RESTIR_DIST_EPSILON;
+	vec3 irradiance = vec3( 0.0 );
+	precise float prioritySum = 0.0;
+	for ( uint i = 0u; i < pc.numLights; ++i )
+	{
+		ReSTIRGpuLight light = lights[i];
+		if ( light.style != 0 )
+			continue;
+		if ( light.type == EMIT_SURFACE )
+		{
+			prioritySum += SurfacePriority( light, origin, n );
+			continue;
+		}
+		uint count = light.type == EMIT_SKYAMBIENT ? pc.candidates : 1u;
+		uint key = Hash( pc.seed ^ Hash( index ) ^ i );
+		for ( uint k = 0u; k < count; ++k )
+		{
+			vec3 u = vec3( ( float( k ) + 0.5 ) / float( count ), SobolPoint( k, uvec2( key, Hash( key ) ) ) );
+			ReSTIRLightSample s;
+			if ( SampleLight( i, origin, n, u, s ) && s.radiance.w > 0.0 && s.sourcePdf > 0.0 &&
+				LightVisibility( i, origin, s.samplePos.xyz, s.emitterTri, RESTIR_NO_HIT ) )
+				irradiance += s.radiance.rgb * max( dot( n, SafeNormal( s.samplePos.xyz - origin ) ), 0.0 ) / ( s.sourcePdf * float( count ) );
+		}
+	}
+	// Stratified inversion of the emitter CDF: sample k sits at ( k + 0.5 ) / pc.candidates of the
+	// summed priority, and its offset within the selected emitter's span picks the emitter triangle.
+	uint key = Hash( pc.seed ^ Hash( index ) ^ 0x454D4954u );
+	precise float cumulative = 0.0;
+	uint k = 0u;
+	for ( uint i = 0u; i < pc.numLights && k < pc.candidates; ++i )
+	{
+		ReSTIRGpuLight light = lights[i];
+		if ( light.style != 0 || light.type != EMIT_SURFACE )
+			continue;
+		float priority = SurfacePriority( light, origin, n );
+		if ( priority == 0.0 )
+			continue;
+		float low = cumulative;
+		cumulative += priority;
+		for ( ; k < pc.candidates; ++k )
+		{
+			float target = ( float( k ) + 0.5 ) / float( pc.candidates ) * prioritySum;
+			if ( target >= cumulative )
+				break;
+			vec3 u = vec3( ( target - low ) / priority, SobolPoint( k, uvec2( key, Hash( key ) ) ) );
+			ReSTIRLightSample s;
+			if ( SampleLight( i, origin, n, u, s ) && s.radiance.w > 0.0 && s.sourcePdf > 0.0 &&
+				LightVisibility( i, origin, s.samplePos.xyz, s.emitterTri, RESTIR_NO_HIT ) )
+				irradiance += s.radiance.rgb * max( dot( n, SafeNormal( s.samplePos.xyz - origin ) ), 0.0 ) * prioritySum /
+					( s.sourcePdf * float( pc.candidates ) * priority );
+		}
+	}
+	propExitance[index] = vec4( irradiance * materials[tri.material].reflectivity.rgb, 0.0 );
 }
 
 void main()
