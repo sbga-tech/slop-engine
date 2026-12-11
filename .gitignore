@@ -23,6 +23,7 @@
 /game/left4slop2/voice_ban.dt
 /game/left4slop2/cfg/config.cfg
 /game/left4slop2/cfg/video.txt
+/game/left4slop2/screenshots/
 
 # libraries the tree builds itself that src/.gitignore misses, and VPC/MSBuild intermediates
 /src/lib/public/x64/libz.lib
