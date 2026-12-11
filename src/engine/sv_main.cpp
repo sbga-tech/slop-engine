@@ -3270,15 +3270,8 @@ bool CGameServer::SpawnServer( char *mapname, char * mapGroupName, char *startsp
     g_pFileSystem->AddSearchPath( szNameOnDisk, "GAME", PATH_ADD_TO_HEAD );
     g_pFileSystem->BeginMapAccess();
 
-#ifndef DEDICATED
-	// Force reload all materials since BSP could have changed
-// TODO:
-// 	if ( modelloader )
-// 		modelloader->UnloadUnreferencedModels();
-
-	if ( materials )
-		materials->ReloadMaterials();
-#endif
+	// No material reload here (L4D2 never had one): mounting this BSP just unmounted the previous map's pak while
+	// its world still references those materials; CL_FullyConnected purges them with the old world.
 
     if ( !CommandLine()->FindParm( "-allowstalezip" ) )
     {

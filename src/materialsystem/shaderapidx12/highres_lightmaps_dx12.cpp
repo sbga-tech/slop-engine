@@ -7,6 +7,7 @@
 #include "filesystem.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialsystem.h"
+#include "../mod_impl/imatgpu_dx12.h"
 #include "zip_utils.h"
 #include "hprobe_bsp.h"
 #include "cubemap_lump_override.h"
@@ -2028,13 +2029,15 @@ void CHighresLightmapsDX12::OnNativeLevelInit( IMaterialSystem *pMaterials )
 	// Snapshots are routed by the committed PBR mode, so commit it first (FRAME_START then has nothing pending).
 	COM_TimestampedLog( "Highres lightmaps: material snapshots - start" );
 	QueryPbrMaterialModeDX12()->Commit();
+	auto *pMaterialsDX12 =
+	    static_cast<IMaterialSystemDX12 *>( pMaterials->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) );
 	for ( MaterialHandle_t h = pMaterials->FirstMaterial(); h != pMaterials->InvalidMaterial();
 	    h = pMaterials->NextMaterial( h ) )
 	{
 		IMaterial *material = pMaterials->GetMaterial( h );
-		// 2019 dropped IMaterial::IsPrecached (materials load synchronously into the dictionary); an error
-		// material is the one state left that must not be re-snapshotted.
-		if ( material && !material->IsErrorMaterial() )
+		// Only cached materials carry snapshots; an uncached one (another map's, its pak gone) snapshots on its next
+		// precache, and the error material must not be re-snapshotted.
+		if ( pMaterialsDX12->IsMaterialPrecached( material ) && !material->IsErrorMaterial() )
 			material->RefreshPreservingMaterialVars();
 	}
 	COM_TimestampedLog( "Highres lightmaps: material snapshots - end" );

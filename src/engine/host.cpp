@@ -6007,7 +6007,7 @@ void Host_Changelevel( bool loadfromsavedgame, const char *mapname, char *mapGro
 
 	DownloadListGenerator().OnLevelLoadStart( level );
 
-	Msg( "*** Map Load: %s: Map Group %s", level, mapGroupName );
+	Msg( "*** Map Load: %s: Map Group %s\n", level, mapGroupName );
 	if ( !sv.SpawnServer( level, mapGroupName, startspot ) )
 	{
 		return;

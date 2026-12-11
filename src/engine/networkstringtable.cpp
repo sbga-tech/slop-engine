@@ -388,10 +388,6 @@ void CNetworkStringTableDictionaryManager::LoadMapStrings( char const *pchMapNam
 	{
 		// Add to file system
 		g_pFileSystem->AddSearchPath( szNameOnDisk, "GAME", PATH_ADD_TO_HEAD );
-
-		// Force reload all materials since BSP has changed
-		// TODO: modelloader->UnloadUnreferencedModels();
-		materials->ReloadMaterials();
 	}
 
 	if ( stringtable_usedictionaries.GetBool() )
