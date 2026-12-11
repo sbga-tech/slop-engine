@@ -567,7 +567,6 @@ void UpscalerDX12_BeginFrame( IMatRenderContext *pRenderContext, bool bMainTempo
 		s_bResetPending = true;
 	s_bLastFrameEligible = bMainTemporalViewEligible;
 	s_nLastWidth = view.width; s_nLastHeight = view.height;
-	s_bFrameLatched = bMainTemporalViewEligible;
 	// Submit before the mode arms the provider and before any material draw; the backend changes
 	// sampler cache keys only when this value actually changes.
 	pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_LOD_BIAS,
@@ -586,24 +585,24 @@ void UpscalerDX12_BeginFrame( IMatRenderContext *pRenderContext, bool bMainTempo
 	s_bRayReconstructionView = s_FrameMode == 7 && UpscalerDX12_Status() == DX12_UPSCALE_STATUS_RR;
 	if ( r_dlss_nr_layers.GetInt() && !( caps & DX12_UPSCALE_CAP_NR_CHECKED ) )
 		UpscalerDX12_RequestCapabilityProbe();
+	// A frame is latched only when a resolved provider will consume it on a single-sampled scene. The latch is the one
+	// per-frame temporal state: the raster jitter (the backend applies s_RasterJitter to the scene draws, and every
+	// screen-space reconstruction reads it back through UpscalerDX12_RasterJitter), the motion-vector pass
+	// (UpscalerDX12_RequiresMotionVectors) and the dispatch. Without a provider none of them runs: no phantom jitter
+	// for the reconstructions (grazing walls flipped into local-shadow acne on some phases) and no motion pass or
+	// rejected hand-off every frame. RenderScale is 1 then, and an unlatched scaled view takes the plain stretch.
+	auto *native = s_pGpu ? s_pGpu->QueryRenderContext( pRenderContext, MATRENDERCONTEXT_DX12_INTERFACE_VERSION ) :
+		nullptr;
+	s_bFrameLatched = s_FrameMode && native && native->GetSceneTargets().sampleCount == 1;
+	if ( s_bFrameLatched )
+		SampleJitter( s_FrameMode, view );
+	else
+		s_RasterJitter.Init();
 	if ( mode )
 	{
-		// s_RasterJitter is the frame's only raster offset: the backend applies it to the scene draws, and the temporal
-		// dispatch and every screen-space reconstruction (deferred lighting, SSR, contacts, volumetrics) read it back
-		// through UpscalerDX12_RasterJitter. A frame without a resolved provider or with a multisampled scene is
-		// rasterized unjittered, so it publishes no jitter; otherwise those passes would rebuild positions off the
-		// surface (grazing walls flip into local-shadow acne on some phases).
-		auto *native = s_pGpu ? s_pGpu->QueryRenderContext( pRenderContext, MATRENDERCONTEXT_DX12_INTERFACE_VERSION ) :
-			nullptr;
-		if ( s_FrameMode && native && native->GetSceneTargets().sampleCount == 1 )
-			SampleJitter( s_FrameMode, view );
-		else
-			s_RasterJitter.Init();
 		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_RENDER_WIDTH, float( view.width ) );
 		pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_RENDER_HEIGHT, float( view.height ) );
 	}
-	else
-		s_RasterJitter.Init();
 	pRenderContext->SetVectorRenderingParameter( VECTOR_RENDERPARM_DX12_UPSCALE_JITTER, s_RasterJitter );
 	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DX12_UPSCALE_MODE, mode );
 }
