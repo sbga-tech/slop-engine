@@ -60,7 +60,7 @@ bool s_Prepared = false;
 // against these records, and the manifest binds to the CRC of the lump bytes exactly as the engine loads them.
 CUtlVector<dworldlight_t> s_InputWorldlights;
 uint32 s_InputWorldlightsCRC32 = 0;
-// -restir_sunscale: the selected sun carries the scaled intensity, its BSP worldlight the authored one.
+// -restir_sunscale: a selected light_environment sun carries the scaled intensity, its BSP worldlight the authored one.
 float s_SunScale = 1.0f;
 bool Fail(const char *why)
 {
@@ -234,8 +234,9 @@ bool ReadEngineLump(const char *path, int lump, CUtlVector<byte> &out)
     return true;
 }
 // Record indices of the map's own HDR worldlights that the runtime drops from the engine's lump: every point and spot
-// light (models take a baked one from the probes and a runtime one from its record) and the runtime sun. The sun is
-// matched by its whole identity, so a second emit_skylight (a light_directional, a sky fill) stays with the engine.
+// light (models take a baked one from the probes and a runtime one from its record) and the runtime sun, whichever
+// directional light the bake chose. The sun is matched by its whole identity, so another emit_skylight (the baked
+// light_environment or light_directional, a sky fill) stays with the engine.
 void RemovedWorldlights(const CUtlVector<ShadowMapLightDiskV7> &lights, CUtlVector<uint32> &removed)
 {
     removed.RemoveAll();
@@ -243,7 +244,8 @@ void RemovedWorldlights(const CUtlVector<ShadowMapLightDiskV7> &lights, CUtlVect
     if (lights.Count() && lights[0].light.type == emit_skylight)
     {
         const ShadowMapWorldLight_t &want = lights[0].light;
-        const Vector wantIntensity = s_SunScale > 0.0f ? want.intensity / s_SunScale : want.intensity;
+        const bool environment = !strcmp(ValueForKey(&entities[lights[0].sourceEntity],"classname"),"light_environment");
+        const Vector wantIntensity = environment && s_SunScale > 0.0f ? want.intensity / s_SunScale : want.intensity;
         const float intensityScale = MAX(1.0f, wantIntensity.LengthSqr());
         for (int i = 0; i < s_InputWorldlights.Count() && sun < 0; ++i)
         {

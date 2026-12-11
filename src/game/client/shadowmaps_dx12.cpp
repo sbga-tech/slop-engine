@@ -81,7 +81,10 @@ ConVar r_shadowmap_resolution( "r_shadowmap_resolution", "1", FCVAR_ARCHIVE, "Sh
 ConVar r_shadowmap_filter( "r_shadowmap_filter", "1", FCVAR_ARCHIVE, "Sun shadows: 0 four-tap PCF, 1 bounded contact-hardening PCSS (local lights: r_shadowmap_local_filter)", true, 0, true, 1 );
 ConVar r_shadowmap_local_filter( "r_shadowmap_local_filter", "1", FCVAR_ARCHIVE, "Local light shadows: 0 four bilinear taps (dithered), 1 hard edge along a smooth contour (sharpened cubic 4x4 PCF, same 16 texels, no texel staircase)", true, 0, true, 1 );
 ConVar r_shadowmap_vram_limit( "r_shadowmap_vram_limit", "0.9", FCVAR_ARCHIVE, "Share of the adapter's dedicated video memory the game may need with its shadow maps. While the requested r_shadowmap_resolution would exceed it, a lower level is used (the setting is kept and retried when it changes or a map loads). Over the smaller OS budget, Windows moves textures and buffers to system memory before render targets. 0 disables the check", true, 0.0f, true, 1.0f );
-ConVar r_shadowmap_sun_angle( "r_shadowmap_sun_angle", "0.27", FCVAR_ARCHIVE, "Minimum sun angular radius in degrees for the PCSS sun filter (r_shadowmap_filter 1) when the map's light_environment authors a smaller SunSpreadAngle (0 makes PCSS behave like PCF); the bake is unchanged", true, 0.0f, true, 5.0f );
+ConVar r_shadowmap_sun_angle( "r_shadowmap_sun_angle", "0.27", FCVAR_ARCHIVE,
+	"Minimum sun angular radius in degrees for the PCSS sun filter (r_shadowmap_filter 1) when the map's runtime sun "
+	"(its light_environment or light_directional) authors a smaller SunSpreadAngle (0 makes PCSS behave like PCF); the "
+	"bake is unchanged", true, 0.0f, true, 5.0f );
 ConVar r_shadowmap_local_near( "r_shadowmap_local_near", "16", FCVAR_ARCHIVE, "Local-light (spot and point) shadow-camera near distance in Source units: geometry closer to the emitter (lamp housings, bulb sockets) casts no shadow from it, and receivers that close are unshadowed; does not change illumination", true, 0.1f, true, 64.0f );
 ConVar r_shadowmap_autoexec( "r_shadowmap_autoexec", "", FCVAR_CHEAT, "Acceptance automation: cfg exec'd once per map after the first completed main receiver view" );
 ConVar r_shadowmap_debug( "r_shadowmap_debug", "0", FCVAR_CHEAT, "0 normal, 1 cascades, 2 visibility, 4 caster bounds, 5 sun PCSS blockers, 6 sun PCSS radius; debug builds also check projection math", true, DX12_SHADOW_DEBUG_NONE, true, DX12_SHADOW_DEBUG_PCSS_RADIUS );
@@ -611,7 +614,8 @@ LocalLight_t &LightByOwner( int owner )
 
 // §8: BSP entity provenance per g_State.lights record, parsed once at admission from engine->GetMapEntitiesString()
 // through ShadowMapLightDiskV7::sourceEntity (BSP block index, worldspawn 0; never a network entindex).
-enum MapLightClass_t { MAPLIGHT_UNKNOWN=0, MAPLIGHT_LIGHT, MAPLIGHT_SPOT, MAPLIGHT_ENVIRONMENT };
+// MAPLIGHT_DIRECTIONAL: light_environment or light_directional, whichever the bake chose as the runtime sun.
+enum MapLightClass_t { MAPLIGHT_UNKNOWN=0, MAPLIGHT_LIGHT, MAPLIGHT_SPOT, MAPLIGHT_DIRECTIONAL };
 struct MapLightEntity_t { MapLightClass_t classname; int volumetric; }; // volumetric: -1 absent, 0 explicit off, 1 explicit on
 CUtlVector<MapLightEntity_t> g_LightEntities;
 // §9: live fake spotlight beams: networked point_spotlight beams (C_Beam::OnDataChanged) and the client beams that
@@ -4637,7 +4641,8 @@ void ParseMapLightEntities()
 			if ( !MapEntity_ExtractValue(data,"classname",value) ) continue;
 			if ( !V_stricmp(value,"light") ) info.classname=MAPLIGHT_LIGHT;
 			else if ( !V_stricmp(value,"light_spot") ) info.classname=MAPLIGHT_SPOT;
-			else if ( !V_stricmp(value,"light_environment") ) info.classname=MAPLIGHT_ENVIRONMENT;
+			else if ( !V_stricmp(value,"light_environment") || !V_stricmp(value,"light_directional") )
+				info.classname=MAPLIGHT_DIRECTIONAL;
 			else continue;
 			if ( MapEntity_ExtractValue(data,"_volumetric",value) ) info.volumetric=atoi(value)!=0 ? 1 : 0;
 		}

@@ -1354,11 +1354,12 @@ static bool ParseShadowEmitterSize( const char *text, float defaultValue, bool s
 	return true;
 }
 
-// Light classes (L4D2_LIGHTING_REDESIGN.md 4.1): the sun and light_spots are runtime lights unless `_shadowmap 0`,
-// a point light with `_shadowmap 1` is one too, and `_shadowmap 2` makes a point or spot light a runtime light
-// without a shadow chart. -restir_runtime_all makes every point and spot light runtime. A point or spot light with
-// a light style that those rules would bake is a runtime light without a shadow chart, because the probes hold
-// style 0 only and models must follow its style. Everything else is baked.
+// Light classes (L4D2_LIGHTING_REDESIGN.md 4.1): directional lights (light_environment, light_directional) and
+// light_spots are runtime lights unless `_shadowmap 0`, a point light with `_shadowmap 1` is one too, and `_shadowmap 2`
+// makes a point or spot light a runtime light without a shadow chart. SelectRuntimeSun keeps one directional light.
+// -restir_runtime_all makes every point and spot light runtime. A point or spot light with a light style that those
+// rules would bake is a runtime light without a shadow chart, because the probes hold style 0 only and models must
+// follow its style. Everything else is baked.
 static bool SelectShadowLight( entity_t *entity, int entityIndex, const ReSTIROptions &options, ReSTIRGpuLight &light )
 {
 	light.sourceEntity = entityIndex;
@@ -1473,7 +1474,7 @@ static bool ParseLightEnvironment( entity_t *pEntity, int entityIndex, const ReS
 }
 
 // light_directional (L4D2 and later VRAD): a second emit_skylight with its own SunSpreadAngle and no sky ambient.
-// It is never the shadow-mapped sun: the engine keeps it in its worldlights and the bake carries its light.
+// It is baked as an exact light unless SelectRuntimeSun makes it the runtime sun.
 static void ParseLightDirectional( entity_t *pEntity, ReSTIRGpuLight &light )
 {
 	ParseLightGeneric( pEntity, light );
@@ -1531,9 +1532,7 @@ static bool BuildEntityLights( const ReSTIROptions &options, ReSTIRScene &scene 
 			qprintf( "unsupported light entity: \"%s\"\n", name );
 			continue;
 		}
-		if ( light.type == emit_skylight )
-			light.sourceEntity = i;
-		else if ( !SelectShadowLight( pEntity, i, options, light ) )
+		if ( !SelectShadowLight( pEntity, i, options, light ) )
 			return false;
 		int index = scene.lights.AddToTail( light );
 		if ( !ExportLight( scene, light, index, ReSTIR_SceneClusterFromPoint( origin ) ) )
@@ -1588,6 +1587,79 @@ static void FinishActiveLightOrder( ReSTIRScene &scene )
 			V_swap( oldToNew[i], oldToNew[destination] );
 		}
 	}
+}
+
+// The runtime sun is the directional light that lights the map most visibly: of the emit_skylight lights selected as
+// runtime lights, the one with the largest unshadowed direct irradiance on the lit world faces (brush and displacement,
+// not sky), averaged over their area: the luminance of its intensity times the area-weighted mean of the cosine
+// towards it, so a bright light at a grazing angle lights little. Ties go to the light_environment sun, then to the
+// lower entity index. The others stay baked; the chosen light becomes scene.skyLight, the transport's sampled sun, and
+// a light_directional's own SunSpreadAngle sizes the runtime penumbra.
+static bool SelectRuntimeSun( ReSTIRScene &scene )
+{
+	CUtlVector<int> candidates;
+	CUtlVector<Vector> toLight;
+	CUtlVector<double> projectedArea;
+	for ( int light = 0; light < scene.lights.Count(); ++light )
+	{
+		const ReSTIRGpuLight &candidate = scene.lights[light];
+		if ( candidate.type != emit_skylight || !( candidate.lightFlags & RESTIR_LIGHT_RUNTIME_DIRECT ) )
+			continue;
+		candidates.AddToTail( light );
+		toLight.AddToTail( -ReSTIR_SceneV4( candidate.normal ) );
+		projectedArea.AddToTail( 0.0 );
+	}
+	if ( !candidates.Count() )
+		return true;
+	double litArea = 0.0;
+	for ( int i = 0; i < scene.triangles.Count(); ++i )
+	{
+		const ReSTIRGpuTriangle &triangle = scene.triangles[i];
+		if ( ( triangle.flags & ( RESTIR_TRI_WORLDFACE | RESTIR_TRI_SKY ) ) != RESTIR_TRI_WORLDFACE )
+			continue;
+		const Vector v0 = ReSTIR_SceneV4( triangle.v0 );
+		const Vector areaNormal =
+			0.5f * CrossProduct( ReSTIR_SceneV4( triangle.v1 ) - v0, ReSTIR_SceneV4( triangle.v2 ) - v0 );
+		litArea += areaNormal.Length();
+		for ( int c = 0; c < candidates.Count(); ++c )
+			projectedArea[c] += MAX( DotProduct( areaNormal, toLight[c] ), 0.0f );
+	}
+	int sun = -1;
+	double sunScore = 0.0;
+	for ( int c = 0; c < candidates.Count(); ++c )
+	{
+		const int light = candidates[c];
+		const ReSTIRGpuLight &candidate = scene.lights[light];
+		const double cosine = litArea > 0.0 ? projectedArea[c] / litArea : 0.0;
+		const double luminance = 0.2126 * candidate.intensity[0] + 0.7152 * candidate.intensity[1] +
+			0.0722 * candidate.intensity[2];
+		const double score = luminance * cosine;
+		Msg( "Shadowmaps: sun candidate %s (entity %d): visible direct %g (intensity %g, lit cosine %g)\n",
+			ValueForKey( &entities[candidate.sourceEntity], "classname" ), candidate.sourceEntity, score, luminance,
+			cosine );
+		if ( sun < 0 || score > sunScore || ( score == sunScore && sun != scene.skyLight &&
+			( light == scene.skyLight || candidate.sourceEntity < scene.lights[sun].sourceEntity ) ) )
+		{
+			sun = light;
+			sunScore = score;
+		}
+	}
+	for ( int light = 0; light < scene.lights.Count(); ++light )
+	{
+		if ( light != sun && scene.lights[light].type == emit_skylight )
+			scene.lights[light].lightFlags &= ~RESTIR_LIGHT_RUNTIME_DIRECT;
+	}
+	const int entity = scene.lights[sun].sourceEntity;
+	if ( sun != scene.skyLight )
+	{
+		if ( !ParseShadowEmitterSize( ValueForKeyOrNull( &entities[entity], "SunSpreadAngle" ),
+			SHADOWMAP_DEFAULT_SUN_ANGULAR_RADIUS, true, scene.shadowSunAngularRadius ) )
+			return false;
+		scene.skyLight = sun;
+	}
+	Msg( "Shadowmaps: runtime sun is the %s (entity %d); other directional lights are baked\n",
+		ValueForKey( &entities[entity], "classname" ), entity );
+	return true;
 }
 
 // L4D2_LIGHTING_REDESIGN.md 4.2: the smallest distance at which the light's peak radiance (along a spot's axis, in
@@ -1690,7 +1762,7 @@ bool ReSTIR_SceneBuildLights( ReSTIRSceneBuildContext &context, ReSTIRScene &sce
 		return false;
 	}
 	FinishActiveLightOrder( scene );
-	if ( !ResolveShadowLights( *context.options, scene ) )
+	if ( !SelectRuntimeSun( scene ) || !ResolveShadowLights( *context.options, scene ) )
 		return false;
 	g_ReSTIRStaticPropMgr.ResolveLightFixtures( scene );
 	if ( !BuildMaterialSurfaceLights( context, scene, texlightFaces ) )

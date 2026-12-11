@@ -270,7 +270,7 @@ def main():
                 f'v6 .hlight must take the rebake path: {out}')
 
         code, out = run(options.probe, work, 'hprobe_v3', light, hprobe(3, 0), None)
-        require(code == 1 and 'hprobe_error=Hprobe: v3 is obsolete; rebake with -restir_shadowmaps' in out,
+        require(code == 1 and 'hprobe_error=Hprobe: v3 or older is obsolete; rebake with -restir_shadowmaps' in out,
                 f'v3 .hprobe must take the rebake path: {out}')
 
         code, out = run(options.probe, work, 'baked_direct_bit', hlight_v7(extra_face_flags=K_FACE_BAKED_DIRECT), None, None)

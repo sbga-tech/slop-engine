@@ -395,7 +395,8 @@ struct ReSTIRScene
 	CUtlVector<int>						exportLightToGpuLight; // parallel to exportLights: index into `lights` (ambient-cube flagging)
 	CUtlVector<int>						sceneStyles;	// distinct light styles present, sceneStyles[0] == 0 always
 	int									skyAmbientLight;// index into `lights` of the emit_skyambient entry, -1 if none
-	int									skyLight;		// index into `lights` of the emit_skylight entry, -1 if none
+	int									skyLight;		// index into `lights` of the sampled sun: the runtime sun (SelectRuntimeSun), else the
+														// first light_environment's sun; -1 if none. Other emit_skylights are exact styleLights
 	CUtlVector<Vector4D>				skyEnvironment;	// -restir_skyibl: RESTIR_SKY_ENV_WIDTH x RESTIR_SKY_ENV_HEIGHT equirect (row 0 at the
 														// zenith, u = 0 at -x going through +y), rgb sky ambient radiance in the
 														// emit_skyambient intensity's units; empty = uniform intensity
@@ -425,7 +426,8 @@ struct ReSTIRScene
 
 	// Runtime lights (options.shadowMaps; public/hlight_bsp.h manifest v7). Resolved once by the scene builder after
 	// FinishActiveLightOrder, before any GPU dispatch.
-	float								shadowSunAngularRadius;	// degrees; last authored light_environment SunSpreadAngle, else 0.27
+	float								shadowSunAngularRadius;	// degrees; the runtime sun's authored SunSpreadAngle (the last
+														// authored light_environment one for that sun), else 0.27
 	CUtlVector<ShadowMapLightDiskV7>	shadowLights;	// the manifest's light list: the runtime sun FIRST (if any), then the runtime
 														// point/spot lights in exportLights order; `light` is the complete exportLights
 														// record (flags = 0), with resolved shadowSourceRadius / shadowSunAngularRadius,

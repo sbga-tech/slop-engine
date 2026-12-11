@@ -93,8 +93,9 @@ void main()
 	{
 		uint lightIndex = uint( styleLights[entry] );
 		ReSTIRGpuLight light = lights[lightIndex];
-		// A light_directional is an emit_skylight without ambient (VRAD ParseLightDirectional): its intensity is the
-		// irradiance at normal incidence along its central direction; the channel loop applies the cosine.
+		// A directional light here (a light_directional, or a light_environment sun that is not pc.skyLight) is an
+		// emit_skylight taken as VRAD ParseLightDirectional takes it: its intensity is the irradiance at normal incidence
+		// along its central direction; the channel loop applies the cosine.
 		bool directional = light.type == EMIT_SKYLIGHT;
 		vec3 radiance = directional ? light.intensity.rgb : StandardLightRadiance( light, origin, light.origin.xyz );
 		vec3 direction = directional ? SafeNormal( -light.normal.xyz ) : SafeNormal( light.origin.xyz - origin );
@@ -110,7 +111,7 @@ void main()
 		}
 		else if ( !LightVisibility( lightIndex, origin, light.origin.xyz, RESTIR_NO_HIT, RESTIR_NO_HIT ) )
 			continue;
-		// The receiver holds the baked share of the light; a light_directional is never a runtime light.
+		// The receiver holds the baked share of the light; the runtime sun is pc.skyLight, never one of these.
 		float share = directional ? 1.0 : BakedDirectShare( light, length( light.origin.xyz - origin ) );
 		for ( int channel = 0; channel < numChannels; ++channel )
 		{

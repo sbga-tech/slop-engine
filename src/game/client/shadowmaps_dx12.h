@@ -272,8 +272,9 @@ void ShadowMapsDX12_SetDynamicLights( const DeferredLight_t *lights, int count )
 //-----------------------------------------------------------------------------
 // Volumetric lighting (screenspace_dx12.cpp owns the cvars and main-view scope; this file owns light opt-in).
 //-----------------------------------------------------------------------------
-// Map light_environment `_volumetric 1` (parsed once from the BSP entity string at admission through
-// ShadowMapLightDiskV7::sourceEntity); false on ordinary maps or when the key is absent/0. CVAR overrides live in ClientView.
+// `_volumetric 1` on the runtime sun's entity (the light_environment or light_directional the bake chose; parsed once
+// from the BSP entity string at admission through ShadowMapLightDiskV7::sourceEntity); false on ordinary maps or when
+// the key is absent/0. CVAR overrides live in ClientView.
 bool ShadowMapsDX12_VolumetricSunEnabled();
 // Bracket the enabled main-volume scope (ScreenSpaceDX12_BeginVolumetrics/DrawVolumetrics). Begin applies the map's
 // baked .hspot records (vrad_restir pairs fake beams with light_spots at compile time): each live registered beam at
