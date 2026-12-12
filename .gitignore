@@ -50,3 +50,5 @@
 # vrad_restir build trees
 /src/utils/vrad_restir/Release*/
 /src/utils/vrad_restir/Debug*/
+/game/left4slop2/addons/
+/game/left4slop2/cfg/sourcemod/
