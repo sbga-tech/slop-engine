@@ -14,7 +14,7 @@ import sm_gamedata
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parents[1] if ROOT.parent.name == '.wt' else ROOT
 FORK = WORKSPACE.parent / 'sourcemod-left4slop2'
-REVISION = 'f0f339b5dcde5d76662b1fef1d3e3b8078afc474'
+REVISION = '272d5b473978ab044e5a37067129844226f8b89a'
 # The local import contains these exact codeload snapshots (AMTL also under SourcePawn).
 # Only AMBuild needs downloading at build time. SP 1.12 vm/AMBuilder selects interpreter on x86_64.
 ARCHIVES = {

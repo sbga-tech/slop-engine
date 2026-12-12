@@ -190,9 +190,10 @@ def codeview(dll):
 	data = dll.read_bytes()
 	pe, = struct.unpack_from('<I', data, 60)
 	machine, count = struct.unpack_from('<HH', data, pe + 4)
-	if machine != 0x8664:
-		raise ValueError(f'Expected x64 DLL: {dll}')
-	debug, length = struct.unpack_from('<II', data, pe + 24 + 112 + 6 * 8)
+	if machine not in (0x14c, 0x8664):
+		raise ValueError(f'Expected x86 or x64 DLL: {dll}')
+	directories = 96 if machine == 0x14c else 112
+	debug, length = struct.unpack_from('<II', data, pe + 24 + directories + 6 * 8)
 	opt_size, = struct.unpack_from('<H', data, pe + 20)
 	for i in range(count):
 		base, size, start = struct.unpack_from('<III', data, pe + 24 + opt_size + 40 * i + 12)
@@ -204,6 +205,31 @@ def codeview(dll):
 	raise ValueError(f'No PDB identity: {dll}')
 
 
+def layout_dll(build):
+	# Release server header environment without the x64 platform defines or runtime.
+	# Link only to package the compiler's type stream into a DIA-readable PDB.
+	vc = VS / 'VC/Auxiliary/Build/vcvarsall.bat'
+	src = ROOT / 'src'
+	server = src / 'game/server'
+	includes = [server / p for p in ('nextbot', 'nextbot/player', 'nextbot/path', 'terror', '.', 'cstrike',
+		'cstrike/bot', 'cstrike/bot/states', 'cstrike/control', 'cstrike/hostage', 'generated_proto')]
+	includes += [src / p for p in ('game/shared/terror', 'common', 'public', 'public/tier0', 'public/tier1',
+		'thirdparty/protobuf-2.5.0/src', 'game/shared', 'utils/common', 'game/shared/cstrike/control',
+		'game/shared/cstrike', 'game/shared/cstrike/bot')]
+	defines = ('VPC CSTRIKE_REL_BUILD=1 RAD_TELEMETRY_DISABLED SURVIVAL_MODE_ENABLED=1 WIN32 NDEBUG _WINDOWS '
+		'_USRDLL _CRT_SECURE_NO_DEPRECATE DLLNAME=server COMPILER_MSVC COMPILER_MSVC32 _DLL_EXT=.dll AVI_VIDEO WMV_VIDEO '
+		'PROTOBUF GAME_DLL VECTOR VERSION_SAFE_STEAM_API_INTERFACES BOTS CSTRIKE_DLL TERROR TERRORANIMSTATE '
+		'LEFT4DEAD _DLL_PREFIX= _EXTERNAL_DLL_EXT=.dll VPCGAME=l4d2 VPCGAMECAPS=L4D2')
+	flags = ' '.join(f'/external:I"{path}"' for path in includes)
+	cmd = (f'call "{vc}" amd64_x86 10.0.26100.0 -vcvars_ver=14.44 && '
+		f'cl /nologo /std:c++17 /MD /Zi /Gy /Gw /Zc:inline /W4 /external:W0 {flags} '
+		+ ' '.join('/D' + d for d in defines.split()) +
+		f' "{TOOLS}/sm_layout.cpp" ucrt.lib /link /out:sm_layout.dll /dll /debug:full /opt:ref /incremental:no')
+	subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', TOOLS / 'affinity.ps1',
+		'-Cmd', cmd], cwd=build, check=True)
+	return build / 'sm_layout.dll'
+
+
 def symbols(game, build):
 	vc = VS / 'VC/Auxiliary/Build/vcvars64.bat'
 	cmd = (f'call "{vc}" && cl /nologo /EHsc /O2 /W4 /std:c++17 /external:I"{DIA}/include" /external:W0 '
@@ -212,12 +238,14 @@ def symbols(game, build):
 		'-Cmd', cmd], cwd=build, check=True)
 	index = defaultdict(set)
 	ids = {}
-	for lib in ('server', 'engine', 'engine_ds'):
-		dll = game / ('left4slop2' if lib == 'server' else '') / 'bin/x64' / (lib + '.dll')
+	for lib in ('x86', 'server', 'engine', 'engine_ds'):
+		dll = layout_dll(build) if lib == 'x86' else (
+			game / ('left4slop2' if lib == 'server' else '') / 'bin/x64' / (lib + '.dll'))
 		if lib == 'engine_ds' and not dll.exists():
 			continue
 		identity = codeview(dll)
-		ids[lib] = identity.hex()
+		if lib != 'x86':
+			ids[lib] = identity.hex()
 		guid = '{' + str(uuid.UUID(bytes_le=identity[:16])) + '}'
 		age = str(int.from_bytes(identity[16:], 'little'))
 		output = subprocess.check_output([build / 'sm_symbols.exe', DIA / 'bin/amd64/msdia140.dll',
@@ -229,14 +257,21 @@ def symbols(game, build):
 				index[lib, 'bases', name].add((int(value), args[0]))
 			elif kind == 'FIELD':
 				index[lib, 'fields', name].add((int(value), args[0]))
+			elif kind == 'MEM':
+				field, size, stride, category, target = args
+				index[lib, 'members', name].add((field, int(value), int(size), int(stride), category, target))
 			elif kind == 'OBJECT':
 				index[lib, 'object', (name, int(args[0]))].add(args[1])
 			elif kind in ('ABI', 'VABI'):
 				index[lib, 'prototype', (kind, int(value), name)].add(args[0])
+				index[lib, 'shape', (kind, int(value), name)].add(args[1])
 				if kind == 'ABI':
 					index[lib, 'rva-type', int(value)].add(args[0])
+					index[lib, 'result', int(value)].add(args[1].split('|')[0])
 			if kind == 'V':
 				index[lib, kind, name + '/' + str(int(args[0]) - 1)].add(int(value))
+		if index[lib, 'WORD', 'pointer'] != {4 if lib == 'x86' else 8}:
+			raise ValueError(f'Unexpected machine for {dll}')
 	return index, ids
 
 
@@ -391,7 +426,7 @@ MEMBER = {
 	'm_lifeState': 'CBaseEntity::m_lifeState', 'm_iHealth': 'CBaseEntity::m_iHealth',
 	'GetTEName': 'CBaseTempEntity::m_pszName', 'GetTENext': 'CBaseTempEntity::m_pNext',
 	'InfoChanged': 'CBaseClient::m_bConVarsChanged', 'LobbyReservationOffset': 'CBaseServer::m_nReservationCookie',
-	'm_iszScriptId': 'CBaseEntity::m_iszScriptId', 'EHandleOffset': 'CBaseEntity::m_RefEHandle',
+	'm_iszScriptId': 'CDirector::m_Scripts', 'EHandleOffset': 'CBaseEntity::m_RefEHandle',
 	'm_rescueCheckTimer': 'CDirector::m_rescueTimer', 'm_PendingMobCount': 'ZombieManager::m_pendingMobCount',
 	'MobSpawnTimer': 'CDirector::m_mobSpawnTimer', 'OnBeginRoundSetupTime': 'CDirectorScavengeMode::m_roundSetupTimer',
 	'VersusMaxCompletionScore': 'CTerrorGameRules::m_iVersusMaxCompletionScore',
@@ -472,12 +507,6 @@ OBJECTS = {'ammoDef': 'ammoDef', 'ServerAddr': 'sv', 'WeaponInfoDatabase': 'Weap
 	'CTerrorPlayer::RoundRespawn::Address': 'g_PreserveCheckpointStats', 'VanillaModeAddress': 'g_AddonPolicy'}
 
 
-OBJECT_FIELDS = {
-	'CGameMovement::SetGroundEntity': [(1, 4, 'CGameMovement::player'), (2, 76, 'CGameTrace::m_pEnt')],
-	'CTerrorPlayer::WantsLagCompensationOnEntity': [(2, 36, 'CUserCmd::buttons'), (2, 40, 'CUserCmd::impulse')],
-}
-
-
 def pointer_layouts(index, lib):
 	# The concrete server class includes template and multiple-inheritance bases.
 	# Never widen an ambiguous union field or a slot shared with a scalar in another TU.
@@ -506,6 +535,249 @@ def pointer_layouts(index, lib):
 		pointers.difference_update(offset for offset, kind in fields if kind != 'p')
 		if pointers:
 			yield owner, entity, ' '.join(map(str, sorted(pointers)))
+
+
+def unique(index, *key):
+	values = index.get(key, ())
+	return next(iter(values)) if len(values) == 1 else None
+
+
+def layout_fields(index, lib, owner):
+	fields = defaultdict(set)
+	for name, offset, size, stride, kind, target in index.get((lib, 'members', owner), ()):
+		fields[name].add((offset, stride, size // stride, kind, target))
+	for offset, name in index.get((lib, 'bases', owner), ()):
+		size = unique(index, lib, 'SIZE', name)
+		if size:
+			fields['@' + name].add((offset, size, 1, 'B', name))
+	return fields
+
+
+def retail_shapes(report):
+	# Read only MSVC metadata: complete object locators in .rdata and their
+	# class hierarchies. No code bytes, opcode patterns or retail addresses go to Pawn.
+	base = Path(os.environ['ProgramFiles(x86)']) / 'Steam/steamapps/common/Left 4 Dead 2'
+	image = (base / 'left4dead2/bin/server.dll').read_bytes()
+	pe, = struct.unpack_from('<I', image, 60)
+	machine, count = struct.unpack_from('<HH', image, pe + 4)
+	if machine != 0x14c:
+		raise ValueError('Expected retail Win32 server.dll for RTTI')
+	preferred, = struct.unpack_from('<I', image, pe + 52)
+	optional, = struct.unpack_from('<H', image, pe + 20)
+	sections = {}
+	for i in range(count):
+		header = pe + 24 + optional + 40 * i
+		name, start, length, pos = struct.unpack_from('<8s4xIII', image, header)
+		sections[name.rstrip(b'\0')] = preferred + start, memoryview(image)[pos:pos + length]
+	ro, records = sections[b'.rdata']
+	rw, names = sections[b'.data']
+	# The MSVC type descriptor starts with the type_info vftable and spare word.
+	types = {rw + match.start() - 8: match[1].decode('ascii')
+		for match in re.finditer(rb'\.\?A[VU](\w+)@@\x00', names)}
+	shapes = defaultdict(set)
+	for pos in range(0, len(records) - 19, 4):
+		sig, offset, ctor, descriptor, hierarchy = struct.unpack_from('<5I', records, pos)
+		if sig or offset or ctor or descriptor not in types or not 0 <= hierarchy - ro <= len(records) - 16:
+			continue
+		sig, flags, n, bases = struct.unpack_from('<4I', records, hierarchy - ro)
+		if sig or flags & 2 or not n or not 0 <= bases - ro <= len(records) - 4 * n:
+			continue
+		# Base descriptors are a preorder traversal. Skip descendants of each
+		# direct nonvirtual base using numContainedBases, not name matching.
+		direct = []
+		i = 0
+		while i < n:
+			ptr, = struct.unpack_from('<I', records, bases - ro + 4 * i)
+			if not 0 <= ptr - ro <= len(records) - 24:
+				break
+			parent, children, member, vbptr = struct.unpack_from('<IIii', records, ptr - ro)
+			if parent not in types or vbptr != -1:
+				break
+			if not i:
+				if parent != descriptor or children != n - 1:
+					break
+				i = 1
+			else:
+				direct.append((types[parent], member))
+				i += 1 + children
+		if i == n:
+			shapes[types[descriptor]].add(tuple(direct))
+	report.append(f'Retail Win32 server.dll {hashlib.sha256(image).hexdigest()} RTTI: {len(shapes)} shapes')
+	return {k: dict(next(iter(v))) for k, v in shapes.items() if len(v) == 1}
+
+
+def emit_views(index, keys, report):
+	# Keep arrays compact. A record is offset32,offset64,stride32,stride64,count,kind,name,type.
+	# Zero count denotes a flexible array; its extent is read from the containing vector.
+	owners = set()
+	shapes = retail_shapes(report)
+	for lib, group, owner in sorted(k for k in index if k[:2] == ('x86', 'SIZE')):
+		small = unique(index, lib, group, owner)
+		large = unique(index, 'server', group, owner)
+		shape = shapes.get(owner)
+		# A primary locator and no bases prove the presence of a vptr. A declared
+		# field at zero in the header proves its absence. Only shift simple roots.
+		prefix = 0
+		if shape == {} and not index.get((lib, 'bases', owner)) and 0 in index.get((lib, 'MEM', owner), ()):
+			prefix = unique(index, lib, 'WORD', 'pointer')
+			report.append(f'RTTI: {owner} adds primary vptr (+{prefix}), no bases')
+			# Some TUs omit trailing script state. Only use the common prefix.
+			large = min(index.get(('server', group, owner), ()), default=None)
+		if not small or not large or any(c in owner for c in '"\\;|'):
+			continue
+		left, right = (layout_fields(index, module, owner) for module in (lib, 'server'))
+		small += prefix
+		bases = {name: offset for offset, name in index.get((lib, 'bases', owner), ())}
+		if shape is not None and bases != shape and bases.keys() == shape.keys():
+			report.append(f'RTTI: {owner} direct bases {bases} -> {shape}')
+		else:
+			shape = None
+		rows = []
+		for field in left.keys() & right.keys():
+			if len(left[field]) != 1 or len(right[field]) != 1:
+				continue
+			x, step, count, kind, target = next(iter(left[field]))
+			y, width, n, category, native = next(iter(right[field]))
+			if (count, kind, target) != (n, category, native) or any(c in target + field for c in '"\\;|'):
+				continue
+			if y + n * width > large:
+				continue
+			x += prefix
+			if shape and kind == 'B':
+				x = shape[target]
+				boundary = min((d for d in shape.values() if d > x), default=small)
+				step = min(step, boundary - x)
+			rows.append((x, y, step, width, count, kind, field, target))
+		if not rows:
+			continue
+		owners.add(owner)
+		# SMC has a bounded line buffer. Split at record boundaries, not inside a template name.
+		chunks = [f'{small} {large};']
+		for record in sorted(rows):
+			text = '|'.join(map(str, record)) + ';'
+			if len(chunks[-1]) + len(text) > 2048:
+				chunks.append('')
+			chunks[-1] += text
+		for part, text in enumerate(chunks):
+			keys[f'layout:{part}:{owner}'] = text
+	return owners
+
+
+def offset32(index, key, entry):
+	if key in COMPOSITE:
+		base, part, count = COMPOSITE[key]
+		x, stride = (unique(index, 'x86', 'M', name) for name in (base, part))
+		return None if None in (x, stride) else x + count * stride
+	if 'virtual' in entry:
+		return unique(index, 'x86', 'V', entry['virtual'])
+	return unique(index, 'x86', 'M', entry['member'].removesuffix('@SetCampaignScores'))
+
+
+def verify_views(index, data, result, report):
+	# Retail facts are assertions for the report only, never translation rules.
+	report.append('key\treference Windows\theader x86\tserver x64\tcomparison')
+
+	def compare(key, expected, small, large):
+		status = 'unresolved' if small is None else 'match' if str(small) == str(expected) else 'mismatch'
+		report.append(f'{key}\t{expected}\t{small}\t{large}\t{status}')
+
+	for key, raw in data['Offsets'].items():
+		entry = result['Offsets'].get(key)
+		if 'windows' in dict(raw):
+			compare(key, dict(raw)['windows'], offset32(index, key, entry) if entry else None,
+				entry['windows64'] if entry else None)
+	vector = result['Keys']['object:TheNavAreas']
+	scope = 'CScriptScopeT<CDefScriptScopeBase>'
+	variant = 'CVariantBase<CVariantDefaultAllocator>'
+	for key, expected in {
+		'CNavArea::m_id': 140, 'CNavAreaCriticalData::m_nwCorner': 4, 'CNavAreaCriticalData::m_seCorner': 16,
+		'CNavAreaCriticalData::m_center': 44, 'CNavAreaCriticalData::m_neZ': 36, 'CNavAreaCriticalData::m_swZ': 40,
+		'CNavAreaCriticalData::m_connect': 88, 'CNavAreaCriticalData::m_ladder': 104,
+		'CNavAreaCriticalData::m_elevator': 132, 'CNavLadder::m_ladderEntity': 56, 'sizeof(NavConnect)': 8,
+		vector + '::m_Size': 12, 'sizeof(pointer)': 4, f'sizeof({scope})': 12, variant + '::m_type': 8,
+		'CGameTrace::m_pEnt': 76, 'CAmmoDef::m_nAmmoIndex': 4, 'CAmmoDef::m_AmmoType': 8,
+		'sizeof(Ammo_t)': 52, 'ConVar::m_pParent': 28, 'ConCommandBase::m_pszName': 12,
+		'ConVar::CVValue_t::m_fValue': 44, 'ConVar::CVValue_t::m_nValue': 48,
+	}.items():
+		def measure(module):
+			if key == 'sizeof(pointer)':
+				return unique(index, module, 'WORD', 'pointer')
+			if key.startswith('sizeof('):
+				return unique(index, module, 'M', key)
+			owner, field = key.rsplit('::', 1)
+			parts = layout_fields(index, module, owner).get(field, ())
+			if len(parts) != 1:
+				return None
+			value = next(iter(parts))[0]
+			if owner == 'CNavAreaCriticalData':
+				value += unique(index, module, 'M', 'CNavArea::CNavAreaCriticalData')
+			if owner == 'ConVar::CVValue_t':
+				value += unique(index, module, 'M', 'ConVar::m_Value')
+			return value
+		compare(key, expected, measure('x86'), measure('server'))
+
+
+def emit_call_types(index, resolved, owners):
+	core = resolved['core.games']['Keys']
+	sdk = resolved['sdktools.games']['Keys']
+	# These server factories always create the concrete subtype, even where a public
+	# getter or global declares just its base. Accept only zero-displacement bases.
+	for concrete in ('TerrorNavArea', 'TerrorNavMesh', 'CTerrorWeaponInfo', 'CTerrorGameRules'):
+		if concrete in owners:
+			for offset, base in index.get(('server', 'bases', concrete), ()):
+				if offset == 0 and (0, base) in index.get(('x86', 'bases', concrete), ()):
+					core['concrete:' + base] = concrete
+	points = set(VIRTUAL)
+	for out in resolved.values():
+		keys = out['Keys']
+		points.update(out['Functions'])
+		for key, entry in out['Signatures'].items():
+			lib, rva = entry['library'], int(entry['windows64'][4:], 16)
+			shape = unique(index, lib, 'shape', ('ABI', rva, entry['symbol']))
+			shared = unique(index, lib, 'result', rva)
+			if shared and shared.startswith('*'):
+				sdk[f'return:{lib}:{rva:x}'] = shared[1:]
+			result = shape.split('|')[0] if shape else shared
+			if result and result.startswith('*'):
+				keys['return:1:' + key] = result[1:]
+		for key, entry in out['Addresses'].items():
+			target = keys.get('return:1:' + entry['signature'])
+			if target:
+				keys['return:2:' + key] = target
+		for key, entry in out['Offsets'].items():
+			if 'virtual' in entry:
+				name = entry['virtual'].split('/')[0].removesuffix('(char*)')
+				shape = unique(index, 'server', 'shape', ('VABI', int(entry['windows64']), name))
+				if shape and shape.startswith('*'):
+					keys['return:0:' + key] = shape.split('|')[0][1:]
+			else:
+				# Core C++ callers always get native offsets. Pawn sees one coordinate system.
+				name = COMPOSITE[key][0] if key in COMPOSITE else entry['member']
+				if name.rsplit('::', 1)[0] in owners:
+					small = offset32(index, key, entry)
+					if small is not None:
+						keys['view:' + key] = str(small)
+	# The named registry can carry a receiver explicitly as argument one. Key by
+	# arity as well as name, so the presence of that receiver never shifts fields.
+	points.update(name for lib, kind, name in index if lib == 'server' and kind == 'R'
+		and '::' in name and name.split('::')[0] in owners)
+	for point in sorted(points):
+		if point in VIRTUAL:
+			name = VIRTUAL[point]
+			slot = unique(index, 'server', 'V', name)
+			proto = ('VABI', slot, name.split('/')[0].removesuffix('(char*)'))
+		else:
+			proto = ('ABI', unique(index, 'server', 'R', point), point)
+		shape = unique(index, 'server', 'shape', proto)
+		if not shape:
+			continue
+		args = shape.split('|')[1:]
+		if not any(t.startswith('*') and t[1:] in owners for t in args):
+			continue
+		for params in (args, ['*' + point.split('::')[0], *args]):
+			for i, target in enumerate(params, 1):
+				if target.startswith('*') and target[1:] in owners:
+					core[f'argument:{point}:{len(params)}:{i}'] = target[1:]
 
 
 def prototype(index, lib, kind, value, name):
@@ -683,17 +955,6 @@ def resolve(data, index, ids, sdktools):
 	for key, signature_info in result['Signatures'].items():
 		if key in ('Vocalize', 'CThrow::ActivateAbililty'):
 			result['Keys']['function:' + key] = 'OnVocalize' if key == 'Vocalize' else key
-	# Explicit retail object offsets used by DHookParam.GetObjectVar. Use the same
-	# argument ordinal, but the field's real offset from this build's type information.
-	for function, fields in OBJECT_FIELDS.items():
-		if function in data['Functions']:
-			mapped = []
-			for ordinal, original, field in fields:
-				offset = lookup('server', 'M', field)
-				if offset is None:
-					raise ValueError(f'No unique field for {function}: {field}')
-				mapped.append(f'{ordinal}:{original}:{offset}')
-			result['Keys']['object-fields:' + function] = ' '.join(mapped)
 	for key, meta in data['Functions'].items():
 		info = dict(meta)
 		target = info.get('signature', info.get('offset'))
@@ -789,6 +1050,10 @@ def generate(game, fork, dest, zonemod=False):
 			continue
 		inputs[name] = source(folder)
 	resolved = {name: resolve(data, index, ids, name == 'sdktools.games') for name, data in inputs.items()}
+	views = emit_views(index, resolved['core.games']['Keys'], report)
+	report.append(f'Paired x86/x64 layouts: {len(views)}')
+	emit_call_types(index, resolved, views)
+	verify_views(index, inputs['left4dhooks.l4d2'], resolved['left4dhooks.l4d2'], report)
 	objects = {owner for out in resolved.values() for key, owner in out['Keys'].items()
 		if key.startswith('object:')}
 	for lib in ('engine', 'server'):

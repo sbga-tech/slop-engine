@@ -1,9 +1,10 @@
-// Export named RVAs, declared fields and introductory virtual slots from a matching x64 PDB.
+// Export RVAs, layouts and call shapes from matching server and engine PDBs.
 #include <windows.h>
 #include <wrl/client.h>
 #include <dia2.h>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 using Microsoft::WRL::ComPtr;
 
@@ -79,6 +80,25 @@ static char Kind( IDiaSymbol *type )
 	}
 }
 
+// Preserve pointer depth. In particular CUtlMemory<T *>::m_pMemory is a T **,
+// not a pointer to a single T. DIA gives CV-qualified UDTs the same name.
+static std::wstring TypeName( IDiaSymbol *type )
+{
+	ComPtr<IDiaSymbol> child;
+	if ( Kind( type ) == 'p' || Kind( type ) == 'r' )
+	{
+		if ( type->get_type( &child ) != S_OK )
+			return L"?";
+		return L"*" + TypeName( child.Get() );
+	}
+	BSTR name = nullptr;
+	if ( type->get_name( &name ) != S_OK )
+		return std::wstring( 1, static_cast<wchar_t>( Kind( type ) ) );
+	std::wstring text( name );
+	SysFreeString( name );
+	return text.empty() ? L"?" : text;
+}
+
 static void Signature( IDiaSymbol *function, DWORD value, const wchar_t *owner, BSTR name )
 {
 	ComPtr<IDiaSymbol> signature, result;
@@ -87,6 +107,7 @@ static void Signature( IDiaSymbol *function, DWORD value, const wchar_t *owner, 
 		 signature->findChildren( SymTagFunctionArgType, nullptr, nsNone, &args ) != S_OK )
 		return;
 	char types[128] = { Kind( result.Get() ) };
+	std::wstring shape = TypeName( result.Get() );
 	size_t n = 1;
 	ComPtr<IDiaSymbol> param, type;
 	ULONG count;
@@ -96,15 +117,21 @@ static void Signature( IDiaSymbol *function, DWORD value, const wchar_t *owner, 
 			return;
 		param->get_type( type.ReleaseAndGetAddressOf() );
 		types[n++] = Kind( type.Get() );
+		shape += L"|" + TypeName( type.Get() );
 	}
 	if ( owner )
-		printf( "VABI\t%lu\t%ls::%ls\t%s\n", value, owner, name, types );
+		printf( "VABI\t%lu\t%ls::%ls\t%s\t%ls\n", value, owner, name, types, shape.c_str() );
 	else
-		printf( "ABI\t%lu\t%ls\t%s\n", value, name, types );
+		printf( "ABI\t%lu\t%ls\t%s\t%ls\n", value, name, types, shape.c_str() );
 }
+
+static DWORD slotSize = 8;
 
 static void Layout( IDiaSymbol *type, BSTR owner )
 {
+	ULONGLONG size = 0;
+	if ( type->get_length( &size ) == S_OK && size )
+		printf( "SIZE\t%llu\t%ls\n", size, owner );
 	// Include template bases: infected bots inherit CTerrorPlayer through NextBotPlayer<T>.
 	Children( type, SymTagBaseClass, [&]( IDiaSymbol *base, BSTR name ) {
 		LONG offset;
@@ -115,12 +142,8 @@ static void Layout( IDiaSymbol *type, BSTR owner )
 				printf( "M\t%ld\t%ls::%ls\n", offset, owner, name );
 		}
 	} );
-	if ( !wcscmp( owner, L"CountdownTimer" ) || !wcscmp( owner, L"IntervalTimer" ) )
-	{
-		ULONGLONG size;
-		Check( type->get_length( &size ) );
+	if ( size )
 		printf( "M\t%llu\tsizeof(%ls)\n", size, owner );
-	}
 	Children( type, SymTagData, [&]( IDiaSymbol *field, BSTR name ) {
 		DWORD location;
 		LONG offset;
@@ -130,8 +153,21 @@ static void Layout( IDiaSymbol *type, BSTR owner )
 			if ( !wcschr( owner, '<' ) )
 				printf( "M\t%ld\t%ls::%ls\n", offset, owner, name );
 			ComPtr<IDiaSymbol> fieldType;
-			if ( field->get_type( &fieldType ) == S_OK )
-				printf( "FIELD\t%ld\t%ls\t%c\t%ls\n", offset, owner, Kind( fieldType.Get() ), name );
+			ULONGLONG length, stride;
+			if ( field->get_type( &fieldType ) != S_OK || fieldType->get_length( &length ) != S_OK )
+				return;
+			printf( "FIELD\t%ld\t%ls\t%c\t%ls\n", offset, owner, Kind( fieldType.Get() ), name );
+			DWORD tag;
+			while ( fieldType->get_symTag( &tag ) == S_OK && tag == SymTagArrayType )
+			{
+				ComPtr<IDiaSymbol> element;
+				if ( fieldType->get_type( &element ) != S_OK )
+					return;
+				fieldType = element;
+			}
+			if ( fieldType->get_length( &stride ) == S_OK && stride )
+				printf( "MEM\t%ld\t%ls\t%ls\t%llu\t%llu\t%c\t%ls\n", offset, owner, name, length, stride,
+					Kind( fieldType.Get() ), TypeName( fieldType.Get() ).c_str() );
 		}
 	} );
 	Children( type, SymTagFunction, [&]( IDiaSymbol *method, BSTR name ) {
@@ -145,7 +181,7 @@ static void Layout( IDiaSymbol *type, BSTR owner )
 			ComPtr<IDiaSymbol> signature;
 			DWORD args;
 			Check( method->get_type( &signature ) );
-			Signature( method, offset / 8, owner, name );
+			Signature( method, offset / slotSize, owner, name );
 			Check( signature->get_count( &args ) );
 			// Same arity, but only the named-key overload has a pointer as its second parameter.
 			if ( !wcscmp( owner, L"IScriptVM" ) && !wcscmp( name, L"GetValue" ) )
@@ -156,9 +192,9 @@ static void Layout( IDiaSymbol *type, BSTR owner )
 				DWORD tag;
 				if ( params->Item( 1, &param ) == S_OK && param->get_type( &arg ) == S_OK &&
 					 arg->get_symTag( &tag ) == S_OK && tag == SymTagPointerType )
-					printf( "V\t%lu\t%ls::%ls(char*)\t%lu\n", offset / 8, owner, name, args );
+					printf( "V\t%lu\t%ls::%ls(char*)\t%lu\n", offset / slotSize, owner, name, args );
 			}
-			printf( "V\t%lu\t%ls::%ls\t%lu\n", offset / 8, owner, name, args );
+			printf( "V\t%lu\t%ls::%ls\t%lu\n", offset / slotSize, owner, name, args );
 		}
 	} );
 }
@@ -182,6 +218,11 @@ int wmain( int argc, wchar_t **argv )
 	Check( source->openSession( &session ) );
 	ComPtr<IDiaSymbol> scope;
 	Check( session->get_globalScope( &scope ) );
+	DWORD machine;
+	Check( scope->get_machineType( &machine ) );
+	if ( machine == IMAGE_FILE_MACHINE_I386 )
+		slotSize = 4;
+	printf( "WORD\t%lu\tpointer\n", slotSize );
 	Children( scope.Get(), SymTagFunction, Address );
 	// Full MSVC names distinguish overloads which have the same DIA function name.
 	Children( scope.Get(), SymTagPublicSymbol, []( IDiaSymbol *symbol, BSTR name ) {
