@@ -234,23 +234,10 @@ int wmain( int argc, wchar_t **argv )
 		if ( *name == '?' )
 			Address( symbol, name );
 	} );
-	// Some TUs disagree on the layout of CTerrorGameRules. Use the type attached to the
-	// implementation of its score setter rather than a header-only view from another module.
 	Children( scope.Get(), SymTagFunction, []( IDiaSymbol *function, BSTR name ) {
 		DWORD rva;
 		if ( function->get_relativeVirtualAddress( &rva ) == S_OK && rva )
 			Signature( function, rva, nullptr, name );
-		if ( wcscmp( name, L"CTerrorGameRules::SetCampaignScores" ) )
-			return;
-		ComPtr<IDiaSymbol> owner;
-		if ( function->get_classParent( &owner ) == S_OK )
-		{
-			Children( owner.Get(), SymTagData, []( IDiaSymbol *field, BSTR member ) {
-				LONG offset;
-				if ( field->get_offset( &offset ) == S_OK )
-					printf( "M\t%ld\tCTerrorGameRules::%ls@SetCampaignScores\n", offset, member );
-			} );
-		}
 	} );
 	Children( scope.Get(), SymTagData, []( IDiaSymbol *symbol, BSTR name ) {
 		Address( symbol, name );

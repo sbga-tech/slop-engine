@@ -681,7 +681,7 @@ def offset32(index, key, entry):
 		return None if None in (x, stride) else x + count * stride
 	if 'virtual' in entry:
 		return unique(index, 'x86', 'V', entry['virtual'])
-	return unique(index, 'x86', 'M', entry['member'].removesuffix('@SetCampaignScores'))
+	return unique(index, 'x86', 'M', entry['member'])
 
 
 def verify_views(index, data, result, report):
@@ -696,7 +696,7 @@ def verify_views(index, data, result, report):
 		entry = result['Offsets'].get(key)
 		if 'windows' in dict(raw):
 			compare(key, dict(raw)['windows'], offset32(index, key, entry) if entry else None,
-				entry['windows64'] if entry else None)
+				(entry['prop'] + '+' + entry['prop_delta'] if 'prop' in entry else entry['windows64']) if entry else None)
 	vector = result['Keys']['object:TheNavAreas']
 	scope = 'CScriptScopeT<CDefScriptScopeBase>'
 	variant = 'CVariantBase<CVariantDefaultAllocator>'
@@ -872,7 +872,21 @@ def resolve(data, index, ids, sdktools):
 		kind = 'V' if key in VIRTUAL or key in ('CBaseEntity::AcceptInput', 'CBaseGrenade::Detonate',
 			'CAmmoDef::MaxCarry') or key.startswith(('IVEngineServer::', 'IPhysicsObject::')) else 'M'
 		if name.startswith('CTerrorGameRules::m_'):
-			name += '@SetCampaignScores'
+			# The embedded Steam callback has different pointer-to-member sizes across
+			# TUs. Anchor the score block in the live send table; every PDB variant
+			# must agree on the relative displacement, never pick an absolute offset.
+			prop = 'm_iCampaignScore'
+			anchor = 'CTerrorGameRules::' + prop
+			fields = index[lib, 'M', name]
+			anchors = index[lib, 'M', anchor]
+			if not fields or not anchors:
+				raise ValueError(f'Missing rules field {name} or {anchor}')
+			delta = min(fields) - min(anchors)
+			if fields != {offset + delta for offset in anchors}:
+				raise ValueError(f'Inconsistent rules displacement for {name}')
+			result['Offsets'][key] = {'class': 'CTerrorGameRulesProxy', 'prop': prop,
+				'prop_delta': str(delta), 'member': name}
+			continue
 		if key in zone_offsets:
 			value = zone_offsets[key]
 			name = 'Zone data'

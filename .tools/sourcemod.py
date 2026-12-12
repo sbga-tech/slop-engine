@@ -15,7 +15,7 @@ import sm_plugins
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parents[1] if ROOT.parent.name == '.wt' else ROOT
 FORK = WORKSPACE.parent / 'sourcemod-left4slop2'
-REVISION = '6296c5145e056fec6f6c5faa61e8c18ec34b7f75'
+REVISION = '923e6b2482b518e0d3ea44094a22edc1c3ecf016'
 # The local import contains these exact codeload snapshots (AMTL also under SourcePawn).
 # Only AMBuild needs downloading at build time. SP 1.12 vm/AMBuilder selects interpreter on x86_64.
 ARCHIVES = {

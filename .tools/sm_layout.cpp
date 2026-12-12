@@ -27,6 +27,7 @@
 #include "zombieplayerbot/charger/charger.h"
 #include "zombieplayerbot/spitter/spitter.h"
 #include "zombieplayerbot/jockey/jockey.h"
+#include "zombiebot/infected/infectedshoved.h"
 #include "basegrenade_shared.h"
 #include "world.h"
 
@@ -62,6 +63,7 @@ struct CLayoutRoots
 	CMeleeWeaponInfo melee;
 	CInferno inferno;
 	CBaseGrenade grenade;
+	InfectedShoved shoved;
 };
 
 extern "C" __declspec( dllexport ) int LayoutSize( CLayoutRoots *roots )
