@@ -475,15 +475,21 @@ CCollisionEvent::CCollisionEvent()
 }
 
 int CCollisionEvent::ShouldCollide( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 )
-#if _DEBUG
 {
-	int x0 = ShouldCollide_2( pObj0, pObj1, pGameData0, pGameData1 );
-	int x1 = ShouldCollide_2( pObj1, pObj0, pGameData1, pGameData0 );
-	Assert( x0 == x1 );
-	return x0;
+	auto original = [&]()
+	{
+		int result = ShouldCollide_2( pObj0, pObj1, pGameData0, pGameData1 );
+		Assert( result == ShouldCollide_2( pObj1, pObj0, pGameData1, pGameData0 ) );
+		return result;
+	};
+	// Don't dispatch the debug symmetry check twice or enter script from worker threads.
+	if ( !g_ServerGamePoints.m_PhysicsPair.m_Listener || pObj0 == pObj1 || !ThreadInMainThread() )
+		return original();
+	ServerHooks::CEntityEvent pair{ static_cast<CBaseEntity *>( pGameData0 ), static_cast<CBaseEntity *>( pGameData1 ) };
+	return g_ServerGamePoints.m_PhysicsPair.Invoke( original, pair );
 }
+
 int CCollisionEvent::ShouldCollide_2( IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1 )
-#endif
 {
 	CallbackContext check( this );
 

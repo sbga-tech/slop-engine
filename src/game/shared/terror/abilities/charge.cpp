@@ -796,8 +796,14 @@ void CCharge::DoImpactProbe()
 			info.SetDamagePosition( pTheTrace->m_pEnt->WorldSpaceCenter() );
 			info.SetAttacker( owner );
 			info.SetInflictor( owner );
+			EHANDLE prop = pTheTrace->m_pEnt;
 			pTheTrace->m_pEnt->TakeDamage( info );
-			return;
+			// A light prop which neither broke nor moved is still an obstacle (shqke/impactfix).
+			if ( !prop || !prop->IsAlive() || prop->IsMarkedForDeletion() )
+				return;
+			pPhys = prop->VPhysicsGetObject();
+			if ( !pPhys || !pPhys->IsAsleep() )
+				return;
 		}
 	}
 

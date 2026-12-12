@@ -14,7 +14,7 @@ import sm_gamedata
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parents[1] if ROOT.parent.name == '.wt' else ROOT
 FORK = WORKSPACE.parent / 'sourcemod-left4slop2'
-REVISION = 'f442aa864a10c4ead704b5f1bada025d4a8f040c'
+REVISION = '0ad3065a4b3391c93cc4046c0dd19da799f60eed'
 # The local import contains these exact codeload snapshots (AMTL also under SourcePawn).
 # Only AMBuild needs downloading at build time. SP 1.12 vm/AMBuilder selects interpreter on x86_64.
 ARCHIVES = {
@@ -91,8 +91,8 @@ def stage(fork, obj, game, probe=False):
 	stage_plugins(obj, addon / 'plugins', probe)
 	for binary in obj.glob('*.ext.dll'):
 		shutil.copy2(binary, addon / 'extensions/x64')
-	for name in ('sdkhooks', 'sdktools', 'actions'):
-		(addon / 'extensions' / (name + '.autoload')).touch()
+	for marker in obj.glob('*.autoload'):
+		shutil.copy2(marker, addon / 'extensions')
 	for name in ('gamedata', 'translations', 'licenses'):
 		shutil.copytree(fork / name, addon / name, dirs_exist_ok=True)
 	# Campaign installs have no mapcycle. Seed the engine's default from the mounted BSPs;

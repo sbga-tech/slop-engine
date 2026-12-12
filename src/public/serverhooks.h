@@ -214,6 +214,11 @@ struct CGamePoints
 	CPoint<void, QueryCvarCookie_t, edict_t *, EQueryCvarValueStatus, const char *, const char *> m_QueryFinished;
 	CEntityPoints m_Entities;
 	CEntityAPI m_API;
+	CPoint<int, CEntityEvent> m_PassServerEntityFilter;
+	CPoint<int, CEntityEvent> m_PhysicsPair;
+	CPoint<bool, int, const char *> m_CastVote;
+	CPoint<bool> m_BlockGameVote;
+	CPoint<bool> m_ResolveBotCollision;
 };
 
 #define SERVER_ENGINE_POINTS_VERSION "ServerEnginePoints001"

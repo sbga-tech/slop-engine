@@ -32,6 +32,7 @@
 	#include "c_te_effect_dispatch.h"
 #else
 	#include "te_effect_dispatch.h"
+	#include "serverhooks.h"
 
 bool NPC_CheckBrushExclude( CBaseEntity *pEntity, CBaseEntity *pBrush );
 #endif
@@ -242,16 +243,20 @@ bool PassServerEntityFilter( const IHandleEntity *pTouch, const IHandleEntity *p
 	if ( !pEntTouch || !pEntPass )
 		return true;
 
-	// don't clip against own missiles
-	if ( pEntTouch->GetOwnerEntity() == pEntPass )
-		return false;
-	
-	// don't clip against owner
-	if ( pEntPass->GetOwnerEntity() == pEntTouch )
-		return false;	
-
-
-	return true;
+	auto original = [&]()
+	{
+		// Don't clip against owner or own missiles.
+		return pEntTouch->GetOwnerEntity() != pEntPass && pEntPass->GetOwnerEntity() != pEntTouch;
+	};
+#ifdef GAME_DLL
+	const auto &point = g_ServerGamePoints.m_PassServerEntityFilter;
+	if ( point.m_Listener && ThreadInMainThread() )
+	{
+		ServerHooks::CEntityEvent pair{ const_cast<CBaseEntity *>( pEntTouch ), const_cast<CBaseEntity *>( pEntPass ) };
+		return point.Invoke( original, pair ) != 0;
+	}
+#endif
+	return original();
 }
 
 

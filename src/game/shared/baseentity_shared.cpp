@@ -650,6 +650,9 @@ bool CBaseEntity::ShouldCollide( int collisionGroup, int contentsMask ) const
 	return true;
 #ifdef GAME_DLL
 	};
+	// CTraceFilterSimple also runs on workers. Only simulation-thread queries may enter SourcePawn.
+	if ( !g_ServerGamePoints.m_Entities.m_ShouldCollide.m_Listener || !ThreadInMainThread() )
+		return original();
 	ServerHooks::CEntityEvent event{ const_cast<CBaseEntity *>( this ), nullptr, nullptr, collisionGroup, contentsMask };
 	return g_ServerGamePoints.m_Entities.m_ShouldCollide.Invoke( original, event ) != 0;
 #endif

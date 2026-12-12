@@ -151,6 +151,7 @@ private:
 
 	CountdownTimer m_ignorePhysicsPropTimer;				// if active, don't collide with physics props (because we got stuck in one)
 	EHANDLE m_ignorePhysicsProp;							// which prop to ignore
+	CountdownTimer m_ClimbSlopeGrace;
 };
 
 

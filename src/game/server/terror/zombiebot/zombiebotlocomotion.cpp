@@ -4,6 +4,7 @@
 // Copyright (c) 2006 Turtle Rock Studios, Inc. - All Rights Reserved
 
 #include "cbase.h"
+#include "serverhooks.h"
 
 #include "func_break.h"
 #include "func_breakablesurf.h"
@@ -31,6 +32,20 @@
 
 #pragma warning( disable : 4355 )			// warning 'this' used in base member initializer list - we're using it safely
 
+
+// BHaType 1.8 (b8dfb351893689e56a2ce06440e03934947a6da2). No change to stock locomotion without the extension.
+static ConVar z_resolve_collision( "z_resolve_collision", "1", FCVAR_RELEASE,
+	"0 stock, 1 fix, 2 stock tolerances, 3 bypass" );
+static ConVar z_resolve_collision_debug( "z_resolve_collision_debug", "0", FCVAR_RELEASE );
+static ConVar z_resolve_zombie_collision( "z_resolve_zombie_collision", "1", FCVAR_RELEASE );
+static ConVar z_resolve_zombie_collision_multiplier( "z_resolve_zombie_collision_multiplier", "1.0", FCVAR_RELEASE );
+static ConVar z_resolve_zombie_climb_up_ledge( "z_resolve_zombie_climb_up_ledge", "1", FCVAR_RELEASE );
+static ConVar z_resolve_zombie_climb_up_ledge_debug( "z_resolve_zombie_climb_up_ledge_debug", "0", FCVAR_RELEASE );
+
+static bool UseCollisionFix()
+{
+	return g_ServerGamePoints.m_ResolveBotCollision.Invoke( [] { return false; } );
+}
 
 ConVar NextBotPlayerWalk( "nb_player_walk", "0", FCVAR_CHEAT, "Force bots to walk" );
 ConVar NextBotPlayerCrouch( "nb_player_crouch", "0", FCVAR_CHEAT, "Force bots to crouch" );
@@ -100,6 +115,7 @@ void ZombieBotLocomotion::Reset( void )
 	m_ground = NULL;
 	m_groundNormal = Vector( 0, 0, 1.0f );
 	m_isClimbingUpToLedge = false;
+	m_ClimbSlopeGrace.Invalidate();
 	m_isUsingFullFeetTrace = false;
 
 	m_moveVector = Vector( 1, 0, 0 );
@@ -600,6 +616,11 @@ bool ZombieBotLocomotion::DetectCollision( trace_t *pTrace, int &nDestructionAll
 
 	IBody *body = GetBot()->GetBodyInterface();
 	TraceHull( from, to, vecMins, vecMaxs, body->GetSolidMask(), &filter, pTrace );
+	if ( z_resolve_collision_debug.GetBool() && UseCollisionFix() && z_resolve_collision.GetBool() )
+	{
+		int shade = pTrace->DidHit() ? 25 : 255;
+		NDebugOverlay::SweptBox( from, to, vecMins, vecMaxs, vec3_angle, 255, shade, shade, 255, 0.1f );
+	}
 
 	if ( !pTrace->DidHit() )
 		return false;
@@ -664,6 +685,15 @@ Vector ZombieBotLocomotion::ResolveCollision( const Vector &from, const Vector &
 {
 	VPROF_BUDGET( "ZombieBotLocomotion::ResolveCollision", "NextBotExpensive" );
 
+	const int mode = UseCollisionFix() ? z_resolve_collision.GetInt() : 0;
+	if ( mode == 3 )
+		return to;
+	if ( mode && z_resolve_collision_debug.GetInt() == 2 )
+		debugoverlay->ClearAllOverlays();
+	// At short update intervals the whole move can be under one unit. Keep sliding until the
+	// recursion bound instead of discarding that move at either proximity test.
+	const bool useTolerance = mode == 0 || mode == 2;
+
 	IBody *body = GetBot()->GetBodyInterface();
 	if ( body == NULL || recursionLimit < 0 )
 	{
@@ -685,7 +715,7 @@ Vector ZombieBotLocomotion::ResolveCollision( const Vector &from, const Vector &
 	Vector mins;
 	Vector maxs;
 	bool bFullFeet = m_isUsingFullFeetTrace;
-	if ( !bFullFeet )
+	if ( !mode && !bFullFeet )
 	{
 		if ( m_ladder && !m_isGoingUpLadder && body->HasActivityType( IBody::MOTION_CONTROLLED_Z ) )
 		{
@@ -731,7 +761,7 @@ Vector ZombieBotLocomotion::ResolveCollision( const Vector &from, const Vector &
 		}
 
 		// If we hit really close to our target, then stop
-		if ( !trace.startsolid && desiredGoal.DistToSqr( trace.endpos ) < 1.0f )
+		if ( useTolerance && !trace.startsolid && desiredGoal.DistToSqr( trace.endpos ) < 1.0f )
 		{
 			resolvedGoal = trace.endpos;
 			break;
@@ -858,7 +888,7 @@ Vector ZombieBotLocomotion::ResolveCollision( const Vector &from, const Vector &
 		// check for collisions along remainder of move
 		// But don't bother if we're not going to deflect much
 		Vector remainingMove = from + unconstrained;
-		if ( remainingMove.DistToSqr( trace.endpos ) < 1.0f )
+		if ( useTolerance && remainingMove.DistToSqr( trace.endpos ) < 1.0f )
 		{
 			resolvedGoal = trace.endpos;
 			break;
@@ -869,7 +899,8 @@ Vector ZombieBotLocomotion::ResolveCollision( const Vector &from, const Vector &
 
 	if ( !trace.startsolid )
 	{
-		m_lastValidPos = resolvedGoal;
+		// Only the start was proven free of interpenetration.
+		m_lastValidPos = mode ? from : resolvedGoal;
 	}
 
 	if ( m_bRecomputePostureOnCollision )
@@ -960,7 +991,7 @@ Vector ZombieBotLocomotion::ResolveZombieCollisions( const Vector &pos )
 	Vector adjustedNewPos = pos;
 
 	Infected *me = m_nextBot->MyInfectedPointer();
-	const float hullWidth = me->GetBodyInterface()->GetHullWidth();
+	const float hullWidth = GetBot()->GetBodyInterface()->GetHullWidth();
 
 	// only avoid if we're actually trying to move somewhere, and are enraged
 	if ( me != NULL && !IsUsingLadder() && !IsClimbingOrJumping() && IsOnGround() && m_nextBot->IsAlive() && IsAttemptingToMove() /*&& GetBot()->GetBodyInterface()->IsArousal( IBody::INTENSE )*/ )
@@ -999,7 +1030,9 @@ Vector ZombieBotLocomotion::ResolveZombieCollisions( const Vector &pos )
 
 		if ( avoidWeight > 0.0f )
 		{
-			adjustedNewPos += 3.0f * ( avoid / avoidWeight );
+			const bool adjust = UseCollisionFix() && z_resolve_zombie_collision.GetInt() == 1;
+			float scale = adjust ? z_resolve_zombie_collision_multiplier.GetFloat() : 3.0f;
+			adjustedNewPos += scale * ( avoid / avoidWeight );
 		}
 	}
 
@@ -1095,7 +1128,9 @@ void ZombieBotLocomotion::UpdateGroundConstraint( void )
 		m_velocity -= normalVel * m_groundNormal;
 		
 		// check slope limit
-		if ( ground.plane.normal.z < GetTraversableSlopeLimit() )
+		const bool grace = !m_ClimbSlopeGrace.IsElapsed() && z_resolve_zombie_climb_up_ledge.GetBool()
+			&& UseCollisionFix();
+		if ( ground.plane.normal.z < ( grace ? 0.0f : GetTraversableSlopeLimit() ) )
 		{
 			// too steep to stand here
 
@@ -1291,7 +1326,8 @@ bool ZombieBotLocomotion::ClimbUpToLedge( const Vector &landingGoal, const Vecto
 
 	// find actual climbing surface - use narrow hull for more accuracy with shallow glancing hits
 	float hullWidth = body->GetHullWidth();
-	Vector hullBottom( -1.0f, -1.0f, GetStepHeight() + 0.1f );
+	const bool fixClimb = UseCollisionFix() && z_resolve_zombie_climb_up_ledge.GetBool();
+	Vector hullBottom( -1.0f, -1.0f, GetStepHeight() + ( fixClimb ? 0.0f : 0.1f ) );
 	Vector hullTop( 1.0f, 1.0f, landingGoal.z - GetFeet().z );
 	if ( hullTop.z < hullBottom.z )
 	{
@@ -1346,11 +1382,16 @@ bool ZombieBotLocomotion::ClimbUpToLedge( const Vector &landingGoal, const Vecto
 
 		// make sure the "sky" is open for us to climb up
 		trace_t upResult;
+		// A step-height gap under the hull lets the climb start inside a ledge.
+		NextBotTraversableTraceFilter upFilter( GetBot(), fixClimb ? ILocomotion::EVENTUALLY : ILocomotion::IMMEDIATELY );
+		Vector upMins = body->GetHullMins();
+		if ( !fixClimb )
+			upMins.z += GetStepHeight() + 0.1f;
 		for( backup = 0.0f; backup <= maxBackup; backup += hullWidth/4.0f )
 		{
-			TraceHull( ledgePos + backup * ledgeNormal, 
-							Vector( ledgePos.x + backup * ledgeNormal.x, ledgePos.y + backup * ledgeNormal.y, landingGoal.z ),
-							body->GetHullMins() + Vector( 0, 0, GetStepHeight() + 0.1f ), body->GetHullMaxs(), body->GetSolidMask(), &filter, &upResult );
+			Vector start = ledgePos + backup * ledgeNormal;
+			Vector end( start.x, start.y, landingGoal.z );
+			TraceHull( start, end, upMins, body->GetHullMaxs(), body->GetSolidMask(), &upFilter, &upResult );
 
 			if ( ZombieDebugClimb.GetBool() )
 			{
@@ -1412,6 +1453,12 @@ bool ZombieBotLocomotion::ClimbUpToLedge( const Vector &landingGoal, const Vecto
 	m_isJumping = true;
 	m_isClimbingUpToLedge = true;
 	m_ledgeJumpGoalPos = landingGoal;
+	if ( fixClimb )
+	{
+		m_ClimbSlopeGrace.Start( 2.0f );
+		if ( z_resolve_zombie_climb_up_ledge_debug.GetBool() )
+			NDebugOverlay::Line( GetFeet(), landingGoal, 0, 255, 0, true, 15.0f );
+	}
 
 	// use crouch hull in case we're climbing into a small opening
 	body->SetDesiredPosture( IBody::CROUCH );

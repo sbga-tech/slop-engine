@@ -5,6 +5,7 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
+#include "serverhooks.h"
 #include "vote_controller.h"
 #include "eventlog.h"
 
@@ -201,7 +202,7 @@ bool CVoteController::TryCreateVote(int entIndex, const char *typeString, const 
 	if( !sv_allow_votes.GetBool() )
 		return false;// Server disabled
 
-	if( m_activeIssueIndex != INVALID_ISSUE )
+	if ( m_activeIssueIndex != INVALID_ISSUE || g_ServerGamePoints.m_BlockGameVote.Invoke( [] { return false; } ) )
 		return false;// already running a vote
 
 	CBasePlayer *voteTryer = UTIL_PlayerByIndex(entIndex);

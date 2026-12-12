@@ -5,6 +5,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "serverhooks.h"
 #include "const.h"
 #include "baseplayer_shared.h"
 #include "trains.h"
@@ -9350,12 +9351,15 @@ bool CBasePlayer::HandleVoteCommands( const CCommand &args )
 	if( g_voteController == NULL )
 		return false;
 
-	if(  FStrEq( args[0], "Vote" ) )
+	if ( !Q_stricmp( args[0], "vote" ) )
 	{
 		if( args.ArgC() < 2 )
 			return true;
 
 		const char *arg2 = args[1];
+		int client = entindex();
+		if ( g_ServerGamePoints.m_CastVote.Invoke( [] { return false; }, client, arg2 ) )
+			return true;
 		
 		CVoteController::TryCastVoteResult tryResult = g_voteController->TryCastVote(entindex(), arg2);
 
