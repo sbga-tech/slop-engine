@@ -58,6 +58,9 @@
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 #ifdef HL2_DLL
@@ -2351,7 +2354,9 @@ int CBaseCombatCharacter::OnTakeDamage( const CTakeDamageInfo &info )
 	switch( m_lifeState )
 	{
 	case LIFE_ALIVE:
-		retVal = OnTakeDamage_Alive( info );
+		retVal = 0;
+		ServerHooks::DamageCall( g_ServerGamePoints.m_Entities.m_OnTakeDamageAlive, this, info,
+			[&]( const CTakeDamageInfo &damage ) { retVal = OnTakeDamage_Alive( damage ); } );
 		if ( m_iHealth <= 0 )
 		{
 			IPhysicsObject *pPhysics = VPhysicsGetObject();

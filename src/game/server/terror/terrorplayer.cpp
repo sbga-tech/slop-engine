@@ -107,6 +107,9 @@
 
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 extern ConVar BoomerLeakerChance;	// For leaker variant
@@ -1822,6 +1825,8 @@ void CTerrorPlayer::PrecacheSurvivorModels( void )
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::PlayerRunCommand( CUserCmd *ucmd, IMoveHelper *moveHelper )
 {
+	auto original = [&]() -> void
+	{
 	VPROF_BUDGET( "CTerrorPlayer::PlayerRunCommand", "ZombieExpensive" );
 
 	extern ConVar bot_mimic;
@@ -1923,6 +1928,9 @@ void CTerrorPlayer::PlayerRunCommand( CUserCmd *ucmd, IMoveHelper *moveHelper )
 	{
 		OnLadderDismount();
 	}
+	};
+	CBaseEntity *pPlayer = this;
+	g_ServerGamePoints.m_Entities.m_PlayerRunCmd.Invoke( original, pPlayer, ucmd );
 }
 
 
@@ -3823,6 +3831,8 @@ extern ConVar ZombieNonHeadDamageFactorMultiplier;
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::Spawn( void )
 {
+	auto original = [&]() -> void
+	{
 	MDLCACHE_CRITICAL_SECTION();
 	VPROF_BUDGET( "CCSPlayer::Spawn", "ZOMBIE" );
 
@@ -4421,6 +4431,8 @@ void CTerrorPlayer::Spawn( void )
 	{		
 		m_vocalizer->SetHasSaidScenarioJoin( false );
 	}
+	};
+	ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_Spawn, { this }, original );
 }
 
 //---------------------------------------------------------
@@ -5177,6 +5189,8 @@ void CTerrorPlayer::OnLeaveActiveState( void )
 //--------------------------------------------------------------------------------------------------------
 bool CTerrorPlayer::Weapon_CanUse( CBaseCombatWeapon *pBaseWeapon )
 {
+	auto original = [&]() -> bool
+	{
 	CWeaponCSBase *pWeapon = dynamic_cast< CWeaponCSBase* >( pBaseWeapon );
 
 	if ( pWeapon )
@@ -5202,6 +5216,9 @@ bool CTerrorPlayer::Weapon_CanUse( CBaseCombatWeapon *pBaseWeapon )
 	}
 
 	return true;
+	};
+	ServerHooks::CEntityEvent event{ this, pBaseWeapon };
+	return g_ServerGamePoints.m_Entities.m_WeaponCanUse.Invoke( original, event ) != 0;
 }
 
 const char *GetResponseRulesNameFromEntity( CBaseEntity *pEntity )
@@ -5303,6 +5320,8 @@ void CTerrorPlayer::ScriptGivePrimaryAmmo( int nCount )
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::Weapon_Equip( CBaseCombatWeapon *pWeapon )
 {
+	auto original = [&]() -> void
+	{
 	if ( !IsAlive() )
 	{
 		return;
@@ -5334,11 +5353,15 @@ void CTerrorPlayer::Weapon_Equip( CBaseCombatWeapon *pWeapon )
 	{
 		Weapon_Switch( pWeapon );
 	}
+	};
+	ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_WeaponEquip, { this, pWeapon }, original );
 }
 
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector *pvecTarget /* = NULL */, const Vector *pVelocity /* = NULL */ )
 {
+	auto original = [&]() -> void
+	{
 	BaseClass::Weapon_Drop( pWeapon, pvecTarget, pVelocity );
 
 	IGameEvent *event = gameeventmanager->CreateEvent( "weapon_drop" );
@@ -5358,6 +5381,8 @@ void CTerrorPlayer::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector *pvecT
 		}
 		gameeventmanager->FireEvent( event );
 	}
+	};
+	ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_WeaponDrop, { this, pWeapon }, original );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -7974,6 +7999,8 @@ bool CTerrorPlayer::IsAwayFromKeyboard( void ) const
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::PreThink( void )
 {
+	auto original = [&]() -> void
+	{
 	UpdateZombieClassState();
 
 	BaseClass::PreThink();
@@ -8047,6 +8074,8 @@ void CTerrorPlayer::PreThink( void )
 
 		m_flFlashLightResetTimer = 0.0f;
 	}
+	};
+	ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_PreThink, { this }, original );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -8266,6 +8295,8 @@ bool CTerrorPlayer::ShouldPostThink( void )
 
 void CTerrorPlayer::PostThink( void ) RESTRICT
 {
+	auto original = [&]() -> void
+	{
 	VPROF_BUDGET( "CTerrorPlayer::PostThink", "ZombieExpensive" );
 
 	int iTeamNumber = GetTeamNumber(); // my team number. GetTeamNumber() is a virtual func, 
@@ -8460,6 +8491,8 @@ void CTerrorPlayer::PostThink( void ) RESTRICT
 	BaseClass::PostThink();
 
 	UpdateAirMovementResponsibility();
+	};
+	ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_PostThink, { this }, original );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -21099,11 +21132,16 @@ bool CTerrorPlayer::ThrowWeapon( CTerrorWeapon *weapon, CTerrorPlayer *recipient
 
 bool CTerrorPlayer::Weapon_CanSwitchTo( CBaseCombatWeapon *pWeapon )
 {
+	auto original = [&]() -> bool
+	{
 	CBaseCombatWeapon *pCurWeapon = GetActiveWeapon();
 	if ( pCurWeapon && !pCurWeapon->CanSwitchAwayFrom() )
 		return false;
 
 	return BaseClass::Weapon_CanSwitchTo( pWeapon );
+	};
+	ServerHooks::CEntityEvent event{ this, pWeapon };
+	return g_ServerGamePoints.m_Entities.m_WeaponCanSwitchTo.Invoke( original, event ) != 0;
 }
 
 

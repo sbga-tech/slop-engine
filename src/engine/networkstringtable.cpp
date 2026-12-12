@@ -28,6 +28,7 @@
 #include "cdll_engine_int.h"
 #include "networkstringtable_stringhistory.h"
 // memdbgon must be the last include file in a .cpp file!!!
+#include "serverhooks.h"
 #include "tier0/memdbgon.h"
 
 ConVar sv_dumpstringtables( "sv_dumpstringtables", "0", FCVAR_CHEAT );
@@ -2038,6 +2039,9 @@ int CNetworkStringTableContainer::GetNumTables( void ) const
 //-----------------------------------------------------------------------------
 void CNetworkStringTableContainer::WriteBaselines( char const *pchMapName, bf_write &buf, int nAtTick )
 {
+	bf_write *pBuffer = &buf;
+	auto original = [&]() -> void
+	{
 	VPROF_BUDGET( "CNetworkStringTableContainer::WriteBaselines", VPROF_BUDGETGROUP_OTHER_NETWORKING );
 	if ( g_StringTableDictionary.ShouldRecreateDictionary( pchMapName ) )
 	{
@@ -2067,6 +2071,8 @@ void CNetworkStringTableContainer::WriteBaselines( char const *pchMapName, bf_wr
 			DevMsg( "CNetworkStringTableContainer::WriteBaselines wrote %d bytes for table %s [space remaining %d bytes]\n", after - before, table->GetTableName(), buf.GetNumBytesLeft() );
 		}
 	}
+	};
+	return g_ServerEnginePoints.m_WriteBaselines.Invoke( original, pchMapName, pBuffer, nAtTick );
 }
 
 void CNetworkStringTableContainer::WriteStringTables( bf_write& buf, int nAtTick )

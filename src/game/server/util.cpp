@@ -44,6 +44,9 @@
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 ConVar sv_sync_anims_spawn( "sv_sync_anims_spawn", "0", FCVAR_CHEAT );
@@ -2033,13 +2036,19 @@ int DispatchSpawn( CBaseEntity *pEntity, bool bRunVScripts )
 		CBaseAnimating *pAnimating = pEntity->GetBaseAnimating();
 		if (!pAnimating)
 		{
-			pEntity->Spawn();
+			if ( pEntity->IsPlayer() )
+				pEntity->Spawn();
+			else
+				ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_Spawn, { pEntity }, [&]() { pEntity->Spawn(); } );
 		}
 		else
 		{
 			// Don't allow the PVS check to skip animation setup during spawning
 			pAnimating->SetBoneCacheFlags( BCF_IS_IN_SPAWN );
-			pEntity->Spawn();
+			if ( pEntity->IsPlayer() )
+				pEntity->Spawn();
+			else
+				ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_Spawn, { pEntity }, [&]() { pEntity->Spawn(); } );
 			pAnimating->ClearBoneCacheFlags( BCF_IS_IN_SPAWN );
 		}
 		if ( sv_sync_anims_spawn.GetBool() )

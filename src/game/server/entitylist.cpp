@@ -28,6 +28,9 @@
 #endif // HL2_DLL
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 CBaseEntity *FindPickerEntity( CBasePlayer *pPlayer );
@@ -1443,6 +1446,9 @@ void CGlobalEntityList::NotifyCreateEntity( CBaseEntity *pEnt )
 		Assert( pEnt->m_pPrevByClass == NULL );
 	}
 	pEntry->pHead = pEnt;
+	ServerHooks::CEntityEvent event{ pEnt };
+	event.m_Name = pEnt->GetClassname();
+	g_ServerGamePoints.m_Entities.m_Created.Invoke( []() { return 0; }, event );
 
 	//DevMsg(2,"Deleted %s\n", pBaseEnt->GetClassname() );
 	for ( int i = m_entityListeners.Count()-1; i >= 0; i-- )
@@ -1476,6 +1482,8 @@ void CGlobalEntityList::NotifyRemoveEntity( CBaseEntity *pBaseEnt )
 	{
 		m_entityListeners[i]->OnEntityDeleted( pBaseEnt );
 	}
+	ServerHooks::CEntityEvent event{ pBaseEnt };
+	g_ServerGamePoints.m_Entities.m_Deleted.Invoke( []() { return 0; }, event );
 
 	if ( pBaseEnt->m_ListByClass != g_EntsByClassname.InvalidHandle() )
 	{

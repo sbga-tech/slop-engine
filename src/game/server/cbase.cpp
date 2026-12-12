@@ -84,6 +84,9 @@ OUTPUTS:
 #include "tier0/vprof.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 extern ISaveRestoreOps *variantFuncs;	// function pointer set for save/restoring variants
@@ -252,6 +255,8 @@ CBaseEntityOutput::~CBaseEntityOutput()
 //-----------------------------------------------------------------------------
 void CBaseEntityOutput::FireOutput(variant_t Value, CBaseEntity *pActivator, CBaseEntity *pCaller, float fDelay)
 {
+	auto original = [&]()
+	{
 	//
 	// Iterate through all eventactions and fire them off.
 	//
@@ -336,6 +341,29 @@ void CBaseEntityOutput::FireOutput(variant_t Value, CBaseEntity *pActivator, CBa
 			ev = next;
 		}
 	}
+	};
+	auto &point = g_ServerGamePoints.m_Entities.m_FireOutput;
+	if ( point.m_Listener && pCaller )
+	{
+		for ( auto *map = pCaller->GetDataDescMap(); map; map = map->baseMap )
+		{
+			for ( int i = 0; i < map->dataNumFields; ++i )
+			{
+				const auto &field = map->dataDesc[i];
+				if ( ( field.flags & FTYPEDESC_OUTPUT ) &&
+					reinterpret_cast<char *>( pCaller ) + field.fieldOffset == reinterpret_cast<char *>( this ) )
+				{
+					ServerHooks::CEntityEvent e{ pCaller, pActivator };
+					e.m_Amount = fDelay;
+					e.m_Name = field.externalName;
+					e.m_Caller = pCaller;
+					ServerHooks::EntityCall( point, e, original );
+					return;
+				}
+			}
+		}
+	}
+	original();
 }
 
 

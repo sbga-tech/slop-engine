@@ -782,6 +782,10 @@ public:
 	virtual void EmitAmbientSound( int entindex, const Vector& pos, const char *samp, float vol, 
 		soundlevel_t soundlevel, int fFlags, int pitch, float soundtime /*=0.0f*/ )
 	{
+		Vector origin = pos;
+		Vector *pOrigin = &origin;
+		auto original = [&]() -> void
+		{
 		SoundInfo_t sound; 
 		sound.SetDefault();
 		
@@ -791,7 +795,7 @@ public:
 		sound.nFlags = fFlags;
 		sound.nPitch = pitch;
 		sound.nChannel = CHAN_STATIC;
-		sound.vOrigin = pos;
+		sound.vOrigin = *pOrigin;
 		sound.bIsAmbient = true;
 
 		ASSERT_COORD( sound.vOrigin );
@@ -854,6 +858,8 @@ public:
 			filter.MakeReliable();
 			sv.BroadcastSound( sound, filter );
 		}
+		};
+		return g_ServerEnginePoints.m_AmbientSound.Invoke( original, entindex, pOrigin, samp, vol, soundlevel, fFlags, pitch, soundtime );
 	}
 	
 	
@@ -1007,12 +1013,15 @@ public:
 	virtual void ClientCommand(edict_t* pEdict, const char* szFmt, ...)
 	{
 		va_list		argptr; 
-		static char	szOut[1024];
+		char	szOut[1024];
 		
 		va_start(argptr, szFmt);
 		Q_vsnprintf(szOut, sizeof( szOut ), szFmt, argptr);
 		va_end(argptr);
 
+		const char *pCommand = szOut;
+		auto original = [&]() -> void
+		{
 		if ( szOut[0] == 0 )
 		{
 			Warning( "ClientCommand, 0 length string supplied.\n" );
@@ -1028,9 +1037,11 @@ public:
 			return;
 		}
 		
-		CNETMsg_StringCmd_t string( szOut );
+		CNETMsg_StringCmd_t string( pCommand );
 		sv.GetClient(entnum-1)->SendNetMsg( string );
 		
+		};
+		return g_ServerEnginePoints.m_SendClientCommand.Invoke( original, pEdict, pCommand );
 	}
 
 	// Send a client command keyvalues
@@ -2249,6 +2260,30 @@ private:
 //-----------------------------------------------------------------------------
 static CVEngineServer	g_VEngineServer;
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CVEngineServer, IVEngineServer, INTERFACEVERSION_VENGINESERVER, g_VEngineServer);
+
+// Extension clients use one-based indices; sv.Client takes a zero-based slot.
+static ServerHooks::CClientAPI s_ClientAPI = {
+	[]( int index, const char *key, const char *value ) {
+		auto *client = sv.Client( index - 1 );
+		if ( !V_stricmp( key, "name" ) )
+			client->SetName( value );
+		else
+			client->SetUserCVar( key, value );
+		client->m_bConVarsChanged = true;
+	},
+	[]( int index, bool reconnect ) {
+		auto *client = sv.GetClient( index - 1 );
+		if ( reconnect )
+			client->Reconnect();
+		else
+			client->Inactivate();
+	},
+	[]( float &in, float &out ) { sv.GetNetStats( in, out ); },
+	[]( int index, int slot ) -> unsigned int { return sv.Client( index - 1 )->m_nCustomFiles[slot].crc; }
+};
+using ServerHooks::CClientAPI;
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CClientAPI, CClientAPI, SERVER_CLIENT_API_VERSION, s_ClientAPI );
+
 
 //-----------------------------------------------------------------------------
 // Expose CVEngineServer to the engine.

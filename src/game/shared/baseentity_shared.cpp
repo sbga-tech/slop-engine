@@ -48,6 +48,9 @@ ConVar hl2_episodic( "hl2_episodic", "0", FCVAR_REPLICATED );
 #include "rumble_shared.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 #ifdef GAME_DLL
@@ -635,12 +638,21 @@ bool CBaseEntity::GetKeyValue( const char *szKeyName, char *szValue, int iMaxLen
 //-----------------------------------------------------------------------------
 bool CBaseEntity::ShouldCollide( int collisionGroup, int contentsMask ) const
 {
+#ifdef GAME_DLL
+	auto original = [&]() -> bool
+	{
+#endif
 	if ( m_CollisionGroup == COLLISION_GROUP_DEBRIS )
 	{
 		if ( ! (contentsMask & CONTENTS_DEBRIS) )
 			return false;
 	}
 	return true;
+#ifdef GAME_DLL
+	};
+	ServerHooks::CEntityEvent event{ const_cast<CBaseEntity *>( this ), nullptr, nullptr, collisionGroup, contentsMask };
+	return g_ServerGamePoints.m_Entities.m_ShouldCollide.Invoke( original, event ) != 0;
+#endif
 }
 
 
@@ -1692,6 +1704,10 @@ typedef CTraceFilterSimpleList CBulletsTraceFilter;
 
 void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 {
+#ifdef GAME_DLL
+	auto original = [&]() -> void
+	{
+#endif
 	static int	tracerCount;
 	trace_t		tr;
 	CAmmoDef*	pAmmoDef	= GetAmmoDef();
@@ -2106,6 +2122,10 @@ void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 		gamestats->Event_WeaponHit( pPlayer, info.m_bPrimaryAttack, pPlayer->GetActiveWeapon()->GetClassname(), dmgInfo );
 	}
 #endif
+#ifdef GAME_DLL
+	};
+	ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_FireBullets, { this, nullptr, nullptr, info.m_iShots }, original );
+#endif
 }
 
 
@@ -2192,7 +2212,12 @@ void CBaseEntity::DispatchTraceAttack( const CTakeDamageInfo &info, const Vector
 	}
 #endif
 
+#ifdef GAME_DLL
+	ServerHooks::DamageCall( g_ServerGamePoints.m_Entities.m_TraceAttack, this, info,
+		[&]( const CTakeDamageInfo &damage ) { TraceAttack( damage, vecDir, ptr ); }, ptr->hitbox, ptr->hitgroup );
+#else
 	TraceAttack( info, vecDir, ptr );
+#endif
 }
 
 void CBaseEntity::TraceAttack( const CTakeDamageInfo &info, const Vector &vecDir, trace_t *ptr )

@@ -1179,7 +1179,7 @@ public:
 	virtual bool IsLockedByMaster( void ) { return false; }
 
 	// Health accessors.
-	virtual int		GetMaxHealth()  const	{ return m_iMaxHealth; }
+	virtual int		GetMaxHealth() const;
 	void	SetMaxHealth( int amt )	{ m_iMaxHealth = amt; }
 
 	int		GetHealth() const		{ return m_iHealth; }

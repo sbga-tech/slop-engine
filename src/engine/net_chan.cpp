@@ -28,6 +28,7 @@
 #include "filesystem_init.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "serverhooks.h"
 #include "tier0/memdbgon.h"
 
 //////////////////////////////////////////////////////////////////////
@@ -658,6 +659,9 @@ void CNetChan::DenyFile(const char *filename, unsigned int transferID, bool bIsR
 
 bool CNetChan::SendFile(const char *filename, unsigned int transferID, bool bIsReplayDemoFile )
 {
+	void *pChannel = static_cast<INetChannel *>( this );
+	auto original = [&]() -> bool
+	{
 	// add file to waiting list
 	if ( IsNull() )
 		return true;
@@ -690,6 +694,8 @@ bool CNetChan::SendFile(const char *filename, unsigned int transferID, bool bIsR
 	m_FileDeniedCounter = 0;
 
 	return true;
+	};
+	return g_ServerEnginePoints.m_SendFile.Invoke( original, pChannel, filename, transferID );
 }
 
 bool CNetChan::EnqueueVeryLargeAsyncTransfer( INetMessage &msg )
@@ -2634,7 +2640,10 @@ bool CNetChan::CheckReceivingList(int nList)
 				const char *pszPathID = NULL;
 
 				// we received a file, write it to disk and notify host
-				if ( !g_pFileSystem->FileExists( data->filename, pszPathID ) )
+				void *pChannel = static_cast<INetChannel *>( this );
+				const char *pName = data->filename;
+				auto exists = [&]() { return g_pFileSystem->FileExists( data->filename, pszPathID ); };
+				if ( !g_ServerEnginePoints.m_ReceiveFile.Invoke( exists, pChannel, pName ) )
 				{
 
 					// Make sure path exists

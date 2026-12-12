@@ -23,6 +23,9 @@
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 #ifdef GAME_DLL
@@ -54,6 +57,10 @@ bool CBaseCombatCharacter::SwitchToNextBestWeapon(CBaseCombatWeapon *pCurrent)
 //-----------------------------------------------------------------------------
 bool CBaseCombatCharacter::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmodelindex /*=0*/ ) 
 {
+#ifdef GAME_DLL
+	auto original = [&]() -> bool
+	{
+#endif
 #ifdef CLIENT_DLL
 	CEG_PROTECT_VIRTUAL( CBaseCombatCharacter_Weapon_Switch );
 #endif
@@ -82,6 +89,11 @@ bool CBaseCombatCharacter::Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmo
 
 	m_hActiveWeapon = pWeapon;
 	return pWeapon->Deploy( );
+#ifdef GAME_DLL
+	};
+	ServerHooks::CEntityEvent event{ this, pWeapon };
+	return g_ServerGamePoints.m_Entities.m_WeaponSwitch.Invoke( original, event ) != 0;
+#endif
 }
 
 //-----------------------------------------------------------------------------

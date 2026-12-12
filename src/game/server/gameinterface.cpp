@@ -712,7 +712,10 @@ CServerGameDLL g_ServerGameDLL;
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameDLL, IServerGameDLL, INTERFACEVERSION_SERVERGAMEDLL, g_ServerGameDLL);
 
 // The server thread owns both tables. No listener may survive its bridge DLL.
-static ServerHooks::CGamePoints s_GamePoints;
+#include "serverentityapi.h"
+
+ServerHooks::CGamePoints g_ServerGamePoints;
+static auto &s_GamePoints = g_ServerGamePoints;
 static ServerHooks::CEnginePoints *s_pEnginePoints;
 static ServerHooks::IServerBridge *s_pBridge;
 static CSysModule *s_pBridgeModule;
@@ -743,6 +746,7 @@ static void LoadServerBridge( CreateInterfaceFn engineFactory )
 	if ( !filesystem->FileExists( path ) )
 		return;
 
+	InstallEntityAPI( s_GamePoints.m_API );
 	s_pBridgeModule = Sys_LoadModule( path );
 	CreateInterfaceFn factory = Sys_GetFactory( s_pBridgeModule );
 	if ( factory )
@@ -1684,7 +1688,7 @@ ServerClass* CServerGameDLL::GetAllServerClasses()
 
 const char *CServerGameDLL::GetGameDescription( void )
 {
-	return ::GetGameDescription();
+	return s_GamePoints.m_Entities.m_GetGameDescription.Invoke( []() { return ::GetGameDescription(); } );
 }
 
 void CServerGameDLL::CreateNetworkStringTables( void )

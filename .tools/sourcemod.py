@@ -12,7 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parents[1] if ROOT.parent.name == '.wt' else ROOT
 FORK = WORKSPACE.parent / 'sourcemod-left4slop2'
-REVISION = 'd071c9b20b4c63866fcd80d81215a3b32c0fe7e2'
+REVISION = 'cc5c8ee7c821fe1b728448726568856e2c2a5928'
 # The local import contains these exact codeload snapshots (AMTL also under SourcePawn).
 # Only AMBuild needs downloading at build time. SP 1.12 vm/AMBuilder selects interpreter on x86_64.
 ARCHIVES = {
@@ -67,14 +67,28 @@ def stage(fork, obj, game):
 	mod = game / 'left4slop2'
 	addon = mod / 'addons/sourcemod'
 	bin_dir = addon / 'bin/x64'
-	for directory in (bin_dir, addon / 'plugins', addon / 'extensions', addon / 'logs', addon / 'data'):
+	for directory in (bin_dir, addon / 'plugins', addon / 'extensions/x64', addon / 'logs', addon / 'data'):
 		directory.mkdir(parents=True, exist_ok=True)
 	for name in ('sourcemod.left4slop2.dll', 'sourcemod.logic.dll'):
 		shutil.copy2(obj / name, bin_dir)
 	shutil.copy2(obj / 'sourcepawn/libsourcepawn/windows-x86_64/libsourcepawn.dll', bin_dir / 'sourcepawn.vm.dll')
-	shutil.copy2(obj / 'stage5.smx', addon / 'plugins')
+	for binary in obj.glob('*.smx'):
+		shutil.copy2(binary, addon / 'plugins')
+	for binary in obj.glob('*.ext.dll'):
+		shutil.copy2(binary, addon / 'extensions/x64')
+	for name in ('sdkhooks', 'sdktools'):
+		(addon / 'extensions' / (name + '.autoload')).touch()
 	for name in ('gamedata', 'translations', 'licenses'):
 		shutil.copytree(fork / name, addon / name, dirs_exist_ok=True)
+	# Campaign installs have no mapcycle. Seed the engine's default from the mounted BSPs;
+	# Existing server cycles take priority.
+	cycle = mod / 'cfg/mapcycle.txt'
+	if not cycle.exists() and not (mod / 'mapcycle.txt').exists():
+		retail = Path(os.environ['ProgramFiles(x86)']) / 'Steam/steamapps/common/Left 4 Dead 2'
+		maps = {file.stem for folder in [mod, *retail.glob('left4dead2*')] for file in (folder / 'maps').glob('*.bsp')}
+		if maps:
+			cycle.parent.mkdir(parents=True, exist_ok=True)
+			cycle.write_text(''.join(name + '\n' for name in sorted(maps)), encoding='utf-8')
 	# Seed, never replace local server policy. This target has neither MMS nor automatic updates.
 	for file in (fork / 'configs').rglob('*'):
 		rel = file.relative_to(fork / 'configs')
@@ -90,8 +104,11 @@ def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument('--game', type=Path, help='stage under this game root (default: temporary build/package)')
 	parser.add_argument('--verify-upstream', action='store_true', help='also fetch and hash the original snapshots')
+	parser.add_argument('--fork', type=Path, default=FORK, help='local fork or worktree')
+	parser.add_argument('--ref', help='commit or branch to build from that fork')
+	parser.add_argument('--probe', action='store_true', help='also build the server-console extension probe')
 	args = parser.parse_args()
-	cache = WORKSPACE / '.tmp/Stage5SmCore'
+	cache = WORKSPACE / '.tmp' / (ROOT.name if ROOT != WORKSPACE else 'Stage5SmCore')
 	cache.mkdir(parents=True, exist_ok=True)
 	if args.verify_upstream:
 		for name in ARCHIVES:
@@ -99,8 +116,10 @@ def main():
 	build = Path(tempfile.mkdtemp(dir=cache, prefix='sm-'))
 	print(f'Building in {build}', flush=True)
 	fork = build / 'fork'
-	run('git', 'clone', '--local', '--no-checkout', FORK, fork)
-	run('git', '-C', fork, '-c', 'core.autocrlf=false', 'checkout', '--detach', REVISION)
+	run('git', 'clone', '--local', '--no-checkout', args.fork, fork)
+	ref = args.ref or ('HEAD' if args.fork != FORK else REVISION)
+	commit = subprocess.check_output(['git', '-C', args.fork, 'rev-parse', ref], text=True).strip()
+	run('git', '-C', fork, '-c', 'core.autocrlf=false', 'checkout', '--detach', commit)
 	export_sdk(build / 'sdk')
 	with tarfile.open(fetch('ambuild', cache)) as archive:
 		archive.extractall(build, filter='data')
@@ -109,6 +128,9 @@ def main():
 	cmd = f'call "{vs}" && set "PYTHONPATH={tools}" && "{sys.executable}" fork/left4slop2/build.py sdk'
 	run('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ROOT / '.tools/affinity.ps1',
 		'-Cmd', cmd, cwd=build)
+	if args.probe:
+		run('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ROOT / '.tools/affinity.ps1',
+			'-Cmd', cmd + ' probe', cwd=build)
 	stage(fork, build, args.game or build / 'package')
 
 

@@ -27,6 +27,9 @@
 #endif
 
 // NOTE: This has to be the last file included!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 
@@ -459,6 +462,10 @@ bool CTerrorGun::RemoveSecondWeapon( void )
 //--------------------------------------------------------------------------------------------------------
 void CTerrorGun::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
 {
+#ifdef GAME_DLL
+	auto original = [&]() -> void
+	{
+#endif
 	CTerrorPlayer *player = ToTerrorPlayer( pActivator );
 
 	if ( !player )
@@ -504,6 +511,10 @@ void CTerrorGun::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE us
 			}
 		}
 	}
+#ifdef GAME_DLL
+	};
+	ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_Use, { this, pActivator, pCaller, useType, 0, value }, original );
+#endif
 }
 #endif
 
@@ -592,6 +603,10 @@ void CTerrorGun::ItemBusyFrame( void )
 // Only called from guns that reload entire clips - shotguns have a separate Reload
 bool CTerrorGun::Reload( void )
 {
+#ifdef GAME_DLL
+	auto original = [&]() -> bool
+	{
+#endif
 	CTerrorPlayer *player = GetPlayerOwner();
 	if ( !player )
 		return false;
@@ -645,6 +660,11 @@ bool CTerrorGun::Reload( void )
 	}
 
 	return ret;
+#ifdef GAME_DLL
+	};
+	ServerHooks::CEntityEvent event{ this };
+	return g_ServerGamePoints.m_Entities.m_Reload.Invoke( original, event ) != 0;
+#endif
 }
 
 

@@ -24,6 +24,9 @@
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 // memory pool for storing links between entities
@@ -730,7 +733,12 @@ void CBaseEntity::PhysicsRemoveToucher( CBaseEntity *otherEntity, touchlink_t *l
 
 	if ( pEntityTouched )
 	{
+#ifdef GAME_DLL
+		ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_EndTouch,
+			{ otherEntity, pEntityTouched }, [&]() { otherEntity->EndTouch( pEntityTouched ); } );
+#else
 		otherEntity->EndTouch( pEntityTouched );
+#endif
 	}
 }
 
@@ -938,7 +946,12 @@ void CBaseEntity::PhysicsTouch( CBaseEntity *pentOther )
 	{
 		if ( !(IsMarkedForDeletion() || pentOther->IsMarkedForDeletion()) )
 		{
+#ifdef GAME_DLL
+			ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_Touch,
+				{ this, pentOther }, [&]() { Touch( pentOther ); } );
+#else
 			Touch( pentOther );
+#endif
 		}
 	}
 }
@@ -953,8 +966,18 @@ void CBaseEntity::PhysicsStartTouch( CBaseEntity *pentOther )
 	{
 		if ( !(IsMarkedForDeletion() || pentOther->IsMarkedForDeletion()) )
 		{
+#ifdef GAME_DLL
+			ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_StartTouch,
+				{ this, pentOther }, [&]() { StartTouch( pentOther ); } );
+#else
 			StartTouch( pentOther );
+#endif
+#ifdef GAME_DLL
+			ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_Touch,
+				{ this, pentOther }, [&]() { Touch( pentOther ); } );
+#else
 			Touch( pentOther );
+#endif
 		}
 	}
 }
@@ -2198,7 +2221,12 @@ void CBaseEntity::SetGroundEntity( CBaseEntity *ground )
 		RemoveFlag( FL_ONGROUND );
 	}
 
+#ifdef GAME_DLL
+	ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_GroundEntChanged, { this },
+		[&]() { OnGroundChanged( oldGround, ground ); } );
+#else
 	OnGroundChanged( oldGround, ground );
+#endif
 }
 
 CBaseEntity *CBaseEntity::GetGroundEntity( void )

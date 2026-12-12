@@ -37,6 +37,9 @@
 #include "pushentity.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 extern IGameMovement *g_pGameMovement;
@@ -1042,7 +1045,7 @@ void CBaseEntity::PhysicsDispatchThink( BASEPTR thinkFunc )
 	
 	if ( thinkFunc )
 	{
-		(this->*thinkFunc)();
+		ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_Think, { this }, [&]() { (this->*thinkFunc)(); } );
 	}
 
 	if ( thinkLimit )

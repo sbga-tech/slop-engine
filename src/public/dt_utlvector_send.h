@@ -54,4 +54,7 @@ SendProp SendPropUtlVector(
 	);
 
 
+// The proxy extra-data layout is private to the send implementation.
+int SendPropUtlVector_GetOffset( const SendProp *pLengthProxy );
+
 #endif	// DT_UTLVECTOR_SEND_H

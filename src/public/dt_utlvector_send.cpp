@@ -36,6 +36,11 @@ public:
 };
 
 
+int SendPropUtlVector_GetOffset( const SendProp *pLengthProxy )
+{
+	return static_cast<const CSendPropExtra_UtlVector *>( pLengthProxy->GetExtraData() )->m_Offset;
+}
+
 void SendProxy_UtlVectorElement( 
 	const SendProp *pProp, 
 	const void *pStruct, 

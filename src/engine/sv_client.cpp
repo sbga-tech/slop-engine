@@ -33,6 +33,7 @@
 #include "tier1/utlstringtoken.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "serverhooks.h"
 #include "tier0/memdbgon.h"
 
 
@@ -300,7 +301,7 @@ bool CGameClient::CLCMsg_Move( const CCLCMsg_Move& msg )
 
 bool CGameClient::CLCMsg_VoiceData( const CCLCMsg_VoiceData& msg )
 {
-	serverGameClients->ClientVoice( edict );
+	g_ServerEnginePoints.m_ClientVoice.Invoke( [&]() { serverGameClients->ClientVoice( edict ); }, edict );
 
 	SV_BroadcastVoiceData( this, msg, spec_replay_on_death.GetInt() && m_nHltvReplayDelay != 0 );
 

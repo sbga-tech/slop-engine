@@ -59,6 +59,9 @@ void PortalPhysFrame( float deltaTime ); //small wrapper for PhysFrame that simu
 void PrecachePhysicsSounds( void );
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 ConVar phys_speeds( "phys_speeds", "0" );
@@ -1753,7 +1756,8 @@ void PhysFrame( float flDeltaTime )
 					{
 						pEntity->CollisionProp()->MarkSurroundingBoundsDirty();
 					}
-					pEntity->VPhysicsUpdate( pActiveList[i] );
+					ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_VPhysicsUpdate,
+						{ pEntity }, [&]() { pEntity->VPhysicsUpdate( pActiveList[i] ); } );
 				}
 			}
 			stackfree( pActiveList );
@@ -1779,7 +1783,8 @@ void PhysFrame( float flDeltaTime )
 						{
 							pEntity->CollisionProp()->MarkSurroundingBoundsDirty();
 						}
-						pEntity->VPhysicsUpdate( pActor->GetPhysicsObject() );
+						ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_VPhysicsUpdate,
+							{ pEntity }, [&]() { pEntity->VPhysicsUpdate( pActor->GetPhysicsObject() ); } );
 					}
 				}
 			}
@@ -2179,11 +2184,13 @@ void CCollisionEvent::UpdateTouchEvents( void )
 		m_currentTriggerEvent = m_triggerEvents[i];
 		if ( m_currentTriggerEvent.bStart )
 		{
-			m_currentTriggerEvent.pTriggerEntity->StartTouch( m_currentTriggerEvent.pEntity );
+			ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_StartTouch,
+				{ m_currentTriggerEvent.pTriggerEntity, m_currentTriggerEvent.pEntity }, [&]() { m_currentTriggerEvent.pTriggerEntity->StartTouch( m_currentTriggerEvent.pEntity ); } );
 		}
 		else
 		{
-			m_currentTriggerEvent.pTriggerEntity->EndTouch( m_currentTriggerEvent.pEntity );
+			ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_EndTouch,
+				{ m_currentTriggerEvent.pTriggerEntity, m_currentTriggerEvent.pEntity }, [&]() { m_currentTriggerEvent.pTriggerEntity->EndTouch( m_currentTriggerEvent.pEntity ); } );
 		}
 	}
 	m_triggerEvents.RemoveAll();
@@ -2562,7 +2569,8 @@ void CCollisionEvent::ObjectEnterTrigger( IPhysicsObject *pTrigger, IPhysicsObje
 		{
 			CallbackContext check( this );
 			m_currentTriggerEvent.Init( pTriggerEntity, pTrigger, pEntity, pObject, true );
-			pTriggerEntity->StartTouch( pEntity );
+			ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_StartTouch,
+				{ pTriggerEntity, pEntity }, [&]() { pTriggerEntity->StartTouch( pEntity ); } );
 			m_currentTriggerEvent.Clear();
 		}
 	}
@@ -2584,7 +2592,8 @@ void CCollisionEvent::ObjectLeaveTrigger( IPhysicsObject *pTrigger, IPhysicsObje
 		{
 			CallbackContext check( this );
 			m_currentTriggerEvent.Init( pTriggerEntity, pTrigger, pEntity, pObject, false );
-			pTriggerEntity->EndTouch( pEntity );
+			ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_EndTouch,
+				{ pTriggerEntity, pEntity }, [&]() { pTriggerEntity->EndTouch( pEntity ); } );
 			m_currentTriggerEvent.Clear();
 		}
 	}

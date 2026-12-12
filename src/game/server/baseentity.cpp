@@ -77,6 +77,12 @@
 #include "pointscriptusetarget.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
+#ifdef GAME_DLL
+#include "entitypoints.h"
+#endif
 #include "tier0/memdbgon.h"
 
 extern bool g_bTestMoveTypeStepSimulation;
@@ -1701,6 +1707,12 @@ int CBaseEntity::TakeHealth( float flHealth, int bitsDamageType )
 
 // inflict damage on this entity.  bitsDamageType indicates type of damage inflicted, ie: DMG_CRUSH
 
+int CBaseEntity::GetMaxHealth() const
+{
+	ServerHooks::CEntityEvent event{ const_cast<CBaseEntity *>( this ) };
+	return g_ServerGamePoints.m_Entities.m_GetMaxHealth.Invoke( [&]() { return int( m_iMaxHealth ); }, event );
+}
+
 int CBaseEntity::OnTakeDamage( const CTakeDamageInfo &info )
 {
 	Vector			vecTemp;
@@ -1837,7 +1849,8 @@ void CBaseEntity::TakeDamage( const CTakeDamageInfo &inputInfo )
 
 		//Msg("%s took %.2f Damage, at %.2f\n", GetClassname(), info.GetDamage(), gpGlobals->curtime );
 
-		OnTakeDamage( info );
+		ServerHooks::DamageCall( g_ServerGamePoints.m_Entities.m_OnTakeDamage, this, info,
+			[&]( const CTakeDamageInfo &damage ) { OnTakeDamage( damage ); } );
 	}
 }
 
@@ -2593,6 +2606,8 @@ void CBaseEntity::EndTouch( CBaseEntity *pOther )
 //-----------------------------------------------------------------------------
 void CBaseEntity::Blocked( CBaseEntity *pOther )
 { 
+	auto original = [&]() -> void
+	{
 	if ( m_pfnBlocked )
 	{
 		(this->*m_pfnBlocked)( pOther );
@@ -2605,6 +2620,8 @@ void CBaseEntity::Blocked( CBaseEntity *pOther )
 	{
 		m_pParent->Blocked( pOther );
 	}
+	};
+	ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_Blocked, { this, pOther }, original );
 }
 
 
@@ -2617,6 +2634,8 @@ void CBaseEntity::Blocked( CBaseEntity *pOther )
 //-----------------------------------------------------------------------------
 void CBaseEntity::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value ) 
 {
+	auto original = [&]() -> void
+	{
 	if ( m_pfnUse != NULL ) 
 	{
 		(this->*m_pfnUse)( pActivator, pCaller, useType, value );
@@ -2631,6 +2650,8 @@ void CBaseEntity::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE u
 			m_pParent->Use( pActivator, pCaller, useType, value );
 		}
 	}
+	};
+	ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_Use, { this, pActivator, pCaller, useType, 0, value }, original );
 }
 
 static CBaseEntity *FindPhysicsBlocker( IPhysicsObject *pPhysics, physicspushlist_t &list, const Vector &pushVel )
@@ -4163,6 +4184,8 @@ int CBaseEntity::ShouldTransmit( const CCheckTransmitInfo *pInfo )
 //-----------------------------------------------------------------------------
 void CBaseEntity::SetTransmit( CCheckTransmitInfo *pInfo, bool bAlways )
 {
+	auto original = [&]() -> void
+	{
 	int index = entindex();
 
 	// Are we already marked for transmission?
@@ -4197,6 +4220,8 @@ void CBaseEntity::SetTransmit( CCheckTransmitInfo *pInfo, bool bAlways )
 		CBaseEntity *pMoveParent = pNetworkParent->GetBaseEntity();
 		pMoveParent->SetTransmit( pInfo, bAlways );
 	}
+	};
+	ServerHooks::EntityCall( g_ServerGamePoints.m_Entities.m_SetTransmit, { this, nullptr, nullptr, ENTINDEX( pInfo->m_pClientEnt ) }, original );
 }
 
 //-----------------------------------------------------------------------------
