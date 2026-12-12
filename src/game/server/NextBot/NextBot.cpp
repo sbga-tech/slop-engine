@@ -14,9 +14,26 @@
 #include "terrorgamerules.h"
 #include "datacache/imdlcache.h"
 #include "entityflame.h"
+#include "nextbot_actionhooks.h"
+#include "gamestringpool.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+namespace NextBotHooks
+{
+// Owned by the simulation thread, including listener registration and removal.
+IListener *g_Listener;
+
+class CActions final : public IActions
+{
+public:
+	void SetListener( IListener *listener ) override { g_Listener = listener; }
+	const char *SaveReason( const char *reason ) override { return STRING( AllocPooledString( reason ) ); }
+};
+
+EXPOSE_SINGLE_INTERFACE( CActions, IActions, kVersion );
+}
 
 
 ConVar NextBotStop( "nb_stop", "0", FCVAR_CHEAT | FCVAR_REPLICATED, "Stop all NextBots" );

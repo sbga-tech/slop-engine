@@ -155,6 +155,8 @@ struct EventDesiredResult : public IActionResult< Actor >
 	EventResultPriorityType m_priority;
 };
 
+#include "NextBotActionDispatch.h"
+
 
 //-------------------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------------------
@@ -249,7 +251,8 @@ public:
 			return;
 		}
 
-		m_action = m_action->ApplyResult( actor, this, m_action->OnResume( actor, NULL ) );
+		auto result = NEXTBOT_CALL( m_action, OnResume, actor, static_cast<Action<Actor> *>( nullptr ) );
+		m_action = m_action->ApplyResult( actor, this, result );
 
 		if ( m_action && actor->IsDebugging( NEXTBOT_BEHAVIOR ) )
 		{
@@ -302,7 +305,7 @@ public:
 				// work our way up the stack
 				while( action && result == ANSWER_UNDEFINED )
 				{
-					result = action->ShouldPickUp( me, item );
+					result = NEXTBOT_CALL( action, ShouldPickUp, me, item );
 					action = action->GetActionBuriedUnderMe();
 				}
 
@@ -332,7 +335,7 @@ public:
 				// work our way up the stack
 				while( action && result == ANSWER_UNDEFINED )
 				{
-					result = action->ShouldHurry( me );
+					result = NEXTBOT_CALL( action, ShouldHurry, me );
 					action = action->GetActionBuriedUnderMe();
 				}
 
@@ -362,7 +365,7 @@ public:
 				// work our way up the stack
 				while( action && result == ANSWER_UNDEFINED )
 				{
-					result = action->IsHindrance( me, blocker );
+					result = NEXTBOT_CALL( action, IsHindrance, me, blocker );
 					action = action->GetActionBuriedUnderMe();
 				}
 
@@ -393,7 +396,7 @@ public:
 				// work our way up the stack
 				while( action && result == vec3_origin )
 				{
-					result = action->SelectTargetPoint( me, subject );
+					result = NEXTBOT_CALL( action, SelectTargetPoint, me, subject );
 					action = action->GetActionBuriedUnderMe();
 				}
 
@@ -429,7 +432,7 @@ public:
 				// work our way up the stack
 				while( action && result == ANSWER_UNDEFINED )
 				{
-					result = action->IsPositionAllowed( me, pos );
+					result = NEXTBOT_CALL( action, IsPositionAllowed, me, pos );
 					action = action->GetActionBuriedUnderMe();
 				}
 
@@ -463,7 +466,7 @@ public:
 				// work our way up the stack
 				while( action && result == NULL )
 				{
-					result = action->QueryCurrentPath( me );
+					result = NEXTBOT_CALL( action, QueryCurrentPath, me );
 					action = action->GetActionBuriedUnderMe();
 				}
 
@@ -494,7 +497,7 @@ public:
 				// work our way up the stack
 				while( action && result == NULL )
 				{
-					result = action->SelectMoreDangerousThreat( me, subject, threat1, threat2 );
+					result = NEXTBOT_CALL( action, SelectMoreDangerousThreat, me, subject, threat1, threat2 );
 					action = action->GetActionBuriedUnderMe();
 				}
 
@@ -667,7 +670,7 @@ private:
 				{															\
 					m_actor->DebugConColorMsg( NEXTBOT_EVENTS, Color( 100, 100, 100, 255 ), "%3.2f: %s:%s: %s received EVENT %s\n", gpGlobals->curtime, m_actor->GetDebugIdentifier(), m_behavior->GetName(), _action->GetFullName(), #METHOD );	\
 				}											\
-				_result = _action->METHOD( m_actor );	\
+				_result = NEXTBOT_CALL( _action, METHOD, m_actor );	\
 				if ( !_result.IsContinue() )				\
 					break;									\
 				_action = _action->GetActionBuriedUnderMe();		\
@@ -705,7 +708,7 @@ private:
 				{															\
 					m_actor->DebugConColorMsg( NEXTBOT_EVENTS, Color( 100, 100, 100, 255 ), "%3.2f: %s:%s: %s received EVENT %s\n", gpGlobals->curtime, m_actor->GetDebugIdentifier(), m_behavior->GetName(), _action->GetFullName(), #METHOD );	\
 				}											\
-				_result = _action->METHOD( m_actor, ARG1 );		\
+				_result = NEXTBOT_CALL( _action, METHOD, m_actor, ARG1 );	\
 				if ( !_result.IsContinue() )				\
 					break;									\
 				_action = _action->GetActionBuriedUnderMe();		\
@@ -743,7 +746,7 @@ private:
 				{															\
 					m_actor->DebugConColorMsg( NEXTBOT_EVENTS, Color( 100, 100, 100, 255 ), "%3.2f: %s:%s: %s received EVENT %s\n", gpGlobals->curtime, m_actor->GetDebugIdentifier(), m_behavior->GetName(), _action->GetFullName(), #METHOD );	\
 				}											\
-				_result = _action->METHOD( m_actor, ARG1, ARG2 );		\
+				_result = NEXTBOT_CALL( _action, METHOD, m_actor, ARG1, ARG2 );	\
 				if ( !_result.IsContinue() )				\
 					break;									\
 				_action = _action->GetActionBuriedUnderMe();				\
@@ -781,7 +784,7 @@ private:
 				{															\
 					m_actor->DebugConColorMsg( NEXTBOT_EVENTS, Color( 100, 100, 100, 255 ), "%3.2f: %s:%s: %s received EVENT %s\n", gpGlobals->curtime, m_actor->GetDebugIdentifier(), m_behavior->GetName(), _action->GetFullName(), #METHOD );	\
 				}											\
-				_result = _action->METHOD( m_actor, ARG1, ARG2, ARG3 );		\
+				_result = NEXTBOT_CALL( _action, METHOD, m_actor, ARG1, ARG2, ARG3 );	\
 				if ( !_result.IsContinue() )				\
 					break;									\
 				_action = _action->GetActionBuriedUnderMe();				\
@@ -939,6 +942,7 @@ private:
 	void					InvokeOnEnd( Actor *actor, Behavior< Actor > *behavior, Action< Actor > *nextAction );
 	Action< Actor > *		InvokeOnSuspend( Actor *actor, Behavior< Actor > *behavior, Action< Actor > *interruptingAction );
 	ActionResult< Actor >	InvokeOnResume( Actor *actor, Behavior< Actor > *behavior, Action< Actor > *interruptingAction );
+	friend struct NextBotHooks::CAdapter<Actor>;
 
 	/**
 	 * Store the given event result, attending to priorities
@@ -1024,6 +1028,9 @@ Action< Actor >::Action( void )
 template < typename Actor >
 Action< Actor >::~Action()
 {
+	if ( NextBotHooks::g_Listener )
+		NextBotHooks::g_Listener->Destroyed( this );
+
 #ifdef DEBUG_BEHAVIOR_MEMORY
 	ConColorMsg( Color( 255, 0, 255, 255 ), "%3.2f: DELETE %0X\n", gpGlobals->curtime, this );
 #endif
@@ -1209,10 +1216,10 @@ ActionResult< Actor > Action< Actor >::InvokeOnStart( Actor *actor, Behavior< Ac
 	m_coveringMe = NULL;
 
 	// start ourselves
-	ActionResult< Actor > result = OnStart( actor, priorAction );
+	ActionResult< Actor > result = NEXTBOT_CALL( this, OnStart, actor, priorAction );
 
 	// start the optional child action
-	m_child = InitialContainedAction( actor );
+	m_child = NEXTBOT_CALL( this, InitialContainedAction, actor );
 	if ( m_child )
 	{
 		// define initial parent/child relationship
@@ -1251,7 +1258,7 @@ ActionResult< Actor > Action< Actor >::InvokeUpdate( Actor *actor, Behavior< Act
 	}
 
 	// update ourselves
-	ActionResult< Actor > result = Update( actor, interval );
+	ActionResult< Actor > result = NEXTBOT_CALL( this, Update, actor, interval );
 
 	// update our child action
 	if ( !result.IsRequestingChange() && m_child )
@@ -1293,7 +1300,7 @@ void Action< Actor >::InvokeOnEnd( Actor *actor, Behavior< Actor > *behavior, Ac
 	m_isStarted = false;
 
 	// leave ourself
-	OnEnd( actor, nextAction );
+	NEXTBOT_CALL( this, OnEnd, actor, nextAction );
 
 	// tell child Action(s) to leave (but don't disturb the list itself)
 	Action< Actor > *child, *next = NULL;
@@ -1330,7 +1337,7 @@ Action< Actor > * Action< Actor >::InvokeOnSuspend( Actor *actor, Behavior< Acto
 
 	// suspend ourselves
 	m_isSuspended = true;
-	ActionResult< Actor > result = OnSuspend( actor, interruptingAction );
+	ActionResult< Actor > result = NEXTBOT_CALL( this, OnSuspend, actor, interruptingAction );
 
 	if ( result.IsDone() )
 	{
@@ -1391,7 +1398,8 @@ ActionResult< Actor > Action< Actor >::InvokeOnResume( Actor *actor, Behavior< A
 		m_parent->m_child = this;
 	}
 
-	ActionResult< Actor > result = OnResume( actor, interruptingAction );
+	ActionResult< Actor > result = NEXTBOT_CALL( this, OnResume, actor, interruptingAction );
+#undef NEXTBOT_CALL
 
 	// resume child Action
 	if ( !result.IsRequestingChange() && m_child )

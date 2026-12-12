@@ -91,7 +91,7 @@ def stage(fork, obj, game, probe=False):
 	stage_plugins(obj, addon / 'plugins', probe)
 	for binary in obj.glob('*.ext.dll'):
 		shutil.copy2(binary, addon / 'extensions/x64')
-	for name in ('sdkhooks', 'sdktools'):
+	for name in ('sdkhooks', 'sdktools', 'actions'):
 		(addon / 'extensions' / (name + '.autoload')).touch()
 	for name in ('gamedata', 'translations', 'licenses'):
 		shutil.copytree(fork / name, addon / name, dirs_exist_ok=True)
