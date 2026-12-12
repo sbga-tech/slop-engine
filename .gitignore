@@ -53,3 +53,5 @@
 /game/left4slop2/addons/
 /game/left4slop2/cfg/sourcemod/
 /game/left4slop2/addonlist.txt
+__pycache__/
+/game/left4slop2/cfg/mapcycle.txt
