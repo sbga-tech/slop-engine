@@ -4911,12 +4911,11 @@ void CShaderAPIDX12::CommitVertexLighting()
 		constants[2][3] = 1.f;
 		if ( light.m_Type == MATERIAL_LIGHT_SPOT )
 		{
-			const float phi = MIN( light.m_Phi, float( M_PI ) );
-			const float theta = MIN( light.m_Theta, phi - .001f );
+			// LightDesc_t already stores cone half-angles. Use the engine's exact cone dots, including surface lights.
 			constants[3][0] = light.m_Falloff;
-			constants[3][1] = cosf( theta * .5f );
-			constants[3][2] = cosf( phi * .5f );
-			constants[3][3] = constants[3][1] > constants[3][2] ? 1.f / ( constants[3][1] - constants[3][2] ) : 0.f;
+			constants[3][1] = light.m_ThetaDot;
+			constants[3][2] = light.m_PhiDot;
+			constants[3][3] = light.OneOverThetaDotMinusPhiDot();
 		}
 		else
 		{
@@ -6147,6 +6146,8 @@ void CShaderAPIDX12::SetLight( int number, const LightDesc_t &light )
 	if ( number < 0 || number >= static_cast<int>( ARRAYSIZE( m_Lights ) ) )
 		return;
 	m_Lights[number] = light;
+	if ( light.m_Type == MATERIAL_LIGHT_SPOT && !( light.m_Flags & LIGHTTYPE_OPTIMIZATIONFLAGS_DERIVED_VALUES_CALCED ) )
+		m_Lights[number].RecalculateDerivedValues();
 	m_bLightingDirty = true;
 }
 

@@ -774,10 +774,8 @@ static void R_StudioGetAmbientLightForPoint(
 		break;
 
 	case 4:
-		if (bIsStaticProp)
-			ComputeAmbientFromSphericalSamples( start, pLightBoxColor );
-		else
-			ComputeAmbientFromLeaf( start, leafID, pLightBoxColor, bAddedLeafAmbientCube );
+		// Static props use the baked leaf cube too. It already includes the flagged surface lights.
+		ComputeAmbientFromLeaf( start, leafID, pLightBoxColor, bAddedLeafAmbientCube );
 		break;
 
 	default:
