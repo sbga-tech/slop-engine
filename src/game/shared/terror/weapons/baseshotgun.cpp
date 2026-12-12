@@ -4,6 +4,9 @@
 
 #include "cbase.h"
 #ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
+#ifdef GAME_DLL
 #include "serverhooks.h"
 static ServerHooks::CNamedPoint s_CBaseShotgun_Reload( "CBaseShotgun::Reload",
 	ServerHooks::Type::Entity, ServerHooks::Type::Bool );
@@ -124,11 +127,18 @@ CBaseShotgun::CBaseShotgun() : BaseClass()
 //--------------------------------------------------------------------------------------------------------
 float CBaseShotgun::GetReloadDurationModifier( void )
 {
+#ifdef GAME_DLL
+	return Named::CBaseShotgun_GetReloadDurationModifier.Invoke( [&]() -> float
+	{
+#endif
 	CTerrorPlayer *player = GetPlayerOwner();
 	if (player == NULL)
 		return BaseClass::GetReloadDurationModifier();
 
 	return 1.0f;
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 

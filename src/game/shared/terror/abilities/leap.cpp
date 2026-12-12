@@ -426,6 +426,10 @@ bool CLeap::HasAbilityTarget( void ) const
 #ifdef GAME_DLL
 void CLeap::OnTouch( CBaseEntity *pOther )
 {
+#ifdef GAME_DLL
+	return Named::CBaseAbility_OnTouch.Invoke( [&]() -> void
+	{
+#endif
 	CTerrorPlayer *pOwner = GetOwner();
 	if ( !pOwner )
 		return;
@@ -444,6 +448,9 @@ void CLeap::OnTouch( CBaseEntity *pOther )
 			pOwner->OnLeptOnSurvivor( pOtherPlayer );
 		}
 	}
+#ifdef GAME_DLL
+	}, this, pOther );
+#endif
 }
 #endif
 

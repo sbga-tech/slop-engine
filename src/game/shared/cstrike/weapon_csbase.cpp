@@ -394,6 +394,17 @@ CCSWeaponInfo * GetWeaponInfo( CSWeaponID weaponID )
 	}
 
 	WEAPON_FILE_INFO_HANDLE hWpnInfo = g_WeaponHandles[weaponID];
+#ifdef GAME_DLL
+	// Conditional precaches may register scripts after the first lookup. Keep the
+	// canonical slot when a late caller needs the script before the entity spawns.
+	if ( hWpnInfo == GetInvalidWeaponInfoHandle() && g_pGameRules )
+	{
+		if ( !ReadWeaponDataFromFileForSlot( filesystem, WeaponNames[weaponID], &hWpnInfo,
+				g_pGameRules->GetEncryptionKey() ) )
+			return NULL;
+		g_WeaponHandles[weaponID] = hWpnInfo;
+	}
+#endif
 	if ( hWpnInfo == GetInvalidWeaponInfoHandle() )
 	{
 #ifndef TERROR

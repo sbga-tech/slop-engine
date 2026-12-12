@@ -306,7 +306,14 @@ void CVomit::OnStunned( float duration )
 //--------------------------------------------------------------------------------------------------------
 unsigned int CVomit::PhysicsSolidMaskForEntity( void ) const
 {
+#ifdef GAME_DLL
+	return Named::CBaseEntity_PhysicsSolidMaskForEntity.Invoke( [&]() -> unsigned
+	{
+#endif
 	return MASK_VOMIT;
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 #endif
@@ -748,7 +755,14 @@ CVomitParticle *CVomitParticle::Create( const Vector &vecOrigin, const QAngle &v
 //--------------------------------------------------------------------------------------------------------
 unsigned int CVomitParticle::PhysicsSolidMaskForEntity( void ) const
 {
+#ifdef GAME_DLL
+	return Named::CBaseEntity_PhysicsSolidMaskForEntity.Invoke( [&]() -> unsigned
+	{
+#endif
 	return MASK_VOMIT;
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------------

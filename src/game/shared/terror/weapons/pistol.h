@@ -10,6 +10,9 @@
 #endif
 
 #include "terrorgun.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 
 #if defined( CLIENT_DLL )
 	#define CPistol C_Pistol
@@ -78,7 +81,14 @@ private:
 //--------------------------------------------------------------------------------------------------------
 inline bool CPistol::IsFullyAutomatic( void ) const
 {
+#ifdef GAME_DLL
+	return Named::CTerrorGun_IsFullyAutomatic.Invoke( [&]() -> bool
+	{
+#endif
 	return false;
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 inline bool CPistol::CanBeDualWielded( void ) const

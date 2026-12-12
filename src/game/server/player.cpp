@@ -7240,6 +7240,8 @@ void CBasePlayer::CheckTrainUpdate( void )
 //-----------------------------------------------------------------------------
 bool CBasePlayer::ShouldAutoaim( void )
 {
+	return Named::CBasePlayer_ShouldAutoaim.Invoke( [&]() -> bool
+	{
 	if ( IsBot() )
 	{
 		return false;
@@ -7267,6 +7269,7 @@ bool CBasePlayer::ShouldAutoaim( void )
 
 	// autoaiming is only for easy and medium skill
 	return ( IsX360() || !g_pGameRules->IsSkillLevel(SKILL_HARD) );
+	}, this );
 }
 
 //-----------------------------------------------------------------------------

@@ -67,6 +67,84 @@ PLUGIN_INPUTS = (
 			'b51739eb67467b79b8d74e00556ed764530565173e5031501dc283f6196dadc4',
 	}),
 )
+ZONE_INPUTS = (
+	('SirPlease/L4D2-Competitive-Rework', '85139a242fafc913add3862c7066880b0ed9b991', {
+		'addons/sourcemod/gamedata/checkpoint-rage-control.txt':
+			'9c47e7d8e6efdcdb7e96a3277bf423c27f4ae73fee347c068250a02cc72b98c3',
+		'addons/sourcemod/gamedata/command_buffer.games.txt':
+			'7250d34a9bf216039664c629a199e8c5a3523b771d559051c5fd26841f7e3877',
+		'addons/sourcemod/gamedata/firebulletsfix.games.txt':
+			'dab07ee6fdaa49ed271255a1adbd10a5a0cc07cfb12b145f716f9a5a6311b005',
+		'addons/sourcemod/gamedata/l4d2_allow_cs_weapons.txt':
+			'62f5a12199bcd32dba72f2ffe1547768f1d144bbf5e90b9e7124e06d269aefb6',
+		'addons/sourcemod/gamedata/l4d2_block_autoaim.txt':
+			'bc4d262de5131217a004e56e474b0f6d918ca847d67bf19d3dd62e3b037ab668',
+		'addons/sourcemod/gamedata/l4d2_bw_rock_hit.txt':
+			'e4aa0e052cd7365d7695d83709ca2fdbfd54c4f30b6d2820606244a7eca2d8fe',
+		'addons/sourcemod/gamedata/l4d2_car_alarm_bots.txt':
+			'224367937e959f9e735706ee5a4e3c71f89043424ea690ef912472d99b78d699',
+		'addons/sourcemod/gamedata/l4d2_cdirector.txt':
+			'ccac7426763699198fa4b799bb05fbeb21b920565754c0a07b60fb7350f4108a',
+		'addons/sourcemod/gamedata/l4d2_charge_target_fix.txt':
+			'49eda201fae211086737c1991ae5027b674e685ff5be76fd74caa693503f39ef',
+		'addons/sourcemod/gamedata/l4d2_dominators.txt':
+			'ccc56cb9cf3707d3bd5ebc959deaa4a9e043a30b5f23b53f6786ba45ee234043',
+		'addons/sourcemod/gamedata/l4d2_fix_changelevel.txt':
+			'3198b32cd5ef3bc77cfb468a2fe387e623e942a58e6f6491583e51872e318766',
+		'addons/sourcemod/gamedata/l4d2_fix_tank_rock_handoff.txt':
+			'32691f7c774f7618115ef001e30a39ae4b4dfb555b55fbd0eb4848b8d6ad4f5a',
+		'addons/sourcemod/gamedata/l4d2_fullupdate_fix.txt':
+			'f958fbbf445c4a3ce0d5419338a8a7033812abf42400a27c9057b51be495427f',
+		'addons/sourcemod/gamedata/l4d2_getup_fixes.txt':
+			'72db07964b3a13aa118f23214494c055399c4a62227eafc62af373406264de6b',
+		'addons/sourcemod/gamedata/l4d2_hittable_control.txt':
+			'2db7bdc6d03b1e26dd21b9788a40c7467b5ed1b49233b6008d953f152bcc19b1',
+		'addons/sourcemod/gamedata/l4d2_hltv_crash_fix.txt':
+			'095e8c8339b6eda1e642a7723b6288b3238b1f9e1f3bb7558304caa52a217213',
+		'addons/sourcemod/gamedata/l4d2_lagcomp_manager.txt':
+			'e0567359918ad908a1413b92721453051a84492af520f4cdd1142c0c782de5d9',
+		'addons/sourcemod/gamedata/l4d2_pistol_delay.txt':
+			'7c266bc1cb1bf6cb089018b1754c8ff1b9d326a06b04dec580135f635283ea76',
+		'addons/sourcemod/gamedata/l4d2_scripted_tank_stage_fix.txt':
+			'97981af8d9c23844db4dfafcdc1678b7494fc58265f8ad83ff260164489cb59b',
+		'addons/sourcemod/gamedata/l4d2_si_ability.txt':
+			'1d256e74435463c86807658408205328b7ec270d233fa9a0bb986bd874c26a1d',
+		'addons/sourcemod/gamedata/l4d2_voice_mechanics_fix.txt':
+			'7842ac295dc1924b465532658ab0fad4c4a487c0dc791f0d2792ec0adbbe64ef',
+		'addons/sourcemod/gamedata/l4d2_vomit_collision_fix.txt':
+			'9c37bb84e4a8230116315cf515ccc10679bdeb1aaf4d9195294782ae07c775ae',
+		'addons/sourcemod/gamedata/l4d2_weapon_attributes.txt':
+			'7f75340700e6aa5051dd1050310af9c708457ca67604a5bfb035c8d1a0bde13f',
+		'addons/sourcemod/gamedata/l4d2_zombiemanager.txt':
+			'7f06e398eae9dc878ecc9f59b9c0842064233f7a0f6742dc7a3870bcceb8de0f',
+		'addons/sourcemod/gamedata/l4d_console_spam.txt':
+			'86e7eb8d243998b74d0fb7ddfd6d4c6e116431762fd05daab3806d3bafac3e2d',
+		'addons/sourcemod/gamedata/l4d_fix_common_shove.txt':
+			'f1e79d5c20fffb14f33bb8791695a2b62b5db1da6468dea3b2bbb6c2d631185a',
+		'addons/sourcemod/gamedata/l4d_fix_prop_los.txt':
+			'5e91141109a419092e4d4922b947596e3d52257a77ddf31f96eb5e18c10b3604',
+		'addons/sourcemod/gamedata/l4d_fix_rocket_jump.txt':
+			'5d4797868b25edd342688d014542d0e9c843c9835200b50fa4846a83654a45ef',
+		'addons/sourcemod/gamedata/l4d_fix_rotated_physblocker.txt':
+			'3ee10cf36a75bad693e9ba2716f04a329a8008912bb147c5ab8a6a43ec077a5b',
+		'addons/sourcemod/gamedata/l4d_fix_saferoom_ghostspawn.txt':
+			'd71dc0deb5461540956daf961132d7738da7fa895a6486ebab0bbcb5a54af61e',
+		'addons/sourcemod/gamedata/l4d_fix_shove_duration.txt':
+			'0b2c199a544cd06abe692cd1d863ba388431c4c60c86bce7b857d234bbe05ec3',
+		'addons/sourcemod/gamedata/l4d_fix_stagger_dir.txt':
+			'a3b453de2edac9f6c08d14c7bd04ea41280297acd988d8877cb28d2f7be9e7c8',
+		'addons/sourcemod/gamedata/l4d_tongue_bend_fix.txt':
+			'dd32f11ff44a0372c23ef4e5186467144e692860a7aa358a62f7100b0903ec66',
+		'addons/sourcemod/gamedata/l4d_wlimits.txt':
+			'4a4ef495da145bb3586f27a3a555077deb4817f620eb9563de4d944a631e7092',
+		'addons/sourcemod/gamedata/left4dhooks.l4d2.txt':
+			'e77d37fc1a4ec8238944fdc932310aac88a724ad14e7644d1ed7f232407da689',
+		'addons/sourcemod/gamedata/lux_library.txt':
+			'e2a0ec91d808180063b26a04c97737ee3f756133668f9b30e972e61880c7e94e',
+		'addons/sourcemod/gamedata/weapon_spawn_duplicate_fix.txt':
+			'1a6d726a2ef79d1f7ad62415bce92e0af893beaac5d02e82ed2f1d2c224491b5',
+	}),
+)
 
 
 def fetch(path, url, digest):
@@ -82,9 +160,9 @@ def fetch(path, url, digest):
 	return path
 
 
-def plugin_files(sources=False):
+def plugin_files(sources=False, zonemod=False):
 	# Staging only needs gamedata. Acceptance builds also use the sources from the same revision.
-	for repo, ref, files in PLUGIN_INPUTS:
+	for repo, ref, files in PLUGIN_INPUTS + (ZONE_INPUTS if zonemod else ()):
 		for filename, digest in files.items():
 			if not sources and '/gamedata/' not in filename:
 				continue
@@ -219,6 +297,10 @@ def source(folder):
 # Only use an unqualified key where it is actually the symbol. Pin overloaded names to MSVC's full
 # parameter-bearing spelling, rather than picking the first of several same-name RVAs.
 ALIASES = {
+	'CWeaponAmmoSpawn_Use': 'CWeaponAmmoSpawn::Use',
+	'PhysDisableEntityCollisions': '?PhysDisableEntityCollisions@@YAXPEAVCBaseEntity@@0@Z',
+	**{'CLagCompensationManager_' + name: 'CLagCompensationManager::' + name for name in
+		('StartLagCompensation', 'FinishLagCompensation', 'AddAdditionalEntity', 'RemoveAdditionalEntity')},
 	'SurvivorBot::IsReachable': '?IsReachable@SurvivorBot@@QEBA_NAEBVVector@@@Z',
 	'CTerrorGameRules::GetNumChaptersForMissionAndMode': 'GetNumChaptersForMissionAndMode',
 	'LevelShutdown': 'CServerGameDLL::LevelShutdown', 'EntityFactory': 'EntityFactoryDictionary',
@@ -263,6 +345,15 @@ ALIASES = {
 
 # DIA reports vtable offsets at the declaration introducing the virtual, not at an override.
 VIRTUAL = {
+	'Weapon_ShootPosition': 'CBaseCombatCharacter::Weapon_ShootPosition',
+	'CTerrorPlayer::OnVoiceTransmit': 'CBasePlayer::OnVoiceTransmit',
+	'CTerrorPlayer::CreateNoise': 'CCSPlayer::CreateNoise',
+	'CTerrorPlayerAnimState::ResetMainActivity': 'CMultiPlayerAnimState::ResetMainActivity',
+	**{name: name for name in (
+		'CBaseAbility::OnTouch', 'CBaseAbility::OnOwnerTakeDamage', 'CBaseAbility::ActivateAbility',
+		'CBaseEntity::MyNextBotPointer', 'CBaseEntity::PhysicsSolidMaskForEntity', 'CBaseEntity::TestHitboxes',
+		'INextBot::GetBodyInterface', 'INextBot::GetLocomotionInterface', 'CWeaponSpawn::GiveItem',
+		'CTerrorGun::GetRateOfFire', 'CTerrorGun::IsFullyAutomatic')},
 	'CTankRock::BounceTouch': 'CBaseGrenade::BounceTouch',
 	'CBaseCombatWeapon::Holster': 'CBaseCombatWeapon::Holster',
 	'CBaseCombatWeapon::AbortReload': 'CBaseCombatWeapon::AbortReload',
@@ -285,6 +376,16 @@ for owner, methods in {
 	VIRTUAL.update({name: owner + '::' + name for name in methods.split()})
 
 MEMBER = {
+	'CDirectorScriptedEventManager->m_PostMobDelayTimer': 'CDirectorScriptedEventManager::m_panicStageTimer',
+	'CDirectorScriptedEventManager::m_tankSpawning': 'CDirectorScriptedEventManager::m_isWaitingForTankToSpawn',
+	'CDirector::m_mapDurationTimer': 'CDirector::m_scenarioElapsedTime',
+	'CDirector::m_flTotalMissionElaspedTime': 'CDirector::m_previousScenarioElapsedTime',
+	'CDirector::m_szOriginalMap': 'CDirector::m_originalMapName',
+	'CDirector::m_bLastSurvivorLeftStartArea': 'CDirector::m_haveAllSurvivorsLeftSafeArea',
+	'ZombieManager->m_nPendingMobCount': 'ZombieManager::m_pendingMobCount',
+	'CLunge->m_blockMidPounce': 'CLunge::m_didLungeIntoPlayer',
+	'CTerrorPlayerAnimState::m_bCharged': 'CTerrorPlayerAnimState::m_bHitByCharger',
+	'm_flEyeYaw': 'CMultiPlayerAnimState::m_flEyeYaw',
 	'CDirector::m_nFirstClassIndex': 'CDirector::m_iInfectedFirstSlot',
 	'EntInfo': 'CBaseEntityList::m_EntPtrArray', 'EntityListeners': 'CGlobalEntityList::m_entityListeners',
 	'm_lifeState': 'CBaseEntity::m_lifeState', 'm_iHealth': 'CBaseEntity::m_iHealth',
@@ -361,6 +462,7 @@ PATCH_KEYS = {f'CTerrorPlayer::{method}::{suffix}' for method in ('CanBecomeGhos
 
 # Indirections are semantic (object vs pointer global), never retail instruction operand offsets.
 POINTERS = {'CDirector': 'TheDirector', 'ZombieManager': 'TheZombieManager', 'EngineAddr': 'EngineAddr',
+	'lagcompensation': 'lagcompensation',
 	'GameRules': 'g_pGameRules', 'TerrorNavMesh': 'TheNavMesh', 'L4DD::ScriptVM': 'g_pScriptVM'}
 OBJECTS = {'ammoDef': 'ammoDef', 'ServerAddr': 'sv', 'WeaponInfoDatabase': 'WeaponInfoDatabase',
 	'MeleeWeaponInfoStore': 'CMeleeWeaponInfoStore', 'TheNavAreas': 'TheNavAreas', 'gEntList': 'gEntList',
@@ -368,6 +470,12 @@ OBJECTS = {'ammoDef': 'ammoDef', 'ServerAddr': 'sv', 'WeaponInfoDatabase': 'Weap
 	'CDirector::ForceNextStage::Address': 'ForceNextStage',
 	'CTerrorPlayer::CanBecomeGhost::Address': 'g_PreserveGhostTime',
 	'CTerrorPlayer::RoundRespawn::Address': 'g_PreserveCheckpointStats', 'VanillaModeAddress': 'g_AddonPolicy'}
+
+
+OBJECT_FIELDS = {
+	'CGameMovement::SetGroundEntity': [(1, 4, 'CGameMovement::player'), (2, 76, 'CGameTrace::m_pEnt')],
+	'CTerrorPlayer::WantsLagCompensationOnEntity': [(2, 36, 'CUserCmd::buttons'), (2, 40, 'CUserCmd::impulse')],
+}
 
 
 def pointer_layouts(index, lib):
@@ -436,10 +544,12 @@ def resolve(data, index, ids, sdktools):
 	}
 	if 'data:ProcessClientInfo' in data['Keys']:
 		zone_offsets['Platform'] = 1
-	insert = 'CCommandBuffer::InsertCommand'
-	if insert in data['Functions']:
-		data['Signatures'].pop(insert, None)
-		data['Keys']['function:' + insert] = insert
+	# These functions are used only by named hooks and may be entirely inlined.
+	for target in ('CCommandBuffer::InsertCommand', 'CDirectorScriptedEventManager::UpdateScriptedTankStage',
+		'CBaseProp::CalculateBlockLOS', 'CTongue::UpdateBend'):
+		if any(dict(info).get('signature') == target for info in data['Functions'].values()):
+			data['Signatures'].pop(target, None)
+			data['Keys']['function:' + target] = target
 
 	result = defaultdict(dict)
 	result['Build'].update(ids)
@@ -473,7 +583,7 @@ def resolve(data, index, ids, sdktools):
 			signature(flag, 'server')
 		signature('g_AddonPolicy', 'engine')
 	for key in data['Offsets']:
-		name = VIRTUAL.get(key, MEMBER.get(key, key))
+		name = VIRTUAL.get(key, MEMBER.get(key, key.replace('->', '::')))
 		engine = name.startswith(('IServer::', 'CBaseServer::', 'CBaseClient::', 'IVEngineServer::'))
 		lib = 'engine' if engine else 'server'
 		kind = 'V' if key in VIRTUAL or key in ('CBaseEntity::AcceptInput', 'CBaseGrenade::Detonate',
@@ -491,6 +601,13 @@ def resolve(data, index, ids, sdktools):
 		elif key == 'OS':
 			# Select the direct named-symbol path, never the Win32 push/string scan.
 			value = 1 if 'VanillaModeAddress' in data['Addresses'] else 0
+		elif key == 'sizeof(CUserCmd)':
+			# The legacy calculation advances from the end of m_hViewModel to m_pCurrentCommand.
+			# Include alignment before the embedded command as well as its x64 size.
+			base = lookup(lib, 'M', 'CBasePlayer::m_hViewModel')
+			current = lookup(lib, 'M', 'CBasePlayer::m_pCurrentCommand')
+			value = None if None in (base, current) else current - base - 8
+			name = 'CBasePlayer::m_pCurrentCommand - end(m_hViewModel)'
 		elif key == 'early_exit_percent__opcode_size':
 			# Data slot for the get-up MemoryBlock token in the SourceScramble shadow.
 			value = 3
@@ -509,6 +626,13 @@ def resolve(data, index, ids, sdktools):
 		if value is None:
 			missing['Offsets/' + key] = name
 		else:
+			# Timer operations in Pawn index past a four-byte vptr. Bias the base
+			# by the actual displacement of the first float, not the object size.
+			if key.startswith(('L4D2CountdownTimer_', 'L4D2IntervalTimer_')) or key in (
+				'CDirectorScriptedEventManager->m_PostMobDelayTimer', 'CDirector::m_mapDurationTimer',
+				'CTerrorPlayer->m_tongueDragDamageTimer', 'CInferno->m_activeTimer', 'MobSpawnTimer',
+				'OnBeginRoundSetupTime', 'OvertimeGraceTimer', 'InvulnerabilityTimer', 'm_rescueCheckTimer'):
+				value += lookup(lib, 'M', 'CountdownTimer::m_duration') - 4
 			result['Offsets'][key] = {'windows64': str(value), 'virtual' if kind == 'V' else 'member': name}
 			if kind == 'V':
 				method = name.split('/')[0].removesuffix('(char*)')
@@ -524,6 +648,13 @@ def resolve(data, index, ids, sdktools):
 		addresses.update(dict.fromkeys(('GameRules', 'EngineAddr', 'gEntList', 'ServerAddr')))
 	for key in addresses:
 		target = POINTERS.get(key, OBJECTS.get(key))
+		if key in ('s_landmarkName', 's_landmarkPosition', 'CDirector::m_isTransitioning'):
+			signature(key, 'server')
+			target = key
+		elif key == 'lagcompensation':
+			# MSVC compiles the virtual overrides against the secondary interface subobject.
+			# The exported pointer already includes the adjustment; the concrete global does not.
+			signature(target, 'server')
 		# A plain signature reference names the function itself, not a retail instruction operand.
 		if not target and not sdktools:
 			fields = dict(data['Addresses'][key])
@@ -547,13 +678,26 @@ def resolve(data, index, ids, sdktools):
 	for key, offset in result['Offsets'].items():
 		if 'virtual' in offset:
 			result['Keys']['virtual:' + key] = key if '::' in key else offset['virtual'].split('/')[0]
+			if key == 'CBaseAbility::ActivateAbility':
+				result['Keys']['virtual:' + key] = 'CLunge::ActivateAbility'
 	for key, signature_info in result['Signatures'].items():
 		if key in ('Vocalize', 'CThrow::ActivateAbililty'):
 			result['Keys']['function:' + key] = 'OnVocalize' if key == 'Vocalize' else key
+	# Explicit retail object offsets used by DHookParam.GetObjectVar. Use the same
+	# argument ordinal, but the field's real offset from this build's type information.
+	for function, fields in OBJECT_FIELDS.items():
+		if function in data['Functions']:
+			mapped = []
+			for ordinal, original, field in fields:
+				offset = lookup('server', 'M', field)
+				if offset is None:
+					raise ValueError(f'No unique field for {function}: {field}')
+				mapped.append(f'{ordinal}:{original}:{offset}')
+			result['Keys']['object-fields:' + function] = ' '.join(mapped)
 	for key, meta in data['Functions'].items():
 		info = dict(meta)
 		target = info.get('signature', info.get('offset'))
-		if 'signature' in info and (data.get('MemPatches') or key == insert):
+		if 'signature' in info and (data.get('MemPatches') or 'function:' + target in data['Keys']):
 			# Functions used by patch consumers bind to named dispatch, including inlined methods.
 			result['Functions'][key] = meta
 		elif target not in result['Signatures' if 'signature' in info else 'Offsets']:
@@ -582,13 +726,45 @@ def smc(items, depth=0):
 			yield indent + '}'
 
 
-def generate(game, fork, dest):
+def entity_layouts(keys, index):
+	# Only these fields are reached from a sendprop plus a literal displacement. Resolve
+	# the anchor and destination independently for this build, including timer padding.
+	def offset(name):
+		value, = index['server', 'M', name]
+		return value
+
+	def relative(owner, anchor, delta, target, timer=None):
+		base = offset(anchor) + delta
+		actual = offset(target)
+		if not timer:
+			keys[f'entity-field:{owner}:{base}'] = str(actual)
+			return
+		if timer == 'CountdownTimer':
+			keys[f'field:{owner}:{base + 4}'] = str(actual + offset('CountdownTimer::m_duration'))
+			base += 4
+		keys[f'field:{owner}:{base + 4}'] = str(actual + offset(timer + '::m_timestamp'))
+
+	relative('CThrow', 'CBaseAbility::m_hasBeenUsed', 28, 'CThrow::m_bNeedToInitializeTimers')
+	relative('CLunge', 'CLunge::m_isLunging', 16, 'CLunge::m_didLungeIntoPlayer')
+	relative('CThrow', 'CBaseAbility::m_hasBeenUsed', 4, 'CThrow::m_activeTimer', 'CountdownTimer')
+	relative('CTankRock', 'CBaseCSGrenadeProjectile::m_vInitialVelocity', 36, 'CTankRock::m_growLifetime',
+		'IntervalTimer')
+	relative('CTerrorPlayer', 'CTerrorPlayer::m_customAbility', 164, 'CTerrorPlayer::m_lastMeleeTimer', 'IntervalTimer')
+	relative('CTerrorPlayer', 'CTerrorPlayer::m_frustration', 4, 'CTerrorPlayer::m_frustrationTimer', 'CountdownTimer')
+	legacy = offset('CTerrorPlayer::m_knockdownTimer') + 40
+	actual = offset('CTerrorPlayer::m_physicsDamageSupressionTimer') + offset('CountdownTimer::m_timestamp')
+	keys[f'entity-field:CTerrorPlayer:{legacy}'] = str(actual)
+	for owner in ('CPainPills', 'CAdrenaline'):
+		relative(owner, 'CTerrorWeapon::m_nUpgradedPrimaryAmmoLoaded', 16, 'CTerrorWeapon::m_dropTimer', 'CountdownTimer')
+
+
+def generate(game, fork, dest, zonemod=False):
 	CACHE.mkdir(parents=True, exist_ok=True)
 	with tempfile.TemporaryDirectory(dir=CACHE) as build:
 		index, ids = symbols(game, Path(build))
 	inputs = dict(hooks())
 	report = [f'SilvDev/Left4DHooks {REF} sha256 {SHA256}', str(ids)]
-	for path, pin in plugin_files():
+	for path, pin in plugin_files(zonemod=zonemod):
 		inputs[path.stem] = games(path.read_text('utf-8-sig'))
 		data = inputs[path.stem]
 		if data.get('MemPatches'):
@@ -619,6 +795,15 @@ def generate(game, fork, dest):
 		for owner, entity, offsets in pointer_layouts(index, lib):
 			if owner in objects or (lib == 'server' and (entity or owner.isidentifier())):
 				resolved['core.games']['Keys']['pointer-fields:' + owner] = offsets
+	# Interfaces returned by the common-infected bot have concrete storage. Preserve
+	# the legacy script's two byte displacements, not the layout of the 32-bit object.
+	if zonemod:
+		entity_layouts(resolved['core.games']['Keys'], index)
+		for method, owner in (('GetBodyInterface', 'ZombieBotBody'), ('GetLocomotionInterface', 'ZombieBotLocomotion')):
+			resolved['sdktools.games']['Keys']['owner:INextBot::' + method] = owner
+		for legacy, member in ((80, 'm_animActivity'), (84, 'm_activityFlags')):
+			offset, = index['server', 'M', 'ZombieBotBody::' + member]
+			resolved['core.games']['Keys'][f'field:ZombieBotBody:{legacy}'] = str(offset)
 	# Explicit addresses carry no key. Publish only unambiguous callable RVAs for them.
 	for out in resolved.values():
 		for key, entry in out['Signatures'].items():
@@ -654,7 +839,9 @@ def generate(game, fork, dest):
 			master = '\n'.join(smc({'Game Master': {path.name: {}}}))
 			(path.parent / 'master.games.txt').write_text(master + '\n', encoding='utf-8')
 		credit = '// Generated from our PDBs.'
-		if name.startswith('left4dhooks'):
+		if zonemod and name in ('left4dhooks.l4d2', 'lux_library'):
+			credit += f' {ZONE_INPUTS[0][0]} {ZONE_INPUTS[0][1]}, Silvers and Psyk0tik.'
+		elif name.startswith('left4dhooks'):
 			credit += f' Left4DHooks {REF}, Silvers and Psyk0tik.'
 		path.parent.mkdir(parents=True, exist_ok=True)
 		path.write_text(credit + '\n' + '\n'.join(smc({'Games': {'left4slop2': out}})) + '\n', encoding='utf-8')

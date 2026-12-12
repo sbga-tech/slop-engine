@@ -204,6 +204,10 @@ bool CLunge::IsAbilityReadyToFire( void ) const
 //--------------------------------------------------------------------------------------------------------
 void CLunge::OnTouch( CBaseEntity *other )
 {
+#ifdef GAME_DLL
+	return Named::CBaseAbility_OnTouch.Invoke( [&]() -> void
+	{
+#endif
 	CTerrorPlayer *owner = GetOwner();
 	if ( !owner )
 		return;
@@ -223,6 +227,9 @@ void CLunge::OnTouch( CBaseEntity *other )
 		// prevent re-lunging
 		m_didLungeIntoPlayer = true;
 	}
+#ifdef GAME_DLL
+	}, this, other );
+#endif
 }
 
 

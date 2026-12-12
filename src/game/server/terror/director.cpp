@@ -4753,6 +4753,8 @@ void CDirector::ResetResponseRulesOnRoundStart( void ) RESTRICT
 //--------------------------------------------------------------------------------------------------------
 void CDirector::SwapTeams()
 {
+	return Named::CDirector_SwapTeams.Invoke( [&]() -> void
+	{
 	m_isUpdatingTeams = true;
 
 	GetVersusMode()->SwapTeams();
@@ -4850,6 +4852,7 @@ void CDirector::SwapTeams()
 	}
 
 	m_isUpdatingTeams = false;
+	}, this );
 }
 
 //--------------------------------------------------------------------------------------------------------

@@ -321,6 +321,10 @@ bool IsHltvRelayProxyWhitelisted( ns_address const &adr )
 // ---------------------------------------------------------------------- //
 // CVEngineServer
 // ---------------------------------------------------------------------- //
+static ServerHooks::CNamedPoint s_ChangeLevel( "CVEngineServer::ChangeLevel", ServerHooks::Type::Address,
+	ServerHooks::Type::Void, ServerHooks::CParameter{ ServerHooks::Type::String, ServerHooks::Pass::Pointer },
+	ServerHooks::CParameter{ ServerHooks::Type::String, ServerHooks::Pass::Pointer } );
+
 class CVEngineServer : public IVEngineServer
 {
 public:
@@ -355,7 +359,10 @@ public:
 		
 		Cbuf_AddText( CBUF_SERVER, cmd );
 		};
-		return g_ServerEnginePoints.m_ChangeLevel.Invoke( original, s1, s2 );
+		return s_ChangeLevel.Invoke( [&]()
+		{
+			g_ServerEnginePoints.m_ChangeLevel.Invoke( original, s1, s2 );
+		}, this, s1, s2 );
 	}
 	
 	

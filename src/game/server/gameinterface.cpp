@@ -1010,6 +1010,51 @@ CNamedPoint CBaseEntity_AcceptInput( "CBaseEntity::AcceptInput", Type::Entity, T
 	CParameter{ Type::Object, Pass::Value },
 	CParameter{ Type::Int, Pass::Value } );
 CNamedPoint CBaseEntity_GetMaxHealth( "CBaseEntity::GetMaxHealth", Type::Entity, Type::Int );
+CNamedPoint CTerrorPlayer_WantsLagCompensationOnEntity(
+	"CTerrorPlayer::WantsLagCompensationOnEntity", Type::Entity, Type::Bool,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Object, Pass::Pointer },
+	CParameter{ Type::Object, Pass::Pointer } );
+CNamedPoint CTerrorPlayer_OnShovedByLunge( "CTerrorPlayer::OnShovedByLunge", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CTerrorPlayer_CreateNoise( "CTerrorPlayer::CreateNoise", Type::Entity, Type::Void,
+	CParameter{ Type::Float, Pass::Value } );
+CNamedPoint CBaseEntity_TestHitboxes( "CBaseEntity::TestHitboxes", Type::Entity, Type::Bool,
+	CParameter{ Type::Object, Pass::ConstReference },
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Object, Pass::Reference } );
+CNamedPoint CBaseCombatCharacter_Weapon_ShootPosition(
+	"CBaseCombatCharacter::Weapon_ShootPosition", Type::Entity, Type::Triple );
+CNamedPoint CTerrorPlayer_OnVoiceTransmit( "CTerrorPlayer::OnVoiceTransmit", Type::Entity, Type::Void );
+CNamedPoint CTongue_UpdateBend( "CTongue::UpdateBend", Type::Entity, Type::Bool );
+CNamedPoint CDirector_SwapTeams( "CDirector::SwapTeams", Type::Address, Type::Void );
+CNamedPoint CDirectorItemManager_AreCSWeaponsAllowed(
+	"CDirectorItemManager::AreCSWeaponsAllowed", Type::Address, Type::Bool );
+CNamedPoint CDirectorScriptedEventManager_UpdateScriptedTankStage(
+	"CDirectorScriptedEventManager::UpdateScriptedTankStage", Type::Address, Type::Bool,
+	CParameter{ Type::Object, Pass::Reference } );
+CNamedPoint CWeaponSpawn_GiveItem( "CWeaponSpawn::GiveItem", Type::Entity, Type::Entity,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::String, Pass::Pointer } );
+CNamedPoint CBaseProp_CalculateBlockLOS( "CBaseProp::CalculateBlockLOS", Type::Entity, Type::Void );
+CNamedPoint CBasePlayer_ShouldAutoaim( "CBasePlayer::ShouldAutoaim", Type::Entity, Type::Bool );
+CNamedPoint CCharge_HandleCustomCollision( "CCharge::HandleCustomCollision", Type::Entity, Type::Bool,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Object, Pass::Pointer },
+	CParameter{ Type::Object, Pass::Pointer } );
+CNamedPoint CBaseAbility_OnTouch( "CBaseAbility::OnTouch", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CBaseEntity_PhysicsSolidMaskForEntity( "CBaseEntity::PhysicsSolidMaskForEntity", Type::Entity, Type::Int );
+CNamedPoint CBaseShotgun_GetReloadDurationModifier(
+	"CBaseShotgun::GetReloadDurationModifier", Type::Entity, Type::Float );
+CNamedPoint CTerrorGun_GetRateOfFire( "CTerrorGun::GetRateOfFire", Type::Entity, Type::Float );
+CNamedPoint CTerrorGun_IsFullyAutomatic( "CTerrorGun::IsFullyAutomatic", Type::Entity, Type::Bool );
+CNamedPoint CGameMovement_SetGroundEntity( "CGameMovement::SetGroundEntity", Type::Address, Type::Void,
+	CParameter{ Type::Object, Pass::Pointer },
+	CParameter{ Type::Object, Pass::Pointer } );
 }
 static auto &s_GamePoints = g_ServerGamePoints;
 static ServerHooks::CEnginePoints *s_pEnginePoints;

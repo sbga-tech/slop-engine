@@ -508,6 +508,8 @@ void CCharge::ActivateAbility( void )
 #ifdef GAME_DLL
 bool CCharge::HandleCustomCollision( CBaseEntity *other, const Vector &impactPos, const Vector &impactDir, trace_t *trace, CMoveData *mv )
 {
+	return Named::CCharge_HandleCustomCollision.Invoke( [&]() -> bool
+	{
 	CTerrorPlayer *owner = GetOwner();
 	if ( !owner )
 	{
@@ -663,6 +665,7 @@ bool CCharge::HandleCustomCollision( CBaseEntity *other, const Vector &impactPos
 	}
 
 	return false;
+	}, this, other, impactPos, impactDir, trace, mv );
 }
 #endif
 

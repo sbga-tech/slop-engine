@@ -568,6 +568,8 @@ void CDirectorScriptedEventManager::InitScriptedTankStage( void )
 //--------------------------------------------------------------------------------------------------------
 bool CDirectorScriptedEventManager::UpdateScriptedTankStage( int &tankCount )
 {
+	return Named::CDirectorScriptedEventManager_UpdateScriptedTankStage.Invoke( [&]() -> bool
+	{
 	// If we still have tanks to spawn
 	if ( tankCount > 0 )
 	{
@@ -616,6 +618,7 @@ bool CDirectorScriptedEventManager::UpdateScriptedTankStage( int &tankCount )
 	}
 
 	return true;
+	}, this, tankCount );
 }
 
 //--------------------------------------------------------------------------------------------------------

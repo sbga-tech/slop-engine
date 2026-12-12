@@ -70,7 +70,11 @@ static char Kind( IDiaSymbol *type )
 	case btInt:
 	case btUInt:
 	case btLong:
-	case btULong: return 'i';
+	case btULong:
+	{
+		ULONGLONG size;
+		return type->get_length( &size ) == S_OK && size == 8 ? 'q' : 'i';
+	}
 	default: return '?';
 	}
 }

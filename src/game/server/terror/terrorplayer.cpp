@@ -10450,6 +10450,8 @@ void CTerrorPlayer::OnFiredAt( void )
 //--------------------------------------------------------------------------------------------------------
 bool CTerrorPlayer::WantsLagCompensationOnEntity( const CBaseEntity *entity, const CUserCmd *pCmd, const CBitVec<MAX_EDICTS> *pEntityTransmitBits ) const
 {
+	return Named::CTerrorPlayer_WantsLagCompensationOnEntity.Invoke( [&]() -> bool
+	{
 	// No need to lag compensate at all if we're not attacking in this command and
 	// we haven't attacked recently.
 
@@ -10466,6 +10468,7 @@ bool CTerrorPlayer::WantsLagCompensationOnEntity( const CBaseEntity *entity, con
 	 	return false;
 
 	return CBasePlayer::WantsLagCompensationOnEntity( entity, pCmd, pEntityTransmitBits );
+	}, this, entity, pCmd, pEntityTransmitBits );
 }	
 
 
@@ -13307,6 +13310,8 @@ void CTerrorPlayer::OnShovedBySurvivor( CTerrorPlayer *survivor, const Vector &i
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::OnShovedByLunge( CTerrorPlayer *zombie, bool stagger )
 {
+	return Named::CTerrorPlayer_OnShovedByLunge.Invoke( [&]() -> void
+	{
 	if ( IsPlayingDeathAnim() )
 		return;
 
@@ -13419,6 +13424,7 @@ void CTerrorPlayer::OnShovedByLunge( CTerrorPlayer *zombie, bool stagger )
 		event->SetInt( "victim", GetUserID() );
 		gameeventmanager->FireEvent( event );
 	}
+	}, this, zombie, stagger );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -14771,6 +14777,8 @@ float CTerrorPlayer::GetNoiseLevel( void ) const
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::CreateNoise( float noiseLevel )
 {
+	return Named::CTerrorPlayer_CreateNoise.Invoke( [&]() -> void
+	{
 	if ( !CTerrorGameRules::HasPlayerControlledZombies() )
 		return;
 
@@ -14787,6 +14795,7 @@ void CTerrorPlayer::CreateNoise( float noiseLevel )
 	m_noiseLevelTime = gpGlobals->curtime;
 	m_noiseLevel = noiseLevel;
 	m_noiseLevelLatch = ( ( m_noiseLevelLatch + 1 ) % ( 1 << kTerrorNoiseLevelLatchBits ) );
+	}, this, noiseLevel );
 }
 
 
@@ -14794,6 +14803,8 @@ void CTerrorPlayer::CreateNoise( float noiseLevel )
 //--------------------------------------------------------------------------------------------------------
 bool CTerrorPlayer::TestHitboxes( const Ray_t &ray, unsigned int fContentsMask, trace_t& tr )
 {
+	return Named::CBaseEntity_TestHitboxes.Invoke( [&]() -> bool
+	{
 	CStudioHdr *pStudioHdr = GetModelPtr( );
 	if (!pStudioHdr)
 	{
@@ -14824,6 +14835,7 @@ bool CTerrorPlayer::TestHitboxes( const Ray_t &ray, unsigned int fContentsMask, 
 	TraceToStudioGrouped( physprops, ray, pStudioHdr, set, hitboxbones, fContentsMask, tr, sortedHitgroups );
 
 	return true;
+	}, this, ray, fContentsMask, tr );
 }
 
 
@@ -17675,10 +17687,13 @@ CON_COMMAND( go_away_from_keyboard, "Go away from the keyboard so a bot will tak
 //--------------------------------------------------------------------------------------------------------
 Vector CTerrorPlayer::Weapon_ShootPosition()
 {
+	return Named::CBaseCombatCharacter_Weapon_ShootPosition.Invoke( [&]() -> Vector
+	{
 	if ( GetActiveWeapon() )
 		return GetActiveWeapon()->ShootPosition();
 
 	return BaseClass::Weapon_ShootPosition();
+	}, this );
 }
 
 
@@ -18717,6 +18732,8 @@ float CTerrorPlayer::GetStillTime( StillnessType type ) const
  */
 void CTerrorPlayer::OnVoiceTransmit( void )
 {
+	return Named::CTerrorPlayer_OnVoiceTransmit.Invoke( [&]() -> void
+	{
 	if ( GetTeamNumber() == TEAM_ZOMBIE )
 	{
 		if ( m_vocalizeTimer.IsElapsed() && IsAlive() && !IsGhost() )
@@ -18763,6 +18780,7 @@ void CTerrorPlayer::OnVoiceTransmit( void )
 	{
 		m_vocalizeTimer.Start( postVoiceSilence );
 	}
+	}, this );
 }
 
 //--------------------------------------------------------------------------------------------------------

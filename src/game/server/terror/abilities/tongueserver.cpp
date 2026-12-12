@@ -1300,6 +1300,8 @@ bool CTongue::TestBend( const Vector &end, const Vector &movementDir )
 //--------------------------------------------------------------------------------------------------------
 bool CTongue::UpdateBend( void )
 {
+	return Named::CTongue_UpdateBend.Invoke( [&]() -> bool
+	{
 	CTerrorPlayer *owner = GetOwner();
 	if ( owner == NULL )
 		return true;
@@ -1371,6 +1373,7 @@ bool CTongue::UpdateBend( void )
 	}
 
 	return false;
+	}, this );
 }
 
 

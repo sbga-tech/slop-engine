@@ -63,6 +63,9 @@ struct cmdalias_t
 static cmdalias_t	*cmd_alias = NULL;
 
 static CCommandBuffer s_CommandBuffer[ CBUF_COUNT ];
+// Protected by the command-buffer lock. ServerExecute can nest while a player
+// buffer is already processing, so the first processing buffer need not own exec.
+static ECommandTarget_t s_ExecutingTarget = CBUF_FIRST_PLAYER;
 static ServerHooks::CNamedPoint s_InsertCommand( "CCommandBuffer::InsertCommand", ServerHooks::Type::Void,
 	ServerHooks::Type::Bool, ServerHooks::CParameter{ ServerHooks::Type::String, ServerHooks::Pass::Pointer },
 	ServerHooks::CParameter{ ServerHooks::Type::Int }, ServerHooks::CParameter{ ServerHooks::Type::Int } );
@@ -244,7 +247,10 @@ static void Cbuf_ExecuteCommand( ECommandTarget_t eTarget, const CCommand &args 
 	ETWMark( args.GetCommandString() );
 
 	// execute the command line
+	const ECommandTarget_t previous = s_ExecutingTarget;
+	s_ExecutingTarget = eTarget;
 	const ConCommandBase *pCmd = Cmd_ExecuteCommand( eTarget, args );
+	s_ExecutingTarget = previous;
 
 #if !defined(DEDICATED)
 	if ( pCmd && !pCmd->IsFlagSet( FCVAR_DONTRECORD ) )
@@ -592,22 +598,12 @@ void _Cmd_Exec_f( const CCommand &args, bool bOnlyIfExists, bool bUseWhitelist =
 	char *original_f = f;
 	ConDMsg( "execing %s\n", s );
 	
-	ECommandTarget_t eTarget = CBUF_FIRST_PLAYER;
-
-	// A bit of hack, but find the context (probably CBUF_SERVER) who is executing commands!
-	for ( int i = 0; i < CBUF_COUNT; ++i )
-	{
-		if ( s_CommandBuffer[ i ].IsProcessingCommands() )
-		{
-			eTarget = (ECommandTarget_t)i;
-			break;
-		}
-	}
+	const ECommandTarget_t eTarget = s_ExecutingTarget;
 
 	CCommandBuffer &rCommandBuffer = s_CommandBuffer[ eTarget ];
 
 	// check to make sure we're not going to overflow the cmd_text buffer
-	int hCommand = rCommandBuffer.GetNextCommandHandle();
+	const CommandHandle_t hCommand = rCommandBuffer.GetNextCommandHandle();
 
 	KeyValues *pKV_wl = new KeyValues( "convars" );
 

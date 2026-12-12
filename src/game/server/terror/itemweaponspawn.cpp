@@ -3,6 +3,7 @@
 // Copyright 2005 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "itemweaponspawn.h"
 #include "cs_player.h"
 #include "terrorammodef.h"
@@ -498,7 +499,10 @@ bool CWeaponSpawn::ShouldAllowDuplicatePickup( CTerrorWeapon *pPlayersWeapon )
 
 CBaseEntity *CWeaponSpawn::GiveItem( CTerrorPlayer *pPlayer, const char *weaponClassname )
 {
+	return Named::CWeaponSpawn_GiveItem.Invoke( [&]() -> CBaseEntity *
+	{
 	return pPlayer->GiveNamedItem( weaponClassname );
+	}, this, pPlayer, weaponClassname );
 }
 
 const char *CWeaponSpawn::GetWeaponModel( void ) const

@@ -14,7 +14,7 @@ import sm_gamedata
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parents[1] if ROOT.parent.name == '.wt' else ROOT
 FORK = WORKSPACE.parent / 'sourcemod-left4slop2'
-REVISION = '982ff2b8ade553c92d5b3d9a48f091876f0c98a6'
+REVISION = 'f0f339b5dcde5d76662b1fef1d3e3b8078afc474'
 # The local import contains these exact codeload snapshots (AMTL also under SourcePawn).
 # Only AMBuild needs downloading at build time. SP 1.12 vm/AMBuilder selects interpreter on x86_64.
 ARCHIVES = {
@@ -146,9 +146,12 @@ def main():
 	parser.add_argument('--fork', type=Path, default=FORK, help='local fork or worktree')
 	parser.add_argument('--ref', help='commit or branch to build from that fork')
 	parser.add_argument('--probe', action='store_true', help='also build and stage core, extension and SDKCall probes')
+	parser.add_argument('--zonemod', action='store_true', help='build and stage the pinned competitive match mode')
 	args = parser.parse_args()
 	cache = WORKSPACE / '.tmp' / (ROOT.name if ROOT != WORKSPACE else 'Stage5SmCore')
 	cache.mkdir(parents=True, exist_ok=True)
+	if args.zonemod:
+		sm_gamedata.CACHE = cache / 'cache'
 	if args.verify_upstream:
 		for name in ARCHIVES:
 			fetch(name, cache)
@@ -159,7 +162,7 @@ def main():
 	ref = args.ref or ('HEAD' if args.fork != FORK else REVISION)
 	commit = subprocess.check_output(['git', '-C', args.fork, 'rev-parse', ref], text=True).strip()
 	run('git', '-C', fork, '-c', 'core.autocrlf=false', 'checkout', '--detach', commit)
-	sm_gamedata.generate(args.game or ROOT / 'game', fork, build / 'windows64')
+	sm_gamedata.generate(args.game or ROOT / 'game', fork, build / 'windows64', zonemod=args.zonemod)
 	export_sdk(build / 'sdk')
 	with tarfile.open(fetch('ambuild', cache)) as archive:
 		archive.extractall(build, filter='data')
@@ -173,6 +176,10 @@ def main():
 			'-Cmd', cmd + ' probe', cwd=build)
 	build_hooks(fork, build, args.probe)
 	stage(fork, build, args.game or build / 'package', args.probe)
+	if args.zonemod:
+		import sm_zonemod
+		sm_zonemod.build_zone(build, cache)
+		sm_zonemod.stage_zone(build, args.game or build / 'package')
 
 
 if __name__ == '__main__':

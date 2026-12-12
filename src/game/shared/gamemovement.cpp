@@ -2,6 +2,9 @@
 //
 //=============================================================================
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 #include "gamemovement.h"
 #include "in_buttons.h"
 #include <stdarg.h>
@@ -4218,6 +4221,11 @@ bool CGameMovement::CheckWater( void )
 
 void CGameMovement::SetGroundEntity( trace_t *pm )
 {
+#ifdef GAME_DLL
+	CGameMovement *movement = this;
+	return Named::CGameMovement_SetGroundEntity.Invoke( [&]() -> void
+	{
+#endif
 	CBaseEntity *newGround = pm ? pm->m_pEnt : NULL;
 
 	CBaseEntity *oldGround = player->GetGroundEntity();
@@ -4269,6 +4277,9 @@ void CGameMovement::SetGroundEntity( trace_t *pm )
 	{
 		player->NotifyFromElevator( NULL );
 	}
+#ifdef GAME_DLL
+	}, this, movement, pm );
+#endif
 }
 
 static inline void DoTrace( ITraceListData *pTraceListData, const Ray_t &ray, uint32 fMask, ITraceFilter *filter, trace_t *ptr, int *counter )

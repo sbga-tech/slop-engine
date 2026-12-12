@@ -403,6 +403,8 @@ bool CBaseProp::KeyValue( const char *szKeyName, const char *szValue )
 //-----------------------------------------------------------------------------
 void CBaseProp::CalculateBlockLOS( void )
 {
+	return Named::CBaseProp_CalculateBlockLOS.Invoke( [&]() -> void
+	{
 	// We block LOS if:
 	//		- One of our dimensions is >40
 	//		- Our other 2 dimensions are >30
@@ -428,6 +430,7 @@ void CBaseProp::CalculateBlockLOS( void )
 		// No dimension larger than 40
 		SetBlocksLOS( false );
 	}
+	}, this );
 }
 
 //-----------------------------------------------------------------------------

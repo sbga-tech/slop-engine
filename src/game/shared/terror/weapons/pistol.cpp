@@ -3,6 +3,9 @@
 // Copyright (c) Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 #include "weapons/pistol.h"
 #include "cs_gamerules.h"
 #include "terrorshared.h"
@@ -67,6 +70,10 @@ CPistol::CPistol() : BaseClass()
 //--------------------------------------------------------------------------------------------------------
 float CPistol::GetRateOfFire( void ) const
 {
+#ifdef GAME_DLL
+	return Named::CTerrorGun_GetRateOfFire.Invoke( [&]() -> float
+	{
+#endif
 	if ( IsDualWielding() )
 	{
 		CTerrorPlayer *player = GetPlayerOwner();
@@ -81,6 +88,9 @@ float CPistol::GetRateOfFire( void ) const
 	{
 		return BaseClass::GetRateOfFire();
 	}
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 

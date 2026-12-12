@@ -1,6 +1,7 @@
 // director_itemmanager.cpp
 
 #include "cbase.h"
+#include "namedpoints.h"
 
 #include "terrorplayer.h"
 #include "director_itemmanager.h"
@@ -2250,6 +2251,8 @@ void CDirectorItemManager::SetWeaponAllowed_CSWeapon( bool bAllowed, CSWeaponAll
 
 bool CDirectorItemManager::AreCSWeaponsAllowed( void )
 {
+	return Named::CDirectorItemManager_AreCSWeaponsAllowed.Invoke( [&]() -> bool
+	{
 	// Allow campaigns to not load cs weapons ever
 	KeyValues *pMissionInfo = CTerrorGameRules::GetMissionInfo();
 	if ( pMissionInfo )
@@ -2261,6 +2264,7 @@ bool CDirectorItemManager::AreCSWeaponsAllowed( void )
 	}
 
 	return m_bWeaponAllowed_CSWeapons && m_CSWeaponAllowed != CS_WEAPON_ALLOWED_NONE;
+	}, this );
 }
 
 bool CDirectorItemManager::IsWeaponAllowedToExist( CSWeaponID weaponID )
