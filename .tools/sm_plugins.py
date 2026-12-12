@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import subprocess
+from urllib.parse import quote
 
 import sm_gamedata
 
@@ -29,7 +30,7 @@ def common_sources(cache):
 			repo, ref = line[1:-1].split()
 			continue
 		digest, filename = line.split('  ')
-		yield f'https://raw.githubusercontent.com/{repo}/{ref}/{filename}', cache / ref / filename, digest
+		yield f'https://raw.githubusercontent.com/{repo}/{ref}/{quote(filename)}', cache / ref / filename, digest
 
 
 def build_common(build, cache):

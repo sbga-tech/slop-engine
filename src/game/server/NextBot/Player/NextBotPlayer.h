@@ -33,8 +33,9 @@ extern ConVar NextBotPlayerMove;
  * static CBasePlayer *T::AllocatePlayerEntity( edict_t *pEdict, const char *playerName )
  *
  */
+// Keep even single-use factory specializations callable by name in the server PDB.
 template < typename T > 
-T * NextBotCreatePlayerBot( const char *name )
+__declspec( noinline ) T *NextBotCreatePlayerBot( const char *name )
 {
 	/*
 	if ( UTIL_ClientsInGame() >= gpGlobals->maxClients )

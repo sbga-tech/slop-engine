@@ -42,11 +42,13 @@ def snapshot(child):
 	return result
 
 
-def compare(before, after):
+def compare(before, after, *, remote_client=False):
 	common = before.keys() & after.keys()
 	changed = [key for key in common if before[key] != after[key]]
 	modules = {Path(key[0]).name for key in common}
-	required = {'server.dll', 'sourcemod.left4slop2.dll', 'sourcemod.logic.dll', 'sourcepawn.vm.dll'}
+	# A standalone client connected to srcds does not host the server's SourceMod modules.
+	required = {'client.dll', 'engine.dll'} if remote_client else {
+		'server.dll', 'sourcemod.left4slop2.dll', 'sourcemod.logic.dll', 'sourcepawn.vm.dll'}
 	print(f'Executable sections: {len(common)} compared; {len(changed)} changed; '
 		f'{len(before) - len(common)} gone; {len(after) - len(common)} new')
 	for key in sorted(common):

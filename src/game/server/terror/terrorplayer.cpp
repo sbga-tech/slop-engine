@@ -10890,6 +10890,15 @@ void CTerrorPlayer::TakeOverZombieBot( CTerrorPlayer *zombieBot )
 	}
 }
 
+// The named SDKCall surface includes every infected factory, independent of which replacements are enabled.
+template Smoker *NextBotCreatePlayerBot<Smoker>( const char * );
+template Boomer *NextBotCreatePlayerBot<Boomer>( const char * );
+template Hunter *NextBotCreatePlayerBot<Hunter>( const char * );
+template Spitter *NextBotCreatePlayerBot<Spitter>( const char * );
+template Jockey *NextBotCreatePlayerBot<Jockey>( const char * );
+template Charger *NextBotCreatePlayerBot<Charger>( const char * );
+template Tank *NextBotCreatePlayerBot<Tank>( const char * );
+
 //--------------------------------------------------------------------------------------------------------
 CTerrorPlayer *CTerrorPlayer::ReplaceWithBot( bool allowReplacingBots )
 {

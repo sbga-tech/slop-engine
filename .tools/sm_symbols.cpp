@@ -45,16 +45,21 @@ static void Address( IDiaSymbol *symbol, BSTR name )
 		printf( "R\t%lu\t%ls\n", rva, name );
 }
 
-// Compact ABI alphabet: pointer, reference, struct, bool, integer, float, enum, void.
-// Only b/i/f/e have a defined zero default when omitted by a legacy SDKCall.
+// Result, optional 'm' (implicit receiver), then argument kinds; '.' ends the fixed arguments.
 static char Kind( IDiaSymbol *type )
 {
 	DWORD tag, base;
+	ULONGLONG size;
 	BOOL reference;
 	if ( !type || type->get_symTag( &tag ) != S_OK )
 		return '?';
 	if ( tag == SymTagPointerType )
+	{
+		ComPtr<IDiaSymbol> pointee;
+		if ( type->get_type( &pointee ) == S_OK && pointee->get_symTag( &tag ) == S_OK && tag == SymTagPointerType )
+			return 'P'; // The indirect cell contains a pointer too.
 		return type->get_reference( &reference ) == S_OK && reference ? 'r' : 'p';
+	}
 	if ( tag == SymTagEnum )
 		return 'e';
 	if ( tag == SymTagUDT || tag == SymTagArrayType )
@@ -63,6 +68,7 @@ static char Kind( IDiaSymbol *type )
 		return '?';
 	switch ( base )
 	{
+	case btNoType: return '.';
 	case btBool: return 'b';
 	case btFloat: return 'f';
 	case btVoid: return 'v';
@@ -71,11 +77,7 @@ static char Kind( IDiaSymbol *type )
 	case btInt:
 	case btUInt:
 	case btLong:
-	case btULong:
-	{
-		ULONGLONG size;
-		return type->get_length( &size ) == S_OK && size == 8 ? 'q' : 'i';
-	}
+	case btULong: return type->get_length( &size ) == S_OK && size == 8 ? 'q' : 'i';
 	default: return '?';
 	}
 }
@@ -109,6 +111,9 @@ static void Signature( IDiaSymbol *function, DWORD value, const wchar_t *owner, 
 	char types[128] = { Kind( result.Get() ) };
 	std::wstring shape = TypeName( result.Get() );
 	size_t n = 1;
+	ComPtr<IDiaSymbol> receiver;
+	if ( signature->get_objectPointerType( &receiver ) == S_OK && receiver )
+		types[n++] = 'm';
 	ComPtr<IDiaSymbol> param, type;
 	ULONG count;
 	while ( args->Next( 1, param.ReleaseAndGetAddressOf(), &count ) == S_OK && count )

@@ -10,11 +10,12 @@ import tarfile
 import tempfile
 
 import sm_gamedata
+import sm_plugins
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parents[1] if ROOT.parent.name == '.wt' else ROOT
 FORK = WORKSPACE.parent / 'sourcemod-left4slop2'
-REVISION = '272d5b473978ab044e5a37067129844226f8b89a'
+REVISION = '6296c5145e056fec6f6c5faa61e8c18ec34b7f75'
 # The local import contains these exact codeload snapshots (AMTL also under SourcePawn).
 # Only AMBuild needs downloading at build time. SP 1.12 vm/AMBuilder selects interpreter on x86_64.
 ARCHIVES = {
@@ -146,7 +147,9 @@ def main():
 	parser.add_argument('--fork', type=Path, default=FORK, help='local fork or worktree')
 	parser.add_argument('--ref', help='commit or branch to build from that fork')
 	parser.add_argument('--probe', action='store_true', help='also build and stage core, extension and SDKCall probes')
-	parser.add_argument('--zonemod', action='store_true', help='build and stage the pinned competitive match mode')
+	plugins = parser.add_mutually_exclusive_group()
+	plugins.add_argument('--plugins', choices=['common'], help='compile and install the pinned common plugin set')
+	plugins.add_argument('--zonemod', action='store_true', help='build and stage the pinned competitive match mode')
 	args = parser.parse_args()
 	cache = WORKSPACE / '.tmp' / (ROOT.name if ROOT != WORKSPACE else 'Stage5SmCore')
 	cache.mkdir(parents=True, exist_ok=True)
@@ -175,11 +178,17 @@ def main():
 		run('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ROOT / '.tools/affinity.ps1',
 			'-Cmd', cmd + ' probe', cwd=build)
 	build_hooks(fork, build, args.probe)
-	stage(fork, build, args.game or build / 'package', args.probe)
-	if args.zonemod:
+	if args.plugins == 'common':
+		sm_plugins.build_common(build, cache)
+	elif args.zonemod:
 		import sm_zonemod
 		sm_zonemod.build_zone(build, cache)
-		sm_zonemod.stage_zone(build, args.game or build / 'package')
+	game = args.game or build / 'package'
+	stage(fork, build, game, args.probe)
+	if args.plugins == 'common':
+		sm_plugins.stage_common(build, game)
+	elif args.zonemod:
+		sm_zonemod.stage_zone(build, game)
 
 
 if __name__ == '__main__':

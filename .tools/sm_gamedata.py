@@ -21,6 +21,12 @@ REF = '7672bdefc4e03a693ae7fdc06e470df41b4cc069'
 SHA256 = '35186ef7ea53acdeb92a76decc85bc9b5b8adc159f7b3f9f108f952d66c95b69'
 PLUGIN_INPUTS = (
 	('fbef0102/L4D1_2-Plugins', '74109793a1d9c6c5ecec70630461a8a615cd000d', {
+		'spawn_infected_nolimit/gamedata/spawn_infected_nolimit.txt':
+			'e507328dc636bf345e69b3110e7de6bf9cddf40463f2dd97bf360794cea77d71',
+		'l4dinfectedbots/gamedata/l4dinfectedbots.txt':
+			'14a6f4248d06f8b15f619df3512bb4bc99cf073143b35f7d446f005b480c74f7',
+		'l4d_afk_commands/gamedata/l4d_afk_commands.txt':
+			'43ec07a6f211dfde60f40fd748bba10433ac29b06d37a03be3a8da49d268d613',
 		'l4d_CreateSurvivorBot/gamedata/l4d_CreateSurvivorBot.txt':
 			'58e63079f02ce88a85d04ad2df7ba6be4c008c2722d6800439a68617cde6774c',
 		'l4d_CreateSurvivorBot/scripting/l4d_CreateSurvivorBot.sp':
@@ -332,6 +338,7 @@ def source(folder):
 # Only use an unqualified key where it is actually the symbol. Pin overloaded names to MSVC's full
 # parameter-bearing spelling, rather than picking the first of several same-name RVAs.
 ALIASES = {
+	'FlashLightTurnOn': 'CCSPlayer::FlashlightTurnOn',
 	'CWeaponAmmoSpawn_Use': 'CWeaponAmmoSpawn::Use',
 	'PhysDisableEntityCollisions': '?PhysDisableEntityCollisions@@YAXPEAVCBaseEntity@@0@Z',
 	**{'CLagCompensationManager_' + name: 'CLagCompensationManager::' + name for name in
@@ -390,6 +397,8 @@ VIRTUAL = {
 		'INextBot::GetBodyInterface', 'INextBot::GetLocomotionInterface', 'CWeaponSpawn::GiveItem',
 		'CTerrorGun::GetRateOfFire', 'CTerrorGun::IsFullyAutomatic')},
 	'CTankRock::BounceTouch': 'CBaseGrenade::BounceTouch',
+	'Action<Tank>::FirstContainedResponder': 'INextBotEventResponder::FirstContainedResponder',
+	'TankIdle::GetName': 'Action<Tank>::GetName',
 	'CBaseCombatWeapon::Holster': 'CBaseCombatWeapon::Holster',
 	'CBaseCombatWeapon::AbortReload': 'CBaseCombatWeapon::AbortReload',
 	'SetUserCvar': 'CBaseClient::SetUserCVar', 'SetClientName': 'CBaseClient::SetName',
@@ -411,6 +420,8 @@ for owner, methods in {
 	VIRTUAL.update({name: owner + '::' + name for name in methods.split()})
 
 MEMBER = {
+	'Tank::GetIntentionInterface::Intention': 'Tank::m_intention',
+	'WitchAttack::handle:52': 'WitchAttack::m_victimEntity',
 	'CDirectorScriptedEventManager->m_PostMobDelayTimer': 'CDirectorScriptedEventManager::m_panicStageTimer',
 	'CDirectorScriptedEventManager::m_tankSpawning': 'CDirectorScriptedEventManager::m_isWaitingForTankToSpawn',
 	'CDirector::m_mapDurationTimer': 'CDirector::m_scenarioElapsedTime',
@@ -872,7 +883,7 @@ def resolve(data, index, ids, sdktools):
 			name = f'{base} + {count} * {part}'
 		elif key == 'OS':
 			# Select the direct named-symbol path, never the Win32 push/string scan.
-			value = 1 if 'VanillaModeAddress' in data['Addresses'] else 0
+			value = int('VanillaModeAddress' in data['Addresses'] or 'direct-factories' in data['Keys'])
 		elif key == 'sizeof(CUserCmd)':
 			# The legacy calculation advances from the end of m_hViewModel to m_pCurrentCommand.
 			# Include alignment before the embedded command as well as its x64 size.
@@ -936,6 +947,7 @@ def resolve(data, index, ids, sdktools):
 			signature('sv', 'engine')
 		if target not in result['Signatures']:
 			missing['Addresses/' + key] = target or key
+			result['Keys']['unresolved-address:' + key] = target or key
 		else:
 			result['Addresses'][key] = {'signature': target}
 			if key in POINTERS:
@@ -1024,10 +1036,24 @@ def generate(game, fork, dest, zonemod=False):
 	with tempfile.TemporaryDirectory(dir=CACHE) as build:
 		index, ids = symbols(game, Path(build))
 	inputs = dict(hooks())
+	# The actions include accepts Win32 EHANDLE offsets. Resolve their named fields in this build.
+	inputs['actions.games'] = defaultdict(dict, Offsets={key: [] for key in MEMBER if '::handle:' in key})
 	report = [f'SilvDev/Left4DHooks {REF} sha256 {SHA256}', str(ids)]
 	for path, pin in plugin_files(zonemod=zonemod):
 		inputs[path.stem] = games(path.read_text('utf-8-sig'))
 		data = inputs[path.stem]
+		# x86-only switch tables have no x64 equivalent. Keep the portable named signatures instead.
+		for key, meta in list(data['Addresses'].items()):
+			if dict(meta).keys() != {'windows'}:
+				continue
+			target = dict(dict(meta)['windows']).get('signature')
+			if target and dict(data['Signatures'][target]).keys() == {'library', 'windows'}:
+				# The fallback path shares its OS selector with the older game.
+				data['Keys']['optional-address:' + key] = 'windows'
+				data['Keys']['direct-factories'] = '1'
+				data['Offsets']['OS'] = []
+				del data['Addresses'][key]
+				del data['Signatures'][target]
 		if data.get('MemPatches'):
 			# A named hook or switch needs no entry RVA. Keep SDKCall signatures and
 			# ordinary address dependencies, not the patch sites' retail signatures.
@@ -1069,14 +1095,36 @@ def generate(game, fork, dest, zonemod=False):
 		for legacy, member in ((80, 'm_animActivity'), (84, 'm_activityFlags')):
 			offset, = index['server', 'M', 'ZombieBotBody::' + member]
 			resolved['core.games']['Keys'][f'field:ZombieBotBody:{legacy}'] = str(offset)
-	# Explicit addresses carry no key. Publish only unambiguous callable RVAs for them.
+	# Explicit addresses and SetVirtual carry no key. Include implementations matching
+	# the configured virtuals, but only when the PDB gives the RVA a unique ABI.
+	virtuals = defaultdict(set)
 	for out in resolved.values():
+		for key, entry in out['Offsets'].items():
+			if 'virtual' in entry and (abi := out['Keys'].get('abi:0:' + key)):
+				method = entry['virtual'].split('/')[0].rsplit('::', 1)[-1]
+				virtuals[method].add(abi)
 		for key, entry in out['Signatures'].items():
 			lib = entry['library']
 			rva = int(entry['windows64'][4:], 16)
 			types = index.get((lib, 'rva-type', rva), set())
 			if len(types) == 1:
 				resolved['sdktools.games']['Keys'][f'abi:{lib}:{rva:x}'] = next(iter(types)) + ' ' + key
+	for (lib, kind, name), addresses in index.items():
+		if lib not in ('server', 'engine') or kind != 'ABI' or '::' not in name:
+			continue
+		method = name.rsplit('::', 1)[-1]
+		if method not in virtuals:
+			continue
+		for rva in addresses:
+			types = index[lib, 'rva-type', rva]
+			if len(types) == 1:
+				abi = next(iter(types))
+				if abi in virtuals[method]:
+					keys = resolved['sdktools.games']['Keys']
+					keys.setdefault(f'abi:{lib}:{rva:x}', abi + ' ' + name)
+					result = unique(index, lib, 'result', rva)
+					if result and result.startswith('*'):
+						keys[f'return:{lib}:{rva:x}'] = result[1:]
 	for name, data in inputs.items():
 		out = resolved[name]
 		# No retail opcodes in generated gamedata; keep the named switch contract.
