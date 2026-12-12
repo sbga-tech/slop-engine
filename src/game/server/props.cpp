@@ -5298,7 +5298,8 @@ void CBasePropDoor::CalcDoorSounds()
 	modelKeyValues = NULL;
 	if ( !bFoundSkin && VPhysicsGetObject() )
 	{
-		Warning( "%s has Door model (%s) with no door_options! Verify that SKIN is valid, and has a corresponding options block in the model QC file\n", GetDebugName(), modelinfo->GetModelName( GetModel() ) );
+		if ( g_ZoneServer.ShowMessage( 4 ) )
+			Warning( "%s has Door model (%s) with no door_options! Verify that SKIN is valid, and has a corresponding options block in the model QC file\n", GetDebugName(), modelinfo->GetModelName( GetModel() ) );
 		VPhysicsGetObject()->SetMaterialIndex( physprops->GetSurfaceIndex("wood") );
 	}
 
@@ -8659,7 +8660,7 @@ public:
 		return BaseClass::OnTakeDamage( info );
 	}
 
-	void TryAlarm( CBaseEntity *attacker )
+	void TryAlarm( CBaseEntity *attacker, bool allowBots = false )
 	{
 		if ( m_bAlarmBrokenByTank || m_bDisabled )
 		{
@@ -8678,7 +8679,7 @@ public:
 
 		CTerrorPlayer *pAttackerPlayer = ToTerrorPlayer( attacker );
 
-		if( pAttackerPlayer != NULL && pAttackerPlayer->IsBot() )
+		if ( !allowBots && pAttackerPlayer != NULL && pAttackerPlayer->IsBot() )
 		{
 			// Don't allow bots to set off car alarms.
 			return;
@@ -8780,7 +8781,7 @@ public:
 
 	void InputSurvivorStandingOnCar(inputdata_t &inputdata)
 	{
-		TryAlarm( inputdata.pActivator );
+		TryAlarm( inputdata.pActivator, g_ZoneServer.AllowStandingBots() );
 	}
 
 	void AlarmTouch( CBaseEntity *pOther )

@@ -6,6 +6,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "cs_gamerules.h"
 #ifndef TERROR
 #include "cs_ammodef.h"
@@ -2426,8 +2427,9 @@ ConVar cl_autohelp(
 				}
 				else
 				{
-					Warning("Invalid counterterrorist spawnpoint at (%.1f,%.1f,%.1f)\n",
-						ent->GetAbsOrigin()[0],ent->GetAbsOrigin()[2],ent->GetAbsOrigin()[2] );
+					if ( g_ZoneServer.ShowMessage( 1 ) )
+						Warning("Invalid counterterrorist spawnpoint at (%.1f,%.1f,%.1f)\n",
+							ent->GetAbsOrigin()[0],ent->GetAbsOrigin()[2],ent->GetAbsOrigin()[2] );
 				}
 			}
 

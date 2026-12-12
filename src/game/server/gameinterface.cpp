@@ -715,6 +715,8 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameDLL, IServerGameDLL, INTERFACEVERSI
 
 CZoneSwitches g_Zone = {};
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CZoneSwitches, CZoneSwitches, ZONE_SWITCHES_VERSION, g_Zone );
+CZoneServerData g_ZoneServer;
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CZoneServerData, CZoneServerData, ZONE_SERVER_DATA_VERSION, g_ZoneServer );
 
 // The server thread owns both tables. No listener may survive its bridge DLL.
 #include "serverentityapi.h"

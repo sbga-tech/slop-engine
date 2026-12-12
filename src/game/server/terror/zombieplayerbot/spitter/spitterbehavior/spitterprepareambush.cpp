@@ -4,6 +4,7 @@
 //
 // $NoKeywords: $
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "director.h"
 #include "abilities/baseability.h"
 #include "nextbot/nextbotbodyinterface.h"
@@ -113,7 +114,8 @@ ActionResult< Spitter > SpitterPrepareAmbush::Update( Spitter *me, float interva
 
 			if( pMover->IsStuck() )
 			{
-				Msg("Spitter %d mover is STUCK\n", me->entindex() );
+				if ( g_ZoneServer.ShowMessage( 22 ) )
+					Msg("Spitter %d mover is STUCK\n", me->entindex() );
 				return ChangeTo( new SpitterAttack, "Mover got stuck - attacking" );
 			}
 		}

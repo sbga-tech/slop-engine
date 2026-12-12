@@ -5,6 +5,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "namedpoints.h"
 #include "globalstate.h"
 #include "isaverestore.h"
@@ -4893,7 +4894,8 @@ void CBaseEntity::SetModel( const char *szModelName )
 	const model_t *model = modelinfo->GetModel( modelIndex );
 	if ( model && modelinfo->GetModelType( model ) != mod_brush )
 	{
-		Msg( "Setting CBaseEntity to non-brush model %s\n", szModelName );
+		if ( g_ZoneServer.ShowMessage( 8 ) )
+			Msg( "Setting CBaseEntity to non-brush model %s\n", szModelName );
 	}
 	UTIL_SetModel( this, szModelName );
 }
@@ -5548,7 +5550,8 @@ int CBaseEntity::PrecacheModel( const char *name )
 {
 	if ( !name || !*name )
 	{
-		Msg( "Attempting to precache model, but model name is NULL\n");
+		if ( g_ZoneServer.ShowMessage( 11 ) )
+			Msg( "Attempting to precache model, but model name is NULL\n");
 		return -1;
 	}
 
@@ -8714,7 +8717,8 @@ bool CC_GetCommandEnt( const CCommand& args, CBaseEntity **ent, Vector *vecTarge
 
 	if ( !*ent )
 	{
-		Msg( "Couldn't find any entity named '%s'\n", args[1] );
+		if ( g_ZoneServer.ShowMessage( 3 ) )
+			Msg( "Couldn't find any entity named '%s'\n", args[1] );
 		return false;
 	}
 

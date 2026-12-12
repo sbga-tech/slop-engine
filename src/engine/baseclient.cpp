@@ -29,6 +29,7 @@
 #include "tier0/etwprof.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "zoneswitches.h"
 #include "tier0/memdbgon.h"
 
 extern IServerGameDLL	*serverGameDLL;
@@ -1203,11 +1204,14 @@ bool CBaseClient::NETMsg_SignonState( const CNETMsg_SignonState& msg )
 	return ProcessSignonStateMsg( msg.signon_state(), msg.spawn_count() );
 }
 
+CZoneEngineData g_ZoneEngine;
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CZoneEngineData, CZoneEngineData, ZONE_ENGINE_DATA_VERSION, g_ZoneEngine );
+
 bool CBaseClient::CLCMsg_ClientInfo( const CCLCMsg_ClientInfo& msg )
 {
 	m_nSendtableCRC = msg.send_table_crc();
 
-	m_bIsHLTV = msg.is_hltv();
+	m_bIsHLTV = !g_ZoneEngine.IgnoreClientHLTV() && msg.is_hltv();
 
 	m_nFilesDownloaded = 0;
 	Q_strncpy( m_FriendsName, msg.friends_name().c_str(), sizeof(m_FriendsName) );

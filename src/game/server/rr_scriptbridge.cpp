@@ -5,6 +5,7 @@ from the other's data, thus sharing the parsing code.
 */
 
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "rr_scriptbridge.h"
 #include "game/server/rrlib1to2.h"
 #include "../../responselib/rule.h" ///< @todo figure out if I want this to be a public header or abstracted some other way
@@ -391,7 +392,8 @@ bool CSpeechScriptBridge::Init()
 	}
 	else
 	{
-		Msg("CSpeechScriptBridge initializing...\n");
+		if ( g_ZoneServer.ShowMessage( 5 ) )
+			Msg("CSpeechScriptBridge initializing...\n");
 	}
 
 	// create our global scope at root level for everything else to hang off of.

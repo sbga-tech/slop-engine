@@ -6,6 +6,7 @@
 //
 //=============================================================================//
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "bone_setup.h"
 #include "physics_bone_follower.h"
 #include "vcollide_parse.h"
@@ -133,7 +134,8 @@ bool CBoneFollowerManager::CreatePhysicsFollower( CBaseAnimating *pParentEntity,
 	}
 	else
 	{
-		Warning( "ERROR: Tried to create bone follower on invalid bone %s\n", pBoneName );
+		if ( g_ZoneServer.ShowMessage( 10 ) )
+			Warning( "ERROR: Tried to create bone follower on invalid bone %s\n", pBoneName );
 	}
 
 	return false;

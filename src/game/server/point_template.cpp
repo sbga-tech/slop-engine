@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "entityinput.h"
 #include "entityoutput.h"
 #include "templateentities.h"
@@ -174,7 +175,8 @@ void CPointTemplate::StartBuildingTemplates( void )
 			// Useful mapmaker warning
 			if ( iOldNum == m_hTemplateEntities.Count() )
 			{
-				Warning( "Couldn't find any entities named %s, which point_template %s is specifying.\n", STRING(m_iszTemplateEntityNames[i]), STRING(GetEntityName()) );
+				if ( g_ZoneServer.ShowMessage( 2 ) )
+					Warning( "Couldn't find any entities named %s, which point_template %s is specifying.\n", STRING(m_iszTemplateEntityNames[i]), STRING(GetEntityName()) );
 			}
 		}
 	}

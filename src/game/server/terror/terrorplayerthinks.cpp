@@ -3,6 +3,7 @@
 // Copyright (c) 2008 Valve Corporation.
 
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "namedpoints.h"
 #include "terrorplayer.h"
 #include "zombiemanager.h"
@@ -2801,7 +2802,9 @@ void CTerrorPlayer::UpdateZombieFrustration( void )
 			{
 				m_frustration = 0;
 			}
-			else if ( TheDirector->HasAnySurvivorLeftSafeArea() && !TheDirector->IsAnySurvivorInExitCheckpoint() && !TheDirector->IsFinaleWon() )
+			else if ( TheDirector->HasAnySurvivorLeftSafeArea() &&
+				( g_ZoneServer.TickInCheckpoint() || !TheDirector->IsAnySurvivorInExitCheckpoint() ) &&
+				!TheDirector->IsFinaleWon() )
 			{
 				int frustrationLifetime = ZombieFrustrationLifetime.GetInt();
 				int rate = 100 / frustrationLifetime;

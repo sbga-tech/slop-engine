@@ -6,6 +6,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "zoneswitches.h"
 
 #include "tier0/icommandline.h"
 #include "igamesystem.h"
@@ -665,7 +666,8 @@ public:
 		KeyValues *pkvFile = new KeyValues( "Commentary" );
 		if ( pkvFile->LoadFromFile( filesystem, szFullName, "GAME" ) )
 		{
-			Msg( "Commentary: Loading commentary data from %s. \n", szFullName );
+			if ( g_ZoneServer.ShowMessage( 6 ) )
+				Msg( "Commentary: Loading commentary data from %s. \n", szFullName );
 
 			unsigned int iFileSize = filesystem->Size( szFullName, "GAME" );
 			Assert( iFileSize > 0 );

@@ -8,6 +8,7 @@
 //===========================================================================//
 
 #include "engine/IEngineTrace.h"
+#include "zoneswitches.h"
 #include "icliententitylist.h"
 #include "ispatialpartitioninternal.h"
 #include "icliententity.h"
@@ -1750,12 +1751,14 @@ IterationRetval_t CTraceListData::EnumElement( IHandleEntity *pHandleEntity )
 		Assert( 0 );
 		if ( pCollideable->GetCollisionModel() )
 		{
-			Msg("%s in solid list (not solid) (%d, %04X) %.*s\n", m_pEngineTrace->GetDebugName(pHandleEntity), pCollideable->GetSolid(), pCollideable->GetSolidFlags(),
-				sizeof( pCollideable->GetCollisionModel()->szPathName ), pCollideable->GetCollisionModel()->szPathName );
+			if ( g_ZoneEngine.SolidList )
+				Msg("%s in solid list (not solid) (%d, %04X) %.*s\n", m_pEngineTrace->GetDebugName(pHandleEntity), pCollideable->GetSolid(), pCollideable->GetSolidFlags(),
+					sizeof( pCollideable->GetCollisionModel()->szPathName ), pCollideable->GetCollisionModel()->szPathName );
 		}
 		else
 		{
-			Msg("%s in solid list (not solid) (%d, %04X)\n", m_pEngineTrace->GetDebugName(pHandleEntity), pCollideable->GetSolid(), pCollideable->GetSolidFlags() );
+			if ( g_ZoneEngine.SolidList )
+				Msg("%s in solid list (not solid) (%d, %04X)\n", m_pEngineTrace->GetDebugName(pHandleEntity), pCollideable->GetSolid(), pCollideable->GetSolidFlags() );
 		}
 	}
 	else
@@ -2906,7 +2909,8 @@ void CEngineTrace::TraceRay( const Ray_t &ray, unsigned int fMask, ITraceFilter 
 		if ( IsPC() && IsDebug() && !IsSolid( pCollideable->GetSolid(), pCollideable->GetSolidFlags() ) )
 		{
 			Assert( 0 );
-			Msg( "%s in solid list (not solid)\n", GetDebugName(pHandleEntity) );
+			if ( g_ZoneEngine.SolidList )
+				Msg( "%s in solid list (not solid)\n", GetDebugName(pHandleEntity) );
 			continue;
 		}
 

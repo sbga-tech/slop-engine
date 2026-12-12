@@ -24,6 +24,7 @@
 //-----------------------------------------------------------------------------
 // Forward declarations
 //-----------------------------------------------------------------------------
+namespace ServerHooks { struct CNamedPoint; }
 class CUtlBuffer;
 
 
@@ -77,6 +78,8 @@ public:
 
 	void SetWaitEnabled( bool bEnable )		{ m_bWaitEnabled = bEnable; }
 	bool IsWaitEnabled( void )				{ return m_bWaitEnabled; }
+
+	bool AddTextWithHook( const char *pText, cmd_source_t source, int delay, ServerHooks::CNamedPoint *hook );
 
 private:
 	enum

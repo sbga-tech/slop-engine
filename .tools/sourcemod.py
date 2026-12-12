@@ -68,6 +68,12 @@ def export_sdk(dest):
 def stage_plugins(obj, plugins, probe):
 	for binary in (obj / 'plugins').glob('*.smx'):
 		shutil.copy2(binary, plugins)
+	# Stock nextmap explicitly rejects L4D2; keep it available but out of autoload.
+	nextmap = plugins / 'nextmap.smx'
+	if nextmap.exists():
+		disabled = plugins / 'disabled'
+		disabled.mkdir(exist_ok=True)
+		nextmap.replace(disabled / nextmap.name)
 	for name in ('stage5.smx', 'extensions.smx', 'gamedata.smx', 'namedhooks.smx'):
 		target = plugins / name
 		if probe:

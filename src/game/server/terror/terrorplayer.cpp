@@ -4501,17 +4501,8 @@ bool CTerrorPlayer::IsClassOverLimit( int zombieType )
 	}
 
 
-	static bool bIsDominator[] = 
-	{
-		true,
-		false,
-		true,
-		false,
-		true,
-		true,
-	};
-
-	COMPILE_TIME_ASSERT( ARRAYSIZE(bIsDominator) == NUM_SPECIAL_ZOMBIES );
+	const auto &bIsDominator = g_ZoneServer.Dominators;
+	COMPILE_TIME_ASSERT( ARRAYSIZE( bIsDominator ) == NUM_SPECIAL_ZOMBIES );
 
 	if ( !bIsDominator[iClass] )
 	{

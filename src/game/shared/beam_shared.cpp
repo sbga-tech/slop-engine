@@ -6,6 +6,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "beam_shared.h"
 #include "decals.h"
 #include "model_types.h"
@@ -395,7 +396,10 @@ void CBeam::SetModel( const char *szModelName )
 	const model_t *model = modelinfo->GetModel( modelIndex );
 	if ( model && modelinfo->GetModelType( model ) != mod_sprite )
 	{
-		Msg( "Setting CBeam to non-sprite model %s\n", szModelName );
+#ifndef CLIENT_DLL
+		if ( g_ZoneServer.ShowMessage( 7 ) )
+#endif
+			Msg( "Setting CBeam to non-sprite model %s\n", szModelName );
 	}
 #if !defined( CLIENT_DLL )
 	UTIL_SetModel( this, szModelName );

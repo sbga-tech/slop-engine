@@ -409,6 +409,38 @@ def prototype(index, lib, kind, value, name):
 
 
 def resolve(data, index, ids, sdktools):
+	# Address-only consumers save and restore bytes, not MemoryPatch handles.
+	# Replace their Win32 site descriptions with exact, allowlisted data tokens.
+	zone_sites = {
+		'SaferoomCheck_Sig': ('CTerrorPlayer::UpdateZombieFrustration',),
+		'CCarProp::InputSurvivorStandingOnCar': ('CCarProp::InputSurvivorStandingOnCar',),
+		'ProcessClientInfo': ('CBaseClient::ProcessClientInfo',),
+		'bIsDominator': ('CTerrorPlayer::IsClassOverLimit', 'CTerrorPlayer::IsClassOverLimit::bIsDominator'),
+	}
+	for n in range(1, 25):
+		key = f'SpamPatch_Sig{n}'
+		zone_sites[key] = (key,)
+	for key in zone_sites:
+		if key not in data['Addresses']:
+			continue
+		data['Keys']['data:' + key] = 'zone:1'
+		del data['Addresses'][key]
+		for site in zone_sites[key]:
+			data['Signatures'].pop(site, None)
+	zone_offsets = {
+		'UpdateZombieFrustration_SaferoomCheck': 0,
+		'InputSurvivorStandingOnCar_Offset': 0,
+		'InputSurvivorStandingOnCar_Byte': 0x74,
+		'InputSurvivorStandingOnCar_Count': 1,
+		'hltv_write': 0,
+	}
+	if 'data:ProcessClientInfo' in data['Keys']:
+		zone_offsets['Platform'] = 1
+	insert = 'CCommandBuffer::InsertCommand'
+	if insert in data['Functions']:
+		data['Signatures'].pop(insert, None)
+		data['Keys']['function:' + insert] = insert
+
 	result = defaultdict(dict)
 	result['Build'].update(ids)
 	result['Build'].setdefault('engine_ds', 'not staged')
@@ -448,7 +480,10 @@ def resolve(data, index, ids, sdktools):
 			'CAmmoDef::MaxCarry') or key.startswith(('IVEngineServer::', 'IPhysicsObject::')) else 'M'
 		if name.startswith('CTerrorGameRules::m_'):
 			name += '@SetCampaignScores'
-		if key in COMPOSITE:
+		if key in zone_offsets:
+			value = zone_offsets[key]
+			name = 'Zone data'
+		elif key in COMPOSITE:
 			base, part, count = COMPOSITE[key]
 			offset, stride = lookup(lib, 'M', base), lookup(lib, 'M', part)
 			value = None if None in (offset, stride) else offset + count * stride
@@ -518,7 +553,7 @@ def resolve(data, index, ids, sdktools):
 	for key, meta in data['Functions'].items():
 		info = dict(meta)
 		target = info.get('signature', info.get('offset'))
-		if 'signature' in info and data.get('MemPatches'):
+		if 'signature' in info and (data.get('MemPatches') or key == insert):
 			# Functions used by patch consumers bind to named dispatch, including inlined methods.
 			result['Functions'][key] = meta
 		elif target not in result['Signatures' if 'signature' in info else 'Offsets']:

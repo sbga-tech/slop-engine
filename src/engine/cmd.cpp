@@ -63,6 +63,9 @@ struct cmdalias_t
 static cmdalias_t	*cmd_alias = NULL;
 
 static CCommandBuffer s_CommandBuffer[ CBUF_COUNT ];
+static ServerHooks::CNamedPoint s_InsertCommand( "CCommandBuffer::InsertCommand", ServerHooks::Type::Void,
+	ServerHooks::Type::Bool, ServerHooks::CParameter{ ServerHooks::Type::String, ServerHooks::Pass::Pointer },
+	ServerHooks::CParameter{ ServerHooks::Type::Int }, ServerHooks::CParameter{ ServerHooks::Type::Int } );
 static CThreadFastMutex s_CommandBufferMutex;
 CUtlStringList m_WhitelistedConvars;
 #define LOCK_COMMAND_BUFFER() AUTO_LOCK(s_CommandBufferMutex)
@@ -187,7 +190,11 @@ void Cbuf_Clear( ECommandTarget_t eTarget )
 void Cbuf_AddText( ECommandTarget_t eTarget, const char *pText, cmd_source_t cmdSource, int nTickDelay )
 {
 	LOCK_COMMAND_BUFFER();
-	if ( !s_CommandBuffer[ eTarget ].AddText( pText, cmdSource, nTickDelay ) )
+	// The legacy retry API inserts as server code. Never promote commands from
+	// a client, network, or demo source, or enter SourcePawn off-thread.
+	const bool retry = eTarget == CBUF_SERVER && cmdSource == kCommandSrcCode && ThreadInMainThread() &&
+		s_InsertCommand.m_Listener;
+	if ( !s_CommandBuffer[eTarget].AddTextWithHook( pText, cmdSource, nTickDelay, retry ? &s_InsertCommand : nullptr ) )
 	{
 		ConMsg( "Cbuf_AddText: buffer overflow\n" );
 	}

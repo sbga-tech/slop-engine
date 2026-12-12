@@ -9,6 +9,7 @@
 
 #include "tier1/commandbuffer.h"
 #include "tier1/utlbuffer.h"
+#include "serverhooks.h"
 #include "tier1/strtools.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -209,6 +210,12 @@ void CCommandBuffer::GetNextCommandLength( const char *pText, int nMaxLen, int *
 //-----------------------------------------------------------------------------
 bool CCommandBuffer::AddText( const char *pText, cmd_source_t cmdSource, int nTickDelay )
 {
+	return AddTextWithHook( pText, cmdSource, nTickDelay, nullptr );
+}
+
+bool CCommandBuffer::AddTextWithHook( const char *pText, cmd_source_t cmdSource, int nTickDelay,
+	ServerHooks::CNamedPoint *hook )
+{
 	Assert( nTickDelay >= 0 );
 
 	int	nLen = Q_strlen( pText );
@@ -240,7 +247,24 @@ bool CCommandBuffer::AddText( const char *pText, cmd_source_t cmdSource, int nTi
 			continue;
 		}
 
-		if ( !InsertCommand( pCurrentCommand, nCommandLength, nTick, cmdSource ) )
+		// Only transient capacity failures can succeed on retry. Give the listener one
+		// terminated command, not the entire remaining semicolon-separated batch.
+		if ( hook && nCommandLength < CCommand::MaxCommandLength() )
+		{
+			char text[MAX_COMMAND_LENGTH];
+			memcpy( text, pCurrentCommand, nCommandLength );
+			text[nCommandLength] = 0;
+			const char *command = text;
+			int size = nCommandLength, tick = nTick;
+			if ( !hook->Invoke( [&]()
+			{
+				return command && size >= 0 && size < CCommand::MaxCommandLength() &&
+					static_cast<int>( Q_strlen( command ) ) >= size &&
+					InsertCommand( command, size, tick, cmdSource );
+			}, this, command, size, tick ) )
+				return false;
+		}
+		else if ( !InsertCommand( pCurrentCommand, nCommandLength, nTick, cmdSource ) )
 			return false;
 	}
 

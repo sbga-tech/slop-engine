@@ -7,6 +7,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "envlaser.h"
 #include "sprite.h"
 
@@ -135,8 +136,9 @@ bool CBeamSpotlight::KeyValue( const char *szKeyName, const char *szValue )
 		m_flSpotlightGoalWidth = Q_atof(szValue);
 		if ( m_flSpotlightGoalWidth > MAX_BEAM_WIDTH )
 		{
-			Warning( "Map Bug:  %s has SpotLightWidth %f > %f, clamping value\n",
-					 STRING( GetEntityName()), m_flSpotlightGoalWidth.m_Value, (float)MAX_BEAM_WIDTH );
+			if ( g_ZoneServer.ShowMessage( 12 ) )
+				Warning( "Map Bug:  %s has SpotLightWidth %f > %f, clamping value\n",
+						 STRING( GetEntityName()), m_flSpotlightGoalWidth.m_Value, (float)MAX_BEAM_WIDTH );
 			m_flSpotlightGoalWidth = MIN( MAX_BEAM_WIDTH, m_flSpotlightGoalWidth );
 		}
 		return true;

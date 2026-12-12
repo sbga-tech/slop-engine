@@ -6,6 +6,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "envmessage.h"
 #include "engine/ienginesound.h"
 #include "keyvalues.h"
@@ -551,15 +552,21 @@ void COuttroStats::CalcPZStats( SEndGameVoteStats &stats )
 		stats.m_voteFinished[ 1 ] = true;
 	}
 
-	Msg(">>>REMATCH Stats START\n");
+	if ( g_ZoneServer.ShowMessage( 14 ) )
+		Msg(">>>REMATCH Stats START\n");
 	for ( int i=0;i < 2; ++i )
 	{
-		Msg("Team %d: %s\n", i,	stats.m_voteFinished[ i ] ? "Finished" : "Still voting" );
-		Msg("    %d players\n", stats.m_numPlayers[i] );
-		Msg("    %d yes\n", stats.m_votesYes[i] );
-		Msg("    %d no\n", stats.m_votesNo[i] );
+		if ( g_ZoneServer.ShowMessage( 19 ) )
+			Msg("Team %d: %s\n", i,	stats.m_voteFinished[ i ] ? "Finished" : "Still voting" );
+		if ( g_ZoneServer.ShowMessage( 16 ) )
+			Msg("    %d players\n", stats.m_numPlayers[i] );
+		if ( g_ZoneServer.ShowMessage( 17 ) )
+			Msg("    %d yes\n", stats.m_votesYes[i] );
+		if ( g_ZoneServer.ShowMessage( 18 ) )
+			Msg("    %d no\n", stats.m_votesNo[i] );
 	}
-	Msg(">>>>REMATCH Stats END\n");
+	if ( g_ZoneServer.ShowMessage( 15 ) )
+		Msg(">>>>REMATCH Stats END\n");
 }
 
 

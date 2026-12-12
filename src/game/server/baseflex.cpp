@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "animation.h"
 #include "baseflex.h"
 #include "filesystem.h"
@@ -468,7 +469,8 @@ bool CBaseFlex::RequestStartGestureSceneEvent( CSceneEventInfo *info, CChoreoSce
 	// make sure sequence exists
 	if (info->m_nSequence < 0)
 	{
-		Warning( "CSceneEntity %s :\"%s\" unable to find gesture \"%s\"\n", STRING(GetEntityName()), actor->GetName(), event->GetParameters() );
+		if ( g_ZoneServer.ShowMessage( 9 ) )
+			Warning( "CSceneEntity %s :\"%s\" unable to find gesture \"%s\"\n", STRING(GetEntityName()), actor->GetName(), event->GetParameters() );
 		return false;
 	}
 
@@ -546,7 +548,8 @@ bool CBaseFlex::HandleStartGestureSceneEvent( CSceneEventInfo *info, CChoreoScen
 
 	if (info->m_nSequence < 0)
 	{
-		Warning( "CSceneEntity %s :\"%s\" unable to find gesture \"%s\"\n", STRING(GetEntityName()), actor->GetName(), event->GetParameters() );
+		if ( g_ZoneServer.ShowMessage( 9 ) )
+			Warning( "CSceneEntity %s :\"%s\" unable to find gesture \"%s\"\n", STRING(GetEntityName()), actor->GetName(), event->GetParameters() );
 		return false;
 	}
 

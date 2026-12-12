@@ -3,6 +3,7 @@
 // Copyright (c) 2007 Turtle Rock Studios, Inc. - All Rights Reserved
 
 #include "cbase.h"
+#include "zoneswitches.h"
 
 #include "terrorplayer.h"
 #include "survivorbot.h"
@@ -269,8 +270,9 @@ bool SurvivorTeamSituation::operator() ( CTerrorPlayer *survivor )
 		{
 			Vector vecMePos = m_me->GetAbsOrigin();
 			Vector vecSurvivorPos = survivor->GetAbsOrigin();
-			Msg("SURVIVORBOT (%s, [%f %f %f]) will not help incap (%s,[%f %f %f]): UNREACHABLE via NAV\n", 
-				m_me->GetDebugName(), vecMePos.x, vecMePos.y, vecMePos.z, survivor->GetDebugName(), vecSurvivorPos.x, vecSurvivorPos.y, vecSurvivorPos.z );
+			if ( g_ZoneServer.ShowMessage( 23 ) )
+				Msg("SURVIVORBOT (%s, [%f %f %f]) will not help incap (%s,[%f %f %f]): UNREACHABLE via NAV\n",
+					m_me->GetDebugName(), vecMePos.x, vecMePos.y, vecMePos.z, survivor->GetDebugName(), vecSurvivorPos.x, vecSurvivorPos.y, vecSurvivorPos.z );
 
 			CL4D_GameStats.SurvivorBotNotHelpIncap( m_me, survivor );
 		}

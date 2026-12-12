@@ -8,6 +8,7 @@
 #include "engine/IEngineSound.h"
 #include "tier0/dbg.h"
 #include "quakedef.h"
+#include "zoneswitches.h"
 #include "vox.h"
 #include "server.h"
 #include "sv_main.h"
@@ -81,7 +82,8 @@ public:
 	// Client .dll only functions
 	virtual int		GetGuidForLastSoundEmitted()
 	{ 
-		Warning( "Can't call GetGuidForLastSoundEmitted from server\n" );
+		if ( g_ZoneEngine.ServerSound )
+			Warning( "Can't call GetGuidForLastSoundEmitted from server\n" );
 		return 0; 
 	}
 	virtual bool	IsSoundStillPlaying( int guid )
