@@ -536,7 +536,13 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 
 	// c5: envmap tint, w = parallax. Reflections are off exactly where the legacy helpers turn them off.
 	if ( s.hasEnvmap && g_pConfig->bShowSpecular && !s.lightingOnly )
-		LinearColor( params, v.envmapTint, 1.0f, ps[5] );
+	{
+		// LightmappedGeneric uses the VMT vector directly, not the gamma-to-linear envmap setter.
+		if ( !s.model && !v.standalone && IS_PARAM_DEFINED( v.envmapTint ) )
+			params[v.envmapTint]->GetVecValue( ps[5], 3 );
+		else
+			LinearColor( params, v.envmapTint, 1.0f, ps[5] );
+	}
 	else if ( s.ssrOnly )
 		ps[5][0] = ps[5][1] = ps[5][2] = 1.0f;
 	// The parallax box is three vec4 rows the engine zero-initializes: an all-zero box is no box.
@@ -1375,7 +1381,13 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 			DX12SetPixelShaderConstant( 0, color, 1 );
 		}
 		else if ( pContextData->m_bAllowDiffuseModulation )
-			pShader->SetModulationPixelShaderDynamicState_LinearColorSpace( 0 );
+		{
+			// Retail scales world modulation by the lightmap scale without decoding the tint as sRGB.
+			if ( !bModel && !v.standalone )
+				pShader->SetModulationPixelShaderDynamicState( 0 );
+			else
+				pShader->SetModulationPixelShaderDynamicState_LinearColorSpace( 0 );
+		}
 		else
 		{
 			const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
