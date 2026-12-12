@@ -160,6 +160,68 @@ bool ProjectWindow( const DX12LightCullView &view, const Vector corners[8], Ligh
 	return entry.x0 < entry.x1 && entry.y0 < entry.y1;
 }
 
+// The projected cone box is especially loose for wide spots and for spheres containing the eye.
+// Tighten its tile runs against the intersection of the cone and range sphere the shader actually tests.
+// Only change the mask: record indices, accumulation order and the uncull reference stay identical.
+void TightenSpotWindow( const DX12LightCullView &view, const DX12LightRecordV1 &light, LightCullEntry &entry )
+{
+	if ( light.outerConeCos <= 0.0f )
+		return;
+
+	Vector axis( light.axis[0], light.axis[1], light.axis[2] );
+	const float length = sqrtf( axis.LengthSqr() );
+	if ( length <= 0.0f )
+		return;
+	axis *= 1.0f / length;
+	const Vector origin( light.origin[0], light.origin[1], light.origin[2] );
+	// Round outwards for the GPU's normalized receiver direction and the CPU's normalized plane.
+	const float cosine = clamp( light.outerConeCos / length - 0.0001f, 0.0f, 1.0f );
+	const float sine = sqrtf( 1.0f - cosine * cosine );
+	const VMatrix &clip = view.worldToClip;
+	const Vector w( clip[3][0], clip[3][1], clip[3][2] );
+	for ( int dim = 0; dim < 2; ++dim )
+	{
+		int &first = dim ? entry.y0 : entry.x0;
+		int &last = dim ? entry.y1 : entry.x1;
+		const float scale = ( dim ? -2.0f : 2.0f ) / ( dim ? view.height : view.width );
+		const Vector row( clip[dim][0], clip[dim][1], clip[dim][2] );
+		for ( int side = -1; side <= 1; side += 2 )
+		{
+			// Binary search from each edge. A negative support excludes the entire outer half-space,
+			// not just the tested tile. Pad the split by one pixel as in ProjectWindow.
+			int lo = first, hi = last;
+			while ( lo < hi )
+			{
+				const int mid = ( lo + hi ) / 2;
+				const int edge = ( mid + ( side < 0 ? 1 : 0 ) ) * DX12_SHADOW_TILE_PIXELS - side;
+				const float ndc = edge * scale + ( dim ? 1.0f : -1.0f );
+				const float sign = float( dim ? -side : side );
+				Vector normal = ( row - w * ndc ) * sign;
+				const float norm = sqrtf( normal.LengthSqr() );
+				const float inverseNorm = 1.0f / norm;
+				normal *= inverseNorm;
+				const float offset = sign * ( clip[dim][3] - ndc * clip[3][3] ) * inverseNorm;
+				const float distance = DotProduct( normal, origin ) + offset;
+				// Maximum along the plane normal is at the sphere pole, the cone rim, or the apex.
+				const float d = DotProduct( normal, axis );
+				const float rim = cosine * d + sine * CrossProduct( normal, axis ).Length();
+				const float reach = d >= cosine ? 1.0f : MAX( 0.0f, rim );
+				// Leave a quarter unit of slack for world-to-clip and depth reconstruction roundoff.
+				const bool outside = distance + light.cullRadius * reach < -0.25f;
+				const bool searchUpperHalf = side < 0 ? outside : !outside;
+				if ( searchUpperHalf )
+					lo = mid + 1;
+				else
+					hi = mid;
+			}
+			if ( side < 0 )
+				first = lo;
+			else
+				last = lo;
+		}
+	}
+}
+
 void FillEntry( const DX12LightCullView &view, int source, const DX12LightCullLight &light, LightCullEntry &entry )
 {
 	float radius = light.cullRadius;
@@ -406,7 +468,10 @@ void Build( const DX12LightCullView &view, int sourceCount, const DX12ViewShadow
 				const int first = firstWord * 32, last = MIN( first + passWords * 32, total );
 				for ( int i = first; i < last; ++i )
 				{
-					const LightCullEntry &entry = g_Entries[i];
+					LightCullEntry &entry = g_Entries[i];
+					TightenSpotWindow( view, g_Records[i], entry );
+					if ( entry.x0 == entry.x1 || entry.y0 == entry.y1 )
+						continue;
 					const int offset = i - first, group = offset >> 5;
 					const uint32 bit = 1u << ( offset & 31 );
 					for ( int ty = entry.y0; ty < entry.y1; ++ty )
