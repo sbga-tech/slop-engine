@@ -3,6 +3,11 @@
 // Copyright (c) Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "serverhooks.h"
+static ServerHooks::CNamedPoint s_CBaseShotgun_Reload( "CBaseShotgun::Reload",
+	ServerHooks::Type::Entity, ServerHooks::Type::Bool );
+#endif
 #include "weapons/baseshotgun.h"
 #include "cs_gamerules.h"
 #include "terrorshared.h"
@@ -142,6 +147,10 @@ void CBaseShotgun::ItemBusyFrame( void )
 }
 
 //--------------------------------------------------------------------------------------------------------
+// SDKCall needs an out-of-line entry even in optimized builds.
+#ifdef GAME_DLL
+__declspec( noinline )
+#endif
 void CBaseShotgun::PlayReloadAnim( Activity vmActivity, PlayerAnimEvent_t animEvent, int extraData )
 {
 	bool bDoEffects = true;
@@ -201,6 +210,10 @@ void CBaseShotgun::PlayReloadAnim( Activity vmActivity, PlayerAnimEvent_t animEv
 //--------------------------------------------------------------------------------------------------------
 bool CBaseShotgun::Reload( void )
 {
+#ifdef GAME_DLL
+	return s_CBaseShotgun_Reload.Invoke( [&]() -> bool
+	{
+#endif
 	CTerrorPlayer *player = GetPlayerOwner();
 	if ( !player )
 	{
@@ -285,6 +298,9 @@ bool CBaseShotgun::Reload( void )
 	}
 
 	return false;
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 

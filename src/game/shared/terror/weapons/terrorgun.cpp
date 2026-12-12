@@ -3,6 +3,11 @@
 // Copyright (c) Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "serverhooks.h"
+static ServerHooks::CNamedPoint s_CTerrorGun_Reload( "CTerrorGun::Reload",
+	ServerHooks::Type::Entity, ServerHooks::Type::Bool );
+#endif
 #include "weapons/terrorgun.h"
 #include "cs_gamerules.h"
 #include "terrorshared.h"
@@ -604,6 +609,10 @@ void CTerrorGun::ItemBusyFrame( void )
 bool CTerrorGun::Reload( void )
 {
 #ifdef GAME_DLL
+	return s_CTerrorGun_Reload.Invoke( [&]() -> bool
+	{
+#endif
+#ifdef GAME_DLL
 	auto original = [&]() -> bool
 	{
 #endif
@@ -664,6 +673,9 @@ bool CTerrorGun::Reload( void )
 	};
 	ServerHooks::CEntityEvent event{ this };
 	return g_ServerGamePoints.m_Entities.m_Reload.Invoke( original, event ) != 0;
+#endif
+#ifdef GAME_DLL
+	}, this );
 #endif
 }
 

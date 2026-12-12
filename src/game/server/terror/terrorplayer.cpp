@@ -4,6 +4,7 @@
 
 #include "cbase.h"
 #include "namedpoints.h"
+#include "zoneswitches.h"
 #include "terrorplayer.h"
 #include "zombiemanager.h"
 #include "vocalizer.h"
@@ -7457,7 +7458,9 @@ void CTerrorPlayer::Event_Killed( const CTakeDamageInfo &info )
 		{
 			// Drop a small puddle of acid.
 			trace_t trace;
-			UTIL_TraceLine( WorldSpaceCenter(), WorldSpaceCenter() - Vector( 0, 0, 240.0 ), MASK_SHOT, this, COLLISION_GROUP_NONE, &trace );
+			const float depth = g_Zone.DeathSpitDepth ? g_Zone.ReadDeathSpitDepth() : 240.0f;
+			UTIL_TraceLine( WorldSpaceCenter(), WorldSpaceCenter() - Vector( 0, 0, depth ), MASK_SHOT, this,
+							COLLISION_GROUP_NONE, &trace );
 			CInsectSwarm *inferno = (CInsectSwarm *)CBaseEntity::Create( "insect_swarm", trace.endpos, QAngle( 0, 0, 0 ), this );
 
 			if( GetGroundEntity() && !GetGroundEntity()->IsWorld() )
@@ -8055,7 +8058,7 @@ void CTerrorPlayer::PreThink( void )
 	if ( IsAlive() )
 	{
 		bool wasOnLadder = GetMoveType() == MOVETYPE_LADDER;
-		if ( wasOnLadder && (m_nButtons & (IN_ATTACK|IN_ATTACK2)) != 0 )
+		if ( wasOnLadder && !g_Zone.KeepLadderGrip && ( m_nButtons & ( IN_ATTACK | IN_ATTACK2 ) ) != 0 )
 		{
 			// Let go of ladders to shoot/bash if we're close to the ground
 			trace_t trace;
@@ -17154,7 +17157,7 @@ void CTerrorPlayer::OnLadderMount( void )
 	StopTrackedSound( "Player.Fall" );
 	ClearUseEntity();
 	SetPushEntity( NULL );
-	if ( IsOnASurvivorTeam() && GetActiveWeapon() != NULL )
+	if ( !g_Zone.SkipMountHolster && IsOnASurvivorTeam() && GetActiveWeapon() != NULL )
 	{
 		GetActiveWeapon()->Holster();
 	}
@@ -17166,7 +17169,8 @@ void CTerrorPlayer::OnLadderDismount( void )
 {
 	if ( IsOnASurvivorTeam() && GetActiveWeapon() != NULL )
 	{
-		GetActiveWeapon()->Deploy();
+		if ( !g_Zone.SkipDismountDeploy )
+			GetActiveWeapon()->Deploy();
 		if ( IsIncapacitated() )
 		{
 			if ( HasSecondaryWeapon() )

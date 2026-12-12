@@ -3,6 +3,14 @@
 // Author: Michael Booth, Copyright 2005 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#include "serverhooks.h"
+static ServerHooks::CNamedPoint s_GetPlayerSpawnPosition( "GetPlayerSpawnPosition",
+	ServerHooks::Type::Void, ServerHooks::Type::Bool,
+	ServerHooks::CParameter{ ServerHooks::Type::Int },
+	ServerHooks::CParameter{ ServerHooks::Type::Triple, ServerHooks::Pass::Pointer },
+	ServerHooks::CParameter{ ServerHooks::Type::Triple, ServerHooks::Pass::Pointer },
+	ServerHooks::CParameter{ ServerHooks::Type::Address, ServerHooks::Pass::Pointer } );
+#include "zoneswitches.h"
 #include "terror.h"
 #include "terrornav.h"
 #include "nav_pathfind.h"
@@ -85,6 +93,8 @@ void FindWeaponSpawnLookAtAngles( const Vector &spawnPosition, QAngle *spawnAngl
  */
 bool GetPlayerSpawnPosition( SurvivorCharacterType survivor, Vector *spawnPosition, QAngle *spawnAngles, TerrorNavArea **spawnArea )
 {
+	return s_GetPlayerSpawnPosition.Invoke( [&]() -> bool
+	{
 	//DevMsg( "Finding spawn position for (%d)%s\n", survivor, SurvivorCharacterName(survivor) );
 
 
@@ -154,7 +164,11 @@ bool GetPlayerSpawnPosition( SurvivorCharacterType survivor, Vector *spawnPositi
 	{
 		// Loop forever through the available survivor positions
 		static int idx = -1;
-		if ( vecSurvivorPositions.Count() )
+		if ( g_Zone.FirstSpawn && vecSurvivorPositions.Count() )
+		{
+			pFinalPosition = vecSurvivorPositions[0];
+		}
+		else if ( vecSurvivorPositions.Count() )
 		{
 			++idx;
 			if ( idx >= vecSurvivorPositions.Count() )
@@ -335,5 +349,6 @@ bool GetPlayerSpawnPosition( SurvivorCharacterType survivor, Vector *spawnPositi
 	// Bah...
 	Warning( "GetPlayerSpawnPosition: No spawn zones\n" );
 	return false;
+	}, nullptr, survivor, spawnPosition, spawnAngles, spawnArea );
 }
 

@@ -6,6 +6,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "zoneswitches.h"
 
 #include "player_lagcompensation.h"
 #include "usercmd.h"
@@ -315,6 +316,8 @@ void CLagCompensationManager::StartLagCompensation( CBasePlayer *player, LagComp
 		// This can hit if m_hActiveWeapon incorrectly gets set to a weapon not actually owned by the local player 
 		// (since lag comp asks for the GetPlayerOwner() which will have m_pCurrentCommand == NULL, 
 		//  not the player currently executing a CUserCmd).
+		if ( g_Zone.SkipNullCommand )
+			return;
 		Error( "CLagCompensationManager::StartLagCompensation with NULL CUserCmd!!!\n" );
 	}
 

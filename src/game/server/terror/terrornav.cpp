@@ -3,6 +3,9 @@
 // Author: Michael Booth, Copyright 2005 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#include "serverhooks.h"
+static ServerHooks::CNamedPoint s_TerrorNavMesh_ComputeFlowDistances( "TerrorNavMesh::ComputeFlowDistances",
+	ServerHooks::Type::Void, ServerHooks::Type::Address );
 #include "fmtstr.h"
 
 #include "world.h"
@@ -3597,6 +3600,8 @@ void TerrorNavMesh::SpewUnconnectedAreas()
  */
 TerrorNavArea *TerrorNavMesh::ComputeFlowDistances( void )
 {
+	return s_TerrorNavMesh_ComputeFlowDistances.Invoke( [&]() -> TerrorNavArea *
+	{
 	VPROF_BUDGET( "TerrorNavMesh::ComputeFlowDistances", "ZOMBIE" );
 
 	// make sure Tank and Zombie wall flags are set
@@ -3759,6 +3764,7 @@ TerrorNavArea *TerrorNavMesh::ComputeFlowDistances( void )
 	}
 
 	return startArea;
+	}, this );
 }
 
 

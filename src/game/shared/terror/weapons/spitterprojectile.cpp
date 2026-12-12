@@ -5,6 +5,16 @@
 // $NoKeywords: $
 //=====================================================================================//
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "serverhooks.h"
+static ServerHooks::CNamedPoint s_CSpitterProjectile_Detonate( "CSpitterProjectile::Detonate",
+	ServerHooks::Type::Entity, ServerHooks::Type::Void );
+static ServerHooks::CNamedPoint s_SpitSolidMask( "CSpitterProjectile::PhysicsSolidMaskForEntity",
+	ServerHooks::Type::Entity, ServerHooks::Type::Int );
+#endif
+#ifdef GAME_DLL
+#include "zoneswitches.h"
+#endif
 
 #include "weapons/spitterprojectile.h"
 
@@ -246,8 +256,17 @@ public:
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
+unsigned int CSpitterProjectile::PhysicsSolidMaskForEntity( void ) const
+{
+	return s_SpitSolidMask.Invoke( [&]() { return BaseClass::PhysicsSolidMaskForEntity() & ~CONTENTS_GRATE; }, this );
+}
+
 void CSpitterProjectile::Detonate( void )
 {
+#ifdef GAME_DLL
+	return s_CSpitterProjectile_Detonate.Invoke( [&]() -> void
+	{
+#endif
 	//BaseClass::Detonate();
 
 	const trace_t &hitTrace = GetTouchTrace();
@@ -272,7 +291,9 @@ void CSpitterProjectile::Detonate( void )
 		// hit an object or player - find the world normal they are standing on and use it
 		// find the ground and surface normal
 		trace_t tr;
-		UTIL_TraceLine( GetAbsOrigin() + Vector( 0, 0, 10 ), GetAbsOrigin() + Vector( 0, 0, -999999.9f ), MASK_SOLID_BRUSHONLY, this, COLLISION_GROUP_NONE, &tr );
+		const int mask = MASK_SOLID_BRUSHONLY | ( g_Zone.DetonationMask ? CONTENTS_MONSTER : 0 );
+		UTIL_TraceLine( GetAbsOrigin() + Vector( 0, 0, 10 ), GetAbsOrigin() + Vector( 0, 0, -999999.9f ),
+						mask, this, COLLISION_GROUP_NONE, &tr );
 
 		if ( tr.surface.flags & SURF_SKY )
 		{
@@ -326,6 +347,9 @@ void CSpitterProjectile::Detonate( void )
 	}
 
 	UTIL_Remove( this );
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 //-----------------------------------------------------------------------------

@@ -7,6 +7,7 @@
 
 #include "cbase.h"
 #include "namedpoints.h"
+#include "zoneswitches.h"
 #include "inferno.h"
 #include "engine/ienginesound.h"
 #include "soundemittersystem/isoundemittersystembase.h"
@@ -361,7 +362,9 @@ void CInferno::Spread( const Vector &input_spreadVelocity )
 			endPos.z = fire->m_pos.z - maxDrop;
 
 			// put fire on the ground
-			UTIL_TraceLine( pos + Vector( 0, 0, 50.0f ), endPos, INFERNO_MASK, NULL, COLLISION_GROUP_NONE, &tr );
+			const int spreadMask = INFERNO_MASK | CONTENTS_MONSTER | CONTENTS_WATER | CONTENTS_SLIME;
+			UTIL_TraceLine( pos + Vector( 0, 0, 50.0f ), endPos, g_Zone.GroundSpitMask ? spreadMask : INFERNO_MASK,
+							g_Zone.GroundPassSelf ? this : NULL, COLLISION_GROUP_NONE, &tr );
 			traceCount--;
 			if (!tr.DidHit())
 			{
@@ -378,7 +381,8 @@ void CInferno::Spread( const Vector &input_spreadVelocity )
 
 			// make sure we dont go through walls
 			const Vector fireHeight( 0, 0, 30.0f );
-			UTIL_TraceLine( fire->m_pos + fireHeight, pos + fireHeight, INFERNO_MASK, NULL, COLLISION_GROUP_NONE, &tr );
+			UTIL_TraceLine( fire->m_pos + fireHeight, pos + fireHeight, g_Zone.PathSpitMask ? spreadMask : INFERNO_MASK,
+							g_Zone.PathPassSelf ? this : NULL, COLLISION_GROUP_NONE, &tr );
 			traceCount--;
 			if (tr.fraction < 1.0f)
 			{

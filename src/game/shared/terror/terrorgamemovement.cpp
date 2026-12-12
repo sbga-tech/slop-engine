@@ -3,6 +3,9 @@
 // Copyright (c) 2006 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "zoneswitches.h"
+#endif
 #include "terrorgamemovement.h"
 #include "cs_gamerules.h"
 #include "in_buttons.h"
@@ -1810,6 +1813,10 @@ void CTerrorGameMovement::CheckForLadders( bool wasOnGround )
 	if ( m_terrorPlayer->IsIncapacitated() || !m_terrorPlayer->IsAlive() || m_terrorPlayer->IsFallingFromLedge() )
 		return;
 
+#ifdef GAME_DLL
+	if ( g_Zone.SurvivorLaddersOnly && !m_terrorPlayer->IsOnASurvivorTeam() )
+		return;
+#endif
 	if ( !m_terrorPlayer->IsOnASurvivorTeam() && !m_terrorPlayer->IsA( ZOMBIE_BOOMER ) )
 		return;
 

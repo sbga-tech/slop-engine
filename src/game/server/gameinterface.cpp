@@ -8,6 +8,7 @@
 
 #include "cbase.h"
 #include "namedpoints.h"
+#include "zoneswitches.h"
 #include "gamestringpool.h"
 #include "mapentities_shared.h"
 #include "game.h"
@@ -711,6 +712,9 @@ static bool InitGameSystems( CreateInterfaceFn appSystemFactory )
 
 CServerGameDLL g_ServerGameDLL;
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameDLL, IServerGameDLL, INTERFACEVERSION_SERVERGAMEDLL, g_ServerGameDLL);
+
+CZoneSwitches g_Zone = {};
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CZoneSwitches, CZoneSwitches, ZONE_SWITCHES_VERSION, g_Zone );
 
 // The server thread owns both tables. No listener may survive its bridge DLL.
 #include "serverentityapi.h"

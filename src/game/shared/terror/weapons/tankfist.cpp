@@ -6,6 +6,7 @@
 #include "cbase.h"
 #ifdef GAME_DLL
 #include "namedpoints.h"
+#include "zoneswitches.h"
 #endif
 #include "weapons/tankfist.h"
 #include "cs_gamerules.h"
@@ -566,7 +567,12 @@ void CTankClaw::SweepFist( const Vector &start, const Vector &end )
 	Vector maxs( size, size, size );
 
 	CTraceFilterSimpleListNoGhosts traceFilter( COLLISION_GROUP_NONE );
-	traceFilter.AddEntityToIgnore( me );
+#ifdef GAME_DLL
+	if ( g_Zone.FistPassOwner )
+		traceFilter.SetPassEntity( me );
+	else
+#endif
+		traceFilter.AddEntityToIgnore( me );
 
 	trace_t result;
 	CBaseEntity *struck = NULL;
@@ -954,7 +960,10 @@ void CTankClaw::OnWindupFinished( void )
 	// If we're looking toward a survivor, try hitting them first
 	const float aimTolerance = 0.2f;
 	TargetScan< CTerrorPlayer > targetScan( player, TEAM_SURVIVOR, aimTolerance, HulkSwingRange.GetFloat() );
-	ForEachTerrorPlayer( targetScan );
+#ifdef GAME_DLL
+	if ( !g_Zone.ManualClawAim )
+#endif
+		ForEachTerrorPlayer( targetScan );
 	CTerrorPlayer *pointedAt = targetScan.GetTarget();
 	if ( pointedAt )
 	{

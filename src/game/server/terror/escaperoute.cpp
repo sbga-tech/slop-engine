@@ -4,6 +4,7 @@
  */
 
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "escaperoute.h"
 #include "engine/ienginesound.h"
 #include "soundemittersystem/isoundemittersystembase.h"
@@ -58,6 +59,7 @@ void CEscapeRoute::ResetPath( void )
 {
 	m_prevArea = NULL;
 	m_posCount = 0;
+	m_pluginCount = 0;
 	m_totalDistance = 0.0f;
 }
 
@@ -156,6 +158,11 @@ void CEscapeRoute::AddNode( const Vector &pos, TerrorNavArea *area )
 		}
 	}
 
+	if ( g_Zone.EncodeAddress )
+	{
+		m_pluginAreas[m_posCount] = g_Zone.EncodeAddress( area );
+		m_pluginCount = m_posCount + 1;
+	}
 	++m_posCount;
 }
 

@@ -3,6 +3,7 @@
 // Copyright (c) 2006 Turtle Rock Studios, Inc. - All Rights Reserved
 
 #include "cbase.h"
+#include "zoneswitches.h"
 
 #include "nextbotmanager.h"
 #include "nextbotinterface.h"
@@ -797,7 +798,7 @@ void NextBotManager::OnCharacterVomitedUpon( CBaseCombatCharacter *pVictim )
 
 	UTIL_LogPrintf( "(MOB) %d wanderers grabbed for an IT mob of desired size %d.\n", iChaseCount, desiredCount );
 
-	if ( iChaseCount < desiredCount )
+	if ( g_Zone.AlwaysRequestBileMob || iChaseCount < desiredCount )
 	{
 		// fill out the IT mob a bit
 		TheZombieManager->SpawnITMob( desiredCount - iChaseCount );

@@ -8,6 +8,7 @@
 
 #include "cbase.h"
 #include "namedpoints.h"
+#include "zoneswitches.h"
 #include "basepropdoor.h"
 #include "ai_basenpc.h"
 #include "npcevent.h"
@@ -1295,7 +1296,8 @@ int CBreakableProp::OnTakeDamage( const CTakeDamageInfo &inputInfo )
 		return 0;
 	}
 
-	if ( !TheDirector->IsFinale() && info.GetAttacker() && info.GetAttacker()->GetTeamNumber() == TEAM_ZOMBIE )
+	if ( !g_Zone.BreakFinaleProp && !TheDirector->IsFinale() && info.GetAttacker() &&
+		 info.GetAttacker()->GetTeamNumber() == TEAM_ZOMBIE )
 	{
 		// Finale breakable immunity is anti-cheese, so it's restricted to the cheesy human players.
 		CTerrorPlayer *attackingPlayer = ToTerrorPlayer( info.GetAttacker() );

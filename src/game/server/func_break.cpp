@@ -6,6 +6,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "zoneswitches.h"
 #include "player.h"
 #include "filters.h"
 #include "func_break.h"
@@ -857,7 +858,8 @@ int CBreakable::OnTakeDamage( const CTakeDamageInfo &info )
 		}
 	}
 
-	if ( !TheDirector->IsFinale() && info.GetAttacker() && info.GetAttacker()->GetTeamNumber() == TEAM_ZOMBIE )
+	if ( !g_Zone.BreakFinaleBrush && !TheDirector->IsFinale() && info.GetAttacker() &&
+		 info.GetAttacker()->GetTeamNumber() == TEAM_ZOMBIE )
 	{
 		TerrorNavArea *area = (TerrorNavArea *)TheNavMesh->GetNearestNavArea( GetAbsOrigin() );
 		if ( area && area->HasSpawnAttributes( TerrorNavArea::SPAWN_FINALE ) )

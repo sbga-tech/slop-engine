@@ -6,6 +6,7 @@
 #include "cbase.h"
 #ifdef GAME_DLL
 #include "namedpoints.h"
+#include "zoneswitches.h"
 #endif
 
 #include "throw.h"
@@ -688,7 +689,7 @@ void CTankRock::ProximityThink( void )
 
 	// detonate if close to victim
 	ProximityCheck tmpCheck( this );
-	if ( ForEachPlayer( tmpCheck ) == false )
+	if ( !g_Zone.SkipRockProximity && !ForEachPlayer( tmpCheck ) )
 		return;
 
 	// Break near checkpoint doors

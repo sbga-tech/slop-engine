@@ -65,6 +65,11 @@ private:
 	float m_totalDistance;
 
 	TerrorNavArea *m_areas[ MAX_PATH_NODES ];
+
+	// The plugin view uses 32-bit address tokens, not native 64-bit area pointers.
+	int m_pluginCount;
+	int m_pluginReserved;
+	int m_pluginAreas[MAX_PATH_NODES];
 	float m_flow[MAX_PATH_NODES][TerrorNavArea::NUM_FLOW_TYPES];
 
 	void AddNode( const Vector &pos, TerrorNavArea *area );

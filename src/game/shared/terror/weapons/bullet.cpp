@@ -3,6 +3,9 @@
 // Copyright 2006 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "zoneswitches.h"
+#endif
 
 #include "fx_cs_shared.h"
 #include "weapon_csbase.h"
@@ -1621,7 +1624,26 @@ void CTerrorPlayer::FireBullet( const Vector origin,
 
 		Assert( pUseEntity == NULL ); // miniguns do their own traces & effects
 
-		if ( pelletScatter[YAW] != 0.0f && !bFirstBullet )	// first pellet is accurate
+#ifdef GAME_DLL
+		if ( g_Zone.StaticPellets && pelletScatter[YAW] != 0.0f )
+		{
+			const CShotPattern pattern = g_Zone.ReadShotPattern();
+			const int index = iTotalBullets - iBullets - 1 - int( pattern.center );
+			if ( index >= 0 )
+			{
+				const int outer = index - pattern.innerCount;
+				const int count = iTotalBullets - int( pattern.center ) - pattern.innerCount;
+				spreadAmount = outer < 0 ? pattern.innerRadius : 5.0f;
+				spreadDir = DEG2RAD( outer < 0 ? index * pattern.innerDegrees : outer * 360.0f / count );
+				SinCos( spreadDir, &sinSpread, &cosSpread );
+				actualAngles = angles;
+				actualAngles[PITCH] += spreadAmount * sinSpread * pitchScale;
+				actualAngles[YAW] += spreadAmount * cosSpread;
+			}
+		}
+		else
+#endif
+		if ( pelletScatter[YAW] != 0.0f && !bFirstBullet )
 		{
 			// Calculate our pellet scatter based on yaw scale
 			spreadAmount = SharedRandomFloat( "CTerrorPlayer::FireBullet Spread", -pelletScatter[YAW], pelletScatter[YAW], additionalSeed );

@@ -3,6 +3,12 @@
 // Author: Michael Booth, Copyright 2005 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#include "serverhooks.h"
+static ServerHooks::CNamedPoint s_Checkpoint_GetSpawnPosition( "Checkpoint::GetSpawnPosition",
+	ServerHooks::Type::Address, ServerHooks::Type::Bool,
+	ServerHooks::CParameter{ ServerHooks::Type::Triple, ServerHooks::Pass::Pointer },
+	ServerHooks::CParameter{ ServerHooks::Type::Triple, ServerHooks::Pass::Pointer },
+	ServerHooks::CParameter{ ServerHooks::Type::Address, ServerHooks::Pass::Pointer } );
 #include "checkpoint.h"
 #include "nav_pathfind.h"
 #include "doors.h"
@@ -517,6 +523,8 @@ Vector Checkpoint::FindInterestingLookAtTarget( const Vector &origin ) const
 */
 bool Checkpoint::GetSpawnPosition( Vector *pos, QAngle *angles, TerrorNavArea **spawnArea ) const
 {
+	return s_Checkpoint_GetSpawnPosition.Invoke( [&]() -> bool
+	{
 	if ( !pos )
 	{
 		return false;
@@ -606,6 +614,7 @@ bool Checkpoint::GetSpawnPosition( Vector *pos, QAngle *angles, TerrorNavArea **
 
 	Warning( "Checkpoint::GetSpawnPosition: Failed after many tries\n" );
 	return false;
+	}, this, pos, angles, spawnArea );
 }
 
 

@@ -6,6 +6,9 @@
 // cbase must be the first include in a .cpp file!!!
 #include "cbase.h"
 #include "namedpoints.h"
+static ServerHooks::CNamedPoint s_CTongue_UpdateTongueTarget( "CTongue::UpdateTongueTarget",
+	ServerHooks::Type::Entity, ServerHooks::Type::Void );
+#include "zoneswitches.h"
 
 #include "abilities/tongue.h"
 #include "datacache/imdlcache.h"
@@ -647,6 +650,8 @@ void CTongue::OnOwnerTakeDamage( const CTakeDamageInfo &info )
 //--------------------------------------------------------------------------------------------------------
 void CTongue::UpdateTongueTarget( void )
 {
+	return s_CTongue_UpdateTongueTarget.Invoke( [&]() -> void
+	{
 	CTerrorPlayer *owner = GetOwner();
 	if ( owner == NULL )
 		return;
@@ -675,6 +680,7 @@ void CTongue::UpdateTongueTarget( void )
 		else
 			AbilityDebug( "Tongue not targeting anyone." );
 	}
+	}, this );
 }
 
 
@@ -874,7 +880,11 @@ void CTongue::OnUpdateExtendingState( void )
 
 	if ( CTerrorGameRules::HasPlayerControlledZombies() )
 	{
-		traceFilter_Vs.AddEntityToIgnore( owner );
+		CBaseEntity *ignore = g_Zone.TongueIgnoreSelf ? static_cast<CBaseEntity *>( this ) : owner;
+		if ( g_Zone.TongueLosPassEntity )
+			traceFilter_Vs.SetPassEntity( ignore );
+		else
+			traceFilter_Vs.AddEntityToIgnore( ignore );
 		pFilter = &traceFilter_Vs;
 	}
 	else
@@ -908,7 +918,7 @@ void CTongue::OnUpdateExtendingState( void )
 	float distanceToTravel = TongueFlySpeed.GetFloat() * gpGlobals->frametime;
 	distanceToTravel = MIN( distanceToTravel, distanceToDestination );
 	Vector newPosition = m_tipPosition + ( movementDirection * distanceToTravel );
-	CTraceFilterTongue filter( NULL, COLLISION_GROUP_NONE );
+	CTraceFilterTongue filter( g_Zone.TongueTravelPassSelf ? this : NULL, COLLISION_GROUP_NONE );
 	unsigned int travellingMask = TONGUE_TRAVELING_MASK;	// pull into a var for easier debugging of contents bits
 	UTIL_TraceLine( m_tipPosition, newPosition, travellingMask, &filter, &trace );
 

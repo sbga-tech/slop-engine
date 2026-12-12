@@ -6,6 +6,10 @@
 #include "cbase.h"
 #ifdef GAME_DLL
 #include "namedpoints.h"
+static ServerHooks::CNamedPoint s_CTerrorWeapon_CanDeployFor( "CTerrorWeapon::CanDeployFor",
+	ServerHooks::Type::Entity, ServerHooks::Type::Bool,
+	ServerHooks::CParameter{ ServerHooks::Type::Entity, ServerHooks::Pass::Pointer } );
+#include "zoneswitches.h"
 #endif
 #include "weapons/terrorweapon.h"
 #include "cs_gamerules.h"
@@ -484,6 +488,10 @@ bool CTerrorWeapon::CanDeploy( void )
 //--------------------------------------------------------------------------------------------------------
 bool CTerrorWeapon::CanDeployFor( CTerrorPlayer *player )
 {
+#ifdef GAME_DLL
+	return s_CTerrorWeapon_CanDeployFor.Invoke( [&]() -> bool
+	{
+#endif
 	if ( player == NULL )
 		return false;
 
@@ -511,7 +519,11 @@ bool CTerrorWeapon::CanDeployFor( CTerrorPlayer *player )
 		return false;
 	}
 
-	if ( player->GetMoveType() == MOVETYPE_LADDER )
+	if ( player->GetMoveType() == MOVETYPE_LADDER
+#ifdef GAME_DLL
+		 && !g_Zone.LadderDeploy
+#endif
+	)
 	{
 		return false;
 	}
@@ -576,6 +588,9 @@ bool CTerrorWeapon::CanDeployFor( CTerrorPlayer *player )
 		return false;
 
 	return true;
+#ifdef GAME_DLL
+	}, this, player );
+#endif
 }
 
 

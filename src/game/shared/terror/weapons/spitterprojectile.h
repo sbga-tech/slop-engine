@@ -50,10 +50,7 @@ public:
 	virtual void BounceTouch( CBaseEntity *other );
 	virtual void BounceSound( void );
 
-	unsigned int PhysicsSolidMaskForEntity( void ) const
-	{
-		return BaseClass::PhysicsSolidMaskForEntity() & ~CONTENTS_GRATE;
-	}
+	unsigned int PhysicsSolidMaskForEntity( void ) const override;
 
 	void DetonateThink( void );
 	virtual void Detonate( void );

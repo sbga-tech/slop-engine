@@ -34,6 +34,38 @@ PLUGIN_INPUTS = (
 		'l4d_unreservelobby/scripting/l4d_unreservelobby.sp':
 			'c7b255a167c8bc0200545a40b95043764a5b65138148c5b775ae25673c384b77',
 	}),
+	('SirPlease/L4D2-Competitive-Rework', '85139a242fafc913add3862c7066880b0ed9b991', {
+		'addons/sourcemod/gamedata/boomer_horde_equalizer.txt':
+			'f04f4c88a53a015543d5eb1483c7e2c2d468ab068b6331e9bcc27f7c8ffa885d',
+		'addons/sourcemod/gamedata/fix_pill_pass.txt':
+			'6ef940780eaee587c83cf38a59654b799e4f3099eaaf9e41535e5917531e1432',
+		'addons/sourcemod/gamedata/l4d2_boomer_ladder_fix.txt':
+			'163759591e64e84a0ee62468aaf4e4f62ef4b0400df3b10c0f8bd6f036cc7a03',
+		'addons/sourcemod/gamedata/l4d2_ladderrambos.txt':
+			'ccb9256834d26f4ff394e740f52c21860e0ad223eb3c93449f0c4e8518736d66',
+		'addons/sourcemod/gamedata/l4d2_notankautoaim.txt':
+			'4a47a1b2fb446d16f9d78bab5ced4b1292986f9b6bddfe4702441762c14e0b15',
+		'addons/sourcemod/gamedata/l4d2_null_cusercmd_fix.txt':
+			'ee6e3296c6312536f08cb6295e12573ba1d4aeed4d38a4105d71a62603f4d8ba',
+		'addons/sourcemod/gamedata/l4d2_rock_trace_unblock.txt':
+			'da780ed5bcf036239ebf5f1c02401caa25ed6a4049a7be9c18374df0adc108d7',
+		'addons/sourcemod/gamedata/l4d2_spit_spread_patch.txt':
+			'0a53764396d5f100cf6786833bd932f9fc9502b7e3161dd80c45e2ed7059f3bb',
+		'addons/sourcemod/gamedata/l4d2_static_shotgun_spread.txt':
+			'0c219ec433a10e5389d947ee03e2aa1855c83e4ad2ceb82e5fcc1719820d6514',
+		'addons/sourcemod/gamedata/l4d_consistent_escaperoute.txt':
+			'35bc241a5cd16e6960613c3572c4403110bfdada12ea44af6d158006c1a8858b',
+		'addons/sourcemod/gamedata/l4d_fix_finale_breakable.txt':
+			'656de15997a6a90f2e90c593987595338f2412779dc1d59eafb412049ebdfa56',
+		'addons/sourcemod/gamedata/l4d_fix_punch_block.txt':
+			'6f21fd036accec619f3ce2d193f4ebc7e4f1bd1a36886c72455144bfdfc63e89',
+		'addons/sourcemod/gamedata/l4d_prop_touching_rules.txt':
+			'4984de71ee00557c62a106e3519b3518c870d0cc12b1e9015655bc2f0c18ab3e',
+		'addons/sourcemod/gamedata/l4d_static_punch_getup.txt':
+			'398c22fbdede06c5a0333d9971b898b404a43629cdf597feef0cb2878e8738a3',
+		'addons/sourcemod/gamedata/l4d_tongue_block_fix.txt':
+			'b51739eb67467b79b8d74e00556ed764530565173e5031501dc283f6196dadc4',
+	}),
 )
 
 
@@ -221,6 +253,9 @@ ALIASES = {
 
 # DIA reports vtable offsets at the declaration introducing the virtual, not at an override.
 VIRTUAL = {
+	'CTankRock::BounceTouch': 'CBaseGrenade::BounceTouch',
+	'CBaseCombatWeapon::Holster': 'CBaseCombatWeapon::Holster',
+	'CBaseCombatWeapon::AbortReload': 'CBaseCombatWeapon::AbortReload',
 	'SetUserCvar': 'CBaseClient::SetUserCVar', 'SetClientName': 'CBaseClient::SetName',
 	'TE_GetServerClass': 'CBaseTempEntity::GetServerClass', 'SetEntityModel': 'CBaseEntity::SetModel',
 	'PlayerRunCmd': 'CBasePlayer::PlayerRunCommand', 'WeaponEquip': 'CBaseCombatCharacter::Weapon_Equip',
@@ -370,6 +405,12 @@ def resolve(data, index, ids, sdktools):
 		elif key == 'OS':
 			# Select the direct named-symbol path, never the Win32 push/string scan.
 			value = 1 if 'VanillaModeAddress' in data['Addresses'] else 0
+		elif key == 'early_exit_percent__opcode_size':
+			# Data slot for the get-up MemoryBlock token in the SourceScramble shadow.
+			value = 3
+		elif key == 'CEscapeRoute::m_nMainPathAreaCount':
+			name = 'CEscapeRoute::m_pluginCount'
+			value = lookup(lib, 'M', name)
 		elif key in PATCH_KEYS:
 			# The plugin saves, sets and restores one initially clear data flag, not instructions.
 			value = int(key.endswith('::Count'))
@@ -420,7 +461,10 @@ def resolve(data, index, ids, sdktools):
 	for key, meta in data['Functions'].items():
 		info = dict(meta)
 		target = info.get('signature', info.get('offset'))
-		if target not in result['Signatures' if 'signature' in info else 'Offsets']:
+		if 'signature' in info and data.get('MemPatches'):
+			# Functions used by patch consumers bind to named dispatch, including inlined methods.
+			result['Functions'][key] = meta
+		elif target not in result['Signatures' if 'signature' in info else 'Offsets']:
 			missing['Functions/' + key] = target or key
 		else:
 			result['Functions'][key] = meta
@@ -454,6 +498,20 @@ def generate(game, fork, dest):
 	report = [f'SilvDev/Left4DHooks {REF} sha256 {SHA256}', str(ids)]
 	for path, pin in plugin_files():
 		inputs[path.stem] = games(path.read_text('utf-8-sig'))
+		data = inputs[path.stem]
+		if data.get('MemPatches'):
+			# A named hook or switch needs no entry RVA. Keep SDKCall signatures and
+			# ordinary address dependencies, not the patch sites' retail signatures.
+			targets = {dict(item).get('signature') for group in ('MemPatches', 'Functions')
+				for item in data[group].values()}
+			keep = {dict(item).get('signature') for item in data['Addresses'].values()}
+			for key in targets - keep:
+				data['Signatures'].pop(key, None)
+			# The legacy Windows indirection reads a data cell with tag 1, never a function pointer.
+			key = 'CTraceFilterSimple::SetPassEntity'
+			if key in data['Addresses']:
+				data['Keys']['data:' + key] = 'pass-entity:1'
+				del data['Addresses'][key]
 		report.append(pin)
 	report.append('Unique keys after master and game filters; Functions count targets, not wired hooks.')
 	for name in ('core.games', 'sdktools.games', 'sdkhooks.games', 'sm-l4d2.games'):
@@ -464,6 +522,9 @@ def generate(game, fork, dest):
 		inputs[name] = source(folder)
 	for name, data in inputs.items():
 		out = resolve(data, index, ids, name == 'sdktools.games')
+		# No retail opcodes in generated gamedata; keep the named switch contract.
+		for key in data.get('MemPatches', {}):
+			out['MemPatches'][key] = {'switch': key}
 		total = sum(len(entries) for entries in data.values())
 		missing = sum(len(entries.keys() - out[group].keys()) for group, entries in data.items())
 		report.append(f'{name}: {total - missing} resolved / {missing} missing')

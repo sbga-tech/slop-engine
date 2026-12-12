@@ -1,6 +1,9 @@
 //====== Copyright © 1996-2003, Valve Corporation, All rights reserved. =======
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "zoneswitches.h"
+#endif
 #include "tier0/vprof.h"
 #include "animation.h"
 #include "studio.h"
@@ -1674,7 +1677,15 @@ Activity CTerrorPlayerAnimState::HandleActivity_PunchedByTank()
 		}
 
 		// If the player is requesting movement, cancel the get-up animation, but only if we've played at least half of it and we're not still getting up
-		if ( ( m_pPlayer->GetCycle() > 0.5f ) && !m_pPlayer->IsGettingUp() && ( m_pPlayer->m_nButtons & ( IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP ) ) )
+		const int movement = IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP;
+		bool requested = ( m_pPlayer->m_nButtons & movement ) != 0;
+		float fraction = 0.5f;
+#ifdef GAME_DLL
+		requested = requested || g_Zone.AutomaticGetup;
+		if ( g_Zone.GetupFraction )
+			fraction = g_Zone.ReadGetupFraction();
+#endif
+		if ( m_pPlayer->GetCycle() > fraction && !m_pPlayer->IsGettingUp() && requested )
 		{
 			m_bPunchedByTank = false;
 			return ACT_INVALID;

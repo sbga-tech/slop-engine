@@ -6,6 +6,14 @@
 //=====================================================================================//
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "serverhooks.h"
+static ServerHooks::CNamedPoint s_CBaseBeltItem_SecondaryAttack( "CBaseBeltItem::SecondaryAttack",
+	ServerHooks::Type::Entity, ServerHooks::Type::Void );
+#endif
+#ifdef GAME_DLL
+#include "zoneswitches.h"
+#endif
 #include "weapons/basebeltitem.h"
 #include "cs_gamerules.h"
 #include "terrorshared.h"
@@ -108,6 +116,10 @@ extern ConVar z_use_belt_item_tolerance;
 //--------------------------------------------------------------------------------------------------------
 void CBaseBeltItem::SecondaryAttack( void )
 {
+#ifdef GAME_DLL
+	return s_CBaseBeltItem_SecondaryAttack.Invoke( [&]() -> void
+	{
+#endif
 	CTerrorPlayer *player = ToTerrorPlayer( GetPlayerOwner() );
 	if (player == NULL)
 		return;
@@ -116,14 +128,20 @@ void CBaseBeltItem::SecondaryAttack( void )
 		return;
 
 #ifdef GAME_DLL
-	if ( player->IsInCombat() )
+	if ( !g_Zone.CombatBeltPass && player->IsInCombat() )
 	{
 		BaseClass::SecondaryAttack();
 		return;
 	}
 #endif
 
-	static const float GiveRange = 256.0f;
+	// The Linux distance override already equals this branch's retail range.
+	const float retailRange = 256.0f;
+	float GiveRange = retailRange;
+#ifdef GAME_DLL
+	if ( g_Zone.FixedGiveRange )
+		GiveRange = 256.0f;
+#endif
 	CTerrorPlayer *target = ToTerrorPlayer( player->FindUseEntity( GiveRange, 0.0f, z_use_belt_item_tolerance.GetFloat(), NULL, true ) ); // Prefer to hit players
 	if ( target && target->IsOnASurvivorTeam() && !target->IsIncapacitated() )
 	{
@@ -134,6 +152,9 @@ void CBaseBeltItem::SecondaryAttack( void )
 	}
 
 	BaseClass::SecondaryAttack();
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 

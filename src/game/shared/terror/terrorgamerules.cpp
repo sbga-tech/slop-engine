@@ -5,6 +5,10 @@
 #include "cbase.h"
 #ifdef GAME_DLL
 #include "namedpoints.h"
+static ServerHooks::CNamedPoint s_PhysicsDamage_operator( "PhysicsDamage::operator()",
+	ServerHooks::Type::Void, ServerHooks::Type::Bool,
+	ServerHooks::CParameter{ ServerHooks::Type::Entity, ServerHooks::Pass::Pointer } );
+#include "zoneswitches.h"
 #endif
 #include "vprof.h"
 #include "terrorgamerules.h"
@@ -1787,6 +1791,10 @@ ConVar fall_speed_safe( "fall_speed_safe", "560", FCVAR_NONE, "", false, 0, fals
 	public:
 		bool operator()( CTerrorPlayer *player )
 		{
+#ifdef GAME_DLL
+			return s_PhysicsDamage_operator.Invoke( [&]() -> bool
+			{
+#endif
 			if ( !player->IsAlive() || player->IsGhost() || player->GetMoveType() == MOVETYPE_NOCLIP )
 				return true;
 
@@ -1863,11 +1871,12 @@ ConVar fall_speed_safe( "fall_speed_safe", "560", FCVAR_NONE, "", false, 0, fals
 			float damage = MaxDamage;
 
 			// Smaller objects need to move at high speed to deal damage
-			if ( speed < 100 && mass < 900 )
+			const float massLimit = g_Zone.PropMassLimit ? g_Zone.ReadPropMassLimit() : 900.0f;
+			if ( speed < 100 && mass < massLimit )
 			{
 				if ( !sv_turbophysics_shadow.GetBool() )
 				{
-					if ( MovePropAway( physicsProp, player ) )
+					if ( g_Zone.NoPropPush || MovePropAway( physicsProp, player ) )
 					{
 						return true;
 					}
@@ -1904,6 +1913,8 @@ ConVar fall_speed_safe( "fall_speed_safe", "560", FCVAR_NONE, "", false, 0, fals
 					UTIL_TraceEntity( player, end, end, player->PlayerSolidMask(), player, COLLISION_GROUP_NONE, &trace );
 					if ( !trace.allsolid && trace.fraction > 0.0f )
 					{
+						if ( g_Zone.NoPropLift )
+							return true;
 						UTIL_LogPrintf( "(PHYSICS) %s was moved above a prop (%f %f %f) to (%f %f %f)\n",
 							player->GetPlayerName(),
 							start.x, start.y, start.z,
@@ -1942,6 +1953,9 @@ ConVar fall_speed_safe( "fall_speed_safe", "560", FCVAR_NONE, "", false, 0, fals
 			ApplyMultiDamage();
 
 			return true;
+#ifdef GAME_DLL
+			}, this, player );
+#endif
 		}
 	};
 
