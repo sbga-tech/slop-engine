@@ -141,6 +141,15 @@ float CMoveableCamera::MoveTime( float flTime )
 //-----------------------------------------------------------------------------
 void CMoveableCamera::FollowTarget( void )
 {
+	// A disconnect can invalidate the target even after interpolation has finished.
+	if ( !m_hTargetEnt )
+	{
+		m_bMovementStarted = false;
+		SetAbsVelocity( vec3_origin );
+		Disable();
+		return;
+	}
+
 	QAngle vecGoal = m_hTargetEnt->GetAbsAngles();
 	QAngle angles = m_vStartAngles;
 
