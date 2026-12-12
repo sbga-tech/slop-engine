@@ -335,7 +335,8 @@ float CalcRadialFog_FixedFunction( float3 vWorldPos, float3 vEyePos, float flFog
 // Returns 0.0f for no fog, 1.0f for fully fogged which is opposite of what fixed function fog expects so that we don't have to do a "1-x" in the pixel shader.
 float CalcRadialFog_NonFixedFunction( float3 vWorldPos, float3 vEyePos, float flFogMaxDensity, float flFogEndOverRange, float flFogOORange )
 {
-	float flDistance = distance( vEyePos.xyz, vWorldPos.xyz );
+	// L4D2 measures horizontal distance: looking up or down must not change the haze at a world point.
+	float flDistance = distance( vEyePos.xy, vWorldPos.xy );
 	return min( flFogMaxDensity, saturate( ( flDistance * flFogOORange ) - flFogEndOverRange ) );
 }
 

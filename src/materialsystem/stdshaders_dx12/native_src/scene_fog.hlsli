@@ -8,10 +8,7 @@ float SceneFog( float clipZ, float3 worldPos, float3 eye, bool vertexFog, int fo
 {
 	if ( vertexFog )
 		return 1.0 - saturate( max( 1.0 - saturate( rasterParams.w ), ( rasterParams.y - clipZ ) * rasterParams.z ) );
-	if ( fogType == PIXEL_FOG_TYPE_HEIGHT )
-		return saturate( CalcWaterFogAlpha( pixelParams.y, eye.z, worldPos.z, clipZ, pixelParams.w ) );
-	float range = fogType == PIXEL_FOG_TYPE_RANGE ? CalcRangeFog( clipZ, pixelParams.x, pixelParams.z, pixelParams.w ) :
-	                                                saturate( CalcRadialFog_NonFixedFunction( worldPos, eye, pixelParams.z, pixelParams.x, pixelParams.w ) );
-	return range * range;
+	float factor = saturate( CalcPixelFogFactor( fogType, pixelParams, eye, worldPos, clipZ ) );
+	return fogType == PIXEL_FOG_TYPE_HEIGHT ? factor : factor * factor;
 }
 #endif

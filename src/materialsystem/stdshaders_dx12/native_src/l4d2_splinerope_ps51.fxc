@@ -59,9 +59,9 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	float normalZ = NormalSampler.tex.Sample( NormalSampler.smp, i.uv ).z;
 	float3 lit = base.rgb * i.color.rgb * (normalZ * normalZ) * cLightScale.x;
 #if defined( DX12_LEGACY_PS20B )
-	// Retail fog measures world XY distance, not full XYZ distance or depth.
-	float distanceXY = length( g_EyePos.xy - i.worldPositionAndProjectedZ.xy );
-	float fog = min( saturate( distanceXY * g_FogParams.w + g_FogParams.x ), g_FogParams.z );
+	// DX12 stores start / range, not the negated offset in the retail shader register.
+	float fog = CalcPixelFogFactor( PIXEL_FOG_TYPE_RANGE, g_FogParams, g_EyePos, i.worldPositionAndProjectedZ.xyz,
+	    i.worldPositionAndProjectedZ.w );
 	lit = lerp( lit, g_LinearFogColor.rgb, fog * fog );
 #endif
 	return DX12FinishPixel( float4( lit, base.a * i.color.a ), dx12In.fog );

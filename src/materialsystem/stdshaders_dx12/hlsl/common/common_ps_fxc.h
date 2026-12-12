@@ -252,11 +252,8 @@ float CalcPixelFogFactor( int iPIXELFOGTYPE, const float4 fogParams, const float
 	{
 		retVal = 0.0f;
 	}
-	else if ( iPIXELFOGTYPE == PIXEL_FOG_TYPE_RANGE ) //range fog, or no fog depending on fog parameters
-	{
-		retVal = CalcRangeFog( flProjPosZ, fogParams.x, fogParams.z, fogParams.w );
-	}
-	else if ( iPIXELFOGTYPE == PIXEL_FOG_TYPE_RANGE_RADIAL )
+	// Retail range fog is radial even in the ordinary range combo. The scene doesn't opt in per map.
+	else if ( iPIXELFOGTYPE == PIXEL_FOG_TYPE_RANGE || iPIXELFOGTYPE == PIXEL_FOG_TYPE_RANGE_RADIAL )
 	{
 		float flFogMaxDensity = fogParams.z;
 		float flFogEndOverRange = fogParams.x;
@@ -272,12 +269,11 @@ float CalcPixelFogFactor( int iPIXELFOGTYPE, const float4 fogParams, const float
 	return retVal;
 }
 
-// Legacy support overload, without range fog support.
+// Legacy shaders without world XY can only approximate horizontal distance with projected depth.
 float CalcPixelFogFactor( int iPIXELFOGTYPE, const float4 fogParams, const float flEyePosZ, const float flWorldPosZ, const float flProjPosZ )
 {
-	// Old HLSL hack support... Can't just set here.
-	if ( iPIXELFOGTYPE == PIXEL_FOG_TYPE_RANGE_RADIAL )
-		return CalcPixelFogFactor( PIXEL_FOG_TYPE_RANGE, fogParams, float3( 0, 0, flEyePosZ ), float3( 0, 0, flWorldPosZ ), flProjPosZ );
+	if ( iPIXELFOGTYPE == PIXEL_FOG_TYPE_RANGE || iPIXELFOGTYPE == PIXEL_FOG_TYPE_RANGE_RADIAL )
+		return CalcRangeFog( flProjPosZ, fogParams.x, fogParams.z, fogParams.w );
 
 	return CalcPixelFogFactor( iPIXELFOGTYPE, fogParams, float3( 0, 0, flEyePosZ ), float3( 0, 0, flWorldPosZ ), flProjPosZ );
 }
