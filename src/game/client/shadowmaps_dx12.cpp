@@ -750,20 +750,13 @@ int g_OrdinaryAutoexecFrames = 0;
 CShadowViewData *g_LastMain = NULL;
 ShadowStats_t g_LastStats = {};
 
-bool HighresRejected()
-{
-	if ( !g_Highres ) return false;
-	DX12HighresMapStatus native={};
-	g_Highres->GetStatus(native,NULL,0);
-	return native.state==DX12_HIGHRES_REJECTED;
-}
-
 void DropReceiverGeneration( bool disableHighres );
 // The map continues on its own lighting: enhanced lighting off in the backend, the lighting map unloaded (its failed
 // status would otherwise block presentation), and no client runtime. g_State.error keeps the reason for r_shadowmap_stats.
+// The backend warns once, with the reason, when it drops the map's enhanced lighting.
 void FallBackToNativeLighting()
 {
-	Warning( "Shadowmaps: %s continues with its own lighting\n", g_MapName[0] ? g_MapName : "the map" );
+	if ( !g_Highres ) Warning( "Shadowmaps: %s continues with its own lighting: %s\n", g_MapName[0] ? g_MapName : "the map", g_Error );
 	DropReceiverGeneration( true );
 	if ( g_Lighting && g_MapGeneration ) g_Lighting->UnloadMap(g_MapGeneration);
 	g_MapGeneration=0; g_State.mapGeneration=0;
@@ -810,14 +803,8 @@ bool Fail( const char *error, char *dst = NULL, int bytes = 0 )
 	g_State.failed=g_State.featureMap; g_State.runtimeActive=false;
 	V_strncpy(g_State.error,g_Error,sizeof(g_State.error));
 	if ( dst && bytes > 0 ) V_strncpy( dst, g_Error, bytes );
-	Warning( "%s\n", g_Error );
-	// Admission failures are resolved by ShadowMapsDX12_LevelInitPreEntity. A runtime failure keeps the map on its own
-	// lighting; only a rejected native bridge (the engine is not what the hooks expect) disconnects.
-	if ( !dst && !g_ClientLevelShutdown )
-	{
-		if ( HighresRejected() ) engine->ClientCmd_Unrestricted("disconnect\n");
-		else FallBackToNativeLighting();
-	}
+	// Admission failures fall back in ShadowMapsDX12_LevelInitPreEntity, a runtime failure here.
+	if ( !dst && !g_ClientLevelShutdown ) FallBackToNativeLighting();
 	return false;
 }
 
@@ -1849,10 +1836,6 @@ bool PollCompletedViews()
 			Fail(error[0]?error:"Highres lightmaps: active native generation changed");
 		else if ( native.state==DX12_HIGHRES_ORDINARY )
 		{
-			if ( error[0] )
-				Warning("Highres lightmaps: enhanced sidecar disabled; continuing map with native lighting (%s)\n",error);
-			else
-				Warning("Highres lightmaps: enhanced sidecar disabled; continuing map with native lighting\n");
 			DropReceiverGeneration( false );
 			g_State.runtimeActive=false;
 			g_Admitted=false;
@@ -4772,12 +4755,12 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 	return true;
 }
 
-// An enhanced map that cannot be admitted (invalid or mismatched .light, backend validation) keeps its own lighting;
-// false only when the native bridge rejected the map or the client is shutting the level down.
+// An enhanced map that cannot be admitted (invalid or mismatched .light, backend validation or a rejected native
+// bridge) keeps its own lighting; false only when the client is shutting the level down.
 bool ShadowMapsDX12_LevelInitPreEntity( const char *mapName, char *error, int bytes )
 {
 	if ( AdmitMap(mapName,error,bytes) ) return true;
-	if ( g_ClientLevelShutdown || HighresRejected() ) return false;
+	if ( g_ClientLevelShutdown ) return false;
 	FallBackToNativeLighting();
 	if ( error && bytes>0 ) error[0]='\0';
 	return true;

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -325,15 +326,25 @@ bool CheckBrushOverlayProjection( const HlightOverlayFragment &fragment, const H
 	for ( int a = 0; a != 2; ++a )
 	{
 		const float *vec = fragment.luxelsPerWorldUnits[a];
-		const float s = face.extents[0] ?
-		    ( ( position[1] * vec[1] + position[0] * vec[0] ) + position[2] * vec[2] ) + vec[3] - face.mins[a] + 0.5f :
-		    0.5f;
+		// The engine evaluates the projection in float, so its rounding grows with the terms, not with the result: an
+		// overlay projected almost edge-on onto its parent lands far off the face, where that rounding spans luxels.
+		double s = 0.5, terms = 0.0;
+		if ( face.extents[0] )
+		{
+			s += double( vec[3] ) - face.mins[a];
+			terms = std::abs( double( vec[3] ) ) + std::abs( double( face.mins[a] ) );
+			for ( int k = 0; k != 3; ++k )
+			{
+				s += double( position[k] ) * vec[k];
+				terms += std::abs( double( position[k] ) * vec[k] );
+			}
+		}
 		const double dimension = a ? page.height : page.width;
-		if ( !ShadowMap_IsFiniteFloat( s ) || pixel[a] < 0.0 || pixel[a] > dimension )
+		if ( pixel[a] < 0.0 || pixel[a] > dimension )
 			return false;
-		const double expected = std::clamp( double( s ) + place.origin[a], 0.0, dimension );
-		// Allow float roundoff undoing the bias and scaling from/to page UV.
-		if ( std::abs( pixel[a] - expected ) > 1.0 / 256.0 )
+		const double expected = std::clamp( s + place.origin[a], 0.0, dimension );
+		// Allow float roundoff undoing the bias, evaluating the projection and scaling from/to page UV.
+		if ( std::abs( pixel[a] - expected ) > 1.0 / 256.0 + 8.0 * FLT_EPSILON * terms )
 			return false;
 	}
 	return true;

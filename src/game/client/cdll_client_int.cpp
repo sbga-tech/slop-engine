@@ -2215,8 +2215,8 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 	engine->TickProgressBar();
 
 	// Validate the shadow-map manifest and require exact native high-resolution admission before client systems
-	// initialize. A map whose enhanced lighting cannot be admitted keeps its own lighting; only a rejected native
-	// bridge disconnects.
+	// initialize. A map whose enhanced lighting cannot be admitted keeps its own lighting; only an admission during the
+	// client's level shutdown disconnects.
 	{
 		char szShadowError[256] = {};
 		if ( !ShadowMapsDX12_LevelInitPreEntity( pMapName, szShadowError, sizeof( szShadowError ) ) )

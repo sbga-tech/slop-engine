@@ -731,23 +731,23 @@ struct CHighresLightmapsDX12::Impl
 		draws[drawCount++ % kDrawRing] = { draw.vertexShader, draw.pixelShader, fence, draw.meshToken, page, draw.firstIndex, draw.indexCount };
 	}
 
-	// Anything wrong with the .light or a runtime step only drops the enhanced lighting: the map keeps its native lighting.
+	// Anything wrong with the .light, a runtime step or the native bridge only drops the enhanced lighting: the map keeps
+	// its native lighting.
 	void Fail( const char *reason )
 	{
 		// A map already on its own lighting (no enhanced asset) has nothing left to drop.
-		if ( status.state == DX12_HIGHRES_REJECTED || ( status.state == DX12_HIGHRES_ORDINARY && !enhancedRequired && !mode ) )
+		if ( status.state == DX12_HIGHRES_ORDINARY && !enhancedRequired && !mode )
 			return;
 		Disable( reason && *reason ? reason : "Highres lightmaps: native boundary failed" );
 	}
 
-	// The native engine bridge broke its contract: nothing of this map can be drawn safely.
+	// The native engine bridge broke its contract: its receiver draws stop until the client drops the map's enhanced
+	// lighting (DisableMap), which reports the reason. A map already on its own lighting has nothing to stop.
 	void Reject( const char *reason )
 	{
-		if ( status.state != DX12_HIGHRES_REJECTED )
-		{
-			V_strncpy( error, reason && *reason ? reason : "Highres lightmaps: native boundary failed", sizeof( error ) );
-			Warning( "Highres lightmaps: map rejected before client disconnect: %s\n", error );
-		}
+		if ( !mode || status.state == DX12_HIGHRES_REJECTED )
+			return;
+		V_strncpy( error, reason && *reason ? reason : "Highres lightmaps: native boundary failed", sizeof( error ) );
 		status.state = DX12_HIGHRES_REJECTED;
 	}
 
