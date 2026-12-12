@@ -147,6 +147,16 @@ def symbols(game, build):
 		for line in output.decode('ascii', errors='replace').splitlines():
 			kind, value, name, *args = line.split('\t')
 			index[lib, kind, name].add(int(value))
+			if kind == 'B':
+				index[lib, 'bases', name].add((int(value), args[0]))
+			elif kind == 'FIELD':
+				index[lib, 'fields', name].add((int(value), args[0]))
+			elif kind == 'OBJECT':
+				index[lib, 'object', (name, int(args[0]))].add(args[1])
+			elif kind in ('ABI', 'VABI'):
+				index[lib, 'prototype', (kind, int(value), name)].add(args[0])
+				if kind == 'ABI':
+					index[lib, 'rva-type', int(value)].add(args[0])
 			if kind == 'V':
 				index[lib, kind, name + '/' + str(int(args[0]) - 1)].add(int(value))
 	return index, ids
@@ -360,6 +370,44 @@ OBJECTS = {'ammoDef': 'ammoDef', 'ServerAddr': 'sv', 'WeaponInfoDatabase': 'Weap
 	'CTerrorPlayer::RoundRespawn::Address': 'g_PreserveCheckpointStats', 'VanillaModeAddress': 'g_AddonPolicy'}
 
 
+def pointer_layouts(index, lib):
+	# The concrete server class includes template and multiple-inheritance bases.
+	# Never widen an ambiguous union field or a slot shared with a scalar in another TU.
+	layouts = {}
+
+	def visit(owner):
+		if owner not in layouts:
+			fields = set(index.get((lib, 'fields', owner), ()))
+			entity = owner == 'CBaseEntity'
+			for delta, base in index.get((lib, 'bases', owner), ()):
+				inherited, is_entity = visit(base)
+				entity |= is_entity
+				fields.update((offset + delta, kind) for offset, kind in inherited)
+			layouts[owner] = fields, entity
+		return layouts[owner]
+
+	for module, kind, owner in index:
+		if module == lib and kind in ('bases', 'fields'):
+			visit(owner)
+	for module, kind, key in index:
+		if module == lib and kind == 'object':
+			for owner in index[module, kind, key]:
+				visit(owner)
+	for owner, (fields, entity) in layouts.items():
+		pointers = {offset for offset, kind in fields if kind == 'p'}
+		pointers.difference_update(offset for offset, kind in fields if kind != 'p')
+		if pointers:
+			yield owner, entity, ' '.join(map(str, sorted(pointers)))
+
+
+def prototype(index, lib, kind, value, name):
+	# Resolve by name as well as RVA: identical-code folding can merge unrelated signatures.
+	types = index.get((lib, 'prototype', (kind, value, name)), set())
+	if not types and kind == 'ABI':
+		types = index.get((lib, 'rva-type', value), set())
+	return next(iter(types)) if len(types) == 1 else None
+
+
 def resolve(data, index, ids, sdktools):
 	result = defaultdict(dict)
 	result['Build'].update(ids)
@@ -379,6 +427,9 @@ def resolve(data, index, ids, sdktools):
 		rva = lookup(lib, 'R', name)
 		if rva is not None:
 			result['Signatures'][key] = {'library': lib, 'windows64': f'rva:{rva:x}', 'symbol': name}
+			abi = prototype(index, lib, 'ABI', rva, name)
+			if abi:
+				result['Keys']['abi:1:' + key] = abi
 			return True
 		return False
 
@@ -424,6 +475,11 @@ def resolve(data, index, ids, sdktools):
 			missing['Offsets/' + key] = name
 		else:
 			result['Offsets'][key] = {'windows64': str(value), 'virtual' if kind == 'V' else 'member': name}
+			if kind == 'V':
+				method = name.split('/')[0].removesuffix('(char*)')
+				abi = prototype(index, lib, 'VABI', value, method)
+				if abi:
+					result['Keys']['abi:0:' + key] = abi
 	addresses = dict(data['Addresses'])
 	if sdktools:
 		# SDKCall receivers are evaluated at call time (notably after map change).
@@ -446,12 +502,13 @@ def resolve(data, index, ids, sdktools):
 			result['Addresses'][key] = {'signature': target}
 			if key in POINTERS:
 				result['Addresses'][key]['read'] = '0'
-	# A Pawn Int32 load at one of these exact fields represents an address, not the low DWORD.
-	if 'CDirector' in result['Addresses']:
-		fields = [entry['windows64'] for key, entry in result['Offsets'].items()
-			if key.endswith('Ptr') and MEMBER.get(key, '').startswith('CDirector::m_p')]
-		if fields:
-			result['Keys']['pointer-fields:CDirector'] = ' '.join(fields)
+			abi = result['Keys'].get('abi:1:' + target)
+			if abi:
+				result['Keys']['abi:2:' + key] = abi
+			entry = result['Signatures'][target]
+			owners = index.get((entry['library'], 'object', (entry['symbol'], int(key in POINTERS))), set())
+			if len(owners) == 1:
+				result['Keys']['object:' + key] = next(iter(owners))
 	for key, offset in result['Offsets'].items():
 		if 'virtual' in offset:
 			result['Keys']['virtual:' + key] = key if '::' in key else offset['virtual'].split('/')[0]
@@ -520,8 +577,23 @@ def generate(game, fork, dest):
 			report.append(f'{name}: absent from SourceMod input; no denominator')
 			continue
 		inputs[name] = source(folder)
+	resolved = {name: resolve(data, index, ids, name == 'sdktools.games') for name, data in inputs.items()}
+	objects = {owner for out in resolved.values() for key, owner in out['Keys'].items()
+		if key.startswith('object:')}
+	for lib in ('engine', 'server'):
+		for owner, entity, offsets in pointer_layouts(index, lib):
+			if owner in objects or (lib == 'server' and (entity or owner.isidentifier())):
+				resolved['core.games']['Keys']['pointer-fields:' + owner] = offsets
+	# Explicit addresses carry no key. Publish only unambiguous callable RVAs for them.
+	for out in resolved.values():
+		for key, entry in out['Signatures'].items():
+			lib = entry['library']
+			rva = int(entry['windows64'][4:], 16)
+			types = index.get((lib, 'rva-type', rva), set())
+			if len(types) == 1:
+				resolved['sdktools.games']['Keys'][f'abi:{lib}:{rva:x}'] = next(iter(types)) + ' ' + key
 	for name, data in inputs.items():
-		out = resolve(data, index, ids, name == 'sdktools.games')
+		out = resolved[name]
 		# No retail opcodes in generated gamedata; keep the named switch contract.
 		for key in data.get('MemPatches', {}):
 			out['MemPatches'][key] = {'switch': key}

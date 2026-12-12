@@ -44,27 +44,91 @@ static void Address( IDiaSymbol *symbol, BSTR name )
 		printf( "R\t%lu\t%ls\n", rva, name );
 }
 
+// Compact ABI alphabet: pointer, reference, struct, bool, integer, float, enum, void.
+// Only b/i/f/e have a defined zero default when omitted by a legacy SDKCall.
+static char Kind( IDiaSymbol *type )
+{
+	DWORD tag, base;
+	BOOL reference;
+	if ( !type || type->get_symTag( &tag ) != S_OK )
+		return '?';
+	if ( tag == SymTagPointerType )
+		return type->get_reference( &reference ) == S_OK && reference ? 'r' : 'p';
+	if ( tag == SymTagEnum )
+		return 'e';
+	if ( tag == SymTagUDT || tag == SymTagArrayType )
+		return 's';
+	if ( tag != SymTagBaseType || type->get_baseType( &base ) != S_OK )
+		return '?';
+	switch ( base )
+	{
+	case btBool: return 'b';
+	case btFloat: return 'f';
+	case btVoid: return 'v';
+	case btChar:
+	case btWChar:
+	case btInt:
+	case btUInt:
+	case btLong:
+	case btULong: return 'i';
+	default: return '?';
+	}
+}
+
+static void Signature( IDiaSymbol *function, DWORD value, const wchar_t *owner, BSTR name )
+{
+	ComPtr<IDiaSymbol> signature, result;
+	ComPtr<IDiaEnumSymbols> args;
+	if ( function->get_type( &signature ) != S_OK || signature->get_type( &result ) != S_OK ||
+		 signature->findChildren( SymTagFunctionArgType, nullptr, nsNone, &args ) != S_OK )
+		return;
+	char types[128] = { Kind( result.Get() ) };
+	size_t n = 1;
+	ComPtr<IDiaSymbol> param, type;
+	ULONG count;
+	while ( args->Next( 1, param.ReleaseAndGetAddressOf(), &count ) == S_OK && count )
+	{
+		if ( n == sizeof( types ) - 1 )
+			return;
+		param->get_type( type.ReleaseAndGetAddressOf() );
+		types[n++] = Kind( type.Get() );
+	}
+	if ( owner )
+		printf( "VABI\t%lu\t%ls::%ls\t%s\n", value, owner, name, types );
+	else
+		printf( "ABI\t%lu\t%ls\t%s\n", value, name, types );
+}
+
 static void Layout( IDiaSymbol *type, BSTR owner )
 {
-	if ( wcschr( owner, '<' ) )
-		return;
+	// Include template bases: infected bots inherit CTerrorPlayer through NextBotPlayer<T>.
+	Children( type, SymTagBaseClass, [&]( IDiaSymbol *base, BSTR name ) {
+		LONG offset;
+		if ( base->get_offset( &offset ) == S_OK )
+		{
+			printf( "B\t%ld\t%ls\t%ls\n", offset, owner, name );
+			if ( !wcschr( owner, '<' ) )
+				printf( "M\t%ld\t%ls::%ls\n", offset, owner, name );
+		}
+	} );
 	if ( !wcscmp( owner, L"CountdownTimer" ) || !wcscmp( owner, L"IntervalTimer" ) )
 	{
 		ULONGLONG size;
 		Check( type->get_length( &size ) );
 		printf( "M\t%llu\tsizeof(%ls)\n", size, owner );
 	}
-	Children( type, SymTagBaseClass, [&]( IDiaSymbol *base, BSTR name ) {
-		LONG offset;
-		if ( base->get_offset( &offset ) == S_OK )
-			printf( "M\t%ld\t%ls::%ls\n", offset, owner, name );
-	} );
 	Children( type, SymTagData, [&]( IDiaSymbol *field, BSTR name ) {
 		DWORD location;
 		LONG offset;
 		if ( field->get_locationType( &location ) == S_OK && location == LocIsThisRel &&
 			 field->get_offset( &offset ) == S_OK )
-			printf( "M\t%ld\t%ls::%ls\n", offset, owner, name );
+		{
+			if ( !wcschr( owner, '<' ) )
+				printf( "M\t%ld\t%ls::%ls\n", offset, owner, name );
+			ComPtr<IDiaSymbol> fieldType;
+			if ( field->get_type( &fieldType ) == S_OK )
+				printf( "FIELD\t%ld\t%ls\t%c\t%ls\n", offset, owner, Kind( fieldType.Get() ), name );
+		}
 	} );
 	Children( type, SymTagFunction, [&]( IDiaSymbol *method, BSTR name ) {
 		BOOL inlined;
@@ -77,6 +141,7 @@ static void Layout( IDiaSymbol *type, BSTR owner )
 			ComPtr<IDiaSymbol> signature;
 			DWORD args;
 			Check( method->get_type( &signature ) );
+			Signature( method, offset / 8, owner, name );
 			Check( signature->get_count( &args ) );
 			// Same arity, but only the named-key overload has a pointer as its second parameter.
 			if ( !wcscmp( owner, L"IScriptVM" ) && !wcscmp( name, L"GetValue" ) )
@@ -122,6 +187,9 @@ int wmain( int argc, wchar_t **argv )
 	// Some TUs disagree on the layout of CTerrorGameRules. Use the type attached to the
 	// implementation of its score setter rather than a header-only view from another module.
 	Children( scope.Get(), SymTagFunction, []( IDiaSymbol *function, BSTR name ) {
+		DWORD rva;
+		if ( function->get_relativeVirtualAddress( &rva ) == S_OK && rva )
+			Signature( function, rva, nullptr, name );
 		if ( wcscmp( name, L"CTerrorGameRules::SetCampaignScores" ) )
 			return;
 		ComPtr<IDiaSymbol> owner;
@@ -134,7 +202,22 @@ int wmain( int argc, wchar_t **argv )
 			} );
 		}
 	} );
-	Children( scope.Get(), SymTagData, Address );
+	Children( scope.Get(), SymTagData, []( IDiaSymbol *symbol, BSTR name ) {
+		Address( symbol, name );
+		ComPtr<IDiaSymbol> type, pointed;
+		DWORD rva;
+		if ( symbol->get_relativeVirtualAddress( &rva ) != S_OK || !rva || symbol->get_type( &type ) != S_OK )
+			return;
+		bool indirect = Kind( type.Get() ) == 'p';
+		if ( indirect && type->get_type( &pointed ) != S_OK )
+			return;
+		BSTR owner = nullptr;
+		if ( ( indirect ? pointed : type )->get_name( &owner ) == S_OK )
+		{
+			printf( "OBJECT\t%lu\t%ls\t%d\t%ls\n", rva, name, indirect, owner );
+			SysFreeString( owner );
+		}
+	} );
 	Children( scope.Get(), SymTagUDT, Layout );
 	return ferror( stdout ) ? 1 : 0;
 }
