@@ -91,6 +91,8 @@ struct PBRSamplers
 };
 const PBRSamplers kWorldSamplers = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, -1, 13, -1 };
 const PBRSamplers kModelSamplers = { 0, 1, 2, -1, 3, 4, 5, 6, 7, 8, -1, -1, -1, 9, -1, 10 };
+// The model warp and the infected palette are mutually exclusive.
+const int kModelLightWarpSampler = 11;
 // pbr_model_ps51 INFECTED textures: palette, wound cutout atlas, burn map.
 const int kInfectedGradientSampler = 11;
 const int kInfectedWoundSampler = 12;
@@ -304,6 +306,8 @@ PBRState Evaluate( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_
 		// VertexLitGeneric $shinyblood (l4d2_phong SHINYBLOOD); PBR_Infected's own $shinyblood is the INFECTED path's.
 		if ( !v.infected && IsBoolSet( v.shinyBlood, params ) )
 			s.phong |= 8;
+		if ( !v.infected && IsTextureSet( v.lightWarp, params ) )
+			s.phong |= 16;
 		// The legacy Phong shader masks its cubemap with base alpha by default,
 		// even without $basealphaenvmapmask. An unmasked cubemap can wash out
 		// the diffuse texture on both the viewmodel and the world model.
@@ -409,6 +413,8 @@ void Snapshot( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderShadow 
 		enable( sm.bumpMask, false );
 	if ( s.phong & 2 )
 		enable( sm.phongExponent, false );
+	if ( s.phong & 16 )
+		enable( kModelLightWarpSampler, false );
 	if ( s.infected )
 	{
 		enable( kInfectedGradientSampler, true );
@@ -787,6 +793,8 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 		cmds.BindTexture( pShader, sampler( sm.bumpMask ), v.bumpMask, -1 );
 	if ( s.phong & 2 )
 		cmds.BindTexture( pShader, sampler( sm.phongExponent ), v.phongExponentTexture, -1 );
+	if ( s.phong & 16 )
+		cmds.BindTexture( pShader, sampler( kModelLightWarpSampler ), v.lightWarp, -1 );
 	if ( s.infected )
 	{
 		// infected_dx9.cpp binds white for an absent palette, black for an absent wound atlas.
@@ -1093,6 +1101,8 @@ void InitPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_Vars_
 	load( v.thicknessTexture );
 	load( v.selfIllumMask );
 	load( v.phongExponentTexture );
+	if ( v.model && !v.infected )
+		load( v.lightWarp );
 
 	if ( !v.standalone )
 		return;
@@ -1219,17 +1229,19 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 			float treeTime[4] = { pShaderAPI->GetFloatRenderingParameter( FLOAT_RENDERPARM_L4D2_CURRENT_TIME ), wind.x, wind.y, 0.0f };
 			DynamicCmdsOut.SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_13, treeTime, 1 );
 		}
+		float infectedColor[4];
 		if ( pContextData->m_bInfected )
 		{
-			// The actor proxies rewrite these vars before every draw (infected_dx9.cpp dynamic state).
+			pShader->ComputeModulationColor( infectedColor );
 			ITexture *gradient = IsTextureSet( v.infGradient, params ) ? params[v.infGradient]->GetTextureValue() : NULL;
 			const float gradientHeight = gradient ? float( gradient->GetActualHeight() ) : 1.0f;
-			const int sheet = GetIntParam( v.infSheetIndex, params );
-			const float palette[4] = { float( sheet / 2 ) * 0.5f, float( sheet % 2 ) * 0.5f,
-				( float( GetIntParam( v.infSkinTint, params ) ) + 0.5f ) / gradientHeight,
-				( float( GetIntParam( v.infColorTint, params ) ) + 0.5f ) / gradientHeight };
+			float palette[4];
+			const float burn = InfectedPalette( palette, gradientHeight, infectedColor,
+			    IsBoolSet( v.infStaticProp, params ), GetIntParam( v.infSheetIndex, params ),
+			    GetFloatParam( v.infSkinTint, params ), GetFloatParam( v.infColorTint, params ),
+			    GetFloatParam( v.infBurnStrength, params ) );
 			DynamicCmdsOut.SetPixelShaderConstant( kInfectedPixelRegister + 2, palette, 1 );
-			const float features[4] = { GetFloatParam( v.infBurnStrength, params ) * 2.0f, pContextData->m_InfectedFeatures[0],
+			const float features[4] = { burn, pContextData->m_InfectedFeatures[0],
 				pContextData->m_InfectedFeatures[1], pContextData->m_InfectedFeatures[2] };
 			DynamicCmdsOut.SetPixelShaderConstant( kInfectedPixelRegister + 4, features, 1 );
 
@@ -1373,12 +1385,9 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 		// c0 sits inside the semi-static c0..c14 block: stage it after the replay.
 		if ( pContextData->m_bInfected )
 		{
-			// Common infected render colour is a random spawn palette (Infected::Spawn, darkened by burn damage) the infected
-			// shader never applies as a tint: palette rows come from the material proxy. Only the alpha (ragdoll fade) is used.
-			float color[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-			pShader->ComputeModulationColor( color );
-			color[0] = color[1] = color[2] = 1.0f;
-			DX12SetPixelShaderConstant( 0, color, 1 );
+			// The palette consumed RGB above. Only the ragdoll fade modulates the shaded result.
+			infectedColor[0] = infectedColor[1] = infectedColor[2] = 1.0f;
+			DX12SetPixelShaderConstant( 0, infectedColor, 1 );
 		}
 		else if ( pContextData->m_bAllowDiffuseModulation )
 		{

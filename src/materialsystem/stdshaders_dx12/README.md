@@ -1180,12 +1180,12 @@ refresh of loaded materials; draws read only the committed value.
 `PBR_Infected` draws through `pbr_model_vs51`/`pbr_model_ps51` `INFECTED`: the vertex shader projects the unskinned
 model-space position into the two wound ellipsoids (`g_PbrInfectedWound*`, vs c222..c231), and the pixel shader evaluates the
 `infected_ps20b.fxc` material terms (albedo, specular mask, Phong exponent, eye glow; `g_PbrInfected*`, ps c47..c55,
-textures t11 palette, t12 wound atlas, t13 burn map), then the ordinary PBR model lighting: engine ambient cube or dense
-probes, local lights and, on enhanced maps, the runtime shadow-mapped lights the legacy shader never received. The Phong
-exponent becomes GGX roughness and the mask, `$phongtint`, `$phongboost` and the three-point infected Fresnel a bounded
-reflectance, as the legacy Phong adapter converts them; `PBR_Infected` runs the specular workflow so that reflectance is the
-surface F0 (the metalness workflow would replace it with a flat 0.04). The entity render colour of a common infected is a
-random spawn palette (`Infected::Spawn`), not a tint: c0 keeps only its alpha (ragdoll fade). Wound cutouts discard in the
+textures t11 palette, t12 wound atlas, t13 burn map). On ordinary maps the engine cube and local lights use the
+infected diffuse color and reflection-vector Phong lobe. Enhanced lighting keeps the GGX conversion: the exponent
+becomes roughness and the mask, tint, boost and infected Fresnel become bounded reflectance. `PBR_Infected` uses
+the specular workflow so that reflectance is the surface F0. For actors, modulation R and G select skin and clothing
+rows; B packs the sheet index above the 16-bit burn fraction. `$staticprop` materials use the authored values instead.
+Only alpha modulates the result (ragdoll fade). Wound cutouts discard in the
 color and depth-prepass variants; opaque shadow-map casters draw without a pixel shader, so wounds do not cut shadows.
 The live infected selects the wounded skin variant from its applied wound state, preserving the server's palette and
 burning skin selection. The client ragdoll copies that skin as well as the per-entity ellipsoid data. Both are necessary:
@@ -1197,9 +1197,10 @@ diffuse-modulation controls, `$diffuseexp`, and the authored detail blend modes 
 The original shader keeps ownership when the adapter cannot reproduce a feature: spherical envmaps, model `$lightmap`,
 distance alpha, a seamless model base, `$selfillumfresnel`, the VertexLitGeneric multi-pass effects (cloak, flesh
 interior, emissive blend, wound cutout), world lightwarp, world seamless mapping, outline/soft edges, world vertex fog, or
-an out-of-range detail mode. Every other lit model is PBR: a model's `$lightwarptexture`, `$phongwarptexture` and
-`$rimlight` are stylized lighting controls the physical diffuse/specular replace, and a triplanar `$seamless_detail`
-layer is skipped (all special infected carry a lightwarp; the tank and witch a seamless detail). `$shinyblood` (the
+an out-of-range detail mode. Other lit models use the PBR adapter. For legacy Phong materials the engine's draw-local
+lights keep `$diffuseexp`, `$lightwarptexture` (bit 16, t11), the Phong mask and three-point Fresnel. Enhanced lights
+use the physical lobes instead. The adapter skips `$phongwarptexture`, `$rimlight` and triplanar `$seamless_detail`.
+`$shinyblood` (the
 hunter and boomer gore materials of the update VPK) is Phong bit 8: full mask, the front-facing Fresnel endpoint scaled by
 the red-over-green blood mask and `$phongexponent` scaled by the inverse-luminance term with `$shinybloodexponent`, as
 `l4d2_phong_ps20b.fxc` SHINYBLOOD. Model `$vertexfog` (set by every L4D2 foliage material through `tree_include.vmt`) only
@@ -1232,8 +1233,10 @@ Phong shader. The model adapter also honors retail's `$basemapalphaenvmapmask`:
 its alpha attenuates reflection rather than selecting gloss, even if the host's
 material parser skips an unsupported `GPU>=2?$phong` condition.
 The authored reflection uses `$envmapfresnel`/Phong Fresnel ranges as in `l4d2_phong_ps20b.fxc`, not the dielectric
-PBR EnvBRDF. `$phongboost` is folded into bounded F0 (rather than multiplying a normalized GGX lobe),
-while diffuse albedo remains energy-conserving. There is no `$phongalbedoboost` parameter in the retail/source shader
+PBR EnvBRDF. On ordinary maps, a legacy model with a separate `$envmapmask` and no explicit roughness or Phong
+also uses the authored reflection strength: the RGB mask modulates the original cube rather than a dielectric response.
+For GGX, `$phongboost` is folded into bounded F0 and diffuse albedo remains energy-conserving.
+There is no `$phongalbedoboost` parameter in the retail/source shader
 vocabulary. Detail blend factor/tint, `$vertexcolor` (world), `$nodiffusebumplighting`, `$alpha2`, `$envmapmasktransform`,
 `$bumptransform2`/`$bumpmask` follow the legacy LightmappedGeneric math.
 

@@ -364,16 +364,14 @@ BEGIN_VS_SHADER( Infected_DX9, "L4D2 infected" )
 			DX12SetVertexShaderConstant( 12, vEye );
 			float v[4];
 			ComputeModulationColor( v );
-			const int nSheet = params[SHEETINDEX]->GetIntValue();
-			const float flSkin = (float)params[SKINTINTGRADIENT]->GetIntValue();
-			const float flClothing = (float)params[COLORTINTGRADIENT]->GetIntValue();
 			const float flAlpha = v[3];
 			ITexture *pGradient = params[GRADIENTTEXTURE]->IsTexture() ? params[GRADIENTTEXTURE]->GetTextureValue() : NULL;
 			const float flGradientHeight = pGradient ? (float)pGradient->GetActualHeight() : 1.0f;
-			v[0] = (float)( nSheet / 2 ) * 0.5f; v[1] = (float)( nSheet % 2 ) * 0.5f;
-			v[2] = ( flSkin + 0.5f ) / flGradientHeight; v[3] = ( flClothing + 0.5f ) / flGradientHeight;
+			const float burn = InfectedPalette( v, flGradientHeight, v, params[STATICPROP]->GetIntValue() != 0,
+			    params[SHEETINDEX]->GetIntValue(), params[SKINTINTGRADIENT]->GetFloatValue(),
+			    params[COLORTINTGRADIENT]->GetFloatValue(), params[BURNSTRENGTH]->GetFloatValue() );
 			DX12SetPixelShaderConstant( 10, v );
-			v[0] = params[BURNSTRENGTH]->GetFloatValue() * 2.0f;
+			v[0] = burn;
 			v[1] = v[2] = v[3] = 0.0f;
 			DX12SetPixelShaderConstant( 5, v );
 			v[0] = v[1] = v[2] = 1.0f; v[3] = flAlpha;

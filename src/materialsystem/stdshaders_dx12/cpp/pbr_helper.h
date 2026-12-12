@@ -188,11 +188,10 @@ struct PBR_Vars_t
 	int treeSwayFalloffExp, treeSwayScrumbleFalloffExp, treeSwaySpeedLerpStart, treeSwaySpeedLerpEnd;
 	int treeSwayStatic;
 
-	// L4D2 Infected (PBR_Infected; the infected_dx9.cpp vocabulary). Palette rows, burn strength and the wound packets
-	// are rewritten by the actor proxies before every draw and are staged per draw.
+	// Static props author their infected palette in the material. Actors carry it in instance modulation.
 	int infDisableVariation, infGradient, infBurning, infBurnTexture, infBurnStrength, infBloodColor, infBloodMaskRange;
 	int infEyeGlow, infEyeGlowColor, infDefaultExponent, infSkinExponent, infDetailExponent, infBloodExponent;
-	int infBloodSpecBoost, infSheetIndex, infSkinTint, infColorTint, infWounded, infWoundTexture;
+	int infBloodSpecBoost, infStaticProp, infSheetIndex, infSkinTint, infColorTint, infWounded, infWoundTexture;
 	int infCutoutBias, infMappingScale, infDebugEllipsoids, infEllipsoid2CullType;
 	int infEllipsoidCenter[2], infEllipsoidLookAt[2], infEllipsoidUp[2], infEllipsoidScale[2];
 	int infWoundEnabled[2], infWoundUVMapping[2], infWoundUVScale[2];
@@ -203,6 +202,25 @@ struct PBR_Vars_t
 	bool l4n;				// Left4Neko/Momentum-style PBR parameter contract
 	bool dynamicSpecularWorkflow;	// L4N switches to specular workflow when $speculartexture is present
 };
+
+// C_Infected and its ragdoll use RGB as two palette rows and a packed sheet/burn word, not a diffuse tint.
+inline float InfectedPalette( float *palette, float height, const float *color, bool authored, int sheet,
+    float skin, float clothing, float burn )
+{
+	if ( !authored )
+	{
+		skin = color[0];
+		clothing = color[1];
+		const uint32 packed = uint32( color[2] );
+		sheet = packed >> 16;
+		burn = float( packed & 0xffff ) / 65535.0f;
+	}
+	palette[0] = float( sheet / 2 ) * 0.5f;
+	palette[1] = float( sheet % 2 ) * 0.5f;
+	palette[2] = ( skin + 0.5f ) / height;
+	palette[3] = ( clothing + 0.5f ) / height;
+	return burn * 2.0f;
+}
 
 // Legacy var tables -> PBR vars (world: LightmappedGeneric and WorldVertexTransition share one table).
 void PBR_FillWorldVars( PBR_Vars_t &v, const LightmappedGeneric_DX9_Vars_t &info );

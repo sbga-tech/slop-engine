@@ -274,6 +274,7 @@ BEGIN_VS_SHADER( PBR_Infected, "L4D2 Infected through the PBR model shaders" )
 			v.infBloodExponent = BLOODPHONGEXPONENT;
 			v.infBloodSpecBoost = BLOODSPECBOOST;
 			v.shinyBloodExponent = SHINYBLOODEXPONENT;
+			v.infStaticProp = STATICPROP;
 			v.infSheetIndex = SHEETINDEX;
 			v.infSkinTint = SKINTINTGRADIENT;
 			v.infColorTint = COLORTINTGRADIENT;

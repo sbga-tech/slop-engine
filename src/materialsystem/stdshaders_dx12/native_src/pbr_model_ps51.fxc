@@ -101,6 +101,10 @@ Texture2D PhongExponentTexture : register( t9 );
 SamplerState PhongExponentSampler : register( s9 );
 Texture2D SelfIllumMaskTexture : register( t10 );
 SamplerState SelfIllumMaskSampler : register( s10 );
+#if !ENHANCED && !INFECTED
+Texture2D LightWarpTexture : register( t11 );
+SamplerState LightWarpSampler : register( s11 );
+#endif
 #if INFECTED
 // INFECTED: palette (sRGB), wound cutout atlas and burn map (sRGB).
 Texture2D GradientTexture : register( t11 );
@@ -282,6 +286,9 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	float3 specularF0 = g_SpecularColor.rgb;
 	if ( g_Flags0.z != 0.0 )
 		specularF0 = SpecularTexture.Sample( SpecularSampler, baseUV ).rgb;
+	// Engine lights use the authored reflection-vector lobe, not the bounded GGX fit for runtime lights.
+	float localExponent = g_L4D2PhongRanges.w > 0.0 ? g_L4D2PhongRanges.w : 150.0;
+	float3 localSpecular = 0.0;
 	if ( ( phongBits & 1u ) != 0 )
 	{
 		// L4D2's luminance mask replaces either alpha source, even without $basemapalphaphongmask.
@@ -296,6 +303,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 			float4 phongMap = PhongExponentTexture.Sample( PhongExponentSampler, baseUV );
 			// Legacy skin/l4d2 Phong uses exponent = 1 + 149 * R unless $phongexponent overrides it.
 			float exponent = g_L4D2PhongRanges.w > 0.0 ? g_L4D2PhongRanges.w : 1.0 + 149.0 * phongMap.r;
+			localExponent = exponent;
 			surface.y = sqrt( sqrt( 2.0 / ( exponent + 2.0 ) ) );
 			// Legacy $phongalbedotint tints the specular colour only; it does not remove diffuse albedo.
 			if ( g_L4D2Model.w != 0.0 )
@@ -311,8 +319,19 @@ PBR_PSOut main( DX12_PS_INPUT i )
 			fresnelMin *= saturate( base.r - 1.1 * base.g );
 			const float bloodExponent = g_L4D2PhongRanges.w * pow( saturate( 1.0 - dot( base.rgb, float3( 0.3, 0.59, 0.11 ) ) ) + 0.5, g_L4D2World.z );
 			if ( bloodExponent > 0.0 )
+			{
 				surface.y = sqrt( sqrt( 2.0 / ( bloodExponent + 2.0 ) ) );
+				localExponent = bloodExponent;
+			}
 		}
+#if !ENHANCED && !INFECTED
+		float grazing = 1.0 - saturate( dot( V, N ) );
+		grazing *= grazing;
+		float localFresnel = grazing > 0.5 ?
+			lerp( g_L4D2PhongRanges.y, g_L4D2PhongRanges.z, 2.0 * grazing - 1.0 ) :
+			lerp( fresnelMin, g_L4D2PhongRanges.y, 2.0 * grazing );
+		localSpecular = g_L4D2Phong.rgb * ( phongMask * localFresnel * g_L4D2Phong.w );
+#endif
 		// Legacy $phongboost is represented as bounded reflectance, not a post-GGX intensity multiplier.
 		specularF0 *= phongMask * g_L4D2Phong.rgb * max( g_L4D2Phong.w, 0.0 );
 		float fresnel = pow( 1.0 - saturate( dot( normalize( i.toEye ), N ) ), max( g_L4D2PhongRanges.z, 0.0 ) );
@@ -320,8 +339,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		specularF0 = saturate( specularF0 );
 	}
 #if INFECTED
-	// infected_ps20b.fxc material terms; the lighting below stays the ordinary PBR model lighting. The base texture is
-	// read raw: with variation it is a mask/luminance sheet, without it gamma-coded albedo decoded here as the original.
+	// With variation the raw base is a mask/luminance sheet; otherwise it is gamma-coded albedo.
 	const float2 woundUV1 = saturate( i.woundUV.xy ) * g_PbrInfectedWoundUV1.xy + g_PbrInfectedWoundUV1.zw;
 	const float2 woundUV2 = saturate( i.woundUV.zw ) * g_PbrInfectedWoundUV2.xy + g_PbrInfectedWoundUV2.zw;
 	const float wound = g_PbrInfectedBlood.w != 0.0 ?
@@ -388,6 +406,9 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	surface.y = sqrt( sqrt( 2.0 / ( max( infectedExponent, 1.0 ) + 2.0 ) ) );
 	specularF0 = saturate( g_SpecularColor.rgb * infectedSpecularMask * g_L4D2Phong.rgb * max( g_L4D2Phong.w, 0.0 ) *
 		PBR_InfectedFresnel( saturate( dot( V, N ) ), infectedSpecularMask ) );
+	localExponent = infectedExponent;
+	localSpecular = g_L4D2Phong.rgb * g_L4D2Phong.w * infectedSpecularMask *
+		PBR_InfectedFresnel( saturate( dot( V, N ) ), infectedSpecularMask );
 #endif
 	float thickness = g_Options.z;
 	if ( g_SubsurfaceTint.w != 0.0 && ( g_Options.x > 0.0 || g_Options.y > 0.0 ) )
@@ -465,6 +486,13 @@ PBR_PSOut main( DX12_PS_INPUT i )
 			ambient = lerp( ambient, soft * s.subsurfaceTint, s.sss ) * ( 1.0 - s.back ) + opposite * s.backlightTint * s.back;
 		}
 	}
+	const bool maskedCube = !ENHANCED && glossFromMask && g_Flags1.y == 1.0;
+#if !ENHANCED
+	const bool localPhong = INFECTED || ( phongBits & 1u ) != 0;
+	// Neither the ambient cube nor fullbright albedo pays the GGX energy term on the original materials.
+	if ( localPhong || maskedCube )
+		s.diffuseColor = baseColor;
+#endif
 	float3 result = s.diffuseColor * s.ao * ambient;
 #if !PBR_HAS_TANGENT
 	if ( useEngineAmbient )
@@ -496,7 +524,8 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	}
 	// Environment: the forward variant adds the response to the scene; the writer exports the radiance and the mask.
 	const bool hasEnvmap = g_Flags1.x != 0.0;
-	const float3 responseMask = glossFromMask ? float3( 1.0, 1.0, 1.0 ) : envMask;
+	// On native maps a separate VertexLitGeneric mask is RGB reflection strength, not gloss.
+	const float3 responseMask = glossFromMask && !maskedCube ? float3( 1.0, 1.0, 1.0 ) : envMask;
 	float3 environment = 0.0, environmentResponse = 0.0;
 #if defined( PBR_DEFERRED )
 	float3 reflectionMask = 0.0;
@@ -518,8 +547,16 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	float3 environmentRadiance = 0.0;
 	if ( hasEnvmap )
 	{
-		environmentRadiance = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, s, P );
-		environmentResponse = PBR_EnvironmentResponse( s, responseMask );
+		if ( maskedCube )
+		{
+			environmentRadiance = EnvmapTexture.SampleLevel( EnvmapSampler, reflect( -V, N ), 0 ).rgb * ENV_MAP_SCALE;
+			environmentResponse = PBR_ReflectionMask( s, envMask );
+		}
+		else
+		{
+			environmentRadiance = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, s, P );
+			environmentResponse = PBR_EnvironmentResponse( s, responseMask );
+		}
 		environment = environmentRadiance * environmentResponse;
 #if defined( PBR_FORWARD_SCREENSPACE )
 		// Translucent receivers (car glass) and the viewmodels are drawn after the opaque bracket's SSR: they trace its
@@ -534,8 +571,35 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	}
 	// Ordinary (non-enhanced) maps have no runtime records: the engine's draw-local lights stay their source.
 #if LOCAL_LIGHTS && !ENHANCED
-	PBRSpecularSum specularSum = PBR_NoSpecularSum();
-	result += PBR_LocalLights( s, P, int( g_EmissionTint.w ), i.lightAtten, specularSum );
+	[branch] if ( localPhong )
+	{
+		float3 reflection = reflect( -V, N );
+		[loop] for ( int light = 0; light < min( int( g_EmissionTint.w ), 4 ); ++light )
+		{
+			float3 direction = normalize( PBR_LightPosition( light ) - P );
+			float cosine = dot( N, direction );
+			float diffuse = saturate( cosine );
+			float halfLambert = saturate( cosine * 0.5 + 0.5 );
+			float3 factor = s.angular != 0 ? halfLambert * halfLambert : diffuse;
+#if !INFECTED
+			if ( s.angular == 0 && g_L4D2Model.z > 0.0 )
+				factor = pow( diffuse, g_L4D2Model.z );
+			if ( ( phongBits & 16u ) != 0 )
+			{
+				float ramp = s.angular != 0 ? halfLambert : factor.x;
+				factor = 2.0 * LightWarpTexture.SampleLevel( LightWarpSampler, float2( ramp, 0.5 ), 0 ).rgb;
+			}
+#endif
+			float specular = diffuse * pow( saturate( dot( reflection, direction ) ), localExponent );
+			float3 lightColor = PBR_LightColor( light ) * i.lightAtten[light];
+			result += lightColor * ( baseColor * factor + localSpecular * specular );
+		}
+	}
+	else
+	{
+		PBRSpecularSum specularSum = PBR_NoSpecularSum();
+		result += PBR_LocalLights( s, P, int( g_EmissionTint.w ), i.lightAtten, specularSum );
+	}
 #endif
 	// The forward variant shares the deferred pass's ABI 7 loop: sun, runtime records, projected lights and environment.
 	PBRLightLoopInputs loop = (PBRLightLoopInputs)0;
@@ -557,7 +621,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	loopReceiver.flags = PBR_RECEIVER_IS_MODEL |
 		( s.angular != 0 ? PBR_RECEIVER_HALF_LAMBERT : 0u ) |
 		( g_L4D2Model.y != 0.0 ? PBR_RECEIVER_SPOT_NO_LAMBERT : 0u ) |
-		( g_Misc.z != 0.0 ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
+		( g_Misc.z != 0.0 || maskedCube ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
 		( any( environmentRadiance * loop.reflectionMask > 0.0 ) ? PBR_RECEIVER_REFLECTIVE : 0u );
 	loop.receiver = loopReceiver;
 	loop.receiverClass = PBR_RECEIVER_MODEL;
