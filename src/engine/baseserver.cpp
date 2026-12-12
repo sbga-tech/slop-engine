@@ -224,6 +224,25 @@ ConVar			sv_visiblemaxplayers( "sv_visiblemaxplayers", "-1",  FCVAR_RELEASE, "Ov
 ConVar			sv_alternateticks( "sv_alternateticks", ( IsX360() ) ? "1" : "0", FCVAR_RELEASE, "If set, server only simulates entities on even numbered ticks.\n" );
 ConVar			sv_allow_wait_command( "sv_allow_wait_command", "1", FCVAR_REPLICATED | FCVAR_RELEASE, "Allow or disallow the wait command on clients connected to this server." );
 ConVar			sv_allow_lobby_connect_only( "sv_allow_lobby_connect_only", "1",  FCVAR_RELEASE, "If set, players may only join this server from matchmaking lobby, may not connect directly." );
+ConVar sv_maxplayers( "sv_maxplayers", "-1", FCVAR_RELEASE, "Human slots (-1 uses the mode limit).",
+	true, -1, true, 32 );
+static ConVar sv_removehumanlimit( "sv_removehumanlimit", "0", FCVAR_RELEASE,
+	"Allow humans in all client slots unless sv_maxplayers specifies a limit.", true, 0, true, 1 );
+static ConVar sv_lobby_cookie( "sv_lobby_cookie", "0", FCVAR_RELEASE | FCVAR_PROTECTED | FCVAR_DONTRECORD,
+	"Current lobby reservation (decimal). Use sv_cookie to change it." );
+
+static void ForceUnreservedChanged( IConVar *pVar, const char *, float )
+{
+	if ( ConVarRef( pVar ).GetBool() )
+	{
+		sv_allow_lobby_connect_only.SetValue( 0 );
+		sv.SetReservationCookie( 0, "sv_force_unreserved" );
+	}
+}
+
+static ConVar sv_force_unreserved( "sv_force_unreserved", "0", FCVAR_RELEASE,
+	"Clear the lobby reservation and refuse new reservations.", true, 0, true, 1, ForceUnreservedChanged );
+
 static ConVar   sv_reservation_timeout( "sv_reservation_timeout", "45", FCVAR_RELEASE, "Time in seconds before lobby reservation expires.", true, 5.0f, true, 180.0f );
 static ConVar   sv_reservation_grace( "sv_reservation_grace", "5", 0, "Time in seconds given for a lobby reservation.", true, 3.0f, true, 30.0f );
 
@@ -656,11 +675,12 @@ IClient *CBaseServer::ConnectClient ( const ns_address &adr, int protocol, int c
 		}
 	}
 
-	if ( m_numGameSlots )
+	const int gameSlots = GetNumGameSlots();
+	if ( gameSlots || sv_maxplayers.GetInt() == 0 )
 	{
 		int numSlotsRequested = splitScreenClients.Count();
 
-		if ( GetNumClients() - GetNumFakeClients() + numSlotsRequested > m_numGameSlots )
+		if ( GetNumClients() - GetNumFakeClients() + numSlotsRequested > gameSlots )
 		{
 			if ( ( numSlotsRequested == 1 ) && bClientReconnecting )
 			{
@@ -1850,6 +1870,9 @@ static void DecryptBuffer( IceKey& cipher, unsigned char *bufData, uint bufferSi
 //-----------------------------------------------------------------------------
 void CBaseServer::ReplyReservationRequest( const ns_address &adr, bf_read &msgIn )
 {
+	if ( sv_force_unreserved.GetBool() )
+		return;
+
 	if ( msgIn.ReadLong() != GetHostVersion() )
 		return;
 
@@ -4028,7 +4051,7 @@ uint64 CBaseServer::GetReservationCookie() const
 
 bool CBaseServer::ReserveServerForQueuedGame( char const *szReservationPayload )
 {
-	if ( !szReservationPayload )
+	if ( !szReservationPayload || sv_force_unreserved.GetBool() )
 		return false;
 	switch ( szReservationPayload[0] )
 	{
@@ -4086,6 +4109,9 @@ bool CBaseServer::ReserveServerForQueuedGame( char const *szReservationPayload )
 
 void CBaseServer::SetReservationCookie( uint64 uiCookie, char const *pchReasonFormat, ... )
 {
+	if ( uiCookie && sv_force_unreserved.GetBool() )
+		return;
+
 	if ( uiCookie != m_nReservationCookie )
 	{
 		char reason[ 256 ] = { 0 };
@@ -4099,6 +4125,10 @@ void CBaseServer::SetReservationCookie( uint64 uiCookie, char const *pchReasonFo
 		{
 			sv_mmqueue_reservation.SetValue( "" );
 			m_arrReservationPlayers.RemoveAll();
+			m_numGameSlots = 0;
+			m_flReservationExpiryTime = 0.0f;
+			m_flTimeReservationGraceStarted = -1.0f;
+			ClearReservationStatus();
 		}
 		else if ( StringHasPrefix( sv_mmqueue_reservation.GetString(), CFmtStr( "Q%llx,", uiCookie ) ) )
 		{
@@ -4158,6 +4188,7 @@ void CBaseServer::SetReservationCookie( uint64 uiCookie, char const *pchReasonFo
 	}
 
 	m_nReservationCookie = uiCookie;
+	sv_lobby_cookie.SetValue( CFmtStr( "%llu", uiCookie ) );
 
 	UpdateGameData();
 
@@ -4409,7 +4440,7 @@ bool CBaseServer::IsExclusiveToLobbyConnections() const
 	if ( !IsDedicated() )
 		return false;
 
-	if ( !sv_allow_lobby_connect_only.GetBool() )
+	if ( sv_force_unreserved.GetBool() || !sv_allow_lobby_connect_only.GetBool() )
 		return false;
 
 	if ( sv_lan.GetBool() )
@@ -4420,10 +4451,27 @@ bool CBaseServer::IsExclusiveToLobbyConnections() const
 #endif
 }
 
-// CON_COMMAND( sv_unreserve, "Clears any lobby reservation for this server\n" )
-// {
-// 	sv.Unreserve();
-// }
+CON_COMMAND_F( sv_cookie, "Get or set the decimal lobby cookie. Zero opens direct connections.", FCVAR_RELEASE )
+{
+	if ( args.ArgC() == 2 )
+	{
+		const uint64 cookie = V_atoui64( args[1] );
+		if ( !cookie )
+			sv_allow_lobby_connect_only.SetValue( 0 );
+		sv.SetReservationCookie( cookie, "sv_cookie" );
+	}
+	Msg( "sv_lobby_cookie = %llu\n", sv.GetReservationCookie() );
+}
+
+int CBaseServer::GetNumGameSlots() const
+{
+	// Keep the original lobby allocation intact across live changes to the human cap.
+	if ( sv_maxplayers.GetInt() < 0 && !sv_removehumanlimit.GetBool() )
+		return m_numGameSlots;
+
+	const int slots = GetMaxHumanPlayers();
+	return IsReserved() && m_numGameSlots ? MIN( slots, m_numGameSlots ) : slots;
+}
 
 bool CBaseServer::ShouldHideServer() const
 {

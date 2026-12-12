@@ -22,10 +22,8 @@ void CServerGameClients::GetPlayerLimits( int& minplayers, int& maxplayers, int 
 {
 	// L4D needs at least 4 survivors, 4 zombies (hunter+boomer+smoker+tank), plus slots for up to 3 AFK survivors to be replaced by bots
 	// Survival needs additional slots for extra zombies
-	minplayers = 18;  
-	maxplayers = minplayers;
-	
-	defaultMaxPlayers = minplayers;	// Default to 32 players unless they change it.
+	minplayers = defaultMaxPlayers = 18;
+	maxplayers = 32;
 }
 
 

@@ -676,6 +676,10 @@ void CGameClient::SetUpdateRate( float fUpdateRate, bool bForce )
 			{
 				fUpdateRate = clamp( fUpdateRate, sv_minupdaterate.GetFloat(), 128.0f );
 			}
+
+			// An overridden minimum must not schedule more than one update per simulation tick.
+			if ( host_state.interval_per_tick != 1.0f / 30.0f )
+				fUpdateRate = MIN( fUpdateRate, 1.0f / host_state.interval_per_tick );
 		}
 	}
 

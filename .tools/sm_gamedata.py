@@ -19,19 +19,52 @@ VS = Path(os.environ['ProgramFiles']) / 'Microsoft Visual Studio/18/Community'
 DIA = VS / 'DIA SDK'
 REF = '7672bdefc4e03a693ae7fdc06e470df41b4cc069'
 SHA256 = '35186ef7ea53acdeb92a76decc85bc9b5b8adc159f7b3f9f108f952d66c95b69'
+PLUGIN_INPUTS = (
+	('fbef0102/L4D1_2-Plugins', '74109793a1d9c6c5ecec70630461a8a615cd000d', {
+		'l4d_CreateSurvivorBot/gamedata/l4d_CreateSurvivorBot.txt':
+			'58e63079f02ce88a85d04ad2df7ba6be4c008c2722d6800439a68617cde6774c',
+		'l4d_CreateSurvivorBot/scripting/l4d_CreateSurvivorBot.sp':
+			'a9112f5fe7f4e564e8dae92aa0e08e08ccd07d55c4b592ab66992effc0578644',
+		'l4d_CreateSurvivorBot/scripting/include/l4d_CreateSurvivorBot.inc':
+			'ef903afa19671bbc76f10620dd37af520488fbcdb049a6ef3d289417d90e3741',
+		'l4dmultislots/scripting/l4dmultislots.sp':
+			'b8044cb71899276d9fd489ff736e88096dfe1dc380bb254f5ffdd9cdf64b7954',
+		'l4dmultislots/translations/l4dmultislots.phrases.txt':
+			'a0cc3bbbddbcd296a95c912341a28b2703557a8333b91aa2940a7a0e902aca51',
+		'l4d_unreservelobby/scripting/l4d_unreservelobby.sp':
+			'c7b255a167c8bc0200545a40b95043764a5b65138148c5b775ae25673c384b77',
+	}),
+)
 
 
-def hooks():
-	path = CACHE / f'Left4DHooks-{REF}.tar.gz'
+def fetch(path, url, digest):
 	if not path.exists():
 		partial = path.with_suffix('.part')
 		subprocess.run(['curl.exe', '-fsSL', '-C', '-', '--retry', '20', '--retry-all-errors', '-o', partial,
-			f'https://codeload.github.com/SilvDev/Left4DHooks/tar.gz/{REF}'], check=True)
-		if hashlib.sha256(partial.read_bytes()).hexdigest() != SHA256:
+			url], check=True)
+		if hashlib.sha256(partial.read_bytes()).hexdigest() != digest:
 			raise ValueError(f'Wrong SHA-256: {partial}')
 		partial.replace(path)
-	if hashlib.sha256(path.read_bytes()).hexdigest() != SHA256:
+	elif hashlib.sha256(path.read_bytes()).hexdigest() != digest:
 		raise ValueError(f'Wrong SHA-256: {path}')
+	return path
+
+
+def plugin_files(sources=False):
+	# Staging only needs gamedata. Acceptance builds also use the sources from the same revision.
+	for repo, ref, files in PLUGIN_INPUTS:
+		for filename, digest in files.items():
+			if not sources and '/gamedata/' not in filename:
+				continue
+			path = CACHE / ref / filename
+			path.parent.mkdir(parents=True, exist_ok=True)
+			fetch(path, f'https://raw.githubusercontent.com/{repo}/{ref}/{filename}', digest)
+			yield path, f'{repo} {ref} {filename} sha256 {digest}'
+
+
+def hooks():
+	path = fetch(CACHE / f'Left4DHooks-{REF}.tar.gz',
+		f'https://codeload.github.com/SilvDev/Left4DHooks/tar.gz/{REF}', SHA256)
 	with tarfile.open(path) as archive:
 		for name in ('left4dhooks.l4d2', 'lux_library'):
 			with archive.extractfile(f'Left4DHooks-{REF}/sourcemod/gamedata/{name}.txt') as f:
@@ -343,6 +376,11 @@ def resolve(data, index, ids, sdktools):
 		addresses.update(dict.fromkeys(('GameRules', 'EngineAddr', 'gEntList', 'ServerAddr')))
 	for key in addresses:
 		target = POINTERS.get(key, OBJECTS.get(key))
+		# A plain signature reference names the function itself, not a retail instruction operand.
+		if not target and not sdktools:
+			fields = dict(data['Addresses'][key])
+			if fields.keys() == {'signature'}:
+				target = fields['signature']
 		if key == 'ServerAddr':
 			signature('sv', 'engine')
 		if target not in result['Signatures']:
@@ -386,6 +424,9 @@ def generate(game, fork, dest):
 		index, ids = symbols(game, Path(build))
 	inputs = dict(hooks())
 	report = [f'SilvDev/Left4DHooks {REF} sha256 {SHA256}', str(ids)]
+	for path, pin in plugin_files():
+		inputs[path.stem] = games(path.read_text('utf-8-sig'))
+		report.append(pin)
 	report.append('Unique keys after master and game filters; Functions count targets, not wired hooks.')
 	for name in ('core.games', 'sdktools.games', 'sdkhooks.games', 'sm-l4d2.games'):
 		folder = fork / 'gamedata' / name

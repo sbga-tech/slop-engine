@@ -1484,6 +1484,13 @@ ConVar fall_speed_safe( "fall_speed_safe", "560", FCVAR_NONE, "", false, 0, fals
 
 	int CTerrorGameRules::GetMaxHumanPlayers() const
 	{
+		static ConVarRef maxPlayers( "sv_maxplayers" );
+		static ConVarRef removeLimit( "sv_removehumanlimit" );
+		if ( maxPlayers.GetInt() >= 0 )
+			return MIN( maxPlayers.GetInt(), gpGlobals->maxClients );
+		if ( removeLimit.GetBool() )
+			return gpGlobals->maxClients;
+
 		if ( HasPlayerControlledZombies() )
 		{
 			return 8;

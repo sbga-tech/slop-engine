@@ -139,8 +139,9 @@ void CMatchTitle::PrepareNetStartupParams( void *pNetStartupParams )
 
 int CMatchTitle::GetTotalNumPlayersSupported()
 {
-	// Left 4 Dead is an 8-player game
-	return 8;
+	static ConVarRef maxPlayers( "sv_maxplayers" );
+	static ConVarRef removeLimit( "sv_removehumanlimit" );
+	return ( maxPlayers.GetInt() >= 0 || removeLimit.GetBool() ) ? 32 : 8;
 }
 
 // Get a guest player name

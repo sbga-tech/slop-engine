@@ -272,7 +272,7 @@ public:
 	
 	bool	IsExclusiveToLobbyConnections() const;
 	bool	IsSinglePlayerGame() const; // won't allow external connections, no heartbeat to master server, etc.
-	int		GetNumGameSlots() const { return m_numGameSlots; }
+	int		GetNumGameSlots() const;
 
 	enum EReservationStatus_t
 	{

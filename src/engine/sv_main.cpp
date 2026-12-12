@@ -292,6 +292,12 @@ ConVar  sv_client_predict( "sv_client_predict", "-1", FCVAR_REPLICATED,
     );
 
 
+extern ConVar sv_maxplayers;
+static ConVar sv_setmax( "sv_setmax", "18", FCVAR_RELEASE,
+	"Client slots including bots. Changes apply on the next map.", true, 18, true, 32 );
+static ConVar sv_tickrate( "sv_tickrate", "30", FCVAR_RELEASE,
+	"Simulation ticks per second on the next map.", true, 21, true, 128 );
+
 void OnTVEnablehanged( IConVar *pConVar, const char *pOldString, float flOldValue )
 {
     ConVarRef var( pConVar );
@@ -880,6 +886,14 @@ void CGameServer::InitMaxClients( void )
         newmaxplayers	= defaultmaxplayers;
     }
 
+	// The physical allocation also has to fit the configured humans when no -maxplayers was supplied.
+	const int desired = MAX( sv_setmax.GetInt(), sv_maxplayers.GetInt() );
+	if ( desired > newmaxplayers )
+	{
+		newmaxplayers = desired;
+		m_nMaxClientsLimit = MAX( m_nMaxClientsLimit, MIN( desired, maxmaxplayers ) );
+	}
+
     newmaxplayers = clamp( newmaxplayers, m_nMinClientsLimit, m_nMaxClientsLimit );
 
     if ( ( CL_IsHL2Demo() || CL_IsPortalDemo() ) && !IsDedicated() )
@@ -1107,6 +1121,9 @@ void SV_InitGameDLL( void )
 
     // Make extra copies of data tables if they have SendPropExcludes.
     SV_InitSendTables( serverGameDLL->GetAllServerClasses() );
+
+	if ( CommandLine()->FindParm( "-tickrate" ) )
+		sv_tickrate.SetValue( CommandLine()->ParmValue( "-tickrate", 30 ) );
 
     host_state.interval_per_tick = serverGameDLL->GetTickInterval();
     if ( host_state.interval_per_tick < MINIMUM_TICK_INTERVAL ||
@@ -2483,7 +2500,8 @@ void CGameServer::StopHltvReplay(  )
 
 void CGameServer::SetMaxClients( int number )
 {
-    m_nMaxclients = clamp( number, m_nMinClientsLimit, m_nMaxClientsLimit );
+	// Existing client objects keep their edict indices across changelevel.
+	m_nMaxclients = MAX( GetClientCount(), clamp( number, m_nMinClientsLimit, m_nMaxClientsLimit ) );
 
     ConMsg( "maxplayers set to %i\n", m_nMaxclients );
 
@@ -3160,6 +3178,23 @@ bool CGameServer::SpawnServer( char *mapname, char * mapGroupName, char *startsp
     COM_TimestampedLog( "sv.Clear()" );
 
     Clear();
+
+	// Client edicts precede all other entities. Resize before assigning edict indices.
+	InitMaxClients();
+
+	const int tickrate = sv_tickrate.GetInt();
+	const float interval = 1.0f / tickrate;
+	if ( interval != host_state.interval_per_tick )
+	{
+		host_state.interval_per_tick = interval;
+		g_ServerGlobalVariables.interval_per_tick = interval;
+		extern ConVar sv_minupdaterate;
+		extern ConVar sv_maxupdaterate;
+		ConVarRef( "sv_minrate" ).SetValue( tickrate * 1000 );
+		sv_minupdaterate.SetValue( tickrate );
+		sv_maxupdaterate.SetValue( tickrate );
+		sv_maxcmdrate.SetValue( tickrate );
+	}
 
     COM_TimestampedLog( "framesnapshotmanager->LevelChanged()" );
 
