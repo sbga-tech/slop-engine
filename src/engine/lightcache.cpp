@@ -59,7 +59,7 @@
 // number of bits per grid in x, y, z
 #define HASH_GRID_SIZEX		5
 #define	HASH_GRID_SIZEY		5
-#define	HASH_GRID_SIZEZ		6
+#define	HASH_GRID_SIZEZ		7
 
 #define LIGHTCACHE_SNAP_EPSILON	0.5f
 
@@ -91,7 +91,7 @@ ConVar r_ambientlightingonly(
 	"Set this to 1 to light models with only ambient lighting (and no static lighting)." );
 
 ConVar r_oldlightselection("r_oldlightselection", "0", FCVAR_CHEAT, "Set this to revert to HL2's method of selecting lights"); 
-ConVar r_lightcache_radiusfactor( "r_lightcache_radiusfactor", "1000", FCVAR_CHEAT, "Allow lights to influence lightcaches beyond the lights' radii" );
+ConVar r_lightcache_radiusfactor( "r_lightcache_radiusfactor", "1", FCVAR_CHEAT, "Allow lights to influence lightcaches beyond the lights' radii" );
 
 // global ambient term test convars
 ConVar mat_ambient_light_r( "mat_ambient_light_r", "0.0", FCVAR_CHEAT );
@@ -289,6 +289,7 @@ static int cached_r_radiosity = -1;
 static int cached_r_avglight = -1;
 static int cached_mat_fullbright = -1;
 static int cached_r_lightcache_numambientsamples = -1;
+static float cached_r_lightcache_radiusfactor = -1;
 static PropLightcache_t* s_pAllStaticProps = NULL;
 
 
@@ -356,6 +357,7 @@ void R_StudioInitLightingCache( void )
 	cached_r_avglight = r_avglight.GetInt();
 	cached_mat_fullbright = g_pMaterialSystemConfig->nFullbright;
 	cached_r_lightcache_numambientsamples = r_lightcache_numambientsamples.GetInt();
+	cached_r_lightcache_radiusfactor = r_lightcache_radiusfactor.GetFloat();
 
 	// Recompute all static lighting
 	InvalidateStaticLightingCache();
@@ -375,7 +377,8 @@ void R_StudioCheckReinitLightingCache()
 		cached_r_radiosity != r_radiosity.GetInt() ||
 		cached_r_avglight != r_avglight.GetInt() ||
 		cached_mat_fullbright != g_pMaterialSystemConfig->nFullbright ||
-		cached_r_lightcache_numambientsamples != r_lightcache_numambientsamples.GetInt() )
+		cached_r_lightcache_numambientsamples != r_lightcache_numambientsamples.GetInt() ||
+		cached_r_lightcache_radiusfactor != r_lightcache_radiusfactor.GetFloat() )
 	{
 		R_StudioInitLightingCache();
 	}
@@ -1089,12 +1092,12 @@ static float LightIntensityAndDirectionAtPoint( dworldlight_t* pLight, lightzbuf
 static float LightIntensityAndDirectionInBox( dworldlight_t* pLight, 
 											  lightzbuffer_t *pZBuf,
 											  const Vector &mid, const Vector &mins, const Vector &maxs, int fFlags, 
-											  Vector *pDirection, bool bStaticProp = false ) 
+											  Vector *pDirection ) 
 {
 	// Choose the point closest on the box to the light to get max intensity
 	// within the box....
 
-	const float LightRadiusFactor = r_lightcache_radiusfactor.GetFloat();	// TERROR: try harder to get contributions from lights at the edges of their radii
+	const float LightRadiusFactor = ( fFlags & LIGHT_NO_RADIUS_CHECK ) ? 1000.0f : r_lightcache_radiusfactor.GetFloat();	// TERROR: try harder to get contributions from lights at the edges of their radii
 	if ( !r_oldlightselection.GetBool() )
 	{
 		switch (pLight->type)
@@ -1131,43 +1134,6 @@ static float LightIntensityAndDirectionInBox( dworldlight_t* pLight,
 				// PERFORMANCE: precalc this and store in the light?
 				if ( !IsSphereIntersectingCone( mid, sphereRadius, pLight->origin, pLight->normal, 1.0f, 0.0f ) )
 					return 0;
-			}
-			break;
-		case emit_skylight:
-			{
-				int flags = fFlags | LIGHT_NO_RADIUS_CHECK;
-
-				if ( !bStaticProp )
-					flags |= LIGHT_OCCLUDE_VS_PROPS;
-
-				// init intensity with value from center
-				float flMaxIntensity = LightIntensityAndDirectionAtPoint(pLight, pZBuf, mid, flags, NULL, pDirection);
-
-				// test for skylight contribution at voxel corners in addition to voxel center. 
-				// just use the center on low csm detail mode (or possibly TODO - when beyond the furthest cascade)
-				if ( materials->GetCurrentConfigForVideoCard().GetCSMQualityMode() > CSMQUALITY_VERY_LOW )
-				{
-					Vector vecCorners[8];
-
-					// bottom corners
-					vecCorners[0] = mins;
-					vecCorners[1] = Vector(maxs.x, mins.y, mins.z);
-					vecCorners[2] = Vector(mins.x, mins.y, maxs.z);
-					vecCorners[3] = Vector(mins.x, maxs.y, mins.z);
-
-					//top corners
-					vecCorners[4] = Vector(mins.x, maxs.y, maxs.z);
-					vecCorners[5] = Vector(maxs.x, maxs.y, mins.z);
-					vecCorners[6] = Vector(maxs.x, mins.y, maxs.z);
-					vecCorners[7] = maxs;
-
-					// if any corner intensity is greater, use that value
-					for ( int i = 0; i < 8; i++ )
-						flMaxIntensity = MAX( flMaxIntensity, LightIntensityAndDirectionAtPoint( pLight, pZBuf, vecCorners[i], flags, NULL, pDirection ) );
-				}
-
-				return flMaxIntensity;
-
 			}
 			break;
 		}
@@ -1308,22 +1274,6 @@ static int FindDarkestWorldLight( int numLights, float* pLightIllum, float newIl
 }
 
 //-----------------------------------------------------------------------------
-// Does the CSM light exist in lighting state?
-//-----------------------------------------------------------------------------
-static bool DoesLightingStateHaveCSMLight( dworldlight_t** pLights, int nWorldLights )
-{
-	for (int i = 0; i < nWorldLights; i++)
-	{
-		if ( pLights[ i ]->type == emit_skylight )
-		{
-			return true;
-		}
-	}
-
-	return false;
-}
-
-//-----------------------------------------------------------------------------
 // Adds a world light to the ambient cube
 //-----------------------------------------------------------------------------
 static void	AddWorldLightToLightCube( dworldlight_t* pWorldLight, 
@@ -1401,16 +1351,6 @@ static inline const byte* FastRejectLightSource(
 
 //-----------------------------------------------------------------------------
 // Adds a world light to the list of lights
-//
-// Note:
-// When we compile VS and PS data, we have the possibility that one of the lights we add here
-// will be completely discarded. PS and VS lighting model assumes one dlight is the CSM light, so if 
-// none of lightingState lights is the CSM light (type == emit_skylight), one will get discarded
-// and replaced with an empty/null light (see CanonicalizeMaterialLightingStateForCSM)
-// We check for that situation here and ensure we add the light that would have been discarded to the ambient cube
-// just as we do when there are no remaining slots and we swap out the darkest light below.
-// CanonicalizeMaterialLightingStateForCSM should now implicitly never discard a light 
-// since we've ensured we only have (nWorldLights - 1) non-CSM lights in the lightingState here.
 //-----------------------------------------------------------------------------
 static const byte *AddWorldLightToLightingState( dworldlight_t* pWorldLight, 
 												 lightzbuffer_t* pZBuf,
@@ -1418,7 +1358,7 @@ static const byte *AddWorldLightToLightingState( dworldlight_t* pWorldLight,
 												 const Vector& bucketOrigin, const byte* pVis, bool dynamic = false, 
 												 bool bIgnoreVis = false,
 												 bool bIgnoreVisTest = false,
-												 bool bStaticProp = false)
+												 bool bIgnoreRadius = false )
 {
 	Assert( lightingState.numlights >= 0 && lightingState.numlights <= MAXLOCALLIGHTS );
 
@@ -1444,7 +1384,9 @@ static const byte *AddWorldLightToLightingState( dworldlight_t* pWorldLight,
 	{
 		Vector mins, maxs;
 		ComputeLightcacheBounds( bucketOrigin, &mins, &maxs );
-		ratio = LightIntensityAndDirectionInBox( pWorldLight, pZBuf, bucketOrigin, mins, maxs, dynamic ? LIGHT_NO_OCCLUSION_CHECK : 0, &direction, bStaticProp );
+		int nFlags = dynamic ? LIGHT_NO_OCCLUSION_CHECK : 0;
+		nFlags |= bIgnoreRadius ? LIGHT_NO_RADIUS_CHECK : 0;
+		ratio = LightIntensityAndDirectionInBox( pWorldLight, pZBuf, bucketOrigin, mins, maxs, nFlags, &direction );
 	}
 
 	// No light contribution? Get outta here!
@@ -1470,13 +1412,7 @@ static const byte *AddWorldLightToLightingState( dworldlight_t* pWorldLight,
 			lightingState.locallight[lightingState.numlights] = pWorldLight;
 			info.m_pIllum[lightingState.numlights] = illum;
 			++lightingState.numlights;
-
-			if ((lightingState.numlights < nWorldLights) ||
-				DoesLightingStateHaveCSMLight(lightingState.locallight, nWorldLights))
-				return pVis;
-
-			// All slots used and no CSM light - we need to discard one light here (and have it added to the ambient cube), or risk it being completely discarded and ignored in CanonicalizeMaterialLightingStateForCSM
-			--lightingState.numlights;
+			return pVis;
 		}
 
 		// no remaining slots
@@ -1708,6 +1644,7 @@ static const byte* AddELights( LightingStateInfo_t& info, LightingState_t& light
 
 		bool bExclusiveLight = ( dl->m_pExclusiveLightReceiver != NULL );
 		bool bIgnoreVis = false;
+		bool bIgnoreRadius = false;
 
 		if ( !bExclusiveLight )
 		{
@@ -1728,6 +1665,7 @@ static const byte* AddELights( LightingStateInfo_t& info, LightingState_t& light
 		{
 			// Exclusive lights always get applied
 			bIgnoreVis = true;
+			bIgnoreRadius = true;
 		}
 
 		// Construct a world light representing the dynamic light
@@ -1737,7 +1675,7 @@ static const byte* AddELights( LightingStateInfo_t& info, LightingState_t& light
 
 		// Now add that world light into our list of worldlights
 		pVis = AddWorldLightToLightingState( &s_pDynamicLight[i+MAX_DLIGHTS], NULL, lightingState,
-			info, origin, pVis, true, bIgnoreVis, bIgnoreVisTest );
+			info, origin, pVis, true, bIgnoreVis, bIgnoreVisTest, bIgnoreRadius );
 	}
 	return pVis;
 }
@@ -1789,16 +1727,6 @@ static const byte *ComputeExclusiveDynamicLighting( LightingState_t& lightingSta
 
 //-----------------------------------------------------------------------------
 // Adds a world light to the list of lights
-//
-// Note:
-// When we compile VS and PS data, we have the possibility that one of the lights we add here
-// will be completely discarded. PS and VS lighting model assumes one dlight is the CSM light, so if 
-// none of lightingState lights is the CSM light (type == emit_skylight), one will get discarded
-// and replaced with an empty/null light (see CanonicalizeMaterialLightingStateForCSM)
-// We check for that situation here and ensure we add the light that would have been discarded to the ambient cube
-// just as we do when there are no remaining slots and we swap out the darkest light below.
-// CanonicalizeMaterialLightingStateForCSM should now implicitly never discard a light 
-// since we've ensured we only have (nWorldLights - 1) non-CSM lights in the lightingState here.
 //-----------------------------------------------------------------------------
 static void	AddWorldLightToLightingStateForStaticProps( dworldlight_t* pWorldLight, 
 	LightingState_t& lightingState, LightingStateInfo_t& info, PropLightcache_t *pCache,
@@ -1843,13 +1771,7 @@ static void	AddWorldLightToLightingStateForStaticProps( dworldlight_t* pWorldLig
 			lightingState.locallight[ lightingState.numlights ] = pWorldLight;
 			info.m_pIllum[ lightingState.numlights ] = illum;
 			++lightingState.numlights;
-
-			if ( ( lightingState.numlights < nWorldLights ) ||
-				 DoesLightingStateHaveCSMLight( lightingState.locallight, nWorldLights ) )
-				return;
-
-			// All slots used and no CSM light - we need to discard one light here (and have it added to the ambient cube), or risk it being completely discarded and ignored in CanonicalizeMaterialLightingStateForCSM
-			--lightingState.numlights;
+			return;
 		}
 
 		// no remaining slots
@@ -1976,7 +1898,7 @@ static void AddStaticLighting(
 		{
 			// Now add that world light into our list of worldlights
 			AddWorldLightToLightingState( wl, pZBuf, pCache->m_StaticLightingState, *pCache, origin, pVis,  
-				false, false, false, bStaticProp );
+				false, false );
 		}
 		else
 		{
@@ -2552,13 +2474,14 @@ inline const byte *AddLightingState(
 	const Vector& bucketOrigin, 
 	const byte *pVis, 
 	bool bDynamic, 
-	bool bIgnoreVis )
+	bool bIgnoreVis,
+	bool bIgnoreRadius )
 {
 	int i;
 	for( i = 0; i < src.numlights; i++ )
 	{
 		pVis = AddWorldLightToLightingState( src.locallight[i], NULL, dst, info, bucketOrigin, pVis, 
-			bDynamic, bIgnoreVis );
+			bDynamic, bIgnoreVis, false /*bIgnoreVisTest*/, bIgnoreRadius );
 	}
 	for( i = 0; i < 6; i++ )
 	{
@@ -2905,7 +2828,7 @@ ITexture *LightcacheGetDynamic( const Vector& origin, LightingState_t& lightingS
 	if ( flags & LIGHTCACHEFLAGS_LIGHTSTYLE )
 	{
 		pVis = AddLightingState( lightingState, pCache->m_LightStyleLightingState, info, pCache->m_LightingOrigin, pVis,
-			true /*bDynamic*/, false /*bIgnoreVis*/ );
+			true /*bDynamic*/, false /*bIgnoreVis*/, false /*bIgnoreRadius*/ );
 	}
 	
 	if ( flags & LIGHTCACHEFLAGS_DYNAMIC )
@@ -2917,10 +2840,10 @@ ITexture *LightcacheGetDynamic( const Vector& origin, LightingState_t& lightingS
 
 		// Add shared dynamic lights
 		pVis = AddLightingState( lightingState, pCache->m_DynamicLightingState, info, pCache->m_LightingOrigin, pVis,
-			true /*bDynamic*/, false /*bIgnoreVis*/ );
+			true /*bDynamic*/, false /*bIgnoreVis*/, false /*bIgnoreRadius*/ );
 		// Add exclusive dynamic lights
 		pVis = AddLightingState( lightingState, exclDynamicLightingState, info, pCache->m_LightingOrigin, pVis,
-			true /*bDynamic*/, true /*bIgnoreVis*/ );
+			true /*bDynamic*/, true /*bIgnoreVis*/, true /*bIgnoreRadius*/ );
 	}
 	
 
