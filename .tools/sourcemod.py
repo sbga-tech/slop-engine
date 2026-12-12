@@ -9,10 +9,12 @@ import sys
 import tarfile
 import tempfile
 
+import sm_gamedata
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parents[1] if ROOT.parent.name == '.wt' else ROOT
 FORK = WORKSPACE.parent / 'sourcemod-left4slop2'
-REVISION = 'cc5c8ee7c821fe1b728448726568856e2c2a5928'
+REVISION = '589509abf36341fb56852444239e6aa2a0f8f4fc'
 # The local import contains these exact codeload snapshots (AMTL also under SourcePawn).
 # Only AMBuild needs downloading at build time. SP 1.12 vm/AMBuilder selects interpreter on x86_64.
 ARCHIVES = {
@@ -89,6 +91,8 @@ def stage(fork, obj, game):
 		if maps:
 			cycle.parent.mkdir(parents=True, exist_ok=True)
 			cycle.write_text(''.join(name + '\n' for name in sorted(maps)), encoding='utf-8')
+	# Replace retail masters with the build-specific ones; keep the stock custom override paths.
+	shutil.copytree(obj / 'windows64', addon / 'gamedata', dirs_exist_ok=True)
 	# Seed, never replace local server policy. This target has neither MMS nor automatic updates.
 	for file in (fork / 'configs').rglob('*'):
 		rel = file.relative_to(fork / 'configs')
@@ -120,6 +124,7 @@ def main():
 	ref = args.ref or ('HEAD' if args.fork != FORK else REVISION)
 	commit = subprocess.check_output(['git', '-C', args.fork, 'rev-parse', ref], text=True).strip()
 	run('git', '-C', fork, '-c', 'core.autocrlf=false', 'checkout', '--detach', commit)
+	sm_gamedata.generate(args.game or ROOT / 'game', fork, build / 'windows64')
 	export_sdk(build / 'sdk')
 	with tarfile.open(fetch('ambuild', cache)) as archive:
 		archive.extractall(build, filter='data')

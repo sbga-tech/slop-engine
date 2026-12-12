@@ -1,0 +1,432 @@
+# Compile L4D2 gamedata for our DLLs. Only names and metadata come from retail; never copy code offsets.
+import argparse
+from collections import defaultdict
+import hashlib
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import tarfile
+import tempfile
+import uuid
+
+TOOLS = Path(__file__).resolve().parent
+ROOT = TOOLS.parent
+WORKSPACE = ROOT.parents[1] if ROOT.parent.name == '.wt' else ROOT
+CACHE = WORKSPACE / '.tmp/SmGamedata'
+VS = Path(os.environ['ProgramFiles']) / 'Microsoft Visual Studio/18/Community'
+DIA = VS / 'DIA SDK'
+REF = '7672bdefc4e03a693ae7fdc06e470df41b4cc069'
+SHA256 = '35186ef7ea53acdeb92a76decc85bc9b5b8adc159f7b3f9f108f952d66c95b69'
+
+
+def hooks():
+	path = CACHE / f'Left4DHooks-{REF}.tar.gz'
+	if not path.exists():
+		partial = path.with_suffix('.part')
+		subprocess.run(['curl.exe', '-fsSL', '-C', '-', '--retry', '20', '--retry-all-errors', '-o', partial,
+			f'https://codeload.github.com/SilvDev/Left4DHooks/tar.gz/{REF}'], check=True)
+		if hashlib.sha256(partial.read_bytes()).hexdigest() != SHA256:
+			raise ValueError(f'Wrong SHA-256: {partial}')
+		partial.replace(path)
+	if hashlib.sha256(path.read_bytes()).hexdigest() != SHA256:
+		raise ValueError(f'Wrong SHA-256: {path}')
+	with tarfile.open(path) as archive:
+		for name in ('left4dhooks.l4d2', 'lux_library'):
+			with archive.extractfile(f'Left4DHooks-{REF}/sourcemod/gamedata/{name}.txt') as f:
+				yield name, games(f.read().decode('utf-8-sig'))
+
+
+def codeview(dll):
+	# Use the PE debug directory, not the potentially stale absolute PDB path in its RSDS record.
+	data = dll.read_bytes()
+	pe, = struct.unpack_from('<I', data, 60)
+	machine, count = struct.unpack_from('<HH', data, pe + 4)
+	if machine != 0x8664:
+		raise ValueError(f'Expected x64 DLL: {dll}')
+	debug, length = struct.unpack_from('<II', data, pe + 24 + 112 + 6 * 8)
+	opt_size, = struct.unpack_from('<H', data, pe + 20)
+	for i in range(count):
+		base, size, start = struct.unpack_from('<III', data, pe + 24 + opt_size + 40 * i + 12)
+		if base <= debug < base + size:
+			for j in range(0, length, 28):
+				kind, _, _, pos = struct.unpack_from('<IIII', data, start + debug - base + j + 12)
+				if kind == 2 and data[pos:pos+4] == b'RSDS':
+					return data[pos+4:pos+24]
+	raise ValueError(f'No PDB identity: {dll}')
+
+
+def symbols(game, build):
+	vc = VS / 'VC/Auxiliary/Build/vcvars64.bat'
+	cmd = (f'call "{vc}" && cl /nologo /EHsc /O2 /W4 /std:c++17 /external:I"{DIA}/include" /external:W0 '
+		f'"{TOOLS}/sm_symbols.cpp" ole32.lib oleaut32.lib')
+	subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', TOOLS / 'affinity.ps1',
+		'-Cmd', cmd], cwd=build, check=True)
+	index = defaultdict(set)
+	ids = {}
+	for lib in ('server', 'engine', 'engine_ds'):
+		dll = game / ('left4slop2' if lib == 'server' else '') / 'bin/x64' / (lib + '.dll')
+		if lib == 'engine_ds' and not dll.exists():
+			continue
+		identity = codeview(dll)
+		ids[lib] = identity.hex()
+		guid = '{' + str(uuid.UUID(bytes_le=identity[:16])) + '}'
+		age = str(int.from_bytes(identity[16:], 'little'))
+		output = subprocess.check_output([build / 'sm_symbols.exe', DIA / 'bin/amd64/msdia140.dll',
+			dll.with_suffix('.pdb'), guid, age])
+		for line in output.decode('ascii', errors='replace').splitlines():
+			kind, value, name, *args = line.split('\t')
+			index[lib, kind, name].add(int(value))
+			if kind == 'V':
+				index[lib, kind, name + '/' + str(int(args[0]) - 1)].add(int(value))
+	return index, ids
+
+
+def parse(text):
+	# Keep duplicate sections, including repeated #default, #supported/game and argument lists.
+	tokens = iter(re.findall(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/|[{}]|[^\s{}"]+', text, re.S))
+	tokens = iter(t.strip('"') for t in tokens if not t.startswith(('//', '/*')))
+
+	def section(nested):
+		items = []
+		for key in tokens:
+			if key == '}':
+				if not nested:
+					raise ValueError('Unexpected closing brace')
+				return items
+			value = next(tokens)
+			items.append((key, section(True) if value == '{' else value))
+		if nested:
+			raise ValueError('Unclosed gamedata section')
+		return items
+	return section(False)
+
+
+def supported(filters):
+	for key in ('engine', 'game'):
+		tags = [value for field, value in filters if field == key]
+		if tags and 'left4dead2' not in tags:
+			return False
+	return True
+
+
+def games(text):
+	result = defaultdict(dict)
+	for name, sections in dict(parse(text))['Games']:
+		if name not in ('*', '#default', 'left4dead2'):
+			continue
+		for group, items in sections:
+			if group == '#supported':
+				if not supported(items):
+					break
+			else:
+				result[group].update(items)
+	return result
+
+
+def source(folder):
+	if not folder.is_dir():
+		return games(Path(str(folder) + '.txt').read_text('utf-8-sig'))
+	master = parse((folder / 'master.games.txt').read_text('utf-8-sig'))
+	result = defaultdict(dict)
+	for name, filters in dict(master)['Game Master']:
+		if supported(filters):
+			for group, entries in games((folder / name).read_text('utf-8-sig')).items():
+				result[group].update(entries)
+	return result
+
+
+# Only use an unqualified key where it is actually the symbol. Pin overloaded names to MSVC's full
+# parameter-bearing spelling, rather than picking the first of several same-name RVAs.
+ALIASES = {
+	'LevelShutdown': 'CServerGameDLL::LevelShutdown', 'EntityFactory': 'EntityFactoryDictionary',
+	'CBaseTempEntity': 'CBaseTempEntity::CBaseTempEntity', 's_pTempEntities': 'CBaseTempEntity::s_pTempEntities',
+	'FindEntityByClassname': 'CGlobalEntityList::FindEntityByClassname', 'FireOutput': 'CBaseEntityOutput::FireOutput',
+	'LookupAttachment': 'CBaseAnimating::LookupAttachment', 'ForceNextStage': 'CDirector::ForceNextStage',
+	'NavAreaTravelDistance': 'NavAreaTravelDistance<ShortestPathCost>',
+	'NavAreaBuildPath': 'NavAreaBuildPath<ShortestPathCost>',
+	'NavAreaBuildPath_ShortestPathCost': 'NavAreaBuildPath<ShortestPathCost>',
+	'CThrow::ActivateAbililty': 'CThrow::ActivateAbility', 'Vocalize': 'CTerrorPlayer::Vocalize',
+	'StartChangeLevel': 'InfoChangelevel::StartChangeLevel', 'EngineAddr': 'engine',
+	'WeaponInfoDatabase': 'm_WeaponInfoDatabase', 'CMeleeWeaponInfoStore': 'g_MeleeWeaponInfoStore',
+	'GiveNamedItem': 'CTerrorPlayer::GiveNamedItem', 'GetMaxHumanPlayers': 'CTerrorGameRules::GetMaxHumanPlayers',
+	'GetPlayerLimits': 'CServerGameClients::GetPlayerLimits',
+	'GetMasterServerPlayerCounts': 'CBaseServer::GetMasterServerPlayerCounts',
+	'CDirectorScavengeMode_OnBeginRoundSetupTime': 'CDirectorScavengeMode::OnBeginRoundSetupTime',
+	'CTerrorGameRules_ResetRoundNumber': 'CTerrorGameRules::ResetRoundNumber',
+	'CTerrorGameRules_SetRoundEndTime': 'CTerrorGameRules::SetRoundEndTime', 'IsFinale': 'CDirector::IsFinale',
+	'OnVersusRoundStarted': 'CDirectorVersusMode::OnVersusRoundStarted',
+	'GetMissionCurrentMap': 'CTerrorGameRules::GetMissionCurrentMap',
+	'CBaseClient_GetNetworkIDString': 'CBaseClient::GetNetworkIDString',
+	'CEntityDissolve::Create': '?Create@CEntityDissolve@@SAPEAV1@PEAVCBaseEntity@@PEBDMHPEA_N@Z',
+	'CNavMesh::GetNearestNavArea': '?GetNearestNavArea@CNavMesh@@QEBAPEAVCNavArea@@AEBVVector@@_NM111@Z',
+	'CGlobalEntityList::FindEntityByClassnameWithin':
+		'?FindEntityByClassnameWithin@CGlobalEntityList@@QEAAPEAVCBaseEntity@@PEAV2@PEBDAEBVVector@@M@Z',
+	'ZombieManager::SpawnSpecial': '?SpawnSpecial@ZombieManager@@QEAAPEAVCTerrorPlayer@@W4ZombieClassType@@'
+		'AEBVVector@@AEBVQAngle@@@Z',
+	'ZombieManager::SpawnSpecial_Clone': '?SpawnSpecial@ZombieManager@@QEAAPEAVCTerrorPlayer@@W4ZombieClassType@@'
+		'PEBVTerrorNavArea@@AEBVQAngle@@@Z',
+	'ZombieManager::SpawnTank': '?SpawnTank@ZombieManager@@QEAAPEAVCTerrorPlayer@@AEBVVector@@AEBVQAngle@@@Z',
+	'ZombieManager::SpawnWitch': '?SpawnWitch@ZombieManager@@QEAAPEAVCBaseCombatCharacter@@AEBVVector@@AEBVQAngle@@@Z',
+	'CDirector::AddSurvivorBot': '?AddSurvivorBot@CDirector@@QEBAXW4SurvivorCharacterType@@@Z',
+	'CDirector::GetScriptValueInt': '?GetScriptValue@CDirector@@QEAAHPEBDH@Z',
+	'CDirector::GetScriptValueFloat': '?GetScriptValue@CDirector@@QEAAMPEBDM@Z',
+	'CDirector::GetScriptValueVector': '?GetScriptValue@CDirector@@QEAA?AVVector@@PEBDV2@@Z',
+	'CDirector::GetScriptValueString': '?GetScriptValue@CDirector@@QEAAPEBDPEBD0PEADH@Z',
+	'CNavMesh::GetNavArea': '?GetNavArea@CNavMesh@@QEBAPEAVCNavArea@@AEBVVector@@M@Z',
+	'CNavArea::ConnectTo': '?ConnectTo@CNavArea@@QEAAXPEAV1@W4NavDirType@@@Z',
+	'CNavArea::IsConnected': '?IsConnected@CNavArea@@QEBA_NPEBV1@W4NavDirType@@@Z',
+	'CBaseAnimating::GetAttachment': '?GetAttachment@CBaseAnimating@@QEAA_NHAEAVVector@@AEAVQAngle@@@Z',
+}
+
+# DIA reports vtable offsets at the declaration introducing the virtual, not at an override.
+VIRTUAL = {
+	'SetUserCvar': 'CBaseClient::SetUserCVar', 'SetClientName': 'CBaseClient::SetName',
+	'TE_GetServerClass': 'CBaseTempEntity::GetServerClass', 'SetEntityModel': 'CBaseEntity::SetModel',
+	'PlayerRunCmd': 'CBasePlayer::PlayerRunCommand', 'WeaponEquip': 'CBaseCombatCharacter::Weapon_Equip',
+	'CommitSuicide': 'CBasePlayer::CommitSuicide/2', 'Reload': 'CBaseCombatWeapon::Reload',
+	'CTerrorPlayer::GetLastKnownArea': 'CBaseCombatCharacter::GetLastKnownArea',
+	'CTerrorPlayer::Deafen': 'CCSPlayer::Deafen', 'CBaseServer::GetClient': 'IServer::GetClient',
+	'CSquirrelVM::GetValue': 'IScriptVM::GetValue(char*)',
+}
+for owner, methods in {
+	'CBaseEntity': 'GetDataDescMap SetOwnerEntity Teleport GetVelocity EyeAngles AcceptInput Activate Blocked '
+		'EndTouch FireBullets GetMaxHealth OnTakeDamage SetTransmit ShouldCollide Spawn StartTouch Think Touch '
+		'TraceAttack Use VPhysicsUpdate',
+	'CBasePlayer': 'GiveNamedItem PreThink PostThink', 'CBaseAnimating': 'Ignite Extinguish GetAttachment',
+	'CBaseCombatCharacter': 'RemovePlayerItem Weapon_GetSlot GiveAmmo OnTakeDamage_Alive Weapon_CanSwitchTo '
+		'Weapon_CanUse Weapon_Drop Weapon_Equip Weapon_Switch',
+}.items():
+	VIRTUAL.update({name: owner + '::' + name for name in methods.split()})
+
+MEMBER = {
+	'CDirector::m_nFirstClassIndex': 'CDirector::m_iInfectedFirstSlot',
+	'EntInfo': 'CBaseEntityList::m_EntPtrArray', 'EntityListeners': 'CGlobalEntityList::m_entityListeners',
+	'm_lifeState': 'CBaseEntity::m_lifeState', 'm_iHealth': 'CBaseEntity::m_iHealth',
+	'GetTEName': 'CBaseTempEntity::m_pszName', 'GetTENext': 'CBaseTempEntity::m_pNext',
+	'InfoChanged': 'CBaseClient::m_bConVarsChanged', 'LobbyReservationOffset': 'CBaseServer::m_nReservationCookie',
+	'm_iszScriptId': 'CBaseEntity::m_iszScriptId', 'EHandleOffset': 'CBaseEntity::m_RefEHandle',
+	'm_rescueCheckTimer': 'CDirector::m_rescueTimer', 'm_PendingMobCount': 'ZombieManager::m_pendingMobCount',
+	'MobSpawnTimer': 'CDirector::m_mobSpawnTimer', 'OnBeginRoundSetupTime': 'CDirectorScavengeMode::m_roundSetupTimer',
+	'VersusMaxCompletionScore': 'CTerrorGameRules::m_iVersusMaxCompletionScore',
+	'm_iWitchCount': 'CDirector::m_witchCount', 'm_iTankCount': 'CDirector::m_tankCount',
+	'm_iCampaignScores': 'CDirectorVersusMode::m_iVersusCampaignScore',
+	'm_iCampaignScores2': 'CTerrorGameRules::m_iCampaignScore', 'm_iChapterScores': 'CTerrorGameRules::m_iChapterScore',
+	'm_fTankSpawnFlowPercent': 'CDirectorVersusMode::m_flTankSpawningFlow',
+	'm_fWitchSpawnFlowPercent': 'CDirectorVersusMode::m_flWitchSpawningFlow',
+	'm_iTankPassedCount': 'CDirector::m_iTankAttempts', 'm_bTankThisRound': 'CDirectorVersusMode::m_bSpawnVersusTank',
+	'm_bWitchThisRound': 'CDirectorVersusMode::m_bSpawnVersusWitch',
+	'OvertimeGraceTimer': 'CDirectorScavengeMode::m_scavengeOvertimeGraceTimer',
+	'InvulnerabilityTimer': 'CTerrorPlayer::m_invulnerabilityTimer', 'm_iTankTickets': 'CTerrorPlayer::m_tankTickets',
+	'm_iShovePenalty': 'CTerrorPlayer::m_iShovePenalty', 'm_fNextShoveTime': 'CTerrorPlayer::m_flNextShoveTime',
+	'm_preIncapacitatedHealth': 'CTerrorPlayer::m_preIncapacitatedHealth',
+	'm_preIncapacitatedHealthBuffer': 'CTerrorPlayer::m_preIncapacitatedHealthBuffer',
+	'm_maxFlames': 'CInferno::m_nMaxFlames', 'm_fMapMaxFlowDistance': 'TerrorNavMesh::m_maxFlowDistance',
+	'm_flow': 'TerrorNavArea::m_flowDistance', 'm_intensity': 'CTerrorPlayer::m_intensity',
+	'm_chapter': 'CDirector::m_mapNumber', 'm_spawnAttributes': 'TerrorNavArea::m_spawnAttributes',
+	'L4D2CountdownTimer_MobSpawnTimer': 'CDirector::m_mobSpawnTimer',
+	'L4D2CountdownTimer_VersusStartTimer': 'CDirectorVersusMode::m_versusForceStartTimer',
+	'L4D2CountdownTimer_UpdateMarkersTimer': 'CDirectorVersusMode::m_MarkerUpdateTimer',
+	'L4D2CountdownTimer_SurvivalSetupTimer': 'CDirectorSurvivalMode::m_survivalSetupTimer',
+	'CDirectorSurvivalMode::m_iSetupNotifyTime': 'CDirectorSurvivalMode::m_nNextSetupTimeWarning',
+	'CTerrorPlayer::m_PlayerAnimState': 'CCSPlayer::m_PlayerAnimState',
+	'CTerrorPlayerAnimState::m_bIsCustomSequence': 'CTerrorPlayerAnimState::m_bCustomSequence',
+	'L4D2IntWeapon_Damage': 'CCSWeaponInfo::m_iDamage', 'L4D2IntWeapon_Bullets': 'CCSWeaponInfo::m_iBullets',
+	'L4D2IntWeapon_ClipSize': 'FileWeaponInfo_t::iMaxClip1',
+	'L4D2IntWeapon_DefaultSize': 'FileWeaponInfo_t::iDefaultClip1',
+	'L4D2IntWeapon_Bucket': 'FileWeaponInfo_t::iSlot', 'L4D2IntWeapon_Tier': 'CCSWeaponInfo::m_WeaponTier',
+	'L4D2IntWeapon_Type': 'CCSWeaponInfo::m_WeaponType', 'L4D2IntWeapon_AmmoType': 'FileWeaponInfo_t::iAmmoType',
+	'L4D2FloatWeapon_MaxPlayerSpeed': 'CCSWeaponInfo::m_flMaxSpeed',
+	'L4D2FloatWeapon_PenetrationMaxDist': 'CTerrorWeaponInfo::m_penetrationMaxDistance',
+	'L4D2FloatWeapon_CharPenetrationMaxDist': 'CTerrorWeaponInfo::m_characterPenetrationMaxDistance',
+	'L4D2FloatWeapon_GainRange': 'CTerrorWeaponInfo::m_flGainRange',
+	'L4D2BoolMeleeWeapon_Decapitates': 'CMeleeWeaponInfo::m_bDecapitates',
+	'L4D2IntMeleeWeapon_DamageFlags': 'CMeleeWeaponInfo::m_iDamageFlags',
+	'L4D2IntMeleeWeapon_RumbleEffect': 'CMeleeWeaponInfo::m_iRumbleEffect',
+	'L4D2FloatMeleeWeapon_Damage': 'CMeleeWeaponInfo::m_flDamage',
+	'L4D2FloatMeleeWeapon_RefireDelay': 'CMeleeWeaponInfo::m_flFireDelay',
+	'L4D2FloatMeleeWeapon_WeaponIdleTime': 'CMeleeWeaponInfo::m_flWeaponIdleTime',
+}
+for name in ('ScavengeMode', 'VersusMode', 'SurvivalMode', 'ScriptedEventManager', 'ItemManager', 'MusicBanks',
+		'SessionManager', 'ChallengeMode'):
+	MEMBER[name + 'Ptr'] = 'CDirector::m_p' + name
+for name in ('Range', 'RangeModifier', 'CycleTime'):
+	MEMBER['L4D2FloatWeapon_' + name] = 'CCSWeaponInfo::m_fl' + name
+for name in ('SpreadPerShot', 'MaxSpread', 'SpreadDecay', 'MinDuckingSpread', 'MinStandingSpread', 'MinInAirSpread',
+		'MaxMovementSpread', 'PenetrationNumLayers', 'PenetrationPower', 'VerticalPunch', 'HorizontalPunch',
+		'ReloadDuration'):
+	MEMBER['L4D2FloatWeapon_' + name] = 'CTerrorWeaponInfo::m_' + name[0].lower() + name[1:]
+
+# Each expression is a sum of PDB layout components. SpecialTypeToIndex is zero-based, but
+# ZombieClassType includes ZOMBIE_NORMAL before the six specials (terrorshared.h:156-168,216).
+COMPOSITE = {
+	'm_attributeFlags': ('CNavArea::CNavAreaCriticalData', 'CNavAreaCriticalData::m_attributeFlags', 1),
+	'L4D2FloatWeapon_ScatterPitch': ('CTerrorWeaponInfo::m_pelletScatter', 'QAngle::x', 1),
+	'L4D2FloatWeapon_ScatterYaw': ('CTerrorWeaponInfo::m_pelletScatter', 'QAngle::y', 1),
+}
+for i, zombie in enumerate(('Smoker', 'Boomer', 'Hunter', 'Spitter', 'Jockey', 'Charger')):
+	COMPOSITE[f'L4D2CountdownTimer_{zombie}SpawnTimer'] = (
+		'CDirector::m_inhibitSpawnTimer', 'sizeof(CountdownTimer)', i)
+	COMPOSITE[f'L4D2IntervalTimer_{zombie}DeathTimer'] = (
+		'CDirector::m_timeSinceSpecialKilled', 'sizeof(IntervalTimer)', i + 1)
+
+PATCH_KEYS = {f'CTerrorPlayer::{method}::{suffix}' for method in ('CanBecomeGhost', 'RoundRespawn')
+	for suffix in ('Offset', 'Bytes', 'Count')}
+
+
+# Indirections are semantic (object vs pointer global), never retail instruction operand offsets.
+POINTERS = {'CDirector': 'TheDirector', 'ZombieManager': 'TheZombieManager', 'EngineAddr': 'EngineAddr',
+	'GameRules': 'g_pGameRules', 'TerrorNavMesh': 'TheNavMesh', 'L4DD::ScriptVM': 'g_pScriptVM'}
+OBJECTS = {'ammoDef': 'ammoDef', 'ServerAddr': 'sv', 'WeaponInfoDatabase': 'WeaponInfoDatabase',
+	'MeleeWeaponInfoStore': 'CMeleeWeaponInfoStore', 'TheNavAreas': 'TheNavAreas', 'gEntList': 'gEntList',
+	'CDirector::ForceNextStage': 'ForceNextStage',
+	'CTerrorPlayer::CanBecomeGhost::Address': 'CTerrorPlayer::CanBecomeGhost',
+	'CTerrorPlayer::RoundRespawn::Address': 'CTerrorPlayer::RoundRespawn'}
+
+
+def resolve(data, index, ids, sdktools):
+	result = defaultdict(dict)
+	result['Build'].update(ids)
+	result['Build'].setdefault('engine_ds', 'not staged')
+	missing = result['Missing']
+
+	def lookup(lib, kind, name):
+		values = index.get((lib, kind, name), set())
+		if len(values) != 1:
+			return None
+		if lib == 'engine' and 'engine_ds' in ids and index.get(('engine_ds', kind, name)) != values:
+			raise ValueError(f'Listen and dedicated layouts differ for {name}')
+		return next(iter(values))
+
+	def signature(key, lib):
+		name = ALIASES.get(key, key)
+		rva = lookup(lib, 'R', name)
+		if rva is not None:
+			result['Signatures'][key] = {'library': lib, 'windows64': f'rva:{rva:x}', 'symbol': name}
+			return True
+		return False
+
+	for key, meta in data['Signatures'].items():
+		if not signature(key, dict(meta).get('library', 'server')):
+			missing['Signatures/' + key] = ALIASES.get(key, key)
+	for key in data['Offsets']:
+		name = VIRTUAL.get(key, MEMBER.get(key, key))
+		engine = name.startswith(('IServer::', 'CBaseServer::', 'CBaseClient::', 'IVEngineServer::'))
+		lib = 'engine' if engine else 'server'
+		kind = 'V' if key in VIRTUAL or key in ('CBaseEntity::AcceptInput', 'CBaseGrenade::Detonate',
+			'CAmmoDef::MaxCarry') or key.startswith(('IVEngineServer::', 'IPhysicsObject::')) else 'M'
+		if name.startswith('CTerrorGameRules::m_'):
+			name += '@SetCampaignScores'
+		if key in COMPOSITE:
+			base, part, count = COMPOSITE[key]
+			offset, stride = lookup(lib, 'M', base), lookup(lib, 'M', part)
+			value = None if None in (offset, stride) else offset + count * stride
+			name = f'{base} + {count} * {part}'
+		elif key == 'OS':
+			value = 0
+		elif key in PATCH_KEYS:
+			value = None
+			name = 'retail byte patch unsupported; requires hook or cvar'
+		else:
+			value = lookup(lib, kind, name)
+		if value is None:
+			missing['Offsets/' + key] = name
+		else:
+			result['Offsets'][key] = {'windows64': str(value), 'virtual' if kind == 'V' else 'member': name}
+	addresses = dict(data['Addresses'])
+	if sdktools:
+		# SDKCall receivers are evaluated at call time (notably after map change).
+		for key in ('EngineAddr', 'gEntList', 'g_pGameRules', 'CBaseEntity::GetMaxHealth'):
+			if not signature(key, 'server'):
+				missing['Signatures/' + key] = key
+		addresses.update(dict.fromkeys(('GameRules', 'EngineAddr', 'gEntList', 'ServerAddr')))
+	for key in addresses:
+		target = POINTERS.get(key, OBJECTS.get(key))
+		if key == 'ServerAddr':
+			signature('sv', 'engine')
+		if target not in result['Signatures']:
+			missing['Addresses/' + key] = target or key
+		else:
+			result['Addresses'][key] = {'signature': target}
+			if key in POINTERS:
+				result['Addresses'][key]['read'] = '0'
+	for key, meta in data['Functions'].items():
+		info = dict(meta)
+		target = info.get('signature', info.get('offset'))
+		if target not in result['Signatures' if 'signature' in info else 'Offsets']:
+			missing['Functions/' + key] = target or key
+		else:
+			result['Functions'][key] = meta
+	for key, value in data['Keys'].items():
+		if isinstance(value, list):
+			value = dict(value).get('windows64')
+		if value is None or r'\x' in value:
+			missing['Keys/' + key] = 'no x64 metadata'
+		else:
+			result['Keys'][key] = value
+	return result
+
+
+def smc(items, depth=0):
+	indent = '\t' * depth
+	for key, value in (items.items() if isinstance(items, dict) else items):
+		if isinstance(value, str):
+			yield f'{indent}"{key}"\t"{value}"'
+		else:
+			yield f'{indent}"{key}"'
+			yield indent + '{'
+			yield from smc(value, depth + 1)
+			yield indent + '}'
+
+
+def generate(game, fork, dest):
+	CACHE.mkdir(parents=True, exist_ok=True)
+	with tempfile.TemporaryDirectory(dir=CACHE) as build:
+		index, ids = symbols(game, Path(build))
+	inputs = dict(hooks())
+	report = [f'SilvDev/Left4DHooks {REF} sha256 {SHA256}', str(ids)]
+	report.append('Unique keys after master and game filters; Functions count targets, not wired hooks.')
+	for name in ('core.games', 'sdktools.games', 'sdkhooks.games', 'sm-l4d2.games'):
+		folder = fork / 'gamedata' / name
+		if name == 'sm-l4d2.games' and not folder.exists() and not Path(str(folder) + '.txt').exists():
+			report.append(f'{name}: absent from SourceMod input; no denominator')
+			continue
+		inputs[name] = source(folder)
+	for name, data in inputs.items():
+		out = resolve(data, index, ids, name == 'sdktools.games')
+		total = sum(len(entries) for entries in data.values())
+		missing = sum(len(entries.keys() - out[group].keys()) for group, entries in data.items())
+		report.append(f'{name}: {total - missing} resolved / {missing} missing')
+		for group, entries in data.items():
+			if entries:
+				lost = sorted(set(entries) - out[group].keys())
+				report.append(f'  {group}: {len(entries)-len(lost)} / {len(lost)}')
+				for key in lost:
+					note = ' [retail byte patch; hook or cvar required]' if key in PATCH_KEYS else ''
+					report.append(f'    {key}{note}')
+		for key in out['Signatures']:
+			if key not in data['Addresses']:
+				out['Addresses'].setdefault(key, {'signature': key})
+		path = dest / (name + '.txt')
+		if (fork / 'gamedata' / name).is_dir():
+			path = dest / name / 'windows64.txt'
+			path.parent.mkdir(parents=True, exist_ok=True)
+			master = '\n'.join(smc({'Game Master': {path.name: {}}}))
+			(path.parent / 'master.games.txt').write_text(master + '\n', encoding='utf-8')
+		credit = '// Generated from our PDBs.'
+		if name.startswith('left4dhooks'):
+			credit += f' Left4DHooks {REF}, Silvers and Psyk0tik.'
+		path.parent.mkdir(parents=True, exist_ok=True)
+		path.write_text(credit + '\n' + '\n'.join(smc({'Games': {'left4slop2': out}})) + '\n', encoding='utf-8')
+	text = '\n'.join(report) + '\n'
+	(dest / 'windows64-report.txt').write_text(text, encoding='utf-8')
+	print(text, end='')
+
+
+if __name__ == '__main__':
+	parser = argparse.ArgumentParser()
+	parser.add_argument('--game', type=Path, required=True)
+	parser.add_argument('--fork', type=Path, default=WORKSPACE.parent / 'sourcemod-left4slop2')
+	args = parser.parse_args()
+	generate(args.game.resolve(), args.fork, args.game / 'left4slop2/addons/sourcemod/gamedata')
