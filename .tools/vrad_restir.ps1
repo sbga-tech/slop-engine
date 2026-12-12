@@ -148,19 +148,21 @@ $gameInfo = @(
 ) + $searchPaths + @( '		}', '	}', '}' )
 [IO.File]::WriteAllText( ( Join-Path $toolGame 'gameinfo.txt' ), ( $gameInfo -join "`n" ) + "`n" )
 
-# Defaults apply to every option not given. A preset (-fast/-final/-restir_preview) replaces the quality knobs, and
-# -restir_preview also drops the bounce settings the tool does not use for it.
+# Match the L4D2 wrapper: -fast replaces only the sampling preset. Both presets keep the same
+# density and bounce depth. Preview sets its own quality options in the baker.
 $used = @( $options )
 if ( $used -notcontains '-restir_shadowmaps' ) { $used += '-restir_shadowmaps' }
 if ( $used -notcontains '-restir_skyibl' ) { $used += '-restir_skyibl' }
 if ( $used -notcontains '-restir_ambientgrid' ) { $used += @( '-restir_ambientgrid', '28' ) }
 if ( $used -notcontains '-restir_lightdir' ) { $used += @( '-restir_lightdir', $LightDir ) }
-$preset = ( $used -contains '-fast' ) -or ( $used -contains '-final' )
-$preview = $used -contains '-restir_preview'
-if ( ! $preset -and ! $preview )
+if ( $used -notcontains '-restir_preview' )
 {
-	if ( $used -notcontains '-restir_iterations' ) { $used += @( '-restir_iterations', '1024' ) }
-	if ( $used -notcontains '-restir_candidates' ) { $used += @( '-restir_candidates', '32' ) }
+	if ( $used -notcontains '-fast' )
+	{
+		if ( $used -notcontains '-final' ) { $used += '-final' }
+		if ( $used -notcontains '-restir_iterations' ) { $used += @( '-restir_iterations', '1024' ) }
+		if ( $used -notcontains '-restir_candidates' ) { $used += @( '-restir_candidates', '32' ) }
+	}
 	if ( $used -notcontains '-restir_maxbounces' ) { $used += @( '-restir_maxbounces', '8' ) }
 	if ( $used -notcontains '-restir_hlight_density' ) { $used += @( '-restir_hlight_density', '2' ) }
 }
