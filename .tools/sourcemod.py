@@ -14,7 +14,7 @@ import sm_gamedata
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parents[1] if ROOT.parent.name == '.wt' else ROOT
 FORK = WORKSPACE.parent / 'sourcemod-left4slop2'
-REVISION = '589509abf36341fb56852444239e6aa2a0f8f4fc'
+REVISION = 'f442aa864a10c4ead704b5f1bada025d4a8f040c'
 # The local import contains these exact codeload snapshots (AMTL also under SourcePawn).
 # Only AMBuild needs downloading at build time. SP 1.12 vm/AMBuilder selects interpreter on x86_64.
 ARCHIVES = {
@@ -65,7 +65,21 @@ def export_sdk(dest):
 		shutil.copy2(src / 'lib/public/x64' / (library + '.lib'), dest / 'lib')
 
 
-def stage(fork, obj, game):
+def stage_plugins(obj, plugins, probe):
+	for binary in (obj / 'plugins').glob('*.smx'):
+		shutil.copy2(binary, plugins)
+	for name in ('stage5.smx', 'extensions.smx', 'gamedata.smx'):
+		target = plugins / name
+		if probe:
+			shutil.copy2(obj / 'probe' / name, target)
+		elif target.exists():
+			# Retire probes from older installs without deleting any plugin binaries.
+			disabled = plugins / 'disabled'
+			disabled.mkdir(exist_ok=True)
+			target.replace(disabled / name)
+
+
+def stage(fork, obj, game, probe=False):
 	mod = game / 'left4slop2'
 	addon = mod / 'addons/sourcemod'
 	bin_dir = addon / 'bin/x64'
@@ -74,8 +88,7 @@ def stage(fork, obj, game):
 	for name in ('sourcemod.left4slop2.dll', 'sourcemod.logic.dll'):
 		shutil.copy2(obj / name, bin_dir)
 	shutil.copy2(obj / 'sourcepawn/libsourcepawn/windows-x86_64/libsourcepawn.dll', bin_dir / 'sourcepawn.vm.dll')
-	for binary in obj.glob('*.smx'):
-		shutil.copy2(binary, addon / 'plugins')
+	stage_plugins(obj, addon / 'plugins', probe)
 	for binary in obj.glob('*.ext.dll'):
 		shutil.copy2(binary, addon / 'extensions/x64')
 	for name in ('sdkhooks', 'sdktools'):
@@ -110,7 +123,7 @@ def main():
 	parser.add_argument('--verify-upstream', action='store_true', help='also fetch and hash the original snapshots')
 	parser.add_argument('--fork', type=Path, default=FORK, help='local fork or worktree')
 	parser.add_argument('--ref', help='commit or branch to build from that fork')
-	parser.add_argument('--probe', action='store_true', help='also build the server-console extension probe')
+	parser.add_argument('--probe', action='store_true', help='also build and stage core, extension and SDKCall probes')
 	args = parser.parse_args()
 	cache = WORKSPACE / '.tmp' / (ROOT.name if ROOT != WORKSPACE else 'Stage5SmCore')
 	cache.mkdir(parents=True, exist_ok=True)
@@ -136,7 +149,7 @@ def main():
 	if args.probe:
 		run('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ROOT / '.tools/affinity.ps1',
 			'-Cmd', cmd + ' probe', cwd=build)
-	stage(fork, build, args.game or build / 'package')
+	stage(fork, build, args.game or build / 'package', args.probe)
 
 
 if __name__ == '__main__':
