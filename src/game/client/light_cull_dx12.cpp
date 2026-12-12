@@ -8,8 +8,7 @@
 #include "tier0/vprof.h"
 
 ConVar r_pbr_light_cull( "r_pbr_light_cull", "1", FCVAR_CHEAT,
-	"Light culling in the deferred PBR pass: 1 tests the view's sorted light records through the depth-bin and tile "
-	"tables, 0 walks every view light (image/behaviour reference)", true, 0, true, 1 );
+	"Skip lights outside each screen tile", true, 0, true, 1 );
 
 namespace
 {
@@ -304,7 +303,7 @@ void LightCullStatsCommand()
 }
 
 ConCommand r_pbr_light_cull_stats( "r_pbr_light_cull_stats", LightCullStatsCommand,
-	"Print the last view's light cull: lights in view, mean set bits per tile and build time", FCVAR_NONE );
+	"Show light counts per tile and culling time", FCVAR_NONE );
 } // namespace
 
 namespace LightCullDX12

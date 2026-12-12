@@ -12,14 +12,12 @@
 // target that the client displays after tonemapping and post, so a screenshot reads the count directly and the
 // decode is linear (255 means 255 or more).
 static ConVar r_pbr_deferred_debug( "r_pbr_deferred_debug", "0", FCVAR_CHEAT,
-    "DX12: draw the deferred pass's runtime light counts (R candidates, G shaded, B chart comparisons). Bypasses "
-    "tonemapping and post: each screenshot channel value is the count itself (count/255 written to a raw display "
-    "target, so 255 means 255 or more)" );
+    "Show light counts: red candidates, green shaded, blue shadow charts" );
 // The sampling split of section 9: time the pass with the chart sampling off, once each and once together.
 static ConVar r_pbr_deferred_sun_shadows( "r_pbr_deferred_sun_shadows", "1", FCVAR_CHEAT,
-    "DX12: sample the sun's shadow charts in the deferred pass (0 keeps the baked visibility cap)" );
+    "Use sun shadow maps for deferred lighting" );
 static ConVar r_pbr_deferred_local_shadows( "r_pbr_deferred_local_shadows", "1", FCVAR_CHEAT,
-    "DX12: sample the runtime lights' shadow charts in the deferred pass (0 leaves them unshadowed)" );
+    "Use local shadow maps for deferred lighting" );
 
 BEGIN_VS_SHADER( DX12_PBRDeferred, "Deferred PBR lighting pass" )
 BEGIN_SHADER_PARAMS

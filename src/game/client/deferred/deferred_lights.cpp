@@ -270,6 +270,6 @@ static void DeferredLightsReloadCmd()
 		Warning( "deferred_lights_reload: no lights file for this map\n" );
 }
 
-ConCommand deferred_light_add( "deferred_light_add", DeferredLightAdd, "Add an editor light at the crosshair" );
-ConCommand deferred_lights_save( "deferred_lights_save", DeferredLightsSaveCmd, "Write maps/<map>_lights.txt" );
-ConCommand deferred_lights_reload( "deferred_lights_reload", DeferredLightsReloadCmd, "Reload maps/<map>_lights.txt" );
+ConCommand deferred_light_add( "deferred_light_add", DeferredLightAdd, "Place a light at the crosshair" );
+ConCommand deferred_lights_save( "deferred_lights_save", DeferredLightsSaveCmd, "Save this map's lights" );
+ConCommand deferred_lights_reload( "deferred_lights_reload", DeferredLightsReloadCmd, "Reload this map's lights" );

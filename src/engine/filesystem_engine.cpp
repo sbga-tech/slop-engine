@@ -593,7 +593,7 @@ void FileSystem_UpdateAddonSearchPaths( IFileSystem *fs )
 	OrderAddons( fs, false, nullptr, nullptr );
 }
 
-CON_COMMAND_F( update_addon_paths, "Reload the addon manifest.", 0 )
+CON_COMMAND_F( update_addon_paths, "Refresh the addon list", 0 )
 {
 #ifndef DEDICATED
 	if ( GetBaseLocalClient().IsConnected() )
@@ -606,7 +606,7 @@ CON_COMMAND_F( update_addon_paths, "Reload the addon manifest.", 0 )
 		ReloadAddonResources();
 }
 
-CON_COMMAND_F( unload_all_addons, "Unload all addons.", 0 )
+CON_COMMAND_F( unload_all_addons, "Remove all loaded addons", 0 )
 {
 #ifndef DEDICATED
 	if ( GetBaseLocalClient().IsConnected() )
@@ -617,7 +617,7 @@ CON_COMMAND_F( unload_all_addons, "Unload all addons.", 0 )
 	ReloadAddonResources();
 }
 
-CON_COMMAND_F( show_addon_load_order, "Show addon search order.", FCVAR_RELEASE )
+CON_COMMAND_F( show_addon_load_order, "List addons in search order", FCVAR_RELEASE )
 {
 	char game[128 * MAX_PATH];
 	g_pFileSystem->GetSearchPath( "GAME", false, game, sizeof( game ) );
@@ -627,7 +627,7 @@ CON_COMMAND_F( show_addon_load_order, "Show addon search order.", FCVAR_RELEASE 
 		Msg( "%s\n", paths[i] );
 }
 
-CON_COMMAND_F( show_addon_metadata, "List installed addons and their missions and modes.", FCVAR_RELEASE )
+CON_COMMAND_F( show_addon_metadata, "Show installed addons with their missions and modes", FCVAR_RELEASE )
 {
 	FOR_EACH_VEC( s_Addons, i )
 	{

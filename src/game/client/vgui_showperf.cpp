@@ -29,7 +29,7 @@
 #include "tier0/memdbgon.h"
 
 static ConVar cl_showperf( "cl_showperf", "0", FCVAR_ARCHIVE,
-	"Draw the performance meter at top-right of screen (1 = map & fps, 2 = frame/CPU/GPU stats & graphs, 3 = level 2 + GPU pass breakdown)" );
+	"Performance: 0 off, 1 map and FPS, 2 graphs, 3 GPU breakdown" );
 
 // Main-thread client CPU frame timing (FRAME_START / FRAME_RENDER_START through FRAME_RENDER_END,
 // excluding Present/GPU fence waits and fps_max sleep).

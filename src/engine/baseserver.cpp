@@ -224,12 +224,12 @@ ConVar			sv_visiblemaxplayers( "sv_visiblemaxplayers", "-1",  FCVAR_RELEASE, "Ov
 ConVar			sv_alternateticks( "sv_alternateticks", ( IsX360() ) ? "1" : "0", FCVAR_RELEASE, "If set, server only simulates entities on even numbered ticks.\n" );
 ConVar			sv_allow_wait_command( "sv_allow_wait_command", "1", FCVAR_REPLICATED | FCVAR_RELEASE, "Allow or disallow the wait command on clients connected to this server." );
 ConVar			sv_allow_lobby_connect_only( "sv_allow_lobby_connect_only", "1",  FCVAR_RELEASE, "If set, players may only join this server from matchmaking lobby, may not connect directly." );
-ConVar sv_maxplayers( "sv_maxplayers", "-1", FCVAR_RELEASE, "Human slots (-1 uses the mode limit).",
+ConVar sv_maxplayers( "sv_maxplayers", "-1", FCVAR_RELEASE, "Human player limit (-1 uses the mode limit)",
 	true, -1, true, 32 );
 static ConVar sv_removehumanlimit( "sv_removehumanlimit", "0", FCVAR_RELEASE,
-	"Allow humans in all client slots unless sv_maxplayers specifies a limit.", true, 0, true, 1 );
+	"Let humans fill all slots unless sv_maxplayers caps them", true, 0, true, 1 );
 static ConVar sv_lobby_cookie( "sv_lobby_cookie", "0", FCVAR_RELEASE | FCVAR_PROTECTED | FCVAR_DONTRECORD,
-	"Current lobby reservation (decimal). Use sv_cookie to change it." );
+	"Current lobby cookie in decimal" );
 
 static void ForceUnreservedChanged( IConVar *pVar, const char *, float )
 {
@@ -241,7 +241,7 @@ static void ForceUnreservedChanged( IConVar *pVar, const char *, float )
 }
 
 static ConVar sv_force_unreserved( "sv_force_unreserved", "0", FCVAR_RELEASE,
-	"Clear the lobby reservation and refuse new reservations.", true, 0, true, 1, ForceUnreservedChanged );
+	"Drop the lobby reservation and block new ones", true, 0, true, 1, ForceUnreservedChanged );
 
 static ConVar   sv_reservation_timeout( "sv_reservation_timeout", "45", FCVAR_RELEASE, "Time in seconds before lobby reservation expires.", true, 5.0f, true, 180.0f );
 static ConVar   sv_reservation_grace( "sv_reservation_grace", "5", 0, "Time in seconds given for a lobby reservation.", true, 3.0f, true, 30.0f );
@@ -4471,7 +4471,7 @@ bool CBaseServer::IsExclusiveToLobbyConnections() const
 #endif
 }
 
-CON_COMMAND_F( sv_cookie, "Get or set the decimal lobby cookie. Zero opens direct connections.", FCVAR_RELEASE )
+CON_COMMAND_F( sv_cookie, "Show or set the decimal lobby cookie (0 clears it)", FCVAR_RELEASE )
 {
 	if ( args.ArgC() == 2 )
 	{

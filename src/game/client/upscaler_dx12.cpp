@@ -72,11 +72,11 @@ static void OnUpscalerChanged( IConVar *pVar, const char *pOldValue, float flOld
 }
 
 ConVar r_upscaler( "r_upscaler", "1", FCVAR_ARCHIVE,
-	"DX12 temporal AA / upscaler: 0 off, 1 auto (DLSS / FSR / XeSS), 2 DLSS, 3 FSR (FSR 4 on AMD is untested), 4 XeSS, 5 SMAA T2x (native only), 7 DLSS Ray Reconstruction (raw SSR; falls back to DLSS SR)",
+	"Upscaler: 0 off, 1 auto, 2 DLSS, 3 FSR, 4 XeSS, 5 SMAA T2x, 7 DLSS RR",
 	true, 0, true, 7, OnUpscalerChanged );
 // r_upscaler 6 (the removed lightweight mode) is migrated once after config.cfg runs: SMAA T2x at native scale.
 static ConVar r_upscaler_migrated( "r_upscaler_migrated", "0", FCVAR_ARCHIVE | FCVAR_HIDDEN,
-	"Internal: r_upscaler moved off the removed lightweight temporal mode" );
+	"Tracks the upscaler settings update" );
 
 static void OnUpscalerScaleChanged( IConVar *pVar, const char *pOldValue, float flOldValue );
 
@@ -86,11 +86,11 @@ static void OnUpscalerLodBiasChanged( IConVar *pVar, const char *pOldValue, floa
 }
 
 ConVar r_upscaler_lod_bias( "r_upscaler_lod_bias", "-1", FCVAR_ARCHIVE,
-	"DX12 temporal texture mip LOD bias: -1 auto when r_upscaler_lod_bias_auto is 1; explicit range -2..0",
+	"Texture detail bias when auto is off",
 	true, -2.f, true, 0.f, OnUpscalerLodBiasChanged );
 
 ConVar r_upscaler_lod_bias_auto( "r_upscaler_lod_bias_auto", "1", FCVAR_ARCHIVE,
-	"DX12 temporal texture mip LOD bias: 1 uses provider/scale auto (-1 at native, -2 at half scale), 0 honors r_upscaler_lod_bias",
+	"Pick texture detail automatically for the render scale",
 	true, 0, true, 1, OnUpscalerLodBiasChanged );
 
 static void OnUpscalerScaleChanged( IConVar *pVar, const char *pOldValue, float flOldValue )
@@ -101,38 +101,38 @@ static void OnUpscalerScaleChanged( IConVar *pVar, const char *pOldValue, float 
 // Rendering below native resolution is the main lever on older GPUs: every pixel-bound pass (world shading, SSR,
 // GTAO, volumetrics, post) shrinks with the render area. The upscaler reconstructs the unscaled frame.
 ConVar r_upscaler_scale( "r_upscaler_scale", "1", FCVAR_ARCHIVE,
-	"DX12 temporal upscaler render scale per axis: 1 native-resolution AA, 0.77 ultra quality, 0.667 quality, 0.58 balanced, 0.5 performance (ignored by SMAA T2x)",
+	"Render scale per axis (1 native)",
 	true, 0.5f, true, 1.f, OnUpscalerScaleChanged );
 
 
 // DLSS-NR (NVIDIA neural rendering, nvngx_dlssnr.dll) runs after the temporal AA, before the HUD. Layers chain: the
 // temporal-AA frame -> NR -> NR output -> NR -> ... -> final image. Model tuning rebuilds every layer's feature.
 static ConVar r_dlss_nr_layers( "r_dlss_nr_layers", "0", FCVAR_ARCHIVE,
-	"DLSS-NR layers after the temporal AA (0 off); each layer is fed the previous layer's output and costs a full model pass",
+	"DLSS-NR passes per frame (0 off)",
 	true, 0, true, DX12_NR_MAX_LAYERS );
-static ConVar r_dlss_nr_preset( "r_dlss_nr_preset", "0", FCVAR_ARCHIVE, "DLSS-NR model preset: 0 default, 1-3 model presets", true, 0, true, 3 );
-static ConVar r_dlss_nr_style( "r_dlss_nr_style", "0", FCVAR_ARCHIVE, "DLSS-NR style: 0 standard, 1 natural, 2 cinematic", true, 0, true, 2 );
-static ConVar r_dlss_nr_intensity( "r_dlss_nr_intensity", "0.5", FCVAR_ARCHIVE, "DLSS-NR model intensity", true, 0, true, 2 );
-static ConVar r_dlss_nr_local_structure( "r_dlss_nr_local_structure", "1", FCVAR_ARCHIVE, "DLSS-NR local structure strength", true, 0, true, 2 );
-static ConVar r_dlss_nr_local_tone( "r_dlss_nr_local_tone", "0.2", FCVAR_ARCHIVE, "DLSS-NR local tone strength", true, 0, true, 2 );
-static ConVar r_dlss_nr_skin_structure( "r_dlss_nr_skin_structure", "0.5", FCVAR_ARCHIVE, "DLSS-NR skin structure strength; -1 follows local structure", true, -1, true, 2 );
-static ConVar r_dlss_nr_auto_mask( "r_dlss_nr_auto_mask", "1", FCVAR_ARCHIVE, "DLSS-NR automatic skin mask", true, 0, true, 1 );
-static ConVar r_dlss_nr_ui_correction( "r_dlss_nr_ui_correction", "1", FCVAR_ARCHIVE, "DLSS-NR UI correction (the model's default; no UI layer is supplied)", true, 0, true, 1 );
+static ConVar r_dlss_nr_preset( "r_dlss_nr_preset", "0", FCVAR_ARCHIVE, "DLSS-NR model: 0 default, 1-3 alternate presets", true, 0, true, 3 );
+static ConVar r_dlss_nr_style( "r_dlss_nr_style", "0", FCVAR_ARCHIVE, "DLSS-NR: 0 standard, 1 natural, 2 cinematic", true, 0, true, 2 );
+static ConVar r_dlss_nr_intensity( "r_dlss_nr_intensity", "0.5", FCVAR_ARCHIVE, "Set DLSS-NR effect strength", true, 0, true, 2 );
+static ConVar r_dlss_nr_local_structure( "r_dlss_nr_local_structure", "1", FCVAR_ARCHIVE, "Enhance local detail", true, 0, true, 2 );
+static ConVar r_dlss_nr_local_tone( "r_dlss_nr_local_tone", "0.2", FCVAR_ARCHIVE, "Adjust local contrast", true, 0, true, 2 );
+static ConVar r_dlss_nr_skin_structure( "r_dlss_nr_skin_structure", "0.5", FCVAR_ARCHIVE, "Skin detail strength (-1 uses local detail)", true, -1, true, 2 );
+static ConVar r_dlss_nr_auto_mask( "r_dlss_nr_auto_mask", "1", FCVAR_ARCHIVE, "Detect skin automatically", true, 0, true, 1 );
+static ConVar r_dlss_nr_ui_correction( "r_dlss_nr_ui_correction", "1", FCVAR_ARCHIVE, "Apply DLSS-NR UI correction", true, 0, true, 1 );
 static ConVar r_dlss_nr_white_point( "r_dlss_nr_white_point", "1", FCVAR_ARCHIVE,
-	"DLSS-NR paper white: the scene value shown to the model as display white; higher treats highlights as less extreme", true, 0.01f, true, 64 );
+	"Scene brightness treated as white", true, 0.01f, true, 64 );
 static ConVar r_dlss_nr_transfer_strength( "r_dlss_nr_transfer_strength", "1", FCVAR_ARCHIVE,
-	"DLSS-NR detail strength: how much of the model's answer reaches the frame; above 1 amplifies its luminance edit", true, 0, true, 2 );
+	"Blend in detail from DLSS-NR", true, 0, true, 2 );
 static ConVar r_dlss_nr_colour_strength( "r_dlss_nr_colour_strength", "1", FCVAR_ARCHIVE,
-	"DLSS-NR colour strength: 0 keeps the frame's hue, 1 takes the model's colour, above 1 over-saturates", true, 0, true, 4 );
-static ConVar r_dlss_nr_max_ratio( "r_dlss_nr_max_ratio", "2", FCVAR_ARCHIVE, "DLSS-NR highlight guard: the most a pixel may be brightened or darkened by", true, 1, true, 8 );
+	"Colour mix: 0 original, 1 model", true, 0, true, 4 );
+static ConVar r_dlss_nr_max_ratio( "r_dlss_nr_max_ratio", "2", FCVAR_ARCHIVE, "Limit how much pixel brightness can change", true, 1, true, 8 );
 static ConVar r_dlss_nr_reversible_mode( "r_dlss_nr_reversible_mode", "0", FCVAR_ARCHIVE,
-	"DLSS-NR proxy curve: 0 soft knee, 1 neutral composed, 2 neutral replace, 3 hybrid composed, 4 hybrid replace", true, 0, true, 4 );
-static ConVar r_dlss_nr_apply_model( "r_dlss_nr_apply_model", "1", FCVAR_ARCHIVE, "DLSS-NR: 0 runs the model but shows each layer's input (A/B)", true, 0, true, 1 );
-static ConVar r_dlss_nr_debug_view( "r_dlss_nr_debug_view", "0", 0, "DLSS-NR debug view: 0 off, 1 model input proxy, 2 model answer, 3 amplified edit", true, 0, true, 3 );
-static ConVar r_dlss_nr_compare( "r_dlss_nr_compare", "0", 0, "DLSS-NR comparison per layer: 0 off, 1 side by side, 2 wipe", true, 0, true, 2 );
-static ConVar r_dlss_nr_compare_split( "r_dlss_nr_compare_split", "0.5", 0, "DLSS-NR wipe position", true, 0, true, 1 );
-static ConVar r_dlss_nr_compare_zoom( "r_dlss_nr_compare_zoom", "1", 0, "DLSS-NR side by side: 1 fits the frame, 2 fills each half", true, 1, true, 2 );
-static ConVar r_dlss_nr_compare_swap( "r_dlss_nr_compare_swap", "0", 0, "DLSS-NR comparison: put the edited frame on the other side", true, 0, true, 1 );
+	"Curve: 0 soft, 1 neutral blend, 2 neutral, 3 hybrid blend, 4 hybrid", true, 0, true, 4 );
+static ConVar r_dlss_nr_apply_model( "r_dlss_nr_apply_model", "1", FCVAR_ARCHIVE, "Show the model output for each layer", true, 0, true, 1 );
+static ConVar r_dlss_nr_debug_view( "r_dlss_nr_debug_view", "0", 0, "Preview: 0 off, 1 input, 2 output, 3 boosted changes", true, 0, true, 3 );
+static ConVar r_dlss_nr_compare( "r_dlss_nr_compare", "0", 0, "Compare layers: 0 off, 1 side by side, 2 wipe", true, 0, true, 2 );
+static ConVar r_dlss_nr_compare_split( "r_dlss_nr_compare_split", "0.5", 0, "Move the comparison divider", true, 0, true, 1 );
+static ConVar r_dlss_nr_compare_zoom( "r_dlss_nr_compare_zoom", "1", 0, "Side by side: 1 fit, 2 fill", true, 1, true, 2 );
+static ConVar r_dlss_nr_compare_swap( "r_dlss_nr_compare_swap", "0", 0, "Swap comparison sides", true, 0, true, 1 );
 
 static void SubmitNrConfig( IMatRenderContext *pRenderContext )
 {
@@ -828,4 +828,4 @@ static void UpscalerDX12_PrintStatus( const CCommand & )
 	    kind >= 0 && kind < ARRAYSIZE( names ) ? names[kind] : "unknown", status > 0 ? " active" : "" );
 }
 static ConCommand r_upscaler_status( "r_upscaler_status", UpscalerDX12_PrintStatus,
-    "Print the requested temporal AA mode, native/render scale and backend runtime status", FCVAR_CHEAT );
+    "Show active upscaler, render scale and status", FCVAR_CHEAT );

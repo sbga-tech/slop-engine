@@ -1323,7 +1323,7 @@ static void DX12TextureUploadReportCommand( const CCommand &args )
 }
 
 static ConCommand dx12_texture_upload_report( "dx12_texture_upload_report", DX12TextureUploadReportCommand,
-    "Development only: list texture uploads and deletions by texture name over the next [frames] (default 100)" );
+    "Track texture uploads and removals by name" );
 
 void CShaderAPIDX12::PinTextureMemory( size_t nBytes, const char *pName, bool bDeletion )
 {

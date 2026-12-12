@@ -5,13 +5,10 @@
 #include "tier0/memdbgon.h"
 
 ConVar r_csm_max_shadow_dist( "r_csm_max_shadow_dist", "560", FCVAR_ARCHIVE,
-	"Sun cascade split range in units ahead of the camera (CS:GO's env_cascade_light maxshadowdistance 400, raised 1.4x "
-	"at high quality); dynamic sun shadows reach about 1.4 slice diagonals further, then fade into the static sun map",
+	"Sun shadow range ahead of the camera in world units",
 	true, 1, true, 10000 );
 ConVar r_csm_cascades( "r_csm_cascades", "2", FCVAR_ARCHIVE,
-	"Dynamic sun cascades (1-4). Up to 3 they are the farthest of CS:GO's three splits of r_csm_max_shadow_dist (2 is "
-	"CS:GO's low quality, 3 its high); 4 splits it four ways. The reach stays the same, fewer cascades give coarser near "
-	"shadows", true, 1, true, DX12_SHADOW_CSM_CASCADES );
+	"Number of dynamic sun shadow cascades", true, 1, true, DX12_SHADOW_CSM_CASCADES );
 
 namespace
 {

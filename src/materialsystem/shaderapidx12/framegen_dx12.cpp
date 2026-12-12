@@ -54,7 +54,7 @@ const char *FrameGenKindNameDX12( FrameGenKindDX12 kind )
 namespace
 {
 ConVar r_framegen_debug( "r_framegen_debug", "0", FCVAR_CHEAT,
-    "FSR frame generation diagnostics: 0 off, 1 mark interpolated frames and resets, 2 also show the interpolation debug view",
+    "FSR overlay: 0 off, 1 frame and reset markers, 2 add debug view",
     true, 0, true, 2 );
 
 constexpr uint32_t kFrameIdMask = 0x0FFFFFFFu;

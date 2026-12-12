@@ -1249,7 +1249,7 @@ void CMeshDX12::DrawInternal( const Vector4D *pDiffuseModulation, int nFirstInde
 }
 
 static ConVar r_dx12_merge_prim_lists( "r_dx12_merge_prim_lists", "1", FCVAR_CHEAT,
-    "The displacements of one material are drawn together: those back to back in their index buffer as one draw, and each pass of the material for all of them before the next. 0: every displacement through the whole material on its own, for comparison." );
+    "Group terrain draws by material" );
 
 //-----------------------------------------------------------------------------
 // Purpose: Draws the valid primitive lists through the draw callback. The engine sends one list per visible

@@ -839,7 +839,7 @@ void CHeadlightEffect::UpdateLight( const Vector &vecPos, const Vector &vecDir, 
 }
 
 static ConVar r_flashlight_teammate_max( "r_flashlight_teammate_max", "0", FCVAR_ARCHIVE,
-	"DX12: maximum projected flashlight spots for other survivors; 0 = off (their beams and glows stay)", true, 0, true, MAX_TERROR_TEAMMATE_FLASHLIGHTS );
+	"Max projected teammate flashlights", true, 0, true, MAX_TERROR_TEAMMATE_FLASHLIGHTS );
 
 struct TerrorTeammateFlashlight_t
 {

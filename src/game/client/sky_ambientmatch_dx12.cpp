@@ -21,7 +21,7 @@
 #include "tier0/memdbgon.h"
 
 ConVar r_sky_ambientmatch( "r_sky_ambientmatch", "1", FCVAR_ARCHIVE,
-	"DX12: scale the 2D skybox so its brightness matches the map's light_environment ambient (factor baked by vrad_restir); 0 = authored sky",
+	"Match sky brightness to ambient light",
 	true, 0, true, 1 );
 
 namespace

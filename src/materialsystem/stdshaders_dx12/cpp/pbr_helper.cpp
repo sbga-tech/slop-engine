@@ -36,14 +36,14 @@ static void OnPbrOverrideChanged( IConVar *pVar, const char *, float )
 }
 
 ConVar mat_pbr_override( "mat_pbr_override", "1", FCVAR_ARCHIVE,
-	"1 = route LightmappedGeneric/VertexLitGeneric/WorldVertexTransition through the PBR adapters", OnPbrOverrideChanged );
+	"Use PBR shading for world and model materials", OnPbrOverrideChanged );
 
 // One switch: the compact shader variants (SHADOWQUALITY 4 of the receivers and the deferred pass).
 ConVar r_pbr_lean_lighting( "r_pbr_lean_lighting", "0", FCVAR_ARCHIVE,
-    "Use compact enhanced PBR lighting: bilinear atlas, L1 probes and narrow realtime shadow filters." );
+    "Use simplified PBR lighting" );
 // Sun PCSS sample budget of the PBR receivers: the SHADOWQUALITY dynamic combo (native_src/shadow_pcss_disks.hlsli).
 ConVar r_shadowmap_filter_quality( "r_shadowmap_filter_quality", "1", FCVAR_ARCHIVE,
-	"Soft (PCSS) sun shadow sample budget, blocker search / filter taps: 0 low 8/8, 1 medium 8/16, 2 high 16/32, 3 extra 32/64", true, 0, true, 3 );
+	"Soft sun shadows: 0 low, 1 medium, 2 high, 3 extra", true, 0, true, 3 );
 // Runtime NMS controls are owned by the client so changing them follows the same material
 // transaction and static-combo refresh path as mat_pbr_override. client.dll registers them
 // after this DLL is loaded, so a reference bound during static initialization would stay on

@@ -10,7 +10,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-ConVar mat_motion_blur_quality( "mat_motion_blur_quality", "2", FCVAR_ARCHIVE, "DX12 velocity motion blur gather: -1 very low (4 taps), 0 low (8), 1 medium (12), 2 high (16). The gather runs at half resolution; a full-resolution pass reconstructs it.", true, -1.f, true, 2.f );
+ConVar mat_motion_blur_quality( "mat_motion_blur_quality", "2", FCVAR_ARCHIVE, "Motion blur: -1 very low, 0 low, 1 medium, 2 high", true, -1.f, true, 2.f );
 
 BEGIN_VS_SHADER_FLAGS( MotionBlurMV, "Motion-vector motion blur", SHADER_NOT_EDITABLE )
 	BEGIN_SHADER_PARAMS

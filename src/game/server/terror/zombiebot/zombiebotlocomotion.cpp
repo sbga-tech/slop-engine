@@ -35,7 +35,7 @@
 
 // BHaType 1.8 (b8dfb351893689e56a2ce06440e03934947a6da2). No change to stock locomotion without the extension.
 static ConVar z_resolve_collision( "z_resolve_collision", "1", FCVAR_RELEASE,
-	"0 stock, 1 fix, 2 stock tolerances, 3 bypass" );
+	"Zombie collisions: 0 original, 1 fixed, 2 original tolerances, 3 skip" );
 static ConVar z_resolve_collision_debug( "z_resolve_collision_debug", "0", FCVAR_RELEASE );
 static ConVar z_resolve_zombie_collision( "z_resolve_zombie_collision", "1", FCVAR_RELEASE );
 static ConVar z_resolve_zombie_collision_multiplier( "z_resolve_zombie_collision_multiplier", "1.0", FCVAR_RELEASE );

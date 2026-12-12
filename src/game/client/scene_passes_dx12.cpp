@@ -19,7 +19,7 @@ constexpr uint8 kPendingLightStencil = 0x20;
 constexpr uint32 kGuideFlags = RenderTargetDescDX12::MatchSceneSamples | RenderTargetDescDX12::ClearAlphaZero;
 
 ConVar r_depth_prepass( "r_depth_prepass", "1", FCVAR_ARCHIVE,
-	"DX12: replay main-view opaque geometry into depth before shading", true, 0, true, 1 );
+	"Draw opaque scene depth first", true, 0, true, 1 );
 
 // Owned by the client render producer; the context queues leased textures and draw material values.
 IMaterialSystemDX12 *s_pSceneSystem;

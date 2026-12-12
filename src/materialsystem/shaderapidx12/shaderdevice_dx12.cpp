@@ -139,7 +139,7 @@ static void DX12MemoryReportCommand( const CCommand &args )
 }
 
 static ConCommand dx12_memreport( "dx12_memreport", DX12MemoryReportCommand,
-    "Development only: report live DX12 resource allocations and DXGI process usage/budget at the next render-owner Present", FCVAR_CHEAT );
+    "Show GPU memory use and budget", FCVAR_CHEAT );
 
 // -dx12pix: loads the newest installed PIX GPU capturer (%ProgramFiles%\Microsoft PIX\<version>\WinPixGpuCapturer.dll)
 // before any DXGI/D3D12 object exists, so `dx12_pix_capture <file.wpix>` can take a programmatic GPU capture
@@ -221,9 +221,9 @@ static void DX12PixCaptureCommand( const CCommand &args )
 }
 
 static ConCommand dx12_pix_capture( "dx12_pix_capture", DX12PixCaptureCommand,
-    "Development only: take a PIX GPU capture of the next frame to <file.wpix> (requires -dx12pix)", FCVAR_CHEAT );
+    "Capture the next frame to a PIX .wpix file", FCVAR_CHEAT );
 static ConVar dx12_pix_draw_markers( "dx12_pix_draw_markers", "0", FCVAR_CHEAT,
-    "Development only: precede every draw with a PIX marker naming its material, pixel shader, instances and indices" );
+    "Label each draw in PIX" );
 
 //-----------------------------------------------------------------------------
 // Purpose: Recomputes g_bTracyZonesActiveDX12 (once per presented frame)

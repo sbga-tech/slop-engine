@@ -68,33 +68,31 @@ static void OnPbrNmsChanged( IConVar *, const char *, float )
 	if ( auto *mode = QueryPbrMaterialModeDX12() )
 		mode->Request( mode->Enabled() );
 }
-ConVar r_shadowmap_enable( "r_shadowmap_enable", "1", FCVAR_ARCHIVE, "Enable runtime shadow maps; 0 retains selected direct lighting and all baked visibility", true, 0, true, 1 );
-ConVar r_shadowmap_max_realtime_lights( "r_shadowmap_max_realtime_lights", "4", FCVAR_ARCHIVE, "Moving-caster overlay cap: lights whose shadow of a character or other animated caster reaches the view first, then lights whose emitter or traced spot aim is in front of the main camera, then PVS-eligible lights behind it, nearest anchor first within each; the cap chooses only the per-frame work chart and wide filter (every runtime light is lit by its record regardless); 0 has no budget limit; invalid values use 4; sun excluded" );
-ConVar r_shadowmap_realtime_fade_seconds( "r_shadowmap_realtime_fade_seconds", "0.5", FCVAR_ARCHIVE, "Real-time seconds for a full overlay handoff: parallel fade-out then fade-in, half each; 0 switches immediately; invalid values use 0.5" );
+ConVar r_shadowmap_enable( "r_shadowmap_enable", "1", FCVAR_ARCHIVE, "Use real-time shadow maps", true, 0, true, 1 );
+ConVar r_shadowmap_max_realtime_lights( "r_shadowmap_max_realtime_lights", "4", FCVAR_ARCHIVE, "Max lights casting moving shadows" );
+ConVar r_shadowmap_realtime_fade_seconds( "r_shadowmap_realtime_fade_seconds", "0.5", FCVAR_ARCHIVE, "Seconds to switch moving shadows between lights" );
 ConVar r_pbr_nms( "r_pbr_nms", "1", FCVAR_ARCHIVE,
-	"Normal Mapping Shadows on bumped PBR materials for the sun and the local lights each pixel evaluates (realtime, unbaked and baked-specular terms); 0 off, 1 on", true, 0, true, 1, OnPbrNmsChanged );
+	"Cast shadows from normal map detail", true, 0, true, 1, OnPbrNmsChanged );
 ConVar r_pbr_nms_length( "r_pbr_nms_length", "4", FCVAR_ARCHIVE,
-	"Normal Mapping Shadows world-space trace length", true, 0, true, 32 );
+	"Normal map shadow length in world units", true, 0, true, 32 );
 ConVar r_pbr_nms_steps( "r_pbr_nms_steps", "8", FCVAR_ARCHIVE,
-	"Normal Mapping Shadows maximum normal-map trace samples", true, 1, true, 16 );
-ConVar r_shadowmap_resolution( "r_shadowmap_resolution", "1", FCVAR_ARCHIVE, "Shadow map resolution: 0 low, 1 medium, 2 high, 3 ultra. High matches the original 2048 cascade slot, 512 local slot and 4096 static sun", true, 0, true, 3 );
-ConVar r_shadowmap_filter( "r_shadowmap_filter", "1", FCVAR_ARCHIVE, "Sun shadows: 0 four-tap PCF, 1 bounded contact-hardening PCSS (local lights: r_shadowmap_local_filter)", true, 0, true, 1 );
-ConVar r_shadowmap_local_filter( "r_shadowmap_local_filter", "1", FCVAR_ARCHIVE, "Local light shadows: 0 four bilinear taps (dithered), 1 hard edge along a smooth contour (sharpened cubic 4x4 PCF, same 16 texels, no texel staircase)", true, 0, true, 1 );
-ConVar r_shadowmap_vram_limit( "r_shadowmap_vram_limit", "0.9", FCVAR_ARCHIVE, "Share of the adapter's dedicated video memory the game may need with its shadow maps. While the requested r_shadowmap_resolution would exceed it, a lower level is used (the setting is kept and retried when it changes or a map loads). Over the smaller OS budget, Windows moves textures and buffers to system memory before render targets. 0 disables the check", true, 0.0f, true, 1.0f );
+	"Max samples per normal map shadow", true, 1, true, 16 );
+ConVar r_shadowmap_resolution( "r_shadowmap_resolution", "1", FCVAR_ARCHIVE, "Shadow maps: 0 low, 1 medium, 2 high, 3 ultra", true, 0, true, 3 );
+ConVar r_shadowmap_filter( "r_shadowmap_filter", "1", FCVAR_ARCHIVE, "Sun shadows: 0 PCF, 1 soft", true, 0, true, 1 );
+ConVar r_shadowmap_local_filter( "r_shadowmap_local_filter", "1", FCVAR_ARCHIVE, "Local shadows: 0 filtered, 1 sharp", true, 0, true, 1 );
+ConVar r_shadowmap_vram_limit( "r_shadowmap_vram_limit", "0.9", FCVAR_ARCHIVE, "VRAM fraction allowed with shadow maps (0 unlimited)", true, 0.0f, true, 1.0f );
 ConVar r_shadowmap_sun_angle( "r_shadowmap_sun_angle", "0.27", FCVAR_ARCHIVE,
-	"Minimum sun angular radius in degrees for the PCSS sun filter (r_shadowmap_filter 1) when the map's runtime sun "
-	"(its light_environment or light_directional) authors a smaller SunSpreadAngle (0 makes PCSS behave like PCF); the "
-	"bake is unchanged", true, 0.0f, true, 5.0f );
-ConVar r_shadowmap_local_near( "r_shadowmap_local_near", "16", FCVAR_ARCHIVE, "Local-light (spot and point) shadow-camera near distance in Source units: geometry closer to the emitter (lamp housings, bulb sockets) casts no shadow from it, and receivers that close are unshadowed; does not change illumination", true, 0.1f, true, 64.0f );
-ConVar r_shadowmap_autoexec( "r_shadowmap_autoexec", "", FCVAR_CHEAT, "Acceptance automation: cfg exec'd once per map after the first completed main receiver view" );
-ConVar r_shadowmap_debug( "r_shadowmap_debug", "0", FCVAR_CHEAT, "0 normal, 1 cascades, 2 visibility, 4 caster bounds, 5 sun PCSS blockers, 6 sun PCSS radius; debug builds also check projection math", true, DX12_SHADOW_DEBUG_NONE, true, DX12_SHADOW_DEBUG_PCSS_RADIUS );
-ConVar r_shadowmap_instancing( "r_shadowmap_instancing", "1", FCVAR_ARCHIVE, "Batch rigid opaque static-prop shadow casters into instanced draws (identical depth); 0 draws every caster separately for A/B comparison", true, 0, true, 1 );
-ConVar r_shadowmap_sky_clip( "r_shadowmap_sky_clip", "1", FCVAR_ARCHIVE, "Clip world and model casters on the sun side of the nearest sky entry; static props, detail props and model casters whose origin is in the receiver's playable sealed region are exempt, 0 keeps every caster for A/B comparison", true, 0, true, 1 );
-ConVar r_shadowmap_dither( "r_shadowmap_dither", "1", FCVAR_ARCHIVE, "Rotate the sun PCF/PCSS, local PCF and projected-light PCF tap patterns per pixel (the local cubic filter is offset half a texel instead): 0 fixed patterns, 1 dithered (animated in the main view under a temporal upscaler)", true, 0, true, 1 );
-ConVar r_shadowmap_viewmodel_self( "r_shadowmap_viewmodel_self", "1", FCVAR_ARCHIVE, "First-person viewmodel self-shadowing: the sun gets one 1024-texel chart fitted to the viewmodel's bounds and every shadowed local light one chart fitted to the viewmodel (r_shadowmap_viewmodel_resolution), holding the world, props, characters and the viewmodel; only the viewmodel samples them. 0 samples the main view's charts", true, 0, true, 1 );
-ConVar r_shadowmap_viewmodel_resolution( "r_shadowmap_viewmodel_resolution", "1024", FCVAR_ARCHIVE, "Side in texels of each local light's viewmodel chart (r_shadowmap_viewmodel_self); rounded down to a power of two", true, 256, true, 1024 );
-ConVar r_shadowmap_viewmodel_lights( "r_shadowmap_viewmodel_lights", "4", FCVAR_ARCHIVE, "Shadowed local lights, brightest at the viewmodel first, that get a viewmodel chart (r_shadowmap_viewmodel_self); the viewmodel samples the others' shared charts", true, 1, true, 16 );
-ConVar r_editor_lights_max_shadowed( "r_editor_lights_max_shadowed", "8", FCVAR_ARCHIVE, "Nearest editor lights that receive shadow maps; the rest are unshadowed" );
+	"Minimum sun radius in degrees for soft shadows", true, 0.0f, true, 5.0f );
+ConVar r_shadowmap_local_near( "r_shadowmap_local_near", "16", FCVAR_ARCHIVE, "Closest shadow distance for local lights in world units", true, 0.1f, true, 64.0f );
+ConVar r_shadowmap_autoexec( "r_shadowmap_autoexec", "", FCVAR_CHEAT, "Run this config after the first shadow pass on each map" );
+ConVar r_shadowmap_debug( "r_shadowmap_debug", "0", FCVAR_CHEAT, "Shadows: 0 normal, 1 cascades, 2 visibility, 4 bounds, 5 blockers, 6 radius", true, DX12_SHADOW_DEBUG_NONE, true, DX12_SHADOW_DEBUG_PCSS_RADIUS );
+ConVar r_shadowmap_instancing( "r_shadowmap_instancing", "1", FCVAR_ARCHIVE, "Draw matching prop shadows together", true, 0, true, 1 );
+ConVar r_shadowmap_sky_clip( "r_shadowmap_sky_clip", "1", FCVAR_ARCHIVE, "Skip sun shadows from beyond the sky", true, 0, true, 1 );
+ConVar r_shadowmap_dither( "r_shadowmap_dither", "1", FCVAR_ARCHIVE, "Dither shadow edges", true, 0, true, 1 );
+ConVar r_shadowmap_viewmodel_self( "r_shadowmap_viewmodel_self", "1", FCVAR_ARCHIVE, "Let first-person models shadow themselves", true, 0, true, 1 );
+ConVar r_shadowmap_viewmodel_resolution( "r_shadowmap_viewmodel_resolution", "1024", FCVAR_ARCHIVE, "Local first-person shadow map size in texels", true, 256, true, 1024 );
+ConVar r_shadowmap_viewmodel_lights( "r_shadowmap_viewmodel_lights", "4", FCVAR_ARCHIVE, "Max local lights casting first-person shadows", true, 1, true, 16 );
+ConVar r_editor_lights_max_shadowed( "r_editor_lights_max_shadowed", "8", FCVAR_ARCHIVE, "Max nearby editor lights with shadows" );
 extern ConVar building_cubemaps;
 
 namespace
@@ -5038,7 +5036,7 @@ void ShadowMapsDX12_PrepareStaticPropReceivers()
 	}
 }
 static ConVar r_dx12_prop_cull_pixels( "r_dx12_prop_cull_pixels", "0", FCVAR_ARCHIVE,
-	"Static props whose bounding sphere is fewer pixels across than this are not drawn in the scene (0 = off). They still cast their shadows, and they pop in when they grow past the size.", true, 0, false, 0 );
+	"Hide props smaller than this many pixels (0 off)", true, 0, false, 0 );
 bool ShadowMapsDX12_PropCulled( IClientRenderable *renderable, IMatRenderContext *context )
 {
 	const float limit = r_dx12_prop_cull_pixels.GetFloat();
@@ -6009,8 +6007,8 @@ void ShadowReportCommand( const CCommand &args )
 	else Warning("Shadowmaps: cannot write %s\n",args[1]);
 	data->Release();
 }
-ConCommand r_shadowmap_stats("r_shadowmap_stats",ShadowStatsCommand,"Print last completed shadow receiver view counters",FCVAR_NONE);
-ConCommand r_shadowmap_report("r_shadowmap_report",ShadowReportCommand,"Write last completed main-view shadow data and exhaustive caster comparison as JSON",FCVAR_CHEAT);
+ConCommand r_shadowmap_stats("r_shadowmap_stats",ShadowStatsCommand,"Show stats for the last shadow pass",FCVAR_NONE);
+ConCommand r_shadowmap_report("r_shadowmap_report",ShadowReportCommand,"Save shadow data and caster checks as JSON",FCVAR_CHEAT);
 ConCommand r_shadowmap_spawn_renderables( "r_shadowmap_spawn_renderables", ShadowSpawnRenderablesCommand,
 	"Spawn client-only shadow caster fixtures: <count> [model] [ox oy oz] [gridX gridY] [sx sy sz]; 0 destroys them", FCVAR_CHEAT );
 }

@@ -39,16 +39,16 @@ static void OnFrameGenChanged( IConVar *pVar, const char *pOldValue, float flOld
 static void OnReflexChanged( IConVar *pVar, const char *pOldValue, float flOldValue );
 
 ConVar r_framegen( "r_framegen", "0", FCVAR_ARCHIVE,
-	"DX12 frame generation: 0 off, 1 auto (DLSS-G on RTX, else FSR frame generation, else XeSS-FG), 2 DLSS-G, 3 FSR FG, 4 XeSS-FG",
+	"Frame generation: 0 off, 1 auto, 2 DLSS, 3 FSR, 4 XeSS",
 	true, 0, true, 4, OnFrameGenChanged );
 ConVar r_framegen_multiplier( "r_framegen_multiplier", "2", FCVAR_ARCHIVE,
-	"Frames shown per rendered frame (2-4); FSR is always 2, DLSS-G/XeSS-FG clamp to the GPU's maximum",
+	"Frames shown per rendered frame",
 	true, 2, true, 4, OnFrameGenChanged );
 ConVar r_framegen_hudless( "r_framegen_hudless", "1", FCVAR_ARCHIVE,
-	"Give the frame generator a HUD-less copy of the scene so the HUD is not warped",
+	"Keep the HUD out of generated frames",
 	true, 0, true, 1, OnFrameGenChanged );
 ConVar r_reflex( "r_reflex", "0", FCVAR_ARCHIVE,
-	"NVIDIA Reflex on DX12: 0 off, 1 low latency, 2 low latency + boost (DLSS-G always runs low latency; XeSS-FG uses XeLL instead)",
+	"Reflex: 0 off, 1 low latency, 2 low latency plus boost",
 	true, 0, true, 2, OnReflexChanged );
 
 static void PushFrameGenSettings()

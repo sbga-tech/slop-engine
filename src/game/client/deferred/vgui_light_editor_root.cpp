@@ -738,7 +738,7 @@ void CVGUILightEditor::OnThink()
 	BaseClass::OnThink();
 }
 
-CON_COMMAND( deferred_lighteditor_toggle, "Toggle the deferred light editor" )
+CON_COMMAND( deferred_lighteditor_toggle, "Open or close the light editor" )
 {
 	CVGUILightEditor::ToggleEditor();
 }

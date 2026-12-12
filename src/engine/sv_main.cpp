@@ -294,9 +294,9 @@ ConVar  sv_client_predict( "sv_client_predict", "-1", FCVAR_REPLICATED,
 
 extern ConVar sv_maxplayers;
 static ConVar sv_setmax( "sv_setmax", "18", FCVAR_RELEASE,
-	"Client slots including bots. Changes apply on the next map.", true, 18, true, 32 );
+	"Total slots next map, including bots", true, 18, true, 32 );
 static ConVar sv_tickrate( "sv_tickrate", "30", FCVAR_RELEASE,
-	"Simulation ticks per second on the next map.", true, 21, true, 128 );
+	"Server ticks per second next map", true, 21, true, 128 );
 
 void OnTVEnablehanged( IConVar *pConVar, const char *pOldString, float flOldValue )
 {

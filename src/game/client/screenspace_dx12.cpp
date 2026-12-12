@@ -30,37 +30,37 @@
 
 extern ConVar building_cubemaps;
 
-static ConVar r_contactshadows( "r_contactshadows", "0", FCVAR_ARCHIVE, "DX12: Bend screen-space contact shadows for the shadowmapped sun and r_contactshadows_local local lights", true, 0, true, 1 );
+static ConVar r_contactshadows( "r_contactshadows", "0", FCVAR_ARCHIVE, "Add contact shadows under nearby objects", true, 0, true, 1 );
 static ConVar r_contactshadows_local( "r_contactshadows_local", "4", FCVAR_ARCHIVE,
-	"Realtime-shadowed local lights also given Bend contact shadows with r_contactshadows, nearest relative to their radius first; one full-screen pass each", true, 0, true, 4 );
+	"Max local lights with contact shadows", true, 0, true, 4 );
 static ConVar r_contactshadows_debug( "r_contactshadows_debug", "0", FCVAR_CHEAT,
-	"Show contact visibility (sun and local lights) on supported receivers: white is unoccluded. Does not enable contact shadows.", true, 0, true, 1 );
-static ConVar r_contactshadows_quality( "r_contactshadows_quality", "1", FCVAR_ARCHIVE, "Contact-shadow samples: 0 = 16, 1 = 32, 2 = 60", true, 0, true, 2 );
-static ConVar r_contactshadows_surface_thickness( "r_contactshadows_surface_thickness", "0.005", FCVAR_ARCHIVE, "Assumed surface thickness as a fraction of the remaining device-depth range", true, 0.0001f, true, 0.1f );
-static ConVar r_contactshadows_edge_threshold( "r_contactshadows_edge_threshold", "0.2", FCVAR_ARCHIVE, "Relative device-depth threshold for rejecting interpolation across edges; below about 0.1 distant grazing floors read as edges and shadow themselves in a grid", true, 0.f, true, 1.f );
+	"Show contact shadows (white means lit)", true, 0, true, 1 );
+static ConVar r_contactshadows_quality( "r_contactshadows_quality", "1", FCVAR_ARCHIVE, "Contact shadow samples: 0 for 16, 1 for 32, 2 for 60", true, 0, true, 2 );
+static ConVar r_contactshadows_surface_thickness( "r_contactshadows_surface_thickness", "0.005", FCVAR_ARCHIVE, "Surface thickness as a fraction of remaining depth", true, 0.0001f, true, 0.1f );
+static ConVar r_contactshadows_edge_threshold( "r_contactshadows_edge_threshold", "0.2", FCVAR_ARCHIVE, "Depth cutoff for blending across edges", true, 0.f, true, 1.f );
 // Every archived cvar is written to config.cfg, so configs saved before the 0.2 default keep Bend's 0.02. Migrated once,
 // after the config has run (first screen-space view), only when the stored value is still that old default.
-static ConVar r_contactshadows_edge_threshold_migrated( "r_contactshadows_edge_threshold_migrated", "0", FCVAR_ARCHIVE | FCVAR_HIDDEN, "Internal: r_contactshadows_edge_threshold moved from the old 0.02 default" );
-static ConVar r_contactshadows_contrast( "r_contactshadows_contrast", "4", FCVAR_ARCHIVE, "Bend contact-shadow contrast", true, 1.f, true, 8.f );
+static ConVar r_contactshadows_edge_threshold_migrated( "r_contactshadows_edge_threshold_migrated", "0", FCVAR_ARCHIVE | FCVAR_HIDDEN, "Tracks the contact shadow threshold update" );
+static ConVar r_contactshadows_contrast( "r_contactshadows_contrast", "4", FCVAR_ARCHIVE, "Contact shadow contrast", true, 1.f, true, 8.f );
 
-static ConVar r_flashlight_bounce( "r_flashlight_bounce", "1", FCVAR_ARCHIVE, "Screen-space flashlight bounce lighting", true, 0, true, 1 );
-static ConVar r_flashlight_bounce_scale( "r_flashlight_bounce_scale", "0.12", FCVAR_ARCHIVE, "Reflected flashlight radiance multiplier", true, 0.f, true, 4.f );
-static ConVar r_flashlight_bounce_debug( "r_flashlight_bounce_debug", "0", FCVAR_CHEAT, "Show measured flashlight colour at the weighted centroid", true, 0, true, 1 );
+static ConVar r_flashlight_bounce( "r_flashlight_bounce", "1", FCVAR_ARCHIVE, "Bounce flashlight light off nearby surfaces", true, 0, true, 1 );
+static ConVar r_flashlight_bounce_scale( "r_flashlight_bounce_scale", "0.12", FCVAR_ARCHIVE, "Reflected flashlight brightness", true, 0.f, true, 4.f );
+static ConVar r_flashlight_bounce_debug( "r_flashlight_bounce_debug", "0", FCVAR_CHEAT, "Show the sampled flashlight colour and position", true, 0, true, 1 );
 
-static ConVar r_volumetric( "r_volumetric", "1", FCVAR_ARCHIVE, "DX12: additive volumetric lighting from opted-in shadowmapped lights", true, 0, true, 1 );
-static ConVar r_volumetric_quality( "r_volumetric_quality", "0", FCVAR_ARCHIVE, "Volumetric quality: 0 low, 1 balanced, 2 high", true, 0, true, 2 );
-static ConVar r_volumetric_density( "r_volumetric_density", "0.00025", FCVAR_ARCHIVE, "Volumetric scattering coefficient in inverse Source units", true, 0.f, true, 0.01f );
-static ConVar r_volumetric_strength( "r_volumetric_strength", "1", FCVAR_ARCHIVE, "Volumetric radiance multiplier", true, 0.f, true, 8.f );
-static ConVar r_volumetric_beam_density( "r_volumetric_beam_density", "0.0012", FCVAR_ARCHIVE, "Scattering coefficient for paired spotlight beams; zero keeps the stock beams", true, 0.f, true, 0.01f );
-static ConVar r_volumetric_beam_strength( "r_volumetric_beam_strength", "1", FCVAR_ARCHIVE, "Radiance multiplier for paired spotlight beams", true, 0.f, true, 8.f );
-static ConVar r_volumetric_anisotropy( "r_volumetric_anisotropy", "0.2", FCVAR_ARCHIVE, "Volumetric Henyey-Greenstein phase anisotropy", true, -0.9f, true, 0.9f );
-static ConVar r_volumetric_max_distance( "r_volumetric_max_distance", "2048", FCVAR_ARCHIVE, "Volumetric ray distance in Source units", true, 64.f, true, 8192.f );
-static ConVar r_volumetric_sun_override( "r_volumetric_sun_override", "0", FCVAR_NONE, "Override the sun's map volumetric opt-in and medium settings", true, 0, true, 1 );
-static ConVar r_volumetric_sun_enable( "r_volumetric_sun_enable", "1", FCVAR_ARCHIVE, "Enable sun volumetrics when sun override is on; valid shadow coverage is still required", true, 0, true, 1 );
-static ConVar r_volumetric_sun_density( "r_volumetric_sun_density", "0.00025", FCVAR_ARCHIVE, "Sun-only volumetric scattering coefficient with sun override on", true, 0.f, true, 0.01f );
-static ConVar r_volumetric_sun_strength( "r_volumetric_sun_strength", "1", FCVAR_ARCHIVE, "Sun-only volumetric radiance multiplier with sun override on", true, 0.f, true, 8.f );
-static ConVar r_volumetric_sun_anisotropy( "r_volumetric_sun_anisotropy", "0.2", FCVAR_ARCHIVE, "Sun-only volumetric phase anisotropy with sun override on", true, -0.9f, true, 0.9f );
-static ConVar r_volumetric_sun_max_distance( "r_volumetric_sun_max_distance", "2048", FCVAR_ARCHIVE, "Sun-only volumetric ray distance with sun override on, clipped to valid shadow coverage", true, 64.f, true, 8192.f );
+static ConVar r_volumetric( "r_volumetric", "1", FCVAR_ARCHIVE, "Show light shafts", true, 0, true, 1 );
+static ConVar r_volumetric_quality( "r_volumetric_quality", "0", FCVAR_ARCHIVE, "Light shafts: 0 low, 1 balanced, 2 high", true, 0, true, 2 );
+static ConVar r_volumetric_density( "r_volumetric_density", "0.00025", FCVAR_ARCHIVE, "Light scattering per world unit", true, 0.f, true, 0.01f );
+static ConVar r_volumetric_strength( "r_volumetric_strength", "1", FCVAR_ARCHIVE, "Light shaft brightness", true, 0.f, true, 8.f );
+static ConVar r_volumetric_beam_density( "r_volumetric_beam_density", "0.0012", FCVAR_ARCHIVE, "Beam density (0 uses standard beams)", true, 0.f, true, 0.01f );
+static ConVar r_volumetric_beam_strength( "r_volumetric_beam_strength", "1", FCVAR_ARCHIVE, "Spotlight beam brightness", true, 0.f, true, 8.f );
+static ConVar r_volumetric_anisotropy( "r_volumetric_anisotropy", "0.2", FCVAR_ARCHIVE, "Control how strongly light scatters forward", true, -0.9f, true, 0.9f );
+static ConVar r_volumetric_max_distance( "r_volumetric_max_distance", "2048", FCVAR_ARCHIVE, "Max light shaft distance in world units", true, 64.f, true, 8192.f );
+static ConVar r_volumetric_sun_override( "r_volumetric_sun_override", "0", FCVAR_NONE, "Use custom sun shaft settings", true, 0, true, 1 );
+static ConVar r_volumetric_sun_enable( "r_volumetric_sun_enable", "1", FCVAR_ARCHIVE, "Show sun shafts with override on", true, 0, true, 1 );
+static ConVar r_volumetric_sun_density( "r_volumetric_sun_density", "0.00025", FCVAR_ARCHIVE, "Sun shaft density with override on", true, 0.f, true, 0.01f );
+static ConVar r_volumetric_sun_strength( "r_volumetric_sun_strength", "1", FCVAR_ARCHIVE, "Sun shaft brightness with override on", true, 0.f, true, 8.f );
+static ConVar r_volumetric_sun_anisotropy( "r_volumetric_sun_anisotropy", "0.2", FCVAR_ARCHIVE, "Forward scattering for custom sun shafts", true, -0.9f, true, 0.9f );
+static ConVar r_volumetric_sun_max_distance( "r_volumetric_sun_max_distance", "2048", FCVAR_ARCHIVE, "Max custom sun shaft distance in world units", true, 64.f, true, 8192.f );
 
 namespace
 {

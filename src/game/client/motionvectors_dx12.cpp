@@ -32,7 +32,7 @@
 using namespace DX12EffectPasses;
 
 ConVar r_motionvectors( "r_motionvectors", "1", FCVAR_ARCHIVE,
-	"DX12 motion vectors: 0 off, 1 automatic for SDK/installed consumers, 2 force for unsupported custom map/VGUI readers" );
+	"Motion vectors: 0 off, 1 auto, 2 forced" );
 
 static CTextureReference s_MotionVectorTexture;
 static CTextureReference s_MotionBlurHalf;
@@ -586,7 +586,7 @@ int MotionVectorsDX12_FrameEpoch()
 	return s_bDX12 && s_pShaderAPIDX12 ? s_pShaderAPIDX12->FrameEpoch() : -1;
 }
 
-CON_COMMAND_F( r_motionvectors_report, "Report DX12 motion consumer/producer frame latches (diagnostic only)", FCVAR_CHEAT )
+CON_COMMAND_F( r_motionvectors_report, "Show what writes and reads motion vectors", FCVAR_CHEAT )
 {
 	float flDelta = 0.0f;
 	const bool bValid = MotionVectorsDX12_FrameValid( &flDelta );

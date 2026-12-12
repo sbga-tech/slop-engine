@@ -18,7 +18,7 @@ constexpr int kTaggedDraws = 16384;
 constexpr int kTaggedFloats = 4 * 1024 * 1024;
 
 ConVar r_dx12_caster_runs( "r_dx12_caster_runs", "1", FCVAR_CHEAT,
-    "Reuse resolved bindings between compatible shadow caster groups." );
+    "Reuse settings across matching shadow casters" );
 
 void AddCasterRefs( const CStudioCasterStrip &strip )
 {

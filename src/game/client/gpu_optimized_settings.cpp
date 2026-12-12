@@ -226,7 +226,7 @@ static void CC_OptimizedSettings( const CCommand &args )
 	}
 }
 static ConCommand r_optimized_settings( "r_optimized_settings", CC_OptimizedSettings,
-	"Show the detected DX12 GPU and recommended preset, or apply it with r_optimized_settings apply", 0 );
+	"Show the recommended GPU preset or use apply to set it", 0 );
 }
 
 class CGameClientGraphicsDX12 : public IGameClientGraphicsDX12

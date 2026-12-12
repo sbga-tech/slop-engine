@@ -38,7 +38,7 @@ const char *const kPacketError = "Shadowmaps: invalid lighting packet";
 // Static props with baked vertex lighting are drawn without an engine lighting origin, so the renderer takes the
 // prop's own (the client's CStaticProp::Init value) for its mapped cubemap and ambient cube.
 static ConVar r_dx12_prop_lighting_origin( "r_dx12_prop_lighting_origin", "1", FCVAR_CHEAT,
-    "Static props with baked vertex lighting take their local lights and cubemaps at their own lighting origin. 0: at the origin the previously drawn model left (the engine sets none for these props)." );
+    "Use each baked prop's own lighting position" );
 
 D3D12_CPU_DESCRIPTOR_HANDLE Offset( D3D12_CPU_DESCRIPTOR_HANDLE handle, UINT index, UINT stride )
 {

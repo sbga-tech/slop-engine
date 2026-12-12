@@ -17,7 +17,7 @@
 #include "tier0/memdbgon.h"
 
 ConVar mat_pbr_showgbuffer( "mat_pbr_showgbuffer", "0", FCVAR_CHEAT,
-	"DX12 PBR G-buffer debug view: 0 off, 1 world normals, 2 F0, 3 roughness, 4 albedo", true, 0, true, 4 );
+	"G-buffer: 0 off, 1 normals, 2 reflectance, 3 roughness, 4 albedo", true, 0, true, 4 );
 
 namespace
 {

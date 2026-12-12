@@ -27,14 +27,12 @@ using namespace ssrdx12;
 // differ in march steps and reuse taps only.
 void EnforceLevel( IConVar *, const char *, float );
 ConVar r_ssr( "r_ssr", "1", FCVAR_ARCHIVE,
-	"DX12: screen-space reflections on reflective PBR materials and water", true, 0, true, 1 );
+	"Reflect the scene on surfaces and water", true, 0, true, 1 );
 ConVar r_ssr_quality( "r_ssr_quality", "1", FCVAR_CHEAT,
-	"Development: SSR tracing budget, 0 cheap (24 steps, 4 reuse taps, r_ssr_resolution 0.5), 1 full (48 steps, 6 "
-	"reuse taps)",
+	"Reflection quality: 0 low, 1 full",
 	true, 0, true, 1, EnforceLevel );
 ConVar r_ssr_resolution( "r_ssr_resolution", "1", FCVAR_ARCHIVE,
-	"SSR trace and resolve resolution per axis: 0.25, 0.5 or 1 (0.5 under DLSS-RR traces one rotating sample per "
-	"2x2 quad)", true, 0.25f, true, 1.f, EnforceLevel );
+	"Reflection scale: 0.25, 0.5 or 1", true, 0.25f, true, 1.f, EnforceLevel );
 
 void EnforceLevel( IConVar *, const char *, float )
 {
@@ -47,13 +45,13 @@ void EnforceLevel( IConVar *, const char *, float )
 }
 
 ConVar r_ssr_max_distance( "r_ssr_max_distance", "1024", FCVAR_ARCHIVE,
-	"SSR ray distance in Source units", true, 16.f, true, 2048.f );
+	"Max reflection distance in world units", true, 16.f, true, 2048.f );
 ConVar r_ssr_thickness( "r_ssr_thickness", "2", FCVAR_ARCHIVE,
-	"SSR depth thickness in Source units", true, 0.1f, true, 16.f );
+	"Surface thickness for reflections in world units", true, 0.1f, true, 16.f );
 ConVar r_ssr_forward_steps( "r_ssr_forward_steps", "16", FCVAR_ARCHIVE,
-	"SSR of water, translucents and viewmodels in their own shaders: march steps, 0 off", true, 0, true, 32 );
+	"Reflection steps for water, glass and viewmodels (0 off)", true, 0, true, 32 );
 ConVar r_ssr_debug( "r_ssr_debug", "0", FCVAR_CHEAT,
-	"DX12 SSR confidence: black = no receiver, red = miss, green = full replacement", true, 0, true, 1 );
+	"Reflections: black none, red miss, green full", true, 0, true, 1 );
 
 struct Profile
 {

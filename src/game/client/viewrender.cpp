@@ -157,15 +157,14 @@ static ConVar r_skybox( "r_skybox","1", FCVAR_CHEAT, "Enable the rendering of sk
 ConVar r_drawviewmodel( "r_drawviewmodel","1", FCVAR_CHEAT );
 static ConVar r_drawtranslucentrenderables( "r_drawtranslucentrenderables", "1", FCVAR_CHEAT );
 static ConVar r_drawopaquerenderables( "r_drawopaquerenderables", "1", FCVAR_CHEAT );
-static ConVar r_viewmodel_depth_prepass( "r_viewmodel_depth_prepass", "1", FCVAR_ARCHIVE, "DX12: draw the opaque first-person viewmodels into depth with the main view's opaque depth prepass (r_depth_prepass), so the scene is not shaded under them", true, 0, true, 1 );
+static ConVar r_viewmodel_depth_prepass( "r_viewmodel_depth_prepass", "1", FCVAR_ARCHIVE, "Draw first-person model depth early", true, 0, true, 1 );
 static ConVar r_threaded_renderables( "r_threaded_renderables", "1", 0,
-	"Use client workers to cull large shadow draws and project caster footprints." );
+	"Split shadow culling across threads" );
 // The local flashlight starts a few units from the eye (r_flashlightoffset*: ~7 high, ~19 low), so seen from that eye
 // any caster's flashlight shadow falls almost exactly behind the caster itself: the visible sliver is the light-to-eye
 // offset projected across the caster's distance. Far casters only cost depth-pass work (a horde, a street of props).
 static ConVar r_flashlight_shadow_caster_dist( "r_flashlight_shadow_caster_dist", "400", FCVAR_ARCHIVE,
-	"Models and static props whose bounds are all farther than this (and than 16x the flashlight's offset from the eye) "
-	"from the local player's flashlight do not cast into its shadow depth texture; 0 keeps every caster" );
+	"Flashlight shadow caster range (0 unlimited)" );
 
 // True while the local player's own flashlight depth texture is rendering (other projected lights are seen from the
 // side and keep every caster) for a caster whose nearest bounds point is beyond the cutoff.
@@ -6361,7 +6360,7 @@ void ShadowMapDepthFootprint_t::AddQuad( const Vector v[4] )
 // Replay only when this renderable's capture completed in this frame and depth-view kind.
 // A pending or incomplete capture leaves the engine draw intact in subsequent charts.
 static ConVar r_shadowmap_caster_reuse( "r_shadowmap_caster_reuse", "1", FCVAR_NONE,
-	"Reuse completed moving-caster draws in later shadow charts of the same frame and depth-view kind" );
+	"Reuse moving shadows within a frame" );
 struct ShadowCasterReuse_t : CUtlHashtable<uint64>
 {
 	void BeginFrame( int nextFrame )

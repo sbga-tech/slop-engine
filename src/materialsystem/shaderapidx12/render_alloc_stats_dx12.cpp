@@ -66,7 +66,7 @@ void SetCountRequested( IConVar *pVar, const char *, float )
 }
 
 ConVar mat_dx12_alloc_count( "mat_dx12_alloc_count", "0", FCVAR_CHEAT,
-    "Count SDK tier0 Alloc/Realloc requests on the DX12 owner, with draw and dispatch scope totals.", SetCountRequested );
+    "Count memory allocations while recording draws", SetCountRequested );
 
 void CountRequest( const void *pCaller )
 {
@@ -212,7 +212,7 @@ void PrintModules( unsigned nFrames )
 		Msg( "ShaderAPIDX12 render alloc module: <other> %u sampled calls\n", nOther );
 }
 
-CON_COMMAND_F( mat_dx12_alloc_stats, "Report recent DX12 recording-owner allocations: mat_dx12_alloc_stats [frames]", FCVAR_CHEAT )
+CON_COMMAND_F( mat_dx12_alloc_stats, "Show recent allocations (optional frame count)", FCVAR_CHEAT )
 {
 	if ( args.ArgC() > 2 )
 	{

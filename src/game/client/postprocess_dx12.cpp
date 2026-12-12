@@ -325,68 +325,67 @@ static void RunPostPass( IMatRenderContextDX12 &native, PostComputePass &pass,
 // Not archived and not in the options: the post stack is on every session, and 0 is a console comparison for one.
 // FCVAR_RELEASE keeps it reachable: the engine culls cvars without archive, cheat or release flags to development-only.
 static ConVar mat_postfx_dx12( "mat_postfx_dx12", "1", FCVAR_RELEASE,
-    "DX12 post stack (HDR bloom, AgX, lens effects, LUT); 0 = legacy engine_post" );
-static ConVar mat_postfx_exposure( "mat_postfx_exposure", "0", FCVAR_ARCHIVE, "EV bias applied before bloom/tonemap; the bloom threshold rises with it, so a brighter exposure does not make diffuse surfaces bloom" );
-static ConVar mat_postfx_bloom_intensity( "mat_postfx_bloom_intensity", "300", FCVAR_ARCHIVE, "DX12 post bloom exposure: the bloom layer average is multiplied by this before its filmic tonemap (default 300; MagicBloom's 100; 0 off, 25..400 useful)" );
-static ConVar mat_postfx_bloom_threshold( "mat_postfx_bloom_threshold", "1.25", FCVAR_ARCHIVE, "DX12 post bloom threshold: scene luma (before mat_postfx_exposure) above which pixels feed the bloom, weighted by luma - threshold (MagicBloom uses 1)", true, 0.f, true, 10.f );
-static ConVar mat_postfx_bloom_boost( "mat_postfx_bloom_boost", "0.015", FCVAR_ARCHIVE, "DX12 post bloom extraction boost: maximum weight (luma - threshold) multiplying an extracted bright pixel (MagicBloom uses 10)", true, 0.f, true, 100.f );
-static ConVar mat_postfx_bloom_quality( "mat_postfx_bloom_quality", "2", FCVAR_ARCHIVE, "DX12 post bloom quality: 0 low (drops the two finest levels), 1 medium (drops the half-resolution level), 2 high (8 levels)", true, 0.f, true, 2.f );
+    "Use DX12 post effects" );
+static ConVar mat_postfx_exposure( "mat_postfx_exposure", "0", FCVAR_ARCHIVE, "Exposure adjustment in EV" );
+static ConVar mat_postfx_bloom_intensity( "mat_postfx_bloom_intensity", "300", FCVAR_ARCHIVE, "Bloom brightness" );
+static ConVar mat_postfx_bloom_threshold( "mat_postfx_bloom_threshold", "1.25", FCVAR_ARCHIVE, "Brightness where bloom starts", true, 0.f, true, 10.f );
+static ConVar mat_postfx_bloom_boost( "mat_postfx_bloom_boost", "0.015", FCVAR_ARCHIVE, "Max boost for bright pixels in bloom", true, 0.f, true, 100.f );
+static ConVar mat_postfx_bloom_quality( "mat_postfx_bloom_quality", "2", FCVAR_ARCHIVE, "Bloom: 0 low, 1 medium, 2 high", true, 0.f, true, 2.f );
 // The threshold is compared with the exposed scene, so it carries the EV bias: the same surfaces feed the bloom at any
 // mat_postfx_exposure (only brighter), and a raised exposure does not screen a white veil over every diffuse white.
 static float BloomThreshold() { return mat_postfx_bloom_threshold.GetFloat() * exp2f( mat_postfx_exposure.GetFloat() ); }
 // Not archived and not in the options: Normal is the shipped post, Extra a console comparison for one session.
 static ConVar mat_postfx_compact( "mat_postfx_compact", "1", FCVAR_RELEASE,
-	"DX12 post quality: 1 Normal (one fused composite with the L4D2 grade, coarse bloom mip, detail sharpen before tonemapping), "
-	"0 Extra (separate native post passes followed by the original L4D2 engine post)" );
-static ConVar mat_postfx_lensdirt( "mat_postfx_lensdirt", "0.5", FCVAR_ARCHIVE, "DX12 post lens dirt intensity (screens the dirt into the bloom)" );
-static ConVar mat_postfx_lensdirt_enable( "mat_postfx_lensdirt_enable", "1", FCVAR_ARCHIVE, "DX12 post lens dirt: 0 off, 1 on. Intensity stays mat_postfx_lensdirt.", true, 0.f, true, 1.f );
-static ConVar mat_postfx_lensflare( "mat_postfx_lensflare", "0.01", FCVAR_ARCHIVE, "DX12 post lens flare (ghosts, halo, glare) intensity; 0 skips the flare and glare passes" );
-static ConVar mat_postfx_lensflare_threshold( "mat_postfx_lensflare_threshold", "1.0", FCVAR_ARCHIVE, "DX12 post lens flare: summed RGB where bright content starts to flare" );
-static ConVar mat_postfx_lensflare_threshold_range( "mat_postfx_lensflare_threshold_range", "1.0", FCVAR_ARCHIVE, "DX12 post lens flare: summed RGB range over which flaring fades in" );
-static ConVar mat_postfx_glare( "mat_postfx_glare", "0.02", FCVAR_ARCHIVE, "DX12 post lens flare glare (star) intensity" );
-static ConVar mat_postfx_glare_divider( "mat_postfx_glare_divider", "60", FCVAR_ARCHIVE, "DX12 post lens flare glare: summed RGB at which a star reaches full length" );
-static ConVar mat_postfx_sharpen( "mat_postfx_sharpen", "0.5", FCVAR_ARCHIVE, "DX12 post RCAS sharpness 0..1" );
-static ConVar mat_postfx_lensdistortion( "mat_postfx_lensdistortion", "0", FCVAR_ARCHIVE, "Physical Brown-Conrady barrel distortion: 0 off, 1 on", true, 0.f, true, 1.f );
-static ConVar mat_postfx_lensdistortion_k1( "mat_postfx_lensdistortion_k1", "-0.05", FCVAR_ARCHIVE, "Brown-Conrady first radial coefficient in normalized tan-space", true, -1.f, true, 1.f );
-static ConVar mat_postfx_lensdistortion_k2( "mat_postfx_lensdistortion_k2", "0", FCVAR_ARCHIVE, "Brown-Conrady second radial coefficient in normalized tan-space", true, -1.f, true, 1.f );
-static ConVar mat_postfx_chromatic( "mat_postfx_chromatic", "0", FCVAR_ARCHIVE, "Physical lateral chromatic aberration: 0 off, 1 on", true, 0.f, true, 1.f );
-static ConVar mat_postfx_chromatic_strength( "mat_postfx_chromatic_strength", "0.003", FCVAR_ARCHIVE, "Red/blue focal-length difference as a fraction of green (0.01 = 1 percent)", true, 0.f, true, 0.05f );
-static ConVar mat_postfx_vignette( "mat_postfx_vignette", "0", FCVAR_ARCHIVE, "Cosine-fourth optical vignetting: 0 off, 1 on", true, 0.f, true, 1.f );
-static ConVar mat_postfx_vignette_strength( "mat_postfx_vignette_strength", "0.65", FCVAR_ARCHIVE, "Blend toward physical cos(theta)^4 falloff", true, 0.f, true, 1.f );
-static ConVar mat_postfx_vignette_radius( "mat_postfx_vignette_radius", "0", FCVAR_ARCHIVE, "Optional aperture cutoff in tan-space; 0 leaves only natural vignetting", true, 0.f, true, 4.f );
-static ConVar mat_postfx_awb( "mat_postfx_awb", "0", FCVAR_ARCHIVE, "Scene-estimated camera auto white balance: 0 off, 1 on", true, 0.f, true, 1.f );
-static ConVar mat_postfx_awb_strength( "mat_postfx_awb_strength", "0.5", FCVAR_ARCHIVE, "Partial Bradford chromatic adaptation strength", true, 0.f, true, 1.f );
-static ConVar mat_postfx_awb_adaptation( "mat_postfx_awb_adaptation", "2", FCVAR_ARCHIVE, "Auto white balance adaptation time in seconds", true, 0.05f, true, 10.f );
-static ConVar mat_postfx_sensor( "mat_postfx_sensor", "0", FCVAR_ARCHIVE, "Small CMOS sensor capture model: 0 off, 1 on", true, 0.f, true, 1.f );
-static ConVar mat_postfx_sensor_fullwell( "mat_postfx_sensor_fullwell", "8", FCVAR_ARCHIVE, "Sensor full-well radiance before per-channel clipping", true, 0.1f, true, 100.f );
-static ConVar mat_postfx_sensor_blacklevel( "mat_postfx_sensor_blacklevel", "0.001", FCVAR_ARCHIVE, "Sensor black/read floor in linear radiance", true, 0.f, true, 0.1f );
-static ConVar mat_postfx_sensor_noise( "mat_postfx_sensor_noise", "0", FCVAR_ARCHIVE, "Sensor photon/read noise amplitude; 0 disables noise", true, 0.f, true, 0.1f );
-static ConVar mat_postfx_sensor_jpeg( "mat_postfx_sensor_jpeg", "1", FCVAR_ARCHIVE, "Use a camera picture curve and hard Rec.709 gamut rather than AgX when simulating a CMOS sensor", true, 0.f, true, 1.f );
-static ConVar mat_postfx_bodycam( "mat_postfx_bodycam", "0", FCVAR_ARCHIVE, "Axon-style body camera preset: fisheye, image circle, camera white balance and sensor DSP", true, 0.f, true, 1.f );
-static ConVar mat_postfx_bodycam_distortion( "mat_postfx_bodycam_distortion", "0.050", FCVAR_ARCHIVE, "Artistic cubic edge-only barrel strength (center remains pixel-identical)", true, 0.f, true, 2.f );
-static ConVar mat_postfx_bodycam_circle( "mat_postfx_bodycam_circle", "1.655", FCVAR_ARCHIVE, "Body camera pupil radius before output pixel-aspect stretch, in short-axis half-extent units", true, 0.25f, true, 2.f );
-static ConVar mat_postfx_bodycam_penumbra( "mat_postfx_bodycam_penumbra", "0.022", FCVAR_ARCHIVE, "Radius of the defocused pupil-edge PSF, as a fraction of the pupil radius", true, 0.005f, true, 0.2f );
-static ConVar mat_postfx_bodycam_pixel_aspect( "mat_postfx_bodycam_pixel_aspect", "1.18", FCVAR_ARCHIVE, "Horizontal aspect of the pupil and edge-onset mask, not a scene stretch", true, 1.f, true, 1.5f );
-static ConVar mat_postfx_bodycam_pupil_ca( "mat_postfx_bodycam_pupil_ca", "0.006", FCVAR_ARCHIVE, "Relative pupil projection radius offsets (red -value, blue +value)", true, 0.f, true, 0.025f );
-static ConVar mat_postfx_bodycam_debug( "mat_postfx_bodycam_debug", "0", FCVAR_CHEAT, "Bodycam stage view: 0 final, 1 lens sample, 2 sensor CCM, 3 white balance, 4 raw point reference", true, 0.f, true, 4.f );
-static ConVar mat_postfx_bodycam_exposure( "mat_postfx_bodycam_exposure", "1.5", FCVAR_ARCHIVE, "Body camera positive exposure compensation in EV", true, 0.f, true, 5.f );
-static ConVar mat_postfx_bodycam_cct( "mat_postfx_bodycam_cct", "0", FCVAR_ARCHIVE, "Body camera white balance: 0 = stable scene estimate; 2500-10000 = fixed kelvin", true, 0.f, true, 10000.f );
-static ConVar mat_postfx_bodycam_ca( "mat_postfx_bodycam_ca", "0.0015", FCVAR_ARCHIVE, "Red-to-blue difference in the body camera's outer radial scale", true, 0.f, true, 0.1f );
-static ConVar mat_postfx_bodycam_jpeg_quality( "mat_postfx_bodycam_jpeg_quality", "0", FCVAR_ARCHIVE, "Body camera JPEG quality 1-100 (18 gives visible artifacts); 0 disables compression", true, 0.f, true, 100.f );
-static ConVar mat_postfx_bodycam_field_curvature( "mat_postfx_bodycam_field_curvature", "0.006", FCVAR_ARCHIVE, "Body camera field-curvature defocus at the image-circle edge, in short-axis sensor units", true, 0.f, true, 0.1f );
-static ConVar mat_postfx_bodycam_astigmatism( "mat_postfx_bodycam_astigmatism", "0.003", FCVAR_ARCHIVE, "Body camera extra radial smear at the rim, in short-axis sensor units", true, 0.f, true, 0.1f );
-static ConVar mat_postfx_bodycam_veiling( "mat_postfx_bodycam_veiling", "0.12", FCVAR_ARCHIVE, "Body camera linear veiling glare from the existing bloom pyramid", true, 0.f, true, 1.f );
-static ConVar mat_postfx_bodycam_fullwell( "mat_postfx_bodycam_fullwell", "2", FCVAR_ARCHIVE, "Body camera photosite clipping in exposed scene units", true, 0.1f, true, 16.f );
-static ConVar mat_postfx_bodycam_highlight_desat( "mat_postfx_bodycam_highlight_desat", "1", FCVAR_ARCHIVE, "Body camera ISP highlight neutralization strength", true, 0.f, true, 1.f );
-static ConVar mat_postfx_bodycam_ccm( "mat_postfx_bodycam_ccm", "1", FCVAR_ARCHIVE, "Body camera sensor color-correction matrix strength", true, 0.f, true, 1.f );
-static ConVar mat_postfx_bodycam_saturation( "mat_postfx_bodycam_saturation", "0.70", FCVAR_ARCHIVE, "Body camera Rec.709 ISP saturation", true, 0.f, true, 1.f );
-static ConVar mat_postfx_bodycam_noise( "mat_postfx_bodycam_noise", "0.025", FCVAR_ARCHIVE, "Body camera shot/read noise amplitude", true, 0.f, true, 0.1f );
-static ConVar mat_postfx_bodycam_blacklevel( "mat_postfx_bodycam_blacklevel", "0.002", FCVAR_ARCHIVE, "Body camera residual sensor black level", true, 0.f, true, 0.1f );
-static ConVar mat_postfx_debug( "mat_postfx_debug", "0", FCVAR_CHEAT, "DX12 post debug view: 0 off, 1 bloom, 2 flare, 3 glare, 4 dirt mask" );
-static ConVar mat_hdr_output( "mat_hdr_output", "0", FCVAR_ARCHIVE, "1 = HDR display output when the display reports HDR" );
-static ConVar mat_hdr_output_max_nits( "mat_hdr_output_max_nits", "0", FCVAR_ARCHIVE, "0 = detect display max nits on first HDR activation" );
-static ConVar mat_hdr_output_world_nits( "mat_hdr_output_world_nits", "200", FCVAR_ARCHIVE, "HDR scene paper-white nits" );
-static ConVar mat_hdr_output_ui_nits( "mat_hdr_output_ui_nits", "200", FCVAR_ARCHIVE, "HDR UI paper-white nits" );
+	"Post effects: 0 extra, 1 normal" );
+static ConVar mat_postfx_lensdirt( "mat_postfx_lensdirt", "0.5", FCVAR_ARCHIVE, "Lens dirt strength" );
+static ConVar mat_postfx_lensdirt_enable( "mat_postfx_lensdirt_enable", "1", FCVAR_ARCHIVE, "Show lens dirt in bloom", true, 0.f, true, 1.f );
+static ConVar mat_postfx_lensflare( "mat_postfx_lensflare", "0.01", FCVAR_ARCHIVE, "Lens flare brightness" );
+static ConVar mat_postfx_lensflare_threshold( "mat_postfx_lensflare_threshold", "1.0", FCVAR_ARCHIVE, "Brightness where lens flares start" );
+static ConVar mat_postfx_lensflare_threshold_range( "mat_postfx_lensflare_threshold_range", "1.0", FCVAR_ARCHIVE, "Brightness range for fading in lens flares" );
+static ConVar mat_postfx_glare( "mat_postfx_glare", "0.02", FCVAR_ARCHIVE, "Starburst brightness" );
+static ConVar mat_postfx_glare_divider( "mat_postfx_glare_divider", "60", FCVAR_ARCHIVE, "Brightness for full-length starbursts" );
+static ConVar mat_postfx_sharpen( "mat_postfx_sharpen", "0.5", FCVAR_ARCHIVE, "Sharpen the final image" );
+static ConVar mat_postfx_lensdistortion( "mat_postfx_lensdistortion", "0", FCVAR_ARCHIVE, "Add barrel distortion", true, 0.f, true, 1.f );
+static ConVar mat_postfx_lensdistortion_k1( "mat_postfx_lensdistortion_k1", "-0.05", FCVAR_ARCHIVE, "Set primary lens curvature", true, -1.f, true, 1.f );
+static ConVar mat_postfx_lensdistortion_k2( "mat_postfx_lensdistortion_k2", "0", FCVAR_ARCHIVE, "Set secondary lens curvature", true, -1.f, true, 1.f );
+static ConVar mat_postfx_chromatic( "mat_postfx_chromatic", "0", FCVAR_ARCHIVE, "Add colour fringes", true, 0.f, true, 1.f );
+static ConVar mat_postfx_chromatic_strength( "mat_postfx_chromatic_strength", "0.003", FCVAR_ARCHIVE, "Red and blue focal shift relative to green", true, 0.f, true, 0.05f );
+static ConVar mat_postfx_vignette( "mat_postfx_vignette", "0", FCVAR_ARCHIVE, "Darken the corners", true, 0.f, true, 1.f );
+static ConVar mat_postfx_vignette_strength( "mat_postfx_vignette_strength", "0.65", FCVAR_ARCHIVE, "Corner darkening strength", true, 0.f, true, 1.f );
+static ConVar mat_postfx_vignette_radius( "mat_postfx_vignette_radius", "0", FCVAR_ARCHIVE, "Vignette cutoff radius (0 natural)", true, 0.f, true, 4.f );
+static ConVar mat_postfx_awb( "mat_postfx_awb", "0", FCVAR_ARCHIVE, "Adjust white balance automatically", true, 0.f, true, 1.f );
+static ConVar mat_postfx_awb_strength( "mat_postfx_awb_strength", "0.5", FCVAR_ARCHIVE, "Auto white balance strength", true, 0.f, true, 1.f );
+static ConVar mat_postfx_awb_adaptation( "mat_postfx_awb_adaptation", "2", FCVAR_ARCHIVE, "Seconds for white balance to adjust", true, 0.05f, true, 10.f );
+static ConVar mat_postfx_sensor( "mat_postfx_sensor", "0", FCVAR_ARCHIVE, "Simulate a camera sensor", true, 0.f, true, 1.f );
+static ConVar mat_postfx_sensor_fullwell( "mat_postfx_sensor_fullwell", "8", FCVAR_ARCHIVE, "Brightness where the sensor clips", true, 0.1f, true, 100.f );
+static ConVar mat_postfx_sensor_blacklevel( "mat_postfx_sensor_blacklevel", "0.001", FCVAR_ARCHIVE, "Sensor black level", true, 0.f, true, 0.1f );
+static ConVar mat_postfx_sensor_noise( "mat_postfx_sensor_noise", "0", FCVAR_ARCHIVE, "Sensor noise strength", true, 0.f, true, 0.1f );
+static ConVar mat_postfx_sensor_jpeg( "mat_postfx_sensor_jpeg", "1", FCVAR_ARCHIVE, "Use camera-style colours and contrast", true, 0.f, true, 1.f );
+static ConVar mat_postfx_bodycam( "mat_postfx_bodycam", "0", FCVAR_ARCHIVE, "Use the bodycam look", true, 0.f, true, 1.f );
+static ConVar mat_postfx_bodycam_distortion( "mat_postfx_bodycam_distortion", "0.050", FCVAR_ARCHIVE, "Bend the edges of the bodycam image", true, 0.f, true, 2.f );
+static ConVar mat_postfx_bodycam_circle( "mat_postfx_bodycam_circle", "1.655", FCVAR_ARCHIVE, "Bodycam image radius", true, 0.25f, true, 2.f );
+static ConVar mat_postfx_bodycam_penumbra( "mat_postfx_bodycam_penumbra", "0.022", FCVAR_ARCHIVE, "Soften the bodycam border", true, 0.005f, true, 0.2f );
+static ConVar mat_postfx_bodycam_pixel_aspect( "mat_postfx_bodycam_pixel_aspect", "1.18", FCVAR_ARCHIVE, "Stretch the bodycam border sideways", true, 1.f, true, 1.5f );
+static ConVar mat_postfx_bodycam_pupil_ca( "mat_postfx_bodycam_pupil_ca", "0.006", FCVAR_ARCHIVE, "Shift colour channels at the bodycam border", true, 0.f, true, 0.025f );
+static ConVar mat_postfx_bodycam_debug( "mat_postfx_bodycam_debug", "0", FCVAR_CHEAT, "Bodycam: 0 final, 1 lens, 2 colour, 3 white balance, 4 raw", true, 0.f, true, 4.f );
+static ConVar mat_postfx_bodycam_exposure( "mat_postfx_bodycam_exposure", "1.5", FCVAR_ARCHIVE, "Bodycam exposure boost in EV", true, 0.f, true, 5.f );
+static ConVar mat_postfx_bodycam_cct( "mat_postfx_bodycam_cct", "0", FCVAR_ARCHIVE, "Bodycam white balance in kelvin (0 auto)", true, 0.f, true, 10000.f );
+static ConVar mat_postfx_bodycam_ca( "mat_postfx_bodycam_ca", "0.0015", FCVAR_ARCHIVE, "Separate red and blue at the edges", true, 0.f, true, 0.1f );
+static ConVar mat_postfx_bodycam_jpeg_quality( "mat_postfx_bodycam_jpeg_quality", "0", FCVAR_ARCHIVE, "Bodycam JPEG quality (0 off)", true, 0.f, true, 100.f );
+static ConVar mat_postfx_bodycam_field_curvature( "mat_postfx_bodycam_field_curvature", "0.006", FCVAR_ARCHIVE, "Blur the edges of the bodycam image", true, 0.f, true, 0.1f );
+static ConVar mat_postfx_bodycam_astigmatism( "mat_postfx_bodycam_astigmatism", "0.003", FCVAR_ARCHIVE, "Smear the edges outward", true, 0.f, true, 0.1f );
+static ConVar mat_postfx_bodycam_veiling( "mat_postfx_bodycam_veiling", "0.12", FCVAR_ARCHIVE, "Add haze around bright areas", true, 0.f, true, 1.f );
+static ConVar mat_postfx_bodycam_fullwell( "mat_postfx_bodycam_fullwell", "2", FCVAR_ARCHIVE, "Bodycam highlight clipping point", true, 0.1f, true, 16.f );
+static ConVar mat_postfx_bodycam_highlight_desat( "mat_postfx_bodycam_highlight_desat", "1", FCVAR_ARCHIVE, "Fade colours in bright highlights", true, 0.f, true, 1.f );
+static ConVar mat_postfx_bodycam_ccm( "mat_postfx_bodycam_ccm", "1", FCVAR_ARCHIVE, "Bodycam colour correction strength", true, 0.f, true, 1.f );
+static ConVar mat_postfx_bodycam_saturation( "mat_postfx_bodycam_saturation", "0.70", FCVAR_ARCHIVE, "Bodycam colour intensity", true, 0.f, true, 1.f );
+static ConVar mat_postfx_bodycam_noise( "mat_postfx_bodycam_noise", "0.025", FCVAR_ARCHIVE, "Add grain to the bodycam image", true, 0.f, true, 0.1f );
+static ConVar mat_postfx_bodycam_blacklevel( "mat_postfx_bodycam_blacklevel", "0.002", FCVAR_ARCHIVE, "Set the bodycam black level", true, 0.f, true, 0.1f );
+static ConVar mat_postfx_debug( "mat_postfx_debug", "0", FCVAR_CHEAT, "Preview: 0 off, 1 bloom, 2 flare, 3 glare, 4 dirt" );
+static ConVar mat_hdr_output( "mat_hdr_output", "0", FCVAR_ARCHIVE, "Use HDR on supported displays" );
+static ConVar mat_hdr_output_max_nits( "mat_hdr_output_max_nits", "0", FCVAR_ARCHIVE, "Peak brightness in nits (0 auto)" );
+static ConVar mat_hdr_output_world_nits( "mat_hdr_output_world_nits", "200", FCVAR_ARCHIVE, "Scene white level in nits" );
+static ConVar mat_hdr_output_ui_nits( "mat_hdr_output_ui_nits", "200", FCVAR_ARCHIVE, "Menu and HUD white level in nits" );
 
 bool PostProcessDX12_BodycamActive()
 {
@@ -430,7 +429,7 @@ static void DetectHdrDisplay( const CCommand & )
 	mat_hdr_output_max_nits.SetValue( DisplayNits( status ) );
 	Msg( "HDR display: %s, max %d nits\n", SHADERAPIDX12_HDR_DISPLAY_TYPE( status ) == SHADERAPIDX12_HDR_DISPLAY_HDR ? "HDR" : "SDR", DisplayNits( status ) );
 }
-static ConCommand mat_hdr_output_detect( "mat_hdr_output_detect", DetectHdrDisplay, "Re-read DX12 display HDR status and update max nits", FCVAR_NONE );
+static ConCommand mat_hdr_output_detect( "mat_hdr_output_detect", DetectHdrDisplay, "Refresh HDR status and peak brightness", FCVAR_NONE );
 
 void PostProcessDX12_Init( IMaterialSystemHardwareConfig *pHardwareConfig )
 {

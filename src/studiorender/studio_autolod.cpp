@@ -21,11 +21,10 @@ constexpr uint32 kCacheVersion = 1;
 constexpr uint32 kCacheMagic = 0x31444C50; // PLD1
 
 ConVar r_dx12_prop_autolod( "r_dx12_prop_autolod", "0", FCVAR_ARCHIVE,
-    "Maximum generated static-prop LOD error in pixels (1 is a good start); 0 draws the full authored range.",
+    "Prop detail error in pixels (0 keeps full detail)",
     true, 0, false, 0 );
 ConVar r_dx12_prop_autolod_alphatest( "r_dx12_prop_autolod_alphatest", "0", FCVAR_ARCHIVE,
-    "Generated levels of detail also for alpha-tested prop materials (foliage cards). "
-    "Their triangles are never dropped as detached parts, so most cards keep their full count.",
+    "Simplify cutout props at a distance",
     true, 0, true, 1 );
 
 // Recording-owner settings and counters; the console reads only the published frame.
@@ -33,7 +32,7 @@ float s_MaxError[2];
 unsigned s_Authored[2], s_Drawn[2];
 CInterlockedIntT<int64> s_Report[2];
 
-CON_COMMAND( r_dx12_prop_lod_report, "Reports native static-prop triangles before and after generated LOD." )
+CON_COMMAND( r_dx12_prop_lod_report, "Show prop triangle counts before and after LOD" )
 {
 	constexpr const char *kPassNames[] = { "depth", "color" };
 	for ( int pass = 0; pass < 2; ++pass )

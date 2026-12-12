@@ -2416,10 +2416,10 @@ struct MotionBlurHistory_t
 	float m_flNoRotationalMotionBlurUntil;
 };
 
-ConVar mat_motion_blur_shutter_time( "mat_motion_blur_shutter_time", "0.016667", FCVAR_ARCHIVE, "DX12 velocity motion blur exposure time in seconds.", true, 0.0f, false, 0.0f );
+ConVar mat_motion_blur_shutter_time( "mat_motion_blur_shutter_time", "0.016667", FCVAR_ARCHIVE, "Motion blur exposure in seconds", true, 0.0f, false, 0.0f );
 ConVar mat_motion_blur_viewmodel_strength( "mat_motion_blur_viewmodel_strength", "1", FCVAR_ARCHIVE,
-	"DX12 velocity motion blur: scale of the first-person viewmodel's own blur (0 keeps it sharp); the world and the viewmodel blur as separate layers", true, 0.0f, true, 2.0f );
-ConVar mat_motion_blur_static_skip( "mat_motion_blur_static_skip", "1", FCVAR_CHEAT, "Skip CPU-certified stationary DX12 velocity blur; 0 retains the reference pass for comparisons." );
+	"Motion blur strength on first-person models", true, 0.0f, true, 2.0f );
+ConVar mat_motion_blur_static_skip( "mat_motion_blur_static_skip", "1", FCVAR_CHEAT, "Skip motion blur when nothing moves" );
 
 struct MotionBlurReplayDX12
 {
