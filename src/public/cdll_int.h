@@ -877,6 +877,10 @@ public:
 	virtual void ManageAddonsForActiveSession( bool bIsVanilla, const char *pMissionName, const char *pGameMode ) = 0;
 	virtual void GetBackgroundMovie( char *pOutBuff, int nOutBuffSize ) = 0;
 	virtual void GetBackgroundMusic( char *pOutBuff, int nOutBuffSize, bool bMono ) = 0;
+
+	// The loaded map has no HDR lighting and runs as an HDR map on its LDR lumps, the stand-ins its .light is
+	// bound to (kShadowMapLdrStandIns, public/shadowmap_bsp.h).
+	virtual bool MapHasLdrStandInLighting( void ) = 0;
 };
 
 

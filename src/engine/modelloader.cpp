@@ -9,6 +9,7 @@
 #include "common.h"
 #include "modelloader.h"
 #include "hlight_engine.h"
+#include "hlight_bsp.h"
 #ifndef DEDICATED
 #include "cubemap_sidecar.h"
 #endif
@@ -341,6 +342,7 @@ public:
 
 	virtual bool	LastLoadedMapHasHDRLighting(void);
 	virtual bool	LastLoadedMapHasLightmapAlphaData( void );
+	virtual bool	LastLoadedMapHasLdrStandInLighting( void );
 	
 	void			DumpVCollideStats();
 
@@ -476,6 +478,7 @@ private:
 
 	bool				m_bMapRenderInfoLoaded;
 	bool				m_bMapHasHDRLighting;
+	bool				m_bMapHasLdrStandInLighting;
 
 	// Dynamic model support:
 	class CDynamicModelInfo
@@ -556,6 +559,9 @@ struct lumpfiles_t
 };
 static lumpfiles_t s_MapLumpFiles[ HEADER_LUMPS ];
 
+// Whether the map being loaded runs on its LDR lumps in the HDR lumps' place (Map_StandInLdrLighting). Main thread.
+static bool s_bMapLdrStandIn;
+
 CON_COMMAND( mem_vcollide, "Dumps the memory used by vcollides" )
 {
 	g_ModelLoader.DumpVCollideStats();
@@ -601,6 +607,28 @@ char *GetMapPathNameOnDisk( char *pDiskName, const char *pFullMapName, unsigned 
 int CMapLoadHelper::GetRefCount()
 {
 	return s_nMapLoadRecursion;
+}
+
+//-----------------------------------------------------------------------------
+// kShadowMapLdrStandIns: a map without HDR lighting whose .light was baked against its LDR lumps loads those in the
+// HDR lumps' place, so it runs as an HDR map lit by the same bytes the .light is bound to. Only this directory
+// changes; the file, its CRC and lump files keep the original bytes.
+//-----------------------------------------------------------------------------
+static void Map_StandInLdrLighting()
+{
+	s_bMapLdrStandIn = false;
+	lump_t *lumps = s_MapHeader.lumps;
+	if ( !ShadowMap_NeedsLdrStandIns( lumps[LUMP_FACES_HDR].filelen, lumps[LUMP_LIGHTING_HDR].filelen,
+			lumps[LUMP_LIGHTING].filelen ) )
+		return;
+	char light[MAX_PATH];
+	if ( !hlight::SidecarPath( s_szMapPathName, light, sizeof( light ) ) ||
+			!g_pFileSystem->FileExists( light, "GAME" ) )
+		return;
+	for ( const ShadowMapLdrStandIn &standIn : kShadowMapLdrStandIns )
+		lumps[standIn.hdr] = lumps[standIn.ldr];
+	s_bMapLdrStandIn = true;
+	DevMsg( "%s has no HDR lighting; its LDR lumps load as the HDR ones for %s\n", s_szMapPathName, light );
 }
 
 //-----------------------------------------------------------------------------
@@ -670,6 +698,8 @@ void CMapLoadHelper::Init( model_t *pMapModel, const char *pPathName )
 #ifndef DEDICATED
 	InitDLightGlobals( s_MapHeader.m_nVersion );
 #endif
+
+	Map_StandInLdrLighting();
 
 	s_pMap = &g_ModelLoader.m_worldBrushData;
 
@@ -3918,6 +3948,7 @@ void CModelLoader::Init( void )
 	m_pWorldModel = NULL;
 	m_bMapRenderInfoLoaded = false;
 	m_bMapHasHDRLighting = false;
+	m_bMapHasLdrStandInLighting = false;
 	g_bLoadedMapHasBakedPropLighting = false;
 	g_bBakedPropLightingStreams3 = false;
 	g_bHasIndirectOnlyInLightingStreams = false;
@@ -5225,6 +5256,7 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 	// HDR and features must be established first
 	COM_TimestampedLog( "  Map_CheckForHDR" );
 	m_bMapHasHDRLighting = Map_CheckForHDR( mod, mod->szPathName );
+	m_bMapHasLdrStandInLighting = s_bMapLdrStandIn;
 	if ( IsGameConsole() && !m_bMapHasHDRLighting )
 	{
 		Warning( "Map '%s' lacks exepected HDR data! 360 does not support accurate LDR visuals.\n", mod->szPathName );
@@ -5922,6 +5954,11 @@ bool CModelLoader::LastLoadedMapHasHDRLighting(void)
 bool CModelLoader::LastLoadedMapHasLightmapAlphaData( void )
 {
 	return g_bHasLightmapAlphaData;
+}
+
+bool CModelLoader::LastLoadedMapHasLdrStandInLighting( void )
+{
+	return m_bMapHasLdrStandInLighting;
 }
 
 //-----------------------------------------------------------------------------

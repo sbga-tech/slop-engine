@@ -170,6 +170,9 @@ public:
 
 	// BSP world submodel face range, indexed like the map's model lump (model 0 is the world). False past the end.
 	virtual bool		GetWorldSubmodelFaces( int index, int &firstFace, int &faceCount ) = 0;
+
+	// The last loaded map has no HDR lighting and runs on its LDR lumps in the HDR lumps' place for its .light.
+	virtual bool		LastLoadedMapHasLdrStandInLighting( void ) = 0;
 };
 
 extern IModelLoader *modelloader;

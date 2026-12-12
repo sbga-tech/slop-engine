@@ -746,6 +746,7 @@ public:
 	virtual void ManageAddonsForActiveSession( bool bIsVanilla, const char *pMissionName, const char *pGameMode ) OVERRIDE;
 	virtual void GetBackgroundMovie( char *pOutBuff, int nOutBuffSize ) OVERRIDE;
 	virtual void GetBackgroundMusic( char *pOutBuff, int nOutBuffSize, bool bMono ) OVERRIDE;
+	virtual bool MapHasLdrStandInLighting( void ) OVERRIDE;
 };
 
 
@@ -2743,6 +2744,11 @@ void CEngineClient::GetBackgroundMovie( char *pOutBuff, int nOutBuffSize )
 void CEngineClient::GetBackgroundMusic( char *pOutBuff, int nOutBuffSize, bool bMono )
 {
 	CL_GetBackgroundMusic( pOutBuff, nOutBuffSize, bMono );
+}
+
+bool CEngineClient::MapHasLdrStandInLighting( void )
+{
+	return modelloader->LastLoadedMapHasLdrStandInLighting();
 }
 
 

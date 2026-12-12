@@ -692,6 +692,10 @@ static float GetCurrentBloomScale( void )
 
 static void GetExposureRange( float *pflAutoExposureMin, float *pflAutoExposureMax )
 {
+	// A map on LDR stand-in lighting was lit for retail's LDR path: no eye adaptation, lightmaps drawn at the
+	// overbright factor. Its exposure stays locked there unless a tonemap controller sets its own bound.
+	const bool bLdrStandIn = engine->MapHasLdrStandInLighting();
+
 	// Get min
 	if ( ( g_bUseCustomAutoExposureMin ) && ( g_flCustomAutoExposureMin > 0.0f ) )
 	{
@@ -699,7 +703,7 @@ static void GetExposureRange( float *pflAutoExposureMin, float *pflAutoExposureM
 	}
 	else
 	{
-		*pflAutoExposureMin = mat_autoexposure_min.GetFloat();
+		*pflAutoExposureMin = bLdrStandIn ? OVERBRIGHT : mat_autoexposure_min.GetFloat();
 	}
 
 	// Get max
@@ -709,7 +713,7 @@ static void GetExposureRange( float *pflAutoExposureMin, float *pflAutoExposureM
 	}
 	else
 	{
-		*pflAutoExposureMax = mat_autoexposure_max.GetFloat();
+		*pflAutoExposureMax = bLdrStandIn ? OVERBRIGHT : mat_autoexposure_max.GetFloat();
 	}
 
 	// Override
