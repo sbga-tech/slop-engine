@@ -9,6 +9,8 @@
 #include "server.h"
 #include "ivoiceserver.h"
 
+#include "serverhooks.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -30,6 +32,8 @@ public:
 	
 	virtual bool	SetClientListening(int iReceiver, int iSender, bool bListen)
 	{
+		auto original = [&]() -> bool
+		{
 		// Make into client indices..
 		--iReceiver;
 		--iSender;
@@ -48,6 +52,8 @@ public:
 		cl->m_VoiceStreams.Set( iReceiver, bListen?1:0 );
 
 		return true;
+		};
+		return g_ServerEnginePoints.m_SetClientListening.Invoke( original, iReceiver, iSender, bListen );
 	}	
 	virtual bool	SetClientProximity(int iReceiver, int iSender, bool bUseProximity)
 	{

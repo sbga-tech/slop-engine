@@ -32,6 +32,8 @@
 #include "tier0/etwprof.h"
 #include "tier0/vprof.h"
 
+#include "serverhooks.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -825,10 +827,17 @@ void Cmd_Shutdown( void )
 //-----------------------------------------------------------------------------
 // FIXME: Remove this! This is a temporary hack to deal with backward compat
 //-----------------------------------------------------------------------------
+// Written only at server DLL load/unload, before/after dispatch on the server thread.
+ServerHooks::CEnginePoints g_ServerEnginePoints;
+using ServerHooks::CEnginePoints;
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CEnginePoints, CEnginePoints, SERVER_ENGINE_POINTS_VERSION, g_ServerEnginePoints );
+
 void Cmd_Dispatch( const ConCommandBase *pCommand, const CCommand &command )
 {
 	ConCommand *pConCommand = const_cast<ConCommand*>( static_cast<const ConCommand*>( pCommand ) );
-	pConCommand->Dispatch( command );
+	const CCommand *pArgs = &command;
+	auto original = [&]() { pConCommand->Dispatch( *pArgs ); };
+	g_ServerEnginePoints.m_Dispatch.Invoke( original, pConCommand, pArgs );
 }
 
 

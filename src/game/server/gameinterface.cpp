@@ -154,6 +154,8 @@ IUploadGameStats *gamestatsuploader = NULL;
 #endif // !NO_STEAM
 
 
+#include "serverhooks.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -709,6 +711,52 @@ static bool InitGameSystems( CreateInterfaceFn appSystemFactory )
 CServerGameDLL g_ServerGameDLL;
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameDLL, IServerGameDLL, INTERFACEVERSION_SERVERGAMEDLL, g_ServerGameDLL);
 
+// The server thread owns both tables. No listener may survive its bridge DLL.
+static ServerHooks::CGamePoints s_GamePoints;
+static ServerHooks::CEnginePoints *s_pEnginePoints;
+static ServerHooks::IServerBridge *s_pBridge;
+static CSysModule *s_pBridgeModule;
+
+static void UnloadServerBridge()
+{
+	if ( !s_pBridgeModule )
+		return;
+	if ( s_pBridge )
+		s_pBridge->Unload();
+	s_GamePoints = {};
+	if ( s_pEnginePoints )
+		*s_pEnginePoints = {};
+	s_pEnginePoints = nullptr;
+	s_pBridge = nullptr;
+	Sys_UnloadModule( s_pBridgeModule );
+	s_pBridgeModule = nullptr;
+}
+
+static void LoadServerBridge( CreateInterfaceFn engineFactory )
+{
+	// Native code must come from the writable game directory, never a mounted addon.
+	char root[MAX_PATH], path[MAX_PATH];
+	engine->GetGameDir( root, sizeof( root ) );
+	V_AppendSlash( root, sizeof( root ) );
+	V_strcat_safe( root, "addons/sourcemod" );
+	V_ComposeFileName( root, "bin/x64/sourcemod.left4slop2.dll", path, sizeof( path ) );
+	if ( !filesystem->FileExists( path ) )
+		return;
+
+	s_pBridgeModule = Sys_LoadModule( path );
+	CreateInterfaceFn factory = Sys_GetFactory( s_pBridgeModule );
+	if ( factory )
+	{
+		s_pEnginePoints = static_cast<ServerHooks::CEnginePoints *>( engineFactory( SERVER_ENGINE_POINTS_VERSION, nullptr ) );
+		s_pBridge = static_cast<ServerHooks::IServerBridge *>( factory( SERVER_BRIDGE_VERSION, nullptr ) );
+		if ( s_pBridge && s_pEnginePoints &&
+			s_pBridge->Load( engineFactory, Sys_GetFactoryThis(), gpGlobals, root, s_GamePoints, *s_pEnginePoints ) )
+			return;
+	}
+	Warning( "Failed to load %s (%s)\n", path, SERVER_BRIDGE_VERSION );
+	UnloadServerBridge();
+}
+
 bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory, 
 		CreateInterfaceFn physicsFactory, CreateInterfaceFn fileSystemFactory, 
 		CGlobalVars *pGlobals)
@@ -917,6 +965,8 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 	// try to get debug overlay, may be NULL if on HLDS
 	debugoverlay = (IVDebugOverlay *)appSystemFactory( VDEBUG_OVERLAY_INTERFACE_VERSION, NULL );
 
+	if ( bInitSuccess )
+		LoadServerBridge( appSystemFactory );
 	return bInitSuccess;
 }
 
@@ -945,6 +995,7 @@ void CServerGameDLL::PostToolsInit()
 
 void CServerGameDLL::DLLShutdown( void )
 {
+	UnloadServerBridge();
 
 	// Due to dependencies, these are not autogamesystems
 	ModelSoundsCacheShutdown();
@@ -1170,6 +1221,8 @@ bool CServerGameDLL::SupportsSaveRestore()
 // Called any time a new level is started (after GameInit() also on level transitions within a game)
 bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, char const *pOldLevel, char const *pLandmarkName, bool loadGame, bool background )
 {
+	auto original = [&]() -> bool
+	{
 	VPROF("CServerGameDLL::LevelInit");
 	ShadowMapTransmit_LevelShutdown();
 	if ( GetWorldEntity() )
@@ -1290,6 +1343,9 @@ bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, 
 	if ( GetWorldEntity() )
 		GetWorldEntity()->RefreshShadowMapTransmitReady();
 	return true;
+	};
+	return s_GamePoints.m_LevelInit.Invoke( original, pMapName, pMapEntities, pOldLevel,
+		pLandmarkName, loadGame, background );
 }
 
 //-----------------------------------------------------------------------------
@@ -1318,6 +1374,8 @@ bool g_bCheckForChainedActivate;
 
 void CServerGameDLL::ServerActivate( edict_t *pEdictList, int edictCount, int clientMax )
 {
+	auto original = [&]()
+	{
 	// HACKHACK: UNDONE: We need to redesign the main loop with respect to save/load/server activate
 	if ( g_InRestore )
 		return;
@@ -1363,6 +1421,8 @@ void CServerGameDLL::ServerActivate( edict_t *pEdictList, int edictCount, int cl
 #if defined( CSTRIKE_DLL ) && !defined( TERROR ) // BOTPORT: TODO: move these ifdefs out
 	TheBots->ServerActivate();
 #endif
+	};
+	return s_GamePoints.m_ServerActivate.Invoke( original, pEdictList, edictCount, clientMax );
 }
 
 //-----------------------------------------------------------------------------
@@ -1372,6 +1432,8 @@ ConVar  trace_report( "trace_report", "0" );
 
 void CServerGameDLL::GameFrame( bool simulating )
 {
+	auto original = [&]()
+	{
 	VPROF( "CServerGameDLL::GameFrame" );
 
 	// Don't run frames until fully restored
@@ -1471,6 +1533,8 @@ void CServerGameDLL::GameFrame( bool simulating )
 	g_NetworkPropertyEventMgr.FireEvents();
 
 	gpGlobals->frametime = oldframetime;
+	};
+	return s_GamePoints.m_GameFrame.Invoke( original, simulating );
 }
 
 //-----------------------------------------------------------------------------
@@ -1528,6 +1592,8 @@ void CServerGameDLL::PreClientUpdate( bool simulating )
 
 void CServerGameDLL::Think( bool finalTick )
 {
+	auto original = [&]()
+	{
 	if ( m_fAutoSaveDangerousTime != 0.0f && m_fAutoSaveDangerousTime < gpGlobals->curtime )
 	{
 		// The safety timer for a dangerous auto save has expired
@@ -1553,15 +1619,20 @@ void CServerGameDLL::Think( bool finalTick )
 	{
 		g_pServerDemoSystem->Think();
 	}
+	};
+	return s_GamePoints.m_Think.Invoke( original, finalTick );
 }
 
 void CServerGameDLL::OnQueryCvarValueFinished( QueryCvarCookie_t iCookie, edict_t *pPlayerEntity, EQueryCvarValueStatus eStatus, const char *pCvarName, const char *pCvarValue )
 {
+	s_GamePoints.m_QueryFinished.Invoke( []() {}, iCookie, pPlayerEntity, eStatus, pCvarName, pCvarValue );
 }
 
 // Called when a level is shutdown (including changing levels)
 void CServerGameDLL::LevelShutdown( void )
 {
+	auto original = [&]()
+	{
 	ShadowMapTransmit_LevelShutdown();
 	if ( GetWorldEntity() )
 		GetWorldEntity()->RefreshShadowMapTransmitReady();
@@ -1596,6 +1667,8 @@ void CServerGameDLL::LevelShutdown( void )
 	{
 		g_pServerDemoSystem->OnShutdownLevel();
 	}
+	};
+	return s_GamePoints.m_LevelShutdown.Invoke( original );
 }
 
 //-----------------------------------------------------------------------------
@@ -2436,6 +2509,8 @@ void CServerGameDLL::PrecacheParticleSystemFile( const char *pParticleSystemFile
 
 void CServerGameDLL::ServerHibernationUpdate( bool bHibernating )
 {
+	auto original = [&]()
+	{
 	m_bIsHibernating = bHibernating;
 
 	if ( m_bIsHibernating && TheDirector && TerrorGameRules() )
@@ -2479,6 +2554,8 @@ void CServerGameDLL::ServerHibernationUpdate( bool bHibernating )
 			}
 		}
 	}
+	};
+	return s_GamePoints.m_ServerHibernationUpdate.Invoke( original, bHibernating );
 }
 
 //-----------------------------------------------------------------------------
@@ -3243,7 +3320,11 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameClients, IServerGameClients, INTERF
 //-----------------------------------------------------------------------------
 bool CServerGameClients::ClientConnect( edict_t *pEdict, const char *pszName, const char *pszAddress, char *reject, int maxrejectlen )
 {	
+	auto original = [&]()
+	{
 	return g_pGameRules->ClientConnected( pEdict, pszName, pszAddress, reject, maxrejectlen );
+	};
+	return s_GamePoints.m_ClientConnect.Invoke( original, pEdict, pszName, pszAddress, reject, maxrejectlen );
 }
 
 //-----------------------------------------------------------------------------
@@ -3280,6 +3361,8 @@ void CServerGameClients::ClientActive( edict_t *pEdict, bool bLoadGame )
 //-----------------------------------------------------------------------------
 void CServerGameClients::ClientDisconnect( edict_t *pEdict )
 {
+	auto original = [&]()
+	{
 	extern bool	g_fGameOver;
 
 	CBasePlayer *player = ( CBasePlayer * )CBaseEntity::Instance( pEdict );
@@ -3321,10 +3404,14 @@ void CServerGameClients::ClientDisconnect( edict_t *pEdict )
 		player->ClearPlayerSimulationList();
 #endif
 	}
+	};
+	return s_GamePoints.m_ClientDisconnect.Invoke( original, pEdict );
 }
 
 void CServerGameClients::ClientPutInServer( edict_t *pEntity, const char *playername )
 {
+	auto original = [&]()
+	{
 	if ( g_pClientPutInServerOverride )
 		g_pClientPutInServerOverride( pEntity, playername );
 	else
@@ -3342,12 +3429,19 @@ void CServerGameClients::ClientPutInServer( edict_t *pEntity, const char *player
 
 		pPlayer->SetSplitScreenPlayer( bIsSplitScreenPlayer, pAttachedTo );
 	}
+	};
+	return s_GamePoints.m_ClientPutInServer.Invoke( original, pEntity, playername );
 }
 
 void CServerGameClients::ClientCommand( edict_t *pEntity, const CCommand &args )
 {
-	CBasePlayer *pPlayer = ToBasePlayer( GetContainingEntity( pEntity ) );
-	::ClientCommand( pPlayer, args );
+	const CCommand *pArgs = &args;
+	auto original = [&]()
+	{
+		CBasePlayer *pPlayer = ToBasePlayer( GetContainingEntity( pEntity ) );
+		::ClientCommand( pPlayer, *pArgs );
+	};
+	s_GamePoints.m_ClientCommand.Invoke( original, pEntity, pArgs );
 }
 
 //-----------------------------------------------------------------------------
@@ -3358,6 +3452,8 @@ void CServerGameClients::ClientCommand( edict_t *pEntity, const CCommand &args )
 //-----------------------------------------------------------------------------
 void CServerGameClients::ClientSettingsChanged( edict_t *pEdict )
 {
+	auto original = [&]()
+	{
 	// Is the client spawned yet?
 	if ( !pEdict->GetUnknown() )
 		return;
@@ -3428,6 +3524,8 @@ void CServerGameClients::ClientSettingsChanged( edict_t *pEdict )
 #undef QUICKGETCVARVALUE
 
 	g_pGameRules->ClientSettingsChanged( player );
+	};
+	return s_GamePoints.m_ClientSettingsChanged.Invoke( original, pEdict );
 }
 
 
@@ -3694,7 +3792,8 @@ void CServerGameClients::PostClientMessagesSent( void )
 // Sets the client index for the client who typed the command into his/her console
 void CServerGameClients::SetCommandClient( int index )
 {
-	g_nCommandClientIndex = index;
+	auto original = [&]() { g_nCommandClientIndex = index; };
+	s_GamePoints.m_SetCommandClient.Invoke( original, index );
 }
 
 int	CServerGameClients::GetReplayDelay( edict_t *pEdict, int &entity )
@@ -3894,6 +3993,8 @@ public:
 // The client has submitted a keyvalues command
 void CServerGameClients::ClientCommandKeyValues( edict_t *pEntity, KeyValues *pKeyValues )
 {
+	auto original = [&]()
+	{
 	CBasePlayer *pPlayer = ( CBasePlayer * )CBaseEntity::Instance( pEntity );
 	pPlayer;
 
@@ -3927,6 +4028,8 @@ void CServerGameClients::ClientCommandKeyValues( edict_t *pEntity, KeyValues *pK
 		WRITE_SHORT( ACHIEVEMENT_L4D_HELP_FREE_CHRISTMAS_PLAYER_SURVIVE );
 		MessageEnd();
 	}
+	};
+	return s_GamePoints.m_ClientCommandKeyValues.Invoke( original, pEntity, pKeyValues );
 }
 
 void CServerGameClients::ClientFullyConnect( edict_t *pEdict )

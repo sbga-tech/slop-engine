@@ -18,6 +18,8 @@
 #include "networkstringtableserver.h"
 #include "matchmaking/imatchframework.h"
 
+#include "serverhooks.h"
+
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
 
@@ -702,6 +704,8 @@ bool CServerPlugin::BNetworkCryptKeyValidate( uint32 unFromIP, uint16 usFromPort
 //---------------------------------------------------------------------------------
 void  CServerPlugin::CreateMessage( edict_t *pEntity, DIALOG_TYPE type, KeyValues *data, IServerPluginCallbacks *plugin )
 {
+	auto original = [&]()
+	{
 	if ( !pEntity )
 	{
 		ConMsg( "Invaid pEntity\n" );
@@ -744,6 +748,8 @@ void  CServerPlugin::CreateMessage( edict_t *pEntity, DIALOG_TYPE type, KeyValue
 	menu.set_menu_key_values( buf.Base(), buf.TellPut() );
 
 	client->SendNetMsg( menu );
+	};
+	return g_ServerEnginePoints.m_CreateMessage.Invoke( original, pEntity, type, data, plugin );
 }
 
 void CServerPlugin::ClientCommand( edict_t *pEntity, const char *cmd )

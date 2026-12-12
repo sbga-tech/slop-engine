@@ -18,6 +18,8 @@
 #include "tier1/tokenset.h"
 #include "gameeventtransmitter.h"
 
+#include "serverhooks.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -437,12 +439,16 @@ IGameEvent *CGameEventManager::CreateEvent( const char *name, bool bForce, int *
 ConVar display_game_events("display_game_events", "0", FCVAR_CHEAT );
 bool CGameEventManager::FireEvent( IGameEvent *event, bool bServerOnly )
 {
+	auto original = [&]()
+	{
 	if( display_game_events.GetBool() )
 	{
 		Msg("Game Event Fired: %s\n", event->GetName() );
 	}
 
 	return FireEventIntern( event, bServerOnly, false );
+	};
+	return g_ServerEnginePoints.m_FireEvent.Invoke( original, event, bServerOnly );
 }
 
 bool CGameEventManager::FireEventClientSide( IGameEvent *event )

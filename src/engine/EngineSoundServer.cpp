@@ -24,6 +24,8 @@
 #endif
 #include "SoundEmitterSystem/isoundemittersystembase.h"
 
+#include "serverhooks.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -341,6 +343,9 @@ int CEngineSoundServer::EmitSound( IRecipientFilter& filter, int iEntIndex, int 
 	float flVolume, soundlevel_t iSoundLevel, int nSeed, int iFlags, int iPitch, 
 	const Vector *pOrigin, const Vector *pDirection, CUtlVector< Vector >* pUtlVecOrigins, bool bUpdatePositions, float soundtime /*= 0.0f*/, int speakerentity /*= -1*/, const CSoundParameters* pAdditionalParams /*=nullptr*/ )
 {
+	IRecipientFilter *pFilter = &filter;
+	auto original = [&]() -> int
+	{
 	VPROF( "CEngineSoundServer::EmitSound" );
 	if ( pSample && TestSoundChar(pSample, CHAR_SENTENCE) )
 	{
@@ -348,7 +353,7 @@ int CEngineSoundServer::EmitSound( IRecipientFilter& filter, int iEntIndex, int 
 		VOX_LookupString( PSkipSoundChars(pSample), &iSentenceIndex );
 		if (iSentenceIndex >= 0)
 		{
-			EmitSentenceByIndex( filter, iEntIndex, iChannel, iSentenceIndex, flVolume,
+			EmitSentenceByIndex( *pFilter, iEntIndex, iChannel, iSentenceIndex, flVolume,
 				iSoundLevel, nSeed, iFlags, iPitch, pOrigin, pDirection, pUtlVecOrigins, bUpdatePositions, soundtime, speakerentity );
 		}
 		else
@@ -358,10 +363,14 @@ int CEngineSoundServer::EmitSound( IRecipientFilter& filter, int iEntIndex, int 
 	}
 	else
 	{
-		EmitSoundInternal( filter, iEntIndex, iChannel, pSoundEntry, iSoundEntryHash, pSample, flVolume, iSoundLevel, nSeed,
+		EmitSoundInternal( *pFilter, iEntIndex, iChannel, pSoundEntry, iSoundEntryHash, pSample, flVolume, iSoundLevel, nSeed,
 			iFlags, iPitch, pOrigin, pDirection, pUtlVecOrigins, bUpdatePositions, soundtime, speakerentity, pAdditionalParams );
 	}
 	return -1;	// Negative for unsupported feature.
+	};
+	return g_ServerEnginePoints.m_EmitSound.Invoke( original, pFilter, iEntIndex, iChannel, pSoundEntry,
+		iSoundEntryHash, pSample, flVolume, iSoundLevel, nSeed, iFlags, iPitch, pOrigin, pDirection,
+		pUtlVecOrigins, bUpdatePositions, soundtime, speakerentity, pAdditionalParams );
 }
 
 void BuildRecipientList( CUtlVector< edict_t * >& list, const IRecipientFilter& filter )

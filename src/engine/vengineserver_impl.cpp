@@ -54,6 +54,8 @@
 #include "hltvserver.h"
 #include "lightcache.h"
 
+#include "serverhooks.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -325,6 +327,8 @@ public:
 
 	virtual void ChangeLevel( const char* s1, const char* s2)
 	{
+		auto original = [&]()
+		{
 		static	int	last_spawncount;
 		
 		// make sure we don't issue two changelevels
@@ -350,6 +354,8 @@ public:
 		}
 		
 		Cbuf_AddText( CBUF_SERVER, cmd );
+		};
+		return g_ServerEnginePoints.m_ChangeLevel.Invoke( original, s1, s2 );
 	}
 	
 	
@@ -1135,6 +1141,8 @@ public:
 	// Begins a user message; MessageEnd validates it through the game DLL and sends it.
 	virtual bf_write *UserMessageBegin( IRecipientFilter *filter, int msg_type, const char *pchMsgName )
 	{
+		auto original = [&]() -> bf_write *
+		{
 		if ( s_MsgData.started )
 		{
 			Sys_Error( "UserMessageBegin:  New message started before matching call to EndMessage.\n " );
@@ -1154,6 +1162,8 @@ public:
 		s_MsgData.userMsgOut.Reset();
 
 		return &s_MsgData.userMsgOut;
+		};
+		return g_ServerEnginePoints.m_UserMessageBegin.Invoke( original, filter, msg_type, pchMsgName );
 	}
 	
 	// Validates the open message: entity messages by size, user messages through the game DLL
@@ -1206,6 +1216,8 @@ public:
 	
 	virtual void MessageEnd( void )
 	{
+		auto original = [&]()
+		{
 		if ( !s_MsgData.started )
 		{
 			Sys_Error( "MESSAGE_END called with no active message\n" );
@@ -1247,6 +1259,8 @@ public:
 		}
 		
 		s_MsgData.Reset(); // clear message data
+		};
+		return g_ServerEnginePoints.m_MessageEnd.Invoke( original );
 	}
 	
 	virtual void SendUserMessage( IRecipientFilter& filter, int message, const ::google::protobuf::Message &msg ) OVERRIDE
@@ -1291,6 +1305,8 @@ public:
 	/* single print to a specific client */
 	virtual void ClientPrintf( edict_t *pEdict, const char *szMsg )
 	{
+		auto original = [&]()
+		{
 		int entnum = NUM_FOR_EDICT( pEdict );
 		
 		if (entnum < 1 || entnum > sv.GetClientCount() )
@@ -1300,6 +1316,8 @@ public:
 		}
 		
 		sv.Client(entnum-1)->ClientPrintf( "%s", szMsg );
+		};
+		return g_ServerEnginePoints.m_ClientPrintf.Invoke( original, pEdict, szMsg );
 	}
 	
 #ifdef DEDICATED
@@ -2303,6 +2321,9 @@ static void WriteReliableEvent( const SendTable *pST, float delay, int classID, 
 //-----------------------------------------------------------------------------
 void CVEngineServer::PlaybackTempEntity( IRecipientFilter& filter, float delay, const void *pSender, const SendTable *pST, int classID  )
 {
+	IRecipientFilter *pFilter = &filter;
+	auto original = [&]()
+	{
 	VPROF( "PlaybackTempEntity" );
 
 	// don't add more events to a snapshot than a client can receive
@@ -2325,16 +2346,16 @@ void CVEngineServer::PlaybackTempEntity( IRecipientFilter& filter, float delay, 
 		return;
 	}
 	
-	bool bSendReliable = filter.IsReliable();
+	bool bSendReliable = pFilter->IsReliable();
 
 	// Reliable events are sent one by one to each recipient
 	// Unreliable events are queued below and added to delta update packet if there is space...
 	if ( bSendReliable )
 	{
-		int c = filter.GetRecipientCount();
+		int c = pFilter->GetRecipientCount();
 		for ( int slot = 0; slot < c; slot++ )
 		{
-			int index = filter.GetRecipientIndex( slot );
+			int index = pFilter->GetRecipientIndex( slot );
 			if ( index < 1 || index > sv.GetClientCount() )
 				continue;
 			CGameClient *cl = sv.Client( index - 1 );
@@ -2352,7 +2373,7 @@ void CVEngineServer::PlaybackTempEntity( IRecipientFilter& filter, float delay, 
 	CEventInfo *newEvent = new CEventInfo;
 
 	//copy client filter
-	newEvent->filter.AddPlayersFromFilter( &filter );
+	newEvent->filter.AddPlayersFromFilter( pFilter );
 
 	newEvent->classID	= classID;
 	newEvent->pSendTable= pST;
@@ -2362,6 +2383,8 @@ void CVEngineServer::PlaybackTempEntity( IRecipientFilter& filter, float delay, 
 
 	// add to list
 	sv.m_TempEntities[sv.m_TempEntities.AddToTail()] = newEvent;
+	};
+	return g_ServerEnginePoints.m_PlaybackTempEntity.Invoke( original, pFilter, delay, pSender, pST, classID );
 }
 
 int	CVEngineServer::CheckAreasConnected( EnginePVSContext_t *pContext, int area1, int area2 )
@@ -2419,7 +2442,7 @@ client_textmessage_t *CVEngineServer::TextMessageGet( const char *pName )
 
 void CVEngineServer::LogPrint(const char * msg)
 {
-	g_Log.Print( msg );
+	g_ServerEnginePoints.m_LogPrint.Invoke( [&]() { g_Log.Print( msg ); }, msg );
 }
 bool CVEngineServer::IsLogEnabled()
 {
@@ -2477,7 +2500,7 @@ void CVEngineServer::ClearSaveDirAfterClientLoad()
 
 const char* CVEngineServer::GetMapEntitiesString()
 {
-	return CM_EntityString();
+	return g_ServerEnginePoints.m_GetMapEntitiesString.Invoke( []() { return CM_EntityString(); } );
 }
 
 //-----------------------------------------------------------------------------
