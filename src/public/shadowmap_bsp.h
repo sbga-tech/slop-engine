@@ -176,7 +176,7 @@ struct ShadowMapBspLumpInfo
 
 // A map compiled without HDR lighting (no HDR faces, no HDR lighting, but LDR lighting) still takes a .light: its LDR
 // lumps stand in for the HDR ones. The baker binds the .light to them, the game loads them in the HDR lumps' place for
-// such a map with a .light (BSP21 adapter), and the lump directory read for .light validation reports them there too,
+// such a map with a .light (CMapLoadHelper::Init), and the lump directory read for .light validation reports them there too,
 // so the engine, the .light identities, the server's checks and the lump hooks all see the same bytes.
 struct ShadowMapLdrStandIn { uint32 hdr, ldr; };
 static const ShadowMapLdrStandIn kShadowMapLdrStandIns[] = {
