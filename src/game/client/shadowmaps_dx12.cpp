@@ -1199,6 +1199,17 @@ struct ShadowAtlas_t
 	ShadowPage target;
 };
 ShadowAtlas_t g_StaticAtlas;
+
+// A rigid prop can move every frame. Keep the world and immutable depth underneath the last budget's
+// charts, not a second full atlas. Main view only; copies and rigid draws are ordered on the same queue.
+struct StaticBase_t
+{
+	int owner, face;
+	uint64 version;
+};
+StaticBase_t g_StaticBases[kStaticChartsPerFrame];
+ShadowPage g_StaticBaseDepth = nullptr;
+
 int StaticSlotSize( int level ) { return kStaticSlotMax >> level; }
 
 void ResetStaticAtlas()
@@ -1577,6 +1588,8 @@ CShadowViewData *g_SlotView=NULL;
 void ResetStaticCharts()
 {
 	DestroyTarget(g_StaticAtlas.target);
+	DestroyTarget( g_StaticBaseDepth );
+	memset( g_StaticBases, 0, sizeof( g_StaticBases ) );
 	ResetStaticAtlas();
 	for ( int l=0;l<g_Locals.Count();++l ) for ( int f=0;f<6;++f ) g_Locals[l].staticChart[f]=StaticChart_t();
 	for ( int l=0;l<g_Dynamic.Count();++l ) for ( int f=0;f<6;++f ) g_Dynamic[l].staticChart[f]=StaticChart_t();
@@ -2460,6 +2473,7 @@ bool ShadowResolutionTargetsIdle()
 	if ( !TargetIdle(g_SunCascades.clean) || !TargetIdle(g_SunCascades.work) || !TargetIdle(g_SunCascades.rigid) ) return false;
 	if ( !TargetIdle(g_StaticSunWork) || !TargetIdle(g_StaticSunClean) || !TargetIdle(g_ViewModelSun) ) return false;
 	if ( !TargetIdle(g_StaticAtlas.target) ) return false;
+	if ( !TargetIdle( g_StaticBaseDepth ) ) return false;
 	for ( int s=0;s<g_SunSpares.Count();++s ) if ( !TargetIdle(g_SunSpares[s].target) ) return false;
 	if ( !TargetIdle(g_SunSkyTarget) ) return false;
 	return true;
@@ -2487,7 +2501,7 @@ uint64 ShadowLevelBytes( int level )
 	const uint64 workSide=MIN((uint64)DX12_SHADOW_STATIC_ATLAS_SIZE,(uint64)r.local*8);
 	const uint64 workPage=workSide*workSide;
 	const uint64 staticAtlas=uint64(kStaticAtlasWidth)*kStaticAtlasHeight;
-	return 4*( 3*atlas+viewModel+2*sun+workPage+staticAtlas );
+	return 4 * ( 3 * atlas + viewModel + 2 * sun + workPage + staticAtlas + kStaticChartsPerFrame * local );
 }
 // The highest level up to the requested one whose shadow targets fit r_shadowmap_vram_limit of the dedicated video
 // memory, given what the process uses without them. Over that the frame cannot be held in video memory at all, and a
@@ -3364,12 +3378,20 @@ bool CreateStaticAtlasTarget()
 		RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
 		0, RenderTargetDescDX12::ClearDepthZero } );
 	if ( g_StaticAtlas.target ) g_StaticAtlas.target->AddRef();
+	if ( g_StaticAtlas.target )
+	{
+		g_StaticBaseDepth = g_PassMaterials->CreateRenderTarget( { "shadow_static_base",
+			kStaticChartsPerFrame * g_ShadowRes.local, g_ShadowRes.local, RT_SIZE_LITERAL, IMAGE_FORMAT_R32F,
+			MATERIAL_RT_DEPTH_ONLY, 0, 0, RenderTargetDescDX12::ClearDepthZero } );
+		if ( g_StaticBaseDepth )
+			g_StaticBaseDepth->AddRef();
+	}
 	materials->EndRenderTargetAllocation();
 	materials->FinishRenderTargetAllocation();
 	return g_StaticAtlas.target!=NULL;
 }
 // One chart's static layer: world, static props, the certified rigid (unanimated) casters and fixed detail.
-bool RenderStaticChart( CShadowViewData &data, int owner, int face )
+bool RenderStaticChart( CShadowViewData &data, int owner, int face, int slot )
 {
 	LocalLight_t &local=LightByOwner(owner);
 	StaticChart_t &chart=local.staticChart[face];
@@ -3390,10 +3412,30 @@ bool RenderStaticChart( CShadowViewData &data, int owner, int face )
 	for ( int c=0;c<data.casters.Count();++c )
 		data.casters[c].rigid=!data.casters[c].immutable && data.casterKeys[c].certified;
 	data.Lease( g_StaticAtlas.target );
-	const bool fixedDetail=DetailObjectSystem()->HasShadowCasters(volume,false);
-	// RenderDepth rejects immutable and dynamic casters in one pass; min-merged depth makes the two passes equivalent.
-	if ( !RenderDepth(data,g_StaticAtlas.target,chart.x,chart.y,chart.size,view,volume,true,true,true,false,
-		fixedDetail,false,SHADOWMAP_DYNAMIC_ALL,NULL,NULL,NULL) ) return false;
+	// Only cache a refresh. Cold placements, budget overflow at prime time and larger charts draw directly.
+	// A version identifies the previous commit of this exact face. A placement change clears chart.valid.
+	const bool refresh = slot < kStaticChartsPerFrame && g_StaticBaseDepth && chart.size <= g_ShadowRes.local &&
+		owner < g_Locals.Count() && chart.valid && chart.staticGeneration == g_StaticGeneration &&
+		chart.mapGeneration == g_MapGeneration && chart.registrationGeneration == g_StaticLayerGeneration &&
+		chart.nearDepth == nearDepth && chart.farDepth == farDepth &&
+		!memcmp( chart.matrix, &clip[0][0], sizeof( chart.matrix ) );
+	const int baseX = slot * g_ShadowRes.local;
+	if ( refresh && g_StaticBases[slot].owner == owner && g_StaticBases[slot].face == face &&
+		g_StaticBases[slot].version == chart.version )
+	{
+		CopyDepthRectTo( data, g_StaticAtlas.target, chart.x, chart.y, g_StaticBaseDepth, baseX, 0,
+			chart.size, chart.size );
+	}
+	else
+	{
+		const bool fixedDetail = DetailObjectSystem()->HasShadowCasters( volume, false );
+		if ( !RenderDepth( data, g_StaticAtlas.target, chart.x, chart.y, chart.size, view, volume, true, true, true,
+			false, fixedDetail ) )
+			return false;
+		if ( refresh )
+			CopyDepthRectTo( data, g_StaticBaseDepth, baseX, 0, g_StaticAtlas.target, chart.x, chart.y,
+				chart.size, chart.size );
+	}
 	if ( !RenderDepth(data,g_StaticAtlas.target,chart.x,chart.y,chart.size,view,volume,false,false,false,true,
 		false,false,SHADOWMAP_DYNAMIC_RIGID,NULL,NULL,NULL) ) return false;
 	memcpy(chart.matrix,&clip[0][0],sizeof(chart.matrix));
@@ -3403,6 +3445,8 @@ bool RenderStaticChart( CShadowViewData &data, int owner, int face )
 	chart.valid=true; chart.dirty=false; chart.mapGeneration=g_MapGeneration;
 	chart.staticGeneration=g_StaticGeneration; chart.registrationGeneration=g_StaticLayerGeneration;
 	if ( !++chart.version ) ++chart.version;
+	if ( refresh )
+		g_StaticBases[slot] = { owner, face, chart.version };
 	++data.stats.staticChartRenders; ++g_StaticRendersTotal;
 	return true;
 }
@@ -3506,7 +3550,7 @@ bool RenderStaticCharts( CShadowViewData &data, bool prime )
 	const int budget=prime ? kStaticPrimeCharts : kStaticChartsPerFrame;
 	const int renderCount=MIN(g_StaticPending.Count(),budget);
 	for ( int i=0;i<renderCount;++i )
-		if ( !RenderStaticChart(data,g_StaticPending[i].owner,g_StaticPending[i].face) ) return false;
+		if ( !RenderStaticChart( data, g_StaticPending[i].owner, g_StaticPending[i].face, i ) ) return false;
 	data.stats.staticPending=g_StaticPendingCharts-(uint32)renderCount;
 	data.stats.staticTexels=g_StaticAtlas.texels;
 	if ( prime ) g_StaticPrimed=true;
