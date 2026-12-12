@@ -3,6 +3,7 @@
 // Author: Michael Booth, Copyright 2005 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "fmtstr.h"
 #include "team.h"
 #include "physobj.h"
@@ -494,8 +495,11 @@ bool CDirectorVersusMode::SurvivorsCanLevelChange( void )
 	return true;
 }
 
+__declspec( noinline )
 void CDirectorVersusMode::EndVersusModeRound( bool bSurvivorsWon )
 {
+	return Named::CDirectorVersusMode_EndVersusModeRound.Invoke( [&]() -> void
+	{
 	if ( !IsVersusMode() || !IsVersusActive() )
 		return;
 
@@ -577,6 +581,7 @@ void CDirectorVersusMode::EndVersusModeRound( bool bSurvivorsWon )
 			gameeventmanager->FireEvent( newEvent );
 		}
 	}
+	}, this, bSurvivorsWon );
 }
 
 void CDirectorVersusMode::ForceVersusStart()
@@ -995,8 +1000,11 @@ void CDirectorVersusMode::UpdateMarkersReached( void )
 // If there are no values for the current mission + map number, this will return false. 
 // If there are some values, this will return true. 
 // Any values not specified will remain unchanged. 
+__declspec( noinline )
 bool CDirectorVersusMode::GetMissionVersusBossSpawning(float &flMinFlow, float &flMaxFlow, float &flTankChance, float &flWitchChance)
 {
+	return Named::CDirectorVersusMode_GetMissionVersusBossSpawning.Invoke( [&]() -> bool
+	{
 	KeyValues *chapter = CTerrorGameRules::GetMissionCurrentMap();
 	if ( !chapter )
 		return false;
@@ -1013,4 +1021,5 @@ bool CDirectorVersusMode::GetMissionVersusBossSpawning(float &flMinFlow, float &
 	//DevMsg( "Chapter_VersusBossSpawning %f %f %f %f\n", flMinFlow, flMaxFlow, flTankChance, flWitchChance );
 
 	return true;
+	}, this, flMinFlow, flMaxFlow, flTankChance, flWitchChance );
 }

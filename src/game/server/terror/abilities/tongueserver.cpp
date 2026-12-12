@@ -5,6 +5,7 @@
 
 // cbase must be the first include in a .cpp file!!!
 #include "cbase.h"
+#include "namedpoints.h"
 
 #include "abilities/tongue.h"
 #include "datacache/imdlcache.h"
@@ -680,6 +681,8 @@ void CTongue::UpdateTongueTarget( void )
 //--------------------------------------------------------------------------------------------------------
 void CTongue::ActivateAbility( void )
 {
+	return Named::CTongue_ActivateAbility.Invoke( [&]() -> void
+	{
 	if ( !IsAbilityReadyToFire() )
 		return;
 
@@ -695,6 +698,7 @@ void CTongue::ActivateAbility( void )
 
 	State_Transition( STATE_TONGUE_EXTENDING );
 	BaseClass::ActivateAbility();
+	}, this );
 }
 
 

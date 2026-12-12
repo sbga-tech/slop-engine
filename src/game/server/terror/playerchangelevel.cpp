@@ -3,6 +3,7 @@
 // Author: Matthew D. Campbell, Copyright 2005 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "cs_player.h"
 #include "terrorgamerules.h"
 #include "weapon_csbase.h"
@@ -1288,6 +1289,8 @@ void ResetTransitionedSurvivors()
  */
 void RestoreTransitionedSurvivorBots( void )
 {
+	return Named::RestoreTransitionedSurvivorBots.Invoke( [&]() -> void
+	{
 	if ( !g_SavedSurvivorBots.Count() )
 	{
 		return;
@@ -1351,6 +1354,7 @@ void RestoreTransitionedSurvivorBots( void )
 		g_SavedLevelRestartSurvivorBots.AddToTail( g_SavedSurvivorBots[i] );
 	}
 	g_SavedSurvivorBots.Purge();
+	}, nullptr );
 }
 
 
@@ -1487,6 +1491,8 @@ void RemoveTransitioningPlayerRecord( int userID )
 //-----------------------------------------------------------------------------------------------------------------------------
 PlayerSaveData * CTerrorPlayer::TransitionRestore( void )
 {
+	return Named::CTerrorPlayer_TransitionRestore.Invoke( [&]() -> PlayerSaveData *
+	{
 	if ( !m_isTransitioned )
 		return NULL;
 
@@ -1569,6 +1575,7 @@ PlayerSaveData * CTerrorPlayer::TransitionRestore( void )
 
 	m_isTransitioned = false;
 	return NULL;
+	}, this );
 }
 
 

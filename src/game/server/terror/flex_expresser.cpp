@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "animation.h"
 #include "flex_expresser.h"
 #include "entitylist.h"
@@ -116,6 +117,8 @@ void CFlexExpresser::Think( void )
 
 void SpeakResponseConceptFromEntityIO( CBaseEntity *pSpeaker, CAI_Expresser *pExpresser, inputdata_t inputdata )
 {
+	return Named::SpeakResponseConceptFromEntityIO.Invoke( [&]() -> void
+	{
 	const char *pInputString = STRING(inputdata.value.StringID());
 	// if no params, early out
 	if (!pInputString || *pInputString == 0)
@@ -214,6 +217,7 @@ void SpeakResponseConceptFromEntityIO( CBaseEntity *pSpeaker, CAI_Expresser *pEx
 	AIConcept_t concept(buf);
 	pExpresser->Speak( concept, outWritten > 0 ? outputmodifiers : NULL );
 
+	}, nullptr, pSpeaker, pExpresser, inputdata );
 }
 
 void CFlexExpresser::InputSpeakResponseConcept( inputdata_t &inputdata )

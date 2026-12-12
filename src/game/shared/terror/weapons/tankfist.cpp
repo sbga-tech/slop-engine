@@ -4,6 +4,9 @@
 // Copyright (c) Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 #include "weapons/tankfist.h"
 #include "cs_gamerules.h"
 #include "terror/terrorshared.h"
@@ -225,6 +228,10 @@ float CTankClaw::GetPlayerDamage( CTerrorPlayer *struck ) const
 //--------------------------------------------------------------------------------------------------
 void CTankClaw::OnPlayerHit( CTerrorPlayer *struck, bool didHitIncapacitate )
 {
+#ifdef GAME_DLL
+	return Named::CTankClaw_OnPlayerHit.Invoke( [&]() -> void
+	{
+#endif
 	CTerrorPlayer *attacker = GetPlayerOwner();
 
 	if ( struck->IsOnASurvivorTeam() )
@@ -307,6 +314,9 @@ void CTankClaw::OnPlayerHit( CTerrorPlayer *struck, bool didHitIncapacitate )
 	}
 
 	StartAttackTimer( ZombieTankAttackInterval.GetFloat() );
+#ifdef GAME_DLL
+	}, this, struck, didHitIncapacitate );
+#endif
 }
 #endif
 
@@ -711,6 +721,10 @@ void CTankClaw::SweepFist( const Vector &start, const Vector &end )
 //--------------------------------------------------------------------------------------------------
 void CTankClaw::DoSwing( void )
 {
+#ifdef GAME_DLL
+	return Named::CTankClaw_DoSwing.Invoke( [&]() -> void
+	{
+#endif
 	CTerrorPlayer *me = GetPlayerOwner();
 	if ( me == NULL)
 	{
@@ -758,6 +772,9 @@ void CTankClaw::DoSwing( void )
 		m_lastFistPos = fistPos;
 	}
 
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 
@@ -787,8 +804,13 @@ public:
 #endif
 
 //--------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void CTankClaw::GroundPound( void )
 {
+#ifdef GAME_DLL
+	return Named::CTankClaw_GroundPound.Invoke( [&]() -> void
+	{
+#endif
 	CCSPlayer *owner = GetPlayerOwner();
 	if (owner == NULL)
 		return;
@@ -909,6 +931,9 @@ void CTankClaw::GroundPound( void )
 
 	SetInSwing( false );
 	OnSwingEnd( hitAnything );
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------

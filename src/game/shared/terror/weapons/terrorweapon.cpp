@@ -4,6 +4,9 @@
 // Copyright (c) Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 #include "weapons/terrorweapon.h"
 #include "cs_gamerules.h"
 #include "terrorshared.h"
@@ -1134,6 +1137,10 @@ int	CTerrorWeapon::GetLayerForViewmodelActivity( Activity vmActivity ) const
 //--------------------------------------------------------------------------------------------------------
 void CTerrorWeapon::OnSwingStart( void )
 {
+#ifdef GAME_DLL
+	return Named::CTerrorWeapon_OnSwingStart.Invoke( [&]() -> void
+	{
+#endif
 	CTerrorPlayer *owner = GetPlayerOwner();
 	if (owner == NULL)
 		return;
@@ -1240,6 +1247,9 @@ void CTerrorWeapon::OnSwingStart( void )
 	owner->EmitSound( "Weapon.Swing" );
 	owner->OnMeleeAttack();
 
+#endif
+#ifdef GAME_DLL
+	}, this );
 #endif
 }
 
@@ -1440,8 +1450,10 @@ void CTerrorWeapon::OnSwingEnd( bool hitAnything )
 /**
 * Deals damage and plays hit effects
  */
-bool CTerrorWeapon::OnHit( trace_t &trace, const Vector &swingVector, bool firstTime ) 
+bool CTerrorWeapon::OnHit( trace_t &trace, const Vector &input_swingVector, bool firstTime )
 {
+	auto runOriginal = [&]( const Vector &swingVector ) -> bool
+	{
 	if ( !firstTime )
 		return false;
 
@@ -1910,6 +1922,16 @@ bool CTerrorWeapon::OnHit( trace_t &trace, const Vector &swingVector, bool first
 #endif
 
 	return false;
+	};
+#ifdef GAME_DLL
+	if ( Named::CTerrorWeapon_OnHit.m_Listener )
+	{
+		Vector swingVector = input_swingVector;
+		return Named::CTerrorWeapon_OnHit.Invoke( [&]() { return runOriginal( swingVector ); },
+			this, trace, swingVector, firstTime );
+	}
+#endif
+	return runOriginal( input_swingVector );
 }
 
 

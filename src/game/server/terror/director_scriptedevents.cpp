@@ -3,6 +3,7 @@
 // Author: Michael Booth, Copyright 2005 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "fmtstr.h"
 #include "team.h"
 #include "physobj.h"
@@ -1273,6 +1274,8 @@ bool CDirectorScriptedEventManager::UpdateScriptedEventStage( void )
 */
 void CDirectorScriptedEventManager::SendInRescueVehicle( void )
 {
+	return Named::CDirectorScriptedEventManager_SendInRescueVehicle.Invoke( [&]() -> void
+	{
 	// Fire off a signal to the map that we've finished the normal finale waves
 	CBaseEntity *trigger = gEntList.FindEntityByClassname( NULL, "trigger_finale" );
 	if ( !trigger )
@@ -1293,6 +1296,7 @@ void CDirectorScriptedEventManager::SendInRescueVehicle( void )
 	}
 
 	StartRunToEscapeVehicle();
+	}, this );
 }
 
 
@@ -2119,6 +2123,8 @@ void CDirectorScriptedEventManager::UpdateGauntlet()
 
 void CDirectorScriptedEventManager::ChangeFinaleStage( ScriptedEventStage type, const char *pszMusicOverride )
 {
+	return Named::CDirectorScriptedEventManager_ChangeFinaleStage.Invoke( [&]() -> void
+	{
 	UTIL_LogPrintf( "ChangeFinaleStage: %d\n", type );
 	if ( !IsFinale() || IsCustomPanicFinale() )
 	{
@@ -2148,6 +2154,7 @@ void CDirectorScriptedEventManager::ChangeFinaleStage( ScriptedEventStage type, 
 		MusicMsg("CHANGEFINALESTAGEOVERRIDE: %s\n", pszMusicOverride);
 	}
 	m_scriptedEventStage = type;
+	}, this, type, pszMusicOverride );
 }
 
 

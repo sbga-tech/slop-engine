@@ -14,7 +14,7 @@ import sm_gamedata
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parents[1] if ROOT.parent.name == '.wt' else ROOT
 FORK = WORKSPACE.parent / 'sourcemod-left4slop2'
-REVISION = '0ad3065a4b3391c93cc4046c0dd19da799f60eed'
+REVISION = '0ded04e2e4d2737cc61895560396aac873b9ef3e'
 # The local import contains these exact codeload snapshots (AMTL also under SourcePawn).
 # Only AMBuild needs downloading at build time. SP 1.12 vm/AMBuilder selects interpreter on x86_64.
 ARCHIVES = {
@@ -68,7 +68,7 @@ def export_sdk(dest):
 def stage_plugins(obj, plugins, probe):
 	for binary in (obj / 'plugins').glob('*.smx'):
 		shutil.copy2(binary, plugins)
-	for name in ('stage5.smx', 'extensions.smx', 'gamedata.smx'):
+	for name in ('stage5.smx', 'extensions.smx', 'gamedata.smx', 'namedhooks.smx'):
 		target = plugins / name
 		if probe:
 			shutil.copy2(obj / 'probe' / name, target)
@@ -89,6 +89,8 @@ def stage(fork, obj, game, probe=False):
 		shutil.copy2(obj / name, bin_dir)
 	shutil.copy2(obj / 'sourcepawn/libsourcepawn/windows-x86_64/libsourcepawn.dll', bin_dir / 'sourcepawn.vm.dll')
 	stage_plugins(obj, addon / 'plugins', probe)
+	shutil.copy2(obj / 'left4dhooks.smx', addon / 'plugins')
+	shutil.copy2(obj / 'left4dhooks.l4d2.cfg', addon / 'data')
 	for binary in obj.glob('*.ext.dll'):
 		shutil.copy2(binary, addon / 'extensions/x64')
 	for marker in obj.glob('*.autoload'):
@@ -115,6 +117,20 @@ def stage(fork, obj, game, probe=False):
 		if not target.exists():
 			target.parent.mkdir(parents=True, exist_ok=True)
 			shutil.copy2(file, target)
+
+
+def build_hooks(fork, build, probe):
+	with tarfile.open(sm_gamedata.hooks_archive()) as archive:
+		archive.extractall(build, filter='data')
+	source = build / ('Left4DHooks-' + sm_gamedata.REF) / 'sourcemod'
+	shutil.copy2(source / 'data/left4dhooks.l4d2.cfg', build)
+	compiler = build / 'sourcepawn/spcomp/windows-x86_64/spcomp.exe'
+	for script in [source / 'scripting/left4dhooks.sp'] + ([fork / 'left4slop2/namedhooks.sp'] if probe else []):
+		target = (build / 'probe' if script.stem == 'namedhooks' else build) / (script.stem + '.smx')
+		cmd = (f'"{compiler}" -i"{fork}/plugins/include" -i"{source}/scripting/include" '
+			f'-o"{target}" "{script}"')
+		run('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ROOT / '.tools/affinity.ps1',
+			'-Cmd', cmd, cwd=build)
 
 
 def main():
@@ -149,6 +165,7 @@ def main():
 	if args.probe:
 		run('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ROOT / '.tools/affinity.ps1',
 			'-Cmd', cmd + ' probe', cwd=build)
+	build_hooks(fork, build, args.probe)
 	stage(fork, build, args.game or build / 'package', args.probe)
 
 

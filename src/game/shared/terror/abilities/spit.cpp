@@ -5,6 +5,9 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 
 #include "spit.h"
 #include "in_buttons.h"
@@ -95,6 +98,10 @@ bool CSpitAbility::IsAbilityReadyToFire( void ) const
 //--------------------------------------------------------------------------------------------------------
 void CSpitAbility::ActivateAbility( void )
 {
+#ifdef GAME_DLL
+	return Named::CSpitAbility_ActivateAbility.Invoke( [&]() -> void
+	{
+#endif
 	CTerrorPlayer *pPlayer = ToTerrorPlayer( GetOwner() );
 	if ( !pPlayer )
 		return;
@@ -148,6 +155,9 @@ void CSpitAbility::ActivateAbility( void )
 
 #ifndef CLIENT_DLL
 	pPlayer->Vocalize( "SpitterZombie.Spit" );
+#endif
+#ifdef GAME_DLL
+	}, this );
 #endif
 }
 

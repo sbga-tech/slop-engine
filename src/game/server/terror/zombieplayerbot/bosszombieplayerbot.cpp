@@ -3,6 +3,7 @@
 // Author: Michael Booth, June 2008
 
 #include "cbase.h"
+#include "namedpoints.h"
 
 #include "zombiebot/infected/infected.h"
 #include "nextbot.h"
@@ -230,6 +231,8 @@ public:
 //----------------------------------------------------------------------------------------------
 CTerrorPlayer *BossZombiePlayerBot::ChooseVictim( CTerrorPlayer *currentVictim, int nChooseVictimFlags, CBaseCombatCharacter *pIgnore )
 {
+	return Named::BossZombiePlayerBot_ChooseVictim.Invoke( [&]() -> CTerrorPlayer *
+	{
 	bool bIsBlind = NextBotBlind.GetBool();
 	CTerrorPlayer *pBot = ToTerrorPlayer( this->GetEntity() );
 	if ( pBot && ( pBot->GetSenseFlags() & CTerrorPlayer::CANT_SEE ) )
@@ -368,6 +371,7 @@ CTerrorPlayer *BossZombiePlayerBot::ChooseVictim( CTerrorPlayer *currentVictim, 
 
 	// retain current victim
 	return currentVictim;
+	}, this, currentVictim, nChooseVictimFlags, pIgnore );
 }
 
 

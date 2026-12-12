@@ -4,6 +4,9 @@
 // Copyright (c) Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 
 #include "weapons/molotovprojectile.h"
 
@@ -83,10 +86,13 @@ END_SEND_TABLE()
 /**
  * Create a molotov projectile
  */
-CMolotovProjectile *CMolotovProjectile::Create( const Vector &position, const QAngle &angles, 
-												const Vector &velocity, const AngularImpulse &angVelocity, 
+CMolotovProjectile *CMolotovProjectile::Create( const Vector &input_position, const QAngle &input_angles,
+												const Vector &input_velocity, const AngularImpulse &input_angVelocity,
 												CBaseCombatCharacter *owner )
 {
+	auto runOriginal = [&]( const Vector &position, const QAngle &angles, const Vector &velocity,
+		const AngularImpulse &angVelocity ) -> CMolotovProjectile *
+	{
 	CMolotovProjectile *molotov = (CMolotovProjectile *)CBaseEntity::Create( "molotov_projectile", position, angles, owner );
 	UTIL_LogPrintf( "Molotov projectile spawned at %f %f %f, velocity %f %f %f\n", position.x, position.y, position.z, velocity.x, velocity.y, velocity.z );
 
@@ -119,6 +125,20 @@ CMolotovProjectile *CMolotovProjectile::Create( const Vector &position, const QA
 	}
 
 	return molotov;
+	};
+#ifdef GAME_DLL
+	if ( Named::CMolotovProjectile_Create.m_Listener )
+	{
+		Vector position = input_position;
+		QAngle angles = input_angles;
+		Vector velocity = input_velocity;
+		AngularImpulse angVelocity = input_angVelocity;
+		return Named::CMolotovProjectile_Create.Invoke( [&]() { return runOriginal( position, angles, velocity,
+			angVelocity ); },
+			nullptr, position, angles, velocity, angVelocity, owner );
+	}
+#endif
+	return runOriginal( input_position, input_angles, input_velocity, input_angVelocity );
 }
 
 
@@ -230,6 +250,10 @@ void CMolotovProjectile::DetonateThink( void )
 //-------------------------------------------------------------------------------------------------------------
 void CMolotovProjectile::Detonate( void )
 {
+#ifdef GAME_DLL
+	return Named::CMolotovProjectile_Detonate.Invoke( [&]() -> void
+	{
+#endif
 	//BaseClass::Detonate();
 
 	const trace_t &hitTrace = GetTouchTrace();
@@ -284,6 +308,9 @@ void CMolotovProjectile::Detonate( void )
 	StopSound( "Molotov.Loop" );
 	
 	UTIL_Remove( this );
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 #endif // GAME_DLL

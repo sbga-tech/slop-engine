@@ -5,6 +5,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "globalstate.h"
 #include "isaverestore.h"
 #include "client.h"
@@ -1709,8 +1710,11 @@ int CBaseEntity::TakeHealth( float flHealth, int bitsDamageType )
 
 int CBaseEntity::GetMaxHealth() const
 {
+	return Named::CBaseEntity_GetMaxHealth.Invoke( [&]() -> int
+	{
 	ServerHooks::CEntityEvent event{ const_cast<CBaseEntity *>( this ) };
 	return g_ServerGamePoints.m_Entities.m_GetMaxHealth.Invoke( [&]() { return int( m_iMaxHealth ); }, event );
+	}, this );
 }
 
 int CBaseEntity::OnTakeDamage( const CTakeDamageInfo &info )
@@ -4437,6 +4441,8 @@ ConVar ent_messages_draw( "ent_messages_draw", "0", FCVAR_CHEAT, "Visualizes all
 //-----------------------------------------------------------------------------
 bool CBaseEntity::AcceptInput( const char *szInputName, CBaseEntity *pActivator, CBaseEntity *pCaller, variant_t Value, int outputID )
 {
+	return Named::CBaseEntity_AcceptInput.Invoke( [&]() -> bool
+	{
 	if ( m_bIsInStasis )
 	{
 		DevMsg( 2, "Input %s for %s entity dropped because the entity is in stasis.\n", szInputName, GetClassname() );
@@ -4568,6 +4574,7 @@ bool CBaseEntity::AcceptInput( const char *szInputName, CBaseEntity *pActivator,
 
 	DevMsg( 2, "unhandled input: (%s) -> (%s,%s)\n", szInputName, STRING(m_iClassname), GetDebugName()/*,", from (%s,%s)" STRING(pCaller->m_iClassname), STRING(pCaller->m_iName)*/ );
 	return false;
+	}, this, szInputName, pActivator, pCaller, Value, outputID );
 }
 
 //-----------------------------------------------------------------------------

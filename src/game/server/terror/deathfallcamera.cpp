@@ -2,6 +2,7 @@
 // Copyright (c) 2008 Valve Corporation.
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "functorutils.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -90,8 +91,11 @@ void CDeathFallCamera::InputEnable( inputdata_t &inputdata )
 
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void CDeathFallCamera::Enable( CBasePlayer *player )
 {
+	return Named::CDeathFallCamera_Enable.Invoke( [&]() -> void
+	{
 	// Hide the player's viewmodel
 	if ( player->GetActiveWeapon() )
 	{
@@ -108,6 +112,7 @@ void CDeathFallCamera::Enable( CBasePlayer *player )
 		player->ClearZoomOwner();
 	}
 	player->SetFOV( this, m_fov, m_fovSpeed );
+	}, this, player );
 }
 
 

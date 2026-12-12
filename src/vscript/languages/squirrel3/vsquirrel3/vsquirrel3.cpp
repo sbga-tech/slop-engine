@@ -1379,8 +1379,18 @@ int CSquirrelVM::GetKeyValue2( HSCRIPT hScope, int nIterator, ScriptVariant_t *p
 	return nReturnValue;
 }
 
+#include "serverhooks.h"
+EXPORT_SERVER_REGISTRY()
+
+static ServerHooks::CNamedPoint s_GetValue( "CSquirrelVM::GetValue", ServerHooks::Type::Address,
+	ServerHooks::Type::Bool, ServerHooks::CParameter{ ServerHooks::Type::Address, ServerHooks::Pass::Pointer },
+	ServerHooks::CParameter{ ServerHooks::Type::String, ServerHooks::Pass::Pointer },
+	ServerHooks::CParameter{ ServerHooks::Type::Object, ServerHooks::Pass::Pointer } );
+
 bool CSquirrelVM::GetValue( HSCRIPT hScope, const char *pszKey, ScriptVariant_t *pValue )
 {
+	return s_GetValue.Invoke( [&]() -> bool
+	{
 	HSQOBJECT result = LookupObject( pszKey, hScope );
 	if ( ConvertToVariant( m_hVM, result, pValue ) && !sq_isnull( result ) )
 	{
@@ -1388,6 +1398,7 @@ bool CSquirrelVM::GetValue( HSCRIPT hScope, const char *pszKey, ScriptVariant_t 
 	}
 	__Release( result._type, result._unVal );
 	return false;
+	}, this, hScope, pszKey, pValue );
 }
 
 bool CSquirrelVM::GetValue( HSCRIPT hScope, int nKey, ScriptVariant_t *pValue )

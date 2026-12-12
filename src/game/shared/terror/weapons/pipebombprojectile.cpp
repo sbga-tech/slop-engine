@@ -3,6 +3,9 @@
 // Copyright (c) Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 
 #include "pipebombprojectile.h"
 #include "particle_parse.h"
@@ -108,13 +111,16 @@ END_SEND_TABLE()
 
 //--------------------------------------------------------------------------------------------------------
 CPipeBombProjectile* CPipeBombProjectile::Create( 
-	const Vector &position, 
-	const QAngle &angles, 
-	const Vector &velocity, 
-	const AngularImpulse &angVelocity, 
+	const Vector &input_position,
+	const QAngle &input_angles,
+	const Vector &input_velocity,
+	const AngularImpulse &input_angVelocity,
 	CBaseCombatCharacter *pOwner, 
 	float timer )
 {
+	auto runOriginal = [&]( const Vector &position, const QAngle &angles, const Vector &velocity,
+		const AngularImpulse &angVelocity ) -> CPipeBombProjectile*
+	{
 	CPipeBombProjectile *pGrenade = (CPipeBombProjectile*)CBaseEntity::Create( "pipe_bomb_projectile", position, angles, pOwner );
 	UTIL_LogPrintf( "Pipe bomb projectile spawned at %f %f %f, velocity %f %f %f\n", position.x, position.y, position.z, velocity.x, velocity.y, velocity.z );
 
@@ -145,6 +151,20 @@ CPipeBombProjectile* CPipeBombProjectile::Create(
 	pGrenade->SetContextThink( &CPipeBombProjectile::BeepThink, gpGlobals->curtime, "BEEP_CONTEXT" );
 
 	return pGrenade;
+	};
+#ifdef GAME_DLL
+	if ( Named::CPipeBombProjectile_Create.m_Listener )
+	{
+		Vector position = input_position;
+		QAngle angles = input_angles;
+		Vector velocity = input_velocity;
+		AngularImpulse angVelocity = input_angVelocity;
+		return Named::CPipeBombProjectile_Create.Invoke( [&]() { return runOriginal( position, angles, velocity,
+			angVelocity ); },
+			nullptr, position, angles, velocity, angVelocity, pOwner, timer );
+	}
+#endif
+	return runOriginal( input_position, input_angles, input_velocity, input_angVelocity );
 }
 
 
@@ -237,6 +257,10 @@ void CPipeBombProjectile::BounceTouch( CBaseEntity *pOther )
 //--------------------------------------------------------------------------------------------------------
 void CPipeBombProjectile::Detonate( void )
 {
+#ifdef GAME_DLL
+	return Named::CPipeBombProjectile_Detonate.Invoke( [&]() -> void
+	{
+#endif
 	Vector start = GetAbsOrigin();
 
 	Vector end = start + Vector( 0, 0, -128.0f );
@@ -316,6 +340,9 @@ void CPipeBombProjectile::Detonate( void )
 			gameeventmanager->FireEvent( event );
 		}
 	}
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 

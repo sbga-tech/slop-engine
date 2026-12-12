@@ -3,6 +3,9 @@
 // Copyright (c) 2006 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 #include "vprof.h"
 #include "terrorgamerules.h"
 #include "terrorammodef.h"
@@ -3475,6 +3478,10 @@ bool CTerrorGameRules::IsGenericCooperativeMode()
 //--------------------------------------------------------------------------------------------------------
 bool CTerrorGameRules::HasConfigurableDifficultySetting()
 {
+#ifdef GAME_DLL
+	return Named::CTerrorGameRules_HasConfigurableDifficultySetting.Invoke( [&]() -> bool
+	{
+#endif
 	if ( !g_pMatchExtL4D )
 	{
 		return IsCoopMode() || IsRealismMode();
@@ -3485,6 +3492,9 @@ bool CTerrorGameRules::HasConfigurableDifficultySetting()
 		KeyValues *baseGameMode = g_pMatchExtL4D->GetGameModeInfo( gameMode->GetString( "base", mp_gamemode.GetString() ) );
 		return gameMode && baseGameMode && gameMode->GetBool( "hasdifficulty", baseGameMode->GetBool( "hasdifficulty" ) );
 	}
+#ifdef GAME_DLL
+	}, nullptr );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -3533,6 +3543,10 @@ bool CTerrorGameRules::IsWeaponPrecacheAllowed( const char *pWeaponName )
 //--------------------------------------------------------------------------------------------------------
 int CTerrorGameRules::GetSurvivorSet( void )
 {
+#ifdef GAME_DLL
+	return Named::CTerrorGameRules_GetSurvivorSet.Invoke( [&]() -> int
+	{
+#endif
 	int iSurvivorSet = L4D2_SURVIVORS;
 	KeyValues *pMissionInfo = GetMissionInfo();
 	if ( pMissionInfo )
@@ -3540,19 +3554,46 @@ int CTerrorGameRules::GetSurvivorSet( void )
 		iSurvivorSet = pMissionInfo->GetInt( "survivor_set", iSurvivorSet );
 	}
 	return iSurvivorSet;
+#ifdef GAME_DLL
+	}, nullptr );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------------
 int CTerrorGameRules::FastGetSurvivorSet( void )
 {
+#ifdef GAME_DLL
+	return Named::CTerrorGameRules_FastGetSurvivorSet.Invoke( [&]() -> int
+	{
+#endif
 	if ( s_iSurvivorSet == 0 )
 	{
 		s_iSurvivorSet = GetSurvivorSet();
 	}
 	return s_iSurvivorSet;
+#ifdef GAME_DLL
+	}, nullptr );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------------
+#ifdef GAME_DLL
+// Match matchmaking's mission/mode lookup. Keep this entry callable even without a native game caller.
+DLL_EXPORT int GetNumChaptersForMissionAndMode( CTerrorGameRules * )
+{
+	KeyValues *mission = CTerrorGameRules::GetMissionInfo();
+	if ( !mission )
+		return 1;
+	const char *mode = mp_gamemode.GetString();
+	if ( const char *stripped = StringAfterPrefix( mode, "team" ) )
+		mode = stripped;
+	KeyValues *info = g_pMatchExtL4D->GetGameModeInfo( mode );
+	const char *base = info ? info->GetString( "base", mode ) : mode;
+	return mission->GetInt( CFmtStr( "modes/%s/chapters", mode ),
+		mission->GetInt( CFmtStr( "modes/%s/chapters", base ), 1 ) );
+}
+#endif
+
 KeyValues * CTerrorGameRules::GetMissionInfo()
 {
 	KeyValues *pGameSettings = g_pMatchFramework->GetMatchNetworkMsgController()->GetActiveServerGameDetails( NULL );
@@ -3991,6 +4032,10 @@ SurvivalMedal_t CTerrorGameRules::GetSurvivalMedalForTime( float flMedalTime ) c
 //--------------------------------------------------------------------------------------------------------
 void CTerrorGameRules::ClearTeamScores( bool bFullCampaign )
 {
+#ifdef GAME_DLL
+	return Named::CTerrorGameRules_ClearTeamScores.Invoke( [&]() -> void
+	{
+#endif
 	for ( int i = 0; i < 2; i++ )
 	{
 		m_iSurvivorScore.Set( i, 0 );
@@ -4021,6 +4066,9 @@ void CTerrorGameRules::ClearTeamScores( bool bFullCampaign )
 	{
 		m_bEscapedOnRescueVehicle[i] = false;
 	}
+#ifdef GAME_DLL
+	}, this, bFullCampaign );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -4227,8 +4275,15 @@ int CTerrorGameRules::GetVersusTeamFor( int iTeamNumber ) const
 //--------------------------------------------------------------------------------------------------------
 void CTerrorGameRules::SetCampaignScores( int iTeamA, int iTeamB )
 {
+#ifdef GAME_DLL
+	return Named::CTerrorGameRules_SetCampaignScores.Invoke( [&]() -> void
+	{
+#endif
 	m_iCampaignScore.Set( 0, iTeamA );
 	m_iCampaignScore.Set( 1, iTeamB );
+#ifdef GAME_DLL
+	}, this, iTeamA, iTeamB );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------------

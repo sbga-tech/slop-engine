@@ -6,6 +6,9 @@
 //=====================================================================================//
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 #include "in_buttons.h"
 #include "weapons/basebackpackitem.h"
 #include "tier0/vprof.h"
@@ -216,6 +219,10 @@ CBaseEntity *CBaseBackpackItem::GetTargetEntity( CTerrorPlayer *pOwner, Backpack
 //--------------------------------------------------------------------------------------------------
 bool CBaseBackpackItem::StartAction( BackpackItemActionType actionType, BackpackItemActionTrigger triggerType )
 {
+#ifdef GAME_DLL
+	return Named::CBaseBackpackItem_StartAction.Invoke( [&]() -> bool
+	{
+#endif
 	CTerrorPlayer *player = GetPlayerOwner();
 	if ( !player )
 		return false;
@@ -247,6 +254,9 @@ bool CBaseBackpackItem::StartAction( BackpackItemActionType actionType, Backpack
 	OnStartAction( actionType, player, target, flDuration );
 
 	return true;
+#ifdef GAME_DLL
+	}, this, actionType, triggerType );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------

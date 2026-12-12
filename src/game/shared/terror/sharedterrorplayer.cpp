@@ -3,6 +3,9 @@
 // Copyright (c) 2006 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 
 #ifdef CLIENT_DLL
 	#include "weapons/mountedgunclient.h"
@@ -868,6 +871,10 @@ CTerrorWeapon* CTerrorPlayer::GetTerrorWeapon( CSWeaponID id ) const
 //--------------------------------------------------------------------------------------------------------
 float CTerrorPlayer::GetRunTopSpeed( void ) const
 {
+#ifdef GAME_DLL
+	return Named::CTerrorPlayer_GetRunTopSpeed.Invoke( [&]() -> float
+	{
+#endif
 	if ( IsGhost() )
 	{
 		return ZombieGhostSpeed.GetFloat();
@@ -1030,12 +1037,19 @@ float CTerrorPlayer::GetRunTopSpeed( void ) const
 	}
 
 	return speed;
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 
 //--------------------------------------------------------------------------------------------------------
 float CTerrorPlayer::GetWalkTopSpeed( void ) const
 {
+#ifdef GAME_DLL
+	return Named::CTerrorPlayer_GetWalkTopSpeed.Invoke( [&]() -> float
+	{
+#endif
 	if ( m_lifeState != LIFE_ALIVE )
 		return GetRunTopSpeed();
 
@@ -1087,12 +1101,19 @@ float CTerrorPlayer::GetWalkTopSpeed( void ) const
 			return ZombieWalkSpeed.GetFloat();
 		}
 	}
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 
 //--------------------------------------------------------------------------------------------------------
 float CTerrorPlayer::GetCrouchTopSpeed( void ) const
 {
+#ifdef GAME_DLL
+	return Named::CTerrorPlayer_GetCrouchTopSpeed.Invoke( [&]() -> float
+	{
+#endif
 	if ( m_lifeState != LIFE_ALIVE )
 		return GetRunTopSpeed();
 
@@ -1105,6 +1126,9 @@ float CTerrorPlayer::GetCrouchTopSpeed( void ) const
 #endif
 
 	return SurvivorCrouchSpeed.GetFloat();
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 
@@ -1323,6 +1347,10 @@ bool CTerrorPlayer::IsExternalViewDesired( Activity activity ) const
 //--------------------------------------------------------------------------------------------------------
 bool CTerrorPlayer::IsMotionControlledXY( Activity activity ) const
 {
+#ifdef GAME_DLL
+	return Named::CTerrorPlayer_IsMotionControlledXY.Invoke( [&]() -> bool
+	{
+#endif
 	switch( activity )
 	{
 		case ACT_TERROR_LEDGE_CLIMB:
@@ -1369,6 +1397,9 @@ bool CTerrorPlayer::IsMotionControlledXY( Activity activity ) const
 	}
 
 	return false;
+#ifdef GAME_DLL
+	}, this, activity );
+#endif
 }
 
 
@@ -2411,6 +2442,10 @@ void CTerrorPlayer::MakeTracer( const Vector &vecTracerSrc, const trace_t &tr, i
 //--------------------------------------------------------------------------------------------------------
  bool CTerrorPlayer::IsDominatedBySpecialInfected( void ) const
 {
+#ifdef GAME_DLL
+	return Named::CTerrorPlayer_IsDominatedBySpecialInfected.Invoke( [&]() -> bool
+	{
+#endif
 	if ( IsPummelVictim() )
 		return true;
 
@@ -2427,6 +2462,9 @@ void CTerrorPlayer::MakeTracer( const Vector &vecTracerSrc, const trace_t &tr, i
 		return true;
 
 	return false;
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
  //--------------------------------------------------------------------------------------------------------

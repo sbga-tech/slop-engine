@@ -5,6 +5,9 @@
 
 // cbase must be the first include in a .cpp file!!!
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 
 #include "lunge.h"
 #include "in_buttons.h"
@@ -267,6 +270,10 @@ void CLunge::OnCrouchStart( void )
 //--------------------------------------------------------------------------------------------------------
 void CLunge::ActivateAbility( void )
 {
+#ifdef GAME_DLL
+	return Named::CLunge_ActivateAbility.Invoke( [&]() -> void
+	{
+#endif
 	if( !CanLungeAgain() && !IsAbilityReadyToFire() )
 		return;
 
@@ -376,6 +383,9 @@ void CLunge::ActivateAbility( void )
 #endif
 
 	BaseClass::ActivateAbility();
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 

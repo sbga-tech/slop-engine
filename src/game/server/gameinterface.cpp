@@ -7,6 +7,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "gamestringpool.h"
 #include "mapentities_shared.h"
 #include "game.h"
@@ -715,6 +716,295 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameDLL, IServerGameDLL, INTERFACEVERSI
 #include "serverentityapi.h"
 
 ServerHooks::CGamePoints g_ServerGamePoints;
+EXPORT_SERVER_REGISTRY()
+
+namespace Named
+{
+using namespace ServerHooks;
+CNamedPoint CTankClaw_DoSwing( "CTankClaw::DoSwing", Type::Entity, Type::Void );
+CNamedPoint CTankClaw_GroundPound( "CTankClaw::GroundPound", Type::Entity, Type::Void );
+CNamedPoint CTankClaw_OnPlayerHit( "CTankClaw::OnPlayerHit", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CTankRock_Detonate( "CTankRock::Detonate", Type::Entity, Type::Void );
+CNamedPoint CTankRock_OnRelease( "CTankRock::OnRelease", Type::Entity, Type::Void,
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference } );
+CNamedPoint CTankRock_BounceTouch( "CTankRock::BounceTouch", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CDeathFallCamera_Enable( "CDeathFallCamera::Enable", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CTerrorPlayer_Cough( "CTerrorPlayer::Cough", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CTerrorPlayer_OnIncapacitatedAsSurvivor( "CTerrorPlayer::OnIncapacitatedAsSurvivor",
+	Type::Entity, Type::Void,
+	CParameter{ Type::Object, Pass::ConstReference } );
+CNamedPoint CTerrorPlayer_OnKnockedDown( "CTerrorPlayer::OnKnockedDown", Type::Entity, Type::Void,
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CTerrorPlayer_OnSlammedSurvivor( "CTerrorPlayer::OnSlammedSurvivor", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Bool, Pass::Value },
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CTerrorPlayer_QueuePummelVictim( "CTerrorPlayer::QueuePummelVictim", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Float, Pass::Value } );
+CNamedPoint ThrowImpactedSurvivor( "ThrowImpactedSurvivor", Type::Void, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Float, Pass::Value },
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CTerrorPlayer_CancelStagger( "CTerrorPlayer::CancelStagger", Type::Entity, Type::Void );
+CNamedPoint CTerrorPlayer_IsMotionControlledXY( "CTerrorPlayer::IsMotionControlledXY", Type::Entity, Type::Bool,
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CTerrorPlayer_Fling( "CTerrorPlayer::Fling", Type::Entity, Type::Void,
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Float, Pass::Value } );
+CNamedPoint CTerrorPlayer_IsDominatedBySpecialInfected( "CTerrorPlayer::IsDominatedBySpecialInfected",
+	Type::Entity, Type::Bool );
+CNamedPoint CTerrorPlayer_OnFalling( "CTerrorPlayer::OnFalling", Type::Entity, Type::Void );
+CNamedPoint Witch_SetHarasser( "Witch::SetHarasser", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint Tank_EnterStasis( "Tank::EnterStasis", Type::Entity, Type::Void );
+CNamedPoint Tank_LeaveStasis( "Tank::LeaveStasis", Type::Entity, Type::Void );
+CNamedPoint ZombieManager_GetRandomPZSpawnPosition( "ZombieManager::GetRandomPZSpawnPosition",
+	Type::Address, Type::Bool,
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Triple, Pass::Pointer } );
+CNamedPoint ZombieManager_SpawnSpecial( "ZombieManager::SpawnSpecial", Type::Address, Type::Entity,
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference } );
+CNamedPoint ZombieManager_SpawnSpecial_Clone( "ZombieManager::SpawnSpecial_Clone", Type::Address, Type::Entity,
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Address, Pass::Pointer },
+	CParameter{ Type::Triple, Pass::ConstReference } );
+CNamedPoint ZombieManager_SpawnTank( "ZombieManager::SpawnTank", Type::Address, Type::Entity,
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference } );
+CNamedPoint ZombieManager_SpawnWitch( "ZombieManager::SpawnWitch", Type::Address, Type::Entity,
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference } );
+CNamedPoint ZombieManager_SpawnWitchBride( "ZombieManager::SpawnWitchBride", Type::Address, Type::Entity,
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference } );
+CNamedPoint CDirector_OnMobRushStart( "CDirector::OnMobRushStart", Type::Address, Type::Void );
+CNamedPoint ZombieManager_SpawnITMob( "ZombieManager::SpawnITMob", Type::Address, Type::Void,
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint ZombieManager_SpawnMob( "ZombieManager::SpawnMob", Type::Address, Type::Void,
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CTerrorPlayer_OnEnterGhostState( "CTerrorPlayer::OnEnterGhostState", Type::Entity, Type::Void );
+CNamedPoint CTerrorPlayer_TakeOverBot( "CTerrorPlayer::TakeOverBot", Type::Entity, Type::Bool,
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CDirector_OnFinishIntro( "CDirector::OnFinishIntro", Type::Address, Type::Void );
+CNamedPoint CDirector_IsTeamFull( "CDirector::IsTeamFull", Type::Address, Type::Bool,
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CTerrorGameRules_ClearTeamScores( "CTerrorGameRules::ClearTeamScores", Type::Address, Type::Void,
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CTerrorGameRules_SetCampaignScores( "CTerrorGameRules::SetCampaignScores", Type::Address, Type::Void,
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CDirector_OnFirstSurvivorLeftSafeArea( "CDirector::OnFirstSurvivorLeftSafeArea", Type::Address, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CDirector_OnForceSurvivorPositions( "CDirector::OnForceSurvivorPositions", Type::Address, Type::Void,
+	CParameter{ Type::Address, Pass::ConstReference } );
+CNamedPoint CDirector_OnReleaseSurvivorPositions( "CDirector::OnReleaseSurvivorPositions", Type::Address, Type::Void,
+	CParameter{ Type::Address, Pass::ConstReference } );
+CNamedPoint SpeakResponseConceptFromEntityIO( "SpeakResponseConceptFromEntityIO", Type::Void, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Address, Pass::Pointer },
+	CParameter{ Type::Object, Pass::Value } );
+CNamedPoint CTerrorPlayer_GetCrouchTopSpeed( "CTerrorPlayer::GetCrouchTopSpeed", Type::Entity, Type::Float );
+CNamedPoint CTerrorPlayer_GetRunTopSpeed( "CTerrorPlayer::GetRunTopSpeed", Type::Entity, Type::Float );
+CNamedPoint CTerrorPlayer_GetWalkTopSpeed( "CTerrorPlayer::GetWalkTopSpeed", Type::Entity, Type::Float );
+CNamedPoint CDirector_GetScriptValueInt( "CDirector::GetScriptValueInt", Type::Address, Type::Int,
+	CParameter{ Type::String, Pass::Pointer },
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CDirector_GetScriptValueFloat( "CDirector::GetScriptValueFloat", Type::Address, Type::Float,
+	CParameter{ Type::String, Pass::Pointer },
+	CParameter{ Type::Float, Pass::Value } );
+CNamedPoint CDirector_GetScriptValueVector( "CDirector::GetScriptValueVector", Type::Address, Type::Triple,
+	CParameter{ Type::String, Pass::Pointer },
+	CParameter{ Type::Triple, Pass::Value } );
+CNamedPoint CDirector_GetScriptValueString( "CDirector::GetScriptValueString", Type::Address, Type::String,
+	CParameter{ Type::String, Pass::Pointer },
+	CParameter{ Type::String, Pass::Pointer },
+	CParameter{ Type::String, Pass::Pointer },
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CTerrorGameRules_HasConfigurableDifficultySetting( "CTerrorGameRules::HasConfigurableDifficultySetting", Type::Void, Type::Bool );
+CNamedPoint CTerrorGameRules_GetSurvivorSet( "CTerrorGameRules::GetSurvivorSet", Type::Void, Type::Int );
+CNamedPoint CTerrorGameRules_FastGetSurvivorSet( "CTerrorGameRules::FastGetSurvivorSet", Type::Void, Type::Int );
+CNamedPoint CDirectorVersusMode_GetMissionVersusBossSpawning( "CDirectorVersusMode::GetMissionVersusBossSpawning", Type::Address, Type::Bool,
+	CParameter{ Type::Float, Pass::Reference },
+	CParameter{ Type::Float, Pass::Reference },
+	CParameter{ Type::Float, Pass::Reference },
+	CParameter{ Type::Float, Pass::Reference } );
+CNamedPoint ZombieManager_ReplaceTank( "ZombieManager::ReplaceTank", Type::Address, Type::Bool,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CDirector_TryOfferingTankBot( "CDirector::TryOfferingTankBot", Type::Address, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CDirector_AddSurvivorBot( "CDirector::AddSurvivorBot", Type::Address, Type::Void,
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CThrow_ActivateAbililty( "CThrow::ActivateAbililty", Type::Entity, Type::Void );
+CNamedPoint CBaseAnimating_SelectWeightedSequence( "CBaseAnimating::SelectWeightedSequence", Type::Entity, Type::Int,
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CTerrorPlayer_DoAnimationEvent( "CTerrorPlayer::DoAnimationEvent", Type::Entity, Type::Void,
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CTerrorMeleeWeapon_GetDamageForVictim( "CTerrorMeleeWeapon::GetDamageForVictim", Type::Entity, Type::Float,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CTerrorMeleeWeapon_StartMeleeSwing( "CTerrorMeleeWeapon::StartMeleeSwing", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CDirectorScriptedEventManager_SendInRescueVehicle( "CDirectorScriptedEventManager::SendInRescueVehicle", Type::Address, Type::Void );
+CNamedPoint CDirectorScriptedEventManager_ChangeFinaleStage( "CDirectorScriptedEventManager::ChangeFinaleStage", Type::Address, Type::Void,
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::String, Pass::Pointer } );
+CNamedPoint CDirectorVersusMode_EndVersusModeRound( "CDirectorVersusMode::EndVersusModeRound",
+	Type::Address, Type::Void,
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CTerrorPlayer_OnLedgeGrabbed( "CTerrorPlayer::OnLedgeGrabbed", Type::Entity, Type::Void,
+	CParameter{ Type::Triple, Pass::ConstReference } );
+CNamedPoint CTerrorPlayer_OnRevived( "CTerrorPlayer::OnRevived", Type::Entity, Type::Void );
+CNamedPoint CDirector_CreateRescuableSurvivors( "CDirector::CreateRescuableSurvivors", Type::Address, Type::Void );
+CNamedPoint CTerrorPlayer_OnStaggered( "CTerrorPlayer::OnStaggered", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Triple, Pass::Pointer } );
+CNamedPoint CTerrorWeapon_OnSwingStart( "CTerrorWeapon::OnSwingStart", Type::Entity, Type::Void );
+CNamedPoint CTerrorPlayer_OnShovedBySurvivor( "CTerrorPlayer::OnShovedBySurvivor", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Triple, Pass::ConstReference } );
+CNamedPoint CTerrorWeapon_OnHit( "CTerrorWeapon::OnHit", Type::Entity, Type::Bool,
+	CParameter{ Type::Object, Pass::Reference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CTerrorPlayer_OnShovedByPounceLanding( "CTerrorPlayer::OnShovedByPounceLanding", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CTerrorPlayer_DropWeapons( "CTerrorPlayer::DropWeapons", Type::Entity, Type::Void,
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CInferno_Spread( "CInferno::Spread", Type::Entity, Type::Void,
+	CParameter{ Type::Triple, Pass::ConstReference } );
+CNamedPoint CMolotovProjectile_Create( "CMolotovProjectile::Create", Type::Void, Type::Entity,
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CPipeBombProjectile_Create( "CPipeBombProjectile::Create", Type::Void, Type::Entity,
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Float, Pass::Value } );
+CNamedPoint CVomitJarProjectile_Create( "CVomitJarProjectile::Create", Type::Void, Type::Entity,
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CGrenadeLauncher_Projectile_Create( "CGrenadeLauncher_Projectile::Create", Type::Void, Type::Entity,
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Triple, Pass::ConstReference },
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CPipeBombProjectile_Detonate( "CPipeBombProjectile::Detonate", Type::Entity, Type::Void );
+CNamedPoint CMolotovProjectile_Detonate( "CMolotovProjectile::Detonate", Type::Entity, Type::Void );
+CNamedPoint CVomitJarProjectile_Detonate( "CVomitJarProjectile::Detonate", Type::Entity, Type::Void );
+CNamedPoint CGrenadeLauncher_Projectile_Explode( "CGrenadeLauncher_Projectile::Explode", Type::Entity, Type::Void,
+	CParameter{ Type::Address, Pass::Pointer },
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CTerrorPlayer_Extinguish( "CTerrorPlayer::Extinguish", Type::Entity, Type::Void );
+CNamedPoint CTerrorPlayer_OnPouncedOnSurvivor( "CTerrorPlayer::OnPouncedOnSurvivor", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CTerrorPlayer_GrabVictimWithTongue( "CTerrorPlayer::GrabVictimWithTongue", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CTerrorPlayer_OnLeptOnSurvivor( "CTerrorPlayer::OnLeptOnSurvivor", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CTerrorPlayer_OnStartCarryingVictim( "CTerrorPlayer::OnStartCarryingVictim", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CCharge_ImpactStagger( "CCharge::ImpactStagger", Type::Entity, Type::Void );
+CNamedPoint CTerrorPlayer_OnVomitedUpon( "CTerrorPlayer::OnVomitedUpon", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint CTerrorPlayer_OnHitByVomitJar( "CTerrorPlayer::OnHitByVomitJar", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint Infected_OnHitByVomitJar( "Infected::OnHitByVomitJar", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CTongue_ActivateAbility( "CTongue::ActivateAbility", Type::Entity, Type::Void );
+CNamedPoint CVomit_ActivateAbility( "CVomit::ActivateAbility", Type::Entity, Type::Void );
+CNamedPoint CLunge_ActivateAbility( "CLunge::ActivateAbility", Type::Entity, Type::Void );
+CNamedPoint CLeap_ActivateAbility( "CLeap::ActivateAbility", Type::Entity, Type::Void );
+CNamedPoint CSpitAbility_ActivateAbility( "CSpitAbility::ActivateAbility", Type::Entity, Type::Void );
+CNamedPoint CCharge_ActivateAbility( "CCharge::ActivateAbility", Type::Entity, Type::Void );
+CNamedPoint CTerrorPlayer_SetClass( "CTerrorPlayer::SetClass", Type::Entity, Type::Void,
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CTerrorPlayer_MaterializeFromGhost( "CTerrorPlayer::MaterializeFromGhost", Type::Entity, Type::Void );
+CNamedPoint SurvivorBot_UseHealingItems( "SurvivorBot::UseHealingItems", Type::Entity, Type::Object,
+	CParameter{ Type::Address, Pass::Pointer } );
+CNamedPoint SurvivorBot_FindScavengeItem( "SurvivorBot::FindScavengeItem", Type::Entity, Type::Entity,
+	CParameter{ Type::Float, Pass::Value } );
+CNamedPoint BossZombiePlayerBot_ChooseVictim( "BossZombiePlayerBot::ChooseVictim", Type::Entity, Type::Entity,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CInsectSwarm_CanHarm( "CInsectSwarm::CanHarm", Type::Entity, Type::Bool,
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CBreakableProp_Break( "CBreakableProp::Break", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Object, Pass::ConstReference } );
+CNamedPoint CPhysicsProp_OnTakeDamage( "CPhysicsProp::OnTakeDamage", Type::Entity, Type::Int,
+	CParameter{ Type::Object, Pass::ConstReference } );
+CNamedPoint CGasCan_Event_Killed( "CGasCan::Event_Killed", Type::Entity, Type::Void,
+	CParameter{ Type::Object, Pass::ConstReference } );
+CNamedPoint CGasCan_ShouldStartAction( "CGasCan::ShouldStartAction", Type::Entity, Type::Bool,
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CGasCan_OnActionComplete( "CGasCan::OnActionComplete", Type::Entity, Type::Void,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CBaseBackpackItem_StartAction( "CBaseBackpackItem::StartAction", Type::Entity, Type::Bool,
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CTerrorPlayer_StartUseAction( "CTerrorPlayer::StartUseAction", Type::Entity, Type::Void,
+	CParameter{ Type::Int, Pass::Value },
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Float, Pass::Value },
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint OnVocalize( "OnVocalize", Type::Entity, Type::Void,
+	CParameter{ Type::String, Pass::Pointer },
+	CParameter{ Type::Float, Pass::Value },
+	CParameter{ Type::Float, Pass::Value } );
+CNamedPoint CServerGameDLL_ServerHibernationUpdate( "CServerGameDLL::ServerHibernationUpdate",
+	Type::Address, Type::Void,
+	CParameter{ Type::Bool, Pass::Value } );
+CNamedPoint InfoChangelevel_SaveEntities( "InfoChangelevel::SaveEntities", Type::Entity, Type::Void );
+CNamedPoint CTerrorPlayer_TransitionRestore( "CTerrorPlayer::TransitionRestore", Type::Entity, Type::Address );
+CNamedPoint RestoreTransitionedSurvivorBots( "RestoreTransitionedSurvivorBots", Type::Void, Type::Void );
+CNamedPoint InfectedShoved_OnShoved( "InfectedShoved::OnShoved", Type::Address, Type::Object,
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Entity, Pass::Pointer } );
+CNamedPoint CBasePlayer_WaterMove( "CBasePlayer::WaterMove", Type::Entity, Type::Void );
+CNamedPoint CBaseEntity_AcceptInput( "CBaseEntity::AcceptInput", Type::Entity, Type::Bool,
+	CParameter{ Type::String, Pass::Pointer },
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Entity, Pass::Pointer },
+	CParameter{ Type::Object, Pass::Value },
+	CParameter{ Type::Int, Pass::Value } );
+CNamedPoint CBaseEntity_GetMaxHealth( "CBaseEntity::GetMaxHealth", Type::Entity, Type::Int );
+}
 static auto &s_GamePoints = g_ServerGamePoints;
 static ServerHooks::CEnginePoints *s_pEnginePoints;
 static ServerHooks::IServerBridge *s_pBridge;
@@ -2513,6 +2803,8 @@ void CServerGameDLL::PrecacheParticleSystemFile( const char *pParticleSystemFile
 
 void CServerGameDLL::ServerHibernationUpdate( bool bHibernating )
 {
+	return Named::CServerGameDLL_ServerHibernationUpdate.Invoke( [&]() -> void
+	{
 	auto original = [&]()
 	{
 	m_bIsHibernating = bHibernating;
@@ -2560,6 +2852,7 @@ void CServerGameDLL::ServerHibernationUpdate( bool bHibernating )
 	}
 	};
 	return s_GamePoints.m_ServerHibernationUpdate.Invoke( original, bHibernating );
+	}, this, bHibernating );
 }
 
 //-----------------------------------------------------------------------------

@@ -7,6 +7,7 @@
 
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "basepropdoor.h"
 #include "ai_basenpc.h"
 #include "npcevent.h"
@@ -1855,8 +1856,11 @@ IPhysicsObject *CBreakableProp::GetRootPhysicsObjectForBreak()
 }
 
 static int g_BreakPropEvent = 0;
+__declspec( noinline )
 void CBreakableProp::Break( CBaseEntity *pBreaker, const CTakeDamageInfo &info )
 {
+	return Named::CBreakableProp_Break.Invoke( [&]() -> void
+	{
 	const char *pModelName = STRING( GetModelName() );
 	if ( pModelName && Q_stristr( pModelName, "crate" ) )
 	{
@@ -2211,6 +2215,7 @@ void CBreakableProp::Break( CBaseEntity *pBreaker, const CTakeDamageInfo &info )
 	}
 
 	UTIL_Remove( this );
+	}, this, pBreaker, info );
 }
 
 
@@ -4042,6 +4047,8 @@ void CPhysicsProp::OnSpawnBreakProp(CBreakableProp *pSpawnedProp)
 //-----------------------------------------------------------------------------
 int CPhysicsProp::OnTakeDamage( const CTakeDamageInfo &info )
 {
+	return Named::CPhysicsProp_OnTakeDamage.Invoke( [&]() -> int
+	{
 	CTakeDamageInfo subInfo( info );
 
 	if ( !DebugZombieBreakables.GetBool() )
@@ -4188,6 +4195,7 @@ int CPhysicsProp::OnTakeDamage( const CTakeDamageInfo &info )
 	}
 	
 	return ret;
+	}, this, info );
 }
 
 

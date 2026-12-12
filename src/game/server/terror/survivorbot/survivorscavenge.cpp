@@ -4,6 +4,7 @@
 // Copyright (c) 2007 Turtle Rock Studios, Inc. - All Rights Reserved
 
 #include "cbase.h"
+#include "namedpoints.h"
 
 #include "weapons/terrorgun.h"
 #include "terrorammodef.h"
@@ -775,6 +776,8 @@ public:
  */
 CBaseEntity * SurvivorBot::FindScavengeItem( float maxRange ) const
 {
+	return Named::SurvivorBot_FindScavengeItem.Invoke( [&]() -> CBaseEntity *
+	{
 	CUtlVectorFixedGrowable<scavengelist_t, 64> itemList;
 	Vector range(maxRange,maxRange,maxRange);
 	Vector mins = GetAbsOrigin() - range;
@@ -830,6 +833,7 @@ CBaseEntity * SurvivorBot::FindScavengeItem( float maxRange ) const
 		return found.m_item;
 	}
 	return NULL;
+	}, this, maxRange );
 }
 
 

@@ -5,6 +5,9 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 
 #include "charge.h"
 #include "in_buttons.h"
@@ -218,8 +221,13 @@ protected:
 //--------------------------------------------------------------------------------------------------------
 // Handle propelling the survivor that this charger has struck
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void ThrowImpactedSurvivor( CTerrorPlayer *pCharger, CTerrorPlayer *pSurvivor, float flChargeProgress, bool bDoDamage )
 {
+#ifdef GAME_DLL
+	return Named::ThrowImpactedSurvivor.Invoke( [&]() -> void
+	{
+#endif
 #if defined( GAME_DLL )
 	// Compute the vector upon which to throw the victim (needs work - copied from tank right now)
 	Vector to = pCharger->GetAbsVelocity();
@@ -271,6 +279,9 @@ void ThrowImpactedSurvivor( CTerrorPlayer *pCharger, CTerrorPlayer *pSurvivor, f
 	}			
 
 #endif//GAME_DLL
+#ifdef GAME_DLL
+	}, nullptr, pCharger, pSurvivor, flChargeProgress, bDoDamage );
+#endif
 }
 
 
@@ -441,6 +452,10 @@ void CCharge::OnStunned( float duration )
 //--------------------------------------------------------------------------------------------------------
 void CCharge::ActivateAbility( void )
 {
+#ifdef GAME_DLL
+	return Named::CCharge_ActivateAbility.Invoke( [&]() -> void
+	{
+#endif
 	if( !IsAbilityReadyToFire() )
 		return;
 
@@ -483,6 +498,9 @@ void CCharge::ActivateAbility( void )
 #endif
 
 	BaseClass::ActivateAbility();
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 
@@ -868,6 +886,10 @@ void CCharge::DoImpactProbe()
 //--------------------------------------------------------------------------------------------------------
 void CCharge::ImpactStagger()
 {
+#ifdef GAME_DLL
+	return Named::CCharge_ImpactStagger.Invoke( [&]() -> void
+	{
+#endif
 	// The charger staggers after this impact
 	CTerrorPlayer *owner = GetOwner();
 	if ( !owner )
@@ -878,6 +900,9 @@ void CCharge::ImpactStagger()
 	Vector vecStaggerFrom = owner->GetAbsOrigin() + vecForward * 12.0f;
 	owner->OnStaggered( NULL, &vecStaggerFrom );
 	owner->Vocalize( "ChargerZombie.Stagger" );
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------------

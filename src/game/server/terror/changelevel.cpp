@@ -3,6 +3,7 @@
 // Author: Matthew D. Campbell, Copyright 2005 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "cs_player.h"
 #include "cs_gamerules.h"
 #include "weapon_csbase.h"
@@ -737,6 +738,7 @@ void InfoChangelevel::TouchChangeLevel( CBaseEntity *pOther )
 
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 bool InfoChangelevel::IsEntitySaveable( CBaseEntity *pEntity )
 {
 	int caps = pEntity->ObjectCaps();
@@ -1175,8 +1177,11 @@ public:
 bool g_bNeedRestore = false;
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void InfoChangelevel::SaveEntities()
 {
+	return Named::InfoChangelevel_SaveEntities.Invoke( [&]() -> void
+	{
 	MEM_ALLOC_CREDIT();
 	g_SavedWeapons.PurgeAndDeleteElements();
 	g_SavedWeaponSpawns.PurgeAndDeleteElements();
@@ -1256,6 +1261,7 @@ void InfoChangelevel::SaveEntities()
 			}
 		}
 	}
+	}, this );
 }
 
 

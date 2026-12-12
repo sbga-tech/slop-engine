@@ -4,6 +4,7 @@
 // Copyright (c) 2005 Turtle Rock Studios, Inc. - All Rights Reserved
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "func_break.h"
 
 #include "cs_player.h"
@@ -2175,6 +2176,7 @@ bool SurvivorBot::IsReachable( CBaseEntity *item ) const
 
 
 //----------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 bool SurvivorBot::IsReachable( const Vector &pos ) const
 {
 	// check line-of-sight to the goal position when finding it's nav area
@@ -2702,6 +2704,8 @@ bool SurvivorBot::TryGivePillsToPatient( CTerrorPlayer *patient, float nearbyTra
 //----------------------------------------------------------------------------------------------
 SurvivorActionResult SurvivorBot::UseHealingItems( SurvivorAction *currentAction )
 {
+	return Named::SurvivorBot_UseHealingItems.Invoke( [&]() -> SurvivorActionResult
+	{
 	// throttle how often we evaluate this
 	if ( !m_lowFrequencyBehaviorTimer.IsElapsed() )
 	{
@@ -2867,6 +2871,7 @@ SurvivorActionResult SurvivorBot::UseHealingItems( SurvivorAction *currentAction
 
 	// no healing action right now
 	return currentAction->Continue();
+	}, this, currentAction );
 }
 
 

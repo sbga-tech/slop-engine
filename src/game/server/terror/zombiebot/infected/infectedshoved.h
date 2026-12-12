@@ -10,6 +10,7 @@
 #include "infected.h"
 #include "infectedalert.h"
 #include "infectedflee.h"
+#include "namedpoints.h"
 
 extern ConVar ZombieShoveFriendSpeed;
 
@@ -150,10 +151,13 @@ public:
 	//---------------------------------------------------------------------------------
 	virtual ZombieEventDesiredResult OnShoved( Infected *me, CBaseEntity *pusher )
 	{
+		return Named::InfectedShoved_OnShoved.Invoke( [&]() -> ZombieEventDesiredResult
+		{
 		// re-shove
 		StartShovedActivity( me );
 
 		return TryToSustain();
+		}, this, me, pusher );
 	}
 
 

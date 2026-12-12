@@ -67,6 +67,9 @@ static void Layout( IDiaSymbol *type, BSTR owner )
 			printf( "M\t%ld\t%ls::%ls\n", offset, owner, name );
 	} );
 	Children( type, SymTagFunction, [&]( IDiaSymbol *method, BSTR name ) {
+		BOOL inlined;
+		if ( method->get_wasInlined( &inlined ) == S_OK && inlined )
+			printf( "I\t1\t%ls::%ls\n", owner, name );
 		DWORD offset;
 		BOOL intro;
 		if ( method->get_intro( &intro ) == S_OK && intro && method->get_virtualBaseOffset( &offset ) == S_OK )

@@ -2,6 +2,9 @@
 // Copyright (c) 2008 Valve Corporation.
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 #include "weapons/gascan.h"
 #include "igameevents.h"
 #ifdef GAME_DLL
@@ -256,6 +259,10 @@ int CGasCan::OnTakeDamage( const CTakeDamageInfo &inputInfo )
 //--------------------------------------------------------------------------------------------------------
 void CGasCan::Event_Killed( const CTakeDamageInfo &info )
 {
+#ifdef GAME_DLL
+	return Named::CGasCan_Event_Killed.Invoke( [&]() -> void
+	{
+#endif
 	// find the ground and surface normal
 	trace_t tr;
 	UTIL_TraceLine( GetAbsOrigin() + Vector( 0, 0, 10 ), GetAbsOrigin() + Vector( 0, 0, -999999.9f ), MASK_DEFAULTPLAYERSOLID_BRUSHONLY, this, COLLISION_GROUP_NONE, &tr );
@@ -310,6 +317,9 @@ void CGasCan::Event_Killed( const CTakeDamageInfo &info )
 	}
 
 	BaseClass::Event_Killed( info );
+#ifdef GAME_DLL
+	}, this, info );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -363,6 +373,10 @@ void CGasCan::OnStopAction( CTerrorPlayer *player )
 //--------------------------------------------------------------------------------------------------
 void CGasCan::OnActionComplete( CTerrorPlayer *player, CBaseEntity *target )
 {
+#ifdef GAME_DLL
+	return Named::CGasCan_OnActionComplete.Invoke( [&]() -> void
+	{
+#endif
 	if ( scavenge_cluster_remove_on_pour.GetBool() )
 	{
 		CBaseEntity *pSpawner = GetSpawner();
@@ -386,6 +400,9 @@ void CGasCan::OnActionComplete( CTerrorPlayer *player, CBaseEntity *target )
 		event->SetInt( "userid", player->GetUserID() );
 		gameeventmanager->FireEvent( event );
 	}
+#ifdef GAME_DLL
+	}, this, player, target );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -457,6 +474,10 @@ CBaseEntity *CGasCan::GetTargetEntity( CTerrorPlayer *pOwner, BackpackItemAction
 //--------------------------------------------------------------------------------------------------
 bool CGasCan::ShouldStartAction( BackpackItemActionType actionType, CTerrorPlayer *player, CBaseEntity *target )
 {
+#ifdef GAME_DLL
+	return Named::CGasCan_ShouldStartAction.Invoke( [&]() -> bool
+	{
+#endif
 	// If we didn't find a point_prop_use_target, we won't have come this far
 	if ( target )
 	{
@@ -484,6 +505,9 @@ bool CGasCan::ShouldStartAction( BackpackItemActionType actionType, CTerrorPlaye
 	}
 
 	return BaseClass::ShouldStartAction( actionType, player, target );
+#ifdef GAME_DLL
+	}, this, actionType, player, target );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------

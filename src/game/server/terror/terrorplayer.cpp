@@ -3,6 +3,7 @@
 // Copyright (c) 2006 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "terrorplayer.h"
 #include "zombiemanager.h"
 #include "vocalizer.h"
@@ -3664,12 +3665,16 @@ public:
 
 //--------------------------------------------------------------------------------------------------------
 // Picks start spot, calls Spawn(), etc
+// Script policy switches. Zero restores the normal game behavior, including on plugin unload.
+unsigned char g_PreserveCheckpointStats;
+unsigned char g_PreserveGhostTime;
+
 void CTerrorPlayer::RoundRespawn( void )
 {
 	ClearAllContexts();
 
 	// In co-op mode checkpoint stats should only be reset for each round, not each spawn
-	if ( !CTerrorGameRules::HasPlayerControlledZombies() )
+	if ( !g_PreserveCheckpointStats && !CTerrorGameRules::HasPlayerControlledZombies() )
 	{
 		ResetCheckpointStats();
 	}
@@ -5874,6 +5879,8 @@ CBaseEntity	*CTerrorPlayer::GiveNamedItem( const char *pszName, int iSubType, bo
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::DropWeapons( bool dropBasicPistol )
 {
+	return Named::CTerrorPlayer_DropWeapons.Invoke( [&]() -> void
+	{
 	if ( GetTeamNumber() == TEAM_ZOMBIE )
 		return;	// zombies don't drop weapons
 
@@ -5894,6 +5901,7 @@ void CTerrorPlayer::DropWeapons( bool dropBasicPistol )
 			}
 		}
 	}
+	}, this, dropBasicPistol );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -7564,6 +7572,8 @@ void CTerrorPlayer::DoBloodEffect( float flDamage, const CTakeDamageInfo &info, 
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::Cough( CBasePlayer *coughCauser )	
 {
+	return Named::CTerrorPlayer_Cough.Invoke( [&]() -> void
+	{
 	if ( !IsOnASurvivorTeam() )
 		return;
 
@@ -7581,6 +7591,7 @@ void CTerrorPlayer::Cough( CBasePlayer *coughCauser )
 
 	m_coughCloudPlayer = ToTerrorPlayer(coughCauser);
 	m_coughCloudTimer.Start( 1.1f );	// These messages come at 1.0 seconds from ZombieManager::StartFrame
+	}, this, coughCauser );
 }
 
 
@@ -8499,6 +8510,8 @@ void CTerrorPlayer::PostThink( void ) RESTRICT
 void TE_PlayerAnimEvent( CBasePlayer *pPlayer, PlayerAnimEvent_t event, int nData );
 void CTerrorPlayer::DoAnimationEvent( PlayerAnimEvent_t event, int nData )
 {
+	return Named::CTerrorPlayer_DoAnimationEvent.Invoke( [&]() -> void
+	{
 	if ( event == PLAYERANIMEVENT_COUNT )
 		return;
 
@@ -8508,6 +8521,7 @@ void CTerrorPlayer::DoAnimationEvent( PlayerAnimEvent_t event, int nData )
 	{
 		TE_PlayerAnimEvent( this, event, nData );	// Send to any clients who can see this guy.
 	}
+	}, this, event, nData );
 }
 
 
@@ -8741,6 +8755,8 @@ void CTerrorPlayer::Ignite( float flFlameLifetime, bool bNPCOnly, float flSize, 
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::Extinguish( void )
 {
+	return Named::CTerrorPlayer_Extinguish.Invoke( [&]() -> void
+	{
 	bool wasOnFire = IsOnFire();
 	BaseClass::Extinguish();
 	if ( wasOnFire )
@@ -8768,12 +8784,15 @@ void CTerrorPlayer::Extinguish( void )
 	}
 
 	m_burningPlayer = NULL;
+	}, this );
 }
 
 
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::CancelStagger( void )
 {
+	return Named::CTerrorPlayer_CancelStagger.Invoke( [&]() -> void
+	{
 	m_staggerTimer.Invalidate();
 	m_staggerDir.Init();
 	m_staggerDist = 0.0f;
@@ -8782,6 +8801,7 @@ void CTerrorPlayer::CancelStagger( void )
 	GetPlayerAnimState()->DoAnimationEvent( PLAYERANIMEVENT_CANCELSTAGGER );
 
 	CancelStun();
+	}, this );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -8805,6 +8825,8 @@ void CTerrorPlayer::CancelTug( void )
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::OnSlammedSurvivor( CTerrorPlayer *pVictim, bool bHitWall, bool bForceIncap )
 {
+	return Named::CTerrorPlayer_OnSlammedSurvivor.Invoke( [&]() -> void
+	{
 	// Damage and impact sound
 	EmitSound( "ChargerZombie.ImpactHard" );
 	float flDamage = 10.0f;
@@ -8863,6 +8885,7 @@ void CTerrorPlayer::OnSlammedSurvivor( CTerrorPlayer *pVictim, bool bHitWall, bo
 		OnStunned( 1.0f );
 		QueuePummelVictim( pVictim, 1.0f );
 	}
+	}, this, pVictim, bHitWall, bForceIncap );
 }
 
 
@@ -10758,6 +10781,8 @@ CON_COMMAND_F( sb_takecontrol, "Take control of a bot.", FCVAR_CHEAT )
 // Returns true if the player can take over a survivor bot's spot
 bool CTerrorPlayer::TakeOverBot( bool force )
 {
+	return Named::CTerrorPlayer_TakeOverBot.Invoke( [&]() -> bool
+	{
 	FindBotSpectator findBot( this );
 	ForEachTerrorPlayer( findBot );
 
@@ -10825,6 +10850,7 @@ bool CTerrorPlayer::TakeOverBot( bool force )
 	}
 
 	return false;
+	}, this, force );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -13121,8 +13147,10 @@ int CTerrorPlayer::TakeHealth( float flHealth, int bitsDamageType )
 
 
 //--------------------------------------------------------------------------------------------------------
-void CTerrorPlayer::OnShovedBySurvivor( CTerrorPlayer *survivor, const Vector &damageForce )
+void CTerrorPlayer::OnShovedBySurvivor( CTerrorPlayer *survivor, const Vector &input_damageForce )
 {
+	auto runOriginal = [&]( const Vector &damageForce ) -> void
+	{
 	if ( IsPlayingDeathAnim() )
 		return;
 
@@ -13271,6 +13299,14 @@ void CTerrorPlayer::OnShovedBySurvivor( CTerrorPlayer *survivor, const Vector &d
 			EmitInfectedPainSound(damageInfo);
 		}
 	}
+	};
+	if ( Named::CTerrorPlayer_OnShovedBySurvivor.m_Listener )
+	{
+		Vector damageForce = input_damageForce;
+		return Named::CTerrorPlayer_OnShovedBySurvivor.Invoke( [&]() { return runOriginal( damageForce ); },
+			this, survivor, damageForce );
+	}
+	return runOriginal( input_damageForce );
 }
 
 
@@ -13392,8 +13428,11 @@ void CTerrorPlayer::OnShovedByLunge( CTerrorPlayer *zombie, bool stagger )
 }
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void CTerrorPlayer::OnShovedByPounceLanding( CTerrorPlayer *zombie, bool stagger )
 {
+	return Named::CTerrorPlayer_OnShovedByPounceLanding.Invoke( [&]() -> void
+	{
 	if ( IsPlayingDeathAnim() )
 		return;
 
@@ -13484,12 +13523,15 @@ void CTerrorPlayer::OnShovedByPounceLanding( CTerrorPlayer *zombie, bool stagger
 	DoAnimationEvent( PLAYERANIMEVENT_ATTACK_CANCEL );	// Cancel any in-progress throw/punch anims
 
 	m_shoveTimes.AddToTail( gpGlobals->curtime );
+	}, this, zombie, stagger );
 }
 
 
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::OnStaggered( CBaseEntity *other, const Vector *staggerFrom )
 {
+	return Named::CTerrorPlayer_OnStaggered.Invoke( [&]() -> void
+	{
 	if ( IsPlayingDeathAnim() )
 		return;
 
@@ -13593,6 +13635,7 @@ void CTerrorPlayer::OnStaggered( CBaseEntity *other, const Vector *staggerFrom )
 #ifdef CLIENT_DLL
 	RumbleEffect( XBX_GetActiveUserId(), RUMBLE_L4D_STINGER_LARGE, 0, RUMBLE_FLAG_RESTART );
 #endif // CLIENT_DLL
+	}, this, other, staggerFrom );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -13795,6 +13838,8 @@ public:
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::OnPouncedOnSurvivor( CTerrorPlayer *victim )
 {
+	return Named::CTerrorPlayer_OnPouncedOnSurvivor.Invoke( [&]() -> void
+	{
 	if ( SurvivorNoPounceOrTongue.GetBool() || (IsInCommentaryMode() && !victim->IsBot()) )
 		return;
 
@@ -13928,6 +13973,7 @@ void CTerrorPlayer::OnPouncedOnSurvivor( CTerrorPlayer *victim )
 			}
 		}	
 	}
+	}, this, victim );
 }
 
 int CTerrorPlayer::GetSurvivorSlot()
@@ -13975,6 +14021,8 @@ void CTerrorPlayer::BloodyHands_SetToMax( void )
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::QueuePummelVictim( CTerrorPlayer *pVictim, float flDelay )
 {
+	return Named::CTerrorPlayer_QueuePummelVictim.Invoke( [&]() -> void
+	{
 	m_queuedPummelVictim = pVictim;
 	if ( pVictim )
 	{
@@ -13992,12 +14040,15 @@ void CTerrorPlayer::QueuePummelVictim( CTerrorPlayer *pVictim, float flDelay )
 		// Otherwise, just observe this time delay
 		m_flQueuedPummelTime = gpGlobals->curtime + flDelay;
 	}
+	}, this, pVictim, flDelay );
 }
 
 //--------------------------------------------------------------------------------------------------------
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::OnStartCarryingVictim( CTerrorPlayer *pVictim )
 {
+	return Named::CTerrorPlayer_OnStartCarryingVictim.Invoke( [&]() -> void
+	{
 	IGameEvent* event = gameeventmanager->CreateEvent( "charger_carry_start" );
 	if ( event )
 	{
@@ -14011,6 +14062,7 @@ void CTerrorPlayer::OnStartCarryingVictim( CTerrorPlayer *pVictim )
 
 	// Shake our controller to let us know we've hit
 	RumbleEffect( RUMBLE_L4D_CHARGER_CARRY, 0, RUMBLE_FLAG_RESTART );
+	}, this, pVictim );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -14294,6 +14346,8 @@ ConVar z_jockey_leapton_surv_bark( "z_jockey_pounced_surv_bark", "1", FCVAR_CHEA
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::OnLeptOnSurvivor( CTerrorPlayer *pVictim )
 {
+	return Named::CTerrorPlayer_OnLeptOnSurvivor.Invoke( [&]() -> void
+	{
 	if ( SurvivorNoPounceOrTongue.GetBool() ||( IsInCommentaryMode() && !pVictim->IsBot() ) )
 		return;
 
@@ -14420,6 +14474,7 @@ void CTerrorPlayer::OnLeptOnSurvivor( CTerrorPlayer *pVictim )
 	// Start a rumble for us
 	RumbleEffect( RUMBLE_L4D_STINGER_MEDIUM, 0, RUMBLE_FLAG_RESTART );
 	RumbleEffect( RUMBLE_L4D_JOCKEY_RIDE, 0, RUMBLE_FLAG_LOOP );
+	}, this, pVictim );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -14581,6 +14636,8 @@ void CTerrorPlayer::OnPounceEnded( void )
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::GrabVictimWithTongue( CTerrorPlayer *victim )
 {
+	return Named::CTerrorPlayer_GrabVictimWithTongue.Invoke( [&]() -> void
+	{
 	if ( SurvivorNoPounceOrTongue.GetBool() || (IsInCommentaryMode() && !victim->IsBot()) )
 	{
 		ReleaseTongueVictim();
@@ -14621,6 +14678,7 @@ void CTerrorPlayer::GrabVictimWithTongue( CTerrorPlayer *victim )
 
 	// Rumble the controller so we know we connected
 	RumbleEffect( RUMBLE_L4D_STINGER_MEDIUM, 0, RUMBLE_FLAG_RESTART );
+	}, this, victim );
 }
 
 
@@ -14999,6 +15057,8 @@ void CTerrorPlayer::SetShoveForce( const Vector& force )
  */
 void CTerrorPlayer::OnFalling( void )
 {
+	return Named::CTerrorPlayer_OnFalling.Invoke( [&]() -> void
+	{
 	if ( GetTeamNumber() != TEAM_SURVIVOR )
 		return;
 
@@ -15070,6 +15130,7 @@ void CTerrorPlayer::OnFalling( void )
 		}
 		m_vocalizeTimer.Start( 1.5f );
 	}
+	}, this );
 }
 
 
@@ -15485,6 +15546,8 @@ void CTerrorPlayer::OnMobSpawned( bool isITMob )
  */
 void CTerrorPlayer::OnVomitedUpon( CTerrorPlayer *attacker, bool attackerExploded )
 {
+	return Named::CTerrorPlayer_OnVomitedUpon.Invoke( [&]() -> void
+	{
 	if ( IsInCommentaryMode() && !IsBot() ) //never let human players become "it" during commentary.
 	{
 		return;
@@ -15541,6 +15604,7 @@ void CTerrorPlayer::OnVomitedUpon( CTerrorPlayer *attacker, bool attackerExplode
 
 	// Do a slow rumble that matches the blinding effect
 	RumbleEffect( RUMBLE_L4D_PLAYER_VOMITTED_UPON, 0, RUMBLE_FLAG_RESTART );
+	}, this, attacker, attackerExploded );
 }
 
 ConVar vomitjar_duration_survivor( "vomitjar_duration_survivor", "5", FCVAR_CHEAT | FCVAR_REPLICATED );
@@ -15549,6 +15613,8 @@ ConVar vomitjar_duration_infected_pz( "vomitjar_duration_infected_pz", "20", FCV
 
 void CTerrorPlayer::OnHitByVomitJar( CBaseCombatCharacter *pAttacker )
 {
+	return Named::CTerrorPlayer_OnHitByVomitJar.Invoke( [&]() -> void
+	{
 	if ( IsInCommentaryMode() && !IsBot() ) //never let human players become "it" during commentary.
 	{
 		return;
@@ -15617,6 +15683,7 @@ void CTerrorPlayer::OnHitByVomitJar( CBaseCombatCharacter *pAttacker )
 
 	//m_vomitingPlayer = pAttacker;
 	//m_vomitTimer.Start( 3.0f );
+	}, this, pAttacker );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -15806,8 +15873,11 @@ bool CTerrorPlayer::StartSurvivorDeathAnim( const CTakeDamageInfo &info )
 }
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void CTerrorPlayer::OnIncapacitatedAsSurvivor( const CTakeDamageInfo& info )
 {
+	return Named::CTerrorPlayer_OnIncapacitatedAsSurvivor.Invoke( [&]() -> void
+	{
 	bool bIncappedBySpecial = false;
 
 	// Log the full info for debugging
@@ -16010,6 +16080,7 @@ void CTerrorPlayer::OnIncapacitatedAsSurvivor( const CTakeDamageInfo& info )
 			m_selfReviveTimer.Start( 5.f );
 		}
 	}
+	}, this, info );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -16592,6 +16663,8 @@ void CTerrorPlayer::ModifyUseActionProgress( const float flProgress, const float
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::StartUseAction( TerrorPlayerUseAction action, CBaseEntity *target, float flDuration, bool bShowProgressBar /*= true*/ )
 {
+	return Named::CTerrorPlayer_StartUseAction.Invoke( [&]() -> void
+	{
 	if ( !target )
 		return;
 
@@ -16633,6 +16706,7 @@ void CTerrorPlayer::StartUseAction( TerrorPlayerUseAction action, CBaseEntity *t
 		pTargetPlayer->m_useActionTarget = target;
 		pTargetPlayer->m_iCurrentUseAction = action;
 	}
+	}, this, action, target, flDuration, bShowProgressBar );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -16821,6 +16895,8 @@ void CTerrorPlayer::OnLedgeMoved( void )
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::OnRevived( void )
 {
+	return Named::CTerrorPlayer_OnRevived.Invoke( [&]() -> void
+	{
 	if ( !IsAlive() || !IsIncapacitatedRevivable() )
 	{
 		return;
@@ -17011,6 +17087,7 @@ void CTerrorPlayer::OnRevived( void )
 	}
 
 	DoAnimationEvent( PLAYERANIMEVENT_REVIVE_END );
+	}, this );
 }
 
 
@@ -17101,8 +17178,11 @@ void CTerrorPlayer::OnLadderDismount( void )
 //--------------------------------------------------------------------------------------------------------
 // Pick up this player and throw them through the air. (Survivors only right now)
 //--------------------------------------------------------------------------------------------------------
-void CTerrorPlayer::Fling( const Vector &force, PlayerAnimEvent_t event, CBaseCombatCharacter *pResponsibleEntity, float flTimeInExternalView )
+void CTerrorPlayer::Fling( const Vector &input_force, PlayerAnimEvent_t event,
+	CBaseCombatCharacter *pResponsibleEntity, float flTimeInExternalView )
 {
+	auto runOriginal = [&]( const Vector &force ) -> void
+	{
 	SetGroundEntity( NULL );
 
 	trace_t trace;
@@ -17133,6 +17213,14 @@ void CTerrorPlayer::Fling( const Vector &force, PlayerAnimEvent_t event, CBaseCo
 	{
 		ForceExternalView( flTimeInExternalView );
 	}
+	};
+	if ( Named::CTerrorPlayer_Fling.m_Listener )
+	{
+		Vector force = input_force;
+		return Named::CTerrorPlayer_Fling.Invoke( [&]() { return runOriginal( force ); },
+			this, force, event, pResponsibleEntity, flTimeInExternalView );
+	}
+	return runOriginal( input_force );
 }
 
 
@@ -17183,6 +17271,8 @@ void CTerrorPlayer::SetPreSpawnClass( ZombieClassType newClass )
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::SetClass( ZombieClassType newClass )
 {
+	return Named::CTerrorPlayer_SetClass.Invoke( [&]() -> void
+	{
 	static int s_zombieID = 0;
 
 	// Class is the type of zombie you are.  It means nothing to survivors.  Maybe survivors will eventually use the CS Class system for skins
@@ -17306,6 +17396,7 @@ void CTerrorPlayer::SetClass( ZombieClassType newClass )
 		m_vocalizeTimer.Start( 2.0f );
 	}
 
+	}, this, newClass );
 }
 
 
@@ -18005,8 +18096,10 @@ LINK_ENTITY_TO_CLASS( info_hang_lighting, CPointEntity );
 
 
 //--------------------------------------------------------------------------------------------------------
-void CTerrorPlayer::OnLedgeGrabbed( const Vector &airPos )
+void CTerrorPlayer::OnLedgeGrabbed( const Vector &input_airPos )
 {
+	auto runOriginal = [&]( const Vector &airPos ) -> void
+	{
 	if ( !IsAlive() || IsIncapacitated() || !IsOnASurvivorTeam() || !m_hasHangPos || !m_bEnableLedgeHang )
 		return;
 
@@ -18115,6 +18208,14 @@ void CTerrorPlayer::OnLedgeGrabbed( const Vector &airPos )
 
 	// Try to have someone come help me.
 	ElectHeroicSurvivorBot();
+	};
+	if ( Named::CTerrorPlayer_OnLedgeGrabbed.m_Listener )
+	{
+		Vector airPos = input_airPos;
+		return Named::CTerrorPlayer_OnLedgeGrabbed.Invoke( [&]() { return runOriginal( airPos ); },
+			this, airPos );
+	}
+	return runOriginal( input_airPos );
 }
 
 void CTerrorPlayer::UpdateLedgeHang()
@@ -18329,6 +18430,8 @@ void CTerrorPlayer::UpdateSurvivalRecordTime( float flTime )
 //-----------------------------------------------------------------------------
 void CTerrorPlayer::OnKnockedDown( KnockdownReasonType reason )
 {
+	return Named::CTerrorPlayer_OnKnockedDown.Invoke( [&]() -> void
+	{
 	m_knockdownTimer.Start();
 	m_knockdownReason = reason;
 
@@ -18350,6 +18453,7 @@ void CTerrorPlayer::OnKnockedDown( KnockdownReasonType reason )
 	{
 		SetPunchAngle( ROLL, SurvivorKnockdownRoll.GetFloat() );
 	}
+	}, this, reason );
 }
 
 
@@ -19298,7 +19402,7 @@ bool CTerrorPlayer::CanBecomeGhost( bool ignoreDeadTime )
 			m_scrimmageType = SCRIMMAGE_TIMER;
 			m_ghostSpawnState = GHOST_SPAWN_VALID;
 		}
-		else if ( (m_flBecomeGhostAt - gpGlobals->curtime) - flSpawnTime > 3.0 )
+		else if ( !g_PreserveGhostTime && (m_flBecomeGhostAt - gpGlobals->curtime) - flSpawnTime > 3.0 )
 		{
 			// The survivors have moved far enough that we really want to spawn >3s faster
 			// Adjust our spawn times appropriately.
@@ -19613,6 +19717,8 @@ void CTerrorPlayer::WarpGhostToInitialPosition( bool initial )
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::OnEnterGhostState( void )
 {
+	return Named::CTerrorPlayer_OnEnterGhostState.Invoke( [&]() -> void
+	{
 	//UTIL_LogPrintf( "%s enters %s spawn mode\n", TheLog()->FormatPlayer( this ), ZombieClassName( GetClass() ) );
 
 
@@ -19696,6 +19802,7 @@ void CTerrorPlayer::OnEnterGhostState( void )
 			enginesound->SetPlayerDSP( user, 142, false );
 		}
 	}*/
+	}, this );
 }
 
 
@@ -19917,6 +20024,8 @@ void CTerrorPlayer::OnLeaveGhostState( void )
 //--------------------------------------------------------------------------------------------------------
 void CTerrorPlayer::MaterializeFromGhost( void )
 {
+	return Named::CTerrorPlayer_MaterializeFromGhost.Invoke( [&]() -> void
+	{
 	UTIL_LogPrintf( "%s materialized from spawn mode as a %s\n", GetPlayerName(), ZombieClassName( GetClass() ) );
 
 	for ( int i=0; i<NUM_SURVIVOR_CHARACTERS+1; ++i )
@@ -19993,6 +20102,7 @@ void CTerrorPlayer::MaterializeFromGhost( void )
 			enginesound->SetPlayerDSP( user, 0, false );
 		}
 	}*/
+	}, this );
 }
 
 

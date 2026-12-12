@@ -1,6 +1,9 @@
 
 // cbase must be the first include in a .cpp file!!!
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 
 #include "leap.h"
 #include "in_buttons.h"
@@ -203,6 +206,10 @@ CON_COMMAND_F( dismount, "Dismounts a survivor as a jockey", FCVAR_CHEAT )
 //--------------------------------------------------------------------------------------------------------
 void CLeap::ActivateAbility( void )
 {
+#ifdef GAME_DLL
+	return Named::CLeap_ActivateAbility.Invoke( [&]() -> void
+	{
+#endif
 	if( !CanLeapAgain() && !IsAbilityReadyToFire() )
 		return;
 
@@ -286,6 +293,9 @@ void CLeap::ActivateAbility( void )
 	m_interrupted = false;
 
 	BaseClass::ActivateAbility();
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 //--------------------------------------------------------------------------------------------------------

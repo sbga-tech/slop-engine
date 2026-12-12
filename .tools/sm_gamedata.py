@@ -62,9 +62,13 @@ def plugin_files(sources=False):
 			yield path, f'{repo} {ref} {filename} sha256 {digest}'
 
 
-def hooks():
-	path = fetch(CACHE / f'Left4DHooks-{REF}.tar.gz',
+def hooks_archive():
+	return fetch(CACHE / f'Left4DHooks-{REF}.tar.gz',
 		f'https://codeload.github.com/SilvDev/Left4DHooks/tar.gz/{REF}', SHA256)
+
+
+def hooks():
+	path = hooks_archive()
 	with tarfile.open(path) as archive:
 		for name in ('left4dhooks.l4d2', 'lux_library'):
 			with archive.extractfile(f'Left4DHooks-{REF}/sourcemod/gamedata/{name}.txt') as f:
@@ -173,6 +177,8 @@ def source(folder):
 # Only use an unqualified key where it is actually the symbol. Pin overloaded names to MSVC's full
 # parameter-bearing spelling, rather than picking the first of several same-name RVAs.
 ALIASES = {
+	'SurvivorBot::IsReachable': '?IsReachable@SurvivorBot@@QEBA_NAEBVVector@@@Z',
+	'CTerrorGameRules::GetNumChaptersForMissionAndMode': 'GetNumChaptersForMissionAndMode',
 	'LevelShutdown': 'CServerGameDLL::LevelShutdown', 'EntityFactory': 'EntityFactoryDictionary',
 	'CBaseTempEntity': 'CBaseTempEntity::CBaseTempEntity', 's_pTempEntities': 'CBaseTempEntity::s_pTempEntities',
 	'FindEntityByClassname': 'CGlobalEntityList::FindEntityByClassname', 'FireOutput': 'CBaseEntityOutput::FireOutput',
@@ -314,8 +320,9 @@ POINTERS = {'CDirector': 'TheDirector', 'ZombieManager': 'TheZombieManager', 'En
 OBJECTS = {'ammoDef': 'ammoDef', 'ServerAddr': 'sv', 'WeaponInfoDatabase': 'WeaponInfoDatabase',
 	'MeleeWeaponInfoStore': 'CMeleeWeaponInfoStore', 'TheNavAreas': 'TheNavAreas', 'gEntList': 'gEntList',
 	'CDirector::ForceNextStage': 'ForceNextStage',
-	'CTerrorPlayer::CanBecomeGhost::Address': 'CTerrorPlayer::CanBecomeGhost',
-	'CTerrorPlayer::RoundRespawn::Address': 'CTerrorPlayer::RoundRespawn'}
+	'CDirector::ForceNextStage::Address': 'ForceNextStage',
+	'CTerrorPlayer::CanBecomeGhost::Address': 'g_PreserveGhostTime',
+	'CTerrorPlayer::RoundRespawn::Address': 'g_PreserveCheckpointStats', 'VanillaModeAddress': 'g_AddonPolicy'}
 
 
 def resolve(data, index, ids, sdktools):
@@ -343,6 +350,10 @@ def resolve(data, index, ids, sdktools):
 	for key, meta in data['Signatures'].items():
 		if not signature(key, dict(meta).get('library', 'server')):
 			missing['Signatures/' + key] = ALIASES.get(key, key)
+	if 'VanillaModeAddress' in data['Addresses']:
+		for flag in ('g_PreserveGhostTime', 'g_PreserveCheckpointStats'):
+			signature(flag, 'server')
+		signature('g_AddonPolicy', 'engine')
 	for key in data['Offsets']:
 		name = VIRTUAL.get(key, MEMBER.get(key, key))
 		engine = name.startswith(('IServer::', 'CBaseServer::', 'CBaseClient::', 'IVEngineServer::'))
@@ -357,10 +368,15 @@ def resolve(data, index, ids, sdktools):
 			value = None if None in (offset, stride) else offset + count * stride
 			name = f'{base} + {count} * {part}'
 		elif key == 'OS':
-			value = 0
+			# Select the direct named-symbol path, never the Win32 push/string scan.
+			value = 1 if 'VanillaModeAddress' in data['Addresses'] else 0
 		elif key in PATCH_KEYS:
-			value = None
-			name = 'retail byte patch unsupported; requires hook or cvar'
+			# The plugin saves, sets and restores one initially clear data flag, not instructions.
+			value = int(key.endswith('::Count'))
+			name = 'policy flag'
+		elif key in ('VanillaModeOffset', 'AddonEclipse1', 'AddonEclipse2'):
+			value = int(key == 'AddonEclipse2')
+			name = 'g_AddonPolicy' if key == 'VanillaModeOffset' else 'CAddonDecision'
 		else:
 			value = lookup(lib, kind, name)
 		if value is None:
@@ -389,6 +405,18 @@ def resolve(data, index, ids, sdktools):
 			result['Addresses'][key] = {'signature': target}
 			if key in POINTERS:
 				result['Addresses'][key]['read'] = '0'
+	# A Pawn Int32 load at one of these exact fields represents an address, not the low DWORD.
+	if 'CDirector' in result['Addresses']:
+		fields = [entry['windows64'] for key, entry in result['Offsets'].items()
+			if key.endswith('Ptr') and MEMBER.get(key, '').startswith('CDirector::m_p')]
+		if fields:
+			result['Keys']['pointer-fields:CDirector'] = ' '.join(fields)
+	for key, offset in result['Offsets'].items():
+		if 'virtual' in offset:
+			result['Keys']['virtual:' + key] = key if '::' in key else offset['virtual'].split('/')[0]
+	for key, signature_info in result['Signatures'].items():
+		if key in ('Vocalize', 'CThrow::ActivateAbililty'):
+			result['Keys']['function:' + key] = 'OnVocalize' if key == 'Vocalize' else key
 	for key, meta in data['Functions'].items():
 		info = dict(meta)
 		target = info.get('signature', info.get('offset'))
@@ -444,7 +472,9 @@ def generate(game, fork, dest):
 				lost = sorted(set(entries) - out[group].keys())
 				report.append(f'  {group}: {len(entries)-len(lost)} / {len(lost)}')
 				for key in lost:
-					note = ' [retail byte patch; hook or cvar required]' if key in PATCH_KEYS else ''
+					symbol = ALIASES.get(key, key)
+					inlined = any((lib, 'I', symbol) in index for lib in ids)
+					note = ' [inlined; no unique callable address]' if inlined else ''
 					report.append(f'    {key}{note}')
 		for key in out['Signatures']:
 			if key not in data['Addresses']:

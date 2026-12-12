@@ -3,6 +3,7 @@
 // Author: Michael Booth, Copyright 2005 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "fmtstr.h"
 #include "team.h"
 #include "physobj.h"
@@ -2172,6 +2173,8 @@ bool CDirector::SpecialsShouldRetreatToCover( void ) const
 extern ConVar tank_raffle_debug;
 void CDirector::TryOfferingTankBot( CBaseEntity *pTank, bool bLockForTakeover )
 {
+	return Named::CDirector_TryOfferingTankBot.Invoke( [&]() -> void
+	{
 	// don't start tank lottery if the round has ended
 	if ( !pTank || m_scenarioRestartTimer.HasStarted() || TheDirector->IsFinaleWon() )
 		return;
@@ -2208,6 +2211,7 @@ void CDirector::TryOfferingTankBot( CBaseEntity *pTank, bool bLockForTakeover )
 		ReleaseLotteryTank();
 	}
 
+	}, this, pTank, bLockForTakeover );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -2412,6 +2416,8 @@ public:
 //--------------------------------------------------------------------------------------------------------
 void CDirector::AddSurvivorBot( SurvivorCharacterType character ) const
 {
+	return Named::CDirector_AddSurvivorBot.Invoke( [&]() -> void
+	{
 	if ( NoSurvivorBots() || IsExternalArtBuild() )
 	{
 		return;
@@ -2452,6 +2458,7 @@ void CDirector::AddSurvivorBot( SurvivorCharacterType character ) const
 		int team = ( character < NUM_SURVIVOR_CHARACTERS ) ? TEAM_SURVIVOR : TEAM_L4D1_SURVIVOR;
 		bot->HandleCommand_JoinTeam( team, character );
 	}
+	}, this, character );
 }
 
 
@@ -3143,6 +3150,7 @@ void CDirector::CheckForDeadPlayers( void )
 }
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void CDirector::SpawnAllScavengeItems( void )
 {
 	m_nScavengeItemsRemaining = GetScavengeMode()->SpawnAllScavengeItemsNonVirtual();
@@ -5366,8 +5374,11 @@ int PositionSort( const SurvivorPositionPtr *pos1, const SurvivorPositionPtr *po
 
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void CDirector::OnForceSurvivorPositions( const CUtlVector< CTerrorPlayer * > &survivors )
 {
+	return Named::CDirector_OnForceSurvivorPositions.Invoke( [&]() -> void
+	{
 	CUtlVector< CSurvivorPosition * > forcedPositions;
 	CUtlVector< CSurvivorPosition * > unforcedPositions;
 	CBaseEntity *entity = NULL;
@@ -5446,16 +5457,21 @@ void CDirector::OnForceSurvivorPositions( const CUtlVector< CTerrorPlayer * > &s
 			}
 		}
 	}
+	}, this, survivors );
 }
 
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void CDirector::OnReleaseSurvivorPositions( const CUtlVector< CTerrorPlayer * > &survivors )
 {
+	return Named::CDirector_OnReleaseSurvivorPositions.Invoke( [&]() -> void
+	{
 	for ( int survivorIndex = 0; survivorIndex < survivors.Count(); ++survivorIndex )
 	{
 		survivors[survivorIndex]->SetPlayerPositionEntity( NULL );
 	}
+	}, this, survivors );
 }
 
 
@@ -5654,6 +5670,8 @@ int CDirector::GetDesiredNumReservedWanderers( void ) const
 */
 void CDirector::OnMobRushStart( void )
 {
+	return Named::CDirector_OnMobRushStart.Invoke( [&]() -> void
+	{
 	// mob just spawned, drop mob size down to minimum
 	m_maxMobSize = GetMobMinSize();
 	m_maxMobGrowRate = 0.0f;
@@ -5666,6 +5684,7 @@ void CDirector::OnMobRushStart( void )
 	// Reset the ambient mob timer, too
 	m_ambientMobSpawnTimer.Start( RandomFloat( z_ambient_mob_min_time.GetFloat(), z_ambient_mob_max_time.GetFloat() ) );
 #endif//L4D2_USE_AMBIENT_MOBS
+	}, this );
 }
 
 
@@ -7247,6 +7266,8 @@ bool CDirector::HasAnySurvivorLeftSafeArea( void )
 */
 void CDirector::OnFirstSurvivorLeftSafeArea( CTerrorPlayer *player )
 {
+	return Named::CDirector_OnFirstSurvivorLeftSafeArea.Invoke( [&]() -> void
+	{
 	if ( GetScavengeMode()->OnFirstSurvivorLeftSafeAreaNonVirtual( player ) )
 	{
 		return;
@@ -7322,6 +7343,7 @@ void CDirector::OnFirstSurvivorLeftSafeArea( CTerrorPlayer *player )
 	{
 		GetVersusMode()->OnVersusRoundStarted();
 	}
+	}, this, player );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -7646,8 +7668,11 @@ private:
 
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void CDirector::CreateRescuableSurvivors( void )
 {
+	return Named::CDirector_CreateRescuableSurvivors.Invoke( [&]() -> void
+	{
 	if ( RescueDisabled.GetBool() )
 		return;
 
@@ -7763,6 +7788,7 @@ void CDirector::CreateRescuableSurvivors( void )
 			TryToStartSurvivorRescue( false, survivorToRescue.GetSurvivor() );
 		}
 	}
+	}, this );
 }
 
 
@@ -8100,6 +8126,8 @@ int CDirector::GetActivePlayerCount( int teamNumber, PlayerCountType playerType 
 //-----------------------------------------------------------------------------------------------------------------------------
 bool CDirector::IsTeamFull( int teamNumber, PlayerCountType playerType ) const
 {
+	return Named::CDirector_IsTeamFull.Invoke( [&]() -> bool
+	{
 	int numPlayers = GetPlayerCount( teamNumber, playerType );
 
 	switch ( teamNumber )
@@ -8121,6 +8149,7 @@ bool CDirector::IsTeamFull( int teamNumber, PlayerCountType playerType ) const
 		return ( numPlayers >= GetMaxPlayerZombies() );
 	}
 	return false;
+	}, this, teamNumber, playerType );
 }
 
 
@@ -8647,8 +8676,11 @@ public:
 };
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void CDirector::OnFinishIntro( void )
 {
+	return Named::CDirector_OnFinishIntro.Invoke( [&]() -> void
+	{
 	TerrorGameRules()->SetInIntro( false );
 	m_bIsPlayingIntro = false;
 
@@ -8662,6 +8694,7 @@ void CDirector::OnFinishIntro( void )
 	ForEachSurvivor( stopCustomSequence );
 
 	GetScavengeMode()->OnFinishIntro();
+	}, this );
 }
 
 //--------------------------------------------------------------------------------------------------------
@@ -9095,6 +9128,8 @@ void CDirector::EndLocalScript()
 
 float CDirector::GetScriptValue( const char *pszName, float value )
 {
+	return Named::CDirector_GetScriptValueFloat.Invoke( [&]() -> float
+	{
 	// @OPTIMIZE: This is certainly a future optimization concern. Probably will handle within the ivscript framework. [2/12/2009 tom]
 	if ( m_ScriptOptionsTable.IsInitialized() && m_ScriptOptionsTable.GetVM() )
 	{
@@ -9113,10 +9148,13 @@ float CDirector::GetScriptValue( const char *pszName, float value )
 		}
 	}
 	return value;
+	}, this, pszName, value );
 }
 
 int CDirector::GetScriptValue( const char *pszName, int value )
 {
+	return Named::CDirector_GetScriptValueInt.Invoke( [&]() -> int
+	{
 	// @OPTIMIZE: This is certainly a future optimization concern. Probably will handle within the ivscript framework. [2/12/2009 tom]
 	if ( m_ScriptOptionsTable.IsInitialized() && m_ScriptOptionsTable.GetVM() )
 	{
@@ -9135,10 +9173,13 @@ int CDirector::GetScriptValue( const char *pszName, int value )
 		}
 	}
 	return value;
+	}, this, pszName, value );
 }
 
 Vector CDirector::GetScriptValue( const char *pszName, Vector value )
 {
+	return Named::CDirector_GetScriptValueVector.Invoke( [&]() -> Vector
+	{
 	if ( m_ScriptOptionsTable.IsInitialized() && m_ScriptOptionsTable.GetVM() )
 	{
 		ScriptVariant_t variantValue;
@@ -9151,10 +9192,13 @@ Vector CDirector::GetScriptValue( const char *pszName, Vector value )
 		}
 	}
 	return value;
+	}, this, pszName, value );
 }
 
 const char *CDirector::GetScriptValue( const char *pszName, const char *pDefault, char *pBuffer, int nBufferBytes )
 {
+	return Named::CDirector_GetScriptValueString.Invoke( [&]() -> const char *
+	{
 	// @OPTIMIZE: This is certainly a future optimization concern. Probably will handle within the ivscript framework. [2/12/2009 tom]
 	const char *pResult = pDefault;
 	if ( m_ScriptOptionsTable.IsInitialized() && m_ScriptOptionsTable.GetVM() )
@@ -9168,6 +9212,7 @@ const char *CDirector::GetScriptValue( const char *pszName, const char *pDefault
 		}
 	}
 	return pResult;
+	}, this, pszName, pDefault, pBuffer, nBufferBytes );
 }
 
 CScriptScope *CDirector::GetScriptScope( ScriptLevels_t level )

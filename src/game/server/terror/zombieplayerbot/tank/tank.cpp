@@ -3,6 +3,7 @@
 // Author: Michael Booth, May 2008
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "func_break.h"
 #include "nav_mesh.h"
 #include "team.h"
@@ -236,13 +237,18 @@ bool Tank::IsAbleToBreak( const CBaseEntity *object ) const
 //-----------------------------------------------------------------------------------------------------
 void Tank::EnterStasis( void )
 {
+	return Named::Tank_EnterStasis.Invoke( [&]() -> void
+	{
  	m_takedamage = DAMAGE_NO;
 	SetStasis( true );
+	}, this );
 }
 
 //-----------------------------------------------------------------------------------------------------
 void Tank::LeaveStasis( void )
 {
+	return Named::Tank_LeaveStasis.Invoke( [&]() -> void
+	{
  	m_takedamage = DAMAGE_YES;
 
 	// We MUST check if we're in stasis before trying to leave it, 
@@ -251,4 +257,5 @@ void Tank::LeaveStasis( void )
 	{
 		SetStasis( false );
 	}
+	}, this );
 }

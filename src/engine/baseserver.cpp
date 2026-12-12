@@ -1600,8 +1600,25 @@ void CBaseServer::UserInfoChanged( int nClientIndex )
 	
 }
 
+#include "serverhooks.h"
+EXPORT_SERVER_REGISTRY()
+
+// The addon policy is an optional override of the negotiated server info, never an instruction change.
+unsigned char g_AddonPolicy[3];
+struct CAddonDecision
+{
+	unsigned char m_Slot;
+	unsigned char m_Vanilla;
+};
+
+static ServerHooks::CNamedPoint s_FillInfo( "CBaseServer::FillServerInfo", ServerHooks::Type::Address,
+	ServerHooks::Type::Void, ServerHooks::CParameter{ ServerHooks::Type::Object, ServerHooks::Pass::Reference } );
+
 void CBaseServer::FillServerInfo(CSVCMsg_ServerInfo &serverinfo)
 {
+	CAddonDecision decision{ static_cast<unsigned char>( serverinfo.player_slot() ), 0 };
+	return s_FillInfo.Invoke( [&]()
+	{
 	VPROF_BUDGET( "FillServerInfo", VPROF_BUDGETGROUP_OTHER_NETWORKING );
 	char gamedir[MAX_OSPATH];
 	Q_FileBase( com_gamedir, gamedir, sizeof( gamedir ) );
@@ -1651,6 +1668,9 @@ void CBaseServer::FillServerInfo(CSVCMsg_ServerInfo &serverinfo)
 // 		serverinfo.set_public_ip( NULL );
 // 	else
 // 		serverinfo.set_public_ip( SteamGameServer()->GetPublicIP() );
+		if ( g_AddonPolicy[0] )
+			serverinfo.set_is_vanilla( decision.m_Vanilla != 0 );
+	}, this, decision );
 }
 
 /*

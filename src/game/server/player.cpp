@@ -6,6 +6,7 @@
 
 #include "cbase.h"
 #include "serverhooks.h"
+#include "namedpoints.h"
 #include "const.h"
 #include "baseplayer_shared.h"
 #include "trains.h"
@@ -1955,8 +1956,11 @@ WaterMove
 
 #endif
 
+__declspec( noinline )
 void CBasePlayer::WaterMove()
 {
+	return Named::CBasePlayer_WaterMove.Invoke( [&]() -> void
+	{
 	if ( ( GetMoveType() == MOVETYPE_NOCLIP ) && !GetMoveParent() )
 	{
 		m_AirFinished = gpGlobals->curtime + AIRTIME;
@@ -2037,6 +2041,7 @@ void CBasePlayer::WaterMove()
 	}
 
 	UpdateUnderwaterState();
+	}, this );
 }
 
 

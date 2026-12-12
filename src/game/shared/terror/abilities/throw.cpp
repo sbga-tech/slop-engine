@@ -4,6 +4,9 @@
 
 // cbase must be the first include in a .cpp file!!!
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 
 #include "throw.h"
 #include "datacache/imdlcache.h"
@@ -177,11 +180,15 @@ CTankRock* CTankRock::Create(
 
 
 //--------------------------------------------------------------------------------------------------------
-void CTankRock::OnRelease( const Vector &position,
-						  const QAngle &angles, 
-						  const Vector &velocity,
-						  const AngularImpulse &angVelocity )
+__declspec( noinline )
+void CTankRock::OnRelease( const Vector &input_position,
+						  const QAngle &input_angles,
+						  const Vector &input_velocity,
+						  const AngularImpulse &input_angVelocity )
 {
+	auto runOriginal = [&]( const Vector &position, const QAngle &angles, const Vector &velocity,
+		const AngularImpulse &angVelocity ) -> void
+	{
 	m_released = true;
 	SetTouch( &CBaseGrenade::BounceTouch );
 
@@ -200,6 +207,20 @@ void CTankRock::OnRelease( const Vector &position,
 
 	SetSolid( SOLID_BBOX );
 	SetMoveType( MOVETYPE_FLYGRAVITY, MOVECOLLIDE_FLY_CUSTOM );
+	};
+#ifdef GAME_DLL
+	if ( Named::CTankRock_OnRelease.m_Listener )
+	{
+		Vector position = input_position;
+		QAngle angles = input_angles;
+		Vector velocity = input_velocity;
+		AngularImpulse angVelocity = input_angVelocity;
+		return Named::CTankRock_OnRelease.Invoke( [&]() { return runOriginal( position, angles, velocity,
+			angVelocity ); },
+			this, position, angles, velocity, angVelocity );
+	}
+#endif
+	return runOriginal( input_position, input_angles, input_velocity, input_angVelocity );
 }
 
 
@@ -208,6 +229,10 @@ void CTankRock::OnRelease( const Vector &position,
 //but this should never be called either.
 void CTankRock::Detonate( void )
 {
+#ifdef GAME_DLL
+	return Named::CTankRock_Detonate.Invoke( [&]() -> void
+	{
+#endif
 	if ( !m_released )
 		return;
 
@@ -249,6 +274,9 @@ void CTankRock::Detonate( void )
 
 	StopSound( "HulkZombie.Throw.FlyLoop" );
 	UTIL_Remove( this );
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 
@@ -348,6 +376,10 @@ void CTankRock::ResolveFlyCollisionCustom( trace_t &trace, Vector &vecVelocity )
 //--------------------------------------------------------------------------------------------------------
 void CTankRock::BounceTouch( CBaseEntity *other )
 {
+#ifdef GAME_DLL
+	return Named::CTankRock_BounceTouch.Invoke( [&]() -> void
+	{
+#endif
 	if ( other->IsSolidFlagSet(FSOLID_TRIGGER | FSOLID_VOLUME_CONTENTS) && other->IsSolidFlagSet( FSOLID_NOT_SOLID ) )
 		return;
 
@@ -541,6 +573,9 @@ void CTankRock::BounceTouch( CBaseEntity *other )
 	const float amplitude = 50.0f;
 	const float radius = 750.0f;
 	UTIL_ScreenShake( GetAbsOrigin(), amplitude, 150.0, 1.0, radius, SHAKE_START );
+#ifdef GAME_DLL
+	}, this, other );
+#endif
 }
 
 
@@ -747,6 +782,10 @@ bool CThrow::IsAbilityReadyToFire( void ) const
 //--------------------------------------------------------------------------------------------------------
 void CThrow::ActivateAbility( void )
 {
+#ifdef GAME_DLL
+	return Named::CThrow_ActivateAbililty.Invoke( [&]() -> void
+	{
+#endif
 	CTerrorPlayer *owner = GetOwner();
 	if ( !owner )
 	{
@@ -808,6 +847,9 @@ void CThrow::ActivateAbility( void )
 #endif
 
 	BaseClass::ActivateAbility();
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 

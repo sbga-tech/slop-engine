@@ -269,3 +269,112 @@ public:
 extern ServerHooks::CEnginePoints g_ServerEnginePoints;
 
 extern ServerHooks::CGamePoints g_ServerGamePoints;
+
+namespace ServerHooks
+{
+// One intrusive list per DLL. Static construction links points before the bridge loads;
+// the simulation thread owns listeners. No lookup or frame materialization on the cold path.
+enum class Type : unsigned char
+{
+	Void, Bool, Int, Float, Entity, Address, String, Triple, Object
+};
+
+enum class Pass : unsigned char
+{
+	Value, Pointer, Reference, ConstReference
+};
+
+struct CParameter
+{
+	Type m_Type;
+	Pass m_Pass = Pass::Value;
+};
+
+struct CNamedPoint;
+struct CFrame
+{
+	const void *m_This;
+	void **m_Args;
+	void *m_Result;
+	bool m_Skip = false;
+	bool m_Override = false;
+};
+
+inline CNamedPoint *&Registry()
+{
+	static CNamedPoint *head;
+	return head;
+}
+
+struct CNamedPoint
+{
+	using Callback = void ( * )( CNamedPoint &, CFrame &, bool );
+	const char *m_Name;
+	Type m_This;
+	Type m_Return;
+	int m_Count;
+	CParameter m_Params[8];
+	CNamedPoint *m_Next;
+	Callback m_Listener = nullptr;
+
+	template <typename... Params>
+	CNamedPoint( const char *name, Type receiver, Type result, Params... params )
+		: m_Name( name ), m_This( receiver ), m_Return( result ), m_Count( sizeof...( Params ) ),
+		  m_Params{ params... }, m_Next( Registry() )
+	{
+		Registry() = this;
+	}
+
+	template <typename F, typename... Args>
+	FORCEINLINE auto Invoke( F original, const void *receiver, Args &...args ) -> decltype( original() )
+	{
+		if ( !m_Listener )
+			return original();
+		return Dispatch<decltype( original() )>( original, receiver, args... );
+	}
+
+private:
+	template <typename R>
+	struct CResult
+	{
+		R m_Value{};
+		void *Data() { return &m_Value; }
+		template <typename F>
+		void Run( F &original, bool keep )
+		{
+			R value = original();
+			if ( !keep )
+				m_Value = value;
+		}
+		R Get() const { return m_Value; }
+	};
+
+	template <typename R, typename F, typename... Args>
+	__declspec( noinline ) R Dispatch( F &original, const void *receiver, Args &...args )
+	{
+		Assert( m_Count == sizeof...( Args ) );
+		void *argv[] = { const_cast<void *>( static_cast<const void *>( &args ) )..., nullptr };
+		CResult<R> result;
+		CFrame frame{ receiver, argv, result.Data() };
+		Callback listener = m_Listener;
+		listener( *this, frame, false );
+		if ( !frame.m_Skip )
+			result.Run( original, frame.m_Override );
+		listener( *this, frame, true );
+		return result.Get();
+	}
+};
+
+template <>
+struct CNamedPoint::CResult<void>
+{
+	void *Data() { return nullptr; }
+	template <typename F>
+	void Run( F &original, bool ) { original(); }
+	void Get() const {}
+};
+}
+
+// Export once in each participating DLL. The registry's lifetime is the module's lifetime.
+#define EXPORT_SERVER_REGISTRY() \
+	DLL_EXPORT ServerHooks::CNamedPoint *ServerRegistry001() { return ServerHooks::Registry(); }

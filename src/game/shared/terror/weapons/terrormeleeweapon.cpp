@@ -5,6 +5,9 @@
 //=============================================================================
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 #include "terrormeleeweapon.h"
 #include "sharedfunctorutils.h"
 
@@ -644,8 +647,13 @@ bool CTerrorMeleeWeapon::ShouldHitEntity( CBaseEntity *pVictim )
 #ifdef GAME_DLL
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 float CTerrorMeleeWeapon::GetDamageForVictim( CBaseEntity *pVictim )
 {
+#ifdef GAME_DLL
+	return Named::CTerrorMeleeWeapon_GetDamageForVictim.Invoke( [&]() -> float
+	{
+#endif
 	// damage to specials is increased to kill them in one shot
 	CMeleeWeaponInfo *pInfo = GetMeleeWeaponInfo();
 
@@ -684,6 +692,9 @@ float CTerrorMeleeWeapon::GetDamageForVictim( CBaseEntity *pVictim )
 	}
 
 	return pInfo->m_flDamage;
+#ifdef GAME_DLL
+	}, this, pVictim );
+#endif
 }
 
 #endif
@@ -1036,8 +1047,13 @@ float CTerrorMeleeWeapon::GetSwingPitchForDirection( MeleeSwingDirection directi
 }
 
 //--------------------------------------------------------------------------------------------------------
+__declspec( noinline )
 void CTerrorMeleeWeapon::StartMeleeSwing( CTerrorPlayer *pPlayer, bool bIsPrimaryAttack /*otherwise, it's secondary*/ )
 {
+#ifdef GAME_DLL
+	return Named::CTerrorMeleeWeapon_StartMeleeSwing.Invoke( [&]() -> void
+	{
+#endif
 	CMeleeWeaponInfo *pInfo = GetMeleeWeaponInfo();
 	if ( !pInfo )
 		return;
@@ -1088,6 +1104,9 @@ void CTerrorMeleeWeapon::StartMeleeSwing( CTerrorPlayer *pPlayer, bool bIsPrimar
 	pPlayer->InhibitCalm( 2.0f );
 	pPlayer->OnWeaponFired();
 
+#endif
+#ifdef GAME_DLL
+	}, this, pPlayer, bIsPrimaryAttack );
 #endif
 }
 

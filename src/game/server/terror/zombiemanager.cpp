@@ -3,6 +3,7 @@
 // Author: Michael Booth, Copyright 2005 Turtle Rock Studios, Inc.
 
 #include "cbase.h"
+#include "namedpoints.h"
 
 #include "zombiemanager.h"
 
@@ -1103,6 +1104,8 @@ void ZombieManager::OnNavAttributesChanged( void )
  */
 bool ZombieManager::ReplaceTank( CTerrorPlayer *oldTank, CTerrorPlayer *replacementTank )
 {
+	return Named::ZombieManager_ReplaceTank.Invoke( [&]() -> bool
+	{
 	if ( !oldTank->IsAlive() || !oldTank->IsA( ZOMBIE_TANK ) || !replacementTank)
 		return false;
 
@@ -1138,6 +1141,7 @@ bool ZombieManager::ReplaceTank( CTerrorPlayer *oldTank, CTerrorPlayer *replacem
 	oldTank->SetObserverTarget( replacementTank );
 
 	return true;
+	}, this, oldTank, replacementTank );
 }
 
 
@@ -1206,6 +1210,8 @@ bool ZombieManager::RelocateZombie( CTerrorPlayer *zombie )
  */
 bool ZombieManager::GetRandomPZSpawnPosition( ZombieClassType zombieClass, int numTries, CTerrorPlayer *zombie, Vector *pos ) const
 {
+	return Named::ZombieManager_GetRandomPZSpawnPosition.Invoke( [&]() -> bool
+	{
 	if ( !pos )
 		return false;
 				    
@@ -1312,6 +1318,7 @@ bool ZombieManager::GetRandomPZSpawnPosition( ZombieClassType zombieClass, int n
 	}
 
 	return false;
+	}, this, zombieClass, numTries, zombie, pos );
 }
 
 
@@ -1346,6 +1353,8 @@ public:
  */
 void ZombieManager::SpawnMob( int count )
 {
+	return Named::ZombieManager_SpawnMob.Invoke( [&]() -> void
+	{
 	if ( IsExternalArtBuild() )
 	{
 		return;
@@ -1414,6 +1423,7 @@ void ZombieManager::SpawnMob( int count )
 	ForEachTerrorPlayer(music);
 
 	CL4D_GameStats.Event_MobSpawned();
+	}, this, count );
 }
 
 
@@ -1423,6 +1433,8 @@ void ZombieManager::SpawnMob( int count )
  */
 void ZombieManager::SpawnITMob( int count )
 {
+	return Named::ZombieManager_SpawnITMob.Invoke( [&]() -> void
+	{
 	UTIL_LogPrintf( "%3.2f: (MOB) SpawnITMob requested of size %d.\n", gpGlobals->curtime, count );
 
 	if ( m_pendingMobCount < count )
@@ -1438,6 +1450,7 @@ void ZombieManager::SpawnITMob( int count )
 	// choose a new place for this mob to spawn
 	m_mobSpawnAreas.RemoveAll();
 	m_recentMobSpawnAreas.RemoveAll();
+	}, this, count );
 }
 
  
@@ -1539,8 +1552,10 @@ CBaseCombatCharacter *ZombieManager::SpawnWitch( const TerrorNavArea *area, cons
 
 
 //---------------------------------------------------------------------------------------------------------------------------
-CBaseCombatCharacter *ZombieManager::SpawnWitch( const Vector &pos, const QAngle &angles )
+CBaseCombatCharacter *ZombieManager::SpawnWitch( const Vector &input_pos, const QAngle &input_angles )
 {
+	auto runOriginal = [&]( const Vector &pos, const QAngle &angles ) -> CBaseCombatCharacter *
+	{
 	int witchLimit = TheDirector->GetWitchLimit();
 	if ( witchLimit >= 0 && TheDirector->GetWitchCount() >= witchLimit )
 		return NULL;
@@ -1558,12 +1573,23 @@ CBaseCombatCharacter *ZombieManager::SpawnWitch( const Vector &pos, const QAngle
 	CL4D_GameStats.Event_SpawnZombie( ZOMBIE_WITCH, 1 );
 
 	return witch;
+	};
+	if ( Named::ZombieManager_SpawnWitch.m_Listener )
+	{
+		Vector pos = input_pos;
+		QAngle angles = input_angles;
+		return Named::ZombieManager_SpawnWitch.Invoke( [&]() { return runOriginal( pos, angles ); },
+			this, pos, angles );
+	}
+	return runOriginal( input_pos, input_angles );
 }
 
 
 //---------------------------------------------------------------------------------------------------------------------------
-CBaseCombatCharacter *ZombieManager::SpawnWitchBride( const Vector &pos, const QAngle &angles )
+CBaseCombatCharacter *ZombieManager::SpawnWitchBride( const Vector &input_pos, const QAngle &input_angles )
 {
+	auto runOriginal = [&]( const Vector &pos, const QAngle &angles ) -> CBaseCombatCharacter *
+	{
 	int witchLimit = TheDirector->GetWitchLimit();
 	if ( witchLimit == 0 )
 		return NULL;
@@ -1580,6 +1606,15 @@ CBaseCombatCharacter *ZombieManager::SpawnWitchBride( const Vector &pos, const Q
 	DispatchSpawn( witch );
 
 	return witch;
+	};
+	if ( Named::ZombieManager_SpawnWitchBride.m_Listener )
+	{
+		Vector pos = input_pos;
+		QAngle angles = input_angles;
+		return Named::ZombieManager_SpawnWitchBride.Invoke( [&]() { return runOriginal( pos, angles ); },
+			this, pos, angles );
+	}
+	return runOriginal( input_pos, input_angles );
 }
 
 
@@ -1599,8 +1634,10 @@ CTerrorPlayer *ZombieManager::SpawnTank( const TerrorNavArea *area, const QAngle
 
 
 //---------------------------------------------------------------------------------------------------------------------------
-CTerrorPlayer *ZombieManager::SpawnTank( const Vector &pos, const QAngle &angles )
+CTerrorPlayer *ZombieManager::SpawnTank( const Vector &input_pos, const QAngle &input_angles )
 {
+	auto runOriginal = [&]( const Vector &pos, const QAngle &angles ) -> CTerrorPlayer *
+	{
 	if ( IsExternalArtBuild() )
 	{
 		return NULL;
@@ -1634,11 +1671,23 @@ CTerrorPlayer *ZombieManager::SpawnTank( const Vector &pos, const QAngle &angles
 	TheDirector->ResetTankPZAttempts();
 
 	return tank;
+	};
+	if ( Named::ZombieManager_SpawnTank.m_Listener )
+	{
+		Vector pos = input_pos;
+		QAngle angles = input_angles;
+		return Named::ZombieManager_SpawnTank.Invoke( [&]() { return runOriginal( pos, angles ); },
+			this, pos, angles );
+	}
+	return runOriginal( input_pos, input_angles );
 }
 
 //---------------------------------------------------------------------------------------------------------------------------
-CTerrorPlayer *ZombieManager::SpawnSpecial( ZombieClassType type, const TerrorNavArea *area, const QAngle &angles )
+CTerrorPlayer *ZombieManager::SpawnSpecial( ZombieClassType type, const TerrorNavArea *area,
+	const QAngle &input_angles )
 {
+	auto runOriginal = [&]( const QAngle &angles ) -> CTerrorPlayer *
+	{
 	Vector pos;
 	const int NumRetries = 10;
 	if ( !FindValidSpawnPosition( area, NumRetries, &pos ) )
@@ -1647,6 +1696,14 @@ CTerrorPlayer *ZombieManager::SpawnSpecial( ZombieClassType type, const TerrorNa
 	}
 
 	return SpawnSpecial( type, pos, angles );
+	};
+	if ( Named::ZombieManager_SpawnSpecial_Clone.m_Listener )
+	{
+		QAngle angles = input_angles;
+		return Named::ZombieManager_SpawnSpecial_Clone.Invoke( [&]() { return runOriginal( angles ); },
+			this, type, area, angles );
+	}
+	return runOriginal( input_angles );
 }
 
 #define INSTANTIATE_NEXTBOT_CREATEPLAYERBOT( type )		\
@@ -1663,8 +1720,10 @@ INSTANTIATE_NEXTBOT_CREATEPLAYERBOT( Jockey );
 INSTANTIATE_NEXTBOT_CREATEPLAYERBOT( Charger );
 
 //---------------------------------------------------------------------------------------------------------------------------
-CTerrorPlayer *ZombieManager::SpawnSpecial( ZombieClassType type, const Vector &pos, const QAngle &angles )
+CTerrorPlayer *ZombieManager::SpawnSpecial( ZombieClassType type, const Vector &input_pos, const QAngle &input_angles )
 {
+	auto runOriginal = [&]( const Vector &pos, const QAngle &angles ) -> CTerrorPlayer *
+	{
 	if ( IsExternalArtBuild() )
 	{
 		return NULL;
@@ -1723,6 +1782,15 @@ CTerrorPlayer *ZombieManager::SpawnSpecial( ZombieClassType type, const Vector &
 	m_iSpecialIndexsSpawnedThisWave[ (int)SpecialTypeToIndex( type ) ]++;
 
 	return pSpecial;
+	};
+	if ( Named::ZombieManager_SpawnSpecial.m_Listener )
+	{
+		Vector pos = input_pos;
+		QAngle angles = input_angles;
+		return Named::ZombieManager_SpawnSpecial.Invoke( [&]() { return runOriginal( pos, angles ); },
+			this, type, pos, angles );
+	}
+	return runOriginal( input_pos, input_angles );
 }
 
 

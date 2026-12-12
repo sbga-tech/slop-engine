@@ -5,6 +5,9 @@
 //=============================================================================
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 
 #include "weapons/grenadelauncher_projectile.h"
 #include "particle_parse.h"
@@ -121,10 +124,14 @@ ConVar grenadelauncher_show_radius( "grenadelauncher_show_radius", "0", FCVAR_CH
 /**
 * Create a projectile
 */
-CGrenadeLauncher_Projectile *CGrenadeLauncher_Projectile::Create( const Vector &position, const QAngle &angles, 
-											   const Vector &velocity, const AngularImpulse &angVelocity, 
+CGrenadeLauncher_Projectile *CGrenadeLauncher_Projectile::Create( const Vector &input_position,
+	const QAngle &input_angles,
+											   const Vector &input_velocity, const AngularImpulse &input_angVelocity,
 											   CBaseCombatCharacter *owner, int iAdditionalDamageType /* = 0 */ )
 {
+	auto runOriginal = [&]( const Vector &position, const QAngle &angles, const Vector &velocity,
+		const AngularImpulse &angVelocity ) -> CGrenadeLauncher_Projectile *
+	{
 	CGrenadeLauncher_Projectile *pProjectile = (CGrenadeLauncher_Projectile *)CBaseEntity::Create( "grenade_launcher_projectile", position, angles, owner );
 	UTIL_LogPrintf( "CGrenadeLauncher_Projectile spawned at %f %f %f, velocity %f %f %f\n", position.x, position.y, position.z, velocity.x, velocity.y, velocity.z );
 
@@ -150,6 +157,20 @@ CGrenadeLauncher_Projectile *CGrenadeLauncher_Projectile::Create( const Vector &
 	pProjectile->m_iAdditionalDamageType = iAdditionalDamageType;
 
 	return pProjectile;
+	};
+#ifdef GAME_DLL
+	if ( Named::CGrenadeLauncher_Projectile_Create.m_Listener )
+	{
+		Vector position = input_position;
+		QAngle angles = input_angles;
+		Vector velocity = input_velocity;
+		AngularImpulse angVelocity = input_angVelocity;
+		return Named::CGrenadeLauncher_Projectile_Create.Invoke( [&]() { return runOriginal( position, angles,
+			velocity, angVelocity ); },
+			nullptr, position, angles, velocity, angVelocity, owner, iAdditionalDamageType );
+	}
+#endif
+	return runOriginal( input_position, input_angles, input_velocity, input_angVelocity );
 }
 
 #define GRENADELAUNCHER_PROJECTILE_MODEL	"models/w_models/weapons/w_HE_grenade.mdl"
@@ -205,6 +226,10 @@ void CGrenadeLauncher_Projectile::ExplodeTouch( CBaseEntity *pOther )
 //-------------------------------------------------------------------------------------------------------------
 void CGrenadeLauncher_Projectile::Explode( trace_t *pTrace, int bitsDamageType )
 {	
+#ifdef GAME_DLL
+	return Named::CGrenadeLauncher_Projectile_Explode.Invoke( [&]() -> void
+	{
+#endif
 	Vector start = GetAbsOrigin();
 
 	Vector end = start + Vector( 0, 0, -128.0f );
@@ -352,6 +377,9 @@ void CGrenadeLauncher_Projectile::Explode( trace_t *pTrace, int bitsDamageType )
 	
 	AddEffects( EF_NODRAW );
 	SetAbsVelocity( vec3_origin );
+#ifdef GAME_DLL
+	}, this, pTrace, bitsDamageType );
+#endif
 }
 
 #endif // GAME_DLL

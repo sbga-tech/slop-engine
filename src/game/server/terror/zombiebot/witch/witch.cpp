@@ -4,6 +4,7 @@
 // Copyright (c) 2005 Turtle Rock Studios, Inc. - All Rights Reserved
 
 #include "cbase.h"
+#include "namedpoints.h"
 
 #include "activitylist.h"
 #include "doors.h"
@@ -655,6 +656,8 @@ bool Witch::DoAttack( CBaseEntity *victim )
  */
 void Witch::SetHarasser( CBaseEntity *harasser ) 
 {
+	return Named::Witch_SetHarasser.Invoke( [&]() -> void
+	{
 	bool bFirst = ( m_harasser == NULL );
 	m_harasser = harasser;
 
@@ -669,6 +672,7 @@ void Witch::SetHarasser( CBaseEntity *harasser )
 			gameeventmanager->FireEvent( event );
 		}
 	}
+	}, this, harasser );
 }
 
 

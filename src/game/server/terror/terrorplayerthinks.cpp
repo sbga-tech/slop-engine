@@ -3,6 +3,7 @@
 // Copyright (c) 2008 Valve Corporation.
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "terrorplayer.h"
 #include "zombiemanager.h"
 #include "vocalizer.h"
@@ -327,6 +328,8 @@ void CTerrorPlayer::UpdatePendingDeafenEffects( void )
 // I guess?
 void CTerrorPlayer::Vocalize( const char *soundName, float vocalizeDuration, float scarySoundDuration )
 {
+	return Named::OnVocalize.Invoke( [&]() -> void
+	{
 	if ( vocalizeDuration < 0.0f )
 	{
 		EmitSound( soundName );
@@ -348,6 +351,7 @@ void CTerrorPlayer::Vocalize( const char *soundName, float vocalizeDuration, flo
 	{
 		CSoundEnt::InsertSound( SOUND_DANGER, GetAbsOrigin(), 2048, scarySoundDuration, this, SOUNDENT_CHANNEL_SCARY_ZOMBIE_UTTERANCE );
 	}
+	}, this, soundName, vocalizeDuration, scarySoundDuration );
 }
 
 //--------------------------------------------------------------------------------------------------------

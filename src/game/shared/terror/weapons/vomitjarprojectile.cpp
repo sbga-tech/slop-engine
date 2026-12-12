@@ -1,6 +1,9 @@
 //============ Copyright (c) Valve Corporation, All rights reserved. ============
 
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 #include "weapons/vomitjarprojectile.h"
 
 #ifdef CLIENT_DLL
@@ -68,10 +71,13 @@ END_SEND_TABLE()
 /**
 * Create a vomit jar projectile
 */
-CVomitJarProjectile *CVomitJarProjectile::Create( const Vector &position, const QAngle &angles, 
-											   const Vector &velocity, const AngularImpulse &angVelocity, 
+CVomitJarProjectile *CVomitJarProjectile::Create( const Vector &input_position, const QAngle &input_angles,
+											   const Vector &input_velocity, const AngularImpulse &input_angVelocity,
 											   CBaseCombatCharacter *owner )
 {
+	auto runOriginal = [&]( const Vector &position, const QAngle &angles, const Vector &velocity,
+		const AngularImpulse &angVelocity ) -> CVomitJarProjectile *
+	{
 	CVomitJarProjectile *pJar = (CVomitJarProjectile *)CBaseEntity::Create( "vomitjar_projectile", position, angles, owner );
 	UTIL_LogPrintf( "VomitJar projectile spawned at %f %f %f, velocity %f %f %f\n", position.x, position.y, position.z, velocity.x, velocity.y, velocity.z );
 
@@ -94,6 +100,20 @@ CVomitJarProjectile *CVomitJarProjectile::Create( const Vector &position, const 
 	pJar->ApplyLocalAngularVelocityImpulse( angVelocity );	
 
 	return pJar;
+	};
+#ifdef GAME_DLL
+	if ( Named::CVomitJarProjectile_Create.m_Listener )
+	{
+		Vector position = input_position;
+		QAngle angles = input_angles;
+		Vector velocity = input_velocity;
+		AngularImpulse angVelocity = input_angVelocity;
+		return Named::CVomitJarProjectile_Create.Invoke( [&]() { return runOriginal( position, angles, velocity,
+			angVelocity ); },
+			nullptr, position, angles, velocity, angVelocity, owner );
+	}
+#endif
+	return runOriginal( input_position, input_angles, input_velocity, input_angVelocity );
 }
 
 
@@ -203,6 +223,10 @@ void CVomitJarProjectile::DetonateThink( void )
 //-------------------------------------------------------------------------------------------------------------
 void CVomitJarProjectile::Detonate( void )
 {
+#ifdef GAME_DLL
+	return Named::CVomitJarProjectile_Detonate.Invoke( [&]() -> void
+	{
+#endif
 	const trace_t &hitTrace = GetTouchTrace();
 	if ( hitTrace.surface.flags & SURF_SKY )
 		return;
@@ -238,6 +262,9 @@ void CVomitJarProjectile::Detonate( void )
 	ExplodeVomit( burnPos, splashNormal );
 
 	UTIL_Remove( this );
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 ConVar vomitjar_radius( "vomitjar_radius", "110", FCVAR_CHEAT | FCVAR_REPLICATED );

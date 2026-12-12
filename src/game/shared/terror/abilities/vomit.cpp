@@ -5,6 +5,9 @@
 
 // cbase must be the first include in a .cpp file!!!
 #include "cbase.h"
+#ifdef GAME_DLL
+#include "namedpoints.h"
+#endif
 
 #include "vomit.h"
 #include "datacache/imdlcache.h"
@@ -197,6 +200,10 @@ bool CVomit::IsAbilityReadyToFire( void ) const
 //-----------------------------------------------------------------------------------------------------------
 void CVomit::ActivateAbility()
 {
+#ifdef GAME_DLL
+	return Named::CVomit_ActivateAbility.Invoke( [&]() -> void
+	{
+#endif
 	if( !IsAbilityReadyToFire() )
 		return;
 
@@ -238,6 +245,9 @@ void CVomit::ActivateAbility()
 	BaseClass::ActivateAbility();
 
 	UpdateAbility();
+#ifdef GAME_DLL
+	}, this );
+#endif
 }
 
 //-----------------------------------------------------------------------------------------------------------

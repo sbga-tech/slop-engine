@@ -6,6 +6,7 @@
  */
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "inferno.h"
 #include "engine/ienginesound.h"
 #include "soundemittersystem/isoundemittersystembase.h"
@@ -260,8 +261,11 @@ void CInferno::StartBurning( const Vector &pos, const Vector &normal, const Vect
 /**
  * Spread the flames
  */
-void CInferno::Spread( const Vector &spreadVelocity )
+__declspec( noinline )
+void CInferno::Spread( const Vector &input_spreadVelocity )
 {
+	auto runOriginal = [&]( const Vector &spreadVelocity ) -> void
+	{
 	if( m_NextSpreadTimer.HasStarted() && !m_NextSpreadTimer.IsElapsed() )
 	{
 		return;
@@ -391,6 +395,14 @@ void CInferno::Spread( const Vector &spreadVelocity )
 		}
 	}
 	m_fireSpawnOffset = nextFireOffset + 1;
+	};
+	if ( Named::CInferno_Spread.m_Listener )
+	{
+		Vector spreadVelocity = input_spreadVelocity;
+		return Named::CInferno_Spread.Invoke( [&]() { return runOriginal( spreadVelocity ); },
+			this, spreadVelocity );
+	}
+	return runOriginal( input_spreadVelocity );
 }
 
 
@@ -1031,6 +1043,8 @@ float CInsectSwarm::GetFlameLifetime() const
 //------------------------------------------------------------------------------------------
 bool CInsectSwarm::CanHarm( CBaseEntity *pEnt ) const
 {
+	return Named::CInsectSwarm_CanHarm.Invoke( [&]() -> bool
+	{
 	if( pEnt->IsPlayer() )
 	{
 		return IsASurvivorTeam( pEnt->GetTeamNumber() );
@@ -1041,6 +1055,7 @@ bool CInsectSwarm::CanHarm( CBaseEntity *pEnt ) const
 		return true;
 
 	return false;
+	}, this, pEnt );
 }
 
 //------------------------------------------------------------------------------------------

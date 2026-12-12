@@ -5,6 +5,7 @@
 
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "func_break.h"
 #include "world.h"
 
@@ -3344,6 +3345,8 @@ extern ConVar sv_disable_glow_survivors;
 //----------------------------------------------------------------------------------------------------------
 void Infected::OnHitByVomitJar( CBaseCombatCharacter *pAttacker )
 {
+	return Named::Infected_OnHitByVomitJar.Invoke( [&]() -> void
+	{
 	if ( !IsAlive() )
 		return;
 
@@ -3369,6 +3372,7 @@ void Infected::OnHitByVomitJar( CBaseCombatCharacter *pAttacker )
 	}
 
 	MyNextBotPointer()->OnHitByVomitJar( pAttacker );
+	}, this, pAttacker );
 }
 
 //----------------------------------------------------------------------------------------------------------

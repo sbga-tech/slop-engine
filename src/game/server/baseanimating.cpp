@@ -5,6 +5,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "namedpoints.h"
 #include "baseanimating.h"
 #include "animation.h"
 #include "activitylist.h"
@@ -566,9 +567,12 @@ void CBaseAnimating::InputSetLightingOrigin( inputdata_t &inputdata )
 //=========================================================
 int CBaseAnimating::SelectWeightedSequence ( Activity activity )
 {
+	return Named::CBaseAnimating_SelectWeightedSequence.Invoke( [&]() -> int
+	{
 	Assert( activity != ACT_INVALID );
 	Assert( GetModelPtr() );
 	return ::SelectWeightedSequence( GetModelPtr(), activity, GetSequence() );
+	}, this, activity );
 }
 
 
