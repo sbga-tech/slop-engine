@@ -16,12 +16,6 @@
 // Version of V_ComposeFilename which can account for NULL path or filename
 void V_SafeComposeFilename( const char *pPathIn, const char *pFilenameIn, char *pDest, size_t nDestSize );
 
-// Unzip a file. If output dir is omitted, unzips to zip file's directory.
-// Use paths relative to GetCurrentDirectory, or absolute paths.
-bool UnzipFile( const char* szPathToZipFile, const char* szOutputDir = NULL );
-
-bool UGCUtil_IsOfficialMap( PublishedFileId_t id );
-
 #if !defined( NO_STEAM ) && !defined ( _PS3 )
 
 #include "steam/steam_api.h"
@@ -43,31 +37,15 @@ PublishedFileId_t GetMapIDFromMapPath( const char *pMapPath ); // get the map wo
 
 bool UGCUtil_TimestampFile( const char *pFileRelativePath, uint32 uTimestamp );
 
-void UGCUtil_Init();
-void UGCUtil_Shutdown();
-
 enum UGCFileRequestStatus_t
 {
 	UGCFILEREQUEST_INVALID = -2,		// This was an invalid request for some reason
 	UGCFILEREQUEST_ERROR = -1,			// An error occurred while processing the file operation
 	UGCFILEREQUEST_READY,				// File request is ready to do work
 	UGCFILEREQUEST_DOWNLOADING,			// Currently downloading a file
-	UGCFILEREQUEST_UNZIPPING,			// Threaded unzipping
-	UGCFILEREQUEST_DOWNLOAD_WRITING,	// Async write of the downloaded file to the disc
 	UGCFILEREQUEST_UPLOADING,			// Currently uploading a file
 	UGCFILEREQUEST_FINISHED				// Operation complete, no work waiting
 };
-
-#ifdef FILEREQUEST_IO_STALL
-enum 
-{
-	FILEREQUEST_STALL_NONE,
-	FILEREQUEST_STALL_DOWNLOAD,			// Download from UGC server
-	FILEREQUEST_STALL_WRITE,			// Write to disc
-};
-#endif // FILEREQUEST_IO_STALL
-
-class CUGCUnzipJob;  
 
 class CUGCFileRequest
 {
@@ -90,22 +68,13 @@ public:
 
 	float GetDownloadProgress( void ) const { return m_flDownloadProgress; }
 
-	void GetLocalFileName( char *pDest, size_t strSize );
-	void GetLocalDirectory( char *pDest, size_t strSize );
 
 private:
 
 	void MarkCompleteAndFree( bool bUpdated = true );
 
-#ifdef CLIENT_DLL
-	void CreateSmallThumbNail( bool bForce );
-	bool ResizeRGBAImage( const unsigned char *pData, unsigned int nDataSize, unsigned int nWidth, unsigned int nHeight, 
-						  unsigned char **pDataOut, unsigned int nNewWidth, unsigned int nNewHeight );
-#endif
 
 	bool FileInSync( const char *lpszTargetDirectory, const char *lpszTargetFilename, uint32 timeUpdated );
-
-	void UpdateUnzip();
 
 	UGCFileRequestStatus_t ThrowError( const char *lpszFormat, ... );
 
@@ -122,7 +91,7 @@ private:
 	SteamAPICall_t			m_hSteamAPICall;				// Used to track Steam API calls which are non-blocking
 	CUtlBuffer				m_bufContents;					// Contents of the file once read from the cloud
 	UGCHandle_t				m_hCloudID;						// Cloud handle of this request
-	FSAsyncControl_t		m_AsyncControl;					// Handle for the async requests this class can initiate
+	char m_DownloadPath[MAX_PATH];
 
 	char					m_szErrorText[512];				// Holds information if an error occurred
 
@@ -135,14 +104,6 @@ private:
 
 	friend class CUGCFileRequestManager;
 
-	CUGCUnzipJob*			m_pUnzipJob;					// Pointer to threaded unzip job. 
-
-#ifdef FILEREQUEST_IO_STALL
-	// Debug data
-	float					m_flIOStallDuration;			// Amount of time (in seconds) to stall all IO operations
-	int						m_nIOStallType;					// Type of stall (0 - none, 1 - download, 2 - write )
-	float					m_flIOStallStart;
-#endif // FILEREQUEST_IO_STALL
 };
 
 #endif //!NO_STEAM

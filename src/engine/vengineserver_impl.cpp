@@ -8,6 +8,7 @@
 #include "server_pch.h"
 #include <algorithm>
 #include "vengineserver_impl.h"
+#include "filesystem_engine.h"
 #include "vox.h"
 #include "sound.h"
 #include "gl_model_private.h"
@@ -2124,9 +2125,9 @@ public:
 		return sv_ShutDown_WasRequested();
 	}
 
-	// No addon layer in this engine yet: addons are mounted by stage 5, not here.
 	virtual void ManageAddonsForActiveSession( bool bIsVanilla, const char *pMissionName, const char *pGameMode )
 	{
+		FileSystem_ManageAddonsForActiveSession( bIsVanilla, pMissionName, pGameMode );
 	}
 
 private:

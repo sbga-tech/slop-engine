@@ -13,6 +13,7 @@
 
 #if !defined( NO_STEAM )
 #include "workshop.h"
+#include "filesystem_engine.h"
 
 ConVar workshop_filter_items_by_history( "workshop_filter_items_by_history", "0", FCVAR_CHEAT, "Tells the client if it should filter items using the play history." );
 
@@ -99,6 +100,9 @@ public:
 
 	  virtual void OnLoaded( PublishedFileInfo_t &info )
 	  {
+		  // An unsubscribe may have arrived while the details query was in flight.
+		  if ( !s_Workshop.IsSubscribed( GetTargetID() ) )
+			  return;
 #if !defined( SWDS )
 		  // Ask Steam for more information about this user, since we'll be displaying their persona / avatar later
 		  if ( SteamFriends() )
@@ -252,6 +256,12 @@ IWorkshopManager *CWorkshop::WorkshopManager( void ) const
 //-----------------------------------------------------------------------------
 void CWorkshop::RunFrame( void ) 
 { 
+	if ( m_callbackEnumerateSubscribedMaps.IsActive() &&
+		 Plat_FloatTime() - m_flSubscriptionBaselineRequestTime > 15.0 )
+	{
+		m_callbackEnumerateSubscribedMaps.Cancel();
+		Steam_OnEnumerateSubscribedFiles( nullptr, true );
+	}
 	if ( m_bSubscribedToMatchmakingEvents == false )
 	{
 		if ( g_pMatchFramework )
@@ -268,6 +278,9 @@ void CWorkshop::RunFrame( void )
 //-----------------------------------------------------------------------------
 void CWorkshop::AddSubscribedFile( PublishedFileId_t nPublishedFileID, uint32 nSubscribeTime )
 {
+	if ( m_Subscriptions.HasElement( nPublishedFileID ) )
+		return;
+	m_Subscriptions.AddToTail( nPublishedFileID );
 	// Queue this ID for an information request
 	CSubscribedFileRequest *pSubscribedFileRequest = new CSubscribedFileRequest( nPublishedFileID, nSubscribeTime );
 	WorkshopManager()->AddFileInfoQuery( pSubscribedFileRequest, true );
@@ -310,10 +323,13 @@ void CWorkshop::AddItem( PublishedFileId_t nPublishedFileID )
 //-----------------------------------------------------------------------------
 void CWorkshop::Steam_OnEnumerateSubscribedFiles( RemoteStorageEnumerateUserSubscribedFilesResult_t *pResult, bool bError )
 {
-	// Make sure we succeeded
-	if ( bError || pResult->m_eResult != k_EResultOK )
+	if ( bError || pResult->m_eResult != k_EResultOK || !SteamUser() || !SteamUser()->BLoggedOn() ||
+		 ( !pResult->m_nResultsReturned && m_nTotalSubscriptionsLoaded < pResult->m_nTotalResultCount ) )
 	{
-		Warning( "Unable to enumerate user's subscribed files!\n" );
+		// A failed or cached offline page is not evidence of any unsubscribe.
+		Msg( "Workshop: EnumerateUserSubscribedFiles (app=%u, IO=%d, result=%d); keeping installed files.\n",
+			 SteamUtils() ? SteamUtils()->GetAppID() : 0, bError, bError ? -1 : int( pResult->m_eResult ) );
+		m_bSubscribedFileEnumerationCompleted = true;
 		return;
 	}
 
@@ -326,7 +342,6 @@ void CWorkshop::Steam_OnEnumerateSubscribedFiles( RemoteStorageEnumerateUserSubs
 	}
 
 	m_nTotalSubscriptionsLoaded += nNumResults;
-	m_bReceivedSubscriptionBaseline = true;
 
 	// If our queue is bigger than this call could return in one go, call again to receive more
 	if ( m_nTotalSubscriptionsLoaded < pResult->m_nTotalResultCount )
@@ -335,6 +350,7 @@ void CWorkshop::Steam_OnEnumerateSubscribedFiles( RemoteStorageEnumerateUserSubs
 	}
 	else
 	{
+		m_bReceivedSubscriptionBaseline = true;
 		m_bSubscribedFileEnumerationCompleted = true;
 		Log_Msg( LOG_WORKSHOP, "Queue complete.\n" );
 	}
@@ -343,22 +359,27 @@ void CWorkshop::Steam_OnEnumerateSubscribedFiles( RemoteStorageEnumerateUserSubs
 //-----------------------------------------------------------------------------
 // Purpose: Request all subscribed files for a user
 //-----------------------------------------------------------------------------
-void CWorkshop::QueryForSubscribedFiles( void )
+void CWorkshop::QueryForSubscribedFiles()
 {
-	Log_Msg( LOG_WORKSHOP, "Querying for subscribed files\n" );
-
-	// Start our call for subscribed puzzles
-	if ( ISteamRemoteStorage *pRemoteStorage = GetISteamRemoteStorage() )
+	ISteamRemoteStorage *storage = GetISteamRemoteStorage();
+	if ( storage && SteamUtils() && SteamUtils()->GetAppID() == 550 )
 	{
 		m_flSubscriptionBaselineRequestTime = Plat_FloatTime();
-
-		// FIXME: JDW - Remove to test timeout
-		// return;
-
-		int nStartIndex = ( m_nTotalSubscriptionsLoaded > 0 ) ? m_nTotalSubscriptionsLoaded : 0;
-		SteamAPICall_t hSteamAPICall = pRemoteStorage->EnumerateUserSubscribedFiles( nStartIndex );
-		m_callbackEnumerateSubscribedMaps.Set( hSteamAPICall, this, &CWorkshop::Steam_OnEnumerateSubscribedFiles );
+		SteamAPICall_t call = storage->EnumerateUserSubscribedFiles( m_nTotalSubscriptionsLoaded );
+		Msg( "Workshop: EnumerateUserSubscribedFiles app=%u start=%d call=%llu\n",
+			 SteamUtils()->GetAppID(), m_nTotalSubscriptionsLoaded, call );
+		if ( call != k_uAPICallInvalid )
+		{
+			m_callbackEnumerateSubscribedMaps.Set( call, this, &CWorkshop::Steam_OnEnumerateSubscribedFiles );
+			return;
+		}
 	}
+	Steam_OnEnumerateSubscribedFiles( nullptr, true );
+}
+
+bool CWorkshop::ResolveAddonPath( const char *name, char *path, int size ) const
+{
+	return FileSystem_ResolveAddonPath( name, path, size );
 }
 
 //-----------------------------------------------------------------------------
@@ -366,21 +387,15 @@ void CWorkshop::QueryForSubscribedFiles( void )
 //-----------------------------------------------------------------------------
 bool CWorkshop::CreateAddOnFileRequest( const PublishedFileInfo_t &info ) 
 {
-	// Grab the map file
-	bool bSuccess = WorkshopManager()->CreateFileDownloadRequest(	info.m_hFile,
-																	 WORKSHOP_ADDON_PATH,
-																	 CFmtStr( "%llu.vpk", info.m_nPublishedFileId ),
-																	 UGC_PRIORITY_ADDON,
-																	 info.m_rtimeUpdated );	
+	if ( FileSystem_RetailWorkshopCurrent( info.m_nPublishedFileId, info.m_rtimeUpdated ) )
+		return true;
 
-	// Grab the map file
-	bSuccess &= WorkshopManager()->CreateFileDownloadRequest(	info.m_hPreviewFile,
-																WORKSHOP_ADDON_PATH,
-																CFmtStr( "%llu.jpg", info.m_nPublishedFileId ),
-																UGC_PRIORITY_ADDON_PREVIEW,
-																info.m_rtimeUpdated );	
-
-	return bSuccess;
+	bool success = WorkshopManager()->CreateFileDownloadRequest( info.m_hFile, WORKSHOP_ADDON_PATH,
+		CFmtStr( "%llu.vpk", info.m_nPublishedFileId ), UGC_PRIORITY_ADDON, info.m_rtimeUpdated );
+	if ( success && info.m_hPreviewFile != k_UGCHandleInvalid )
+		WorkshopManager()->CreateFileDownloadRequest( info.m_hPreviewFile, WORKSHOP_ADDON_PATH,
+			CFmtStr( "%llu.jpg", info.m_nPublishedFileId ), UGC_PRIORITY_ADDON_PREVIEW, info.m_rtimeUpdated );
+	return success;
 }
 
 //-----------------------------------------------------------------------------
@@ -491,12 +506,17 @@ void CWorkshop::OnFileRequestFinished( PublishedFileId_t unFileId )
 //-----------------------------------------------------------------------------
 // Purpose: Copy all the known add on file ids into the target vector
 //-----------------------------------------------------------------------------
-void CWorkshop::GetAddOnFiles( CUtlVector<PublishedFileId_t> *pTarget )
+void CWorkshop::GetAddOnFiles( CUtlVector<PublishedFileId_t> *target )
 {
-	if ( pTarget == NULL )
+	// Only actual transfers belong in the UI's pending download list.
+	if ( !target )
 		return;
-
-	pTarget->AddVectorToTail( m_AddOnFiles );
+	FOR_EACH_VEC( m_AddOnFiles, i )
+	{
+		const auto *info = GetPublishedFileInfoByID( m_AddOnFiles[i] );
+		if ( info && WorkshopManager()->UGCFileRequestExists( info->m_hFile ) )
+			target->AddToTail( m_AddOnFiles[i] );
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -785,13 +805,20 @@ void CWorkshop::OnEvent( KeyValues *pEvent )
 
 		// Add this file in
 		PublishedFileId_t fileID = pEvent->GetUint64( "publishedFileID", 0 );
-		AddSubscribedFile( fileID, aclock );
+		AddSubscribedFile( fileID, uint32( aclock ) );
 	}
 	else if ( !V_stricmp( szEvent, "PublishedFile_Unsubscribed") )
 	{
-		// Remove this file
 		PublishedFileId_t fileID = pEvent->GetUint64( "publishedFileID", 0 );
+		m_Subscriptions.FindAndFastRemove( fileID );
+		if ( const auto *info = GetPublishedFileInfoByID( fileID ) )
+		{
+			WorkshopManager()->DeleteUGCFileRequest( info->m_hFile );
+			WorkshopManager()->DeleteUGCFileRequest( info->m_hPreviewFile );
+		}
 		RemoveSubscribedFile( fileID );
+		g_pFullFileSystem->RemoveFile( CFmtStr( WORKSHOP_ADDON_PATH "/%llu.vpk", fileID ), "MOD" );
+		g_pFullFileSystem->RemoveFile( CFmtStr( WORKSHOP_ADDON_PATH "/%llu.jpg", fileID ), "MOD" );
 	}
 }
 

@@ -4,7 +4,6 @@
 //
 //========================================================================//
 
-#include "cbase.h"
 #include "ugc_request_manager.h"
 
 #if !defined(NO_STEAM) && !defined(_PS3)
@@ -65,7 +64,7 @@ bool CUGCFileRequestManager::DeleteFileRequest( UGCHandle_t handle, bool bRemove
 
 		char szLocalFilename[MAX_PATH];
 		pRequest->fileRequest.GetFullPath( szLocalFilename, sizeof(szLocalFilename) );
-		g_pFullFileSystem->RemoveFile( szLocalFilename );
+		g_pFullFileSystem->RemoveFile( szLocalFilename, "MOD" );
 	}
 	
 	delete pRequest;
@@ -122,13 +121,6 @@ void CUGCFileRequestManager::Update( void )
 				{
 
 					Log_Msg( LOG_WORKSHOP, "[CUGCRequestManager] Finished downloading %llu\n", pFileRequest->fileHandle );
-
-					IGameEvent *pEvent = gameeventmanager->CreateEvent( "ugc_file_download_finished" );
-					if ( pEvent )
-					{
-						pEvent->SetUint64( "hcontent", pFileRequest->GetFileHandle() );
-						gameeventmanager->FireEventClientSide( pEvent );
-					}	
 				}
 
 				// We're done, continue on!
@@ -154,19 +146,6 @@ void CUGCFileRequestManager::Update( void )
 						// Msg("- Deleted: %llu\tPriority:%u\tTimestamp:%u\n", pFileRequest->fileHandle, pFileRequest->unPriority, pFileRequest->unTimestamp );
 						m_PendingFileOperations.RemoveAtHead();
 					}
-
-
-					if ( status == UGCFILEREQUEST_DOWNLOADING )
-					{
-						IGameEvent *pEvent = gameeventmanager->CreateEvent( "ugc_file_download_start" );
-						if ( pEvent )
-						{
-							pEvent->SetUint64( "hcontent", pFileRequest->GetFileHandle() );
-							pEvent->SetUint64( "published_file_id", pFileRequest->GetPublishedFileID() );
-							gameeventmanager->FireEventClientSide( pEvent );
-						}
-					}
-
 					Log_Msg( LOG_WORKSHOP, "[CUGCRequestManager] Beginning download of %llu\n", pFileRequest->fileHandle );
 
 					return;
@@ -413,7 +392,7 @@ const UGCFileRequest_t *CUGCFileRequestManager::GetFileRequestByFilename( const 
 {
 	// FIXME: This is a slow crawl through a list doing stricmps :(
 	char szFullPath[MAX_PATH];
-	for ( unsigned int i=0; i < m_FileRequests.Count(); i++ )
+	FOR_EACH_MAP_FAST( m_FileRequests, i )
 	{
 		const UGCFileRequest_t *pRequest = m_FileRequests[i];
 		pRequest->fileRequest.GetFullPath( szFullPath, ARRAYSIZE(szFullPath) );
@@ -535,6 +514,18 @@ void  CUGCFileRequestManager::Debug_LogPendingOperations( void )
 
 	Log_Msg( LOG_WORKSHOP, "==============================\n\n");
 #endif //
+}
+
+UGCHandle_t CUGCFileRequestManager::GetCurrentDownloadHandle( void ) const
+{
+	if ( m_PendingFileOperations.Count() == 0 )
+		return k_UGCHandleInvalid;
+
+	const UGCFileRequest_t *pRequest = m_PendingFileOperations.ElementAtHead();
+	if ( pRequest == NULL )
+		return k_UGCHandleInvalid;
+		
+	return pRequest->fileHandle;
 }
 
 bool CUGCFileRequestManager::HasPendingDownloads( void ) const

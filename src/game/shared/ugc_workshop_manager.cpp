@@ -4,7 +4,6 @@
 //
 //============================================================================//
 
-#include "cbase.h"
 
 #include "ugc_workshop_manager.h"
 
@@ -132,7 +131,8 @@ const PublishedFileInfo_t *CWorkshopManager::GetPublishedFileInfoByID( Published
 //-----------------------------------------------------------------------------
 void CWorkshopManager::Steam_OnFileSubscribed( RemoteStoragePublishedFileSubscribed_t *pCallback )
 {
-	// Emit a callback denoting our change
+	if ( pCallback->m_nAppID != 550 )
+		return;
 	m_pCallbackInterface->OnPublishedFileSubscribed( pCallback->m_nPublishedFileId );
 }
 
@@ -141,7 +141,8 @@ void CWorkshopManager::Steam_OnFileSubscribed( RemoteStoragePublishedFileSubscri
 //-----------------------------------------------------------------------------
 void CWorkshopManager::Steam_OnFileUnsubscribed( RemoteStoragePublishedFileUnsubscribed_t *pCallback )
 {
-	// Emit a callback denoting our change
+	if ( pCallback->m_nAppID != 550 )
+		return;
 	m_pCallbackInterface->OnPublishedFileUnsubscribed( pCallback->m_nPublishedFileId );
 }
 
@@ -150,7 +151,7 @@ void CWorkshopManager::Steam_OnFileUnsubscribed( RemoteStoragePublishedFileUnsub
 //-----------------------------------------------------------------------------
 // Purpose: Get the current download status of a file that's downloading
 //-----------------------------------------------------------------------------
-float CWorkshopManager::GetUGCFileDownloadProgress( UGCHandle_t handle ) const
+float CWorkshopManager::GetUGCFileDownloadProgress( UGCHandle_t handle )
 {
 	return m_UGCFileRequestManager.GetDownloadProgress( handle );
 }
@@ -159,7 +160,6 @@ float CWorkshopManager::GetUGCFileDownloadProgress( UGCHandle_t handle ) const
 // Purpose: Given a published file, build a thumbnail file request for it
 //-----------------------------------------------------------------------------
 bool CWorkshopManager::CreateFileDownloadRequest(	UGCHandle_t hFileHandle, 
-													PublishedFileId_t fileID,
 													const char *lpszDirectory, 
 													const char *lpszFilename, 
 													uint32 unPriority /*= UGC_PRIORITY_GENERIC*/, 
@@ -169,7 +169,7 @@ bool CWorkshopManager::CreateFileDownloadRequest(	UGCHandle_t hFileHandle,
 	// Create a request for a generic asset
 	return m_UGCFileRequestManager.CreateFileDownloadRequest(
 										hFileHandle,
-										fileID,
+										0,
 										lpszDirectory,
 										lpszFilename,
 										unPriority,
@@ -298,6 +298,19 @@ void CWorkshopManager::UpdatePublishedItemVote( PublishedFileId_t nFileID, bool 
 	// Setup our callback
 	m_callbackUpdateUserPublishedItemVote.Set( hSteamAPICall, this, &CWorkshopManager::Steam_OnUpdateUserPublishedItemVote );
 #endif // !_GAMECONSOLE
+}
+
+bool CWorkshopManager::RemovePublishedFileInfo( PublishedFileId_t nID )
+{
+	return m_WorkshopFileInfoManager.RemovePublishedFileInfo( nID );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Get the UGC handle of the currently active file download
+//-----------------------------------------------------------------------------
+UGCHandle_t	CWorkshopManager::GetCurrentUGCDownloadHandle( void ) const
+{
+	return m_UGCFileRequestManager.GetCurrentDownloadHandle();
 }
 
 bool CWorkshopManager::IsFileInfoRequestStillPending( PublishedFileId_t nID ) const

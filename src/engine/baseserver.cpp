@@ -1607,6 +1607,14 @@ void CBaseServer::FillServerInfo(CSVCMsg_ServerInfo &serverinfo)
 	serverinfo.set_tick_interval( GetTickInterval() );
 	serverinfo.set_game_dir( gamedir );
 	serverinfo.set_map_name( GetMapName() );
+	KeyValues *settings = g_pMatchFramework->GetMatchNetworkMsgController()->GetActiveServerGameDetails( nullptr );
+	KeyValues::AutoDelete releaseSettings( settings );
+	if ( settings )
+	{
+		serverinfo.set_is_vanilla( settings->GetBool( "Game/vanilla" ) );
+		serverinfo.set_mission_name( settings->GetString( "Game/campaign" ) );
+		serverinfo.set_game_mode( settings->GetString( "Game/mode" ) );
+	}
 	serverinfo.set_map_group_name( GetMapGroupName() );
 	serverinfo.set_sky_name( m_szSkyname );
 	extern ConVar host_name_store;

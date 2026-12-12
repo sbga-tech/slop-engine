@@ -2652,6 +2652,9 @@ bool CBaseClientState::SVCMsg_ServerInfo( const CSVCMsg_ServerInfo& msg )
 		pEvent->SetString( "os", Q_strupr( va("%c", msg.c_os() ) ) );
 		pEvent->SetBool(    "dedicated", msg.is_dedicated() );
 		pEvent->SetBool(    "official", msg.is_official_valve_server() );
+		pEvent->SetBool( "vanilla", msg.is_vanilla() );
+		pEvent->SetString( "mission", msg.mission_name().c_str() );
+		pEvent->SetString( "gamemode", msg.game_mode().c_str() );
 		if ( m_ulGameServerSteamID != 0 )
 		{
 			pEvent->SetString( "steamid", CSteamID( m_ulGameServerSteamID ).Render() );

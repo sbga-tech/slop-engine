@@ -136,6 +136,7 @@ public:
 
 	// Any pending operations
 	bool HasPendingDownloads( void ) const;
+	UGCHandle_t GetCurrentDownloadHandle() const;
 	
 private:
 	

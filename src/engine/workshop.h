@@ -11,10 +11,6 @@
 #endif
 
 #include "iworkshop.h"
-#include "matchmaking/imatchframework.h"
-// public/iworkshop.h only forward-declares these types (2019's tree has no iworkshop.h); the
-// workshop manager and the published-file records live here, as they did in L4D2's tree.
-#include "ugc_workshop_manager.h"
 
 // Relative priorities of UGX downloads. The bigger the number, the less important it is
 enum UGCPriority_t
@@ -61,6 +57,9 @@ public:
 	virtual bool AddOnQueryComplete( void ) const;
 	virtual void GetAddOnFiles( CUtlVector<PublishedFileId_t> *pTarget );
 
+	bool ResolveAddonPath( const char *pName, char *pPath, int size ) const override;
+	bool HasSubscriptionBaseline() const { return m_bReceivedSubscriptionBaseline; }
+	bool IsSubscribed( PublishedFileId_t id ) const { return m_Subscriptions.HasElement( id ); }
 	void				OnFileRequestFinished( PublishedFileId_t unFileId );
 	
 	bool				QueryForMapItems( void );	
@@ -99,6 +98,7 @@ private:
 	// Subscriptions
 	// 
 
+	CUtlVector< PublishedFileId_t > m_Subscriptions;
 	int		m_nTotalSubscriptionsLoaded;				// Number of subscriptions we've received from the Steam server. This may not be the total number available, meaning we need to requery.
 	bool	m_bReceivedSubscriptionBaseline;			// Whether or not we've heard back successfully from Steam on our subscription status
 	float	m_flSubscriptionBaselineRequestTime;		// Time that the baseline was requested from Steam

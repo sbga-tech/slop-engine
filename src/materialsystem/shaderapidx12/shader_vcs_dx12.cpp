@@ -364,11 +364,11 @@ bool ShaderVcsFile::Open( IFileSystem &filesystem, const char *pszName, VcsStage
 	const char *pszDirectory = kVcsStageDirectories[static_cast<int>( stage )];
 	const CUtlString filename = CUtlString( "shaders/" ) + pszDirectory + "/" + pszName + ".vcs";
 	const CUtlString fallback = CUtlString( "shaders/fxc/" ) + pszName + ".vcs";
-	FileHandle_t hFile = filesystem.Open( filename.Get(), "rb", "GAME" );
+	FileHandle_t hFile = filesystem.Open( filename.Get(), "rb", "MOD" );
 	const bool bNative = hFile != FILESYSTEM_INVALID_HANDLE || !LegacyVcsStageDX12( stage );
 	const CUtlString &selected = bNative ? filename : fallback;
 	if ( !bNative )
-		hFile = filesystem.Open( fallback.Get(), "rb", "GAME" );
+		hFile = filesystem.Open( fallback.Get(), "rb", "MOD" );
 	m_Path = selected;
 	m_Stage = stage;
 	if ( hFile == FILESYSTEM_INVALID_HANDLE )
@@ -408,7 +408,7 @@ bool ShaderVcsFile::Open( IFileSystem &filesystem, const char *pszName, VcsStage
 		if ( length <= 0 || length >= int( sizeof( twinName ) ) )
 			return Fail( "native early-depth twin name too long", error );
 		const CUtlString twin = CUtlString( "shaders/psh/" ) + twinName + ".vcs";
-		if ( !filesystem.FileExists( twin.Get(), "GAME" ) )
+		if ( !filesystem.FileExists( twin.Get(), "MOD" ) )
 			return Fail( "declared native early-depth twin missing", error );
 	}
 	const char *highres = V_strstr( pszName, "_highres_" );
@@ -423,7 +423,7 @@ bool ShaderVcsFile::Open( IFileSystem &filesystem, const char *pszName, VcsStage
 		if ( length > 0 && length < int( sizeof( ordinary ) ) )
 		{
 			const CUtlString twin = CUtlString( "shaders/" ) + pszDirectory + "/" + ordinary + ".vcs";
-			m_bNativeCasterTwin = filesystem.FileExists( twin.Get(), "GAME" );
+			m_bNativeCasterTwin = filesystem.FileExists( twin.Get(), "MOD" );
 		}
 	}
 	return true;

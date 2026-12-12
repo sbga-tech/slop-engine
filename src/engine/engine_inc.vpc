@@ -424,14 +424,14 @@ $Project $EPROJ
 	
 	$Folder "Workshop"
 	{
-		$File	"$ESRCDIR\ugc_utils.cpp"
-		$File	"$ESRCDIR\ugc_utils.h"
-		$File	"$ESRCDIR\ugc_request_manager.cpp"
-		$File	"$ESRCDIR\ugc_request_manager.h"
-		$File "$ESRCDIR\ugc_file_info_manager.cpp"
-		$File "$ESRCDIR\ugc_file_info_manager.h"
-		$File	"$ESRCDIR\ugc_workshop_manager.cpp"
-		$File	"$ESRCDIR\ugc_workshop_manager.h"
+		$File	"$SRCDIR\game\shared\ugc_utils.cpp"
+		$File	"$SRCDIR\game\shared\ugc_utils.h"
+		$File	"$SRCDIR\game\shared\ugc_request_manager.cpp"
+		$File	"$SRCDIR\game\shared\ugc_request_manager.h"
+		$File "$SRCDIR\game\shared\ugc_file_info_manager.cpp"
+		$File "$SRCDIR\game\shared\ugc_file_info_manager.h"
+		$File	"$SRCDIR\game\shared\ugc_workshop_manager.cpp"
+		$File	"$SRCDIR\game\shared\ugc_workshop_manager.h"
 	}
 	
 	$Folder	"Audio"

@@ -12,6 +12,8 @@
 #endif
 
 #include "ugc_utils.h"
+#include "utlqueue.h"
+#include "utlmap.h"
 
 #if !defined( NO_STEAM ) && !defined( _PS3 )
 

@@ -2731,9 +2731,9 @@ int CEngineClient::GetAvailableAsyncThread()
 	return g_nServerThread;
 }
 
-// No addon layer in this engine yet: addons are mounted by stage 5, not here.
 void CEngineClient::ManageAddonsForActiveSession( bool bIsVanilla, const char *pMissionName, const char *pGameMode )
 {
+	FileSystem_ManageAddonsForActiveSession( bIsVanilla, pMissionName, pGameMode );
 }
 
 void CEngineClient::GetBackgroundMovie( char *pOutBuff, int nOutBuffSize )

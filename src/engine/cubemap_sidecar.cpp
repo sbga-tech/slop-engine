@@ -529,7 +529,7 @@ bool Load( const char *bsp, MapFile &map, Sidecar &s )
 	if ( !MapPaths( bsp, s.map, light ) )
 		return false;
 	PathTypeQuery_t kind = PATH_IS_NORMAL;
-	if ( !g_pFileSystem->RelativePathToFullPath( light, "GAME", s.path, sizeof( s.path ), FILTER_NONE, &kind ) ||
+	if ( !g_pFileSystem->RelativePathToFullPath( light, "MOD", s.path, sizeof( s.path ), FILTER_NONE, &kind ) ||
 		kind != PATH_IS_NORMAL || !V_IsAbsolutePath( s.path ) )
 		return false;
 	DiskFile file;

@@ -3415,6 +3415,14 @@ bool CGameServer::SpawnServer( char *mapname, char * mapGroupName, char *startsp
 #error
 #endif
         event->SetInt( "dedicated", IsDedicated() ? 1 : 0 );
+		KeyValues *settings = g_pMatchFramework->GetMatchNetworkMsgController()->GetActiveServerGameDetails( nullptr );
+		KeyValues::AutoDelete releaseSettings( settings );
+		if ( settings )
+		{
+			event->SetBool( "vanilla", settings->GetBool( "Game/vanilla" ) );
+			event->SetString( "mission", settings->GetString( "Game/campaign" ) );
+			event->SetString( "gamemode", settings->GetString( "Game/mode" ) );
+		}
 
         g_GameEventManager.FireEvent( event );
     }

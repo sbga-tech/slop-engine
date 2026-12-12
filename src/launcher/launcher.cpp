@@ -34,6 +34,7 @@
 #include "tier0/dbg.h"
 #include "iregistry.h"
 #include "appframework/iappsystem.h"
+#include "iworkshop.h"
 #include "appframework/AppFramework.h"
 #include <vgui/vgui.h>
 #include <vgui/ISurface.h>
@@ -757,6 +758,9 @@ bool CSourceAppSystemGroup::Create()
 		{ LAUNCHER_APPSYSTEM( "vguimatsurface" ),		VGUI_SURFACE_INTERFACE_VERSION },
 		{ LAUNCHER_APPSYSTEM( "vgui2" ),				VGUI_IVGUI_INTERFACE_VERSION },
 		{ LAUNCHER_APPSYSTEM( "engine" ),				VENGINE_LAUNCHER_API_VERSION },
+#if !defined( NO_STEAM )
+		{ LAUNCHER_APPSYSTEM( "engine" ), WORKSHOP_INTERFACE_VERSION },
+#endif
 
 		{ "", "" }					// Required to terminate the list
 	};

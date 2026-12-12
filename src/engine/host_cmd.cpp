@@ -1706,6 +1706,10 @@ void Host_Disconnect( bool bShowMainMenu )
 #endif
 
 #if !defined( DEDICATED )
+	// Inactive missions were unmounted on entry; expose them again before the menu queries maps.
+	if ( bShowMainMenu && !sv.IsDedicated() )
+		FileSystem_ManageAddonsForActiveSession( false, nullptr, nullptr );
+
 	if ( g_ClientDLL && bShowMainMenu )
 	{
 		// forcefully stop any of the full screen video panels used for loading or whatever

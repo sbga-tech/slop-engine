@@ -131,7 +131,7 @@ struct BspFile
 	{
 		if ( fs )
 		{
-			file = fs->Open( path, "rb", "GAME" );
+			file = fs->Open( path, "rb", "MOD" );
 			if ( file != FILESYSTEM_INVALID_HANDLE )
 				bytes = fs->Size( file );
 		}
@@ -162,7 +162,7 @@ bool LightPath( const char *map, char path[260] )
 
 bool LightExists( IFileSystem *fs, const char *path )
 {
-	return fs && fs->FileExists( path, "GAME" );
+	return fs && fs->FileExists( path, "MOD" );
 }
 
 // One central-directory entry. Content identity is (method, CRC, sizes); dataOffset is absolute within the BSP and

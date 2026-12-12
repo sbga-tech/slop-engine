@@ -19,6 +19,15 @@
 #include "keyvalues.h"
 #include "host.h"
 #include "cdll_engine_int.h"
+#include "filesystem_engine.h"
+#include "client.h"
+#include "server.h"
+#include "snd_audio_source.h"
+#include "fmtstr.h"
+#include "matchmaking/imatchframework.h"
+#include "matchmaking/left4dead/imatchext_l4d.h"
+#include "workshop.h"
+#include <initializer_list>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -157,20 +166,6 @@ CON_COMMAND( fs_syncdvddevcache, "Force the 360 to get updated files that are in
 }
 
 //---------------------------------------------------------------------------------------------------------------------
-// Loads the optional addonlist.txt file which lives in the same location as gameinfo.txt and defines additional search
-// paths for content add-ons to mods.
-//---------------------------------------------------------------------------------------------------------------------
-bool LoadAddonListFile( const char *pDirectoryName, KeyValues *&pAddons )
-{
-	char addoninfoFilename[MAX_PATH];
-
-	V_snprintf( addoninfoFilename, sizeof( addoninfoFilename), "%s%s", pDirectoryName, ADDONLIST_FILENAME );
-	pAddons = ReadKeyValuesFile( addoninfoFilename );
-
-	return ( pAddons != NULL );
-}
-
-//---------------------------------------------------------------------------------------------------------------------
 // Copies any addons staged under <STEAMDIR>\steamapps\SourceMods\addons\<APPID> to the addons directory
 //---------------------------------------------------------------------------------------------------------------------
 void CopyStagedAddons( IFileSystem *pFileSystem, const char *pModPath )
@@ -238,235 +233,409 @@ void CopyStagedAddons( IFileSystem *pFileSystem, const char *pModPath )
 #endif
 }
 
-//---------------------------------------------------------------------------------------------------------------------
-// Reconciles the contents of the addonlist.txt file with the addon folders located under <MODPATH>/addons. If the 
-// contains directory names that no longer exist they are removed. If there are directories present that are not in
-// the file they are added. Added directories default to the disabled state in the file.
-//---------------------------------------------------------------------------------------------------------------------
-void ReconcileAddonListFile( IFileSystem *pFileSystem, const char *pModPath )
+// Owned by the main thread. The mounted GAME path already contains the Steam-resolved
+// app 550 directory; only MOD is writable. Keep manifest names independent of either root.
+static char s_Mod[MAX_PATH];
+static char s_Retail[MAX_PATH];
+
+struct Addon_t
 {
-	KeyValues *pAddonList;
+	CUtlString name, path;
+	CUtlVector<CUtlString> missions, modes;
+	bool enabled, mounted, vpk;
+};
+static CUtlVector<Addon_t *> s_Addons;
+static bool s_HasEnabledAddons;
 
-	// Load the existing addonlist.txt file 
-	LoadAddonListFile( pModPath, pAddonList );
+static Addon_t *FindAddon( const char *name )
+{
+	char key[MAX_PATH];
+	V_strcpy_safe( key, name );
+	V_FixSlashes( key, '/' );
+	FOR_EACH_VEC( s_Addons, i )
+		if ( !V_stricmp( s_Addons[i]->name, key ) )
+			return s_Addons[i];
+	return nullptr;
+}
 
-	// If there is no addonlist.txt then create an empty KeyValues
-	if ( !pAddonList )
+bool FileSystem_ResolveAddonPath( const char *name, char *path, int size )
+{
+	Addon_t *addon = FindAddon( name );
+	if ( !addon )
+		return false;
+	V_strncpy( path, addon->path, size );
+	return true;
+}
+
+bool FileSystem_RetailWorkshopCurrent( uint64 id, uint32 updated )
+{
+	if ( !s_Retail[0] )
+		return false;
+	const long modified = g_pFileSystem->GetFileTime( CFmtStr( "%saddons/workshop/%llu.vpk", s_Retail, id ) );
+	return modified > 0 && uint32( modified ) >= updated;
+}
+
+static void ScanAddons( IFileSystem *fs, const char *root, bool workshopDir )
+{
+	const char *prefix = workshopDir ? "workshop/" : "";
+	FileFindHandle_t h;
+	CFmtStr directory( "%saddons/%s", root, prefix );
+	for ( const char *file = fs->FindFirst( CFmtStr( "%s*", directory.Get() ), &h ); file; file = fs->FindNext( h ) )
 	{
-		pAddonList = new KeyValues( "AddonList" );
-	}
-
-	// Get the list of subdirectories of addons
-	char addonsWildcard[MAX_PATH];
-
-	FileFindHandle_t findHandleDir;
-
-	//
-	// Loop through the .vpk files
-	//
-	CUtlVector< CUtlString > vecAddonVPKs;
-	V_snprintf( addonsWildcard, sizeof( addonsWildcard ), "%s%s%c%s", pModPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, "*.vpk" );
-	const char *pFileName = pFileSystem->FindFirst( addonsWildcard, &findHandleDir );
-
-	while ( pFileName )
-	{	
-		vecAddonVPKs.AddToTail( CUtlString( pFileName ) );
-		pFileName = pFileSystem->FindNext( findHandleDir );
-	}
-
-	pFileSystem->FindClose( findHandleDir );
-
-	//
-	// Loop through the loose directories
-	//
-	CUtlVector< CUtlString > vecAddonDirs;
-	V_snprintf( addonsWildcard, sizeof( addonsWildcard ), "%s%s%c%s", pModPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, "*.*" );
-	pFileName = pFileSystem->FindFirst( addonsWildcard, &findHandleDir );
-
-	while ( pFileName )
-	{	
-		// We only want directories that is not already represented by a .vpk and that contains a valid addoninfo.txt
-		if ( pFileSystem->FindIsDirectory( findHandleDir ) && ( pFileName[0] != '.' ) )
+		if ( file[0] == '.' )
+			continue;
+		const bool vpk = !fs->FindIsDirectory( h );
+		char path[MAX_PATH];
+		V_ComposeFileName( directory, file, path, sizeof( path ) );
+#ifdef _WIN32
+		V_strlower( path );
+#endif
+		if ( vpk )
 		{
-			char szVPKized[MAX_PATH];
+			if ( V_stricmp( V_GetFileExtensionSafe( file ), "vpk" ) )
+				continue;
+		}
+		else if ( workshopDir || !V_stricmp( file, "workshop" ) || fs->FileExists( CFmtStr( "%s.vpk", path ) ) ||
+				  !fs->FileExists( CFmtStr( "%s/addoninfo.txt", path ) ) )
+			continue;
 
-			V_snprintf( szVPKized, sizeof( szVPKized ), "%s.vpk", pFileName );
+		CFmtStr name( "%s%s", prefix, file );
+		Addon_t *addon = FindAddon( name );
+		if ( !addon )
+		{
+			addon = new Addon_t{};
+			addon->name = name.Get();
+			addon->enabled = true;
+			s_Addons.AddToTail( addon );
+		}
+		else if ( workshopDir )
+		{
+			// Retail was scanned first. Offline, prefer whichever copy is newer.
+			const uint64 id = V_atoui64( file );
+			extern IWorkshop *workshop;
+			const auto *info = workshop->GetPublishedFileInfoByID( id );
+			if ( FileSystem_RetailWorkshopCurrent( id, info ? info->m_rtimeUpdated : fs->GetFileTime( path ) ) )
+				continue;
+		}
+		addon->path = path;
+		addon->vpk = vpk;
+	}
+	fs->FindClose( h );
+}
 
-			if ( !vecAddonVPKs.IsValidIndex( vecAddonVPKs.Find( CUtlString( szVPKized ) ) ) )
+static void RemoveOldWorkshopFiles( IFileSystem *fs )
+{
+	extern IWorkshop *workshop;
+	const CWorkshop *service = static_cast<CWorkshop *>( workshop );
+	// Completion can also mean offline. Never prune on an error, partial page or failed details request.
+	if ( !service->HasSubscriptionBaseline() )
+		return;
+	FileFindHandle_t h;
+	CFmtStr dir( "%saddons/workshop/", s_Mod );
+	for ( const char *file = fs->FindFirst( CFmtStr( "%s*", dir.Get() ), &h ); file; file = fs->FindNext( h ) )
+	{
+		const char *ext = file;
+		while ( V_isdigit( *ext ) )
+			++ext;
+		if ( ext == file || ( V_stricmp( ext, ".vpk" ) && V_stricmp( ext, ".jpg" ) ) || fs->FindIsDirectory( h ) )
+			continue;
+		if ( !service->IsSubscribed( V_atoui64( file ) ) )
+			fs->RemoveFile( CFmtStr( "%s%s", dir.Get(), file ) );
+	}
+	fs->FindClose( h );
+}
+
+static void ReconcileAddonListFile( IFileSystem *fs )
+{
+	// Keep our order and flags, then append first sightings from retail in retail's order.
+	// Iterate values directly: a Workshop key contains a literal slash, not a KV subkey.
+	CUtlVector<Addon_t *> ordered;
+	for ( const char *root : { s_Mod, s_Retail } )
+	{
+		if ( !*root )
+			continue;
+		KeyValues *list = ReadKeyValuesFile( CFmtStr( "%s" ADDONLIST_FILENAME, root ) );
+		if ( !list )
+			continue;
+		for ( KeyValues *p = list->GetFirstValue(); p; p = p->GetNextValue() )
+		{
+			Addon_t *addon = FindAddon( p->GetName() );
+			if ( addon && !ordered.HasElement( addon ) )
 			{
-				char addonsInfoFile[MAX_PATH];
-				FileFindHandle_t findHandleConfig;
-
-				V_snprintf( addonsInfoFile, sizeof( addonsInfoFile ), "%s%s%c%s%c%s", pModPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, pFileName, CORRECT_PATH_SEPARATOR, "addoninfo.txt" );
-
-				if ( pFileSystem->FindFirst( addonsInfoFile, &findHandleConfig ) )
-				{
-					vecAddonDirs.AddToTail( CUtlString( pFileName ) ); 
-				}
-
-				pFileSystem->FindClose( findHandleConfig );
+				addon->enabled = p->GetInt() != 0;
+				ordered.AddToTail( addon );
 			}
 		}
-		pFileName = pFileSystem->FindNext( findHandleDir );
+		list->deleteThis();
 	}
-
-	pFileSystem->FindClose( findHandleDir );
-
-	// Add missing, existing directories to the KeyValues
-	FOR_EACH_VEC( vecAddonDirs, i )
+	FOR_EACH_VEC( s_Addons, i )
+		if ( !ordered.HasElement( s_Addons[i] ) )
+			ordered.AddToTail( s_Addons[i] );
+	s_Addons.Swap( ordered );
+	KeyValues *list = new KeyValues( "AddonList" );
+	FOR_EACH_VEC( s_Addons, i )
 	{
-		// We found a directory that wasn't included in the file - add it
-		if ( !pAddonList->FindKey( vecAddonDirs[i] ) )
-		{
-			pAddonList->SetInt( vecAddonDirs[i], 1 );
-		}
+		KeyValues *p = new KeyValues( s_Addons[i]->name );
+		p->SetInt( nullptr, s_Addons[i]->enabled );
+		list->AddSubKey( p );
 	}
+	CFmtStr file( "%s" ADDONLIST_FILENAME, s_Mod );
+	if ( list->GetFirstValue() )
+		list->SaveToFile( fs, file );
+	else if ( fs->FileExists( file ) )
+		fs->RemoveFile( file );
+	list->deleteThis();
+}
 
-	// Add missing, existing VPKs to the KeyValues
-	FOR_EACH_VEC( vecAddonVPKs, i )
+static void Unmount( IFileSystem *fs, Addon_t &addon )
+{
+	if ( addon.mounted )
 	{
-		// We found a VPK that wasn't included in the file - add it
-		if ( !pAddonList->FindKey( vecAddonVPKs[i] ) )
-		{
-			pAddonList->SetInt( vecAddonVPKs[i], 1 );
-		}
+		if ( addon.vpk )
+			fs->RemoveVPKFile( addon.path );
+		else
+			fs->RemoveSearchPath( addon.path, "GAME" );
+		addon.mounted = false;
 	}
+}
 
-	// Remove any non-existent directories from the KeyValues
-	KeyValues* pIter = pAddonList->GetFirstSubKey();
-	CUtlVector<KeyValues*> vecDoomedSubkeys;
-
-	while( pIter )
-	{
-		if ( !vecAddonDirs.IsValidIndex( vecAddonDirs.Find( CUtlString( pIter->GetName() ) ) ) && 
-			!vecAddonVPKs.IsValidIndex( vecAddonVPKs.Find( CUtlString( pIter->GetName() ) ) ) )
-		{
-			vecDoomedSubkeys.AddToTail( pIter );
-		}
-
-		pIter = pIter->GetNextKey();
-	} 
-
-	// Now actually delete the missing directories
-	FOR_EACH_VEC( vecDoomedSubkeys, j )
-	{
-		pAddonList->RemoveSubKey( vecDoomedSubkeys[j] );
-		vecDoomedSubkeys[j]->deleteThis();
-	}
-
-	// Persist and dispose
-	char addoninfoFilename[MAX_PATH];
-
-	V_snprintf( addoninfoFilename, sizeof( addoninfoFilename), "%s%s", pModPath, ADDONLIST_FILENAME );
-
-	if ( pAddonList->GetFirstSubKey() )
-	{
-		pAddonList->SaveToFile( pFileSystem, addoninfoFilename );	
-	}
+static void Mount( IFileSystem *fs, Addon_t &addon, SearchPathAdd_t where )
+{
+	if ( addon.vpk )
+		fs->AddVPKFile( addon.path, where );
 	else
 	{
-		if ( pFileSystem->FileExists( addoninfoFilename ) )
-		{
-			pFileSystem->RemoveFile( addoninfoFilename );
-		}
+		Unmount( fs, addon );
+		fs->AddSearchPath( addon.path, "GAME", where );
 	}
-	pAddonList->deleteThis();
+	addon.mounted = true;
 }
 
-//---------------------------------------------------------------------------------------------------------------------
-// Adds enabled addons to the GAME search path after removing any existing addons from the GAME path.
-//---------------------------------------------------------------------------------------------------------------------
-void FileSystem_UpdateAddonSearchPaths( IFileSystem *pFileSystem )
+static void CollectAddonsOfType( IFileSystem *fs, const char *pattern, bool mission )
 {
-	// Get the path to the mod dir
-	char modPath[MAX_PATH];
-
-	pFileSystem->GetSearchPath( "MOD", false, modPath, sizeof( modPath ) );
-
-	//
-	// Remove any existing addons from the search path
-	//
-	char gameSearchPath[10*MAX_PATH];
-	char addonSearchString[MAX_PATH];
-	CUtlStringList gameSearchPathList;
-
-	// Construct the search string for determining whether the search path component is an add-on
-	V_snprintf( addonSearchString, sizeof( addonSearchString ), "%s%s", modPath, ADDONS_DIRNAME );
-
-	pFileSystem->GetSearchPath( "GAME", false, gameSearchPath, sizeof( gameSearchPath ) );
-	V_SplitString(gameSearchPath, ";", gameSearchPathList );
-
-	FOR_EACH_VEC( gameSearchPathList, i )
+	CUtlVector<CUtlString> paths;
+	fs->FindFileAbsoluteList( paths, pattern, "GAME" );
+	FOR_EACH_VEC( paths, i )
 	{
-		if ( V_stristr( gameSearchPathList[i], addonSearchString ) )
+		char path[MAX_PATH], name[MAX_PATH];
+		V_strcpy_safe( path, paths[i].Get() );
+		V_FixSlashes( path );
+		V_FileBase( path, name, sizeof( name ) );
+		V_StripFilename( path );
+		V_StripFilename( path );
+		FOR_EACH_VEC( s_Addons, j )
 		{
-			pFileSystem->RemoveSearchPath( gameSearchPathList[i], "GAME" );
+			Addon_t &addon = *s_Addons[j];
+			if ( !V_stricmp( addon.path, path ) )
+				( mission ? addon.missions : addon.modes ).AddToTail( name );
 		}
 	}
+}
 
-	// Unmount any VPK addons
-	CUtlVector<CUtlString> loadedVPKs;
+static bool Contains( const CUtlVector<CUtlString> &names, const char *name )
+{
+	if ( name )
+		FOR_EACH_VEC( names, i )
+			if ( !V_stricmp( names[i], name ) )
+				return true;
+	return false;
+}
 
-	pFileSystem->GetVPKFileNames( loadedVPKs );
-
-	FOR_EACH_VEC( loadedVPKs, i )
+// Search path changes and the corresponding resource invalidation must be atomic
+// with respect to asynchronous reads and queued rendering.
+struct ResourceLocker
+{
+	ResourceLocker()
 	{
-		if ( V_stristr( loadedVPKs[i], addonSearchString ) )
-		{
-			pFileSystem->RemoveVPKFile( loadedVPKs[i] );
-		}
+		g_pFileSystem->AsyncFinishAll();
+		g_pFileSystem->AsyncSuspend();
+		queued = Host_AllowQueuedMaterialSystem( false );
+		lock = materials->Lock();
 	}
-
-	//
-	// Copy over any addons that were staged by the addon installer
-	//
-	CopyStagedAddons( pFileSystem, modPath );
-
-	//
-	// Reconcile the addons file and add any newly added ones to the list
-	//
-	ReconcileAddonListFile( pFileSystem, modPath );
-
-	//
-	// Add any enabled addons to the GAME search path
-	//
-	KeyValues *pAddonList;
-	if ( LoadAddonListFile( modPath, pAddonList ) )
+	~ResourceLocker()
 	{
-		for ( KeyValues *pCur=pAddonList->GetFirstValue(); pCur; pCur=pCur->GetNextValue() )
-		{
-			const char *pszAddonName = pCur->GetName();
-			const bool bAddonActivated = pCur->GetInt() != 0;
-
-			if ( bAddonActivated )
-			{
-				char addOnPath[MAX_PATH];
-
-				V_snprintf( addOnPath, sizeof( addOnPath ), "%s%s%c%s", modPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, pszAddonName );
-
-				if ( V_stristr( pszAddonName, ".vpk" ) )
-				{
-					pFileSystem->AddVPKFile( addOnPath, PATH_ADD_TO_TAIL );
-				}
-				else
-				{
-					pFileSystem->AddSearchPath( addOnPath, "GAME", PATH_ADD_TO_TAIL );
-				}
-			}
-		}
-
-		pAddonList->deleteThis();
+		materials->Unlock( lock );
+		Host_AllowQueuedMaterialSystem( queued );
+		g_pFileSystem->AsyncResume();
 	}
+	bool queued;
+	MaterialLock_t lock;
+};
 
+static void ReloadAddonResources()
+{
 #ifndef DEDICATED
-	// Let the client reload its particle definitions
-	if ( g_ClientDLL )
+	if ( !sv.IsDedicated() )
 	{
-		g_ClientDLL->ReloadClientParticleDefinitions();
+		GetBaseLocalClient().ClearSounds();
+		wavedatacache->Flush();
+		extern IVEngineClient *engineClient;
+		engineClient->ClientCmd_Unrestricted( "cl_engine_reload_rosetta; hud_reloadscheme" );
+		if ( g_ClientDLL )
+			g_ClientDLL->ReloadClientParticleDefinitions();
 	}
 #endif
-
-	modelloader->Studio_ReloadModels( IModelLoader::RELOAD_EVERYTHING );
 	materials->UncacheAllMaterials();
+	modelloader->Studio_ReloadModels( IModelLoader::RELOAD_EVERYTHING );
 }
 
+// Main menu: expose every mission/mode (including menu customizations). In a
+// session only dedicated servers keep inactive campaigns and modes for discovery.
+static void OrderAddons( IFileSystem *fs, bool vanilla, const char *mission, const char *mode )
+{
+	const bool active = mission || mode;
+	if ( vanilla )
+	{
+		if ( mission && StringHasPrefix( mission, L4D2_OFFICIAL_MISSION_SUBSTR ) )
+		{
+			int id = atoi( mission + V_strlen( L4D2_OFFICIAL_MISSION_SUBSTR ) );
+			if ( id >= L4D2_FIRST_OFFICIAL_MISSION_IDX && id <= L4D2_LAST_OFFICIAL_MISSION_IDX )
+				mission = nullptr;
+		}
+		KeyValues *settings = g_pMatchFramework->GetMatchNetworkMsgController()->GetActiveServerGameDetails( nullptr );
+		KeyValues::AutoDelete cleanup( settings );
+		if ( settings && !settings->GetBool( "Game/ModeInfo/addon" ) )
+			mode = nullptr;
+	}
+
+	enum { CONTENT, MODE, MISSION, IDLE_MISSION, IDLE_MODE, COUNT };
+	CUtlVector<Addon_t *> groups[COUNT];
+	FOR_EACH_VEC( s_Addons, i )
+	{
+		Addon_t &addon = *s_Addons[i];
+		if ( !addon.enabled )
+			continue;
+		int group = CONTENT;
+		if ( active ? Contains( addon.modes, mode ) : addon.modes.Count() != 0 )
+			group = MODE;
+		else if ( active ? Contains( addon.missions, mission ) : addon.missions.Count() != 0 )
+			group = MISSION;
+		else if ( addon.missions.Count() || addon.modes.Count() )
+			group = addon.missions.Count() ? IDLE_MISSION : IDLE_MODE;
+
+		if ( ( vanilla && group == CONTENT ) || ( group >= IDLE_MISSION && !sv.IsDedicated() ) )
+			Unmount( fs, addon );
+		else
+			groups[group].AddToTail( &addon );
+	}
+	for ( int group = MISSION; group >= CONTENT; --group )
+		FOR_EACH_VEC_BACK( groups[group], i )
+			Mount( fs, *groups[group][i], PATH_ADD_TO_HEAD );
+	for ( int group = IDLE_MISSION; group < COUNT; ++group )
+		FOR_EACH_VEC( groups[group], i )
+			Mount( fs, *groups[group][i], PATH_ADD_TO_TAIL );
+}
+
+void FileSystem_ManageAddonsForActiveSession( bool vanilla, const char *mission, const char *mode )
+{
+	if ( !g_pFileSystem || !s_HasEnabledAddons )
+		return;
+	ResourceLocker lock;
+	OrderAddons( g_pFileSystem, vanilla, mission, mode );
+	ReloadAddonResources();
+}
+
+static void RemoveAllAddons( IFileSystem *fs )
+{
+	FOR_EACH_VEC( s_Addons, i )
+		Unmount( fs, *s_Addons[i] );
+	s_Addons.PurgeAndDeleteElements();
+	s_HasEnabledAddons = false;
+}
+
+// Called during FileSystem_LoadSearchPaths, before material and sound initialization,
+// and again at safe menu points after the player or Workshop changes the manifest.
+void FileSystem_UpdateAddonSearchPaths( IFileSystem *fs )
+{
+	RemoveAllAddons( fs );
+	fs->GetSearchPath( "MOD", false, s_Mod, sizeof( s_Mod ) );
+	if ( !*s_Mod )
+		return;
+	char game[32 * MAX_PATH];
+	fs->GetSearchPath( "GAME", false, game, sizeof( game ) );
+	CUtlStringList paths;
+	V_SplitString( game, ";", paths );
+	s_Retail[0] = 0;
+	FOR_EACH_VEC( paths, i )
+	{
+		V_StripTrailingSlash( paths[i] );
+		if ( !V_stricmp( V_UnqualifiedFileName( paths[i] ), "left4dead2" ) )
+		{
+			V_strcpy_safe( s_Retail, paths[i] );
+			V_AppendSlash( s_Retail, sizeof( s_Retail ) );
+			break;
+		}
+	}
+
+	fs->CreateDirHierarchy( ADDONS_DIRNAME, "MOD" );
+	CopyStagedAddons( fs, s_Mod );
+	RemoveOldWorkshopFiles( fs );
+	if ( *s_Retail )
+	{
+		ScanAddons( fs, s_Retail, false );
+		ScanAddons( fs, s_Retail, true );
+	}
+	ScanAddons( fs, s_Mod, false );
+	ScanAddons( fs, s_Mod, true );
+	ReconcileAddonListFile( fs );
+
+	FOR_EACH_VEC( s_Addons, i )
+	{
+		if ( !s_Addons[i]->enabled )
+			continue;
+		s_HasEnabledAddons = true;
+		Mount( fs, *s_Addons[i], PATH_ADD_TO_TAIL );
+	}
+	if ( !s_HasEnabledAddons )
+		return;
+	CollectAddonsOfType( fs, "missions/*.txt", true );
+	CollectAddonsOfType( fs, "modes/*.txt", false );
+	OrderAddons( fs, false, nullptr, nullptr );
+}
+
+CON_COMMAND_F( update_addon_paths, "Reload the addon manifest.", 0 )
+{
+#ifndef DEDICATED
+	if ( GetBaseLocalClient().IsConnected() )
+		return;
+#endif
+	ResourceLocker lock;
+	const bool hadAddons = s_HasEnabledAddons;
+	FileSystem_UpdateAddonSearchPaths( g_pFileSystem );
+	if ( hadAddons || s_HasEnabledAddons )
+		ReloadAddonResources();
+}
+
+CON_COMMAND_F( unload_all_addons, "Unload all addons.", 0 )
+{
+#ifndef DEDICATED
+	if ( GetBaseLocalClient().IsConnected() )
+		return;
+#endif
+	ResourceLocker lock;
+	RemoveAllAddons( g_pFileSystem );
+	ReloadAddonResources();
+}
+
+CON_COMMAND_F( show_addon_load_order, "Show addon search order.", FCVAR_RELEASE )
+{
+	char game[128 * MAX_PATH];
+	g_pFileSystem->GetSearchPath( "GAME", false, game, sizeof( game ) );
+	CUtlStringList paths;
+	V_SplitString( game, ";", paths );
+	FOR_EACH_VEC( paths, i )
+		Msg( "%s\n", paths[i] );
+}
+
+CON_COMMAND_F( show_addon_metadata, "List installed addons and their missions and modes.", FCVAR_RELEASE )
+{
+	FOR_EACH_VEC( s_Addons, i )
+	{
+		const Addon_t &addon = *s_Addons[i];
+		Msg( "%s %s\n", addon.enabled ? "enabled" : "disabled", addon.path.Get() );
+		FOR_EACH_VEC( addon.missions, j )
+			Msg( "  MISSION: %s\n", addon.missions[j].Get() );
+		FOR_EACH_VEC( addon.modes, j )
+			Msg( "  MODE: %s\n", addon.modes[j].Get() );
+	}
+}

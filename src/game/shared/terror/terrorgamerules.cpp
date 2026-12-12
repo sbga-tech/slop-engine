@@ -4524,7 +4524,7 @@ public:
 			const char *pMissionName = event->GetString( "mission" );
 			const char *pGameMode = event->GetString( "gamemode" );
 
-			char szMissionConfig[MAX_PATH];
+			char szMissionConfig[MAX_PATH] = {};
 			KeyValues *pAllMissions = g_pMatchExtL4D->GetAllMissions();
 			if ( pAllMissions )
 			{
@@ -4537,7 +4537,7 @@ public:
 				}
 			}
 
-			char szModeConfig[MAX_PATH];
+			char szModeConfig[MAX_PATH] = {};
 			KeyValues *pAllModes = g_pMatchExtL4D->GetAllModes();
 			if ( pAllModes )
 			{

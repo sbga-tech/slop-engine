@@ -1296,12 +1296,32 @@ void CBaseFileSystem::AddVPKFile( char const *pBasename, SearchPathAdd_t addType
 	Q_strlower( nameBuf );
 #endif
 	Q_FixSlashes( nameBuf );
+	// A standalone addon gets a GAME position of its own. Reorder the live store, not its
+	// open handles. Neither the MOD path nor earlier loose directories inherit the pack.
+	const bool addon = V_stristr( nameBuf, CORRECT_PATH_SEPARATOR_S "addons" CORRECT_PATH_SEPARATOR_S ) != NULL;
+	auto positionAddon = [&]( CPackedStore *pack )
+	{
+		RemoveSearchPath( nameBuf, "GAME" );
+		AddSearchPathInternal( nameBuf, "GAME", addType, false );
+		const int index = addType == PATH_ADD_TO_HEAD ? 0 : m_SearchPaths.Count() - 1;
+		pack->SetSearchPathStoreID( m_SearchPaths[index].m_storeId );
+	};
 	// see if we already have this vpk file
 	for( int i = 0; i < m_VPKFiles.Count(); i++ )
 	{
 		if ( ! V_strcmp( m_VPKFiles[i]->FullPathName(), nameBuf ) )
 		{
-			return;											// already have this one
+			if ( addon )
+			{
+				CPackedStore *pack = m_VPKFiles[i];
+				positionAddon( pack );
+				m_VPKFiles.Remove( i );
+				if ( addType == PATH_ADD_TO_HEAD )
+					m_VPKFiles.AddToHead( pack );
+				else
+					m_VPKFiles.AddToTail( pack );
+			}
+			return;
 		}
 	}
 	// A pack mounted from a search path's own directory may only shadow that path's loose files: a
@@ -1330,6 +1350,8 @@ void CBaseFileSystem::AddVPKFile( char const *pBasename, SearchPathAdd_t addType
 	}
 	else
 	{
+		if ( addon )
+			positionAddon( pNew );
 		if ( PATH_ADD_TO_TAIL == addType )
 		{
 			m_VPKFiles.AddToTail( pNew );
@@ -1362,6 +1384,8 @@ void CBaseFileSystem::RemoveVPKFile( char const *pBasename )
 	{
 		if ( ! V_strcmp( m_VPKFiles[i]->FullPathName(), nameBuf ) )
 		{
+			if ( V_stristr( nameBuf, CORRECT_PATH_SEPARATOR_S "addons" CORRECT_PATH_SEPARATOR_S ) )
+				RemoveSearchPath( nameBuf, "GAME" );
 			delete m_VPKFiles[i];
 			m_VPKFiles.Remove( i );
 			break;											// already have this one
@@ -3425,7 +3449,8 @@ CBaseFileSystem::CSearchPath *CBaseFileSystem::FindWritePath( const char *pFilen
 	{
 		// pak files are not allowed to be written to...
 		CSearchPath *pSearchPath = &m_SearchPaths[i];
-		if ( pSearchPath->GetPackFile() )
+		if ( pSearchPath->GetPackFile() ||
+			 V_stristr( pSearchPath->GetPathString(), CORRECT_PATH_SEPARATOR_S "addons" CORRECT_PATH_SEPARATOR_S ) )
 		{
 			continue;
 		}
@@ -3867,8 +3892,7 @@ void CBaseFileSystem::LogFileAccess( const char *pFullFileName )
 }
 
 #ifdef SUPPORT_VPK
-// A pack mounted from a search path's directory may only shadow that path's loose files; a pack mounted
-// outside every search path (addon, COMPAT:) still applies everywhere, as before.
+// COMPAT packs don't own a search path. Addons and base packs do.
 static bool VPKAppliesToSearchPath( const CPackedStore *pVPK, const CBaseFileSystem::CSearchPath *pPath )
 {
 	const int nStoreID = pVPK->GetSearchPathStoreID();
@@ -6338,6 +6362,23 @@ void CBaseFileSystem::FindFileAbsoluteList( CUtlVector< CUtlString > &outAbsolut
 
 	FOR_EACH_VEC( m_VPKFiles, i )
 	{
+		if ( Q_IsAbsolutePath( pWildCard ) )
+			break;
+		if ( pPathID )
+		{
+			bool matches = false;
+			FOR_EACH_VEC( m_SearchPaths, j )
+			{
+				CSearchPath *path = &m_SearchPaths[j];
+				if ( !FilterByPathID( path, findData.m_FilterPathID ) && VPKAppliesToSearchPath( m_VPKFiles[i], path ) )
+				{
+					matches = true;
+					break;
+				}
+			}
+			if ( !matches )
+				continue;
+		}
 		CUtlStringList dirMatchesFromVPK, fileMatchesFromVPK;
 		m_VPKFiles[i]->GetFileAndDirLists( pWildCard, dirMatchesFromVPK, fileMatchesFromVPK, true );
 
@@ -6453,6 +6494,23 @@ const char *CBaseFileSystem::FindFirstHelper( const char *pWildCard, const char 
 	//
 	for( int i = 0 ; i < m_VPKFiles.Count(); i++ )
 	{
+		if ( Q_IsAbsolutePath( pWildCard ) )
+			break;
+		if ( pPathID )
+		{
+			bool matches = false;
+			FOR_EACH_VEC( m_SearchPaths, j )
+			{
+				CSearchPath *path = &m_SearchPaths[j];
+				if ( !FilterByPathID( path, pFindData->m_FilterPathID ) && VPKAppliesToSearchPath( m_VPKFiles[i], path ) )
+				{
+					matches = true;
+					break;
+				}
+			}
+			if ( !matches )
+				continue;
+		}
 		m_VPKFiles[i]->GetFileAndDirLists( pWildCard, pFindData->m_dirMatchesFromVPK, pFindData->m_fileMatchesFromVPK, true );
 	}
 #endif
@@ -6806,7 +6864,7 @@ const char *CBaseFileSystem::RelativePathToFullPath( const char *pFileName, cons
 
 #ifdef SUPPORT_VPK
 	// Try to find the path in the mounted VPK files
-	if ( FindFileInVPKs( pFileName ) )
+	if ( ( !pPathID || !V_stricmp( pPathID, "GAME" ) ) && FindFileInVPKs( pFileName ) )
 	{
 		char pModPath[MAX_PATH];
 

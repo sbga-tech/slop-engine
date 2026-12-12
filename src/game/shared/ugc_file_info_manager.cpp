@@ -4,7 +4,6 @@
 //
 //========================================================================//
 
-#include "cbase.h"
 #include "ugc_file_info_manager.h"
 
 #if !defined (NO_STEAM) && !defined ( _PS3 )
@@ -61,38 +60,20 @@ bool CWorkshopFileInfoManager::AddFileInfoQuery( CBasePublishedFileRequest *pReq
 //-----------------------------------------------------------------------------
 void CWorkshopFileInfoManager::Steam_OnGetPublishedFileDetails( RemoteStorageGetPublishedFileDetailsResult_t *pResult, bool bError )
 {
-	if ( bError || pResult->m_eResult != k_EResultOK )
+	if ( !m_pActivePublishedFileRequest )
+		return;
+	const PublishedFileId_t id = m_pActivePublishedFileRequest->GetTargetID();
+	if ( bError || pResult->m_eResult != k_EResultOK || pResult->m_nConsumerAppID != 550 ||
+		 pResult->m_nPublishedFileId != id )
 	{
-		// This file may have been revoked from the network, don't display it
-		if ( pResult->m_eResult == k_EResultFileNotFound )
-		{
-			// FIXME: Do file clean-up at this point!
-			Log_Msg( LOG_WORKSHOP, "[BaseModPanel] Error: Failed to retrieve data for %llu (File Not Found)\n", m_pActivePublishedFileRequest->GetTargetID() );
-		}
-		else
-		{
-			Log_Msg( LOG_WORKSHOP, "[BaseModPanel] Error: Failed to retrieve data for %llu (Error: %d)\n", m_pActivePublishedFileRequest->GetTargetID(), pResult->m_eResult );
-		}
-
-		// Clean up and move forward
-		m_pActivePublishedFileRequest->OnError( pResult->m_eResult );
-		
+		m_pActivePublishedFileRequest->OnError( bError ? k_EResultIOFailure : pResult->m_eResult );
 		if ( m_pCallbackInterface )
-		{
-			m_pCallbackInterface->OnFileRequestError( pResult->m_nPublishedFileId );
-		}
-
+			m_pCallbackInterface->OnFileRequestError( id );
 		delete m_pActivePublishedFileRequest;
-		m_pActivePublishedFileRequest = NULL;
+		m_pActivePublishedFileRequest = nullptr;
 		return;
 	}
 
-	// If this happens, it means that the request was nuked mid-flight!
-	Assert( m_pActivePublishedFileRequest != NULL );
-	if ( m_pActivePublishedFileRequest == NULL )
-		return;
-
-	// We're going to either update a current copy of this information, or create a new entry
 	int nIndex = m_mapPublishedFileInfoDepot.Find( pResult->m_nPublishedFileId );
 	if ( nIndex != m_mapPublishedFileInfoDepot.InvalidIndex() )
 	{
@@ -195,15 +176,15 @@ void CWorkshopFileInfoManager::UpdatePublishedFileInfoQueries( void )
 	if ( m_vecPublishedFileInfoQueryList.Count() && m_pActivePublishedFileRequest == NULL )
 	{
 		// Iterate over all our files until we hit one that's valid
-		while ( 1 ) 
+		while ( m_vecPublishedFileInfoQueryList.Count() )
 		{
 			CBasePublishedFileRequest *pRequest = m_vecPublishedFileInfoQueryList.RemoveAtHead();
 
 			SteamAPICall_t hSteamAPICall = GetISteamRemoteStorage()->GetPublishedFileDetails( pRequest->GetTargetID(), 0 );
 			if ( hSteamAPICall == k_uAPICallInvalid )
 			{
-				//TODO: Handle the error case
-				Log_Msg( LOG_WORKSHOP, "[BaseModPanel] Failed to query for details on published file: %llu\n", pRequest->GetTargetID() );
+				pRequest->OnError( k_EResultFail );
+				delete pRequest;
 				continue;
 			}
 
@@ -235,7 +216,7 @@ void CWorkshopFileInfoManager::UpdatePublishedFileVotingInfoQueries( void )
 	if ( m_bActiveVotingRequest == false ) // FIXME: Need to only let one be active at a time
 	{
 		// Iterate over all our files until we hit one that's valid
-		while ( 1 )
+		while ( m_vecVotingInfoRequests.Count() )
 		{
 			PublishedFileId_t nTargetID = m_vecVotingInfoRequests.RemoveAtHead();
 
@@ -314,8 +295,9 @@ bool CWorkshopFileInfoManager::RemovePublishedFileInfo( PublishedFileId_t nID )
 		// Move through the queue looking for our ID to delete
 		CUtlQueue< CBasePublishedFileRequest * > tempQueue;
 		CBasePublishedFileRequest *pRequest = NULL;
-		while ( ( pRequest = m_vecPublishedFileInfoQueryList.RemoveAtHead() ) != NULL )
+		while ( m_vecPublishedFileInfoQueryList.Count() )
 		{
+			pRequest = m_vecPublishedFileInfoQueryList.RemoveAtHead();
 			if ( pRequest->GetTargetID() == nID )
 			{
 				// Nuke our target
@@ -331,11 +313,8 @@ bool CWorkshopFileInfoManager::RemovePublishedFileInfo( PublishedFileId_t nID )
 		m_vecPublishedFileInfoQueryList.RemoveAll();
 		
 		// Now add them all back -- and we cry
-		pRequest = NULL;
-		while ( ( pRequest = tempQueue.RemoveAtHead() ) != NULL )
-		{
-			m_vecPublishedFileInfoQueryList.Insert( pRequest );
-		}
+		while ( tempQueue.Count() )
+			m_vecPublishedFileInfoQueryList.Insert( tempQueue.RemoveAtHead() );
 	}
 
 	return bFound;

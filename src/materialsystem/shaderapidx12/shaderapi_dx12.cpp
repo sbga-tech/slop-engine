@@ -1028,7 +1028,7 @@ void CShaderAPIDX12::WarmLevelShaderCombos()
 			// Not all material stages are lightmap receivers.
 			char path[320];
 			V_snprintf( path, sizeof( path ), "shaders/%s/%s.vcs", key.pixel ? "psh" : "vsh", highres );
-			if ( g_pShaderDeviceMgrDX12->HostFileSystem()->FileExists( path, "GAME" ) )
+			if ( g_pShaderDeviceMgrDX12->HostFileSystem()->FileExists( path, "MOD" ) )
 			{
 				file = request( highres, key.pixel, key.staticIndex );
 				name = highres;

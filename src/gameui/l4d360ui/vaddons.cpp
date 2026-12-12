@@ -271,7 +271,7 @@ void AddonListItem::Paint( )
 
 		// Text Blotch
 		int nTextWide, nTextTall, nNameX, nNameY, nNameWide, nNameTall;
-		wchar_t wsAddonName[120];
+		wchar_t wsAddonName[MAX_PATH];
 		
 		m_LblName->GetPos( nNameX, nNameY );
 		m_LblName->GetSize( nNameWide, nNameTall );
@@ -426,17 +426,17 @@ void Addons::BuildTagString( AddonInfo &info )
 	// Generate the types string based on the value of keys
 	info.szTypes[0] = NULL;
 
-	(info.iTagBits & TAG_BIT_CAMPAIGNS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Campaigns" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_MISCELLANEOUS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Miscellaneous" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_SKINS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Skin" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_WEAPONS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Weapons" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_MUTATIONS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Mutations" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_INFECTED) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Infected" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_SURVIVORS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Survivors" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_SOUNDS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Sound" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_SCRIPTS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Script" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_UI) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_UI" ), sizeof( info.szTypes ) ) : NULL;
-	(info.iTagBits & TAG_BIT_ITEMS) ? wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Items" ), sizeof( info.szTypes ) ) : NULL;
+	(info.iTagBits & TAG_BIT_CAMPAIGNS) ? V_wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Campaigns" ), sizeof( info.szTypes ) ) : NULL;
+	(info.iTagBits & TAG_BIT_MISCELLANEOUS) ? V_wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Miscellaneous" ), sizeof( info.szTypes ) ) : NULL;
+	(info.iTagBits & TAG_BIT_SKINS) ? V_wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Skin" ), sizeof( info.szTypes ) ) : NULL;
+	(info.iTagBits & TAG_BIT_WEAPONS) ? V_wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Weapons" ), sizeof( info.szTypes ) ) : NULL;
+	(info.iTagBits & TAG_BIT_MUTATIONS) ? V_wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Mutations" ), sizeof( info.szTypes ) ) : NULL;
+	(info.iTagBits & TAG_BIT_INFECTED) ? V_wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Infected" ), sizeof( info.szTypes ) ) : NULL;
+	(info.iTagBits & TAG_BIT_SURVIVORS) ? V_wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Survivors" ), sizeof( info.szTypes ) ) : NULL;
+	(info.iTagBits & TAG_BIT_SOUNDS) ? V_wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Sound" ), sizeof( info.szTypes ) ) : NULL;
+	(info.iTagBits & TAG_BIT_SCRIPTS) ? V_wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Script" ), sizeof( info.szTypes ) ) : NULL;
+	(info.iTagBits & TAG_BIT_UI) ? V_wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_UI" ), sizeof( info.szTypes ) ) : NULL;
+	(info.iTagBits & TAG_BIT_ITEMS) ? V_wcsncat( info.szTypes, g_pVGuiLocalize->Find( "#L4D360UI_Addon_Type_Items" ), sizeof( info.szTypes ) ) : NULL;
 
 	// Remove trailing ','
 	if ( wcslen( info.szTypes ) )
@@ -589,10 +589,9 @@ void Addons::Activate()
 	{
 		for ( KeyValues *pCur = m_pAddonList->GetFirstValue(); pCur; pCur = pCur->GetNextValue() )
 		{
-			char szAddonDirName[60];
 			bool bIsVPK = true;
 
-			Addons::AddonInfo addonInfo;
+			Addons::AddonInfo addonInfo{};
 			
 			// Start out assuming we don't conflict with other VPKs
 			addonInfo.bInConflict = false;
@@ -616,52 +615,26 @@ void Addons::Activate()
 				const char *lpszIDStart = szAddonName + nDirectoryLength;
 				sscanf( lpszIDStart, "%llu.vpk", &nFileID );
 
-				// It must be something we're still subscribed to
-				if ( workshop->GetPublishedFileInfoByID( nFileID ) == NULL )
+				// Offline and retail-current items have no download request. Read those VPKs directly.
+				const auto *info = workshop->GetPublishedFileInfoByID( nFileID );
+				if ( info && workshop->WorkshopManager()->UGCFileRequestExists( info->m_hFile ) &&
+					 LoadWorkshopAddOn( szAddonName, nFileID, addonInfo ) )
 				{
-					pCur->Clear();
+					addonInfo.bEnabled = pCur->GetInt() != 0;
+					addonInfo.bIsVPK = true;
+					m_addonInfoList.AddToTail( addonInfo );
 					continue;
 				}
-
-				// Now, go load this from Workshop instead of doing the rest of the code below
-				if ( LoadWorkshopAddOn( szAddonName, nFileID, addonInfo ) )
-				{
-					// Mark enabled state by our base manifest information
-					addonInfo.bEnabled = pCur->GetInt() != 0;
-
-					m_addonInfoList.AddToTail( addonInfo );
-				}								
-				else
-				{
-					// In this case, there was a problem with the Workshop add-on or it was unsubscribed from
-					pCur->Clear();
-				}
-				
-				continue;
 			}
 
 #endif // !NO_STEAM
 
-			// If the entry in the list is a .vpk then 
-			if ( V_stristr( szAddonName, ".vpk" ) )
-			{
-				V_StripExtension( szAddonName, szAddonDirName, sizeof( szAddonDirName ) );
-			}
-			else
-			{
-				bIsVPK = false;
-				V_strncpy( szAddonDirName, szAddonName, sizeof( szAddonDirName ) );
-			}
-			
+			bIsVPK = !V_stricmp( V_GetFileExtensionSafe( szAddonName ), "vpk" );
 			addonInfo.bIsVPK = bIsVPK;
-
-			// Get the name of this VPK, we're going to need it
-			char modPath[MAX_PATH];
-			GetPrimaryModDirectory( modPath, MAX_PATH );
-
 			char vpkFilename[MAX_PATH];
-			V_snprintf( vpkFilename, sizeof( vpkFilename ), "%s%s%c%s", modPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, szAddonName );
-			
+			if ( !workshop->ResolveAddonPath( szAddonName, vpkFilename, sizeof( vpkFilename ) ) )
+				continue;
+
 			// Because we want to scope our file reading to a specific VPK later, it must be mounted into the file system, even if currently disabled
 			bUnmountVPK = false;
 			if ( bIsVPK && loadedVPKs.Find( vpkFilename ) == loadedVPKs.InvalidIndex() )
@@ -674,13 +647,8 @@ void Addons::Activate()
 			KeyValues *pAddonInfo = new KeyValues( "AddonInfo");
 			KeyValues::AutoDelete autodelete_pAddonInfo( pAddonInfo );
 
-			if ( LoadAddonInfoFile( pAddonInfo, szAddonDirName, bIsVPK ) )
+			if ( LoadAddonInfoFile( pAddonInfo, vpkFilename, bIsVPK ) )
 			{
-				// If the item is a Workshop item, we need to take a different path
-
-				// Convert JPEG image to VTF, if necessary
-				GetAddonImage( szAddonName, ADDONJPEG_FILENAME, addonInfo.szImageName, sizeof( addonInfo.szImageName ), bIsVPK );
-
 				// Copy values from particular keys
 				V_strncpy( addonInfo.szDirectory, szAddonName, sizeof( addonInfo.szDirectory ) ); 
 			
@@ -716,15 +684,22 @@ void Addons::Activate()
 			}
 			else
 			{
-				// There was an issue with this .VPK
-				pCur->Clear();
-				
-				if ( bUnmountVPK )
-				{
-					g_pFullFileSystem->RemoveVPKFile( vpkFilename );
-				}
+				// A missing addoninfo.txt must not lose the flag or hide an installed file.
+				addonInfo.iTagBits = TAG_BIT_NONE;
+				V_strncpy( addonInfo.szDirectory, szAddonName, sizeof( addonInfo.szDirectory ) );
+				g_pVGuiLocalize->ConvertANSIToUnicode( szAddonName, addonInfo.szName, ARRAYSIZE( addonInfo.szName ) );
+				addonInfo.bEnabled = pCur->GetInt() != 0;
+			}
 
-				continue;
+			GetAddonImage( vpkFilename, ADDONJPEG_FILENAME, addonInfo.szImageName,
+				sizeof( addonInfo.szImageName ), bIsVPK );
+			char mod[MAX_PATH];
+			GetPrimaryModDirectory( mod, sizeof( mod ) );
+			if ( V_strnicmp( vpkFilename, mod, V_strlen( mod ) ) )
+			{
+				wchar_t types[ARRAYSIZE( addonInfo.szTypes )];
+				V_snwprintf( types, ARRAYSIZE( types ), L"[Retail] %ls", addonInfo.szTypes );
+				V_wcsncpy( addonInfo.szTypes, types, sizeof( addonInfo.szTypes ) );
 			}
 
 			if ( bUnmountVPK )
@@ -903,10 +878,8 @@ void Addons::SaveEnabledStates( void )
 	// At this point we need to map filenames to their enabled states, because it's about to change underneath us!
 	FOR_EACH_VEC( m_addonInfoList, idx )
 	{
-		char szName[128];
 		AddonInfo &info = m_addonInfoList[idx];
-		g_pVGuiLocalize->ConvertUnicodeToANSI( info.szName, szName, sizeof(szName) );
-		m_EnabledStates.Insert( szName, info.bEnabled );
+		m_EnabledStates.Insert( info.szDirectory, info.bEnabled );
 	}
 }
 
@@ -920,10 +893,7 @@ void Addons::RestoreEnabledStates( void )
 	// At this point we need to map filenames to their enabled states, because it's about to change underneath us!
 	FOR_EACH_VEC( m_addonInfoList, itr )
 	{
-		char szName[128];
-		g_pVGuiLocalize->ConvertUnicodeToANSI( m_addonInfoList[itr].szName, szName, sizeof(szName) );
-
-		int index = m_EnabledStates.Find( szName );
+		int index = m_EnabledStates.Find( m_addonInfoList[itr].szDirectory );
 		if ( index != m_EnabledStates.InvalidIndex() )
 		{
 			m_addonInfoList[itr].bEnabled = m_EnabledStates[index];
@@ -942,16 +912,15 @@ void Addons::OnCommand(const char *command)
 {
 	if( V_strcmp( command, "Back" ) == 0 )
 	{
-		char szAddonName[MAX_PATH];
-
-		// Save our current state
-		FOR_EACH_VEC( m_addonInfoList, idx )
+		// Match literal Workshop keys instead of treating their slash as a KeyValues path separator.
+		for ( KeyValues *p = m_pAddonList->GetFirstValue(); p; p = p->GetNextValue() )
 		{
-			// NOTE: We must force the backslash here regardless of platform because keyvalues interprets forward slashes in the key as a key->subkey directive -- jdw
-			AddonInfo &info = m_addonInfoList[idx];
-			V_strncpy( szAddonName, info.szDirectory, sizeof(szAddonName) );
-			V_FixSlashes( szAddonName, '\\' );
-			m_pAddonList->SetInt( szAddonName, info.bEnabled );
+			char name[MAX_PATH];
+			V_strcpy_safe( name, p->GetName() );
+			V_FixSlashes( name );
+			FOR_EACH_VEC( m_addonInfoList, i )
+				if ( !V_stricmp( name, m_addonInfoList[i].szDirectory ) )
+					p->SetInt( nullptr, m_addonInfoList[i].bEnabled );
 		}
 
 		char szModPath[MAX_PATH];
@@ -1145,20 +1114,7 @@ bool Addons::LoadAddonListFile( KeyValues *&pAddons )
 bool Addons::LoadAddonInfoFile( KeyValues *pAddonInfo, const char *pcAddonDir, bool bIsVPK )
 {
 	char addoninfoFilename[MAX_PATH];
-	char modPath[MAX_PATH];
-
-	GetPrimaryModDirectory( modPath, MAX_PATH );
-
-	if ( bIsVPK )
-	{
-		// For a VPK, scope the file operation to the VPK itself (to avoid having to extract this info)
-		V_snprintf( addoninfoFilename, sizeof( addoninfoFilename ), "%s%s%c%s.vpk%c%s", modPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, pcAddonDir, CORRECT_PATH_SEPARATOR, ADDONINFO_FILENAME );
-	}
-	else
-	{
-		V_snprintf( addoninfoFilename, sizeof( addoninfoFilename ), "%s%s%c%s%c%s", modPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, pcAddonDir, CORRECT_PATH_SEPARATOR, ADDONINFO_FILENAME );	
-	}
-	
+	V_ComposeFileName( pcAddonDir, ADDONINFO_FILENAME, addoninfoFilename, sizeof( addoninfoFilename ) );
 	bool bResult = pAddonInfo->LoadFromFile( g_pFullFileSystem, addoninfoFilename );
 	if ( !bResult )
 	{
@@ -1170,18 +1126,23 @@ bool Addons::LoadAddonInfoFile( KeyValues *pAddonInfo, const char *pcAddonDir, b
 
 void Addons::GetAddonImage( const char *pcAddonDir, const char *pcImageFilename, char *pcImagePath, int nImagePathSize, bool bIsVPK )
 {
+	// Workshop stores its preview next to the VPK. Older items may have a PNG
+	// under the .jpg name; use their bundled JPEG instead of passing PNG to libjpeg.
 	if ( bIsVPK )
 	{
-		// Give us the full path (VPK included). This will scope our file read to the VPK in question.
-		char modPath[MAX_PATH];
-		GetPrimaryModDirectory( modPath, MAX_PATH );
-		V_snprintf( pcImagePath, nImagePathSize, "%s%s%c%s%c%s", modPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, pcAddonDir, CORRECT_PATH_SEPARATOR, pcImageFilename );
+		V_strncpy( pcImagePath, pcAddonDir, nImagePathSize );
+		V_SetExtension( pcImagePath, ".jpg", nImagePathSize );
+		FileHandle_t file = g_pFullFileSystem->Open( pcImagePath, "rb" );
+		if ( file )
+		{
+			unsigned char header[2];
+			const int n = g_pFullFileSystem->Read( header, sizeof( header ), file );
+			g_pFullFileSystem->Close( file );
+			if ( n == 2 && header[0] == 0xff && header[1] == 0xd8 )
+				return;
+		}
 	}
-	else
-	{
-		// Just take our position on disk
-		V_snprintf( pcImagePath, nImagePathSize, "%s%c%s%c%s", ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, pcAddonDir, CORRECT_PATH_SEPARATOR, pcImageFilename );
-	}
+	V_ComposeFileName( pcAddonDir, pcImageFilename, pcImagePath, nImagePathSize );
 }
 
 void Addons::OnMessage(const KeyValues *params, vgui::VPANEL ifromPanel)
@@ -1249,12 +1210,24 @@ void Addons::SetDetailsUIForSelectedAddon( void )
 	wchar_t wsAuthorLabel[130];
 
 	V_wcsncpy( wsAuthorLabel, g_pVGuiLocalize->Find( "#L4D360UI_Addon_By" ), sizeof( wsAuthorLabel ) );
-	wcsncat( wsAuthorLabel, pAddonInfo->szAuthor, sizeof( wsAuthorLabel ) );
+	V_wcsncat( wsAuthorLabel, pAddonInfo->szAuthor, sizeof( wsAuthorLabel ) );
 
 	m_LblName->SetText( pAddonInfo->szName );
 	m_LblType->SetText( pAddonInfo->szTypes );
 	m_LblAuthor->SetText( wsAuthorLabel );
-	m_LblDescription->SetText( pAddonInfo->szDescription );
+	// The fixed-width row cannot display a long title; keep it readable in the details pane.
+	int titleWide, titleTall;
+	surface()->GetTextSize( m_LblName->GetFont(), pAddonInfo->szName, titleWide, titleTall );
+	if ( titleWide > m_LblName->GetWide() )
+	{
+		wchar_t details[ARRAYSIZE( pAddonInfo->szName ) + ARRAYSIZE( pAddonInfo->szDescription ) + 2];
+		V_snwprintf( details, ARRAYSIZE( details ), L"%ls\n%ls", pAddonInfo->szName, pAddonInfo->szDescription );
+		m_LblDescription->SetText( details );
+	}
+	else
+	{
+		m_LblDescription->SetText( pAddonInfo->szDescription );
+	}
 
 #if !defined( NO_STEAM )
 	// If we were waiting for something else, forget about it
@@ -1264,18 +1237,19 @@ void Addons::SetDetailsUIForSelectedAddon( void )
 	if ( pAddonInfo->nWorkshopId == 0 )
 	{
 		char szVPKPath[MAX_PATH] = {0};
-		if ( pAddonInfo->bIsVPK )
+		bool mountedForPreview = false;
+		if ( pAddonInfo->bIsVPK && V_stristr( pAddonInfo->szImageName, ".vpk" ) )
 		{
 			// Make sure the vpk is mounted before trying to load the image
-			char szModPath[MAX_PATH];
-			GetPrimaryModDirectory( szModPath, MAX_PATH );
-			V_sprintf_safe( szVPKPath, "%s%s%c%s", szModPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, pAddonInfo->szDirectory );
+			if ( !workshop->ResolveAddonPath( pAddonInfo->szDirectory, szVPKPath, sizeof( szVPKPath ) ) )
+				return;
 
 			CUtlVector<CUtlString> loadedVPKs;
 			g_pFullFileSystem->GetVPKFileNames( loadedVPKs );
 			if ( loadedVPKs.Find( szVPKPath ) == loadedVPKs.InvalidIndex() )
 			{
 				g_pFullFileSystem->AddVPKFile( szVPKPath );
+				mountedForPreview = true;
 			}
 		}
 
@@ -1283,8 +1257,8 @@ void Addons::SetDetailsUIForSelectedAddon( void )
 		// contrary to the name, this image load now executes synchronously on all platforms
 		StartAsyncPreviewImageLoad( pAddonInfo->szImageName );
 
-		// If the addon isn't enabled, remove it now
-		if ( !pAddonInfo->bEnabled && szVPKPath[0] )
+		// A checkbox edit has not changed mounts until the player confirms.
+		if ( mountedForPreview )
 		{
 			g_pFullFileSystem->RemoveVPKFile( szVPKPath );
 		}
@@ -1640,7 +1614,7 @@ void Addons::PreviewImageLoaded( const FileAsyncRequest_t &asyncRequest, int nNu
 {
 	if ( err == FSASYNC_OK )
 	{
-		int nWidth, nHeight;
+		int nWidth = 0, nHeight = 0;
 		CUtlBuffer srcBuf;
 		srcBuf.SetExternalBuffer( asyncRequest.pData, nNumReadBytes, 0, CUtlBuffer::READ_ONLY );
 		CUtlBuffer dstBuf;
@@ -1678,8 +1652,6 @@ void Addons::PreviewImageLoaded( const FileAsyncRequest_t &asyncRequest, int nNu
 void Addons::ValidateInstalledVPKs( bool bShowWarning )
 {
 	char szAddonVPKFullPath[MAX_PATH];
-	char szModPath[MAX_PATH];
-	GetPrimaryModDirectory( szModPath, MAX_PATH );
 
 	// A list of files that we consider to be "non-colliding" if found in a VPK file
 	CUtlMap< const char *, char >	mapWhitelist;
@@ -1719,7 +1691,9 @@ void Addons::ValidateInstalledVPKs( bool bShowWarning )
   				continue;
 
 			// Construct path to the VPK and create the object
-			V_snprintf( szAddonVPKFullPath, sizeof( szAddonVPKFullPath ), "%s%s%c%s", szModPath, ADDONS_DIRNAME, CORRECT_PATH_SEPARATOR, m_addonInfoList[itr].szDirectory );
+			if ( !m_addonInfoList[itr].bIsVPK || !workshop->ResolveAddonPath(
+				m_addonInfoList[itr].szDirectory, szAddonVPKFullPath, sizeof( szAddonVPKFullPath ) ) )
+				continue;
 			char szAddonVPKName[MAX_PATH];
 			CPackedStore mypack( szAddonVPKFullPath, szAddonVPKName, g_pFullFileSystem );
 			if ( mypack.IsEmpty() == false )

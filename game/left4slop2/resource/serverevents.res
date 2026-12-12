@@ -26,6 +26,8 @@
 		"dedicated"	"bool"		// true if dedicated server
 		"password"	"bool"		// true if password protected
 		"vanilla"	"bool"		// vanilla server doesn't allow custom content on the clients
+		"mission"	"string"
+		"gamemode"	"string"
 	}
 	
 	"server_pre_shutdown" 		// server is about to be shut down	

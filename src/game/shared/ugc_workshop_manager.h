@@ -35,7 +35,55 @@ public:
 	virtual void OnPublishedFileDeleted( PublishedFileId_t nID ) {}
 };
 
-class CWorkshopManager 
+abstract_class IWorkshopManager
+{
+
+public:
+
+	virtual void Update( void ) = 0;
+
+	//
+	// PFI Depot
+	//
+
+	virtual const PublishedFileInfo_t	*GetPublishedFileInfoByID( PublishedFileId_t nID ) const = 0;
+	virtual bool						AddFileInfoQuery( CBasePublishedFileRequest *pRequest, bool bAllowUpdate = false ) = 0;
+	virtual bool						AddPublishedFileVoteInfoRequest( const PublishedFileInfo_t *pInfo, bool bForceUpdate = false ) = 0;
+	virtual void						UpdatePublishedItemVote( PublishedFileId_t nFileID, bool bVoteUp ) = 0;
+	virtual bool						RemovePublishedFileInfo( PublishedFileId_t nID ) = 0;
+	// 
+	// UGC methods
+	// 
+
+	virtual bool						DeletePublishedFile( PublishedFileId_t nID ) = 0;
+	virtual bool						DeleteUGCFileRequest( UGCHandle_t handle, bool bRemoveFromDisk = false ) = 0;
+	virtual bool						UGCFileRequestExists( UGCHandle_t handle ) = 0;
+	virtual void						GetUGCFullPath( UGCHandle_t handle, char *pDest, size_t nSize ) = 0;
+	virtual const char					*GetUGCFileDirectory( UGCHandle_t handle ) = 0;
+	virtual const char					*GetUGCFilename( UGCHandle_t handle ) = 0;
+	virtual UGCFileRequestStatus_t		GetUGCFileRequestStatus( UGCHandle_t handle ) = 0;
+	virtual bool						PromoteUGCFileRequestToTop( UGCHandle_t handle ) = 0;
+	virtual UGCHandle_t					GetCurrentUGCDownloadHandle( void ) const = 0;
+
+	// These are special cases where th UGCHandle_t is yet unknown (as in the case of uploads)
+	virtual UGCHandle_t					GetUGCFileHandleByFilename( const char *lpszFilename ) = 0;
+	virtual UGCFileRequestStatus_t		GetUGCFileRequestStatusByFilename( const char *lpszFilename ) = 0;
+	virtual float						GetUGCFileDownloadProgress( UGCHandle_t handle ) = 0;
+
+	virtual bool						CreateFileDownloadRequest(	UGCHandle_t hFileHandle, 
+											const char *lpszDirectory, 
+											const char *lpszFilename, 
+											uint32 unPriority = 0, 
+											uint32 unTimeLastUpdated = 0, 
+											bool bForceUpdate = false ) = 0;
+
+	virtual bool						CreateFileUploadRequest(	const char *lpszSourceFilename,
+											const char *lpszDirectory, 
+											const char *lpszFilename, 
+											uint32 unPriority = 0 ) = 0;
+};
+
+class CWorkshopManager : public IWorkshopManager
 {
 
 public:
@@ -58,6 +106,8 @@ public:
 	void						UpdatePublishedItemVote( PublishedFileId_t nFileID, bool bVoteUp );
 
 	bool						HasPendingDownloads( void ) const;
+	bool RemovePublishedFileInfo( PublishedFileId_t id ) override;
+	UGCHandle_t GetCurrentUGCDownloadHandle() const override;
 
 	// 
 	// UGC methods
@@ -75,10 +125,9 @@ public:
 	// These are special cases where th UGCHandle_t is yet unknown (as in the case of uploads)
 	UGCHandle_t					GetUGCFileHandleByFilename( const char *lpszFilename );
 	UGCFileRequestStatus_t		GetUGCFileRequestStatusByFilename( const char *lpszFilename );
-	float						GetUGCFileDownloadProgress( UGCHandle_t handle ) const;
+	float						GetUGCFileDownloadProgress( UGCHandle_t handle ) override;
 
 	bool						CreateFileDownloadRequest(	UGCHandle_t hFileHandle, 
-															PublishedFileId_t fileID,
 															const char *lpszDirectory, 
 															const char *lpszFilename, 
 															uint32 unPriority = 0, 

@@ -78,6 +78,7 @@
 #endif
 #include "filesystem.h"
 #include "filesystem_engine.h"
+#include "iworkshop.h"
 #include "traceinit.h"
 #include "host_saverestore.h"
 #include "l_studio.h"
@@ -3247,6 +3248,10 @@ void _Host_RunFrame_Client( bool framefinished )
 	}
 
 	Steam3Client().RunFrame();
+#if !defined( NO_STEAM )
+	extern IWorkshop *workshop;
+	workshop->RunFrame();
+#endif
 
 #if defined( _DEBUG )
 	// Debug!!! FireGameEvent

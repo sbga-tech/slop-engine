@@ -126,7 +126,7 @@ public:
 		// The bundled seed is the cold-start warm set. Once this install has recorded its own recipes for its build and
 		// driver, that cache is authoritative: the seed predates any lighting-root signature change and no longer replays.
 		if ( m_Recipes.empty() && fs &&
-		    fs->RelativePathToFullPath( "shaders/pso/graphics-v4.recipes", "GAME", seed, sizeof( seed ) ) &&
+		    fs->RelativePathToFullPath( "shaders/pso/graphics-v4.recipes", "MOD", seed, sizeof( seed ) ) &&
 		    !fopen_s( &f, seed, "rb" ) )
 		{
 			if ( !Read( f, true ) )

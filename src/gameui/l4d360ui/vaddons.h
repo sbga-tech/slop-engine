@@ -121,14 +121,14 @@ private:
 
 	struct AddonInfo
 	{
-		char szDirectory[60];
+		char szDirectory[MAX_PATH];
 
-		wchar_t szName[128];
+		wchar_t szName[MAX_PATH];
 		wchar_t szAuthor[120];
 		wchar_t szDescription[1024];
 		wchar_t szVersion[32];
 		bool	bEnabled;
-		wchar_t szTypes[60];
+		wchar_t szTypes[256];
 		char	szImageName[MAX_PATH];
 		int		iTagBits;
 		bool	bInConflict;

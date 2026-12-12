@@ -10,10 +10,8 @@
 #pragma once
 #endif
 
-class IWorkshopManager; // the engine side lives in engine/workshop.h, which includes this header
-struct PublishedFileInfo_t; // the game's workshop manager defines it; only pointers cross this interface
 #include "appframework/iappsystem.h"
-#include "../engine/ugc_workshop_manager.h" // L4D2 does the same: the manager types cross this interface
+#include "../game/shared/ugc_workshop_manager.h"
 #include "steam/isteamremotestorage.h"
 
 #define NUM_SERVER_WORKSHOP_ITEMS	4	// FIXME: Move
@@ -43,6 +41,9 @@ public:
 	virtual int							GetNumWorkshopItems( void ) const = 0;
 	virtual PublishedFileId_t			GetWorkshopItemByIndex( int nIndex ) const = 0;
 	virtual void						AddItem( PublishedFileId_t nFileID ) = 0;
+
+	// Resolve a manifest entry without relying on GAME search order.
+	virtual bool ResolveAddonPath( const char *pName, char *pPath, int size ) const = 0;
 };
 
 #endif // IWORKSHOP_H

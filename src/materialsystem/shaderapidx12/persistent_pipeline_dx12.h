@@ -227,7 +227,7 @@ private:
 			const std::string dir = std::string( "shaders/" ) + stage + "/";
 			const std::string pattern = dir + "*.vcs";
 			FileFindHandle_t find = FILESYSTEM_INVALID_FIND_HANDLE;
-			for ( const char *name = fs.FindFirstEx( pattern.c_str(), "GAME", &find ); name; name = fs.FindNext( find ) )
+			for ( const char *name = fs.FindFirstEx( pattern.c_str(), "MOD", &find ); name; name = fs.FindNext( find ) )
 				if ( !fs.FindIsDirectory( find ) )
 					paths.insert( dir + name );
 			if ( find != FILESYSTEM_INVALID_FIND_HANDLE )
@@ -236,8 +236,8 @@ private:
 		hash = 14695981039346656037ull;
 		for ( const std::string &path : paths )
 		{
-			const unsigned size = fs.Size( path.c_str(), "GAME" );
-			const long time = fs.GetFileTime( path.c_str(), "GAME" );
+			const unsigned size = fs.Size( path.c_str(), "MOD" );
+			const long time = fs.GetFileTime( path.c_str(), "MOD" );
 			Mix( hash, path.c_str(), path.size() + 1 );
 			Mix( hash, &size, sizeof( size ) );
 			Mix( hash, &time, sizeof( time ) );
