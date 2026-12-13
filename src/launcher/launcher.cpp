@@ -1030,66 +1030,29 @@ bool CSourceAppSystemGroup::PreInit()
 	return g_pEngineAPI->SetStartupInfo( info );
 }
 
-#if defined( _WIN32 ) && !defined( _GAMECONSOLE )
-// Launcher thread only. Keep the request until the engine console and Steam context are ready.
-static CGameID s_RequestedGameID;
-
-static void SetSteamModGameID()
-{
-	const char *pGame = CommandLine()->ParmValue( "-game", "" );
-	char path[MAX_PATH];
-	if ( !*pGame || V_strlen( pGame ) >= (int)sizeof( path ) )
-		return;
-
-	V_strcpy_safe( path, pGame );
-	V_StripTrailingSlash( path );
-	char mod[MAX_PATH];
-	V_FileBase( path, mod, sizeof( mod ) );
-	if ( !*mod )
-		return;
-
-	// This SDK exposes the parts constructor, not the older CGameID( app, path ) overload.
-	const CRC32_t crc = CRC32_ProcessSingleBuffer( mod, V_strlen( mod ) );
-	const CGameID id( 550, crc | 0x80000000u, CGameID::k_EGameIDTypeGameMod );
-	char value[21];
-	V_snprintf( value, sizeof( value ), "%llu", id.ToUint64() );
-	if ( SetEnvironmentVariableA( "SteamGameId", value ) )
-		s_RequestedGameID = id;
-}
-#endif
-
 int CSourceAppSystemGroup::Main()
 {
 #if defined( _WIN32 ) && !defined( _GAMECONSOLE )
-	// The launcher can restart the engine in this same process.
+	// Launcher thread only. The engine can restart in this same process.
 	static bool s_bLogged = false;
-	if ( !s_bLogged )
+	if ( !s_bLogged && CommandLine()->CheckParm( "-dev" ) )
 	{
 		s_bLogged = true;
 		ISteamUtils *pUtils = SteamUtils();
 		const AppId_t app = pUtils ? pUtils->GetAppID() : k_uAppIdInvalid;
-		if ( s_RequestedGameID.IsMod() && app == 550 )
+		// Steam tracks the app, not SteamGameId. The current client has no mod SpawnProcess interface.
+		const CFmtStr message( "Steam presence: native app; SteamUtils AppID=%u; mod launch unavailable\n", app );
+		if ( CommandLine()->CheckParm( "-condebug" ) )
 		{
-			const CFmtStr message( "SteamGameId=%llu type=%d modCRC=0x%08x SteamUtils AppID=%u\n",
-				s_RequestedGameID.ToUint64(), CGameID::k_EGameIDTypeGameMod, s_RequestedGameID.ModID(), app );
 			// Con_Init hasn't installed the console log sink yet.
-			if ( CommandLine()->CheckParm( "-dev" ) && CommandLine()->CheckParm( "-condebug" ) )
+			FileHandle_t log = g_pFullFileSystem->Open( "console.log", "at", "MOD" );
+			if ( log != FILESYSTEM_INVALID_HANDLE )
 			{
-				FileHandle_t log = g_pFullFileSystem->Open( "console.log", "at", "MOD" );
-				if ( log != FILESYSTEM_INVALID_HANDLE )
-				{
-					g_pFullFileSystem->FPrintf( log, "%s", message.String() );
-					g_pFullFileSystem->Close( log );
-				}
+				g_pFullFileSystem->FPrintf( log, "%s", message.String() );
+				g_pFullFileSystem->Close( log );
 			}
-			DevMsg( "%s", message.String() );
 		}
-		else
-		{
-			if ( s_RequestedGameID.IsMod() )
-				SetEnvironmentVariableA( "SteamGameId", "550" );
-			DevMsg( "Steam mod presence unavailable; using app 550 (SteamUtils AppID=%u)\n", app );
-		}
+		DevMsg( "%s", message.String() );
 	}
 #endif
 	return g_pEngineAPI->Run();
@@ -1989,11 +1952,6 @@ extern "C" DLL_EXPORT int LauncherMain( int argc, char **argv )
 	}
 
 	g_LeakDump.m_bCheckLeaks = CommandLine()->CheckParm( "-leakcheck" ) ? true : false;
-
-#if defined( _WIN32 ) && !defined( _GAMECONSOLE )
-	// Client systems can initialize Steam during startup. Leave SteamAppId and steam_appid.txt alone.
-	SetSteamModGameID();
-#endif
 
 	bool bRestart = true;
 	while ( bRestart )
