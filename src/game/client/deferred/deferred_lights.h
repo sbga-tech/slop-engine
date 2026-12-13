@@ -38,7 +38,6 @@ public:
 	CUtlVector<DeferredLight_t> &Lights() { return m_Lights; }
 	bool MapFile( char *path, int pathBytes ) const; // maps/<mapname>_lights.txt
 	DeferredLight_t &Add( const DeferredLight_t &light );
-	void Remove( int id );
 	DeferredLight_t *Find( int id );
 	bool Load();
 	bool Save();

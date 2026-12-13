@@ -72,18 +72,6 @@ DeferredLight_t &CDeferredLightManager::Add( const DeferredLight_t &light )
 	return stored;
 }
 
-void CDeferredLightManager::Remove( int id )
-{
-	for ( int i = 0; i < m_Lights.Count(); ++i )
-	{
-		if ( m_Lights[i].id == id )
-		{
-			m_Lights.Remove( i );
-			return;
-		}
-	}
-}
-
 DeferredLight_t *CDeferredLightManager::Find( int id )
 {
 	for ( int i = 0; i < m_Lights.Count(); ++i )
