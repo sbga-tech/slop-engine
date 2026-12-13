@@ -222,7 +222,6 @@ private:
 	vgui::Label *m_pNrRequirement;
 	vgui::Label *m_pDetectedGpu;
 	vgui::Label *m_pRecommendationStatus;
-	vgui::Label *m_pPerformanceSummary;
 	L4D360HybridButton *m_pApplyOptimized;
 	int m_nHeaderY[GraphicsOptions::TAB_COUNT];
 	int m_nApplyY;

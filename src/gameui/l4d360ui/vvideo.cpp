@@ -2351,7 +2351,6 @@ GraphicsDX12::GraphicsDX12( Panel *parent, const char *panelName ) :
 	m_pScroll = new ScrollBar( this, "GraphicsScrollBar", true );
 	m_pDetectedGpu = CreateGraphicsHint( this, "GraphicsDetectedGpu", "" );
 	m_pRecommendationStatus = CreateGraphicsHint( this, "GraphicsRecommendationStatus", "" );
-	m_pPerformanceSummary = CreateGraphicsHint( this, "GraphicsPerformanceSummary", "#GraphicsOptions_PerformanceSummary" );
 	m_pApplyOptimized = new GraphicsPresetButton( this );
 	for ( int section = 0; section < TAB_COUNT; ++section )
 	{
@@ -2714,8 +2713,7 @@ int GraphicsDX12::LayoutRecommendation( IScheme *pScheme )
 		m_pApplyOptimized->SetWide( m_nListWide );
 		y += m_pApplyOptimized->GetTall() + Scale( 3 );
 	}
-	SizeGraphicsHint( m_pPerformanceSummary, medium, m_nListWide, inset, Scale( 4 ), Color( 190, 190, 190, 255 ) );
-	return y + m_pPerformanceSummary->GetTall();
+	return y;
 }
 
 void GraphicsDX12::PerformLayout()
@@ -2863,8 +2861,6 @@ void GraphicsDX12::PositionRows()
 	PlaceInList( m_pDetectedGpu, Scale( 4 ), dx12 );
 	PlaceInList( m_pRecommendationStatus, Scale( 4 ) + m_pDetectedGpu->GetTall(), m_bRecommendation );
 	PlaceInList( m_pApplyOptimized, m_nApplyY, m_bRecommendation );
-	const int applyTall = m_bRecommendation ? m_pApplyOptimized->GetTall() + Scale( 3 ) : 0;
-	PlaceInList( m_pPerformanceSummary, m_nApplyY + applyTall, dx12 );
 	for ( int section = 0; section < TAB_COUNT; ++section )
 		PlaceInList( m_pHeaders[section], m_nHeaderY[section], m_nHeaderY[section] >= 0 );
 	PlaceInList( m_pNrRequirement, m_nHeaderY[TAB_NEURAL] + m_pHeaders[TAB_NEURAL]->GetTall(),
