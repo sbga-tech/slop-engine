@@ -4,6 +4,7 @@
 #include "../shaderapidx12/matsys_backend_dx12.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "mathlib/mathlib.h"
+#include "renderparm.h"
 #include "tier0/threadtools.h"
 #include "tier1/convar.h"
 #include "tier1/utlmap.h"
@@ -1541,8 +1542,9 @@ void CMatRenderContext::SetRenderingPaint( bool enable )
 
 void CMatRenderContext::UpdateGameTime( float time )
 {
-	// Stored only: our shader clock is Plat_FloatTime, not a per-frame material-system value.
+	// Replay the view's game clock with its draws; legacy effects must not use DX12's wall clock.
 	m_State->m_Logical.m_GameTime = time;
+	SetFloatRenderingParameter( FLOAT_RENDERPARM_L4D2_CURRENT_TIME, time );
 }
 
 void CMatRenderContext::AntiAliasingHint( int hint )
