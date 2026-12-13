@@ -558,6 +558,9 @@ void CInputSystem::ClearInputState( bool bPurgeState )
 	}
 	memset( m_appXKeys, 0, XUSER_MAX_COUNT * XK_MAX_KEYS * sizeof(appKey_t) );
 	m_mouseRawAccumX = m_mouseRawAccumY = 0;
+#if defined( WIN32 ) && !defined( _X360 )
+	m_bAbsoluteMouse = false;
+#endif
 	m_flLastControllerPollTime = 0;
 }
 
@@ -1518,6 +1521,10 @@ void CInputSystem::SetCursorPosition( int x, int y )
 	pt.x = x; pt.y = y;
 	ClientToScreen( (HWND)m_hAttachedHWnd, &pt );
 	SetCursorPos( pt.x, pt.y );
+#if !defined( _X360 )
+	m_nWarpedX = x;
+	m_nWarpedY = y;
+#endif
 #elif defined( PLATFORM_PS3 )
 	POINT pt;
 	pt.x = x; pt.y = y;
@@ -1598,6 +1605,16 @@ void CInputSystem::GetCursorPosition( int *pX, int *pY )
 		*pY = height/2;
 	}
 #elif !defined( PLATFORM_POSIX )
+#if defined( WIN32 ) && !defined( _X360 )
+	// Recentring moves the local pointer, not the remote one. Give non-raw look the motion
+	// since the last warp rather than the full distance from the desktop position to centre.
+	if ( m_bAbsoluteMouse && !m_bCursorVisible )
+	{
+		*pX = m_nWarpedX;
+		*pY = m_nWarpedY;
+		return;
+	}
+#endif
 	POINT pt;
 	::GetCursorPos( &pt );
 	ScreenToClient((HWND)m_hAttachedHWnd, &pt);
@@ -1607,6 +1624,10 @@ void CInputSystem::GetCursorPosition( int *pX, int *pY )
 
 void CInputSystem::SetMouseCursorVisible( bool bVisible )
 {
+#if defined( WIN32 ) && !defined( _X360 )
+	if ( m_bCursorVisible != bVisible )
+		m_bAbsoluteMouse = false;
+#endif
 	m_bCursorVisible = bVisible;
 }
 
@@ -1947,16 +1968,39 @@ LRESULT CInputSystem::WindowProc( HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lP
 			if ( m_bRawInputSupported )
 			{
 				UINT dwSize = sizeof( RAWINPUT );
-				static BYTE lpb[ sizeof( RAWINPUT ) ];
+				RAWINPUT raw;
+				const UINT bytes = pfnGetRawInputData( (HRAWINPUT)lParam, RID_INPUT, &raw, &dwSize, sizeof( RAWINPUTHEADER ) );
+				if ( bytes == (UINT)-1 || raw.header.dwType != RIM_TYPEMOUSE )
+					break;
 
-				pfnGetRawInputData((HRAWINPUT)lParam, RID_INPUT, lpb, &dwSize, sizeof(RAWINPUTHEADER));
-
-				RAWINPUT* raw = (RAWINPUT*)lpb;
-				if (raw->header.dwType == RIM_TYPEMOUSE) 
+				const RAWMOUSE &mouse = raw.data.mouse;
+				int dx = mouse.lLastX;
+				int dy = mouse.lLastY;
+				if ( mouse.usFlags & MOUSE_MOVE_ABSOLUTE )
 				{
-					m_mouseRawAccumX += raw->data.mouse.lLastX;
-					m_mouseRawAccumY += raw->data.mouse.lLastY;
-				} 
+					// Absolute packets contain normalized desktop coordinates, not mickeys.
+					// The first sample after changing devices or returning from UI is the baseline.
+					const bool desktop = ( mouse.usFlags & MOUSE_VIRTUAL_DESKTOP ) != 0;
+					const int width = GetSystemMetrics( desktop ? SM_CXVIRTUALSCREEN : SM_CXSCREEN );
+					const int height = GetSystemMetrics( desktop ? SM_CYVIRTUALSCREEN : SM_CYSCREEN );
+					const int x = int( ( int64( dx ) * width ) >> 16 );
+					const int y = int( ( int64( dy ) * height ) >> 16 );
+					const bool sameDevice = m_bAbsoluteMouse && raw.header.hDevice == m_hAbsoluteMouse;
+					dx = sameDevice ? x - m_nAbsoluteX : 0;
+					dy = sameDevice ? y - m_nAbsoluteY : 0;
+					m_bAbsoluteMouse = true;
+					m_hAbsoluteMouse = raw.header.hDevice;
+					m_nAbsoluteX = x;
+					m_nAbsoluteY = y;
+					m_nWarpedX += dx;
+					m_nWarpedY += dy;
+				}
+				else if ( dx || dy )
+				{
+					m_bAbsoluteMouse = false;
+				}
+				m_mouseRawAccumX += dx;
+				m_mouseRawAccumY += dy;
 			}
 		}
 		break;
@@ -2326,8 +2370,14 @@ void CInputSystem::ResetCursorIcon()
 void CInputSystem::EnableMouseCapture( PlatWindow_t hWnd )
 {
 #ifdef PLATFORM_WINDOWS
+	// Windows can revoke capture without changing the input stack's requested window.
 	if ( m_hCurrentCaptureWnd == hWnd )
-		return;
+	{
+#if !defined( _GAMECONSOLE )
+		if ( hWnd == PLAT_WINDOW_INVALID || ::GetCapture() == reinterpret_cast< HWND >( hWnd ) )
+#endif
+			return;
+	}
 
 	// Determine if we're the foreground window.  If not, force release of the mouse.  Otherwise, we can capture the mouse
 	// while we're in the background and then we never get WM_ACTIVATE messages when trying to click on the app.  This

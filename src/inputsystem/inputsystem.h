@@ -581,6 +581,14 @@ private:
 	bool m_bRawInputSupported;
 	int	 m_mouseRawAccumX, m_mouseRawAccumY;
 
+#if defined( WIN32 ) && !defined( _X360 )
+	// Window thread: remote desktop positions survive local cursor warps, but not focus changes.
+	bool m_bAbsoluteMouse = false;
+	HANDLE m_hAbsoluteMouse = NULL;
+	int m_nAbsoluteX = 0, m_nAbsoluteY = 0;
+	int m_nWarpedX = 0, m_nWarpedY = 0;
+#endif
+
 	// Current mouse capture window
 	PlatWindow_t m_hCurrentCaptureWnd;
 
