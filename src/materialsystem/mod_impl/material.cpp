@@ -1615,7 +1615,9 @@ void CMaterialSystem::SetDeferredLightingFlush( void ( *flush )() )
 
 void BindDeferredLighting( const RenderPassStateDX12 &pass, IMaterial &material )
 {
-	if ( !pass.deferredLighting || !s_DeferredLightingFlush || s_DeferredLightingFlushing )
+	// Studio callbacks also bind on the replay thread, even to test a material they won't draw.
+	// They must not consume the producer's pending bit or flush with the next frame's client camera.
+	if ( !pass.deferredLighting || CMaterialVarBank::InReplay() || !s_DeferredLightingFlush || s_DeferredLightingFlushing )
 		return;
 	if ( !material.IsTranslucent() )
 	{
