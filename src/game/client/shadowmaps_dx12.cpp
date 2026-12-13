@@ -2573,15 +2573,16 @@ bool ReconfigureWorkPage( int slotSize, int neededSlots )
 	g_WorkSlotsFree.RemoveAll();
 	g_WorkSlotsFree.EnsureCapacity(g_WorkPage.capacity);
 	for ( int s=g_WorkPage.capacity-1;s>=0;--s ) g_WorkSlotsFree.AddToTail(s);
+	// The new free list contains every slot, including indices that fit both layouts.
 	for ( int l=0;l<g_Locals.Count();++l ) for ( int f=0;f<6;++f )
 	{
 		g_Locals[l].cache[f].valid=false;
-		if ( g_Locals[l].slot[f]>=g_WorkPage.capacity ) { g_Locals[l].page[f]=-1; g_Locals[l].slot[f]=-1; }
+		g_Locals[l].page[f] = g_Locals[l].slot[f] = -1;
 	}
 	for ( int l=0;l<g_Dynamic.Count();++l ) for ( int f=0;f<6;++f )
 	{
 		g_Dynamic[l].cache[f].valid=false;
-		if ( g_Dynamic[l].slot[f]>=g_WorkPage.capacity ) { g_Dynamic[l].page[f]=-1; g_Dynamic[l].slot[f]=-1; }
+		g_Dynamic[l].page[f] = g_Dynamic[l].slot[f] = -1;
 	}
 	return true;
 }
@@ -2668,8 +2669,13 @@ bool WritableWorkPage( CShadowViewData &data )
 		char name[80]; V_snprintf(name,sizeof(name),"shadow_work_page_copy_%u_%u",g_MapGeneration,data.packet.viewGeneration);
 		next=CreateShadowDepthPage(name,size,size);
 		if ( !next ) return false;
-		CopyDepthRect(data,next,previous,0,0,size);
-		if ( ShadowWorkFailed() ) { DestroyTarget(next); return false; }
+	}
+	// A pooled page has the right dimensions, not the current contents. Migrate every cached face.
+	CopyDepthRect( data, next, previous, 0, 0, size );
+	if ( ShadowWorkFailed() )
+	{
+		DestroyTarget( next );
+		return false;
 	}
 	// The page this copy replaced goes back to the pool instead of being dropped: queued views may still sample it,
 	// and a released page is only deleted at level shutdown. The pool stays at the frame-in-flight depth.
@@ -3683,7 +3689,6 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 		const int slot=local.slot[f];
 		int x=0,y=0;
 		if ( !WorkSlotRect(slot,x,y) ) return Fail(SHADOWMAP_ERR_RESIDENCY);
-		const ShadowPage workPage=g_WorkPage.target;
 		const uint32 workGeneration=g_WorkPage.generation;
 		VMatrix worldToView,projection,clip; float tanHalfFov;
 		ShadowMapScene_LocalFaceMatrices(local.world,f,local.shadowNear,local.shadowFar,g_ShadowRes.local,g_ShadowRes.localUseful,worldToView,projection,clip,tanHalfFov);
@@ -3698,7 +3703,7 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 		const uint32 detailGeneration=billboards ? data.detail.m_nGeneration : 0;
 		const StaticChart_t &chart=local.staticChart[f];
 		const bool staticReady=StaticChartSamplable(local,f,local.shadowNear,local.shadowFar);
-		if ( cache.valid && ( cache.slotGeneration!=workGeneration || cache.workTarget!=workPage ||
+		if ( cache.valid && ( cache.slotGeneration!=workGeneration || cache.workTarget!=g_WorkPage.target ||
 			memcmp(cache.matrix,matrix,sizeof(matrix)) || cache.view.zNear!=local.shadowNear ||
 			cache.view.zFar!=local.shadowFar || cache.staticVersion!=(staticReady ? chart.version : 0) ) )
 			cache.valid=false;
@@ -3717,7 +3722,8 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 			}
 			if ( reused ) ++data.stats.reusedCharts;
 		}
-		if ( !reused && cache.valid && !cache.dirty && ReuseCommittedChart(data,cache,workPage,workGeneration,billboards,detailGeneration) )
+		if ( !reused && cache.valid && !cache.dirty &&
+			ReuseCommittedChart( data, cache, g_WorkPage.target, workGeneration, billboards, detailGeneration ) )
 		{
 			reused=true; ++data.stats.crossFrameReusedCharts;
 		}
@@ -3725,6 +3731,8 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 		{
 			// Protect any parent receiver and queued packet pixels before the first write.
 			if ( !WritableWorkPage(data) ) return Fail(SHADOWMAP_ERR_RESIDENCY);
+			// Copy-on-write can replace the page. Draw and commit to the page the receiver will sample.
+			const ShadowPage workPage = g_WorkPage.target;
 			CMatRenderContextPtr pRenderContext( materials );
 			PIXEVENT( pRenderContext, "Local chart" );
 			if ( staticReady )
@@ -5445,7 +5453,6 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 		{
 			++data->stats.residencyFailures; Fail(SHADOWMAP_ERR_RESIDENCY); return AbortView(*data);
 		}
-		int leasedFaces=0;
 		for ( int i=0;i<data->relevant.Count();++i )
 		{
 			LocalLight_t &light=LightByOwner(data->relevant[i]);
@@ -5453,9 +5460,8 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			bool all=true;
 			for ( int f=0;f<light.faceCount;++f ) all=all && AllocateSlot(data->relevant[i],f);
 			if ( !all ) { ReleaseOwnerSlots(data->relevant[i]); data->realtimeLocals[i]=false; }
-			else leasedFaces+=light.faceCount;
+			else data->stats.pages = 1;
 		}
-		if ( leasedFaces ) { data->Lease(g_WorkPage.target); data->stats.pages=1; }
 	}
 	else
 	{
@@ -5518,6 +5524,9 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 		if ( ((data->viewLightSlots[i]>>DX12_LIGHT_SLOT_OVERLAY_SHIFT)&DX12_LIGHT_SLOT_STATIC_MASK)!=DX12_LIGHT_SLOT_NONE )
 			data->packet.workPageTarget=g_WorkPage.target;
 	}
+	// Lease the final page even for a fully reused view. Leasing before BuildLocal would make this
+	// receiver look like an outstanding reader and force a page copy on every ownership change.
+	data->Lease( data->packet.workPageTarget );
 	// Shadows off keeps the static charts sampled (4.3) and drops only the per-frame work. The unshadowed flag is for a
 	// view with no chart and no static sun at all.
 	if ( !data->shadowsEnabled && !data->staticSunOnly && !data->packet.staticAtlasTarget )
