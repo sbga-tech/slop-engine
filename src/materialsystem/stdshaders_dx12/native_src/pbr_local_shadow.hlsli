@@ -9,8 +9,7 @@
 #include "pbr_shadow_atlas.hlsli"
 #include "pbr_sun_shadow.hlsli"
 
-static const float PBR_CUBIC_SHARPNESS = 2.0;
-static const float PBR_CUBIC_JITTER = 0.5;
+#define DX12_SHADOW_VIEW_LOCAL_SMOOTH 0x20
 
 uint PBR_CubeFace( float3 v )
 {
@@ -156,13 +155,12 @@ float4 PBR_WorkPageFootprint( int2 first )
 		g_PbrWorkPage.Load( int3( first + int2( 0, 1 ), 0 ) ),
 		g_PbrWorkPage.Load( int3( first + int2( 1, 1 ), 0 ) ) );
 }
-// 4x4 texel compares around the receiver weighted by a cubic B-spline, then narrowed to about 0.6 texel: a hard edge
-// that is smooth in the receiver position instead of a texel staircase. The kernel is jittered with the view's shadow
-// dither so the temporal upscaler integrates the remaining wobble.
+// The full 4x4 footprint is already integrated. Rotating a half-texel offset moves the entire edge every
+// frame, especially on grazing receivers where one chart texel can cover many screen pixels. Keep the
+// B-spline centered and its transition intact; contrast expansion exposes the chart's texel staircase.
 float PBR_ShadowOverlayCubic( PBRShadowChart c )
 {
-	float2 jitter = g_ShadowDitherActive ? ShadowDither_Rotate( float2( PBR_CUBIC_JITTER, 0.0 ) ) : 0.0;
-	float2 pixel = c.centerPixel + jitter;
+	float2 pixel = c.centerPixel;
 	float2 base = floor( pixel );
 	float2 f = pixel - base;
 	float2 g = 1.0 - f;
@@ -174,8 +172,15 @@ float PBR_ShadowOverlayCubic( PBRShadowChart c )
 	float2 w2 = 1.0 - w0 - w1 - w3;
 	float4 wx = float4( w0.x, w1.x, w2.x, w3.x );
 	float4 wy = float4( w0.y, w1.y, w2.y, w3.y );
+	// The wider local filter is a bilinearly interpolated 3x3 box on the same plane-corrected samples.
+	if ( ( cShadowView1.w & DX12_SHADOW_VIEW_LOCAL_SMOOTH ) == 0 )
+	{
+		wx = float4( g.x, 1.0, 1.0, f.x ) / 3.0;
+		wy = float4( g.y, 1.0, 1.0, f.y ) / 3.0;
+	}
 	int2 origin = int2( base ) + int2( c.homeRect.xy ) - 1;
-	float4 columnReference = ( c.centerDepth + dot( c.homeDepthGradient, jitter - f - 1.0 ) ) + c.homeDepthGradient.x * float4( 0.0, 1.0, 2.0, 3.0 );
+	float4 columnReference = ( c.centerDepth + dot( c.homeDepthGradient, -f - 1.0 ) ) +
+		c.homeDepthGradient.x * float4( 0.0, 1.0, 2.0, 3.0 );
 	float visibility = 0.0;
 	[unroll] for ( uint rowIdx = 0; rowIdx < 4; rowIdx += 2 )
 	{
@@ -186,7 +191,7 @@ float PBR_ShadowOverlayCubic( PBRShadowChart c )
 		visibility += wy[rowIdx] * dot( wx, float4( top <= float4( left.xy, right.xy ) ) );
 		visibility += wy[rowIdx + 1] * dot( wx, float4( bottom <= float4( left.zw, right.zw ) ) );
 	}
-	return saturate( ( visibility - 0.5 ) * PBR_CUBIC_SHARPNESS + 0.5 );
+	return saturate( visibility );
 }
 
 // 4.3: V = lerp( V_static, min( wideFilter * contact, V_static ), overlayWeight ). A light without a static chart is

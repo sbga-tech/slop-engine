@@ -803,7 +803,7 @@ same loads), the near layer is filtered again with the nearest blocker's kernel,
 full light and single-distance blockers return the classic result unchanged, so the second filter pass (the quality's
 filter-tap count) runs only where both layers meet a penumbra.
 Shadow filter dither (`native_src/shadow_dither.hlsli`, `r_shadowmap_dither`, archived, default 1): `ShadowMap_BeginReceiver`
-rotates the sun PCF/PCSS blocker and filter patterns, the local 4-tap PCF and the projected-light 4-tap PCF per pixel by
+rotates the sun PCF/PCSS blocker and filter patterns and the projected-light 4-tap PCF per pixel by
 interleaved gradient noise, turning tap-pattern staircases into noise. The view packet's `cViewForward.w` carries the
 control: 0 off (fixed patterns, the smoke fixtures), 1 + n with n = `framecount & 63` in the main/viewmodel views under a
 temporal upscaler and 0 otherwise (the GTAO/volumetric convention). Rotated 4-tap PCF has radius sqrt(0.5) texels, so its
@@ -867,14 +867,11 @@ The PCSS kernel uses the map's sun angular radius (`light_environment` SunSpread
 Maps authoring 0 (c1m2, c1m3) made the PCSS path fall back to PCF, so `r_shadowmap_filter` did nothing there and thin
 casters showed texel stair-steps. `r_shadowmap_sun_angle` (client, archived, default 0.27 degrees, the real sun) is the
 minimum radius the realtime filter uses; the bake is unchanged.
-Local-light shadows (`r_shadowmap_local_filter`, client, archived, default 1) are hard but without the texel
-staircase: `ShadowMap_LocalCubicPCF` weights the 4x4 texel compares around the receiver with a cubic B-spline (four
-gathers, each texel with its own receiver-plane reference), so the edge drawn at the 0.5 iso-line follows a smooth
-curve; `LOCAL_CUBIC_SHARPNESS` 2 narrows the ramp around it to about 0.6 texel. A shallow caster edge still leaves a
-texel-scale wobble in that curve, so with `r_shadowmap_dither` the kernel is offset half a texel in the dither's
-direction and the temporal upscaler integrates it. No blocker search: PCSS on every local light was too expensive.
-Receivers whose plane does not hold over the 5-texel footprint (`ShadowMap_LocalPreflight`), and
-`r_shadowmap_local_filter 0`, keep the dithered four bilinear taps.
+Local-light shadows (`r_shadowmap_local_filter`, client, archived, default 1) use a centered 4×4 filter on the
+moving-caster overlay. Sharp (1) uses cubic B-spline weights. Filtered (0) uses a bilinearly interpolated 3×3 box.
+Both compare against the receiver plane at each tap. Neither shifts the footprint with `r_shadowmap_dither`:
+on a grazing wall a half-texel shift can move the shadow several screen pixels. Static charts and compact
+lighting keep the single hardware-filtered comparison. The shadow quality row controls sun PCSS, not local taps.
 Measured at the two d1_trainstation_02 spots (PCSS, dither, DLSS) before the Low/Medium contact skip: Low 2.89 / 4.11,
 Medium 2.84 / 4.03, High 3.11 / 4.35, Extra 3.57 / 5.12, Off 2.30 / 2.89 ms GPU. One bollards run after the skip (same
 machine state, Off 3.31 vs 3.29 ms) measured Low 4.41 and Medium 4.36 ms against Medium 4.55 ms before (about -0.2 ms).

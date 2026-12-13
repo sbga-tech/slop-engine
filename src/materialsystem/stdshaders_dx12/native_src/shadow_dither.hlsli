@@ -1,5 +1,5 @@
-// Per-pixel rotation of the shadow filter patterns: sun PCF/PCSS and local PCF (shadowmap_lighting.hlsli) and the
-// projected-light PCF (projected_lighting.hlsli). Rotating the fixed tap patterns turns their banding/staircase into
+// Per-pixel rotation of sun PCF/PCSS (pbr_sun_shadow.hlsli) and projected-light PCF (projected_lighting.hlsli).
+// Rotating the fixed tap patterns turns their banding/staircase into
 // noise; under a temporal upscaler the client animates the pattern so the noise integrates away.
 // ShadowMap_BeginReceiver sets the rotation from the view packet's cViewForward.w: 0 = off (fixed patterns),
 // 1 + n = interleaved gradient noise (Jimenez) at the pixel offset by 5.588238 * n texels (n = 0 static; the
