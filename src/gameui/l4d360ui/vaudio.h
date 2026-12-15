@@ -13,9 +13,6 @@
 #include "optionssubaudio.h"
 
 
-#define MAX_DYNAMIC_AUDIO_LANGUAGES 15
-
-
 typedef struct IVoiceTweak_s IVoiceTweak;
 
 
@@ -24,12 +21,6 @@ namespace L4D360UI {
 class DropDownMenu;
 class SliderControl;
 class L4D360HybridButton;
-
-struct AudioLangauge_t
-{
-	ELanguage languageCode;
-};
-
 
 class Audio : public CL4DFrame, public FlyoutMenuListener
 {
@@ -45,10 +36,6 @@ public:
 	virtual void OnFlyoutMenuCancelled();
 
 	Panel* NavigateBack();
-	void UseSelectedLanguage();
-	void ResetLanguage();
-
-	static const char* GetUpdatedAudioLanguage() { return m_pchUpdatedAudioLanguage; }
 
 protected:
 	virtual void Activate();
@@ -67,10 +54,6 @@ private:
 
 	void OpenThirdPartySoundCreditsDialog();
 
-	static void AcceptLanguageChangeCallback();
-	static void CancelLanguageChangeCallback();
-
-private:
 	IVoiceTweak		*m_pVoiceTweak;		// Engine voice tweak API.
 
 	SliderControl	*m_sldGameVolume;
@@ -96,14 +79,8 @@ private:
 
 	L4D360HybridButton	*m_btn3rdPartyCredits;
 
-	ELanguage		m_nSelectedAudioLanguage;
-	ELanguage		m_nCurrentAudioLanguage;
-	int				m_nNumAudioLanguages;
-	AudioLangauge_t	m_nAudioLanguages[ MAX_DYNAMIC_AUDIO_LANGUAGES ];
-
 	vgui::DHANDLE<class COptionsSubAudioThirdPartyCreditsDlg> m_OptionsSubAudioThirdPartyCreditsDlg;
 
-	static const char	*m_pchUpdatedAudioLanguage;
 };
 
 };

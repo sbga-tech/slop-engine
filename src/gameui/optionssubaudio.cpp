@@ -14,7 +14,6 @@
 #include "tier1/keyvalues.h"
 #include "tier1/convar.h"
 #include "vgui/iinput.h"
-#include "steam/steam_api.h"
 #include "tier1/strtools.h"
 #include "gameui_util.h"
 
@@ -23,8 +22,12 @@
 
 using namespace vgui;
 
-// This member is static so that the updated audio language can be referenced during shutdown
-char* COptionsSubAudio::m_pchUpdatedAudioLanguage = (char*)GetLanguageShortName( k_Lang_English );
+const char *COptionsSubAudio::GetAudioLanguageLabel()
+{
+	char language[50];
+	engine->GetUILanguage( language, sizeof( language ) );
+	return GetLanguageVGUILocalization( PchLanguageToELanguage( language ) );
+}
 
 enum SoundQuality_e
 {
@@ -138,57 +141,8 @@ void COptionsSubAudio::OnResetData()
 		}
 	}}
 
-   //
-   // Audio Languages
-   //
-   char szCurrentLanguage[50] = "";
-   char szAvailableLanguages[512] = "";
-   szAvailableLanguages[0] = NULL;
-
-   // Fallback to current engine language
-   engine->GetUILanguage( szCurrentLanguage, sizeof( szCurrentLanguage ));
-
-   // In a Steam environment we get the current language 
-#if !defined( NO_STEAM )
-   // When Steam isn't running we can't get the language info... 
-   if ( SteamApps() )
-   {
-      Q_strncpy( szCurrentLanguage, SteamApps()->GetCurrentGameLanguage(), sizeof(szCurrentLanguage) );
-	  Q_strncpy( szAvailableLanguages, SteamApps()->GetAvailableGameLanguages(), sizeof(szAvailableLanguages) );
-   }
-#endif
-
-   // Get the spoken language and store it for comparison purposes
-   m_nCurrentAudioLanguage = PchLanguageToELanguage( szCurrentLanguage );
-
-   // Check to see if we have a list of languages from Steam
-   if ( V_strlen( szAvailableLanguages ) )
-   {
-      // Populate the combo box with each available language
-      CSplitString languagesList( szAvailableLanguages, "," );
-
-      for ( int i=0; i < languagesList.Count(); i++ )
-      {
-         const ELanguage languageCode = PchLanguageToELanguage( languagesList[i] );
-         m_pSpokenLanguageCombo->AddItem( GetLanguageVGUILocalization( languageCode ), new KeyValues ("Audio Languages", "language", languageCode) );
-      }
-   }
-   else
-   {
-      // Add the current language to the combo
-      m_pSpokenLanguageCombo->AddItem( GetLanguageVGUILocalization( m_nCurrentAudioLanguage ), new KeyValues ("Audio Languages", "language", m_nCurrentAudioLanguage) );
-   }
-
-   // Activate the current language in the combo
-   {for (int itemID = 0; itemID < m_pSpokenLanguageCombo->GetItemCount(); itemID++)
-   {
-      KeyValues *kv = m_pSpokenLanguageCombo->GetItemUserData( itemID );
-      if ( kv && kv->GetInt( "language" ) == m_nCurrentAudioLanguage )
-      {
-         m_pSpokenLanguageCombo->ActivateItem( itemID );
-         break;
-      }
-   }}
+	m_pSpokenLanguageCombo->SetText( GetAudioLanguageLabel() );
+	m_pSpokenLanguageCombo->SetEnabled( false );
 }
 
 //-----------------------------------------------------------------------------
@@ -268,26 +222,6 @@ void COptionsSubAudio::OnApplyChanges()
 		dsp_enhance_stereo.SetValue( 0 );
 	}
 
-   // Audio spoken language
-   KeyValues *kv = m_pSpokenLanguageCombo->GetItemUserData( m_pSpokenLanguageCombo->GetActiveItem() );
-   const ELanguage nUpdatedAudioLanguage = (ELanguage)( kv ? kv->GetInt( "language" ) : k_Lang_English );
-
-   if ( nUpdatedAudioLanguage != m_nCurrentAudioLanguage )
-   {
-      // Store new language in static member so that it can be accessed during shutdown when this instance is gone
-      m_pchUpdatedAudioLanguage = (char *) GetLanguageShortName( nUpdatedAudioLanguage );
-      
-      // Inform user that they need to restart in order change language at this time
-      QueryBox *qb = new QueryBox( "#GameUI_ChangeLanguageRestart_Title", "#GameUI_ChangeLanguageRestart_Info", GetParent()->GetParent()->GetParent() );
-      if (qb != NULL)
-      {
-         qb->SetOKCommand( new KeyValues( "Command", "command", "RestartWithNewLanguage" ) );
-         qb->SetOKButtonText( "#GameUI_ChangeLanguageRestart_OkButton" );
-         qb->SetCancelButtonText( "#GameUI_ChangeLanguageRestart_CancelButton" );
-         qb->AddActionSignalTarget( GetParent()->GetParent()->GetParent() );
-         qb->DoModal();
-      }
-   }
 }
 
 //-----------------------------------------------------------------------------

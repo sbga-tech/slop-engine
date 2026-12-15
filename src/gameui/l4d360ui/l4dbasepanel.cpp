@@ -2562,34 +2562,6 @@ void CL4DBasePanel::OnCommand(const char *command)
 			StartExitingProcess( false );
 		}
 	}
-	else if ( !Q_stricmp( command, "RestartWithNewLanguage" ) )
-	{
-		if ( !IsX360() )
-		{
-			const char *pUpdatedAudioLanguage = Audio::GetUpdatedAudioLanguage();
-
-			if ( pUpdatedAudioLanguage[ 0 ] != '\0' )
-			{
-				char szSteamURL[50];
-				char szAppId[50];
-
-				// hide everything while we quit
-				SetVisible( false );
-				vgui::surface()->RestrictPaintToSinglePanel( GetVPanel() );
-				engine->ClientCmd_Unrestricted( "quit\n" );
-
-				// Construct Steam URL. Pattern is steam://run/<appid>/<language>. (e.g. Ep1 In French ==> steam://run/380/french)
-				Q_strcpy(szSteamURL, "steam://run/");
-				V_snprintf( szAppId, sizeof(szAppId), "%d", engine->GetAppID() );
-				Q_strcat( szSteamURL, szAppId, sizeof( szSteamURL ) );
-				Q_strcat( szSteamURL, "/", sizeof( szSteamURL ) );
-				Q_strcat( szSteamURL, pUpdatedAudioLanguage, sizeof( szSteamURL ) );
-
-				// Set Steam URL for re-launch in registry. Launcher will check this registry key and exec it in order to re-load the game in the proper language
-				vgui::system()->SetRegistryString("HKEY_CURRENT_USER\\Software\\Valve\\Source\\Relaunch URL", szSteamURL );
-			}
-		}
-	}
 	else
 	{
 		BaseClass::OnCommand( command );

@@ -12,7 +12,6 @@
 #include "engineinterface.h"
 #include "gameui_util.h"
 #include "vgui/isurface.h"
-#include "vgenericconfirmation.h"
 #include "ivoicetweak.h"
 #include "materialsystem/materialsystem_config.h"
 
@@ -26,19 +25,8 @@
 #include "tier0/memdbgon.h"
 
 
-#define VIDEO_LANGUAGE_COMMAND_PREFIX "_language"
-
-
 using namespace vgui;
 using namespace L4D360UI;
-
-
-int GetScreenAspectMode( int width, int height );
-void SetFlyoutButtonText( const char *pchCommand, FlyoutMenu *pFlyout, const char *pchNewText );
-
-
-// This member is static so that the updated audio language can be referenced during shutdown
-const char* Audio::m_pchUpdatedAudioLanguage = "";
 
 
 //=============================================================================
@@ -81,11 +69,6 @@ BaseClass(parent, panelName)
 	m_btnCancel = NULL;
 
 	m_btn3rdPartyCredits = NULL;
-
-	m_nSelectedAudioLanguage = k_Lang_None;
-	m_nCurrentAudioLanguage = k_Lang_None;
-
-	m_nNumAudioLanguages = 0;
 }
 
 //=============================================================================
@@ -96,11 +79,6 @@ Audio::~Audio()
 	EndTestMicrophone();
 
 	UpdateFooter();
-
-	if ( m_pchUpdatedAudioLanguage[ 0 ] != '\0' )
-	{
-		PostMessage( &(CL4DBasePanel::GetSingleton()), new KeyValues( "command", "command", "RestartWithNewLanguage" ), 0.01f );
-	}
 }
 
 //=============================================================================
@@ -220,80 +198,10 @@ void Audio::Activate()
 
 	if ( m_drpLanguage )
 	{
-		char szCurrentLanguage[50] = "";
-		char szAvailableLanguages[512] = "";
-		szAvailableLanguages[0] = '\0';
-
-		// Fallback to current engine language
-		engine->GetUILanguage( szCurrentLanguage, sizeof( szCurrentLanguage ));
-
-		// In a Steam environment we get the current language 
-#if !defined( NO_STEAM )
-		// When Steam isn't running we can't get the language info... 
-		if ( SteamApps() )
-		{
-			Q_strncpy( szCurrentLanguage, SteamApps()->GetCurrentGameLanguage(), sizeof(szCurrentLanguage) );
-			Q_strncpy( szAvailableLanguages, SteamApps()->GetAvailableGameLanguages(), sizeof(szAvailableLanguages) );
-		}
-#endif
-
-		// Get the spoken language and store it for comparison purposes
-		m_nCurrentAudioLanguage = PchLanguageToELanguage( szCurrentLanguage );
-
-		// Set up the base string for each button command
-		char szCurrentButton[ 32 ];
-		Q_strncpy( szCurrentButton, VIDEO_LANGUAGE_COMMAND_PREFIX, sizeof( szCurrentButton ) );
-
-		int iCommandNumberPosition = Q_strlen( szCurrentButton );
-		szCurrentButton[ iCommandNumberPosition + 1 ] = '\0';
-
-		// Check to see if we have a list of languages from Steam
-		if ( szAvailableLanguages[0] != '\0' )
-		{
-			int iSelectedLanguage = 0;
-
-			FlyoutMenu *pLanguageFlyout = m_drpLanguage->GetCurrentFlyout();
-
-			// Loop through all the languages
-			CSplitString languagesList( szAvailableLanguages, "," );
-
-			for ( m_nNumAudioLanguages = 0; m_nNumAudioLanguages < languagesList.Count() && m_nNumAudioLanguages < MAX_DYNAMIC_AUDIO_LANGUAGES; ++m_nNumAudioLanguages )
-			{
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAudioLanguages + '0';
-				m_nAudioLanguages[ m_nNumAudioLanguages ].languageCode = PchLanguageToELanguage( languagesList[ m_nNumAudioLanguages ] );
-
-				SetFlyoutButtonText( szCurrentButton, pLanguageFlyout, GetLanguageVGUILocalization( m_nAudioLanguages[ m_nNumAudioLanguages ].languageCode ) );
-
-				if ( m_nCurrentAudioLanguage == m_nAudioLanguages[ m_nNumAudioLanguages ].languageCode )
-				{
-					iSelectedLanguage = m_nNumAudioLanguages;
-				}
-			}
-
-			// Change the height to fit the active items
-			pLanguageFlyout->SetBGTall( m_nNumAudioLanguages * 20 + 5 );
-
-			// Disable the remaining possible choices
-			for ( int i = m_nNumAudioLanguages; i < MAX_DYNAMIC_AUDIO_LANGUAGES; ++i )
-			{
-				szCurrentButton[ iCommandNumberPosition ] = i + '0';
-
-				Button *pButton = pLanguageFlyout->FindChildButtonByCommand( szCurrentButton );
-				if ( pButton )
-				{
-					pButton->SetVisible( false );
-				}
-			}
-
-			// Set the current selection
-			szCurrentButton[ iCommandNumberPosition ] = iSelectedLanguage + '0';
-
-			m_drpLanguage->SetCurrentSelection( szCurrentButton );
-
-			m_nSelectedAudioLanguage = m_nAudioLanguages[ iSelectedLanguage ].languageCode;
-		}
-
-		m_drpLanguage->SetVisible( m_nNumAudioLanguages > 1 );
+		// The retail language picker quits to Steam, which launches the base game, not this mod.
+		m_drpLanguage->SetEnabled( false );
+		if ( L4D360HybridButton *button = dynamic_cast< L4D360HybridButton * >( m_drpLanguage->FindChildByName( "BtnDropButton" ) ) )
+			button->SetDropdownSelection( COptionsSubAudio::GetAudioLanguageLabel() );
 	}
 
 	if ( !m_pVoiceTweak )
@@ -573,56 +481,7 @@ void Audio::OnKeyCodePressed(KeyCode code)
 		return;
 	}
 
-	switch ( GetBaseButtonCode( code ) )
-	{
-	case KEY_XBUTTON_B:
-		if ( m_nSelectedAudioLanguage != m_nCurrentAudioLanguage && m_drpLanguage && m_drpLanguage->IsVisible() )
-		{
-			UseSelectedLanguage();
-
-			// Pop up a dialog to confirm changing the language
-			CL4DBasePanel::GetSingleton().PlayUISound( UISOUND_ACCEPT );
-
-			GenericConfirmation* confirmation = 
-				static_cast< GenericConfirmation* >( CL4DBasePanel::GetSingleton().OpenWindow( WT_GENERICCONFIRMATION, this, false ) );
-
-			GenericConfirmation::Data_t data;
-
-			data.pWindowTitle = "#GameUI_ChangeLanguageRestart_Title";
-			data.pMessageText = "#GameUI_ChangeLanguageRestart_Info";
-
-			data.bOkButtonEnabled = true;
-			data.pfnOkCallback = &AcceptLanguageChangeCallback;
-			data.bCancelButtonEnabled = true;
-			data.pfnCancelCallback = &CancelLanguageChangeCallback;
-
-			// WARNING! WARNING! WARNING!
-			// The nature of Generic Confirmation is that it will be silently replaced
-			// with another Generic Confirmation if a system event occurs
-			// e.g. user unplugs controller, user changes storage device, etc.
-			// If that happens neither OK nor CANCEL callbacks WILL NOT BE CALLED
-			// The state machine cannot depend on either callback advancing the
-			// state because in some situations neither callback can fire and the
-			// confirmation dismissed/closed/replaced.
-			// State machine must implement OnThink and check if the required
-			// confirmation box is still present!
-			// This code implements no fallback - it will result in minor UI
-			// bug that the language box will be changed, but the title not restarted.
-			// Vitaliy -- 9/26/2009
-			//
-			confirmation->SetUsageData(data);
-		}
-		else
-		{
-			// Ready to write that data... go ahead and nav back
-			BaseClass::OnKeyCodePressed(code);
-		}
-		break;
-
-	default:
-		BaseClass::OnKeyCodePressed(code);
-		break;
-	}
+	BaseClass::OnKeyCodePressed( code );
 }
 
 //=============================================================================
@@ -722,13 +581,6 @@ void Audio::OnCommand(const char *command)
 		CGameUIConVarRef cc_subtitles("cc_subtitles");
 		closecaption.SetValue( 1 );
 		cc_subtitles.SetValue( 0 );
-	}
-	else if ( StringHasPrefix( command, VIDEO_LANGUAGE_COMMAND_PREFIX ) )
-	{
-		int iCommandNumberPosition = Q_strlen( VIDEO_LANGUAGE_COMMAND_PREFIX );
-		int iSelectedLanguage = clamp( command[ iCommandNumberPosition ] - '0', 0, m_nNumAudioLanguages - 1 );
-
-		m_nSelectedAudioLanguage = m_nAudioLanguages[ iSelectedLanguage ].languageCode;
 	}
 	else if( Q_stricmp( "VoiceCommunicationEnabled", command ) == 0 )
 	{
@@ -885,16 +737,6 @@ Panel* Audio::NavigateBack()
 	return BaseClass::NavigateBack();
 }
 
-void Audio::UseSelectedLanguage()
-{
-	m_pchUpdatedAudioLanguage = GetLanguageName( m_nSelectedAudioLanguage );
-}
-
-void Audio::ResetLanguage()
-{
-	m_pchUpdatedAudioLanguage = "";
-}
-
 void Audio::StartTestMicrophone()
 {
 	if ( m_pVoiceTweak && m_sldTransmitVolume )
@@ -940,7 +782,10 @@ void Audio::StartTestMicrophone()
 
 void Audio::EndTestMicrophone()
 {
-	if ( m_pVoiceTweak && m_pVoiceTweak->IsStillTweaking() )
+	if ( !m_pVoiceTweak )
+		return;
+
+	if ( m_pVoiceTweak->IsStillTweaking() )
 	{
 		m_pVoiceTweak->EndVoiceTweakMode();
 	}
@@ -976,25 +821,6 @@ void Audio::OpenThirdPartySoundCreditsDialog()
 		m_OptionsSubAudioThirdPartyCreditsDlg = new COptionsSubAudioThirdPartyCreditsDlg(GetVParent());
 	}
 	m_OptionsSubAudioThirdPartyCreditsDlg->Activate();
-}
-
-void Audio::AcceptLanguageChangeCallback() 
-{
-	Audio *self = static_cast< Audio * >( CL4DBasePanel::GetSingleton().GetWindow( WT_AUDIO ) );
-	if( self )
-	{
-		self->BaseClass::OnKeyCodePressed( ButtonCodeToJoystickButtonCode( KEY_XBUTTON_B, CL4DBasePanel::GetSingleton().GetLastActiveUserId() ) );
-	}
-}
-
-//=============================================================================
-void Audio::CancelLanguageChangeCallback()
-{
-	Audio *self = static_cast< Audio * >( CL4DBasePanel::GetSingleton().GetWindow( WT_AUDIO ) );
-	if( self )
-	{
-		self->ResetLanguage();
-	}
 }
 
 void Audio::PaintBackground()

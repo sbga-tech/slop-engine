@@ -34,7 +34,7 @@ public:
 	virtual void OnApplyChanges();
 	virtual void OnCommand( const char *command );
 	bool RequiresRestart();
-   static char* GetUpdatedAudioLanguage() { return m_pchUpdatedAudioLanguage; }
+	static const char *GetAudioLanguageLabel();
 
 private:
 	MESSAGE_FUNC( OnControlModified, "ControlModified" );
@@ -55,8 +55,7 @@ private:
    vgui::ComboBox				*m_pSpokenLanguageCombo;
    MESSAGE_FUNC( OpenThirdPartySoundCreditsDialog, "OpenThirdPartySoundCreditsDialog" );
    vgui::DHANDLE<class COptionsSubAudioThirdPartyCreditsDlg> m_OptionsSubAudioThirdPartyCreditsDlg;
-   ELanguage         m_nCurrentAudioLanguage;
-   static char             *m_pchUpdatedAudioLanguage;
+
 };
 
 
