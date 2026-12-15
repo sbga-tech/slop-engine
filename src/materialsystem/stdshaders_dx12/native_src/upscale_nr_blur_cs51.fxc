@@ -1,0 +1,91 @@
+// Reconstruct and filter the signed correction, never the original HDR color.
+cbuffer NRBlur : register(b0, space1)
+{
+    float4 gSize; // render extent, active model extent
+    float4 gGuide; // near/z at hardware depth 0 and 1, raster jitter in pixels
+    float4 gPass; // horizontal/reconstruct, radius, log luminance floor, Gaussian exponent (sigma = radius/2)
+};
+Texture2D<float4> gInput : register(t0);
+Texture2D<float> gModelDepth : register(t1);
+Texture2D<float> gSceneDepth : register(t2);
+Texture2D<float4> gScene : register(t3);
+RWTexture2D<float4> gFiltered : register(u0);
+
+float InverseDepth(float depth)
+{
+    return lerp(gGuide.x, gGuide.y, depth);
+}
+
+// Depth isolates silhouettes. Exposure edges also isolate detail on a single
+// surface, such as a light beam crossing a wall or lettering on a sign.
+float EdgeWeight(float a, float b, float stops)
+{
+    float d = (a - b) / max(a, b);
+    return exp2(-512 * d * d - 1.5 * stops * stops);
+}
+
+float4 Reconstruct(int2 pixel, float guide)
+{
+    float depth = InverseDepth(gSceneDepth.Load(int3(pixel, 0)));
+    float2 pos = (pixel + 0.5 - gGuide.zw) * (gSize.zw / gSize.xy) - 0.5;
+    int2 base = int2(floor(pos));
+    float2 f = frac(pos);
+    float3 sum = 0;
+    float weight = 0;
+    [unroll] for (int y = 0; y <= 1; ++y)
+    [unroll] for (int x = 0; x <= 1; ++x)
+    {
+        int3 q = int3(clamp(base + int2(x, y), 0, int2(gSize.zw) - 1), 0);
+        float w = (x ? f.x : 1 - f.x) * (y ? f.y : 1 - f.y);
+        float4 edit = gInput.Load(q);
+        w *= EdgeWeight(depth, InverseDepth(gModelDepth.Load(q)), guide - edit.a);
+        sum += w * edit.rgb;
+        weight += w;
+    }
+    // A thin foreground object can be absent from the model grid: fade out the
+    // correction rather than normalizing a tiny background weight to one.
+    return float4(sum / max(weight, 0.05), depth);
+}
+
+// At 50% each model texel covers four render pixels: at most four halo pixels per side.
+// Alpha carries the original pixel's inverse depth through the horizontal pass.
+groupshared float4 stripe[8][16];
+groupshared float exposure[8][16];
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID)
+{
+    bool horizontal = gPass.x != 0;
+    int2 axis = horizontal ? int2(1, 0) : int2(0, 1);
+    int row = horizontal ? local.y : local.x;
+    int radius = int(gPass.y);
+    int lane = horizontal ? local.x : local.y;
+    int col = radius + lane;
+    for (int slot = lane; slot < 8 + 2 * radius; slot += 8)
+    {
+        int2 p = clamp(int2(id.xy) + axis * (slot - col), 0, int2(gSize.xy) - 1);
+        float y = dot(max(gScene.Load(int3(p, 0)).rgb, 0), float3(0.2126, 0.7152, 0.0722));
+        float guide = log2(y + gPass.z);
+        exposure[row][slot] = guide;
+        [branch] if (horizontal) stripe[row][slot] = Reconstruct(p, guide);
+        else stripe[row][slot] = gInput.Load(int3(p, 0));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (any(id.xy >= uint2(gSize.xy))) return;
+    float4 center = stripe[row][col];
+    float3 sum = center.rgb;
+    float weight = 1;
+    for (int k = 1; k <= radius; ++k)
+    {
+        float spatial = exp2(gPass.w * k * k);
+        [unroll] for (int side = -1; side <= 1; side += 2)
+        {
+            int slot = col + k * side;
+            float4 tap = stripe[row][slot];
+            float stops = exposure[row][col] - exposure[row][slot];
+            float w = spatial * EdgeWeight(center.a, tap.a, stops);
+            sum += tap.rgb * w;
+            weight += w;
+        }
+    }
+    gFiltered[id.xy] = float4(sum / weight, center.a);
+}

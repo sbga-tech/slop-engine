@@ -105,11 +105,12 @@ ConVar r_upscaler_scale( "r_upscaler_scale", "1", FCVAR_ARCHIVE,
 	true, 0.5f, true, 1.f, OnUpscalerScaleChanged );
 
 
-// DLSS-NR (NVIDIA neural rendering, nvngx_dlssnr.dll) runs after the temporal AA, before the HUD. Layers chain: the
-// temporal-AA frame -> NR -> NR output -> NR -> ... -> final image. Model tuning rebuilds every layer's feature.
+// NR estimates a stable correction from the jittered scene. AA consumes the corrected render viewport.
 static ConVar r_dlss_nr_layers( "r_dlss_nr_layers", "0", FCVAR_ARCHIVE,
-	"DLSS-NR passes per frame (0 off)",
+	"DLSS-NR correction multiplier (0 off)",
 	true, 0, true, DX12_NR_MAX_LAYERS );
+static ConVar r_dlss_nr_resolution( "r_dlss_nr_resolution", "50", FCVAR_ARCHIVE,
+	"NR model resolution as a percentage of each render axis", true, 50, true, 100 );
 static ConVar r_dlss_nr_preset( "r_dlss_nr_preset", "0", FCVAR_ARCHIVE, "DLSS-NR model: 0 default, 1-3 alternate presets", true, 0, true, 3 );
 static ConVar r_dlss_nr_style( "r_dlss_nr_style", "0", FCVAR_ARCHIVE, "DLSS-NR: 0 standard, 1 natural, 2 cinematic", true, 0, true, 2 );
 static ConVar r_dlss_nr_intensity( "r_dlss_nr_intensity", "0.5", FCVAR_ARCHIVE, "Set DLSS-NR effect strength", true, 0, true, 2 );
@@ -127,16 +128,18 @@ static ConVar r_dlss_nr_colour_strength( "r_dlss_nr_colour_strength", "1", FCVAR
 static ConVar r_dlss_nr_max_ratio( "r_dlss_nr_max_ratio", "2", FCVAR_ARCHIVE, "Limit how much pixel brightness can change", true, 1, true, 8 );
 static ConVar r_dlss_nr_reversible_mode( "r_dlss_nr_reversible_mode", "0", FCVAR_ARCHIVE,
 	"Curve: 0 soft, 1 neutral blend, 2 neutral, 3 hybrid blend, 4 hybrid", true, 0, true, 4 );
-static ConVar r_dlss_nr_apply_model( "r_dlss_nr_apply_model", "1", FCVAR_ARCHIVE, "Show the model output for each layer", true, 0, true, 1 );
-static ConVar r_dlss_nr_debug_view( "r_dlss_nr_debug_view", "0", 0, "Preview: 0 off, 1 input, 2 output, 3 boosted changes", true, 0, true, 3 );
-static ConVar r_dlss_nr_compare( "r_dlss_nr_compare", "0", 0, "Compare layers: 0 off, 1 side by side, 2 wipe", true, 0, true, 2 );
-static ConVar r_dlss_nr_compare_split( "r_dlss_nr_compare_split", "0.5", 0, "Move the comparison divider", true, 0, true, 1 );
-static ConVar r_dlss_nr_compare_zoom( "r_dlss_nr_compare_zoom", "1", 0, "Side by side: 1 fit, 2 fill", true, 1, true, 2 );
-static ConVar r_dlss_nr_compare_swap( "r_dlss_nr_compare_swap", "0", 0, "Swap comparison sides", true, 0, true, 1 );
+static ConVar r_dlss_nr_apply_model( "r_dlss_nr_apply_model", "1", FCVAR_ARCHIVE, "Apply the DLSS-NR correction", true, 0, true, 1 );
+static ConVar r_dlss_nr_debug_view( "r_dlss_nr_debug_view", "0", FCVAR_RELEASE, "Preview: 0 off, 1 input, 2 output, 3 boosted changes", true, 0, true, 3 );
+static ConVar r_dlss_nr_compare( "r_dlss_nr_compare", "0", FCVAR_RELEASE, "Compare NR: 0 off, 1 side by side, 2 wipe", true, 0, true, 2 );
+static ConVar r_dlss_nr_compare_split( "r_dlss_nr_compare_split", "0.5", FCVAR_RELEASE, "Move the comparison divider", true, 0, true, 1 );
+static ConVar r_dlss_nr_compare_zoom( "r_dlss_nr_compare_zoom", "1", FCVAR_RELEASE, "Side by side: 1 fit, 2 fill", true, 1, true, 2 );
+static ConVar r_dlss_nr_compare_swap( "r_dlss_nr_compare_swap", "0", FCVAR_RELEASE, "Swap comparison sides", true, 0, true, 1 );
 
-static void SubmitNrConfig( IMatRenderContext *pRenderContext )
+static int SubmitNrConfig( IMatRenderContext *pRenderContext )
 {
-	const int nConfig = ( r_dlss_nr_layers.GetInt() << DX12_NR_CONFIG_LAYERS_SHIFT ) |
+	const int layers = r_dlss_nr_apply_model.GetBool() || r_dlss_nr_debug_view.GetInt() ? r_dlss_nr_layers.GetInt() : 0;
+	const int nConfig = ( layers << DX12_NR_CONFIG_LAYERS_SHIFT ) |
+		( r_dlss_nr_resolution.GetInt() << UpscalerProviderDX12::NrResolutionShift ) |
 		( r_dlss_nr_preset.GetInt() << DX12_NR_CONFIG_PRESET_SHIFT ) |
 		( r_dlss_nr_style.GetInt() << DX12_NR_CONFIG_STYLE_SHIFT ) |
 		( r_dlss_nr_auto_mask.GetBool() ? DX12_NR_CONFIG_AUTO_MASK : 0 ) |
@@ -146,6 +149,7 @@ static void SubmitNrConfig( IMatRenderContext *pRenderContext )
 	pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_NR_LOCAL_TONE, r_dlss_nr_local_tone.GetFloat() );
 	pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_NR_SKIN_STRUCTURE, r_dlss_nr_skin_structure.GetFloat() );
 	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DX12_NR_CONFIG, nConfig );
+	return layers;
 }
 
 namespace
@@ -168,13 +172,14 @@ struct MaterialPass
 enum Target
 {
 	Resolve, Edges, Weights, Spatial, History0, History1, DepthClone, VelocityClone,
-	RrDiffuse, RrSpecular, RrNormal, RrHit, NrDepth, NrVelocity, NrDown, NrProxy, NrAnswer, NrDelta, NrOut0, NrOut1, TargetCount
+	RrDiffuse, RrSpecular, RrNormal, RrHit, NrDepth, NrVelocity, NrDown, NrProxy, NrAnswer, NrDelta, NrCorrected, TargetCount
 };
 CTextureReference s_Targets[TargetCount], s_AreaLut, s_SearchLut;
 // The texture the last temporal dispatch wrote; the post chain reads it instead of a copy back into the scene.
 static ITexture *s_ScaledOutput;
 Vector s_RasterJitter;
 int s_FrameMode, s_PriorMode, s_LastDispatchFrame = -1, s_LastNrCurve = -1;
+int s_LastNrWeight = 0, s_LastNrResolution = 0;
 uint32 s_JitterIndex, s_WriteHistory;
 double s_LastDispatchTime;
 
@@ -200,10 +205,10 @@ void CreateTargets()
 		{ "_rt_UpscaleHistory0", kHdr, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleHistory1", kHdr, RT_SIZE_FULL_FRAME_BUFFER },
 		{ "_rt_UpscaleDepth", IMAGE_FORMAT_R32F, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleRRVelocity", IMAGE_FORMAT_RG1616F, RT_SIZE_FULL_FRAME_BUFFER },
 		{ "_rt_UpscaleRRDiffuse", kHdr, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleRRSpecular", kHdr, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleRRNormalRoughness", kHdr, RT_SIZE_FULL_FRAME_BUFFER },
-		{ "_rt_UpscaleRRHitDistance", IMAGE_FORMAT_R32F, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleNRDepth", IMAGE_FORMAT_R32F, RT_SIZE_HDR },
-		{ "_rt_UpscaleNRVelocity", IMAGE_FORMAT_RG1616F, RT_SIZE_HDR }, { "_rt_UpscaleNRDown", kHdr, RT_SIZE_HDR }, { "_rt_UpscaleNRProxy", kHdr, RT_SIZE_HDR },
-		{ "_rt_UpscaleNRAnswer", kHdr, RT_SIZE_HDR }, { "_rt_UpscaleNRDelta", kHdr, RT_SIZE_HDR },
-		{ "_rt_UpscaleNROutput0", kHdr, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleNROutput1", kHdr, RT_SIZE_FULL_FRAME_BUFFER }
+		{ "_rt_UpscaleRRHitDistance", IMAGE_FORMAT_R32F, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleNRDepth", IMAGE_FORMAT_R32F, RT_SIZE_FULL_FRAME_BUFFER },
+		{ "_rt_UpscaleNRVelocity", IMAGE_FORMAT_RG1616F, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleNRDown", kHdr, RT_SIZE_FULL_FRAME_BUFFER },
+		{ "_rt_UpscaleNRProxy", kHdr, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleNRAnswer", kHdr, RT_SIZE_FULL_FRAME_BUFFER },
+		{ "_rt_UpscaleNRDelta", kHdr, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleNRCorrected", kHdr, RT_SIZE_FULL_FRAME_BUFFER }
 	};
 	for ( int i = 0; i < TargetCount; ++i )
 		s_Targets[i].Init( s_pGpu->CreateRenderTarget( { desc[i].name, 1, 1, desc[i].size, desc[i].format,
@@ -328,7 +333,7 @@ void SampleJitter( int mode, const CViewSetup &view )
 	s_RasterJitter.Init( RadicalInverse( phase, 2 ) - .5f, RadicalInverse( phase, 3 ) - .5f, 0.f );
 }
 
-bool RunNativeAA( IMatRenderContextDX12 &context, const SceneTargets &scene, ITexture *motion, ITexture *output,
+bool RunNativeAA( IMatRenderContextDX12 &context, ITexture *color, ITexture *motion, ITexture *output,
 	const SDK::Temporal &frame, bool inverted )
 {
 	const uint32 w = frame.width, h = frame.height;
@@ -340,9 +345,9 @@ bool RunNativeAA( IMatRenderContextDX12 &context, const SceneTargets &scene, ITe
 		{ float( frame.renderHeight ) }
 	};
 	ITexture *read = s_Targets[History0 + ( s_WriteHistory ^ 1u )], *write = s_Targets[History0 + s_WriteHistory];
-	return RunPass( context, Pass::SmaaEdges, w, h, { scene.color }, { s_Targets[Edges] }, constants ) &&
+	return RunPass( context, Pass::SmaaEdges, w, h, { color }, { s_Targets[Edges] }, constants ) &&
 		RunPass( context, Pass::SmaaWeights, w, h, { s_Targets[Edges], s_AreaLut, s_SearchLut }, { s_Targets[Weights] }, constants ) &&
-		RunPass( context, Pass::SmaaNeighborhood, w, h, { scene.color, s_Targets[Weights] }, { s_Targets[Spatial] }, constants ) &&
+		RunPass( context, Pass::SmaaNeighborhood, w, h, { color, s_Targets[Weights] }, { s_Targets[Spatial] }, constants ) &&
 		RunPass( context, Pass::SmaaTemporal, w, h, { s_Targets[Spatial], read, motion }, { output, write }, constants );
 }
 
@@ -386,68 +391,74 @@ bool RunRrGuides( IMatRenderContextDX12 &context, const SceneTargets &scene, SDK
 		{ s_Targets[RrDiffuse], s_Targets[RrSpecular], s_Targets[RrNormal], s_Targets[RrHit] }, constants );
 }
 
-void RunNeural( IMatRenderContext &context, IMatRenderContextDX12 &native, const SceneTargets &scene, ITexture *motion,
-	const SDK::Temporal &frame, bool inverted, bool haveModel )
+ITexture *RunNeural( IMatRenderContextDX12 &native, ITexture *color, ITexture *sceneDepth, ITexture *motion,
+	const SDK::Temporal &frame, bool inverted, bool haveModel, uint32 layers )
 {
 	const int curve = r_dlss_nr_reversible_mode.GetInt();
 	const int debug = r_dlss_nr_debug_view.GetInt();
-	const uint32 w = frame.width, h = frame.height;
-	const uint32 nrW = Max<uint32>( 1, w / SDK::NrDownsample ), nrH = Max<uint32>( 1, h / SDK::NrDownsample );
-	const bool scaled = w != frame.renderWidth || h != frame.renderHeight;
-	ITexture *depth = s_Targets[NrDepth], *input = scene.color;
-	if ( haveModel )
-	{
-		const float guideConstants[4][4] = {
-			{ float( nrW ), float( nrH ), float( w ), float( h ) },
-			{ 0, 0, 0, 0 }
-		};
-		if ( !RunPass( native, Pass::Depth, nrW, nrH, { scene.depth }, { depth }, guideConstants ) )
-			return;
-		if ( scaled )
-		{
-			if ( !RunPass( native, Pass::Motion, nrW, nrH, { motion }, { s_Targets[NrVelocity] }, guideConstants ) )
-				return;
-			motion = s_Targets[NrVelocity];
-		}
-	}
-	const float constants[4][4] = {
-		{ float( nrW ), float( nrH ), r_dlss_nr_white_point.GetFloat(), float( curve ) },
-		{ r_dlss_nr_transfer_strength.GetFloat(), r_dlss_nr_colour_strength.GetFloat(), r_dlss_nr_max_ratio.GetFloat(),
-			float( r_dlss_nr_apply_model.GetBool() ) },
-		{ float( debug ), float( r_dlss_nr_compare.GetInt() ), r_dlss_nr_compare_split.GetFloat(),
-			r_dlss_nr_compare_zoom.GetFloat() },
-		{ float( r_dlss_nr_compare_swap.GetBool() ) }
+	const uint32 w = frame.renderWidth, h = frame.renderHeight;
+	uint32 nrW, nrH;
+	SDK::NrExtent( w, h, r_dlss_nr_resolution.GetInt(), nrW, nrH );
+	if ( nrW < SDK::NrMinWidth || nrH < SDK::NrMinHeight )
+		return color;
+	ITexture *depth = s_Targets[NrDepth], *velocity = s_Targets[NrVelocity];
+	// All three inputs sample the same de-jittered grid, even at native scale.
+	if ( haveModel && ( !RunAligned( native, Pass::Depth, sceneDepth, depth, nrW, nrH, frame, true ) ||
+		!RunAligned( native, Pass::Motion, motion, velocity, nrW, nrH, frame, true ) ) )
+		return color;
+	const float down[4][4] = {
+		{ float( nrW ), float( nrH ), float( w ), float( h ) }, { frame.jitter[0], frame.jitter[1] }
 	};
-	const float downConstants[4][4] = { { float( nrW ), float( nrH ), float( w ), float( h ) } };
-	const float addConstants[4][4] = { { float( w ), float( h ), float( nrW ), float( nrH ) } };
-	if ( !RunPass( native, Pass::NrDownsample, nrW, nrH, { input }, { s_Targets[NrDown] }, downConstants ) )
-		return;
-	if ( !RunPass( native, Pass::NrEncode, nrW, nrH, { s_Targets[NrDown] }, { s_Targets[NrProxy] }, constants ) )
-		return;
-	ITexture *answer = haveModel ? static_cast<ITexture *>( s_Targets[NrAnswer] ) : s_Targets[NrProxy];
-	const SDK::Neural payload{ 0, nrW, nrH, inverted, frame.reset || s_LastNrCurve != curve };
+	const float edit[4][4] = {
+		{ float( nrW ), float( nrH ), r_dlss_nr_white_point.GetFloat(), float( curve ) },
+		{ r_dlss_nr_transfer_strength.GetFloat(), r_dlss_nr_colour_strength.GetFloat(), r_dlss_nr_max_ratio.GetFloat(), float( debug ) }
+	};
+	ITexture *proxy = s_Targets[NrProxy];
+	ITexture *answer = haveModel ? static_cast<ITexture *>( s_Targets[NrAnswer] ) : proxy;
+	if ( !RunPass( native, Pass::NrDownsample, nrW, nrH, { color }, { s_Targets[NrDown] }, down ) ||
+		!RunPass( native, Pass::NrEncode, nrW, nrH, { s_Targets[NrDown] }, { proxy }, edit ) )
+		return color;
 	if ( haveModel )
 	{
+		const SDK::Neural payload{ 0, nrW, nrH, inverted, frame.reset || s_LastNrCurve != curve };
 		const ExternalTextureDX12 resources[SDK::NrTextureCount] = {
-			{ s_Targets[NrProxy], kShaderRead }, { depth, kShaderRead }, { motion, kShaderRead }, { answer, kUav },
+			{ proxy, kShaderRead }, { depth, kShaderRead }, { velocity, kShaderRead }, { answer, kUav },
 		};
 		native.ExternalCommand( s_pCommands->neural, resources, ARRAYSIZE( resources ), &payload, sizeof( payload ) );
 	}
-	if ( !RunPass( native, Pass::NrDelta, nrW, nrH, { answer, s_Targets[NrDown] }, { s_Targets[NrDelta] }, constants ) )
-		return;
-	for ( uint32 i = 0, layers = haveModel ? r_dlss_nr_layers.GetInt() : 1; i < layers; ++i )
+	ITexture *delta = s_Targets[NrDelta];
+	if ( !RunPass( native, Pass::NrDelta, nrW, nrH, { answer, proxy }, { delta }, edit ) )
+		return color;
+	// Round the actual number of render pixels per model texel. A 1:1 grid
+	// needs only jitter restoration, which the final blend can do directly.
+	const bool filter = !debug && ( nrW != w || nrH != h );
+	if ( filter )
 	{
-		ITexture *output = s_Targets[NrOut0 + ( i & 1 )];
-		if ( !RunPass( native, Pass::NrAdd, w, h, { input, s_Targets[NrDelta] }, { output }, addConstants ) )
-			return;
-		input = output;
-		if ( i + 1 < layers && haveModel )
-		{
-			// The first layer owns D; later layers intentionally skip encode/model/compose.
-		}
+		const int radius = int( float( w * h ) / float( nrW * nrH ) + 0.5f );
+		const float nearFar = frame.cameraNear / frame.cameraFar;
+		float blur[4][4] = {
+			{ float( w ), float( h ), float( nrW ), float( nrH ) },
+			{ inverted ? nearFar : 1.f, inverted ? 1.f : nearFar, frame.jitter[0], frame.jitter[1] },
+			{ 1, float( radius ), r_dlss_nr_white_point.GetFloat() / 512.f, -2.88539f / ( radius * radius ) }
+		};
+		// Both sweeps use full render resolution. Reuse the downsample after encode.
+		ITexture *scratch = s_Targets[NrDown];
+		if ( !RunPass( native, Pass::NrBlur, w, h, { delta, depth, sceneDepth, color }, { scratch }, blur ) )
+			return color;
+		blur[2][0] = 0;
+		if ( !RunPass( native, Pass::NrBlur, w, h, { scratch, depth, sceneDepth, color }, { delta }, blur ) )
+			return color;
 	}
-	CopyToScene( context, input, w, h );
+	const float add[4][4] = {
+		{ float( w ), float( h ), float( nrW ), float( nrH ) },
+		{ float( layers ), float( debug ), float( r_dlss_nr_compare.GetInt() ), r_dlss_nr_compare_split.GetFloat() },
+		{ r_dlss_nr_compare_zoom.GetFloat(), float( r_dlss_nr_compare_swap.GetBool() ), r_dlss_nr_max_ratio.GetFloat(), float( filter ) },
+		{ frame.jitter[0], frame.jitter[1] }
+	};
+	if ( !RunPass( native, Pass::NrAdd, w, h, { color, delta }, { s_Targets[NrCorrected] }, add ) )
+		return color;
 	s_LastNrCurve = curve;
+	return s_Targets[NrCorrected];
 }
 }
 class CUpscalerDX12GameSystem : public CAutoGameSystem
@@ -653,17 +664,7 @@ bool UpscalerDX12_Dispatch( IMatRenderContext *context, const CViewSetup &view, 
 		if ( projection[2][2] != 0.f && projection[2][2] != projection[3][2] )
 			inverted = fabsf( projection[2][3] / projection[2][2] ) >
 				fabsf( ( projection[3][3] - projection[2][3] ) / ( projection[2][2] - projection[3][2] ) );
-		if ( softwareAA )
-		{
-			ready = RunNativeAA( *native, *scene, motion, output, frame, inverted );
-			if ( ready )
-			{
-				if ( !PostProcessDX12_Active() )
-					CopyToScene( *context, output, frame.width, frame.height );
-				s_WriteHistory ^= 1u;
-			}
-		}
-		else if ( s_FrameMode && s_pCommands && output && !output->IsError() )
+		if ( !softwareAA && s_FrameMode && s_pCommands && output && !output->IsError() )
 		{
 			if ( s_FrameMode == 2 || s_FrameMode == 7 || ( s_FrameMode == 4 && scaled ) )
 			{
@@ -681,12 +682,12 @@ bool UpscalerDX12_Dispatch( IMatRenderContext *context, const CViewSetup &view, 
 				ready = rrGuides;
 			}
 		}
-		else
+		else if ( !softwareAA )
 			ready = false;
 	}
 
 	// This ordered marker disarms raster jitter and prepares SDK features, not a shader pass.
-	SubmitNrConfig( context );
+	const int layers = SubmitNrConfig( context );
 	context->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_RENDER_WIDTH, scaled ? float( view.width ) : 0.f );
 	context->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_RENDER_HEIGHT, scaled ? float( view.height ) : 0.f );
 	context->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_NEAR, view.zNear );
@@ -694,10 +695,26 @@ bool UpscalerDX12_Dispatch( IMatRenderContext *context, const CViewSetup &view, 
 	context->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_FOV_Y, frame.fovY );
 	context->SetIntRenderingParameter( INT_RENDERPARM_DX12_UPSCALE_DISPATCH,
 		DX12_UPSCALE_DISPATCH_RUN | ( ready ? DX12_UPSCALE_DISPATCH_INPUTS : 0 ) );
+	ITexture *aaInput = ready ? scene->color : nullptr;
+	frame.reset |= layers != s_LastNrWeight || ( layers && r_dlss_nr_resolution.GetInt() != s_LastNrResolution );
+	s_LastNrWeight = layers;
+	s_LastNrResolution = r_dlss_nr_resolution.GetInt();
+	if ( ready && layers )
+	{
+		const bool model = s_pCommands && ( UpscalerDX12_Capabilities() & DX12_UPSCALE_CAP_NR ) != 0;
+		if ( model || r_dlss_nr_debug_view.GetInt() == 1 )
+			aaInput = RunNeural( *native, scene->color, scene->depth, motion, frame, inverted, model, layers );
+	}
+	if ( ready && softwareAA )
+	{
+		ready = RunNativeAA( *native, aaInput, motion, output, frame, inverted );
+		if ( ready )
+			s_WriteHistory ^= 1u;
+	}
 	if ( ready && !softwareAA )
 	{
 		const ExternalTextureDX12 resources[SDK::TemporalTextureCount] = {
-			{ scene->color, kShaderRead }, { s_FrameMode == 3 ? scene->depth : nullptr, kShaderRead },
+			{ aaInput, kShaderRead }, { s_FrameMode == 3 ? scene->depth : nullptr, kShaderRead },
 			{ typedDepth, kShaderRead }, { motion, kShaderRead }, { typedVelocity, kShaderRead }, { output, kUav },
 			{ rrGuides ? static_cast<ITexture *>( s_Targets[RrDiffuse] ) : nullptr, kShaderRead },
 			{ rrGuides ? static_cast<ITexture *>( s_Targets[RrSpecular] ) : nullptr, kShaderRead },
@@ -709,20 +726,15 @@ bool UpscalerDX12_Dispatch( IMatRenderContext *context, const CViewSetup &view, 
 		native->ExternalCommand( s_pCommands->temporal, resources, ARRAYSIZE( resources ), &frame, sizeof( frame ) );
 		if ( s_FrameMode == 3 )
 			context->EndPIXEvent();
-		// The post chain reads the upscaler's own target; only frames it will not consume need the scene copy.
-		if ( !PostProcessDX12_Active() )
-			CopyToScene( *context, output, frame.width, frame.height );
 	}
-	const bool haveModel = s_pCommands && ( UpscalerDX12_Capabilities() & DX12_UPSCALE_CAP_NR ) != 0;
-	// Show the display-referred proxy without running NGX when the diagnostic is requested on a non-RTX GPU.
-	if ( ready && r_dlss_nr_layers.GetInt() && ( haveModel || r_dlss_nr_debug_view.GetInt() == 1 ) )
-		RunNeural( *context, *native, *scene, motion, frame, inverted, haveModel );
 	if ( ready )
 	{
+		if ( !PostProcessDX12_Active() )
+			CopyToScene( *context, output, frame.width, frame.height );
 		s_LastDispatchFrame = gpGlobals->framecount;
 		s_PriorMode = s_FrameMode;
 	}
-	// The post chain reads the upscaler's own target instead of a copy of it back into the scene.
+	// Post-processing reads the resolved image with any successful NR edit.
 	s_ScaledOutput = ready ? output : nullptr;
 	s_bResetPending = !ready;
 	s_RasterJitter.Init();

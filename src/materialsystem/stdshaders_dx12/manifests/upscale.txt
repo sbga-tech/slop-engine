@@ -17,6 +17,8 @@ upscale_nr_downsample_cs51.fxc cs upscale_nr_downsample_cs51 native -
 # noparity upscale_nr_downsample_cs51 - native-only
 upscale_nr_delta_cs51.fxc cs upscale_nr_delta_cs51 native -
 # noparity upscale_nr_delta_cs51 - native-only
+upscale_nr_blur_cs51.fxc cs upscale_nr_blur_cs51 native -
+# noparity upscale_nr_blur_cs51 - native-only
 upscale_nr_add_cs51.fxc cs upscale_nr_add_cs51 native -
 # noparity upscale_nr_add_cs51 - native-only
 masked_clear_vs51.fxc vs masked_clear_vs51 native -

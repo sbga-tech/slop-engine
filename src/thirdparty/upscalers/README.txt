@@ -41,10 +41,10 @@ DLSS / DLAA
 DLSS-NR
   Not publicly distributed. The build that runs on RTX 40 series is a modified third-party build that must not be
   committed; see dlssnr/NOTICE.txt. Calls go through nvngx.dll_dlssnr_dx12.dll, which the shaderapidx12 build produces.
-  NR runs on the temporal provider's anti-aliased output, before the HUD. Each layer encodes a display-referred
-  proxy and composes the result back onto the HDR scene. For scaled DLSS, FSR and XeSS, a single compute pass
-  maps the jittered render viewport's depth and UV motion onto the output grid for all layers. At native scale
-  (including SMAA T2x) no alignment pass or alignment textures are needed.
+  NR runs once on a de-jittered copy of the HDR scene before temporal AA. NR resolution
+  (r_dlss_nr_resolution, default 50%) is relative to the render viewport, with a 320x180 model
+  minimum. The depth-aware blur radius is 4 render pixels at 50%, 2 at 75%, and zero at 100%.
+  Layers multiply the correction before AA. Use r_dlss_nr_compare 1 for side by side or 2 for a wipe.
 
 Verified builds
 ---------------

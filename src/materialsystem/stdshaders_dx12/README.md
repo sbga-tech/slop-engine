@@ -1798,8 +1798,12 @@ The client submits the render size as `FLOAT_RENDERPARM_DX12_UPSCALE_RENDER_WIDT
 colour, depth and motion vectors from the top-left render rectangle of the scene-sized targets and writes a scene-sized
 output (a record-time rejection bilinear-stretches the rectangle instead). After the dispatch `CViewRender::RenderView`
 switches to the unscaled viewport, so velocity blur, overlays, post-processing and the HUD run at full resolution;
-`motion_blur_mv_ps51` reads velocities through `$velocityregion` (the 3D render size). DLSS-NR runs only at native scale,
-and frame generation keeps the native render size. A scale whose provider feature fails is dropped (native) until
+`motion_blur_mv_ps51` reads velocities through `$velocityregion` (the 3D render size). DLSS-NR uses the pre-AA render
+rectangle at native and reduced scales. The model samples a de-jittered grid (`r_dlss_nr_resolution` percent per axis).
+The depth-aware blur radius on the full render grid is the rounded number of render pixels per model texel:
+4 pixels at 50% (default), 2 at 75%. At 100% both blur passes are skipped; the blend restores jitter directly.
+`r_dlss_nr_layers` scales the correction before temporal AA. Frame generation keeps the native render size.
+A scale whose provider feature fails is dropped (native) until
 `r_upscaler` or `r_upscaler_scale` changes.
 
 `IShaderAPIDX12::AdapterPerformanceTier` classifies the adapter at device creation: integrated/UMA, software, under

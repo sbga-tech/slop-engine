@@ -1,4 +1,5 @@
 // Transfer the model's luminance/chroma edit to scene-linear HDR without baking in the proxy shoulder.
+#define NR_COMPOSE
 #include "upscale_nr_proxy.hlsli"
 
 Texture2D<float4> gProxy : register(t0);

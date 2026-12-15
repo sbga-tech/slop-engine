@@ -1978,6 +1978,10 @@ static const Choice_t kNrLayers[] =
 };
 static_assert( ARRAYSIZE( kNrLayers ) == DX12_NR_MAX_LAYERS + 1, "List every supported DLSS-NR layer count" );
 
+static const Choice_t kNrResolution[] = {
+	{ "50%", { 50 } }, { "75%", { 75 } }, { "100%", { 100 } }
+};
+
 static const Choice_t kNrPreset[] =
 {
 	{ "#GraphicsOptions_Default", { 0 } },
@@ -2056,6 +2060,7 @@ static const RowDef_t g_Rows[] =
 	{ "#GraphicsOptions_RenderScale", TAB_UPSCALING, ROW_COMBO, { "r_upscaler_scale" }, kRenderScale, ARRAYSIZE( kRenderScale ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
 
 	{ "#GraphicsOptions_NrLayers", TAB_NEURAL, ROW_COMBO, { "r_dlss_nr_layers" }, kNrLayers, ARRAYSIZE( kNrLayers ), 0, 0, 0, "#GraphicsOptions_NrLayersNote", ROWF_DX12_ONLY | ROWF_DLSS_NR },
+	{ "#GraphicsOptions_NrResolution", TAB_NEURAL, ROW_COMBO, { "r_dlss_nr_resolution" }, kNrResolution, ARRAYSIZE( kNrResolution ), 0, 0, 0, "#GraphicsOptions_NrResolutionNote", ROWF_DX12_ONLY | ROWF_DLSS_NR },
 	{ "#GraphicsOptions_NrPreset", TAB_NEURAL, ROW_COMBO, { "r_dlss_nr_preset" }, kNrPreset, ARRAYSIZE( kNrPreset ), 0, 0, 0, NULL, ROWF_DX12_ONLY | ROWF_DLSS_NR },
 	{ "#GraphicsOptions_NrStyle", TAB_NEURAL, ROW_COMBO, { "r_dlss_nr_style" }, kNrStyle, ARRAYSIZE( kNrStyle ), 0, 0, 0, NULL, ROWF_DX12_ONLY | ROWF_DLSS_NR },
 	{ "#GraphicsOptions_NrIntensity", TAB_NEURAL, ROW_SLIDER, { "r_dlss_nr_intensity" }, NULL, 0, 0, 2, 0.05f, NULL, ROWF_DX12_ONLY | ROWF_DLSS_NR },
@@ -2306,6 +2311,8 @@ protected:
 	virtual void PerformLayout()
 	{
 		BaseClass::PerformLayout();
+		// The live preview resizes each row after the retail resource placed its children.
+		ResetSliderPosAndDefaultMarkers();
 		Label *value = dynamic_cast<Label *>( FindChildByName( "LblSliderText" ) );
 		Panel *bar = FindChildByName( "PrgValue" );
 		if ( !value || !bar )

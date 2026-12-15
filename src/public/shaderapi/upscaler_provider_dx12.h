@@ -9,8 +9,15 @@ namespace UpscalerProviderDX12
 {
 constexpr uint32 ShaderReadState = 0xc0u;
 constexpr uint32 UnorderedAccessState = 0x08u;
-// Fixed clean-room NR reduction chosen for the minimum supported model extent and stable cost.
-constexpr uint32 NrDownsample = 4;
+// Percentage of the active pre-AA viewport. The model and its guides share this extent.
+constexpr uint32 NrResolutionShift = 20, NrMinWidth = 320, NrMinHeight = 180;
+inline void NrExtent( uint32 w, uint32 h, uint32 percent, uint32 &nrWidth, uint32 &nrHeight )
+{
+	// Preserve aspect when raising a small request to the model's supported minimum.
+	percent = Min( 100u, Max( percent, Max( ( NrMinWidth * 100 + w - 1 ) / w, ( NrMinHeight * 100 + h - 1 ) / h ) ) );
+	nrWidth = w * percent / 100;
+	nrHeight = h * percent / 100;
+}
 
 enum TemporalTexture : uint32
 {

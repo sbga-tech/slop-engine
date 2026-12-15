@@ -3,9 +3,11 @@ cbuffer NRProxy : register(b0, space1)
 {
     float4 gImage; // width, height, paper white, curve
 #ifndef NR_ENCODE_ONLY
-    float4 gEdit; // strength, chroma strength, limit, apply model
+    float4 gEdit; // strength, chroma strength, limit, diagnostic view
+#ifdef NR_COMPOSE
     float4 gCompare; // debug view, comparison, split position, zoom
     float4 gOptions; // swap sides
+#endif
 #endif
 };
 

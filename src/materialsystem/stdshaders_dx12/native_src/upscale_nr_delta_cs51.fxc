@@ -1,37 +1,36 @@
-// Compute D = B(NR(down)) - B(down) with the same fixed 3x3 Gaussian on both.
-// The model answer is display-referred; DecodeProxy puts it back in scene-linear HDR.
+// Transfer the model's change in exposure and chromaticity, not its low-resolution RGB.
 #include "upscale_nr_proxy.hlsli"
 Texture2D<float4> gAnswer : register(t0);
-Texture2D<float4> gDown : register(t1);
+Texture2D<float4> gProxy : register(t1);
 RWTexture2D<float4> gDelta : register(u0);
 
-float4 Blur(Texture2D<float4> image, int2 p, int2 limit)
+float4 Difference(int2 p)
 {
-    const float weights[3] = { 0.25, 0.5, 0.25 };
-    float4 result = 0;
-    [unroll] for (int y = -1; y <= 1; ++y)
-        [unroll] for (int x = -1; x <= 1; ++x)
-            result += image.Load(int3(clamp(p + int2(x, y), 0, limit), 0)) * weights[x + 1] * weights[y + 1];
-    return result;
-}
+    float3 src = gProxy.Load(int3(p, 0)).rgb;
+    float3 dst = gAnswer.Load(int3(p, 0)).rgb;
+    if (gEdit.w == 1) return float4(FromSRGB(saturate(src)) * gImage.z, 0);
+    if (gEdit.w == 2) return float4(FromSRGB(saturate(dst)) * gImage.z, 0);
+    float3 before = DecodeProxy(src);
+    float3 after = DecodeProxy(dst);
+    if (gEdit.w == 3) return float4(saturate(0.5 + (after - before) * 20 / gImage.z) * gImage.z, 0);
 
-float4 BlurAnswer(int2 p, int2 limit)
-{
-    const float weights[3] = { 0.25, 0.5, 0.25 };
-    float4 result = 0;
-    [unroll] for (int y = -1; y <= 1; ++y)
-        [unroll] for (int x = -1; x <= 1; ++x)
-        {
-            float4 answer = gAnswer.Load(int3(clamp(p + int2(x, y), 0, limit), 0));
-            result += float4(DecodeProxy(answer.rgb), answer.a) * weights[x + 1] * weights[y + 1];
-        }
-    return result;
+    const float3 luma = float3(0.2126, 0.7152, 0.0722);
+    float y0 = dot(before, luma), y1 = dot(after, luma);
+    float floorY = gImage.z / 512;
+    float guide = log2(y0 + floorY);
+    float stops = log2(y1 + floorY) - guide;
+    // Red and blue relative to luminance determine the remaining green channel.
+    // Fade unreliable chroma near black instead of amplifying proxy quantization.
+    float2 tint = (after.rb - y1) / max(y1, floorY) - (before.rb - y0) / max(y0, floorY);
+    tint *= min(y0, y1) / (min(y0, y1) + floorY);
+    float limit = log2(gEdit.z);
+    float3 edit = float3(clamp(stops, -limit, limit), tint * gEdit.y);
+    return float4(edit * gEdit.x, guide);
 }
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
     if (any(id.xy >= uint2(gImage.xy))) return;
-    int2 limit = int2(gImage.xy) - 1;
-    gDelta[id.xy] = BlurAnswer(id.xy, limit) - Blur(gDown, id.xy, limit);
+    gDelta[id.xy] = Difference(id.xy);
 }

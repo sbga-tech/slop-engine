@@ -1,19 +1,66 @@
-// Add the fixed clean-room NR delta to a full-resolution layer input.
+// Filtered edits already share the jittered grid. Unfiltered edits still need its raster offset.
 cbuffer NRAdd : register(b0, space1)
 {
-    float4 gSize; // output width/height, delta width/height
+    float4 gSize; // active render extent, model extent
+    float4 gEdit; // layers, debug, comparison mode, split
+    float4 gView; // zoom, swap, maximum combined brightness ratio, filtered
+    float4 gRasterOffset;
 };
 Texture2D<float4> gInput : register(t0);
 Texture2D<float4> gDelta : register(t1);
 RWTexture2D<float4> gOutput : register(u0);
 SamplerState LinearSampler : register(s1);
 
+// Apply a common gain so the full-resolution texture and hue survive the blend.
+// Roll off the accumulated edit smoothly; clipping RGB independently shifts hue.
+float3 ApplyEdit(float3 base, float3 edit)
+{
+    float limit = log2(gView.z);
+    float stops = edit.x * gEdit.x;
+    float gain = exp2(stops * limit * rsqrt(max(limit * limit + stops * stops, 1e-10)));
+    float3 lit = base * gain;
+
+    const float3 luma = float3(0.2126, 0.7152, 0.0722);
+    float2 rb = edit.yz * gEdit.x;
+    float3 tint = float3(rb.x, -dot(rb, luma.rb) / luma.g, rb.y);
+    // Bound saturation in luminance-relative units, then shorten the entire
+    // chroma vector if any channel would leave gamut. Tint has zero luminance.
+    tint *= dot(lit, luma) * rsqrt(1 + 16 * dot(tint, tint));
+    float3 room = (lit + 1e-8) / max(-tint, 1e-8);
+    float scale = min(1, min(room.x, min(room.y, room.z)));
+    return clamp(lit + scale * tint, 0, 65504);
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
     if (any(id.xy >= uint2(gSize.xy))) return;
     float2 uv = (id.xy + 0.5) / gSize.xy;
-    float4 input = gInput.Load(int3(id.xy, 0));
-    float4 delta = gDelta.SampleLevel(LinearSampler, uv, 0);
-    gOutput[id.xy] = float4(max(input.rgb + delta.rgb, 0), input.a);
+    bool edited = true;
+    if (gEdit.z == 1)
+    {
+        edited = uv.x >= 0.5;
+        uv = 0.5 + (float2(frac(uv.x * 2), uv.y) - 0.5) * float2(1, 2) / gView.x;
+        if (any(uv < 0) || any(uv >= 1)) { gOutput[id.xy] = float4(0, 0, 0, 1); return; }
+    }
+    else if (gEdit.z == 2) edited = uv.x >= gEdit.w;
+    if (gEdit.z != 0 && gView.y != 0) edited = !edited;
+    uint2 pixel = gEdit.z == 1 ? min(uint2(uv * gSize.xy), uint2(gSize.xy) - 1) : id.xy;
+    float4 scene = gInput.Load(int3(pixel, 0));
+    if (edited)
+    {
+        float3 delta;
+        [branch] if (gView.w != 0)
+            delta = gDelta.Load(int3(pixel, 0)).rgb;
+        else
+        {
+            uint width, height;
+            gDelta.GetDimensions(width, height);
+            float2 pos = (pixel + 0.5 - gRasterOffset.xy) * (gSize.zw / gSize.xy);
+            float2 coord = clamp(pos, 0.5, gSize.zw - 0.5) / float2(width, height);
+            delta = gDelta.SampleLevel(LinearSampler, coord, 0).rgb;
+        }
+        scene.rgb = gEdit.y != 0 ? delta : ApplyEdit(max(scene.rgb, 0), delta);
+    }
+    gOutput[id.xy] = scene;
 }

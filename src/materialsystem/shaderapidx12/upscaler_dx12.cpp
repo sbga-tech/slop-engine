@@ -1071,7 +1071,7 @@ uint32_t CUpscalerDX12::EvaluateNr( ID3D12GraphicsCommandList *pList, ID3D12Reso
 {
 	using namespace UpscalerProviderDX12;
 	if ( !m_pNrChain || d.layer >= m_pNrChain->layers || d.width != m_pNrChain->width ||
-	    d.height != m_pNrChain->height || m_TemporalError )
+	    d.height != m_pNrChain->height )
 		return kReplayNoContext;
 	NVSDK_NGX_Parameter *p = m_pNgxApi->caps;
 	NrChain &chain = *m_pNrChain;
@@ -1410,6 +1410,8 @@ void CShaderAPIDX12::PrepareUpscalerNr( uint32 width, uint32 height )
 		nStatus = -1;
 		return;
 	}
+	UpscalerProviderDX12::NrExtent( width, height,
+	    Field( nConfig, UpscalerProviderDX12::NrResolutionShift, 7 ), width, height );
 	const float *f = m_RenderingFloats;
 	DlssNrTuningDX12 tuning;
 	tuning.preset = Min( Field( nConfig, DX12_NR_CONFIG_PRESET_SHIFT, 4 ), 3u );
@@ -1420,7 +1422,8 @@ void CShaderAPIDX12::PrepareUpscalerNr( uint32 width, uint32 height )
 	tuning.skinStructure = ClampFinite( f[FLOAT_RENDERPARM_DX12_NR_SKIN_STRUCTURE], -1.f, 2.f );
 	tuning.autoMask = ( nConfig & DX12_NR_CONFIG_AUTO_MASK ) != 0;
 	tuning.uiCorrection = ( nConfig & DX12_NR_CONFIG_UI_CORRECTION ) != 0;
-	if ( !m_Upscaler.NrReady( tuning, nLayers, width, height ) )
+	// All correction weights share the same single model evaluation and history.
+	if ( !m_Upscaler.NrReady( tuning, 1, width, height ) )
 	{
 		// A failed configuration is not retried every frame; any change to it is.
 		if ( m_bUpscalerNrFailed && m_UpscalerNrFailedTuning == tuning && m_nUpscalerNrFailedLayers == nLayers &&
@@ -1430,7 +1433,7 @@ void CShaderAPIDX12::PrepareUpscalerNr( uint32 width, uint32 height )
 			return;
 		}
 		ReleaseUpscalerNr();
-		if ( !m_pDevice->CommandList() || !m_Upscaler.PrepareNr( tuning, nLayers, width, height, m_pDevice->Queue() ) )
+		if ( !m_pDevice->CommandList() || !m_Upscaler.PrepareNr( tuning, 1, width, height, m_pDevice->Queue() ) )
 		{
 			m_bUpscalerNrFailed = true;
 			m_UpscalerNrFailedTuning = tuning;
@@ -1652,8 +1655,7 @@ void CShaderAPIDX12::DispatchUpscaler( int nFlags )
 		if ( !m_Upscaler.PrepareFeature( desc, m_pDevice->Queue() ) )
 			return reject( -2 );
 	}
-	PrepareUpscalerNr( Max<uint32>( 1, width / UpscalerProviderDX12::NrDownsample ),
-	    Max<uint32>( 1, height / UpscalerProviderDX12::NrDownsample ) );
+	PrepareUpscalerNr( renderWidth, renderHeight );
 	m_nUpscalerQueuedFrame = m_nFrameCounter;
 	status = 1 | ( static_cast<int>( m_UpscalerKind ) << 8 );
 }

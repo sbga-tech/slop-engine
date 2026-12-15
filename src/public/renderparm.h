@@ -47,7 +47,7 @@ enum RenderParamInt_t
 	INT_RENDERPARM_DX12_UPSCALE_STATUS,   // backend-owned: 0 off/unevaluated, 1|(kind<<8) active (DLSS 1, FSR 2, XeSS 3, SMAA T2x 4, RR 5),
 	                                      // -1 no provider, -2 feature creation failed, -3 MSAA, -4 wrong target/owner,
 	                                      // -5 no motion resolve this frame, -6 provider replay error.
-	// DLSS-NR layers chained after the temporal AA dispatch (layer N+1 is fed layer N's output).
+	// DLSS-NR layers scale a filtered correction before temporal AA.
 	INT_RENDERPARM_DX12_NR_CONFIG,        // DX12_NR_CONFIG_* bit fields; 0 layers disables NR.
 	INT_RENDERPARM_DX12_NR_STATUS,        // backend-owned: 0 off, N > 0 layers active, -1 unavailable, -2 creation failed,
 	                                      // -3 no temporal AA dispatch this frame, -6 replay error.
@@ -98,7 +98,7 @@ enum RenderParamFloat_t
 	FLOAT_RENDERPARM_DX12_UPSCALE_FOV_Y,	// vertical field of view, radians
 	FLOAT_RENDERPARM_DX12_UPSCALE_NEAR,
 	FLOAT_RENDERPARM_DX12_UPSCALE_FAR,
-	// DLSS-NR model tuning (read when each layer's feature is created; a change rebuilds the chain).
+	// DLSS-NR model tuning (read at feature creation).
 	FLOAT_RENDERPARM_DX12_NR_INTENSITY,
 	FLOAT_RENDERPARM_DX12_NR_LOCAL_STRUCTURE,
 	FLOAT_RENDERPARM_DX12_NR_LOCAL_TONE,

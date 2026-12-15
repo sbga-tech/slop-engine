@@ -54,7 +54,7 @@ struct UpscalerFeatureDescDX12
 	bool operator!=( const UpscalerFeatureDescDX12 &o ) const { return !( *this == o ); }
 };
 
-// DLSS-NR model tuning. The model reads these once, while each layer's feature is created; a change rebuilds the chain.
+// DLSS-NR tuning is read at feature creation. Changing the correction weight alone reuses the feature.
 struct DlssNrTuningDX12
 {
 	uint32_t preset = 0, style = 0;

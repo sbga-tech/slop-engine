@@ -47,7 +47,7 @@ BEGIN_VS_SHADER_FLAGS( DX12_Upscale, "DX12 temporal reconstruction passes", SHAD
 			for ( int i = 0; i < layout.inputs; ++i )
 			{
 				TextureViewDX12 view;
-				if ( ( pass == Depth && i == 0 ) || ( pass == RrGuides && i == 4 ) )
+				if ( ( pass == Depth && i == 0 ) || ( pass == NrBlur && i == 2 ) || ( pass == RrGuides && i == 4 ) )
 					view.format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
 				if ( pass == RrGuides && i == 3 )
 				{
