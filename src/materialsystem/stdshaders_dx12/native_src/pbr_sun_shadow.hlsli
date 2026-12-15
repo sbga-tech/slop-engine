@@ -51,7 +51,7 @@ cbuffer DX12LightingViewConstantsV1 : register( b0, space2 )
 	float4 cSunRadiance;            // rgb styled linear irradiance, w = tan(sun angular radius)
 	float4 cSunTravel;              // xyz light->receiver, w = eye distance where the cascades end
 	float4 cSunBasisX;              // xyz stable light-space X, w = eye distance where their fade starts
-	float4 cSunBasisY;              // xyz stable light-space Y, w = 0
+	float4 cSunBasisY;              // xyz stable light-space Y, w = contact tile start in cascade 0 depth (0 absent)
 	float4 cEyePosition;            // xyz; w = CSM near n
 	float4 cViewForward;            // xyz; w = shadow filter dither control
 	float4 cCascadeSplits;          // per-cascade slope-scaled depth bias
@@ -182,6 +182,7 @@ struct ShadowMapSunChart
 	float4 clipAxisX, clipAxisY;
 	float4 clipPlaneX, clipPlaneY;
 	float2 depthGradient;
+	float contactStart;
 	bool planeValid;
 	bool valid;
 };
@@ -203,6 +204,7 @@ ShadowMapSunChart ShadowMap_MakeSunChart( uint mapIndex, float3 p, float3 normal
 	if ( cascade )
 	{
 		worldToClip = (row_major float3x4)cSunWorldToClip[mapIndex];
+		if ( mapIndex == 0 ) c.contactStart = cSunBasisY.w;
 		c.rect = cCascadeRects[mapIndex];
 	}
 	else
@@ -373,15 +375,12 @@ struct ShadowMapSunBlockers
 {
 	float sum;
 	uint count;
-	float nearest, farthest;
 };
-ShadowMapSunBlockers ShadowMap_SunBlockers( ShadowMapSunChart c, Texture2D<float> map, float searchRadius )
+ShadowMapSunBlockers ShadowMap_SunBlockers( ShadowMapSunChart c, Texture2D<float> map, float searchRadius, float endDepth )
 {
 	const ShadowMapSunPass pass = ShadowMap_SunPass( c, searchRadius, 0.0 );
 	ShadowMapSunBlockers b = (ShadowMapSunBlockers)0;
-	b.farthest = 1.0;
 	const float2 centerPixel = pass.pixel;
-	float depthRange = c.depth.y - c.depth.x;
 	[loop] for ( uint base = 0; base < DX12_SUN_PCSS_BLOCKER_TAPS; base += 4 )
 	{
 		[unroll] for ( uint tap = 0; tap < 4; ++tap )
@@ -394,21 +393,18 @@ ShadowMapSunBlockers ShadowMap_SunBlockers( ShadowMapSunChart c, Texture2D<float
 			// Reference is on the ACTUAL point-loaded texel center, not the Vogel ray.
 			float2 loadedOffset = float2( texel ) + 0.5 - centerPixel;
 			float reference = ShadowMap_SunTap( c, loadedOffset, true ).z;
-			if ( stored < 1.0 && stored < reference )
+			if ( stored < endDepth && stored < reference )
 			{
-				b.sum += c.depth.x + stored * depthRange;
+				b.sum += reference - stored;
 				++b.count;
-				b.nearest = max( b.nearest, stored );
-				b.farthest = min( b.farthest, stored );
 			}
 		}
 	}
 	return b;
 }
-// One plane-corrected bilinear PCSS tap, evaluated three ways from one set of loads: x every blocker, y only
-// near-layer blockers (stored >= splitStored), z only far-layer blockers.
-float3 ShadowMap_SunCompareLayers( ShadowMapSunChart c, Texture2D<float> map, ShadowMapSunPass pass, float2 disk,
-	float splitStored )
+// The full chart includes both layers. Exclude contact texels from its soft
+// shadow before interpolation, not after the four depth comparisons have mixed.
+float ShadowMap_SunVisibilityTap( ShadowMapSunChart c, Texture2D<float> map, ShadowMapSunPass pass, float2 disk, float endDepth )
 {
 	float2 pixel = pass.pixel + disk.x * pass.pixelU + disk.y * pass.pixelV;
 	int2 first = int2( floor( pixel ) ) + int2( c.rect.xy );
@@ -416,25 +412,26 @@ float3 ShadowMap_SunCompareLayers( ShadowMapSunChart c, Texture2D<float> map, Sh
 	float2 fraction = frac( pixel );
 	float firstReference = pass.depth + disk.x * pass.depthU + disk.y * pass.depthV - dot( c.depthGradient, fraction );
 	float4 references = firstReference + float4( 0.0, c.depthGradient.x, c.depthGradient.y, c.depthGradient.x + c.depthGradient.y );
-	float4 lit = float4( references <= stored );
-	float4 nearBlocker = float4( stored >= splitStored );
-	float4 weights = float4( ( 1.0 - fraction.x ) * ( 1.0 - fraction.y ), fraction.x * ( 1.0 - fraction.y ),
-		( 1.0 - fraction.x ) * fraction.y, fraction.x * fraction.y );
-	return float3( dot( lit, weights ), dot( max( lit, 1.0 - nearBlocker ), weights ), dot( max( lit, nearBlocker ), weights ) );
+	float4 lit = float4( min( references, endDepth ) <= stored );
+	return lerp( lerp( lit.x, lit.y, fraction.x ), lerp( lit.z, lit.w, fraction.x ), fraction.y );
 }
-float3 ShadowMap_SunFilter( ShadowMapSunChart c, Texture2D<float> map, float filterRadius, float splitStored )
+float ShadowMap_SunLayer( ShadowMapSunChart c, Texture2D<float> map, float endDepth, inout float2 diagnostics )
 {
-	const ShadowMapSunPass pass = ShadowMap_SunPass( c, filterRadius, 0.5 );
-	float3 visibility = 0.0;
+	float depthScale = ( c.depth.y - c.depth.x ) / c.depth.z;
+	float searchRadius = ShadowMap_CappedRadius( cSunRadiance.w, c.clipCenter.z * depthScale );
+	ShadowMapSunBlockers b = ShadowMap_SunBlockers( c, map, searchRadius, endDepth );
+	if ( !b.count ) return 1.0;
+	float radius = ShadowMap_CappedRadius( cSunRadiance.w, b.sum * depthScale / float( b.count ) );
+	diagnostics = max( diagnostics, float2( float( b.count ) / DX12_SUN_PCSS_BLOCKER_TAPS, radius / DX12_SHADOW_PCSS_MAX_TEXELS ) );
+	const ShadowMapSunPass pass = ShadowMap_SunPass( c, radius, 0.5 );
+	float visibility = 0.0;
 	[loop] for ( uint base = 0; base < DX12_SUN_PCSS_FILTER_TAPS; base += 2 )
 	{
 		[unroll] for ( uint tap = 0; tap < 2; ++tap )
-			visibility += ShadowMap_SunCompareLayers( c, map, pass, g_ShadowFilterDisk[base + tap], splitStored );
+			visibility += ShadowMap_SunVisibilityTap( c, map, pass, g_ShadowFilterDisk[base + tap], endDepth );
 	}
 	return visibility / DX12_SUN_PCSS_FILTER_TAPS;
 }
-static const float DX12_SUN_PCSS_LAYER_RATIO_START = 6.0;
-static const float DX12_SUN_PCSS_LAYER_RATIO_WIDTH = 4.0;
 // Called with a valid chart only, so the map validity is evaluated once.
 float SampleSunPCSS( ShadowMapSunChart c, Texture2D<float> map, out float2 diagnostics )
 {
@@ -448,27 +445,22 @@ float SampleSunPCSS( ShadowMapSunChart c, Texture2D<float> map, out float2 diagn
 	if ( pcss ) pcss = ShadowMap_SunPreflight( c, DX12_SHADOW_GUARD_TEXELS );
 	if ( pcss )
 	{
-		float searchRadius = ShadowMap_CappedRadius( cSunRadiance.w, max( 0.0, c.centerAxial - c.depth.x ) / c.depth.z );
-		ShadowMapSunBlockers b = ShadowMap_SunBlockers( c, map, searchRadius );
-		diagnostics.x = float( b.count ) / DX12_SUN_PCSS_BLOCKER_TAPS;
-		if ( b.count > 0 )
+		float split = c.contactStart;
+		bool layered = split > 0.0 && c.clipCenter.z > split;
+		result = ShadowMap_SunLayer( c, map, layered ? split : 1.0, diagnostics );
+		[branch] if ( layered && result > 0.0 )
 		{
-			float depthRange = c.depth.y - c.depth.x;
-			float meanBlocker = b.sum / float( b.count );
-			float filterRadius = ShadowMap_CappedRadius( cSunRadiance.w, max( 0.0, c.centerAxial - meanBlocker ) / c.depth.z );
-			diagnostics.y = filterRadius / DX12_SHADOW_PCSS_MAX_TEXELS;
-			float nearestDistance = max( c.centerAxial - ( c.depth.x + b.nearest * depthRange ), c.depth.z );
-			float farthestDistance = max( c.centerAxial - ( c.depth.x + b.farthest * depthRange ), c.depth.z );
-			float layered = saturate( ( farthestDistance / nearestDistance - DX12_SUN_PCSS_LAYER_RATIO_START ) / DX12_SUN_PCSS_LAYER_RATIO_WIDTH );
-			float splitStored = ( c.centerAxial - sqrt( nearestDistance * farthestDistance ) - c.depth.x ) / depthRange;
-			float2 classic = ShadowMap_SunFilter( c, map, filterRadius, splitStored ).xz;
-			result = classic.x;
-			[branch] if ( layered > 0.0 && classic.x > 1.0 / 255.0 && classic.x < 254.0 / 255.0 )
-			{
-				float nearRadius = ShadowMap_CappedRadius( cSunRadiance.w, nearestDistance / c.depth.z );
-				float nearVisibility = ShadowMap_SunFilter( c, map, nearRadius, splitStored ).y;
-				result = lerp( classic.x, nearVisibility * classic.y, layered );
-			}
+			// The lower-right chart shares XY and the far plane with cascade 0.
+			// Remap the biased receiver and its gradients once, so the contact
+			// search and filter run entirely in the clipped chart's depth units.
+			float scale = rcp( 1.0 - split );
+			c.rect.xy = c.rect.zz;
+			c.clipCenter.z = ( c.clipCenter.z - split ) * scale;
+			c.clipPlaneX.z *= scale;
+			c.clipPlaneY.z *= scale;
+			c.depthGradient *= scale;
+			c.depth.x = lerp( c.depth.x, c.depth.y, split );
+			result *= ShadowMap_SunLayer( c, map, 1.0, diagnostics );
 		}
 	}
 	else result = ShadowMap_SunPCFChart( c, map );

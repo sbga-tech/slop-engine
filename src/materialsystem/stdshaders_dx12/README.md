@@ -794,14 +794,15 @@ to dilate (fully shadowed interiors pay no dilation). Legacy lightmap pages pass
 cascade chart (disabled, deferred/cold, outside range) the interpolated scalar caps exactly as before. Every producer
 sets both values through `ShadowMap_SetBakedSun`; a direct field write would leave `bakedSunDilated` at 1 and drop
 the leak veto inside the cascades.
-Sun PCSS (`SampleSunPCSS`) separates mixed-distance blockers. A single mean blocker depth lets a canopy hundreds of
-units up dominate a post a few units above the ground; its wide kernel washed the post's contact shadow away
-(d1_trainstation_02 bollards under the bare poplar). The blocker search also records the nearest and farthest
-blocker. When their receiver distances differ by more than 6x (fully by 10x) and the classic result is a penumbra,
-blockers split at the geometric-mean distance: the far layer reuses the classic taps (far blockers only, from the
-same loads), the near layer is filtered again with the nearest blocker's kernel, and the visibilities multiply. Umbra,
-full light and single-distance blockers return the classic result unchanged, so the second filter pass (the quality's
-filter-tap count) runs only where both layers meet a penumbra.
+Sun PCSS (`SampleSunPCSS`) separates close casters from the distant blockers that hide them in a single
+depth map. With one to three cascades, the main view reuses the atlas's lower-right tile for a copy of
+cascade 0 clipped 128–160 world units toward the sun from the camera. It shares the XY fit and far plane;
+`cSunBasisY.w` stores its near plane in the original chart's depth units. The regular chart still contains
+all casters for volumetrics and other views. The far search and filter ignore depths covered by the close
+tile. Each layer computes its own penumbra using receiver-plane separation at the sampled texel, and the
+visibilities multiply. The contact tile costs an additional cached depth chart, not another atlas. Four
+cascades occupy all tiles and use single-layer PCSS, as do the outer cascades and static map. PCF and
+compact lighting do not request the contact chart.
 Shadow filter dither (`native_src/shadow_dither.hlsli`, `r_shadowmap_dither`, archived, default 1): `ShadowMap_BeginReceiver`
 rotates the sun PCF/PCSS blocker and filter patterns and the projected-light 4-tap PCF per pixel by
 interleaved gradient noise, turning tap-pattern staircases into noise. The view packet's `cViewForward.w` carries the

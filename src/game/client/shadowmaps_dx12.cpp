@@ -4101,15 +4101,27 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 		return Fail(SHADOWMAP_ERR_RESIDENCY);
 	cascade.size=atlasSize;
 	bool anyCascade=false;
-	for ( int i=0;i<fit.count;++i )
+	// A single sun depth loses a nearby caster wherever a distant one covers it.
+	// Use a free atlas tile for a depth-clipped copy of the first cascade, sharing
+	// its XY fit, caster cache, sky clipping, and copy-on-write lifetime.
+	static ConVarRef leanLighting( "r_pbr_lean_lighting", true );
+	const bool contactTile = data.kind == SHADOWMAP_VIEW_MAIN && fit.count > 0 && fit.count < DX12_SHADOW_CSM_CASCADES &&
+		constants.cShadowView0[2] == DX12_SHADOW_FILTER_PCSS && constants.cSunRadiance[3] > 0.f &&
+		!( leanLighting.IsValid() && leanLighting.GetBool() );
+	for ( int chart = 0; chart < fit.count + int( contactTile ); ++chart )
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::BuildSun.Cascade", "Shadowmaps" );
-		const ShadowCsmCascade_t &fitted=fit.cascades[i];
+		const bool contact = chart == fit.count;
+		const int i = contact ? DX12_SHADOW_CSM_CASCADES - 1 : chart;
+		const ShadowCsmCascade_t &fitted = fit.cascades[contact ? 0 : i];
 		// No receiver of this view is as far as the first one that can sample the cascade, so it is never sampled. Its
 		// cache stays untouched and its packet entry wholly zero (absent).
 		if ( fitted.sampledFrom>data.receiverMaxDepth ) continue;
 		VMatrix clip, clipToWorld; CViewSetup lightView; float depth[4],matrix[16];
-		SunProjection(fit.depthLo,fit.depthHi,fitted.center,fitted.halfExtent,travel,basisX,basisY,g_ShadowRes.csm,g_ShadowRes.csmUseful,clip,clipToWorld,lightView,depth);
+		// Keep the slab stable as the eye moves. Its near plane lies 128-160 units
+		// toward the sun, and its far plane coincides with the ordinary chart.
+		const float lo = contact ? floorf( DotProduct( data.receiver.origin, travel ) / 32.f ) * 32.f - 128.f : fit.depthLo;
+		SunProjection(lo,fit.depthHi,fitted.center,fitted.halfExtent,travel,basisX,basisY,g_ShadowRes.csm,g_ShadowRes.csmUseful,clip,clipToWorld,lightView,depth);
 		CopyMatrix(clip,matrix);
 		int x=(i&1)*g_ShadowRes.csm,y=(i/2)*g_ShadowRes.csm;
 		ShadowCasterVolume_t volume; if ( !ExtractVolume(clip,volume,&clipToWorld) ) return false;
@@ -4152,12 +4164,21 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 		if ( cache.pending && cache.pendingReady )
 		{
 			cascade.volumes[i]=cache.pendingVolume;
-			cascade.fits[i].valid=true; cascade.fits[i].depthLo=fit.depthLo; cascade.fits[i].depthHi=fit.depthHi;
+			cascade.fits[i].valid=true; cascade.fits[i].depthLo=lo; cascade.fits[i].depthHi=fit.depthHi;
 			CommitChart(data,cache,-1-i);
 		}
 		if ( cache.pending ) ++data.stats.deferredCharts;
 		if ( cache.valid )
 		{
+			if ( contact )
+			{
+				// Publish the near plane in first-cascade depth, not a fourth
+				// receiver cascade. The two orthographic charts share depth 1.
+				const float *baseDepth = constants.cShadowDepthRecords[0];
+				if ( constants.cCascadeRects[0][2] )
+					constants.cSunBasisY[3] = ( lo - fit.depthLo ) / ( baseDepth[1] - baseDepth[0] );
+				continue;
+			}
 			memcpy(constants.cSunWorldToClip[i],cache.matrix,sizeof(cache.matrix));
 			memcpy(constants.cShadowDepthRecords[i],cache.depth,sizeof(cache.depth));
 			constants.cCascadeRects[i][0]=x; constants.cCascadeRects[i][1]=y; constants.cCascadeRects[i][2]=g_ShadowRes.csm;

@@ -146,7 +146,7 @@ cbuffer DX12LightingViewConstantsV1 : register(b0, space2)
     float4 cSunRadiance; // rgb styled linear irradiance, w = tan(sun angular radius)
     float4 cSunTravel; // xyz light->receiver, w = CSM far f
     float4 cSunBasisX; // xyz, w = 0.9*f
-    float4 cSunBasisY; // xyz, w = 0
+    float4 cSunBasisY; // xyz, w = contact tile start in cascade 0 depth (0 absent)
     float4 cEyePosition; // xyz, w = CSM near n
     float4 cViewForward; // xyz, w = 0
     float4 cCascadeSplits; // s1..s4

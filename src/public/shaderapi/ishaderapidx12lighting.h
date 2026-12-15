@@ -132,7 +132,7 @@ struct DX12LightingViewConstantsV1		// 672 bytes, cbuffer b0 space2 (see HLSL tw
 	float	cSunRadiance[4];			// rgb linear irradiance * LightStyleValue(sun.style) applied once; w = tan(sunAngularRadius)
 	float	cSunTravel[4];				// xyz light->receiver (receiverToLight = -xyz); w = eye distance where the cascades end (0 none)
 	float	cSunBasisX[4];				// xyz stable light-space X; w = eye distance where the cascades start fading to the static sun
-	float	cSunBasisY[4];				// xyz stable light-space Y; w = unused (zero)
+	float	cSunBasisY[4];				// xyz stable light-space Y; w = contact tile start in cascade 0 depth (0 absent)
 	float	cEyePosition[4];			// xyz; w = CSM near n
 	float	cViewForward[4];			// xyz; receiverDistance = dot(positionWS - eye, xyz); w = shadow filter dither: 0 off, 1 + noise index (shadow_dither.hlsli)
 	float	cCascadeSplits[4];			// per-cascade slope-scaled depth bias, in multiples of the receiver's depth slope per texel
@@ -310,7 +310,7 @@ struct DX12LightingMapDescV2
 
 // constants keeps the DX12LightingViewConstantsV1 layout (the cbuffer of every lighting shader) with these fields
 // redefined: cShadowView1.z = recordCount; cSunIdentity.z = tile words per tile, ( recordCount + 31 ) / 32;
-// cSunIdentity.w = bit pattern of the float binsPerUnit. cSunBasisY.w is unused and zero.
+// cSunIdentity.w = bit pattern of the float binsPerUnit. A positive cSunBasisY.w reserves atlas tile 3 for contact depth.
 struct DX12LightingViewPacketV2
 {
 	uint32	mapGeneration;

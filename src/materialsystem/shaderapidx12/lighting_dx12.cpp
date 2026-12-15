@@ -827,6 +827,16 @@ void CLightingDX12::Execute( LightingPacketDX12 *packet )
 			}
 			if ( !failure && csmValid && !initializedCascades )
 				failure = kPacketError;
+			// Cascade 0's contact layer occupies the lower-right tile, but is not
+			// a cascade that the distance selector may visit independently.
+			const float contactStart = v.constants.cSunBasisY[3];
+			if ( !failure && contactStart != 0.f )
+			{
+				if ( !csmValid || contactStart <= 0.f || contactStart >= 1.f ||
+				    !v.constants.cCascadeRects[0][2] || v.constants.cCascadeRects[DX12_SHADOW_CSM_CASCADES - 1][2] )
+					failure = kPacketError;
+				csmExtent = 2 * csmSlot;
+			}
 		}
 		const bool staticSunValid = ( v.constants.cShadowView1[3] & DX12_SHADOW_VIEW_STATIC_SUN_VALID ) != 0;
 		uint32 staticSize = 0;
