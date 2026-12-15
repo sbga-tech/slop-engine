@@ -566,10 +566,10 @@ Each draw renders one of them (`Draw( false )` skips the other):
   cap, the view's runtime light records through the depth-bin/tile cull with their chart comparisons and contact
   masks, and the projected lights, through the stored fog transmission. Its second target receives the direct specular and its light distance for SSR.
 - Stencil: G-buffer writers of a deferred pass set bits `0x80 | 0x20`; the lighting draw tests and clears `0x20`, so a
-  pixel is lit once. The material system runs the lighting draw before the first translucent material bound after
-  opaque ones inside the pass (`IMaterialSystemDX12::SetDeferredLightingFlush`), so decals and overlays blend over lit
-  colour as they did over a forward-lit surface; the client draws it again after the pass for the rest.
-- A stays for translucent materials, the viewmodels, non-enhanced models, multisampled scenes, views without the G-buffer,
+  pixel is lit once. The material system runs the lighting draw before the first translucent material or
+  decal bound after opaque ones inside the pass (`IMaterialSystemDX12::SetDeferredLightingFlush`), so decals
+  and overlays blend over lit colour; the client draws it again after the pass for the rest.
+- A stays for decals (including opaque posters), translucent materials, the viewmodels, non-enhanced models, multisampled scenes, views without the G-buffer,
   `r_shadowmap_debug` / contact debug views, and materials with no G-buffer carrier: anisotropy, subsurface, a tinted
   or world backlight, `$diffuseexp`.
 - Compact lighting (`r_pbr_lean_lighting`) is a separately compiled variant of each stage, chosen per draw by the

@@ -1619,7 +1619,9 @@ void BindDeferredLighting( const RenderPassStateDX12 &pass, IMaterial &material 
 	// They must not consume the producer's pending bit or flush with the next frame's client camera.
 	if ( !pass.deferredLighting || CMaterialVarBank::InReplay() || !s_DeferredLightingFlush || s_DeferredLightingFlushing )
 		return;
-	if ( !material.IsTranslucent() )
+	// An opaque decal also draws forward. Finish the surface underneath first,
+	// otherwise its pending lighting would be added over the decal.
+	if ( !material.IsTranslucent() && !material.GetMaterialVarFlag( MATERIAL_VAR_DECAL ) )
 	{
 		s_DeferredLightingPending = true;
 		return;

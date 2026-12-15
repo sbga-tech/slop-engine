@@ -1988,7 +1988,9 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 	const int guideCount = m_PassState.gbufferTargetCount;
 	const bool guideScope = guideCount && !depthPrepass && !shadowPass && !motionActive;
 	const bool pbrPixel = psRecord && psRecord->gbuffer;
-	const bool gbufferTargets = guideScope && pbrPixel && !m_ActiveSnapshot.translucent;
+	// Only depth writers can establish the matching G-buffer stencil. A forward decal
+	// must leave the underlying surface's attributes intact even when it has no alpha.
+	const bool gbufferTargets = guideScope && pbrPixel && m_ActiveSnapshot.depthWrite && !m_ActiveSnapshot.translucent;
 	// Slot 6 is unbound: the attributes writer publishes the environment and the reflection mask in slots 3 and 4, so
 	// every PBR draw carries one of the 0x00 / 0x01 / 0xbf signatures (pbr_outputs.hlsli).
 	if ( pbrPixel )

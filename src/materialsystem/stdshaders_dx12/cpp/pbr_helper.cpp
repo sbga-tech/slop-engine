@@ -332,6 +332,10 @@ PBRState Evaluate( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_
 // the subsurface lobe and tint, a backlight tint, a world surface's backlight or the projected-light $diffuseexp.
 bool DeferredShading( IMaterialVar **params, const PBR_Vars_t &v, bool model )
 {
+	// SetInitialShadowState disables depth writes on decals. They cannot mark
+	// a pixel for deferred lighting, even if their texture is fully opaque.
+	if ( params[FLAGS]->GetIntValue() & MATERIAL_VAR_DECAL )
+		return false;
 	float backlightTint[4];
 	LinearColor( params, v.backlightTint, 1.0f, backlightTint );
 	const bool backlit = params[v.backlight]->GetFloatValue() > 0.0f;

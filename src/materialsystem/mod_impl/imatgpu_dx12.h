@@ -128,8 +128,8 @@ public:
 	virtual ITexture *CreateRenderTarget( const RenderTargetDescDX12 &desc ) = 0;
 	// Producer-thread epoch for caches of IMaterialVar pointers on retained materials.
 	virtual uint64 GetMaterialVarGeneration() const = 0;
-	// While a context's pass state has deferredLighting, flush runs on the producer thread before a translucent material
-	// is bound after opaque ones: the client lights the G-buffer pixels drawn so far, so decals and overlays blend
+	// While a context's pass state has deferredLighting, flush runs on the producer thread before a translucent
+	// material or decal is bound after opaque ones: the client lights the G-buffer pixels drawn so far, so overlays blend
 	// over lit colour as they did over a forward-lit surface. The flush may bind and draw; it is not re-entered.
 	virtual void SetDeferredLightingFlush( void ( *flush )() ) = 0;
 
