@@ -831,6 +831,10 @@ balanced/high profiles retain the half-resolution march. Every provider receives
 `cVolumeControl.w` is `framecount & 63`, and each step offsets the sequence independently. The temporal pass below
 integrates this dither before compositing, so r0, DLAA, FSR and native SMAA converge to the same shaft instead of
 depending on an AA provider to hide march slices.
+Local `game/left4slop2/cfg/<map>.cfg` files can set `r_volumetric` and its `r_volumetric_*` settings
+for one level. The client reads only those assignments, not other console commands. Set
+`r_volumetric_sun_override 1` to use the `r_volumetric_sun_*` controls instead of the map's sun opt-in.
+Sun shafts still require a sun in the enhanced lighting data and `r_volumetric 1`.
 Map spotlights opted in by a live baked `.hspot` pair use `r_volumetric_beam_density` (default `0.0012`) and
 `r_volumetric_beam_strength` (default `1`) in place of the global density and strength. Both still share local
 anisotropy and max distance. This can replace the stock fake beam even when `r_volumetric_density` is zero;

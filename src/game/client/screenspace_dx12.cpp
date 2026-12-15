@@ -13,6 +13,10 @@
 #include "shadowmaps_dx12.h"
 #include "upscaler_dx12.h"
 #include "viewrender.h"
+#include "filesystem.h"
+#include "igamesystem.h"
+#include "tier1/commandbuffer.h"
+#include "tier1/utlbuffer.h"
 #include "view_shared.h"
 #include "../../materialsystem/mod_impl/imatgpu_dx12.h"
 #include "../../materialsystem/stdshaders_dx12/native_src/bend_sss_cpu.h"
@@ -64,6 +68,76 @@ static ConVar r_volumetric_sun_max_distance( "r_volumetric_sun_max_distance", "2
 
 namespace
 {
+// Map names can come from a server. Read only local volumetric settings, never
+// execute arbitrary commands or allow mounted map/addon files to supply them.
+struct VolumetricSetting
+{
+	ConVar *var;
+	float previous;
+	bool overridden;
+};
+VolumetricSetting s_MapSettings[] = {
+	{ &r_volumetric }, { &r_volumetric_quality }, { &r_volumetric_density }, { &r_volumetric_strength },
+	{ &r_volumetric_beam_density }, { &r_volumetric_beam_strength }, { &r_volumetric_anisotropy },
+	{ &r_volumetric_max_distance }, { &r_volumetric_sun_override }, { &r_volumetric_sun_enable },
+	{ &r_volumetric_sun_density }, { &r_volumetric_sun_strength }, { &r_volumetric_sun_anisotropy },
+	{ &r_volumetric_sun_max_distance }
+};
+
+class CVolumetricMapSettings : public CAutoGameSystem
+{
+public:
+	CVolumetricMapSettings() : CAutoGameSystem( "VolumetricMapSettings" ) {}
+
+	void LevelInitPreEntity() override
+	{
+		char name[MAX_PATH];
+		V_FileBase( MapName(), name, sizeof( name ) );
+		CFmtStr path( "cfg/%s.cfg", name );
+		CUtlBuffer cfg( 0, 0, CUtlBuffer::TEXT_BUFFER );
+		if ( !g_pFullFileSystem->ReadFile( path, "DEFAULT_WRITE_PATH", cfg ) || !cfg.TellPut() )
+			return;
+
+		CCommandBuffer commands;
+		commands.SetWaitEnabled( false );
+		cfg.PutChar( 0 );
+		if ( !commands.AddText( static_cast<const char *>( cfg.Base() ) ) )
+		{
+			Warning( "Volumetric settings: could not parse %s\n", path.Get() );
+			return;
+		}
+		commands.BeginProcessingCommands( 1 );
+		CCommand cmd;
+		while ( commands.DequeueNextCommand( &cmd ) )
+		{
+			if ( cmd.ArgC() != 2 )
+				continue;
+			for ( auto &setting : s_MapSettings )
+			{
+				if ( V_stricmp( setting.var->GetName(), cmd[0] ) )
+					continue;
+				if ( !setting.overridden )
+					setting.previous = setting.var->GetFloat();
+				setting.overridden = true;
+				setting.var->SetValue( cmd[1] );
+				break;
+			}
+		}
+		commands.EndProcessingCommands();
+	}
+
+	void LevelShutdownPostEntity() override
+	{
+		for ( auto &setting : s_MapSettings )
+		{
+			if ( setting.overridden )
+				setting.var->SetValue( setting.previous );
+			setting.overridden = false;
+		}
+	}
+};
+static CVolumetricMapSettings s_VolumetricMapSettings;
+
 IMaterialSystemDX12 *s_pSceneSystem = nullptr;
 bool s_bVolumetricScope = false;
 DX12VolumetricSettings s_VolumetricSettings = {};
