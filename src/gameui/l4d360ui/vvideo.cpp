@@ -2331,7 +2331,10 @@ private:
 		if ( !label )
 			return;
 		m_flDisplayedValue = GetCurrentValue();
-		label->SetText( CFmtStr( "%.3g", m_flDisplayedValue ) );
+		if ( GetStepSize() >= 1.0f )
+			label->SetText( CFmtStr( "%.0f", m_flDisplayedValue ) );
+		else
+			label->SetText( CFmtStr( "%.3g", m_flDisplayedValue ) );
 	}
 	GraphicsDX12 *m_pOwner;
 	float m_flDisplayedValue;

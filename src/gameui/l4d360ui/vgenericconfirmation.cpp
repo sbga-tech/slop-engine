@@ -164,8 +164,7 @@ void GenericConfirmation::OnOpen( )
 
 void ExpandButtonWidthIfNecessary( vgui::Button *pButton )
 {
-	int originalWide, originalTall;
-	pButton->GetSize( originalWide, originalTall );
+	int originalTall = pButton->GetTall();
 
 	pButton->SizeToContents();
 
@@ -174,10 +173,10 @@ void ExpandButtonWidthIfNecessary( vgui::Button *pButton )
 
 	const int iMinButtonWidth = scheme()->GetProportionalScaledValue( 45 );
 
-	// if we're smaller than original wide, restore wide
+	// if we're smaller than minimum button width, expand to the minimum
 	if ( pButton->GetWide() < iMinButtonWidth )
 	{
-		pButton->SetWide( originalWide );
+		pButton->SetWide( iMinButtonWidth );
 	}
 }
 
@@ -261,6 +260,11 @@ void GenericConfirmation::LoadLayout()
 	{
 		pOkButton = dynamic_cast< vgui::Button* >( FindChildByName( "BtnOk" ) );
 		pCancelButton = dynamic_cast< vgui::Button* >( FindChildByName( "BtnCancel" ) );
+		if ( pOkButton )
+		{
+			// The retail resource uses #L4D_btn_OK, but the token is L4D_btn_ok.
+			pOkButton->SetText( "#L4D_btn_ok" );
+		}
 		pOkButton->GetSize( buttonWide, buttonTall );
 	}
 
@@ -449,7 +453,7 @@ void GenericConfirmation::LoadLayout()
 				if( dialogWidth <= minWidth )
 				{
 					// center left the OK
-					pOkButton->SetPos( dialogWidth/2 - buttonWide - borderGap/2, dialogHeight - borderGap - buttonTall );
+					pOkButton->SetPos( dialogWidth/2 - pOkButton->GetWide() - borderGap/2, dialogHeight - borderGap - buttonTall );
 					// center right the CANCEL
 					pCancelButton->SetPos( dialogWidth/2 + borderGap/2, dialogHeight - borderGap - buttonTall );
 				}

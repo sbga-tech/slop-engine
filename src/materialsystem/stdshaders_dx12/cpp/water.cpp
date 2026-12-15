@@ -17,7 +17,7 @@
 #include "watercheap_vs51.inc"
 #include "watercheap_ps51.inc"
 
-static ConVar r_waterforceexpensive( "r_waterforceexpensive", "0", FCVAR_ARCHIVE );
+static ConVar r_waterforceexpensive( "r_waterforceexpensive", "1", FCVAR_ARCHIVE );
 
 DEFINE_FALLBACK_SHADER( Water, Water_DX9_HDR )
 

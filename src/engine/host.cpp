@@ -1903,6 +1903,36 @@ void Host_ReadConfiguration_Console( const int iController )
 #endif // _GAMECONSOLE
 }
 
+// Archived defaults raised to the fixed quality preset; migrate configs saved with the old defaults once.
+static ConVar video_defaults_migrated( "video_defaults_migrated", "0", FCVAR_ARCHIVE | FCVAR_HIDDEN,
+	"Tracks the video quality default update" );
+
+static void MigrateVideoDefaults()
+{
+	if ( video_defaults_migrated.GetBool() )
+		return;
+
+	static const struct
+	{
+		const char *name;
+		const char *oldDefault;
+	} migrations[] =
+	{
+		{ "con_enable", "0" },
+		{ "mat_forceaniso", "1" },
+		{ "mat_picmip", "0" },
+		{ "r_waterforceexpensive", "0" },
+		{ "r_waterforcereflectentities", "0" },
+	};
+	for ( int i = 0; i < Q_ARRAYSIZE( migrations ); ++i )
+	{
+		ConVarRef var( migrations[i].name, true );
+		if ( var.IsValid() && !Q_stricmp( var.GetString(), migrations[i].oldDefault ) )
+			var.SetValue( var.GetDefault() );
+	}
+	video_defaults_migrated.SetValue( 1 );
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : false - 
@@ -1938,6 +1968,8 @@ void Host_ReadConfiguration( const int iController, const bool readDefault )
 	}
 	
 	Cbuf_Execute();
+
+	MigrateVideoDefaults();
 
 	// check to see if we actually set any keys, if not, load defaults from kb_def.lst
 	// so we at least have basics setup.

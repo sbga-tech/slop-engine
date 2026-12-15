@@ -573,12 +573,15 @@ bool CreateDefaultVideoKeyValues( VidMatConfigData_t &configData )
 	// None of our moddefaults.txt specify CSAA settings, so default quality to zero
 	configData.pConfigKeys->SetInt( "setting.mat_aaquality", 0 );
 
-	// Trilinear filtering by default
-	configData.pConfigKeys->SetInt( "setting.mat_forceaniso", 1 );
+	// 16x anisotropic filtering by default
+	configData.pConfigKeys->SetInt( "setting.mat_forceaniso", 16 );
 
 	// Get the key value you data from the defined file.
 	if ( !ParseConfigKeys( configData ) )
 		return false;
+
+	// Keep anisotropic filtering at 16x across GPU profiles.
+	configData.pConfigKeys->SetInt( "setting.mat_forceaniso", 16 );
 
 	// LEGACY: mat_antialias = 1 - if such configuration is found just set it to zero (CS:GO video options interpret NONE that way)
 	if ( configData.pConfigKeys->GetInt( "setting.mat_antialias", 0 ) == 1 )
@@ -981,7 +984,7 @@ bool UpdateCurrentVideoConfig( int nWidth, int nHeight, int nAspectRatioMode, bo
 			if ( s_pVideoConfigSettingsWhitelist[ iVar ].m_bUseAutoOption )
 			{
 				V_snprintf( szConVarRestart, sizeof( szConVarRestart ), "%s_optionsui", szConVarName );
-				ConVarRef cvOptionsUi( szConVarRestart );
+				ConVarRef cvOptionsUi( szConVarRestart, true );
 				if ( cvOptionsUi.IsValid() )
 				{
 					bAutodetectedSetting = ( cvOptionsUi.GetInt() == 9999999 );
@@ -1263,7 +1266,7 @@ SystemLevelConvar_t s_pConVarsAllowedInSystemLevel[] =
 	{ "mat_phong",						true, true },
 	{ "mat_grain_enable",				true, true },
 	{ "mat_local_contrast_enable",		true, true },
-	{ "mat_motion_blur_enabled",		true, true },
+	{ "mat_motion_blur_enabled",		true, false },
 	{ "mat_disablehwmorph",				false, true },
 	{ "r_overlayfademin",				true, true },
 	{ "r_overlayfademax",				true, true },
@@ -1290,13 +1293,13 @@ SystemLevelConvar_t s_pConVarsAllowedInSystemLevel[] =
 	{ "r_flashlightinfectedfov",		true, true },
 	{ "r_flashlightinfectedfar",		true, true },
 	{ "r_flashlightinfectedlinear",		true, true },
-	{ "r_rootlod",						false, true },
-	{ "mat_picmip",						false, true },
+	{ "r_rootlod",						false, false },
+	{ "mat_picmip",						false, false },
 	{ "mat_force_vertexfog",			false, true },
 	{ "r_shadowmaxrendered",			true, true },
 	{ "nb_shadow_blobby_dist",			true, true },
 	{ "mat_treesway",					true, true },
-	{ "mat_queue_mode",					false, true },
+	{ "mat_queue_mode",					false, false },
 	{ "r_simpleworldmodel_waterreflections_fullscreen",		 false, true },
 	{ "r_simpleworldmodel_drawforrecursionlevel_fullscreen", true, true },
 	{ "r_simpleworldmodel_drawbeyonddistance_fullscreen",	 true, true },

@@ -24,9 +24,8 @@ using namespace vgui;
 using namespace L4D360UI;
 
 //=============================================================================
-ConVar cl_ignore_vpk_assocation( "cl_ignore_vpk_assocation", IsOSX() ? "1" : "0", FCVAR_ARCHIVE, "Do not ask to set vpk assocation" );
+ConVar cl_ignore_vpk_assocation( "cl_ignore_vpk_assocation", "1", FCVAR_ARCHIVE, "Do not ask to set vpk assocation" );
 
-static bool s_checkedNoShow = false;
 static bool s_checkedAssociation = false;
 static AddonAssociation::EAssociation s_association = AddonAssociation::kAssociation_None;
 
@@ -220,30 +219,7 @@ AddonAssociation::EAssociation AddonAssociation::VPKAssociation()
 //=============================================================================
 bool AddonAssociation::CheckAndSeeIfShouldShow()
 {
-	if ( s_checkedNoShow )
-	{
-		return false;
-	}
-
-	s_checkedNoShow = true;
-
-	switch ( VPKAssociation() )
-	{
-		// Not found, assume it
-		case kAssociation_None :
-			Msg("Executing addoninstaller to register with vpk files\n");
-			RegisterAssocation( true );
-			break;
-
-		// Set to someone else, ask
-		case kAssociation_Other:
-			return true;
-
-		default:
-		case kAssociation_Ok:
-			break;
-	}
-
+	// VPK association is disabled.
 	return false;
 }
 

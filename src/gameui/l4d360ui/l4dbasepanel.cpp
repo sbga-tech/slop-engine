@@ -2385,6 +2385,13 @@ bool CL4DBasePanel::RenderBackgroundMovie( float *pflFadeDelta )
 		return false;
 	}
 	m_Movie.Update();
+	if ( !m_Movie.HasFrame() )
+	{
+		// Zero-filled Y/Cb/Cr planes decode as green; show black until the decoder presents a frame.
+		surface()->DrawSetColor( 0, 0, 0, 255 );
+		surface()->DrawFilledRect( 0, 0, GetWide(), GetTall() );
+		return true;
+	}
 #endif
 
 	// Draw the polys to draw the movie out

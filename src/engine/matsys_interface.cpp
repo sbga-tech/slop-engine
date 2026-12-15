@@ -345,11 +345,15 @@ static void WriteMaterialSystemConfigToRegistry( const MaterialSystem_Config_t &
 #if defined(DEDICATED) || defined(_GAMECONSOLE)
 	return;
 #else
-	ConVarRef defaultres_restart( "defaultres_restart" );
-	ConVarRef defaultresheight_restart( "defaultresheight_restart" );
+	ConVarRef defaultres_restart( "defaultres_restart", true );
+	ConVarRef defaultresheight_restart( "defaultresheight_restart", true );
 
-	int nWidth = defaultres_restart.GetInt() != -1 ? defaultres_restart.GetInt() : config.m_VideoMode.m_Width;
-	int nHeight = defaultresheight_restart.GetInt() != -1 ? defaultresheight_restart.GetInt() : config.m_VideoMode.m_Height;
+	int nWidth = config.m_VideoMode.m_Width;
+	int nHeight = config.m_VideoMode.m_Height;
+	if ( defaultres_restart.IsValid() && defaultres_restart.GetInt() != -1 )
+		nWidth = defaultres_restart.GetInt();
+	if ( defaultresheight_restart.IsValid() && defaultresheight_restart.GetInt() != -1 )
+		nHeight = defaultresheight_restart.GetInt();
 
 	int nAspectRatioMode = GetScreenAspectMode( nWidth, nHeight );
 	UpdateCurrentVideoConfig( config.m_VideoMode.m_Width, config.m_VideoMode.m_Height, nAspectRatioMode, !config.Windowed(), config.NoWindowBorder(), true );

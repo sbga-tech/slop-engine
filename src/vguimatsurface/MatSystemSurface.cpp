@@ -3045,8 +3045,9 @@ void CMatSystemSurface::OnScreenSizeChanged( int nOldWidth, int nOldHeight )
 		ReloadSchemes();
 	}
 
-	// Run a frame of the GUI to notify all subwindows of the message size change
-	ivgui()->RunFrame();
+	// The queued notification is delivered by the next VGUI frame before layout and paint.
+	// Running a nested frame here would lay panels out after ReloadSchemes freed their border
+	// pointers but before the notification invalidates their scheme settings.
 }
 
 // Causes schemes to get reloaded which then causes fonts to get reloaded
