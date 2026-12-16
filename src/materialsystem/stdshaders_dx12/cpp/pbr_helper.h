@@ -131,6 +131,21 @@
 	( v ).legacyEnvmapAuthored = PBR_LEGACY_ENVMAP_AUTHORED; \
 	( v ).legacyRoughness = PBR_LEGACY_ROUGHNESS
 
+#define DETAIL_CARD_PARAMS                                                                                \
+	SHADER_PARAM( DETAILEYE, SHADER_PARAM_TYPE_VEC3, "", "Billboard eye" )                                \
+	SHADER_PARAM( DETAILFADE, SHADER_PARAM_TYPE_VEC4, "", "Inverse range, alpha boost and dither phase" ) \
+	SHADER_PARAM( DETAILMOTION, SHADER_PARAM_TYPE_VEC4, "", "Time, sway amplitude and wind" )             \
+	SHADER_PARAM( DETAILPUSH, SHADER_PARAM_TYPE_VEC4, "", "Push field origin, inverse width and enable" ) \
+	SHADER_PARAM( DETAILPUSHTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "Push field" )
+
+struct DetailCardVars_t
+{
+	int eye, fade, motion, push, field;
+};
+
+void BindDetailCardVS( CBaseVSShaderDX12 *shader, IShaderDynamicAPI *api, IMaterialVar **params,
+    const DetailCardVars_t &cards );
+
 //-----------------------------------------------------------------------------
 // Material var indices, -1 = absent. Filled by every PBR shader / wrapper.
 //-----------------------------------------------------------------------------
@@ -140,6 +155,7 @@ struct PBR_Vars_t
 	{
 		memset( this, 0xFF, sizeof( *this ) );
 		model = standalone = specularWorkflow = infected = eye = l4n = dynamicSpecularWorkflow = false;
+		detailCards = false;
 	}
 	// Shared with the legacy helpers
 	int base, baseFrame, baseTransform;
@@ -199,6 +215,9 @@ struct PBR_Vars_t
 	int eyeCornea, eyeReflection, eyeOcclusionTexture, eyeOrigin, eyeIrisU, eyeIrisV;
 	int eyeDilation, eyeGlossiness, eyeCorneaBumpStrength, eyeParallaxStrength, eyeOcclusionColor, eyeballRadius;
 	int eyeRaytraceSphere;
+	DetailCardVars_t cards;
+	int alphaTestDither;
+	bool detailCards;
 	bool model;				// studio-model draw (pbr_model_*); PBR_Metalness / PBR_Specular take it from the $model material flag
 	bool standalone;		// no legacy helper initializes the material (PBR_Metalness / PBR_Specular)
 	bool specularWorkflow;	// F0 from $speculartexture / $specularcolor instead of $metalness

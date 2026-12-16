@@ -136,6 +136,49 @@ BEGIN_VS_SHADER( PBR_Metalness, "Metalness/roughness PBR (world and models)" )
 	}
 END_SHADER
 
+BEGIN_VS_SHADER( DX12_DetailPBR, "GPU detail cards with per-pixel model lighting" )
+BEGIN_SHADER_PARAMS
+PBR_STANDALONE_SHADER_PARAMS
+PBR_SHADER_PARAMS
+DETAIL_CARD_PARAMS
+SHADER_PARAM( ALPHATESTDITHER, SHADER_PARAM_TYPE_FLOAT, "0", "Temporal coverage width" )
+END_SHADER_PARAMS
+
+const PBR_Vars_t &Vars()
+{
+	static const PBR_Vars_t s_vars = []
+	{
+		PBR_Vars_t v;
+		PBR_FILL_STANDALONE_VARS( v );
+		PBR_FILL_EXTRA_VARS( v );
+		v.detailCards = v.model = v.standalone = true;
+		v.cards = { DETAILEYE, DETAILFADE, DETAILMOTION, DETAILPUSH, DETAILPUSHTEXTURE };
+		v.alphaTestDither = ALPHATESTDITHER;
+		return v;
+	}();
+	return s_vars;
+}
+
+SHADER_FALLBACK
+{
+	return 0;
+}
+
+SHADER_INIT_PARAMS()
+{
+	InitParamsPBR( params, Vars() );
+}
+
+SHADER_INIT
+{
+	InitPBR( this, params, Vars() );
+}
+SHADER_DRAW
+{
+	DrawPBR( this, params, pShaderAPI, pShaderShadow, Vars(), vertexCompression, pContextDataPtr );
+}
+END_SHADER
+
 BEGIN_VS_SHADER( PBR_Specular, "Specular color PBR (world and models)" )
 	BEGIN_SHADER_PARAMS
 		PBR_STANDALONE_SHADER_PARAMS

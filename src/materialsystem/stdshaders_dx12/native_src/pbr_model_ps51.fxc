@@ -480,6 +480,14 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	if ( g_PbrInfectedBlood.w != 0.0 )
 		clip( min( g_PbrInfectedGrad.z - wound, i.woundCull - 1.0 ) );
 #endif
+#if PBR_DEPTH_PREPASS
+	// Only cards carry a dither width and a frame phase. The EQUAL colour pass inherits this coverage.
+	if ( g_PbrFlags2.w != 0.0 )
+	{
+		float2 p = i.svPos.xy + 5.588238 * i.detailUV.x;
+		alpha += ( frac( 52.9829189 * frac( dot( p, float2( 0.06711056, 0.00583715 ) ) ) ) - 0.5 ) * g_PbrFlags2.w;
+	}
+#endif
 	// Alpha-tested fragments that fail are killed before the light loops (DX12FinishPixel repeats the same test on the
 	// unchanged alpha). Every implicit-derivative sample happens above this line.
 	DX12AlphaTest( alpha );

@@ -1,0 +1,120 @@
+// Share the exact billboard projection between PBR coverage, colour, shadow and motion passes.
+#define DX12_LEGACY_VS30 1
+#include "dx12_preamble.h"
+#include "common_vs_fxc.h"
+// STATIC: "PASS" "0..2"
+// DYNAMIC: "DOWATERFOG" "0..1"
+// SKIP: $PASS && $DOWATERFOG
+
+// Space 7 is a root SRV of float4 rows. Two rows carry one compacted 32-byte card without conversion.
+StructuredBuffer<float4> g_InstanceModelRows : register( t0, space7 );
+Texture2D<float4> g_DetailField : register( t0 );
+SamplerState g_DetailSampler : register( s0 );
+#if PASS == 2
+Texture2D<float4> g_DetailPreviousField : register( t1 );
+SamplerState g_DetailPreviousSampler : register( s1 );
+#endif
+cbuffer DetailCardVS : register( b2, space1 )
+{
+	float4 g_DetailEye; // @legacy vs:c48
+	float4 g_DetailFade; // @legacy vs:c49
+	float4 g_DetailMotion; // @legacy vs:c50
+	float4 g_DetailPush; // @legacy vs:c51
+	float4 g_DetailPreviousMotion; // @legacy vs:c52
+	float4 g_DetailPreviousPush; // @legacy vs:c53
+	float4 g_DetailPreviousClip[4]; // @legacy vs:c54
+};
+
+struct CardOutput
+{
+	precise float4 position : SV_Position;
+#if PASS == 0
+	float fog : FOG;
+	float4 baseBumpUV : TEXCOORD0;
+	float2 detailUV : TEXCOORD1;
+	float projPosZ : TEXCOORD3;
+	float3 toEye : TEXCOORD4;
+	float3 worldNormal : TEXCOORD5;
+	float3 staticLight : TEXCOORD6;
+	float4 vertexColor : TEXCOORD7;
+#elif PASS == 1
+	float4 color : COLOR0;
+	float2 uv : TEXCOORD0;
+	float4 worldPositionZ : TEXCOORD3;
+	float fog : FOG;
+#else
+	float2 uv : TEXCOORD0;
+	float4 current : TEXCOORD1;
+	float4 previous : TEXCOORD2;
+#endif
+	DX12ClipDistances dx12Clip;
+};
+
+float3 CardHeight( float2 base, float phase, float4 motion, float4 push, Texture2D<float4> field, SamplerState samp )
+{
+	float2 lean = 0;
+	if ( motion.y != 0 )
+	{
+		float2 w = length( motion.zw ) < 0.01 ? float2( 0.5, 0.5 ) : motion.zw;
+		float2 dir = normalize( w );
+		float gust = 0.5 + 0.5 * sin( dot( base, dir ) * 0.02 - motion.x * 1.3 );
+		lean = motion.y * ( dir * ( 0.35 + 0.65 * gust ) * sin( motion.x * 2.1 + phase ) +
+			float2( -w.y, w.x ) * 0.3 * sin( motion.x * 3.7 + phase * 1.7 ) );
+	}
+	if ( push.w != 0 )
+	{
+		float2 uv = ( base - push.xy ) * push.z;
+		float2 edge = min( uv, 1 - uv );
+		lean += field.SampleLevel( samp, saturate( uv ), 0 ).xy * saturate( min( edge.x, edge.y ) * 16 );
+	}
+	lean *= 0.9 * rsqrt( max( 0.81, dot( lean, lean ) ) );
+	return float3( lean, sqrt( 1 - dot( lean, lean ) ) );
+}
+
+CardOutput main( float3 corner : POSITION, uint instance : SV_InstanceID )
+{
+	float4 row = g_InstanceModelRows[2 * instance];
+	uint4 packed = asuint( g_InstanceModelRows[2 * instance + 1] );
+	float2 size = float2( asuint( row.w ) & 65535, asuint( row.w ) >> 16 ) / 64.0;
+	float3 delta = row.xyz - g_DetailEye.xyz;
+	float2 flat = delta.xy * rsqrt( max( dot( delta.xy, delta.xy ), 1e-8 ) );
+	float3 right = float3( -flat.y, flat.x, 0 );
+	float2 uv = float2( corner.x < 0 ? packed.x & 65535 : packed.y & 65535,
+		corner.y > 0 ? packed.x >> 16 : packed.y >> 16 ) / 65535.0;
+	float phase = ( packed.z >> 24 ) * ( 6.2831853 / 256.0 );
+	precise float3 root = row.xyz + corner.x * size.x * right;
+	precise float3 world = root + corner.y * size.y *
+		CardHeight( row.xy, phase, g_DetailMotion, g_DetailPush, g_DetailField, g_DetailSampler );
+	precise float4 clipPos = mul( float4( world, 1 ), cViewProj );
+	CardOutput o = (CardOutput)0;
+	o.position = DX12Position( clipPos );
+	o.dx12Clip = DX12UserClipDistances( clipPos );
+#if PASS == 0
+	float2 xy = float2( int( packed.w << 24 ) >> 24, int( packed.w << 16 ) >> 24 ) / 127.0;
+	float3 n = normalize( float3( xy, sqrt( saturate( 1 - dot( xy, xy ) ) ) + 0.5 ) );
+	o.worldNormal = normalize( n + corner.y * ( 0.6 * corner.x * right - 0.35 * float3( flat, 0 ) ) );
+	o.staticLight = GammaToLinear( float3( packed.z & 255, ( packed.z >> 8 ) & 255, ( packed.z >> 16 ) & 255 ) / 255.0 );
+	o.vertexColor.rgb = lerp( 0.55, 1.0, corner.y );
+	o.vertexColor.a = 1 + g_DetailFade.y * saturate( length( delta ) * g_DetailFade.x );
+	o.baseBumpUV = uv.xyxy;
+	o.detailUV.x = g_DetailFade.z;
+	o.toEye = cEyePos - world;
+	clipPos.z = dot( float4( world, 1 ), cViewProjZ );
+	o.projPosZ = clipPos.z;
+	o.fog = CalcFog( world, clipPos.xyz, DOWATERFOG );
+#elif PASS == 1
+	o.uv = uv;
+	o.color = 1;
+	o.worldPositionZ = float4( world, dot( float4( world, 1 ), cViewProjZ ) );
+#else
+	o.uv = uv;
+	o.current = clipPos;
+	float4 prev = float4( root + corner.y * size.y * CardHeight( row.xy, phase, g_DetailPreviousMotion,
+		g_DetailPreviousPush, g_DetailPreviousField, g_DetailPreviousSampler ), 1 );
+	o.previous = float4( dot( prev, g_DetailPreviousClip[0] ), dot( prev, g_DetailPreviousClip[1] ),
+		dot( prev, g_DetailPreviousClip[2] ), dot( prev, g_DetailPreviousClip[3] ) );
+	if ( dot( delta, delta ) > 600 * 600 )
+		o.position = float4( 0, 0, 0, 1 );
+#endif
+	return o;
+}

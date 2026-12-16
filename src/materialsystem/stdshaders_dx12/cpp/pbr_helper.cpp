@@ -20,6 +20,8 @@
 #include "pbr_world_ps51.inc"
 #include "pbr_model_vs51.inc"
 #include "pbr_model_ps51.inc"
+#include "detail_pbr_vs51.inc"
+#include "shaderapi/ishaderapi.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -457,16 +459,26 @@ void Snapshot( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderShadow 
 	}
 	if ( s.model )
 	{
-		// Same stream layout as the legacy bump vertex shader: compressed vertices, tangent as user data, vertex id for morphing.
-		SET_FLAGS2( MATERIAL_VAR2_USES_VERTEXID );
-		pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_NORMAL | ( s.vertexColor ? VERTEX_COLOR : 0 ) | VERTEX_FORMAT_COMPRESSED, 1, 0, s.hasBump ? 4 : 0 );
+		if ( v.detailCards )
+		{
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 0, nullptr, 0 );
+			DECLARE_STATIC_VERTEX_SHADER( detail_pbr_vs51 );
+			SET_STATIC_VERTEX_SHADER_COMBO( PASS, 0 );
+			SET_STATIC_VERTEX_SHADER( detail_pbr_vs51 );
+		}
+		else
+		{
+			// Same stream layout as the legacy bump vertex shader: compressed vertices, tangent as user data, vertex id for morphing.
+			SET_FLAGS2( MATERIAL_VAR2_USES_VERTEXID );
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_NORMAL | ( s.vertexColor ? VERTEX_COLOR : 0 ) | VERTEX_FORMAT_COMPRESSED, 1, 0, s.hasBump ? 4 : 0 );
 
-		DECLARE_STATIC_VERTEX_SHADER( pbr_model_vs51 );
-		SET_STATIC_VERTEX_SHADER_COMBO( TANGENT, s.hasBump );
-		SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, s.vertexColor );
-		SET_STATIC_VERTEX_SHADER_COMBO( TREESWAY, s.infected ? 0 : clamp( GetIntParam( v.treeSway, params ), 0, 2 ) );
-		SET_STATIC_VERTEX_SHADER_COMBO( INFECTED, s.infected );
-		SET_STATIC_VERTEX_SHADER( pbr_model_vs51 );
+			DECLARE_STATIC_VERTEX_SHADER( pbr_model_vs51 );
+			SET_STATIC_VERTEX_SHADER_COMBO( TANGENT, s.hasBump );
+			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, s.vertexColor );
+			SET_STATIC_VERTEX_SHADER_COMBO( TREESWAY, s.infected ? 0 : clamp( GetIntParam( v.treeSway, params ), 0, 2 ) );
+			SET_STATIC_VERTEX_SHADER_COMBO( INFECTED, s.infected );
+			SET_STATIC_VERTEX_SHADER( pbr_model_vs51 );
+		}
 		DECLARE_STATIC_PIXEL_SHADER( pbr_model_ps51 );
 		SET_STATIC_PIXEL_SHADER_COMBO( TANGENT, s.hasBump );
 		SET_STATIC_PIXEL_SHADER_COMBO( ENHANCED, bEnhanced );
@@ -687,6 +699,9 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 	// VertexLitGeneric helper stages it) and $detailblendfactor; c31: $nodiffusebumplighting, gloss from the mask, $basetexture2 layer
 	float extra[2][4] = { { 1.0f, 1.0f, 1.0f, GetFloatParam( v.detailBlendFactor, params, 1.0f ) },
 		{ s.noDiffuseBump ? 1.0f : 0.0f, s.glossFromMask ? 1.0f : 0.0f, s.hasBase2 ? 1.0f : 0.0f, !s.model && !v.standalone ? 1.0f : 0.0f } };
+	// Models reserve this world-only flag for card coverage. Every other model keeps zero.
+	if ( v.detailCards )
+		extra[1][3] = params[v.alphaTestDither]->GetFloatValue();
 	if ( s.hasDetail && IS_PARAM_DEFINED( v.detailTint ) )
 	{
 		if ( s.model )
@@ -1103,7 +1118,7 @@ void InitParamsPBR( IMaterialVar **params, const PBR_Vars_t &v )
 	if ( v.normalTexture != -1 && params[v.normalTexture]->IsDefined() && !params[v.bump]->IsDefined() )
 		params[v.bump]->SetStringValue( params[v.normalTexture]->GetStringValue() );
 
-	if ( !params[v.envmap]->IsDefined() )
+	if ( !v.detailCards && !params[v.envmap]->IsDefined() )
 		params[v.envmap]->SetStringValue( "env_cubemap" );
 	// If mat_specular 0, then get rid of envmap
 	if ( !g_pConfig->UseSpecular() )
@@ -1118,8 +1133,11 @@ void InitParamsPBR( IMaterialVar **params, const PBR_Vars_t &v )
 
 	if ( model )
 	{
-		SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
-		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_VERTEX_LIT );
+		if ( !v.detailCards )
+		{
+			SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
+			SET_FLAGS2( MATERIAL_VAR2_LIGHTING_VERTEX_LIT );
+		}
 		if ( bump )
 			SET_FLAGS2( MATERIAL_VAR2_NEEDS_TANGENT_SPACES );
 	}
@@ -1131,6 +1149,18 @@ void InitParamsPBR( IMaterialVar **params, const PBR_Vars_t &v )
 		// The world vertex shader always reads the tangent space.
 		SET_FLAGS2( MATERIAL_VAR2_NEEDS_TANGENT_SPACES );
 	}
+}
+
+void BindDetailCardVS( CBaseVSShaderDX12 *shader, IShaderDynamicAPI *api, IMaterialVar **params,
+    const DetailCardVars_t &cards )
+{
+	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, params[cards.eye]->GetVecValue() );
+	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, params[cards.fade]->GetVecValue() );
+	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, params[cards.motion]->GetVecValue() );
+	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_3, params[cards.push]->GetVecValue() );
+	if ( params[cards.push]->GetVecValue()[3] != 0.0f )
+		static_cast<IShaderAPI *>( api )->BindVertexTexture( SHADER_VERTEXTEXTURE_SAMPLER0,
+		    shader->GetShaderAPITextureBindHandle( cards.field, -1 ) );
 }
 
 void InitPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_Vars_t &v )
@@ -1374,7 +1404,8 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 		if ( pContextData->m_bModel )
 		{
 			LightState_t lightState = { 0, false, false, false };
-			pShaderAPI->GetDX9LightState( &lightState );
+			if ( !v.detailCards )
+				pShaderAPI->GetDX9LightState( &lightState );
 			if ( pContextData->m_bAmbientOnly && !pContextData->m_bBump )
 			{
 				// $ambientonly exists only in the unbumped legacy path.
@@ -1395,20 +1426,29 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 			// Compile the engine light attenuation, its interpolant and the pixel loop out when no slot contributes.
 			const bool localLights = liveLights > 0;
 
-			pShader->SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_10, VERTEX_SHADER_SHADER_SPECIFIC_CONST_11, SHADER_VERTEXTEXTURE_SAMPLER0 );
+			if ( v.detailCards )
+			{
+				DECLARE_DYNAMIC_VERTEX_SHADER( detail_pbr_vs51 );
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, bWaterFog );
+				SET_DYNAMIC_VERTEX_SHADER_CMD( DynamicCmdsOut, detail_pbr_vs51 );
+			}
+			else
+			{
+				pShader->SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_10, VERTEX_SHADER_SHADER_SPECIFIC_CONST_11, SHADER_VERTEXTEXTURE_SAMPLER0 );
 
-			DECLARE_DYNAMIC_VERTEX_SHADER( pbr_model_vs51 );
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 );
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, pShaderAPI->IsHWMorphingEnabled() );
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, bWaterFog );
-			// Set by the backend alone, when it instances a replayed depth prepass draw (dx12native::kPbrModelVsInstanced).
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( INSTANCED, 0 );
-			// COLOR1 (static prop vertex lighting) exists only in the unbumped variant; the backend binds the mesh's color
-			// stream because the variant's input signature declares it.
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT_VERTEX, !pContextData->m_bBump && lightState.m_bStaticLightVertex );
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( LOCAL_LIGHTS, localLights );
-			SET_DYNAMIC_VERTEX_SHADER_CMD( DynamicCmdsOut, pbr_model_vs51 );
+				DECLARE_DYNAMIC_VERTEX_SHADER( pbr_model_vs51 );
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 );
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, pShaderAPI->IsHWMorphingEnabled() );
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, bWaterFog );
+				// Set by the backend alone, when it instances a replayed depth prepass draw (dx12native::kPbrModelVsInstanced).
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( INSTANCED, 0 );
+				// COLOR1 (static prop vertex lighting) exists only in the unbumped variant; the backend binds the mesh's color
+				// stream because the variant's input signature declares it.
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT_VERTEX, !pContextData->m_bBump && lightState.m_bStaticLightVertex );
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( LOCAL_LIGHTS, localLights );
+				SET_DYNAMIC_VERTEX_SHADER_CMD( DynamicCmdsOut, pbr_model_vs51 );
+			}
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( pbr_model_ps51 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
@@ -1444,6 +1484,8 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 			DX12SetPixelShaderConstant( 4, flags, 1 );
 		}
 		DX12ExecuteCommandBuffer( pShaderAPI, DynamicCmdsOut.Base() );
+		if ( v.detailCards )
+			BindDetailCardVS( pShader, pShaderAPI, params, v.cards );
 
 		// The L4D2 water frame buffer: an opaque surface writes its vertical depth below the water to dest alpha, which the
 		// water reads from its refraction copy (l4d2_lightmappedgeneric WRITEWATERFOGTODESTALPHA). c2.w is 1 / fog range.
