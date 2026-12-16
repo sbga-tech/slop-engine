@@ -167,6 +167,9 @@ struct DX12_PS_INPUT
 #if ENHANCED && !defined( PBR_DEFERRED )
 	uint primitiveId : SV_PrimitiveID;
 #endif
+#if ENHANCED
+	bool isFrontFace : SV_IsFrontFace;
+#endif
 };
 
 #if !PBR_RTV_MASK
@@ -179,9 +182,17 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	float3 P = g_PbrModelEyePos.xyz - i.toEye;
 	const float projPosZ = i.projPosZ;
 	float2 baseUV = i.baseBumpUV.xy;
+	// Only $nocull materials raster back faces (chain-link fences, foliage cards). Their visible side is lit: the
+	// receiver, the probe and every light take the mirrored normal. Ordinary maps keep the retail one-sided normal.
+#if ENHANCED
+	const float faceSign = i.isFrontFace ? 1.0 : -1.0;
+#else
+	const float faceSign = 1.0;
+#endif
 	PBRNMSInput nmsInput = (PBRNMSInput)0;
 #if NMS
-	nmsInput.enabled = PBR_HAS_TANGENT && g_Flags0.y != 0.0 ? 1.0 : 0.0;
+	// A back face sees the height field from below: no self-shadow trace.
+	nmsInput.enabled = PBR_HAS_TANGENT && g_Flags0.y != 0.0 && faceSign > 0.0 ? 1.0 : 0.0;
 	nmsInput.uv = i.baseBumpUV.zw;
 	nmsInput.toEye = i.toEye;
 #if PBR_HAS_TANGENT
@@ -204,7 +215,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #if ENHANCED
 	// Derivatives occur here, before any divergent work, on the camera-relative -toEye (world positions far from the
 	// origin are too coarse to differentiate).
-	ShadowMapReceiver receiver = ShadowMap_BeginReceiverRelative( P, -i.toEye, i.worldNormal, i.svPos.xy );
+	ShadowMapReceiver receiver = ShadowMap_BeginReceiverRelative( P, -i.toEye, i.worldNormal * faceSign, i.svPos.xy );
 #endif
 	uint phongBits = uint( g_Misc.z );
 
@@ -265,6 +276,8 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	[branch] if ( g_Options.w != 0.0 )
 		frameT = PBR_DerivativeTangent( vertexNormal, -i.toEye, baseUV );
 #endif
+	vertexNormal *= faceSign;
+	N *= faceSign;
 	float3 V = normalize( i.toEye );
 	// The NMS ray rises from the base surface plane; the bumped normal is what the trace integrates.
 	nmsInput.normal = vertexNormal;
