@@ -1221,6 +1221,12 @@ ShadowPage CreateShadowDepthPage( const char *label, int width, int height )
 
 CUtlVector<ShadowPage> g_RetiredPages;
 
+void ReleaseShadowPage( ShadowPage page )
+{
+	page->Release();
+	page->DeleteIfUnreferenced();
+}
+
 void DestroyTarget( ShadowPage &target )
 {
 	if ( !target ) return;
@@ -1234,11 +1240,9 @@ void DestroyTarget( ShadowPage &target )
 		if ( g_ResampleSource->IsTexture() && g_ResampleSource->GetTextureValue() == target )
 			g_ResampleSource->SetTextureValue( nullptr );
 	}
-	target->Release();
-	// Outside shutdown a queued view or packet may still sample the page, so deletion waits for the next poll that no
-	// view leases it (RetireDetachedPages). At shutdown every scope is already drained.
+	// Transfer ownership to the retire list unless shutdown has already drained the frame queue.
 	if ( g_ClientLevelShutdown )
-		target->DeleteIfUnreferenced();
+		ReleaseShadowPage( target );
 	else
 		g_RetiredPages.AddToTail( target );
 	target = nullptr;
@@ -2520,28 +2524,19 @@ bool TargetIdle( ShadowPage target )
 		if ( view->leasedTargets.HasElement( target ) ) return false;
 	return true;
 }
-// True while one of this module's depth-restore material vars still holds the page. DestroyTarget clears those
-// bindings, but the vars are re-pointed every draw, so the retire pass re-checks before it deletes.
-bool TargetReferencedByMaterialVars( ShadowPage target )
-{
-	return g_DepthRestore.IsValid() &&
-	    ( ( g_RestoreSource && g_RestoreSource->IsTexture() && g_RestoreSource->GetTextureValue() == target ) ||
-	      ( g_ResampleSource && g_ResampleSource->IsTexture() && g_ResampleSource->GetTextureValue() == target ) );
-}
-// A released page is deleted at the first poll where no view leases it and no material var holds it: the only other
-// references are queued views/packets, and both are gone once that view reports READY. A page that is still held
-// stays in the list and is retried (deleting it while referenced would leave it alive without an owner).
+// A lighting view can be READY before its queued render-target and material references are
+// released by CFrameSlot::Recycle. Keep the owner reference until it is the only one left.
 void RetireDetachedPages()
 {
 	for ( int i = 0; i < g_RetiredPages.Count(); )
 	{
 		ShadowPage page = g_RetiredPages[i];
-		if ( !TargetIdle( page ) || TargetReferencedByMaterialVars( page ) )
+		if ( page->GetReferenceCount() != 1 )
 		{
 			++i;
 			continue;
 		}
-		page->DeleteIfUnreferenced();
+		ReleaseShadowPage( page );
 		g_RetiredPages.FastRemove( i );
 	}
 }
@@ -2681,7 +2676,8 @@ bool ReconfigureWorkPage( int slotSize, int bandSlot, int neededSlots )
 {
 	const int side = WorkPageSide( slotSize, bandSlot, neededSlots );
 	const int columns = side / slotSize;
-	if ( g_WorkPage.target && g_WorkPage.slotSize == slotSize && g_WorkPage.columns == columns &&
+	// Turning changes the visible face count. Keep the high-water size until the layout changes.
+	if ( g_WorkPage.target && g_WorkPage.slotSize == slotSize && g_WorkPage.columns >= columns &&
 		g_WorkPage.bandSlot == bandSlot ) return true;
 	DestroyTarget(g_WorkPage.target);
 	for ( WorkPageSpare_t &spare : g_WorkPagePool ) DestroyTarget(spare.page);
@@ -5364,7 +5360,7 @@ void ShadowMapsDX12_LevelShutdown()
 	ResetSunTargets();
 	ResetStaticCharts();
 	for ( ShadowPage &page : g_RetiredPages )
-		page->DeleteIfUnreferenced();
+		ReleaseShadowPage( page );
 	g_RetiredPages.RemoveAll();
 	ViewRender_ClearShadowMapScenes();
 	// CPU queues drain at the early CHLClient boundary; backend leases/fences
