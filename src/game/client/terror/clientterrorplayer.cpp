@@ -1056,6 +1056,7 @@ void C_TerrorPlayer::OnWeaponFired( void )
 
 
 //--------------------------------------------------------------------------------------------------------
+extern ConVar r_flashlightmuzzleflash;
 void C_TerrorPlayer::ProcessMuzzleFlashEvent( void )
 {
 	CTerrorGun *gun = ToTerrorGun( GetActiveWeapon() );
@@ -1065,6 +1066,7 @@ void C_TerrorPlayer::ProcessMuzzleFlashEvent( void )
 	if ( !IsLocalPlayer( this ) )
 	{
 		gun->AddFireBulletSpread();
+		if ( r_flashlightmuzzleflash.GetBool() ) TriggerTerrorTeammateMuzzleFlash( entindex() );
 	}
 
 	// Whether we are first or third, we will track flashes to determine when we want post-flash smoke.
@@ -2653,7 +2655,8 @@ void C_TerrorPlayer::SimulateFlashlight( void )
 				// !!! Is this a bug? Won't the first person particle system go away?
 				ReleaseFlashlight(); // Disable 1st and 3rd person flashlight particles
 			}
-			else if ( IsEffectActive( EF_DIMLIGHT ) && r_draw_flashlight_3rd_person.GetBool() && IsOnASurvivorTeam() ) // Else, we're seeing them in 3rd person, so if their flashlight is on
+			else if ( ( IsEffectActive( EF_DIMLIGHT ) || TerrorTeammateMuzzleFlashActive( entindex() ) ) &&
+				r_draw_flashlight_3rd_person.GetBool() && IsOnASurvivorTeam() )
 			{
 				TurnOffFlashlight(); // Turn off 1st person flashlight
 
@@ -2683,23 +2686,28 @@ void C_TerrorPlayer::SimulateFlashlight( void )
 				Vector vUp;
 				AngleVectors( angles, &vForward, &vRight, &vUp );
 
-				trace_t tr;
-				UTIL_TraceLine( vecOrigin, vecOrigin + (vUp * r_flashlight_3rd_person_range.GetFloat() ), MASK_SHOT & (~CONTENTS_HITBOX), this, COLLISION_GROUP_NONE, &tr );
-				//NDebugOverlay::Line( tr.startpos, tr.endpos, 0, 0, 255, true, 0.1f );
-
-				// Create the 3rd person flashlight particle system if it doesn't exist
-				if ( !m_pFlashlightEffect[hh] )
+				if ( IsEffectActive( EF_DIMLIGHT ) )
 				{
-					m_pFlashlightEffect[hh] = ParticleProp()->Create( "flashlight_thirdperson", PATTACH_POINT_FOLLOW, iAttachment );
-					ParticleProp()->AddControlPoint( m_pFlashlightEffect[hh], 1, this, PATTACH_CUSTOMORIGIN );
-					ParticleProp()->AddControlPoint( m_pFlashlightEffect[hh], 2, this, PATTACH_CUSTOMORIGIN );
-					ParticleProp()->AddControlPoint( m_pFlashlightEffect[hh], 3, GetLocalPlayer(), PATTACH_EYES_FOLLOW );
-					m_pFlashlightEffect[hh]->SetDrawOnlyForSplitScreenUser( hh );
-				}
+					trace_t tr;
+					UTIL_TraceLine( vecOrigin, vecOrigin + (vUp * r_flashlight_3rd_person_range.GetFloat() ), MASK_SHOT & (~CONTENTS_HITBOX), this, COLLISION_GROUP_NONE, &tr );
+					//NDebugOverlay::Line( tr.startpos, tr.endpos, 0, 0, 255, true, 0.1f );
 
-				m_pFlashlightEffect[hh]->SetControlPoint( 1, vecOrigin );
-				m_pFlashlightEffect[hh]->SetControlPoint( 2, tr.endpos );
-				m_pFlashlightEffect[hh]->SetControlPointForwardVector ( 1, vUp );
+					// Create the 3rd person flashlight particle system if it doesn't exist
+					if ( !m_pFlashlightEffect[hh] )
+					{
+						m_pFlashlightEffect[hh] = ParticleProp()->Create( "flashlight_thirdperson", PATTACH_POINT_FOLLOW, iAttachment );
+						ParticleProp()->AddControlPoint( m_pFlashlightEffect[hh], 1, this, PATTACH_CUSTOMORIGIN );
+						ParticleProp()->AddControlPoint( m_pFlashlightEffect[hh], 2, this, PATTACH_CUSTOMORIGIN );
+						ParticleProp()->AddControlPoint( m_pFlashlightEffect[hh], 3, GetLocalPlayer(), PATTACH_EYES_FOLLOW );
+						m_pFlashlightEffect[hh]->SetDrawOnlyForSplitScreenUser( hh );
+					}
+
+					m_pFlashlightEffect[hh]->SetControlPoint( 1, vecOrigin );
+					m_pFlashlightEffect[hh]->SetControlPoint( 2, tr.endpos );
+					m_pFlashlightEffect[hh]->SetControlPointForwardVector ( 1, vUp );
+				}
+				else
+					ReleaseFlashlight();
 				// DX12: the beam particle points along the attachment's up axis; project the spot the same way.
 				UpdateTerrorTeammateFlashlight( entindex(), vecOrigin, vUp, vRight, -vForward );
 			}

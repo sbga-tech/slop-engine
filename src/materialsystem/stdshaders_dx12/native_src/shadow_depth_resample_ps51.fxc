@@ -6,6 +6,7 @@ cbuffer ShadowDepthResampleConstants : register( b1, space1 )
 {
 	float4 sourceTexel; // @legacy ps:c0
 	float4 sourceRect; // @legacy ps:c1
+	float4 bias; // @legacy ps:c2
 };
 Texture2D<float> g_Src : register(t0);
 float main( float4 position : SV_Position ) : SV_Depth
@@ -18,7 +19,17 @@ float main( float4 position : SV_Position ) : SV_Depth
 	float2 weight = source - corner;
 	int2 first = clamp( int2( corner ), int2( sourceRect.xy ), int2( sourceRect.zw ) );
 	int2 second = clamp( int2( corner ) + 1, int2( sourceRect.xy ), int2( sourceRect.zw ) );
+	[branch] if ( bias.y != 0 )
+	{
+		// The smaller one-sided difference ignores a silhouette jump on the other side.
+		int2 prev = max( first - 1, int2( sourceRect.xy ) );
+		float z = g_Src.Load( int3( first, 0 ) );
+		float2 plus = float2( g_Src.Load( int3( second.x, first.y, 0 ) ), g_Src.Load( int3( first.x, second.y, 0 ) ) );
+		float2 minus = float2( g_Src.Load( int3( prev.x, first.y, 0 ) ), g_Src.Load( int3( first.x, prev.y, 0 ) ) );
+		float2 slope = min( abs( plus - z ), abs( z - minus ) );
+		return z + bias.x + bias.y * max( slope.x, slope.y );
+	}
 	float top = lerp( g_Src.Load( int3( first, 0 ) ), g_Src.Load( int3( second.x, first.y, 0 ) ), weight.x );
 	float bottom = lerp( g_Src.Load( int3( first.x, second.y, 0 ) ), g_Src.Load( int3( second, 0 ) ), weight.x );
-	return lerp( top, bottom, weight.y );
+	return lerp( top, bottom, weight.y ) + bias.x;
 }

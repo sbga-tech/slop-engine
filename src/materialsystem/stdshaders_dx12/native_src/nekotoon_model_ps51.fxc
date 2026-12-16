@@ -13,6 +13,7 @@
 #include "dx12_preamble.h"
 #include "common_ps_fxc.h"
 #include "projected_lighting.hlsli"
+#include "pbr_local_shadow.hlsli"
 #if ENHANCED
 #define PBR_PROBE_QUAD 1
 #include "pbr_probe.hlsli"
@@ -149,17 +150,27 @@ PBR_PSOut main( NekoPixelInput input )
 				  HalfLambert( dot( normalize( lightDirection - worldPosition ), worldNormal ) );
 	}
 #endif
-	uint count, stride;
-	g_ProjectedLights.GetDimensions( count, stride );
-	[loop] for ( uint spotIndex = 0; spotIndex < count; ++spotIndex )
+	[loop] for ( uint index = 0; index < cShadowView1.z; ++index )
 	{
-		PBRSpotGpu light = g_ProjectedLights[spotIndex];
+		PBRLightRecord record = g_LightRecords[index];
+		if ( !( record.slots & PBR_LIGHT_SLOT_PROJECTED ) ) continue;
+		float3 offset;
+		float d2, cone;
+		if ( !PBR_LightInRange( record.originRadius, worldPosition, offset, d2 ) ||
+			!PBR_LightInCone( record.axisOuter, offset * rsqrt( d2 ), cone ) ) continue;
+		uint row = uint( record.capFade.y );
+		float2 uv;
+		if ( !( uint( g_ProjectedLights[row].slotsFlags.z ) & 2u ) ||
+			!DX12_ProjectedWindow( row, worldPosition, uv ) ) continue;
+		PBRSpotGpu light = g_ProjectedLights[row];
 		float3 lightDirection, incident;
-		float distanceToLight, visibility;
-		if ( ( uint( light.slotsFlags.z ) & 2 ) != 0 &&
-			 DX12_ProjectedSample( light, worldPosition, lightDirection, distanceToLight, incident, visibility ) )
-			direct += incident * lerp( visibility, 1, light.attnShadow.z ) *
-					  saturate( ( dot( worldNormal, lightDirection ) + g_NekoLighting.w ) / ( 1 + g_NekoLighting.w ) );
+		float distanceToLight;
+		if ( !DX12_ProjectedIncident( light, worldPosition, uv, lightDirection, distanceToLight, incident ) ) continue;
+		uint samples = 0;
+		float visibility = PBR_LocalVisibility( index, record, record.slots, worldPosition, input.normal,
+			input.pos.xy, true, true, samples );
+		direct += incident * lerp( visibility, 1, light.attnShadow.z ) *
+			saturate( ( dot( worldNormal, lightDirection ) + g_NekoLighting.w ) / ( 1 + g_NekoLighting.w ) );
 	}
 	// Compress irradiance, never the painted albedo. All direct visibility, including the
 	// Bend contact mask, enters the same ramp; avoid quantizing the filtered outlines of textures.

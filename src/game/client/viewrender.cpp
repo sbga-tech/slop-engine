@@ -137,7 +137,6 @@ static ConVar r_visocclusion( "r_visocclusion", "0", FCVAR_CHEAT );
 
 static ConVar r_probe_debug( "r_probe_debug", "0", FCVAR_CHEAT,
     "Baked probes in the main PVS: 0 off, 1 shaded, 2 white placement markers.", true, 0, true, 2 );
-extern ConVar r_flashlightdepthtexture;
 extern ConVar vcollide_wireframe;
 extern ConVar mat_motion_blur_enabled;
 extern ConVar r_depthoverlay;
@@ -165,35 +164,6 @@ static ConVar r_drawopaquerenderables( "r_drawopaquerenderables", "1", FCVAR_CHE
 static ConVar r_viewmodel_depth_prepass( "r_viewmodel_depth_prepass", "1", FCVAR_ARCHIVE, "Draw first-person model depth early", true, 0, true, 1 );
 static ConVar r_threaded_renderables( "r_threaded_renderables", "1", 0,
 	"Split shadow culling across threads" );
-// The local flashlight starts a few units from the eye (r_flashlightoffset*: ~7 high, ~19 low), so seen from that eye
-// any caster's flashlight shadow falls almost exactly behind the caster itself: the visible sliver is the light-to-eye
-// offset projected across the caster's distance. Far casters only cost depth-pass work (a horde, a street of props).
-static ConVar r_flashlight_shadow_caster_dist( "r_flashlight_shadow_caster_dist", "400", FCVAR_ARCHIVE,
-	"Flashlight shadow caster range (0 unlimited)" );
-
-// True while the local player's own flashlight depth texture is rendering (other projected lights are seen from the
-// side and keep every caster) for a caster whose nearest bounds point is beyond the cutoff.
-static bool SkipFlashlightCaster( IClientRenderable *pRenderable )
-{
-	const float cutoff = r_flashlight_shadow_caster_dist.GetFloat();
-	if ( cutoff <= 0.0f || CurrentViewID() != VIEW_SHADOW_DEPTH_TEXTURE )
-		return false;
-	C_BasePlayer *pLocal = C_BasePlayer::GetLocalPlayer();
-	if ( !pLocal )
-		return false;
-	const Vector &light = CurrentViewOrigin();
-	const float offset = light.DistTo( pLocal->EyePosition() );
-	if ( offset > 128.0f )
-		return false;
-	// 16x the offset keeps the shadow's parallax from the eye under ~3.6 degrees past the cutoff.
-	const float maxDistance = MAX( cutoff, 16.0f * offset );
-	Vector mins, maxs;
-	pRenderable->GetRenderBoundsWorldspace( mins, maxs );
-	Vector nearest;
-	for ( int axis = 0; axis < 3; ++axis )
-		nearest[axis] = clamp( light[axis], mins[axis], maxs[axis] );
-	return nearest.DistToSqr( light ) > maxDistance * maxDistance;
-}
 
 ConVar r_flashlightvolumetrics( "r_flashlightvolumetrics", "1" );
 ConVar r_flashlightvolumetricsdrawnatend( "r_flashlightvolumetricsdrawnatend", "1" );
@@ -2015,12 +1985,6 @@ void CViewRender::ViewDrawScene( bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxV
 		g_pClientShadowMgr->ComputeShadowDepthTextures( view );
 	}
 
-	// PBR shaders evaluate every projected light (flashlight, env_projectedtexture) in their standard pass; other views reuse this packet
-	if ( ( viewID == VIEW_MAIN ) && ( !view.m_bDrawWorldNormal ) )
-	{
-		g_pClientShadowMgr->PublishProjectedLights( view, r_flashlightdepthtexture.GetBool() );
-	}
-
 	m_BaseDrawFlags = baseDrawFlags;
 
 	SetupCurrentView( view.origin, view.angles, viewID, view.m_bDrawWorldNormal, view.m_bCullFrontFaces );
@@ -3034,6 +2998,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 	{
 		g_flFreezeFlash[ slot ] = 0.0f;
 		const CViewSetup *pPlayerView = GetPlayerViewSetup();
+		g_pClientShadowMgr->PublishProjectedLights( pPlayerView ? *pPlayerView : view );
 		ShadowMapsDX12_PrepareMainView( pPlayerView ? *pPlayerView : view );
 
 	#ifdef USE_MONITORS
@@ -5031,7 +4996,7 @@ static void DrawOpaqueRenderables_DrawBrushModels( int nCount, CClientRenderable
 static bool PrepareStaticPropDraw( IClientRenderable *pRenderable, bool bShadowDepth, IMatRenderContext *pRenderContext )
 {
 	if ( bShadowDepth )
-		return !SkipFlashlightCaster( pRenderable );
+		return true;
 	ShadowMapsDX12_PrepareStaticPropReceiver( pRenderable );
 	return !ShadowMapsDX12_PropCulled( pRenderable, pRenderContext );
 }
@@ -5082,7 +5047,7 @@ static void DrawOpaqueRenderables_Range( int nCount, CClientRenderablesList::CEn
 	for ( int i = 0; i < nCount; ++i )
 	{
 		CClientRenderablesList::CEntry *itEntity = ppEntities[i]; 
-		if ( itEntity->m_pRenderable && !( bShadowDepth && SkipFlashlightCaster( itEntity->m_pRenderable ) ) )
+		if ( itEntity->m_pRenderable )
 		{
 			DrawOpaqueRenderable( itEntity->m_pRenderable, ( itEntity->m_TwoPass != 0 ), bShadowDepth );
 		}
@@ -5163,12 +5128,6 @@ void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 			itEntity = otherRenderables[i];
 			if ( !itEntity->m_pRenderable )
 				continue;
-			if ( bShadowDepth && SkipFlashlightCaster( itEntity->m_pRenderable ) )
-			{
-				otherRenderables.FastRemove( i );
-				--i; --numOpaqueEnts;
-				continue;
-			}
 
 			IClientUnknown *pUnknown = itEntity->m_pRenderable->GetIClientUnknown();
 			IClientModelRenderable *pModelRenderable = itEntity->m_pRenderable->GetClientModelRenderable();

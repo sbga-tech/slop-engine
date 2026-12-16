@@ -221,6 +221,9 @@ void ShadowMapsDX12_OnDeviceReset();
 void ShadowMapsDX12_CommitPbrOverride();
 
 // Projected lights are published through the native material context.
+struct ProjectedLightDX12;
+void ShadowMapsDX12_SetProjectedLights( const ProjectedLightDX12 *rows, int count );
+ITexture *ShadowMapsDX12_ProjectedDepthMirror( ClientShadowHandle_t handle, int reservedSlot );
 bool ShadowMapsDX12_ProjectedLightsAvailable();
 
 // Ordinary maps also publish receiver packets, without switching material variants.

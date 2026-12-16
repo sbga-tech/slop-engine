@@ -250,7 +250,7 @@ void CFlashlightEffect::UpdateLightTopDown(const Vector &vecPos, const Vector &v
 	{
 		m_FlashlightHandle = g_pClientShadowMgr->CreateFlashlight( state );
 		if ( m_FlashlightHandle != CLIENTSHADOW_INVALID_HANDLE )
-			g_pClientShadowMgr->SetFlashlightEffectOwned( m_FlashlightHandle );
+			g_pClientShadowMgr->SetFlashlightEffectOwned( m_FlashlightHandle, m_nReservedSlot, m_nEntIndex );
 	}
 	else
 	{
@@ -325,7 +325,7 @@ void CFlashlightEffect::UpdateLight(	int nEntIdx, const Vector &vecPos, const Ve
 	{
 		m_FlashlightHandle = g_pClientShadowMgr->CreateFlashlight( state );
 		if ( m_FlashlightHandle != CLIENTSHADOW_INVALID_HANDLE )
-			g_pClientShadowMgr->SetFlashlightEffectOwned( m_FlashlightHandle );
+			g_pClientShadowMgr->SetFlashlightEffectOwned( m_FlashlightHandle, m_nReservedSlot, m_nEntIndex );
 	}
 	else
 	{
@@ -388,7 +388,7 @@ void CFlashlightEffect::UpdateLight(	int nEntIdx, const Vector &vecPos, const Ve
 	{
 		m_FlashlightHandle = g_pClientShadowMgr->CreateFlashlight( state );
 		if ( m_FlashlightHandle != CLIENTSHADOW_INVALID_HANDLE )
-			g_pClientShadowMgr->SetFlashlightEffectOwned( m_FlashlightHandle );
+			g_pClientShadowMgr->SetFlashlightEffectOwned( m_FlashlightHandle, m_nReservedSlot, m_nEntIndex );
 	}
 	else
 	{
@@ -841,6 +841,24 @@ void CHeadlightEffect::UpdateLight( const Vector &vecPos, const Vector &vecDir, 
 static ConVar r_flashlight_teammate_max( "r_flashlight_teammate_max", "0", FCVAR_ARCHIVE,
 	"Max projected teammate flashlights", true, 0, true, MAX_TERROR_TEAMMATE_FLASHLIGHTS );
 
+// Client simulation owns flash lifetimes. Absolute frame deadlines age even when no slot is available.
+static struct TerrorTeammateFlash_t
+{
+	int endFrame;
+	float endTime, brightness;
+} s_TeammateFlash[MAX_PLAYERS + 1];
+
+void TriggerTerrorTeammateMuzzleFlash( int entIndex )
+{
+	s_TeammateFlash[entIndex] = { gpGlobals->framecount + 2, gpGlobals->curtime + 0.066f, RandomFloat( 0.4f, 2.0f ) };
+}
+
+bool TerrorTeammateMuzzleFlashActive( int entIndex )
+{
+	const TerrorTeammateFlash_t &flash = s_TeammateFlash[entIndex];
+	return gpGlobals->framecount < flash.endFrame || gpGlobals->curtime < flash.endTime;
+}
+
 struct TerrorTeammateFlashlight_t
 {
 	CFlashlightEffect *m_pEffect;
@@ -906,8 +924,11 @@ void UpdateTerrorTeammateFlashlight( int entIndex, const Vector &origin, const V
 	if ( !light.m_pEffect )
 	{
 		light.m_pEffect = new CFlashlightEffect( entIndex, NULL, 53.0f, 750.0f, 100.0f );
+		light.m_pEffect->SetReservedSlot( 1 + slot );
 		light.m_pEffect->TurnOn();
 	}
+	light.m_pEffect->SetMuzzleFlashEnabled( TerrorTeammateMuzzleFlashActive( entIndex ),
+		s_TeammateFlash[entIndex].brightness );
 	light.m_pEffect->UpdateLight( entIndex, origin, forward, right, up, 53.0f, 750.0f, 100.0f, true, NULL );
 	light.m_nEntIndex = entIndex;
 	light.m_nLastFrame = gpGlobals->framecount;
@@ -926,6 +947,7 @@ void RemoveTerrorTeammateFlashlight( int entIndex, bool bStaleOnly )
 
 void ResetTerrorTeammateFlashlightsOnLevelShutdown()
 {
+	memset( s_TeammateFlash, 0, sizeof( s_TeammateFlash ) );
 	for ( int i = 0; i < ARRAYSIZE( s_TeammateFlashlights ); ++i )
 		ReleaseTerrorTeammateFlashlight( s_TeammateFlashlights[i] );
 }

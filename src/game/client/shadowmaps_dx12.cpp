@@ -11,6 +11,7 @@
 #include <typeinfo>
 #include <algorithm>
 #include "shadowmaps_dx12.h"
+#include "iclientshadowmgr.h"
 #include "light_cull_dx12.h"
 #include "deferred/deferred_lights.h"
 #include "shaderapi/ishaderapidx12highres.h"
@@ -94,6 +95,9 @@ ConVar r_shadowmap_viewmodel_resolution( "r_shadowmap_viewmodel_resolution", "10
 ConVar r_shadowmap_viewmodel_lights( "r_shadowmap_viewmodel_lights", "4", FCVAR_ARCHIVE, "Max local lights casting first-person shadows", true, 1, true, 16 );
 ConVar r_editor_lights_max_shadowed( "r_editor_lights_max_shadowed", "8", FCVAR_ARCHIVE, "Max nearby editor lights with shadows" );
 extern ConVar building_cubemaps;
+extern ConVar r_flashlightdepthres;
+static ConVar r_flashlight_shadow_caster_dist( "r_flashlight_shadow_caster_dist", "400", FCVAR_ARCHIVE,
+	"Flashlight shadow caster range (0 unlimited)" );
 
 namespace
 {
@@ -104,14 +108,15 @@ struct ShadowMapResolution_t
 	int csm, csmUseful, atlas;
 	int local, localUseful, page, slots;
 	int sun, sunUseful;
+	int projected;
 };
 // Logical pages stay 4096; physical targets contain only occupied slots and grow without moving charts.
 enum { kShadowPageSlots = 256 };
 static const ShadowMapResolution_t kShadowResolution[4] = {
-	{ 1024, 988, 2048, 256, 220, 4096, 16, 2048, 2012 },
-	{ 1536, 1500, 3072, 256, 220, 4096, 16, 4096, 4060 },
-	{ 2048, 2012, 4096, 512, 476, 4096, 8, 4096, 4060 },
-	{ 4096, 4060, 8192, 1024, 988, 4096, 4, 4096, 4060 },
+	{ 1024, 988, 2048, 256, 220, 4096, 16, 2048, 2012, 256 },
+	{ 1536, 1500, 3072, 256, 220, 4096, 16, 4096, 4060, 512 },
+	{ 2048, 2012, 4096, 512, 476, 4096, 8, 4096, 4060, 1024 },
+	{ 4096, 4060, 8192, 1024, 988, 4096, 4, 4096, 4060, 1024 },
 };
 ShadowMapResolution_t g_ShadowRes = kShadowResolution[2];
 // S3: one static shadow atlas (L4D2_LIGHTING_REDESIGN.md 4.3). 4096-square D32 rather than the design's 4096-square
@@ -314,6 +319,13 @@ struct LocalLight_t
 	int staticWantedLevel;			// chart size the range sphere's projection asks for
 	float staticImportance;			// styled radiance x projected area, the atlas demotion order
 	int staticDistanceSquared;		// nearest-first render budget order
+	int projectedRow = -1, reservedSlot = -1, ownerEntIndex = 0, requestedSide = 0;
+	bool workSelected = false;
+	Vector chartUp;
+	float chartNear = 0, chartTanH = 0, chartTanV = 0, casterCutoff = 0;
+	float mirrorDepthBias = 0, mirrorSlopeBias = 0;
+	uint32 chartSerial = 0;
+	uint64 staticCasterRevision = 0;
 };
 // R2/S3: lighting ABI 7 binds exactly two shadow textures per view, the static atlas and this work page. The page is a
 // square power-of-two D32 target; the top-N overlay charts occupy a square grid of g_ShadowRes.local-sized slots.
@@ -322,10 +334,21 @@ struct WorkPage_t
 	WorkPage_t() : target(0), slotSize(0), columns(0), rows(0), capacity(0), generation(1), ownershipChanged(false) {}
 	ShadowPage target;
 	int slotSize, columns, rows, capacity;
+	int bandSlot = 0, bandHeight = 0, bandPerRow = 0;
 	uint32 generation;
 	bool ownershipChanged;	// A detached slot may still be sampled by a queued packet: copy before reuse.
 };
 WorkPage_t g_WorkPage;
+// Main-thread mirror pool. A row survives handle churn; serials identify chart contents across owners.
+struct ProjectedMirror_t
+{
+	ShadowPage page = nullptr;
+	int side = 0;
+	uint32 serial = 0;
+};
+ProjectedMirror_t g_ProjectedMirrors[DX12_PBR_MAX_PROJECTED_LIGHTS];
+uint32 g_ChartSerial = 0;
+const int kReservedWorkSlot = 0x4000;
 // Pages a copy retired while queued views still sampled them. They are re-used for later copies (bounded by the
 // frames in flight), never dropped: a released page is only deleted at level shutdown, when every lease is gone.
 struct WorkPageSpare_t { ShadowPage page; int size; };
@@ -409,6 +432,7 @@ IMaterialSystemDX12 *g_PassMaterials = nullptr;
 CMaterialReference g_DepthRestore, g_DepthResample, g_SkyDepth;
 IMaterialVar *g_RestoreSource = nullptr, *g_RestoreOffset = nullptr;
 IMaterialVar *g_ResampleSource = nullptr, *g_ResampleTexel = nullptr, *g_ResampleRect = nullptr;
+IMaterialVar *g_ResampleBias = nullptr;
 uint64 g_RestoreVarGeneration = 0;
 IShaderAPIDX12HighresLightmaps *g_Highres = NULL;
 
@@ -635,6 +659,10 @@ char g_Error[256] = "";
 CUtlVector<DX12LightingSelectedLight> g_Selected;
 CUtlVector<LocalLight_t> g_Locals;
 CUtlVector<LocalLight_t> g_Dynamic;
+// Client thread: editor updates and the view publication rebuild a single dynamic set.
+CUtlVector<DeferredLight_t> g_EditorLights;
+const ProjectedLightDX12 *g_ProjectedRows = nullptr;
+int g_ProjectedCount = 0;
 // Page owners below this bit index g_Locals. Editor lights use the bit plus a g_Dynamic index.
 static const int kDynamicOwnerBit=0x40000000;
 LocalLight_t &LightByOwner( int owner )
@@ -858,6 +886,7 @@ void RefreshDepthRestoreVars()
 	g_ResampleSource = g_DepthResample->FindVar( "$srcdepth", nullptr );
 	g_ResampleTexel = g_DepthResample->FindVar( "$sourcetexel", nullptr );
 	g_ResampleRect = g_DepthResample->FindVar( "$sourcerect", nullptr );
+	g_ResampleBias = g_DepthResample->FindVar( "$bias", nullptr );
 	g_RestoreVarGeneration = g_PassMaterials->GetMaterialVarGeneration();
 }
 
@@ -1558,6 +1587,7 @@ public:
 	void Prepare()
 	{
 		active=true; ReleaseLeases();
+		projectedCasterLight = nullptr;
 		memset(&packet,0,sizeof(packet)); memset(&stats,0,sizeof(stats));
 		// Freeze one finite setting for every local-light face in this receiver packet.
 		casterKeys.RemoveAll(); casterContent.RemoveAll();
@@ -1574,6 +1604,7 @@ public:
 	ShadowMapDetailOrientation_t detail;
 	bool hasDetails;
 	bool shadowsEnabled;
+	bool projectedShadows;
 	bool staticSunOnly = false;	// Realtime shadows off: the sun samples only its static map (BuildSun).
 	Vector detailMins,detailMaxs;
 	float localShadowNear;
@@ -1597,6 +1628,7 @@ public:
 	CUtlVector<int> casterIndices;
 	CUtlVector<int> dynamicIndices, immutableIndices, lightImmutableIndices;
 	const ShadowMapInfluenceVolume_t *cleanLight = NULL;
+	const LocalLight_t *projectedCasterLight = nullptr;
 	Vector cleanLightOrigin;	// cleanLight's emitter: its housing fixture stays out of its clean depth (ShadowCasterHousesLight).
 	bool cleanLightCollected = false;
 	ShadowCasterCull_t casterCull;	// The chart being collected (BuildLocal, BuildSun).
@@ -1789,6 +1821,7 @@ void UpdateRealtimeSelection( const CViewSetup &setup )
 	for ( int i=0;i<g_Dynamic.Count();++i )
 	{
 		LocalLight_t &light=g_Dynamic[i];
+		if ( light.projectedRow >= 0 ) { light.staticWanted = false; continue; }
 		const float styledRadiance=MAX(light.selected.radiance[0],MAX(light.selected.radiance[1],light.selected.radiance[2]))*
 			engine->LightStyleValue(light.selected.style);
 		const bool eligible=light.castShadow && LocalReachesView(light,frustum);
@@ -1827,7 +1860,7 @@ void SelectRealtimeLocals( CShadowViewData &data )
 	for ( int i=0;i<data.relevant.Count();++i )
 	{
 		const LocalLight_t &local=g_Locals[data.relevant[i]];
-		data.realtimeLocals[i]=local.resident;
+		data.realtimeLocals[i] = data.shadowsEnabled && local.workSelected;
 	}
 }
 
@@ -1970,7 +2003,7 @@ void DrawDepthRestore( ITexture *dst, int dstX, int dstY, ITexture *src, int src
 // (originX,originY), `texel` source texels per destination texel: the static atlas chart into a work slot, scaled to
 // the work resolution. The shader clamps outside sourceRect, so a chart that does not span the work rect stays valid.
 void DrawDepthResampleTo( ITexture *dst, int dstX, int dstY, int size, ITexture *src,
-	const Vector2D &texel, const Vector2D &origin, const uint32 rect[4] )
+	const Vector2D &texel, const Vector2D &origin, const uint32 rect[4], float bias = 0, float slope = 0 )
 {
 	CMatRenderContextPtr context( materials );
 	PIXEVENT( context, "Depth restore" );
@@ -1979,6 +2012,7 @@ void DrawDepthResampleTo( ITexture *dst, int dstX, int dstY, int size, ITexture 
 	// SV_Position is absolute in the destination target: the destination's corner in source texels is origin.
 	g_ResampleTexel->SetVecValue( texel.x, texel.y, origin.x-texel.x*dstX, origin.y-texel.y*dstY );
 	g_ResampleRect->SetVecValue( float( rect[0] ), float( rect[1] ), float( rect[0] + rect[2] - 1 ), float( rect[1] + rect[2] - 1 ) );
+	g_ResampleBias->SetVecValue( bias, slope, 0, 0 );
 	IMesh *mesh = context->GetDynamicMesh( true, nullptr, nullptr, g_DepthResample );
 	CMeshBuilder builder;
 	builder.Begin( mesh, MATERIAL_TRIANGLES, 1 );
@@ -2392,6 +2426,21 @@ bool ShadowCasterHousesLight( const ShadowMapSceneCaster_t &caster, const Vector
 	return entity && entity->IsEffectActive(EF_NOSHADOW);
 }
 
+bool ProjectedCasterSkipped( const LocalLight_t &local, const ShadowMapSceneCaster_t &caster )
+{
+	if ( local.ownerEntIndex > 0 && !caster.staticProp )
+	{
+		IClientUnknown *unknown = caster.renderable->GetIClientUnknown();
+		C_BaseEntity *entity = unknown ? unknown->GetBaseEntity() : nullptr;
+		if ( entity && ( entity->entindex() == local.ownerEntIndex ||
+			entity->GetRootMoveParent()->entindex() == local.ownerEntIndex ) ) return true;
+	}
+	if ( local.casterCutoff <= 0 ) return false;
+	Vector nearest;
+	for ( int i = 0; i < 3; ++i ) nearest[i] = clamp( local.world.origin[i], caster.mins[i], caster.maxs[i] );
+	return nearest.DistToSqr( local.world.origin ) > local.casterCutoff * local.casterCutoff;
+}
+
 bool DistributeCasters( CShadowViewData &data )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::DistributeCasters", "Shadowmaps" );
@@ -2428,7 +2477,7 @@ bool DistributeCasters( CShadowViewData &data )
 		const Vector origin(local.selected.origin[0],local.selected.origin[1],local.selected.origin[2]);
 		bool housed=false;
 		for ( int c=0;c<data.casters.Count() && !housed;++c ) housed=ShadowCasterHousesLight(data.casters[c],origin);
-		bool complete=!housed && validBounds && volume.planeCount==0;
+		bool complete=local.projectedRow < 0 && !housed && validBounds && volume.planeCount==0;
 		for ( int a=0;a<3 && complete;++a )
 			complete=casterMins[a]>=volume.mins[a] && casterMaxs[a]<=volume.maxs[a];
 		if ( complete )
@@ -2452,6 +2501,7 @@ bool DistributeCasters( CShadowViewData &data )
 			int c=data.dynamicIndices[i];
 			const ShadowMapSceneCaster_t &caster=data.casters[c];
 			if ( !ShadowMapScene_VolumeIntersectsBox(volume,caster.mins,caster.maxs) ) continue;
+			if ( local.projectedRow >= 0 && ProjectedCasterSkipped( local, caster ) ) continue;
 			if ( housed && ShadowCasterHousesLight(caster,origin) ) continue;
 			if ( data.casterIndices.Count()==INT_MAX ) return Fail(SHADOWMAP_ERR_RESIDENCY);
 			data.casterIndices.AddToTail(c);
@@ -2528,12 +2578,36 @@ void ResetSunTargets()
 // D32 bytes of the shadow targets a resolution level keeps: the cascade atlas (clean, work, rigid), the viewmodel sun
 // chart, the static sun pair with the sun-sky tile rows under its work target, the (square) work page for the
 // realtime-light cap and the static atlas.
+int BandSlotSize( const ShadowMapResolution_t &r )
+{
+	return r_flashlightdepthres.GetInt() < r.projected ? r.local : r.projected;
+}
+int WorkSlotSize( const LocalLight_t &local )
+{
+	if ( local.projectedRow < 0 ) return g_ShadowRes.local;
+	int size = local.reservedSlot >= 0 ? BandSlotSize( g_ShadowRes ) : g_ShadowRes.local;
+	while ( size > local.requestedSide && size > DX12_SHADOW_STATIC_SLOT_MIN ) size /= 2;
+	return size;
+}
+int BandHeight( int side, int bandSlot )
+{
+	int perRow = side / bandSlot;
+	return ( ( DX12_PBR_RESERVED_FLASHLIGHTS + perRow - 1 ) / perRow ) * bandSlot;
+}
+int WorkPageSide( int slotSize, int bandSlot, int needed )
+{
+	int side = 4 * slotSize;
+	while ( side < DX12_SHADOW_STATIC_ATLAS_SIZE &&
+		( side / slotSize ) * ( ( side - BandHeight( side, bandSlot ) ) / slotSize ) < needed ) side *= 2;
+	return side;
+}
+
 uint64 ShadowLevelBytes( int level )
 {
 	const ShadowMapResolution_t &r=kShadowResolution[level];
 	const uint64 atlas=uint64(r.atlas)*r.atlas, sun=uint64(r.sun)*r.sun, local=uint64(r.local)*r.local;
 	const uint64 viewModel=r_shadowmap_viewmodel_self.GetBool() ? uint64(kViewModelSunSize)*kViewModelSunSize : 0;
-	const uint64 workSide=MIN((uint64)DX12_SHADOW_STATIC_ATLAS_SIZE,(uint64)r.local*8);
+	const uint64 workSide = WorkPageSide( r.local, BandSlotSize( r ), 48 );
 	const uint64 workPage=workSide*workSide;
 	const uint64 staticAtlas=uint64(kStaticAtlasWidth)*kStaticAtlasHeight;
 	const uint64 sunSkyTile = uint64( r.sun ) * ( r.sun / 4 );
@@ -2591,21 +2665,25 @@ void ApplyShadowResolution()
 	g_ShadowResLevel=level; g_ShadowRes=kShadowResolution[level];
 	InvalidateShadowDepthCaches();
 }
-// The work page: one square D32 target holding every top-N overlay chart, so the packet binds a single texture. Slots
-// are g_ShadowRes.local squares in a square grid; a slot index addresses one chart face.
-bool ReconfigureWorkPage( int slotSize, int neededSlots )
+// The band never participates in free-list allocation, even when all flashlights are off.
+bool ReconfigureWorkPage( int slotSize, int bandSlot, int neededSlots )
 {
-	int side=4*slotSize;
-	while ( side<DX12_SHADOW_STATIC_ATLAS_SIZE && (side/slotSize)*(side/slotSize)<neededSlots ) side*=2;
-	side=MIN(side,(int)DX12_SHADOW_STATIC_ATLAS_SIZE);
-	const int columns=MAX(1,side/slotSize);
-	if ( g_WorkPage.target && g_WorkPage.slotSize==slotSize && g_WorkPage.columns==columns ) return true;
+	const int side = WorkPageSide( slotSize, bandSlot, neededSlots );
+	const int columns = side / slotSize;
+	if ( g_WorkPage.target && g_WorkPage.slotSize == slotSize && g_WorkPage.columns == columns &&
+		g_WorkPage.bandSlot == bandSlot ) return true;
 	DestroyTarget(g_WorkPage.target);
 	for ( WorkPageSpare_t &spare : g_WorkPagePool ) DestroyTarget(spare.page);
 	g_WorkPagePool.RemoveAll();
 	++g_WorkPage.generation;
-	g_WorkPage.slotSize=slotSize; g_WorkPage.columns=g_WorkPage.rows=columns;
-	g_WorkPage.capacity=columns*columns; g_WorkPage.ownershipChanged=false;
+	g_WorkPage.slotSize = slotSize;
+	g_WorkPage.columns = columns;
+	g_WorkPage.bandSlot = bandSlot;
+	g_WorkPage.bandPerRow = side / bandSlot;
+	g_WorkPage.bandHeight = BandHeight( side, bandSlot );
+	g_WorkPage.rows = ( side - g_WorkPage.bandHeight ) / slotSize;
+	g_WorkPage.capacity = columns * g_WorkPage.rows;
+	g_WorkPage.ownershipChanged = false;
 	g_WorkPage.target=CreateShadowDepthPage("shadow_work_page",side,side);
 	if ( !g_WorkPage.target ) return false;
 	g_WorkSlotsFree.RemoveAll();
@@ -2626,16 +2704,23 @@ bool ReconfigureWorkPage( int slotSize, int neededSlots )
 }
 bool WorkSlotRect( int slot, int &x, int &y )
 {
+	if ( slot >= kReservedWorkSlot )
+	{
+		int k = slot - kReservedWorkSlot;
+		x = ( k % g_WorkPage.bandPerRow ) * g_WorkPage.bandSlot;
+		y = ( k / g_WorkPage.bandPerRow ) * g_WorkPage.bandSlot;
+		return true;
+	}
 	if ( slot<0 || !g_WorkPage.target || slot>=g_WorkPage.capacity ) return false;
 	x=(slot%g_WorkPage.columns)*g_WorkPage.slotSize;
-	y=(slot/g_WorkPage.columns)*g_WorkPage.slotSize;
+	y=g_WorkPage.bandHeight+(slot/g_WorkPage.columns)*g_WorkPage.slotSize;
 	return true;
 }
 void ReleaseWorkSlot( LocalLight_t &local, int face )
 {
 	if ( local.slot[face]>=0 )
 	{
-		g_WorkSlotsFree.AddToTail(local.slot[face]);
+		if ( local.slot[face] < kReservedWorkSlot ) g_WorkSlotsFree.AddToTail( local.slot[face] );
 		g_WorkPage.ownershipChanged=true;
 	}
 	local.page[face]=-1; local.slot[face]=-1; local.cache[face]=ShadowCache_t();
@@ -2662,6 +2747,12 @@ bool AllocateSlot( int owner, int face )
 	VPROF_BUDGET( "ShadowMapsDX12::AllocateSlot", "Shadowmaps" );
 	LocalLight_t &light=LightByOwner(owner);
 	if ( light.slot[face]>=0 ) return true;
+	if ( light.reservedSlot >= 0 )
+	{
+		light.page[face] = 0;
+		light.slot[face] = kReservedWorkSlot + light.reservedSlot;
+		return true;
+	}
 	if ( !g_WorkPage.target || !g_WorkSlotsFree.Count() ) return false;
 	light.page[face]=0;
 	light.slot[face]=g_WorkSlotsFree.Tail();
@@ -2772,10 +2863,25 @@ bool LocalFaceProjection( const LocalLight_t &local, int face, int size, int use
 	VMatrix &clip, float &tanRenderedHalfFov, CViewSetup &view, ShadowCasterVolume_t &volume )
 {
 	VMatrix worldToView, projection;
-	ShadowMapScene_LocalFaceMatrices(local.world,face,nearDepth,farDepth,size,useful,worldToView,projection,clip,tanRenderedHalfFov);
-	Vector forward,up,right;
-	if ( local.faceCount==6 ) ShadowMapScene_CubeFaceBasis(face,forward,up,right);
-	else { forward=local.world.normal; VectorNormalize(forward); ShadowMapScene_SunBasis(forward,right,up); }
+	Vector forward, up, right;
+	if ( local.projectedRow >= 0 )
+	{
+		forward = local.world.normal;
+		up = local.chartUp;
+		ShadowMapScene_BuildViewMatrix( local.world.origin, forward, up, worldToView );
+		float tx = local.chartTanH * size / useful, ty = local.chartTanV * size / useful;
+		float z = farDepth / ( farDepth - nearDepth );
+		projection.Init( 1/tx,0,0,0, 0,1/ty,0,0, 0,0,z,-nearDepth*z, 0,0,1,0 );
+		MatrixMultiply( projection, worldToView, clip );
+		tanRenderedHalfFov = MAX( tx, ty );
+	}
+	else
+	{
+		ShadowMapScene_LocalFaceMatrices( local.world, face, nearDepth, farDepth, size, useful,
+			worldToView, projection, clip, tanRenderedHalfFov );
+		if ( local.faceCount == 6 ) ShadowMapScene_CubeFaceBasis( face, forward, up, right );
+		else { forward=local.world.normal; VectorNormalize(forward); ShadowMapScene_SunBasis(forward,right,up); }
+	}
 	SetupLightView(view,local.world.origin,forward,up,projection,nearDepth,farDepth,size,false,0,tanRenderedHalfFov);
 	return ExtractVolume(clip,volume);
 }
@@ -2869,12 +2975,12 @@ bool SameDetailOrientation( const ShadowMapDetailOrientation_t &a, const ShadowM
 		a.m_vecViewForward==b.m_vecViewForward && a.m_vecViewRight==b.m_vecViewRight && a.m_vecViewUp==b.m_vecViewUp;
 }
 bool ReuseCommittedChart( const CShadowViewData &data, const ShadowCache_t &cache, ShadowPage work,
-	uint32 slotGeneration, bool billboards, uint32 detailGeneration )
+	uint32 slotGeneration, bool billboards, uint32 detailGeneration, bool projected = false )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::ReuseCommittedChart", "Shadowmaps" );
 	if ( !cache.valid || cache.pending || cache.committedFrame<0 || cache.committedFrame==gpGlobals->framecount || !cache.reusableContent ||
 		cache.workTarget!=work || cache.staticGeneration!=g_StaticGeneration ||
-		cache.slotGeneration!=slotGeneration || cache.registrationGeneration!=g_CasterRegistrationGeneration ||
+		cache.slotGeneration!=slotGeneration || ( !projected && cache.registrationGeneration!=g_CasterRegistrationGeneration ) ||
 		cache.detailGeneration!=detailGeneration || cache.hadBillboards!=billboards ||
 		(billboards && !SameDetailOrientation(cache.detail,data.detail)) ||
 		cache.dynamicCasters.Count()!=data.localFaceCasters.Count() ) return false;
@@ -2884,6 +2990,8 @@ bool ReuseCommittedChart( const CShadowViewData &data, const ShadowCache_t &cach
 	{
 		const ShadowChartCaster_t &old=cache.dynamicCasters[i], &now=data.localFaceCasters[i];
 		if ( ChartCasterCompare(&old,&now) || !old.certified || !now.certified || old.culled!=now.culled ||
+			( projected && ( old.notificationRevision != now.notificationRevision ||
+				old.registrationRevision != now.registrationRevision ) ) ||
 			old.contentBytes!=now.contentBytes ||
 			memcmp(cache.content.Base()+old.contentFirst,data.casterContent.Base()+now.contentFirst,now.contentBytes) ) return false;
 	}
@@ -3210,7 +3318,10 @@ bool RenderDepth( CShadowViewData &data, ShadowPage target, int x, int y, int si
 				{
 					int index=data.immutableIndices[i];
 					const ShadowMapSceneCaster_t &caster=data.casters[index];
-					if ( ShadowMapScene_VolumeIntersectsBox(*data.cleanLight,caster.mins,caster.maxs) && !ShadowCasterHousesLight(caster,data.cleanLightOrigin) )
+					if ( data.projectedCasterLight && ProjectedCasterSkipped( *data.projectedCasterLight, caster ) )
+						continue;
+					if ( ShadowMapScene_VolumeIntersectsBox( *data.cleanLight, caster.mins, caster.maxs ) &&
+						!ShadowCasterHousesLight( caster, data.cleanLightOrigin ) )
 						data.lightImmutableIndices.AddToTail(index);
 				}
 				data.cleanLightCollected=true;
@@ -3781,7 +3892,7 @@ void BuildViewShadowSlots( CShadowViewData &data )
 		if ( local.faceCount<=0 ) continue;
 		bool staticReady=data.shadowsEnabled;
 		for ( int f=0;f<local.faceCount;++f ) staticReady=staticReady && local.staticChart[f].valid && local.staticChart[f].cell>=0;
-		const bool overlay=data.shadowsEnabled && local.overlayWeight>0 && local.slot[0]>=0;
+		const bool overlay=data.realtimeLocals[l] && local.overlayWeight>0 && local.slot[0]>=0;
 		if ( staticReady ) slotCount+=local.faceCount;
 		if ( overlay ) slotCount+=local.faceCount;
 	}
@@ -3794,7 +3905,7 @@ void BuildViewShadowSlots( CShadowViewData &data )
 		if ( local.faceCount<=0 ) continue;
 		bool staticReady=data.shadowsEnabled;
 		for ( int f=0;f<local.faceCount;++f ) staticReady=staticReady && local.staticChart[f].valid && local.staticChart[f].cell>=0;
-		const bool overlay=data.shadowsEnabled && local.overlayWeight>0 && local.slot[0]>=0;
+		const bool overlay=data.realtimeLocals[l] && local.overlayWeight>0 && local.slot[0]>=0;
 		uint32 staticSlot=DX12_LIGHT_SLOT_NONE, overlaySlot=DX12_LIGHT_SLOT_NONE;
 		if ( staticReady )
 		{
@@ -3812,13 +3923,14 @@ void BuildViewShadowSlots( CShadowViewData &data )
 				int sx=0,sy=0;
 				if ( !WorkSlotRect(local.slot[f],sx,sy) ) { memset(&slot,0,sizeof(slot)); continue; }
 				slot.rect[0]=(uint32)sx; slot.rect[1]=(uint32)sy;
-				slot.rect[2]=(uint32)g_ShadowRes.local; slot.rect[3]=0;
+				slot.rect[2]=WorkSlotSize( local ); slot.rect[3]=0;
 				slot.depthNear=local.shadowNear; slot.depthFar=local.shadowFar;
 				slot.planeToTexel=local.planeToTexel; slot.weight=local.overlayWeight;
 			}
 		}
 		uint32 flags=local.faceCount==6 ? DX12_LIGHT_SLOT_CUBE : 0;
 		flags|=VolumetricLightFlags(local);
+		if ( local.projectedRow >= 0 ) flags |= DX12_LIGHT_SLOT_PROJECTED;
 		const int ownerIndex=(owner&kDynamicOwnerBit) ? g_Locals.Count()+(owner&~kDynamicOwnerBit) : owner;
 		if ( ownerIndex>=0 && ownerIndex<data.viewLightSlots.Count() )
 			data.viewLightSlots[ownerIndex]=DX12_LIGHT_SLOTS(staticSlot,overlaySlot,flags);
@@ -3840,39 +3952,39 @@ uint32 VolumetricLightFlags( const LocalLight_t &local )
 		DX12_LIGHT_SLOT_VOLUMETRIC | DX12_LIGHT_SLOT_VOLUMETRIC_BEAM : 0;
 }
 
+bool ProjectedMirrorsWanted()
+{
+	return true; // Both map routes still have legacy additive receivers.
+}
+
 bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::BuildLocal", "Shadowmaps" );
 	LocalLight_t &local=LightByOwner(index);
-	if ( data.shadowsEnabled && data.realtimeLocals[relevantIndex] )
+	const bool projected = local.projectedRow >= 0;
+	const int size = WorkSlotSize( local ), useful = size - 2 * DX12_SHADOW_GUARD_TEXELS;
+	if ( data.realtimeLocals[relevantIndex] )
 	{
 		data.drawCandidateFirst=data.casterRanges[relevantIndex*2]; data.drawCandidateCount=data.casterRanges[relevantIndex*2+1];
 		data.cleanLight=&local.influence;
+		data.projectedCasterLight = projected ? &local : nullptr;
 		data.cleanLightOrigin.Init(local.selected.origin[0],local.selected.origin[1],local.selected.origin[2]);
 		data.cleanLightCollected=false;
 	}
 	const DX12LightingSelectedLight &light=local.selected;
-	// Nothing is lit past the hard fade or the attenuation radius (ShadowMap_StandardLightRadiance), so no receiver or
-	// occluder of one lies beyond it: the shadow camera ends there instead of at the map bounds.
-	local.shadowFar=local.influence.zFar;
-	if ( light.endFade>light.startFade ) local.shadowFar=MIN(local.shadowFar,light.endFade);
-	if ( light.attenuationRadius>0 ) local.shadowFar=MIN(local.shadowFar,light.attenuationRadius);
-	if ( local.cullRadius>0 ) local.shadowFar=MIN(local.shadowFar,local.cullRadius);
-	local.shadowFar=MAX(local.shadowFar,local.influence.zNear+1.0f);
-	if ( !ShadowMap_IsFiniteFloat(local.shadowFar) || local.shadowFar<=local.influence.zNear )
-		return Fail(SHADOWMAP_ERR_INVALID_METADATA);
-	// Camera coverage only: receiver relevance and server transmission keep the shared .1-unit influence near.
-	// Spots and points alike start at r_shadowmap_local_near, so a fixture around the emitter (a bulb socket on a
-	// c8m1 corridor ceiling threw a disc over the floor) is clipped. Tiny finite-radius lights cap it at half far.
-	local.shadowNear=MIN(data.localShadowNear,MAX(local.influence.zNear,local.shadowFar*0.5f));
-	const float nominalTan=local.influence.tanRenderedHalfFov*float(DX12_SHADOW_LOCAL_SLOT_USEFUL)/float(DX12_SHADOW_LOCAL_SLOT_SIZE);
-	if ( !ShadowMap_IsFiniteFloat(local.shadowNear) || local.shadowNear<=0 || local.shadowNear>=local.shadowFar ||
-		!ShadowMap_IsFiniteFloat(nominalTan) || nominalTan<=0 )
-		return Fail(SHADOWMAP_ERR_INVALID_METADATA);
-	local.planeToTexel=float(g_ShadowRes.localUseful)/(2*nominalTan);
+	float nominalTan;
+	if ( projected )
+	{
+		local.shadowNear = local.chartNear;
+		local.shadowFar = local.cullRadius;
+		nominalTan = MAX( local.chartTanH, local.chartTanV );
+	}
+	else if ( !LocalShadowRange( local, data.localShadowNear, local.shadowNear, local.shadowFar, nominalTan ) )
+		return Fail( SHADOWMAP_ERR_INVALID_METADATA );
+	local.planeToTexel = float( useful ) / ( 2 * nominalTan );
 	// Keep valid identity/radiometry/projection ranges, but zero faces/matrices
 	// and no target references when runtime depth sampling is bypassed.
-	if ( !data.shadowsEnabled || !data.realtimeLocals[relevantIndex] ) return true;
+	if ( !data.realtimeLocals[relevantIndex] ) return true;
 	// The frame's main and viewmodel views cull against the same region and so share the chart.
 	data.cullCasters=g_ReceiverRegion.frame==gpGlobals->framecount;
 	data.casterCull.sun=false; data.casterCull.margin=kReceiverMargin;
@@ -3888,19 +4000,21 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 		int x=0,y=0;
 		if ( !WorkSlotRect(slot,x,y) ) return Fail(SHADOWMAP_ERR_RESIDENCY);
 		const uint32 workGeneration=g_WorkPage.generation;
-		VMatrix worldToView,projection,clip; float tanHalfFov;
-		ShadowMapScene_LocalFaceMatrices(local.world,f,local.shadowNear,local.shadowFar,g_ShadowRes.local,g_ShadowRes.localUseful,worldToView,projection,clip,tanHalfFov);
-		float matrix[16]; CopyMatrix(clip,matrix);
-		ShadowCasterVolume_t volume; if ( !ExtractVolume(clip,volume) ) return false;
-		Vector forward,up,right;
-		if ( local.faceCount==6 ) ShadowMapScene_CubeFaceBasis(f,forward,up,right);
-		else { forward=local.world.normal; VectorNormalize(forward); ShadowMapScene_SunBasis(forward,right,up); }
+		VMatrix clip;
+		float tanHalfFov;
 		CViewSetup lightView;
-		SetupLightView(lightView,local.world.origin,forward,up,projection,local.shadowNear,local.shadowFar,g_ShadowRes.local,false,0,tanHalfFov);
+		ShadowCasterVolume_t volume;
+		if ( !LocalFaceProjection( local, f, size, useful, local.shadowNear, local.shadowFar,
+			clip, tanHalfFov, lightView, volume ) ) return false;
+		float matrix[16]; CopyMatrix(clip,matrix);
 		const bool billboards=DetailObjectSystem()->HasShadowCasters(volume,true);
 		const uint32 detailGeneration=billboards ? data.detail.m_nGeneration : 0;
 		const StaticChart_t &chart=local.staticChart[f];
 		const bool staticReady=StaticChartSamplable(local,f,local.shadowNear,local.shadowFar);
+		// A muzzle flash creates non-casting particles. Key the immutable set by the leaf system's static
+		// revision and dynamic casters by the exact frame snapshot, not unrelated renderable registrations.
+		if ( projected && local.staticCasterRevision != ClientLeafSystem()->StaticCasterRevision() )
+			cache.valid = false;
 		if ( cache.valid && ( cache.slotGeneration!=workGeneration || cache.workTarget!=g_WorkPage.target ||
 			memcmp(cache.matrix,matrix,sizeof(matrix)) || cache.view.zNear!=local.shadowNear ||
 			cache.view.zFar!=local.shadowFar || cache.staticVersion!=(staticReady ? chart.version : 0) ) )
@@ -3921,7 +4035,7 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 			if ( reused ) ++data.stats.reusedCharts;
 		}
 		if ( !reused && cache.valid && !cache.dirty &&
-			ReuseCommittedChart( data, cache, g_WorkPage.target, workGeneration, billboards, detailGeneration ) )
+			ReuseCommittedChart( data, cache, g_WorkPage.target, workGeneration, billboards, detailGeneration, projected ) )
 		{
 			reused=true; ++data.stats.crossFrameReusedCharts;
 		}
@@ -3933,7 +4047,16 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 			const ShadowPage workPage = g_WorkPage.target;
 			CMatRenderContextPtr pRenderContext( materials );
 			PIXEVENT( pRenderContext, "Local chart" );
-			if ( staticReady )
+			if ( projected )
+			{
+				if ( !RenderDepth( data, workPage, x, y, size, lightView, volume, true, true, true, false,
+					DetailObjectSystem()->HasShadowCasters( volume, false ) ) ) return false;
+				if ( !RenderDepth( data, workPage, x, y, size, lightView, volume, false, false, false, true,
+					billboards, true, SHADOWMAP_DYNAMIC_RECEIVED ) ) return false;
+				local.staticCasterRevision = ClientLeafSystem()->StaticCasterRevision();
+				local.chartSerial = ++g_ChartSerial;
+			}
+			else if ( staticReady )
 			{
 				// S3: restore the light's static chart into its work slot, then draw the moving casters and billboards the
 				// static chart cannot hold. Both charts render the same nominal cone plus a guard, so their useful
@@ -3969,6 +4092,22 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 			memcpy(cache.matrix,matrix,sizeof(matrix)); cache.view=lightView;
 			cache.dynamicCasters.CopyArray(data.localFaceCasters.Base(),data.localFaceCasters.Count());
 			cache.content.CopyArray(data.casterContent.Base(),data.casterContent.Count());
+		}
+		if ( projected && data.kind == SHADOWMAP_VIEW_MAIN && ProjectedMirrorsWanted() )
+		{
+			ProjectedMirror_t &mirror = g_ProjectedMirrors[local.projectedRow];
+			if ( mirror.page && mirror.serial != local.chartSerial )
+			{
+				const int g = DX12_SHADOW_GUARD_TEXELS;
+				const uint32 rect[4] = { uint32( x + g ), uint32( y + g ), uint32( useful ), 0 };
+				data.Lease( g_WorkPage.target );
+				DrawDepthResampleTo( mirror.page, 0, 0, useful, g_WorkPage.target, Vector2D( 1, 1 ),
+					Vector2D( x + g, y + g ), rect, local.mirrorDepthBias, local.mirrorSlopeBias );
+				mirror.serial = local.chartSerial;
+				++data.stats.depthCopies;
+				data.stats.depthCopyPixels += useful * useful;
+				g_FrameDepthCopyPixels += useful * useful;
+			}
 		}
 		local.faceVolumes[f]=volume;
 	}
@@ -4692,7 +4831,8 @@ void WriteDynamicLight( LocalLight_t &local, const DeferredLight_t &src )
 	local.dynamic=true; local.castShadow=src.shadow; local.volumetric=src.volumetric; local.bakedLightIndex=0xffffffffu; local.overlayWeight=1;
 	ShadowMapScene_LocalInfluence( local.world, g_State.worldMins, g_State.worldMaxs, local.influence );
 	local.faceCount=local.influence.cube ? 6 : 1;
-	g_CameraPvs.BuildLightClusters( local.world.origin, -1, local.influence.mins, local.influence.maxs, local.world.radius>0, local.pvsClusters );
+	if ( !( src.id & 0x60000000 ) )
+		g_CameraPvs.BuildLightClusters( local.world.origin, -1, local.influence.mins, local.influence.maxs, local.world.radius>0, local.pvsClusters );
 }
 bool DynamicGeometryChanged( const LocalLight_t &local, const DeferredLight_t &src )
 {
@@ -4713,31 +4853,60 @@ int DynamicFaceCount( const DeferredLight_t &src )
 	ShadowMapScene_LocalInfluence( world, g_State.worldMins, g_State.worldMaxs, influence );
 	return influence.cube ? 6 : 1;
 }
-void SetDynamicLightsInternal( const DeferredLight_t *lights, int count )
+int ProjectedId( const ProjectedLightDX12 &row )
 {
-	CUtlVector<unsigned char> keep;
+	return row.reservedSlot < 0 ? ( 0x40000000 | row.handle ) : ( 0x20000000 | row.reservedSlot );
+}
+void SetDynamicLightsInternal()
+{
+	// Client-thread scratch persists across view publications.
+	static CUtlVector<unsigned char> keep;
+	static CUtlVector<int> added;
+	added.RemoveAll();
+	DeferredLight_t projected[DX12_PBR_MAX_PROJECTED_LIGHTS];
+	int rows[DX12_PBR_MAX_PROJECTED_LIGHTS], n = 0;
+	for ( int i = 0; i < g_ProjectedCount; ++i )
+	{
+		const ProjectedLightDX12 &row = g_ProjectedRows[i];
+		if ( !row.cookie ) continue;
+		rows[n] = i;
+		DeferredLight_t &src = projected[n++];
+		src.id = ProjectedId( row );
+		src.origin.Init( row.light.origin[0], row.light.origin[1], row.light.origin[2] );
+		VectorAngles( row.forward, row.up, src.angles );
+		src.intensity = 0;
+		src.color.Init();
+		src.radius = row.light.farZ;
+		src.spot = true;
+		src.shadow = row.castShadows;
+		src.volumetric = ( row.light.reserved & DX12_VOLUMETRIC_LIGHT_ENABLED ) != 0;
+		float tangent = sqrtf( row.tanHalfH * row.tanHalfH + row.tanHalfV * row.tanHalfV );
+		src.innerCone = src.outerCone = MIN( 88.0f, RAD2DEG( atanf( tangent ) ) );
+	}
+	const int editors = g_EditorLights.Count();
+	auto source = [&]( int i ) -> const DeferredLight_t & { return i < editors ? g_EditorLights[i] : projected[i-editors]; };
 	keep.SetCount( g_Dynamic.Count() );
 	if ( keep.Count() ) memset( keep.Base(), 0, keep.Count() );
-	CUtlVector<int> added;
-	for ( int i=0; i<count; ++i )
+	for ( int i = 0; i < editors + n; ++i )
 	{
+		const DeferredLight_t &src = source( i );
 		int existing=-1;
 		for ( int d=0; d<g_Dynamic.Count(); ++d )
 		{
 			if ( keep[d] ) continue;
-			if ( g_Dynamic[d].dynamic && g_Dynamic[d].world.owner==lights[i].id ) { existing=d; break; }
+			if ( g_Dynamic[d].dynamic && g_Dynamic[d].world.owner==src.id ) { existing=d; break; }
 		}
 		if ( existing<0 ) { added.AddToTail( i ); continue; }
 		keep[existing]=1;
 		LocalLight_t &local=g_Dynamic[existing];
-		const int faces=DynamicFaceCount( lights[i] );
-		const bool geometry=DynamicGeometryChanged( local, lights[i] );
+		const int faces=DynamicFaceCount( src );
+		const bool geometry=DynamicGeometryChanged( local, src );
 		if ( local.faceCount!=faces )
 		{
 			ReleaseOwnerSlots( existing|kDynamicOwnerBit );
 			for ( int f=faces; f<6; ++f ) ReleaseStaticChart( local, f );
 		}
-		WriteDynamicLight( local, lights[i] );
+		WriteDynamicLight( local, src );
 		if ( geometry )
 		{
 			local.projectionNear=local.projectionFar=0;
@@ -4745,21 +4914,47 @@ void SetDynamicLightsInternal( const DeferredLight_t *lights, int count )
 		}
 	}
 	// LocalLight_t is not copyable: remove dropped lights in place (CUtlVector shifts by memmove) and append new ones.
-	CUtlVector<int> remap;
-	remap.SetCount( g_Dynamic.Count() );
-	for ( int d=0, kept=0; d<g_Dynamic.Count(); ++d )
+	for ( int d=0; d<g_Dynamic.Count(); ++d )
 	{
 		if ( !keep[d] )
 		{
 			ReleaseOwnerSlots( d|kDynamicOwnerBit );
 			for ( int f=0; f<6; ++f ) ReleaseStaticChart( g_Dynamic[d], f );
 		}
-		remap[d]=keep[d] ? kept++ : -1;
 	}
 	for ( int d=g_Dynamic.Count()-1; d>=0; --d )
 		if ( !keep[d] ) g_Dynamic.Remove( d );
 	for ( int i=0; i<added.Count(); ++i )
-		WriteDynamicLight( g_Dynamic[g_Dynamic.AddToTail()], lights[added[i]] );
+		WriteDynamicLight( g_Dynamic[g_Dynamic.AddToTail()], source( added[i] ) );
+	for ( int j = 0; j < n; ++j )
+	{
+		const ProjectedLightDX12 &row = g_ProjectedRows[rows[j]];
+		for ( int d = 0; d < g_Dynamic.Count(); ++d )
+		{
+			LocalLight_t &local = g_Dynamic[d];
+			if ( local.world.owner != projected[j].id ) continue;
+			if ( local.ownerEntIndex != row.ownerEntIndex || local.requestedSide != row.requestedSide )
+				local.cache[0].valid = false;
+			const float previousCutoff = local.casterCutoff;
+			local.projectedRow = rows[j];
+			local.reservedSlot = row.reservedSlot;
+			local.ownerEntIndex = row.ownerEntIndex;
+			local.requestedSide = row.requestedSide;
+			local.cullRadius = row.light.farZ;
+			local.chartUp = row.up;
+			local.chartNear = row.nearZ;
+			local.chartTanH = row.tanHalfH;
+			local.chartTanV = row.tanHalfV;
+			local.mirrorDepthBias = row.depthBias;
+			local.mirrorSlopeBias = row.slopeBias;
+			local.casterCutoff = row.localPlayer ? r_flashlight_shadow_caster_dist.GetFloat() : 0;
+			C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+			if ( player && local.casterCutoff > 0 )
+				local.casterCutoff = MAX( local.casterCutoff, 16.f * local.world.origin.DistTo( player->EyePosition() ) );
+			if ( previousCutoff != local.casterCutoff ) local.cache[0].valid = false;
+			break;
+		}
+	}
 	g_StaticPlaces.EnsureCapacity( g_Locals.Count()*6+g_Dynamic.Count()*6 );
 	g_StaticPending.EnsureCapacity( g_Locals.Count()*6+g_Dynamic.Count()*6 );
 }
@@ -4774,11 +4969,18 @@ void UpdateDynamicShadowBudget( const Vector &eye )
 {
 	const float setting=HybridNonnegativeSetting( r_editor_lights_max_shadowed.GetString(), 8 );
 	const int cap=!g_FrameShadowsEnabled ? 0 : setting>=INT_MAX ? INT_MAX : (int)setting;
-	CUtlVector<EditorShadowRank_t> ranks;
+	static CUtlVector<EditorShadowRank_t> ranks; // Client-thread selection scratch.
+	ranks.RemoveAll();
 	for ( int i=0; i<g_Dynamic.Count(); ++i )
 	{
 		LocalLight_t &light=g_Dynamic[i];
 		light.resident=false; light.desired=false; light.shadowRelevant=false; light.overlayWeight=1;
+		if ( light.projectedRow >= 0 )
+		{
+			light.resident = light.desired = light.shadowRelevant = light.castShadow;
+			continue;
+		}
+		light.score = ShadowLocalProximityScore( eye, light.world.origin, true, 1 );
 		if ( !light.castShadow || cap<=0 ) continue;
 		EditorShadowRank_t rank; rank.index=i; rank.distance=(light.world.origin-eye).LengthSqr();
 		ranks.AddToTail( rank );
@@ -4793,6 +4995,58 @@ void UpdateDynamicShadowBudget( const Vector &eye )
 	for ( int i=0; i<g_Dynamic.Count(); ++i )
 		if ( !g_Dynamic[i].resident && LocalHasSlots( g_Dynamic[i] ) ) ReleaseOwnerSlots( i|kDynamicOwnerBit );
 }
+// Main-thread selection precedes both legacy mirror binding and the first work-page allocation. Use the
+// same winners in both receiver views. An overlay with a complete static chart can yield to a projector;
+// all lights without that fallback compete at the normal priority, including the 25% residency hysteresis.
+int g_WorkCellsNeeded = 0;
+void SelectWorkCharts( const CViewSetup &setup )
+{
+	static CUtlVector<ShadowLightRank_t> ranks;
+	ranks.RemoveAll();
+	g_WorkCellsNeeded = 0;
+	bool projectors = false;
+	for ( int i = 0; i < g_Locals.Count() + g_Dynamic.Count(); ++i )
+	{
+		const int owner = i < g_Locals.Count() ? i : ( i - g_Locals.Count() ) | kDynamicOwnerBit;
+		LocalLight_t &light = LightByOwner( owner );
+		light.workSelected = light.resident;
+		if ( !light.resident || light.reservedSlot >= 0 ) continue;
+		projectors |= light.projectedRow >= 0;
+		g_WorkCellsNeeded += light.faceCount;
+		ranks.AddToTail( ShadowLightRank_t{ owner, uint32( owner ), light.score } );
+	}
+	const int slot = g_ShadowRes.local, band = BandSlotSize( g_ShadowRes );
+	int side = WorkPageSide( slot, band, g_WorkCellsNeeded );
+	int available = ( side / slot ) * ( ( side - BandHeight( side, band ) ) / slot );
+	if ( g_WorkCellsNeeded <= available ) return;
+	ShadowCasterVolume_t volume;
+	const ShadowCasterVolume_t *frustum = SelectionFrustumVolume( setup, volume ) ? &volume : nullptr;
+	for ( ShadowLightRank_t &rank : ranks )
+	{
+		LocalLight_t &light = LightByOwner( rank.relevantIndex );
+		if ( light.projectedRow >= 0 )
+		{
+			rank.score = ShadowLocalProximityScore( setup.origin, light.world.origin, true, 1 );
+			if ( LocalEmitterFaced( light, frustum ) ) rank.score *= kSelectionFacedPriority;
+			if ( LocalShadowsMovingCaster( light ) ) rank.score *= kSelectionMovingCasterPriority;
+		}
+		if ( light.slot[0] >= 0 ) rank.score *= 1.25f;
+		bool fallback = projectors && light.staticWanted;
+		for ( int f = 0; f < light.faceCount && fallback; ++f )
+			fallback = light.staticChart[f].valid && light.staticChart[f].cell >= 0;
+		// Preserve order within each tier without losing precision in the proximity scores.
+		if ( fallback ) rank.score = -1.f / MAX( rank.score, FLT_MIN );
+	}
+	ranks.Sort( LightRankCompare );
+	for ( const ShadowLightRank_t &rank : ranks )
+	{
+		LocalLight_t &light = LightByOwner( rank.relevantIndex );
+		if ( light.faceCount <= available ) { available -= light.faceCount; continue; }
+		light.workSelected = false;
+		if ( LocalHasSlots( light ) ) ReleaseOwnerSlots( rank.relevantIndex );
+	}
+}
+
 void AppendDynamicLights( CShadowViewData &data, const ShadowCasterVolume_t &receiverVolume, const CViewSetup &setup, ShadowMapReceiverViewKind_t kind )
 {
 	for ( int i=0; i<g_Dynamic.Count(); ++i )
@@ -4803,7 +5057,8 @@ void AppendDynamicLights( CShadowViewData &data, const ShadowCasterVolume_t &rec
 			light.relevant=false;
 		if ( !light.relevant ) continue;
 		data.relevant.AddToTail( i|kDynamicOwnerBit );
-		const bool shadowed=light.resident && data.shadowsEnabled;
+		const bool shadowed = light.workSelected &&
+			( light.projectedRow >= 0 ? data.projectedShadows : data.shadowsEnabled );
 		data.realtimeLocals.AddToTail( shadowed );
 		if ( shadowed ) ++data.stats.overlayLights;
 	}
@@ -4840,6 +5095,7 @@ void ShadowMapsDX12_Shutdown()
 	g_SkyDepth.Shutdown();
 	g_RestoreSource = g_RestoreOffset = nullptr;
 	g_ResampleSource = g_ResampleTexel = g_ResampleRect = nullptr;
+	g_ResampleBias = nullptr;
 	g_RestoreVarGeneration = 0;
 	g_PassMaterials = nullptr;
 	g_Lighting=NULL; g_Highres=NULL; g_CasterDraw=nullptr;
@@ -5080,6 +5336,14 @@ void ShadowMapsDX12_LevelShutdown()
 	ResetWorkPage();
 	DestroyTarget(g_SunSkyTarget);
 	g_WorkSlotsFree.RemoveAll();
+	for ( ProjectedMirror_t &mirror : g_ProjectedMirrors )
+	{
+		DestroyTarget( mirror.page );
+		mirror = {};
+	}
+	g_ProjectedRows = nullptr;
+	g_ProjectedCount = 0;
+	g_EditorLights.RemoveAll();
 	g_Locals.RemoveAll(); g_Dynamic.RemoveAll(); g_Selected.RemoveAll(); g_Sun=-1; g_VolumeScope=false;
 	g_SelectionFrame=0xffffffffu; g_FramePromotions=g_FrameDemotions=0; g_LightRanks.RemoveAll();
 	g_HaveSelectionView=false;
@@ -5311,7 +5575,35 @@ void AutoexecTick( ShadowMapReceiverViewKind_t kind )
 }
 void ShadowMapsDX12_SetDynamicLights( const DeferredLight_t *lights, int count )
 {
-	SetDynamicLightsInternal( lights, count );
+	g_EditorLights.CopyArray( lights, count );
+	SetDynamicLightsInternal();
+}
+void ShadowMapsDX12_SetProjectedLights( const ProjectedLightDX12 *rows, int count )
+{
+	g_ProjectedRows = rows;
+	g_ProjectedCount = count;
+	SetDynamicLightsInternal();
+}
+
+ITexture *ShadowMapsDX12_ProjectedDepthMirror( ClientShadowHandle_t handle, int reservedSlot )
+{
+	if ( !ProjectedMirrorsWanted() || !ShadowMapsDX12_PacketsActive() || g_ShadowsSuspended ) return nullptr;
+	for ( const LocalLight_t &local : g_Dynamic )
+	{
+		if ( local.projectedRow < 0 || !local.workSelected || local.reservedSlot != reservedSlot ||
+			g_ProjectedRows[local.projectedRow].handle != handle ) continue;
+		ProjectedMirror_t &mirror = g_ProjectedMirrors[local.projectedRow];
+		int side = WorkSlotSize( local ) - 2 * DX12_SHADOW_GUARD_TEXELS;
+		if ( mirror.side != side )
+		{
+			DestroyTarget( mirror.page );
+			mirror.page = CreateShadowDepthPage( "ProjectedMirror", side, side );
+			mirror.side = side;
+			mirror.serial = 0;
+		}
+		return mirror.page;
+	}
+	return nullptr;
 }
 
 //-----------------------------------------------------------------------------
@@ -5445,6 +5737,7 @@ void ShadowMapsDX12_PrepareMainView( const CViewSetup &setup )
 	if ( g_SelectionFrame==(uint32)gpGlobals->framecount ) return;
 	UpdateRealtimeSelection(setup);
 	UpdateDynamicShadowBudget(setup.origin);
+	SelectWorkCharts( setup );
 }
 
 static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKind_t kind, float maxReceiverDepth,
@@ -5505,6 +5798,8 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	}
 	if ( g_SelectionFrame!=(uint32)gpGlobals->framecount ) { Fail("Shadowmaps: main-view hybrid selection was not prepared before receiver views"); return AbortView(*data); }
 	data->shadowsEnabled=g_FrameShadowsEnabled;
+	data->projectedShadows = !g_ShadowsSuspended &&
+		( kind == SHADOWMAP_VIEW_MAIN || kind == SHADOWMAP_VIEW_VIEWMODEL );
 	// Do not mutate targets retained by in-flight packets. Reenable invalidates
 	// CPU cache identities only; the usual leases/copy-on-write protect pixels.
 	if ( data->shadowsEnabled && !g_RuntimeShadowsWereEnabled ) InvalidateShadowDepthCaches();
@@ -5581,6 +5876,10 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	// immutable frame-global main-player selection, including nested views.
 	SelectRealtimeLocals(*data);
 	AppendDynamicLights(*data,receiverVolume,setup,kind);
+	bool projectedWork = false;
+	for ( int i = 0; i < g_Dynamic.Count(); ++i )
+		if ( g_Dynamic[i].projectedRow >= 0 && g_Dynamic[i].workSelected && data->projectedShadows )
+			projectedWork = true;
 	// S3: place the static charts and collect the dirty ones before deciding whether casters are needed at all: once
 	// the wanted set is warm, r_shadowmap_enable 0 enumerates no casters.
 	PlanStaticCharts(*data);
@@ -5638,7 +5937,7 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			else AddBounds(query.m_vecMins,query.m_vecMaxs,light.influence.mins,light.influence.maxs);
 		}
 	}
-	if ( ( data->shadowsEnabled || data->staticSunOnly || staticDirty ) && needsCasters )
+	if ( ( data->shadowsEnabled || data->staticSunOnly || staticDirty || projectedWork ) && needsCasters )
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::EnumerateCasters", "Shadowmaps" );
 		CollectReceiverCasters(*data,query);
@@ -5652,7 +5951,7 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 		data->hasDetails=DetailObjectSystem()->GetShadowCasterBounds(data->detailMins,data->detailMaxs);
 		if ( data->hasDetails ) AddBounds(supportedMins,supportedMaxs,data->detailMins,data->detailMaxs);
 	}
-	if ( data->shadowsEnabled )
+	if ( data->shadowsEnabled || projectedWork )
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::AllocateSlots", "Shadowmaps" );
 		for ( int i=0;i<data->relevant.Count();++i )
@@ -5665,12 +5964,8 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			if ( light.world.radius<=0 && ShadowMapScene_LocalFar(light.world,supportedMins,supportedMaxs)>light.influence.zFar )
 				ShadowMapScene_LocalInfluence(light.world,supportedMins,supportedMaxs,light.influence);
 		}
-		// The work page is one square texture: size it for the resident faces, and drop the overlays that do not fit
-		// (the light keeps its static chart; beyond N moving casters cast no shadow from it).
-		int neededFaces=0;
-		for ( int i=0;i<data->relevant.Count();++i )
-			if ( data->realtimeLocals[i] ) neededFaces+=LightByOwner(data->relevant[i]).faceCount;
-		if ( neededFaces && !ReconfigureWorkPage(g_ShadowRes.local,neededFaces) )
+		if ( ( g_WorkCellsNeeded || projectedWork ) &&
+			!ReconfigureWorkPage( g_ShadowRes.local, BandSlotSize( g_ShadowRes ), g_WorkCellsNeeded ) )
 		{
 			++data->stats.residencyFailures; Fail(SHADOWMAP_ERR_RESIDENCY); return AbortView(*data);
 		}
@@ -5684,13 +5979,8 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			else data->stats.pages = 1;
 		}
 	}
-	else
-	{
-		// Shadows off keeps the atlas warm but nothing is sampled, so no work slot stays owned across the interval.
-		for ( int i=0;i<data->relevant.Count();++i )
-			if ( data->realtimeLocals[i] ) ReleaseOwnerSlots(data->relevant[i]);
-	}
-	if ( ( data->shadowsEnabled || data->staticSunOnly || staticDirty ) && !DistributeCasters(*data) ) return AbortView(*data);
+	if ( ( data->shadowsEnabled || data->staticSunOnly || staticDirty || projectedWork ) &&
+		!DistributeCasters( *data ) ) return AbortView( *data );
 	if ( staticDirty && kind==SHADOWMAP_VIEW_MAIN && !RenderStaticCharts(*data,!g_StaticPrimed) ) return AbortView(*data);
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::BuildLocals", "Shadowmaps" );
@@ -5714,6 +6004,14 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			const bool spot=source.type==DX12_SHADOW_LIGHT_SPOT;
 			if ( spot ) memcpy(out.axis,source.direction,sizeof(out.axis));
 			out.cullRadius=local.cullRadius>0 ? local.cullRadius : local.shadowFar;
+			out.owner = uint32( ( owner & kDynamicOwnerBit ) ? g_Locals.Count() + ( owner & ~kDynamicOwnerBit ) : owner );
+			if ( local.projectedRow >= 0 )
+			{
+				out.innerConeCos = out.outerConeCos = source.outerConeCos;
+				out.constantAttn = 1;
+				out.fadeStart = float( local.projectedRow );
+				continue;
+			}
 			// Option D: the bake removed this light's direct term everywhere inside cullRadius, so the record always
 			// carries the whole styled radiance. The top-N choice only selects the moving-caster overlay and the shadow
 			// slot's fade weight, never whether the light is lit.
@@ -5724,7 +6022,6 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			out.constantAttn=source.constantAttn; out.linearAttn=source.linearAttn; out.quadraticAttn=source.quadraticAttn;
 			out.exponent=source.exponent; out.capDist=source.capDist;
 			out.fadeStart=source.startFade; out.fadeEnd=source.endFade;
-			out.owner=(uint32)((owner&kDynamicOwnerBit) ? g_Locals.Count()+(owner&~kDynamicOwnerBit) : owner);
 		}
 		DX12LightCullView view;
 		memset(&view,0,sizeof(view));
@@ -5750,7 +6047,7 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	data->Lease( data->packet.workPageTarget );
 	// Shadows off keeps the static charts sampled (4.3) and drops only the per-frame work. The unshadowed flag is for a
 	// view with no chart and no static sun at all.
-	if ( !data->shadowsEnabled && !data->staticSunOnly && !data->packet.staticAtlasTarget )
+	if ( !data->shadowsEnabled && !data->staticSunOnly && !data->packet.staticAtlasTarget && !data->packet.workPageTarget )
 		constants.cShadowView1[3]|=DX12_SHADOW_VIEW_UNSHADOWED;
 	DetailObjectSystem()->GetShadowReport(data->detailReport);
 	PublishSuppressedBeams(*data);
@@ -5846,6 +6143,9 @@ void ShadowMapsDX12_OnCasterMoved( IClientRenderable *renderable, const Vector &
 	for ( int l=0;l<g_Dynamic.Count();++l )
 	{
 		LocalLight_t &local=g_Dynamic[l];
+		// Projected charts compare the actual face's notification and registration revisions. An unrelated
+		// renderable moving inside the cone (particles, viewmodel, owner) is not a caster change.
+		if ( local.projectedRow >= 0 && entity ) continue;
 		for ( int f=0;f<local.faceCount;++f )
 		{
 			ShadowCache_t &cache=local.cache[f];
@@ -5921,7 +6221,7 @@ void ShadowMapsDX12_InvalidateCasterRegistration( IClientRenderable *renderable 
 	for ( int l=0;l<g_Dynamic.Count();++l ) for ( int f=0;f<g_Dynamic[l].faceCount;++f )
 	{
 		ShadowCache_t &cache=g_Dynamic[l].cache[f];
-		if ( wrapped ) cache.committedFrame=-1;
+		if ( wrapped || g_Dynamic[l].projectedRow >= 0 ) cache.committedFrame=-1;
 		cache.rigidValid=false; cache.pendingRigidInputsInvalidated=true;
 	}
 	for ( int c=0;c<4;++c )

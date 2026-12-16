@@ -38,6 +38,7 @@ StructuredBuffer<uint> g_LightTileWords : register( t7, space2 );
 #define PBR_LIGHT_SLOT_CUBE 0x10000000u
 #define PBR_LIGHT_SLOT_VOLUMETRIC 0x20000000u
 #define PBR_LIGHT_SLOT_VOLUMETRIC_BEAM 0x40000000u
+#define PBR_LIGHT_SLOT_PROJECTED 0x80000000u
 #define PBR_LIGHT_POINT_OUTER_CONE -2.0
 
 // The candidate records of one pixel. first > last: none.

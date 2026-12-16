@@ -29,7 +29,13 @@ struct FlashlightState_t;
 struct ProjectedLightDX12
 {
 	DX12ProjectedLightDesc light;
-	ITexture *cookie, *depth;
+	ITexture *cookie;
+	ClientShadowHandle_t handle;
+	int reservedSlot, ownerEntIndex;
+	Vector forward, right, up;
+	float nearZ, tanHalfH, tanHalfV, depthBias, slopeBias;
+	int requestedSide;
+	bool castShadows, localPlayer;
 	int cookieFrame;
 };
 
@@ -123,12 +129,10 @@ public:
 	virtual void UpdateSplitscreenLocalPlayerShadowSkip() = 0;
 
 	// Marks a CFlashlightEffect light: it takes one of the reserved DX12 flashlight slots instead of an ordinary one.
-	virtual void SetFlashlightEffectOwned( ClientShadowHandle_t handle ) = 0;
+	virtual void SetFlashlightEffectOwned( ClientShadowHandle_t handle, int slot, int ownerEntIndex ) = 0;
 
 	// Publishes the main view's projected lights (flashlight, env_projectedtexture) to the DX12 PBR shaders.
-	// depthRenderedThisView: the caller's main-view && r_flashlightdepthtexture condition under which it ran
-	// ComputeShadowDepthTextures for this view; false publishes every light without a depth slot.
-	virtual void PublishProjectedLights( const CViewSetup &view, bool depthRenderedThisView ) = 0;
+	virtual void PublishProjectedLights( const CViewSetup &view ) = 0;
 	// Borrowed CPU records for the view's client effects; valid until the next publication.
 	virtual int GetProjectedLights( const ProjectedLightDX12 *&lights ) const = 0;
 };

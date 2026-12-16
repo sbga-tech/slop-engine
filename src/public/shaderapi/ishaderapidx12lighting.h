@@ -25,12 +25,12 @@
 #include "tier0/platform.h"
 #include "tier1/interface.h"
 
-#define SHADERAPIDX12_LIGHTING_INTERFACE_VERSION "ShaderAPIDX12Lighting_022"
+#define SHADERAPIDX12_LIGHTING_INTERFACE_VERSION "ShaderAPIDX12Lighting_023"
 
 //-----------------------------------------------------------------------------
 // Fixed contract literals (HLSL twins are emitted by gencommon / declared in shadowmap_lighting.hlsli)
 //-----------------------------------------------------------------------------
-#define DX12_LIGHTING_SHADER_ABI				7
+#define DX12_LIGHTING_SHADER_ABI				8
 
 #define DX12_SHADOW_PCSS_MAX_TEXELS				16		// search/filter radius cap, texels
 #define DX12_SHADOW_GUARD_TEXELS				18		// rendered guard on every edge of every slot/face/cascade
@@ -152,8 +152,8 @@ struct DX12ProjectedLightDesc			// 128 bytes, byte-identical to HLSL PBRSpotGpu
 	float	worldToTexture[16];			// row-major ClientShadow_t::m_WorldToShadow
 	float	origin[3], farZ;
 	float	color[3], constantAttn;		// color pre-scaled by the client (HDR / sRGB-blend factors applied)
-	float	linearAttn, quadraticAttn, shadowAtten, filterTexels;	// filterTexels = 1 / depth texture width
-	int32	cookieSlot, depthSlot;		// 0..DX12_PBR_MAX_PROJECTED_LIGHTS-1; depthSlot -1 = unshadowed
+	float	linearAttn, quadraticAttn, shadowAtten, unused0;
+	int32	cookieSlot, unused1;		// unused1 = -1
 	uint32	flags;						// DX12_PBR_LIGHT_*
 	uint32	reserved;					// DX12_VOLUMETRIC_LIGHT_ENABLED or zero (HLSL PBRSpotGpu::slotsFlags.w); no unknown bits
 };
@@ -247,6 +247,8 @@ struct DX12LightingSunVisibilityStats
 #define DX12_LIGHT_SLOT_CUBE					0x10000000u	// a chart is six consecutive slots: +X, -X, +Y, -Y, +Z, -Z
 #define DX12_LIGHT_SLOT_VOLUMETRIC				0x20000000u	// DX12_VOLUMETRIC_LIGHT_ENABLED
 #define DX12_LIGHT_SLOT_VOLUMETRIC_BEAM			0x40000000u	// DX12_VOLUMETRIC_LIGHT_BEAM
+// Projectors use fadeStart as the cookie row and zero generic radiance. Only an overlay slot is legal.
+#define DX12_LIGHT_SLOT_PROJECTED				0x80000000u
 #define DX12_LIGHT_SLOTS( staticSlot, overlaySlot, flags ) \
 	( ( staticSlot ) | ( ( overlaySlot ) << DX12_LIGHT_SLOT_OVERLAY_SHIFT ) | ( flags ) )
 

@@ -276,6 +276,38 @@ PS_OUTPUT main( PS_INPUT i )
 							continue;
 						float ds = ( b - a ) / float( steps );
 						float3 scattered = float3( 0.0, 0.0, 0.0 );
+						[branch] if ( ( light.slots & PBR_LIGHT_SLOT_PROJECTED ) != 0u )
+						{
+							PBRSpotGpu spot = g_ProjectedLights[uint( light.capFade.y )];
+							float4 start = mul( spot.worldToTexture, float4( eye + D * a, 1.0 ) );
+							float4 stepClip = mul( spot.worldToTexture, float4( D * ds, 0.0 ) );
+							uint slot = PBR_LightOverlaySlot( light.slots );
+							[loop] for ( uint k = 0; k < steps; ++k )
+							{
+								float t = float( k ) + Volume_Noise( float2( texel ) + stepNoiseStride * float( k ) +
+									VOLUME_NOISE_FRAME * float( noiseFrame ) );
+								float4 p = start + stepClip * t;
+								if ( !( p.w > 0.0 && all( p.xyz >= 0.0 ) && all( p.xyz <= p.w ) ) ) continue;
+								float3 P = eye + D * ( a + t * ds );
+								float3 L, incident, texelDepth;
+								float distance;
+								if ( !DX12_ProjectedIncident( spot, P, p.xy / p.w, L, distance, incident ) ) continue;
+								float visibility = 1.0;
+								[branch] if ( slot != PBR_LIGHT_SLOT_NONE )
+								{
+									if ( PBR_ShadowSlotProject( slot, P, texelDepth ) )
+									{
+										uint width, height;
+										g_PbrWorkPage.GetDimensions( width, height );
+										visibility = g_PbrWorkPage.SampleCmpLevelZero( g_ShadowCmpSampler,
+											texelDepth.xy / float2( width, height ), texelDepth.z );
+									}
+								}
+								scattered += incident * ( visibility * Volume_Phase( cVolumeMedium.z, dot( L, D ) ) );
+							}
+							delta += scattered * ( localScatter * ds );
+							continue;
+						}
 						[loop] for ( uint k = 0; k < steps; ++k )
 						{
 							float sampleJitter = Volume_Noise( float2( texel ) + stepNoiseStride * float( k ) + VOLUME_NOISE_FRAME * float( noiseFrame ) );
@@ -311,41 +343,6 @@ PS_OUTPUT main( PS_INPUT i )
 					}
 				}
 			}
-		}
-	}
-
-	// Projected lights always use the global medium.
-	[branch] if ( localScatter > 0.0 && localLimit > 0.0 )
-	{
-		uint count, stride;
-		g_ProjectedLights.GetDimensions( count, stride );
-		[loop] for ( uint p = 0; p < count; ++p )
-		{
-			PBRSpotGpu light = g_ProjectedLights[p];
-			if ( ( uint( light.slotsFlags.w ) & DX12_VOLUMETRIC_LIGHT_ENABLED ) == 0 )
-				continue;
-			float a = 0.0, b = localLimit;
-			if ( !Volume_SphereSegment( eye, D, light.originFar.xyz, light.originFar.w, a, b ) )
-				continue;
-			float ds = ( b - a ) / float( steps );
-			// Homogeneous projection is affine along the eye ray, even for perspective lights.
-			float4 clipStart = mul( light.worldToTexture, float4( eye + D * a, 1.0 ) );
-			float4 clipStep = mul( light.worldToTexture, float4( D * ds, 0.0 ) );
-			float3 scattered = float3( 0.0, 0.0, 0.0 );
-			[loop] for ( uint k = 0; k < steps; ++k )
-			{
-				float sampleJitter = Volume_Noise( float2( texel ) + stepNoiseStride * float( k ) + VOLUME_NOISE_FRAME * float( noiseFrame ) );
-				float sampleIndex = float( k ) + sampleJitter;
-				float sampleDistance = a + sampleIndex * ds;
-				float3 P = eye + D * sampleDistance;
-				float4 projected = clipStart + clipStep * sampleIndex;
-				if ( !( projected.w > 0.0 && projected.z >= 0.0 && projected.z <= projected.w ) ) continue;
-				float3 L, incident;
-				float distance, visibility; // rawVisibility is 1 without a depth slot (DX12_ProjectedSample)
-				if ( !DX12_ProjectedSampleClip( light, P, projected, L, distance, incident, visibility ) || visibility <= 0.0 ) continue;
-				scattered += incident * ( visibility * Volume_Phase( cVolumeMedium.z, dot( L, D ) ) );
-			}
-			delta += scattered * ( localScatter * ds );
 		}
 	}
 

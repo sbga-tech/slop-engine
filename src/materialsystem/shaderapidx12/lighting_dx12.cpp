@@ -912,7 +912,17 @@ void CLightingDX12::Execute( LightingPacketDX12 *packet )
 			previousNear = nearDepth;
 			const uint32 staticSlot = record.slots & DX12_LIGHT_SLOT_STATIC_MASK;
 			const uint32 overlaySlot = ( record.slots >> DX12_LIGHT_SLOT_OVERLAY_SHIFT ) & DX12_LIGHT_SLOT_STATIC_MASK;
-			const uint32 unknown = record.slots & ~( DX12_LIGHT_SLOT_STATIC_MASK | ( DX12_LIGHT_SLOT_STATIC_MASK << DX12_LIGHT_SLOT_OVERLAY_SHIFT ) | DX12_LIGHT_SLOT_CUBE | DX12_LIGHT_SLOT_VOLUMETRIC | DX12_LIGHT_SLOT_VOLUMETRIC_BEAM );
+			const uint32 unknown = record.slots & ~( DX12_LIGHT_SLOT_STATIC_MASK |
+			    ( DX12_LIGHT_SLOT_STATIC_MASK << DX12_LIGHT_SLOT_OVERLAY_SHIFT ) | DX12_LIGHT_SLOT_CUBE |
+			    DX12_LIGHT_SLOT_VOLUMETRIC | DX12_LIGHT_SLOT_VOLUMETRIC_BEAM | DX12_LIGHT_SLOT_PROJECTED );
+			if ( ( record.slots & DX12_LIGHT_SLOT_PROJECTED ) && ( staticSlot != DX12_LIGHT_SLOT_NONE ||
+			    ( record.slots & ( DX12_LIGHT_SLOT_CUBE | DX12_LIGHT_SLOT_VOLUMETRIC_BEAM ) ) ||
+			    record.fadeStart < 0 || record.fadeStart >= DX12_PBR_MAX_PROJECTED_LIGHTS ||
+			    record.fadeStart != floorf( record.fadeStart ) ) )
+			{
+				failure = kPacketError;
+				break;
+			}
 			const uint32 faces = ( record.slots & DX12_LIGHT_SLOT_CUBE ) ? DX12_SHADOW_MAX_FACES : 1;
 			if ( unknown || ( staticSlot != DX12_LIGHT_SLOT_NONE && uint64( staticSlot ) + faces > uint64( packet->slots.Count() ) ) ||
 			    ( overlaySlot != DX12_LIGHT_SLOT_NONE && uint64( overlaySlot ) + faces > uint64( packet->slots.Count() ) ) )

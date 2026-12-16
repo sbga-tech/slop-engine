@@ -119,7 +119,7 @@ cbuffer DX12PSEngine : register(b0, space1)
 // Either stage: the root signature exposes the view block, view table and comparison sampler to the vertex
 // stage too (per-sprite detail lighting, dx12_detailshadowlit_vs51).
 #if defined(DX12_SHADOWMAPS)
-#define DX12_LIGHTING_SHADER_ABI 7
+#define DX12_LIGHTING_SHADER_ABI 8
 #define DX12_SHADOW_PCSS_MAX_TEXELS 16
 #define DX12_SHADOW_GUARD_TEXELS 18
 #define DX12_SHADOW_PCSS_BLOCKER_SAMPLES 16

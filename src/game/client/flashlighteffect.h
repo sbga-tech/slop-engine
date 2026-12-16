@@ -28,6 +28,7 @@ public:
 	void TurnOn();
 	void TurnOff();
 	void SetMuzzleFlashEnabled( bool bEnabled, float flBrightness );
+	void SetReservedSlot( int slot ) { m_nReservedSlot = slot; }
 	bool IsOn( void ) { return m_bIsOn;	}
 
 	ClientShadowHandle_t GetFlashlightHandle( void ) { return m_FlashlightHandle; }
@@ -56,6 +57,7 @@ protected:
 
 	bool m_bIsOn;
 	int m_nEntIndex;
+	int m_nReservedSlot = 0;
 	ClientShadowHandle_t m_FlashlightHandle;
 
 	bool m_bMuzzleFlashEnabled;
@@ -282,6 +284,8 @@ public:
 CFlashlightEffectManager & FlashlightEffectManager( int32 nSplitscreenPlayerOverride = -1 );
 
 // DX12: projected flashlight spots for other survivors (r_flashlight_teammate_max), nearest first.
+void TriggerTerrorTeammateMuzzleFlash( int entIndex );
+bool TerrorTeammateMuzzleFlashActive( int entIndex );
 void UpdateTerrorTeammateFlashlight( int entIndex, const Vector &origin, const Vector &forward,
 	const Vector &right, const Vector &up );
 // Turns a survivor's spot off; bStaleOnly keeps it while it was updated this frame.

@@ -50,6 +50,7 @@ BEGIN_VS_SHADER_FLAGS( ShadowDepthResample, "Fill a sun chart from a coarser one
 		SHADER_PARAM( SRCDEPTH, SHADER_PARAM_TYPE_TEXTURE, "", "Source depth atlas" )
 		SHADER_PARAM( SOURCETEXEL, SHADER_PARAM_TYPE_VEC4, "[1 1 0 0]", "Source texels per texel, source of the origin" )
 		SHADER_PARAM( SOURCERECT, SHADER_PARAM_TYPE_VEC4, "[0 0 0 0]", "First and last texel of the source chart" )
+		SHADER_PARAM( BIAS, SHADER_PARAM_TYPE_VEC4, "[0 0 0 0]", "Mirror constant and slope depth bias" )
 	END_SHADER_PARAMS
 
 	SHADER_FALLBACK { return nullptr; }
@@ -74,14 +75,15 @@ BEGIN_VS_SHADER_FLAGS( ShadowDepthResample, "Fill a sun chart from a coarser one
 		DYNAMIC_STATE
 		{
 			BindTexture( SHADER_SAMPLER0, SRCDEPTH );
-			float constants[8];
+			float constants[12];
 			params[SOURCETEXEL]->GetVecValue( constants, 4 );
 			params[SOURCERECT]->GetVecValue( constants + 4, 4 );
+			params[BIAS]->GetVecValue( constants + 8, 4 );
 			DECLARE_DYNAMIC_VERTEX_SHADER( shadow_depth_restore_vs51 );
 			SET_DYNAMIC_VERTEX_SHADER( shadow_depth_restore_vs51 );
 			DECLARE_DYNAMIC_PIXEL_SHADER( shadow_depth_resample_ps51 );
 			SET_DYNAMIC_PIXEL_SHADER( shadow_depth_resample_ps51 );
-			DX12SetPixelShaderConstant( 0, constants, 2 );
+			DX12SetPixelShaderConstant( 0, constants, 3 );
 		}
 		Draw();
 	}

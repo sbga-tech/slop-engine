@@ -28,49 +28,6 @@
 #define PBR_LIGHT_DIFFUSE( s, L ) PBR_DiffuseBurley( s, L )
 #endif
 
-// Burley diffuse + GGX for every projected light that lights this receiver class. The shadowed visibility takes the
-// screen-space contact ray before the material's shadowAtten blend; cookie and attenuation are DX12_ProjectedSample's.
-// Each light's GGX share joins specularSum at its distance (SSR occlusion payload).
-float3 PBR_ProjectedSpots( PBRSurface s, float3 P, uint receiverFlag, float noLambert, float diffuseExponent, inout PBRSpecularSum specularSum )
-{
-	uint count, stride;
-	g_ProjectedLights.GetDimensions( count, stride );
-	float3 result = 0.0;
-	[loop] for ( uint i = 0; i < count; ++i )
-	{
-		// Receiver-class rejection touches only the flags, and cookie-window rejection only three matrix rows (the same
-		// projection and test as DX12_ProjectedSampleClip): the 128-byte spot loads for points it can light.
-		[branch] if ( ( uint( g_ProjectedLights[i].slotsFlags.z ) & receiverFlag ) == 0 )
-			continue;
-		float projectedW = dot( g_ProjectedLights[i].worldToTexture[3], float4( P, 1.0 ) );
-		[branch] if ( !( projectedW > 0.0 ) )
-			continue;
-		float2 projectedUV = float2( dot( g_ProjectedLights[i].worldToTexture[0], float4( P, 1.0 ) ), dot( g_ProjectedLights[i].worldToTexture[1], float4( P, 1.0 ) ) ) / projectedW;
-		[branch] if ( !( all( projectedUV >= 0.0 ) && all( projectedUV <= 1.0 ) ) )
-			continue;
-		PBRSpotGpu light = g_ProjectedLights[i];
-		float3 L, radiance;
-		float distance, rawVisibility;
-		if ( !DX12_ProjectedSample( light, P, L, distance, radiance, rawVisibility ) )
-			continue;
-		float shadow = lerp( rawVisibility, 1.0, light.attnShadow.z );
-		float3 specular;
-		float3 diffuse = PBR_LIGHT_DIFFUSE( s, L );
-		if ( noLambert != 0.0 )
-			diffuse = s.diffuseColor;
-		else if ( diffuseExponent > 0.0 )
-		{
-			float nDotL = saturate( dot( s.N, L ) );
-			diffuse *= pow( nDotL, diffuseExponent ) / max( nDotL, 1e-4 );
-		}
-		float3 ggx = PBR_Specular( s, L );
-		specular = ggx * radiance * shadow;
-		result += ( diffuse + ggx ) * radiance * shadow;
-		PBR_AddSpecular( specularSum, specular, distance );
-	}
-	return result;
-}
-
 struct PBRLightLoopInputs
 {
 	PBRSurface s;             // diffuse/BRDF surface
@@ -96,6 +53,34 @@ struct PBRLightLoopResult
 	uint shaded;              // records that produced a non-zero contribution
 	uint shadowSamples;       // hardware comparisons taken
 };
+float3 PBR_ProjectedRecord( uint index, PBRLightRecord light, PBRLightLoopInputs i,
+	inout PBRSpecularSum specularSum, inout uint samples )
+{
+	uint row = uint( light.capFade.y );
+	[branch] if ( ( uint( g_ProjectedLights[row].slotsFlags.z ) & i.receiverClass ) == 0u ) return 0;
+	float2 uv;
+	[branch] if ( !DX12_ProjectedWindow( row, i.positionWS, uv ) ) return 0;
+	PBRSpotGpu spot = g_ProjectedLights[row];
+	float3 L, radiance;
+	float distance;
+	if ( !DX12_ProjectedIncident( spot, i.positionWS, uv, L, distance, radiance ) ) return 0;
+	float visibility = PBR_LocalVisibility( index, light, light.slots, i.positionWS, i.shadow.vertexNormalWS,
+		i.shadow.screenPos, ( i.sampling & 2u ) == 0u, true, samples );
+	float shadow = lerp( visibility, 1.0, spot.attnShadow.z );
+	PBRSurface s = i.sBump;
+	float3 diffuse = PBR_LIGHT_DIFFUSE( s, L );
+	if ( i.noLambert != 0.0 )
+		diffuse = s.diffuseColor;
+	else if ( i.diffuseExponent > 0.0 )
+	{
+		float nDotL = saturate( dot( s.N, L ) );
+		diffuse *= pow( nDotL, i.diffuseExponent ) / max( nDotL, 1e-4 );
+	}
+	float3 ggx = PBR_Specular( s, L );
+	PBR_AddSpecular( specularSum, ggx * radiance * shadow, distance );
+	return ( diffuse + ggx ) * radiance * shadow;
+}
+
 PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 {
 	PBRLightLoopResult result;
@@ -169,6 +154,12 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 					light.attenuationExp = g_LightRecords[index].attenuationExp;
 					light.capFade = g_LightRecords[index].capFade;
 					light.slots = g_LightRecords[index].slots;
+					[branch] if ( ( light.slots & PBR_LIGHT_SLOT_PROJECTED ) != 0u )
+					{
+						result.lit += PBR_ProjectedRecord( index, light, i, result.specular, result.shadowSamples );
+						++result.shaded;
+						continue;
+					}
 					const float3 radiance = PBR_LightRadiance( light, distanceSquared, coneDot );
 					[branch] if ( PBR_Max3( radiance ) > 0.0 )
 					{
@@ -188,8 +179,6 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 			}
 		}
 	}
-
-	result.lit += PBR_ProjectedSpots( i.sBump, i.positionWS, i.receiverClass, i.noLambert, i.diffuseExponent, result.specular );
 
 	// Environment: the G-buffer's prefiltered radiance times the mask the writer stored; the legacy Phong envmap uses
 	// the mask alone instead of the PBR split-sum response.
