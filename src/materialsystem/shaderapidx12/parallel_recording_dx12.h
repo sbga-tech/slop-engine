@@ -21,10 +21,16 @@ struct ResolvedDrawCommandDX12
 	RecordedPipelineDX12 *pipeline;
 	UINT stencil, count, instances, first;
 	bool indexed;
+	ID3D12CommandSignature *signature;
+	ID3D12Resource *arguments;
+	UINT argumentOffset;
 
 	void Emit( CCommandRecorderDX12 &recorder ) const
 	{
-		recorder.PipelineDraw( pipeline, stencil, indexed, count, instances, first );
+		if ( arguments )
+			recorder.PipelineDrawIndirect( pipeline, stencil, signature, arguments, argumentOffset );
+		else
+			recorder.PipelineDraw( pipeline, stencil, indexed, count, instances, first );
 	}
 };
 

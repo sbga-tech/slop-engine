@@ -1767,15 +1767,12 @@ void CCommandRecorderDX12::Replay( ID3D12GraphicsCommandList *list, ID3D12Device
 			break;
 		}
 		case Op::PipelineDraw:
+		case Op::PipelineDrawIndirect:
 		{
 			RecordedPipelineDX12 *request;
 			UINT stencil, indexed, count, instances, first;
 			get( request );
 			get( stencil );
-			get( indexed );
-			get( count );
-			get( instances );
-			get( first );
 			ID3D12PipelineState *pso = warmPipelinesOnly ? request->ResolveWarmForDraw() : request->ResolveForDraw();
 			if ( !pso )
 				break; // A refusal, or a pipeline still compiling without a fallback, drops this draw.
@@ -1788,6 +1785,21 @@ void CCommandRecorderDX12::Replay( ID3D12GraphicsCommandList *list, ID3D12Device
 				list->OMSetStencilRef( stencil );
 			drawPipeline = pso;
 			drawStencil = stencil;
+			if ( header.op == Op::PipelineDrawIndirect )
+			{
+				ID3D12CommandSignature *signature;
+				ID3D12Resource *arguments;
+				UINT argumentOffset;
+				get( signature );
+				get( arguments );
+				get( argumentOffset );
+				list->ExecuteIndirect( signature, 1, arguments, argumentOffset, nullptr, 0 );
+				break;
+			}
+			get( indexed );
+			get( count );
+			get( instances );
+			get( first );
 			if ( indexed )
 				list->DrawIndexedInstanced( count, instances, first, 0, 0 );
 			else

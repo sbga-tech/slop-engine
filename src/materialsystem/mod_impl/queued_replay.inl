@@ -422,6 +422,12 @@ void ReplayPacket( const PacketHeader &header, void *immediate )
 	case Tag::TextureUpload:
 		ReplayTextureUpload( Read<packet::TextureUpload>( header ) );
 		break;
+	case Tag::DrawIndirect:
+	{
+		const auto &draw = Read<packet::DrawIndirect>( header );
+		context.DrawIndexedIndirect( draw.arguments, draw.byteOffset, draw.instances );
+		break;
+	}
 	case Tag::MeshUnlock:
 	case Tag::DrawMesh:
 	case Tag::DrawMeshModulated:

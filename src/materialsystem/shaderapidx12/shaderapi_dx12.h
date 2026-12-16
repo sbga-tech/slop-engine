@@ -205,6 +205,8 @@ public:
 
 	void SceneInputsChanged() override { ++m_nSceneInputRevision; }
 
+	void DrawIndexedIndirect( IComputeBuffer *arguments, uint32 byteOffset, const ComputeBufferView &instances ) override;
+
 	void SetComputeShaderIndex( int dynamicIndex ) override;
 	void BindComputeTexture( uint32 slot, bool uav, ITexture *texture, const TextureViewDX12 &view ) override;
 	void BindComputeBuffer( uint32 slot, bool uav, const ComputeBufferView &view ) override;
@@ -849,6 +851,16 @@ private:
 	    bool bMeshStreams = false, uint64 meshToken = 0, const CMeshDX12 *mesh = nullptr );
 
 	// What the tail of DrawBuffers needs to issue a resolved draw (EmitDraw).
+	struct IndirectDrawDX12
+	{
+		ID3D12Resource *arguments;
+		uint32 offset;
+		D3D12_GPU_VIRTUAL_ADDRESS instances;
+	};
+
+	// Recording owner, only for the duration of a bound material's indirect passes.
+	const IndirectDrawDX12 *m_pIndirectDraw = nullptr;
+
 	struct DrawEmitDX12
 	{
 		CIndexBufferDX12 *indices = nullptr;
@@ -858,11 +870,14 @@ private:
 		int stencilReference = 0, firstIndex = 0, indexCount = 0;
 		UINT instanceCount = 1;
 		bool indexed = true, zeroInput = false, depthOnly = false, shadowPass = false, depthPrepass = false;
+		const IndirectDrawDX12 *indirect = nullptr;
+		ID3D12CommandSignature *signature = nullptr;
 
 		ResolvedDrawCommandDX12 Resolve( UINT casterInstances ) const
 		{
 			return { pipeline, UINT( stencilReference ), UINT( indexCount ),
-			    indexed && casterInstances ? casterInstances : instanceCount, UINT( firstIndex ), indexed };
+			    indexed && casterInstances ? casterInstances : instanceCount, UINT( firstIndex ), indexed,
+			    signature, indirect ? indirect->arguments : nullptr, indirect ? indirect->offset : 0 };
 		}
 	};
 
@@ -1561,6 +1576,7 @@ private:
 	// and exists wherever the graphics lighting root does.
 	Microsoft::WRL::ComPtr<ID3D12RootSignature> m_pComputeRoot, m_pComputeLightingRoot;
 	Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_pDispatchSignature;
+	Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_pDrawIndexedSignature;
 
 	struct NativeComputeShaderDX12
 	{
@@ -1594,7 +1610,8 @@ private:
 	bool ExecuteDispatch( const NativeComputeShaderDX12 *combo, const ResolvedComputeBindingsDX12 &bindings,
 	    ConstantBytes constants, GroupCount groups, const ComputeDispatchInputsDX12 &inputs );
 	bool ResolveComputeBuffer( const ComputeBufferView &view, bool writable, ResolvedComputeViewDX12 &out );
-	bool ResolveIndirectArguments( IComputeBuffer *arguments, uint32 byteOffset, ResolvedComputeViewDX12 &out );
+	bool ResolveIndirectArguments( IComputeBuffer *arguments, uint32 byteOffset, uint32 bytes,
+	    ResolvedComputeViewDX12 &out );
 
 	enum class BufferWriteDX12 : uint32
 	{

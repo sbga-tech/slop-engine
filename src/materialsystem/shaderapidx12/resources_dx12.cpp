@@ -688,13 +688,13 @@ bool CShaderAPIDX12::ResolveComputeBuffer( const ComputeBufferView &view, bool w
 	return true;
 }
 
-// Three uint32 group counts anywhere in a default-heap buffer, read as indirect dispatch arguments.
-bool CShaderAPIDX12::ResolveIndirectArguments( IComputeBuffer *arguments, uint32 byteOffset,
+// A dispatch or indexed draw record at a word-aligned offset in a default-heap buffer.
+bool CShaderAPIDX12::ResolveIndirectArguments( IComputeBuffer *arguments, uint32 byteOffset, uint32 bytes,
     ResolvedComputeViewDX12 &out )
 {
 	auto *buffer = static_cast<CComputeBufferDX12 *>( arguments );
 	return buffer->gpu && !( byteOffset % 4 ) &&
-	    uint64( byteOffset ) + sizeof( GroupCount ) <= uint64( buffer->elements ) * buffer->stride &&
+	    uint64( byteOffset ) + bytes <= uint64( buffer->elements ) * buffer->stride &&
 	    ResolveComputeBuffer( { buffer, 0, buffer->elements }, false, out );
 }
 

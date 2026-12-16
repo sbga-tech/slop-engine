@@ -211,6 +211,13 @@ public:
 		Queue( Tag::DispatchMaterial, packet::DispatchMaterial{ material, {}, arguments, byteOffset } );
 	}
 
+	void DrawIndexedIndirect( IComputeBuffer *arguments, uint32 byteOffset, const ComputeBufferView &instances ) override
+	{
+		RetainPacketBuffer( arguments );
+		RetainPacketBuffer( instances.buffer );
+		Queue( Tag::DrawIndirect, packet::DrawIndirect{ arguments, byteOffset, instances } );
+	}
+
 	void SetPassState( const RenderPassStateDX12 &state ) override
 	{
 		State().m_Pass = state;

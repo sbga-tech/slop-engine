@@ -383,6 +383,10 @@ bool CShaderAPIDX12::EnsureComputeRootSignature()
 	        IID_PPV_ARGS( &root ) ) ) ||
 	    FAILED( device->CreateCommandSignature( &signature, nullptr, IID_PPV_ARGS( &m_pDispatchSignature ) ) ) )
 		return false;
+	argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+	signature.ByteStride = sizeof( D3D12_DRAW_INDEXED_ARGUMENTS );
+	if ( FAILED( device->CreateCommandSignature( &signature, nullptr, IID_PPV_ARGS( &m_pDrawIndexedSignature ) ) ) )
+		return false;
 	// The 1024-descriptor atlas range needs the binding tier the graphics lighting root is gated on.
 	if ( m_Pipeline.LightingRootAvailable() )
 	{
@@ -633,7 +637,7 @@ void CShaderAPIDX12::DispatchMaterialPass( const ComputeDispatchDX12 &dispatch )
 	ResolvedComputeViewDX12 arguments;
 	if ( dispatch.arguments )
 	{
-		if ( !ResolveIndirectArguments( dispatch.arguments, dispatch.argumentOffset, arguments ) )
+		if ( !ResolveIndirectArguments( dispatch.arguments, dispatch.argumentOffset, sizeof( GroupCount ), arguments ) )
 		{
 			AssertMsg( false, "Indirect arguments are three uint32 at a 4-byte offset inside a CreateBuffer buffer" );
 			return;

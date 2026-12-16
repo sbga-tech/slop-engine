@@ -8,7 +8,7 @@
 struct FrameMotionDX12;
 struct GeometryReplayDX12;
 
-#define MATSYS_BACKEND_DX12_INTERFACE_VERSION "MatSysBackendDX12_010"
+#define MATSYS_BACKEND_DX12_INTERFACE_VERSION "MatSysBackendDX12_011"
 
 namespace shaderapidx12
 {
@@ -85,5 +85,6 @@ public:
 	    uint32 count, const void *payload, uint32 size ) = 0;
 	virtual void OverrideStencil( const StencilStateDX12 *state ) = 0;
 	virtual void SceneInputsChanged() = 0;
+	virtual void DrawIndexedIndirect( IComputeBuffer *arguments, uint32 byteOffset, const ComputeBufferView &instances ) = 0;
 };
 } // namespace shaderapidx12

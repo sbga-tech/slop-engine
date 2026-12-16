@@ -1,5 +1,6 @@
 // Connect context geometry to the device and stage producer mesh builds.
 #include "context_internal.h"
+#include "../shaderapidx12/matsys_backend_dx12.h"
 
 namespace materialsystem_mod
 {
@@ -259,6 +260,13 @@ void CMatRenderContext::BindIndexBuffer( IIndexBuffer *buffer, int offset )
 {
 	ContextAccess::Logical( *this ).m_IndexBuffer = offset >= 0 ? buffer : nullptr;
 	g_pShaderAPI->BindIndexBuffer( buffer, offset );
+}
+
+void CMatRenderContext::DrawIndexedIndirect( IComputeBuffer *arguments, uint32 byteOffset,
+    const ComputeBufferView &instances )
+{
+	SyncImmediateMatrices();
+	TextureBackend().DrawIndexedIndirect( arguments, byteOffset, instances );
 }
 
 void CMatRenderContext::Draw( MaterialPrimitiveType_t primitive, int firstIndex, int count )

@@ -129,6 +129,7 @@ enum class PacketTag : uint16
 	BindVertexBuffer,
 	BindIndexBuffer,
 	DrawBuffers,
+	DrawIndirect,
 	BeginBatch,
 	BindBatch,
 	DrawBatch,
@@ -494,6 +495,13 @@ struct DispatchMaterial
 	GroupCount groups;
 	IComputeBuffer *arguments;
 	uint32 argumentOffset;
+};
+
+struct DrawIndirect
+{
+	IComputeBuffer *arguments;
+	uint32 byteOffset;
+	ComputeBufferView instances;
 };
 
 struct DepthFuncOverride

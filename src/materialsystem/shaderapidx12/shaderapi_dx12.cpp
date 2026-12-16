@@ -3079,7 +3079,9 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 	}
 	if ( !PrepareMaterialSceneBindings( psRecord, vsRecord, target, bindingInput ) )
 		return;
-	bindingInput.instanceTransforms = m_CasterEmit.active ? m_CasterEmit.transforms : m_PropInstances.transforms;
+	bindingInput.instanceTransforms = m_pIndirectDraw ? m_pIndirectDraw->instances :
+	    m_CasterEmit.active                           ? m_CasterEmit.transforms :
+	                                                    m_PropInstances.transforms;
 	{
 		ZoneNamedN( ___tracy_scoped_zone, "DX12 PrepareBindings", DX12_DRAW_ZONES_ACTIVE );
 		if ( !m_Pipeline.PrepareBindings( list, bindingInput, m_PreparedRange != nullptr ) )
@@ -3471,7 +3473,8 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 		return;
 	}
 	const DrawEmitDX12 emit{ indices, indexOffset, indexBytes, iaTopology, drawPipeline,
-	    stencilReference, firstIndex, indexCount, m_PropInstances.instances ? m_PropInstances.instances : instanceCount, indexed, zeroInput, depthOnly, shadowPass, depthPrepass };
+	    stencilReference, firstIndex, indexCount, m_PropInstances.instances ? m_PropInstances.instances : instanceCount,
+	    indexed, zeroInput, depthOnly, shadowPass, depthPrepass, m_pIndirectDraw, m_pDrawIndexedSignature.Get() };
 	ReplayRunDX12 &run = m_ReplayRun;
 	const bool emitted = EmitDraw( bindings, emit );
 	if ( emitted && m_CasterEmit.active )
@@ -5551,6 +5554,7 @@ void CShaderAPIDX12::ShutdownDeviceResources()
 	m_pComputeRoot.Reset();
 	m_pComputeLightingRoot.Reset();
 	m_pDispatchSignature.Reset();
+	m_pDrawIndexedSignature.Reset();
 	m_Pipeline.Shutdown();
 	for ( CMeshDX12 *mesh : m_DynamicMeshes )
 	{
@@ -6125,6 +6129,12 @@ void CShaderAPIDX12::BeginPass( StateSnapshot_t snapshot )
 
 void CShaderAPIDX12::RenderPass( int nPass, int nPassCount )
 {
+	if ( m_pIndirectDraw )
+	{
+		if ( m_ActiveSnapshot.computeShaderName.empty() && nPass >= 0 && nPass < nPassCount )
+			DrawBuffers( m_BoundVertexBuffers, m_pBoundIndexBuffer, m_nBoundIndexOffset, MATERIAL_TRIANGLES, 0, 6 );
+		return;
+	}
 	if ( !m_ActiveSnapshot.computeShaderName.empty() || !m_pRenderMesh || nPass < 0 || nPass >= nPassCount )
 		return;
 	if ( m_pPropRangeDraw && RenderPropPass( *m_pRenderMesh ) )
@@ -7363,6 +7373,62 @@ void CShaderAPIDX12::BindIndexBuffer( IIndexBuffer *buffer, int offset )
 {
 	m_pBoundIndexBuffer = offset >= 0 ? static_cast<CIndexBufferDX12 *>( buffer ) : nullptr;
 	m_nBoundIndexOffset = offset >= 0 ? static_cast<size_t>( offset ) : 0;
+}
+
+void CShaderAPIDX12::DrawIndexedIndirect( IComputeBuffer *arguments, uint32 byteOffset,
+    const ComputeBufferView &instances )
+{
+	Assert( !m_pIndirectDraw && !m_CasterEmit.active && !m_PropInstances.instances );
+	if ( !m_pBoundMaterial || !m_pBoundIndexBuffer || !m_pDevice || !m_pDevice->CommandList() ||
+	    m_bDisallowAccess || ( m_pShaderUtil && m_pShaderUtil->GetConfig().m_bSuppressRendering ) )
+		return;
+
+	ResolvedComputeViewDX12 args, rows;
+	if ( !arguments || !ResolveIndirectArguments( arguments, byteOffset, sizeof( D3D12_DRAW_INDEXED_ARGUMENTS ), args ) ||
+	    !ResolveComputeBuffer( instances, false, rows ) || !rows.srv.Buffer.StructureByteStride )
+	{
+		AssertMsg( false, "Indirect draw requires a default-heap record and a structured instance view" );
+		return;
+	}
+
+	D3D12_RESOURCE_BARRIER barriers[2]{};
+	UINT count = 0;
+	const auto transition = [&]( const ResolvedComputeViewDX12 &view, D3D12_RESOURCE_STATES needed )
+	{
+		auto &actual = *view.states;
+		if ( ( actual & needed ) != needed )
+		{
+			auto &barrier = barriers[count++];
+			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			barrier.Transition = { view.resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, actual, needed };
+			actual = needed;
+		}
+		m_pDevice->RetainResource( view.resource );
+	};
+	transition( args, args.readState | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT );
+	transition( rows, rows.readState );
+	if ( count )
+	{
+		m_pDevice->CommandList()->ResourceBarrier( count, barriers );
+		++m_nTextureStateEpoch;
+	}
+
+	// Material execution selects the snapshot and dynamic constants separately for every pass.
+	CommitVertexLighting();
+	const IndirectDrawDX12 draw{ args.resource, byteOffset, rows.resource->GetGPUVirtualAddress() + rows.srv.Buffer.FirstElement * rows.srv.Buffer.StructureByteStride };
+
+	struct CIndirectScope
+	{
+		const IndirectDrawDX12 *&m_Active;
+
+		~CIndirectScope()
+		{
+			m_Active = nullptr;
+		}
+	} scope{ m_pIndirectDraw };
+
+	m_pIndirectDraw = &draw;
+	m_pMaterialHost->DrawMaterial( m_pBoundMaterial, VERTEX_COMPRESSION_NONE );
 }
 
 void CShaderAPIDX12::Draw( MaterialPrimitiveType_t primitive, int firstIndex, int indexCount )

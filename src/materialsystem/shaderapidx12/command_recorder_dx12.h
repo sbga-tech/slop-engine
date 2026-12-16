@@ -72,6 +72,7 @@ public:
 		DrawInstanced,
 		DrawIndexedInstanced,
 		PipelineDraw,
+		PipelineDrawIndirect,
 		ResourceBarrier,
 		CopyBufferRegion,
 		CopyTextureRegion,
@@ -348,6 +349,17 @@ public:
 		Put( p, count );
 		Put( p, instances );
 		Put( p, first );
+	}
+
+	void PipelineDrawIndirect( RecordedPipelineDX12 *pipeline, UINT stencil, ID3D12CommandSignature *signature,
+	    ID3D12Resource *arguments, UINT offset )
+	{
+		auto *p = Begin( Op::PipelineDrawIndirect, sizeof( pipeline ) + sizeof( signature ) + sizeof( arguments ) + 2 * sizeof( UINT ) );
+		Put( p, pipeline );
+		Put( p, stencil );
+		Put( p, signature );
+		Put( p, arguments );
+		Put( p, offset );
 	}
 
 	void DrawInstanced( UINT vertices, UINT instances, UINT startVertex, UINT startInstance )
