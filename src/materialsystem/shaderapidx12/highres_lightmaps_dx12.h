@@ -4,6 +4,7 @@
 #pragma once
 #include "hlight_engine_bridge.h"
 #include "shaderapi/ishaderapidx12highres.h"
+#include "shaderapi/iprobedebug_dx12.h"
 #include "pipeline_dx12.h"
 
 namespace shaderapidx12
@@ -38,11 +39,14 @@ struct HlightTileGpuDX12
 COMPILE_TIME_ASSERT( sizeof( HlightFaceGpuDX12 ) == 132 );
 COMPILE_TIME_ASSERT( sizeof( HlightTileGpuDX12 ) == 12 );
 
-class CHighresLightmapsDX12 final : public IHlightNativeSink, public IShaderAPIDX12HighresLightmaps
+class CHighresLightmapsDX12 final : public IHlightNativeSink,
+                                    public IShaderAPIDX12HighresLightmaps,
+                                    public IProbeDebugDX12
 {
 public:
 	CHighresLightmapsDX12();
 	~CHighresLightmapsDX12();
+	void DrawProbeDebug( const Vector &eye, const VMatrix &worldToClip ) override;
 	void Initialize( CShaderDeviceDX12 *device, CShaderAPIDX12 *api );
 	void ReleaseDevice(); // GPU-idle reset boundary; retain installed bridge and owned map CPU state.
 	void Shutdown();

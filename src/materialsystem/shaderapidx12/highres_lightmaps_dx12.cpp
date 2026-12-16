@@ -11,6 +11,7 @@
 #include "zip_utils.h"
 #include "hprobe_bsp.h"
 #include "cubemap_lump_override.h"
+#include "eiface.h"
 #include "tier0/icommandline.h"
 #include "tier0/platform.h"
 #include "tier1/lzmaDecoder.h"
@@ -687,6 +688,18 @@ struct CHighresLightmapsDX12::Impl
 	char patchMap[260] = {};
 	bool patchValid = false;
 	HlightSidecarPatch patch;
+	// Render-thread debug data, independent of the streaming atlas. Only a cluster change replaces the instance SRV.
+	CUtlVector<CUtlVector<Vector4D>> debugClusters;
+	CUtlVector<uint8> debugPvs;
+	bool debugMissing = false;
+	int debugCluster = -2;
+	uint32 debugCount = 0;
+	ComPtr<ID3D12Resource> debugInstances;
+	ComPtr<ID3D12RootSignature> debugRoot;
+	ComPtr<ID3D12PipelineState> debugPipeline;
+	DXGI_FORMAT debugColor = DXGI_FORMAT_UNKNOWN, debugDepth = DXGI_FORMAT_UNKNOWN;
+	int debugSamples = 0, debugQuality = 0;
+
 	// Dense ambient probes (maps/<name>.hprobe beside the .hlight in the pak): the selected mode's CPU asset lives with the
 	// map; the nine textures become resident on the first PBR probe consumer draw and are dropped with the device.
 	hprobe::FileView probeFile{};
@@ -812,8 +825,144 @@ struct CHighresLightmapsDX12::Impl
 		status.gpuBytes = 0;
 	}
 
+	void IndexDebugProbes( IVEngineServer &bsp )
+	{
+		const auto &g = *probeMode->grid;
+		debugPvs.SetCount( bsp.GetPVSForCluster( 0, 0, nullptr ) );
+		debugClusters.SetCount( debugPvs.Count() * 8 );
+
+		// Sweep in ascending Z, so a single XY plane of stamps collapses all duplicates (including edges
+		// and corners), without discarding a boundary probe just because an adjacent brick is missing.
+		const uint32 nx = g.brickDims[0], ny = g.brickDims[1], cells = hprobe::kBrickCells;
+		const uint32 width = nx * cells + 1;
+		CUtlVector<uint16> stamps;
+		stamps.SetCount( width * ( ny * cells + 1 ) );
+		stamps.FillWithValue( 0 );
+		for ( uint32 bz = 0; bz < g.brickDims[2]; ++bz )
+			for ( uint32 lz = 0; lz < hprobe::kBrickProbes; ++lz )
+				for ( uint32 by = 0; by < ny; ++by )
+					for ( uint32 bx = 0; bx < nx; ++bx )
+					{
+						const uint32 slot = probeMode->indirection[bx + nx * ( by + ny * bz )];
+						if ( slot == hlight::kMissing )
+							continue;
+						for ( uint32 ly = 0; ly < hprobe::kBrickProbes; ++ly )
+						{
+							const uint32 base = hprobe::TexelIndex( g, slot, 0, ly, lz );
+							for ( uint32 lx = 0; lx < hprobe::kBrickProbes; ++lx )
+							{
+								if ( !probeMode->validity[base + lx] )
+									continue;
+								const uint32 x = bx * cells + lx, y = by * cells + ly, z = bz * cells + lz;
+								uint16 &stamp = stamps[x + width * y];
+								if ( stamp == z + 1 )
+									continue;
+								stamp = uint16( z + 1 );
+								const Vector pos( g.origin[0] + float( x ) * g.spacing,
+								    g.origin[1] + float( y ) * g.spacing, g.origin[2] + float( z ) * g.spacing );
+								const int cluster = bsp.GetClusterForOrigin( pos );
+								if ( cluster >= 0 )
+									debugClusters[cluster].AddToTail( Vector4D( pos.x, pos.y, pos.z, 1.f ) );
+							}
+						}
+					}
+	}
+
+	void SelectDebugProbes( IVEngineServer &bsp, int cluster )
+	{
+		if ( !debugClusters.Count() )
+			IndexDebugProbes( bsp );
+		debugCluster = cluster;
+		debugCount = 0;
+		debugInstances.Reset();
+		bsp.GetPVSForCluster( cluster, debugPvs.Count(), debugPvs.Base() );
+		auto visible = [this]( int i )
+		{
+			return debugPvs[i >> 3] & ( 1 << ( i & 7 ) );
+		};
+		FOR_EACH_VEC( debugClusters, i )
+		{
+			if ( visible( i ) )
+				debugCount += debugClusters[i].Count();
+		}
+		if ( !debugCount ||
+		    !Buffer( device->NativeDevice(), sizeof( Vector4D ) * debugCount, D3D12_HEAP_TYPE_DEFAULT,
+		        D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, debugInstances ) )
+			return;
+		D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COPY_DEST;
+		size_t offset = 0;
+		FOR_EACH_VEC( debugClusters, i )
+		{
+			const auto &points = debugClusters[i];
+			if ( visible( i ) && points.Count() )
+			{
+				const size_t bytes = points.Count() * sizeof( Vector4D );
+				if ( !UploadBuffer( debugInstances.Get(), state, points.Base(), bytes, offset, false ) )
+				{
+					debugInstances.Reset();
+					return;
+				}
+				offset += bytes;
+			}
+		}
+		Transition( device->CommandList(), debugInstances.Get(), state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE );
+	}
+
+	bool PrepareDebugPipeline( const RenderTargetBindingDX12 &target )
+	{
+		if ( debugPipeline && debugColor == target.colorFormat && debugDepth == target.depthFormat &&
+		    debugSamples == target.sampleCount && debugQuality == target.sampleQuality )
+			return true;
+		auto *native = device->NativeDevice();
+		if ( !debugRoot )
+		{
+			D3D12_ROOT_PARAMETER parameters[2]{};
+			parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+			parameters[0].Constants = { 2, 1, 20 };
+			parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+			parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+			parameters[1].Descriptor = { DX12_INSTANCE_T_MODEL_ROWS, DX12_INSTANCE_REGISTER_SPACE };
+			parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+			D3D12_ROOT_SIGNATURE_DESC root{};
+			root.NumParameters = ARRAYSIZE( parameters );
+			root.pParameters = parameters;
+			ComPtr<ID3DBlob> blob;
+			if ( FAILED( D3D12SerializeRootSignature( &root, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr ) ) ||
+			    FAILED( native->CreateRootSignature( 0, blob->GetBufferPointer(), blob->GetBufferSize(),
+			        IID_PPV_ARGS( &debugRoot ) ) ) )
+				return false;
+		}
+		const auto *vs = api->ResolveNamedShader( "probe_debug_vs51", false, 0, 0 );
+		const auto *ps = api->ResolveNamedShader( "probe_debug_ps51", true, 0, 0 );
+		if ( !vs || !ps )
+			return false;
+		D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+		desc.pRootSignature = debugRoot.Get();
+		desc.VS = vs->Bytecode();
+		desc.PS = ps->Bytecode();
+		desc.SampleMask = UINT_MAX;
+		desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+		desc.NumRenderTargets = 1;
+		desc.RTVFormats[0] = debugColor = target.colorFormat;
+		desc.DSVFormat = debugDepth = target.depthFormat;
+		desc.SampleDesc.Count = debugSamples = target.sampleCount;
+		desc.SampleDesc.Quality = debugQuality = target.sampleQuality;
+		desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED |
+		    D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+		desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+		desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+		desc.RasterizerState.DepthClipEnable = TRUE;
+		desc.DepthStencilState.DepthEnable = TRUE;
+		desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+		return SUCCEEDED( native->CreateGraphicsPipelineState( &desc, IID_PPV_ARGS( &debugPipeline ) ) );
+	}
+
 	void ClearProbeGpu()
 	{
+		debugInstances.Reset();
+		debugRoot.Reset();
+		debugPipeline.Reset();
+		debugCluster = -2;
 		for ( auto &texture : probeTextures )
 			texture = {};
 		probeViews.Reset();
@@ -848,6 +997,9 @@ struct CHighresLightmapsDX12::Impl
 	void ClearProbes()
 	{
 		ClearProbeGpu();
+		debugClusters.Purge();
+		debugPvs.Purge();
+		debugMissing = false;
 		probeMode = nullptr;
 		probeFile = {};
 	}
@@ -2805,6 +2957,57 @@ bool CHighresLightmapsDX12::PrepareDraw( uint32 samplerMask, const float modelTo
 	input.highresFailure = s.failureBuffer->GetGPUVirtualAddress();
 	s.failureUsed = true;
 	return true;
+}
+
+void CHighresLightmapsDX12::DrawProbeDebug( const Vector &eye, const VMatrix &worldToClip )
+{
+	Impl &s = *m_Impl;
+	if ( !s.probeMode )
+	{
+		if ( !s.debugMissing )
+			Msg( "r_probe_debug: no baked ambient probes loaded; enable Enhanced Lighting on a map with a .light.\n" );
+		s.debugMissing = true;
+		return;
+	}
+	// These two engine queries use the shared collision BSP, not server entities or connected-player visibility.
+	static CreateInterfaceFn factory = Sys_GetFactory( "engine" );
+	static auto *bsp = static_cast<IVEngineServer *>( factory( INTERFACEVERSION_VENGINESERVER, nullptr ) );
+	const int cluster = bsp->GetClusterForOrigin( eye );
+	if ( cluster != s.debugCluster )
+		s.SelectDebugProbes( *bsp, cluster );
+	if ( !s.debugInstances )
+		return;
+	RenderTargetBindingDX12 target;
+	ShaderViewport_t view;
+	if ( !s.api->GetViewports( &view, 1 ) || !s.api->PrepareRenderTargets( target ) || !target.depth ||
+	    !s.PrepareDebugPipeline( target ) )
+		return;
+
+	// The first two rows give the projected billboard axes. Offset clip Z and W along the camera forward
+	// vector (row 3) in the pixel shader to test the spherical front surface without writing scene depth.
+	constexpr float radius = 2.f;
+	float constants[20];
+	memcpy( constants, worldToClip.Base(), sizeof( VMatrix ) );
+	for ( int i = 0; i < 4; ++i )
+		constants[16 + i] = radius * Vector( worldToClip[i][0], worldToClip[i][1], worldToClip[i][2] ).Length();
+	D3D12_VIEWPORT viewport{ float( view.m_nTopLeftX ), float( view.m_nTopLeftY ), float( view.m_nWidth ),
+	    float( view.m_nHeight ), 0, 1 };
+	D3D12_RECT rect{ view.m_nTopLeftX, view.m_nTopLeftY, view.m_nTopLeftX + view.m_nWidth,
+	    view.m_nTopLeftY + view.m_nHeight };
+	auto *list = s.device->CommandList();
+	s.device->RetainResource( s.debugInstances.Get() );
+	s.device->RetainResource( s.debugPipeline.Get() );
+	list->RSSetViewports( 1, &viewport );
+	list->RSSetScissorRects( 1, &rect );
+	list->OMSetRenderTargets( 1, &target.rtv, FALSE, &target.dsv );
+	list->SetGraphicsRootSignature( s.debugRoot.Get() );
+	list->SetGraphicsRoot32BitConstants( 0, 20, constants, 0 );
+	list->SetPipelineState( s.debugPipeline.Get() );
+	list->SetGraphicsRootShaderResourceView( 1, s.debugInstances->GetGPUVirtualAddress() );
+	list->IASetPrimitiveTopology( D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+	// Flatten the batch: tiny independent strip instances serialize the input assembler on Pascal.
+	list->DrawInstanced( 3 * s.debugCount, 1, 0, 0 );
+	s.api->m_Pipeline.InvalidateGraphicsBindings();
 }
 
 bool CHighresLightmapsDX12::PrepareProbeDraw( CPipelineCacheDX12::BindingInputDX12 &input )

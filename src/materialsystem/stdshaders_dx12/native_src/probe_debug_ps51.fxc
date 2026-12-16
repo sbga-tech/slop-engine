@@ -1,0 +1,10 @@
+// Test the front surface of the ball, not the plane through its centre.
+float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0, nointerpolation float4 depth : TEXCOORD1,
+            out float z : SV_Depth) : SV_Target0
+{
+    float h2 = 1 - dot(uv, uv);
+    clip(h2);
+    float2 surface = depth.xy - sqrt(h2) * depth.zw;
+    z = surface.x / surface.y;
+    return 1;
+}

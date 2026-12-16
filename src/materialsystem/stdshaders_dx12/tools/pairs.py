@@ -154,6 +154,8 @@ NATIVE_ONLY = [
     native_only('upscale', 'upscale_nr_delta_cs51.fxc', 'cs', 'upscale_nr_delta_cs51'),
     native_only('upscale', 'upscale_nr_blur_cs51.fxc', 'cs', 'upscale_nr_blur_cs51'),
     native_only('upscale', 'upscale_nr_add_cs51.fxc', 'cs', 'upscale_nr_add_cs51'),
+    native_only('upscale', 'probe_debug_vs51.fxc', 'vs', 'probe_debug_vs51'),
+    native_only('upscale', 'probe_debug_ps51.fxc', 'ps', 'probe_debug_ps51'),
     native_only('upscale', 'masked_clear_vs51.fxc', 'vs', 'masked_clear_vs51'),
     native_only('upscale', 'masked_clear_ps51.fxc', 'ps', 'masked_clear_ps51'),
     native_only('upscale', 'texture_blit_vs51.fxc', 'vs', 'texture_blit_vs51'),
