@@ -4543,7 +4543,7 @@ void CRendering3dView::BuildWorldRenderLists( bool bDrawEntities, int iForceView
 	VisOverrideData_t* pVisData = ( m_pCustomVisibility && m_pCustomVisibility->m_VisData.m_fDistToAreaPortalTolerance != FLT_MAX ) ?  &m_pCustomVisibility->m_VisData : NULL;
 	// Engine cached surface lists do not own the global decal/overlay lists. An enhanced caster traversal replaces
 	// those globals; reconstruct them once for this receiver, never replay a pre-shadow cached generation.
-	bool bUseCache = ( bUseCacheIfEnabled && r_worldlistcache.GetBool() && !ShadowMapsDX12_Active() );
+	bool bUseCache = ( bUseCacheIfEnabled && r_worldlistcache.GetBool() && !ShadowMapsDX12_PacketsActive() );
 	if ( !bUseCache || pVisData || !g_WorldListCache.Find( *this, &m_pWorldRenderList, &m_pWorldListInfo ) )
 	{
         // @MULTICORE (toml 8/18/2006): when make parallel, will have to change caching to be atomic, where follow ons receive a pointer to a list that is not yet built
@@ -6063,7 +6063,7 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 
 	CShadowMapReceiverScope shadowScope( *this, SHADOWMAP_VIEW_SKY3D );
 	// Shadow traversal changed visibility as well as global decal/overlay lists.
-	if ( ShadowMapsDX12_Active() )
+	if ( ShadowMapsDX12_PacketsActive() )
 		render->ViewSetupVis( false, 1, &m_pSky3dParams->origin.Get() );
 
 	render->BeginUpdateLightmaps();

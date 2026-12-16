@@ -223,6 +223,8 @@ void ShadowMapsDX12_CommitPbrOverride();
 // Projected lights are published through the native material context.
 bool ShadowMapsDX12_ProjectedLightsAvailable();
 
+// Ordinary maps also publish receiver packets, without switching material variants.
+bool ShadowMapsDX12_PacketsActive();
 // True while the engine-selected high-resolution mode is admitted.
 bool ShadowMapsDX12_Active();
 // Active enhanced runtime with runtime shadowing enabled; false during shutdown/reset/failure.

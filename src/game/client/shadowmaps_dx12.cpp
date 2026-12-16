@@ -888,7 +888,7 @@ void DropReceiverGeneration( bool disableHighres )
 void ShadowMapReleaseFunc( int /* nChangeFlags */ )
 {
 	if ( !ThreadInMainThread() ) Error("Shadowmaps: material release callback left the main thread\n");
-	if ( g_ClientLevelShutdown || !g_State.runtimeActive || g_Error[0] ) return;
+	if ( g_ClientLevelShutdown || !g_Admitted || g_Error[0] ) return;
 	// Do not touch targets or enqueue scopes while the material system owns its
 	// release transaction. Its native callback has already invalidated the atlas.
 	g_DeviceResetPending=true; g_DeviceRestoreComplete=false;
@@ -897,7 +897,7 @@ void ShadowMapReleaseFunc( int /* nChangeFlags */ )
 void ShadowMapRestoreFunc( int )
 {
 	if ( !ThreadInMainThread() ) Error("Shadowmaps: material restore callback left the main thread\n");
-	if ( g_ClientLevelShutdown || !g_State.runtimeActive || g_Error[0] ) return;
+	if ( g_ClientLevelShutdown || !g_Admitted || g_Error[0] ) return;
 	// Registration follows native domain admission, hence the certified forward
 	// dispatcher reaches us after both engine and native bridge restoration.
 	// Only latch here: ReloadMaterials/readmission must not reenter that lock.
@@ -1871,7 +1871,7 @@ bool PollCompletedViews()
 	if ( g_DeviceResetPending ) return !g_Error[0];
 	if ( !g_Lighting ) return !g_Error[0];
 	char error[256]={0};
-	if ( g_Admitted && g_Highres && !g_ClientLevelShutdown && !g_Error[0] )
+	if ( g_State.featureMap && g_Admitted && g_Highres && !g_ClientLevelShutdown && !g_Error[0] )
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::PollCompletedViews.HighresStatus", "Shadowmaps" );
 		DX12HighresMapStatus native={};
@@ -4884,6 +4884,8 @@ void ParseMapLightEntities()
 		data=MapEntity_SkipToNextEntity(data,token);
 	}
 }
+static bool PrepareLightingMap( char *error, int bytes );
+
 static bool AdmitMap( const char *mapName, char *error, int bytes )
 {
 	if ( g_ClientLevelShutdown ) return Fail("Highres lightmaps: admission attempted during client level shutdown",error,bytes);
@@ -4893,12 +4895,8 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 	if ( error && bytes>0 ) error[0]='\0';
 	V_strncpy(g_MapName,mapName && *mapName ? mapName : engine->GetLevelName(),sizeof(g_MapName));
 	if ( !ReadMapMetadata(g_MapName,error,bytes) ) return false;
-	if ( !g_State.featureMap )
-	{
-		if ( g_Lighting ) g_Lighting->SetReceiverFeatureGeneration(0);
-		return true;
-	}
 	if ( !g_Lighting || !g_Highres ) ResolveLightingInterface();
+	if ( !g_State.featureMap && !g_Lighting ) return true;
 	if ( !g_Lighting || !g_Highres || !g_CasterDraw || !g_PassMaterials ) return Fail(SHADOWMAP_ERR_REQUIRES_DX12,error,bytes);
 	if ( !g_DepthRestore.IsValid() )
 	{
@@ -4909,6 +4907,11 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 	if ( g_DepthRestore->IsErrorMaterial() || g_DepthResample->IsErrorMaterial() || g_SkyDepth->IsErrorMaterial() )
 		return Fail( SHADOWMAP_ERR_SHADER_UNAVAILABLE, error, bytes );
 	RefreshDepthRestoreVars();
+	if ( !g_State.featureMap )
+	{
+		RegisterDeviceCallbacks();
+		return PrepareLightingMap( error, bytes );
+	}
 	DX12HighresMapStatus native={}; char nativeError[256]={0};
 	g_Highres->GetStatus(native,nativeError,sizeof(nativeError));
 	if ( native.state==DX12_HIGHRES_REJECTED ) return Fail(nativeError,error,bytes);
@@ -4980,6 +4983,11 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 		return Fail(SHADOWMAP_ERR_INVALID_METADATA ": invalid .hspot member; rebake with -restir_shadowmaps",error,bytes);
 	g_LightRanks.EnsureCapacity(g_Locals.Count()); g_FreeSlotSeconds.EnsureCapacity(g_Locals.Count());
 	g_StaticPlaces.EnsureCapacity(g_Locals.Count()*6); g_StaticPending.EnsureCapacity(g_Locals.Count()*6);
+	return PrepareLightingMap( error, bytes );
+}
+
+static bool PrepareLightingMap( char *error, int bytes )
+{
 	if ( !++g_MapCounter ) ++g_MapCounter;
 	g_MapGeneration=g_MapCounter; g_State.mapGeneration=g_MapGeneration;
 	// PrepareMap copies the selected-light span synchronously. Route 1 uses only
@@ -4991,7 +4999,7 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 	CopyVector3(g_State.worldMins,map.worldMins); CopyVector3(g_State.worldMaxs,map.worldMaxs);
 	char reason[256]={0};
 	if ( !g_Lighting->ValidateMap(map,reason,sizeof(reason)) ) return Fail(reason,error,bytes);
-	g_Lighting->SetReceiverFeatureGeneration(g_MapGeneration);
+	g_Lighting->SetReceiverFeatureGeneration( g_State.featureMap ? g_MapGeneration : 0 );
 	// Material snapshots already carry the receiver state: shaderapidx12 refreshed them at R_LevelInit entry, before
 	// world meshes were built. A resource readmission only needs the new generation's snapshot contexts.
 	if ( g_ResourceResetInProgress )
@@ -5003,7 +5011,7 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 	if ( g_Lighting->GetStatus(g_MapGeneration,0,reason,sizeof(reason))!=DX12_LIGHTING_STATUS_READY ) return Fail(reason[0]?reason:SHADOWMAP_ERR_RESIDENCY,error,bytes);
 	// Sign-on DT_World can arrive after PreEntity. Check its capability before
 	// the FIRST receiver draw, not prematurely while the map is still loading.
-	g_State.runtimeActive=true; g_Admitted=true;
+	g_State.runtimeActive=g_State.featureMap; g_Admitted=true;
 	return true;
 }
 
@@ -5103,16 +5111,17 @@ void ShadowMapsDX12_OnDeviceReset()
 {
 	if ( !g_DeviceResetPending || !g_DeviceRestoreComplete ) return;
 	if ( !ThreadInMainThread() ) Error("Shadowmaps: device readmission left the main thread\n");
-	if ( g_ClientLevelShutdown || !g_State.runtimeActive || !g_MapName[0] || g_Error[0] ) return;
+	if ( g_ClientLevelShutdown || !g_Admitted || !g_MapName[0] || g_Error[0] ) return;
 	if ( !g_Highres ) { Fail(SHADOWMAP_ERR_REQUIRES_DX12); return; }
 	DX12HighresMapStatus native={}; char reason[256]={0};
 	g_Highres->GetStatus(native,reason,sizeof(reason));
 	// A resource-release callback retains the native domain/dynamic CPU data but
 	// leaves its GPU atlas PENDING. Never read the BSP or admit targets then.
 	if ( native.state==DX12_HIGHRES_PENDING ) return;
-	const hlight::ManifestModeDisk &mode=*g_State.manifest.mode[g_State.selectedMode].record;
-	if ( native.state!=DX12_HIGHRES_READY || native.nativeMapGeneration!=g_State.nativeMapGeneration ||
-		native.faceLump!=mode.faceLump || native.lightingLump!=mode.lightingLump )
+	const hlight::ManifestModeDisk *mode=g_State.manifest.mode[g_State.selectedMode].record;
+	if ( g_State.featureMap && ( native.state!=DX12_HIGHRES_READY ||
+		native.nativeMapGeneration!=g_State.nativeMapGeneration ||
+		native.faceLump!=mode->faceLump || native.lightingLump!=mode->lightingLump ) )
 	{
 		Fail(reason[0]?reason:"Highres lightmaps: device restore requires READY exact native generation/mode");
 		return;
@@ -5121,7 +5130,15 @@ void ShadowMapsDX12_OnDeviceReset()
 	char mapName[MAX_PATH]; V_strncpy(mapName,g_MapName,sizeof(mapName));
 	// FRAME_START precedes all view construction. Drain old draws before
 	// changing their generation or reloading snapshots; retain the native domain.
-	if ( !g_Highres->BeginClientResourceReadmission() )
+	// The bridge only admits captured domains. Ordinary maps take the same host transaction directly.
+	materialsystem_mod::IMaterialSystemDX12Host *host = nullptr;
+	if ( !g_State.featureMap )
+	{
+		host = static_cast<materialsystem_mod::IMaterialSystemDX12Host *>(
+			materials->QueryInterface( materialsystem_mod::kDX12HostVersion ) );
+		host->BeginMaterialTransaction();
+	}
+	else if ( !g_Highres->BeginClientResourceReadmission() )
 	{
 		Fail("Highres lightmaps: cannot quiesce resource readmission");
 		return;
@@ -5131,7 +5148,8 @@ void ShadowMapsDX12_OnDeviceReset()
 	const bool admitted=ShadowMapsDX12_LevelInitPreEntity(mapName,reason,sizeof(reason));
 	g_ResourceResetInProgress=false;
 	g_TransmitReady=transmit;
-	g_Highres->EndClientResourceReadmission();
+	if ( host ) host->EndMaterialTransaction();
+	else g_Highres->EndClientResourceReadmission();
 	if ( !admitted ) engine->ClientCmd_Unrestricted("disconnect\n");
 }
 // Applies a pending mat_pbr_override request: committed and re-snapshotted at FRAME_START, before any view of the frame exists.
@@ -5156,7 +5174,8 @@ bool ShadowMapsDX12_ProjectedLightsAvailable()
 {
 	return g_Lighting && ScreenSpaceDX12_Available();
 }
-bool ShadowMapsDX12_Active() { return !g_DeviceResetPending && g_Admitted && !g_Error[0] && g_State.runtimeActive; }
+bool ShadowMapsDX12_PacketsActive() { return !g_DeviceResetPending && g_Admitted && !g_Error[0]; }
+bool ShadowMapsDX12_Active() { return ShadowMapsDX12_PacketsActive() && g_State.runtimeActive; }
 
 void ShadowMapsDX12_RegisterStaticPropReceiver( uint32 ordinal, ICollideable *prop, const StaticPropLump_t &authored )
 {
@@ -5420,7 +5439,7 @@ bool ShadowMapsDX12_ReplaceSpotlightBeam( C_Beam *beam )
 
 void ShadowMapsDX12_PrepareMainView( const CViewSetup &setup )
 {
-	if ( g_ClientLevelShutdown || g_DeviceResetPending || !ShadowMapsDX12_Active() ) return;
+	if ( g_ClientLevelShutdown || !ShadowMapsDX12_PacketsActive() ) return;
 	if ( !PollCompletedViews() ) return;
 	ApplyShadowResolution();
 	if ( g_SelectionFrame==(uint32)gpGlobals->framecount ) return;
@@ -5436,7 +5455,7 @@ bool ShadowMapsDX12_BeginReceiverView( const CViewSetup &setup, ShadowMapReceive
 	VPROF_BUDGET( "ShadowMapsDX12_BeginReceiverView", "Shadowmaps" );
 	if ( g_ClientLevelShutdown || g_DeviceResetPending || !PollCompletedViews() ) return false;
 	AutoexecTick(kind);
-	if ( !ShadowMapsDX12_Active() ) return false;
+	if ( !ShadowMapsDX12_PacketsActive() ) return false;
 	RefreshDepthRestoreVars();
 	if ( g_DepthFrame!=(uint32)gpGlobals->framecount )
 	{
@@ -5446,16 +5465,16 @@ bool ShadowMapsDX12_BeginReceiverView( const CViewSetup &setup, ShadowMapReceive
 		g_FrameRigidLayerRebuilds=0; memset(g_FrameViewStats,0,sizeof(g_FrameViewStats)); g_FrameRigidEvents.RemoveAll();
 	}
 	DX12HighresMapStatus native={}; char nativeError[256]={0};
-	if ( !g_Highres ) return Fail(SHADOWMAP_ERR_REQUIRES_DX12);
+	if ( g_State.featureMap )
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::ReceiverHighresStatus", "Shadowmaps" );
 		g_Highres->GetStatus(native,nativeError,sizeof(nativeError));
+		const hlight::ManifestModeDisk &mode=*g_State.manifest.mode[g_State.selectedMode].record;
+		if ( native.state!=DX12_HIGHRES_READY || native.nativeMapGeneration!=g_State.nativeMapGeneration ||
+			native.faceLump!=mode.faceLump || native.lightingLump!=mode.lightingLump )
+			return Fail(nativeError[0]?nativeError:"Highres lightmaps: receiver requires READY exact native generation/mode");
 	}
-	const hlight::ManifestModeDisk &mode=*g_State.manifest.mode[g_State.selectedMode].record;
-	if ( native.state!=DX12_HIGHRES_READY || native.nativeMapGeneration!=g_State.nativeMapGeneration ||
-		native.faceLump!=mode.faceLump || native.lightingLump!=mode.lightingLump )
-		return Fail(nativeError[0]?nativeError:"Highres lightmaps: receiver requires READY exact native generation/mode");
-	if ( !g_TransmitReady && kind==SHADOWMAP_VIEW_MAIN && !g_TransmitWarned )
+	if ( g_State.featureMap && !g_TransmitReady && kind==SHADOWMAP_VIEW_MAIN && !g_TransmitWarned )
 	{
 		g_TransmitWarned=true;
 		Warning( "%s; realtime shadows stay off until the server provides it\n", SHADOWMAP_ERR_TRANSMIT_UNAVAILABLE );
@@ -5504,7 +5523,7 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 		ShadowMapsDX12_PrepareStaticPropReceivers();
 	if ( !++g_ViewGeneration ) ++g_ViewGeneration;
 	data->packet.mapGeneration=g_MapGeneration; data->packet.viewGeneration=g_ViewGeneration;
-	data->packet.highresRoute=1; data->packet.nativeMapGeneration=nativeMapGeneration;
+	data->packet.highresRoute=g_State.featureMap; data->packet.nativeMapGeneration=nativeMapGeneration;
 	for ( uint32 i=0;i<hlight::kLightstyleCount;++i )
 		data->packet.styles[i]=engine->LightStyleValue(i);
 	data->stats.selectedLights=g_Selected.Count();

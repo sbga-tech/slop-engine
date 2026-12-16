@@ -1946,7 +1946,7 @@ void CClientLeafSystem::UpdateUnlinkedShadowCaster( ClientRenderHandle_t handle 
 
 void CClientLeafSystem::UpdateShadowCasterBounds( ClientRenderHandle_t handle )
 {
-	if ( !ShadowMapsDX12_Active() )
+	if ( !ShadowMapsDX12_PacketsActive() )
 		return;
 	if ( !m_Renderables[handle].m_bShadowCasterBoundsDirty && m_Renderables[handle].m_bShadowCasterBoundsValid )
 		return;
@@ -1975,7 +1975,7 @@ void CClientLeafSystem::UpdateShadowCasterBounds( ClientRenderHandle_t handle )
 
 void CClientLeafSystem::RecordShadowCasterBounds( ClientRenderHandle_t handle, const Vector &mins, const Vector &maxs )
 {
-	if ( !ShadowMapsDX12_Active() )
+	if ( !ShadowMapsDX12_PacketsActive() )
 		return;
 	InvalidateShadowCasterQuery();
 
@@ -2014,7 +2014,7 @@ bool CClientLeafSystem::IsEligibleShadowCaster( ClientRenderHandle_t handle )
 	// Ignore authored EF_NOSHADOW only for native depth and only for studio
 	// props. Brush models and non-prop entities retain authored eligibility.
 	if ( pEntity && pEntity->IsEffectActive( EF_NOSHADOW ) &&
-		( !( flags & RENDER_FLAGS_PROP ) || modelType != mod_studio || !ShadowMapsDX12_Active() ) )
+		( !( flags & RENDER_FLAGS_PROP ) || modelType != mod_studio || !ShadowMapsDX12_PacketsActive() ) )
 		return false;
 
 	if ( bStaticProp && ShadowMapsDX12_MapState().featureMap )
@@ -2062,7 +2062,7 @@ bool CClientLeafSystem::IsEligibleShadowCaster( ClientRenderHandle_t handle )
 		m_ShadowCasterMaterials.SetCount( nMaterials );
 		modelinfo->GetModelMaterials( pModel, nMaterials, m_ShadowCasterMaterials.Base() );
 	}
-	else if ( modelType == mod_studio && ( bStaticProp || ( flags & RENDER_FLAGS_PROP ) ) && ShadowMapsDX12_Active() )
+	else if ( modelType == mod_studio && ( bStaticProp || ( flags & RENDER_FLAGS_PROP ) ) && ShadowMapsDX12_PacketsActive() )
 	{
 		// The model-info count can be zero for a studio model whose
 		// materials are all translucent, including alpha-tested fences.
