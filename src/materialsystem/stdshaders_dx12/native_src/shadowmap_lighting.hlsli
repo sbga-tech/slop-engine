@@ -205,7 +205,7 @@ void ShadowMap_GatherRecords( ShadowMapReceiver r, ShadowMapShading s, bool proj
 							[branch] if ( angular > 0.0 || specularAngular > 0.0 )
 							{
 								const bool contact = s.mode != 4 && r.noScreenMasks == 0;
-								float visibility = PBR_LocalVisibility( index, light, light.slots, r.positionWS,
+								float visibility = PBR_LocalVisibility( false, light, light.slots, r.positionWS,
 									r.planeNormalWS, r.screenPos, true, contact, samples );
 								visibility = lerp( visibility, 1.0, shadowAtten );
 								if ( angular > 0.0 ) d.diffuse += radiance * angular * visibility;

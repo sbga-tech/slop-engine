@@ -166,7 +166,7 @@ PBR_PSOut main( NekoPixelInput input )
 		float distanceToLight;
 		if ( !DX12_ProjectedIncident( light, worldPosition, uv, lightDirection, distanceToLight, incident ) ) continue;
 		uint samples = 0;
-		float visibility = PBR_LocalVisibility( index, record, record.slots, worldPosition, input.normal,
+		float visibility = PBR_LocalVisibility( true, record, record.slots, worldPosition, input.normal,
 			input.pos.xy, true, true, samples );
 		direct += incident * lerp( visibility, 1, light.attnShadow.z ) *
 			saturate( ( dot( worldNormal, lightDirection ) + g_NekoLighting.w ) / ( 1 + g_NekoLighting.w ) );

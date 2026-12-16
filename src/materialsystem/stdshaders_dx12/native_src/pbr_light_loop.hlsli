@@ -53,7 +53,7 @@ struct PBRLightLoopResult
 	uint shaded;              // records that produced a non-zero contribution
 	uint shadowSamples;       // hardware comparisons taken
 };
-float3 PBR_ProjectedRecord( uint index, PBRLightRecord light, PBRLightLoopInputs i,
+float3 PBR_ProjectedRecord( PBRLightRecord light, PBRLightLoopInputs i,
 	inout PBRSpecularSum specularSum, inout uint samples )
 {
 	uint row = uint( light.capFade.y );
@@ -64,8 +64,8 @@ float3 PBR_ProjectedRecord( uint index, PBRLightRecord light, PBRLightLoopInputs
 	float3 L, radiance;
 	float distance;
 	if ( !DX12_ProjectedIncident( spot, i.positionWS, uv, L, distance, radiance ) ) return 0;
-	float visibility = PBR_LocalVisibility( index, light, light.slots, i.positionWS, i.shadow.vertexNormalWS,
-		i.shadow.screenPos, ( i.sampling & 2u ) == 0u, true, samples );
+	float visibility = PBR_LocalVisibility( i.receiverClass == PBR_RECEIVER_MODEL, light, light.slots,
+		i.positionWS, i.shadow.vertexNormalWS, i.shadow.screenPos, ( i.sampling & 2u ) == 0u, true, samples );
 	float shadow = lerp( visibility, 1.0, spot.attnShadow.z );
 	PBRSurface s = i.sBump;
 	float3 diffuse = PBR_LIGHT_DIFFUSE( s, L );
@@ -156,7 +156,7 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 					light.slots = g_LightRecords[index].slots;
 					[branch] if ( ( light.slots & PBR_LIGHT_SLOT_PROJECTED ) != 0u )
 					{
-						result.lit += PBR_ProjectedRecord( index, light, i, result.specular, result.shadowSamples );
+						result.lit += PBR_ProjectedRecord( light, i, result.specular, result.shadowSamples );
 						++result.shaded;
 						continue;
 					}
@@ -169,7 +169,9 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 						[branch] if ( PBR_Max3( diffuse ) > 0.0 || PBR_Max3( ggx ) > 0.0 )
 						{
 							const float distance = sqrt( distanceSquared );
-							const float visibility = PBR_LocalVisibility( index, light, light.slots, i.positionWS, r.vertexNormalWS, r.screenPos, ( i.sampling & 2u ) == 0u, true, result.shadowSamples );
+							const float visibility = PBR_LocalVisibility( i.receiverClass == PBR_RECEIVER_MODEL,
+								light, light.slots, i.positionWS, r.vertexNormalWS, r.screenPos,
+								( i.sampling & 2u ) == 0u, true, result.shadowSamples );
 							result.lit += radiance * visibility * ( diffuse + ggx );
 							PBR_AddSpecular( result.specular, radiance * visibility * ggx, distance );
 							++result.shaded;

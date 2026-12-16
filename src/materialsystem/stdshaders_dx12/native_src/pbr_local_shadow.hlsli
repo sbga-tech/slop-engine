@@ -65,7 +65,6 @@ struct PBRShadowChart
 	float2 homeDepthGradient;
 	float centerDepth;
 	float2 centerPixel;
-	uint lightIndex;
 	uint4 homeRect;
 	float tanHalfFov;
 	float nearPlane, farPlane;
@@ -74,10 +73,9 @@ struct PBRShadowChart
 	uint faceCount;
 	bool valid;
 };
-PBRShadowChart PBR_MakeShadowChart( uint lightIndex, PBRLightRecord light, uint slots, float3 p, float3 normal )
+PBRShadowChart PBR_MakeShadowChart( bool smoothReceiver, PBRLightRecord light, uint slots, float3 p, float3 normal )
 {
 	PBRShadowChart c = (PBRShadowChart)0;
-	c.lightIndex = lightIndex;
 	c.homeFace = 0;
 	c.normal = normal;
 	c.faceCount = ( slots & PBR_LIGHT_SLOT_CUBE ) != 0u ? 6u : 1u;
@@ -95,7 +93,12 @@ PBRShadowChart PBR_MakeShadowChart( uint lightIndex, PBRLightRecord light, uint 
 	c.valid = slot.rect.z > 2u * DX12_SHADOW_GUARD_TEXELS && c.farPlane > c.nearPlane && c.nearPlane > 0.0 && planeToTexel > 0.0 && radial > 0.0;
 	if ( c.valid )
 	{
-		float3 center = p + normal * ( 0.5 * radial / planeToTexel );
+		// A smooth model normal is not the caster triangle's plane. Extrapolating it across the filter
+		// puts taps behind the mesh, especially at grazing angles. Compare at one depth and clear the
+		// footprint along the normal, as in the compact path. Planar receivers keep per-tap correction.
+		const bool wide = ( cShadowView1.w & DX12_SHADOW_VIEW_LOCAL_SMOOTH ) == 0;
+		const float bias = smoothReceiver ? ( wide ? 2.0 : 1.5 ) : 0.5;
+		float3 center = p + normal * ( bias * radial / planeToTexel );
 		relative = center - light.originRadius.xyz;
 		radial = length( relative );
 		c.radial = radial;
@@ -128,7 +131,7 @@ PBRShadowChart PBR_MakeShadowChart( uint lightIndex, PBRLightRecord light, uint 
 			c.forward = normalize( forwardAxis );
 			c.right = normalize( rightAxis );
 			c.up = normalize( upAxis );
-			if ( c.planeNumerator != 0.0 )
+			if ( !smoothReceiver && c.planeNumerator != 0.0 )
 			{
 				c.planeDepthScale = -c.nearPlane / ( 1.0 - c.nearPlane / c.farPlane ) / c.planeNumerator / planeToTexel;
 				c.homeDepthGradient = c.planeDepthScale * float2( dot( c.normal, c.right ), -dot( c.normal, c.up ) );
@@ -198,7 +201,8 @@ float PBR_ShadowOverlayCubic( PBRShadowChart c )
 // unshadowed on the static side; a top-N light without a valid work chart keeps its static visibility. contact: the
 // receiver has a per-pixel surface whose Bend masks this frame (a detail sprite gathered in the vertex stage has not).
 // The compact variant (PBR_LEAN) replaces the wide filter and contact mask with one comparison of the work chart.
-float PBR_LocalVisibility( uint lightIndex, PBRLightRecord light, uint slots, float3 positionWS, float3 normal, float2 screenPos, bool sample, bool contact, inout uint samples )
+float PBR_LocalVisibility( bool smoothReceiver, PBRLightRecord light, uint slots, float3 positionWS, float3 normal,
+	float2 screenPos, bool sample, bool contact, inout uint samples )
 {
 	[branch] if ( !sample )
 		return 1.0;
@@ -219,7 +223,7 @@ float PBR_LocalVisibility( uint lightIndex, PBRLightRecord light, uint slots, fl
 		visibility = lerp( staticVisibility, dynamicVisibility, weight );
 		++samples;
 #else
-		PBRShadowChart chart = PBR_MakeShadowChart( lightIndex, light, slots, positionWS, normal );
+		PBRShadowChart chart = PBR_MakeShadowChart( smoothReceiver, light, slots, positionWS, normal );
 		[branch] if ( chart.valid )
 		{
 			// The contact masks are keyed by the record's static chart slot (the frozen record carries no lightId).
