@@ -5,6 +5,7 @@
 //  - $vertexfogamount fades alpha by the horizontal radial fog amount (retail static SPRITECARDVERTEXFOG, c55.z).
 //  - A card whose faded alpha is below one byte becomes zero-sized.
 //  - ORIENTATION 2 displaces through $orientationmatrix (c48..c50); identity gives the SDK's world XY plane.
+//  - ORIENTATION 3 takes the particle normal from texcoord 5; like retail, it has no dual-sequence variant.
 // The output layout is spritecard_vs51's, so the pixel stage also pairs with splinecard_vs51.
 #define DX12_LEGACY_VS20 1
 #include "dx12_preamble.h"
@@ -12,6 +13,7 @@
 //  STATIC: "DUALSEQUENCE"			"0..1"
 //  STATIC: "EXTRACTGREENALPHA"		"0..1"
 //  DYNAMIC: "ORIENTATION"			"0..3"
+//  SKIP: $DUALSEQUENCE && ( $ORIENTATION == 3 )
 
 #include "common_vs_fxc.h"
 
@@ -44,7 +46,6 @@ struct VS_INPUT
 {
 	float4 vTint : COLOR;
 	float4 vPos : POSITION;
-	float3 vNormal : NORMAL;
 	float4 vTexCoord0 : TEXCOORD0;
 	float4 vTexCoord1 : TEXCOORD1;
 	float4 vParms : TEXCOORD2;   // frame blend, rot, radius, yaw
@@ -54,6 +55,8 @@ struct VS_INPUT
 	float4 vSeq2TexCoord0 : TEXCOORD5;
 	float4 vSeq2TexCoord1 : TEXCOORD6;
 	float4 vParms1 : TEXCOORD7;  // second frame blend, ?,?,?
+#elif ORIENTATION == 3
+	float3 vNormal : TEXCOORD5;
 #endif
 };
 

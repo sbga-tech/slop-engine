@@ -1,8 +1,8 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
 //
-// Left 4 Dead 2's SpriteCard. The L4D2 client routes its SpriteCard materials here: the retail shader weights
-// $addself differently from the SDK's, and adds $mod2x, $cropfactor, $vertexfogamount and $orientationmatrix
-// (native_src/l4d2_spritecard_*.fxc; retail stdshader_dx9.dll 0x33F60). Everything else is cpp/spritecard.cpp.
+// Left 4 Dead 2's SpriteCard, the SpriteCard every game material draws with: the retail shader weights $addself
+// differently from the SDK's, and adds $mod2x, $cropfactor, $vertexfogamount and $orientationmatrix
+// (native_src/l4d2_spritecard_*.fxc; retail stdshader_dx9.dll 0x33F60). The rest is the SDK shader's.
 //
 //===========================================================================//
 
@@ -19,7 +19,7 @@
 
 int GetDefaultDepthFeatheringValue( void );	// spritecard.cpp
 
-BEGIN_VS_SHADER_FLAGS( L4D2_SpriteCard, "Left 4 Dead 2 SpriteCard", SHADER_NOT_EDITABLE )
+BEGIN_VS_SHADER_FLAGS( SpriteCard, "Left 4 Dead 2 SpriteCard", SHADER_NOT_EDITABLE )
 
 BEGIN_SHADER_PARAMS
 SHADER_PARAM( DEPTHBLEND, SHADER_PARAM_TYPE_INTEGER, "0", "fade at intersection boundaries" )
@@ -173,9 +173,9 @@ SHADER_DRAW
 			EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
 		}
 
+		// Normal-oriented cards take the particle normal in texcoord 5, as in retail.
+		bool bUseNormal = params[ORIENTATION]->GetIntValue() == 3;
 		unsigned int flags = VERTEX_POSITION | VERTEX_COLOR;
-		if ( !nSplineType )
-			flags |= VERTEX_NORMAL;
 		static int s_TexCoordSize[8]={4,				// 0 = sheet bounding uvs, frame0
 			4,				// 1 = sheet bounding uvs, frame 1
 			4,				// 2 = frame blend, rot, radius, ???
@@ -196,7 +196,7 @@ SHADER_DRAW
 		};
 
 		// the whole shebang - 2 sequences, with a possible multi-image sequence first
-		int numTexCoords = bSecondSequence ? 8 : 5;
+		int numTexCoords = bSecondSequence ? 8 : ( bUseNormal && !nSplineType ? 6 : 5 );
 		pShaderShadow->VertexShaderVertexFormat( flags,
 			numTexCoords,
 			nSplineType? s_TexCoordSizeSpline : s_TexCoordSize, 0 );

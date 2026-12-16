@@ -310,12 +310,11 @@ sampler role, highres draw rejection or unexpected disconnect.
 
 ### Left 4 Dead 2 SpriteCard
 
-`L4D2_SpriteCard` (`cpp/l4d2_spritecard.cpp`, `native_src/l4d2_spritecard_{vs,ps}51.fxc`) is the retail L4D2
-shader's dialect of `SpriteCard`. The L4D2 client's material preparation renames `SpriteCard` to it on this renderer
-(`terror_materials.cpp`; the outlined-card and simple spline families stay `TerrorSpriteCard`), so other games keep
-the SDK shader. Sequences, the colour ramp, green/alpha extraction and the second texture are the SDK's. The rest was
-read from the retail `spritecard_vs20.vcs` / `spritecard_ps20b.vcs` (static IDs in brackets) and the draw function at
-`stdshader_dx9.dll` `0x33F60`:
+`SpriteCard` (`cpp/l4d2_spritecard.cpp`, `native_src/l4d2_spritecard_{vs,ps}51.fxc`) is the retail L4D2 shader's
+dialect; this DLL registers no SDK SpriteCard, so every SpriteCard material draws with it (`cpp/spritecard.cpp` keeps
+only the shared soft-particle default). Sequences, the colour ramp, green/alpha extraction and the second texture are
+the SDK's. The rest was read from the retail `spritecard_vs20.vcs` / `spritecard_ps20b.vcs` (static IDs in brackets)
+and the draw function at `stdshader_dx9.dll` `0x33F60`:
 
 - `$addself` [ps 576, 579]: `rgb = base * overbright * alpha * (1 + $addself) * tint`. The SDK adds
   `overbright * $addself * vertexAlpha` in place of `$addself`: 3 times brighter for `fire_molotov`, 7.8 times for
@@ -327,8 +326,9 @@ read from the retail `spritecard_vs20.vcs` / `spritecard_ps20b.vcs` (static IDs 
 - `$vertexfogamount` [vs 288]: alpha fades by the horizontal range-fog amount. Applied only while the scene fog is
   linear range fog, because the vertex fog constants describe a range in every fog mode.
 - A card whose faded alpha is below one byte is zero-sized. `$orientationmatrix` is the plane of orientation 2.
-- Orientation 3 uses the particle normal vertex stream to build a perpendicular card basis, matching the retail
-  normal-oriented path; the L4D2 particle renderer supplies that stream for every ordinary card vertex.
+- Orientation 3 takes the particle normal from texcoord 5 (the particle renderer writes it for normal-oriented
+  renderers) to build a perpendicular card basis, matching the retail normal-oriented path. Like retail, it has no
+  dual-sequence variant.
 - Retail's PC shader has no depth blend (its `DEPTHBLEND` combo range is `0..0`); this one keeps the renderer's soft
   particles.
 - `$vertexcolorlerp`, set by two materials no particle system references, is not reproduced.
