@@ -70,6 +70,8 @@ static void OnPbrNmsChanged( IConVar *, const char *, float )
 		mode->Request( mode->Enabled() );
 }
 ConVar r_shadowmap_enable( "r_shadowmap_enable", "1", FCVAR_ARCHIVE, "Use real-time shadow maps", true, 0, true, 1 );
+static ConVar r_detail_shadow_cascades( "r_detail_shadow_cascades", "1", FCVAR_ARCHIVE,
+    "Nearest sun cascades receiving grass shadows", true, 0, true, 2 );
 ConVar r_shadowmap_max_realtime_lights( "r_shadowmap_max_realtime_lights", "4", FCVAR_ARCHIVE, "Max lights casting moving shadows" );
 ConVar r_shadowmap_realtime_fade_seconds( "r_shadowmap_realtime_fade_seconds", "0.5", FCVAR_ARCHIVE, "Seconds to switch moving shadows between lights" );
 ConVar r_pbr_nms( "r_pbr_nms", "1", FCVAR_ARCHIVE,
@@ -2991,8 +2993,7 @@ bool ReuseCommittedChart( const CShadowViewData &data, const ShadowCache_t &cach
 		cache.detailGeneration!=detailGeneration || cache.hadBillboards!=billboards ||
 		(billboards && !SameDetailOrientation(cache.detail,data.detail)) ||
 		cache.dynamicCasters.Count()!=data.localFaceCasters.Count() ) return false;
-	// Detail cards in a shadow chart are the receiver orientation snapshot only
-	// (no sway). A matching snapshot is already in the retained depth.
+	// The detail generation covers both the receiver orientation and animated grass in admitted sun charts.
 	for ( int i=0;i<cache.dynamicCasters.Count();++i )
 	{
 		const ShadowChartCaster_t &old=cache.dynamicCasters[i], &now=data.localFaceCasters[i];
@@ -4488,8 +4489,11 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 			kReceiverMargin+2*DX12_SHADOW_GUARD_TEXELS*depth[2]);
 		data.cullCasters=true;
 		CollectLocalFaceCasters(data,volume);
-		bool billboards=DetailObjectSystem()->HasShadowCasters(volume,true), dynamic=AnyReceivedCaster(data);
-		uint32 detailGeneration=billboards ? data.detail.m_nGeneration : 0;
+		const bool admitGrass = data.kind == SHADOWMAP_VIEW_MAIN && ( contact ? 0 : chart ) < r_detail_shadow_cascades.GetInt();
+		const uint32 grass = admitGrass ? DetailObjectSystem()->AddGpuCasterVolume( volume, data.receiver.origin ) : 0;
+		const bool billboards = grass || DetailObjectSystem()->HasShadowCasters( volume, true );
+		const bool dynamic = AnyReceivedCaster( data );
+		const uint32 detailGeneration = grass ? grass : ( billboards ? data.detail.m_nGeneration : 0 );
 		bool rebuild=!cache.valid || cache.staticGeneration!=g_StaticGeneration || cache.skyRegion!=data.sunSkyRegion ||
 			memcmp(cache.matrix,matrix,sizeof(matrix)) || memcmp(cache.depth,depth,sizeof(depth));
 		if ( !rebuild && ReuseCommittedChart(data,cache,cascade.work,0,billboards,detailGeneration) )

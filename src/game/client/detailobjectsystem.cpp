@@ -23,6 +23,7 @@
 #include "scene_passes_dx12.h"
 #include "motionvectors_dx12.h"
 #include "view_shared.h"
+#include "collisionutils.h"
 #include "model_types.h"
 #include "env_detail_controller.h"
 #include "tier0/icommandline.h"
@@ -497,6 +498,7 @@ public:
 	void EndGpuView( int previous ) override { m_nGpuView = previous; }
 
 	void DrawGpuSprites() override;
+	uint32 AddGpuCasterVolume( const ShadowCasterVolume_t &volume, const Vector &eye ) override;
 
 	void RenderFastSprites( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t const * pLeafList );
 
@@ -546,6 +548,9 @@ private:
 	void BuildGpuCards();
 	void RebuildGpuCards( IMatRenderContextDX12 &native, int density );
 	void UpdatePushField( IMatRenderContextDX12 &native );
+	bool CullGpuPages( int slot, const WorldListLeafData_t *leaves, int count, int build,
+	    const DistanceFadeInfo_t &fade, const Vector &eye, const VPlane *planes );
+	void DrawGpuRegion( int slot, IMaterial *material );
 	void ReleaseGpuCards();
 	static void RestoreGpuCards( int flags );
 	void DrawShadowLeaf( int leaf, const ShadowMapDetailOrientation_t &orientation, bool orientationDependent, ShadowMapDepthFootprint_t *footprint );
@@ -640,6 +645,19 @@ private:
 	// Slot 0 is the main view, 1..3 are reserved for sun charts, 4..5 are auxiliary scene views.
 	static constexpr int kFirstAuxView = 4;
 	static constexpr uint32 kDrawBytes = 5 * sizeof( uint32 );
+
+	struct GpuCaster_t
+	{
+		ShadowLeafEnumerator_t set;
+		Vector mins, maxs, volumeMins, volumeMaxs;
+	};
+
+	GpuCaster_t m_GpuCasters[3];
+	int m_nGpuCasters = 0;
+	uint32 m_nGrassGeneration = 1;
+	bool m_bGrassAnimated = false;
+	CMaterialReference m_GpuDepth;
+	IMaterialVar *m_pDepthEye, *m_pDepthMotion, *m_pDepthPush, *m_pDepthField;
 	GpuView_t m_GpuViews[6];
 	int m_nGpuView = -1, m_nNextGpuView = kFirstAuxView;
 	bool m_bGpuSprites = false, m_bGpuDirty = false;
@@ -1875,6 +1893,12 @@ void CDetailObjectSystem::BuildGpuCards()
 	}
 
 	const uint32 count = m_GpuSources.Count();
+	for ( auto &caster : m_GpuCasters )
+		caster.set.leaves.EnsureCapacity( count );
+	m_pDepthEye = m_GpuDepth->FindVar( "$detaileye", nullptr );
+	m_pDepthMotion = m_GpuDepth->FindVar( "$detailmotion", nullptr );
+	m_pDepthPush = m_GpuDepth->FindVar( "$detailpush", nullptr );
+	m_pDepthField = m_GpuDepth->FindVar( "$detailpushtexture", nullptr );
 	m_nGpuDensity = 0;
 	m_pGpuUpload = static_cast<IMatSceneUploadDX12 *>( materials->QueryInterface( MATSCENEUPLOAD_DX12_INTERFACE_VERSION ) );
 	const auto structured = ComputeBufferKindDX12::Structured;
@@ -1959,6 +1983,13 @@ void CDetailObjectSystem::ReleaseGpuCards()
 	m_pGpuArgs->Release();
 	m_pGpuPages->Release();
 	m_GpuMaterial.Shutdown();
+	m_GpuDepth.Shutdown();
+	m_nGpuCasters = 0;
+	for ( auto &caster : m_GpuCasters )
+	{
+		caster.set.valid = false;
+		caster.set.leaves.Purge();
+	}
 	m_GpuCull.Shutdown();
 	m_GpuScatter.Shutdown();
 	m_nGpuDensity = 0;
@@ -2318,6 +2349,7 @@ void CDetailObjectSystem::UpdateGpuFrame()
 	{
 		RebuildGpuCards( *native, density );
 		m_bGpuDirty = false;
+		++m_nGrassGeneration;
 	}
 	// One draw record per view. Each cull increments only its own instance count.
 	static const uint32 args[6][5] = { { 6 }, { 6 }, { 6 }, { 6 }, { 6 }, { 6 } };
@@ -2332,6 +2364,11 @@ void CDetailObjectSystem::UpdateGpuFrame()
 	m_pCardMotion->SetVecValue( m_GpuMotion.Base(), 4 );
 	m_pCardPush->SetVecValue( m_GpuWindow.Base(), 4 );
 	m_pCardField->SetTextureValue( m_PushField[m_nPushIndex] );
+	m_nGpuCasters = 0;
+	const bool animate = m_GpuMotion.y > 0 || m_GpuWindow.w > 0;
+	if ( animate || m_bGrassAnimated )
+		++m_nGrassGeneration;
+	m_bGrassAnimated = animate;
 	m_nNextGpuView = kFirstAuxView;
 	m_nGpuView = -1;
 }
@@ -2345,6 +2382,54 @@ int CDetailObjectSystem::PrepareGpuView( bool main, const WorldListLeafData_t *l
 		return previous;
 	VPROF_BUDGET( "PrepareGpuView", VPROF_BUDGETGROUP_DETAILPROP_RENDERING );
 	const int slot = main ? 0 : m_nNextGpuView;
+	if ( CullGpuPages( slot, leaves, count, build, fade, eye, planes ) )
+	{
+		if ( !main )
+			++m_nNextGpuView;
+		m_nGpuView = slot;
+	}
+	return previous;
+}
+
+static constexpr float kGpuCasterReach = 320.0f;
+
+uint32 CDetailObjectSystem::AddGpuCasterVolume( const ShadowCasterVolume_t &volume, const Vector &eye )
+{
+	if ( !m_nGpuDensity || !r_DrawDetailProps.GetBool() || !GetClientMode()->ShouldDrawDetailObjects() )
+		return 0;
+	Assert( m_nGpuCasters < ARRAYSIZE( m_GpuCasters ) );
+	const Vector reach( kGpuCasterReach, kGpuCasterReach, kGpuCasterReach );
+	Vector mins, maxs;
+	VectorMax( volume.m_vecMins, eye - reach, mins );
+	VectorMin( volume.m_vecMaxs, eye + reach, maxs );
+	if ( mins.x > maxs.x || mins.y > maxs.y || mins.z > maxs.z )
+		return 0;
+	auto &caster = m_GpuCasters[m_nGpuCasters];
+	auto &set = caster.set;
+	if ( !set.valid || set.mins != mins || set.maxs != maxs )
+	{
+		set.leaves.RemoveAll();
+		set.mins = mins;
+		set.maxs = maxs;
+		engine->GetBSPTreeQuery()->EnumerateLeavesInBox( mins, maxs, &set, 0 );
+		set.valid = true;
+	}
+	DistanceFadeInfo_t fade;
+	if ( !set.leaves.Count() || ComputeDetailFadeInfo( &fade ) <= 0 )
+		return 0;
+	ClearBounds( caster.mins, caster.maxs );
+	if ( !CullGpuPages( 1 + m_nGpuCasters, nullptr, set.leaves.Count(), 0, fade, eye, volume.m_Planes ) )
+		return 0;
+	caster.volumeMins = volume.m_vecMins;
+	caster.volumeMaxs = volume.m_vecMaxs;
+	++m_nGpuCasters;
+	return m_nGrassGeneration;
+}
+
+bool CDetailObjectSystem::CullGpuPages( int slot, const WorldListLeafData_t *leaves, int count, int build,
+    const DistanceFadeInfo_t &fade, const Vector &eye, const VPlane *planes )
+{
+	GpuCaster_t *caster = leaves ? nullptr : &m_GpuCasters[slot - 1];
 	auto &region = m_GpuViews[slot];
 	// World-list order need not match BSP order. Even non-adjacent leaves can share a boundary page.
 	memset( m_GpuPageSeen.Base(), 0, m_GpuPageSeen.Count() );
@@ -2352,13 +2437,20 @@ int CDetailObjectSystem::PrepareGpuView( bool main, const WorldListLeafData_t *l
 	const uint32 limit = region.capacity * m_nGpuDensity / 64;
 	for ( int i = 0; i < count && pages < limit; ++i )
 	{
-		const int leaf = leaves[i].leafIndex;
-		if ( !ClientLeafSystem()->ShouldDrawDetailObjectsInLeaf( leaf, build ) )
+		const int leaf = caster ? caster->set.leaves[i] : leaves[i].leafIndex;
+		if ( !caster && !ClientLeafSystem()->ShouldDrawDetailObjectsInLeaf( leaf, build ) )
 			continue;
 		auto *data = static_cast<CFastDetailLeafSpriteList *>(
 		    ClientLeafSystem()->GetSubSystemDataInLeaf( leaf, CLSUBSYSTEM_DETAILOBJECTS ) );
 		if ( !data )
 			continue;
+		if ( caster )
+		{
+			if ( !IsBoxIntersectingBox( data->m_GpuMins, data->m_GpuMaxs, caster->set.mins, caster->set.maxs ) )
+				continue;
+			VectorMin( caster->mins, data->m_GpuMins, caster->mins );
+			VectorMax( caster->maxs, data->m_GpuMaxs, caster->maxs );
+		}
 		const int end = ( ( data->m_nGpuFirst + data->m_nGpuCount ) * m_nGpuDensity + 63 ) / 64;
 		for ( int p = data->m_nGpuFirst * m_nGpuDensity / 64; p < end && pages < limit; ++p )
 		{
@@ -2369,7 +2461,7 @@ int CDetailObjectSystem::PrepareGpuView( bool main, const WorldListLeafData_t *l
 		}
 	}
 	if ( !pages )
-		return previous;
+		return false;
 	CMatRenderContextPtr context( materials );
 	auto *native = SceneDX12_Context( context );
 	PIXEVENT( context, "Detail cull" );
@@ -2381,7 +2473,7 @@ int CDetailObjectSystem::PrepareGpuView( bool main, const WorldListLeafData_t *l
 		const Vector &n = planes[i].m_Normal;
 		m_pCullPlanes[i]->SetVecValue( n.x, n.y, n.z, planes[i].m_Dist );
 	}
-	m_pCullEye->SetVecValue( eye.x, eye.y, eye.z, 0 );
+	m_pCullEye->SetVecValue( eye.x, eye.y, eye.z, caster ? kGpuCasterReach : 0 );
 	// A page owns 64 / density whole sources, each contributing at most K layers.
 	region.pages = pages;
 	region.layers = MIN( uint32( m_nGpuDensity ), limit / pages );
@@ -2390,17 +2482,14 @@ int CDetailObjectSystem::PrepareGpuView( bool main, const WorldListLeafData_t *l
 	m_pCullCounts->SetVecValue( float( m_GpuSources.Count() ), float( slot * kDrawBytes ),
 	    float( m_nGpuDensity ), float( region.layers ) );
 	native->Dispatch( m_GpuCull, pages, 1, 1 );
-	const bool temporal = main && native->GetSceneTargets().sampleCount == 1 && MotionVectorsDX12_Enabled();
+	const bool temporal = slot == 0 && native->GetSceneTargets().sampleCount == 1 && MotionVectorsDX12_Enabled();
 	region.eye = eye;
 	region.fade[0] = inverseEnd;
 	region.fade[1] = 1.0f;
 	region.fade[2] = temporal ? float( gpGlobals->framecount & 63 ) : 0;
 	region.fade[3] = 0;
 	region.dither = temporal ? 0.35f : 0;
-	if ( !main )
-		++m_nNextGpuView;
-	m_nGpuView = slot;
-	return previous;
+	return true;
 }
 
 void CDetailObjectSystem::DrawGpuSprites()
@@ -2408,16 +2497,22 @@ void CDetailObjectSystem::DrawGpuSprites()
 	if ( m_nGpuView < 0 || !r_DrawDetailProps.GetBool() )
 		return;
 	VPROF_BUDGET( "DrawGpuSprites", VPROF_BUDGETGROUP_DETAILPROP_RENDERING );
-	CMatRenderContextPtr context( materials );
-	PIXEVENT( context, "Detail cards" );
 	const auto &region = m_GpuViews[m_nGpuView];
 	m_pCardEye->SetVecValue( region.eye.Base(), 3 );
 	m_pCardFade->SetVecValue( region.fade, 4 );
 	m_pCardDither->SetFloatValue( region.dither );
-	context->Bind( m_GpuMaterial );
+	DrawGpuRegion( m_nGpuView, m_GpuMaterial );
+}
+
+void CDetailObjectSystem::DrawGpuRegion( int slot, IMaterial *material )
+{
+	CMatRenderContextPtr context( materials );
+	PIXEVENT( context, "Detail cards" );
+	const auto &region = m_GpuViews[slot];
+	context->Bind( material );
 	context->BindVertexBuffer( 0, m_pGpuCorners, 0, 0, 4, VERTEX_POSITION, 1 );
 	context->BindIndexBuffer( m_pGpuIndices, 0 );
-	SceneDX12_Context( context )->DrawIndexedIndirect( m_pGpuArgs, m_nGpuView * kDrawBytes,
+	SceneDX12_Context( context )->DrawIndexedIndirect( m_pGpuArgs, slot * kDrawBytes,
 	    m_pGpuVisible->View( region.first, region.capacity ) );
 }
 
@@ -3922,15 +4017,20 @@ void CDetailObjectSystem::InitShadowSpriteMaterials()
 	bool referenceFound = false;
 	IMaterialVar *reference = source->FindVar( "$alphatestreference", &referenceFound, false );
 	const float referenceValue = referenceFound ? reference->GetFloatValue() : 0.5f;
-	CMaterialReference *targets[] = { &m_DetailShadowLitMaterial, &m_DetailShadowDepthMaterial, &m_GpuMaterial };
-	for ( int pass = 0; pass < ( m_bGpuSprites ? 3 : 2 ); ++pass )
+	CMaterialReference *targets[] = { &m_DetailShadowLitMaterial, &m_DetailShadowDepthMaterial, &m_GpuMaterial, &m_GpuDepth };
+	for ( int pass = 0; pass < ( m_bGpuSprites ? 4 : 2 ); ++pass )
 	{
-		const bool gpu = pass == 2;
-		KeyValues *kv = new KeyValues( gpu ? "DX12_DetailPBR" : "DX12_DetailShadowLit" );
+		const bool gpu = pass >= 2;
+		KeyValues *kv = new KeyValues( pass == 2 ? "DX12_DetailPBR" : "DX12_DetailShadowLit" );
 		kv->SetString( "$basetexture", pszBaseTexture );
 		kv->SetInt( "$alphatest", gpu || source->IsAlphaTested() );
 		kv->SetFloat( "$alphatestreference", gpu && !source->IsAlphaTested() ? 0.4f : referenceValue );
-		if ( gpu )
+		if ( pass == 3 )
+		{
+			kv->SetInt( "$shadowdepth", 1 );
+			kv->SetInt( "$gpucards", 1 );
+		}
+		else if ( gpu )
 		{
 			kv->SetInt( "$allowalphatocoverage", 1 );
 			kv->SetInt( "$vertexcolor", 1 );
@@ -4114,6 +4214,25 @@ void CDetailObjectSystem::DrawShadowCasters( const ShadowCasterVolume_t &volume,
 {
 	VPROF_BUDGET( "CDetailObjectSystem::DrawShadowCasters", "Shadowmaps" );
 	m_ShadowReport.m_nLastDrawModels = m_ShadowReport.m_nLastDrawCards = 0;
+	if ( orientationDependent )
+	{
+		for ( int i = 0; i < m_nGpuCasters; ++i )
+		{
+			const auto &caster = m_GpuCasters[i];
+			if ( caster.volumeMins != volume.m_vecMins || caster.volumeMaxs != volume.m_vecMaxs )
+				continue;
+			if ( footprint )
+				footprint->AddBounds( caster.mins, caster.maxs );
+			m_pDepthEye->SetVecValue( m_GpuViews[i + 1].eye.Base(), 3 );
+			m_pDepthMotion->SetVecValue( m_GpuMotion.Base(), 4 );
+			m_pDepthPush->SetVecValue( m_GpuWindow.Base(), 4 );
+			m_pDepthField->SetTextureValue( m_PushField[m_nPushIndex] );
+			DrawGpuRegion( i + 1, m_GpuDepth );
+			break;
+		}
+	}
+	if ( m_bGpuSprites && !m_DetailObjects.Count() )
+		return;
 	ShadowLeafEnumerator_t *set = NULL;
 	for ( ShadowLeafEnumerator_t &entry : m_ShadowLeafSets )
 	{

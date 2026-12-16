@@ -52,6 +52,8 @@ void main( uint3 group : SV_GroupID, uint lane : SV_GroupIndex )
 		float lod = lerp( 1.0, min( 0.25, 4.0 / density ), saturate( ( length( delta ) * fade.z - 0.3 ) / 0.7 ) );
 		keep *= saturate( ( density - 1 ) * lod + 1 - layer );
 	}
+	if ( eye.w > 0 )
+		keep *= saturate( 4 - 4 * length( delta ) / eye.w );
 	if ( keep < 0.02 )
 		return;
 	uint2 size = uint2( min( 65535, round( float2( card.size & 65535, card.size >> 16 ) * ( keep * scale ) ) ) );

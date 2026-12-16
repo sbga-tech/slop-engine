@@ -118,6 +118,8 @@ public:
 	    const DistanceFadeInfo_t &fade, const Vector &eye, const VPlane *planes ) = 0;
 	virtual void EndGpuView( int previous ) = 0;
 	virtual void DrawGpuSprites() = 0;
+	// A nonzero generation admits a moving billboard overlay in this sun chart.
+	virtual uint32 AddGpuCasterVolume( const ShadowCasterVolume_t &volume, const Vector &eye ) = 0;
 };
 
 

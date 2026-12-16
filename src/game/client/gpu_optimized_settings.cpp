@@ -59,6 +59,7 @@ static const Setting_t s_Settings[] =
         { "r_pbr_nms", { "0", "1", "1" } },
         { "r_csm_cascades", { "1", "1", "2" } },
         { "r_detail_density", { "1", "2", "4" } },
+        { "r_detail_shadow_cascades", { "0", "1", "1" } },
         { "r_shadowmap_viewmodel_self", { "0", "0", "0" } },
         { "r_shadowmap_filter", { "0", "0", "1" } },
         { "r_shadowmap_filter_quality", { "0", "0", "1" } },
