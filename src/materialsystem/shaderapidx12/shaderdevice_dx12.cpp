@@ -2237,7 +2237,7 @@ unsigned char *CShaderDeviceDX12::AcquireCommandChunk()
 			}
 		}
 		// Every chunk is queued: wait for the worker to replay one.
-		m_SubmitDoneEvent.Wait();
+		WaitForSubmitDone();
 	}
 }
 
@@ -2551,7 +2551,7 @@ void CShaderDeviceDX12::EnqueueSubmission( const SubmitOpDX12 &op )
 	}
 	const uint32_t nHead = m_nSubmitHead;
 	while ( nHead - m_nSubmitTail >= ARRAYSIZE( m_SubmitOps ) )
-		m_SubmitDoneEvent.Wait();
+		WaitForSubmitDone();
 	m_SubmitOps[nHead % ARRAYSIZE( m_SubmitOps )] = op;
 	m_nSubmitHead = nHead + 1;
 	m_SubmitWorkEvent.Set();
@@ -3778,15 +3778,46 @@ void CShaderDeviceDX12::Present()
 	}
 	FlushSubmissions();
 	View &view = *m_pCurrentView;
+	// Exclusive fullscreen is given up when the window leaves the foreground (alt-tab), as D3D9 lost its device there:
+	// restoring a minimized window that DXGI still holds fullscreen makes DXGI drop it then and take the focus away
+	// again. DXGI can also drop it by itself. Either way the view is handled like a refused one: fullscreen is
+	// re-entered once the window is back in front, never in a loop while DXGI keeps dropping it.
+	bool bFullscreenLost = false;
+	if ( !m_bWindowed && !view.fullscreenReleased && view.swap )
+	{
+		BOOL bFullscreen = TRUE;
+		view.swap->GetFullscreenState( &bFullscreen, nullptr );
+		if ( bFullscreen && GetForegroundWindow() != view.hwnd )
+		{
+			if ( !CheckDevice( "SetFullscreenState", view.swap->SetFullscreenState( FALSE, nullptr ) ) )
+				return;
+			bFullscreen = FALSE;
+		}
+		bFullscreenLost = !bFullscreen;
+	}
 	RECT rect{};
 	GetClientRect( view.hwnd, &rect );
 	const int nWidth = rect.right - rect.left, nHeight = rect.bottom - rect.top;
 	if ( nWidth <= 0 || nHeight <= 0 || IsIconic( view.hwnd ) )
 	{
+		// The resize that ends the suspension re-enters fullscreen.
+		if ( bFullscreenLost )
+		{
+			view.fullscreenReleased = true;
+			view.fullscreenWasForeground = false;
+		}
 		view.suspended = true;
 		Submit( false );
 		ApplyFrameGenSelect();
 		return;
+	}
+	if ( bFullscreenLost )
+	{
+		// A flip-model chain must ResizeBuffers after the transition before it presents again.
+		if ( !ResizeView( view, view.width, view.height, true ) )
+			return;
+		view.fullscreenReleased = true;
+		view.fullscreenWasForeground = GetForegroundWindow() == view.hwnd;
 	}
 	// Exclusive fullscreen refused by DXGI (SetExclusiveFullscreen) is retried once each time the window comes to the
 	// front; the forced resize re-enters it.

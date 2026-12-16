@@ -260,6 +260,11 @@ static void ReadMaterialSystemConfigFromRegistry( MaterialSystem_Config_t &confi
 
 	if ( !ReadCurrentVideoConfig( pConfigKeys ) )
 	{
+		// No saved video config (first boot): a borderless window at the primary display's desktop resolution.
+		int nRefreshRate;
+		game->GetDesktopInfo( config.m_VideoMode.m_Width, config.m_VideoMode.m_Height, nRefreshRate );
+		config.SetFlag( MATSYS_VIDCFG_FLAGS_WINDOWED, true );
+		config.SetFlag( MATSYS_VIDCFG_FLAGS_NO_WINDOW_BORDER, true );
 		pConfigKeys->deleteThis();
 		return;
 	}

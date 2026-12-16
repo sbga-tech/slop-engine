@@ -330,12 +330,26 @@ public:
 
 	bool ParallelRecording() const { return m_RecordLanes[0].thread != nullptr; }
 
+	// Blocks until the worker retires one more operation. The worker's Present can send messages to the window (DXGI
+	// restyles a fullscreen window when it regains focus), so a waiting window thread dispatches sent messages; a plain
+	// wait there deadlocks the game on alt-tab.
+	void WaitForSubmitDone()
+	{
+		HANDLE hDone = m_SubmitDoneEvent.GetHandle();
+		while ( MsgWaitForMultipleObjectsEx( 1, &hDone, INFINITE, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE ) ==
+		        WAIT_OBJECT_0 + 1 )
+		{
+			MSG msg;
+			PeekMessageW( &msg, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE );
+		}
+	}
+
 	// Waits until the worker has issued every queued operation (header-inline so callers outside the DLL can use it).
 	void DrainSubmissions()
 	{
 		const uint32_t nHead = m_nSubmitHead;
 		while ( m_nSubmitTail != nHead )
-			m_SubmitDoneEvent.Wait();
+			WaitForSubmitDone();
 		for ( auto &lane : m_RecordLanes )
 			if ( lane.thread )
 				lane.Wait( UINT64_MAX );
@@ -353,7 +367,7 @@ public:
 	{
 		if ( m_nSubmitTail == m_nSubmitHead )
 			return false;
-		m_SubmitDoneEvent.Wait();
+		WaitForSubmitDone();
 		return true;
 	}
 
@@ -567,8 +581,9 @@ private:
 		int width = 0, height = 0;
 		uint64_t lastFence = 0;
 		bool suspended = false, occluded = false;
-		// Exclusive fullscreen is wanted but not held: ReleaseResources left it on a kept chain, or DXGI refused it while
-		// another window was in front. The next resize re-enters it before ResizeBuffers.
+		// Exclusive fullscreen is wanted but not held: ReleaseResources left it on a kept chain, DXGI refused it while
+		// another window was in front, or DXGI dropped it when the window lost focus. The next resize re-enters it
+		// before ResizeBuffers.
 		bool fullscreenReleased = false;
 		// Foreground state at the last refused attempt; Present retries only when the window comes to the front.
 		bool fullscreenWasForeground = false;
