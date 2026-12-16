@@ -2999,6 +2999,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		g_flFreezeFlash[ slot ] = 0.0f;
 		const CViewSetup *pPlayerView = GetPlayerViewSetup();
 		g_pClientShadowMgr->PublishProjectedLights( pPlayerView ? *pPlayerView : view );
+		DetailObjectSystem()->UpdateGpuFrame();
 		ShadowMapsDX12_PrepareMainView( pPlayerView ? *pPlayerView : view );
 
 	#ifdef USE_MONITORS
@@ -5221,6 +5222,8 @@ void CRendering3dView::DrawOpaqueRenderables( bool bShadowDepth )
 	{
 		CMatRenderContextPtr pRenderContext( materials );
 		g_pParticleSystemMgr->DrawRenderCache( pRenderContext, bShadowDepth );
+		if ( !bShadowDepth )
+			DetailObjectSystem()->DrawGpuSprites();
 	}
 }
 
@@ -7482,6 +7485,12 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 			pRenderContext.SafeRelease();
 		}
 
+		const bool drawCards = bDrawEntities && !m_bDrawWorldNormal && !building_cubemaps.GetBool() &&
+		    ( viewID == VIEW_MAIN || viewID == VIEW_REFLECTION || viewID == VIEW_REFRACTION || viewID == VIEW_MONITOR );
+		const int previousCards = DetailObjectSystem()->PrepareGpuView( bMainSceneView, m_pWorldListInfo->m_pLeafDataList,
+		    drawCards ? m_pWorldListInfo->m_LeafCount : 0, m_pMainView->BuildWorldListsNumber(),
+		    m_pRenderablesList->m_DetailFade, CurrentViewOrigin(), GetFrustum() );
+
 		// Use the normal world/model submission, never the flashlight shadow list or shadow-LOD studio path.
 		// The backend changes only pixel coverage/color writes, so vertex transforms, skinning, flex and LOD match.
 		bool bDepthPrepass = false;
@@ -7564,6 +7573,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 		{
 			DrawOpaqueRenderables( false );
 		}
+		DetailObjectSystem()->EndGpuView( previousCards );
 		End360ZPass();		// DrawOpaqueRenderables currently already calls End360ZPass. No harm in calling it again to make sure we're always ending it
 
 		// Only draw decals on opaque surfaces after now. Benefit is two-fold: Early Z benefits on PC, and

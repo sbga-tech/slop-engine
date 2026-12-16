@@ -21,6 +21,7 @@
 
 struct model_t;
 struct WorldListLeafData_t;	
+class VPlane;
 struct DistanceFadeInfo_t;
 struct ShadowMapDepthFootprint_t;
 
@@ -110,6 +111,13 @@ public:
 		uint32	m_nOrientationGeneration;
 	};
 	virtual void GetShadowReport( ShadowReport_t &report ) const = 0;
+
+	// Cull once per scene view and reuse the same card list for all of its opaque passes.
+	virtual void UpdateGpuFrame() = 0;
+	virtual int PrepareGpuView( bool main, const WorldListLeafData_t *leaves, int count, int build,
+	    const DistanceFadeInfo_t &fade, const Vector &eye, const VPlane *planes ) = 0;
+	virtual void EndGpuView( int previous ) = 0;
+	virtual void DrawGpuSprites() = 0;
 };
 
 

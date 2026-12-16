@@ -1,0 +1,45 @@
+// Cull a view's visible leaf pages and count survivors directly in its indexed draw record.
+cbuffer DetailCull : register( b0, space1 )
+{
+	float4 planes[6];
+	float4 eye;
+	float4 fade;
+	float4 counts;
+};
+
+struct DetailCard
+{
+	float3 base;
+	uint size;
+	uint2 rect;
+	uint light;
+	uint ground;
+};
+StructuredBuffer<uint> pages : register( t0 );
+StructuredBuffer<DetailCard> sources : register( t1 );
+RWStructuredBuffer<DetailCard> visible : register( u0 );
+RWByteAddressBuffer args : register( u1 );
+
+[numthreads( 64, 1, 1 )]
+void main( uint3 group : SV_GroupID, uint lane : SV_GroupIndex )
+{
+	uint src = pages[group.x] * 64 + lane;
+	if ( src >= uint( counts.x ) )
+		return;
+	DetailCard card = sources[src];
+	float3 delta = card.base - eye.xyz;
+	float keep = 1 - saturate( ( dot( delta, delta ) - fade.x ) * fade.y );
+	if ( keep < 0.02 )
+		return;
+	uint2 size = uint2( round( float2( card.size & 65535, card.size >> 16 ) * keep ) );
+	float3 center = card.base + float3( 0, 0, size.y / 128.0 );
+	float radius = ( 0.95 * size.y + size.x ) / 64.0;
+	[unroll] for ( uint i = 0; i < 6; ++i )
+		if ( dot( planes[i].xyz, center ) - planes[i].w < -radius )
+			return;
+
+	card.size = size.x | ( size.y << 16 );
+	uint n;
+	args.InterlockedAdd( uint( counts.y ) + 4, 1, n );
+	visible[n] = card;
+}

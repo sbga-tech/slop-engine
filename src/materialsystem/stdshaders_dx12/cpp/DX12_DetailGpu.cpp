@@ -1,0 +1,46 @@
+// Compute material for compacting visible detail cards before their scene passes.
+#include "BaseVSShaderDX12.h"
+#include "../shaderapidx12/ishadershadowdx12.h"
+#include "shaderapi/ishaderdynamicdx12.h"
+#include "tier0/memdbgon.h"
+
+BEGIN_VS_SHADER( DX12_DetailCull, "Cull detail sprite pages" )
+BEGIN_SHADER_PARAMS
+SHADER_PARAM( CULLPLANE0, SHADER_PARAM_TYPE_VEC4, "", "Inward-facing plane" )
+SHADER_PARAM( CULLPLANE1, SHADER_PARAM_TYPE_VEC4, "", "Inward-facing plane" )
+SHADER_PARAM( CULLPLANE2, SHADER_PARAM_TYPE_VEC4, "", "Inward-facing plane" )
+SHADER_PARAM( CULLPLANE3, SHADER_PARAM_TYPE_VEC4, "", "Inward-facing plane" )
+SHADER_PARAM( CULLPLANE4, SHADER_PARAM_TYPE_VEC4, "", "Inward-facing plane" )
+SHADER_PARAM( CULLPLANE5, SHADER_PARAM_TYPE_VEC4, "", "Inward-facing plane" )
+SHADER_PARAM( CULLEYE, SHADER_PARAM_TYPE_VEC4, "", "View origin" )
+SHADER_PARAM( CULLFADE, SHADER_PARAM_TYPE_VEC4, "", "Squared fade start and falloff" )
+SHADER_PARAM( CULLCOUNTS, SHADER_PARAM_TYPE_VEC4, "", "Source count and indirect argument offset" )
+END_SHADER_PARAMS
+
+SHADER_FALLBACK
+{
+	return nullptr;
+}
+SHADER_INIT {}
+SHADER_DRAW
+{
+	SHADOW_STATE
+	{
+		GetShaderShadowDX12( pShaderShadow )->SetComputeShader( "detail_cull_cs51" );
+	}
+	DYNAMIC_STATE
+	{
+		static auto *const api = GetShaderDynamicDX12( pShaderAPI );
+		float rows[9][4];
+		for ( int i = 0; i < 9; ++i )
+			params[CULLPLANE0 + i]->GetVecValue( rows[i], 4 );
+		api->SetComputeShaderIndex( 0 );
+		api->BindComputeSceneBuffer( 0, MakeStringToken( "DetailPages" ) );
+		api->BindComputeSceneBuffer( 1, MakeStringToken( "DetailSources" ) );
+		api->BindComputeSceneBufferUAV( 0, MakeStringToken( "DetailVisible" ) );
+		api->BindComputeSceneBufferUAV( 1, MakeStringToken( "DetailArgs" ) );
+		api->SetComputeShaderConstants( rows, sizeof( rows ) );
+	}
+	Draw();
+}
+END_SHADER

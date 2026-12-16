@@ -18,6 +18,9 @@
 #include "tier0/vprof.h"
 #include "engine/ivmodelinfo.h"
 #include "materialsystem/imesh.h"
+#include "../../materialsystem/mod_impl/imatsceneupload_dx12.h"
+#include "scene_passes_dx12.h"
+#include "motionvectors_dx12.h"
 #include "model_types.h"
 #include "env_detail_controller.h"
 #include "tier0/icommandline.h"
@@ -394,6 +397,8 @@ class CFastDetailLeafSpriteList : public CClientLeafSubSystemData
 	int m_nNumSIMDSprites;									// #sprites/4, rounded up
 	// simd pointers into larger array - don't free individually or you will be sad
 	FastSpriteX4_t *m_pSprites;
+	int m_nGpuFirst = 0, m_nGpuCount = 0;
+	Vector m_GpuMins, m_GpuMaxs;
 
 	// state for partially drawn sprite lists
 	int m_nNumPendingSprites;
@@ -482,6 +487,13 @@ public:
 	bool HasShadowCasters( const ShadowCasterVolume_t &volume, bool orientationDependent ) const;
 	bool UsesShadowLitSprites() const;
 	void GetShadowReport( ShadowReport_t &report ) const;
+	void UpdateGpuFrame() override;
+	int PrepareGpuView( bool main, const WorldListLeafData_t *leaves, int count, int build,
+	    const DistanceFadeInfo_t &fade, const Vector &eye, const VPlane *planes ) override;
+
+	void EndGpuView( int previous ) override { m_nGpuView = previous; }
+
+	void DrawGpuSprites() override;
 
 	void RenderFastSprites( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t const * pLeafList );
 
@@ -519,15 +531,18 @@ private:
 	void UnserializeFastSprite( FastSpriteX4_t *pSpritex4, int nSubField, DetailObjectLump_t const &lump, bool bFlipped, Vector const &posOffset );
 
 	// Unserialization
-	void ScanForCounts( CUtlBuffer& buf, int *pNumOldStyleObjects, 
-						int *pNumFastSpritesToAllocate, int *nMaxOldInLeaf,
-						int *nMaxFastInLeaf ) const;
+	int ScanForCounts( CUtlBuffer &buf, int *pNumOldStyleObjects,
+	    int *pNumFastSpritesToAllocate, int *nMaxOldInLeaf,
+	    int *nMaxFastInLeaf ) const;
 
 	void UnserializeModelDict( CUtlBuffer& buf );
 	void UnserializeDetailSprites( CUtlBuffer& buf );
 	void UnserializeModels( CUtlBuffer& buf );
 	void UnserializeModelLighting( CUtlBuffer& buf );
 	void InitShadowSpriteMaterials();
+	void BuildGpuCards();
+	void ReleaseGpuCards();
+	static void RestoreGpuCards( int flags );
 	void DrawShadowLeaf( int leaf, const ShadowMapDetailOrientation_t &orientation, bool orientationDependent, ShadowMapDepthFootprint_t *footprint );
 	void CacheShadowCasterBounds();
 	struct ShadowBoundsNode_t
@@ -597,6 +612,42 @@ private:
 	CMaterialReference m_DetailShadowLitMaterial;
 	CMaterialReference m_DetailShadowDepthMaterial;
 	int m_nFastSpriteBlocks;
+
+	// Client render producer owns the view slots, page scratch and retained load-time sources.
+	struct DetailCard_t
+	{
+		Vector base;
+		uint16 halfWidth, height, rect[4];
+		uint8 light[4];
+		uint32 ground;
+	};
+
+	static_assert( sizeof( DetailCard_t ) == 32, "detail_cull_cs51 source and vertex row layout" );
+
+	struct GpuView_t
+	{
+		uint32 first, capacity;
+		Vector eye;
+		float fade[4], dither;
+	};
+
+	// Slot 0 is the main view, 1..3 are reserved for sun charts, 4..5 are auxiliary scene views.
+	static constexpr int kFirstAuxView = 4;
+	static constexpr uint32 kDrawBytes = 5 * sizeof( uint32 );
+	GpuView_t m_GpuViews[6];
+	int m_nGpuView = -1, m_nNextGpuView = kFirstAuxView;
+	bool m_bGpuSprites = false, m_bGpuDirty = false;
+	CUtlVector<DetailCard_t> m_GpuSources;
+	CUtlVector<uint32> m_GpuPages;
+	CUtlVector<uint8> m_GpuPageSeen;
+	IMatSceneUploadDX12 *m_pGpuUpload = nullptr;
+	IComputeBuffer *m_pGpuSources, *m_pGpuArgs, *m_pGpuVisible, *m_pGpuPages;
+	IVertexBuffer *m_pGpuCorners;
+	IIndexBuffer *m_pGpuIndices;
+	CMaterialReference m_GpuMaterial, m_GpuCull;
+	IMaterialVar *m_pCullPlanes[FRUSTUM_NUMPLANES], *m_pCullEye, *m_pCullFade, *m_pCullCounts;
+	IMaterialVar *m_pCardEye, *m_pCardFade, *m_pCardDither;
+
 	ShadowMapDetailOrientation_t m_ShadowOrientation;
 	enum { SHADOW_ORIENTATION_HISTORY = 8 };
 	ShadowMapDetailOrientation_t m_ShadowOrientationHistory[SHADOW_ORIENTATION_HISTORY];
@@ -1780,10 +1831,206 @@ void CDetailObjectSystem::LevelInitPostEntity()
 	m_DetailSpriteMaterial.Init( pDetailSpriteMaterial, TEXTURE_GROUP_OTHER );
 	InitShadowSpriteMaterials();
 	UpdateDetailFadeValues();
+	if ( m_bGpuSprites )
+		BuildGpuCards();
+}
+
+void CDetailObjectSystem::BuildGpuCards()
+{
+	const auto unorm = []( float value )
+	{
+		return uint16( RoundFloatToInt( clamp( value, 0.0f, 1.0f ) * 65535 ) );
+	};
+	for ( auto &card : m_GpuSources )
+	{
+		const auto &def = ( card.rect[1] ? m_DetailSpriteDict : m_DetailSpriteDictFlipped )[card.rect[0]];
+		card.rect[0] = unorm( def.m_TexUL.x );
+		card.rect[1] = unorm( def.m_TexUL.y );
+		card.rect[2] = unorm( def.m_TexLR.x );
+		card.rect[3] = unorm( def.m_TexLR.y );
+	}
+
+	const uint32 count = m_GpuSources.Count();
+	const uint32 pages = ( count + 63 ) / 64;
+	m_GpuPages.SetCount( pages );
+	m_GpuPageSeen.SetCount( pages );
+	uint32 total = 0;
+	for ( int i = 0; i < ARRAYSIZE( m_GpuViews ); ++i )
+	{
+		auto &region = m_GpuViews[i];
+		region.first = total;
+		const uint32 divisor = i == 0 ? 1 : ( i < kFirstAuxView ? 8 : 4 );
+		region.capacity = ( ( pages + divisor - 1 ) / divisor ) * 64;
+		total += region.capacity;
+	}
+	m_pGpuUpload = static_cast<IMatSceneUploadDX12 *>( materials->QueryInterface( MATSCENEUPLOAD_DX12_INTERFACE_VERSION ) );
+	const auto structured = ComputeBufferKindDX12::Structured;
+	m_pGpuSources = m_pGpuUpload->CreateBuffer( { count, sizeof( DetailCard_t ), structured } );
+	m_pGpuVisible = m_pGpuUpload->CreateBuffer( { total, sizeof( DetailCard_t ), structured } );
+	m_pGpuArgs = m_pGpuUpload->CreateBuffer( { 30, 4, ComputeBufferKindDX12::Raw } );
+	m_pGpuPages = m_pGpuUpload->CreateUploadBuffer( pages, sizeof( uint32 ) );
+	m_bGpuDirty = true;
+	materials->AddRestoreFunc( RestoreGpuCards );
+
+	CMatRenderContextPtr context( materials );
+	m_pGpuCorners = context->CreateStaticVertexBuffer( VERTEX_POSITION, 4, TEXTURE_GROUP_OTHER );
+	m_pGpuIndices = context->CreateStaticIndexBuffer( MATERIAL_INDEX_FORMAT_16BIT, 6, TEXTURE_GROUP_OTHER );
+	const float corners[4][3] = { { 1, 0, 0 }, { 1, 1, 0 }, { -1, 1, 0 }, { -1, 0, 0 } };
+	const uint16 indices[] = { 0, 1, 2, 0, 2, 3 };
+	VertexDesc_t vd;
+	m_pGpuCorners->Lock( 4, false, vd );
+	for ( int i = 0; i < 4; ++i )
+		memcpy( reinterpret_cast<byte *>( vd.m_pPosition ) + vd.m_VertexSize_Position * i, corners[i], sizeof( corners[i] ) );
+	m_pGpuCorners->Unlock( 4, vd );
+	IndexDesc_t id;
+	m_pGpuIndices->Lock( 6, false, id );
+	memcpy( id.m_pIndices, indices, sizeof( indices ) );
+	m_pGpuIndices->Unlock( 6, id );
+
+	m_GpuCull.Init( "dx12/detail_cull", new KeyValues( "DX12_DetailCull" ) );
+	for ( int i = 0; i < FRUSTUM_NUMPLANES; ++i )
+		m_pCullPlanes[i] = m_GpuCull->FindVar( VarArgs( "$cullplane%d", i ), nullptr );
+	m_pCullEye = m_GpuCull->FindVar( "$culleye", nullptr );
+	m_pCullFade = m_GpuCull->FindVar( "$cullfade", nullptr );
+	m_pCullCounts = m_GpuCull->FindVar( "$cullcounts", nullptr );
+	m_pCardEye = m_GpuMaterial->FindVar( "$detaileye", nullptr );
+	m_pCardFade = m_GpuMaterial->FindVar( "$detailfade", nullptr );
+	m_pCardDither = m_GpuMaterial->FindVar( "$alphatestdither", nullptr );
+}
+
+void CDetailObjectSystem::ReleaseGpuCards()
+{
+	materials->RemoveRestoreFunc( RestoreGpuCards );
+	CMatRenderContextPtr context( materials );
+	auto *native = SceneDX12_Context( context );
+	native->SetSceneBuffer( MakeStringToken( "DetailPages" ), {} );
+	native->SetSceneBuffer( MakeStringToken( "DetailSources" ), {} );
+	native->SetSceneBuffer( MakeStringToken( "DetailVisible" ), {} );
+	native->SetSceneBuffer( MakeStringToken( "DetailArgs" ), {} );
+	context->DestroyVertexBuffer( m_pGpuCorners );
+	context->DestroyIndexBuffer( m_pGpuIndices );
+	m_pGpuSources->Release();
+	m_pGpuVisible->Release();
+	m_pGpuArgs->Release();
+	m_pGpuPages->Release();
+	m_GpuMaterial.Shutdown();
+	m_GpuCull.Shutdown();
+	m_GpuPages.Purge();
+	m_GpuPageSeen.Purge();
+	m_GpuSources.Purge();
+	m_bGpuSprites = false;
+	m_nGpuView = -1;
+}
+
+void CDetailObjectSystem::RestoreGpuCards( int )
+{
+	s_DetailObjectSystem.m_bGpuDirty = true;
+}
+
+void CDetailObjectSystem::UpdateGpuFrame()
+{
+	if ( !m_bGpuSprites )
+		return;
+	if ( m_bGpuDirty )
+	{
+		m_pGpuUpload->UpdateBuffer( m_pGpuSources, m_GpuSources.Base(), m_GpuSources.Count() );
+		m_bGpuDirty = false;
+	}
+	// One draw record per view. Each cull increments only its own instance count.
+	static const uint32 args[6][5] = { { 6 }, { 6 }, { 6 }, { 6 }, { 6 }, { 6 } };
+	m_pGpuUpload->UpdateBuffer( m_pGpuArgs, args, 30 );
+	CMatRenderContextPtr context( materials );
+	auto *native = SceneDX12_Context( context );
+	native->SetSceneBuffer( MakeStringToken( "DetailSources" ), m_pGpuSources->View() );
+	native->SetSceneBuffer( MakeStringToken( "DetailArgs" ), m_pGpuArgs->View() );
+	m_nNextGpuView = kFirstAuxView;
+	m_nGpuView = -1;
+}
+
+int CDetailObjectSystem::PrepareGpuView( bool main, const WorldListLeafData_t *leaves, int count, int build,
+    const DistanceFadeInfo_t &fade, const Vector &eye, const VPlane *planes )
+{
+	const int previous = m_nGpuView;
+	m_nGpuView = -1;
+	if ( !m_bGpuSprites || !count || !r_DrawDetailProps.GetBool() || ( !main && m_nNextGpuView >= ARRAYSIZE( m_GpuViews ) ) )
+		return previous;
+	VPROF_BUDGET( "PrepareGpuView", VPROF_BUDGETGROUP_DETAILPROP_RENDERING );
+	const int slot = main ? 0 : m_nNextGpuView;
+	auto &region = m_GpuViews[slot];
+	// World-list order need not match BSP order. Even non-adjacent leaves can share a boundary page.
+	memset( m_GpuPageSeen.Base(), 0, m_GpuPageSeen.Count() );
+	uint32 pages = 0;
+	const uint32 limit = region.capacity / 64;
+	for ( int i = 0; i < count && pages < limit; ++i )
+	{
+		const int leaf = leaves[i].leafIndex;
+		if ( !ClientLeafSystem()->ShouldDrawDetailObjectsInLeaf( leaf, build ) )
+			continue;
+		auto *data = static_cast<CFastDetailLeafSpriteList *>(
+		    ClientLeafSystem()->GetSubSystemDataInLeaf( leaf, CLSUBSYSTEM_DETAILOBJECTS ) );
+		if ( !data )
+			continue;
+		const int end = ( data->m_nGpuFirst + data->m_nGpuCount + 63 ) / 64;
+		for ( int p = data->m_nGpuFirst / 64; p < end && pages < limit; ++p )
+		{
+			if ( m_GpuPageSeen[p] )
+				continue;
+			m_GpuPageSeen[p] = 1;
+			m_GpuPages[pages++] = p;
+		}
+	}
+	if ( !pages )
+		return previous;
+	CMatRenderContextPtr context( materials );
+	auto *native = SceneDX12_Context( context );
+	PIXEVENT( context, "Detail cull" );
+	m_pGpuUpload->UpdateUploadBuffer( m_pGpuPages, m_GpuPages.Base(), pages );
+	native->SetSceneBuffer( MakeStringToken( "DetailPages" ), m_pGpuPages->View( 0, pages ) );
+	native->SetSceneBuffer( MakeStringToken( "DetailVisible" ), m_pGpuVisible->View( region.first, region.capacity ) );
+	for ( int i = 0; i < FRUSTUM_NUMPLANES; ++i )
+	{
+		const Vector &n = planes[i].m_Normal;
+		m_pCullPlanes[i]->SetVecValue( n.x, n.y, n.z, planes[i].m_Dist );
+	}
+	m_pCullEye->SetVecValue( eye.x, eye.y, eye.z, 0 );
+	m_pCullFade->SetVecValue( fade.m_flMinDistSqr, fade.m_flFalloffFactor, 0, 0 );
+	m_pCullCounts->SetVecValue( float( m_GpuSources.Count() ), float( slot * kDrawBytes ), 0, 0 );
+	native->Dispatch( m_GpuCull, pages, 1, 1 );
+	const bool temporal = main && native->GetSceneTargets().sampleCount == 1 && MotionVectorsDX12_Enabled();
+	region.eye = eye;
+	region.fade[0] = 1.0f / sqrtf( fade.m_flMaxDistSqr );
+	region.fade[1] = 1.0f;
+	region.fade[2] = temporal ? float( gpGlobals->framecount & 63 ) : 0;
+	region.fade[3] = 0;
+	region.dither = temporal ? 0.35f : 0;
+	if ( !main )
+		++m_nNextGpuView;
+	m_nGpuView = slot;
+	return previous;
+}
+
+void CDetailObjectSystem::DrawGpuSprites()
+{
+	if ( m_nGpuView < 0 || !r_DrawDetailProps.GetBool() )
+		return;
+	VPROF_BUDGET( "DrawGpuSprites", VPROF_BUDGETGROUP_DETAILPROP_RENDERING );
+	CMatRenderContextPtr context( materials );
+	PIXEVENT( context, "Detail cards" );
+	const auto &region = m_GpuViews[m_nGpuView];
+	m_pCardEye->SetVecValue( region.eye.Base(), 3 );
+	m_pCardFade->SetVecValue( region.fade, 4 );
+	m_pCardDither->SetFloatValue( region.dither );
+	context->Bind( m_GpuMaterial );
+	context->BindVertexBuffer( 0, m_pGpuCorners, 0, 0, 4, VERTEX_POSITION, 1 );
+	context->BindIndexBuffer( m_pGpuIndices, 0 );
+	SceneDX12_Context( context )->DrawIndexedIndirect( m_pGpuArgs, m_nGpuView * kDrawBytes,
+	    m_pGpuVisible->View( region.first, region.capacity ) );
 }
 
 void CDetailObjectSystem::LevelShutdownPreEntity()
 {
+	if ( m_bGpuSprites )
+		ReleaseGpuCards();
 	m_DetailObjects.Purge();
 	m_DetailObjectDict.Purge();
 	m_DetailSpriteDict.Purge();
@@ -1938,19 +2185,18 @@ static bool DetailObjectIsFastSprite( DetailObjectLump_t const & lump )
 		( lump.m_SwayAmount == 0 ) );
 }
 
-
-void CDetailObjectSystem::ScanForCounts( CUtlBuffer& buf,
-										 int *pNumOldStyleObjects,
-										 int *pNumFastSpritesToAllocate,
-										 int *nMaxNumOldSpritesInLeaf,
-										 int *nMaxNumFastSpritesInLeaf
-										 ) const
+int CDetailObjectSystem::ScanForCounts( CUtlBuffer &buf,
+    int *pNumOldStyleObjects,
+    int *pNumFastSpritesToAllocate,
+    int *nMaxNumOldSpritesInLeaf,
+    int *nMaxNumFastSpritesInLeaf ) const
 {
 	int oldpos = buf.TellGet();								// we need to seek back
 	int count = buf.GetInt();
 
 	int nOld = 0;
 	int nFast = 0;
+	int sources = 0;
 	int detailObjectLeaf = -1;
 
 	int nNumOldInLeaf = 0;
@@ -1978,6 +2224,7 @@ void CDetailObjectSystem::ScanForCounts( CUtlBuffer& buf,
 
 		if ( DetailObjectIsFastSprite( lump ) )
 		{
+			++sources;
 			nFast += SPRITE_MULTIPLIER;
 			nNumFastInLeaf += SPRITE_MULTIPLIER;
 		}
@@ -1999,7 +2246,16 @@ void CDetailObjectSystem::ScanForCounts( CUtlBuffer& buf,
 	nMaxFast = ( 3 + nMaxFast ) & ~3;
 	*nMaxNumOldSpritesInLeaf = nMaxOld;
 	*nMaxNumFastSpritesInLeaf = nMaxFast;
-	
+	return sources;
+}
+
+static void DetailBakedColor( const ColorRGBExp32 &rgb, uint8 *out )
+{
+	float color[4] = { TexLightToLinear( rgb.r, rgb.exponent ), TexLightToLinear( rgb.g, rgb.exponent ),
+	    TexLightToLinear( rgb.b, rgb.exponent ), 255 };
+	engine->LinearToGamma( color, color );
+	for ( int i = 0; i < 3; ++i )
+		out[i] = uint8( 255.0 * color[i] );
 }
 
 //-----------------------------------------------------------------------------
@@ -2015,7 +2271,18 @@ void CDetailObjectSystem::UnserializeModels( CUtlBuffer& buf )
 	int nNumFastSpritesToAllocate;
 	int nMaxOldInLeaf;
 	int nMaxFastInLeaf;
-	ScanForCounts( buf, &nNumOldStyleObjects, &nNumFastSpritesToAllocate, &nMaxOldInLeaf, &nMaxFastInLeaf );
+	const int sources = ScanForCounts( buf, &nNumOldStyleObjects, &nNumFastSpritesToAllocate, &nMaxOldInLeaf, &nMaxFastInLeaf );
+	m_bGpuSprites = sources > 0 && UsesShadowLitSprites();
+	if ( m_bGpuSprites && sources > 262144 )
+	{
+		Warning( "Too many detail sprites for GPU placement (%d), keeping CPU rendering\n", sources );
+		m_bGpuSprites = false;
+	}
+	if ( m_bGpuSprites )
+	{
+		m_GpuSources.EnsureCapacity( sources );
+		nNumFastSpritesToAllocate = nMaxFastInLeaf = 0;
+	}
 	m_nFastSpriteBlocks = nNumFastSpritesToAllocate >> 2;
 
 	FreeSortBuffers();
@@ -2063,6 +2330,7 @@ void CDetailObjectSystem::UnserializeModels( CUtlBuffer& buf )
 	int nCurFastObject = 0;
 	int nNumFastObjectsInCurLeaf = 0;
 	FastSpriteX4_t *pCurFastSpriteOut = m_pFastSpriteData;
+	CFastDetailLeafSpriteList *gpuLeaf = nullptr;
 
 	bool bFlipped = true;
 	while ( --count >= 0 )
@@ -2096,12 +2364,45 @@ void CDetailObjectSystem::UnserializeModels( CUtlBuffer& buf )
 			}
 
 			detailObjectLeaf = lump.m_Leaf;
+			gpuLeaf = nullptr;
 			firstDetailObject = m_DetailObjects.Count();
 			detailObjectCount = 0;
 		}
 
 		if ( DetailObjectIsFastSprite( lump ) )
 		{
+			if ( m_bGpuSprites )
+			{
+				if ( !gpuLeaf )
+				{
+					gpuLeaf = new CFastDetailLeafSpriteList;
+					gpuLeaf->m_nNumSprites = gpuLeaf->m_nNumSIMDSprites = 0;
+					gpuLeaf->m_pSprites = nullptr;
+					gpuLeaf->m_nGpuFirst = m_GpuSources.Count();
+					ClearBounds( gpuLeaf->m_GpuMins, gpuLeaf->m_GpuMaxs );
+					ClientLeafSystem()->SetSubSystemDataInLeaf( detailObjectLeaf, CLSUBSYSTEM_DETAILOBJECTS, gpuLeaf );
+					engine->SetLeafFlag( detailObjectLeaf, LEAF_FLAGS_CONTAINS_DETAILOBJECTS );
+				}
+				const int id = m_GpuSources.AddToTail();
+				DetailCard_t &card = m_GpuSources[id];
+				const auto &def = m_DetailSpriteDict[lump.m_DetailModel];
+				card.base = GetSpriteMiddleBottomPosition( lump );
+				card.halfWidth = uint16( RoundFloatToInt( 32 * lump.m_flScale * ( def.m_LR.x - def.m_UL.x ) ) );
+				card.height = uint16( RoundFloatToInt( 64 * lump.m_flScale * ( def.m_UL.y - def.m_LR.y ) ) );
+				// Resolve UVs only after LevelInitPreEntity has corrected the dictionary for a cropped atlas.
+				card.rect[0] = lump.m_DetailModel;
+				card.rect[1] = bFlipped;
+				DetailBakedColor( lump.m_Lighting, card.light );
+				card.light[3] = uint8( ( uint32( id ) * 2654435761u ) >> 24 );
+				card.ground = 0;
+				const float radius = 40.0f + ( card.halfWidth + card.height ) / 64.0f;
+				const Vector extent( radius, radius, radius );
+				AddPointToBounds( card.base - extent, gpuLeaf->m_GpuMins, gpuLeaf->m_GpuMaxs );
+				AddPointToBounds( card.base + extent, gpuLeaf->m_GpuMins, gpuLeaf->m_GpuMaxs );
+				++gpuLeaf->m_nGpuCount;
+				++m_ShadowReport.m_nFastSprites;
+				continue;
+			}
 			for( int i =0 ; i < SPRITE_MULTIPLIER ; i++)
 			{
 				FastSpriteX4_t *pSpritex4 = m_pFastSpriteData +  (nCurFastObject >> 2 );
@@ -2237,17 +2538,7 @@ void CDetailObjectSystem::UnserializeFastSprite( FastSpriteX4_t *pSpritex4, int 
 	{
 		pSDef = &m_DetailSpriteDictFlipped[lump.m_DetailModel];
 	}
-	// do packed color
-	ColorRGBExp32 rgbcolor = lump.m_Lighting;
-	float color[4];
-	color[0] = TexLightToLinear( rgbcolor.r, rgbcolor.exponent );
-	color[1] = TexLightToLinear( rgbcolor.g, rgbcolor.exponent );
-	color[2] = TexLightToLinear( rgbcolor.b, rgbcolor.exponent );
-	color[3] = 255;
-	engine->LinearToGamma( color, color );
-	pSpritex4->m_RGBColor[nSubField][0] = 255.0 * color[0];
-	pSpritex4->m_RGBColor[nSubField][1] = 255.0 * color[1];
-	pSpritex4->m_RGBColor[nSubField][2] = 255.0 * color[2];
+	DetailBakedColor( lump.m_Lighting, pSpritex4->m_RGBColor[nSubField] );
 	pSpritex4->m_RGBColor[nSubField][3] = 255;
 
 	pSpritex4->m_pSpriteDefs[nSubField] = pSDef;
@@ -2570,10 +2861,8 @@ void CDetailObjectSystem::RenderFastSprites( const DistanceFadeInfo_t &info, con
 		CFastDetailLeafSpriteList *pData = reinterpret_cast<CFastDetailLeafSpriteList *> (
 			ClientLeafSystem()->GetSubSystemDataInLeaf( nLeaf, CLSUBSYSTEM_DETAILOBJECTS ) );
 
-		if ( pData )
+		if ( pData && pData->m_nNumSprites )
 		{
-			Assert( pData->m_nNumSprites );					// ptr with no sprites?
-
 			int nCount = BuildOutSortedSprites( pData, info, viewOrigin, viewForward, viewRight, viewUp );
 
 			// part 3 - stuff the sorted sprites into the vb
@@ -2673,25 +2962,27 @@ static void PopSinglePassFlashLightState( void )
 void CDetailObjectSystem::RenderTranslucentDetailObjects( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t *pLeafList )
 {
 	VPROF_BUDGET( "CDetailObjectSystem::RenderTranslucentDetailObjects", VPROF_BUDGETGROUP_DETAILPROP_RENDERING );
-	if (nLeafCount == 0)
+	if ( !nLeafCount || ( m_bGpuSprites && !m_DetailObjects.Count() ) )
 		return;
 
 	// We better not have any partially drawn leaf of detail sprites!
 	Assert( m_nSpriteCount == m_nFirstSprite );
 
 	DetailPropFlashlightMode_t flashlightMode = DetailPropFlashlightMode();
-	PushSinglePassFlashLightState( flashlightMode );
-	// Here, we must draw all detail objects back-to-front
 	CMatRenderContextPtr pRenderContext( materials );
-	Assert( m_pFastSortInfo );
-	ICallQueue *pQueue = pRenderContext->GetCallQueue();
-	if ( pQueue && r_ThreadedDetailProps.GetInt() )
+	if ( m_pFastSortInfo )
 	{
-		pQueue->QueueCall( s_RenderFastSpriteGuts, this, info, viewOrigin, viewForward, viewRight, viewUp, nLeafCount, CUtlEnvelope<LeafIndex_t>( pLeafList, nLeafCount ) );
+		PushSinglePassFlashLightState( flashlightMode );
+		ICallQueue *pQueue = pRenderContext->GetCallQueue();
+		if ( pQueue && r_ThreadedDetailProps.GetInt() )
+		{
+			pQueue->QueueCall( s_RenderFastSpriteGuts, this, info, viewOrigin, viewForward, viewRight, viewUp,
+			    nLeafCount, CUtlEnvelope<LeafIndex_t>( pLeafList, nLeafCount ) );
+		}
+		else
+			RenderFastSprites( info, viewOrigin, viewForward, viewRight, viewUp, nLeafCount, pLeafList );
+		PopSinglePassFlashLightState();
 	}
-	else
-		RenderFastSprites( info, viewOrigin, viewForward, viewRight, viewUp, nLeafCount, pLeafList );
-	PopSinglePassFlashLightState();
 
 	// FIXME: Cache off a sorted list so we don't have to re-sort every frame
 
@@ -2928,13 +3219,13 @@ void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const DistanceFa
 {
 	VPROF_BUDGET( "CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf", VPROF_BUDGETGROUP_DETAILPROP_RENDERING );
 
-	if  ( r_DrawDetailProps.GetInt() == 0 )
+	if ( !r_DrawDetailProps.GetBool() || ( m_bGpuSprites && !m_DetailObjects.Count() ) )
 		return;
 
 	DetailPropFlashlightMode_t flashlightMode = DetailPropFlashlightMode();
 	CFastDetailLeafSpriteList *pData = reinterpret_cast< CFastDetailLeafSpriteList *> (
 		ClientLeafSystem()->GetSubSystemDataInLeaf( nLeaf, CLSUBSYSTEM_DETAILOBJECTS ) );
-	if ( pData )
+	if ( pData && pData->m_nNumSprites )
 	{
 		shadowmgr->PushSinglePassFlashlightStateEnabled( flashlightMode == DPFM_SINGLEPASS );
 		CMatRenderContextPtr pRenderContext( materials );
@@ -3236,14 +3527,30 @@ void CDetailObjectSystem::InitShadowSpriteMaterials()
 		Error( "Runtime shadow maps: detail sprite material %s has no base texture\n", source->GetName() );
 	bool referenceFound = false;
 	IMaterialVar *reference = source->FindVar( "$alphatestreference", &referenceFound, false );
-	for ( int pass = 0; pass < 2; ++pass )
+	const float referenceValue = referenceFound ? reference->GetFloatValue() : 0.5f;
+	CMaterialReference *targets[] = { &m_DetailShadowLitMaterial, &m_DetailShadowDepthMaterial, &m_GpuMaterial };
+	for ( int pass = 0; pass < ( m_bGpuSprites ? 3 : 2 ); ++pass )
 	{
-		KeyValues *kv = new KeyValues( "DX12_DetailShadowLit" );
+		const bool gpu = pass == 2;
+		KeyValues *kv = new KeyValues( gpu ? "DX12_DetailPBR" : "DX12_DetailShadowLit" );
 		kv->SetString( "$basetexture", pszBaseTexture );
-		kv->SetInt( "$alphatest", source->IsAlphaTested() );
-		kv->SetFloat( "$alphatestreference", referenceFound ? reference->GetFloatValue() : 0.5f );
-		kv->SetInt( "$translucent", source->IsTranslucent() );
-		kv->SetInt( "$additive", source->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) );
+		kv->SetInt( "$alphatest", gpu || source->IsAlphaTested() );
+		kv->SetFloat( "$alphatestreference", gpu && !source->IsAlphaTested() ? 0.4f : referenceValue );
+		if ( gpu )
+		{
+			kv->SetInt( "$allowalphatocoverage", 1 );
+			kv->SetInt( "$vertexcolor", 1 );
+			kv->SetFloat( "$roughness", 0.95f );
+			kv->SetFloat( "$metalness", 0 );
+			kv->SetFloat( "$backlight", 0.3f );
+			kv->SetFloat( "$thickness", 0 );
+		}
+		else
+		{
+			kv->SetInt( "$shadowdepth", pass );
+			kv->SetInt( "$translucent", source->IsTranslucent() );
+			kv->SetInt( "$additive", source->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) );
+		}
 		bool alphaFound = false, colorFound = false;
 		IMaterialVar *alpha = source->FindVar( "$alpha", &alphaFound, false );
 		IMaterialVar *color = source->FindVar( "$color", &colorFound, false );
@@ -3257,12 +3564,10 @@ void CDetailObjectSystem::InitShadowSpriteMaterials()
 			V_snprintf( value, sizeof( value ), "[%g %g %g]", tint[0], tint[1], tint[2] );
 			kv->SetString( "$color", value );
 		}
-		kv->SetInt( "$shadowdepth", pass );
 		kv->SetInt( "$nocull", 1 );
 		char name[96];
 		V_snprintf( name, sizeof( name ), "dx12/detailshadow_%u_%d", ShadowMapsDX12_MapState().mapGeneration, pass );
-		CMaterialReference &material = pass ? m_DetailShadowDepthMaterial : m_DetailShadowLitMaterial;
-		material.Init( name, kv );
+		targets[pass]->Init( name, kv );
 	}
 }
 
