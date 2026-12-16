@@ -143,6 +143,7 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 #else
 	ShadowMapReceiver hls = ShadowMap_BeginReceiver( dx12In.highresPosition, facing, dx12In.position.xy );
 #endif
+	hls.receiverClass = DX12_PBR_LIGHT_WORLD;
 	// Water is drawn after the opaque pass: the screen-space contact masks at its pixels were traced for the
 	// underwater scene behind it, and printed that geometry's contact shadows onto the surface.
 	hls.noScreenMasks = 1;

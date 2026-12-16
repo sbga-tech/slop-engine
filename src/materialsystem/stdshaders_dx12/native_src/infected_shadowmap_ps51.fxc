@@ -1,0 +1,32 @@
+// Native SM5.1 rewrite of materialsystem/stdshaders/infected_ps20b.fxc for logical infected_ps20b (legacy profile ps20b);
+// ported to native input/output and constant buffers. Combo directives are the ps20b set.
+#define DX12_LEGACY_PS20B 1
+#define DX12_SHADOWMAPS 1
+#define L4D2_PROJECTED_RECORDS 1
+#include "dx12_preamble.h"
+//========= Copyright Valve Corporation, All rights reserved. ============//
+// Recovered from the pinned infected_ps20b VCS. BUMP is the enabled
+// DISABLEVARIATION normal-map path recovered from infected_ps30, not a normal
+// map added to the common-infected palette path.
+
+// STATIC: "FLASHLIGHT"                 "0..1"
+// STATIC: "FLASHLIGHTDEPTHFILTERMODE"  "0..2"
+// STATIC: "DETAILTEXTURE"              "0..1"
+// STATIC: "WOUNDED"                    "0..1"
+// STATIC: "DEPTHONLY"                  "0..1"
+// STATIC: "BURNDETAILTEXTURE"          "0..1"
+// STATIC: "EYEGLOW"                    "0..1"
+// STATIC: "TRANSLUCENT"                "0..1"
+// STATIC: "DISABLEVARIATION"           "0..1"
+// STATIC: "SHINYBLOOD"                 "0..1"
+// STATIC: "BUMP"                       "0..1"
+
+// DYNAMIC: "NUM_LIGHTS"                "0..4"
+// DYNAMIC: "FLASHLIGHTSHADOWS"          "0..1"
+
+// SKIP: !$FLASHLIGHT && ( $FLASHLIGHTSHADOWS || $FLASHLIGHTDEPTHFILTERMODE )
+// SKIP: $FLASHLIGHT && ( $NUM_LIGHTS > 0 )
+// SKIP: !$DISABLEVARIATION && ( $BUMP || $SHINYBLOOD )
+// SKIP: $DISABLEVARIATION && ( $DETAILTEXTURE || $BURNDETAILTEXTURE || $EYEGLOW )
+// SKIP: $DEPTHONLY && ( $FLASHLIGHT || $DETAILTEXTURE || $BURNDETAILTEXTURE || $EYEGLOW || $DISABLEVARIATION || $SHINYBLOOD || $BUMP )
+#include "infected_pixel.h"

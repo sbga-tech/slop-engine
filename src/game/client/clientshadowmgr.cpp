@@ -3772,7 +3772,7 @@ void CClientShadowMgr::BuildFlashlight( ClientShadowHandle_t handle )
 	// For the 360, we just draw flashlights with the main geometry
 	// and bypass the entire shadow casting system.
 	ClientShadow_t &shadow = m_Shadows[handle];
-	if ( shadowmgr->SinglePassFlashlightModeEnabled() )
+	if ( shadowmgr->SinglePassFlashlightModeEnabled() || ShadowMapsDX12_Active() )
 	{
 		// This will update the matrices, but not do work to add the flashlight to surfaces
 		shadowmgr->ProjectFlashlight( shadow.m_ShadowHandle, shadow.m_WorldToShadow, 0, NULL );
@@ -5373,22 +5373,12 @@ int CClientShadowMgr::BuildActiveFlashlightList( const CViewSetup &viewSetup, in
 //-----------------------------------------------------------------------------
 void CClientShadowMgr::SetViewFlashlightState( int nActiveFlashlightCount, ClientShadowHandle_t* pActiveFlashlights )
 {
-	// NOTE: On the 360, we render the entire scene with the flashlight state
-	// set and don't render flashlights additively in the shadow mgr at a far later time
-	// because the CPU costs are prohibitive
-
-	shadowmgr->PushSinglePassFlashlightStateEnabled( IsX360() );
-
-//	Assert( nActiveFlashlightCount <= m_nMaxDepthTextureShadows ); 
-	if ( nActiveFlashlightCount > 0 )
-	{
-		Assert( ( m_Shadows[ pActiveFlashlights[0] ].m_Flags & SHADOW_FLAGS_FLASHLIGHT ) != 0 );
-		shadowmgr->SetSinglePassFlashlightRenderState( m_Shadows[ pActiveFlashlights[0] ].m_ShadowHandle );
-	}
-	else
-	{
-		shadowmgr->SetSinglePassFlashlightRenderState( SHADOW_HANDLE_INVALID );
-	}	
+	// Enhanced receivers gather all projected lights in the base pass. Suppress the engine's additive
+	// passes without also selecting a single flashlight in the material state.
+	const bool enhanced = ShadowMapsDX12_Active();
+	shadowmgr->PushSinglePassFlashlightStateEnabled( IsX360() || enhanced );
+	shadowmgr->SetSinglePassFlashlightRenderState( enhanced || !nActiveFlashlightCount ?
+		SHADOW_HANDLE_INVALID : m_Shadows[ pActiveFlashlights[0] ].m_ShadowHandle );
 }
 
 

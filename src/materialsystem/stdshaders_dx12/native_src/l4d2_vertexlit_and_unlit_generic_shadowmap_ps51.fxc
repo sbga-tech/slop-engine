@@ -1,0 +1,36 @@
+// Native SM5.1 rewrite of materialsystem/stdshaders/l4d2_vertexlit_and_unlit_generic_ps2x.fxc for logical l4d2_vertexlit_and_unlit_generic_ps20b (legacy profile ps20b);
+// ported to native input/output and constant buffers. Combo directives are the ps20b set.
+#define DX12_LEGACY_PS20B 1
+#define DX12_COMBO_FOLD 1
+#if !ALPHATEST
+#define DX12_EARLY_DEPTH 1
+#endif
+#define DX12_SHADOWMAPS 1
+#define L4D2_PROJECTED_RECORDS 1
+#include "dx12_preamble.h"
+//========= Copyright Valve Corporation, All rights reserved. ============//
+// Native PC content-used VS20/PS20b generic path. Editor/SM3-only paths elided.
+// STATIC: "DETAILTEXTURE" "0..1"
+// STATIC: "CUBEMAP" "0..1"
+// FOLD: "DIFFUSELIGHTING" "0..1" STATIC slot=0
+// STATIC: "ENVMAPMASK" "0..1"
+// FOLD: "BASEALPHAENVMAPMASK" "0..1" STATIC slot=1
+// STATIC: "SELFILLUM" "0..1"
+// FOLD: "VERTEXCOLOR" "0..1" STATIC slot=2
+// STATIC: "FLASHLIGHT" "0..1"
+// STATIC: "SELFILLUM_ENVMAPMASK_ALPHA" "0..1"
+// FOLD: "DETAIL_BLEND_MODE" "0..9" STATIC slot=3
+// STATIC: "SEAMLESS_BASE" "0..1"
+// STATIC: "SEAMLESS_DETAIL" "0..1"
+// STATIC: "FLASHLIGHTDEPTHFILTERMODE" "0..2"
+// FOLD: "BLENDTINTBYBASEALPHA" "0..1" STATIC slot=4
+// FOLD: "ENVMAPFRESNEL" "0..1" STATIC slot=5
+// STATIC: "PIXELFOG" "0..1"
+// STATIC: "ALPHATEST" "0..1"
+// FOLD: "WRITEWATERFOGTODESTALPHA" "0..1" DYNAMIC slot=6
+// FOLD: "FLASHLIGHTSHADOWS" "0..1" DYNAMIC slot=7
+// SKIP: !$DETAILTEXTURE && $SEAMLESS_DETAIL
+// SKIP: !$FLASHLIGHT && $FLASHLIGHTDEPTHFILTERMODE
+// SKIP: $FLASHLIGHT && ($CUBEMAP || $SELFILLUM || $ENVMAPMASK)
+// SKIP: $SELFILLUM_ENVMAPMASK_ALPHA && (!$ENVMAPMASK || $SELFILLUM)
+#include "l4d2_vertexlit_and_unlit_generic_pixel.h"

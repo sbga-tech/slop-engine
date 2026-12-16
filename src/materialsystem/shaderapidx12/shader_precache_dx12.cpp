@@ -62,7 +62,7 @@ static bool ValidateLightingStructuredType( ID3D12ShaderReflection *reflection, 
 	return type.Type == D3D_SVT_UINT && type.Rows == 1 && type.Columns == 1 && type.Class == D3D_SVC_SCALAR;
 }
 
-// Space 5 (PBR projected lights, pixel stage): every retained binding must be exactly the declared register, count and
+// Space 5 (PBR projected lights): every retained binding must be exactly the declared register, count and
 // type; unused resources may be absent, and no cbuffer exists in this space. pbrSeen collects one bit per resource.
 static bool ValidatePbrSpotBinding( ID3D12ShaderReflection *reflection, const D3D12_SHADER_INPUT_BIND_DESC &binding, unsigned &pbrSeen )
 {
@@ -250,9 +250,9 @@ bool ValidateLightingShaderDX12( const D3D12_SHADER_BYTECODE &bytecode, bool pix
 		}
 		if ( binding.Space == DX12_PBR_REGISTER_SPACE || binding.Space == DX12_PROBE_REGISTER_SPACE )
 		{
-			// Backend-owned spaces, never material data. Space 5 is pixel-only; space 4 (ambient probes) may also be read by
-			// a vertex shader, exists only beside the lighting view block and selects the lighting root signature.
-			const bool stageOk = pixel || compute || ( vertex && binding.Space == DX12_PROBE_REGISTER_SPACE );
+			// Detail vertex lighting reads the projected table and cookies, never projected depth.
+			const bool stageOk = pixel || compute || ( vertex && ( binding.Space == DX12_PROBE_REGISTER_SPACE ||
+			    ( V_strcmp( binding.Name, "ProjectedLightDepth" ) && V_strcmp( binding.Name, "g_ProjectedCmpSampler" ) ) ) );
 			if ( !stageOk || !( binding.Space == DX12_PBR_REGISTER_SPACE ? ValidatePbrSpotBinding( reflection.Get(), binding, pbrSeen ) : ValidateProbeBinding( reflection.Get(), binding, probeSeen ) ) )
 			{
 				error = CUtlString( "PBR/probe resource binding/layout mismatch: " ) + binding.Name;

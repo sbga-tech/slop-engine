@@ -414,7 +414,7 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 		{
 			auto *native = GetShaderDynamicDX12( pShaderAPI );
 			static const auto waterColor = MakeStringToken( ssrdx12::kWaterColor );
-			if ( DX12HighresMap() && native->GetPassState().view != RenderViewDX12::Reflection )
+			if ( DX12HighresMap() )
 				selected = Variant::Enhanced;
 			else if ( !UsingFlashlight( params ) && native->HasSceneTexture( waterColor ) )
 				selected = Variant::SSR;

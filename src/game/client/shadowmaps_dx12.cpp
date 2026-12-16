@@ -3954,7 +3954,7 @@ uint32 VolumetricLightFlags( const LocalLight_t &local )
 
 bool ProjectedMirrorsWanted()
 {
-	return true; // Both map routes still have legacy additive receivers.
+	return !ShadowMapsDX12_Active();
 }
 
 bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )

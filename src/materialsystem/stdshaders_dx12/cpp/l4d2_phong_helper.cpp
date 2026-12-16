@@ -1,5 +1,6 @@
 // L4D2 material behavior using native DX12 programs.
 #include "BaseVSShaderDX12.h"
+#include "lightmappedgeneric_dx9_helper.h"
 #include "l4d2_phong_helper.h"
 #include "cpp_shader_constant_register_map.h"
 #include "renderparm.h"
@@ -80,6 +81,7 @@ void InitL4D2Phong( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const Ver
 class CL4D2PhongContext : public CBasePerMaterialContextData
 {
 public:
+	DX12ShadowmapSnapshot m_ShadowmapSnapshot;
 	CCommandBufferBuilder< CFixedCommandStorageBuffer< 800 > > m_Commands;
 	float m_Controls[4];
 };
@@ -155,6 +157,15 @@ void DrawL4D2Phong( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDy
 	CBasePerMaterialContextData **pContextDataPtr )
 {
 	bool bFlashlight = pShader->UsingFlashlight( params );
+	CL4D2PhongContext *pContext = static_cast<CL4D2PhongContext *>( *pContextDataPtr );
+	if ( !pContext )
+	{
+		pContext = new CL4D2PhongContext;
+		*pContextDataPtr = pContext;
+	}
+	bool bShadowmapReceiver;
+	if ( !pContext->m_ShadowmapSnapshot.Select( pShaderShadow != NULL, "Phong", bShadowmapReceiver ) ) return;
+	bShadowmapReceiver = bShadowmapReceiver && !bFlashlight;
 	bool bSelfIllum = !bFlashlight && IS_FLAG_SET( MATERIAL_VAR_SELFILLUM );
 	bool bSelfFresnel = bSelfIllum && GetIntParam( info.m_nSelfIllumFresnel, params, 0 );
 	bool bWrinkle = params[info.m_nBaseTexture]->IsTexture() && params[info.m_nWrinkle]->IsTexture();
@@ -249,7 +260,7 @@ void DrawL4D2Phong( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDy
 		SET_STATIC_PIXEL_SHADER_COMBO( BLENDTINTBYBASEALPHA, bBlendTint );
 		SET_STATIC_PIXEL_SHADER_COMBO( SHINYBLOOD, GetIntParam( info.m_nShinyBlood, params, 0 ) );
 		SET_STATIC_PIXEL_SHADER_COMBO( WORLD_NORMAL, 0 );
-		SET_STATIC_PIXEL_SHADER( l4d2_phong_ps51 );
+		DX12_SET_STATIC_PIXEL_SHADER( l4d2_phong_ps51, l4d2_phong_shadowmap_ps51 );
 		if ( bFlashlight )
 			pShader->FogToBlack();
 		else
@@ -257,12 +268,6 @@ void DrawL4D2Phong( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDy
 	}
 	else
 	{
-		CL4D2PhongContext *pContext = static_cast<CL4D2PhongContext *>( *pContextDataPtr );
-		if ( !pContext )
-		{
-			pContext = new CL4D2PhongContext;
-			*pContextDataPtr = pContext;
-		}
 		if ( pContext->m_bMaterialVarsChanged )
 			BuildPhongCommands( pShader, params, info, pContext, bSelfIllum, bSelfFresnel, bWrinkle, bDetail );
 		DX12ExecuteCommandBuffer( pShaderAPI, pContext->m_Commands.Base() );
@@ -360,7 +365,7 @@ void DrawL4D2Phong( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDy
 		SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITEWATERFOGTODESTALPHA, bWaterAlpha );
 		SET_DYNAMIC_PIXEL_SHADER_COMBO( NUM_LIGHTS, lights.m_nNumLights );
 		SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, bShadows );
-		SET_DYNAMIC_PIXEL_SHADER( l4d2_phong_ps51 );
+		DX12_SET_DYNAMIC_PIXEL_SHADER( l4d2_phong_ps51, l4d2_phong_shadowmap_ps51 );
 	}
 	pShader->Draw();
 }

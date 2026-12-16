@@ -11,6 +11,7 @@
 #include "screenspace_contact.hlsli"
 #include "pbr_light_record.hlsli"
 #include "pbr_local_shadow.hlsli"
+#include "projected_lighting.hlsli"
 
 // Modes: 0 Lambert, 1 squared half-Lambert, 2 three world-space bump bases, 3 Phong, 4 full-sphere detail gather
 // (no receiver cosine).
@@ -137,8 +138,92 @@ ShadowMapDirect ShadowMap_NoDirect()
 	d.sunVisibility = 1.0;
 	return d;
 }
-// Candidate records of the receiver's 16-pixel tile inside its view-depth bin, then range, cone, windowed radiance
-// and the chart comparison. One function for sun and locals; the caller owns fog and output scaling.
+// Gather the records shared by legacy receivers and the projected-only model twins.
+void ShadowMap_GatherRecords( ShadowMapReceiver r, ShadowMapShading s, bool projectedOnly, inout ShadowMapDirect d )
+{
+	// The runtime lights: the tile/bin cull, then the range, cone, window and angular tests, then the charts.
+	const uint tilesX = cShadowView1.x, tilesY = cShadowView1.y;
+	[branch] if ( tilesX > 0u && tilesY > 0u && cSunIdentity.z > 0u && cShadowView1.z > 0u )
+	{
+		const uint2 tile = uint2( max( ( r.screenPos - cShadowViewport.xy ) * ( 1.0 / DX12_SHADOW_TILE_PIXELS ), 0.0 ) );
+		[branch] if ( tile.x < tilesX && tile.y < tilesY )
+		{
+			const float viewDepth = dot( r.positionWS - cEyePosition.xyz, cViewForward.xyz );
+			PBRLightCull cull = PBR_BeginLightCull( tile, viewDepth, tilesX, cSunIdentity.z, asfloat( cSunIdentity.w ) );
+			[branch] if ( cull.first <= cull.last )
+			{
+				uint samples = 0;
+				const uint firstWord = PBR_LightCullFirstWord( cull ), lastWord = PBR_LightCullLastWord( cull );
+				[loop] for ( uint word = firstWord; word <= lastWord; ++word )
+				{
+					uint bits = PBR_LightCullWord( cull, word );
+					[loop] while ( bits != 0u )
+					{
+						const uint index = ( word << 5u ) + firstbitlow( bits );
+						bits &= bits - 1u;
+						// Row 0: origin and cull radius.
+						float4 originRadius = g_LightRecords[index].originRadius;
+						float3 offset;
+						float distanceSquared;
+						if ( !PBR_LightInRange( originRadius, r.positionWS, offset, distanceSquared ) )
+							continue;
+						// Row 1: the cone (a point light passes).
+						float4 axisOuter = g_LightRecords[index].axisOuter;
+						float coneDot;
+						if ( !PBR_LightInCone( axisOuter, offset * rsqrt( distanceSquared ), coneDot ) )
+							continue;
+						uint slots = g_LightRecords[index].slots;
+						bool projected = ( slots & PBR_LIGHT_SLOT_PROJECTED ) != 0;
+						if ( projectedOnly && !projected ) continue;
+						PBRLightRecord light;
+						light.originRadius = originRadius;
+						light.axisOuter = axisOuter;
+						light.radianceInner = g_LightRecords[index].radianceInner;
+						light.attenuationExp = g_LightRecords[index].attenuationExp;
+						light.capFade = g_LightRecords[index].capFade;
+						light.slots = slots;
+						float3 radiance;
+						float shadowAtten = 0.0;
+						[branch] if ( projected )
+						{
+							uint row = uint( light.capFade.y );
+							float2 uv;
+							if ( !( uint( g_ProjectedLights[row].slotsFlags.z ) & r.receiverClass ) ||
+								!DX12_ProjectedWindow( row, r.positionWS, uv ) ) continue;
+							PBRSpotGpu spot = g_ProjectedLights[row];
+							float3 direction;
+							float distanceToLight;
+							if ( !DX12_ProjectedIncident( spot, r.positionWS, uv, direction, distanceToLight, radiance ) ) continue;
+							shadowAtten = spot.attnShadow.z;
+						}
+						else radiance = PBR_LightRadiance( light, distanceSquared, coneDot );
+						[branch] if ( any( radiance != 0.0 ) )
+						{
+							float3 L = offset * rsqrt( distanceSquared );
+							float angular = ShadowMap_Angular( s.mode, L, s.N, s.basis1, s.basis2, s.weights, s.E, s.exponent );
+							float specularAngular = s.specular ? ShadowMap_SpecularAngular( s, L ) : 0.0;
+							[branch] if ( angular > 0.0 || specularAngular > 0.0 )
+							{
+								const bool contact = s.mode != 4 && r.noScreenMasks == 0;
+								float visibility = PBR_LocalVisibility( index, light, light.slots, r.positionWS,
+									r.planeNormalWS, r.screenPos, true, contact, samples );
+								visibility = lerp( visibility, 1.0, shadowAtten );
+								if ( angular > 0.0 ) d.diffuse += radiance * angular * visibility;
+								if ( specularAngular > 0.0 ) d.specular += radiance * specularAngular * visibility;
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+ShadowMapDirect ShadowMap_GatherProjected( ShadowMapReceiver r, ShadowMapShading s )
+{
+	ShadowMapDirect d = ShadowMap_NoDirect();
+	ShadowMap_GatherRecords( r, s, true, d );
+	return d;
+}
 ShadowMapDirect ShadowMap_GatherDirect( ShadowMapReceiver r, ShadowMapShading s )
 {
 	ShadowMapDirect d = ShadowMap_NoDirect();
@@ -174,70 +259,13 @@ ShadowMapDirect ShadowMap_GatherDirect( ShadowMapReceiver r, ShadowMapShading s 
 			if ( specularAngular > 0.0 ) d.specular += cSunRadiance.rgb * specularAngular * d.sunVisibility;
 		}
 	}
-	// The runtime lights: the tile/bin cull, then the range, cone, window and angular tests, then the charts.
-	const uint tilesX = cShadowView1.x, tilesY = cShadowView1.y;
-	[branch] if ( tilesX > 0u && tilesY > 0u && cSunIdentity.z > 0u && cShadowView1.z > 0u )
-	{
-		const uint2 tile = uint2( max( ( r.screenPos - cShadowViewport.xy ) * ( 1.0 / DX12_SHADOW_TILE_PIXELS ), 0.0 ) );
-		[branch] if ( tile.x < tilesX && tile.y < tilesY )
-		{
-			const float viewDepth = dot( r.positionWS - cEyePosition.xyz, cViewForward.xyz );
-			PBRLightCull cull = PBR_BeginLightCull( tile, viewDepth, tilesX, cSunIdentity.z, asfloat( cSunIdentity.w ) );
-			[branch] if ( cull.first <= cull.last )
-			{
-				uint samples = 0;
-				const uint firstWord = PBR_LightCullFirstWord( cull ), lastWord = PBR_LightCullLastWord( cull );
-				[loop] for ( uint word = firstWord; word <= lastWord; ++word )
-				{
-					uint bits = PBR_LightCullWord( cull, word );
-					[loop] while ( bits != 0u )
-					{
-						const uint index = ( word << 5u ) + firstbitlow( bits );
-						bits &= bits - 1u;
-						// Row 0: origin and cull radius.
-						float4 originRadius = g_LightRecords[index].originRadius;
-						float3 offset;
-						float distanceSquared;
-						if ( !PBR_LightInRange( originRadius, r.positionWS, offset, distanceSquared ) )
-							continue;
-						// Row 1: the cone (a point light passes).
-						float4 axisOuter = g_LightRecords[index].axisOuter;
-						float coneDot;
-						if ( !PBR_LightInCone( axisOuter, offset * rsqrt( distanceSquared ), coneDot ) )
-							continue;
-						PBRLightRecord light;
-						light.originRadius = originRadius;
-						light.axisOuter = axisOuter;
-						light.radianceInner = g_LightRecords[index].radianceInner;
-						light.attenuationExp = g_LightRecords[index].attenuationExp;
-						light.capFade = g_LightRecords[index].capFade;
-						light.slots = g_LightRecords[index].slots;
-						float3 radiance = PBR_LightRadiance( light, distanceSquared, coneDot );
-						[branch] if ( any( radiance != 0.0 ) )
-						{
-							float3 L = offset * rsqrt( distanceSquared );
-							float angular = ShadowMap_Angular( s.mode, L, s.N, s.basis1, s.basis2, s.weights, s.E, s.exponent );
-							float specularAngular = s.specular ? ShadowMap_SpecularAngular( s, L ) : 0.0;
-							[branch] if ( angular > 0.0 || specularAngular > 0.0 )
-							{
-								const bool contact = s.mode != 4 && r.noScreenMasks == 0;
-								float visibility = PBR_LocalVisibility( index, light, light.slots, r.positionWS,
-									r.planeNormalWS, r.screenPos, true, contact, samples );
-								if ( angular > 0.0 ) d.diffuse += radiance * angular * visibility;
-								if ( specularAngular > 0.0 ) d.specular += radiance * specularAngular * visibility;
-							}
-						}
-					}
-				}
-			}
-		}
-	}
+	ShadowMap_GatherRecords( r, s, false, d );
 	return d;
 }
 // Detail sprite point receiver, evaluated once per sprite in the vertex stage (dx12_detailshadowlit_vs51): the gather
 // point and orientation are per-sprite constants, so there is no derivative plane, and the sprite origin's scene
 // pixel selects the light tile and the filter dither rotation.
-float3 ShadowMap_DetailDirect( float3 lightingOriginWS, float3 orientationNormalWS, float2 pixelXY )
+float3 ShadowMap_DetailDirect( float3 lightingOriginWS, float3 orientationNormalWS, float2 pixelXY, bool hasProbe )
 {
 	ShadowMapReceiver r;
 	r.positionWS = lightingOriginWS;
@@ -248,8 +276,11 @@ float3 ShadowMap_DetailDirect( float3 lightingOriginWS, float3 orientationNormal
 	r.bakedSunVisibility = 1.0;
 	r.bakedSunDilated = 1.0;
 	r.noScreenMasks = 0;
+	r.receiverClass = DX12_PBR_LIGHT_MODELS;
 	ShadowMapShading s = ShadowMap_ShadeLambert( orientationNormalWS );
 	s.mode = 4;
+	// The VRAD fallback already contains the static direct light, but never runtime projectors.
+	[branch] if ( !hasProbe ) return ShadowMap_GatherProjected( r, s ).diffuse;
 	ShadowMapDirect d = ShadowMap_GatherDirect( r, s );
 	return d.diffuse;
 }
@@ -257,9 +288,14 @@ float3 ShadowMap_DetailDirect( float3 lightingOriginWS, float3 orientationNormal
 // any other, and the writer no longer joins a face or a prop.
 ShadowMapReceiver ShadowMap_BeginLightmappedReceiver( float3 positionWS, float3 vertexNormalWS, float2 svPositionXY, float2 baseLightmapUV )
 {
-	return ShadowMap_BeginReceiver( positionWS, vertexNormalWS, svPositionXY );
+	ShadowMapReceiver r = ShadowMap_BeginReceiver( positionWS, vertexNormalWS, svPositionXY );
+	r.receiverClass = DX12_PBR_LIGHT_WORLD;
+	return r;
 }
-void ShadowMap_SetBakedFace( inout ShadowMapReceiver r, uint faceId, float2 q, uint eligible, uint bakedDirectEligible, uint2 unbakedLocalRange ) {}
+void ShadowMap_SetBakedFace( inout ShadowMapReceiver r, uint faceId, float2 q, uint eligible, uint bakedDirectEligible, uint2 unbakedLocalRange )
+{
+	r.receiverClass = DX12_PBR_LIGHT_WORLD;
+}
 void ShadowMap_SetBakedProp( inout ShadowMapReceiver r, uint primitiveId ) {}
 
 float3 ShadowMap_DebugCascadeColor( uint cascade )

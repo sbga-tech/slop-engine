@@ -1679,10 +1679,10 @@ private:
 	void SetPixelBinding( uint32 slot, uint32 space, const PixelBindingDX12 &binding );
 	void RememberSceneSrv( DescriptorRangeDX12 table, UINT slot, ID3D12Resource *resource,
 	    const D3D12_SHADER_RESOURCE_VIEW_DESC &view, D3D12_CPU_DESCRIPTOR_HANDLE source = {} );
-	bool PrepareMaterialSceneBindings( const ShaderRecordDX12 *shader, const RenderTargetBindingDX12 &targets,
+	bool PrepareMaterialSceneBindings( const ShaderRecordDX12 *shader, const ShaderRecordDX12 *vs, const RenderTargetBindingDX12 &targets,
 	    CPipelineCacheDX12::BindingInputDX12 &input );
 	bool ResolvePixelBinding( const PixelBindingDX12 &input, const RenderTargetBindingDX12 &targets,
-	    ResolvedComputeViewDX12 &out );
+	    ResolvedComputeViewDX12 &out, bool projected );
 
 	struct ComputeRecordingDX12
 	{

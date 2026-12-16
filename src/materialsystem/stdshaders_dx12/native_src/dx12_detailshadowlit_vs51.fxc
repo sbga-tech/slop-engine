@@ -55,12 +55,13 @@ VS_OUTPUT main( VS_INPUT i )
 	float2 ndc = originClip.xy / originClip.w;
 	float2 pixel = cShadowViewport.xy + float2( ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5 ) / cShadowViewport.zw;
 	pixel = clamp( pixel, cShadowViewport.xy, cShadowViewport.xy + 1.0 / cShadowViewport.zw - 1.0 );
-	const float3 direct = ShadowMap_DetailDirect( i.lightingOrigin.xyz, i.lightingNormal.xyz, pixel );
 	const float3 up = dot( i.lightingNormal.xyz, i.lightingNormal.xyz ) > 1e-8 ? normalize( i.lightingNormal.xyz ) : float3( 0, 0, 1 );
 	// Probes are sampled half a probe spacing above the gather point: the blade's air, not the ground boundary.
 	const float3 probePoint = i.lightingOrigin.xyz + up * ( cProbeBricks.w != 0 ? 0.5 / cProbeOrigin.w : 0.0 );
 	ProbeSH probe;
-	o.light = Probe_Decode( probePoint, up, probe ) ? Probe_IrradianceSoft( probe, up ) + direct : GammaToLinear( i.color.rgb );
+	bool hasProbe = Probe_Decode( probePoint, up, probe );
+	o.light = hasProbe ? Probe_IrradianceSoft( probe, up ) : GammaToLinear( i.color.rgb );
+	o.light += ShadowMap_DetailDirect( i.lightingOrigin.xyz, i.lightingNormal.xyz, pixel, hasProbe );
 #endif
 	o.eyePosition = cEyePos;
 	o.worldPositionZ = float4( worldPosition, dot( float4( worldPosition, 1 ), cViewProjZ ) );

@@ -1,5 +1,6 @@
 // L4D2 material behavior using native DX12 programs.
 #include "BaseVSShaderDX12.h"
+#include "lightmappedgeneric_dx9_helper.h"
 #include "l4d2_vertexlitgeneric_helper.h"
 #include "l4d2_phong_helper.h"
 #include "renderparm.h"
@@ -150,6 +151,7 @@ void InitL4D2VertexLitGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params
 class CL4D2GenericContext : public CBasePerMaterialContextData
 {
 public:
+	DX12ShadowmapSnapshot m_ShadowmapSnapshot;
 	CCommandBufferBuilder< CFixedCommandStorageBuffer< 800 > > m_Commands;
 };
 
@@ -223,6 +225,15 @@ void DrawL4D2VertexLitGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params
 		return;
 	}
 	bool flashlight = pShader->UsingFlashlight( params );
+	CL4D2GenericContext *pContext = static_cast<CL4D2GenericContext *>( *pContextDataPtr );
+	if ( !pContext )
+	{
+		pContext = new CL4D2GenericContext;
+		*pContextDataPtr = pContext;
+	}
+	bool bShadowmapReceiver;
+	if ( !pContext->m_ShadowmapSnapshot.Select( pShaderShadow != NULL, "VertexLitGeneric", bShadowmapReceiver ) ) return;
+	bShadowmapReceiver = bShadowmapReceiver && !flashlight && bVertexLitGeneric;
 	int tree = GetIntParam( info.m_nTreeSway, params, 0 );
 	bool detail = !tree && params[info.m_nDetail]->IsTexture();
 	bool self = !flashlight && IS_FLAG_SET( MATERIAL_VAR_SELFILLUM );
@@ -334,7 +345,7 @@ void DrawL4D2VertexLitGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params
 			SET_STATIC_PIXEL_SHADER_COMBO( DETAIL_BLEND_MODE, detailMode );
 			SET_STATIC_PIXEL_SHADER_COMBO( FLASHLIGHTDEPTHFILTERMODE, filter );
 			SET_STATIC_PIXEL_SHADER_COMBO( BLENDTINTBYBASEALPHA, blendTint );
-			SET_STATIC_PIXEL_SHADER( l4d2_vertexlit_and_unlit_generic_bump_ps51 );
+			DX12_SET_STATIC_PIXEL_SHADER( l4d2_vertexlit_and_unlit_generic_bump_ps51, l4d2_vertexlit_and_unlit_generic_bump_shadowmap_ps51 );
 		}
 		else
 		{
@@ -368,7 +379,7 @@ void DrawL4D2VertexLitGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params
 			SET_STATIC_PIXEL_SHADER_COMBO( BLENDTINTBYBASEALPHA, blendTint );
 			SET_STATIC_PIXEL_SHADER_COMBO( ENVMAPFRESNEL, envmap && GetFloatParam( info.m_nEnvmapFresnel, params, 0 ) != 0 );
 			SET_STATIC_PIXEL_SHADER_COMBO( PIXELFOG, pixelFog );
-			SET_STATIC_PIXEL_SHADER( l4d2_vertexlit_and_unlit_generic_ps51 );
+			DX12_SET_STATIC_PIXEL_SHADER( l4d2_vertexlit_and_unlit_generic_ps51, l4d2_vertexlit_and_unlit_generic_shadowmap_ps51 );
 		}
 		if ( flashlight )
 			pShader->FogToBlack();
@@ -377,12 +388,6 @@ void DrawL4D2VertexLitGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params
 	}
 	else
 	{
-		CL4D2GenericContext *pContext = static_cast<CL4D2GenericContext *>( *pContextDataPtr );
-		if ( !pContext )
-		{
-			pContext = new CL4D2GenericContext;
-			*pContextDataPtr = pContext;
-		}
 		if ( pContext->m_bMaterialVarsChanged )
 			BuildGenericCommands( pShader, params, info, pContext, detail, envmap, self, envmask, tree != 0 );
 		DX12ExecuteCommandBuffer( pShaderAPI, pContext->m_Commands.Base() );
@@ -462,7 +467,7 @@ void DrawL4D2VertexLitGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params
 			fog[1] = 1.0f / (range.y - range.x);
 		}
 		DX12SetPixelShaderConstant( 19, fog );
-		float controls[4] = { 0, 0, 0, vertexAlpha ? 1.0f : 0.0f };
+		float controls[4] = { halfLambert ? 1.0f : 0.0f, 0, 0, vertexAlpha ? 1.0f : 0.0f };
 		DX12SetPixelShaderConstant( 12, controls );
 		float modulation[4];
 		pShader->ComputeModulationColor( modulation );
@@ -496,7 +501,7 @@ void DrawL4D2VertexLitGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( NUM_LIGHTS, lights.m_nNumLights );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( AMBIENT_LIGHT, lights.m_bAmbientLight );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, shadows );
-			SET_DYNAMIC_PIXEL_SHADER( l4d2_vertexlit_and_unlit_generic_bump_ps51 );
+			DX12_SET_DYNAMIC_PIXEL_SHADER( l4d2_vertexlit_and_unlit_generic_bump_ps51, l4d2_vertexlit_and_unlit_generic_bump_shadowmap_ps51 );
 		}
 		else
 		{
@@ -510,7 +515,7 @@ void DrawL4D2VertexLitGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params
 			DECLARE_DYNAMIC_PIXEL_SHADER( l4d2_vertexlit_and_unlit_generic_ps51 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITEWATERFOGTODESTALPHA, waterAlpha );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, shadows );
-			SET_DYNAMIC_PIXEL_SHADER( l4d2_vertexlit_and_unlit_generic_ps51 );
+			DX12_SET_DYNAMIC_PIXEL_SHADER( l4d2_vertexlit_and_unlit_generic_ps51, l4d2_vertexlit_and_unlit_generic_shadowmap_ps51 );
 		}
 	}
 	pShader->Draw();

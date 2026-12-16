@@ -112,6 +112,7 @@ float4 main(PSIn i
     float3 highresNormal = dot(i.worldNormal.xyz, i.worldNormal.xyz) > 1e-12 ? normalize(i.worldNormal.xyz)
         : normalize(cross(ddx(i.worldPosition.xyz), ddy(i.worldPosition.xyz))) * (front ? 1 : -1);
     ShadowMapReceiver smr = ShadowMap_BeginReceiver(i.worldPosition.xyz, highresNormal, i.pos.xy);
+    smr.receiverClass = DX12_PBR_LIGHT_WORLD;
     ShadowMap_SetBakedSun(smr, hlr.sun, hlr.sunDilated);
     ShadowMapDirect fixedDirect = ShadowMap_GatherDirect(smr, ShadowMap_ShadeLambert(highresNormal));
     float3 fixedDirectRGB = 0;

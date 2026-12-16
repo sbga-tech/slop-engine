@@ -35,6 +35,7 @@ float4 main(PS_INPUT i) : SV_Target0
 {
     float3 normal = normalize(i.worldNormal);
     ShadowMapReceiver receiver = ShadowMap_BeginReceiver(i.worldPositionZ.xyz, normal, i.position.xy);
+    receiver.receiverClass = DX12_PBR_LIGHT_WORLD;
     HlightReceiver highres = HighresLightmap_Begin(i.baseLightmapUV, i.vertexLightmapUV);
     ShadowMap_SetBakedSun(receiver, highres.sun, highres.sunDilated);
     ShadowMapDirect direct = ShadowMap_GatherDirect(receiver, ShadowMap_ShadeLambert(normal));

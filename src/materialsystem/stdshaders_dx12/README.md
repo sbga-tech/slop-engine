@@ -183,10 +183,9 @@ Partial `genmat.py <slice>...` runs retain the first pair-table slice as the uni
 - Feature detail sprites (`DX12_DetailShadowLit`) are lit once per sprite in the vertex shader, at the authored
   gather point all four card vertices share. Where the ambient probe grid covers that point, the light is the soft
   probe lobe around the authored up vector (`Probe_IrradianceSoft`, as for thin foliage) plus the runtime direct
-  gather (sun and locals with their realtime shadows). Outside probe coverage it is the retained VRAD detail color,
-  gamma-decoded and without runtime direct, because that color already holds its baked direct light. Adding both
-  had made sun-lit grass in tree shade glow. The probe table, its constants and its sampler are therefore visible to
-  every stage, and the probe volumes are kept in pixel + non-pixel shader-resource state. The pixel stage multiplies the
+  gather (sun, locals and projectors with their realtime shadows). Outside probe coverage the gamma-decoded VRAD
+  color already holds baked direct light, so only projected lights are added. Probe volumes, the projected-light
+  table and cookies are visible to vertex and pixel shaders and use both shader-resource states. The pixel stage multiplies the
   flat light by sRGB-decoded albedo and gamma-to-linear material tint. It uses `TONEMAP_SCALE_LINEAR` and standard
   sRGB output state; it must not gamma-encode RGB before the linear HDR target. Alpha/cutout and shadow-depth
   behavior are unchanged.
@@ -215,17 +214,17 @@ Partial `genmat.py <slice>...` runs retain the first pair-table slice as the uni
 
 The client marks planar water reflection and refraction views with `INT_RENDERPARM_DX12_VIEW_FLAGS`
 (`CBaseWorldView::DrawExecute`); the DX12 backend reads these explicit bits instead of guessing from the camera or
-target. Reflection views are cheap: world surfaces take the original BSP lightmap route instead of the
-high-resolution receiver path, and the lighting constants carry `DX12_SHADOW_VIEW_UNSHADOWED`, so runtime-light
-visibility is one with no shadow-map or contact-ray sampling while the selected runtime lights still light models
-and props. They stay outside the main view's PBR G-buffer/two-pass bracket, and screen-space contacts, GTAO, SSR and
+target. Enhanced reflections use the same atlas, probe and projected-light receivers as the main view, including
+world surfaces visible only in the reflection. The lighting constants carry `DX12_SHADOW_VIEW_UNSHADOWED`, so
+visibility is one without shadow-map or contact-ray sampling. Reflections stay outside the main view's PBR
+G-buffer/two-pass bracket, and screen-space contacts, GTAO, SSR and
 volumetrics run only in the main scene bracket, so SSR never replaces a water surface's planar reflection.
 Refraction views keep the full-quality path because they are seen almost directly through shallow water.
 
 The game-owned L4D2 water pixel shader (`l4d2_water_ps20b`, `stdshaders/l4d2_water.cpp`) has an explicit native
 high-resolution twin (`l4d2_water_highres_{vs,ps}51`). On enhanced maps the backend routes **every** combo of the
 legacy `l4d2_water_{vs20,ps20b}` names to these twins (`ResolveActiveNamedShader`), not only the lightmap-reading
-cells; reflection views and shadow passes keep the legacy program. Sampler 3 remains the lightmap role, and the
+cells; shadow passes keep the legacy program. Sampler 3 remains the lightmap role, and the
 three reflection-with-base samples join the enhanced atlas and selected direct-light receiver.
 
 ### Physically based L4D2 water

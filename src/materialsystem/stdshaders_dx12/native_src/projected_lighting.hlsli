@@ -37,7 +37,7 @@ bool DX12_ProjectedIncident( PBRSpotGpu light, float3 P, float2 uv, out float3 L
 	L = toLight / max( distanceToLight, 1e-4 );
 	float d = max( distanceToLight, 1.0 );
 	float attenuation = saturate( light.colorConst.w + light.attnShadow.x / d + light.attnShadow.y / ( d * d ) ) *
-		RemapValClamped( d, light.originFar.w, 0.6 * light.originFar.w, 0.0, 1.0 );
+		saturate( ( light.originFar.w - d ) / ( 0.4 * light.originFar.w ) );
 	incidentRGB = light.colorConst.rgb * attenuation *
 		g_ProjectedCookies[NonUniformResourceIndex( light.slotsFlags.x )].SampleLevel( g_CookieSampler, uv, 0 ).rgb;
 	return max( incidentRGB.r, max( incidentRGB.g, incidentRGB.b ) ) > 0.0;

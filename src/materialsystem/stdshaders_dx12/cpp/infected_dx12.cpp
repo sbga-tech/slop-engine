@@ -1,5 +1,6 @@
 // L4D2 material behavior using native DX12 programs.
 #include "BaseVSShaderDX12.h"
+#include "lightmappedgeneric_dx9_helper.h"
 #include "pbr_helper.h"
 #include "infected_vs51.inc"
 #include "infected_ps51.inc"
@@ -206,10 +207,11 @@ BEGIN_VS_SHADER( Infected_DX9, "L4D2 infected" )
 		DX12SetPixelShaderConstant( 8, vRegion[1] );
 	}
 
-	void DrawInfected( IMaterialVar **params, IShaderDynamicAPI *pShaderAPI, IShaderShadow *pShaderShadow, VertexCompressionType_t vertexCompression, bool bFlashlight )
+	void DrawInfected( IMaterialVar **params, IShaderDynamicAPI *pShaderAPI, IShaderShadow *pShaderShadow, VertexCompressionType_t vertexCompression, bool bFlashlight, bool bShadowmapReceiver )
 	{
 		g_DX12Constants.shadowmapPassAdmitted = true;
 		const bool bDepthOnly = params[RTTSHADOWBUILD]->GetIntValue() != 0;
+		bShadowmapReceiver = bShadowmapReceiver && !bFlashlight && !bDepthOnly;
 		const bool bNoVariation = params[DISABLEVARIATION]->GetIntValue() != 0 && !bDepthOnly;
 		const bool bBump = bNoVariation && params[BUMPMAP]->IsTexture() && !g_pConfig->m_bFastNoBump;
 		const bool bDetail = params[DETAIL]->IsTexture() && !bNoVariation && !bDepthOnly;
@@ -284,7 +286,7 @@ BEGIN_VS_SHADER( Infected_DX9, "L4D2 infected" )
 			SET_STATIC_PIXEL_SHADER_COMBO( DISABLEVARIATION, bNoVariation );
 			SET_STATIC_PIXEL_SHADER_COMBO( SHINYBLOOD, bShinyBlood );
 			SET_STATIC_PIXEL_SHADER_COMBO( BUMP, bBump );
-			SET_STATIC_PIXEL_SHADER( infected_ps51 );
+			DX12_SET_STATIC_PIXEL_SHADER( infected_ps51, infected_shadowmap_ps51 );
 		}
 		else
 		{
@@ -347,7 +349,7 @@ BEGIN_VS_SHADER( Infected_DX9, "L4D2 infected" )
 			DECLARE_DYNAMIC_PIXEL_SHADER( infected_ps51 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( NUM_LIGHTS, bDepthOnly || bFlashlight ? 0 : lightState.m_nNumLights );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, bFlashlightShadows );
-			SET_DYNAMIC_PIXEL_SHADER( infected_ps51 );
+			DX12_SET_DYNAMIC_PIXEL_SHADER( infected_ps51, infected_shadowmap_ps51 );
 
 			SetAmbientCubeDynamicStateVertexShader();
 			if ( !bFlashlight )
@@ -396,13 +398,15 @@ BEGIN_VS_SHADER( Infected_DX9, "L4D2 infected" )
 
 	SHADER_DRAW
 	{
+		bool bShadowmapReceiver;
+		if ( !DX12ShadowmapReceiverSnapshot( pContextDataPtr, pShaderShadow, "Infected", bShadowmapReceiver ) ) return;
 		const bool bFlashlight = UsingFlashlight( params ) && !params[RTTSHADOWBUILD]->GetIntValue();
 		if ( bFlashlight )
 		{
-			DrawInfected( params, pShaderAPI, pShaderShadow, vertexCompression, false );
+			DrawInfected( params, pShaderAPI, pShaderShadow, vertexCompression, false, bShadowmapReceiver );
 			if ( pShaderShadow ) SetInitialShadowState();
 		}
-		DrawInfected( params, pShaderAPI, pShaderShadow, vertexCompression, bFlashlight );
+		DrawInfected( params, pShaderAPI, pShaderShadow, vertexCompression, bFlashlight, bShadowmapReceiver );
 	}
 END_SHADER
 

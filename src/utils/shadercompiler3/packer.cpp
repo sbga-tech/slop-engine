@@ -635,7 +635,7 @@ void validateProbeBinding(const D3D12_SHADER_INPUT_BIND_DESC &b, const std::stri
 	if (!valid || (seen & bit)) throw std::runtime_error("Probe resource contract mismatch: " + logical + "." + b.Name);
 	seen |= bit;
 }
-// Space 4 is backend-owned; space 5 binds client-published projected light scene resources in the pixel stage.
+// Space 4 is backend-owned; space 5 binds client-published projectors, including vertex-lit detail sprites.
 // Space-4 bindings go through validateProbeBinding.
 // Space 5 contains ProjectedLightTable, ProjectedLightCookie and ProjectedLightDepth, plus the two static samplers.
 // Reflection contains only retained resources, so any subset may appear, but every retained binding must match.
@@ -645,14 +645,15 @@ void validateProbePbrResources(ID3D12ShaderReflection *reflection, const D3D12_S
 		D3D12_SHADER_INPUT_BIND_DESC b{};
 		if (FAILED(reflection->GetResourceBindingDesc(i, &b))) throw std::runtime_error("PBR binding reflection failed");
 		if (b.Space != DX12_PROBE_REGISTER_SPACE && b.Space != DX12_PBR_REGISTER_SPACE) continue;
-		if (stage != VcsStage::Pixel && stage != VcsStage::Compute &&
-			!(stage == VcsStage::Vertex && b.Space == DX12_PROBE_REGISTER_SPACE))
+		if (stage != VcsStage::Pixel && stage != VcsStage::Compute && stage != VcsStage::Vertex)
 			throw std::runtime_error("Space-" + std::to_string(b.Space) + " resource outside its stage: " + logical + "." + b.Name);
 		if (b.Space == DX12_PROBE_REGISTER_SPACE) { validateProbeBinding(b, logical, probeSeen); continue; }
 		if (b.Type == D3D_SIT_CBUFFER) throw std::runtime_error("Space-5 cbuffer rejected: " + logical + "." + b.Name);
 		const bool lights = !strcmp(b.Name, "ProjectedLightTable"), cookies = !strcmp(b.Name, "ProjectedLightCookie"),
 			depth = !strcmp(b.Name, "ProjectedLightDepth"), linear = !strcmp(b.Name, "g_CookieSampler"),
 			comparison = !strcmp(b.Name, "g_ProjectedCmpSampler");
+		if (stage == VcsStage::Vertex && (depth || comparison))
+			throw std::runtime_error("Vertex projected depth binding: " + logical + "." + b.Name);
 		bool valid = false;
 		if (lights)
 			valid = b.Type == D3D_SIT_STRUCTURED && b.BindPoint == DX12_PBR_T_LIGHTS && b.BindCount == 1 && b.Dimension == D3D_SRV_DIMENSION_BUFFER &&

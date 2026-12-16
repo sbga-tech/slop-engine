@@ -1307,8 +1307,7 @@ ShaderRecordDX12 *CShaderAPIDX12::ResolveActiveNamedShader( bool bPixel, int nDy
 	m_BoundNamedCombos[bPixel ? 1 : 0] = nullptr;
 	const char *pszName = ( bPixel ? m_ActiveSnapshot.pixelShaderName : m_ActiveSnapshot.vertexShaderName ).c_str();
 	const int nStaticIndex = bPixel ? m_ActiveSnapshot.staticPixelIndex : m_ActiveSnapshot.staticVertexIndex;
-	if ( m_pDevice && m_pDevice->Highres().EnhancedMap() && !ShadowCasterPassActive() &&
-	    m_PassState.view != RenderViewDX12::Reflection )
+	if ( m_pDevice && m_pDevice->Highres().EnhancedMap() && !ShadowCasterPassActive() )
 	{
 		// The snapshot fixes shader names, static combos and cutout state. The
 		// only additional routing input is early depth (PS) or receiver ABI (VS).
@@ -1691,10 +1690,8 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 		return;
 	const bool opaqueCaster = shadowPass && !m_ActiveSnapshot.alphaTest;
 	const bool cheapAuxiliary = m_PassState.view == RenderViewDX12::Reflection;
-	// Auxiliary water views deliberately use the original BSP lightmap route.
-	// Their native highres receiver would pay for the full baked/probe/shadow
-	// path a second time and would not improve the reflection image.
-	const bool highresMap = m_pDevice->Highres().EnhancedMap() && !cheapAuxiliary;
+	// Planar reflections use the same atlas receivers with the unshadowed auxiliary tables.
+	const bool highresMap = m_pDevice->Highres().EnhancedMap();
 	if ( highresMap && m_pDevice->Highres().Rejected() )
 		return;
 	if ( m_bHighresNamedRoute != highresMap )
@@ -3080,7 +3077,7 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 		Warning( "Probe draw rejected: vertex=%s pixel=%s\n", m_ActiveSnapshot.vertexShaderName.c_str(), m_ActiveSnapshot.pixelShaderName.c_str() );
 		return;
 	}
-	if ( !PrepareMaterialSceneBindings( psRecord, target, bindingInput ) )
+	if ( !PrepareMaterialSceneBindings( psRecord, vsRecord, target, bindingInput ) )
 		return;
 	bindingInput.instanceTransforms = m_CasterEmit.active ? m_CasterEmit.transforms : m_PropInstances.transforms;
 	{

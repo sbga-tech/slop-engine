@@ -73,6 +73,9 @@ static const float2 g_ShadowPCFOffsets[4] =
 
 // The sun receiver of a deferred pixel: position, the plane normal rebuilt from depth, the vertex normal for the
 // terminator offset, the baked sun scalar and its dilation, and the viewport pixel for the contact mask.
+#define DX12_PBR_LIGHT_WORLD 1u
+#define DX12_PBR_LIGHT_MODELS 2u
+
 struct ShadowMapReceiver
 {
 	float3 positionWS;
@@ -84,6 +87,7 @@ struct ShadowMapReceiver
 	// 1: this surface is not in the scene depth the contact masks were traced from (water drawn after the opaque
 	// pass); a mask texel there belongs to whatever is behind it.
 	uint noScreenMasks;
+	uint receiverClass;
 };
 
 // The plane normal is translation invariant, so its derivatives may come from any translate of positionWS. Far from
@@ -107,6 +111,7 @@ ShadowMapReceiver ShadowMap_BeginReceiverRelative( float3 positionWS, float3 rel
 	r.bakedSunVisibility = 1.0;
 	r.bakedSunDilated = 1.0;
 	r.noScreenMasks = 0;
+	r.receiverClass = DX12_PBR_LIGHT_MODELS;
 	return r;
 }
 ShadowMapReceiver ShadowMap_BeginReceiver( float3 positionWS, float3 vertexNormalWS, float2 svPositionXY )

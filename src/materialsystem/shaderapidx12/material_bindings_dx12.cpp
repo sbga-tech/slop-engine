@@ -80,7 +80,7 @@ void CShaderAPIDX12::RememberSceneSrv( DescriptorRangeDX12 table, UINT slot, ID3
 }
 
 bool CShaderAPIDX12::ResolvePixelBinding( const PixelBindingDX12 &input, const RenderTargetBindingDX12 &targets,
-    ResolvedComputeViewDX12 &out )
+    ResolvedComputeViewDX12 &out, bool projected )
 {
 	if ( input.texture )
 	{
@@ -93,6 +93,8 @@ bool CShaderAPIDX12::ResolvePixelBinding( const PixelBindingDX12 &input, const R
 		return true;
 
 	auto state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	// The same cached space-5 table serves both pixel and detail vertex gathers.
+	if ( projected ) state |= D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 	if ( out.resource == targets.depth )
 	{
 		const UINT plane = out.firstSubresource / ( out.arrayStride * out.arrayCount );
@@ -119,10 +121,10 @@ bool CShaderAPIDX12::ResolvePixelBinding( const PixelBindingDX12 &input, const R
 	return true;
 }
 
-bool CShaderAPIDX12::PrepareMaterialSceneBindings( const ShaderRecordDX12 *shader, const RenderTargetBindingDX12 &targets,
+bool CShaderAPIDX12::PrepareMaterialSceneBindings( const ShaderRecordDX12 *shader, const ShaderRecordDX12 *vs, const RenderTargetBindingDX12 &targets,
     CPipelineCacheDX12::BindingInputDX12 &input )
 {
-	const uint32 projectedMask = shader ? shader->projectedSceneMask : 0;
+	const uint32 projectedMask = ( shader ? shader->projectedSceneMask : 0 ) | ( vs ? vs->projectedSceneMask : 0 );
 	const bool sceneInputs = shader && m_nSceneInputRevision;
 	const bool reflected = sceneInputs && shader->hasSceneSrvs;
 	const bool constants = sceneInputs && shader->hasSceneConstants;
@@ -136,7 +138,7 @@ bool CShaderAPIDX12::PrepareMaterialSceneBindings( const ShaderRecordDX12 *shade
 		unsigned long slot;
 		_BitScanForward( &slot, pending );
 		ResolvedComputeViewDX12 view;
-		if ( !ResolvePixelBinding( m_PixelBindings[0][slot], targets, view ) )
+		if ( !ResolvePixelBinding( m_PixelBindings[0][slot], targets, view, false ) )
 			return false;
 		input.textures[slot] = view.resource;
 		input.srvSources[slot] = view.resource ? D3D12_CPU_DESCRIPTOR_HANDLE{} : m_DrawBindingNull;
@@ -195,7 +197,7 @@ bool CShaderAPIDX12::PrepareMaterialSceneBindings( const ShaderRecordDX12 *shade
 		const auto resolve = [&]( UINT slot, const PixelBindingDX12 &binding )
 		{
 			ResolvedComputeViewDX12 view;
-			if ( !ResolvePixelBinding( binding, targets, view ) )
+			if ( !ResolvePixelBinding( binding, targets, view, projected ) )
 				return false;
 			resolved[slot] = { view.resource, view.srv };
 			return true;
@@ -203,10 +205,11 @@ bool CShaderAPIDX12::PrepareMaterialSceneBindings( const ShaderRecordDX12 *shade
 		for ( UINT slot = 0; slot < count; ++slot )
 			if ( ( explicitMask & ( 1u << slot ) ) && !resolve( slot, m_PixelBindings[bank][slot] ) )
 				return false;
-		if ( authored )
-			for ( const auto &binding : shader->sceneResources )
+		const auto publish = [&]( const ShaderRecordDX12 *stage )
+		{
+			for ( const auto &binding : stage->sceneResources )
 			{
-				if ( binding.space != authoredSpace || binding.byteSize || ( explicitMask & ( 1u << binding.slot ) ) )
+				if ( binding.space != authoredSpace || binding.byteSize || ( mask & ( 1u << binding.slot ) ) )
 					continue;
 				PixelBindingDX12 published;
 				if ( binding.buffer )
@@ -220,6 +223,10 @@ bool CShaderAPIDX12::PrepareMaterialSceneBindings( const ShaderRecordDX12 *shade
 					mask |= 1u << binding.slot;
 				}
 			}
+			return true;
+		};
+		if ( authored && shader && !publish( shader ) ) return false;
+		if ( projected && vs && ( vs->projectedSceneMask & ~mask ) && !publish( vs ) ) return false;
 		if ( !mask )
 		{
 			// No published name contributes to this shader. Reuse the base table until the scene changes.

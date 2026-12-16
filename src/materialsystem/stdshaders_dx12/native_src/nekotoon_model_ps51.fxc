@@ -149,7 +149,6 @@ PBR_PSOut main( NekoPixelInput input )
 		direct += input.attenuation[lightIndex] * lightColor *
 				  HalfLambert( dot( normalize( lightDirection - worldPosition ), worldNormal ) );
 	}
-#endif
 	[loop] for ( uint index = 0; index < cShadowView1.z; ++index )
 	{
 		PBRLightRecord record = g_LightRecords[index];
@@ -172,6 +171,7 @@ PBR_PSOut main( NekoPixelInput input )
 		direct += incident * lerp( visibility, 1, light.attnShadow.z ) *
 			saturate( ( dot( worldNormal, lightDirection ) + g_NekoLighting.w ) / ( 1 + g_NekoLighting.w ) );
 	}
+#endif
 	// Compress irradiance, never the painted albedo. All direct visibility, including the
 	// Bend contact mask, enters the same ramp; avoid quantizing the filtered outlines of textures.
 	float directLuminance = max( dot( direct, luma ) * g_NekoLighting.x, 0.0 );

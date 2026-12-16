@@ -67,8 +67,8 @@ LightingRootLayoutDX12::LightingRootLayoutDX12( bool compute )
 	constexpr UINT lighting = DX12_LIGHTING_REGISTER_SPACE, probes = DX12_PROBE_REGISTER_SPACE;
 
 	srvRange( m_PbrSpots, DX12_PBR_TABLE_COUNT, 0, DX12_PBR_REGISTER_SPACE );
-	table( PbrSpots, 1, &m_PbrSpots, pixel );
-	sampler( 0, linear, D3D12_COMPARISON_FUNC_ALWAYS, DX12_PBR_S_LINEAR, DX12_PBR_REGISTER_SPACE, pixel );
+	table( PbrSpots, 1, &m_PbrSpots, all );
+	sampler( 0, linear, D3D12_COMPARISON_FUNC_ALWAYS, DX12_PBR_S_LINEAR, DX12_PBR_REGISTER_SPACE, all );
 	sampler( 1, compare, D3D12_COMPARISON_FUNC_LESS_EQUAL, DX12_PBR_S_COMPARISON, DX12_PBR_REGISTER_SPACE, pixel );
 
 	// ABI 7: one eight-entry table per view (t0 static atlas, t1 work page, t2 cascade atlas, t3 static sun,
