@@ -1,10 +1,38 @@
-// Test the front surface of the ball, not the plane through its centre.
+// Each primitive is one baked sample, not a trilinear lookup in the camera-local streaming atlas.
+#include "probe_debug.hlsli"
+#include "pbr_probe.hlsli"
+
+cbuffer ProbeDebugSurface : register(b1, space1)
+{
+    float4 gRightScale; // @legacy none
+    float4 gUpWhite; // @legacy none
+    float4 gForward; // @legacy none
+};
+
+// Match the two hardware texture conversions used by PBR. R11G11B10 shares the half exponent.
+float4 UnpackBand(uint packed)
+{
+    return float4(int4(packed << 24, packed << 16, packed << 8, packed) >> 24) / 127.0;
+}
+
 float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0, nointerpolation float4 depth : TEXCOORD1,
-            out float z : SV_Depth) : SV_Target0
+            uint index : SV_PrimitiveID, out float z : SV_Depth) : SV_Target0
 {
     float h2 = 1 - dot(uv, uv);
     clip(h2);
-    float2 surface = depth.xy - sqrt(h2) * depth.zw;
+    float height = sqrt(h2);
+    float2 surface = depth.xy - height * depth.zw;
+    // SV_Depth is clamped, not clipped. Never let a ball crossing the near plane win against the viewmodel.
+    clip(surface.x);
     z = surface.x / surface.y;
-    return 1;
+    [branch] if (gUpWhite.w != 0)
+        return 1;
+
+    DebugProbe sample = probes[index];
+    ProbeSH sh = (ProbeSH)0;
+    sh.dc = f16tof32(uint3((sample.dc & 2047) << 4, ((sample.dc >> 11) & 2047) << 4, (sample.dc >> 22) << 5));
+    [unroll] for (uint c = 0; c < 3; ++c)
+        Probe_DecodeBands(sh, c, UnpackBand(sample.bands[c].x), UnpackBand(sample.bands[c].y));
+    float3 normal = uv.x * gRightScale.xyz + uv.y * gUpWhite.xyz - height * gForward.xyz;
+    return float4(Probe_Irradiance(sh, normal) * gRightScale.w, 1);
 }

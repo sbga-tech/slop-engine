@@ -31,6 +31,16 @@ struct ProbeSH
 	float3 band[8];
 };
 
+// Reconstruct one colour channel from the normalized SNORM bands, after any validity normalization.
+void Probe_DecodeBands( inout ProbeSH sh, uint c, float4 low, float4 high )
+{
+	[unroll] for ( uint k = 0; k < 4; ++k )
+	{
+		sh.band[k][c] = 4.0 * sh.dc[c] * low[k];
+		sh.band[4 + k][c] = 4.0 * sh.dc[c] * high[k];
+	}
+}
+
 // Real SH basis of hprobe_bsp.h: Y1 y, Y2 z, Y3 x (x 0.488603); Y4 xy, Y5 yz, Y7 xz (x 1.092548); Y6 (3z^2 - 1) x 0.315392; Y8 (x^2 - y^2) x 0.546274.
 float3 Probe_L1( ProbeSH sh, float3 n )
 {
@@ -117,11 +127,7 @@ bool Probe_Decode( float3 positionWS, float3 normalWS, out ProbeSH sh, out bool 
 					{
 						float4 low = ProbeBands[2 * c].SampleLevel( ProbeLinear, uvw, 0 ) * scale;
 						float4 high = ProbeBands[2 * c + 1].SampleLevel( ProbeLinear, uvw, 0 ) * scale;
-						[unroll] for ( uint k = 0; k < 4; ++k )
-						{
-							sh.band[k][c] = 4.0 * sh.dc[c] * low[k];
-							sh.band[4 + k][c] = 4.0 * sh.dc[c] * high[k];
-						}
+						Probe_DecodeBands( sh, c, low, high );
 					}
 					covered = true;
 				}
@@ -166,11 +172,7 @@ bool Probe_Decode( float3 positionWS, float3 normalWS, out ProbeSH sh, out bool 
 					{
 						low[c] /= weightSum;
 						high[c] /= weightSum;
-						[unroll] for ( uint k = 0; k < 4; ++k )
-						{
-							sh.band[k][c] = 4.0 * sh.dc[c] * low[c][k];
-							sh.band[4 + k][c] = 4.0 * sh.dc[c] * high[c][k];
-						}
+						Probe_DecodeBands( sh, c, low[c], high[c] );
 					}
 					covered = true;
 				}
@@ -255,11 +257,7 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 						{
 							float4 low = ProbeBands[2 * c].SampleLevel( ProbeLinear, uvw, 0 ) * scale;
 							float4 high = ProbeBands[2 * c + 1].SampleLevel( ProbeLinear, uvw, 0 ) * scale;
-							[unroll] for ( uint k = 0; k < 4; ++k )
-							{
-								sh.band[k][c] = 4.0 * sh.dc[c] * low[k];
-								sh.band[4 + k][c] = 4.0 * sh.dc[c] * high[k];
-							}
+							Probe_DecodeBands( sh, c, low, high );
 						}
 						covered = true;
 					}
@@ -303,11 +301,7 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 						{
 							low[c] = Probe_QuadSum( low[c] ) / weightSum;
 							high[c] = Probe_QuadSum( high[c] ) / weightSum;
-							[unroll] for ( uint k = 0; k < 4; ++k )
-							{
-								sh.band[k][c] = 4.0 * sh.dc[c] * low[c][k];
-								sh.band[4 + k][c] = 4.0 * sh.dc[c] * high[c][k];
-							}
+							Probe_DecodeBands( sh, c, low[c], high[c] );
 						}
 						covered = true;
 					}

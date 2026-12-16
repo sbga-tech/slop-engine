@@ -1,17 +1,16 @@
 // One circumscribed triangle per ball. The main view projection includes temporal jitter.
+#include "probe_debug.hlsli"
+
 cbuffer ProbeDebug : register(b2, space1)
 {
     float4 gClipRows[4]; // @legacy none
     float4 gSphere; // @legacy none
 };
 
-// One homogeneous world position per instance row.
-StructuredBuffer<float4> g_InstanceModelRows : register(t0, space7);
-
 float4 main(uint id : SV_VertexID,
             out float2 uv : TEXCOORD0, out nointerpolation float4 depth : TEXCOORD1) : SV_Position
 {
-    float4 center = g_InstanceModelRows[id / 3];
+    float4 center = float4(probes[id / 3].center, 1);
     float4 pos = float4(dot(gClipRows[0], center), dot(gClipRows[1], center),
                         dot(gClipRows[2], center), dot(gClipRows[3], center));
     uint corner = id % 3;

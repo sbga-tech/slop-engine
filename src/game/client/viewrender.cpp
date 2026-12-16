@@ -135,7 +135,8 @@ static ShadowMapReceiverViewKind_t ShadowMapViewKind( view_id_t id, int flags )
 
 static ConVar r_visocclusion( "r_visocclusion", "0", FCVAR_CHEAT );
 
-static ConVar r_probe_debug( "r_probe_debug", "0", FCVAR_CHEAT, "Show baked ambient probes in the main PVS." );
+static ConVar r_probe_debug( "r_probe_debug", "0", FCVAR_CHEAT,
+    "Baked probes in the main PVS: 0 off, 1 shaded, 2 white placement markers.", true, 0, true, 2 );
 extern ConVar r_flashlightdepthtexture;
 extern ConVar vcollide_wireframe;
 extern ConVar mat_motion_blur_enabled;
@@ -3295,6 +3296,26 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 
 		// Now actually draw the viewmodel
 		DrawViewModels( view, whatToDraw & RENDERVIEW_DRAWVIEWMODEL );
+
+		// Use the completed main depth (including opaque viewmodels), never a water subview's attachment.
+		if ( mainView && r_probe_debug.GetBool() )
+		{
+			static CreateInterfaceFn factory = Sys_GetFactory( "shaderapidx12" );
+			static auto *debug =
+			    factory ? static_cast<IProbeDebugDX12 *>( factory( PROBE_DEBUG_DX12_INTERFACE_VERSION, nullptr ) ) : nullptr;
+			if ( debug )
+			{
+				CMatRenderContextPtr context( materials );
+				VMatrix viewMatrix, projection, worldToClip;
+				context->GetMatrix( MATERIAL_VIEW, &viewMatrix );
+				context->GetMatrix( MATERIAL_PROJECTION, &projection );
+				MatrixMultiply( projection, viewMatrix, worldToClip );
+				if ( ICallQueue *queue = context->GetCallQueue() )
+					queue->QueueCall( debug, &IProbeDebugDX12::DrawProbeDebug, view.origin, worldToClip );
+				else
+					debug->DrawProbeDebug( view.origin, worldToClip );
+			}
+		}
 
 		// The temporal upscaler runs on the complete opaque+viewmodel scene, before velocity blur and every overlay/post pass.
 		// MotionVectorsDX12_FrameValid only drives the reset: the backend decides the rest itself.
@@ -7602,26 +7623,6 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 			ScreenSpaceDX12_DrawDeferredLighting( pEffectContext );
 		if ( bMotionVectors )
 			DrawMotionVectors( motionEntries );
-
-		// A colour-only overlay after velocity generation, with the opaque depth buffer still bound.
-		if ( r_probe_debug.GetBool() && viewID == VIEW_MAIN && !m_bDrawWorldNormal && !building_cubemaps.GetBool() )
-		{
-			static CreateInterfaceFn factory = Sys_GetFactory( "shaderapidx12" );
-			static auto *debug =
-			    factory ? static_cast<IProbeDebugDX12 *>( factory( PROBE_DEBUG_DX12_INTERFACE_VERSION, nullptr ) ) : nullptr;
-			if ( debug )
-			{
-				CMatRenderContextPtr context( materials );
-				VMatrix viewMatrix, projection, worldToClip;
-				context->GetMatrix( MATERIAL_VIEW, &viewMatrix );
-				context->GetMatrix( MATERIAL_PROJECTION, &projection );
-				MatrixMultiply( projection, viewMatrix, worldToClip );
-				if ( ICallQueue *queue = context->GetCallQueue() )
-					queue->QueueCall( debug, &IProbeDebugDX12::DrawProbeDebug, origin, worldToClip );
-				else
-					debug->DrawProbeDebug( origin, worldToClip );
-			}
-		}
 
 		if ( bWaterFrameBuffer || bCheapWaterSSR )
 		{
