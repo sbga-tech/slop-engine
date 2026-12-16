@@ -1844,16 +1844,16 @@ static const Choice_t kShadowFilter[] =
 
 // (r_shadowmap_enable, r_shadowmap_filter_quality, r_csm_cascades); Off disables runtime shadow maps and matches the
 // enable cvar alone (ROWF_OFF_ENABLE_ONLY). The quality selects the soft-shadow (PCSS) sample budget of the PBR
-// receivers and how many of CS:GO's sun cascades are kept, farthest first (High is CS:GO's three, Medium its low
-// quality's two): more give sharper near shadows at the same reach. Low and Medium match the GPU-tier presets
-// (gpu_optimized_settings.cpp), so a preset never reads back as Custom.
+// receivers and how many of CS:GO's sun cascades are kept, farthest first (Very High is CS:GO's three, High its low
+// quality's two): more give sharper near shadows at the same reach. Medium and High match the GPU-tier presets
+// (gpu_optimized_settings.cpp), so a preset never reads back as Custom. The four-cascade tier (filter quality 3) stays
+// reachable through the cvars only and reads back as Custom.
 static const Choice_t kShadowQuality[] =
 {
 	{ "#GraphicsOptions_Off", { 0, 1, 2, 0, 0 } },
-	{ "#GraphicsOptions_Low", { 1, 0, 1, 0, 0 } },
-	{ "#GraphicsOptions_Medium", { 1, 1, 2, 0, 0 } },
-	{ "#GraphicsOptions_High", { 1, 2, 3, 0, 0 } },
-	{ "#GraphicsOptions_Extra", { 1, 3, 4, 0, 0 } },
+	{ "#GraphicsOptions_Medium", { 1, 0, 1, 0, 0 } },
+	{ "#GraphicsOptions_High", { 1, 1, 2, 0, 0 } },
+	{ "#GraphicsOptions_VeryHigh", { 1, 2, 3, 0, 0 } },
 };
 
 // r_csm_max_shadow_dist: the cascades' split range; 560 is CS:GO's high-quality sun shadow distance.

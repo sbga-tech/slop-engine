@@ -204,6 +204,28 @@ ConVar mat_queue_mode( "mat_queue_mode", "-1", FCVAR_ARCHIVE,
     "Material queue mode: -1 = engine policy, 0 = immediate, 2 = queued renderer. "
     "Shadow caster workers are used only in queued mode." );
 
+// Retail's material reload commands (cmaterialsystem.h); the engine also queues mat_reloadallmaterials itself.
+CON_COMMAND_F( mat_reloadallmaterials, "Reloads all materials", FCVAR_CHEAT )
+{
+	s_MaterialSystem.ReloadMaterials( nullptr );
+}
+
+CON_COMMAND_F( mat_reloadmaterial, "Reloads a single material", FCVAR_CHEAT )
+{
+	if ( args.ArgC() != 2 )
+	{
+		Warning( "Usage: mat_reloadmaterial material_name_substring\n"
+			"   or  mat_reloadmaterial substring1*substring2*...*substringN\n" );
+		return;
+	}
+	s_MaterialSystem.ReloadMaterials( args[1] );
+}
+
+CON_COMMAND_F( mat_reloadtextures, "Reloads all textures", FCVAR_CHEAT )
+{
+	s_MaterialSystem.ReloadTextures();
+}
+
 #define MOD_CONFIG_VARS( FLAG, FIELD )                                                                     \
 	FLAG( mat_vsync, "0", 0, MATSYS_VIDCFG_FLAGS_NO_WAIT_FOR_VSYNC, true )                                 \
 	FLAG( mat_specular, "1", 0, MATSYS_VIDCFG_FLAGS_DISABLE_SPECULAR, true )                               \
