@@ -2452,6 +2452,8 @@ bool CServerGameDLL::ApplyGameSettings( KeyValues *pKV )
 	extern ConVar DirectorMinStartPlayers;
 	extern ConVar mp_gamemode;
 	extern ConVar mp_roundlimit;
+	// Matchmaking names reservation packages after the mod directory (left4slop2), not the retail "left4dead2".
+	extern const char *COM_GetModDirectory();
 #endif
 
 	// Fix the game settings request when a generic request for
@@ -2533,12 +2535,12 @@ bool CServerGameDLL::ApplyGameSettings( KeyValues *pKV )
 			break;
 		}
 
-		pKV->SetName( "left4dead2" );
+		pKV->SetName( COM_GetModDirectory() );
 #endif
 	}
 
 #ifdef TERROR
-	if ( Q_stricmp( pKV->GetName(), "left4dead2" ) )
+	if ( Q_stricmp( pKV->GetName(), COM_GetModDirectory() ) )
 		return false;
 
 	KeyValues *pInfoMission = NULL;
