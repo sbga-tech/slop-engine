@@ -1,5 +1,6 @@
-Upscaler and frame generation runtimes for shaderapidx12 (DLSS/DLAA, FSR, XeSS, DLSS-NR, DLSS-G, FSR FG, XeSS-FG)
-==========================================================================================================
+Upscaler, frame generation and low-latency runtimes for shaderapidx12 (DLSS/DLAA, FSR, XeSS, DLSS-NR, DLSS-G, FSR FG,
+XeSS-FG, Reflex, Anti-Lag 2, XeLL)
+=====================================================================================================================
 
 The repository contains only the headers and licenses; shaderapidx12 builds against them without any runtime present.
 The runtime DLLs are not included. The renderer loads each one with LoadLibrary when an upscaler is first enabled; a
@@ -98,7 +99,28 @@ XeSS-FG
   libxess_fg.dll                           1.3.1.78    ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27
   libxell.dll                              1.3.2.10    d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7
 
+Low latency (r_reflex)
+----------------------
+One setting, dispatched by the adapter vendor: NVIDIA Reflex, AMD Anti-Lag 2 or Intel XeLL. Any frame generator
+forces at least low latency; XeSS-FG always uses XeLL. A missing runtime or unsupported driver reports r_reflex
+unavailable (status -1) with the reason; -dx12latency reflex|antilag2|xell picks a provider regardless of the vendor.
+
+  Provider                Files                                         Folder
+  ----------------------  --------------------------------------------  ------------------------
+  NVIDIA Reflex           the DLSS-G files above (sl.reflex.dll,        streamline/redist/
+                          sl.pcl.dll through sl.interposer.dll)
+  AMD Anti-Lag 2          none: the AMD driver provides it              -
+  Intel XeLL              libxell.dll (the XeSS-FG one)                 xess/redist/
+
+AMD Anti-Lag 2
+  Header only, fidelityfx2/include/antilag2/ffx_antilag2_dx12.h with its LICENSE.txt (MIT), copied unchanged from
+  AMD FidelityFX SDK v2.3.0, Kits/OpenSource/amd/antilag2 (identical to the standalone GPUOpen Anti-Lag 2 SDK,
+  https://github.com/GPUOpen-LibrariesAndSDKs/AntiLag2-SDK, ffx_antilag2_dx12.h
+  sha256 0554c804cfb02442974b90cf1887031bfd18d41fba2054a2cd23c8ee65e6265f). Needs an RDNA GPU and AMD Software
+  Adrenalin 24.7.1 or newer. Under FSR frame generation the frame-interpolation swap chain marks real and
+  interpolated presents for Anti-Lag 2 itself.
+
 Licenses
 --------
-Each provider folder carries its license: xess/LICENSE.txt, fidelityfx2/LICENSE.md, ngx/LICENSE.txt, dlssnr/LICENSE.txt,
-streamline/LICENSE.txt.
+Each provider folder carries its license: xess/LICENSE.txt, fidelityfx2/LICENSE.md,
+fidelityfx2/include/antilag2/LICENSE.txt, ngx/LICENSE.txt, dlssnr/LICENSE.txt, streamline/LICENSE.txt.

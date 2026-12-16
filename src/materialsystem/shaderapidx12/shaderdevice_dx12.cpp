@@ -1520,10 +1520,19 @@ void CShaderDeviceDX12::SetFrameGenFpsLimit( float flFps )
 	if ( !IsRecordingOwner() )
 		return;
 	FlushSubmissions();
-	// XeLL's sleep mode must change with the GPU idle; Reflex tolerates a live queue.
-	if ( m_FrameGen.Kind() == FrameGenKindDX12::XeFG && !SubmitAndWaitForGpu() )
+	// XeLL's sleep mode must change with the GPU idle; Reflex and Anti-Lag 2 tolerate a live queue.
+	if ( m_FrameGen.LatencyNeedsIdle() && !SubmitAndWaitForGpu() )
 		return;
 	m_FrameGen.SetFpsLimit( flFps );
+}
+
+int CShaderDeviceDX12::SetLatencyMode( int nMode )
+{
+	// Present reads the selected sleeper on the submission worker, including on native chains.
+	FlushSubmissions();
+	if ( m_FrameGen.LatencyNeedsIdle() && !SubmitAndWaitForGpu() )
+		return 0; // device lost: nothing to apply until it is back
+	return m_FrameGen.SetLatencyMode( nMode );
 }
 
 //-----------------------------------------------------------------------------
@@ -3852,7 +3861,11 @@ void CShaderDeviceDX12::Present()
 	// Frame generation (F10): the provider's per-present calls run here with the worker drained. A frame without a
 	// dispatch presents in pass-through. Every provider reads scene depth in DEPTH_WRITE at present time.
 	const bool bFrameGenActive = m_FrameGen.Kind() != FrameGenKindDX12::None && g_pShaderAPIDX12 && g_pShaderAPIDX12->FrameGenDispatchedThisFrame();
-	const uint32_t nFrameId = bFrameGenActive ? g_pShaderAPIDX12->FrameGenFrameId() : m_nLastPresentId + 1;
+	// The present carries the client frame id the latency markers used (FRAMEGEN_FRAME, set every main view), so
+	// the providers pair present markers with the same frame; frames without one count on from the last present.
+	uint32_t nFrameId = m_nLastPresentId + 1;
+	if ( g_pShaderAPIDX12 )
+		nFrameId = bFrameGenActive ? g_pShaderAPIDX12->FrameGenFrameId() : g_pShaderAPIDX12->ClientFrameId( nFrameId );
 	++m_nPresentSerial;
 	if ( m_FrameGen.Kind() != FrameGenKindDX12::None )
 	{
@@ -4045,6 +4058,8 @@ void CShaderDeviceDX12::RemoveView( void *hWnd )
 				return;
 			if ( pView->swap && !m_bWindowed )
 				pView->swap->SetFullscreenState( FALSE, nullptr );
+			pView->ReleaseBackBuffers();
+			m_FrameGen.ReleaseSwapChain( pView->swap );
 			if ( m_pCurrentView == pView )
 				m_pCurrentView = nullptr;
 			delete pView;

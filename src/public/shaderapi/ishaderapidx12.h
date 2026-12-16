@@ -1,7 +1,8 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
 //
 // Purpose: Extension interface of shaderapidx12.dll for features the stock IShaderAPI has no words for: frame
-//          generation (DLSS-G / FSR FG / XeSS-FG), NVIDIA Reflex and HDR output.
+//          generation (DLSS-G / FSR FG / XeSS-FG), low latency (NVIDIA Reflex / AMD Anti-Lag 2 / Intel XeLL) and
+//          HDR output.
 //
 //          Obtained from the renderer's factory: Sys_GetFactory( "shaderapidx12" )( SHADERAPIDX12_INTERFACE_VERSION, NULL ).
 //          A renderer without it returns NULL; callers must treat that as "features unavailable".
@@ -91,22 +92,36 @@ enum ShaderAPIDX12FrameGenStatus_t
 #define SHADERAPIDX12_FRAMEGEN_STATUS_KIND( status )      ( ( ( status ) >> 8 ) & 0xff )
 #define SHADERAPIDX12_FRAMEGEN_STATUS_GENERATED( status ) ( ( ( status ) >> 16 ) & 0xff )
 
-// SetReflexMode modes and ReflexStatus() values.
+// SetReflexMode modes and ReflexStatus() values. The mode drives the adapter vendor's low-latency provider; boost
+// exists only for NVIDIA Reflex and runs as low latency elsewhere.
 enum ShaderAPIDX12ReflexMode_t
 {
 	SHADERAPIDX12_REFLEX_OFF = 0,
 	SHADERAPIDX12_REFLEX_LOW_LATENCY,
 	SHADERAPIDX12_REFLEX_LOW_LATENCY_BOOST,
 };
+
+// ReflexStatus(): 0 off; active = SHADERAPIDX12_REFLEX_STATUS_ACTIVE | (provider << 8) | (boost << 16) with provider
+// as ShaderAPIDX12LatencyProvider_t; negative when the mode is on but no provider runs.
 enum ShaderAPIDX12ReflexStatus_t
 {
 	SHADERAPIDX12_REFLEX_STATUS_OFF = 0,
 	SHADERAPIDX12_REFLEX_STATUS_ACTIVE = 1,
-	SHADERAPIDX12_REFLEX_STATUS_UNAVAILABLE = -1,       // not an RTX adapter, Streamline missing / unsigned, or Reflex unsupported
+	SHADERAPIDX12_REFLEX_STATUS_UNAVAILABLE = -1, // the vendor's provider is missing or unsupported (LastError says why)
 };
 
-// LatencyMarker stages, in frame order. The sleep (Reflex or XeLL) happens inside SIMULATION_START, so the client
-// issues it at the start of its frame, before input is sampled; the renderer adds the present markers itself.
+enum ShaderAPIDX12LatencyProvider_t
+{
+	SHADERAPIDX12_LATENCY_REFLEX = 1,   // NVIDIA adapters (Streamline)
+	SHADERAPIDX12_LATENCY_ANTILAG2 = 2, // AMD adapters (driver extension)
+	SHADERAPIDX12_LATENCY_XELL = 3,     // Intel adapters, and any adapter while XeSS-FG runs
+};
+
+#define SHADERAPIDX12_REFLEX_STATUS_PROVIDER( status ) ( ( ( status ) >> 8 ) & 0xff )
+#define SHADERAPIDX12_REFLEX_STATUS_BOOST( status ) ( ( ( status ) >> 16 ) & 1 )
+
+// LatencyMarker stages, in frame order. The provider's sleep happens inside SIMULATION_START, so the client issues it
+// at the start of its frame, before input is sampled; the renderer adds the present markers itself.
 enum ShaderAPIDX12LatencyMarker_t
 {
 	SHADERAPIDX12_MARKER_SIMULATION_START = 1,
@@ -123,14 +138,14 @@ public:
 	// the scene. Mode 0 releases the provider and restores the renderer's own swap chain. Frame generation needs a
 	// windowed or borderless mode and a single-sample scene.
 	virtual void SetFrameGeneration( int nMode, int nMultiplier, bool bHudless ) = 0;
-	// NVIDIA Reflex, independent of frame generation (DLSS-G forces at least low latency while it runs; XeSS-FG
-	// hands latency reduction to Intel XeLL instead).
+	// Low latency, independent of frame generation: NVIDIA Reflex, AMD Anti-Lag 2 or Intel XeLL by adapter vendor.
+	// Any frame generator forces at least low latency while it runs; XeSS-FG always uses Intel XeLL.
 	virtual void SetReflexMode( int nMode ) = 0;
-	// Frame-rate cap the game enforces itself (fps_max; 0 uncapped), so the Reflex / XeLL limiter agrees with it.
+	// Frame-rate cap the game enforces itself (fps_max; 0 uncapped), so the low-latency limiter agrees with it.
 	virtual void SetFrameRateLimit( float flFps ) = 0;
 
 	// Latency marker for the client frame nFrameId (28 bits used); call from the simulation thread, never through
-	// the render context. A no-op unless Reflex or a latency-aware frame generator is running.
+	// the render context. A no-op unless a low-latency provider is running.
 	virtual void LatencyMarker( int nMarker, unsigned int nFrameId ) = 0;
 
 	// Backend-owned status, see ShaderAPIDX12FrameGenStatus_t.

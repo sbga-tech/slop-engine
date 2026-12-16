@@ -1,9 +1,10 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
 //
-// Purpose: DX12 frame generation and NVIDIA Reflex client side. Settings, status and latency markers go through
-//          IShaderAPIDX12 (the renderer's extension interface); only the per-frame work that must stay ordered with
-//          the draw stream (eligible view, frame id, dispatch) goes through the render context. A renderer without
-//          the interface leaves both features off.
+// Purpose: DX12 frame generation and low-latency client side (NVIDIA Reflex / AMD Anti-Lag 2 / Intel XeLL, picked by
+//          the renderer per adapter vendor). Settings, status and latency markers go through IShaderAPIDX12 (the
+//          renderer's extension interface); only the per-frame work that must stay ordered with the draw stream
+//          (eligible view, frame id, dispatch) goes through the render context. A renderer without the interface
+//          leaves both features off.
 //
 //===========================================================================//
 #include "cbase.h"
@@ -48,7 +49,7 @@ ConVar r_framegen_hudless( "r_framegen_hudless", "1", FCVAR_ARCHIVE,
 	"Keep the HUD out of generated frames",
 	true, 0, true, 1, OnFrameGenChanged );
 ConVar r_reflex( "r_reflex", "0", FCVAR_ARCHIVE,
-	"Reflex: 0 off, 1 low latency, 2 low latency plus boost",
+	"Low latency (NVIDIA Reflex, AMD Anti-Lag 2 or Intel XeLL by GPU vendor): 0 off, 1 on, 2 on plus boost (Reflex only)",
 	true, 0, true, 2, OnReflexChanged );
 
 static void PushFrameGenSettings()
@@ -95,7 +96,7 @@ void FrameGenDX12_Init( IMaterialSystemHardwareConfig *pHardwareConfig )
 	if ( !s_pShaderAPIDX12 )
 	{
 		// Older renderer build: everything here stays off, the rest of the client is unaffected.
-		Msg( "r_framegen: shaderapidx12 has no %s interface; frame generation and Reflex are unavailable\n", SHADERAPIDX12_INTERFACE_VERSION );
+		Msg( "r_framegen: shaderapidx12 has no %s interface; frame generation and low latency are unavailable\n", SHADERAPIDX12_INTERFACE_VERSION );
 		return;
 	}
 	PushFrameGenSettings();
@@ -140,6 +141,9 @@ void FrameGenDX12_BeginFrame( IMatRenderContext *pRenderContext, bool bMainViewE
 		s_bResetPending = true;
 	}
 	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DX12_FRAMEGEN_VIEW, bMainViewEligible ? 1 : 0 );
+	// The frame id of the latency markers, also for frames without a dispatch: the renderer tags this frame's
+	// present with it so the low-latency provider pairs the present markers with the simulation ones.
+	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DX12_FRAMEGEN_FRAME, static_cast< int >( s_nFrameId ) );
 	// fps_max is an engine cvar without a client callback: forward it when it changes.
 	static ConVarRef fps_max( "fps_max" );
 	const float flFpsLimit = fps_max.IsValid() ? fps_max.GetFloat() : 0.f;
@@ -173,7 +177,6 @@ void FrameGenDX12_Dispatch( IMatRenderContext *pRenderContext, const CViewSetup 
 	pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_FOV_Y, flFovY );
 	pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_NEAR, view.zNear );
 	pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_DX12_UPSCALE_FAR, view.zFar );
-	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DX12_FRAMEGEN_FRAME, static_cast< int >( s_nFrameId ) );
 
 	const bool bResetDispatch = bReset || s_bResetPending;
 	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DX12_FRAMEGEN_DISPATCH,
@@ -203,7 +206,12 @@ void FrameGenDX12_FrameStage( ClientFrameStage_t stage )
 		if ( nReflex != s_nLastReflexStatus )
 		{
 			if ( nReflex > 0 )
-				Msg( "r_reflex: NVIDIA Reflex %s\n", r_reflex.GetInt() == 2 ? "low latency + boost" : "low latency" );
+			{
+				static const char *const s_pszProviders[] = { "low latency", "NVIDIA Reflex", "AMD Anti-Lag 2", "Intel XeLL" };
+				const int nProvider = SHADERAPIDX12_REFLEX_STATUS_PROVIDER( nReflex );
+				Msg( "r_reflex: %s %s\n", s_pszProviders[nProvider < ARRAYSIZE( s_pszProviders ) ? nProvider : 0],
+					SHADERAPIDX12_REFLEX_STATUS_BOOST( nReflex ) ? "low latency + boost" : "low latency" );
+			}
 			else if ( nReflex < 0 )
 				Msg( "r_reflex: unavailable (%s)\n", s_pShaderAPIDX12->LastError() );
 			s_nLastReflexStatus = nReflex;
@@ -223,7 +231,7 @@ void FrameGenDX12_FrameStage( ClientFrameStage_t stage )
 	case FRAME_RENDER_END:
 		s_pShaderAPIDX12->LatencyMarker( SHADERAPIDX12_MARKER_RENDER_SUBMIT_END, s_nFrameId );
 		s_nFrameId = ( s_nFrameId + 1 ) & 0x0FFFFFFFu;
-		s_pShaderAPIDX12->LatencyMarker( SHADERAPIDX12_MARKER_SIMULATION_START, s_nFrameId ); // Reflex/XeLL sleep happens inside this one
+		s_pShaderAPIDX12->LatencyMarker( SHADERAPIDX12_MARKER_SIMULATION_START, s_nFrameId ); // the low-latency sleep happens inside this one
 		break;
 	default:
 		break;

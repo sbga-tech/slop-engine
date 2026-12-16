@@ -1810,6 +1810,9 @@ void CShaderAPIDX12::ApplyFrameGenSettings()
 		m_flFrameGenFpsLimit = flLimit;
 		m_pDevice->SetFrameGenFpsLimit( flLimit );
 	}
+	// The provider follows the frame generator in use (XeSS-FG sleeps through XeLL), so the status is live.
+	CFrameGenDX12 &frameGen = m_pDevice->FrameGen();
+	m_nReflexStatus = frameGen.Initialized() ? frameGen.LatencyStatus() : 0;
 }
 
 // The eligible main view of this frame (INT_RENDERPARM_DX12_FRAMEGEN_VIEW, before its first 3D draw).
@@ -1840,25 +1843,34 @@ void CShaderAPIDX12::EnsureFrameGenInitialized()
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Standalone Reflex request; re-applied after a failure only when the mode changes
+// Purpose: Low-latency request (NVIDIA Reflex / AMD Anti-Lag 2 / Intel XeLL by adapter vendor); re-applied after
+//          a failure only when the mode changes
 //-----------------------------------------------------------------------------
 void CShaderAPIDX12::SetReflexRequest( int nMode )
 {
 	if ( nMode == m_nReflexApplied )
 		return;
+	const bool bFirst = m_nReflexApplied < 0;
 	m_nReflexApplied = nMode;
-	if ( nMode )
+	MaterialAdapterInfo_t adapter{};
+	if ( bFirst && !nMode && g_pShaderDeviceMgrDX12 )
+		g_pShaderDeviceMgrDX12->GetAdapterInfo( m_pDevice->GetCurrentAdapter(), adapter );
+	// Establish the initial Anti-Lag 2 state on AMD even if the first request is off.
+	if ( nMode || adapter.m_VendorID == 0x1002 )
 		EnsureFrameGenInitialized();
 	CFrameGenDX12 &frameGen = m_pDevice->FrameGen();
-	const int nStatus = frameGen.Initialized() ? frameGen.SetReflexMode( nMode ) : 0;
-	m_nReflexStatus = nStatus;
+	const int nStatus = frameGen.Initialized() ? m_pDevice->SetLatencyMode( nMode ) : 0;
 	if ( nStatus < 0 )
 	{
 		V_strncpy( m_szFrameGenError, frameGen.LastError(), sizeof( m_szFrameGenError ) );
-		Warning( "ShaderAPIDX12 reflex: mode %d unavailable: %s\n", nMode, frameGen.LastError() );
+		Warning( "ShaderAPIDX12 latency: mode %d unavailable: %s\n", nMode, frameGen.LastError() );
 	}
 	else if ( nMode )
-		Msg( "ShaderAPIDX12 reflex: %s\n", nMode == 2 ? "low latency + boost" : "low latency" );
+	{
+		const int nLive = frameGen.LatencyStatus();
+		Msg( "ShaderAPIDX12 latency: %s %s\n", LatencyKindNameDX12( static_cast<LatencyKindDX12>( SHADERAPIDX12_REFLEX_STATUS_PROVIDER( nLive ) ) ),
+		    SHADERAPIDX12_REFLEX_STATUS_BOOST( nLive ) ? "low latency + boost" : "low latency" );
+	}
 }
 
 //-----------------------------------------------------------------------------

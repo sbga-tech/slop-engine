@@ -7,6 +7,10 @@
 //          brackets resizes. Runtimes are resolved through LoadLibraryExW/GetProcAddress; a missing module only
 //          makes that provider unavailable.
 //
+//          It also owns the low-latency providers, chosen by adapter vendor: NVIDIA Reflex (Streamline), AMD
+//          Anti-Lag 2 (driver extension) or Intel XeLL. Exactly one of them sleeps per frame, at SIMULATION_START;
+//          XeSS-FG always hands latency to XeLL, and any frame generator forces at least low latency.
+//
 //          Threading: Select/AdoptSwapChain/ReleaseSwapChain/BeforeResize/AfterResize/SetFpsLimit/Shutdown run on
 //          the recording owner at a GPU-idle boundary; PrepareFrame on the recording owner inside Present after
 //          the submission worker drained; BeforePresent/AfterPresent on whichever thread presents; Marker on any
@@ -27,6 +31,14 @@
 
 struct MaterialAdapterInfo_t;
 
+namespace AMD
+{
+namespace AntiLag2DX12
+{
+struct Context;
+}
+} // namespace AMD
+
 namespace shaderapidx12
 {
 class CCommandRecorderDX12;
@@ -39,6 +51,16 @@ enum class FrameGenKindDX12 : uint8_t
 	XeFG = 3
 };
 const char *FrameGenKindNameDX12( FrameGenKindDX12 kind );
+
+// Low-latency provider; the values are the ShaderAPIDX12LatencyProvider_t ones.
+enum class LatencyKindDX12 : uint8_t
+{
+	None = 0,
+	Reflex = 1,
+	AntiLag2 = 2,
+	XeLL = 3
+};
+const char *LatencyKindNameDX12( LatencyKindDX12 kind );
 
 // Written by the worker when the recorded dispatch replays; read by the recording owner once `serial` matches.
 struct FrameGenReplayResultDX12
@@ -152,13 +174,21 @@ public:
 	// 0, or -6 once a provider reported a runtime error (cleared when read).
 	int RuntimeStatus() { return ThreadInterlockedExchange( reinterpret_cast<int32 volatile *>( &m_nRuntimeError ), 0 ) ? -6 : 0; }
 
-	// Latency markers (SHADERAPIDX12_MARKER_*) with the client frame id; Reflex/XeLL sleep precedes SIMULATION_START.
+	// Latency markers (SHADERAPIDX12_MARKER_*) with the client frame id; the active provider sleeps inside
+	// SIMULATION_START, before the marker.
 	void Marker( uint32_t nMarker, uint32_t nFrameId );
-	// Reflex/XeLL frame limiter from fps_max (0 uncapped); recording owner, GPU idle.
+	// Frame limiter of the provider that owns the sleep, from fps_max (0 uncapped); recording owner, GPU idle when
+	// LatencyNeedsIdle().
 	void SetFpsLimit( float flFps );
-	// Standalone Reflex (SHADERAPIDX12_REFLEX_*). Initialises Streamline on first use; returns the
-	// SHADERAPIDX12_REFLEX_STATUS_* result (LastError says why -1). Recording owner.
-	int SetReflexMode( int nMode );
+	// Low-latency mode (SHADERAPIDX12_REFLEX_*) for the adapter vendor's provider, brought up on first use. Returns 0
+	// off, 1 on, -1 unavailable (LastError says why). Recording owner, GPU idle when LatencyNeedsIdle().
+	int SetLatencyMode( int nMode );
+	// ReflexStatus() value for the requested mode and the provider that owns the sleep now.
+	int LatencyStatus() const;
+
+	// XeLL may own the sleep (live context, or the vendor provider about to create one): its sleep mode only
+	// changes with the GPU idle.
+	bool LatencyNeedsIdle() const { return m_hXell != nullptr || m_LatencyVendor == LatencyKindDX12::XeLL; }
 
 	const char *LastError() const { return m_LastError.Get(); }
 
@@ -173,6 +203,7 @@ private:
 	struct SlApi;
 	struct FfxFgApi;
 	struct XefgApi;
+	struct XellApi;
 
 	struct Provider
 	{
@@ -186,20 +217,27 @@ private:
 
 	void LoadFfx();
 	void LoadXefg();
+	void LoadXell();
+	void InitAntiLag2();
+	bool EnsureXellContext();
+	bool EnsureLatencyProvider();
+	LatencyKindDX12 Sleeper() const;
+
+	int EffectiveLatencyMode() const { return m_Kind != FrameGenKindDX12::None ? MAX( m_nLatencyMode, 1 ) : m_nLatencyMode; }
+
+	void SetAntiLag2SwapData( IDXGISwapChain3 *pSwap );
 	void LoadStreamline();
 	bool EnsureStreamline();
 	bool SelectDlssg( ID3D12CommandQueue *&pQueue );
 	bool SelectXefg();
 	void ReleaseDlssg( ID3D12CommandQueue *&pQueue );
-	void ReleaseXefg();
 	bool CreateXefgContext();
 	void DestroyXefgContext();
 	void DestroyFfxContexts();
 	bool CreateFfxFgContext( uint32_t nWidth, uint32_t nHeight, bool bInverted );
 	bool ConfigureFfxFrame( IDXGISwapChain3 *pSwap, ID3D12Resource *pHudless, uint64_t serial, uint32_t width, uint32_t height, bool active );
 	bool RecreateNativeQueue( ID3D12CommandQueue *&pQueue );
-	void ApplyReflex();
-	void ApplyXellSleepMode();
+	void ApplyLatency();
 	bool DlssgSetOptions( bool bOn, uint32_t nWidth, uint32_t nHeight );
 	bool SubmitDlssgFrame( const FrameGenDispatchDX12 &d );
 	void SlMarker( uint32_t nMarker, uint32_t nFrameId );
@@ -231,10 +269,17 @@ private:
 	Microsoft::WRL::ComPtr<ID3D12Device> m_pSlDevice;
 	Microsoft::WRL::ComPtr<IDXGIFactory6> m_pSlFactory;
 	bool m_bSlInitialized = false, m_bDlssgLoaded = false, m_bQueueIsProxy = false;
-	int m_nReflexMode = 0; // SHADERAPIDX12_REFLEX_*; DLSS-G forces at least low latency, XeFG hands latency to XeLL
 
-	// Reflex sleep / PCL markers run for DLSS-G and for standalone Reflex, never next to XeLL.
-	bool ReflexMarkers() const { return m_Kind != FrameGenKindDX12::XeFG && ( m_Kind == FrameGenKindDX12::DLSSG || m_nReflexMode != 0 ); }
+	// Low latency. The vendor provider is fixed per device; XeFG always sleeps through XeLL instead.
+	LatencyKindDX12 m_LatencyVendor = LatencyKindDX12::None;
+	CUtlString m_LatencyReason; // why m_LatencyVendor's provider cannot run; empty while it may
+	int m_nLatencyMode = 0;     // SHADERAPIDX12_REFLEX_* requested by the user (EffectiveLatencyMode adds the FG minimum)
+	XellApi *m_pXell = nullptr;
+	AMD::AntiLag2DX12::Context *m_pAntiLag2 = nullptr; // present only while the driver interface is
+	unsigned m_nAntiLag2MaxFps = 0;
+	// Last Anti-Lag 2 data written into the FSR chain's private data (recording owner).
+	IDXGISwapChain3 *m_pAntiLag2DataSwap = nullptr;
+	bool m_bAntiLag2DataEnabled = false;
 
 	bool m_bDlssgOptionsValid = false, m_bDlssgOn = false, m_bDlssgStatusLogged = false;
 	uint32_t m_nDlssgWidth = 0, m_nDlssgHeight = 0, m_nDlssgGenerated = 0, m_nDlssgBackBuffers = 0, m_nDlssgMax = 0;
@@ -249,7 +294,7 @@ private:
 	uint32_t m_nFfxWidth = 0, m_nFfxHeight = 0;
 	bool m_bFfxInverted = false, m_bFfxEnabled = false;
 
-	// XeFG + XeLL
+	// XeFG + XeLL (the XeLL context also serves standalone XeLL and outlives XeFG selections)
 	void *m_hXefg = nullptr;
 	void *m_hXell = nullptr;
 	bool m_bXefgEnabled = false, m_bXefgWarned = false;

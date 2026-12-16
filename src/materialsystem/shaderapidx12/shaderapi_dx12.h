@@ -566,6 +566,9 @@ public:
 
 	uint32_t FrameGenFrameId() const { return m_nFrameGenLatchedFrameId; }
 
+	// Client frame id of this frame (INT_RENDERPARM_DX12_FRAMEGEN_FRAME), else nFallback.
+	uint32_t ClientFrameId( uint32_t nFallback ) const { return m_nFrameGenFrameIdFrame == m_nFrameCounter ? m_nFrameGenFrameId : nFallback; }
+
 	// Depth convention of the current perspective projection (false when it is not a perspective matrix).
 	bool ProjectionIsInverted() const;
 

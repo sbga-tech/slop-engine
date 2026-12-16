@@ -1749,7 +1749,8 @@ enum
 	ROWF_LEGACY_ONLY = 2,	// native DX12 has no reduced-fillrate shader quality tier
 	ROWF_DX12_ONLY = 4,		// renderer-specific options are hidden on legacy renderers
 	ROWF_DLSS_NR = 8,
-	ROWF_UPSCALER = 16
+	ROWF_UPSCALER = 16,
+	ROWF_LATENCY = 32	// labelled with the adapter vendor's low-latency technology
 };
 
 struct Choice_t
@@ -2054,7 +2055,7 @@ static const RowDef_t g_Rows[] =
 
 	{ "#GraphicsOptions_Framegen", TAB_FRAMEGEN, ROW_COMBO, { "r_framegen", NULL, NULL, NULL, NULL }, kFramegen, ARRAYSIZE( kFramegen ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_FramegenRate", TAB_FRAMEGEN, ROW_COMBO, { "r_framegen_multiplier", NULL, NULL, NULL, NULL }, kMultiplier, ARRAYSIZE( kMultiplier ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
-	{ "#GraphicsOptions_Reflex", TAB_FRAMEGEN, ROW_COMBO, { "r_reflex", NULL, NULL, NULL, NULL }, kReflex, ARRAYSIZE( kReflex ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
+	{ "#GraphicsOptions_Reflex", TAB_FRAMEGEN, ROW_COMBO, { "r_reflex", NULL, NULL, NULL, NULL }, kReflex, ARRAYSIZE( kReflex ), 0, 0, 0, NULL, ROWF_DX12_ONLY | ROWF_LATENCY },
 
 	{ "#GraphicsOptions_AA", TAB_UPSCALING, ROW_COMBO, { "r_upscaler" }, kUpscaler, ARRAYSIZE( kUpscaler ), 0, 0, 0, NULL, ROWF_DX12_ONLY | ROWF_UPSCALER },
 	{ "#GraphicsOptions_RenderScale", TAB_UPSCALING, ROW_COMBO, { "r_upscaler_scale" }, kRenderScale, ARRAYSIZE( kRenderScale ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
@@ -2220,6 +2221,26 @@ static const char *GraphicsRowHelp( const RowDef_t &row )
 {
 	const char *tip = row.note ? row.note : PerformanceTip( row );
 	return tip ? tip : "";
+}
+
+// r_reflex drives the adapter vendor's provider (the renderer dispatches on the same vendor id).
+static const char *GraphicsRowLabel( const RowDef_t &row )
+{
+	if ( !( row.flags & ROWF_LATENCY ) )
+		return row.label;
+	MaterialAdapterInfo_t adapter;
+	materials->GetDisplayAdapterInfo( materials->GetCurrentAdapter(), adapter );
+	switch ( adapter.m_VendorID )
+	{
+	case 0x10de:
+		return "#GraphicsOptions_Reflex";
+	case 0x1002:
+		return "#GraphicsOptions_AntiLag2";
+	case 0x8086:
+		return "#GraphicsOptions_Xell";
+	default:
+		return "#GraphicsOptions_LowLatency";
+	}
 }
 
 static Label *CreateGraphicsHint( Panel *parent, const char *name, const char *text )
@@ -2467,7 +2488,7 @@ void GraphicsDX12::LoadControlSettings( const char *, const char *pathID, KeyVal
 		control->SetInt( "BtnDropButton/autoResize", 0 );
 		control->SetString( "navUp", "" );
 		control->SetString( "navDown", "" );
-		control->SetString( "BtnDropButton/labelText", row.label );
+		control->SetString( "BtnDropButton/labelText", GraphicsRowLabel( row ) );
 		control->SetString( "BtnDropButton/tooltiptext", GraphicsRowHelp( row ) );
 		control->SetString( "BtnDropButton/disabled_tooltiptext", "" );
 		if ( row.kind == ROW_SLIDER )

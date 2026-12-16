@@ -1,8 +1,9 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
 //
 // Purpose: DX12 frame-generation providers (DLSS-G via Streamline, FSR frame generation via the FidelityFX
-//          frame-interpolation swap chain, XeSS-FG via XeFG + XeLL). See framegen_dx12.h for the threading
-//          contract. The device owns one instance and drives it from Select/CreateView/ResizeView/Present.
+//          frame-interpolation swap chain, XeSS-FG via XeFG + XeLL) and the low-latency providers (NVIDIA Reflex,
+//          AMD Anti-Lag 2, Intel XeLL). See framegen_dx12.h for the threading contract. The device owns one
+//          instance and drives it from Select/CreateView/ResizeView/Present.
 //
 //=============================================================================//
 #include "framegen_dx12.h"
@@ -14,6 +15,7 @@
 #include "tier1/convar.h"
 #include "tier1/strtools.h"
 #include "tier0/icommandline.h"
+#include "shaderapi/ishaderapidx12.h"
 #include <stdarg.h>
 #include <initializer_list>
 #include <type_traits>
@@ -28,6 +30,8 @@
 // XeSS-FG 1.3 (libxess_fg.dll) and XeLL 1.3 (libxell.dll).
 #include <xess_fg/xefg_swapchain_d3d12.h>
 #include <xell/xell_d3d12.h>
+// Anti-Lag 2 SDK as shipped in FidelityFX SDK 2.3 (Kits/OpenSource/amd/antilag2): header-only, talks to the driver.
+#include <antilag2/ffx_antilag2_dx12.h>
 
 namespace shaderapidx12
 {
@@ -46,6 +50,25 @@ const char *FrameGenKindNameDX12( FrameGenKindDX12 kind )
 		return "FSR frame generation";
 	case FrameGenKindDX12::XeFG:
 		return "XeSS-FG";
+	default:
+		return "none";
+	}
+}
+
+static_assert( static_cast<int>( LatencyKindDX12::Reflex ) == SHADERAPIDX12_LATENCY_REFLEX && static_cast<int>( LatencyKindDX12::AntiLag2 ) == SHADERAPIDX12_LATENCY_ANTILAG2 &&
+        static_cast<int>( LatencyKindDX12::XeLL ) == SHADERAPIDX12_LATENCY_XELL,
+    "ReflexStatus() reports LatencyKindDX12 as the provider" );
+
+const char *LatencyKindNameDX12( LatencyKindDX12 kind )
+{
+	switch ( kind )
+	{
+	case LatencyKindDX12::Reflex:
+		return "NVIDIA Reflex";
+	case LatencyKindDX12::AntiLag2:
+		return "AMD Anti-Lag 2";
+	case LatencyKindDX12::XeLL:
+		return "Intel XeLL";
 	default:
 		return "none";
 	}
@@ -90,6 +113,22 @@ uint32_t ClampFrameId( uint32_t nId )
 {
 	nId &= kFrameIdMask;
 	return nId ? nId : 1u;
+}
+
+// The low-latency technology of an adapter vendor.
+LatencyKindDX12 LatencyKindForVendor( unsigned nVendor )
+{
+	switch ( nVendor )
+	{
+	case 0x10de:
+		return LatencyKindDX12::Reflex;
+	case 0x1002:
+		return LatencyKindDX12::AntiLag2;
+	case 0x8086:
+		return LatencyKindDX12::XeLL;
+	default:
+		return LatencyKindDX12::None;
+	}
 }
 
 void DlssgError( const sl::APIError &error )
@@ -192,7 +231,7 @@ struct CFrameGenDX12::FfxFgApi
 
 struct CFrameGenDX12::XefgApi
 {
-	HMODULE xell = nullptr, xefg = nullptr;
+	HMODULE xefg = nullptr;
 	decltype( &xefgSwapChainGetVersion ) getVersion = nullptr;
 	decltype( &xefgSwapChainD3D12CreateContext ) createContext = nullptr;
 	decltype( &xefgSwapChainD3D12GetProperties ) getProperties = nullptr;
@@ -208,13 +247,20 @@ struct CFrameGenDX12::XefgApi
 	decltype( &xefgSwapChainSetLatencyReduction ) setLatencyReduction = nullptr;
 	decltype( &xefgSwapChainSetNumInterpolatedFrames ) setNumInterpolatedFrames = nullptr;
 	decltype( &xefgSwapChainSetUiCompositionState ) setUiCompositionState = nullptr;
-	decltype( &xellD3D12CreateContext ) xellCreateContext = nullptr;
-	decltype( &xellDestroyContext ) xellDestroy = nullptr;
-	decltype( &xellSetSleepMode ) xellSetSleepMode = nullptr;
-	decltype( &xellSleep ) xellSleep = nullptr;
-	decltype( &xellAddMarkerData ) xellAddMarkerData = nullptr;
-	decltype( &xellSetLoggingCallback ) xellSetLoggingCallback = nullptr;
-	decltype( &xellGetVersion ) xellGetVersion = nullptr;
+};
+
+// libxell.dll: XeFG's latency reduction and standalone XeLL.
+struct CFrameGenDX12::XellApi
+{
+	HMODULE module = nullptr;
+	decltype( &xellD3D12CreateContext ) createContext = nullptr;
+	decltype( &xellDestroyContext ) destroy = nullptr;
+	decltype( &xellSetSleepMode ) setSleepMode = nullptr;
+	decltype( &xellSleep ) sleep = nullptr;
+	decltype( &xellAddMarkerData ) addMarkerData = nullptr;
+	decltype( &xellSetLoggingCallback ) setLoggingCallback = nullptr;
+	decltype( &xellGetVersion ) getVersion = nullptr;
+	uint64_t sleepKey = ~0ull; // last xellSetSleepMode (interval | low latency << 32) on the live context
 };
 
 CFrameGenDX12::CFrameGenDX12() = default;
@@ -253,6 +299,7 @@ bool CFrameGenDX12::Initialize( ID3D12Device *pDevice, IDXGIFactory6 *pFactory, 
 	AppendSeparator( m_szDir, MAX_PATH );
 	LoadStreamline();
 	LoadFfx();
+	LoadXell();
 	LoadXefg();
 	Msg( "ShaderAPIDX12 framegen: adapter vendor 0x%04x device 0x%04x\n", m_nVendor, m_nDeviceId );
 	const char *const pszNames[] = { "dlssg", "fsr", "xefg" };
@@ -264,7 +311,258 @@ bool CFrameGenDX12::Initialize( ID3D12Device *pDevice, IDXGIFactory6 *pFactory, 
 		else
 			Msg( "ShaderAPIDX12 framegen: %s unavailable: %s\n", pszNames[i], pProviders[i]->reason.Get() );
 	}
+
+	// One low-latency setting, dispatched by adapter vendor. -dx12latency reflex|antilag2|xell replaces the vendor
+	// choice to probe another provider on this adapter.
+	m_LatencyVendor = LatencyKindForVendor( m_nVendor );
+	const char *pszForced = CommandLine() ? CommandLine()->ParmValue( "-dx12latency", static_cast<const char *>( nullptr ) ) : nullptr;
+	if ( pszForced )
+	{
+		if ( !V_stricmp( pszForced, "reflex" ) )
+			m_LatencyVendor = LatencyKindDX12::Reflex;
+		else if ( !V_stricmp( pszForced, "antilag2" ) )
+			m_LatencyVendor = LatencyKindDX12::AntiLag2;
+		else if ( !V_stricmp( pszForced, "xell" ) )
+			m_LatencyVendor = LatencyKindDX12::XeLL;
+		else
+			Warning( "ShaderAPIDX12 latency: -dx12latency %s is not reflex, antilag2 or xell; using the adapter vendor's provider\n", pszForced );
+	}
+	if ( m_LatencyVendor == LatencyKindDX12::None )
+		m_LatencyReason.Format( "no low-latency provider for adapter vendor 0x%04x", m_nVendor );
+	else if ( m_LatencyVendor == LatencyKindDX12::Reflex && !m_pSl )
+		m_LatencyReason = m_Dlssg.reason;
+	else if ( m_LatencyVendor == LatencyKindDX12::XeLL && !m_pXell )
+		m_LatencyReason = "libxell.dll not installed beside the renderer";
+	// Initialize sends the disabled state to the driver. Update enables Anti-Lag 2 at simulation start.
+	if ( m_LatencyVendor == LatencyKindDX12::AntiLag2 )
+		InitAntiLag2();
+	Msg( "ShaderAPIDX12 latency: %s%s%s\n", LatencyKindNameDX12( m_LatencyVendor ), m_LatencyReason.IsEmpty() ? "" : " unavailable: ", m_LatencyReason.Get() );
 	return true;
+}
+
+//-----------------------------------------------------------------------------
+// Low latency: vendor dispatch, one sleeper per frame
+//-----------------------------------------------------------------------------
+void CFrameGenDX12::LoadXell()
+{
+	HMODULE hXell = LoadProviderModule( m_szDir, L"libxell.dll" );
+	if ( !hXell )
+		return;
+	XellApi *pApi = new XellApi;
+	pApi->module = hXell;
+	if ( !ResolveExport( hXell, "xellD3D12CreateContext", pApi->createContext ) || !ResolveExport( hXell, "xellDestroyContext", pApi->destroy ) || !ResolveExport( hXell, "xellSetSleepMode", pApi->setSleepMode ) ||
+	    !ResolveExport( hXell, "xellSleep", pApi->sleep ) || !ResolveExport( hXell, "xellAddMarkerData", pApi->addMarkerData ) || !ResolveExport( hXell, "xellSetLoggingCallback", pApi->setLoggingCallback ) ||
+	    !ResolveExport( hXell, "xellGetVersion", pApi->getVersion ) )
+	{
+		Warning( "ShaderAPIDX12 framegen: libxell.dll lacks a required export\n" );
+		FreeLibrary( hXell );
+		delete pApi;
+		return;
+	}
+	m_pXell = pApi;
+}
+
+void CFrameGenDX12::InitAntiLag2()
+{
+	// The SDK queries the AMD D3D12 extension on this device, not just the presence of the driver DLL.
+	AMD::AntiLag2DX12::Context *pContext = new AMD::AntiLag2DX12::Context;
+	const HRESULT hr = AMD::AntiLag2DX12::Initialize( pContext, m_pDevice );
+	if ( hr != S_OK )
+	{
+		delete pContext;
+		if ( hr == E_HANDLE )
+			m_LatencyReason = "the AMD driver extension (amdxc64.dll) is not loaded: not an AMD adapter/driver";
+		else
+			m_LatencyReason.Format( "the driver has no Anti-Lag 2 interface (0x%08x; needs RDNA and Adrenalin 24.7.1 or newer)", static_cast<unsigned>( hr ) );
+		return;
+	}
+	m_pAntiLag2 = pContext;
+}
+
+bool CFrameGenDX12::EnsureXellContext()
+{
+	if ( m_hXell )
+		return true;
+	if ( !m_pXell )
+	{
+		m_LastError = "libxell.dll not installed beside the renderer";
+		return false;
+	}
+	xell_context_handle_t hXell = nullptr;
+	const xell_result_t result = m_pXell->createContext( m_pDevice, &hXell );
+	if ( result != XELL_RESULT_SUCCESS || !hXell )
+	{
+		Fail( "xellD3D12CreateContext failed (%d)", static_cast<int>( result ) );
+		return false;
+	}
+	m_hXell = hXell;
+	m_pXell->sleepKey = ~0ull;
+	if ( m_bVerbose )
+		m_pXell->setLoggingCallback( hXell, XELL_LOGGING_LEVEL_DEBUG, XellLog );
+	return true;
+}
+
+// Brings up the vendor provider; m_LatencyReason says why it cannot run.
+bool CFrameGenDX12::EnsureLatencyProvider()
+{
+	switch ( m_LatencyVendor )
+	{
+	case LatencyKindDX12::Reflex:
+		if ( !m_pSl )
+			return false;
+		if ( EnsureStreamline() )
+			return true;
+		m_LatencyReason = m_LastError;
+		return false;
+	case LatencyKindDX12::AntiLag2:
+		return m_pAntiLag2 != nullptr;
+	case LatencyKindDX12::XeLL:
+		// XeLL's integration checklist permits cross-vendor use only while XeSS-FG is enabled.
+		if ( m_nVendor != 0x8086 )
+		{
+			m_LatencyReason = "standalone XeLL requires an Intel GPU; other vendors require XeSS-FG";
+			return false;
+		}
+		if ( EnsureXellContext() )
+			return true;
+		m_LatencyReason = m_LastError;
+		return false;
+	default:
+		return false;
+	}
+}
+
+// The provider that sleeps this frame: XeLL under XeFG, else the vendor provider while a mode (or a frame
+// generator) asks for low latency and the provider is up.
+LatencyKindDX12 CFrameGenDX12::Sleeper() const
+{
+	if ( m_Kind == FrameGenKindDX12::XeFG )
+		return m_hXell ? LatencyKindDX12::XeLL : LatencyKindDX12::None;
+	if ( !EffectiveLatencyMode() )
+		return LatencyKindDX12::None;
+	switch ( m_LatencyVendor )
+	{
+	case LatencyKindDX12::Reflex:
+		return m_bSlInitialized && m_pSl->reflexSleep ? LatencyKindDX12::Reflex : LatencyKindDX12::None;
+	case LatencyKindDX12::AntiLag2:
+		return m_pAntiLag2 ? LatencyKindDX12::AntiLag2 : LatencyKindDX12::None;
+	case LatencyKindDX12::XeLL:
+		return m_nVendor == 0x8086 && m_hXell ? LatencyKindDX12::XeLL : LatencyKindDX12::None;
+	default:
+		return LatencyKindDX12::None;
+	}
+}
+
+int CFrameGenDX12::LatencyStatus() const
+{
+	if ( !m_nLatencyMode )
+		return SHADERAPIDX12_REFLEX_STATUS_OFF;
+	const LatencyKindDX12 sleeper = Sleeper();
+	if ( sleeper == LatencyKindDX12::None )
+		return SHADERAPIDX12_REFLEX_STATUS_UNAVAILABLE;
+	// Boost exists only for Reflex; Anti-Lag 2 and XeLL run mode 2 as plain low latency.
+	const bool bBoost = sleeper == LatencyKindDX12::Reflex && EffectiveLatencyMode() == SHADERAPIDX12_REFLEX_LOW_LATENCY_BOOST;
+	return SHADERAPIDX12_REFLEX_STATUS_ACTIVE | ( static_cast<int>( sleeper ) << 8 ) | ( bBoost ? 1 << 16 : 0 );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Configures every live provider for the current sleeper: the sleeper gets the mode and the fps_max
+//          limiter, the others are switched off. Caller holds m_MarkerMutex.
+//-----------------------------------------------------------------------------
+void CFrameGenDX12::ApplyLatency()
+{
+	const LatencyKindDX12 sleeper = Sleeper();
+	if ( m_bSlInitialized && m_pSl->reflexSetOptions )
+	{
+		sl::ReflexOptions options{};
+		if ( sleeper == LatencyKindDX12::Reflex )
+		{
+			options.mode = EffectiveLatencyMode() == SHADERAPIDX12_REFLEX_LOW_LATENCY_BOOST ? sl::ReflexMode::eLowLatencyWithBoost : sl::ReflexMode::eLowLatency;
+			// With DLSS-G on, Reflex's limiter caps the displayed rate (measured: frameLimitUs = 1/fps_max halves
+			// the rendered rate to fps_max/2). fps_max caps rendered frames, so the displayed cap is fps_max x
+			// frames shown.
+			const float flDisplayLimit = m_Kind == FrameGenKindDX12::DLSSG ? m_flFpsLimit * float( 1 + m_nGenerated ) : m_flFpsLimit;
+			options.frameLimitUs = flDisplayLimit > 0.f ? static_cast<uint32_t>( 1000000.f / flDisplayLimit ) : 0u;
+		}
+		const sl::Result result = m_pSl->reflexSetOptions( options );
+		if ( result != sl::Result::eOk )
+			Warning( "ShaderAPIDX12 framegen: slReflexSetOptions failed (sl::Result %d)\n", static_cast<int>( result ) );
+	}
+	if ( m_hXell )
+	{
+		xell_sleep_params_t params{};
+		if ( sleeper == LatencyKindDX12::XeLL )
+		{
+			params.bLowLatencyMode = 1;
+			// XeLL caps displayed frames with XeSS-FG (30 gives 15 rendered at x2).
+			const float flDisplayLimit =
+			    m_Kind == FrameGenKindDX12::XeFG ? m_flFpsLimit * float( 1 + m_nGenerated ) : m_flFpsLimit;
+			params.minimumIntervalUs = flDisplayLimit > 0.f ? static_cast<uint32_t>( 1000000.f / flDisplayLimit ) : 0u;
+		}
+		const uint64_t nKey = params.minimumIntervalUs | ( static_cast<uint64_t>( params.bLowLatencyMode ) << 32 );
+		if ( nKey != m_pXell->sleepKey )
+		{
+			const xell_result_t result = m_pXell->setSleepMode( static_cast<xell_context_handle_t>( m_hXell ), &params );
+			if ( result == XELL_RESULT_SUCCESS )
+				m_pXell->sleepKey = nKey;
+			else
+				Warning( "ShaderAPIDX12 framegen: xellSetSleepMode failed (%d)\n", static_cast<int>( result ) );
+		}
+	}
+	if ( m_pAntiLag2 )
+	{
+		// Update() carries the state into the driver on the sleep call; switching off has to reach it now, since
+		// no sleep call follows. The delay inside that Update is a no-op once disabled.
+		m_nAntiLag2MaxFps = sleeper == LatencyKindDX12::AntiLag2 && m_flFpsLimit > 0.f ? static_cast<unsigned>( m_flFpsLimit + 0.5f ) : 0u;
+		if ( sleeper != LatencyKindDX12::AntiLag2 && m_pAntiLag2->m_enabled )
+			AMD::AntiLag2DX12::Update( m_pAntiLag2, false, 0 );
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: The user's low-latency mode; the vendor provider comes up on first use and the mode is re-applied at
+//          every kind switch
+//-----------------------------------------------------------------------------
+int CFrameGenDX12::SetLatencyMode( int nMode )
+{
+	AUTO_LOCK( m_MarkerMutex );
+	m_nLatencyMode = clamp( nMode, 0, 2 );
+	const bool bProvider = !m_nLatencyMode || EnsureLatencyProvider();
+	ApplyLatency();
+	if ( !m_nLatencyMode )
+		return SHADERAPIDX12_REFLEX_STATUS_OFF;
+	if ( !bProvider && m_Kind != FrameGenKindDX12::XeFG )
+	{
+		m_LastError.Format( "%s: %s", LatencyKindNameDX12( m_LatencyVendor ), m_LatencyReason.Get() );
+		return SHADERAPIDX12_REFLEX_STATUS_UNAVAILABLE;
+	}
+	return SHADERAPIDX12_REFLEX_STATUS_ACTIVE;
+}
+
+// FSR frame generation: the frame-interpolation chain reads this private data on every present it makes and
+// calls SetFrameGenFrameType itself (FSR 3.1.1+, see the Anti-Lag 2 SDK README). Written only when it changes.
+void CFrameGenDX12::SetAntiLag2SwapData( IDXGISwapChain3 *pSwap )
+{
+	const bool bEnabled = Sleeper() == LatencyKindDX12::AntiLag2;
+	if ( pSwap == m_pAntiLag2DataSwap && bEnabled == m_bAntiLag2DataEnabled )
+		return;
+	// {5083ae5b-8070-4fca-8ee5-3582dd367d13}
+	static const GUID IID_IFfxAntiLag2Data = { 0x5083ae5b, 0x8070, 0x4fca, { 0x8e, 0xe5, 0x35, 0x82, 0xdd, 0x36, 0x7d, 0x13 } };
+
+	struct AntiLag2Data
+	{
+		AMD::AntiLag2DX12::Context *context;
+		bool enabled;
+	} data{ m_pAntiLag2, bEnabled };
+
+	const HRESULT hr = pSwap->SetPrivateData( IID_IFfxAntiLag2Data, sizeof( data ), &data );
+	if ( FAILED( hr ) )
+	{
+		Warning( "ShaderAPIDX12 framegen: Anti-Lag 2 swap-chain data failed (0x%08x)\n", static_cast<unsigned>( hr ) );
+		return;
+	}
+	m_pAntiLag2DataSwap = pSwap;
+	m_bAntiLag2DataEnabled = bEnabled;
 }
 
 FrameGenKindDX12 CFrameGenDX12::Resolve( int nMode ) const
@@ -496,52 +794,6 @@ bool CFrameGenDX12::RecreateNativeQueue( ID3D12CommandQueue *&pQueue )
 	return true;
 }
 
-void CFrameGenDX12::ApplyReflex()
-{
-	if ( !m_bSlInitialized || !m_pSl->reflexSetOptions )
-		return;
-	sl::ReflexOptions options{};
-	// XeFG hands latency to XeLL (one sleeper per frame); DLSS-G needs at least low latency; otherwise the user's mode.
-	if ( m_Kind != FrameGenKindDX12::XeFG )
-	{
-		if ( m_nReflexMode == 2 )
-			options.mode = sl::ReflexMode::eLowLatencyWithBoost;
-		else if ( m_nReflexMode == 1 || m_Kind == FrameGenKindDX12::DLSSG )
-			options.mode = sl::ReflexMode::eLowLatency;
-	}
-	// With DLSS-G on, Reflex's limiter caps the displayed rate (measured: frameLimitUs = 1/fps_max halves the
-	// rendered rate to fps_max/2). fps_max caps rendered frames, so the displayed cap is fps_max x frames shown.
-	const float flDisplayLimit = m_Kind == FrameGenKindDX12::DLSSG ? m_flFpsLimit * float( 1 + m_nGenerated ) : m_flFpsLimit;
-	if ( options.mode != sl::ReflexMode::eOff )
-		options.frameLimitUs = flDisplayLimit > 0.f ? static_cast<uint32_t>( 1000000.f / flDisplayLimit ) : 0u;
-	const sl::Result result = m_pSl->reflexSetOptions( options );
-	if ( result != sl::Result::eOk )
-		Warning( "ShaderAPIDX12 framegen: slReflexSetOptions failed (sl::Result %d)\n", static_cast<int>( result ) );
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: Standalone Reflex: Streamline comes up on first use, the mode is re-applied at every kind switch
-//-----------------------------------------------------------------------------
-int CFrameGenDX12::SetReflexMode( int nMode )
-{
-	AUTO_LOCK( m_MarkerMutex );
-	m_nReflexMode = MAX( 0, MIN( nMode, 2 ) );
-	if ( !m_nReflexMode )
-	{
-		ApplyReflex(); // back to DLSS-G's own requirement or off
-		return 0;
-	}
-	if ( !m_pSl )
-	{
-		m_LastError = m_Dlssg.reason; // vendor / module / signature reason from LoadStreamline
-		return -1;
-	}
-	if ( !EnsureStreamline() )
-		return -1; // m_LastError set by Fail
-	ApplyReflex();
-	return 1;
-}
-
 bool CFrameGenDX12::SelectDlssg( ID3D12CommandQueue *&pQueue )
 {
 	if ( !EnsureStreamline() )
@@ -579,7 +831,7 @@ bool CFrameGenDX12::SelectDlssg( ID3D12CommandQueue *&pQueue )
 	m_nGenerated = m_nDlssgMax ? MIN( m_nMultiplier - 1, m_nDlssgMax ) : m_nMultiplier - 1;
 	m_bDlssgOptionsValid = false;
 	m_bDlssgStatusLogged = false;
-	ApplyReflex();
+	ApplyLatency();
 	Msg( "ShaderAPIDX12 framegen: DLSS-G selected, %u generated frame(s) per rendered frame requested\n", m_nGenerated );
 	return true;
 }
@@ -591,7 +843,7 @@ void CFrameGenDX12::ReleaseDlssg( ID3D12CommandQueue *&pQueue )
 		if ( m_bDlssgOptionsValid )
 			DlssgSetOptions( false, m_nDlssgWidth, m_nDlssgHeight );
 		m_Kind = FrameGenKindDX12::None;
-		ApplyReflex();
+		ApplyLatency();
 		m_pSl->freeResources( sl::kFeatureDLSS_G, sl::ViewportHandle( 0u ) );
 		if ( m_bDlssgLoaded )
 		{
@@ -860,26 +1112,22 @@ void CFrameGenDX12::LoadXefg()
 		m_Xefg.reason = "XeSS-FG needs shader model 6.4";
 		return;
 	}
-	HMODULE hXell = LoadProviderModule( m_szDir, L"libxell.dll" );
-	if ( !hXell )
+	if ( !m_pXell )
 	{
-		m_Xefg.reason = "libxell.dll not installed beside the renderer";
+		m_Xefg.reason = "libxell.dll not installed beside the renderer (or lacks a required export)";
 		return;
 	}
 	HMODULE hXefg = LoadProviderModule( m_szDir, L"libxess_fg.dll" );
 	if ( !hXefg )
 	{
-		FreeLibrary( hXell );
 		m_Xefg.reason = "libxess_fg.dll not installed beside the renderer";
 		return;
 	}
 	XefgApi *pApi = new XefgApi;
-	pApi->xell = hXell;
 	pApi->xefg = hXefg;
 	const auto fail = [&]( const char *pszReason )
 	{
 		FreeLibrary( pApi->xefg );
-		FreeLibrary( pApi->xell );
 		delete pApi;
 		m_Xefg.reason = pszReason;
 	};
@@ -892,20 +1140,16 @@ void CFrameGenDX12::LoadXefg()
 	    !ResolveExport( hXefg, "xefgSwapChainSetLatencyReduction", pApi->setLatencyReduction ) || !ResolveExport( hXefg, "xefgSwapChainSetNumInterpolatedFrames", pApi->setNumInterpolatedFrames ) ||
 	    !ResolveExport( hXefg, "xefgSwapChainSetUiCompositionState", pApi->setUiCompositionState ) )
 		return fail( "libxess_fg.dll lacks a required export" );
-	if ( !ResolveExport( hXell, "xellD3D12CreateContext", pApi->xellCreateContext ) || !ResolveExport( hXell, "xellDestroyContext", pApi->xellDestroy ) || !ResolveExport( hXell, "xellSetSleepMode", pApi->xellSetSleepMode ) ||
-	    !ResolveExport( hXell, "xellSleep", pApi->xellSleep ) || !ResolveExport( hXell, "xellAddMarkerData", pApi->xellAddMarkerData ) || !ResolveExport( hXell, "xellSetLoggingCallback", pApi->xellSetLoggingCallback ) ||
-	    !ResolveExport( hXell, "xellGetVersion", pApi->xellGetVersion ) )
-		return fail( "libxell.dll lacks a required export" );
 	// Probe both contexts: XeLL is mandatory for XeFG.
 	xell_context_handle_t hXellContext = nullptr;
-	xell_result_t xellResult = pApi->xellCreateContext( m_pDevice, &hXellContext );
+	xell_result_t xellResult = m_pXell->createContext( m_pDevice, &hXellContext );
 	if ( xellResult != XELL_RESULT_SUCCESS || !hXellContext )
 	{
 		char szReason[128];
 		V_snprintf( szReason, sizeof( szReason ), "xellD3D12CreateContext failed (%d)", static_cast<int>( xellResult ) );
 		return fail( szReason );
 	}
-	pApi->xellDestroy( hXellContext );
+	m_pXell->destroy( hXellContext );
 	xefg_swapchain_handle_t hProbe = nullptr;
 	const xefg_swapchain_result_t probe = pApi->createContext( m_pDevice, &hProbe );
 	if ( probe != XEFG_SWAPCHAIN_RESULT_SUCCESS || !hProbe )
@@ -918,38 +1162,17 @@ void CFrameGenDX12::LoadXefg()
 	xefg_swapchain_version_t version{};
 	xell_version_t xellVersion{};
 	pApi->getVersion( &version );
-	pApi->xellGetVersion( &xellVersion );
+	m_pXell->getVersion( &xellVersion );
 	m_Xefg.version.Format( "XeFG %u.%u.%u, XeLL %u.%u.%u%s", version.major, version.minor, version.patch, xellVersion.major, xellVersion.minor, xellVersion.patch,
 	    m_nVendor == 0x8086 ? "" : " (non-Intel adapter: one generated frame)" );
 	m_pXefg = pApi;
 	m_Xefg.available = true;
 }
 
-void CFrameGenDX12::ApplyXellSleepMode()
-{
-	if ( !m_hXell )
-		return;
-	xell_sleep_params_t params{};
-	params.minimumIntervalUs = m_flFpsLimit > 0.f ? static_cast<uint32_t>( 1000000.f / m_flFpsLimit ) : 0u;
-	params.bLowLatencyMode = 1;
-	const xell_result_t result = m_pXefg->xellSetSleepMode( static_cast<xell_context_handle_t>( m_hXell ), &params );
-	if ( result != XELL_RESULT_SUCCESS )
-		Warning( "ShaderAPIDX12 framegen: xellSetSleepMode failed (%d)\n", static_cast<int>( result ) );
-}
-
 bool CFrameGenDX12::SelectXefg()
 {
-	xell_context_handle_t hXell = nullptr;
-	const xell_result_t xellResult = m_pXefg->xellCreateContext( m_pDevice, &hXell );
-	if ( xellResult != XELL_RESULT_SUCCESS || !hXell )
-	{
-		Fail( "xellD3D12CreateContext failed (%d)", static_cast<int>( xellResult ) );
+	if ( !EnsureXellContext() )
 		return false;
-	}
-	m_hXell = hXell;
-	if ( m_bVerbose )
-		m_pXefg->xellSetLoggingCallback( hXell, XELL_LOGGING_LEVEL_DEBUG, XellLog );
-	ApplyXellSleepMode();
 	m_Kind = FrameGenKindDX12::XeFG;
 	m_nGenerated = 1; // clamped to the swap chain's maxSupportedInterpolations at adoption
 	m_bXefgEnabled = false;
@@ -987,16 +1210,6 @@ void CFrameGenDX12::DestroyXefgContext()
 	m_bXefgEnabled = false;
 }
 
-void CFrameGenDX12::ReleaseXefg()
-{
-	DestroyXefgContext();
-	if ( m_hXell )
-	{
-		m_pXefg->xellDestroy( static_cast<xell_context_handle_t>( m_hXell ) );
-		m_hXell = nullptr;
-	}
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Kind switch at a GPU-idle boundary with no swap chain alive
 //-----------------------------------------------------------------------------
@@ -1014,7 +1227,7 @@ bool CFrameGenDX12::Select( FrameGenKindDX12 kind, uint32_t nMultiplier, bool bH
 		DestroyFfxContexts();
 		break;
 	case FrameGenKindDX12::XeFG:
-		ReleaseXefg();
+		DestroyXefgContext();
 		break;
 	default:
 		break;
@@ -1045,7 +1258,7 @@ bool CFrameGenDX12::Select( FrameGenKindDX12 kind, uint32_t nMultiplier, bool bH
 	case FrameGenKindDX12::XeFG:
 		bOk = m_Xefg.available && SelectXefg();
 		if ( !bOk )
-			ReleaseXefg();
+			DestroyXefgContext();
 		break;
 	default:
 		break;
@@ -1056,6 +1269,16 @@ bool CFrameGenDX12::Select( FrameGenKindDX12 kind, uint32_t nMultiplier, bool bH
 		if ( m_LastError.IsEmpty() )
 			Fail( "%s is not available: %s", FrameGenKindNameDX12( kind ), UnavailableReason( kind ) );
 	}
+	else if ( m_Kind != FrameGenKindDX12::None && m_Kind != FrameGenKindDX12::XeFG )
+	{
+		// Frame generation adds a frame of latency: the vendor provider runs at least in low latency under it
+		// (XeSS-FG brings XeLL itself).
+		if ( EnsureLatencyProvider() )
+			Msg( "ShaderAPIDX12 latency: %s low latency under %s\n", LatencyKindNameDX12( m_LatencyVendor ), FrameGenKindNameDX12( m_Kind ) );
+		else
+			Warning( "ShaderAPIDX12 latency: %s unavailable under %s: %s\n", LatencyKindNameDX12( m_LatencyVendor ), FrameGenKindNameDX12( m_Kind ), m_LatencyReason.Get() );
+	}
+	ApplyLatency();
 	return bOk;
 }
 
@@ -1143,7 +1366,13 @@ bool CFrameGenDX12::AdoptSwapChain( Microsoft::WRL::ComPtr<IDXGISwapChain3> &swa
 		uint32_t nMax = 1;
 		if ( m_pXefg->getProperties( hXefg, nullptr, 0, 0, DXGI_FORMAT_UNKNOWN, &properties ) >= XEFG_SWAPCHAIN_RESULT_SUCCESS && properties.maxSupportedInterpolations )
 			nMax = properties.maxSupportedInterpolations;
-		m_nGenerated = MIN( m_nMultiplier - 1, nMax );
+		const uint32_t nGenerated = MIN( m_nMultiplier - 1, nMax );
+		if ( nGenerated != m_nGenerated )
+		{
+			AUTO_LOCK( m_MarkerMutex );
+			m_nGenerated = nGenerated;
+			ApplyLatency();
+		}
 		result = m_pXefg->setNumInterpolatedFrames( hXefg, m_nGenerated );
 		if ( result < XEFG_SWAPCHAIN_RESULT_SUCCESS )
 			Warning( "ShaderAPIDX12 framegen: xefgSwapChainSetNumInterpolatedFrames(%u) failed (%d)\n", m_nGenerated, static_cast<int>( result ) );
@@ -1192,6 +1421,7 @@ void CFrameGenDX12::ReleaseSwapChain( Microsoft::WRL::ComPtr<IDXGISwapChain3> &s
 	}
 	m_pHudless.Reset();
 	m_pPresentSwap = nullptr;
+	m_pAntiLag2DataSwap = nullptr;
 	m_bDlssgPresentCountValid = false;
 }
 
@@ -1454,7 +1684,7 @@ void CFrameGenDX12::PrepareFrame( bool bActive, uint32_t nFrameId, uint64_t nPre
 		if ( m_nDlssgMax && m_nGenerated > m_nDlssgMax )
 		{
 			m_nGenerated = m_nDlssgMax;
-			ApplyReflex(); // the displayed-rate limit follows the frames actually shown
+			ApplyLatency(); // the displayed-rate limit follows the frames actually shown
 		}
 		if ( !m_bDlssgOptionsValid || m_bDlssgOn != bActive || m_nDlssgWidth != nWidth || m_nDlssgHeight != nHeight || m_nDlssgGenerated != m_nGenerated )
 			DlssgSetOptions( bActive, nWidth, nHeight );
@@ -1467,6 +1697,8 @@ void CFrameGenDX12::PrepareFrame( bool bActive, uint32_t nFrameId, uint64_t nPre
 			m_nPresented += 1;
 			return;
 		}
+		if ( m_pAntiLag2 )
+			SetAntiLag2SwapData( pSwap );
 		// The frame-interpolation chain presents on its own pacing thread, so DXGI's present count lags
 		// unpredictably; the count reported is what this configure asks the chain to show.
 		const bool bInterpolate = bActive && m_pFfxFgContext;
@@ -1482,17 +1714,21 @@ void CFrameGenDX12::PrepareFrame( bool bActive, uint32_t nFrameId, uint64_t nPre
 
 void CFrameGenDX12::BeforePresent( uint32_t nFrameId, bool bActive )
 {
-	if ( ReflexMarkers() )
+	// The sleeper and the provider contexts change only with the worker drained (recording owner).
+	const LatencyKindDX12 sleeper = Sleeper();
+	if ( sleeper == LatencyKindDX12::Reflex )
 	{
 		AUTO_LOCK( m_MarkerMutex );
 		SlMarker( 5, nFrameId );
 	}
-	switch ( m_Kind )
+	else if ( sleeper == LatencyKindDX12::AntiLag2 && m_Kind == FrameGenKindDX12::FSR )
 	{
-	case FrameGenKindDX12::XeFG:
+		// Every ExecuteCommandLists of this frame precedes its Present in the submission FIFO; the call belongs
+		// right before the FSR Present (Anti-Lag 2 SDK README, "FSR 3 Frame Generation Support").
+		AMD::AntiLag2DX12::MarkEndOfFrameRendering( m_pAntiLag2 );
+	}
+	if ( m_Kind == FrameGenKindDX12::XeFG && m_hXefg )
 	{
-		if ( !m_hXefg )
-			return;
 		xefg_swapchain_handle_t hXefg = static_cast<xefg_swapchain_handle_t>( m_hXefg );
 		if ( m_bXefgEnabled != bActive )
 		{
@@ -1501,21 +1737,19 @@ void CFrameGenDX12::BeforePresent( uint32_t nFrameId, bool bActive )
 				Warning( "ShaderAPIDX12 framegen: xefgSwapChainSetEnabled(%d) failed (%d)\n", bActive ? 1 : 0, static_cast<int>( result ) );
 			m_bXefgEnabled = bActive;
 		}
-		const uint32_t nId = ClampFrameId( nFrameId );
-		m_pXefg->setPresentId( hXefg, nId );
-		AUTO_LOCK( m_MarkerMutex );
-		if ( m_hXell )
-			m_pXefg->xellAddMarkerData( static_cast<xell_context_handle_t>( m_hXell ), nId, XELL_PRESENT_START );
-		break;
+		m_pXefg->setPresentId( hXefg, ClampFrameId( nFrameId ) );
 	}
-	default:
-		break;
+	if ( sleeper == LatencyKindDX12::XeLL )
+	{
+		AUTO_LOCK( m_MarkerMutex );
+		m_pXell->addMarkerData( static_cast<xell_context_handle_t>( m_hXell ), ClampFrameId( nFrameId ), XELL_PRESENT_START );
 	}
 }
 
 void CFrameGenDX12::AfterPresent( uint32_t nFrameId )
 {
-	if ( ReflexMarkers() )
+	const LatencyKindDX12 sleeper = Sleeper();
+	if ( sleeper == LatencyKindDX12::Reflex )
 	{
 		AUTO_LOCK( m_MarkerMutex );
 		SlMarker( 6, nFrameId );
@@ -1528,6 +1762,11 @@ void CFrameGenDX12::AfterPresent( uint32_t nFrameId )
 				Msg( "ShaderAPIDX12 framegen: Reflex latency report available; low latency %s\n", reflex.lowLatencyAvailable ? "available" : "unavailable" );
 			}
 		}
+	}
+	else if ( sleeper == LatencyKindDX12::XeLL )
+	{
+		AUTO_LOCK( m_MarkerMutex );
+		m_pXell->addMarkerData( static_cast<xell_context_handle_t>( m_hXell ), ClampFrameId( nFrameId ), XELL_PRESENT_END );
 	}
 	switch ( m_Kind )
 	{
@@ -1579,12 +1818,6 @@ void CFrameGenDX12::AfterPresent( uint32_t nFrameId )
 	{
 		if ( !m_hXefg )
 			return;
-		const uint32_t nId = ClampFrameId( nFrameId );
-		{
-			AUTO_LOCK( m_MarkerMutex );
-			if ( m_hXell )
-				m_pXefg->xellAddMarkerData( static_cast<xell_context_handle_t>( m_hXell ), nId, XELL_PRESENT_END );
-		}
 		xefg_swapchain_present_status_t status{};
 		if ( m_pXefg->getLastPresentStatus( static_cast<xefg_swapchain_handle_t>( m_hXefg ), &status ) >= XEFG_SWAPCHAIN_RESULT_SUCCESS )
 		{
@@ -1616,23 +1849,24 @@ void CFrameGenDX12::Marker( uint32_t nMarker, uint32_t nFrameId )
 	if ( nMarker < 1 || nMarker > 4 )
 		return;
 	AUTO_LOCK( m_MarkerMutex );
-	if ( ReflexMarkers() )
+	switch ( Sleeper() )
 	{
+	case LatencyKindDX12::Reflex:
 		SlMarker( nMarker, nFrameId );
-		return;
-	}
-	switch ( m_Kind )
+		break;
+	case LatencyKindDX12::AntiLag2:
+		// Anti-Lag 2 has no markers: Update() is its sleep, "just before the input to the game is polled".
+		if ( nMarker == SHADERAPIDX12_MARKER_SIMULATION_START )
+			AMD::AntiLag2DX12::Update( m_pAntiLag2, true, m_nAntiLag2MaxFps );
+		break;
+	case LatencyKindDX12::XeLL:
 	{
-	case FrameGenKindDX12::XeFG:
-	{
-		if ( !m_hXell )
-			return;
 		xell_context_handle_t hXell = static_cast<xell_context_handle_t>( m_hXell );
 		const uint32_t nId = ClampFrameId( nFrameId );
 		static const xell_latency_marker_type_t s_Markers[] = { XELL_SIMULATION_START, XELL_SIMULATION_END, XELL_RENDERSUBMIT_START, XELL_RENDERSUBMIT_END };
-		if ( nMarker == 1 )
-			m_pXefg->xellSleep( hXell, nId );
-		m_pXefg->xellAddMarkerData( hXell, nId, s_Markers[nMarker - 1] );
+		if ( nMarker == SHADERAPIDX12_MARKER_SIMULATION_START )
+			m_pXell->sleep( hXell, nId );
+		m_pXell->addMarkerData( hXell, nId, s_Markers[nMarker - 1] );
 		break;
 	}
 	default:
@@ -1644,8 +1878,7 @@ void CFrameGenDX12::SetFpsLimit( float flFps )
 {
 	m_flFpsLimit = flFps > 0.f && flFps < 100000.f ? flFps : 0.f;
 	AUTO_LOCK( m_MarkerMutex );
-	ApplyReflex();
-	ApplyXellSleepMode();
+	ApplyLatency();
 }
 
 //-----------------------------------------------------------------------------
@@ -1660,13 +1893,12 @@ void CFrameGenDX12::ReleaseFeatures()
 		m_pFfx->destroyContext( &m_pFfxSwapChainContext, nullptr );
 		m_pFfxSwapChainContext = nullptr;
 	}
-	ReleaseXefg();
+	DestroyXefgContext();
 	if ( m_bSlInitialized )
 	{
 		if ( m_bDlssgOptionsValid && m_bDlssgOn )
 			DlssgSetOptions( false, m_nDlssgWidth, m_nDlssgHeight );
 		m_Kind = FrameGenKindDX12::None;
-		ApplyReflex();
 		if ( m_bDlssgLoaded )
 		{
 			m_pSl->freeResources( sl::kFeatureDLSS_G, sl::ViewportHandle( 0u ) );
@@ -1675,6 +1907,7 @@ void CFrameGenDX12::ReleaseFeatures()
 		}
 	}
 	m_Kind = FrameGenKindDX12::None;
+	ApplyLatency();
 	m_pHudless.Reset();
 	m_bDlssgOptionsValid = m_bDlssgOn = false;
 }
@@ -1694,14 +1927,30 @@ void CFrameGenDX12::Shutdown()
 			m_pSl->shutdown();
 			m_bSlInitialized = false;
 		}
+		if ( m_hXell )
+		{
+			m_pXell->destroy( static_cast<xell_context_handle_t>( m_hXell ) );
+			m_hXell = nullptr;
+		}
+		if ( m_pAntiLag2 )
+		{
+			AMD::AntiLag2DX12::DeInitialize( m_pAntiLag2 );
+			delete m_pAntiLag2;
+			m_pAntiLag2 = nullptr;
+		}
 	}
 	m_bQueueIsProxy = false;
 	if ( m_pXefg )
 	{
 		FreeLibrary( m_pXefg->xefg );
-		FreeLibrary( m_pXefg->xell );
 		delete m_pXefg;
 		m_pXefg = nullptr;
+	}
+	if ( m_pXell )
+	{
+		FreeLibrary( m_pXell->module );
+		delete m_pXell;
+		m_pXell = nullptr;
 	}
 	if ( m_pFfx )
 	{
@@ -1721,7 +1970,9 @@ void CFrameGenDX12::Shutdown()
 	m_nGenerated = 1;
 	m_nPresented = 0;
 	m_nRuntimeError = 0;
-	m_nReflexMode = 0;
+	m_nLatencyMode = 0;
+	m_LatencyVendor = LatencyKindDX12::None;
+	m_LatencyReason.Clear();
 	m_LastError.Clear();
 }
 

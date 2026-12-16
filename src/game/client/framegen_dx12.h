@@ -1,8 +1,9 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
 //
-// Purpose: DX12 frame generation (DLSS-G / FSR frame generation / XeSS-FG) and NVIDIA Reflex client side. Settings,
-//          status and latency markers use the renderer's IShaderAPIDX12; the eligible view, frame id and dispatch
-//          go through the render context so they stay ordered with the draw stream.
+// Purpose: DX12 frame generation (DLSS-G / FSR frame generation / XeSS-FG) and low-latency (NVIDIA Reflex / AMD
+//          Anti-Lag 2 / Intel XeLL) client side. Settings, status and latency markers use the renderer's
+//          IShaderAPIDX12; the eligible view, frame id and dispatch go through the render context so they stay
+//          ordered with the draw stream.
 //
 //===========================================================================//
 #ifndef FRAMEGEN_DX12_H
@@ -22,13 +23,13 @@ void FrameGenDX12_Init( IMaterialSystemHardwareConfig *pHardwareConfig );
 void FrameGenDX12_Shutdown();
 // DX12, r_framegen != 0 and a valid _rt_MotionVectors target; says nothing about provider readiness.
 bool FrameGenDX12_Enabled();
-// Called once per normal RenderView before any 3D draw: marks the eligible main view for the renderer, forwards
-// fps_max when it changes, and latches the frame for the dispatch.
+// Called once per normal RenderView before any 3D draw: marks the eligible main view for the renderer, tags the
+// frame with the latency frame id, forwards fps_max when it changes, and latches the frame for the dispatch.
 void FrameGenDX12_BeginFrame( IMatRenderContext *pRenderContext, bool bMainViewEligible );
 // The existing BeginFrame eligibility latch, before Dispatch consumes it.
 bool FrameGenDX12_RequiresMotionVectors();
-// Called after the last post-processing pass of the latched main view, before the HUD: camera floats, frame id
-// and the dispatch.
+// Called after the last post-processing pass of the latched main view, before the HUD: camera floats and the
+// dispatch.
 void FrameGenDX12_Dispatch( IMatRenderContext *pRenderContext, const CViewSetup &view, bool bReset );
 // Latency markers and status polling from CHLClient::FrameStageNotify (direct IShaderAPIDX12 calls, time-critical).
 void FrameGenDX12_FrameStage( ClientFrameStage_t stage );

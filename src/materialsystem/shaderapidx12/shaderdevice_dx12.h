@@ -442,8 +442,10 @@ public:
 		return bFailed;
 	}
 
-	// Reflex/XeLL frame limiter (fps_max); recording owner.
+	// Frame limiter of the low-latency provider (fps_max); recording owner.
 	void SetFrameGenFpsLimit( float flFps );
+	// Low-latency mode (CFrameGenDX12::SetLatencyMode) with the GPU idle when XeLL may own the sleep; recording owner.
+	int SetLatencyMode( int nMode );
 
 	// Id of the next present without a client frame id, and the serial the next Present will carry.
 	uint32_t NextPresentId() const { return m_nLastPresentId + 1; }
