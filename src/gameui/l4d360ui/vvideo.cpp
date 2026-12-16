@@ -2011,6 +2011,9 @@ static const Choice_t kDetailDensity[] = {
     { "#GraphicsOptions_Low", { 1 } }, { "#GraphicsOptions_Medium", { 2 } }, { "#GraphicsOptions_High", { 4 } },
     { "Very high", { 16 } }, { "Ultra", { 64 } } };
 
+static const Choice_t kDetailMotion[] = {
+    { "#GraphicsOptions_Off", { 0, 0 } }, { "Sway", { 1, 0 } }, { "Sway and push", { 1, 1 } } };
+
 static const RowDef_t g_Rows[] =
     {
         { "#GraphicsOptions_Model", TAB_DISPLAY, ROW_COMBO, { "r_rootlod", NULL, NULL, NULL, NULL }, kModel, ARRAYSIZE( kModel ), 0, 0, 0, NULL, ROWF_NONE },
@@ -2028,6 +2031,8 @@ static const RowDef_t g_Rows[] =
         { "#GraphicsOptions_Detail", TAB_DISPLAY, ROW_SLIDER, { "cl_detaildist", NULL, NULL, NULL, NULL }, NULL, 0, 0, 4000, 50, NULL, ROWF_NONE },
         { "Grass density", TAB_DISPLAY, ROW_COMBO, { "r_detail_density" }, kDetailDensity, ARRAYSIZE( kDetailDensity ),
             0, 0, 0, NULL, ROWF_DX12_ONLY },
+        { "Grass motion", TAB_DISPLAY, ROW_COMBO, { "r_detail_sway", "r_detail_push" }, kDetailMotion,
+            ARRAYSIZE( kDetailMotion ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
 
         { "Compact PBR lighting", TAB_LIGHTING, ROW_CHECK, { "r_pbr_lean_lighting", NULL, NULL, NULL, NULL }, NULL, 0, 0, 0, 0, NULL, ROWF_DX12_ONLY },
         { "#GraphicsOptions_Shadows", TAB_LIGHTING, ROW_COMBO, { "r_shadowmap_enable", "r_shadowmap_filter_quality", "r_csm_cascades", NULL, NULL }, kShadowQuality, ARRAYSIZE( kShadowQuality ), 0, 0, 0, NULL, ROWF_OFF_ENABLE_ONLY | ROWF_DX12_ONLY },
@@ -2098,6 +2103,7 @@ static const char *PerformanceTip( const RowDef_t &row )
 	        { "r_waterforceexpensive", "#GraphicsOptions_PerfWater" },
 	        { "cl_detaildist", "#GraphicsOptions_PerfDetail" },
 	        { "r_detail_density", "Higher density adds more grass on enhanced maps and increases GPU cost." },
+	        { "r_detail_sway", "Let grass move in the wind or bend around nearby characters and physics objects." },
 	        { "mat_pbr_override", "#GraphicsOptions_PerfPBR" },
 	        { "r_lightmap_bicubic", "#GraphicsOptions_PerfBicubic" },
 	        { "r_upscaler_scale", "#GraphicsOptions_PerfScale" },

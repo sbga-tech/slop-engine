@@ -22,6 +22,7 @@
 #include "../../materialsystem/mod_impl/imatsceneupload_dx12.h"
 #include "scene_passes_dx12.h"
 #include "motionvectors_dx12.h"
+#include "view_shared.h"
 #include "model_types.h"
 #include "env_detail_controller.h"
 #include "tier0/icommandline.h"
@@ -544,6 +545,7 @@ private:
 	void InitShadowSpriteMaterials();
 	void BuildGpuCards();
 	void RebuildGpuCards( IMatRenderContextDX12 &native, int density );
+	void UpdatePushField( IMatRenderContextDX12 &native );
 	void ReleaseGpuCards();
 	static void RestoreGpuCards( int flags );
 	void DrawShadowLeaf( int leaf, const ShadowMapDetailOrientation_t &orientation, bool orientationDependent, ShadowMapDepthFootprint_t *footprint );
@@ -653,6 +655,13 @@ private:
 	CMaterialReference m_GpuMaterial, m_GpuCull, m_GpuScatter;
 	IMaterialVar *m_pCullPlanes[FRUSTUM_NUMPLANES], *m_pCullEye, *m_pCullFade, *m_pCullCounts;
 	IMaterialVar *m_pCardEye, *m_pCardFade, *m_pCardDither;
+	CMaterialReference m_GpuPush;
+	CTextureReference m_PushField[2];
+	IComputeBuffer *m_pPushers;
+	IMaterialVar *m_pPushPrevious, *m_pPushOutput, *m_pPushWindow, *m_pPushHistory;
+	IMaterialVar *m_pCardMotion, *m_pCardPush, *m_pCardField;
+	Vector4D m_GpuMotion, m_GpuWindow;
+	int m_nPushFrame = -1, m_nPushIndex = 0, m_nPushers = 0, m_nBots = 0;
 
 	ShadowMapDetailOrientation_t m_ShadowOrientation;
 	enum { SHADOW_ORIENTATION_HISTORY = 8 };
@@ -687,6 +696,8 @@ IDetailObjectSystem *g_pDetailObjectSystem = &s_DetailObjectSystem;
 
 static ConVar r_detail_density( "r_detail_density", "4", FCVAR_ARCHIVE,
     "Ground-projected grass density on enhanced maps, rounded down to a power of two", true, 1, true, 64 );
+static ConVar r_detail_sway( "r_detail_sway", "1", FCVAR_ARCHIVE, "Grass wind strength", true, 0, true, 2 );
+static ConVar r_detail_push( "r_detail_push", "1", FCVAR_ARCHIVE, "Actors bend nearby grass", true, 0, true, 1 );
 
 CON_COMMAND_F( r_detail_report, "Report GPU grass placement and per-view culling", FCVAR_CHEAT )
 {
@@ -1898,6 +1909,28 @@ void CDetailObjectSystem::BuildGpuCards()
 	m_pCardEye = m_GpuMaterial->FindVar( "$detaileye", nullptr );
 	m_pCardFade = m_GpuMaterial->FindVar( "$detailfade", nullptr );
 	m_pCardDither = m_GpuMaterial->FindVar( "$alphatestdither", nullptr );
+	m_pCardMotion = m_GpuMaterial->FindVar( "$detailmotion", nullptr );
+	m_pCardPush = m_GpuMaterial->FindVar( "$detailpush", nullptr );
+	m_pCardField = m_GpuMaterial->FindVar( "$detailpushtexture", nullptr );
+	m_GpuPush.Init( "dx12/detail_push", new KeyValues( "DX12_DetailPush" ) );
+	m_pPushPrevious = m_GpuPush->FindVar( "$previous", nullptr );
+	m_pPushOutput = m_GpuPush->FindVar( "$output", nullptr );
+	m_pPushWindow = m_GpuPush->FindVar( "$window", nullptr );
+	m_pPushHistory = m_GpuPush->FindVar( "$history", nullptr );
+	m_pPushers = m_pGpuUpload->CreateUploadBuffer( 32, 32 );
+	m_nPushFrame = -1;
+	m_GpuWindow.Init();
+	auto *system = static_cast<IMaterialSystemDX12 *>( materials->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) );
+	materials->ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly();
+	materials->BeginRenderTargetAllocation();
+	for ( int i = 0; i < 2; ++i )
+	{
+		m_PushField[i].Init( system->CreateRenderTarget( { VarArgs( "_rt_DetailPush%d", i ), 128, 128,
+		    RT_SIZE_LITERAL, IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE,
+		    TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_VERTEXTEXTURE, 0, RenderTargetDescDX12::AllowUAV } ) );
+	}
+	materials->EndRenderTargetAllocation();
+	materials->FinishRenderTargetAllocation();
 }
 
 void CDetailObjectSystem::ReleaseGpuCards()
@@ -1908,6 +1941,11 @@ void CDetailObjectSystem::ReleaseGpuCards()
 	native->SetSceneBuffer( MakeStringToken( "DetailPages" ), {} );
 	native->SetSceneBuffer( MakeStringToken( "DetailSources" ), {} );
 	native->SetSceneBuffer( MakeStringToken( "DetailVisible" ), {} );
+	native->SetSceneBuffer( MakeStringToken( "DetailPushers" ), {} );
+	m_pPushers->Release();
+	m_GpuPush.Shutdown();
+	for ( auto &field : m_PushField )
+		field.Shutdown();
 	native->SetSceneBuffer( MakeStringToken( "DetailArgs" ), {} );
 	native->SetSceneBuffer( MakeStringToken( "DetailClones" ), {} );
 	context->DestroyVertexBuffer( m_pGpuCorners );
@@ -1934,6 +1972,7 @@ void CDetailObjectSystem::ReleaseGpuCards()
 void CDetailObjectSystem::RestoreGpuCards( int )
 {
 	s_DetailObjectSystem.m_bGpuDirty = true;
+	s_DetailObjectSystem.m_nPushFrame = -1;
 }
 
 void CDetailObjectSystem::ReportGpuCards() const
@@ -1949,6 +1988,7 @@ void CDetailObjectSystem::ReportGpuCards() const
 	    MAX( 1, sources * ( m_nGpuDensity - 1 ) ) * 8 + 30 * 4 + 65535 * 4;
 	Msg( "Grass: sources %d density %d slots %d ground triangles %d buffer bytes %u\n", sources, m_nGpuDensity,
 	    sources * m_nGpuDensity, m_nGroundTriangles, bytes );
+	Msg( "Grass pushers %d (NextBots %d)\n", m_nPushers, m_nBots );
 	for ( int i = 0; i < ARRAYSIZE( m_GpuViews ); ++i )
 	{
 		const auto &region = m_GpuViews[i];
@@ -2161,6 +2201,110 @@ void CDetailObjectSystem::RebuildGpuCards( IMatRenderContextDX12 &native, int de
 	native.SetSceneBuffer( MakeStringToken( "DetailCellTris" ), {} );
 }
 
+namespace
+{
+// Keep the nearest 32 without allocating or sorting all partition candidates.
+class CDetailPushers final : public IPartitionEnumerator
+{
+public:
+	struct Actor_t
+	{
+		Vector origin;
+		float radius;
+		Vector velocity;
+		float distance;
+	};
+
+	static_assert( sizeof( Actor_t ) == 32, "detail_push_cs51 actor layout" );
+	Actor_t m_Actors[32];
+	int m_Count = 0, m_Bots = 0;
+	const Vector &m_Eye;
+	C_BasePlayer *m_Local = C_BasePlayer::GetLocalPlayer();
+
+	explicit CDetailPushers( const Vector &eye ) : m_Eye( eye )
+	{
+		if ( m_Local && m_Local->IsAlive() )
+			Add( m_Local );
+	}
+
+	IterationRetval_t EnumElement( IHandleEntity *handle ) override
+	{
+		auto *entity = ClientEntityList().GetBaseEntityFromHandle( handle->GetRefEHandle() );
+		if ( entity && entity != m_Local && ( entity->IsPlayer() || entity->IsNPC() || entity->IsNextBot() || entity->GetMoveType() == MOVETYPE_VPHYSICS ) )
+		{
+			if ( entity->IsNextBot() )
+				++m_Bots;
+			Add( entity );
+		}
+		return ITERATION_CONTINUE;
+	}
+
+	void Add( C_BaseEntity *entity )
+	{
+		const auto &origin = entity->GetAbsOrigin();
+		const float distance = ( origin - m_Eye ).LengthSqr();
+		int slot = m_Count;
+		if ( m_Count == ARRAYSIZE( m_Actors ) )
+		{
+			slot = 0;
+			for ( int i = 1; i < m_Count; ++i )
+				if ( m_Actors[i].distance > m_Actors[slot].distance )
+					slot = i;
+			if ( distance >= m_Actors[slot].distance )
+				return;
+		}
+		else
+			++m_Count;
+		m_Actors[slot] = { origin, 1.5f * entity->CollisionProp()->BoundingRadius2D(), entity->GetAbsVelocity(), distance };
+	}
+};
+} // namespace
+
+void CDetailObjectSystem::UpdatePushField( IMatRenderContextDX12 &native )
+{
+	if ( !r_detail_push.GetBool() )
+	{
+		m_GpuWindow.w = 0;
+		m_nPushFrame = -1;
+		m_nPushers = m_nBots = 0;
+		return;
+	}
+	if ( m_nPushFrame == gpGlobals->framecount )
+		return;
+	CMatRenderContextPtr context( materials );
+	PIXEVENT( context, "Detail push" );
+	const Vector &eye = view->GetPlayerViewSetup()->origin;
+	CDetailPushers actors( eye );
+	partition->EnumerateElementsInSphere( PARTITION_CLIENT_SOLID_EDICTS, eye, 362, false, &actors );
+	m_nPushers = actors.m_Count;
+	m_nBots = actors.m_Bots;
+	// A structured SRV needs at least one element even when the active actor count is zero.
+	if ( !m_nPushers )
+		actors.m_Actors[0] = {};
+	const uint32 rows = MAX( m_nPushers, 1 );
+	m_pGpuUpload->UpdateUploadBuffer( m_pPushers, actors.m_Actors, rows );
+	native.SetSceneBuffer( MakeStringToken( "DetailPushers" ), m_pPushers->View( 0, rows ) );
+	const float x = floorf( eye.x / 4 ) * 4 - 256;
+	const float y = floorf( eye.y / 4 ) * 4 - 256;
+	const bool valid = m_nPushFrame >= 0 && m_nPushFrame + 1 == gpGlobals->framecount;
+	m_pPushWindow->SetVecValue( x, y, MIN( gpGlobals->frametime, 1.0f / 30 ), float( m_nPushers ) );
+	if ( !valid )
+	{
+		// Clear the history image. The integration overwrites every texel of the other one from rest.
+		m_pPushHistory->SetVecValue( 0, 0, 0, 1 );
+		m_pPushPrevious->SetTextureValue( m_PushField[m_nPushIndex ^ 1] );
+		m_pPushOutput->SetTextureValue( m_PushField[m_nPushIndex] );
+		native.Dispatch( m_GpuPush, 16, 16, 1 );
+	}
+	m_pPushHistory->SetVecValue( ( x - m_GpuWindow.x ) / 4, ( y - m_GpuWindow.y ) / 4, valid ? 1 : 0, 0 );
+	m_pPushPrevious->SetTextureValue( m_PushField[m_nPushIndex] );
+	m_nPushIndex ^= 1;
+	m_pPushOutput->SetTextureValue( m_PushField[m_nPushIndex] );
+	native.Dispatch( m_GpuPush, 16, 16, 1 );
+	m_GpuWindow.Init( x, y, 1.0f / 512, 1 );
+	m_nPushFrame = gpGlobals->framecount;
+}
+
 void CDetailObjectSystem::UpdateGpuFrame()
 {
 	if ( !m_bGpuSprites )
@@ -2183,6 +2327,11 @@ void CDetailObjectSystem::UpdateGpuFrame()
 	native->SetSceneBuffer( MakeStringToken( "DetailClones" ), m_pGpuClones->View() );
 	native->SetSceneBuffer( MakeStringToken( "DetailSources" ), m_pGpuSources->View() );
 	native->SetSceneBuffer( MakeStringToken( "DetailArgs" ), m_pGpuArgs->View() );
+	UpdatePushField( *native );
+	m_GpuMotion.Init( gpGlobals->curtime, r_detail_sway.GetFloat() * 0.12f, 0, 0 );
+	m_pCardMotion->SetVecValue( m_GpuMotion.Base(), 4 );
+	m_pCardPush->SetVecValue( m_GpuWindow.Base(), 4 );
+	m_pCardField->SetTextureValue( m_PushField[m_nPushIndex] );
 	m_nNextGpuView = kFirstAuxView;
 	m_nGpuView = -1;
 }

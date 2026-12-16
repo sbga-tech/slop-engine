@@ -1156,7 +1156,14 @@ void BindDetailCardVS( CBaseVSShaderDX12 *shader, IShaderDynamicAPI *api, IMater
 {
 	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, params[cards.eye]->GetVecValue() );
 	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, params[cards.fade]->GetVecValue() );
-	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, params[cards.motion]->GetVecValue() );
+	// The recording owner sees the same interpolated env_wind render parameter as tree sway.
+	Vector wind = api->GetVectorRenderingParameter( VECTOR_RENDERPARM_WIND_DIRECTION );
+	wind.z = 0;
+	if ( wind.LengthSqr() < 0.0001f )
+		wind.Init( 0.5f, 0.5f, 0 );
+	const float *motion = params[cards.motion]->GetVecValue();
+	const float row[] = { motion[0], motion[1] * MIN( 1.0f, 0.3f + wind.Length() ), wind.x, wind.y };
+	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, row );
 	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_3, params[cards.push]->GetVecValue() );
 	if ( params[cards.push]->GetVecValue()[3] != 0.0f )
 		static_cast<IShaderAPI *>( api )->BindVertexTexture( SHADER_VERTEXTEXTURE_SAMPLER0,

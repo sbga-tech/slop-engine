@@ -25,6 +25,8 @@ detail_cull_cs51.fxc cs detail_cull_cs51 native -
 # noparity detail_cull_cs51 - native-only
 detail_scatter_cs51.fxc cs detail_scatter_cs51 native -
 # noparity detail_scatter_cs51 - native-only
+detail_push_cs51.fxc cs detail_push_cs51 native -
+# noparity detail_push_cs51 - native-only
 pbr_gbuffer_debug_cs51.fxc cs pbr_gbuffer_debug_cs51 native -
 # noparity pbr_gbuffer_debug_cs51 - native-only
 pbr_deferred_ps51.fxc ps pbr_deferred_ps51 native -

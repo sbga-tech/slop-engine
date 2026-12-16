@@ -1,0 +1,53 @@
+// Advect the spring history in whole texels as the grass interaction window follows the eye.
+cbuffer DetailPush : register( b0, space1 )
+{
+	float4 window; // origin, dt, active pusher count
+	float4 history; // texel offset, previous valid, clear only
+};
+struct Pusher
+{
+	float4 positionRadius;
+	float4 velocity;
+};
+StructuredBuffer<Pusher> pushers : register( t0 );
+Texture2D<float4> previousField : register( t1 );
+RWTexture2D<float4> outputField : register( u0 );
+
+[numthreads( 8, 8, 1 )]
+void main( uint3 id : SV_DispatchThreadID )
+{
+	if ( history.w != 0 )
+	{
+		outputField[id.xy] = 0;
+		return;
+	}
+	int2 old = int2( id.xy ) + int2( history.xy );
+	float4 state = 0;
+	if ( history.z && all( old >= 0 ) && all( old < 128 ) )
+		state = previousField.Load( int3( old, 0 ) );
+	float2 pointXY = window.xy + ( float2( id.xy ) + 0.5 ) * 4;
+	float2 target = 0;
+	bool inside = false;
+	for ( uint i = 0; i < uint( window.w ); ++i )
+	{
+		Pusher actor = pushers[i];
+		float2 d = pointXY - actor.positionRadius.xy;
+		float radius = actor.positionRadius.w;
+		if ( dot( d, d ) < radius * radius )
+		{
+			float dist = length( d );
+			float falloff = 1 - dist / radius;
+			float2 v = actor.velocity.xy;
+			target += d * ( falloff * falloff / max( dist, 1e-5 ) ) + v * ( 0.3 / max( length( v ), 200 ) );
+			inside = true;
+		}
+	}
+	float dt = window.z;
+	float2 bend = state.xy, velocity = state.zw;
+	if ( inside )
+		velocity += ( target - bend ) * ( 60 * dt );
+	velocity += ( -196 * bend - 9.8 * velocity ) * dt;
+	bend += velocity * dt;
+	bend *= 0.9 * rsqrt( max( dot( bend, bend ), 0.81 ) );
+	outputField[id.xy] = float4( bend, velocity );
+}
