@@ -555,7 +555,7 @@ Deferred realtime lighting: one shader holding the baked reconstruction (highres
 emission, G-buffer) and the realtime gather (sun PCSS, resident local lights, projected lights) keeps both sets of
 state live at once; that, not either half, was most of the enhanced cost. An opaque PBR material (`BT_NONE` blend; for
 models the ENHANCED receiver) whose shading model the G-buffer carries therefore records two snapshots, selected by the
-last static combo `DEFERRED` 0/1 of `pbr_model_ps51` / `pbr_world_ps51`: A the forward pass, B the G-buffer writer.
+static combo `DEFERRED` 0/1 of `pbr_model_ps51` / `pbr_world_ps51`: A the forward pass, B the G-buffer writer.
 Each draw renders one of them (`Draw( false )` skips the other):
 - B runs while the pass state has `deferredLighting` (the main opaque pass of a single-sampled scene). It keeps the
   probe ambient, environment and emission, and writes in place of the light terms what only this draw knows
@@ -571,7 +571,7 @@ Each draw renders one of them (`Draw( false )` skips the other):
   and overlays blend over lit colour; the client draws it again after the pass for the rest.
 - A stays for decals (including opaque posters), translucent materials, the viewmodels, non-enhanced models, multisampled scenes, views without the G-buffer,
   `r_shadowmap_debug` / contact debug views, and materials with no G-buffer carrier: anisotropy, subsurface, a tinted
-  or world backlight, `$diffuseexp`.
+  or world backlight, `$diffuseexp`, the EyeRefract eye.
 - Compact lighting (`r_pbr_lean_lighting`) is a separately compiled variant of each stage, chosen per draw by the
   dynamic combo `SHADOWQUALITY` (so the cvar applies at once and the full-quality variants carry no code for it): 4 in
   the G-buffer writers (bilinear atlas, L1 probes, no normal-map trace), in `pbr_deferred_ps51`
@@ -1158,6 +1158,7 @@ Material shaders (`cpp/pbr_dx12.cpp`, the `PBR_*` adapters at the end of `cpp/li
 | `PBR_Specular` | same, F0 from `$speculartexture` (sRGB) or `$specularcolor` instead of metalness |
 | `PBR_LightmappedGeneric`, `PBR_VertexLitGeneric`, `PBR_WorldVertexTransition`, `PBR_Skin` (fallback to VertexLitGeneric) | the original shader's parameters, always drawn with PBR |
 | `PBR_Infected` (`cpp/pbr_dx12.cpp`; the L4D2 game shader `Infected_DX9` falls back to it under the PBR route, except depth-only `$rttshadowbuild` materials) | the Infected parameters: palette variation (`$basetexture` mask sheet, `$gradienttexture` rows from the actor proxies, blood pattern quadrant), `$bloodcolor`/`$bloodmaskrange`, `$detail` dirt, `$burning`/`$burndetailtexture`, wound cutouts (`$wounded`, the per-instance wound packets, `$woundcutouttexture`), `$eyeglow`, and the `$disablevariation` path (`$bumpmap`, `$shinyblood`) |
+| `PBR_EyeRefract` (`cpp/pbr_dx12.cpp`; `EyeRefract` falls back to it under the PBR route, except `$intro`, `$spheretexkillcombo`, `$lightwarptexture` and cloak / emissive-blend materials) | the EyeRefract parameters: `$iris`/`$irisframe`, `$corneatexture`, `$ambientoccltexture`/`$ambientocclcolor`, `$envmap` (the authored eye reflection cube), `$dilation`, `$glossiness`, `$parallaxstrength`, `$corneabumpstrength`, `$eyeballradius`, `$raytracesphere`, and studiorender's per-draw `$eyeorigin`/`$irisu`/`$irisv` |
 
 `PBR` maps the L4N contract onto `DrawPBR` for both world brushes (no `$model`) and studio models (`$model 1`):
 
@@ -1188,8 +1189,9 @@ A `VertexLitGeneric` material with `$surfaceprop foliage` defaults to `$backligh
 backlit leaf: sun, local lights and probes from behind it show through, tinted by its albedo); authored values win.
 
 `mat_pbr_override 1` (`FCVAR_ARCHIVE`, default 1, in this DLL) routes LightmappedGeneric, VertexLitGeneric,
-WorldVertexTransition and the L4D2 Infected shader through the PBR path at runtime when `PBR_LegacySupported` accepts the
-material. The backend's committed state starts at the default, so materials load with it from the first frame; a changed
+WorldVertexTransition, EyeRefract and the L4D2 Infected shader through the PBR path at runtime when
+`PBR_LegacySupported` (or the eye / infected fallback) accepts the material. The backend's committed state starts at
+the default, so materials load with it from the first frame; a changed
 value is a request committed by the client at `FRAME_START` inside a material transaction, followed by a preserving
 refresh of loaded materials; draws read only the committed value.
 
@@ -1206,6 +1208,21 @@ color and depth-prepass variants; opaque shadow-map casters draw without a pixel
 The live infected selects the wounded skin variant from its applied wound state, preserving the server's palette and
 burning skin selection. The client ragdoll copies that skin as well as the per-entity ellipsoid data. Both are necessary:
 the wounded skin enables `$wounded` on the material, and the ellipsoids tell the shader what to cut.
+
+`PBR_EyeRefract` draws through `pbr_model_vs51` and `pbr_model_ps51` `EYE` (`native_src/pbr_eye.hlsli`; `g_PbrEye*`, ps
+c58..c62; t0 iris, t1 cornea, t2 reflection cube, t3 occlusion map), always forward: the cornea normal and the iris
+caustic have no G-buffer carrier, and a forward receiver writes a zero receiver word, so the deferred pass leaves the
+eye to it. The pixel shader rebuilds `eye_refract_ps2x.fxc`'s material per pixel: the eyeball frame from `$eyeorigin`
+and the iris projection, the `$raytracesphere` hit, the iris parallax and `$dilation`, the cornea normal and noise, the
+iris mask and the occlusion colour (every diffuse term but the caustic). It is then lit like the face around it: the
+probe grid (or the engine ambient cube) along the original's flattened vertex-light normal, and the sun, runtime
+records and projected lights with their shadows through the shared loop, whose diffuse lobe (`PBR_LIGHT_DIFFUSE`) adds
+the original's iris caustic per light. The cornea glint is a GGX lobe converted from the original's `pow( R.L, 128 )`
+(roughness `(2/130)^0.25`, F0 `8/130`, the original's peak). The authored reflection cube keeps its original strength:
+`$glossiness` times the eyeball's diffuse irradiance and occlusion colour; on enhanced maps that irradiance is the
+probe's (direct lights reflect as the glint instead). On ordinary maps the engine's draw-local lights keep the
+original's half-Lambert diffuse, caustic and `pow( R.L, 128 )` glint. The eye ignores the modulation colour, as the
+original does.
 
 The L4D2 compatibility adapter preserves decals, `$vertexcolor`, `$ssbump` and `$ssbumpmathfix`, blend tint,
 Phong tint/boost/Fresnel ranges, self-illumination masks, flashlight-no-Lambert, tree sway, linear-write and

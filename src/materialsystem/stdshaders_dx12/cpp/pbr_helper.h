@@ -139,7 +139,7 @@ struct PBR_Vars_t
 	PBR_Vars_t()
 	{
 		memset( this, 0xFF, sizeof( *this ) );
-		model = standalone = specularWorkflow = infected = l4n = dynamicSpecularWorkflow = false;
+		model = standalone = specularWorkflow = infected = eye = l4n = dynamicSpecularWorkflow = false;
 	}
 	// Shared with the legacy helpers
 	int base, baseFrame, baseTransform;
@@ -195,10 +195,15 @@ struct PBR_Vars_t
 	int infCutoutBias, infMappingScale, infDebugEllipsoids, infEllipsoid2CullType;
 	int infEllipsoidCenter[2], infEllipsoidLookAt[2], infEllipsoidUp[2], infEllipsoidScale[2];
 	int infWoundEnabled[2], infWoundUVMapping[2], infWoundUVScale[2];
+	// PBR_EyeRefract: the EyeRefract textures beside the iris ($iris is base), studiorender's eye pose, the controls.
+	int eyeCornea, eyeReflection, eyeOcclusionTexture, eyeOrigin, eyeIrisU, eyeIrisV;
+	int eyeDilation, eyeGlossiness, eyeCorneaBumpStrength, eyeParallaxStrength, eyeOcclusionColor, eyeballRadius;
+	int eyeRaytraceSphere;
 	bool model;				// studio-model draw (pbr_model_*); PBR_Metalness / PBR_Specular take it from the $model material flag
 	bool standalone;		// no legacy helper initializes the material (PBR_Metalness / PBR_Specular)
 	bool specularWorkflow;	// F0 from $speculartexture / $specularcolor instead of $metalness
 	bool infected;			// PBR_Infected: pbr_model_* INFECTED variants (infected albedo, wound cutouts, eye glow)
+	bool eye;				// PBR_EyeRefract: pbr_model_ps51 EYE (iris, cornea, eyeball; lit forward)
 	bool l4n;				// Left4Neko/Momentum-style PBR parameter contract
 	bool dynamicSpecularWorkflow;	// L4N switches to specular workflow when $speculartexture is present
 };

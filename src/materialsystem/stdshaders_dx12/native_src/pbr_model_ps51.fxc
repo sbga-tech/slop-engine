@@ -11,6 +11,10 @@
 // TANGENT=1 carries the vertex tangent (normal maps); TANGENT=0 has no tangent stream and no normal map, and
 // takes its anisotropy frame from derivatives. ALPHATEST=0 compiles the engine alpha-test kill away
 // (DX12_EARLY_DEPTH); ALPHATEST=1 keeps it through DX12FinishPixel, driven by the engine alpha-test state.
+//
+// EYE=1 is EyeRefract (pbr_dx12.cpp PBR_EyeRefract, pbr_eye.hlsli): the iris, cornea and eyeball of the original lit
+// forward by the same probes, sun, runtime and projected lights as the face; its cornea normal and iris caustic have
+// no G-buffer carrier.
 // PBR_RTV_VARIANTS: color
 #define DX12_NATIVE_PS 1
 #if ENHANCED
@@ -43,6 +47,9 @@
 // only: it keeps the probe/ambient, the environment and emission, and leaves every light to pbr_deferred_ps51.
 // STATIC: "DEFERRED" "0..1"
 // SKIP: ( $ENHANCED == 0 ) && $DEFERRED
+// EYE: last, so the indices of every other material stay where they were (the backend decodes ALPHATEST / INFECTED).
+// STATIC: "EYE" "0..1"
+// SKIP: $EYE && ( $TANGENT || $NMS || $L4N || $ALPHATEST || $INFECTED || $VERTEXCOLOR || $DEFERRED )
 // DYNAMIC: "PIXELFOGTYPE" "0..2"
 // DYNAMIC: "SHADOWQUALITY" "0..4"
 // SKIP: ( $ENHANCED == 0 ) && ( $SHADOWQUALITY != 0 )
@@ -65,6 +72,9 @@
 #include "pbr_brdf.hlsli"
 #include "nms.hlsli"
 #else
+#if EYE
+#include "pbr_eye.hlsli"
+#endif
 #include "pbr_light_loop.hlsli"
 #include "nms.hlsli"
 #include "pbr_engine_lights.hlsli"
@@ -198,7 +208,14 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #endif
 	uint phongBits = uint( g_Misc.z );
 
+#if EYE
+	g_PbrEye = PBR_EyeBegin( BaseTexture, BaseSampler, BumpTexture, BumpSampler, EnvmapTexture, EnvmapSampler,
+		DetailTexture, DetailSampler, P, g_PbrModelEyePos.xyz, baseUV );
+	// The diffuse albedo carries the occlusion colour; the caustic, the glint and the reflection read g_PbrEye.
+	float4 base = float4( g_PbrEye.albedo * g_PbrEye.occlusion, 1.0 );
+#else
 	float4 base = BaseTexture.Sample( BaseSampler, baseUV );
+#endif
 	float4 detail = float4( 1.0, 1.0, 1.0, 1.0 );
 	if ( g_Flags1.z != 0.0 )
 	{
@@ -224,6 +241,9 @@ PBR_PSOut main( DX12_PS_INPUT i )
 
 	float3 vertexNormal = normalize( i.worldNormal );
 	float3 N = vertexNormal;
+#if EYE
+	N = g_PbrEye.corneaN;
+#endif
 	float normalAlpha = 1.0;
 	float3 frameT = float3( 0.0, 0.0, 0.0 );
 #if PBR_HAS_TANGENT
@@ -463,25 +483,31 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	// data: its visibility/validity rejected this sample. Do not replace that occlusion with the engine ambient cube or
 	// runtime-generated static-prop vertex light. A genuinely absent brick (including unloaded streaming bricks) still
 	// needs the old fallback.
+#if EYE
+	// The original's ambient lights the eyeball along its flattened vertex-light normal, not the cornea's.
+	const float3 ambientN = g_PbrEye.bentN;
+#else
+	const float3 ambientN = N;
+#endif
 	float3 ambient = 0.0;
 	bool useEngineAmbient = true;
 #if ENHANCED
 	useEngineAmbient = !probeBrickResident;
 	[branch] if ( probeDecoded )
 	{
-		ambient = Probe_Irradiance( probe, N );
+		ambient = Probe_Irradiance( probe, ambientN );
 		[branch] if ( s.sss != 0.0 || s.back != 0.0 )
-			ambient = lerp( ambient, Probe_IrradianceSoft( probe, N ) * s.subsurfaceTint, s.sss ) * ( 1.0 - s.back ) +
-				Probe_Irradiance( probe, -N ) * s.backlightTint * s.back;
+			ambient = lerp( ambient, Probe_IrradianceSoft( probe, ambientN ) * s.subsurfaceTint, s.sss ) *
+				( 1.0 - s.back ) + Probe_Irradiance( probe, -ambientN ) * s.backlightTint * s.back;
 	}
 	else
 #endif
 	[branch] if ( useEngineAmbient )
 	{
-		ambient = PBR_AmbientCube( N );
+		ambient = PBR_AmbientCube( ambientN );
 		[branch] if ( s.sss != 0.0 || s.back != 0.0 )
 		{
-			float3 opposite = PBR_AmbientCube( -N );
+			float3 opposite = PBR_AmbientCube( -ambientN );
 			float3 soft = 0.75 * ambient + 0.25 * opposite;
 			ambient = lerp( ambient, soft * s.subsurfaceTint, s.sss ) * ( 1.0 - s.back ) + opposite * s.backlightTint * s.back;
 		}
@@ -490,13 +516,21 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #if !ENHANCED
 	const bool localPhong = INFECTED || ( phongBits & 1u ) != 0;
 	// Neither the ambient cube nor fullbright albedo pays the GGX energy term on the original materials.
-	if ( localPhong || maskedCube )
+	if ( localPhong || maskedCube || EYE )
 		s.diffuseColor = baseColor;
 #endif
 	float3 result = s.diffuseColor * s.ao * ambient;
 #if !PBR_HAS_TANGENT
 	if ( useEngineAmbient )
 		result += s.diffuseColor * s.ao * i.staticLight;
+#endif
+#if EYE
+	// What the original scales its reflection cube by: the eyeball's diffuse irradiance (ambient, static vertex light
+	// and, on ordinary maps, the engine lights). Enhanced lights reflect as the cornea's own GGX glint instead.
+	float3 eyeIrradiance = ambient;
+	if ( useEngineAmbient )
+		eyeIrradiance += i.staticLight;
+	result += PBR_EyeAmbientCaustic( g_PbrEye, ambient );
 #endif
 #if defined( PBR_DEFERRED )
 	// The merged baked-light highlight (4.4) of the probe's SH, not in lean. The probe grid is the whole ambient term.
@@ -571,6 +605,21 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	}
 	// Ordinary (non-enhanced) maps have no runtime records: the engine's draw-local lights stay their source.
 #if LOCAL_LIGHTS && !ENHANCED
+#if EYE
+	// eye_refract_vs20.fxc / eye_refract_ps2x.fxc: the engine lights light the eyeball along its vertex-light normal,
+	// focus through the cornea onto the iris and glint along the cornea reflection (exponent 128).
+	[loop] for ( int light = 0; light < min( int( g_EmissionTint.w ), 4 ); ++light )
+	{
+		const float3 direction = normalize( PBR_LightPosition( light ) - P );
+		const float cosine = dot( g_PbrEye.bentN, direction );
+		const float halfLambert = saturate( cosine * 0.5 + 0.5 );
+		const float3 lightColor = PBR_LightColor( light ) * i.lightAtten[light];
+		const float3 irradiance = lightColor * ( s.angular != 0 ? halfLambert * halfLambert : saturate( cosine ) );
+		eyeIrradiance += irradiance;
+		result += baseColor * irradiance + lightColor * ( g_PbrEye.albedo * PBR_EyeCaustic( direction ) +
+			pow( saturate( dot( reflect( -V, N ), direction ) ), 128.0 ) );
+	}
+#else
 	[branch] if ( localPhong )
 	{
 		float3 reflection = reflect( -V, N );
@@ -600,6 +649,10 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		PBRSpecularSum specularSum = PBR_NoSpecularSum();
 		result += PBR_LocalLights( s, P, int( g_EmissionTint.w ), i.lightAtten, specularSum );
 	}
+#endif
+#endif
+#if EYE
+	result += g_PbrEye.reflection * eyeIrradiance * g_PbrEye.occlusion;
 #endif
 	// The forward variant shares the deferred pass's ABI 7 loop: sun, runtime records, projected lights and environment.
 	PBRLightLoopInputs loop = (PBRLightLoopInputs)0;

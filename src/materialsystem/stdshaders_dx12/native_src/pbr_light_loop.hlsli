@@ -22,6 +22,12 @@
 #define PBR_RECEIVER_MODEL 2
 #endif
 
+// The diffuse lobe of every light. A receiver whose diffuse response needs more than the surface (the iris caustic,
+// pbr_eye.hlsli) defines it before including this file.
+#ifndef PBR_LIGHT_DIFFUSE
+#define PBR_LIGHT_DIFFUSE( s, L ) PBR_DiffuseBurley( s, L )
+#endif
+
 // Burley diffuse + GGX for every projected light that lights this receiver class. The shadowed visibility takes the
 // screen-space contact ray before the material's shadowAtten blend; cookie and attenuation are DX12_ProjectedSample's.
 // Each light's GGX share joins specularSum at its distance (SSR occlusion payload).
@@ -49,7 +55,7 @@ float3 PBR_ProjectedSpots( PBRSurface s, float3 P, uint receiverFlag, float noLa
 			continue;
 		float shadow = lerp( rawVisibility, 1.0, light.attnShadow.z );
 		float3 specular;
-		float3 diffuse = PBR_DiffuseBurley( s, L );
+		float3 diffuse = PBR_LIGHT_DIFFUSE( s, L );
 		if ( noLambert != 0.0 )
 			diffuse = s.diffuseColor;
 		else if ( diffuseExponent > 0.0 )
@@ -123,7 +129,7 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 		{
 			const float3 radiance = cSunRadiance.rgb * ( sunVisibility * i.receiver.sunNms );
 			const float3 specular = radiance * PBR_Specular( s, sunL );
-			result.lit += radiance * PBR_DiffuseBurley( s, sunL ) + specular;
+			result.lit += radiance * PBR_LIGHT_DIFFUSE( s, sunL ) + specular;
 			PBR_AddSpecular( result.specular, specular, PBR_SUN_DISTANCE );
 		}
 	}
@@ -167,7 +173,7 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 					[branch] if ( PBR_Max3( radiance ) > 0.0 )
 					{
 						const float3 L = offset * rsqrt( distanceSquared );
-						const float3 diffuse = PBR_DiffuseBurley( s, L );
+						const float3 diffuse = PBR_LIGHT_DIFFUSE( s, L );
 						const float3 ggx = PBR_Specular( s, L );
 						[branch] if ( PBR_Max3( diffuse ) > 0.0 || PBR_Max3( ggx ) > 0.0 )
 						{

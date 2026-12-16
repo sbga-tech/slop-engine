@@ -372,3 +372,93 @@ BEGIN_VS_SHADER( PBR_Infected, "L4D2 Infected through the PBR model shaders" )
 		DrawPBR( this, params, pShaderAPI, pShaderShadow, Vars(), vertexCompression, pContextDataPtr );
 	}
 END_SHADER
+
+//-----------------------------------------------------------------------------
+// PBR_EyeRefract: EyeRefract while the PBR route is on (eye_refract.cpp falls back to it). The parameters are
+// eye_refract.cpp's, so studiorender keeps driving $eyeorigin / $irisu / $irisv; pbr_model_ps51 EYE keeps the
+// original's eyeball, iris parallax, dilation, cornea, caustic and occlusion colour and lights them like the face.
+//-----------------------------------------------------------------------------
+BEGIN_VS_SHADER( PBR_EyeRefract, "EyeRefract through the PBR model shaders" )
+	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( IRIS, SHADER_PARAM_TYPE_TEXTURE, "shadertest/BaseTexture", "iris texture" )
+		SHADER_PARAM( IRISFRAME, SHADER_PARAM_TYPE_INTEGER, "0", "frame for the iris texture" )
+		SHADER_PARAM( CORNEATEXTURE, SHADER_PARAM_TYPE_TEXTURE, "shadertest/BaseTexture", "cornea texture" )
+		SHADER_PARAM( AMBIENTOCCLTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "shadertest/BaseTexture", "reflection texture" )
+		SHADER_PARAM( ENVMAP, SHADER_PARAM_TYPE_TEXTURE, "shadertest/shadertest_env", "envmap" )
+		SHADER_PARAM( EYEORIGIN, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "origin for the eyes" )
+		SHADER_PARAM( IRISU, SHADER_PARAM_TYPE_VEC4, "[0 1 0 0 ]", "U projection vector for the iris" )
+		SHADER_PARAM( IRISV, SHADER_PARAM_TYPE_VEC4, "[0 0 1 0]", "V projection vector for the iris" )
+		SHADER_PARAM( DILATION, SHADER_PARAM_TYPE_FLOAT, "0", "Pupil dilation (0 is none, 1 is maximal)" )
+		SHADER_PARAM( GLOSSINESS, SHADER_PARAM_TYPE_FLOAT, "1", "Glossiness of eye (1 is default, 0 is not glossy)" )
+		SHADER_PARAM( RAYTRACESPHERE, SHADER_PARAM_TYPE_BOOL, "1", "Raytrace sphere" )
+		SHADER_PARAM( PARALLAXSTRENGTH, SHADER_PARAM_TYPE_FLOAT, "1", "Parallax strength" )
+		SHADER_PARAM( CORNEABUMPSTRENGTH, SHADER_PARAM_TYPE_FLOAT, "1", "Cornea strength" )
+		SHADER_PARAM( AMBIENTOCCLCOLOR, SHADER_PARAM_TYPE_VEC3, "[1 1 1]", "Ambient occlusion color" )
+		SHADER_PARAM( EYEBALLRADIUS, SHADER_PARAM_TYPE_FLOAT, "0", "Eyeball radius for ray casting" )
+		PBR_SHADER_PARAMS
+	END_SHADER_PARAMS
+
+	const PBR_Vars_t &Vars()
+	{
+		static const PBR_Vars_t s_vars = []
+		{
+			PBR_Vars_t v;
+			v.model = true;
+			v.eye = true;
+			v.base = IRIS;
+			v.baseFrame = IRISFRAME;
+			v.eyeCornea = CORNEATEXTURE;
+			v.eyeReflection = ENVMAP;
+			v.eyeOcclusionTexture = AMBIENTOCCLTEXTURE;
+			v.eyeOrigin = EYEORIGIN;
+			v.eyeIrisU = IRISU;
+			v.eyeIrisV = IRISV;
+			v.eyeDilation = DILATION;
+			v.eyeGlossiness = GLOSSINESS;
+			v.eyeCorneaBumpStrength = CORNEABUMPSTRENGTH;
+			v.eyeParallaxStrength = PARALLAXSTRENGTH;
+			v.eyeOcclusionColor = AMBIENTOCCLCOLOR;
+			v.eyeballRadius = EYEBALLRADIUS;
+			v.eyeRaytraceSphere = RAYTRACESPHERE;
+			PBR_FILL_EXTRA_VARS( v );
+			// The cornea's reflectance is its own F0, not a metalness split of the iris colour.
+			v.specularWorkflow = true;
+			return v;
+		}();
+		return s_vars;
+	}
+
+	SHADER_FALLBACK
+	{
+		return 0;
+	}
+
+	SHADER_INIT_PARAMS()
+	{
+		// eye_refract_helper.cpp InitParams_Eyes_Refract.
+		SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
+		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_VERTEX_LIT );
+		INIT_FLOAT_PARM( DILATION, 0.5f );
+		INIT_FLOAT_PARM( GLOSSINESS, 1.0f );
+		INIT_FLOAT_PARM( PARALLAXSTRENGTH, 0.25f );
+		INIT_FLOAT_PARM( CORNEABUMPSTRENGTH, 1.0f );
+		INIT_FLOAT_PARM( EYEBALLRADIUS, 0.5f );
+		if ( !params[RAYTRACESPHERE]->IsDefined() ) params[RAYTRACESPHERE]->SetIntValue( 0 );
+		if ( !params[AMBIENTOCCLCOLOR]->IsDefined() ) params[AMBIENTOCCLCOLOR]->SetVecValue( 0.33f, 0.33f, 0.33f );
+		InitParamsPBRDefaults( params, Vars() );
+	}
+
+	SHADER_INIT
+	{
+		// eye_refract_helper.cpp Init_Eyes_Refract.
+		LoadTexture( CORNEATEXTURE );
+		LoadTexture( IRIS, TEXTUREFLAGS_SRGB );
+		LoadCubeMap( ENVMAP, TEXTUREFLAGS_SRGB );
+		LoadTexture( AMBIENTOCCLTEXTURE, TEXTUREFLAGS_SRGB );
+	}
+
+	SHADER_DRAW
+	{
+		DrawPBR( this, params, pShaderAPI, pShaderShadow, Vars(), vertexCompression, pContextDataPtr );
+	}
+END_SHADER

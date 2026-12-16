@@ -4,6 +4,7 @@
 
 #include "BaseVSShaderDX12.h"
 #include "eye_refract_helper.h"
+#include "pbr_helper.h"
 #include "cloak_blended_pass_helper.h"
 #include "emissive_scroll_blended_pass_helper.h"
 
@@ -163,6 +164,16 @@ BEGIN_VS_SHADER( EyeRefract_dx9, "Help for Eyes" )
 		if ( g_pHardwareConfig->GetDXSupportLevel() < 90 )
 		{
 			return "Eyes_dx8";
+		}
+
+		// While the DX12 PBR route is on, the eye draws through PBR_EyeRefract (same parameters, pbr_model_ps51
+		// EYE) and is lit like the face around it. The ep1 intro warp, the sphere silhouette kill, the light warp
+		// and the cloak / emissive passes stay here.
+		if ( DX12PbrOverride() && !params[INTRO]->GetIntValue() && !params[SPHERETEXKILLCOMBO]->GetIntValue() &&
+			!params[LIGHTWARPTEXTURE]->IsDefined() && !params[CLOAKPASSENABLED]->GetIntValue() &&
+			!params[EMISSIVEBLENDENABLED]->GetIntValue() )
+		{
+			return "PBR_EyeRefract";
 		}
 
 		return 0;

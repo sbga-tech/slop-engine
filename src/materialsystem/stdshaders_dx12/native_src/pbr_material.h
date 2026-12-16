@@ -85,6 +85,16 @@ cbuffer PBRMaterialPS : register( b1, space1 )
 	float4 g_PbrModelEyePos; // @legacy ps:c56
 	// x enabled, y world-space trace length, z maximum trace steps (runtime r_pbr_nms controls)
 	float4 g_PbrNMS; // @legacy ps:c57
+	// EYE (EyeRefract, eye_refract_ps2x.fxc semantics): xyz the eyeball centre (per draw, studiorender's eye pose),
+	// w $eyeballradius
+	float4 g_PbrEyeOrigin; // @legacy ps:c58
+	// iris projection rows (per draw): cornea UV = ( dot( U, P ), dot( V, P ) ); -U / -V are the socket's left / up
+	float4 g_PbrEyeIrisU; // @legacy ps:c59
+	float4 g_PbrEyeIrisV; // @legacy ps:c60
+	// x $dilation, y $glossiness, z $corneabumpstrength, w $parallaxstrength
+	float4 g_PbrEyeParams; // @legacy ps:c61
+	// rgb $ambientocclcolor, w 1 = $raytracesphere
+	float4 g_PbrEyeOcclusion; // @legacy ps:c62
 };
 #endif
 

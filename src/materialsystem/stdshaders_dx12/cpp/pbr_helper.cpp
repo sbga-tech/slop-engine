@@ -104,6 +104,16 @@ const int kInfectedVertexRegister = 222;
 const int kModelEyePosRegister = 56;
 // PBRMaterialPS g_PbrNMS (ps c57): runtime NMS enable, world-space trace length and sample count.
 const int kPbrNMSRegister = 57;
+// pbr_model_ps51 EYE textures beside the iris (the base slot): cornea normal, reflection cube, ambient occlusion map.
+const int kEyeCorneaSampler = 1;
+const int kEyeReflectionSampler = 2;
+const int kEyeOcclusionSampler = 3;
+// PBRMaterialPS g_PbrEye* (ps c58..c62): c58..c60 the per-draw eye pose, c61/c62 the material.
+const int kEyePixelRegister = 58;
+// eye_refract_ps2x.fxc glints with pow( R.L, 128 ). The cornea's GGX lobe takes the Phong conversion of that exponent,
+// roughness ( 2 / ( n + 2 ) )^0.25, and the reflectance 8 / ( n + 2 ) whose peak (D * Vis = ( n + 2 ) / 8 facing the
+// light) is the original's.
+const float kEyeGlintExponent = 128.0f;
 
 // SetPixelShaderStateAmbientLightCube / CommitPixelShaderLighting / SetPixelShaderFogParams feed the DX12PSEngine
 // block whatever register they are given; these only mirror into the legacy register file, outside c0..c14.
@@ -124,7 +134,7 @@ class CPBRContext : public CBasePerMaterialContextData
 public:
 	// Immutable until material vars change. Keep adjacent legacy rows adjacent
 	// so applying a material doesn't interpret an opcode for every field.
-	float m_StaticPixel[15][4], m_Surface[10][4], m_StaticVertex[9][4], m_StaticInfected[5][4];
+	float m_StaticPixel[15][4], m_Surface[10][4], m_StaticVertex[9][4], m_StaticInfected[5][4], m_StaticEye[2][4];
 	CCommandBufferBuilder< CFixedCommandStorageBuffer< 768 > > m_TextureBinds;
 	DX12ShadowmapSnapshot m_Snapshot;
 	float m_SelfIllumTint[3] = {};
@@ -141,6 +151,8 @@ public:
 	// PBR_Infected: static feature flags of g_PbrInfectedFeatures (yzw); x (burn strength) is per draw.
 	bool m_bInfected = false;
 	float m_InfectedFeatures[3] = {};
+	// PBR_EyeRefract: m_StaticEye is g_PbrEyeParams / g_PbrEyeOcclusion; the eye pose is per draw.
+	bool m_bEye = false;
 	// EvaluateBlendRequirements inputs: snapshots exist per modulation (alpha-modulated draws such as fading props and
 	// areaportal windows get a BT_BLEND snapshot without the two-pass lighting passes), so every draw re-evaluates the
 	// blend type under its own modulation instead of trusting the one the material was staged with.
@@ -160,6 +172,8 @@ public:
 			DX12SetPixelShaderConstant( kInfectedPixelRegister + 3, m_StaticInfected[2], 1 );
 			DX12SetPixelShaderConstant( kInfectedPixelRegister + 7, m_StaticInfected[3], 2 );
 		}
+		if ( m_bEye )
+			DX12SetPixelShaderConstant( kEyePixelRegister + 3, m_StaticEye[0], 2 );
 		// These are only texture commands. The shader API can consume the
 		// entire bind set at once; standard textures still resolve per draw.
 		api->ExecuteCommandBuffer( m_TextureBinds.Base() );
@@ -230,6 +244,8 @@ struct PBRState
 	int blendTexture;		// EvaluateBlendRequirements' texture (-1 with $blendtintbybasealpha)
 	// PBR_Infected: palette variation, its detail / burn layers, wound cutouts
 	bool infected, infectedVariation, infectedDetail, infectedBurn, infectedWounded;
+	// PBR_EyeRefract
+	bool eye;
 };
 
 PBRState Evaluate( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_Vars_t &v )
@@ -278,6 +294,10 @@ PBRState Evaluate( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_
 		s.hasDetail = false;
 		s.vertexColor = false;
 	}
+	s.eye = v.eye;
+	// eye_refract_helper.cpp has no $vertexcolor stream.
+	if ( s.eye )
+		s.vertexColor = false;
 
 	// Some retail model VMTs spell their reflection-strength parameter
 	// $basemapalphaenvmapmask. Unlike a roughness input it attenuates the cubemap.
@@ -318,8 +338,9 @@ PBRState Evaluate( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_
 		!( s.envmapMask == 2 && baseMapAlphaEnvmapMask ) &&
 		v.legacyEnvmapAuthored != -1 && GetIntParam( v.legacyEnvmapAuthored, params, 0 ) != 0;
 
-	s.alphaTested = IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ) != 0;
-	s.blendTexture = IsBoolSet( v.blendTintByBaseAlpha, params ) ? -1 : ( s.hasBase ? v.base : v.envmapMask );
+	// The original eye never alpha tests or blends by texture: the iris alpha is the cornea noise.
+	s.alphaTested = IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ) != 0 && !s.eye;
+	s.blendTexture = s.eye || IsBoolSet( v.blendTintByBaseAlpha, params ) ? -1 : ( s.hasBase ? v.base : v.envmapMask );
 	s.blendType = pShader->EvaluateBlendRequirements( s.blendTexture, s.hasBase );
 	s.fullyOpaque = s.blendType != BT_BLENDADD && s.blendType != BT_BLEND && !s.alphaTested;
 	s.ssrOnly = !s.model && v.legacyEnvmapAuthored != -1 && s.fullyOpaque && !params[v.envmap]->IsDefined() &&
@@ -335,6 +356,9 @@ bool DeferredShading( IMaterialVar **params, const PBR_Vars_t &v, bool model )
 	// SetInitialShadowState disables depth writes on decals. They cannot mark
 	// a pixel for deferred lighting, even if their texture is fully opaque.
 	if ( params[FLAGS]->GetIntValue() & MATERIAL_VAR_DECAL )
+		return false;
+	// The eye's cornea normal and iris caustic have no carrier: it is lit forward, by the same lights.
+	if ( v.eye )
 		return false;
 	float backlightTint[4];
 	LinearColor( params, v.backlightTint, 1.0f, backlightTint );
@@ -425,6 +449,12 @@ void Snapshot( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderShadow 
 		enable( kInfectedWoundSampler, false );
 		enable( kInfectedBurnSampler, true );
 	}
+	if ( s.eye )
+	{
+		enable( kEyeCorneaSampler, false );
+		enable( kEyeReflectionSampler, true );
+		enable( kEyeOcclusionSampler, true );
+	}
 	if ( s.model )
 	{
 		// Same stream layout as the legacy bump vertex shader: compressed vertices, tangent as user data, vertex id for morphing.
@@ -442,10 +472,11 @@ void Snapshot( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderShadow 
 		SET_STATIC_PIXEL_SHADER_COMBO( ENHANCED, bEnhanced );
 		SET_STATIC_PIXEL_SHADER_COMBO( ALPHATEST, alphaTested );
 		SET_STATIC_PIXEL_SHADER_COMBO( L4N, v.l4n );
-		SET_STATIC_PIXEL_SHADER_COMBO( NMS, PbrNmsEnabled() );
+		SET_STATIC_PIXEL_SHADER_COMBO( NMS, PbrNmsEnabled() && !s.eye );
 		SET_STATIC_PIXEL_SHADER_COMBO( INFECTED, s.infected );
 		SET_STATIC_PIXEL_SHADER_COMBO( VERTEXCOLOR, s.vertexColor );
 		SET_STATIC_PIXEL_SHADER_COMBO( DEFERRED, deferred );
+		SET_STATIC_PIXEL_SHADER_COMBO( EYE, s.eye );
 		SET_STATIC_PIXEL_SHADER( pbr_model_ps51 );
 	}
 	else
@@ -526,12 +557,19 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 		ps[1][0] = 0.0f;
 		ps[1][1] = powf( 2.0f / ( exponent + 2.0f ), 0.25f );
 	}
+	if ( s.eye )
+	{
+		ps[1][0] = 0.0f;
+		ps[1][1] = powf( 2.0f / ( kEyeGlintExponent + 2.0f ), 0.25f );
+	}
 
 	// c2: F0 without $speculartexture (linear); w is set per draw (the L4D2 water depth range, 0 off)
 	LinearColor( params, v.specularColor, kDielectricF0, ps[2] );
 	if ( v.l4n && !s.hasSpecular )
 		ps[2][0] = ps[2][1] = ps[2][2] = GetFloatParam( v.f0, params, kDielectricF0 );
 	ps[2][3] = 0.0f;
+	if ( s.eye )
+		ps[2][0] = ps[2][1] = ps[2][2] = 8.0f / ( kEyeGlintExponent + 2.0f );
 
 	ps[3][0] = s.hasMrao ? 1.0f : 0.0f;
 	ps[3][1] = s.ssBump ? 2.0f : ( s.hasBump ? 1.0f : 0.0f );
@@ -598,7 +636,8 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 	l4d2[1][3] = MAX( 0.0f, GetFloatParam( v.phongExponent, params, 0.0f ) );
 	l4d2[2][0] = v.l4n ? ( IsBoolSet( v.blendTintByMraoAlpha, params ) ? 1.0f : 0.0f ) :
 		( IsBoolSet( v.blendTintByBaseAlpha, params ) ? 1.0f : 0.0f );
-	const bool allowDiffuseModulation = GetIntParam( v.allowDiffuseModulation, params, 1 ) != 0;
+	// EyeRefract ignores the modulation colour and alpha.
+	const bool allowDiffuseModulation = !s.eye && GetIntParam( v.allowDiffuseModulation, params, 1 ) != 0;
 	l4d2[2][1] = allowDiffuseModulation ? 1.0f : 0.0f;
 	l4d2[2][2] = GetFloatParam( v.ssBumpMathFix, params, 0.0f ) * 0.57735026f;
 	if ( l4d2[2][2] == 0.0f )
@@ -724,6 +763,18 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 	ctx.m_InfectedFeatures[0] = s.infectedBurn ? 1.0f : 0.0f;
 	ctx.m_InfectedFeatures[1] = s.infectedDetail ? 1.0f : 0.0f;
 	ctx.m_InfectedFeatures[2] = s.infectedVariation && IsBoolSet( v.infEyeGlow, params ) ? 1.0f : 0.0f;
+	// PBRMaterialPS c61/c62 (g_PbrEyeParams, g_PbrEyeOcclusion): eye_refract_helper.cpp's ps c0.xyw, c6.w, c5 and the
+	// $raytracesphere combo.
+	ctx.m_bEye = s.eye;
+	if ( s.eye )
+	{
+		ctx.m_StaticEye[0][0] = GetFloatParam( v.eyeDilation, params );
+		ctx.m_StaticEye[0][1] = GetFloatParam( v.eyeGlossiness, params );
+		ctx.m_StaticEye[0][2] = GetFloatParam( v.eyeCorneaBumpStrength, params );
+		ctx.m_StaticEye[0][3] = GetFloatParam( v.eyeParallaxStrength, params );
+		params[v.eyeOcclusionColor]->GetVecValue( ctx.m_StaticEye[1], 3 );
+		ctx.m_StaticEye[1][3] = IsBoolSet( v.eyeRaytraceSphere, params ) ? 1.0f : 0.0f;
+	}
 
 	ctx.m_bModel = s.model;
 	ctx.m_nBlendTexture = s.blendTexture;
@@ -816,6 +867,12 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 			cmds.BindTexture( pShader, sampler( kInfectedBurnSampler ), v.infBurnTexture, -1 );
 		else
 			cmds.BindStandardTexture( sampler( kInfectedBurnSampler ), TEXTURE_WHITE );
+	}
+	if ( s.eye )
+	{
+		cmds.BindTexture( pShader, sampler( kEyeCorneaSampler ), v.eyeCornea, -1 );
+		cmds.BindTexture( pShader, sampler( kEyeReflectionSampler ), v.eyeReflection, -1 );
+		cmds.BindTexture( pShader, sampler( kEyeOcclusionSampler ), v.eyeOcclusionTexture, -1 );
 	}
 
 	// mat_fullbright 2: lighting only, grey albedo and no reflections (envmap tint already zeroed above)
@@ -1302,6 +1359,17 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 			memcpy( wound[9], bias, sizeof( bias ) );
 			DynamicCmdsOut.SetVertexShaderConstant( kInfectedVertexRegister, wound[0], 10 );
 			DynamicCmdsOut.SetPixelShaderConstant( kInfectedPixelRegister + 5, region[0], 2 );
+		}
+		if ( pContextData->m_bEye )
+		{
+			// studiorender writes the eye pose into the material before each eye draw (studio_face.cpp
+			// BindFaceMaterial).
+			float pose[3][4] = {};
+			params[v.eyeOrigin]->GetVecValue( pose[0], 3 );
+			pose[0][3] = GetFloatParam( v.eyeballRadius, params );
+			params[v.eyeIrisU]->GetVecValue( pose[1], 4 );
+			params[v.eyeIrisV]->GetVecValue( pose[2], 4 );
+			DynamicCmdsOut.SetPixelShaderConstant( kEyePixelRegister, pose[0], 3 );
 		}
 		if ( pContextData->m_bModel )
 		{
