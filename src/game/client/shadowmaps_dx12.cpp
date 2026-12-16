@@ -367,8 +367,41 @@ struct MainSunCascades_t
 };
 MainSunCascades_t g_MainSunCascades={-1};
 ShadowCache_t g_StaticSunCache;
-struct SpareSunTarget_t { int size; ShadowPage target; };
+
+struct SpareSunTarget_t
+{
+	int size, height;
+	ShadowPage target;
+};
 CUtlVector<SpareSunTarget_t> g_SunSpares;
+
+// The sun-sky tile (pbr_sun_shadow.hlsli, ShadowMap_SunSkyHidden): below the static sun chart, a quarter of its side,
+// the receiver region's entry sky faces drawn with the committed static matrix, the entry nearest the sun kept per
+// texel. The caster sky clip serves receivers beyond the deepest entry of a column; the tile lets a receiver with no
+// entry sky toward the sun stay dark when such an entry lies behind it. Main thread.
+struct SunSkyTile_t
+{
+	ShadowPage target = nullptr; // the static work target holding the raster of this mesh
+	uint32 map = 0;
+	int region = -1;
+	Vector travel;
+	float matrix[16];
+	CUtlVector<float> positions; // clip x, y, stored 0.75 - 0.5 * chart depth, 1
+	CUtlVector<Vector> corners;  // projection scratch
+	CUtlVector<Vector2D> points, hull;
+};
+
+SunSkyTile_t g_SunSkyTile;
+
+int SunSkyTileSize()
+{
+	return g_ShadowRes.sun / 4;
+}
+
+int StaticSunHeight()
+{
+	return g_ShadowRes.sun + SunSkyTileSize();
+}
 
 IShaderAPIDX12LightingV2 *g_Lighting = NULL;
 IMatCasterDX12 *g_CasterDraw = nullptr;
@@ -2484,13 +2517,17 @@ void ResetCascadeTargets( SunCascadeTargets_t &sun )
 void ResetSunTargets()
 {
 	ResetCascadeTargets(g_SunCascades);
-	DestroyTarget(g_StaticSunClean); DestroyTarget(g_StaticSunWork); DestroyTarget(g_ViewModelSun);
+	DestroyTarget( g_StaticSunClean );
+	DestroyTarget( g_StaticSunWork );
+	DestroyTarget( g_ViewModelSun );
+	g_SunSkyTile.target = nullptr;
 	g_StaticSunCache=ShadowCache_t();
 	for ( int s=0;s<g_SunSpares.Count();++s ) DestroyTarget(g_SunSpares[s].target);
 	g_SunSpares.RemoveAll();
 }
 // D32 bytes of the shadow targets a resolution level keeps: the cascade atlas (clean, work, rigid), the viewmodel sun
-// chart, the static sun pair, the (square) work page for the realtime-light cap and the static atlas.
+// chart, the static sun pair with the sun-sky tile rows under its work target, the (square) work page for the
+// realtime-light cap and the static atlas.
 uint64 ShadowLevelBytes( int level )
 {
 	const ShadowMapResolution_t &r=kShadowResolution[level];
@@ -2499,7 +2536,8 @@ uint64 ShadowLevelBytes( int level )
 	const uint64 workSide=MIN((uint64)DX12_SHADOW_STATIC_ATLAS_SIZE,(uint64)r.local*8);
 	const uint64 workPage=workSide*workSide;
 	const uint64 staticAtlas=uint64(kStaticAtlasWidth)*kStaticAtlasHeight;
-	return 4 * ( 3 * atlas + viewModel + 2 * sun + workPage + staticAtlas + kStaticChartsPerFrame * local );
+	const uint64 sunSkyTile = uint64( r.sun ) * ( r.sun / 4 );
+	return 4 * ( 3 * atlas + viewModel + 2 * sun + sunSkyTile + workPage + staticAtlas + kStaticChartsPerFrame * local );
 }
 // The highest level up to the requested one whose shadow targets fit r_shadowmap_vram_limit of the dedicated video
 // memory, given what the process uses without them. Over that the frame cannot be held in video memory at all, and a
@@ -2892,23 +2930,30 @@ void AddReportVolume( CShadowViewData &data, int id, const ShadowCasterVolume_t 
 	VPROF_BUDGET( "ShadowMapsDX12::AddReportVolume", "Shadowmaps" );
 	ShadowVolumeReport_t report; report.light=id; report.volume=volume; data.volumes.AddToTail(report);
 }
-bool CreateSunTarget( ShadowPage &target, const char *name, int size )
+
+// height 0: square. The static sun work target is taller: its sun-sky tile lies below the chart (UpdateSunSkyTile).
+bool CreateSunTarget( ShadowPage &target, const char *name, int size, int height = 0 )
 {
-	if ( !target ) target=CreateShadowDepthPage(name,size,size);
+	if ( !target )
+		target = CreateShadowDepthPage( name, size, height ? height : size );
 	return target!=0;
 }
-bool WritableSunTarget( CShadowViewData &data, ShadowPage &work, int size, ShadowCache_t *caches, int count )
+
+bool WritableSunTarget( CShadowViewData &data, ShadowPage &work, int size, ShadowCache_t *caches, int count, int height = 0 )
 {
 	if ( !ParentSamples(work) ) return true;
 	ShadowPage next=nullptr;
-	for ( int i=0;i<g_SunSpares.Count();++i ) if ( g_SunSpares[i].size==size && TargetIdle(g_SunSpares[i].target) )
-	{
-		next=g_SunSpares[i].target; g_SunSpares.FastRemove(i); break;
-	}
+	for ( int i = 0; i < g_SunSpares.Count(); ++i )
+		if ( g_SunSpares[i].size == size && g_SunSpares[i].height == height && TargetIdle( g_SunSpares[i].target ) )
+		{
+			next = g_SunSpares[i].target;
+			g_SunSpares.FastRemove( i );
+			break;
+		}
 	if ( !next )
 	{
 		char name[80]; V_snprintf(name,sizeof(name),"shadow_sun_nested_%u",data.packet.viewGeneration);
-		next=CreateShadowDepthPage(name,size,size);
+		next = CreateShadowDepthPage( name, size, height ? height : size );
 	}
 	if ( !next ) return false;
 	const ShadowPage previous=work;
@@ -2927,7 +2972,11 @@ bool WritableSunTarget( CShadowViewData &data, ShadowPage &work, int size, Shado
 		cache.footprintKnown=false; cache.pendingFootprintWorkTarget=0; cache.footprintCowInvalidated=true;
 	}
 	work=next;
-	SpareSunTarget_t spare; spare.size=size; spare.target=previous; g_SunSpares.AddToTail(spare);
+	SpareSunTarget_t spare;
+	spare.size = size;
+	spare.height = height;
+	spare.target = previous;
+	g_SunSpares.AddToTail( spare );
 	return true;
 }
 // The entry sky is map geometry. Dynamic caster movement requires another
@@ -2981,6 +3030,155 @@ bool BuildSunSkyClip( CShadowViewData &data, const ShadowCache_t &cache, int cha
 	data.Lease( g_SunSkyTarget );
 	skyClip.target=g_SunSkyTarget; skyClip.clipPositions=mesh.positions.Base(); skyClip.vertexCount=mesh.positions.Count()/4;
 	skyClip.depthBias=kSunSkyClipBiasUnits/(cache.pendingDepth[1]-cache.pendingDepth[0]);
+	return true;
+}
+
+// Clip-space triangles ( x, y, z, w per vertex ) with the sky depth material: depth only, FARTHER, no pixel stage.
+void DrawSkyDepthTriangles( IMatRenderContext &context, const float *position, int vertexCount )
+{
+	for ( int remaining = vertexCount; remaining; )
+	{
+		IMesh *mesh = context.GetDynamicMesh( true, nullptr, nullptr, g_SkyDepth );
+		int vertices, indices;
+		context.GetMaxToRender( mesh, false, &vertices, &indices );
+		const int triangles = MIN( remaining, MIN( vertices, indices ) ) / 3;
+		Assert( triangles > 0 );
+		CMeshBuilder builder;
+		builder.Begin( mesh, MATERIAL_TRIANGLES, triangles );
+		const int count = triangles * 3;
+		for ( int i = 0; i < count; ++i, position += 4 )
+		{
+			builder.Position3fv( position );
+			builder.TexCoord1f( 0, position[3] );
+			builder.AdvanceVertex();
+		}
+		builder.End();
+		mesh->Draw();
+		remaining -= count;
+	}
+}
+
+// Andrew's monotone chain: counter-clockwise, without collinear points.
+void ConvexHull( CUtlVector<Vector2D> &points, CUtlVector<Vector2D> &hull )
+{
+	std::sort( points.Base(), points.Base() + points.Count(),
+	    []( const Vector2D &a, const Vector2D &b )
+	    {
+		    return a.x < b.x || ( a.x == b.x && a.y < b.y );
+	    } );
+	const auto turn = []( const Vector2D &o, const Vector2D &a, const Vector2D &b )
+	{
+		return ( a.x - o.x ) * ( b.y - o.y ) - ( a.y - o.y ) * ( b.x - o.x );
+	};
+	hull.SetCount( 2 * points.Count() );
+	int k = 0;
+	for ( int i = 0; i < points.Count(); ++i )
+	{
+		while ( k >= 2 && turn( hull[k - 2], hull[k - 1], points[i] ) <= 0.f )
+			--k;
+		hull[k++] = points[i];
+	}
+	for ( int i = points.Count() - 2, lower = k + 1; i >= 0; --i )
+	{
+		while ( k >= lower && turn( hull[k - 2], hull[k - 1], points[i] ) <= 0.f )
+			--k;
+		hull[k++] = points[i];
+	}
+	hull.SetCountNonDestructively( MAX( k - 1, 0 ) );
+}
+
+// Every entry face dilated by 1.5 tile texels: the hull of its corners, each widened by an octagon around a disk of
+// that radius, so the four texel centers around any column the face covers lie inside it. The depth extends the
+// face's plane; a face too steep for that across the dilation keeps its nearest corner's depth.
+void ProjectSunSkyTile( SunSkyTile_t &tile, const float matrix[16], int region )
+{
+	tile.positions.RemoveAll();
+	memcpy( tile.matrix, matrix, sizeof( tile.matrix ) );
+	tile.map = g_MapCounter;
+	tile.region = region;
+	tile.travel = g_SunSky.travel;
+	if ( region == kSunSkyClipOff )
+		return;
+	VMatrix clip;
+	memcpy( &clip[0][0], matrix, sizeof( tile.matrix ) );
+	const float radius = 3.f / ( SunSkyTileSize() * cosf( M_PI_F / 8.f ) );
+	for ( int e = 0; e < g_SunSky.entryFaces.Count(); ++e )
+	{
+		const SunSkyFace_t &face = g_SunSky.faces[g_SunSky.entryFaces[e]];
+		if ( region >= 0 && face.region != region )
+			continue;
+		tile.corners.RemoveAll();
+		tile.points.RemoveAll();
+		Vector center( 0, 0, 0 ), normal( 0, 0, 0 );
+		float nearest = FLT_MAX;
+		for ( int v = 0; v < face.vertexCount; ++v )
+		{
+			Vector4D p;
+			Vector4DMultiplyPosition( clip, g_SunSky.vertices[face.firstVertex + v], p );
+			tile.corners.AddToTail( Vector( p.x, p.y, p.z ) );
+			center += tile.corners.Tail();
+			nearest = MIN( nearest, p.z );
+			for ( int k = 0; k < 8; ++k )
+			{
+				const float angle = k * M_PI_F / 4.f;
+				tile.points.AddToTail( Vector2D( p.x + radius * cosf( angle ), p.y + radius * sinf( angle ) ) );
+			}
+		}
+		center /= face.vertexCount;
+		// Newell's normal: depth = center.z - ( normal.x * dx + normal.y * dy ) / normal.z.
+		for ( int v = 0; v < tile.corners.Count(); ++v )
+		{
+			const Vector &a = tile.corners[v], &b = tile.corners[( v + 1 ) % tile.corners.Count()];
+			normal.x += ( a.y - b.y ) * ( a.z + b.z );
+			normal.y += ( a.z - b.z ) * ( a.x + b.x );
+			normal.z += ( a.x - b.x ) * ( a.y + b.y );
+		}
+		const bool planar = fabsf( normal.z ) * 0.25f > ( fabsf( normal.x ) + fabsf( normal.y ) ) * radius;
+		ConvexHull( tile.points, tile.hull );
+		for ( int v = 1; v + 1 < tile.hull.Count(); ++v )
+		{
+			const Vector2D *triangle[3] = { &tile.hull[0], &tile.hull[v], &tile.hull[v + 1] };
+			for ( int c = 0; c < 3; ++c )
+			{
+				const Vector2D &p = *triangle[c];
+				float z = nearest;
+				if ( planar )
+					z = center.z - ( normal.x * ( p.x - center.x ) + normal.y * ( p.y - center.y ) ) / normal.z;
+				const int first = tile.positions.AddMultipleToTail( 4 );
+				float *out = tile.positions.Base() + first;
+				out[0] = p.x;
+				out[1] = p.y;
+				out[2] = clamp( 0.75f - 0.5f * z, 0.f, 1.f );
+				out[3] = 1.f;
+			}
+		}
+	}
+}
+
+// Draws the tile into the static work target when its mesh or that target changed. A target that a parent view on the
+// stack still samples is replaced first, as for a chart. With the sky clip off the tile is cleared to "no test".
+bool UpdateSunSkyTile( CShadowViewData &data, ShadowCache_t &cache )
+{
+	SunSkyTile_t &tile = g_SunSkyTile;
+	if ( tile.map != g_MapCounter || tile.region != data.sunSkyRegion || tile.travel != g_SunSky.travel ||
+	    memcmp( tile.matrix, cache.matrix, sizeof( tile.matrix ) ) )
+	{
+		ProjectSunSkyTile( tile, cache.matrix, data.sunSkyRegion );
+		tile.target = nullptr;
+	}
+	if ( tile.target == g_StaticSunWork )
+		return true;
+	if ( !WritableSunTarget( data, g_StaticSunWork, g_ShadowRes.sun, &cache, 1, StaticSunHeight() ) )
+		return Fail( SHADOWMAP_ERR_RESIDENCY );
+	const int y = g_ShadowRes.sun, size = SunSkyTileSize();
+	CMatRenderContextPtr context( materials );
+	PIXEVENT( context, "Sun sky tile" );
+	IMatRenderContextDX12 *native = g_PassMaterials->QueryRenderContext( context, MATRENDERCONTEXT_DX12_INTERFACE_VERSION );
+	context->PushRenderTargetAndViewport( g_StaticSunWork, g_StaticSunWork, 0, y, size, size );
+	native->ClearDepthRect( { 0, y, size, size }, tile.region == kSunSkyClipOff ? 1.f : 0.f );
+	DrawSkyDepthTriangles( *context, tile.positions.Base(), tile.positions.Count() / 4 );
+	context->PopRenderTargetAndViewport();
+	tile.target = g_StaticSunWork;
 	return true;
 }
 bool RenderDepth( CShadowViewData &data, ShadowPage target, int x, int y, int size,
@@ -4021,8 +4219,8 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 	const bool separateStatic=staticBillboards;
 	bool staticRebuild=!staticCache.valid || staticCache.staticGeneration!=g_StaticGeneration || staticCache.skyRegion!=data.sunSkyRegion ||
 		memcmp(staticCache.matrix,staticMatrix,sizeof(staticMatrix)) || separateStatic!=(g_StaticSunClean!=0);
-	if ( !CreateSunTarget(g_StaticSunWork,"shadow_static_sun",g_ShadowRes.sun) ||
-		(separateStatic && !CreateSunTarget(g_StaticSunClean,"shadow_static_sun_clean",g_ShadowRes.sun)) )
+	if ( !CreateSunTarget( g_StaticSunWork, "shadow_static_sun", g_ShadowRes.sun, StaticSunHeight() ) ||
+	    ( separateStatic && !CreateSunTarget( g_StaticSunClean, "shadow_static_sun_clean", g_ShadowRes.sun ) ) )
 		return Fail(SHADOWMAP_ERR_RESIDENCY);
 	if ( !separateStatic )
 	{
@@ -4034,7 +4232,8 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 	{
 		StartChart(staticCache,staticMatrix,staticDepth,staticView,staticVolume,staticRebuild,false,staticBillboards,staticDetailGeneration,0);
 		staticCache.pendingSkyRegion=data.sunSkyRegion;
-		if ( !WritableSunTarget(data,g_StaticSunWork,g_ShadowRes.sun,&staticCache,1) ) return Fail(SHADOWMAP_ERR_RESIDENCY);
+		if ( !WritableSunTarget( data, g_StaticSunWork, g_ShadowRes.sun, &staticCache, 1, StaticSunHeight() ) )
+			return Fail( SHADOWMAP_ERR_RESIDENCY );
 		staticCache.pendingWorkTarget=g_StaticSunWork; staticCache.pendingDetail=data.detail;
 		staticCache.pendingContentGeneration=data.casterContentGeneration;
 	}
@@ -4050,6 +4249,8 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 	if ( staticCache.pending ) ++data.stats.deferredCharts;
 	if ( staticCache.valid )
 	{
+		if ( !UpdateSunSkyTile( data, staticCache ) )
+			return false;
 		memcpy(constants.cStaticSunWorldToClip,staticCache.matrix,sizeof(staticCache.matrix));
 		memcpy(constants.cShadowDepthRecords[4],staticCache.depth,sizeof(staticCache.depth));
 		constants.cStaticSunRect[2]=g_ShadowRes.sun;
@@ -4615,27 +4816,7 @@ void ShadowMapsDX12_RasterSkyClip( IMatRenderContext &context, IMatRenderContext
 {
 	context.PushRenderTargetAndViewport( clip.target, clip.target, 0, 0, size, size );
 	native.ClearDepthRect( { 0, 0, size, size }, 0.f );
-	const float *position = clip.clipPositions;
-	for ( int remaining = clip.vertexCount; remaining; )
-	{
-		IMesh *mesh = context.GetDynamicMesh( true, nullptr, nullptr, g_SkyDepth );
-		int vertices, indices;
-		context.GetMaxToRender( mesh, false, &vertices, &indices );
-		const int triangles = MIN( remaining, MIN( vertices, indices ) ) / 3;
-		Assert( triangles > 0 );
-		CMeshBuilder builder;
-		builder.Begin( mesh, MATERIAL_TRIANGLES, triangles );
-		const int count = triangles * 3;
-		for ( int i = 0; i < count; ++i, position += 4 )
-		{
-			builder.Position3fv( position );
-			builder.TexCoord1f( 0, position[3] );
-			builder.AdvanceVertex();
-		}
-		builder.End();
-		mesh->Draw();
-		remaining -= count;
-	}
+	DrawSkyDepthTriangles( context, clip.clipPositions, clip.vertexCount );
 	context.PopRenderTargetAndViewport();
 }
 

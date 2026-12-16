@@ -299,6 +299,36 @@ float4 ShadowMap_SunDepthFootprint( Texture2D<float> map, int2 first )
 	return float4( map.Load( location ), map.Load( location, int2( 1, 0 ) ), map.Load( location, int2( 0, 1 ) ),
 		map.Load( location, int2( 1, 1 ) ) );
 }
+// The sun reaches a receiver only through an entry sky face of its sealed region, as in the vrad_restir bake. The
+// caster sky clip removes every caster on the sun side of the deepest entry sky of a light column, so a receiver in
+// front of that entry, with no entry sky of its own toward the sun (a closed room above a sky wall the column meets
+// far behind it), lost its real occluders and read lit. A static sun target taller than wide holds the sun-sky tile
+// below its chart (shadowmaps_dx12.cpp, UpdateSunSkyTile): per texel 0.75 - 0.5 * the static chart depth of the entry
+// sky nearest the sun, faces dilated by 1.5 tile texels; 0 = no entry sky, 1 = no test.
+static const float DX12_SUN_SKY_TOLERANCE_UNITS = 4.0;
+bool ShadowMap_SunSkyHidden( float3 p )
+{
+	bool result = false;
+	if ( ( cShadowView1.w & DX12_SHADOW_VIEW_STATIC_SUN_VALID ) != 0 )
+	{
+		uint width, height;
+		g_PbrStaticSun.GetDimensions( width, height );
+		if ( height > width )
+		{
+			const int tile = int( height - width );
+			const float4 clip = ShadowMap_SunPointClip( (row_major float3x4)cStaticSunWorldToClip, p );
+			// The tile's depth is affine over each dilated face, so its least value over the four texel centers
+			// around p is no deeper than the entry sky at p itself.
+			const float2 pixel = ( clip.xy * float2( 0.5, -0.5 ) + 0.5 ) * float( tile ) - 0.5;
+			const int2 first = clamp( int2( floor( pixel ) ), int2( 0, 0 ), int2( tile - 2, tile - 2 ) );
+			const float4 stored = ShadowMap_SunDepthFootprint( g_PbrStaticSun, first + int2( 0, width ) );
+			const float entry = 1.5 - 2.0 * max( max( stored.x, stored.y ), max( stored.z, stored.w ) );
+			const float4 depth = cShadowDepthRecords[4];
+			result = clip.z + DX12_SUN_SKY_TOLERANCE_UNITS / ( depth.y - depth.x ) < entry;
+		}
+	}
+	return result;
+}
 // The sampling below takes the chart's map as a parameter: the caller picks the cascade atlas or the static sun map
 // once per chart, so no tap branches between the two textures.
 float ShadowMap_SunCompare( ShadowMapSunChart c, Texture2D<float> map, float2 offset, bool usePlane )
@@ -527,9 +557,16 @@ float ShadowMap_SunCascadeFade( float3 p )
 }
 // Complete results (visibility, blocker fraction, filter radius) share selection and blending. Invalid CSM never
 // dilutes the static visibility with white: its share goes to the static sun map. charted reports whether any entry
-// sampled a valid chart; csmWeight is the summed weight of valid cascade entries.
+// sampled a valid chart (or the sun-sky tile hid the receiver); csmWeight is the summed weight of valid cascade entries.
 float3 ShadowMap_SunResultCharted( ShadowMapReceiver r, float invalidVisibility, out bool charted, out float csmWeight )
 {
+	charted = false;
+	csmWeight = 0.0;
+	[branch] if ( ShadowMap_SunSkyHidden( r.positionWS ) )
+	{
+		charted = true;
+		return 0.0;
+	}
 	float keep;
 	const uint first = ShadowMap_SunCascade( r.positionWS, keep );
 	const bool cascaded = first < DX12_SHADOW_CSM_CASCADES;
@@ -539,8 +576,6 @@ float3 ShadowMap_SunResultCharted( ShadowMapReceiver r, float invalidVisibility,
 	// the projected vertex normal.
 	const float3 lateral = r.vertexNormalWS - cSunTravel.xyz * dot( r.vertexNormalWS, cSunTravel.xyz );
 	float3 result = 0.0;
-	charted = false;
-	csmWeight = 0.0;
 	float staticWeight = fade;
 	// Entries: the cascade, the one its edge blends into, then the static sun map, which takes every share the others
 	// could not serve.

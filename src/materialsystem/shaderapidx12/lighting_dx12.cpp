@@ -874,9 +874,10 @@ void CLightingDX12::Execute( LightingPacketDX12 *packet )
 				if ( !target )
 					continue;
 				const int width = target->GetActualWidth(), height = target->GetActualHeight();
+				// The static sun chart may carry its sun-sky tile, a quarter of its side, in rows below it.
 				const bool sizeValid = i == 2 ?
 				    csmSlot && width == height && ( width == int( csmSlot ) || width == int( csmSlot * 2 ) ) && width >= int( csmExtent ) :
-				    staticSize && width == int( staticSize ) && height == int( staticSize );
+				    staticSize && width == int( staticSize ) && ( height == int( staticSize ) || height == int( staticSize + staticSize / 4 ) );
 				if ( !sizeValid )
 					failure = kPacketError;
 			}

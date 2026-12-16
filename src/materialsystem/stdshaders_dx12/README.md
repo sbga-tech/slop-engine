@@ -620,6 +620,20 @@ not clipped. A receiver on the sun side of a deeper entry sky in its own column 
 keeps only the baked cap for casters above that sky. The extra pixel stage costs about 0.4 ms per frame while sun
 charts re-render (`d1_trainstation_02`, RTX 4090); cached charts cost nothing.
 
+Sun sky tile: the clip alone lit any receiver whose column meets an entry sky only behind it. On c1m2 a closed room's
+walls and roof were clipped by a sky wall about 2000 units deeper under the terrain, and the shelf props inside,
+which have no baked cap, showed sunlit slivers. A receiver reaches the sun only through an entry sky of its region
+between it and the sun. So the static sun work target is a quarter taller than its chart, and `UpdateSunSkyTile`
+rasterizes the region's entry faces into a tile of a quarter of the chart's side below it, using the committed static
+matrix and the same sky depth material. It stores `0.75 - 0.5 * depth`, so `FARTHER` keeps the entry nearest the sun;
+0 means no entry sky and 1 (the clip off, or not drawn yet) means no test. Each face is dilated by 1.5 tile texels:
+the hull of its corners widened by octagons, with depth along its own plane (the nearest corner's depth if it is too
+steep). The tile is redrawn only when the region, sun, static matrix or target changes. `ShadowMap_SunSkyHidden`
+(`pbr_sun_shadow.hlsli`) reads the four tile texels around the receiver. An affine depth's minimum over a cell is at a
+corner, so the nearest of the four is no deeper than the entry at the receiver. Without an entry sky toward the sun
+(4 units of slack), the sun is 0 for every chart. A receiver with an entry sky in front of it and a deeper one
+behind it keeps the clip's result, as above.
+
 Shadow depth targets are retained by physical owner rather than duplicated for every
 pooled receiver packet. One shared static-sun work target (with a clean companion
 only when oriented detail needs an overlay) and one cascade atlas pair serve the main
