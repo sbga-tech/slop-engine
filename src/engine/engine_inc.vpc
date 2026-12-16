@@ -169,6 +169,7 @@ $Project $EPROJ
 		$File	"$ESRCDIR\buildcubemaps.cpp"		[!$DEDICATED]\
 				"$ESRCDIR\cubemap_sidecar.cpp"		[!$DEDICATED]\
 				"$ESRCDIR\buildmodelforworld.cpp"	[!$DEDICATED]\
+				"$ESRCDIR\world_triangles.cpp"		[!$DEDICATED]\
 				"$ESRCDIR\debug_leafvis.cpp"		[!$DEDICATED]\
 				"$ESRCDIR\debugoverlay.cpp"			[!$DEDICATED]\
 				"$ESRCDIR\decals.cpp"				\
