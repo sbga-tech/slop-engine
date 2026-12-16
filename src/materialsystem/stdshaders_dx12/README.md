@@ -180,15 +180,25 @@ Partial `genmat.py <slice>...` runs retain the first pair-table slice as the uni
   the SDR sRGB blit; FP16 readback remains available for HDR diagnostics. DLSS-G and XeFG use 8-bit presentation
   chains and therefore cannot carry this HDR output path; FSR frame generation retains FP16.
 
-- Feature detail sprites (`DX12_DetailShadowLit`) are lit once per sprite in the vertex shader, at the authored
-  gather point all four card vertices share. Where the ambient probe grid covers that point, the light is the soft
-  probe lobe around the authored up vector (`Probe_IrradianceSoft`, as for thin foliage) plus the runtime direct
-  gather (sun, locals and projectors with their realtime shadows). Outside probe coverage the gamma-decoded VRAD
-  color already holds baked direct light, so only projected lights are added. Probe volumes, the projected-light
-  table and cookies are visible to vertex and pixel shaders and use both shader-resource states. The pixel stage multiplies the
-  flat light by sRGB-decoded albedo and gamma-to-linear material tint. It uses `TONEMAP_SCALE_LINEAR` and standard
-  sRGB output state; it must not gamma-encode RGB before the linear HDR target. Alpha/cutout and shadow-depth
-  behavior are unchanged.
+- On enhanced maps the fast detail sprites are opaque, two-sided cutout cards. `DX12_DetailPBR` samples the
+  map's sprite atlas and uses the scene's per-pixel lighting, shadow, probe and foliage backlight paths.
+  Their depth participates in GTAO, fog, contact shadows and water. With a temporal resolve the coverage
+  pass dithers the edge. Otherwise it uses a cutout (alpha-to-coverage under MSAA). Detail models and
+  non-fast sprites keep their existing paths; maps without enhanced lighting keep retail detail rendering.
+- `r_detail_density` is a maximum including the authored sprite: 1 keeps the original population, 4 is
+  the default and 64 is the limit. The GPU scatters deterministic copies near each source on matching
+  ground triangles, rejecting unsuitable slopes, material changes and displacement blends. A change of
+  density rebuilds placement. Per-view compute culling thins distant copies, compacts the visible cards
+  and writes the indexed indirect draw count. `r_detail_report` shows the source and slot counts, buffer
+  sizes, view candidates, layer limit and interaction counts.
+- One indexed quad draws the visible list per material pass. A 32-byte card occupies two `float4` rows of
+  the space-7 instance buffer. The main depth and colour passes share the list, as does the near motion
+  pass, which tests for equal depth rather than sampling alpha again. Planar views and sun charts have
+  their own lists. `r_detail_shadow_cascades` selects zero, one (default) or two near sun cascades.
+  Shadows use the receiver-facing orientation and fade out by 320 units.
+- `r_detail_sway` scales wind. `r_detail_push` controls bending around players, infected and physics props.
+  A rolling 128×128 spring field follows the camera in four-unit steps. Two textures preserve the previous
+  window and displacement for motion vectors out to 600 units. Beyond that, camera reprojection remains.
 - The scene color target is linear FP16 and is gamma-encoded only at presentation, so a draw without sRGB write
   must still store linear values. `Sprite` writes gamma by default (`$nosrgb`); its pixel shader converts through
   the static combo `SRGB_OUTPUT_ADAPTER` (the engine's gamma-to-linear step for forced-sRGB framebuffers), which
@@ -1469,8 +1479,8 @@ test it uses the direction toward the eye, not the depth behind the silhouette.
 The spatial filter does not reopen rejected edges. The bilateral upsample returns
 unoccluded visibility if none of its four depths represents the full-resolution pixel.
 This avoids dark fringes on undersampled cutout foliage without a material exclusion
-or reducing the GTAO radius. Detail sprites drawn after GTAO still appear over its
-debug view; their visible blade colour is not the AO term.
+or reducing the GTAO radius. Enhanced fast detail cards contribute to the AO term.
+Translucent sprites drawn later still appear over the debug view.
 
 The half-resolution upsample compares tap depths against the receiver's local
 plane in reciprocal view depth, using the actual scene pixels read by the

@@ -2563,12 +2563,15 @@ bool CDetailObjectSystem::DrawGpuSpriteMotion( const VMatrix &previousClip )
 void CDetailObjectSystem::DrawGpuRegion( int slot, IMaterial *material )
 {
 	CMatRenderContextPtr context( materials );
-	PIXEVENT( context, "Detail cards" );
+	auto *native = SceneDX12_Context( context );
+	PIXEVENT( context, material == m_GpuDepth ? "Detail sun" : material == m_MotionMaterial ? "Detail motion" :
+	        native->GetPassState().pass == RenderPassDX12::DepthOnly                        ? "Detail prepass" :
+	                                                                                          "Detail cards" );
 	const auto &region = m_GpuViews[slot];
 	context->Bind( material );
 	context->BindVertexBuffer( 0, m_pGpuCorners, 0, 0, 4, VERTEX_POSITION, 1 );
 	context->BindIndexBuffer( m_pGpuIndices, 0 );
-	SceneDX12_Context( context )->DrawIndexedIndirect( m_pGpuArgs, slot * kDrawBytes,
+	native->DrawIndexedIndirect( m_pGpuArgs, slot * kDrawBytes,
 	    m_pGpuVisible->View( region.first, region.capacity ) );
 }
 
