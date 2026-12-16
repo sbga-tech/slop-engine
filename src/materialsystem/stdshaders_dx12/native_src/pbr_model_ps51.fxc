@@ -105,6 +105,31 @@ Texture2D SpecularTexture : register( t6 );
 SamplerState SpecularSampler : register( s6 );
 Texture2D EmissionTexture : register( t7 );
 SamplerState EmissionSampler : register( s7 );
+#if !INFECTED && !EYE && !DEFERRED && !PBR_DEPTH_PREPASS && !defined( PBR_LEAN )
+#define PBR_FLOW 1
+Texture2D FlowTexture : register( t12 );
+SamplerState FlowSampler : register( s12 );
+
+// RG is the coverage-weighted double angle. Blue is coverage, already included in RG.
+float3 PBR_FlowAxis( float2 uv, float3 position, out float weight )
+{
+	uint width, height;
+	FlowTexture.GetDimensions( width, height );
+	float2 size = float2( width, height );
+	float2 dx = ddx( uv ) * size, dy = ddy( uv ) * size;
+	float3 px = ddx( position ), py = ddy( position );
+	float2 q = ( FlowTexture.Sample( FlowSampler, uv ).rg * 255.0 - 128.0 ) / 127.0;
+	float det = dx.x * dy.y - dx.y * dy.x;
+	weight = saturate( length( q ) );
+	if ( weight < 0.01 || abs( det ) <= 1e-5 * length( dx ) * length( dy ) )
+		return 0.0;
+
+	// Invert the texel Jacobian up to scale and sign: T and -T give the same GGX lobe.
+	float2 d;
+	sincos( 0.5 * atan2( q.y, q.x ), d.y, d.x );
+	return ( d.x * dy.y - d.y * dy.x ) * px + ( dx.x * d.y - dx.y * d.x ) * py;
+}
+#endif
 Texture2D ThicknessTexture : register( t8 );
 SamplerState ThicknessSampler : register( s8 );
 Texture2D PhongExponentTexture : register( t9 );
@@ -188,6 +213,17 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	const float faceSign = i.isFrontFace ? 1.0 : -1.0;
 #else
 	const float faceSign = 1.0;
+#endif
+	float anisotropy = g_Options.w;
+#if defined( PBR_FLOW )
+	// Uniform material flag. Differentiate before divergent shading; project after normal mapping.
+	const bool hasFlow = g_PbrFlags2.z != 0.0;
+	float weight = 0.0;
+	float3 axis = 0.0;
+	[branch] if ( hasFlow )
+		axis = PBR_FlowAxis( baseUV, -i.toEye, weight );
+#else
+	const bool hasFlow = false;
 #endif
 	PBRNMSInput nmsInput = (PBRNMSInput)0;
 #if NMS
@@ -273,11 +309,20 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		normalAlpha = bumpTexel.a;
 	}
 #else
-	[branch] if ( g_Options.w != 0.0 )
+	[branch] if ( !hasFlow && anisotropy != 0.0 )
 		frameT = PBR_DerivativeTangent( vertexNormal, -i.toEye, baseUV );
 #endif
 	vertexNormal *= faceSign;
 	N *= faceSign;
+#if defined( PBR_FLOW )
+	[branch] if ( hasFlow )
+	{
+		float3 t = axis - N * dot( axis, N );
+		float len2 = dot( t, t );
+		frameT = t * rsqrt( max( len2, 1e-20 ) );
+		anisotropy = len2 > 1e-20 ? anisotropy * weight : 0.0;
+	}
+#endif
 	float3 V = normalize( i.toEye );
 	// The NMS ray rises from the base surface plane; the bumped normal is what the trace integrates.
 	nmsInput.normal = vertexNormal;
@@ -446,7 +491,8 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	float thickness = g_Options.z;
 	if ( g_SubsurfaceTint.w != 0.0 && ( g_Options.x > 0.0 || g_Options.y > 0.0 ) )
 		thickness = ThicknessTexture.Sample( ThicknessSampler, baseUV ).r;
-	PBRSurface s = PBR_MakeSurface( N, V, frameT, baseColor, surface.x, surface.y, surface.z, specularF0, thickness, g_Misc.y != 0.0 ? 1 : 0 );
+	PBRSurface s = PBR_MakeSurface( N, V, frameT, baseColor, surface.x, surface.y, surface.z, specularF0,
+		thickness, g_Misc.y != 0.0 ? 1 : 0, anisotropy );
 
 #if ENHANCED && !PBR_DEPTH_PREPASS
 	// The probe grid is decoded once per 2x2 quad (Probe_DecodeQuad): its quad operations need every lane of the quad

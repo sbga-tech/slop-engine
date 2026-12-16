@@ -95,6 +95,7 @@ const PBRSamplers kWorldSamplers = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, -
 const PBRSamplers kModelSamplers = { 0, 1, 2, -1, 3, 4, 5, 6, 7, 8, -1, -1, -1, 9, -1, 10 };
 // The model warp and the infected palette are mutually exclusive.
 const int kModelLightWarpSampler = 11;
+const int kModelFlowSampler = 12; // Wound atlas on infected models.
 // pbr_model_ps51 INFECTED textures: palette, wound cutout atlas, burn map.
 const int kInfectedGradientSampler = 11;
 const int kInfectedWoundSampler = 12;
@@ -236,6 +237,7 @@ struct PBRState
 {
 	bool model, layered, hasBase, hasBase2, hasBump, ssBump, hasBump2, hasBumpMask, hasBlendModulate, hasMrao, hasSpecular, hasEnvmap, maskedBlending;
 	bool hasDetail, detailAdditive, hasEmission, hasSelfIllumMask, hasThickness, alphaTested, fullyOpaque, lightingOnly, vertexColor, noDiffuseBump;
+	bool hasFlow;
 	bool ssrOnly; // unbound opaque legacy brush: SSR hits contribute, misses add nothing
 	int envmapMask;		// 0 none, 1 $envmapmask, 2 base alpha, 3 normal map alpha
 	int emissionMode;	// 0 none, 1 $selfillum (base alpha), 2 $emissiontexture
@@ -277,6 +279,8 @@ PBRState Evaluate( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_
 	s.hasEmission = IsTextureSet( v.emissionTexture, params );
 	s.hasSelfIllumMask = s.model && IS_FLAG_SET( MATERIAL_VAR_SELFILLUM ) && IsTextureSet( v.selfIllumMask, params );
 	s.hasThickness = IsTextureSet( v.thicknessTexture, params );
+	s.hasFlow = s.model && !v.infected && !v.eye && IsTextureSet( v.anisotropyTexture, params ) &&
+		params[v.anisotropy]->GetFloatValue() != 0.0f;
 	s.lightingOnly = LightingOnlyDebug( params );
 	// $vertexcolor scales albedo and alpha by the mesh COLOR stream on routed worlds and models.
 	s.vertexColor = IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR );
@@ -431,6 +435,8 @@ void Snapshot( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderShadow 
 		enable( sm.emission, true );
 	if ( s.hasSelfIllumMask )
 		enable( sm.selfIllumMask, false );
+	if ( s.hasFlow )
+		enable( kModelFlowSampler, false );
 	if ( s.hasThickness )
 		enable( sm.thickness, false );
 	if ( s.hasBase2 )
@@ -698,7 +704,8 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 	// PBRMaterialPS c30: $detailtint (world: raw, as the LightmappedGeneric shader multiplies it; models: gamma to linear as the
 	// VertexLitGeneric helper stages it) and $detailblendfactor; c31: $nodiffusebumplighting, gloss from the mask, $basetexture2 layer
 	float extra[2][4] = { { 1.0f, 1.0f, 1.0f, GetFloatParam( v.detailBlendFactor, params, 1.0f ) },
-		{ s.noDiffuseBump ? 1.0f : 0.0f, s.glossFromMask ? 1.0f : 0.0f, s.hasBase2 ? 1.0f : 0.0f, !s.model && !v.standalone ? 1.0f : 0.0f } };
+		{ s.noDiffuseBump ? 1.0f : 0.0f, s.glossFromMask ? 1.0f : 0.0f,
+			s.hasBase2 || s.hasFlow ? 1.0f : 0.0f, !s.model && !v.standalone ? 1.0f : 0.0f } };
 	// Models reserve this world-only flag for card coverage. Every other model keeps zero.
 	if ( v.detailCards )
 		extra[1][3] = params[v.alphaTestDither]->GetFloatValue();
@@ -846,6 +853,8 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 			v.emissionFrame != -1 ? GetIntParam( v.emissionFrame, params ) : -1 );
 	if ( s.hasSelfIllumMask )
 		cmds.BindTexture( pShader, sampler( sm.selfIllumMask ), v.selfIllumMask, -1 );
+	if ( s.hasFlow )
+		cmds.BindTexture( pShader, sampler( kModelFlowSampler ), v.anisotropyTexture, -1 );
 	if ( s.hasThickness )
 		cmds.BindTexture( pShader, sampler( sm.thickness ), v.thicknessTexture, -1 );
 	if ( s.hasBase2 )
@@ -1208,6 +1217,8 @@ void InitPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_Vars_
 	load( v.specularTexture, TEXTUREFLAGS_SRGB );
 	load( v.emissionTexture, TEXTUREFLAGS_SRGB );
 	load( v.thicknessTexture );
+	if ( IsModel( params, v ) && !v.infected && !v.eye )
+		load( v.anisotropyTexture );
 	load( v.selfIllumMask );
 	load( v.phongExponentTexture );
 	if ( v.model && !v.infected )

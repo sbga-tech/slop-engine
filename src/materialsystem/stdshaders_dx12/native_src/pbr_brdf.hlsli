@@ -110,7 +110,8 @@ float3 PBR_DecodeNormal( float4 texel )
 	return normalize( normal );
 }
 
-PBRSurface PBR_MakeSurface( float3 N, float3 V, float3 T, float3 baseColor, float metalness, float roughness, float ao, float3 specularF0, float thickness, uint angular )
+PBRSurface PBR_MakeSurface( float3 N, float3 V, float3 T, float3 baseColor, float metalness, float roughness,
+	float ao, float3 specularF0, float thickness, uint angular, float anisotropy = g_Options.w )
 {
 	PBRSurface s;
 	float3 F0 = specularF0;
@@ -148,7 +149,7 @@ PBRSurface PBR_MakeSurface( float3 N, float3 V, float3 T, float3 baseColor, floa
 	// Anisotropic materials never take the deferred snapshot (pbr_helper.cpp DeferredShading): the G-buffer has no
 	// carrier for their frame.
 #if !defined( PBR_DEFERRED ) && !defined( PBR_LEAN )
-	[branch] if ( g_Options.w != 0.0 )
+	[branch] if ( anisotropy != 0.0 )
 	{
 		float3 t = T - N * dot( N, T );
 		float lengthSquared = dot( t, t );
@@ -160,10 +161,10 @@ PBRSurface PBR_MakeSurface( float3 N, float3 V, float3 T, float3 baseColor, floa
 			float cosine = g_BacklightTint.w, sine = g_Misc.x;
 			s.T = cosine * t + sine * b;
 			s.B = cosine * b - sine * t;
-			float aspect = sqrt( 1.0 - 0.9 * abs( g_Options.w ) );
+			float aspect = sqrt( 1.0 - 0.9 * abs( anisotropy ) );
 			float2 tb = float2( alpha / aspect, alpha * aspect );
-			s.alphaTB = max( g_Options.w < 0.0 ? tb.yx : tb, 0.001 );
-			s.anisotropy = g_Options.w;
+			s.alphaTB = max( anisotropy < 0.0 ? tb.yx : tb, 0.001 );
+			s.anisotropy = anisotropy;
 		}
 	}
 #endif

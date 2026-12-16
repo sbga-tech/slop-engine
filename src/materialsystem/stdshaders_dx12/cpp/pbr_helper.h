@@ -34,6 +34,7 @@
 	SHADER_PARAM( THICKNESSTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "Thickness (r)" ) \
 	SHADER_PARAM( ANISOTROPY, SHADER_PARAM_TYPE_FLOAT, "0.0", "Specular anisotropy -1..1" ) \
 	SHADER_PARAM( ANISOTROPYROTATION, SHADER_PARAM_TYPE_FLOAT, "0.0", "Anisotropy direction rotation in degrees" ) \
+	SHADER_PARAM( ANISOTROPYTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "Model strand axes (linear weighted cos/sin 2a)" ) \
 	SHADER_PARAM( ENVMAPPARALLAXOBB1, SHADER_PARAM_TYPE_VEC4, "", "Parallax box row 0 (world to unit box), written by VBSP" ) \
 	SHADER_PARAM( ENVMAPPARALLAXOBB2, SHADER_PARAM_TYPE_VEC4, "", "Parallax box row 1, written by VBSP" ) \
 	SHADER_PARAM( ENVMAPPARALLAXOBB3, SHADER_PARAM_TYPE_VEC4, "", "Parallax box row 2, written by VBSP" ) \
@@ -114,6 +115,7 @@
 	( v ).thicknessTexture = THICKNESSTEXTURE; \
 	( v ).anisotropy = ANISOTROPY; \
 	( v ).anisotropyRotation = ANISOTROPYROTATION; \
+	( v ).anisotropyTexture = ANISOTROPYTEXTURE; \
 	( v ).parallaxObb1 = ENVMAPPARALLAXOBB1; \
 	( v ).parallaxObb2 = ENVMAPPARALLAXOBB2; \
 	( v ).parallaxObb3 = ENVMAPPARALLAXOBB3; \
@@ -182,6 +184,7 @@ struct PBR_Vars_t
 	// PBR_SHADER_PARAMS
 	int mrao, mraoFrame, mraoScale, mrao2, mrao2Frame, mrao2Scale, metalness, roughness, ambientOcclusion, specularTexture, specularColor, emissionTexture, emissionFrame, emission2, emission2Frame, emission2Tint;
 	int subsurface, subsurfaceTint, backlight, backlightTint, thickness, thicknessTexture, anisotropy, anisotropyRotation;
+	int anisotropyTexture;
 	int parallaxObb1, parallaxObb2, parallaxObb3, envmapOrigin, localEnvmap;
 	int base2Tint, f0, blendTintByMraoAlpha;
 	// Legacy adapters only (PBR_LEGACY_ADAPTER_PARAMS); -1 elsewhere.
