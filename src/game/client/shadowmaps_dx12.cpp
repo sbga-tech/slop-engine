@@ -2575,9 +2575,8 @@ void ResetSunTargets()
 	for ( int s=0;s<g_SunSpares.Count();++s ) DestroyTarget(g_SunSpares[s].target);
 	g_SunSpares.RemoveAll();
 }
-// D32 bytes of the shadow targets a resolution level keeps: the cascade atlas (clean, work, rigid), the viewmodel sun
-// chart, the static sun pair with the sun-sky tile rows under its work target, the (square) work page for the
-// realtime-light cap and the static atlas.
+
+// The flashlight band shares the work page with local lights.
 int BandSlotSize( const ShadowMapResolution_t &r )
 {
 	return r_flashlightdepthres.GetInt() < r.projected ? r.local : r.projected;
@@ -2611,24 +2610,36 @@ uint64 ShadowLevelBytes( int level )
 	const uint64 workPage=workSide*workSide;
 	const uint64 staticAtlas=uint64(kStaticAtlasWidth)*kStaticAtlasHeight;
 	const uint64 sunSkyTile = uint64( r.sun ) * ( r.sun / 4 );
-	return 4 * ( 3 * atlas + viewModel + 2 * sun + sunSkyTile + workPage + staticAtlas + kStaticChartsPerFrame * local );
+	const uint64 skyClipSide = MAX( r.csm, r.sun );
+	// Include the lazy rigid cascade, static billboard clean layer and separate sky clip depth target.
+	const uint64 sunTargets = 3 * atlas + viewModel + 2 * sun + sunSkyTile + skyClipSide * skyClipSide;
+	return 4 * ( sunTargets + workPage + staticAtlas + kStaticChartsPerFrame * local );
 }
-// The highest level up to the requested one whose shadow targets fit r_shadowmap_vram_limit of the dedicated video
-// memory, given what the process uses without them. Over that the frame cannot be held in video memory at all, and a
-// GTX 1050 (2 GB) was removed as hung on the first Ultra frame (2.4 GB). Under it but over the OS budget, Windows pages.
+
 int AllowedShadowResolution( int requested )
 {
-	uint64 usage=0, budget=0, dedicated=0;
-	const float limit=r_shadowmap_vram_limit.GetFloat();
-	if ( limit<=0 || !g_ShaderAPIDX12 || !g_ShaderAPIDX12->GetVideoMemory(usage,budget,dedicated) || !dedicated ) return requested;
-	const bool allocated=g_SunCascades.work!=0 || g_WorkPage.target!=0 || g_StaticAtlas.target!=0;
-	const uint64 current=allocated ? ShadowLevelBytes(g_ShadowResLevel) : 0;
-	const uint64 base=usage>current ? usage-current : 0, available=(uint64)( limit*(double)dedicated );
-	int level=requested;
-	while ( level>0 && base+ShadowLevelBytes(level)>available ) --level;
-	if ( level!=requested )
-		Warning( "Shadowmaps: r_shadowmap_resolution %d needs about %llu MiB of shadow maps; %llu MiB of %llu MiB video memory are in use without them (r_shadowmap_vram_limit %.2f). Using %d.\n",
-			requested, ShadowLevelBytes(requested)>>20, base>>20, dedicated>>20, limit, level );
+	uint64 usage = 0, budget = 0, dedicated = 0;
+	const float limit = r_shadowmap_vram_limit.GetFloat();
+	if ( limit <= 0 || !g_ShaderAPIDX12 || !g_ShaderAPIDX12->GetVideoMemory( usage, budget, dedicated ) )
+		return requested;
+	// DXGI's local budget can be well below physical VRAM. Leave the configured headroom for streaming
+	// and other allocations made after the first shadow view.
+	const uint64 capacity = budget && dedicated ? MIN( budget, dedicated ) : MAX( budget, dedicated );
+	if ( !capacity )
+		return requested;
+	const uint64 available = uint64( limit * double( capacity ) );
+
+	// Released pages remain committed until their GPU fences retire. Budget both sets during a switch;
+	// keeping the current level needs no replacement pages.
+	const bool allocated = g_SunCascades.work || g_WorkPage.target || g_StaticAtlas.target;
+	int level = requested;
+	while ( level > 0 && !( allocated && level == g_ShadowResLevel ) && usage + ShadowLevelBytes( level ) > available )
+		--level;
+	if ( level != requested )
+		Warning( "Shadowmaps: r_shadowmap_resolution %d needs ~%llu MiB of new targets "
+		         "(DXGI local usage %llu MiB, budget %llu MiB, dedicated %llu MiB, r_shadowmap_vram_limit %.2f). "
+		         "Using %d.\n",
+		    requested, ShadowLevelBytes( requested ) >> 20, usage >> 20, budget >> 20, dedicated >> 20, limit, level );
 	return level;
 }
 // Changing shadow target resolution or re-enabling shadows invalidates
