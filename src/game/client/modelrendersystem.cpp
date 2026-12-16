@@ -714,10 +714,13 @@ void CModelRenderSystem::SetupFlexes( int nModelTypeCount, ModelListByType_t *pM
 			RenderModelInfo_t *pModel = &list.m_pRenderModels[j];
 			CMatRenderData< float > rdFlexWeights( m_pRenderContext );
 			CMatRenderData< float > rdDelayedFlexWeights( m_pRenderContext );
+			// As in DrawModelExecute, renderables without facial animation may leave both spans untouched.
 			pModel->m_pFlexWeights = rdFlexWeights.Lock( nFlexCount );
+			memset( pModel->m_pFlexWeights, 0, nFlexCount * sizeof( float ) );
 			if ( bUsesDelayedWeights )
 			{
 				pModel->m_pDelayedFlexWeights = rdDelayedFlexWeights.Lock( nFlexCount );
+				memset( pModel->m_pDelayedFlexWeights, 0, nFlexCount * sizeof( float ) );
 			}
 			pModel->m_Entry.m_pRenderable->SetupWeights( pModel->m_pBoneToWorld, nFlexCount, pModel->m_pFlexWeights, pModel->m_pDelayedFlexWeights );
 		}

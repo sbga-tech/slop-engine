@@ -2562,16 +2562,20 @@ void CModelRender::DrawModelExecute( IMatRenderContext *pRenderContext, const Dr
 	CMatRenderData< float > rdDelayedFlexWeights( pRenderContext );
 	if ( !bSkipFlexes && ( state.m_pStudioHdr->numflexdesc > 0 ) )
 	{
-		// Does setup for flexes
+		// SetupWeights can be a no-op. Recycled render data must not change the pose between depth and color.
+		const int nFlexCount = state.m_pStudioHdr->numflexdesc;
 		Assert( pBoneToWorld );
-		pFlexWeights = rdFlexWeights.Lock( state.m_pStudioHdr->numflexdesc );
+		pFlexWeights = rdFlexWeights.Lock( nFlexCount );
 		if ( state.m_pRenderable->UsesFlexDelayedWeights() )
 		{
-			pFlexDelayedWeights = rdDelayedFlexWeights.Lock( state.m_pStudioHdr->numflexdesc );
+			pFlexDelayedWeights = rdDelayedFlexWeights.Lock( nFlexCount );
 		}
 		if ( pFlexWeights )
 		{
-			state.m_pRenderable->SetupWeights( pBoneToWorld, state.m_pStudioHdr->numflexdesc, pFlexWeights, pFlexDelayedWeights );
+			memset( pFlexWeights, 0, nFlexCount * sizeof( float ) );
+			if ( pFlexDelayedWeights )
+				memset( pFlexDelayedWeights, 0, nFlexCount * sizeof( float ) );
+			state.m_pRenderable->SetupWeights( pBoneToWorld, nFlexCount, pFlexWeights, pFlexDelayedWeights );
 		}
 	}
 
