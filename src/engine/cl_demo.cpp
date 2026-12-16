@@ -4012,6 +4012,12 @@ CON_COMMAND( demo_goto, "Skips to location in demo." )
 		return;
 	}
 
+	if ( !demoplayer->IsPlayingBack() )
+	{
+		Msg( "Error - Not currently playing back a demo.\n" );
+		return;
+	}
+
 	int iArg = 1;
 	const char *strTick = args[ iArg++ ];
 	int nTick = atoi( strTick );

@@ -3972,7 +3972,12 @@ void _Host_RunFrame (float time)
 			prevremainder = 0;
 
 	#if !defined(DEDICATED)
-		if ( !demoplayer->IsPlaybackPaused() )
+		if ( demoplayer->IsPlaybackPaused() )
+		{
+			// Paused demos run no simulation ticks, but the console must still receive demo_resume.
+			NET_RunFrame( Plat_FloatTime() );
+		}
+		else
 	#endif
 		{
 			host_remainder += host_frametime;

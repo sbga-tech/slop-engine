@@ -4031,7 +4031,8 @@ void CHLClient::PrepareSignedEvidenceData( void *pvData, int numBytes, CDemoPlay
 
 bool CHLClient::ShouldSkipEvidencePlayback( CDemoPlaybackParameters_t const *pPlaybackParameters )
 {
-	return true;
+	// L4D2 has no evidence review segments. Only explicit demo seeks should skip frames.
+	return false;
 }
 
 bool CHLClient::IsConnectedUserInfoChangeAllowed( IConVar *pCvar )
