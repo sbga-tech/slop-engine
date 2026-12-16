@@ -3263,6 +3263,25 @@ void TerrorClientMode::ApplyEntityGlowEffects( const CViewSetup *pSetup, CMatRen
 	// The halo blends over a copy of the frame; the glow colours in _rt_FullFrameFB are no longer needed.
 	pRenderContext->CopyRenderTargetToTextureEx( pRtFullFrame, 0, NULL, NULL );
 
+	// The scene stencil is still at render resolution. Resolve its exterior into the unused alpha of
+	// the frame copy (which shares scene depth), so the output-sized halo can test the matching pixel.
+	const bool scaled = nSrcWidth != nViewportWidth || nSrcHeight != nViewportHeight;
+	if ( scaled )
+	{
+		pRenderContext->PushRenderTargetAndViewport( pRtFullFrame );
+		pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
+		pRenderContext->ClearBuffersObeyStencilEx( false, true, false );
+		state.m_CompareFunc = SHADER_STENCILFUNC_NOTEQUAL;
+		pRenderContext->SetStencilState( state );
+		pRenderContext->ClearColor4ub( 0, 0, 0, 0 );
+		pRenderContext->ClearBuffersObeyStencilEx( false, true, false );
+		pRenderContext->PopRenderTargetAndViewport();
+		state.m_bEnable = false;
+		pRenderContext->SetStencilState( state );
+	}
+	pMatHaloAddToScreen->FindVar( "$C0_Z", NULL )->SetFloatValue( scaled ? float( nSrcWidth ) / nViewportWidth : 0 );
+	pMatHaloAddToScreen->FindVar( "$C0_W", NULL )->SetFloatValue( scaled ? float( nSrcHeight ) / nViewportHeight : 0 );
+
 	// Draw quad
 	pRenderContext->DrawScreenSpaceRectangle( pMatHaloAddToScreen, 0, 0, nViewportWidth, nViewportHeight,
 											  0.0f, -0.5f, nSrcWidth / 4 - 1, nSrcHeight / 4 - 1,
