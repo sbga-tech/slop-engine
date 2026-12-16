@@ -88,6 +88,10 @@ CardOutput main( float3 corner : POSITION, uint instance : SV_InstanceID )
 	precise float4 clipPos = mul( float4( world, 1 ), cViewProj );
 	CardOutput o = (CardOutput)0;
 	o.position = DX12Position( clipPos );
+#if PASS == 2
+	// Geometry replay is off here, so cViewportScale contains the half-pixel offset but no temporal jitter.
+	o.position.xy = mad( cViewportScale.xy + g_DetailFade.xy, clipPos.ww, clipPos.xy );
+#endif
 	o.dx12Clip = DX12UserClipDistances( clipPos );
 #if PASS == 0
 	float2 xy = float2( int( packed.w << 24 ) >> 24, int( packed.w << 16 ) >> 24 ) / 127.0;

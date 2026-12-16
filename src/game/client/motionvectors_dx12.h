@@ -28,7 +28,8 @@ void MotionVectorsDX12_BeginFrame( bool bVelocityBlurEligible );
 bool MotionVectorsDX12_Enabled();
 bool MotionVectorsDX12_BeginPass( IMatRenderContext *context, const Rect_t &viewport, bool viewModel, bool draw );
 void MotionVectorsDX12_SetObject( IClientRenderable *renderable );
-void MotionVectorsDX12_EndPass( IMatRenderContext *context );
+// Direct geometry runs after object replay, before the read-only depth and motion target are released.
+void MotionVectorsDX12_EndPass( IMatRenderContext *context, bool ( *drawDirect )( const VMatrix & ) = nullptr );
 bool MotionVectorsDX12_MainCamera( VMatrix &view, VMatrix &projection );
 // Returns whether this RenderView submitted a main motion pass in the current frame. Backend dispatches
 // still validate the ordered resolve themselves. Delta is zero after a history gap or when invalid.

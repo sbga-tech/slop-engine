@@ -120,6 +120,7 @@ public:
 	virtual void DrawGpuSprites() = 0;
 	// A nonzero generation admits a moving billboard overlay in this sun chart.
 	virtual uint32 AddGpuCasterVolume( const ShadowCasterVolume_t &volume, const Vector &eye ) = 0;
+	virtual bool DrawGpuSpriteMotion( const VMatrix &previousClip ) = 0;
 };
 
 

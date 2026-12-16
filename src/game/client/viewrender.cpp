@@ -7397,7 +7397,10 @@ void CBaseWorldView::DrawMotionVectors( const CUtlVector< CClientRenderablesList
 		DrawOpaqueRenderable( list[i].m_pRenderable, list[i].m_TwoPass != 0, false );
 	}
 
-	MotionVectorsDX12_EndPass( pRenderContext );
+	MotionVectorsDX12_EndPass( pRenderContext, []( const VMatrix &previousClip )
+	    {
+		    return DetailObjectSystem()->DrawGpuSpriteMotion( previousClip );
+	    } );
 }
 
 void CBaseWorldView::DrawDeferredSkybox( view_id_t viewID )
@@ -7573,7 +7576,6 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 		{
 			DrawOpaqueRenderables( false );
 		}
-		DetailObjectSystem()->EndGpuView( previousCards );
 		End360ZPass();		// DrawOpaqueRenderables currently already calls End360ZPass. No harm in calling it again to make sure we're always ending it
 
 		// Only draw decals on opaque surfaces after now. Benefit is two-fold: Early Z benefits on PC, and
@@ -7592,6 +7594,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 			ScreenSpaceDX12_DrawDeferredLighting( pEffectContext );
 		if ( bMotionVectors )
 			DrawMotionVectors( motionEntries );
+		DetailObjectSystem()->EndGpuView( previousCards );
 
 		if ( bWaterFrameBuffer || bCheapWaterSSR )
 		{

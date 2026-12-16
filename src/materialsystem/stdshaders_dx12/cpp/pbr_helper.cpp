@@ -1156,14 +1156,25 @@ void BindDetailCardVS( CBaseVSShaderDX12 *shader, IShaderDynamicAPI *api, IMater
 {
 	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, params[cards.eye]->GetVecValue() );
 	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, params[cards.fade]->GetVecValue() );
-	// The recording owner sees the same interpolated env_wind render parameter as tree sway.
-	Vector wind = api->GetVectorRenderingParameter( VECTOR_RENDERPARM_WIND_DIRECTION );
-	wind.z = 0;
-	if ( wind.LengthSqr() < 0.0001f )
-		wind.Init( 0.5f, 0.5f, 0 );
+	// Only the recording owner sees the interpolated tree wind. Capture it on the first card pass each
+	// frame so every chart, scene and motion draw uses identical displacement, even in queued rendering.
+	static int lastFrame = -1;
+	static Vector4D current, previous;
 	const float *motion = params[cards.motion]->GetVecValue();
-	const float row[] = { motion[0], motion[1] * MIN( 1.0f, 0.3f + wind.Length() ), wind.x, wind.y };
-	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, row );
+	const int frame = int( motion[2] );
+	if ( lastFrame != frame || motion[3] == 0 )
+	{
+		Vector wind = api->GetVectorRenderingParameter( VECTOR_RENDERPARM_WIND_DIRECTION );
+		wind.z = 0;
+		if ( wind.LengthSqr() < 0.0001f )
+			wind.Init( 0.5f, 0.5f, 0 );
+		const Vector4D next( motion[0], motion[1] * MIN( 1.0f, 0.3f + wind.Length() ), wind.x, wind.y );
+		previous = motion[3] != 0 && ( ( lastFrame + 1 ) & 65535 ) == frame ? current : next;
+		current = next;
+		lastFrame = frame;
+	}
+	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, current.Base() );
+	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_4, previous.Base() );
 	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_3, params[cards.push]->GetVecValue() );
 	if ( params[cards.push]->GetVecValue()[3] != 0.0f )
 		static_cast<IShaderAPI *>( api )->BindVertexTexture( SHADER_VERTEXTEXTURE_SAMPLER0,

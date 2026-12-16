@@ -22,6 +22,7 @@
 #include "../../materialsystem/mod_impl/imatsceneupload_dx12.h"
 #include "scene_passes_dx12.h"
 #include "motionvectors_dx12.h"
+#include "upscaler_dx12.h"
 #include "view_shared.h"
 #include "collisionutils.h"
 #include "model_types.h"
@@ -499,6 +500,7 @@ public:
 
 	void DrawGpuSprites() override;
 	uint32 AddGpuCasterVolume( const ShadowCasterVolume_t &volume, const Vector &eye ) override;
+	bool DrawGpuSpriteMotion( const VMatrix &previousClip ) override;
 
 	void RenderFastSprites( const DistanceFadeInfo_t &info, const Vector &viewOrigin, const Vector &viewForward, const Vector &viewRight, const Vector &viewUp, int nLeafCount, LeafIndex_t const * pLeafList );
 
@@ -680,6 +682,12 @@ private:
 	IMaterialVar *m_pCardMotion, *m_pCardPush, *m_pCardField;
 	Vector4D m_GpuMotion, m_GpuWindow;
 	int m_nPushFrame = -1, m_nPushIndex = 0, m_nPushers = 0, m_nBots = 0;
+	CMaterialReference m_MotionMaterial;
+	IMaterialVar *m_pMotionEye, *m_pMotionWind, *m_pMotionPush, *m_pMotionField;
+	IMaterialVar *m_pMotionJitter;
+	IMaterialVar *m_pPreviousPush, *m_pPreviousField, *m_pPreviousClip;
+	Vector4D m_PreviousWindow;
+	int m_nPreviousIndex = 0, m_nGrassFrame = -1;
 
 	ShadowMapDetailOrientation_t m_ShadowOrientation;
 	enum { SHADOW_ORIENTATION_HISTORY = 8 };
@@ -1943,6 +1951,16 @@ void CDetailObjectSystem::BuildGpuCards()
 	m_pPushHistory = m_GpuPush->FindVar( "$history", nullptr );
 	m_pPushers = m_pGpuUpload->CreateUploadBuffer( 32, 32 );
 	m_nPushFrame = -1;
+	m_nGrassFrame = -1;
+	m_MotionMaterial.Init( "dx12/detail_motion", new KeyValues( "DX12_DetailMotion" ) );
+	m_pMotionEye = m_MotionMaterial->FindVar( "$detaileye", nullptr );
+	m_pMotionJitter = m_MotionMaterial->FindVar( "$detailfade", nullptr );
+	m_pMotionWind = m_MotionMaterial->FindVar( "$detailmotion", nullptr );
+	m_pMotionPush = m_MotionMaterial->FindVar( "$detailpush", nullptr );
+	m_pMotionField = m_MotionMaterial->FindVar( "$detailpushtexture", nullptr );
+	m_pPreviousPush = m_MotionMaterial->FindVar( "$previouspush", nullptr );
+	m_pPreviousField = m_MotionMaterial->FindVar( "$previousfield", nullptr );
+	m_pPreviousClip = m_MotionMaterial->FindVar( "$previousclip", nullptr );
 	m_GpuWindow.Init();
 	auto *system = static_cast<IMaterialSystemDX12 *>( materials->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) );
 	materials->ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly();
@@ -1984,6 +2002,7 @@ void CDetailObjectSystem::ReleaseGpuCards()
 	m_pGpuPages->Release();
 	m_GpuMaterial.Shutdown();
 	m_GpuDepth.Shutdown();
+	m_MotionMaterial.Shutdown();
 	m_nGpuCasters = 0;
 	for ( auto &caster : m_GpuCasters )
 	{
@@ -2004,6 +2023,7 @@ void CDetailObjectSystem::RestoreGpuCards( int )
 {
 	s_DetailObjectSystem.m_bGpuDirty = true;
 	s_DetailObjectSystem.m_nPushFrame = -1;
+	s_DetailObjectSystem.m_nGrassFrame = -1;
 }
 
 void CDetailObjectSystem::ReportGpuCards() const
@@ -2359,8 +2379,21 @@ void CDetailObjectSystem::UpdateGpuFrame()
 	native->SetSceneBuffer( MakeStringToken( "DetailClones" ), m_pGpuClones->View() );
 	native->SetSceneBuffer( MakeStringToken( "DetailSources" ), m_pGpuSources->View() );
 	native->SetSceneBuffer( MakeStringToken( "DetailArgs" ), m_pGpuArgs->View() );
-	UpdatePushField( *native );
-	m_GpuMotion.Init( gpGlobals->curtime, r_detail_sway.GetFloat() * 0.12f, 0, 0 );
+	if ( m_nGrassFrame != gpGlobals->framecount )
+	{
+		const bool history = m_nGrassFrame >= 0 && m_nGrassFrame + 1 == gpGlobals->framecount;
+		m_PreviousWindow = m_GpuWindow;
+		m_nPreviousIndex = m_nPushIndex;
+		UpdatePushField( *native );
+		if ( !history )
+		{
+			m_PreviousWindow = m_GpuWindow;
+			m_nPreviousIndex = m_nPushIndex;
+		}
+		m_nGrassFrame = gpGlobals->framecount;
+		m_GpuMotion.Init( gpGlobals->curtime, r_detail_sway.GetFloat() * 0.12f,
+		    float( m_nGrassFrame & 65535 ), history ? 1.0f : 0.0f );
+	}
 	m_pCardMotion->SetVecValue( m_GpuMotion.Base(), 4 );
 	m_pCardPush->SetVecValue( m_GpuWindow.Base(), 4 );
 	m_pCardField->SetTextureValue( m_PushField[m_nPushIndex] );
@@ -2502,6 +2535,29 @@ void CDetailObjectSystem::DrawGpuSprites()
 	m_pCardFade->SetVecValue( region.fade, 4 );
 	m_pCardDither->SetFloatValue( region.dither );
 	DrawGpuRegion( m_nGpuView, m_GpuMaterial );
+}
+
+bool CDetailObjectSystem::DrawGpuSpriteMotion( const VMatrix &previousClip )
+{
+	if ( m_nGpuView != 0 )
+		return false;
+	// Direct draws to the motion target bypass the scene jitter epilogue. Match its pixel-to-clip conversion
+	// for the current raster position only; both velocity endpoints stay unjittered.
+	CMatRenderContextPtr context( materials );
+	int x, y, width, height;
+	context->GetViewport( x, y, width, height );
+	float jitterX, jitterY;
+	UpscalerDX12_RasterJitter( jitterX, jitterY );
+	m_pMotionJitter->SetVecValue( 2 * jitterX / width, -2 * jitterY / height, 0, 0 );
+	m_pMotionEye->SetVecValue( m_GpuViews[0].eye.Base(), 3 );
+	m_pMotionWind->SetVecValue( m_GpuMotion.Base(), 4 );
+	m_pMotionPush->SetVecValue( m_GpuWindow.Base(), 4 );
+	m_pMotionField->SetTextureValue( m_PushField[m_nPushIndex] );
+	m_pPreviousPush->SetVecValue( m_PreviousWindow.Base(), 4 );
+	m_pPreviousField->SetTextureValue( m_PushField[m_nPreviousIndex] );
+	m_pPreviousClip->SetMatrixValue( previousClip );
+	DrawGpuRegion( 0, m_MotionMaterial );
+	return m_bGrassAnimated;
 }
 
 void CDetailObjectSystem::DrawGpuRegion( int slot, IMaterial *material )

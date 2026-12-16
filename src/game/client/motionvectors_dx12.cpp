@@ -327,11 +327,14 @@ bool MotionVectorsDX12_BeginPass( IMatRenderContext *context, const Rect_t &view
 	return true;
 }
 
-void MotionVectorsDX12_EndPass( IMatRenderContext *context )
+void MotionVectorsDX12_EndPass( IMatRenderContext *context, bool ( *drawDirect )( const VMatrix & ) )
 {
 	auto *native = s_pActivePass;
 	native->SetGeometryReplay( {} );
 	native->SetPassState( s_SavedPass );
+	// Animated direct geometry isn't represented in the static-object replay cache.
+	if ( drawDirect && drawDirect( s_Camera[0].previous ) )
+		s_flQuietBound = 0.0f;
 	if ( s_bResolvePass )
 		context->CopyRenderTargetToTextureEx( s_MotionVectorTexture, 0, nullptr, nullptr );
 	native->SetDepthAttachment( nullptr );

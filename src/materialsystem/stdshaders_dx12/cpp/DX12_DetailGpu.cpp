@@ -2,6 +2,10 @@
 #include "BaseVSShaderDX12.h"
 #include "../shaderapidx12/ishadershadowdx12.h"
 #include "shaderapi/ishaderdynamicdx12.h"
+#include "shaderapi/ishaderapi.h"
+#include "pbr_helper.h"
+#include "detail_pbr_vs51.inc"
+#include "motion_object_ps51.inc"
 #include "tier0/memdbgon.h"
 
 BEGIN_VS_SHADER( DX12_DetailCull, "Cull detail sprite pages" )
@@ -111,6 +115,51 @@ SHADER_DRAW
 		api->BindComputeTexture( 1, false, params[PREVIOUS]->GetTextureValue(), { 0, 1 } );
 		api->BindComputeTexture( 0, true, params[OUTPUT]->GetTextureValue() );
 		api->SetComputeShaderConstants( rows, sizeof( rows ) );
+	}
+	Draw();
+}
+END_SHADER
+
+BEGIN_VS_SHADER( DX12_DetailMotion, "Detail card motion on existing scene coverage" )
+BEGIN_SHADER_PARAMS
+DETAIL_CARD_PARAMS
+SHADER_PARAM( PREVIOUSPUSH, SHADER_PARAM_TYPE_VEC4, "", "Previous push window" )
+SHADER_PARAM( PREVIOUSFIELD, SHADER_PARAM_TYPE_TEXTURE, "", "Previous displacement field" )
+SHADER_PARAM( PREVIOUSCLIP, SHADER_PARAM_TYPE_MATRIX, "", "Previous view projection" )
+END_SHADER_PARAMS
+
+SHADER_FALLBACK
+{
+	return nullptr;
+}
+SHADER_INIT {}
+SHADER_DRAW
+{
+	SHADOW_STATE
+	{
+		pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 0, nullptr, 0 );
+		pShaderShadow->EnableDepthWrites( false );
+		pShaderShadow->DepthFunc( SHADER_DEPTHFUNC_EQUAL );
+		pShaderShadow->EnableCulling( false );
+		pShaderShadow->EnableAlphaTest( false );
+		DECLARE_STATIC_VERTEX_SHADER( detail_pbr_vs51 );
+		SET_STATIC_VERTEX_SHADER_COMBO( PASS, 2 );
+		SET_STATIC_VERTEX_SHADER( detail_pbr_vs51 );
+		DECLARE_STATIC_PIXEL_SHADER( motion_object_ps51 );
+		SET_STATIC_PIXEL_SHADER( motion_object_ps51 );
+	}
+	DYNAMIC_STATE
+	{
+		BindDetailCardVS( this, pShaderAPI, params, { DETAILEYE, DETAILFADE, DETAILMOTION, DETAILPUSH, DETAILPUSHTEXTURE } );
+		DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, params[PREVIOUSPUSH]->GetVecValue() );
+		DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_6, params[PREVIOUSCLIP]->GetMatrixValue().Base(), 4 );
+		if ( params[PREVIOUSPUSH]->GetVecValue()[3] != 0 )
+			static_cast<IShaderAPI *>( pShaderAPI )->BindVertexTexture( SHADER_VERTEXTEXTURE_SAMPLER1, GetShaderAPITextureBindHandle( PREVIOUSFIELD, -1 ) );
+		DECLARE_DYNAMIC_VERTEX_SHADER( detail_pbr_vs51 );
+		SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, 0 );
+		SET_DYNAMIC_VERTEX_SHADER( detail_pbr_vs51 );
+		DECLARE_DYNAMIC_PIXEL_SHADER( motion_object_ps51 );
+		SET_DYNAMIC_PIXEL_SHADER( motion_object_ps51 );
 	}
 	Draw();
 }
