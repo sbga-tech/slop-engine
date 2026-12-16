@@ -37,8 +37,44 @@ SHADER_DRAW
 		api->SetComputeShaderIndex( 0 );
 		api->BindComputeSceneBuffer( 0, MakeStringToken( "DetailPages" ) );
 		api->BindComputeSceneBuffer( 1, MakeStringToken( "DetailSources" ) );
+		api->BindComputeSceneBuffer( 2, MakeStringToken( "DetailClones" ) );
 		api->BindComputeSceneBufferUAV( 0, MakeStringToken( "DetailVisible" ) );
 		api->BindComputeSceneBufferUAV( 1, MakeStringToken( "DetailArgs" ) );
+		api->SetComputeShaderConstants( rows, sizeof( rows ) );
+	}
+	Draw();
+}
+END_SHADER
+
+BEGIN_VS_SHADER( DX12_DetailScatter, "Project detail clones onto matching ground" )
+BEGIN_SHADER_PARAMS
+SHADER_PARAM( GRID, SHADER_PARAM_TYPE_VEC4, "", "Ground grid origin and dimensions" )
+SHADER_PARAM( SETTINGS, SHADER_PARAM_TYPE_VEC4, "", "Clone count and layers per source" )
+END_SHADER_PARAMS
+
+SHADER_FALLBACK
+{
+	return nullptr;
+}
+SHADER_INIT {}
+SHADER_DRAW
+{
+	SHADOW_STATE
+	{
+		GetShaderShadowDX12( pShaderShadow )->SetComputeShader( "detail_scatter_cs51" );
+	}
+	DYNAMIC_STATE
+	{
+		static auto *const api = GetShaderDynamicDX12( pShaderAPI );
+		float rows[2][4];
+		params[GRID]->GetVecValue( rows[0], 4 );
+		params[SETTINGS]->GetVecValue( rows[1], 4 );
+		api->SetComputeShaderIndex( 0 );
+		api->BindComputeSceneBuffer( 0, MakeStringToken( "DetailSources" ) );
+		api->BindComputeSceneBuffer( 1, MakeStringToken( "DetailTris" ) );
+		api->BindComputeSceneBuffer( 2, MakeStringToken( "DetailCells" ) );
+		api->BindComputeSceneBuffer( 3, MakeStringToken( "DetailCellTris" ) );
+		api->BindComputeSceneBufferUAV( 0, MakeStringToken( "DetailClones" ) );
 		api->SetComputeShaderConstants( rows, sizeof( rows ) );
 	}
 	Draw();

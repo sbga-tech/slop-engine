@@ -1,0 +1,97 @@
+// Place each authored card's extra layers once, on the same material and terrain blend.
+cbuffer DetailScatter : register( b0, space1 )
+{
+	float4 grid; // XY origin and dimensions in cells
+	float4 settings; // clone count and layers per source excluding the authored layer
+};
+struct GroundTriangle
+{
+	float3 a, b, c;
+	uint blend;
+};
+struct DetailCard
+{
+	float3 base;
+	uint size;
+	uint2 rect;
+	uint light;
+	uint ground;
+};
+StructuredBuffer<DetailCard> sources : register( t0 );
+StructuredBuffer<GroundTriangle> triangles : register( t1 );
+StructuredBuffer<uint2> cells : register( t2 );
+StructuredBuffer<uint> indices : register( t3 );
+RWStructuredBuffer<uint2> clones : register( u0 );
+
+uint Hash( uint value )
+{
+	uint state = value * 747796405u + 2891336453u;
+	uint word = ( ( state >> ( ( state >> 28 ) + 4 ) ) ^ state ) * 277803737u;
+	return ( word >> 22 ) ^ word;
+}
+
+uint2 Scatter( uint src, uint layer )
+{
+	DetailCard source = sources[src];
+	uint material = source.ground >> 24;
+	if ( material == 0 )
+		return 0;
+	uint h = Hash( src * 64 + layer );
+	int2 offset;
+	[unroll] for ( int attempt = 0; attempt < 5; ++attempt )
+	{
+		offset = int2( h % 255, ( h >> 16 ) % 255 ) - 127;
+		if ( dot( offset, offset ) <= 127 * 127 )
+			break;
+		if ( attempt == 4 )
+			return 0;
+		h = Hash( h );
+	}
+	precise float2 pointXY = source.base.xy + float2( offset ) * ( 40.0 / 127.0 );
+	int2 cell = int2( floor( pointXY / 128.0 ) ) - int2( grid.xy );
+	if ( any( cell < 0 ) || any( cell >= int2( grid.zw ) ) )
+		return 0;
+	uint2 span = cells[cell.y * uint( grid.z ) + cell.x];
+	precise float dz = 41;
+	precise float3 normal = 0;
+	precise float alpha = 0;
+	for ( uint j = 0; j < span.y; ++j )
+	{
+		GroundTriangle tri = triangles[indices[span.x + j]];
+		if ( ( tri.blend >> 24 ) != material )
+			continue;
+		precise float3 e = tri.b - tri.a, f = tri.c - tri.a;
+		precise float2 d = pointXY - tri.a.xy;
+		precise float3 n = cross( e, f );
+		precise float u = ( d.x * f.y - d.y * f.x ) / n.z;
+		precise float v = ( e.x * d.y - e.y * d.x ) / n.z;
+		if ( u < 0 || v < 0 || u + v > 1 )
+			continue;
+		precise float z = tri.a.z + u * e.z + v * f.z - source.base.z;
+		if ( abs( z ) >= abs( dz ) )
+			continue;
+		dz = z;
+		normal = n * sign( n.z );
+		alpha = dot( float3( 1 - u - v, u, v ), float3( tri.blend & 255, ( tri.blend >> 8 ) & 255,
+			( tri.blend >> 16 ) & 255 ) );
+	}
+	if ( abs( dz ) > 40 || abs( alpha - ( ( source.ground >> 16 ) & 255 ) ) > 0.25 * 255 )
+		return 0;
+	float2 xy = float2( int( source.ground << 24 ) >> 24, int( source.ground << 16 ) >> 24 ) / 127.0;
+	precise float nz = sqrt( saturate( 1 - dot( xy, xy ) ) );
+	normal /= sqrt( dot( normal, normal ) );
+	if ( abs( normal.z - nz ) > 0.25 )
+		return 0;
+	uint2 packed = uint2( int2( round( normal.xy * 127 ) ) ) & 255;
+	uint jitter = Hash( h );
+	return uint2( ( offset.x & 255 ) | ( ( offset.y & 255 ) << 8 ) | ( uint( int( round( dz * ( 32767.0 / 40 ) ) ) ) << 16 ),
+		packed.x | ( packed.y << 8 ) | ( ( jitter & 255 ) << 16 ) | 0x1000000 | ( jitter & 0x2000000 ) );
+}
+
+[numthreads( 64, 1, 1 )]
+void main( uint3 id : SV_DispatchThreadID )
+{
+	uint layers = uint( settings.y );
+	if ( id.x < uint( settings.x ) )
+		clones[id.x] = Scatter( id.x / layers, 1 + id.x % layers );
+}

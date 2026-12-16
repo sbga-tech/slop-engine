@@ -17,21 +17,44 @@ struct DetailCard
 };
 StructuredBuffer<uint> pages : register( t0 );
 StructuredBuffer<DetailCard> sources : register( t1 );
+StructuredBuffer<uint2> clones : register( t2 );
 RWStructuredBuffer<DetailCard> visible : register( u0 );
 RWByteAddressBuffer args : register( u1 );
 
 [numthreads( 64, 1, 1 )]
 void main( uint3 group : SV_GroupID, uint lane : SV_GroupIndex )
 {
-	uint src = pages[group.x] * 64 + lane;
-	if ( src >= uint( counts.x ) )
+	uint density = uint( counts.z );
+	uint slot = pages[group.x] * 64 + lane;
+	uint src = slot / density, layer = slot % density;
+	if ( src >= uint( counts.x ) || layer >= uint( counts.w ) )
 		return;
 	DetailCard card = sources[src];
+	float scale = 1;
+	if ( layer )
+	{
+		uint2 q = clones[src * ( density - 1 ) + layer - 1];
+		if ( !( q.y & 0x1000000 ) )
+			return;
+		card.base.xy += float2( int( q.x << 24 ) >> 24, int( q.x << 16 ) >> 24 ) * ( 40.0 / 127.0 );
+		card.base.z += ( int( q.x ) >> 16 ) * ( 40.0 / 32767.0 );
+		card.ground = ( card.ground & 0xff0000 ) | ( q.y & 65535 );
+		card.light = ( card.light & 0xffffff ) | ( ( slot * 2654435761u ) & 0xff000000 );
+		scale = 0.8 + ( ( q.y >> 16 ) & 255 ) * ( 0.4 / 255.0 );
+		if ( q.y & 0x2000000 )
+			card.rect = ( card.rect & 0xffff0000 ) | ( card.rect.yx & 65535 );
+	}
+	card.ground = ( card.ground & 0xffffff ) | ( layer << 24 );
 	float3 delta = card.base - eye.xyz;
 	float keep = 1 - saturate( ( dot( delta, delta ) - fade.x ) * fade.y );
+	if ( layer )
+	{
+		float lod = lerp( 1.0, min( 0.25, 4.0 / density ), saturate( ( length( delta ) * fade.z - 0.3 ) / 0.7 ) );
+		keep *= saturate( ( density - 1 ) * lod + 1 - layer );
+	}
 	if ( keep < 0.02 )
 		return;
-	uint2 size = uint2( round( float2( card.size & 65535, card.size >> 16 ) * keep ) );
+	uint2 size = uint2( min( 65535, round( float2( card.size & 65535, card.size >> 16 ) * ( keep * scale ) ) ) );
 	float3 center = card.base + float3( 0, 0, size.y / 128.0 );
 	float radius = ( 0.95 * size.y + size.x ) / 64.0;
 	[unroll] for ( uint i = 0; i < 6; ++i )

@@ -18,6 +18,7 @@
 #include "tier0/vprof.h"
 #include "engine/ivmodelinfo.h"
 #include "materialsystem/imesh.h"
+#include "engine/iworldtriangles.h"
 #include "../../materialsystem/mod_impl/imatsceneupload_dx12.h"
 #include "scene_passes_dx12.h"
 #include "motionvectors_dx12.h"
@@ -488,6 +489,7 @@ public:
 	bool UsesShadowLitSprites() const;
 	void GetShadowReport( ShadowReport_t &report ) const;
 	void UpdateGpuFrame() override;
+	void ReportGpuCards() const;
 	int PrepareGpuView( bool main, const WorldListLeafData_t *leaves, int count, int build,
 	    const DistanceFadeInfo_t &fade, const Vector &eye, const VPlane *planes ) override;
 
@@ -541,6 +543,7 @@ private:
 	void UnserializeModelLighting( CUtlBuffer& buf );
 	void InitShadowSpriteMaterials();
 	void BuildGpuCards();
+	void RebuildGpuCards( IMatRenderContextDX12 &native, int density );
 	void ReleaseGpuCards();
 	static void RestoreGpuCards( int flags );
 	void DrawShadowLeaf( int leaf, const ShadowMapDetailOrientation_t &orientation, bool orientationDependent, ShadowMapDepthFootprint_t *footprint );
@@ -627,6 +630,7 @@ private:
 	struct GpuView_t
 	{
 		uint32 first, capacity;
+		uint32 pages, layers;
 		Vector eye;
 		float fade[4], dither;
 	};
@@ -637,14 +641,16 @@ private:
 	GpuView_t m_GpuViews[6];
 	int m_nGpuView = -1, m_nNextGpuView = kFirstAuxView;
 	bool m_bGpuSprites = false, m_bGpuDirty = false;
+	int m_nGpuDensity = 0, m_nGroundTriangles = 0;
 	CUtlVector<DetailCard_t> m_GpuSources;
 	CUtlVector<uint32> m_GpuPages;
 	CUtlVector<uint8> m_GpuPageSeen;
 	IMatSceneUploadDX12 *m_pGpuUpload = nullptr;
 	IComputeBuffer *m_pGpuSources, *m_pGpuArgs, *m_pGpuVisible, *m_pGpuPages;
+	IComputeBuffer *m_pGpuClones = nullptr;
 	IVertexBuffer *m_pGpuCorners;
 	IIndexBuffer *m_pGpuIndices;
-	CMaterialReference m_GpuMaterial, m_GpuCull;
+	CMaterialReference m_GpuMaterial, m_GpuCull, m_GpuScatter;
 	IMaterialVar *m_pCullPlanes[FRUSTUM_NUMPLANES], *m_pCullEye, *m_pCullFade, *m_pCullCounts;
 	IMaterialVar *m_pCardEye, *m_pCardFade, *m_pCardDither;
 
@@ -679,6 +685,13 @@ private:
 static CDetailObjectSystem s_DetailObjectSystem;
 IDetailObjectSystem *g_pDetailObjectSystem = &s_DetailObjectSystem;
 
+static ConVar r_detail_density( "r_detail_density", "4", FCVAR_ARCHIVE,
+    "Ground-projected grass density on enhanced maps, rounded down to a power of two", true, 1, true, 64 );
+
+CON_COMMAND_F( r_detail_report, "Report GPU grass placement and per-view culling", FCVAR_CHEAT )
+{
+	s_DetailObjectSystem.ReportGpuCards();
+}
 
 static void DetailFadeCallback( IConVar *var, const char *pOldValue, float flOldValue )
 {
@@ -1851,24 +1864,12 @@ void CDetailObjectSystem::BuildGpuCards()
 	}
 
 	const uint32 count = m_GpuSources.Count();
-	const uint32 pages = ( count + 63 ) / 64;
-	m_GpuPages.SetCount( pages );
-	m_GpuPageSeen.SetCount( pages );
-	uint32 total = 0;
-	for ( int i = 0; i < ARRAYSIZE( m_GpuViews ); ++i )
-	{
-		auto &region = m_GpuViews[i];
-		region.first = total;
-		const uint32 divisor = i == 0 ? 1 : ( i < kFirstAuxView ? 8 : 4 );
-		region.capacity = ( ( pages + divisor - 1 ) / divisor ) * 64;
-		total += region.capacity;
-	}
+	m_nGpuDensity = 0;
 	m_pGpuUpload = static_cast<IMatSceneUploadDX12 *>( materials->QueryInterface( MATSCENEUPLOAD_DX12_INTERFACE_VERSION ) );
 	const auto structured = ComputeBufferKindDX12::Structured;
 	m_pGpuSources = m_pGpuUpload->CreateBuffer( { count, sizeof( DetailCard_t ), structured } );
-	m_pGpuVisible = m_pGpuUpload->CreateBuffer( { total, sizeof( DetailCard_t ), structured } );
 	m_pGpuArgs = m_pGpuUpload->CreateBuffer( { 30, 4, ComputeBufferKindDX12::Raw } );
-	m_pGpuPages = m_pGpuUpload->CreateUploadBuffer( pages, sizeof( uint32 ) );
+	m_pGpuPages = m_pGpuUpload->CreateUploadBuffer( 65535, sizeof( uint32 ) );
 	m_bGpuDirty = true;
 	materials->AddRestoreFunc( RestoreGpuCards );
 
@@ -1888,6 +1889,7 @@ void CDetailObjectSystem::BuildGpuCards()
 	m_pGpuIndices->Unlock( 6, id );
 
 	m_GpuCull.Init( "dx12/detail_cull", new KeyValues( "DX12_DetailCull" ) );
+	m_GpuScatter.Init( "dx12/detail_scatter", new KeyValues( "DX12_DetailScatter" ) );
 	for ( int i = 0; i < FRUSTUM_NUMPLANES; ++i )
 		m_pCullPlanes[i] = m_GpuCull->FindVar( VarArgs( "$cullplane%d", i ), nullptr );
 	m_pCullEye = m_GpuCull->FindVar( "$culleye", nullptr );
@@ -1907,14 +1909,21 @@ void CDetailObjectSystem::ReleaseGpuCards()
 	native->SetSceneBuffer( MakeStringToken( "DetailSources" ), {} );
 	native->SetSceneBuffer( MakeStringToken( "DetailVisible" ), {} );
 	native->SetSceneBuffer( MakeStringToken( "DetailArgs" ), {} );
+	native->SetSceneBuffer( MakeStringToken( "DetailClones" ), {} );
 	context->DestroyVertexBuffer( m_pGpuCorners );
 	context->DestroyIndexBuffer( m_pGpuIndices );
 	m_pGpuSources->Release();
-	m_pGpuVisible->Release();
+	if ( m_nGpuDensity )
+	{
+		m_pGpuVisible->Release();
+		m_pGpuClones->Release();
+	}
 	m_pGpuArgs->Release();
 	m_pGpuPages->Release();
 	m_GpuMaterial.Shutdown();
 	m_GpuCull.Shutdown();
+	m_GpuScatter.Shutdown();
+	m_nGpuDensity = 0;
 	m_GpuPages.Purge();
 	m_GpuPageSeen.Purge();
 	m_GpuSources.Purge();
@@ -1927,20 +1936,251 @@ void CDetailObjectSystem::RestoreGpuCards( int )
 	s_DetailObjectSystem.m_bGpuDirty = true;
 }
 
+void CDetailObjectSystem::ReportGpuCards() const
+{
+	if ( !m_nGpuDensity )
+	{
+		Msg( "GPU grass inactive\n" );
+		return;
+	}
+	const int sources = m_GpuSources.Count();
+	const auto &last = m_GpuViews[5];
+	const uint32 bytes = ( sources + last.first + last.capacity ) * sizeof( DetailCard_t ) +
+	    MAX( 1, sources * ( m_nGpuDensity - 1 ) ) * 8 + 30 * 4 + 65535 * 4;
+	Msg( "Grass: sources %d density %d slots %d ground triangles %d buffer bytes %u\n", sources, m_nGpuDensity,
+	    sources * m_nGpuDensity, m_nGroundTriangles, bytes );
+	for ( int i = 0; i < ARRAYSIZE( m_GpuViews ); ++i )
+	{
+		const auto &region = m_GpuViews[i];
+		Msg( "Grass view %d: pages %u candidates %u K %u capacity %u\n", i, region.pages, region.pages * 64,
+		    region.layers, region.capacity );
+	}
+}
+
+namespace
+{
+struct DetailCell_t
+{
+	uint32 first, count;
+};
+
+struct DetailTriangle_t
+{
+	Vector points[3];
+	uint32 blend;
+};
+
+static_assert( sizeof( DetailTriangle_t ) == 40, "detail_scatter_cs51 ground triangle layout" );
+
+// Only index the extent a clone can reach. Two passes produce contiguous spans with no allocation per cell.
+struct DetailGrid_t
+{
+	int x, y, width, height;
+	CUtlVector<DetailCell_t> cells;
+	CUtlVector<uint32> indices;
+
+	static int Cell( float value ) { return Floor2Int( value / 128.0f ); }
+
+	void Build( const CUtlVector<WorldTriangle_t> &tris )
+	{
+		cells.SetCount( width * height );
+		memset( cells.Base(), 0, cells.Count() * sizeof( DetailCell_t ) );
+		for ( int pass = 0; pass < 2; ++pass )
+		{
+			for ( int i = 0; i < tris.Count(); ++i )
+			{
+				const Vector *p = tris[i].m_vecPos;
+				const Vector a = p[1] - p[0], b = p[2] - p[0];
+				if ( fabsf( a.x * b.y - a.y * b.x ) < 1e-6f )
+					continue;
+				const int x0 = MAX( 0, Cell( MIN( p[0].x, MIN( p[1].x, p[2].x ) ) ) - x );
+				const int x1 = MIN( width - 1, Cell( MAX( p[0].x, MAX( p[1].x, p[2].x ) ) ) - x );
+				const int y0 = MAX( 0, Cell( MIN( p[0].y, MIN( p[1].y, p[2].y ) ) ) - y );
+				const int y1 = MIN( height - 1, Cell( MAX( p[0].y, MAX( p[1].y, p[2].y ) ) ) - y );
+				for ( int row = y0; row <= y1; ++row )
+					for ( int col = x0; col <= x1; ++col )
+					{
+						auto &cell = cells[row * width + col];
+						if ( pass )
+							indices[cell.first + cell.count] = i;
+						++cell.count;
+					}
+			}
+			if ( !pass )
+			{
+				uint32 total = 0;
+				for ( auto &cell : cells )
+				{
+					cell.first = total;
+					total += cell.count;
+					cell.count = 0;
+				}
+				indices.SetCount( total );
+			}
+		}
+	}
+
+	IMaterial *Ground( const CUtlVector<WorldTriangle_t> &tris, const Vector &base, uint32 &word ) const
+	{
+		const auto &cell = cells[( Cell( base.y ) - y ) * width + Cell( base.x ) - x];
+		IMaterial *material = nullptr;
+		float nearest = 2.0f;
+		word = 0;
+		for ( uint32 j = 0; j < cell.count; ++j )
+		{
+			const auto &tri = tris[indices[cell.first + j]];
+			const Vector *p = tri.m_vecPos;
+			const Vector a = p[1] - p[0], b = p[2] - p[0], d = base - p[0];
+			Vector n = CrossProduct( a, b );
+			const float u = ( d.x * b.y - d.y * b.x ) / n.z;
+			const float v = ( a.x * d.y - a.y * d.x ) / n.z;
+			if ( u < 0 || v < 0 || u + v > 1 )
+				continue;
+			const float distance = fabsf( d.z - a.z * u - b.z * v );
+			if ( distance > nearest )
+				continue;
+			nearest = distance;
+			VectorNormalize( n );
+			if ( n.z < 0 )
+				n = -n;
+			const uint8 *alpha = tri.m_nAlpha;
+			const int blend = RoundFloatToInt( ( 1 - u - v ) * alpha[0] + u * alpha[1] + v * alpha[2] );
+			word = uint8( RoundFloatToInt( n.x * 127 ) ) | ( uint8( RoundFloatToInt( n.y * 127 ) ) << 8 ) | ( blend << 16 );
+			material = tri.m_pMaterial;
+		}
+		return material;
+	}
+};
+} // namespace
+
+void CDetailObjectSystem::RebuildGpuCards( IMatRenderContextDX12 &native, int density )
+{
+	const uint32 count = m_GpuSources.Count();
+	const uint32 clones = count * ( density - 1 );
+	if ( m_nGpuDensity != density )
+	{
+		if ( m_nGpuDensity )
+		{
+			m_pGpuVisible->Release();
+			m_pGpuClones->Release();
+		}
+		m_nGpuDensity = density;
+		const uint32 pages = ( count * density + 63 ) / 64;
+		m_GpuPages.SetCount( pages );
+		m_GpuPageSeen.SetCount( pages );
+		uint32 total = 0;
+		for ( int i = 0; i < ARRAYSIZE( m_GpuViews ); ++i )
+		{
+			auto &region = m_GpuViews[i];
+			region.first = total;
+			const uint32 divisor = i == 0 ? 1 : ( i < kFirstAuxView ? 8 : 4 );
+			region.capacity = ( ( MIN( pages, 4096u ) + divisor - 1 ) / divisor ) * 64;
+			total += region.capacity;
+		}
+		m_pGpuVisible = m_pGpuUpload->CreateBuffer( { total, sizeof( DetailCard_t ), ComputeBufferKindDX12::Structured } );
+		m_pGpuClones = m_pGpuUpload->CreateBuffer( { MAX( clones, 1u ), 8, ComputeBufferKindDX12::Structured } );
+	}
+
+	CUtlVector<WorldTriangle_t> world;
+	static auto *const geometry = static_cast<IEngineWorldTriangles *>(
+	    Sys_GetFactory( "engine" )( ENGINE_WORLD_TRIANGLES_INTERFACE_VERSION, nullptr ) );
+	geometry->GetWorldTriangles( world );
+	Vector mins, maxs;
+	ClearBounds( mins, maxs );
+	for ( const auto &card : m_GpuSources )
+		AddPointToBounds( card.base, mins, maxs );
+	DetailGrid_t grid;
+	grid.x = DetailGrid_t::Cell( mins.x - 40 );
+	grid.y = DetailGrid_t::Cell( mins.y - 40 );
+	grid.width = DetailGrid_t::Cell( maxs.x + 40 ) - grid.x + 1;
+	grid.height = DetailGrid_t::Cell( maxs.y + 40 ) - grid.y + 1;
+	grid.Build( world );
+	CUtlVector<IMaterial *> ground;
+	for ( auto &card : m_GpuSources )
+	{
+		IMaterial *material = grid.Ground( world, card.base, card.ground );
+		if ( !material )
+			continue;
+		int index = ground.Find( material );
+		if ( index < 0 && ground.Count() < 255 )
+			index = ground.AddToTail( material );
+		card.ground |= uint32( index + 1 ) << 24;
+	}
+	m_pGpuUpload->UpdateBuffer( m_pGpuSources, m_GpuSources.Base(), count );
+	m_pGpuUpload->ClearBuffer( m_pGpuClones );
+	m_nGroundTriangles = 0;
+	if ( !clones || ground.IsEmpty() )
+		return;
+
+	// Compact both the triangle array and the spans in place; GPU indices refer only to detail ground.
+	CUtlVector<int> remap;
+	remap.SetCount( world.Count() );
+	CUtlVector<DetailTriangle_t> tris;
+	for ( int i = 0; i < world.Count(); ++i )
+	{
+		const auto &src = world[i];
+		const int material = ground.Find( src.m_pMaterial );
+		remap[i] = -1;
+		if ( material < 0 )
+			continue;
+		remap[i] = tris.AddToTail();
+		auto &tri = tris[remap[i]];
+		memcpy( tri.points, src.m_vecPos, sizeof( tri.points ) );
+		tri.blend = src.m_nAlpha[0] | ( src.m_nAlpha[1] << 8 ) | ( src.m_nAlpha[2] << 16 ) | ( uint32( material + 1 ) << 24 );
+	}
+	m_nGroundTriangles = tris.Count();
+	uint32 used = 0;
+	for ( auto &cell : grid.cells )
+	{
+		const uint32 first = used;
+		for ( uint32 i = 0; i < cell.count; ++i )
+		{
+			const int index = remap[grid.indices[cell.first + i]];
+			if ( index >= 0 )
+				grid.indices[used++] = index;
+		}
+		cell = { first, used - first };
+	}
+	const auto upload = [&]( CUtlStringToken name, const void *data, uint32 elements, uint32 stride )
+	{
+		auto *buffer = m_pGpuUpload->CreateBuffer( { elements, stride, ComputeBufferKindDX12::Structured } );
+		m_pGpuUpload->UpdateBuffer( buffer, data, elements );
+		native.SetSceneBuffer( name, buffer->View() );
+		buffer->Release();
+	};
+	upload( MakeStringToken( "DetailTris" ), tris.Base(), tris.Count(), sizeof( DetailTriangle_t ) );
+	upload( MakeStringToken( "DetailCells" ), grid.cells.Base(), grid.cells.Count(), sizeof( DetailCell_t ) );
+	upload( MakeStringToken( "DetailCellTris" ), grid.indices.Base(), used, sizeof( uint32 ) );
+	m_GpuScatter->FindVar( "$grid", nullptr )->SetVecValue( float( grid.x ), float( grid.y ), float( grid.width ), float( grid.height ) );
+	m_GpuScatter->FindVar( "$settings", nullptr )->SetVecValue( float( clones ), float( density - 1 ), 0, 0 );
+	native.SetSceneBuffer( MakeStringToken( "DetailSources" ), m_pGpuSources->View() );
+	native.SetSceneBuffer( MakeStringToken( "DetailClones" ), m_pGpuClones->View() );
+	native.Dispatch( m_GpuScatter, ( clones + 63 ) / 64, 1, 1 );
+	native.SetSceneBuffer( MakeStringToken( "DetailTris" ), {} );
+	native.SetSceneBuffer( MakeStringToken( "DetailCells" ), {} );
+	native.SetSceneBuffer( MakeStringToken( "DetailCellTris" ), {} );
+}
+
 void CDetailObjectSystem::UpdateGpuFrame()
 {
 	if ( !m_bGpuSprites )
 		return;
-	if ( m_bGpuDirty )
+	CMatRenderContextPtr context( materials );
+	auto *native = SceneDX12_Context( context );
+	int density = 1;
+	while ( density * 2 <= r_detail_density.GetInt() && m_GpuSources.Count() * density * 2 <= 65535 * 64 )
+		density *= 2;
+	if ( m_bGpuDirty || density != m_nGpuDensity )
 	{
-		m_pGpuUpload->UpdateBuffer( m_pGpuSources, m_GpuSources.Base(), m_GpuSources.Count() );
+		RebuildGpuCards( *native, density );
 		m_bGpuDirty = false;
 	}
 	// One draw record per view. Each cull increments only its own instance count.
 	static const uint32 args[6][5] = { { 6 }, { 6 }, { 6 }, { 6 }, { 6 }, { 6 } };
 	m_pGpuUpload->UpdateBuffer( m_pGpuArgs, args, 30 );
-	CMatRenderContextPtr context( materials );
-	auto *native = SceneDX12_Context( context );
+	for ( auto &region : m_GpuViews )
+		region.pages = region.layers = 0;
+	native->SetSceneBuffer( MakeStringToken( "DetailClones" ), m_pGpuClones->View() );
 	native->SetSceneBuffer( MakeStringToken( "DetailSources" ), m_pGpuSources->View() );
 	native->SetSceneBuffer( MakeStringToken( "DetailArgs" ), m_pGpuArgs->View() );
 	m_nNextGpuView = kFirstAuxView;
@@ -1960,7 +2200,7 @@ int CDetailObjectSystem::PrepareGpuView( bool main, const WorldListLeafData_t *l
 	// World-list order need not match BSP order. Even non-adjacent leaves can share a boundary page.
 	memset( m_GpuPageSeen.Base(), 0, m_GpuPageSeen.Count() );
 	uint32 pages = 0;
-	const uint32 limit = region.capacity / 64;
+	const uint32 limit = region.capacity * m_nGpuDensity / 64;
 	for ( int i = 0; i < count && pages < limit; ++i )
 	{
 		const int leaf = leaves[i].leafIndex;
@@ -1970,8 +2210,8 @@ int CDetailObjectSystem::PrepareGpuView( bool main, const WorldListLeafData_t *l
 		    ClientLeafSystem()->GetSubSystemDataInLeaf( leaf, CLSUBSYSTEM_DETAILOBJECTS ) );
 		if ( !data )
 			continue;
-		const int end = ( data->m_nGpuFirst + data->m_nGpuCount + 63 ) / 64;
-		for ( int p = data->m_nGpuFirst / 64; p < end && pages < limit; ++p )
+		const int end = ( ( data->m_nGpuFirst + data->m_nGpuCount ) * m_nGpuDensity + 63 ) / 64;
+		for ( int p = data->m_nGpuFirst * m_nGpuDensity / 64; p < end && pages < limit; ++p )
 		{
 			if ( m_GpuPageSeen[p] )
 				continue;
@@ -1993,12 +2233,17 @@ int CDetailObjectSystem::PrepareGpuView( bool main, const WorldListLeafData_t *l
 		m_pCullPlanes[i]->SetVecValue( n.x, n.y, n.z, planes[i].m_Dist );
 	}
 	m_pCullEye->SetVecValue( eye.x, eye.y, eye.z, 0 );
-	m_pCullFade->SetVecValue( fade.m_flMinDistSqr, fade.m_flFalloffFactor, 0, 0 );
-	m_pCullCounts->SetVecValue( float( m_GpuSources.Count() ), float( slot * kDrawBytes ), 0, 0 );
+	// A page owns 64 / density whole sources, each contributing at most K layers.
+	region.pages = pages;
+	region.layers = MIN( uint32( m_nGpuDensity ), limit / pages );
+	const float inverseEnd = 1.0f / sqrtf( fade.m_flMaxDistSqr );
+	m_pCullFade->SetVecValue( fade.m_flMinDistSqr, fade.m_flFalloffFactor, inverseEnd, 0 );
+	m_pCullCounts->SetVecValue( float( m_GpuSources.Count() ), float( slot * kDrawBytes ),
+	    float( m_nGpuDensity ), float( region.layers ) );
 	native->Dispatch( m_GpuCull, pages, 1, 1 );
 	const bool temporal = main && native->GetSceneTargets().sampleCount == 1 && MotionVectorsDX12_Enabled();
 	region.eye = eye;
-	region.fade[0] = 1.0f / sqrtf( fade.m_flMaxDistSqr );
+	region.fade[0] = inverseEnd;
 	region.fade[1] = 1.0f;
 	region.fade[2] = temporal ? float( gpGlobals->framecount & 63 ) : 0;
 	region.fade[3] = 0;
