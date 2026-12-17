@@ -66,6 +66,11 @@ $Configuration
 		$EnableLargeAddresses		"Support Addresses Larger Than 2 Gigabytes (/LARGEADDRESSAWARE)"
 		$FixedBaseAddress			"Generate a relocation section (/FIXED:NO)"
 	}
+
+	$ManifestTool [$WINDOWS]
+	{
+		$AdditionalManifestFiles	"$BASE;launcher_main.manifest"
+	}
 	
 	$SNCLinker [$PS3]
 	{
