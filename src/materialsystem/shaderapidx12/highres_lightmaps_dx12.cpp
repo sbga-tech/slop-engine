@@ -9,6 +9,9 @@
 #include "materialsystem/imaterialsystem.h"
 #include "../mod_impl/imatgpu_dx12.h"
 #include "zip_utils.h"
+#define ZSTD_STATIC_LINKING_ONLY // stable output buffer; linked to the in-tree zstddeclib.c
+#include "thirdparty/zstd/zstd.h"
+#undef ZSTD_STATIC_LINKING_ONLY
 #include "hprobe_bsp.h"
 #include "cubemap_lump_override.h"
 #include "eiface.h"
@@ -231,6 +234,45 @@ bool LocateAssets( BspFile &bsp, const ShadowMapBspLumpInfo &pak, const char *as
 	return true;
 }
 
+// ZIP method 93: one sized Zstandard frame. Keep only a small read buffer alongside the final
+// allocation, even for very large bakes. Decode on the asset loader, never on brick uploads.
+constexpr uint32 kZipZstd = 93;
+
+bool ReadZstdMember( BspFile &bsp, const PakMember &member, std::unique_ptr<uint8[]> &out )
+{
+	std::unique_ptr<ZSTD_DCtx, decltype( &ZSTD_freeDCtx )> ctx( ZSTD_createDCtx(), ZSTD_freeDCtx );
+	if ( !ctx || ZSTD_isError( ZSTD_DCtx_setParameter( ctx.get(), ZSTD_d_stableOutBuffer, 1 ) ) )
+		return false;
+	const uint32 capacity = std::min( member.compressedBytes, 1u << 20 );
+	std::unique_ptr<uint8[]> buffer( new uint8[capacity] );
+	ZSTD_outBuffer output{};
+	uint32 offset = 0;
+	while ( offset < member.compressedBytes )
+	{
+		const uint32 bytes = std::min( capacity, member.compressedBytes - offset );
+		if ( !BspFile::Read( &bsp, member.dataOffset + offset, bytes, buffer.get() ) )
+			return false;
+		if ( !offset )
+		{
+			if ( ZSTD_getFrameContentSize( buffer.get(), bytes ) != member.uncompressedBytes )
+				return false;
+			out.reset( new uint8[member.uncompressedBytes] );
+			output = { out.get(), member.uncompressedBytes, 0 };
+		}
+		offset += bytes;
+		ZSTD_inBuffer input{ buffer.get(), bytes, 0 };
+		while ( input.pos < input.size )
+		{
+			const size_t pending = ZSTD_decompressStream( ctx.get(), &output, &input );
+			if ( ZSTD_isError( pending ) )
+				return false;
+			if ( !pending )
+				return input.pos == input.size && offset == member.compressedBytes && output.pos == output.size;
+		}
+	}
+	return false; // truncated frame
+}
+
 // Reads a stored or Source-LZMA member straight into its exactly sized owned buffer: no pak copy, no second
 // full-size decode buffer. new[] alignment satisfies the 4-byte view contracts.
 bool ReadPakMember( BspFile &bsp, const PakMember &member, std::unique_ptr<uint8[]> &out )
@@ -238,6 +280,8 @@ bool ReadPakMember( BspFile &bsp, const PakMember &member, std::unique_ptr<uint8
 	out.reset();
 	if ( !member.found || !member.uncompressedBytes || member.uncompressedBytes > hlight::kMaxFileBytes )
 		return false;
+	if ( member.method == kZipZstd )
+		return ReadZstdMember( bsp, member, out );
 	out.reset( new uint8[member.uncompressedBytes] );
 	if ( member.method == IZip::eCompressionType_None )
 		return member.compressedBytes == member.uncompressedBytes && BspFile::Read( &bsp, member.dataOffset, member.compressedBytes, out.get() );

@@ -15,7 +15,7 @@ $Configuration
 	$Compiler
 	{
 		$AdditionalIncludeDirectories "$BASE;$SRCDIR\utils\common;$SRCDIR\utils\vrad_restir;$SRCDIR\thirdparty\vulkan_sdk\Include"
-		$PreprocessorDefinitions "$BASE;PROTECTED_THINGS_DISABLE;VRAD_RESTIR;ZIP_SUPPORT_LZMA_ENCODE"
+		$PreprocessorDefinitions "$BASE;PROTECTED_THINGS_DISABLE;VRAD_RESTIR"
 	}
 	$Linker
 	{
@@ -77,6 +77,21 @@ $Project "VRAD ReSTIR (DLL)"
 			$File "$SRCDIR\utils\common\pacifier.cpp"
 		}
 	}
+	$Folder "zstd"
+	{
+		$File "$SRCDIR\thirdparty\zstd\zstd.c"
+		{
+			$Configuration
+			{
+				$Compiler
+				{
+					$CompileAs "Compile as C Code (/TC)"
+					$Create/UsePrecompiledHeader "Not Using Precompiled Headers"
+					$AdditionalOptions "/std:c11"
+				}
+			}
+		}
+	}
 	$Folder "Header Files"
 	{
 		$File "vrad_restir.h"
@@ -97,6 +112,7 @@ $Project "VRAD ReSTIR (DLL)"
 		$File "ambient_probes.h"
 		$File "bsp_output.h"
 		$File "hlight_output.h"
+		$File "light_pak.h"
 		$File "$SRCDIR\public\hlight_bsp.h"
 		$File "$SRCDIR\public\hprobe_bsp.h"
 	}

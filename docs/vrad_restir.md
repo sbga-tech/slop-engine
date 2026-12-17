@@ -138,7 +138,12 @@ vrad_restir.exe -StaticPropLighting -TextureShadows -game <path to gameinfo dir>
 
 ## The .light sidecar
 
-`-restir_shadowmaps` writes `<map>.light` and nothing else. By default this BSP v20 container has three non-empty lumps: `LUMP_MAP_FLAGS` (`LVLFLAGS_RUNTIME_SHADOWMAP_DIRECT_HDR`), `LUMP_GAME_LUMP` holding only the `rshd` v7 manifest, and `LUMP_PAKFILE` holding `maps/<map>.hlight` and `maps/<map>.hprobe` (LZMA). The file is written to `<map>.light.restir.tmp` and renamed over the previous one, so a failed bake leaves the old file. The bake log ends with `Hlight: wrote <path> (...)`.
+`-restir_shadowmaps` writes `<map>.light` and nothing else. By default this BSP v20 container has three non-empty lumps: `LUMP_MAP_FLAGS` (`LVLFLAGS_RUNTIME_SHADOWMAP_DIRECT_HDR`), `LUMP_GAME_LUMP` holding only the `rshd` v7 manifest, and `LUMP_PAKFILE` holding `maps/<map>.hlight` and `maps/<map>.hprobe` (Zstandard, ZIP method 93). The file is written to `<map>.light.restir.tmp` and renamed over the previous one, so a failed bake leaves the old file. The bake log ends with `Hlight: wrote <path> (...)`.
+The baker compresses lightmaps and probes losslessly by default. Use an updated engine and DX12 renderer for new
+bakes. Stored and Source-LZMA lighting members remain readable without rebaking. Compression reduces disk space,
+not GPU residency. `buildcubemaps` preserves both compressed frames without decoding or recompressing them.
+For the Python contract tests, use Python 3.14+ or install `zstandard` on earlier versions.
+
 The `.light` pak may also contain an optional stored (uncompressed) `maps/<map>.hspot` member (HSPT version 1, `public/hspot_bsp.h`): the bake-time pairing of fake spotlight beams with volumetric `light_spot`s, described under "Fake spotlight beams" below. It is independent of the `rshd` manifest; a `.light` without it keeps every stock beam. `buildcubemaps` copies every non-cubemap member byte for byte, so the member survives cubemap repacks.
 
 All of it is HDR: one mode, `(LUMP_FACES_HDR, LUMP_LIGHTING_HDR)`, in the manifest, the `.hlight` (v7) and the `.hprobe` (v5). Every identity binds to the map's own lumps exactly as the engine loads them: the twelve geometry lumps, the HDR faces and the HDR lighting (in the `.hlight`), and the HDR worldlights (in the manifest; on a BSP 21 map the stored 100-byte records). The bake leaves the BSP, leaf ambient, VHVs, detail lighting and entities alone. The byte layouts are in `public/hlight_bsp.h`, `hprobe_bsp.h` and `shadowmap_bsp.h`; the runtime rejects v6 and older files with `rebake with -restir_shadowmaps`.

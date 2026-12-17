@@ -32,6 +32,7 @@ const uint32 kZipDescriptor = 1u << 3;
 const uint32 kZipEncrypted = ( 1u << 0 ) | ( 1u << 6 ) | ( 1u << 13 );
 const uint16 kZipStored = 0;
 const uint16 kZipLZMA = 14;
+const uint16 kZipZstd = 93;
 COMPILE_TIME_ASSERT( sizeof( ZIP_LocalFileHeader ) == 30 && sizeof( ZIP_FileHeader ) == 46 &&
 	sizeof( ZIP_EndOfCentralDirRecord ) == 22 );
 
@@ -425,7 +426,7 @@ bool ReadZip( DiskFile &file, const ShadowMapBspLumpInfo &pak, Sidecar &s )
 	return true;
 }
 
-// The lighting asset the manifest names is a plain stored or LZMA member.
+// Cubemap packing copies lighting verbatim. Check only framing here; the DX12 loader validates the payload.
 bool AssetEntry( DiskFile &file, const Sidecar &s, int index )
 {
 	if ( index < 0 )
@@ -437,6 +438,12 @@ bool AssetEntry( DiskFile &file, const Sidecar &s, int index )
 		return false;
 	if ( entry.zip.compressionMethod == kZipStored )
 		return entry.zip.compressedSize == entry.zip.uncompressedSize;
+	if ( entry.zip.compressionMethod == kZipZstd )
+	{
+		uint32 magic;
+		return entry.zip.compressedSize > sizeof( magic ) &&
+		    DiskFile::ReadAt( &file, s.pakOffset + entry.dataOffset, sizeof( magic ), &magic ) && magic == 0xFD2FB528u;
+	}
 	uint8 header[9];
 	return entry.zip.compressionMethod == kZipLZMA && entry.zip.compressedSize > sizeof( header ) &&
 		DiskFile::ReadAt( &file, s.pakOffset + entry.dataOffset, sizeof( header ), header ) && header[2] == 5 &&

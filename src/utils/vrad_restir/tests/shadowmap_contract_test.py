@@ -129,6 +129,27 @@ def same_light(a,b):
                for field in ("origin","normal","intensity") for x,y in zip(a[field],b[field]))
 
 
+def read_pak_member(archive, pak, info):
+    # Python 3.14 added native ZIP method 93. Older zipfile readers still parse its directory.
+    if info.compress_type != 93 or hasattr(zipfile, 'ZIP_ZSTANDARD'):
+        return archive.read(info)
+    try:
+        import zstandard
+    except ImportError as error:
+        raise ValueError('Zstandard .light requires Python 3.14+ or pip install zstandard') from error
+    local = info.header_offset
+    sig, _, _, method, _, _, _, _, _, name, extra = struct.unpack_from('<I5H3I2H', pak, local)
+    start = local + 30 + name + extra
+    end = start + info.compress_size
+    require(sig == 0x04034b50 and method == 93 and end <= len(pak), 'invalid Zstandard member range')
+    frame = memoryview(pak)[start:end]
+    try:
+        require(zstandard.frame_content_size(frame) == info.file_size, 'Zstandard size mismatch')
+        return zstandard.ZstdDecompressor().decompress(frame, allow_extra_data=False)
+    except zstandard.ZstdError as error:
+        raise ValueError(f'invalid Zstandard member {info.filename}: {error}') from error
+
+
 class BSP:
     """Little-endian dheader_t, dgamelump_t, dface_t and dworldlight_t reader."""
     def __init__(self, path):
@@ -170,7 +191,8 @@ class BSP:
         if self.lumps[40]:
             with zipfile.ZipFile(io.BytesIO(self.lumps[40])) as archive:
                 for info in archive.infolist():
-                    raw = archive.read(info)  # zipfile independently checks the ZIP CRC.
+                    raw = read_pak_member(archive, self.lumps[40], info)
+                    require(len(raw) == info.file_size, f"pak size {info.filename}")
                     require(crc(raw) == info.CRC, f"pak CRC {info.filename}")
                     self.pak[info.filename.lower()] = raw
         self.shadow = self.parse_shadow()

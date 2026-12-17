@@ -15,7 +15,7 @@
 #include "tier1/utldict.h"
 #include "tier1/utlbuffer.h"
 #include "tier1/lzmaDecoder.h"
-#include "zip_utils.h"
+#include "light_pak.h"
 #include "gamebspfile.h"
 #include <windows.h>
 #include <float.h>
@@ -279,15 +279,22 @@ struct CubemapOverrides
     CUtlVector<dtexdata_t> textures;
     CUtlVector<char> strings;
     CUtlVector<int> offsets;
-    CUtlVector<dface_t> hdrFaces, ldrFaces;
+	CUtlVector<dface_t> hdrFaces, ldrFaces;
 
-    bool Build(const ReSTIROptions &options, IZip &zip);
+	struct Patch
+	{
+		CUtlString name, text;
+	};
+
+	CUtlVector<Patch> patches;
+
+	bool Build( const ReSTIROptions &options );
 
 private:
-    bool BindFaces(const dface_t *source, int count, const char *map, const CUtlVector<const char *> &materials,
-        const CUtlVector<Vector> &probes, IZip &zip, CUtlVector<dface_t> &faces, int &bound);
-    int CloneTexture(int original, int probe, const char *map, const char *material, IZip &zip);
-    template<class T> void AppendLump(uint32 id, const T *original, int count, const CUtlVector<T> &clones)
+	bool BindFaces( const dface_t *source, int count, const char *map, const CUtlVector<const char *> &materials,
+	    const CUtlVector<Vector> &probes, CUtlVector<dface_t> &faces, int &bound );
+	int CloneTexture( int original, int probe, const char *map, const char *material );
+	template<class T> void AppendLump(uint32 id, const T *original, int count, const CUtlVector<T> &clones)
     {
         const uint32 originalBytes = count*sizeof(T), cloneBytes = clones.Count()*sizeof(T);
         CRC32_t crc; CRC32_Init(&crc); CRC32_ProcessBuffer(&crc,original,originalBytes);
@@ -337,7 +344,7 @@ int ClosestCubemap(const dface_t &face, const CUtlVector<Vector> &probes)
     return front >= 0 ? front : nearest;
 }
 
-int CubemapOverrides::CloneTexture(int original, int probe, const char *map, const char *material, IZip &zip)
+int CubemapOverrides::CloneTexture( int original, int probe, const char *map, const char *material )
 {
     const int key = original*MAX_MAP_CUBEMAPSAMPLES+probe;
     const int found = textureClones.Find(key);
@@ -375,9 +382,11 @@ int CubemapOverrides::CloneTexture(int original, int probe, const char *map, con
         "\"Patch\"\n{\n\t\"include\" \"materials/%s.vmt\"\n\t\"insert\"\n\t{\n\t\t\"$envmap\" \"maps/%s/c%d_%d_%d\"\n\t}\n}\n",
         includeName,map,origin[0],origin[1],origin[2]);
     if (patchBytes >= sizeof(patch)) { Fail("cubemap patch material is too long"); return -1; }
-    zip.AddBufferToZip(pakName,patch,patchBytes,false);
+	Patch &entry = patches[patches.AddToTail()];
+	entry.name = pakName;
+	entry.text.SetDirect( patch, patchBytes );
 
-    dtexdata_t clone = dtexdata[original];
+	dtexdata_t clone = dtexdata[original];
     clone.nameStringTableID = g_TexDataStringTable.Count()+offsets.Count();
     offsets.AddToTail(g_TexDataStringData.Count()+strings.Count());
     strings.AddMultipleToTail(length+1,name);
@@ -386,8 +395,8 @@ int CubemapOverrides::CloneTexture(int original, int probe, const char *map, con
     return index;
 }
 
-bool CubemapOverrides::BindFaces(const dface_t *source, int count, const char *map,
-    const CUtlVector<const char *> &materials, const CUtlVector<Vector> &probes, IZip &zip, CUtlVector<dface_t> &faces, int &bound)
+bool CubemapOverrides::BindFaces( const dface_t *source, int count, const char *map,
+    const CUtlVector<const char *> &materials, const CUtlVector<Vector> &probes, CUtlVector<dface_t> &faces, int &bound )
 {
     const dmodel_t &world = dmodels[0];
     if (count > MAX_MAP_FACES || world.firstface < 0 || world.firstface > count || world.numfaces < 0 ||
@@ -416,8 +425,8 @@ bool CubemapOverrides::BindFaces(const dface_t *source, int count, const char *m
             if (texinfo.Count()+infos.Count() >= MAX_MAP_TEXINFO_RUNTIME)
                 return Fail("cubemap clones exceed the engine's texinfo limit; narrow the material set with -restir_cubemap_materials or -restir_cubemap_exclude");
             texinfo_t clone = info;
-            clone.texdata = CloneTexture(info.texdata,probe,map,material,zip);
-            if (clone.texdata < 0) return false;
+			clone.texdata = CloneTexture( info.texdata, probe, map, material );
+			if (clone.texdata < 0) return false;
             index = texinfo.Count()+infos.AddToTail(clone);
             infoClones.Insert(key,index);
         }
@@ -432,7 +441,7 @@ bool CubemapOverrides::BindFaces(const dface_t *source, int count, const char *m
     return true;
 }
 
-bool CubemapOverrides::Build(const ReSTIROptions &options, IZip &zip)
+bool CubemapOverrides::Build( const ReSTIROptions &options )
 {
     if (!g_nCubemapSamples)
     {
@@ -480,13 +489,15 @@ bool CubemapOverrides::Build(const ReSTIROptions &options, IZip &zip)
     }
     int hdrBound = 0, ldrBound = 0;
     // dfaces_hdr already holds the loaded LDR stand-in when the input is LDR-only.
-    if (!BindFaces(dfaces_hdr,numfaces_hdr,map,materials,probes,zip,hdrFaces,hdrBound)) return false;
-    // Reuse the binding only for byte-identical face arrays; never assume LDR indices match.
+	if ( !BindFaces( dfaces_hdr, numfaces_hdr, map, materials, probes, hdrFaces, hdrBound ) )
+		return false;
+	// Reuse the binding only for byte-identical face arrays; never assume LDR indices match.
     const bool identicalFaces = numfaces > 0 && numfaces == numfaces_hdr &&
         !memcmp(dfaces,dfaces_hdr,numfaces*sizeof(dface_t));
     if (identicalFaces) ldrBound = hdrBound;
-    else if (numfaces && !BindFaces(dfaces,numfaces,map,materials,probes,zip,ldrFaces,ldrBound)) return false;
-    Msg("Hlight: cubemaps bound %d HDR faces and %d LDR faces (%d texinfo clones, %d material patches)\n",hdrBound,ldrBound,
+	else if ( numfaces && !BindFaces( dfaces, numfaces, map, materials, probes, ldrFaces, ldrBound ) )
+		return false;
+	Msg("Hlight: cubemaps bound %d HDR faces and %d LDR faces (%d texinfo clones, %d material patches)\n",hdrBound,ldrBound,
         infos.Count(),textures.Count());
     if (!textures.Count()) return true;
     AppendLump(LUMP_TEXDATA,dtexdata,numtexdata,textures);
@@ -500,24 +511,10 @@ bool CubemapOverrides::Build(const ReSTIROptions &options, IZip &zip)
 static bool WriteLightFile(const ReSTIROptions &options, const char *path, const CUtlVector<byte> &manifest,
     const CUtlVector<byte> &asset, const char *probePath, const CUtlVector<byte> &probes, const CUtlVector<byte> &hspotBytes)
 {
-    IZip *zip = IZip::CreateZip(NULL,true);
-    CubemapOverrides overrides;
-    if (!overrides.Build(options,*zip))
-    {
-        IZip::ReleaseZip(zip);
-        return false;
-    }
-    zip->AddBufferToZip(s_AssetPath,const_cast<byte *>(asset.Base()),asset.Count(),false);
-    if ( hspotBytes.Count() )
-    {
-        // Stored, not LZMA: the client reads this small member directly from the pak.
-        char hspotPath[256]; V_strncpy( hspotPath, s_AssetPath, sizeof(hspotPath) );
-        V_StripExtension( hspotPath, hspotPath, sizeof(hspotPath) );
-        V_strncat( hspotPath, ".hspot", sizeof(hspotPath), COPY_ALL_CHARACTERS );
-        zip->AddBufferToZip( hspotPath, const_cast<byte *>(hspotBytes.Base()), hspotBytes.Count(), false );
-    }
-    zip->AddBufferToZip(probePath,const_cast<byte *>(probes.Base()),probes.Count(),false);
-    // The container is a version-20 BSP, so its lump directory is written in the SDK's disk order (fileofs, filelen,
+	CubemapOverrides overrides;
+	if ( !overrides.Build( options ) )
+		return false;
+	// The container is a version-20 BSP, so its lump directory is written in the SDK's disk order (fileofs, filelen,
     // version); the engine reads any map with m_nVersion <= MAXOLDBSPVERSION that way.
     dheaderOld_t header; memset(&header,0,sizeof(header));
     header.ident = IDBSPHEADER; header.version = 20; header.mapRevision = g_MapRevision;
@@ -538,18 +535,11 @@ static bool WriteLightFile(const ReSTIROptions &options, const char *path, const
     const int64 gameStart = (cursor+3)&~int64(3);
     const int64 gameBytes = int64(gameDirectoryBytes)+manifest.Count()+cuboBytes;
     const int64 pakOffset = (gameStart+gameBytes+3)&~int64(3);
-    // This new ZIP is unaligned, so EstimateSize is exact. Stream the terminal
-    // pak rather than allocating another buffer for all compressed members.
-    const uint32 pakBytes = zip->EstimateSize();
-    const int64 fileBytes = pakOffset+pakBytes;
-    if (fileBytes > INT_MAX)
-    {
-        IZip::ReleaseZip(zip);
-        return FailSize(".light container",uint64(fileBytes));
-    }
-    header.lumps[LUMP_GAME_LUMP].fileofs = int(gameStart); header.lumps[LUMP_GAME_LUMP].filelen = int(gameBytes);
-    header.lumps[LUMP_PAKFILE].fileofs = int(pakOffset); header.lumps[LUMP_PAKFILE].filelen = int(pakBytes);
-    dgamelump_t entries[2] = {};
+	if ( pakOffset > INT_MAX )
+		return FailSize( ".light container", uint64( pakOffset ) );
+	header.lumps[LUMP_GAME_LUMP].fileofs = int(gameStart); header.lumps[LUMP_GAME_LUMP].filelen = int(gameBytes);
+	header.lumps[LUMP_PAKFILE].fileofs = int( pakOffset );
+	dgamelump_t entries[2] = {};
     entries[0].id = GAMELUMP_RESTIR_SHADOWMAPS; entries[0].version = (unsigned short)hlight::kManifestVersion;
     entries[0].fileofs = int(gameStart)+gameDirectoryBytes; entries[0].filelen = manifest.Count();
     if (cuboBytes)
@@ -557,32 +547,12 @@ static bool WriteLightFile(const ReSTIROptions &options, const char *path, const
         entries[1].id = cubemap_override::kGameLump; entries[1].version = cubemap_override::kVersion;
         entries[1].fileofs = entries[0].fileofs+entries[0].filelen; entries[1].filelen = cuboBytes;
     }
-    // CZip derives every entry offset from the position of the stream it writes into, so the archive is built in its
-    // own file and copied in at pakOffset: the offsets inside the pak lump are relative to the lump, not to the .light.
-    char pakTemporary[MAX_PATH*2]; V_snprintf(pakTemporary,sizeof(pakTemporary),"%s.restir.pak",path);
-    FILE *pakFile = fopen(pakTemporary,"wb");
-    if (!pakFile)
-    {
-        IZip::ReleaseZip(zip);
-        return Fail("cannot create the temporary pak file");
-    }
-    zip->SaveToDisk(pakFile);
-    const bool pakWritten = !ferror(pakFile) && ftell(pakFile) == (long)pakBytes;
-    fclose(pakFile);
-    IZip::ReleaseZip(zip);
-    if (!pakWritten)
-    {
-        DeleteFileA(pakTemporary);
-        return Fail("cannot write the temporary pak file");
-    }
-    char temporary[MAX_PATH*2]; V_snprintf(temporary,sizeof(temporary),"%s.restir.tmp",path);
-    FILE *file = fopen(temporary,"wb");
-    if (!file)
-    {
-        DeleteFileA(pakTemporary);
-        return Fail("cannot create the temporary .light file");
-    }
-    const uint32 zero = 0;
+	char temporary[MAX_PATH * 2];
+	V_snprintf( temporary, sizeof( temporary ), "%s.restir.tmp", path );
+	FILE *file = fopen( temporary, "wb" );
+	if ( !file )
+		return Fail( "cannot create the temporary .light file" );
+	const uint32 zero = 0;
     bool written = fwrite(&header,sizeof(header),1,file) == 1 && fwrite(&flags,sizeof(flags),1,file) == 1;
     cursor = sizeof(header)+sizeof(flags);
     for (uint32 i = 0; written && i < overrides.directory.count; ++i)
@@ -600,20 +570,31 @@ static bool WriteLightFile(const ReSTIROptions &options, const char *path, const
         fwrite(manifest.Base(),manifest.Count(),1,file) == 1 &&
         (!cuboBytes || fwrite(&overrides.directory,cuboBytes,1,file) == 1) &&
         (!pakPadding || fwrite(&zero,pakPadding,1,file) == 1);
-    if (written)
-    {
-        pakFile = fopen(pakTemporary,"rb");
-        char chunk[1<<20];
-        size_t copied;
-        written = pakFile != NULL;
-        while (written && (copied = fread(chunk,1,sizeof(chunk),pakFile)) > 0)
-            written = fwrite(chunk,1,copied,file) == copied;
-        if (pakFile) fclose(pakFile);
-        written = written && !ferror(file) && ftell(file) == fileBytes;
-    }
-    written = !fclose(file) && written;
-    DeleteFileA(pakTemporary);
-    if (!written || !MoveFileExA(temporary,path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+	// Only lighting assets are read through the DX12 decoder. The client reads spotlights and
+	// the engine reads cubemap material patches directly from their offsets in the file.
+	CLightPakWriter pak( file, int( pakOffset ) );
+	written = written && pak.Add( s_AssetPath, asset.Base(), asset.Count(), true ) &&
+	    pak.Add( probePath, probes.Base(), probes.Count(), true );
+	if ( written && hspotBytes.Count() )
+	{
+		char hspotPath[256];
+		V_StripExtension( s_AssetPath, hspotPath, sizeof( hspotPath ) );
+		V_strncat( hspotPath, ".hspot", sizeof( hspotPath ), COPY_ALL_CHARACTERS );
+		written = pak.Add( hspotPath, hspotBytes.Base(), hspotBytes.Count(), false );
+	}
+	for ( int i = 0; written && i < overrides.patches.Count(); ++i )
+	{
+		const auto &patch = overrides.patches[i];
+		written = pak.Add( patch.name.String(), patch.text.String(), patch.text.Length(), false );
+	}
+	int pakBytes = 0;
+	written = written && pak.Finish( pakBytes );
+	const int64 fileBytes = pakOffset + pakBytes;
+	header.lumps[LUMP_PAKFILE].filelen = pakBytes;
+	written = written && !ferror( file ) && ftell( file ) == fileBytes && !fseek( file, 0, SEEK_SET ) &&
+	    fwrite( &header, sizeof( header ), 1, file ) == 1;
+	written = !fclose( file ) && written;
+	if (!written || !MoveFileExA(temporary,path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
     {
         DeleteFileA(temporary);
         return Fail("cannot write the .light file");
