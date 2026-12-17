@@ -21,6 +21,7 @@
 
 
 #ifdef IS_WINDOWS_PC
+#include "tier0/tslist.h"
 #include <windows.h>
 #endif
 #include "keyvalues.h"
@@ -850,14 +851,24 @@ bool CPackedStoreReadCache::BCanSatisfyFromReadCache( uint8 *pOutData, CPackedSt
 
 
 #ifdef IS_WINDOWS_PC
-// Synchronous handles accept an explicit offset. No caller relies on the resulting shared file position.
+// Synchronous file handles serialize even positional reads. Give each active read its own completion
+// event so filesystem workers can overlap requests to the same VPK without changing the caller's lifetime.
+static CTSPool<CThreadManualEvent> s_PackReadEvents;
+
 static int ReadPackFileAt( const FileHandleTracker_t &file, void *pDest, int nBytes, uint64 nPosition )
 {
 	OVERLAPPED offset = {};
+	CThreadManualEvent *pEvent = s_PackReadEvents.Get();
+	offset.hEvent = pEvent->GetHandle();
 	offset.Offset = (DWORD)nPosition;
 	offset.OffsetHigh = (DWORD)( nPosition >> 32 );
 	DWORD nRead = 0;
-	return ReadFile( file.m_hFileHandle, pDest, nBytes, &nRead, &offset ) ? (int)nRead : 0;
+	// Without an event a wait on the shared file could be satisfied by a different worker's read.
+	const bool bStarted = offset.hEvent &&
+		( ReadFile( file.m_hFileHandle, pDest, nBytes, nullptr, &offset ) || GetLastError() == ERROR_IO_PENDING );
+	const bool bComplete = bStarted && GetOverlappedResult( file.m_hFileHandle, &offset, &nRead, TRUE );
+	s_PackReadEvents.PutObject( pEvent );
+	return bComplete ? (int)nRead : 0;
 }
 #endif
 
@@ -1490,7 +1501,7 @@ FileHandleTracker_t &CPackedStore::GetFileHandle( int nFileNumber, bool bMap )
 		GetDataFileName( pszDataFileName, sizeof( pszDataFileName ), nFileNumber );
 #ifdef IS_WINDOWS_PC
 		file.m_hFileHandle = CreateFile( pszDataFileName, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-			FILE_ATTRIBUTE_NORMAL, nullptr );
+			FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, nullptr );
 		if ( file.m_hFileHandle != INVALID_HANDLE_VALUE )
 #else
 		file.m_hFileHandle = m_pFileSystem->Open( pszDataFileName, "rb" );
