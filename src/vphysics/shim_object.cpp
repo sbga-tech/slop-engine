@@ -26,10 +26,6 @@ CPhysicsObjectShim *CPhysicsObjectShim::Attach( stock::IPhysicsObject *pObject )
 void CPhysicsObjectShim::SetUseAlternateGravity( bool bSet )
 {
 	m_bUseAlternateGravity = bSet;
-
-	// The flag picks the alternate vector instead of the environment's gravity, so the stock
-	// solver must not add its own on top of the impulse the shim applies in Simulate().
-	m_pStock->EnableGravity( !bSet );
 }
 
 bool CPhysicsObjectShim::AcceptsTarget( bool bFinite ) const

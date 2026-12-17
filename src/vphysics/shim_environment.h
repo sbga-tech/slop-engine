@@ -161,7 +161,7 @@ public:
 
 	virtual void DebugCheckContacts() override { m_pStock->DebugCheckContacts(); }
 
-	// 2019-only: wrapper state, applied to the stock objects as the plan's table says.
+	// The stock solver supplies world gravity; the shim applies the difference.
 	virtual void SetAlternateGravity( const Vector &gravityVector ) override
 	{
 		m_AlternateGravity = gravityVector;

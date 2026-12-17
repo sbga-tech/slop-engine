@@ -430,6 +430,12 @@ void CPhysicsEnvironmentShim::ApplyAlternateGravity( float deltaTime )
 		return;
 	}
 
+	// The SDK gravity controller also damps motion. Keep it active so buoyancy can't keep
+	// launching ragdolls out of the water, and supply only the missing acceleration.
+	Vector gravity;
+	m_pStock->GetGravity( &gravity );
+	const Vector deltaVelocity = ( m_AlternateGravity - gravity ) * deltaTime;
+
 	for ( int i = 0; i < m_Objects.Count(); i++ )
 	{
 		CPhysicsObjectShim *pObject = m_Objects[i];
@@ -437,13 +443,12 @@ void CPhysicsEnvironmentShim::ApplyAlternateGravity( float deltaTime )
 
 		// Solver gravity only acts on simulated cores; the impulse would wake a sleeping object every frame,
 		// so ragdolls at rest could never go to sleep.
-		if ( !pObject->UsesAlternateGravity() || pStock->IsAsleep() )
+		if ( !pObject->UsesAlternateGravity() || pStock->IsAsleep() || !pStock->IsGravityEnabled() )
 		{
 			continue;
 		}
 
-		Vector impulse = m_AlternateGravity * ( pStock->GetMass() * deltaTime );
-		pStock->ApplyForceCenter( impulse );
+		pStock->ApplyForceCenter( deltaVelocity * pStock->GetMass() );
 	}
 }
 
