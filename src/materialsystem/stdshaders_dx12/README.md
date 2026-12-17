@@ -1335,7 +1335,7 @@ from `t0` space 7; the position is `precise` so every variant produces the same 
 dynamic; `ENHANCED` adds the receiver lighting ABI and dense probes, `INFECTED` the `PBR_Infected` material terms),
 `pbr_gbuffer_debug_cs51` (2). Register space 5 (`t0` 128-byte `PBRSpotGpu` records, `t1..t12` cookies, `t13..t24` depth,
 `s0`/`s1`) is backend-owned: eight ordinary projected lights plus four reserved survivor flashlights. Array capacities
-come from `public/shaderapi/projected_light_limits.h`. Space 4 carries the v3 probe grid in ten descriptors: indirection
+come from `public/shaderapi/projected_light_limits.h`. Space 4 carries the v4/v5 probe grid in ten descriptors: indirection
 `t0`, DC `t1`, six bands `t2..t7`, validity `t8`, and six-nibble R32_UINT free distance `t9`. `Probe_Decode` keeps
 the exact hardware-filtered path when all eight corners can see the biased sample point. If any corner is blocked, it
 manually filters only visible corners, multiplying trilinear weights by validity and renormalizing before SH decode.
@@ -1353,20 +1353,18 @@ wherever probe decode fails.
 `shaderapidx12_smoke -case pbrgpu` checks energy, workflow equivalence, the isotropic/Lambert limits and
 parallax; `-case probegpu` the probe decode.
 
-The grid becomes resident at the first probe consumer draw. If the process's DXGI LOCAL usage plus the ten textures'
-`GetResourceAllocationInfo` sizes stays within 3/4 of the adapter's LOCAL budget, the whole grid is uploaded once.
-Otherwise it streams: the atlas textures are sized to what fits under 7/8 of the budget (clamped to 32–256 MiB, at
-least 512 bricks), the indirection keeps the full brick extent, and every brick starts `kMissing`. On the first probe
-draw of each submission `StreamProbes` rebuilds the wanted set when the camera enters another brick (valid bricks
-within 24 bricks, nearest first, at most the atlas capacity), copies up to 256 missing wanted bricks into slots whose
-bricks are no longer wanted, and rewrites the indirection cells of the loaded and evicted bricks. Unloaded bricks decode
-as `kMissing`, so those models use the engine ambient cube until their brick arrives. The copies precede every probe
-draw of their submission. The log names the split once (`ambient probe grid streams N of M
-bricks near the camera ...`). Only when even the indirection leaves no 512-brick pool is the grid refused
-(`ambient probe grid unavailable (GPU residency: ...)`, also in `Highres:` status). The padded atlas is larger than the
-stored asset (c1m2 at spacing 28: 873 MB on disk, 1334 MiB resident), and on a 2 GB GTX 1050 the process is already
-over its 985 MiB budget before the grid, so uploading it whole made WDDM page the frame until the device hung
-(`0x887a0006`).
+The v5 grid stores shared SH samples and aligned leaves at up to four spacings. On load, each leaf covers a
+power-of-two cube of finest-grid indirection entries. Bits 0–19 select the atlas slot and bits 20–21 its level;
+v4 entries are already level zero. A single lookup selects the 5×5×5 brick. The shader converts the fractional
+position to that brick's spacing before free-distance tests, with a fixed world-space bias across transitions.
+
+At the first probe consumer draw the renderer uploads the grid whole if it fits the adapter's local-memory
+budget. Otherwise it streams a camera-local window through a 32–256 MiB pool. The window is aligned to the
+coarsest possible brick, so a clipped brick uses the same local coordinates as in the full grid. A camera brick or
+BSP cluster change rebuilds the wanted set: immediate neighbors, PVS-visible boxes by distance, then hidden
+boxes for prefetch. Missing visibility falls back to distance. Up to 256 missing bricks are uploaded per submission;
+a missing brick uses the engine ambient cube. `-dx12streamprobes` forces the 32 MiB streaming path for testing.
+`r_probe_debug 1` draws shaded probes in the main PVS; `2` shows white placement markers.
 
 Models and static props take their ambient from the probe grid (the engine ambient cube where a brick is missing)
 and every direct light from the same view records; there is no per-model light ranking, folded ambient, draw-local

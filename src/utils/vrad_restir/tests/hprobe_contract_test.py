@@ -15,10 +15,10 @@ import sys
 from hlight_contract_test import BSP, section, MISSING
 from shadowmap_contract_test import require, unpack, crc
 
-MAGIC, VERSION, ENDIAN = 0x42525048, 4, 0x01020304
+MAGIC, ENDIAN = 0x42525048, 0x01020304
 BYTES_PER_PROBE = 33
-MAX_BRICKS = 1 << 18
-MAX_GRID_BYTES = 1024 << 20
+MAX_BRICKS = 1 << 20
+MAX_GRID_BYTES = 2047 << 20
 FORMATS = (26, 31, 61, 42)  # R11G11B10_FLOAT, RGBA8_SNORM, R8_UNORM, R32_UINT
 SPOT_CHECKS = 64
 
@@ -44,7 +44,10 @@ def finite_dc(packed):
     return (packed >> 6) & 31 != 31 and (packed >> 17) & 31 != 31 and (packed >> 27) & 31 != 31
 
 
-def atlas_bricks(n):
+def atlas_bricks(n, version):
+    if version == 5 and n >= 1024:
+        x = 128 if n > 262144 else 32
+        return x, 32, -(-n // (32 * x))
     if n <= 256 * 256:
         x = min(n, 256)
         return x, -(-n // x), 1
@@ -52,7 +55,7 @@ def atlas_bricks(n):
     return 256, -(-n // (256 * z)), z
 
 
-def grid(data, cursor, record, identity):
+def grid(data, cursor, record, identity, version):
     face, lighting, face_crc, lighting_crc, lighting_bytes, grid_at, bricks, *reserved = record
     require(not any(reserved) and identity.get((face, lighting)) == (face_crc, lighting_crc, lighting_bytes),
             'probe mode identity does not match the hlight mode')
@@ -63,12 +66,45 @@ def grid(data, cursor, record, identity):
             'grid origin/spacing')
     require(all(0 < d <= 1024 for d in (bx, by, bz)) and bx * by * bz <= 1 << 30, 'indirection extent')
     require(0 < bricks <= MAX_BRICKS and count == bricks <= bx * by * bz, 'brick count')
-    require((ax, ay, az) == atlas_bricks(bricks), 'atlas brick formula')
+    require((ax, ay, az) == atlas_bricks(bricks, version), 'atlas brick formula')
     require(reach <= 65536 and (dc_format, band_format, validity_format, free_distance_format) == FORMATS,
             'grid reach/formats')
     cells, texels = bx * by * bz, ax * ay * az * 125
     size = 64 + 4 * cells + texels * BYTES_PER_PROBE
-    require(size <= MAX_GRID_BYTES, 'grid exceeds the 256 MiB budget')
+    require(size <= MAX_GRID_BYTES, 'grid exceeds expanded size limit')
+    if version == 5:
+        end = section(data, cursor, grid_at, len(data) - grid_at)
+        start = grid_at + 64
+        records = start + 504 * count
+        require(records < end and (end - records) % 32 == 0, 'packed grid size')
+        unique = (end - records) // 32
+        owner = bytearray(cells)
+        valid = next_id = 0
+        levels = [0] * 4
+        for address, *refs in struct.iter_unpack('<126I', memoryview(data)[start:records]):
+            level = address >> 30
+            levels[level] += 1
+            side = 1 << level
+            x, y, z = (address >> a & 1023 for a in (0, 10, 20))
+            require(spacing * side <= 512 and all(v % side == 0 and v + side <= d
+                    for v, d in zip((x, y, z), (bx, by, bz))), 'leaf extent')
+            for k in range(z, z + side):
+                for j in range(y, y + side):
+                    at = x + bx * (j + by * k)
+                    require(not any(owner[at:at + side]), 'overlapping leaves')
+                    owner[at:at + side] = bytes([1]) * side
+            for ref in refs:
+                if ref == MISSING:
+                    continue
+                require(ref <= next_id and ref < unique, 'probe dictionary index')
+                next_id += ref == next_id
+                valid += 1
+        require(next_id == unique, 'unreferenced probe')
+        for i in range(0, unique, max(1, unique // SPOT_CHECKS)):
+            dc, *bands, distance = unpack('<I24bI', data, records + i * 32)
+            require(finite_dc(dc) and -128 not in bands and distance < 1 << 24, 'bad dictionary value')
+        return end, dict(bricks=bricks, spacing=spacing, dims=(bx, by, bz), atlas=(ax, ay, az), reach=reach,
+                         valid=valid, texels=texels, unique=unique, levels=levels)
     end = section(data, cursor, grid_at, size)
     indirection_at = grid_at + 64
     dc_at = indirection_at + 4 * cells
@@ -100,8 +136,8 @@ def grid(data, cursor, record, identity):
 def parse(data, hlight):
     require(len(data) >= 64, 'truncated probe header')
     magic, version, header, endian, size, hlight_crc, count, modes_at, checksum, *reserved = unpack('<4IQ2IQ6I', data)
-    require((magic, version, header, endian) == (MAGIC, VERSION, 64, ENDIAN) and size == len(data), 'probe header identity')
-    require(0 < count <= 4 and not any(reserved), 'probe mode count/reserved')
+    require(version in (4, 5) and (magic, header, endian) == (MAGIC, 64, ENDIAN) and size == len(data), 'probe header identity')
+    require(count == 1 and not any(reserved), 'probe mode count/reserved')
     require(checksum == crc(data[:40] + bytes(4) + data[44:]), 'probe whole-file CRC')
     file_crc, identity = hlight_identity(hlight)
     require(hlight_crc == file_crc and count == len(identity), 'probe asset does not match the lightmap asset')
@@ -111,7 +147,7 @@ def parse(data, hlight):
         record = unpack('<4I2QI7I', data, modes_at + i * 64)
         require((record[0], record[1]) > previous, 'explicit mode pair order')
         previous = record[0], record[1]
-        cursor, info = grid(data, cursor, record, identity)
+        cursor, info = grid(data, cursor, record, identity, version)
         grids.append(info)
     require(cursor == len(data), 'trailing probe bytes')
     return grids
@@ -141,7 +177,7 @@ def main():
             require(BSP(args.hlight_reference).pak.get(hlight_member) == bsp.pak[hlight_member], '.hlight member changed')
         print(f'PASS hprobe modes={len(grids)} path={path} asset-bytes={len(data)} ' +
               ' '.join(f"[bricks={g['bricks']} spacing={g['spacing']:g} dims={g['dims']} atlas={g['atlas']} "
-                       f"reach={g['reach']} valid={g['valid']}/{g['texels']}]" for g in grids))
+                       f"reach={g['reach']} valid={g['valid']}/{g['texels']} unique={g.get('unique')} levels={g.get('levels')}]" for g in grids))
         return 0
     except (AssertionError, OSError, ValueError, KeyError, IndexError, struct.error) as error:
         print(f'FAIL hprobe: {error}', file=sys.stderr)

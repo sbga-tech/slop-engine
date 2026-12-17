@@ -5,7 +5,7 @@ VRAD ReSTIR is the Win64 Vulkan-compute light baker for Source BSP files. It is 
 There are two outputs:
 
 - **Ordinary** (no `-restir_shadowmaps`): HDR face lightmaps, worldlights, leaf ambient, static/detail prop lighting and the sky scale are written into the BSP (see "BSP output"). This is the path for the stock-engine mods.
-- **`-restir_shadowmaps`**: only the high-resolution lightmaps (`.hlight`), the dense ambient probes (`.hprobe`) and the runtime-light manifest (`rshd`) are baked, and they go to `<map>.light`. The BSP is not written, whatever its version, so a retail Left 4 Dead 2 map stays byte-identical (see "The .light sidecar" and "Baked and runtime lights").
+- **`-restir_shadowmaps`**: only the high-resolution lightmaps (`.hlight`), the adaptive ambient probes (`.hprobe`) and the runtime-light manifest (`rshd`) are baked, and they go to `<map>.light`. The BSP is not written, whatever its version, so a retail Left 4 Dead 2 map stays byte-identical (see "The .light sidecar" and "Baked and runtime lights").
 
 ## Prerequisites
 
@@ -71,9 +71,13 @@ The default options are:
 | `-restir_sunscale F` | `1.0` | Sun multiplier, `0..100`: scales the `light_environment` sun before anything is baked, so face lightmaps, `.hlight`, dense probes, static/detail prop lighting, bounce light and, when it is the runtime sun, its record in the light manifest (`rshd`) all receive the same stronger (or weaker) sun. The runtime sun selection compares the scaled sun. A `light_directional` is not scaled. The sky ambient (including the default of half the authored sun) and the 2D skybox are unchanged, so this brightens sunlit surfaces relative to the sky. The sun's BSP worldlight is still matched by its authored intensity and handed to the runtime as usual. |
 | `-restir_skyibl` | off | Image-based sky ambient: the map's HDR skybox (the faces the HDR sky shader draws, `$hdrcompressedtexture` else `$hdrbasetexture`) is composited into a 128x64 equirect and every ray that escapes to the sky takes its radiance from it instead of the uniform `light_environment` colour. See "Sky ambient IBL". A sky without HDR faces warns and keeps the uniform ambient. |
 | `-restir_bouncescale F` | `1.0` | Bounce reflectivity multiplier, `0..10`: every lightmapped bounce surface reflects `F` times its reflectivity (the face's `dtexdata` reflectivity, or the per-texel albedo of `-restir_texturealbedo`), so bounce order `n` gains up to `F^n` and indirect light falls off more slowly with depth. Not energy conserving; an artistic fill control like Lightmass `DiffuseBoost`. Face reflectivity is capped at 0.99 by its largest channel (hue kept) and texel albedo at 0.99 per channel, so each bounce still loses energy and the bake converges. Applies to lightmaps, `.hlight`, dense probes, prop lighting and leaf ambient cubes; the OIDN albedo guide sees the boosted reflectivity. |
-| `-restir_ambientgrid N` | `32` | `-restir_shadowmaps` only: ambient probe spacing in units, `8..512`. See "Dense ambient probes". |
+| `-restir_ambientgrid N` | `28` | Base spacing (`8..512`), doubled in preview. Exact spacing in uniform mode. |
+| `-restir_ambientgrid_adaptive 0/1` | `1` | Use adaptive bricks; `0` requests a uniform grid. |
+| `-restir_ambientgrid_min N` | `14` | Finest spacing (`8..512`), by default half the base rounded down, at least 8. |
+| `-restir_ambientgrid_max N` | `112` | Coarsest spacing: 1, 2, 4 or 8 times the minimum, default largest such value up to 512. |
+| `-restir_ambientgrid_error F` | `0.08` | Refinement threshold (`0..1`); lower values request more detail. |
 | `-restir_ambientgrid_reach N` | `512` | `-restir_shadowmaps` only: a probe brick exists within this distance of lit world/static-prop geometry, `0..65536`; `0` allocates every brick. |
-| `-restir_ambientgrid_budget MB` | `1024` | `-restir_shadowmaps` only: largest probe grid (atlas plus indirection) in MiB, `1..2047`; over it the bake fails before any GPU work, naming the three probe options. |
+| `-restir_ambientgrid_budget MB` | `128` | Packed `.hprobe` ceiling in MiB (`1..2047`), not a GPU memory cap. |
 | `-restir_notexturealbedo` | albedo on | Disable per-texel bounce albedo. By default bounce light picks up each material's `$basetexture` per texel instead of VRAD's single reflectivity per material: the texture is linearized (2.2) and scaled so its average equals the material's reflectivity, so total bounced energy matches VRAD and only its spatial distribution changes (a dark stripe on a wall bounces less than its light neighbour). Applies to lightmap bounces, leaf ambient cubes and static/detail prop gathers; materials whose base texture cannot be loaded use their reflectivity. `-restir_texturealbedo` is accepted as the explicit default. |
 | `-StaticPropLighting` | off | Bake static-prop vertex and texel lighting. |
 | `-TextureShadows` | off | Evaluate alpha coverage for shadows. Every static-prop mesh whose material has `$alphatest`/`$translucent` casts its alpha cutout (chain-link fences, foliage); stock VRAD restricts this to models flagged `$casttextureshadows` or listed by `forcetextureshadow`, which this baker accepts and ignores. |
@@ -144,7 +148,7 @@ vrad_restir.exe -StaticPropLighting -TextureShadows -game <path to gameinfo dir>
 `-restir_shadowmaps` writes `<map>.light` and nothing else. By default this BSP v20 container has three non-empty lumps: `LUMP_MAP_FLAGS` (`LVLFLAGS_RUNTIME_SHADOWMAP_DIRECT_HDR`), `LUMP_GAME_LUMP` holding only the `rshd` v7 manifest, and `LUMP_PAKFILE` holding `maps/<map>.hlight` and `maps/<map>.hprobe` (LZMA). The file is written to `<map>.light.restir.tmp` and renamed over the previous one, so a failed bake leaves the old file. The bake log ends with `Hlight: wrote <path> (...)`.
 The `.light` pak may also contain an optional stored (uncompressed) `maps/<map>.hspot` member (HSPT version 1, `public/hspot_bsp.h`): the bake-time pairing of fake spotlight beams with volumetric `light_spot`s, described under "Fake spotlight beams" below. It is independent of the `rshd` manifest; a `.light` without it keeps every stock beam. `buildcubemaps` copies every non-cubemap member byte for byte, so the member survives cubemap repacks.
 
-All of it is HDR: one mode, `(LUMP_FACES_HDR, LUMP_LIGHTING_HDR)`, in the manifest, the `.hlight` (v7) and the `.hprobe` (v4). Every identity binds to the map's own lumps exactly as the engine loads them: the twelve geometry lumps, the HDR faces and the HDR lighting (in the `.hlight`), and the HDR worldlights (in the manifest; on a BSP 21 map the stored 100-byte records). The bake leaves the BSP, leaf ambient, VHVs, detail lighting and entities alone. The byte layouts are in `public/hlight_bsp.h`, `hprobe_bsp.h` and `shadowmap_bsp.h`; the runtime rejects v6 and older files with `rebake with -restir_shadowmaps`.
+All of it is HDR: one mode, `(LUMP_FACES_HDR, LUMP_LIGHTING_HDR)`, in the manifest, the `.hlight` (v7) and the `.hprobe` (v5). Every identity binds to the map's own lumps exactly as the engine loads them: the twelve geometry lumps, the HDR faces and the HDR lighting (in the `.hlight`), and the HDR worldlights (in the manifest; on a BSP 21 map the stored 100-byte records). The bake leaves the BSP, leaf ambient, VHVs, detail lighting and entities alone. The byte layouts are in `public/hlight_bsp.h`, `hprobe_bsp.h` and `shadowmap_bsp.h`; the runtime rejects v6 and older files with `rebake with -restir_shadowmaps`.
 
 A map compiled without HDR lighting (no HDR faces, no HDR lighting, but LDR lighting) still takes a `.light`: its LDR faces, lighting, worldlights and leaf ambient stand in for the HDR lumps (`kShadowMapLdrStandIns`, `public/shadowmap_bsp.h`). The bake binds the `.light` to them, the engine's map loader (`CMapLoadHelper::Init`, `engine/modelloader.cpp`) loads them in the HDR lumps' place for such a map that has a `.light` (the file, its CRC and the public reads keep the original bytes), and `ShadowMap_ReadBspDirectory` reports them there for the client and server checks, so the engine runs the map as an HDR map lit by those same bytes.
 
@@ -206,7 +210,7 @@ Invalid luxels follow VRAD's defaults: a face with no samples at all is written 
 
 A face gets at most `MAXLIGHTMAPS` = 4 styles, including style 0 (VRAD's switchable-light rule). The scene build tests PVS, radius, hard fade, spot cone and cosine; faces with more candidate styles than slots are resolved after upload with GPU shadow rays. An ordinary bake that still overflows warns and retains the first four styles, as VRAD does. A `-restir_shadowmaps` bake keeps the face's authored BSP styles as its first slots (the BSP is not rewritten, so they stay the renderer's domain) and gives the remaining slots to the styles of the lights that reach it; a style without a slot is dropped there and counted: `Shadowmaps: light styles without a face slot: F faces, P dropped (face, style) pairs (R runtime remainders, B with baked lights)`.
 
-### Baked and runtime lights (`.hlight` v7 / `.hprobe` v4 / `rshd` v7)
+### Baked and runtime lights (`.hlight` v7 / `.hprobe` v5 / `rshd` v7)
 
 Every light is either baked or runtime, decided at bake time by the entity's `_shadowmap` key and its light style (`L4D2_LIGHTING_REDESIGN.md` 4.1):
 
@@ -235,31 +239,31 @@ Baked sun visibility traces 32 rays over the sun cone: the runtime sun's authore
 
 Rebuild **all** HW/SW SPIR-V modules after a change to the shared bindings or to `ReSTIRGpuLight` (144 bytes).
 
-### Dense ambient probes (`.hprobe`)
+### Adaptive ambient probes (`.hprobe`)
 
 `-restir_shadowmaps` also writes `maps/<name>.hprobe` beside the `.hlight` in the `.light` pak: a sparse
-axis-aligned grid of SH L2 diffuse irradiance probes (`public/hprobe_bsp.h`, v4, one HDR grid) for the DX12 PBR model
+axis-aligned grid of SH L2 diffuse irradiance probes (`public/hprobe_bsp.h`, v5, one HDR grid) for the DX12 PBR model
 shaders. The native leaf ambient lumps and every old shader are unchanged. A probe holds the same quantity
 as a leaf ambient cube, `E/pi` in the engine's linear cube units (a uniform environment gives its cube side), with a
 directional basis. It folds in the full-source lightmap gather over 256 uniform sphere directions
 (`restir_probe_sh.comp`, the miss policy of `restir_gather_ambient.comp`), material emitters (the 16-sample scheme of
 `PointDirectLight`), the map's `DWL_FLAGS_INAMBIENTCUBE` surface worldlights and the direct light of the style-0 point
-and spot lights (baked lights whole, runtime lights beyond their window; see "Baked and runtime lights"). v4 has the
-byte layout of v3; the version changed because the content did.
+and spot lights (baked lights whole, runtime lights beyond their window; see "Baked and runtime lights").
 
-Storage is 33 bytes per probe: R11G11B10F flat irradiance, six RGBA8_SNORM band textures (`s_k = e_k / DC * 0.25`,
-ratio range +-4), an R8 validity, and an R32_UINT six-nibble free-distance texture. All lighting channels are
-premultiplied by validity so hardware filtering renormalises. Each nibble is a conservative floor of the front-face
-free distance along +x, -x, +y, -y, +z, or -z, in sixteenths of one probe spacing; a miss is 15. Bricks are
-4x4x4 cells (5x5x5 probes, edge probes duplicated) and are allocated sparsely; the file stores the indirection table
-and the brick atlas exactly as the runtime uploads them. Up to 65,536 bricks the atlas is `min(n,256)` by
-`ceil(n/x)` by 1 bricks; above that it is 256 by `ceil(n/(256*z))` by `z = ceil(n/65536)`, so no unused 256x256 layer
-is paid for. There is no size cap in the format: up to 2^20 bricks, one signed pak member, 1,024 bricks per axis. The
-baker enforces `-restir_ambientgrid_budget` (1,024 MiB) right after building the scene, before any GPU work (stage
-`planning ambient probe grid`), and fails with `raise -restir_ambientgrid, lower -restir_ambientgrid_reach or raise
--restir_ambientgrid_budget` when the grid would exceed it; nothing is reduced silently. Once the grid is sized it logs
-`Ambient probes: N bricks, M MiB (spacing, reach, atlas)`. A grid the GPU cannot
-hold leaves the map on the engine ambient cube with a warning. Probes inside solid, inside an opaque leaf brush, on a
+The baker covers lit geometry at the coarsest spacing, excluding bricks outside the open BSP leaf bounds.
+It tests the center of each cell against the light predicted from visible corners. Directional RGB error, missing
+coverage and changes in validity prioritize subdivision. Shared samples are traced once per level. The budget reserves
+space for each referenced sample (even before invalid probes are dropped); a root grid that cannot fit fails before
+GPU work. Otherwise refinement stops at the requested error, finest spacing or budget. The log reports leaf counts
+by spacing and the packed byte count. Increase `-restir_ambientgrid` or the budget if the root grid cannot fit.
+
+The v5 file stores one 504-byte leaf per brick and a shared dictionary of 32-byte SH-L2 samples with conservative
+six-axis free distances. Missing references are invalid. Loading expands these into a 3D indirection texture and
+5×5×5 brick atlas; the GPU footprint includes duplicated borders, validity and driver padding. Fine border samples
+use the coarser neighbor's prediction where visible. When streaming, the renderer prioritizes visible boxes in the
+camera PVS before prefetching nearby hidden bricks. Existing v4 uniform grids still load without rebaking.
+
+Probes inside solid, inside an opaque leaf brush, on a
 solid BSP boundary, or whose axis rays of one spacing start inside geometry or reach a displacement back face are
 invalid. On an exact split the BSP point walk can choose the open leaf even though the gather ray's minimum distance
 steps past the boundary into the solid. Test both sides with small axial offsets before projecting SH, so such a point
@@ -274,8 +278,7 @@ decoded strided probes disagree with the float coefficients.
 The `.hprobe` header carries the CRC32 of the exact `.hlight` it was baked with and the mode's face/lighting
 identity, so a stale or foreign grid is rejected. Runtime v3 and older files are rejected; rebake with `-restir_shadowmaps`.
 
-`tests/hprobe_contract_test.py <file.light>` parses the `.hprobe` member in the current `.light` pak with the v4 header and atlas
-rule, binds it to the paired `.hlight` bytes by CRC and mode identity, requires at least one brick and spot-checks stored texels.
+`tests/hprobe_contract_test.py <file.light>` parses the `.hprobe` member in the current `.light` pak with the v4 or v5 layout, binds it to the paired `.hlight` bytes by CRC and mode identity, requires at least one brick and spot-checks stored texels.
 `tests/hlight_contract_test.py <bsp> --light <file> [--before <copy of the input>] ...` checks the v7 manifest (runtime-light
 records, window radii, the removed-worldlight list) and the `.hlight` (no visibility set, no trailing bytes) against the map BSP;
 `--require-preview`, `--require-sun` and `--require-unshadowed` assert the bake's flavour, and `--diagnostics` compares the pages

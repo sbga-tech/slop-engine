@@ -1,4 +1,4 @@
-// Print the fields the DX12 backend loader consumes from a v7 .hlight, its paired v4 .hprobe and the v7 rshd
+// Print the fields the DX12 backend loader consumes from a v7 .hlight, its paired v4/v5 .hprobe and the v7 rshd
 // manifest. Every validation below is the production call the loader makes, in the loader's order; a rejected
 // file prints the validator text and exits 1.
 //
@@ -72,7 +72,8 @@ int main( int argc, char **argv )
 			return 3;
 		}
 		hprobe::FileView grid{};
-		if ( !hprobe::ValidateFileV4( probe.data(), uint32( probe.size() ), grid, error, sizeof( error ) ) ||
+		hprobe::GridStorage storage;
+		if ( !hprobe::ValidateFile( probe.data(), uint32( probe.size() ), grid, error, sizeof( error ), storage ) ||
 		    !hprobe::ValidatePair( grid, file, error, sizeof( error ) ) )
 		{
 			std::printf( "hprobe_error=%s\n", error );
@@ -81,6 +82,9 @@ int main( int argc, char **argv )
 		const hprobe::GridDisk &g = *grid.mode[0].grid;
 		std::printf( "hprobe=1 bricks=%u texels=%llu\n", g.brickCount,
 		    static_cast<unsigned long long>( hprobe::AtlasTexels( g ) ) );
+		const auto &v = grid.mode[0];
+		std::printf( "first=%u last=%u dc=%u distance=%u band=%d valid=%u\n", v.indirection[0],
+		    v.indirection[hprobe::IndirectionCount( g ) - 1], v.dc[124], v.freeDistance[124], v.bands[496], v.validity[124] );
 	}
 
 	if ( strcmp( argv[3], "-" ) != 0 )

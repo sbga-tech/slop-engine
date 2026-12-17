@@ -129,7 +129,7 @@ struct ReSTIROptions
 										// bounce order n gains up to bounceScale^n, so indirect light falls off more slowly
 	bool		shadowMaps;				// -restir_shadowmaps: runtime lights + independently dense linear lightmaps and probes,
 										// written only to <map>.light (the BSP is not touched); implies textureShadows and
-										// disables staticPropLighting; .hlight v7 + .hprobe v4 + rshd v7
+	                                    // disables staticPropLighting; .hlight v7 + .hprobe v5 + rshd v7
 	bool		preview;				// -restir_preview: no-GI bake of a .light for iterating on light classes; a flat ambient
 										// term stands in for bounce light and the manifest carries hlight::kManifestPreview
 	bool		runtimeAll;				// -restir_runtime_all: every point and spot light is a runtime light (reference arm)
@@ -139,9 +139,12 @@ struct ReSTIROptions
 	CUtlVector<CUtlString> cubemapMaterials;	// -restir_cubemap_materials: restrict automatic binding to these names
 	CUtlVector<CUtlString> cubemapExclude;	// -restir_cubemap_exclude: leave these materials unbound
 	int			highresDensity;			// -restir_hlight_density, independent intervals; shadowmap conversion only
-	int			ambientGridSpacing;		// -restir_ambientgrid (32): dense ambient probe spacing in units; shadowmap conversion only
-	int			ambientGridReach;		// -restir_ambientgrid_reach (512): probe bricks within this distance of lit geometry, 0 = all
-	int			ambientGridBudgetMB;	// -restir_ambientgrid_budget (1024): largest probe grid in MiB (atlas plus indirection)
+	int ambientGridSpacing;             // base spacing, or the exact spacing for a uniform grid
+	int ambientGridReach;
+	int ambientGridBudgetMB; // packed asset ceiling
+	int ambientGridAdaptive;
+	int ambientGridMin, ambientGridMax; // powers-of-two ratio, at most four levels
+	float ambientGridError;
 
 	// Quality knobs. -fast / -final set all of them at once (see ApplyPreset in vrad_restir.cpp);
 	// an explicit -restir_* value always wins over the preset, whatever the argument order.
@@ -162,17 +165,10 @@ struct ReSTIROptions
 
 	ReSTIRDenoiserMode		denoiser;			// -restir_denoiser (oidn)
 	ReSTIRDenoiserQuality	denoiserQuality;	// -restir_denoiser_quality (balanced; fast fast, final high)
-	ReSTIRDenoiserDevice		denoiserDevice;		// -restir_denoiser_device (default)
+	ReSTIRDenoiserDevice denoiserDevice;        // -restir_denoiser_device (default)
 
 	ReSTIROptions()
-		: staticPropLighting( false ), textureShadows( false ),
-		  smoothingThreshold( 0.7071067f ), lightmapScale( 1.0f ), textureAlbedo( true ), emissiveScale( 1.0f ), skyAmbientScale( 1.0f ), sunScale( 1.0f ), skyAmbientIbl( false ), bounceScale( 1.0f ), shadowMaps( false ),
-		  preview( false ), runtimeAll( false ), runtimeCutoff( 1.0f / 32.0f ), highresDensity( 4 ),
-		  ambientGridSpacing( 32 ), ambientGridReach( 512 ), ambientGridBudgetMB( 1024 ), preset( RESTIR_PRESET_DEFAULT ),
-		  iterations( 128 ), candidates( 8 ), maxBounces( -1 ),
-		  seed( 1 ), gpuIndex( -1 ), vramBudgetMB( 0 ), pushConstantLimit( 0 ), forceComputeBvh( false ), probeEnabled( false ),
-		  denoiser( RESTIR_DENOISER_OIDN ), denoiserQuality( RESTIR_DENOISER_QUALITY_BALANCED ),
-		  denoiserDevice( RESTIR_DENOISER_DEVICE_DEFAULT ) {}
+	    : staticPropLighting( false ), textureShadows( false ), smoothingThreshold( 0.7071067f ), lightmapScale( 1.0f ), textureAlbedo( true ), emissiveScale( 1.0f ), skyAmbientScale( 1.0f ), sunScale( 1.0f ), skyAmbientIbl( false ), bounceScale( 1.0f ), shadowMaps( false ), preview( false ), runtimeAll( false ), runtimeCutoff( 1.0f / 32.0f ), highresDensity( 4 ), ambientGridSpacing( 28 ), ambientGridReach( 512 ), ambientGridBudgetMB( 128 ), ambientGridAdaptive( 1 ), ambientGridMin( 0 ), ambientGridMax( 0 ), ambientGridError( 0.08f ), preset( RESTIR_PRESET_DEFAULT ), iterations( 128 ), candidates( 8 ), maxBounces( -1 ), seed( 1 ), gpuIndex( -1 ), vramBudgetMB( 0 ), pushConstantLimit( 0 ), forceComputeBvh( false ), probeEnabled( false ), denoiser( RESTIR_DENOISER_OIDN ), denoiserQuality( RESTIR_DENOISER_QUALITY_BALANCED ), denoiserDevice( RESTIR_DENOISER_DEVICE_DEFAULT ) {}
 };
 
 //-----------------------------------------------------------------------------

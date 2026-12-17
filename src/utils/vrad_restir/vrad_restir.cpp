@@ -327,6 +327,25 @@ static bool ParseRestirOptions( int argc, char **argv, ReSTIROptions &options )
 				return false;
 			continue;
 		}
+		if ( IsOption( pArg, "-restir_ambientgrid_adaptive" ) )
+		{
+			if ( ++i >= argc || !ParseIntValue( pArg, argv[i], 0, 1, options.ambientGridAdaptive ) )
+				return false;
+			continue;
+		}
+		if ( IsOption( pArg, "-restir_ambientgrid_error" ) )
+		{
+			if ( ++i >= argc || !ParseFloatValue( pArg, argv[i], 0.0f, 1.0f, options.ambientGridError ) )
+				return false;
+			continue;
+		}
+		if ( IsOption( pArg, "-restir_ambientgrid_min" ) || IsOption( pArg, "-restir_ambientgrid_max" ) )
+		{
+			int &spacing = IsOption( pArg, "-restir_ambientgrid_min" ) ? options.ambientGridMin : options.ambientGridMax;
+			if ( ++i >= argc || !ParseIntValue( pArg, argv[i], hprobe::kMinSpacing, hprobe::kMaxSpacing, spacing ) )
+				return false;
+			continue;
+		}
 		if ( IsOption( pArg, "-restir_ambientgrid_reach" ) )
 		{
 			if ( i + 1 >= argc || !ParseIntValue( pArg, argv[++i], 0, hprobe::kMaxReach, options.ambientGridReach ) )
@@ -673,6 +692,25 @@ static bool ParseRestirOptions( int argc, char **argv, ReSTIROptions &options )
 		options.ambientGridSpacing = MIN( options.ambientGridSpacing * 2, (int)hprobe::kMaxSpacing );
 		Msg( "Preview: no bounce light (flat ambient instead), 8 iterations, 4 candidates, no denoiser, "
 			"-restir_hlight_density 1, -restir_ambientgrid %d\n", options.ambientGridSpacing );
+	}
+	if ( !options.ambientGridAdaptive )
+		options.ambientGridMin = options.ambientGridMax = options.ambientGridSpacing;
+	else
+	{
+		if ( !options.ambientGridMin )
+			options.ambientGridMin = MAX( (int)hprobe::kMinSpacing, options.ambientGridSpacing / 2 );
+		if ( !options.ambientGridMax )
+		{
+			options.ambientGridMax = options.ambientGridMin * 8;
+			while ( options.ambientGridMax > (int)hprobe::kMaxSpacing )
+				options.ambientGridMax /= 2;
+		}
+		const int ratio = options.ambientGridMax / options.ambientGridMin;
+		if ( !ratio || ratio > 8 || ( ratio & ( ratio - 1 ) ) || ratio * options.ambientGridMin != options.ambientGridMax )
+		{
+			Warning( "Error: -restir_ambientgrid_max must be 1, 2, 4 or 8 times -restir_ambientgrid_min\n" );
+			return false;
+		}
 	}
 	if ( options.maxBounces > 0 && options.iterations < options.maxBounces + 1 )
 	{

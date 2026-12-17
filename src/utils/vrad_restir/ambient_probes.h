@@ -1,5 +1,5 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
-// Dense baked SH-L2 ambient probe grid (public/hprobe_bsp.h) for VRAD ReSTIR.
+// Adaptive baked SH-L2 ambient probe grid (public/hprobe_bsp.h) for VRAD ReSTIR.
 #ifndef VRAD_RESTIR_AMBIENT_PROBES_H
 #define VRAD_RESTIR_AMBIENT_PROBES_H
 #pragma once
@@ -13,17 +13,16 @@ class CReSTIRVulkanDevice;
 struct ReSTIRAmbientProbeGrid
 {
 	hprobe::GridDisk grid;
-	CUtlVector<uint32> indirection, dc, freeDistance;
-	CUtlVector<int8> bands;
-	CUtlVector<uint8> validity;
+	CUtlVector<hprobe::LeafDisk> leaves;
+	CUtlVector<hprobe::ProbeDisk> probes;
+
+	uint64 Bytes() const { return hprobe::PackedBytes( leaves.Count(), probes.Count() ); }
 
 	void Purge()
 	{
 		memset( &grid, 0, sizeof( grid ) );
-		indirection.Purge();
-		freeDistance.Purge();
-		bands.Purge();
-		validity.Purge();
+		leaves.Purge();
+		probes.Purge();
 	}
 };
 

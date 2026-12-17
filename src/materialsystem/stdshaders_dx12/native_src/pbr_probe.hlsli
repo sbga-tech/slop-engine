@@ -1,4 +1,4 @@
-// Dense ambient probe grid (public/hprobe_bsp.h) for pbr_model_ps51 ENHANCED (PBR-only; no legacy shader includes it).
+// Adaptive ambient probe grid (public/hprobe_bsp.h) for pbr_model_ps51 ENHANCED (PBR-only; no legacy shader includes it).
 // Backend-owned pixel-stage space 4: DX12ProbeConstantsV1 plus the ten descriptors of DX12_PROBE_TABLE_COUNT
 // (ishaderapidx12lighting.h). Probe_Decode runs once per pixel; Probe_Irradiance / Probe_IrradianceSoft then evaluate any
 // direction (N, -N for backlight, the subsurface-softened N) at the same normal-biased sample point.
@@ -14,7 +14,7 @@ cbuffer DX12ProbeConstantsV1 : register( b0, space4 )
 {
 	float4 cProbeOrigin;     // xyz grid origin, w 1 / spacing
 	uint4 cProbeBricks;      // xyz indirection brick dims, w 1 = a grid is bound
-	float4 cProbeAtlas;      // xyz 1 / atlas texels, w normal bias (0.25 * spacing)
+	float4 cProbeAtlas;      // xyz 1 / atlas texels, w fixed bias (0.25 * finest spacing, continuous across LODs)
 	uint4 cProbeAtlasBricks; // xyz atlas bricks
 };
 Texture3D<uint> ProbeIndirection : register( t0, space4 );
@@ -83,6 +83,18 @@ bool Probe_FreeVisible( uint packed, float3 delta )
 	return true;
 }
 
+// The indirection is addressed at the finest level; the selected atlas brick always has four
+// cells per axis. Streamed windows are aligned to the largest leaf, just like the full grid.
+float3 Probe_Local( float3 grid, float3 brick, inout uint slot, out float stepSize )
+{
+	const uint level = slot >> 20;
+	slot &= 0xfffffu;
+	const uint side = 1u << level;
+	stepSize = float( side );
+	const uint3 origin = uint3( brick ) & ~( side - 1u );
+	return clamp( ( grid - float3( origin ) * 4.0 ) / stepSize, 0.0, 4.0 );
+}
+
 // Both corner walks are loops, not unrolled: unrolled, the fallback's 8 x 9 loads were hoisted together and set the
 // model shader's register peak (GTX 1050, c1m2 foliage: about 2 ms of the opaque renderables, same result).
 bool Probe_Decode( float3 positionWS, float3 normalWS, out ProbeSH sh, out bool brickResident )
@@ -98,9 +110,10 @@ bool Probe_Decode( float3 positionWS, float3 normalWS, out ProbeSH sh, out bool 
 		[branch] if ( slot != 0xffffffffu )
 		{
 			brickResident = true;
+			float stepSize;
+			float3 local = Probe_Local( grid, brick, slot, stepSize );
 			uint3 atlasBricks = cProbeAtlasBricks.xyz;
 			uint3 atlasBrick = uint3( slot % atlasBricks.x, ( slot / atlasBricks.x ) % atlasBricks.y, slot / ( atlasBricks.x * atlasBricks.y ) );
-			float3 local = clamp( grid - brick * 4.0, 0.0, 4.0 );
 			uint3 base = uint3( min( floor( local ), 3.0 ) );
 			float3 fraction = local - float3( base );
 			uint3 atlasBase = atlasBrick * 5u;
@@ -109,9 +122,9 @@ bool Probe_Decode( float3 positionWS, float3 normalWS, out ProbeSH sh, out bool 
 			[loop] for ( uint corner = 0; corner < 8; ++corner )
 			{
 				const uint3 offset = uint3( corner & 1u, ( corner >> 1u ) & 1u, corner >> 2u );
-				const float3 cornerGrid = brick * 4.0 + float3( base + offset );
+				const float3 delta = fraction - float3( offset );
 				const uint freeDistance = ProbeFreeDistance.Load( int4( atlasBase + base + offset, 0 ) );
-				if ( Probe_FreeVisible( freeDistance, grid - cornerGrid ) )
+				if ( Probe_FreeVisible( freeDistance, delta ) )
 					visibleMask |= 1u << corner;
 			}
 			const bool allVisible = visibleMask == 0xFFu;
@@ -215,7 +228,7 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 	const float3 normal = Probe_QuadSum( normalWS ) * 0.25;
 	const float3 toEye = Probe_QuadSum( toEyeWS ) * 0.25;
 	const float eyeDistance = length( toEye );
-	const float3 retry = eyeDistance > 0.0 ? toEye * min( 0.5, 1.0 / ( eyeDistance * cProbeOrigin.w ) ) * cProbeOrigin.w : 0.0;
+	float retryStep = 1.0;
 	float3 grid = ( position + normal * cProbeAtlas.w - cProbeOrigin.xyz ) * cProbeOrigin.w;
 	[loop] for ( uint attempt = 0; attempt < 2; ++attempt )
 	{
@@ -227,9 +240,10 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 			[branch] if ( slot != 0xffffffffu )
 			{
 				brickResident = true;
+				float stepSize;
+				float3 local = Probe_Local( grid, brick, slot, stepSize );
 				uint3 atlasBricks = cProbeAtlasBricks.xyz;
 				uint3 atlasBrick = uint3( slot % atlasBricks.x, ( slot / atlasBricks.x ) % atlasBricks.y, slot / ( atlasBricks.x * atlasBricks.y ) );
-				float3 local = clamp( grid - brick * 4.0, 0.0, 4.0 );
 				uint3 base = uint3( min( floor( local ), 3.0 ) );
 				float3 fraction = local - float3( base );
 				uint3 atlasBase = atlasBrick * 5u;
@@ -238,12 +252,13 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 				{
 					const uint corner = 2u * quadLane + k;
 					const uint3 offset = uint3( corner & 1u, ( corner >> 1u ) & 1u, corner >> 2u );
-					const float3 cornerGrid = brick * 4.0 + float3( base + offset );
+					const float3 delta = fraction - float3( offset );
 					const uint freeDistance = ProbeFreeDistance.Load( int4( atlasBase + base + offset, 0 ) );
-					if ( Probe_FreeVisible( freeDistance, grid - cornerGrid ) )
+					if ( Probe_FreeVisible( freeDistance, delta ) )
 						laneMask |= 1u << k;
 				}
 				const uint visibleMask = Probe_QuadOr( laneMask << ( 2u * quadLane ) );
+				retryStep = stepSize;
 				blocked = visibleMask == 0;
 				float3 uvw = ( float3( atlasBase ) + local + 0.5 ) * cProbeAtlas.xyz;
 				[branch] if ( visibleMask == 0xFFu )
@@ -311,7 +326,7 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 		// Quad-uniform: the brick, the cell and the mask are the quad's.
 		if ( !blocked || eyeDistance <= 0.0 )
 			break;
-		grid += retry;
+		grid += toEye * min( 0.5 * cProbeOrigin.w, retryStep / eyeDistance );
 	}
 	return covered;
 }

@@ -261,6 +261,7 @@ struct MapAssets
 	std::unique_ptr<uint8[]> hlightBytes, probeBytes;
 	hlight::FileViewV7 file{};
 	hprobe::FileView probeFile{};
+	hprobe::GridStorage probeStorage;
 	bool valid = false, probeValid = false;
 	char error[512] = {}, probeReason[sizeof( DX12HighresMapStatus::probeError )] = {};
 
@@ -289,7 +290,8 @@ std::shared_ptr<const MapAssets> BuildAssets( BspFile &bsp, const PakMember ( &m
 	else if ( !ReadPakMember( bsp, members[1], assets->probeBytes ) )
 		V_snprintf( assets->probeReason, sizeof( assets->probeReason ), "%s is missing from the .light pak; rebake with -restir_shadowmaps", probePath );
 	else
-		assets->probeValid = hprobe::ValidateFileV4( assets->probeBytes.get(), members[1].uncompressedBytes, assets->probeFile, assets->probeReason, sizeof( assets->probeReason ) ) &&
+		assets->probeValid = hprobe::ValidateFile( assets->probeBytes.get(), members[1].uncompressedBytes,
+		                         assets->probeFile, assets->probeReason, sizeof( assets->probeReason ), assets->probeStorage ) &&
 		    hprobe::ValidatePair( assets->probeFile, assets->file, assets->probeReason, sizeof( assets->probeReason ) );
 	if ( !assets->probeValid )
 	{
@@ -521,7 +523,7 @@ void BufferView( ID3D12Device *device, ID3D12Resource *resource, uint32 count, u
 	device->CreateShaderResourceView( resource, &desc, dst );
 }
 
-// Dense ambient probes: one-mip 3D textures in the order of the t0..t9 space-4 table (R32_UINT indirection,
+// Adaptive ambient probes: one-mip 3D textures in the order of the t0..t9 space-4 table (R32_UINT indirection,
 // R11G11B10_FLOAT DC, six RGBA8_SNORM band textures, R8_UNORM validity, R32_UINT free distance). The format
 // literals of hprobe_bsp.h are DXGI_FORMAT values.
 COMPILE_TIME_ASSERT( hprobe::kR11G11B10Float == uint32( DXGI_FORMAT_R11G11B10_FLOAT ) && hprobe::kRGBA8Snorm == uint32( DXGI_FORMAT_R8G8B8A8_SNORM ) &&
@@ -712,8 +714,8 @@ struct CHighresLightmapsDX12::Impl
 	D3D12_RESOURCE_STATES debugZState = D3D12_RESOURCE_STATE_COPY_DEST;
 	int debugWidth = 0, debugHeight = 0;
 
-	// Dense ambient probes (maps/<name>.hprobe beside the .hlight in the pak): the selected mode's CPU asset lives with the
-	// map; the nine textures become resident on the first PBR probe consumer draw and are dropped with the device.
+	// Adaptive ambient probes (maps/<name>.hprobe beside the .hlight in the pak): the selected mode's CPU asset lives with the
+	// map; the ten textures become resident on the first PBR probe consumer draw and are dropped with the device.
 	hprobe::FileView probeFile{};
 	const hprobe::ModeView *probeMode = nullptr;
 	Texture3D probeTextures[DX12_PROBE_TABLE_COUNT];
@@ -728,6 +730,9 @@ struct CHighresLightmapsDX12::Impl
 	// brick to its GPU atlas slot or hlight::kMissing (Probe_Decode then uses the engine ambient cube). Each submission
 	// uploads a bounded number of the bricks nearest the camera into slots whose bricks are no longer wanted.
 	bool probeStreaming = false;
+	int32 probeCluster = -2;
+	uint32 probeAlignment = 1;
+	CUtlVector<uint8> probePvs, probeVisibility;       // per-slot box visibility cached for this cluster
 	std::vector<uint32> probeCellOf;                   // asset slot -> indirection cell
 	std::vector<uint32> probeGpuSlotOf;                // asset slot -> GPU slot or kMissing
 	std::vector<uint32> probeDiskOf;                   // GPU slot -> asset slot or kMissing
@@ -837,6 +842,15 @@ struct CHighresLightmapsDX12::Impl
 		status.gpuBytes = 0;
 	}
 
+	static IVEngineServer *ProbeBsp()
+	{
+		static CreateInterfaceFn factory = Sys_GetFactory( "engine" );
+		static auto *bsp = factory ? static_cast<IVEngineServer *>( factory( INTERFACEVERSION_VENGINESERVER,
+		                                 nullptr ) ) :
+		                             nullptr;
+		return bsp;
+	}
+
 	void IndexDebugProbes( IVEngineServer &bsp )
 	{
 		const auto &g = *probeMode->grid;
@@ -844,21 +858,26 @@ struct CHighresLightmapsDX12::Impl
 		debugPvs.SetCount( bsp.GetPVSForCluster( 0, 0, nullptr ) );
 		debugClusters.SetCount( debugPvs.Count() * 8 );
 
-		// Sweep in ascending Z, so a single XY plane of stamps collapses all duplicates (including edges
-		// and corners), without discarding a boundary probe just because an adjacent brick is missing.
+		// Sweep finest-grid planes. A coarse leaf contributes only at multiples of its spacing,
+		// including its high face. One plane of stamps deduplicates same- and mixed-level edges.
 		const uint32 nx = g.brickDims[0], ny = g.brickDims[1], cells = hprobe::kBrickCells;
 		const uint32 width = nx * cells + 1;
 		CUtlVector<uint16> stamps;
 		stamps.SetCount( width * ( ny * cells + 1 ) );
 		stamps.FillWithValue( 0 );
 		for ( uint32 bz = 0; bz < g.brickDims[2]; ++bz )
-			for ( uint32 lz = 0; lz < hprobe::kBrickProbes; ++lz )
+			for ( uint32 dz = 0; dz <= cells; ++dz )
 				for ( uint32 by = 0; by < ny; ++by )
 					for ( uint32 bx = 0; bx < nx; ++bx )
 					{
-						const uint32 slot = probeMode->indirection[bx + nx * ( by + ny * bz )];
-						if ( slot == hlight::kMissing )
+						const uint32 entry = probeMode->indirection[bx + nx * ( by + ny * bz )];
+						if ( entry == hlight::kMissing )
 							continue;
+						const uint32 slot = hprobe::BrickSlot( entry ), side = 1u << hprobe::BrickLevel( entry );
+						const uint32 localZ = bz % side * cells + dz;
+						if ( bx % side || by % side || localZ % side || ( dz == cells && localZ < cells * side ) )
+							continue;
+						const uint32 lz = localZ / side;
 						for ( uint32 ly = 0; ly < hprobe::kBrickProbes; ++ly )
 						{
 							const uint32 base = hprobe::TexelIndex( g, slot, 0, ly, lz );
@@ -866,7 +885,8 @@ struct CHighresLightmapsDX12::Impl
 							{
 								if ( !probeMode->validity[base + lx] )
 									continue;
-								const uint32 x = bx * cells + lx, y = by * cells + ly, z = bz * cells + lz;
+								const uint32 x = bx * cells + lx * side, y = by * cells + ly * side;
+								const uint32 z = bz * cells + dz;
 								uint16 &stamp = stamps[x + width * y];
 								if ( stamp == z + 1 )
 									continue;
@@ -874,7 +894,7 @@ struct CHighresLightmapsDX12::Impl
 								const Vector pos( g.origin[0] + float( x ) * g.spacing,
 								    g.origin[1] + float( y ) * g.spacing, g.origin[2] + float( z ) * g.spacing );
 								const int cluster = bsp.GetClusterForOrigin( pos );
-								if ( cluster >= 0 )
+								if ( cluster >= 0 && cluster < debugClusters.Count() )
 								{
 									auto &points = debugClusters[cluster];
 									DebugProbe &probe = points[points.AddToTail()];
@@ -1038,6 +1058,10 @@ struct CHighresLightmapsDX12::Impl
 		probeTableFence = probeRetainedFence = probeConstantsFence = 0;
 		probeConstantsAddress = 0;
 		probeStreaming = false;
+		probeAlignment = 1;
+		probeCluster = -2;
+		probePvs.Purge();
+		probeVisibility.Purge();
 		probeCellOf.clear();
 		probeGpuSlotOf.clear();
 		probeDiskOf.clear();
@@ -1378,11 +1402,15 @@ struct CHighresLightmapsDX12::Impl
 		const uint64 available = fitSmallAdapter ?
 		    std::max( uint64( 32 ) << 20, headroom > lateViewBytes ? headroom - lateViewBytes : 0 ) :
 		    std::max( uint64( 32 ) << 20, headroom );
-		if ( known && ( ( fitSmallAdapter && required > available ) || usage + required > budget / 4 * 3 ) )
+		const bool forceStream = CommandLine() && CommandLine()->CheckParm( "-dx12streamprobes" );
+		if ( forceStream || ( known && ( ( fitSmallAdapter && required > available ) || usage + required > budget / 4 * 3 ) ) )
 		{
-			const uint64 pool = std::min( uint64( 256 ) << 20, available );
+			const uint64 pool = forceStream ? uint64( 32 ) << 20 : std::min( uint64( 256 ) << 20, available );
+			// The shader needs no box-origin adjustment when the window is aligned to the coarsest leaf.
+			// Pad the last window with missing cells if an asset ends mid-alignment.
+			probeAlignment = probeFile.header->version == hprobe::kUniformVersion ? 1 : 8;
 			for ( uint32 axis = 0; axis < 3; ++axis )
-				indirectionDims[axis] = std::min<uint32>( g.brickDims[axis], 2 * uint32( kProbeStreamRadiusBricks ) + 1 );
+				indirectionDims[axis] = std::min( g.brickDims[axis], 2 * uint32( kProbeStreamRadiusBricks ) + probeAlignment );
 			capacity = uint32( std::min<uint64>( g.brickCount, pool / ( uint64( hprobe::kBrickProbes * hprobe::kBrickProbes * hprobe::kBrickProbes ) * hprobe::kBytesPerProbe ) ) );
 			for ( ;; )
 			{
@@ -1394,7 +1422,7 @@ struct CHighresLightmapsDX12::Impl
 			}
 			if ( capacity )
 				capacity = std::min( g.brickCount, atlasBricks[0] * atlasBricks[1] * atlasBricks[2] );
-			if ( capacity < kProbeStreamMinBricks )
+			if ( capacity < std::min( kProbeStreamMinBricks, g.brickCount ) )
 			{
 				V_snprintf( failureText, sizeof( failureText ), "%.0f MiB grid does not fit the adapter budget and its %.0f MiB indirection leaves no streaming pool (%.0f of %.0f MiB in use)",
 				    required / 1048576.0, textureBytes( DX12_PROBE_T_INDIRECTION, atlasBricks, indirectionDims ) / 1048576.0,
@@ -1450,8 +1478,16 @@ struct CHighresLightmapsDX12::Impl
 			const uint64 gridCells = uint64( g.brickDims[0] ) * g.brickDims[1] * g.brickDims[2];
 			probeCellOf.assign( g.brickCount, hlight::kMissing );
 			for ( uint64 cell = 0; cell < gridCells; ++cell )
-				if ( probeMode->indirection[cell] != hlight::kMissing )
-					probeCellOf[probeMode->indirection[cell]] = uint32( cell );
+			{
+				const uint32 entry = probeMode->indirection[cell];
+				if ( entry != hlight::kMissing && probeCellOf[hprobe::BrickSlot( entry )] == hlight::kMissing )
+					probeCellOf[hprobe::BrickSlot( entry )] = uint32( cell );
+			}
+			if ( auto *bsp = ProbeBsp() )
+				probePvs.SetCount( bsp->GetPVSForCluster( 0, 0, nullptr ) );
+			probeVisibility.SetCount( g.brickCount );
+			probeVisibility.FillWithValue( 0 );
+			probeOrder.reserve( std::min( uint64( g.brickCount ), cells ) );
 			probeGpuSlotOf.assign( g.brickCount, hlight::kMissing );
 			probeDiskOf.assign( capacity, hlight::kMissing );
 			probeWanted.assign( g.brickCount, 0 );
@@ -1525,12 +1561,25 @@ struct CHighresLightmapsDX12::Impl
 			    kind, camera[0], camera[1], camera[2], probeRadiusCount, probeWantedCount, resident, uint32( probeDiskOf.size() ),
 			    farthest, farthest * brickSize );
 		};
-		if ( memcmp( camera, probeCameraBrick, sizeof( camera ) ) )
+		auto *bsp = ProbeBsp();
+		const int cluster = probePvs.Count() ? bsp->GetClusterForOrigin( Vector( eye[0], eye[1], eye[2] ) ) : -1;
+		if ( cluster != probeCluster || memcmp( camera, probeCameraBrick, sizeof( camera ) ) )
 		{
+			if ( cluster != probeCluster )
+			{
+				probeCluster = cluster;
+				probeVisibility.FillWithValue( 0 );
+				if ( cluster >= 0 )
+					bsp->GetPVSForCluster( cluster, probePvs.Count(), probePvs.Base() );
+			}
 			memcpy( probeCameraBrick, camera, sizeof( camera ) );
 			int32 boxLo[3];
 			for ( uint32 axis = 0; axis < 3; ++axis )
-				boxLo[axis] = std::max( 0, std::min( camera[axis] - kProbeStreamRadiusBricks, int32( g.brickDims[axis] ) - int32( probeBoxDims[axis] ) ) );
+			{
+				const int32 mask = int32( probeAlignment ) - 1;
+				const int32 last = ( int32( g.brickDims[axis] - probeBoxDims[axis] ) + mask ) & ~mask;
+				boxLo[axis] = std::max( 0, std::min( ( camera[axis] - kProbeStreamRadiusBricks ) & ~mask, last ) );
+			}
 			if ( memcmp( boxLo, probeBoxLo, sizeof( boxLo ) ) )
 			{
 				memcpy( probeBoxLo, boxLo, sizeof( boxLo ) );
@@ -1542,7 +1591,9 @@ struct CHighresLightmapsDX12::Impl
 						{
 							const uint64 cell = uint64( probeBoxLo[0] ) + uint64( g.brickDims[0] ) * ( uint64( probeBoxLo[1] ) + uint64( g.brickDims[1] ) * uint64( probeBoxLo[2] ) ) +
 							    uint64( x ) + uint64( g.brickDims[0] ) * ( uint64( y ) + uint64( g.brickDims[1] ) * uint64( z ) );
-							probeBoxSlots[( size_t( z ) * by + y ) * bx + x] = probeMode->indirection[cell];
+							const bool inside = x + boxLo[0] < g.brickDims[0] && y + boxLo[1] < g.brickDims[1] &&
+							    z + boxLo[2] < g.brickDims[2];
+							probeBoxSlots[( size_t( z ) * by + y ) * bx + x] = inside ? probeMode->indirection[cell] : hlight::kMissing;
 						}
 				probeIndirectionDirty = true;
 				probeConstantsFence = 0; // cProbeOrigin and cProbeBricks follow the box
@@ -1560,11 +1611,38 @@ struct CHighresLightmapsDX12::Impl
 				for ( int32 y = lo[1]; y <= hi[1]; ++y )
 					for ( int32 x = lo[0]; x <= hi[0]; ++x )
 					{
-						const uint32 slot = probeMode->indirection[uint64( x ) + uint64( g.brickDims[0] ) * ( uint64( y ) + uint64( g.brickDims[1] ) * uint64( z ) )];
-						if ( slot == hlight::kMissing )
+						const uint32 entry = probeMode->indirection[x + g.brickDims[0] * ( y + g.brickDims[1] * z )];
+						if ( entry == hlight::kMissing )
 							continue;
-						const int32 dx = x - camera[0], dy = y - camera[1], dz = z - camera[2];
-						probeOrder.emplace_back( uint32( dx * dx + dy * dy + dz * dz ), slot );
+						// Only the lowest cell of the intersection contributes, even for a partial coarse leaf.
+						const int32 side = 1 << hprobe::BrickLevel( entry );
+						if ( ( x > lo[0] && x % side ) || ( y > lo[1] && y % side ) || ( z > lo[2] && z % side ) )
+							continue;
+						const uint32 slot = hprobe::BrickSlot( entry );
+						const int32 origin[3] = { x - x % side, y - y % side, z - z % side };
+						uint32 priority = 0;
+						for ( int a = 0; a < 3; ++a )
+						{
+							const int delta = std::max( 0, std::max( origin[a] - camera[a], camera[a] - origin[a] - side + 1 ) );
+							priority += delta * delta;
+						}
+						if ( cluster >= 0 && priority > 1 )
+						{
+							uint8 &visibility = probeVisibility[slot];
+							if ( !visibility )
+							{
+								Vector mins, maxs;
+								for ( int a = 0; a < 3; ++a )
+								{
+									mins[a] = g.origin[a] + origin[a] * brickSize;
+									maxs[a] = mins[a] + side * brickSize;
+								}
+								visibility = bsp->CheckBoxInPVS( mins, maxs, probePvs.Base(), probePvs.Count() ) ? 1 : 2;
+							}
+							if ( visibility == 2 )
+								priority |= 0x80000000u; // non-PVS prefetch only after visible leaves
+						}
+						probeOrder.emplace_back( priority, slot );
 					}
 			probeRadiusCount = uint32( probeOrder.size() );
 			if ( probeOrder.size() > probeDiskOf.size() )
@@ -1688,7 +1766,8 @@ struct CHighresLightmapsDX12::Impl
 					for ( uint32 x = 0; x < bx; ++x )
 					{
 						const uint32 slot = probeBoxSlots[( size_t( z ) * by + y ) * bx + x];
-						const uint32 value = slot == hlight::kMissing ? hlight::kMissing : probeGpuSlotOf[slot];
+						const uint32 gpu = slot == hlight::kMissing ? hlight::kMissing : probeGpuSlotOf[hprobe::BrickSlot( slot )];
+						const uint32 value = gpu == hlight::kMissing ? gpu : hprobe::BrickEntry( gpu, hprobe::BrickLevel( slot ) );
 						memcpy( probeIndirectionStaging.data() + ( size_t( z ) * by + y ) * rowPitch + size_t( x ) * 4, &value, 4 );
 					}
 			ID3D12Resource *upload = nullptr;
@@ -3035,9 +3114,9 @@ void CHighresLightmapsDX12::DrawProbeDebug( const Vector &eye, const VMatrix &wo
 		s.debugMissing = true;
 		return;
 	}
-	// These two engine queries use the shared collision BSP, not server entities or connected-player visibility.
-	static CreateInterfaceFn factory = Sys_GetFactory( "engine" );
-	static auto *bsp = static_cast<IVEngineServer *>( factory( INTERFACEVERSION_VENGINESERVER, nullptr ) );
+	auto *bsp = Impl::ProbeBsp();
+	if ( !bsp )
+		return;
 	const int cluster = bsp->GetClusterForOrigin( eye );
 	if ( cluster != s.debugCluster )
 	{

@@ -157,19 +157,17 @@ bool Append(CUtlVector<byte> &out, const void *data, uint64 count, uint64 &offse
 // The grid section is written straight from the vectors: one aligned section, no staging copy of the grid.
 bool AppendProbeGrid(CUtlVector<byte> &out, const ReSTIRAmbientProbeGrid &g, uint64 &offset)
 {
-    const uint64 start = (uint64(out.Count())+15)&~uint64(15), bytes = hprobe::GridBytes(g.grid);
-    if (start+bytes > hlight::kMaxFileBytes) return FailSize("probe asset",start+bytes);
+	const uint64 start = ( uint64( out.Count() ) + 15 ) & ~uint64( 15 ), bytes = g.Bytes();
+	if (start+bytes > hlight::kMaxFileBytes) return FailSize("probe asset",start+bytes);
     if (!ReSTIR_EnsureByteCapacity(out,start+bytes)) return Fail("probe asset byte capacity exceeds signed limit");
     const int old = out.Count(); out.SetCountNonDestructively((int)(start+bytes));
     memset(out.Base()+old,0,(size_t)(start-old));
     byte *at = out.Base()+start;
     memcpy(at,&g.grid,sizeof(g.grid)); at += sizeof(g.grid);
-    memcpy(at,g.indirection.Base(),g.indirection.Count()*sizeof(uint32)); at += g.indirection.Count()*sizeof(uint32);
-    memcpy(at,g.dc.Base(),g.dc.Count()*sizeof(uint32)); at += g.dc.Count()*sizeof(uint32);
-    memcpy(at,g.bands.Base(),g.bands.Count()); at += g.bands.Count();
-    memcpy(at,g.validity.Base(),g.validity.Count()); at += g.validity.Count();
-    memcpy(at,g.freeDistance.Base(),g.freeDistance.Count()*sizeof(uint32));
-    offset = start; return true;
+	const size_t leafBytes = g.leaves.Count() * sizeof( hprobe::LeafDisk );
+	memcpy( at, g.leaves.Base(), leafBytes );
+	memcpy( at + leafBytes, g.probes.Base(), g.probes.Count() * sizeof( hprobe::ProbeDisk ) );
+	offset = start; return true;
 }
 // The .hprobe pak member: the grid of the single mode, bound to that exact .hlight by its CRC and the mode's identity.
 bool BuildProbeAsset(const hlight::FileViewV7 &lightmaps, CUtlVector<byte> &file)
@@ -177,9 +175,9 @@ bool BuildProbeAsset(const hlight::FileViewV7 &lightmaps, CUtlVector<byte> &file
     const ModeStorage &m = s_Storage;
     if (!m.probesCaptured) return Fail("ambient probe grid was not captured");
     uint64 fileBytes = sizeof(hprobe::FileHeader);
-    if (!ReSTIR_AddByteSectionSize(fileBytes,sizeof(hprobe::ModeDisk)) ||
-        !ReSTIR_AddByteSectionSize(fileBytes,hprobe::GridBytes(m.probes.grid)))
-        return Fail("probe asset exceeds the signed pak member limit");
+	if ( !ReSTIR_AddByteSectionSize( fileBytes, sizeof( hprobe::ModeDisk ) ) ||
+	    !ReSTIR_AddByteSectionSize( fileBytes, m.probes.Bytes() ) )
+		return Fail("probe asset exceeds the signed pak member limit");
     hprobe::FileHeader header; memset(&header,0,sizeof(header));
     header.magic = hprobe::kMagic; header.version = hprobe::kVersion; header.headerBytes = sizeof(header);
     header.endian = hprobe::kEndian; header.hlightCRC32 = lightmaps.header->crc32; header.modeCount = 1;
@@ -196,9 +194,11 @@ bool BuildProbeAsset(const hlight::FileViewV7 &lightmaps, CUtlVector<byte> &file
     header.fileBytes = file.Count(); memcpy(file.Base(),&header,sizeof(header));
     reinterpret_cast<hprobe::FileHeader *>(file.Base())->crc32 = hprobe::FileCRC32(file.Base(),file.Count());
     hprobe::FileView probes; char error[256];
-    if (!hprobe::ValidateFileV4(file.Base(),file.Count(),probes,error,sizeof(error)) ||
-        !hprobe::ValidatePair(probes,lightmaps,error,sizeof(error))) return Fail(error);
-    return true;
+	hprobe::GridStorage storage;
+	if ( !hprobe::ValidateFile( file.Base(), file.Count(), probes, error, sizeof( error ), storage ) ||
+	    !hprobe::ValidatePair( probes, lightmaps, error, sizeof( error ) ) )
+		return Fail( error );
+	return true;
 }
 // One lump of a v19-v21 BSP file exactly as the engine's lump loader hands it to its consumers: the stored bytes,
 // LZMA-decoded when the lump is compressed, from the LDR stand-in on a map without HDR lighting (kShadowMapLdrStandIns).

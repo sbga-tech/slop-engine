@@ -1,9 +1,10 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
-// Dense SH-L2 ambient probe grid for VRAD ReSTIR (public/hprobe_bsp.h). A probe is the same quantity as a leaf
+// Adaptive SH-L2 ambient probe grid for VRAD ReSTIR (public/hprobe_bsp.h). A probe is the same quantity as a leaf
 // ambient cube (cosine-convolved radiance in the engine's linear cube units) with a directional basis, so it folds
 // in the same sources: the full-source lightmap gather and material emitters (restir_probe_sh.comp) and the
 // INAMBIENTCUBE surface worldlights (as ReSTIR_ComputeLeafAmbientLighting).
 
+#include <algorithm>
 #include <DirectXPackedVector.h> // before the Source headers: they define min/max macros
 #include "ambient_probes.h"
 #include "ambient_cube.h"
@@ -17,7 +18,6 @@ namespace
 {
 const int PROBE_CHUNK = 65536;			// probes per GPU batch
 const int RAY_CHUNK = 1 << 20;			// worldlight visibility rays per GPU batch
-const int PROBES_PER_BRICK = hprobe::kBrickProbes * hprobe::kBrickProbes * hprobe::kBrickProbes;
 const int RING_DIRECTIONS = 128;
 const int SELF_CHECK_PROBES = 256;
 enum { PROBE_INVALID, PROBE_VALID, PROBE_DILATED };
@@ -77,35 +77,98 @@ ReSTIRGpuRay MakeRay( const Vector &origin, const Vector &delta )
 	return ray;
 }
 
-// The grid layout and brick allocation: CPU only, so the budget is known from the scene before any GPU work.
+// Each level has its own lattice: distance nibbles are conservative only for that spacing.
+struct Brick
+{
+	uint32 x, y, z, level; // aligned origin in finest brick cells
+
+	uint32 Address() const { return x | ( y << 10 ) | ( z << 20 ) | ( level << 30 ); }
+
+	Brick Child( uint32 i ) const
+	{
+		const uint32 step = 1u << ( level - 1 );
+		return { x + ( i & 1 ) * step, y + ( ( i >> 1 ) & 1 ) * step, z + ( i >> 2 ) * step, level - 1 };
+	}
+};
+
 struct ProbePlan
 {
 	const ReSTIROptions &options;
 	const ReSTIRScene &scene;
-	hprobe::GridDisk grid;
-	CUtlVector<uint32> indirection;			// per brick cell: slot or hlight::kMissing
-	ProbePlan( const ReSTIROptions &o, const ReSTIRScene &s ) : options( o ), scene( s )
+	hprobe::GridDisk grid{};
+	CUtlVector<Brick> roots;
+	CUtlVector<uint8> open;
+	uint32 rootLevel = 0;
+
+	ProbePlan( const ReSTIROptions &o, const ReSTIRScene &s ) : options( o ), scene( s ) {}
+
+	uint32 Cell( uint32 x, uint32 y, uint32 z ) const
 	{
-		memset( &grid, 0, sizeof( grid ) );
+		return x + grid.brickDims[0] * ( y + grid.brickDims[1] * z );
+	}
+
+	bool IntersectsAir( const Brick &brick ) const
+	{
+		if ( !open.Count() )
+			return true;
+		const uint32 side = 1u << brick.level;
+		for ( uint32 z = 0; z < side; ++z )
+			for ( uint32 y = 0; y < side; ++y )
+				if ( memchr( open.Base() + Cell( brick.x, brick.y + y, brick.z + z ), 1, side ) )
+					return true;
+		return false;
 	}
 };
 
+struct Leaf
+{
+	Brick brick;
+	int probe[125];
+	int center[64];
+	bool split;
+};
+
+struct Candidate
+{
+	float score;
+	int index;
+
+	bool operator<( const Candidate &other ) const
+	{
+		return score != other.score ? score < other.score : index > other.index;
+	}
+};
 struct ProbeBuild : ProbePlan
 {
 	CReSTIRVulkanDevice &device;
-	CUtlVector<int> texelProbe;				// [slot * 125 + (lz * 5 + ly) * 5 + lx] -> unique probe
-	CUtlHashtable<uint64, int> probeIds;	// ix | iy << 21 | iz << 42 -> unique probe
+	CUtlVector<Leaf> nodes;
+	CUtlVector<Candidate> heap;
+	CUtlHashtable<uint64, int> probeIds;
 	CUtlVector<uint64> keys;
 	CUtlVector<Vector> positions;
-	CUtlVector<uint8> state;
-	CUtlVector<uint32> freeDistance;			// six conservative 4-bit distances, +x,-x,+y,-y,+z,-z
+	CUtlVector<uint8> state, references;
+	CUtlVector<uint32> freeDistance;
 	CUtlVector<ProbeSh> sh;
-	int validCount, dilatedCount, deringedCount;
+	int unique = 0, leaves = 0, validCount = 0, dilatedCount = 0, deringedCount = 0;
+
 	ProbeBuild( const ReSTIROptions &o, const ReSTIRScene &s, CReSTIRVulkanDevice &d )
-		: ProbePlan( o, s ), device( d ), validCount( 0 ), dilatedCount( 0 ), deringedCount( 0 )
-	{
-	}
+	    : ProbePlan( o, s ), device( d ) {}
+
+	float Spacing( int probe ) const { return grid.spacing * float( 1u << ( keys[probe] >> 60 ) ); }
 };
+
+uint64 AssetBytes( uint32 leaves, uint32 unique )
+{
+	return sizeof( hprobe::FileHeader ) + sizeof( hprobe::ModeDisk ) + hprobe::PackedBytes( leaves, unique );
+}
+
+bool FitsExpanded( hprobe::GridDisk g, uint32 count )
+{
+	if ( count > hprobe::kMaxBricks )
+		return false;
+	hprobe::PackedAtlas( count, g.atlasBricks );
+	return hprobe::GridBytes( g ) <= ( uint64( 2047 ) << 20 );
+}
 
 bool OverBudget( const ProbePlan &b, uint64 bytes )
 {
@@ -132,8 +195,10 @@ void AddBox( CUtlVector<int> &delta, int sx, int sy, const int lo[3], const int 
 bool PlanGrid( ProbePlan &b )
 {
 	hprobe::GridDisk &g = b.grid;
-	const float brickEdge = float( b.options.ambientGridSpacing ) * hprobe::kBrickCells;
-	g.spacing = float( b.options.ambientGridSpacing );
+	const float brickEdge = float( b.options.ambientGridMax ) * hprobe::kBrickCells;
+	g.spacing = float( b.options.ambientGridMin );
+	while ( ( b.options.ambientGridMin << b.rootLevel ) < b.options.ambientGridMax )
+		++b.rootLevel;
 	g.reach = b.options.ambientGridReach;
 	g.dcFormat = hprobe::kR11G11B10Float;
 	g.bandFormat = hprobe::kRGBA8Snorm;
@@ -143,13 +208,42 @@ bool PlanGrid( ProbePlan &b )
 	{
 		g.origin[axis] = floorf( dmodels[0].mins[axis] / brickEdge - 1.0f ) * brickEdge;
 		const float bricks = ceilf( ( dmodels[0].maxs[axis] - g.origin[axis] ) / brickEdge ) + 1.0f;
-		if ( bricks > float( hprobe::kMaxBricksPerAxis ) )
+		if ( bricks > float( hprobe::kMaxBricksPerAxis >> b.rootLevel ) )
 			return Fail( "ambient grid exceeds 1024 bricks per axis; raise -restir_ambientgrid" );
-		g.brickDims[axis] = (uint32)bricks;
+		g.brickDims[axis] = uint32( bricks ) << b.rootLevel;
 	}
-	if ( OverBudget( b, hprobe::IndirectionCount( g ) * 4 ) )
-		return false;
+	if ( !FitsExpanded( g, 1 ) )
+		return Fail( "ambient grid indirection too large; raise -restir_ambientgrid_min" );
 	return true;
+}
+
+// Intersect growth with the union of open BSP clusters, never just one camera's PVS. The leaf bounds
+// are conservative; keep a one-probe halo for biased lookups and maps without visibility data.
+void MarkAir( ProbePlan &b )
+{
+	const auto &g = b.grid;
+	if ( !b.options.ambientGridAdaptive || !g.reach )
+		return;
+	b.open.SetCount( int( hprobe::IndirectionCount( g ) ) );
+	b.open.FillWithValue( 0 );
+	for ( int i = 0; i < numleafs; ++i )
+	{
+		const dleaf_t &leaf = dleafs[i];
+		if ( ( leaf.contents & CONTENTS_SOLID ) || ( visdatasize && leaf.cluster < 0 ) )
+			continue;
+		int lo[3], hi[3];
+		for ( int a = 0; a < 3; ++a )
+		{
+			const float edge = g.spacing * hprobe::kBrickCells;
+			lo[a] = MAX( 0, int( floorf( ( leaf.mins[a] - g.spacing - g.origin[a] ) / edge ) ) );
+			hi[a] = MIN( int( g.brickDims[a] ) - 1, int( floorf( ( leaf.maxs[a] + g.spacing - g.origin[a] ) / edge ) ) );
+		}
+		if ( hi[0] < lo[0] )
+			continue;
+		for ( int z = lo[2]; z <= hi[2]; ++z )
+			for ( int y = lo[1]; y <= hi[1]; ++y )
+				memset( b.open.Base() + b.Cell( lo[0], y, z ), 1, hi[0] - lo[0] + 1 );
+	}
 }
 
 // A brick is allocated iff it intersects the AABB, dilated by reach, of a lit world or static prop triangle.
@@ -157,9 +251,12 @@ bool PlanGrid( ProbePlan &b )
 bool AllocateBricks( ProbePlan &b )
 {
 	hprobe::GridDisk &g = b.grid;
-	const int dims[3] = { (int)g.brickDims[0], (int)g.brickDims[1], (int)g.brickDims[2] };
+	MarkAir( b );
+	int dims[3];
+	for ( int a = 0; a < 3; ++a )
+		dims[a] = int( g.brickDims[a] >> b.rootLevel );
 	const int sx = dims[0] + 1, sy = dims[1] + 1, sz = dims[2] + 1;
-	const float brickEdge = g.spacing * hprobe::kBrickCells, reach = float( g.reach );
+	const float brickEdge = float( b.options.ambientGridMax ) * hprobe::kBrickCells, reach = float( g.reach );
 	CUtlVector<int> covered;
 	covered.SetCount( sx * sy * sz );
 	memset( covered.Base(), 0, covered.Count() * sizeof( int ) );
@@ -196,55 +293,90 @@ bool AllocateBricks( ProbePlan &b )
 			for ( int x = 0; x < sx; ++x )
 				covered[x + sx * ( y + sy * z )] += covered[x + sx * ( y + sy * ( z - 1 ) )];
 
-	b.indirection.SetCount( dims[0] * dims[1] * dims[2] );
-	uint32 slots = 0;
+	const uint32 side = 1u << b.rootLevel;
 	for ( int z = 0; z < dims[2]; ++z )
 		for ( int y = 0; y < dims[1]; ++y )
 			for ( int x = 0; x < dims[0]; ++x )
-				b.indirection[x + dims[0] * ( y + dims[1] * z )] =
-					( g.reach == 0 || covered[x + sx * ( y + sy * z )] > 0 ) ? slots++ : hlight::kMissing;
-	if ( !slots )
+			{
+				if ( g.reach && !covered[x + sx * ( y + sy * z )] )
+					continue;
+				const Brick brick = { x * side, y * side, z * side, b.rootLevel };
+				if ( b.IntersectsAir( brick ) )
+					b.roots.AddToTail( brick );
+			}
+	const uint32 count = b.roots.Count();
+	if ( !count )
 		return Fail( "ambient grid covers no lit geometry" );
-	if ( slots > hprobe::kMaxBricks )
-		return Fail( "ambient grid exceeds 1048576 bricks; raise -restir_ambientgrid or lower -restir_ambientgrid_reach" );
-	g.brickCount = slots;
-	hprobe::AtlasBricks( g.brickCount, g.atlasBricks );
-	if ( OverBudget( b, hprobe::GridBytes( g ) ) )
+	if ( !FitsExpanded( g, count ) )
+		return Fail( "expanded ambient grid too large; raise -restir_ambientgrid or lower -restir_ambientgrid_reach" );
+	// Count each shared corner once, including invalid probes that could become valid during dilation.
+	uint32 unique = 0;
+	CUtlVector<uint8> occupied;
+	occupied.SetCount( sx * sy * sz );
+	occupied.FillWithValue( 0 );
+	FOR_EACH_VEC( b.roots, i )
+	{
+		const Brick &r = b.roots[i];
+		const int at = r.x / side + sx * ( r.y / side + sy * ( r.z / side ) );
+		// Partition a 5^3 brick into its low/high endpoints and 3 interior samples on each axis.
+		for ( int z = 0; z < 2; ++z )
+			for ( int y = 0; y < 2; ++y )
+				for ( int x = 0; x < 2; ++x )
+				{
+					uint8 &mask = occupied[at + x + sx * ( y + sy * z )];
+					for ( int part = 0; part < 8; ++part )
+					{
+						if ( ( part & ( x | y << 1 | z << 2 ) ) || ( mask & ( 1 << part ) ) )
+							continue;
+						mask |= uint8( 1 << part );
+						unique += ( part & 1 ? 3 : 1 ) * ( part & 2 ? 3 : 1 ) * ( part & 4 ? 3 : 1 );
+					}
+				}
+	}
+	if ( OverBudget( b, AssetBytes( count, unique ) ) )
 		return false;
-	Msg( "Ambient probes: %u bricks, %.1f MiB (spacing %g, reach %u, atlas %ux%ux%u bricks)\n", g.brickCount,
-		double( hprobe::GridBytes( g ) ) / ( 1 << 20 ), g.spacing, g.reach, g.atlasBricks[0], g.atlasBricks[1], g.atlasBricks[2] );
+	Msg( "Ambient probes: %u roots, spacing %g..%d, reach %u, budget %d MiB, error %.3g\n", count,
+	    g.spacing, b.options.ambientGridMax, g.reach, b.options.ambientGridBudgetMB, b.options.ambientGridError );
 	return true;
 }
 
-// Edge probes are shared by neighbouring bricks in the world but duplicated in the atlas: trace each once.
-void CollectProbes( ProbeBuild &b )
+// The same half-step test probe becomes an anchor if its parent splits. Store level-local coordinates
+// to keep dilation on one lattice, and share every boundary probe between adjacent leaves.
+int ProbeAt( ProbeBuild &b, uint32 x, uint32 y, uint32 z, uint32 level )
 {
-	const hprobe::GridDisk &g = b.grid;
-	b.texelProbe.SetCount( g.brickCount * PROBES_PER_BRICK );
-	b.probeIds.Reserve( g.brickCount * hprobe::kBrickCells * hprobe::kBrickCells * hprobe::kBrickCells );
-	for ( uint32 bz = 0; bz < g.brickDims[2]; ++bz )
-		for ( uint32 by = 0; by < g.brickDims[1]; ++by )
-			for ( uint32 bx = 0; bx < g.brickDims[0]; ++bx )
-			{
-				const uint32 slot = b.indirection[bx + g.brickDims[0] * ( by + g.brickDims[1] * bz )];
-				if ( slot == hlight::kMissing )
-					continue;
-				for ( uint32 lz = 0; lz < hprobe::kBrickProbes; ++lz )
-					for ( uint32 ly = 0; ly < hprobe::kBrickProbes; ++ly )
-						for ( uint32 lx = 0; lx < hprobe::kBrickProbes; ++lx )
-						{
-							const uint64 ix = bx * hprobe::kBrickCells + lx, iy = by * hprobe::kBrickCells + ly, iz = bz * hprobe::kBrickCells + lz;
-							const uint64 key = ix | iy << 21 | iz << 42;
-							bool inserted;
-							const UtlHashHandle_t handle = b.probeIds.Insert( key, b.positions.Count(), &inserted );
-							if ( inserted )
-							{
-								b.keys.AddToTail( key );
-								b.positions.AddToTail( Vector( g.origin[0] + ix * g.spacing, g.origin[1] + iy * g.spacing, g.origin[2] + iz * g.spacing ) );
-							}
-							b.texelProbe[slot * PROBES_PER_BRICK + ( lz * hprobe::kBrickProbes + ly ) * hprobe::kBrickProbes + lx] = b.probeIds.Element( handle );
-						}
-			}
+	const uint64 key = x | ( uint64( y ) << 20 ) | ( uint64( z ) << 40 ) | ( uint64( level ) << 60 );
+	bool inserted;
+	const auto handle = b.probeIds.Insert( key, b.positions.Count(), &inserted );
+	if ( inserted )
+	{
+		b.keys.AddToTail( key );
+		b.references.AddToTail( 0 );
+		const float step = b.grid.spacing * float( 1u << level );
+		const float *o = b.grid.origin;
+		b.positions.AddToTail( Vector( o[0] + x * step, o[1] + y * step, o[2] + z * step ) );
+	}
+	return b.probeIds.Element( handle );
+}
+
+void AddLeaf( ProbeBuild &b, const Brick &brick )
+{
+	Leaf &leaf = b.nodes[b.nodes.AddToTail()];
+	leaf.brick = brick;
+	leaf.split = false;
+	++b.leaves;
+	const uint32 level = brick.level;
+	const uint32 bx = ( brick.x >> level ) * 4, by = ( brick.y >> level ) * 4, bz = ( brick.z >> level ) * 4;
+	for ( uint32 j = 0; j < 125; ++j )
+	{
+		const int probe = ProbeAt( b, bx + j % 5, by + j / 5 % 5, bz + j / 25, level );
+		leaf.probe[j] = probe;
+		if ( !b.references[probe]++ )
+			++b.unique;
+	}
+	if ( level )
+		for ( uint32 j = 0; j < 64; ++j )
+			leaf.center[j] = ProbeAt( b, 2 * ( bx + j % 4 ) + 1, 2 * ( by + j / 4 % 4 ) + 1,
+			    2 * ( bz + j / 16 ) + 1, level - 1 );
 }
 
 // The BSP point walk chooses the front leaf on an exact split. A grid aligned to a
@@ -282,15 +414,15 @@ bool ProbeInOpenSpace( const Vector &point )
 
 // Invalid: inside solid or an opaque leaf brush, or a +-axis ray of one spacing starts inside geometry or reaches a
 // displacement back face; the BuildLeafCandidates tests of the leaf cube.
-bool ComputeValidity( ProbeBuild &b )
+bool ComputeValidity( ProbeBuild &b, int begin )
 {
 	const int count = b.positions.Count();
-	b.state.SetCount( count );
-	b.freeDistance.SetCount( count );
-	memset( b.freeDistance.Base(), 0, b.freeDistance.Count() * sizeof( uint32 ) );
+	b.state.SetCountNonDestructively( count );
+	b.freeDistance.SetCountNonDestructively( count );
+	memset( b.freeDistance.Base() + begin, 0, ( count - begin ) * sizeof( uint32 ) );
 	CUtlVector<ReSTIRGpuRay> rays;
 	CUtlVector<ReSTIRGpuHit> hits;
-	for ( int first = 0; first < count; first += PROBE_CHUNK )
+	for ( int first = begin; first < count; first += PROBE_CHUNK )
 	{
 		const int end = MIN( first + PROBE_CHUNK, count );
 		rays.RemoveAll();
@@ -300,7 +432,7 @@ bool ComputeValidity( ProbeBuild &b )
 			b.state[i] = open ? PROBE_VALID : PROBE_INVALID;
 			if ( open )
 				for ( int side = 0; side < 6; ++side )
-					rays.AddToTail( MakeRay( b.positions[i], s_Axes[side] * b.grid.spacing ) );
+					rays.AddToTail( MakeRay( b.positions[i], s_Axes[side] * b.Spacing( i ) ) );
 		}
 		if ( rays.Count() && !b.device.TraceRays( rays, RESTIR_RAY_MASK_SHADOW, hits ) )
 			return Fail( "ambient probe validity tracing failed" );
@@ -313,28 +445,24 @@ bool ComputeValidity( ProbeBuild &b )
 			for ( int side = 0; side < 6; ++side, ++ray )
 			{
 				const ReSTIRGpuHit &hit = hits[ray];
-				const float distance = ( hit.t >= 0.0f && hit.t < 1.0f ) ? MAX( 0.0f, MIN( hit.t, 1.0f ) ) * b.grid.spacing : b.grid.spacing;
-				const uint32 nibble = MIN( 15u, uint32( floorf( distance * 15.0f / b.grid.spacing ) ) );
+				const float distance = ( hit.t >= 0.0f && hit.t < 1.0f ) ? MAX( 0.0f, MIN( hit.t, 1.0f ) ) * b.Spacing( i ) : b.Spacing( i );
+				const uint32 nibble = MIN( 15u, uint32( floorf( distance * 15.0f / b.Spacing( i ) ) ) );
 				packed |= nibble << ( side * 4 );
-				if ( ReSTIR_AmbientRayBlocked( b.scene, hit, s_Axes[side] * b.grid.spacing ) )
+				if ( ReSTIR_AmbientRayBlocked( b.scene, hit, s_Axes[side] * b.Spacing( i ) ) )
 					b.state[i] = PROBE_INVALID;
 			}
 			b.freeDistance[i] = packed;
 		}
 	}
-	for ( int i = 0; i < count; ++i )
-		b.validCount += b.state[i] != PROBE_INVALID;
-	if ( !b.validCount )
-		return Fail( "ambient grid has no probe in open space" );
 	return true;
 }
 
-bool ProjectCoefficients( ProbeBuild &b )
+bool ProjectCoefficients( ProbeBuild &b, int begin )
 {
-	b.sh.SetCount( b.positions.Count() );
-	memset( b.sh.Base(), 0, b.sh.Count() * sizeof( ProbeSh ) );
+	b.sh.SetCountNonDestructively( b.positions.Count() );
+	memset( b.sh.Base() + begin, 0, ( b.sh.Count() - begin ) * sizeof( ProbeSh ) );
 	CUtlVector<int> valid;
-	for ( int i = 0; i < b.positions.Count(); ++i )
+	for ( int i = begin; i < b.positions.Count(); ++i )
 		if ( b.state[i] != PROBE_INVALID )
 			valid.AddToTail( i );
 	CUtlVector<ReSTIRGpuAmbientQuery> queries;
@@ -361,7 +489,7 @@ bool ProjectCoefficients( ProbeBuild &b )
 }
 
 // ambient_cube.cpp surface worldlights, as delta lights: e_k += I * ratio * A_l * Y_k(d).
-bool AddSurfaceWorldLights( ProbeBuild &b )
+bool AddSurfaceWorldLights( ProbeBuild &b, int begin )
 {
 	CUtlVector<int> lights;
 	for ( int i = 0; i < *pNumworldlights; ++i )
@@ -374,7 +502,7 @@ bool AddSurfaceWorldLights( ProbeBuild &b )
 	CUtlVector<ReSTIRGpuHit> hits;
 	CUtlVector<int> rayProbe, rayLight;
 	CUtlVector<float> rayRatio;
-	for ( int first = 0; first < b.positions.Count(); first += probesPerChunk )
+	for ( int first = begin; first < b.positions.Count(); first += probesPerChunk )
 	{
 		const int end = MIN( first + probesPerChunk, b.positions.Count() );
 		rays.RemoveAll();
@@ -468,14 +596,156 @@ void DeringProbes( ProbeBuild &b )
 		ShBasis( Vector( radius * cosf( angle ), radius * sinf( angle ), z ), basis[i] );
 	}
 	for ( int i = 0; i < b.sh.Count(); ++i )
-		if ( b.state[i] != PROBE_INVALID && Deringed( b.sh[i], basis ) )
+		if ( b.references[i] && b.state[i] != PROBE_INVALID && Deringed( b.sh[i], basis ) )
 			++b.deringedCount;
+}
+
+// Predict irradiance exactly as the shader does: filter DC and DC-normalized bands separately,
+// rejecting any corner whose conservative free segment stops short of the query.
+bool Interpolate( const ProbeBuild &b, const Leaf &leaf, const Vector &p, ProbeSh &out )
+{
+	const int x = MIN( int( p.x ), 3 ), y = MIN( int( p.y ), 3 ), z = MIN( int( p.z ), 3 );
+	const Vector f = p - Vector( float( x ), float( y ), float( z ) );
+	float sum = 0;
+	out = {};
+	for ( int i = 0; i < 8; ++i )
+	{
+		const int probe = leaf.probe[x + ( i & 1 ) + 5 * ( y + ( ( i >> 1 ) & 1 ) + 5 * ( z + ( i >> 2 ) ) )];
+		if ( b.state[probe] == PROBE_INVALID )
+			continue;
+		float weight = 1;
+		for ( int a = 0; a < 3; ++a )
+		{
+			const int high = ( i >> a ) & 1;
+			const float distance = high ? 1 - f[a] : f[a];
+			if ( distance * 15 > float( ( b.freeDistance[probe] >> ( 4 * ( 2 * a + high ) ) ) & 15 ) )
+				weight = 0;
+			weight *= 1 - distance;
+		}
+		if ( !weight )
+			continue;
+		sum += weight;
+		const ProbeSh &sh = b.sh[probe];
+		for ( int c = 0; c < 3; ++c )
+		{
+			out.e[0][c] += weight * sh.e[0][c];
+			const float w = weight / MAX( 1e-6f, sh.e[0][c] );
+			for ( int k = 1; k < 9; ++k )
+				out.e[k][c] += w * sh.e[k][c];
+		}
+	}
+	if ( sum < 1e-4f )
+		return false;
+	for ( int c = 0; c < 3; ++c )
+	{
+		out.e[0][c] /= sum;
+		for ( int k = 1; k < 9; ++k )
+			out.e[k][c] *= out.e[0][c] / sum;
+	}
+	return true;
+}
+
+// Orthonormal SH: the squared coefficient difference integrates squared directional RGB error.
+// Keep narrow transitions in the score, but do not spend the whole budget on one noisy dark sample.
+float ReconstructionError( const ProbeBuild &b, const Leaf &leaf )
+{
+	float sum = 0, peak = 0;
+	int samples = 0, validCorners = 0;
+	for ( int id : leaf.probe )
+		validCorners += b.state[id] == PROBE_VALID;
+	for ( int j = 0; j < 64; ++j )
+	{
+		const int id = leaf.center[j];
+		if ( b.state[id] == PROBE_INVALID )
+			continue;
+		++samples;
+		ProbeSh predicted;
+		float error = 1;
+		const Vector p( j % 4 + 0.5f, j / 4 % 4 + 0.5f, j / 16 + 0.5f );
+		if ( Interpolate( b, leaf, p, predicted ) )
+		{
+			float diff = 0, energy = 0.001f;
+			for ( int k = 0; k < 9; ++k )
+				for ( int c = 0; c < 3; ++c )
+				{
+					const float a = b.sh[id].e[k][c], v = predicted.e[k][c];
+					diff += ( a - v ) * ( a - v );
+					energy += MAX( a * a, v * v );
+				}
+			error = sqrtf( diff / energy );
+		}
+		peak = MAX( peak, error );
+		sum += error * error;
+	}
+	// A thin pocket may have anchors but no valid midpoint, or the converse. Air bounds alone
+	// cannot establish a lighting discontinuity; do not subdivide empty solid space indefinitely.
+	if ( !samples )
+		return validCorners ? 0.25f : 0.0f;
+	const float transition = validCorners < 125 || samples < 64 ? 0.10f : 0.0f;
+	return MAX( transition, 0.65f * sqrtf( sum / samples ) + 0.35f * peak );
+}
+
+bool Refine( ProbeBuild &b )
+{
+	b.probeIds.Reserve( b.roots.Count() * 128 );
+	FOR_EACH_VEC( b.roots, i )
+	AddLeaf( b, b.roots[i] );
+	const uint64 budget = uint64( b.options.ambientGridBudgetMB ) << 20;
+	int first = 0;
+	for ( ;; )
+	{
+		const int begin = b.sh.Count();
+		if ( begin < b.positions.Count() && ( !ComputeValidity( b, begin ) || !ProjectCoefficients( b, begin ) || !AddSurfaceWorldLights( b, begin ) ) )
+			return false;
+		for ( ; first < b.nodes.Count(); ++first )
+		{
+			const Leaf &leaf = b.nodes[first];
+			if ( !leaf.brick.level )
+				continue;
+			const float error = ReconstructionError( b, leaf );
+			if ( error <= b.options.ambientGridError )
+				continue;
+			// Larger cells affect more receivers. A bounded batch amortizes GPU dispatches while
+			// letting newly discovered hotspots compete with still-pending coarser regions.
+			b.heap.AddToTail( Candidate{ error * float( 1u << leaf.brick.level ), first } );
+			std::push_heap( b.heap.Base(), b.heap.Base() + b.heap.Count() );
+		}
+		while ( b.heap.Count() && b.nodes.Count() - first < 1024 )
+		{
+			std::pop_heap( b.heap.Base(), b.heap.Base() + b.heap.Count() );
+			const int index = b.heap.Tail().index;
+			b.heap.RemoveMultipleFromTail( 1 );
+			const Brick brick = b.nodes[index].brick;
+			Brick children[8];
+			int n = 0;
+			for ( uint32 i = 0; i < 8; ++i )
+				if ( b.IntersectsAir( brick.Child( i ) ) )
+					children[n++] = brick.Child( i );
+			// Eight siblings use at most 9^3 distinct samples. Charge the upper bound before
+			// committing, then account for actual shared references, including across siblings.
+			const int count = b.leaves + n - 1;
+			if ( !n || AssetBytes( count, b.unique + MIN( n * 125, 729 ) ) > budget || !FitsExpanded( b.grid, count ) )
+				continue;
+			b.nodes[index].split = true;
+			--b.leaves;
+			for ( int probe : b.nodes[index].probe )
+				if ( !--b.references[probe] )
+					--b.unique;
+			for ( int i = 0; i < n; ++i )
+				AddLeaf( b, children[i] );
+		}
+		if ( first == b.nodes.Count() )
+			break;
+	}
+	FOR_EACH_VEC( b.state, i )
+	b.validCount += b.references[i] && b.state[i] == PROBE_VALID;
+	return b.validCount || Fail( "ambient grid has no probe in open space" );
 }
 
 int NeighborProbe( const ProbeBuild &b, uint64 key, int axis, bool positive )
 {
-	const int shift = 21 * axis;
-	if ( !positive && !( ( key >> shift ) & 0x1FFFFF ) )
+	const int shift = 20 * axis;
+	if ( !positive && !( ( key >> shift ) & 0xFFFFF ) )
 		return -1;
 	const UtlHashHandle_t handle = b.probeIds.Find( positive ? key + ( uint64( 1 ) << shift ) : key - ( uint64( 1 ) << shift ) );
 	return b.probeIds.IsValidHandle( handle ) ? b.probeIds.Element( handle ) : -1;
@@ -496,7 +766,7 @@ void DilateProbes( ProbeBuild &b )
 		distances.RemoveAll();
 		for ( int i = 0; i < b.positions.Count(); ++i )
 		{
-			if ( b.state[i] != PROBE_INVALID )
+			if ( !b.references[i] || b.state[i] != PROBE_INVALID )
 				continue;
 			ProbeSh sum;
 			memset( &sum, 0, sizeof( sum ) );
@@ -505,7 +775,7 @@ void DilateProbes( ProbeBuild &b )
 			for ( int side = 0; side < 6; ++side )
 			{
 				const int neighbor = NeighborProbe( b, b.keys[i], side / 2, ( side & 1 ) == 0 );
-				if ( neighbor < 0 || b.state[neighbor] == PROBE_INVALID )
+				if ( neighbor < 0 || !b.references[neighbor] || b.state[neighbor] == PROBE_INVALID )
 					continue;
 				// The source's opposite ray must be free for a full spacing. Misses are encoded as 15.
 				const int sourceSide = side ^ 1;
@@ -536,67 +806,136 @@ void DilateProbes( ProbeBuild &b )
 	}
 }
 
-// Premultiplied by validity (stored 255) like the invalid zeros: DC = e_0 * Y_0; band s_k = clamp(e_k / DC * 0.25, -1, 1).
-void EncodeProbe( const ProbeSh &sh, uint32 freeDistance, uint32 texel, uint32 texels, ReSTIRAmbientProbeGrid &out )
+// Stitch hanging nodes to the coarser face. Process coarse to fine so a shared edge sees the
+// same prediction regardless of traversal order. Never import light from a blocked corner, and
+// retain the finer probe's own conservative distances (they are measured at a different scale).
+void Stitch( ProbeBuild &b )
+{
+	if ( !b.rootLevel )
+		return;
+	CUtlVector<int> owner;
+	owner.SetCount( int( hprobe::IndirectionCount( b.grid ) ) );
+	owner.FillWithValue( -1 );
+	FOR_EACH_VEC( b.nodes, i )
+	{
+		if ( b.nodes[i].split )
+			continue;
+		const Brick &r = b.nodes[i].brick;
+		const uint32 side = 1u << r.level;
+		for ( uint32 z = 0; z < side; ++z )
+			for ( uint32 y = 0; y < side; ++y )
+				for ( uint32 x = 0; x < side; ++x )
+					owner[b.Cell( r.x + x, r.y + y, r.z + z )] = i;
+	}
+	for ( int level = int( b.rootLevel ) - 1; level >= 0; --level )
+	{
+		FOR_EACH_VEC( b.keys, i )
+		{
+			if ( !b.references[i] || b.state[i] == PROBE_INVALID || int( b.keys[i] >> 60 ) != level )
+				continue;
+			uint32 p[3], lo[3], hi[3];
+			bool edge = false;
+			for ( int a = 0; a < 3; ++a )
+			{
+				const uint32 coord = uint32( b.keys[i] >> ( 20 * a ) ) & 0xfffff;
+				edge |= ( coord % 4 ) == 0;
+				p[a] = coord << level;
+				lo[a] = p[a] ? ( p[a] - 1 ) / 4 : 0;
+				hi[a] = MIN( p[a] / 4, b.grid.brickDims[a] - 1 );
+			}
+			if ( !edge )
+				continue;
+			int best = -1;
+			uint32 largest = uint32( level );
+			for ( uint32 z = lo[2]; z <= hi[2]; ++z )
+				for ( uint32 y = lo[1]; y <= hi[1]; ++y )
+					for ( uint32 x = lo[0]; x <= hi[0]; ++x )
+					{
+						const int id = owner[b.Cell( x, y, z )];
+						if ( id >= 0 && b.nodes[id].brick.level > largest )
+						{
+							best = id;
+							largest = b.nodes[id].brick.level;
+						}
+					}
+			if ( best < 0 )
+				continue;
+			const Brick &r = b.nodes[best].brick;
+			const float step = float( 1u << largest );
+			const Vector local( ( p[0] - r.x * 4 ) / step, ( p[1] - r.y * 4 ) / step, ( p[2] - r.z * 4 ) / step );
+			ProbeSh coarse;
+			if ( Interpolate( b, b.nodes[best], local, coarse ) )
+				b.sh[i] = coarse;
+		}
+	}
+}
+
+void EncodeProbe( const ProbeSh &sh, uint32 freeDistance, hprobe::ProbeDisk &out )
 {
 	float dc[3];
 	for ( int c = 0; c < 3; ++c )
 		dc[c] = MIN( MAX( sh.e[0][c] * SH_Y0, 0.0f ), 65024.0f );
 	DirectX::PackedVector::XMFLOAT3PK packed;
 	DirectX::PackedVector::XMStoreFloat3PK( &packed, DirectX::XMVectorSet( dc[0], dc[1], dc[2], 0.0f ) );
-	out.dc[texel] = packed.v;
+	out.dc = packed.v;
 	for ( int c = 0; c < 3; ++c )
 		for ( int k = 1; k < 9; ++k )
 		{
 			const float ratio = MIN( MAX( sh.e[k][c] / MAX( dc[c], 1e-6f ) * 0.25f, -1.0f ), 1.0f );
-			out.bands[int( ( uint64( 2 * c + ( k - 1 ) / 4 ) * texels + texel ) * 4 + ( k - 1 ) % 4 )] = int8( ratio * 127.0f + ( ratio >= 0.0f ? 0.5f : -0.5f ) );
+			out.bands[2 * c + ( k - 1 ) / 4][( k - 1 ) % 4] = int8( ratio * 127.0f + ( ratio >= 0.0f ? 0.5f : -0.5f ) );
 		}
-	out.validity[texel] = hprobe::kValid;
-	out.freeDistance[texel] = freeDistance;
+	out.freeDistance = freeDistance;
 }
 
-int FillGrid( ProbeBuild &b, ReSTIRAmbientProbeGrid &out )
+bool FillGrid( ProbeBuild &b, ReSTIRAmbientProbeGrid &out )
 {
 	out.grid = b.grid;
-	out.indirection.Swap( b.indirection );
-	const uint32 texels = (uint32)hprobe::AtlasTexels( out.grid );
-	out.dc.SetCount( texels );
-	out.bands.SetCount( texels * hprobe::kBands * 4 );
-	out.validity.SetCount( texels );
-	out.freeDistance.SetCount( texels );
-	memset( out.dc.Base(), 0, out.dc.Count() * sizeof( uint32 ) );
-	memset( out.bands.Base(), 0, out.bands.Count() );
-	memset( out.validity.Base(), 0, out.validity.Count() );
-	memset( out.freeDistance.Base(), 0, out.freeDistance.Count() * sizeof( uint32 ) );
-	int written = 0;
-	for ( int entry = 0; entry < b.texelProbe.Count(); ++entry )
+	out.leaves.EnsureCapacity( b.leaves );
+	out.probes.EnsureCapacity( b.validCount + b.dilatedCount );
+	CUtlVector<uint32> dictionary;
+	dictionary.SetCount( b.keys.Count() );
+	dictionary.FillWithValue( hlight::kMissing );
+	uint32 counts[4] = {};
+	FOR_EACH_VEC( b.nodes, i )
 	{
-		const int probe = b.texelProbe[entry];
-		if ( b.state[probe] == PROBE_INVALID )
+		const Leaf &leaf = b.nodes[i];
+		if ( leaf.split )
 			continue;
-		const uint32 slot = entry / PROBES_PER_BRICK, local = entry % PROBES_PER_BRICK;
-		EncodeProbe( b.sh[probe], b.freeDistance[probe], hprobe::TexelIndex( out.grid, slot, local % 5, ( local / 5 ) % 5, local / 25 ), texels, out );
-		++written;
+		hprobe::LeafDisk &disk = out.leaves[out.leaves.AddToTail()];
+		disk.address = leaf.brick.Address();
+		bool any = false;
+		for ( int j = 0; j < 125; ++j )
+		{
+			const int id = leaf.probe[j];
+			if ( b.state[id] != PROBE_INVALID && dictionary[id] == hlight::kMissing )
+			{
+				dictionary[id] = out.probes.AddToTail();
+				EncodeProbe( b.sh[id], b.freeDistance[id], out.probes[dictionary[id]] );
+			}
+			disk.probe[j] = dictionary[id];
+			any |= disk.probe[j] != hlight::kMissing;
+		}
+		if ( !any && b.options.ambientGridAdaptive && b.grid.reach )
+			out.leaves.RemoveMultipleFromTail( 1 );
+		else
+			++counts[leaf.brick.level];
 	}
-	return written;
-}
+	out.grid.brickCount = out.leaves.Count();
+	hprobe::PackedAtlas( out.grid.brickCount, out.grid.atlasBricks );
+	for ( uint32 level = 0; level <= b.rootLevel; ++level )
+		Msg( "Ambient probes: %u leaves at spacing %g\n", counts[level], b.grid.spacing * ( 1u << level ) );
+	if ( OverBudget( b, AssetBytes( out.grid.brickCount, out.probes.Count() ) ) )
+		return false;
 
-// Decode strided probes from the stored arrays (the shader's math at the six axis directions) and compare with
-// the float coefficients: catches format, packing and addressing mistakes before they reach a map.
-bool SelfCheck( const ProbeBuild &b, const ReSTIRAmbientProbeGrid &out, int written )
-{
-	const uint32 texels = (uint32)hprobe::AtlasTexels( out.grid );
-	const int stride = MAX( 1, written / SELF_CHECK_PROBES );
-	int seen = 0;
-	for ( int entry = 0; entry < b.texelProbe.Count(); ++entry )
+	// Spot-check the shader reconstruction along all six axes after quantization.
+	const int stride = MAX( 1, out.probes.Count() / SELF_CHECK_PROBES );
+	FOR_EACH_VEC( dictionary, probe )
 	{
-		const int probe = b.texelProbe[entry];
-		if ( b.state[probe] == PROBE_INVALID || seen++ % stride )
+		if ( dictionary[probe] == hlight::kMissing || dictionary[probe] % stride )
 			continue;
-		const uint32 slot = entry / PROBES_PER_BRICK, local = entry % PROBES_PER_BRICK;
-		const uint32 texel = hprobe::TexelIndex( out.grid, slot, local % 5, ( local / 5 ) % 5, local / 25 );
+		const auto &encoded = out.probes[dictionary[probe]];
 		DirectX::PackedVector::XMFLOAT3PK packed;
-		packed.v = out.dc[texel];
+		packed.v = encoded.dc;
 		const DirectX::XMVECTOR dc = DirectX::PackedVector::XMLoadFloat3PK( &packed );
 		const float decodedDc[3] = { DirectX::XMVectorGetX( dc ), DirectX::XMVectorGetY( dc ), DirectX::XMVectorGetZ( dc ) };
 		float expected[6][3], decoded[6][3], peak = 0.0f;
@@ -608,7 +947,7 @@ bool SelfCheck( const ProbeBuild &b, const ReSTIRAmbientProbeGrid &out, int writ
 			{
 				float sum = 0.0f;
 				for ( int k = 1; k < 9; ++k )
-					sum += out.bands[int( ( uint64( 2 * c + ( k - 1 ) / 4 ) * texels + texel ) * 4 + ( k - 1 ) % 4 )] / 127.0f * basis[k];
+					sum += encoded.bands[2 * c + ( k - 1 ) / 4][( k - 1 ) % 4] / 127.0f * basis[k];
 				decoded[side][c] = decodedDc[c] * ( 1.0f + 4.0f * sum );
 				expected[side][c] = Irradiance( b.sh[probe], c, basis );
 				peak = MAX( peak, expected[side][c] );
@@ -635,19 +974,20 @@ bool ReSTIR_BuildAmbientProbeGrid( const ReSTIROptions &options, const ReSTIRSce
 	ProbeBuild b( options, scene, device );
 	if ( !PlanGrid( b ) || !AllocateBricks( b ) )
 		return false;
-	CollectProbes( b );
-	if ( !ComputeValidity( b ) || !ProjectCoefficients( b ) || !AddSurfaceWorldLights( b ) )
+	if ( !Refine( b ) )
 		return false;
+	b.open.Purge();
 	DeringProbes( b );
 	DilateProbes( b );
-	const int written = FillGrid( b, out );
-	if ( !SelfCheck( b, out, written ) )
+	b.probeIds.Purge();
+	Stitch( b );
+	if ( !FillGrid( b, out ) )
 	{
 		out.Purge();
 		return Fail( "ambient probe encoding/addressing self-check failed" );
 	}
 	Msg( "Hlight: ambient probe grid: %d bricks (%ux%ux%u), %d probes (%d valid, %d dilated, %d deringed), %llu bytes\n",
-		b.grid.brickCount, b.grid.brickDims[0], b.grid.brickDims[1], b.grid.brickDims[2], b.positions.Count(),
-		b.validCount, b.dilatedCount, b.deringedCount, (unsigned long long)hprobe::GridBytes( out.grid ) );
+	    out.grid.brickCount, b.grid.brickDims[0], b.grid.brickDims[1], b.grid.brickDims[2], out.probes.Count(),
+	    b.validCount, b.dilatedCount, b.deringedCount, (unsigned long long)AssetBytes( out.grid.brickCount, out.probes.Count() ) );
 	return true;
 }
