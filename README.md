@@ -56,6 +56,8 @@ Set-Location game
 
 The loading bar follows map and connection stages, not bytes read. The label above it shows the current operation. In game, `cl_showperf 3` shows GPU timings grouped by render pass. Parent times include their nested passes.
 
+On multiplayer map changes, the client starts reading and checking the next installed map while the server loads it. The server still decides which map to use. Missing or mismatched maps follow the normal download and verification path. Set `cl_preload_next_map 0` to disable this read-ahead.
+
 UI font hinting is off by default. Enter `vgui_font_hinting 1` in the console to snap letters to the pixel grid at small sizes, or `vgui_font_hinting 0` to restore the original outlines. The setting takes effect immediately and is saved.
 
 Dedicated LAN server (srcds, no VAC):

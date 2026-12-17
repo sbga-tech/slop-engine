@@ -16,7 +16,7 @@
 
 bool CRC_File(CRC32_t *crcvalue, const char *pszFileName);
 byte COM_BlockSequenceCRCByte (byte *base, int length, int sequence);
-bool CRC_MapFile(CRC32_t *crcvalue, const char *pszFileName);
+bool CRC_MapFile( CRC32_t *crcvalue, const char *pszFileName, const CInterlockedInt *pCancel = nullptr );
 
 bool MD5_Hash_File(unsigned char digest[16], const char *pszFileName, bool bSeed, unsigned int seed[4]);
 

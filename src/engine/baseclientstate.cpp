@@ -2512,6 +2512,11 @@ bool CBaseClientState::SVCMsg_Menu( const CSVCMsg_Menu& msg )
 
 bool CBaseClientState::SVCMsg_ServerInfo( const CSVCMsg_ServerInfo& msg )
 {
+	return ProcessServerInfo( msg, false );
+}
+
+bool CBaseClientState::ProcessServerInfo( const CSVCMsg_ServerInfo &msg, bool bMapPrechecked )
+{
 	VPROF( "SVCMsg_ServerInfo" );
 
 #ifndef DEDICATED
@@ -2720,9 +2725,18 @@ bool CBaseClientState::SVCMsg_ServerInfo( const CSVCMsg_ServerInfo& msg )
 				if ( mapfile != FILESYSTEM_INVALID_HANDLE )
 				{
 					g_pFileSystem->Close( mapfile );
-					EngineUpdateLoadingProgress( PROGRESS_PROCESSSERVERINFO, "#Slop_Loading_CheckMap" );
-
-					bCrcClientMapValid = CRC_MapFile( &crcClientMap, bspModelName );
+					// This is only the preflight. CL_CheckCRCs still verifies the current file after downloads.
+					if ( bMapPrechecked )
+					{
+						DevMsg( "Map preload: verified %s against server info\n", bspModelName );
+						crcClientMap = msg.map_crc();
+						bCrcClientMapValid = true;
+					}
+					else
+					{
+						EngineUpdateLoadingProgress( PROGRESS_PROCESSSERVERINFO, "#Slop_Loading_CheckMap" );
+						bCrcClientMapValid = CRC_MapFile( &crcClientMap, bspModelName );
+					}
 				}
 			}
 

@@ -305,6 +305,12 @@ private:
 	// respond to a new whitelist.
 	bool		m_bMarkedCRCsUnverified;
 #endif
+
+#ifndef DEDICATED
+	class CMapPreloadJob *m_pMapPreload = nullptr;
+	void StartMapPreload( const CNETMsg_SignonState &msg );
+	bool FinishMapPreload( const CSVCMsg_ServerInfo *pInfo );
+#endif
 };  //CClientState
 
 #ifndef DEDICATED

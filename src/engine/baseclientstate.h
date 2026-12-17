@@ -416,6 +416,7 @@ public:
 protected:
 
 	bool InternalProcessStringCmd( const CNETMsg_StringCmd& msg );
+	bool ProcessServerInfo( const CSVCMsg_ServerInfo &msg, bool bMapPrechecked );
 
 private:
 	bool PrepareSteamConnectResponse( uint64 unGSSteamID, bool bGSSecure, const ns_address &adr, bf_write &msg );

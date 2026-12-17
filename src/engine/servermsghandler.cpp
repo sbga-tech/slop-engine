@@ -196,6 +196,7 @@ void CClientState::PacketEnd()
 
 void CClientState::Disconnect( bool bShowMainMenu )
 {
+	FinishMapPreload( nullptr );
 	CBaseClientState::Disconnect( bShowMainMenu );
 
 	if ( m_bSplitScreenUser )
@@ -321,10 +322,11 @@ bool CClientState::NETMsg_StringCmd( const CNETMsg_StringCmd& msg )
 
 bool CClientState::SVCMsg_ServerInfo( const CSVCMsg_ServerInfo& msg )
 {
-	// Reset client state
+	// Join before teardown can unmount the old map or change the search paths.
+	const bool bMapPrechecked = FinishMapPreload( &msg );
 	CL_ClearState();
 
-	if ( !CBaseClientState::SVCMsg_ServerInfo( msg ) )
+	if ( !ProcessServerInfo( msg, bMapPrechecked ) )
 	{
 		Disconnect(true);
 		return false;

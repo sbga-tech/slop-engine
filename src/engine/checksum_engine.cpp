@@ -9,6 +9,7 @@
 #include "bspfile.h"
 #include "filesystem.h"
 #include "filesystem_engine.h"
+#include <algorithm>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -130,15 +131,6 @@ bool CRC_File(CRC32_t *crcvalue, const char *pszFileName)
 	return TRUE;
 }
 
-static BSPHeader_t *g_pMapHeader = NULL;
-
-int __cdecl LumpCompare( const void *pElem0, const void *pElem1 )
-{
-	const int *pLump0 = (const int *)pElem0;
-	const int *pLump1 = (const int *)pElem1;
-	return g_pMapHeader->lumps[*pLump0].fileofs - g_pMapHeader->lumps[*pLump1].fileofs;
-}
-
 // YWB:  5/18
 /*
 ===================
@@ -155,7 +147,7 @@ bool CRC_MapFile(unsigned short *crcvalue, char *pszFileName)
 
 ConVar debug_map_crc( "debug_map_crc", "0", FCVAR_RELEASE, "Prints CRC for each map lump loaded" );
 
-bool CRC_MapFile(CRC32_t *crcvalue, const char *pszFileName)
+bool CRC_MapFile( CRC32_t *crcvalue, const char *pszFileName, const CInterlockedInt *pCancel )
 {
 	FileHandle_t fp;
 	byte chunk[CRC_BUFSIZE];
@@ -165,14 +157,15 @@ bool CRC_MapFile(CRC32_t *crcvalue, const char *pszFileName)
 	lump_t *curLump;
 	long startOfs;
 
-	nSize = COM_OpenFile(pszFileName, &fp);
-	if ( !fp || ( nSize == -1 ) )
+	// Speculative reads are confined to installed game content. Keep the ordinary checksum lookup unchanged.
+	fp = g_pFileSystem->Open( pszFileName, "rb", pCancel ? "GAME" : nullptr );
+	if ( !fp )
 		return false;
-
+	const unsigned int nFileSize = g_pFileSystem->Size( fp );
 	startOfs = g_pFileSystem->Tell(fp);
 
 	// Don't CRC the header.
-	if (g_pFileSystem->Read(&header, sizeof(BSPHeader_t), fp) == 0)
+	if ( g_pFileSystem->Read( &header, sizeof( header ), fp ) != sizeof( header ) || header.ident != IDBSPHEADER )
 	{
 		ConMsg("Could not read BSP header for map [%s].\n", pszFileName);
 		g_pFileSystem->Close(fp);
@@ -196,16 +189,19 @@ bool CRC_MapFile(CRC32_t *crcvalue, const char *pszFileName)
 		return true;
 	}
 
-	static char gamedir[MAX_OSPATH];
+	char gamedir[MAX_OSPATH];
 	Q_FileBase( com_gamedir, gamedir, sizeof( gamedir ) );
 
-	g_pMapHeader = &header;
 	int lumpList[HEADER_LUMPS];
 	for ( int i = 0; i < HEADER_LUMPS; i++ )
 	{
 		lumpList[i] = i;
 	}
-	qsort( lumpList, HEADER_LUMPS, sizeof(lumpList[0]), LumpCompare );
+	// The header belongs to this read, not to a process-wide sort callback.
+	std::sort( lumpList, lumpList + HEADER_LUMPS, [&header]( int a, int b )
+	{
+		return header.lumps[a].fileofs < header.lumps[b].fileofs;
+	} );
 
 	CRC32_t lumpCRC;
 	
@@ -241,11 +237,21 @@ bool CRC_MapFile(CRC32_t *crcvalue, const char *pszFileName)
 		if ( nSize <= 0 )
 			continue;
 
+		if ( curLump->fileofs < 0 || (uint64)curLump->fileofs + nSize > nFileSize )
+		{
+			g_pFileSystem->Close( fp );
+			return false;
+		}
 		g_pFileSystem->Seek( fp, startOfs + curLump->fileofs, FILESYSTEM_SEEK_HEAD );
 
 		// Now read chunks
 		while (nSize > 0)
 		{
+			if ( pCancel && *pCancel )
+			{
+				g_pFileSystem->Close( fp );
+				return false;
+			}
 			if (nSize > sizeof(chunk))
 				nBytesRead = g_pFileSystem->Read(chunk, sizeof(chunk), fp);
 			else
@@ -263,11 +269,9 @@ bool CRC_MapFile(CRC32_t *crcvalue, const char *pszFileName)
 				}
 			}
 
-			// If there was a disk error, indicate failure.
-			if ( !g_pFileSystem->IsOk(fp) )
+			if ( nBytesRead <= 0 || !g_pFileSystem->IsOk( fp ) )
 			{
-				if ( fp )
-					g_pFileSystem->Close(fp);
+				g_pFileSystem->Close( fp );
 				return false;
 			}
 		}	

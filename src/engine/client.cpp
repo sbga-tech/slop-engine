@@ -18,6 +18,7 @@
 #include "host_state.h"
 #include "host.h"
 #include "gl_matsysiface.h"
+#include "server.h"
 #include "vgui_baseui_interface.h"
 #include "tier0/icommandline.h"
 #include <proto_oob.h>
@@ -50,6 +51,7 @@
 #include "audio/private/snd_sfx.h"
 #include "tier0/platform.h"
 #include "tier0/systeminformation.h"
+#include "vstdlib/jobthread.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -63,6 +65,8 @@ ConVar cl_timeout( "cl_timeout", "30", FCVAR_ARCHIVE, "After this many seconds w
 ConVar cl_logofile( "cl_logofile", "materials/vgui/logos/spray_bullseye.vtf", FCVAR_ARCHIVE, "Spraypoint logo decal." );
 static ConVar cl_soundfile( "cl_soundfile", "", FCVAR_ARCHIVE, "Jingle sound file." );
 static ConVar cl_forcepreload( "cl_forcepreload", "0", FCVAR_ARCHIVE, "Whether we should force preloading.");
+static ConVar cl_preload_next_map( "cl_preload_next_map", "1", FCVAR_RELEASE,
+	"Read and verify an installed multiplayer BSP while the server changes levels." );
 static ConVar cl_downloadfilter( "cl_downloadfilter", "all", FCVAR_ARCHIVE, "Determines which files can be downloaded from the server (all, none, nosounds)" );
 static ConVar cl_download_demoplayer( "cl_download_demoplayer", "1", FCVAR_RELEASE, "Determines whether downloads of external resources are allowed during demo playback (0:no,1:workshop,2:all)" );
 
@@ -280,6 +284,77 @@ bool CClientState::SendNetMsg( INetMessage &msg, bool bForceReliable, bool bVoic
 }
 
 
+// Only the BSP read and checksum are independent of the current world. The OS keeps the pages warm
+// for the loader; no second copy of the map, model references or GPU resources survives this job.
+class CMapPreloadJob final : public CJob
+{
+public:
+	explicit CMapPreloadJob( const char *pMap )
+	{
+		SetFlags( JF_IO );
+		V_strncpy( m_szMap, pMap, sizeof( m_szMap ) );
+	}
+
+	bool Finish( const CSVCMsg_ServerInfo *pInfo )
+	{
+		// Don't use a speculative result for a different destination, Workshop revision or replay.
+		if ( !pInfo || !pInfo->map_crc() || pInfo->ugc_map_id() || pInfo->is_hltv() ||
+			 pInfo->map_name() != m_szMap || !cl_preload_next_map.GetBool() )
+		{
+			m_Cancel = 1;
+			Abort();
+			return false;
+		}
+
+		// Execute waits for an active worker or takes the pending job on this thread.
+		return Execute() == JOB_OK && m_CRC == pInfo->map_crc();
+	}
+
+private:
+	JobStatus_t DoExecute() override
+	{
+		char path[MAX_PATH];
+		V_sprintf_safe( path, "maps/%s.bsp", m_szMap );
+		CRC32_Init( &m_CRC );
+		const bool ok = CRC_MapFile( &m_CRC, path, &m_Cancel );
+		DevMsg( "Map preload: %s %s\n", path, ok ? "read complete" : "not available" );
+		return ok ? JOB_OK : JOB_STATUS_ABORTED;
+	}
+
+	char m_szMap[MAX_PATH];
+	CInterlockedInt m_Cancel{ 0 };
+	CRC32_t m_CRC; // Written by DoExecute, consumed after Execute has joined it.
+};
+
+void CClientState::StartMapPreload( const CNETMsg_SignonState &msg )
+{
+	FinishMapPreload( nullptr );
+	if ( !cl_preload_next_map.GetBool() || this != &GetBaseLocalClient() || sv.IsActive() || sv.IsLoading() ||
+		 m_NetChannel->IsLoopback() || m_NetChannel->IsPlayback() || ishltv || !g_pThreadPool->NumThreads() )
+		return;
+
+	// The changelevel message is only a hint. Never truncate it or resolve a path outside maps/.
+	const auto &map = msg.map_name();
+	if ( map.size() > MAX_PATH - sizeof( "maps/.bsp" ) || map.size() != strlen( map.c_str() ) ||
+		 !COM_IsValidPath( map.c_str() ) || V_IsAbsolutePath( map.c_str() ) || map.find( '\\' ) != map.npos )
+		return;
+
+	DevMsg( "Map preload: starting %s\n", map.c_str() );
+	m_pMapPreload = new CMapPreloadJob( map.c_str() );
+	g_pThreadPool->AddJob( m_pMapPreload );
+}
+
+bool CClientState::FinishMapPreload( const CSVCMsg_ServerInfo *pInfo )
+{
+	if ( !m_pMapPreload )
+		return false;
+
+	const bool matched = m_pMapPreload->Finish( pInfo );
+	m_pMapPreload->Release();
+	m_pMapPreload = nullptr;
+	return matched;
+}
+
 extern IVEngineClient *engineClient;
 
 //-----------------------------------------------------------------------------
@@ -421,7 +496,9 @@ bool CClientState::SetSignonState ( int state, int count, const CNETMsg_SignonSt
 				EngineVGui()->EnabledProgressBarForNextLoad();
 			}
 			SCR_BeginLoadingPlaque( msg->map_name().c_str() );
-			EngineVGui()->UpdateProgressBar(PROGRESS_CHANGELEVEL);
+			if ( nOldSignonState == SIGNONSTATE_FULL )
+				StartMapPreload( *msg );
+			EngineUpdateLoadingProgress( PROGRESS_CHANGELEVEL, m_pMapPreload ? "#Slop_Loading_CheckMap" : nullptr );
 			break;
 	}
 
@@ -723,6 +800,7 @@ float CClientState::GetClientInterpAmount()
 //-----------------------------------------------------------------------------
 void CClientState::Clear( void )
 {
+	FinishMapPreload( nullptr );
 	CBaseClientState::Clear();
 
 	m_pModelPrecacheTable = NULL;
