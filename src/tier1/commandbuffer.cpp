@@ -7,6 +7,7 @@
 // $NoKeywords: $
 //===========================================================================//
 
+#include <limits.h>
 #include "tier1/commandbuffer.h"
 #include "tier1/utlbuffer.h"
 #include "serverhooks.h"
@@ -15,15 +16,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-#define	MAX_ALIAS_NAME	32
 #define MAX_COMMAND_LENGTH 1024
-
-struct cmdalias_t
-{
-	cmdalias_t	*next;
-	char		name[ MAX_ALIAS_NAME ];
-	char		*value;
-};
 
 
 //-----------------------------------------------------------------------------
@@ -33,6 +26,7 @@ CCommandBuffer::CCommandBuffer( ) : m_Commands( 32, 32 )
 {
 	m_hNextCommand = m_Commands.InvalidIndex();
 	m_nWaitDelayTicks = 1;
+	m_bWaitEnabled = true;
 	m_nCurrentTick = 0;
 	m_nLastTickToProcess = -1;
 	m_nArgSBufferSize = 0;
@@ -103,6 +97,10 @@ void CCommandBuffer::InsertCommandAtAppropriateTime( intp hCommand )
 			break;
 	}
 	m_Commands.LinkBefore( i, hCommand );
+	// A streamed config can insert more immediate commands after scheduling a wait.
+	// Keep those commands ahead of the first deferred one, even in an empty queue.
+	if ( m_bIsProcessingCommands && i == m_hNextCommand )
+		m_hNextCommand = hCommand;
 }
 
 
@@ -242,8 +240,11 @@ bool CCommandBuffer::AddTextWithHook( const char *pText, cmd_source_t cmdSource,
 		// Deal with the special 'wait' command
 		if ( !Q_stricmp( pArgV0, "wait" ) && IsWaitEnabled() )
 		{
-			int nDelay = pArgS ? atoi( pArgS ) : m_nWaitDelayTicks;
-			nTick += nDelay;
+			// Alias expansion can leave whitespace after a bare wait. Never schedule
+			// an invalid delay in the past or wrap a large delay back into this tick.
+			const long requested = pArgS ? strtol( pArgS, nullptr, 10 ) : 0;
+			const long delay = requested > 0 ? requested : m_nWaitDelayTicks;
+			nTick = delay > INT_MAX - nTick ? INT_MAX : nTick + static_cast<int>( delay );
 			continue;
 		}
 

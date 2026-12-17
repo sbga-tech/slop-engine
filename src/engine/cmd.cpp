@@ -52,12 +52,21 @@ extern ConVar sv_allow_wait_command;
 
 #define	MAX_ALIAS_NAME	32
 #define MAX_COMMAND_LENGTH 1024
+// Bound a self-reinserting alias even when the server disallows wait. Count per
+// alias and buffer pass so unrelated commands and the next tick still run.
+static constexpr unsigned MAX_ALIAS_EXPANSIONS_PER_TICK = 64;
+static unsigned s_AliasPass[CBUF_COUNT];
 
 struct cmdalias_t
 {
 	cmdalias_t	*next;
 	char		name[ MAX_ALIAS_NAME ];
 	char		*value;
+	struct
+	{
+		unsigned pass = 0;
+		unsigned count = 0;
+	} usage[CBUF_COUNT];
 };
 
 static cmdalias_t	*cmd_alias = NULL;
@@ -66,6 +75,7 @@ static CCommandBuffer s_CommandBuffer[ CBUF_COUNT ];
 // Protected by the command-buffer lock. ServerExecute can nest while a player
 // buffer is already processing, so the first processing buffer need not own exec.
 static ECommandTarget_t s_ExecutingTarget = CBUF_FIRST_PLAYER;
+static bool s_ExecutingWhitelist = false;
 static ServerHooks::CNamedPoint s_InsertCommand( "CCommandBuffer::InsertCommand", ServerHooks::Type::Void,
 	ServerHooks::Type::Bool, ServerHooks::CParameter{ ServerHooks::Type::String, ServerHooks::Pass::Pointer },
 	ServerHooks::CParameter{ ServerHooks::Type::Int }, ServerHooks::CParameter{ ServerHooks::Type::Int } );
@@ -193,6 +203,9 @@ void Cbuf_Clear( ECommandTarget_t eTarget )
 void Cbuf_AddText( ECommandTarget_t eTarget, const char *pText, cmd_source_t cmdSource, int nTickDelay )
 {
 	LOCK_COMMAND_BUFFER();
+	// Restricted scripts must finish inside their whitelist check, not on a later tick.
+	const bool local = cmdSource == kCommandSrcCode || cmdSource == kCommandSrcUserInput;
+	s_CommandBuffer[eTarget].SetWaitEnabled( local && !s_ExecutingWhitelist && sv_allow_wait_command.GetBool() );
 	// The legacy retry API inserts as server code. Never promote commands from
 	// a client, network, or demo source, or enter SourcePawn off-thread.
 	const bool retry = eTarget == CBUF_SERVER && cmdSource == kCommandSrcCode && ThreadInMainThread() &&
@@ -304,6 +317,7 @@ void Cbuf_Execute()
 		// NOTE: The command buffer knows about execution time related to commands,
 		// but since HL2 doesn't, we're going to spoof the command time to simply
 		// be the the number of times Cbuf_Execute is called.
+		++s_AliasPass[i];
 		s_CommandBuffer[ i ].BeginProcessingCommands( 1 );
 		CCommand nextCommand;
 
@@ -605,7 +619,8 @@ void _Cmd_Exec_f( const CCommand &args, bool bOnlyIfExists, bool bUseWhitelist =
 	// check to make sure we're not going to overflow the cmd_text buffer
 	const CommandHandle_t hCommand = rCommandBuffer.GetNextCommandHandle();
 
-	KeyValues *pKV_wl = new KeyValues( "convars" );
+	const bool previousWhitelist = s_ExecutingWhitelist;
+	s_ExecutingWhitelist = previousWhitelist || bUseWhitelist;
 
 	// Execute each command immediately
 	const char *pszDataPtr = f;
@@ -638,17 +653,13 @@ void _Cmd_Exec_f( const CCommand &args, bool bOnlyIfExists, bool bUseWhitelist =
 			}
 			else
 			{
-				Assert( 0 );
+				// An alias may have scheduled the next command for a future tick.
 				break;
 			}
 		}
 	}
 
-	if ( pKV_wl )
-	{
-		pKV_wl->deleteThis();
-		pKV_wl = NULL;
-	}
+	s_ExecutingWhitelist = previousWhitelist;
 
 	if ( f != buf )
 	{
@@ -965,7 +976,19 @@ const ConCommandBase *Cmd_ExecuteCommand( ECommandTarget_t eTarget, const CComma
 	{
 		if ( !Q_strcasecmp( command[0], a->name ) )
 		{
-			Cbuf_InsertText( Cbuf_GetCurrentPlayer(), a->value, command.Source() );
+			auto &usage = a->usage[eTarget];
+			if ( usage.pass != s_AliasPass[eTarget] )
+			{
+				usage.pass = s_AliasPass[eTarget];
+				usage.count = 0;
+			}
+			if ( ++usage.count > MAX_ALIAS_EXPANSIONS_PER_TICK )
+			{
+				if ( usage.count == MAX_ALIAS_EXPANSIONS_PER_TICK + 1 )
+					Warning( "Stopped runaway alias \"%s\" after %u expansions in one tick\n", a->name, MAX_ALIAS_EXPANSIONS_PER_TICK );
+				return NULL;
+			}
+			Cbuf_InsertText( eTarget, a->value, command.Source() );
 			return NULL;
 		}
 	}
