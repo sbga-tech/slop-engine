@@ -74,7 +74,7 @@ Use `-restir_preview` to iterate, `-fast` for a quick bake or `-final` for the f
 
 ## Addons and Workshop
 
-Retail addons are mounted read-only. Put local addons in `game/left4slop2/addons/`. Workshop downloads go to `game/left4slop2/addons/workshop/`.
+The engine mounts enabled addons after startup, before loading the first map. Retail addons are mounted read-only. Put local addons in `game/left4slop2/addons/`. Workshop downloads go to `game/left4slop2/addons/workshop/`.
 
 ## SourceMod
 

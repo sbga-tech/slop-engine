@@ -267,8 +267,30 @@ bool FileSystem_ResolveAddonPath( const char *name, char *path, int size )
 	return true;
 }
 
+// Workshop can check the retail copy before the engine is ready to mount addons.
+static void FindRetailAddonRoot( IFileSystem *fs )
+{
+	char game[32 * MAX_PATH];
+	fs->GetSearchPath( "GAME", false, game, sizeof( game ) );
+	CUtlStringList paths;
+	V_SplitString( game, ";", paths );
+	s_Retail[0] = 0;
+	FOR_EACH_VEC( paths, i )
+	{
+		V_StripTrailingSlash( paths[i] );
+		if ( !V_stricmp( V_UnqualifiedFileName( paths[i] ), "left4dead2" ) )
+		{
+			V_strcpy_safe( s_Retail, paths[i] );
+			V_AppendSlash( s_Retail, sizeof( s_Retail ) );
+			break;
+		}
+	}
+}
+
 bool FileSystem_RetailWorkshopCurrent( uint64 id, uint32 updated )
 {
+	if ( !*s_Retail )
+		FindRetailAddonRoot( g_pFileSystem );
 	if ( !s_Retail[0] )
 		return false;
 	const long modified = g_pFileSystem->GetFileTime( CFmtStr( "%saddons/workshop/%llu.vpk", s_Retail, id ) );
@@ -543,32 +565,9 @@ static void RemoveAllAddons( IFileSystem *fs )
 	s_HasEnabledAddons = false;
 }
 
-// Called during FileSystem_LoadSearchPaths, before material and sound initialization,
-// and again at safe menu points after the player or Workshop changes the manifest.
-void FileSystem_UpdateAddonSearchPaths( IFileSystem *fs )
+static void FileSystem_UpdateAddonSearchPaths( IFileSystem *fs )
 {
 	RemoveAllAddons( fs );
-	fs->GetSearchPath( "MOD", false, s_Mod, sizeof( s_Mod ) );
-	if ( !*s_Mod )
-		return;
-	char game[32 * MAX_PATH];
-	fs->GetSearchPath( "GAME", false, game, sizeof( game ) );
-	CUtlStringList paths;
-	V_SplitString( game, ";", paths );
-	s_Retail[0] = 0;
-	FOR_EACH_VEC( paths, i )
-	{
-		V_StripTrailingSlash( paths[i] );
-		if ( !V_stricmp( V_UnqualifiedFileName( paths[i] ), "left4dead2" ) )
-		{
-			V_strcpy_safe( s_Retail, paths[i] );
-			V_AppendSlash( s_Retail, sizeof( s_Retail ) );
-			break;
-		}
-	}
-
-	fs->CreateDirHierarchy( ADDONS_DIRNAME, "MOD" );
-	CopyStagedAddons( fs, s_Mod );
 	RemoveOldWorkshopFiles( fs );
 	if ( *s_Retail )
 	{
@@ -593,12 +592,8 @@ void FileSystem_UpdateAddonSearchPaths( IFileSystem *fs )
 	OrderAddons( fs, false, nullptr, nullptr );
 }
 
-CON_COMMAND_F( update_addon_paths, "Refresh the addon list", 0 )
+static void RefreshAddons()
 {
-#ifndef DEDICATED
-	if ( GetBaseLocalClient().IsConnected() )
-		return;
-#endif
 	ResourceLocker lock;
 	const bool hadAddons = s_HasEnabledAddons;
 	FileSystem_UpdateAddonSearchPaths( g_pFileSystem );
@@ -606,8 +601,48 @@ CON_COMMAND_F( update_addon_paths, "Refresh the addon list", 0 )
 		ReloadAddonResources();
 }
 
+void FileSystem_InitAddons()
+{
+	// Don't let Workshop or a config refresh mount content during host/client initialization.
+	g_pFileSystem->GetSearchPath( "MOD", false, s_Mod, sizeof( s_Mod ) );
+	if ( !*s_Mod )
+		return;
+
+	COM_TimestampedLog( "Mounting addons" );
+	FindRetailAddonRoot( g_pFileSystem );
+	g_pFileSystem->CreateDirHierarchy( ADDONS_DIRNAME, "MOD" );
+	CopyStagedAddons( g_pFileSystem, s_Mod );
+	RefreshAddons();
+
+	// Matchmaking indexed the base game during startup. Include addon campaigns before +map.
+	if ( s_HasEnabledAddons )
+	{
+		if ( ConCommand *reload = g_pCVar->FindCommand( "mission_reload" ) )
+			reload->Dispatch( CCommand() );
+	}
+}
+
+void FileSystem_ShutdownAddons()
+{
+	RemoveAllAddons( g_pFileSystem );
+	s_Mod[0] = s_Retail[0] = 0;
+}
+
+CON_COMMAND_F( update_addon_paths, "Refresh the addon list", 0 )
+{
+	if ( !*s_Mod )
+		return;
+#ifndef DEDICATED
+	if ( GetBaseLocalClient().IsConnected() )
+		return;
+#endif
+	RefreshAddons();
+}
+
 CON_COMMAND_F( unload_all_addons, "Remove all loaded addons", 0 )
 {
+	if ( !s_HasEnabledAddons )
+		return;
 #ifndef DEDICATED
 	if ( GetBaseLocalClient().IsConnected() )
 		return;

@@ -236,6 +236,8 @@ void CEngine::Unload( void )
 	}
 
 	Sys_ShutdownGame();
+	if ( IsPC() )
+		FileSystem_ShutdownAddons();
 
 	m_nDLLState			= DLL_INACTIVE;
 	m_nNextDLLState		= DLL_INACTIVE;
@@ -263,6 +265,8 @@ bool CEngine::Load( bool bDedicated, const char *rootdir )
 		m_bGameInitialized = true;
 
 		UpdateMaterialSystemConfig();
+		if ( IsPC() )
+			FileSystem_InitAddons();
 	}
 	else
 	{

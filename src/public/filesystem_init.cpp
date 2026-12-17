@@ -997,10 +997,6 @@ bool FileSystem_IsHldsUpdateToolDedicatedServer()
 	return ( pLastDir && V_stricmp( pLastDir, "orangebox" ) == 0 );
 }
 
-#ifdef ENGINE_DLL
-	extern void FileSystem_UpdateAddonSearchPaths( IFileSystem *pFileSystem );
-#endif
-
 FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 {
 	if ( !initInfo.m_pFileSystem || !initInfo.m_pDirectoryName )
@@ -1096,16 +1092,6 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 #endif
 
 	pMainFile->deleteThis();
-
-	//
-	// Set up search paths for add-ons
-	//
-	if ( IsPC() )
-	{
-#ifdef ENGINE_DLL
-		FileSystem_UpdateAddonSearchPaths( initInfo.m_pFileSystem );
-#endif
-	}
 
 	// Add the "platform" directory as a game searchable path. A gameinfo that takes platform from a
 	// retail install through |appid_<N>|platform has no directory of its own here.

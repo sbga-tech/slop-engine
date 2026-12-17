@@ -33,6 +33,8 @@ CSysModule *FileSystem_LoadModule(const char *path);
 void FileSystem_UnloadModule(CSysModule *pModule);
 
 void FileSystem_SetWhitelistSpewFlags();
+void FileSystem_InitAddons();
+void FileSystem_ShutdownAddons();
 void FileSystem_ManageAddonsForActiveSession( bool vanilla, const char *mission, const char *mode );
 bool FileSystem_ResolveAddonPath( const char *name, char *path, int size );
 bool FileSystem_RetailWorkshopCurrent( uint64 id, uint32 updated );
