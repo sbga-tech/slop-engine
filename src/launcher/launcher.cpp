@@ -1032,29 +1032,6 @@ bool CSourceAppSystemGroup::PreInit()
 
 int CSourceAppSystemGroup::Main()
 {
-#if defined( _WIN32 ) && !defined( _GAMECONSOLE )
-	// Launcher thread only. The engine can restart in this same process.
-	static bool s_bLogged = false;
-	if ( !s_bLogged && CommandLine()->CheckParm( "-dev" ) )
-	{
-		s_bLogged = true;
-		ISteamUtils *pUtils = SteamUtils();
-		const AppId_t app = pUtils ? pUtils->GetAppID() : k_uAppIdInvalid;
-		// Steam tracks the app, not SteamGameId. The current client has no mod SpawnProcess interface.
-		const CFmtStr message( "Steam presence: native app; SteamUtils AppID=%u; mod launch unavailable\n", app );
-		if ( CommandLine()->CheckParm( "-condebug" ) )
-		{
-			// Con_Init hasn't installed the console log sink yet.
-			FileHandle_t log = g_pFullFileSystem->Open( "console.log", "at", "MOD" );
-			if ( log != FILESYSTEM_INVALID_HANDLE )
-			{
-				g_pFullFileSystem->FPrintf( log, "%s", message.String() );
-				g_pFullFileSystem->Close( log );
-			}
-		}
-		DevMsg( "%s", message.String() );
-	}
-#endif
 	return g_pEngineAPI->Run();
 }
 
