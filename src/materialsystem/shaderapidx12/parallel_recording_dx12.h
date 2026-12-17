@@ -30,7 +30,7 @@ struct ResolvedDrawCommandDX12
 		if ( arguments )
 			recorder.PipelineDrawIndirect( pipeline, stencil, signature, arguments, argumentOffset );
 		else
-			recorder.PipelineDraw( pipeline, stencil, indexed, count, instances, first );
+		recorder.PipelineDraw( pipeline, stencil, indexed, count, instances, first );
 	}
 };
 

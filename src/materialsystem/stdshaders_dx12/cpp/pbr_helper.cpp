@@ -473,17 +473,17 @@ void Snapshot( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderShadow 
 			SET_STATIC_VERTEX_SHADER( detail_pbr_vs51 );
 		}
 		else
-		{
-			// Same stream layout as the legacy bump vertex shader: compressed vertices, tangent as user data, vertex id for morphing.
-			SET_FLAGS2( MATERIAL_VAR2_USES_VERTEXID );
-			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_NORMAL | ( s.vertexColor ? VERTEX_COLOR : 0 ) | VERTEX_FORMAT_COMPRESSED, 1, 0, s.hasBump ? 4 : 0 );
+	{
+		// Same stream layout as the legacy bump vertex shader: compressed vertices, tangent as user data, vertex id for morphing.
+		SET_FLAGS2( MATERIAL_VAR2_USES_VERTEXID );
+		pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_NORMAL | ( s.vertexColor ? VERTEX_COLOR : 0 ) | VERTEX_FORMAT_COMPRESSED, 1, 0, s.hasBump ? 4 : 0 );
 
-			DECLARE_STATIC_VERTEX_SHADER( pbr_model_vs51 );
-			SET_STATIC_VERTEX_SHADER_COMBO( TANGENT, s.hasBump );
-			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, s.vertexColor );
-			SET_STATIC_VERTEX_SHADER_COMBO( TREESWAY, s.infected ? 0 : clamp( GetIntParam( v.treeSway, params ), 0, 2 ) );
-			SET_STATIC_VERTEX_SHADER_COMBO( INFECTED, s.infected );
-			SET_STATIC_VERTEX_SHADER( pbr_model_vs51 );
+		DECLARE_STATIC_VERTEX_SHADER( pbr_model_vs51 );
+		SET_STATIC_VERTEX_SHADER_COMBO( TANGENT, s.hasBump );
+		SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, s.vertexColor );
+		SET_STATIC_VERTEX_SHADER_COMBO( TREESWAY, s.infected ? 0 : clamp( GetIntParam( v.treeSway, params ), 0, 2 ) );
+		SET_STATIC_VERTEX_SHADER_COMBO( INFECTED, s.infected );
+		SET_STATIC_VERTEX_SHADER( pbr_model_vs51 );
 		}
 		DECLARE_STATIC_PIXEL_SHADER( pbr_model_ps51 );
 		SET_STATIC_PIXEL_SHADER_COMBO( TANGENT, s.hasBump );
@@ -1143,9 +1143,9 @@ void InitParamsPBR( IMaterialVar **params, const PBR_Vars_t &v )
 	if ( model )
 	{
 		if ( !v.detailCards )
-		{
-			SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
-			SET_FLAGS2( MATERIAL_VAR2_LIGHTING_VERTEX_LIT );
+	{
+		SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
+		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_VERTEX_LIT );
 		}
 		if ( bump )
 			SET_FLAGS2( MATERIAL_VAR2_NEEDS_TANGENT_SPACES );
@@ -1161,7 +1161,7 @@ void InitParamsPBR( IMaterialVar **params, const PBR_Vars_t &v )
 }
 
 void BindDetailCardVS( CBaseVSShaderDX12 *shader, IShaderDynamicAPI *api, IMaterialVar **params,
-    const DetailCardVars_t &cards )
+	const DetailCardVars_t &cards )
 {
 	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, params[cards.eye]->GetVecValue() );
 	DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, params[cards.fade]->GetVecValue() );
@@ -1434,7 +1434,7 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 		{
 			LightState_t lightState = { 0, false, false, false };
 			if ( !v.detailCards )
-				pShaderAPI->GetDX9LightState( &lightState );
+			pShaderAPI->GetDX9LightState( &lightState );
 			if ( pContextData->m_bAmbientOnly && !pContextData->m_bBump )
 			{
 				// $ambientonly exists only in the unbumped legacy path.
@@ -1463,20 +1463,20 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 			}
 			else
 			{
-				pShader->SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_10, VERTEX_SHADER_SHADER_SPECIFIC_CONST_11, SHADER_VERTEXTEXTURE_SAMPLER0 );
+			pShader->SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_10, VERTEX_SHADER_SHADER_SPECIFIC_CONST_11, SHADER_VERTEXTEXTURE_SAMPLER0 );
 
-				DECLARE_DYNAMIC_VERTEX_SHADER( pbr_model_vs51 );
-				SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
-				SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 );
-				SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, pShaderAPI->IsHWMorphingEnabled() );
-				SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, bWaterFog );
-				// Set by the backend alone, when it instances a replayed depth prepass draw (dx12native::kPbrModelVsInstanced).
-				SET_DYNAMIC_VERTEX_SHADER_COMBO( INSTANCED, 0 );
-				// COLOR1 (static prop vertex lighting) exists only in the unbumped variant; the backend binds the mesh's color
-				// stream because the variant's input signature declares it.
-				SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT_VERTEX, !pContextData->m_bBump && lightState.m_bStaticLightVertex );
-				SET_DYNAMIC_VERTEX_SHADER_COMBO( LOCAL_LIGHTS, localLights );
-				SET_DYNAMIC_VERTEX_SHADER_CMD( DynamicCmdsOut, pbr_model_vs51 );
+			DECLARE_DYNAMIC_VERTEX_SHADER( pbr_model_vs51 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, pShaderAPI->IsHWMorphingEnabled() );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, bWaterFog );
+			// Set by the backend alone, when it instances a replayed depth prepass draw (dx12native::kPbrModelVsInstanced).
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( INSTANCED, 0 );
+			// COLOR1 (static prop vertex lighting) exists only in the unbumped variant; the backend binds the mesh's color
+			// stream because the variant's input signature declares it.
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT_VERTEX, !pContextData->m_bBump && lightState.m_bStaticLightVertex );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( LOCAL_LIGHTS, localLights );
+			SET_DYNAMIC_VERTEX_SHADER_CMD( DynamicCmdsOut, pbr_model_vs51 );
 			}
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( pbr_model_ps51 );

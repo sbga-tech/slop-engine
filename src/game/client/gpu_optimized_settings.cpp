@@ -44,30 +44,30 @@ struct Setting_t
 // not the highest menu choice. No unrelated settings are changed. The Low
 // column is the original measured low-tier table; NULL leaves a cvar alone.
 static const Setting_t s_Settings[] =
-    {
-        //                                             Low       Medium    High
-        { "r_upscaler", { "5", "5", "5" } },
-        { "r_upscaler_scale", { "1", "1", "1" } },
-        { "r_ssr", { "0", "1", "1" } },
-        { "r_volumetric", { "0", "0", "1" } },
-        { "r_ssr_resolution", { "0.5", "0.5", "1" } },
-        { "r_gtao_resolution", { "0.25", "0.5", "0.5" } },
-        { "r_gtao_slices", { "1", "2", "2" } },
-        { "r_gtao_steps", { "2", "3", "3" } },
-        { "r_gtao_denoise", { "1", "1", "1" } },
-        { "r_pbr_lean_lighting", { "1", "1", "0" } },
-        { "r_pbr_nms", { "0", "1", "1" } },
-        { "r_csm_cascades", { "1", "1", "2" } },
-        { "r_detail_density", { "1", "2", "4" } },
-        { "r_detail_shadow_cascades", { "0", "1", "1" } },
-        { "r_shadowmap_viewmodel_self", { "0", "0", "0" } },
-        { "r_shadowmap_filter", { "0", "0", "1" } },
-        { "r_shadowmap_filter_quality", { "0", "0", "1" } },
-        { "r_shadowmap_resolution", { "0", "1", "1" } },
-        { "r_shadowmap_max_realtime_lights", { "1", "2", "2" } },
-        { "mat_postfx_bloom_quality", { "0", "1", "2" } },
-        { "mat_motion_blur_quality", { "-1", "0", "1" } },
-        { "r_volumetric_quality", { NULL, "0", "0" } },
+{
+	//                                             Low       Medium    High
+	{ "r_upscaler",                               { "5",      "5",      "5" } },
+	{ "r_upscaler_scale",                         { "1",      "1",      "1" } },
+	{ "r_ssr",                                    { "0",      "1",      "1" } },
+	{ "r_volumetric",                             { "0",      "0",      "1" } },
+	{ "r_ssr_resolution",                         { "0.5",    "0.5",    "1" } },
+	{ "r_gtao_resolution",                         { "0.25",   "0.5",    "0.5" } },
+	{ "r_gtao_slices",                             { "1",      "2",      "2" } },
+	{ "r_gtao_steps",                              { "2",      "3",      "3" } },
+	{ "r_gtao_denoise",                            { "1",      "1",      "1" } },
+	{ "r_pbr_lean_lighting",                       { "1",      "1",      "0" } },
+	{ "r_pbr_nms",                                 { "0",      "1",      "1" } },
+	{ "r_csm_cascades",                            { "1",      "1",      "2" } },
+	{ "r_detail_density",                          { "4",      "16",     "32" } },
+	{ "r_detail_shadow_cascades",                  { "0",      "1",      "1" } },
+	{ "r_shadowmap_viewmodel_self",                { "0",      "0",      "0" } },
+	{ "r_shadowmap_filter",                        { "0",      "0",      "1" } },
+	{ "r_shadowmap_filter_quality",                { "0",      "0",      "1" } },
+	{ "r_shadowmap_resolution",                    { "0",      "1",      "1" } },
+	{ "r_shadowmap_max_realtime_lights",           { "1",      "2",      "2" } },
+	{ "mat_postfx_bloom_quality",                  { "0",      "1",      "2" } },
+	{ "mat_motion_blur_quality",                   { "-1",     "0",      "1" } },
+	{ "r_volumetric_quality",                      { NULL,     "0",      "0" } },
 };
 
 struct Selection_t

@@ -15,16 +15,16 @@ BEGIN_VS_SHADER( DX12_DetailShadowLit, "Runtime shadow-map detail lighting" )
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( ALPHATESTREFERENCE, SHADER_PARAM_TYPE_FLOAT, "0.5", "Authored sprite cutout reference" )
 		SHADER_PARAM( SHADOWDEPTH, SHADER_PARAM_TYPE_BOOL, "0", "Shadow-only cutout pass" )
-        SHADER_PARAM( GPUCARDS, SHADER_PARAM_TYPE_BOOL, "0", "Indirect card shadow pass" )
-        DETAIL_CARD_PARAMS
-        END_SHADER_PARAMS
+		SHADER_PARAM( GPUCARDS, SHADER_PARAM_TYPE_BOOL, "0", "Indirect card shadow pass" )
+		DETAIL_CARD_PARAMS
+	END_SHADER_PARAMS
 
-        SHADER_INIT_PARAMS()
-        {
-	        SET_FLAGS( MATERIAL_VAR_VERTEXCOLOR );
-	        SET_FLAGS( MATERIAL_VAR_VERTEXALPHA );
-	        SET_FLAGS( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
-        }
+	SHADER_INIT_PARAMS()
+	{
+		SET_FLAGS( MATERIAL_VAR_VERTEXCOLOR );
+		SET_FLAGS( MATERIAL_VAR_VERTEXALPHA );
+		SET_FLAGS( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
+	}
 	SHADER_FALLBACK
 	{
 		return 0;
@@ -37,16 +37,16 @@ BEGIN_VS_SHADER( DX12_DetailShadowLit, "Runtime shadow-map detail lighting" )
 	{
 		const bool depth = params[SHADOWDEPTH]->GetIntValue() != 0;
 	    const bool cards = depth && params[GPUCARDS]->GetIntValue() != 0;
-	    SHADOW_STATE
+		SHADOW_STATE
 		{
 		    if ( cards )
 			    pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 0, nullptr, 0 );
 		    else
-		    {
-			    int texcoordSizes[3] = { 2, 4, 4 };
-			    pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_COLOR, 3, texcoordSizes, 0 );
+		{
+			int texcoordSizes[3] = { 2, 4, 4 };
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_COLOR, 3, texcoordSizes, 0 );
 		    }
-		    pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			// Decode prelit vertex RGB in the PS. Albedo sampling, lighting and
 			// output follow the ordinary detail material's linear color path.
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, !depth );
@@ -74,12 +74,12 @@ BEGIN_VS_SHADER( DX12_DetailShadowLit, "Runtime shadow-map detail lighting" )
 		    }
 		    else
 		    {
-			    // The lit vertex stage gathers the runtime direct light once per sprite (SHADOWLIT); the caster stays plain.
-			    DECLARE_STATIC_VERTEX_SHADER( dx12_detailshadowlit_vs51 );
-			    SET_STATIC_VERTEX_SHADER_COMBO( SHADOWLIT, !depth );
-			    SET_STATIC_VERTEX_SHADER( dx12_detailshadowlit_vs51 );
+			// The lit vertex stage gathers the runtime direct light once per sprite (SHADOWLIT); the caster stays plain.
+			DECLARE_STATIC_VERTEX_SHADER( dx12_detailshadowlit_vs51 );
+			SET_STATIC_VERTEX_SHADER_COMBO( SHADOWLIT, !depth );
+			SET_STATIC_VERTEX_SHADER( dx12_detailshadowlit_vs51 );
 		    }
-		    if ( depth )
+			if ( depth )
 			{
 				DECLARE_STATIC_PIXEL_SHADER( dx12_detailshadowlit_depth_ps51 );
 				SET_STATIC_PIXEL_SHADER( dx12_detailshadowlit_depth_ps51 );
@@ -106,12 +106,12 @@ BEGIN_VS_SHADER( DX12_DetailShadowLit, "Runtime shadow-map detail lighting" )
 		    }
 		    else
 		    {
-			    DECLARE_DYNAMIC_VERTEX_SHADER( dx12_detailshadowlit_vs51 );
-			    SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, !depth && pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
-			    SET_DYNAMIC_VERTEX_SHADER_COMBO( SHADOWQUALITY, depth ? 0 : r_shadowmap_filter_quality.GetInt() );
-			    SET_DYNAMIC_VERTEX_SHADER( dx12_detailshadowlit_vs51 );
+			DECLARE_DYNAMIC_VERTEX_SHADER( dx12_detailshadowlit_vs51 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, !depth && pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( SHADOWQUALITY, depth ? 0 : r_shadowmap_filter_quality.GetInt() );
+			SET_DYNAMIC_VERTEX_SHADER( dx12_detailshadowlit_vs51 );
 		    }
-		    if ( depth )
+			if ( depth )
 			{
 				DECLARE_DYNAMIC_PIXEL_SHADER( dx12_detailshadowlit_depth_ps51 );
 				SET_DYNAMIC_PIXEL_SHADER( dx12_detailshadowlit_depth_ps51 );

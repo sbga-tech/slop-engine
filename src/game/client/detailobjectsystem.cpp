@@ -720,8 +720,8 @@ private:
 static CDetailObjectSystem s_DetailObjectSystem;
 IDetailObjectSystem *g_pDetailObjectSystem = &s_DetailObjectSystem;
 
-static ConVar r_detail_density( "r_detail_density", "4", FCVAR_ARCHIVE,
-    "Ground-projected grass density on enhanced maps, rounded down to a power of two", true, 1, true, 64 );
+static ConVar r_detail_density( "r_detail_density", "1", FCVAR_ARCHIVE,
+	"Ground-projected grass density on enhanced maps, rounded down to a power of two", true, 1, true, 64 );
 static ConVar r_detail_sway( "r_detail_sway", "1", FCVAR_ARCHIVE, "Grass wind strength", true, 0, true, 2 );
 static ConVar r_detail_push( "r_detail_push", "1", FCVAR_ARCHIVE, "Actors bend nearby grass", true, 0, true, 1 );
 

@@ -185,12 +185,12 @@ Partial `genmat.py <slice>...` runs retain the first pair-table slice as the uni
   Their depth participates in GTAO, fog, contact shadows and water. With a temporal resolve the coverage
   pass dithers the edge. Otherwise it uses a cutout (alpha-to-coverage under MSAA). Detail models and
   non-fast sprites keep their existing paths; maps without enhanced lighting keep retail detail rendering.
-- `r_detail_density` is a maximum including the authored sprite: 1 keeps the original population, 4 is
-  the default and 64 is the limit. The GPU scatters deterministic copies near each source on matching
-  ground triangles, rejecting unsuitable slopes, material changes and displacement blends. A change of
-  density rebuilds placement. Per-view compute culling thins distant copies, compacts the visible cards
-  and writes the indexed indirect draw count. `r_detail_report` shows the source and slot counts, buffer
-  sizes, view candidates, layer limit and interaction counts.
+- `r_detail_density` is a maximum including the authored sprite: 1 keeps the original population and is the
+  default, the GPU-tier presets pick 4/16/32, and 64 is the limit. The GPU scatters deterministic copies near
+  each source on matching ground triangles, rejecting unsuitable slopes, material changes and displacement
+  blends. A change of density rebuilds placement. Per-view compute culling thins distant copies, compacts
+  the visible cards and writes the indexed indirect draw count. `r_detail_report` shows the source and slot
+  counts, buffer sizes, view candidates, layer limit and interaction counts.
 - One indexed quad draws the visible list per material pass. A 32-byte card occupies two `float4` rows of
   the space-7 instance buffer. The main depth and colour passes share the list, as does the near motion
   pass, which tests for equal depth rather than sampling alpha again. Planar views and sun charts have
