@@ -76,6 +76,8 @@ Use `-restir_preview` to iterate, `-fast` for a quick bake or `-final` for the f
 
 The engine mounts enabled addons after startup, before loading the first map. Retail addons are mounted read-only. Put local addons in `game/left4slop2/addons/`. Workshop downloads go to `game/left4slop2/addons/workshop/`.
 
+Workshop addons (retail's and ours) are not mounted by default. The first main menu asks once whether to load them; change it later under Options > Multiplayer > Workshop add-ons, or with `addon_mount_workshop 1`. A change made in a game takes effect on return to the main menu. The engine no longer registers `.dem`, `.sav` or `.bsp` file associations.
+
 ## SourceMod
 
 The fork lives in a separate local Git repo, `../sourcemod-left4slop2` (GPLv3 with the SourceMod linking exception). It runs without Metamod or signature scanning. Plugins that patch code or require Metamod won’t work.
@@ -112,7 +114,7 @@ These controls are built in; no l4dtoolz install is needed.
 
 ## Known limits
 
-- Workshop downloads and Steam mod presence are unverified online.
+- Workshop downloads are unverified online.
 - Debug builds aren’t supported.
 - DLSS, FSR and XeSS runtimes aren’t shipped.
 

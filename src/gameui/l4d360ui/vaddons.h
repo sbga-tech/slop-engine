@@ -109,7 +109,6 @@ private:
 	vgui::Label *m_LblDescription;
 	vgui::ImagePanel *m_ImgAddonIcon;
 	vgui::ImagePanel *m_ImgAddonIconOverlay;
-	vgui::CvarToggleCheckButton<CGameUIConVarRef> *m_pDoNotAskForAssociation;
 
 	vgui::EditablePanel *m_pSupportRequiredPanel;
 	vgui::EditablePanel *m_pInstallingSupportPanel;

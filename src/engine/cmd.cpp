@@ -801,10 +801,6 @@ CON_COMMAND( whitelistcmd, "Runs a whitelisted command." )
 int				cmd_clientslot = -1;
 
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Output : void Cmd_Init
-//-----------------------------------------------------------------------------
 CON_COMMAND( cmd, "Forward command to server." )
 {
 	Cmd_ForwardToServer( args );
@@ -813,14 +809,6 @@ CON_COMMAND( cmd, "Forward command to server." )
 CON_COMMAND_AUTOCOMPLETEFILE( exec, Cmd_Exec_f, "Execute script file.", "cfg", cfg );
 CON_COMMAND_AUTOCOMPLETEFILE( execifexists, Cmd_ExecIfExists_f, "Execute script file if file exists.", "cfg", cfg );
 CON_COMMAND_AUTOCOMPLETEFILE( execwithwhitelist, Cmd_ExecWithWhiteList_f, "Execute script file, only execing convars on a whitelist.", "cfg", cfg );
-
-
-
-
-void Cmd_Init( void )
-{
-	Sys_CreateFileAssociations( ARRAYSIZE( g_FileAssociations ), g_FileAssociations );
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: 

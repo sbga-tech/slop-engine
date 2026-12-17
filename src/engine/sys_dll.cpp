@@ -1590,47 +1590,6 @@ void Sys_SetRegKeyValue( char *pszSubKey, char *pszElement,	const char *pszValue
 #endif
 }
 
-#define SOURCE_ENGINE_APP_CLASS "Valve.Source"
-
-void Sys_CreateFileAssociations( int count, FileAssociationInfo *list )
-{
-#if defined(_WIN32)
-	if ( IsX360() )
-		return;
-
-	char appname[ 512 ];
-
-	GetModuleFileName( 0, appname, sizeof( appname ) );
-	Q_FixSlashes( appname );
-	Q_strlower( appname );
-
-	char quoted_appname_with_arg[ 512 ];
-	Q_snprintf( quoted_appname_with_arg, sizeof( quoted_appname_with_arg ), "\"%s\" \"%%1\"", appname );
-	char base_exe_name[ 256 ];
-	Q_FileBase( appname, base_exe_name, sizeof( base_exe_name) );
-	Q_DefaultExtension( base_exe_name, ".exe", sizeof( base_exe_name ) );
-
-	// HKEY_CLASSES_ROOT/Valve.Source/shell/open/command == "u:\tf2\hl2.exe" "%1" quoted
-	Sys_SetRegKeyValueUnderRoot( HKEY_CLASSES_ROOT, va( "%s\\shell\\open\\command", SOURCE_ENGINE_APP_CLASS ), "", quoted_appname_with_arg );
-	// HKEY_CLASSES_ROOT/Applications/hl2.exe/shell/open/command == "u:\tf2\hl2.exe" "%1" quoted
-	Sys_SetRegKeyValueUnderRoot( HKEY_CLASSES_ROOT, va( "Applications\\%s\\shell\\open\\command", base_exe_name ), "", quoted_appname_with_arg );
-
-	for ( int i = 0; i < count ; i++ )
-	{
-		FileAssociationInfo *fa = &list[ i ];
-		char binding[32];
-		binding[0] = 0;
-		// Create file association for our .exe
-		// HKEY_CLASSES_ROOT/.dem == "Valve.Source"
-		Sys_GetRegKeyValueUnderRoot( HKEY_CLASSES_ROOT, fa->extension, "", binding, sizeof(binding), "" );
-		if ( Q_strlen( binding ) == 0 )
-		{
-			Sys_SetRegKeyValueUnderRoot( HKEY_CLASSES_ROOT, fa->extension, "", SOURCE_ENGINE_APP_CLASS );
-		}
-	}
-#endif
-}
-
 void Sys_NoCrashDialog()
 {
 #if defined(_WIN32)

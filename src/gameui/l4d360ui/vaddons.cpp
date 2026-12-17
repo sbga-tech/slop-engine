@@ -362,13 +362,6 @@ BaseClass( parent, panelName, false, true )
 	m_pGlobalAddonSpinner = NULL;
 #endif // !NO_STEAM
 
-	m_pDoNotAskForAssociation = new CvarToggleCheckButton<CGameUIConVarRef>( 
-		this, 
-		"CheckButtonAssociation", 
-		"",
-		"cl_ignore_vpk_association",
-		true );
-
 	SetLowerGarnishEnabled( true );
 	m_pAddonList = NULL;
 	m_ActiveControl = m_GplAddons;
@@ -579,6 +572,9 @@ void Addons::Activate()
 	g_pFullFileSystem->GetVPKFileNames( loadedVPKs );
 
 	bool bUnmountVPK = false;
+#if !defined( NO_STEAM )
+	CGameUIConVarRef addon_mount_workshop( "addon_mount_workshop" );
+#endif
 
 	//
 	// Get the list of addons
@@ -610,7 +606,11 @@ void Addons::Activate()
 
 			// FIXME: This needs to really be the first few characters of the name, not just in the name
 			if ( !V_strncmp( szAddonName, szWorkshopDir, nDirectoryLength ) )
-			{			
+			{
+				// The engine doesn't mount Workshop items while this is off. Saving keeps their addonlist entries.
+				if ( !addon_mount_workshop.GetBool() )
+					continue;
+
 				PublishedFileId_t nFileID = 0;
 				const char *lpszIDStart = szAddonName + nDirectoryLength;
 				sscanf( lpszIDStart, "%llu.vpk", &nFileID );
@@ -793,17 +793,9 @@ void Addons::ApplySchemeSettings(vgui::IScheme *pScheme)
 	BaseClass::ApplySchemeSettings(pScheme);
 	SetupAsDialogStyle();
 
-	// show the disable if on
-	CGameUIConVarRef cl_ignore_vpk_association( "cl_ignore_vpk_association" );
-	if ( !cl_ignore_vpk_association.GetBool() )
-	{
-		m_pDoNotAskForAssociation->SetVisible( false );
-		vgui::Label	*pLblCheckNoAssociation = dynamic_cast< vgui::Label * > ( FindChildByName( "LblCheckNoAssociation" ) );
-		if ( pLblCheckNoAssociation )
-		{
-			pLblCheckNoAssociation->SetVisible( false );
-		}
-	}
+	// Retail Addons.res still declares the removed .vpk association opt-out.
+	SetControlVisible( "CheckButtonAssociation", false );
+	SetControlVisible( "LblCheckNoAssociation", false );
 
 	if ( GetLegacyData::CheckAndSeeIfShouldShow() )
 	{
@@ -932,11 +924,6 @@ void Addons::OnCommand(const char *command)
 
 		// Just mark the addons dirty, and the update commands will run when it's next safe to do so.
 		m_bDirty = true;
-
-		if ( m_pDoNotAskForAssociation )
-		{
-			m_pDoNotAskForAssociation->ApplyChanges();
-		}
 
 		// Act as though 360 back button was pressed
 		OnKeyCodePressed( KEY_XBUTTON_B );

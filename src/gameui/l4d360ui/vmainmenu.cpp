@@ -16,7 +16,6 @@
 #include "uigamedata.h"
 #include "vgamesettings.h"
 #include "l4d360ui/vblogpost.h"
-#include "vaddonassociation.h"
 #include "vaddons.h"
 
 #include "vsignindialog.h"
@@ -49,6 +48,8 @@ using namespace L4D360UI;
 
 //=============================================================================
 static ConVar connect_lobby( "connect_lobby", "", FCVAR_HIDDEN, "Sets the lobby ID to connect to on start." );
+// Steam Workshop add-ons are off by default (engine addon_mount_workshop); the first main menu says so once.
+static ConVar ui_workshop_addons_prompted( "ui_workshop_addons_prompted", "0", FCVAR_ARCHIVE | FCVAR_HIDDEN );
 static ConVar ui_old_options_menu( "ui_old_options_menu", "0", FCVAR_HIDDEN, "Brings up the old tabbed options dialog from Keyboard/Mouse when set to 1." );
 static ConVar ui_play_online_browser( "ui_play_online_browser",
 #if defined( _DEMO ) && !defined( _X360 )
@@ -1140,6 +1141,20 @@ void MainMenu::OnThink()
 	BaseClass::OnThink();
 }
 
+#ifndef _X360
+static void SaveWorkshopAddonsChoice()
+{
+	engine->ClientCmd_Unrestricted( CFmtStr( "host_writeconfig_ss %d", XBX_GetPrimaryUserId() ) );
+}
+
+static void LoadWorkshopAddons()
+{
+	CGameUIConVarRef addon_mount_workshop( "addon_mount_workshop" );
+	addon_mount_workshop.SetValue( true );
+	SaveWorkshopAddonsChoice();
+}
+#endif
+
 //=============================================================================
 void MainMenu::OnOpen()
 {
@@ -1195,9 +1210,19 @@ void MainMenu::OnOpen()
 	SetFooterState();
 
 #ifndef _X360
-	if ( AddonAssociation::CheckAndSeeIfShouldShow() )
+	if ( !ui_workshop_addons_prompted.GetBool() )
 	{
-		CL4DBasePanel::GetSingleton().OpenWindow( WT_ADDONASSOCIATION, this, false );
+		ui_workshop_addons_prompted.SetValue( true );
+		GenericConfirmation *confirmation =
+			static_cast< GenericConfirmation * >( CL4DBasePanel::GetSingleton().OpenWindow( WT_GENERICCONFIRMATION, this, false ) );
+		GenericConfirmation::Data_t data;
+		data.pWindowTitle = "#Slop_WorkshopAddons_PromptTitle";
+		data.pMessageText = "#Slop_WorkshopAddons_PromptText";
+		data.bOkButtonEnabled = true;
+		data.pfnOkCallback = &LoadWorkshopAddons;
+		data.bCancelButtonEnabled = true;
+		data.pfnCancelCallback = &SaveWorkshopAddonsChoice;
+		confirmation->SetUsageData( data );
 	}
 #endif
 }

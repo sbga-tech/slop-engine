@@ -5450,8 +5450,6 @@ void Host_Init( bool bDedicated )
 
 	TRACEINIT( Cbuf_Init(), Cbuf_Shutdown() );
 
-	TRACEINIT( Cmd_Init(), Cmd_Shutdown() );	
-
 	TRACEINIT( g_pCVar->Init(), g_pCVar->Shutdown() ); // So we can list cvars with "cvarlst"
 
 #ifndef DEDICATED
@@ -6491,7 +6489,7 @@ void Host_Shutdown(void)
 
 	TRACESHUTDOWN( g_pCVar->Shutdown() );
 
-	TRACESHUTDOWN( Cmd_Shutdown() );
+	Cmd_Shutdown();
 
 	TRACESHUTDOWN( Cbuf_Shutdown() );
 

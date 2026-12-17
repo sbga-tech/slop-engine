@@ -61,6 +61,7 @@ BaseClass(parent, panelName)
 
 	m_drpAllowLanGames = NULL;
 	m_drpAllowCustomContent = NULL;
+	m_drpWorkshopAddons = NULL;
 	m_drpAllowPlayerSprays = NULL;
 	m_drpColorBlind = NULL;
 	m_drpGameInstructor = NULL;
@@ -138,6 +139,18 @@ void Multiplayer::Activate()
 		m_drpAllowCustomContent->SetCurrentSelection( CFmtStr( "#GameUI_DownloadFilter_%s", cl_downloadfilter.GetString() ) );
 
 		FlyoutMenu *pFlyout = m_drpAllowCustomContent->GetCurrentFlyout();
+		if ( pFlyout )
+		{
+			pFlyout->SetListener( this );
+		}
+	}
+
+	if ( m_drpWorkshopAddons )
+	{
+		CGameUIConVarRef addon_mount_workshop( "addon_mount_workshop" );
+		m_drpWorkshopAddons->SetCurrentSelection( CFmtStr( "WorkshopAddons%sabled", addon_mount_workshop.GetBool() ? "En" : "Dis" ) );
+
+		FlyoutMenu *pFlyout = m_drpWorkshopAddons->GetCurrentFlyout();
 		if ( pFlyout )
 		{
 			pFlyout->SetListener( this );
@@ -277,6 +290,12 @@ void Multiplayer::OnThink()
 		needsActivate = true;
 	}
 
+	if ( !m_drpWorkshopAddons )
+	{
+		m_drpWorkshopAddons = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpWorkshopAddons" ) );
+		needsActivate = true;
+	}
+
 	if ( !m_drpColorBlind )
 	{
 		m_drpColorBlind = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpColorBlind" ) );
@@ -393,6 +412,11 @@ void Multiplayer::OnCommand(const char *command)
 	{
 		CGameUIConVarRef  cl_downloadfilter( "cl_downloadfilter" );
 		cl_downloadfilter.SetValue( sz );
+	}
+	else if ( char const *sz = StringAfterPrefix( command, "WorkshopAddons" ) )
+	{
+		CGameUIConVarRef addon_mount_workshop( "addon_mount_workshop" );
+		addon_mount_workshop.SetValue( !Q_stricmp( sz, "Enabled" ) );
 	}
 	else if ( char const *sz = StringAfterPrefix( command, "ColorBlind" ) )
 	{

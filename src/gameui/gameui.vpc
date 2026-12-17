@@ -246,8 +246,6 @@ $Project "gameui"
 		$File	"l4d360ui\uiavatarimage.h"
 		$File	"l4d360ui\vachievements.h"
 		$File	"l4d360ui\vachievements.cpp"
-		$File	"l4d360ui\vaddonassociation.cpp"			[$WINDOWS]
-		$File	"l4d360ui\vaddonassociation.h"
 		$File	"l4d360ui\vaddons.cpp"					[$WINDOWS]
 		$File	"l4d360ui\vaddons.h"
 		$File	"l4d360ui\vattractscreen.cpp"

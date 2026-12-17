@@ -21,6 +21,7 @@
 #include "cdll_engine_int.h"
 #include "filesystem_engine.h"
 #include "client.h"
+#include "cmd.h"
 #include "server.h"
 #include "snd_audio_source.h"
 #include "fmtstr.h"
@@ -242,10 +243,38 @@ struct Addon_t
 {
 	CUtlString name, path;
 	CUtlVector<CUtlString> missions, modes;
-	bool enabled, mounted, vpk;
+	bool enabled, mounted, vpk, workshop;
 };
 static CUtlVector<Addon_t *> s_Addons;
 static bool s_HasEnabledAddons;
+
+static void RefreshAddons();
+// Set when the Workshop mount setting changes in a game; applied when the client returns to the menu.
+static bool s_RefreshPending;
+
+static void OnMountWorkshopChanged( IConVar *, const char *, float )
+{
+	// The startup config runs before FileSystem_InitAddons, which reads the value itself.
+	if ( !*s_Mod )
+		return;
+#ifndef DEDICATED
+	if ( GetBaseLocalClient().IsConnected() )
+	{
+		s_RefreshPending = true;
+		Msg( "addon_mount_workshop takes effect when you return to the main menu.\n" );
+		return;
+	}
+#endif
+	Cbuf_AddText( Cbuf_GetCurrentPlayer(), "update_addon_paths\nmission_reload\n" );
+}
+
+static ConVar addon_mount_workshop( "addon_mount_workshop", "0", FCVAR_ARCHIVE | FCVAR_RELEASE,
+	"Mount Steam Workshop addons (addons/workshop). 0 mounts only addons placed directly in addons/.", OnMountWorkshopChanged );
+
+static bool ShouldMount( const Addon_t &addon )
+{
+	return addon.enabled && ( !addon.workshop || addon_mount_workshop.GetBool() );
+}
 
 static Addon_t *FindAddon( const char *name )
 {
@@ -328,6 +357,7 @@ static void ScanAddons( IFileSystem *fs, const char *root, bool workshopDir )
 			addon = new Addon_t{};
 			addon->name = name.Get();
 			addon->enabled = true;
+			addon->workshop = workshopDir;
 			s_Addons.AddToTail( addon );
 		}
 		else if ( workshopDir )
@@ -525,7 +555,7 @@ static void OrderAddons( IFileSystem *fs, bool vanilla, const char *mission, con
 	FOR_EACH_VEC( s_Addons, i )
 	{
 		Addon_t &addon = *s_Addons[i];
-		if ( !addon.enabled )
+		if ( !ShouldMount( addon ) )
 			continue;
 		int group = CONTENT;
 		if ( active ? Contains( addon.modes, mode ) : addon.modes.Count() != 0 )
@@ -580,7 +610,7 @@ static void FileSystem_UpdateAddonSearchPaths( IFileSystem *fs )
 
 	FOR_EACH_VEC( s_Addons, i )
 	{
-		if ( !s_Addons[i]->enabled )
+		if ( !ShouldMount( *s_Addons[i] ) )
 			continue;
 		s_HasEnabledAddons = true;
 		Mount( fs, *s_Addons[i], PATH_ADD_TO_TAIL );
@@ -594,11 +624,18 @@ static void FileSystem_UpdateAddonSearchPaths( IFileSystem *fs )
 
 static void RefreshAddons()
 {
+	s_RefreshPending = false;
 	ResourceLocker lock;
 	const bool hadAddons = s_HasEnabledAddons;
 	FileSystem_UpdateAddonSearchPaths( g_pFileSystem );
 	if ( hadAddons || s_HasEnabledAddons )
 		ReloadAddonResources();
+}
+
+static void ReloadMissions()
+{
+	if ( ConCommand *reload = g_pCVar->FindCommand( "mission_reload" ) )
+		reload->Dispatch( CCommand() );
 }
 
 void FileSystem_InitAddons()
@@ -616,16 +653,26 @@ void FileSystem_InitAddons()
 
 	// Matchmaking indexed the base game during startup. Include addon campaigns before +map.
 	if ( s_HasEnabledAddons )
+		ReloadMissions();
+}
+
+void FileSystem_ShowMainMenuAddons()
+{
+	if ( !s_RefreshPending )
 	{
-		if ( ConCommand *reload = g_pCVar->FindCommand( "mission_reload" ) )
-			reload->Dispatch( CCommand() );
+		// Inactive missions were unmounted on entry; expose them again before the menu queries maps.
+		FileSystem_ManageAddonsForActiveSession( false, nullptr, nullptr );
+		return;
 	}
+	RefreshAddons();
+	ReloadMissions();
 }
 
 void FileSystem_ShutdownAddons()
 {
 	RemoveAllAddons( g_pFileSystem );
 	s_Mod[0] = s_Retail[0] = 0;
+	s_RefreshPending = false;
 }
 
 CON_COMMAND_F( update_addon_paths, "Refresh the addon list", 0 )

@@ -26,7 +26,6 @@
 // L4D360UI High-level windows
 #include "vtransitionscreen.h"
 #include "vachievements.h"
-#include "vaddonassociation.h"
 #include "vaddons.h"
 #include "vattractscreen.h"
 #include "vaudio.h"
@@ -173,6 +172,8 @@ CL4DBasePanel::CL4DBasePanel(): BaseClass(0, "CL4DBasePanel"),
 	g_pVGuiLocalize->AddFile( "resource/graphicsoptions_%language%.txt" );
 	g_pVGuiLocalize->AddFile( "resource/graphicsoptions_gpu_%language%.txt" );
 	g_pVGuiLocalize->AddFile( "resource/graphicsoptions_perf_%language%.txt" );
+	// Mod-shipped strings for the Steam Workshop add-on setting and first-launch prompt.
+	g_pVGuiLocalize->AddFile( "resource/workshopaddons_%language%.txt" );
 
 	m_LevelLoading = false;
 	
@@ -527,16 +528,6 @@ CL4DFrame* CL4DBasePanel::OpenWindow(const WINDOW_TYPE & wt, CL4DFrame * caller,
 			break;
 #else
 			m_Frames[wt] = new Addons( this, "Addons" );
-#endif
-			break;
-
-		case WT_ADDONASSOCIATION:
-#if defined( _X360 )
-			// not for xbox
-			Assert( 0 );
-			break;
-#else
-			m_Frames[wt] = new AddonAssociation( this, "AddonAssociation" );
 #endif
 			break;
 
