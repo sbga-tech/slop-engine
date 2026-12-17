@@ -13,7 +13,6 @@
 #include "tier1/utlstring.h"
 
 
-#define MAX_DYNAMIC_AA_MODES 10
 #define MAX_DYNAMIC_VIDEO_MODES 15
 
 namespace vgui { class Label; class ScrollBar; }
@@ -41,12 +40,6 @@ class SliderControl;
 class L4D360HybridButton;
 
 
-struct AAMode_t
-{
-	int m_nNumSamples;
-	int m_nQualityLevel;
-};
-
 struct ResolutionMode_t
 {
 	int m_nWidth;
@@ -71,10 +64,6 @@ public:
 
 	Panel* NavigateBack();
 
-#ifndef POSIX
-	void OpenPagedPoolMem( void );
-#endif
-
 protected:
 	virtual void Activate( bool bRecommendedSettings = false );
 	virtual void OnThink();
@@ -83,7 +72,6 @@ protected:
 	virtual void OnKeyCodePressed(vgui::KeyCode code);
 	virtual void OnCommand( const char *command );
 
-	int FindMSAAMode( int nAASamples, int nAAQuality );
 	void PrepareResolutionList();
 	void ApplyChanges();
 
@@ -95,9 +83,6 @@ private:
 	void OpenThirdPartyVideoCreditsDialog();
 
 private:
-	int					m_nNumAAModes;
-	AAMode_t			m_nAAModes[ MAX_DYNAMIC_AA_MODES ];
-
 	int					m_nNumResolutionModes;
 	ResolutionMode_t	m_nResolutionModes[ MAX_DYNAMIC_VIDEO_MODES ];
 
@@ -107,29 +92,12 @@ private:
 	SliderControl		*m_sldFilmGrain;
 	SliderControl		*m_sldBrightness;
 
-	L4D360HybridButton	*m_btnAdvanced;
-
-	DropDownMenu		*m_drpModelDetail;
-#ifndef POSIX
-	DropDownMenu		*m_drpPagedPoolMem;
-#endif
-	DropDownMenu		*m_drpQueuedMode;
-	DropDownMenu		*m_drpAntialias;
-	DropDownMenu		*m_drpFiltering;
-	DropDownMenu		*m_drpVSync;
-	DropDownMenu		*m_drpShaderDetail;
-	DropDownMenu		*m_drpCPUDetail;
-
 	L4D360HybridButton	*m_btnUseRecommended;
 	L4D360HybridButton	*m_btnCancel;
 	L4D360HybridButton	*m_btnDone;
 
 	L4D360HybridButton	*m_btn3rdPartyCredits;
 	L4D360HybridButton	*m_btnGraphicsDX12;
-
-	int iBtnUseRecommendedYPos;
-	int iBtnCancelYPos;
-	int iBtnDoneYPos;
 
 	bool	m_bDirtyValues;
 	int		m_iAspectRatio;
@@ -138,17 +106,6 @@ private:
 	bool	m_bWindowed;
 	int		m_iFullscreenIndex;
 	bool	m_bNoBorder;
-	int		m_iModelTextureDetail;
-	int		m_iPagedPoolMem;
-	int		m_iAntiAlias;
-	int		m_iFiltering;
-	int		m_nAASamples;
-	int		m_nAAQuality;
-	bool	m_bVSync;
-	bool	m_bTripleBuffered;
-	int		m_iQueuedMode;
-	int		m_iGPUDetail;
-	int		m_iCPUDetail;
 	int		m_flFilmGrain;
 
 	float	m_flFilmGrainInitialValue;

@@ -4,7 +4,7 @@
 #include "shaderapi/shaderpass_dx12.h"
 #include "shaderapi/shaderdepthfunc.h"
 
-#define MATERIALSYSTEM_DX12_INTERFACE_VERSION "MaterialSystemDX12_004"
+#define MATERIALSYSTEM_DX12_INTERFACE_VERSION "MaterialSystemDX12_005"
 #define MATRENDERCONTEXT_DX12_INTERFACE_VERSION "MatRenderContextDX12_013"
 
 // Async texture completion callback. 2019 dropped it from the public interface; only our own texture jobs use it.
@@ -126,6 +126,19 @@ public:
 	virtual void SetTextureStreamingPin( bool pinned ) = 0;
 };
 
+// Texture streaming state as of the last frame begin. Bytes are decoded mip bytes of streamed textures; video memory
+// is DXGI's local segment for this process.
+struct TextureStreamingStatsDX12
+{
+	bool enabled;
+	bool poolAuto;  // the pool follows the DXGI budget (mat_texture_stream_budget_mb 0)
+	bool poolKnown; // false: no fixed pool and no DXGI budget, so nothing limits streaming
+	uint64 poolBytes, residentBytes;
+	uint64 videoUsage, videoBudget;
+	uint32 textures, full, coarse, partial, pinned, readsInFlight;
+	int bias; // mips held back from recently drawn textures while the pool is short
+};
+
 class IMaterialSystemDX12
 {
 public:
@@ -151,4 +164,5 @@ public:
 	// 2019's IMaterialInternal::IsPrecached: the shader instance is initialized. Refreshing a material that is not
 	// precached would precache it.
 	virtual bool IsMaterialPrecached( IMaterial *material ) = 0;
+	virtual void GetTextureStreamingStats( TextureStreamingStatsDX12 &stats ) = 0;
 };

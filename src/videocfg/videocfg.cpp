@@ -580,8 +580,11 @@ bool CreateDefaultVideoKeyValues( VidMatConfigData_t &configData )
 	if ( !ParseConfigKeys( configData ) )
 		return false;
 
-	// Keep anisotropic filtering at 16x across GPU profiles.
+	// Keep anisotropic filtering at 16x and the CPU and GPU levels at their highest across hardware profiles; the
+	// processor-count and video card blocks predate every machine the DX12 renderer runs on.
 	configData.pConfigKeys->SetInt( "setting.mat_forceaniso", 16 );
+	configData.pConfigKeys->SetInt( "setting.cpu_level", CPU_LEVEL_PC_COUNT - 1 );
+	configData.pConfigKeys->SetInt( "setting.gpu_level", GPU_LEVEL_PC_COUNT - 1 );
 
 	// LEGACY: mat_antialias = 1 - if such configuration is found just set it to zero (CS:GO video options interpret NONE that way)
 	if ( configData.pConfigKeys->GetInt( "setting.mat_antialias", 0 ) == 1 )

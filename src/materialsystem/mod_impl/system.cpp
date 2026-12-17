@@ -322,11 +322,18 @@ void WriteConfig( const MaterialSystem_Config_t &config )
 
 #undef MOD_CONFIG_VARS
 
+// Texture filtering is anisotropic 4x, 8x or 16x (the Graphics menu's choices): other levels snap to the nearest one
+// at or below, and anything under 4x becomes 4x.
+int OfferedAnisotropicLevel( int level )
+{
+	const int offered = level >= 16 ? 16 : level >= 8 ? 8 : 4;
+	return Min( offered, HardwareCaps().MaximumAnisotropicLevel() );
+}
+
 void NormalizeConfig( MaterialSystem_Config_t &config )
 {
 	config.dxSupportLevel = HardwareCaps().GetDXSupportLevel();
-	config.m_nForceAnisotropicLevel =
-	    clamp( config.m_nForceAnisotropicLevel, 1, HardwareCaps().MaximumAnisotropicLevel() );
+	config.m_nForceAnisotropicLevel = OfferedAnisotropicLevel( config.m_nForceAnisotropicLevel );
 	config.bEditMode = s_EditorMode;
 }
 
@@ -823,7 +830,14 @@ bool CMaterialSystem::UpdateConfig( bool forceUpdate )
 	}
 	MaterialSystem_Config_t config = g_config;
 	ReadConfig( config );
-	return ApplyConfig( config, forceUpdate, false );
+	const bool applied = ApplyConfig( config, forceUpdate, false );
+	if ( mat_forceaniso.GetInt() != g_config.m_nForceAnisotropicLevel )
+	{
+		Msg( "Texture filtering: mat_forceaniso %d is not offered; using %d.\n", mat_forceaniso.GetInt(),
+		    g_config.m_nForceAnisotropicLevel );
+		mat_forceaniso.SetValue( g_config.m_nForceAnisotropicLevel );
+	}
+	return applied;
 }
 
 bool CMaterialSystem::OverrideConfig( const MaterialSystem_Config_t &config, bool forceUpdate )

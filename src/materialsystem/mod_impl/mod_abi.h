@@ -27,6 +27,7 @@ public:
 	IMaterial *FindMaterialEx( const char *pMaterialName, const char *pTextureGroupName, int nContext,
 	    bool complain = true, const char *pComplainPrefix = NULL ) override;
 	bool IsMaterialPrecached( IMaterial *material ) override;
+	void GetTextureStreamingStats( TextureStreamingStatsDX12 &stats ) override;
 
 	// IMaterialSystem, in 2019's order.
 	bool Connect( CreateInterfaceFn factory ) override;

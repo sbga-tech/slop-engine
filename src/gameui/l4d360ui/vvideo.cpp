@@ -43,7 +43,6 @@ using namespace vgui;
 using namespace L4D360UI;
 
 
-#define VIDEO_ANTIALIAS_COMMAND_PREFIX "_antialias"
 #define VIDEO_RESLUTION_COMMAND_PREFIX "_res"
 
 #define MAX_VIDEO_DISPLAYS 6
@@ -61,33 +60,6 @@ void SetFlyoutButtonText( const char *pchCommand, FlyoutMenu *pFlyout, const cha
 		pButton->SetVisible( true );
 	}
 }
-
-#ifndef POSIX
-void AcceptPagedPoolMemWarningCallback()
-{
-	Video *self = static_cast<Video*>( CL4DBasePanel::GetSingleton().GetWindow( WT_VIDEO ) );
-	if( self )
-	{
-		self->OpenPagedPoolMem();
-	}
-}
-
-void PagedPoolMemOpenned( DropDownMenu *pDropDownMenu, FlyoutMenu *pFlyoutMenu )
-{
-	GenericConfirmation* confirmation = 
-		static_cast< GenericConfirmation* >( CL4DBasePanel::GetSingleton().OpenWindow( WT_GENERICCONFIRMATION, CL4DBasePanel::GetSingleton().GetWindow( WT_VIDEO ), false ) );
-
-	GenericConfirmation::Data_t data;
-
-	data.pWindowTitle = "#L4D360UI_VideoOptions_Paged_Pool_Mem";
-	data.pMessageText = "#L4D360UI_VideoOptions_Paged_Pool_Mem_Info";
-
-	data.bOkButtonEnabled = true;
-	data.pfnOkCallback = AcceptPagedPoolMemWarningCallback;
-
-	confirmation->SetUsageData(data);
-}
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Get display index we will go fullscreen on.
@@ -137,19 +109,6 @@ BaseClass(parent, panelName)
 	m_sldFilmGrain = NULL;
 	m_sldBrightness = NULL;
 
-	m_btnAdvanced = NULL;
-
-	m_drpModelDetail = NULL;
-#ifndef POSIX
-	m_drpPagedPoolMem = NULL;
-#endif
-	m_drpQueuedMode = NULL;
-	m_drpAntialias = NULL;
-	m_drpFiltering = NULL;
-	m_drpVSync = NULL;
-	m_drpShaderDetail = NULL;
-	m_drpCPUDetail = NULL;
-
 	m_btnUseRecommended = NULL;
 	m_btnCancel = NULL;
 	m_btnDone = NULL;
@@ -172,17 +131,6 @@ Video::~Video()
 	GameUI().AllowEngineHideGameUI();
 }
 
-#ifndef POSIX
-void Video::OpenPagedPoolMem( void )
-{
-	if ( m_drpPagedPoolMem )
-	{
-		m_drpPagedPoolMem->SetOpenCallback( NULL );
-		m_drpPagedPoolMem->OnCommand( "FlmPagedPoolMem" );
-	}
-}
-#endif
-
 //=============================================================================
 void Video::SetupActivateData( void )
 {
@@ -193,35 +141,6 @@ void Video::SetupActivateData( void )
 	m_bWindowed = config.Windowed();
 	m_bNoBorder = config.NoWindowBorder();
 	m_iFullscreenIndex = getSDLDisplayIndexFullscreen();
-
-	CGameUIConVarRef gpu_mem_level( "gpu_mem_level" );
-	m_iModelTextureDetail = clamp( gpu_mem_level.GetInt(), 0, 2);
-
-	CGameUIConVarRef mem_level( "mem_level" );
-	m_iPagedPoolMem = clamp( mem_level.GetInt(), 0, 2);
-
-	CGameUIConVarRef mat_antialias( "mat_antialias" );
-	CGameUIConVarRef mat_aaquality( "mat_aaquality" );
-	m_nAASamples = mat_antialias.GetInt();
-	m_nAAQuality = mat_aaquality.GetInt();
-
-	CGameUIConVarRef mat_forceaniso( "mat_forceaniso" );
-	m_iFiltering = mat_forceaniso.GetInt();
-
-	CGameUIConVarRef mat_vsync( "mat_vsync" );
-	m_bVSync = mat_vsync.GetBool();
-
-	CGameUIConVarRef mat_triplebuffered( "mat_triplebuffered" );
-	m_bTripleBuffered = mat_triplebuffered.GetBool();
-
-	CGameUIConVarRef mat_queue_mode( "mat_queue_mode" );
-	m_iQueuedMode = mat_queue_mode.GetInt();
-
-	CGameUIConVarRef gpu_level( "gpu_level" );
-	m_iGPUDetail = clamp( gpu_level.GetInt(), 0, 3 );
-
-	CGameUIConVarRef cpu_level( "cpu_level" );
-	m_iCPUDetail = clamp( cpu_level.GetInt(), 0, 2 );
 }
 
 //=============================================================================
@@ -266,17 +185,7 @@ bool Video::SetupRecommendedActivateData( void )
 	m_iAspectRatio = GetScreenAspectMode( m_iResolutionWidth, m_iResolutionHeight );
 	m_bWindowed = !pConfigKeys->GetBool( "setting.fullscreen", true );
 	m_bNoBorder = pConfigKeys->GetBool( "setting.nowindowborder", false );
-	m_iModelTextureDetail = clamp( pConfigKeys->GetInt( "setting.gpu_mem_level", 0 ), 0, 2 );
-	m_iPagedPoolMem = clamp( pConfigKeys->GetInt( "setting.mem_level", 0 ), 0, 2 );
-	m_nAASamples = pConfigKeys->GetInt( "setting.mat_antialias", 0 );
-	m_nAAQuality = pConfigKeys->GetInt( "setting.mat_aaquality", 0 );
-	m_iFiltering = pConfigKeys->GetInt( "setting.mat_forceaniso", 1 );
-	m_bVSync = pConfigKeys->GetBool( "setting.mat_vsync", true );
-	m_bTripleBuffered = pConfigKeys->GetBool( "setting.mat_triplebuffered", false );
-	m_iGPUDetail = pConfigKeys->GetInt( "setting.gpu_level", 0 );
-	m_iCPUDetail = pConfigKeys->GetInt( "setting.cpu_level", 0 );
 	m_flFilmGrain = pConfigKeys->GetFloat( "setting.mat_grain_scale_override", 1.0f );
-	m_iQueuedMode = pConfigKeys->GetInt( "setting.mat_queue_mode", -1 );
 
 	pConfigKeys->deleteThis();
 
@@ -436,312 +345,6 @@ void Video::Activate( bool bRecommendedSettings )
 		}
 	}
 
-	if ( m_drpModelDetail )
-	{
-		switch ( m_iModelTextureDetail )
-		{
-		case 0:
-			m_drpModelDetail->SetCurrentSelection( "ModelDetailLow" );
-			break;
-		case 1:
-			m_drpModelDetail->SetCurrentSelection( "ModelDetailMedium" );
-			break;
-		case 2:
-			m_drpModelDetail->SetCurrentSelection( "ModelDetailHigh" );
-			break;
-		}
-
-		FlyoutMenu *pFlyout = m_drpModelDetail->GetCurrentFlyout();
-		if ( pFlyout )
-		{
-			pFlyout->SetListener( this );
-		}
-	}
-
-#ifndef POSIX
-	if ( m_drpPagedPoolMem )
-	{
-		switch ( m_iPagedPoolMem )
-		{
-		case 0:
-			m_drpPagedPoolMem->SetCurrentSelection( "PagedPoolMemLow" );
-			break;
-		case 1:
-			m_drpPagedPoolMem->SetCurrentSelection( "PagedPoolMemMedium" );
-			break;
-		case 2:
-			m_drpPagedPoolMem->SetCurrentSelection( "PagedPoolMemHigh" );
-			break;
-		}
-		
-		m_drpPagedPoolMem->SetOpenCallback( PagedPoolMemOpenned );
-
-		FlyoutMenu *pFlyout = m_drpPagedPoolMem->GetCurrentFlyout();
-		if ( pFlyout )
-		{
-			pFlyout->SetListener( this );
-		}
-	}
-#endif
-
-	if ( m_drpAntialias )
-	{
-		FlyoutMenu *pFlyout = m_drpAntialias->GetCurrentFlyout();
-		if ( pFlyout )
-		{
-			char szCurrentButton[ 32 ];
-			Q_strncpy( szCurrentButton, VIDEO_ANTIALIAS_COMMAND_PREFIX, sizeof( szCurrentButton ) );
-
-			int iCommandNumberPosition = Q_strlen( szCurrentButton );
-			szCurrentButton[ iCommandNumberPosition + 1 ] = '\0';
-
-			// We start with no entries
-			m_nNumAAModes = 0;
-
-			// Always have the possibility of no AA
-			Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-			szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-			SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_None" );
-
-			m_nAAModes[m_nNumAAModes].m_nNumSamples = 1;
-			m_nAAModes[m_nNumAAModes].m_nQualityLevel = 0;
-			m_nNumAAModes++;
-
-			// Add other supported AA settings
-			if ( materials->SupportsMSAAMode(2) )
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_2X" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 2;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 0;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsMSAAMode(4) )
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_4X" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 4;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 0;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsMSAAMode(6) )
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_6X" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 6;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 0;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsCSAAMode(4, 2) )							// nVidia CSAA			"8x"
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_8X_CSAA" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 4;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 2;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsCSAAMode(4, 4) )							// nVidia CSAA			"16x"
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_16X_CSAA" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 4;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 4;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsMSAAMode(8) )
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_8X" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 8;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 0;
-				m_nNumAAModes++;
-			}
-
-			if ( materials->SupportsCSAAMode(8, 2) )							// nVidia CSAA			"16xQ"
-			{
-				Assert( m_nNumAAModes < MAX_DYNAMIC_AA_MODES );
-				szCurrentButton[ iCommandNumberPosition ] = m_nNumAAModes + '0';
-				SetFlyoutButtonText( szCurrentButton, pFlyout, "#GameUI_16XQ_CSAA" );
-
-				m_nAAModes[m_nNumAAModes].m_nNumSamples = 8;
-				m_nAAModes[m_nNumAAModes].m_nQualityLevel = 2;
-				m_nNumAAModes++;
-			}
-
-			// Change the height to fit the active items
-			pFlyout->SetBGTall( m_nNumAAModes * 20 + 5 );
-
-			// Disable the remaining possible choices
-			for ( int i = m_nNumAAModes; i <= 9; ++i )
-			{
-				szCurrentButton[ iCommandNumberPosition ] = i + '0';
-
-				Button *pButton = pFlyout->FindChildButtonByCommand( szCurrentButton );
-				if ( pButton )
-				{
-					pButton->SetVisible( false );
-				}
-			}
-
-			// Select the currently set type
-			m_iAntiAlias = FindMSAAMode( m_nAASamples, m_nAAQuality );
-			szCurrentButton[ iCommandNumberPosition ] = m_iAntiAlias + '0';
-			m_drpAntialias->SetCurrentSelection( szCurrentButton );
-
-			pFlyout->SetListener( this );
-		}
-	}
-
-	if ( m_drpFiltering )
-	{
-		switch ( m_iFiltering )
-		{
-		case 0:
-			m_drpFiltering->SetCurrentSelection( "#GameUI_Bilinear" );
-			break;
-		case 1:
-			m_drpFiltering->SetCurrentSelection( "#GameUI_Trilinear" );
-			break;
-		case 2:
-			m_drpFiltering->SetCurrentSelection( "#GameUI_Anisotropic2X" );
-			break;
-		case 4:
-			m_drpFiltering->SetCurrentSelection( "#GameUI_Anisotropic4X" );
-			break;
-		case 8:
-			m_drpFiltering->SetCurrentSelection( "#GameUI_Anisotropic8X" );
-			break;
-		case 16:
-			m_drpFiltering->SetCurrentSelection( "#GameUI_Anisotropic16X" );
-			break;
-		default:
-			m_drpFiltering->SetCurrentSelection( "#GameUI_Trilinear" );
-			m_iFiltering = 1;
-			break;
-		}
-
-		FlyoutMenu *pFlyout = m_drpFiltering->GetCurrentFlyout();
-		if ( pFlyout )
-		{
-			pFlyout->SetListener( this );
-		}
-	}
-
-	if ( m_drpVSync )
-	{
-		if ( m_bVSync )
-		{
-			if ( m_bTripleBuffered )
-			{
-				m_drpVSync->SetCurrentSelection( "VSyncTripleBuffered" );
-			}
-			else
-			{
-				m_drpVSync->SetCurrentSelection( "VSyncEnabled" );
-			}
-		}
-		else
-		{
-			m_drpVSync->SetCurrentSelection( "VSyncDisabled" );
-		}
-
-		FlyoutMenu *pFlyout = m_drpVSync->GetCurrentFlyout();
-		if ( pFlyout )
-		{
-			pFlyout->SetListener( this );
-		}
-	}
-
-	if ( m_drpQueuedMode )
-	{
-		// Only allow the options on multi-processor machines.
-		if ( GetCPUInformation().m_nPhysicalProcessors >= 2 )
-		{
-			if ( m_iQueuedMode != 0 )
-			{
-				m_drpQueuedMode->SetCurrentSelection( "QueuedModeEnabled" );
-			}
-			else
-			{
-				m_drpQueuedMode->SetCurrentSelection( "QueuedModeDisabled" );
-			}
-
-			FlyoutMenu *pFlyout = m_drpQueuedMode->GetCurrentFlyout();
-			if ( pFlyout )
-			{
-				pFlyout->SetListener( this );
-			}
-		}
-		else
-		{
-			m_drpQueuedMode->SetEnabled( false );
-		}
-	}
-
-	if ( m_drpShaderDetail )
-	{
-		switch ( m_iGPUDetail )
-		{
-		case 0:
-			m_drpShaderDetail->SetCurrentSelection( "ShaderDetailLow" );
-			break;
-		case 1:
-			m_drpShaderDetail->SetCurrentSelection( "ShaderDetailMedium" );
-			break;
-		case 2:
-			m_drpShaderDetail->SetCurrentSelection( "ShaderDetailHigh" );
-			break;
-		case 3:
-			m_drpShaderDetail->SetCurrentSelection( "ShaderDetailVeryHigh" );
-			break;
-		}
-
-		FlyoutMenu *pFlyout = m_drpShaderDetail->GetCurrentFlyout();
-		if ( pFlyout )
-		{
-			pFlyout->SetListener( this );
-		}
-	}
-
-	if ( m_drpCPUDetail )
-	{
-		switch ( m_iCPUDetail )
-		{
-		case 0:
-			m_drpCPUDetail->SetCurrentSelection( "CPUDetailLow" );
-			break;
-		case 1:
-			m_drpCPUDetail->SetCurrentSelection( "CPUDetailMedium" );
-			break;
-		case 2:
-			m_drpCPUDetail->SetCurrentSelection( "CPUDetailHigh" );
-			break;
-		}
-
-		FlyoutMenu *pFlyout = m_drpCPUDetail->GetCurrentFlyout();
-		if ( pFlyout )
-		{
-			pFlyout->SetListener( this );
-		}
-	}
-
 	UpdateFooter();
 	
 	if ( !bRecommendedSettings )
@@ -789,62 +392,6 @@ void Video::OnThink()
 	if( !m_sldFilmGrain )
 	{
 		m_sldFilmGrain = dynamic_cast< SliderControl* >( FindChildByName( "SldFilmGrain" ) );
-		needsActivate = true;
-	}
-
-	if( !m_btnAdvanced )
-	{
-		m_btnAdvanced = dynamic_cast< L4D360HybridButton* >( FindChildByName( "BtnAdvanced" ) );
-		needsActivate = true;
-	}
-
-	if( !m_drpModelDetail )
-	{
-		m_drpModelDetail = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpModelDetail" ) );
-		needsActivate = true;
-	}
-
-#ifndef POSIX
-	if( !m_drpPagedPoolMem )
-	{
-		m_drpPagedPoolMem = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpPagedPoolMem" ) );
-		needsActivate = true;
-	}
-#endif
-
-	if( !m_drpAntialias )
-	{
-		m_drpAntialias = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpAntialias" ) );
-		needsActivate = true;
-	}
-
-	if( !m_drpFiltering )
-	{
-		m_drpFiltering = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpFiltering" ) );
-		needsActivate = true;
-	}
-
-	if( !m_drpVSync )
-	{
-		m_drpVSync = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpVSync" ) );
-		needsActivate = true;
-	}
-
-	if( !m_drpQueuedMode )
-	{
-		m_drpQueuedMode = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpQueuedMode" ) );
-		needsActivate = true;
-	}
-
-	if( !m_drpShaderDetail )
-	{
-		m_drpShaderDetail = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpShaderDetail" ) );
-		needsActivate = true;
-	}
-
-	if( !m_drpCPUDetail )
-	{
-		m_drpCPUDetail = dynamic_cast< DropDownMenu* >( FindChildByName( "DrpCPUDetail" ) );
 		needsActivate = true;
 	}
 
@@ -966,187 +513,6 @@ void Video::OnCommand(const char *command)
 		PrepareResolutionList();
 		SetControlEnabled( "SldBrightness", !m_bWindowed );
 	}
-	else if ( !Q_strcmp( command, "ShowAdvanced" ) )
-	{
-		SetControlVisible( "BtnAdvanced", false );
-		SetControlVisible( "DrpModelDetail", true );
-#ifndef POSIX
-		SetControlVisible( "DrpPagedPoolMem", true );
-#endif
-		SetControlVisible( "DrpQueuedMode", true );
-		SetControlVisible( "DrpFiltering", true );
-		SetControlVisible( "DrpVSync", true );
-		SetControlVisible( "DrpShaderDetail", true );
-		SetControlVisible( "DrpCPUDetail", true );
-
-		if ( m_drpAntialias )
-		{
-			m_drpAntialias->SetVisible( true );
-			m_drpAntialias->NavigateTo();
-		}
-
-		if ( m_btnGraphicsDX12 )
-		{
-			// the expanded list is full; the dialog keeps its retail height and the entry is collapsed-only
-			m_btnGraphicsDX12->SetVisible( false );
-		}
-
-		if ( m_btnUseRecommended )
-		{
-			int iXPos, iYPos;
-			m_btnUseRecommended->GetPos( iXPos, iYPos );
-			m_btnUseRecommended->SetPos( iXPos, iBtnUseRecommendedYPos );
-		}
-
-		if ( m_btnCancel )
-		{
-			int iXPos, iYPos;
-			m_btnCancel->GetPos( iXPos, iYPos );
-			m_btnCancel->SetPos( iXPos, iBtnCancelYPos );
-		}
-
-		if ( m_btnDone )
-		{
-			int iXPos, iYPos;
-			m_btnDone->GetPos( iXPos, iYPos );
-			m_btnDone->SetPos( iXPos, iBtnDoneYPos );
-		}
-
-		FlyoutMenu::CloseActiveMenu();
-	}
-	else if ( !Q_strcmp( command, "ModelDetailHigh" ) )
-	{
-		m_iModelTextureDetail = 2;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "ModelDetailMedium" ) )
-	{
-		m_iModelTextureDetail = 1;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "ModelDetailLow" ) )
-	{
-		m_iModelTextureDetail = 0;
-		m_bDirtyValues = true;
-	}
-#ifndef POSIX
-	else if ( !Q_strcmp( command, "PagedPoolMemHigh" ) )
-	{
-		m_iPagedPoolMem = 2;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "PagedPoolMemMedium" ) )
-	{
-		m_iPagedPoolMem = 1;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "PagedPoolMemLow" ) )
-	{
-		m_iPagedPoolMem = 0;
-		m_bDirtyValues = true;
-	}
-#endif	
-	else if ( StringHasPrefix( command, VIDEO_ANTIALIAS_COMMAND_PREFIX ) )
-	{
-		int iCommandNumberPosition = Q_strlen( VIDEO_ANTIALIAS_COMMAND_PREFIX );
-		m_iAntiAlias = clamp( command[ iCommandNumberPosition ] - '0', 0, m_nNumAAModes - 1 );
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "#GameUI_Bilinear" ) )
-	{
-		m_iFiltering = 0;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "#GameUI_Trilinear" ) )
-	{
-		m_iFiltering = 1;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "#GameUI_Anisotropic2X" ) )
-	{
-		m_iFiltering = 2;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "#GameUI_Anisotropic4X" ) )
-	{
-		m_iFiltering = 4;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "#GameUI_Anisotropic8X" ) )
-	{
-		m_iFiltering = 8;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "#GameUI_Anisotropic16X" ) )
-	{
-		m_iFiltering = 16;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "VSyncTripleBuffered" ) )
-	{
-		m_bVSync = true;
-		m_bTripleBuffered = true;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "VSyncEnabled" ) )
-	{
-		m_bVSync = true;
-		m_bTripleBuffered = false;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "VSyncDisabled" ) )
-	{
-		m_bVSync = false;
-		m_bTripleBuffered = false;
-		m_bDirtyValues = true;
-	}
-#ifndef POSIX
-	else if ( !Q_strcmp( command, "QueuedModeEnabled" ) )
-	{
-		m_iQueuedMode = -1;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "QueuedModeDisabled" ) )
-	{
-		m_iQueuedMode = 0;
-		m_bDirtyValues = true;
-	}
-#endif	
-	else if ( !Q_strcmp( command, "ShaderDetailVeryHigh" ) )
-	{
-		m_iGPUDetail = 3;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "ShaderDetailHigh" ) )
-	{
-		m_iGPUDetail = 2;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "ShaderDetailMedium" ) )
-	{
-		m_iGPUDetail = 1;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "ShaderDetailLow" ) )
-	{
-		m_iGPUDetail = 0;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "CPUDetailHigh" ) )
-	{
-		m_iCPUDetail = 2;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "CPUDetailMedium" ) )
-	{
-		m_iCPUDetail = 1;
-		m_bDirtyValues = true;
-	}
-	else if ( !Q_strcmp( command, "CPUDetailLow" ) )
-	{
-		m_iCPUDetail = 0;
-		m_bDirtyValues = true;
-	}
 	else if( Q_stricmp( "UseRecommended", command ) == 0 )
 	{
 		FlyoutMenu::CloseActiveMenu();
@@ -1175,21 +541,6 @@ void Video::OnCommand(const char *command)
 	{
 		BaseClass::OnCommand( command );
 	}
-}
-
-int Video::FindMSAAMode( int nAASamples, int nAAQuality )
-{
-	// Run through the AA Modes supported by the device
-	for ( int nAAMode = 0; nAAMode < m_nNumAAModes; nAAMode++ )
-	{
-		// If we found the mode that matches what we're looking for, return the index
-		if ( ( m_nAAModes[nAAMode].m_nNumSamples == nAASamples) && ( m_nAAModes[nAAMode].m_nQualityLevel == nAAQuality) )
-		{
-			return nAAMode;
-		}
-	}
-
-	return 0;	// Didn't find what we're looking for, so no AA
 }
 
 static vmode_t s_pWindowedModes[] = 
@@ -1494,35 +845,6 @@ void Video::ApplyChanges()
 		return;
 	}
 
-	CGameUIConVarRef gpu_mem_level( "gpu_mem_level" );
-	gpu_mem_level.SetValue( m_iModelTextureDetail );
-
-	CGameUIConVarRef mem_level( "mem_level" );
-	mem_level.SetValue( m_iPagedPoolMem );
-
-	CGameUIConVarRef mat_antialias( "mat_antialias" );
-	CGameUIConVarRef mat_aaquality( "mat_aaquality" );
-	mat_antialias.SetValue( m_nAAModes[ m_iAntiAlias ].m_nNumSamples );
-	mat_aaquality.SetValue( m_nAAModes[ m_iAntiAlias ].m_nQualityLevel );
-
-	CGameUIConVarRef mat_forceaniso( "mat_forceaniso" );
-	mat_forceaniso.SetValue( m_iFiltering );
-
-	CGameUIConVarRef mat_vsync( "mat_vsync" );
-	mat_vsync.SetValue( m_bVSync );
-
-	CGameUIConVarRef mat_triplebuffered( "mat_triplebuffered" );
-	mat_triplebuffered.SetValue( m_bTripleBuffered );
-
-	CGameUIConVarRef mat_queue_mode( "mat_queue_mode" );
-	mat_queue_mode.SetValue( m_iQueuedMode );
-
-	CGameUIConVarRef cpu_level( "cpu_level" );
-	cpu_level.SetValue( m_iCPUDetail );
-
-	CGameUIConVarRef gpu_level( "gpu_level" );
-	gpu_level.SetValue( m_iGPUDetail );
-
 	// Make sure there is a resolution change
 	bool bConfigChanged = false;
 	const MaterialSystem_Config_t &config = materials->GetCurrentConfigForVideoCard();
@@ -1607,13 +929,6 @@ void Video::UpdateFooter()
 void Video::OnFlyoutMenuClose( vgui::Panel* flyTo )
 {
 	UpdateFooter();
-
-#ifndef POSIX
-	if ( m_drpPagedPoolMem )
-	{
-		m_drpPagedPoolMem->SetOpenCallback( PagedPoolMemOpenned );
-	}
-#endif
 }
 
 void Video::OnFlyoutMenuCancelled()
@@ -1630,8 +945,7 @@ Panel* Video::NavigateBack()
 
 void Video::PaintBackground()
 {
-	bool bIsAdvanced = ( m_btnAdvanced && !m_btnAdvanced->IsVisible() );
-	BaseClass::DrawDialogBackground( bIsAdvanced ? "#GameUI_VideoAdvanced_Title" : "#GameUI_Video", NULL, "#L4D360UI_AudioVideo_Desc", NULL, NULL, true );
+	BaseClass::DrawDialogBackground( "#GameUI_Video", NULL, "#L4D360UI_AudioVideo_Desc", NULL, NULL, true );
 }
 
 void Video::ApplySchemeSettings( vgui::IScheme *pScheme )
@@ -1642,52 +956,21 @@ void Video::ApplySchemeSettings( vgui::IScheme *pScheme )
 	SetPaintBackgroundEnabled( true );
 	SetupAsDialogStyle();
 
-	// Collapse the buttons under the advance options button
-	int iAdvancedPos = 0;
-
-	if ( m_btnAdvanced )
+	// Recommended, Cancel and Done follow the DX12 graphics entry, which sits where retail's Advanced button was.
+	if ( !m_btnGraphicsDX12 )
+		return;
+	int iXPos, iNextButtonPos;
+	m_btnGraphicsDX12->GetPos( iXPos, iNextButtonPos );
+	const int iButtonSpacing = vgui::scheme()->GetProportionalScaledValue( 20 );
+	L4D360HybridButton *const buttons[] = { m_btnUseRecommended, m_btnCancel, m_btnDone };
+	for ( L4D360HybridButton *button : buttons )
 	{
-		int iXPos;
-		m_btnAdvanced->GetPos( iXPos, iAdvancedPos );
-	}
-
-	int iButtonSpacing = vgui::scheme()->GetProportionalScaledValue( 20 );
-	int iNextButtonPos = iAdvancedPos + iButtonSpacing;
-
-	if ( m_btnGraphicsDX12 )
-	{
-		int iXPos, iStoredY;
-		m_btnGraphicsDX12->GetPos( iXPos, iStoredY );
-		m_btnGraphicsDX12->SetPos( iXPos, iNextButtonPos );
-
+		if ( !button )
+			continue;
 		iNextButtonPos += iButtonSpacing;
-	}
-
-	if ( m_btnUseRecommended )
-	{
-		int iXPos;
-		m_btnUseRecommended->GetPos( iXPos, iBtnUseRecommendedYPos );
-		m_btnUseRecommended->SetPos( iXPos, iNextButtonPos );
-
-		iNextButtonPos += iButtonSpacing;
-	}
-
-	if ( m_btnCancel )
-	{
-		int iXPos;
-		m_btnCancel->GetPos( iXPos, iBtnCancelYPos );
-		m_btnCancel->SetPos( iXPos, iNextButtonPos );
-
-		iNextButtonPos += iButtonSpacing;
-	}
-
-	if ( m_btnDone )
-	{
-		int iXPos;
-		m_btnDone->GetPos( iXPos, iBtnDoneYPos );
-		m_btnDone->SetPos( iXPos, iNextButtonPos );
-
-		iNextButtonPos += iButtonSpacing;
+		int iButtonX, iButtonY;
+		button->GetPos( iButtonX, iButtonY );
+		button->SetPos( iButtonX, iNextButtonPos );
 	}
 }
 
@@ -1705,25 +988,34 @@ void Video::LoadControlSettings( const char *dialogResourceName, const char *pat
 	if ( !pPreloadedKeyValues && !LoadVideoResource( data, dialogResourceName, pathID ) )
 		return;
 
-	// The DX12 graphics entry is one more button before Recommended/Cancel/Done in the expanded list;
-	// ApplySchemeSettings collapses it under Advanced with them.
-	KeyValues *advanced = data->FindKey( "BtnAdvanced" );
-	KeyValues *recommended = data->FindKey( "BtnUseRecommended" );
-	if ( advanced && recommended )
+	// Retail's Advanced section (legacy MSAA, filtering, vsync, shader/effect/model detail, multicore and paged pool
+	// memory) is gone: the DX12 graphics page covers what still matters. Its button becomes the DX12 graphics entry.
+	static const char *const s_RemovedControls[] =
 	{
-		KeyValues *graphics = advanced->MakeCopy();
+		"DrpAntialias", "FlmAntialias", "DrpFiltering", "FlmFiltering", "DrpVSync", "FlmVSync",
+		"DrpShaderDetail", "FlmShaderDetail", "DrpCPUDetail", "FlmCPUDetail", "DrpModelDetail", "FlmModelDetail",
+		"DrpQueuedMode", "FlmQueuedMode", "DrpPagedPoolMem", "FlmPagedPoolMem",
+	};
+	for ( const char *name : s_RemovedControls )
+	{
+		while ( KeyValues *key = data->FindKey( name ) )
+		{
+			data->RemoveSubKey( key );
+			key->deleteThis();
+		}
+	}
+	if ( KeyValues *graphics = data->FindKey( "BtnAdvanced" ) )
+	{
 		graphics->SetName( "BtnGraphicsDX12" );
 		graphics->SetString( "fieldName", "BtnGraphicsDX12" );
 		graphics->SetString( "labelText", "#GraphicsOptions_DX12Entry" );
 		graphics->SetString( "tooltiptext", "#GraphicsOptions_Title" );
 		graphics->SetString( "command", "GraphicsDX12" );
-		graphics->SetInt( "ypos", recommended->GetInt( "ypos" ) );
-		graphics->SetString( "navUp", recommended->GetString( "navUp" ) );
 		graphics->SetString( "navDown", "BtnUseRecommended" );
-		if ( KeyValues *above = data->FindKey( recommended->GetString( "navUp" ) ) )
+		if ( KeyValues *above = data->FindKey( graphics->GetString( "navUp" ) ) )
 			above->SetString( "navDown", "BtnGraphicsDX12" );
-		recommended->SetString( "navUp", "BtnGraphicsDX12" );
-		data->AddSubKey( graphics );
+		if ( KeyValues *recommended = data->FindKey( "BtnUseRecommended" ) )
+			recommended->SetString( "navUp", "BtnGraphicsDX12" );
 	}
 	BaseClass::LoadControlSettings( dialogResourceName, pathID, data, pConditions );
 }
@@ -1782,21 +1074,22 @@ static const Choice_t kModel[] =
 	{ "#GraphicsOptions_Low", { 2, 0, 0, 0, 0 } },
 };
 
-static const Choice_t kTexture[] =
+// (mat_texture_stream_budget_mb, mat_picmip): the streamed texture pool. Auto takes what the DXGI video memory budget
+// leaves after everything else. Every choice restores mat_picmip's default (-1, no mips skipped), so a texture detail
+// picked before streaming existed cannot keep textures blurry behind the menu's back.
+static const Choice_t kTexturePool[] =
 {
-	{ "#GraphicsOptions_Ultra", { -1, 0, 0, 0, 0 } },
-	{ "#GraphicsOptions_High", { 0, 0, 0, 0, 0 } },
-	{ "#GraphicsOptions_Medium", { 1, 0, 0, 0, 0 } },
-	{ "#GraphicsOptions_Low", { 2, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_Auto", { 0, -1, 0, 0, 0 } },
+	{ "1 GB", { 1024, -1, 0, 0, 0 } },
+	{ "2 GB", { 2048, -1, 0, 0, 0 } },
+	{ "4 GB", { 4096, -1, 0, 0, 0 } },
+	{ "6 GB", { 6144, -1, 0, 0, 0 } },
+	{ "8 GB", { 8192, -1, 0, 0, 0 } },
 };
 
-// L4D2 has no mat_trilinear: mat_forceaniso alone selects bilinear (0), trilinear (1) or the anisotropy level, as the
-// Video screen's filtering dropdown writes it.
+// Anisotropic 4x, 8x or 16x only; the material system snaps mat_forceaniso to these (see its config).
 static const Choice_t kFilter[] =
 {
-	{ "#GameUI_Bilinear", { 0, 0, 0, 0, 0 } },
-	{ "#GameUI_Trilinear", { 1, 0, 0, 0, 0 } },
-	{ "#GameUI_Anisotropic2X", { 2, 0, 0, 0, 0 } },
 	{ "#GameUI_Anisotropic4X", { 4, 0, 0, 0, 0 } },
 	{ "#GameUI_Anisotropic8X", { 8, 0, 0, 0, 0 } },
 	{ "#GameUI_Anisotropic16X", { 16, 0, 0, 0, 0 } },
@@ -2038,7 +1331,7 @@ static const Choice_t kDetailMotion[] =
 static const RowDef_t g_Rows[] =
 {
 	{ "#GraphicsOptions_Model", TAB_DISPLAY, ROW_COMBO, { "r_rootlod", NULL, NULL, NULL, NULL }, kModel, ARRAYSIZE( kModel ), 0, 0, 0, NULL, ROWF_NONE },
-	{ "#GraphicsOptions_Texture", TAB_DISPLAY, ROW_COMBO, { "mat_picmip", NULL, NULL, NULL, NULL }, kTexture, ARRAYSIZE( kTexture ), 0, 0, 0, NULL, ROWF_NONE },
+	{ "#GraphicsOptions_TexturePool", TAB_DISPLAY, ROW_COMBO, { "mat_texture_stream_budget_mb", "mat_picmip", NULL, NULL, NULL }, kTexturePool, ARRAYSIZE( kTexturePool ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_Filtering", TAB_DISPLAY, ROW_COMBO, { "mat_forceaniso", NULL, NULL, NULL, NULL }, kFilter, ARRAYSIZE( kFilter ), 0, 0, 0, NULL, ROWF_NONE },
 	{ "#GraphicsOptions_Water", TAB_DISPLAY, ROW_COMBO, { "r_waterforceexpensive", "r_waterforcereflectentities", NULL, NULL, NULL }, kWater, ARRAYSIZE( kWater ), 0, 0, 0, NULL, ROWF_NONE },
 	{ "#GraphicsOptions_Shader", TAB_DISPLAY, ROW_COMBO, { "mat_reducefillrate", NULL, NULL, NULL, NULL }, kShader, ARRAYSIZE( kShader ), 0, 0, 0, NULL, ROWF_LEGACY_ONLY },
@@ -2119,7 +1412,7 @@ static const char *PerformanceTip( const RowDef_t &row )
 	} tips[] =
 	{
 		{ "r_rootlod", "#GraphicsOptions_PerfModel" },
-		{ "mat_picmip", "#GraphicsOptions_PerfTexture" },
+		{ "mat_texture_stream_budget_mb", "#GraphicsOptions_PerfTexturePool" },
 		{ "mat_forceaniso", "#GraphicsOptions_PerfFilter" },
 		{ "r_waterforceexpensive", "#GraphicsOptions_PerfWater" },
 		{ "cl_detaildist", "#GraphicsOptions_PerfDetail" },
@@ -2714,6 +2007,9 @@ void GraphicsDX12::BuildFlyout( Widget_t &widget, int selected )
 	}
 	background->SetInt( "tall", buttons.Count() * nItemTall + 5 );
 	static_cast<EditablePanel *>( flyout )->LoadControlSettings( m_FlyoutResource, NULL, items );
+	// FlyoutMenu takes its size from PnlBackground when the scheme applies; apply it now, so PositionFlyout sees the
+	// real size on the first open instead of the default panel size.
+	flyout->InvalidateLayout( false, true );
 	static_cast<DropDownMenu *>( widget.control.Get() )->SetFlyout( name );
 }
 
@@ -2952,17 +2248,24 @@ void GraphicsDX12::SetScroll( int value )
 	PositionRows();
 }
 
-// Rows open their flyout beyond their right edge; keep it inside the frame and below the title.
-void GraphicsDX12::PositionFlyout( DropDownMenu *, FlyoutMenu *pFlyoutMenu )
+// Rows open their flyout beyond their right edge. Where the frame has no room for that (always beside the live scene),
+// the flyout drops below the row, right-aligned with it, or above it near the bottom; it stays below the title.
+void GraphicsDX12::PositionFlyout( DropDownMenu *pDropDownMenu, FlyoutMenu *pFlyoutMenu )
 {
 	GraphicsDX12 *frame = static_cast<GraphicsDX12 *>( pFlyoutMenu->GetParent() );
 	int x, y;
 	pFlyoutMenu->GetPos( x, y );
-	if ( x + pFlyoutMenu->GetWide() > frame->GetWide() || frame->m_bLivePreview )
-		x = frame->GetWide() - pFlyoutMenu->GetWide() - frame->Scale( 18 );
+	const int wide = pFlyoutMenu->GetWide(), tall = pFlyoutMenu->GetTall();
 	const int minY = frame->Scale( 54 );
-	y = clamp( y, minY, MAX( minY, frame->GetOriginalTall() - pFlyoutMenu->GetTall() - frame->Scale( 12 ) ) );
-	pFlyoutMenu->SetPos( MAX( 0, x ), y );
+	const int maxY = MAX( minY, frame->GetOriginalTall() - tall - frame->Scale( 12 ) );
+	if ( x + wide > frame->GetWide() - frame->Scale( 18 ) || frame->m_bLivePreview )
+	{
+		int rowX, rowY, rowWide, rowTall;
+		pDropDownMenu->GetBounds( rowX, rowY, rowWide, rowTall );
+		x = rowX + rowWide - wide;
+		y = rowY + rowTall <= maxY ? rowY + rowTall : rowY - tall;
+	}
+	pFlyoutMenu->SetPos( MAX( 0, x ), clamp( y, minY, maxY ) );
 }
 
 void GraphicsDX12::OnMouseWheeled( int delta )

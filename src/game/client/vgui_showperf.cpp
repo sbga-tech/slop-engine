@@ -25,11 +25,12 @@
 #include "upscaler_dx12.h"
 #include "shadowmaps_dx12.h"
 #include "shaderapi/ishaderapidx12.h"
+#include "../../materialsystem/mod_impl/imatgpu_dx12.h"
 
 #include "tier0/memdbgon.h"
 
 static ConVar cl_showperf( "cl_showperf", "0", FCVAR_ARCHIVE,
-	"Performance: 0 off, 1 map and FPS, 2 graphs, 3 GPU breakdown" );
+	"Performance: 0 off, 1 map and FPS, 2 graphs, 3 texture streaming and GPU breakdown" );
 
 // Main-thread client CPU frame timing (FRAME_START / FRAME_RENDER_START through FRAME_RENDER_END,
 // excluding Present/GPU fence waits and fps_max sleep).
@@ -74,6 +75,13 @@ static IShaderAPIDX12 *GetShaderAPIDX12ForPerf()
 		s_pShaderAPIDX12 = factory ? static_cast<IShaderAPIDX12 *>( factory( SHADERAPIDX12_INTERFACE_VERSION, nullptr ) ) : nullptr;
 	}
 	return s_pShaderAPIDX12;
+}
+
+static IMaterialSystemDX12 *GetMaterialSystemDX12ForPerf()
+{
+	static IMaterialSystemDX12 *const s_pMaterialSystemDX12 =
+		static_cast<IMaterialSystemDX12 *>( materials->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) );
+	return s_pMaterialSystemDX12;
 }
 
 static Color FpsMsColor( float flMs )
@@ -889,6 +897,45 @@ void CShowPerfPanel::Paint()
 				V_snprintf( szLine, sizeof( szLine ), "DLSS NR: %dx", nNrLayers );
 				DrawRightAlignedText( m_hInfoFont, nRight, nY, clrWhite, szLine, nBodyShadow );
 				nY += nInfoStep;
+			}
+		}
+
+		// Level 3: Texture streaming pool, video memory and streamed texture states (DX12 material system only)
+		if ( nShowFpsMode >= 3 )
+		{
+			if ( IMaterialSystemDX12 *pMaterialSystemDX12 = GetMaterialSystemDX12ForPerf() )
+			{
+				TextureStreamingStatsDX12 stream;
+				pMaterialSystemDX12->GetTextureStreamingStats( stream );
+				const int nInfoStep = vgui::surface()->GetFontTall( m_hInfoFont ) + ScalePx( 1 );
+				const double flMiB = 1.0 / ( 1024.0 * 1024.0 );
+				nY += ScalePx( 5 );
+				if ( !stream.enabled )
+					V_strncpy( szLine, "Texture streaming: off", sizeof( szLine ) );
+				else if ( !stream.poolKnown )
+					V_snprintf( szLine, sizeof( szLine ), "Textures: %.0f MiB (no pool)", stream.residentBytes * flMiB );
+				else
+					V_snprintf( szLine, sizeof( szLine ), "Textures: %.0f / %.0f MiB (%s)", stream.residentBytes * flMiB,
+						stream.poolBytes * flMiB, stream.poolAuto ? "Auto" : "fixed" );
+				DrawRightAlignedText( m_hInfoFont, nRight, nY, clrWhite, szLine, nBodyShadow );
+				nY += nInfoStep;
+				if ( stream.videoBudget )
+				{
+					V_snprintf( szLine, sizeof( szLine ), "VRAM: %.0f / %.0f MiB", stream.videoUsage * flMiB, stream.videoBudget * flMiB );
+					DrawRightAlignedText( m_hInfoFont, nRight, nY, stream.videoUsage > stream.videoBudget ? Color( 255, 120, 80, 255 ) : clrWhite, szLine, nBodyShadow );
+					nY += nInfoStep;
+				}
+				if ( stream.textures )
+				{
+					V_snprintf( szLine, sizeof( szLine ), "%u streamed: %u full, %u partial, %u coarse", stream.textures, stream.full,
+						stream.partial, stream.coarse );
+					DrawRightAlignedText( m_hInfoFont, nRight, nY, clrWhite, szLine, nBodyShadow );
+					nY += nInfoStep;
+					// Bias above 0: the pool is short even for recently drawn textures.
+					V_snprintf( szLine, sizeof( szLine ), "%u pinned, %u reads, bias %d", stream.pinned, stream.readsInFlight, stream.bias );
+					DrawRightAlignedText( m_hInfoFont, nRight, nY, stream.bias ? Color( 255, 200, 80, 255 ) : clrWhite, szLine, nBodyShadow );
+					nY += nInfoStep;
+				}
 			}
 		}
 

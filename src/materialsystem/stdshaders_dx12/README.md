@@ -73,8 +73,8 @@ Partial `genmat.py <slice>...` runs retain the first pair-table slice as the uni
 - DX12 keeps the legacy `mat_reducefillrate` setting at 0. `PreferReducedFillrate()` is always false on this backend,
   so Shader Detail Low would reload all materials without selecting cheaper shaders or combos. The client restores
   unsupported nonzero requests immediately, with one console note, before the engine applies a config change; this also
-  protects older configs containing `mat_reducefillrate "1"`. The mod's Advanced dialog omits Shader Detail on DX12,
-  while DX9 retains the original setting. Native feature-quality controls remain available.
+  protects older configs containing `mat_reducefillrate "1"`. The Graphics page shows Shader Detail on DX9 only.
+  Native feature-quality controls remain available.
 - A vertex/pixel name without a native record loads `shaders/fxc/<name>.vcs` (legacy-only logicals, translated as
   before). A native logical's own VCS must exist; there is no DX9 fallback for it, and a native VCS without its
   ShaderCompiler3 metadata trailer is rejected.
@@ -1850,9 +1850,9 @@ not mistaken for lightmap reads when those slots still hold previous draw state.
 
 Swap chains always have three flip buffers (`mat_triplebuffered` is ignored): with two, a vsynced frame that misses a
 vblank stalls the queue on the back-buffer copy, so the frame rate snaps to 60/30.
-Texture filtering offers anisotropic 4x, 8x and 16x only (`vgui_graphics_options.cpp`): a global cvar change callback
-snaps `mat_forceaniso` to the nearest offered level at or below its value (below 4 becomes 4) and keeps
-`mat_trilinear` at 0, whether the value comes from config.cfg at boot, the console or the stock video page.
+Texture filtering offers anisotropic 4x, 8x and 16x only: the material system's config normalization snaps
+`mat_forceaniso` to the nearest offered level at or below its value (below 4 becomes 4) and writes the level in use
+back to the cvar with one console note, whether the value comes from config.cfg, the console or video.txt.
 
 Upload pages (`pipeline_dx12.cpp`) use cached write-back memory only on cache-coherent UMA adapters and the
 write-combined upload heap elsewhere; `-dx12uploadwb` forces the write-back pages for A/B comparisons.
@@ -1955,11 +1955,12 @@ pass) stream first, outside the request and upload limits, and never shrink whil
 | Setting | Default | Meaning |
 |---|---|---|
 | `mat_texture_streaming` | 1 | 0 loads textures whole; applies to textures loaded afterwards (`mat_reloadtextures`) |
-| `mat_texture_stream_budget_mb` | 0 | Fixed pool in MiB; 0 derives it from the DXGI budget |
+| `mat_texture_stream_budget_mb` | 0 | Fixed pool in MiB; 0 derives it from the DXGI budget. Archived; the Graphics page's Texture streaming pool offers Auto, 1, 2, 4, 6 and 8 GB, and each choice also resets `mat_picmip` to -1 |
 | `mat_texture_stream_upload_mb` | 32 | Streamed mip bytes uploaded per frame |
 | `mat_texture_stream_max_requests` | 16 | Reads in flight |
 | `mat_texture_stream_keep_seconds` | 10 | How long a bound texture keeps asking for full resolution |
 
 `mat_texture_stream_report` prints the pool, the resident and DXGI totals, how many textures are full, coarse,
-partial or pinned, the reads in flight, and the 20 largest streamed textures.
+partial or pinned, the reads in flight, and the 20 largest streamed textures. `cl_showperf 3` shows the same totals
+and counts live (`IMaterialSystemDX12::GetTextureStreamingStats`).
 

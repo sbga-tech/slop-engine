@@ -18,7 +18,7 @@ namespace
 {
 ConVar mat_texture_streaming( "mat_texture_streaming", "1", 0,
     "Load file textures coarse and stream their finer mips after use. Applies to textures loaded afterwards." );
-ConVar mat_texture_stream_budget_mb( "mat_texture_stream_budget_mb", "0", 0,
+ConVar mat_texture_stream_budget_mb( "mat_texture_stream_budget_mb", "0", FCVAR_ARCHIVE,
     "Streamed texture pool in MiB. 0 derives it from the DXGI video memory budget." );
 ConVar mat_texture_stream_upload_mb( "mat_texture_stream_upload_mb", "32", 0,
     "Streamed mip bytes uploaded per frame, in MiB. Viewmodel textures are not limited." );
@@ -231,6 +231,30 @@ int WantedTop( const TextureState &state, int tick, int keep, bool &pinned )
 		return Min( state.m_CoarseTop, state.m_StreamTop + s_Bias );
 	return state.m_CoarseTop;
 }
+
+TextureStreamingStatsDX12 CollectStats( int tick, int keep )
+{
+	TextureStreamingStatsDX12 stats = {};
+	stats.enabled = mat_texture_streaming.GetBool();
+	stats.poolAuto = mat_texture_stream_budget_mb.GetInt() <= 0;
+	stats.poolKnown = s_Pool != UINT64_MAX;
+	stats.poolBytes = stats.poolKnown ? s_Pool : 0;
+	stats.residentBytes = s_Projected;
+	stats.videoUsage = s_Usage;
+	stats.videoBudget = s_Budget;
+	stats.textures = s_Streamed.Count();
+	for ( CTexture *texture : s_Streamed )
+	{
+		const auto &state = TextureAccess::Data( *texture );
+		stats.full += state.m_MipBias == state.m_StreamTop;
+		stats.coarse += state.m_MipBias == state.m_CoarseTop;
+		stats.partial += state.m_MipBias != state.m_StreamTop && state.m_MipBias != state.m_CoarseTop;
+		stats.pinned += tick - state.m_BindStamps[1] <= keep;
+	}
+	stats.readsInFlight = s_Jobs.Count();
+	stats.bias = s_Bias;
+	return stats;
+}
 } // namespace
 
 bool TextureStreamingEnabled()
@@ -398,21 +422,19 @@ void ShutdownTextureStreaming()
 	s_Bias = s_BiasTick = 0;
 }
 
+// Stats are read on the main thread, which also runs the streamer.
+void CMaterialSystem::GetTextureStreamingStats( TextureStreamingStatsDX12 &stats )
+{
+	stats = CollectStats( s_Tick, Max( 1, static_cast<int>( mat_texture_stream_keep_seconds.GetFloat() * kTicksPerSecond ) ) );
+}
+
 CON_COMMAND_F( mat_texture_stream_report, "Prints the texture streaming pool and the largest streamed textures", 0 )
 {
 	const int tick = s_Tick;
 	const int keep = Max( 1, static_cast<int>( mat_texture_stream_keep_seconds.GetFloat() * kTicksPerSecond ) );
-	int full = 0, coarse = 0, partial = 0, pinned = 0;
+	const TextureStreamingStatsDX12 stats = CollectStats( tick, keep );
 	CUtlVector<CTexture *> largest;
-	for ( CTexture *texture : s_Streamed )
-	{
-		const auto &state = TextureAccess::Data( *texture );
-		full += state.m_MipBias == state.m_StreamTop;
-		coarse += state.m_MipBias == state.m_CoarseTop;
-		partial += state.m_MipBias != state.m_StreamTop && state.m_MipBias != state.m_CoarseTop;
-		pinned += tick - state.m_BindStamps[1] <= keep;
-		largest.AddToTail( texture );
-	}
+	largest.AddMultipleToTail( s_Streamed.Count(), s_Streamed.Base() );
 	std::sort( largest.begin(), largest.end(), []( CTexture *a, CTexture *b )
 	    {
 		    const auto &x = TextureAccess::Data( *a ), &y = TextureAccess::Data( *b );
@@ -420,10 +442,10 @@ CON_COMMAND_F( mat_texture_stream_report, "Prints the texture streaming pool and
 	    } );
 	const double mib = 1.0 / kMiB;
 	Msg( "texture streaming: %s, pool %.1f MiB, resident %.1f MiB (backend %.1f MiB), DXGI %.1f / %.1f MiB\n",
-	    mat_texture_streaming.GetBool() ? "on" : "off", s_Pool == UINT64_MAX ? -1.0 : s_Pool * mib,
-	    s_Projected * mib, s_BackendBytes * mib, s_Usage * mib, s_Budget * mib );
-	Msg( "  %d textures: %d full, %d coarse, %d partial, %d pinned; %d reads in flight; bias %d\n",
-	    s_Streamed.Count(), full, coarse, partial, pinned, s_Jobs.Count(), s_Bias );
+	    stats.enabled ? "on" : "off", stats.poolKnown ? stats.poolBytes * mib : -1.0, stats.residentBytes * mib,
+	    s_BackendBytes * mib, stats.videoUsage * mib, stats.videoBudget * mib );
+	Msg( "  %u textures: %u full, %u coarse, %u partial, %u pinned; %u reads in flight; bias %d\n", stats.textures,
+	    stats.full, stats.coarse, stats.partial, stats.pinned, stats.readsInFlight, stats.bias );
 	for ( int i = 0; i < largest.Count() && i < 20; ++i )
 	{
 		const auto &state = TextureAccess::Data( *largest[i] );
