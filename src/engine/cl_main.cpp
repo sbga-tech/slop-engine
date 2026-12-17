@@ -391,6 +391,7 @@ bool CL_CheckCRCs( const char *pszMap )
 	if ( sv.IsActive() ) // Single player
 		return true;
 
+	EngineUpdateLoadingProgress( PROGRESS_SIGNONNEW, "#Slop_Loading_CheckMap" );
 	CRC32_Init(&mapCRC);
 	if ( !CRC_MapFile( &mapCRC, pszMap ) )
 	{
@@ -473,6 +474,15 @@ void CL_ReadPackets ( bool bFinalTick )
 	if ( cl.IsActive() && scr_drawloading )
 	{
 		EngineVGui()->UpdateProgressBar( PROGRESS_DEFAULT );
+	}
+	else if ( scr_drawloading && cl.m_nSignonState == SIGNONSTATE_CONNECTED && cl.m_NetChannel )
+	{
+		// The server info callback only fires once the entire fragmented sign-on message has arrived.
+		int received, total;
+		if ( cl.m_NetChannel->GetStreamProgress( FLOW_INCOMING, &received, &total ) && received > 0 )
+		{
+			EngineUpdateLoadingProgress( PROGRESS_SIGNONCONNECTED, "#Slop_Loading_ReceiveServerData" );
+		}
 	}
 
 	// update client times/tick
@@ -1656,6 +1666,8 @@ void CL_FullyConnected( void )
 		
 	// loading completed
 
+	EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_ReleaseUnusedAssets" );
+
 	// flush client-side dynamic models that have no refcount
 	modelloader->FlushDynamicModels();
 
@@ -1690,6 +1702,7 @@ void CL_FullyConnected( void )
 	// ***************************************************************
 	// NO MORE PRELOAD DATA AVAILABLE PAST THIS POINT!!!
 	// ***************************************************************
+	EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_InitClientEntities" );
 
  	g_ClientDLL->LevelInitPostEntity();
 
@@ -3886,7 +3899,7 @@ void CL_InstallAndInvokeClientStringTableCallbacks()
 		{
 			if ( !( j % 25 ) )
 			{
-				EngineVGui()->UpdateProgressBar(PROGRESS_DEFAULT);
+				EngineUpdateLoadingProgress( PROGRESS_PRECACHECLIENT, "#Slop_Loading_ApplyResourceTable" );
 			}
 
 			int userDataSize;

@@ -3332,7 +3332,7 @@ bool CGameServer::SpawnServer( char *mapname, char * mapGroupName, char *startsp
     if ( IsMultiplayer() && !IsGameConsole() )
     {
 #ifndef DEDICATED
-        EngineVGui()->UpdateProgressBar(PROGRESS_CRCMAP);
+		EngineVGui()->UpdateProgressBar( PROGRESS_CRCMAP );
 #endif
         // Server map CRC check.
         CRC32_Init(&worldmapCRC);
@@ -3344,13 +3344,12 @@ bool CGameServer::SpawnServer( char *mapname, char * mapGroupName, char *startsp
             return false;
         }
 
-#ifndef DEDICATED
-        EngineVGui()->UpdateProgressBar(PROGRESS_CRCCLIENTDLL);
-#endif
-
         // DLL CRC check.
         Q_snprintf( szDllName, sizeof( szDllName ), "bin\\client.dll" );
         Q_FixSlashes( szDllName );
+#ifndef DEDICATED
+        EngineVGui()->UpdateProgressBar(PROGRESS_CRCCLIENTDLL);
+#endif
         if ( !CRC_File( &clientDllCRC, szDllName ) )
         {
             clientDllCRC = 0xFFFFFFFF; // we don't require a CRC, its optional
@@ -3393,6 +3392,10 @@ bool CGameServer::SpawnServer( char *mapname, char * mapGroupName, char *startsp
     // Add world submodels to the model cache
     for ( i = 1 ; i < host_state.worldbrush->numsubmodels ; i++ )
     {
+#ifndef DEDICATED
+		if ( ( ( i - 1 ) % 16 ) == 0 )
+			EngineUpdateLoadingProgress( PROGRESS_PRECACHEWORLD, "#Slop_Loading_PrecacheBrushModels" );
+#endif
         // Add in world brush models
         char localmodel[5]; // inline model names "*1", "*2" etc
         Q_snprintf( localmodel, sizeof( localmodel ), "*%i", i );

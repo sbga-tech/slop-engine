@@ -50,7 +50,7 @@ struct StencilRect
 struct Marker
 {
 	unsigned long color;
-	const char *name;
+	bool hasName;
 };
 
 struct Weights
@@ -989,8 +989,11 @@ void CQueuedContext::PopDeformation()
 
 void CQueuedContext::QueueMarker( Tag tag, unsigned long color, const char *name )
 {
-	const auto bytes = name ? CopyFrameBytes( Frame(), name, strlen( name ) + 1, 1 ) : FrameSpan{};
-	Queue( tag, Marker{ color, static_cast<const char *>( bytes.data ) } );
+	// Marker text can be stack-backed; seal it in the same FIFO packet as its scope boundary.
+	const size_t bytes = name ? strlen( name ) + 1 : 0;
+	auto *entry = new ( AppendPacket( Frame(), tag, sizeof( Marker ) + bytes ) ) Marker{ color, name != nullptr };
+	if ( bytes )
+		memcpy( entry + 1, name, bytes );
 }
 
 void CQueuedContext::SyncToken( const char *name )

@@ -1534,16 +1534,12 @@ void CStaticPropMgr::UnserializeModelDict( CUtlBuffer& buf )
 	COM_TimestampedLog( "Starting UnserializeModelDict for %d models\n", count );
 	for ( int i=0; i < count; i++ )
 	{
-#ifndef DEDICATED
-		if ( !(i % 10 ) )
-		{
-			EngineVGui()->UpdateProgressBar(PROGRESS_DEFAULT);
-		}
-#endif
-
 		StaticPropDictLump_t lump;
 		buf.Get( &lump, sizeof(StaticPropDictLump_t) );
 
+#ifndef DEDICATED
+		EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_LoadPropModel" );
+#endif
 		m_StaticPropDict[i] = modelloader->GetModelForName( lump.m_Name, IModelLoader::FMODELLOADER_STATICPROP );
 	}
 	COM_TimestampedLog( "Finished UnserializeModelDict\n" );
@@ -1578,6 +1574,10 @@ void CStaticPropMgr::UnserializeModels( CUtlBuffer& buf )
 	m_StaticProps.EnsureCapacity(count);
 	for ( int i = 0; i < count; ++i )
 	{
+#ifndef DEDICATED
+		if ( ( i % 10 ) == 0 )
+			EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_LinkStaticProps" );
+#endif
 		// Reset every loop.
 		bSkip = false;
 
@@ -1648,13 +1648,6 @@ void CStaticPropMgr::UnserializeModels( CUtlBuffer& buf )
 
 		// Add the prop to the K-D tree for collision
 		m_StaticProps[j].InsertPropIntoKDTree( );
-
-#ifndef DEDICATED
-		if ( !(i % 10 ) )
-		{
-			EngineVGui()->UpdateProgressBar(PROGRESS_DEFAULT);
-		}
-#endif
 	}
 }
 
@@ -1701,6 +1694,9 @@ void CStaticPropMgr::UnserializeStaticProps()
 	if (!size)
 		return;
 
+#ifndef DEDICATED
+	EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_LoadStaticProps" );
+#endif
 	COM_TimestampedLog( "UnserializeStaticProps - start");
 
 	MEM_ALLOC_CREDIT();
@@ -2115,11 +2111,11 @@ void CStaticPropMgr::PrecacheLighting()
 	int total = m_StaticProps.Count();
 	for ( int i = 0; i < total; i++ )
 	{
+#ifndef DEDICATED
+		EngineUpdateLoadingProgress( PROGRESS_PRECACHELIGHTING, nullptr, i + 1, total );
+#endif
 		MDLCACHE_CRITICAL_SECTION_( g_pMDLCache );
 		m_StaticProps[i].PrecacheLighting();
-#ifndef DEDICATED
-		EngineVGui()->UpdateProgressBar( PROGRESS_PRECACHELIGHTING );
-#endif
 	}
 
 	COM_TimestampedLog( "CStaticPropMgr::PrecacheLighting - end" );

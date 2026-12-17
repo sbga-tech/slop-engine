@@ -5235,6 +5235,7 @@ void CModelLoader::Map_LoadModel( model_t *mod )
 	mod->nLoadFlags |= FMODELLOADER_LOADED;
 	CMapLoadHelper::Init( mod, mod->szPathName );
 #ifndef DEDICATED
+	EngineUpdateLoadingProgress( PROGRESS_LOADWORLDMODEL, "#Slop_Loading_WorldCubemaps" );
 	Map_LoadCubemapSidecar();
 #endif
 	Map_LoadModelGuts( mod );
@@ -5281,6 +5282,9 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 		Sys_Error( "Map_LoadModelGuts: Map has too many surfaces, %s", mod->szPathName );
 
 	// Load the collision model
+#ifndef DEDICATED
+	EngineUpdateLoadingProgress( PROGRESS_LOADWORLDMODEL, "#Slop_Loading_WorldCollision" );
+#endif
 	COM_TimestampedLog( "  CM_LoadMap" );
 	unsigned int checksum;
 	CM_LoadMap( mod->szPathName, false, pTexinfo, texinfoCount, &checksum );
@@ -5314,6 +5318,9 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 		Mod_LoadOcclusion();
 	}
 
+#ifndef DEDICATED
+	EngineUpdateLoadingProgress( PROGRESS_LOADWORLDMODEL, "#Slop_Loading_WorldMaterials" );
+#endif
 	{
 		// texdata needs to load before texinfo
 		MEM_ALLOC_CREDIT_("Mod_LoadTexdata");
@@ -5328,7 +5335,7 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 	}
 
 #ifndef DEDICATED
-	EngineVGui()->UpdateProgressBar(PROGRESS_LOADWORLDMODEL);
+	EngineUpdateLoadingProgress( PROGRESS_LOADWORLDMODEL, "#Slop_Loading_WorldLightmaps" );
 #endif
 
 	// Until BSP version 19, this must occur after loading texinfo
@@ -5359,7 +5366,7 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 	}
 
 #ifndef DEDICATED
-	EngineVGui()->UpdateProgressBar(PROGRESS_LOADWORLDMODEL);
+	EngineUpdateLoadingProgress( PROGRESS_LOADWORLDMODEL, "#Slop_Loading_WorldSurfaces" );
 #endif
 
 	{
@@ -5382,7 +5389,7 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 	}
 
 #ifndef DEDICATED
-	EngineVGui()->UpdateProgressBar(PROGRESS_LOADWORLDMODEL);
+	EngineUpdateLoadingProgress( PROGRESS_LOADWORLDMODEL, "#Slop_Loading_WorldVisibility" );
 #endif
 
 	{
@@ -5425,10 +5432,6 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 		Mod_LoadLeafMinDistToWater();
 	}
 
-#ifndef DEDICATED
-	EngineVGui()->UpdateProgressBar(PROGRESS_LOADWORLDMODEL);
-#endif
-
 	{
 		MEM_ALLOC_CREDIT_("LUMP_CLIPPORTALVERTS");
 		COM_TimestampedLog( "  LUMP_CLIPPORTALVERTS" );
@@ -5462,6 +5465,9 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 			&m_worldBrushData.m_nAreas );
 	}
 
+#ifndef DEDICATED
+	EngineUpdateLoadingProgress( PROGRESS_LOADWORLDMODEL, "#Slop_Loading_WorldLights" );
+#endif
 	{
 		MEM_ALLOC_CREDIT_("Mod_LoadWorldlights");
 		COM_TimestampedLog( "  Mod_LoadWorldlights" );
@@ -5496,7 +5502,7 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 	}
 
 #ifndef DEDICATED
-	EngineVGui()->UpdateProgressBar(PROGRESS_LOADWORLDMODEL);
+	EngineUpdateLoadingProgress( PROGRESS_LOADWORLDMODEL, "#Slop_Loading_WorldSubmodels" );
 #endif
 
 	{
@@ -5504,10 +5510,6 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 		COM_TimestampedLog( "  Mod_LoadSubmodels" );
 		CUtlVector<mmodel_t> submodelList;
 		Mod_LoadSubmodels( submodelList );
-
-#ifndef DEDICATED
-		EngineVGui()->UpdateProgressBar(PROGRESS_LOADWORLDMODEL);
-#endif
 
 		COM_TimestampedLog( "  SetupSubModels" );
 		SetupSubModels( mod, submodelList );
@@ -5520,7 +5522,7 @@ void CModelLoader::Map_LoadModelGuts( model_t *mod )
 	}
 
 #ifndef DEDICATED
-	EngineVGui()->UpdateProgressBar(PROGRESS_LOADWORLDMODEL);
+	EngineUpdateLoadingProgress( PROGRESS_LOADWORLDMODEL, "#Slop_Loading_FinalizeMap" );
 #endif
 	{
 		MEM_ALLOC_CREDIT_("Map_VisClear");

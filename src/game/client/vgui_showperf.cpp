@@ -196,15 +196,112 @@ static void DrawRightAlignedParenthesized( vgui::HFont hFont, int nRight, int nY
 
 static const char *FormatBreakdownScopeName( const char *pszRaw )
 {
-	if ( !pszRaw )
-		return "";
-	if ( V_strcmp( pszRaw, "DoImageSpaceMotionBlur" ) == 0 )
-		return "Motion blur";
-	if ( V_strcmp( pszRaw, "DoEnginePostProcessing" ) == 0 )
-		return "Engine post";
-	if ( V_strcmp( pszRaw, "DrawViewModels" ) == 0 )
-		return "View models";
+	// Legacy markers still use their original names in PIX and -dx12stats. Keep labels exact and sorted by token.
+	static constexpr const char *kNames[][2] = {
+		{ "2D Client Rendering", "Client HUD and 2D effects" },
+		{ "ApplyEntityGlowEffects()", "L4D2 entity highlights" },
+		{ "CModelRenderSystem::ComputeTranslucentRenderData (FASTPATH)", "Translucent model data prep" },
+		{ "CModelRenderSystem::DrawModels (FASTPATH)", "Fast-path model draws" },
+		{ "CReflectiveGlassView::Draw", "Planar glass reflection" },
+		{ "CRefractiveGlassView::Draw", "Planar glass refraction" },
+		{ "CShadowMgr::RenderFlashlights()", "Projected flashlight passes" },
+		{ "CUI_ItemPreviewRenderer::RenderCapture", "Inventory model preview" },
+		{ "DECAL_SHADOWS", "Decal shadow projection" },
+		{ "Decals: Abovewater", "Above-water decals and overlays" },
+		{ "Decals: IntersectsWater", "Waterline decals and overlays" },
+		{ "Decals: Underwater", "Underwater decals and overlays" },
+		{ "Decals: WaterSurface", "Water surface decals and overlays" },
+		{ "Detail cards", "Detail sprite shading" },
+		{ "Detail cull", "Detail sprite culling" },
+		{ "Detail motion", "Detail sprite motion vectors" },
+		{ "Detail prepass", "Detail sprite depth prepass" },
+		{ "Detail push", "Detail sprite push field" },
+		{ "Detail sun", "Detail sprite sun shadow depth" },
+		{ "DoBlurFade()", "Screen blur and fade" },
+		{ "DoDepthOfField()", "Depth of field" },
+		{ "DoEnginePostProcessing()", "Engine post-processing" },
+		{ "Draw Flashlight Volumetrics", "Legacy flashlight beams" },
+		{ "DrawOpaqueBrushModel()", "Opaque brush models" },
+		{ "DrawShadowBatchList()", "Brush shadow depth batches" },
+		{ "DrawSmokeFogOverlay()", "Smoke fog overlay" },
+		{ "DrawSortedBatchList()", "Sorted brush batches" },
+		{ "DrawTransLists()", "Translucent brush batches" },
+		{ "DrawViewModels()", "First-person viewmodels" },
+		{ "EntityGlowEffects", "Entity glow and outline" },
+		{ "Flashlight bounce apply", "World flashlight bounce composite" },
+		{ "Flashlight bounce hands", "Viewmodel flashlight bounce" },
+		{ "GTAO apply", "GTAO scene composite" },
+		{ "GTAO compute", "GTAO estimate and denoise" },
+		{ "Local contrast base", "Local contrast downsample" },
+		{ "Motion blur tile dilate", "Velocity tile neighborhood maxima" },
+		{ "Motion blur tile reduce", "Velocity tile maxima" },
+		{ "Motion vectors", "World entity motion vectors" },
+		{ "Paint", "Paint overlays" },
+		{ "Post copy", "Post FX scene color copy" },
+		{ "Probe PVS upload", "Visible light probe upload" },
+		{ "Render-To-Texture Shadows", "Render-to-texture shadow atlas" },
+		{ "RenderGlowModels", "Entity glow mask" },
+		{ "SSR", "Screen-space reflections" },
+		{ "SSR capture", "SSR scene color and depth capture" },
+		{ "SSR color mips", "SSR scene color pyramid" },
+		{ "Shader_WorldShadowDepthFillX360()", "World shadow depth fill" },
+		{ "Shadow Depth Textures", "Legacy flashlight shadow maps" },
+		{ "Sort: Abovewater", "World geometry: above water" },
+		{ "Sort: IntersectsWater", "World geometry: crossing water" },
+		{ "Sort: Underwater", "World geometry: below water" },
+		{ "Sort: WaterSurface", "World geometry: water surface" },
+		{ "Static sun", "Static sun shadow chart" },
+		{ "Sun sky tile", "Sun sky occluder depth tile" },
+		{ "Terror engine post", "Legacy L4D2 post-processing" },
+		{ "Viewmodel self shadow", "Viewmodel sun self-shadow depth" },
+		{ "Viewmodel shadow setup", "Viewmodel shadow map preparation" },
+		{ "Viewmodel transparency", "Viewmodel translucent color" },
+		{ "Viewmodel velocity", "Viewmodel motion vectors" },
+		{ "Volumetric march", "Volumetric ray march" },
+		{ "Volumetric temporal", "Volumetric history resolve" },
+		{ "Volumetric upsample", "Volumetric scene composite" },
+		{ "Water SSR depth", "Water SSR scene depth capture" },
+		{ "WorldStaticMeshCreate()", "World static mesh upload" },
+		{ "framestagenotify", "Client render-start work" },
+	};
+	int nFirst = 0, nEnd = ARRAYSIZE( kNames );
+	while ( nFirst < nEnd )
+	{
+		const int nMid = ( nFirst + nEnd ) / 2;
+		const int nCompare = V_strcmp( pszRaw, kNames[nMid][0] );
+		if ( nCompare == 0 )
+			return kNames[nMid][1];
+		if ( nCompare < 0 )
+			nEnd = nMid;
+		else
+			nFirst = nMid + 1;
+	}
 	return pszRaw;
+}
+
+static const char *FitBreakdownScopeName( vgui::HFont hFont, const char *pszName, int nWidth, int nAvailable,
+	char *pszShort, int nShortSize )
+{
+	if ( nWidth <= nAvailable )
+		return pszName;
+	if ( nAvailable <= 0 )
+		return "";
+
+	// Only narrow panels need the abbreviated path. Measure the same text that will actually be drawn.
+	int nFirst = 0, nLast = static_cast<int>( V_strlen( pszName ) ) - 1;
+	while ( nFirst <= nLast )
+	{
+		const int nMid = ( nFirst + nLast ) / 2;
+		V_snprintf( pszShort, nShortSize, "%.*s...", nMid, pszName );
+		if ( MeasureTextWidth( hFont, pszShort ) <= nAvailable )
+			nFirst = nMid + 1;
+		else
+			nLast = nMid - 1;
+	}
+	if ( nLast < 0 )
+		return "";
+	V_snprintf( pszShort, nShortSize, "%.*s...", nLast, pszName );
+	return pszShort;
 }
 
 //-----------------------------------------------------------------------------
@@ -955,28 +1052,45 @@ void CShowPerfPanel::Paint()
 				const int nBarRight = nRight - nMsColW - nBarGap;
 				const int nBarLeft = nBarRight - nBarW;
 				const int nNameRight = nBarLeft - nBarGap;
-				const int nIndentStep = ScalePx( 8 );
+				const int nArrowW = MeasureTextWidth( m_hSmallFont, "> " );
+				const char *names[SHADERAPIDX12_GPU_TIMING_MAX_EVENTS];
+				int nameWidths[SHADERAPIDX12_GPU_TIMING_MAX_EVENTS];
 
 				float flBarRefMs = MAX( timing.gpuFrameMs, 0.5f );
-				int nMaxNameBlockW = 0;
+				int nMaxDepth = 0;
 				for ( unsigned int event = 0; event < timing.count; ++event )
 				{
 					const ShaderAPIDX12GpuTimingEvent_t &ev = timing.events[event];
 					if ( ev.ms > flBarRefMs )
 						flBarRefMs = ev.ms;
-					const int nDepthIndent = MIN( static_cast<int>( ev.depth ), 4 ) * nIndentStep;
-					const int nW = nDepthIndent + MeasureTextWidth( m_hSmallFont, FormatBreakdownScopeName( ev.name ) );
-					if ( nW > nMaxNameBlockW )
-						nMaxNameBlockW = nW;
+					nMaxDepth = MAX( nMaxDepth, static_cast<int>( ev.depth ) );
+					names[event] = FormatBreakdownScopeName( ev.name );
+					nameWidths[event] = MeasureTextWidth( m_hSmallFont, names[event] );
 				}
-				const int nNameColLeft = MAX( 2, nNameRight - nMaxNameBlockW );
+				const int nIndentBudget = nNameRight - nArrowW - ScalePx( 100 ) - 2;
+				const int nIndentStep = clamp( nIndentBudget / MAX( nMaxDepth, 1 ), 1, ScalePx( 8 ) );
+				int nMaxNameBlockW = 0;
+				for ( unsigned int event = 0; event < timing.count; ++event )
+				{
+					const int nWidth = timing.events[event].depth * nIndentStep + nArrowW + nameWidths[event];
+					nMaxNameBlockW = MAX( nMaxNameBlockW, nWidth );
+				}
+				const int nNameColLeft = MAX( 2, nNameRight - nMaxNameBlockW - 1 );
 
 				for ( unsigned int event = 0; event < timing.count; ++event )
 				{
 					const ShaderAPIDX12GpuTimingEvent_t &ev = timing.events[event];
 					const Color clrName = ev.depth > 0 ? Color( 215, 215, 215, 255 ) : clrWhite;
-					const int nDepthIndent = MIN( static_cast<int>( ev.depth ), 4 ) * nIndentStep;
-					DrawTextWithShadow( m_hSmallFont, nNameColLeft + nDepthIndent, nY, clrName, FormatBreakdownScopeName( ev.name ), 1 );
+					const int nArrowX = nNameColLeft + ev.depth * nIndentStep;
+					const int nNameX = nArrowX + nArrowW;
+					const bool bHasChild = event + 1 < timing.count && timing.events[event + 1].depth > ev.depth;
+					if ( bHasChild && nNameX <= nNameRight )
+						DrawTextWithShadow( m_hSmallFont, nArrowX, nY, clrName, ">", 1 );
+					char szShort[SHADERAPIDX12_GPU_TIMING_NAME_LENGTH + 3];
+					const char *pszName = FitBreakdownScopeName( m_hSmallFont, names[event], nameWidths[event],
+						nNameRight - nNameX - 1, szShort, sizeof( szShort ) );
+					if ( *pszName )
+						DrawTextWithShadow( m_hSmallFont, nNameX, nY, clrName, pszName, 1 );
 
 					const int nBarY = nY + ( nSmallTall - nBarH ) / 2;
 					vgui::surface()->DrawSetColor( Color( 0, 0, 0, 140 ) );

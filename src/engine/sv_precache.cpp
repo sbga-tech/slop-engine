@@ -241,10 +241,11 @@ int CGameServer::PrecacheModel( char const *name, int flags, model_t *model /*=N
 	{
 		if ( bLoadNow )
 		{
-			slot->SetModel( modelloader->GetModelForName( name, IModelLoader::FMODELLOADER_SERVER ) );
 #ifndef DEDICATED
-			EngineVGui()->UpdateProgressBar(PROGRESS_DEFAULT); 
+			if ( !IsActive() && idx > 1 && name[0] != '*' )
+				EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_PrecacheServerModel" );
 #endif
+			slot->SetModel( modelloader->GetModelForName( name, IModelLoader::FMODELLOADER_SERVER ) );
 			MapReslistGenerator().OnModelPrecached(name);
 		}
 		else
@@ -287,6 +288,10 @@ model_t *CGameServer::GetModel( int index )
 		ConDMsg( "server model cache miss on %s\n", modelname );
 	}
 
+#ifndef DEDICATED
+	if ( !IsActive() && index > 1 && modelname[0] != '*' )
+		EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_PrecacheServerModel" );
+#endif
 	m = modelloader->GetModelForName( modelname, IModelLoader::FMODELLOADER_SERVER );
 	slot->SetModel( m );
 
@@ -448,6 +453,10 @@ int CGameServer::PrecacheGeneric( char const *name, int flags )
 	// just precache particle files now
 	if ( ( flags & RES_PRELOAD ) && serverGameDLL && !V_stricmp( "pcf", V_GetFileExtensionSafe( name ) ) )
 	{
+#ifndef DEDICATED
+		if ( !IsActive() )
+			EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_PrecacheParticle" );
+#endif
 		serverGameDLL->PrecacheParticleSystemFile( name );
 	}
 

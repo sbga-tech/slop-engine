@@ -65,6 +65,7 @@ private:
 	void				RearrangeNames( const char *pszCharacterOrder, const char **pPlayerNames );
 
 	vgui::ProgressBar	*m_pProTotalProgress;
+	vgui::Label			*m_pLoadingText = nullptr;
 	vgui::ImagePanel	*m_pWorkingAnim;
 	vgui::ImagePanel	*m_pBGImage;
 	vgui::ImagePanel	*m_pPoster; 

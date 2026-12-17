@@ -708,7 +708,7 @@ void PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 	// dual Kawase step; the glare star gathers from the input's eighth-resolution mip 1.
 	if ( bFlareInput )
 	{
-		PIXEVENT( pRenderContext, "Flare" );
+		PIXEVENT( pRenderContext, bFlare && bGlare ? "Lens flare and glare" : bFlare ? "Lens flare" : "Lens glare" );
 		RunPostPass( *native, s_FlareThreshold, { s_BloomUp, nFirstMip }, { s_FlareInput },
 		    mat_postfx_lensflare_threshold.GetFloat(), MAX( mat_postfx_lensflare_threshold_range.GetFloat(), 0.01f ) );
 		RunPostPass( *native, s_FlareInputBlurDown, { s_FlareInput }, { s_FlareInput, 1 }, 0.f, 0.f );
@@ -876,14 +876,14 @@ void PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 	if ( ( bSharpen && !bCompactSharpen ) || bJpeg )
 	{
 		{
-			PIXEVENT( pRenderContext, "Composite" );
+			PIXEVENT( pRenderContext, "Post FX intermediate composite" );
 			pRenderContext->PushRenderTargetAndViewport( s_Composite );
 			pRenderContext->DrawScreenSpaceRectangle( composite.m_Material, x, y, w, h, x, y, x + w - 1, y + h - 1, nTextureWidth, nTextureHeight );
 			pRenderContext->PopRenderTargetAndViewport();
 		}
 		if ( bJpeg )
 		{
-			PIXEVENT( pRenderContext, "Bodycam JPEG" );
+			PIXEVENT( pRenderContext, "Bodycam JPEG simulation" );
 			// The composite finished reading s_PostScene. Reuse it as the JPEG decode target.
 			RunPostPass( *native, s_BodycamJpeg, { s_Composite }, { s_PostScene },
 			    static_cast<float>( nJpegQuality ), flOutScale, 1, {}, viewRect );
@@ -895,14 +895,14 @@ void PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 		SetFloat( rcas, RCAS_NORM_SCALE, flPeak * flOutScale );
 		SetVector4( rcas, RCAS_TEXEL_SIZE, texelSize );
 		{
-			PIXEVENT( pRenderContext, bJpeg ? "Bodycam JPEG present" : "Sharpen" );
+			PIXEVENT( pRenderContext, bJpeg ? "Bodycam JPEG output" : "RCAS sharpening" );
 			pRenderContext->SetRenderTarget( pOutput );
 			pRenderContext->DrawScreenSpaceRectangle( rcas.m_Material, x, y, w, h, x, y, x + w - 1, y + h - 1, nTextureWidth, nTextureHeight );
 		}
 	}
 	else
 	{
-		PIXEVENT( pRenderContext, "Composite" );
+		PIXEVENT( pRenderContext, bComposite ? "Post FX final composite" : "Post FX debug output" );
 		pRenderContext->SetRenderTarget( pOutput );
 		pRenderContext->DrawScreenSpaceRectangle( composite.m_Material, x, y, w, h, x, y, x + w - 1, y + h - 1, nTextureWidth, nTextureHeight );
 	}

@@ -610,7 +610,10 @@ bool CShaderDeviceDX12::CreateFrameObjects()
 	m_bGpuEventTimingCommandLine = m_bFrameTiming && !CommandLine()->CheckParm( "-dx12frameonly" );
 	m_bGpuEventTiming = m_bGpuEventTimingCommandLine || m_bGpuEventTimingRuntime;
 	if ( m_bGpuEventTiming )
+	{
+		m_nGpuOverlayFirstFence = NextFenceValue();
 		ResetGpuTimingOverlay();
+	}
 	for ( int i = 0; i < ARRAYSIZE( m_Frames ); ++i )
 		if ( FAILED( m_pDevice->CreateCommandAllocator( D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS( &m_Frames[i].allocator ) ) ) )
 		{
@@ -755,7 +758,9 @@ uint64_t CShaderDeviceDX12::Submit( bool bWait )
 	}
 	if ( g_pShaderAPIDX12 )
 		g_pShaderAPIDX12->FinishPreparedModelRange();
-	const bool bTiming = GpuTimingBeforeSubmit();
+	// Native PIX ranges and both timestamps of each segment must end on this list before it is resolved.
+	SuspendGpuPIXEvents();
+	GpuTimingBeforeSubmit();
 	// A logical occlusion interval can cross any Submit (including descriptor-pressure waits),
 	// but D3D12 requires each native Begin/End pair to stay on this list before it is closed.
 	if ( g_pShaderAPIDX12 )
@@ -796,8 +801,6 @@ uint64_t CShaderDeviceDX12::Submit( bool bWait )
 	ReportDebugMessages();
 	if ( !BeginRecording() )
 		return 0;
-	if ( bTiming && !m_bShadowTimingEnabled && !m_bGpuTimingStopping )
-		GpuTimingAfterSubmit();
 	ResumeGpuPIXEvents();
 	if ( g_pShaderAPIDX12 )
 		g_pShaderAPIDX12->ResumeOcclusionQueriesAfterSubmit();
@@ -2661,12 +2664,15 @@ void CShaderDeviceDX12::ShutdownDevice()
 	m_pGpuEventData = nullptr;
 	m_bFrameTiming = m_bGpuEventTiming = m_bGpuEventUnavailable = m_bGpuEventCoverOpen = false;
 	m_nGpuEventSlot = m_nGpuEventCoverSlot = 0;
+	m_nGpuEventReadSlot = m_nGpuEventNames = m_nGpuEventOtherCount = 0;
+	m_nGpuOverlayScopes = m_nGpuOverlayFrameScopes = 0;
+	m_nGpuOverlayFirstFence = 0;
 	m_nGpuEventResolveStartSlot = m_nGpuEventResolveCount = 0;
 	m_nGpuPixDepth = m_nGpuPixOverflow = m_nGpuPixOverflowClosed = 0;
 	m_flGpuEventCoveredMs = m_flGpuEventOtherMs = 0;
 	m_nGpuEventCompleted = m_nGpuEventSkipped = m_nGpuEventOverflow = m_nGpuEventInvalid = m_nGpuEventScopeErrors = 0;
 	memset( m_GpuEventFences, 0, sizeof( m_GpuEventFences ) );
-	memset( m_GpuEventSlotNames, 0, sizeof( m_GpuEventSlotNames ) );
+	memset( m_GpuOverlayLookup, 0, sizeof( m_GpuOverlayLookup ) );
 	memset( m_GpuEventNames, 0, sizeof( m_GpuEventNames ) );
 	memset( m_GpuPixStack, 0, sizeof( m_GpuPixStack ) );
 	m_bTimestampBegun = false;
@@ -2934,35 +2940,48 @@ void CShaderDeviceDX12::EnsureGpuPipelineStats()
 
 void CShaderDeviceDX12::CollectGpuTiming()
 {
-	CollectGpuEvents();
-	if ( !m_pTimestampData )
+	if ( !m_pTimestampData || ( !m_TimestampFences[m_nTimestampReadSlot] &&
+	        !m_GpuEventFences[m_nGpuEventReadSlot] && !m_bStageQueriesAvailable ) )
 		return;
 	const uint64_t completed = CompletedFenceValue();
 	const double tickMs = 1000.0 / static_cast<double>( m_nTimestampFrequency );
-	for ( uint32_t n = 0; n < kTimestampSlots; ++n )
+	// Fences and queries are assigned in submission order. Retire event ranges through each list before
+	// publishing its frame so the overlay's inclusive times and denominator describe the same completed frames.
+	while ( const uint64_t fence = m_TimestampFences[m_nTimestampReadSlot] )
 	{
-		const uint32_t slot = ( m_nTimestampReadSlot + n ) % kTimestampSlots;
-		if ( !m_TimestampFences[slot] )
-			continue;
-		if ( m_TimestampFences[slot] > completed )
+		if ( fence > completed )
 			break;
+		const uint32_t slot = m_nTimestampReadSlot;
+		CollectGpuEvents( fence );
+		const bool overlay = m_bGpuEventTimingRuntime && fence >= m_nGpuOverlayFirstFence;
 		const uint64_t begin = m_pTimestampData[slot * 2], end = m_pTimestampData[slot * 2 + 1];
 		if ( end > begin )
 		{
 			const double ms = static_cast<double>( end - begin ) * tickMs;
 			m_flGpuTimeSumMs += ms;
-			if ( m_bGpuEventTimingRuntime )
-			{
-				m_flGpuOverlayTimeSumMs += ms;
+			if ( overlay )
 				m_flGpuFrameAccumMs += ms;
-			}
 		}
 		if ( m_TimestampEndOfFrame[slot] )
 		{
-			if ( m_bGpuEventTimingRuntime && m_flGpuFrameAccumMs > 0.0 )
+			if ( overlay )
 			{
-				m_flLastGpuFrameMs = static_cast<float>( m_flGpuFrameAccumMs );
-				++m_nLastGpuFrameSeq;
+				const bool sampled = m_flGpuFrameAccumMs > 0.0;
+				if ( sampled )
+				{
+					m_flLastGpuFrameMs = static_cast<float>( m_flGpuFrameAccumMs );
+					++m_nLastGpuFrameSeq;
+					m_flGpuOverlayTimeSumMs += m_flGpuFrameAccumMs;
+					++m_nGpuOverlayTimePresented;
+				}
+				for ( uint32_t i = 0; i < m_nGpuOverlayFrameScopes; ++i )
+				{
+					auto &scope = m_GpuOverlayScopes[m_GpuOverlayFrameScopes[i]];
+					if ( sampled )
+						scope.windowMs += scope.frameMs;
+					scope.frameMs = 0.0;
+				}
+				m_nGpuOverlayFrameScopes = 0;
 			}
 			m_flGpuFrameAccumMs = 0.0;
 			m_TimestampEndOfFrame[slot] = false;
@@ -2970,6 +2989,7 @@ void CShaderDeviceDX12::CollectGpuTiming()
 		m_TimestampFences[slot] = 0;
 		m_nTimestampReadSlot = ( slot + 1 ) % kTimestampSlots;
 	}
+	CollectGpuEvents( completed );
 	if ( !m_bStageQueriesAvailable )
 		return;
 	for ( uint32_t slot = 0; slot < kStageTimestampSlots; ++slot )
@@ -3023,9 +3043,9 @@ void CShaderDeviceDX12::CollectGpuTiming()
 //-----------------------------------------------------------------------------
 // Purpose: Ends both timers on this list; neither interval crosses a submission/CPU queue gap.
 //-----------------------------------------------------------------------------
-bool CShaderDeviceDX12::GpuTimingBeforeSubmit()
+void CShaderDeviceDX12::GpuTimingBeforeSubmit()
 {
-	if ( !EnsureGpuTiming() )
+	if ( !m_pTimestampData )
 	{
 		if ( m_bShadowTimingEnabled )
 		{
@@ -3033,7 +3053,7 @@ bool CShaderDeviceDX12::GpuTimingBeforeSubmit()
 			++m_GpuStageStats.pipelineSkippedSpans;
 			++m_GpuStageStats.totalSkippedLists;
 		}
-		return false;
+		return;
 	}
 	CollectGpuTiming();
 	EndGpuStageSpan();
@@ -3053,7 +3073,6 @@ bool CShaderDeviceDX12::GpuTimingBeforeSubmit()
 	{
 		m_bNextSubmitEndsFrame = false;
 	}
-	return m_TimestampFences[m_nTimestampSlot] == 0;
 }
 
 void CShaderDeviceDX12::GpuTimingAfterSubmit()
@@ -3302,42 +3321,49 @@ void CShaderDeviceDX12::EnsureGpuEventTiming()
 	m_pGpuEventData = static_cast<const uint64_t *>( mapped );
 }
 
-void CShaderDeviceDX12::CollectGpuEvents()
+void CShaderDeviceDX12::CollectGpuEvents( uint64_t completed )
 {
-	if ( !m_pGpuEventData || !m_nTimestampFrequency )
+	if ( !m_pGpuEventData )
 		return;
-	const uint64_t completed = CompletedFenceValue();
 	const double tickMs = 1000.0 / static_cast<double>( m_nTimestampFrequency );
-	for ( uint32_t slot = 0; slot < kGpuEventSlots; ++slot )
+	while ( const uint64_t fence = m_GpuEventFences[m_nGpuEventReadSlot] )
 	{
-		if ( !m_GpuEventFences[slot] || m_GpuEventFences[slot] > completed )
-			continue;
+		if ( fence > completed )
+			break;
+		const uint32_t slot = m_nGpuEventReadSlot;
 		const uint64_t begin = m_pGpuEventData[slot * 2], end = m_pGpuEventData[slot * 2 + 1];
-		const uint32_t nameId = m_GpuEventSlotNames[slot];
 		if ( begin && end >= begin )
 		{
 			const double ms = static_cast<double>( end - begin ) * tickMs;
-			if ( nameId == kGpuEventCover )
-				m_flGpuEventCoveredMs += ms;
-			else if ( nameId < m_nGpuEventNames )
+			if ( m_bGpuEventTimingCommandLine )
 			{
-				m_GpuEventNames[nameId].sumMs += ms;
-				if ( m_bGpuEventTimingRuntime )
-				{
-					m_GpuEventNames[nameId].overlaySumMs += ms;
-				}
+				const uint32_t nameId = m_GpuEventSlotNames[slot];
+				if ( nameId == kGpuEventCover )
+					m_flGpuEventCoveredMs += ms;
+				else if ( nameId < kGpuEventNames )
+					m_GpuEventNames[nameId].sumMs += ms;
+				else
+					m_flGpuEventOtherMs += ms;
+				++m_nGpuEventCompleted;
 			}
-			else
-				m_flGpuEventOtherMs += ms;
-			++m_nGpuEventCompleted;
+			const uint32_t scopeId = m_GpuEventSlotScopes[slot];
+			if ( scopeId != kGpuOverlayNoScope && ms > 0.0 && m_bGpuEventTimingRuntime &&
+			    fence >= m_nGpuOverlayFirstFence )
+			{
+				auto &scope = m_GpuOverlayScopes[scopeId];
+				if ( scope.frameMs == 0.0 )
+					m_GpuOverlayFrameScopes[m_nGpuOverlayFrameScopes++] = scopeId;
+				scope.frameMs += ms;
+			}
 		}
-		else
+		else if ( m_bGpuEventTimingCommandLine )
 			++m_nGpuEventInvalid;
 		m_GpuEventFences[slot] = 0;
+		m_nGpuEventReadSlot = ( slot + 1 ) % kGpuEventSlots;
 	}
 }
 
-bool CShaderDeviceDX12::BeginGpuEventSpan( uint32_t nameId, uint32_t &slot )
+bool CShaderDeviceDX12::BeginGpuEventSpan( uint32_t nameId, uint32_t overlayId, uint32_t &slot )
 {
 	if ( m_bGpuTimingStopping || !m_pGpuEventData || m_GpuEventFences[m_nGpuEventSlot] )
 	{
@@ -3355,6 +3381,7 @@ bool CShaderDeviceDX12::BeginGpuEventSpan( uint32_t nameId, uint32_t &slot )
 	++m_nGpuEventResolveCount;
 	m_GpuEventFences[slot] = ~uint64_t( 0 );
 	m_GpuEventSlotNames[slot] = nameId;
+	m_GpuEventSlotScopes[slot] = overlayId;
 	m_Recorder.EndQuery( m_pGpuEventHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 2 );
 	return true;
 }
@@ -3393,10 +3420,34 @@ uint32_t CShaderDeviceDX12::InternGpuEventName( const char *name )
 	for ( uint32_t i = 0; i < m_nGpuEventNames; ++i )
 		if ( !V_strcmp( m_GpuEventNames[i].name, name ) )
 			return i;
-	if ( m_nGpuEventNames == kGpuEventNames )
-		return kGpuEventNames;
+	if ( m_nGpuEventNames == kGpuEventLabels )
+		return kGpuEventLabels;
 	const uint32_t id = m_nGpuEventNames++;
 	V_strncpy( m_GpuEventNames[id].name, name, sizeof( m_GpuEventNames[id].name ) );
+	return id;
+}
+
+uint32_t CShaderDeviceDX12::InternGpuOverlayScope( uint32_t nameId, uint32_t depth )
+{
+	const uint32_t parentId = depth ? m_GpuPixStack[depth - 1].overlayId : kGpuOverlayNoScope;
+	if ( nameId == kGpuEventLabels || ( depth && parentId == kGpuOverlayNoScope ) )
+		return kGpuOverlayNoScope;
+
+	constexpr uint32_t mask = kGpuOverlayScopes * 2 - 1;
+	uint32_t bucket = ( nameId * 0x9e3779b9u + parentId * 0x01000193u ) & mask;
+	while ( const uint32_t entry = m_GpuOverlayLookup[bucket] )
+	{
+		const uint32_t id = entry - 1;
+		const auto &scope = m_GpuOverlayScopes[id];
+		if ( scope.nameId == nameId && scope.parentId == parentId )
+			return id;
+		bucket = ( bucket + 1 ) & mask;
+	}
+	if ( m_nGpuOverlayScopes == kGpuOverlayScopes )
+		return kGpuOverlayNoScope;
+	const uint32_t id = m_nGpuOverlayScopes++;
+	m_GpuOverlayScopes[id] = { nameId, parentId, static_cast<uint8_t>( depth ), 0.0, 0.0 };
+	m_GpuOverlayLookup[bucket] = static_cast<uint16_t>( id + 1 );
 	return id;
 }
 
@@ -3429,12 +3480,22 @@ void CShaderDeviceDX12::ResumeGpuPIXEvents()
 {
 	if ( m_bGpuTimingStopping || !m_bRecording || !m_nGpuPixDepth )
 		return;
-	if ( m_bGpuEventTiming && m_pGpuEventData )
-		m_bGpuEventCoverOpen = BeginGpuEventSpan( kGpuEventCover, m_nGpuEventCoverSlot );
+	const bool timing = m_bGpuEventTiming && m_pGpuEventData;
+	if ( timing && m_bGpuEventTimingCommandLine )
+		m_bGpuEventCoverOpen = BeginGpuEventSpan( kGpuEventCover, kGpuOverlayNoScope, m_nGpuEventCoverSlot );
 	for ( uint32_t i = 0; i < m_nGpuPixDepth; ++i )
 	{
-		m_Recorder.BeginEvent( m_GpuPixStack[i].name );
-		m_GpuPixStack[i].timing = m_bGpuEventTiming && m_pGpuEventData && BeginGpuEventSpan( m_GpuPixStack[i].nameId, m_GpuPixStack[i].slot );
+		auto &scope = m_GpuPixStack[i];
+		m_Recorder.BeginEvent( scope.name );
+		if ( !timing )
+			continue;
+		// A scope may already have been open when the overlay was enabled.
+		if ( scope.nameId == kGpuEventLabels )
+			scope.nameId = InternGpuEventName( scope.name );
+		if ( m_bGpuEventTimingRuntime && scope.overlayId == kGpuOverlayNoScope )
+			scope.overlayId = InternGpuOverlayScope( scope.nameId, i );
+		scope.timing = BeginGpuEventSpan( scope.nameId,
+		    m_bGpuEventTimingRuntime ? scope.overlayId : kGpuOverlayNoScope, scope.slot );
 	}
 }
 
@@ -3442,48 +3503,45 @@ void CShaderDeviceDX12::BeginGpuPIXEvent( const char *szName )
 {
 	if ( !szName || !szName[0] || !m_bRecording || !IsRecordingOwner() || m_bFailed )
 		return;
-	char name[64];
-	V_strncpy( name, szName, sizeof( name ) );
-	if ( !name[0] )
-		return;
 	if ( m_nGpuPixOverflow || m_nGpuPixDepth == kGpuEventStack )
 	{
 		if ( !m_nGpuPixOverflow )
 			++m_nGpuEventScopeErrors;
 		++m_nGpuPixOverflow;
-		m_Recorder.BeginEvent( name );
+		m_Recorder.BeginEvent( szName );
 		return;
 	}
-	if ( m_bGpuEventTiming )
+	auto &scope = m_GpuPixStack[m_nGpuPixDepth];
+	V_strncpy( scope.name, szName, sizeof( scope.name ) );
+	scope.nameId = kGpuEventLabels;
+	scope.overlayId = kGpuOverlayNoScope;
+	if ( m_bGpuEventTiming && !m_pGpuEventData )
 		EnsureGpuTiming();
-	uint32_t nameId = kGpuEventNames;
-	if ( m_bGpuEventTiming && m_pGpuEventData )
+	const bool timing = m_bGpuEventTiming && m_pGpuEventData;
+	if ( timing )
 	{
-		nameId = InternGpuEventName( name );
-		if ( nameId < kGpuEventNames )
+		scope.nameId = InternGpuEventName( scope.name );
+		if ( m_bGpuEventTimingCommandLine )
 		{
-			if ( !m_GpuEventNames[nameId].count && !m_GpuEventNames[nameId].overlayCount )
-				m_GpuEventNames[nameId].depth = static_cast<uint8_t>( m_nGpuPixDepth );
-			++m_GpuEventNames[nameId].count;
-			if ( m_bGpuEventTimingRuntime )
-				++m_GpuEventNames[nameId].overlayCount;
+			if ( scope.nameId < kGpuEventNames )
+				++m_GpuEventNames[scope.nameId].count;
+			else
+				++m_nGpuEventOtherCount;
+			if ( !m_nGpuPixDepth )
+				m_bGpuEventCoverOpen = BeginGpuEventSpan( kGpuEventCover, kGpuOverlayNoScope, m_nGpuEventCoverSlot );
 		}
-		else
-			++m_nGpuEventOtherCount;
-		if ( !m_nGpuPixDepth )
-			m_bGpuEventCoverOpen = BeginGpuEventSpan( kGpuEventCover, m_nGpuEventCoverSlot );
+		if ( m_bGpuEventTimingRuntime )
+			scope.overlayId = InternGpuOverlayScope( scope.nameId, m_nGpuPixDepth );
 	}
 	if ( m_pBreadcrumbData )
 	{
 		char text[kBreadcrumbText];
-		V_snprintf( text, sizeof( text ), "event %s", name );
+		V_snprintf( text, sizeof( text ), "event %s", scope.name );
 		GpuBreadcrumbEnd( GpuBreadcrumbBegin( text ) );
 	}
-	m_Recorder.BeginEvent( name );
-	GpuPixScopeDX12 &scope = m_GpuPixStack[m_nGpuPixDepth++];
-	V_strncpy( scope.name, name, sizeof( scope.name ) );
-	scope.nameId = nameId;
-	scope.timing = m_bGpuEventTiming && m_pGpuEventData && BeginGpuEventSpan( nameId, scope.slot );
+	m_Recorder.BeginEvent( scope.name );
+	scope.timing = timing && BeginGpuEventSpan( scope.nameId, scope.overlayId, scope.slot );
+	++m_nGpuPixDepth;
 }
 
 void CShaderDeviceDX12::EndGpuPIXEvent()
@@ -3492,11 +3550,11 @@ void CShaderDeviceDX12::EndGpuPIXEvent()
 		return;
 	if ( m_nGpuPixOverflow )
 	{
-		--m_nGpuPixOverflow;
-		if ( m_nGpuPixOverflowClosed )
-			--m_nGpuPixOverflowClosed;
-		else
+		if ( m_nGpuPixOverflow > m_nGpuPixOverflowClosed )
 			m_Recorder.EndEvent();
+		else
+			--m_nGpuPixOverflowClosed;
+		--m_nGpuPixOverflow;
 		return;
 	}
 	if ( !m_nGpuPixDepth )
@@ -3527,14 +3585,8 @@ void CShaderDeviceDX12::ResetGpuTimingOverlay()
 	m_flGpuOverlayTimeSumMs = 0.0;
 	m_flGpuOverlayWindowStart = Plat_FloatTime();
 	m_nGpuOverlayTimePresented = 0;
-	m_flGpuFrameAccumMs = 0.0;
-	m_flLastGpuFrameMs = 0.0f;
-	m_nLastGpuFrameSeq = 0;
-	for ( uint32_t i = 0; i < m_nGpuEventNames; ++i )
-	{
-		m_GpuEventNames[i].overlaySumMs = 0.0;
-		m_GpuEventNames[i].overlayCount = 0;
-	}
+	for ( uint32_t i = 0; i < m_nGpuOverlayScopes; ++i )
+		m_GpuOverlayScopes[i].windowMs = 0.0;
 }
 
 //-----------------------------------------------------------------------------
@@ -3608,15 +3660,21 @@ void CShaderDeviceDX12::SetGpuTimingEnabled( bool bEnabled )
 	if ( bEnabled == m_bGpuEventTimingRuntime )
 		return;
 	m_bGpuEventTimingRuntime = bEnabled;
-	const bool bTiming = m_bGpuEventTimingCommandLine || m_bGpuEventTimingRuntime;
-	if ( bTiming != m_bGpuEventTiming )
-		m_bGpuEventTiming = bTiming;
+	m_bGpuEventTiming = m_bGpuEventTimingCommandLine || m_bGpuEventTimingRuntime;
+	m_nGpuOverlayFirstFence = NextFenceValue();
+	m_flGpuFrameAccumMs = 0.0;
+	m_flLastGpuFrameMs = 0.0f;
+	for ( uint32_t i = 0; i < m_nGpuOverlayFrameScopes; ++i )
+		m_GpuOverlayScopes[m_GpuOverlayFrameScopes[i]].frameMs = 0.0;
+	m_nGpuOverlayFrameScopes = 0;
+	if ( bEnabled && m_bRecording && !m_bTimestampBegun && EnsureGpuTiming() )
+		GpuTimingAfterSubmit();
 	ResetGpuTimingOverlay();
 }
 
 bool CShaderDeviceDX12::LastGpuFrameMs( float &flMs, uint32_t &nSeq ) const
 {
-	if ( !m_nLastGpuFrameSeq )
+	if ( m_flLastGpuFrameMs == 0.0f )
 		return false;
 	flMs = m_flLastGpuFrameMs;
 	nSeq = m_nLastGpuFrameSeq;
@@ -3628,8 +3686,6 @@ bool CShaderDeviceDX12::ConsumeGpuTimingOverlay( ShaderAPIDX12GpuTiming_t &stats
 	if ( !m_bGpuEventTimingRuntime || !m_pGpuEventData )
 		return false;
 	CollectGpuTiming();
-	if ( !m_flGpuOverlayWindowStart )
-		ResetGpuTimingOverlay();
 	if ( Plat_FloatTime() - m_flGpuOverlayWindowStart < 0.5 || !m_nGpuOverlayTimePresented )
 		return false;
 	const double frames = static_cast<double>( m_nGpuOverlayTimePresented );
@@ -3637,67 +3693,61 @@ bool CShaderDeviceDX12::ConsumeGpuTimingOverlay( ShaderAPIDX12GpuTiming_t &stats
 	stats.available = true;
 	stats.gpuFrameMs = static_cast<float>( m_flGpuOverlayTimeSumMs / frames );
 	stats.sampleFrames = m_nGpuOverlayTimePresented;
-	double eventMs[kGpuEventNames] = {};
-	bool selected[kGpuEventNames] = {};
-	bool parent[kGpuEventNames] = {};
-	bool include[kGpuEventNames] = {};
-	for ( uint32_t i = 0; i < m_nGpuEventNames; ++i )
-		eventMs[i] = m_GpuEventNames[i].overlaySumMs / frames;
-	for ( uint32_t rank = 0; rank < SHADERAPIDX12_GPU_TIMING_MAX_EVENTS; ++rank )
+	bool include[kGpuOverlayScopes] = {};
+	uint32_t remaining = SHADERAPIDX12_GPU_TIMING_MAX_EVENTS;
+	while ( remaining )
 	{
-		int best = -1;
-		for ( uint32_t i = 0; i < m_nGpuEventNames; ++i )
-			if ( !selected[i] && eventMs[i] >= 0.01 && ( best < 0 || eventMs[i] > eventMs[best] ) )
-				best = static_cast<int>( i );
-		if ( best < 0 )
-			break;
-		selected[best] = true;
-	}
-	for ( uint32_t i = 0; i < m_nGpuEventNames; ++i )
-		if ( selected[i] )
+		uint32_t best = kGpuOverlayNoScope, bestCost = 0;
+		double bestMs = frames * 0.01;
+		for ( uint32_t i = 0; i < m_nGpuOverlayScopes; ++i )
 		{
-			int depth = m_GpuEventNames[i].depth;
-			for ( int j = static_cast<int>( i ) - 1; depth > 0 && j >= 0; --j )
-				if ( m_GpuEventNames[j].depth < depth )
-				{
-					parent[j] = true;
-					depth = m_GpuEventNames[j].depth;
-				}
+			const auto &scope = m_GpuOverlayScopes[i];
+			if ( include[i] || scope.windowMs < bestMs ||
+			    ( best != kGpuOverlayNoScope && scope.windowMs == bestMs ) )
+				continue;
+			uint32_t cost = 1;
+			for ( uint32_t p = scope.parentId; p != kGpuOverlayNoScope && !include[p];
+			    p = m_GpuOverlayScopes[p].parentId )
+				++cost;
+			if ( cost <= remaining )
+			{
+				best = i;
+				bestCost = cost;
+				bestMs = scope.windowMs;
+			}
 		}
-	for ( uint32_t i = 0; i < m_nGpuEventNames; ++i )
-		include[i] = selected[i] || parent[i];
-	for ( ;; )
+		if ( best == kGpuOverlayNoScope )
+			break;
+		remaining -= bestCost;
+		for ( uint32_t p = best; p != kGpuOverlayNoScope && !include[p]; p = m_GpuOverlayScopes[p].parentId )
+			include[p] = true;
+	}
+
+	// Emit preorder, not registration order: a child can first appear long after its parent's next sibling.
+	const auto emit = [&]( auto &&self, uint32_t parentId ) -> void
 	{
-		uint32_t count = 0;
-		for ( uint32_t i = 0; i < m_nGpuEventNames; ++i )
-			count += include[i] ? 1 : 0;
-		if ( count <= SHADERAPIDX12_GPU_TIMING_MAX_EVENTS )
-			break;
-		int worst = -1;
-		for ( uint32_t i = 0; i < m_nGpuEventNames; ++i )
-			if ( include[i] && selected[i] && !parent[i] && ( worst < 0 || eventMs[i] < eventMs[worst] ) )
-				worst = static_cast<int>( i );
-		if ( worst < 0 )
-			break;
-		include[worst] = selected[worst] = false;
-	}
-	for ( uint32_t i = 0; i < m_nGpuEventNames && stats.count < SHADERAPIDX12_GPU_TIMING_MAX_EVENTS; ++i )
-		if ( include[i] )
+		for ( uint32_t i = 0; i < m_nGpuOverlayScopes; ++i )
 		{
-			ShaderAPIDX12GpuTimingEvent_t &out = stats.events[stats.count++];
-			V_strncpy( out.name, m_GpuEventNames[i].name, sizeof( out.name ) );
-			out.ms = static_cast<float>( eventMs[i] );
-			out.depth = m_GpuEventNames[i].depth;
+			const auto &scope = m_GpuOverlayScopes[i];
+			if ( !include[i] || scope.parentId != parentId )
+				continue;
+			auto &out = stats.events[stats.count++];
+			V_strncpy( out.name, m_GpuEventNames[scope.nameId].name, sizeof( out.name ) );
+			out.ms = static_cast<float>( scope.windowMs / frames );
+			out.depth = scope.depth;
+			self( self, i );
 		}
+	};
+	emit( emit, kGpuOverlayNoScope );
 	ResetGpuTimingOverlay();
 	return true;
 }
 
 bool CShaderDeviceDX12::ConsumeGpuEventStats( GpuEventStatsDX12 &stats )
 {
-	if ( !m_bGpuEventTiming )
+	if ( !m_bGpuEventTimingCommandLine )
 		return false;
-	CollectGpuEvents();
+	CollectGpuTiming();
 	stats = {};
 	stats.available = m_pGpuEventData != nullptr;
 	stats.presentedFrames = m_nGpuTimePresented;
@@ -3708,7 +3758,8 @@ bool CShaderDeviceDX12::ConsumeGpuEventStats( GpuEventStatsDX12 &stats )
 	stats.scopeErrors = m_nGpuEventScopeErrors;
 	const double frames = stats.presentedFrames;
 	stats.coveredMsPerFrame = frames ? m_flGpuEventCoveredMs / frames : 0.0;
-	for ( uint32_t i = 0; i < m_nGpuEventNames && stats.count < ARRAYSIZE( stats.events ); ++i )
+	const uint32_t count = MIN( m_nGpuEventNames, kGpuEventNames );
+	for ( uint32_t i = 0; i < count; ++i )
 	{
 		if ( !m_GpuEventNames[i].count && m_GpuEventNames[i].sumMs == 0.0 )
 			continue;
@@ -3716,7 +3767,6 @@ bool CShaderDeviceDX12::ConsumeGpuEventStats( GpuEventStatsDX12 &stats )
 		V_strncpy( out.name, m_GpuEventNames[i].name, sizeof( out.name ) );
 		out.msPerFrame = frames ? m_GpuEventNames[i].sumMs / frames : 0.0;
 		out.countPerFrame = frames ? m_GpuEventNames[i].count / frames : 0.0;
-		out.depth = m_GpuEventNames[i].depth;
 	}
 	if ( ( m_nGpuEventOtherCount || m_flGpuEventOtherMs != 0.0 ) && stats.count < ARRAYSIZE( stats.events ) )
 	{
@@ -3728,12 +3778,7 @@ bool CShaderDeviceDX12::ConsumeGpuEventStats( GpuEventStatsDX12 &stats )
 	for ( uint32_t slot = 0; slot < kGpuEventSlots; ++slot )
 		if ( m_GpuEventFences[slot] )
 			++stats.pendingSpans;
-	for ( uint32_t i = 0; i < m_nGpuPixDepth; ++i )
-		if ( m_GpuPixStack[i].timing )
-			++stats.pendingSpans;
-	if ( m_bGpuEventCoverOpen )
-		++stats.pendingSpans;
-	for ( uint32_t i = 0; i < m_nGpuEventNames; ++i )
+	for ( uint32_t i = 0; i < count; ++i )
 	{
 		m_GpuEventNames[i].sumMs = 0;
 		m_GpuEventNames[i].count = 0;
@@ -3934,8 +3979,6 @@ void CShaderDeviceDX12::Present()
 	if ( !bSubmitted )
 		return;
 	++m_nGpuTimePresented;
-	if ( m_bGpuEventTimingRuntime )
-		++m_nGpuOverlayTimePresented;
 	if ( m_bShadowTimingEnabled )
 	{
 		++m_GpuStageStats.presentedFrames;

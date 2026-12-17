@@ -39,7 +39,6 @@ IGameUI* GetGameUI( void );
 // enumeration of level loading progress bar spots
 enum LevelLoadingProgress_e
 {
-	PROGRESS_INVALID = -2,
 	PROGRESS_DEFAULT = -1,
 
 	PROGRESS_NONE,
@@ -53,7 +52,6 @@ enum LevelLoadingProgress_e
 	PROGRESS_PRECACHEWORLD,
 	PROGRESS_CLEARWORLD,
 	PROGRESS_LEVELINIT,
-	PROGRESS_PRECACHE,
 	PROGRESS_ACTIVATESERVER,
 	PROGRESS_BEGINCONNECT,
 	PROGRESS_SIGNONCHALLENGE,
@@ -62,6 +60,9 @@ enum LevelLoadingProgress_e
 	PROGRESS_PROCESSSERVERINFO,
 	PROGRESS_PROCESSSTRINGTABLE,
 	PROGRESS_SIGNONNEW,
+	PROGRESS_PRECACHECLIENT,
+	PROGRESS_CACHECLIENTMATERIALS,
+	PROGRESS_PREPARECLIENTWORLD,
 	PROGRESS_SENDCLIENTINFO,
 	PROGRESS_SENDSIGNONDATA,
 	PROGRESS_SIGNONSPAWN,
@@ -147,6 +148,9 @@ public:
 // Purpose: singleton accessor
 #ifndef DEDICATED
 extern IEngineVGuiInternal *EngineVGui();
+
+// The label token persists across progress ticks. Item counts drive only the prop lighting bar.
+void EngineUpdateLoadingProgress( LevelLoadingProgress_e progress, const char *pToken, int nItem = 0, int nTotal = 0 );
 #endif
 
 

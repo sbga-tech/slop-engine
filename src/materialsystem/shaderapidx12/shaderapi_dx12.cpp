@@ -6321,7 +6321,7 @@ void CShaderAPIDX12::BeginFrame()
 	m_bDepthPrepassResolved = false;
 	m_nFrameSyncCount = 0;
 	m_bFrameActive = true;
-	if ( m_pDevice )
+	if ( m_pDevice && m_pDevice->IsRecordingOwner() )
 		m_pDevice->SetGpuTimingEnabled( m_nGpuTimingEnabled != 0 );
 	m_Pipeline.BeginUploadFrame( m_nFrameCounter );
 	ConsumeUpscalerReplays();
@@ -6526,12 +6526,16 @@ void CShaderAPIDX12::EndFrame()
 		if ( bOverlay || bLast )
 		{
 			AUTO_LOCK( m_GpuTimingMutex );
-			if ( bOverlay )
-				m_GpuTimingSnapshot = timing;
-			if ( bLast )
+			// The UI may have disabled collection while the recording owner was reading its completed queries.
+			if ( m_nGpuTimingEnabled )
 			{
-				m_flLastGpuFrameMs = flLastGpuMs;
-				m_nLastGpuFrameSeq = nLastGpuSeq;
+				if ( bOverlay )
+					m_GpuTimingSnapshot = timing;
+				if ( bLast )
+				{
+					m_flLastGpuFrameMs = flLastGpuMs;
+					m_nLastGpuFrameSeq = nLastGpuSeq;
+				}
 			}
 		}
 	}
@@ -7280,14 +7284,21 @@ void CShaderAPIDX12::GetFogDistances( float *fStart, float *fEnd, float *fFogZ )
 void CShaderAPIDX12::BeginPIXEvent( unsigned long color, const char *szName )
 {
 	(void)color;
-	if ( m_pDevice )
+	if ( m_pDevice && m_pDevice->IsRecordingOwner() )
+	{
+		// A prepared model range belongs to the scope that queued its draws, not the next marker.
+		FinishPreparedModelRange();
 		m_pDevice->BeginGpuPIXEvent( szName );
+	}
 }
 
 void CShaderAPIDX12::EndPIXEvent()
 {
-	if ( m_pDevice )
+	if ( m_pDevice && m_pDevice->IsRecordingOwner() )
+	{
+		FinishPreparedModelRange();
 		m_pDevice->EndGpuPIXEvent();
+	}
 }
 
 void CShaderAPIDX12::SetPIXMarker( unsigned long color, const char *szName )

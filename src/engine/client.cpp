@@ -314,8 +314,6 @@ bool CClientState::SetSignonState ( int state, int count, const CNETMsg_SignonSt
 
 		case SIGNONSTATE_CONNECTED :	
 			{
-				EngineVGui()->UpdateProgressBar(PROGRESS_SIGNONCONNECTED);
-				
 				// make sure it's turned off when connecting
 				EngineVGui()->HideDebugSystem();
 
@@ -326,7 +324,9 @@ bool CClientState::SetSignonState ( int state, int count, const CNETMsg_SignonSt
 				// allow longer timeout
 				m_NetChannel->SetTimeout( SIGNON_TIME_OUT );
 				m_NetChannel->SetMaxBufferSize( true, NET_MAX_PAYLOAD );
-				
+
+				EngineVGui()->UpdateProgressBar( PROGRESS_SIGNONCONNECTED );
+
 				// set user settings (rate etc)
 				CNETMsg_SetConVar_t convars;
 				Host_BuildUserInfoUpdateMessage( m_nSplitScreenSlot, convars.mutable_convars(), false );
@@ -421,10 +421,7 @@ bool CClientState::SetSignonState ( int state, int count, const CNETMsg_SignonSt
 				EngineVGui()->EnabledProgressBarForNextLoad();
 			}
 			SCR_BeginLoadingPlaque( msg->map_name().c_str() );
-			if ( m_nMaxClients > 1 )
-			{
-				EngineVGui()->UpdateProgressBar(PROGRESS_CHANGELEVEL);
-			}
+			EngineVGui()->UpdateProgressBar(PROGRESS_CHANGELEVEL);
 			break;
 	}
 
@@ -958,6 +955,8 @@ void CClientState::SetModel( int tableIndex )
 		int lenModelName = V_strlen( name );
 		if ( demoplayer->IsPlayingBack() && ( lenModelName > 4 ) && !V_stricmp( name + lenModelName - 4, ".bsp" ) )
 			name = m_szLevelName;	// For demo playback we force the client bsp which may differ from precache table
+		if ( m_nSignonState == SIGNONSTATE_NEW && tableIndex > 1 && name[0] != '*' )
+			EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_PrecacheClientModel" );
 		p->SetModel( modelloader->GetModelForName( name, IModelLoader::FMODELLOADER_CLIENT ) );
 	}
 	else
@@ -1144,6 +1143,8 @@ void CClientState::SetSound( int tableIndex )
 	if ( bLoadNow )
 	{
 		char const *name = m_pSoundPrecacheTable->GetString( tableIndex );
+		if ( m_nSignonState == SIGNONSTATE_NEW )
+			EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_PrecacheClientSound" );
 		CSfxTable *pSfxTable = S_PrecacheSound( name );
 		if ( ( pSfxTable != NULL ) && pSfxTable->m_bIsLateLoad )
 		{
@@ -1674,6 +1675,8 @@ void CClientState::CheckUpdatingSteamResources()
 		bool bComplete = false;
 		float flProgress = 0.0f;
 		g_pFileSystem->GetWaitForResourcesProgress(m_hWaitForResourcesHandle, &flProgress, &bComplete);
+		if ( !bComplete )
+			EngineUpdateLoadingProgress( PROGRESS_SIGNONNEW, "#Slop_Loading_WaitForContent" );
 
 		if (bComplete)
 		{
@@ -1699,7 +1702,8 @@ void CClientState::CheckUpdatingSteamResources()
 				if ( allowDownloads )
 				{
 					char extension[4];
-					for ( int i=0; i<m_pDownloadableFileTable->GetNumStrings(); ++i )
+					const int nFiles = m_pDownloadableFileTable->GetNumStrings();
+					for ( int i = 0; i < nFiles; ++i )
 					{
 						const char *fname = m_pDownloadableFileTable->GetString( i );
 
@@ -1716,7 +1720,10 @@ void CClientState::CheckUpdatingSteamResources()
 						char bufFileName[MAX_PATH];
 						V_FixupPathName( bufFileName, sizeof( bufFileName ), fname );
 
-						EngineVGui()->UpdateProgressBar(PROGRESS_PROCESSSERVERINFO);
+						if ( ( i % 16 ) == 0 )
+						{
+							EngineUpdateLoadingProgress( PROGRESS_SIGNONNEW, "#Slop_Loading_CheckServerFile" );
+						}
 
 						if ( m_unUGCMapFileID != 0 )
 						{
@@ -1819,6 +1826,8 @@ void CClientState::CheckUpdatingSteamResources()
 		if ( m_bDownloadingUGCMap )
 		{
 			float progress = g_ClientDLL->GetUGCFileDownloadProgress( m_unUGCMapFileID );
+			if ( !stillDownloading && progress >= 0.0f && progress < 1.0f )
+				EngineUpdateLoadingProgress( PROGRESS_SIGNONNEW, "#Slop_Loading_DownloadWorkshopMap" );
 			if ( progress == 1.0f || progress < 0.0f )
 				m_bDownloadingUGCMap = false; // stop waiting if we're done, or on error.
 
@@ -2067,6 +2076,7 @@ void CClientState::FinishSignonState_New()
 		return;
 	} 
 
+	EngineVGui()->UpdateProgressBar( PROGRESS_PRECACHECLIENT );
 	COM_TimestampedLog( "CL_InstallAndInvokeClientStringTableCallbacks" );
 	CL_InstallAndInvokeClientStringTableCallbacks();
 	
@@ -2103,6 +2113,7 @@ void CClientState::FinishSignonState_New()
 
 	COM_TimestampedLog( "materials->CacheUsedMaterials" );
 
+	EngineVGui()->UpdateProgressBar( PROGRESS_CACHECLIENTMATERIALS );
 	materials->CacheUsedMaterials();
 
 #ifdef ENABLE_FILE_CONSISTENCY
@@ -2112,6 +2123,7 @@ void CClientState::FinishSignonState_New()
 #endif
 	
 	COM_TimestampedLog( "CL_RegisterResources" );
+	EngineVGui()->UpdateProgressBar( PROGRESS_PREPARECLIENTWORLD );
 	CL_RegisterResources();
 
 	// Done with all resources, issue prespawn command.

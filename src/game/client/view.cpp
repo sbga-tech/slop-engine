@@ -1046,16 +1046,9 @@ void CViewRender::Render( vrect_t *rect )
 #endif
 
 	// Draw all of the UI stuff "fullscreen"
-	if ( true ) // For PIXEVENT
 	{
-		#if PIX_ENABLE
-		{
-			CMatRenderContextPtr pRenderContext( materials );
-			PIXEVENT( pRenderContext, "VGui UI" );
-		}
-		#endif
-
 		CMatRenderContextPtr pRenderContext( materials );
+		PIXEVENT( pRenderContext, "Fullscreen VGUI panels" );
 		CViewSetup view2d;
 		view2d.x				= rect->x;
 		view2d.y				= rect->y;

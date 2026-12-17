@@ -212,14 +212,11 @@ void LoadingProgress::UpdateWorkingAnim()
 //=============================================================================
 void LoadingProgress::SetProgress( float progress )
 {
+	m_flPeakProgress = MAX( m_flPeakProgress, clamp( progress, 0.0f, 1.0f ) );
 	if ( m_pProTotalProgress && m_bDrawProgress )
-	{
-		if ( progress > m_flPeakProgress )
-		{
-			m_flPeakProgress = progress;
-		}
 		m_pProTotalProgress->SetProgress( m_flPeakProgress );
-	}
+	if ( m_pLoadingText && m_bDrawProgress )
+		m_pLoadingText->SetText( CL4DBasePanel::GetSingleton().GetLoadingStatus(), true );
 	
 	if ( m_pTipPanel )
 	{
@@ -315,9 +312,6 @@ void LoadingProgress::PaintBackground()
 		int x, y, wide, tall;
 		m_pProTotalProgress->GetBounds( x, y, wide, tall );
 
-		int iScreenWide, iScreenTall;
-		surface()->GetScreenSize( iScreenWide, iScreenTall );
-
 		float f = m_pProTotalProgress->GetProgress();
 		f = clamp( f, 0, 1.0f );
 
@@ -358,6 +352,7 @@ void LoadingProgress::PaintBackground()
 void LoadingProgress::SetLoadingType( LoadingProgress::LoadingType loadingType )
 {
 	m_LoadingType = loadingType;
+	m_flPeakProgress = 0.0f;
 
 	// the first time initing occurs during ApplySchemeSettings() or if the panel is deleted
 	// if the panel is re-used, this is for the second time the panel gets used
@@ -373,8 +368,6 @@ LoadingProgress::LoadingType LoadingProgress::GetLoadingType()
 //=============================================================================
 void LoadingProgress::SetupControlStates()
 {
-	m_flPeakProgress = 0.0f;
-
 	if ( !m_bValid )
 	{
 		// haven't been functionally initialized yet
@@ -441,6 +434,7 @@ void LoadingProgress::SetupControlStates()
 	{
 		// we will custom draw
 		m_pProTotalProgress->SetVisible( false );
+		m_pProTotalProgress->SetProgress( m_flPeakProgress );
 	}
 
 	m_pWorkingAnim = dynamic_cast< vgui::ImagePanel* >( FindChildByName( "WorkingAnim" ) );
@@ -450,10 +444,21 @@ void LoadingProgress::SetupControlStates()
 		m_pWorkingAnim->SetVisible( false );
 	}
 
-	vgui::Label *pLoadingLabel = dynamic_cast< vgui::Label *>( FindChildByName( "LoadingText" ) );
-	if ( pLoadingLabel )
+	m_pLoadingText = dynamic_cast<vgui::Label *>( FindChildByName( "LoadingText" ) );
+	if ( m_pLoadingText )
 	{
-		pLoadingLabel->SetVisible( m_bDrawProgress );
+		m_pLoadingText->SetVisible( m_bDrawProgress );
+		if ( m_bDrawProgress && m_pProTotalProgress )
+		{
+			// Keep the mode label clear on the left and align the current operation with the bar's right edge.
+			const int left = GetWide() / 3;
+			int barX, barY, labelX, labelY;
+			m_pProTotalProgress->GetPos( barX, barY );
+			m_pLoadingText->GetPos( labelX, labelY );
+			const int right = barX + m_pProTotalProgress->GetWide();
+			m_pLoadingText->SetBounds( left, labelY, MAX( 0, right - left ), m_pLoadingText->GetTall() );
+			m_pLoadingText->SetText( CL4DBasePanel::GetSingleton().GetLoadingStatus(), true );
+		}
 	}
 
 	SetControlVisible( "PlayerNames", m_bDrawPoster );

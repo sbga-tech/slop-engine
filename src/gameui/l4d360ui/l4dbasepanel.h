@@ -155,6 +155,7 @@ namespace L4D360UI
 		void OnLevelLoadingStarted( char const *levelName, bool bShowProgressDialog );
 		void OnLevelLoadingFinished( KeyValues *kvEvent );
 		bool UpdateProgressBar(float progress, const char *statusText);
+		const wchar_t *GetLoadingStatus() const { return m_wszLoadingStatus; }
 		void OnCreditsFinished(void);
 
 		void SetHelpText( const char* helpText );
@@ -234,6 +235,9 @@ namespace L4D360UI
 		vgui::DHANDLE< CL4DFooterPanel > m_FooterPanel;
 		WINDOW_TYPE m_ActiveWindow[WPRI_COUNT];
 		bool m_LevelLoading;
+		// The poster can be replaced during a connection; these belong to the entire load.
+		double m_flLastLoadingUpdate = 0;
+		wchar_t m_wszLoadingStatus[512] = {};
 		vgui::HScheme m_UIScheme;
 		vgui::DHANDLE<COptionsDialog> m_hOptionsDialog;	// standalone options dialog - PC only
 		int m_lastActiveUserId;

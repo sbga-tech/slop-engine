@@ -612,10 +612,6 @@ public:
 	{
 		if ( mat_skybox_water_reflection.GetBool() )
 		{
-#if PIX_ENABLE
-			CMatRenderContextPtr pRenderContext( materials );
-			PIXEVENT( pRenderContext, "SKYBOX WATER REFLECTION" );
-#endif
 			// render reflection of the skybox into the reflection render target.
 			int nClearFlags = VIEW_CLEAR_DEPTH;
 //			int nClearFlags = VIEW_CLEAR_DEPTH | VIEW_CLEAR_COLOR;
@@ -677,6 +673,8 @@ public:
 		}
 		void Draw()
 		{
+			CMatRenderContextPtr pRenderContext( materials );
+			PIXEVENT( pRenderContext, "3D skybox water reflection" );
 			TransformFromWorldToSkyboxSpace( *m_pSky3dParams, origin, origin );
 
 			Enable3dSkyboxFog();
@@ -709,7 +707,6 @@ public:
 			SetupCurrentView( origin, angles, ( view_id_t )nSaveViewID );
 
 			// This is here for multithreading
-			CMatRenderContextPtr pRenderContext( materials );
 			pRenderContext->Flush();
 
 			// restore old area bits
@@ -1701,12 +1698,12 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel )
 			( rayReconstruction || bViewModelBounce ) && SceneDX12_GetGBufferTargets().albedo &&
 			SceneDX12_BeginGBuffer( pRenderContext, pGuideContext, false, false, !rayReconstruction, true );
 		{
-			PIXEVENT( pRenderContext, "Viewmodel opaque lighting" );
+			PIXEVENT( pRenderContext,
+				captureViewModel ? "Viewmodel opaque color and guides" : "Viewmodel opaque color" );
 			DrawRenderablesInList( opaqueList );
 		}
 		if ( captureViewModel )
 		{
-			PIXEVENT( pRenderContext, "Viewmodel material guides" );
 			SceneDX12_EndGBuffer( pRenderContext, pGuideContext );
 			if ( pNativeScene && bViewModelBounce )
 				ScreenSpaceDX12_DrawBounce( pRenderContext, true );
@@ -1954,11 +1951,7 @@ bool CViewRender::UpdateShadowDepthTexture( ITexture *pRenderTarget, ITexture *p
 
 	CMatRenderContextPtr pRenderContext( materials );
 
-#ifdef PIX_ENABLE
-	char szPIXEventName[128];
-	sprintf( szPIXEventName, "UpdateShadowDepthTexture (%s)", pDepthTexture->GetName() );
-	PIXEVENT( pRenderContext, szPIXEventName );
-#endif
+	PIXEVENT( pRenderContext, "Projected light shadow depth" );
 
 	CRefPtr<CShadowDepthView> pShadowDepthView = new CShadowDepthView( this );
 	pShadowDepthView->Setup( shadowViewIn, pRenderTarget, pDepthTexture );
@@ -3123,33 +3116,24 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		// Don't bother with the skybox if we're drawing an ND buffer for the SFM
 		if ( !view.m_bDrawWorldNormal )
 		{
-			// if the 3d skybox world is drawn, then don't draw the normal skybox
-			if ( true ) // For pix event
+			if ( waterRenderInfo.m_bReflectSkyboxOnly )
 			{
-				#if PIX_ENABLE
-					CMatRenderContextPtr pRenderContext( materials );
-					PIXEVENT( pRenderContext, "Skybox Rendering" );
-				#endif
-
-				if ( waterRenderInfo.m_bReflectSkyboxOnly )
+				CAboveWaterSkyboxView *pSkyView = new CAboveWaterSkyboxView( this );
+				if ( ( bDrew3dSkybox = pSkyView->Setup( view, &nClearFlags, &nSkyboxVisible, fogVolumeInfo ) ) != false )
 				{
-					CAboveWaterSkyboxView *pSkyView = new CAboveWaterSkyboxView( this );
-					if ( ( bDrew3dSkybox = pSkyView->Setup( view, &nClearFlags, &nSkyboxVisible, fogVolumeInfo ) ) != false )
-					{
-						AddViewToScene( pSkyView );
-					}
-					SafeRelease( pSkyView );
+					AddViewToScene( pSkyView );
 				}
-				else
+				SafeRelease( pSkyView );
+			}
+			else
+			{
+				pSkyView = new CSkyboxView( this );
+				if ( ( bDrew3dSkybox = pSkyView->Setup( view, &nClearFlags, &nSkyboxVisible, bDeferSkybox ) ) != false )
 				{
-					pSkyView = new CSkyboxView( this );
-					if ( ( bDrew3dSkybox = pSkyView->Setup( view, &nClearFlags, &nSkyboxVisible, bDeferSkybox ) ) != false )
-					{
-						if ( bDeferSkybox )
-							m_pDeferredSkybox = pSkyView;
-						else
-							AddViewToScene( pSkyView );
-					}
+					if ( bDeferSkybox )
+						m_pDeferredSkybox = pSkyView;
+					else
+						AddViewToScene( pSkyView );
 				}
 			}
 		}
@@ -3169,21 +3153,17 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		// Render world and all entities, particles, etc.
 		if( !g_pIntroData )
 		{
-			#if PIX_ENABLE
-				CMatRenderContextPtr pRenderContext( materials );
-				PIXEVENT( pRenderContext, "ViewDrawScene()" );
-			#endif
 			if ( !r_3dskyonly.GetBool() )
 			{
+				CMatRenderContextPtr pRenderContext( materials );
+				PIXEVENT( pRenderContext, "Main 3D scene" );
 				ViewDrawScene( bDrew3dSkybox, nSkyboxVisible, view, nClearFlags, VIEW_MAIN, fogVolumeInfo, waterRenderInfo, whatToDraw & RENDERVIEW_DRAWVIEWMODEL );
 			}
 		}
 		else
 		{
-			#if PIX_ENABLE
-				CMatRenderContextPtr pRenderContext( materials );
-				PIXEVENT( pRenderContext, "ViewDrawScene_Intro()" );
-			#endif
+			CMatRenderContextPtr pRenderContext( materials );
+			PIXEVENT( pRenderContext, "Intro 3D scene" );
 			ViewDrawScene_Intro( view, nClearFlags, *g_pIntroData );
 		}
 		m_pDeferredSkybox = pSavedDeferredSkybox;
@@ -3246,14 +3226,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 			// The legacy camera-angle blur keeps its original point in the frame. The DX12 velocity blur runs after
 			// DrawViewModels instead, so both the colour and the velocity buffers it reads contain the viewmodel.
 			if ( bMotionBlurAllowed && !MotionVectorsDX12_Enabled() )
-			{
-				pRenderContext.GetFrom( materials );
-				{
-					PIXEVENT( pRenderContext, "DoImageSpaceMotionBlur()" );
-					DoImageSpaceMotionBlur( view, view.x, view.y, view.width, view.height );
-				}
-				pRenderContext.SafeRelease();
-			}
+				DoImageSpaceMotionBlur( view, view.x, view.y, view.width, view.height );
 		}
 
 		#if defined( _X360 )
@@ -3314,12 +3287,7 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 		}
 
 		if ( bMotionBlurAllowed && MotionVectorsDX12_Enabled() )
-		{
-			pRenderContext.GetFrom( materials );
-			PIXEVENT( pRenderContext, "DoImageSpaceMotionBlur()" );
 			DoImageSpaceMotionBlur( view, viewPost.x, viewPost.y, viewPost.width, viewPost.height );
-			pRenderContext.SafeRelease();
-		}
 
 		DrawUnderwaterOverlay();
 
@@ -6009,6 +5977,7 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 	//m_bOverrideVisOrigin could hose us here, so call direct
 	render->ViewSetupVis( false, 1, &m_pSky3dParams->origin.Get() );
 	CMatRenderContextPtr pRenderContext( materials );
+	PIXEVENT( pRenderContext, "3D skybox" );
 	render->Push3DView( pRenderContext, (*this), m_ClearFlags, pRenderTarget, GetFrustum() );
 
 	// Store off view origin and angles
@@ -7546,6 +7515,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 		}
 		if ( pNativeScene && bContacts )
 		{
+			PIXEVENT( pEffectContext, "World contact depth" );
 			if ( ScreenSpaceDX12_BeginContacts( pEffectContext, false, m_pMainView->ViewModelDepthInScene() != NULL, bDepthPrepass ) )
 			{
 				DrawWorld( waterZAdjust );
@@ -7580,6 +7550,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 			CollectMotionVectorRenderables( motionEntries );
 		if ( bDrawEntities )
 		{
+			PIXEVENT( pEffectContext, "Opaque entities and props" );
 			DrawOpaqueRenderables( false );
 		}
 		End360ZPass();		// DrawOpaqueRenderables currently already calls End360ZPass. No harm in calling it again to make sure we're always ending it
@@ -7604,6 +7575,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 
 		if ( bWaterFrameBuffer || bCheapWaterSSR )
 		{
+			PIXEVENT( pEffectContext, "Water surface and refraction copy" );
 			pRenderContext.GetFrom( materials );
 			if ( bWaterFrameBuffer )
 				pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_L4D2_WRITE_WATER_FOG_TO_DESTALPHA, 0 );
@@ -7689,15 +7661,19 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 				if ( bGBuffer && gbufferDebug )
 					PBRDebugDX12_Dispatch( gbufferDebug );
 
-				if ( pNativeScene )
-					SSRDX12_BeginForward( pEffectContext, *pNativeScene, false );
-				DrawTranslucentRenderables( false, false );
-				DrawNoZBufferTranslucentRenderables();
-				if ( pNativeScene )
-					SSRDX12_EndForward( *pNativeScene );
+				{
+					PIXEVENT( pEffectContext, "Translucent world and entities" );
+					if ( pNativeScene )
+						SSRDX12_BeginForward( pEffectContext, *pNativeScene, false );
+					DrawTranslucentRenderables( false, false );
+					DrawNoZBufferTranslucentRenderables();
+					if ( pNativeScene )
+						SSRDX12_EndForward( *pNativeScene );
+				}
 			}
 			else
 			{
+				PIXEVENT( pEffectContext, "Translucent world brushes" );
 				// Draw translucent world brushes only, no entities
 				DrawTranslucentWorldInLeaves( false );
 			}
@@ -7783,7 +7759,7 @@ void CSimpleWorldView::Draw()
 	VPROF( "CViewRender::ViewDrawScene_NoWater" );
 
 	CMatRenderContextPtr pRenderContext( materials );
-	PIXEVENT( pRenderContext, "CSimpleWorldView::Draw" );
+	PIXEVENT( pRenderContext, "World without planar water" );
 
 #if defined( _X360 )
 	{
@@ -7944,7 +7920,7 @@ void CAboveWaterView::Draw()
 	// eye is outside of water
 	
 	CMatRenderContextPtr pRenderContext( materials );
-	PIXEVENT( pRenderContext, "CAboveWaterView::Draw" );
+	PIXEVENT( pRenderContext, "World above water" );
 	
 	// render the reflection
 	if( m_waterInfo.m_bReflect )
@@ -8003,6 +7979,8 @@ void CAboveWaterView::CReflectionView::Setup( bool bReflectEntities, bool bRefle
 //-----------------------------------------------------------------------------
 void CAboveWaterView::CReflectionView::Draw()
 {
+	CMatRenderContextPtr pRenderContext( materials );
+	PIXEVENT( pRenderContext, "Planar water reflection" );
 #ifdef PORTAL
 	g_pPortalRender->WaterRenderingHandler_PreReflection();
 #endif
@@ -8031,7 +8009,6 @@ void CAboveWaterView::CReflectionView::Draw()
 	SetupCurrentView( origin, angles, ( view_id_t )nSaveViewID );
 
 	// This is here for multithreading
-	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->Flush();
 }
 
@@ -8215,6 +8192,7 @@ void CUnderWaterView::Draw()
 	VPROF( "CViewRender::ViewDrawScene_EyeUnderWater" );
 
 	CMatRenderContextPtr pRenderContext( materials );
+	PIXEVENT( pRenderContext, "World below water" );
 
 	if ( m_waterInfo.m_bRefract )
 	{
@@ -8276,6 +8254,7 @@ void CUnderWaterView::CRefractionView::Setup()
 void CUnderWaterView::CRefractionView::Draw()
 {
 	CMatRenderContextPtr pRenderContext( materials );
+	PIXEVENT( pRenderContext, "Underwater refraction view" );
 	SetFogVolumeState( GetOuter()->m_fogInfo, true );
 	unsigned char ucFogColor[3];
 	pRenderContext->GetFogColor( ucFogColor );

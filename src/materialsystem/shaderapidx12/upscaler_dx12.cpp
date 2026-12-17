@@ -2063,7 +2063,10 @@ void CShaderAPIDX12::DispatchFrameGen( int nFlags )
 		if ( !frameGen.EnsureHudless( nWidth, nHeight ) )
 			return reject( -2, frameGen.LastError() );
 		D3D12_RESOURCE_STATES hudlessState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-		if ( !EncodeSceneTo( frameGen.HudlessTexture(), hudlessState ) )
+		m_pDevice->BeginGpuPIXEvent( "Frame generation HUD-less encode" );
+		const bool encoded = EncodeSceneTo( frameGen.HudlessTexture(), hudlessState );
+		m_pDevice->EndGpuPIXEvent();
+		if ( !encoded )
 			return reject( -2, "hudless encode failed" );
 		if ( hudlessState != D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE )
 		{
@@ -2144,7 +2147,10 @@ void CShaderAPIDX12::DispatchFrameGen( int nFlags )
 	d.frame = m_nFrameCounter;
 	d.serial = nSerial;
 	d.result = &m_FrameGenReplay[nSerial % kFrameGenReplaySlots];
-	if ( !frameGen.RecordDispatch( *pList, d ) )
+	m_pDevice->BeginGpuPIXEvent( "Frame generation provider prep" );
+	const bool recorded = frameGen.RecordDispatch( *pList, d );
+	m_pDevice->EndGpuPIXEvent();
+	if ( !recorded )
 		return reject( -2, frameGen.LastError()[0] ? frameGen.LastError() : "provider rejected the frame" );
 	m_nFrameGenPendingSerial = nSerial;
 	pList->Flush();

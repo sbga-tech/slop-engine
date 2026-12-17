@@ -620,7 +620,7 @@ void SSRDX12_Draw( IMatRenderContext *context, IMatRenderContextDX12 &native, bo
 		}
 	}
 	{
-		PIXEVENT( context, "SSR trace" );
+		PIXEVENT( context, denseRaw ? "SSR debug full-resolution trace" : sparse ? "SSR sparse ray trace" : "SSR ray trace" );
 		ITexture *inputs[] = { s_Depth[current], s_Color, gbuffer.normal, gbuffer.specular, scene.stencil,
 		    gbuffer.environment, scene.depth, ambient ? s_AO.ambientOcclusion : nullptr, gbuffer.directSpecular,
 		    nullptr, nullptr, nullptr, gbuffer.reflectionMask, gbuffer.receiver };
@@ -629,7 +629,7 @@ void SSRDX12_Draw( IMatRenderContext *context, IMatRenderContextDX12 &native, bo
 	}
 	if ( !denseRaw )
 	{
-		PIXEVENT( context, "SSR resolve" );
+		PIXEVENT( context, sparse ? "SSR sparse reconstruction" : "SSR spatial resolve" );
 		ITexture *inputs[] = { s_Trace, s_Ray, gbuffer.normal, gbuffer.specular, scene.stencil, gbuffer.environment,
 		    scene.depth, gbuffer.directSpecular, nullptr, nullptr, nullptr, nullptr, gbuffer.reflectionMask, gbuffer.receiver };
 		ITexture *outputs[] = { sparse ? s_Color : s_Resolve, s_ResolveAux };
@@ -638,7 +638,7 @@ void SSRDX12_Draw( IMatRenderContext *context, IMatRenderContextDX12 &native, bo
 	}
 	if ( !raw )
 	{
-		PIXEVENT( context, "SSR composite" );
+		PIXEVENT( context, "SSR temporal composite" );
 		ITexture *inputs[] = { s_Resolve, s_ResolveAux, gbuffer.normal, gbuffer.specular, scene.stencil,
 		    gbuffer.environment, scene.depth, gbuffer.directSpecular, s_History[previous], s_HistoryAux[previous],
 		    s_Depth[previous], velocity, gbuffer.reflectionMask, gbuffer.receiver };

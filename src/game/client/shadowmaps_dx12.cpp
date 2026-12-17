@@ -1989,7 +1989,7 @@ bool AbortView( CShadowViewData &data )
 void DrawDepthRestore( ITexture *dst, int dstX, int dstY, ITexture *src, int srcX, int srcY, int width, int height )
 {
 	CMatRenderContextPtr context( materials );
-	PIXEVENT( context, "Depth restore" );
+	PIXEVENT( context, "Shadow depth rect copy" );
 	context->PushRenderTargetAndViewport( dst, dst, dstX, dstY, width, height );
 	g_RestoreSource->SetTextureValue( src );
 	g_RestoreOffset->SetVecValue( float( srcX - dstX ), float( srcY - dstY ), 0.f, 0.f );
@@ -2013,7 +2013,7 @@ void DrawDepthResampleTo( ITexture *dst, int dstX, int dstY, int size, ITexture 
 	const Vector2D &texel, const Vector2D &origin, const uint32 rect[4], float bias = 0, float slope = 0 )
 {
 	CMatRenderContextPtr context( materials );
-	PIXEVENT( context, "Depth restore" );
+	PIXEVENT( context, "Shadow depth chart resample" );
 	context->PushRenderTargetAndViewport( dst, dst, dstX, dstY, size, size );
 	g_ResampleSource->SetTextureValue( src );
 	// SV_Position is absolute in the destination target: the destination's corner in source texels is origin.
@@ -4065,7 +4065,7 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 			// Copy-on-write can replace the page. Draw and commit to the page the receiver will sample.
 			const ShadowPage workPage = g_WorkPage.target;
 			CMatRenderContextPtr pRenderContext( materials );
-			PIXEVENT( pRenderContext, "Local chart" );
+			PIXEVENT( pRenderContext, projected ? "Projected light shadow chart" : "Local light shadow chart" );
 			if ( projected )
 			{
 				if ( !RenderDepth( data, workPage, x, y, size, lightView, volume, true, true, true, false,
@@ -4505,7 +4505,11 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 		}
 		{
 			CMatRenderContextPtr pRenderContext( materials );
-			PIXEVENT( pRenderContext, "Sun cascade" );
+			static const char *const cascadeNames[] = {
+				"Sun shadow cascade 0", "Sun shadow cascade 1", "Sun shadow cascade 2", "Sun shadow cascade 3"
+			};
+			static_assert( ARRAYSIZE( cascadeNames ) == DX12_SHADOW_CSM_CASCADES );
+			PIXEVENT( pRenderContext, contact ? "Sun contact shadow tile" : cascadeNames[i] );
 			if ( !RenderChart(data,cache,cascade.clean,cascade.work,x,y,g_ShadowRes.csm,&cascade.rigid,atlasSize,atlasSize,kCascadeTargetNames[2],-1-i) ) return false;
 		}
 		if ( cache.pending && cache.pendingReady )

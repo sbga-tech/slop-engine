@@ -174,6 +174,7 @@ CL4DBasePanel::CL4DBasePanel(): BaseClass(0, "CL4DBasePanel"),
 	g_pVGuiLocalize->AddFile( "resource/graphicsoptions_perf_%language%.txt" );
 	// Mod-shipped strings for the Steam Workshop add-on setting and first-launch prompt.
 	g_pVGuiLocalize->AddFile( "resource/workshopaddons_%language%.txt" );
+	g_pVGuiLocalize->AddFile( "resource/loadingprogress_%language%.txt", "GAME" );
 
 	m_LevelLoading = false;
 	
@@ -1249,6 +1250,9 @@ extern ConVar demo_ui_enable;
 void CL4DBasePanel::OnLevelLoadingStarted( char const *levelName, bool bShowProgressDialog )
 {
 	Assert( !m_LevelLoading );
+	m_flLastLoadingUpdate = 0;
+	const wchar_t *pStart = g_pVGuiLocalize->Find( "#Slop_Loading_Start" );
+	V_wcsncpy( m_wszLoadingStatus, pStart ? pStart : L"", sizeof( m_wszLoadingStatus ) );
 
 #if defined( _X360 )
 	// stop the installer
@@ -1375,11 +1379,9 @@ void CL4DBasePanel::OnLevelLoadingStarted( char const *levelName, bool bShowProg
 		pChapterInfo->SetString( "map", levelName ? levelName : "" );
 	}
 	
-	//
-	// If we are transitioning maps from a real level then we don't want poster.
-	// We always want the poster when loading the first chapter of a campaign (vote for restart)
-	//
-	bShowPoster = ( !GameUI().IsInLevel() ||
+	// A scripted changelevel can leave a real map without a checkpoint stats panel to draw the transition.
+	// Keep the poster and progress bar in that case, as on the first chapter or a campaign restart.
+	bShowPoster = ( !GameUI().HasLoadingBackgroundDialog() || !GameUI().IsInLevel() ||
 					GameModeIsSingleChapter( chGameMode ) ||
 					( pChapterInfo && pChapterInfo->GetInt( "chapter" ) == 1 ) ) &&
 		pLoadingProgress->ShouldShowPosterForLevel( pMissionInfo, pChapterInfo );
@@ -1813,19 +1815,38 @@ bool CL4DBasePanel::UpdateProgressBar( float progress, const char *statusText )
 		return false;
 	}
 
-	LoadingProgress *loadingProgress = static_cast<LoadingProgress*>( OpenWindow( WT_LOADINGPROGRESS, 0 ) );
+	LoadingProgress *loadingProgress = static_cast<LoadingProgress *>( GetWindow( WT_LOADINGPROGRESS ) );
+	if ( !loadingProgress )
+		loadingProgress = static_cast<LoadingProgress *>( GetWindow( WT_LOADINGPROGRESSBKGND ) );
+	if ( !loadingProgress )
+		return false;
 
-	// Even if the progress hasn't advanced, we want to go ahead and refresh if it has been more than 1/10 seconds since last refresh to keep the spinny thing going.
-	static float s_LastEngineTime = -1.0f;
-	// clock the anim at 10hz
-	float time = Plat_FloatTime();
-	float deltaTime = time - s_LastEngineTime;
-
-	if ( loadingProgress && ( ( loadingProgress->IsDrawingProgressBar() && ( loadingProgress->GetProgress() < progress ) ) || ( deltaTime > 0.06f ) ) )
+	// Empty messages are progress ticks, not a request to erase the current operation.
+	bool bStatusChanged = false;
+	if ( statusText && *statusText )
 	{
-		// update progress
+		wchar_t text[ARRAYSIZE( m_wszLoadingStatus )] = {};
+		const wchar_t *pStatus = nullptr;
+		if ( *statusText == '#' )
+			pStatus = g_pVGuiLocalize->Find( statusText );
+		else
+		{
+			V_UTF8ToUnicode( statusText, text, sizeof( text ) );
+			pStatus = text;
+		}
+		if ( pStatus && *pStatus && V_wcscmp( pStatus, m_wszLoadingStatus ) )
+		{
+			V_wcsncpy( m_wszLoadingStatus, pStatus, sizeof( m_wszLoadingStatus ) );
+			bStatusChanged = true;
+		}
+	}
+
+	const double now = Plat_FloatTime();
+	if ( now - m_flLastLoadingUpdate > 0.06 ||
+		 ( loadingProgress->IsDrawingProgressBar() && ( bStatusChanged || loadingProgress->GetProgress() < progress ) ) )
+	{
 		loadingProgress->SetProgress( progress );
-		s_LastEngineTime = time;
+		m_flLastLoadingUpdate = now;
 		return true;
 	}
 

@@ -246,16 +246,13 @@ public:
 	// ConsumeGpuTime collects fence-completed timestamps and pipeline counters; consume this snapshot immediately afterward.
 	bool ConsumeGpuStageStats( GpuStageStatsDX12 &stats );
 
-	// Inclusive named ranges. D3D12 events are recorded whenever a list is open; timestamps only for -dx12stats.
-	// A frame of the main view with its shadow, screen-space and post passes opens over 64 distinct names; names past
-	// the table are timed together as "(other)".
+	// Inclusive named ranges for the flat -dx12stats capture. The live overlay separately tracks paths.
 	static constexpr uint32_t kGpuEventNames = 128;
 	struct GpuEventStatDX12
 	{
 		char name[64] = {};
 		double msPerFrame = 0;
 		double countPerFrame = 0;
-		uint8_t depth = 0;
 	};
 
 	struct GpuEventStatsDX12
@@ -608,17 +605,18 @@ private:
 	bool EnsureGpuTiming();
 	void EnsureGpuPipelineStats();
 	void CollectGpuTiming();
-	bool GpuTimingBeforeSubmit();
+	void GpuTimingBeforeSubmit();
 	void GpuTimingAfterSubmit();
 	void BeginGpuStageSpan();
 	void EndGpuStageSpan();
 	void ChangeGpuStage( GpuStageDX12 stage );
 	void EnsureGpuEventTiming();
-	void CollectGpuEvents();
-	bool BeginGpuEventSpan( uint32_t nameId, uint32_t &slot );
+	void CollectGpuEvents( uint64_t completed );
+	bool BeginGpuEventSpan( uint32_t nameId, uint32_t overlayId, uint32_t &slot );
 	void EndGpuEventSpan( uint32_t slot );
 	void ResolveGpuEventQueriesForSubmit();
 	uint32_t InternGpuEventName( const char *name );
+	uint32_t InternGpuOverlayScope( uint32_t nameId, uint32_t depth );
 	void ResetGpuTimingOverlay();
 	void SuspendGpuPIXEvents();
 	void ResumeGpuPIXEvents();
@@ -668,16 +666,19 @@ private:
 	uint64_t m_nGpuStageCPrimitives[GpuStageCount] = {};
 	GpuStageStatsDX12 m_GpuStageStats;
 
-	// Named PIX ranges. D3D12 events are recorded whenever a list is open; timestamps are enabled by -dx12stats or the
-	// runtime cl_showfps 3 request.
+	// Named PIX ranges and timestamp accumulators are owned by the recording thread.
 	static constexpr uint32_t kGpuEventSlots = 4096;
 	static constexpr uint32_t kGpuEventStack = 64;
 	static constexpr uint32_t kGpuEventCover = 0xffffffffu;
+	static constexpr uint32_t kGpuOverlayScopes = 512;
+	static constexpr uint32_t kGpuOverlayNoScope = 0xffffffffu;
+	static constexpr uint32_t kGpuEventLabels = 256;
 
 	struct GpuPixScopeDX12
 	{
 		char name[64] = {};
 		uint32_t nameId = 0;
+		uint32_t overlayId = kGpuOverlayNoScope;
 		uint32_t slot = 0;
 		bool timing = false;
 	};
@@ -686,10 +687,14 @@ private:
 	{
 		char name[64] = {};
 		double sumMs = 0;
-		double overlaySumMs = 0;
 		uint32_t count = 0;
-		uint32_t overlayCount = 0;
-		uint8_t depth = 0;
+	};
+
+	struct GpuOverlayScopeDX12
+	{
+		uint32_t nameId, parentId;
+		uint8_t depth;
+		double frameMs, windowMs;
 	};
 
 	bool m_bFrameTiming = false;
@@ -700,6 +705,8 @@ private:
 	const uint64_t *m_pGpuEventData = nullptr;
 	uint64_t m_GpuEventFences[kGpuEventSlots] = {};
 	uint32_t m_GpuEventSlotNames[kGpuEventSlots] = {};
+	uint32_t m_GpuEventSlotScopes[kGpuEventSlots] = {};
+	uint32_t m_nGpuEventReadSlot = 0;
 	uint32_t m_nGpuEventSlot = 0, m_nGpuEventCoverSlot = 0;
 	uint32_t m_nGpuEventResolveStartSlot = 0, m_nGpuEventResolveCount = 0;
 	uint32_t m_nGpuPixDepth = 0, m_nGpuPixOverflow = 0, m_nGpuPixOverflowClosed = 0;
@@ -713,8 +720,14 @@ private:
 	uint32_t m_nBreadcrumbSequence = 0;
 	void InitBreadcrumbs();
 	void DumpBreadcrumbs();
-	GpuEventAccumDX12 m_GpuEventNames[kGpuEventNames] = {};
+	GpuEventAccumDX12 m_GpuEventNames[kGpuEventLabels] = {};
 	uint32_t m_nGpuEventNames = 0;
+	GpuOverlayScopeDX12 m_GpuOverlayScopes[kGpuOverlayScopes] = {};
+	uint16_t m_GpuOverlayLookup[kGpuOverlayScopes * 2] = {}; // Scope ID + 1; zero is an empty hash bucket.
+	uint32_t m_nGpuOverlayScopes = 0;
+	uint32_t m_GpuOverlayFrameScopes[kGpuOverlayScopes] = {};
+	uint32_t m_nGpuOverlayFrameScopes = 0;
+	uint64_t m_nGpuOverlayFirstFence = 0;
 	double m_flGpuEventCoveredMs = 0, m_flGpuEventOtherMs = 0;
 	uint32_t m_nGpuEventOtherCount = 0;
 	uint64_t m_nGpuEventCompleted = 0, m_nGpuEventSkipped = 0, m_nGpuEventOverflow = 0, m_nGpuEventInvalid = 0, m_nGpuEventScopeErrors = 0;

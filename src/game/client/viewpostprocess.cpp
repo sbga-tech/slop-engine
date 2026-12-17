@@ -2488,11 +2488,13 @@ static void DrawVelocityMotionBlurDX12( MotionBlurReplayDX12 blur )
 		// Skipping the draw still has to deliver the temporal resolve to the scene.
 		if ( blur.pUpscaled )
 		{
+			PIXEVENT( pRenderContext, "Temporal resolve copy" );
 			Rect_t area = { blur.x, blur.y, blur.w, blur.h };
 			pRenderContext->CopyTextureToRenderTargetEx( 0, blur.pUpscaled, &area, &area );
 		}
 		return;
 	}
+	PIXEVENT( pRenderContext, "Velocity motion blur" );
 	float flValues[4] = { blur.flScale, blur.flMaxBlurLength, 0.f, 0.f };
 	int nTileX = 0, nTileY = 0;
 	// The valid motion-vector region in texels: it differs from the target under a temporal render scale, where the
@@ -2524,14 +2526,21 @@ static void DrawVelocityMotionBlurDX12( MotionBlurReplayDX12 blur )
 	{
 		// Half-resolution gather, then a full-resolution blend from the half result and the
 		// per-pixel velocity. A negative tile-Y count selects reconstruction in the shader.
-		DrawMotionBlurQuadDX12( blur.pMaterial, pSource, pHalf, NULL );
+		{
+			PIXEVENT( pRenderContext, "Motion blur half-res gather" );
+			DrawMotionBlurQuadDX12( blur.pMaterial, pSource, pHalf, NULL );
+		}
 		flValues[3] = -static_cast<float>( nTileY > 0 ? nTileY : 1 );
 		pMotion->SetVecValue( flValues, 4 );
-		DrawMotionBlurQuadDX12( blur.pMaterial, pSource, NULL, pHalf );
+		{
+			PIXEVENT( pRenderContext, "Motion blur reconstruction" );
+			DrawMotionBlurQuadDX12( blur.pMaterial, pSource, NULL, pHalf );
+		}
 	}
 	else
 	{
 		// Targets unavailable: keep the full-resolution gather as the single-draw path.
+		PIXEVENT( pRenderContext, "Motion blur full-res gather" );
 		DrawMotionBlurQuadDX12( blur.pMaterial, pSource, NULL, NULL );
 	}
 	if ( blur.pUpscaled )
@@ -2950,6 +2959,7 @@ void DoImageSpaceMotionBlur( const CViewSetup &view, int x, int y, int w, int h 
 	if ( true )
 	{
 		CMatRenderContextPtr pRenderContext( materials );
+		PIXEVENT( pRenderContext, "Camera motion blur" );
 		//pRenderContext->PushRenderTargetAndViewport();
 		ITexture *pSrc = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 		int nSrcWidth = pSrc->GetActualWidth();

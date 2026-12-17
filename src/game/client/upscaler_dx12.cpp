@@ -703,10 +703,14 @@ bool UpscalerDX12_Dispatch( IMatRenderContext *context, const CViewSetup &view, 
 	{
 		const bool model = s_pCommands && ( UpscalerDX12_Capabilities() & DX12_UPSCALE_CAP_NR ) != 0;
 		if ( model || r_dlss_nr_debug_view.GetInt() == 1 )
+		{
+			PIXEVENT( context, model ? "DLSS Neural Rendering" : "DLSS NR debug proxy" );
 			aaInput = RunNeural( *native, scene->color, scene->depth, motion, frame, inverted, model, layers );
+		}
 	}
 	if ( ready && softwareAA )
 	{
+		PIXEVENT( context, "SMAA T2x anti-aliasing" );
 		ready = RunNativeAA( *native, aaInput, motion, output, frame, inverted );
 		if ( ready )
 			s_WriteHistory ^= 1u;
@@ -721,11 +725,7 @@ bool UpscalerDX12_Dispatch( IMatRenderContext *context, const CViewSetup &view, 
 			{ rrGuides ? static_cast<ITexture *>( s_Targets[RrNormal] ) : nullptr, kShaderRead },
 			{ rrGuides ? static_cast<ITexture *>( s_Targets[RrHit] ) : nullptr, kShaderRead },
 		};
-		if ( s_FrameMode == 3 )
-			context->BeginPIXEvent( PIX_VALVE_ORANGE, "FSR block" );
 		native->ExternalCommand( s_pCommands->temporal, resources, ARRAYSIZE( resources ), &frame, sizeof( frame ) );
-		if ( s_FrameMode == 3 )
-			context->EndPIXEvent();
 	}
 	if ( ready )
 	{

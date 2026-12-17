@@ -702,6 +702,36 @@ void CShaderAPIDX12::RecordExternalCommand( ExternalCommandFnDX12 callback,
 		if ( textures[i].texture && ( !m_pMaterialHost->ResolveTextureView( textures[i].texture, {}, false, views[i] ) || !views[i].resource ) )
 			return;
 	}
+	// The recording owner knows the actual provider selected by Auto, native AA and RR fallback.
+	const char *scope = nullptr;
+	if ( callback == &CUpscalerDX12::ReplayTemporal )
+	{
+		const auto &feature = m_Upscaler.Feature();
+		const bool scaled = feature.renderWidth < feature.width || feature.renderHeight < feature.height;
+		switch ( feature.kind )
+		{
+		case UpscalerKindDX12::DLSS:
+			scope = scaled ? "DLSS Super Resolution" : "DLAA";
+			break;
+		case UpscalerKindDX12::FSR:
+			scope = scaled ? "AMD FSR upscaling" : "AMD FSR native AA";
+			break;
+		case UpscalerKindDX12::XeSS:
+			scope = scaled ? "Intel XeSS upscaling" : "Intel XeSS native AA";
+			break;
+		case UpscalerKindDX12::RayReconstruction:
+			scope = "DLSS Ray Reconstruction";
+			break;
+		default:
+			break;
+		}
+	}
+	else if ( callback == &CUpscalerDX12::ReplayNeural )
+	{
+		scope = "DLSS NR inference";
+	}
+	if ( scope )
+		m_pDevice->BeginGpuPIXEvent( scope );
 	auto &list = *m_pDevice->CommandList();
 	ID3D12Resource *resources[kMaxExternalTexturesDX12];
 	constexpr auto writes = D3D12_RESOURCE_STATE_UNORDERED_ACCESS | D3D12_RESOURCE_STATE_COPY_DEST |
@@ -732,6 +762,8 @@ void CShaderAPIDX12::RecordExternalCommand( ExternalCommandFnDX12 callback,
 		memcpy( out + sizeof( command ), resources, textureBytes );
 	if ( size )
 		memcpy( out + sizeof( command ) + textureBytes, payload, size );
+	if ( scope )
+		m_pDevice->EndGpuPIXEvent();
 	++m_nTextureStateEpoch;
 	m_Pipeline.InvalidateGraphicsBindings();
 }

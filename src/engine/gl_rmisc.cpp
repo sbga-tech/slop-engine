@@ -38,6 +38,9 @@
 #include "ibsppack.h"
 #include "vprof.h"
 #include "paint.h"
+#ifndef DEDICATED
+#include "vgui_baseui_interface.h"
+#endif
 
 #if defined(_PS3)
 #include "buildindices_PS3.h"
@@ -239,6 +242,10 @@ void R_LoadWorldGeometry( bool bDXChange )
 	Mod_MarkWaterSurfaces( host_state.worldmodel );
 
 	// make sure and rebuild lightmaps when the level gets started.
+#ifndef DEDICATED
+	if ( !bDXChange )
+		EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_BuildLightmaps" );
+#endif
 	GL_RebuildLightmaps();
 
 
@@ -277,6 +284,9 @@ void R_LevelInit( void )
 
 	// §5.5 high-resolution lightmaps: the captured face domain and its enhanced asset exist before this level
 	// builds world meshes from the material vertex formats.
+#ifndef DEDICATED
+	EngineVGui()->UpdateProgressBar( PROGRESS_PREPARECLIENTWORLD );
+#endif
 	hlight_engine::LevelInitEnter();
 
 	r_framecount = 1; 
@@ -318,15 +328,24 @@ void R_LevelInit( void )
 
 	// precache any textures that are used in this map.
 	// this is a no-op for textures that are already cached from the previous map.
+#ifndef DEDICATED
+	EngineUpdateLoadingProgress( PROGRESS_PREPARECLIENTWORLD, "#Slop_Loading_CacheMaterials" );
+#endif
 	materials->CacheUsedMaterials();
 
 	// Loads the world geometry
+#ifndef DEDICATED
+	EngineUpdateLoadingProgress( PROGRESS_PREPARECLIENTWORLD, "#Slop_Loading_BuildWorldGeometry" );
+#endif
 	R_LoadWorldGeometry();
 
 	R_Surface_LevelInit();
 	R_Areaportal_LevelInit();
 	
 	// Build the overlay fragments.
+#ifndef DEDICATED
+	EngineUpdateLoadingProgress( PROGRESS_PREPARECLIENTWORLD, "#Slop_Loading_ProjectWorldOverlays" );
+#endif
 	OverlayMgr()->CreateFragments();
 
 	// §5.5 high-resolution lightmaps: the lightmap pages and overlay fragments this level just built.

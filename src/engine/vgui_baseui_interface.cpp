@@ -102,7 +102,7 @@
 #endif
 
 #include "vgui_askconnectpanel.h"
-#include "tier1/tokenset.h"
+#include "tier1/smartptr.h"
 
 #if defined( INCLUDE_SCALEFORM )
 #include "scaleformui/scaleformui.h"
@@ -157,42 +157,10 @@ void CreateWatermarkPanel( Panel *parent );
 // turn this on if you're tuning progress bars
 // #define ENABLE_LOADING_PROGRESS_PROFILING
 
-#define PT( x ) #x, x
-
 static bool sbWasIMEEnabled = false;
 
-static tokenset_t< LevelLoadingProgress_e > g_ProgressTokens[]=
-{
-	{ PT( PROGRESS_DEFAULT ) },
-	{ PT( PROGRESS_NONE ) },
-	{ PT( PROGRESS_CHANGELEVEL ) },
-	{ PT( PROGRESS_SPAWNSERVER ) },
-	{ PT( PROGRESS_LOADWORLDMODEL ) },
-	{ PT( PROGRESS_CRCMAP ) },
-	{ PT( PROGRESS_CRCCLIENTDLL ) },
-	{ PT( PROGRESS_CREATENETWORKSTRINGTABLES ) },
-	{ PT( PROGRESS_PRECACHEWORLD ) },
-	{ PT( PROGRESS_CLEARWORLD ) },
-	{ PT( PROGRESS_LEVELINIT ) },
-	{ PT( PROGRESS_PRECACHE ) },
-	{ PT( PROGRESS_ACTIVATESERVER ) },
-	{ PT( PROGRESS_BEGINCONNECT ) },
-	{ PT( PROGRESS_SIGNONCHALLENGE ) },
-	{ PT( PROGRESS_SIGNONCONNECT ) },
-	{ PT( PROGRESS_SIGNONCONNECTED ) },
-	{ PT( PROGRESS_PROCESSSERVERINFO ) },
-	{ PT( PROGRESS_PROCESSSTRINGTABLE ) },
-	{ PT( PROGRESS_SIGNONNEW ) },
-	{ PT( PROGRESS_SENDCLIENTINFO ) },
-	{ PT( PROGRESS_SENDSIGNONDATA ) },
-	{ PT( PROGRESS_SIGNONSPAWN ) },
-	{ PT( PROGRESS_CREATEENTITIES ) },
-	{ PT( PROGRESS_FULLYCONNECTED ) },
-	{ PT( PROGRESS_PRECACHELIGHTING ) },
-	{ PT( PROGRESS_READYTOPLAY ) },
-	{ PT( PROGRESS_HIGHESTITEM ) },
-	{ NULL, PROGRESS_INVALID }
-};
+static constexpr double kLoadingDetailInterval = 0.10;
+static constexpr char kLoadingStartToken[] = "#Slop_Loading_Start";
 //-----------------------------------------------------------------------------
 // Purpose: Console command to hide the gameUI, most commonly called from gameUI.dll
 //-----------------------------------------------------------------------------
@@ -459,6 +427,8 @@ public:
 
 	void SetProgressBias( float bias );
 	void UpdateProgressBar( float progress, const char *pszDesc = NULL, bool showDialog = true );
+	void UpdateLevelLoadingProgress( LevelLoadingProgress_e progress, bool showDialog, const char *pToken,
+		int nItem, int nTotal );
 
 	virtual bool IsPlayingFullScreenVideo();
 
@@ -516,19 +486,24 @@ private:
 	CTextureBudgetPanel *m_pTextureBudgetPanel;
 #endif
 
-	// progress bar
+	// Main-thread level-loading state. A null status means no level load is active.
 	bool m_bShowProgressDialog;
-	LevelLoadingProgress_e m_eLastProgressPoint;
+	bool m_bLocalLoading = false;
+	bool m_bUpdatingProgress = false;
+	LevelLoadingProgress_e m_eLastProgressPoint = PROGRESS_NONE;
+	int m_nLoadingPercent = 0;
+	double m_flLastProgressUpdate = 0.0;
+	double m_flLoadingStartTime = 0.0;
+	const char *m_pszLoadingStatus = nullptr;
 
-	// progress bar debugging
-	int m_nLastProgressPointRepeatCount;
-	double m_flLoadingStartTime;
+#if defined( ENABLE_LOADING_PROGRESS_PROFILING )
 	struct LoadingProgressEntry_t
 	{
 		double flTime;
 		LevelLoadingProgress_e eProgress;
 	};
 	CUtlVector<LoadingProgressEntry_t> m_LoadingProgress;
+#endif
 
 	bool					m_bSaveProgress : 1;
 	bool					m_bNoShaderAPI : 1;
@@ -1461,85 +1436,56 @@ bool CEngineVGui::IsGameUIVisible()
 }
 
 
-// list of progress bar strings
 struct LoadingProgressDescription_t
 {
-	LevelLoadingProgress_e eProgress;	// current progress
-	int nPercent;						// % of the total time this is at
-	int nRepeat;						// number of times this is expected to repeat (usually 0)
-	const char *pszDesc;				// user description of progress
+	LevelLoadingProgress_e eProgress;
+	int nListenPercent;
+	int nRemotePercent; // -1: this checkpoint is not part of that load path
+	const char *pszToken;
 };
 
-LoadingProgressDescription_t g_ListenServerLoadingProgressDescriptions[] =
-{	
-	{ PROGRESS_NONE,						0,		0,		NULL },
-	{ PROGRESS_SPAWNSERVER,					5,		0,		"#LoadingProgress_SpawningServer" },
-	{ PROGRESS_LOADWORLDMODEL,				8,		5,		"#LoadingProgress_LoadMap" },
-	{ PROGRESS_CREATENETWORKSTRINGTABLES,	12,		0,		NULL },
-	{ PROGRESS_PRECACHEWORLD,				15,		0,		"#LoadingProgress_PrecacheWorld" },
-	{ PROGRESS_CLEARWORLD,					16,		20,		NULL },
-	{ PROGRESS_LEVELINIT,					20,		200,	"#LoadingProgress_LoadResources" },
-	{ PROGRESS_ACTIVATESERVER,				50,		0,		NULL },
-	{ PROGRESS_SIGNONCHALLENGE,				51,		0,		"#LoadingProgress_Connecting" },
-	{ PROGRESS_SIGNONCONNECT,				55,		0,		NULL },
-	{ PROGRESS_SIGNONCONNECTED,				56,		1,		"#LoadingProgress_SignonLocal" },
-	{ PROGRESS_PROCESSSERVERINFO,			58,		0,		NULL },
-	{ PROGRESS_PROCESSSTRINGTABLE,			60,		3,		NULL },	// 16
-	{ PROGRESS_SIGNONNEW,					63,		200,	NULL },
-	{ PROGRESS_SENDCLIENTINFO,				80,		1,		NULL },
-	{ PROGRESS_SENDSIGNONDATA,				81,		1,		"#LoadingProgress_SignonDataLocal" },
-	{ PROGRESS_SIGNONSPAWN,					83,		10,		NULL },
-	{ PROGRESS_CREATEENTITIES,				85,		3,		NULL },
-	{ PROGRESS_FULLYCONNECTED,				86,		0,		NULL },
-	{ PROGRESS_PRECACHELIGHTING,			87,		50,		NULL },
-	{ PROGRESS_READYTOPLAY,					95,		100,	NULL },
-	{ PROGRESS_HIGHESTITEM,					100,	0,		NULL },
-};
-
-LoadingProgressDescription_t g_RemoteConnectLoadingProgressDescriptions[] =
-{	
-	{ PROGRESS_NONE,						0,		0,		NULL },
-	{ PROGRESS_CHANGELEVEL,					1,		0,		"#LoadingProgress_Changelevel" },
-	{ PROGRESS_BEGINCONNECT,				5,		0,		"#LoadingProgress_BeginConnect" },
-	{ PROGRESS_SIGNONCHALLENGE,				10,		0,		"#LoadingProgress_Connecting" },
-	{ PROGRESS_SIGNONCONNECTED,				11,		0,		NULL },
-	{ PROGRESS_PROCESSSERVERINFO,			12,		0,		"#LoadingProgress_ProcessServerInfo" },
-	{ PROGRESS_PROCESSSTRINGTABLE,			15,		3,		NULL },
-	{ PROGRESS_LOADWORLDMODEL,				20,		14,		"#LoadingProgress_LoadMap" },
-	{ PROGRESS_SIGNONNEW,					30,		200,	"#LoadingProgress_PrecacheWorld" },
-	{ PROGRESS_SENDCLIENTINFO,				60,		1,		"#LoadingProgress_SendClientInfo" },
-	{ PROGRESS_SENDSIGNONDATA,				64,		1,		"#LoadingProgress_SignonData" },
-	{ PROGRESS_SIGNONSPAWN,					65,		10,		NULL },
-	{ PROGRESS_CREATEENTITIES,				85,		3,		NULL },
-	{ PROGRESS_FULLYCONNECTED,				86,		0,		NULL },
-	{ PROGRESS_PRECACHELIGHTING,			87,		50,		NULL },
-	{ PROGRESS_READYTOPLAY,					95,		100,	NULL },
-	{ PROGRESS_HIGHESTITEM,					100,	0,		NULL },
-};
-
-static LoadingProgressDescription_t *g_pLoadingProgressDescriptions = NULL;
-
-//-----------------------------------------------------------------------------
-// Purpose: returns current progress point description
-//-----------------------------------------------------------------------------
-LoadingProgressDescription_t &GetProgressDescription(LevelLoadingProgress_e eProgress)
+// These are milestones, not time estimates. Unknown amounts of work do not advance the bar.
+static constexpr LoadingProgressDescription_t kLoadingProgressDescriptions[] =
 {
-	// search for the item in the current list
-	int i = 0;
-	while ( true )
-	{
-		// find the closest match
-		if (g_pLoadingProgressDescriptions[i].eProgress >= eProgress)
-			return g_pLoadingProgressDescriptions[i];
-	
-		if ( g_pLoadingProgressDescriptions[i].eProgress == PROGRESS_HIGHESTITEM )
-			break;
+	{ PROGRESS_NONE,                        0,  0, kLoadingStartToken },
+	{ PROGRESS_CHANGELEVEL,                 1,  1, "#Slop_Loading_ChangeLevel" },
+	{ PROGRESS_SPAWNSERVER,                 5, -1, "#Slop_Loading_SpawnServer" },
+	{ PROGRESS_OPENGLFLUSHMEMORY,           7, -1, "#Slop_Loading_FlushGraphics" },
+	{ PROGRESS_LOADWORLDMODEL,              8, 20, "#Slop_Loading_LoadMap" },
+	{ PROGRESS_CRCMAP,                     10, -1, "#Slop_Loading_CheckMap" },
+	{ PROGRESS_CRCCLIENTDLL,               11, -1, "#Slop_Loading_CheckClientDLL" },
+	{ PROGRESS_CREATENETWORKSTRINGTABLES,  12, -1, "#Slop_Loading_CreateStringTables" },
+	{ PROGRESS_PRECACHEWORLD,              15, -1, "#Slop_Loading_PrecacheWorld" },
+	{ PROGRESS_CLEARWORLD,                 16, -1, "#Slop_Loading_SetupServerWorld" },
+	{ PROGRESS_LEVELINIT,                  20, -1, "#Slop_Loading_SpawnServerEntities" },
+	{ PROGRESS_ACTIVATESERVER,             50, -1, "#Slop_Loading_ActivateServer" },
+	{ PROGRESS_BEGINCONNECT,              -1,  5, "#Slop_Loading_BeginConnect" },
+	{ PROGRESS_SIGNONCHALLENGE,            51, 10, "#Slop_Loading_WaitForConnection" },
+	{ PROGRESS_SIGNONCONNECT,              55, -1, "#Slop_Loading_AcceptConnection" },
+	{ PROGRESS_SIGNONCONNECTED,            56, 11, "#Slop_Loading_WaitForServerInfo" },
+	{ PROGRESS_PROCESSSERVERINFO,          58, 12, "#Slop_Loading_ProcessServerInfo" },
+	{ PROGRESS_PROCESSSTRINGTABLE,         60, 24, "#Slop_Loading_ProcessStringTable" },
+	{ PROGRESS_SIGNONNEW,                  63, 30, "#Slop_Loading_CheckRequiredFiles" },
+	{ PROGRESS_PRECACHECLIENT,             66, 35, "#Slop_Loading_RegisterResources" },
+	{ PROGRESS_CACHECLIENTMATERIALS,        73, 46, "#Slop_Loading_CacheMaterials" },
+	{ PROGRESS_PREPARECLIENTWORLD,         77, 54, "#Slop_Loading_PrepareRenderer" },
+	{ PROGRESS_SENDCLIENTINFO,             80, 60, "#Slop_Loading_SendClientInfo" },
+	{ PROGRESS_SENDSIGNONDATA,             81, 64, "#Slop_Loading_SyncInitialState" },
+	{ PROGRESS_SIGNONSPAWN,                83, 65, "#Slop_Loading_InitClientLevel" },
+	{ PROGRESS_CREATEENTITIES,             85, 85, "#Slop_Loading_CreateClientEntities" },
+	{ PROGRESS_FULLYCONNECTED,             86, 86, "#Slop_Loading_InitClientWorld" },
+	{ PROGRESS_PRECACHELIGHTING,           87, 87, "#Slop_Loading_PrecachePropLighting" },
+	{ PROGRESS_READYTOPLAY,                95, 95, "#Slop_Loading_Ready" },
+};
 
-		++i;
-	}
+static_assert( ARRAYSIZE( kLoadingProgressDescriptions ) == PROGRESS_HIGHESTITEM );
 
-	// not found
-	return g_pLoadingProgressDescriptions[0];
+static const LoadingProgressDescription_t &GetProgressDescription( LevelLoadingProgress_e eProgress )
+{
+	Assert( eProgress >= PROGRESS_NONE && eProgress < PROGRESS_HIGHESTITEM );
+	const LoadingProgressDescription_t &desc = kLoadingProgressDescriptions[eProgress];
+	Assert( desc.eProgress == eProgress );
+	return desc;
 }
 
 //-----------------------------------------------------------------------------
@@ -1570,23 +1516,18 @@ void CEngineVGui::OnLevelLoadingStarted( char const *levelName, bool bLocalServe
 	// we've starting loading a level/connecting to a server
 	staticGameUIFuncs->OnLevelLoadingStarted( levelName, m_bShowProgressDialog );
 
-	// reset progress bar timers
 	m_flLoadingStartTime = Plat_FloatTime();
-	m_LoadingProgress.RemoveAll();
+	m_flLastProgressUpdate = m_flLoadingStartTime - kLoadingDetailInterval;
+	// A host error can abort the previous progress callback via longjmp.
+	m_bUpdatingProgress = false;
+	m_bLocalLoading = bLocalServer;
 	m_eLastProgressPoint = PROGRESS_NONE;
-	m_nLastProgressPointRepeatCount = 0;
+	m_nLoadingPercent = 0;
+	m_pszLoadingStatus = kLoadingStartToken;
 	m_ProgressBias = 0;
-
-	// choose which progress bar to use
-	if ( !bLocalServer )
-	{
-		// we're connecting
-		g_pLoadingProgressDescriptions = g_RemoteConnectLoadingProgressDescriptions;
-	}
-	else
-	{
-		g_pLoadingProgressDescriptions = g_ListenServerLoadingProgressDescriptions;
-	}
+#if defined( ENABLE_LOADING_PROGRESS_PROFILING )
+	m_LoadingProgress.RemoveAll();
+#endif
 
 	if ( m_bShowProgressDialog )
 	{
@@ -1614,61 +1555,29 @@ void CEngineVGui::OnLevelLoadingFinished()
 	if (!staticGameUIFuncs)
 		return;
 
+	m_pszLoadingStatus = nullptr;
 	staticGameUIFuncs->OnLevelLoadingFinished( gfExtendedError, gszDisconnectReason, gszExtendedDisconnectReason );
-	m_eLastProgressPoint = PROGRESS_NONE;
 
 	// clear any error message
 	gfExtendedError = false;
 	gszDisconnectReason[0] = 0;
 	gszExtendedDisconnectReason[0] = 0;
 
-#if defined(ENABLE_LOADING_PROGRESS_PROFILING)
-	// display progress bar stats (for debugging/tuning progress bar)
-	float flEndTime = (float)Plat_FloatTime();
-	// add a finished entry
-	LoadingProgressEntry_t &entry = m_LoadingProgress[m_LoadingProgress.AddToTail()];
-	entry.flTime = flEndTime - m_flLoadingStartTime;
-	entry.eProgress = PROGRESS_HIGHESTITEM;
-	// dump the info
-	Msg("Level load timings:\n");
-	float flTotalTime = flEndTime - m_flLoadingStartTime;
-	int nRepeatCount = 0;
-	float flTimeTaken = 0.0f;
-	float flFirstLoadProgressTime = 0.0f;
-	for (int i = 0; i < m_LoadingProgress.Count() - 1; i++)
+#if defined( ENABLE_LOADING_PROGRESS_PROFILING )
+	const double flEndTime = Plat_FloatTime() - m_flLoadingStartTime;
+	Msg( "Level load timings:\n" );
+	for ( int i = 0; i < m_LoadingProgress.Count(); )
 	{
-		// keep track of time
-		flTimeTaken += (float)m_LoadingProgress[i+1].flTime - m_LoadingProgress[i].flTime;
-
-		// keep track of how often something is repeated
-		if (m_LoadingProgress[i+1].eProgress == m_LoadingProgress[i].eProgress)
-		{
-			if (nRepeatCount == 0)
-			{
-				flFirstLoadProgressTime = m_LoadingProgress[i].flTime;
-			}
-			++nRepeatCount;
-			continue;
-		}
-
-		// work out the time it took to do this
-		if (nRepeatCount == 0)
-		{
-			flFirstLoadProgressTime = m_LoadingProgress[i].flTime;
-		}
-
-		int nPerc = (int)(100 * (flFirstLoadProgressTime / flTotalTime));
-		int nTickPerc = (int)(100 * ((float)m_LoadingProgress[i].eProgress / (float)PROGRESS_HIGHESTITEM));
-		
-		// interpolated percentage is in between the real times and the most ticks
-		int nInterpPerc = (nPerc + nTickPerc) / 2;
-		Msg("\t%2d/%50.50s\t%.3f\t\ttime: %d%%\t\tinterp: %d%%\t\trepeat: %d\n", m_LoadingProgress[i].eProgress, g_ProgressTokens->GetNameByToken( m_LoadingProgress[i].eProgress ), flTimeTaken, nPerc, nInterpPerc, nRepeatCount);
-
-		// reset accumlated vars
-		nRepeatCount = 0;
-		flTimeTaken = 0.0f;
+		const LoadingProgressEntry_t &entry = m_LoadingProgress[i];
+		int j = i + 1;
+		while ( j < m_LoadingProgress.Count() && m_LoadingProgress[j].eProgress == entry.eProgress )
+			++j;
+		const double flNext = j < m_LoadingProgress.Count() ? m_LoadingProgress[j].flTime : flEndTime;
+		Msg( "\t%s\t%.3f seconds (%d updates)\n", GetProgressDescription( entry.eProgress ).pszToken,
+			flNext - entry.flTime, j - i );
+		i = j;
 	}
-#endif // ENABLE_LOADING_PROGRESS_PROFILING
+#endif
 
 
 	// Restore convar setting after level load
@@ -1691,8 +1600,8 @@ void CEngineVGui::ShowErrorMessage()
 	if (!staticGameUIFuncs || !gfExtendedError)
 		return;
 
+	m_pszLoadingStatus = nullptr;
 	staticGameUIFuncs->OnLevelLoadingFinished( gfExtendedError, gszDisconnectReason, gszExtendedDisconnectReason );
-	m_eLastProgressPoint = PROGRESS_NONE;
 
 	// clear any error message
 	gfExtendedError = false;
@@ -1706,104 +1615,79 @@ void CEngineVGui::ShowErrorMessage()
 //-----------------------------------------------------------------------------
 // Purpose: Updates progress
 //-----------------------------------------------------------------------------
-#define LOADING_PRESENT_UPDATE_INTERVAL 0.05f
-double g_flLastUpdateTime = 0.0f;
 void CEngineVGui::UpdateProgressBar( LevelLoadingProgress_e progress, bool showDialog )
 {
-	if (!staticGameUIFuncs)
+	UpdateLevelLoadingProgress( progress, showDialog, nullptr, 0, 0 );
+}
+
+void EngineUpdateLoadingProgress( LevelLoadingProgress_e progress, const char *pToken, int nItem, int nTotal )
+{
+	g_EngineVGuiImp.UpdateLevelLoadingProgress( progress, true, pToken, nItem, nTotal );
+}
+
+void CEngineVGui::UpdateLevelLoadingProgress( LevelLoadingProgress_e progress, bool showDialog, const char *pToken,
+	int nItem, int nTotal )
+{
+	if ( !ThreadInMainThread() || !m_pszLoadingStatus || m_bUpdatingProgress || !staticGameUIFuncs )
 		return;
 
-	if ( !ThreadInMainThread() )
+	const bool bHasCheckpoint = progress != PROGRESS_DEFAULT;
+	const LoadingProgressDescription_t *pDesc = bHasCheckpoint ? &GetProgressDescription( progress ) : nullptr;
+	int nPercent = pDesc ? ( m_bLocalLoading ? pDesc->nListenPercent : pDesc->nRemotePercent ) : m_nLoadingPercent;
+	if ( nPercent < 0 )
 		return;
 
-	// Don't update in tools mode; it renders the tools too, which takes forever!
-	if ( toolframework->InToolMode() )
+	// A remote BSP may only become available after download or be loaded lazily during resource registration.
+	// Show its actual substeps without going back to the earlier map-loading milestone.
+	const bool bLateMap = progress == PROGRESS_LOADWORLDMODEL && !m_bLocalLoading
+		&& m_eLastProgressPoint >= PROGRESS_PROCESSSTRINGTABLE && m_eLastProgressPoint <= PROGRESS_PREPARECLIENTWORLD;
+	const bool bNewCheckpoint = bHasCheckpoint && !bLateMap && progress != m_eLastProgressPoint;
+	if ( bNewCheckpoint && nPercent < m_nLoadingPercent )
 		return;
 
-	if (!g_pLoadingProgressDescriptions)
+	const double flNow = Plat_FloatTime();
+	if ( !bNewCheckpoint && flNow - m_flLastProgressUpdate < kLoadingDetailInterval )
 		return;
 
-	// don't go backwards
-	if (progress < m_eLastProgressPoint)
+	// Never try to render loading UI from inside another frame or in tools mode.
+	if ( toolframework->InToolMode() || g_pMaterialSystem->IsInFrame() )
 		return;
 
-	bool bNewCheckpoint = progress != m_eLastProgressPoint;
+	if ( bNewCheckpoint )
+		m_eLastProgressPoint = progress;
 
-	// Early time-based throttle for UpdateProgressBar
-	double t = Plat_FloatTime();
-    float dt = t - g_flLastUpdateTime;
-    if ( ( !bNewCheckpoint && ( dt < LOADING_PRESENT_UPDATE_INTERVAL ) ) || 
-		g_pMaterialSystem->IsInFrame() )
-	{
-		return;
-	}
+	// The remaining percent of this band stays reserved for work after the prop-lighting loop.
+	if ( progress == PROGRESS_PRECACHELIGHTING && nTotal > 0 )
+		nPercent += ( 94 - nPercent ) * ( nItem - 1 ) / nTotal;
 
-#if defined(ENABLE_LOADING_PROGRESS_PROFILING)
-	if ( dt > 0.5f )
-	{
-		Msg( "%f msec gap in %s\n", 1000.0f * dt, g_ProgressTokens->GetNameByToken( progress ) );
-	}
-	// track the progress times, for debugging & tuning
+	m_nLoadingPercent = MAX( m_nLoadingPercent, nPercent );
+	if ( pToken )
+		m_pszLoadingStatus = pToken;
+	else if ( pDesc )
+		m_pszLoadingStatus = pDesc->pszToken;
+
+#if defined( ENABLE_LOADING_PROGRESS_PROFILING )
 	LoadingProgressEntry_t &entry = m_LoadingProgress[m_LoadingProgress.AddToTail()];
-	entry.flTime = Plat_FloatTime() - m_flLoadingStartTime;
-	entry.eProgress = progress;
+	entry.flTime = flNow - m_flLoadingStartTime;
+	entry.eProgress = m_eLastProgressPoint;
 #endif
 
-	// count progress repeats
-	if ( !bNewCheckpoint )
-	{				         
-		++m_nLastProgressPointRepeatCount;
-#if defined(ENABLE_LOADING_PROGRESS_PROFILING)
-		//if ( !( m_nLastProgressPointRepeatCount % 500 ) )
-		{
-			Msg( "Repeating %s [%d] at %f\n", g_ProgressTokens->GetNameByToken( progress ), m_nLastProgressPointRepeatCount, t - m_flLoadingStartTime );
-		}
-#endif
-	}
-	else
+	// Keep the network loading progress monotonic; status text is only for the local UI.
+	const float flProgress = ( m_nLoadingPercent / 100.0f ) * ( 1.0f - m_ProgressBias ) + m_ProgressBias;
+	GetBaseLocalClient().SendLoadingProgress( static_cast<int>( flProgress * 100.0f + 0.5f ) );
+
+	const double flLoadStart = m_flLoadingStartTime;
+	UpdateProgressBar( flProgress, m_pszLoadingStatus, showDialog );
+	const double flUpdated = Plat_FloatTime();
+	if ( bNewCheckpoint )
 	{
-		m_nLastProgressPointRepeatCount = 0;
-
-#if defined(ENABLE_LOADING_PROGRESS_PROFILING)
-		Msg( "Entering %s at %f\n", g_ProgressTokens->GetNameByToken( progress ), t - m_flLoadingStartTime );
-#endif
+		ETWMarkPrintf( "Loading checkpoint %s (%d%%), update took %1.3f s",
+			pDesc->pszToken, nPercent, flUpdated - flNow );
 	}
 
-	// construct a string describing it
-	LoadingProgressDescription_t &desc = GetProgressDescription(progress);
-
-	// calculate partial progress
-	float flPerc = desc.nPercent / 100.0f;
-	if ( desc.nRepeat > 1 && m_nLastProgressPointRepeatCount )
-	{
-		// cap the repeat count
-		m_nLastProgressPointRepeatCount = MIN(m_nLastProgressPointRepeatCount, desc.nRepeat);
-
-		// next progress point
-		float flNextPerc = GetProgressDescription((LevelLoadingProgress_e)((int)progress + 1)).nPercent / 100.0f;
-
-		// move along partially towards the next tick
-		flPerc += (flNextPerc - flPerc) * ((float)m_nLastProgressPointRepeatCount / desc.nRepeat);
-	}
-
-	// the bias allows the loading bar to have an optional reserved initial band
-	// isolated from the normal progress descriptions
-	flPerc = flPerc * ( 1.0f - m_ProgressBias ) + m_ProgressBias;
-
-	// Send loading progress to the server
-	GetBaseLocalClient().SendLoadingProgress( (int)(flPerc * 100) );
-
-	UpdateProgressBar( flPerc, desc.pszDesc, showDialog );
-
-	// Help with profiling load times.
-	ETWMarkPrintf( "UpdateProgressBar to %s, stage %d, took %1.3f s", desc.pszDesc, progress, Plat_FloatTime() - g_flLastUpdateTime );
-
-	m_eLastProgressPoint = progress;
-
-	// NOTE: It is necessary to re-read time, since Refresh
-	// may block, and if it does, it'll force a refresh every allocation
-	// if we don't resample time after the block
-	g_flLastUpdateTime = Plat_FloatTime();
+	// A paint can block; measure the throttle from its end, but do not overwrite a new load's timer.
+	if ( m_flLoadingStartTime == flLoadStart )
+		m_flLastProgressUpdate = flUpdated;
 }
 
 //-----------------------------------------------------------------------------
@@ -1842,8 +1726,9 @@ void CEngineVGui::SetProgressBias( float bias )
 
 void CEngineVGui::UpdateProgressBar( float progress, const char *pDesc, bool showDialog )
 {
-	if ( !staticGameUIFuncs )
+	if ( !staticGameUIFuncs || m_bUpdatingProgress )
 		return;
+	CAutoPushPop<bool> updatingProgress( m_bUpdatingProgress, true );
 
 	bool bUpdated = staticGameUIFuncs->UpdateProgressBar( progress, pDesc ? pDesc : "", showDialog );
 	if ( g_ClientDLL )
@@ -1920,8 +1805,9 @@ void CEngineVGui::UpdateSecondaryProgressBarWithFile( float progress, const char
 
 void CEngineVGui::UpdateSecondaryProgressBar( float progress, const wchar_t *desc )
 {
-	if ( !staticGameUIFuncs )
+	if ( !staticGameUIFuncs || m_bUpdatingProgress )
 		return;
+	CAutoPushPop<bool> updatingProgress( m_bUpdatingProgress, true );
 
 	bool bUpdated = staticGameUIFuncs->UpdateSecondaryProgressBar( progress, desc ? desc : L"" );
 	if ( staticGameUIFuncs->LoadingProgressWantsIsolatedRender( false ) )

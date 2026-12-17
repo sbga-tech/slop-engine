@@ -104,6 +104,11 @@ void CTransitionStatsPanel::PerformLayout( void )
 	if ( m_pLoadingText )
 	{
 		m_pLoadingText->SetVisible( false );
+		// Share the top row with the checkpoint title; keep the spinner at the resource's right edge.
+		int x, y, wide, tall;
+		m_pLoadingText->GetBounds( x, y, wide, tall );
+		const int left = GetWide() / 2;
+		m_pLoadingText->SetBounds( left, y, MAX( 0, x + wide - left ), tall );
 	}
 
 	int iX,iY;
@@ -218,6 +223,22 @@ bool CTransitionStatsPanel::UpdateProgressBar( float progress, const char *statu
 
 	if ( IsActive() )
 	{
+		// Chapter transitions replace the GameUI poster, including its progress bar.
+		if ( m_pLoadingText && statusText && *statusText )
+		{
+			wchar_t status[512] = {};
+			const wchar_t *pText = nullptr;
+			if ( *statusText == '#' )
+				pText = g_pVGuiLocalize->Find( statusText );
+			else
+			{
+				V_UTF8ToUnicode( statusText, status, sizeof( status ) );
+				pText = status;
+			}
+			if ( pText && *pText )
+				m_pLoadingText->SetText( pText, true );
+		}
+
 		static float s_flLastTime = -1.0f;
 		float flTime = Plat_FloatTime();
 		if ( flTime - s_flLastTime > 0.1 )
@@ -409,6 +430,8 @@ void CTransitionStatsPanel::ShowPanel( bool bShow )
 		m_bUpdatedVersusStats = false;
 
 		InvalidateLayout( true );
+		if ( m_pLoadingText )
+			m_pLoadingText->SetText( "#L4D360UI_Loading" );
 
 		SetLoadingBackground( LOADING_BACKGROUND_TRANSITION_STATS );
 

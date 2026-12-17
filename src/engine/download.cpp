@@ -920,6 +920,14 @@ bool DownloadManager::Update()
 	CheckActiveDownload();
 	StartNewDownload();
 
+#ifndef DEDICATED
+	// Report after the download state machine has finished mutating the request.
+	if ( m_activeRequest )
+	{
+		EngineUpdateLoadingProgress( PROGRESS_SIGNONNEW, "#Slop_Loading_DownloadServerFile" );
+	}
+#endif
+
 	return m_activeRequest != NULL;
 }
 

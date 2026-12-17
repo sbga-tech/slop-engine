@@ -2720,6 +2720,7 @@ bool CBaseClientState::SVCMsg_ServerInfo( const CSVCMsg_ServerInfo& msg )
 				if ( mapfile != FILESYSTEM_INVALID_HANDLE )
 				{
 					g_pFileSystem->Close( mapfile );
+					EngineUpdateLoadingProgress( PROGRESS_PROCESSSERVERINFO, "#Slop_Loading_CheckMap" );
 
 					bCrcClientMapValid = CRC_MapFile( &crcClientMap, bspModelName );
 				}
@@ -2806,6 +2807,9 @@ bool CBaseClientState::SVCMsg_ServerInfo( const CSVCMsg_ServerInfo& msg )
 	} // not a relay
 
 	// If we connect to a dedicated server, we need to load up the dictionary file
+#ifndef DEDICATED
+	EngineUpdateLoadingProgress( PROGRESS_DEFAULT, "#Slop_Loading_LoadStringDictionary" );
+#endif
 	CRC32_t crc = CRC32_ConvertFromUnsignedLong( msg.string_table_crc() );
 	if ( !g_pStringTableDictionary->OnLevelLoadStart( bClientHasMap ? m_szLevelNameShort : NULL, &crc ) )
 	{

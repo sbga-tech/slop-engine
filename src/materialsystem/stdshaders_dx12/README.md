@@ -1861,15 +1861,12 @@ never relocated or copied. The upload line in `-dx12stats` reports per-window al
 page creations/trims and current pool buffer bytes, so a steady scene should show `newPages 0` after load-time bursts.
 
 
-Per-pass GPU times: launch with `-dx12stats -dx12statsframes 300 -condebug`; every 300 frames the console log lists the
-GPU frame time and each PIX event's ms/frame. For a live compact view, set `cl_showfps 3`: the normal FPS line is followed
-by the latest approximately 0.5-second inclusive GPU pass timings, emitted in tree order (nested passes are indented),
-plus `GPU total` (the GPU's begin-to-end span of a frame) and `frame` (wall-clock frame time). A frame much longer than
-GPU total is not GPU-bound; frame ≈ CPU + GPU (instead of max) means something serialized them. The overlay's timing
-queries and readbacks stay disabled while `cl_showfps` is below 3 (apart from explicitly requested `-dx12stats`
-captures), so mode 0 adds no overlay timing-collection work. Event timestamps use one batched resolve per submitted
-command list; the remaining cost is GPU-dependent. A representative 1080p RTX 4070S capture measured about 0.2 ms (6%)
-of additional GPU time with mode 3.
+Per-pass GPU times: launch with `-dx12stats -dx12statsframes 300 -condebug` to log GPU frame time and flat PIX
+event totals in ms/frame every 300 frames. On DX12, `cl_showperf 3` shows up to 16 rows for the most expensive named
+passes and their parents, averaged across completed frames in roughly half-second windows. Descriptive names and
+indentation show where the work runs: the same pass under two different parents is shown separately. Timings are
+inclusive, so a parent's time already includes its children. Level 2 also enables GPU timing for the GPU frame
+statistics; levels 0 and 1 do not add overlay timing work. The explicit `-dx12stats` capture is independent.
 
 The `-dx12stats` barriers line also counts per frame what can serialize CPU and GPU: `hardwareFlushes`
 (engine `FlushHardware` submits), `forcedSyncs` (engine `ForceHardwareSync`, normally 1: it waits for the previous frame

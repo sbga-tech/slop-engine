@@ -400,12 +400,13 @@ void ReplayPacket( const PacketHeader &header, void *immediate )
 	case Tag::SyncToken:
 	{
 		const auto &p = Read<Marker>( header );
+		const char *name = p.hasName ? reinterpret_cast<const char *>( &p + 1 ) : nullptr;
 		if ( header.tag == Tag::BeginMarker )
-			context.BeginPIXEvent( p.color, p.name );
+			context.BeginPIXEvent( p.color, name );
 		else if ( header.tag == Tag::SetMarker )
-			context.SetPIXMarker( p.color, p.name );
+			context.SetPIXMarker( p.color, name );
 		else
-			context.SyncToken( p.name );
+			context.SyncToken( name );
 		break;
 	}
 	case Tag::Print:

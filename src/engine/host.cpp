@@ -5932,6 +5932,7 @@ void Host_Changelevel( bool loadfromsavedgame, const char *mapname, char *mapGro
 		EngineVGui()->SetProgressLevelName( mapname );
 	}
 	SCR_BeginLoadingPlaque( mapname );
+	EngineVGui()->UpdateProgressBar( PROGRESS_CHANGELEVEL );
 #endif
 
 	g_pFileSystem->AsyncFinishAll();
@@ -6053,12 +6054,13 @@ void Host_Changelevel( bool loadfromsavedgame, const char *mapname, char *mapGro
 		return;
 	}
 
+	g_ServerGlobalVariables.curtime = sv.GetTime();
 #ifndef DEDICATED
+	audiosourcecache->LevelInit( level );
+	EngineVGui()->UpdateProgressBar( PROGRESS_LEVELINIT );
+
 	if ( loadfromsavedgame )
 	{
-		g_ServerGlobalVariables.curtime = sv.GetTime();
-
-		audiosourcecache->LevelInit( level );
 		g_pServerPluginHandler->LevelInit( level, CM_EntityString(), oldlevel, startspot, true, false );
 
 		sv.SetPaused( true ); // pause until client connects
@@ -6067,10 +6069,6 @@ void Host_Changelevel( bool loadfromsavedgame, const char *mapname, char *mapGro
 	else
 #endif
 	{
-		g_ServerGlobalVariables.curtime = sv.GetTime();
-#if !defined(DEDICATED)
-		audiosourcecache->LevelInit( level );
-#endif
 		g_pServerPluginHandler->LevelInit( level, CM_EntityString(), NULL, NULL, false, false );
 	}
 
@@ -6179,9 +6177,8 @@ bool Host_NewGame( char *mapName, char *mapGroupName, bool loadGame, bool bBackg
 	COM_TimestampedLog( "serverGameDLL->LevelInit" );
 
 #ifndef DEDICATED
-	EngineVGui()->UpdateProgressBar(PROGRESS_LEVELINIT);
-
 	audiosourcecache->LevelInit( mapName );
+	EngineVGui()->UpdateProgressBar( PROGRESS_LEVELINIT );
 #endif
 
 	g_pServerPluginHandler->LevelInit( mapName, CM_EntityString(), pszOldMap, pszLandmark, loadGame, bBackgroundLevel );
