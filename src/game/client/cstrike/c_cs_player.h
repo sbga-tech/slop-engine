@@ -52,7 +52,9 @@ public:
 		return true;
 	}
 
-	virtual int DrawModel( int flags, const RenderableInstance_t &instance );	///< Doesn't actually draw unless we're in third person, since all we want it for is the shadow
+	// The fast path bypasses DrawModel's first-person color-pass exclusion.
+	IClientModelRenderable *GetClientModelRenderable() override { return NULL; }
+	int DrawModel( int flags, const RenderableInstance_t &instance ) override;
 
 	virtual ShadowType_t ShadowCastType( void )
 	{

@@ -376,7 +376,7 @@ struct SunCascadeTargets_t
 SunCascadeTargets_t g_SunCascades;
 const char *const kCascadeTargetNames[3]={ "shadow_cascade_static_main","shadow_cascade_work_main","shadow_cascade_rigid_main" };
 ShadowPage g_StaticSunClean = nullptr, g_StaticSunWork = nullptr;
-// The viewmodel's sun chart (r_shadowmap_viewmodel_self, BuildViewModelSun): one square fitted to the viewmodel's bounds
+// The viewmodel's sun chart (BuildViewModelSun): one square fitted to the viewmodel's bounds
 // and filled whole every frame, so it has no clean layer of its own.
 const int kViewModelSunSize=1024;
 ShadowPage g_ViewModelSun = nullptr;
@@ -1620,6 +1620,7 @@ public:
 	CUtlVector<ShadowPage> leasedTargets;
 	CUtlVector<ShadowMapSceneCaster_t> casters;
 	CUtlVector<ShadowMapSceneCaster_t> selfCasters; // Viewmodel renderables; drawn only into its private charts (DrawViewModelChart).
+	bool excludeLocalBody;
 	Vector selfReceiverMins, selfReceiverMaxs;		// World bounds of the viewmodel receivers (with selfCasters).
 	CUtlVector<ShadowChartCaster_t> localFaceCasters;
 	CUtlVector<int> dynamicFaceDrawOrder;
@@ -2457,6 +2458,9 @@ bool DistributeCasters( CShadowViewData &data )
 	// every caster using exactly the original per-axis intersection predicate.
 	Vector casterMins(FLT_MAX,FLT_MAX,FLT_MAX), casterMaxs(-FLT_MAX,-FLT_MAX,-FLT_MAX);
 	bool validBounds=true;
+	// Filter before building face keys, so a world chart containing the body can't be reused for the weapon.
+	C_BasePlayer *owner = data.kind == SHADOWMAP_VIEW_VIEWMODEL ? C_BasePlayer::GetLocalPlayer() : nullptr;
+	data.excludeLocalBody = owner && !owner->ShouldDrawLocalPlayer();
 	for ( int c=0;c<data.casters.Count();++c )
 	{
 		const ShadowMapSceneCaster_t &caster=data.casters[c];
@@ -2464,6 +2468,13 @@ bool DistributeCasters( CShadowViewData &data )
 		{
 			data.immutableIndices.AddToTail(c);
 			continue;
+		}
+		if ( data.excludeLocalBody && !caster.staticProp )
+		{
+			IClientUnknown *unknown = caster.renderable->GetIClientUnknown();
+			C_BaseEntity *entity = unknown ? unknown->GetBaseEntity() : nullptr;
+			if ( entity && ( entity == owner || entity->GetRootMoveParent() == owner ) )
+				continue;
 		}
 		data.dynamicIndices.AddToTail(c);
 		validBounds=validBounds && caster.mins.IsValid() && caster.maxs.IsValid();
@@ -2602,7 +2613,7 @@ uint64 ShadowLevelBytes( int level )
 {
 	const ShadowMapResolution_t &r=kShadowResolution[level];
 	const uint64 atlas=uint64(r.atlas)*r.atlas, sun=uint64(r.sun)*r.sun, local=uint64(r.local)*r.local;
-	const uint64 viewModel=r_shadowmap_viewmodel_self.GetBool() ? uint64(kViewModelSunSize)*kViewModelSunSize : 0;
+	const uint64 viewModel=uint64(kViewModelSunSize)*kViewModelSunSize;
 	const uint64 workSide = WorkPageSide( r.local, BandSlotSize( r ), 48 );
 	const uint64 workPage=workSide*workSide;
 	const uint64 staticAtlas=uint64(kStaticAtlasWidth)*kStaticAtlasHeight;
@@ -4186,11 +4197,8 @@ void SunProjection( float lo, float hi, const Vector &snapped, float nominalRadi
 	}
 	SetupLightView(setup,origin,travel,basisY,projection,depth[0],depth[1],S,true,rendered,1);
 }
-// Viewmodel private charts. A chart the viewmodel reads starts from its clean depth (world and static props); every
-// dynamic caster that can shadow the viewmodel is drawn again in the viewmodel depth view, then the viewmodel. In that
-// view the first-person shadow body stands in without the arms and the world weapon the viewmodel itself shows
-// (C_TerrorFirstPersonBody::ROLE_VIEWMODEL_SHADOW): their low-poly copies, posed by third-person animation, would cut
-// the viewmodel into facets. The rest of the body, other players, props and the viewmodel itself still shadow it.
+// The viewmodel starts from clean world depth. Redraw dynamic casters without the local body and its
+// attachments, then optionally add the viewmodel's own arms and weapon.
 static bool s_bInViewModelDepthView=false;
 void DrawViewModelChart( CShadowViewData &data, ShadowPage target, int x, int y, int size, const CViewSetup &lightView,
 	const ShadowCasterVolume_t &volume, ShadowMapDepthFootprint_t *footprint = NULL, CShadowMapRopeFootprint *ropeFootprint = NULL )
@@ -4215,16 +4223,17 @@ void DrawViewModelChart( CShadowViewData &data, ShadowPage target, int x, int y,
 		++g_FrameDepthRenders; ++data.stats.depthRenders; ++data.stats.dynamicRedraws;
 		ViewRender_DrawShadowMapScene(scene);
 	}
-	scene.casters=&data.selfCasters; scene.candidateIndices=NULL; scene.candidateFirst=0; scene.candidateCount=0;
-	scene.overlayRopeFootprint=NULL;
-	scene.drawDetail=false; scene.instanceCasters=r_shadowmap_instancing.GetBool();
-	++g_FrameDepthRenders; ++data.stats.depthRenders; ++data.stats.dynamicRedraws;
-	ViewRender_DrawShadowMapScene(scene);
+	if ( data.selfCasters.Count() )
+	{
+		scene.casters=&data.selfCasters; scene.candidateIndices=NULL; scene.candidateFirst=0; scene.candidateCount=0;
+		scene.overlayRopeFootprint=NULL;
+		scene.drawDetail=false; scene.instanceCasters=r_shadowmap_instancing.GetBool();
+		++g_FrameDepthRenders; ++data.stats.depthRenders; ++data.stats.dynamicRedraws;
+		ViewRender_DrawShadowMapScene(scene);
+	}
 	s_bInViewModelDepthView=false;
 }
-// Clean layer of a viewmodel chart of a local light (AddViewModelSelfLocals): the world, the static props in
-// data.viewModelCasters and fixed detail, in the viewmodel depth view.
-// Sun shadow of the viewmodel (r_shadowmap_viewmodel_self): one kViewModelSunSize chart fitted to the viewmodel's bounds
+// Sun shadow of the viewmodel: one kViewModelSunSize chart fitted to the viewmodel's bounds
 // along the sun. The world and static props come from the main view's first cascade: the chart takes that cascade's sun
 // basis and depth range, so the cascade's clean layer is resampled into it without a depth remap, and their shadow on
 // the weapon keeps the main view's texel size. Over it go every dynamic caster of the column, in the viewmodel depth
@@ -4267,10 +4276,10 @@ bool BuildViewModelSun( CShadowViewData &data, const Vector &travel, const Vecto
 	float receiverFar=-FLT_MAX;
 	for ( int c=0;c<8;++c ) receiverFar=MAX(receiverFar,DotProduct(BoxCorner(data.selfReceiverMins,data.selfReceiverMaxs,c),travel));
 	data.viewModelCasters.RemoveAll();
-	for ( int c=0;c<data.casters.Count();++c )
+	for ( int c : data.dynamicIndices )
 	{
 		const ShadowMapSceneCaster_t &caster=data.casters[c];
-		if ( caster.immutable || !SunBoxOverlapsSquare(caster,snapped,halfExtent,basisX,basisY) ) continue;
+		if ( !SunBoxOverlapsSquare(caster,snapped,halfExtent,basisX,basisY) ) continue;
 		float nearest=FLT_MAX;
 		for ( int k=0;k<8;++k ) nearest=MIN(nearest,DotProduct(BoxCorner(caster.mins,caster.maxs,k),travel));
 		if ( nearest<=receiverFar ) data.viewModelCasters.AddToTail(c);
@@ -4304,19 +4313,6 @@ bool BuildViewModelSun( CShadowViewData &data, const Vector &travel, const Vecto
 	data.packet.cascadeAtlasTarget=g_ViewModelSun; constants.cShadowView1[3]|=DX12_SHADOW_VIEW_CSM_VALID;
 	return true;
 }
-// Local lights, as CS:GO fits its viewmodel cascade (c_env_cascade_light.cpp: one cascade a few units deep around the
-// camera, holding the world, renderables and the viewmodel): the r_shadowmap_viewmodel_lights brightest shadowed lights
-// at the viewmodel each get a perspective chart from the emitter enclosing a sphere around the eye that holds every
-// viewmodel receiver plus a margin, r_shadowmap_viewmodel_resolution texels across. Turning the camera keeps the
-// receivers inside that sphere, so its clean layer (world, static props, fixed detail) is redrawn only when the eye
-// walks out of the margin, the light moves or static content changes; every frame the work slot is the clean layer
-// plus the moving casters and the viewmodel. The packet's record of that light becomes this one face, so the viewmodel
-// does not read the shared charts: their texels are far coarser than the weapon, and the first-person body's low-poly
-// proxy in them would cut the viewmodel into facets. The other lights, and one whose emitter is inside the sphere, keep
-// the shared charts. Runs after the page leases; the work target is appended as one more packet page.
-// Unshadowed direct light of a record at a point, for ranking only: falloff, hard cutoffs and the spot cone.
-// Fits a slot's perspective chart from the emitter around the sphere (center, radius); false when the emitter is too
-// close to it for a frustum.
 bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector &forward )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::BuildSun", "Shadowmaps" );
@@ -4409,8 +4405,8 @@ bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector 
 	{
 		const MainSunCascades_t &main=g_MainSunCascades;
 		if ( main.frame!=gpGlobals->framecount || !main.target ) return true;
-		// Self-shadowing needs texels of a fraction of a unit; the main charts give the whole weapon a few texels.
-		if ( data.selfCasters.Count() && r_shadowmap_viewmodel_self.GetBool() )
+		// The main cascades contain the body even when viewmodel self-shadowing is off.
+		if ( data.excludeLocalBody || data.selfCasters.Count() )
 		{
 			if ( BuildViewModelSun(data,travel,basisX,basisY) ) return true;
 			if ( ShadowWorkFailed() ) return false;
@@ -5800,7 +5796,8 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	if ( viewModel )
 	{
 		data->selfReceiverMins=viewModel->receiverMins; data->selfReceiverMaxs=viewModel->receiverMaxs;
-		for ( int i=0;i<viewModel->casterCount;++i )
+		const int casterCount = r_shadowmap_viewmodel_self.GetBool() ? viewModel->casterCount : 0;
+		for ( int i=0;i<casterCount;++i )
 		{
 			ShadowMapSceneCaster_t &caster=data->selfCasters[data->selfCasters.AddToTail()];
 			caster.renderable=viewModel->casters[i]; caster.renderable->GetRenderBoundsWorldspace(caster.mins,caster.maxs);

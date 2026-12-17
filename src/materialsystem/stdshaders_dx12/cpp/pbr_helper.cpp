@@ -334,10 +334,9 @@ PBRState Evaluate( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_
 			s.phong |= 8;
 		if ( !v.infected && IsTextureSet( v.lightWarp, params ) )
 			s.phong |= 16;
-		// The legacy Phong shader masks its cubemap with base alpha by default,
-		// even without $basealphaenvmapmask. An unmasked cubemap can wash out
-		// the diffuse texture on both the viewmodel and the world model.
-		if ( s.hasEnvmap && s.hasBase && s.envmapMask == 0 )
+		// Legacy Phong defaults to masking reflections with base alpha. Don't take that channel
+		// away from glass or cutouts: mask mode 2 makes the pixel shader skip base opacity.
+		if ( s.hasEnvmap && s.hasBase && s.envmapMask == 0 && !pShader->TextureIsTranslucent( v.base, true ) )
 			s.envmapMask = 2;
 	}
 	s.glossFromMask = !s.explicitRoughness && s.envmapMask != 0 && ( s.phong & 1 ) == 0 &&

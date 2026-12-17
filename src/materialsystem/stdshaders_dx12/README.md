@@ -647,32 +647,14 @@ Shadow depth targets are retained by physical owner rather than duplicated for e
 pooled receiver packet. One shared static-sun work target (with a clean companion
 only when oriented detail needs an overlay) and one cascade atlas pair serve the main
 packet pool; unshadowed monitor, reflection and sky receivers allocate no sun targets.
-The viewmodel receiver view samples the main view's cascades of the same frame (same
-eye and forward, a projection inside the main one, so its receivers lie inside those
-charts; one outside their cores falls back to the static sun map): it copies the
-published fade, depth bias, matrices, depth records and rectangles and leases the main atlas.
-The viewmodel is no caster of the main view's charts, so it never shadows the world (the third-person body already
-does). `r_shadowmap_viewmodel_self` (archived, default 1) gives it sun self-shadowing instead: in the main charts the
-whole weapon covers about ten texels (c1m2, low tier), so the viewmodel view renders one 1024-texel chart of its own
-(`shadow_cascade_viewmodel`, `BuildViewModelSun`), fitted to the viewmodel's bounds along the sun and published in
-every cascade entry, as CS:GO's viewmodel cascade is, with CS:GO's viewmodel depth bias. It keeps no clean layer:
-every frame the main view's first cascade, whose sun basis and depth range the chart shares, is resampled into it
-from that cascade's clean layer
-(`shadow_depth_resample_ps51`, bilinear, no depth remap), so the world's shadow on the weapon has the main view's
-texel size and no world is drawn: 4 MiB instead of the earlier 4 x 16 MiB at High. A frame without viewmodel casters
-samples the main cascades. `AddViewModelSelfLocals` builds a private chart for every realtime local-light chart face
-the viewmodel receivers project into: one `local` slot each in `shadow_local_viewmodel_self` (four slots wide, grown
-by whole rows), appended to the packet as one more local page, with the face record re-pointed at the slot; its work
-slot restores from its retained clean layer (world and static props) only the texels the previous frame drew. Over
-that base `DrawViewModelChart` redraws the dynamic casters near the viewmodel (sun: the column through it along
-the sun; local: the box spanned by the emitter and the receivers, both widened by the filter reach) in the viewmodel
-depth view (`ShadowMapsDX12_InViewModelDepthView`) and draws the opaque studio viewmodels (weapon, arms) with the
-chart's light view. In that view the first-person shadow
-body is replaced by a copy with the arms collapsed and no world weapon (`C_TerrorFirstPersonBody::ROLE_VIEWMODEL_SHADOW`,
-bones in `cl_fp_self_shadow_viewmodel_hide_bones`): the shared charts' low-poly third-person arms and weapon, posed
-differently from the viewmodel, cut it into triangles under a wall lamp (c8m1). Head, torso, other players, props and
-the viewmodel itself still shadow it. No cached chart ever holds viewmodel depth, and the flashlight keeps its
-world-only map.
+In first person, `cl_fp_self_shadow` (default 1) lets the local player's full body and held world weapon cast
+onto the scene. They never cast into their own flashlight. The viewmodel receiver excludes the local body and
+its attachments before local-light chart reuse is decided, so other players and props still shadow the weapon.
+The viewmodel never casts onto the world.
+
+The viewmodel's private sun chart (`shadow_cascade_viewmodel`, 1024 texels across) resamples the main view's
+first **clean** cascade, then draws the remaining dynamic casters. `r_shadowmap_viewmodel_self` (default 1)
+adds the viewmodel's own arms and weapon to that chart. Turning it off does not bring back the body shadow.
 
 Video memory. Every committed render, depth and UAV target is created with `D3D12_RESIDENCY_PRIORITY_HIGH`
 (`CreateCommittedResourceDX12`); textures and buffers keep the default NORMAL. Over the OS budget Windows moves this
@@ -1168,6 +1150,9 @@ Material shaders (`cpp/pbr_dx12.cpp`, the `PBR_*` adapters at the end of `cpp/li
 | `PBR_LightmappedGeneric`, `PBR_VertexLitGeneric`, `PBR_WorldVertexTransition`, `PBR_Skin` (fallback to VertexLitGeneric) | the original shader's parameters, always drawn with PBR |
 | `PBR_Infected` (`cpp/pbr_dx12.cpp`; the L4D2 game shader `Infected_DX9` falls back to it under the PBR route, except depth-only `$rttshadowbuild` materials) | the Infected parameters: palette variation (`$basetexture` mask sheet, `$gradienttexture` rows from the actor proxies, blood pattern quadrant), `$bloodcolor`/`$bloodmaskrange`, `$detail` dirt, `$burning`/`$burndetailtexture`, wound cutouts (`$wounded`, the per-instance wound packets, `$woundcutouttexture`), `$eyeglow`, and the `$disablevariation` path (`$bumpmap`, `$shinyblood`) |
 | `PBR_EyeRefract` (`cpp/pbr_dx12.cpp`; `EyeRefract` falls back to it under the PBR route, except `$intro`, `$spheretexkillcombo`, `$lightwarptexture` and cloak / emissive-blend materials) | the EyeRefract parameters: `$iris`/`$irisframe`, `$corneatexture`, `$ambientoccltexture`/`$ambientocclcolor`, `$envmap` (the authored eye reflection cube), `$dilation`, `$glossiness`, `$parallaxstrength`, `$corneabumpstrength`, `$eyeballradius`, `$raytracesphere`, and studiorender's per-draw `$eyeorigin`/`$irisu`/`$irisv` |
+
+On Phong models, glass and cutouts keep their base texture alpha for opacity. The implicit cubemap mask only
+uses that channel when the material does not need it for coverage.
 
 `PBR` maps the L4N contract onto `DrawPBR` for both world brushes (no `$model`) and studio models (`$model 1`):
 

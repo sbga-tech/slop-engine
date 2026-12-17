@@ -70,6 +70,7 @@
 #include "clientterrorplayer.h"
 #include "c_func_elevator.h"
 #include "addonmodel.h"
+#include "shadowmaps_dx12.h"
 
 // NOTE: This has to be the last file included!
 #include "tier0/memdbgon.h"
@@ -116,16 +117,17 @@ extern ConVar mp_playerid_hold;
 
 ConVar ZombieBoomerGibs( "z_boomer_gibs", "0", FCVAR_CHEAT );
 
+static ConVar cl_fp_self_shadow( "cl_fp_self_shadow", "1", FCVAR_ARCHIVE,
+	"Cast the first-person player's body and held weapon onto the world." );
+
 int C_ShadowWeapon::DrawModel( int flags, const RenderableInstance_t &instance )
 {
-	if ( input->CAM_IsThirdPerson() || C_TerrorPlayer::GetLocalTerrorPlayer()->IsInThirdPersonView() )
-	{
-		return BaseClass::DrawModel( flags, instance );
-	}
-	else
-	{
-        return 0;
-	}
+	C_TerrorPlayer *player = C_TerrorPlayer::GetLocalTerrorPlayer();
+	if ( !player || ( !player->ShouldDrawLocalPlayer() &&
+		!( ( flags & STUDIO_SHADOWDEPTHTEXTURE ) && ShadowMapsDX12_InFeatureDepthView() ) ) )
+		return 0;
+
+	return BaseClass::DrawModel( flags, instance );
 }
 
 // -------------------------------------------------------------------------------- //
@@ -1517,7 +1519,17 @@ void C_ShadowWeapon::OnNewParticleEffect( const char *pszParticleName, CNewParti
 //--------------------------------------------------------------------------------------------------------
 bool C_ShadowWeapon::Simulate( void )
 {
-	if ( m_weaponID == WEAPON_MOLOTOV )
+	// In first person the viewmodel already supplies the flame or fuse.
+	C_TerrorPlayer *player = C_TerrorPlayer::GetLocalTerrorPlayer();
+	if ( !player || !player->ShouldDrawLocalPlayer() )
+	{
+		if ( m_particleEffect.IsValid() )
+		{
+			m_particleEffect->StopEmission();
+			m_particleEffect = NULL;
+		}
+	}
+	else if ( m_weaponID == WEAPON_MOLOTOV )
 	{
 		if ( !m_particleEffect.IsValid() )
 		{
@@ -1553,10 +1565,11 @@ void C_CSPlayer::UpdateShadowWeapon( void )
 	{
 		ACTIVE_SPLITSCREEN_PLAYER_GUARD_ENT( this );
 
-		if ( !input->CAM_IsThirdPerson() && !IsInThirdPersonView() )
+		if ( !ShouldDrawLocalPlayer() &&
+			( !cl_fp_self_shadow.GetBool() || !ShadowMapsDX12_ShadowsEnabled() || !IsAlive() || IsGhost() ) )
 		{
 			UTIL_Remove( m_shadowWeaponModel.Get() );
-			return; // TERROR: no shadow weapons
+			return;
 		}
 
 		C_WeaponCSBase *activeWeapon = GetActiveCSWeapon();
@@ -2361,6 +2374,10 @@ int C_CSPlayer::DrawModel( int flags, const RenderableInstance_t &instance )
 		{
 			return IsAlive();
 		}
+
+		if ( ( flags & STUDIO_SHADOWDEPTHTEXTURE ) && ShadowMapsDX12_InFeatureDepthView() &&
+			cl_fp_self_shadow.GetBool() && IsAlive() && !IsGhost() )
+			return BaseClass::DrawModel( flags, instance );
 
 		// TERROR: allow dead players to draw for survivor rescue
 		if ( !IsAlive() && (ToTerrorPlayer(this))->GetSurvivorRescue() )
