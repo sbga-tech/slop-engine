@@ -1646,6 +1646,9 @@ void CMDLCache::UnserializeVCollide( MDLHandle_t handle, bool bUseAsync, bool sy
 					if ( !(pData->m_nFlags & STUDIODATA_FLAGS_VCOLLISION_LOADED) )
 					{
 						UnserializeVCollide( sharedHandle, bUseAsync, synchronousLoad );
+						// Don't cache a missing local .phy while shared collision is still loading.
+						if ( bUseAsync && !synchronousLoad && !( pData->m_nFlags & STUDIODATA_FLAGS_VCOLLISION_LOADED ) )
+							return;
 					}
 					if ( pData->m_pVCollide != NULL )
 					{
@@ -4053,6 +4056,14 @@ int CMDLCache::ProcessPendingAsync( intp iAsync )
 	AsyncInfo_t info = *pInfo;
 	pInfo = &info;
 	ClearAsync( pInfo->hModel, pInfo->type, pInfo->iAnimBlock );
+
+	// A .phy is optional. Cache its absence just like the queued loader does, or every trace reopens it.
+	if ( pInfo->type == MDLCACHE_VCOLLIDE && status == FSASYNC_ERR_FILEOPEN )
+	{
+		CMDLCacheData cacheData( MDLCACHE_VCOLLIDE, CMDLCacheData::ALLOC_MALLOC );
+		ProcessDataIntoCache( pInfo->hModel, cacheData );
+		return 1;
+	}
 
 	if( m_bFileNotFoundAllowed && status == FSASYNC_ERR_FILEOPEN )
 	{
