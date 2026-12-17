@@ -66,6 +66,36 @@ struct VtfInfo_t
 	int m_nCompressionMethod = 0;
 };
 
+enum VtfCodec_t
+{
+	VTF_CODEC_RAW,
+	VTF_CODEC_DEFLATE,
+	VTF_CODEC_ZSTD,
+};
+
+// File range and decoded size of one mip of a single-image (one frame, one face) VTF.
+struct VtfStreamMip_t
+{
+	uint32_t m_nFileOffset;
+	uint32_t m_nEncodedBytes;
+	uint32_t m_nDecodedBytes;
+};
+
+// Enough of a single-image VTF to read and decode any mip later without the header. Mips are stored smallest
+// first, so mips [a, b) occupy one contiguous file range from mip b - 1 to the end of mip a.
+struct VtfStreamLayout_t
+{
+	int m_nCodec;
+	int m_nMipCount;
+	VtfStreamMip_t m_Mips[16];
+};
+
+// ParseHeader's result when the header or a non-image resource lies past the bytes supplied.
+extern const char *const kVtfNeedMoreBytes;
+
+// Decodes one encoded mip chunk of a stream layout. False on a corrupt chunk.
+bool DecodeVtfChunk( int nCodec, const void *pSrc, size_t nSrc, void *pDst, size_t nDst );
+
 class CVtfReader
 {
 public:
@@ -77,13 +107,23 @@ public:
 	// Keep pData alive until Reset, the next Load, or destruction. Returns null on success or a static
 	// diagnostic on failure. A failed load leaves no texture; the texture manager owns reporting and fallback.
 	const char *Load( const void *pData, size_t nSize );
+	// Parses the header and resources from the first nSize bytes of a file of nFileSize bytes; image data may be
+	// absent. On kVtfNeedMoreBytes, HeaderBytes() is the prefix to read before parsing again.
+	const char *ParseHeader( const void *pData, size_t nSize, size_t nFileSize );
+	// After ParseHeader: decodes mips nFirstMip and smaller; the buffer must hold PrefixBytes( nFirstMip ).
+	const char *DecodeFrom( int nFirstMip );
+	size_t HeaderBytes() const { return m_nHeaderBytes; }
+	size_t PrefixBytes( int nFirstMip ) const;
+	// False for animated, cube or 7-face images and files above 2 GiB.
+	bool GetStreamLayout( VtfStreamLayout_t &layout ) const;
 	void Reset();
 
 	const VtfInfo_t &GetInfo() const { return m_Info; }
 
 	VtfBytes_t GetThumbnail() const { return m_Thumbnail; }
 
-	// Mip zero is full size. Each view includes all depth slices of that mip/frame/face.
+	// Mip zero is full size. Each view includes all depth slices of that mip/frame/face. Mips finer than the
+	// decoded range are empty.
 	VtfBytes_t GetImage( int nMip, int nFrame, int nFace ) const;
 
 	int GetResourceCount() const { return m_nResourceCount; }
@@ -97,16 +137,25 @@ private:
 
 	struct Mip_t
 	{
-		size_t m_nOffset;
+		size_t m_nOffset; // decoded, from the smallest mip
 		size_t m_nImageBytes;
+		size_t m_nEncodedOffset; // from the image chunk's start; every frame/face of the mip
+		size_t m_nEncodedBytes;
 	};
 
-	const char *Parse( VtfBytes_t file );
-	bool ParseResources( VtfBytes_t file, size_t nHeaderSize );
-	const char *Decompress( VtfBytes_t image, VtfBytes_t axc, size_t nDecodedBytes );
+	const char *Parse();
+	const char *ParseResources( size_t nHeaderSize );
+	const char *ParseCompression( VtfBytes_t axc, int nImagesPerMip );
 
 	VtfInfo_t m_Info;
 	VtfBytes_t m_Thumbnail;
+	VtfBytes_t m_File;
+	size_t m_nFileSize = 0;
+	size_t m_nImageOffset = 0, m_nImageSpan = 0;
+	size_t m_nHeaderBytes = 0;
+	const unsigned char *m_pChunkLengths = nullptr;
+	int m_nCodec = VTF_CODEC_RAW;
+	int m_nFirstMip = 0;
 	const unsigned char *m_pImage = nullptr;
 	unsigned char *m_pDecoded = nullptr;
 	Mip_t m_Mips[kMaxMipCount];

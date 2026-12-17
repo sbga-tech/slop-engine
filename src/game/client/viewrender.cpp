@@ -1559,6 +1559,10 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel )
 	CViewSetup viewModelSetup = ViewModelViewSetup( view );
 
 	render->Push3DView( pRenderContext, viewModelSetup, 0, NULL, GetFrustum() );
+	// Everything the viewmodel pass binds streams to full resolution first and is never shrunk for the budget.
+	IMatRenderContextDX12 *pStreamingPin = ScreenSpaceDX12_NativeContext( pRenderContext );
+	if ( pStreamingPin )
+		pStreamingPin->SetTextureStreamingPin( true );
 	CShadowMapReceiverScope shadowScope;
 
 #ifdef PORTAL //the depth range hack doesn't work well enough for the portal mod (and messing with the depth hack values makes some models draw incorrectly)
@@ -1727,6 +1731,8 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel )
 		pRenderContext->DepthRange( depthmin, depthmax );
 
 	shadowScope.Finish();
+	if ( pStreamingPin )
+		pStreamingPin->SetTextureStreamingPin( false );
 	render->PopView( pRenderContext, GetFrustum() );
 
 	// Restore the matrices

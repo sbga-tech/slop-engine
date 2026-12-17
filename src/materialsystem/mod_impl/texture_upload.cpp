@@ -414,10 +414,9 @@ void SetTextureSampler( const TextureState &state, ShaderAPITextureHandle_t hand
 	g_pShaderAPI->TexMagFilter( mag );
 }
 
-bool UploadFileTexture( CTexture &texture, const CVtfReader &reader )
+// Header fields every file upload keeps, streamed or whole.
+static void StoreFileInfo( TextureState &state, const VtfInfo_t &info )
 {
-	auto &state = TextureAccess::Data( texture );
-	const VtfInfo_t &info = reader.GetInfo();
 	state.m_Mapping = { info.m_nWidth, info.m_nHeight, info.m_nDepth };
 	state.m_Flags = info.m_nFlags | state.m_CreationFlags;
 	state.m_Flags &= ~( TEXTUREFLAGS_PROCEDURAL | TEXTUREFLAGS_RENDERTARGET | TEXTUREFLAGS_DEPTHRENDERTARGET );
@@ -425,13 +424,133 @@ bool UploadFileTexture( CTexture &texture, const CVtfReader &reader )
 	state.m_Frames = info.m_nFrameCount;
 	state.m_AuthoredMips = info.m_nMipCount;
 	state.m_AuthoredFaces = info.m_nFaceCount;
+}
+
+// Reads the VTF header, then the coarse prefix of a streamed texture or the whole file of any other, and decodes
+// what was read. coarseTop is the first resident mip of a streamed texture, or -1.
+static const char *ReadFileTexture( TextureState &state, const char *filename, CUtlBuffer &bytes, CVtfReader &reader,
+    int &coarseTop )
+{
+	coarseTop = -1;
+	// Map-owned files arrive whole from the engine and load whole.
+	if ( ReadMapFile( filename, bytes ) )
+		return reader.Load( bytes.Base(), bytes.TellMaxPut() );
+	FileHandle_t file = g_pFullFileSystem->Open( filename, "rb" );
+	if ( !file )
+		return "not found";
+	const size_t fileSize = g_pFullFileSystem->Size( file );
+	size_t have = 0;
+	bool readOk = fileSize <= INT_MAX;
+	const auto readTo = [&]( size_t end )
+	{
+		end = Min( end, fileSize );
+		if ( !readOk || end <= have )
+			return;
+		bytes.EnsureCapacity( static_cast<int>( end ) );
+		const int count = static_cast<int>( end - have );
+		readOk = g_pFullFileSystem->Read( static_cast<byte *>( bytes.Base() ) + have, count, file ) == count;
+		have = end;
+	};
+	constexpr size_t kHeaderGuess = 16 * 1024;
+	readTo( TextureStreamingEnabled() ? kHeaderGuess : fileSize );
+	const char *error = readOk ? reader.ParseHeader( bytes.Base(), have, fileSize ) : "read failed";
+	while ( error == kVtfNeedMoreBytes && readOk && have < fileSize && reader.HeaderBytes() > have )
+	{
+		readTo( reader.HeaderBytes() );
+		error = readOk ? reader.ParseHeader( bytes.Base(), have, fileSize ) : "read failed";
+	}
+	if ( !error )
+	{
+		StoreFileInfo( state, reader.GetInfo() );
+		int top = -1;
+		const bool streamed = SelectStreamedRange( state, reader, top );
+		readTo( streamed ? reader.PrefixBytes( top ) : fileSize );
+		// The buffer may have moved; parse the same bytes again.
+		error = readOk ? reader.ParseHeader( bytes.Base(), have, fileSize ) : "read failed";
+		if ( !error )
+			error = reader.DecodeFrom( streamed ? top : 0 );
+		if ( !error && streamed )
+			coarseTop = top;
+	}
+	g_pFullFileSystem->Close( file );
+	return error == kVtfNeedMoreBytes ? "truncated header" : error;
+}
+
+bool SelectStreamedRange( const TextureState &state, const CVtfReader &reader, int &coarseTop )
+{
+	const VtfInfo_t &info = reader.GetInfo();
+	VtfStreamLayout_t layout;
+	if ( !TextureStreamingEnabled() || !g_pShaderDevice->IsUsingGraphics() || !HasTextureBackend() ||
+	    state.m_DimensionLimit == 0 || info.m_nDepth != 1 ||
+	    ( state.m_Flags & ( TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_ENVMAP | TEXTUREFLAGS_VERTEXTEXTURE ) ) ||
+	    !reader.GetStreamLayout( layout ) )
+		return false;
+	// UI and cube maps always load whole. Vertex textures are bound where no bind stamp is taken.
+	const char *group = state.m_Group.Get();
+	if ( !V_strcmp( group, TEXTURE_GROUP_VGUI ) || !V_strcmp( group, TEXTURE_GROUP_CUBE_MAP ) ||
+	    !V_strcmp( group, TEXTURE_GROUP_SKYBOX ) )
+		return false;
+	// Streamed mips upload unconverted.
+	const bool filter = !( state.m_Flags & TEXTUREFLAGS_POINTSAMPLE );
+	if ( g_pShaderAPI->GetNearestSupportedFormat( info.m_Format, filter ) != info.m_Format ||
+	    ( info.m_Format == IMAGE_FORMAT_RGBA16161616F && HardwareCaps().GetHDRType() == HDR_TYPE_INTEGER ) )
+		return false;
+	// Keep at least a 64-texel top and two mips resident, so the sampler's mip filtering never changes.
+	const int top = MipSkip( state, &reader );
+	int floor = top;
+	while ( floor + 1 < info.m_nMipCount && Max( info.m_nWidth >> ( floor + 1 ), info.m_nHeight >> ( floor + 1 ) ) >= 64 )
+		++floor;
+	coarseTop = Min( Min( top + kStreamingStartMipmap, floor ), info.m_nMipCount - 2 );
+	return coarseTop > top;
+}
+
+bool UploadStreamedTexture( CTexture &texture, const CVtfReader &reader, int coarseTop )
+{
+	auto &state = TextureAccess::Data( texture );
+	const VtfInfo_t &info = reader.GetInfo();
+	ReleaseTextureStorage( state );
+	state.m_Streamed = false;
+	state.m_StreamTop = MipSkip( state, &reader );
+	state.m_CoarseTop = coarseTop;
+	state.m_PendingTop = -1;
+	state.m_StreamFailed = 0;
+	reader.GetStreamLayout( state.m_Layout );
+	StoreFileMetadata( state, reader );
+	shaderapidx12::StreamedMipDX12 mips[16];
+	for ( int mip = coarseTop; mip < info.m_nMipCount; ++mip )
+	{
+		const VtfBytes_t image = reader.GetImage( mip, 0, 0 );
+		mips[mip - coarseTop] = { image.m_pData, static_cast<uint32>( image.m_nSize ) };
+	}
+	const auto handle = TextureBackend().CreateStreamedTexture( info.m_nWidth, info.m_nHeight, info.m_nMipCount,
+	    info.m_Format, CreationFlags( state.m_Flags, state.m_RuntimeFlags, true ), coarseTop, mips,
+	    state.m_BindStamps, state.m_Name.Get(), state.m_Group.Get() );
+	if ( !handle )
+	{
+		WarnTexture( state, "could not allocate image storage" );
+		return false;
+	}
+	state.m_Format = info.m_Format;
+	state.m_Handles.AddToTail( handle );
+	state.m_Streamed = true;
+	state.m_MipBias = coarseTop;
+	state.m_Actual = MipExtent( state.m_Mapping, coarseTop );
+	state.m_Mips = info.m_nMipCount - coarseTop;
+	SetTextureSampler( state, handle );
+	TrackStreaming( texture );
+	return true;
+}
+
+bool UploadFileTexture( CTexture &texture, const CVtfReader &reader )
+{
+	auto &state = TextureAccess::Data( texture );
+	const VtfInfo_t &info = reader.GetInfo();
+	StoreFileInfo( state, info );
+	state.m_Streamed = false;
 	const bool cube = texture.IsCubeMap();
 	const bool mipmapped = !( state.m_Flags & TEXTUREFLAGS_NOMIP ) &&
 	    ( !cube || HardwareCaps().SupportsMipmappedCubemaps() );
-	const int streamSkip = ( state.m_RuntimeFlags & kTextureStreamable ) == kTextureStreamableCoarse ?
-	    kStreamingStartMipmap :
-	    0;
-	const auto range = SelectVtfUpload( info, MipSkip( state ) + streamSkip, mipmapped, cube );
+	const auto range = SelectVtfUpload( info, MipSkip( state ), mipmapped, cube );
 	state.m_MipBias = range.firstMip;
 	state.m_Actual = MipExtent( state.m_Mapping, state.m_MipBias );
 	state.m_Mips = range.mipCount;
@@ -508,12 +627,12 @@ bool DownloadTextureNow( CTexture &texture, Rect_t *rect, uint32 flags )
 		TextureFilename( texture, filename, sizeof( filename ) );
 		CUtlBuffer bytes;
 		CVtfReader reader;
-		if ( !ReadMapFile( filename, bytes ) && !g_pFullFileSystem->ReadFile( filename, nullptr, bytes ) )
-			WarnTexture( state, "not found" );
-		else if ( const char *error = reader.Load( bytes.Base(), bytes.TellMaxPut() ) )
+		int coarseTop;
+		if ( const char *error = ReadFileTexture( state, filename, bytes, reader, coarseTop ) )
 			WarnTexture( state, error );
 		else
-			ok = UploadFileTexture( texture, reader );
+			ok = coarseTop >= 0 ? UploadStreamedTexture( texture, reader, coarseTop ) :
+			                      UploadFileTexture( texture, reader );
 		break;
 	}
 	case TextureState::Source::Lightmap:

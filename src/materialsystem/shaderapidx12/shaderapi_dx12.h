@@ -206,6 +206,13 @@ public:
 	void SceneInputsChanged() override { ++m_nSceneInputRevision; }
 
 	void DrawIndexedIndirect( IComputeBuffer *arguments, uint32 byteOffset, const ComputeBufferView &instances ) override;
+	ShaderAPITextureHandle_t CreateStreamedTexture( int width, int height, int fileMips, ImageFormat format, int flags,
+	    int firstMip, const StreamedMipDX12 *mips, volatile int32 *bindStamps, const char *name,
+	    const char *group ) override;
+	bool ApplyStreamedResidency( ShaderAPITextureHandle_t handle, int firstMip, const StreamedMipDX12 *mips,
+	    int count ) override;
+	bool QueryTextureStreamingMemory( uint64 &usage, uint64 &budget, uint64 &streamed ) override;
+	void SetTextureStreamingBindState( int tick, bool pinned ) override;
 
 	void SetComputeShaderIndex( int dynamicIndex ) override;
 	void BindComputeTexture( uint32 slot, bool uav, ITexture *texture, const TextureViewDX12 &view ) override;
@@ -617,7 +624,13 @@ public:
 		uint32 highresPage = 0xffffffffu;
 		uint64 highresLayoutGeneration = 0;
 		int width = 0, height = 0, depth = 1, mipLevels = 1, copies = 1;
+		// Authored mip that is resident mip 0: the low-tier top-mip trim, or a streamed texture's resident top.
 		int firstSourceMip = 0;
+		// Streamed textures (kTextureCreateStreamed): the file's mip 0 extent and chain length, and committed bytes.
+		int streamWidth = 0, streamHeight = 0, streamMips = 0;
+		uint64 streamedBytes = 0;
+		// Streamed textures: the material system's bind stamps, written by BindTexture (see SetTextureStreamingBindState).
+		volatile int32 *bindStamps = nullptr;
 		int currentCopy = 0;
 		bool switchNeeded = false;
 		size_t bytesPerCopy = 0;
@@ -630,7 +643,7 @@ public:
 		CUtlVector<unsigned char> pixels;
 		Microsoft::WRL::ComPtr<ID3D12Resource> resource;
 		bool uavCapable = false; // created with ALLOW_UNORDERED_ACCESS (render targets promoted by compute)
-		bool gpuOnly = false;
+		bool gpuOnly = false; // No CPU staging copy (`pixels`): explicit render targets and streamed textures.
 		int statePlanes = 1;
 
 		struct ResourceCopy
@@ -1384,6 +1397,14 @@ private:
 	ShaderAPITextureHandle_t m_hModifiedTexture = 0;
 	// Bytes pinned by the recording that ends with fence m_nPinnedTextureFence.
 	uint64_t m_nPinnedTextureBytes = 0, m_nPinnedTextureFence = 0;
+	// Committed bytes of kTextureCreateStreamed resources. Written by the recording owner, read by the material
+	// system's streaming policy on main.
+	std::atomic<uint64_t> m_nStreamedTextureBytes{ 0 };
+	// Recording owner: the stamp BindTexture writes for streamed textures, and whether a streaming pin is open.
+	int m_nStreamingTick = 0;
+	bool m_bStreamingPinned = false;
+	bool UploadStreamedMips( TextureRecord &texture, ID3D12Resource *resource, D3D12_RESOURCE_STATES *states,
+	    int resourceTop, int firstMip, int endMip, const StreamedMipDX12 *mips );
 	ShaderAPITextureHandle_t m_BoundTextures[16]{};
 	ShaderAPITextureHandle_t m_VertexTextures[4]{};
 	// Canonical states are immutable and block addresses survive growth. Only ClearSnapshots

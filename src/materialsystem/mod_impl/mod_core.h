@@ -118,6 +118,7 @@ void ResetTextureFiltering();
 void ReloadTextureFiles( IFileList &files );
 // Main calls this before frame hand-off; poll completions without a lock and transact only for pending uploads.
 void UpdateTextureStreaming();
+void ResetTextureStreamingPin(); // Recording owner, at frame begin: a pin never outlives its frame.
 void ResetTempRenderTargets();
 ShaderAPITextureHandle_t TextureHandle( ITexture *texture, int frame = 0, int channel = 0 );
 ShaderAPITextureHandle_t TextureDepthHandle( ITexture *texture ); // Borrowed attached depth, not the color/SRV handle.

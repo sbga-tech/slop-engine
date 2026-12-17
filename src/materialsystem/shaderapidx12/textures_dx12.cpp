@@ -801,12 +801,14 @@ void CShaderAPIDX12::ReleaseTextureDeviceResources()
 		texture.allocationSerial = 0;
 		for ( int sub = 0; sub < texture.dirtySubresources.Count(); ++sub )
 		{
-			if ( texture.gpuAuthoritativeSubresources[sub] )
+			// Without a staging copy (render targets, streamed textures) nothing can be re-uploaded.
+			if ( texture.gpuAuthoritativeSubresources[sub] || texture.gpuOnly )
 				texture.initializedSubresources[sub] = 0;
 			texture.dirtySubresources[sub] = texture.initializedSubresources[sub];
 			texture.gpuAuthoritativeSubresources[sub] = 0;
 		}
 		texture.gpuDirty = HasDirtySubresource( texture );
+		texture.streamedBytes = 0;
 		for ( int slot = 0; slot < 2; ++slot )
 		{
 			m_Pipeline.ReleaseResourceDescriptor( texture.m_SrvSources[slot], 0 );
@@ -827,6 +829,7 @@ void CShaderAPIDX12::ReleaseTextureDeviceResources()
 		++m_nTextureStateEpoch;
 		++m_nTextureIdentityEpoch;
 	}
+	m_nStreamedTextureBytes = 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -1230,7 +1233,9 @@ ShaderAPITextureHandle_t CShaderAPIDX12::CreateTextureInternal( int width, int h
 	}
 	const bool bVramFit = m_pDevice->PerformanceTier() == SHADERAPIDX12_ADAPTER_TIER_LOW &&
 	    !CommandLine()->CheckParm( "-dx12novramfit" );
-	const bool bTrimMip = depth == 1 && copies <= 1 && mipLevels > 2 &&
+	const bool bStreamed = ( flags & kTextureCreateStreamed ) != 0;
+	// Streamed textures size themselves from the memory budget; their mip range belongs to ApplyStreamedResidency.
+	const bool bTrimMip = !bStreamed && depth == 1 && copies <= 1 && mipLevels > 2 &&
 	    bVramFit && ShouldTrimTextureTopMip( width, height, flags, nativeFormat, debugName, pTextureGroupName ) &&
 	    !CommandLine()->CheckParm( "-dx12vramfullmips" );
 	if ( bTrimMip )
@@ -1250,7 +1255,7 @@ ShaderAPITextureHandle_t CShaderAPIDX12::CreateTextureInternal( int width, int h
 	pRecord->format = nativeFormat;
 	pRecord->requestedFormat = format;
 	pRecord->flags = flags;
-	pRecord->gpuOnly = explicitRT;
+	pRecord->gpuOnly = explicitRT || bStreamed;
 	pRecord->name = debugName ? debugName : "";
 	pRecord->lodBiasEligible = IsUpscalerLodBiasEligible( flags, pRecord->mipLevels, debugName, pTextureGroupName );
 	const int nFaces = Faces( *pRecord ), nSubresources = nFaces * pRecord->mipLevels;
@@ -1267,8 +1272,11 @@ ShaderAPITextureHandle_t CShaderAPIDX12::CreateTextureInternal( int width, int h
 			return 0;
 		}
 		pRecord->bytesPerCopy = total;
-		pRecord->pixels.SetCount( static_cast<int>( total * pRecord->copies ) );
-		memset( pRecord->pixels.Base(), 0, total * pRecord->copies );
+		if ( !bStreamed )
+		{
+			pRecord->pixels.SetCount( static_cast<int>( total * pRecord->copies ) );
+			memset( pRecord->pixels.Base(), 0, total * pRecord->copies );
+		}
 	}
 	pRecord->dirtySubresources.SetCount( nSubresources * pRecord->copies );
 	pRecord->dirtySubresources.FillWithValue( 0 );
@@ -1286,6 +1294,175 @@ ShaderAPITextureHandle_t CShaderAPIDX12::CreateTextureInternal( int width, int h
 	m_Textures.Insert( hTexture, pRecord );
 	RegisterMapCubemap( *pRecord );
 	return hTexture;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Uploads file mips [firstMip, endMip) of a streamed texture into resource, whose subresource 0 is file mip
+//          resourceTop; mips[0] is file mip firstMip. No CPU staging copy is kept.
+//-----------------------------------------------------------------------------
+bool CShaderAPIDX12::UploadStreamedMips( TextureRecord &texture, ID3D12Resource *resource,
+    D3D12_RESOURCE_STATES *states, int resourceTop, int firstMip, int endMip, const StreamedMipDX12 *mips )
+{
+	for ( int mip = firstMip; mip < endMip; ++mip )
+	{
+		const StreamedMipDX12 &source = mips[mip - firstMip];
+		const size_t nBytes = MipBytes( MAX( 1, texture.streamWidth >> mip ), MAX( 1, texture.streamHeight >> mip ), 1,
+		    texture.format );
+		const UINT nSub = static_cast<UINT>( mip - resourceTop );
+		if ( !source.bytes || source.size != nBytes ||
+		    !CreateUpload( m_pDevice->NativeDevice(), m_pDevice->CommandList(), resource, source.bytes, nBytes, nSub,
+		        states[nSub], m_pDevice ) )
+			return false;
+		PinTextureMemory( nBytes, texture.name.Get(), false );
+	}
+	return true;
+}
+
+static uint64 CommittedTextureBytes( ID3D12Device *device, ID3D12Resource *resource )
+{
+	const D3D12_RESOURCE_DESC desc = resource->GetDesc();
+	return device->GetResourceAllocationInfo( 0, 1, &desc ).SizeInBytes;
+}
+
+ShaderAPITextureHandle_t CShaderAPIDX12::CreateStreamedTexture( int width, int height, int fileMips, ImageFormat format,
+    int flags, int firstMip, const StreamedMipDX12 *mips, volatile int32 *bindStamps, const char *name,
+    const char *group )
+{
+	if ( !m_pDevice || !m_pDevice->CommandList() || width <= 0 || height <= 0 || firstMip < 0 || firstMip >= fileMips ||
+	    !mips || ( flags & ( TEXTURE_CREATE_CUBEMAP | TEXTURE_CREATE_RENDERTARGET | TEXTURE_CREATE_DEPTHBUFFER ) ) ||
+	    GetNearestSupportedFormat( format, !( flags & TEXTURE_CREATE_UNFILTERABLE_OK ) ) != format )
+		return 0;
+	const ShaderAPITextureHandle_t handle = CreateTextureInternal( MAX( 1, width >> firstMip ),
+	    MAX( 1, height >> firstMip ), 1, format, fileMips - firstMip, 1, flags | kTextureCreateStreamed, name, group,
+	    false, false );
+	TextureRecord *pRecord = handle ? FindTexture( handle ) : nullptr;
+	if ( !pRecord )
+		return 0;
+	TextureRecord &t = *pRecord;
+	t.firstSourceMip = firstMip;
+	t.streamWidth = width;
+	t.streamHeight = height;
+	t.streamMips = fileMips;
+	t.bindStamps = bindStamps;
+	if ( !UploadStreamedMips( t, t.resource.Get(), t.subresourceStates.Base(), firstMip, firstMip, fileMips, mips ) )
+	{
+		DeleteTexture( handle );
+		return 0;
+	}
+	t.initializedSubresources.FillWithValue( 1 );
+	t.gpuDirty = false;
+	t.streamedBytes = CommittedTextureBytes( m_pDevice->NativeDevice(), t.resource.Get() );
+	m_nStreamedTextureBytes += t.streamedBytes;
+	// Last: the submit also retires queued deletions.
+	RelieveTextureMemoryPressure();
+	return handle;
+}
+
+bool CShaderAPIDX12::ApplyStreamedResidency( ShaderAPITextureHandle_t handle, int firstMip,
+    const StreamedMipDX12 *mips, int count )
+{
+	TextureRecord *pRecord = FindTexture( handle );
+	if ( !pRecord || !( pRecord->flags & kTextureCreateStreamed ) || !m_pDevice || !m_pDevice->CommandList() )
+		return false;
+	TextureRecord &t = *pRecord;
+	const int oldTop = t.firstSourceMip, end = t.streamMips;
+	if ( firstMip == oldTop )
+		return true;
+	if ( firstMip < 0 || firstMip >= end || ( firstMip < oldTop && ( !mips || count < oldTop - firstMip ) ) ||
+	    !EnsureTextureResident( t ) )
+		return false;
+	ID3D12Device *device = m_pDevice->NativeDevice();
+	D3D12_RESOURCE_DESC desc = t.resource->GetDesc();
+	desc.Width = MAX( 1, t.streamWidth >> firstMip );
+	desc.Height = MAX( 1, t.streamHeight >> firstMip );
+	desc.MipLevels = static_cast<UINT16>( end - firstMip );
+	D3D12_HEAP_PROPERTIES heap{};
+	heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+	Microsoft::WRL::ComPtr<ID3D12Resource> next;
+	if ( FAILED( CreateCommittedResourceDX12( device, &heap, D3D12_HEAP_FLAG_NONE, &desc,
+	         D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS( &next ),
+	         TextureMemoryCategory( t.name.Get(), false ), t.name.Get() ) ) )
+		return false;
+	D3D12_RESOURCE_STATES states[16];
+	for ( D3D12_RESOURCE_STATES &state : states )
+		state = D3D12_RESOURCE_STATE_COPY_DEST;
+	if ( firstMip < oldTop && !UploadStreamedMips( t, next.Get(), states, firstMip, firstMip, oldTop, mips ) )
+	{
+		// Copies may already be recorded into the abandoned resource.
+		m_pDevice->RetainResource( next.Get() );
+		return false;
+	}
+	CCommandRecorderDX12 &list = *m_pDevice->CommandList();
+	const D3D12_RESOURCE_STATES sampled =
+	    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+	for ( int mip = MAX( firstMip, oldTop ); mip < end; ++mip )
+	{
+		const UINT nSource = static_cast<UINT>( mip - oldTop ), nDest = static_cast<UINT>( mip - firstMip );
+		CResourceStateRefDX12( t.resource.Get(), nSource, t.subresourceStates[t.StateBase( 1 ) + nSource] )
+		    .Transition( list, D3D12_RESOURCE_STATE_COPY_SOURCE );
+		D3D12_TEXTURE_COPY_LOCATION source{}, dest{};
+		source.pResource = t.resource.Get();
+		source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		source.SubresourceIndex = nSource;
+		dest.pResource = next.Get();
+		dest.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		dest.SubresourceIndex = nDest;
+		list.CopyTextureRegion( &dest, 0, 0, 0, &source, nullptr );
+		CResourceStateRefDX12( next.Get(), nDest, states[nDest] ).Transition( list, sampled );
+	}
+
+	// The recording fence keeps the old resource alive for draws already recorded against it.
+	m_pDevice->RetainResource( t.resource.Get() );
+	PinTextureMemory( t.bytesPerCopy, t.name.Get(), true );
+	m_pDevice->Highres().ForgetTexture( t.id, t.allocationSerial );
+	t.highresPage = 0xffffffffu;
+	t.highresLayoutGeneration = 0;
+	t.allocationSerial = m_nNextTextureAllocationSerial++;
+	const int nMips = end - firstMip;
+	t.width = static_cast<int>( desc.Width );
+	t.height = static_cast<int>( desc.Height );
+	t.mipLevels = nMips;
+	t.firstSourceMip = firstMip;
+	t.resources[0].resource = next;
+	t.resource = next;
+	t.subresourceStates.SetCount( nMips );
+	for ( int i = 0; i < nMips; ++i )
+		t.subresourceStates[i] = states[i];
+	t.dirtySubresources.SetCount( nMips );
+	t.dirtySubresources.FillWithValue( 0 );
+	t.initializedSubresources.SetCount( nMips );
+	t.initializedSubresources.FillWithValue( 1 );
+	t.gpuAuthoritativeSubresources.SetCount( nMips );
+	t.gpuAuthoritativeSubresources.FillWithValue( 0 );
+	t.bytesPerCopy = 0;
+	for ( int mip = 0; mip < nMips; ++mip )
+		t.bytesPerCopy += MipBytes( MAX( 1, t.width >> mip ), MAX( 1, t.height >> mip ), 1, t.format );
+	t.sampledStateValid = false;
+	t.gpuDirty = false;
+	const uint64 bytes = CommittedTextureBytes( device, next.Get() );
+	m_nStreamedTextureBytes += bytes - t.streamedBytes;
+	t.streamedBytes = bytes;
+	for ( PreparedTextureSlot &slot : m_PreparedTextureSlots )
+	{
+		if ( slot.handle == handle )
+			slot.valid = false;
+	}
+	++m_nTextureStateEpoch;
+	++m_nTextureIdentityEpoch;
+	// Last: the submit also retires queued deletions.
+	RelieveTextureMemoryPressure();
+	return true;
+}
+
+bool CShaderAPIDX12::QueryTextureStreamingMemory( uint64 &usage, uint64 &budget, uint64 &streamed )
+{
+	uint64_t localUsage = 0, localBudget = 0;
+	if ( !m_pDevice || !m_pDevice->QueryLocalVideoMemory( localUsage, localBudget ) )
+		return false;
+	usage = localUsage;
+	budget = localBudget;
+	streamed = m_nStreamedTextureBytes.load( std::memory_order_relaxed );
+	return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -1414,6 +1591,7 @@ void CShaderAPIDX12::DeleteTexture( ShaderAPITextureHandle_t handle )
 		m_hInverseColorCorrection = INVALID_SHADERAPI_TEXTURE_HANDLE;
 		m_nInverseCorrectionKey = 0;
 	}
+	m_nStreamedTextureBytes -= pRecord->streamedBytes;
 	if ( m_pDevice )
 		m_pDevice->Highres().ForgetTexture( handle, pRecord->allocationSerial );
 	pRecord->highresPage = 0xffffffffu;
@@ -1909,14 +2087,30 @@ void CShaderAPIDX12::TexLodBias( float bias )
 //-----------------------------------------------------------------------------
 void CShaderAPIDX12::BindTexture( Sampler_t sampler, ShaderAPITextureHandle_t h )
 {
-	if ( sampler >= 0 && sampler < static_cast<int>( ARRAYSIZE( m_BoundTextures ) ) && m_BoundTextures[sampler] != h )
+	if ( sampler < 0 || sampler >= static_cast<int>( ARRAYSIZE( m_BoundTextures ) ) )
+		return;
+	const bool changed = m_BoundTextures[sampler] != h;
+	m_BoundTextures[sampler] = h;
+	const PreparedTextureSlot &slot = m_PreparedTextureSlots[sampler];
+	TextureRecord *pRecord = slot.valid && slot.record && slot.handle == h ? slot.record : FindTexture( h );
+	if ( !pRecord )
+		return;
+	if ( changed )
+		++pRecord->binds;
+	// Static command buffers rebind every draw; this is the one place every material texture use passes through.
+	if ( volatile int32 *stamps = pRecord->bindStamps )
 	{
-		m_BoundTextures[sampler] = h;
-		const PreparedTextureSlot &slot = m_PreparedTextureSlots[sampler];
-		TextureRecord *pRecord = slot.valid && slot.record && slot.handle == h ? slot.record : FindTexture( h );
-		if ( pRecord )
-			++pRecord->binds;
+		if ( stamps[0] != m_nStreamingTick )
+			stamps[0] = m_nStreamingTick;
+		if ( m_bStreamingPinned && stamps[1] != m_nStreamingTick )
+			stamps[1] = m_nStreamingTick;
 	}
+}
+
+void CShaderAPIDX12::SetTextureStreamingBindState( int tick, bool pinned )
+{
+	m_nStreamingTick = tick;
+	m_bStreamingPinned = pinned;
 }
 
 // The composite blends forward LUTs in display-code space. Invert that blend,
@@ -3016,7 +3210,7 @@ void CShaderAPIDX12::LockRect( void **outBits, int *pitch, ShaderAPITextureHandl
 	if ( pRecord == nullptr )
 		return;
 	TextureRecord &texture = *pRecord;
-	if ( texture.lockLevel >= 0 || mip < 0 || mip >= texture.mipLevels || x < 0 || y < 0 || width <= 0 || height <= 0 || IsBlockCompressed( texture.format ) )
+	if ( texture.lockLevel >= 0 || texture.gpuOnly || mip < 0 || mip >= texture.mipLevels || x < 0 || y < 0 || width <= 0 || height <= 0 || IsBlockCompressed( texture.format ) )
 		return;
 	const int nFullWidth = MAX( 1, texture.width >> mip ), nFullHeight = MAX( 1, texture.height >> mip );
 	if ( x + width > nFullWidth || y + height > nFullHeight )

@@ -8,7 +8,7 @@
 struct FrameMotionDX12;
 struct GeometryReplayDX12;
 
-#define MATSYS_BACKEND_DX12_INTERFACE_VERSION "MatSysBackendDX12_011"
+#define MATSYS_BACKEND_DX12_INTERFACE_VERSION "MatSysBackendDX12_012"
 
 namespace shaderapidx12
 {
@@ -56,6 +56,16 @@ constexpr int kTextureCreateSRGBRenderTarget = 1 << 17;
 constexpr int kTextureCreateClearAlphaZero = 1 << 18;
 constexpr int kTextureCreateClearDepthZero = 1 << 19;
 constexpr int kTextureCreateClearWhite = 1 << 20;
+// Private creation flag for streamed file textures: no CPU staging copy, and the resident mip range changes only
+// through ApplyStreamedResidency.
+constexpr int kTextureCreateStreamed = 1 << 21;
+
+// One decoded mip of a streamed texture, tightly packed in the texture's native format.
+struct StreamedMipDX12
+{
+	const void *bytes;
+	uint32 size;
+};
 
 class IMatSysBackendDX12
 {
@@ -86,5 +96,22 @@ public:
 	virtual void OverrideStencil( const StencilStateDX12 *state ) = 0;
 	virtual void SceneInputsChanged() = 0;
 	virtual void DrawIndexedIndirect( IComputeBuffer *arguments, uint32 byteOffset, const ComputeBufferView &instances ) = 0;
+
+	// Streamed textures are numbered in the file's mips: mip 0 is width x height and the chain has fileMips levels.
+	// The resident range is [firstMip, fileMips); mips[i] holds file mip firstMip + i. The format must be native.
+	// bindStamps[0] receives the bind tick and bindStamps[1] the tick of binds inside a pin, on every BindTexture;
+	// the caller keeps them alive until the texture is deleted.
+	virtual ShaderAPITextureHandle_t CreateStreamedTexture( int width, int height, int fileMips, ImageFormat format,
+	    int flags, int firstMip, const StreamedMipDX12 *mips, volatile int32 *bindStamps, const char *name,
+	    const char *group ) = 0;
+	// Moves the resident top to firstMip behind the same handle: kept mips are copied on the GPU, finer mips come
+	// from mips (file mip firstMip + i, count entries), coarser ones are dropped. The old resource retires by fence.
+	// On failure the texture keeps its current range.
+	virtual bool ApplyStreamedResidency( ShaderAPITextureHandle_t handle, int firstMip, const StreamedMipDX12 *mips,
+	    int count ) = 0;
+	// DXGI local-segment usage and budget, and the bytes committed to streamed textures. Any thread.
+	virtual bool QueryTextureStreamingMemory( uint64 &usage, uint64 &budget, uint64 &streamed ) = 0;
+	// Recording owner: the tick streamed-texture binds stamp, and whether they happen inside a streaming pin.
+	virtual void SetTextureStreamingBindState( int tick, bool pinned ) = 0;
 };
 } // namespace shaderapidx12

@@ -3,7 +3,7 @@
 
 #include "imatgpu_dx12.h"
 
-#define MATRENDERCONTEXT_GEOMETRY_REPLAY_DX12_VERSION "MatRenderContextDX12GeometryReplay_001"
+#define MATRENDERCONTEXT_GEOMETRY_REPLAY_DX12_VERSION "MatRenderContextDX12GeometryReplay_002"
 
 struct GeometryReplayDrawDX12
 {

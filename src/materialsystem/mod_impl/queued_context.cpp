@@ -286,6 +286,8 @@ public:
 		Queue( Tag::NativeStencilOverride, packet::NativeStencilOverride{ state != nullptr, state ? *state : StencilStateDX12{} } );
 	}
 
+	void SetTextureStreamingPin( bool pinned ) override { Queue( Tag::StreamingPin, pinned ); }
+
 	void ExternalCommand( ExternalCommandFnDX12 callback, const ExternalTextureDX12 *textures,
 	    uint32 count, const void *payload, uint32 size ) override;
 

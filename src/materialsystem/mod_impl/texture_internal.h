@@ -52,25 +52,22 @@ enum SceneAttachment : uint8
 	SceneAttachmentCount
 };
 
-// Runtime-only texture state. The public TEXTUREFLAGS_* values are the VTF file format's; L4D2's streaming bits
-// collided with 2019's SRGB/DEFAULT_POOL/COMBINED/YCOCG file bits, so runtime state has its own field.
+// Runtime-only texture state. The public TEXTUREFLAGS_* values are the VTF file format's, so runtime state has its
+// own field.
 enum TextureRuntimeFlags_t : uint32
 {
-	kTextureStreamableCoarse = 1 << 0,
-	kTextureStreamableFine = 1 << 1,
-	kTextureStreamable = kTextureStreamableCoarse | kTextureStreamableFine,
 	kTextureStagingMemory = 1 << 2,
 	kTextureImmediateCleanup = 1 << 3,
 	kTextureIgnorePicmip = 1 << 4,
 };
 
-// First mip a coarse streaming texture starts at, as in L4D2's VTF streaming.
+// Mips a streamed texture loads below its finest allowed mip, as L4D2's coarse VTF streaming did.
 constexpr int kStreamingStartMipmap = 3;
 
 struct CTexture::State
 {
 	// Registry and descriptors are mutated only on main at quiescence, with the immediate owner acquired.
-	// Handles can be read on replay; packet references are atomic. Streaming demand is a one-way owner signal.
+	// Handles can be read on replay; packet references are atomic.
 	enum class Source : uint8
 	{
 		File,
@@ -81,7 +78,9 @@ struct CTexture::State
 	};
 	CUtlString m_Name, m_Group;
 	CInterlockedInt m_Refs{ 0 };
-	CInterlockedInt m_WantsFine{ 0 };
+	// Streaming ticks (tenths of a second) of the last bind, and of the last bind inside a streaming pin. The backend
+	// writes them on the recording owner (CreateStreamedTexture); main reads them.
+	volatile int32 m_BindStamps[2]{};
 	Source m_Source = Source::File;
 	TextureExtent m_Mapping, m_Actual;
 	ImageFormat m_Format = IMAGE_FORMAT_RGBA8888, m_SourceFormat = IMAGE_FORMAT_RGBA8888;
@@ -107,6 +106,12 @@ struct CTexture::State
 	CUtlVector<byte> m_LowRGB, m_ResourceBytes;
 	CUtlVector<TextureResource> m_Resources;
 	int m_LightmapPage = -1;
+	// Streamed file textures (texture_streaming.cpp). Main owns these; m_MipBias is the resident top the producer
+	// has committed to the queue. m_StreamTop is the finest mip settings allow, m_CoarseTop the coarsest it keeps.
+	bool m_Streamed = false;
+	int m_StreamTop = 0, m_CoarseTop = 0, m_PendingTop = -1;
+	CInterlockedInt m_StreamFailed{ 0 }; // Set by replay when the backend could not apply a residency change.
+	VtfStreamLayout_t m_Layout{};
 };
 
 using TextureState = TextureAccess::State;
@@ -129,6 +134,17 @@ void SetTextureSampler( const TextureState &state, ShaderAPITextureHandle_t hand
 bool DownloadTextureNow( CTexture &texture, Rect_t *rect, uint32 flags );
 bool QueueProceduralSubrect( CTexture &texture, const Rect_t &rect );
 bool UploadFileTexture( CTexture &texture, const CVtfReader &reader );
+
+// Texture streaming (texture_streaming.cpp). Main thread unless noted.
+bool TextureStreamingEnabled();
+// Whether a parsed file texture streams, and the coarsest and finest file mips it would keep.
+bool SelectStreamedRange( const TextureState &state, const CVtfReader &reader, int &coarseTop );
+bool UploadStreamedTexture( CTexture &texture, const CVtfReader &reader, int coarseTop );
+void TrackStreaming( CTexture &texture );
+void ForgetStreaming( CTexture &texture );
+void SetTextureStreamingPinDepth( bool pinned ); // Recording owner.
+void ShutdownTextureStreaming();
+void UpdateStreamedTextures(); // From UpdateTextureStreaming, once per frame after the queued frame began.
 bool AllocateTargetStorage( CTexture &texture, bool allocate = true );
 void ResolveTemporaryTarget( ITexture &texture );
 void ShutdownTextureUpload();

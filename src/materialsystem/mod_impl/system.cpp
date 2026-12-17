@@ -1105,6 +1105,7 @@ void ReplayBeginFrame( float frameTime )
 	    << 24;
 	g_pShaderAPI->BeginFrame();
 	BeginImmediateFrame( frameTime );
+	ResetTextureStreamingPin();
 	ImmediateContext()->SetToneMappingScaleLinear( Vector( 1.0f, 1.0f, 1.0f ) );
 }
 
@@ -1140,8 +1141,6 @@ void CMaterialSystem::BeginFrame( float frameTime )
 		for ( auto restore : s_RestoreCallbacks )
 			restore( 0 );
 	}
-	if ( s_TexturesReady )
-		UpdateTextureStreaming();
 	const int requested = mat_queue_mode.GetInt();
 	const int chosen = requested == -1 ? static_cast<int>( s_IdealMode ) : requested;
 	const bool queued = chosen == MATERIAL_QUEUED_THREADED && s_AllowThreading && g_pShaderDevice->IsUsingGraphics();
@@ -1165,6 +1164,9 @@ void CMaterialSystem::BeginFrame( float frameTime )
 	}
 	else
 		ReplayBeginFrame( frameTime );
+	// After the frame began: residency changes travel in this frame's queue.
+	if ( s_TexturesReady )
+		UpdateTextureStreaming();
 }
 
 void CMaterialSystem::EndFrame()

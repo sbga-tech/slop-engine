@@ -513,6 +513,13 @@ void CMatRenderContext::OverrideStencil( const StencilStateDX12 *state )
 	TextureBackend().OverrideStencil( state );
 }
 
+void CMatRenderContext::SetTextureStreamingPin( bool pinned )
+{
+	// Buffered primitives bind their textures when flushed; they belong to the scope they were drawn in.
+	g_pShaderAPI->FlushBufferedPrimitives();
+	SetTextureStreamingPinDepth( pinned );
+}
+
 void CMatRenderContext::SetSceneTexture( CUtlStringToken name, ITexture *texture )
 {
 	SetSceneTextureView( name, texture, {} );

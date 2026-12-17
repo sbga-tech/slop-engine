@@ -232,6 +232,7 @@ public:
 	void OverrideStencil( const StencilStateDX12 *state ) override;
 	void DispatchIndirect( IMaterial *material, IComputeBuffer *arguments, uint32 byteOffset ) override;
 	void DrawIndexedIndirect( IComputeBuffer *arguments, uint32 byteOffset, const ComputeBufferView &instances ) override;
+	void SetTextureStreamingPin( bool pinned ) override;
 
 	int AddRef() override;
 	int Release() override;

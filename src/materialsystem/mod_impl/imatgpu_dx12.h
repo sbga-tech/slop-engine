@@ -5,7 +5,7 @@
 #include "shaderapi/shaderdepthfunc.h"
 
 #define MATERIALSYSTEM_DX12_INTERFACE_VERSION "MaterialSystemDX12_004"
-#define MATRENDERCONTEXT_DX12_INTERFACE_VERSION "MatRenderContextDX12_012"
+#define MATRENDERCONTEXT_DX12_INTERFACE_VERSION "MatRenderContextDX12_013"
 
 // Async texture completion callback. 2019 dropped it from the public interface; only our own texture jobs use it.
 abstract_class IAsyncTextureOperationReceiver : public IRefCounted
@@ -121,6 +121,9 @@ public:
 	// Bound material, stream 0 and index buffer, as a triangle list. Five uint32 draw arguments at a
 	// four-byte-aligned offset in a CreateBuffer buffer. SV_InstanceID indexes the structured view at t0, space7.
 	virtual void DrawIndexedIndirect( IComputeBuffer *arguments, uint32 byteOffset, const ComputeBufferView &instances ) = 0;
+	// Textures bound while a pin is open stream to full resolution first and are never shrunk to fit the memory
+	// budget. Nests; recorded in order with the draws.
+	virtual void SetTextureStreamingPin( bool pinned ) = 0;
 };
 
 class IMaterialSystemDX12

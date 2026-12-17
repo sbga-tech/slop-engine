@@ -19,7 +19,7 @@ namespace
 CUtlDict<CTexture *> s_Named;
 CUtlDict<CUtlString> s_Aliases;
 CUtlDict<int> s_Exclusions;
-CUtlVector<CTexture *> s_Textures, s_Coarse;
+CUtlVector<CTexture *> s_Textures;
 CTexture *s_Standards[TEXTURE_MAX_STD_TEXTURES]{};
 CTexture *s_Error;
 CInterlockedInt s_CleanupRequested{ 0 };
@@ -31,7 +31,6 @@ struct TextureJob
 	IAsyncTextureOperationReceiver *receiver;
 	void *args;
 	uint32 flags;
-	uint32 runtimeFlags;
 	uint64 revision;
 	FSAsyncControl_t control = nullptr;
 	CInterlockedInt finished{ 0 };
@@ -42,20 +41,6 @@ struct TextureJob
 };
 
 CUtlVector<TextureJob *> s_Jobs;
-
-bool IsCoarse( const TextureState &state )
-{
-	return state.m_Source == TextureState::Source::File &&
-	    ( state.m_RuntimeFlags & kTextureStreamable ) == kTextureStreamableCoarse &&
-	    state.m_AuthoredMips > kStreamingStartMipmap && state.m_MipBias > 0 &&
-	    state.m_DimensionLimit != 0 && !state.m_LoadFailed;
-}
-
-void TrackStreaming( CTexture &texture )
-{
-	if ( IsCoarse( TextureAccess::Data( texture ) ) && !s_Coarse.HasElement( &texture ) )
-		s_Coarse.AddToTail( &texture );
-}
 
 // 2019's CanBeTempExcluded requires a texture referenced once. One material holds two bank references per var
 // (producer and replay) and one representative reference, so more than this means it is shared or bound elsewhere.
@@ -123,17 +108,16 @@ void StartTextureJob( TextureJob &job )
 	}
 }
 
-void QueueTextureJob( CTexture &texture, uint32 flags, uint32 runtimeFlags,
-    IAsyncTextureOperationReceiver *receiver, void *args )
+void QueueTextureJob( CTexture &texture, uint32 flags, IAsyncTextureOperationReceiver *receiver, void *args )
 {
 	const auto &state = TextureAccess::Data( texture );
-	auto *job = new TextureJob{ &texture, receiver, args, flags, runtimeFlags, state.m_Revision };
+	auto *job = new TextureJob{ &texture, receiver, args, flags, state.m_Revision };
 	RetainTexture( &texture );
 	if ( receiver )
 		receiver->AddRef();
 	TextureFilename( texture, job->filename, sizeof( job->filename ) );
 	s_Jobs.AddToTail( job );
-	if ( state.m_Source != TextureState::Source::File || ( state.m_Revision && !( runtimeFlags & kTextureStreamable ) ) )
+	if ( state.m_Source != TextureState::Source::File || state.m_Revision )
 		job->finished = 1; // Cached result; callback still runs at the frame boundary.
 	else
 		StartTextureJob( *job );
@@ -337,7 +321,7 @@ void RetireTexture( CTexture &texture )
 			}
 		}
 	}
-	s_Coarse.FindAndRemove( &texture );
+	ForgetStreaming( texture );
 	s_Textures.FindAndRemove( &texture );
 	delete &texture;
 }
@@ -553,10 +537,7 @@ void CTexture::Download( Rect_t *rect, int flags )
 bool CTexture::BDownload( Rect_t *rect, int flags )
 {
 	MaterialTransaction transaction;
-	const bool success = DownloadTextureNow( *this, rect, static_cast<uint32>( flags ) );
-	if ( success )
-		TrackStreaming( *this );
-	return success;
+	return DownloadTextureNow( *this, rect, static_cast<uint32>( flags ) );
 }
 
 int CTexture::GetApproximateVidMemBytes() const
@@ -595,6 +576,8 @@ void CTexture::SwapContents( ITexture *other )
 	texture.m_State->m_Refs = otherRefs;
 	m_State->m_Revision = revision + 1;
 	texture.m_State->m_Revision = otherRevision + 1;
+	// The revision bump discards both textures' streaming reads; nothing is pending for either state any more.
+	m_State->m_PendingTop = texture.m_State->m_PendingTop = -1;
 	TrackStreaming( *this );
 	TrackStreaming( texture );
 }
@@ -728,11 +711,7 @@ ShaderAPITextureHandle_t TextureHandle( ITexture *texture, int frame, int channe
 	if ( channel != 0 )
 		return channel == 1 && state.m_DepthHandle > 0 ? state.m_DepthHandle : INVALID_SHADERAPI_TEXTURE_HANDLE;
 	if ( !state.m_Handles.IsEmpty() )
-	{
-		if ( IsCoarse( state ) && !state.m_WantsFine )
-			state.m_WantsFine = 1;
 		return state.m_Handles.IsValidIndex( frame ) ? state.m_Handles[frame] : state.m_Handles[0];
-	}
 	if ( s_Error && s_Error != texture && !texture->IsRenderTarget() )
 	{
 		const auto &error = TextureAccess::Data( *s_Error );
@@ -817,9 +796,9 @@ void ShutdownTextures()
 		DestroyTextureJob( job );
 	}
 	s_Jobs.Purge();
+	ShutdownTextureStreaming();
 	ForgetStandardRenderTargets();
 	ShutdownTextureUpload();
-	s_Coarse.Purge();
 	s_Named.Purge();
 	s_Aliases.Purge();
 	s_Exclusions.Purge();
@@ -891,10 +870,7 @@ void RestoreNonRenderTargetTextures()
 		const auto &state = TextureAccess::Data( *texture );
 		if ( !state.m_Standard && !texture->IsRenderTarget() && state.m_LightmapPage < 0 &&
 		    state.m_Handles.IsEmpty() )
-		{
-			if ( DownloadTextureNow( *texture, nullptr, 0 ) )
-				TrackStreaming( *texture );
-		}
+			DownloadTextureNow( *texture, nullptr, 0 );
 	}
 }
 
@@ -977,8 +953,7 @@ ITexture *CMaterialSystem::FindTexture( const char *name, const char *group, boo
 			return s_Error;
 		texture = &RegisterFile( key, group, complain );
 	}
-	if ( DownloadTextureNow( *texture, nullptr, static_cast<uint32>( flags ) ) )
-		TrackStreaming( *texture );
+	DownloadTextureNow( *texture, nullptr, static_cast<uint32>( flags ) );
 	return texture;
 }
 
@@ -1152,7 +1127,7 @@ void CMaterialSystem::AsyncFindTexture( const char *name, const char *group, IAs
 		const char *key = ResolveTextureName( name, normalized );
 		texture = key && *key ? &RegisterFile( key, group, complain ) : s_Error;
 	}
-	QueueTextureJob( *texture, static_cast<uint32>( flags ), 0, receiver, args );
+	QueueTextureJob( *texture, static_cast<uint32>( flags ), receiver, args );
 }
 
 void UpdateTextureStreaming()
@@ -1169,18 +1144,6 @@ void UpdateTextureStreaming()
 				RetireTexture( texture );
 		}
 	}
-	for ( int i = s_Coarse.Count() - 1; i >= 0; --i )
-	{
-		auto *texture = s_Coarse[i];
-		const auto &state = TextureAccess::Data( *texture );
-		if ( !IsCoarse( state ) || state.m_WantsFine )
-		{
-			s_Coarse.FastRemove( i );
-			if ( IsCoarse( state ) )
-				QueueTextureJob( *texture, 0, kTextureStreamable, nullptr, nullptr );
-		}
-	}
-
 	for ( int i = 0; i < s_Jobs.Count(); )
 	{
 		auto *job = s_Jobs[i];
@@ -1201,9 +1164,7 @@ void UpdateTextureStreaming()
 				MaterialTransaction transaction;
 				++state.m_Revision;
 				state.m_CreationFlags |= job->flags;
-				state.m_RuntimeFlags = job->runtimeFlags;
 				state.m_LoadFailed = !UploadFileTexture( *job->texture, job->image );
-				TrackStreaming( *job->texture );
 			}
 			else if ( job->error && !state.m_Revision )
 			{
@@ -1217,6 +1178,7 @@ void UpdateTextureStreaming()
 			job->receiver->OnAsyncFindComplete( job->texture, job->args );
 		DestroyTextureJob( job );
 	}
+	UpdateStreamedTextures();
 }
 
 void CollectUnusedTextures()

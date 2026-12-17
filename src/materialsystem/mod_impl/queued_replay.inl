@@ -48,6 +48,12 @@ void ReplayPacket( const PacketHeader &header, void *immediate )
 	case Tag::FrameMotion:
 		context.PublishFrameMotion( Read<FrameMotionDX12>( header ) );
 		break;
+	case Tag::TextureResidency:
+		ReplayTextureResidency( Read<packet::TextureResidency>( header ) );
+		break;
+	case Tag::StreamingPin:
+		context.SetTextureStreamingPin( Read<bool>( header ) );
+		break;
 	case Tag::BeginSceneView:
 		context.BeginSceneView();
 		break;

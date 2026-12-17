@@ -14,6 +14,7 @@ namespace materialsystem_mod
 {
 namespace
 {
+const char kNeedMoreBytes[] = "VTF header continues past the bytes read";
 constexpr uint32_t kFlagAlpha = 0x3000; // One-bit or multi-bit alpha.
 constexpr uint32_t kFlagEnvmap = 0x4000;
 constexpr uint32_t kInlineResource = 0x02;
@@ -143,7 +144,39 @@ FormatLayout_t GetDiskFormat( uint32_t nDiskFormat, int nMinor )
 	}
 	return {};
 }
+
+bool DecodeChunk( int nCodec, const unsigned char *pSrc, size_t nSrc, unsigned char *pDst, size_t nDst,
+    ZSTD_DCtx *pZstd )
+{
+	if ( nCodec == VTF_CODEC_ZSTD )
+	{
+		const size_t nOut = pZstd ? ZSTD_decompressDCtx( pZstd, pDst, nDst, pSrc, nSrc ) :
+		                            ZSTD_decompress( pDst, nDst, pSrc, nSrc );
+		return nOut == nDst;
+	}
+	if ( nCodec == VTF_CODEC_DEFLATE )
+	{
+		tinfl_decompressor inflater;
+		tinfl_init( &inflater );
+		size_t nIn = nSrc, nOut = nDst;
+		constexpr uint32_t kInflateFlags = TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+		const tinfl_status status = tinfl_decompress( &inflater, pSrc, &nIn, pDst, pDst, &nOut, kInflateFlags );
+		return status == TINFL_STATUS_DONE && nIn == nSrc && nOut == nDst;
+	}
+	if ( nSrc != nDst )
+		return false;
+	memcpy( pDst, pSrc, nDst );
+	return true;
+}
 } // namespace
+
+const char *const kVtfNeedMoreBytes = kNeedMoreBytes;
+
+bool DecodeVtfChunk( int nCodec, const void *pSrc, size_t nSrc, void *pDst, size_t nDst )
+{
+	return DecodeChunk( nCodec, static_cast<const unsigned char *>( pSrc ), nSrc, static_cast<unsigned char *>( pDst ),
+	    nDst, nullptr );
+}
 
 bool VtfResource_t::ReadUInt32( uint32_t &nValue ) const
 {
@@ -166,25 +199,67 @@ void CVtfReader::Reset()
 	m_Info = {};
 	m_Thumbnail = {};
 	m_nResourceCount = 0;
+	m_File = {};
+	m_nFileSize = m_nImageOffset = m_nImageSpan = m_nHeaderBytes = 0;
+	m_pChunkLengths = nullptr;
+	m_nCodec = VTF_CODEC_RAW;
+	m_nFirstMip = 0;
 }
 
 const char *CVtfReader::Load( const void *pData, size_t nSize )
 {
-	Reset();
-	const char *error = Parse( { static_cast<const unsigned char *>( pData ), nSize } );
+	const char *error = ParseHeader( pData, nSize, nSize );
+	if ( !error )
+		error = DecodeFrom( 0 );
 	if ( error )
 		Reset();
 	return error;
 }
 
+const char *CVtfReader::ParseHeader( const void *pData, size_t nSize, size_t nFileSize )
+{
+	Reset();
+	m_File = { static_cast<const unsigned char *>( pData ), nSize };
+	m_nFileSize = nFileSize;
+	const char *error = nSize <= nFileSize ? Parse() : "invalid file size";
+	if ( error )
+	{
+		const size_t nNeeded = error == kNeedMoreBytes ? m_nHeaderBytes : 0;
+		Reset();
+		m_nHeaderBytes = nNeeded;
+	}
+	return error;
+}
+
+size_t CVtfReader::PrefixBytes( int nFirstMip ) const
+{
+	const Mip_t &mip = m_Mips[std::clamp( nFirstMip, 0, m_Info.m_nMipCount - 1 )];
+	return m_nImageOffset + mip.m_nEncodedOffset + mip.m_nEncodedBytes;
+}
+
 VtfBytes_t CVtfReader::GetImage( int nMip, int nFrame, int nFace ) const
 {
-	if ( nMip < 0 || nMip >= m_Info.m_nMipCount || nFrame < 0 || nFrame >= m_Info.m_nFrameCount ||
-	    nFace < 0 || nFace >= m_Info.m_nFaceCount )
+	if ( !m_pImage || nMip < m_nFirstMip || nMip >= m_Info.m_nMipCount || nFrame < 0 ||
+	    nFrame >= m_Info.m_nFrameCount || nFace < 0 || nFace >= m_Info.m_nFaceCount )
 		return {};
 	const Mip_t &mip = m_Mips[nMip];
 	const size_t nIndex = nFrame * m_Info.m_nFaceCount + nFace;
 	return { m_pImage + mip.m_nOffset + nIndex * mip.m_nImageBytes, mip.m_nImageBytes };
+}
+
+bool CVtfReader::GetStreamLayout( VtfStreamLayout_t &layout ) const
+{
+	if ( m_Info.m_nFrameCount * m_Info.m_nFaceCount != 1 || m_nFileSize > INT_MAX )
+		return false;
+	layout.m_nCodec = m_nCodec;
+	layout.m_nMipCount = m_Info.m_nMipCount;
+	for ( int i = 0; i < m_Info.m_nMipCount; ++i )
+	{
+		const Mip_t &mip = m_Mips[i];
+		layout.m_Mips[i] = { static_cast<uint32_t>( m_nImageOffset + mip.m_nEncodedOffset ),
+		    static_cast<uint32_t>( mip.m_nEncodedBytes ), static_cast<uint32_t>( mip.m_nImageBytes ) };
+	}
+	return true;
 }
 
 const VtfResource_t *CVtfReader::GetResource( int nIndex ) const
@@ -202,45 +277,48 @@ const VtfResource_t *CVtfReader::FindVtfResource( uint32_t nTag ) const
 	return nullptr;
 }
 
-bool CVtfReader::ParseResources( VtfBytes_t file, size_t nHeaderSize )
+// Offsets are checked against the whole file; payloads other than the image must lie in the bytes read.
+const char *CVtfReader::ParseResources( size_t nHeaderSize )
 {
-	const uint32_t nCount = Read<uint32_t>( file.m_pData + 68 );
+	const unsigned char *p = m_File.m_pData;
+	const uint32_t nCount = Read<uint32_t>( p + 68 );
 	if ( nCount > kMaxResourceCount || nCount > ( nHeaderSize - kDictionaryOffset ) / kResourceEntryBytes )
-		return false;
+		return "invalid resource directory or data range";
 
 	for ( uint32_t i = 0; i < nCount; ++i )
 	{
 		const size_t nEntry = kDictionaryOffset + i * kResourceEntryBytes;
-		const uint32_t nTypeAndFlags = Read<uint32_t>( file.m_pData + nEntry );
+		const uint32_t nTypeAndFlags = Read<uint32_t>( p + nEntry );
 		const uint32_t nTag = nTypeAndFlags & 0xffffff;
 		const uint32_t nFlags = nTypeAndFlags >> 24;
 		if ( FindVtfResource( nTag ) )
-			return false;
+			return "invalid resource directory or data range";
 		VtfResource_t &resource = m_Resources[m_nResourceCount++];
 		resource.m_nTag = nTag;
 		resource.m_nFlags = nFlags;
 		if ( nFlags & kInlineResource )
 		{
 			if ( nTag == VTF_RESOURCE_THUMBNAIL || nTag == VTF_RESOURCE_IMAGE || nTag == VTF_RESOURCE_AXC )
-				return false;
+				return "invalid resource directory or data range";
 			resource.m_nFileOffset = nEntry + 4;
-			resource.m_Data = { file.m_pData + nEntry + 4, 4 };
+			resource.m_Data = { p + nEntry + 4, 4 };
 			continue;
 		}
-		const size_t nOffset = Read<uint32_t>( file.m_pData + nEntry + 4 );
-		if ( nOffset < nHeaderSize || nOffset > file.m_nSize )
-			return false;
+		const size_t nOffset = Read<uint32_t>( p + nEntry + 4 );
+		if ( nOffset < nHeaderSize || nOffset > m_nFileSize )
+			return "invalid resource directory or data range";
 		resource.m_nFileOffset = nOffset;
 	}
 
 	// Directory order is by tag, not necessarily by file offset. The two image chunks have no size prefix.
+	size_t nNeeded = 0;
 	for ( int i = 0; i < m_nResourceCount; ++i )
 	{
 		VtfResource_t &resource = m_Resources[i];
 		if ( resource.m_nFlags & kInlineResource )
 			continue;
 		const size_t nOffset = resource.m_nFileOffset;
-		size_t nEnd = file.m_nSize;
+		size_t nEnd = m_nFileSize;
 		for ( int j = 0; j < m_nResourceCount; ++j )
 		{
 			const VtfResource_t &next = m_Resources[j];
@@ -248,26 +326,38 @@ bool CVtfReader::ParseResources( VtfBytes_t file, size_t nHeaderSize )
 				nEnd = next.m_nFileOffset;
 		}
 		const size_t nSpan = nEnd - nOffset;
-		const unsigned char *pChunk = file.m_pData + nOffset;
+		const unsigned char *pChunk = p + nOffset;
 		if ( resource.m_nTag == VTF_RESOURCE_IMAGE || resource.m_nTag == VTF_RESOURCE_THUMBNAIL )
 		{
 			resource.m_Data = { pChunk, nSpan };
 			continue;
 		}
 		if ( nSpan < sizeof( uint32_t ) )
-			return false;
+			return "invalid resource directory or data range";
+		if ( nOffset + sizeof( uint32_t ) > m_File.m_nSize )
+		{
+			nNeeded = std::max( nNeeded, nEnd );
+			continue;
+		}
 		const size_t nSize = Read<uint32_t>( pChunk );
 		if ( nSize > nSpan - sizeof( uint32_t ) )
-			return false;
+			return "invalid resource directory or data range";
+		if ( nOffset + sizeof( uint32_t ) + nSize > m_File.m_nSize )
+			nNeeded = std::max( nNeeded, nOffset + sizeof( uint32_t ) + nSize );
 		resource.m_Data = { pChunk + sizeof( uint32_t ), nSize };
 	}
-	return true;
+	if ( nNeeded )
+	{
+		m_nHeaderBytes = nNeeded;
+		return kNeedMoreBytes;
+	}
+	return nullptr;
 }
 
-const char *CVtfReader::Parse( VtfBytes_t file )
+const char *CVtfReader::Parse()
 {
-	const unsigned char *p = file.m_pData;
-	if ( !p || file.m_nSize < 16 || memcmp( p, "VTF\0", 4 ) != 0 || Read<uint32_t>( p + 4 ) != 7 )
+	const unsigned char *p = m_File.m_pData;
+	if ( !p || m_File.m_nSize < 16 || memcmp( p, "VTF\0", 4 ) != 0 || Read<uint32_t>( p + 4 ) != 7 )
 		return "not a desktop VTF 7.x file";
 	const uint32_t nMinor = Read<uint32_t>( p + 8 );
 	if ( nMinor > 6 )
@@ -275,8 +365,13 @@ const char *CVtfReader::Parse( VtfBytes_t file )
 	const size_t nHeaderSize = Read<uint32_t>( p + 12 );
 	constexpr size_t kMinHeaderByVersion[] = { 63, 63, 65, kDictionaryOffset };
 	const size_t nMinHeader = kMinHeaderByVersion[std::min( nMinor, 3u )];
-	if ( nHeaderSize < nMinHeader || nHeaderSize > file.m_nSize )
+	if ( nHeaderSize < nMinHeader || nHeaderSize > m_nFileSize )
 		return "invalid header size";
+	if ( nHeaderSize > m_File.m_nSize )
+	{
+		m_nHeaderBytes = nHeaderSize;
+		return kNeedMoreBytes;
+	}
 
 	m_Info.m_nVersionMinor = static_cast<int>( nMinor );
 	m_Info.m_nWidth = Read<uint16_t>( p + 16 );
@@ -313,31 +408,39 @@ const char *CVtfReader::Parse( VtfBytes_t file )
 		nThumbnailBytes = static_cast<size_t>( thumbnail.ImageBytes( p[61], p[62], 1 ) );
 	}
 
-	VtfBytes_t image;
+	size_t nThumbnailOffset = nHeaderSize;
 	if ( nMinor < 3 )
 	{
-		if ( nThumbnailBytes > file.m_nSize - nHeaderSize )
+		if ( nThumbnailBytes > m_nFileSize - nHeaderSize )
 			return "truncated thumbnail";
-		if ( nThumbnailBytes )
-			m_Thumbnail = { p + nHeaderSize, nThumbnailBytes };
-		const size_t nImageStart = nHeaderSize + nThumbnailBytes;
-		image = { p + nImageStart, file.m_nSize - nImageStart };
+		m_nImageOffset = nHeaderSize + nThumbnailBytes;
+		m_nImageSpan = m_nFileSize - m_nImageOffset;
 	}
 	else
 	{
-		if ( !ParseResources( file, nHeaderSize ) )
-			return "invalid resource directory or data range";
+		if ( const char *error = ParseResources( nHeaderSize ) )
+			return error;
 		if ( nThumbnailBytes )
 		{
 			const VtfResource_t *pThumbnail = FindVtfResource( VTF_RESOURCE_THUMBNAIL );
 			if ( !pThumbnail || nThumbnailBytes > pThumbnail->m_Data.m_nSize )
 				return "missing or truncated thumbnail";
-			m_Thumbnail = { pThumbnail->m_Data.m_pData, nThumbnailBytes };
+			nThumbnailOffset = pThumbnail->m_nFileOffset;
 		}
 		const VtfResource_t *pImage = FindVtfResource( VTF_RESOURCE_IMAGE );
 		if ( !pImage )
 			return "missing image resource";
-		image = pImage->m_Data;
+		m_nImageOffset = pImage->m_nFileOffset;
+		m_nImageSpan = pImage->m_Data.m_nSize;
+	}
+	if ( nThumbnailBytes )
+	{
+		if ( nThumbnailOffset + nThumbnailBytes > m_File.m_nSize )
+		{
+			m_nHeaderBytes = nThumbnailOffset + nThumbnailBytes;
+			return kNeedMoreBytes;
+		}
+		m_Thumbnail = { p + nThumbnailOffset, nThumbnailBytes };
 	}
 
 	size_t nBytesPerFace = 0;
@@ -358,7 +461,7 @@ const char *CVtfReader::Parse( VtfBytes_t file )
 	{
 		// Some pre-7.5 tools omit the seventh (spheremap) face. Infer it from the image extent.
 		const bool bSpheremap = nMinor >= 1 && nMinor < 5 &&
-		    nBytesPerFace <= image.m_nSize / ( m_Info.m_nFrameCount * 7 );
+		    nBytesPerFace <= m_nImageSpan / ( m_Info.m_nFrameCount * 7 );
 		m_Info.m_nFaceCount = bSpheremap ? 7 : 6;
 	}
 	const int nImagesPerMip = m_Info.m_nFrameCount * m_Info.m_nFaceCount;
@@ -367,20 +470,22 @@ const char *CVtfReader::Parse( VtfBytes_t file )
 	size_t nTotalBytes = 0;
 	for ( int i = m_Info.m_nMipCount - 1; i >= 0; --i )
 	{
-		m_Mips[i].m_nOffset = nTotalBytes;
-		nTotalBytes += m_Mips[i].m_nImageBytes * nImagesPerMip;
+		Mip_t &mip = m_Mips[i];
+		mip.m_nOffset = mip.m_nEncodedOffset = nTotalBytes;
+		mip.m_nEncodedBytes = mip.m_nImageBytes * nImagesPerMip;
+		nTotalBytes += mip.m_nEncodedBytes;
 	}
 
 	const VtfResource_t *pAXC = nMinor == 6 ? FindVtfResource( VTF_RESOURCE_AXC ) : nullptr;
 	if ( pAXC )
-		return Decompress( image, pAXC->m_Data, nTotalBytes );
-	if ( nTotalBytes > image.m_nSize )
+		return ParseCompression( pAXC->m_Data, nImagesPerMip );
+	if ( nTotalBytes > m_nImageSpan )
 		return "truncated image data";
-	m_pImage = image.m_pData;
 	return nullptr;
 }
 
-const char *CVtfReader::Decompress( VtfBytes_t image, VtfBytes_t axc, size_t nDecodedBytes )
+// AXC encodes one stream per frame/face/mip, smallest mip first, with a table of the encoded lengths.
+const char *CVtfReader::ParseCompression( VtfBytes_t axc, int nImagesPerMip )
 {
 	if ( axc.m_nSize < 4 )
 		return "truncated AXC header";
@@ -390,60 +495,71 @@ const char *CVtfReader::Decompress( VtfBytes_t image, VtfBytes_t axc, size_t nDe
 		m_Info.m_nCompressionMethod = kDeflate; // Early AXC writers left the method field zero.
 	if ( m_Info.m_nCompressionLevel == 0 )
 	{
-		if ( nDecodedBytes > image.m_nSize )
-			return "truncated image data";
-		m_pImage = image.m_pData;
-		return nullptr;
+		const Mip_t &largest = m_Mips[0]; // Stored last.
+		return largest.m_nOffset + largest.m_nEncodedBytes > m_nImageSpan ? "truncated image data" : nullptr;
 	}
-	const bool bZstd = m_Info.m_nCompressionMethod == kZstd;
-	if ( !bZstd && m_Info.m_nCompressionMethod != kDeflate )
+	if ( m_Info.m_nCompressionMethod == kZstd )
+		m_nCodec = VTF_CODEC_ZSTD;
+	else if ( m_Info.m_nCompressionMethod == kDeflate )
+		m_nCodec = VTF_CODEC_DEFLATE;
+	else
 		return "unsupported AXC compression method";
-	const int nImagesPerMip = m_Info.m_nFrameCount * m_Info.m_nFaceCount;
 	const size_t nChunks = static_cast<size_t>( nImagesPerMip ) * m_Info.m_nMipCount;
 	if ( nChunks > ( axc.m_nSize - 4 ) / sizeof( uint32_t ) )
 		return "truncated AXC chunk table";
 
-	// Bound the encoded ranges before allocating any image storage. AXC encodes one stream per frame/face/mip.
-	const unsigned char *pLengths = axc.m_pData + 4;
+	// Bound the encoded ranges before any image storage is allocated.
+	m_pChunkLengths = axc.m_pData + 4;
+	const unsigned char *pLengths = m_pChunkLengths;
 	size_t nEncodedBytes = 0;
-	for ( size_t i = 0; i < nChunks; ++i )
+	for ( int i = m_Info.m_nMipCount - 1; i >= 0; --i )
 	{
-		const size_t nChunk = Read<uint32_t>( pLengths + i * sizeof( uint32_t ) );
-		if ( !nChunk || nChunk > image.m_nSize - nEncodedBytes )
-			return "invalid AXC chunk length";
-		nEncodedBytes += nChunk;
+		Mip_t &mip = m_Mips[i];
+		mip.m_nEncodedOffset = nEncodedBytes;
+		for ( int j = 0; j < nImagesPerMip; ++j )
+		{
+			const size_t nChunk = Read<uint32_t>( pLengths );
+			pLengths += sizeof( uint32_t );
+			if ( !nChunk || nChunk > m_nImageSpan - nEncodedBytes )
+				return "invalid AXC chunk length";
+			nEncodedBytes += nChunk;
+		}
+		mip.m_nEncodedBytes = nEncodedBytes - mip.m_nEncodedOffset;
 	}
-	m_pDecoded = static_cast<unsigned char *>( malloc( nDecodedBytes ) );
+	return nullptr;
+}
+
+const char *CVtfReader::DecodeFrom( int nFirstMip )
+{
+	nFirstMip = std::clamp( nFirstMip, 0, m_Info.m_nMipCount - 1 );
+	if ( PrefixBytes( nFirstMip ) > m_File.m_nSize )
+		return "truncated image data";
+	const unsigned char *pSrc = m_File.m_pData + m_nImageOffset;
+	m_nFirstMip = nFirstMip;
+	if ( m_nCodec == VTF_CODEC_RAW )
+	{
+		m_pImage = pSrc;
+		return nullptr;
+	}
+	const int nImagesPerMip = m_Info.m_nFrameCount * m_Info.m_nFaceCount;
+	const Mip_t &first = m_Mips[nFirstMip];
+	m_pDecoded = static_cast<unsigned char *>( malloc( first.m_nOffset + first.m_nImageBytes * nImagesPerMip ) );
 	if ( !m_pDecoded )
 		return "cannot allocate AXC image data";
-
-	std::unique_ptr<ZSTD_DCtx, decltype( &ZSTD_freeDCtx )> zstd( bZstd ? ZSTD_createDCtx() : nullptr, ZSTD_freeDCtx );
-	if ( bZstd && !zstd )
+	std::unique_ptr<ZSTD_DCtx, decltype( &ZSTD_freeDCtx )> zstd(
+	    m_nCodec == VTF_CODEC_ZSTD ? ZSTD_createDCtx() : nullptr, ZSTD_freeDCtx );
+	if ( m_nCodec == VTF_CODEC_ZSTD && !zstd )
 		return "cannot allocate AXC Zstd decompressor";
-	const unsigned char *pSrc = image.m_pData;
+	const unsigned char *pLengths = m_pChunkLengths;
 	unsigned char *pDst = m_pDecoded;
-	for ( int i = m_Info.m_nMipCount - 1; i >= 0; --i )
+	for ( int i = m_Info.m_nMipCount - 1; i >= nFirstMip; --i )
 	{
 		const size_t nOutput = m_Mips[i].m_nImageBytes;
 		for ( int j = 0; j < nImagesPerMip; ++j )
 		{
 			const size_t nInput = Read<uint32_t>( pLengths );
-			if ( bZstd )
-			{
-				if ( ZSTD_decompressDCtx( zstd.get(), pDst, nOutput, pSrc, nInput ) != nOutput )
-					return "invalid AXC Zstd stream";
-			}
-			else
-			{
-				tinfl_decompressor inflater;
-				tinfl_init( &inflater );
-				size_t nIn = nInput, nOut = nOutput;
-				constexpr uint32_t kInflateFlags = TINFL_FLAG_PARSE_ZLIB_HEADER |
-				    TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-				const tinfl_status status = tinfl_decompress( &inflater, pSrc, &nIn, pDst, pDst, &nOut, kInflateFlags );
-				if ( status != TINFL_STATUS_DONE || nIn != nInput || nOut != nOutput )
-					return "invalid AXC Deflate stream";
-			}
+			if ( !DecodeChunk( m_nCodec, pSrc, nInput, pDst, nOutput, zstd.get() ) )
+				return m_nCodec == VTF_CODEC_ZSTD ? "invalid AXC Zstd stream" : "invalid AXC Deflate stream";
 			pLengths += sizeof( uint32_t );
 			pSrc += nInput;
 			pDst += nOutput;

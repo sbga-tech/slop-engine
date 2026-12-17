@@ -173,6 +173,8 @@ enum class PacketTag : uint16
 	GeometryReplay,
 	GeometryReplayObject,
 	FrameMotion,
+	TextureResidency,
+	StreamingPin,
 };
 
 struct alignas( kPacketAlignment ) PacketHeader
@@ -395,6 +397,15 @@ struct TextureUpload
 	const void *bytes;
 };
 
+// New resident top of a streamed texture. Growing supplies the decoded mips [firstMip, firstMip + count) in file
+// order (coarsest first, packed); the frame slot owns the buffer. Shrinking has no bytes.
+struct TextureResidency
+{
+	ITexture *texture;
+	int firstMip, count;
+	const byte *decoded;
+};
+
 struct MeshRef
 {
 	IMesh *mesh;
@@ -600,4 +611,5 @@ void QueueFlush();
 void ReplayColorCorrectionPacket( const PacketHeader &header );
 void ReplayLightmapPacket( const PacketHeader &header );
 void ReplayTextureUpload( const packet::TextureUpload &upload );
+void ReplayTextureResidency( const packet::TextureResidency &residency );
 } // namespace materialsystem_mod

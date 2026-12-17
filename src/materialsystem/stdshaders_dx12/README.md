@@ -1923,7 +1923,43 @@ R11G11B10F color and R8 sun visibility, without changing the sidecar format or t
 samples do not fetch the sun texture. `-dx12vramfullatlas` leaves the original RGBA16F atlas in place for comparison.
 
 One top mip is omitted for eligible managed block-compressed world/model textures with a top level of at least
-256 KiB. UI, dynamic textures, cubemaps, lightmaps and first-person weapon textures are not selected. Use
-`-dx12vramfullmips` to compare this choice in isolation, or `-dx12novramfit` to compare the unmodified allocations
-on the same low-tier build; both are startup switches. High-tier adapters keep the original allocations.
+256 KiB that do not stream (see below). UI, dynamic textures, cubemaps, lightmaps and first-person weapon textures are
+not selected. Use `-dx12vramfullmips` to compare this choice in isolation, or `-dx12novramfit` to compare the
+unmodified allocations on the same low-tier build; both are startup switches. High-tier adapters keep the original
+allocations.
+
+## Texture streaming
+
+File textures load coarse and stream their finer mips once they are used (`mod_impl/texture_streaming.cpp`). A
+texture streams when it is a single-image, mipmapped 2D VTF in a format the GPU samples unconverted, is not in the
+VGUI, cube-map or skybox texture groups, and is not served whole from the map's pak file. Its file is opened at load
+and only the header and the mips up to three below the finest allowed one are read (never below a 64-texel top or two
+resident mips); `mat_picmip`, the VTF LOD resource and exclusions still decide the finest allowed mip. VTF stores mips
+smallest first, so the coarse load is a prefix of the file and every upgrade is one contiguous read; AXC (VTF 7.6)
+keeps one compressed stream per mip, so a read decodes only the mips it adds.
+
+Every `BindTexture` of a streamed texture stamps it with the current tick (static command buffers rebind every draw,
+so `TextureHandle` is not a bind point). Once per frame, after the frame begins, main
+starts asynchronous reads for recently bound textures that lack mips, decodes them on the filesystem worker and hands
+the finished mips to the material queue as a `TextureResidency` packet; the recording owner then builds a resource for
+the new mip range behind the same handle, copies the kept mips on the GPU, uploads the new ones and retires the old
+resource by fence (`ApplyStreamedResidency`). Streamed textures keep no CPU staging copy. Streaming never drains the
+queue. After a device reset they reload coarse and stream again.
+
+The pool is what remains of 7/8 of the DXGI local budget after everything that is not streamed, less 64 MiB. While
+resident streamed textures exceed it, the least recently bound ones shrink back to coarse; if that is not enough,
+recently bound ones keep one more mip off at a time until the pool has room again. Textures bound inside a streaming
+pin (`IMatRenderContextDX12::SetTextureStreamingPin`, which `CViewRender::DrawViewModels` opens around the viewmodel
+pass) stream first, outside the request and upload limits, and never shrink while they are drawn.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `mat_texture_streaming` | 1 | 0 loads textures whole; applies to textures loaded afterwards (`mat_reloadtextures`) |
+| `mat_texture_stream_budget_mb` | 0 | Fixed pool in MiB; 0 derives it from the DXGI budget |
+| `mat_texture_stream_upload_mb` | 32 | Streamed mip bytes uploaded per frame |
+| `mat_texture_stream_max_requests` | 16 | Reads in flight |
+| `mat_texture_stream_keep_seconds` | 10 | How long a bound texture keeps asking for full resolution |
+
+`mat_texture_stream_report` prints the pool, the resident and DXGI totals, how many textures are full, coarse,
+partial or pinned, the reads in flight, and the 20 largest streamed textures.
 
