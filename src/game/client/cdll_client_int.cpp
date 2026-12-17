@@ -1570,7 +1570,9 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CGlobalVarsBase *pGloba
 	COM_TimestampedLog( "InitGameSystems" );
 
 	bool bInitSuccess = false;
-	if ( cl_threaded_init.GetBool() )
+	// On PC, particle init creates __particlesDepthWrite before a render queue exists.
+	// Material creation must stay on the main thread even if a config enables threaded init.
+	if ( IsX360() && cl_threaded_init.GetBool() )
 	{
 		CFunctorJob *pGameJob = new CFunctorJob( CreateFunctor( InitParticleManager ), "InitParticleManager" );
 		g_pThreadPool->AddJob( pGameJob );
