@@ -97,9 +97,7 @@ float4 main( PS_INPUT i ) : SV_Target0
 	float2 tileCount = g_vMotionBlurInternal.zw;
 	reconstruct = tileCount.y < 0.0f;
 	tileCount.y = abs( tileCount.y );
-	// Dilated tile maximum in UV length. The reconstruction uses it too: a static pixel beside
-	// a moving object must take the gather's edge bleed, as the full-resolution gather did.
-	float tileReach = 0.0f;
+	// The dilated maximum can rule out work, but is not the motion of this pixel.
 	if ( tileCount.x > 0.0f )
 	{
 		float2 velocityRegion = VelocityRegionSize();
@@ -107,7 +105,7 @@ float4 main( PS_INPUT i ) : SV_Target0
 		int2 tile = clamp( pixel >> 4, int2( 0, 0 ), int2( tileCount ) - 1 );
 		float neighborhood = g_tTileMax.Load( int3( tile, 0 ) );
 		float maxBlurLengthTile = max( g_vMotionBlurInternal.y, 0.0f );
-		tileReach = min( neighborhood * blurMultiplier, maxBlurLengthTile );
+		float tileReach = min( neighborhood * blurMultiplier, maxBlurLengthTile );
 		float skipLimit = 0.5f / max( max( velocityRegion.x, velocityRegion.y ), 1.0f );
 		if ( tileReach < skipLimit )
 		{
@@ -123,12 +121,10 @@ float4 main( PS_INPUT i ) : SV_Target0
 		const bool viewModel = velocity.w >= 1.5f;
 		const float strength = g_vVelocityRegion.w > 0.0f ? g_vVelocityRegion.z : 1.0f;
 		float2 blur = velocity.xy * blurMultiplier * ( viewModel ? strength : 1.0f );
-		float reach = length( blur );
-#if TILE
-		reach = max( reach, tileReach );
-#endif
-		// Sub-pixel motion stays sharp; anything past one pixel takes the half-resolution gather.
-		float weight = saturate( reach * max( VelocityRegionSize().x, VelocityRegionSize().y ) );
+		// During forward travel the centre barely moves even when nearby geometry crosses many
+		// pixels. Blend the half-resolution gather by local travel in pixels, not the tile maximum.
+		float travel = length( ClampBlurVector( blur, g_vMotionBlurInternal.y ) * VelocityRegionSize() );
+		float weight = smoothstep( 0.5f, 3.0f, travel );
 		float4 result = lerp( centerColor, SampleBlurClamp( uv ), weight );
 		return DX12FinishPixel( FinalOutput( float4( result.rgb, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE ), 0.0f );
 	}

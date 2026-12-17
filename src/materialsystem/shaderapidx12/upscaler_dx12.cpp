@@ -53,6 +53,10 @@ const char *UpscalerKindNameDX12( UpscalerKindDX12 kind )
 
 namespace
 {
+ConVar r_dlss_model( "r_dlss_model", "0", FCVAR_ARCHIVE,
+    "DLSS SR/DLAA model hint: 0 SDK default, 1 legacy CNN, 2 DLSS 4 Transformer, 3 DLSS 4.5 Transformer. "
+    "The NVIDIA runtime or driver may override this request.", true, 0.f, true, 3.f );
+
 // Provider failures are folded into the low 16 bits.
 constexpr uint32_t kReplayNoContext = 0x10002u;
 constexpr auto kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
@@ -867,8 +871,8 @@ bool CUpscalerDX12::CreateDlss( const UpscalerFeatureDescDX12 &desc, ID3D12Comma
 			Msg( "ShaderAPIDX12 upscaler: DLSS quality value %d for ratio %.3f\n", static_cast<int>( quality ), flRatio );
 	}
 	NVSDK_NGX_Parameter *p = m_pNgxApi->dlssParams;
-	if ( rr )
-		p->Reset();
+	// SR, DLAA and RR share this block. Discard the previous mode's hints and evaluation resources.
+	p->Reset();
 	p->Set( NVSDK_NGX_Parameter_CreationNodeMask, 1u );
 	p->Set( NVSDK_NGX_Parameter_VisibilityNodeMask, 1u );
 	p->Set( NVSDK_NGX_Parameter_Width, desc.renderWidth );
@@ -884,7 +888,22 @@ bool CUpscalerDX12::CreateDlss( const UpscalerFeatureDescDX12 &desc, ID3D12Comma
 		p->Set( NVSDK_NGX_Parameter_Use_HW_Depth, unsigned( NVSDK_NGX_DLSS_Depth_Type_HW ) );
 	}
 	else
-		p->Set( pszPresetHint, static_cast<unsigned int>( NVSDK_NGX_DLSS_Hint_Render_Preset_Default ) );
+	{
+		// The bundled header predates DLSS 4.5, but its preset IDs match NGX 310.5. F is deprecated;
+		// older runtimes may also substitute their default for K, L or M.
+		const bool ultraPerf = quality == NVSDK_NGX_PerfQuality_Value_UltraPerformance;
+		const NVSDK_NGX_DLSS_Hint_Render_Preset presets[] = {
+			NVSDK_NGX_DLSS_Hint_Render_Preset_Default,
+			NVSDK_NGX_DLSS_Hint_Render_Preset_F,
+			NVSDK_NGX_DLSS_Hint_Render_Preset_K,
+			ultraPerf ? NVSDK_NGX_DLSS_Hint_Render_Preset_L : NVSDK_NGX_DLSS_Hint_Render_Preset_M
+		};
+		const auto preset = presets[desc.dlssModel];
+		p->Set( pszPresetHint, static_cast<unsigned int>( preset ) );
+		const char *const names[] = { "Default", "F (legacy CNN, deprecated)", "K", ultraPerf ? "L" : "M" };
+		Msg( "ShaderAPIDX12 upscaler: r_dlss_model %d requests %s = %s\n", desc.dlssModel, pszPresetHint,
+		    names[desc.dlssModel] );
+	}
 	p->Set( NVSDK_NGX_Parameter_DLSS_Enable_Output_Subrects, 0 );
 	// RR does not support SR's automatic exposure. Both consume linear HDR and unjittered motion.
 	const int nFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | ( rr ? 0 : NVSDK_NGX_DLSS_Feature_Flags_AutoExposure ) |
@@ -1649,7 +1668,9 @@ void CShaderAPIDX12::DispatchUpscaler( int nFlags )
 		return;
 	if ( m_UpscalerKind != UpscalerKindDX12::SmaaT2x )
 	{
-		const UpscalerFeatureDescDX12 desc{ m_UpscalerKind, width, height, renderWidth, renderHeight, ProjectionIsInverted() };
+		UpscalerFeatureDescDX12 desc{ m_UpscalerKind, width, height, renderWidth, renderHeight, ProjectionIsInverted() };
+		if ( m_UpscalerKind == UpscalerKindDX12::DLSS && ( m_nUpscalerMode == 1 || m_nUpscalerMode == 2 ) )
+			desc.dlssModel = Clamp( r_dlss_model.GetInt(), 0, 3 );
 		if ( m_Upscaler.Feature().kind != UpscalerKindDX12::None && m_Upscaler.Feature() != desc )
 			ReleaseUpscalerFeature();
 		if ( !m_Upscaler.PrepareFeature( desc, m_pDevice->Queue() ) )

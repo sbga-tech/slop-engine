@@ -50,22 +50,23 @@ struct CardOutput
 	DX12ClipDistances dx12Clip;
 };
 
-float3 CardHeight( float2 base, float phase, float4 motion, float4 push, Texture2D<float4> field, SamplerState samp )
+float3 CardHeight( float2 base, float phase, float2 lean, float flexibility, float4 motion, float4 push,
+	Texture2D<float4> field, SamplerState samp )
 {
-	float2 lean = 0;
 	if ( motion.y != 0 )
 	{
 		float2 w = length( motion.zw ) < 0.01 ? float2( 0.5, 0.5 ) : motion.zw;
 		float2 dir = normalize( w );
 		float gust = 0.5 + 0.5 * sin( dot( base, dir ) * 0.02 - motion.x * 1.3 );
-		lean = motion.y * ( dir * ( 0.35 + 0.65 * gust ) * sin( motion.x * 2.1 + phase ) +
+		lean += motion.y * ( dir * ( 0.35 + 0.65 * gust ) * sin( motion.x * 2.1 + phase ) +
 			float2( -w.y, w.x ) * 0.3 * sin( motion.x * 3.7 + phase * 1.7 ) );
 	}
 	if ( push.w != 0 )
 	{
 		float2 uv = ( base - push.xy ) * push.z;
 		float2 edge = min( uv, 1 - uv );
-		lean += field.SampleLevel( samp, saturate( uv ), 0 ).xy * saturate( min( edge.x, edge.y ) * 16 );
+		float2 bend = field.SampleLevel( samp, saturate( uv ), 0 ).xy;
+		lean += bend * ( flexibility * saturate( min( edge.x, edge.y ) * 16 ) );
 	}
 	lean *= 0.9 * rsqrt( max( 0.81, dot( lean, lean ) ) );
 	return float3( lean, sqrt( 1 - dot( lean, lean ) ) );
@@ -77,14 +78,23 @@ CardOutput main( float3 corner : POSITION, uint instance : SV_InstanceID )
 	uint4 packed = asuint( g_InstanceModelRows[2 * instance + 1] );
 	float2 size = float2( asuint( row.w ) & 65535, asuint( row.w ) >> 16 ) / 64.0;
 	float3 delta = row.xyz - g_DetailEye.xyz;
-	float2 flat = delta.xy * rsqrt( max( dot( delta.xy, delta.xy ), 1e-8 ) );
+	float phase = ( packed.z >> 24 ) * ( 6.2831853 / 256.0 );
+	float2 facing = float2( cos( phase ), sin( phase ) );
+	// Overhead, eye-facing quads form concentric rings and collapse to lines. Give each clump
+	// a fixed azimuth and a natural lean, fading back to billboards at grazing angles.
+	float overhead = smoothstep( 0.15, 0.65, delta.z * delta.z / max( dot( delta, delta ), 1e-8 ) );
+	float2 flat = lerp( delta.xy * rsqrt( max( dot( delta.xy, delta.xy ), 1e-8 ) ), facing, overhead );
+	// Vary stiffness independently of azimuth so adjacent clumps don't flatten in lockstep.
+	float variation = ( ( ( packed.z >> 24 ) * 73u ) & 255u ) / 255.0;
+	float flexibility = lerp( 0.68, 1.12, variation );
+	float2 tilt = facing * ( lerp( 0.14, 0.42, variation ) * overhead );
 	float3 right = float3( -flat.y, flat.x, 0 );
 	float2 uv = float2( corner.x < 0 ? packed.x & 65535 : packed.y & 65535,
 		corner.y > 0 ? packed.x >> 16 : packed.y >> 16 ) / 65535.0;
-	float phase = ( packed.z >> 24 ) * ( 6.2831853 / 256.0 );
-	precise float3 root = row.xyz + corner.x * size.x * right;
+	float width = size.x * ( 1 - 0.18 * overhead * corner.y );
+	precise float3 root = row.xyz + corner.x * width * right;
 	precise float3 world = root + corner.y * size.y *
-		CardHeight( row.xy, phase, g_DetailMotion, g_DetailPush, g_DetailField, g_DetailSampler );
+		CardHeight( row.xy, phase, tilt, flexibility, g_DetailMotion, g_DetailPush, g_DetailField, g_DetailSampler );
 	precise float4 clipPos = mul( float4( world, 1 ), cViewProj );
 	CardOutput o = (CardOutput)0;
 	o.position = DX12Position( clipPos );
@@ -113,7 +123,7 @@ CardOutput main( float3 corner : POSITION, uint instance : SV_InstanceID )
 #else
 	o.uv = uv;
 	o.current = clipPos;
-	float4 prev = float4( root + corner.y * size.y * CardHeight( row.xy, phase, g_DetailPreviousMotion,
+	float4 prev = float4( root + corner.y * size.y * CardHeight( row.xy, phase, tilt, flexibility, g_DetailPreviousMotion,
 		g_DetailPreviousPush, g_DetailPreviousField, g_DetailPreviousSampler ), 1 );
 	o.previous = float4( dot( prev, g_DetailPreviousClip[0] ), dot( prev, g_DetailPreviousClip[1] ),
 		dot( prev, g_DetailPreviousClip[2] ), dot( prev, g_DetailPreviousClip[3] ) );

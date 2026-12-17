@@ -1750,7 +1750,8 @@ enum
 	ROWF_DX12_ONLY = 4,		// renderer-specific options are hidden on legacy renderers
 	ROWF_DLSS_NR = 8,
 	ROWF_UPSCALER = 16,
-	ROWF_LATENCY = 32	// labelled with the adapter vendor's low-latency technology
+	ROWF_LATENCY = 32,	// labelled with the adapter vendor's low-latency technology
+	ROWF_DLSS_MODEL = 64
 };
 
 struct Choice_t
@@ -1931,6 +1932,14 @@ static const Choice_t kUpscaler[] =
 	{ "DLSS Ray Reconstruction (experimental)", { 7, 0, 0, 0, 0 } },
 };
 
+static const Choice_t kDlssModel[] =
+{
+	{ "#GraphicsOptions_Auto", { 0, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_DlssCnn", { 1, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_DlssTransformer", { 2, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_DlssTransformer2", { 3, 0, 0, 0, 0 } },
+};
+
 // Temporal upscaler render scale per axis (r_upscaler_scale); below native the upscaler reconstructs the full resolution.
 static const Choice_t kRenderScale[] =
 {
@@ -2079,6 +2088,8 @@ static const RowDef_t g_Rows[] =
 	{ "#GraphicsOptions_Reflex", TAB_FRAMEGEN, ROW_COMBO, { "r_reflex", NULL, NULL, NULL, NULL }, kReflex, ARRAYSIZE( kReflex ), 0, 0, 0, NULL, ROWF_DX12_ONLY | ROWF_LATENCY },
 
 	{ "#GraphicsOptions_AA", TAB_UPSCALING, ROW_COMBO, { "r_upscaler" }, kUpscaler, ARRAYSIZE( kUpscaler ), 0, 0, 0, NULL, ROWF_DX12_ONLY | ROWF_UPSCALER },
+	{ "#GraphicsOptions_DlssModel", TAB_UPSCALING, ROW_COMBO, { "r_dlss_model" }, kDlssModel, ARRAYSIZE( kDlssModel ),
+		0, 0, 0, "#GraphicsOptions_DlssModelNote", ROWF_DX12_ONLY | ROWF_DLSS_MODEL },
 	{ "#GraphicsOptions_RenderScale", TAB_UPSCALING, ROW_COMBO, { "r_upscaler_scale" }, kRenderScale, ARRAYSIZE( kRenderScale ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
 
 	{ "#GraphicsOptions_NrLayers", TAB_NEURAL, ROW_COMBO, { "r_dlss_nr_layers" }, kNrLayers, ARRAYSIZE( kNrLayers ), 0, 0, 0, "#GraphicsOptions_NrLayersNote", ROWF_DX12_ONLY | ROWF_DLSS_NR },
@@ -2198,6 +2209,13 @@ static float ReadCvar( const char *name )
 {
 	ConVarRef ref( name );
 	return ref.IsValid() ? ref.GetFloat() : 0.f;
+}
+
+static bool IsDlssModelEnabled()
+{
+	// Auto prefers DLSS whenever available. Ray Reconstruction has its own model.
+	const int mode = (int)ReadCvar( "r_upscaler" );
+	return ( mode == 1 || mode == 2 ) && ( GameClientGraphicsDX12()->UpscalerCapabilities() & DX12_UPSCALE_CAP_DLSS );
 }
 
 // Matches current cvars; -1 means a custom value. Off choices match only the enable cvar when flagged.
@@ -2848,17 +2866,17 @@ void GraphicsDX12::LayoutRows()
 			if ( Panel *button = row->FindChildByName( "BtnDropButton" ) )
 				button->SetWide( m_nListWide );
 			y += MAX( Scale( 21 ), row->GetTall() + Scale( 3 ) );
-			if ( widget.row->flags & ROWF_DLSS_NR )
+			if ( widget.row->flags & ( ROWF_DLSS_NR | ROWF_DLSS_MODEL ) )
 			{
-				// DLSS-NR consumes the temporal provider's output: its rows stay listed but dimmed without one.
+				const bool enabled = ( widget.row->flags & ROWF_DLSS_MODEL ) ? IsDlssModelEnabled() : bNrEnabled;
 				FlyoutMenu *menu = FlyoutMenu::GetActiveMenu();
-				if ( !bNrEnabled && menu && menu->GetNavFrom() && menu->GetNavFrom()->GetParent() == row )
+				if ( !enabled && menu && menu->GetNavFrom() && menu->GetNavFrom()->GetParent() == row )
 					FlyoutMenu::CloseActiveMenu();
-				row->SetEnabled( bNrEnabled );
-				row->SetMouseInputEnabled( bNrEnabled );
-				row->SetKeyBoardInputEnabled( bNrEnabled );
-				row->SetAlpha( bNrEnabled ? 255 : 135 );
-				if ( !bNrEnabled )
+				row->SetEnabled( enabled );
+				row->SetMouseInputEnabled( enabled );
+				row->SetKeyBoardInputEnabled( enabled );
+				row->SetAlpha( enabled ? 255 : 135 );
+				if ( !enabled )
 					continue;
 			}
 			row->SetNavUp( previous );
@@ -3027,6 +3045,8 @@ void GraphicsDX12::OnCommand( const char *command )
 			return;
 		if ( ( row.flags & ROWF_DLSS_NR ) && GameClientGraphicsDX12()->NrAvailability() != DX12_NR_READY )
 			return;
+		if ( ( row.flags & ROWF_DLSS_MODEL ) && !IsDlssModelEnabled() )
+			return;
 		int cvars = RowCvarCount( row );
 		if ( ( row.flags & ROWF_OFF_ENABLE_ONLY ) && choice == 0 )
 			cvars = 1;
@@ -3036,7 +3056,7 @@ void GraphicsDX12::OnCommand( const char *command )
 			ref.SetValue( row.kind == ROW_CHECK ? (float)choice : row.choices[choice].v[c] );
 		}
 		m_bDirty = true;
-		if ( m_nNrAvailability != GameClientGraphicsDX12()->NrAvailability() )
+		if ( ( row.flags & ROWF_UPSCALER ) || m_nNrAvailability != GameClientGraphicsDX12()->NrAvailability() )
 			LayoutRows();
 		return;
 	}

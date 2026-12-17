@@ -36,17 +36,19 @@ void main( uint3 id : SV_DispatchThreadID )
 		if ( dot( d, d ) < radius * radius )
 		{
 			float dist = length( d );
-			float falloff = 1 - dist / radius;
+			float falloff = 1 - smoothstep( radius * 0.35, radius, dist );
 			float2 v = actor.velocity.xy;
-			target += d * ( falloff * falloff / max( dist, 1e-5 ) ) + v * ( 0.3 / max( length( v ), 200 ) );
+			target += falloff * ( d / max( dist, 2.0 ) + v * ( 0.3 / max( length( v ), 200 ) ) );
 			inside = true;
 		}
 	}
 	float dt = window.z;
 	float2 bend = state.xy, velocity = state.zw;
-	if ( inside )
-		velocity += ( target - bend ) * ( 60 * dt );
-	velocity += ( -196 * bend - 9.8 * velocity ) * dt;
+	// Contact moves the spring's rest position; a second spring toward zero would fight the player.
+	target *= 0.9 * rsqrt( max( dot( target, target ), 1.0 ) );
+	float stiffness = inside ? 400 : 100;
+	float damping = inside ? 30 : 16;
+	velocity += ( stiffness * ( target - bend ) - damping * velocity ) * dt;
 	bend += velocity * dt;
 	bend *= 0.9 * rsqrt( max( dot( bend, bend ), 0.81 ) );
 	outputField[id.xy] = float4( bend, velocity );

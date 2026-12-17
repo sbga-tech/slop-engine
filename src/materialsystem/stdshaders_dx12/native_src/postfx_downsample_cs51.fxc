@@ -1,7 +1,6 @@
 // Native SM5.1 bloom downsample (Froyok, after Jimenez 2014): 13 taps read through a black border.
 // THRESHOLD 0 scales the result by p0. THRESHOLD 1 is Froyok's lens flare DownsampleThreshold: the result fades in over
-// luminance p0 .. p0 + p1. THRESHOLD 2 is MagicBloom's first bloom level: every tap is the scene exposed by p0 and kept
-// only above the threshold p1 by its Rec.601 luma, boosted by c * clamp( luma - p1, 0, p2 ) (MagicBloom's p2 = 10);
+// luminance p0 .. p0 + p1. THRESHOLD 2 extracts exposed highlights with threshold p1 and maximum boost p2;
 // the plain exposed level goes to gDst2 for the lens flare, so one pass feeds both chains.
 // STATIC: "THRESHOLD" "0..2"
 #include "postfx_common.hlsli"
@@ -24,6 +23,15 @@ static const float kWeights[13] =
 #if THRESHOLD == 2
 RWTexture2D<float4> gDst2 : register( u1, space0 );
 static const float3 kLuma601 = float3( 0.299, 0.587, 0.114 );
+
+float3 BloomHighlight( float3 tap )
+{
+	// A small boost used as the ramp width turns smooth glows into hard discs. Fade over one
+	// stop above threshold without changing the gain of bright sources or admitting darker pixels.
+	float excess = dot( tap, kLuma601 ) - p1;
+	float knee = smoothstep( 0, max( p1, 1e-5 ), excess );
+	return tap * ( clamp( excess, 0, p2 ) * knee );
+}
 #endif
 
 [numthreads( 8, 8, 1 )]
@@ -52,7 +60,7 @@ void main( uint3 id : SV_DispatchThreadID )
 				gDst2[q] = float4( raw, 1 );
 				float3 tap = raw * p0;
 				base += 0.25 * tap;
-				c += 0.25 * tap * clamp( dot( tap, kLuma601 ) - p1, 0, p2 );
+				c += 0.25 * BloomHighlight( tap );
 			}
 		}
 		gDst[id.xy] = float4( c, dot( AgXEncoded( max( base, 0 ), 1 ), kLuma601 ) );
@@ -64,7 +72,7 @@ void main( uint3 id : SV_DispatchThreadID )
 	{
 		float3 tap = p0 * SampleBorder( gSrc, uv + kTaps[i] * float2( texelX, texelY ), size );
 		plain += kWeights[i] * tap;
-		c += kWeights[i] * tap * clamp( dot( tap, kLuma601 ) - p1, 0.0, p2 );
+		c += kWeights[i] * BloomHighlight( tap );
 	}
 	[branch] if ( pad0 != 0 )
 		alpha = dot( AgXEncoded( max( plain, 0 ), 1.0 ), kLuma601 );

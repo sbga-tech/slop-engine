@@ -33,6 +33,7 @@ using namespace DX12EffectPasses;
 
 ConVar r_motionvectors( "r_motionvectors", "1", FCVAR_ARCHIVE,
 	"Motion vectors: 0 off, 1 auto, 2 forced" );
+extern ConVar mat_motion_blur_forward_enabled;
 
 static CTextureReference s_MotionVectorTexture;
 static CTextureReference s_MotionBlurHalf;
@@ -50,6 +51,7 @@ static IShaderAPIDX12 *s_pShaderAPIDX12 = nullptr;
 static int s_nMotionVectorFrame = -1;
 static int s_nConsumerFrame = -1;
 static bool s_bFrameHasConsumer = false;
+static bool s_bBlurOnly = false;
 static int s_nPreviousMainPassFrame = -1;
 static double s_flPreviousMainPassTime = -1.0;
 static float s_flCurrentMainPassDelta = 0.0f;
@@ -284,6 +286,17 @@ bool MotionVectorsDX12_BeginPass( IMatRenderContext *context, const Rect_t &view
 		camera.frame = frame;
 		if ( firstMain )
 		{
+			// Only blur may ignore forward travel. Temporal reconstruction, frame generation and
+			// other readers need the real camera motion. Keep the original history for the next frame.
+			if ( camera.previousValid && s_bBlurOnly && !mat_motion_blur_forward_enabled.GetBool() &&
+				memcmp( view.Base(), s_MainView.Base(), sizeof( VMatrix ) ) != 0 )
+			{
+				VMatrix previousView = s_MainView;
+				Vector depthAxis;
+				MatrixGetRow( previousView, 2, &depthAxis );
+				previousView[2][3] = -DotProduct( depthAxis, view.InverseTR().GetTranslation() );
+				camera.previous = s_MainProjection * previousView;
+			}
 			s_MainView = view;
 			s_MainProjection = projection;
 		}
@@ -528,9 +541,11 @@ void MotionVectorsDX12_BeginFrame( bool bVelocityBlurEligible )
 	s_nConsumerFrame = gpGlobals ? gpGlobals->framecount : -1;
 	// Capture eligibility before either provider dispatch consumes its latch. Enabled is never
 	// used to choose a provider, and later blur/FrameValid queries retain this RenderView's latch.
-	s_bFrameHasConsumer = s_bDX12 && r_motionvectors.GetBool() && s_MotionVectorTexture.IsValid() &&
-		( r_motionvectors.GetInt() >= 2 || UpscalerDX12_RequiresMotionVectors() || FrameGenDX12_RequiresMotionVectors() ||
-		  bVelocityBlurEligible || HasCustomMotionVectorReader() );
+	const bool available = s_bDX12 && r_motionvectors.GetBool() && s_MotionVectorTexture.IsValid();
+	const bool shared = available && ( r_motionvectors.GetInt() >= 2 || UpscalerDX12_RequiresMotionVectors() ||
+		FrameGenDX12_RequiresMotionVectors() || HasCustomMotionVectorReader() );
+	s_bBlurOnly = available && bVelocityBlurEligible && !shared;
+	s_bFrameHasConsumer = shared || s_bBlurOnly;
 	if ( s_bFrameHasConsumer && !s_pReprojectMaterial->IsErrorMaterial() )
 		RefreshReprojectMaterialVars();
 	if ( !s_bFrameHasConsumer )

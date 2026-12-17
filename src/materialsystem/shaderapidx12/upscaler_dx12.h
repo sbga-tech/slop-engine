@@ -43,12 +43,14 @@ struct UpscalerFeatureDescDX12
 	uint32_t width = 0, height = 0;
 	uint32_t renderWidth = 0, renderHeight = 0;
 	bool depthInverted = false;
+	int dlssModel = 0;
 
 	bool Scaled() const { return renderWidth != width || renderHeight != height; }
 
 	bool operator==( const UpscalerFeatureDescDX12 &o ) const
 	{
-		return kind == o.kind && width == o.width && height == o.height && renderWidth == o.renderWidth && renderHeight == o.renderHeight && depthInverted == o.depthInverted;
+		return kind == o.kind && width == o.width && height == o.height && renderWidth == o.renderWidth &&
+		    renderHeight == o.renderHeight && depthInverted == o.depthInverted && dlssModel == o.dlssModel;
 	}
 
 	bool operator!=( const UpscalerFeatureDescDX12 &o ) const { return !( *this == o ); }
