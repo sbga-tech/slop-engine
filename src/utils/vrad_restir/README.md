@@ -257,6 +257,10 @@ space for each referenced sample (even before invalid probes are dropped); a roo
 GPU work. Otherwise refinement stops at the requested error, finest spacing or budget. The log reports leaf counts
 by spacing and the packed byte count. Increase `-restir_ambientgrid` or the budget if the root grid cannot fit.
 
+After refinement, the baker merges empty-air bricks back into coarser probes for airborne models. It protects
+non-sky world geometry and static props with a 16-unit margin and 96 units above their bounds, so streets,
+roofs and balconies keep detail for standing characters. These savings are not spent on more subdivisions.
+
 The v5 file stores one 504-byte leaf per brick and a shared dictionary of 32-byte SH-L2 samples with conservative
 six-axis free distances. Missing references are invalid. Loading expands these into a 3D indirection texture and
 5×5×5 brick atlas; the GPU footprint includes duplicated borders, validity and driver padding. Fine border samples

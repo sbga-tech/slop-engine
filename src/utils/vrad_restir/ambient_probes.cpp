@@ -125,6 +125,8 @@ struct Leaf
 	Brick brick;
 	int probe[125];
 	int center[64];
+	int firstChild;
+	uint8 childCount;
 	bool split;
 };
 
@@ -246,8 +248,26 @@ void MarkAir( ProbePlan &b )
 	}
 }
 
-// A brick is allocated iff it intersects the AABB, dilated by reach, of a lit world or static prop triangle.
-// The union of those boxes is rasterized once with a 3D difference array instead of per triangle.
+// Conservative bounds for both the sparse coverage grid and the much tighter refinement region.
+bool TriangleBox( const ReSTIRGpuTriangle &triangle, const float origin[3], float edge, const int dims[3],
+    float margin, float above, int lo[3], int hi[3] )
+{
+	if ( !( triangle.flags & ( RESTIR_TRI_WORLDFACE | RESTIR_TRI_STATICPROP ) ) || ( triangle.flags & RESTIR_TRI_SKY ) )
+		return false;
+	for ( int axis = 0; axis < 3; ++axis )
+	{
+		const float mins = MIN( MIN( triangle.v0[axis], triangle.v1[axis] ), triangle.v2[axis] );
+		const float maxs = MAX( MAX( triangle.v0[axis], triangle.v1[axis] ), triangle.v2[axis] );
+		const float pad = axis == 2 ? above : margin;
+		lo[axis] = MAX( 0, int( floorf( ( mins - margin - origin[axis] ) / edge ) ) );
+		hi[axis] = MIN( dims[axis] - 1, int( floorf( ( maxs + pad - origin[axis] ) / edge ) ) );
+		if ( lo[axis] > hi[axis] )
+			return false;
+	}
+	return true;
+}
+
+// A 3D difference array rasterizes the union of reach-expanded boxes without walking each box's volume.
 bool AllocateBricks( ProbePlan &b )
 {
 	hprobe::GridDisk &g = b.grid;
@@ -262,22 +282,8 @@ bool AllocateBricks( ProbePlan &b )
 	memset( covered.Base(), 0, covered.Count() * sizeof( int ) );
 	for ( int i = 0; i < b.scene.triangles.Count(); ++i )
 	{
-		const ReSTIRGpuTriangle &triangle = b.scene.triangles[i];
-		if ( !( triangle.flags & ( RESTIR_TRI_WORLDFACE | RESTIR_TRI_STATICPROP ) ) || ( triangle.flags & RESTIR_TRI_SKY ) )
-			continue;
 		int lo[3], hi[3];
-		bool inside = true;
-		for ( int axis = 0; axis < 3; ++axis )
-		{
-			const float mins = MIN( MIN( triangle.v0[axis], triangle.v1[axis] ), triangle.v2[axis] );
-			const float maxs = MAX( MAX( triangle.v0[axis], triangle.v1[axis] ), triangle.v2[axis] );
-			lo[axis] = (int)floorf( ( mins - reach - g.origin[axis] ) / brickEdge );
-			hi[axis] = (int)floorf( ( maxs + reach - g.origin[axis] ) / brickEdge );
-			inside = inside && hi[axis] >= 0 && lo[axis] < dims[axis];
-			lo[axis] = MAX( lo[axis], 0 );
-			hi[axis] = MIN( hi[axis], dims[axis] - 1 );
-		}
-		if ( inside )
+		if ( TriangleBox( b.scene.triangles[i], g.origin, brickEdge, dims, reach, reach, lo, hi ) )
 			AddBox( covered, sx, sy, lo, hi );
 	}
 	for ( int z = 0; z < sz; ++z )
@@ -363,6 +369,8 @@ void AddLeaf( ProbeBuild &b, const Brick &brick )
 	Leaf &leaf = b.nodes[b.nodes.AddToTail()];
 	leaf.brick = brick;
 	leaf.split = false;
+	leaf.firstChild = -1;
+	leaf.childCount = 0;
 	++b.leaves;
 	const uint32 level = brick.level;
 	const uint32 bx = ( brick.x >> level ) * 4, by = ( brick.y >> level ) * 4, bz = ( brick.z >> level ) * 4;
@@ -685,11 +693,80 @@ float ReconstructionError( const ProbeBuild &b, const Leaf &leaf )
 	return MAX( transition, 0.65f * sqrtf( sum / samples ) + 0.35f * peak );
 }
 
+// Refine first so removing air cannot change which streets, ledges or interiors win the budget.
+// Then fold empty subtrees back into already traced parents. One mask voxel covers the smallest
+// possible parent. Keep a standing character above any surface, plus room for biased lookups.
+void CoarsenAir( ProbeBuild &b )
+{
+	if ( b.nodes.Count() == b.roots.Count() )
+		return;
+	const auto &g = b.grid;
+	const float edge = 2 * g.spacing * hprobe::kBrickCells;
+	const int dims[3] = { int( g.brickDims[0] / 2 ), int( g.brickDims[1] / 2 ), int( g.brickDims[2] / 2 ) };
+	const auto cell = [&]( int x, int y, int z )
+	{
+		return x + dims[0] * ( y + dims[1] * z );
+	};
+	CUtlVector<uint8> receivers;
+	receivers.SetCount( dims[0] * dims[1] * dims[2] );
+	receivers.FillWithValue( 0 );
+	FOR_EACH_VEC( b.scene.triangles, i )
+	{
+		int lo[3], hi[3];
+		if ( !TriangleBox( b.scene.triangles[i], g.origin, edge, dims, 16.0f, 96.0f, lo, hi ) )
+			continue;
+		for ( int z = lo[2]; z <= hi[2]; ++z )
+			for ( int y = lo[1]; y <= hi[1]; ++y )
+				memset( receivers.Base() + cell( lo[0], y, z ), 1, hi[0] - lo[0] + 1 );
+	}
+
+	const int before = b.leaves;
+	// Children were appended together, after their parent. Four leaves have at least 4*27 private
+	// interior probes plus three extra leaf records, more than the maximum cost of a merged brick.
+	for ( int i = b.nodes.Count() - 1; i >= 0; --i )
+	{
+		Leaf &parent = b.nodes[i];
+		if ( parent.childCount < 4 )
+			continue;
+		const Brick &r = parent.brick;
+		const int start = cell( r.x / 2, r.y / 2, r.z / 2 );
+		const int side = 1 << ( r.level - 1 );
+		bool keep = false;
+		for ( int z = 0; !keep && z < side; ++z )
+			for ( int y = 0; !keep && y < side; ++y )
+				keep = memchr( receivers.Base() + start + cell( 0, y, z ), 1, side ) != nullptr;
+		for ( int j = 0; !keep && j < parent.childCount; ++j )
+			keep = b.nodes[parent.firstChild + j].split;
+		if ( keep )
+			continue;
+		// Never replace usable fine coverage with a parent that FillGrid would discard.
+		bool valid = false;
+		for ( int probe : parent.probe )
+			valid |= b.state[probe] == PROBE_VALID;
+		if ( !valid )
+			continue;
+		for ( int j = 0; j < parent.childCount; ++j )
+		{
+			Leaf &child = b.nodes[parent.firstChild + j];
+			child.split = true;
+			for ( int probe : child.probe )
+				--b.references[probe];
+		}
+		parent.split = false;
+		for ( int probe : parent.probe )
+			++b.references[probe];
+		b.leaves -= parent.childCount - 1;
+	}
+	Msg( "Ambient probes: removed %d leaf bricks by merging empty air\n", before - b.leaves );
+}
+
 bool Refine( ProbeBuild &b )
 {
 	b.probeIds.Reserve( b.roots.Count() * 128 );
 	FOR_EACH_VEC( b.roots, i )
-	AddLeaf( b, b.roots[i] );
+	{
+		AddLeaf( b, b.roots[i] );
+	}
 	const uint64 budget = uint64( b.options.ambientGridBudgetMB ) << 20;
 	int first = 0;
 	for ( ;; )
@@ -727,6 +804,8 @@ bool Refine( ProbeBuild &b )
 			if ( !n || AssetBytes( count, b.unique + MIN( n * 125, 729 ) ) > budget || !FitsExpanded( b.grid, count ) )
 				continue;
 			b.nodes[index].split = true;
+			b.nodes[index].firstChild = b.nodes.Count();
+			b.nodes[index].childCount = uint8( n );
 			--b.leaves;
 			for ( int probe : b.nodes[index].probe )
 				if ( !--b.references[probe] )
@@ -737,8 +816,12 @@ bool Refine( ProbeBuild &b )
 		if ( first == b.nodes.Count() )
 			break;
 	}
+	b.open.Purge();
+	CoarsenAir( b );
 	FOR_EACH_VEC( b.state, i )
-	b.validCount += b.references[i] && b.state[i] == PROBE_VALID;
+	{
+		b.validCount += b.references[i] && b.state[i] == PROBE_VALID;
+	}
 	return b.validCount || Fail( "ambient grid has no probe in open space" );
 }
 
@@ -976,7 +1059,6 @@ bool ReSTIR_BuildAmbientProbeGrid( const ReSTIROptions &options, const ReSTIRSce
 		return false;
 	if ( !Refine( b ) )
 		return false;
-	b.open.Purge();
 	DeringProbes( b );
 	DilateProbes( b );
 	b.probeIds.Purge();
