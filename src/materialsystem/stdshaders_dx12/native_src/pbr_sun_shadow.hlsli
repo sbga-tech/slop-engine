@@ -201,6 +201,8 @@ float4 ShadowMap_SunDirectionClip( row_major float3x4 worldToClip, float3 direct
 {
 	return float4( mul( worldToClip, float4( direction, 0.0 ) ), 0.0 );
 }
+// Maximum axial travel per texel of the receiver plane, in world texel widths.
+static const float DX12_SUN_MAX_PLANE_SLOPE = 4.0;
 ShadowMapSunChart ShadowMap_MakeSunChart( uint mapIndex, float3 p, float3 normal )
 {
 	ShadowMapSunChart c = (ShadowMapSunChart)0;
@@ -248,8 +250,11 @@ ShadowMapSunChart ShadowMap_MakeSunChart( uint mapIndex, float3 p, float3 normal
 		// texture-matrix bias, all moving the comparison toward the sun.
 		if ( cascade )
 		{
-			float slope = c.planeValid ? max( abs( c.depthGradient.x ), abs( c.depthGradient.y ) ) : 0.0;
-			c.clipCenter.z -= cCascadeBlend[mapIndex] + cCascadeSplits[mapIndex] * slope;
+			// At grazing incidence the plane gradient diverges. Even when preflight rejects that plane,
+			// the fallback still compares at this center, so bound its slope bias before moving it.
+			float maxSlope = DX12_SUN_MAX_PLANE_SLOPE * c.depth.z / ( c.depth.y - c.depth.x );
+			float slope = max( abs( c.depthGradient.x ), abs( c.depthGradient.y ) );
+			c.clipCenter.z -= cCascadeBlend[mapIndex] + cCascadeSplits[mapIndex] * min( slope, maxSlope );
 		}
 		c.centerAxial += c.clipCenter.z * ( c.depth.y - c.depth.x );
 	}
@@ -270,7 +275,7 @@ bool ShadowMap_SunPreflight( ShadowMapSunChart c, float footprint )
 	bool result = c.planeValid;
 	if ( result )
 	{
-		float planeAxialLimit = 4.0 * max( footprint, 1.0 ) * c.depth.z;
+		float planeAxialLimit = DX12_SUN_MAX_PLANE_SLOPE * max( footprint, 1.0 ) * c.depth.z;
 		// The full kernel runs faster with the corners unrolled, the compact variant with the loop kept (measured).
 #if defined( PBR_LEAN )
 		[loop]
