@@ -51,7 +51,6 @@ static IShaderAPIDX12 *s_pShaderAPIDX12 = nullptr;
 static int s_nMotionVectorFrame = -1;
 static int s_nConsumerFrame = -1;
 static bool s_bFrameHasConsumer = false;
-static bool s_bBlurOnly = false;
 static int s_nPreviousMainPassFrame = -1;
 static double s_flPreviousMainPassTime = -1.0;
 static float s_flCurrentMainPassDelta = 0.0f;
@@ -112,6 +111,7 @@ CameraHistory s_Camera[2];
 VMatrix s_MainView, s_MainProjection;
 uint32 s_nHistoryGeneration;
 float s_flQuietBound;
+float s_flForwardTravel;
 IMaterial *s_pObjectMaterial, *s_pReprojectMaterial;
 IMaterialVar *s_pDepth, *s_pClipToPrevious, *s_pViewport, *s_pMultisampled;
 uint64 s_nReprojectVarGeneration;
@@ -286,16 +286,15 @@ bool MotionVectorsDX12_BeginPass( IMatRenderContext *context, const Rect_t &view
 		camera.frame = frame;
 		if ( firstMain )
 		{
-			// Only blur may ignore forward travel. Temporal reconstruction, frame generation and
-			// other readers need the real camera motion. Keep the original history for the next frame.
-			if ( camera.previousValid && s_bBlurOnly && !mat_motion_blur_forward_enabled.GetBool() &&
+			// Temporal AA needs the full camera motion. Only the blur removes the new eye's
+			// signed distance along the previous optical axis, using per-pixel previous clip W.
+			s_flForwardTravel = 0.f;
+			if ( camera.previousValid && !mat_motion_blur_forward_enabled.GetBool() &&
 				memcmp( view.Base(), s_MainView.Base(), sizeof( VMatrix ) ) != 0 )
 			{
-				VMatrix previousView = s_MainView;
-				Vector depthAxis;
-				MatrixGetRow( previousView, 2, &depthAxis );
-				previousView[2][3] = -DotProduct( depthAxis, view.InverseTR().GetTranslation() );
-				camera.previous = s_MainProjection * previousView;
+				Vector forward;
+				MatrixGetRow( camera.previous, 3, &forward );
+				s_flForwardTravel = DotProduct( forward, view.InverseTR().GetTranslation() ) + camera.previous[3][3];
 			}
 			s_MainView = view;
 			s_MainProjection = projection;
@@ -317,9 +316,12 @@ bool MotionVectorsDX12_BeginPass( IMatRenderContext *context, const Rect_t &view
 		s_flQuietBound = 0.f;
 		if ( MatrixInverseGeneral( camera.current, inverse ) )
 		{
-			const VMatrix clipToPrevious = camera.previous * inverse;
+			VMatrix clipToPrevious = camera.previous * inverse;
 			if ( EqualFinite( camera.current.Base(), camera.previous.Base(), 16 ) )
 				s_flQuietBound = QuietReprojectionBound( clipToPrevious );
+			// XY/W is the usual reprojection. The otherwise unused Z row carries world
+			// homogeneous W so the pixel shader can recover reciprocal previous clip W.
+			memcpy( clipToPrevious[2], inverse[3], sizeof( float ) * 4 );
 			s_pDepth->SetTextureValue( scene.depth );
 			s_pClipToPrevious->SetMatrixValue( clipToPrevious );
 			s_pViewport->SetVecValue( 1.f / viewport.width, 1.f / viewport.height, float( viewport.x ), float( viewport.y ) );
@@ -467,13 +469,14 @@ void MotionVectorsDX12_ShutdownRenderTarget()
 }
 
 
-bool MotionVectorsDX12_BuildBlurTiles( IMatRenderContext *pRenderContext, float flMaxBlurLength, int nRegionWidth, int nRegionHeight, int &nTileCountX, int &nTileCountY )
+bool MotionVectorsDX12_BuildBlurTiles( IMatRenderContext *pRenderContext, float flMaxBlurLength,
+	const float region[4], int &nTileCountX, int &nTileCountY )
 {
 	nTileCountX = nTileCountY = 0;
 	if ( !s_bTilesReady || !pRenderContext || !s_MotionVectorTexture.IsValid() )
 		return false;
-	const int nVelW = MIN( nRegionWidth, s_MotionVectorTexture->GetActualWidth() );
-	const int nVelH = MIN( nRegionHeight, s_MotionVectorTexture->GetActualHeight() );
+	const int nVelW = MIN( int( region[0] ), s_MotionVectorTexture->GetActualWidth() );
+	const int nVelH = MIN( int( region[1] ), s_MotionVectorTexture->GetActualHeight() );
 	if ( nVelW <= 0 || nVelH <= 0 )
 		return false;
 	const Extent velocity = { static_cast<uint32>( nVelW ), static_cast<uint32>( nVelH ) };
@@ -495,7 +498,7 @@ bool MotionVectorsDX12_BuildBlurTiles( IMatRenderContext *pRenderContext, float 
 	const float sizes[4] = { static_cast<float>( nVelW ), static_cast<float>( nVelH ),
 		static_cast<float>( nTileX ), static_cast<float>( nTileY ) };
 	pRenderContext->BeginPIXEvent( PIX_VALVE_ORANGE, "Motion blur tile reduce" );
-	s_TileReduceMaterial->FindVarFast( "$sizes", &s_nReduceSizes )->SetVecValue( sizes, 4 );
+	s_TileReduceMaterial->FindVarFast( "$sizes", &s_nReduceSizes )->SetVecValue( sizes[0], sizes[1], region[2], region[3] );
 	context->Dispatch( s_TileReduceMaterial, layout.reduce.x, layout.reduce.y, layout.reduce.z );
 	pRenderContext->EndPIXEvent();
 	pRenderContext->BeginPIXEvent( PIX_VALVE_ORANGE, "Motion blur tile dilate" );
@@ -541,11 +544,9 @@ void MotionVectorsDX12_BeginFrame( bool bVelocityBlurEligible )
 	s_nConsumerFrame = gpGlobals ? gpGlobals->framecount : -1;
 	// Capture eligibility before either provider dispatch consumes its latch. Enabled is never
 	// used to choose a provider, and later blur/FrameValid queries retain this RenderView's latch.
-	const bool available = s_bDX12 && r_motionvectors.GetBool() && s_MotionVectorTexture.IsValid();
-	const bool shared = available && ( r_motionvectors.GetInt() >= 2 || UpscalerDX12_RequiresMotionVectors() ||
-		FrameGenDX12_RequiresMotionVectors() || HasCustomMotionVectorReader() );
-	s_bBlurOnly = available && bVelocityBlurEligible && !shared;
-	s_bFrameHasConsumer = shared || s_bBlurOnly;
+	s_bFrameHasConsumer = s_bDX12 && r_motionvectors.GetBool() && s_MotionVectorTexture.IsValid() &&
+		( bVelocityBlurEligible || r_motionvectors.GetInt() >= 2 || UpscalerDX12_RequiresMotionVectors() ||
+			FrameGenDX12_RequiresMotionVectors() || HasCustomMotionVectorReader() );
 	if ( s_bFrameHasConsumer && !s_pReprojectMaterial->IsErrorMaterial() )
 		RefreshReprojectMaterialVars();
 	if ( !s_bFrameHasConsumer )
@@ -575,7 +576,7 @@ bool MotionVectorsDX12_FrameValid( float *pDeltaSeconds )
 
 MotionBlurStaticCandidateDX12 MotionVectorsDX12_BlurStaticCandidate()
 {
-	return { s_nMotionVectorFrame, s_flQuietBound };
+	return { s_nMotionVectorFrame, s_flQuietBound, s_flForwardTravel };
 }
 
 bool MotionVectorsDX12_BlurIsStatic( MotionBlurStaticCandidateDX12 candidate, float flBlurScale,

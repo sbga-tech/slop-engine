@@ -21,5 +21,5 @@ float4 main( float4 position : SV_Position, float2 uv : TEXCOORD0,
 			discard;
 	}
 	const float2 delta = current.xy / current.w - previous.xy / previous.w;
-	return float4( delta * float2( 0.5, -0.5 ), 0, position.z < 0.1 ? 2 : 1 );
+	return float4( delta * float2( 0.5, -0.5 ), rcp( previous.w ), position.z < 0.1 ? 2 : 1 );
 }

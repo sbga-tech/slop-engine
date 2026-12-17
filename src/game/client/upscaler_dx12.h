@@ -32,8 +32,10 @@ bool UpscalerDX12_RayReconstructionView( int width, int height );
 void UpscalerDX12_RasterJitter( float &x, float &y );
 // Runs after the viewmodel; true means later post-processing uses the unscaled viewport.
 bool UpscalerDX12_Dispatch( IMatRenderContext *pRenderContext, const CViewSetup &view, bool bReset );
-// The texture the last dispatch wrote (null when this frame produced no upscaled image); post reads it directly.
+// Resolved image still awaiting postprocessing, or null if the scene target is already current.
 ITexture *UpscalerDX12_OutputTexture();
+// Transfer the resolved image to the velocity pass, which writes its result to the scene target.
+ITexture *UpscalerDX12_TakeOutputTexture();
 // Render scale per axis for the main 3D view (r_upscaler_scale): 1 when the upscaler is off, the scale is native, or a
 // scaled feature failed on this adapter (until r_upscaler or r_upscaler_scale changes).
 float UpscalerDX12_RenderScale();

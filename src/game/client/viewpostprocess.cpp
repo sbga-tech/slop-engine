@@ -2170,7 +2170,8 @@ static void Terror_RenderEnginePost( IMatRenderContext *pRenderContext, int x, i
 	bFirstFrame = false;
 }
 
-void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, bool bPostVGui )
+static void RenderEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, bool bPostVGui,
+	ITexture *pUpscaled )
 {
 	// don't do this if disabled or in alt-tab
 	if ( s_bOverridePostProcessingDisable || w <=0 || h <= 0 )
@@ -2199,7 +2200,7 @@ void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 		ICallQueue *pCallQueue = pRenderContext->GetCallQueue();
 		if ( pCallQueue )
 		{
-			pCallQueue->QueueCall( DoEnginePostProcessing, x, y, w, h, bFlashlightIsOn, bPostVGui );
+			pCallQueue->QueueCall( RenderEnginePostProcessing, x, y, w, h, bFlashlightIsOn, bPostVGui, pUpscaled );
 			return;
 		}
 	}
@@ -2259,7 +2260,7 @@ void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 			mat_colorcorrection.GetInt();
 		pRenderContext->SetRenderTarget( NULL );
 		PostProcessDX12_Render( pRenderContext, x, y, w, h, flBloomScale, bColorCorrection, flPostFov, flPostAspect,
-			NULL, bFuseGrade ? &grade : NULL );
+			pUpscaled, NULL, bFuseGrade ? &grade : NULL );
 		s_bScreenEffectTextureIsUpdated = false;
 	}
 	if ( !bFuseGrade )
@@ -2273,6 +2274,12 @@ void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 	#if defined( _X360 )
 		pRenderContext->PopVertexShaderGPRAllocation();
 	#endif
+}
+
+void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, bool bPostVGui )
+{
+	// The next view can reset the temporal output before the render queue reaches this one.
+	RenderEnginePostProcessing( x, y, w, h, bFlashlightIsOn, bPostVGui, UpscalerDX12_OutputTexture() );
 }
 
 void DoBlurFade( float flStrength, float flDesaturate, int x, int y, int w, int h )
@@ -2424,6 +2431,7 @@ ConVar mat_motion_blur_static_skip( "mat_motion_blur_static_skip", "1", FCVAR_CH
 struct MotionBlurReplayDX12
 {
 	IMaterial *pMaterial;
+	ITexture *pUpscaled;
 	int x, y, w, h;
 	int nVelocityWidth, nVelocityHeight;
 	float flScale, flMaxBlurLength;
@@ -2448,6 +2456,8 @@ static void DrawMotionBlurQuadDX12( IMaterial *pMaterial, ITexture *pSource, ITe
 	if ( pDestination )
 	{
 		pRenderContext->PushRenderTargetAndViewport( pDestination );
+		// Preserve the layer tag through the bilinear half-resolution reconstruction.
+		pRenderContext->OverrideAlphaWriteEnable( true, true );
 		dest_width = pDestination->GetActualWidth();
 		dest_height = pDestination->GetActualHeight();
 	}
@@ -2455,7 +2465,10 @@ static void DrawMotionBlurQuadDX12( IMaterial *pMaterial, ITexture *pSource, ITe
 	pRenderContext->DrawScreenSpaceRectangle( pMaterial, 0, 0, dest_width, dest_height,
 		0, 0, nSrcWidth - 1, nSrcHeight - 1, nSrcWidth, nSrcHeight, GetClientWorldEntity()->GetClientRenderable() );
 	if ( pDestination )
+	{
+		pRenderContext->OverrideAlphaWriteEnable( false, false );
 		pRenderContext->PopRenderTargetAndViewport();
+	}
 }
 
 static void DrawVelocityMotionBlurDX12( MotionBlurReplayDX12 blur )
@@ -2471,38 +2484,36 @@ static void DrawVelocityMotionBlurDX12( MotionBlurReplayDX12 blur )
 	if ( blur.bStaticSkip && !blur.bWholeScreenHot &&
 		MotionVectorsDX12_BlurIsStatic( blur.staticCandidate, blur.flScale, blur.flMaxBlurLength,
 			blur.nVelocityWidth, blur.nVelocityHeight ) )
+	{
+		// Skipping the draw still has to deliver the temporal resolve to the scene.
+		if ( blur.pUpscaled )
+		{
+			Rect_t area = { blur.x, blur.y, blur.w, blur.h };
+			pRenderContext->CopyTextureToRenderTargetEx( 0, blur.pUpscaled, &area, &area );
+		}
 		return;
+	}
 	float flValues[4] = { blur.flScale, blur.flMaxBlurLength, 0.f, 0.f };
 	int nTileX = 0, nTileY = 0;
-	if ( !blur.bWholeScreenHot )
-		MotionVectorsDX12_BuildBlurTiles( pRenderContext, blur.flMaxBlurLength, blur.nVelocityWidth,
-			blur.nVelocityHeight, nTileX, nTileY );
 	// The valid motion-vector region in texels: it differs from the target under a temporal render scale, where the
 	// blur runs on the upscaled frame.
 	const float flVelocityRegion[4] = { static_cast<float>( blur.nVelocityWidth ), static_cast<float>( blur.nVelocityHeight ),
-		MAX( mat_motion_blur_viewmodel_strength.GetFloat(), 0.f ), 1.f };
+		mat_motion_blur_viewmodel_strength.GetFloat(), blur.staticCandidate.forwardTravel };
+	if ( !blur.bWholeScreenHot )
+		MotionVectorsDX12_BuildBlurTiles( pRenderContext, blur.flMaxBlurLength, flVelocityRegion, nTileX, nTileY );
 	if ( IMaterialVar *pRegion = blur.pMaterial->FindVar( "$velocityregion", NULL, false ) )
 		pRegion->SetVecValue( flVelocityRegion, 4 );
 	IMaterialVar *pMotion = blur.pMaterial->FindVar( "$motionblurinternal", NULL, false );
 
-	// Non-float HDR copies the backbuffer into _rt_FullFrameFB; an upscaled frame is read from the upscaler's target.
-	ITexture *pSource = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
-	IMaterialVar *pBase = NULL;
-	ITexture *pSavedBase = NULL;
-	if ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT )
-	{
+	// Temporal AA writes its own full-size texture even with integer HDR. Never blur the
+	// pre-resolve scene, or let postprocessing bypass the blur by reading that texture again.
+	IMaterialVar *pBase = blur.pMaterial->FindVar( "$basetexture", NULL );
+	ITexture *pSavedBase = pBase->GetTextureValue();
+	ITexture *pSource = blur.pUpscaled ? blur.pUpscaled : pSavedBase;
+	if ( blur.pUpscaled )
+		pBase->SetTextureValue( pSource );
+	else if ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT )
 		UpdateScreenEffectTexture( 0, blur.x, blur.y, blur.w, blur.h, true );
-	}
-	else if ( ITexture *pUpscaled = UpscalerDX12_OutputTexture() )
-	{
-		pSource = pUpscaled;
-		pBase = blur.pMaterial->FindVar( "$basetexture", NULL, false );
-		if ( pBase )
-		{
-			pSavedBase = pBase->GetTextureValue();
-			pBase->SetTextureValue( pUpscaled );
-		}
-	}
 
 	ITexture *pHalf = MotionVectorsDX12_BlurHalfTarget();
 	flValues[2] = static_cast<float>( nTileX );
@@ -2523,7 +2534,7 @@ static void DrawVelocityMotionBlurDX12( MotionBlurReplayDX12 blur )
 		// Targets unavailable: keep the full-resolution gather as the single-draw path.
 		DrawMotionBlurQuadDX12( blur.pMaterial, pSource, NULL, NULL );
 	}
-	if ( pBase && pSavedBase )
+	if ( blur.pUpscaled )
 		pBase->SetTextureValue( pSavedBase );
 }
 
@@ -2559,7 +2570,7 @@ static void DoVelocityMotionBlurDX12( const CViewSetup &view, int x, int y, int 
 	IMaterial *pMaterial = materials->FindMaterial( "dev/motion_blur_mv", TEXTURE_GROUP_OTHER, true );
 	if ( !pMaterial || pMaterial->IsErrorMaterial() )
 		return;
-	const MotionBlurReplayDX12 blur = { pMaterial, x, y, w, h, view.width, view.height,
+	const MotionBlurReplayDX12 blur = { pMaterial, UpscalerDX12_TakeOutputTexture(), x, y, w, h, view.width, view.height,
 		flMotionBlurScale, flMaxBlurLength, bWholeScreenHot, mat_motion_blur_static_skip.GetBool(),
 		MotionVectorsDX12_BlurStaticCandidate() };
 	DrawVelocityMotionBlurDX12( blur );

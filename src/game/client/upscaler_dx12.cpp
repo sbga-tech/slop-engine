@@ -175,7 +175,7 @@ enum Target
 	RrDiffuse, RrSpecular, RrNormal, RrHit, NrDepth, NrVelocity, NrDown, NrProxy, NrAnswer, NrDelta, NrCorrected, TargetCount
 };
 CTextureReference s_Targets[TargetCount], s_AreaLut, s_SearchLut;
-// The texture the last temporal dispatch wrote; the post chain reads it instead of a copy back into the scene.
+// Main view producer only. Capture the pointer in the queued pass that consumes this resolve.
 static ITexture *s_ScaledOutput;
 Vector s_RasterJitter;
 int s_FrameMode, s_PriorMode, s_LastDispatchFrame = -1, s_LastNrCurve = -1;
@@ -757,11 +757,18 @@ bool UpscalerDX12_Dispatch( IMatRenderContext *context, const CViewSetup &view, 
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: The texture the last temporal dispatch wrote; null when this frame produced no upscaled image
+// Purpose: Return the temporal result unless a later scene pass already consumed it.
 //-----------------------------------------------------------------------------
 ITexture *UpscalerDX12_OutputTexture()
 {
 	return s_ScaledOutput;
+}
+
+ITexture *UpscalerDX12_TakeOutputTexture()
+{
+	ITexture *output = s_ScaledOutput;
+	s_ScaledOutput = nullptr;
+	return output;
 }
 
 float UpscalerDX12_RenderScale()

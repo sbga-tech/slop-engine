@@ -601,7 +601,7 @@ bool PostProcessDX12_CanFuseGrade( int x, int y, int w, int h, float flBloomScal
 }
 
 void PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, int w, int h, float flBloomScale, bool bColorCorrection,
-	float flHorizontalFov, float flAspectRatio, ITexture *pOutput, const PostGradeDX12_t *pGrade,
+	float flHorizontalFov, float flAspectRatio, ITexture *pUpscaled, ITexture *pOutput, const PostGradeDX12_t *pGrade,
 	ITexture *pExposureCopy )
 {
 	if ( !PostProcessDX12_Active() || w <= 0 || h <= 0 )
@@ -612,7 +612,6 @@ void PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 
 	// The ordinary histogram copy is reusable only for the direct compact draw.
 	ITexture *pScene = s_PostScene;
-	ITexture *pUpscaled = UpscalerDX12_OutputTexture();
 	const bool bUpscaled = pUpscaled && pUpscaled->GetActualWidth() == w && pUpscaled->GetActualHeight() == h;
 	if ( pGrade && pExposureCopy && !pOutput && !pExposureCopy->IsError() &&
 		pExposureCopy->GetImageFormat() == s_PostScene->GetImageFormat() &&

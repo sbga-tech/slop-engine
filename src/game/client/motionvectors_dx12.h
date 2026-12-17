@@ -38,6 +38,7 @@ struct MotionBlurStaticCandidateDX12
 {
 	int frame;
 	float bound;
+	float forwardTravel;
 };
 // Capture on the producer when queuing the blur, not when replaying it.
 MotionBlurStaticCandidateDX12 MotionVectorsDX12_BlurStaticCandidate();
@@ -49,9 +50,8 @@ bool MotionVectorsDX12_BlurIsStatic( MotionBlurStaticCandidateDX12 candidate, fl
 int MotionVectorsDX12_FrameEpoch();
 ITexture *MotionVectorsDX12_RenderTarget();
 ITexture *MotionVectorsDX12_BlurHalfTarget();
-// Dilated 16x16 maxima of the velocity region [0, nRegionWidth) x [0, nRegionHeight) (the main 3D view's render size;
-// smaller than the target under a temporal render scale). Counts stay 0 when the targets are unavailable, and the
-// blur then runs its full gather.
-bool MotionVectorsDX12_BuildBlurTiles( IMatRenderContext *pRenderContext, float flMaxBlurLength, int nRegionWidth, int nRegionHeight, int &nTileCountX, int &nTileCountY );
+// Region xy is the valid motion texture extent, z scales the weapon, w removes axial camera travel.
+bool MotionVectorsDX12_BuildBlurTiles( IMatRenderContext *pRenderContext, float flMaxBlurLength,
+	const float region[4], int &nTileCountX, int &nTileCountY );
 
 #endif // MOTIONVECTORS_DX12_H

@@ -1,6 +1,7 @@
 // Native SM5.1 motion-vector motion blur shader.
 #define DX12_NATIVE_PS 1
 #include "dx12_preamble.h"
+#include "motion_blur_velocity.hlsli"
 
 // DYNAMIC: "QUALITY" "0..4"
 // DYNAMIC: "TILE" "0..1"
@@ -49,7 +50,9 @@ float4 LoadVelocityPointClamp( float2 uv )
 	float2 region = VelocityRegionSize();
 	int2 pixel = int2( floor( saturate( uv ) * region ) );
 	pixel = clamp( pixel, int2( 0, 0 ), int2( region ) - 1 );
-	return g_tVelocitySampler_Texture.Load( int3( pixel, 0 ) );
+	float4 motion = g_tVelocitySampler_Texture.Load( int3( pixel, 0 ) );
+	motion.xy = BlurVelocity( motion, ( pixel + 0.5 ) / region, g_vVelocityRegion.z, g_vVelocityRegion.w );
+	return motion;
 }
 
 float4 SampleSceneClamp( float2 uv )
@@ -119,13 +122,19 @@ float4 main( PS_INPUT i ) : SV_Target0
 		if ( velocity.w < 0.5f )
 			return DX12FinishPixel( FinalOutput( float4( centerColor.rgb, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE ), 0.0f );
 		const bool viewModel = velocity.w >= 1.5f;
-		const float strength = g_vVelocityRegion.w > 0.0f ? g_vVelocityRegion.z : 1.0f;
-		float2 blur = velocity.xy * blurMultiplier * ( viewModel ? strength : 1.0f );
+		float2 blur = velocity.xy * blurMultiplier;
 		// During forward travel the centre barely moves even when nearby geometry crosses many
 		// pixels. Blend the half-resolution gather by local travel in pixels, not the tile maximum.
-		float travel = length( ClampBlurVector( blur, g_vMotionBlurInternal.y ) * VelocityRegionSize() );
+		uint width, height;
+		g_tSceneSampler_Texture.GetDimensions( width, height );
+		float travel = length( ClampBlurVector( blur, g_vMotionBlurInternal.y ) * float2( width, height ) );
 		float weight = smoothstep( 0.5f, 3.0f, travel );
-		float4 result = lerp( centerColor, SampleBlurClamp( uv ), weight );
+		// A bilinear half-res sample can straddle the weapon edge even when every gather
+		// tap stayed on its own layer. Keep the sharp pixel at mixed footprints.
+		float4 gathered = SampleBlurClamp( uv );
+		if ( abs( gathered.a - ( viewModel ? 0.0 : 1.0 ) ) > 0.001 )
+			weight = 0;
+		float4 result = lerp( centerColor, gathered, weight );
 		return DX12FinishPixel( FinalOutput( float4( result.rgb, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE ), 0.0f );
 	}
 
@@ -139,12 +148,10 @@ float4 main( PS_INPUT i ) : SV_Target0
 	// of the viewmodel depth the depth prepass left). The two layers blur independently: a viewmodel pixel never adopts
 	// a world neighbour's longer blur and only gathers viewmodel taps, and the world never gathers or adopts the
 	// viewmodel (without depth, a fast background turning behind the weapon would otherwise smear across it and the
-	// weapon across the world). g_vVelocityRegion.z scales the viewmodel's blur (mat_motion_blur_viewmodel_strength)
-	// when .w is set.
+	// weapon across the world).
 	const bool centerViewModel = centerVelocity.w >= 1.5f;
-	const float viewModelStrength = g_vVelocityRegion.w > 0.0f ? g_vVelocityRegion.z : 1.0f;
 	float maxBlurLength = max( g_vMotionBlurInternal.y, 0.0f );
-	float2 centerV = ClampBlurVector( centerVelocity.xy * blurMultiplier * ( centerViewModel ? viewModelStrength : 1.0f ), maxBlurLength );
+	float2 centerV = ClampBlurVector( centerVelocity.xy * blurMultiplier, maxBlurLength );
 
 #if QUALITY == 0
 	return DX12FinishPixel( FinalOutput( float4( centerColor.rgb, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE ), 0.0f );
@@ -199,8 +206,7 @@ float4 main( PS_INPUT i ) : SV_Target0
 		float4 searchVelocity = LoadVelocityPointClamp( searchUv );
 		if ( searchVelocity.w >= 0.5f && ( searchVelocity.w >= 1.5f ) == centerViewModel )
 		{
-			float2 candidateV = ClampBlurVector(
-				searchVelocity.xy * blurMultiplier * ( centerViewModel ? viewModelStrength : 1.0f ), maxBlurLength );
+			float2 candidateV = ClampBlurVector( searchVelocity.xy * blurMultiplier, maxBlurLength );
 			float candidateLength = length( candidateV );
 			if ( length( searchOffset ) <= 0.5f * candidateLength &&
 				candidateLength > blurVLength )
@@ -223,7 +229,7 @@ float4 main( PS_INPUT i ) : SV_Target0
 		float2 tapUv = saturate( uv + blurV * ( t - 0.5f ) );
 		float4 tapColor = SampleSceneClamp( tapUv );
 		float4 tapVelocity = LoadVelocityPointClamp( tapUv );
-		float2 tapBlur = ClampBlurVector( tapVelocity.xy * blurMultiplier * ( centerViewModel ? viewModelStrength : 1.0f ), maxBlurLength );
+		float2 tapBlur = ClampBlurVector( tapVelocity.xy * blurMultiplier, maxBlurLength );
 		float distanceInUv = blurVLength * abs( t - 0.5f );
 		float tapWeight = saturate( length( tapBlur ) / max( distanceInUv, 0.00001f ) );
 
@@ -246,6 +252,7 @@ float4 main( PS_INPUT i ) : SV_Target0
 	// No depth is available here: a fast background can bleed a few pixels
 	// into a sharp static foreground edge (and vice versa).
 	float3 result = accumulatedColor.rgb / max( accumulatedWeight, 0.00001f );
-	return DX12FinishPixel( FinalOutput( float4( result, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE ), 0.0f );
+	return DX12FinishPixel( FinalOutput( float4( result, centerViewModel ? 0.0 : 1.0 ),
+		0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE ), 0.0f );
 #endif
 }

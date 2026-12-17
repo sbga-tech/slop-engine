@@ -13,7 +13,7 @@ BEGIN_VS_SHADER_FLAGS( DX12_MotionBlurTile, "DX12 motion blur tile preparation",
 		SHADER_PARAM( DILATE, SHADER_PARAM_TYPE_INTEGER, "0", "Select dilation instead of reduction" )
 		SHADER_PARAM( SOURCE, SHADER_PARAM_TYPE_TEXTURE, "", "Velocity or input tile maxima" )
 		SHADER_PARAM( DESTINATION, SHADER_PARAM_TYPE_TEXTURE, "", "Output tile maxima UAV" )
-		SHADER_PARAM( SIZES, SHADER_PARAM_TYPE_VEC4, "[1 1 1 1]", "Velocity width/height and tile counts x/y" )
+		SHADER_PARAM( SIZES, SHADER_PARAM_TYPE_VEC4, "[1 1 1 0]", "Velocity extent and blur parameters or tile counts" )
 		SHADER_PARAM( SEARCHRADIUS, SHADER_PARAM_TYPE_FLOAT, "0", "Dilation search radius" )
 	END_SHADER_PARAMS
 
@@ -48,7 +48,7 @@ BEGIN_VS_SHADER_FLAGS( DX12_MotionBlurTile, "DX12 motion blur tile preparation",
 			else
 			{
 				const MotionTileReduceConstantsDX12 constants = { { uint32( sizes[0] ), uint32( sizes[1] ) },
-					{ uint32( sizes[2] ), uint32( sizes[3] ) } };
+					sizes[2], sizes[3] };
 				compute->SetComputeShaderConstants( &constants, sizeof( constants ) );
 			}
 		}

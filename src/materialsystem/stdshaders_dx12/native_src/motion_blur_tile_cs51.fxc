@@ -1,9 +1,11 @@
 // 16x16 reduction of _rt_MotionVectors into one max velocity length per tile.
 // Invalid (w < 0.5) pixels contribute nothing. Length is in UV, before the exposure scale.
+#include "motion_blur_velocity.hlsli"
 cbuffer MotionTile : register( b0, space1 )
 {
 	uint2 gVelocitySize;
-	uint2 gTileCount;
+	float gViewModelStrength;
+	float gForwardTravel;
 };
 
 Texture2D<float4> gVelocity : register( t0, space0 );
@@ -20,7 +22,11 @@ void main( uint3 groupID : SV_GroupID, uint3 groupThread : SV_GroupThreadID )
 	{
 		float4 velocity = gVelocity.Load( int3( pix, 0 ) );
 		if ( velocity.w >= 0.5 )
-			len2 = dot( velocity.xy, velocity.xy );
+		{
+			float2 uv = ( float2( pix ) + 0.5 ) / gVelocitySize;
+			float2 v = BlurVelocity( velocity, uv, gViewModelStrength, gForwardTravel );
+			len2 = dot( v, v );
+		}
 	}
 	uint idx = groupThread.y * 16 + groupThread.x;
 	gMaxLen2[idx] = len2;
@@ -32,6 +38,7 @@ void main( uint3 groupID : SV_GroupID, uint3 groupThread : SV_GroupThreadID )
 			gMaxLen2[idx] = max( gMaxLen2[idx], gMaxLen2[idx + stride] );
 		GroupMemoryBarrierWithGroupSync();
 	}
-	if ( idx == 0 && groupID.x < gTileCount.x && groupID.y < gTileCount.y )
+	// The dispatch covers exactly one group per output tile.
+	if ( idx == 0 )
 		gTileOut[groupID.xy] = sqrt( gMaxLen2[0] );
 }

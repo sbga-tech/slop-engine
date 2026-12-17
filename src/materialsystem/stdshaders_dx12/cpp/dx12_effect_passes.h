@@ -240,7 +240,8 @@ inline PostConstantsDX12 MakePostConstants( int pass, Extent source, Extent dest
 struct MotionTileReduceConstantsDX12
 {
 	uint32 m_nVelocitySize[2];
-	uint32 m_nTileCount[2];
+	float m_flViewModelStrength;
+	float m_flForwardTravel;
 };
 
 struct MotionTileDilateConstantsDX12
