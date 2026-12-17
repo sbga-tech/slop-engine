@@ -613,6 +613,8 @@ ITexture *MotionVectorsDX12_BlurHalfTarget()
 
 void MotionVectorsDX12_SetObject( IClientRenderable *renderable )
 {
+	// Non-entity renderables (viewmodel particle effects) return a null CBaseHandle reference from GetRefEHandle.
 	IClientUnknown *unknown = renderable ? renderable->GetIClientUnknown() : nullptr;
-	s_pActivePass->SetGeometryReplayObject( unknown ? static_cast<uint32>( unknown->GetRefEHandle().ToInt() ) : 0 );
+	C_BaseEntity *entity = unknown ? unknown->GetBaseEntity() : nullptr;
+	s_pActivePass->SetGeometryReplayObject( entity ? static_cast<uint32>( entity->GetRefEHandle().ToInt() ) : 0 );
 }
