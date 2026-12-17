@@ -15,6 +15,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define OEMRESOURCE
 #include <windows.h>
+
+// Logical family used by the console scheme. Windows resolves it against installed faces.
+static const char kConsoleFontFamily[] = "VGUI Console Mono";
 #endif
 #ifdef GetCharABCWidths
 #undef GetCharABCWidths
@@ -51,6 +54,10 @@ public:
 
 	// gets the abc widths for a character
 	virtual void GetCharABCWidths(int ch, int &a, int &b, int &c);
+
+#if !defined( _GAMECONSOLE )
+	void ClearGlyphCache();
+#endif
 
 #if !defined (_PS3)
 	// set the font to be the one to currently draw with in the gdi
@@ -89,17 +96,13 @@ private:
 
 #if !defined( _GAMECONSOLE )
 	HFONT			m_hFont;
-	HDC				m_hDC;
-	HBITMAP			m_hDIB;
+	struct CDirectWriteFont *m_pDWrite;
 #elif defined ( _PS3 )
 	IFont           *m_pFont;
 #elif defined( _X360 )
 	HXUIFONT		m_hFont;
 	HDC				m_hDC;
 #endif
-
-	// pointer to buffer for use when generated bitmap versions of a texture
-	unsigned char	*m_pBuf;
 
 protected:
 	CUtlSymbol		m_szName;
@@ -115,25 +118,29 @@ protected:
 	unsigned short	m_iFlags;
 	unsigned short	m_iScanLines;
 	unsigned short	m_iBlur;
+#if defined( _X360 )
 	unsigned short	m_rgiBitmapSize[2];
+#endif
 
 	unsigned int	m_iHeight : 8;
 	unsigned int	m_iMaxCharWidth : 8;
 	unsigned int	m_iAscent : 8;
 	unsigned int	m_iDropShadowOffset : 1;
 	unsigned int	m_iOutlineSize : 1;
+#if defined( _GAMECONSOLE )
 	unsigned int	m_bAntiAliased : 1;
+#endif
 	unsigned int	m_bRotary : 1;
 	unsigned int	m_bAdditive : 1;
-	unsigned int	m_bUnderlined : 1; //30
+	unsigned int	m_bUnderlined : 1;
 
 private:
 	// abc widths
 	struct abc_t
 	{
 		short b;
-		char a;
-		char c;
+		short a;
+		short c;
 	};
 
 	// cache for additional or asian characters (since it's too big too just store them all)

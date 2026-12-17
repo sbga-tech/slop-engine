@@ -153,6 +153,11 @@ vgui::IInputInternal		*g_pIInput;
 static bool					g_bInDrawing;
 static CFontTextureCache	g_FontTextureCache;
 
+#if defined( WIN32 ) && !defined( _GAMECONSOLE )
+static ConVar vgui_font_hinting( "vgui_font_hinting", "0", FCVAR_ARCHIVE,
+	"Snap UI font outlines to the pixel grid (0: off, 1: on).", true, 0, true, 1 );
+#endif
+
 //-----------------------------------------------------------------------------
 // Singleton instance
 //-----------------------------------------------------------------------------
@@ -889,6 +894,17 @@ void CMatSystemSurface::FinishDrawing( void )
 //-----------------------------------------------------------------------------
 void CMatSystemSurface::RunFrame()
 {
+#if defined( WIN32 ) && !defined( _GAMECONSOLE )
+	// Invalidate ink bounds and their textures together between draws. Keep all font handles live.
+	const bool hinting = vgui_font_hinting.GetBool();
+	if ( hinting != FontManager().IsFontHintingEnabled() )
+	{
+		FontManager().SetFontHinting( hinting );
+		g_FontTextureCache.ClearGlyphs( true );
+		m_iBoundTexture = -1;
+	}
+#endif
+
 #ifdef OSX
 	void CursorRunFrame();
 	CursorRunFrame();

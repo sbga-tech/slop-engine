@@ -28,6 +28,7 @@ $Project "vgui_surfacelib"
 		$File	"FontEffects.h"
 		$File	"fonttexturecache.cpp"
 		$File	"texturedictionary.cpp"
+		$File	"$SRCDIR\common\language.cpp"	[$WINDOWS]
 		$File	"Win32Font.cpp"			[$WINDOWS]
 		$File	"Win32Font_x360.cpp"	[$X360]
 		$File	"ps3font.cpp"			[$PS3]

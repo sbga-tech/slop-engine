@@ -1338,6 +1338,15 @@ void CScheme::ReloadFontGlyphs( int inScreenTall )
 			}
 			else
 			{
+#if defined( WIN32 ) && !defined( _GAMECONSOLE )
+				if ( !V_stricmp( pTrueFontName, "ConsoleText" ) )
+				{
+					// Keep the scheme's handle and scaling across resolution and language changes.
+					g_pSchemeManager->GetSurface()->SetFontGlyphSet( m_FontAliases[i]._font, kConsoleFontFamily,
+						MAX( tall, 14 ), 400, blur, scanlines, flags | FONTFLAG_ANTIALIAS );
+					break;
+				}
+#endif
 				if ( !tall )
 				{
 					// something is malformed with the scheme specification for the font

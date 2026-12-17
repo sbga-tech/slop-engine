@@ -16,10 +16,6 @@
 
 static CFontManager s_FontManager;
 
-#ifdef WIN32
-extern bool s_bSupportsUnicode;
-#endif
-
 #if !defined( _X360 )
 #define MAX_INITIAL_FONTS	100
 #else
@@ -102,6 +98,15 @@ void CFontManager::ClearAllFonts()
 
 	m_FontAmalgams.RemoveAll();
 }
+
+#if defined( WIN32 ) && !defined( _GAMECONSOLE )
+void CFontManager::SetFontHinting( bool enabled )
+{
+	m_bFontHinting = enabled;
+	for ( int i = 0; i < m_Win32Fonts.Count(); ++i )
+		m_Win32Fonts[i]->ClearGlyphCache();
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -195,7 +200,16 @@ bool CFontManager::SetFontGlyphSet(HFont font, const char *windowsFontName, int 
 		//      the vertical resolution < 720. This will probably be the next check-in, but we need to evaluate
 		//      this further tomorrow.
 
-		if ( !V_stricmp( windowsFontName, "toolbox" ) || !V_stricmp( windowsFontName, "courier new" ) || !V_stricmp( windowsFontName, "lucida console" ) )
+#if defined( WIN32 ) && !defined( _GAMECONSOLE )
+		if ( !V_stricmp( windowsFontName, kConsoleFontFamily ) )
+		{
+			// Run all console characters through the ordered DirectWrite fallback, not the Latin-1 split.
+			bForceSingleFont = true;
+		}
+		else
+#endif
+		if ( !V_stricmp( windowsFontName, "toolbox" ) || !V_stricmp( windowsFontName, "courier new" ) ||
+			 !V_stricmp( windowsFontName, "lucida console" ) )
 		{
 			// toolbox stays as-is
 			// courier new is an internal debug font, not part of customer UI, need it stay as is
@@ -204,12 +218,16 @@ bool CFontManager::SetFontGlyphSet(HFont font, const char *windowsFontName, int 
 		else
 		{
 			// These languages are illegible @ vertical resolutions <= 768
-			if ( !V_stricmp( m_szLanguage, "korean" ) ||
+			// DirectWrite can fall back per glyph. Keep the scheme's Latin face in CJK locales.
+			if (
+#if !defined( WIN32 )
+				 !V_stricmp( m_szLanguage, "korean" ) ||
 				 !V_stricmp( m_szLanguage, "schinese" ) ||
 				 !V_stricmp( m_szLanguage, "tchinese" ) ||
+				 !V_stricmp( m_szLanguage, "japanese" ) ||
+#endif
 				 !V_stricmp( m_szLanguage, "russian" ) ||
 				 !V_stricmp( m_szLanguage, "thai" ) ||
-				 !V_stricmp( m_szLanguage, "japanese" ) ||
 				 !V_stricmp( m_szLanguage, "czech" ) ||
 				 !V_stricmp( m_szLanguage, "hungarian" ) ||
 				 !V_stricmp( m_szLanguage, "polish" ) ||
@@ -679,6 +697,7 @@ const char *CFontManager::GetFallbackFontName(const char *windowsFontName)
 	return g_FallbackFonts[i].fallbackFont;
 }
 
+#ifndef WIN32
 struct Win98ForeignFallbackFont_t
 {
 	const char *language;
@@ -691,12 +710,9 @@ Win98ForeignFallbackFont_t g_Win98ForeignFallbackFonts[] =
 	{ "russian", "system" },
 	{ "japanese", "win98japanese" },
 	{ "thai", "system" },
-#ifdef WIN32
-	{ NULL, "Tahoma" },		// every other font falls back to this
-#else
 	{ NULL, "Helvetica" },		// every other font falls back to this	
-#endif
 };
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: specialized fonts
@@ -704,18 +720,8 @@ Win98ForeignFallbackFont_t g_Win98ForeignFallbackFonts[] =
 const char *CFontManager::GetForeignFallbackFontName()
 {
 #ifdef WIN32
-	if ( s_bSupportsUnicode )
-	{
-		if ( IsX360() )
-		{
-			return "arial unicode ms";
-		}
-
-		// tahoma has all the necessary characters for asian/russian languages for winXP/2K+
-		return "Tahoma";
-	}
-#endif
-	
+	return IsX360() ? "arial unicode ms" : "Tahoma";
+#else
 	int i;
 	for (i = 0; g_Win98ForeignFallbackFonts[i].language != NULL; i++)
 	{
@@ -725,6 +731,7 @@ const char *CFontManager::GetForeignFallbackFontName()
 
 	// the ultimate fallback
 	return g_Win98ForeignFallbackFonts[i].fallbackFont;
+#endif
 }
 
 #if defined( _X360 )

@@ -46,6 +46,11 @@ public:
 	// clears the current font list, frees any resources
 	void ClearAllFonts();
 
+#if defined( WIN32 ) && !defined( _GAMECONSOLE )
+	bool IsFontHintingEnabled() const { return m_bFontHinting; }
+	void SetFontHinting( bool enabled );
+#endif
+
 	HFont CreateFont();
 	bool SetFontGlyphSet(HFont font, const char *windowsFontName, int tall, int weight, int blur, int scanlines, int flags);
 	bool SetFontGlyphSet(HFont font, const char *windowsFontName, int tall, int weight, int blur, int scanlines, int flags, int nRangeMin, int nRangeMax);
@@ -96,6 +101,9 @@ private:
 	CUtlVector<CFontAmalgam> m_FontAmalgams;
 	CUtlVector<font_t *> m_Win32Fonts;
 
+#if defined( WIN32 ) && !defined( _GAMECONSOLE )
+	bool m_bFontHinting = false;
+#endif
 #ifdef LINUX
 	FT_Library library; 
 	FontDataHelper pFontDataHelper;		

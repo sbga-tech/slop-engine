@@ -44,6 +44,7 @@ public:
 
 	// clears the cache
 	void Clear();
+	void ClearGlyphs( bool releaseTextures );
 
 private:
 

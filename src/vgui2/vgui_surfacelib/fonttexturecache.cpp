@@ -59,11 +59,24 @@ void CFontTextureCache::SetPrefix( const char *pTexturePagePrefix )
 //-----------------------------------------------------------------------------
 void CFontTextureCache::Clear()
 {
-	// remove all existing data
+	ClearGlyphs( false );
+	m_FontPages.RemoveAll();
+	m_FontPages.SetLessFunc( DefLessFunc( FontHandle_t ) );
+}
+
+// A live rasterizer change owns the atlas textures; at shutdown the texture dictionary
+// may already be gone. Bitmap font pages are independent of glyph rasterization.
+void CFontTextureCache::ClearGlyphs( bool releaseTextures )
+{
 	m_CharCache.RemoveAll();
 
 	for ( int i = 0; i < m_PageList.Count(); ++i )
 	{
+		if ( releaseTextures )
+		{
+			for ( int type = FONT_DRAW_TYPE_COUNT - 1; type >= 0; --type )
+				TextureDictionary()->DestroyTexture( m_PageList[i].textureID[type] );
+		}
 		if ( m_PageList[i].pPackedFontTextureCache )
 		{
 			delete m_PageList[i].pPackedFontTextureCache;
@@ -72,10 +85,6 @@ void CFontTextureCache::Clear()
 	m_PageList.RemoveAll();
 
 	m_CurrPage = -1;
-	
-	m_FontPages.RemoveAll();
-	m_FontPages.SetLessFunc( DefLessFunc( FontHandle_t ) );
-
 	for ( int i = 0; i < ARRAYSIZE( m_CommonCharCache ); i++ )
 	{
 		delete m_CommonCharCache[i];

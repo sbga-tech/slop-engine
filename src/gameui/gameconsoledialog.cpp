@@ -11,6 +11,9 @@
 #include "vgui/isurface.h"
 #include "vgui/keycode.h"
 #include "loadingdialog.h"
+#include "vgui/IScheme.h"
+#include "vgui_controls/Menu.h"
+#include "vgui_controls/TextEntry.h"
 #include "igameuifuncs.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -25,6 +28,18 @@ using namespace vgui;
 CGameConsoleDialog::CGameConsoleDialog() : BaseClass( NULL, "GameConsole", false )
 {
 	AddActionSignalTarget( this );
+}
+
+void CGameConsoleDialog::ApplySchemeSettings( IScheme *pScheme )
+{
+	BaseClass::ApplySchemeSettings( pScheme );
+
+	// Match the console history without changing DefaultSmall in other dialogs.
+	HFont font = pScheme->GetFont( "ConsoleText", m_pConsolePanel->IsProportional() );
+	if ( auto *entry = dynamic_cast<TextEntry *>( m_pConsolePanel->FindChildByName( "ConsoleEntry" ) ) )
+		entry->SetFont( font );
+	if ( auto *menu = dynamic_cast<Menu *>( m_pConsolePanel->FindChildByName( "CompletionList" ) ) )
+		menu->SetFont( font );
 }
 
 

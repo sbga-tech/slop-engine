@@ -32,6 +32,7 @@ private:
 	MESSAGE_FUNC( OnClosedByHittingTilde, "ClosedByHittingTilde" );
 	MESSAGE_FUNC_CHARPTR( OnCommandSubmitted, "CommandSubmitted", command );
 
+	void ApplySchemeSettings( vgui::IScheme *pScheme ) override;
 	virtual void OnKeyCodeTyped( vgui::KeyCode code );
 	virtual void OnCommand( const char *command );
 };

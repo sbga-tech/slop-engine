@@ -54,6 +54,8 @@ Set-Location game
 .\left4slop2_win64.exe -game left4slop2 -nomessagebox +map c1m1_hotel
 ```
 
+UI font hinting is off by default. Enter `vgui_font_hinting 1` in the console to snap letters to the pixel grid at small sizes, or `vgui_font_hinting 0` to restore the original outlines. The setting takes effect immediately and is saved.
+
 Dedicated LAN server (srcds, no VAC):
 
 ```powershell
