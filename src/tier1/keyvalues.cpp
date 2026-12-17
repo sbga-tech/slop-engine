@@ -155,7 +155,8 @@ private:
 class CKeyValuesTokenReader
 {
 public:
-	CKeyValuesTokenReader( KeyValues *pKeyValues, CUtlBuffer &buf );
+	CKeyValuesTokenReader( KeyValues *pKeyValues, CUtlBuffer &buf, const char *resourceName );
+	bool IsMaterial() const { return m_bMaterial; }
 	
 	const char* ReadToken( bool &wasQuoted, bool &wasConditional );
 	void SeekBackOneToken();
@@ -168,17 +169,43 @@ private:
 	bool m_bUsePriorToken;
 	bool m_bPriorTokenWasQuoted;
 	bool m_bPriorTokenWasConditional;
+	bool m_bMaterial;
 	static char s_pTokenBuf[KEYVALUES_TOKEN_SIZE];
 };
 
 char CKeyValuesTokenReader::s_pTokenBuf[KEYVALUES_TOKEN_SIZE];
 
-CKeyValuesTokenReader::CKeyValuesTokenReader( KeyValues *pKeyValues, CUtlBuffer &buf ) : 
+CKeyValuesTokenReader::CKeyValuesTokenReader( KeyValues *pKeyValues, CUtlBuffer &buf, const char *resourceName ) :
 	m_Buffer( buf )
 {
 	m_pKeyValues = pKeyValues;
 	m_nTokensRead = 0;
 	m_bUsePriorToken = false;
+	m_bMaterial = resourceName && !V_stricmp( V_GetFileExtensionSafe( resourceName ), "vmt" );
+}
+
+// Unquoted VMT vectors share the bracket syntax of KeyValues conditionals. Only a complete
+// list of two to four numbers is a vector; leave expressions such as [$WIN32] to the evaluator.
+static bool IsMaterialVector( const char *token )
+{
+	if ( *token++ != '[' )
+		return false;
+
+	for ( int count = 1; count <= 4; ++count )
+	{
+		char *end;
+		strtod( token, &end );
+		if ( end == token )
+			return false;
+		token = end;
+		while ( V_isspace( *token ) )
+			++token;
+		if ( *token == ']' )
+			return count >= 2 && !token[1];
+		if ( token == end )
+			return false;
+	}
+	return false;
 }
 
 const char* CKeyValuesTokenReader::ReadToken( bool &wasQuoted, bool &wasConditional )
@@ -219,12 +246,18 @@ const char* CKeyValuesTokenReader::ReadToken( bool &wasQuoted, bool &wasConditio
 			return NULL;	// file ends after reading whitespaces
 		}
 
-		// stop if it's not a comment; a new token starts here
-		if ( !m_Buffer.EatCPPComment() )
-			break;
+		if ( m_Buffer.EatCPPComment() )
+		{
+			g_KeyValuesErrorStack.NextLine();
+			continue;
+		}
 
-		//C++ comment ends at a new line, so record next line.
-		g_KeyValuesErrorStack.NextLine();
+		// VMT authors also use block comments to disable whole proxy sections.
+		int lines;
+		if ( !m_bMaterial || !m_Buffer.EatCComment( &lines ) )
+			break;
+		for ( int i = 0; i < lines; ++i )
+			g_KeyValuesErrorStack.NextLine();
 	}
 
 	const char *c = (const char*)m_Buffer.PeekGet( sizeof(char), 0 );
@@ -296,6 +329,8 @@ const char* CKeyValuesTokenReader::ReadToken( bool &wasQuoted, bool &wasConditio
 		m_Buffer.GetChar();
 	}
 	s_pTokenBuf[ nCount ] = 0;
+	if ( wasConditional && m_bMaterial && IsMaterialVector( s_pTokenBuf ) )
+		m_bPriorTokenWasConditional = wasConditional = false;
 	++m_nTokensRead;
 
 	return s_pTokenBuf;
@@ -2342,7 +2377,7 @@ bool KeyValues::LoadFromBuffer( char const *resourceName, CUtlBuffer &buf, IBase
 	CUtlVector< KeyValues * > baseKeys;
 	bool wasQuoted;
 	bool wasConditional;
-	CKeyValuesTokenReader tokenReader( this, buf );
+	CKeyValuesTokenReader tokenReader( this, buf, resourceName );
 
 	g_KeyValuesErrorStack.SetFilename( resourceName );	
 	do 
@@ -2360,6 +2395,10 @@ bool KeyValues::LoadFromBuffer( char const *resourceName, CUtlBuffer &buf, IBase
 			// quoted empty strings are allowed to support unnnamed KV sections
 			break;
 		}
+
+		// Some retail-compatible VMTs have a redundant closing brace after the shader block.
+		if ( pPreviousKey && tokenReader.IsMaterial() && !wasQuoted && *s == '}' )
+			continue;
 
 		if ( !V_stricmp( s, "#include" ) )	// special include macro (not a key name)
 		{
@@ -2539,6 +2578,10 @@ void KeyValues::RecursiveLoadFromBuffer( char const *resourceName, CKeyValuesTok
 
 		if ( !name )	// EOF stop reading
 		{
+			// Retail materials can end after the last complete parameter. Nested blocks
+			// and parameters still waiting for a value must not be silently completed.
+			if ( tokenReader.IsMaterial() && errorReport.GetStackLevel() == 0 && pLastChild )
+				break;
 			g_KeyValuesErrorStack.ReportError("RecursiveLoadFromBuffer:  got EOF instead of keyname" );
 			break;
 		}
@@ -2551,6 +2594,8 @@ void KeyValues::RecursiveLoadFromBuffer( char const *resourceName, CKeyValuesTok
 
 		if ( *name == '}' && !wasQuoted )	// top level closed, stop reading
 			break;
+
+		const bool bareMaterialToken = tokenReader.IsMaterial() && !wasQuoted && *name != '$';
 
 		// Always create the key; note that this could potentially
 		// cause some duplication, but that's what we want sometimes
@@ -2610,6 +2655,14 @@ void KeyValues::RecursiveLoadFromBuffer( char const *resourceName, CKeyValuesTok
 
 		if ( *value == '}' && !wasQuoted )
 		{
+			// Ignore a stray bare word at the end of an otherwise populated material, not a
+			// missing shader parameter value. The closing brace still ends this block.
+			if ( bareMaterialToken && pLastChild && !bFoundConditional )
+			{
+				RemoveSubKey( dat );
+				delete dat;
+				break;
+			}
 			g_KeyValuesErrorStack.ReportError("RecursiveLoadFromBuffer:  got } in key" );
 			break;
 		}
@@ -2705,7 +2758,7 @@ void KeyValues::RecursiveLoadFromBuffer( char const *resourceName, CKeyValuesTok
 			{
 				bAccepted = EvaluateConditional( peek, pfnEvaluateSymbolProc );
 			}
-			else
+			else if ( peek )
 			{
 				tokenReader.SeekBackOneToken();
 			}

@@ -78,6 +78,8 @@ The engine mounts enabled addons after startup, before loading the first map. Re
 
 Workshop addons (retail's and ours) are not mounted by default. The first main menu asks once whether to load them; change it later under Options > Multiplayer > Workshop add-ons, or with `addon_mount_workshop 1`. A change made in a game takes effect on return to the main menu. The engine no longer registers `.dem`, `.sav` or `.bsp` file associations.
 
+Add-on materials can use `/* ... */` comments and unquoted numeric vectors such as `$phongtint [1 .65 .55]`. The engine also accepts a missing or extra final shader brace and ignores a stray bare word before the closing brace.
+
 ## SourceMod
 
 The fork lives in a separate local Git repo, `../sourcemod-left4slop2` (GPLv3 with the SourceMod linking exception). It runs without Metamod or signature scanning. Plugins that patch code or require Metamod won’t work.
