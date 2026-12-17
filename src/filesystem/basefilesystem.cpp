@@ -1343,7 +1343,8 @@ void CBaseFileSystem::AddVPKFile( char const *pBasename, SearchPathAdd_t addType
 	char pszFName[MAX_PATH];
 	CPackedStore *pNew = new CPackedStore( nameBuf, pszFName, this ); 
 	pNew->SetSearchPathStoreID( nStoreID );
-	pNew->RegisterFileTracker( (IThreadedFileMD5Processor *)&m_FileTracker2 );
+	if ( m_WhitelistFileTrackingEnabled != 0 )
+		pNew->RegisterFileTracker( (IThreadedFileMD5Processor *)&m_FileTracker2 );
 	if ( pNew->IsEmpty() )
 	{
 		delete pNew;
@@ -5741,6 +5742,14 @@ void CBaseFileSystem::EnableWhitelistFileTracking( bool bEnable, bool bCacheAllV
 	}
 	
 	m_WhitelistFileTrackingEnabled = bEnable;
+#ifdef SUPPORT_VPK
+	// Base packs mount before the engine chooses its tracking policy. Later mounts inherit it in AddVPKFile.
+	if ( !bEnable )
+	{
+		FOR_EACH_VEC( m_VPKFiles, i )
+			m_VPKFiles[i]->DisableFileTracking();
+	}
+#endif
 	if ( m_WhitelistFileTrackingEnabled && bCacheAllVPKHashes )
 	{
 		CacheAllVPKFileHashes( bCacheAllVPKHashes, bRecalculateAndCheckHashes );

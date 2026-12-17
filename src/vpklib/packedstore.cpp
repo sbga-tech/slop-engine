@@ -11,6 +11,7 @@
 #include "tier1/checksum_crc.h"
 #include "tier1/checksum_md5.h"
 #include "tier1/utldict.h"
+#include "tier1/utlhashtable.h"
 #include "tier2/fileutils.h"
 #include "tier1/utlbuffer.h"
 
@@ -73,8 +74,6 @@ struct CFileHeaderFixedData
 };
 #pragma pack()
 
-#define PACKEDFILE_DIR_HASH_SIZE 43
-
 static int s_FileHeaderSize( char const *pName, int nNumDataParts, int nNumMetaDataBytes )
 {
 	return 1 + strlen( pName ) + 							// name plus nul
@@ -85,34 +84,33 @@ static int s_FileHeaderSize( char const *pName, int nNumDataParts, int nNumMetaD
 		sizeof( PackFileIndex_t );							// part data 0xff end marker
 }
 
-class CFileDirectoryData
+// Keys point into the packed directory. BuildHashTables rebuilds them after every directory edit.
+struct PackedFileKey_t
 {
-public:
-	CFileDirectoryData *m_pNext;
-	char const *m_Name;
+	const char *m_pDirectory;
+	const char *m_pName;
 
+	bool operator==( const PackedFileKey_t &other ) const
+	{
+		return !V_strcmp( m_pDirectory, other.m_pDirectory ) && !V_strcmp( m_pName, other.m_pName );
+	}
 };
 
+struct PackedFileHash_t
+{
+	unsigned operator()( const PackedFileKey_t &key ) const
+	{
+		return StringHashFunctor()( key.m_pDirectory ) * 31u + StringHashFunctor()( key.m_pName );
+	}
+};
 
-
-// hash chain for accelerating file lookups. We can find an extension by hash, and find the
-// directories containing files with this extension by another hash
 class CFileExtensionData
 {
 public:
-	CFileExtensionData *m_pNext;							// next one that has the same hash
-	char const *m_Name;						// points at extension string within the directory data
-	// nodes for each directory containing a file of this type
-	CUtlIntrusiveList<CFileDirectoryData> m_pDirectoryHashTable[PACKEDFILE_DIR_HASH_SIZE];
-
-	~CFileExtensionData( void )
-	{
-		for( int i = 0; i < ARRAYSIZE( m_pDirectoryHashTable ); i++ )
-		{
-			m_pDirectoryHashTable[i].Purge();
-		}
-	}
-
+	CFileExtensionData *m_pNext;
+	const char *m_Name;
+	CUtlHashtable< const char * > m_Directories; // Insertion points for the writer, including empty directories.
+	CUtlHashtable< PackedFileKey_t, empty_t, PackedFileHash_t > m_Files;
 };
 
 
@@ -136,58 +134,22 @@ static int SkipFile( char const * &pData )					// returns highest file index
 	return nHighestChunkIndex;
 }
 
-static inline int SkipAllFilesInDir( char const * & pData )
+CFileHeaderFixedData *CPackedStore::FindFileEntry( const char *pDirname, const char *pBaseName,
+	const char *pExtension, uint8 **pNameBaseOut )
 {
-	int nHighestChunkIndex = -1;
-	pData += 1 + strlen( pData );					// skip dir name
-	// now, march through all the files
-	while( *pData )									// until we're out of files to look at
-	{
-		int nSkipIndex = SkipFile( pData );
-		nHighestChunkIndex = MAX( nHighestChunkIndex, nSkipIndex );
-	}
-	pData++;												// skip end marker
-	return nHighestChunkIndex;
-}
-
-
-CFileHeaderFixedData *CPackedStore::FindFileEntry( char const *pDirname, char const *pBaseName, char const *pExtension, uint8 **pExtBaseOut , uint8 **pNameBaseOut )
-{
-	if ( pExtBaseOut )
-		*pExtBaseOut = NULL;
-	if ( pNameBaseOut )
-		*pNameBaseOut = NULL;
-
+	*pNameBaseOut = nullptr;
 	int nExtensionHash = HashString( pExtension ) % PACKEDFILE_EXT_HASH_SIZE;
-	CFileExtensionData const *pExt = m_pExtensionData[nExtensionHash].FindNamedNodeCaseSensitive( pExtension );
-	if ( pExt )
-	{
-		int nDirHash = HashString( pDirname ) % PACKEDFILE_DIR_HASH_SIZE;
-		CFileDirectoryData const *pDir = pExt->m_pDirectoryHashTable[nDirHash].FindNamedNodeCaseSensitive( pDirname );
-		if ( pDir )
-		{
-			if ( pExtBaseOut )
-				*pExtBaseOut = (uint8 *) pDir;
-			// we found the right directory. now, sequential search. data is heavily packed, so
-			// this is a little awkward. See fileformat.txt
-			char const *pData = pDir->m_Name;
-			pData += 1 + strlen( pData );					// skip dir name
-			// now, march through all the files
-			while( *pData )									// until we're out of files to look at
-			{
-				if ( !V_strcmp( pData, pBaseName ) )		// found it?
-				{
-					if ( pNameBaseOut )
-						*pNameBaseOut = (uint8 *) pData;
+	const CFileExtensionData *pExt = m_pExtensionData[nExtensionHash].FindNamedNodeCaseSensitive( pExtension );
+	if ( !pExt )
+		return nullptr;
 
-					return ( CFileHeaderFixedData * )( pData + 1 + V_strlen( pData ) ); // return header
-				}
-				// this isn't it - skip over it
-				SkipFile( pData );
-			}
-		}
-	}
-	return NULL;
+	const PackedFileKey_t key = { pDirname, pBaseName };
+	const auto *pFile = pExt->m_Files.GetPtr( key );
+	if ( !pFile )
+		return nullptr;
+
+	*pNameBaseOut = (uint8 *)pFile->m_pName;
+	return (CFileHeaderFixedData *)( *pNameBaseOut + 1 + V_strlen( pBaseName ) );
 }
 
 
@@ -242,12 +204,17 @@ void CPackedStore::BuildHashTables( void )
 		pData += 1 + strlen( pData );
 		while( *pData )
 		{
-			int nDirHash = HashString( pData ) % PACKEDFILE_DIR_HASH_SIZE;
-			CFileDirectoryData *pNewDir = new CFileDirectoryData;
-			pNewDir->m_Name = pData;
-			pNewExt->m_pDirectoryHashTable[nDirHash].AddToHead( pNewDir );
-			int nDirChunk = SkipAllFilesInDir( pData );
-			m_nHighestChunkFileIndex = MAX( m_nHighestChunkFileIndex, nDirChunk );
+			const char *pDirectory = pData;
+			pNewExt->m_Directories.Insert( pDirectory );
+			pData += 1 + strlen( pData );
+			while ( *pData )
+			{
+				const PackedFileKey_t key = { pDirectory, pData };
+				pNewExt->m_Files.Insert( key );
+				int nFileChunk = SkipFile( pData );
+				m_nHighestChunkFileIndex = MAX( m_nHighestChunkFileIndex, nFileChunk );
+			}
+			++pData;
 		}
 		// step past \0
 		pData++;
@@ -274,7 +241,7 @@ static void StripTrailingString( char *pszBuf, const char *pszStrip )
 CPackedStore::CPackedStore( char const *pFileBasename, char *pszFName, IBaseFileSystem *pFS, bool bOpenForWrite ):m_PackedStoreReadCache( pFS )
 {
 	Init();
-	m_pFileTracker = NULL;
+	m_bTrackReads = 0;
 	m_pFileSystem = pFS;
 	m_PackedStoreReadCache.m_pPackedStore = this;
 	m_DirectoryData.AddToTail( 0 );
@@ -467,6 +434,10 @@ CPackedStore::~CPackedStore( void )
 		if ( m_FileHandles[i].m_nFileNumber != -1 )
 		{
 #ifdef IS_WINDOWS_PC
+#ifdef _WIN64
+			if ( m_FileHandles[i].m_pView )
+				UnmapViewOfFile( m_FileHandles[i].m_pView );
+#endif
 			CloseHandle( m_FileHandles[i].m_hFileHandle );
 #else
 			m_pFileSystem->Close( m_FileHandles[i].m_hFileHandle );
@@ -584,7 +555,7 @@ CPackedStoreFileHandle CPackedStore::OpenFile( char const *pFileName )
 
 	CPackedStoreFileHandle ret;
 
-	CFileHeaderFixedData *pHeader = FindFileEntry( dirName, baseName, extName, NULL, &( ret.m_pDirFileNamePtr ) );
+	CFileHeaderFixedData *pHeader = FindFileEntry( dirName, baseName, extName, &ret.m_pDirFileNamePtr );
 	
 	if ( pHeader )
 	{
@@ -878,18 +849,26 @@ bool CPackedStoreReadCache::BCanSatisfyFromReadCache( uint8 *pOutData, CPackedSt
 }
 
 
+#ifdef IS_WINDOWS_PC
+// Synchronous handles accept an explicit offset. No caller relies on the resulting shared file position.
+static int ReadPackFileAt( const FileHandleTracker_t &file, void *pDest, int nBytes, uint64 nPosition )
+{
+	OVERLAPPED offset = {};
+	offset.Offset = (DWORD)nPosition;
+	offset.OffsetHigh = (DWORD)( nPosition >> 32 );
+	DWORD nRead = 0;
+	return ReadFile( file.m_hFileHandle, pDest, nBytes, &nRead, &offset ) ? (int)nRead : 0;
+}
+#endif
+
 // read a single line into the cache
 bool CPackedStoreReadCache::ReadCacheLine( FileHandleTracker_t &fHandle, CachedVPKRead_t &cachedVPKRead, int &nRead )
 {
 #ifdef IS_WINDOWS_PC
-	if ( cachedVPKRead.m_nFileFraction != fHandle.m_nCurOfs )
-		SetFilePointer ( fHandle.m_hFileHandle, cachedVPKRead.m_nFileFraction, NULL,  FILE_BEGIN); 
-	ReadFile( fHandle.m_hFileHandle, cachedVPKRead.m_pubBuffer, k_cubCacheBufferSize, (LPDWORD) &nRead, NULL );
-	SetFilePointer ( fHandle.m_hFileHandle, fHandle.m_nCurOfs, NULL,  FILE_BEGIN); 
+	nRead = ReadPackFileAt( fHandle, cachedVPKRead.m_pubBuffer, k_cubCacheBufferSize, cachedVPKRead.m_nFileFraction );
 #else
 	m_pFileSystem->Seek( fHandle.m_hFileHandle, cachedVPKRead.m_nFileFraction, FILESYSTEM_SEEK_HEAD );
 	nRead = m_pFileSystem->Read( cachedVPKRead.m_pubBuffer, 1024*1024, fHandle.m_hFileHandle );
-	m_pFileSystem->Seek( fHandle.m_hFileHandle, fHandle.m_nCurOfs, FILESYSTEM_SEEK_HEAD );
 #endif
 	cachedVPKRead.m_cubBuffer = nRead;
 
@@ -1191,63 +1170,109 @@ void CPackedStore::GetPackFileLoadErrorSummaryKV( KeyValues *pKV )
 }
 
 
+#ifdef _WIN64
+// Windows pages in only the data touched by untracked reads. A view is optional: mapping can fail,
+// and a device error while faulting in a page must behave like a failed read, not a process crash.
+static void MapPackFile( FileHandleTracker_t &file )
+{
+	LARGE_INTEGER size;
+	if ( !GetFileSizeEx( file.m_hFileHandle, &size ) || !size.QuadPart )
+		return;
+
+	HANDLE mapping = CreateFileMapping( file.m_hFileHandle, nullptr, PAGE_READONLY, 0, 0, nullptr );
+	if ( mapping )
+	{
+		file.m_pView = (const uint8 *)MapViewOfFile( mapping, FILE_MAP_READ, 0, 0, 0 );
+		CloseHandle( mapping );
+		if ( file.m_pView )
+			file.m_nViewSize = size.QuadPart;
+	}
+}
+
+static bool ReadMappedData( void *pDest, const uint8 *pSource, int nBytes )
+{
+	__try
+	{
+		memcpy( pDest, pSource, nBytes );
+		return true;
+	}
+	__except ( GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH )
+	{
+		return false;
+	}
+}
+#endif
+
 int CPackedStore::ReadData( CPackedStoreFileHandle &handle, void *pOutData, int nNumBytes )
 {
-	int nRet = 0;
-
-	// clamp read size to file size
 	nNumBytes = MIN( nNumBytes, handle.m_nFileSize - handle.m_nCurrentFileOffset );
-	if ( nNumBytes > 0 )
-	{
-		// first satisfy from the metadata, if we can
-		int nNumMetaDataBytes = MIN( nNumBytes, handle.m_nMetaDataSize - handle.m_nCurrentFileOffset );
-		if ( nNumMetaDataBytes > 0 )
-		{
-			memcpy( pOutData, reinterpret_cast<uint8 const *>( handle.m_pMetaData )
-					+ handle.m_nCurrentFileOffset, nNumMetaDataBytes );
-			nRet += nNumMetaDataBytes;
-			pOutData = reinterpret_cast<uint8 *>( pOutData ) + nNumMetaDataBytes;
-			handle.m_nCurrentFileOffset += nNumMetaDataBytes;
-			nNumBytes -= nNumMetaDataBytes;
-		}
-		// satisfy remaining bytes from file
-		if ( nNumBytes > 0 )
-		{
-			FileHandleTracker_t &fHandle = GetFileHandle( handle.m_nFileNumber );
-			int nDesiredPos = handle.m_nFileOffset + handle.m_nCurrentFileOffset - handle.m_nMetaDataSize;
-			int nRead;
-			fHandle.m_Mutex.Lock();
-			if ( handle.m_nFileNumber == VPKFILENUMBER_EMBEDDED_IN_DIR_FILE )
-			{
-				// Data embedded in the dir file follows the header and the directory. The header is 12 bytes in a
-				// version 1 VPK (L4D2's, addons included) and 28 in version 2, so it comes from what Init read.
-				nDesiredPos += m_nEmbeddedChunkOffset;
-			}
+	if ( nNumBytes <= 0 )
+		return 0;
 
-			if ( m_PackedStoreReadCache.BCanSatisfyFromReadCache( (uint8 *)pOutData, handle, fHandle, nDesiredPos, nNumBytes, nRead ) )
-			{
-				handle.m_nCurrentFileOffset += nRead;
-			}
-			else
-			{
-#ifdef IS_WINDOWS_PC
-				if ( nDesiredPos != fHandle.m_nCurOfs )
-					SetFilePointer ( fHandle.m_hFileHandle, nDesiredPos, NULL,  FILE_BEGIN); 
-				ReadFile( fHandle.m_hFileHandle, pOutData, nNumBytes, (LPDWORD) &nRead, NULL );
-#else
-				m_pFileSystem->Seek( fHandle.m_hFileHandle, nDesiredPos, FILESYSTEM_SEEK_HEAD );
-				nRead = m_pFileSystem->Read( pOutData, nNumBytes, fHandle.m_hFileHandle );
-#endif
-				handle.m_nCurrentFileOffset += nRead;
-				fHandle.m_nCurOfs = nRead + nDesiredPos;
-			}
-			Assert( nRead == nNumBytes );
-			nRet += nRead;
-			fHandle.m_Mutex.Unlock();
-		}
+	// The preload prefix lives in the directory and does not consume bytes in the chunk.
+	int nPreload = 0;
+	if ( handle.m_nCurrentFileOffset < handle.m_nMetaDataSize )
+	{
+		nPreload = MIN( nNumBytes, handle.m_nMetaDataSize - handle.m_nCurrentFileOffset );
+		memcpy( pOutData, (const uint8 *)handle.m_pMetaData + handle.m_nCurrentFileOffset, nPreload );
+		handle.m_nCurrentFileOffset += nPreload;
+		if ( nPreload == nNumBytes )
+			return nPreload;
+
+		pOutData = (uint8 *)pOutData + nPreload;
+		nNumBytes -= nPreload;
 	}
-	m_PackedStoreReadCache.RetryAllBadCacheLines();
-	return nRet;
+
+	// Small reads can reuse mapped pages. For bulk reads, one buffered request avoids repeated
+	// page faults on cold files. Tracked reads still need the full 1 MiB fractions for the MD5 worker.
+	const bool bTrack = m_bTrackReads != 0;
+	const bool bMap = !bTrack && nNumBytes < 64 * 1024;
+	FileHandleTracker_t &file = GetFileHandle( handle.m_nFileNumber, bMap );
+	if ( file.m_nFileNumber == -1 )
+		return nPreload;
+
+	uint64 nPosition = (uint32)handle.m_nFileOffset;
+	nPosition += handle.m_nCurrentFileOffset - handle.m_nMetaDataSize;
+	if ( handle.m_nFileNumber == VPKFILENUMBER_EMBEDDED_IN_DIR_FILE )
+	{
+		// Includes the actual header size (12 bytes for v1, 28 for v2) plus the directory tree.
+		nPosition += m_nEmbeddedChunkOffset;
+	}
+
+	int nRead = 0;
+	bool bCached = false;
+	if ( bTrack )
+	{
+		AUTO_LOCK( file.m_Mutex );
+		bCached = m_PackedStoreReadCache.BCanSatisfyFromReadCache(
+			(uint8 *)pOutData, handle, file, (int)nPosition, nNumBytes, nRead );
+	}
+
+	if ( !bCached )
+	{
+#ifdef IS_WINDOWS_PC
+#ifdef _WIN64
+		if ( bMap && nPosition + nNumBytes <= file.m_nViewSize &&
+			 ReadMappedData( pOutData, file.m_pView + nPosition, nNumBytes ) )
+		{
+			nRead = nNumBytes;
+		}
+		else
+#endif
+		{
+			nRead = ReadPackFileAt( file, pOutData, nNumBytes, nPosition );
+		}
+#else
+		AUTO_LOCK( file.m_Mutex );
+		m_pFileSystem->Seek( file.m_hFileHandle, (int)nPosition, FILESYSTEM_SEEK_HEAD );
+		nRead = m_pFileSystem->Read( pOutData, nNumBytes, file.m_hFileHandle );
+#endif
+	}
+
+	handle.m_nCurrentFileOffset += nRead;
+	if ( bTrack )
+		m_PackedStoreReadCache.RetryAllBadCacheLines();
+	return nPreload + nRead;
 }
 
 bool CPackedStore::HashEntirePackFile( CPackedStoreFileHandle &handle, int64 &nFileSize, int nFileFraction, int nFractionSize, FileHash_t &fileHash )
@@ -1274,12 +1299,8 @@ bool CPackedStore::HashEntirePackFile( CPackedStoreFileHandle &handle, int64 &nF
 	memset(&ctx, 0, sizeof(MD5Context_t));
 	MD5Init(&ctx);
 
-	int nDesiredPos = nFileFraction;
-#ifdef IS_WINDOWS_PC
-	if ( nDesiredPos != fHandle.m_nCurOfs )
-		SetFilePointer ( fHandle.m_hFileHandle, nDesiredPos, NULL,  FILE_BEGIN); 
-#else
-	m_pFileSystem->Seek( fHandle.m_hFileHandle, nDesiredPos, FILESYSTEM_SEEK_HEAD );
+#ifndef IS_WINDOWS_PC
+	m_pFileSystem->Seek( fHandle.m_hFileHandle, nFileFraction, FILESYSTEM_SEEK_HEAD );
 #endif
 
 	int nFractionLength = ( fileLength - nFileFraction );
@@ -1296,7 +1317,7 @@ bool CPackedStore::HashEntirePackFile( CPackedStoreFileHandle &handle, int64 &nF
 
 		int nRead;
 #ifdef IS_WINDOWS_PC
-		ReadFile( fHandle.m_hFileHandle, tempBuf, chunkLen, (LPDWORD) &nRead, NULL );
+		nRead = ReadPackFileAt( fHandle, tempBuf, chunkLen, nFileFraction + curStartByte );
 #else
 		nRead = m_pFileSystem->Read( tempBuf, chunkLen, fHandle.m_hFileHandle );
 #endif
@@ -1311,12 +1332,6 @@ bool CPackedStore::HashEntirePackFile( CPackedStoreFileHandle &handle, int64 &nF
 	fileHash.m_nPackFileNumber = handle.m_nFileNumber;
 	fileHash.m_PackFileID = handle.m_pOwner->m_PackFileID;
 
-	// seek back to where it was
-#ifdef IS_WINDOWS_PC
-	SetFilePointer ( fHandle.m_hFileHandle, fHandle.m_nCurOfs, NULL,  FILE_BEGIN); 
-#else
-	m_pFileSystem->Seek( fHandle.m_hFileHandle, fHandle.m_nCurOfs, FILESYSTEM_SEEK_HEAD );
-#endif
 	fHandle.m_Mutex.Unlock();
 
 #ifdef COMPUTE_HASH_TIMES
@@ -1464,52 +1479,44 @@ void CPackedStore::GetPackFileName( CPackedStoreFileHandle &handle, char *pchFil
 	GetDataFileName( pchFileNameOut, cchFileNameOut, handle.m_nFileNumber );
 }
 
-FileHandleTracker_t & CPackedStore::GetFileHandle( int nFileNumber )
+FileHandleTracker_t &CPackedStore::GetFileHandle( int nFileNumber, bool bMap )
 {
-	AUTO_LOCK( m_Mutex );
-	int nFileHandleIdx = nFileNumber % ARRAYSIZE( m_FileHandles );
+	FileHandleTracker_t &file = m_FileHandles[nFileNumber % ARRAYSIZE( m_FileHandles )];
+	AUTO_LOCK( file.m_Mutex );
 
-	if ( m_FileHandles[nFileHandleIdx].m_nFileNumber == nFileNumber )
+	if ( file.m_nFileNumber == -1 )
 	{
-		return m_FileHandles[nFileHandleIdx];
-	}
-	else if ( m_FileHandles[nFileHandleIdx].m_nFileNumber == -1 )
-	{
-		// no luck finding the handle - need a new one
 		char pszDataFileName[MAX_PATH];
-		GetDataFileName( pszDataFileName, sizeof(pszDataFileName), nFileNumber );
-		m_FileHandles[nFileHandleIdx].m_nCurOfs = 0;
+		GetDataFileName( pszDataFileName, sizeof( pszDataFileName ), nFileNumber );
 #ifdef IS_WINDOWS_PC
-		m_FileHandles[nFileHandleIdx].m_hFileHandle = 
-			CreateFile( pszDataFileName,               // file to open
-						GENERIC_READ,          // open for reading
-						FILE_SHARE_READ,       // share for reading
-						NULL,                  // default security
-						OPEN_EXISTING,         // existing file only
-						FILE_ATTRIBUTE_NORMAL, // normal file
-						NULL);                 // no attr. template
-			
-		if ( m_FileHandles[nFileHandleIdx].m_hFileHandle != INVALID_HANDLE_VALUE )
-		{
-			m_FileHandles[nFileHandleIdx].m_nFileNumber = nFileNumber;
-		}
+		file.m_hFileHandle = CreateFile( pszDataFileName, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+			FILE_ATTRIBUTE_NORMAL, nullptr );
+		if ( file.m_hFileHandle != INVALID_HANDLE_VALUE )
 #else
-		m_FileHandles[nFileHandleIdx].m_hFileHandle = m_pFileSystem->Open( pszDataFileName, "rb" );
-		if ( m_FileHandles[nFileHandleIdx].m_hFileHandle != FILESYSTEM_INVALID_HANDLE )
-		{
-			m_FileHandles[nFileHandleIdx].m_nFileNumber = nFileNumber;
-		}
+		file.m_hFileHandle = m_pFileSystem->Open( pszDataFileName, "rb" );
+		if ( file.m_hFileHandle != FILESYSTEM_INVALID_HANDLE )
 #endif
-		return m_FileHandles[nFileHandleIdx];
+			file.m_nFileNumber = nFileNumber;
 	}
-	Error( "Exceeded limit of number of vpk files supported (%d)!\n", MAX_ARCHIVE_FILES_TO_KEEP_OPEN_AT_ONCE );
-	static FileHandleTracker_t invalid;
-#ifdef IS_WINDOWS_PC
-	invalid.m_hFileHandle = INVALID_HANDLE_VALUE;
-#else
-	invalid.m_hFileHandle = FILESYSTEM_INVALID_HANDLE;
+
+	if ( file.m_nFileNumber != nFileNumber )
+	{
+		if ( file.m_nFileNumber != -1 )
+			Error( "Exceeded limit of number of vpk files supported (%d)!\n", MAX_ARCHIVE_FILES_TO_KEEP_OPEN_AT_ONCE );
+
+		// Don't expose the slot on failure: another thread can retry opening it immediately.
+		static FileHandleTracker_t invalid;
+		return invalid;
+	}
+
+#ifdef _WIN64
+	if ( bMap && !file.m_bTriedMapping )
+	{
+		MapPackFile( file );
+		file.m_bTriedMapping = true;
+	}
 #endif
-	return invalid;
+	return file;
 }
 
 bool CPackedStore::RemoveFileFromDirectory( const char *pszName )
@@ -1611,14 +1618,13 @@ void CPackedStore::AddFileToDirectory( const VPKContentFileInfo_t &info )
 		nTotalHeaderSize -= 2 + strlen( pszExt );		// null + end of dir list marker
 		pHeaderInsertPtr += 1 + strlen( pszExt );					// don't insert the name + null
 		// now, look for the directory
-		int nDirHash = HashString( pszDir ) % PACKEDFILE_DIR_HASH_SIZE;
-		CFileDirectoryData const *pDir = pExt->m_pDirectoryHashTable[nDirHash].FindNamedNodeCaseSensitive( pszDir );
+		const char *const *pDir = pExt->m_Directories.GetPtr( pszDir );
 		if ( pDir )
 		{
 			// dir and extension found. all we need to do is insert the file data itself
 			nTotalHeaderSize -= 2 + strlen( pszDir );	// null + end of file list marker
 			pHeaderInsertPtr += 1 + strlen( pszDir );
-			char const *pStartOfDirFileData = pDir->m_Name + 1 + strlen( pDir->m_Name );
+			const char *pStartOfDirFileData = *pDir + 1 + strlen( *pDir );
 			nInsertOffset = pStartOfDirFileData - ( char const * ) ( m_DirectoryData.Base() );
 		}
 		else

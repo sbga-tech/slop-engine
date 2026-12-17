@@ -81,17 +81,18 @@ public:
 
 	int Seek( int nOffset, int nWhence )
 	{
+		int64 nPosition = nOffset;
 		switch( nWhence )
 		{
 			case SEEK_CUR:
-				nOffset = m_nFileOffset + nOffset ;
+				nPosition += m_nCurrentFileOffset;
 				break;
 
 			case SEEK_END:
-				nOffset = m_nFileSize + nOffset;
+				nPosition += m_nFileSize;
 				break;
 		}
-		m_nCurrentFileOffset = MAX( 0, MIN( m_nFileSize, nOffset ) );
+		m_nCurrentFileOffset = (int)MAX( 0, MIN( m_nFileSize, nPosition ) );
 		return m_nCurrentFileOffset;
 	}
 
@@ -124,8 +125,13 @@ typedef FileHandle_t PackDataFileHandle_t;
 struct FileHandleTracker_t
 {
 	int m_nFileNumber;
-	PackDataFileHandle_t m_hFileHandle;
-	int m_nCurOfs;
+#ifdef _WIN64
+	// Published under m_Mutex on the first small read and immutable until the store closes.
+	bool m_bTriedMapping = false;
+	const uint8 *m_pView = nullptr;
+	uint64 m_nViewSize = 0;
+#endif
+	PackDataFileHandle_t m_hFileHandle = nullptr;
 	CThreadFastMutex m_Mutex;
 
 	FileHandleTracker_t( void )
@@ -273,7 +279,14 @@ class CPackedStore
 public:
 	CPackedStore( char const *pFileBasename, char *pszFName, IBaseFileSystem *pFS, bool bOpenForWrite = false );
 
-	void RegisterFileTracker( IThreadedFileMD5Processor *pFileTracker ) { m_pFileTracker = pFileTracker; m_PackedStoreReadCache.m_pFileTracker = pFileTracker; }
+	void RegisterFileTracker( IThreadedFileMD5Processor *pFileTracker )
+	{
+		m_PackedStoreReadCache.m_pFileTracker = pFileTracker;
+		m_bTrackReads = pFileTracker != nullptr;
+	}
+
+	// Startup can disable tracking after mounting. Leave the processor available to reads already in flight.
+	void DisableFileTracking() { m_bTrackReads = 0; }
 
 	CPackedStoreFileHandle OpenFile( char const *pFile );
 	CPackedStoreFileHandle GetHandleForHashingFiles();
@@ -398,7 +411,7 @@ private:
 	bool m_bUseDirFile;
 
 	IBaseFileSystem *m_pFileSystem;
-	IThreadedFileMD5Processor *m_pFileTracker;
+	CInterlockedInt m_bTrackReads;
 	CThreadFastMutex m_Mutex;
 	
 	CPackedStoreReadCache m_PackedStoreReadCache;
@@ -435,13 +448,12 @@ private:
 	
 	void Init( void );
 
-	struct CFileHeaderFixedData *FindFileEntry( 
-		char const *pDirname, char const *pBaseName, char const *pExtension,
-		uint8 **pExtBaseOut = NULL, uint8 **pNameBaseOut = NULL );
+	struct CFileHeaderFixedData *FindFileEntry( const char *pDirname, const char *pBaseName,
+		const char *pExtension, uint8 **pNameBaseOut );
 
 	void BuildHashTables( void );
 
-	FileHandleTracker_t &GetFileHandle( int nFileNumber );
+	FileHandleTracker_t &GetFileHandle( int nFileNumber, bool bMap = false );
 
 	void CloseWriteHandle( void );
 
