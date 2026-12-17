@@ -37,7 +37,7 @@ static void OnPbrOverrideChanged( IConVar *pVar, const char *, float )
 		mode->Request( static_cast<ConVar *>( pVar )->GetBool() );
 }
 
-ConVar mat_pbr_override( "mat_pbr_override", "1", FCVAR_ARCHIVE,
+ConVar mat_pbr_override( "mat_pbr_override", "1", FCVAR_DEVELOPMENTONLY,
 	"Use PBR shading for world and model materials", OnPbrOverrideChanged );
 
 // One switch: the compact shader variants (SHADOWQUALITY 4 of the receivers and the deferred pass).

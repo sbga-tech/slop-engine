@@ -1182,7 +1182,7 @@ All of them, and the original wrappers, also accept `$subsurface`/`$subsurfaceti
 A `VertexLitGeneric` material with `$surfaceprop foliage` defaults to `$backlight 0.3` and `$thickness 0` (a thin,
 backlit leaf: sun, local lights and probes from behind it show through, tinted by its albedo); authored values win.
 
-`mat_pbr_override 1` (`FCVAR_ARCHIVE`, default 1, in this DLL) routes LightmappedGeneric, VertexLitGeneric,
+`mat_pbr_override 1` (`FCVAR_DEVELOPMENTONLY`, default 1, in this DLL) routes LightmappedGeneric, VertexLitGeneric,
 WorldVertexTransition, EyeRefract and the L4D2 Infected shader through the PBR path at runtime when
 `PBR_LegacySupported` (or the eye / infected fallback) accepts the material. The backend's committed state starts at
 the default, so materials load with it from the first frame; a changed
