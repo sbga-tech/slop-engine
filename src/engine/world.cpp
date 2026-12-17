@@ -65,7 +65,8 @@ void SV_ClearWorld (void)
 
 	for ( int i = 0; i < 3; i++ )
 	{
-		if ( host_state.worldmodel->mins[i] < MIN_COORD_INTEGER || host_state.worldmodel->maxs[i] > MAX_COORD_INTEGER )
+		if ( host_state.worldmodel->mins[i] <= MIN_COORD_FLOAT ||
+			host_state.worldmodel->maxs[i] >= MAX_COORD_FLOAT )
 		{
 			Host_EndGame(true, "Map coordinate extents are too large!!\nCheck for errors!\n" );
 		}

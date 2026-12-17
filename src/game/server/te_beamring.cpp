@@ -13,6 +13,7 @@
 #include "cbase.h"
 #include "basetempentity.h"
 #include "te_basebeam.h"
+#include "beam_shared.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -84,8 +85,8 @@ void CTEBeamRing::Test( const Vector& current_origin, const QAngle& current_angl
 
 
 IMPLEMENT_SERVERCLASS_ST( CTEBeamRing, DT_TEBeamRing)
-	SendPropInt( SENDINFO(m_nStartEntity), MAX_EDICT_BITS, SPROP_UNSIGNED ),
-	SendPropInt( SENDINFO(m_nEndEntity), MAX_EDICT_BITS, SPROP_UNSIGNED ),
+	SendPropInt( SENDINFO(m_nStartEntity), BEAMENT_PACKED_BITS, SPROP_UNSIGNED ),
+	SendPropInt( SENDINFO(m_nEndEntity), BEAMENT_PACKED_BITS, SPROP_UNSIGNED ),
 END_SEND_TABLE()
 
 

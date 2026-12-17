@@ -139,6 +139,8 @@ bool CBaseEntityList::CEntInfoList::IsInList( CEntInfo *pElement )
 
 CBaseEntityList::CBaseEntityList()
 {
+	COMPILE_TIME_ASSERT( NUM_ENT_ENTRY_BITS <= NUM_SERIAL_NUM_SHIFT_BITS );
+
 	// These are not in any list (yet)
 	int i;
 	for ( i = 0; i < NUM_ENT_ENTRIES; i++ )
@@ -148,8 +150,8 @@ CBaseEntityList::CBaseEntityList()
 		m_EntPtrArray[i].m_pEntity = NULL;
 	}
 
-	// make a free list of the non-networkable entities
-	// Initially, all the slots are free.
+	// Leave MAX_EDICTS empty for legacy lookups of invalid handles.
+	// The remaining non-networkable slots start out on the free list.
 	for ( i=MAX_EDICTS+1; i < NUM_ENT_ENTRIES; i++ )
 	{
 		CEntInfo *pList = &m_EntPtrArray[i];
@@ -219,6 +221,13 @@ CBaseHandle CBaseEntityList::AddEntityAtSlot( IHandleEntity *pEnt, int iSlot, in
 			// Only the client should force the serial numbers.
 			Assert( false );
 		#endif
+	}
+	else if ( iSlot == MAX_EDICTS - 1 )
+	{
+		// An all-one index and serial on the wire mean an invalid handle.
+		const int nNetworkSerialMask = ( 1 << NUM_NETWORKED_EHANDLE_SERIAL_NUMBER_BITS ) - 1;
+		if ( ( pSlot->m_SerialNumber & nNetworkSerialMask ) == nNetworkSerialMask )
+			pSlot->m_SerialNumber = ( pSlot->m_SerialNumber + 1 ) & SERIAL_MASK;
 	}
 	
 	// Update our list of active entities.

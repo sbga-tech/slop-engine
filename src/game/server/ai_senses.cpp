@@ -602,7 +602,7 @@ CSound* CAI_Senses::GetNextHeardSound( AISoundIter_t *pIter )
 
 CSound *CAI_Senses::GetClosestSound( bool fScent, int validTypes, bool bUsePriority )
 {
-	float flBestDist = MAX_COORD_RANGE*MAX_COORD_RANGE;// so first nearby sound will become best so far.
+	float flBestDist = FLT_MAX;
 	float flDist;
 	int iBestPriority = SOUND_PRIORITY_VERY_LOW;
 	

@@ -4,6 +4,8 @@
 #ifndef SHAREDMUSIC_H
 #define SHAREDMUSIC_H
 
+#include "const.h"
+
 //--------------------------------------------------------------------------------------------------------
 enum MusicPriorityType
 {
@@ -62,6 +64,9 @@ extern const char *FormatMusicParameters( int parameters, float priority );
 //-------------------------------------------------------------------------------------------------------------
 // definitions for networking to client
 //
+
+// The entity index is encoded as index + 1, leaving zero for no entity.
+constexpr int MUSIC_ENTITY_INDEX_BITS = MAX_EDICT_BITS + 1;
 
 #define MUSIC_COMBAT_MOB_RULES_CLIP "Event.ZombatMobbed"
 #define MUSIC_COMBAT_MOB_RULES_TRACK "zombatMobbed"

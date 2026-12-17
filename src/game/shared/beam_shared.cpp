@@ -12,6 +12,7 @@
 #include "model_types.h"
 #include "ieffects.h"
 #include "util_shared.h"
+#include "coordsize.h"
 
 #if !defined( CLIENT_DLL )
 #include "ndebugoverlay.h"
@@ -226,7 +227,8 @@ BEGIN_NETWORK_TABLE_NOBASE( CBeam, DT_Beam )
 	SendPropBool	(SENDINFO(m_bDrawInPortalRender) ),
 #endif
 	SendPropModelIndex(SENDINFO(m_nModelIndex) ),
-	SendPropVector (SENDINFO(m_vecOrigin), 19, SPROP_CHANGES_OFTEN,	MIN_COORD_INTEGER, MAX_COORD_INTEGER),
+	SendPropVector( SENDINFO( m_vecOrigin ), COORD_INTEGER_BITS + 5, SPROP_CHANGES_OFTEN,
+		MIN_COORD_INTEGER, MAX_COORD_INTEGER ),
 	SendPropEHandle(SENDINFO_NAME(m_hMoveParent, moveparent) ),
 #if !defined( NO_ENTITY_PREDICTION ) && defined( USE_PREDICTABLEID )
 	SendPropDataTable( "beampredictable_id", 0, &REFERENCE_SEND_TABLE( DT_BeamPredictableId ), SendProxy_SendPredictableId ),

@@ -13,7 +13,7 @@
 #include "worldsize.h"
 
 // OVERALL Coordinate Size Limits used in COMMON.C MSG_*BitCoord() Routines (and someday the HUD)
-#define	COORD_INTEGER_BITS			14
+#define	COORD_INTEGER_BITS			15
 #define COORD_FRACTIONAL_BITS		5
 #define COORD_DENOMINATOR			(1<<(COORD_FRACTIONAL_BITS))
 #define COORD_RESOLUTION			(1.0/(COORD_DENOMINATOR))
@@ -43,29 +43,22 @@
 // The following are Bit Packing Diagrams for client/server Coordinate BitField Messages
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
 //
-//							"Coordinates" = +/-16384.9375	(21 Bits Max)
+// A wire coordinate can encode magnitudes up to 32768 + 31/32 (the integer is stored minus one).
+// The valid world itself ends at +/-32768, exclusive.
 //
-// | IntegerFlagBit:1 | FractionFlagBit:1 | SignBit:1 | IntegerField:14 | FractionPart:4 |		Total		
-// --------------------------------------------------------------------------------------------------
-//			0					0				-				-				-				2
-//			0					1				x				-				xxxx			7
-//			1					0				x		xxxxxxxxxxxxx			-				17
-//			1					1				x		xxxxxxxxxxxxx			xxxx			21
+// Integer flag | Fraction flag | Sign | Integer (15 bits) | Fraction (5 bits) | Total bits
+//       0             0           -            -                    -              2
+//       0             1           x            -                    x              8
+//       1             0           x            x                    -             18
+//       1             1           x            x                    x             23
 //
-///////////////////////////////////////////////////////////////////////////////////////////////////////
+// Vec3 coordinates have three presence bits, then one encoded coordinate per set bit:
 //
-//							"Vec3Coordinate" = Up to 3 Coordinates (66 Bits Max)
-//
-// | NonZeroX:1 | NonZeroY:1 | NonZeroZ:1 |  0..3 "Coordinates"	|	BitField Total
-// -------------------------------------------------------------------------------
-//			0			0				0			-					3
-//			0			0				1			7..21 Bits			10..24
-//			0			1				0			7..21 Bits			10..24
-//			1			0				0			7..21 Bits			10..24
-//			0			1				1			14..42 Bits			17..45
-//			1			1				0			14..42 Bits			17..45
-//			1			0				1			14..42 Bits			17..45
-//			1			1				1			21..63 Bits			24..66
+// Number of components present | Total bits
+//              0                      3
+//              1                   11..26
+//              2                   19..49
+//              3                   27..72
 //
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
 

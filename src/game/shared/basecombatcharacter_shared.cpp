@@ -8,6 +8,7 @@
 #include "cbase.h"
 #include "ammodef.h"
 #include "querycache.h"
+#include "worldsize.h"
 
 #include "tier0/vprof.h"
 
@@ -645,7 +646,8 @@ bool CBaseCombatCharacter::ComputeTargetIsInDarkness( const Vector &vecEyePositi
 	VectorNormalize( vecSightDirection );
 
 	trace_t result;
-	UTIL_TraceLine( vecTargetPos, vecTargetPos + vecSightDirection * 32768.0f, MASK_L4D_VISION, &lightingFilter, &result );
+	UTIL_TraceLine( vecTargetPos, vecTargetPos + vecSightDirection * static_cast<float>( MAX_TRACE_LENGTH ),
+		MASK_L4D_VISION, &lightingFilter, &result );
 	if ( ( result.fraction < 1.0f ) && ( ( result.surface.flags & SURF_SKY ) == 0 ) )	
 	{
 		const float flMaxDistance = 100.0f;

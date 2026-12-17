@@ -8,6 +8,7 @@
 //=============================================================================//
 #include "cbase.h"
 #include "basetempentity.h"
+#include "coordsize.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -103,9 +104,9 @@ IMPLEMENT_SERVERCLASS_ST(CTEBubbleTrail, DT_TEBubbleTrail)
 	SendPropVector( SENDINFO(m_vecMins), -1, SPROP_COORD),
 	SendPropVector( SENDINFO(m_vecMaxs), -1, SPROP_COORD),
 	SendPropModelIndex( SENDINFO(m_nModelIndex) ),
-	SendPropFloat( SENDINFO(m_flWaterZ ), 17, 0, MIN_COORD_INTEGER, MAX_COORD_INTEGER ),
+	SendPropFloat( SENDINFO( m_flWaterZ ), COORD_INTEGER_BITS + 3, 0, MIN_COORD_INTEGER, MAX_COORD_INTEGER ),
 	SendPropInt( SENDINFO(m_nCount), BUBBLE_TRAIL_COUNT_BITS, SPROP_UNSIGNED ),
-	SendPropFloat( SENDINFO(m_fSpeed ), 17, 0, MIN_COORD_INTEGER, MAX_COORD_INTEGER ),
+	SendPropFloat( SENDINFO( m_fSpeed ), COORD_INTEGER_BITS + 3, 0, MIN_COORD_INTEGER, MAX_COORD_INTEGER ),
 END_SEND_TABLE()
 
 

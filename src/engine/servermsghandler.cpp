@@ -808,6 +808,8 @@ bool CClientState::SVCMsg_TempEntities( const CSVCMsg_TempEntities &msg )
 	}
 
 	int numEntries = msg.num_entries();
+	if ( numEntries < 0 || numEntries > CEventInfo::MAX_TEMP_ENTITIES )
+		return false;
 	if ( numEntries == 0 )
 	{
 		bReliable = true;
@@ -828,8 +830,6 @@ bool CClientState::SVCMsg_TempEntities( const CSVCMsg_TempEntities &msg )
 	void *from = NULL;
 	C_ServerClassInfo *pServerClass = NULL;
 	ClientClass *pClientClass = NULL;
-	ALIGN4 unsigned char data[CEventInfo::MAX_EVENT_DATA] ALIGN4_POST;
-	bf_write toBuf( data, sizeof(data) );
 	CEventInfo *ei = NULL;
 
 	CUtlFixedLinkedList< CEventInfo > &eventList = GetBaseLocalClient().events;
@@ -857,10 +857,9 @@ bool CClientState::SVCMsg_TempEntities( const CSVCMsg_TempEntities &msg )
 
 		if ( buffer.ReadOneBit() )
 		{
-			delay = (float)buffer.ReadSBitLong( 8 ) / 100.0f;
+			// Reliable events use a wider, unsigned delay (WriteReliableEvent).
+			delay = msg.num_entries() == 0 ? buffer.ReadUBitLong( 16 ) / 100.0f : buffer.ReadSBitLong( 8 ) / 100.0f;
 		}
-
-		toBuf.Reset();
 
 		SerializedEntityHandle_t merged = g_pSerializedEntities->AllocateSerializedEntity(__FILE__, __LINE__);
 

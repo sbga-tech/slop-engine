@@ -276,8 +276,6 @@ MakeHeadnodePortals
 The created portals will face the global outside_node
 ================
 */
-// buffer space around sides of nodes
-#define	SIDESPACE	8
 void MakeHeadnodePortals (tree_t *tree)
 {
 	Vector		bounds[2];
@@ -291,8 +289,13 @@ void MakeHeadnodePortals (tree_t *tree)
 // pad with some space so there will never be null volume leafs
 	for (i=0 ; i<3 ; i++)
 	{
-		bounds[0][i] = tree->mins[i] - SIDESPACE;
-		bounds[1][i] = tree->maxs[i] + SIDESPACE;
+		if ( tree->mins[i] < kMinBspTreeCoord || tree->maxs[i] > kMaxBspTreeCoord )
+		{
+			Error( "Brush tree bounds %.2f to %.2f on axis %c leave no room for BSP portal padding.",
+				tree->mins[i], tree->maxs[i], 'X' + i );
+		}
+		bounds[0][i] = tree->mins[i] - kPortalPadding;
+		bounds[1][i] = tree->maxs[i] + kPortalPadding;
 	}
 	
 	tree->outside_node.planenum = PLANENUM_LEAF;
@@ -585,7 +588,7 @@ void MakeTreePortals_r (node_t *node)
 
 	for (i=0 ; i<3 ; i++)
 	{
-		if (node->mins[i] < (MIN_COORD_INTEGER-SIDESPACE) || node->maxs[i] > (MAX_COORD_INTEGER+SIDESPACE))
+		if ( node->mins[i] < SHRT_MIN || node->maxs[i] > SHRT_MAX )
 		{
 			const char *pMatName = "<NO BRUSH>";
 			// split by brush side

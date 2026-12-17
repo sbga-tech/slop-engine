@@ -531,7 +531,7 @@ int Box3D::GetVisibleHandles( Vector *handles, CMapView *pView, int nMode )
 						continue; 
 
 					int nFace;
-					float fIntersection = IntersectionLineAABBox( bmins, bmaxs, vViewPoint, vViewPoint+vDelta*99999, nFace );
+					float fIntersection = IntersectionLineAABBox( bmins, bmaxs, vViewPoint, vHandle, nFace );
 
  					if ( fIntersection >= 0 && fIntersection*1.01 < fDistance )
 						continue;

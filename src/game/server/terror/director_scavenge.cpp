@@ -983,9 +983,9 @@ CON_COMMAND_F( next_scavenge_cluster, "spawn the next scavenge cluster", FCVAR_C
 int ScavengeClusterDistanceSort( const EHANDLE *pEnt1, const EHANDLE *pEnt2 )
 {
 	const Vector vOrigin = TheDirector->GetScavengeMode()->GetScavengePourPosition();
-	int nDist1 = pEnt1->Get()->GetAbsOrigin().DistToSqr( vOrigin );
-	int nDist2 = pEnt2->Get()->GetAbsOrigin().DistToSqr( vOrigin );
-	return nDist1 - nDist2;
+	const float flDist1 = pEnt1->Get()->GetAbsOrigin().DistToSqr( vOrigin );
+	const float flDist2 = pEnt2->Get()->GetAbsOrigin().DistToSqr( vOrigin );
+	return ( flDist1 > flDist2 ) - ( flDist1 < flDist2 );
 }
 
 //--------------------------------------------------------------------------------------------------------

@@ -10,6 +10,8 @@
 #define VBSP_H
 
 	   
+#include <limits.h>
+
 #include "cmdlib.h"
 #include "mathlib/vector.h"
 #include "mathlib/vector4d.h"
@@ -29,6 +31,11 @@ class CUtlBuffer;
 
 #define	MAX_BRUSH_SIDES	128
 #define	CLIP_EPSILON	0.1
+
+// Headnode portals expand the tree bounds before node and leaf bounds are written as shorts.
+const int kPortalPadding = 8;
+const int kMinBspTreeCoord = SHRT_MIN + kPortalPadding;
+const int kMaxBspTreeCoord = SHRT_MAX - kPortalPadding;
 
 #define	TEXINFO_NODE		-1		// side is allready on a node
 

@@ -7,6 +7,7 @@
 #include "cbase.h"
 #include "cdll_int.h"
 #include "tier2/tier2.h"
+#include <limits.h>
 #include <time.h>
 
 #include "c_playerresource.h"
@@ -309,9 +310,9 @@ bool CSteamWorksGameStatsClient::AddCsgoGameEventStat( char const *szMapName, ch
 	WriteStringToTable( szEvent, ulRowID, "EventID" );
 	WriteStringToTable( szMapName, ulRowID, "MapID" );
 
-	WriteIntToTable( (int16) Clamp<float>( pos[0], -MAX_COORD_FLOAT, MAX_COORD_FLOAT ), ulRowID, "PosX" );
-	WriteIntToTable( (int16) Clamp<float>( pos[1], -MAX_COORD_FLOAT, MAX_COORD_FLOAT ), ulRowID, "PosY" );
-	WriteIntToTable( (int16) Clamp<float>( pos[2], -MAX_COORD_FLOAT, MAX_COORD_FLOAT ), ulRowID, "PosZ" );
+	WriteIntToTable( (int16) Clamp<float>( pos[0], SHRT_MIN, SHRT_MAX ), ulRowID, "PosX" );
+	WriteIntToTable( (int16) Clamp<float>( pos[1], SHRT_MIN, SHRT_MAX ), ulRowID, "PosY" );
+	WriteIntToTable( (int16) Clamp<float>( pos[2], SHRT_MIN, SHRT_MAX ), ulRowID, "PosZ" );
 	WriteFloatToTable( ang[0], ulRowID, "ViewX" );
 	WriteFloatToTable( ang[1], ulRowID, "ViewY" );
 	WriteFloatToTable( ang[2], ulRowID, "ViewZ" );

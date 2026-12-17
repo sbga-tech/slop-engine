@@ -3669,17 +3669,21 @@ void CBaseServer::BroadcastMessage( INetMessage &msg, IRecipientFilter &filter )
 //-----------------------------------------------------------------------------
 static ConVar sv_debugtempentities( "sv_debugtempentities", "0", 0, "Show temp entity bandwidth usage." );
 
-// 8 KB should be far more than is needed -- in fact less than 100 bytes seems to be sufficient
-const int kTempEntityBufferSize = 8192;
+// Bound burst bandwidth independently of the number of effects after delta compression.
+static const int kTempEntityBufferSize = 64 * 1024;
 
 void CBaseServer::WriteTempEntities( CBaseClient *client, CFrameSnapshot *pCurrentSnapshot, CFrameSnapshot *pLastSnapshot, 
 	CSVCMsg_TempEntities_t &msg, int ev_max )
 {
 	msg.Clear();
 
-	// allocate the temp buffer for the temp ents
-	char ALIGN4 tempEntityData[kTempEntityBufferSize] ALIGN4_POST;
-	bf_write buffer( &tempEntityData[0], ARRAYSIZE(tempEntityData) );
+	if ( ev_max <= 0 )
+		return;
+
+	ALIGN4 byte tempEntityData[kTempEntityBufferSize] ALIGN4_POST;
+	bf_write buffer( tempEntityData, sizeof( tempEntityData ) );
+	buffer.SetAssertOnOverflow( false );
+	int nCompleteBits = 0;
 
 	bool bDebug = sv_debugtempentities.GetBool();
 
@@ -3692,23 +3696,21 @@ void CBaseServer::WriteTempEntities( CBaseClient *client, CFrameSnapshot *pCurre
 	int32 nNumEntitiesWritten = 0;
 	CEventInfo *pLastEvent = NULL;
 
-	// Build list of events sorted by send table classID (makes the delta work better in cases with a lot of the same message type )
-	for ( int nSnapShotIndex = 0; 
-		 nSnapShotIndex < snapshotlist.m_vecSnapshots.Count(); 
-		 ++nSnapShotIndex )
+	// Keep snapshot order so that delta references always precede their dependents.
+	FOR_EACH_VEC( snapshotlist.m_vecSnapshots, nSnapShotIndex )
 	{
+		if ( nNumEntitiesWritten >= ev_max || buffer.IsOverflowed() )
+			break;
+
 		CFrameSnapshot *pSnapshot = snapshotlist.m_vecSnapshots[ nSnapShotIndex ];
 
-		for( int i = 0; i < pSnapshot->m_nTempEntities; ++i )
+		for ( int i = 0; i < pSnapshot->m_nTempEntities && nNumEntitiesWritten < ev_max; ++i )
 		{
 			CEventInfo *event = pSnapshot->m_pTempEntities[ i ];
 
 			if ( client->IgnoreTempEntity( event ) )
 				continue; // event is not seen by this player
 			
-			//we are writing this entity so update our count so the receiver knows how many to parse
-			nNumEntitiesWritten++;	
-
 			if ( event->fire_delay == 0.0f )
 			{
 				buffer.WriteOneBit( 0 );
@@ -3754,9 +3756,14 @@ void CBaseServer::WriteTempEntities( CBaseClient *client, CFrameSnapshot *pCurre
 				}
 			}
 
+			// Commit only complete events. A truncated delta would desynchronize the rest of the stream.
+			if ( buffer.IsOverflowed() )
+				break;
+			nCompleteBits = buffer.GetNumBitsWritten();
+			++nNumEntitiesWritten;
+
 			if ( IsMultiplayer() )
 			{
-				// in single player, don't used delta compression, lastEvent remains NULL
 				pLastEvent = event;
 			}
 		}
@@ -3766,21 +3773,10 @@ void CBaseServer::WriteTempEntities( CBaseClient *client, CFrameSnapshot *pCurre
 	if( nNumEntitiesWritten <= 0 )
 		return;
 
-	if ( buffer.IsOverflowed() )
-	{
-		Warning( "WriteTempOverflow! Discarding all ents!\n" );
-		return;
-	}
-
-	// Copy the data to the message buffer. This copying is unfortunate but at least
-	// it has a cost that is proportional to the message size. The alternative is to
-	// initially set the buffer size larger and then resize it down, but the initial
-	// setting of the buffer size will require zeroing all of its bytes which is
-	// more expensive (as seen on CS:GO server profiles on Linux).
-	const int nBytesWritten = Bits2Bytes( buffer.GetNumBitsWritten() );
-	msg.set_entity_data( &tempEntityData[0], nBytesWritten );
-
-	// set num entries
+	const int nBytesWritten = Bits2Bytes( nCompleteBits );
+	if ( nCompleteBits & 7 )
+		tempEntityData[nBytesWritten - 1] &= ( 1 << ( nCompleteBits & 7 ) ) - 1;
+	msg.set_entity_data( tempEntityData, nBytesWritten );
 	msg.set_num_entries( nNumEntitiesWritten );
 }
 

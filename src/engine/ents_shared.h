@@ -37,7 +37,7 @@ extern ISerializedEntities *g_pSerializedEntities;
 
 enum
 {
-	ENTITY_SENTINEL = 9999	// larger number than any real entity number
+	ENTITY_SENTINEL = MAX_EDICTS	// one past the last networked entity index
 };
 
 // Used to classify entity update types in DeltaPacketEntities.

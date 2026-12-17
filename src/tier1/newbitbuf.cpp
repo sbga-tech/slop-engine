@@ -164,8 +164,8 @@ void CBitWrite::WriteBitCoord (const float f)
 
 
 	// Send the bit flags that indicate whether we have an integer part and/or a fraction part.
-	WriteOneBit( intval );
-	WriteOneBit( fractval );
+	WriteOneBit( intval != 0 );
+	WriteOneBit( fractval != 0 );
 
 	if ( intval || fractval )
 	{
@@ -206,7 +206,7 @@ void CBitWrite::WriteBitCoordMP (const float f, EBitCoordType coordType )
 	if ( bIntegral )
 	{
 		// Send the sign bit
-		WriteOneBit( intval );
+		WriteOneBit( intval != 0 );
 		if ( intval )
 		{
 			WriteOneBit( signbit );
@@ -226,7 +226,7 @@ void CBitWrite::WriteBitCoordMP (const float f, EBitCoordType coordType )
 	else
 	{
 		// Send the bit flags that indicate whether we have an integer part and/or a fraction part.
-		WriteOneBit( intval );
+		WriteOneBit( intval != 0 );
 		// Send the sign bit
 		WriteOneBit( signbit );
 

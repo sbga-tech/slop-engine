@@ -320,7 +320,7 @@ struct LocalLight_t
 	bool staticWanted;				// PVS-eligible and reaching the padded frustum this frame (r_shadowmap_enable independent)
 	int staticWantedLevel;			// chart size the range sphere's projection asks for
 	float staticImportance;			// styled radiance x projected area, the atlas demotion order
-	int staticDistanceSquared;		// nearest-first render budget order
+	float staticDistanceSquared;		// nearest-first render budget order
 	int projectedRow = -1, reservedSlot = -1, ownerEntIndex = 0, requestedSide = 0;
 	bool workSelected = false;
 	Vector chartUp;
@@ -740,7 +740,7 @@ Vector g_LastSelectionOrigin;
 CUtlVector<ShadowLightRank_t> g_LightRanks;
 // S3 static atlas frame state: placement scratch, the render budget queue and the stats line (4.3 gates). All three
 // grow only at admission or when the editor light set changes; the per-frame paths never allocate.
-struct StaticChartPlace_t { int owner, face, level; float importance; int distanceSquared; };
+struct StaticChartPlace_t { int owner, face, level; float importance, distanceSquared; };
 CUtlVector<StaticChartPlace_t> g_StaticPlaces, g_StaticPending;
 uint32 g_StaticWanted=0, g_StaticPlaced=0, g_StaticPendingCharts=0, g_StaticUnplaced=0;
 uint32 g_FrameStaticInvalidations=0;
@@ -1819,7 +1819,7 @@ void UpdateRealtimeSelection( const CViewSetup &setup )
 		local.staticWantedLevel=local.staticWanted ?
 			StaticLevelForPixels((int)MIN(ceilf(local.faceCount==6 ? diameter*0.5f : diameter),(float)kStaticSlotMax)) : 0;
 		local.staticImportance=styledRadiance*MAX(diameter,1.0f)*MAX(diameter,1.0f);
-		local.staticDistanceSquared=(int)MIN((local.world.origin-setup.origin).LengthSqr(),(float)INT_MAX);
+		local.staticDistanceSquared=( local.world.origin - setup.origin ).LengthSqr();
 		ShadowLightRank_t &rank=g_LightRanks[i];
 		rank.relevantIndex=i; rank.lightId=local.selected.lightId; rank.score=local.score;
 	}
@@ -1838,7 +1838,7 @@ void UpdateRealtimeSelection( const CViewSetup &setup )
 		light.staticWantedLevel=light.staticWanted ?
 			StaticLevelForPixels((int)MIN(ceilf(light.faceCount==6 ? diameter*0.5f : diameter),(float)kStaticSlotMax)) : 0;
 		light.staticImportance=styledRadiance*MAX(diameter,1.0f)*MAX(diameter,1.0f);
-		light.staticDistanceSquared=(int)MIN((light.world.origin-setup.origin).LengthSqr(),(float)INT_MAX);
+		light.staticDistanceSquared=( light.world.origin - setup.origin ).LengthSqr();
 	}
 	const bool instantSelection=!g_HaveSelectionView || HybridCameraCut(g_LastSelectionOrigin,setup.origin);
 	const int selected=ShadowHybridChoose(g_Locals,g_LightRanks,limit,instantSelection);

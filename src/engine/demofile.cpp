@@ -518,11 +518,12 @@ demoheader_t *CDemoFile::ReadDemoHeader( CDemoPlaybackParameters_t const *pPlayb
 		return NULL;
 	}
 
-	if ( ( m_DemoHeader.networkprotocol != GetHostVersion() ) &&
-		( !pPlaybackParameters || !pPlaybackParameters->m_bAnonymousPlayerIdentity ) )
+	// Entity indices and coordinates are bit-packed. A mismatched stream cannot be skipped safely.
+	if ( m_DemoHeader.networkprotocol != GetHostVersion() )
 	{
-		ConMsg ("WARNING: demo network protocol %i differs, engine version is %i \n", 
-			m_DemoHeader.networkprotocol, GetHostVersion() );
+		ConMsg( "Cannot play %s: demo network protocol %i, engine protocol %i.\n",
+			m_szFileName, m_DemoHeader.networkprotocol, GetHostVersion() );
+		return NULL;
 	}
 
 	if ( ( m_DemoHeader.demoprotocol > DEMO_PROTOCOL) ||

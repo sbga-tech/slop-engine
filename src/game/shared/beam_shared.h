@@ -447,6 +447,9 @@ bool IsStaticPointEntity( CBaseEntity *pEnt );
 #define BEAMENT_ENTITY(x)		((x)&0xFFF)
 #define BEAMENT_ATTACHMENT(x)	(((x)>>12)&0xF)
 
+enum { BEAMENT_PACKED_BITS = 12 + 4 };
+static_assert( BEAMENT_ENTITY( MAX_EDICTS - 1 ) == MAX_EDICTS - 1, "Beam endpoints must represent every edict" );
+
 
 // Beam types, encoded as a byte
 enum 

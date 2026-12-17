@@ -43,6 +43,8 @@
 class CVoxelTree;
 class CIntersectSweptBox;
 
+// Point, box, and ray queries have four unrolled voxel levels.
+#define SPHASH_LEVEL_COUNT	4
 #define SPHASH_LEVEL_SKIP	2
 
 #define SPHASH_VOXEL_SIZE	256			// must power of 2
@@ -301,14 +303,13 @@ public:
 	bool EnumerateElementsAlongRay_ExtrudedRay( SpatialPartitionListMask_t listMask, 
 		const Ray_t &ray, const Vector &vecInvDelta, const Vector &vecEnd, IPartitionEnumerator *pIterator );
 
-	bool EnumerateRayStartVoxels( SpatialPartitionListMask_t listMask, IPartitionEnumerator *pIterator, CIntersectSweptBox &intersectSweptBox, int voxelBounds[4][2][3] );
+	bool EnumerateRayStartVoxels( SpatialPartitionListMask_t listMask, IPartitionEnumerator *pIterator, CIntersectSweptBox &intersectSweptBox, int voxelBounds[SPHASH_LEVEL_COUNT][2][3] );
 
 	// Purpose:
 	void ComputeSweptRayBounds( const Ray_t &ray, const Vector &vecStartMin, const Vector &vecStartMax, Vector *pVecMin, Vector *pVecMax );
 
 private:
 
-	int									m_nLevelCount;
 	CVoxelHash*							m_pVoxelHash;
 	CLeafList							m_aLeafList;								// Pool - Linked list(multilist) of leaves per entity.
 	int									m_TreeId;
@@ -711,7 +712,7 @@ void CVoxelHash::InsertIntoTree( SpatialPartitionHandle_t hPartition, Voxel_t vo
 	// Set the voxel level
 	info.m_nLevel[m_pTree->GetTreeId()] = m_nLevel;
 
-	Assert( (m_nLevel == 4) ||
+	Assert( ( m_nLevel == SPHASH_LEVEL_COUNT - 1 ) ||
 			(voxelMax.bitsVoxel.x - voxelMin.bitsVoxel.x <= 1) && 
 			(voxelMax.bitsVoxel.y - voxelMin.bitsVoxel.y <= 1) && 
 			(voxelMax.bitsVoxel.z - voxelMin.bitsVoxel.z <= 1) );
@@ -882,80 +883,6 @@ void CVoxelHash::UpdateListMask( SpatialPartitionHandle_t hPartition )
 		}
 	}
 }
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-inline void ClampStartPoint( Ray_t &ray, const Vector &vecEnd )
-{
-	float flDistStart, flT;
-	for ( int iAxis = 0; iAxis < 3; ++iAxis )
-	{
-		if ( fabs(ray.m_Delta[iAxis]) < 1e-10 )
-			continue;
-
-		if ( ray.m_Delta[iAxis] > 0.0f )
-		{
-			if ( ray.m_Start[iAxis] < MIN_COORD_FLOAT )
-			{
-				// Add some bloat inward.
-				flDistStart = ( MIN_COORD_FLOAT + 5.0f ) - ray.m_Start[iAxis];
-				flT = flDistStart / ray.m_Delta[iAxis];
-				VectorMA( ray.m_Start, flT, ray.m_Delta, ray.m_Start );
-			}
-		}
-		else
-		{
-			if ( ray.m_Start[iAxis] > MAX_COORD_FLOAT )
-			{
-				// Add some bloat inward.
-				flDistStart = ray.m_Start[iAxis] - ( MAX_COORD_FLOAT - 5.0f );
-				flT = flDistStart / -ray.m_Delta[iAxis];
-				VectorMA( ray.m_Start, flT, ray.m_Delta, ray.m_Start );
-			}
-		}
-	}
-
-	VectorSubtract( vecEnd, ray.m_Start, ray.m_Delta );
-}
-
-
-//-----------------------------------------------------------------------------
-// Purpose:
-//-----------------------------------------------------------------------------
-inline void ClampEndPoint( Ray_t &ray, Vector &vecEnd )
-{
-	float flDistStart, flT;
-	for ( int iAxis = 0; iAxis < 3; ++iAxis )
-	{
-		if ( fabs(ray.m_Delta[iAxis]) < 1e-10 )
-			continue;
-
-		if ( ray.m_Delta[iAxis] < 0.0f )
-		{
-			if ( vecEnd[iAxis] < MIN_COORD_FLOAT )
-			{
-				// Add some bloat inward.
-				flDistStart = ray.m_Start[iAxis] - ( MIN_COORD_FLOAT + 5.0f );
-				flT = flDistStart / -ray.m_Delta[iAxis];
-				VectorMA( ray.m_Start, flT, ray.m_Delta, vecEnd );
-			}
-		}
-		else
-		{
-			if ( vecEnd[iAxis] > MAX_COORD_FLOAT )
-			{
-				// Add some bloat inward.
-				flDistStart = ray.m_Start[iAxis] - ( -MAX_COORD_FLOAT + 5.0f );
-				flT = flDistStart / ray.m_Delta[iAxis];
-				VectorMA( ray.m_Start, flT, ray.m_Delta, vecEnd );
-			}
-		}
-	}
-
-	VectorSubtract( vecEnd, ray.m_Start, ray.m_Delta );
-}
-
 
 //-----------------------------------------------------------------------------
 // Intersection classes
@@ -1908,20 +1835,8 @@ void CVoxelHash::RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, const V
 // Purpose: Constructor
 //-----------------------------------------------------------------------------
 
-CVoxelTree::CVoxelTree() : m_pVoxelHash( NULL ), m_pOwner( NULL ), m_nNextVisitBit( 0 )
+CVoxelTree::CVoxelTree() : m_pVoxelHash( new CVoxelHash[SPHASH_LEVEL_COUNT] ), m_pOwner( NULL ), m_nNextVisitBit( 0 )
 {
-	// Compute max number of levels
-	m_nLevelCount = 0;
-	while ( CVoxelHash::ComputeVoxelCountAtLevel( m_nLevelCount ) > 2 )
-	{
-		++m_nLevelCount;
-	}
-	++m_nLevelCount;	// Account for the level where count = 2;
-
-	// Various optimizations I've made require 4 levels
-	Assert( m_nLevelCount == 4 );
-
-	m_pVoxelHash = new CVoxelHash[m_nLevelCount]; 
 
 	m_AvailableVisitBits.EnsureCapacity( 2048 );
 }
@@ -1956,7 +1871,7 @@ void CVoxelTree::Init( CSpatialPartition *pOwner, int iTree, const Vector &world
 	// Reset the enumeration id.
 	memset( m_pVisits, 0, sizeof( m_pVisits ) );
 
-	for ( int i = 0; i < m_nLevelCount; ++i )
+	for ( int i = 0; i < SPHASH_LEVEL_COUNT; ++i )
 	{
 		m_pVoxelHash[i].Init( this, worldmin, worldmax, i );
 	}
@@ -1973,7 +1888,7 @@ void CVoxelTree::Init( CSpatialPartition *pOwner, int iTree, const Vector &world
 void CVoxelTree::Shutdown( void )
 {
 	m_aLeafList.Purge();
-	for ( int i = 0; i < m_nLevelCount; ++i )
+	for ( int i = 0; i < SPHASH_LEVEL_COUNT; ++i )
 	{
 		m_pVoxelHash[i].Shutdown();
 	}
@@ -1998,7 +1913,7 @@ void CVoxelTree::InsertIntoTree( SpatialPartitionHandle_t hPartition, const Vect
 	VectorSubtract( vecMax, vecMin, vecSize );
 
 	int nLevel;
-	for ( nLevel = 0; nLevel < m_nLevelCount - 1; ++nLevel )
+	for ( nLevel = 0; nLevel < SPHASH_LEVEL_COUNT - 1; ++nLevel )
 	{
 		float flVoxelSize = m_pVoxelHash[nLevel].VoxelSizeF();
 		if ( (flVoxelSize > vecSize.x) && (flVoxelSize > vecSize.y) && (flVoxelSize > vecSize.z) )
@@ -2352,7 +2267,7 @@ void CVoxelTree::ComputeSweptRayBounds( const Ray_t &ray, const Vector &vecStart
 	}
 }
 
-bool CVoxelTree::EnumerateRayStartVoxels( SpatialPartitionListMask_t listMask, IPartitionEnumerator *pIterator, CIntersectSweptBox &intersectSweptBox, int voxelBounds[4][2][3] )
+bool CVoxelTree::EnumerateRayStartVoxels( SpatialPartitionListMask_t listMask, IPartitionEnumerator *pIterator, CIntersectSweptBox &intersectSweptBox, int voxelBounds[SPHASH_LEVEL_COUNT][2][3] )
 {
 	// Iterate over all voxels that intersect the box around the starting ray point
 	int nMinX = voxelBounds[0][0][0];
@@ -2362,7 +2277,7 @@ bool CVoxelTree::EnumerateRayStartVoxels( SpatialPartitionListMask_t listMask, I
 	int nMaxX = voxelBounds[0][1][0];
 	int nMaxY = voxelBounds[0][1][1];
 	int nMaxZ = voxelBounds[0][1][2];
-	for ( int i = 0; i < m_nLevelCount; ++i )
+	for ( int i = 0; i < SPHASH_LEVEL_COUNT; ++i )
 	{
 		if ( i != 0 )
 		{
@@ -2416,7 +2331,7 @@ bool CVoxelTree::EnumerateElementsAlongRay_ExtrudedRay( SpatialPartitionListMask
 
 	// Visit each voxel in the box and enumerate its elements.
 	// Indexed as voxelBounds[level][min/max][x/y/z]
-	int voxelBounds[4][2][3];
+	int voxelBounds[SPHASH_LEVEL_COUNT][2][3];
 	m_pVoxelHash[0].VoxelIndexFromPoint( vecMin, voxelBounds[0][0] );
 	m_pVoxelHash[0].VoxelIndexFromPoint( vecMax, voxelBounds[0][1] );
 
@@ -2576,19 +2491,19 @@ void CVoxelTree::EnumerateElementsAlongRay( SpatialPartitionListMask_t listMask,
 	Ray_t clippedRay = ray;
 	VectorAdd( clippedRay.m_Start, clippedRay.m_Delta, vecEnd );
 
-	bool bStartIn = IsPointInBox( ray.m_Start, s_PartitionMin, s_PartitionMax );
-	bool bEndIn = IsPointInBox( vecEnd, s_PartitionMin, s_PartitionMax );
-	if ( !bStartIn && !bEndIn )
-		return;
+	if ( !IsPointInBox( ray.m_Start, s_PartitionMin, s_PartitionMax ) ||
+		 !IsPointInBox( vecEnd, s_PartitionMin, s_PartitionMax ) )
+	{
+		// Even with both endpoints outside, the ray or swept hull can cross the partition.
+		BoxTraceInfo_t trace;
+		if ( !IntersectRayWithBox( ray.m_Start, ray.m_Delta, s_PartitionMin - ray.m_Extents,
+			 s_PartitionMax + ray.m_Extents, 0.0f, &trace ) )
+			return;
 
-	// Callbacks.
-	if ( !bStartIn )
-	{
-		ClampStartPoint( clippedRay, vecEnd );
-	}
-	else if ( !bEndIn )
-	{
-		ClampEndPoint( clippedRay, vecEnd );
+		if ( !trace.startsolid )
+			VectorMA( ray.m_Start, trace.t1, ray.m_Delta, clippedRay.m_Start );
+		VectorMA( ray.m_Start, trace.t2, ray.m_Delta, vecEnd );
+		VectorSubtract( vecEnd, clippedRay.m_Start, clippedRay.m_Delta );
 	}
 
 	vecInvDelta[0] = ( clippedRay.m_Delta[0] != 0.0f ) ? 1.0f / clippedRay.m_Delta[0] : FLT_MAX;
@@ -2661,7 +2576,7 @@ void CVoxelTree::RenderAllObjectsInTree( float flTime )
 {
 	MDLCACHE_CRITICAL_SECTION_(g_pMDLCache);
 	m_lock.LockForRead();
-	for ( int i = 0; i < m_nLevelCount; ++i )
+	for ( int i = 0; i < SPHASH_LEVEL_COUNT; ++i )
 	{
 		m_pVoxelHash[i].RenderAllObjectsInTree( flTime );
 	}
@@ -2677,7 +2592,7 @@ void CVoxelTree::RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, const V
 {
 	MDLCACHE_CRITICAL_SECTION_(g_pMDLCache);
 	m_lock.LockForRead();
-	for ( int i = 0; i < m_nLevelCount; ++i )
+	for ( int i = 0; i < SPHASH_LEVEL_COUNT; ++i )
 	{
 		m_pVoxelHash[i].RenderObjectsInPlayerLeafs( vecPlayerMin, vecPlayerMax, flTime );
 	}
@@ -3161,7 +3076,7 @@ void CSpatialPartition::RenderObjectsInPlayerLeafs( const Vector &vecPlayerMin, 
 void CVoxelTree::ReportStats( const char *pFileName )
 {
 	Msg( "Histogram : Entities per level\n" );
-	for ( int i = 0; i < m_nLevelCount; ++i )
+	for ( int i = 0; i < SPHASH_LEVEL_COUNT; ++i )
 	{
 		Msg( "\t%d - %d\n", i, m_pVoxelHash[i].EntityCount() );
 	}
@@ -3185,7 +3100,7 @@ void CVoxelTree::DrawDebugOverlays()
 		return;
 
 	m_lock.LockForRead();
-	for ( int i = 0; i < m_nLevelCount; ++i )
+	for ( int i = 0; i < SPHASH_LEVEL_COUNT; ++i )
 	{
 		if ( ( nLevel >= 0 ) && ( nLevel != i ) )
 			continue;

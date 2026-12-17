@@ -1240,16 +1240,15 @@ inline int CVarBitVecBase<BITCOUNTTYPE>::FindNextSetBit( int startBit ) const
 		else
 		{
 			const uint32 * RESTRICT pCurElem = Base() + wordIndex;
-			unsigned int elem = *pCurElem;
-			elem &= startMask;
-			do 
+			unsigned int elem = *pCurElem & startMask;
+			for ( ;; )
 			{
 				if ( elem )
-					return FirstBitInWord(elem, wordIndex << 5);
-				++pCurElem;
-				elem = *pCurElem;
-				++wordIndex;
-			} while( wordIndex <= lastWord );
+					return FirstBitInWord( elem, wordIndex << 5 );
+				if ( ++wordIndex > lastWord )
+					break;
+				elem = *++pCurElem;
+			}
 		}
 
 	}
@@ -1298,16 +1297,15 @@ inline int CFixedBitVecBase<NUM_BITS>::FindNextSetBit( int startBit ) const
 		else
 		{
 			const uint32 * RESTRICT pCurElem = Base() + wordIndex;
-			unsigned int elem = *pCurElem;
-			elem &= startMask;
-			do 
+			unsigned int elem = *pCurElem & startMask;
+			for ( ;; )
 			{
 				if ( elem )
-					return FirstBitInWord(elem, wordIndex << 5);
-				++pCurElem;
-				elem = *pCurElem;
-				++wordIndex;
-			} while( wordIndex <= NUM_INTS-1);
+					return FirstBitInWord( elem, wordIndex << 5 );
+				if ( ++wordIndex == NUM_INTS )
+					break;
+				elem = *++pCurElem;
+			}
 		}
 
 	}

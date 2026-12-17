@@ -470,7 +470,7 @@ void Music::Init( void )
 void Music::Reset( void )
 {
 	Init();
-	SendCommand("Reset", NULL, NULL, -10);
+	SendCommand( "Reset", NULL, NULL, -1 );
 }
 
 static void WriteSong( char const *pchSoundName )
@@ -596,7 +596,7 @@ void Music::Play( const char *sound, int emitIndex, float fadeTime, bool bBroadc
 			WRITE_UBITLONG( meIndex, m_nPlayerIndexEncodeBits );
 			WriteSong(sound);
 			WRITE_FLOAT(fadeTime);
-			WRITE_UBITLONG( emitIndex + 1, MAX_EDICT_BITS );
+			WRITE_UBITLONG( emitIndex + 1, MUSIC_ENTITY_INDEX_BITS );
 			if(entity)
 			{
 				WRITE_VEC3_INTEGRAL(entity->GetAbsOrigin());
@@ -625,7 +625,7 @@ void Music::Play( const char *sound, int emitIndex, float fadeTime, bool bBroadc
 					WRITE_UBITLONG( curIndex, m_nPlayerIndexEncodeBits );
 					WriteSong(sound);
 					WRITE_FLOAT(fadeTime);
-					WRITE_UBITLONG( emitIndex + 1, MAX_EDICT_BITS );
+					WRITE_UBITLONG( emitIndex + 1, MUSIC_ENTITY_INDEX_BITS );
 					if(entity)
 					{
 						WRITE_VEC3_INTEGRAL(entity->GetAbsOrigin());
@@ -705,7 +705,7 @@ void Music::SendCommand( const char *cmd, const char *pArgOne, const char *pArgT
 		WRITE_STRING(cmd);
 		WRITE_STRING(pArgOne);
 		WRITE_STRING(pArgTwo);
-		WRITE_UBITLONG( iEntityArg + 1, MAX_EDICT_BITS );
+		WRITE_UBITLONG( iEntityArg + 1, MUSIC_ENTITY_INDEX_BITS );
 	MessageEnd();
 
 }
@@ -2297,7 +2297,7 @@ void Music::OnMissionWon( void )
 	MusicMsg( "%s Music::OnMissionWon\n", m_me->GetPlayerName() );
 
 	StopPlaying( "all", -1.0 );
-	SendCommand("GameOver", NULL, NULL, -10);
+	SendCommand( "GameOver", NULL, NULL, -1 );
 
 	if( IsL4D1() )
 	{
@@ -2324,7 +2324,7 @@ void Music::OnEnterCheckpoint( void )
 	MusicMsg( "%s Music::OnEnterCheckpoint\n", m_me->GetPlayerName() );
 
 	StopPlaying( "all", 1.0 );
-	SendCommand("GameOver", NULL, NULL, -10);
+	SendCommand( "GameOver", NULL, NULL, -1 );
 	if( IsL4D1() )
 	{
 		Play( "Event.SafeRoom_L4D1");
@@ -2346,7 +2346,7 @@ void Music::OnMissionLost( void )
 	SetCheckPoint(NOT_IN_CHECKPOINT);
 
 	StopPlaying( "all", -1.0 );
-	SendCommand("GameOver", NULL, NULL, -10);
+	SendCommand( "GameOver", NULL, NULL, -1 );
 
 	if( IsL4D1() )
 	{

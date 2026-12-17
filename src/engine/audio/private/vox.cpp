@@ -49,6 +49,7 @@
 #include "vox_private.h"
 #include "characterset.h"
 #include "vstdlib/random.h"
+#include "worldsize.h"
 #include "engine/IEngineSound.h"
 #include "utlsymbol.h"
 #include "utldict.h"
@@ -777,12 +778,12 @@ void VOX_LookupRangeHeadingOrGrid( int irhg, char *pGroupName, channel_t *pChann
 	} else if (irhg == 2)
 	{
 		// get gridx
-		dmeters = (int)(((16384 + listener_origin[ nSlot ].x) * 2.54 / 100.0) / 10) % 20;
+		dmeters = (int)(((MAX_COORD_INTEGER + listener_origin[ nSlot ].x) * 2.54 / 100.0) / 10) % 20;
 	}
 	else if (irhg == 3)
 	{
 		// get gridy
-		dmeters = (int)(((16384 + listener_origin[ nSlot ].y) * 2.54 / 100.0) / 10) % 20;
+		dmeters = (int)(((MAX_COORD_INTEGER + listener_origin[ nSlot ].y) * 2.54 / 100.0) / 10) % 20;
 	}
 
 	dmeters = clamp(dmeters, 0, 999);

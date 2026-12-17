@@ -541,9 +541,9 @@ static inline void ComputeLightcacheOrigin( int x, int y, int z, Vector& org )
 	int iy = y << HASH_GRID_SIZEY;
 	int iz = z << HASH_GRID_SIZEZ;
 
-	ix -= 32768;
-	iy -= 32768;
-	iz -= 32768;
+	ix += MIN_COORD_INTEGER;
+	iy += MIN_COORD_INTEGER;
+	iz += MIN_COORD_INTEGER;
 
 	org.Init( ix, iy, iz );
 }
@@ -582,9 +582,9 @@ void ComputeLightcacheBounds( const Vector &vecOrigin, Vector *pMins, Vector *pM
 //-----------------------------------------------------------------------------
 static inline void OriginToCacheOrigin( const Vector &origin, int &x, int &y, int &z )
 {
-	x = ((int)origin[0] + 32768) >> HASH_GRID_SIZEX;
-	y = ((int)origin[1] + 32768) >> HASH_GRID_SIZEY;
-	z = ((int)origin[2] + 32768) >> HASH_GRID_SIZEZ;
+	x = ((int)origin[0] - MIN_COORD_INTEGER) >> HASH_GRID_SIZEX;
+	y = ((int)origin[1] - MIN_COORD_INTEGER) >> HASH_GRID_SIZEY;
+	z = ((int)origin[2] - MIN_COORD_INTEGER) >> HASH_GRID_SIZEZ;
 }
 
 

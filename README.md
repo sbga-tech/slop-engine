@@ -116,6 +116,14 @@ These controls are built in; no l4dtoolz install is needed.
 | `sv_cookie` | Read or set the decimal lobby reservation cookie. `0` releases it for direct connections. |
 | `-tickrate <Hz>` | Set the server tick rate at launch (default 30 Hz, range 21–128). |
 
+## Map and entity limits
+
+Maps have 4,096 networked entity slots including the world and players. Entity coordinates must stay strictly between -32,768 and +32,768 on each axis. Keep world brushes between -32,752 and +32,751 so padded BSP node and leaf bounds fit in signed 16-bit values. Existing BSPs do not need recompiling.
+
+The server queues up to 1,024 unreliable temporary effects per tick. `sv_multiplayer_maxtempentities` limits how many each client receives per update (default 1,024, zero disables them). An update carries at most 64 KiB of compressed effects. Clients can keep 2,000 legacy effects active at once.
+
+Network protocol 2001 requires matching clients and servers. Demos from protocol 2000 cannot be played. Rebuild SourceMod and its native extensions with this SDK (`ServerBridge002`); check third-party plugins for fixed 2,048-entry entity arrays.
+
 ## Known limits
 
 - Workshop downloads are unverified online.

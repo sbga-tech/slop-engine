@@ -256,7 +256,7 @@ struct CClientAPI
 	unsigned int ( *CustomFile )( int, int );
 };
 
-#define SERVER_BRIDGE_VERSION "ServerBridge001"
+#define SERVER_BRIDGE_VERSION "ServerBridge002"
 class IServerBridge
 {
 public:

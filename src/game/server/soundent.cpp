@@ -722,7 +722,7 @@ CSound*	CSoundEnt::GetLoudestSoundOfType( int iType, const Vector &vecEarPositio
 
 	int iThisSound; 
 	int	iBestSound = SOUNDLIST_EMPTY;
-	float flBestDist = MAX_COORD_RANGE*MAX_COORD_RANGE;// so first nearby sound will become best so far.
+	float flBestDist = FLT_MAX;
 	float flDist;
 	CSound *pSound;
 

@@ -101,6 +101,28 @@ void EmitMarkFace (dleaf_t *leaf_p, face_t *f)
 }
 
 
+static void EmitNodeBounds( const node_t *pNode, short (&mins)[3], short (&maxs)[3] )
+{
+	if ( pNode->mins.x > pNode->maxs.x )
+	{
+		// No portals means no bounds. Do not write the out-of-range ClearBounds sentinel.
+		mins[0] = mins[1] = mins[2] = maxs[0] = maxs[1] = maxs[2] = 0;
+		return;
+	}
+
+	for ( int i = 0; i < 3; ++i )
+	{
+		// BSP bounds truncate toward zero. Only the truncated value needs to fit.
+		if ( !( pNode->mins[i] > SHRT_MIN - 1.0f && pNode->maxs[i] < SHRT_MAX + 1.0f ) )
+		{
+			Error( "BSP node or leaf bounds %.2f to %.2f on axis %c exceed the signed-short range.",
+				pNode->mins[i], pNode->maxs[i], 'X' + i );
+		}
+		mins[i] = static_cast<short>( pNode->mins[i] );
+		maxs[i] = static_cast<short>( pNode->maxs[i] );
+	}
+}
+
 /*
 ==================
 EmitLeaf
@@ -148,8 +170,7 @@ void EmitLeaf (node_t *node)
 	//
 	// write bounding box info
 	//	
-	VECTOR_COPY (node->mins, leaf_p->mins);
-	VECTOR_COPY (node->maxs, leaf_p->maxs);
+	EmitNodeBounds( node, leaf_p->mins, leaf_p->maxs );
 	
 	//
 	// write the leafbrushes
@@ -659,8 +680,7 @@ int EmitDrawNode_r (node_t *node)
 	n = &dnodes[numnodes];
 	numnodes++;
 
-	VECTOR_COPY (node->mins, n->mins);
-	VECTOR_COPY (node->maxs, n->maxs);
+	EmitNodeBounds( node, n->mins, n->maxs );
 
 	if (node->planenum & 1)
 		Error ("WriteDrawNodes_r: odd planenum");

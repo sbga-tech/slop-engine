@@ -2319,8 +2319,8 @@ static void WriteReliableEvent( const SendTable *pST, float delay, int classID, 
 	// special case 0 signals single reliable event
 	eventMsg.set_num_entries( 0 );
 	
-	eventMsg.mutable_entity_data()->resize( CEventInfo::MAX_EVENT_DATA );
-	bf_write buffer( &(*eventMsg.mutable_entity_data())[0], eventMsg.entity_data().size() );
+	ALIGN4 byte data[CEventInfo::MAX_EVENT_DATA] ALIGN4_POST;
+	bf_write buffer( data, sizeof( data ) );
 
 	if ( delay == 0.0f )
 	{
@@ -2329,7 +2329,7 @@ static void WriteReliableEvent( const SendTable *pST, float delay, int classID, 
 	else
 	{
 		buffer.WriteOneBit( 1 );
-		buffer.WriteUBitLong( delay*100.0f, 16 );
+		buffer.WriteUBitLong( delay * 100.0f, 16 );
 	}
 
 	buffer.WriteOneBit( 1 ); // full update
@@ -2338,6 +2338,14 @@ static void WriteReliableEvent( const SendTable *pST, float delay, int classID, 
 
 	// write event properties
 	SendTable_WritePropList( pST, handle, &buffer, -1, NULL );
+	if ( buffer.IsOverflowed() )
+	{
+		Warning( "Reliable temp entity %s exceeds the event buffer.\n", pST->GetName() );
+		return;
+	}
+	if ( buffer.GetNumBitsWritten() & 7 )
+		buffer.WriteUBitLong( 0, 8 - ( buffer.GetNumBitsWritten() & 7 ) );
+	eventMsg.set_entity_data( data, buffer.GetNumBytesWritten() );
 
 	// write message
 	if ( client )
@@ -2368,14 +2376,6 @@ void CVEngineServer::PlaybackTempEntity( IRecipientFilter& filter, float delay, 
 	{
 	VPROF( "PlaybackTempEntity" );
 
-	// don't add more events to a snapshot than a client can receive
-	if ( sv.m_TempEntities.Count() >= ((1<<CEventInfo::EVENT_INDEX_BITS)-1) )
-	{
-		// remove oldest effect
-		delete sv.m_TempEntities[0]; 
-		sv.m_TempEntities.Remove( 0 );
-	}
-	
 	// Make this start at 1
 	classID = classID + 1;
 
@@ -2411,7 +2411,13 @@ void CVEngineServer::PlaybackTempEntity( IRecipientFilter& filter, float delay, 
 		return;
 	}
 
-	// create CEventInfo:
+	// Only unreliable events use the snapshot queue. Keep the most recent effects under overload.
+	if ( sv.m_TempEntities.Count() >= CEventInfo::MAX_TEMP_ENTITIES )
+	{
+		delete sv.m_TempEntities[0];
+		sv.m_TempEntities.Remove( 0 );
+	}
+
 	CEventInfo *newEvent = new CEventInfo;
 
 	//copy client filter

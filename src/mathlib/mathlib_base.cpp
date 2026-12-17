@@ -4260,7 +4260,7 @@ int PolyFromPlane( Vector *pOutVerts, const Vector& normal, float dist, float fH
 
 	// find the major axis
 
-	max = -16384; //MAX_COORD_INTEGER
+	max = -1.0f; // Absolute normal components are nonnegative.
 	x = -1;
 	for (i=0 ; i<3; i++)
 	{
@@ -4320,8 +4320,7 @@ int PolyFromPlane( Vector *pOutVerts, const Vector& normal, float dist, float fH
 	return 4;
 }
 
-// Returns void as it was impossible for the function to returns anything other than 4.
-// Any absolute of a floating value will always return a number greater than -16384. That test seemed bogus.
+// Always emits the four corners of the plane-aligned quad.
 void PolyFromPlane_SIMD( fltx4 *pOutVerts, const fltx4 & plane, float fHalfScale )
 {
 	// So we need to find the biggest component of all three,

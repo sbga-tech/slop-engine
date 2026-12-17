@@ -8,6 +8,7 @@
 #include "vbsp.h"
 #include "detail.h"
 #include "physdll.h"
+#include "vstdlib/cvar.h"
 #include "utilmatlib.h"
 #include "disp_vbsp.h"
 #include "writebsp.h"
@@ -92,6 +93,9 @@ char		outbase[32];
 
 int g_nBlockSize = 1024;
 
+// Room for the world tree's extra Z padding and for the outside leaf at a partial edge block.
+static const int kWorldBrushPadding = 8;
+
 #define BLOCKS_SPACE	(COORD_EXTENT/g_nBlockSize)
 #define BLOCKX_OFFSET	((BLOCKS_SPACE/2)+1)
 #define BLOCKY_OFFSET	((BLOCKS_SPACE/2)+1)
@@ -105,6 +109,11 @@ int			entity_num;
 
 
 node_t		**ppBlockNodes = NULL;
+
+static float BlockBoundary( int block )
+{
+	return static_cast<float>( clamp( block * g_nBlockSize, kMinBspTreeCoord, kMaxBspTreeCoord ) );
+}
 
 //-----------------------------------------------------------------------------
 // Assign occluder areas (must happen *after* the world model is processed)
@@ -148,7 +157,7 @@ node_t	*BlockTree ( int xl, int yl, int xh, int yh )
 		normal[0] = 1;
 		normal[1] = 0;
 		normal[2] = 0;
-		dist = mid*g_nBlockSize;
+		dist = BlockBoundary( mid );
 		pNode->planenum = g_MainMap->FindFloatPlane (normal, dist);
 		pNode->children[0] = BlockTree ( mid, yl, xh, yh);
 		pNode->children[1] = BlockTree ( xl, yl, mid-1, yh);
@@ -159,7 +168,7 @@ node_t	*BlockTree ( int xl, int yl, int xh, int yh )
 		normal[0] = 0;
 		normal[1] = 1;
 		normal[2] = 0;
-		dist = mid*g_nBlockSize;
+		dist = BlockBoundary( mid );
 		pNode->planenum = g_MainMap->FindFloatPlane (normal, dist);
 		pNode->children[0] = BlockTree ( xl, mid, xh, yh);
 		pNode->children[1] = BlockTree ( xl, yl, xh, mid-1);
@@ -188,11 +197,11 @@ void ProcessBlock_Thread (int threadnum, int blocknum)
 
 	qprintf ("############### block %2i,%2i ###############\n", xblock, yblock);
 
-	mins[0] = xblock*g_nBlockSize;
-	mins[1] = yblock*g_nBlockSize;
+	mins[0] = BlockBoundary( xblock );
+	mins[1] = BlockBoundary( yblock );
 	mins[2] = MIN_COORD_INTEGER;
-	maxs[0] = (xblock+1)*g_nBlockSize;
-	maxs[1] = (yblock+1)*g_nBlockSize;
+	maxs[0] = BlockBoundary( xblock + 1 );
+	maxs[1] = BlockBoundary( yblock + 1 );
 	maxs[2] = MAX_COORD_INTEGER;
 
 	// the makelist and chopbrushes could be cached between the passes...
@@ -236,6 +245,17 @@ void ProcessWorldModel (void)
 	brush_start = e->firstbrush;
 	brush_end = brush_start + e->numbrushes;
 	leaked = false;
+
+	const int nMinBrushCoord = kMinBspTreeCoord + kWorldBrushPadding;
+	const int nMaxBrushCoord = kMaxBspTreeCoord - kWorldBrushPadding;
+	for ( int i = 0; i < 3; ++i )
+	{
+		if ( g_MainMap->map_mins[i] < nMinBrushCoord || g_MainMap->map_maxs[i] > nMaxBrushCoord )
+		{
+			Error( "World brushes span %.2f to %.2f on axis %c; BSP padding requires bounds within %d to %d.",
+				g_MainMap->map_mins[i], g_MainMap->map_maxs[i], 'X' + i, nMinBrushCoord, nMaxBrushCoord );
+		}
+	}
 
 	if ( ppBlockNodes == NULL )
 	{
@@ -299,13 +319,13 @@ void ProcessWorldModel (void)
 		tree = AllocTree ();
 		tree->headnode = BlockTree (block_xl-1, block_yl-1, block_xh+1, block_yh+1);
 
-		tree->mins[0] = (block_xl)*g_nBlockSize;
-		tree->mins[1] = (block_yl)*g_nBlockSize;
-		tree->mins[2] = g_MainMap->map_mins[2] - 8;
+		tree->mins[0] = BlockBoundary( block_xl );
+		tree->mins[1] = BlockBoundary( block_yl );
+		tree->mins[2] = g_MainMap->map_mins[2] - kWorldBrushPadding;
 
-		tree->maxs[0] = (block_xh+1)*g_nBlockSize;
-		tree->maxs[1] = (block_yh+1)*g_nBlockSize;
-		tree->maxs[2] = g_MainMap->map_maxs[2] + 8;
+		tree->maxs[0] = BlockBoundary( block_xh + 1 );
+		tree->maxs[1] = BlockBoundary( block_yh + 1 );
+		tree->maxs[2] = g_MainMap->map_maxs[2] + kWorldBrushPadding;
 
 		//
 		// perform the global operations
@@ -1143,9 +1163,19 @@ void ProcessModels (void)
 }
 
 
-void LoadPhysicsDLL( void )
+static IPhysics *LoadPhysicsDLL()
 {
-	PhysicsDLLPath( "vphysics.dll" );
+	// The shim attaches its surface and collision backends during Connect, not DLL load.
+	CreateInterfaceFn factory = GetPhysicsFactory();
+	IPhysics *pPhysics = factory ? static_cast<IPhysics *>( factory( VPHYSICS_INTERFACE_VERSION, NULL ) ) : NULL;
+	if ( !pPhysics || !pPhysics->Connect( CmdLib_GetFileSystemFactory() ) )
+		Error( "Cannot connect to vphysics. Check bin/x64/sdk2013.\n" );
+	if ( pPhysics->Init() != INIT_OK )
+	{
+		pPhysics->Disconnect();
+		Error( "Cannot initialize vphysics.\n" );
+	}
+	return pPhysics;
 }
 
 
@@ -1609,7 +1639,13 @@ int RunVBSP( int argc, char **argv )
 	_snprintf( logFile, sizeof(logFile), "%s.log", source );
 	g_CmdLibFileLoggingListener.Open( logFile );
 
-	LoadPhysicsDLL();
+	// VBSP has no app-system group. Connect cvars before material DLLs register their shared variables.
+	CreateInterfaceFn cvarFactory = VStdLib_GetICVarFactory();
+	ICvar *pCvar = static_cast<ICvar *>( cvarFactory( CVAR_INTERFACE_VERSION, NULL ) );
+	if ( !pCvar || !pCvar->Connect( cvarFactory ) || pCvar->Init() != INIT_OK )
+		Error( "Cannot initialize the console variable system.\n" );
+
+	IPhysics *pPhysics = LoadPhysicsDLL();
 	LoadSurfaceProperties();
 
 #if 0
@@ -1747,6 +1783,10 @@ int RunVBSP( int argc, char **argv )
 	ReleasePakFileLumps();
 	DeleteMaterialReplacementKeys();
 	ShutdownMaterialSystem();
+	pPhysics->Shutdown();
+	pPhysics->Disconnect();
+	pCvar->Shutdown();
+	pCvar->Disconnect();
 	CmdLib_Cleanup();
 	return 0;
 }

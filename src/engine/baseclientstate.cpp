@@ -2522,16 +2522,8 @@ bool CBaseClientState::SVCMsg_ServerInfo( const CSVCMsg_ServerInfo& msg )
 	
 	if ( msg.protocol() != GetHostVersion() )
 	{
-#if !defined( DEDICATED )
-		if ( demoplayer && demoplayer->IsPlayingBack() )
-		{
-			ConMsg ( "WARNING: Server demo version %i, client version %i.\n", msg.protocol(), GetHostVersion() );
-		}
-		else
-#endif
-		{
-			ConMsg ( "WARNING: Server version %i, client version %i.\n", msg.protocol(), GetHostVersion() );
-		}
+		ConMsg( "Incompatible server protocol %i, client protocol %i.\n", msg.protocol(), GetHostVersion() );
+		return false;
 	}
 
 	// Parse servercount (i.e., # of servers spawned since server .exe started)

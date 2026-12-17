@@ -122,9 +122,7 @@ public:
 private:
 	enum
 	{ 
-		MAX_TEMP_ENTITIES = 500,
-		MAX_TEMP_ENTITY_SPRITES = 200,
-		MAX_TEMP_ENTITY_STUDIOMODEL = 50,
+		MAX_TEMP_ENTITIES = 2000,
 	};
 
 	// Global temp entity pool

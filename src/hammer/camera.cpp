@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include "Camera.h"
 #include "hammer_mathlib.h"
+#include "worldsize.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -717,7 +718,7 @@ void CCamera::BuildRay( const Vector2D &vView, Vector& vStart, Vector& vEnd )
 	VectorNormalize( vRay );
 	
 	vStart = m_ViewPoint;
-	vEnd = vStart + vRay * 99999;
+	vEnd = vStart + vRay * static_cast<float>( MAX_TRACE_LENGTH );
 }
 
 

@@ -31,6 +31,7 @@
 #include "SoundEmitterSystem/isoundemittersystembase.h"
 #include "ihltv.h"
 #include "tier1/utlstringtoken.h"
+#include "worldsize.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "serverhooks.h"
@@ -73,7 +74,6 @@ static ConVar spec_replay_on_death( "spec_replay_on_death", "0", FCVAR_RELEASE |
 
 extern ConVar sv_maxreplay;
 extern ConVar tv_snapshotrate;
-extern ConVar tv_transmitall;
 #ifdef ENABLE_PURE_SERVER
 extern ConVar sv_pure_kick_clients;
 extern ConVar sv_pure_trace;
@@ -1647,9 +1647,9 @@ bool CGameClient::SendSnapshot( CClientFrame * pFrame )
 			hltv->SendNetMsg( sounds );
 		}
 
-		int maxEnts = tv_transmitall.GetBool()?255:64;
 		CSVCMsg_TempEntities_t tempentsmsg;
-		hltv->WriteTempEntities( this, pFrame->GetSnapshot(), m_pLastSnapshot.GetObject(), tempentsmsg, maxEnts );
+		hltv->WriteTempEntities( this, pFrame->GetSnapshot(), m_pLastSnapshot.GetObject(),
+			tempentsmsg, CEventInfo::MAX_TEMP_ENTITIES );
 		if ( tempentsmsg.num_entries() )
 		{
 			tempentsmsg.WriteToBuffer( *hltv->GetBuffer( HLTV_BUFFER_TEMPENTS ) );
@@ -2341,12 +2341,12 @@ void CTestSoundInfoNetworking::CreateRandomSound( SoundInfo_t &si )
 	int entindex = RandomInt( 0, MAX_EDICTS - 1 );
 	int channel = RandomInt( 0, 7 );
 	int soundnum = RandomInt( 0, MAX_SOUNDS - 1 );
-	Vector org = RandomVector( -16383, 16383 );
+	Vector org = RandomVector( MIN_COORD_INTEGER + 1, MAX_COORD_INTEGER - 1 );
 	Vector dir = RandomVector( -1.0f, 1.0f );
 	float flVolume = RandomFloat( 0.1f, 1.0f );
 	bool bLooping = RandomInt( 0, 100 ) < 5;
 	int nPitch = RandomInt( 0, 100 ) < 5 ? RandomInt( 95, 105 ) : 100;
-	Vector lo = RandomInt( 0, 100 ) < 5 ? RandomVector( -16383, 16383 ) : org;
+	Vector lo = RandomInt( 0, 100 ) < 5 ? RandomVector( MIN_COORD_INTEGER + 1, MAX_COORD_INTEGER - 1 ) : org;
 	int speaker = RandomInt( 0, 100 ) < 2 ? RandomInt( 0, MAX_EDICTS - 1 ) : -1;
 	soundlevel_t level = soundlevel_t(RandomInt( 70, 150 ));
 

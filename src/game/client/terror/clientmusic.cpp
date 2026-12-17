@@ -213,13 +213,13 @@ void CMusicCmd::MsgFunc_MusicCmd( bf_read &msg )
 	{
 		ReadSong( msg, sound, sizeof( sound ) );
 		fadeTime = msg.ReadFloat();
-		emitIndex = msg.ReadUBitLong( MAX_EDICT_BITS ) - 1;
+		emitIndex = static_cast<int>( msg.ReadUBitLong( MUSIC_ENTITY_INDEX_BITS ) ) - 1;
 	}
 	else if(command == MUSIC_PLAYPOS)
 	{
 		ReadSong( msg, sound, sizeof( sound ) );
 		fadeTime = msg.ReadFloat();
-		emitIndex = msg.ReadUBitLong( MAX_EDICT_BITS ) - 1;
+		emitIndex = static_cast<int>( msg.ReadUBitLong( MUSIC_ENTITY_INDEX_BITS ) ) - 1;
 		for ( int i = 0; i < 3; ++i )
 		{
 			playPos[ i ] = msg.ReadBitCoordMP( kCW_Integral );
@@ -235,7 +235,7 @@ void CMusicCmd::MsgFunc_MusicCmd( bf_read &msg )
 		msg.ReadString(cmd, 128);
 		msg.ReadString(argOne, 128);
 		msg.ReadString(argTwo, 128);
-		argThree = msg.ReadUBitLong( MAX_EDICT_BITS ) - 1;
+		argThree = static_cast<int>( msg.ReadUBitLong( MUSIC_ENTITY_INDEX_BITS ) ) - 1;
 	}
 
 	// MusicMsg("MusicTransport: %i : %i: %s\n", command, entIndex, sound);

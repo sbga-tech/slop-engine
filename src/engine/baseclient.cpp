@@ -1453,7 +1453,8 @@ void CBaseClient::SetTraceThreshold( int nThreshold )
 	m_Trace.m_nMinWarningBytes = nThreshold;
 }
 
-static ConVar sv_multiplayer_maxtempentities( "sv_multiplayer_maxtempentities", "32" );
+static ConVar sv_multiplayer_maxtempentities( "sv_multiplayer_maxtempentities", "1024", 0,
+	"Maximum unreliable temporary entities per client update.", true, 0, true, CEventInfo::MAX_TEMP_ENTITIES );
 ConVar sv_multiplayer_maxsounds( "sv_multiplayer_sounds", "20" );
 
 bool CBaseClient::SendSnapshot( CClientFrame *pFrame )
@@ -1545,9 +1546,8 @@ bool CBaseClient::SendSnapshot( CClientFrame *pFrame )
 		TraceNetworkMsg( nBits, "Total Delta" );
 	}
 			
-	// send all unreliable temp entities between last and current frame
-	// send max 64 events in multi player, 255 in SP
-	int nMaxTempEnts = m_Server->IsMultiplayer() ? sv_multiplayer_maxtempentities.GetInt() : 255;
+	const int nMaxTempEnts = m_Server->IsMultiplayer() ? sv_multiplayer_maxtempentities.GetInt()
+		: CEventInfo::MAX_TEMP_ENTITIES;
 	m_Server->WriteTempEntities( this, pFrame->GetSnapshot(), m_pLastSnapshot.GetObject(), m_tempentsmsg, nMaxTempEnts );
 	if ( m_tempentsmsg.num_entries() )
 	{

@@ -3351,9 +3351,7 @@ void CL_ListDemo_f( const CCommand &args )
 		return;
 	}
 
-	demofile.ReadDemoHeader( NULL );
-
-	demoheader_t *header = &demofile.m_DemoHeader;
+	demoheader_t *header = demofile.ReadDemoHeader( NULL );
 
 	if ( !header )
 	{
@@ -3362,12 +3360,6 @@ void CL_ListDemo_f( const CCommand &args )
 		return;
 	}
 	
-	if ( V_strcmp( header->demofilestamp, DEMO_HEADER_ID ) )
-	{
-		ConMsg( "%s is not a valid demo file\n", name);
-		return;
-	}
-
 	ConMsg("Network protocol: %i\n", header->networkprotocol);
 	ConMsg("Demo version    : %i\n", header->demoprotocol);
 	ConMsg("Server name     : %s\n", header->servername);

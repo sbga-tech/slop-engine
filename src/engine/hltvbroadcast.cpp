@@ -582,7 +582,8 @@ void CHLTVBroadcast::RecordSnapshot( CHLTVFrame * pFrame, bf_write * additionald
 	// send all unreliable temp ents between last and current frame
 	CSVCMsg_TempEntities_t tempentsmsg;
 	CFrameSnapshot * fromSnapshot = deltaFrame ? deltaFrame->GetSnapshot() : NULL;
-	sv.WriteTempEntities( m_pHltvServer->m_MasterClient, pFrame->GetSnapshot(), fromSnapshot, tempentsmsg, 255 );
+	sv.WriteTempEntities( m_pHltvServer->m_MasterClient, pFrame->GetSnapshot(), fromSnapshot,
+		tempentsmsg, CEventInfo::MAX_TEMP_ENTITIES );
 	if ( tempentsmsg.num_entries() )
 	{
 		tempentsmsg.WriteToBuffer( msg );

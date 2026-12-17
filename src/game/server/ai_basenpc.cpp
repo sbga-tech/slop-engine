@@ -7862,12 +7862,12 @@ CBaseEntity *CAI_BaseNPC::BestEnemy( void )
 	// TODO - may want to consider distance, attack types, back turned, etc.
 
 	CBaseEntity*	pBestEnemy			= NULL;
-	int				iBestDistSq			= MAX_COORD_RANGE * MAX_COORD_RANGE;// so first visible entity will become the closest.
+	float			flBestDistSq		= FLT_MAX;
 	int				iBestPriority		= -1000;
 	bool			bBestUnreachable	= true;			  // Forces initial check
 	ThreeState_t	fBestSeen			= TRS_NONE;
 	ThreeState_t	fBestVisible		= TRS_NONE;
-	int				iDistSq;
+	float			flDistSq;
 	bool			bUnreachable		= false;
 
 	AIEnemiesIter_t iter;
@@ -7959,7 +7959,7 @@ CBaseEntity *CAI_BaseNPC::BestEnemy( void )
 				DbgEnemyMsg( this, "    (%s displaced)\n", pBestEnemy->GetDebugName() );
 
 			iBestPriority	 = IRelationPriority ( pEnemy );
-			iBestDistSq		 = (pEnemy->GetAbsOrigin() - GetAbsOrigin() ).LengthSqr();
+			flBestDistSq		 = (pEnemy->GetAbsOrigin() - GetAbsOrigin() ).LengthSqr();
 			pBestEnemy		 = pEnemy;
 			bBestUnreachable = bUnreachable;
 			fBestSeen		 = TRS_NONE;
@@ -7975,7 +7975,7 @@ CBaseEntity *CAI_BaseNPC::BestEnemy( void )
 			// currently think is the best visible enemy. No need to do
 			// a distance check, just get mad at this one for now.
 			iBestPriority	 = IRelationPriority ( pEnemy );
-			iBestDistSq		 = ( pEnemy->GetAbsOrigin() - GetAbsOrigin() ).LengthSqr();
+			flBestDistSq		 = ( pEnemy->GetAbsOrigin() - GetAbsOrigin() ).LengthSqr();
 			pBestEnemy		 = pEnemy;
 			bBestUnreachable = bUnreachable;
 			fBestSeen		 = TRS_NONE;
@@ -7986,10 +7986,10 @@ CBaseEntity *CAI_BaseNPC::BestEnemy( void )
 			// this entity is disliked just as much as the entity that
 			// we currently think is the best visible enemy, so we only
 			// get mad at it if it is closer.
-			iDistSq = ( pEnemy->GetAbsOrigin() - GetAbsOrigin() ).LengthSqr();
+			flDistSq = ( pEnemy->GetAbsOrigin() - GetAbsOrigin() ).LengthSqr();
 
 			bool bAcceptCurrent = false;
-			bool bCloser = ( ( iBestDistSq - iDistSq ) > EnemyDistTolerance() );
+			bool bCloser = ( ( flBestDistSq - flDistSq ) > EnemyDistTolerance() );
 			ThreeState_t fCurSeen	 = TRS_NONE;
 			ThreeState_t fCurVisible = TRS_NONE;
 
@@ -8107,7 +8107,7 @@ CBaseEntity *CAI_BaseNPC::BestEnemy( void )
 				DbgEnemyMsg( this, "    (%s displaced due to distance/visibility)\n", pBestEnemy->GetDebugName() );
 			fBestSeen		 = fCurSeen;
 			fBestVisible	 = fCurVisible;
-			iBestDistSq		 = iDistSq;
+			flBestDistSq		 = flDistSq;
 			iBestPriority	 = IRelationPriority ( pEnemy );
 			pBestEnemy		 = pEnemy;
 			bBestUnreachable = bUnreachable;

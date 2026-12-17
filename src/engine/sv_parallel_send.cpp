@@ -56,7 +56,7 @@ CParallelSendTask::CParallelSendTask( int nJobCount, int clientCount, CGameClien
 	m_ClientPackingStage.FillWithValue( 0 );
 	// none of the netities are packed
 	V_memset( m_EntityPackState, 0, GetEBlockCount() * sizeof( PackState_t ) );
-	COMPILE_TIME_ASSERT( MAX_EDICTS < 010000 ); // edict incies should fit into 16 bits
+	COMPILE_TIME_ASSERT( MAX_EDICTS <= 0x10000 ); // Snapshot edict indices are unsigned 16-bit values.
 	COMPILE_TIME_ASSERT( LOG2_BITS_PER_INT == 5 ); // processing edicts in batches of 32, corresponding to a block of bits in m_nEntityPacked bits
 
 	// int64 nStart = GetTimebaseRegister(); -- cost: 30'000 ticks/ 7 jobs cold; 70-300 ticks hot.
