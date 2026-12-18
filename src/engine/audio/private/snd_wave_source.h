@@ -19,6 +19,7 @@
 class IterateRIFF;
 class InFileRIFF;
 void S_ResetStreamingMetadata( bool languageChanged );
+void S_WaitForWaveHeaders();
 #include "sentence.h"
 #include "snd_sfx.h"
 

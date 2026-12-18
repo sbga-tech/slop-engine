@@ -2539,6 +2539,14 @@ static void StartAudioLoadingThreadPool()
 
 }
 
+// VOX needs all word headers before it can choose its first mixer. Fence the single loader without saving.
+void S_WaitForWaveHeaders()
+{
+	CThreadEvent ready;
+	g_AudioLoadingThreadPool->QueueCall( &ready, &CThreadEvent::Set )->Release();
+	ready.Wait();
+}
+
 // The loading pool is FIFO with one worker. Wait on the event, not YieldWait, which could run the save in parallel.
 void S_FlushStreamingMetadata()
 {

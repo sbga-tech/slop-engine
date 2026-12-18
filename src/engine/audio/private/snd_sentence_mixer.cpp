@@ -72,18 +72,23 @@ CAudioMixer *CreateSentenceMixer( voxword_t *pWords )
 
 CSentenceMixer::CSentenceMixer( voxword_t *pWords )
 {
-	// count the expected number of words
+	// A null word mixer means skip that word, so finish the batch of outstanding headers first.
+	bool loading = false;
 	m_nNumWords = 0;
-	while ( pWords[m_nNumWords].sfx != NULL )
+	while ( m_nNumWords < CVOXWORDMAX && pWords[m_nNumWords].sfx )
 	{
-		// get a private copy of the words
-		m_VoxWords[m_nNumWords] = pWords[m_nNumWords++];
-		if ( m_nNumWords >= ARRAYSIZE( m_VoxWords ) )
+		CSfxTable *sfx = pWords[m_nNumWords].sfx;
+		m_VoxWords[m_nNumWords] = pWords[m_nNumWords];
+		++m_nNumWords;
+		if ( !sfx->pSource )
 		{
-			// very long sentence, prevent overflow
-			break;
+			SoundError error;
+			S_LoadSound( sfx, NULL, error );
+			loading |= sfx->m_bIsLoading;
 		}
-	}	
+	}
+	if ( loading )
+		S_WaitForWaveHeaders();	
 
 	// startup all the mixers now, this serves as a hint to the audio streamer
 	// actual mixing will commence when they are ALL ready
@@ -93,7 +98,6 @@ CSentenceMixer::CSentenceMixer( voxword_t *pWords )
 		// the sentence will skip these words
 		m_pWordMixers[nWord] = LoadWord( nWord );
 	}
-	Assert( m_nNumWords < ARRAYSIZE( m_pWordMixers ) );
 
 	// find first valid word mixer
 	m_currentWordIndex = 0;

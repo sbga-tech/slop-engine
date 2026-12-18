@@ -1415,6 +1415,10 @@ CAudioSource *S_LoadSound( CSfxTable *pSfx, channel_t *ch, SoundError &soundErro
 		return NULL;
 	}
 
+	// A VOX name is a sentence lookup, not a file. Only its individual words have wave headers.
+	if ( TestSoundChar( pSndName, CHAR_SENTENCE ) )
+		return NULL;
+
 	const char *pSndFilename = PSkipSoundChars( pSndName );
 
 	if ( !pSfx->pSource )
