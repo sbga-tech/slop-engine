@@ -161,6 +161,17 @@ void CClientState::PacketStart( int incoming_sequence, int outgoing_acknowledged
 
 void CClientState::PacketEnd()
 {
+	// Don't leave the server's eight reliable subchannels waiting for the idle sign-on timer.
+	// CL_Move coalesces these requests into one acknowledgement and still observes CanPacket.
+	if ( m_nSignonState >= SIGNONSTATE_CONNECTED && m_nSignonState <= SIGNONSTATE_SPAWN &&
+		 m_NetChannel && !m_NetChannel->IsPlayback() )
+	{
+		int received, total;
+		if ( m_NetChannel->GetStreamProgress( FLOW_INCOMING, &received, &total ) ||
+			 m_NetChannel->GetNumBitsWritten( true ) )
+			m_flNextCmdTime = 0;
+	}
+
 	//
 	// we don't know if it is ok to save a demo message until
 	// after we have parsed the frame

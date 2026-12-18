@@ -2382,7 +2382,7 @@ void CGameServer::SendClientMessages ( bool bSendSnapshots )
             sv.m_StringTables->TriggerCallbacks( client->m_nDeltaTick );
 #endif
 
-            client->m_NetChannel->Transmit();
+			client->TransmitPending();
             client->UpdateSendState();
         }
     }

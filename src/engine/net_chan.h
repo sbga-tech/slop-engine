@@ -235,6 +235,7 @@ public:
 
 	// Send queue management
 	bool		HasQueuedPackets() const;
+	bool		TransmitSignon( double flTickInterval );
 
 	enum EBufType
 	{
@@ -276,7 +277,8 @@ private:
 	void	CompressFragments();
 	void	UncompressFragments( dataFragments_t *data );
 
-	bool	SendSubChannelData( bf_write &buf );
+	int		SendDatagramInternal( bf_write *datagram, bool bLocalSignon );
+	bool	SendSubChannelData( bf_write &buf, bool bLocalSignon );
 	bool	ReadSubChannelData( bf_read &buf, int stream );
 	void	AcknowledgeSeqNr( int seqnr );
 	void	CheckWaitingList(int nList);
@@ -284,7 +286,7 @@ private:
 	void	RemoveHeadInWaitingList( int nList );
 	bool	IsFileInWaitingList( const char *filename );
 	subChannel_s *GetFreeSubChannel(); // NULL == all subchannels in use
-	void	UpdateSubChannels( void );
+	void	UpdateSubChannels( bool bLocalSignon );
 	void	SendTCPData( void );
 	
 	

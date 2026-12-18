@@ -217,6 +217,7 @@ public:
 	
 	void			SetSteamID( const CSteamID &steamID );
 
+	bool			TransmitPending();
 	int				GetSignonState() const { return m_nSignonState; }
 	void			SetSignonState( int nState );
 

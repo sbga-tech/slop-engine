@@ -1354,6 +1354,47 @@ bool CNetChan::Transmit(bool onlyReliable )
 	return (SendDatagram( NULL ) != 0);
 }
 
+// The server has already checked CanPacket for the first datagram. During sign-on, use the rest
+// of this tick's bandwidth instead of making a large reliable block wait one tick per packet.
+bool CNetChan::TransmitSignon( double flTickInterval )
+{
+	const bool bLocal = IsLoopback() && !net_chokeloopback.GetBool();
+	const double flPreviousClear = m_fClearTime;
+	const bool bContinuing = m_WaitingList[FRAG_NORMAL_STREAM].Count() != 0;
+	if ( !SendDatagramInternal( nullptr, bLocal ) )
+		return false;
+	if ( bLocal || !m_WaitingList[FRAG_NORMAL_STREAM].Count() || m_WaitingList[FRAG_FILE_STREAM].Count() )
+		return true;
+
+	const dataFragments_t *data = m_WaitingList[FRAG_NORMAL_STREAM][0];
+	if ( data->ackedFragments + data->pendingFragments >= data->numFragments )
+		return true;
+
+	// A rate-limited packet often becomes eligible between ticks. Keep at most one tick of
+	// that unused time for this transfer so a 35 ms send interval doesn't round up to 67 ms.
+	if ( bContinuing && flPreviousClear < net_time )
+	{
+		const double flUnused = MIN( net_time - flPreviousClear, flTickInterval );
+		m_fClearTime = MAX( net_time, m_fClearTime - flUnused );
+	}
+
+	// SendDatagram charges wire bytes to m_fClearTime. Reserve a full packet for each additional
+	// send, and never outrun a queued split packet or the existing reliable acknowledgement window.
+	const double flMaxClear = net_maxcleartime.GetFloat();
+	const double flDeadline = net_time + ( flMaxClear > 0 ? MIN( flMaxClear, flTickInterval ) : flTickInterval );
+	const double flPacketTime = ( MAX_ROUTABLE_PAYLOAD + UDP_HEADER_SIZE ) / (double)m_Rate;
+	for ( int i = 1; i < MAX_SUBCHANNELS && m_fClearTime + flPacketTime <= flDeadline; ++i )
+	{
+		if ( !GetFreeSubChannel() || HasQueuedPackets() )
+			break;
+		if ( !Transmit() )
+			return false;
+		if ( data->ackedFragments + data->pendingFragments >= data->numFragments )
+			break;
+	}
+	return true;
+}
+
 bool CNetChan::IsFileInWaitingList( const char *filename )
 {
 	if ( !filename || !filename[0] )
@@ -1540,7 +1581,7 @@ void CNetChan::SendTCPData( void )
 {
 }
 
-bool CNetChan::SendSubChannelData( bf_write &buf )
+bool CNetChan::SendSubChannelData( bf_write &buf, bool bLocalSignon )
 {
 	subChannel_s *subChan = NULL;
 	int i;
@@ -1549,7 +1590,7 @@ bool CNetChan::SendSubChannelData( bf_write &buf )
 
 	SendTCPData();
 
-	UpdateSubChannels();
+	UpdateSubChannels( bLocalSignon );
 
 	// find subchannl with data to send/resend:
 	for ( i=0; i<MAX_SUBCHANNELS; i++ )
@@ -1837,7 +1878,7 @@ bool CNetChan::ReadSubChannelData( bf_read &buf, int stream  )
 	return true;
 }
 
-void CNetChan::UpdateSubChannels()
+void CNetChan::UpdateSubChannels( bool bLocalSignon )
 {
 	// first check if there is a free subchannel
 	subChannel_s * freeSubChan = GetFreeSubChannel();
@@ -1866,6 +1907,17 @@ void CNetChan::UpdateSubChannels()
 		// how many fragments can we send ?
 
 		int numFragments = MIN( nSendMaxFragments, data->numFragments - nSentFragments );
+
+		// Only the in-process loopback queue can take a whole sign-on block without an MTU.
+		// Leave a fragment of headroom for framing and padding. Partial blocks must still use
+		// the normal three-bit fragment count, even on loopback.
+		if ( bLocalSignon && i == FRAG_NORMAL_STREAM && !nSentFragments && data->buffer &&
+			 !m_WaitingList[FRAG_FILE_STREAM].Count() &&
+			 data->bytes + m_StreamUnreliable.GetNumBytesWritten() + m_StreamVoice.GetNumBytesWritten()
+				 <= NET_MAX_PAYLOAD - FRAGMENT_SIZE )
+		{
+			numFragments = data->numFragments;
+		}
 
 		// if we are in file background transmission mode, just send one fragment per packet
 		if ( i == FRAG_FILE_STREAM && m_bFileBackgroundTranmission )
@@ -1984,6 +2036,11 @@ A 0 length will still generate a packet and deal with the reliable messages.
 */
 int CNetChan::SendDatagram(bf_write *datagram)
 {
+	return SendDatagramInternal( datagram, false );
+}
+
+int CNetChan::SendDatagramInternal( bf_write *datagram, bool bLocalSignon )
+{
 	VPROF( "CNetChan::SendDatagram" );
 	byte		send_buf[ NET_MAX_MESSAGE ];
 
@@ -2057,7 +2114,7 @@ int CNetChan::SendDatagram(bf_write *datagram)
 		send.WriteByte ( m_nChokedPackets & 0xFF );	// send number of choked packets
 	}
 
-	if ( SendSubChannelData( send ) )
+	if ( SendSubChannelData( send, bLocalSignon ) )
 	{
 		flags |= PACKET_FLAG_RELIABLE;
 	}

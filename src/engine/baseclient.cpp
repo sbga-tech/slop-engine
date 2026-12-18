@@ -1457,6 +1457,18 @@ static ConVar sv_multiplayer_maxtempentities( "sv_multiplayer_maxtempentities", 
 	"Maximum unreliable temporary entities per client update.", true, 0, true, CEventInfo::MAX_TEMP_ENTITIES );
 ConVar sv_multiplayer_maxsounds( "sv_multiplayer_sounds", "20" );
 
+bool CBaseClient::TransmitPending()
+{
+	// The server enters FULL before the first snapshot, but the client confirms FULL only
+	// after applying it. Later full updates (e.g. recording a demo) use gameplay pacing.
+	const bool bInitialSnapshot = IsActive() && !m_nSignonStateConfirmationCount && m_nDeltaTick < 0;
+	if ( ( m_nSignonState == SIGNONSTATE_NEW || m_nSignonState == SIGNONSTATE_PRESPAWN || bInitialSnapshot ) &&
+		 m_Server == &sv && !IsFakeClient() && !IsHLTV() && !IsSplitScreenUser() )
+		return static_cast<CNetChan *>( m_NetChannel )->TransmitSignon( m_Server->GetTickInterval() );
+
+	return m_NetChannel->Transmit();
+}
+
 bool CBaseClient::SendSnapshot( CClientFrame *pFrame )
 {
     SNPROF( "SendSnapshot" );
@@ -1464,7 +1476,7 @@ bool CBaseClient::SendSnapshot( CClientFrame *pFrame )
 	// never send the same snapshot twice
 	if ( m_pLastSnapshot == pFrame->GetSnapshot() )
 	{
-		m_NetChannel->Transmit();	
+		TransmitPending();
 		return false;
 	}
 
@@ -1473,7 +1485,7 @@ bool CBaseClient::SendSnapshot( CClientFrame *pFrame )
 	if ( m_nForceWaitForTick > 0 )
 	{
 		// just continue transmitting reliable data
-		m_NetChannel->Transmit();	
+		TransmitPending();
 		return false;
 	}
 
@@ -1603,7 +1615,7 @@ bool CBaseClient::SendSnapshot( CClientFrame *pFrame )
 	{
 		// transmit snapshot as reliable data chunk
 		bSendOK = m_NetChannel->SendData( msg );
-		bSendOK = bSendOK && m_NetChannel->Transmit();
+		bSendOK = bSendOK && TransmitPending();
 
 		// remember this tickcount we send the reliable snapshot
 		// so we can continue sending other updates if this has been acknowledged
