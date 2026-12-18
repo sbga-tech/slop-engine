@@ -110,7 +110,6 @@ void CSpitterProjectile::Precache( void )
 {
 	PrecacheModel( SPIT_MODEL );
 
-	PrecacheScriptSound( "Flies.Swarm" );
 	PrecacheScriptSound( "SpitProjectile.Bounce" );
 	PrecacheParticleSystem( "spitter_projectile" );
 

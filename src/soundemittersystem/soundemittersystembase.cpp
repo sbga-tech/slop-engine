@@ -512,6 +512,20 @@ int	CSoundEmitterSystemBase::FindBestSoundForGender( SoundFile *pSoundnames, int
 // 	return idx;
 }
 
+static void WarnUnknownSound( const char *soundname )
+{
+	// Client, server and mixer lookups share the warning set.
+	static CThreadFastMutex s_Mutex;
+	static CUtlSymbolTable s_WarnedSounds( 0, 16, true );
+	{
+		AUTO_LOCK( s_Mutex );
+		if ( s_WarnedSounds.Find( soundname ) != UTL_INVAL_SYMBOL )
+			return;
+		s_WarnedSounds.AddString( soundname );
+	}
+	Warning( "CSoundEmitterSystemBase::GetParametersForSound:  No such sound %s\n", soundname );
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : *soundname - 
@@ -525,15 +539,7 @@ bool CSoundEmitterSystemBase::GetParametersForSound( const char *soundname, CSou
 
 	if ( index == m_Sounds.InvalidIndex() )
 	{
-		static CUtlSymbolTable soundWarnings;
-		char key[ 256 ];
-		Q_snprintf( key, sizeof( key ), "%s:%s", soundname, params.soundname );
-		if ( UTL_INVAL_SYMBOL == soundWarnings.Find( key ) )
-		{
-			soundWarnings.AddString( key );
-			Warning("CSoundEmitterSystemBase::GetParametersForSound:  No such sound %s\n", soundname);
-		}
-
+		WarnUnknownSound( soundname );
 		return false;
 	}
 
@@ -1089,7 +1095,8 @@ const char *CSoundEmitterSystemBase::GetWavFileForSound( const char *soundname, 
 const char *CSoundEmitterSystemBase::GetWavFileForSound( const char *soundname, gender_t gender )
 {
 	CSoundParameters params;
-	if ( !GetParametersForSound( soundname, params, gender ) )
+	HSOUNDSCRIPTHASH handle = SOUNDEMITTER_INVALID_HASH;
+	if ( !GetParametersForSoundEx( soundname, handle, params, gender ) )
 	{
 		return soundname;
 	}
@@ -1112,7 +1119,8 @@ const char *CSoundEmitterSystemBase::GetWavFileForSound( const char *soundname, 
 soundlevel_t CSoundEmitterSystemBase::LookupSoundLevel( const char *soundname )
 {
 	CSoundParameters params;
-	if ( !GetParametersForSound( soundname, params, GENDER_NONE ) )
+	HSOUNDSCRIPTHASH handle = SOUNDEMITTER_INVALID_HASH;
+	if ( !GetParametersForSoundEx( soundname, handle, params, GENDER_NONE ) )
 	{
 		return SNDLVL_NORM;
 	}
@@ -1805,19 +1813,18 @@ bool CSoundEmitterSystemBase::GetParametersForSoundEx( const char *soundname, HS
 
 	int index = GetSoundIndexForHash( handle );
 
-	CSoundParametersInternal *internal = InternalGetParametersForSound( index );
-
-	if ( !internal )
+	if ( !IsValidIndex( index ) )
 	{
-		Assert( 0 );
-		Warning( "CSoundEmitterSystemBase::GetParametersForSound:  No such sound %s\n", soundname );
+		// A probe may ask for a script that is not present in the mounted content.
+		if ( !isbeingemitted )
+			return false;
 
-		HSOUNDSCRIPTHASH hash = HashSoundName( "Error" );
-		int index = GetSoundIndexForHash( hash );
-		internal = InternalGetParametersForSound( index );
-		if ( !internal )
+		WarnUnknownSound( soundname );
+		index = GetSoundIndex( "Error" );
+		if ( !IsValidIndex( index ) )
 			return false;
 	}
+	CSoundParametersInternal *internal = InternalGetParametersForSound( index );
 
 	int nNumberOfSoundNames = internal->NumSoundNames();
 #if IsPlatformPS3()
@@ -1905,13 +1912,10 @@ soundlevel_t CSoundEmitterSystemBase::LookupSoundLevelByHandle( char const *soun
 	}
 	int index = GetSoundIndexForHash( handle );
 
-	CSoundParametersInternal *internal = InternalGetParametersForSound( index );
-	if ( !internal )
-	{
+	if ( !IsValidIndex( index ) )
 		return SNDLVL_NORM;
-	}
 
-	return (soundlevel_t)(int)internal->GetSoundLevel().Random();
+	return (soundlevel_t)(int)InternalGetParametersForSound( index )->GetSoundLevel().Random();
 }
 
 KeyValues * CSoundEmitterSystemBase::GetOperatorKVByHandle( HSOUNDSCRIPTHASH& handle )

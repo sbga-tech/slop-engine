@@ -2153,8 +2153,10 @@ void CTempEnts::PlaySound ( C_LocalTempEntity *pTemp, float damp )
 			return;
 	}
 
+	// Legacy temp entities can request bounce scripts that are absent from the L4D2 manifest.
 	CSoundParameters params;
-	if ( !C_BaseEntity::GetParametersForSound( soundname, params, NULL ) )
+	HSOUNDSCRIPTHANDLE handle = SOUNDEMITTER_INVALID_HANDLE;
+	if ( !C_BaseEntity::GetParametersForSound( soundname, handle, params, NULL ) )
 		return;
 
 	fvol = params.volume;

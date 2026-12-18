@@ -21,7 +21,7 @@
 #include "tier0/memdbgon.h"
 
 void PlayLockSounds( CBaseEntity *pEdict, locksound_t *pls, int flocked, int fbutton );
-string_t MakeButtonSound( int sound );				// get string of button sound number
+static string_t PrecacheButtonSound( int sound );
 
 
 #define SF_BUTTON_DONTMOVE				1
@@ -135,14 +135,12 @@ void CBaseButton::Precache( void )
 	// get door button sounds, for doors which require buttons to open
 	if (m_bLockedSound)
 	{
-		m_ls.sLockedSound = MakeButtonSound( (int)m_bLockedSound );
-		PrecacheScriptSound(m_ls.sLockedSound.ToCStr());
+		m_ls.sLockedSound = PrecacheButtonSound( m_bLockedSound );
 	}
 
 	if (m_bUnlockedSound)
 	{
-		m_ls.sUnlockedSound = MakeButtonSound( (int)m_bUnlockedSound );
-		PrecacheScriptSound(m_ls.sUnlockedSound.ToCStr());
+		m_ls.sUnlockedSound = PrecacheButtonSound( m_bUnlockedSound );
 	}
 
 	// get sentence group names, for doors which are directly 'touched' to open
@@ -414,8 +412,7 @@ void CBaseButton::Spawn( )
 	//----------------------------------------------------
 	if ( m_sounds )
 	{
-		m_sNoise = MakeButtonSound( m_sounds );
-		PrecacheScriptSound(m_sNoise.ToCStr());
+		m_sNoise = PrecacheButtonSound( m_sounds );
 	}
 	else
 	{
@@ -519,16 +516,15 @@ bool CBaseButton::CreateVPhysics()
 
 
 //-----------------------------------------------------------------------------
-// Purpose: Button sound table.
-//			Also used by CBaseDoor to get 'touched' door lock/unlock sounds
-// Input  : sound - index of sound to look up.
-// Output : Returns a pointer to the corresponding sound file.
+// Purpose: Maps can refer to legacy button sound slots L4D2 does not define.
 //-----------------------------------------------------------------------------
-string_t MakeButtonSound( int sound )
-{ 
-	char tmp[1024];
-	Q_snprintf( tmp, sizeof(tmp), "Buttons.snd%d", sound );
-	return AllocPooledString(tmp);
+static string_t PrecacheButtonSound( int sound )
+{
+	char name[32];
+	Q_snprintf( name, sizeof( name ), "Buttons.snd%d", sound );
+	if ( CBaseEntity::PrecacheScriptSound( name ) == SOUNDEMITTER_INVALID_HANDLE )
+		return NULL_STRING;
+	return AllocPooledString( name );
 }
 
 
@@ -914,8 +910,7 @@ void CRotButton::Spawn( void )
 	//----------------------------------------------------
 	if ( m_sounds )
 	{
-		m_sNoise = MakeButtonSound( m_sounds );
-		PrecacheScriptSound(m_sNoise.ToCStr());
+		m_sNoise = PrecacheButtonSound( m_sounds );
 	}
 	else
 	{
@@ -1094,8 +1089,7 @@ void CMomentaryRotButton::Spawn( void )
 	{
 		if ( m_sounds )
 		{
-			m_sNoise = MakeButtonSound( m_sounds );
-			PrecacheScriptSound(m_sNoise.ToCStr());
+			m_sNoise = PrecacheButtonSound( m_sounds );
 		}
 		else
 		{

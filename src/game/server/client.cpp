@@ -369,8 +369,6 @@ PRECACHE_REGISTER_BEGIN( GLOBAL, ClientPrecache )
 	PRECACHE( GAMESOUND, "Bounce.Flesh" )
 	PRECACHE( GAMESOUND, "Bounce.Wood" )
 	PRECACHE( GAMESOUND, "Bounce.Shrapnel" )
-	PRECACHE( GAMESOUND, "Bounce.ShotgunShell" )
-	PRECACHE( GAMESOUND, "Bounce.Shell" )
 	PRECACHE( GAMESOUND, "Bounce.Concrete" )
 
 	PRECACHE( GAMESOUND, "BaseEntity.EnterWater" )

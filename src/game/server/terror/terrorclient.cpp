@@ -191,11 +191,6 @@ void ClientGamePrecache( void )
 	// Materials used by the client effects
 	CBaseEntity::PrecacheModel( "sprites/white.vmt" );
 
-	// Legacy temp ents sounds
-	CBaseEntity::PrecacheScriptSound( "Bounce.PistolShell" );
-	CBaseEntity::PrecacheScriptSound( "Bounce.RifleShell" );
-	CBaseEntity::PrecacheScriptSound( "Bounce.ShotgunShell" );
-
 	// DSP presets - don't want people avoiding the deafening + ear ring
 	engine->ForceExactFile( "scripts/dsp_presets.txt" );
 
