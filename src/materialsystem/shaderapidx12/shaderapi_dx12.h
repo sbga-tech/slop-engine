@@ -629,7 +629,7 @@ public:
 		// Streamed textures (kTextureCreateStreamed): the file's mip 0 extent and chain length, and committed bytes.
 		int streamWidth = 0, streamHeight = 0, streamMips = 0;
 		uint64 streamedBytes = 0;
-		// Streamed textures: the material system's bind stamps, written by BindTexture (see SetTextureStreamingBindState).
+		// Streamed textures: the material system's bind stamps (see SetTextureStreamingBindState).
 		volatile int32 *bindStamps = nullptr;
 		int currentCopy = 0;
 		bool switchNeeded = false;
@@ -1400,9 +1400,10 @@ private:
 	// Committed bytes of kTextureCreateStreamed resources. Written by the recording owner, read by the material
 	// system's streaming policy on main.
 	std::atomic<uint64_t> m_nStreamedTextureBytes{ 0 };
-	// Recording owner: the stamp BindTexture writes for streamed textures, and whether a streaming pin is open.
+	// Recording owner: current tick for streamed texture binds and whether a streaming pin is open.
 	int m_nStreamingTick = 0;
 	bool m_bStreamingPinned = false;
+	void StampTextureBind( const TextureRecord &texture ) const;
 	bool UploadStreamedMips( TextureRecord &texture, ID3D12Resource *resource, D3D12_RESOURCE_STATES *states,
 	    int resourceTop, int firstMip, int endMip, const StreamedMipDX12 *mips );
 	ShaderAPITextureHandle_t m_BoundTextures[16]{};

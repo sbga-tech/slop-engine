@@ -2082,6 +2082,18 @@ void CShaderAPIDX12::TexLodBias( float bias )
 	}
 }
 
+// Scene SRVs (including projected light cookies) bypass the material sampler slots.
+void CShaderAPIDX12::StampTextureBind( const TextureRecord &texture ) const
+{
+	if ( volatile int32 *stamps = texture.bindStamps )
+	{
+		if ( stamps[0] != m_nStreamingTick )
+			stamps[0] = m_nStreamingTick;
+		if ( m_bStreamingPinned && stamps[1] != m_nStreamingTick )
+			stamps[1] = m_nStreamingTick;
+	}
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Like DX9 SetTextureState, count a bind only when the sampler binding actually changes
 //-----------------------------------------------------------------------------
@@ -2097,14 +2109,7 @@ void CShaderAPIDX12::BindTexture( Sampler_t sampler, ShaderAPITextureHandle_t h 
 		return;
 	if ( changed )
 		++pRecord->binds;
-	// Static command buffers rebind every draw; this is the one place every material texture use passes through.
-	if ( volatile int32 *stamps = pRecord->bindStamps )
-	{
-		if ( stamps[0] != m_nStreamingTick )
-			stamps[0] = m_nStreamingTick;
-		if ( m_bStreamingPinned && stamps[1] != m_nStreamingTick )
-			stamps[1] = m_nStreamingTick;
-	}
+	StampTextureBind( *pRecord );
 }
 
 void CShaderAPIDX12::SetTextureStreamingBindState( int tick, bool pinned )
@@ -2347,6 +2352,7 @@ bool CShaderAPIDX12::ResolveTextureView( ShaderAPITextureHandle_t handle, const 
 	}
 	else
 	{
+		StampTextureBind( *texture );
 		out.srv = DescribeTextureSRV( *texture, srgb, firstMip, out.mipCount );
 		if ( view.format != DXGI_FORMAT_UNKNOWN )
 			out.srv.Format = view.format;

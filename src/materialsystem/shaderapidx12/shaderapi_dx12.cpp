@@ -2980,8 +2980,16 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 	// epilogue; projection and motion-vector matrices stay unjittered. .xy is the translated/native epilogue (half-pixel
 	// offset plus jitter); .zw is the jitter alone for generated fixed-function shaders, which have no half-pixel offset.
 	// Generated point-expansion geometry shaders also scale point size by .xy, so those draws stay unjittered.
-	float viewportScale[4] = { viewport.Width > 0 ? 1.f / viewport.Width : 1.f, viewport.Height > 0 ? -1.f / viewport.Height : -1.f, 0.f, 0.f };
+	// Local shadow charts compare the receiver plane at D3D12 texel centers. A legacy half-pixel shift
+	// of their casters consumes the normal bias on grazing faces. Ortho sun charts use the legacy origin.
 	const bool legacyGeometryStage = geometryStage && !geometryShader;
+	const bool localShadow = shadowPass && m_Matrices[MATERIAL_PROJECTION][3][3] == 0.f;
+	float viewportScale[4] = {};
+	if ( !localShadow || legacyGeometryStage )
+	{
+		viewportScale[0] = viewport.Width > 0 ? 1.f / viewport.Width : 1.f;
+		viewportScale[1] = viewport.Height > 0 ? -1.f / viewport.Height : -1.f;
+	}
 	if ( !legacyGeometryStage && UpscalerJitterActive( motionActive ) && viewport.Width > 0 && viewport.Height > 0 )
 	{
 		viewportScale[2] = 2.f * m_UpscalerJitter[0] / viewport.Width;

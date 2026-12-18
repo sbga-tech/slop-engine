@@ -1938,8 +1938,8 @@ resident mips); `mat_picmip`, the VTF LOD resource and exclusions still decide t
 smallest first, so the coarse load is a prefix of the file and every upgrade is one contiguous read; AXC (VTF 7.6)
 keeps one compressed stream per mip, so a read decodes only the mips it adds.
 
-Every `BindTexture` of a streamed texture stamps it with the current tick (static command buffers rebind every draw,
-so `TextureHandle` is not a bind point). Once per frame, after the frame begins, main
+Both regular material binds and shader resource views (including projected light cookies) count as texture use.
+Once per frame, after the frame begins, main
 starts asynchronous reads for recently bound textures that lack mips, decodes them on the filesystem worker and hands
 the finished mips to the material queue as a `TextureResidency` packet; the recording owner then builds a resource for
 the new mip range behind the same handle, copies the kept mips on the GPU, uploads the new ones and retires the old

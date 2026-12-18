@@ -99,8 +99,8 @@ public:
 
 	// Streamed textures are numbered in the file's mips: mip 0 is width x height and the chain has fileMips levels.
 	// The resident range is [firstMip, fileMips); mips[i] holds file mip firstMip + i. The format must be native.
-	// bindStamps[0] receives the bind tick and bindStamps[1] the tick of binds inside a pin, on every BindTexture;
-	// the caller keeps them alive until the texture is deleted.
+	// BindTexture and read-only ResolveTextureView stamp the bind tick in bindStamps[0] and, inside a pin,
+	// in bindStamps[1]. The caller keeps the stamps alive until the texture is deleted.
 	virtual ShaderAPITextureHandle_t CreateStreamedTexture( int width, int height, int fileMips, ImageFormat format,
 	    int flags, int firstMip, const StreamedMipDX12 *mips, volatile int32 *bindStamps, const char *name,
 	    const char *group ) = 0;
