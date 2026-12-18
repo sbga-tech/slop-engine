@@ -286,8 +286,9 @@ steps past the boundary into the solid. Test both sides with small axial offsets
 can only receive light by the visibility-gated dilation below. Existing sidecars with this leak must be rebaked.
 Dilation runs for two neighbour-mean passes,
 but only across a source's certified full-spacing free segment. The same restriction applies to the second pass.
-An embedded probe with no admissible neighbour remains invalid. Negative
-`l = 2` lobes are shrunk by 0.75/0.5/0.25/0 until the sphere no longer undershoots by more than 2% of its peak. The bake
+An embedded probe with no admissible neighbour remains invalid. A probe whose
+irradiance undershoots zero by more than 2% of its peak is windowed (`l = 1` over `1 + 4λ`, `l = 2` over `1 + 36λ`) with the
+smallest `λ` that brings it back within that bound. The bake
 prints `Hlight: ambient probe grid: N bricks (...)` and fails with `ambient probe encoding/addressing self-check failed` if
 decoded strided probes disagree with the float coefficients.
 

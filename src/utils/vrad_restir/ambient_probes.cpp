@@ -558,8 +558,11 @@ bool AddSurfaceWorldLights( ProbeBuild &b, int begin )
 	return true;
 }
 
-// Negative lobes of the l = 2 band make the shader clamp to black beside bright surfaces; shrink the band until the
-// irradiance over the sphere no longer undershoots by more than 2% of its peak.
+// A probe lit mostly from one side reconstructs negative irradiance on the other, which the shader clamps to black.
+// It is windowed (Sloan, Stupid Spherical Harmonics Tricks: band l over 1 + lambda l^2 (l + 1)^2) by the smallest
+// lambda that keeps the undershoot within 2% of the peak. Both bands give way, and by an amount that follows the
+// probe's light: shrinking l = 2 alone in steps left neighbouring probes a whole band apart (more than twice the light
+// on a wall under open sky) and deepened the undershoot of a probe lit from above, which that band holds up.
 bool Rings( const ProbeSh &sh, const float basis[RING_DIRECTIONS][9] )
 {
 	for ( int c = 0; c < 3; ++c )
@@ -577,21 +580,28 @@ bool Rings( const ProbeSh &sh, const float basis[RING_DIRECTIONS][9] )
 	return false;
 }
 
+void Window( const ProbeSh &in, float lambda, ProbeSh &out )
+{
+	const float scale[3] = { 1.0f, 1.0f / ( 1.0f + 4.0f * lambda ), 1.0f / ( 1.0f + 36.0f * lambda ) };
+	for ( int k = 0; k < 9; ++k )
+		for ( int c = 0; c < 3; ++c )
+			out.e[k][c] = in.e[k][c] * scale[ShBand( k )];
+}
+
 bool Deringed( ProbeSh &sh, const float basis[RING_DIRECTIONS][9] )
 {
-	static const float factors[4] = { 0.75f, 0.5f, 0.25f, 0.0f };
 	if ( !Rings( sh, basis ) )
 		return false;
+	// lambda = 1 leaves a fifth of l = 1 and 1/37 of l = 2: no light can undershoot with that little.
 	const ProbeSh original = sh;
-	for ( int f = 0; f < 4; ++f )
+	float clean = 1.0f, ringing = 0.0f;
+	for ( int step = 0; step < 12; ++step )
 	{
-		sh = original;
-		for ( int k = 4; k < 9; ++k )
-			for ( int c = 0; c < 3; ++c )
-				sh.e[k][c] *= factors[f];
-		if ( !Rings( sh, basis ) )
-			break;
+		const float lambda = 0.5f * ( clean + ringing );
+		Window( original, lambda, sh );
+		( Rings( sh, basis ) ? ringing : clean ) = lambda;
 	}
+	Window( original, clean, sh );
 	return true;
 }
 
