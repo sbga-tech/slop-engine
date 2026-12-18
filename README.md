@@ -41,7 +41,7 @@ Pop-Location
 
 VPC generates `src/l4d2.sln`. The solution calls its x64 platform `win64`. Build it before publishing the DX12 shaders so `ShaderCompiler3.exe` is available. The launchers go in `game/`, shared binaries and tools in `game/bin/x64`, and mod files and shaders under `game/left4slop2`.
 
-Optional CPU limit: `.tools/affinity.ps1 -Cmd "<command line>"` pins a command and its children to the last four logical CPUs.
+Optional CPU limit: `.tools/affinity.ps1 -Cmd "<command line>"` pins a command and its children to the last 12 logical CPUs.
 
 ## Run
 
