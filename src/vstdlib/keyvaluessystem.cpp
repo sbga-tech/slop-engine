@@ -594,6 +594,13 @@ bool CKeyValuesSystem::GetKeyValuesExpressionSymbol( const char *name )
 		return false;
 	}
 
+	// On PC the retail campaigns are mounted at startup, without a console DLC device attach.
+	if ( !V_stricmp( name, "DLC1_INSTALLED" ) || !V_stricmp( name, "DLC2_INSTALLED" ) ||
+	     !V_stricmp( name, "DLC3_INSTALLED" ) )
+	{
+		return true;
+	}
+
 	if ( !V_stricmp( name, "ENGLISH" ) ||
 		 !V_stricmp( name, "JAPANESE" ) ||
 		 !V_stricmp( name, "GERMAN" ) ||
