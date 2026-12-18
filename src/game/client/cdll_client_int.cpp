@@ -2128,11 +2128,7 @@ void OnGPUMemLevelChanged( IConVar *var, const char *pOldValue, float flOldValue
 	ConfigureCurrentSystemLevel();
 }
 
-#if defined( DX_TO_GL_ABSTRACTION )
-	static ConVar gpu_mem_level( "gpu_mem_level", "3", 0, "Memory Level - Default: High", OnGPUMemLevelChanged );
-#else
-	static ConVar gpu_mem_level( "gpu_mem_level", "2", 0, "Memory Level - Default: High", OnGPUMemLevelChanged );
-#endif
+static ConVar gpu_mem_level( "gpu_mem_level", "2", FCVAR_DEVELOPMENTONLY, "GPU Memory Level - Default: High", OnGPUMemLevelChanged );
 
 GPUMemLevel_t GetGPUMemLevel()
 {

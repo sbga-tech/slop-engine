@@ -365,7 +365,7 @@ bool CDXSupportDX12::GetRecommendedConfigurationInfo( const DXSupportCapsDX12 &c
 //-----------------------------------------------------------------------------
 // Purpose: Builds the recommended convar configuration for an explicit vendor/device
 //-----------------------------------------------------------------------------
-bool CDXSupportDX12::GetRecommendedConfigurationInfo( const DXSupportCapsDX12 &caps, int nDXLevel, unsigned nVendor, unsigned nDevice, KeyValues *pConfiguration ) const
+bool CDXSupportDX12::GetRecommendedConfigurationInfo( const DXSupportCapsDX12 & /*caps*/, int nDXLevel, unsigned nVendor, unsigned nDevice, KeyValues *pConfiguration ) const
 {
 	// Old card profiles cannot downgrade the native renderer's material tier.
 	nDXLevel = kSourceDXLevel;
@@ -384,14 +384,6 @@ bool CDXSupportDX12::GetRecommendedConfigurationInfo( const DXSupportCapsDX12 &c
 	memory.dwLength = sizeof( memory );
 	if ( GlobalMemoryStatusEx( &memory ) )
 		LoadConfig( FindRange( m_pConfig, "min megabytes", "max megabytes", memory.ullTotalPhys / ( 1024ull * 1024 ) ), pConfiguration );
-	const uint64_t nVideoMB = caps.memory / ( 1024ull * 1024 );
-	KeyValues *pVideo = FindRange( m_pConfig, "min megatexels", "max megatexels", nVideoMB );
-	if ( pVideo && caps.memory )
-	{
-		KeyValues *pPicmip = pVideo->FindKey( "ConVar.mat_picmip" );
-		if ( pPicmip )
-			pConfiguration->SetInt( "ConVar.mat_picmip", Max( pPicmip->GetInt(), pConfiguration->GetInt( "ConVar.mat_picmip", 0 ) ) );
-	}
 	pConfiguration->SetInt( "ConVar.mat_dxlevel", nDXLevel );
 	pConfiguration->SetInt( "ConVar.mat_hdr_level", 2 );
 	if ( CommandLine()->CheckParm( "-debugdxsupport" ) )

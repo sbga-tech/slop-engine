@@ -1952,7 +1952,7 @@ pass) stream first, outside the request and upload limits, and never shrink whil
 | Setting | Default | Meaning |
 |---|---|---|
 | `mat_texture_streaming` | 1 | 0 loads textures whole; applies to textures loaded afterwards (`mat_reloadtextures`) |
-| `mat_texture_stream_budget_mb` | 0 | Fixed pool in MiB; 0 derives it from the DXGI budget. Archived; the Graphics page's Texture streaming pool offers Auto, 1, 2, 4, 6 and 8 GB, and each choice also resets `mat_picmip` to -1 |
+| `mat_texture_stream_budget_mb` | 0 | Fixed pool in MiB; 0 derives it from the DXGI budget. Archived; the Graphics page's Texture streaming pool offers Auto, 1, 2, 4, 6 and 8 GB |
 | `mat_texture_stream_upload_mb` | 32 | Streamed mip bytes uploaded per frame |
 | `mat_texture_stream_max_requests` | 16 | Reads in flight |
 | `mat_texture_stream_keep_seconds` | 10 | How long a bound texture keeps asking for full resolution |

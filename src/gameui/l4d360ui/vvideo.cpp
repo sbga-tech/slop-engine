@@ -1074,17 +1074,16 @@ static const Choice_t kModel[] =
 	{ "#GraphicsOptions_Low", { 2, 0, 0, 0, 0 } },
 };
 
-// (mat_texture_stream_budget_mb, mat_picmip): the streamed texture pool. Auto takes what the DXGI video memory budget
-// leaves after everything else. Every choice restores mat_picmip's default (-1, no mips skipped), so a texture detail
-// picked before streaming existed cannot keep textures blurry behind the menu's back.
+// mat_texture_stream_budget_mb: the streamed texture pool. Auto takes what the DXGI video memory budget leaves after
+// everything else.
 static const Choice_t kTexturePool[] =
 {
-	{ "#GraphicsOptions_Auto", { 0, -1, 0, 0, 0 } },
-	{ "1 GB", { 1024, -1, 0, 0, 0 } },
-	{ "2 GB", { 2048, -1, 0, 0, 0 } },
-	{ "4 GB", { 4096, -1, 0, 0, 0 } },
-	{ "6 GB", { 6144, -1, 0, 0, 0 } },
-	{ "8 GB", { 8192, -1, 0, 0, 0 } },
+	{ "#GraphicsOptions_Auto", { 0, 0, 0, 0, 0 } },
+	{ "1 GB", { 1024, 0, 0, 0, 0 } },
+	{ "2 GB", { 2048, 0, 0, 0, 0 } },
+	{ "4 GB", { 4096, 0, 0, 0, 0 } },
+	{ "6 GB", { 6144, 0, 0, 0, 0 } },
+	{ "8 GB", { 8192, 0, 0, 0, 0 } },
 };
 
 // Anisotropic 4x, 8x or 16x only; the material system snaps mat_forceaniso to these (see its config).
@@ -1331,7 +1330,7 @@ static const Choice_t kDetailMotion[] =
 static const RowDef_t g_Rows[] =
 {
 	{ "#GraphicsOptions_Model", TAB_DISPLAY, ROW_COMBO, { "r_rootlod", NULL, NULL, NULL, NULL }, kModel, ARRAYSIZE( kModel ), 0, 0, 0, NULL, ROWF_NONE },
-	{ "#GraphicsOptions_TexturePool", TAB_DISPLAY, ROW_COMBO, { "mat_texture_stream_budget_mb", "mat_picmip", NULL, NULL, NULL }, kTexturePool, ARRAYSIZE( kTexturePool ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
+	{ "#GraphicsOptions_TexturePool", TAB_DISPLAY, ROW_COMBO, { "mat_texture_stream_budget_mb", NULL, NULL, NULL, NULL }, kTexturePool, ARRAYSIZE( kTexturePool ), 0, 0, 0, NULL, ROWF_DX12_ONLY },
 	{ "#GraphicsOptions_Filtering", TAB_DISPLAY, ROW_COMBO, { "mat_forceaniso", NULL, NULL, NULL, NULL }, kFilter, ARRAYSIZE( kFilter ), 0, 0, 0, NULL, ROWF_NONE },
 	{ "#GraphicsOptions_Water", TAB_DISPLAY, ROW_COMBO, { "r_waterforceexpensive", "r_waterforcereflectentities", NULL, NULL, NULL }, kWater, ARRAYSIZE( kWater ), 0, 0, 0, NULL, ROWF_NONE },
 	{ "#GraphicsOptions_Shader", TAB_DISPLAY, ROW_COMBO, { "mat_reducefillrate", NULL, NULL, NULL, NULL }, kShader, ARRAYSIZE( kShader ), 0, 0, 0, NULL, ROWF_LEGACY_ONLY },

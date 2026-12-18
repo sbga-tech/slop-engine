@@ -234,7 +234,7 @@ CON_COMMAND_F( mat_reloadtextures, "Reloads all textures", FCVAR_CHEAT )
 	FLAG( mat_phong, "1", 0, MATSYS_VIDCFG_FLAGS_DISABLE_PHONG, true )                                     \
 	FLAG( mat_parallaxmap, "1", FCVAR_HIDDEN, MATSYS_VIDCFG_FLAGS_ENABLE_PARALLAX_MAPPING, false )         \
 	FIELD( mat_forceaniso, "16", FCVAR_ARCHIVE, int, m_nForceAnisotropicLevel )                            \
-	FIELD( mat_picmip, "-1", FCVAR_ARCHIVE, int, skipMipLevels )                                           \
+	FIELD( mat_picmip, "-1", FCVAR_DEVELOPMENTONLY, int, skipMipLevels )                                   \
 	FIELD( mat_triplebuffered, "0", 0, bool, m_bWantTripleBuffered )                                       \
 	FIELD( mat_antialias, "0", FCVAR_ARCHIVE, int, m_nAASamples )                                          \
 	FIELD( mat_aaquality, "0", FCVAR_ARCHIVE, int, m_nAAQuality )                                          \
