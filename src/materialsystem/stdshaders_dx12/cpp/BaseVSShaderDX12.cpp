@@ -1036,7 +1036,8 @@ ConVar mat_envmaptintscale( "mat_envmaptintscale", "-1" );
 void CBaseVSShaderDX12::SetEnvMapTintPixelShaderDynamicState( int pixelReg, int tintVar, int alphaVar, bool bConvertFromGammaToLinear )
 {
 	float color[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-	if( g_pConfig->bShowSpecular && mat_fullbright.GetInt() != 2 )
+	// Keep mask channels reserved for reflection even when its contribution is disabled.
+	if ( g_pConfig->UseSpecular() && g_pConfig->bShowSpecular && !mat_fullbright.GetInt() )
 	{
 		IMaterialVar* pAlphaVar = NULL;
 		if( alphaVar >= 0 )

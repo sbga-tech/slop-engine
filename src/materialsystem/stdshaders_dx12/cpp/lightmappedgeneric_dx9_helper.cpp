@@ -239,12 +239,6 @@ void InitParamsLightmappedGeneric_DX9( CBaseVSShaderDX12 *pShader, IMaterialVar*
 		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_BUMPED_LIGHTMAP );
 	}
 
-	// If mat_specular 0, then get rid of envmap
-	if( !g_pConfig->UseSpecular() && params[info.m_nEnvmap]->IsDefined() && params[info.m_nBaseTexture]->IsDefined() )
-	{
-		params[info.m_nEnvmap]->SetUndefined();
-	}
-
 	if( !params[info.m_nBaseTextureNoEnvmap]->IsDefined() )
 	{
 		params[info.m_nBaseTextureNoEnvmap]->SetIntValue( 0 );

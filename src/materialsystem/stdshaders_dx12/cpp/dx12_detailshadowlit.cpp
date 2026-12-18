@@ -7,6 +7,7 @@
 #include "dx12_detailshadowlit_vs51.inc"
 #include "dx12_detailshadowlit_ps51.inc"
 #include "dx12_detailshadowlit_depth_ps51.inc"
+#include "../native_src/material_debug.h"
 #include "tier0/memdbgon.h"
 
 extern ConVar r_shadowmap_filter_quality;
@@ -118,6 +119,8 @@ BEGIN_VS_SHADER( DX12_DetailShadowLit, "Runtime shadow-map detail lighting" )
 			}
 			else
 			{
+				const float debug[4] = { DX12MaterialDebugMode( IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE ) ) };
+				DX12SetPixelShaderConstant( 1, debug );
 				pShaderAPI->SetPixelShaderFogParams( 21 );
 				DECLARE_DYNAMIC_PIXEL_SHADER( dx12_detailshadowlit_ps51 );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );

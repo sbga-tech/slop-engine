@@ -5,6 +5,7 @@
 #include "shaderapi/ishaderdynamicdx12.h"
 #include "volumetric_vs51.inc"
 #include "pbr_deferred_ps51.inc"
+#include "../native_src/material_debug.h"
 #include "tier0/memdbgon.h"
 
 // Per-pixel runtime light counts for the gate's "lights per pixel": R candidates the tile/bin cull offered, G lights
@@ -84,7 +85,7 @@ SHADER_DRAW
 		DX12SetPixelShaderConstant( 11, params[EYE]->GetVecValue() );
 		const float control[4] = { r_pbr_deferred_debug.GetBool() ? 1.0f : 0.0f,
 			r_pbr_deferred_sun_shadows.GetBool() ? 0.0f : 1.0f,
-			r_pbr_deferred_local_shadows.GetBool() ? 0.0f : 1.0f, 0.0f };
+			r_pbr_deferred_local_shadows.GetBool() ? 0.0f : 1.0f, DX12MaterialDebugMode() };
 		DX12SetPixelShaderConstant( 12, control );
 		// Commit the pass's fog constants for this draw: the pixel type is a dynamic combo, vertex/raster fog is
 		// detected from cRasterFogColor.w (pbr_fog.hlsli).

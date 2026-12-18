@@ -598,7 +598,7 @@ void CStudioRender::ComputeLighting( const Vector *pAmbient, int count, LightDes
 void CStudioRender::ComputeLightingConstDirectional( const Vector *pAmbient, int count, LightDesc_t *pLights,
     const Vector &point, const Vector &normal, Vector &lighting, float directionalAmount )
 {
-	if ( m_State.m_Config.fullbright )
+	if ( m_State.m_Config.fullbright == 1 )
 		lighting.Init( 1, 1, 1 );
 	else
 		studio::ComputeLighting( pAmbient, count, pLights, point, normal, lighting, directionalAmount );

@@ -24,6 +24,7 @@
 #include "shaderapi/ishaderapi.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "../native_src/material_debug.h"
 #include "tier0/memdbgon.h"
 
 //-----------------------------------------------------------------------------
@@ -105,7 +106,7 @@ const int kInfectedPixelRegister = 47;
 const int kInfectedVertexRegister = 222;
 // PBRMaterialPS g_PbrModelEyePos (ps c56): the eye pbr_model_vs51 measured toEye from.
 const int kModelEyePosRegister = 56;
-// PBRMaterialPS g_PbrNMS (ps c57): runtime NMS enable, world-space trace length and sample count.
+// PBRMaterialPS g_PbrNMS (ps c57): runtime NMS controls and material debug mode.
 const int kPbrNMSRegister = 57;
 // PBR eyes use the model base and environment slots for the iris and cornea reflection.
 const int kEyeCorneaSampler = 1;
@@ -224,19 +225,13 @@ bool DetailSRGB( IMaterialVar **params, const PBR_Vars_t &v )
 	return mode == 1 || mode == 2 || mode == 3 || mode == 4;
 }
 
-bool LightingOnlyDebug( IMaterialVar **params )
-{
-	static ConVarRef fullbright( "mat_fullbright" );
-	return fullbright.GetInt() == 2 && !IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
-}
-
 //-----------------------------------------------------------------------------
 // Everything the snapshot and the semi-static constants derive from the material
 //-----------------------------------------------------------------------------
 struct PBRState
 {
 	bool model, layered, hasBase, hasBase2, hasBump, ssBump, hasBump2, hasBumpMask, hasBlendModulate, hasMrao, hasSpecular, hasEnvmap, maskedBlending;
-	bool hasDetail, detailAdditive, hasEmission, hasSelfIllumMask, hasThickness, alphaTested, fullyOpaque, lightingOnly, vertexColor, noDiffuseBump;
+	bool hasDetail, detailAdditive, hasEmission, hasSelfIllumMask, hasThickness, alphaTested, fullyOpaque, vertexColor, noDiffuseBump;
 	bool hasFlow;
 	bool ssrOnly; // unbound opaque legacy brush: SSR hits contribute, misses add nothing
 	int envmapMask;		// 0 none, 1 $envmapmask, 2 base alpha, 3 normal map alpha
@@ -281,7 +276,6 @@ PBRState Evaluate( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_
 	s.hasThickness = IsTextureSet( v.thicknessTexture, params );
 	s.hasFlow = s.model && !v.infected && !v.eye && IsTextureSet( v.anisotropyTexture, params ) &&
 		params[v.anisotropy]->GetFloatValue() != 0.0f;
-	s.lightingOnly = LightingOnlyDebug( params );
 	// $vertexcolor scales albedo and alpha by the mesh COLOR stream on routed worlds and models.
 	s.vertexColor = IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR );
 	// $nodiffusebumplighting: diffuse from the flat lightmap plane and the vertex normal; the normal map still shades reflections.
@@ -350,7 +344,7 @@ PBRState Evaluate( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_
 	s.fullyOpaque = s.blendType != BT_BLENDADD && s.blendType != BT_BLEND && !s.alphaTested;
 	s.ssrOnly = !s.model && v.legacyEnvmapAuthored != -1 && s.fullyOpaque && !params[v.envmap]->IsDefined() &&
 		GetIntParam( v.localEnvmap, params, 0 ) != 0 && g_pConfig->UseSpecular() && g_pConfig->bShowSpecular &&
-		!s.lightingOnly && !( params[FLAGS]->GetIntValue() & ( MATERIAL_VAR_ENVMAPSPHERE | MATERIAL_VAR_DECAL | MATERIAL_VAR_ADDITIVE ) );
+		!( params[FLAGS]->GetIntValue() & ( MATERIAL_VAR_ENVMAPSPHERE | MATERIAL_VAR_DECAL | MATERIAL_VAR_ADDITIVE ) );
 	return s;
 }
 
@@ -600,8 +594,8 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 	ps[4][2] = s.hasDetail ? 1.0f : 0.0f;
 	ps[4][3] = s.detailAdditive ? 1.0f : 0.0f;
 
-	// c5: envmap tint, w = parallax. Reflections are off exactly where the legacy helpers turn them off.
-	if ( s.hasEnvmap && g_pConfig->bShowSpecular && !s.lightingOnly )
+	// c5: envmap tint, w = parallax. Debug overrides are per draw, not per material.
+	if ( s.hasEnvmap && g_pConfig->bShowSpecular )
 	{
 		// LightmappedGeneric uses the VMT vector directly, not the gamma-to-linear envmap setter.
 		if ( !s.model && !v.standalone && IS_PARAM_DEFINED( v.envmapTint ) )
@@ -897,16 +891,6 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 		cmds.BindTexture( pShader, sampler( kEyeCorneaSampler ), v.eyeCornea, -1 );
 		cmds.BindTexture( pShader, sampler( kEyeOcclusionSampler ), v.eyeOcclusionTexture, -1 );
 	}
-
-	// mat_fullbright 2: lighting only, grey albedo and no reflections (envmap tint already zeroed above)
-	if ( s.lightingOnly )
-	{
-		cmds.BindStandardTexture( sampler( sm.base ), s.emissionMode == 1 ? TEXTURE_GREY_ALPHA_ZERO : TEXTURE_GREY );
-		if ( s.hasBase2 )
-			cmds.BindStandardTexture( sampler( sm.base2 ), TEXTURE_GREY );
-		if ( s.hasDetail )
-			cmds.BindStandardTexture( sampler( sm.detail ), TEXTURE_GREY );
-	}
 	cmds.End();
 }
 } // namespace
@@ -1128,9 +1112,6 @@ void InitParamsPBR( IMaterialVar **params, const PBR_Vars_t &v )
 
 	if ( !v.detailCards && !params[v.envmap]->IsDefined() )
 		params[v.envmap]->SetStringValue( "env_cubemap" );
-	// If mat_specular 0, then get rid of envmap
-	if ( !g_pConfig->UseSpecular() )
-		params[v.envmap]->SetUndefined();
 
 	const bool bump = g_pConfig->UseBumpmapping() && params[v.bump]->IsDefined();
 	if ( !bump )
@@ -1333,7 +1314,7 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 			pContextData->m_bBump && PbrNmsEnabled() ? 1.0f : 0.0f,
 			PbrNmsLength(),
 			PbrNmsSteps(),
-			0.0f };
+			DX12MaterialDebugMode( IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE ) ) };
 		DynamicCmdsOut.SetPixelShaderConstant( kPbrNMSRegister, nms, 1 );
 		const PBRSamplers &sm = pContextData->m_bModel ? kModelSamplers : kWorldSamplers;
 		const int envmap = pContextData->m_nEnvmap;

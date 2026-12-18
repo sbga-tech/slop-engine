@@ -35,6 +35,7 @@
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/imaterialsystem.h"
+#include "materialsystem/materialsystem_config.h"
 #include "detailobjectsystem.h"
 #include "tier0/vprof.h"
 #include "tier1/mempool.h"
@@ -7441,6 +7442,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 	ITexture *pSaveFrameBufferCopyTexture = pRenderContext->GetFrameBufferCopyTexture( 0 );
 	pRenderContext->SetFrameBufferCopyTexture( GetPowerOfTwoFrameBufferTexture() );
 
+	const bool bFullbright = materials->GetCurrentConfigForVideoCard().nFullbright == 1;
 	const bool bMainSceneView = viewID == VIEW_MAIN && !m_bDrawWorldNormal && !building_cubemaps.GetBool() &&
 		!g_pIntroData && !( m_DrawFlags & ( DF_RENDER_REFLECTION | DF_RENDER_REFRACTION ) );
 	// Cheap water in the main view takes the SSR water pass: draw it after the opaque scene like the refracting path.
@@ -7501,7 +7503,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 		CMatRenderContextPtr pEffectContext( materials );
 		IMatRenderContextDX12 *pNativeScene = nullptr;
 		bool bContacts = false, bSSR = false;
-		const bool bBounce = bDrawEntities && bMainSceneView && ScreenSpaceDX12_WantsBounce();
+		const bool bBounce = bDrawEntities && bMainSceneView && !bFullbright && ScreenSpaceDX12_WantsBounce();
 		if ( bDrawEntities && bMainSceneView && !pEffectContext->GetRenderTarget() )
 		{
 			pNativeScene = ScreenSpaceDX12_NativeContext( pEffectContext );
@@ -7509,7 +7511,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 			{
 				Vector forward;
 				AngleVectors( angles, &forward );
-				bContacts = ScreenSpaceDX12_BeginEffects( pEffectContext, origin, forward );
+				bContacts = !bFullbright && ScreenSpaceDX12_BeginEffects( pEffectContext, origin, forward );
 				bSSR = SSRDX12_Enabled();
 			}
 		}
@@ -7527,7 +7529,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 		const int gbufferDebug = pNativeScene && !ScreenSpaceDX12_ContactDebug() ? PBRDebugDX12_GBufferChannel() : 0;
 		// The main opaque pass writes the PBR G-buffer and leaves its realtime light to the deferred pass below. A
 		// multisampled scene has no per-sample deferred pass: its receivers stay forward.
-		const bool bDeferred = pNativeScene && pNativeScene->GetSceneTargets().sampleCount == 1;
+		const bool bDeferred = pNativeScene && !bFullbright && pNativeScene->GetSceneTargets().sampleCount == 1;
 		const bool bAlbedoGuide = pNativeScene && ( bBounce || UpscalerDX12_RayReconstructionView() );
 		const bool bGBuffer = pNativeScene && ( bDeferred || bSSR || bAlbedoGuide || gbufferDebug ) &&
 			SceneDX12_BeginGBuffer( pEffectContext, pNativeScene, bSSR, bDeferred, bAlbedoGuide );
@@ -7636,7 +7638,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 			{
 				// GTAO over the complete opaque scene, before any translucency; the client latches repeats within a frame. The
 				// AO term is computed before SSR, which occludes its reflected hits with it, and applied after SSR's correction.
-				const bool bGtao = bMainSceneView && !ScreenSpaceDX12_ContactDebug() && GTAODX12_Enabled();
+				const bool bGtao = bMainSceneView && !bFullbright && !ScreenSpaceDX12_ContactDebug() && GTAODX12_Enabled();
 				if ( bGtao )
 				{
 					CMatRenderContextPtr pGtaoContext( materials );
@@ -7689,7 +7691,7 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 	pRenderContext.GetFrom( materials );
 	pRenderContext->SetFrameBufferCopyTexture( pSaveFrameBufferCopyTexture );
 	// Use the still-active receiver lighting packet after the last scene draw.
-	if ( bMainSceneView && shadowScope.CanDraw() )
+	if ( bMainSceneView && !bFullbright && shadowScope.CanDraw() )
 		ScreenSpaceDX12_DrawVolumetrics( pRenderContext );
 	shadowScope.Finish();
 	PopView();

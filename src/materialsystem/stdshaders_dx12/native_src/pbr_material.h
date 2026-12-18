@@ -83,7 +83,7 @@ cbuffer PBRMaterialPS : register( b1, space1 )
 	// xyz the camera position pbr_model_vs51 measured toEye from: the pixel stage rebuilds the world position as
 	// eye - toEye instead of interpolating it
 	float4 g_PbrModelEyePos; // @legacy ps:c56
-	// x enabled, y world-space trace length, z maximum trace steps (runtime r_pbr_nms controls)
+	// xyz: NMS enabled, world-space trace length, steps. w: material_debug.h draw mode.
 	float4 g_PbrNMS; // @legacy ps:c57
 	// EYE (EyeRefract, eye_refract_ps2x.fxc semantics): xyz the eyeball centre (per draw, studiorender's eye pose),
 	// w $eyeballradius

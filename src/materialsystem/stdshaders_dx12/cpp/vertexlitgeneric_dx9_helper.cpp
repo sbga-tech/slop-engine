@@ -200,12 +200,6 @@ void InitParamsVertexLitGeneric_DX9( CBaseVSShaderDX12 *pShader, IMaterialVar** 
 		}
 	}
 
-	// If mat_specular 0, then get rid of envmap
-	if ( !g_pConfig->UseSpecular() && info.m_nEnvmap != -1 && params[info.m_nEnvmap]->IsDefined() && params[info.m_nBaseTexture]->IsDefined() )
-	{
-		params[info.m_nEnvmap]->SetUndefined();
-	}
-
 	InitFloatParam( info.m_nHDRColorScale, params, 1.0f );
 
 	InitIntParam( info.m_nLinearWrite, params, 0 );

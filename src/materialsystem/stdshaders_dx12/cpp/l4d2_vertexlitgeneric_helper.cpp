@@ -9,6 +9,7 @@
 #include "l4d2_vertexlit_and_unlit_generic_ps51.inc"
 #include "l4d2_vertexlit_and_unlit_generic_bump_vs51.inc"
 #include "l4d2_vertexlit_and_unlit_generic_bump_ps51.inc"
+#include "../native_src/material_debug.h"
 #include "tier0/memdbgon.h"
 
 static bool WantsPhong( IMaterialVar **params, const VertexLitGeneric_DX9_Vars_t &info )
@@ -225,6 +226,11 @@ void DrawL4D2VertexLitGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params
 		return;
 	}
 	bool flashlight = pShader->UsingFlashlight( params );
+	if ( pShaderAPI && flashlight && g_pConfig->nFullbright == 1 )
+	{
+		pShader->Draw( false );
+		return;
+	}
 	CL4D2GenericContext *pContext = static_cast<CL4D2GenericContext *>( *pContextDataPtr );
 	if ( !pContext )
 	{
@@ -459,7 +465,9 @@ void DrawL4D2VertexLitGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params
 		pShaderAPI->GetWorldSpaceCameraPosition( eye );
 		eye[3] = params[info.m_nBaseTexture]->IsTexture() && params[info.m_nBaseTexture]->GetTextureValue()->IsTranslucent() ? 1.0f : 0.0f;
 		DX12SetPixelShaderConstant( 20, eye );
-		float fog[4] = { GetFloatParam( info.m_nMaxFogDensityScalar, params, 1 ), 0, 0, 0 };
+		const float debugMode = bVertexLitGeneric ? DX12MaterialDebugMode( IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE ) ) :
+			( g_pConfig->UseSpecular() ? MATERIAL_DEBUG_NORMAL : MATERIAL_DEBUG_DIFFUSE );
+		float fog[4] = { GetFloatParam( info.m_nMaxFogDensityScalar, params, 1 ), 0, debugMode, 0 };
 		bool waterAlpha = opaque && pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_L4D2_WRITE_WATER_FOG_TO_DESTALPHA );
 		if ( waterAlpha )
 		{

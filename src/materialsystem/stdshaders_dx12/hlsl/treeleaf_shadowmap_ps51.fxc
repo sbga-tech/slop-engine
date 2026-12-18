@@ -7,6 +7,13 @@
 
 #define HDRTYPE HDR_TYPE_NONE
 #include "common_ps_fxc.h"
+#include "material_debug.h"
+
+cbuffer TreeLeaf_ps2x : register( b1, space1 )
+{
+	float g_LeafDebug; // @legacy ps:c0
+};
+
 
 struct PS_INPUT
 {
@@ -53,8 +60,11 @@ HALF4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	float4 baseTex = BaseTextureSampler.tex.Sample( BaseTextureSampler.smp, i.texCoord0 );
 	// Selected direct: decoded linear units, before albedo/output.
 #if 1
+	if ( g_LeafDebug != MATERIAL_DEBUG_UNLIT )
 	smd = ShadowMap_GatherDirect( smr, ShadowMap_ShadeHalfLambert( dx12In.worldNormal, dx12In.shadowResponse.x != 0 ) );
 #endif	
+	if ( g_LeafDebug == MATERIAL_DEBUG_LIGHTING ) baseTex.rgb = 128.0 / 255.0;
+	if ( g_LeafDebug == MATERIAL_DEBUG_UNLIT ) i.color = 1.0;
 	
 #if 1
 	{

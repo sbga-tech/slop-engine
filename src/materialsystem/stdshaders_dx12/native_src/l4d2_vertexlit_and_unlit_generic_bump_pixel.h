@@ -1,3 +1,4 @@
+#include "material_debug.h"
 #define DETAIL_BLEND_MODE (cComboFold[0].x)
 #define BLENDTINTBYBASEALPHA (cComboFold[0].y)
 #define WRITEWATERFOGTODESTALPHA (cComboFold[0].z)
@@ -16,7 +17,7 @@ cbuffer l4d2_vertexlit_and_unlit_generic_bump_ps2x : register( b1, space1 )
 	float4 g_EnvmapContrast; // @legacy ps:c2
 	float3 g_EnvmapSaturation; // @legacy ps:c3
 	float4 g_SelfIllumTintAndDetail; // @legacy ps:c4
-	float2 g_FogDensityAndInverseDistance; // @legacy ps:c19
+	float3 g_FogDensityAndInverseDistance; // @legacy ps:c19
 	float4 g_EyePositionAndBaseTranslucency; // @legacy ps:c20
 	float4 g_FlashlightAttenuation; // @legacy ps:c22
 	float3 g_FlashlightPosition; // @legacy ps:c23
@@ -149,6 +150,13 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	float grey = dot( environment, float3( .299, .587, .114 ) );
 	environment = lerp( grey.xxx, environment, g_EnvmapSaturation );
 #endif
+	const float debug = g_FogDensityAndInverseDistance.z;
+	if ( debug == MATERIAL_DEBUG_UNLIT )
+		diffuse = albedo;
+	else if ( debug == MATERIAL_DEBUG_LIGHTING )
+		diffuse = MATERIAL_DEBUG_GREY * lighting;
+	if ( debug != MATERIAL_DEBUG_NORMAL )
+		environment = 0.0;
 	float3 result = (diffuse + environment) * cLightScale.x;
 	float fog = min( saturate( length( g_EyePositionAndBaseTranslucency.xy - i.worldPosition.xy ) * g_FogParams.w - g_FogParams.x ),
 		g_FogParams.z * g_FogDensityAndInverseDistance.x );

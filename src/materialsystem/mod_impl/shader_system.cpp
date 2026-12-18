@@ -426,11 +426,14 @@ void DrawMaterialPasses( IMaterial &material, VertexCompressionType_t compressio
 	if ( flags & MATERIAL_VAR_FLAT )
 		api.ShadeMode( SHADER_FLAT );
 
+	// Legacy shaders cache debug texture and tint overrides alongside material variables. ReplayBeginFrame
+	// reserves the high byte for the draw's debug configuration; each modulation has its own command cache.
+	const uint32 changeID = ( passes.varChangeID & 0x00ffffffu ) | g_nDebugVarsSignature;
 	for ( CBasePerMaterialContextData *context : variant.contexts )
 	{
-		if ( context && context->m_nVarChangeID != passes.varChangeID )
+		if ( context && context->m_nVarChangeID != changeID )
 		{
-			context->m_nVarChangeID = passes.varChangeID;
+			context->m_nVarChangeID = changeID;
 			context->m_bMaterialVarsChanged = true;
 		}
 	}

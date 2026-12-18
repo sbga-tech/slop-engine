@@ -7,6 +7,7 @@
 #include "commandbuilder.h"
 #include "l4d2_phong_vs51.inc"
 #include "l4d2_phong_ps51.inc"
+#include "../native_src/material_debug.h"
 #include "tier0/memdbgon.h"
 
 void InitParamsL4D2Phong( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const char *pMaterialName,
@@ -157,6 +158,11 @@ void DrawL4D2Phong( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDy
 	CBasePerMaterialContextData **pContextDataPtr )
 {
 	bool bFlashlight = pShader->UsingFlashlight( params );
+	if ( pShaderAPI && bFlashlight && g_pConfig->nFullbright == 1 )
+	{
+		pShader->Draw( false );
+		return;
+	}
 	CL4D2PhongContext *pContext = static_cast<CL4D2PhongContext *>( *pContextDataPtr );
 	if ( !pContext )
 	{
@@ -320,18 +326,6 @@ void DrawL4D2Phong( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDy
 			params[info.m_nEnvmapTint]->GetVecValue( tint, 3 );
 			DX12SetPixelShaderConstant( PSREG_ENVMAP_TINT__SHADOW_TWEAKS, tint );
 		}
-		static ConVarRef mat_fullbright( "mat_fullbright" );
-		bool bLightingOnly = mat_fullbright.GetInt() == 2 && !IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
-		if ( bLightingOnly )
-		{
-			pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, bSelfIllum ? TEXTURE_GREY_ALPHA_ZERO : TEXTURE_GREY );
-			if ( bDetail )
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER13, TEXTURE_GREY );
-			float black[4] = { 0, 0, 0, 0 };
-			DX12SetPixelShaderConstant( PSREG_SPEC_RIM_PARAMS, black );
-			if ( !bFlashlight )
-				DX12SetPixelShaderConstant( PSREG_ENVMAP_TINT__SHADOW_TWEAKS, black );
-		}
 		float modulation[4];
 		pShader->ComputeModulationColor( modulation );
 		if ( GetIntParam( info.m_nAllowDiffuseModulation, params, 1 ) )
@@ -344,7 +338,7 @@ void DrawL4D2Phong( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDy
 		DX12SetPixelShaderConstant( PSREG_DIFFUSE_MODULATION, modulation );
 		float eye[4];
 		pShaderAPI->GetWorldSpaceCameraPosition( eye );
-		eye[3] = 0; // Native AO is absent in the PS20b program.
+		eye[3] = DX12MaterialDebugMode( IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE ) );
 		DX12SetPixelShaderConstant( PSREG_EYEPOS_SPEC_EXPONENT, eye );
 		pShader->SetAmbientCubeDynamicStateVertexShader();
 		pShaderAPI->SetPixelShaderStateAmbientLightCube( PSREG_AMBIENT_CUBE, !lights.m_bAmbientLight );

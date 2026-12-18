@@ -5,6 +5,7 @@
 #include "nekotoon_model_vs51.inc"
 #include "nekotoon_model_ps51.inc"
 #include "l4n_digits_ps51.inc"
+#include "../native_src/material_debug.h"
 #include "tier0/memdbgon.h"
 extern ConVar r_shadowmap_filter_quality;
 namespace {
@@ -328,6 +329,7 @@ BEGIN_VS_SHADER( NekoToon, "Stylized model with probe and shadow-map lighting" )
 				material.g_NekoProbeOrigin[0] = origin.x;
 				material.g_NekoProbeOrigin[1] = origin.y;
 				material.g_NekoProbeOrigin[2] = origin.z;
+				material.g_NekoProbeOrigin[3] = DX12MaterialDebugMode( IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE ) );
 				static_assert( sizeof( material ) == 14 * sizeof( material.g_NekoColor ), "contiguous NekoModelPS legacy rows" );
 				DX12SetPixelShaderConstant( kToonMaterialRegister, material.g_NekoColor,
 											sizeof( material ) / sizeof( material.g_NekoColor ) );

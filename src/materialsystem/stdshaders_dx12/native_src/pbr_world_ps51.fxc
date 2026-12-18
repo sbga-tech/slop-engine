@@ -270,7 +270,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 			planeWeights /= max( planeWeights.x + planeWeights.y + planeWeights.z, 1e-4 );
 		}
 	}
-	if ( int( g_L4D2World.x + 0.5 ) == 10 && hasBump )
+	if ( int( g_L4D2World.x + 0.5 ) == 10 && hasBump && PBR_DEBUG_MODE != MATERIAL_DEBUG_LIGHTING )
 		planeWeights *= 2.0 * detail.rgb;
 
 	// A plane with weight exactly zero contributes exactly zero (its RGB is finite), so its fetch is skipped;
@@ -381,6 +381,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #endif
 	float3 baseColor = base.rgb * modColor;
 	PBRSurface s = PBR_MakeSurface( flatDiffuse ? vertexNormal : N, V, i.tangentS, baseColor, surface.x, surface.y, surface.z, specularF0, thickness, 0 );
+	PBR_DebugAlbedo( s, baseColor );
 	// Reflections, projected lights and the G-buffer use the normal map even when the diffuse is flat.
 	PBRSurface sBump = s;
 	sBump.N = N;
@@ -412,13 +413,17 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	coverage.color.a = alpha;
 	return coverage;
 #else
+#if !defined( PBR_DEFERRED )
+	[branch] if ( PBR_DEBUG_MODE == MATERIAL_DEBUG_UNLIT )
+		return PBR_Unlit( sBump, baseColor, alpha, P, i.toEye, i.worldPos_projPosZ.w, i.fog );
+#endif
 
 	// Baked lightmap diffuse; backlight reuses the front value (a lightmap holds no back-facing term).
 	float3 result = s.diffuseColor * s.ao * lightmap * ( ( 1.0 - s.back ) + s.backlightTint * s.back );
 #if defined( PBR_DEFERRED )
 	// The merged baked-light highlight (4.4) from the planes the diffuse fetch already read. Not in lean.
 #if !defined( PBR_LEAN )
-	[branch] if ( hasBump && !flatDiffuse )
+	[branch] if ( PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL && hasBump && !flatDiffuse )
 	{
 		float3x3 bumpFrame = float3x3( i.tangentS, i.tangentT, i.worldNormal );
 		result += PBR_BakedHighlight( s, plane0, plane1, plane2,
@@ -434,8 +439,8 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #endif
 #endif
 	// Environment: the forward variant adds the response to the scene; the writer exports the radiance and the mask.
-	const bool hasEnvmap = g_Flags1.x == 1.0;
-	const bool ssrOnly = g_Flags1.x == 2.0;
+	const bool hasEnvmap = PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL && g_Flags1.x == 1.0;
+	const bool ssrOnly = PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL && g_Flags1.x == 2.0;
 	// Legacy-replacement gloss masks replace the envmap mask with white, in the response as in the radiance.
 	const float3 responseMask = glossFromMask ? float3( 1.0, 1.0, 1.0 ) : envMask;
 	float3 environment = 0.0, environmentResponse = 0.0;
@@ -513,7 +518,9 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	result += lit.lit;
 #endif
 
-	if ( int( g_L4D2World.x + 0.5 ) == 5 )
+	if ( PBR_DEBUG_MODE == MATERIAL_DEBUG_LIGHTING )
+		emission = 0.0;
+	else if ( int( g_L4D2World.x + 0.5 ) == 5 )
 		result += g_PbrDetail.w * detail.rgb;
 	else if ( int( g_L4D2World.x + 0.5 ) == 6 )
 	{

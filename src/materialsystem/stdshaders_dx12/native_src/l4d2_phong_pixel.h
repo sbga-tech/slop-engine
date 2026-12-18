@@ -1,3 +1,4 @@
+#include "material_debug.h"
 #include "l4d2_model_flashlight.hlsli"
 
 #include "common_vertexlitgeneric_dx9.h"
@@ -236,6 +237,12 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	diffuseComponent = TextureCombinePostLighting( diffuseComponent, detail, DETAIL_BLEND_MODE, g_SelfIllumTintAndDetail.w );
 #endif
 	float3 result = diffuseComponent + specularLighting * specularTint + environment;
+	if ( g_EyePosition.w == MATERIAL_DEBUG_UNLIT )
+		result = albedo;
+	else if ( g_EyePosition.w == MATERIAL_DEBUG_LIGHTING )
+		result = MATERIAL_DEBUG_GREY * diffuseLighting;
+	else if ( g_EyePosition.w == MATERIAL_DEBUG_DIFFUSE )
+		result = diffuseComponent;
 	float fog = min( saturate( length( g_EyePosition.xy - i.worldPosition.xy ) * g_FogParams.w - g_FogParams.x ), g_FogParams.z );
 	result *= cLightScale.x;
 	result = lerp( result, g_LinearFogColor.rgb, fog * fog );

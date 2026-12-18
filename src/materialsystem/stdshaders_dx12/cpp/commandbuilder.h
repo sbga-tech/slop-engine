@@ -268,7 +268,7 @@ public:
 
 	FORCEINLINE void SetEnvMapTintPixelShaderDynamicState( int pixelReg, int tintVar )
 	{
-		if( g_pConfig->bShowSpecular && my_mat_fullbright.GetInt() != 2 )
+		if ( g_pConfig->UseSpecular() && g_pConfig->bShowSpecular && !my_mat_fullbright.GetInt() )
 		{
 			SetPixelShaderConstant( pixelReg, Param( tintVar)->GetVecValue() );
 		}
@@ -280,7 +280,7 @@ public:
 
 	FORCEINLINE void SetEnvMapTintPixelShaderDynamicStateGammaToLinear( int pixelReg, int tintVar, float flAlphaValue = 1.0 )
 	{
-		if( ( tintVar != -1 ) && g_pConfig->bShowSpecular && my_mat_fullbright.GetInt() != 2 )
+		if ( tintVar != -1 && g_pConfig->UseSpecular() && g_pConfig->bShowSpecular && !my_mat_fullbright.GetInt() )
 		{
 			float color[4];
 			color[3] = flAlphaValue;

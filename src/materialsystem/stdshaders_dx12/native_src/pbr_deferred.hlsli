@@ -11,6 +11,7 @@
 #ifndef PBR_DEFERRED_HLSLI
 #define PBR_DEFERRED_HLSLI
 #include "pbr_attributes.hlsli"
+#define PBR_DEBUG_MODE g_SubsurfaceTint.w
 #include "pbr_light_loop.hlsli"
 #include "pbr_fog.hlsli"
 
@@ -25,7 +26,7 @@ Texture2D<float4> gReflectionMask : register( t5 );
 Texture2D<float4> gReceiver : register( t6 );
 
 // The kernel reads no material: its constants reuse PBRMaterialPS registers c6..c12 (DX12_PBRDeferred.cpp).
-// cDeferredControl = c12: x debug mode (0 off, 1 light counts), y skips the sun's sampling, z the local charts'.
+// c12: x light counts, y skips sun shadow sampling, z skips local charts, w material debug mode.
 #define cDeferredClipToRelative float4x4( g_Parallax0, g_Parallax1, g_Parallax2, g_EnvmapOrigin )
 #define cDeferredViewport g_EmissionTint
 #define cDeferredEye g_Options

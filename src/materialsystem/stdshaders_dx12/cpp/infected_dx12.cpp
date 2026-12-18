@@ -5,6 +5,7 @@
 #include "infected_vs51.inc"
 #include "infected_ps51.inc"
 
+#include "../native_src/material_debug.h"
 #include "tier0/memdbgon.h"
 
 BEGIN_VS_SHADER( Infected_DX9, "L4D2 infected" )
@@ -210,6 +211,11 @@ BEGIN_VS_SHADER( Infected_DX9, "L4D2 infected" )
 	void DrawInfected( IMaterialVar **params, IShaderDynamicAPI *pShaderAPI, IShaderShadow *pShaderShadow, VertexCompressionType_t vertexCompression, bool bFlashlight, bool bShadowmapReceiver )
 	{
 		g_DX12Constants.shadowmapPassAdmitted = true;
+		if ( pShaderAPI && bFlashlight && g_pConfig->nFullbright == 1 )
+		{
+			Draw( false );
+			return;
+		}
 		const bool bDepthOnly = params[RTTSHADOWBUILD]->GetIntValue() != 0;
 		bShadowmapReceiver = bShadowmapReceiver && !bFlashlight && !bDepthOnly;
 		const bool bNoVariation = params[DISABLEVARIATION]->GetIntValue() != 0 && !bDepthOnly;
@@ -356,7 +362,7 @@ BEGIN_VS_SHADER( Infected_DX9, "L4D2 infected" )
 				pShaderAPI->CommitPixelShaderLighting( 20 );
 			float vEye[4];
 			pShaderAPI->GetWorldSpaceCameraPosition( vEye );
-			vEye[3] = 0.0f;
+			vEye[3] = DX12MaterialDebugMode( IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE ) );
 			DX12SetPixelShaderConstant( 11, vEye );
 			// Retail's VS c12 is the view direction; the SDK uses that register
 			// for a projection-Z row which this shader does not consume.

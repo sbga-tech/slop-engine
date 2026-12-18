@@ -496,13 +496,17 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #if EYE
 	const float3 eyeFresnel = PBR_EyeCoat( s, baseColor );
 #endif
+	PBR_DebugAlbedo( s, baseColor );
 
 #if ENHANCED && !PBR_DEPTH_PREPASS
 	// The probe grid is decoded once per 2x2 quad (Probe_DecodeQuad): its quad operations need every lane of the quad
 	// alive, so it runs here, in uniform control flow before the wound clip and the alpha-test kill.
 	ProbeSH probe;
 	bool probeBrickResident;
-	const bool probeDecoded = Probe_DecodeQuad( P, vertexNormal, i.toEye, ( uint( i.svPos.x ) & 1u ) | ( ( uint( i.svPos.y ) & 1u ) << 1u ), probe, probeBrickResident );
+	bool probeDecoded = false;
+	[branch] if ( PBR_DEBUG_MODE != MATERIAL_DEBUG_UNLIT )
+		probeDecoded = Probe_DecodeQuad( P, vertexNormal, i.toEye,
+			( uint( i.svPos.x ) & 1u ) | ( ( uint( i.svPos.y ) & 1u ) << 1u ), probe, probeBrickResident );
 #endif
 	float alpha = g_BaseTint.a * vertexColor.a;
 #if INFECTED
@@ -548,6 +552,10 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	coverage.color.a = alpha;
 	return coverage;
 #else
+#if !defined( PBR_DEFERRED )
+	[branch] if ( PBR_DEBUG_MODE == MATERIAL_DEBUG_UNLIT )
+		return PBR_Unlit( s, baseColor, alpha, P, i.toEye, projPosZ, i.fog );
+#endif
 
 	// A loaded brick with no admissible corner, even after Probe_DecodeQuad's retry toward the eye, is not missing probe
 	// data: its visibility/validity rejected this sample. Do not replace that occlusion with the engine ambient cube or
@@ -607,7 +615,8 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	{
 		float3 highlightL;
 		float highlightQ;
-		[branch] if ( probeDecoded && PBR_BakedHighlightSHDirection( probe.dc, probe.band[2], probe.band[0], probe.band[1],
+		[branch] if ( PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL && probeDecoded &&
+			PBR_BakedHighlightSHDirection( probe.dc, probe.band[2], probe.band[0], probe.band[1],
 			highlightL, highlightQ ) )
 			result += PBR_BakedHighlightLobe( s, highlightL, Probe_Irradiance( probe, highlightL ), highlightQ );
 	}
@@ -616,7 +625,9 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	float sunNms = PBR_SunNMSVisibility( BumpTexture, BumpSampler, nmsInput, s.N, receiver.vertexNormalWS,
 		receiver.bakedSunDilated, s.angular != 0 || s.back != 0.0, -cSunTravel.xyz );
 #endif
-	if ( int( g_L4D2World.x + 0.5 ) == 5 )
+	if ( PBR_DEBUG_MODE == MATERIAL_DEBUG_LIGHTING )
+		emission = 0.0;
+	else if ( int( g_L4D2World.x + 0.5 ) == 5 )
 		result += g_PbrDetail.w * detail.rgb;
 	else if ( int( g_L4D2World.x + 0.5 ) == 6 )
 	{
@@ -626,7 +637,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		result += saturate( fMult * detail.rgb + fAdd );
 	}
 	// Environment: the forward variant adds the response to the scene; the writer exports the radiance and the mask.
-	const bool hasEnvmap = g_Flags1.x != 0.0;
+	const bool hasEnvmap = PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL && g_Flags1.x != 0.0;
 	// On native maps a separate VertexLitGeneric mask is RGB reflection strength, not gloss.
 	const float3 responseMask = glossFromMask && !maskedCube ? float3( 1.0, 1.0, 1.0 ) : envMask;
 	float3 environment = 0.0, environmentResponse = 0.0;
@@ -649,7 +660,8 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #endif
 	float3 environmentRadiance = 0.0;
 #if EYE
-	environmentRadiance = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, s, P );
+	if ( PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL )
+		environmentRadiance = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, s, P );
 #else
 	if ( hasEnvmap )
 	{
@@ -711,7 +723,8 @@ PBR_PSOut main( DX12_PS_INPUT i )
 				factor = 2.0 * LightWarpTexture.SampleLevel( LightWarpSampler, float2( ramp, 0.5 ), 0 ).rgb;
 			}
 #endif
-			float specular = diffuse * pow( saturate( dot( reflection, direction ) ), localExponent );
+			float specular = PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL ?
+				diffuse * pow( saturate( dot( reflection, direction ) ), localExponent ) : 0.0;
 			float3 lightColor = PBR_LightColor( light ) * i.lightAtten[light];
 			result += lightColor * ( baseColor * factor + localSpecular * specular );
 		}

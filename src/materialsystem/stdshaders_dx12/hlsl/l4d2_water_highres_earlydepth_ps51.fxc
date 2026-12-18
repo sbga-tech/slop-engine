@@ -908,7 +908,7 @@ cbuffer DX12GameRegistersPS : register( b4, space1 )
 #define g_WaterFogParams gameRegisters[7]
 #define g_Time gameRegisters[8]
 #define g_FlashlightTint gameRegisters[10].xyz
-#define g_EyePos gameRegisters[11].xyz
+#define g_EyePos gameRegisters[11]
 #define g_PixelFogParams gameRegisters[12]
 #define g_FlowParams1 gameRegisters[13]
 #define g_FlowParams2 gameRegisters[14].xyz
@@ -920,6 +920,9 @@ cbuffer DX12GameRegistersPS : register( b4, space1 )
 #define g_InvViewportTransform gameRegisters[24]
 #define cFlashlightColor gameRegisters[28]
 #define cFlashlightScreenScale gameRegisters[31]
+
+
+#include "material_debug.h"
 
 
 struct PS_INPUT

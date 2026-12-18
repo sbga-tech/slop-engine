@@ -9,6 +9,7 @@
 //=============================================================================//
 
 #include "BaseVSShaderDX12.h"
+#include "../native_src/material_debug.h"
 #include "lightmappedgeneric_dx9_helper.h"
 
 #include "treeleaf_ps51.inc"
@@ -74,6 +75,8 @@ BEGIN_VS_SHADER_FLAGS( TreeLeaf, "Help for TreeLeaf", SHADER_NOT_EDITABLE )
 		DYNAMIC_STATE
 		{
 			BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
+			const float debug[4] = { DX12MaterialDebugMode( IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE ) ) };
+			DX12SetPixelShaderConstant( 0, debug );
 
 			// We need the view matrix
 			LoadViewMatrixIntoVertexShaderConstant( VERTEX_SHADER_VIEWMODEL );

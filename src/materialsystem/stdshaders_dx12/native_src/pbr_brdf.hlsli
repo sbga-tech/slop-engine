@@ -8,6 +8,11 @@
 #include "pbr_oct.hlsli"
 #include "pbr_outputs.hlsli"
 #include "pbr_attributes.hlsli"
+#include "material_debug.h"
+
+#ifndef PBR_DEBUG_MODE
+#define PBR_DEBUG_MODE g_PbrNMS.w
+#endif
 
 static const float PBR_MIN_ROUGHNESS = 0.045;
 // Largest specular lobe value handed to the FP16 scene target: near-mirror materials under a sun
@@ -174,6 +179,19 @@ PBRSurface PBR_MakeSurface( float3 N, float3 V, float3 T, float3 baseColor, floa
 // Diffuse angular factor (float3: subsurface tint). front is the surface's own basis (Lambert or squared
 // half-Lambert); subsurface softens it toward the squared half-Lambert and tints it, backlight adds the
 // back-facing cosine.
+// Lighting only uses an uncoloured diffuse receiver even on metals. Keep its normal and light transport.
+void PBR_DebugAlbedo( inout PBRSurface s, inout float3 baseColor )
+{
+	if ( PBR_DEBUG_MODE == MATERIAL_DEBUG_LIGHTING )
+	{
+		baseColor = MATERIAL_DEBUG_GREY;
+		s.diffuseColor = baseColor;
+		s.diffuseShare = 1.0;
+		s.F0 = 0.0;
+		s.ao = 1.0;
+	}
+}
+
 float3 PBR_DiffuseAngular( PBRSurface s, float NdotL )
 {
 	float soft = saturate( NdotL * 0.5 + 0.5 );
@@ -215,6 +233,9 @@ float3 PBR_DiffuseBurley( PBRSurface s, float3 L )
 // D * Vis * F * N.L, GGX with height-correlated Smith; Burley anisotropic D and Vis when anisotropy != 0.
 float3 PBR_Specular( PBRSurface s, float3 L )
 {
+	// F0 = 0 alone would leave the grazing Fresnel lobe on every direct and baked light.
+	if ( PBR_DEBUG_MODE != MATERIAL_DEBUG_NORMAL )
+		return 0.0;
 	float NdotL = dot( s.N, L );
 	float3 result = 0.0;
 	[branch] if ( NdotL > 0.0 )
@@ -440,5 +461,17 @@ PBR_PSOut PBR_Output( float4 color, PBRSurface s, float3 baseColor, float3 envir
 #endif
 	return o;
 }
+
+#if !defined( PBR_DEFERRED ) && !defined( PBR_DEFERRED_HLSLI ) && PBR_RTV_MASK && !PBR_DEPTH_PREPASS
+// Fullbright bypasses the deferred bracket. Retain normal fog, exposure and water depth alpha.
+PBR_PSOut PBR_Unlit( PBRSurface s, float3 albedo, float alpha, float3 P, float3 toEye, float projZ, float fog )
+{
+	if ( g_SpecularColor.w > 0.0 )
+		alpha = saturate( ( cPixelFogParams.y - P.z - 2.0 ) * g_SpecularColor.w );
+	float factor = CalcPixelFogFactor( PIXELFOGTYPE, cPixelFogParams, P + toEye, P, projZ );
+	float4 color = DX12FinishPixel( FinalOutput( float4( albedo, alpha ), factor, PIXELFOGTYPE, TONEMAP_SCALE_LINEAR ), fog );
+	return PBR_Output( color, s, albedo, 0.0, 0.0, (PBRReceiverAttributes)0 );
+}
+#endif
 
 #endif

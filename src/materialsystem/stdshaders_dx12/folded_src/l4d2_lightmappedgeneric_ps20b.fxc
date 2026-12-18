@@ -25,6 +25,7 @@
 // FOLD: "WRITEWATERFOGTODESTALPHA" "0..1" DYNAMIC
 // FOLD: "WRITE_DEPTH_TO_DESTALPHA" "0..1" DYNAMIC
 
+#include "material_debug.h"
 #include "l4d2_lightmappedgeneric_fxc.h"
 
 const float3 g_EnvmapTint : register( c0 );
@@ -34,7 +35,7 @@ const float3 g_EnvmapSaturation : register( c3 );
 const float4 g_Fresnel : register( c4 );
 const float3 g_SelfIllumTint : register( c7 );
 const float4 g_DetailTintAndBlend : register( c8 );
-const float3 g_EyePos : register( c10 );
+const float4 g_EyePos : register( c10 );
 const float4 g_FogParams : register( c11 );
 const float4 g_TintTimesLightmapScale : register( c12 );
 const float g_WaterFogReciprocalRange : register( c22 );
@@ -256,7 +257,7 @@ else
 		color = TextureCombinePostLighting( color, detail, DETAIL_BLEND_MODE, g_DetailTintAndBlend.a );
 	if ( CUBEMAP )
 {
-			float3 eye = g_EyePos - i.world.xyz;
+			float3 eye = g_EyePos.xyz - i.world.xyz;
 			float3 reflection = 2 * worldNormal * dot( worldNormal, eye ) - eye * dot( worldNormal, worldNormal );
 			float3 environment = texCUBE( EnvmapSampler, reflection ).rgb * ENV_MAP_SCALE;
 			environment *= specularMask;
@@ -285,6 +286,10 @@ else
 		}
 			color += environment;
 	}
+		if ( g_EyePos.w == MATERIAL_DEBUG_UNLIT )
+			color = albedo.rgb * ( g_TintTimesLightmapScale.rgb / g_TintTimesLightmapScale.a );
+		else if ( g_EyePos.w == MATERIAL_DEBUG_LIGHTING )
+			color = MATERIAL_DEBUG_GREY * lightmap;
 #if SEAMLESS
 		float fog = i.base.w;
 #else
@@ -292,7 +297,7 @@ else
 #endif
 	if ( PIXELFOG )
 {
-			fog = L4D2WorldFog( g_EyePos, i.world.xyz, g_FogParams );
+			fog = L4D2WorldFog( g_EyePos.xyz, i.world.xyz, g_FogParams );
 	}
 	if ( WRITEWATERFOGTODESTALPHA )
 {

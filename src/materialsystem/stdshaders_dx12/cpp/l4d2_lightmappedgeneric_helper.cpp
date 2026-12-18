@@ -7,6 +7,7 @@
 #include "l4d2_lightmappedgeneric_ps51.inc"
 #include "l4d2_lightmappedgeneric_flashlight_vs51.inc"
 #include "l4d2_lightmappedgeneric_flashlight_ps51.inc"
+#include "../native_src/material_debug.h"
 #include "tier0/memdbgon.h"
 
 void InitParamsL4D2LightmappedGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **params,
@@ -74,8 +75,6 @@ void InitParamsL4D2LightmappedGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar 
 	{
 		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_BUMPED_LIGHTMAP );
 	}
-	if ( !g_pConfig->UseSpecular() && params[info.m_nBaseTexture]->IsDefined() )
-		params[info.m_nEnvmap]->SetUndefined();
 }
 
 static bool IsWorldDetailSRGB( int mode )
@@ -239,6 +238,11 @@ static void DrawWorldFlashlight( CBaseVSShaderDX12 *pShader, IMaterialVar **para
 	IShaderShadow *pShaderShadow, const LightmappedGeneric_DX9_Vars_t &info,
 	int bump, bool bump2, bool base2, int detailMode, bool seamless, bool blendTint, bool pixelFog )
 {
+	if ( pShaderAPI && g_pConfig->nFullbright == 1 )
+	{
+		pShader->Draw( false );
+		return;
+	}
 	bool detail = detailMode != 12;
 	int filter = g_pHardwareConfig->GetShadowFilterMode( false /* bForceLowQualityShadows */, true /* bPS30 */ );
 	if ( pShaderShadow )
@@ -357,7 +361,7 @@ static void DrawWorldFlashlight( CBaseVSShaderDX12 *pShader, IMaterialVar **para
 		DX12SetPixelShaderConstant( 31, screen );
 		float eye[4];
 		pShaderAPI->GetWorldSpaceCameraPosition( eye );
-		eye[3] = 0;
+		eye[3] = DX12MaterialDebugMode( IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE ) );
 		DX12SetPixelShaderConstant( 11, eye );
 		pShaderAPI->SetPixelShaderFogParams( 12 );
 		DECLARE_DYNAMIC_VERTEX_SHADER( l4d2_lightmappedgeneric_flashlight_vs51 );
@@ -385,7 +389,7 @@ void DrawL4D2LightmappedGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **para
 	bool envmap = params[info.m_nEnvmap]->IsTexture();
 	bool envmask = envmap && params[info.m_nEnvmapMask]->IsTexture();
 	bool baseMask = IS_FLAG_SET( MATERIAL_VAR_BASEALPHAENVMAPMASK );
-	bool normalMask = g_pConfig->UseSpecular() && IS_FLAG_SET( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK );
+	bool normalMask = IS_FLAG_SET( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK );
 	bool self = IS_FLAG_SET( MATERIAL_VAR_SELFILLUM );
 	bool detail = params[info.m_nDetail]->IsTexture();
 	bool seamless = GetFloatParam( info.m_nSeamlessMappingScale, params, 0 ) != 0;
@@ -488,12 +492,11 @@ void DrawL4D2LightmappedGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **para
 			BuildWorldCommands( pShader, params, info, context, bump, bump2, bumpMask, base2, envmap,
 				envmask, normalMask, detail, self, fancy, warp, seamless );
 		DX12ExecuteCommandBuffer( pShaderAPI, context->m_Commands.Base() );
-		static ConVarRef mat_fullbright( "mat_fullbright" );
 		if ( envmap )
 		{
 			pShader->BindTexture( SHADER_SAMPLER2, info.m_nEnvmap, info.m_nEnvmapFrame );
 			float tint[4] = { 0, 0, 0, 0 };
-			if ( g_pConfig->bShowSpecular && mat_fullbright.GetInt() != 2 )
+			if ( g_pConfig->UseSpecular() && g_pConfig->bShowSpecular )
 				params[info.m_nEnvmapTint]->GetVecValue( tint, 3 );
 			DX12SetPixelShaderConstant( 0, tint );
 		}
@@ -502,20 +505,10 @@ void DrawL4D2LightmappedGeneric( CBaseVSShaderDX12 *pShader, IMaterialVar **para
 		DX12SetVertexShaderConstant( 47, modulation );
 		float scale = pShaderAPI->GetLightMapScaleFactor();
 		float lightmapTint[4] = { modulation[0] * scale, modulation[1] * scale, modulation[2] * scale, scale };
-		if ( mat_fullbright.GetInt() == 2 )
-		{
-			lightmapTint[0] = lightmapTint[1] = lightmapTint[2] = lightmapTint[3] = 1;
-		}
 		DX12SetPixelShaderConstant( 12, lightmapTint );
-		if ( mat_fullbright.GetInt() == 2 && !IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE ) )
-		{
-			pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, self ? TEXTURE_GREY_ALPHA_ZERO : TEXTURE_GREY );
-			float black[4] = { 0, 0, 0, 0 };
-			DX12SetVertexShaderConstant( 47, black );
-		}
 		float eye[4];
 		pShaderAPI->GetWorldSpaceCameraPosition( eye );
-		eye[3] = 0;
+		eye[3] = DX12MaterialDebugMode( IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE ) );
 		DX12SetPixelShaderConstant( 10, eye );
 		bool waterAlpha = opaque && pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_L4D2_WRITE_WATER_FOG_TO_DESTALPHA );
 		bool depthAlpha = opaque && !waterAlpha && pShaderAPI->ShouldWriteDepthToDestAlpha();

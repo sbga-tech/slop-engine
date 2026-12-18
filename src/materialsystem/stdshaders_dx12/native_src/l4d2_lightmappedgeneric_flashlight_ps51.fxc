@@ -25,6 +25,7 @@
 #define L4D2_LIGHTMAPPEDGENERIC_FXC_H
 
 #include "common_ps_fxc.h"
+#include "material_debug.h"
 
 static const float3 g_L4D2BumpBasis[3] =
 {
@@ -66,7 +67,7 @@ cbuffer l4d2_lightmappedgeneric_flashlight_ps20b : register( b1, space1 )
 	float4 g_DetailTintAndBlend; // @legacy ps:c0
 	float3 g_Modulation; // @legacy ps:c1
 	float4 g_ShadowTweaks; // @legacy ps:c2
-	float3 g_EyePos; // @legacy ps:c11
+	float4 g_EyePos; // @legacy ps:c11
 	float4 g_Attenuation; // @legacy ps:c13
 	float3 g_LightOrigin; // @legacy ps:c14
 	float4 cFlashlightColor; // @legacy ps:c28
@@ -206,11 +207,11 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 #else
 	light *= g_Modulation;
 #endif
-	float3 color = base.rgb * light;
+	float3 color = ( g_EyePos.w == MATERIAL_DEBUG_LIGHTING ? MATERIAL_DEBUG_GREY : base.rgb ) * light;
 	color *= diffuse;
 	color *= attenuation;
 #if PIXELFOG
-	float fog = L4D2WorldFog( g_EyePos, i.world.xyz, g_FogParams );
+	float fog = L4D2WorldFog( g_EyePos.xyz, i.world.xyz, g_FogParams );
 #else
 	float fog = i.projected.w;
 #endif

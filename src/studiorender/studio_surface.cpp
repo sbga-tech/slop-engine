@@ -383,7 +383,7 @@ void DrawGeometry( IMatRenderContext &ctx, const CStudioPacket &draw, const CPre
 		const CPreparedVertex *pVertices = model.m_Vertices.Base() + mesh.m_Vertices.m_First;
 		const int first = strip.m_VertexRemap.m_First, count = strip.m_VertexRemap.m_Count;
 		Vector ambient[kAmbientFaces];
-		const bool softwareLight = lighting != SurfaceLight::Shader && !draw.m_State.m_Config.fullbright;
+		const bool softwareLight = lighting != SurfaceLight::Shader && draw.m_State.m_Config.fullbright != 1;
 		if ( softwareLight )
 		{
 			for ( int i = 0; i < kAmbientFaces; ++i )

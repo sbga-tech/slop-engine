@@ -12,6 +12,7 @@
 #endif
 #include "dx12_preamble.h"
 #include "common_ps_fxc.h"
+#include "material_debug.h"
 #include "projected_lighting.hlsli"
 #include "pbr_local_shadow.hlsli"
 #if ENHANCED
@@ -218,7 +219,8 @@ PBR_PSOut main( NekoPixelInput input )
 	lighting *= lerp( 1.0, ramp, lerp( 0.32, 1.0, litBand ) );
 	if ( g_NekoRim.w != 0 )
 		lighting *= lerp( 0.8, 1.0, saturate( length( input.eye ) / 28.0 ) );
-	float3 albedo = base.rgb * g_NekoColor.rgb;
+	const float debug = g_NekoProbeOrigin.w;
+	float3 albedo = debug == MATERIAL_DEBUG_LIGHTING ? MATERIAL_DEBUG_GREY : base.rgb * g_NekoColor.rgb;
 	float alpha = base.a * g_NekoColor.a * g_NekoSurface.x;
 	float3 rgb = albedo * lighting;
 #if HULL
@@ -227,11 +229,12 @@ PBR_PSOut main( NekoPixelInput input )
 	clip( ( g_NekoSurface.y != 0 ? mask.r : mask.a ) - .01 );
 	rgb = g_NekoOutline.rgb * lerp( 1, lighting, g_NekoOutline.w ) * lerp( 1, albedo, g_NekoSurface.w );
 #else
-	float edge = pow( 1 - saturate( dot( worldNormal, viewDirection ) ), g_NekoRim.y ) * g_NekoRim.x * mask2.r;
+	float edge = debug == MATERIAL_DEBUG_NORMAL ?
+		pow( 1 - saturate( dot( worldNormal, viewDirection ) ), g_NekoRim.y ) * g_NekoRim.x * mask2.r : 0;
 	// A painted silhouette needs an accent, not a second fully lit albedo.
 	const float kRimReflectance = 0.20;
 	rgb += kRimReflectance * edge * lerp( 1, albedo, g_NekoRim.z ) * lighting;
-	if ( g_NekoCap.x > 0 )
+	if ( debug == MATERIAL_DEBUG_NORMAL && g_NekoCap.x > 0 )
 	{
 		float2 uv = float2( dot( worldNormal, g_NekoRight.xyz ), -dot( worldNormal, g_NekoUp.xyz ) ) * .5 + .5;
 		float4 matcapSample = Cap.Sample( SCap, uv ) * g_NekoCapTint;
@@ -248,6 +251,10 @@ PBR_PSOut main( NekoPixelInput input )
 #if !PBR_RTV_MASK
 	DX12AlphaTest( alpha );
 #else
+	if ( debug == MATERIAL_DEBUG_UNLIT )
+		rgb = albedo;
+	else if ( debug == MATERIAL_DEBUG_LIGHTING )
+		rgb = albedo * lighting;
 	// The paint, matcap and outline are display-authored. Undo the grade in
 	// encoded space before undoing the filmic curve. Limit luminance rather
 	// than clipping RGB channels: pale hair should keep its lavender tint.

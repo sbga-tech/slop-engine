@@ -12,6 +12,7 @@
 //  - Beer-Lambert volume: exponential absorption and in-scattering toward $fogcolor along the water path.
 #ifndef WATER_PBR_HLSLI
 #define WATER_PBR_HLSLI
+#include "material_debug.h"
 #include "envmap_filter.hlsli"	// cheap water's cubemap (the generator only adds it for retail envmap lookups)
 #include "water_ssr.hlsli"
 
@@ -45,8 +46,10 @@ float WaterPBR_Alpha2( float3 N )
 ShadowMapShading WaterPBR_Shading( float3 N, float3 V, float alpha2, float eta )
 {
 	ShadowMapShading s = ShadowMap_WithGGXSpecular( ShadowMap_ShadeBumped( N, N, N, 0.0 ), N, V, alpha2, WATER_F0 );
+	s.specular = g_EyePos.w == MATERIAL_DEBUG_NORMAL;
 #if !CHEAP && !BASETEXTURE && !MULTITEXTURE
-	s.projectedTransmissionEta = eta;
+	// Transmission is diffuse: keep the shadowed beam without the glint in diffuse and lighting-only views.
+	s.projectedTransmissionEta = g_EyePos.w == MATERIAL_DEBUG_UNLIT ? 0.0 : eta;
 #endif
 	return s;
 }
@@ -54,7 +57,8 @@ ShadowMapShading WaterPBR_Shading( float3 N, float3 V, float alpha2, float eta )
 float3 WaterPBR_Scatter( ShadowMapDirect direct, float F, float tintRamp )
 {
 	// The gather accounts for transmission into the body. Apply the exit transmission toward the eye here.
-	return direct.diffuse * ( 1.0 - F ) * tintRamp * g_WaterFogColor.rgb * g_FlashlightTint;
+	float3 tint = g_EyePos.w == MATERIAL_DEBUG_LIGHTING ? MATERIAL_DEBUG_GREY : g_WaterFogColor.rgb * g_FlashlightTint;
+	return direct.diffuse * ( 1.0 - F ) * tintRamp * tint;
 }
 
 // The analytic glint of a low sun on rippled water is physically tens of times the irradiance of sunlit ground; the
@@ -146,7 +150,9 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 	if ( fromBelow ) N = -N;
 	float alpha2 = WaterPBR_Alpha2( N );
 	const float eta = fromBelow ? WATER_IOR : 1.0 / WATER_IOR;
-	float F = ShadowMap_DielectricFresnel( saturate( dot( N, V ) ), eta );
+	const float debug = g_EyePos.w;
+	const bool specular = debug == MATERIAL_DEBUG_NORMAL;
+	const float F = ShadowMap_DielectricFresnel( saturate( dot( N, V ) ), eta );
 	float3 result;
 
 #if CHEAP
@@ -157,16 +163,20 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 	fogColor = pow( fogColor, 2.2f );
 #endif
 #if FRESNEL
-	float reflectance = F;
+	float reflectance = specular ? F : 0.0;
 #else
-	float reflectance = g_ReflectTint.a;	// $nofresnel: the authored $reflectblendfactor
+	float reflectance = specular ? g_ReflectTint.a : 0.0;
 #endif
 	[branch] if ( reflectance > WATER_SSR_MIN_WEIGHT && !fromBelow && PBR_ForwardSSREnabled() )
 		reflection = Water_SSRBlend( reflection, dx12In.highresPosition, N, V, facing,
 			rcp( ENV_MAP_SCALE * LINEAR_LIGHT_SCALE ) );
 	reflection *= ENV_MAP_SCALE * g_ReflectTint.rgb;
-	ShadowMapDirect direct = ShadowMap_GatherDirect( hls, WaterPBR_Shading( N, V, alpha2, eta ) );
-	result = lerp( fogColor, reflection, reflectance ) * LINEAR_LIGHT_SCALE + WaterPBR_LimitGlint( direct.specular );
+	result = lerp( fogColor, reflection, reflectance ) * LINEAR_LIGHT_SCALE;
+	[branch] if ( specular )
+	{
+		ShadowMapDirect direct = ShadowMap_GatherDirect( hls, WaterPBR_Shading( N, V, alpha2, eta ) );
+		result += WaterPBR_LimitGlint( direct.specular );
+	}
 #else
 	float4 screenUV = i.reflectRefract / i.projected.w;
 	float2 distortion = float2( dot( g_WorldToViewWater0, normal.xyz ), dot( g_WorldToViewWater1, normal.xyz ) ) * normal.a;
@@ -187,7 +197,8 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 	float3 fogColor = g_WaterFogColor.rgb;
 #if LIGHTMAPWATERFOG
 	// The volume's in-scattered light follows the lightmap wherever the body is visible.
-	fogColor *= LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap ).rgb * LIGHT_MAP_SCALE * LINEAR_LIGHT_SCALE;
+	if ( debug != MATERIAL_DEBUG_UNLIT )
+		fogColor *= LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap ).rgb * LIGHT_MAP_SCALE * LINEAR_LIGHT_SCALE;
 #endif
 	// What the surface transmits toward the eye: without a refraction target, the opaque water body.
 	float3 transmitted = fogColor;
@@ -215,7 +226,7 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 	float3 reflected = WaterPBR_Reflection( Nr, facing, V, WaterPBR_Alpha2( Nr ), dx12In.waterClipX, dx12In.waterClipY,
 		dx12In.waterClipZ );
 #if ABOVEWATER
-	[branch] if ( F * edge > WATER_SSR_MIN_WEIGHT && !fromBelow && PBR_ForwardSSREnabled() )
+	[branch] if ( specular && F * edge > WATER_SSR_MIN_WEIGHT && !fromBelow && PBR_ForwardSSREnabled() )
 		reflected = Water_SSRBlend( reflected, dx12In.highresPosition, Nr, V, facing, 1.0 );
 #endif
 	reflected *= g_ReflectTint.rgb;
@@ -236,14 +247,21 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 	float3x3 tangentFrame = float3x3( dx12In.highresTangentS, dx12In.highresTangentT, dx12In.highresNormal );
 	ShadowMapShading shading = ShadowMap_WithGGXSpecular( ShadowMap_ShadeBumped( mul( bumpBasis[0], tangentFrame ),
 		mul( bumpBasis[1], tangentFrame ), mul( bumpBasis[2], tangentFrame ), dp / sum ), N, V, alpha2, WATER_F0 );
+	shading.specular = specular;
 	ShadowMapDirect direct = ShadowMap_GatherDirect( hls, shading );
 	// Unknown owners and neutral native fullbright pages receive no selected direct.
-	float3 lit = base.rgb * ( lighting * ( ( cHlightRoute.x && !hlr.nativeOnly ? 1 : LIGHT_MAP_SCALE ) / sum ) + direct.diffuse * hlr.valid );
+	float3 albedo = debug == MATERIAL_DEBUG_LIGHTING ? MATERIAL_DEBUG_GREY : base.rgb;
+	float3 lit = albedo * ( lighting * ( ( cHlightRoute.x && !hlr.nativeOnly ? 1 : LIGHT_MAP_SCALE ) / sum ) +
+		direct.diffuse * hlr.valid );
+	if ( debug == MATERIAL_DEBUG_UNLIT )
+		lit = albedo;
 	float coverage = base.a;
-	result = lit * ( 1.0 - F * coverage ) + ( reflected * F + WaterPBR_LimitGlint( direct.specular ) * hlr.valid ) * coverage;
+	result = specular ? lit * ( 1.0 - F * coverage ) +
+		( reflected * F + WaterPBR_LimitGlint( direct.specular ) * hlr.valid ) * coverage : lit;
 #else
 	ShadowMapDirect direct = ShadowMap_GatherDirect( hls, WaterPBR_Shading( N, V, alpha2, eta ) );
-	result = lerp( transmitted, reflected, F * edge ) + WaterPBR_LimitGlint( direct.specular ) * edge;
+	result = specular ? lerp( transmitted, reflected, F * edge ) + WaterPBR_LimitGlint( direct.specular ) * edge :
+		transmitted;
 	result += WaterPBR_Scatter( direct, F, tintRamp ) * LINEAR_LIGHT_SCALE;
 #endif
 #if REFRACT && !ABOVEWATER

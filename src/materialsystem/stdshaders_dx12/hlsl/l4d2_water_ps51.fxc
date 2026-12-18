@@ -905,7 +905,7 @@ cbuffer DX12GameRegistersPS : register( b4, space1 )
 #define g_WaterFogParams gameRegisters[7]
 #define g_Time gameRegisters[8]
 #define g_FlashlightTint gameRegisters[10].xyz
-#define g_EyePos gameRegisters[11].xyz
+#define g_EyePos gameRegisters[11]
 #define g_PixelFogParams gameRegisters[12]
 #define g_FlowParams1 gameRegisters[13]
 #define g_FlowParams2 gameRegisters[14].xyz
@@ -917,6 +917,9 @@ cbuffer DX12GameRegistersPS : register( b4, space1 )
 #define g_InvViewportTransform gameRegisters[24]
 #define cFlashlightColor gameRegisters[28]
 #define cFlashlightScreenScale gameRegisters[31]
+
+
+#include "material_debug.h"
 
 
 struct PS_INPUT
@@ -1147,6 +1150,7 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 #else
 	float fresnel = g_ReflectTint.a;
 #endif
+	if ( g_EyePos.w != MATERIAL_DEBUG_NORMAL ) fresnel = 0;
 	result = lerp( fogColor, reflection, fresnel ) * gameRegisters[30].x;
 #else
 	float4 screenUV = i.reflectRefract / i.projected.w;
@@ -1190,6 +1194,7 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	float fresnel = 1.0f - saturate( dot( normalize( i.eye ), normal.xyz ) );
 	fresnel *= fresnel;
 	fresnel *= fresnel;
+	if ( g_EyePos.w != MATERIAL_DEBUG_NORMAL ) fresnel = 0;
 #if REFRACT
 #if !BASETEXTURE
 	fresnel *= saturate( (depth - 0.05f) * 20.0f );
@@ -1203,7 +1208,9 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	dp *= dp;
 	float3 lighting = LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap12.xy ).rgb * dp.x +
 		LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap12.wz ).rgb * dp.y + LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap3 ).rgb * dp.z;
+	if ( g_EyePos.w == MATERIAL_DEBUG_LIGHTING ) base.rgb = MATERIAL_DEBUG_GREY;
 	result = base.rgb * lighting * (gameRegisters[30].y / dot( dp, float3( 1, 1, 1 ) )) + reflection * fresnel * base.a;
+	if ( g_EyePos.w == MATERIAL_DEBUG_UNLIT ) result = base.rgb;
 #else
 	result = lerp( g_WaterFogColor.rgb, reflection, fresnel );
 #endif

@@ -9,6 +9,7 @@
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
+#include "materialsystem/materialsystem_config.h"
 #include "materialsystem/itexture.h"
 #include "../../materialsystem/mod_impl/imatgpu_dx12.h"
 #include "../../materialsystem/stdshaders_dx12/cpp/ssr_material_dx12.h"
@@ -438,7 +439,10 @@ void SSRDX12_LevelShutdown()
 
 bool SSRDX12_Enabled()
 {
-	return s_Ready && r_ssr.GetBool() && !ScreenSpaceDX12_ContactDebug();
+	if ( !s_Ready || !r_ssr.GetBool() || ScreenSpaceDX12_ContactDebug() )
+		return false;
+	const MaterialSystem_Config_t &config = s_Materials->GetCurrentConfigForVideoCard();
+	return config.UseSpecular() && config.nFullbright != 1 && config.nFullbright != 2;
 }
 
 bool SSRDX12_WaterEnabled()

@@ -140,7 +140,8 @@ def validate_fold_includes(text, path, names, seen=None, check_skips=True):
             include_path = os.path.join(gc.DST, common)
         else:
             candidates = [os.path.join(SRC, name), os.path.join(gc.DST, name),
-                          os.path.join(_DX12, 'native_src', name)]
+                          os.path.join(_DX12, 'native_src', name),
+                          os.path.join(_DX12, '..', '..', 'public', 'shaderapi', name)]
             include_path = next((candidate for candidate in candidates if os.path.isfile(candidate)), candidates[0])
             if not os.path.isfile(include_path):
                 line_number = text.count('\n', 0, m.start()) + 1
@@ -177,7 +178,9 @@ def inline_includes(text, seen=None):
         name = m.group(1)
         if name.lower() in COMMON_INCLUDES or name.lower().endswith('.inc'): return m.group(0)
         path = os.path.join(SRC, name)
-        if not os.path.exists(path): raise RuntimeError('missing include ' + name)
+        if not os.path.exists(path):
+            if os.path.isfile(os.path.join(_DX12, 'native_src', name)): return m.group(0)
+            raise RuntimeError('missing include ' + name)
         if name.lower() in seen: return f'// {name} already inlined\n'
         seen.add(name.lower())
         body = open(path, encoding='latin-1').read()
@@ -851,6 +854,27 @@ def legacy_reference(source):
 # Source-level fixes applied to the legacy text before translation, for constructs the mechanical rules cannot
 # express. Each entry must apply exactly once.
 PATCHES = {
+    # Keep the texture alpha for coverage, including the selected-direct TreeLeaf variant below.
+    'TreeLeaf_ps2x.fxc': [
+        ('#include "common_ps_fxc.h"', '#include "common_ps_fxc.h"\n#include "material_debug.h"\n'
+         'const float g_LeafDebug : register( c0 );'),
+        ('return FinalOutput( baseTex',
+         'if ( g_LeafDebug == MATERIAL_DEBUG_LIGHTING ) baseTex.rgb = 128.0 / 255.0;\n'
+         '\tif ( g_LeafDebug == MATERIAL_DEBUG_UNLIT ) i.color = 1.0;\n\treturn FinalOutput( baseTex'),
+    ],
+    # Native water uses c11.w to disable reflection without darkening the transmitted scene.
+    'l4d2_water_ps20b.fxc': [
+        ('const float3 g_EyePos : register( c11 );', '#include "material_debug.h"\nconst float4 g_EyePos : register( c11 );'),
+        ('result = lerp( fogColor, reflection, fresnel )',
+         'if ( g_EyePos.w != MATERIAL_DEBUG_NORMAL ) fresnel = 0;\n\tresult = lerp( fogColor, reflection, fresnel )'),
+        ('fresnel *= fresnel;\n\tfresnel *= fresnel;',
+         'fresnel *= fresnel;\n\tfresnel *= fresnel;\n\tif ( g_EyePos.w != MATERIAL_DEBUG_NORMAL ) fresnel = 0;'),
+        ('result = base.rgb * lighting *',
+         'if ( g_EyePos.w == MATERIAL_DEBUG_LIGHTING ) base.rgb = MATERIAL_DEBUG_GREY;\n'
+         '\tresult = base.rgb * lighting *'),
+        (' + reflection * fresnel * base.a;', ' + reflection * fresnel * base.a;\n'
+         '\tif ( g_EyePos.w == MATERIAL_DEBUG_UNLIT ) result = base.rgb;'),
+    ],
     # The shipped VCS (D3DX9 5.04) compiled the per-component `s_rgb < 0` select as one scalar select on s_rgb.r
     # (`cmp r1.w, r2.x, c7.z, c7.w`, both color_projection_ps20.vcs and _ps20b.vcs); DX9 rendered that, so the native
     # source reproduces it.
@@ -1193,7 +1217,8 @@ def shadow_pixel_joins(text, logical, folded_names=frozenset()):
     elif logical == 'treeleaf_ps20b':
         # Only the feature return gains diffuse (in shadow_pixel_entry); preserve its #else expression.
         join('float4 baseTex = tex2D( BaseTextureSampler, i.texCoord0 );',
-             'smd = ShadowMap_GatherDirect( smr, ShadowMap_ShadeHalfLambert( dx12In.worldNormal, dx12In.shadowResponse.x != 0 ) );')
+             'if ( g_LeafDebug != MATERIAL_DEBUG_UNLIT )\n'
+             '\tsmd = ShadowMap_GatherDirect( smr, ShadowMap_ShadeHalfLambert( dx12In.worldNormal, dx12In.shadowResponse.x != 0 ) );')
     elif logical == 'cable_ps20b':
         text = shadow_replace(text, 'resultColor.xyz = lightDirDotNormalMap * ( textureColor.rgb * i.directionalLightColor.rgb );',
             'smd = ShadowMap_GatherDirect( smr, ShadowMap_ShadeHalfLambert( normalize( mul( vNormalMapDir, float3x3( dx12In.shadowTangentS, dx12In.shadowTangentT, dx12In.worldNormal ) ) ), true ) );\n'

@@ -19,6 +19,8 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 	const float3 V = normalize( i.eye );
 	// Stock Water consumes the live PS2b registers, not the canonical engine HDR block.
 	const float3 lightScale = gameRegisters[30].xyz;
+	const float debug = g_EyePos.w;
+	const bool specular = debug == MATERIAL_DEBUG_NORMAL;
 	const bool fromBelow = dot( V, up ) < 0.0;
 	const float3 facing = fromBelow ? -up : up;
 	const float eta = fromBelow ? WATER_IOR : 1.0 / WATER_IOR;
@@ -46,8 +48,10 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 	const float fresnel2 = fresnel * fresnel;
 	fresnel *= fresnel2 * fresnel2;
 #else
-	const float fresnel = g_ReflectTint.a;
+	float fresnel = g_ReflectTint.a;
 #endif
+	if ( !specular )
+		fresnel = 0.0;
 	[branch] if ( fresnel > WATER_SSR_MIN_WEIGHT && PBR_ForwardSSREnabled() && dot( V, up ) > 0.0 )
 		reflection = Water_SSRBlend( reflection, i.world, normalize( N ), V, up, rcp( lightScale.z * lightScale.x ) );
 	reflection *= lightScale.z * g_ReflectTint.rgb;
@@ -78,7 +82,8 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 	const float3 refractedColor = lerp( refraction.rgb, refraction.rgb * g_RefractTint.rgb, tintRamp );
 	float3 fogColor = g_WaterFogColor.rgb;
 #if LIGHTMAPWATERFOG
-	fogColor *= LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap ).rgb * lightScale.y * lightScale.x;
+	if ( debug != MATERIAL_DEBUG_UNLIT )
+		fogColor *= LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap ).rgb * lightScale.y * lightScale.x;
 #endif
 	result = lerp( refractedColor, fogColor, depth );
 #else
@@ -91,7 +96,7 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 	glint *= saturate( depth * 20.0 );
 #if REFLECT
 	float3 reflection = ReflectSampler.tex.Sample( ReflectSampler.smp, warpedUV.xy ).rgb;
-	float fresnel = 1.0 - saturate( dot( V, normal.xyz ) );
+	float fresnel = specular ? 1.0 - saturate( dot( V, normal.xyz ) ) : 0.0;
 	fresnel *= fresnel;
 	fresnel *= fresnel;
 #if REFRACT && !BASETEXTURE
@@ -122,8 +127,9 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 	const float3 lighting = LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap12.xy ).rgb * weights.x +
 		LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap12.wz ).rgb * weights.y +
 		LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap3 ).rgb * weights.z;
-	result = base.rgb * lighting * ( lightScale.y / dot( weights, float3( 1.0, 1.0, 1.0 ) ) ) +
-		reflection * fresnel * base.a;
+	float3 albedo = debug == MATERIAL_DEBUG_LIGHTING ? MATERIAL_DEBUG_GREY : base.rgb;
+	result = debug == MATERIAL_DEBUG_UNLIT ? albedo :
+		albedo * lighting * ( lightScale.y / dot( weights, float3( 1.0, 1.0, 1.0 ) ) ) + reflection * fresnel * base.a;
 #else
 	result = lerp( g_WaterFogColor.rgb, reflection, fresnel );
 #endif

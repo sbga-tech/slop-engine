@@ -1,3 +1,4 @@
+#include "material_debug.h"
 #include "common_ps_fxc.h"
 
 
@@ -13,7 +14,7 @@ cbuffer infected_ps20b : register( b1, space1 )
 	float4 g_vWoundUVScaleBias1; // @legacy ps:c7
 	float4 g_vWoundUVScaleBias2; // @legacy ps:c8
 	float4 g_vUVTransform; // @legacy ps:c10
-	float3 g_vEyePos; // @legacy ps:c11
+	float4 g_vEyePos; // @legacy ps:c11
 	float4 g_FlashlightAttenuationFactors; // @legacy ps:c13
 	float3 g_FlashlightPos; // @legacy ps:c14
 	float4x4 g_FlashlightWorldToTexture; // @legacy ps:c15
@@ -276,7 +277,7 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	vAlbedo *= lerp( float3( 1.0f, 1.0f, 1.0f ), g_cBloodColor_WaterFogOORange.rgb, saturate( flWoundBlood ) );
 #endif
 
-	float3 vEyeDir = normalize( g_vEyePos - i.worldPos );
+	float3 vEyeDir = normalize( g_vEyePos.xyz - i.worldPos );
 	float3 vReflect = 2.0f * vNormal * dot( vNormal, vEyeDir ) - vEyeDir;
 	float flNDotV = saturate( dot( vNormal, vEyeDir ) );
 	float3 vSpecular = float3( 0.0f, 0.0f, 0.0f );
@@ -338,6 +339,8 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 
 	float3 vColor = vAlbedo * vDiffuse + vSpecular * flSpecularMask * g_SpecularRimParams.rgb *
 		g_FresnelSpecParams.w * InfectedFresnel( flNDotV, flSpecularMask );
+	if ( g_vEyePos.w != MATERIAL_DEBUG_NORMAL )
+		vColor = vAlbedo * vDiffuse;
 #if EYEGLOW
 #if FLASHLIGHT
 	float flEyeLighting = g_vEyeGlowFlashlightBoost.x;
@@ -346,6 +349,10 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 #endif
 	vColor += g_cEyeGlowColor.rgb * flEyeLighting * flEyeMask * pow( flNDotV, 30.0f );
 #endif
+	if ( g_vEyePos.w == MATERIAL_DEBUG_UNLIT )
+		vColor = vAlbedo;
+	else if ( g_vEyePos.w == MATERIAL_DEBUG_LIGHTING )
+		vColor = MATERIAL_DEBUG_GREY * vDiffuse;
 #if TRANSLUCENT
 	vColor *= g_DiffuseModulation.w;
 #endif

@@ -1,3 +1,4 @@
+#include "material_debug.h"
 #define DIFFUSELIGHTING (cComboFold[0].x)
 #define BASEALPHAENVMAPMASK (cComboFold[0].y)
 #define VERTEXCOLOR (cComboFold[0].z)
@@ -22,7 +23,7 @@ cbuffer l4d2_vertexlit_and_unlit_generic_ps2x : register( b1, space1 )
 	float3 g_DetailTint; // @legacy ps:c10
 	float4 g_ShaderControls; // @legacy ps:c12
 	float4 g_FresnelConstants; // @legacy ps:c13
-	float2 g_FogDensityAndInverseDistance; // @legacy ps:c19
+	float3 g_FogDensityAndInverseDistance; // @legacy ps:c19
 	float4 g_EyePositionAndBaseTranslucency; // @legacy ps:c20
 	float4 g_FlashlightAttenuation; // @legacy ps:c22
 	float3 g_FlashlightPosition; // @legacy ps:c23
@@ -212,6 +213,13 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 		environment = lerp( grey.xxx, environment, g_EnvmapSaturation.rgb );
 	}
 #endif
+	const float debug = g_FogDensityAndInverseDistance.z;
+	if ( debug == MATERIAL_DEBUG_UNLIT )
+		diffuse = albedo;
+	else if ( debug == MATERIAL_DEBUG_LIGHTING )
+		diffuse = MATERIAL_DEBUG_GREY * lighting;
+	if ( debug != MATERIAL_DEBUG_NORMAL )
+		environment = 0.0;
 	float3 result = (diffuse + environment) * cLightScale.x;
 #if PIXELFOG
 	// Target SetPixelShaderFogParams supplies +start/range.

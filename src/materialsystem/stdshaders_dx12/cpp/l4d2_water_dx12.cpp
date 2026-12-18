@@ -7,6 +7,7 @@
 #include "l4d2_water_highres_vs51.inc"
 #include "l4d2_water_highres_ps51.inc"
 
+#include "../native_src/material_debug.h"
 #include "tier0/memdbgon.h"
 
 DEFINE_FALLBACK_SHADER( Water, Water_DX9_HDR )
@@ -331,7 +332,7 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 			}
 			float eye[4];
 			pShaderAPI->GetWorldSpaceCameraPosition( eye );
-			eye[3] = 0.0f;
+			eye[3] = DX12MaterialDebugMode( IS_FLAG_SET( MATERIAL_VAR_NO_DEBUG_OVERRIDE ) );
 			DX12SetPixelShaderConstant( 11, eye );
 			pShaderAPI->SetPixelShaderFogParams( 12 );
 			if ( bCheap && params[SCROLL1]->IsDefined() )
