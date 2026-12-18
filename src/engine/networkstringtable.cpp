@@ -1262,6 +1262,9 @@ void CNetworkStringTable::ParseUpdate( bf_read &buf, int entries )
 			pUserData = tempbuf;
 		}
 
+		if ( buf.IsOverflowed() )
+			Host_Error( "Truncated string table %s at entry %d of %d\n", GetTableName(), i, entries );
+
 		// Check if we are updating an old entry or adding a new one
 		if ( entryIndex < GetNumStrings() )
 		{
@@ -1867,15 +1870,13 @@ void CNetworkStringTable::Dump( bool bShort )
 
 #ifndef SHARED_NET_STRING_TABLES
 
-static ConVar sv_temp_baseline_string_table_buffer_size( "sv_temp_baseline_string_table_buffer_size", "131072", 0, "Buffer size for writing string table baselines" );
-
 bool CNetworkStringTable::WriteBaselines( CSVCMsg_CreateStringTable_t &msg, int nAtTick )
 {
 	msg.Clear();
 
-	// allocate the temp buffer for the packet ents
-	msg.mutable_string_data()->resize( sv_temp_baseline_string_table_buffer_size.GetInt() );
-	bf_write string_data_buf( &(*msg.mutable_string_data())[0], msg.string_data().size() );
+	// A single table can exceed 128 KiB while the full sign-on still fits. Use the same limit as updates.
+	msg.mutable_string_data()->resize( NET_MAX_PAYLOAD );
+	bf_write string_data_buf( &(*msg.mutable_string_data())[0], NET_MAX_PAYLOAD );
 
 	msg.set_flags( m_nFlags );
 	msg.set_name( GetTableName() );
@@ -1887,6 +1888,8 @@ bool CNetworkStringTable::WriteBaselines( CSVCMsg_CreateStringTable_t &msg, int 
 
 	// tick = -1 ensures that all entries are updated = baseline
 	int entries = WriteUpdateAtTick( NULL, string_data_buf, nAtTick, -1 ); // nAtTick is INT_MAX to send the very latest version of the string
+	if ( string_data_buf.IsOverflowed() )
+		Host_Error( "String table baseline %s (%d entries) exceeds %d bytes\n", GetTableName(), entries, NET_MAX_PAYLOAD );
 
 	// resize the buffer to the actual byte size
 	msg.mutable_string_data()->resize( Bits2Bytes( string_data_buf.GetNumBitsWritten() ) );
