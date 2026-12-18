@@ -286,9 +286,7 @@ PRECACHE_REGISTER_BEGIN( GLOBAL, PrecacheImpacts )
 			PRECACHE_INDEX( PARTICLE_SYSTEM, s_pImpactEffect2[i].m_pNameNoFlecks, s_pImpactEffect2Index[i][1] );
 		}
 	}
-	int nTempHandle = 0;
-	PRECACHE_INDEX( GAMESOUND, "Physics.WaterSplash", nTempHandle );
-	g_WaterSplashHandle = (short)nTempHandle;
+	PRECACHE_INDEX( GAMESOUND, "Physics.WaterSplash", g_WaterSplashHandle );
 	PRECACHE_INDEX( PARTICLE_SYSTEM, "impact_water", g_ImpactWaterParticleIndex );
 PRECACHE_REGISTER_END()
 

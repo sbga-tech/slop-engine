@@ -1850,7 +1850,9 @@ HSOUNDSCRIPTHANDLE CBaseEntity::PrecacheScriptSound( const char *soundname )
 #if !defined( CLIENT_DLL )
 	return g_SoundEmitterSystem.PrecacheScriptSound( soundname );
 #else
-	return soundemitterbase->GetSoundIndex( soundname );
+	// Both DLLs cache handles in the same physics surfaces. GetParametersForSoundEx expects hashes.
+	const HSOUNDSCRIPTHASH hash = soundemitterbase->HashSoundName( soundname );
+	return soundemitterbase->IsValidHash( hash ) ? hash : SOUNDEMITTER_INVALID_HANDLE;
 #endif
 }
 
