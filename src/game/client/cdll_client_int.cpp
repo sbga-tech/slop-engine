@@ -2056,11 +2056,7 @@ void OnCPULevelChanged( IConVar *var, const char *pOldValue, float flOldValue )
 	ConfigureCurrentSystemLevel();
 }
 
-#if defined( DX_TO_GL_ABSTRACTION )
-	static ConVar cpu_level( "cpu_level", "3", 0, "CPU Level - Default: High", OnCPULevelChanged );
-#else
-	static ConVar cpu_level( "cpu_level", "2", 0, "CPU Level - Default: High", OnCPULevelChanged );
-#endif
+static ConVar cpu_level( "cpu_level", "2", FCVAR_DEVELOPMENTONLY, "CPU Level - Default: High", OnCPULevelChanged );
 
 CPULevel_t GetCPULevel()
 {
@@ -2087,7 +2083,7 @@ void OnGPULevelChanged( IConVar *var, const char *pOldValue, float flOldValue )
 	ConfigureCurrentSystemLevel();
 }
 
-static ConVar gpu_level( "gpu_level", "3", 0, "GPU Level - Default: High", OnGPULevelChanged );
+static ConVar gpu_level( "gpu_level", "3", FCVAR_DEVELOPMENTONLY, "GPU Level - Default: Very High", OnGPULevelChanged );
 GPULevel_t GetGPULevel()
 {
 	if ( IsX360() )

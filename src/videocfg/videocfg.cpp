@@ -66,8 +66,6 @@ struct RatioToAspectMode_t
 static VideoConfigSetting_t s_pVideoConfigSettingsWhitelist[] =
 {
 	// ConVars.
-	{ "setting.cpu_level",										true,		true,		true,	true },				
-	{ "setting.gpu_level",										true,		true,		true,	true },					
 	{ "setting.mat_antialias",									true,		true,		true,	true },				
 	{ "setting.mat_aaquality",									true,		true,		true,	true },				
 	{ "setting.mat_forceaniso",									true,		true,		true,	true },				
