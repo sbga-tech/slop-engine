@@ -608,49 +608,69 @@ void DeringProbes( ProbeBuild &b )
 			++b.deringedCount;
 }
 
-// Predict irradiance exactly as the shader does: filter DC and DC-normalized bands separately,
-// rejecting any corner whose conservative free segment stops short of the query.
-bool Interpolate( const ProbeBuild &b, const Leaf &leaf, const Vector &p, ProbeSh &out )
+// Match hardware filtering: average DC and DC-normalized bands separately.
+struct ProbeBlend
+{
+	ProbeSh value{};
+	float sum = 0;
+
+	void Add( const ProbeSh &sh, float weight )
+	{
+		sum += weight;
+		for ( int c = 0; c < 3; ++c )
+		{
+			value.e[0][c] += weight * sh.e[0][c];
+			const float w = weight / MAX( 1e-6f, sh.e[0][c] );
+			for ( int k = 1; k < 9; ++k )
+				value.e[k][c] += w * sh.e[k][c];
+		}
+	}
+
+	bool Resolve( ProbeSh &out ) const
+	{
+		if ( sum < 1e-4f )
+			return false;
+		for ( int c = 0; c < 3; ++c )
+		{
+			out.e[0][c] = value.e[0][c] / sum;
+			for ( int k = 1; k < 9; ++k )
+				out.e[k][c] = value.e[k][c] * ( out.e[0][c] / sum );
+		}
+		return true;
+	}
+};
+
+template <class Visit>
+void VisitCorners( const ProbeBuild &b, const Leaf &leaf, const Vector &p, Visit visit )
 {
 	const int x = MIN( int( p.x ), 3 ), y = MIN( int( p.y ), 3 ), z = MIN( int( p.z ), 3 );
 	const Vector f = p - Vector( float( x ), float( y ), float( z ) );
-	float sum = 0;
-	out = {};
 	for ( int i = 0; i < 8; ++i )
 	{
 		const int probe = leaf.probe[x + ( i & 1 ) + 5 * ( y + ( ( i >> 1 ) & 1 ) + 5 * ( z + ( i >> 2 ) ) )];
 		if ( b.state[probe] == PROBE_INVALID )
 			continue;
-		float weight = 1;
+		const Vector delta( f.x - ( i & 1 ), f.y - ( ( i >> 1 ) & 1 ), f.z - ( i >> 2 ) );
+		const float weight = ( 1 - fabsf( delta.x ) ) * ( 1 - fabsf( delta.y ) ) * ( 1 - fabsf( delta.z ) );
+		if ( weight > 0 )
+			visit( probe, weight, delta );
+	}
+}
+
+bool Interpolate( const ProbeBuild &b, const Leaf &leaf, const Vector &p, ProbeSh &out )
+{
+	ProbeBlend blend;
+	VisitCorners( b, leaf, p, [&]( int probe, float weight, const Vector &delta )
+	{
 		for ( int a = 0; a < 3; ++a )
 		{
-			const int high = ( i >> a ) & 1;
-			const float distance = high ? 1 - f[a] : f[a];
-			if ( distance * 15 > float( ( b.freeDistance[probe] >> ( 4 * ( 2 * a + high ) ) ) & 15 ) )
-				weight = 0;
-			weight *= 1 - distance;
+			const int side = 2 * a + ( delta[a] < 0 );
+			if ( fabsf( delta[a] ) * 15 > float( ( b.freeDistance[probe] >> ( 4 * side ) ) & 15 ) )
+				return;
 		}
-		if ( !weight )
-			continue;
-		sum += weight;
-		const ProbeSh &sh = b.sh[probe];
-		for ( int c = 0; c < 3; ++c )
-		{
-			out.e[0][c] += weight * sh.e[0][c];
-			const float w = weight / MAX( 1e-6f, sh.e[0][c] );
-			for ( int k = 1; k < 9; ++k )
-				out.e[k][c] += w * sh.e[k][c];
-		}
-	}
-	if ( sum < 1e-4f )
-		return false;
-	for ( int c = 0; c < 3; ++c )
-	{
-		out.e[0][c] /= sum;
-		for ( int k = 1; k < 9; ++k )
-			out.e[k][c] *= out.e[0][c] / sum;
-	}
-	return true;
+		blend.Add( b.sh[probe], weight );
+	} );
+	return blend.Resolve( out );
 }
 
 // Orthonormal SH: the squared coefficient difference integrates squared directional RGB error.
@@ -889,13 +909,41 @@ void DilateProbes( ProbeBuild &b )
 	}
 }
 
-// Stitch hanging nodes to the coarser face. Process coarse to fine so a shared edge sees the
-// same prediction regardless of traversal order. Never import light from a blocked corner, and
-// retain the finer probe's own conservative distances (they are measured at a different scale).
-void Stitch( ProbeBuild &b )
+// Process hanging nodes coarse to fine. A probe's axis rays cannot certify a diagonal across a roof or wall.
+// Trace each contributing segment, finishing all sources for one target in the same batch.
+bool Stitch( ProbeBuild &b )
 {
 	if ( !b.rootLevel )
-		return;
+		return true;
+	struct Tap
+	{
+		int source, target;
+		float weight;
+	};
+	CUtlVector<Tap> taps;
+	CUtlVector<ReSTIRGpuRay> rays;
+	CUtlVector<ReSTIRGpuHit> hits;
+	const auto flush = [&]()
+	{
+		if ( rays.Count() && !b.device.TraceRays( rays, RESTIR_RAY_MASK_SHADOW, hits ) )
+			return Fail( "ambient probe seam tracing failed" );
+		for ( int i = 0; i < taps.Count(); )
+		{
+			const int target = taps[i].target;
+			ProbeBlend blend;
+			do
+			{
+				if ( hits[i].t < 0 )
+					blend.Add( b.sh[taps[i].source], taps[i].weight );
+				++i;
+			} while ( i < taps.Count() && taps[i].target == target );
+			// No visible coarse sample: keep the fine probe's own measured irradiance.
+			blend.Resolve( b.sh[target] );
+		}
+		taps.RemoveAll();
+		rays.RemoveAll();
+		return true;
+	};
 	CUtlVector<int> owner;
 	owner.SetCount( int( hprobe::IndirectionCount( b.grid ) ) );
 	owner.FillWithValue( -1 );
@@ -946,11 +994,23 @@ void Stitch( ProbeBuild &b )
 			const Brick &r = b.nodes[best].brick;
 			const float step = float( 1u << largest );
 			const Vector local( ( p[0] - r.x * 4 ) / step, ( p[1] - r.y * 4 ) / step, ( p[2] - r.z * 4 ) / step );
-			ProbeSh coarse;
-			if ( Interpolate( b, b.nodes[best], local, coarse ) )
-				b.sh[i] = coarse;
+			VisitCorners( b, b.nodes[best], local, [&]( int source, float weight, const Vector & )
+			{
+				if ( weight == 1.0f )
+				{
+					b.sh[i] = b.sh[source];
+					return;
+				}
+				rays.AddToTail( MakeRay( b.positions[source], b.positions[i] - b.positions[source] ) );
+				taps.AddToTail( Tap{ source, i, weight } );
+			} );
+			if ( rays.Count() >= PROBE_CHUNK && !flush() )
+				return false;
 		}
+		if ( !flush() )
+			return false;
 	}
+	return true;
 }
 
 void EncodeProbe( const ProbeSh &sh, uint32 freeDistance, hprobe::ProbeDisk &out )
@@ -1062,7 +1122,8 @@ bool ReSTIR_BuildAmbientProbeGrid( const ReSTIROptions &options, const ReSTIRSce
 	DeringProbes( b );
 	DilateProbes( b );
 	b.probeIds.Purge();
-	Stitch( b );
+	if ( !Stitch( b ) )
+		return false;
 	if ( !FillGrid( b, out ) )
 	{
 		out.Purge();
