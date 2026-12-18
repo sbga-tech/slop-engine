@@ -1,9 +1,8 @@
 // Physically based shading for the game-owned L4D2 water (logical l4d2_water_ps20b) on enhanced DX12 maps.
 // tools/genhighres.py includes this file into the generated native twins l4d2_water_highres{,_earlydepth}_ps51
 // right before main, whose body is `return WaterPBR_Main( dx12In );`. It therefore reads the twin's generated
-// names: PS_INPUT / DX12ConvertInput / DX12_PS_INPUT, WaterNormal, the legacy samplers, the g_* game registers
-// and the inlined flashlight helper. Every legacy combo, sampler binding, register and $parameter keeps its
-// meaning; only the shading model changes:
+// names: PS_INPUT / DX12ConvertInput / DX12_PS_INPUT, WaterNormal, the legacy samplers and the g_* game registers.
+// The surface receives projectors in the same gather as other lights, not in a legacy additive pass.
 //  - world-space rippled normals (vertex tangent frame), exact dielectric Fresnel of water (IOR 1.333) including
 //    total internal reflection when the camera is below the surface;
 //  - energy conservation: what the surface reflects is not also transmitted (lerp, not add);
@@ -24,21 +23,6 @@ static const float WATER_ROUGHNESS = 0.08;
 // zero, so $fogend keeps meaning "fully opaque" while the falloff in between is exponential.
 static const float WATER_EXTINCTION = 3.0;
 
-// Unpolarized dielectric Fresnel; eta = n(incident side) / n(transmitted side). Total internal reflection is 1.
-float WaterPBR_Fresnel( float cosI, float eta )
-{
-	float sinT2 = eta * eta * saturate( 1.0 - cosI * cosI );
-	float result = 1.0;
-	[flatten] if ( sinT2 < 1.0 )
-	{
-		float cosT = sqrt( 1.0 - sinT2 );
-		float rs = ( eta * cosI - cosT ) / ( eta * cosI + cosT );
-		float rp = ( cosI - eta * cosT ) / ( cosI + eta * cosT );
-		result = 0.5 * ( rs * rs + rp * rp );
-	}
-	return result;
-}
-
 // Beer-Lambert transmittance along a water path of normalized length depth (1 at $fogend).
 float WaterPBR_Transmittance( float depth )
 {
@@ -57,10 +41,20 @@ float WaterPBR_Alpha2( float3 N )
 	return saturate( alpha * alpha + min( 2.0 * variance, 0.18 ) );
 }
 
-// Specular-only gather: a water surface has no diffuse; the volume's light is the authored fog color.
-ShadowMapShading WaterPBR_Shading( float3 N, float3 V, float alpha2 )
+// The surface has no diffuse lobe. Only the retail flashlight-capable variants scatter light inside the body.
+ShadowMapShading WaterPBR_Shading( float3 N, float3 V, float alpha2, float eta )
 {
-	return ShadowMap_WithGGXSpecular( ShadowMap_ShadeBumped( N, N, N, 0.0 ), N, V, alpha2, WATER_F0 );
+	ShadowMapShading s = ShadowMap_WithGGXSpecular( ShadowMap_ShadeBumped( N, N, N, 0.0 ), N, V, alpha2, WATER_F0 );
+#if !CHEAP && !BASETEXTURE && !MULTITEXTURE
+	s.projectedTransmissionEta = eta;
+#endif
+	return s;
+}
+
+float3 WaterPBR_Scatter( ShadowMapDirect direct, float F, float tintRamp )
+{
+	// The gather accounts for transmission into the body. Apply the exit transmission toward the eye here.
+	return direct.diffuse * ( 1.0 - F ) * tintRamp * g_WaterFogColor.rgb * g_FlashlightTint;
 }
 
 // The analytic glint of a low sun on rippled water is physically tens of times the irradiance of sunlit ground; the
@@ -75,7 +69,7 @@ float3 WaterPBR_LimitGlint( float3 specular )
 	return specular / ( 1.0 + dot( specular, luma ) / limit );
 }
 
-#if REFLECT && !FLASHLIGHT
+#if REFLECT
 // The planar reflection target holds the mirrored world as the main camera sees it, registered so that a flat
 // mirror reads the pixel's own screen position. A reflected ray R from the surface therefore reads the main
 // camera's projection of its mirror image M(R), taken at infinity: exact for the sky and distant shores, and the
@@ -135,7 +129,6 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 	float3 up = normalize( dx12In.highresNormal );
 	const bool fromBelow = dot( up, V ) < 0.0;
 	const float3 facing = fromBelow ? -up : up;	// geometric normal toward the eye
-#if !FLASHLIGHT
 #if BASETEXTURE && REFLECT && !REFRACT
 	HlightReceiver hlr = HighresLightmap_Begin( dx12In.shadowBaseLightmapUV, dx12In.shadowVertexLightmapUV );
 	ShadowMapReceiver hls = ShadowMap_BeginReceiver( dx12In.highresPosition, dx12In.highresNormal, dx12In.position.xy );
@@ -147,14 +140,13 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 	// Water is drawn after the opaque pass: the screen-space contact masks at its pixels were traced for the
 	// underwater scene behind it, and printed that geometry's contact shadows onto the surface.
 	hls.noScreenMasks = 1;
-#endif
 
 	float4 normal = WaterNormal( i );
 	float3 N = normalize( normal.x * dx12In.highresTangentS + normal.y * dx12In.highresTangentT + normal.z * up );
 	if ( fromBelow ) N = -N;
 	float alpha2 = WaterPBR_Alpha2( N );
 	const float eta = fromBelow ? WATER_IOR : 1.0 / WATER_IOR;
-	float F = WaterPBR_Fresnel( saturate( dot( N, V ) ), eta );
+	float F = ShadowMap_DielectricFresnel( saturate( dot( N, V ) ), eta );
 	float3 result;
 
 #if CHEAP
@@ -173,7 +165,7 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 		reflection = Water_SSRBlend( reflection, dx12In.highresPosition, N, V, facing,
 			rcp( ENV_MAP_SCALE * LINEAR_LIGHT_SCALE ) );
 	reflection *= ENV_MAP_SCALE * g_ReflectTint.rgb;
-	ShadowMapDirect direct = ShadowMap_GatherDirect( hls, WaterPBR_Shading( N, V, alpha2 ) );
+	ShadowMapDirect direct = ShadowMap_GatherDirect( hls, WaterPBR_Shading( N, V, alpha2, eta ) );
 	result = lerp( fogColor, reflection, reflectance ) * LINEAR_LIGHT_SCALE + WaterPBR_LimitGlint( direct.specular );
 #else
 	float4 screenUV = i.reflectRefract / i.projected.w;
@@ -218,7 +210,6 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 #endif
 #endif
 
-#if !FLASHLIGHT
 #if REFLECT
 	float3 Nr = normalize( facing * dot( N, facing ) + ( N - facing * dot( N, facing ) ) * ( WATER_SLOPE_PER_REFLECTAMOUNT * g_ReflectRefractScale.x * normal.a ) );
 	float3 reflected = WaterPBR_Reflection( Nr, facing, V, WaterPBR_Alpha2( Nr ), dx12In.waterClipX, dx12In.waterClipY,
@@ -251,40 +242,21 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 	float coverage = base.a;
 	result = lit * ( 1.0 - F * coverage ) + ( reflected * F + WaterPBR_LimitGlint( direct.specular ) * hlr.valid ) * coverage;
 #else
-	ShadowMapDirect direct = ShadowMap_GatherDirect( hls, WaterPBR_Shading( N, V, alpha2 ) );
+	ShadowMapDirect direct = ShadowMap_GatherDirect( hls, WaterPBR_Shading( N, V, alpha2, eta ) );
 	result = lerp( transmitted, reflected, F * edge ) + WaterPBR_LimitGlint( direct.specular ) * edge;
+	result += WaterPBR_Scatter( direct, F, tintRamp ) * LINEAR_LIGHT_SCALE;
 #endif
 #if REFRACT && !ABOVEWATER
 	// Seen from below, everything on the surface is behind the water between it and the eye.
 	float waterFog = saturate( ( i.projected.z - g_WaterFogParams.x ) / g_WaterFogParams.y );
 	result = lerp( fogColor, result, WaterPBR_Transmittance( waterFog ) );
 #endif
-#else
-	// Additive flashlight pass: the light refracted into the body (scattered by the authored fog color,
-	// retail's $flashlighttint scale) plus the GGX glint off the surface.
-	float2 screenPos = ( i.projected.xy / i.projected.w ) * 0.5f + 0.5f;
-	float3 flashlight = DoFlashlight( g_FlashlightPos, i.world, i.flashlight, N, g_FlashlightAttenuation.xyz, g_FlashlightAttenuation.w,
-		FlashlightSampler, FlashlightDepthSampler, RandomRotationSampler, 0, FLASHLIGHTSHADOWS != 0, true, screenPos, false,
-		cFlashlightColor, cFlashlightScreenScale, g_ShadowTweaks, false );
-	flashlight *= i.flashlight.w > 0.0f ? 1.0f : 0.0f;
-	float3 L = normalize( g_FlashlightPos - i.world );
-	float lambert = saturate( dot( N, L ) + flFlashlightNoLambertValue );
-	float transmission = ( 1.0 - WaterPBR_Fresnel( saturate( dot( N, L ) ), eta ) ) * ( 1.0 - F );
-	float3 body = flashlight * lambert * transmission * tintRamp * g_WaterFogColor.rgb * g_FlashlightTint;
-	float3 glint = WaterPBR_LimitGlint( flashlight * ShadowMap_GGX( L, N, V, alpha2, WATER_F0 ) );
-	result = ( body + glint ) * LINEAR_LIGHT_SCALE;
-#endif
 #endif
 	// SDK SetPixelShaderFogParams stores +start/range; native stores its
 	// negative. Both yield the native horizontal radial, squared fog blend.
 	float fog = min( g_PixelFogParams.z,
 		saturate( length( g_EyePos.xy - i.world.xy ) * g_PixelFogParams.w - g_PixelFogParams.x ) );
-#if FLASHLIGHT
-	result *= 1.0f - fog * fog;
-	return DX12FinishPixel( float4( result, 0.0f ), dx12In.fog );
-#else
 	return DX12FinishPixel( float4( lerp( result, g_LinearFogColor.rgb, fog * fog ), 1.0f ), dx12In.fog );
-#endif
 #endif
 }
 

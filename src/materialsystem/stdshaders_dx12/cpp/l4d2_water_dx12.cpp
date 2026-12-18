@@ -1,11 +1,9 @@
-// L4D2 water materials: preserve the game's water state and select the native SSR or enhanced variant at draw time.
+// L4D2 water: both stock and enhanced surfaces receive projected lights in the forward draw.
 #include "BaseVSShaderDX12.h"
 #include "shaderapi/ishaderapi.h"
 #include "lightmappedgeneric_dx9_helper.h"
-#include "shaderapi/ishaderdynamicdx12.h"
 #include "mathlib/vmatrix.h"
 #include "tier0/icommandline.h"
-#include "ssr_material_dx12.h"
 #include "l4d2_water_highres_vs51.inc"
 #include "l4d2_water_highres_ps51.inc"
 
@@ -153,7 +151,7 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 		DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_3, scroll );
 	}
 
-	enum class Variant { Stock, SSR, Enhanced };
+	enum class Variant { Stock, Enhanced };
 
 	void DrawWater( IMaterialVar **params, IShaderShadow *pShaderShadow, IShaderDynamicAPI *pShaderAPI,
 		Variant variant, Variant selected )
@@ -170,33 +168,14 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 		bool bBase = !bCheap && !bFlow && params[BASETEXTURE]->IsTexture();
 		bool bMulti = !bFlow && !bBase && fabs( params[SCROLL1]->GetVecValue()[0] ) > 0.0f;
 		bool bLightmapFog = !bCheap && !bBase && !bMulti && params[LIGHTMAPWATERFOG]->GetIntValue() != 0;
-		bool bFlashlight = UsingFlashlight( params );
-		if ( bFlashlight && (bCheap || bBase || bMulti) )
-		{
-			// These native branches have no flashlight contribution.
-			Draw( false );
-			return;
-		}
 		int nDebug = bFlow ? clamp( params[FLOW_DEBUG]->GetIntValue(), 0, 2 ) : 0;
-		if ( bFlashlight && nDebug )
-		{
-			Draw( false );
-			return;
-		}
 		// Our textures never carry a normal decode mode, which is what the old per-texture query reported.
 		int nNormalDecode = NORMAL_DECODE_NONE;
 		SHADOW_STATE
 		{
 			SetInitialShadowState();
-			if ( bFlashlight )
-			{
-				EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
-				pShaderShadow->EnableDepthWrites( false );
-				FogToBlack();
-			}
-			else
-				FogToFogColor();
-			pShaderShadow->EnableAlphaWrites( !bCheap && !bFlashlight );
+			FogToFogColor();
+			pShaderShadow->EnableAlphaWrites( !bCheap );
 			pShaderShadow->EnableSRGBWrite( !bCheap || g_pHardwareConfig->GetHDRType() != HDR_TYPE_NONE );
 			if ( UsingEditor( params ) )
 				pShaderShadow->EnableCulling( false );
@@ -205,7 +184,7 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, !bCheap );
 			}
-			if ( !bCheap && bReflect && !bFlashlight )
+			if ( !bCheap && bReflect )
 			{
 				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, true );
@@ -220,25 +199,17 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 			}
 			if ( bFlow )
 				pShaderShadow->EnableTexture( SHADER_SAMPLER5, true );
-			if ( bCheap || bFlashlight )
+			if ( bCheap )
 				pShaderShadow->EnableTexture( SHADER_SAMPLER6, true );
-			if ( bFlashlight )
-			{
-				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, true );
-				pShaderShadow->EnableTexture( SHADER_SAMPLER7, true );
-				pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER7 );
-				pShaderShadow->EnableTexture( SHADER_SAMPLER8, true );
-			}
 			int format = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_TANGENT_S | VERTEX_TANGENT_T;
 			pShaderShadow->VertexShaderVertexFormat( format, bBase ? 3 : (bLightmapFog ? 2 : 1), NULL, 0 );
 			l4d2_water_highres_vs51_Static_Index vs;
 			vs.SetCHEAP( bCheap );
 			vs.SetBASETEXTURE( bBase );
 			vs.SetMULTITEXTURE( bMulti );
-			vs.SetFLASHLIGHT( bFlashlight );
+			vs.SetFLASHLIGHT( false );
 			vs.SetLIGHTMAPWATERFOG( bLightmapFog );
-			pShaderShadow->SetVertexShader( variant == Variant::Stock ? "l4d2_water_vs51" :
-				"l4d2_water_highres_vs51", vs.GetIndex() );
+			pShaderShadow->SetVertexShader( "l4d2_water_highres_vs51", vs.GetIndex() );
 			l4d2_water_highres_ps51_Static_Index ps;
 			ps.SetCHEAP( bCheap );
 			ps.SetBASETEXTURE( bBase );
@@ -248,12 +219,11 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 			ps.SetABOVEWATER( bCheap || params[ABOVEWATER]->GetIntValue() != 0 );
 			ps.SetFLOWMAP( bFlow );
 			ps.SetFLOW_DEBUG( nDebug );
-			ps.SetFLASHLIGHT( bFlashlight );
+			ps.SetFLASHLIGHT( false );
 			ps.SetLIGHTMAPWATERFOG( bLightmapFog );
 			ps.SetNORMAL_DECODE_MODE( nNormalDecode );
 			ps.SetFRESNEL( !bCheap || params[NOFRESNEL]->GetIntValue() == 0 );
-			const char *pixel = variant == Variant::Stock ? "l4d2_water_ps51" :
-				variant == Variant::SSR ? "l4d2_water_ssr_ps51" : "l4d2_water_highres_ps51";
+			const char *pixel = variant == Variant::Stock ? "l4d2_water_ssr_ps51" : "l4d2_water_highres_ps51";
 			pShaderShadow->SetPixelShader( pixel, ps.GetIndex() );
 		}
 		DYNAMIC_STATE
@@ -268,7 +238,7 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 			{
 				if ( bRefract )
 					BindTexture( SHADER_SAMPLER0, REFRACTTEXTURE );
-				if ( bReflect && !bFlashlight )
+				if ( bReflect )
 					BindTexture( SHADER_SAMPLER1, REFLECTTEXTURE );
 			}
 			BindTexture( SHADER_SAMPLER2, NORMALMAP, BUMPFRAME );
@@ -366,38 +336,12 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 			pShaderAPI->SetPixelShaderFogParams( 12 );
 			if ( bCheap && params[SCROLL1]->IsDefined() )
 				SetScrollOffsets( params, pShaderAPI );
-			bool bShadows = false;
-			if ( bFlashlight )
-			{
-				VMatrix worldToTexture;
-				ITexture *pDepthTexture;
-				const FlashlightState_t &state = pShaderAPI->GetFlashlightStateEx( worldToTexture, &pDepthTexture );
-				bShadows = state.m_bEnableShadows && pDepthTexture && g_pConfig->ShadowDepthTexture();
-				BindTexture( SHADER_SAMPLER6, state.m_pSpotlightTexture, state.m_nSpotlightTextureFrame );
-				if ( bShadows )
-				{
-					BindTexture( SHADER_SAMPLER7, pDepthTexture, 0 );
-					pShaderAPI->BindStandardTexture( SHADER_SAMPLER8, TEXTURE_SHADOW_NOISE_2D );
-				}
-				SetFlashLightColorFromState( state, pShaderAPI, 28 );
-				float attenuation[4] = { state.m_fConstantAtten, state.m_fLinearAtten, state.m_fQuadraticAtten, state.m_FarZ };
-				float origin[4] = { state.m_vecLightOrigin.x, state.m_vecLightOrigin.y, state.m_vecLightOrigin.z, 0 };
-				DX12SetPixelShaderConstant( 15, attenuation );
-				DX12SetPixelShaderConstant( 16, origin );
-				DX12SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_4, worldToTexture.Base(), 4 );
-				float tweaks[4] = { ShadowFilterFromState( state ), ShadowAttenFromState( state ), 0, 0 };
-				HashShadow2DJitter( state.m_flShadowJitterSeed, &tweaks[2], &tweaks[3] );
-				DX12SetPixelShaderConstant( 21, tweaks );
-				int width, height;
-				pShaderAPI->GetBackBufferDimensions( width, height );
-				float screen[4] = { width / 32.0f, height / 32.0f, 0, 0 };
-				DX12SetPixelShaderConstant( 31, screen );
+			if ( !bCheap && !bBase && !bMulti )
 				SetPixelShaderConstant( 10, FLASHLIGHTTINT );
-			}
 			DECLARE_DYNAMIC_VERTEX_SHADER( l4d2_water_highres_vs51 );
 			SET_DYNAMIC_VERTEX_SHADER( l4d2_water_highres_vs51 );
 			DECLARE_DYNAMIC_PIXEL_SHADER( l4d2_water_highres_ps51 );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, bShadows );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( FLASHLIGHTSHADOWS, false );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED, bCheap && IsHDREnabled() );
 			SET_DYNAMIC_PIXEL_SHADER( l4d2_water_highres_ps51 );
 			// Every water variant reflects the live game register banks, not a packed material block.
@@ -409,18 +353,10 @@ BEGIN_VS_SHADER( Water_DX90, "DX12 L4D2 flow water" )
 	}
 	SHADER_DRAW
 	{
-		Variant selected = Variant::Stock;
-		if ( pShaderAPI )
-		{
-			auto *native = GetShaderDynamicDX12( pShaderAPI );
-			static const auto waterColor = MakeStringToken( ssrdx12::kWaterColor );
-			if ( DX12HighresMap() )
-				selected = Variant::Enhanced;
-			else if ( !UsingFlashlight( params ) && native->HasSceneTexture( waterColor ) )
-				selected = Variant::SSR;
-		}
+		// The water sort group forces single-pass flashlight state. On stock maps UsingFlashlight()
+		// can therefore be true on the only surface draw, not an additive replay.
+		const Variant selected = pShaderAPI && DX12HighresMap() ? Variant::Enhanced : Variant::Stock;
 		DrawWater( params, pShaderShadow, pShaderAPI, Variant::Stock, selected );
-		DrawWater( params, pShaderShadow, pShaderAPI, Variant::SSR, selected );
 		DrawWater( params, pShaderShadow, pShaderAPI, Variant::Enhanced, selected );
 	}
 END_SHADER

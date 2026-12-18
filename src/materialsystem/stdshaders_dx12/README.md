@@ -231,11 +231,10 @@ G-buffer/two-pass bracket, and screen-space contacts, GTAO, SSR and
 volumetrics run only in the main scene bracket, so SSR never replaces a water surface's planar reflection.
 Refraction views keep the full-quality path because they are seen almost directly through shallow water.
 
-The game-owned L4D2 water pixel shader (`l4d2_water_ps20b`, `stdshaders/l4d2_water.cpp`) has an explicit native
-high-resolution twin (`l4d2_water_highres_{vs,ps}51`). On enhanced maps the backend routes **every** combo of the
-legacy `l4d2_water_{vs20,ps20b}` names to these twins (`ResolveActiveNamedShader`), not only the lightmap-reading
-cells; shadow passes keep the legacy program. Sampler 3 remains the lightmap role, and the
-three reflection-with-base samples join the enhanced atlas and selected direct-light receiver.
+The L4D2 water surface uses `l4d2_water_highres_vs51` for its world-space tangent frame on both paths.
+Stock maps use `l4d2_water_ssr_ps51` with or without SSR; enhanced maps use `l4d2_water_highres_ps51`.
+Sampler 3 remains the lightmap role, and the three reflection-with-base samples join the enhanced atlas
+and selected direct-light receiver.
 
 ### Physically based L4D2 water
 
@@ -269,8 +268,9 @@ regenerate with `genmat.py water_refract` after generator changes. The model:
   point), exponential in between; extinction toward `$fogcolor` is exponential with optical depth 3 renormalized to
   be opaque at `$fogend`. Seen from below, the fog applies to everything on the surface. `$lightmapwaterfog` lights the
   body wherever it is visible, not only behind refraction.
-- **Flashlight pass**: the light refracted into the body (both Fresnel transmissions, retail's `$fogcolor *
-  $flashlighttint` scattering) plus the GGX glint.
+- **Flashlights and projected textures**: both paths sample the cookie and shadow in the surface pass for the
+  GGX glint and, on retail flashlight receivers, scattering through the water (`$fogcolor * $flashlighttint`,
+  depth ramp and both Fresnel transmissions). The refraction copy already contains the lit underwater scene.
 - **`$basetexture` film**: the lit base is attenuated by `1 - F * alpha`, and reflection and direct specular are added
   times the base alpha.
 

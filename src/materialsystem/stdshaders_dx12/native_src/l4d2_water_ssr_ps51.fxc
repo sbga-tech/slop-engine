@@ -1,4 +1,4 @@
-// Stock water shading during the SSR water scope. Share the water vertex ABI, game constants and ripple decoder.
+// Stock water with forward projected lights and optional SSR. Share the enhanced water vertex ABI and ripple decoder.
 #define main Water_EnhancedEntry
 #include "l4d2_water_highres_ps51.fxc"
 #undef main
@@ -19,6 +19,17 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 	const float3 V = normalize( i.eye );
 	// Stock Water consumes the live PS2b registers, not the canonical engine HDR block.
 	const float3 lightScale = gameRegisters[30].xyz;
+	const bool fromBelow = dot( V, up ) < 0.0;
+	const float3 facing = fromBelow ? -up : up;
+	const float eta = fromBelow ? WATER_IOR : 1.0 / WATER_IOR;
+	const float3 ripple = normal.x * input.highresTangentS + normal.y * input.highresTangentT + normal.z * up;
+	const float3 surfaceNormal = normalize( fromBelow ? -ripple : ripple );
+	ShadowMapReceiver receiver = ShadowMap_BeginReceiver( i.world, facing, input.position.xy );
+	receiver.receiverClass = DX12_PBR_LIGHT_WORLD;
+	receiver.noScreenMasks = 1;
+	const ShadowMapDirect direct = ShadowMap_GatherProjected( receiver,
+		WaterPBR_Shading( surfaceNormal, V, WaterPBR_Alpha2( surfaceNormal ), eta ) );
+	float3 glint = WaterPBR_LimitGlint( direct.specular ) * lightScale.x;
 	float3 result;
 #if CHEAP
 	const float3 N = normal.x * i.tangentS + normal.y * i.tangentT + normal.z * i.normal;
@@ -77,7 +88,8 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 #else
 	result = g_WaterFogColor.rgb;
 #endif
-#if REFLECT && !FLASHLIGHT
+	glint *= saturate( depth * 20.0 );
+#if REFLECT
 	float3 reflection = ReflectSampler.tex.Sample( ReflectSampler.smp, warpedUV.xy ).rgb;
 	float fresnel = 1.0 - saturate( dot( V, normal.xyz ) );
 	fresnel *= fresnel;
@@ -103,6 +115,7 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 	result += reflection * reflectionDepth * fresnel;
 #elif BASETEXTURE
 	const float4 base = BaseTextureSampler.tex.Sample( BaseTextureSampler.smp, i.bump );
+	glint *= base.a;
 	float3 weights = saturate( float3( dot( normal.xyz, bumpBasis[0] ), dot( normal.xyz, bumpBasis[1] ),
 		dot( normal.xyz, bumpBasis[2] ) ) );
 	weights *= weights;
@@ -115,21 +128,14 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 	result = lerp( g_WaterFogColor.rgb, reflection, fresnel );
 #endif
 #endif
-#if FLASHLIGHT
-	const float2 screenPos = ( i.projected.xy / i.projected.w ) * 0.5 + 0.5;
-	float3 flashlight = DoFlashlight( g_FlashlightPos, i.world, i.flashlight, normal.xyz, g_FlashlightAttenuation.xyz,
-		g_FlashlightAttenuation.w, FlashlightSampler, FlashlightDepthSampler, RandomRotationSampler, 0,
-		FLASHLIGHTSHADOWS != 0, true, screenPos, false, cFlashlightColor, cFlashlightScreenScale, g_ShadowTweaks, false );
-	flashlight *= i.flashlight.w > 0.0 ? 1.0 : 0.0;
-	result = flashlight * tintRamp * g_WaterFogColor.rgb * g_FlashlightTint * lightScale.x;
+#if !BASETEXTURE && !MULTITEXTURE
+	const float F = ShadowMap_DielectricFresnel( saturate( dot( surfaceNormal, V ) ), eta );
+	result += WaterPBR_Scatter( direct, F, tintRamp ) * lightScale.x;
 #endif
 #endif
+	result += glint;
 	const float fog = min( g_PixelFogParams.z,
 		saturate( length( g_EyePos.xy - i.world.xy ) * g_PixelFogParams.w - g_PixelFogParams.x ) );
-#if FLASHLIGHT
-	return DX12FinishPixel( float4( result * ( 1.0 - fog * fog ), 0.0 ), input.fog );
-#else
 	return DX12FinishPixel( float4( lerp( result, gameRegisters[29].rgb, fog * fog ), 1.0 ), input.fog );
-#endif
 #endif
 }

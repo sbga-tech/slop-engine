@@ -47,6 +47,7 @@ struct ShadowMapShading
 	float ggxA2; // > 0 selects the GGX specular lobe (ShadowMap_WithGGXSpecular) instead of Phong
 	float ggxF0;
 	float3 ggxN; // GGX shading normal; N is the first diffuse basis in bumped mode
+	float projectedTransmissionEta; // Nonzero for projected light entering a scattering medium.
 };
 ShadowMapShading ShadowMap_ShadeLambert( float3 N )
 {
@@ -62,6 +63,7 @@ ShadowMapShading ShadowMap_ShadeLambert( float3 N )
 	s.ggxA2 = 0.0;
 	s.ggxF0 = 0.0;
 	s.ggxN = N;
+	s.projectedTransmissionEta = 0.0;
 	return s;
 }
 ShadowMapShading ShadowMap_ShadeHalfLambert( float3 N, bool halfLambert )
@@ -85,6 +87,20 @@ ShadowMapShading ShadowMap_WithSpecular( ShadowMapShading s, float3 eyeDirWS, fl
 	s.E = eyeDirWS;
 	s.exponent = specExponent;
 	return s;
+}
+// Unpolarized dielectric Fresnel; eta = n(incident side) / n(transmitted side). Total internal reflection is 1.
+float ShadowMap_DielectricFresnel( float cosI, float eta )
+{
+	float sinT2 = eta * eta * saturate( 1.0 - cosI * cosI );
+	float result = 1.0;
+	[flatten] if ( sinT2 < 1.0 )
+	{
+		float cosT = sqrt( 1.0 - sinT2 );
+		float rs = ( eta * cosI - cosT ) / ( eta * cosI + cosT );
+		float rp = ( cosI - eta * cosT ) / ( cosI + eta * cosT );
+		result = 0.5 * ( rs * rs + rp * rp );
+	}
+	return result;
 }
 // Dielectric GGX (height-correlated Smith, Schlick F), pi-premultiplied like pbr_brdf.hlsli PBR_Specular.
 static const float SHADOWMAP_MAX_SPECULAR = 60000.0;
@@ -201,6 +217,12 @@ void ShadowMap_GatherRecords( ShadowMapReceiver r, ShadowMapShading s, bool proj
 						{
 							float3 L = offset * rsqrt( distanceSquared );
 							float angular = ShadowMap_Angular( s.mode, L, s.N, s.basis1, s.basis2, s.weights, s.E, s.exponent );
+							// The projected beam can enter the water body. Share its cookie and shadow with the glint.
+							if ( projected && s.projectedTransmissionEta != 0.0 )
+							{
+								float cosine = saturate( dot( s.N, L ) );
+								angular = cosine * ( 1.0 - ShadowMap_DielectricFresnel( cosine, s.projectedTransmissionEta ) );
+							}
 							float specularAngular = s.specular ? ShadowMap_SpecularAngular( s, L ) : 0.0;
 							[branch] if ( angular > 0.0 || specularAngular > 0.0 )
 							{
