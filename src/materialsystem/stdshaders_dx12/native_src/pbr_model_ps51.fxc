@@ -256,7 +256,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	uint phongBits = uint( g_Misc.z );
 
 #if EYE
-	g_PbrEye = PBR_EyeBegin( BaseTexture, BaseSampler, BumpTexture, BumpSampler, EnvmapTexture, EnvmapSampler,
+	g_PbrEye = PBR_EyeBegin( BaseTexture, BaseSampler, BumpTexture, BumpSampler,
 		DetailTexture, DetailSampler, P, g_PbrModelEyePos.xyz, baseUV );
 	// The diffuse albedo carries the occlusion colour; the caustic, the glint and the reflection read g_PbrEye.
 	float4 base = float4( g_PbrEye.albedo * g_PbrEye.occlusion, 1.0 );
@@ -493,6 +493,9 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		thickness = ThicknessTexture.Sample( ThicknessSampler, baseUV ).r;
 	PBRSurface s = PBR_MakeSurface( N, V, frameT, baseColor, surface.x, surface.y, surface.z, specularF0,
 		thickness, g_Misc.y != 0.0 ? 1 : 0, anisotropy );
+#if EYE
+	const float3 eyeFresnel = PBR_EyeCoat( s, baseColor );
+#endif
 
 #if ENHANCED && !PBR_DEPTH_PREPASS
 	// The probe grid is decoded once per 2x2 quad (Probe_DecodeQuad): its quad operations need every lane of the quad
@@ -583,7 +586,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #if !ENHANCED
 	const bool localPhong = INFECTED || ( phongBits & 1u ) != 0;
 	// Neither the ambient cube nor fullbright albedo pays the GGX energy term on the original materials.
-	if ( localPhong || maskedCube || EYE )
+	if ( localPhong || maskedCube )
 		s.diffuseColor = baseColor;
 #endif
 	float3 result = s.diffuseColor * s.ao * ambient;
@@ -592,8 +595,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		result += s.diffuseColor * s.ao * i.staticLight;
 #endif
 #if EYE
-	// What the original scales its reflection cube by: the eyeball's diffuse irradiance (ambient, static vertex light
-	// and, on ordinary maps, the engine lights). Enhanced lights reflect as the cornea's own GGX glint instead.
+	// The captured environment must not light an unlit socket. Use the same local irradiance as the iris.
 	float3 eyeIrradiance = ambient;
 	if ( useEngineAmbient )
 		eyeIrradiance += i.staticLight;
@@ -646,6 +648,9 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	float sunNms = 1.0;
 #endif
 	float3 environmentRadiance = 0.0;
+#if EYE
+	environmentRadiance = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, s, P );
+#else
 	if ( hasEnvmap )
 	{
 		if ( maskedCube )
@@ -670,11 +675,11 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		}
 #endif
 	}
+#endif
 	// Ordinary (non-enhanced) maps have no runtime records: the engine's draw-local lights stay their source.
 #if LOCAL_LIGHTS && !ENHANCED
 #if EYE
-	// eye_refract_vs20.fxc / eye_refract_ps2x.fxc: the engine lights light the eyeball along its vertex-light normal,
-	// focus through the cornea onto the iris and glint along the cornea reflection (exponent 128).
+	// Keep the eye's flattened diffuse basis but use the same cornea GGX as the sun and projected lights.
 	[loop] for ( int light = 0; light < min( int( g_EmissionTint.w ), 4 ); ++light )
 	{
 		const float3 direction = normalize( PBR_LightPosition( light ) - P );
@@ -683,8 +688,8 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		const float3 lightColor = PBR_LightColor( light ) * i.lightAtten[light];
 		const float3 irradiance = lightColor * ( s.angular != 0 ? halfLambert * halfLambert : saturate( cosine ) );
 		eyeIrradiance += irradiance;
-		result += baseColor * irradiance + lightColor * ( g_PbrEye.albedo * PBR_EyeCaustic( direction ) +
-			pow( saturate( dot( reflect( -V, N ), direction ) ), 128.0 ) );
+		result += s.diffuseColor * irradiance + lightColor *
+			( g_PbrEye.albedo * PBR_EyeCaustic( direction ) + PBR_Specular( s, direction ) );
 	}
 #else
 	[branch] if ( localPhong )
@@ -718,9 +723,6 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	}
 #endif
 #endif
-#if EYE
-	result += g_PbrEye.reflection * eyeIrradiance * g_PbrEye.occlusion;
-#endif
 	// The forward variant shares the deferred pass's ABI 7 loop: sun, runtime records, projected lights and environment.
 	PBRLightLoopInputs loop = (PBRLightLoopInputs)0;
 	loop.s = s;
@@ -738,10 +740,15 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	loopReceiver.sunVisibility = loop.shadow.bakedSunVisibility;
 	loopReceiver.sunDilated = loop.shadow.bakedSunDilated;
 	loop.reflectionMask = PBR_ReflectionMask( s, responseMask );
+#if EYE
+	// Near-mirror coat: apply Fresnel once, rather than adding the entire cube over the iris.
+	loop.reflectionMask *= eyeFresnel * g_PbrEye.occlusion *
+		( g_PbrEyeParams.y * saturate( PBR_Luminance( eyeIrradiance ) ) );
+#endif
 	loopReceiver.flags = PBR_RECEIVER_IS_MODEL |
 		( s.angular != 0 ? PBR_RECEIVER_HALF_LAMBERT : 0u ) |
 		( g_L4D2Model.y != 0.0 ? PBR_RECEIVER_SPOT_NO_LAMBERT : 0u ) |
-		( g_Misc.z != 0.0 || maskedCube ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
+		( g_Misc.z != 0.0 || maskedCube || EYE ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
 		( any( environmentRadiance * loop.reflectionMask > 0.0 ) ? PBR_RECEIVER_REFLECTIVE : 0u );
 	loop.receiver = loopReceiver;
 	loop.receiverClass = PBR_RECEIVER_MODEL;

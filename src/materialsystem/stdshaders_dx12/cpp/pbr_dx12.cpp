@@ -427,7 +427,8 @@ BEGIN_VS_SHADER( PBR_EyeRefract, "EyeRefract through the PBR model shaders" )
 		SHADER_PARAM( IRISFRAME, SHADER_PARAM_TYPE_INTEGER, "0", "frame for the iris texture" )
 		SHADER_PARAM( CORNEATEXTURE, SHADER_PARAM_TYPE_TEXTURE, "shadertest/BaseTexture", "cornea texture" )
 		SHADER_PARAM( AMBIENTOCCLTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "shadertest/BaseTexture", "reflection texture" )
-		SHADER_PARAM( ENVMAP, SHADER_PARAM_TYPE_TEXTURE, "shadertest/shadertest_env", "envmap" )
+		SHADER_PARAM( ENVMAP, SHADER_PARAM_TYPE_TEXTURE, "shadertest/shadertest_env", "Fallback eye reflection" )
+		SHADER_PARAM( EYELOCALCUBE, SHADER_PARAM_TYPE_TEXTURE, "", "Internal scene reflection for the cornea" )
 		SHADER_PARAM( EYEORIGIN, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "origin for the eyes" )
 		SHADER_PARAM( IRISU, SHADER_PARAM_TYPE_VEC4, "[0 1 0 0 ]", "U projection vector for the iris" )
 		SHADER_PARAM( IRISV, SHADER_PARAM_TYPE_VEC4, "[0 0 1 0]", "V projection vector for the iris" )
@@ -451,6 +452,7 @@ BEGIN_VS_SHADER( PBR_EyeRefract, "EyeRefract through the PBR model shaders" )
 			v.base = IRIS;
 			v.baseFrame = IRISFRAME;
 			v.eyeCornea = CORNEATEXTURE;
+			v.envmap = EYELOCALCUBE;
 			v.eyeReflection = ENVMAP;
 			v.eyeOcclusionTexture = AMBIENTOCCLTEXTURE;
 			v.eyeOrigin = EYEORIGIN;
@@ -481,6 +483,8 @@ BEGIN_VS_SHADER( PBR_EyeRefract, "EyeRefract through the PBR model shaders" )
 		// eye_refract_helper.cpp InitParams_Eyes_Refract.
 		SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
 		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_VERTEX_LIT );
+		params[EYELOCALCUBE]->SetStringValue( "env_cubemap" );
+		params[PBR_LOCAL_ENVMAP]->SetIntValue( 1 );
 		INIT_FLOAT_PARM( DILATION, 0.5f );
 		INIT_FLOAT_PARM( GLOSSINESS, 1.0f );
 		INIT_FLOAT_PARM( PARALLAXSTRENGTH, 0.25f );
@@ -497,6 +501,7 @@ BEGIN_VS_SHADER( PBR_EyeRefract, "EyeRefract through the PBR model shaders" )
 		LoadTexture( CORNEATEXTURE );
 		LoadTexture( IRIS, TEXTUREFLAGS_SRGB );
 		LoadCubeMap( ENVMAP, TEXTUREFLAGS_SRGB );
+		LoadCubeMap( EYELOCALCUBE, TEXTUREFLAGS_SRGB );
 		LoadTexture( AMBIENTOCCLTEXTURE, TEXTUREFLAGS_SRGB );
 	}
 

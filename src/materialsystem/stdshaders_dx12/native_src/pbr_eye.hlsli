@@ -1,8 +1,8 @@
 // EyeRefract through the PBR model shaders (pbr_model_ps51 EYE): eye_refract_ps2x.fxc's eyeball frame, sphere ray
 // cast, iris parallax, pupil dilation, cornea normal, iris caustic and ambient occlusion colour, lit by the model
 // lighting of the face around it. Included before pbr_light_loop.hlsli: the iris caustic joins every light's diffuse
-// lobe through PBR_LIGHT_DIFFUSE. The eye textures take the model slots t0 (iris, sRGB), t1 (cornea normal), t2 (the
-// authored reflection cube, sRGB) and t3 (the ambient occlusion map, sRGB).
+// lobe through PBR_LIGHT_DIFFUSE. The iris and occlusion map are sRGB, the cornea sample is linear. The model's
+// environment path supplies the local reflection (or the authored eye cube when no scene cube is available).
 #ifndef PBR_EYE_HLSLI
 #define PBR_EYE_HLSLI
 #include "pbr_brdf.hlsli"
@@ -19,7 +19,6 @@ struct PBREye
 	float3 albedo;      // linear iris/sclera colour plus the cornea noise, the original's unlit colour
 	float3 occlusion;   // $ambientocclcolor tinted by the occlusion map: scales every diffuse term but the caustic
 	float irisMask;     // cornea alpha: the iris pixels that receive the caustic
-	float3 reflection;  // the authored reflection cube * $glossiness along the cornea reflection
 };
 
 // Written once per invocation by PBR_EyeBegin, before any light loop runs: the caustic needs this pixel's eye frame
@@ -43,8 +42,8 @@ float PBR_EyeCaustic( float3 L )
 
 // eye_refract_ps2x.fxc's material at mesh position P, seen from camera; aoUV is the mesh texture coordinate.
 PBREye PBR_EyeBegin( Texture2D irisTexture, SamplerState irisSampler, Texture2D corneaTexture,
-	SamplerState corneaSampler, TextureCube reflectionTexture, SamplerState reflectionSampler,
-	Texture2D occlusionTexture, SamplerState occlusionSampler, float3 P, float3 camera, float2 aoUV )
+	SamplerState corneaSampler, Texture2D occlusionTexture, SamplerState occlusionSampler,
+	float3 P, float3 camera, float2 aoUV )
 {
 	PBREye e;
 	const float3 origin = g_PbrEyeOrigin.xyz;
@@ -61,12 +60,16 @@ PBREye PBR_EyeBegin( Texture2D irisTexture, SamplerState irisSampler, Texture2D 
 
 	// $raytracesphere: the cornea is mapped where the view ray meets the eyeball sphere, not on the (flexed) mesh.
 	float3 position = P;
+	float3 shellN = e.N;
 	[branch] if ( g_PbrEyeOcclusion.w != 0.0 )
 	{
 		const float3 offset = camera - origin;
-		const float b = dot( offset, view );
-		const float d = b * b - ( dot( offset, offset ) - radius * radius );
-		position = d > 0.0 ? camera + view * ( -b - sqrt( d ) ) : origin + e.N * radius;
+		// Work relative to the centre: subtracting two squared camera distances loses the small eye radius.
+		const float3 closest = offset - view * dot( offset, view );
+		const float d = radius * radius - dot( closest, closest );
+		const float3 hit = d > 0.0 ? closest - view * sqrt( max( d, 0.0 ) ) : e.N * radius;
+		position = origin + hit;
+		shellN = d > 0.0 ? normalize( hit ) : e.N;
 	}
 
 	// The cornea texture is a cropped copy of the iris: b is the iris depth, rg the cornea bulge, a the iris mask.
@@ -80,7 +83,9 @@ PBREye PBR_EyeBegin( Texture2D irisTexture, SamplerState irisSampler, Texture2D 
 
 	float3 tangentNormal = float3( ( cornea.rg - 0.5 ) * g_PbrEyeParams.z + noise * 0.1, 1.0 );
 	tangentNormal = normalize( tangentNormal );
-	e.corneaN = Vec3TangentToWorldNormalized( tangentNormal, e.N, e.T, e.B );
+	// The sharp glint follows the optical surface, not the flexed mesh underneath the iris projection.
+	const float3 shellT = normalize( cross( up, shellN ) );
+	e.corneaN = Vec3TangentToWorldNormalized( tangentNormal, shellN, shellT, cross( shellN, shellT ) );
 	e.irisN = float3( tangentNormal.xy * -2.5, tangentNormal.z );
 	e.irisMask = cornea.a;
 
@@ -89,8 +94,18 @@ PBREye PBR_EyeBegin( Texture2D irisTexture, SamplerState irisSampler, Texture2D 
 	irisUV *= lerp( 1.0, saturate( length( irisUV ) / 0.2 ), saturate( g_PbrEyeParams.x ) * 2.5 - 1.25 );
 	e.albedo = irisTexture.Sample( irisSampler, irisUV + 0.5 ).rgb + noise * 0.1;
 	e.occlusion = lerp( g_PbrEyeOcclusion.rgb, 1.0, occlusionTexture.Sample( occlusionSampler, aoUV ).rgb );
-	e.reflection = g_PbrEyeParams.y * reflectionTexture.Sample( reflectionSampler, reflect( view, e.corneaN ) ).rgb;
 	return e;
+}
+
+// Integrate the near-mirror lobe over a pixel's normal footprint. The box variance keeps a subpixel light
+// from sparkling between samples; bound it at silhouettes where the neighbouring lane may not be on the eye.
+float3 PBR_EyeCoat( inout PBRSurface s, float3 baseColor )
+{
+	const float3 dx = ddx( s.N ), dy = ddy( s.N );
+	s.a2 += min( ( dot( dx, dx ) + dot( dy, dy ) ) / 12.0, 0.0025 );
+	const float3 fresnel = s.F0 + ( 1.0 - s.F0 ) * PBR_Pow5( 1.0 - saturate( s.NdotV ) );
+	s.diffuseColor = baseColor * ( 1.0 - fresnel );
+	return fresnel;
 }
 
 // The original brightens the iris toward the viewer by the ambient level, so it reads without local lights.

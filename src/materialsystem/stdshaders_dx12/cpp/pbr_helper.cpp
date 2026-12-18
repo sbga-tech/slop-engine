@@ -107,16 +107,16 @@ const int kInfectedVertexRegister = 222;
 const int kModelEyePosRegister = 56;
 // PBRMaterialPS g_PbrNMS (ps c57): runtime NMS enable, world-space trace length and sample count.
 const int kPbrNMSRegister = 57;
-// pbr_model_ps51 EYE textures beside the iris (the base slot): cornea normal, reflection cube, ambient occlusion map.
+// PBR eyes use the model base and environment slots for the iris and cornea reflection.
 const int kEyeCorneaSampler = 1;
-const int kEyeReflectionSampler = 2;
 const int kEyeOcclusionSampler = 3;
 // PBRMaterialPS g_PbrEye* (ps c58..c62): c58..c60 the per-draw eye pose, c61/c62 the material.
 const int kEyePixelRegister = 58;
-// eye_refract_ps2x.fxc glints with pow( R.L, 128 ). The cornea's GGX lobe takes the Phong conversion of that exponent,
-// roughness ( 2 / ( n + 2 ) )^0.25, and the reflectance 8 / ( n + 2 ) whose peak (D * Vis = ( n + 2 ) / 8 facing the
-// light) is the original's.
-const float kEyeGlintExponent = 128.0f;
+// Normal-incidence reflectance of the air/cornea interface; GGX roughness is perceptual.
+constexpr float kCorneaIOR = 1.376f;
+constexpr float kCorneaRatio = ( kCorneaIOR - 1.0f ) / ( kCorneaIOR + 1.0f );
+constexpr float kCorneaF0 = kCorneaRatio * kCorneaRatio;
+constexpr float kCorneaRoughness = 0.1f;
 
 // SetPixelShaderStateAmbientLightCube / CommitPixelShaderLighting / SetPixelShaderFogParams feed the DX12PSEngine
 // block whatever register they are given; these only mirror into the legacy register file, outside c0..c14.
@@ -415,11 +415,13 @@ void Snapshot( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderShadow 
 		enable( sm.bump, false );
 	if ( s.hasEnvmap )
 	{
-		enable( sm.envmap, hdrNone );
+		// The eye's fallback cube is sRGB even on HDR maps. Float map captures keep their linear SRVs.
+		const bool srgb = hdrNone || s.eye;
+		enable( sm.envmap, srgb );
 		if ( s.model )
 		{
-			enable( 14, hdrNone );
-			enable( 15, hdrNone );
+			enable( 14, srgb );
+			enable( 15, srgb );
 		}
 	}
 	if ( s.hasDetail || s.infectedDetail )
@@ -459,7 +461,6 @@ void Snapshot( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderShadow 
 	if ( s.eye )
 	{
 		enable( kEyeCorneaSampler, false );
-		enable( kEyeReflectionSampler, true );
 		enable( kEyeOcclusionSampler, true );
 	}
 	if ( s.model )
@@ -577,7 +578,7 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 	if ( s.eye )
 	{
 		ps[1][0] = 0.0f;
-		ps[1][1] = powf( 2.0f / ( kEyeGlintExponent + 2.0f ), 0.25f );
+		ps[1][1] = kCorneaRoughness;
 	}
 
 	// c2: F0 without $speculartexture (linear); w is set per draw (the L4D2 water depth range, 0 off)
@@ -586,7 +587,7 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 		ps[2][0] = ps[2][1] = ps[2][2] = GetFloatParam( v.f0, params, kDielectricF0 );
 	ps[2][3] = 0.0f;
 	if ( s.eye )
-		ps[2][0] = ps[2][1] = ps[2][2] = 8.0f / ( kEyeGlintExponent + 2.0f );
+		ps[2][0] = ps[2][1] = ps[2][2] = kCorneaF0;
 
 	ps[3][0] = s.hasMrao ? 1.0f : 0.0f;
 	ps[3][1] = s.ssBump ? 2.0f : ( s.hasBump ? 1.0f : 0.0f );
@@ -894,7 +895,6 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 	if ( s.eye )
 	{
 		cmds.BindTexture( pShader, sampler( kEyeCorneaSampler ), v.eyeCornea, -1 );
-		cmds.BindTexture( pShader, sampler( kEyeReflectionSampler ), v.eyeReflection, -1 );
 		cmds.BindTexture( pShader, sampler( kEyeOcclusionSampler ), v.eyeOcclusionTexture, -1 );
 	}
 
@@ -1337,7 +1337,15 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 		DynamicCmdsOut.SetPixelShaderConstant( kPbrNMSRegister, nms, 1 );
 		const PBRSamplers &sm = pContextData->m_bModel ? kModelSamplers : kWorldSamplers;
 		const int envmap = pContextData->m_nEnvmap;
-		if ( envmap != -1 )
+		if ( pContextData->m_bEye )
+		{
+			// env_cubemap resolves at draw time. Never sample the context's 2D error image as a cube.
+			ITexture *scene = params[v.envmap]->GetTextureValue();
+			if ( IsErrorTexture( scene ) || !scene->IsCubeMap() )
+				scene = params[v.eyeReflection]->GetTextureValue();
+			pShader->BindTexture( Sampler_t( sm.envmap ), scene );
+		}
+		else if ( envmap != -1 )
 			DynamicCmdsOut.BindTexture( pShader, Sampler_t( sm.envmap ), envmap, v.envmapFrame );
 
 		const bool bWaterFog = pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z;
