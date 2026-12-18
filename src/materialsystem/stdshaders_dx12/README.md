@@ -1340,8 +1340,11 @@ come from `public/shaderapi/projected_light_limits.h`. Space 4 carries the v4/v5
 the exact hardware-filtered path when all eight corners can see the biased sample point. If any corner is blocked, it
 manually filters only visible corners, multiplying trilinear weights by validity and renormalizing before SH decode.
 The hardware path retains the 0.25 coverage gate.
-On models, when the free-distance test rejects every corner of a resident cell, `Probe_DecodeQuad` retries once with the
-lookup moved toward the eye by one probe spacing (at most half the eye distance). A pocket thinner than the spacing has
+On models, `Probe_DecodeQuad` uses hardware filtering in cells where all six rays at every corner are unobstructed.
+Near geometry, the axis rays alone can miss a sloping surface. Only probes on the visible side of the model surface
+contribute, fading in over the outer half of the normal bias. This keeps outdoor light off the inside of thin roofs.
+If no usable weight remains in a resident cell, the lookup retries once toward the eye by one probe spacing (at most
+half the eye distance), keeping the original surface plane. A pocket thinner than the spacing can have
 every surrounding probe behind a surface: on c1m1 the strip of a table's lower shelf against the wall, under the table
 top, sampled a cell whose corners were under the shelf, above the table top or in the wall, and drew black with the cell
 boundary as a 2-pixel staircase. The line of sight leaves through the pocket's open side, where the probes see the light

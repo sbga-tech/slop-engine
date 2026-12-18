@@ -205,20 +205,19 @@ bool Probe_Decode( float3 positionWS, float3 normalWS, out ProbeSH sh )
 // Pixel stage: one decode per 2x2 quad. The probe field is far lower frequency than a pixel and the four lanes of a quad
 // lie on one triangle, so the quad samples it once at its centre; each lane still evaluates the SH for its own normal.
 // Every per-corner step is split across the lanes (lane q takes corners 2q and 2q + 1) and recombined with quad
-// operations: the free-distance test reads 2 corners per lane instead of 8, and the !allVisible fallback accumulates 2
-// corners per lane (9 loads each) instead of 8. The filtered allVisible samples come from seven different textures and
-// stay per lane (splitting them would only diverge). All branches below are quad-uniform (same brick, cell and mask).
+// operations. An open cell takes the seven hardware-filtered SH samples. Near geometry the lanes instead weight
+// their two corners individually and reduce the result. Both paths are quad-uniform.
 float3 Probe_QuadSum( float3 v ) { v += QuadReadAcrossX( v ); return v + QuadReadAcrossY( v ); }
 float4 Probe_QuadSum( float4 v ) { v += QuadReadAcrossX( v ); return v + QuadReadAcrossY( v ); }
 float Probe_QuadSum( float v ) { v += QuadReadAcrossX( v ); return v + QuadReadAcrossY( v ); }
-uint Probe_QuadOr( uint v ) { v |= QuadReadAcrossX( v ); return v | QuadReadAcrossY( v ); }
+uint Probe_QuadAnd( uint v ) { v &= QuadReadAcrossX( v ); return v & QuadReadAcrossY( v ); }
 // quadLane: ( x & 1 ) | ( ( y & 1 ) << 1 ) of the pixel's SV_Position, the D3D quad lane order.
 // toEyeWS: the pixel's vector to the eye, or zero. A pocket thinner than the probe spacing can have every corner of its
 // cell behind a surface: the back of a table's lower shelf, with the corners below the shelf, those above the table top
-// and the rest in the wall. When the free-distance test rejects every corner, the lookup is retried once, moved toward
+// and the rest in the wall. When no usable weight remains, the lookup is retried once, moved toward
 // the eye by one spacing (at most half the eye distance): along the line of sight, out of the pocket's open side, where
 // the probes see the light that enters it. Without it the pocket had no ambient at all (black, edged by the cell
-// boundary). A retry that also rejects every corner, or a cell with no valid corner, stays uncovered.
+// boundary). A retry that also rejects every corner stays uncovered.
 bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint quadLane, out ProbeSH sh, out bool brickResident )
 {
 	sh = (ProbeSH)0;
@@ -228,11 +227,12 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 	const float3 normal = Probe_QuadSum( normalWS ) * 0.25;
 	const float3 toEye = Probe_QuadSum( toEyeWS ) * 0.25;
 	const float eyeDistance = length( toEye );
+	const float normalBias = cProbeAtlas.w * cProbeOrigin.w;
+	float planeOffset = normalBias;
 	float retryStep = 1.0;
 	float3 grid = ( position + normal * cProbeAtlas.w - cProbeOrigin.xyz ) * cProbeOrigin.w;
 	[loop] for ( uint attempt = 0; attempt < 2; ++attempt )
 	{
-		bool blocked = false;
 		float3 brick = floor( grid * 0.25 );
 		[branch] if ( cProbeBricks.w != 0 && all( brick >= 0.0 ) && all( brick < float3( cProbeBricks.xyz ) ) )
 		{
@@ -248,34 +248,31 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 				float3 fraction = local - float3( base );
 				uint3 atlasBase = atlasBrick * 5u;
 				uint laneMask = 0;
+				// Six full-length rays per corner. An invalid probe has zero free distance.
+				const uint openMask = 0xffffffu;
+				uint freeMask = openMask;
 				[unroll] for ( uint k = 0; k < 2; ++k )
 				{
 					const uint corner = 2u * quadLane + k;
 					const uint3 offset = uint3( corner & 1u, ( corner >> 1u ) & 1u, corner >> 2u );
 					const float3 delta = fraction - float3( offset );
 					const uint freeDistance = ProbeFreeDistance.Load( int4( atlasBase + base + offset, 0 ) );
+					freeMask &= freeDistance;
 					if ( Probe_FreeVisible( freeDistance, delta ) )
 						laneMask |= 1u << k;
 				}
-				const uint visibleMask = Probe_QuadOr( laneMask << ( 2u * quadLane ) );
 				retryStep = stepSize;
-				blocked = visibleMask == 0;
-				float3 uvw = ( float3( atlasBase ) + local + 0.5 ) * cProbeAtlas.xyz;
-				[branch] if ( visibleMask == 0xFFu )
+				[branch] if ( Probe_QuadAnd( freeMask ) == openMask )
 				{
-					const float validity = ProbeValidity.SampleLevel( ProbeLinear, uvw, 0 );
-					[branch] if ( validity >= 0.25 )
+					float3 uvw = ( float3( atlasBase ) + local + 0.5 ) * cProbeAtlas.xyz;
+					sh.dc = ProbeDC.SampleLevel( ProbeLinear, uvw, 0 );
+					[unroll] for ( uint c = 0; c < 3; ++c )
 					{
-						const float scale = 1.0 / validity;
-						sh.dc = ProbeDC.SampleLevel( ProbeLinear, uvw, 0 ) * scale;
-						[unroll] for ( uint c = 0; c < 3; ++c )
-						{
-							float4 low = ProbeBands[2 * c].SampleLevel( ProbeLinear, uvw, 0 ) * scale;
-							float4 high = ProbeBands[2 * c + 1].SampleLevel( ProbeLinear, uvw, 0 ) * scale;
-							Probe_DecodeBands( sh, c, low, high );
-						}
-						covered = true;
+						float4 low = ProbeBands[2 * c].SampleLevel( ProbeLinear, uvw, 0 );
+						float4 high = ProbeBands[2 * c + 1].SampleLevel( ProbeLinear, uvw, 0 );
+						Probe_DecodeBands( sh, c, low, high );
 					}
+					covered = true;
 				}
 				else
 				{
@@ -292,11 +289,18 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 					{
 						const uint corner = 2u * quadLane + k;
 						const uint3 offset = uint3( corner & 1u, ( corner >> 1u ) & 1u, corner >> 2u );
-						const float3 weights = float3( offset ) * fraction + ( 1.0 - float3( offset ) ) * ( 1.0 - fraction );
-						const float trilinear = weights.x * weights.y * weights.z;
-						const uint3 coordinate = atlasBase + base + offset;
-						if ( ( laneMask & ( 1u << k ) ) == 0 || trilinear == 0.0 )
+						if ( ( laneMask & ( 1u << k ) ) == 0 )
 							continue;
+						// Independent axis rays can miss a thin, sloping surface between the probe and receiver.
+						// Fade in on the lit side of its tangent plane, over the outer half of the normal bias.
+						// A volume query (zero normal) keeps the full trilinear weight.
+						const float distance = planeOffset + dot( float3( offset ) - fraction, normal ) * stepSize;
+						const float side = smoothstep( 0.5 * normalBias, normalBias, distance );
+						const float3 weights = 1.0 - abs( fraction - float3( offset ) );
+						const float trilinear = weights.x * weights.y * weights.z * side;
+						if ( trilinear == 0.0 )
+							continue;
+						const uint3 coordinate = atlasBase + base + offset;
 						const float weight = trilinear * ProbeValidity.Load( int4( coordinate, 0 ) );
 						if ( weight <= 0.0 )
 							continue;
@@ -323,10 +327,12 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 				}
 			}
 		}
-		// Quad-uniform: the brick, the cell and the mask are the quad's.
-		if ( !blocked || eyeDistance <= 0.0 )
+		if ( covered || !brickResident || eyeDistance <= 0.0 )
 			break;
-		grid += toEye * min( 0.5 * cProbeOrigin.w, retryStep / eyeDistance );
+		// Move the lookup, not the receiver plane. Both offsets are in finest-grid units, even at a coarser LOD.
+		const float3 retry = toEye * min( 0.5 * cProbeOrigin.w, retryStep / eyeDistance );
+		grid += retry;
+		planeOffset += dot( retry, normal );
 	}
 	return covered;
 }
