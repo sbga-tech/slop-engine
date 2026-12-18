@@ -219,8 +219,8 @@ bool Probe_Decode( float3 positionWS, float3 normalWS, out ProbeSH sh )
 // Pixel stage: one decode per 2x2 quad. The probe field is far lower frequency than a pixel and the four lanes of a quad
 // lie on one triangle, so the quad samples it once at its centre; each lane still evaluates the SH for its own normal.
 // Every per-corner step is split across the lanes (lane q takes corners 2q and 2q + 1) and recombined with quad
-// operations. An open cell takes the seven hardware-filtered SH samples. Near geometry the lanes instead weight
-// their two corners individually and reduce the result. Both paths are quad-uniform.
+// operations. A cell whose corners are clear of geometry takes the seven hardware-filtered SH samples. Near geometry
+// the lanes instead weight their two corners individually and reduce the result. Both paths are quad-uniform.
 float3 Probe_QuadSum( float3 v ) { v += QuadReadAcrossX( v ); return v + QuadReadAcrossY( v ); }
 float4 Probe_QuadSum( float4 v ) { v += QuadReadAcrossX( v ); return v + QuadReadAcrossY( v ); }
 float Probe_QuadSum( float v ) { v += QuadReadAcrossX( v ); return v + QuadReadAcrossY( v ); }
@@ -258,7 +258,10 @@ uint3 Probe_Corner( uint corner )
 	return uint3( corner & 1u, ( corner >> 1u ) & 1u, corner >> 2u );
 }
 
-// Weighted SH texels of one quad, before the division by their total weight.
+// Weighted SH of one quad, before the division by the total weight. The bands are multiplied by their probe's DC, so
+// the weights blend the irradiance of the probes. Blending DC and the DC-normalized bands apart multiplies two means:
+// between a probe beside a surface and its brighter neighbour that overshoots (c1m2 truck side: by a quarter), by an
+// amount that follows the position in the cell and so prints the lattice on a wall that crosses its planes.
 struct ProbeSums
 {
 	float3 dc;
@@ -273,11 +276,12 @@ void Probe_QuadGather( ProbeCell cell, uint quadLane, float2 weights, inout Prob
 		if ( weights[k] == 0.0 )
 			continue;
 		const int4 coordinate = int4( cell.texel + Probe_Corner( 2u * quadLane + k ), 0 );
-		lane.dc += ProbeDC.Load( coordinate ) * weights[k];
+		const float3 dc = ProbeDC.Load( coordinate ) * weights[k];
+		lane.dc += dc;
 		[unroll] for ( uint c = 0; c < 3; ++c )
 		{
-			lane.low[c] += ProbeBands[2 * c].Load( coordinate ) * weights[k];
-			lane.high[c] += ProbeBands[2 * c + 1].Load( coordinate ) * weights[k];
+			lane.low[c] += ProbeBands[2 * c].Load( coordinate ) * dc[c];
+			lane.high[c] += ProbeBands[2 * c + 1].Load( coordinate ) * dc[c];
 		}
 	}
 	sums.dc += Probe_QuadSum( lane.dc );
@@ -287,14 +291,17 @@ void Probe_QuadGather( ProbeCell cell, uint quadLane, float2 weights, inout Prob
 		sums.high[c] += Probe_QuadSum( lane.high[c] );
 	}
 }
-// Open sectors imply valid probes: a missing reference has all depth words zero.
+// Hardware filtering can only multiply the two means. That is the blend of the probes where they agree: every corner
+// clear of geometry for a whole spacing in every direction (which also makes it valid: a missing reference has all
+// depth words zero).
 void Probe_Filtered( float3 uvw, float weight, inout ProbeSums sums )
 {
-	sums.dc += ProbeDC.SampleLevel( ProbeLinear, uvw, 0 ) * weight;
+	const float3 dc = ProbeDC.SampleLevel( ProbeLinear, uvw, 0 ) * weight;
+	sums.dc += dc;
 	[unroll] for ( uint c = 0; c < 3; ++c )
 	{
-		sums.low[c] += ProbeBands[2 * c].SampleLevel( ProbeLinear, uvw, 0 ) * weight;
-		sums.high[c] += ProbeBands[2 * c + 1].SampleLevel( ProbeLinear, uvw, 0 ) * weight;
+		sums.low[c] += ProbeBands[2 * c].SampleLevel( ProbeLinear, uvw, 0 ) * dc[c];
+		sums.high[c] += ProbeBands[2 * c + 1].SampleLevel( ProbeLinear, uvw, 0 ) * dc[c];
 	}
 }
 
@@ -325,7 +332,7 @@ float Probe_GatherSectors( float3 origin, float3 normal, uint quadLane, inout Pr
 			const float3 delta = cell.fraction - float3( offset );
 			const uint3 depth = ProbeFreeDistance.Load( int4( cell.texel + offset, 0 ) ).xyz;
 			const float visibility = Probe_SectorWeight( depth, corner, delta );
-			open &= visibility == 1.0 ? 1u : 0u;
+			open &= all( depth == 0xffffffffu ) ? 1u : 0u;
 			const float3 tri = 1.0 - abs( delta );
 			const float trilinear = tri.x * tri.y * tri.z;
 			weights[k] = trilinear * visibility;
@@ -441,8 +448,15 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 	if ( support == 0.0 )
 		return false;
 	sh.dc = sums.dc / support;
+	const float scale = 4.0 / support;
 	[unroll] for ( uint c = 0; c < 3; ++c )
-		Probe_DecodeBands( sh, c, sums.low[c] / support, sums.high[c] / support );
+	{
+		[unroll] for ( uint k = 0; k < 4; ++k )
+		{
+			sh.band[k][c] = sums.low[c][k] * scale;
+			sh.band[4 + k][c] = sums.high[c][k] * scale;
+		}
+	}
 	return true;
 }
 #endif
