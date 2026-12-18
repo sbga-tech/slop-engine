@@ -4,6 +4,9 @@
 #	.tools/testrun.ps1 -Agent 6796 -Task smoke -Map c1m2_streets -Script .tmp\smoke\check.vtest
 #	.tools/testrun.ps1 -Agent sound -Task intro -Overlay .wt\snd\game -Map c1m1_hotel -Script .tmp\snd\intro.vtest
 #	.tools/testrun.ps1 -Agent sound -Task lan -Server -Slot server -LockHeld -Map c1m1_hotel -Script .tmp\snd\srv.vtest
+#	.tools/testrun.ps1 -Agent sound -Task lan -LockHeld -Script .tmp\snd\cl.vtest -ExtraArgs "+connect 127.0.0.1:27115"
+#
+# Without -Map the client starts no local server (connect through -ExtraArgs); the dedicated server needs -Map.
 #
 # Before each run the slot mirrors -Source (default game/): workshop add-ons, screenshots, PSO caches, PDBs, logs and
 # the user's config.cfg/video.txt are left out. Each -Overlay folder is then copied over it with its relative layout
@@ -16,7 +19,7 @@
 param(
 	[Parameter( Mandatory = $true )] [string] $Agent,
 	[Parameter( Mandatory = $true )] [string] $Task,
-	[Parameter( Mandatory = $true )] [string] $Map,
+	[string] $Map = '',
 	[Parameter( Mandatory = $true )] [string] $Script,
 	[string] $Source = 'game',
 	[string[]] $Overlay = @(),
@@ -83,13 +86,15 @@ try
 	if ( $Server )
 	{
 		$exe = Join-Path $dir 'srcds_x64.exe'
+		if ( !$Map ) { throw '-Server needs -Map' }
 		$arguments = "-console -game left4slop2 -insecure +sv_lan 1 +sv_cheats 1 -nomessagebox -condebug +map $Map +Test_StartScript $name $ExtraArgs"
 		$p = Start-Process $exe -WorkingDirectory $dir -ArgumentList $arguments -PassThru -WindowStyle Minimized
 	}
 	else
 	{
 		$exe = Join-Path $dir 'left4slop2_win64.exe'
-		$arguments = "-game left4slop2 -insecure -novid -nojoy -windowed -w $Width -h $Height -nomessagebox -condebug -conclearlog +sv_lan 1 +sv_cheats 1 +map $Map +Test_StartScript $name $ExtraArgs"
+		$mapArg = if ( $Map ) { "+map $Map " } else { '' }
+		$arguments = "-game left4slop2 -insecure -novid -nojoy -windowed -w $Width -h $Height -nomessagebox -condebug -conclearlog +sv_lan 1 +sv_cheats 1 $mapArg+Test_StartScript $name $ExtraArgs"
 		$p = Start-Process $exe -WorkingDirectory $dir -ArgumentList $arguments -PassThru
 	}
 	if ( !$p.WaitForExit( $TimeoutSec * 1000 ) )
