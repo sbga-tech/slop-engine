@@ -226,9 +226,10 @@ float4 Probe_QuadSum( float4 v ) { v += QuadReadAcrossX( v ); return v + QuadRea
 float Probe_QuadSum( float v ) { v += QuadReadAcrossX( v ); return v + QuadReadAcrossY( v ); }
 uint Probe_QuadAnd( uint v ) { v &= QuadReadAcrossX( v ); return v & QuadReadAcrossY( v ); }
 // quadLane: ( x & 1 ) | ( ( y & 1 ) << 1 ) of the pixel's SV_Position, the D3D quad lane order.
-// A sector is conservative over a pyramid, not just the exact ray. If the visible interpolation support
-// is too small, complete the gather along the camera segment, which is known to be clear. Never cross a
-// wall by offsetting along a shading normal. Legacy axial data still needs the receiver-plane test.
+// Sector clearance bounds a whole pyramid. Within a cell of a blocker it can reject even
+// unobstructed corners. Start one finest cell along the clear camera segment, then step
+// one cell at a time: skipping to distant light prints the sector footprints on flat walls.
+// Legacy axial data still needs the receiver-plane test and a single retry.
 bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint quadLane, out ProbeSH sh, out bool brickResident )
 {
 	sh = (ProbeSH)0;
@@ -242,7 +243,7 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 	const float3 eyeDir = eyeDistance > 0.0 ? toEye / eyeDistance : 0.0;
 	const float3 origin = ( position - cProbeOrigin.xyz ) * cProbeOrigin.w;
 	const float eyeLimit = eyeDistance * cProbeOrigin.w * 0.5;
-	float advance = sectors ? min( normalBias, eyeLimit ) : 0.0;
+	float advance = sectors ? min( 1.0, eyeLimit ) : 0.0;
 	const float target = sectors ? 0.25 : 1e-4;
 	float support = 0.0;
 	float3 dc = 0.0;
@@ -252,7 +253,7 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 		low[channel] = 0.0;
 		high[channel] = 0.0;
 	}
-	[loop] for ( uint attempt = 0; attempt < ( sectors ? 5u : 2u ); ++attempt )
+	[loop] for ( uint attempt = 0; attempt < ( sectors ? 16u : 2u ); ++attempt )
 	{
 		const float3 grid = origin + ( sectors ? 0.0 : normal * normalBias ) + eyeDir * advance;
 		float stepSize;
@@ -351,8 +352,7 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 			break;
 		if ( support >= target || advance >= eyeLimit )
 			break;
-		// Search in finest-grid units, independent of leaf transitions. The original lookup used one cell.
-		advance = min( eyeLimit, sectors ? float( 2u << attempt ) : stepSize );
+		advance = min( eyeLimit, sectors ? advance + 1.0 : stepSize );
 	}
 	if ( support == 0.0 )
 		return false;
