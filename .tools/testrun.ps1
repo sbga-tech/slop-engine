@@ -97,10 +97,33 @@ try
 		$arguments = "-game left4slop2 -insecure -novid -nojoy -windowed -w $Width -h $Height -nomessagebox -condebug -conclearlog +sv_lan 1 +sv_cheats 1 $mapArg+Test_StartScript $name $ExtraArgs"
 		$p = Start-Process $exe -WorkingDirectory $dir -ArgumentList $arguments -PassThru
 	}
-	if ( !$p.WaitForExit( $TimeoutSec * 1000 ) )
+	# The client can hand off to a relaunched copy of itself (exit 0 at once), so wait for every game process
+	# running from this slot, not just the one started here.
+	$deadline = $started.AddSeconds( $TimeoutSec )
+	$timedOut = $false
+	do
 	{
-		$p.Kill()
-		$p.WaitForExit()
+		do
+		{
+			$running = @( $p ) + @( Get-Process left4slop2_win64, srcds_x64 -ErrorAction SilentlyContinue |
+				Where-Object { $_.Path -and $_.Path.StartsWith( $dir, 'OrdinalIgnoreCase' ) } )
+			$running = @( $running | Where-Object { !$_.HasExited } )
+			foreach ( $r in $running )
+			{
+				$left = [Math]::Max( 0, [int]( $deadline - ( Get-Date ) ).TotalMilliseconds )
+				if ( !$r.WaitForExit( $left ) ) { $timedOut = $true }
+			}
+		} while ( $running.Count -and !$timedOut )
+		if ( $timedOut ) { break }
+		# A relaunch can start a moment after the first process exits.
+		Start-Sleep -Seconds 3
+		$late = @( Get-Process left4slop2_win64, srcds_x64 -ErrorAction SilentlyContinue |
+			Where-Object { $_.Path -and $_.Path.StartsWith( $dir, 'OrdinalIgnoreCase' ) } )
+	} while ( $late.Count )
+	if ( $timedOut )
+	{
+		Get-Process left4slop2_win64, srcds_x64 -ErrorAction SilentlyContinue |
+			Where-Object { $_.Path -and $_.Path.StartsWith( $dir, 'OrdinalIgnoreCase' ) } | Stop-Process -Force
 		Write-Output "TIMEOUT after $TimeoutSec s"
 	}
 
