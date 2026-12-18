@@ -165,10 +165,11 @@ struct CDirectWriteFont final : Microsoft::WRL::RuntimeClass<
 		// The atlas is tinted and scaled at draw time. Grayscale produces one coverage byte
 		// per pixel, not ClearType's three display-dependent color channels.
 		DWRITE_GLYPH_RUN run = { selected, size, 1, &index, nullptr, nullptr, FALSE, 0 };
-		const DWRITE_GRID_FIT_MODE gridFit = FontManager().IsFontHintingEnabled() ?
-			DWRITE_GRID_FIT_MODE_ENABLED : DWRITE_GRID_FIT_MODE_DISABLED;
+		// Binary coverage needs grid fitting to keep thin strokes intact, even with unhinted grayscale text.
+		const bool gridFit = mode == DWRITE_RENDERING_MODE_ALIASED || FontManager().IsFontHintingEnabled();
 		return SUCCEEDED( factory->CreateGlyphRunAnalysis( &run, nullptr, mode, DWRITE_MEASURING_MODE_NATURAL,
-			gridFit, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, 0, 0, &analysis ) );
+			gridFit ? DWRITE_GRID_FIT_MODE_ENABLED : DWRITE_GRID_FIT_MODE_DISABLED,
+			DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, 0, 0, &analysis ) );
 	}
 
 	void DrawRule( unsigned char *rgba, int wide, int tall, int baseline, int position, int thickness ) const

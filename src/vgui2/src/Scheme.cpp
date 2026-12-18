@@ -1262,10 +1262,6 @@ void CScheme::ReloadFontGlyphs( int inScreenTall )
 			{
 				flags |= FONTFLAG_SYMBOL;
 			}
-			if ( fontdata->GetInt( "antialias" ) && g_pSchemeManager->GetSurface()->SupportsFontFeature( FONT_FEATURE_ANTIALIASED_FONTS ) )
-			{
-				flags |= FONTFLAG_ANTIALIAS;
-			}
 			if ( fontdata->GetInt( "dropshadow" ) && g_pSchemeManager->GetSurface()->SupportsFontFeature( FONT_FEATURE_DROPSHADOW_FONTS ) )
 			{
 				flags |= FONTFLAG_DROPSHADOW;
@@ -1281,6 +1277,13 @@ void CScheme::ReloadFontGlyphs( int inScreenTall )
 			if (fontdata->GetInt( "bitmap" ))
 			{
 				flags |= FONTFLAG_BITMAP;
+			}
+			// Older schemes omit this key. Only an explicit zero should request aliased DirectWrite glyphs.
+			const bool bDefaultAntialias = IsPlatformWindowsPC() && !( flags & FONTFLAG_BITMAP );
+			if ( fontdata->GetBool( "antialias", bDefaultAntialias ) &&
+				g_pSchemeManager->GetSurface()->SupportsFontFeature( FONT_FEATURE_ANTIALIASED_FONTS ) )
+			{
+				flags |= FONTFLAG_ANTIALIAS;
 			}
 			if (fontdata->GetInt( "rotary" ))
 			{
