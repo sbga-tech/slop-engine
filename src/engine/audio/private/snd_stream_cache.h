@@ -183,7 +183,7 @@ private:
 		{
 			const char *name = (const char *)m_Data.PeekGet();
 			const char *end = (const char *)memchr( name, 0, MIN( MAX_PATH, m_Data.GetBytesRemaining() ) );
-			if ( !end || end == name || m_Index.HasElement( name ) )
+			if ( !end || end == name )
 				return false;
 			m_Data.SeekGet( CUtlBuffer::SEEK_CURRENT, (int)( end - name ) + 1 );
 			Entry_t entry;
@@ -192,7 +192,11 @@ private:
 			entry.offset = m_Data.TellGet();
 			if ( !m_Data.IsValid() || entry.length < 21 || entry.length > m_Data.GetBytesRemaining() )
 				return false;
-			m_Index.Insert( name, entry );
+			// Old caches could contain repeated paths. Each retained record still needs a matching file identity.
+			if ( m_Index.HasElement( name ) )
+				m_Dirty = true;
+			else
+				m_Index.Insert( name, entry );
 			m_Data.SeekGet( CUtlBuffer::SEEK_CURRENT, entry.length );
 		}
 		return m_Data.IsValid();
@@ -224,6 +228,8 @@ private:
 	bool m_Dirty = false;
 	int m_Hits = 0;
 	int m_Rebuilt = 0;
-	CUtlDict<Entry_t> m_Index{ k_eDictCompareTypeFilenames };
+	// SFX filenames already have canonical separators. The slash-folding comparator orders both
+	// "rage\..." < "rageat\..." and "rageat\..." < "rage\...", which breaks tree lookup.
+	CUtlDict<Entry_t> m_Index;
 	CUtlBuffer m_Data;
 };
