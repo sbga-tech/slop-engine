@@ -1651,7 +1651,10 @@ particle refraction or blurred vignette. A nonzero blurred-vignette strength or 
 selects the general permutation on the same draw, with the same packed-field inputs. Fades and
 incompatible views keep the legacy grade; stencil-based metering keeps full density.
 
-Motion blur remains independently switchable. Quality `-1` means **very low, four taps**, not disabled. After
+Motion blur remains independently switchable. Blur length is a shutter angle of the frame interval
+(`mat_motion_blur_shutter_angle`, archived, default 360, i.e. the whole interval), so trails shorten as the frame rate
+rises and lengthen as it falls, up to `mat_motion_blur_percent_of_screen_max`; below 15 fps blur stays off.
+Quality `-1` means **very low, four taps**, not disabled. After
 a successful temporal dispatch, eligible compact views gather along the center velocity in the composite,
 with render-region addressing and separate world/viewmodel rejection. This trades neighbor dilation on thin
 moving silhouettes for avoiding the scene copy and tile passes. Overlays between velocity blur and post,

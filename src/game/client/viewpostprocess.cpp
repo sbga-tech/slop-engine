@@ -2423,7 +2423,8 @@ struct MotionBlurHistory_t
 	float m_flNoRotationalMotionBlurUntil;
 };
 
-ConVar mat_motion_blur_shutter_time( "mat_motion_blur_shutter_time", "0.016667", FCVAR_ARCHIVE, "Motion blur exposure in seconds", true, 0.0f, false, 0.0f );
+ConVar mat_motion_blur_shutter_angle( "mat_motion_blur_shutter_angle", "360", FCVAR_ARCHIVE,
+	"Motion blur exposure as a shutter angle: 360 blurs across the whole frame interval, 180 across half of it", true, 0.0f, true, 360.0f );
 ConVar mat_motion_blur_viewmodel_strength( "mat_motion_blur_viewmodel_strength", "1", FCVAR_ARCHIVE,
 	"Motion blur strength on first-person models", true, 0.0f, true, 2.0f );
 ConVar mat_motion_blur_static_skip( "mat_motion_blur_static_skip", "1", FCVAR_CHEAT, "Skip motion blur when nothing moves" );
@@ -2547,7 +2548,8 @@ static void DrawVelocityMotionBlurDX12( MotionBlurReplayDX12 blur )
 		pBase->SetTextureValue( pSavedBase );
 }
 
-// DX12 velocity blur: blur vectors come from _rt_MotionVectors, scaled to an exposure of mat_motion_blur_shutter_time.
+// DX12 velocity blur: blur vectors come from _rt_MotionVectors and span mat_motion_blur_shutter_angle of the frame
+// interval, so the blur length follows the frame rate like a film camera's shutter.
 // x/y/w/h is the post viewport; view keeps the 3D render size, the valid motion-vector region.
 static void DoVelocityMotionBlurDX12( const CViewSetup &view, int x, int y, int w, int h, float flMotionVectorDelta )
 {
@@ -2556,7 +2558,7 @@ static void DoVelocityMotionBlurDX12( const CViewSetup &view, int x, int y, int 
 		( mat_motion_blur_percent_of_screen_max.GetFloat() / 100.0f ) : 0.04f;
 	// No blur across hitches (same policy as the legacy path: slower than 15 fps).
 	const float flMotionBlurScale = ( flMotionVectorDelta > 0.0f && flMotionVectorDelta <= ( 1.0f / 15.0f ) ) ?
-		( mat_motion_blur_strength.GetFloat() * mat_motion_blur_shutter_time.GetFloat() / flMotionVectorDelta ) : 0.0f;
+		( mat_motion_blur_strength.GetFloat() * mat_motion_blur_shutter_angle.GetFloat() / 360.0f ) : 0.0f;
 	// Yaw and pitch shift every pixel, least at the screen centre. Once that centre shift
 	// is several times the gather-skip threshold the tile pass would only report "all hot".
 	static QAngle s_angLast( 0, 0, 0 );
