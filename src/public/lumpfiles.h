@@ -10,7 +10,7 @@
 #pragma once
 #endif
 
-#define MAX_LUMPFILES	0
+#define MAX_LUMPFILES	128
 
 //-----------------------------------------------------------------------------
 // Lump files
