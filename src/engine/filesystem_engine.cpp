@@ -24,6 +24,7 @@
 #include "cmd.h"
 #include "server.h"
 #include "snd_audio_source.h"
+#include "sound.h"
 #include "fmtstr.h"
 #include "matchmaking/imatchframework.h"
 #include "matchmaking/left4dead/imatchext_l4d.h"
@@ -495,10 +496,17 @@ static bool Contains( const CUtlVector<CUtlString> &names, const char *name )
 
 // Search path changes and the corresponding resource invalidation must be atomic
 // with respect to asynchronous reads and queued rendering.
+#ifndef DEDICATED
+extern CThreadMutex g_SndMutex;
+#endif
 struct ResourceLocker
 {
 	ResourceLocker()
 	{
+#ifndef DEDICATED
+		g_SndMutex.Lock();
+		S_FlushStreamingMetadata();
+#endif
 		g_pFileSystem->AsyncFinishAll();
 		g_pFileSystem->AsyncSuspend();
 		queued = Host_AllowQueuedMaterialSystem( false );
@@ -509,6 +517,9 @@ struct ResourceLocker
 		materials->Unlock( lock );
 		Host_AllowQueuedMaterialSystem( queued );
 		g_pFileSystem->AsyncResume();
+#ifndef DEDICATED
+		g_SndMutex.Unlock();
+#endif
 	}
 	bool queued;
 	MaterialLock_t lock;
@@ -520,7 +531,11 @@ static void ReloadAddonResources()
 	if ( !sv.IsDedicated() )
 	{
 		GetBaseLocalClient().ClearSounds();
-		wavedatacache->Flush();
+		extern ConVar snd_stream;
+		if ( snd_stream.GetBool() )
+			S_InvalidateStreamingSounds( false );
+		else
+			wavedatacache->Flush();
 		extern IVEngineClient *engineClient;
 		engineClient->ClientCmd_Unrestricted( "cl_engine_reload_rosetta; hud_reloadscheme" );
 		if ( g_ClientDLL )

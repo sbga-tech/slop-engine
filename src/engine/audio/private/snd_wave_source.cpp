@@ -19,6 +19,9 @@
 #include "characterset.h"
 #include "vstdlib/jobthread.h"
 
+static bool GetLocalSoundCachePath( const char *name, char ( &path )[ MAX_PATH ] );
+#include "snd_stream_cache.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -199,12 +202,35 @@ int CAudioSourceWave::GetType( void )
 	return AUDIO_SOURCE_WAV;
 }
 
+// On a miss InFileRIFF takes ownership of the exact handle whose identity was checked.
+class COpenedWaveReader : public COM_IOReadBinary
+{
+public:
+	explicit COpenedWaveReader( FileHandle_t file ) : m_File( file ) {}
+	FileHandle_t open( const char * ) override { return m_File; }
+private:
+	FileHandle_t m_File;
+};
+
+static CStreamingSoundCache g_StreamCache;
+
 void CAudioSourceWave::GetCacheData( CAudioSourceCachedInfo *info )
 {
 	Assert( info->Type() == CAudioSource::AUDIO_SOURCE_WAV );
 
-	int nFileSize;
-	if (GetStartupData( nFileSize ) == false)
+	char nameBuf[MAX_PATH];
+	const char *name = GetFileName( nameBuf, sizeof( nameBuf ) );
+	FileHandle_t file = g_pSndIO->open( name );
+	FileIdentity_t id = {};
+	if ( snd_stream.GetBool() && g_StreamCache.Restore( name, file, id, info ) )
+	{
+		g_pSndIO->close( file );
+		return;
+	}
+
+	COpenedWaveReader reader( file );
+	InFileRIFF riff( name, reader );
+	if ( !GetStartupData( name, riff ) )
 	{
 		if ( snd_stream.GetBool() )
 		{
@@ -212,7 +238,7 @@ void CAudioSourceWave::GetCacheData( CAudioSourceCachedInfo *info )
 		}
 
 		m_dataStart = 0;
-		m_dataSize = nFileSize;
+		m_dataSize = riff.GetFileSize();
 
 		// START OF HACK - HACK - HACK! Necessary for Portal 2 so it fits in one single DVD
 		// If that's not a WAV file, assume that's an MP3
@@ -257,6 +283,8 @@ void CAudioSourceWave::GetCacheData( CAudioSourceCachedInfo *info )
 		info->SetHeaderSize( m_nHeaderSize );
 		info->SetHeaderData( data );
 	}
+
+	g_StreamCache.Store( name, id, info );
 }
 
 
@@ -740,13 +768,9 @@ void CAudioSourceWave::Setup( const char *pFormatBuffer, int formatSize, Iterate
 }
 
 
-bool CAudioSourceWave::GetStartupData( int &nfileSize )
+bool CAudioSourceWave::GetStartupData( const char *pName, InFileRIFF &riff )
 {
 	char formatBuffer[1024];
-	char nameBuf[MAX_PATH];
-	const char *pName = m_pSfx->GetFileName(nameBuf, sizeof(nameBuf));
-	InFileRIFF riff( pName, *g_pSndIO );
-	nfileSize = riff.GetFileSize();
 
 	if ( riff.RIFFName() != RIFF_WAVE )
 	{
@@ -2515,8 +2539,20 @@ static void StartAudioLoadingThreadPool()
 
 }
 
+// The loading pool is FIFO with one worker. Wait on the event, not YieldWait, which could run the save in parallel.
+void S_FlushStreamingMetadata()
+{
+	if ( g_AudioLoadingThreadPool )
+	{
+		CJob *save = g_AudioLoadingThreadPool->QueueCall( &g_StreamCache, &CStreamingSoundCache::Save );
+		save->AccessEvent()->Wait();
+		save->Release();
+	}
+}
+
 void ShutdownAudioLoadingThread()
 {
+	S_FlushStreamingMetadata();
 	if ( g_AudioLoadingThreadPool != nullptr )
 	{
 		g_AudioLoadingThreadPool->Stop();
@@ -2616,6 +2652,7 @@ public:
 	virtual CAudioSourceCachedInfo *GetInfoByName( const char *soundName );
 	virtual void RebuildCacheEntry( int audiosourcetype, bool soundisprecached, CSfxTable *sfx );
 
+	void ResetStreamingTable();
 	void BuildMasterPrecachedSoundsCache( bool bUpdate = false );
 	void WriteManifest();
 
@@ -2706,6 +2743,25 @@ static bool GetMasterCachePath( const char *language, char ( &path )[ MAX_PATH ]
 	return GetLocalSoundCachePath( CFmtStr( MASTER_CACHE_NAME "%s.cache", language ), path );
 }
 
+void CAudioSourceCache::ResetStreamingTable()
+{
+	CacheType_t *cache = new CacheType_t( MASTER_CACHE_NAME, AUDIOSOURCE_CACHE_VERSION, NULL,
+		UTL_CACHED_FILE_USE_FILESIZE, true );
+	cache->SetNoSave();
+	SetMasterCache( cache );
+}
+
+// Called under the sound lock with sources released and the audio loader drained.
+void S_ResetStreamingMetadata( bool languageChanged )
+{
+	if ( languageChanged )
+	{
+		g_StreamCache.Shutdown();
+		g_StreamCache.Init( g_pSoundServices->GetUILanguage() );
+	}
+	g_ASCache.ResetStreamingTable();
+}
+
 bool CAudioSourceCache::LoadMasterCache( const char *pLanguage )
 {
 	char path[MAX_PATH];
@@ -2748,12 +2804,9 @@ bool CAudioSourceCache::Init( unsigned int memSize )
 
 	if ( snd_stream.GetBool() )
 	{
-		// Get/RebuildItem populate this table on demand. Init would read (and possibly delete) a disk cache
-		// even with SetNoSave, and the legacy builder enumerates the entire sound tree before doing any work.
-		CacheType_t *cache = new CacheType_t( MASTER_CACHE_NAME, AUDIOSOURCE_CACHE_VERSION, NULL,
-			UTL_CACHED_FILE_USE_FILESIZE, true );
-		cache->SetNoSave();
-		SetMasterCache( cache );
+		// The worker validates persisted metadata against the winning GAME file on first use.
+		g_StreamCache.Init( g_pSoundServices->GetUILanguage() );
+		ResetStreamingTable();
 		return true;
 	}
 
@@ -2787,6 +2840,7 @@ void CAudioSourceCache::Shutdown()
 	if ( m_pMasterSoundCache && m_pMasterSoundCache->IsDirty() )
 		m_pMasterSoundCache->Save();
 	SetMasterCache( NULL );
+	g_StreamCache.Shutdown();
 
 	wavedatacache->Shutdown();
 }
@@ -2810,6 +2864,8 @@ void CAudioSourceCache::LevelShutdown()
 		// 360 not using
 		return;
 	}
+
+	S_FlushStreamingMetadata();
 
 	// Get precached sound count and store manifest if running with -makereslists
 	if ( !CommandLine()->FindParm( "-makereslists" ) )
@@ -2954,7 +3010,7 @@ CAudioSourceCachedInfo *CAudioSourceCache::GetInfo( int audiosourcetype, bool so
 	SetRebuildSource( audiosourcetype, sfx );
 	CAudioSourceCachedInfo *info = m_pMasterSoundCache->Get( fn );
 
-	if ( info && info->Format() == 0 && info->HasErrorLoading() == false )
+	if ( info && !info->IsLoading() && info->Format() == 0 && !info->HasErrorLoading() )
 	{
 		if ( ( snd_stream.GetBool() && audiosourcetype == CAudioSource::AUDIO_SOURCE_WAV ) ||
 			 g_pFullFileSystem->FileExists( fn, "BSP" ) )

@@ -13,6 +13,8 @@
 #endif
 
 #include "basefilesystem.h"
+#include "fileidentity.h"
+#include "tier1/checksum_crc.h"
 
 #ifndef _PS3
 #include "filesystemasync.h"
@@ -431,6 +433,9 @@ abstract_class CStdFilesystemFile
 {
 public:
 	virtual ~CStdFilesystemFile() {}
+#ifdef _WIN32
+	virtual HANDLE NativeHandle() const = 0;
+#endif
 	virtual void FS_setbufsize( unsigned nBytes ) = 0;
 	virtual void FS_fclose() = 0;
 	virtual void FS_fseek( int64 pos, int seekType ) = 0;
@@ -453,6 +458,9 @@ class CStdioFile : public CStdFilesystemFile
 {
 public:
 	static CStdioFile *FS_fopen( const char *filename, const char *options, int64 *size );
+#ifdef _WIN32
+	HANDLE NativeHandle() const override { return (HANDLE)_get_osfhandle( _fileno( m_pFile ) ); }
+#endif
 
 	virtual void FS_setbufsize( unsigned nBytes );
 	virtual void FS_fclose();
@@ -508,6 +516,7 @@ public:
 	virtual int FS_fflush() { return 0; }
 	virtual char *FS_fgets( char *dest, int destSize );
 	virtual int FS_GetSectorSize() { return m_SectorSize; }
+	HANDLE NativeHandle() const override { return m_hFileBuffered; }
 
 private:
 	CWin32ReadOnlyFile( HANDLE hFileUnbuffered, HANDLE hFileBuffered, int sectorSize, int64 fileSize, bool bOverlapped )
@@ -640,6 +649,45 @@ CFileSystem_Stdio::CFileSystem_Stdio()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+// Query the handle rather than resolving the logical path again: VPK overrides take precedence per mount.
+class CFileIdentity : public IFileIdentity
+{
+public:
+	bool GetIdentity( FileHandle_t file, FileIdentity_t &identity ) override
+	{
+		CFileHandle *fh = (CFileHandle *)file;
+		if ( !fh || fh->m_pPackFileHandle || fh->m_nLength <= 0 || fh->m_nLength > INT_MAX )
+			return false;
+
+		identity.size = (uint32)fh->m_nLength;
+#ifdef SUPPORT_VPK
+		if ( fh->m_VPKHandle )
+		{
+			const char *path = fh->m_VPKHandle.m_pOwner->FullPathName();
+			identity.source = CRC32_ProcessSingleBuffer( path, V_strlen( path ) );
+			// Mark VPK revisions separately from loose files' FILETIME ticks.
+			identity.revision = ( 1ull << 63 ) | fh->m_VPKHandle.GetFileCRCFromHeaderData();
+			identity.volume = 0;
+			return true;
+		}
+#endif
+#ifdef _WIN32
+		if ( fh->m_pFile )
+		{
+			HANDLE handle = ( (CStdFilesystemFile *)fh->m_pFile )->NativeHandle();
+			BY_HANDLE_FILE_INFORMATION info;
+			if ( !GetFileInformationByHandle( handle, &info ) )
+				return false;
+			identity.source = ( (uint64)info.nFileIndexHigh << 32 ) | info.nFileIndexLow;
+			identity.volume = info.dwVolumeSerialNumber;
+			identity.revision = ( (uint64)info.ftLastWriteTime.dwHighDateTime << 32 ) | info.ftLastWriteTime.dwLowDateTime;
+			return identity.source != 0 && identity.revision != 0;
+		}
+#endif
+		return false;
+	}
+};
+
 CFileSystem_Stdio::~CFileSystem_Stdio()
 {
 	Assert(!m_bMounted);
@@ -651,7 +699,12 @@ CFileSystem_Stdio::~CFileSystem_Stdio()
 //-----------------------------------------------------------------------------
 void *CFileSystem_Stdio::QueryInterface( const char *pInterfaceName )
 {
-	// We also implement the IMatSystemSurface interface
+	if ( !V_strcmp( pInterfaceName, FILE_IDENTITY_INTERFACE_VERSION ) )
+	{
+		static CFileIdentity identity;
+		return static_cast<IFileIdentity *>( &identity );
+	}
+
 	if (!Q_strncmp(	pInterfaceName, FILESYSTEM_INTERFACE_VERSION, Q_strlen(FILESYSTEM_INTERFACE_VERSION) + 1))
 		return (IFileSystem*)this;
 

@@ -14,21 +14,6 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-//-----------------------------------------------------------------------------
-// Purpose: Implements Audio IO on the engine's COMMON filesystem
-//-----------------------------------------------------------------------------
-class COM_IOReadBinary : public IFileReadBinary
-{
-public:
-	FileHandle_t open( const char *pFileName );
-	int read( void *pOutput, int size, FileHandle_t file );
-	void seek( FileHandle_t file, int pos );
-	unsigned int tell( FileHandle_t file );
-	unsigned int size( FileHandle_t file );
-	void close( FileHandle_t file );
-};
-
-
 // prepend sound/ to the filename -- all sounds are loaded from the sound/ directory
 FileHandle_t COM_IOReadBinary::open( const char *pFileName )
 {

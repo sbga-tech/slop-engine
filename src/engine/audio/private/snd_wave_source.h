@@ -17,6 +17,8 @@
 
 #include "snd_audio_source.h"
 class IterateRIFF;
+class InFileRIFF;
+void S_ResetStreamingMetadata( bool languageChanged );
 #include "sentence.h"
 #include "snd_sfx.h"
 
@@ -94,7 +96,7 @@ protected:
 	void					ParseSamplerChunk( IterateRIFF &walk );
 
 	void					Init( const char *pHeaderBuffer, int headerSize );
-	bool					GetStartupData( int &nFileSize );
+	bool					GetStartupData( const char *pName, InFileRIFF &riff );
 	bool					GetXboxAudioStartupData();
 
 	//-----------------------------------------------------------------------------

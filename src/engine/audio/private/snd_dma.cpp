@@ -1643,6 +1643,8 @@ CSfxTable *S_PrecacheSound( const char *name )
 }
 
 
+extern ConVar snd_stream;
+
 void S_InternalReloadSound( CSfxTable *sfx )
 {
 	if ( !sfx || !sfx->pSource )
@@ -1657,8 +1659,10 @@ void S_InternalReloadSound( CSfxTable *sfx )
 	char nameBuf[MAX_PATH];
 	Q_ExtractFileExtension( sfx->getname(nameBuf,sizeof(nameBuf)), pExt, sizeof(pExt) );
 	int nSource = !Q_stricmp( pExt, "mp3" ) ? CAudioSource::AUDIO_SOURCE_MP3 : CAudioSource::AUDIO_SOURCE_WAV;
-//	audiosourcecache->RebuildCacheEntry( nSource, sfx->IsPrecachedSound(), sfx );
-	audiosourcecache->GetInfo( nSource, sfx->IsPrecachedSound(), sfx ); // Do a size/date check and rebuild the cache entry if necessary.
+	if ( snd_stream.GetBool() && nSource == CAudioSource::AUDIO_SOURCE_WAV )
+		audiosourcecache->RebuildCacheEntry( nSource, sfx->IsPrecachedSound(), sfx );
+	else
+		audiosourcecache->GetInfo( nSource, sfx->IsPrecachedSound(), sfx );
 }
 
 
@@ -7442,8 +7446,6 @@ static void PumpPendingSounds()
 	}
 }
 
-extern ConVar snd_stream;
-
 int S_StartSound( StartSoundParams_t& params )
 {
 	// bump the guid here at the earliest possible pre-failure point
@@ -9751,8 +9753,39 @@ void S_UnloadSound( const char *pName )
 }
 #endif
 
+// An SFX can retain a playback source even after the client's precache table has been cleared.
+// Keep its name/handle stable, but resolve the next play against the new mounts.
+void S_InvalidateStreamingSounds( bool languageChanged )
+{
+	if ( !snd_stream.GetBool() || !S_IsInitted() )
+		return;
+
+	THREAD_LOCK_SOUND();
+	S_StopAllSounds( true );
+	S_FlushStreamingMetadata();
+	for ( int i = s_Sounds.FirstInorder(); i != s_Sounds.InvalidIndex(); i = s_Sounds.NextInorder( i ) )
+	{
+		CSfxTable *sfx = s_Sounds[i].pSfx;
+		if ( sfx->pSource )
+		{
+			sfx->pSource->CacheUnload();
+			delete sfx->pSource;
+			sfx->pSource = NULL;
+		}
+		sfx->m_bIsLoading = false;
+	}
+	wavedatacache->Flush();
+	S_ResetStreamingMetadata( languageChanged );
+}
+
 void S_PurgeSoundsDueToLanguageChange()
 {
+	if ( snd_stream.GetBool() )
+	{
+		S_InvalidateStreamingSounds( true );
+		return;
+	}
+
 	DevMsg( "S_PurgeSoundsDueToLanguageChange()\n" );
 
 	for ( int i = s_Sounds.FirstInorder(); i != s_Sounds.InvalidIndex(); i = s_Sounds.NextInorder( i ) )

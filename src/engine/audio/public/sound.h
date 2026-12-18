@@ -337,5 +337,7 @@ void S_UnloadSound( const char *pName );
 #endif
 
 void S_PurgeSoundsDueToLanguageChange();
+void S_FlushStreamingMetadata();
+void S_InvalidateStreamingSounds( bool languageChanged );
 
 #endif // SOUND_H
