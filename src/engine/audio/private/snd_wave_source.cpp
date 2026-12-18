@@ -11,6 +11,7 @@
 #include "utlsymbol.h"
 #include "checksum_crc.h"
 #include "../../host.h"
+#include "../../common.h"
 #include "xwvfile.h"
 #include "filesystem/IQueuedLoader.h"
 #include "tier1/lzmaDecoder.h"
@@ -2602,7 +2603,6 @@ public:
 	CAudioSourceCache()
 	{
 		m_pMasterSoundCache = NULL;
-		m_pBuildingCache = NULL;
 		m_nServerCount = -1;
 	}
 
@@ -2616,38 +2616,16 @@ public:
 	virtual CAudioSourceCachedInfo *GetInfoByName( const char *soundName );
 	virtual void RebuildCacheEntry( int audiosourcetype, bool soundisprecached, CSfxTable *sfx );
 
-	bool BuildMasterPrecachedSoundsCache();
-	bool UpdateMasterPrecachedSoundsCache();
+	void BuildMasterPrecachedSoundsCache( bool bUpdate = false );
 	void WriteManifest();
 
 	void ValidateSoundCache( char const *pchWavFile );
 private:
-	// Purpose: 
-	CacheType_t *LookUpCacheEntry( const char *fn, int audiosourcetype, bool soundisprecached, CSfxTable *sfx );
-
-	struct AudioSourceUsage_t
-	{
-		AudioSourceUsage_t() :
-			handle( 0 ),
-			count( 0u )
-		{
-		}
-		FileNameHandle_t	handle;
-		unsigned int		count;
-	};
-
-	static bool AudioSourceUsageLessFunc( const AudioSourceUsage_t& lhs, const AudioSourceUsage_t& rhs )
-	{
-		return lhs.handle < rhs.handle;
-	}
-
-	CacheType_t *AllocAudioCache( char const *cachename, bool bNeverCheckDisk );
-	bool LoadMasterCache( char const *pchLanguage, bool bAllowEmpty );
+	static void SetRebuildSource( int type, CSfxTable *sfx );
+	bool LoadMasterCache( const char *pLanguage );
+	void SetMasterCache( CacheType_t *cache );
 
 	void RecursiveBuildSoundList( CUtlRBTree< FileNameHandle_t, int >& other, const char *pCurrentLanguage, const char *pCurrentDir, const char *pPathID );
-	CacheType_t *BuildCacheFromList( char const *cachename, CUtlRBTree< FileNameHandle_t, int >& list, bool showprogress = false, float flProgressStart = 0.0f, float flProgressEnd = 1.0f );
-	bool IsValidCache( char const *cachename );
-	void RemoveCache( char const *cachename );
 
 	void GetAudioCacheLanguageSuffix( CUtlString &sLanguage );
 	void PrefetchCommandSounds();
@@ -2657,22 +2635,11 @@ private:
 		MAX_LIST_SIZE = 1024
 	};
 
-	CUtlString				m_szMODPath;
 	CUtlString				m_szMapCacheBase;
-	CUtlString				m_szMasterCache;
 	CUtlString				m_szCurrentLanguage;
-
-	typedef enum
-	{
-		CACHE_MASTER,
-		CACHE_BUILDING
-	} SoundCacheType_t;
-
-	void					SetCachePointer( SoundCacheType_t ptrType, CacheType_t *ptr );
 
 	// All sounds (no startup data) referenced anywhere in game
 	CacheType_t				*m_pMasterSoundCache;
-	CacheType_t				*m_pBuildingCache;
 
 	int						m_nServerCount;
 };
@@ -2690,39 +2657,70 @@ void CAudioSourceCachedInfoHandle_t::InvalidateCache()
 	++s_nCurrentFlushCount;
 }
 
-bool CAudioSourceCache::LoadMasterCache( char const *pchLanguage, bool bAllowEmpty )
+// GAME includes read-only retail, DLC and addon mounts. Never resolve cache I/O through that search list.
+static bool GetLocalSoundCachePath( const char *name, char ( &path )[ MAX_PATH ] )
 {
-	if ( snd_stream.GetBool() )
-	{
+	const char *mod = g_pSoundServices->GetGameDir();
+	if ( !COM_IsValidPath( name ) || !V_IsAbsolutePath( mod ) ||
+		 V_snprintf( path, sizeof( path ), "%s/%s/%s", mod, AUDIOSOURCE_CACHE_ROOTDIR, name ) >= MAX_PATH - 1 )
 		return false;
+
+	V_FixSlashes( path );
+	V_FixDoubleSlashes( path );
+	char base[MAX_PATH];
+	V_strcpy_safe( base, com_basedir );
+	V_AppendSlash( base, sizeof( base ) );
+	const int prefix = V_strlen( base );
+	if ( !com_basedir[0] || V_strnicmp( path, base, prefix ) || !COM_IsValidPath( path + prefix ) )
+		return false;
+
+#ifdef _WIN32
+	// A local maps directory can itself be a junction into the retail install.
+	for ( char *p = path + prefix; ( p = strchr( p, CORRECT_PATH_SEPARATOR ) ) != NULL; ++p )
+	{
+		*p = 0;
+		DWORD attrs = GetFileAttributesA( path );
+		*p = CORRECT_PATH_SEPARATOR;
+		if ( attrs == INVALID_FILE_ATTRIBUTES )
+			return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+		if ( attrs & FILE_ATTRIBUTE_REPARSE_POINT )
+			return false;
 	}
 
-	m_szMasterCache = CFmtStr( "%s/_master%s.cache", AUDIOSOURCE_CACHE_ROOTDIR, pchLanguage );
+	HANDLE file = CreateFileA( path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
+	if ( file == INVALID_HANDLE_VALUE )
+		return GetLastError() == ERROR_FILE_NOT_FOUND;
+	BY_HANDLE_FILE_INFORMATION info;
+	bool local = GetFileInformationByHandle( file, &info ) && info.nNumberOfLinks == 1 &&
+		!( info.dwFileAttributes & ( FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY ) );
+	CloseHandle( file );
+	return local;
+#else
+	return true;
+#endif
+}
 
-	char fullpath[ MAX_PATH ];
-	Q_snprintf( fullpath, sizeof( fullpath ), "%s%s", m_szMODPath.String(), m_szMasterCache.String() );
-	// Just for display
-	Q_FixSlashes( fullpath, INCORRECT_PATH_SEPARATOR );
-	Q_strlower( fullpath );
-	DevMsg(	1, "Trying cache :  '%s'\n", fullpath );
+static bool GetMasterCachePath( const char *language, char ( &path )[ MAX_PATH ] )
+{
+	return GetLocalSoundCachePath( CFmtStr( MASTER_CACHE_NAME "%s.cache", language ), path );
+}
 
-	CacheType_t *cache = AllocAudioCache( m_szMasterCache.String(), true );
+bool CAudioSourceCache::LoadMasterCache( const char *pLanguage )
+{
+	char path[MAX_PATH];
+	if ( !GetMasterCachePath( pLanguage, path ) )
+		return false;
 
-	Assert( cache );
-	if ( !cache->Init() || 
-		( !bAllowEmpty && cache->Count() == 0 ) )
+	CacheType_t *cache = new CacheType_t( path, AUDIOSOURCE_CACHE_VERSION, NULL, UTL_CACHED_FILE_USE_FILESIZE, true );
+	if ( !cache->Init() || !cache->Count() )
 	{
-		Warning( "Failed to init '%s'\n", m_szMasterCache.String() );
-		m_szMasterCache = "";
 		delete cache;
 		return false;
 	}
-	else
-	{
-		DevMsg(	1, "Successfully loaded audio cache file\n" );
-		SetCachePointer( CACHE_MASTER, cache );
-	}
 
+	DevMsg( 1, "Loaded audio cache '%s' (%d entries)\n", path, cache->Count() );
+	SetMasterCache( cache );
 	return true;
 }
 
@@ -2748,86 +2746,25 @@ bool CAudioSourceCache::Init( unsigned int memSize )
 		return true;
 	}
 
+	if ( snd_stream.GetBool() )
+	{
+		// Get/RebuildItem populate this table on demand. Init would read (and possibly delete) a disk cache
+		// even with SetNoSave, and the legacy builder enumerates the entire sound tree before doing any work.
+		CacheType_t *cache = new CacheType_t( MASTER_CACHE_NAME, AUDIOSOURCE_CACHE_VERSION, NULL,
+			UTL_CACHED_FILE_USE_FILESIZE, true );
+		cache->SetNoSave();
+		SetMasterCache( cache );
+		return true;
+	}
+
 	GetAudioCacheLanguageSuffix( m_szCurrentLanguage );
-
-	if ( m_szCurrentLanguage.Length() > 0 )
+	if ( !LoadMasterCache( m_szCurrentLanguage ) && ( m_szCurrentLanguage.IsEmpty() || !LoadMasterCache( "" ) ) )
 	{
-		DevMsg(	1, "Audio Caches using '%s' as suffix\n", m_szCurrentLanguage.String() );
-	}
-
-	char sz[ MAX_PATH ];
-	Q_strncpy( sz, g_pSoundServices->GetGameDir(), sizeof( sz ) );
-	Q_StripTrailingSlash( sz );
-
-	// Special handling for -tempcontent so that audio caches are loaded out of the tempentent "GAME" dir rather than the main "MOD" dir.
-	// To do this we pass in a full path so that the CUtlCachedFileData doesn't get to specify that it only wants "MOD" search path
-	if ( CommandLine()->FindParm( "-tempcontent" ) )
-	{
-		Q_strncat( sz, "_tempcontent", sizeof( sz ), COPY_ALL_CHARACTERS );	
-	}
-
-	V_StripTrailingSlash( sz );
-
-	char szDLCPath[ MAX_PATH ];
-
-	int nHighestDLC = 1;
-	for ( ;nHighestDLC <= 99; nHighestDLC++ )
-	{
-		V_snprintf( szDLCPath, sizeof( szDLCPath ), "%s_dlc%d", sz, nHighestDLC );
-		if ( !g_pFullFileSystem->IsDirectory( szDLCPath ) )
-		{
-			// does not exist, highest dlc available is previous
-			nHighestDLC--;
-			break;
-		}
-
-		V_snprintf( szDLCPath, sizeof( szDLCPath ), "%s_dlc%d/dlc_disabled.txt", sz, nHighestDLC );
-		if ( g_pFullFileSystem->FileExists( szDLCPath ) )
-		{
-			// disabled, highest dlc available is previous
-			nHighestDLC--;
-			break;
-		}
-	}
-
-	if ( nHighestDLC > 0 )
-	{
-		V_snprintf( szDLCPath, sizeof( szDLCPath ), "%s_dlc%d", sz, nHighestDLC );
-	}
-	else
-	{
-		V_strncpy( szDLCPath, sz, sizeof( szDLCPath ) );
-	}
-
-	Q_FixSlashes( szDLCPath );
-	Q_strlower( szDLCPath );
-
-	m_szMODPath = szDLCPath;
-	// Add trailing slash
-	m_szMODPath	+= CFmtStr( "%c", CORRECT_PATH_SEPARATOR );
-
-	g_pFullFileSystem->CreateDirHierarchy( CFmtStr( "%s%s", m_szMODPath.String(), AUDIOSOURCE_CACHE_ROOTDIR ), "GAME" );
-
-	// Assume failure
-	SetCachePointer( CACHE_MASTER, NULL );
-	bool bSuccess = LoadMasterCache( m_szCurrentLanguage, false );
-	if ( !bSuccess && Q_stricmp( m_szCurrentLanguage, "" ) )
-	{
-		bSuccess = LoadMasterCache( "", true );
-	}
-
-	if ( !bSuccess )
-	{
-		if ( !snd_stream.GetBool() ) {
-			Warning( "  .cache load failed, forcing rebuild [lang:%s]!\n", m_szCurrentLanguage.String() );
-		}
 		BuildMasterPrecachedSoundsCache();
 	}
-	// Tools mode always tries to update sound cache for now
-	else if ( CommandLine()->FindParm( "-tools" ) && 
-		!CommandLine()->FindParm( "-norebuildaudiocache" ) )
+	else if ( CommandLine()->FindParm( "-tools" ) && !CommandLine()->FindParm( "-norebuildaudiocache" ) )
 	{
-		UpdateMasterPrecachedSoundsCache();
+		BuildMasterPrecachedSoundsCache( true );
 	}
 
 	if ( snd_prefetch_common.GetBool() )
@@ -2847,35 +2784,11 @@ void CAudioSourceCache::Shutdown()
 	Msg( "CAudioSourceCache: Shutdown\n" );
 #endif
 
-	if ( !IsGameConsole() || IsPC() )
-	{
-		if ( m_pMasterSoundCache )
-		{
-			m_pMasterSoundCache->Shutdown();
-			delete m_pMasterSoundCache;
-		}
-
-		SetCachePointer( CACHE_MASTER, NULL );
-	}
+	if ( m_pMasterSoundCache && m_pMasterSoundCache->IsDirty() )
+		m_pMasterSoundCache->Save();
+	SetMasterCache( NULL );
 
 	wavedatacache->Shutdown();
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *cachename - 
-// Output : CacheType_t
-//-----------------------------------------------------------------------------
-CAudioSourceCache::CacheType_t *CAudioSourceCache::AllocAudioCache( char const *cachename, bool bNeverCheckDisk )
-{
-	if ( IsGameConsole() )
-	{
-		return NULL;
-	}
-
-	CacheType_t *cache = new CacheType_t( CFmtStr( "%s%s", m_szMODPath.String(), cachename ), AUDIOSOURCE_CACHE_VERSION, NULL, UTL_CACHED_FILE_USE_FILESIZE, bNeverCheckDisk );
-	cache->SetNoSave( snd_stream.GetBool() );
-	return cache;
 }
 
 //-----------------------------------------------------------------------------
@@ -2884,7 +2797,7 @@ CAudioSourceCache::CacheType_t *CAudioSourceCache::AllocAudioCache( char const *
 //-----------------------------------------------------------------------------
 void CAudioSourceCache::LevelInit( char const *mapname )
 {
-	m_szMapCacheBase = CFmtStr( "%s/%s", AUDIOSOURCE_CACHE_ROOTDIR, mapname );
+	m_szMapCacheBase = mapname;
 }
 
 //-----------------------------------------------------------------------------
@@ -2941,7 +2854,11 @@ void CAudioSourceCache::WriteManifest()
 		return;
 	}
 
-	// Save manifest out to disk...
+	char manifest_name[MAX_PATH];
+	if ( m_szMapCacheBase.IsEmpty() ||
+		 !GetLocalSoundCachePath( CFmtStr( "%s.manifest", m_szMapCacheBase.String() ), manifest_name ) )
+		return;
+
 	CUtlBuffer buf( 0, 0, CUtlBuffer::TEXT_BUFFER );
 
 	for ( int i = 0; i < count; ++i )
@@ -2959,10 +2876,10 @@ void CAudioSourceCache::WriteManifest()
 		}
 	}
 
-	g_pFullFileSystem->CreateDirHierarchy( AUDIOSOURCE_CACHE_ROOTDIR, "MOD" );
-
-	char manifest_name[ 512 ];
-	Q_snprintf( manifest_name, sizeof( manifest_name ), "%s.manifest", m_szMapCacheBase.String() );
+	char directory[MAX_PATH];
+	V_strcpy_safe( directory, manifest_name );
+	V_StripFilename( directory );
+	g_pFullFileSystem->CreateDirHierarchy( directory, "MOD" );
 
 	if ( g_pFullFileSystem->FileExists( manifest_name, "MOD" ) && 
 		!g_pFullFileSystem->IsFileWritable( manifest_name, "MOD" ) )
@@ -2972,7 +2889,7 @@ void CAudioSourceCache::WriteManifest()
 
 	// Now write to file
 	FileHandle_t fh;
-	fh = g_pFullFileSystem->Open( manifest_name, "wb" );
+	fh = g_pFullFileSystem->Open( manifest_name, "wb", "MOD" );
 	if ( FILESYSTEM_INVALID_HANDLE != fh )
 	{
 		g_pFullFileSystem->Write( buf.Base(), buf.TellPut(), fh );
@@ -2987,37 +2904,12 @@ void CAudioSourceCache::WriteManifest()
 }
 
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-//-----------------------------------------------------------------------------
-CAudioSourceCache::CacheType_t *CAudioSourceCache::LookUpCacheEntry( const char *fn, int audiosourcetype, bool soundisprecached, CSfxTable *sfx )
+void CAudioSourceCache::SetRebuildSource( int type, CSfxTable *sfx )
 {
-	if ( IsGameConsole() )
-	{
-		return NULL;
-	}
-
-	// Hack to remember the type of audiosource to create if we need to recreate it
-	CAudioSourceCachedInfo::s_CurrentType = audiosourcetype;
+	CAudioSourceCachedInfo::s_CurrentType = type;
 	CAudioSourceCachedInfo::s_pSfx = sfx;
 	CAudioSourceCachedInfo::s_bIsPrecacheSound = false;
-
-	CacheType_t *pCache = NULL;
-
-	// If building a cache, just shortcut through to target cache
-	if ( m_pBuildingCache )
-	{
-		pCache = m_pBuildingCache;
-	}
-	else 
-	{
-		// Grab from the full master list
-		pCache = m_pMasterSoundCache;
-	}
-
-	return pCache;
 }
-
 
 CAudioSourceCachedInfo *CAudioSourceCache::GetInfoByName( const char *soundName )
 {
@@ -3056,18 +2948,18 @@ CAudioSourceCachedInfo *CAudioSourceCache::GetInfo( int audiosourcetype, bool so
 	char nameBuf[MAX_PATH];
 	Q_snprintf( fn, sizeof( fn ), "sound/%s", sfx->GetFileName( nameBuf, sizeof(nameBuf) ) );
 
-	CAudioSourceCachedInfo *info = NULL;
-	CacheType_t *pCache = LookUpCacheEntry( fn, audiosourcetype, soundisprecached, sfx );
-	if ( !pCache )
+	if ( !m_pMasterSoundCache )
 		return NULL;
 
-	info = pCache->Get( fn );
+	SetRebuildSource( audiosourcetype, sfx );
+	CAudioSourceCachedInfo *info = m_pMasterSoundCache->Get( fn );
 
 	if ( info && info->Format() == 0 && info->HasErrorLoading() == false )
 	{
-		if ( g_pFullFileSystem->FileExists( fn, "BSP" ) || ( snd_stream.GetBool() && strstr(fn, ".wav") ))
-		{			
-			info = pCache->RebuildItem( fn );
+		if ( ( snd_stream.GetBool() && audiosourcetype == CAudioSource::AUDIO_SOURCE_WAV ) ||
+			 g_pFullFileSystem->FileExists( fn, "BSP" ) )
+		{
+			info = m_pMasterSoundCache->RebuildItem( fn );
 		}
 	}
 
@@ -3090,89 +2982,20 @@ void CAudioSourceCache::RebuildCacheEntry( int audiosourcetype, bool soundisprec
 	char fn[ 512 ];
 	char nameBuf[MAX_PATH];
 	Q_snprintf( fn, sizeof( fn ), "sound/%s", sfx->GetFileName( nameBuf, sizeof(nameBuf) ) );
-	CacheType_t *pCache = LookUpCacheEntry( fn, audiosourcetype, soundisprecached, sfx );
-	if ( !pCache )
+	if ( !m_pMasterSoundCache )
 		return;
 
-	pCache->RebuildItem( fn );
+	SetRebuildSource( audiosourcetype, sfx );
+	m_pMasterSoundCache->RebuildItem( fn );
 }
 
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *cachename - 
-// Output : Returns true on success, false on failure.
-//-----------------------------------------------------------------------------
-bool CAudioSourceCache::IsValidCache( char const *cachename )
+void CAudioSourceCache::SetMasterCache( CacheType_t *cache )
 {
-	if ( IsGameConsole() )
-	{
-		return false;
-	}
-
-	CacheType_t *cache = AllocAudioCache( cachename, true );
-
-	// This will delete any outdated .cache files
-	bool valid = cache->IsUpToDate();
-
-	delete cache;
-
-	return valid;
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *cachename - 
-//-----------------------------------------------------------------------------
-void CAudioSourceCache::RemoveCache( char const *cachename )
-{
-	if ( IsGameConsole() )
-	{
-		return;
-	}
-
-	if ( g_pFullFileSystem->FileExists( cachename, "MOD" ) )
-	{
-		if ( !g_pFullFileSystem->IsFileWritable( cachename, "MOD" ) )
-		{
-			g_pFullFileSystem->SetFileWritable( cachename, true, "MOD" );
-		}
-		g_pFullFileSystem->RemoveFile( cachename, "MOD" );
-	}
-}
-
-void CAudioSourceCache::SetCachePointer( SoundCacheType_t ptrType, CacheType_t *ptr )
-{
-	if ( IsGameConsole() )
-	{
-		return;
-	}
-
-	bool dirty = false;
-
-	switch ( ptrType )
-	{
-	default:
-		Error( "SetCachePointer with bogus type %i\n", (int)ptrType );
-		break;
-	case CACHE_MASTER:
-		if ( m_pMasterSoundCache != ptr )
-		{
-			dirty = true;
-			m_pMasterSoundCache = ptr;
-		}
-		break;
-	case CACHE_BUILDING:
-		if ( m_pBuildingCache != ptr )
-		{
-			dirty = true;
-			m_pBuildingCache = ptr;
-		}
-		break;
-	}
-
-	if ( dirty )
+	if ( m_pMasterSoundCache != cache )
 	{
 		CAudioSourceCachedInfoHandle_t::InvalidateCache();
+		delete m_pMasterSoundCache;
+		m_pMasterSoundCache = cache;
 	}
 }
 
@@ -3188,9 +3011,7 @@ void CAudioSourceCache::ValidateSoundCache( char const *pchWavFile )
 	CSfxTable *pTable = S_PrecacheSound( &pchWavFile[ SOUND_DIRECTORY_LENGTH ] );
 	if ( pTable && pTable->pSource )
 	{
-		CAudioSourceCachedInfo::s_CurrentType = pTable->pSource->GetType();
-		CAudioSourceCachedInfo::s_pSfx = pTable;
-		CAudioSourceCachedInfo::s_bIsPrecacheSound = false;
+		SetRebuildSource( pTable->pSource->GetType(), pTable );
 
 		g_bSoundRebuilt = false;
 
@@ -3211,121 +3032,75 @@ void CAudioSourceCache::ValidateSoundCache( char const *pchWavFile )
 	}
 }
 
-bool CAudioSourceCache::UpdateMasterPrecachedSoundsCache()
+void CAudioSourceCache::BuildMasterPrecachedSoundsCache( bool bUpdate )
 {
-	Assert( m_pMasterSoundCache );
-	if ( !m_pMasterSoundCache )
-		return true;
+	if ( IsGameConsole() || snd_stream.GetBool() || ( bUpdate && !m_pMasterSoundCache ) )
+		return;
 
-	float flStart = Plat_FloatTime();
-
-	Msg( "Updating sound cache [%d entries]\n", m_pMasterSoundCache->Count() );
-
-	CUtlRBTree< FileNameHandle_t, int > soundsOnDisk( 0, 0, DefLessFunc( FileNameHandle_t ) );
-	// Build recursive list of all wav files for all languages
-	RecursiveBuildSoundList( soundsOnDisk, m_szCurrentLanguage, "sound", "GAME" );
-
-	Msg( "Found %d sound files on disk\n", soundsOnDisk.Count() );
-
-	char soundname[ 512 ];
-
-	m_pMasterSoundCache->SetNeverCheckDisk( false );
-	m_pMasterSoundCache->ForceRecheckDiskInfo();
-
-	int nUpdated = 0;
-
-	for ( int i = soundsOnDisk.FirstInorder(); 
-		i != soundsOnDisk.InvalidIndex(); 
-		i = soundsOnDisk.NextInorder( i ) )
+	const double start = Plat_FloatTime();
+	CacheType_t *cache = m_pMasterSoundCache;
+	if ( bUpdate )
 	{
-		FileNameHandle_t& handle = soundsOnDisk[ i ];
-		soundname[ 0 ] = 0;
-		g_pFullFileSystem->String( handle, soundname, sizeof( soundname ) );
+		cache->SetNeverCheckDisk( false );
+		cache->ForceRecheckDiskInfo();
+	}
+	else
+	{
+		// Start empty without removing the previous cache. Only replace it after the scan completes.
+		char path[MAX_PATH];
+		const bool local = GetMasterCachePath( m_szCurrentLanguage, path );
+		cache = new CacheType_t( local ? path : MASTER_CACHE_NAME, AUDIOSOURCE_CACHE_VERSION, NULL,
+			UTL_CACHED_FILE_USE_FILESIZE );
+		cache->SetNoSave( !local );
+		g_pSoundServices->CacheBuildingStart();
+	}
 
+	CUtlRBTree< FileNameHandle_t, int > sounds( 0, 0, DefLessFunc( FileNameHandle_t ) );
+	RecursiveBuildSoundList( sounds, m_szCurrentLanguage, "sound", "GAME" );
+
+	int visited = 0;
+	int updated = 0;
+	double nextProgress = start;
+	for ( int i = sounds.FirstInorder(); i != sounds.InvalidIndex(); i = sounds.NextInorder( i ) )
+	{
+		char name[512];
+		if ( !g_pFullFileSystem->String( sounds[i], name, sizeof( name ) ) )
+			continue;
+
+		// Cache only startup metadata. S_PrecacheSound also creates a playback source and loads sample data.
+		const char *file = name + SOUND_DIRECTORY_LENGTH;
+		int type = CAudioSource::AUDIO_SOURCE_WAV;
+#ifdef MP3_SUPPORT
+		if ( Audio_IsMP3( file ) )
+			type = CAudioSource::AUDIO_SOURCE_MP3;
+#endif
+		SetRebuildSource( type, S_FindName( file, NULL ) );
 		g_bSoundRebuilt = false;
-
-		// Touch the cache
-		CSfxTable *pTable = S_PrecacheSound( &soundname[ SOUND_DIRECTORY_LENGTH ] );
-		if ( pTable && pTable->pSource )
-		{
-			CAudioSourceCachedInfo::s_CurrentType = pTable->pSource->GetType();
-			CAudioSourceCachedInfo::s_pSfx = pTable;
-			CAudioSourceCachedInfo::s_bIsPrecacheSound = false;
-
-			m_pMasterSoundCache->Get( soundname );
-		}
-
+		cache->Get( name );
 		if ( g_bSoundRebuilt )
+			++updated;
+
+		++visited;
+		if ( !bUpdate && ( visited == sounds.Count() || Plat_FloatTime() >= nextProgress ) )
 		{
-			++nUpdated;
-			Msg( " updated '%s'\n", (char *)&soundname[ SOUND_DIRECTORY_LENGTH ] );
+			char base[256];
+			Q_FileBase( name, base, sizeof( base ) );
+			g_pSoundServices->CacheBuildingUpdateProgress( (float)visited / sounds.Count(), base );
+			nextProgress = Plat_FloatTime() + 0.1;
 		}
 	}
 
-	m_pMasterSoundCache->SetNeverCheckDisk( true );
-
-	// Persist data to HD if dirty
-	m_pMasterSoundCache->Save();
-
-	float flEnd = Plat_FloatTime();
-
-	Msg( "Updated %i out of %i cached files [%.3f msec]\n", nUpdated, soundsOnDisk.Count(), 1000.0f * ( flEnd - flStart ) );
-
-	CAudioSourceCachedInfoHandle_t::InvalidateCache();
-
-	return true;
-}
-//-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : showprogress - 
-// Output : Returns true on success, false on failure.
-//-----------------------------------------------------------------------------
-bool CAudioSourceCache::BuildMasterPrecachedSoundsCache()
-{
-	if ( IsGameConsole() )
+	cache->SetNeverCheckDisk( true );
+	if ( cache->IsDirty() )
+		cache->Save();
+	if ( bUpdate )
+		CAudioSourceCachedInfoHandle_t::InvalidateCache();
+	else
 	{
-		// 360 not using
-		return false;
+		SetMasterCache( cache );
+		g_pSoundServices->CacheBuildingFinish();
 	}
-
-	char fn[ 512 ];
-	Q_snprintf( fn, sizeof( fn ), "%s/%s%s.cache", AUDIOSOURCE_CACHE_ROOTDIR, MASTER_CACHE_NAME, m_szCurrentLanguage.String() );
-
-	DevMsg(	1, "Fast Build Temp Cache:  '%s'\n", fn );
-
-	// Blow away the cache if rebuilding, which will force a full cache build
-	RemoveCache( fn );
-
-	if ( snd_stream.GetBool() == false )
-	{
-		g_pSoundServices->CacheBuildingStart();	
-	}
-
-	CacheType_t *pOtherNoData = NULL;
-	CUtlRBTree< FileNameHandle_t, int > other( 0, 0, DefLessFunc( FileNameHandle_t ) );
-	
-	// Build recursive list of all wav files for all languages
-	RecursiveBuildSoundList( other, m_szCurrentLanguage, "sound", "GAME" );
-
-	pOtherNoData = BuildCacheFromList( fn, other, true, 0.0f, 1.0f );
-	if ( pOtherNoData )
-	{
-		if ( m_pMasterSoundCache )
-		{
-			// Don't shutdown/save, since we have a new one already
-			delete m_pMasterSoundCache;
-		}
-
-		// Take over ptr
-		SetCachePointer( CACHE_MASTER, pOtherNoData );
-	}
-
-	if ( snd_stream.GetBool() == false )
-	{
-		g_pSoundServices->CacheBuildingFinish();	
-	}
-
-	return true;
+	Msg( "Updated %d out of %d cached sounds [%.3f msec]\n", updated, visited, 1000.0 * ( Plat_FloatTime() - start ) );
 }
 
 //-----------------------------------------------------------------------------
@@ -3383,99 +3158,6 @@ void CAudioSourceCache::RecursiveBuildSoundList( CUtlRBTree< FileNameHandle_t, i
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: 
-// Input  : *cachename - 
-//			FileNameHandle_t - 
-//			soundlist - 
-//			fulldata - 
-//			showprogress - 
-// Output : CAudioSourceCache::CacheType_t
-//-----------------------------------------------------------------------------
-CAudioSourceCache::CacheType_t *CAudioSourceCache::BuildCacheFromList( char const *cachename, CUtlRBTree< FileNameHandle_t, int >& soundlist, bool showprogress /*= false*/, float flProgressStart /*= 0.0f*/, float flProgressEnd /*= 1.0f*/ )
-{
-	if ( IsGameConsole() )
-	{
-		// 360 not using
-		return NULL;
-	}
-
-	float flStart = Plat_FloatTime();
-
-
-	CacheType_t *newCache = NULL;
-
-	newCache = AllocAudioCache( cachename, snd_stream.GetBool() );
-	bool bInit = newCache->Init();
-	Assert( newCache );
-	if ( bInit && !snd_stream.GetBool() )
-	{
-		SetCachePointer( CACHE_BUILDING, newCache );
-
-		int visited = 0;
-
-		for ( int i = soundlist.FirstInorder(); i != soundlist.InvalidIndex(); i = soundlist.NextInorder( i ) )
-		{
-			FileNameHandle_t& handle = soundlist[ i ];
-			char soundname[ 512 ];
-			soundname[ 0 ] = 0;
-			if ( g_pFullFileSystem->String( handle, soundname, sizeof( soundname ) ) )
-			{
-				// Touch the cache
-				// Force it to go into the "other" cache but to also appear as "full data" precache
-				CSfxTable *pTable = S_PrecacheSound( &soundname[ SOUND_DIRECTORY_LENGTH ] );
-				// This will "re-cache" this if it's not in this level's cache already
-				if ( pTable && pTable->pSource )
-				{
-					GetInfo( pTable->pSource->GetType(), false, pTable );
-				}
-			}
-			else
-			{
-				Assert( !"Unable to find FileNameHandle_t in fileystem list." );
-			}
-
-			++visited;
-
-			if ( !( visited % 100 ) )
-			{
-				Msg( "  progress %i/%i (%i %%)\n",
-					visited, soundlist.Count(), (int)( 100.0f * ( float) visited / (float) soundlist.Count() ) );
-			}
-
-			if ( showprogress )
-			{
-				float frac = ( float )( visited - 1 )/( float )soundlist.Count();
-
-				frac = flProgressStart + frac * ( flProgressEnd - flProgressStart );
-
-				char base[ 256 ];
-				Q_FileBase( soundname, base, sizeof( base ) );
-				Q_strlower( base );
-				g_pSoundServices->CacheBuildingUpdateProgress( frac, base );
-			}
-		}
-
-		Msg( "Touched %i cached files\n", soundlist.Count() );
-
-		SetCachePointer( CACHE_BUILDING, NULL );
-
-		// Persist data to HD if dirty
-		newCache->Save();
-	}
-	else if ( !bInit )
-	{
-		delete newCache;
-		newCache = NULL;
-	}
-
-	float flEnd = Plat_FloatTime();
-	Msg( "Elapsed time:  %.2f seconds\n",
-		flEnd - flStart );
-
-	return newCache;
-}
-
-//-----------------------------------------------------------------------------
 void CAudioSourceCache::GetAudioCacheLanguageSuffix( CUtlString &sLanguage )
 {
 	char const *pchLanguage = g_pSoundServices->GetUILanguage();
@@ -3489,11 +3171,12 @@ void CAudioSourceCache::GetAudioCacheLanguageSuffix( CUtlString &sLanguage )
 	//Check language right here to see if we need the caches for it.
 	char szLanguageList[ MAX_PATH ];
 	Q_snprintf( szLanguageList, sizeof( szLanguageList ), "%s/localization_cache_list.txt", AUDIOSOURCE_CACHE_ROOTDIR );	
-	FileHandle_t fh = g_pFullFileSystem->Open( szLanguageList, "r" );
+	FileHandle_t fh = g_pFullFileSystem->Open( szLanguageList, "r", "MOD" );
 	char szCacheLanguage[ MAX_LIST_SIZE ];
 	if ( fh )
 	{
-		g_pFullFileSystem->Read( szCacheLanguage, MAX_LIST_SIZE, fh);
+		int bytes = g_pFullFileSystem->Read( szCacheLanguage, sizeof( szCacheLanguage ) - 1, fh );
+		szCacheLanguage[MAX( 0, bytes )] = 0;
 		g_pFullFileSystem->Close( fh );
 
 		if ( Q_stristr( szCacheLanguage, pchLanguage ) )
@@ -3598,7 +3281,7 @@ CON_COMMAND( snd_writemanifest, "If running a game, outputs the precache manifes
 #ifdef ENABLE_AUDIO_CACHE
 CON_COMMAND( snd_updateaudiocache, "checks _master.cache based on file sizes and rebuilds any change/new entries\n" )
 {
-	g_ASCache.UpdateMasterPrecachedSoundsCache();
+	g_ASCache.BuildMasterPrecachedSoundsCache( true );
 }
 #endif
 
