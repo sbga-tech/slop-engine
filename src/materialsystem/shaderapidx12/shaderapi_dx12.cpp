@@ -1049,8 +1049,10 @@ void CShaderAPIDX12::WarmLevelShaderCombos()
 		bool pixel;
 	} effects[] =
 	    {
-	        { "terror_post_prepare_ps20b", true }, { "terror_engine_post_ps20b", true },
-	        { "screenspaceeffect_vs20", false } };
+	        { "terror_post_prepare_ps51", true },
+	        { "terror_engine_post_ps51", true },
+	        { "screenspaceeffect_vs51", false },
+	    };
 
 	for ( const auto &effect : effects )
 	{
