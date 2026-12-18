@@ -252,8 +252,10 @@ directional basis. It folds in the full-source lightmap gather over 256 uniform 
 and spot lights (baked lights whole, runtime lights beyond their window; see "Baked and runtime lights").
 
 The baker covers lit geometry at the coarsest spacing, excluding bricks outside the open BSP leaf bounds.
-It tests the center of each cell against the light predicted from visible corners. Directional RGB error, missing
-coverage and changes in validity prioritize subdivision. Shared samples are traced once per level. The budget reserves
+It tests the center of each cell against the light predicted from visible corners. A large light difference across
+a blocked grid edge also requests finer sampling, so thin walls and roofs count even if no test point hits them.
+Directional RGB error, missing coverage and changes in validity also prioritize subdivision. Shared samples are
+traced once per level. The budget reserves
 space for each referenced sample (even before invalid probes are dropped); a root grid that cannot fit fails before
 GPU work. Otherwise refinement stops at the requested error, finest spacing or budget. The log reports leaf counts
 by spacing and the packed byte count. Increase `-restir_ambientgrid` or the budget if the root grid cannot fit.

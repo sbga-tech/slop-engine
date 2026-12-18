@@ -673,6 +673,40 @@ bool Interpolate( const ProbeBuild &b, const Leaf &leaf, const Vector &p, ProbeS
 	return blend.Resolve( out );
 }
 
+// Midpoints can all land on the bright side of a thin roof. A blocked lattice edge with dissimilar
+// endpoint irradiance is evidence of a boundary even when the midpoint prediction happens to agree.
+float BlockedEdgeError( const ProbeBuild &b, const Leaf &leaf )
+{
+	float peak = 0;
+	const int stride[] = { 1, 5, 25 };
+	for ( int i = 0; i < 125; ++i )
+	{
+		const int a = leaf.probe[i];
+		if ( b.state[a] != PROBE_VALID )
+			continue;
+		for ( int axis = 0; axis < 3; ++axis )
+		{
+			if ( ( i / stride[axis] ) % 5 == 4 )
+				continue;
+			const int other = leaf.probe[i + stride[axis]];
+			if ( b.state[other] != PROBE_VALID )
+				continue;
+			const int shift = axis * 8;
+			if ( ( ( b.freeDistance[a] >> shift ) & ( b.freeDistance[other] >> ( shift + 4 ) ) & 15 ) == 15 )
+				continue;
+			float diff = 0, energy = 0.001f;
+			for ( int c = 0; c < 3; ++c )
+			{
+				const float u = b.sh[a].e[0][c], v = b.sh[other].e[0][c];
+				diff += ( u - v ) * ( u - v );
+				energy += MAX( u * u, v * v );
+			}
+			peak = MAX( peak, diff / energy );
+		}
+	}
+	return sqrtf( peak );
+}
+
 // Orthonormal SH: the squared coefficient difference integrates squared directional RGB error.
 // Keep narrow transitions in the score, but do not spend the whole budget on one noisy dark sample.
 float ReconstructionError( const ProbeBuild &b, const Leaf &leaf )
@@ -707,10 +741,11 @@ float ReconstructionError( const ProbeBuild &b, const Leaf &leaf )
 	}
 	// A thin pocket may have anchors but no valid midpoint, or the converse. Air bounds alone
 	// cannot establish a lighting discontinuity; do not subdivide empty solid space indefinitely.
+	const float edge = BlockedEdgeError( b, leaf );
 	if ( !samples )
-		return validCorners ? 0.25f : 0.0f;
+		return validCorners ? MAX( edge, 0.25f ) : 0.0f;
 	const float transition = validCorners < 125 || samples < 64 ? 0.10f : 0.0f;
-	return MAX( transition, 0.65f * sqrtf( sum / samples ) + 0.35f * peak );
+	return MAX( edge, MAX( transition, 0.65f * sqrtf( sum / samples ) + 0.35f * peak ) );
 }
 
 // Refine first so removing air cannot change which streets, ledges or interiors win the budget.
