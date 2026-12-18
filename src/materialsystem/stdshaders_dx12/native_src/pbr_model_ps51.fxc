@@ -557,7 +557,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		return PBR_Unlit( s, baseColor, alpha, P, i.toEye, projPosZ, i.fog );
 #endif
 
-	// A loaded brick with no admissible corner, even after Probe_DecodeQuad's retry toward the eye, is not missing probe
+	// A loaded brick with no admissible corner, even after Probe_DecodeQuad's fallback, is not missing probe
 	// data: its visibility/validity rejected this sample. Do not replace that occlusion with the engine ambient cube or
 	// runtime-generated static-prop vertex light. A genuinely absent brick (including unloaded streaming bricks) still
 	// needs the old fallback.

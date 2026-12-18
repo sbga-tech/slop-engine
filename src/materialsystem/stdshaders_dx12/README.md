@@ -1337,10 +1337,13 @@ dynamic; `ENHANCED` adds the receiver lighting ABI and dense probes, `INFECTED` 
 `s0`/`s1`) is backend-owned: eight ordinary projected lights plus four reserved survivor flashlights. Array capacities
 come from `public/shaderapi/projected_light_limits.h`. Space 4 holds the probe grid: indirection `t0`, DC `t1`,
 six bands `t2..t7`, validity `t8`, and clearance `t9`. New v6 bakes record the nearest blocker in each of 24 sectors.
-The model shader samples on the visible camera segment, checking each probe's sector toward the sample. It fades
-weights on the clear side of a blocker. If less than a quarter of the trilinear weight survives, the shader gathers
-the remaining support farther along the same segment, never beyond half the eye distance. Open cells use hardware
-filtering. This keeps outdoor light off the inside of thin roofs without leaving black holes near narrow supports.
+The model shader samples one finest cell out along the vertex normal, where a wall's own triangles no longer block
+the sectors that reach it, and checks each probe's sector toward that sample. It fades weights on the clear side of a
+blocker. No camera term enters, so a static surface is lit the same from every view. Probes between the surface and
+the sample that cannot see the sample mark a thin blocker crossed by that step and scale it down. The share left open
+takes the corners in front of the surface at half a cell with their visibility unknown, weighted toward the darker
+probes, and stays dark where none exists. Open cells use hardware filtering. This keeps outdoor light off the inside
+of thin roofs without leaving black holes near narrow supports.
 
 Existing v4/v5 bakes still load. Their six axial rays can miss a sloping surface, so the model shader keeps
 the receiver-plane filter and one retry toward the eye. Rebake for directional clearance and seam visibility.
