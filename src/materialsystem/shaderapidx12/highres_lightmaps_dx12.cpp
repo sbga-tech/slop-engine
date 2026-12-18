@@ -568,16 +568,29 @@ void BufferView( ID3D12Device *device, ID3D12Resource *resource, uint32 count, u
 }
 
 // Adaptive ambient probes: one-mip 3D textures in the order of the t0..t9 space-4 table (R32_UINT indirection,
-// R11G11B10_FLOAT DC, six RGBA8_SNORM band textures, R8_UNORM validity, R32_UINT free distance). The format
+// R11G11B10_FLOAT DC, six RGBA8_SNORM band textures, R8_UNORM validity, axial or sector free distances). The format
 // literals of hprobe_bsp.h are DXGI_FORMAT values.
 COMPILE_TIME_ASSERT( hprobe::kR11G11B10Float == uint32( DXGI_FORMAT_R11G11B10_FLOAT ) && hprobe::kRGBA8Snorm == uint32( DXGI_FORMAT_R8G8B8A8_SNORM ) &&
     hprobe::kR8Unorm == uint32( DXGI_FORMAT_R8_UNORM ) && hprobe::kR32Uint == uint32( DXGI_FORMAT_R32_UINT ) );
+COMPILE_TIME_ASSERT( hprobe::kR32G32B32A32Uint == uint32( DXGI_FORMAT_R32G32B32A32_UINT ) );
 COMPILE_TIME_ASSERT( DX12_PROBE_T_VALIDITY - DX12_PROBE_T_BANDS_FIRST == hprobe::kBands );
 const DXGI_FORMAT kProbeFormats[DX12_PROBE_TABLE_COUNT] = { DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R11G11B10_FLOAT,
     DXGI_FORMAT_R8G8B8A8_SNORM, DXGI_FORMAT_R8G8B8A8_SNORM, DXGI_FORMAT_R8G8B8A8_SNORM,
     DXGI_FORMAT_R8G8B8A8_SNORM, DXGI_FORMAT_R8G8B8A8_SNORM, DXGI_FORMAT_R8G8B8A8_SNORM, DXGI_FORMAT_R8_UNORM,
     DXGI_FORMAT_R32_UINT };
-const uint32 kProbeTexelBytes[DX12_PROBE_TABLE_COUNT] = { 4, 4, 4, 4, 4, 4, 4, 4, 1, 4 };
+
+DXGI_FORMAT ProbeFormat( const hprobe::GridDisk &grid, uint32 i )
+{
+	return i == DX12_PROBE_T_FREE_DISTANCE ? DXGI_FORMAT( grid.freeDistanceFormat ) : kProbeFormats[i];
+}
+
+uint32 ProbeTexelBytes( const hprobe::GridDisk &grid, uint32 i )
+{
+	if ( i == DX12_PROBE_T_VALIDITY )
+		return 1;
+	return ProbeFormat( grid, i ) == DXGI_FORMAT_R32G32B32A32_UINT ? 16 : 4;
+}
+
 const char *const kProbeNames[DX12_PROBE_TABLE_COUNT] = { "indirection", "dc", "band1", "band2", "band3", "band4", "band5", "band6", "validity", "freeDistance" };
 // Probe streaming (Impl::StreamProbes): the camera neighbourhood scanned for wanted bricks (24 bricks = 2304 units at
 // spacing 24), the bricks uploaded per submission (about 1 MiB of staging over the nine atlas tables) and the smallest
@@ -1395,7 +1408,7 @@ struct CHighresLightmapsDX12::Impl
 			uint32 e[3];
 			for ( uint32 axis = 0; axis < 3; ++axis )
 				e[axis] = indirection ? ind[axis] : atlas[axis] * hprobe::kBrickProbes;
-			const D3D12_RESOURCE_DESC desc = Texture3DDesc( e[0], e[1], e[2], kProbeFormats[i] );
+			const D3D12_RESOURCE_DESC desc = Texture3DDesc( e[0], e[1], e[2], ProbeFormat( g, i ) );
 			return uint64( d3d->GetResourceAllocationInfo( 0, 1, &desc ).SizeInBytes );
 		};
 		const auto gridBytes = [&]( const uint32 atlas[3], const uint32 ind[3] )
@@ -1455,7 +1468,8 @@ struct CHighresLightmapsDX12::Impl
 			probeAlignment = probeFile.header->version == hprobe::kUniformVersion ? 1 : 8;
 			for ( uint32 axis = 0; axis < 3; ++axis )
 				indirectionDims[axis] = std::min( g.brickDims[axis], 2 * uint32( kProbeStreamRadiusBricks ) + probeAlignment );
-			capacity = uint32( std::min<uint64>( g.brickCount, pool / ( uint64( hprobe::kBrickProbes * hprobe::kBrickProbes * hprobe::kBrickProbes ) * hprobe::kBytesPerProbe ) ) );
+			const uint32 bytes = hprobe::kBytesPerProbe - 4 + ProbeTexelBytes( g, DX12_PROBE_T_FREE_DISTANCE );
+			capacity = uint32( std::min<uint64>( g.brickCount, pool / ( uint64( 125 ) * bytes ) ) );
 			for ( ;; )
 			{
 				if ( capacity )
@@ -1486,17 +1500,17 @@ struct CHighresLightmapsDX12::Impl
 			uint32 e[3];
 			for ( uint32 axis = 0; axis < 3; ++axis )
 				e[axis] = indirection ? indirectionDims[axis] : atlasBricks[axis] * hprobe::kBrickProbes;
-			if ( !MakeTexture3D( d3d, probeTextures[i], e[0], e[1], e[2], kProbeFormats[i] ) )
+			if ( !MakeTexture3D( d3d, probeTextures[i], e[0], e[1], e[2], ProbeFormat( g, i ) ) )
 				failure = "texture allocation failed";
 			else
-				Texture3DView( d3d, probeTextures[i].resource.Get(), kProbeFormats[i], Slot( d3d, probeViews.Get(), i ) );
+				Texture3DView( d3d, probeTextures[i].resource.Get(), ProbeFormat( g, i ), Slot( d3d, probeViews.Get(), i ) );
 		}
 		const uint8 *sources[DX12_PROBE_TABLE_COUNT];
 		ProbeSources( sources );
 		if ( !failure && !probeStreaming )
 		{
 			for ( uint32 i = 0; !failure && i < DX12_PROBE_TABLE_COUNT; ++i )
-				if ( !Upload3D( probeTextures[i], kProbeFormats[i], kProbeTexelBytes[i], sources[i] ) )
+				if ( !Upload3D( probeTextures[i], ProbeFormat( g, i ), ProbeTexelBytes( g, i ), sources[i] ) )
 					failure = "upload failed";
 		}
 		else if ( !failure )
@@ -1550,7 +1564,7 @@ struct CHighresLightmapsDX12::Impl
 			const uint64 bytes = CommittedBytes( d3d, texture.resource.Get() );
 			status.probeBytes += bytes;
 			Msg( "Highres lightmaps: ambient probe resource %s %ux%ux%u fmt=%u bytes=%llu\n",
-			    kProbeNames[i], texture.width, texture.height, texture.depth, uint32( kProbeFormats[i] ),
+			    kProbeNames[i], texture.width, texture.height, texture.depth, uint32( ProbeFormat( g, i ) ),
 			    static_cast<unsigned long long>( bytes ) );
 		}
 		uint64 residentUsage = 0, residentBudget = 0;
@@ -1762,7 +1776,7 @@ struct CHighresLightmapsDX12::Impl
 		{
 			if ( i == DX12_PROBE_T_INDIRECTION )
 				continue;
-			const uint32 bytes = kProbeTexelBytes[i], rowPitch = pitch( size_t( width ) * bytes );
+			const uint32 bytes = ProbeTexelBytes( g, i ), rowPitch = pitch( size_t( width ) * bytes );
 			probeStaging.assign( placed( size_t( rowPitch ) * kSide * kSide ), 0 );
 			const size_t atlasPitch = size_t( g.atlasBricks[0] ) * kSide * bytes;
 			const size_t atlasSlice = atlasPitch * g.atlasBricks[1] * kSide;
@@ -1785,7 +1799,7 @@ struct CHighresLightmapsDX12::Impl
 			src.pResource = upload;
 			src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
 			src.PlacedFootprint.Offset = offset;
-			src.PlacedFootprint.Footprint = { kProbeFormats[i], width, kSide, kSide, rowPitch };
+			src.PlacedFootprint.Footprint = { ProbeFormat( g, i ), width, kSide, kSide, rowPitch };
 			dst.pResource = probeTextures[i].resource.Get();
 			dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 			dst.SubresourceIndex = 0;
@@ -3265,6 +3279,7 @@ bool CHighresLightmapsDX12::PrepareProbeDraw( CPipelineCacheDX12::BindingInputDX
 			constants.cProbeOrigin[3] = 1.f / g.spacing;
 			constants.cProbeBricks[3] = 1;
 			constants.cProbeAtlas[3] = 0.25f * g.spacing;
+			constants.cProbeAtlasBricks[3] = g.freeDistanceFormat == hprobe::kR32G32B32A32Uint;
 		}
 		if ( !pipeline.UploadTransient( &constants, sizeof( constants ), 256, 256, fence, s.probeConstantsAddress ) )
 			return false;

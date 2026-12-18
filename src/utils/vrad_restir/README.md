@@ -153,7 +153,10 @@ For the Python contract tests, use Python 3.14+ or install `zstandard` on earlie
 
 The `.light` pak may also contain an optional stored (uncompressed) `maps/<map>.hspot` member (HSPT version 1, `public/hspot_bsp.h`): the bake-time pairing of fake spotlight beams with volumetric `light_spot`s, described under "Fake spotlight beams" below. It is independent of the `rshd` manifest; a `.light` without it keeps every stock beam. `buildcubemaps` copies every non-cubemap member byte for byte, so the member survives cubemap repacks.
 
-All of it is HDR: one mode, `(LUMP_FACES_HDR, LUMP_LIGHTING_HDR)`, in the manifest, the `.hlight` (v7) and the `.hprobe` (v5). Every identity binds to the map's own lumps exactly as the engine loads them: the twelve geometry lumps, the HDR faces and the HDR lighting (in the `.hlight`), and the HDR worldlights (in the manifest; on a BSP 21 map the stored 100-byte records). The bake leaves the BSP, leaf ambient, VHVs, detail lighting and entities alone. The byte layouts are in `public/hlight_bsp.h`, `hprobe_bsp.h` and `shadowmap_bsp.h`; the runtime rejects v6 and older files with `rebake with -restir_shadowmaps`.
+All of it is HDR: one mode, `(LUMP_FACES_HDR, LUMP_LIGHTING_HDR)`, in the manifest, `.hlight` (v7) and `.hprobe` (v6).
+The identities bind to the map's twelve geometry lumps, HDR faces, HDR lighting and HDR worldlights (including the
+100-byte records of BSP 21). The bake leaves the BSP, leaf ambient, VHVs, detail lighting and entities alone.
+The runtime needs a v7 manifest and `.hlight`; probe versions 4, 5 and 6 are supported.
 
 A map compiled without HDR lighting (no HDR faces, no HDR lighting, but LDR lighting) still takes a `.light`: its LDR faces, lighting, worldlights and leaf ambient stand in for the HDR lumps (`kShadowMapLdrStandIns`, `public/shadowmap_bsp.h`). The bake binds the `.light` to them, the engine's map loader (`CMapLoadHelper::Init`, `engine/modelloader.cpp`) loads them in the HDR lumps' place for such a map that has a `.light` (the file, its CRC and the public reads keep the original bytes), and `ShadowMap_ReadBspDirectory` reports them there for the client and server checks, so the engine runs the map as an HDR map lit by those same bytes.
 
@@ -247,7 +250,7 @@ Rebuild **all** HW/SW SPIR-V modules after a change to the shared bindings or to
 ### Adaptive ambient probes (`.hprobe`)
 
 `-restir_shadowmaps` also writes `maps/<name>.hprobe` beside the `.hlight` in the `.light` pak: a sparse
-axis-aligned grid of SH L2 diffuse irradiance probes (`public/hprobe_bsp.h`, v5, one HDR grid) for the DX12 PBR model
+axis-aligned grid of SH L2 diffuse irradiance probes (`public/hprobe_bsp.h`, v6, one HDR grid) for the DX12 PBR model
 shaders. The native leaf ambient lumps and every old shader are unchanged. A probe holds the same quantity
 as a leaf ambient cube, `E/pi` in the engine's linear cube units (a uniform environment gives its cube side), with a
 directional basis. It folds in the full-source lightmap gather over 256 uniform sphere directions
@@ -266,11 +269,12 @@ After refinement, the baker merges empty-air bricks back into coarser probes for
 non-sky world geometry and static props with a 16-unit margin and 96 units above their bounds, so streets,
 roofs and balconies keep detail for standing characters. These savings are not spent on more subdivisions.
 
-The v5 file stores one 504-byte leaf per brick and a shared dictionary of 32-byte SH-L2 samples with conservative
-six-axis free distances. Missing references are invalid. Loading expands these into a 3D indirection texture and
-5×5×5 brick atlas; the GPU footprint includes duplicated borders, validity and driver padding. Fine border samples
-use the coarser neighbor's prediction where visible. When streaming, the renderer prioritizes visible boxes in the
-camera PVS before prefetching nearby hidden bricks. Existing v4 uniform grids still load without rebaking.
+The v6 file stores a 504-byte leaf per brick and a dictionary of 40-byte SH-L2 samples. Each sample records the
+nearest blocker in 24 sectors (eight octants × three dominant axes). The baker clips shadow triangles to each
+sector and rounds clearance down to fifteenths of a cell. Alpha cutouts conservatively block their whole triangle.
+Fine border probes borrow only from coarse neighbors with a clear line of sight; otherwise they retain their own
+lighting. Existing v4 and v5 grids load with axial visibility. Rebake to prevent diagonal leaks through thin props.
+The GPU atlas includes duplicated borders, validity and padding. Streaming prioritizes visible boxes in the camera PVS.
 
 Probes inside solid, inside an opaque leaf brush, on a
 solid BSP boundary, or whose axis rays of one spacing start inside geometry or reach a displacement back face are
@@ -278,8 +282,8 @@ invalid. On an exact split the BSP point walk can choose the open leaf even thou
 steps past the boundary into the solid. Test both sides with small axial offsets before projecting SH, so such a point
 can only receive light by the visibility-gated dilation below. Existing sidecars with this leak must be rebaked.
 Dilation runs for two neighbour-mean passes,
-but only across a source's certified full-spacing free segment; a dilated probe advertises full distance only toward the
-admissible source neighbours and zero elsewhere. An embedded probe with no admissible neighbour remains invalid. Negative
+but only across a source's certified full-spacing free segment. The same restriction applies to the second pass.
+An embedded probe with no admissible neighbour remains invalid. Negative
 `l = 2` lobes are shrunk by 0.75/0.5/0.25/0 until the sphere no longer undershoots by more than 2% of its peak. The bake
 prints `Hlight: ambient probe grid: N bricks (...)` and fails with `ambient probe encoding/addressing self-check failed` if
 decoded strided probes disagree with the float coefficients.
@@ -287,7 +291,8 @@ decoded strided probes disagree with the float coefficients.
 The `.hprobe` header carries the CRC32 of the exact `.hlight` it was baked with and the mode's face/lighting
 identity, so a stale or foreign grid is rejected. Runtime v3 and older files are rejected; rebake with `-restir_shadowmaps`.
 
-`tests/hprobe_contract_test.py <file.light>` parses the `.hprobe` member in the current `.light` pak with the v4 or v5 layout, binds it to the paired `.hlight` bytes by CRC and mode identity, requires at least one brick and spot-checks stored texels.
+`tests/hprobe_contract_test.py <file.light>` checks v4, v5 and v6 grids against their paired lightmap CRC and mode
+identity, requires at least one brick and spot-checks stored texels.
 `tests/hlight_contract_test.py <bsp> --light <file> [--before <copy of the input>] ...` checks the v7 manifest (runtime-light
 records, window radii, the removed-worldlight list) and the `.hlight` (no visibility set, no trailing bytes) against the map BSP;
 `--require-preview`, `--require-sun` and `--require-unshadowed` assert the bake's flavour, and `--diagnostics` compares the pages

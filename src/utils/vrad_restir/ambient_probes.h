@@ -26,6 +26,8 @@ struct ReSTIRAmbientProbeGrid
 	}
 };
 
+void ReSTIR_BinProbeVisibility( const ReSTIRScene &scene, ReSTIRAmbientProbeGrid &out );
+
 // The grid's brick allocation and budget check alone, from the built scene (the same triangles the build uses):
 // run before the GPU bake so a grid over -restir_ambientgrid_budget fails in seconds, not after the lightmaps.
 bool ReSTIR_PlanAmbientProbeGrid( const ReSTIROptions &options, const ReSTIRScene &scene );

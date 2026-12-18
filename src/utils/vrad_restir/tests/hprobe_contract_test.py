@@ -45,7 +45,7 @@ def finite_dc(packed):
 
 
 def atlas_bricks(n, version):
-    if version == 5 and n >= 1024:
+    if version >= 5 and n >= 1024:
         x = 128 if n > 262144 else 32
         return x, 32, -(-n // (32 * x))
     if n <= 256 * 256:
@@ -67,17 +67,19 @@ def grid(data, cursor, record, identity, version):
     require(all(0 < d <= 1024 for d in (bx, by, bz)) and bx * by * bz <= 1 << 30, 'indirection extent')
     require(0 < bricks <= MAX_BRICKS and count == bricks <= bx * by * bz, 'brick count')
     require((ax, ay, az) == atlas_bricks(bricks, version), 'atlas brick formula')
-    require(reach <= 65536 and (dc_format, band_format, validity_format, free_distance_format) == FORMATS,
+    formats = (*FORMATS[:3], 3) if version >= 6 else FORMATS
+    require(reach <= 65536 and (dc_format, band_format, validity_format, free_distance_format) == formats,
             'grid reach/formats')
     cells, texels = bx * by * bz, ax * ay * az * 125
-    size = 64 + 4 * cells + texels * BYTES_PER_PROBE
+    size = 64 + 4 * cells + texels * (BYTES_PER_PROBE + (12 if version >= 6 else 0))
     require(size <= MAX_GRID_BYTES, 'grid exceeds expanded size limit')
-    if version == 5:
+    if version >= 5:
         end = section(data, cursor, grid_at, len(data) - grid_at)
         start = grid_at + 64
         records = start + 504 * count
-        require(records < end and (end - records) % 32 == 0, 'packed grid size')
-        unique = (end - records) // 32
+        stride = 40 if version >= 6 else 32
+        require(records < end and (end - records) % stride == 0, 'packed grid size')
+        unique = (end - records) // stride
         owner = bytearray(cells)
         valid = next_id = 0
         levels = [0] * 4
@@ -101,8 +103,8 @@ def grid(data, cursor, record, identity, version):
                 valid += 1
         require(next_id == unique, 'unreferenced probe')
         for i in range(0, unique, max(1, unique // SPOT_CHECKS)):
-            dc, *bands, distance = unpack('<I24bI', data, records + i * 32)
-            require(finite_dc(dc) and -128 not in bands and distance < 1 << 24, 'bad dictionary value')
+            dc, *bands, distance = unpack('<I24bI', data, records + i * stride)
+            require(finite_dc(dc) and -128 not in bands and (version >= 6 or distance < 1 << 24), 'bad dictionary value')
         return end, dict(bricks=bricks, spacing=spacing, dims=(bx, by, bz), atlas=(ax, ay, az), reach=reach,
                          valid=valid, texels=texels, unique=unique, levels=levels)
     end = section(data, cursor, grid_at, size)
@@ -136,7 +138,7 @@ def grid(data, cursor, record, identity, version):
 def parse(data, hlight):
     require(len(data) >= 64, 'truncated probe header')
     magic, version, header, endian, size, hlight_crc, count, modes_at, checksum, *reserved = unpack('<4IQ2IQ6I', data)
-    require(version in (4, 5) and (magic, header, endian) == (MAGIC, 64, ENDIAN) and size == len(data), 'probe header identity')
+    require(version in (4, 5, 6) and (magic, header, endian) == (MAGIC, 64, ENDIAN) and size == len(data), 'probe header identity')
     require(count == 1 and not any(reserved), 'probe mode count/reserved')
     require(checksum == crc(data[:40] + bytes(4) + data[44:]), 'probe whole-file CRC')
     file_crc, identity = hlight_identity(hlight)

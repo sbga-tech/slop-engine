@@ -1,4 +1,4 @@
-// Print the fields the DX12 backend loader consumes from a v7 .hlight, its paired v4/v5 .hprobe and the v7 rshd
+// Print the fields the DX12 backend loader consumes from a v7 .hlight, its paired v4/v5/v6 .hprobe and the v7 rshd
 // manifest. Every validation below is the production call the loader makes, in the loader's order; a rejected
 // file prints the validator text and exits 1.
 //
@@ -83,8 +83,12 @@ int main( int argc, char **argv )
 		std::printf( "hprobe=1 bricks=%u texels=%llu\n", g.brickCount,
 		    static_cast<unsigned long long>( hprobe::AtlasTexels( g ) ) );
 		const auto &v = grid.mode[0];
+		const bool sectors = grid.header->version >= hprobe::kSectorVersion;
+		const uint32 *depth = v.freeDistance + 124 * ( sectors ? 4 : 1 );
 		std::printf( "first=%u last=%u dc=%u distance=%u band=%d valid=%u\n", v.indirection[0],
-		    v.indirection[hprobe::IndirectionCount( g ) - 1], v.dc[124], v.freeDistance[124], v.bands[496], v.validity[124] );
+		    v.indirection[hprobe::IndirectionCount( g ) - 1], v.dc[124], depth[0], v.bands[496], v.validity[124] );
+		if ( sectors )
+			std::printf( "sectors=%08x,%08x,%08x\n", depth[0], depth[1], depth[2] );
 	}
 
 	if ( strcmp( argv[3], "-" ) != 0 )

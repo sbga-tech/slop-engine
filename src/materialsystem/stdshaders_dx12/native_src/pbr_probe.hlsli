@@ -15,13 +15,13 @@ cbuffer DX12ProbeConstantsV1 : register( b0, space4 )
 	float4 cProbeOrigin;     // xyz grid origin, w 1 / spacing
 	uint4 cProbeBricks;      // xyz indirection brick dims, w 1 = a grid is bound
 	float4 cProbeAtlas;      // xyz 1 / atlas texels, w fixed bias (0.25 * finest spacing, continuous across LODs)
-	uint4 cProbeAtlasBricks; // xyz atlas bricks
+	uint4 cProbeAtlasBricks; // xyz atlas bricks, w 1 for v6 directional clearance
 };
 Texture3D<uint> ProbeIndirection : register( t0, space4 );
 Texture3D<float3> ProbeDC : register( t1, space4 );
 Texture3D<float4> ProbeBands[6] : register( t2, space4 );
 Texture3D<float> ProbeValidity : register( t8, space4 );
-Texture3D<uint> ProbeFreeDistance : register( t9, space4 );
+Texture3D<uint4> ProbeFreeDistance : register( t9, space4 );
 SamplerState ProbeLinear : register( s0, space4 );
 
 // E(n) = dc + sum_k band[k - 1] * Y_k(n), k = 1..8, with band[k - 1] = 4 * dc * s_k per color channel.
@@ -83,6 +83,19 @@ bool Probe_FreeVisible( uint packed, float3 delta )
 	return true;
 }
 
+// The corner index is the octant from that probe into this cell. In the dominant sector a sample past the
+// first blocker gets zero weight. Approach that bound from the clear side, including across sector edges, so
+// switching dominant axis does not pop an occluded probe into the interpolation.
+float Probe_SectorWeight( uint3 packed, uint corner, float3 delta )
+{
+	const float3 clearance = float3( ( packed >> ( corner * 4u ) ) & 15u ) / 15.0;
+	const float3 d = abs( delta );
+	const float depth = max( max( d.x, d.y ), d.z );
+	const float3 margin = max( depth - d, clearance - depth );
+	const float3 weight = clearance == 1.0 ? 1.0 : saturate( margin * 4.0 );
+	return min( min( weight.x, weight.y ), weight.z );
+}
+
 // The indirection is addressed at the finest level; the selected atlas brick always has four
 // cells per axis. Streamed windows are aligned to the largest leaf, just like the full grid.
 float3 Probe_Local( float3 grid, float3 brick, inout uint slot, out float stepSize )
@@ -123,8 +136,9 @@ bool Probe_Decode( float3 positionWS, float3 normalWS, out ProbeSH sh, out bool 
 			{
 				const uint3 offset = uint3( corner & 1u, ( corner >> 1u ) & 1u, corner >> 2u );
 				const float3 delta = fraction - float3( offset );
-				const uint freeDistance = ProbeFreeDistance.Load( int4( atlasBase + base + offset, 0 ) );
-				if ( Probe_FreeVisible( freeDistance, delta ) )
+				const uint3 depth = ProbeFreeDistance.Load( int4( atlasBase + base + offset, 0 ) ).xyz;
+				if ( cProbeAtlasBricks.w != 0 ? Probe_SectorWeight( depth, corner, delta ) > 0.0 :
+				    Probe_FreeVisible( depth.x, delta ) )
 					visibleMask |= 1u << corner;
 			}
 			const bool allVisible = visibleMask == 0xFFu;
@@ -212,27 +226,36 @@ float4 Probe_QuadSum( float4 v ) { v += QuadReadAcrossX( v ); return v + QuadRea
 float Probe_QuadSum( float v ) { v += QuadReadAcrossX( v ); return v + QuadReadAcrossY( v ); }
 uint Probe_QuadAnd( uint v ) { v &= QuadReadAcrossX( v ); return v & QuadReadAcrossY( v ); }
 // quadLane: ( x & 1 ) | ( ( y & 1 ) << 1 ) of the pixel's SV_Position, the D3D quad lane order.
-// toEyeWS: the pixel's vector to the eye, or zero. A pocket thinner than the probe spacing can have every corner of its
-// cell behind a surface: the back of a table's lower shelf, with the corners below the shelf, those above the table top
-// and the rest in the wall. When no usable weight remains, the lookup is retried once, moved toward
-// the eye by one spacing (at most half the eye distance): along the line of sight, out of the pocket's open side, where
-// the probes see the light that enters it. Without it the pocket had no ambient at all (black, edged by the cell
-// boundary). A retry that also rejects every corner stays uncovered.
+// A sector is conservative over a pyramid, not just the exact ray. If the visible interpolation support
+// is too small, complete the gather along the camera segment, which is known to be clear. Never cross a
+// wall by offsetting along a shading normal. Legacy axial data still needs the receiver-plane test.
 bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint quadLane, out ProbeSH sh, out bool brickResident )
 {
 	sh = (ProbeSH)0;
 	brickResident = false;
-	bool covered = false;
+	const bool sectors = cProbeAtlasBricks.w != 0;
 	const float3 position = Probe_QuadSum( positionWS ) * 0.25;
 	const float3 normal = Probe_QuadSum( normalWS ) * 0.25;
 	const float3 toEye = Probe_QuadSum( toEyeWS ) * 0.25;
 	const float eyeDistance = length( toEye );
 	const float normalBias = cProbeAtlas.w * cProbeOrigin.w;
-	float planeOffset = normalBias;
-	float retryStep = 1.0;
-	float3 grid = ( position + normal * cProbeAtlas.w - cProbeOrigin.xyz ) * cProbeOrigin.w;
-	[loop] for ( uint attempt = 0; attempt < 2; ++attempt )
+	const float3 eyeDir = eyeDistance > 0.0 ? toEye / eyeDistance : 0.0;
+	const float3 origin = ( position - cProbeOrigin.xyz ) * cProbeOrigin.w;
+	const float eyeLimit = eyeDistance * cProbeOrigin.w * 0.5;
+	float advance = sectors ? min( normalBias, eyeLimit ) : 0.0;
+	const float target = sectors ? 0.25 : 1e-4;
+	float support = 0.0;
+	float3 dc = 0.0;
+	float4 low[3], high[3];
+	[unroll] for ( uint channel = 0; channel < 3; ++channel )
 	{
+		low[channel] = 0.0;
+		high[channel] = 0.0;
+	}
+	[loop] for ( uint attempt = 0; attempt < ( sectors ? 5u : 2u ); ++attempt )
+	{
+		const float3 grid = origin + ( sectors ? 0.0 : normal * normalBias ) + eyeDir * advance;
+		float stepSize;
 		float3 brick = floor( grid * 0.25 );
 		[branch] if ( cProbeBricks.w != 0 && all( brick >= 0.0 ) && all( brick < float3( cProbeBricks.xyz ) ) )
 		{
@@ -240,101 +263,103 @@ bool Probe_DecodeQuad( float3 positionWS, float3 normalWS, float3 toEyeWS, uint 
 			[branch] if ( slot != 0xffffffffu )
 			{
 				brickResident = true;
-				float stepSize;
+				const float planeOffset = normalBias + advance * dot( eyeDir, normal );
 				float3 local = Probe_Local( grid, brick, slot, stepSize );
 				uint3 atlasBricks = cProbeAtlasBricks.xyz;
 				uint3 atlasBrick = uint3( slot % atlasBricks.x, ( slot / atlasBricks.x ) % atlasBricks.y, slot / ( atlasBricks.x * atlasBricks.y ) );
 				uint3 base = uint3( min( floor( local ), 3.0 ) );
 				float3 fraction = local - float3( base );
 				uint3 atlasBase = atlasBrick * 5u;
-				uint laneMask = 0;
-				// Six full-length rays per corner. An invalid probe has zero free distance.
-				const uint openMask = 0xffffffu;
-				uint freeMask = openMask;
+				float2 weights;
+				uint open = 1u;
 				[unroll] for ( uint k = 0; k < 2; ++k )
 				{
 					const uint corner = 2u * quadLane + k;
 					const uint3 offset = uint3( corner & 1u, ( corner >> 1u ) & 1u, corner >> 2u );
 					const float3 delta = fraction - float3( offset );
-					const uint freeDistance = ProbeFreeDistance.Load( int4( atlasBase + base + offset, 0 ) );
-					freeMask &= freeDistance;
-					if ( Probe_FreeVisible( freeDistance, delta ) )
-						laneMask |= 1u << k;
+					const uint3 depth = ProbeFreeDistance.Load( int4( atlasBase + base + offset, 0 ) ).xyz;
+					float visibility;
+					if ( sectors )
+					{
+						visibility = Probe_SectorWeight( depth, corner, delta );
+						open &= visibility == 1.0 ? 1u : 0u;
+					}
+					else
+					{
+						open &= depth.x == 0xffffffu ? 1u : 0u;
+						const float distance = planeOffset - dot( delta, normal ) * stepSize;
+						visibility = Probe_FreeVisible( depth.x, delta ) ?
+						    smoothstep( 0.5 * normalBias, normalBias, distance ) : 0.0;
+					}
+					const float3 tri = 1.0 - abs( delta );
+					weights[k] = tri.x * tri.y * tri.z * visibility;
 				}
-				retryStep = stepSize;
-				[branch] if ( Probe_QuadAnd( freeMask ) == openMask )
+				// Open sectors imply valid probes: a missing reference has all depth words zero.
+				if ( Probe_QuadAnd( open ) != 0 )
 				{
 					float3 uvw = ( float3( atlasBase ) + local + 0.5 ) * cProbeAtlas.xyz;
-					sh.dc = ProbeDC.SampleLevel( ProbeLinear, uvw, 0 );
+					const float weight = target - support;
+					dc += ProbeDC.SampleLevel( ProbeLinear, uvw, 0 ) * weight;
 					[unroll] for ( uint c = 0; c < 3; ++c )
 					{
-						float4 low = ProbeBands[2 * c].SampleLevel( ProbeLinear, uvw, 0 );
-						float4 high = ProbeBands[2 * c + 1].SampleLevel( ProbeLinear, uvw, 0 );
-						Probe_DecodeBands( sh, c, low, high );
+						low[c] += ProbeBands[2 * c].SampleLevel( ProbeLinear, uvw, 0 ) * weight;
+						high[c] += ProbeBands[2 * c + 1].SampleLevel( ProbeLinear, uvw, 0 ) * weight;
 					}
-					covered = true;
+					support = target;
+					break;
 				}
-				else
+				const float sum = Probe_QuadSum( weights.x + weights.y );
+				[branch] if ( sum > 1e-4 )
 				{
-					float weightSum = 0.0;
-					float3 dc = 0.0;
-					float4 low[3];
-					float4 high[3];
+					const float amount = min( sum, target - support );
+					const float scale = amount / sum;
+					float3 laneDC = 0.0;
+					float4 laneLow[3], laneHigh[3];
 					[unroll] for ( uint c = 0; c < 3; ++c )
 					{
-						low[c] = 0.0;
-						high[c] = 0.0;
+						laneLow[c] = 0.0;
+						laneHigh[c] = 0.0;
 					}
 					[loop] for ( uint k = 0; k < 2; ++k )
 					{
 						const uint corner = 2u * quadLane + k;
 						const uint3 offset = uint3( corner & 1u, ( corner >> 1u ) & 1u, corner >> 2u );
-						if ( ( laneMask & ( 1u << k ) ) == 0 )
-							continue;
-						// Independent axis rays can miss a thin, sloping surface between the probe and receiver.
-						// Fade in on the lit side of its tangent plane, over the outer half of the normal bias.
-						// A volume query (zero normal) keeps the full trilinear weight.
-						const float distance = planeOffset + dot( float3( offset ) - fraction, normal ) * stepSize;
-						const float side = smoothstep( 0.5 * normalBias, normalBias, distance );
-						const float3 weights = 1.0 - abs( fraction - float3( offset ) );
-						const float trilinear = weights.x * weights.y * weights.z * side;
-						if ( trilinear == 0.0 )
+						if ( weights[k] == 0.0 )
 							continue;
 						const uint3 coordinate = atlasBase + base + offset;
-						const float weight = trilinear * ProbeValidity.Load( int4( coordinate, 0 ) );
-						if ( weight <= 0.0 )
-							continue;
-						weightSum += weight;
-						dc += ProbeDC.Load( int4( coordinate, 0 ) ) * weight;
+						const float weight = weights[k] * scale;
+						laneDC += ProbeDC.Load( int4( coordinate, 0 ) ) * weight;
 						[unroll] for ( uint c = 0; c < 3; ++c )
 						{
-							low[c] += ProbeBands[2 * c].Load( int4( coordinate, 0 ) ) * weight;
-							high[c] += ProbeBands[2 * c + 1].Load( int4( coordinate, 0 ) ) * weight;
+							laneLow[c] += ProbeBands[2 * c].Load( int4( coordinate, 0 ) ) * weight;
+							laneHigh[c] += ProbeBands[2 * c + 1].Load( int4( coordinate, 0 ) ) * weight;
 						}
 					}
-					weightSum = Probe_QuadSum( weightSum );
-					[branch] if ( weightSum > 1e-4 )
+					dc += Probe_QuadSum( laneDC );
+					[unroll] for ( uint c = 0; c < 3; ++c )
 					{
-						sh.dc = Probe_QuadSum( dc ) / weightSum;
-						[unroll] for ( uint c = 0; c < 3; ++c )
-						{
-							low[c] = Probe_QuadSum( low[c] ) / weightSum;
-							high[c] = Probe_QuadSum( high[c] ) / weightSum;
-							Probe_DecodeBands( sh, c, low[c], high[c] );
-						}
-						covered = true;
+						low[c] += Probe_QuadSum( laneLow[c] );
+						high[c] += Probe_QuadSum( laneHigh[c] );
 					}
+					support += amount;
 				}
 			}
+			else
+				break;
 		}
-		if ( covered || !brickResident || eyeDistance <= 0.0 )
+		else
 			break;
-		// Move the lookup, not the receiver plane. Both offsets are in finest-grid units, even at a coarser LOD.
-		const float3 retry = toEye * min( 0.5 * cProbeOrigin.w, retryStep / eyeDistance );
-		grid += retry;
-		planeOffset += dot( retry, normal );
+		if ( support >= target || advance >= eyeLimit )
+			break;
+		// Search in finest-grid units, independent of leaf transitions. The original lookup used one cell.
+		advance = min( eyeLimit, sectors ? float( 2u << attempt ) : stepSize );
 	}
-	return covered;
+	if ( support == 0.0 )
+		return false;
+	sh.dc = dc / support;
+	[unroll] for ( uint c = 0; c < 3; ++c )
+		Probe_DecodeBands( sh, c, low[c] / support, high[c] / support );
+	return true;
 }
 #endif
 #endif

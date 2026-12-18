@@ -89,7 +89,7 @@ static_assert( sizeof( DX12ShadowSkyClipConstants ) == 16, "DX12ShadowSkyClipCon
 #define DX12_PROBE_T_DC							1		// Texture3D<float3>: R11G11B10_FLOAT flat irradiance
 #define DX12_PROBE_T_BANDS_FIRST				2		// Texture3D<float4> ProbeBands[6]: RGBA8_SNORM, texture 2c + h = channel c bands 1..4 / 5..8
 #define DX12_PROBE_T_VALIDITY					8		// Texture3D<float>: R8_UNORM
-#define DX12_PROBE_T_FREE_DISTANCE				9		// Texture3D<uint>: six conservative 4-bit axis free distances
+#define DX12_PROBE_T_FREE_DISTANCE				9		// Texture3D<uint4>: v6 sectors in xyz; v4/v5 axial rays in x
 #define DX12_PROBE_S_LINEAR						0		// static sampler s0 space4: linear, clamp
 #define DX12_PROBE_B_CONSTANTS					0		// DX12ProbeConstantsV1 (root CBV)
 
@@ -162,8 +162,8 @@ struct alignas( 16 ) DX12ProbeConstantsV1	// 64 bytes, cbuffer b0 space4, pixel 
 {
 	float	cProbeOrigin[4];			// xyz grid origin; w = 1 / spacing
 	uint32	cProbeBricks[4];			// xyz indirection brick dims; w = 1 enabled (0: every pixel takes the engine ambient cube)
-	float	cProbeAtlas[4];				// xyz 1 / (atlasBricks * 5); w = normal bias = 0.25 * spacing
-	uint32	cProbeAtlasBricks[4];		// xyz atlasBricks; w = 0
+	float	cProbeAtlas[4];				// xyz 1 / (atlasBricks * 5); w = sample bias = 0.25 * spacing
+	uint32	cProbeAtlasBricks[4];		// xyz atlasBricks; w = 1 for sector visibility
 };
 
 COMPILE_TIME_ASSERT( sizeof( DX12LightingViewConstantsV1 ) == 672 );

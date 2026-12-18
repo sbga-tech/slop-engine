@@ -48,6 +48,7 @@ $Project "VRAD ReSTIR (DLL)"
 		$File "prop_lighting.cpp"
 		$File "ambient_cube.cpp"
 		$File "ambient_probes.cpp"
+		$File "probe_visibility.cpp"
 		$File "bsp_output.cpp"
 		$File "hlight_output.cpp"
 

@@ -205,7 +205,7 @@ bool PlanGrid( ProbePlan &b )
 	g.dcFormat = hprobe::kR11G11B10Float;
 	g.bandFormat = hprobe::kRGBA8Snorm;
 	g.validityFormat = hprobe::kR8Unorm;
-	g.freeDistanceFormat = hprobe::kR32Uint;
+	g.freeDistanceFormat = hprobe::kR32G32B32A32Uint;
 	for ( int axis = 0; axis < 3; ++axis )
 	{
 		g.origin[axis] = floorf( dmodels[0].mins[axis] / brickEdge - 1.0f ) * brickEdge;
@@ -1013,7 +1013,7 @@ bool Stitch( ProbeBuild &b )
 	return true;
 }
 
-void EncodeProbe( const ProbeSh &sh, uint32 freeDistance, hprobe::ProbeDisk &out )
+void EncodeProbe( const ProbeSh &sh, hprobe::ProbeDisk &out )
 {
 	float dc[3];
 	for ( int c = 0; c < 3; ++c )
@@ -1027,7 +1027,7 @@ void EncodeProbe( const ProbeSh &sh, uint32 freeDistance, hprobe::ProbeDisk &out
 			const float ratio = MIN( MAX( sh.e[k][c] / MAX( dc[c], 1e-6f ) * 0.25f, -1.0f ), 1.0f );
 			out.bands[2 * c + ( k - 1 ) / 4][( k - 1 ) % 4] = int8( ratio * 127.0f + ( ratio >= 0.0f ? 0.5f : -0.5f ) );
 		}
-	out.freeDistance = freeDistance;
+	memset( out.freeDistance, 0xff, sizeof( out.freeDistance ) );
 }
 
 bool FillGrid( ProbeBuild &b, ReSTIRAmbientProbeGrid &out )
@@ -1053,7 +1053,7 @@ bool FillGrid( ProbeBuild &b, ReSTIRAmbientProbeGrid &out )
 			if ( b.state[id] != PROBE_INVALID && dictionary[id] == hlight::kMissing )
 			{
 				dictionary[id] = out.probes.AddToTail();
-				EncodeProbe( b.sh[id], b.freeDistance[id], out.probes[dictionary[id]] );
+				EncodeProbe( b.sh[id], out.probes[dictionary[id]] );
 			}
 			disk.probe[j] = dictionary[id];
 			any |= disk.probe[j] != hlight::kMissing;
@@ -1129,6 +1129,7 @@ bool ReSTIR_BuildAmbientProbeGrid( const ReSTIROptions &options, const ReSTIRSce
 		out.Purge();
 		return Fail( "ambient probe encoding/addressing self-check failed" );
 	}
+	ReSTIR_BinProbeVisibility( scene, out );
 	Msg( "Hlight: ambient probe grid: %d bricks (%ux%ux%u), %d probes (%d valid, %d dilated, %d deringed), %llu bytes\n",
 	    out.grid.brickCount, b.grid.brickDims[0], b.grid.brickDims[1], b.grid.brickDims[2], out.probes.Count(),
 	    b.validCount, b.dilatedCount, b.deringedCount, (unsigned long long)AssetBytes( out.grid.brickCount, out.probes.Count() ) );

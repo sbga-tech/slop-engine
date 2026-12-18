@@ -1335,28 +1335,21 @@ from `t0` space 7; the position is `precise` so every variant produces the same 
 dynamic; `ENHANCED` adds the receiver lighting ABI and dense probes, `INFECTED` the `PBR_Infected` material terms),
 `pbr_gbuffer_debug_cs51` (2). Register space 5 (`t0` 128-byte `PBRSpotGpu` records, `t1..t12` cookies, `t13..t24` depth,
 `s0`/`s1`) is backend-owned: eight ordinary projected lights plus four reserved survivor flashlights. Array capacities
-come from `public/shaderapi/projected_light_limits.h`. Space 4 carries the v4/v5 probe grid in ten descriptors: indirection
-`t0`, DC `t1`, six bands `t2..t7`, validity `t8`, and six-nibble R32_UINT free distance `t9`. `Probe_Decode` keeps
-the exact hardware-filtered path when all eight corners can see the biased sample point. If any corner is blocked, it
-manually filters only visible corners, multiplying trilinear weights by validity and renormalizing before SH decode.
-The hardware path retains the 0.25 coverage gate.
-On models, `Probe_DecodeQuad` uses hardware filtering in cells where all six rays at every corner are unobstructed.
-Near geometry, the axis rays alone can miss a sloping surface. Only probes on the visible side of the model surface
-contribute, fading in over the outer half of the normal bias. This keeps outdoor light off the inside of thin roofs.
-If no usable weight remains in a resident cell, the lookup retries once toward the eye by one probe spacing (at most
-half the eye distance), keeping the original surface plane. A pocket thinner than the spacing can have
-every surrounding probe behind a surface: on c1m1 the strip of a table's lower shelf against the wall, under the table
-top, sampled a cell whose corners were under the shelf, above the table top or in the wall, and drew black with the cell
-boundary as a 2-pixel staircase. The line of sight leaves through the pocket's open side, where the probes see the light
-that enters it. A resident brick that still has no admissible corner contributes no indirect light. Falling back there
-to the engine ambient cube or vertex lighting would undo the occlusion: on c1m1 thin pipes the result looked like dashed
-white highlights where the normal-biased lookup approaches the wall. The engine cube and vertex stream remain the
-fallback when the brick is absent or no grid is bound. The detail-sprite vertex shader still uses its authored color
-wherever probe decode fails.
+come from `public/shaderapi/projected_light_limits.h`. Space 4 holds the probe grid: indirection `t0`, DC `t1`,
+six bands `t2..t7`, validity `t8`, and clearance `t9`. New v6 bakes record the nearest blocker in each of 24 sectors.
+The model shader samples on the visible camera segment, checking each probe's sector toward the sample. It fades
+weights on the clear side of a blocker. If less than a quarter of the trilinear weight survives, the shader gathers
+the remaining support farther along the same segment, never beyond half the eye distance. Open cells use hardware
+filtering. This keeps outdoor light off the inside of thin roofs without leaving black holes near narrow supports.
+
+Existing v4/v5 bakes still load. Their six axial rays can miss a sloping surface, so the model shader keeps
+the receiver-plane filter and one retry toward the eye. Rebake for directional clearance and seam visibility.
+The engine ambient cube and vertex stream are used when a brick is absent, not when a resident cell is occluded.
+Detail sprites retain their authored color where probe decoding fails.
 `shaderapidx12_smoke -case pbrgpu` checks energy, workflow equivalence, the isotropic/Lambert limits and
 parallax; `-case probegpu` the probe decode.
 
-The v5 grid stores shared SH samples and aligned leaves at up to four spacings. On load, each leaf covers a
+The v5 and v6 grids store shared SH samples and aligned leaves at up to four spacings. On load, each leaf covers a
 power-of-two cube of finest-grid indirection entries. Bits 0–19 select the atlas slot and bits 20–21 its level;
 v4 entries are already level zero. A single lookup selects the 5×5×5 brick. The shader converts the fractional
 position to that brick's spacing before free-distance tests, with a fixed world-space bias across transitions.

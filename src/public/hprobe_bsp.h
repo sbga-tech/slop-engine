@@ -20,7 +20,9 @@ static const uint32 kMagic = 0x42525048u; // HPRB, little endian
 // .hlight: the probes additionally hold the direct light of every baked point and spot light and the beyond-window
 // remainder of every runtime light (ShadowMap_RuntimeWindow).
 // v5 stores aligned leaves and a shared dictionary. v4's flat grid is read directly as level zero.
-static const uint32 kVersion = 5;
+// v6 replaces the six axial ray lengths with conservative depths over 24 directional sectors.
+static const uint32 kVersion = 6;
+static const uint32 kSectorVersion = 6;
 static const uint32 kUniformVersion = 4;
 static const uint32 kEndian = 0x01020304u;
 static const uint32 kBrickCells = 4;
@@ -38,8 +40,9 @@ static const uint32 kR11G11B10Float = 26; // DXGI_FORMAT_R11G11B10_FLOAT
 static const uint32 kRGBA8Snorm = 31; // DXGI_FORMAT_R8G8B8A8_SNORM
 static const uint32 kR8Unorm = 61; // DXGI_FORMAT_R8_UNORM
 static const uint32 kR32Uint = 42; // DXGI_FORMAT_R32_UINT
+static const uint32 kR32G32B32A32Uint = 3; // DXGI_FORMAT_R32G32B32A32_UINT
 static const uint8 kValid = 255;
-static const uint32 kBytesPerProbe = 33; // 4 DC + 6*4 bands + 1 validity + 4 free distances
+static const uint32 kBytesPerProbe = 33; // v4/v5: 4 DC + 6*4 bands + 1 validity + 4 axial free distances
 // Canonical file order: header, modes, then per mode its grid section. Each section starts at the next
 // 16-byte boundary with zero padding. Modes are unique and ordered by (faceLump, lightingLump).
 // Real SH basis, k = 0..8: Y0=0.282095, Y1=0.488603 y, Y2=0.488603 z, Y3=0.488603 x, Y4=1.092548 xy,
@@ -75,7 +78,7 @@ struct GridDisk // first record of the grid section
     uint32 dcFormat, bandFormat, validityFormat, freeDistanceFormat;
 };
 
-// v5 grid section: GridDisk, brickCount leaves, then ProbeDisk records in first-reference order.
+// v5/v6 grid section: GridDisk, brickCount leaves, then probe records in first-reference order.
 // Every leaf covers 2^level aligned indirection cells per axis. Indices run X fastest, missing = invalid.
 struct LeafDisk
 {
@@ -83,15 +86,20 @@ struct LeafDisk
 	uint32 probe[125];
 };
 
-struct ProbeDisk
+template <int Words>
+struct ProbeRecord
 {
 	uint32 dc;
 	int8 bands[6][4];
-	uint32 freeDistance;
+	// v6: word = dominant axis, nibble = octant (negative X,Y,Z in bits 0,1,2).
+	// L-infinity clearance / spacing, rounded down to fifteenths. 15 denotes an open sector.
+	uint32 freeDistance[Words];
 };
+using ProbeDisk = ProbeRecord<3>;
 #pragma pack(pop)
 COMPILE_TIME_ASSERT( sizeof( LeafDisk ) == 504 );
-COMPILE_TIME_ASSERT( sizeof( ProbeDisk ) == 32 );
+COMPILE_TIME_ASSERT( sizeof( ProbeRecord<1> ) == 32 );
+COMPILE_TIME_ASSERT( sizeof( ProbeDisk ) == 40 );
 
 inline uint32 BrickLevel( uint32 entry )
 {
@@ -113,7 +121,7 @@ inline uint64 PackedBytes( uint32 leaves, uint32 probes )
 	return sizeof( GridDisk ) + uint64( leaves ) * sizeof( LeafDisk ) + uint64( probes ) * sizeof( ProbeDisk );
 }
 
-// Owns only v5 expanded textures. FileView is still a cheap borrowed view.
+// Owns the expanded textures of dictionary grids. FileView is still a cheap borrowed view.
 struct GridStorage
 {
 	CUtlVector<uint32> indirection, dc, freeDistance;
@@ -172,7 +180,8 @@ inline uint64 AtlasTexels(const GridDisk &g)
 }
 inline uint64 GridBytes(const GridDisk &g)
 {
-    return sizeof(GridDisk) + 4 * IndirectionCount(g) + AtlasTexels(g) * kBytesPerProbe;
+	const uint32 stride = g.freeDistanceFormat == kR32G32B32A32Uint ? kBytesPerProbe + 12 : kBytesPerProbe;
+	return sizeof( GridDisk ) + 4 * IndirectionCount( g ) + AtlasTexels( g ) * stride;
 }
 
 // A shallow 5-texel atlas wastes entire D3D12 tile layers. Prefer 32-brick rows and full XY tiles.
@@ -213,18 +222,22 @@ inline uint32 FileCRC32(const void *bytes, uint32 count)
     return hlight::FileCRC32(bytes, count);
 }
 
+template <int Words>
 inline bool ExpandGrid( const uint8 *base, uint32 count, uint64 &cursor, const ModeDisk &m, ModeView &v,
     GridStorage &storage, char *error, int errorBytes )
 {
 	const GridDisk &g = *v.grid;
+	using Record = ProbeRecord<Words>;
+	// D3D12 has no 96-bit 3D texture format. Only the expanded v6 atlas needs a padding word.
+	constexpr int stride = Words == 3 ? 4 : 1;
 	const uint64 bytes = count - m.gridOffset;
 	const uint64 fixed = PackedBytes( g.brickCount, 0 );
-	if ( bytes < fixed || ( bytes - fixed ) % sizeof( ProbeDisk ) || GridBytes( g ) > ( uint64( 2047 ) << 20 ) ||
+	if ( bytes < fixed || ( bytes - fixed ) % sizeof( Record ) || GridBytes( g ) > ( uint64( 2047 ) << 20 ) ||
 	    !hlight::Section( base, count, cursor, m.gridOffset, bytes ) )
 		return ValidationError( error, errorBytes, "invalid packed grid size" );
-	const uint32 unique = uint32( ( bytes - fixed ) / sizeof( ProbeDisk ) );
+	const uint32 unique = uint32( ( bytes - fixed ) / sizeof( Record ) );
 	const auto *leaves = reinterpret_cast<const LeafDisk *>( &g + 1 );
-	const auto *probes = reinterpret_cast<const ProbeDisk *>( leaves + g.brickCount );
+	const auto *probes = reinterpret_cast<const Record *>( leaves + g.brickCount );
 	uint32 next = 0;
 	for ( uint32 i = 0; i < g.brickCount; ++i )
 	{
@@ -243,8 +256,9 @@ inline bool ExpandGrid( const uint8 *base, uint32 count, uint64 &cursor, const M
 				continue;
 			if ( index != next || index >= unique )
 				return ValidationError( error, errorBytes, "invalid probe reference" );
-			const ProbeDisk &p = probes[next++];
-			if ( !FinitePackedDC( p.dc ) || p.freeDistance >= ( 1u << 24 ) || memchr( p.bands, 128, sizeof( p.bands ) ) )
+			const Record &p = probes[next++];
+			if ( !FinitePackedDC( p.dc ) || ( Words == 1 && p.freeDistance[0] >= ( 1u << 24 ) ) ||
+			    memchr( p.bands, 128, sizeof( p.bands ) ) )
 				return ValidationError( error, errorBytes, "invalid probe texel" );
 		}
 	}
@@ -269,7 +283,7 @@ inline bool ExpandGrid( const uint8 *base, uint32 count, uint64 &cursor, const M
 	}
 	const int texels = int( AtlasTexels( g ) );
 	storage.dc.SetCount( texels );
-	storage.freeDistance.SetCount( texels );
+	storage.freeDistance.SetCount( texels * stride );
 	storage.validity.SetCount( texels );
 	storage.bands.SetCount( texels * kBands * 4 );
 	storage.dc.FillWithValue( 0 );
@@ -282,11 +296,11 @@ inline bool ExpandGrid( const uint8 *base, uint32 count, uint64 &cursor, const M
 			const uint32 index = leaves[slot].probe[j];
 			if ( index == hlight::kMissing )
 				continue;
-			const ProbeDisk &p = probes[index];
+			const Record &p = probes[index];
 			const uint32 t = TexelIndex( g, slot, j % 5, j / 5 % 5, j / 25 );
 			storage.validity[t] = kValid;
 			storage.dc[t] = p.dc;
-			storage.freeDistance[t] = p.freeDistance;
+			memcpy( storage.freeDistance.Base() + t * stride, p.freeDistance, sizeof( p.freeDistance ) );
 			for ( uint32 b = 0; b < kBands; ++b )
 				memcpy( storage.bands.Base() + ( b * texels + t ) * 4, p.bands[b], 4 );
 		}
@@ -299,7 +313,7 @@ inline bool ExpandGrid( const uint8 *base, uint32 count, uint64 &cursor, const M
 }
 
 inline bool ValidateGrid( const uint8 *base, uint32 count, uint64 &cursor, const ModeDisk &m, ModeView &v,
-    char *error, int errorBytes, GridStorage *storage )
+	char *error, int errorBytes, uint32 version, GridStorage &storage )
 {
     const uint64 at = (cursor + 15) & ~uint64(15);
     if (m.gridOffset != at || at + sizeof(GridDisk) > count)
@@ -308,7 +322,7 @@ inline bool ValidateGrid( const uint8 *base, uint32 count, uint64 &cursor, const
     uint32 atlas[3] = {};
 	if ( g.brickCount && g.brickCount <= kMaxBricks )
 	{
-		if ( storage )
+		if ( version != kUniformVersion )
 			PackedAtlas( g.brickCount, atlas );
 		else
 			AtlasBricks( g.brickCount, atlas );
@@ -321,11 +335,13 @@ inline bool ValidateGrid( const uint8 *base, uint32 count, uint64 &cursor, const
         !g.brickCount || g.brickCount > kMaxBricks || g.brickCount != m.brickCount || g.brickCount > IndirectionCount(g) ||
         memcmp(g.atlasBricks, atlas, sizeof(atlas)) || g.reach > kMaxReach ||
         g.dcFormat != kR11G11B10Float || g.bandFormat != kRGBA8Snorm || g.validityFormat != kR8Unorm ||
-        g.freeDistanceFormat != kR32Uint)
+	    g.freeDistanceFormat != ( version >= kSectorVersion ? kR32G32B32A32Uint : kR32Uint ) )
         return ValidationError(error, errorBytes, "invalid grid record");
 	v.grid = &g;
-	if ( storage )
-		return ExpandGrid( base, count, cursor, m, v, *storage, error, errorBytes );
+	if ( version >= kSectorVersion )
+		return ExpandGrid<3>( base, count, cursor, m, v, storage, error, errorBytes );
+	if ( version != kUniformVersion )
+		return ExpandGrid<1>( base, count, cursor, m, v, storage, error, errorBytes );
 	if (!hlight::Section(base, count, cursor, m.gridOffset, GridBytes(g)))
         return ValidationError(error, errorBytes, "grid section range");
     const uint64 cells = IndirectionCount(g), texels = AtlasTexels(g);
@@ -401,8 +417,7 @@ inline bool ValidateFile( const void *bytes, uint32 count, FileView &out, char *
             !hlight::ZeroBytes(m.reserved, sizeof(m.reserved)))
             return ValidationError(error, errorBytes, "mode identity mismatch");
         ModeView &v = candidate.mode[mi]; v.record = &m;
-		if ( !ValidateGrid( base, count, cursor, m, v, error, errorBytes,
-		         h.version == kVersion ? &storage : nullptr ) )
+		if ( !ValidateGrid( base, count, cursor, m, v, error, errorBytes, h.version, storage ) )
 			return false;
 	}
     if (cursor != count) return ValidationError(error, errorBytes, "trailing bytes");
@@ -417,7 +432,7 @@ inline const ModeView *FindMode(const FileView &file, uint32 faceLump, uint32 li
     return NULL;
 }
 
-// Both views must have passed their individual validators: a v4/v5 grid with hlight::FileViewV7.
+// Both views must have passed their individual validators: a v4/v5/v6 grid with hlight::FileViewV7.
 template <class LightmapView>
 inline bool ValidatePair(const FileView &probes, const LightmapView &lightmaps, char *error, int errorBytes)
 {

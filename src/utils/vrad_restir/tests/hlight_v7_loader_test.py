@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R2 backend loader regressions: build a synthetic v7 .hlight, v4/v5 .hprobe and v7 rshd manifest with the C0
+"""R2 backend loader regressions: build a synthetic v7 .hlight, v4/v5/v6 .hprobe and v7 rshd manifest with the C0
 structs and run the production loader entry points on them.
 
 Build the probe from src in an x64 MSVC developer shell (PowerShell):
@@ -10,7 +10,7 @@ Build the probe from src in an x64 MSVC developer shell (PowerShell):
     /Fehlight_v7_loader_probe.exe
 Then: python utils/vrad_restir/tests/hlight_v7_loader_test.py --probe ./hlight_v7_loader_probe.exe
 
-The probe calls hlight::ValidateFile(FileViewV7), hprobe::ValidateFile + ValidatePair(v4/v5, v7),
+The probe calls hlight::ValidateFile(FileViewV7), hprobe::ValidateFile + ValidatePair(v4/v5/v6, v7),
 hlight::ValidateManifest(ManifestViewV7) and ValidateManifestAsset. Every case is written here with the packed
 struct layouts of public/hlight_bsp.h and public/hprobe_bsp.h, not by a bake.
 """
@@ -144,15 +144,18 @@ def hprobe(version, hlight_crc, faces_crc=0x1234, lighting_crc=0x5678) -> bytes:
     return with_crc(data)
 
 
-def adaptive_grid(hlight_crc, address=1 << 30, duplicate=False, index=0, distance=0xabcdef):
+def adaptive_grid(hlight_crc, address=1 << 30, duplicate=False, index=0, distance=0xabcdef, sectors=False):
     data = bytearray(hprobe(4, hlight_crc)[:192])
-    struct.pack_into('<I', data, 4, 5)
+    struct.pack_into('<I', data, 4, 6 if sectors else 5)
     struct.pack_into('<I', data, 40, 0)
     count = 2 if duplicate else 1
     struct.pack_into('<I', data, 96, count)
     struct.pack_into('<5I', data, 144, 2, 2, 2, count, count)
     data.extend(struct.pack('<126I', address, *([index] * 125)) * count)
     data.extend(struct.pack('<I24bI', 123, -42, *([0] * 23), distance))
+    if sectors:
+        struct.pack_into('<I', data, 188, 3)
+        data.extend(struct.pack('<II', 0x12345678, 0x87654321))
     struct.pack_into('<Q', data, 16, len(data))
     return with_crc(data)
 
@@ -219,7 +222,7 @@ def require(condition, message):
 
 
 def check_light(probe: Path, light: Path) -> None:
-    """The real .light of a v7 bake: rshd v7, the pak's v7 .hlight and v4/v5 .hprobe, and their upload sizes."""
+    """The real .light of a v7 bake: rshd v7, the pak's v7 .hlight and v4/v5/v6 .hprobe, and their upload sizes."""
     bsp = SidecarBSP(light)
     record = bsp.games.get('rshd')
     require(record is not None, f'{light}: no rshd lump')
@@ -282,6 +285,8 @@ def main():
         code, out = run(options.probe, work, 'adaptive', light, adaptive_grid(crc), case)
         require(code == 0 and 'first=1048576 last=1048576 dc=123 distance=11259375 band=-42 valid=255' in out,
                 f'coarse leaf coverage and dictionary expansion: {out}')
+        code, out = run(options.probe, work, 'sectors', light, adaptive_grid(crc, sectors=True, distance=0xfedcba98), case)
+        require(code == 0 and 'sectors=fedcba98,12345678,87654321' in out, f'last texel sector expansion: {out}')
         for reason, kwargs in [('unaligned', dict(address=(1 << 30) | 1)), ('overlapping', dict(duplicate=True)),
                                ('invalid probe reference', dict(index=1)), ('invalid probe texel', dict(distance=1 << 24))]:
             code, out = run(options.probe, work, reason, light, adaptive_grid(crc, **kwargs), None)
@@ -309,7 +314,7 @@ def main():
         require(result.returncode == 0, f'.light container: {result.stdout}{result.stderr}')
         require('test.light: hlight=1 version=7' in result.stdout and 'upload: faces*132 = 132 B' in result.stdout,
                 f'.light container fields: {result.stdout}')
-    print('hlight v7 / hprobe v4/v5 / rshd v7 loader cases pass')
+    print('hlight v7 / hprobe v4/v5/v6 / rshd v7 loader cases pass')
 
 
 if __name__ == '__main__':
