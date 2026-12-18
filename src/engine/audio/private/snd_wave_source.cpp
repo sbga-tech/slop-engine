@@ -1039,6 +1039,8 @@ public:
 							CAudioSourceMemWave();
 							CAudioSourceMemWave( CSfxTable *pSfx );
 							CAudioSourceMemWave( CSfxTable *pSfx, CAudioSourceCachedInfo *info );
+	CAudioSourceMemWave( CSfxTable *sfx, CStreamingSoundCache::Startup_t *start );
+	bool IsStale();
 	virtual					~CAudioSourceMemWave();
 
 	// These are all implemented by CAudioSourceMemWave.
@@ -1066,6 +1068,9 @@ protected:
 	StreamHandle_t			m_hStream;
 
 private:
+	bool Confirmed();
+	CStreamingSoundCache::Startup_t *m_Start = NULL;
+	bool m_Stale = false;
 	CAudioSourceMemWave( const CAudioSourceMemWave & ); // not implemented, not accessible
 };
 
@@ -1112,10 +1117,47 @@ CAudioSourceMemWave::CAudioSourceMemWave( CSfxTable *pSfx, CAudioSourceCachedInf
 {
 	m_hCache = 0;
 	m_hStream = INVALID_STREAM_HANDLE;
+	m_nCachedDataSize = info->CachedDataSize();
+}
+
+// Pin a private snapshot while the loader validates the same name in the live table.
+// The snapshot is never extended with samples from a different file.
+CAudioSourceMemWave::CAudioSourceMemWave( CSfxTable *sfx, CStreamingSoundCache::Startup_t *start ) :
+	CAudioSourceMemWave( sfx, &start->info )
+{
+	m_Start = start;
+	m_AudioCacheHandle.info = &start->info;
+	m_AudioCacheHandle.m_FlushCount = CAudioSourceCachedInfoHandle_t::s_nCurrentFlushCount;
+}
+
+bool CAudioSourceMemWave::Confirmed()
+{
+	if ( m_Start && m_Start->pending )
+	{
+		if ( m_Start->pending->IsLoading() )
+			return false;
+		char name[MAX_PATH];
+		m_Stale = !g_StreamCache.Matches( GetFileName( name, sizeof( name ) ), m_Start->identity );
+		m_Start->pending = NULL;
+	}
+	return !m_Stale;
+}
+
+bool CAudioSourceMemWave::IsStale()
+{
+	Confirmed();
+	return m_Stale;
+}
+
+bool S_IsStaleWave( CAudioSource *source )
+{
+	return source->GetType() == CAudioSource::AUDIO_SOURCE_WAV && !source->IsStreaming() &&
+		static_cast<CAudioSourceMemWave *>( source )->IsStale();
 }
 
 CAudioSourceMemWave::~CAudioSourceMemWave() 
 {
+	delete m_Start;
 }
 
 //-----------------------------------------------------------------------------
@@ -1173,6 +1215,11 @@ int CAudioSourceMemWave::GetOutputData( void **pData, int64 samplePosition, int 
 
 	// byte offset in sample database
 	samplePosition *= m_sampleSize;
+	if ( !Confirmed() && ( m_Stale || samplePosition >= m_nCachedDataSize ) )
+	{
+		*pData = NULL;
+		return 0;
+	}
 
 	// if we are returning some samples, store the pointer
 	if ( sampleCount )
@@ -1181,13 +1228,19 @@ int CAudioSourceMemWave::GetOutputData( void **pData, int64 samplePosition, int 
 		if ( samplePosition >= m_nCachedDataSize )
 		{
 			*pData = GetDataPointer();
+			if ( !samplePosition && *pData && snd_stream.GetBool() && !m_nCachedDataSize )
+			{
+				char name[MAX_PATH];
+				g_StreamCache.Remember( GetFileName( name, sizeof( name ) ), m_AudioCacheHandle.FastGet(), *pData );
+			}
 		}
 		else
 		{
 			if ( IsPC() || !IsGameConsole() )
 			{
 				// Start async loader if we haven't already done so
-				CacheLoad();
+				if ( m_nCachedDataSize < m_dataSize )
+					CacheLoad();
 
 				// Return less data if we are about to run out of uncached data
 				if ( samplePosition + ( sampleCount * m_sampleSize ) >= m_nCachedDataSize )
@@ -1231,6 +1284,8 @@ int CAudioSourceMemWave::GetOutputData( void **pData, int64 samplePosition, int 
 //-----------------------------------------------------------------------------
 int	CAudioSourceMemWave::ZeroCrossingBefore( int sample )
 {
+	if ( !Confirmed() )
+		return sample;
 	char *pWaveData = GetDataPointer();
 
 	if ( m_format == WAVE_FORMAT_PCM )
@@ -1311,6 +1366,8 @@ int	CAudioSourceMemWave::ZeroCrossingBefore( int sample )
 //-----------------------------------------------------------------------------
 int	CAudioSourceMemWave::ZeroCrossingAfter( int sample )
 {
+	if ( !Confirmed() )
+		return sample;
 	char *pWaveData = GetDataPointer();
 	Assert( pWaveData );
 	if ( !pWaveData )
@@ -1415,7 +1472,7 @@ void CAudioSourceMemWave::ParseDataChunk( IterateRIFF &walk )
 
 	// 360 streaming model loads data later, but still needs critical member setup
 	char *pData = NULL;
-	if ( IsPC() || !IsGameConsole() )
+	if ( ( IsPC() || !IsGameConsole() ) && !( m_bIsRebuildingCache && snd_stream.GetBool() ) )
 	{
 		pData = GetDataPointer();
 		if ( !pData )
@@ -1461,6 +1518,8 @@ void CAudioSourceMemWave::ParseDataChunk( IterateRIFF &walk )
 int CAudioSourceMemWave::GetCacheStatus( void )
 {
 	VPROF("CAudioSourceMemWave::GetCacheStatus");
+	if ( m_nCachedDataSize && snd_stream.GetBool() )
+		return AUDIO_IS_LOADED;
 
 	if ( IsPC() || !IsGameConsole() )
 	{
@@ -1492,6 +1551,8 @@ int CAudioSourceMemWave::GetCacheStatus( void )
 //-----------------------------------------------------------------------------
 void CAudioSourceMemWave::CacheLoad( void )
 {
+	if ( !Confirmed() )
+		return;
 	char nameBuf[MAX_PATH];
 	if ( IsPC() )
 	{
@@ -2080,6 +2141,12 @@ CAudioSource *Audio_CreateMemoryWave( CSfxTable *pSfx )
 
 	if ( pInfo->IsLoading() )
 	{
+		const char *name = pSfx->GetFileName( nameBuf, sizeof( nameBuf ) );
+		if ( CStreamingSoundCache::Startup_t *start = g_StreamCache.Start( name, pInfo ) )
+		{
+			pSfx->m_bIsLoading = false;
+			return new CAudioSourceMemWave( pSfx, start );
+		}
 		pSfx->m_bIsLoading = true;
 		return nullptr;
 	}
@@ -2510,6 +2577,11 @@ public:
 	{
 		m_info->SetLoading( true );
 		SetFlags( JF_QUEUE );
+		// Live play must not queue behind a level's outstanding header reads. Both
+		// priorities precede (or share FIFO order with) the normal VOX and save fences.
+		extern bool s_bOnLoadScreen;
+		if ( !s_bOnLoadScreen )
+			SetPriority( JP_HIGH );
 	}
 
 	JobStatus_t DoExecute()
@@ -2814,6 +2886,11 @@ bool CAudioSourceCache::Init( unsigned int memSize )
 	{
 		// The worker validates persisted metadata against the winning GAME file on first use.
 		g_StreamCache.Init( g_pSoundServices->GetUILanguage() );
+		if ( g_StreamCache.Enabled() )
+		{
+			StartAudioLoadingThreadPool();
+			g_AudioLoadingThreadPool->QueueCall( &g_StreamCache, &CStreamingSoundCache::Prime )->Release();
+		}
 		ResetStreamingTable();
 		return true;
 	}

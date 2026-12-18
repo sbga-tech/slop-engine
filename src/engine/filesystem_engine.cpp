@@ -525,17 +525,20 @@ struct ResourceLocker
 	MaterialLock_t lock;
 };
 
-static void ReloadAddonResources()
+static void ReloadAddonResources( bool soundPathsChanged = true )
 {
 #ifndef DEDICATED
 	if ( !sv.IsDedicated() )
 	{
-		GetBaseLocalClient().ClearSounds();
-		extern ConVar snd_stream;
-		if ( snd_stream.GetBool() )
-			S_InvalidateStreamingSounds( false );
-		else
-			wavedatacache->Flush();
+		if ( soundPathsChanged )
+		{
+			GetBaseLocalClient().ClearSounds();
+			extern ConVar snd_stream;
+			if ( snd_stream.GetBool() )
+				S_InvalidateStreamingSounds( false );
+			else
+				wavedatacache->Flush();
+		}
 		extern IVEngineClient *engineClient;
 		engineClient->ClientCmd_Unrestricted( "cl_engine_reload_rosetta; hud_reloadscheme" );
 		if ( g_ClientDLL )
@@ -593,13 +596,31 @@ static void OrderAddons( IFileSystem *fs, bool vanilla, const char *mission, con
 			Mount( fs, *groups[group][i], PATH_ADD_TO_TAIL );
 }
 
+// Session ordering runs on both sides of a listen server. Compare actual mounted
+// paths, not mission names or addon counts. Explicit refreshes still invalidate in place.
+static void GetSoundSearchOrder( CUtlVector<char> &paths )
+{
+	int bytes = g_pFileSystem->GetSearchPath( "GAME", false, NULL, 0 );
+	paths.SetCount( bytes );
+	g_pFileSystem->GetSearchPath( "GAME", false, paths.Base(), bytes );
+	CUtlVector<CUtlString> packs;
+	g_pFileSystem->GetVPKFileNames( packs );
+	FOR_EACH_VEC( packs, i )
+		paths.AddMultipleToTail( packs[i].Length() + 1, packs[i].Get() );
+	FOR_EACH_VEC( s_Addons, i )
+		paths.AddToTail( ShouldMount( *s_Addons[i] ) && s_Addons[i]->mounted );
+}
+
 void FileSystem_ManageAddonsForActiveSession( bool vanilla, const char *mission, const char *mode )
 {
 	if ( !g_pFileSystem || !s_HasEnabledAddons )
 		return;
 	ResourceLocker lock;
+	CUtlVector<char> before, after;
+	GetSoundSearchOrder( before );
 	OrderAddons( g_pFileSystem, vanilla, mission, mode );
-	ReloadAddonResources();
+	GetSoundSearchOrder( after );
+	ReloadAddonResources( before.Count() != after.Count() || memcmp( before.Base(), after.Base(), before.Count() ) );
 }
 
 static void RemoveAllAddons( IFileSystem *fs )

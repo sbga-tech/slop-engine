@@ -20,6 +20,7 @@ class IterateRIFF;
 class InFileRIFF;
 void S_ResetStreamingMetadata( bool languageChanged );
 void S_WaitForWaveHeaders();
+bool S_IsStaleWave( CAudioSource *source );
 #include "sentence.h"
 #include "snd_sfx.h"
 

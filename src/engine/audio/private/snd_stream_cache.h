@@ -1,4 +1,5 @@
-// Persistent WAV startup metadata. Only the single audio loading worker touches records between Init and Shutdown.
+// Lazy WAV cache. The loader validates records, the mixer contributes the first samples
+// of a played sound, and playback can read them before validation.
 #pragma once
 
 #include "../../../filesystem/fileidentity.h"
@@ -40,13 +41,12 @@ public:
 		m_Hits = m_Rebuilt = 0;
 	}
 
-	bool Restore( const char *name, FileHandle_t file, FileIdentity_t &id, CAudioSourceCachedInfo *info )
+	bool Enabled() const { return m_Identity != NULL; }
+
+	void Prime()
 	{
-		if ( !m_Identity )
-			return false;
 		if ( !m_Loaded )
 		{
-			m_Loaded = true;
 			if ( !Load() )
 			{
 				Warning( "Ignoring invalid streaming sound cache '%s'; rebuilding on demand.\n", m_Name );
@@ -54,10 +54,76 @@ public:
 				m_Index.Purge();
 				m_Dirty = true;
 			}
+			m_Loaded = 1;
 		}
+	}
+
+	struct Startup_t
+	{
+		CAudioSourceCachedInfo info;
+		FileIdentity_t identity;
+		CAudioSourceCachedInfo *pending;
+	};
+
+	Startup_t *Start( const char *name, CAudioSourceCachedInfo *pending )
+	{
+		if ( !m_Loaded )
+			return NULL;
+		AUTO_LOCK( m_Mutex );
+		int i = m_Index.Find( name );
+		if ( i == m_Index.InvalidIndex() || !m_Index[i].prefix )
+			return NULL;
+		Startup_t *start = new Startup_t;
+		start->pending = pending;
+		start->identity = m_Index[i].identity;
+		if ( Decode( m_Index[i], &start->info ) && start->info.CachedDataSize() )
+			return start;
+		delete start;
+		return NULL;
+	}
+
+	bool Matches( const char *name, const FileIdentity_t &id )
+	{
+		AUTO_LOCK( m_Mutex );
+		int i = m_Index.Find( name );
+		return i != m_Index.InvalidIndex() && !memcmp( &m_Index[i].identity, &id, sizeof( id ) );
+	}
+
+	// Keep the first eighth of a second, not the sample payload. Capture converted PCM
+	// on first mix, never when a script merely precaches a name.
+	void Remember( const char *name, CAudioSourceCachedInfo *info, const void *samples )
+	{
+		if ( !m_Loaded || !info || info->CachedDataSize() || info->Format() != WAVE_FORMAT_PCM )
+			return;
+		const int bytes = MIN( info->SampleCount(), info->SampleRate() / 8 ) * info->SampleSize();
+		if ( bytes <= 0 || bytes >= 65535 || bytes > info->DataSize() )
+			return;
+		AUTO_LOCK( m_Mutex );
+		int i = m_Index.Find( name );
+		if ( i == m_Index.InvalidIndex() || m_Index[i].prefix || m_Data.TellPut() + bytes > kMaxBytes / 2 )
+			return;
+		byte *prefix = new byte[bytes];
+		memcpy( prefix, samples, bytes );
+		info->SetCachedDataSize( bytes );
+		info->SetCachedData( prefix );
+		Entry_t &entry = m_Index[i];
+		entry.offset = m_Data.TellPut();
+		info->Save( m_Data );
+		entry.length = m_Data.TellPut() - entry.offset;
+		entry.prefix = true;
+		m_Dirty = true;
+	}
+
+	bool Restore( const char *name, FileHandle_t file, FileIdentity_t &id, CAudioSourceCachedInfo *info )
+	{
+		if ( !m_Identity )
+			return false;
+		Prime();
+		bool valid = m_Identity->GetIdentity( file, id );
+		AUTO_LOCK( m_Mutex );
 
 		int i = m_Index.Find( name );
-		if ( !m_Identity->GetIdentity( file, id ) )
+		if ( !valid )
 		{
 			// Missing and BSP-local sounds must never inherit an older loose or VPK entry.
 			id.size = 0;
@@ -74,9 +140,7 @@ public:
 		const Entry_t &entry = m_Index[i];
 		if ( !memcmp( &entry.identity, &id, sizeof( id ) ) )
 		{
-			CUtlBuffer record( (const byte *)m_Data.Base() + entry.offset, entry.length, CUtlBuffer::READ_ONLY );
-			info->Restore( record );
-			if ( record.IsValid() && !record.GetBytesRemaining() && ValidWave( info, id.size ) )
+			if ( Decode( entry, info ) )
 			{
 				++m_Hits;
 				return true;
@@ -94,7 +158,8 @@ public:
 		if ( !id.size || !ValidWave( info, id.size ) )
 			return;
 
-		Entry_t entry = { id, m_Data.TellPut(), 0 };
+		AUTO_LOCK( m_Mutex );
+		Entry_t entry = { id, m_Data.TellPut(), 0, false };
 		info->Save( m_Data );
 		entry.length = m_Data.TellPut() - entry.offset;
 		m_Index.Insert( name, entry );
@@ -104,6 +169,7 @@ public:
 
 	void Save()
 	{
+		AUTO_LOCK( m_Mutex );
 		if ( !m_Dirty )
 			return;
 
@@ -150,7 +216,16 @@ private:
 		FileIdentity_t identity;
 		int offset;
 		int length;
+		bool prefix;
 	};
+
+	bool Decode( const Entry_t &entry, CAudioSourceCachedInfo *info )
+	{
+		CUtlBuffer record( (const byte *)m_Data.Base() + entry.offset, entry.length, CUtlBuffer::READ_ONLY );
+		info->Restore( record );
+		return record.IsValid() && !record.GetBytesRemaining() && ValidWave( info, entry.identity.size ) &&
+			info->CachedDataSize() <= info->DataSize();
+	}
 
 	static bool ValidWave( CAudioSourceCachedInfo *info, uint32 size )
 	{
@@ -192,6 +267,8 @@ private:
 			entry.offset = m_Data.TellGet();
 			if ( !m_Data.IsValid() || entry.length < 21 || entry.length > m_Data.GetBytesRemaining() )
 				return false;
+			// The fixed record header starts with infolong, then the serialized flags byte.
+			entry.prefix = ( *(const byte *)m_Data.PeekGet( sizeof( int ) ) & 2 ) != 0;
 			// Old caches could contain repeated paths. Each retained record still needs a matching file identity.
 			if ( m_Index.HasElement( name ) )
 				m_Dirty = true;
@@ -224,7 +301,9 @@ private:
 
 	IFileIdentity *m_Identity = NULL;
 	char m_Name[64] = {};
-	bool m_Loaded = false;
+	// Published after the worker has indexed the file; subsequent index and buffer access uses m_Mutex.
+	CInterlockedInt m_Loaded;
+	CThreadFastMutex m_Mutex;
 	bool m_Dirty = false;
 	int m_Hits = 0;
 	int m_Rebuilt = 0;

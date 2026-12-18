@@ -1420,6 +1420,12 @@ CAudioSource *S_LoadSound( CSfxTable *pSfx, channel_t *ch, SoundError &soundErro
 		return NULL;
 
 	const char *pSndFilename = PSkipSoundChars( pSndName );
+	// An optimistic start may have lost validation while its mixer was still using the old prefix.
+	if ( pSfx->pSource && pSfx->pSource->CanDelete() && S_IsStaleWave( pSfx->pSource ) )
+	{
+		delete pSfx->pSource;
+		pSfx->pSource = NULL;
+	}
 
 	if ( !pSfx->pSource )
 	{
