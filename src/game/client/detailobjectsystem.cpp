@@ -6,6 +6,7 @@
 // $NoKeywords: $
 //===========================================================================//
 #include "cbase.h"
+#include "c_breakableprop.h"
 #include <algorithm>
 #include "detailobjectsystem.h"
 #include "gamebspfile.h"
@@ -2274,25 +2275,41 @@ public:
 
 	explicit CDetailPushers( const Vector &eye ) : m_Eye( eye )
 	{
-		if ( m_Local && m_Local->IsAlive() )
-			Add( m_Local );
+		if ( m_Local )
+			AddCharacter( m_Local );
 	}
 
 	IterationRetval_t EnumElement( IHandleEntity *handle ) override
 	{
 		auto *entity = ClientEntityList().GetBaseEntityFromHandle( handle->GetRefEHandle() );
-		if ( entity && entity != m_Local && ( entity->IsPlayer() || entity->IsNPC() || entity->IsNextBot() || entity->GetMoveType() == MOVETYPE_VPHYSICS ) )
+		if ( !entity || entity == m_Local )
+			return ITERATION_CONTINUE;
+
+		if ( entity->IsPlayer() || entity->IsNPC() || entity->IsNextBot() )
+			AddCharacter( entity );
+		// MOVETYPE_VPHYSICS also describes invisible collision volumes, not just physical props.
+		else if ( entity->GetMoveType() == MOVETYPE_VPHYSICS && dynamic_cast<C_BreakableProp *>( entity ) &&
+		    entity->GetModel() && !entity->IsEffectActive( EF_NODRAW ) )
 		{
-			if ( entity->IsNextBot() )
-				++m_Bots;
-			Add( entity );
+			// Center the contact on the prop, not its pivot. The long axis must not widen the contact.
+			const auto *bounds = entity->CollisionProp();
+			const Vector size = bounds->OBBSize();
+			Add( entity, bounds->WorldSpaceCenter(), 0.5f * MIN( size.x, size.y ) );
 		}
 		return ITERATION_CONTINUE;
 	}
 
-	void Add( C_BaseEntity *entity )
+	void AddCharacter( C_BaseEntity *entity )
 	{
-		const auto &origin = entity->GetAbsOrigin();
+		if ( !entity->IsAlive() )
+			return;
+		if ( entity->IsNextBot() )
+			++m_Bots;
+		Add( entity, entity->GetAbsOrigin(), 1.5f * entity->CollisionProp()->BoundingRadius2D() );
+	}
+
+	void Add( C_BaseEntity *entity, const Vector &origin, float radius )
+	{
 		const float distance = ( origin - m_Eye ).LengthSqr();
 		int slot = m_Count;
 		if ( m_Count == ARRAYSIZE( m_Actors ) )
@@ -2306,7 +2323,7 @@ public:
 		}
 		else
 			++m_Count;
-		m_Actors[slot] = { origin, 1.5f * entity->CollisionProp()->BoundingRadius2D(), entity->GetAbsVelocity(), distance };
+		m_Actors[slot] = { origin, radius, entity->GetAbsVelocity(), distance };
 	}
 };
 } // namespace
