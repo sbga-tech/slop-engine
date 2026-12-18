@@ -242,14 +242,22 @@ void CShaderInit::LoadCubeMap( IMaterialVar **params, IMaterialVar *var, int fla
 			params[FLAGS2]->SetIntValue( params[FLAGS2]->GetIntValue() | MATERIAL_VAR2_USES_ENV_CUBEMAP );
 			return;
 		}
+		if ( name[0] == '/' || name[0] == '\\' )
+			++name;
+		// HDR is an optional sibling. A failed lookup still returns a texture whose handle is the 2D error image.
+		ITexture *texture = nullptr;
 		if ( HardwareCaps().GetHDRType() != HDR_TYPE_NONE )
 		{
 			char hdrName[MATERIAL_MAX_PATH];
 			V_snprintf( hdrName, sizeof( hdrName ), "%s.hdr", name );
-			ITexture *texture = MaterialSystem().FindTexture( hdrName, TEXTURE_GROUP_CUBE_MAP, false, flags );
-			var->SetTextureValue( texture ? texture : &ErrorTexture() );
-			return;
+			texture = MaterialSystem().FindTexture( hdrName, TEXTURE_GROUP_CUBE_MAP, false, flags );
 		}
+		if ( IsErrorTexture( texture ) || !texture->IsCubeMap() )
+			texture = MaterialSystem().FindTexture( name, TEXTURE_GROUP_CUBE_MAP, true, flags );
+		if ( IsErrorTexture( texture ) || !texture->IsCubeMap() )
+			texture = MaterialSystem().FindTexture( "engine/defaultcubemap", TEXTURE_GROUP_CUBE_MAP, true, flags );
+		var->SetTextureValue( texture );
+		return;
 	}
 	LoadTexture( var, TEXTURE_GROUP_CUBE_MAP, flags );
 }

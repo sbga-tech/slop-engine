@@ -2057,7 +2057,8 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 	bool cubeSelect = false, cubeViewModel = false;
 	if ( modelCubeBlend )
 	{
-		const ShaderAPITextureHandle_t original = m_PsFloat[4][0] != 0.0f ? m_BoundTextures[2] : 0;
+		// c4.x controls the general environment lobe, not the binding. EyeRefract samples t2 independently.
+		const ShaderAPITextureHandle_t original = m_ActiveSnapshot.fixed.textureEnabled[2] ? m_BoundTextures[2] : 0;
 		ShaderAPITextureHandle_t handles[3] = { original, original, original };
 		if ( original && cubeWeightData && !shadowPass && !depthPrepass && !skyboxDraw )
 		{
@@ -2170,16 +2171,15 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 		for ( size_t i = 0; i < ARRAYSIZE( m_BoundTextures ); ++i )
 			if ( pixelSamplers & ( 1u << i ) )
 				prepareSlot( i, drawPixelTextures[i], ( m_ActiveSnapshot.srgbReadMask & ( 1u << i ) ) != 0, ( m_ActiveSnapshot.comparisonSamplerMask & ( 1u << i ) ) != 0 );
-		if ( modelCubeBlend && m_PsFloat[4][0] != 0.0f &&
+		if ( cubeOriginal &&
 		    ( !bindingInput.textures[2] || ( cubemapWeights[1] > 0.0f && !bindingInput.textures[14] ) ||
 		        ( cubemapWeights[2] > 0.0f && !bindingInput.textures[15] ) ) )
 		{
-			const auto original = m_BoundTextures[2];
 			const bool srgb = ( m_ActiveSnapshot.srgbReadMask & ( 1u << 2 ) ) != 0;
 			for ( unsigned slot : kCubeSlots )
 			{
-				blendedTextures[slot] = original;
-				prepareSlot( slot, original, srgb, false );
+				blendedTextures[slot] = cubeOriginal;
+				prepareSlot( slot, cubeOriginal, srgb, false );
 			}
 			cubemapWeights[0] = 1.0f;
 			cubemapWeights[1] = cubemapWeights[2] = 0.0f;
@@ -3843,7 +3843,7 @@ bool CShaderAPIDX12::ReplayRunDraw( const VertexBindingDX12 ( &bindings )[16], C
 			return false;
 	}
 	if ( ( run.vertexSamplers && memcmp( m_VertexTextures, run.vertexTextures, sizeof( run.vertexTextures ) ) ) ||
-	    ( run.cubeBlend && ( m_PsFloat[4][0] != 0.0f ? m_BoundTextures[2] : 0 ) != run.cubeOriginal ) )
+	    ( run.cubeBlend && ( m_ActiveSnapshot.fixed.textureEnabled[2] ? m_BoundTextures[2] : 0 ) != run.cubeOriginal ) )
 		return false;
 	if ( run.cubeWeights )
 	{
