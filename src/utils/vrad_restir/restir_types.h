@@ -145,6 +145,7 @@ struct ReSTIROptions
 	int ambientGridAdaptive;
 	int ambientGridMin, ambientGridMax; // powers-of-two ratio, at most four levels
 	float ambientGridError;
+	int ambientGridSamples;             // -restir_ambientgrid_samples (1024; fast 256, final 4096)
 
 	// Quality knobs. -fast / -final set all of them at once (see ApplyPreset in vrad_restir.cpp);
 	// an explicit -restir_* value always wins over the preset, whatever the argument order.
@@ -168,7 +169,7 @@ struct ReSTIROptions
 	ReSTIRDenoiserDevice denoiserDevice;        // -restir_denoiser_device (default)
 
 	ReSTIROptions()
-	    : staticPropLighting( false ), textureShadows( false ), smoothingThreshold( 0.7071067f ), lightmapScale( 1.0f ), textureAlbedo( true ), emissiveScale( 1.0f ), skyAmbientScale( 1.0f ), sunScale( 1.0f ), skyAmbientIbl( false ), bounceScale( 1.0f ), shadowMaps( false ), preview( false ), runtimeAll( false ), runtimeCutoff( 1.0f / 32.0f ), highresDensity( 4 ), ambientGridSpacing( 28 ), ambientGridReach( 512 ), ambientGridBudgetMB( 128 ), ambientGridAdaptive( 1 ), ambientGridMin( 0 ), ambientGridMax( 0 ), ambientGridError( 0.08f ), preset( RESTIR_PRESET_DEFAULT ), iterations( 128 ), candidates( 8 ), maxBounces( -1 ), seed( 1 ), gpuIndex( -1 ), vramBudgetMB( 0 ), pushConstantLimit( 0 ), forceComputeBvh( false ), probeEnabled( false ), denoiser( RESTIR_DENOISER_OIDN ), denoiserQuality( RESTIR_DENOISER_QUALITY_BALANCED ), denoiserDevice( RESTIR_DENOISER_DEVICE_DEFAULT ) {}
+	    : staticPropLighting( false ), textureShadows( false ), smoothingThreshold( 0.7071067f ), lightmapScale( 1.0f ), textureAlbedo( true ), emissiveScale( 1.0f ), skyAmbientScale( 1.0f ), sunScale( 1.0f ), skyAmbientIbl( false ), bounceScale( 1.0f ), shadowMaps( false ), preview( false ), runtimeAll( false ), runtimeCutoff( 1.0f / 32.0f ), highresDensity( 4 ), ambientGridSpacing( 28 ), ambientGridReach( 512 ), ambientGridBudgetMB( 128 ), ambientGridAdaptive( 1 ), ambientGridMin( 0 ), ambientGridMax( 0 ), ambientGridError( 0.08f ), ambientGridSamples( 1024 ), preset( RESTIR_PRESET_DEFAULT ), iterations( 128 ), candidates( 8 ), maxBounces( -1 ), seed( 1 ), gpuIndex( -1 ), vramBudgetMB( 0 ), pushConstantLimit( 0 ), forceComputeBvh( false ), probeEnabled( false ), denoiser( RESTIR_DENOISER_OIDN ), denoiserQuality( RESTIR_DENOISER_QUALITY_BALANCED ), denoiserDevice( RESTIR_DENOISER_DEVICE_DEFAULT ) {}
 };
 
 //-----------------------------------------------------------------------------

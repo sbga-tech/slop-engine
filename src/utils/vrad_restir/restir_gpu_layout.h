@@ -97,6 +97,7 @@ struct ReSTIRPushConstants
 	unsigned int first;					// index of the first work item (batching)
 	unsigned int seed;					// options.seed
 	unsigned int candidates;			// options.candidates: hemisphere rays and emit_surface samples per sample per iteration
+										// restir_probe_sh: options.ambientGridSamples sphere directions per probe
 	float		shadowSunAngularRadius;	// resolved shadow sun angular radius, radians
 	unsigned int maxBounces;			// 0: no bounce gather (-restir_maxbounces 0, or generation 0 of a limited bake)
 	unsigned int numLights;

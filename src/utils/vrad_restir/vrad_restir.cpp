@@ -211,24 +211,29 @@ struct ReSTIRExplicitOptions
 	bool iterations;
 	bool candidates;
 	bool denoiserQuality;
-	ReSTIRExplicitOptions() : iterations( false ), candidates( false ), denoiserQuality( false ) {}
+	bool ambientGridSamples;
+	ReSTIRExplicitOptions()
+	    : iterations( false ), candidates( false ), denoiserQuality( false ), ambientGridSamples( false ) {}
 };
 
 static void ApplyPreset( ReSTIROptions &options, const ReSTIRExplicitOptions &explicitOptions )
 {
 	int iterations = options.iterations;
 	int candidates = options.candidates;
+	int probeSamples = options.ambientGridSamples;
 	ReSTIRDenoiserQuality quality = options.denoiserQuality;
 	switch ( options.preset )
 	{
 	case RESTIR_PRESET_FAST:
 		iterations = 32;
 		candidates = 4;
+		probeSamples = 256;
 		quality = RESTIR_DENOISER_QUALITY_FAST;
 		break;
 	case RESTIR_PRESET_FINAL:
 		iterations = 512;
 		candidates = 16;
+		probeSamples = 4096;
 		quality = RESTIR_DENOISER_QUALITY_HIGH;
 		break;
 	default:
@@ -240,6 +245,8 @@ static void ApplyPreset( ReSTIROptions &options, const ReSTIRExplicitOptions &ex
 		options.candidates = candidates;
 	if ( !explicitOptions.denoiserQuality )
 		options.denoiserQuality = quality;
+	if ( !explicitOptions.ambientGridSamples )
+		options.ambientGridSamples = probeSamples;
 }
 
 // Ported command-line coverage from utils/vrad/vrad.cpp:2380-2795; unlike
@@ -337,6 +344,13 @@ static bool ParseRestirOptions( int argc, char **argv, ReSTIROptions &options )
 		{
 			if ( ++i >= argc || !ParseFloatValue( pArg, argv[i], 0.0f, 1.0f, options.ambientGridError ) )
 				return false;
+			continue;
+		}
+		if ( IsOption( pArg, "-restir_ambientgrid_samples" ) )
+		{
+			if ( ++i >= argc || !ParseIntValue( pArg, argv[i], 16, 65536, options.ambientGridSamples ) )
+				return false;
+			explicitOptions.ambientGridSamples = true;
 			continue;
 		}
 		if ( IsOption( pArg, "-restir_ambientgrid_min" ) || IsOption( pArg, "-restir_ambientgrid_max" ) )

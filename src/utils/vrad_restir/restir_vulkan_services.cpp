@@ -82,6 +82,7 @@ bool CReSTIRVulkanDevice::ProjectProbes( const CUtlVector<ReSTIRGpuAmbientQuery>
 	if ( !gpu.scene )
 		gpu.Fail( "ProjectProbes requires UploadScene" );
 	results.SetCount( queries.Count() );
+	gpu.push.candidates = gpu.options.ambientGridSamples;
 	gpu.RunService( RESTIR_PIPE_PROBE_SH, queries.Base(), sizeof( ReSTIRGpuAmbientQuery ), results.Base(), sizeof( ReSTIRGpuProbeResult ), queries.Count(), 1, RESTIR_RAY_MASK_WORLDFACE );
 	return true;
 }

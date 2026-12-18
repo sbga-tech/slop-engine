@@ -13,7 +13,6 @@ layout( std430, set = 0, binding = 15 ) readonly buffer ServiceIn { ReSTIRGpuAmb
 layout( std430, set = 0, binding = 16 ) buffer ServiceOut { ReSTIRGpuProbeResult results[]; };
 layout( local_size_x = RESTIR_WORKGROUP_SIZE ) in;
 
-const uint PROBE_SAMPLES = 256u;
 const uint EMITTER_SAMPLES = 16u;
 // Clamped-cosine convolution A_l per SH band l = 0, 1, 2 (hprobe_bsp.h basis order k = 0..8).
 const float SH_A[3] = float[3]( 3.14159265, 2.09439510, 0.78539816 );
@@ -37,8 +36,8 @@ void ShBasis( vec3 d, out float y[9] )
 }
 
 // Irradiance coefficients e_k = (A_l / pi) * c_k of the radiance projection c_k = 4 pi / N * sum L(w) Y_k(w), in the
-// engine's linear cube units. The lightmap gather mirrors restir_gather_ambient.comp over uniform sphere directions
-// (a miss is black); material emitters mirror the PointDirectLight sampling of restir_light_points.comp and enter as
+// engine's linear cube units. The lightmap gather mirrors restir_gather_ambient.comp over pc.candidates uniform sphere
+// directions (-restir_ambientgrid_samples; a miss is black); material emitters mirror the PointDirectLight sampling of restir_light_points.comp and enter as
 // delta lights, e_k += I * A_l * Y_k(d), like the INAMBIENTCUBE surface worldlights added by the host. Style-0 point
 // and spot lights are delta lights too, one shadow ray each: a baked light whole, a runtime light by the share its
 // runtime window leaves out (the runtime adds the windowed light to models itself). A baked directional light (a
@@ -53,7 +52,7 @@ void main()
 	vec3 coefficients[9];
 	for ( uint k = 0u; k < 9u; ++k )
 		coefficients[k] = vec3( 0.0 );
-	for ( uint sampleIndex = 0u; sampleIndex < PROBE_SAMPLES; ++sampleIndex )
+	for ( uint sampleIndex = 0u; sampleIndex < pc.candidates; ++sampleIndex )
 	{
 		vec3 direction = DirectionalSample( sampleIndex );
 		HitInfo hit;
@@ -63,7 +62,7 @@ void main()
 		float basis[9];
 		ShBasis( direction, basis );
 		for ( uint k = 0u; k < 9u; ++k )
-			coefficients[k] += radiance * ( basis[k] * SH_A[ShBand( k )] * 4.0 / float( PROBE_SAMPLES ) );
+			coefficients[k] += radiance * ( basis[k] * SH_A[ShBand( k )] * 4.0 / float( pc.candidates ) );
 	}
 	// Seed from the probe position and pc.seed, never the dispatch index (batching-invariant, as the point services).
 	uint key = Hash( pc.seed ^ floatBitsToUint( origin.x ) );

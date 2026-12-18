@@ -52,7 +52,7 @@ The default options are:
 | `-restir_lightdir DIR` | input's folder | `-restir_shadowmaps` only: directory that receives `<map>.light`. the L4D2 wrapper passes `game\left4slop2\maps` unless you give the option. |
 | `-restir_cubemap_materials NAME[,NAME…]` | all eligible | `-restir_shadowmaps` only: limit automatic cubemap binding to these exact material names. |
 | `-restir_cubemap_exclude NAME[,NAME…]` | none | `-restir_shadowmaps` only: leave these exact material names unbound, even if included by `-restir_cubemap_materials`. |
-| `-fast`, `-final` | neither | Quality presets, mutually exclusive. `-fast`: 32 iterations, 4 candidates, fast denoiser. `-final`: 512 iterations, 16 candidates, high denoiser. Neither limits the bounce depth. Any explicit `-restir_iterations`, `-restir_candidates` or `-restir_denoiser_quality` overrides the preset regardless of argument order. |
+| `-fast`, `-final` | neither | Quality presets, mutually exclusive. `-fast`: 32 iterations, 4 candidates, 256 probe samples, fast denoiser. `-final`: 512 iterations, 16 candidates, 4096 probe samples, high denoiser. Neither limits the bounce depth. Any explicit `-restir_iterations`, `-restir_candidates`, `-restir_ambientgrid_samples` or `-restir_denoiser_quality` overrides the preset regardless of argument order. |
 | `-restir_iterations N` | `128` | Transport iterations; `1..65535`. Without `-restir_maxbounces`, bounce light is fed back from the irradiance resolved by earlier iterations, so this also bounds the effective bounce depth; the final estimate is the mean of the iterations after a short burn-in (a quarter of them, at most 8). |
 | `-restir_candidates N` | `8` | Hemisphere rays per lightmap sample per iteration, `1..4096`. Area-light direct uses a separate whole-bake budget proportional to candidates times iterations (capped at 8192 plus per-emitter rounding), not a fresh estimate per bounce generation. The sun adds one sample per iteration; point/spot direct is evaluated exactly. |
 | `-restir_spatial_radius N` | ignored | Accepted for existing compile configurations. Lighting samples are not reused between luxels. |
@@ -76,6 +76,7 @@ The default options are:
 | `-restir_ambientgrid_min N` | `14` | Finest spacing (`8..512`), by default half the base rounded down, at least 8. |
 | `-restir_ambientgrid_max N` | `112` | Coarsest spacing: 1, 2, 4 or 8 times the minimum, default largest such value up to 512. |
 | `-restir_ambientgrid_error F` | `0.08` | Refinement threshold (`0..1`); lower values request more detail. |
+| `-restir_ambientgrid_samples N` | `1024` | Gather directions per probe (`16..65536`; `-fast` 256, `-final` 4096). Probe noise falls with the square root of the count. |
 | `-restir_ambientgrid_reach N` | `512` | `-restir_shadowmaps` only: a probe brick exists within this distance of lit world/static-prop geometry, `0..65536`; `0` allocates every brick. |
 | `-restir_ambientgrid_budget MB` | `128` | Packed `.hprobe` ceiling in MiB (`1..2047`), not a GPU memory cap. |
 | `-restir_notexturealbedo` | albedo on | Disable per-texel bounce albedo. By default bounce light picks up each material's `$basetexture` per texel instead of VRAD's single reflectivity per material: the texture is linearized (2.2) and scaled so its average equals the material's reflectivity, so total bounced energy matches VRAD and only its spatial distribution changes (a dark stripe on a wall bounces less than its light neighbour). Applies to lightmap bounces, leaf ambient cubes and static/detail prop gathers; materials whose base texture cannot be loaded use their reflectivity. `-restir_texturealbedo` is accepted as the explicit default. |
@@ -246,7 +247,7 @@ Rebuild **all** HW/SW SPIR-V modules after a change to the shared bindings or to
 axis-aligned grid of SH L2 diffuse irradiance probes (`public/hprobe_bsp.h`, v6, one HDR grid) for the DX12 PBR model
 shaders. The native leaf ambient lumps and every old shader are unchanged. A probe holds the same quantity
 as a leaf ambient cube, `E/pi` in the engine's linear cube units (a uniform environment gives its cube side), with a
-directional basis. It folds in the full-source lightmap gather over 256 uniform sphere directions
+directional basis. It folds in the full-source lightmap gather over `-restir_ambientgrid_samples` uniform sphere directions
 (`restir_probe_sh.comp`, the miss policy of `restir_gather_ambient.comp`), material emitters (the 16-sample scheme of
 `PointDirectLight`), the map's `DWL_FLAGS_INAMBIENTCUBE` surface worldlights and the direct light of the style-0 point
 and spot lights (baked lights whole, runtime lights beyond their window; see "Baked and runtime lights").
