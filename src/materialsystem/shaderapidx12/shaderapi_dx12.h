@@ -1349,11 +1349,14 @@ private:
 	enum
 	{
 		OCCLUSION_PAGE_BYTES = 65536,
-		OCCLUSION_PAGE_SLOTS = OCCLUSION_PAGE_BYTES / sizeof( uint64_t ),
-		OCCLUSION_MAX_PAGES = 4
+		OCCLUSION_PAGE_SLOTS = OCCLUSION_PAGE_BYTES / sizeof( uint64_t )
 	};
-
-	Microsoft::WRL::ComPtr<ID3D12Resource> m_OcclusionReadbackPages[OCCLUSION_MAX_PAGES];
+	struct OcclusionPageDX12
+	{
+		Microsoft::WRL::ComPtr<ID3D12QueryHeap> heap;
+		Microsoft::WRL::ComPtr<ID3D12Resource> readback;
+	};
+	CUtlVector<OcclusionPageDX12> m_OcclusionPages;
 	CUtlVector<int> m_OcclusionReadbackFreeSlots;
 	int m_nOcclusionReadbackSlots = 0;
 	void RecycleOcclusionQuery( OcclusionQueryDX12 *query );

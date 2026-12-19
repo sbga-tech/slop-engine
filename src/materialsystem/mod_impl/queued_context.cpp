@@ -396,7 +396,6 @@ public:
 	void ReadPixelsAsyncGetResult( int x, int y, int w, int h, unsigned char *data, ImageFormat format,
 	    CThreadEvent *resultEvent ) override;
 	void ReadPixelsAndStretch( Rect_t *src, Rect_t *dst, unsigned char *data, ImageFormat format, int stride ) override;
-	OcclusionQueryObjectHandle_t CreateOcclusionQueryObject() override;
 	void DestroyOcclusionQueryObject( OcclusionQueryObjectHandle_t query ) override;
 	int OcclusionQuery_GetNumPixelsRendered( OcclusionQueryObjectHandle_t query ) override;
 	int SelectionMode( bool enabled ) override;
@@ -1050,11 +1049,6 @@ void CQueuedContext::ReadPixelsAndStretch( Rect_t *src, Rect_t *dst, unsigned ch
     int stride )
 {
 	CImmediateAccess()->ReadPixelsAndStretch( src, dst, data, format, stride );
-}
-
-OcclusionQueryObjectHandle_t CQueuedContext::CreateOcclusionQueryObject()
-{
-	return CImmediateAccess()->CreateOcclusionQueryObject();
 }
 
 void CQueuedContext::DestroyOcclusionQueryObject( OcclusionQueryObjectHandle_t query )

@@ -135,6 +135,13 @@ struct ContextQuery
 		}
 	}
 
+	bool EnsureSlot( unsigned slot )
+	{
+		if ( !m_Handles[slot] )
+			m_Handles[slot] = g_pShaderAPI->CreateOcclusionQueryObject();
+		return m_Handles[slot] != INVALID_SHADERAPI_OCCLUSION_QUERY_HANDLE;
+	}
+
 	bool Poll( unsigned slot, bool flush = false )
 	{
 		const unsigned bit = 1u << slot;
@@ -1997,14 +2004,12 @@ void CMatRenderContext::PopSelectionName()
 OcclusionQueryObjectHandle_t CMatRenderContext::CreateOcclusionQueryObject()
 {
 	auto *query = new ContextQuery;
-	for ( auto &handle : query->m_Handles )
+	// Immediate callers probe hardware support here. A queued handle needs no GPU state until replay;
+	// acquiring the device here would drain the whole scene on first sight of a glow sprite.
+	if ( !GetCallQueue() && !query->EnsureSlot( 0 ) )
 	{
-		handle = g_pShaderAPI->CreateOcclusionQueryObject();
-		if ( !handle )
-		{
-			delete query;
-			return INVALID_OCCLUSION_QUERY_OBJECT_HANDLE;
-		}
+		delete query;
+		return INVALID_OCCLUSION_QUERY_OBJECT_HANDLE;
 	}
 	return reinterpret_cast<OcclusionQueryObjectHandle_t>( query );
 }
@@ -2020,6 +2025,11 @@ void CMatRenderContext::BeginOcclusionQueryDrawing( OcclusionQueryObjectHandle_t
 	{
 		Flush();
 		const unsigned slot = query->m_Next;
+		if ( !query->EnsureSlot( slot ) )
+		{
+			query->m_LastResult = OCCLUSION_QUERY_RESULT_ERROR;
+			return;
+		}
 		// Preserve outstanding results if the GPU is far enough behind that the ring wraps.
 		if ( !query->Poll( slot ) )
 			query->Poll( slot, true );
@@ -2034,6 +2044,8 @@ void CMatRenderContext::EndOcclusionQueryDrawing( OcclusionQueryObjectHandle_t h
 	{
 		Flush();
 		const unsigned slot = query->m_Next;
+		if ( !query->m_Handles[slot] )
+			return;
 		g_pShaderAPI->EndOcclusionQueryDrawing( query->m_Handles[slot] );
 		query->m_Pending |= 1u << slot;
 		query->m_Next = ( slot + 1 ) % ContextQuery::kSlots;

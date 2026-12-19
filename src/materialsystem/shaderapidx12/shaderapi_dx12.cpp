@@ -640,14 +640,14 @@ struct CShaderAPIDX12::OcclusionQueryDX12
 {
 	struct Segment
 	{
-		Microsoft::WRL::ComPtr<ID3D12Resource> readback;
-		int pooledSlot = -1;
-		UINT64 offset = 0;
+		int slot;
+		int Page() const { return slot / OCCLUSION_PAGE_SLOTS; }
+		UINT Index() const { return slot % OCCLUSION_PAGE_SLOTS; }
+		SIZE_T Offset() const { return Index() * sizeof( uint64_t ); }
 		uint64_t fence = 0;
 		bool inResult = false;
 	};
 
-	Microsoft::WRL::ComPtr<ID3D12QueryHeap> heap;
 	CUtlVector<Segment *> segments;
 	Segment *nativeActive = nullptr;
 	uint64_t lastUseFence = 0, resultFence = 0, pixels = 0;
@@ -661,65 +661,41 @@ struct CShaderAPIDX12::OcclusionQueryDX12
 //-----------------------------------------------------------------------------
 bool CShaderAPIDX12::AddOcclusionQuerySegment( OcclusionQueryDX12 *query )
 {
-	OcclusionQueryDX12::Segment *segment = new OcclusionQueryDX12::Segment;
-	// Eight-byte results do not need an entire committed 64 KiB allocation each.
-	// Queries own their slots until the last recorded query fence has retired.
-	if ( m_pDevice->PerformanceTier() == SHADERAPIDX12_ADAPTER_TIER_LOW &&
-	    !CommandLine()->CheckParm( "-dx12novramfit" ) )
+	// A segment owns the same index in the query heap and its readback page until its last fence retires.
+	// Allocate both in batches: a single new set of glow sprites can need hundreds of slots.
+	const bool reuse = !m_OcclusionReadbackFreeSlots.IsEmpty();
+	const int slot = reuse ? m_OcclusionReadbackFreeSlots.Tail() : m_nOcclusionReadbackSlots;
+	if ( slot / OCCLUSION_PAGE_SLOTS == m_OcclusionPages.Count() )
 	{
-		const int slot = m_OcclusionReadbackFreeSlots.Count() ? m_OcclusionReadbackFreeSlots.Tail() : m_nOcclusionReadbackSlots;
-		const int nPage = slot / OCCLUSION_PAGE_SLOTS;
-		if ( nPage >= OCCLUSION_MAX_PAGES )
-		{
-			delete segment;
+		OcclusionPageDX12 page;
+		D3D12_QUERY_HEAP_DESC heapDesc{};
+		heapDesc.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION;
+		heapDesc.Count = OCCLUSION_PAGE_SLOTS;
+		if ( FAILED( m_pDevice->NativeDevice()->CreateQueryHeap( &heapDesc, IID_PPV_ARGS( &page.heap ) ) ) )
 			return false;
-		}
-		if ( !m_OcclusionReadbackPages[nPage] )
-		{
-			D3D12_HEAP_PROPERTIES properties{};
-			properties.Type = D3D12_HEAP_TYPE_READBACK;
-			D3D12_RESOURCE_DESC desc{};
-			desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-			desc.Width = OCCLUSION_PAGE_BYTES;
-			desc.Height = 1;
-			desc.DepthOrArraySize = 1;
-			desc.MipLevels = 1;
-			desc.SampleDesc.Count = 1;
-			desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-			Microsoft::WRL::ComPtr<ID3D12Resource> page;
-			if ( FAILED( CreateCommittedResourceDX12( m_pDevice->NativeDevice(), &properties, D3D12_HEAP_FLAG_NONE, &desc,
-			         D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS( &page ), "readback", "DX12 occlusion query readback page" ) ) )
-			{
-				delete segment;
-				return false;
-			}
-			m_OcclusionReadbackPages[nPage] = std::move( page );
-		}
-		if ( slot == m_nOcclusionReadbackSlots )
-			++m_nOcclusionReadbackSlots;
-		else
-			m_OcclusionReadbackFreeSlots.RemoveMultipleFromTail( 1 );
-		segment->readback = m_OcclusionReadbackPages[nPage];
-		segment->pooledSlot = slot;
-		segment->offset = ( slot % OCCLUSION_PAGE_SLOTS ) * sizeof( uint64_t );
-		query->segments.AddToTail( segment );
-		return true;
+
+		D3D12_HEAP_PROPERTIES properties{};
+		properties.Type = D3D12_HEAP_TYPE_READBACK;
+		D3D12_RESOURCE_DESC desc{};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		desc.Width = OCCLUSION_PAGE_BYTES;
+		desc.Height = 1;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		if ( FAILED( CreateCommittedResourceDX12( m_pDevice->NativeDevice(), &properties, D3D12_HEAP_FLAG_NONE,
+		         &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS( &page.readback ),
+		         "readback", "DX12 occlusion query readback page" ) ) )
+			return false;
+		m_OcclusionPages.AddToTail( std::move( page ) );
 	}
-	D3D12_HEAP_PROPERTIES properties{};
-	properties.Type = D3D12_HEAP_TYPE_READBACK;
-	D3D12_RESOURCE_DESC desc{};
-	desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-	desc.Width = sizeof( uint64_t );
-	desc.Height = 1;
-	desc.DepthOrArraySize = 1;
-	desc.MipLevels = 1;
-	desc.SampleDesc.Count = 1;
-	desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-	if ( FAILED( CreateCommittedResourceDX12( m_pDevice->NativeDevice(), &properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS( &segment->readback ), "readback", "DX12 occlusion query readback" ) ) )
-	{
-		delete segment;
-		return false;
-	}
+	if ( reuse )
+		m_OcclusionReadbackFreeSlots.RemoveMultipleFromTail( 1 );
+	else
+		++m_nOcclusionReadbackSlots;
+	auto *segment = new OcclusionQueryDX12::Segment;
+	segment->slot = slot;
 	query->segments.AddToTail( segment );
 	return true;
 }
@@ -727,29 +703,18 @@ bool CShaderAPIDX12::AddOcclusionQuerySegment( OcclusionQueryDX12 *query )
 void CShaderAPIDX12::RecycleOcclusionQuery( OcclusionQueryDX12 *query )
 {
 	for ( const OcclusionQueryDX12::Segment *segment : query->segments )
-	{
-		if ( segment->pooledSlot >= 0 )
-			m_OcclusionReadbackFreeSlots.AddToTail( segment->pooledSlot );
-	}
+		m_OcclusionReadbackFreeSlots.AddToTail( segment->slot );
 	delete query;
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Creates a query heap and its first reusable readback slot; nullptr on failure
+// Purpose: Reserves the first reusable heap/readback slot; nullptr on failure
 //-----------------------------------------------------------------------------
 CShaderAPIDX12::OcclusionQueryDX12 *CShaderAPIDX12::CreateOcclusionQuery()
 {
 	if ( !m_pDevice || !m_pDevice->NativeDevice() )
 		return nullptr;
 	OcclusionQueryDX12 *pQuery = new OcclusionQueryDX12;
-	D3D12_QUERY_HEAP_DESC heapDesc{};
-	heapDesc.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION;
-	heapDesc.Count = 1;
-	if ( FAILED( m_pDevice->NativeDevice()->CreateQueryHeap( &heapDesc, IID_PPV_ARGS( &pQuery->heap ) ) ) )
-	{
-		delete pQuery;
-		return nullptr;
-	}
 	if ( !AddOcclusionQuerySegment( pQuery ) )
 	{
 		delete pQuery;
@@ -5555,8 +5520,7 @@ void CShaderAPIDX12::ShutdownDeviceResources()
 	for ( OcclusionQueryDX12 *query : m_OcclusionQueries )
 		delete query;
 	m_OcclusionQueries.RemoveAll();
-	for ( auto &page : m_OcclusionReadbackPages )
-		page.Reset();
+	m_OcclusionPages.Purge();
 	m_OcclusionReadbackFreeSlots.Purge();
 	m_nOcclusionReadbackSlots = 0;
 	ReleaseNativeCompute();
@@ -6735,15 +6699,16 @@ void CShaderAPIDX12::CollectOcclusionQuerySegments( OcclusionQueryDX12 *query, u
 		{
 			uint64_t value = 0;
 			void *mapped = nullptr;
-			const SIZE_T offset = static_cast<SIZE_T>( segment->offset );
+			ID3D12Resource *readback = m_OcclusionPages[segment->Page()].readback.Get();
+			const SIZE_T offset = segment->Offset();
 			const D3D12_RANGE readRange{ offset, offset + sizeof( value ) };
-			if ( FAILED( segment->readback->Map( 0, &readRange, &mapped ) ) || !mapped )
+			if ( FAILED( readback->Map( 0, &readRange, &mapped ) ) || !mapped )
 				query->error = true;
 			else
 			{
 				memcpy( &value, static_cast<const unsigned char *>( mapped ) + offset, sizeof( value ) );
 				const D3D12_RANGE writtenRange{ 0, 0 };
-				segment->readback->Unmap( 0, &writtenRange );
+				readback->Unmap( 0, &writtenRange );
 				// Saturate the public result without overflowing, regardless of the number of splits.
 				query->pixels += value > INT_MAX - query->pixels ? INT_MAX - query->pixels : value;
 			}
@@ -6781,9 +6746,10 @@ bool CShaderAPIDX12::BeginOcclusionQuerySegment( OcclusionQueryDX12 *query )
 	query->nativeActive = available;
 	// Retain at Begin, not End: destruction/teardown may discard the logical result while
 	// CPU replay or the GPU still references the heap. Both objects outlive this recording.
-	m_pDevice->RetainResource( query->heap.Get() );
-	m_pDevice->RetainResource( available->readback.Get() );
-	m_pDevice->CommandList()->BeginQuery( query->heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, 0 );
+	const auto &page = m_OcclusionPages[available->Page()];
+	m_pDevice->RetainResource( page.heap.Get() );
+	m_pDevice->RetainResource( page.readback.Get() );
+	m_pDevice->CommandList()->BeginQuery( page.heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, available->Index() );
 	return true;
 }
 
@@ -6793,9 +6759,11 @@ void CShaderAPIDX12::EndOcclusionQuerySegment( OcclusionQueryDX12 *query )
 		return;
 	CCommandRecorderDX12 *list = m_pDevice->CommandList();
 	Assert( list );
-	list->EndQuery( query->heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, 0 );
-	list->ResolveQueryData( query->heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, 0, 1,
-	    query->nativeActive->readback.Get(), query->nativeActive->offset );
+	const auto &segment = *query->nativeActive;
+	const auto &page = m_OcclusionPages[segment.Page()];
+	list->EndQuery( page.heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, segment.Index() );
+	list->ResolveQueryData( page.heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, segment.Index(), 1,
+	    page.readback.Get(), segment.Offset() );
 	query->resultFence = query->nativeActive->fence;
 	query->nativeActive = nullptr;
 }
