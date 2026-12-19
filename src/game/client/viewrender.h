@@ -607,8 +607,10 @@ private:
 	void			DetermineWaterRenderInfo( const VisibleFogVolumeInfo_t &fogVolumeInfo, WaterRenderInfo_t &info );
 
 	bool			UpdateRefractIfNeededByList( CViewModelRenderablesList::RenderGroups_t &list );
-	void			DrawRenderablesInList( CViewModelRenderablesList::RenderGroups_t &list, int flags = 0 );
-	void			DrawViewModelMotionVectors( const CViewSetup &viewRender, CViewModelRenderablesList::RenderGroups_t &list, bool bDepthHack );
+	void			DrawRenderablesInList( CViewModelRenderablesList::RenderGroups_t &list, int flags = 0,
+						bool motion = false );
+	void			DrawViewModelMotionVectors( const CViewSetup &viewRender, CViewModelRenderablesList &list,
+						bool bDepthHack );
 
 	// Sets up, cleans up the main 3D view
 	void			SetupMain3DView( int nSlot, const CViewSetup &view, const CViewSetup &hudViewSetup, int &nClearFlags, ITexture *pRenderTarget );

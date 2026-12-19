@@ -1389,7 +1389,7 @@ bool CViewRender::UpdateRefractIfNeededByList( CViewModelRenderablesList::Render
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CViewRender::DrawRenderablesInList( CViewModelRenderablesList::RenderGroups_t &renderGroups, int flags )
+void CViewRender::DrawRenderablesInList( CViewModelRenderablesList::RenderGroups_t &renderGroups, int flags, bool motion )
 {
 	ASSERT_LOCAL_PLAYER_RESOLVABLE();
 #if defined( DBGFLAG_ASSERT )
@@ -1406,6 +1406,13 @@ void CViewRender::DrawRenderablesInList( CViewModelRenderablesList::RenderGroups
 		if ( pRenderable->ShouldDraw() )
 		{
 			Assert( !IsSplitScreenSupported() || pRenderable->ShouldDrawForSplitScreenUser( nSlot ) );
+			if ( motion )
+			{
+				// Model-less viewmodel effects (e.g. muzzle particles) have no model transforms to replay.
+				if ( !pRenderable->GetModel() )
+					continue;
+				MotionVectorsDX12_SetObject( pRenderable );
+			}
 			m_pCurrentlyDrawingEntity = pRenderable->GetIClientUnknown()->GetBaseEntity();
 			pRenderable->DrawModel( STUDIO_RENDER | flags, renderGroups[i].m_InstanceData );
 		}
@@ -1417,12 +1424,15 @@ void CViewRender::DrawRenderablesInList( CViewModelRenderablesList::RenderGroups
 // effects read native depth below this as "no geometry" (DX12_VIEWMODEL_DEPTH_MAX, viewmodel_depth.hlsli).
 static const float kViewModelDepthRangeMax = 0.1f;
 
-void CViewRender::DrawViewModelMotionVectors( const CViewSetup &viewRender, CViewModelRenderablesList::RenderGroups_t &list, bool bDepthHack )
+void CViewRender::DrawViewModelMotionVectors( const CViewSetup &viewRender, CViewModelRenderablesList &list,
+	bool bDepthHack )
 {
 	VPROF_BUDGET( "CViewRender::DrawViewModelMotionVectors", VPROF_BUDGETGROUP_OTHER_UNACCOUNTED );
 
 	// Empty automatic passes advance camera history without copying unchanged
 	// motion. Force mode retains the ordinary pass for custom target users.
+	auto &opaque = list.m_RenderGroups[ CViewModelRenderablesList::VM_GROUP_OPAQUE ];
+	auto &translucent = list.m_RenderGroups[ CViewModelRenderablesList::VM_GROUP_TRANSLUCENT ];
 
 	CMatRenderContextPtr pRenderContext( materials );
 	// The pushed viewport is 0..1 deep. The viewmodels were drawn (and, with r_viewmodel_depth_prepass, put into the
@@ -1432,21 +1442,13 @@ void CViewRender::DrawViewModelMotionVectors( const CViewSetup &viewRender, CVie
 	if ( bDepthHack )
 		pRenderContext->DepthRange( 0.0f, kViewModelDepthRangeMax );
 	const Rect_t viewport = { viewRender.x, viewRender.y, viewRender.width, viewRender.height };
-	if ( !MotionVectorsDX12_BeginPass( pRenderContext, viewport, true, list.Count() != 0 ) )
+	if ( !MotionVectorsDX12_BeginPass( pRenderContext, viewport, true, opaque.Count() || translucent.Count() ) )
 		return;
 
-	Assert( m_pCurrentlyDrawingEntity == NULL );
-	for ( int i = 0; i < list.Count(); ++i )
-	{
-		IClientRenderable *pRenderable = list[i].m_pRenderable;
-		if ( pRenderable->ShouldDraw() )
-		{
-			MotionVectorsDX12_SetObject( pRenderable );
-			m_pCurrentlyDrawingEntity = pRenderable->GetIClientUnknown()->GetBaseEntity();
-			pRenderable->DrawModel( STUDIO_RENDER, list[i].m_InstanceData );
-		}
-	}
-	m_pCurrentlyDrawingEntity = NULL;
+	// A single blended material can put the whole model (including opaque meshes and bonemerged arms)
+	// in the translucent group. Replay both colour submissions against their final depth in one camera pass.
+	DrawRenderablesInList( opaque, 0, true );
+	DrawRenderablesInList( translucent, STUDIO_TRANSPARENCY, true );
 
 	MotionVectorsDX12_EndPass( pRenderContext );
 }
@@ -1710,14 +1712,14 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel )
 			if ( pNativeScene && bViewModelBounce )
 				ScreenSpaceDX12_DrawBounce( pRenderContext, true );
 		}
-		if ( MotionVectorsDX12_Enabled() && !building_cubemaps.GetBool() )
-		{
-			PIXEVENT( pRenderContext, "Viewmodel velocity" );
-			DrawViewModelMotionVectors( view, opaqueList, bUseDepthHack );
-		}
 		{
 			PIXEVENT( pRenderContext, "Viewmodel transparency" );
 			DrawRenderablesInList( translucentList, STUDIO_TRANSPARENCY );
+		}
+		if ( MotionVectorsDX12_Enabled() && !building_cubemaps.GetBool() )
+		{
+			PIXEVENT( pRenderContext, "Viewmodel velocity" );
+			DrawViewModelMotionVectors( view, list, bUseDepthHack );
 		}
 		if ( forward )
 			SSRDX12_EndForward( *forward );
