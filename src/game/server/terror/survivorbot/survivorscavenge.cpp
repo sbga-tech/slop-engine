@@ -535,6 +535,12 @@ public:
 				// no need for ammo
 				return;
 			}
+
+			// the pile itself turns away weapons it cannot refill (grenade launcher, M60)
+			if ( item->GetUseType( m_me ) != CBaseEntity::USE_NORMAL )
+			{
+				return;
+			}
 		}
 		else if ( weaponID == WEAPON_UPGRADE_ITEM )
 		{

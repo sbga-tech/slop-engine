@@ -397,7 +397,9 @@ CCSWeaponInfo * GetWeaponInfo( CSWeaponID weaponID )
 #ifdef GAME_DLL
 	// Conditional precaches may register scripts after the first lookup. Keep the
 	// canonical slot when a late caller needs the script before the entity spawns.
-	if ( hWpnInfo == GetInvalidWeaponInfoHandle() && g_pGameRules )
+	// Fake weapons have no script: a failed read leaves an unparsed slot behind, and the
+	// next re-cache would hand it out as weapon data instead of the NULL callers test for.
+	if ( hWpnInfo == GetInvalidWeaponInfoHandle() && weaponID < FIRST_FAKE_WEAPON && g_pGameRules )
 	{
 		if ( !ReadWeaponDataFromFileForSlot( filesystem, WeaponNames[weaponID], &hWpnInfo,
 				g_pGameRules->GetEncryptionKey() ) )
