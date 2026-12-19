@@ -7,6 +7,7 @@
 #include "cbase.h"
 #include "particle_property.h"
 #include "utlvector.h"
+#include "utlsymbol.h"
 
 #ifdef CLIENT_DLL
 
@@ -205,8 +206,13 @@ CNewParticleEffect *CParticleProperty::Create( const char *pszParticleName, Part
 	CParticleSystemDefinition *pDef = g_pParticleSystemMgr->FindParticleSystem( pszParticleName );
 	if ( !pDef )
 	{
-		AssertMsg( 0, "Attempting to create unknown particle system" );
-		Warning( "Attempting to create unknown particle system '%s' \n", pszParticleName );
+		// Addon models often reference effects nothing ships; report each name once instead of per shot.
+		static CUtlSymbolTable s_Reported( 0, 32, true );
+		if ( !s_Reported.Find( pszParticleName ).IsValid() )
+		{
+			s_Reported.AddString( pszParticleName );
+			Warning( "Attempting to create unknown particle system '%s' \n", pszParticleName );
+		}
 		return NULL;
 	}
 	return Create( pDef, iAttachType, iAttachmentPoint, vecOriginOffset, matOffset );
