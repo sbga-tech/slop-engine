@@ -11,6 +11,7 @@
 #include <typeinfo>
 #include <algorithm>
 #include "shadowmaps_dx12.h"
+#include "cdll_client_int.h"
 #include "iclientshadowmgr.h"
 #include "light_cull_dx12.h"
 #include "deferred/deferred_lights.h"
@@ -680,7 +681,7 @@ enum MapLightClass_t { MAPLIGHT_UNKNOWN=0, MAPLIGHT_LIGHT, MAPLIGHT_SPOT, MAPLIG
 struct MapLightEntity_t { MapLightClass_t classname; int volumetric; }; // volumetric: -1 absent, 0 explicit off, 1 explicit on
 CUtlVector<MapLightEntity_t> g_LightEntities;
 // §9: live fake spotlight beams: networked point_spotlight beams (C_Beam::OnDataChanged) and the client beams that
-// beam_spotlight creates (C_BeamSpotLight::CreateBeam); classname is the owner's hspot::BeamClass.
+// beam_spotlight creates (C_BeamSpotLight::SpotlightCreate); classname is the owner's hspot::BeamClass.
 struct SpotlightBeam_t { CHandle<C_Beam> beam; uint32 classname; };
 CUtlVector<SpotlightBeam_t> g_SpotlightBeams;
 // §9: the map's baked .hspot records (vrad_restir pairs beams with light_spots at compile time); empty without the
@@ -1164,7 +1165,7 @@ bool ReadSpotlightBeamMember( CShadowBspFile &light, const ShadowMapBspLumpInfo 
 	return true;
 }
 
-bool ReadMapMetadata( const char *mapName, char *error, int errorBytes )
+bool ReadMapMetadata( const char *mapName, CUtlVector<char> &bakedEntities, char *error, int errorBytes )
 {
 	char name[MAX_PATH],path[MAX_PATH],lightPath[MAX_PATH];
 	V_strncpy(name,mapName && *mapName ? mapName : engine->GetLevelName(),sizeof(name));
@@ -1200,6 +1201,23 @@ bool ReadMapMetadata( const char *mapName, char *error, int errorBytes )
 	modelinfo->GetModelBounds(world,g_State.worldMins,g_State.worldMaxs);
 	if ( !ReadCameraPvs(file,lumps) ) return Fail(SHADOWMAP_ERR_INVALID_METADATA ": malformed camera PVS/tree",error,errorBytes);
 	if ( !ReadSunSkyFaces(file,lumps) ) return Fail(SHADOWMAP_ERR_INVALID_METADATA ": malformed sky faces/areas",error,errorBytes);
+
+	// The baker indexes the BSP, not the gameplay .lmp files. A numbered override can reorder
+	// entities without moving a single light. Reuse the engine string only on unpatched maps.
+	char firstOverride[MAX_PATH];
+	clientdll->GenerateLumpFileName( path, firstOverride, sizeof( firstOverride ), 0 );
+	if ( g_pFullFileSystem->FileExists( firstOverride ) )
+	{
+		const ShadowMapBspLumpInfo &entities = lumps[LUMP_ENTITIES];
+		if ( (uint64)entities.fileofs + entities.filelen > file.bytes ||
+			!ReadShadowPvsLump( file, entities, INT_MAX, bakedEntities ) ||
+			!bakedEntities.Count() || bakedEntities.Tail() != '\0' )
+		{
+			Warning( "Cannot read original entities for %s; disabling authored light shafts\n", path );
+			bakedEntities.SetCount( 1 );
+			bakedEntities[0] = '\0';
+		}
+	}
 	return true;
 }
 ShadowPage CreateShadowDepthPage( const char *label, int width, int height )
@@ -5118,7 +5136,7 @@ int MapLightSourceCompare( const MapLightSource_t *a, const MapLightSource_t *b 
 // §8: cache classname and the presence/value of `_volumetric` for every admitted record whose sourceEntity is known.
 // Walks the pristine BSP entity string once, counting blocks exactly like the baker's entity array (worldspawn is 0).
 // Missing/malformed entity data or sourceEntity -1 leaves MAPLIGHT_UNKNOWN / absent: no authored opt-in, no pairing.
-void ParseMapLightEntities()
+void ParseMapLightEntities( const CUtlVector<char> &bakedEntities )
 {
 	g_LightEntities.SetCount((int)g_State.lightCount);
 	CUtlVector<MapLightSource_t> sources;
@@ -5131,7 +5149,7 @@ void ParseMapLightEntities()
 	if ( !sources.Count() ) return;
 	sources.Sort(MapLightSourceCompare);
 	char token[MAPKEY_MAXLENGTH], value[MAPKEY_MAXLENGTH];
-	const char *data=engine->GetMapEntitiesString();
+	const char *data = bakedEntities.Count() ? bakedEntities.Base() : engine->GetMapEntitiesString();
 	int next=0;
 	for ( int entity=0; data && next<sources.Count(); ++entity )
 	{
@@ -5161,7 +5179,8 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 	if ( !g_ResourceResetInProgress ) g_OrdinaryAutoexecFrames=0;
 	if ( error && bytes>0 ) error[0]='\0';
 	V_strncpy(g_MapName,mapName && *mapName ? mapName : engine->GetLevelName(),sizeof(g_MapName));
-	if ( !ReadMapMetadata(g_MapName,error,bytes) ) return false;
+	CUtlVector<char> bakedEntities;
+	if ( !ReadMapMetadata( g_MapName, bakedEntities, error, bytes ) ) return false;
 	if ( !g_Lighting || !g_Highres ) ResolveLightingInterface();
 	if ( !g_State.featureMap && !g_Lighting ) return true;
 	if ( !g_Lighting || !g_Highres || !g_CasterDraw || !g_PassMaterials ) return Fail(SHADOWMAP_ERR_REQUIRES_DX12,error,bytes);
@@ -5244,7 +5263,7 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 				local.world.radius>0,local.pvsClusters);
 		}
 	}
-	ParseMapLightEntities();
+	ParseMapLightEntities( bakedEntities );
 	if ( g_SpotlightBeamBytes.Count() &&
 		!hspot::Validate(g_SpotlightBeamBytes.Base(),(uint32)g_SpotlightBeamBytes.Count(),g_State.lightCount,g_BakedBeams,g_BakedBeamCount) )
 		return Fail(SHADOWMAP_ERR_INVALID_METADATA ": invalid .hspot member; rebake with -restir_shadowmaps",error,bytes);

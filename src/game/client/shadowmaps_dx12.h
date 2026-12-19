@@ -288,7 +288,7 @@ bool ShadowMapsDX12_VolumetricSunEnabled();
 bool ShadowMapsDX12_BeginVolumetrics(); // returns whether any live pairs were found
 void ShadowMapsDX12_EndVolumetrics();
 // Live fake-beam registry: networked point_spotlight beams from C_Beam::OnDataChanged (insert when marked, remove when
-// the marker clears) and UpdateOnRemove; beam_spotlight's client beams from C_BeamSpotLight::CreateBeam.
+// the marker clears) and UpdateOnRemove; beam_spotlight's client beams from C_BeamSpotLight::SpotlightCreate.
 class C_Beam;
 void ShadowMapsDX12_UpdateSpotlightBeam( C_Beam *beam, hspot::BeamClass classname );
 void ShadowMapsDX12_RemoveSpotlightBeam( C_Beam *beam );

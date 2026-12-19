@@ -9,6 +9,7 @@
 #include "iefx.h"
 
 #include "beam_shared.h"
+#include "shadowmaps_dx12.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -255,13 +256,16 @@ void C_BeamSpotLight::SpotlightCreate(void)
 	m_hSpotlight->SetHaloTexture(m_nHaloIndex);
 	m_hSpotlight->SetHaloScale(60);
 	m_hSpotlight->SetEndWidth(m_flSpotlightGoalWidth);
-	m_hSpotlight->SetBeamFlags( (FBEAM_SHADEOUT|FBEAM_NOTILE) );
+	m_hSpotlight->SetBeamFlags( FBEAM_SHADEOUT | FBEAM_NOTILE | FBEAM_POINT_SPOTLIGHT );
 	m_hSpotlight->SetBrightness( 64 );
 	m_hSpotlight->SetNoise( 0 );
 	m_hSpotlight->SetCPULevels( GetMinCPULevel(), GetMaxCPULevel() );
 	m_hSpotlight->SetGPULevels( GetMinGPULevel(), GetMaxGPULevel() );
 
 	m_hSpotlight->PointsInit( GetAbsOrigin(), m_vSpotlightTargetPos );
+
+	// Client-only beams never reach the networked beam registration in C_Beam::OnDataChanged.
+	ShadowMapsDX12_UpdateSpotlightBeam( m_hSpotlight.Get(), hspot::kBeamSpotlight );
 }
 
 //------------------------------------------------------------------------------
