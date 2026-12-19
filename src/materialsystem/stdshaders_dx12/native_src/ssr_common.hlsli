@@ -277,9 +277,10 @@ SSRReceiver SSR_LoadReceiver( int2 localPixel )
 	float depth = gSSRSceneDepth.Load( scenePixel );
 	uint stencil = gSSRStencil.Load( scenePixel ).y;
 	PBRReceiverAttributes attributes = PBR_UnpackReceiverAttributes( gSSRReceiverWord.Load( scenePixel ) );
-	float3 mask = PBR_UnpackReflectionMask( gSSRReflectionMask.Load( scenePixel ) );
+	float4 reflection = gSSRReflectionMask.Load( scenePixel );
+	float3 mask = PBR_UnpackReflectionMask( reflection );
 	[branch] if ( depth != gSSRLimits.x && depth >= DX12_VIEWMODEL_DEPTH_MAX && ( stencil & 0x80u ) != 0 &&
-		( attributes.flags & PBR_RECEIVER_DEFERRED ) != 0u && any( mask != 0.0 ) )
+		( attributes.flags & PBR_RECEIVER_DEFERRED ) != 0u && reflection.a > 0.0 && any( mask != 0.0 ) )
 	{
 		r.P = SSR_LocalToWorld( float2( localPixel ) + 0.5, depth );
 		r.viewDepth = SSR_ViewDepth( r.P );
@@ -296,7 +297,9 @@ SSRReceiver SSR_LoadReceiver( int2 localPixel )
 			mask * PBR_EnvBRDF( spec.rgb, r.roughness, NdotV );
 		float transmission;
 		PBR_UnpackSsrHandover( gSSRSpecular.Load( scenePixel ).rgb, r.S, r.D, transmission );
-		r.K = response * transmission;
+		// Match the destination factor already applied to both kinds of specular in the captured scene.
+		r.S *= reflection.a;
+		r.K = response * ( transmission * reflection.a );
 		r.E = gSSREnvironment.Load( scenePixel ).rgb * r.K * gSSRScene.x;
 #endif
 		r.valid = r.viewDepth > 0.0;

@@ -1737,6 +1737,16 @@ void CPipelineCacheDX12::DescribePipeline( const PipelineKeyDX12 &key, const Gra
 		target.SrcBlendAlpha = AlphaBlendFactorDX12( key.separateAlpha ? key.blendAlphaSource : key.blendSource );
 		target.DestBlendAlpha = AlphaBlendFactorDX12( key.separateAlpha ? key.blendAlphaDestination : key.blendDestination );
 		target.BlendOpAlpha = ( key.separateAlpha ? key.blendAlphaOperation : key.blendOperation ) < 5 ? blendOps[key.separateAlpha ? key.blendAlphaOperation : key.blendOperation] : D3D12_BLEND_OP_ADD;
+		// depthState is the material's depth-write intent, even when a prepass made the DSV read-only.
+		// Only the fraction of the receiver left in scene RGB survives in reflection-mask alpha.
+		if ( gbufferTarget && !key.depthState )
+		{
+			target.RenderTargetWriteMask = i == 4 && key.colorWrites ? D3D12_COLOR_WRITE_ENABLE_ALPHA : 0;
+			target.BlendEnable = i == 4;
+			target.SrcBlendAlpha = D3D12_BLEND_ZERO;
+			target.DestBlendAlpha = target.DestBlend;
+			target.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+		}
 	}
 	desc.BlendState.IndependentBlendEnable = key.colorCount > 1;
 	desc.DepthStencilState.DepthEnable = key.depthTest && key.depth != DXGI_FORMAT_UNKNOWN;

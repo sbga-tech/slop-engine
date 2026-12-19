@@ -89,7 +89,8 @@ static const float PBR_REFLECTION_MASK_RANGE = 4.0;
 
 float4 PBR_PackReflectionMask( float3 mask )
 {
-	return float4( saturate( mask * ( 1.0 / PBR_REFLECTION_MASK_RANGE ) ), 0.0 );
+	// A new receiver is fully visible until a forward layer blends over its lighting.
+	return float4( saturate( mask * ( 1.0 / PBR_REFLECTION_MASK_RANGE ) ), 1.0 );
 }
 
 float3 PBR_UnpackReflectionMask( float4 texel )

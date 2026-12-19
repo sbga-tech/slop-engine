@@ -1387,8 +1387,9 @@ read sample 0 through `DX12MaterialPbrNormals()` / `DX12MaterialPbrSpecular()`, 
 | albedo (bounce / RR brackets only) | `R8G8B8A8_UNORM_SRGB` | tinted base RGB; zero alpha is invalid, 1..255 encodes the nonmetal diffuse share (255 for specular workflow). Bounce uses only RGB and the nonzero validity test. |
 | stencil | scene `D24S8`, bit `0x80` | set on a PBR depth write, cleared by any other depth-writing draw in the pass |
 | receiver | `R16G16B16A16_UNORM` | `PBR_PackReceiver`: fog transmission, baked sun scalar and dilated bound, sun normal-map self shadow, vertex normal, flags, backlight; zero = lit forward |
-| reflection (SSR brackets only) | `R16G16B16A16_UNORM` | `PBR_PackReflection`: `E`, the cubemap term in final scene units, and `K`, what a sampled scene radiance is multiplied by to replace `E`, as log codes with a valid bit; zero unless a fresh eligible writer |
-| direct specular (SSR brackets only) | `R16G16B16A16_FLOAT` | written by the deferred lighting draw, not the G-buffer pass: `S.rgb`, the direct GGX specular (sun, selected locals, projected spots) in final scene units, alpha `D`, its specular-luminance-weighted light distance (sun 60000, 0 when it is zero); `ssr_composite_cs51` subtracts `O * S`, `O` the confidence-weighted soft `[hitDistance < D - margin]`. `margin` (`gSSRForward.w`) is twice the view's largest local shadow-camera near (`CLightingDX12::GetLocalShadowNear`): hits that close to the light are its own fixture, which the shadow map ignores. c8m1's fridge spot sits inside the cabinet, and its shelves removed the highlight the map lets onto the floor, leaving black |
+| environment | `R11G11B10_FLOAT` | Prefiltered cubemap radiance before the material response. |
+| reflection mask | `R8G8B8A8_UNORM` | RGB: packed mask. Alpha: remaining visibility under PBR overlays. |
+| direct specular (SSR only) | `R32G32B32A32_FLOAT` | `PBR_PackSsrHandover`: direct specular, distance, transmission. |
 
 - **A pixel holds PBR data only while stencil bit `0x80` is set.** The backend forces that bit on every depth-writing draw
   inside the pass. Consumers read the stencil plane (`X24_TYPELESS_G8_UINT`, plane 1) as `Texture2D<uint2>` /
@@ -1396,7 +1397,8 @@ read sample 0 through `DX12MaterialPbrNormals()` / `DX12MaterialPbrSpecular()`, 
   nearer legacy surface used to leave stale PBR data; it now clears the bit. Blended draws do not write depth and leave
   it. `pbr_gbuffer_debug_cs51` is the reference consumer.
 - The pass does not clear the colour targets, and `specular.a == 0` is not a validity test.
-- Translucent draws are outside the pass. Outside the main view the targets are not attached.
+- Forward PBR decals in the opaque pass leave the depth writer's attributes and stencil intact. An opaque decal
+  clears reflection visibility; alpha-blended layers multiply it by `1 − alpha`. Additive layers leave it alone.
 
 ### DLSS Ray Reconstruction prototype
 
@@ -1474,7 +1476,7 @@ offset before rounding to their working grid. The shared default
 
 ### Screen-space reflections
 
-`shaderapidx12/screenspace_ssr_dx12.cpp` runs stochastic SSR on single-sample scenes (MSAA scenes skip it) over the
+`game/client/ssr_dx12.cpp` runs stochastic SSR on single-sample scenes (MSAA scenes skip it) over the
 receivers above, every roughness included. Opaque PBR brush surfaces can receive SSR on both native and enhanced
 lightmap paths. With a named or BSP-patched cubemap, a miss keeps the environment term `E`; partial confidence
 interpolates between `E` and the reflected scene radiance. Opaque unbound legacy brushes instead use `E = 0`.
@@ -1489,6 +1491,10 @@ The kernels rebuild the material's response from the writer's attribute slots (`
 exports its direct specular `S`, that specular's light distance `D` and the fog transmission `T` in one RGBA32F target
 (`pbr_ssr_handover.hlsli`: exact integers in rgb, because the pass's blend keeps alpha and a third target is slow on
 the GTX 1050). The traced scene colour is already in scene units, so `K` carries no light scale.
+Decals and overlays can cover the receiver between lighting and SSR. The kernels scale `K`, `E` and `S` by the
+remaining visibility in reflection-mask alpha, so the correction cannot remove a highlight already covered by a decal.
+`O` is the confidence-weighted occlusion of direct highlights by hits nearer than `D` minus twice the local shadow
+camera near distance. This leaves light fixtures inside that margin out of the occlusion test, as in the shadow map.
 Scene colour stays RGBA16F (it also keeps the destination alpha the soft-particle depth feathering reads).
 
 The menu row "Screen-space reflections" has five levels, and `ssr_dx12.cpp` keeps the cvars in them:

@@ -64,7 +64,7 @@ struct PipelineKeyDX12
 	uint8_t stencilReadMask = 0xff, stencilWriteMask = 0xff;
 	bool separateAlpha = false, depthTest = true, depthWrite = true, culling = true, colorWrites = true, alphaWrites = true, alphaToCoverage = false, stencil = false;
 	bool lightingAbi = false, highresAbi = false;
-	// Render targets 1 and up are the backend's PBR G-buffer (no blending regardless of the material).
+	// PBR targets 1 and up: replace attributes on depth writers, attenuate reflection visibility on forward layers.
 	bool gbuffer = false;
 	// Depth-writing draw inside the G-buffer pass: forced stencil, a second PSO from the material's usual one.
 	bool gbufferPass = false;

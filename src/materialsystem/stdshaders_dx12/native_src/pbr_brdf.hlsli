@@ -448,6 +448,9 @@ PBR_PSOut PBR_Output( float4 color, PBRSurface s, float3 baseColor, float3 envir
 	environmentWord = environmentRadiance;
 	reflectionWord = PBR_PackReflectionMask( reflectionMask );
 	receiverWord = PBR_PackReceiverAttributes( receiver );
+#else
+	// Forward layers in the G-buffer pass write only the source alpha for the independent blend on slot 4.
+	reflectionWord.a = color.a;
 #endif
 #endif
 #if PBR_RTV_MASK & 0x08
