@@ -949,7 +949,7 @@ void CShaderAPIDX12::WarmLevelShaderCombos()
 	EnsureBlitPrograms( BlitEncodeDX12::None );
 	std::map<ShaderVcsFile *, std::vector<uint32_t>> statics;
 	CUtlHashtable<NamedShaderKey, ShaderVcsFile *, NamedShaderHash, NamedShaderEqual, NamedShaderKeyView> requests;
-	const auto request = [&]( const char *name, bool pixel, int index ) -> ShaderVcsFile *
+	const auto requestFile = [&]( const char *name, bool pixel, int index ) -> ShaderVcsFile *
 	{
 		const NamedShaderKeyView key{ name, index, -1, pixel };
 		auto found = requests.Find( key );
@@ -965,6 +965,24 @@ void CShaderAPIDX12::WarmLevelShaderCombos()
 			const auto *fold = file->ComboFold();
 			if ( !fold || ProjectComboFoldDX12( *fold, index, 0, projection ) )
 				statics[file].push_back( fold ? projection.staticIndex : uint32_t( index ) );
+		}
+		return file;
+	};
+	// Forward and depth-only draws select another physical VCS with the same authored indices.
+	// Decode its reachable blocks on the level workers instead of on the first visible draw.
+	const auto request = [&]( const char *name, bool pixel, int index )
+	{
+		ShaderVcsFile *file = requestFile( name, pixel, index );
+		if ( pixel && file && !file->ComboFold() )
+		{
+			for ( unsigned mask : { 0u, 1u } )
+			{
+				char alias[MAX_PATH], path[MAX_PATH + 32];
+				V_snprintf( alias, sizeof( alias ), "%s%s", name, PbrRtvSuffix( mask ) );
+				V_snprintf( path, sizeof( path ), "shaders/psh/%s.vcs", alias );
+				if ( g_pShaderDeviceMgrDX12->HostFileSystem()->FileExists( path, "MOD" ) )
+					requestFile( alias, true, index );
+			}
 		}
 		return file;
 	};
