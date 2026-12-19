@@ -109,6 +109,7 @@ IMPLEMENT_SERVERCLASS_ST(CBeamSpotlight, DT_BeamSpotlight)
 	SendPropFloat( SENDINFO(m_flHDRColorScale), 0, SPROP_NOSCALE ),
 	SendPropFloat( SENDINFO(m_flRotationSpeed), 0, SPROP_NOSCALE ),
 	SendPropInt( SENDINFO(m_nRotationAxis),	2, SPROP_UNSIGNED ),
+	SendPropInt( SENDINFO_NAME( m_iHammerID, m_nSpotlightHammerId ), 32 ),
 END_SEND_TABLE()
 
 //-----------------------------------------------------------------------------

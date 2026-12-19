@@ -164,6 +164,10 @@ public:
 	virtual void		OnDataChanged( DataUpdateType_t updateType );
 	virtual void		UpdateOnRemove( void );
 
+	// Identification only: never changes geometry or transmission.
+	void SetSpotlightSource( C_BaseEntity *source ) { m_hSpotlightSource = source; }
+	C_BaseEntity *GetSpotlightSource() const { return m_hSpotlightSource.Get(); }
+
 	virtual bool		OnPredictedEntityRemove( bool isbeingremoved, C_BaseEntity *predicted );
 
 	// Add beam to visible entities list?
@@ -191,6 +195,7 @@ protected:
 	CNetworkVar( int, m_nNumBeamEnts );
 #if defined( CLIENT_DLL )
 	pixelvis_handle_t	m_queryHandleHalo;
+	EHANDLE				m_hSpotlightSource;
 #endif
 
 private:

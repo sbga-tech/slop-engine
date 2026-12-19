@@ -2099,9 +2099,8 @@ bool CViewRenderBeams::RecomputeBeamEndpoints( Beam_t *pbeam )
 //-----------------------------------------------------------------------------
 void CViewRenderBeams::DrawBeam( C_Beam* pbeam, const RenderableInstance_t &instance, ITraceFilter *pEntityBeamTraceFilter )
 {
-	// A point_spotlight fake beam paired with a shadowed volumetric light in the current main bracket is replaced
-	// by the raymarched volume; every other case (off, non-DX12, no chart, other views) draws the stock beam.
-	if ( ( pbeam->GetBeamFlags() & FBEAM_POINT_SPOTLIGHT ) && ShadowMapsDX12_ReplaceSpotlightBeam( pbeam ) )
+	// Test before building either the stock shaft or its halo, including when volumetrics are off.
+	if ( ( pbeam->GetBeamFlags() & FBEAM_POINT_SPOTLIGHT ) && ShadowMapsDX12_SuppressSpotlightBeam( pbeam ) )
 		return;
 
 	Beam_t beam;

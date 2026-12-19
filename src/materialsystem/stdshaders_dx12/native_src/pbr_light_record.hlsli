@@ -10,8 +10,8 @@
 // DX12LightRecordV1, 80 bytes. Rows are read in order; a failed range or cone test loads nothing further.
 struct PBRLightRecord
 {
-	float4 originRadius;   // origin, cullRadius
-	float4 axisOuter;      // light -> receiver axis, outer cone cos (PBR_LIGHT_POINT_OUTER_CONE for a point light)
+	float4 originRadius;   // origin and radius; a zero radius is an unbounded directional light
+	float4 axisOuter;      // light -> receiver axis and outer cone cos (no cone for a point/directional light)
 	float4 radianceInner;  // styled radiance, inner cone cos
 	float4 attenuationExp; // constant, linear, quadratic, cone exponent
 	float3 capFade;        // capDist, fadeStart, fadeEnd
@@ -83,12 +83,23 @@ uint PBR_LightCullWord( PBRLightCull cull, uint word )
 	return g_LightTileWords[cull.tile + word] & ( 0xffffffffu << low ) & ( 0xffffffffu >> ( 31u - high ) );
 }
 
-// Row 0. offset = light origin - P.
+// Row 0. A directional reaches the whole view and uses its own axis instead of an emitter position.
 bool PBR_LightInRange( float4 originRadius, float3 P, out float3 offset, out float distanceSquared )
 {
+	if ( originRadius.w == 0.0 )
+	{
+		offset = 0.0;
+		distanceSquared = 0.0;
+		return true;
+	}
 	offset = originRadius.xyz - P;
 	distanceSquared = dot( offset, offset );
 	return distanceSquared > 0.0 && distanceSquared < originRadius.w * originRadius.w;
+}
+
+float3 PBR_LightDirection( float4 axisOuter, float3 offset, float distanceSquared )
+{
+	return distanceSquared > 0.0 ? offset * rsqrt( distanceSquared ) : -axisOuter.xyz;
 }
 
 bool PBR_LightIsSpot( float4 axisOuter )
@@ -113,8 +124,10 @@ float PBR_LightWindow( float distanceSquared, float cullRadius )
 
 // Unshadowed radiance of a record that passed both tests: the baker's falloff (ReSTIR_BakedLocalRadiance) times the
 // window. The record stores an authored cone exponent of 0 as 1.
-float3 PBR_LightRadiance( PBRLightRecord light, float distanceSquared, float coneDot )
+float3 PBR_LightRadiance( PBRLightRecord light, float distanceSquared, float coneDot, bool editorPreview )
 {
+	if ( light.originRadius.w == 0.0 )
+		return light.radianceInner.rgb;
 	float clampedDistance = max( sqrt( distanceSquared ), 1.0 );
 	float evaluationDistance = min( clampedDistance, light.capFade.x );
 	float denominator = light.attenuationExp.x + evaluationDistance * light.attenuationExp.y +
@@ -132,7 +145,9 @@ float3 PBR_LightRadiance( PBRLightRecord light, float distanceSquared, float con
 		float t = 1.0 - saturate( ( clampedDistance - light.capFade.y ) / ( light.capFade.z - light.capFade.y ) );
 		falloff *= t * t * t * ( t * ( t * 6.0 - 15.0 ) + 10.0 );
 	}
-	return light.radianceInner.rgb * ( falloff * PBR_LightWindow( distanceSquared, light.originRadius.w ) );
+	// Preview owns the entire direct term. The bake's window only partitions light with its baked remainder.
+	const float window = editorPreview ? 1.0 : PBR_LightWindow( distanceSquared, light.originRadius.w );
+	return light.radianceInner.rgb * ( falloff * window );
 }
 
 // First static chart slot of the light, PBR_LIGHT_SLOT_NONE for an unshadowed light.

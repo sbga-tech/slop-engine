@@ -59,8 +59,9 @@ VS_OUTPUT main( VS_INPUT i )
 	// Probes are sampled half a probe spacing above the gather point: the blade's air, not the ground boundary.
 	const float3 probePoint = i.lightingOrigin.xyz + up * ( cProbeBricks.w != 0 ? 0.5 / cProbeOrigin.w : 0.0 );
 	ProbeSH probe;
-	bool hasProbe = Probe_Decode( probePoint, up, probe );
-	o.light = hasProbe ? Probe_IrradianceSoft( probe, up ) : GammaToLinear( i.color.rgb );
+	const bool editorPreview = ShadowMap_EditorPreview();
+	bool hasProbe = !editorPreview && Probe_Decode( probePoint, up, probe );
+	o.light = editorPreview ? 0.0 : ( hasProbe ? Probe_IrradianceSoft( probe, up ) : GammaToLinear( i.color.rgb ) );
 	o.light += ShadowMap_DetailDirect( i.lightingOrigin.xyz, i.lightingNormal.xyz, pixel, hasProbe );
 #endif
 	o.eyePosition = cEyePos;

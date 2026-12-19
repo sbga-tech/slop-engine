@@ -30,6 +30,21 @@ int main( int argc, char *argv[] )
 {
 	const char *pDLLName = "vrad_restir_dll.dll";
 	CommandLine()->CreateCmdLine( argc, argv );
+	char modulePath[MAX_PATH];
+	if ( CommandLine()->FindParm( "-restir_editor" ) )
+	{
+		// The game waits on an exit code even when the loader cannot find Vulkan or the baker DLL.
+		SetErrorMode( GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX );
+		const DWORD bytes = GetModuleFileNameA( NULL, modulePath, sizeof( modulePath ) );
+		if ( !bytes || bytes >= sizeof( modulePath ) )
+			return 1;
+		V_StripFilename( modulePath );
+		const char suffix[] = "\\vrad_restir_dll.dll";
+		if ( V_strlen( modulePath ) + int( sizeof( suffix ) ) > MAX_PATH )
+			return 1;
+		V_strncat( modulePath, suffix, sizeof( modulePath ) );
+		pDLLName = modulePath;
+	}
 
 	// The DLL owns both-mode execution: it can also discover converted inputs after loading the BSP.
 	CSysModule *pModule = Sys_LoadModule( pDLLName );

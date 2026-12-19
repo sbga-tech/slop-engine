@@ -7,6 +7,7 @@
 #include "hud.h"
 #include "cdll_client_int.h"
 #include "iinput.h"
+#include "deferred/light_editor.h"
 #include "vgui/isurface.h"
 #include "vgui/ipanel.h"
 #include <vgui_controls/animationcontroller.h>
@@ -3437,6 +3438,12 @@ void TerrorClientMode::MarkDeathPanelOpen( void )
 //--------------------------------------------------------------------------------------------------------
 void TerrorClientMode::OverrideView( CViewSetup *pSetup )
 {
+	if ( LightEditor::Active() && GET_ACTIVE_SPLITSCREEN_SLOT() == 0 )
+	{
+		LightEditor::OverrideView( *pSetup, ::input->GetButtonBits( 0 ) );
+		return;
+	}
+
 	BaseClass::OverrideView( pSetup );
 
 	C_TerrorPlayer *pPlayer = C_TerrorPlayer::GetLocalTerrorPlayer();

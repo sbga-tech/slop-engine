@@ -76,7 +76,9 @@ BEGIN_VS_SHADER( DecalBaseTimesLightmapAlphaBlendSelfIllum_DX9, "" )
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE );
 
 			int pTexCoords[3] = { 2, 2, 1 };
-			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_COLOR | ( bShadowmapReceiver ? VERTEX_NORMAL | VERTEX_TANGENT_S | VERTEX_TANGENT_T : 0 ), 3, pTexCoords, 0 );
+			// Cached decal geometry must remain usable by either lighting snapshot.
+			pShaderShadow->VertexShaderVertexFormat(
+			    VERTEX_POSITION | VERTEX_COLOR | VERTEX_NORMAL | VERTEX_TANGENT_S | VERTEX_TANGENT_T, 3, pTexCoords, 0 );
 
 			DECLARE_STATIC_VERTEX_SHADER( lightmappedgeneric_decal_vs51 );
 			DX12_SET_STATIC_VERTEX_SHADER( lightmappedgeneric_decal_vs51, lightmappedgeneric_decal_shadowmap_vs51 );

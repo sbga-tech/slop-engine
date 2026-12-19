@@ -11,6 +11,7 @@
 #include "cbase.h"
 #include "clientmode_shared.h"
 #include "iinput.h"
+#include "deferred/light_editor.h"
 #include "view_shared.h"
 #include "iviewrender.h"
 #include "hud_basechat.h"
@@ -431,6 +432,7 @@ void ClientModeShared::OverrideJoystickInput( float *pitch, float *yaw )
 //-----------------------------------------------------------------------------
 bool ClientModeShared::ShouldDrawViewModel()
 {
+	if ( LightEditor::Active() ) return false;
 #ifdef PORTAL2
 	// Don't draw the viewmodel while zoomed in
 	C_BaseHLPlayer *pHLPlayer = (C_BaseHLPlayer *) C_BasePlayer::GetLocalPlayer();
@@ -452,7 +454,7 @@ bool ClientModeShared::ShouldDrawDetailObjects( )
 //-----------------------------------------------------------------------------
 bool ClientModeShared::ShouldDrawCrosshair( void )
 {
-	return true;
+	return !LightEditor::Active();
 }
 
 //-----------------------------------------------------------------------------

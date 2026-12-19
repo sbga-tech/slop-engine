@@ -945,6 +945,7 @@ public:
 	materialsystem_mod::IMaterialSystemDX12Host *OwnedMaterialHost() const { return m_pMaterialHost; }
 
 	IFileSystem *HostFileSystem() const { return m_pFilesystem; }
+	CreateInterfaceFn HostFactory() const { return m_pfnHostFactory; }
 
 private:
 	CUtlVector<IDXGIAdapter1 *> m_pAdapters; // each holds one reference, released by ReleaseAdapters

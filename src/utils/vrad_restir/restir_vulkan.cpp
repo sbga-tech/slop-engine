@@ -345,7 +345,7 @@ static uint64_t PageBytes( const ReSTIRPage &page, bool shadowSplit )
 void CReSTIRVulkanDevice::Impl::BuildPages( VkDeviceSize room )
 {
 	pages.RemoveAll();
-	const bool shadowSplit = options.shadowMaps && scene->shadowLights.Count() != 0;
+	const bool shadowSplit = scene->HasReceiverSplit();
 	ReSTIRPage page;
 	for ( int faceIndex = 0; faceIndex < uploadedFaces.Count(); ++faceIndex )
 	{
@@ -419,7 +419,7 @@ void CReSTIRVulkanDevice::Impl::RebuildPageBufferSizes()
 	RecreateBuffer( RESTIR_BIND_OUTPUT, output );
 	RecreateBuffer( RESTIR_BIND_LUXEL_VALID, valid );
 	RecreateBuffer( RESTIR_BIND_FINAL_LIGHTMAP, output );
-	if ( options.shadowMaps && scene->shadowLights.Count() )
+	if ( scene->HasReceiverSplit() )
 	{
 		RecreateBuffer( RESTIR_BIND_RECEIVER_ACCUMULATION, accumulation );
 		RecreateBuffer( RESTIR_BIND_RECEIVER_OUTPUT, output );
@@ -450,7 +450,8 @@ void CReSTIRVulkanDevice::Impl::PrepareReconstructionPages( unsigned int sampleC
 			buffers[i].size = MAX( (VkDeviceSize)16, (VkDeviceSize)sampleCapacity * sizeof( ReSTIRGpuSample ) );
 		else if ( i == RESTIR_BIND_LUXELS )
 			buffers[i].size = MAX( (VkDeviceSize)16, (VkDeviceSize)luxelCapacity * sizeof( ReSTIRGpuLuxel ) );
-		else if ( i == RESTIR_BIND_ACCUMULATION || ( i == RESTIR_BIND_RECEIVER_ACCUMULATION && options.shadowMaps && scene->shadowLights.Count() ) )
+		else if ( i == RESTIR_BIND_ACCUMULATION ||
+			( i == RESTIR_BIND_RECEIVER_ACCUMULATION && scene->HasReceiverSplit() ) )
 			buffers[i].size = MAX( (VkDeviceSize)16, (VkDeviceSize)reservoirCapacity * RESTIR_MAX_CHANNELS * sizeof( float ) * 4 );
 		else if ( i == RESTIR_BIND_RECEIVER_ACCUMULATION )
 			buffers[i].size = 16;
@@ -544,7 +545,7 @@ void CReSTIRVulkanDevice::Impl::AllocateHeaps()
 		fullPage.outputCount = scene->numOutputValues;
 		const VkDeviceSize unpagedHeadroom = 128ull * 1024ull * 1024ull;
 		const bool fitsUnpaged = available > unpagedHeadroom &&
-			fixedRequested + PageBytes( fullPage, options.shadowMaps && scene->shadowLights.Count() ) <=
+			fixedRequested + PageBytes( fullPage, scene->HasReceiverSplit() ) <=
 				MIN( available - unpagedHeadroom, cap );
 		const VkDeviceSize headroom = fitsUnpaged ? unpagedHeadroom :
 			MAX( (VkDeviceSize)512ull * 1024ull * 1024ull, available / 10 );

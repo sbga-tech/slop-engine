@@ -29,8 +29,13 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 	ShadowMapReceiver receiver = ShadowMap_BeginReceiver( i.world, facing, input.position.xy );
 	receiver.receiverClass = DX12_PBR_LIGHT_WORLD;
 	receiver.noScreenMasks = 1;
-	const ShadowMapDirect direct = ShadowMap_GatherProjected( receiver,
-		WaterPBR_Shading( surfaceNormal, V, WaterPBR_Alpha2( surfaceNormal ), eta ) );
+	const bool editorPreview = ShadowMap_EditorPreview();
+	const ShadowMapShading shading = WaterPBR_Shading( surfaceNormal, V, WaterPBR_Alpha2( surfaceNormal ), eta );
+	ShadowMapDirect direct;
+	[branch] if ( editorPreview )
+		direct = ShadowMap_GatherDirect( receiver, shading );
+	else
+		direct = ShadowMap_GatherProjected( receiver, shading );
 	float3 glint = WaterPBR_LimitGlint( direct.specular ) * lightScale.x;
 	float3 result;
 #if CHEAP
@@ -38,7 +43,7 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 	const float3 eye = NormalizeSampler.tex.Sample( NormalizeSampler.smp, i.eye ).xyz;
 	const float ndotv = dot( N, eye );
 	const float3 R = 2.0 * ndotv * N - dot( N, N ) * eye;
-	float3 reflection = EnvmapSampler.tex.Sample( EnvmapSampler.smp, R ).rgb;
+	float3 reflection = editorPreview ? 0.0 : EnvmapSampler.tex.Sample( EnvmapSampler.smp, R ).rgb;
 	float3 fogColor = g_WaterFogColor.rgb;
 #if HDRENABLED
 	fogColor = pow( fogColor, 2.2 );
@@ -83,7 +88,8 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 	float3 fogColor = g_WaterFogColor.rgb;
 #if LIGHTMAPWATERFOG
 	if ( debug != MATERIAL_DEBUG_UNLIT )
-		fogColor *= LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap ).rgb * lightScale.y * lightScale.x;
+		fogColor *= editorPreview ? direct.diffuse * lightScale.x :
+			LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap ).rgb * lightScale.y * lightScale.x;
 #endif
 	result = lerp( refractedColor, fogColor, depth );
 #else
@@ -129,7 +135,8 @@ float4 main( DX12_PS_INPUT input ) : SV_Target0
 		LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap3 ).rgb * weights.z;
 	float3 albedo = debug == MATERIAL_DEBUG_LIGHTING ? MATERIAL_DEBUG_GREY : base.rgb;
 	result = debug == MATERIAL_DEBUG_UNLIT ? albedo :
-		albedo * lighting * ( lightScale.y / dot( weights, float3( 1.0, 1.0, 1.0 ) ) ) + reflection * fresnel * base.a;
+		albedo * ( editorPreview ? direct.diffuse * lightScale.x :
+			lighting * ( lightScale.y / dot( weights, float3( 1.0, 1.0, 1.0 ) ) ) ) + reflection * fresnel * base.a;
 #else
 	result = lerp( g_WaterFogColor.rgb, reflection, fresnel );
 #endif

@@ -8,6 +8,9 @@
 #include "cbase.h"
 #include "dlight.h"
 #include "iefx.h"
+#include "beam_shared.h"
+#include "deferred/light_editor.h"
+#include "shadowmaps_dx12.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -38,6 +41,8 @@ public:
 //	Vector	m_vSpotlightDir;
 	float	m_flLightScale;
 	float	m_Radius;
+	int m_nSpotlightHammerId = 0;
+	CHandle<C_Beam> m_hSpotlightBeam;
 
 private:
 	dlight_t*	m_pDynamicLight;
@@ -89,13 +94,42 @@ bool C_SpotlightEnd::ShouldInterpolate()
 	return true;
 }
 
-//------------------------------------------------------------------------------
-// Purpose :
-// Input   :
-// Output  :
-//------------------------------------------------------------------------------
+static bool PointSpotlightDisabled( C_Beam *beam, int hammerId )
+{
+	if ( !beam )
+		return hammerId > 0 && LightEditor::BeamDisabled( "point_spotlight", hammerId, vec3_origin, vec3_origin );
+
+	const Vector origin = beam->GetAbsStartPos();
+	Vector axis = beam->GetAbsEndPos() - origin;
+	VectorNormalize( axis );
+	return LightEditor::BeamDisabled( "point_spotlight", hammerId, origin, axis );
+}
+
+bool ShadowMapsDX12_PointSpotlightDisabled( C_Beam *beam )
+{
+	const auto *source = static_cast<const C_SpotlightEnd *>( beam->GetSpotlightSource() );
+	// A BEAM_POINTS spotlight can be visible with its endpoint outside the PVS.
+	return PointSpotlightDisabled( beam, source ? source->m_nSpotlightHammerId : 0 );
+}
+
 void C_SpotlightEnd::ClientThink(void)
 {
+	// The beam and endpoint have independent PVS membership. Resolve the handle after data updates.
+	C_Beam *beam = m_hSpotlightBeam.Get();
+	if ( beam && beam->GetSpotlightSource() != this )
+		beam->SetSpotlightSource( this );
+
+	if ( LightEditor::HasDisabledBeams() && PointSpotlightDisabled( beam, m_nSpotlightHammerId ) )
+	{
+		if ( m_pDynamicLight && m_pDynamicLight->key == index )
+		{
+			m_pDynamicLight->die = -1.0f;
+			m_pDynamicLight->radius = 0.0f;
+		}
+		m_pDynamicLight = NULL;
+		return;
+	}
+
 	// If light scale is zero, don't draw light
 	if ( m_flLightScale <= 0 )
 		return;
@@ -155,4 +189,6 @@ IMPLEMENT_CLIENTCLASS_DT(C_SpotlightEnd, DT_SpotlightEnd, CSpotlightEnd)
 	RecvPropFloat	(RECVINFO(m_Radius)),
 //	RecvPropVector	(RECVINFO(m_vSpotlightOrg)),
 //	RecvPropVector	(RECVINFO(m_vSpotlightDir)),
+	RecvPropInt( RECVINFO( m_nSpotlightHammerId ) ),
+	RecvPropEHandle( RECVINFO( m_hSpotlightBeam ) ),
 END_RECV_TABLE()

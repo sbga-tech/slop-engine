@@ -368,7 +368,7 @@ bool CReSTIRVulkanDevice::UploadScene( const ReSTIRScene &scene )
 			gpu.Fail( "triangle sort count exceeds 32-bit range" );
 		gpu.paddedTriangles <<= 1;
 	}
-	const bool shadowSplit = gpu.options.shadowMaps && scene.shadowLights.Count() != 0;
+	const bool shadowSplit = scene.HasReceiverSplit();
 	VkDeviceSize sizes[RESTIR_BIND_COVERAGE] =
 	{
 		(VkDeviceSize)scene.triangles.Count() * sizeof( ReSTIRGpuTriangle ),

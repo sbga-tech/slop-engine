@@ -9,8 +9,9 @@
 #include "render_pch.h"
 #include "cubemap_sidecar.h"
 #include "cubemap_lump_override.h"
-#include "hlight_bsp.h"
+#include "hlight_runtime_path.h"
 #include "filesystem_engine.h"
+#include "server.h"
 #include "materialsystem/imaterialsystemmapfiles.h"
 #include "tier1/utlbuffer.h"
 #include "tier1/utlstring.h"
@@ -69,8 +70,8 @@ bool Normalize( const char *path, size_t bytes, char ( &name )[MAX_PATH], bool d
 	return true;
 }
 
-// "maps/<stem>.bsp" (normalized) and its sidecar "maps/<stem>.light".
-bool MapPaths( const char *bsp, char ( &map )[MAX_PATH], char ( &light )[MAX_PATH] )
+// Normalize the BSP name independently of the sidecar selected for it.
+bool MapPath( const char *bsp, char ( &map )[MAX_PATH] )
 {
 	char name[MAX_PATH];
 	if ( !bsp || !Normalize( bsp, strlen( bsp ), name ) )
@@ -79,7 +80,7 @@ bool MapPaths( const char *bsp, char ( &map )[MAX_PATH], char ( &light )[MAX_PAT
 	const size_t n = strlen( stem );
 	const bool hasExtension = n > 4 && !strcmp( stem + n - 4, ".bsp" );
 	const int written = V_snprintf( map, sizeof( map ), "maps/%s%s", stem, hasExtension ? "" : ".bsp" );
-	return *stem && written > 9 && written < int( sizeof( map ) ) && hlight::SidecarPath( map, light, sizeof( light ) );
+	return *stem && written > 9 && written < int( sizeof( map ) );
 }
 
 bool Coordinate( const char *&p )
@@ -250,6 +251,7 @@ struct Sidecar
 	int bspVersion = 0;
 	ZIP_EndOfCentralDirRecord end = {};
 	bool compatible = true, valid = false;
+	bool preview = false;
 	cubemap_override::Directory overrides = {};
 	uint32 overrideOffsets[cubemap_override::kMaxLumps] = {};
 	CUtlVector<uint8> directory, comment;
@@ -268,6 +270,7 @@ struct Sidecar
 		std::swap( end, other.end );
 		std::swap( compatible, other.compatible );
 		std::swap( valid, other.valid );
+		std::swap( preview, other.preview );
 		std::swap( overrides, other.overrides );
 		std::swap( overrideOffsets, other.overrideOffsets );
 		directory.Swap( other.directory );
@@ -528,15 +531,18 @@ bool Manifest( DiskFile &file, MapFile &map, const ShadowMapBspLumpInfo ( &lumps
 }
 
 // Loads the directory of the map's sidecar. A failure never leaves an earlier generation usable.
-bool Load( const char *bsp, MapFile &map, Sidecar &s )
+bool Load( const char *bsp, MapFile &map, Sidecar &s, bool listenServer = false )
 {
 	Sidecar empty;
 	s.Swap( empty );
 	char light[MAX_PATH];
-	if ( !MapPaths( bsp, s.map, light ) )
+	if ( !MapPath( bsp, s.map ) || !hlight::RuntimeSidecarPath( g_pFileSystem, s.map, listenServer,
+			light, sizeof( light ), &s.preview ) )
 		return false;
 	PathTypeQuery_t kind = PATH_IS_NORMAL;
-	if ( !g_pFileSystem->RelativePathToFullPath( light, "MOD", s.path, sizeof( s.path ), FILTER_NONE, &kind ) ||
+	if ( s.preview )
+		V_strncpy( s.path, light, sizeof( s.path ) );
+	else if ( !g_pFileSystem->RelativePathToFullPath( light, "MOD", s.path, sizeof( s.path ), FILTER_NONE, &kind ) ||
 		kind != PATH_IS_NORMAL || !V_IsAbsolutePath( s.path ) )
 		return false;
 	DiskFile file;
@@ -584,9 +590,9 @@ bool Load( const char *bsp, MapFile &map, Sidecar &s )
 // Load for a map opened by name (buildcubemaps).
 bool LoadByName( const char *bsp, Sidecar &s )
 {
-	char path[MAX_PATH], light[MAX_PATH];
+	char path[MAX_PATH];
 	MapFile map = { FILESYSTEM_INVALID_HANDLE, 0 };
-	if ( MapPaths( bsp, path, light ) )
+	if ( MapPath( bsp, path ) )
 		map.file = g_pFileSystem->Open( path, "rb", "GAME" );
 	if ( map.file != FILESYSTEM_INVALID_HANDLE )
 		map.bytes = g_pFileSystem->Size( map.file );
@@ -1205,6 +1211,35 @@ public:
 
 CMapFiles s_MapFiles;
 
+// Only textures supplied by either generation can have changed; reload even a previously failed cached texture.
+void ReloadCubemapTextures( const Sidecar &source, const Sidecar *newer = nullptr )
+{
+	if ( !source.valid )
+		return;
+	for ( const Entry &entry : source.entries )
+	{
+		const char *path = entry.name.Get();
+		if ( !TextureName( source.map, path ) || ( newer && newer->valid && newer->Find( path ) >= 0 ) )
+			continue;
+		char name[MAX_PATH];
+		V_StripExtension( path + 10, name, sizeof( name ) ); // materials/<name>.vtf
+		if ( g_pMaterialSystem->IsTextureLoaded( name ) )
+			g_pMaterialSystem->FindTexture( name, TEXTURE_GROUP_CUBE_MAP, false )->Download();
+	}
+}
+
+bool SamePatches( const CUtlVector<Patch> &a, const CUtlVector<Patch> &b )
+{
+	if ( a.Count() != b.Count() )
+		return false;
+	for ( int i = 0; i < a.Count(); ++i )
+	{
+		if ( a[i].path != b[i].path || a[i].text != b[i].text )
+			return false;
+	}
+	return true;
+}
+
 struct PackState
 {
 	Sidecar sidecar;
@@ -1219,7 +1254,7 @@ void Refresh( const char *map )
 	Sidecar next;
 	{
 		AUTO_LOCK( s_MapFiles.m_Lock );
-		if ( !s_MapFiles.m_Sidecar.valid || strcmp( s_MapFiles.m_Sidecar.map, map ) )
+		if ( !s_MapFiles.m_Sidecar.valid || s_MapFiles.m_Sidecar.preview || strcmp( s_MapFiles.m_Sidecar.map, map ) )
 			return;
 	}
 	LoadByName( map, next );
@@ -1334,7 +1369,7 @@ void LoadWorld( const char *pMapPath, FileHandle_t hMap, const bool *externalLum
 	MapFile map = { hMap, uint32( g_pFileSystem->Size( hMap ) ) };
 	Sidecar next;
 	CUtlVector<Patch> patches;
-	if ( Load( pMapPath, map, next ) )
+	if ( Load( pMapPath, map, next, !sv.IsDedicated() && ( sv.IsLoading() || sv.IsActive() ) ) )
 	{
 		int cubemaps = 0;
 		for ( const Entry &entry : next.entries )
@@ -1350,8 +1385,30 @@ void LoadWorld( const char *pMapPath, FileHandle_t hMap, const bool *externalLum
 		Msg( "Cubemap sidecar: %s: %d cubemaps, %d bound cubemap materials from %s\n", pMapPath, cubemaps,
 			patches.Count(), next.path );
 	}
-	AUTO_LOCK( s_MapFiles.m_Lock );
-	s_MapFiles.m_Sidecar.Swap( next );
-	s_MapFiles.m_Patches.Swap( patches );
+	bool refresh;
+	{
+		AUTO_LOCK( s_MapFiles.m_Lock );
+		const Sidecar &old = s_MapFiles.m_Sidecar;
+		refresh = next.preview || ( old.preview && !strcmp( old.map, next.map ) );
+		s_MapFiles.m_Sidecar.Swap( next );
+		s_MapFiles.m_Patches.Swap( patches );
+	}
+	if ( refresh )
+	{
+		const Sidecar &current = s_MapFiles.m_Sidecar;
+		const bool sameMap = !strcmp( next.map, current.map );
+		ReloadCubemapTextures( current );
+		if ( sameMap )
+			ReloadCubemapTextures( next, &current );
+		const auto &currentPatches = s_MapFiles.m_Patches;
+		if ( sameMap ? !SamePatches( currentPatches, patches ) : currentPatches.Count() != 0 )
+		{
+			const char *base = V_UnqualifiedFileName( current.map );
+			char filter[MAX_PATH];
+			V_snprintf( filter, sizeof( filter ), "maps/%.*s/%s",
+				V_strlen( base ) - 4, base, cubemap_override::kPatchPrefix );
+			g_pMaterialSystem->ReloadMaterials( filter );
+		}
+	}
 }
 } // namespace cubemap_sidecar

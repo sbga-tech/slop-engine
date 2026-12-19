@@ -17,6 +17,8 @@
 
 #include "baseentity.h"
 
+class CBeam;
+
 class CSpotlightEnd : public CBaseEntity
 {
 	DECLARE_DATADESC();
@@ -36,6 +38,8 @@ public:
 public:
 	CNetworkVar( float, m_flLightScale );
 	CNetworkVar( float, m_Radius );
+	CNetworkVar( int, m_nSpotlightHammerId );
+	CNetworkHandle( CBeam, m_hSpotlightBeam );
 //	CNetworkVector( m_vSpotlightDir );
 //	CNetworkVector( m_vSpotlightOrg );
 	Vector			m_vSpotlightDir;

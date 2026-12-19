@@ -91,6 +91,9 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 	result.shadowSamples = 0u;
 	PBRSurface s = i.s;
 	ShadowMapReceiver r = i.shadow;
+	const bool editorPreview = ShadowMap_EditorPreview();
+	if ( editorPreview )
+		r.bakedSunVisibility = r.bakedSunDilated = 1.0;
 
 	// The sun: the G-buffer writer traced the normal-map self shadow; the cap is the baked visibility.
 	[branch] if ( ( cShadowView1.w & DX12_SHADOW_VIEW_HAS_SUN ) != 0 )
@@ -145,7 +148,8 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 					// Row 1: the cone (a point light passes).
 					float4 axisOuter = g_LightRecords[index].axisOuter;
 					float coneDot;
-					if ( !PBR_LightInCone( axisOuter, offset * rsqrt( distanceSquared ), coneDot ) )
+					const float3 L = PBR_LightDirection( axisOuter, offset, distanceSquared );
+					if ( !PBR_LightInCone( axisOuter, L, coneDot ) )
 						continue;
 					PBRLightRecord light;
 					light.originRadius = originRadius;
@@ -160,15 +164,14 @@ PBRLightLoopResult PBR_LightLoop( PBRLightLoopInputs i )
 						++result.shaded;
 						continue;
 					}
-					const float3 radiance = PBR_LightRadiance( light, distanceSquared, coneDot );
+					const float3 radiance = PBR_LightRadiance( light, distanceSquared, coneDot, editorPreview );
 					[branch] if ( PBR_Max3( radiance ) > 0.0 )
 					{
-						const float3 L = offset * rsqrt( distanceSquared );
 						const float3 diffuse = PBR_LIGHT_DIFFUSE( s, L );
 						const float3 ggx = PBR_Specular( s, L );
 						[branch] if ( PBR_Max3( diffuse ) > 0.0 || PBR_Max3( ggx ) > 0.0 )
 						{
-							const float distance = sqrt( distanceSquared );
+							const float distance = distanceSquared > 0.0 ? sqrt( distanceSquared ) : PBR_SUN_DISTANCE;
 							const float visibility = PBR_LocalVisibility( i.receiverClass == PBR_RECEIVER_MODEL,
 								light, light.slots, i.positionWS, r.vertexNormalWS, r.screenPos,
 								( i.sampling & 2u ) == 0u, true, result.shadowSamples );

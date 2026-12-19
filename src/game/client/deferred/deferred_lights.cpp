@@ -1,21 +1,27 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
 #include "cbase.h"
 #include "deferred/deferred_lights.h"
+#include "deferred/light_editor.h"
 #include "shadowmaps_dx12.h"
 #include "iclientshadowmgr.h"
 #include "view.h"
 #include "KeyValues.h"
 #include "fmtstr.h"
 #include "filesystem.h"
+#include "materialsystem/imaterialsystemhardwareconfig.h"
+#include "deferred/light_editor_map.inl"
+#include "deferred/light_editor_camera.inl"
+#include "deferred/light_editor_bake.inl"
+#include "deferred/light_editor_ui.inl"
+
+static Vector LightPlacement( float setback = 0.0f );
+#include "deferred/light_editor.inl"
+
 #include "tier0/memdbgon.h"
 
-struct DeferredCookie_t
-{
-	int id;
-	ClientShadowHandle_t handle;
-};
-
-static CUtlVector<DeferredCookie_t> s_Cookies;
+// The client thread owns projector handles and the packed, non-projector upload list.
+static CUtlVector<ClientShadowHandle_t> s_Cookies;
+static CUtlVector<DeferredLight_t> s_LocalLights;
 
 static void FillCookieState( const DeferredLight_t &light, FlashlightState_t &state )
 {
@@ -27,20 +33,29 @@ static void FillCookieState( const DeferredLight_t &light, FlashlightState_t &st
 	state.m_fVerticalFOVDegrees = state.m_fHorizontalFOVDegrees;
 	state.m_NearZ = 4.0f;
 	state.m_FarZ = light.radius > state.m_NearZ ? light.radius : state.m_NearZ + 1.0f;
-	state.m_fConstantAtten = 0;
-	state.m_fLinearAtten = 0;
-	state.m_fQuadraticAtten = 1;
-	Vector rgb = light.color * light.intensity;
+	// Projectors use C + L/d + Q/d², unlike map lights' 1/(C + L*d + Q*d²).
+	// Match the map brightness at the 100-unit reference distance.
+	const float reference = DotProduct( light.attenuation, Vector( 1, 100, 10000 ) );
+	state.m_fConstantAtten = light.attenuation.x / reference;
+	state.m_fLinearAtten = light.attenuation.y * 10000.0f / reference;
+	state.m_fQuadraticAtten = light.attenuation.z * 1.0e8f / reference;
+	const float scale = ( g_pMaterialSystemHardwareConfig->GetHDREnabled() ? 0.25f : 2.0f ) *
+		( g_pMaterialSystemHardwareConfig->UsesSRGBCorrectBlending() ? 2.5f : 1.0f );
+	Vector rgb = light.color * ( light.intensity / ( reference * scale ) );
 	state.m_Color[0] = rgb.x;
 	state.m_Color[1] = rgb.y;
 	state.m_Color[2] = rgb.z;
 	state.m_Color[3] = 0;
 	state.m_bEnableShadows = light.shadow;
+	state.m_bVolumetric = light.volumetric;
+	state.m_flShadowSlopeScaleDepthBias = g_pMaterialSystemHardwareConfig->GetShadowSlopeScaleDepthBias();
+	state.m_flShadowDepthBias = g_pMaterialSystemHardwareConfig->GetShadowDepthBias();
 	state.m_pSpotlightTexture = materials->FindTexture( light.cookie, TEXTURE_GROUP_OTHER, false );
 	state.m_nSpotlightTextureFrame = 0;
 }
 
-CDeferredLightManager::CDeferredLightManager() : CAutoGameSystemPerFrame( "DeferredLightManager" ), m_NextId( 1 )
+CDeferredLightManager::CDeferredLightManager() : CAutoGameSystemPerFrame( "DeferredLightManager" ),
+	m_NextId( 1 ), m_Dirty( true )
 {
 }
 
@@ -64,11 +79,22 @@ bool CDeferredLightManager::MapFile( char *path, int pathBytes ) const
 	return true;
 }
 
+static void SetLegacyFalloff( DeferredLight_t &light )
+{
+	light.attenuation.Init( 0, 0, 1 );
+	light.exponent = 1;
+	light.capDist = 1.0e22f;
+	light.startFade = light.radius * 0.8f;
+	light.endFade = light.radius;
+}
+
 DeferredLight_t &CDeferredLightManager::Add( const DeferredLight_t &light )
 {
 	int index = m_Lights.AddToTail( light );
 	DeferredLight_t &stored = m_Lights[index];
 	stored.id = m_NextId++;
+	SetLegacyFalloff( stored );
+	Invalidate();
 	return stored;
 }
 
@@ -84,7 +110,7 @@ DeferredLight_t *CDeferredLightManager::Find( int id )
 
 bool CDeferredLightManager::Load()
 {
-	DestroyCookies();
+	Invalidate();
 	m_Lights.RemoveAll();
 	m_NextId = 1;
 	char path[MAX_PATH];
@@ -118,6 +144,7 @@ bool CDeferredLightManager::Load()
 			light.id = m_NextId++;
 		else if ( light.id >= m_NextId )
 			m_NextId = light.id + 1;
+		SetLegacyFalloff( light );
 		m_Lights.AddToTail( light );
 	}
 	root->deleteThis();
@@ -158,46 +185,61 @@ bool CDeferredLightManager::Save()
 void CDeferredLightManager::DestroyCookies()
 {
 	for ( int i = 0; i < s_Cookies.Count(); ++i )
-		g_pClientShadowMgr->DestroyFlashlight( s_Cookies[i].handle );
+		g_pClientShadowMgr->DestroyFlashlight( s_Cookies[i] );
 	s_Cookies.RemoveAll();
 }
 
 void CDeferredLightManager::UpdateCookies()
 {
-	CUtlVector<DeferredCookie_t> next;
-	for ( int i = 0; i < m_Lights.Count(); ++i )
+	s_LocalLights.RemoveAll();
+	int used = 0;
+	auto publish = [&]( const CUtlVector<DeferredLight_t> &lights )
 	{
-		const DeferredLight_t &light = m_Lights[i];
-		if ( !light.spot || !light.cookie[0] )
-			continue;
-		FlashlightState_t state;
-		FillCookieState( light, state );
-		int slot = -1;
-		for ( int c = 0; c < s_Cookies.Count(); ++c )
+		for ( const DeferredLight_t &light : lights )
 		{
-			if ( s_Cookies[c].id == light.id )
+			if ( light.omit ) continue;
+			if ( !light.spot || !light.cookie[0] )
 			{
-				slot = c;
-				break;
+				s_LocalLights.AddToTail( light );
+				continue;
 			}
+			FlashlightState_t state;
+			FillCookieState( light, state );
+			if ( IsErrorTexture( state.m_pSpotlightTexture ) )
+			{
+				Warning( "Light editor: missing cookie %s; using untextured spot\n", light.cookie );
+				s_LocalLights.AddToTail( light );
+				continue;
+			}
+			if ( used == s_Cookies.Count() )
+			{
+				ClientShadowHandle_t handle = g_pClientShadowMgr->CreateFlashlight( state );
+				if ( handle == CLIENTSHADOW_INVALID_HANDLE )
+				{
+					s_LocalLights.AddToTail( light );
+					continue;
+				}
+				s_Cookies.AddToTail( handle );
+			}
+			else
+				g_pClientShadowMgr->UpdateFlashlightState( s_Cookies[used], state );
+			g_pClientShadowMgr->SetFlashlightLightWorld( s_Cookies[used], true );
+			g_pClientShadowMgr->UpdateProjectedTexture( s_Cookies[used++], true );
 		}
-		DeferredCookie_t cookie;
-		if ( slot < 0 )
-		{
-			cookie.id = light.id;
-			cookie.handle = g_pClientShadowMgr->CreateFlashlight( state );
-		}
-		else
-		{
-			cookie = s_Cookies[slot];
-			s_Cookies.Remove( slot );
-			g_pClientShadowMgr->UpdateFlashlightState( cookie.handle, state );
-			g_pClientShadowMgr->UpdateProjectedTexture( cookie.handle, true );
-		}
-		next.AddToTail( cookie );
+	};
+	if ( LightEditor::Active() )
+		publish( LightEditor::s_Map.runtime );
+	else
+	{
+		publish( m_Lights );
+		publish( LightEditor::s_BakedCookies );
 	}
-	DestroyCookies();
-	s_Cookies.Swap( next );
+	while ( s_Cookies.Count() > used )
+	{
+		g_pClientShadowMgr->DestroyFlashlight( s_Cookies.Tail() );
+		s_Cookies.RemoveMultipleFromTail( 1 );
+	}
+	ShadowMapsDX12_SetDynamicLights( s_LocalLights.Base(), s_LocalLights.Count() );
 }
 
 void CDeferredLightManager::LevelInitPostEntity()
@@ -207,6 +249,13 @@ void CDeferredLightManager::LevelInitPostEntity()
 
 void CDeferredLightManager::LevelShutdownPreEntity()
 {
+	LightEditor::BakeLevelShutdown();
+	LightEditor::Close();
+	DestroyLightEditorPanels();
+	LightEditor::s_BakedEdits.Purge();
+	LightEditor::s_BakedCookies.Purge();
+	LightEditor::s_DisabledBeams.Purge();
+	s_LocalLights.Purge();
 	DestroyCookies();
 	m_Lights.RemoveAll();
 	m_NextId = 1;
@@ -215,20 +264,32 @@ void CDeferredLightManager::LevelShutdownPreEntity()
 
 void CDeferredLightManager::Update( float frametime )
 {
-	ShadowMapsDX12_SetDynamicLights( m_Lights.Base(), m_Lights.Count() );
+	static ConVarRef cheats( "sv_cheats" );
+	if ( LightEditor::Active() && !cheats.GetBool() ) LightEditor::Close();
+	// Closing the console or pause menu can queue an unpause after entering the editor.
+	if ( LightEditor::Active() && !engine->IsPaused() ) LightEditor::PauseHost();
+	if ( LightEditor::Active() ) UpdateEditorWindows();
+	if ( !m_Dirty ) return;
+	m_Dirty = false;
 	UpdateCookies();
 }
 
-static void DeferredLightAdd()
+static Vector LightPlacement( float setback )
 {
 	Vector forward;
 	AngleVectors( MainViewAngles( GET_ACTIVE_SPLITSCREEN_SLOT() ), &forward );
 	const Vector start = MainViewOrigin( GET_ACTIVE_SPLITSCREEN_SLOT() );
 	trace_t tr;
 	UTIL_TraceLine( start, start + forward * 4096.0f, MASK_SOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &tr );
+	if ( tr.fraction == 1.0f ) return start + forward * 128.0f;
+	return tr.endpos + tr.plane.normal * 8.0f - forward * MIN( setback, 2048.0f * tr.fraction );
+}
+
+static void DeferredLightAdd()
+{
 	DeferredLight_t light;
 	memset( &light, 0, sizeof( light ) );
-	light.origin = tr.fraction < 1.0f ? tr.endpos + tr.plane.normal * 8.0f : start + forward * 128.0f;
+	light.origin = LightPlacement();
 	light.angles = MainViewAngles( GET_ACTIVE_SPLITSCREEN_SLOT() );
 	light.color.Init( 1, 1, 1 );
 	light.intensity = 10000;

@@ -1605,14 +1605,16 @@ void Sys_TestSendKey( const char *pKey )
 	{
 		key = VK_RETURN;
 	}
+	else if ( pKey[0] == '\\' && pKey[1] == 'e' )
+	{
+		key = VK_ESCAPE;
+	}
 
 	HWND hWnd = (HWND)game->GetMainWindow();
-	PostMessageA( hWnd, WM_KEYDOWN, key, 0 );
-	PostMessageA( hWnd, WM_KEYUP, key, 0 );
-
-	//void Key_Event (int key, bool down);
-	//Key_Event( key, 1 );
-	//Key_Event( key, 0 );
+	// Gameplay routes by scan code and VGUI uses the repeat count. A zero lParam reaches neither.
+	const LPARAM stroke = 1 | ( MapVirtualKeyA( key, MAPVK_VK_TO_VSC ) << 16 );
+	PostMessageA( hWnd, WM_KEYDOWN, key, stroke );
+	PostMessageA( hWnd, WM_KEYUP, key, stroke | 0xc0000000u );
 #endif
 }
 

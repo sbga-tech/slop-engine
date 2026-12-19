@@ -497,14 +497,15 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	const float3 eyeFresnel = PBR_EyeCoat( s, baseColor );
 #endif
 	PBR_DebugAlbedo( s, baseColor );
+	const bool editorPreview = ShadowMap_EditorPreview();
 
 #if ENHANCED && !PBR_DEPTH_PREPASS
 	// The probe grid is decoded once per 2x2 quad (Probe_DecodeQuad): its quad operations need every lane of the quad
 	// alive, so it runs here, in uniform control flow before the wound clip and the alpha-test kill.
 	ProbeSH probe;
-	bool probeBrickResident;
+	bool probeBrickResident = false;
 	bool probeDecoded = false;
-	[branch] if ( PBR_DEBUG_MODE != MATERIAL_DEBUG_UNLIT )
+	[branch] if ( !editorPreview && PBR_DEBUG_MODE != MATERIAL_DEBUG_UNLIT )
 		probeDecoded = Probe_DecodeQuad( P, vertexNormal, i.toEye,
 			( uint( i.svPos.x ) & 1u ) | ( ( uint( i.svPos.y ) & 1u ) << 1u ), probe, probeBrickResident );
 #endif
@@ -568,9 +569,9 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	const float3 ambientN = N;
 #endif
 	float3 ambient = 0.0;
-	bool useEngineAmbient = true;
+	const bool useEngineAmbientBase = !editorPreview;
 #if ENHANCED
-	useEngineAmbient = !probeBrickResident;
+	const bool useEngineAmbient = useEngineAmbientBase && !probeBrickResident;
 	[branch] if ( probeDecoded )
 	{
 		ambient = Probe_Irradiance( probe, ambientN );
@@ -579,6 +580,8 @@ PBR_PSOut main( DX12_PS_INPUT i )
 				( 1.0 - s.back ) + Probe_Irradiance( probe, -ambientN ) * s.backlightTint * s.back;
 	}
 	else
+#else
+	const bool useEngineAmbient = useEngineAmbientBase;
 #endif
 	[branch] if ( useEngineAmbient )
 	{
@@ -637,7 +640,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		result += saturate( fMult * detail.rgb + fAdd );
 	}
 	// Environment: the forward variant adds the response to the scene; the writer exports the radiance and the mask.
-	const bool hasEnvmap = PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL && g_Flags1.x != 0.0;
+	const bool hasEnvmap = !editorPreview && PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL && g_Flags1.x != 0.0;
 	// On native maps a separate VertexLitGeneric mask is RGB reflection strength, not gloss.
 	const float3 responseMask = glossFromMask && !maskedCube ? float3( 1.0, 1.0, 1.0 ) : envMask;
 	float3 environment = 0.0, environmentResponse = 0.0;
@@ -660,7 +663,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #endif
 	float3 environmentRadiance = 0.0;
 #if EYE
-	if ( PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL )
+	if ( !editorPreview && PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL )
 		environmentRadiance = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, s, P );
 #else
 	if ( hasEnvmap )
@@ -688,8 +691,10 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #endif
 	}
 #endif
-	// Ordinary (non-enhanced) maps have no runtime records: the engine's draw-local lights stay their source.
+	// Outside preview the engine's draw-local lights provide ordinary-map model lighting.
 #if LOCAL_LIGHTS && !ENHANCED
+	[branch] if ( !editorPreview )
+	{
 #if EYE
 	// Keep the eye's flattened diffuse basis but use the same cornea GGX as the sun and projected lights.
 	[loop] for ( int light = 0; light < min( int( g_EmissionTint.w ), 4 ); ++light )
@@ -735,6 +740,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		result += PBR_LocalLights( s, P, int( g_EmissionTint.w ), i.lightAtten, specularSum );
 	}
 #endif
+	}
 #endif
 	// The forward variant shares the deferred pass's ABI 7 loop: sun, runtime records, projected lights and environment.
 	PBRLightLoopInputs loop = (PBRLightLoopInputs)0;

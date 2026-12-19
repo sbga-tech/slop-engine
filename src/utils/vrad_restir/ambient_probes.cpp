@@ -9,6 +9,7 @@
 #include "ambient_probes.h"
 #include "ambient_cube.h"
 #include "restir_vulkan.h"
+#include "vrad_restir.h"
 #include "bsplib.h"
 #include "tier1/utlhashtable.h"
 #include <float.h>
@@ -492,6 +493,8 @@ bool ProjectCoefficients( ProbeBuild &b, int begin )
 			for ( int k = 0; k < 9; ++k )
 				for ( int c = 0; c < 3; ++c )
 					b.sh[valid[first + i]].e[k][c] = results[i].coeff[k][c];
+		// Each ProjectProbes dispatch has a local counter. Report across all chunks of the base grid.
+		if ( !begin ) ReSTIR_EditorProgress( LightBake::Probes, first + queries.Count(), valid.Count() );
 	}
 	return true;
 }
@@ -1164,11 +1167,13 @@ bool ReSTIR_BuildAmbientProbeGrid( const ReSTIROptions &options, const ReSTIRSce
 		return false;
 	if ( !Refine( b ) )
 		return false;
+	ReSTIR_EditorProgress( LightBake::Filter );
 	DeringProbes( b );
 	DilateProbes( b );
 	b.probeIds.Purge();
 	if ( !Stitch( b ) )
 		return false;
+	ReSTIR_EditorProgress( LightBake::Filter, 1, 2 );
 	if ( !FillGrid( b, out ) )
 	{
 		out.Purge();

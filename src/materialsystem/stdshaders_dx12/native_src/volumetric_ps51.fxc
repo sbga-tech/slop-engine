@@ -6,12 +6,11 @@
 // Each light segment [a, b] takes N = cVolumeControl.x samples at t = a + ( i + j ) * ( b - a ) / N.
 // Every step has its own IGN offset; w rotates the sequence over 64 frames for
 // every AA mode, including AA off.
-// ShadowMap_StandardLightRadiance (range/fade/cone/lightstyle; never scaled by the realtime weight) times the
-// Henyey-Greenstein phase, density * strength * ds. Shadowing: a chart published for this view (positive realtime
-// weight, not UNSHADOWED, chart.valid) gives lerp( 1, PCF, realtimeWeight ) so the ramp fades the shadow in; a light
-// without one is marched unshadowed (visibility 1). Projected lights without a depth slot are unshadowed too. With
-// valid cascades the sun march ends where the cascades fade out; a sample no cascade holds falls back to the static
-// chart, and a view without cascades marches the static chart alone.
+// Radiance (range/fade/cone/lightstyle) times the Henyey-Greenstein phase, density * strength * ds.
+// Local lights use cached static visibility and fade in their moving-caster charts by residency weight.
+// Projected lights without a depth slot are unshadowed. The sun march ends where valid cascades fade out;
+// a sample no cascade holds falls back to the static chart.
+//
 // DYNAMIC: "MSAA" "0..1"
 // DYNAMIC: "QUARTER" "0..1"
 #define DX12_SHADOWMAPS 1
@@ -240,6 +239,7 @@ PS_OUTPUT main( PS_INPUT i )
 	float localScatter = cVolumeMedium.x * cVolumeMedium.y;
 	float beamScatter = cVolumeBeamMedium.x * cVolumeBeamMedium.y;
 	float localLimit = min( opaqueDistance, cVolumeMedium.w );
+	const bool editorPreview = ShadowMap_EditorPreview();
 	[branch] if ( ( localScatter > 0.0 || beamScatter > 0.0 ) && localLimit > 0.0 )
 	{
 		const uint tilesX = cShadowView1.x, tilesY = cShadowView1.y;
@@ -308,25 +308,34 @@ PS_OUTPUT main( PS_INPUT i )
 							delta += scattered * ( localScatter * ds );
 							continue;
 						}
+						const uint staticSlot = PBR_LightStaticSlot( light.slots );
+						const uint overlaySlot = PBR_LightOverlaySlot( light.slots );
+						float overlayWeight = 0.0;
+						float2 workTexel = 0.0;
+						[branch] if ( overlaySlot != PBR_LIGHT_SLOT_NONE )
+						{
+							overlayWeight = saturate( g_LightShadowSlots[overlaySlot].depthPlaneWeight.w );
+							uint width, height;
+							g_PbrWorkPage.GetDimensions( width, height );
+							workTexel = rcp( float2( width, height ) );
+						}
 						[loop] for ( uint k = 0; k < steps; ++k )
 						{
 							float sampleJitter = Volume_Noise( float2( texel ) + stepNoiseStride * float( k ) + VOLUME_NOISE_FRAME * float( noiseFrame ) );
 							float3 P = eye + D * ( a + ( float( k ) + sampleJitter ) * ds );
-							float3 offset = light.originRadius.xyz - P;
-							float distanceSquared = dot( offset, offset );
-							if ( distanceSquared <= 0.0 ) continue;
-							float3 L = offset * rsqrt( distanceSquared );
+							float3 offset;
+							float distanceSquared;
+							if ( !PBR_LightInRange( light.originRadius, P, offset, distanceSquared ) ) continue;
+							float3 L = PBR_LightDirection( light.axisOuter, offset, distanceSquared );
 							float coneDot;
 							if ( !PBR_LightInCone( light.axisOuter, L, coneDot ) ) continue;
-							float3 radiance = PBR_LightRadiance( light, distanceSquared, coneDot );
+							float3 radiance = PBR_LightRadiance( light, distanceSquared, coneDot, editorPreview );
 							if ( !any( radiance != 0.0 ) ) continue;
-							// One comparison of the cached static chart; the volume has no receiver plane for the
-							// top-N work chart of a moving overlay light.
+							const uint face = PBR_LightSlotFace( light.slots, P - light.originRadius.xyz );
 							float visibility = 1.0;
-							const uint staticSlot = PBR_LightStaticSlot( light.slots );
 							[branch] if ( staticSlot != PBR_LIGHT_SLOT_NONE )
 							{
-								const uint slot = staticSlot + PBR_LightSlotFace( light.slots, P - light.originRadius.xyz );
+								const uint slot = staticSlot + face;
 								float3 texelDepth;
 								[branch] if ( PBR_ShadowSlotProject( slot, P, texelDepth ) )
 								{
@@ -334,6 +343,19 @@ PS_OUTPUT main( PS_INPUT i )
 									g_PbrStaticAtlas.GetDimensions( width, height );
 									visibility = g_PbrStaticAtlas.SampleCmpLevelZero( g_ShadowCmpSampler,
 										texelDepth.xy / float2( width, height ), texelDepth.z );
+								}
+							}
+							if ( visibility <= 0.0 ) continue;
+							// The volume receiver has no plane normal, but can compare directly against the
+							// complete work depth using the same slot and fade as surface receivers.
+							[branch] if ( overlayWeight > 0.0 )
+							{
+								float3 texelDepth;
+								[branch] if ( PBR_ShadowSlotProject( overlaySlot + face, P, texelDepth ) )
+								{
+									float workVisibility = g_PbrWorkPage.SampleCmpLevelZero( g_ShadowCmpSampler,
+										texelDepth.xy * workTexel, texelDepth.z );
+									visibility = lerp( visibility, min( visibility, workVisibility ), overlayWeight );
 								}
 							}
 							if ( visibility <= 0.0 ) continue;

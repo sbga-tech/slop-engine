@@ -53,7 +53,7 @@ struct HlightNativeAtlas
 // from those worldlights rather than from the BSP's VHVs, which still contain the selected lights.
 struct HlightSidecarPatch
 {
-	uint32 worldlightsCRC32 = 0;            // CRC of LUMP_WORLDLIGHTS_HDR as loaded; any other bytes are left alone
+	uint32 worldlightsCRC32 = 0;            // CRC of the effective worldlight lump, before any handoff
 	std::vector<uint32> removedWorldlights; // sorted record indices
 };
 
@@ -70,13 +70,16 @@ public:
 	// Main thread, from the native lump loader, for LUMP_MAP_FLAGS and LUMP_WORLDLIGHTS_HDR of the loading map. Fills
 	// the patch and returns true only when the map has a valid .light; may read and cache that file's manifest.
 	virtual bool SidecarLumpPatch( const char *mapName, HlightSidecarPatch &out ) = 0;
-	// Called after face construction, before initial native lightmap builds. Return true
-	// only when an enhanced asset needs dynamic capture. An ordinary map returns false.
+	// Retain the live domain even for ordinary maps so a preview can adopt it later. The return value only
+	// requests initial dynamic capture.
 	virtual bool OnNativeDomain( std::shared_ptr<const HlightNativeDomain> domain ) = 0;
 	// Main thread, inside the native transaction after OnNativeDomain and before the original R_LevelInit builds world
 	// meshes from material vertex formats. Materials cached for this load were snapshotted before the domain existed.
 	virtual void OnNativeLevelInit( IMaterialSystem *materials ) = 0;
 	virtual void OnNativeAtlas( std::shared_ptr<const HlightNativeAtlas> atlas ) = 0;
+	// Stage and commit a preview against the already live world. Failure has no effect on the current lighting.
+	virtual bool ReloadLighting( std::shared_ptr<const HlightNativeAtlas> atlas, HlightSidecarPatch &patch,
+	    char *error, int errorBytes ) = 0;
 	// planeMask selects actual executed native planes. Each non-null span is packed RGB,
 	// width*height triples, valid only during this call. mask==0 publishes whole-face zero.
 	virtual void OnNativeDynamic( uint64 mapGeneration, uint32 faceOrdinal, uint32 planeMask,

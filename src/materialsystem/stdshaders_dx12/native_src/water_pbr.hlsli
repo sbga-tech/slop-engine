@@ -144,6 +144,7 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 	// Water is drawn after the opaque pass: the screen-space contact masks at its pixels were traced for the
 	// underwater scene behind it, and printed that geometry's contact shadows onto the surface.
 	hls.noScreenMasks = 1;
+	const bool editorPreview = ShadowMap_EditorPreview();
 
 	float4 normal = WaterNormal( i );
 	float3 N = normalize( normal.x * dx12In.highresTangentS + normal.y * dx12In.highresTangentT + normal.z * up );
@@ -157,7 +158,8 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 
 #if CHEAP
 	// Cubemap water (no reflection/refraction targets): the envmap stands in for the reflected scene.
-	float3 reflection = Envmap_SampleLegacy( EnvmapSampler.tex, EnvmapSampler.smp, reflect( -V, N ) ).rgb;
+	float3 reflection = editorPreview ? 0.0 :
+		Envmap_SampleLegacy( EnvmapSampler.tex, EnvmapSampler.smp, reflect( -V, N ) ).rgb;
 	float3 fogColor = g_WaterFogColor.rgb;
 #if HDRENABLED
 	fogColor = pow( fogColor, 2.2f );
@@ -198,7 +200,13 @@ float4 WaterPBR_Main( DX12_PS_INPUT dx12In )
 #if LIGHTMAPWATERFOG
 	// The volume's in-scattered light follows the lightmap wherever the body is visible.
 	if ( debug != MATERIAL_DEBUG_UNLIT )
-		fogColor *= LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap ).rgb * LIGHT_MAP_SCALE * LINEAR_LIGHT_SCALE;
+	{
+		if ( editorPreview )
+			fogColor *= ShadowMap_GatherDirect( hls, ShadowMap_ShadeLambert( facing ) ).diffuse * LINEAR_LIGHT_SCALE;
+		else
+			fogColor *= LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap ).rgb *
+				LIGHT_MAP_SCALE * LINEAR_LIGHT_SCALE;
+	}
 #endif
 	// What the surface transmits toward the eye: without a refraction target, the opaque water body.
 	float3 transmitted = fogColor;

@@ -78,6 +78,12 @@ struct BuildScope
 	const float *planes[4] = {};
 };
 
+struct DynamicScratch
+{
+	std::vector<float> beforeRGB, finalRGB;
+	uint32 luxels = 0;
+};
+
 struct State
 {
 	IMaterialSystem *materials = nullptr;
@@ -90,14 +96,14 @@ struct State
 	std::array<hlight::LumpIdentity, HEADER_LUMPS> identities = {};
 	std::array<bool, HEADER_LUMPS> identityPresent = {};
 	HlightSidecarPatch sidecarPatch;
+	bool reloaded = false;
 	std::shared_ptr<const HlightNativeDomain> domain;
 	std::shared_ptr<HlightNativeDomain> pendingDomain;
 	std::shared_ptr<const HlightNativeAtlas> atlas;
 	std::vector<PreservedFragment> overlays;
 	std::vector<NativeOverlay> rebuildBefore;
 	bool rebuildCaptured = false;
-	std::vector<float> beforeRGB, finalRGB;
-	uint32 scratchLuxels = 0;
+	DynamicScratch dynamic;
 	uint64 nextMapGeneration = 1, nextLayoutGeneration = 1;
 	uint64 releasedLayoutGeneration = 0;
 	bool awaitingRestore = false;
@@ -167,9 +173,11 @@ void Retire()
 	g.rebuildCaptured = false;
 	g.rebuildBefore.clear();
 	g.overlays.clear();
+	g.reloaded = false;
+	g.dynamic = {};
 }
 
-bool PrepareDynamicStorage( const HlightNativeDomain &domain )
+bool PrepareDynamicStorage( const HlightNativeDomain &domain, DynamicScratch &scratch )
 {
 	uint32 maximum = 0;
 	for ( const auto &face : domain.faces )
@@ -181,9 +189,9 @@ bool PrepareDynamicStorage( const HlightNativeDomain &domain )
 			return false;
 		maximum = std::max( maximum, static_cast<uint32>( count ) );
 	}
-	g.beforeRGB.resize( size_t( maximum ) * 4 * kPackedStride );
-	g.finalRGB.resize( size_t( maximum ) * 4 * kPackedStride );
-	g.scratchLuxels = maximum;
+	scratch.beforeRGB.resize( size_t( maximum ) * 4 * kPackedStride );
+	scratch.finalRGB.resize( size_t( maximum ) * 4 * kPackedStride );
+	scratch.luxels = maximum;
 	return true;
 }
 
@@ -223,7 +231,7 @@ bool SnapshotAtlas( const HlightNativeAtlasView &view, std::shared_ptr<HlightNat
 	const int count = static_cast<int>( atlas->pages.size() );
 	if ( !g.nextLayoutGeneration )
 		return false;
-	atlas->layoutGeneration = g.nextLayoutGeneration++;
+	atlas->layoutGeneration = g.nextLayoutGeneration;
 	atlas->placements.resize( faces );
 	for ( size_t i = 0; i < faces; ++i )
 	{
@@ -350,10 +358,9 @@ bool CheckBrushOverlayProjection( const HlightOverlayFragment &fragment, const H
 	return true;
 }
 
-// Keeps a fragment's projected vertices inside its parent lightmap and records where they sit inside it. Writes the
-// corrected coordinate both into the copy and into the native vertex the engine submitted.
-bool WriteLocal( const HlightNativeAtlas &atlas, const HlightOverlayFragment &fragment, NativeOverlay &source,
-    HlightOverlayVertex *native, PreservedFragment &saved, size_t &corrected )
+// Stage the clamped coordinate and face-local placement without touching the engine's overlay vertices.
+bool StageLocal( const HlightNativeAtlas &atlas, const HlightOverlayFragment &fragment, const NativeOverlay &source,
+    PreservedFragment &saved, size_t &corrected )
 {
 	const auto &place = atlas.placements[fragment.face];
 	const auto &face = atlas.domain->faces[fragment.face];
@@ -389,8 +396,6 @@ bool WriteLocal( const HlightNativeAtlas &atlas, const HlightOverlayFragment &fr
 				const double first = place.origin[a] + 0.5;
 				pixel[a] = std::clamp( pixel[a], first, first + face.extents[a] );
 				const float uv = static_cast<float>( pixel[a] / ( a ? page->height : page->width ) );
-				native[v].lightCoord[a] = uv;
-				source.vertices[v].lightCoord[a] = uv;
 				std::memcpy( &vertex.currentUV[a], &uv, sizeof( uv ) );
 				++corrected;
 			}
@@ -401,27 +406,46 @@ bool WriteLocal( const HlightNativeAtlas &atlas, const HlightOverlayFragment &fr
 	return true;
 }
 
-bool PreserveInitialOverlays( const HlightNativeAtlas &atlas, HlightOverlayFragment *fragments, uint32 count )
+bool StageInitialOverlays( const HlightNativeAtlas &atlas, const HlightOverlayFragment *fragments, uint32 count,
+    std::vector<PreservedFragment> &saved, std::vector<NativeOverlay> &current, size_t &corrected )
 {
-	std::vector<NativeOverlay> current;
 	if ( !SnapshotNative( fragments, count, current ) )
 		return false;
-	std::vector<PreservedFragment> saved;
 	saved.reserve( current.size() );
-	size_t corrected = 0;
 	for ( auto &fragment : current )
 	{
 		PreservedFragment preserved;
-		if ( !WriteLocal( atlas, fragments[fragment.index], fragment, fragments[fragment.index].vertices,
-		        preserved, corrected ) )
+		if ( !StageLocal( atlas, fragments[fragment.index], fragment, preserved, corrected ) )
 			return false;
 		saved.push_back( std::move( preserved ) );
+	}
+	return true;
+}
+
+void CommitInitialOverlays( HlightOverlayFragment *fragments, std::vector<PreservedFragment> &saved,
+    const std::vector<NativeOverlay> &current, size_t corrected )
+{
+	for ( size_t i = 0; i < current.size(); ++i )
+	{
+		auto *vertices = fragments[current[i].index].vertices;
+		for ( size_t v = 0; v < saved[i].vertices.size(); ++v )
+			std::memcpy( vertices[v].lightCoord, saved[i].vertices[v].currentUV, sizeof( vertices[v].lightCoord ) );
 	}
 	// A transaction keeps native spans stable between validation and commit.
 	if ( corrected )
 		Msg( "High-resolution lightmaps: kept %zu projected overlay vertices inside their parent lightmaps\n",
 		    corrected );
 	g.overlays.swap( saved );
+}
+
+bool PreserveInitialOverlays( const HlightNativeAtlas &atlas, HlightOverlayFragment *fragments, uint32 count )
+{
+	std::vector<PreservedFragment> saved;
+	std::vector<NativeOverlay> current;
+	size_t corrected = 0;
+	if ( !StageInitialOverlays( atlas, fragments, count, saved, current, corrected ) )
+		return false;
+	CommitInitialOverlays( fragments, saved, current, corrected );
 	return true;
 }
 
@@ -503,6 +527,27 @@ bool RestoreOverlays( const HlightNativeAtlas &oldAtlas, const HlightNativeAtlas
 	return true;
 }
 
+bool SameAtlasLayout( const HlightNativeAtlas &a, const HlightNativeAtlas &b )
+{
+	if ( a.placements.size() != b.placements.size() || a.pages.size() != b.pages.size() ||
+	    a.models.size() != b.models.size() )
+		return false;
+	for ( size_t i = 0; i < a.placements.size(); ++i )
+	{
+		const auto &x = a.placements[i], &y = b.placements[i];
+		if ( x.page != y.page || x.origin[0] != y.origin[0] || x.origin[1] != y.origin[1] ||
+		    x.planeCount != y.planeCount )
+			return false;
+	}
+	for ( size_t i = 0; i < a.pages.size(); ++i )
+		if ( a.pages[i].width != b.pages[i].width || a.pages[i].height != b.pages[i].height )
+			return false;
+	for ( size_t i = 0; i < a.models.size(); ++i )
+		if ( a.models[i].firstFace != b.models[i].firstFace || a.models[i].faceCount != b.models[i].faceCount )
+			return false;
+	return true;
+}
+
 bool PublishAtlas( HlightAtlasPass pass, const HlightNativeAtlasView &view, HlightOverlayFragment *fragments,
     uint32 count )
 {
@@ -529,23 +574,12 @@ bool PublishAtlas( HlightAtlasPass pass, const HlightNativeAtlasView &view, Hlig
 		break;
 	case HLIGHT_ATLAS_RESOURCE_RESTORE:
 		// A resource-only pass may replace handles, not secretly repack rectangles.
-		if ( !g.atlas || atlas->placements.size() != g.atlas->placements.size() ||
-		    atlas->pages.size() != g.atlas->pages.size() )
+		if ( !g.atlas || !SameAtlasLayout( *g.atlas, *atlas ) )
 			return false;
-		for ( size_t i = 0; i < atlas->placements.size(); ++i )
-		{
-			const auto &a = atlas->placements[i], &b = g.atlas->placements[i];
-			if ( a.page != b.page || a.origin[0] != b.origin[0] || a.origin[1] != b.origin[1] ||
-			    a.planeCount != b.planeCount )
-				return false;
-		}
-		for ( size_t i = 0; i < atlas->pages.size(); ++i )
-			if ( atlas->pages[i].width != g.atlas->pages[i].width ||
-			    atlas->pages[i].height != g.atlas->pages[i].height )
-				return false;
 		break;
 	}
 	g.atlas = atlas;
+	++g.nextLayoutGeneration;
 	g.rebuildCaptured = false;
 	g.rebuildBefore.clear();
 	g.awaitingRestore = false;
@@ -563,7 +597,7 @@ void CopyPlanes( std::vector<float> &destination, const BuildScope &scope )
 		const float *source = scope.planes[plane];
 		if ( !source )
 			continue;
-		float *target = destination.data() + size_t( plane ) * g.scratchLuxels * kPackedStride;
+		float *target = destination.data() + size_t( plane ) * g.dynamic.luxels * kPackedStride;
 		for ( size_t i = 0; i < count; ++i )
 		{
 			target[i * kPackedStride] = source[i * 4];
@@ -598,7 +632,7 @@ bool BridgeBeginDynamicFace( uint32 faceOrdinal, uint32 planeMask, const float *
 		const auto &face = g.domain->faces[faceOrdinal];
 		scope->width = face.extents[0] + 1;
 		scope->height = face.extents[1] + 1;
-		scope->valid = scope->width && scope->height && uint64( scope->width ) * scope->height <= g.scratchLuxels;
+		scope->valid = scope->width && scope->height && uint64( scope->width ) * scope->height <= g.dynamic.luxels;
 	}
 	if ( !scope->valid )
 	{
@@ -622,7 +656,7 @@ void BridgeDynamicLightApplied( uint32 parentFace )
 	}
 	if ( !t_Build->executed )
 	{
-		CopyPlanes( g.beforeRGB, *t_Build );
+		CopyPlanes( g.dynamic.beforeRGB, *t_Build );
 		t_Build->executed = true;
 	}
 }
@@ -633,7 +667,7 @@ void BridgeEndDynamicFace()
 	const bool valid = t_Build && t_Build->valid;
 	const bool executed = valid && scope.executed;
 	if ( executed )
-		CopyPlanes( g.finalRGB, scope );
+		CopyPlanes( g.dynamic.finalRGB, scope );
 	t_Build = nullptr;
 	g.buildBusy.clear( std::memory_order_release );
 	if ( !valid || !g.capture.load( std::memory_order_acquire ) )
@@ -646,8 +680,9 @@ void BridgeEndDynamicFace()
 		{
 			if ( !( scope.mask & ( 1u << plane ) ) )
 				continue;
-			float *last = g.finalRGB.data() + size_t( plane ) * g.scratchLuxels * kPackedStride;
-			const float *before = g.beforeRGB.data() + size_t( plane ) * g.scratchLuxels * kPackedStride;
+			const size_t start = size_t( plane ) * g.dynamic.luxels * kPackedStride;
+			float *last = g.dynamic.finalRGB.data() + start;
+			const float *before = g.dynamic.beforeRGB.data() + start;
 			for ( size_t i = 0; i < count; ++i )
 				last[i] -= before[i];
 			out[plane] = last;
@@ -659,6 +694,60 @@ void BridgeEndDynamicFace()
 		        scope.width, scope.height, out );
 		    return true;
 	    } );
+}
+
+bool ReloadAtlas( const HlightNativeAtlasView &view, HlightOverlayFragment *fragments, uint32 count,
+    char *error, int errorBytes )
+{
+	const auto fail = [&]( const char *reason )
+	{
+		if ( error && errorBytes > 0 )
+			V_strncpy( error, reason, errorBytes );
+		return false;
+	};
+	if ( ( fragments == nullptr ) != ( count == 0 ) )
+		return fail( "High-resolution lightmaps: missing live overlay fragments" );
+	std::shared_ptr<HlightNativeAtlas> atlas;
+	if ( !SnapshotAtlas( view, atlas ) )
+		return fail( "High-resolution lightmaps: invalid live native atlas" );
+	std::vector<PreservedFragment> saved;
+	std::vector<NativeOverlay> current;
+	size_t corrected = 0;
+	const bool adopting = !g.atlas;
+	if ( adopting )
+	{
+		if ( !StageInitialOverlays( *atlas, fragments, count, saved, current, corrected ) )
+			return fail( "High-resolution lightmaps: invalid live overlay lightmap coordinates" );
+	}
+	else if ( !SameAtlasLayout( *g.atlas, *atlas ) || !SnapshotNative( fragments, count, current ) ||
+	    !CheckPreservedInput( current ) )
+		return fail( "High-resolution lightmaps: live atlas or overlay identity changed" );
+
+	DynamicScratch dynamic;
+	const bool needsScratch = !g.capture.load( std::memory_order_acquire );
+	if ( needsScratch && !PrepareDynamicStorage( *g.domain, dynamic ) )
+		return fail( "High-resolution lightmaps: native dynamic sample bounds mismatch" );
+	HlightSidecarPatch patch;
+	if ( !g.sink->ReloadLighting( atlas, patch, error, errorBytes ) )
+		return false;
+
+	if ( adopting )
+		CommitInitialOverlays( fragments, saved, current, corrected );
+	g.atlas = std::move( atlas );
+	++g.nextLayoutGeneration;
+	if ( needsScratch )
+		g.dynamic = std::move( dynamic );
+	g.sidecarPatch = std::move( patch );
+	g.reloaded = true;
+	g.capture.store( true, std::memory_order_release );
+	return true;
+}
+
+bool HasReloadedPatch( const char *mapName )
+{
+	char requested[260], loaded[260];
+	return g.reloaded && g.domain && hlight::SidecarPath( mapName, requested, sizeof( requested ) ) &&
+	    hlight::SidecarPath( g.domain->mapName, loaded, sizeof( loaded ) ) && !V_stricmp( requested, loaded );
 }
 } // namespace
 
@@ -693,7 +782,17 @@ public:
 		if ( removed )
 			*removed = nullptr;
 		removedCount = 0;
-		if ( !Ready() || !mapName || !g.identityPresent[LUMP_WORLDLIGHTS_HDR] )
+		if ( !Ready() || !mapName )
+			return false;
+		if ( HasReloadedPatch( mapName ) )
+		{
+			worldlightsCRC32 = g.sidecarPatch.worldlightsCRC32;
+			if ( removed )
+				*removed = g.sidecarPatch.removedWorldlights.data();
+			removedCount = static_cast<uint32>( g.sidecarPatch.removedWorldlights.size() );
+			return true;
+		}
+		if ( !g.identityPresent[LUMP_WORLDLIGHTS_HDR] )
 			return false;
 		HlightSidecarPatch patch;
 		if ( !g.sink->SidecarLumpPatch( mapName, patch ) )
@@ -716,6 +815,8 @@ public:
 	{
 		if ( !Ready() || !mapName )
 			return false;
+		if ( HasReloadedPatch( mapName ) )
+			return true;
 		HlightSidecarPatch patch;
 		return g.sink->SidecarLumpPatch( mapName, patch );
 	}
@@ -786,7 +887,7 @@ public:
 				// The sink admits the domain; a false answer keeps the map on its own lighting.
 				const bool enhanced = g.sink->OnNativeDomain( domain );
 				g.capture.store( enhanced, std::memory_order_release );
-				if ( enhanced && !PrepareDynamicStorage( *domain ) )
+				if ( enhanced && !PrepareDynamicStorage( *domain, g.dynamic ) )
 					Failure( "High-resolution lightmaps: native sample bounds mismatch" );
 			}
 		}
@@ -878,6 +979,30 @@ public:
 		g.loadAnnounced = false;
 		EndTransaction();
 	}
+
+	bool ReloadLighting( const HlightNativeAtlasView &atlas, HlightOverlayFragment *fragments, uint32 fragmentCount,
+	    char *error, int errorBytes ) override
+	{
+		if ( !Ready() || !ThreadInMainThread() || !g.domain || g.awaitingRestore )
+		{
+			if ( error && errorBytes > 0 )
+				V_strncpy( error, "High-resolution lightmaps: no stable live native atlas to reload", errorBytes );
+			return false;
+		}
+		BeginTransaction();
+		bool ok = false;
+		try
+		{
+			ok = ReloadAtlas( atlas, fragments, fragmentCount, error, errorBytes );
+		}
+		catch ( const std::bad_alloc & )
+		{
+			if ( error && errorBytes > 0 )
+				V_strncpy( error, "High-resolution lightmaps: insufficient live metadata memory", errorBytes );
+		}
+		EndTransaction();
+		return ok;
+	}
 };
 
 CHlightMaterialSystemDX12 g_HlightMaterialSystem;
@@ -924,9 +1049,6 @@ void Shutdown()
 	g.sidecarPatch = {};
 	g.observedMap[0] = 0;
 	g.loadAnnounced = false;
-	g.beforeRGB.clear();
-	g.finalRGB.clear();
-	g.scratchLuxels = 0;
 	V_strncpy( g.compatibility, "High-resolution lightmaps: native bridge is shut down", sizeof( g.compatibility ) );
 }
 

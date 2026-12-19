@@ -147,6 +147,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "framegen_dx12.h"
 #include "shadowmaps_dx12.h"
+#include "deferred/light_editor.h"
 
 #include "tier0/memdbgon.h"
 
@@ -3097,6 +3098,7 @@ void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 	case FRAME_START:
 		{
 			ShadowMapsDX12_OnDeviceReset();
+			LightEditor::UpdateBake();
 			ShadowMapsDX12_CommitPbrOverride();
 			// Mark the frame as open for client fx additions
 			SetFXCreationAllowed( true );

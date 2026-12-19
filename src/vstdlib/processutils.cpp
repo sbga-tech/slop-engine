@@ -422,6 +422,7 @@ void CProcess::Release()
 	CloseHandle( info.m_hChildStdoutRd );
 	CloseHandle( info.m_hChildStdoutWr );
 
+	CloseHandle( info.m_hProcess );
 	m_pProcessUtils->OnProcessDelete( this );
 	delete this;
 }
@@ -559,6 +560,7 @@ CProcess *CProcessUtils::CreateProcess( ProcessInfo_t &info, int fFlags, const c
 	PROCESS_INFORMATION pi;
 	if ( ::CreateProcess( NULL, info.m_CommandLine.Get(), NULL, NULL, TRUE, dwCreateProcessFlags, NULL, pWorkingDir, &si, &pi ) )
 	{
+		CloseHandle( pi.hThread );
 		info.m_hProcess = pi.hProcess;
 
 		CProcess *pProcess = new CProcess( this, info );
@@ -583,6 +585,7 @@ IProcess* CProcessUtils::StartProcess( const char *pCommandLine, int fFlags, con
 	Assert( m_bInitialized );
 
 	ProcessInfo_t info;
+	info.m_fFlags = fFlags;
 	info.m_CommandLine = pCommandLine;
 
 	if ( !(fFlags & STARTPROCESS_CONNECTSTDPIPES) )

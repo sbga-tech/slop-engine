@@ -17,6 +17,7 @@
 #include "materialsystem/ivballoctracker.h"
 #include "modelloader.h"
 #include "lightcache.h"
+#include "hlight_engine.h"
 #include "studio_internal.h"
 #include "cdll_engine_int.h"
 #include "vphysics_interface.h"
@@ -790,6 +791,7 @@ public:
 	// Handlers for alt-tab
 	virtual void ReleaseAllStaticPropColorData( void );
 	virtual void RestoreAllStaticPropColorData( void );
+	void InvalidateWorldLighting( bool bakedPropModeChanged, bool propStreamsChanged );
 
 	// Extended version of drawmodel
 	virtual bool DrawModelSetup( IMatRenderContext *pRenderContext, ModelRenderInfo_t &pInfo, DrawModelState_t *pState, matrix3x4_t **ppBoneToWorldOut );
@@ -831,6 +833,7 @@ public:
 		CColorMeshData		*m_pColorMeshData;
 		int					m_StaticPropIndex;
 		int					m_nMeshes;
+		int					m_nLightingComponents;
 		unsigned int		m_nRootLOD;
 		char				m_szFilename[MAX_PATH];
 	};
@@ -4380,11 +4383,10 @@ void CModelRender::StaticPropColorMeshCallback( void *pContext, const void *pDat
 	}
 
 	int meshID;
-	int numLightingComponents;
-	numLightingComponents = r_staticlight_streams.GetInt();
 
 	for ( meshID = startMesh; meshID<pVhvHdr->m_nMeshes; meshID++ )
 	{
+		const int numLightingComponents = pStaticPropContext->m_nLightingComponents;
 		int numVertexes = pVhvHdr->pMesh( meshID )->m_nVertexes;
 		if ( numVertexes != pStaticPropContext->m_pColorMeshData->m_pMeshInfos[meshID-startMesh].m_nNumVerts )
 		{
@@ -4608,6 +4610,7 @@ bool CModelRender::LoadStaticPropColorData( IHandleEntity *pProp, DataCacheHandl
 	staticPropAsyncContext_t *pContext = new staticPropAsyncContext_t;
 	pContext->m_nRootLOD = pStudioHWData->m_RootLOD;
 	pContext->m_nMeshes = pColorMeshData->m_nMeshes;
+	pContext->m_nLightingComponents = r_staticlight_streams.GetInt();
 	pContext->m_ColorMeshHandle = colorMeshHandle;
 	pContext->m_pColorMeshData = pColorMeshData;
 	pContext->m_StaticPropIndex = StaticPropMgr()->GetStaticPropIndex( pProp );
@@ -4999,6 +5002,52 @@ void RestoreAllStaticPropColorData( void )
 {
 	s_ModelRender.RestoreAllStaticPropColorData();
 }
+
+#ifndef DEDICATED
+void CModelRender::InvalidateWorldLighting( bool bakedPropModeChanged, bool propStreamsChanged )
+{
+	FOR_EACH_LL( m_ModelInstances, handle )
+	{
+		ModelInstance_t &instance = m_ModelInstances[handle];
+		// A cached light pointer can now name a different light. Do not interpolate across the swap.
+		instance.m_pLightingState->m_flLightingTime = CURRENT_LIGHTING_UNINITIALIZED;
+		if ( !instance.m_LightCacheHandle )
+			continue;
+
+		if ( r_decalstaticprops.GetBool() )
+			instance.m_pLightingState->m_AmbientLightingState =
+			    *LightcacheGetStatic( instance.m_LightCacheHandle, nullptr, LIGHTCACHEFLAGS_STATIC );
+
+		CColorMeshData *pColorMesh = CacheGet( instance.m_ColorMeshHandle );
+		if ( pColorMesh )
+		{
+			if ( propStreamsChanged || bakedPropModeChanged )
+			{
+				// A pending VHV callback holds the old color mesh locked and may still write it.
+				if ( pColorMesh->m_hAsyncControl )
+					g_pFileSystem->AsyncFinish( pColorMesh->m_hAsyncControl, true );
+				DestroyStaticPropColorData( handle );
+			}
+			else if ( !g_bLoadedMapHasBakedPropLighting )
+			{
+				pColorMesh->m_bColorMeshValid = false;
+				pColorMesh->m_bNeedsRetry = true;
+			}
+		}
+		if ( bakedPropModeChanged )
+		{
+			instance.m_nFlags &= ~( MODEL_INSTANCE_HAS_DISKCOMPILED_COLOR | MODEL_INSTANCE_DISKCOMPILED_COLOR_BAD );
+			if ( g_bLoadedMapHasBakedPropLighting )
+				ValidateStaticPropColorData( handle );
+		}
+	}
+}
+
+void hlight_engine::InvalidateStudioWorldLighting( bool bakedPropModeChanged, bool propStreamsChanged )
+{
+	s_ModelRender.InvalidateWorldLighting( bakedPropModeChanged, propStreamsChanged );
+}
+#endif
 
 
 //-----------------------------------------------------------------------------

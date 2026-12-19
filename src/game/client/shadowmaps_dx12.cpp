@@ -15,6 +15,10 @@
 #include "iclientshadowmgr.h"
 #include "light_cull_dx12.h"
 #include "deferred/deferred_lights.h"
+#include "deferred/light_editor.h"
+#include "light_overrides.h"
+#include "hlight_runtime_path.h"
+#include "materialsystem/imaterialsystemhlight_dx12.h"
 #include "shaderapi/ishaderapidx12highres.h"
 #include "shaderapi/ishaderapidx12.h"
 #include "shaderapi/ipbrmaterialmode_dx12.h"
@@ -664,6 +668,14 @@ CUtlVector<LocalLight_t> g_Locals;
 CUtlVector<LocalLight_t> g_Dynamic;
 // Client thread: editor updates and the view publication rebuild a single dynamic set.
 CUtlVector<DeferredLight_t> g_EditorLights;
+struct EditorDirectional_t
+{
+	Vector travel, radiance;
+	int id;
+	bool shadow, volumetric;
+};
+CUtlVector<EditorDirectional_t> g_EditorDirectionals;
+int g_EditorSun = -1;
 const ProjectedLightDX12 *g_ProjectedRows = nullptr;
 int g_ProjectedCount = 0;
 // Page owners below this bit index g_Locals. Editor lights use the bit plus a g_Dynamic index.
@@ -699,6 +711,7 @@ bool g_VolumeScope=false;
 int g_Sun = -1;
 uint32 g_SelectionFrame=0xffffffffu, g_FramePromotions=0, g_FrameDemotions=0;
 bool g_FrameShadowsEnabled=true;
+bool g_FrameEditorPreview=false;
 // Failure resolution. A failed receiver view (its CPU build, or the backend's check of its packet) only costs that view
 // its realtime lights: its draws take the backend's neutral packet. Main views failing kViewFailureLimit frames in a row
 // suspend realtime shadows for the map (views stay unshadowed, lit by the selected lights). A map-level failure keeps
@@ -1127,16 +1140,19 @@ int CacheCasterSkyRegion( IClientRenderable *renderable, const Vector &origin )
 	return cached.region;
 }
 
-// §9: reads the optional stored maps/<map>.hspot member of the .light pak (named after the manifest's .hlight) into
-// g_SpotlightBeamBytes; admission validates it against the selected lights. Absent: no baked beam replacement.
-bool ReadSpotlightBeamMember( CShadowBspFile &light, const ShadowMapBspLumpInfo &pak )
+// Both optional members are stored uncompressed. Read the directory once, including for older sidecars.
+bool ReadLightMembers( CShadowBspFile &light, const ShadowMapBspLumpInfo &pak, const char *asset,
+	CUtlVector<uint8> &beams, CUtlVector<uint8> &edits )
 {
-	g_SpotlightBeamBytes.RemoveAll();
+	beams.RemoveAll();
 	if ( !pak.filelen ) return true;
 	char name[sizeof(g_State.manifest.header->assetPath)];
-	V_strncpy(name,g_State.manifest.header->assetPath,sizeof(name));
+	V_strncpy( name, asset, sizeof( name ) );
 	V_StripExtension(name,name,sizeof(name)); V_strncat(name,".hspot",sizeof(name),COPY_ALL_CHARACTERS);
 	const uint32 nameBytes=(uint32)V_strlen(name);
+	char editName[sizeof( name )];
+	V_StripExtension( name, editName, sizeof( editName ) );
+	V_strncat( editName, ".ledit", sizeof( editName ), COPY_ALL_CHARACTERS );
 	ZIP_EndOfCentralDirRecord end={}; bool compatible=true;
 	if ( !hlight::LocatePakDirectory(ReadBspBytes,&light,pak,end,compatible) ) return false;
 	CUtlVector<uint8> directory; directory.SetCount((int)end.centralDirectorySize);
@@ -1150,72 +1166,117 @@ bool ReadSpotlightBeamMember( CShadowBspFile &light, const ShadowMapBspLumpInfo 
 		if ( entry.signature!=PKID(1,2) || entry.diskNumberStart ) return false;
 		const uint32 span=entry.fileNameLength+(compatible ? uint32(entry.extraFieldLength)+entry.fileCommentLength : 0);
 		if ( span>end.centralDirectorySize-cursor ) return false;
-		if ( entry.fileNameLength==nameBytes && !V_strnicmp((const char *)directory.Base()+cursor,name,(int)nameBytes) )
+		const char *member = (const char *)directory.Base() + cursor;
+		const bool isEdit = entry.fileNameLength == nameBytes && !V_strnicmp( member, editName, nameBytes );
+		if ( isEdit || ( entry.fileNameLength == nameBytes && !V_strnicmp( member, name, nameBytes ) ) )
 		{
-			// Stored only, never repeated, small.
-			if ( g_SpotlightBeamBytes.Count() || entry.compressionMethod!=0 || entry.compressedSize!=entry.uncompressedSize ||
-				!entry.uncompressedSize || entry.uncompressedSize>(1u<<20) ) return false;
+			CUtlVector<uint8> &dst = isEdit ? edits : beams;
+			const uint32 limit = isEdit ? LightOverrides::kMaxBytes : ( 1u << 20 );
+			if ( dst.Count() || entry.compressionMethod || entry.compressedSize != entry.uncompressedSize ||
+				!entry.uncompressedSize || entry.uncompressedSize > limit ) return false;
 			const uint64 data=uint64(entry.relativeOffsetOfLocalHeader)+sizeof(ZIP_LocalFileHeader)+entry.fileNameLength+entry.extraFieldLength;
 			if ( data+entry.compressedSize>pak.filelen ) return false;
-			g_SpotlightBeamBytes.SetCount((int)entry.uncompressedSize);
-			if ( !ReadBspBytes(&light,uint32(pak.fileofs+data),entry.uncompressedSize,g_SpotlightBeamBytes.Base()) ) return false;
+			dst.SetCount( entry.uncompressedSize + ( isEdit ? 1 : 0 ) );
+			if ( !ReadBspBytes( &light, uint32( pak.fileofs + data ), entry.uncompressedSize, dst.Base() ) )
+				return false;
+			if ( isEdit )
+			{
+				if ( memchr( dst.Base(), 0, entry.uncompressedSize ) ) return false;
+				dst.Tail() = 0;
+			}
 		}
 		cursor+=span;
 	}
 	return true;
 }
 
-bool ReadMapMetadata( const char *mapName, CUtlVector<char> &bakedEntities, char *error, int errorBytes )
+static bool ReadEntityLump( CShadowBspFile &file, const ShadowMapBspLumpInfo &entities, CUtlVector<char> &data )
 {
+	return (uint64)entities.fileofs + entities.filelen <= file.bytes &&
+		ReadShadowPvsLump( file, entities, INT_MAX, data ) && data.Count() && !data.Tail();
+}
+
+bool ReadMapMetadata( const char *mapName, ShadowMapClientMapState &state, CUtlVector<uint8> &beams,
+	CUtlVector<char> &bakedEntities, KeyValues *overrides, char *error, int errorBytes, const uint32 *draftCRC = nullptr )
+{
+	// The live state must not see Fail() while probing a replacement sidecar.
+	const bool replacing = draftCRC != nullptr;
+	auto reject = [&]( const char *reason )
+	{
+		if ( !replacing ) return Fail( reason, error, errorBytes );
+		V_strncpy( error, reason, errorBytes );
+		return false;
+	};
+	bool preview = false;
 	char name[MAX_PATH],path[MAX_PATH],lightPath[MAX_PATH];
 	V_strncpy(name,mapName && *mapName ? mapName : engine->GetLevelName(),sizeof(name));
 	V_FixSlashes(name,'/'); V_StripExtension(name,name,sizeof(name));
 	if ( !V_strnicmp(name,"maps/",5) ) V_snprintf(path,sizeof(path),"%s.bsp",name);
 	else V_snprintf(path,sizeof(path),"maps/%s.bsp",name);
-	if ( !g_pFullFileSystem || !hlight::SidecarPath(name,lightPath,sizeof(lightPath)) ) return Fail(SHADOWMAP_ERR_INVALID_METADATA,error,errorBytes);
-	// The enhanced lighting of a map is its maps/<name>.light; without one the map runs on its own lighting.
-	g_State.featureMap=g_pFullFileSystem->FileExists(lightPath,"GAME");
-	if ( !g_State.featureMap ) return true;
+	if ( !g_pFullFileSystem || !hlight::RuntimeSidecarPath( g_pFullFileSystem, path,
+			engine->IsClientLocalToActiveServer(), lightPath, sizeof( lightPath ), &preview ) || ( replacing && !preview ) )
+		return reject( SHADOWMAP_ERR_INVALID_METADATA );
+	state.featureMap = g_pFullFileSystem->FileExists( lightPath, "GAME" );
+	if ( !state.featureMap ) return replacing ? reject( "Missing preview" ) : true;
 	CShadowBspFile light(lightPath);
 	ShadowMapBspLumpInfo lightLumps[HEADER_LUMPS];
 	uint32 offset,bytes,version,flags; bool compressed;
 	if ( !ShadowMap_ReadBspDirectory(ReadBspBytes,&light,lightLumps,offset,bytes,version,compressed,flags) || compressed || !bytes ||
-		bytes>hlight::kMaxFileBytes || (uint64)offset+bytes>light.bytes ) return Fail(SHADOWMAP_ERR_INVALID_METADATA ": unreadable .light manifest",error,errorBytes);
+		bytes>hlight::kMaxFileBytes || (uint64)offset+bytes>light.bytes )
+		return reject( SHADOWMAP_ERR_INVALID_METADATA ": unreadable .light manifest" );
 	if ( version!=hlight::kManifestVersion )
-		return Fail(SHADOWMAP_ERR_INVALID_METADATA ": outdated .light; rebake with -restir_shadowmaps",error,errorBytes);
-	g_State.rshdBytes.SetCount(int(bytes));
-	if ( !ReadBspBytes(&light,offset,bytes,g_State.rshdBytes.Base()) ) return Fail(SHADOWMAP_ERR_INVALID_METADATA,error,errorBytes);
+		return reject( SHADOWMAP_ERR_INVALID_METADATA ": outdated .light; rebake with -restir_shadowmaps" );
+	state.rshdBytes.SetCount( int( bytes ) );
+	if ( !ReadBspBytes( &light, offset, bytes, state.rshdBytes.Base() ) ) return reject( SHADOWMAP_ERR_INVALID_METADATA );
 	char reason[256]={0};
-	if ( !hlight::ValidateManifest(g_State.rshdBytes.Base(),bytes,flags,g_State.manifest,reason,sizeof(reason)) )
-		return Fail(reason,error,errorBytes);
-	if ( !ReadSpotlightBeamMember(light,lightLumps[LUMP_PAKFILE]) )
-		return Fail(SHADOWMAP_ERR_INVALID_METADATA ": unreadable .hspot member; rebake with -restir_shadowmaps",error,errorBytes);
+	if ( !hlight::ValidateManifest( state.rshdBytes.Base(), bytes, flags, state.manifest, reason, sizeof( reason ) ) )
+		return reject( reason );
+	CUtlVector<uint8> edits;
+	if ( !ReadLightMembers( light, lightLumps[LUMP_PAKFILE], state.manifest.header->assetPath, beams, edits ) )
+		return reject( SHADOWMAP_ERR_INVALID_METADATA ": unreadable lighting members" );
+	// A concurrent save or a stale child output must not replace the lighting the user is editing.
+	if ( replacing && ( !edits.Count() || CRC32_ProcessSingleBuffer( edits.Base(), edits.Count() - 1 ) != *draftCRC ) )
+		return reject( "Preview does not match the saved edits" );
 	CShadowBspFile file(path);
 	ShadowMapBspLumpInfo lumps[HEADER_LUMPS];
 	uint32 mapOffset,mapBytes,mapVersion,mapFlags; bool mapCompressed;
 	if ( !ShadowMap_ReadBspDirectory(ReadBspBytes,&file,lumps,mapOffset,mapBytes,mapVersion,mapCompressed,mapFlags) )
-		return Fail(SHADOWMAP_ERR_INVALID_METADATA ": unreadable BSP directory",error,errorBytes);
+		return reject( SHADOWMAP_ERR_INVALID_METADATA ": unreadable BSP directory" );
 	int modelIndex=modelinfo->GetModelIndex(path);
 	const model_t *world=modelIndex>=0 ? modelinfo->GetModel(modelIndex) : NULL;
-	if ( !world || modelinfo->GetModelType(world)!=mod_brush ) return Fail(SHADOWMAP_ERR_INVALID_METADATA,error,errorBytes);
-	modelinfo->GetModelBounds(world,g_State.worldMins,g_State.worldMaxs);
-	if ( !ReadCameraPvs(file,lumps) ) return Fail(SHADOWMAP_ERR_INVALID_METADATA ": malformed camera PVS/tree",error,errorBytes);
-	if ( !ReadSunSkyFaces(file,lumps) ) return Fail(SHADOWMAP_ERR_INVALID_METADATA ": malformed sky faces/areas",error,errorBytes);
+	if ( !world || modelinfo->GetModelType( world ) != mod_brush ) return reject( SHADOWMAP_ERR_INVALID_METADATA );
+	modelinfo->GetModelBounds( world, state.worldMins, state.worldMaxs );
+	// Ordinary maps haven't needed caster PVS or sky polygons yet. Reuse them across all later bakes.
+	if ( !replacing || !g_State.runtimeActive )
+	{
+		g_CameraPvs.Clear();
+		g_SunSky.Clear();
+		if ( !ReadCameraPvs( file, lumps ) || !ReadSunSkyFaces( file, lumps ) )
+		{
+			g_CameraPvs.Clear();
+			g_SunSky.Clear();
+			return reject( SHADOWMAP_ERR_INVALID_METADATA ": malformed PVS or sky geometry" );
+		}
+	}
 
 	// The baker indexes the BSP, not the gameplay .lmp files. A numbered override can reorder
 	// entities without moving a single light. Reuse the engine string only on unpatched maps.
 	char firstOverride[MAX_PATH];
 	clientdll->GenerateLumpFileName( path, firstOverride, sizeof( firstOverride ), 0 );
-	if ( g_pFullFileSystem->FileExists( firstOverride ) )
+	if ( edits.Count() || g_pFullFileSystem->FileExists( firstOverride ) )
 	{
-		const ShadowMapBspLumpInfo &entities = lumps[LUMP_ENTITIES];
-		if ( (uint64)entities.fileofs + entities.filelen > file.bytes ||
-			!ReadShadowPvsLump( file, entities, INT_MAX, bakedEntities ) ||
-			!bakedEntities.Count() || bakedEntities.Tail() != '\0' )
+		if ( !ReadEntityLump( file, lumps[LUMP_ENTITIES], bakedEntities ) )
 		{
 			Warning( "Cannot read original entities for %s; disabling authored light shafts\n", path );
 			bakedEntities.SetCount( 1 );
 			bakedEntities[0] = '\0';
+		}
+		if ( edits.Count() )
+		{
+			char crc[9];
+			LightOverrides::Identity( bakedEntities.Base(), bakedEntities.Count(), crc );
+			if ( !LightOverrides::Parse( lightPath, (const char *)edits.Base(), crc, overrides ) )
+				return reject( SHADOWMAP_ERR_INVALID_METADATA ": invalid light overrides" );
 		}
 	}
 	return true;
@@ -1628,6 +1689,7 @@ public:
 	ShadowMapDetailOrientation_t detail;
 	bool hasDetails;
 	bool shadowsEnabled;
+	bool editorPreview;
 	bool projectedShadows;
 	bool staticSunOnly = false;	// Realtime shadows off: the sun samples only its static map (BuildSun).
 	Vector detailMins,detailMaxs;
@@ -1805,18 +1867,24 @@ void UpdateRealtimeSelection( const CViewSetup &setup )
 	g_CameraPvs.UpdateCamera(setup.origin);
 	g_SelectionFrame=(uint32)gpGlobals->framecount;
 	g_FramePromotions=g_FrameDemotions=0;
-	// Realtime shadows need the server's caster transmission and stay off once repeated view failures suspended them.
-	g_FrameShadowsEnabled=ShadowMapsDX12_ShadowsEnabled() && g_TransmitReady && !g_ShadowsSuspended;
-	const float setting=HybridNonnegativeSetting(r_shadowmap_max_realtime_lights.GetString(),4.0f);
-	const int cap=setting==0 ? 0 : setting>=INT_MAX ? INT_MAX : MAX((int)setting,1);
-	const int limit=g_FrameShadowsEnabled ? (cap ? MIN(cap,g_Locals.Count()) : g_Locals.Count()) : 0;
-	const float fadeSeconds=HybridNonnegativeSetting(r_shadowmap_realtime_fade_seconds.GetString(),0.5f);
-	const float realDelta=gpGlobals->absoluteframetime;
-	const float delta=ShadowMap_IsFiniteFloat(realDelta) ? MAX(realDelta,0.0f) : 0;
+	const bool preview=LightEditor::Active();
+	if ( preview && !g_FrameEditorPreview )
+	{
+		// Preview has its own light set: don't spend its atlas budget on the map's previous charts.
+		for ( LocalLight_t &light : g_Locals )
+			light.resident=light.desired=light.shadowRelevant=light.staticWanted=false;
+		ReleaseBakedSlots();
+		if ( !g_Locals.IsEmpty() ) ResetStaticCharts();
+		g_HaveSelectionView=false;
+		g_FreeSlotSeconds.RemoveAll();
+	}
+	g_FrameEditorPreview=preview;
+	// Ordinary maps don't transmit off-PVS casters; preview can still shadow the world and available entities.
+	g_FrameShadowsEnabled=ShadowMapsDX12_ShadowsEnabled() && (g_TransmitReady || preview) && !g_ShadowsSuspended;
 	ShadowCasterVolume_t frustumVolume;
 	const ShadowCasterVolume_t *frustum=SelectionFrustumVolume(setup,frustumVolume) ? &frustumVolume : NULL;
-	g_LightRanks.SetCount(g_Locals.Count());
-	for ( int i=0;i<g_Locals.Count();++i )
+	g_LightRanks.SetCount(preview ? 0 : g_Locals.Count());
+	for ( int i=0;i<g_LightRanks.Count();++i )
 	{
 		LocalLight_t &local=g_Locals[i];
 		// Lights whose influence misses the view are culled outright; of the rest, the ones behind the camera rank
@@ -1846,18 +1914,29 @@ void UpdateRealtimeSelection( const CViewSetup &setup )
 	for ( int i=0;i<g_Dynamic.Count();++i )
 	{
 		LocalLight_t &light=g_Dynamic[i];
-		if ( light.projectedRow >= 0 ) { light.staticWanted = false; continue; }
+		if ( light.projectedRow >= 0 || (preview && !g_FrameShadowsEnabled) )
+		{
+			light.staticWanted=false;
+			continue;
+		}
 		const float styledRadiance=MAX(light.selected.radiance[0],MAX(light.selected.radiance[1],light.selected.radiance[2]))*
-			engine->LightStyleValue(light.selected.style);
+			(preview ? 1.0f : engine->LightStyleValue(light.selected.style));
 		const bool eligible=light.castShadow && LocalReachesView(light,frustum);
 		const float chartRadius=MAX(light.influence.zFar,1.0f);
 		const float diameter=StaticProjectedDiameterPixels(light.world.origin,chartRadius,setup);
-		light.staticWanted=eligible && diameter>=1.0f;
+		light.staticWanted=eligible && diameter>=1.0f && (!preview || styledRadiance>0.0f);
 		light.staticWantedLevel=light.staticWanted ?
 			StaticLevelForPixels((int)MIN(ceilf(light.faceCount==6 ? diameter*0.5f : diameter),(float)kStaticSlotMax)) : 0;
 		light.staticImportance=styledRadiance*MAX(diameter,1.0f)*MAX(diameter,1.0f);
 		light.staticDistanceSquared=( light.world.origin - setup.origin ).LengthSqr();
 	}
+	if ( preview ) return;
+	const float setting=HybridNonnegativeSetting(r_shadowmap_max_realtime_lights.GetString(),4.0f);
+	const int cap=setting==0 ? 0 : setting>=INT_MAX ? INT_MAX : MAX((int)setting,1);
+	const int limit=g_FrameShadowsEnabled ? (cap ? MIN(cap,g_Locals.Count()) : g_Locals.Count()) : 0;
+	const float fadeSeconds=HybridNonnegativeSetting(r_shadowmap_realtime_fade_seconds.GetString(),0.5f);
+	const float realDelta=gpGlobals->absoluteframetime;
+	const float delta=ShadowMap_IsFiniteFloat(realDelta) ? MAX(realDelta,0.0f) : 0;
 	const bool instantSelection=!g_HaveSelectionView || HybridCameraCut(g_LastSelectionOrigin,setup.origin);
 	const int selected=ShadowHybridChoose(g_Locals,g_LightRanks,limit,instantSelection);
 	ShadowHybridRetire(g_Locals,g_LightRanks,limit,instantSelection,fadeSeconds*0.5f,delta,g_FreeSlotSeconds,g_FrameDemotions);
@@ -1929,7 +2008,7 @@ bool PollCompletedViews()
 	if ( g_DeviceResetPending ) return !g_Error[0];
 	if ( !g_Lighting ) return !g_Error[0];
 	char error[256]={0};
-	if ( g_State.featureMap && g_Admitted && g_Highres && !g_ClientLevelShutdown && !g_Error[0] )
+	if ( g_State.nativeMapGeneration && g_Admitted && g_Highres && !g_ClientLevelShutdown && !g_Error[0] )
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::PollCompletedViews.HighresStatus", "Shadowmaps" );
 		DX12HighresMapStatus native={};
@@ -3922,12 +4001,21 @@ void BuildViewShadowSlots( CShadowViewData &data )
 	const int ownerCount=g_Locals.Count()+g_Dynamic.Count();
 	data.viewLightSlots.SetCount(ownerCount);
 	for ( int i=0;i<ownerCount;++i ) data.viewLightSlots[i]=DX12_LIGHT_SLOTS(DX12_LIGHT_SLOT_NONE,DX12_LIGHT_SLOT_NONE,0);
+	if ( data.editorPreview )
+	{
+		const int first=data.viewLightSlots.AddMultipleToTail(g_EditorDirectionals.Count());
+		for ( int i=0; i<g_EditorDirectionals.Count(); ++i )
+		{
+			const uint32 flags=g_VolumeScope && g_EditorDirectionals[i].volumetric ? DX12_LIGHT_SLOT_VOLUMETRIC : 0;
+			data.viewLightSlots[first+i]=DX12_LIGHT_SLOTS(DX12_LIGHT_SLOT_NONE,DX12_LIGHT_SLOT_NONE,flags);
+		}
+	}
 	int slotCount=0;
 	for ( int l=0;l<data.relevant.Count();++l )
 	{
 		const LocalLight_t &local=LightByOwner(data.relevant[l]);
 		if ( local.faceCount<=0 ) continue;
-		bool staticReady=data.shadowsEnabled;
+		bool staticReady=data.shadowsEnabled && (!data.editorPreview || local.castShadow);
 		for ( int f=0;f<local.faceCount;++f ) staticReady=staticReady && local.staticChart[f].valid && local.staticChart[f].cell>=0;
 		const bool overlay=data.realtimeLocals[l] && local.overlayWeight>0 && local.slot[0]>=0;
 		if ( staticReady ) slotCount+=local.faceCount;
@@ -3940,7 +4028,7 @@ void BuildViewShadowSlots( CShadowViewData &data )
 		const int owner=data.relevant[l];
 		const LocalLight_t &local=LightByOwner(owner);
 		if ( local.faceCount<=0 ) continue;
-		bool staticReady=data.shadowsEnabled;
+		bool staticReady=data.shadowsEnabled && (!data.editorPreview || local.castShadow);
 		for ( int f=0;f<local.faceCount;++f ) staticReady=staticReady && local.staticChart[f].valid && local.staticChart[f].cell>=0;
 		const bool overlay=data.realtimeLocals[l] && local.overlayWeight>0 && local.slot[0]>=0;
 		uint32 staticSlot=DX12_LIGHT_SLOT_NONE, overlaySlot=DX12_LIGHT_SLOT_NONE;
@@ -3999,6 +4087,7 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 	VPROF_BUDGET( "ShadowMapsDX12::BuildLocal", "Shadowmaps" );
 	LocalLight_t &local=LightByOwner(index);
 	const bool projected = local.projectedRow >= 0;
+	if ( data.editorPreview && !data.realtimeLocals[relevantIndex] ) return true;
 	const int size = WorkSlotSize( local ), useful = size - 2 * DX12_SHADOW_GUARD_TEXELS;
 	if ( data.realtimeLocals[relevantIndex] )
 	{
@@ -4047,7 +4136,7 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 		const bool billboards=DetailObjectSystem()->HasShadowCasters(volume,true);
 		const uint32 detailGeneration=billboards ? data.detail.m_nGeneration : 0;
 		const StaticChart_t &chart=local.staticChart[f];
-		const bool staticReady=StaticChartSamplable(local,f,local.shadowNear,local.shadowFar);
+		const bool staticReady=!projected && StaticChartSamplable(local,f,local.shadowNear,local.shadowFar);
 		// A muzzle flash creates non-casting particles. Key the immutable set by the leaf system's static
 		// revision and dynamic casters by the exact frame snapshot, not unrelated renderable registrations.
 		if ( projected && local.staticCasterRevision != ClientLeafSystem()->StaticCasterRevision() )
@@ -4084,41 +4173,33 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 			const ShadowPage workPage = g_WorkPage.target;
 			CMatRenderContextPtr pRenderContext( materials );
 			PIXEVENT( pRenderContext, projected ? "Projected light shadow chart" : "Local light shadow chart" );
-			if ( projected )
-			{
-				if ( !RenderDepth( data, workPage, x, y, size, lightView, volume, true, true, true, false,
-					DetailObjectSystem()->HasShadowCasters( volume, false ) ) ) return false;
-				if ( !RenderDepth( data, workPage, x, y, size, lightView, volume, false, false, false, true,
-					billboards, true, SHADOWMAP_DYNAMIC_RECEIVED ) ) return false;
-				local.staticCasterRevision = ClientLeafSystem()->StaticCasterRevision();
-				local.chartSerial = ++g_ChartSerial;
-			}
-			else if ( staticReady )
+			if ( staticReady )
 			{
 				// S3: restore the light's static chart into its work slot, then draw the moving casters and billboards the
 				// static chart cannot hold. Both charts render the same nominal cone plus a guard, so their useful
 				// regions (not their full textures) are the ones that correspond.
 				const int staticUseful=chart.size-2*DX12_SHADOW_GUARD_TEXELS;
-				const float texel=float(staticUseful)/float(g_ShadowRes.localUseful);
+				const float texel=float(staticUseful)/float(useful);
 				// The work slot's corner in atlas texels: the chart's own corner plus the guard difference.
-				const float origin=(float(chart.size)-float(g_ShadowRes.local)*texel)*0.5f;
+				const float origin=(float(chart.size)-float(size)*texel)*0.5f;
 				const uint32 sourceRect[4]={ (uint32)chart.x, (uint32)chart.y, (uint32)chart.size, 0 };
-				const uint64 pixels=uint64(g_ShadowRes.local)*g_ShadowRes.local;
+				const uint64 pixels=uint64(size)*size;
 				data.Lease( workPage ); data.Lease( g_StaticAtlas.target );
-				DrawDepthResampleTo(workPage,x,y,g_ShadowRes.local,g_StaticAtlas.target,Vector2D(texel,texel),
+				DrawDepthResampleTo(workPage,x,y,size,g_StaticAtlas.target,Vector2D(texel,texel),
 					Vector2D(chart.x+origin,chart.y+origin),sourceRect);
 				++data.stats.depthCopies; data.stats.depthCopyPixels+=pixels; g_FrameDepthCopyPixels+=pixels;
-				if ( !RenderDepth(data,workPage,x,y,g_ShadowRes.local,lightView,volume,false,false,false,true,
-					billboards,true,SHADOWMAP_DYNAMIC_RECEIVED,NULL,NULL,NULL) ) return false;
 			}
-			else
+			else if ( !RenderDepth( data, workPage, x, y, size, lightView, volume, true, true, true, false,
+				DetailObjectSystem()->HasShadowCasters( volume, false ) ) ) return false;
+			// Work depth always includes the dynamic casters, even while its static chart is pending and no
+			// view-oriented detail intersects the light.
+			if ( ( billboards || data.localFaceCasters.Count() ) &&
+				!RenderDepth( data, workPage, x, y, size, lightView, volume, false, false, false, true,
+					billboards, true, SHADOWMAP_DYNAMIC_RECEIVED ) ) return false;
+			if ( projected )
 			{
-				// The light's static chart is still pending: render the whole chart, clean layer included, so the light
-				// never renders unshadowed while the budget works through the wanted set (4.3).
-				if ( !RenderDepth(data,workPage,x,y,g_ShadowRes.local,lightView,volume,true,true,true,false,
-					DetailObjectSystem()->HasShadowCasters(volume,false),false,SHADOWMAP_DYNAMIC_ALL,NULL,NULL,NULL) ) return false;
-				if ( billboards && !RenderDepth(data,workPage,x,y,g_ShadowRes.local,lightView,volume,false,false,false,true,
-					true,true,SHADOWMAP_DYNAMIC_RECEIVED,NULL,NULL,NULL) ) return false;
+				local.staticCasterRevision = ClientLeafSystem()->StaticCasterRevision();
+				local.chartSerial = ++g_ChartSerial;
 			}
 			cache.valid=true; cache.pending=false; cache.dirty=false;
 			cache.workTarget=workPage; cache.slotGeneration=workGeneration;
@@ -4331,27 +4412,30 @@ bool BuildViewModelSun( CShadowViewData &data, const Vector &travel, const Vecto
 	data.packet.cascadeAtlasTarget=g_ViewModelSun; constants.cShadowView1[3]|=DX12_SHADOW_VIEW_CSM_VALID;
 	return true;
 }
-bool BuildSun( CShadowViewData &data, const VMatrix &receiverClip, const Vector &forward )
+bool BuildSun( CShadowViewData &data, const CViewSetup &setup, const VMatrix &receiverClip, const Vector &forward,
+	const DX12LightingSelectedLight &sun, bool castShadow )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::BuildSun", "Shadowmaps" );
 	data.drawCandidateFirst=-1; data.drawCandidateCount=0;
 	data.cleanLight=NULL;
-	if ( g_Sun<0 ) return true;
 	const ShadowMapClientMapState &map=ShadowMapsDX12_MapState();
-	const DX12LightingSelectedLight &sun=g_Selected[g_Sun];
 	Vector travel(sun.direction[0],sun.direction[1],sun.direction[2]), basisX,basisY; VectorNormalize(travel); ShadowMapScene_SunBasis(travel,basisX,basisY);
 	DX12LightingViewConstantsV1 &constants=data.packet.constants;
 	constants.cShadowView1[3]|=DX12_SHADOW_VIEW_HAS_SUN;
-	float style=data.packet.styles[sun.style];
+	const float style=data.editorPreview ? 1.0f : data.packet.styles[sun.style];
 	for ( int i=0;i<3;++i ) constants.cSunRadiance[i]=sun.radiance[i]*style;
 	// Maps that author SunSpreadAngle 0 (c1m2, c1m3) record a zero angular radius, which turns the PCSS filter into PCF
 	// (r_shadowmap_filter did nothing). Realtime shadows use at least r_shadowmap_sun_angle.
 	constants.cSunRadiance[3]=tanf(DEG2RAD(MAX(sun.shadowSunAngularRadius,r_shadowmap_sun_angle.GetFloat())));
 	CopyVector3(travel,constants.cSunTravel); CopyVector3(basisX,constants.cSunBasisX); CopyVector3(basisY,constants.cSunBasisY);
 	constants.cSunIdentity[0]=sun.lightId; constants.cSunIdentity[1]=sun.style;
-	if ( !data.shadowsEnabled && !data.staticSunOnly ) return true;
-	SelectSunSkyEntryFaces(travel);
-	data.sunSkyRegion=r_shadowmap_sky_clip.GetBool() ? SunSkyRegionForPoint(data.receiver.origin) : kSunSkyClipOff;
+	if ( !castShadow || ( !data.shadowsEnabled && !data.staticSunOnly ) ) return true;
+	data.sunSkyRegion=kSunSkyClipOff;
+	if ( !data.editorPreview && r_shadowmap_sky_clip.GetBool() )
+	{
+		SelectSunSkyEntryFaces(travel);
+		data.sunSkyRegion=SunSkyRegionForPoint(setup.origin);
+	}
 	Vector staticMins=map.worldMins,staticMaxs=map.worldMaxs;
 	for ( int i=0;i<data.casters.Count();++i )
 	{
@@ -4843,9 +4927,12 @@ void WriteDynamicLight( LocalLight_t &local, const DeferredLight_t &src )
 	local.world.style=0;
 	local.world.stopdot=cosf( DEG2RAD( ShadowMap_SpotInnerConeDegrees( src.innerCone, src.outerCone ) ) );
 	local.world.stopdot2=cosf( DEG2RAD( src.outerCone ) );
-	local.world.exponent=1;
+	local.world.exponent=src.exponent > 0.0f ? src.exponent : 1.0f;
 	local.world.radius=src.radius;
-	local.world.quadratic_attn=1;
+	const bool legacy=src.attenuation==vec3_origin;
+	local.world.constant_attn=src.attenuation.x;
+	local.world.linear_attn=src.attenuation.y;
+	local.world.quadratic_attn=legacy ? 1.0f : src.attenuation.z;
 	local.world.owner=src.id;
 	memset( &local.selected, 0, sizeof(local.selected) );
 	local.selected.lightId=0xffffffffu;
@@ -4853,15 +4940,17 @@ void WriteDynamicLight( LocalLight_t &local, const DeferredLight_t &src )
 	local.selected.origin[0]=src.origin.x; local.selected.origin[1]=src.origin.y; local.selected.origin[2]=src.origin.z;
 	local.selected.direction[0]=forward.x; local.selected.direction[1]=forward.y; local.selected.direction[2]=forward.z;
 	local.selected.radiance[0]=local.world.intensity.x; local.selected.radiance[1]=local.world.intensity.y; local.selected.radiance[2]=local.world.intensity.z;
-	local.selected.quadraticAttn=1; local.selected.exponent=1;
+	local.selected.constantAttn=local.world.constant_attn; local.selected.linearAttn=local.world.linear_attn;
+	local.selected.quadraticAttn=local.world.quadratic_attn; local.selected.exponent=local.world.exponent;
 	local.selected.innerConeCos=local.world.stopdot; local.selected.outerConeCos=local.world.stopdot2;
 	local.selected.attenuationRadius=src.radius;
-	local.selected.startFade=src.radius*0.8f; local.selected.endFade=src.radius;
+	local.selected.startFade=legacy ? src.radius*0.8f : src.startFade;
+	local.selected.endFade=legacy ? src.radius : src.endFade;
+	local.selected.capDist=src.capDist;
+	local.cullRadius = src.runtimeRadius > 0 ? src.runtimeRadius : src.radius;
 	local.dynamic=true; local.castShadow=src.shadow; local.volumetric=src.volumetric; local.bakedLightIndex=0xffffffffu; local.overlayWeight=1;
 	ShadowMapScene_LocalInfluence( local.world, g_State.worldMins, g_State.worldMaxs, local.influence );
 	local.faceCount=local.influence.cube ? 6 : 1;
-	if ( !( src.id & 0x60000000 ) )
-		g_CameraPvs.BuildLightClusters( local.world.origin, -1, local.influence.mins, local.influence.maxs, local.world.radius>0, local.pvsClusters );
 }
 bool DynamicGeometryChanged( const LocalLight_t &local, const DeferredLight_t &src )
 {
@@ -4886,13 +4975,13 @@ int ProjectedId( const ProjectedLightDX12 &row )
 {
 	return row.reservedSlot < 0 ? ( 0x40000000 | row.handle ) : ( 0x20000000 | row.reservedSlot );
 }
-void SetDynamicLightsInternal()
+void SetDynamicLightsInternal( bool updateEditors )
 {
 	// Client-thread scratch persists across view publications.
 	static CUtlVector<unsigned char> keep;
 	static CUtlVector<int> added;
 	added.RemoveAll();
-	DeferredLight_t projected[DX12_PBR_MAX_PROJECTED_LIGHTS];
+	DeferredLight_t projected[DX12_PBR_MAX_PROJECTED_LIGHTS]{};
 	int rows[DX12_PBR_MAX_PROJECTED_LIGHTS], n = 0;
 	for ( int i = 0; i < g_ProjectedCount; ++i )
 	{
@@ -4912,13 +5001,16 @@ void SetDynamicLightsInternal()
 		float tangent = sqrtf( row.tanHalfH * row.tanHalfH + row.tanHalfV * row.tanHalfV );
 		src.innerCone = src.outerCone = MIN( 88.0f, RAD2DEG( atanf( tangent ) ) );
 	}
-	const int editors = g_EditorLights.Count();
+	const int editors=updateEditors ? g_EditorLights.Count() : 0;
 	auto source = [&]( int i ) -> const DeferredLight_t & { return i < editors ? g_EditorLights[i] : projected[i-editors]; };
 	keep.SetCount( g_Dynamic.Count() );
 	if ( keep.Count() ) memset( keep.Base(), 0, keep.Count() );
+	if ( !updateEditors )
+		for ( int d=0; d<g_Dynamic.Count(); ++d ) keep[d]=g_Dynamic[d].projectedRow<0;
 	for ( int i = 0; i < editors + n; ++i )
 	{
 		const DeferredLight_t &src = source( i );
+		if ( src.directional ) continue;
 		int existing=-1;
 		for ( int d=0; d<g_Dynamic.Count(); ++d )
 		{
@@ -4994,10 +5086,16 @@ int EditorShadowRankCompare( const EditorShadowRank_t *a, const EditorShadowRank
 	if ( a->distance>b->distance ) return 1;
 	return a->index<b->index ? -1 : a->index>b->index ? 1 : 0;
 }
+int SelectedEditorShadowOwner()
+{
+	// Convert the map entity ordinal the editor selects to the published editor-light ID.
+	return g_FrameEditorPreview ? LightEditor::Selected() + 1 : 0;
+}
 void UpdateDynamicShadowBudget( const Vector &eye )
 {
 	const float setting=HybridNonnegativeSetting( r_editor_lights_max_shadowed.GetString(), 8 );
 	const int cap=!g_FrameShadowsEnabled ? 0 : setting>=INT_MAX ? INT_MAX : (int)setting;
+	const int selected = cap > 0 ? SelectedEditorShadowOwner() : 0;
 	static CUtlVector<EditorShadowRank_t> ranks; // Client-thread selection scratch.
 	ranks.RemoveAll();
 	for ( int i=0; i<g_Dynamic.Count(); ++i )
@@ -5010,8 +5108,9 @@ void UpdateDynamicShadowBudget( const Vector &eye )
 			continue;
 		}
 		light.score = ShadowLocalProximityScore( eye, light.world.origin, true, 1 );
-		if ( !light.castShadow || cap<=0 ) continue;
-		EditorShadowRank_t rank; rank.index=i; rank.distance=(light.world.origin-eye).LengthSqr();
+		if ( !light.castShadow || cap<=0 || (g_FrameEditorPreview && !light.staticWanted) ) continue;
+		const bool selectedLight = selected > 0 && light.world.owner == selected;
+		const EditorShadowRank_t rank{ i, selectedLight ? -1.0f : ( light.world.origin - eye ).LengthSqr() };
 		ranks.AddToTail( rank );
 	}
 	ranks.Sort( EditorShadowRankCompare );
@@ -5050,9 +5149,16 @@ void SelectWorkCharts( const CViewSetup &setup )
 	if ( g_WorkCellsNeeded <= available ) return;
 	ShadowCasterVolume_t volume;
 	const ShadowCasterVolume_t *frustum = SelectionFrustumVolume( setup, volume ) ? &volume : nullptr;
+	const int selected = SelectedEditorShadowOwner();
 	for ( ShadowLightRank_t &rank : ranks )
 	{
 		LocalLight_t &light = LightByOwner( rank.relevantIndex );
+		// Keep the selected light's moving shadows even when projectors and other locals fill the work page.
+		if ( selected > 0 && light.projectedRow < 0 && light.dynamic && light.world.owner == selected )
+		{
+			rank.score = FLT_MAX;
+			continue;
+		}
 		if ( light.projectedRow >= 0 )
 		{
 			rank.score = ShadowLocalProximityScore( setup.origin, light.world.origin, true, 1 );
@@ -5136,7 +5242,7 @@ int MapLightSourceCompare( const MapLightSource_t *a, const MapLightSource_t *b 
 // §8: cache classname and the presence/value of `_volumetric` for every admitted record whose sourceEntity is known.
 // Walks the pristine BSP entity string once, counting blocks exactly like the baker's entity array (worldspawn is 0).
 // Missing/malformed entity data or sourceEntity -1 leaves MAPLIGHT_UNKNOWN / absent: no authored opt-in, no pairing.
-void ParseMapLightEntities( const CUtlVector<char> &bakedEntities )
+void ParseMapLightEntities( const CUtlVector<char> &bakedEntities, KeyValues *overrides )
 {
 	g_LightEntities.SetCount((int)g_State.lightCount);
 	CUtlVector<MapLightSource_t> sources;
@@ -5168,8 +5274,190 @@ void ParseMapLightEntities( const CUtlVector<char> &bakedEntities )
 		}
 		data=MapEntity_SkipToNextEntity(data,token);
 	}
+	for ( KeyValues *row = overrides->GetFirstTrueSubKey(); row; row = row->GetNextTrueSubKey() )
+	{
+		const bool added = LightOverrides::IsAdded( row );
+		if ( !added && !row->FindKey( "_volumetric" ) ) continue;
+		for ( int i = 0; i < sources.Count(); ++i )
+		{
+			if ( sources[i].sourceEntity != row->GetInt( "id" ) ) continue;
+			MapLightEntity_t &info = g_LightEntities[sources[i].record];
+			if ( added && info.classname == MAPLIGHT_UNKNOWN )
+			{
+				const char *name = row->GetString( "classname" );
+				info.classname = !V_strcmp( name, "light" ) ? MAPLIGHT_LIGHT :
+					!V_strcmp( name, "light_spot" ) ? MAPLIGHT_SPOT : MAPLIGHT_DIRECTIONAL;
+			}
+			info.volumetric = row->GetInt( "_volumetric", -1 );
+		}
+	}
 }
 static bool PrepareLightingMap( char *error, int bytes );
+
+static bool PrepareOrdinaryLightingMap( char *error, int bytes )
+{
+	char name[MAX_PATH], path[MAX_PATH];
+	V_StripExtension(g_MapName,name,sizeof(name));
+	V_FixSlashes(name,'/');
+	V_snprintf(path,sizeof(path),"%s%s.bsp",V_strnicmp(name,"maps/",5)==0 ? "" : "maps/",name);
+	const int modelIndex=modelinfo->GetModelIndex(path);
+	const model_t *world=modelIndex>=0 ? modelinfo->GetModel(modelIndex) : nullptr;
+	if ( world ) modelinfo->GetModelBounds(world,g_State.worldMins,g_State.worldMaxs);
+	RegisterDeviceCallbacks();
+	return PrepareLightingMap(error,bytes);
+}
+
+static const char *PrepareLightRecords( const hlight::ManifestModeViewV7 &mode,
+	CUtlVector<DX12LightingSelectedLight> &selected, const CUtlVector<uint8> &beamBytes,
+	const hspot::Beam *&beams, uint32 &beamCount )
+{
+	static ConVarRef portalsOpenAll( "r_portalsopenall", true );
+	if ( !portalsOpenAll.IsValid() ) return SHADOWMAP_ERR_CASTER_TRAVERSAL;
+	if ( !mode.runtime ) return "No runtime lighting for this map mode";
+	selected.SetCount( (int)mode.lightCount );
+	for ( uint32 i = 0; i < mode.lightCount; ++i )
+		if ( !ShadowMapScene_SelectedLightFromWorldLight( mode.lights[i], i, selected[i] ) )
+			return SHADOWMAP_ERR_INVALID_METADATA;
+	if ( beamBytes.Count() && !hspot::Validate( beamBytes.Base(), beamBytes.Count(), mode.lightCount, beams, beamCount ) )
+		return SHADOWMAP_ERR_INVALID_METADATA ": invalid .hspot member; rebake with -restir_shadowmaps";
+	return nullptr;
+}
+
+static void BindLightRecords( const CUtlVector<char> &bakedEntities, KeyValues *overrides )
+{
+	const hlight::ManifestModeViewV7 &mode = g_State.manifest.mode[g_State.selectedMode];
+	g_State.lights = mode.lights;
+	g_State.lightCount = mode.lightCount;
+	g_State.sunLightIndex = g_Sun = mode.sunLightIndex;
+	g_Locals.RemoveAll();
+	g_BakedLightToLocal.SetCount((int)g_State.lightCount);
+	for ( uint32 i=0;i<g_State.lightCount;++i ) g_BakedLightToLocal[i]=-1;
+	for ( uint32 i=0;i<g_State.lightCount;++i )
+	{
+		const ShadowMapLightDiskV7 &disk=g_State.lights[i];
+		const DX12LightingSelectedLight &selected = g_Selected[i];
+		if ( selected.type!=DX12_SHADOW_LIGHT_SUN )
+		{
+			LocalLight_t &local=g_Locals[g_Locals.AddToTail()];
+			local.world=ShadowMapToWorldLight(disk.light);
+			local.cullRadius=disk.cullRadius;
+			local.castShadow=(disk.flags&SHADOWMAP_LIGHT_CASTS_SHADOWS)!=0;
+			if ( local.world.radius<1.0f )
+				local.world.radius=ShadowMapScene_EffectiveRadius(local.world,g_State.selectedMode==SHADOWMAP_MODE_HDR);
+			local.selected=selected; local.selected.attenuationRadius=local.world.radius; local.bakedLightIndex=i;
+			g_BakedLightToLocal[i]=g_Locals.Count()-1;
+			ShadowMapScene_LocalInfluence(local.world,g_State.worldMins,g_State.worldMaxs,local.influence);
+			BuildStaticSelectionAim(local);
+			local.faceCount=local.influence.cube?6:1;
+			g_CameraPvs.BuildLightClusters(local.world.origin,local.world.cluster,local.influence.mins,local.influence.maxs,
+				local.world.radius>0,local.pvsClusters);
+		}
+	}
+	ParseMapLightEntities( bakedEntities, overrides );
+	LightEditor::SetBakedOverrides( overrides, bakedEntities.Base() );
+	g_LightRanks.EnsureCapacity(g_Locals.Count()); g_FreeSlotSeconds.EnsureCapacity(g_Locals.Count());
+	g_StaticPlaces.EnsureCapacity(g_Locals.Count()*6); g_StaticPending.EnsureCapacity(g_Locals.Count()*6);
+}
+
+bool LightEditor::ReloadLighting( CreateInterfaceFn serverFactory, uint32 draftCRC, char *error, int bytes )
+{
+	CreateInterfaceFn factory = Sys_GetFactory( "engine" );
+	auto *reload = factory ? static_cast<IEngineHlightReload *>( factory( ENGINE_HLIGHT_RELOAD_VERSION, nullptr ) ) : nullptr;
+	auto *server = serverFactory ? static_cast<IShadowMapTransmitReload *>(
+		serverFactory( SHADOWMAP_TRANSMIT_RELOAD_VERSION, nullptr ) ) : nullptr;
+	auto *host = static_cast<materialsystem_mod::IMaterialSystemDX12Host *>(
+		materials->QueryInterface( materialsystem_mod::kDX12HostVersion ) );
+	if ( !reload || !server || !host || !ShadowMapsDX12_PacketsActive() || g_ClientLevelShutdown ||
+		g_ViewStack.Count() || !engine->IsClientLocalToActiveServer() )
+	{
+		V_strncpy( error, "Lighting refresh unavailable", bytes );
+		return false;
+	}
+
+	ShadowMapClientMapState next = {};
+	CUtlVector<char> entities;
+	CUtlVector<uint8> beamBytes;
+	KeyValues::AutoDelete edits( "LightOverrides" );
+	if ( !ReadMapMetadata( g_MapName, next, beamBytes, entities, edits, error, bytes, &draftCRC ) ) return false;
+	const auto &mode = next.manifest.mode[SHADOWMAP_MODE_HDR];
+	CUtlVector<DX12LightingSelectedLight> selected;
+	const hspot::Beam *beams = nullptr;
+	uint32 beamCount = 0;
+	const char *reason = PrepareLightRecords( mode, selected, beamBytes, beams, beamCount );
+	if ( !reason && !g_State.runtimeActive ) reason = ShadowMapsDX12_EnsureStaticProps();
+	if ( reason )
+	{
+		V_strncpy( error, reason, bytes );
+		return false;
+	}
+	// Validate the packet before touching GPU state. The bridge checks native identities and shaders.
+	DX12LightingMapDescV2 map = {};
+	map.mapGeneration = g_MapGeneration;
+	map.mode = SHADOWMAP_MODE_HDR;
+	map.shaderAbi = DX12_LIGHTING_SHADER_ABI;
+	map.selectedLightCount = mode.lightCount;
+	map.selectedLights = selected.Base();
+	map.sunLightIndex = mode.sunLightIndex;
+	CopyVector3( next.worldMins, map.worldMins );
+	CopyVector3( next.worldMaxs, map.worldMaxs );
+	if ( !g_Lighting->ValidateMap( map, error, bytes ) ) return false;
+	if ( !server->Stage( next.manifest ) )
+	{
+		V_strncpy( error, SHADOWMAP_ERR_TRANSMIT_UNAVAILABLE, bytes );
+		return false;
+	}
+
+	host->BeginMaterialTransaction();
+	const bool loaded = PollCompletedViews() && reload->ReloadLighting( error, bytes );
+	server->Finish( loaded );
+	if ( loaded )
+	{
+		DX12HighresMapStatus native = {};
+		g_Highres->GetStatus( native, error, bytes );
+		Assert( native.state == DX12_HIGHRES_READY && native.nativeMapGeneration );
+		const bool first = !g_State.runtimeActive;
+		// Discard only the old lighting indices and depth owners. Live entities, prop registrations,
+		// beam handles and the view/receiver generation survive the swap.
+		if ( g_LastMain ) { g_LastMain->Release(); g_LastMain = nullptr; }
+		g_SpotlightPairs.RemoveAll();
+		g_LightRanks.RemoveAll();
+		g_FreeSlotSeconds.RemoveAll();
+		g_SelectionFrame = 0xffffffffu;
+		g_HaveSelectionView = false;
+		g_ShadowsSuspended = g_TransmitWarned = false;
+		g_FailedMainViews = 0;
+		ResetStaticCharts();
+		ResetWorkPage();
+		ResetSunTargets();
+		g_Dynamic.RemoveAll();
+		g_Selected.Swap( selected );
+		g_SpotlightBeamBytes.Swap( beamBytes );
+		g_BakedBeams = beams;
+		g_BakedBeamCount = beamCount;
+		g_State.rshdBytes.Swap( next.rshdBytes );
+		g_State.manifest = next.manifest;
+		g_State.nativeMapGeneration = native.nativeMapGeneration;
+		g_State.selectedMode = SHADOWMAP_MODE_HDR;
+		g_State.featureMap = g_State.runtimeActive = g_TransmitReady = true;
+		BindLightRecords( entities, edits );
+		if ( first )
+		{
+			// Ordinary casters cached their regions before the sky/PVS tables existed.
+			g_CasterSkyRegions.Purge();
+			g_SkyRegionSlots.Purge();
+			g_DetailLeafSkyRegions.Purge();
+			g_CasterSnapshot.frame = -1;
+			g_Lighting->SetReceiverFeatureGeneration( g_MapGeneration );
+			RefreshAllPrecachedMaterials();
+		}
+		ShadowMapsDX12_InvalidateStatic();
+		ScreenSpaceDX12_InvalidateVolumetricHistory();
+		Msg( "Light editor: refreshed %u runtime lights in place (map %u, native %llu, layout %llu)\n",
+			g_State.lightCount, g_MapGeneration, native.nativeMapGeneration, native.layoutGeneration );
+	}
+	host->EndMaterialTransaction();
+	return loaded;
+}
 
 static bool AdmitMap( const char *mapName, char *error, int bytes )
 {
@@ -5180,7 +5468,8 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 	if ( error && bytes>0 ) error[0]='\0';
 	V_strncpy(g_MapName,mapName && *mapName ? mapName : engine->GetLevelName(),sizeof(g_MapName));
 	CUtlVector<char> bakedEntities;
-	if ( !ReadMapMetadata( g_MapName, bakedEntities, error, bytes ) ) return false;
+	KeyValues::AutoDelete overrides( "LightOverrides" );
+	if ( !ReadMapMetadata( g_MapName, g_State, g_SpotlightBeamBytes, bakedEntities, overrides, error, bytes ) ) return false;
 	if ( !g_Lighting || !g_Highres ) ResolveLightingInterface();
 	if ( !g_State.featureMap && !g_Lighting ) return true;
 	if ( !g_Lighting || !g_Highres || !g_CasterDraw || !g_PassMaterials ) return Fail(SHADOWMAP_ERR_REQUIRES_DX12,error,bytes);
@@ -5193,11 +5482,7 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 	if ( g_DepthRestore->IsErrorMaterial() || g_DepthResample->IsErrorMaterial() || g_SkyDepth->IsErrorMaterial() )
 		return Fail( SHADOWMAP_ERR_SHADER_UNAVAILABLE, error, bytes );
 	RefreshDepthRestoreVars();
-	if ( !g_State.featureMap )
-	{
-		RegisterDeviceCallbacks();
-		return PrepareLightingMap( error, bytes );
-	}
+	if ( !g_State.featureMap ) return PrepareOrdinaryLightingMap(error,bytes);
 	DX12HighresMapStatus native={}; char nativeError[256]={0};
 	g_Highres->GetStatus(native,nativeError,sizeof(nativeError));
 	if ( native.state==DX12_HIGHRES_REJECTED ) return Fail(nativeError,error,bytes);
@@ -5224,8 +5509,7 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 		// This independently captured native lighting mode has no replacement.
 		if ( native.state!=DX12_HIGHRES_ORDINARY )
 			return Fail("Highres lightmaps: client/native rendering mode mismatch",error,bytes);
-		g_Lighting->SetReceiverFeatureGeneration(0);
-		return true;
+		return PrepareOrdinaryLightingMap(error,bytes);
 	}
 	if ( (native.state!=DX12_HIGHRES_READY && native.state!=DX12_HIGHRES_PENDING) || !native.nativeMapGeneration )
 		return Fail("Highres lightmaps: required native map generation unavailable",error,bytes);
@@ -5234,41 +5518,9 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 	// never at client Init (which precedes that first native registration).
 	RegisterDeviceCallbacks();
 	g_State.nativeMapGeneration=native.nativeMapGeneration;
-	g_State.lights=mode.lights; g_State.lightCount=mode.lightCount; g_State.sunLightIndex=mode.sunLightIndex;
-	static ConVarRef portalsOpenAll("r_portalsopenall",true);
-	if ( !portalsOpenAll.IsValid() ) return Fail(SHADOWMAP_ERR_CASTER_TRAVERSAL,error,bytes);
-	g_Selected.RemoveAll(); g_Locals.RemoveAll(); g_Sun=g_State.sunLightIndex;
-	g_BakedLightToLocal.SetCount((int)g_State.lightCount);
-	for ( uint32 i=0;i<g_State.lightCount;++i ) g_BakedLightToLocal[i]=-1;
-	for ( uint32 i=0;i<g_State.lightCount;++i )
-	{
-		const ShadowMapLightDiskV7 &disk=g_State.lights[i];
-		DX12LightingSelectedLight selected;
-		if ( !ShadowMapScene_SelectedLightFromWorldLight(disk,i,selected) ) return Fail(SHADOWMAP_ERR_INVALID_METADATA,error,bytes);
-		g_Selected.AddToTail(selected);
-		if ( selected.type!=DX12_SHADOW_LIGHT_SUN )
-		{
-			LocalLight_t &local=g_Locals[g_Locals.AddToTail()];
-			local.world=ShadowMapToWorldLight(disk.light);
-			local.cullRadius=disk.cullRadius;
-			local.castShadow=(disk.flags&SHADOWMAP_LIGHT_CASTS_SHADOWS)!=0;
-			if ( local.world.radius<1.0f )
-				local.world.radius=ShadowMapScene_EffectiveRadius(local.world,g_State.selectedMode==SHADOWMAP_MODE_HDR);
-			local.selected=selected; local.selected.attenuationRadius=local.world.radius; local.bakedLightIndex=i;
-			g_BakedLightToLocal[i]=g_Locals.Count()-1;
-			ShadowMapScene_LocalInfluence(local.world,g_State.worldMins,g_State.worldMaxs,local.influence);
-			BuildStaticSelectionAim(local);
-			local.faceCount=local.influence.cube?6:1;
-			g_CameraPvs.BuildLightClusters(local.world.origin,local.world.cluster,local.influence.mins,local.influence.maxs,
-				local.world.radius>0,local.pvsClusters);
-		}
-	}
-	ParseMapLightEntities( bakedEntities );
-	if ( g_SpotlightBeamBytes.Count() &&
-		!hspot::Validate(g_SpotlightBeamBytes.Base(),(uint32)g_SpotlightBeamBytes.Count(),g_State.lightCount,g_BakedBeams,g_BakedBeamCount) )
-		return Fail(SHADOWMAP_ERR_INVALID_METADATA ": invalid .hspot member; rebake with -restir_shadowmaps",error,bytes);
-	g_LightRanks.EnsureCapacity(g_Locals.Count()); g_FreeSlotSeconds.EnsureCapacity(g_Locals.Count());
-	g_StaticPlaces.EnsureCapacity(g_Locals.Count()*6); g_StaticPending.EnsureCapacity(g_Locals.Count()*6);
+	const char *reason = PrepareLightRecords( mode, g_Selected, g_SpotlightBeamBytes, g_BakedBeams, g_BakedBeamCount );
+	if ( reason ) return Fail( reason, error, bytes );
+	BindLightRecords( bakedEntities, overrides );
 	return PrepareLightingMap( error, bytes );
 }
 
@@ -5285,7 +5537,7 @@ static bool PrepareLightingMap( char *error, int bytes )
 	CopyVector3(g_State.worldMins,map.worldMins); CopyVector3(g_State.worldMaxs,map.worldMaxs);
 	char reason[256]={0};
 	if ( !g_Lighting->ValidateMap(map,reason,sizeof(reason)) ) return Fail(reason,error,bytes);
-	g_Lighting->SetReceiverFeatureGeneration( g_State.featureMap ? g_MapGeneration : 0 );
+	g_Lighting->SetReceiverFeatureGeneration( g_State.nativeMapGeneration ? g_MapGeneration : 0 );
 	// Material snapshots already carry the receiver state: shaderapidx12 refreshed them at R_LevelInit entry, before
 	// world meshes were built. A resource readmission only needs the new generation's snapshot contexts.
 	if ( g_ResourceResetInProgress )
@@ -5297,7 +5549,7 @@ static bool PrepareLightingMap( char *error, int bytes )
 	if ( g_Lighting->GetStatus(g_MapGeneration,0,reason,sizeof(reason))!=DX12_LIGHTING_STATUS_READY ) return Fail(reason[0]?reason:SHADOWMAP_ERR_RESIDENCY,error,bytes);
 	// Sign-on DT_World can arrive after PreEntity. Check its capability before
 	// the FIRST receiver draw, not prematurely while the map is still loading.
-	g_State.runtimeActive=g_State.featureMap; g_Admitted=true;
+	g_State.runtimeActive=g_State.nativeMapGeneration!=0; g_Admitted=true;
 	return true;
 }
 
@@ -5373,10 +5625,16 @@ void ShadowMapsDX12_LevelShutdown()
 	}
 	g_ProjectedRows = nullptr;
 	g_ProjectedCount = 0;
-	g_EditorLights.RemoveAll();
+	if ( !g_ResourceResetInProgress )
+	{
+		g_EditorLights.RemoveAll();
+		g_EditorDirectionals.RemoveAll();
+		g_EditorSun=-1;
+	}
 	g_Locals.RemoveAll(); g_Dynamic.RemoveAll(); g_Selected.RemoveAll(); g_Sun=-1; g_VolumeScope=false;
 	g_SelectionFrame=0xffffffffu; g_FramePromotions=g_FrameDemotions=0; g_LightRanks.RemoveAll();
 	g_HaveSelectionView=false;
+	g_FrameEditorPreview=false;
 	if ( g_LastMain ) { g_LastMain->Release(); g_LastMain=NULL; }
 	memset(&g_LastStats,0,sizeof(g_LastStats));
 	g_FrameRigidLayerRebuilds=0; memset(g_FrameViewStats,0,sizeof(g_FrameViewStats)); g_FrameRigidEvents.RemoveAll();
@@ -5413,7 +5671,7 @@ void ShadowMapsDX12_OnDeviceReset()
 	// leaves its GPU atlas PENDING. Never read the BSP or admit targets then.
 	if ( native.state==DX12_HIGHRES_PENDING ) return;
 	const hlight::ManifestModeDisk *mode=g_State.manifest.mode[g_State.selectedMode].record;
-	if ( g_State.featureMap && ( native.state!=DX12_HIGHRES_READY ||
+	if ( g_State.nativeMapGeneration && ( native.state!=DX12_HIGHRES_READY ||
 		native.nativeMapGeneration!=g_State.nativeMapGeneration ||
 		native.faceLump!=mode->faceLump || native.lightingLump!=mode->lightingLump ) )
 	{
@@ -5426,7 +5684,7 @@ void ShadowMapsDX12_OnDeviceReset()
 	// changing their generation or reloading snapshots; retain the native domain.
 	// The bridge only admits captured domains. Ordinary maps take the same host transaction directly.
 	materialsystem_mod::IMaterialSystemDX12Host *host = nullptr;
-	if ( !g_State.featureMap )
+	if ( !g_State.nativeMapGeneration )
 	{
 		host = static_cast<materialsystem_mod::IMaterialSystemDX12Host *>(
 			materials->QueryInterface( materialsystem_mod::kDX12HostVersion ) );
@@ -5441,6 +5699,7 @@ void ShadowMapsDX12_OnDeviceReset()
 	ShadowMapsDX12_LevelShutdown();
 	const bool admitted=ShadowMapsDX12_LevelInitPreEntity(mapName,reason,sizeof(reason));
 	g_ResourceResetInProgress=false;
+	if ( admitted && g_Admitted ) SetDynamicLightsInternal( true );
 	g_TransmitReady=transmit;
 	if ( host ) host->EndMaterialTransaction();
 	else g_Highres->EndClientResourceReadmission();
@@ -5462,6 +5721,28 @@ void ShadowMapsDX12_CommitPbrOverride()
 	host->BeginMaterialTransaction();
 	if ( mode->Commit() ) RefreshAllPrecachedMaterials();
 	host->EndMaterialTransaction();
+}
+
+bool LightEditor::RuntimeSource( int id, float &radius, bool &sun )
+{
+	for ( uint32 i = 0; i < g_State.lightCount; ++i )
+	{
+		if ( g_State.lights[i].sourceEntity != id ) continue;
+		radius = g_State.lights[i].cullRadius;
+		sun = (int)i == g_Sun;
+		return true;
+	}
+	return false;
+}
+
+bool LightEditor::ReadEntities( CUtlVector<char> &entities )
+{
+	CShadowBspFile file( engine->GetLevelName() );
+	ShadowMapBspLumpInfo lumps[HEADER_LUMPS];
+	uint32 offset, bytes, version, flags;
+	bool compressed;
+	return ShadowMap_ReadBspDirectory( ReadBspBytes, &file, lumps, offset, bytes, version, compressed, flags ) &&
+		ReadEntityLump( file, lumps[LUMP_ENTITIES], entities );
 }
 
 bool ShadowMapsDX12_ProjectedLightsAvailable()
@@ -5570,7 +5851,11 @@ bool ShadowMapsDX12_PropCulled( IClientRenderable *renderable, IMatRenderContext
 	const Vector reach( MAX( fabsf( mins.x ), fabsf( maxs.x ) ), MAX( fabsf( mins.y ), fabsf( maxs.y ) ), MAX( fabsf( mins.z ), fabsf( maxs.z ) ) );
 	return context->ComputePixelWidthOfSphere( renderable->GetRenderOrigin(), reach.Length() ) < limit;
 }
-bool ShadowMapsDX12_ShadowsEnabled() { return !g_ClientLevelShutdown && ShadowMapsDX12_Active() && r_shadowmap_enable.GetBool(); }
+bool ShadowMapsDX12_ShadowsEnabled()
+{
+	return !g_ClientLevelShutdown && ShadowMapsDX12_PacketsActive() &&
+		(g_State.runtimeActive || LightEditor::Active()) && r_shadowmap_enable.GetBool();
+}
 static bool s_bInFeatureDepthView = false;
 bool ShadowMapsDX12_InFeatureDepthView() { return s_bInFeatureDepthView; }
 bool ShadowMapsDX12_InViewModelDepthView() { return s_bInViewModelDepthView; }
@@ -5606,13 +5891,36 @@ void AutoexecTick( ShadowMapReceiverViewKind_t kind )
 void ShadowMapsDX12_SetDynamicLights( const DeferredLight_t *lights, int count )
 {
 	g_EditorLights.CopyArray( lights, count );
-	SetDynamicLightsInternal();
+	g_EditorDirectionals.RemoveAll();
+	g_EditorSun=-1;
+	for ( const DeferredLight_t &light : g_EditorLights )
+	{
+		if ( !light.directional ) continue;
+		const Vector radiance=light.color*light.intensity;
+		if ( radiance==vec3_origin ) continue;
+		const int index=g_EditorDirectionals.AddToTail();
+		EditorDirectional_t &directional=g_EditorDirectionals[index];
+		AngleVectors(light.angles,&directional.travel);
+		directional.radiance=radiance;
+		directional.id=light.id;
+		directional.shadow=light.shadow;
+		directional.volumetric=light.volumetric;
+		// On enhanced maps the baked sun mask belongs to the manifest's primary directional.
+		if ( light.primarySun || g_EditorSun < 0 ||
+			( !g_State.runtimeActive && directional.shadow && !g_EditorDirectionals[g_EditorSun].shadow ) )
+			g_EditorSun=index;
+	}
+	g_SelectionFrame=0xffffffffu;
+	if ( LightEditor::Active() || g_FrameEditorPreview )
+		ScreenSpaceDX12_InvalidateVolumetricHistory();
+	SetDynamicLightsInternal( true );
 }
 void ShadowMapsDX12_SetProjectedLights( const ProjectedLightDX12 *rows, int count )
 {
+	if ( !count && !g_ProjectedCount ) return;
 	g_ProjectedRows = rows;
 	g_ProjectedCount = count;
-	SetDynamicLightsInternal();
+	SetDynamicLightsInternal( false );
 }
 
 ITexture *ShadowMapsDX12_ProjectedDepthMirror( ClientShadowHandle_t handle, int reservedSlot )
@@ -5641,7 +5949,15 @@ ITexture *ShadowMapsDX12_ProjectedDepthMirror( ClientShadowHandle_t handle, int 
 //-----------------------------------------------------------------------------
 bool ShadowMapsDX12_VolumetricSunEnabled()
 {
+	if ( LightEditor::Active() ) return g_EditorSun>=0 && g_EditorDirectionals[g_EditorSun].volumetric;
 	return g_Sun>=0 && g_Sun<g_LightEntities.Count() && g_LightEntities[g_Sun].volumetric==1;
+}
+
+static bool SpotlightBeamDisabled( C_Beam *beam )
+{
+	if ( !LightEditor::HasDisabledBeams() ) return false;
+	return beam->entindex() < 0 ? ShadowMapsDX12_BeamSpotlightDisabled( beam ) :
+		ShadowMapsDX12_PointSpotlightDisabled( beam );
 }
 
 // Marked, live, drawable beam. ShouldDraw covers NODRAW and the beam's own minimum DX level; DX12 is checked by the caller.
@@ -5680,7 +5996,7 @@ void PairSpotlightBeams()
 	for ( int b=0;b<g_SpotlightBeams.Count();++b )
 	{
 		C_Beam *beam=g_SpotlightBeams[b].beam;
-		if ( !SpotlightBeamCandidate(beam) ) continue;
+		if ( !SpotlightBeamCandidate( beam ) || SpotlightBeamDisabled( beam ) ) continue;
 		for ( uint32 r=0;r<g_BakedBeamCount;++r )
 		{
 			const hspot::Beam &record=g_BakedBeams[r];
@@ -5720,7 +6036,7 @@ void PublishSuppressedBeams( CShadowViewData &data )
 bool ShadowMapsDX12_BeginVolumetrics()
 {
 	g_VolumeScope=true;
-	if ( ShadowMapsDX12_Active() && ScreenSpaceDX12_Available() ) PairSpotlightBeams();
+	if ( !LightEditor::Active() && ShadowMapsDX12_Active() && ScreenSpaceDX12_Available() ) PairSpotlightBeams();
 	else ClearSpotlightPairs();
 	return g_SpotlightPairs.Count()!=0;
 }
@@ -5740,10 +6056,11 @@ void ShadowMapsDX12_RemoveSpotlightBeam( C_Beam *beam )
 {
 	for ( int b=g_SpotlightBeams.Count()-1;b>=0;--b ) if ( g_SpotlightBeams[b].beam.Get()==beam ) g_SpotlightBeams.FastRemove(b);
 }
-// True only while the current receiver bracket is a suppressing main view that listed this beam, and the beam is
-// still at its record's authored pose; pairs never change during drawing.
-bool ShadowMapsDX12_ReplaceSpotlightBeam( C_Beam *beam )
+bool ShadowMapsDX12_SuppressSpotlightBeam( C_Beam *beam )
 {
+	if ( SpotlightBeamDisabled( beam ) ) return true;
+
+	// Replacement, unlike a disable, applies only to a main receiver that listed this beam.
 	if ( !g_VolumeScope || !g_ViewStack.Count() ) return false;
 	const CShadowViewData &data=*g_ViewStack.Tail();
 	if ( data.kind!=SHADOWMAP_VIEW_MAIN ) return false;
@@ -5788,7 +6105,7 @@ bool ShadowMapsDX12_BeginReceiverView( const CViewSetup &setup, ShadowMapReceive
 		g_FrameRigidLayerRebuilds=0; memset(g_FrameViewStats,0,sizeof(g_FrameViewStats)); g_FrameRigidEvents.RemoveAll();
 	}
 	DX12HighresMapStatus native={}; char nativeError[256]={0};
-	if ( g_State.featureMap )
+	if ( g_State.nativeMapGeneration )
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::ReceiverHighresStatus", "Shadowmaps" );
 		g_Highres->GetStatus(native,nativeError,sizeof(nativeError));
@@ -5797,7 +6114,8 @@ bool ShadowMapsDX12_BeginReceiverView( const CViewSetup &setup, ShadowMapReceive
 			native.faceLump!=mode.faceLump || native.lightingLump!=mode.lightingLump )
 			return Fail(nativeError[0]?nativeError:"Highres lightmaps: receiver requires READY exact native generation/mode");
 	}
-	if ( g_State.featureMap && !g_TransmitReady && kind==SHADOWMAP_VIEW_MAIN && !g_TransmitWarned )
+	if ( g_State.runtimeActive && !LightEditor::Active() &&
+		!g_TransmitReady && kind==SHADOWMAP_VIEW_MAIN && !g_TransmitWarned )
 	{
 		g_TransmitWarned=true;
 		Warning( "%s; realtime shadows stay off until the server provides it\n", SHADOWMAP_ERR_TRANSMIT_UNAVAILABLE );
@@ -5829,6 +6147,10 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	}
 	if ( g_SelectionFrame!=(uint32)gpGlobals->framecount ) { Fail("Shadowmaps: main-view hybrid selection was not prepared before receiver views"); return AbortView(*data); }
 	data->shadowsEnabled=g_FrameShadowsEnabled;
+	data->editorPreview=g_FrameEditorPreview;
+	const EditorDirectional_t *editorSun=data->editorPreview && g_EditorSun>=0 ? &g_EditorDirectionals[g_EditorSun] : nullptr;
+	const bool hasSun=data->editorPreview ? editorSun!=nullptr : g_Sun>=0;
+	const bool sunShadows=hasSun && (!editorSun || editorSun->shadow);
 	data->projectedShadows = !g_ShadowsSuspended &&
 		( kind == SHADOWMAP_VIEW_MAIN || kind == SHADOWMAP_VIEW_VIEWMODEL );
 	// Do not mutate targets retained by in-flight packets. Reenable invalidates
@@ -5842,23 +6164,27 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	// r_shadowmap_enable 0 keeps the sun's static map (world and static props, redrawn only when they change). Models
 	// carry no baked sun visibility, so without it one in a building's shadow would take the same full sun as one in
 	// the open.
-	data->staticSunOnly=!data->shadowsEnabled && ( kind==SHADOWMAP_VIEW_MAIN || kind==SHADOWMAP_VIEW_VIEWMODEL ) && g_Sun>=0 &&
+	data->staticSunOnly=!data->editorPreview && !data->shadowsEnabled &&
+		( kind==SHADOWMAP_VIEW_MAIN || kind==SHADOWMAP_VIEW_VIEWMODEL ) && hasSun &&
 		!r_shadowmap_enable.GetBool() && ShadowMapsDX12_Active() && !g_ClientLevelShutdown && !g_ShadowsSuspended;
 	// Admit every authored prop, independent of PVS/occlusion and draw order.
 	if ( kind == SHADOWMAP_VIEW_MAIN )
 		ShadowMapsDX12_PrepareStaticPropReceivers();
 	if ( !++g_ViewGeneration ) ++g_ViewGeneration;
 	data->packet.mapGeneration=g_MapGeneration; data->packet.viewGeneration=g_ViewGeneration;
-	data->packet.highresRoute=g_State.featureMap; data->packet.nativeMapGeneration=nativeMapGeneration;
+	data->packet.highresRoute=nativeMapGeneration!=0; data->packet.nativeMapGeneration=nativeMapGeneration;
 	for ( uint32 i=0;i<hlight::kLightstyleCount;++i )
 		data->packet.styles[i]=engine->LightStyleValue(i);
-	data->stats.selectedLights=g_Selected.Count();
+	data->stats.selectedLights=data->editorPreview ? g_EditorLights.Count() : g_Selected.Count();
 	DX12LightingViewConstantsV1 &constants=data->packet.constants;
 	constants.cShadowView0[0]=g_MapGeneration; constants.cShadowView0[1]=g_ViewGeneration;
 	constants.cShadowView0[2]=r_shadowmap_filter.GetInt(); constants.cShadowView0[3]=r_shadowmap_debug.GetInt();
 	constants.cShadowViewport[0]=(float)setup.x; constants.cShadowViewport[1]=(float)setup.y;
 	constants.cShadowViewport[2]=1.0f/setup.width; constants.cShadowViewport[3]=1.0f/setup.height;
 	constants.cSunIdentity[0]=0xffffffffu;
+	// Only ordinary maps need the shader's direct-only path. Enhanced receivers keep lightmaps and probes.
+	if ( data->editorPreview && !data->packet.highresRoute )
+		constants.cShadowView1[3] |= DX12_SHADOW_VIEW_EDITOR_PREVIEW;
 	if ( r_shadowmap_local_filter.GetBool() ) constants.cShadowView1[3]|=DX12_SHADOW_VIEW_LOCAL_SMOOTH;
 	Vector forward,right,up; AngleVectors(setup.angles,&forward,&right,&up);
 	CopyVector3(setup.origin,constants.cEyePosition); constants.cEyePosition[3]=setup.zNear;
@@ -5888,7 +6214,7 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	const ShadowMapClientMapState &map=ShadowMapsDX12_MapState();
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::SelectRelevantLights", "Shadowmaps" );
-		for ( int i=0;i<g_Locals.Count();++i )
+		for ( int i=0; !data->editorPreview && i<g_Locals.Count(); ++i )
 		{
 			LocalLight_t &light=g_Locals[i];
 			light.relevant=light.world.radius<=0 || (BoxInVolume(receiverVolume,light.influence.mins,light.influence.maxs) && ShadowMapScene_VolumeIntersectsBox(light.influence,receiverVolume.m_vecMins,receiverVolume.m_vecMaxs));
@@ -5917,10 +6243,10 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	ShadowCasterVolume_t query; query.m_nPlaneCount=0;
 	query.m_vecMins.Init(FLT_MAX,FLT_MAX,FLT_MAX); query.m_vecMaxs.Init(-FLT_MAX,-FLT_MAX,-FLT_MAX);
 	const bool staticDirty=(data->shadowsEnabled || data->staticSunOnly) && g_StaticPendingCharts>0;
-	bool needsCasters=g_Sun>=0;
+	bool needsCasters=sunShadows;
 	// Overlay selection looks for moving casters in every candidate light (LocalShadowsMovingCaster reads this query's
 	// snapshot next frame), so cover the candidates as well as the resident lights.
-	for ( int i=0;data->shadowsEnabled && i<g_Locals.Count();++i )
+	for ( int i=0; !data->editorPreview && data->shadowsEnabled && i<g_Locals.Count(); ++i )
 	{
 		const LocalLight_t &light=g_Locals[i];
 		if ( !(light.score>0) ) continue;
@@ -5946,7 +6272,7 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 	}
 	// Baked-only locals never require caster input. Sun still needs every
 	// outside-BSP/upstream registration for conservative depth coverage.
-	if ( g_Sun>=0 )
+	if ( sunShadows )
 	{
 		query.m_vecMins.Init(MIN_COORD_FLOAT,MIN_COORD_FLOAT,MIN_COORD_FLOAT);
 		query.m_vecMaxs.Init(MAX_COORD_FLOAT,MAX_COORD_FLOAT,MAX_COORD_FLOAT);
@@ -5973,7 +6299,8 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 		VPROF_BUDGET( "ShadowMapsDX12::EnumerateCasters", "Shadowmaps" );
 		CollectReceiverCasters(*data,query);
 	}
-	data->stats.casters=data->casters.Count(); data->stats.relevantLights=data->relevant.Count()+(g_Sun>=0?1:0);
+	data->stats.casters=data->casters.Count();
+	data->stats.relevantLights=data->relevant.Count()+(data->editorPreview ? g_EditorDirectionals.Count() : (hasSun?1:0));
 	Vector supportedMins=map.worldMins,supportedMaxs=map.worldMaxs;
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::SupportedCasterBounds", "Shadowmaps" );
@@ -6017,13 +6344,25 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 		VPROF_BUDGET( "ShadowMapsDX12::BuildLocals", "Shadowmaps" );
 		for ( int i=0;i<data->relevant.Count();++i ) if ( !BuildLocal(*data,data->relevant[i],i) ) return AbortView(*data);
 	}
-	if ( ( data->shadowsEnabled || data->staticSunOnly ) && !BuildSun(*data,clip,forward) ) return AbortView(*data);
+	if ( editorSun )
+	{
+		DX12LightingSelectedLight sun={};
+		sun.lightId=editorSun->id;
+		CopyVector3(editorSun->travel,sun.direction);
+		CopyVector3(editorSun->radiance,sun.radiance);
+		if ( !BuildSun(*data,setup,clip,forward,sun,sunShadows) ) return AbortView(*data);
+	}
+	else if ( hasSun && ( data->shadowsEnabled || data->staticSunOnly ) &&
+		!BuildSun(*data,setup,clip,forward,g_Selected[g_Sun],true) ) return AbortView(*data);
 	BuildViewShadowSlots(*data);
 	// S3 -> C4: the view's runtime lights become ABI 7 records, depth bins and tile words; the builder owns the depth
 	// sort, the record rows and the culling constants (cShadowView1.xyz, cSunIdentity.zw).
 	{
 		VPROF_BUDGET( "ShadowMapsDX12::BuildLightCull", "Shadowmaps" );
-		DX12LightCullLight *sources=LightCullDX12::Sources(data->relevant.Count());
+		const int localCount=data->relevant.Count();
+		const int extraDirectionals=editorSun ? g_EditorDirectionals.Count()-1 : 0;
+		const int sourcesCount=localCount+extraDirectionals;
+		DX12LightCullLight *sources=LightCullDX12::Sources(sourcesCount);
 		for ( int l=0;l<data->relevant.Count();++l )
 		{
 			const int owner=data->relevant[l];
@@ -6046,7 +6385,7 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			// Option D: the bake removed this light's direct term everywhere inside cullRadius, so the record always
 			// carries the whole styled radiance. The top-N choice only selects the moving-caster overlay and the shadow
 			// slot's fade weight, never whether the light is lit.
-			const float style=data->packet.styles[source.style];
+			const float style=data->editorPreview ? 1.0f : data->packet.styles[source.style];
 			for ( int c=0;c<3;++c ) out.radiance[c]=source.radiance[c]*style;
 			out.innerConeCos=spot ? source.innerConeCos : -2.0f;
 			out.outerConeCos=spot ? source.outerConeCos : -2.0f;
@@ -6054,13 +6393,25 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 			out.exponent=source.exponent; out.capDist=source.capDist;
 			out.fadeStart=source.startFade; out.fadeEnd=source.endFade;
 		}
+		int next=localCount;
+		for ( int i=0; editorSun && i<g_EditorDirectionals.Count(); ++i )
+		{
+			if ( i==g_EditorSun ) continue;
+			const EditorDirectional_t &light=g_EditorDirectionals[i];
+			DX12LightCullLight &out=sources[next++];
+			memset(&out,0,sizeof(out));
+			CopyVector3(light.travel,out.axis);
+			CopyVector3(light.radiance,out.radiance);
+			out.innerConeCos=out.outerConeCos=DX12_LIGHT_POINT_OUTER_CONE;
+			out.owner=uint32(g_Locals.Count()+g_Dynamic.Count()+i);
+		}
 		DX12LightCullView view;
 		memset(&view,0,sizeof(view));
 		view.eye=setup.origin; view.forward=forward; view.right=right; view.up=up; view.worldToClip=clip;
 		view.width=setup.width; view.height=setup.height;
 		view.zNear=setup.zNear;
 		DX12ViewShadowSlots slots; ShadowMapsDX12_ViewShadowSlots(slots);
-		LightCullDX12::Build(view,data->relevant.Count(),&slots);
+		LightCullDX12::Build(view,sourcesCount,&slots);
 		LightCullDX12::ApplyToPacket(data->packet);
 	}
 	data->packet.viewportX=setup.x; data->packet.viewportY=setup.y; data->packet.viewportWidth=setup.width; data->packet.viewportHeight=setup.height;

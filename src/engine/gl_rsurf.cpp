@@ -5961,9 +5961,11 @@ static int ListLeafsInBox( mnode_t * RESTRICT node, ListLeafBoxInfo_t * RESTRICT
 	}
 }
 #else
-static int ListLeafsInBox( mnode_t * RESTRICT node, const Vector &center, const Vector &extents, unsigned short * RESTRICT pList, int listMax )
+// Stream leaves to the caller. A shadow volume can span the whole map; only ListLeavesInBox
+// has an output cap. Keep the original traversal order for bounded queries.
+template <typename Visitor>
+static bool VisitBoxLeaves( mnode_t *node, const Vector &center, const Vector &extents, const Visitor &visit )
 {
-	int leafCount = 0;
 	const int NODELIST_MAX = 1024;
 	mnode_t *nodeList[NODELIST_MAX];
 	int nodeReadIndex = 0;
@@ -5973,16 +5975,10 @@ static int ListLeafsInBox( mnode_t * RESTRICT node, const Vector &center, const 
 	{
 		if (node->contents >= 0)
 		{
-			if (node->contents != CONTENTS_SOLID)
-			{
-				// if a leaf node, report it to the iterator...
-				if ( leafCount < listMax )
-				{
-					pList[leafCount++] = LeafToIndex( (mleaf_t *)node );
-				}
-			}
+			if ( node->contents != CONTENTS_SOLID && !visit( LeafToIndex( (mleaf_t *)node ) ) )
+				return false;
 			if ( nodeReadIndex == nodeWriteIndex )
-				return leafCount;
+				return true;
 			node = nodeList[nodeReadIndex];
 			nodeReadIndex = (nodeReadIndex+1) & (NODELIST_MAX-1);
 		}
@@ -5999,11 +5995,19 @@ static int ListLeafsInBox( mnode_t * RESTRICT node, const Vector &center, const 
 				node = node->children[1];
 			else
 			{	// go down both
-				nodeList[nodeWriteIndex] = node->children[0];
-				nodeWriteIndex = (nodeWriteIndex+1) & (NODELIST_MAX-1);
-				// check for overflow of the ring buffer
-				Assert(nodeWriteIndex != nodeReadIndex);
-				node = node->children[1];
+				const int next = ( nodeWriteIndex + 1 ) & ( NODELIST_MAX - 1 );
+				if ( next == nodeReadIndex )
+				{
+					// An unusually broad tree can fill the queue. Finish one subtree instead of wrapping it.
+					if ( !VisitBoxLeaves( node->children[1], center, extents, visit ) ) return false;
+					node = node->children[0];
+				}
+				else
+				{
+					nodeList[nodeWriteIndex] = node->children[0];
+					nodeWriteIndex = next;
+					node = node->children[1];
+				}
 			}
 		}
 	}
@@ -6364,7 +6368,14 @@ int CEngineBSPTree::ListLeavesInBox( const Vector& mins, const Vector& maxs, uns
 	VectorAdd(mins, maxs, center );
 	center *= 0.5f;
 	VectorSubtract(maxs, center, extents);
-	return ListLeafsInBox( host_state.worldbrush->nodes, center, extents, pList, listMax );
+	if ( listMax <= 0 ) return 0;
+	int count = 0;
+	VisitBoxLeaves( host_state.worldbrush->nodes, center, extents, [&]( int leaf )
+	{
+		pList[count++] = (unsigned short)leaf;
+		return count < listMax;
+	} );
+	return count;
 #endif
 }
 
@@ -6393,6 +6404,7 @@ bool CEngineBSPTree::EnumerateLeavesInBox( const Vector& mins, const Vector& max
 	if ( !host_state.worldmodel )
 		return false;
 
+#ifdef _X360
 	unsigned short list[1024];
 	int count = ListLeavesInBox( mins, maxs, list, ARRAYSIZE(list) );
 	for ( int i = 0; i < count; i++ )
@@ -6400,6 +6412,11 @@ bool CEngineBSPTree::EnumerateLeavesInBox( const Vector& mins, const Vector& max
 		if ( !pEnum->EnumerateLeaf(list[i], context) )
 			break;
 	}
+#else
+	const Vector center = ( mins + maxs ) * 0.5f;
+	VisitBoxLeaves( host_state.worldbrush->nodes, center, maxs - center,
+		[&]( int leaf ) { return pEnum->EnumerateLeaf( leaf, context ); } );
+#endif
 	return true;
 }
 

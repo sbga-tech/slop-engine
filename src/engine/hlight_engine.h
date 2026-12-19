@@ -50,6 +50,10 @@ void UnloadModel( const model_t *model );
 // Material system release and restore callbacks, registered after the engine's own pair.
 void ReleaseResources( int nChangeFlags );
 void RestoreResources( int nChangeFlags );
+
+// A live worldlight replacement invalidates both cache entries and lighting interpolated by model instances.
+void InvalidateWorldLightCaches();
+void InvalidateStudioWorldLighting( bool bakedPropModeChanged, bool propStreamsChanged );
 } // namespace hlight_engine
 
 #endif

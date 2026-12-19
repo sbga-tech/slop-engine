@@ -485,9 +485,28 @@ bool CLightingDX12::ValidateMap( const DX12LightingMapDescV2 &map, char *error, 
 		    status.lightingLump != uint32( map.mode == SHADOWMAP_MODE_HDR ? LUMP_LIGHTING_HDR : LUMP_LIGHTING ) )
 			failure = SHADOWMAP_ERR_INVALID_METADATA;
 	}
+	if ( !failure && map.nativeMapGeneration )
+		return ValidateEnhancedShaders( error, errorBytes );
+	if ( error && errorBytes > 0 )
+		V_strncpy( error, failure ? failure : "", errorBytes );
+	return !failure;
+}
+
+// A lighting-only swap keeps the existing view generation, null table and prop registrations.
+void CLightingDX12::AdoptHighresMap( uint64 nativeMapGeneration )
+{
+	Impl &s = *m_Impl;
+	AUTO_LOCK( s.mutex );
+	Assert( s.activeMap && !s.views.Count() && nativeMapGeneration );
+	s.highresMap = true;
+	s.nativeMapGeneration = nativeMapGeneration;
+}
+
+bool CLightingDX12::ValidateEnhancedShaders( char *error, int errorBytes )
+{
+	const char *failure = nullptr;
 	// ABI 7 feature writers are native shaders: the enhanced route names the ones it binds, and a missing one must not
 	// surface as a draw failure after level load.
-	if ( !failure && map.nativeMapGeneration )
 	{
 		IFileSystem *filesystem = g_pShaderDeviceMgrDX12 ? g_pShaderDeviceMgrDX12->HostFileSystem() : nullptr;
 		const char *const names[] = {
@@ -895,15 +914,24 @@ void CLightingDX12::Execute( LightingPacketDX12 *packet )
 				if ( !ShadowMap_IsFiniteFloat( values[f] ) )
 					failure = kPacketError;
 			const bool point = record.outerConeCos == float( DX12_LIGHT_POINT_OUTER_CONE );
-			if ( failure || !( record.cullRadius > 0.f ) || !( record.capDist > 0.f ) || record.exponent < 0.f ||
+			// Enhanced previews retain the highres route; only ordinary previews use the direct-only flag.
+			const bool directional = record.cullRadius == 0.f &&
+				( v.highresRoute || ( v.constants.cShadowView1[3] & DX12_SHADOW_VIEW_EDITOR_PREVIEW ) );
+			if ( failure || ( !directional && !( record.cullRadius > 0.f ) ) || !( record.capDist > 0.f ) ||
+			    record.exponent < 0.f ||
 			    ( !point && ( record.outerConeCos < -1.f || record.outerConeCos > 1.f || record.innerConeCos < record.outerConeCos || record.innerConeCos > 1.f ) ) )
 			{
 				failure = kPacketError;
 				break;
 			}
-			float nearDepth = -record.cullRadius;
-			for ( int axis = 0; axis < 3; ++axis )
-				nearDepth += ( record.origin[axis] - v.constants.cEyePosition[axis] ) * v.constants.cViewForward[axis];
+			float nearDepth = -FLT_MAX;
+			if ( !directional )
+			{
+				nearDepth = -record.cullRadius;
+				for ( int axis = 0; axis < 3; ++axis )
+					nearDepth += ( record.origin[axis] - v.constants.cEyePosition[axis] ) *
+						v.constants.cViewForward[axis];
+			}
 			if ( i && nearDepth < previousNear - 0.01f * MAX( 1.f, fabsf( previousNear ) ) )
 			{
 				failure = kPacketError;
@@ -915,6 +943,9 @@ void CLightingDX12::Execute( LightingPacketDX12 *packet )
 			const uint32 unknown = record.slots & ~( DX12_LIGHT_SLOT_STATIC_MASK |
 			    ( DX12_LIGHT_SLOT_STATIC_MASK << DX12_LIGHT_SLOT_OVERLAY_SHIFT ) | DX12_LIGHT_SLOT_CUBE |
 			    DX12_LIGHT_SLOT_VOLUMETRIC | DX12_LIGHT_SLOT_VOLUMETRIC_BEAM | DX12_LIGHT_SLOT_PROJECTED );
+			if ( directional && ( !point || staticSlot != DX12_LIGHT_SLOT_NONE || overlaySlot != DX12_LIGHT_SLOT_NONE ||
+			    ( record.slots & ( DX12_LIGHT_SLOT_CUBE | DX12_LIGHT_SLOT_PROJECTED | DX12_LIGHT_SLOT_VOLUMETRIC_BEAM ) ) ) )
+				failure = kPacketError;
 			if ( ( record.slots & DX12_LIGHT_SLOT_PROJECTED ) && ( staticSlot != DX12_LIGHT_SLOT_NONE ||
 			    ( record.slots & ( DX12_LIGHT_SLOT_CUBE | DX12_LIGHT_SLOT_VOLUMETRIC_BEAM ) ) ||
 			    record.fadeStart < 0 || record.fadeStart >= DX12_PBR_MAX_PROJECTED_LIGHTS ||

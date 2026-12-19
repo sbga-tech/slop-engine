@@ -88,6 +88,7 @@
 #include "flashlighteffect.h"
 #include "modelrendersystem.h"
 #include "shadowmaps_dx12.h"
+#include "deferred/light_editor.h"
 #include "../../materialsystem/mod_impl/imatgpu_dx12.h"
 #include "../../materialsystem/mod_impl/imatsceneupload_dx12.h"
 #include "shaderapi/projected_light_scene_dx12.h"
@@ -5331,6 +5332,9 @@ int CClientShadowMgr::BuildActiveFlashlightList( const CViewSetup &viewSetup, in
 
 		if ( ( shadow.m_Flags & SHADOW_FLAGS_FLASHLIGHT ) == 0 )
 			continue;
+		// Survivor flashlights own reserved slots; map and editor cookie projectors do not.
+		if ( shadow.m_ReservedSlot >= 0 && LightEditor::Active() )
+			continue;
 		
 		ASSERT_LOCAL_PLAYER_RESOLVABLE();
 		if ( ( shadow.m_nSplitscreenOwner >= 0 ) && ( shadow.m_nSplitscreenOwner != GET_ACTIVE_SPLITSCREEN_SLOT() ) )
@@ -5388,6 +5392,10 @@ void CClientShadowMgr::SetViewFlashlightState( int nActiveFlashlightCount, Clien
 //-----------------------------------------------------------------------------
 void CClientShadowMgr::DrawVolumetrics()
 {
+	// DX12 already raymarches the projected cookie in the scene volume pass. The old lightshaft
+	// material draws a stack of unshaded frustum planes on top of that result.
+	if ( m_pProjectedLightsDX12 ) return;
+
 	CMatRenderContextPtr pRenderContext( materials );
 	PIXEVENT( pRenderContext, "Draw Flashlight Volumetrics" );
 

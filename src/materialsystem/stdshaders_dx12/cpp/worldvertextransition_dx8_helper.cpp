@@ -49,9 +49,8 @@ void DrawWorldVertexTransitionEditor_DX8( CBaseVSShaderDX12 *pShader, IMaterialV
 		pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 		pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
 
-		int fmt = VERTEX_POSITION | VERTEX_COLOR;
-		if ( highres ) fmt |= VERTEX_NORMAL;
-		pShaderShadow->VertexShaderVertexFormat( fmt, 2, 0, 0 );
+		// The enhanced snapshot must use the same mesh declaration as the ordinary snapshot.
+		pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_COLOR | VERTEX_NORMAL, 2, 0, 0 );
 
 		if ( highres )
 		{

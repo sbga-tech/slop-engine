@@ -209,21 +209,37 @@ static bool ReadBspBytes(void *context, uint32 offset, uint32 bytes, void *out)
     return offset <= uint32(INT_MAX) && bytes <= uint32(INT_MAX) && !_fseeki64(file,offset,SEEK_SET) &&
         (!bytes || fread(out,bytes,1,file) == 1);
 }
-bool ReadEngineLump(const char *path, int lump, CUtlVector<byte> &out)
+
+static bool ReadMountedBspBytes( void *context, uint32 offset, uint32 bytes, void *out )
+{
+	FileHandle_t file = static_cast<FileHandle_t>( context );
+	const unsigned int length = g_pFileSystem->Size( file );
+	if ( offset > INT_MAX || bytes > INT_MAX || offset > length || bytes > length - offset )
+		return false;
+	g_pFileSystem->Seek( file, static_cast<int>( offset ), FILESYSTEM_SEEK_HEAD );
+	return !bytes || g_pFileSystem->Read( out, static_cast<int>( bytes ), file ) == static_cast<int>( bytes );
+}
+
+bool ReadEngineLump( const ReSTIROptions &options, int lump, CUtlVector<byte> &out )
 {
     out.RemoveAll();
-    FILE *file = fopen(path,"rb");
+    const char *path = options.mapPath.String();
+    void *file = options.editor ? g_pFileSystem->Open( path, "rb", "GAME" ) : fopen( path, "rb" );
     if (!file) return Fail("cannot reopen the input BSP");
     // The engine's own lump directory reader: version-19..21 header order, the LDR stand-ins of a map without HDR
     // lighting, and the uncompressed length a compressed lump carries.
     ShadowMapBspLumpInfo lumps[HEADER_LUMPS];
     uint32 rshdOffset = 0, rshdBytes = 0, rshdVersion = 0, levelFlags = 0; bool rshdCompressed = false;
-    const bool read = ShadowMap_ReadBspDirectory(ReadBspBytes,file,lumps,rshdOffset,rshdBytes,rshdVersion,rshdCompressed,levelFlags);
+    const ShadowMapBspReadFn readBytes = options.editor ? ReadMountedBspBytes : ReadBspBytes;
+    const bool read = ShadowMap_ReadBspDirectory( readBytes, file, lumps, rshdOffset, rshdBytes,
+        rshdVersion, rshdCompressed, levelFlags );
     const uint32 stored = read ? lumps[lump].filelen : 0, length = read ? lumps[lump].uncompressedSize : 0;
-    CUtlVector<byte> bytes; bytes.SetCount(int(MIN(stored,uint32(INT_MAX))));
-    const bool loaded = read && stored <= uint32(INT_MAX) && length <= uint32(INT_MAX) &&
-        ReadBspBytes(file,lumps[lump].fileofs,stored,bytes.Base());
-    fclose(file);
+    CUtlVector<byte> bytes;
+    const bool validSize = read && stored <= uint32(INT_MAX) && length <= uint32(INT_MAX);
+    if ( validSize ) bytes.SetCount( int(stored) );
+    const bool loaded = validSize && readBytes( file, lumps[lump].fileofs, stored, bytes.Base() );
+    if ( options.editor ) g_pFileSystem->Close( file );
+    else fclose( static_cast<FILE *>( file ) );
     if (!loaded) return Fail("unreadable input BSP lump");
     if (!length) { out.Swap(bytes); return true; }
     CLZMA lzma;
@@ -233,35 +249,62 @@ bool ReadEngineLump(const char *path, int lump, CUtlVector<byte> &out)
     if (lzma.Uncompress(bytes.Base(),out.Base()) != length) return Fail("input BSP lump LZMA decode failed");
     return true;
 }
-// Record indices of the map's own HDR worldlights that the runtime drops from the engine's lump: every point and spot
-// light (models take a baked one from the probes and a runtime one from its record) and the runtime sun, whichever
-// directional light the bake chose. The sun is matched by its whole identity, so another emit_skylight (the baked
-// light_environment or light_directional, a sky fill) stays with the engine.
-void RemovedWorldlights(const CUtlVector<ShadowMapLightDiskV7> &lights, CUtlVector<uint32> &removed)
+static bool MatchesDirectional( const dworldlight_t &have, const ReSTIRDirectionalIdentity &want )
 {
-    removed.RemoveAll();
-    int sun = -1;
-    if (lights.Count() && lights[0].light.type == emit_skylight)
-    {
-        const ShadowMapWorldLight_t &want = lights[0].light;
-        const bool environment = !strcmp(ValueForKey(&entities[lights[0].sourceEntity],"classname"),"light_environment");
-        const Vector wantIntensity = environment && s_SunScale > 0.0f ? want.intensity / s_SunScale : want.intensity;
-        const float intensityScale = MAX(1.0f, wantIntensity.LengthSqr());
-        for (int i = 0; i < s_InputWorldlights.Count() && sun < 0; ++i)
-        {
-            const dworldlight_t &have = s_InputWorldlights[i];
-            if (have.type == emit_skylight && have.style == want.style && have.origin.DistToSqr(want.origin) <= 0.25f &&
-                have.normal.DistToSqr(want.normal) <= 1e-6f &&
-                have.intensity.DistToSqr(wantIntensity) <= 1e-8f * intensityScale)
-                sun = i;
-        }
-        if (sun < 0) Warning("Hlight: the runtime sun has no counterpart in the BSP's worldlights\n");
-    }
-    for (int i = 0; i < s_InputWorldlights.Count(); ++i)
-        if (i == sun || s_InputWorldlights[i].type == emit_point || s_InputWorldlights[i].type == emit_spotlight)
-            removed.AddToTail(uint32(i));
-    Msg("Hlight: %d of %d BSP worldlights dropped from the engine's lump at load (every point and spot light%s)\n",
-        removed.Count(),s_InputWorldlights.Count(),sun >= 0 ? " and the runtime sun" : "");
+	const float intensityScale = MAX( 1.0f, want.intensity.LengthSqr() );
+	return have.type == emit_skylight && have.style == want.style &&
+		have.origin.DistToSqr( want.origin ) <= 0.25f && have.normal.DistToSqr( want.normal ) <= 1e-6f &&
+		have.intensity.DistToSqr( want.intensity ) <= 1e-8f * intensityScale;
+}
+
+// Drop original local worldlights and any directional light replaced by runtime lighting or edited baked light.
+// Match edited directionals with their pre-edit identities, not the new sun record.
+void RemovedWorldlights( const CUtlVector<ShadowMapLightDiskV7> &lights,
+	const CUtlVector<ReSTIRDirectionalIdentity> &editedDirectionals, CUtlVector<uint32> &removed )
+{
+	removed.RemoveAll();
+	const int runtimeSun = lights.Count() && lights[0].light.type == emit_skylight ? lights[0].sourceEntity : -1;
+	CUtlVector<bool> edited;
+	bool editedSun = false;
+	if ( editedDirectionals.Count() )
+	{
+		edited.SetCount( s_InputWorldlights.Count() );
+		FOR_EACH_VEC( edited, i )
+			edited[i] = false;
+		for ( const ReSTIRDirectionalIdentity &identity : editedDirectionals )
+		{
+			editedSun |= identity.entityIndex == runtimeSun;
+			FOR_EACH_VEC( s_InputWorldlights, i )
+			{
+				if ( !edited[i] && MatchesDirectional( s_InputWorldlights[i], identity ) )
+				{
+					edited[i] = true;
+					break;
+				}
+			}
+		}
+	}
+	int sun = -1;
+	if ( runtimeSun >= 0 && runtimeSun < num_entities && !editedSun )
+	{
+		const ShadowMapWorldLight_t &want = lights[0].light;
+		const bool environment = !V_strcmp( ValueForKey( &entities[runtimeSun], "classname" ), "light_environment" );
+		const Vector intensity = environment && s_SunScale > 0.0f ? want.intensity / s_SunScale : want.intensity;
+		const ReSTIRDirectionalIdentity identity = { runtimeSun, want.style, want.origin, want.normal, intensity };
+		for ( int i = 0; i < s_InputWorldlights.Count() && sun < 0; ++i )
+			if ( ( !edited.Count() || !edited[i] ) && MatchesDirectional( s_InputWorldlights[i], identity ) )
+				sun = i;
+		if ( sun < 0 )
+			Warning( "Hlight: the runtime sun has no counterpart in the BSP's worldlights\n" );
+	}
+	FOR_EACH_VEC( s_InputWorldlights, i )
+	{
+		const dworldlight_t &light = s_InputWorldlights[i];
+		if ( i == sun || light.type == emit_point || light.type == emit_spotlight || ( edited.Count() && edited[i] ) )
+			removed.AddToTail( uint32( i ) );
+	}
+	Msg( "Hlight: %d of %d BSP worldlights dropped from the engine's lump at load\n",
+		removed.Count(), s_InputWorldlights.Count() );
 }
 
 // Texture lumps are emitted as their untouched loaded prefix followed by clones.
@@ -508,8 +551,9 @@ bool CubemapOverrides::Build( const ReSTIROptions &options )
     FaceLump(LUMP_FACES_HDR,dfaces_hdr,numfaces_hdr,hdrFaces);
     return true;
 }
-static bool WriteLightFile(const ReSTIROptions &options, const char *path, const CUtlVector<byte> &manifest,
-    const CUtlVector<byte> &asset, const char *probePath, const CUtlVector<byte> &probes, const CUtlVector<byte> &hspotBytes)
+static bool WriteLightFile( const ReSTIROptions &options, const char *path, const CUtlVector<byte> &manifest,
+	const CUtlVector<byte> &asset, const char *probePath, const CUtlVector<byte> &probes,
+	const CUtlVector<byte> &hspotBytes, const CUtlBuffer &overrideText )
 {
 	CubemapOverrides overrides;
 	if ( !overrides.Build( options ) )
@@ -570,17 +614,25 @@ static bool WriteLightFile(const ReSTIROptions &options, const char *path, const
         fwrite(manifest.Base(),manifest.Count(),1,file) == 1 &&
         (!cuboBytes || fwrite(&overrides.directory,cuboBytes,1,file) == 1) &&
         (!pakPadding || fwrite(&zero,pakPadding,1,file) == 1);
-	// Only lighting assets are read through the DX12 decoder. The client reads spotlights and
-	// the engine reads cubemap material patches directly from their offsets in the file.
+	// Only lighting assets use the DX12 decoder. The client reads beam and editor metadata as stored ZIP members.
 	CLightPakWriter pak( file, int( pakOffset ) );
+	ReSTIR_EditorProgress( LightBake::Write, 1, 3 );
 	written = written && pak.Add( s_AssetPath, asset.Base(), asset.Count(), true ) &&
 	    pak.Add( probePath, probes.Base(), probes.Count(), true );
+	if ( written ) ReSTIR_EditorProgress( LightBake::Write, 2, 3 );
 	if ( written && hspotBytes.Count() )
 	{
 		char hspotPath[256];
 		V_StripExtension( s_AssetPath, hspotPath, sizeof( hspotPath ) );
 		V_strncat( hspotPath, ".hspot", sizeof( hspotPath ), COPY_ALL_CHARACTERS );
 		written = pak.Add( hspotPath, hspotBytes.Base(), hspotBytes.Count(), false );
+	}
+	if ( written && overrideText.TellPut() )
+	{
+		char overridePath[256];
+		V_StripExtension( s_AssetPath, overridePath, sizeof( overridePath ) );
+		V_strncat( overridePath, ".ledit", sizeof( overridePath ), COPY_ALL_CHARACTERS );
+		written = pak.Add( overridePath, overrideText.Base(), overrideText.TellPut(), false );
 	}
 	for ( int i = 0; written && i < overrides.patches.Count(); ++i )
 	{
@@ -615,7 +667,7 @@ bool ReSTIR_PrepareShadowMapStorage(const ReSTIROptions &options)
     if (options.shadowMaps)
     {
         CUtlVector<byte> raw;
-        if (!ReadEngineLump(options.mapPath.String(),LUMP_WORLDLIGHTS_HDR,raw)) return false;
+        if (!ReadEngineLump(options,LUMP_WORLDLIGHTS_HDR,raw)) return false;
         const int recordBytes = raw.Count() == numworldlightsHDR*int(BSP21_WORLDLIGHT_BYTES) ? int(BSP21_WORLDLIGHT_BYTES) : int(sizeof(dworldlight_t));
         if (raw.Count() != numworldlightsHDR*recordBytes) return Fail("loaded HDR worldlights do not match the BSP lump");
         s_InputWorldlights.CopyArray(dworldlightsHDR,numworldlightsHDR);
@@ -921,6 +973,7 @@ bool ReSTIR_CaptureSpotlightPairs(const ReSTIROptions &options, const ReSTIRScen
         const char *classname = ValueForKey(&entity,"classname");
         const bool point = !Q_stricmp(classname,"point_spotlight"), volume = !Q_stricmp(classname,"beam_spotlight");
         if (!point && !volume) continue;
+        if (ReSTIR_LightOverrideFlags(ei) & RESTIR_OVERRIDE_DISABLED) continue;
         BeamSource &beam = beams[beams.AddToTail()];
         beam.classname = point ? hspot::kPointSpotlight : hspot::kBeamSpotlight;
         GetVectorForKey(&entity,"origin",beam.origin);
@@ -1049,7 +1102,8 @@ bool ReSTIR_CaptureSpotlightPairs(const ReSTIROptions &options, const ReSTIRScen
     return true;
 }
 
-bool ReSTIR_WriteLightSidecar(const ReSTIROptions &options)
+bool ReSTIR_WriteLightSidecar( const ReSTIROptions &options, const CUtlBuffer &overrideText,
+	const CUtlVector<ReSTIRDirectionalIdentity> &editedDirectionals )
 {
     ModeStorage &m = s_Storage;
     if (!s_Prepared || !m.active) return Fail("sidecar write without captured lighting");
@@ -1093,7 +1147,8 @@ bool ReSTIR_WriteLightSidecar(const ReSTIROptions &options)
     hlight::FileViewV7 verified; char error[256];
     if (!hlight::ValidateFile(file.Base(),file.Count(),verified,error,sizeof(error))) return Fail(error);
 
-    CUtlVector<uint32> removed; RemovedWorldlights(m.lights,removed);
+    CUtlVector<uint32> removed;
+    RemovedWorldlights( m.lights, editedDirectionals, removed );
     hlight::ManifestDisk manifest; memset(&manifest,0,sizeof(manifest));
     manifest.runtimeModeMask = 1u << SHADOWMAP_MODE_HDR; manifest.assetVersion = hlight::kVersion;
     manifest.reserved = options.preview ? hlight::kManifestPreview : 0;
@@ -1116,10 +1171,14 @@ bool ReSTIR_WriteLightSidecar(const ReSTIROptions &options)
         !hlight::ValidateManifestAsset(verified,mv,error,sizeof(error))) return Fail(error);
     CUtlVector<byte> probeFile; char probePath[256]; ProbePath(probePath);
     if (!BuildProbeAsset(verified,probeFile)) return false;
-    CUtlVector<byte> hspotFile; hspotFile.CopyArray(m.hspotBytes.Base(),m.hspotBytes.Count());
     char lightPath[MAX_PATH*2], basename[MAX_PATH]; V_FileBase(options.mapPath.String(),basename,sizeof(basename));
-    if (options.lightDir.Length()) V_ComposeFileName(options.lightDir.String(),basename,lightPath,sizeof(lightPath));
-    else V_strncpy(lightPath,options.mapPath.String(),sizeof(lightPath));
-    V_SetExtension(lightPath,".light",sizeof(lightPath));
-    return WriteLightFile(options,lightPath,bytes,file,probePath,probeFile,hspotFile);
+    if ( options.editor )
+        V_snprintf( lightPath, sizeof( lightPath ), "%s/%s.preview.light", options.lightDir.String(), basename );
+    else
+    {
+        if (options.lightDir.Length()) V_ComposeFileName(options.lightDir.String(),basename,lightPath,sizeof(lightPath));
+        else V_strncpy(lightPath,options.mapPath.String(),sizeof(lightPath));
+        V_SetExtension(lightPath,".light",sizeof(lightPath));
+    }
+    return WriteLightFile( options, lightPath, bytes, file, probePath, probeFile, m.hspotBytes, overrideText );
 }

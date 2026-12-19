@@ -711,7 +711,7 @@ bool ReSTIR_RescaleLightmaps( const ReSTIROptions &options )
 		char value[32];
 		V_snprintf( value, sizeof( value ), "%.4f", options.lightmapScale );
 		SetKeyValue( &entities[0], s_pScaleKey, value );
-		UnparseEntities();
+		ReSTIR_UnparseOriginalEntities();
 	}
 	Msg( "VRAD ReSTIR: lightmap scale %.3f: %d texinfos densified, %d of %d faces split into %d, +%d verts +%d edges +%d surfedges\n",
 		options.lightmapScale, rescaled, splitFaces, faceCount, output.Count(), numvertexes - originalVerts, numedges - originalEdges, numsurfedges - originalSurfedges );

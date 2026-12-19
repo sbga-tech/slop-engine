@@ -4,6 +4,15 @@
 #pragma once
 #include "restir_types.h"
 #include "hlight_bsp.h"
+
+struct ReSTIRDirectionalIdentity
+{
+    int entityIndex;
+    int style;
+    Vector origin, normal, intensity;
+};
+ReSTIRDirectionalIdentity ReSTIR_ReadDirectionalIdentity( int entityIndex );
+class CUtlBuffer;
 // Called before native RGBExp style pruning. Callback applies the ordinary
 // encode-time minlight/macro treatment without native RGBExp/gamma conversion.
 typedef Vector (*ReSTIRHighresColorFn)(void *, int, int, int, const Vector &);
@@ -16,7 +25,7 @@ bool ReSTIR_CaptureAmbientProbes(const ReSTIROptions &, const ReSTIRScene &, CRe
 // Bake-time fake-beam replacement: scores every point_spotlight/beam_spotlight against the runtime light_spots
 // (traced beam-volume overlap, switchability, colour) and stores the .hspot records. Runs after ReSTIR_CaptureHighres.
 bool ReSTIR_CaptureSpotlightPairs(const ReSTIROptions &, const ReSTIRScene &, CReSTIRVulkanDevice &);
-// -restir_shadowmaps output: builds the .hlight, .hprobe and rshd manifest of the captured HDR lighting and writes
-// them to <map>.light beside the input BSP, which is not modified.
-bool ReSTIR_WriteLightSidecar(const ReSTIROptions &);
+// Enhanced bake output: write the lighting assets, runtime manifest and any editor snapshot to <map>.light.
+bool ReSTIR_WriteLightSidecar( const ReSTIROptions &, const CUtlBuffer &overrideText,
+    const CUtlVector<ReSTIRDirectionalIdentity> &editedDirectionals );
 #endif

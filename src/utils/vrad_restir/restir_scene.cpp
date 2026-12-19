@@ -284,7 +284,7 @@ static bool ReadParsedMaterialVMT( const char *pMaterialName, ReSTIRParsedMateri
 	{
 		KeyValues *pVMT = new KeyValues( "vmt" );
 		CUtlBuffer buf( 0, 0, CUtlBuffer::TEXT_BUFFER );
-		const bool read = ( forCubemap && ReadFileFromPak( GetPakFile(), vmtPath, true, buf ) ) ||
+		const bool read = ( forCubemap && !g_ReSTIROptions.editor && ReadFileFromPak( GetPakFile(), vmtPath, true, buf ) ) ||
 			g_pFullFileSystem->ReadFile( vmtPath, NULL, buf );
 		const bool parsed = read && pVMT->LoadFromBuffer( vmtPath, buf, forCubemap ? g_pFullFileSystem : NULL );
 		if ( !parsed )
@@ -1408,11 +1408,13 @@ bool CReSTIRSceneBuilder::Build( const ReSTIROptions &options, ReSTIRScene &scen
 		Warning( "ReSTIR: scene build failed while saving vertex normals\n" );
 		return false;
 	}
+	ReSTIR_EditorProgress( LightBake::Lights );
 	if ( !ReSTIR_SceneBuildLights( context, scene ) )
 	{
 		Warning( "ReSTIR: scene build failed while building lights\n" );
 		return false;
 	}
+	ReSTIR_EditorProgress( LightBake::Samples );
 	if ( !ReSTIR_SceneBuildSamples( context, scene ) )
 	{
 		Warning( "ReSTIR: scene build failed while building samples\n" );

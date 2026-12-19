@@ -78,6 +78,26 @@ A `<map>.light` file holds high-resolution HDR lightmaps, ambient probes and a r
 
 Use `-restir_preview` to iterate, `-fast` for a quick bake or `-final` for the finished version. Each run targets the same `c1m1_hotel.light`. Put options before the map name or BSP path. The wrapper adds `-restir_shadowmaps` so the BSP stays untouched. `-restir_lightdir <directory>` changes the output location. Set `L4D2_ROOT` to the retail install directory if Steam discovery fails.
 
+### In-game light editor
+
+On a locally hosted map, run `sv_cheats 1` and `light_editor` in the console. Gameplay pauses, the player flashlight is hidden and the camera detaches. The editor shows light icons in the scene, **Main controls** on the left and **Properties** on the right. Lights behind walls remain available in the list.
+
+**Create point**, **Create spot** and **Create directional** place a light at your aim and select it for editing. You can also run `light_editor_create point`, `light_editor_create spot` or `light_editor_create directional`. Spots use Hammer's oriented spotlight model, directionals use its sun icon and points use the bulb.
+
+Ordinary maps preview all lights at runtime instead of using their lightmaps. Enhanced maps keep their lightmaps and ambient probes. Changes to baked lighting, including removing a baked light’s contribution, require a rebake.
+
+- Hold the right mouse button over the scene to look around. Fly with WASD, use Q/E to descend/ascend, and hold Shift for speed. Release the mouse button to use the cursor again.
+- Click an icon or select a list row. Use **X** to select, **V** to translate along an arrow or plane, and **C** to rotate a spot or directional light with its rings. Shift snaps to 8 units or 15 degrees. Escape deselects without leaving the editor.
+- Uncheck **Enabled** and apply, or press Delete with the scene focused, to disable a map light. The list keeps disabled lights marked **(off)**. Re-enable one to restore it.
+- Spotlight beams (`beam_spotlight` and `point_spotlight`) use Hammer's particle emitter model. Toggle **Enabled** or press Delete to hide just the beam effect, not the light illuminating the scene. Re-enable it to let the map control it again. Save and rebake to include beam visibility in the lighting preview.
+- Change position, angles, RGB, HDR brightness, radius, spot cone half-angles, shadowing or volumetrics, then **Apply**. For a spot cookie, enter a texture name such as `effects/flashlight001` without `materials/` or `.vtf`. Clear it for a plain spot. **Map** keeps the authored setting.
+- **Hide / Aim** returns mouse control to the game. Run `light_editor` again to bring back the panel. `light_editor_pick` and `light_editor_move` can be bound to keys.
+- For a clean lighting-only view, start with `light_editor preview`. Use `light_editor_select <id>`, `light_editor_set color 255 130 40`, and `light_editor_save` to edit without the inspector.
+- **Save** writes `game/left4slop2/maps/<map>_light_overrides.txt`. **Reload** and the next editor session read that file. **Exit** or `light_editor_close` restores the player camera, map lighting and previous pause state. The editor never modifies the BSP.
+- On a solo map, click **Bake preview**, then **Save and bake**, or use `light_editor_bake`. `vrad_restir` uses the current Steam and addon mounts, two GI bounces and denoising. Only lighting refreshes when the bake finishes. The map stays paused with the same entities, camera and selection. A failed refresh leaves the previous lighting active.
+
+The quick bake writes `maps/<map>.preview.light` beside the normal lighting file. It stays active until you leave the level, even after closing the editor. Run the normal `vrad_restir` command above to publish the edits to `<map>.light`. Moving or deleting the override file before the next bake restores the original light definitions. An override is tied to its BSP entity data; if that data changes, move the old file aside before editing the new version.
+
 ## Addons and Workshop
 
 The engine mounts enabled addons after startup, before loading the first map. Retail addons are mounted read-only. Put local addons in `game/left4slop2/addons/`. Workshop downloads go to `game/left4slop2/addons/workshop/`.

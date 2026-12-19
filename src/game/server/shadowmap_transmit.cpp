@@ -7,7 +7,7 @@
 
 #include "cbase.h"
 #include "shadowmap_transmit.h"
-#include "hlight_bsp.h"
+#include "hlight_runtime_path.h"
 #include "shadowmap_scene.h"
 #include "entitylist.h"
 #include "world.h"
@@ -241,12 +241,12 @@ namespace
 		return true;
 	}
 
-	void AddUniqueVolume( const ShadowMapInfluenceVolume_t &volume )
+	void AddUniqueVolume( CUtlVector<ShadowMapInfluenceVolume_t> &volumes, const ShadowMapInfluenceVolume_t &volume )
 	{
 		// Identical HDR/LDR projections need only one spatial test per entity.
-		for ( int v = 0; v < g_Volumes.Count(); ++v )
+		for ( int v = 0; v < volumes.Count(); ++v )
 		{
-			const ShadowMapInfluenceVolume_t &other = g_Volumes[v];
+			const ShadowMapInfluenceVolume_t &other = volumes[v];
 			if ( other.mins != volume.mins || other.maxs != volume.maxs || other.planeCount != volume.planeCount ||
 				other.zNear != volume.zNear || other.zFar != volume.zFar || other.cube != volume.cube ||
 				other.tanRenderedHalfFov != volume.tanRenderedHalfFov )
@@ -263,7 +263,7 @@ namespace
 			if ( same )
 				return;
 		}
-		g_Volumes.AddToTail( volume );
+		volumes.AddToTail( volume );
 	}
 
 	bool RecipientPermitsChain( CBaseEntity *pEntity, CCheckTransmitInfo *pInfo )
@@ -317,13 +317,17 @@ void ShadowMapTransmit_LevelShutdown()
 	g_CallbackMembership.RemoveAll();
 }
 
+static bool BuildVolumes( const hlight::ManifestViewV7 &view, CUtlVector<ShadowMapInfluenceVolume_t> &volumes );
+static void PublishVolumes();
+
 void ShadowMapTransmit_LevelInit()
 {
 	ShadowMapTransmit_LevelShutdown();
 
-	// The enhanced lighting of a map is its maps/<name>.light; without one the map is ordinary.
+	// A listen server must use the same manifest as its local renderer.
 	char lightPath[MAX_PATH];
-	if ( !hlight::SidecarPath( STRING( gpGlobals->mapname ), lightPath, sizeof( lightPath ) ) ||
+	if ( !hlight::RuntimeSidecarPath( g_pFullFileSystem, STRING( gpGlobals->mapname ),
+			!engine->IsDedicatedServer(), lightPath, sizeof( lightPath ) ) ||
 		!g_pFullFileSystem->FileExists( lightPath, "GAME" ) )
 		return;
 	g_bFeatureMap = true;
@@ -376,19 +380,28 @@ void ShadowMapTransmit_LevelInit()
 		Warning( "%s: %s\n", SHADOWMAP_ERR_INVALID_METADATA, error[0] ? error : ".light manifest" );
 		return;
 	}
+	if ( BuildVolumes( view, g_Volumes ) )
+	{
+		PublishVolumes();
+		ApplyStationTrainShadowCompatibility();
+	}
+}
+
+static bool BuildVolumes( const hlight::ManifestViewV7 &view, CUtlVector<ShadowMapInfluenceVolume_t> &volumes )
+{
 
 	CWorld *pWorld = GetWorldEntity();
 	Vector worldMins, worldMaxs;
 	if ( !pWorld )
 	{
 		Warning( "%s: no world entity\n", SHADOWMAP_ERR_TRANSMIT_UNAVAILABLE );
-		return;
+		return false;
 	}
 	pWorld->GetWorldBounds( worldMins, worldMaxs );
 	if ( !ValidBounds( worldMins, worldMaxs ) )
 	{
 		Warning( "%s: world bounds\n", SHADOWMAP_ERR_INVALID_METADATA );
-		return;
+		return false;
 	}
 
 	bool hasSun = false;
@@ -415,10 +428,9 @@ void ShadowMapTransmit_LevelInit()
 				!ShadowMap_IsFiniteFloat( volume.zNear ) || volume.zFar <= volume.zNear )
 			{
 				Warning( "%s: local influence volume\n", SHADOWMAP_ERR_INVALID_METADATA );
-				g_Volumes.RemoveAll();
-				return;
+				return false;
 			}
-			AddUniqueVolume( volume );
+			AddUniqueVolume( volumes, volume );
 		}
 	}
 	if ( hasSun )
@@ -429,11 +441,17 @@ void ShadowMapTransmit_LevelInit()
 		if ( !ValidVolume( volume ) )
 		{
 			Warning( "%s: sun influence volume\n", SHADOWMAP_ERR_INVALID_METADATA );
-			g_Volumes.RemoveAll();
-			return;
+			return false;
 		}
-		AddUniqueVolume( volume );
+		AddUniqueVolume( volumes, volume );
 	}
+	return true;
+}
+
+static void PublishVolumes()
+{
+	g_nEligibilityTick = -1;
+	g_bFeatureMap = true;
 
 	// RGB-only modes legitimately have no selected lights. They still advertise
 	// verified feature-server compatibility, without inventing caster volumes.
@@ -444,8 +462,32 @@ void ShadowMapTransmit_LevelInit()
 	memset( g_SpatialEligibility.Base(), 0, g_SpatialEligibility.Count() );
 	memset( g_CallbackMembership.Base(), 0, g_CallbackMembership.Count() );
 	g_bReady = true;
-	ApplyStationTrainShadowCompatibility();
 }
+
+// Runs synchronously between frames, never during CheckTransmit. No entity or level lifecycle callbacks.
+class CShadowMapTransmitReload final : public IShadowMapTransmitReload
+{
+public:
+	bool Stage( const hlight::ManifestViewV7 &manifest ) override
+	{
+		m_Staged.RemoveAll();
+		return !engine->IsDedicatedServer() && BuildVolumes( manifest, m_Staged );
+	}
+
+	void Finish( bool commit ) override
+	{
+		if ( commit )
+		{
+			g_Volumes.Swap( m_Staged );
+			PublishVolumes();
+			GetWorldEntity()->RefreshShadowMapTransmitReady();
+		}
+		m_Staged.Purge();
+	}
+private:
+	CUtlVector<ShadowMapInfluenceVolume_t> m_Staged;
+};
+EXPOSE_SINGLE_INTERFACE( CShadowMapTransmitReload, IShadowMapTransmitReload, SHADOWMAP_TRANSMIT_RELOAD_VERSION );
 
 bool ShadowMapTransmit_Ready()
 {

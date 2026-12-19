@@ -4,6 +4,7 @@
 // lights sample a separate front-facing emitter triangle stream (ReSTIRScene::emitterTriangles).
 
 #include "restir_scene_internal.h"
+#include "hlight_output.h"
 #include "vrad_restir.h"
 #include "restir_staticprops.h"
 #include "restir_baked_direct.h"
@@ -506,6 +507,17 @@ static void ParseLightGeneric( entity_t *pEntity, ReSTIRGpuLight &light )
 	ReSTIR_SceneSet4( light.intensity, intensity );
 }
 
+ReSTIRDirectionalIdentity ReSTIR_ReadDirectionalIdentity( int entityIndex )
+{
+	entity_t *entity = &entities[entityIndex];
+	Vector origin;
+	GetVectorForKey( entity, "origin", origin );
+	ReSTIRGpuLight light = AllocLight( origin );
+	ParseLightGeneric( entity, light );
+	return { entityIndex, light.style, origin, ReSTIR_SceneV4( light.normal ),
+		ReSTIR_SceneV4( light.intensity ) * ( 1.0f / 255.0f ) };
+}
+
 // utils/vrad/lightmap.cpp:1171-1259. Rescale even when the monotonic solve fails.
 static void SetLightFalloffParams( entity_t *pEntity, ReSTIRGpuLight &light )
 {
@@ -581,12 +593,12 @@ static void SetLightFalloffParams( entity_t *pEntity, ReSTIRGpuLight &light )
 }
 
 // utils/vrad/lightmap.cpp:1261-1311.
-static void ParseLightSpot( entity_t *pEntity, ReSTIRGpuLight &light )
+static void ParseLightSpot( entity_t *pEntity, ReSTIRGpuLight &light, bool cookieProjector, bool explicitInnerCone )
 {
 	ParseLightGeneric( pEntity, light );
 	light.type = emit_spotlight;
 	light.normal[3] = FloatForKey( pEntity, "_inner_cone" );
-	if ( !light.normal[3] )
+	if ( !light.normal[3] && !explicitInnerCone )
 	{
 		light.normal[3] = 10;
 	}
@@ -599,7 +611,7 @@ static void ParseLightSpot( entity_t *pEntity, ReSTIRGpuLight &light )
 	{
 		light.fade[3] = light.normal[3];
 	}
-	if ( light.normal[3] == 180 && light.fade[3] == 180 )
+	if ( !cookieProjector && light.normal[3] == 180 && light.fade[3] == 180 )
 	{
 		light.normal[3] = light.fade[3] = 0;
 		light.type = emit_point;
@@ -1354,6 +1366,19 @@ static bool ParseShadowEmitterSize( const char *text, float defaultValue, bool s
 	return true;
 }
 
+static bool ForcesVolumetric( int entityIndex )
+{
+	return ( ReSTIR_LightOverrideFlags( entityIndex ) & RESTIR_OVERRIDE_LIGHT ) &&
+		IntForKey( &entities[entityIndex], "_volumetric" ) == 1;
+}
+
+static bool ForcesRuntimeLocal( int entityIndex )
+{
+	return ForcesVolumetric( entityIndex ) ||
+		( ( ReSTIR_LightOverrideFlags( entityIndex ) & RESTIR_OVERRIDE_SHADOW ) &&
+			IntForKey( &entities[entityIndex], "_shadowmap" ) != 0 );
+}
+
 // Light classes (L4D2_LIGHTING_REDESIGN.md 4.1): directional lights (light_environment, light_directional) and
 // light_spots are runtime lights unless `_shadowmap 0`, a point light with `_shadowmap 1` is one too, and `_shadowmap 2`
 // makes a point or spot light a runtime light without a shadow chart. SelectRuntimeSun keeps one directional light.
@@ -1387,6 +1412,12 @@ static bool SelectShadowLight( entity_t *entity, int entityIndex, const ReSTIROp
 			unshadowed = digit == '2';
 		}
 	}
+	const bool forcedVolumetric = local && ForcesVolumetric( entityIndex );
+	if ( forcedVolumetric )
+	{
+		unshadowed |= !selected;
+		selected = true;
+	}
 	if ( options.runtimeAll && local )
 		selected = true;
 	if ( !selected && local && light.style != 0 )
@@ -1396,6 +1427,12 @@ static bool SelectShadowLight( entity_t *entity, int entityIndex, const ReSTIROp
 	// its range, which the runtime light manifest rejects, so the light stays baked like an ordinary VRAD light.
 	if ( selected && ( light.attenuation[0] < 0.0f || light.attenuation[1] < 0.0f || light.attenuation[2] < 0.0f ) )
 	{
+		if ( local && ForcesRuntimeLocal( entityIndex ) )
+		{
+			Warning( "Shadowmaps: overridden runtime light entity %d cannot use negative attenuation (%g %g %g)\n",
+				entityIndex, light.attenuation[0], light.attenuation[1], light.attenuation[2] );
+			return false;
+		}
 		Msg( "Shadowmaps: light entity %d has a negative attenuation term (%g %g %g); baked, not a runtime light\n",
 			entityIndex, light.attenuation[0], light.attenuation[1], light.attenuation[2] );
 		selected = false;
@@ -1488,7 +1525,8 @@ static bool BuildEntityLights( const ReSTIROptions &options, ReSTIRScene &scene 
 	float sunSpreadAngle = 0.0f;
 	scene.shadowSunAngularRadius = 0.27f;
 	const char *shadowSunAngle = NULL;
-	for ( int i = 0; i < num_entities; ++i )
+	const int lightEntityCount = ReSTIR_LightEntityCount();
+	for ( int i = 0; i < lightEntityCount; ++i )
 	{
 		entity_t *pEntity = &entities[i];
 		const char *name = ValueForKey( pEntity, "classname" );
@@ -1496,6 +1534,9 @@ static bool BuildEntityLights( const ReSTIROptions &options, ReSTIRScene &scene 
 		{
 			continue;
 		}
+		const int overrides = ReSTIR_LightOverrideFlags( i );
+		if ( overrides & RESTIR_OVERRIDE_DISABLED )
+			continue;
 		if ( !strcmp( name, "light_environment" ) )
 		{
 			const char *authoredAngle = ValueForKeyOrNull( pEntity, "SunSpreadAngle" );
@@ -1515,9 +1556,10 @@ static bool BuildEntityLights( const ReSTIROptions &options, ReSTIRScene &scene 
 		Vector origin;
 		GetVectorForKey( pEntity, "origin", origin );
 		ReSTIRGpuLight light = AllocLight( origin );
+		const bool cookieProjector = options.shadowMaps && ( overrides & RESTIR_OVERRIDE_COOKIE );
 		if ( !strcmp( name, "light_spot" ) )
 		{
-			ParseLightSpot( pEntity, light );
+			ParseLightSpot( pEntity, light, cookieProjector, ( overrides & RESTIR_OVERRIDE_INNER_CONE ) != 0 );
 		}
 		else if ( !strcmp( name, "light" ) )
 		{
@@ -1530,6 +1572,19 @@ static bool BuildEntityLights( const ReSTIROptions &options, ReSTIRScene &scene 
 		else
 		{
 			qprintf( "unsupported light entity: \"%s\"\n", name );
+			continue;
+		}
+		if ( overrides & RESTIR_OVERRIDE_DISTANCE )
+			light.origin[3] = FloatForKey( pEntity, "_distance" );
+		if ( cookieProjector )
+		{
+			// The .ledit projector supplies all receiver direct. Keep a uniform-cone source for bounce.
+			// At BSP coordinate scales the existing runtime window is exactly 1 with this GPU-only radius.
+			light.sourceEntity = i;
+			light.lightFlags |= RESTIR_LIGHT_RUNTIME_DIRECT;
+			light.cullRadius = FLT_MAX;
+			scene.lights.AddToTail( light );
+			scene.hasCookieProjectors = true;
 			continue;
 		}
 		if ( !SelectShadowLight( pEntity, i, options, light ) )
@@ -1571,6 +1626,10 @@ static void FinishActiveLightOrder( ReSTIRScene &scene )
 		}
 		scene.exportLightToGpuLight[i] = oldToNew[oldIndex];
 	}
+	// Cookie sources have no worldlight export, but still participate in transport.
+	for ( int i = 0; i < oldToNew.Count() && nextLight < scene.lights.Count(); ++i )
+		if ( oldToNew[i] < 0 )
+			oldToNew[i] = nextLight++;
 	Assert( nextLight == scene.lights.Count() );
 	if ( scene.skyLight >= 0 )
 	{
@@ -1662,11 +1721,7 @@ static bool SelectRuntimeSun( ReSTIRScene &scene )
 	return true;
 }
 
-// L4D2_LIGHTING_REDESIGN.md 4.2: the smallest distance at which the light's peak radiance (along a spot's axis, in
-// manifest units) is at or below `cutoff`. The falloff never rises with distance, so the threshold is bisected between
-// the emitter and the farthest distance the light can reach: its radius, its fade end, else the world's diagonal.
-// 0 when the light is at or below the cutoff everywhere: it has no runtime range.
-static float RuntimeCullRadius( const ShadowMapLightDiskV7 &record, float cutoff )
+static float LocalLightReach( const ShadowMapLightDiskV7 &record )
 {
 	const ShadowMapWorldLight_t &light = record.light;
 	float reach = ( dmodels[0].maxs - dmodels[0].mins ).Length();
@@ -1674,6 +1729,15 @@ static float RuntimeCullRadius( const ShadowMapLightDiskV7 &record, float cutoff
 		reach = MIN( reach, light.radius );
 	if ( record.endFade > record.startFade )
 		reach = MIN( reach, record.endFade );
+	return reach;
+}
+
+// The cutoff finds the smallest distance at which the peak manifest radiance is sufficiently dim.
+// 0 means that it starts below the cutoff and would get no runtime window.
+static float RuntimeCullRadius( const ShadowMapLightDiskV7 &record, float cutoff )
+{
+	const ShadowMapWorldLight_t &light = record.light;
+	const float reach = LocalLightReach( record );
 	Vector axis = light.type == emit_spotlight ? light.normal : Vector( 1.0f, 0.0f, 0.0f );
 	VectorNormalize( axis );
 	// The falloff is flat inside one unit.
@@ -1724,7 +1788,10 @@ static bool ResolveShadowLights( const ReSTIROptions &options, ReSTIRScene &scen
 		entity_t *entity = &entities[light.sourceEntity];
 		if ( !ParseShadowEmitterSize( ValueForKeyOrNull( entity, "_shadow_radius" ), 4.0f, false, record.shadowSourceRadius ) )
 			return false;
-		record.cullRadius = light.cullRadius = RuntimeCullRadius( record, options.runtimeCutoff );
+		record.cullRadius = RuntimeCullRadius( record, options.runtimeCutoff );
+		if ( record.cullRadius == 0.0f && ForcesRuntimeLocal( light.sourceEntity ) )
+			record.cullRadius = LocalLightReach( record );
+		light.cullRadius = record.cullRadius;
 		if ( record.cullRadius == 0.0f )
 		{
 			// Nothing of the light would be computed at runtime: it is a baked light.

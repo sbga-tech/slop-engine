@@ -23,6 +23,7 @@
 
 #include "restir_sky_ambient.h"
 #include "restir_gpu_layout.h"
+#include "vrad_restir.h"
 #include "bsplib.h"
 #include "cmdlib.h"
 #include "filesystem.h"
@@ -450,7 +451,7 @@ void ReSTIR_WriteSkyAmbientMatch( const ReSTIROptions &options, const ReSTIRScen
 		changed = true;
 	}
 	if ( changed )
-		UnparseEntities();
+		ReSTIR_UnparseOriginalEntities();
 }
 
 void ReSTIR_BuildSkyEnvironment( const ReSTIROptions &options, ReSTIRScene &scene )

@@ -20,6 +20,8 @@ IMPLEMENT_SERVERCLASS_ST(CSpotlightEnd, DT_SpotlightEnd)
 	SendPropFloat(SENDINFO(m_Radius), 0, SPROP_NOSCALE),
 //	SendPropVector(SENDINFO(m_vSpotlightDir), -1, SPROP_NORMAL),
 //	SendPropVector(SENDINFO(m_vSpotlightOrg), -1, SPROP_COORD),
+	SendPropInt( SENDINFO( m_nSpotlightHammerId ), 32 ),
+	SendPropEHandle( SENDINFO( m_hSpotlightBeam ) ),
 END_SEND_TABLE()
 
 

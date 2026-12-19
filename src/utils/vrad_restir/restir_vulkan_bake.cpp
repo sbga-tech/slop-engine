@@ -1,5 +1,6 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
 #include "restir_vulkan_internal.h"
+#include "vrad_restir.h"
 #include "cmdlib.h"
 #include <float.h>
 #include <limits.h>
@@ -253,7 +254,7 @@ bool CReSTIRVulkanDevice::BakeLightmaps( const ReSTIROptions &options, ReSTIRLig
 	if ( !gpu.scene || !gpu.pipelineLayout )
 		gpu.Fail( "BakeLightmaps requires UploadScene" );
 	gpu.finalUploaded = false;
-	const bool shadowSplit = gpu.options.shadowMaps && gpu.scene->shadowLights.Count() != 0;
+	const bool shadowSplit = gpu.scene->HasReceiverSplit();
 	const bool selectedSun = gpu.HasSelectedSun();
 	result.sourceRadiance.RemoveAll();
 	result.radiance.SetCount( gpu.scene->numOutputValues );
@@ -418,6 +419,7 @@ bool CReSTIRVulkanDevice::BakeLightmaps( const ReSTIROptions &options, ReSTIRLig
 			DownloadPageAccumulation( gpu, page, accumulationHost, receiverAccumHost );
 	}
 	gpu.push.flags = transportFlags;
+	ReSTIR_EditorProgress( LightBake::Reconstruct );
 	if ( resident )
 	{
 		// Reconstruct straight from the resident page. Each face stays its own dispatch call so the
@@ -434,6 +436,8 @@ bool CReSTIRVulkanDevice::BakeLightmaps( const ReSTIROptions &options, ReSTIRLig
 			SubmitDispatchChunks( gpu, RESTIR_PIPE_RECONSTRUCT,
 				face.numStyles * face.numChannels * face.luxelW * face.luxelH, 0, &faceMs, face.firstOutput );
 			gpu.timings.reconstructionMs += faceMs;
+			if ( options.editor )
+				ReSTIR_EditorProgress( LightBake::Reconstruct, faceIndex + 1, gpu.uploadedFaces.Count() );
 		}
 		CopyRadiancePage( gpu, shadowSplit ? RESTIR_BIND_RECEIVER_OUTPUT : RESTIR_BIND_OUTPUT, page, result.radiance );
 		if ( shadowSplit )
@@ -504,6 +508,8 @@ bool CReSTIRVulkanDevice::BakeLightmaps( const ReSTIROptions &options, ReSTIRLig
 				(VkDeviceSize)localLuxel * sizeof( unsigned int ) );
 			for ( unsigned int i = 0; i < page.luxelCount; ++i )
 				result.luxelValid[page.firstLuxel + i] = (unsigned char)MIN( valid[i], 255u );
+			if ( options.editor )
+				ReSTIR_EditorProgress( LightBake::Reconstruct, p + 1, reconstructionPages.Count() );
 		}
 	}
 	gpu.ReallocateForReconstruct();

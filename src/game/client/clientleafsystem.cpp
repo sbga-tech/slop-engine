@@ -196,6 +196,7 @@ public:
 	// Get leaves this renderable is in
 	virtual bool GetRenderableLeaf ( ClientRenderHandle_t handle, int* pOutLeaf, const int* pInIterator = 0, int* pOutIterator = 0 );
 
+	const char *InitShadowStaticProps();
 	// Singleton instance...
 	static CClientLeafSystem s_ClientLeafSystem;
 
@@ -316,7 +317,6 @@ private:
 	void RemoveUnlinkedShadowCaster( ClientRenderHandle_t handle );
 	void UpdateShadowCasterBounds( ClientRenderHandle_t handle );
 	void RecordShadowCasterBounds( ClientRenderHandle_t handle, const Vector &mins, const Vector &maxs );
-	const char *InitShadowStaticProps();
 	bool IsEligibleShadowCaster( ClientRenderHandle_t handle );
 	void CollectShadowCaster( ClientRenderHandle_t handle, const ShadowCasterVolume_t &volume );
 	bool EnumerateShadowCasterLeaf( int leaf, const ShadowCasterVolume_t &volume );
@@ -687,6 +687,8 @@ static void ReadShadowStaticPropRecord( int version, const uint8 *bytes, int str
 
 const char *CClientLeafSystem::InitShadowStaticProps()
 {
+	// A normal map can acquire enhanced lighting after the leaf system has already registered every prop.
+	if ( m_ShadowStaticProps.Count() ) return nullptr;
 	if ( !staticpropmgr )
 		return SHADOWMAP_ERR_INVALID_METADATA ": static-prop manager unavailable for receiver registration";
 
@@ -736,17 +738,28 @@ const char *CClientLeafSystem::InitShadowStaticProps()
 		ReadShadowStaticPropRecord( version, records + i * stride, stride, prop );
 		if ( prop.m_PropType >= dictCount || prop.m_FirstLeaf > leafCount ||
 			prop.m_LeafCount > leafCount - prop.m_FirstLeaf )
+		{
+			m_ShadowStaticProps.Purge();
 			return SHADOWMAP_ERR_INVALID_METADATA ": malformed sprp record for receiver registration";
+		}
 
 		// Engine GetAllStaticProps enumerates the same disk-indexed vector as GetStaticPropByIndex. Compare the public
 		// interfaces, never addresses inferred from private object strides, model names or positions.
 		ICollideable *pProp = staticpropmgr->GetStaticPropByIndex( i );
 		if ( !pProp || pProp != props[i] || m_ShadowStaticProps.Find( pProp ) != m_ShadowStaticProps.InvalidIndex() )
+		{
+			m_ShadowStaticProps.Purge();
 			return SHADOWMAP_ERR_INVALID_METADATA ": public static-prop receiver identity mismatch";
+		}
 		m_ShadowStaticProps.Insert( pProp );
 		ShadowMapsDX12_RegisterStaticPropReceiver( i, pProp, prop );
 	}
 	return NULL;
+}
+
+const char *ShadowMapsDX12_EnsureStaticProps()
+{
+	return CClientLeafSystem::s_ClientLeafSystem.InitShadowStaticProps();
 }
 
 //-----------------------------------------------------------------------------
@@ -778,12 +791,7 @@ void CClientLeafSystem::LevelInitPreEntity()
 	m_ShadowStaticProps.Purge();
 	if ( ShadowMapsDX12_MapState().featureMap )
 	{
-		const char *error = InitShadowStaticProps();
-		if ( error )
-		{
-			m_ShadowStaticProps.Purge();
-			ShadowMapsDX12_RejectMap( error );
-		}
+		if ( const char *error = InitShadowStaticProps() ) ShadowMapsDX12_RejectMap( error );
 	}
 
 	m_Renderables.EnsureCapacity( 1024 );

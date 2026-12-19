@@ -111,7 +111,7 @@ namespace
 		// Ported from utils/vrad/macro_texture.cpp:83-138. The scene builder
 		// already records world bounds, so this uses ReSTIRScene::worldMins/
 		// worldMaxs in place of the legacy worldspawn lookup.
-		void Init( const char *pBSPFilename, const ReSTIRScene &scene, int faceCount )
+		void Init( const ReSTIROptions &options, const ReSTIRScene &scene, int faceCount )
 		{
 			Shutdown();
 			m_WorldMins = scene.worldMins;
@@ -122,7 +122,7 @@ namespace
 
 			char mapName[512];
 			char vtfFilename[512];
-			Q_FileBase( pBSPFilename, mapName, sizeof( mapName ) );
+			Q_FileBase( options.mapPath.String(), mapName, sizeof( mapName ) );
 			Q_snprintf( vtfFilename, sizeof( vtfFilename ), "materials/macro/%s/base.vtf", mapName );
 			m_Global = LoadFile( vtfFilename );
 
@@ -137,7 +137,8 @@ namespace
 				if ( stringOffset < 0 || stringOffset >= g_TexDataStringData.Count() )
 					continue;
 
-				Q_snprintf( vtfFilename, sizeof( vtfFilename ), "%smaterials/%s.vtf", gamedir, &g_TexDataStringData[stringOffset] );
+				Q_snprintf( vtfFilename, sizeof( vtfFilename ), "%smaterials/%s.vtf", options.editor ? "" : gamedir,
+					&g_TexDataStringData[stringOffset] );
 				int lookup = m_Lookup.Find( vtfFilename );
 				if ( m_Lookup.IsValidIndex( lookup ) )
 				{
@@ -399,7 +400,7 @@ bool CReSTIRBSPOutput::CaptureHighres( const ReSTIROptions &options, const ReSTI
 		return false;
 	}
 	CMacroTextureState macroTextures;
-	macroTextures.Init( options.mapPath.String(), scene, SelectedFaceCount() );
+	macroTextures.Init( options, scene, SelectedFaceCount() );
 	HighresColorContext highres = { &scene, &result, &macroTextures };
 	return ReSTIR_CaptureHighres( options, scene, result, HighresColor, &highres );
 }
@@ -424,7 +425,7 @@ bool CReSTIRBSPOutput::EncodeLightmaps( const ReSTIROptions &options, const ReST
 	}
 
 	CMacroTextureState macroTextures;
-	macroTextures.Init( options.mapPath.String(), scene, SelectedFaceCount() );
+	macroTextures.Init( options, scene, SelectedFaceCount() );
 
 	CUtlVector<NativeFaceStyles> nativeStyles;
 	nativeStyles.SetCount( scene.faces.Count() );

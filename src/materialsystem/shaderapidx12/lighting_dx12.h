@@ -27,6 +27,8 @@ public:
 	void Initialize( CShaderDeviceDX12 *device, CShaderAPIDX12 *api );
 	void Shutdown();
 	bool ValidateMap( const DX12LightingMapDescV2 &map, char *error, int errorBytes ) override;
+	bool ValidateEnhancedShaders( char *error, int errorBytes );
+	void AdoptHighresMap( uint64 nativeMapGeneration );
 	void PrepareMap( const DX12LightingMapDescV2 &map ) override;
 	DX12LightingStatus GetStatus( uint32 mapGeneration, uint32 viewGeneration, char *error, int errorBytes ) override;
 	void GetSunVisibilityStats( uint32 mapGeneration, DX12LightingSunVisibilityStats &stats ) override;

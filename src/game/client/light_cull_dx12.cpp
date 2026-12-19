@@ -223,6 +223,16 @@ void TightenSpotWindow( const DX12LightCullView &view, const DX12LightRecordV1 &
 
 void FillEntry( const DX12LightCullView &view, int source, const DX12LightCullLight &light, LightCullEntry &entry )
 {
+	if ( light.cullRadius == 0.0f )
+	{
+		entry.source = source;
+		entry.nearDepth = -FLT_MAX;
+		entry.farDepth = FLT_MAX;
+		entry.x0 = entry.y0 = 0;
+		entry.x1 = ( view.width + DX12_SHADOW_TILE_PIXELS - 1 ) / DX12_SHADOW_TILE_PIXELS;
+		entry.y1 = ( view.height + DX12_SHADOW_TILE_PIXELS - 1 ) / DX12_SHADOW_TILE_PIXELS;
+		return;
+	}
 	float radius = light.cullRadius;
 	if ( !ShadowMap_IsFiniteFloat( radius ) || radius <= 0.0f )
 		radius = 4096.0f;
@@ -364,8 +374,8 @@ void Build( const DX12LightCullView &view, int sourceCount, const DX12ViewShadow
 			entry.source < sourceCount ? g_Sources[entry.source] : g_Synthetic[entry.source - sourceCount];
 		DX12LightRecordV1 &record = g_Records[i];
 		memcpy( record.origin, source.origin, sizeof( record.origin ) );
-		record.cullRadius = ShadowMap_IsFiniteFloat( source.cullRadius ) && source.cullRadius > 0.0f ?
-			source.cullRadius : 4096.0f;
+		record.cullRadius = source.cullRadius == 0.0f ? 0.0f :
+			ShadowMap_IsFiniteFloat( source.cullRadius ) && source.cullRadius > 0.0f ? source.cullRadius : 4096.0f;
 		memcpy( record.axis, source.axis, sizeof( record.axis ) );
 		record.outerConeCos = source.outerConeCos;
 		memcpy( record.radiance, source.radiance, sizeof( record.radiance ) );
@@ -386,7 +396,7 @@ void Build( const DX12LightCullView &view, int sourceCount, const DX12ViewShadow
 	const bool cull = r_pbr_light_cull.GetBool();
 	float farDepth = 1.0f;
 	for ( int i = 0; i < total; ++i )
-		farDepth = MAX( farDepth, g_Entries[i].farDepth );
+		if ( g_Entries[i].farDepth != FLT_MAX ) farDepth = MAX( farDepth, g_Entries[i].farDepth );
 	farDepth = MAX( farDepth, view.zNear + 1.0f );
 	const float binsPerUnit = DX12_LIGHT_ZBIN_COUNT / farDepth;
 	// first[bin] = earliest record whose sphere reaches the bin (suffix minimum of the far bin), last[bin] =
@@ -397,8 +407,8 @@ void Build( const DX12LightCullView &view, int sourceCount, const DX12ViewShadow
 		farIndex[i] = -1;
 	for ( int i = 0; i < total; ++i )
 	{
-		const int farBin = clamp( (int)floorf( MAX( g_Entries[i].farDepth, 0.0f ) * binsPerUnit ), 0,
-			DX12_LIGHT_ZBIN_COUNT - 1 );
+		const int farBin = g_Entries[i].farDepth == FLT_MAX ? DX12_LIGHT_ZBIN_COUNT - 1 :
+			clamp( (int)floorf( MAX( g_Entries[i].farDepth, 0.0f ) * binsPerUnit ), 0, DX12_LIGHT_ZBIN_COUNT - 1 );
 		if ( farIndex[farBin] < 0 )
 			farIndex[farBin] = i;
 	}

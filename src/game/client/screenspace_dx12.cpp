@@ -11,6 +11,7 @@
 #include "pbr_debug_dx12.h"
 #include "scene_passes_dx12.h"
 #include "shadowmaps_dx12.h"
+#include "deferred/light_editor.h"
 #include "upscaler_dx12.h"
 #include "viewrender.h"
 #include "filesystem.h"
@@ -478,6 +479,11 @@ void ScreenSpaceDX12_DrawDeferredLighting( IMatRenderContext *context )
 		context->SetRenderTargetEx( 1, nullptr );
 }
 
+void ScreenSpaceDX12_InvalidateVolumetricHistory()
+{
+	s_VolumeHistoryFrame = -1;
+}
+
 void ScreenSpaceDX12_BeginVolumetrics( const CViewSetup &view )
 {
 	if ( !ScreenSpaceDX12_Available() || ScreenSpaceDX12_ContactDebug() ||
@@ -509,7 +515,8 @@ void ScreenSpaceDX12_BeginVolumetrics( const CViewSetup &view )
 		for ( int i = 0; i < ARRAYSIZE( settings.medium ); ++i )
 			settings.sunMedium[i] = settings.medium[i];
 	}
-	const bool bSunEnabled = bSunOverride ? r_volumetric_sun_enable.GetBool() : ShadowMapsDX12_VolumetricSunEnabled();
+	const bool bSunEnabled = bSunOverride && !LightEditor::Active() ?
+		r_volumetric_sun_enable.GetBool() : ShadowMapsDX12_VolumetricSunEnabled();
 	settings.control[0] = kVolumetricSteps[r_volumetric_quality.GetInt()];
 	settings.control[1] = bSunEnabled && settings.sunMedium[0] > 0.f && settings.sunMedium[1] > 0.f ? 1u : 0u;
 	const bool bLocalMedium = settings.medium[0] > 0.f && settings.medium[1] > 0.f;

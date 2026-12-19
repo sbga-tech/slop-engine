@@ -19,6 +19,7 @@
 #include "basehandle.h"
 #include "usercmd.h"
 #include "input.h"
+#include "deferred/light_editor.h"
 #include "iviewrender.h"
 #include "iclientmode.h"
 #include "tier0/icommandline.h"
@@ -694,6 +695,12 @@ void CInput::MouseMove( int nSlot, CUserCmd *cmd )
 
 		// Apply scaling factor
 		ScaleMouse( nSlot, &mouse_x, &mouse_y );
+		if ( LightEditor::Active() && nSlot == 0 )
+		{
+			LightEditor::Look( -m_yaw.GetFloat() * mouse_x, m_pitch->GetFloat() * mouse_y );
+			ResetMouse();
+			return;
+		}
 
 		// Let the client mode at the mouse input before it's used
 		GetClientMode()->OverrideMouseInput( &mouse_x, &mouse_y );

@@ -25,8 +25,14 @@ struct DeferredLight_t
 	float outerCone;	// degrees, half-angle (spot)
 	bool spot;
 	bool shadow;
-	bool volumetric;	// section 8 opt-in; volume still requires shadow and actual residency
-	char cookie[64];	// texture name; empty = no cookie (spot only)
+	bool volumetric;
+	char cookie[MAX_PATH];	// Projected instead of also emitting an untextured spot.
+	bool directional;
+	bool omit, primarySun;
+	float runtimeRadius;
+	Vector attenuation;		// Constant, linear and quadratic.
+	float exponent;
+	float startFade, endFade, capDist;
 	int id;				// unique per map, assigned by the manager
 };
 
@@ -46,12 +52,14 @@ public:
 	virtual void LevelShutdownPreEntity();
 	virtual void Update( float frametime );
 
+	void Invalidate() { m_Dirty = true; }
 private:
 	void UpdateCookies();
 	void DestroyCookies();
 
 	CUtlVector<DeferredLight_t> m_Lights;
 	int m_NextId;
+	bool m_Dirty;
 };
 
 CDeferredLightManager &DeferredLights();

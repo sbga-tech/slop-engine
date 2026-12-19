@@ -123,8 +123,17 @@ bool FileSystem_Init_Normal( const char *pFilename, FSInitType_t initType, bool 
 	}
 	else
 	{
+		const char *pModule = "filesystem_stdio";
+		char modulePath[MAX_PATH];
+		if ( initType == FS_INIT_EMPTY )
+		{
+			bool bSteam;
+			if ( FileSystem_GetFileSystemDLLName( modulePath, sizeof( modulePath ), bSteam ) != FS_OK )
+				return false;
+			pModule = modulePath;
+		}
 		if ( !Sys_LoadInterface(
-			"filesystem_stdio",
+			pModule,
 			FILESYSTEM_INTERFACE_VERSION,
 			&g_pFullFileSystemModule,
 			(void**)&g_pFullFileSystem ) )
@@ -136,8 +145,11 @@ bool FileSystem_Init_Normal( const char *pFilename, FSInitType_t initType, bool 
 			return false;
 
 		g_pFullFileSystem->RemoveAllSearchPaths();
-		g_pFullFileSystem->AddSearchPath( "../platform", "PLATFORM" );
-		g_pFullFileSystem->AddSearchPath( ".", "GAME" );
+		if ( initType == FS_INIT_COMPATIBILITY_MODE )
+		{
+			g_pFullFileSystem->AddSearchPath( "../platform", "PLATFORM" );
+			g_pFullFileSystem->AddSearchPath( ".", "GAME" );
+		}
 
 		g_pFileSystem = g_pFullFileSystem;
 	}

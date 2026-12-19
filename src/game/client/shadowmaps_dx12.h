@@ -284,7 +284,7 @@ bool ShadowMapsDX12_VolumetricSunEnabled();
 // baked .hspot records (vrad_restir pairs fake beams with light_spots at compile time): each live registered beam at
 // its authored pose (start within 1 unit, axis within 2 degrees) pairs with its record's light, once per outer main
 // view before residency filtering; receiver views inside the scope publish the light's opt-in flags and the stock
-// beams replaced by the independent beam medium. Outside the scope, or without .hspot, every beam draws normally.
+// beams replaced by the independent beam medium. Editor disables are independent of this scope.
 bool ShadowMapsDX12_BeginVolumetrics(); // returns whether any live pairs were found
 void ShadowMapsDX12_EndVolumetrics();
 // Live fake-beam registry: networked point_spotlight beams from C_Beam::OnDataChanged (insert when marked, remove when
@@ -292,9 +292,11 @@ void ShadowMapsDX12_EndVolumetrics();
 class C_Beam;
 void ShadowMapsDX12_UpdateSpotlightBeam( C_Beam *beam, hspot::BeamClass classname );
 void ShadowMapsDX12_RemoveSpotlightBeam( C_Beam *beam );
-// CViewRenderBeams::DrawBeam skips the stock beam only while the current receiver bracket is a suppressing main view
-// that listed this beam and the beam is still at its record's authored pose.
-bool ShadowMapsDX12_ReplaceSpotlightBeam( C_Beam *beam );
+// The fake beam's source is either its client beam_spotlight parent or its networked spotlight_end.
+bool ShadowMapsDX12_BeamSpotlightDisabled( C_Beam *beam );
+bool ShadowMapsDX12_PointSpotlightDisabled( C_Beam *beam );
+// Skip both stock shaft and halo when disabled, or when an active main-volume receiver replaces it.
+bool ShadowMapsDX12_SuppressSpotlightBeam( C_Beam *beam );
 
 // Builds/refreshes caster depth BEFORE receiver world/decal-list construction, uploads the immutable lighting
 // packet and begins its scope. At r_shadowmap_enable 0 the scope still supplies selected direct/highres lighting.
@@ -328,6 +330,7 @@ void ShadowMapsDX12_RasterSkyClip( IMatRenderContext &context, IMatRenderContext
 // Exact sprp ordinal/public renderable registration; no name or proximity lookup.
 // Prepare publishes immutable hardware-mesh identity + authored pose once per
 // cache generation. Backend resolves the actual draw without splitting batches.
+const char *ShadowMapsDX12_EnsureStaticProps();
 void ShadowMapsDX12_RegisterStaticPropReceiver( uint32 ordinal, ICollideable *prop, const StaticPropLump_t &authored );
 void ShadowMapsDX12_PrepareStaticPropReceiver( IClientRenderable *renderable );
 void ShadowMapsDX12_PrepareStaticPropReceivers();

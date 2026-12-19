@@ -147,6 +147,16 @@ For the Python contract tests, use Python 3.14+ or install `zstandard` on earlie
 
 The `.light` pak may also contain an optional stored (uncompressed) `maps/<map>.hspot` member (HSPT version 1, `public/hspot_bsp.h`): the bake-time pairing of fake spotlight beams with volumetric `light_spot`s, described under "Fake spotlight beams" below. It is independent of the `rshd` manifest; a `.light` without it keeps every stock beam. `buildcubemaps` copies every non-cubemap member byte for byte, so the member survives cubemap repacks.
 
+The in-game `light_editor` saves changed properties to `maps/<map>_light_overrides.txt`. **Create point**, **Create spot** and **Create directional** add complete light records after the original BSP entity numbers. These are lighting-only additions, not gameplay entities. `vrad_restir` reads the file automatically before collecting lights. It checks the original entity lump checksum, IDs and classes. Numbered gameplay entity overrides do not renumber these lights.
+
+An enhanced bake stores a snapshot as `maps/<map>.ledit` in the `.light` pak. Normal play uses this snapshot, not the editable text file. Edited cookie spots use projected textures for runtime direct lighting; their indirect bounce uses the untextured cone. As with other maps, one directional light owns the sun shadows. Removing the text file and rebaking restores the BSP lights.
+
+Lights disabled in the editor are excluded from both the bake and the runtime light list, including cookie projectors. Their original map entities are left intact. Save and rebake after re-enabling a light to restore its contribution.
+
+The editor's **Bake preview** uses the active game's mounted directories and VPKs directly, including addon maps. It neither extracts the map nor generates a tool `gameinfo.txt`. It uses `-fast` (32 iterations, four candidates and fast denoising) with two GI bounces, density 1, 64-unit probe spacing and 32 probe samples. This is not `-restir_preview`, which substitutes flat ambient light for GI. The output is `maps/<map>.preview.light`. A successful bake refreshes the lightmaps, probes and runtime lights in the running solo map without restarting gameplay. Leaving the editor keeps that lighting until the map ends. The normal `<map>.light` is not replaced.
+
+In `-restir_editor` mode the baker interleaves flushed progress records with normal stdout diagnostics. Each starts with ASCII RS (`0x1e`), then `VRAD1 NN stage` and a newline (LF or CRLF). For example, `\x1eVRAD1 55 reconstruct\n` starts lightmap reconstruction. `NN` is a two-digit, monotonically increasing estimate weighted by stage, not elapsed time. Stages are `load`, `props`, `geometry`, `lights`, `samples`, `sky`, `textures`, `bvh`, `gi`, `reconstruct`, `denoise`, `probes`, `filter`, `encode`, `write` and `ready`. `99 ready` means the file is written. The editor still checks the process exit code and validates the preview before showing 100%.
+
 All of it is HDR: one mode, `(LUMP_FACES_HDR, LUMP_LIGHTING_HDR)`, in the manifest, `.hlight` (v7) and `.hprobe` (v6).
 The identities bind to the map's twelve geometry lumps, HDR faces, HDR lighting and HDR worldlights (including the
 100-byte records of BSP 21). The bake leaves the BSP, leaf ambient, VHVs, detail lighting and entities alone.
@@ -192,6 +202,7 @@ terminal pak, preserving the bindings and lighting. The bake itself produces no 
 
 Retail maps fake light shafts with `point_spotlight` and `beam_spotlight` sprite beams beside a real `light_spot`. With `-restir_shadowmaps` the bake decides which beams the DX12 runtime replaces by that light's volumetrics (stage `pairing fake spotlight beams`, after the high-resolution capture):
 
+- The editor lists `point_spotlight` and `beam_spotlight` separately from real lights. Disabling a beam excludes it from automatic pairing and hides the beam in the baked snapshot. It does not turn off an independently enabled volumetric light or alter the map's on/off logic.
 - Candidate lights are the runtime `light_spot`s without an explicit `_volumetric 0` (an explicit `_volumetric 1` is volumetric at runtime regardless of beams).
 - Each beam's extent is its `SpotlightLength`, cut where a trace along its axis enters solid geometry (the first 8 units are skipped to leave the lamp housing). Lights within 64 units plus the beam width whose cone, widened by the beam's half-spread plus 10 degrees, faces the beam's axis are scored.
 - Before tracing their overlap, a candidate's emitter must be within 8 Source units of the beam start, and its axis within 20 degrees of the beam axis. The volume keeps the real light's position and cone, so an overlapping but visibly offset light should not replace a stock beam.

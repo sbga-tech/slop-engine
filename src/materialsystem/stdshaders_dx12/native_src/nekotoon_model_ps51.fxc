@@ -7,14 +7,12 @@
 // SKIP: !$ENHANCED && $SHADOWQUALITY
 // PBR_RTV_VARIANTS: color
 #define DX12_NATIVE_PS 1
-#if ENHANCED
 #define DX12_SHADOWMAPS 1
-#endif
 #include "dx12_preamble.h"
 #include "common_ps_fxc.h"
 #include "material_debug.h"
 #include "projected_lighting.hlsli"
-#include "pbr_local_shadow.hlsli"
+#include "shadowmap_lighting.hlsli"
 #if ENHANCED
 #define PBR_PROBE_QUAD 1
 #include "pbr_probe.hlsli"
@@ -116,16 +114,18 @@ PBR_PSOut main( NekoPixelInput input )
 															  bump.y * cross( worldNormal, worldTangent ) * input.tangent.w ) );
 #endif
 	const float3 luma = float3( 0.2126, 0.7152, 0.0722 );
-	float3 probeDirection = float3( dot( cAmbientCube[0] - cAmbientCube[1], luma ),
+	const bool editorPreview = ShadowMap_EditorPreview();
+	float3 probeDirection = editorPreview ? 0.0 : float3( dot( cAmbientCube[0] - cAmbientCube[1], luma ),
 		dot( cAmbientCube[2] - cAmbientCube[3], luma ), dot( cAmbientCube[4] - cAmbientCube[5], luma ) );
-	float3 ambient = AmbientCubeMean();
+	float3 ambient = editorPreview ? 0.0 : AmbientCubeMean();
 	float3 direct = 0.0;
 #if ENHANCED
 	ProbeSH sh;
-	bool resident;
+	bool resident = false;
 	// All costume parts sample the actor's lighting origin, not the changing
 	// skinned position or bump normal. Direct visibility stays per pixel below.
-	if ( Probe_DecodeQuad( g_NekoProbeOrigin.xyz, 0.0, 0.0, ( uint( input.pos.x ) & 1 ) | ( ( uint( input.pos.y ) & 1 ) << 1 ),
+	if ( !editorPreview &&
+		Probe_DecodeQuad( g_NekoProbeOrigin.xyz, 0.0, 0.0, ( uint( input.pos.x ) & 1 ) | ( ( uint( input.pos.y ) & 1 ) << 1 ),
 						   sh, resident ) )
 	{
 		// The real L1 basis in pbr_probe is ordered Y, Z, X. Its luminance
@@ -141,7 +141,12 @@ PBR_PSOut main( NekoPixelInput input )
 	ShadowMapReceiver receiver = ShadowMap_BeginReceiverRelative( worldPosition, -input.eye, input.normal, input.pos.xy );
 	direct = ShadowMap_GatherDirect( receiver, ShadowMap_ShadeHalfLambert( worldNormal, true ) ).diffuse;
 #else
-	[loop] for ( int lightIndex = 0; lightIndex < int( g_NekoEye.w ); ++lightIndex )
+	if ( editorPreview )
+	{
+		ShadowMapReceiver receiver = ShadowMap_BeginReceiverRelative( worldPosition, -input.eye, input.normal, input.pos.xy );
+		direct = ShadowMap_GatherDirect( receiver, ShadowMap_ShadeHalfLambert( worldNormal, true ) ).diffuse;
+	}
+	[loop] for ( int lightIndex = 0; !editorPreview && lightIndex < int( g_NekoEye.w ); ++lightIndex )
 	{
 		float3 lightDirection = lightIndex == 3 ? float3( cLightInfo[1].pos.w, cLightInfo[2].color.w, cLightInfo[2].pos.w )
 												: cLightInfo[lightIndex].pos.xyz;
@@ -150,7 +155,7 @@ PBR_PSOut main( NekoPixelInput input )
 		direct += input.attenuation[lightIndex] * lightColor *
 				  HalfLambert( dot( normalize( lightDirection - worldPosition ), worldNormal ) );
 	}
-	[loop] for ( uint index = 0; index < cShadowView1.z; ++index )
+	[loop] for ( uint index = 0; !editorPreview && index < cShadowView1.z; ++index )
 	{
 		PBRLightRecord record = g_LightRecords[index];
 		if ( !( record.slots & PBR_LIGHT_SLOT_PROJECTED ) ) continue;

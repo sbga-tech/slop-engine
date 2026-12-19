@@ -38,6 +38,7 @@ SamplerComparisonState g_ShadowCmpSampler : register( s0, space2 );
 #ifndef DX12_SHADOW_VIEW_UNSHADOWED
 #define DX12_SHADOW_VIEW_UNSHADOWED 0x8
 #endif
+#define DX12_SHADOW_VIEW_EDITOR_PREVIEW 0x40
 
 // b0 space2: dx12_engine_cbuffers.h declares DX12LightingViewConstantsV1 only for a DX12_SHADOWMAPS source; a
 // deferred/forward source that never sets that macro (the deferred pass, its writers) declares the same block here.
@@ -64,6 +65,11 @@ cbuffer DX12LightingViewConstantsV1 : register( b0, space2 )
 	uint4 cSunIdentity;                                     // sun lightId, sunStyle, tile words per tile, bits(binsPerUnit)
 };
 #endif
+
+bool ShadowMap_EditorPreview()
+{
+	return ( cShadowView1.w & DX12_SHADOW_VIEW_EDITOR_PREVIEW ) != 0;
+}
 
 static const float2 g_ShadowPCFOffsets[4] =
 {

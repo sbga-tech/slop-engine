@@ -9,7 +9,7 @@
 #include "common.h"
 #include "modelloader.h"
 #include "hlight_engine.h"
-#include "hlight_bsp.h"
+#include "hlight_runtime_path.h"
 #ifndef DEDICATED
 #include "cubemap_sidecar.h"
 #endif
@@ -622,7 +622,8 @@ static void Map_StandInLdrLighting()
 			lumps[LUMP_LIGHTING].filelen ) )
 		return;
 	char light[MAX_PATH];
-	if ( !hlight::SidecarPath( s_szMapPathName, light, sizeof( light ) ) ||
+	const bool listenServer = !sv.IsDedicated() && ( sv.IsLoading() || sv.IsActive() );
+	if ( !hlight::RuntimeSidecarPath( g_pFileSystem, s_szMapPathName, listenServer, light, sizeof( light ) ) ||
 			!g_pFileSystem->FileExists( light, "GAME" ) )
 		return;
 	for ( const ShadowMapLdrStandIn &standIn : kShadowMapLdrStandIns )

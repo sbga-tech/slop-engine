@@ -115,6 +115,7 @@ static_assert( sizeof( DX12ShadowSkyClipConstants ) == 16, "DX12ShadowSkyClipCon
 #define DX12_SHADOW_VIEW_UNSHADOWED				0x8		// selected direct active; skip runtime depth sampling (baked world sun cap remains)
 #define DX12_SHADOW_VIEW_DEFERRED				0x10	// budgeted warm-up: missing charts are wholly zero; direct lighting remains active
 #define DX12_SHADOW_VIEW_LOCAL_SMOOTH			0x20	// local lights use the sharpened cubic 4x4 PCF instead of four bilinear taps
+#define DX12_SHADOW_VIEW_EDITOR_PREVIEW			0x40	// replace baked lighting with the editor's direct lights
 
 // DX12LightRecordV1::slots or DX12LightingSelectedLight-derived record flags that enable in-scattering.
 // BEAM is valid only alongside ENABLED on baked map spotlight records; it selects the independent beam medium.
@@ -268,8 +269,8 @@ struct DX12LightingSunVisibilityStats
 struct DX12LightRecordV1					// 80 bytes
 {
 	float	origin[3];
-	float	cullRadius;					// ShadowMapLightDiskV7::cullRadius; a movable light's own bound. > 0
-	float	axis[3];					// light -> receiver (spot axis); zero for a point light
+	float	cullRadius;					// > 0 for local records; 0 for an unbounded directional record
+	float	axis[3];					// light -> receiver (spot/directional axis); zero for a point light
 	float	outerConeCos;				// stopdot2; DX12_LIGHT_POINT_OUTER_CONE for a point light
 	float	radiance[3];				// linear irradiance units * LightStyleValue * the light's fade-in weight
 	float	innerConeCos;				// stopdot after ShadowMap_SpotInnerConeCos; point: DX12_LIGHT_POINT_OUTER_CONE

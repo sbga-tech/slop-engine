@@ -1,0 +1,10 @@
+// Adapted from jonathonracz/swarm-deferred-build (Apache-2.0), revision 89ba790.
+"unlitgeneric"
+{
+	$basetexture	"deferred/editor_select"
+	$translucent 1
+	$vertexcolor 1
+	$ignorez 1
+	$vertexalpha 1
+	$nofog 1
+}

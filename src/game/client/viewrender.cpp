@@ -90,6 +90,7 @@
 #include "c_env_projected_texture.h"
 #include "shadowmaps_dx12.h"
 #include "shadowmap_scene.h"
+#include "deferred/light_editor.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -3159,6 +3160,8 @@ void CViewRender::RenderView( const CViewSetup &view, const CViewSetup &hudViewS
 				CMatRenderContextPtr pRenderContext( materials );
 				PIXEVENT( pRenderContext, "Main 3D scene" );
 				ViewDrawScene( bDrew3dSkybox, nSkyboxVisible, view, nClearFlags, VIEW_MAIN, fogVolumeInfo, waterRenderInfo, whatToDraw & RENDERVIEW_DRAWVIEWMODEL );
+				if ( mainView && slot == 0 && &view == pPlayerView && !view.m_bOrtho )
+					LightEditor::DrawSceneMarkers( view );
 			}
 		}
 		else

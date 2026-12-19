@@ -488,7 +488,8 @@ void DrawLightmappedGeneric_DX9_Internal(CBaseVSShaderDX12 *pShader, IMaterialVa
 
 				pShader->SetDefaultBlendingShadowState( nAlphaChannelTextureVar, hasBaseTexture );
 
-				unsigned int flags = VERTEX_POSITION;
+				// The live world mesh must also serve the enhanced receiver after an in-place lighting reload.
+				unsigned int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_TANGENT_S | VERTEX_TANGENT_T;
 
 				// base texture
 				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
@@ -521,17 +522,10 @@ void DrawLightmappedGeneric_DX9_Internal(CBaseVSShaderDX12 *pShader, IMaterialVa
 					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
 				}
 
-				if( hasEnvmap || bShadowmapReceiver || ( IsX360() && hasFlashlight ) )
+				if ( hasEnvmap )
 				{
-					if( hasEnvmap )
-					{
-						pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
-						if( g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE )
-						{
-							pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, true );
-						}
-					}
-					flags |= VERTEX_TANGENT_S | VERTEX_TANGENT_T | VERTEX_NORMAL;
+					pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
+					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE );
 				}
 
 				int nDetailBlendMode = 0;

@@ -55,6 +55,8 @@ public:
 	bool OnNativeDomain( std::shared_ptr<const HlightNativeDomain> domain ) override;
 	void OnNativeLevelInit( IMaterialSystem *materials ) override;
 	void OnNativeAtlas( std::shared_ptr<const HlightNativeAtlas> atlas ) override;
+	bool ReloadLighting( std::shared_ptr<const HlightNativeAtlas> atlas, HlightSidecarPatch &patch,
+	    char *error, int errorBytes ) override;
 	void OnNativeDynamic( uint64 generation, uint32 face, uint32 mask, uint32 width,
 	    uint32 height, const float *const rgb[4] ) override;
 	void OnNativeRetire( uint64 generation ) override;

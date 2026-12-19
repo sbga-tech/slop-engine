@@ -15,6 +15,15 @@ class IMaterialSystem;
 
 #define MATERIALSYSTEM_HLIGHT_DX12_INTERFACE_VERSION "MaterialSystemHlightDX12_001"
 
+#define ENGINE_HLIGHT_RELOAD_VERSION "EngineHlightReload001"
+
+// The caller has drained queued rendering. Rebind lighting to the existing world, never reload the level.
+abstract_class IEngineHlightReload : public IBaseInterface
+{
+public:
+	virtual bool ReloadLighting( char *error, int errorBytes ) = 0;
+};
+
 // BSP lump directory size (bspfile.h HEADER_LUMPS); duplicated so the engine needs no BSP header for this interface.
 const int HLIGHT_NATIVE_LUMPS = 64;
 
@@ -159,6 +168,9 @@ public:
 	virtual void OnResourceRelease() = 0;
 	// The native brush model is gone; the renderer retires the map's associations.
 	virtual void OnUnload() = 0;
+	// Validate and replace the current domain's lighting, retaining the previous resources on failure.
+	virtual bool ReloadLighting( const HlightNativeAtlasView &atlas, HlightOverlayFragment *fragments,
+		uint32 fragmentCount, char *error, int errorBytes ) = 0;
 
 protected:
 	virtual ~IMaterialSystemHlightDX12() = default;

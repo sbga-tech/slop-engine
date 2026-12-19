@@ -3190,11 +3190,28 @@ void COverlayMgr::ApplyLightmapFragments( const CUtlVector<HlightOverlayFragment
 	{
 		const HlightOverlayFragment &in = fragments[i];
 		moverlayfragment_t &fragment = m_aFragments[OverlayFragmentHandle_t( in.fragment )];
+		bool changed = false;
+		for ( uint32 v = 0; v < in.vertexCount && !changed; ++v )
+		{
+			const float *uv = fragment.m_aPrimVerts[v].lightCoord;
+			changed = uv[0] != in.vertices[v].lightCoord[0] || uv[1] != in.vertices[v].lightCoord[1];
+		}
+		if ( !changed )
+			continue;
+
+		// The static overlay draw reads these UVs from its existing mesh, not from m_aPrimVerts.
+		CMeshBuilder mesh;
+		mesh.BeginModify( m_RenderMeshes[fragment.m_iMesh].m_pMesh, fragment.m_nVertexBufferIndex,
+		    fragment.m_aPrimVerts.Count() );
 		for ( uint32 v = 0; v < in.vertexCount; ++v )
 		{
-			fragment.m_aPrimVerts[v].lightCoord[0] = in.vertices[v].lightCoord[0];
-			fragment.m_aPrimVerts[v].lightCoord[1] = in.vertices[v].lightCoord[1];
+			float *uv = fragment.m_aPrimVerts[v].lightCoord;
+			uv[0] = in.vertices[v].lightCoord[0];
+			uv[1] = in.vertices[v].lightCoord[1];
+			mesh.TexCoord2fv( 1, uv );
+			mesh.AdvanceVertex();
 		}
+		mesh.EndModify();
 	}
 }
 

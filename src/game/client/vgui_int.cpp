@@ -10,6 +10,7 @@
 #include "itextmessage.h"
 #include "vguicenterprint.h"
 #include "iloadingdisc.h"
+#include "deferred/light_editor.h"
 #include "ifpspanel.h"
 #include "imessagechars.h"
 #include "inetgraphpanel.h"
@@ -604,7 +605,8 @@ void VGui_PreRender()
 	if ( IsPC() )
 	{
 		loadingdisc->SetLoadingVisible( engine->IsDrawingLoadingImage() && !engine->IsPlayingDemo() );
-		loadingdisc->SetPausedVisible( !enginevgui->IsGameUIVisible() && cl_showpausedimage.GetBool() && engine->IsPaused() && !engine->IsTakingScreenshot() && !engine->IsPlayingDemo() );
+		loadingdisc->SetPausedVisible( !LightEditor::Active() && !enginevgui->IsGameUIVisible() &&
+			cl_showpausedimage.GetBool() && engine->IsPaused() && !engine->IsTakingScreenshot() && !engine->IsPlayingDemo() );
 	}
 
 	int nSlot = GET_ACTIVE_SPLITSCREEN_SLOT();

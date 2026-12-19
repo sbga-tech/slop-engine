@@ -228,8 +228,8 @@ END_SHADER_PARAMS
 				numTexCoords = 3;
 			}
 
-			if ( bShadowmapReceiver )
-				flags |= VERTEX_NORMAL | VERTEX_TANGENT_S | VERTEX_TANGENT_T;
+			// Keep the existing world mesh valid when enhanced receivers are enabled in place.
+			flags |= VERTEX_NORMAL | VERTEX_TANGENT_S | VERTEX_TANGENT_T;
 			pShaderShadow->VertexShaderVertexFormat( flags, numTexCoords, 0, 0 );
 
 			// Pre-cache pixel shaders

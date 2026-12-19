@@ -17,7 +17,9 @@
 #include "pacifier.h"
 #include "bsplib.h"
 #include "cmdlib.h"
+#include "filesystem_tools.h"
 #include "loadcmdline.h"
+#include "light_overrides.h"
 #include "tools_minidump.h"
 #include "tier0/icommandline.h"
 #include "tier1/strtools.h"
@@ -41,6 +43,145 @@ ReSTIROptions g_ReSTIROptions;
 static CUtlString s_ShadowMapDiagnosticsPath;
 dface_t *g_pFaces = NULL;
 
+// Owned by the loaded BSP on the bake thread. Ordinary BSP writes see the original epair heads.
+struct OriginalLightEpairs
+{
+	int entityIndex;
+	epair_t *head;
+};
+static CUtlVector<OriginalLightEpairs> s_OriginalLightEpairs;
+static CUtlVector<uint8> s_LightOverrideFlags;
+static CUtlVector<ReSTIRDirectionalIdentity> s_EditedDirectionals;
+static CUtlBuffer s_LightOverrideText;
+
+int ReSTIR_LightEntityCount()
+{
+	return s_LightOverrideFlags.Count() ? s_LightOverrideFlags.Count() : num_entities;
+}
+
+int ReSTIR_LightOverrideFlags( int entityIndex )
+{
+	return s_LightOverrideFlags.Count() ? s_LightOverrideFlags[entityIndex] : 0;
+}
+
+void ReSTIR_UnparseOriginalEntities()
+{
+	for ( OriginalLightEpairs &original : s_OriginalLightEpairs )
+		V_swap( entities[original.entityIndex].epairs, original.head );
+	UnparseEntities();
+	for ( OriginalLightEpairs &original : s_OriginalLightEpairs )
+		V_swap( entities[original.entityIndex].epairs, original.head );
+}
+
+static bool LoadLightOverrides( const ReSTIROptions &options )
+{
+	const char *map = options.mapPath.String();
+	KeyValues::AutoDelete root( "LightOverrides" );
+	// A mounted addon's GAME files must not shadow the draft the editor saved in the mod.
+	const bool loaded = LightOverrides::Load( g_pFullFileSystem, options.editor ? "MOD" : "GAME", map,
+		dentdata.Base(), dentdata.Count(), root, options.shadowMaps ? &s_LightOverrideText : NULL );
+	if ( !loaded )
+		return false;
+	if ( !root->GetFirstTrueSubKey() )
+		return true;
+
+	// Only light parsing sees the synthetic tail; all other BSP consumers see the pristine entity count.
+	int lightEntityCount;
+	if ( !LightOverrides::ValidateOrdinals( root, num_entities, lightEntityCount ) )
+	{
+		Warning( "Light overrides for %s: invalid BSP entity ordinals or noncontiguous added lights\n", map );
+		return false;
+	}
+
+	// Validate every original entity and capture original directional identities before changing any epairs.
+	int count = 0;
+	for ( KeyValues *row = root->GetFirstTrueSubKey(); row; row = row->GetNextTrueSubKey(), ++count )
+	{
+		const int id = row->GetInt( "id" );
+		const char *name = row->GetString( "classname" );
+		if ( LightOverrides::IsAdded( row ) )
+			continue;
+		const char *original = ValueForKey( &entities[id], "classname" );
+		if ( V_strcmp( original, name ) )
+		{
+			Warning( "Light overrides for %s: entity %d is %s, not %s\n", map, id, original, name );
+			return false;
+		}
+		if ( options.shadowMaps &&
+			( !V_strcmp( name, "light_environment" ) || !V_strcmp( name, "light_directional" ) ) )
+			s_EditedDirectionals.AddToTail( ReSTIR_ReadDirectionalIdentity( id ) );
+	}
+
+	s_LightOverrideFlags.SetCount( lightEntityCount );
+	V_memset( s_LightOverrideFlags.Base(), 0, s_LightOverrideFlags.Count() );
+	for ( KeyValues *row = root->GetFirstTrueSubKey(); row; row = row->GetNextTrueSubKey() )
+	{
+		const int id = row->GetInt( "id" );
+		entity_t *entity = &entities[id];
+		const bool added = LightOverrides::IsAdded( row );
+		if ( added )
+		{
+			const char *name = row->GetString( "classname" );
+			SetKeyValue( entity, "classname", name, true );
+			if ( V_strcmp( name, "light_directional" ) )
+			{
+				char quadratic[32];
+				V_snprintf( quadratic, sizeof( quadratic ), "%.9g", LightOverrides::kAddedQuadraticAttn );
+				SetKeyValue( entity, "_constant_attn", "1", true );
+				SetKeyValue( entity, "_quadratic_attn", quadratic, true );
+			}
+		}
+		else if ( !options.shadowMaps )
+			s_OriginalLightEpairs.AddToTail( { id, entity->epairs } );
+		int flags = RESTIR_OVERRIDE_LIGHT;
+		if ( !added && row->FindKey( "angles" ) )
+			SetKeyValue( entity, "target", "", true ); // Explicit angles detach an authored aim target.
+		for ( KeyValues *field = row->GetFirstValue(); field; field = field->GetNextValue() )
+		{
+			const char *key = field->GetName();
+			if ( !V_strcmp( key, "id" ) || !V_strcmp( key, "classname" ) || !V_strcmp( key, "_added" ) )
+				continue;
+			if ( !V_strcmp( key, "_disabled" ) )
+			{
+				if ( field->GetBool() ) flags |= RESTIR_OVERRIDE_DISABLED;
+				continue;
+			}
+			if ( !V_strcmp( key, "_distance" ) )
+				flags |= RESTIR_OVERRIDE_DISTANCE;
+			if ( !V_strcmp( key, "_inner_cone" ) )
+				flags |= RESTIR_OVERRIDE_INNER_CONE;
+			if ( !V_strcmp( key, "_cookie" ) && *field->GetString() )
+				flags |= RESTIR_OVERRIDE_COOKIE;
+			if ( !V_strcmp( key, "_shadowmap" ) )
+				flags |= RESTIR_OVERRIDE_SHADOW;
+			SetKeyValue( entity, key, field->GetString(), true );
+		}
+		s_LightOverrideFlags[id] = uint8( flags );
+	}
+	Msg( "VRAD ReSTIR: applied light overrides to %d entities\n", count );
+	return true;
+}
+
+// Only the editor launcher owns this stdout stream. The orchestration thread reports actual
+// work, not elapsed time. GPU services can restart their counters for each batch.
+void ReSTIR_EditorProgress( LightBake::Phase phase, unsigned done, unsigned total )
+{
+	if ( !g_ReSTIROptions.editor ) return;
+	static unsigned last = 0;
+	if ( phase == LightBake::Load ) last = 0;
+	const auto &step = LightBake::kSteps[phase];
+	unsigned percent = step.start;
+	if ( total && phase != LightBake::Ready )
+	{
+		const unsigned span = LightBake::kSteps[phase + 1].start - step.start - 1;
+		percent += unsigned( uint64( span ) * MIN( done, total ) / total );
+	}
+	if ( percent <= last ) return;
+	last = percent;
+	fprintf( stdout, "%s%02u %s\n", LightBake::kPrefix, percent, step.token );
+	fflush( stdout );
+}
+
 struct ReSTIRPhaseProgress
 {
 	const char *name;
@@ -63,7 +204,14 @@ static void ReSTIRPhaseCallback( const char *phase, unsigned int done, unsigned 
 	}
 	progress->done = done;
 	progress->total = total;
-	UpdatePacifier( total ? MIN( 1.0f, static_cast< float >( done ) / total ) : 1.0f );
+	if ( !g_ReSTIROptions.editor )
+		UpdatePacifier( total ? MIN( 1.0f, static_cast< float >( done ) / total ) : 1.0f );
+	else if ( !Q_stricmp( phase, "textures-albedo" ) )
+		ReSTIR_EditorProgress( LightBake::Textures, done, total );
+	else if ( !Q_stricmp( phase, "scene-bvh" ) )
+		ReSTIR_EditorProgress( LightBake::Acceleration, done, total );
+	else if ( !Q_stricmp( phase, "bake" ) && done < total )
+		ReSTIR_EditorProgress( LightBake::Transport, done, total - 1 );
 }
 
 static void ReSTIRPhaseBegin( ReSTIRPhaseProgress &progress, const char *name )
@@ -74,7 +222,7 @@ static void ReSTIRPhaseBegin( ReSTIRPhaseProgress &progress, const char *name )
 	progress.start = Plat_FloatTime();
 	progress.active = true;
 	Msg( "VRAD ReSTIR: %s\n", name );
-	StartPacifier( "  " );
+	if ( !g_ReSTIROptions.editor ) StartPacifier( "  " );
 }
 
 static void ReSTIRPhaseEnd( ReSTIRPhaseProgress &progress )
@@ -82,8 +230,11 @@ static void ReSTIRPhaseEnd( ReSTIRPhaseProgress &progress )
 	if ( !progress.active )
 		return;
 	progress.active = false;
-	UpdatePacifier( 1.0f );
-	EndPacifier( false );
+	if ( !g_ReSTIROptions.editor )
+	{
+		UpdatePacifier( 1.0f );
+		EndPacifier( false );
+	}
 	Msg( " done=%u/%u elapsed=%.3f s\n", progress.done, progress.total,
 		Plat_FloatTime() - progress.start );
 }
@@ -249,6 +400,154 @@ static void ApplyPreset( ReSTIROptions &options, const ReSTIRExplicitOptions &ex
 		options.ambientGridSamples = probeSamples;
 }
 
+static bool IsAbsoluteEditorPath( const char *path )
+{
+	// V_IsAbsolutePath also accepts drive-relative paths (e.g. C:maps).
+	return V_strlen( path ) < MAX_PATH && V_IsAbsolutePath( path ) &&
+		( path[1] != ':' || path[2] == '/' || path[2] == '\\' );
+}
+
+static bool IsEditorDirectory( const char *path )
+{
+	if ( !IsAbsoluteEditorPath( path ) )
+		return false;
+	const DWORD attributes = GetFileAttributesA( path );
+	return attributes != INVALID_FILE_ATTRIBUTES && ( attributes & FILE_ATTRIBUTE_DIRECTORY ) != 0;
+}
+
+static bool IsEditorBspPath( const char *path )
+{
+	const int length = V_strlen( path );
+	// Leave room for the longest map-relative auxiliary filename.
+	if ( length <= 9 || length - 4 + int( sizeof( "_light_overrides.txt" ) ) > MAX_PATH ||
+		V_strncmp( path, "maps/", 5 ) || V_stricmp( path + length - 4, ".bsp" ) )
+		return false;
+	const char *stem = path + 5;
+	const char *end = path + length - 4;
+	if ( end[-1] == '.' || end[-1] == ' ' )
+		return false;
+	for ( const char *p = stem; p != end; ++p )
+		if ( static_cast<unsigned char>( *p ) < 32 || *p == 127 || V_strchr( "\";:/\\*?<>|", *p ) )
+			return false;
+	return true;
+}
+
+static bool ReadEditorPipe( HANDLE input, void *data, DWORD bytes )
+{
+	char *out = static_cast<char *>( data );
+	while ( bytes )
+	{
+		DWORD read;
+		if ( !::ReadFile( input, out, bytes, &read, NULL ) || !read )
+			return false;
+		out += read;
+		bytes -= read;
+	}
+	return true;
+}
+
+static bool SplitEditorGamePaths( char *list, CUtlVector<const char *> &paths )
+{
+	for ( char *path = list; ; )
+	{
+		char *end = V_strchr( path, ';' );
+		if ( end )
+			*end = '\0';
+		if ( !IsAbsoluteEditorPath( path ) )
+			return false;
+		paths.AddToTail( path );
+		if ( !end )
+			return true;
+		path = end + 1;
+	}
+}
+
+static bool ReadEditorMounts( CUtlVector<char> &payload, CUtlVector<const char *> &gamePaths,
+	CUtlVector<const char *> &packs )
+{
+	// The parent's byte count and strings are binary, even if the CRT's stdin is in text mode.
+	const HANDLE input = GetStdHandle( STD_INPUT_HANDLE );
+	uint32 bytes;
+	const uint32 kMaxMountPayload = 1024 * 1024 - sizeof( bytes );
+	if ( !ReadEditorPipe( input, &bytes, sizeof( bytes ) ) || !bytes || bytes > kMaxMountPayload )
+		return false;
+	payload.SetCount( static_cast<int>( bytes ) );
+	char *const end = payload.Base() + bytes;
+	if ( !ReadEditorPipe( input, payload.Base(), bytes ) || end[-1] != '\0' )
+		return false;
+	char *path = payload.Base();
+	char *pack = path + V_strlen( path ) + 1;
+	if ( !SplitEditorGamePaths( path, gamePaths ) )
+		return false;
+	for ( ; pack != end; pack += V_strlen( pack ) + 1 )
+	{
+		const int length = V_strlen( pack );
+		if ( length <= 4 || V_strcmp( pack + length - 4, ".vpk" ) || !IsAbsoluteEditorPath( pack ) )
+			return false;
+		packs.AddToTail( pack );
+	}
+	return true;
+}
+
+static bool MountEditorInput( const ReSTIROptions &options )
+{
+	CUtlVector<char> payload;
+	CUtlVector<const char *> gamePaths, packs;
+	if ( !ReadEditorMounts( payload, gamePaths, packs ) )
+	{
+		Warning( "VRAD ReSTIR: invalid or incomplete editor mount snapshot on stdin\n" );
+		return false;
+	}
+	if ( !FileSystem_Init( NULL, 0, FS_INIT_EMPTY ) )
+	{
+		Warning( "VRAD ReSTIR: could not start filesystem_stdio for the editor\n" );
+		return false;
+	}
+	IFileSystem &fs = *g_pFullFileSystem;
+	if ( FileSystem_SetBasePaths( &fs ) != FS_OK )
+		return false;
+	fs.MarkPathIDByRequestOnly( "EXECUTABLE_PATH", true );
+	fs.AddSearchPath( options.gameDir.String(), "MOD" );
+	fs.MarkPathIDByRequestOnly( "MOD", true );
+	FileSystem_SetupStandardDirectories( options.mapPath.String(), options.gameDir.String() );
+
+	// Attach base VPKs to their owning dirs even when the VPK order is different from GAME's path order.
+	// Keep the store IDs alive while placing the final GAME entries; an addon VPK itself creates a GAME slot.
+	const char *const kMountStores = "RESTIR_MOUNT_STORES";
+	fs.MarkPathIDByRequestOnly( kMountStores, true );
+	for ( const char *path : gamePaths )
+		fs.AddSearchPath( path, kMountStores );
+	CUtlVector<CUtlString> mounted;
+	fs.GetVPKFileNames( mounted );
+	for ( const CUtlString &pack : mounted )
+		fs.RemoveVPKFile( pack.String() ); // AddSearchPath discovers packs; only replay the parent's actual list.
+	for ( const char *pack : packs )
+		fs.AddVPKFile( pack );
+	FOR_EACH_VEC_BACK( gamePaths, i )
+		fs.AddSearchPath( gamePaths[i], "GAME", PATH_ADD_TO_HEAD );
+	fs.RemoveSearchPaths( kMountStores );
+
+	mounted.RemoveAll();
+	fs.GetVPKFileNames( mounted );
+	// Repositioning the GAME slots can discover extra base packs again. These are appended, never part of the snapshot.
+	for ( int i = mounted.Count() - 1; i >= packs.Count(); --i )
+		fs.RemoveVPKFile( mounted[i].String() );
+	bool matches = mounted.Count() >= packs.Count();
+	for ( int i = 0; matches && i < packs.Count(); ++i )
+		matches = !V_stricmp( mounted[i].String(), packs[i] );
+
+	CUtlVector<char> actualPaths;
+	CUtlVector<const char *> gameOrder;
+	actualPaths.SetCount( fs.GetSearchPath( "GAME", false, NULL, 0 ) );
+	fs.GetSearchPath( "GAME", false, actualPaths.Base(), actualPaths.Count() );
+	matches = matches && SplitEditorGamePaths( actualPaths.Base(), gameOrder ) && gameOrder.Count() == gamePaths.Count();
+	for ( int i = 0; matches && i < gamePaths.Count(); ++i )
+		matches = !V_stricmp( gameOrder[i], gamePaths[i] );
+	if ( !matches )
+		Warning( "VRAD ReSTIR: could not reproduce the editor's GAME and VPK mount order\n" );
+	return matches;
+}
+
 // Ported command-line coverage from utils/vrad/vrad.cpp:2380-2795; unlike
 // legacy VRAD, unknown option tokens are hard errors rather than map names.
 static bool ParseRestirOptions( int argc, char **argv, ReSTIROptions &options )
@@ -383,6 +682,11 @@ static bool ParseRestirOptions( int argc, char **argv, ReSTIROptions &options )
 			options.preview = true;
 			continue;
 		}
+		if ( IsOption( pArg, "-restir_editor" ) )
+		{
+			options.editor = true;
+			continue;
+		}
 		if ( IsOption( pArg, "-restir_runtime_all" ) )
 		{
 			options.runtimeAll = true;
@@ -429,7 +733,14 @@ static bool ParseRestirOptions( int argc, char **argv, ReSTIROptions &options )
 			options.lightsFile = argv[++i];
 			continue;
 		}
-		if ( IsOption( pArg, "-vproject" ) || IsOption( pArg, "-game" ) || IsOption( pArg, "-insert_search_path" ) )
+		if ( IsOption( pArg, "-game" ) )
+		{
+			if ( !ConsumeIgnoredValue( argc, argv, i, pArg, true ) )
+				return false;
+			options.gameDir = argv[i];
+			continue;
+		}
+		if ( IsOption( pArg, "-vproject" ) || IsOption( pArg, "-insert_search_path" ) )
 		{
 			if ( !ConsumeIgnoredValue( argc, argv, i, pArg, true ) )
 				return false;
@@ -690,6 +1001,31 @@ static bool ParseRestirOptions( int argc, char **argv, ReSTIROptions &options )
 		return false;
 	}
 	ApplyPreset( options, explicitOptions );
+	if ( options.editor )
+	{
+		if ( !options.shadowMaps || options.preview || !s_ShadowMapDiagnosticsPath.IsEmpty() )
+		{
+			Warning( "Error: -restir_editor requires -restir_shadowmaps and cannot write diagnostics "
+				"or use the no-GI -restir_preview preset\n" );
+			return false;
+		}
+		if ( !IsEditorDirectory( options.gameDir.String() ) || !IsEditorDirectory( options.lightDir.String() ) )
+		{
+			Warning( "Error: -restir_editor requires absolute, existing -game and -restir_lightdir directories\n" );
+			return false;
+		}
+		if ( !IsEditorBspPath( argv[mapArg] ) )
+		{
+			Warning( "Error: -restir_editor requires maps/<basename>.bsp\n" );
+			return false;
+		}
+		const int stemBytes = V_strlen( argv[mapArg] ) - 9;
+		if ( options.lightDir.Length() + 1 + stemBytes + int( sizeof( ".preview.light.restir.tmp" ) ) > MAX_PATH )
+		{
+			Warning( "Error: -restir_editor output path is too long\n" );
+			return false;
+		}
+	}
 	if ( ( options.preview || options.runtimeAll || options.runtimeCutoff != ReSTIROptions().runtimeCutoff ) && !options.shadowMaps )
 	{
 		Warning( "Error: -restir_preview, -restir_runtime_all and -restir_runtime_cutoff require -restir_shadowmaps\n" );
@@ -749,7 +1085,8 @@ static bool ParseRestirOptions( int argc, char **argv, ReSTIROptions &options )
 			Warning( "Hlight: -restir_shadowmaps retains the native BSP grid; use -restir_hlight_density, not -restir_lightmapscale\n" );
 			return false;
 		}
-		Msg( "Hlight: independent interval density=%d; output <map>.light, BSP unchanged\n", options.highresDensity );
+		Msg( "Hlight: independent interval density=%d; output <map>%s.light, BSP unchanged\n",
+			options.highresDensity, options.editor ? ".preview" : "" );
 	}
 
 	char mapPath[MAX_PATH];
@@ -974,18 +1311,32 @@ CVRadRestirDLL::~CVRadRestirDLL()
 static void FreeEntities();
 bool CVRadRestirDLL::LoadSelectedBSP( const ReSTIROptions &options )
 {
+	UnloadSelectedBSP();
 	if ( !m_bFileSystemInitialized )
 	{
-		CmdLib_InitFileSystem( options.mapPath.String() );
+		if ( options.editor )
+		{
+			if ( !MountEditorInput( options ) )
+				return false;
+		}
+		else
+			CmdLib_InitFileSystem( options.mapPath.String() );
 		m_bFileSystemInitialized = true;
 	}
 
 	const char *bspPath = options.mapPath.String();
+	if ( options.editor )
+	{
+		g_pFullFileSystem->AddSearchPath( bspPath, "GAME", PATH_ADD_TO_HEAD );
+		g_pFullFileSystem->BeginMapAccess();
+		m_bEditorMapAccess = true;
+	}
 	Msg( "Loading %s\n", bspPath );
 	ReSTIRPhaseProgress phase = { NULL, 0, 0, 0.0, false };
 	ReSTIRPhaseBegin( phase, "BSP load/v21 canonicalize" );
 	LoadBSPFile( bspPath );
 	ParseEntities();
+	m_bBSPLoaded = true;
 	phase.done = phase.total = 1;
 	ReSTIRPhaseEnd( phase );
 	// The .light binds to the BSP's own HDR faces and lighting, which the engine must load as they are. A map compiled
@@ -1004,8 +1355,7 @@ bool CVRadRestirDLL::LoadSelectedBSP( const ReSTIROptions &options )
 	if ( options.shadowMaps && ( !numfaces_hdr || !dlightdataHDR.Count() ) )
 	{
 		Warning( "Error: -restir_shadowmaps needs a map compiled with lighting: HDR faces and HDR lighting, or LDR lighting alone\n" );
-		UnloadBSPFile();
-		FreeEntities();
+		UnloadSelectedBSP();
 		return false;
 	}
 	SetHDRMode( true );
@@ -1013,8 +1363,11 @@ bool CVRadRestirDLL::LoadSelectedBSP( const ReSTIROptions &options )
 
 	if ( g_pFullFileSystem )
 	{
-		g_pFullFileSystem->AddSearchPath( bspPath, "GAME", PATH_ADD_TO_HEAD );
-		g_pFullFileSystem->AddSearchPath( bspPath, "MOD", PATH_ADD_TO_HEAD );
+		if ( !options.editor )
+		{
+			g_pFullFileSystem->AddSearchPath( bspPath, "GAME", PATH_ADD_TO_HEAD );
+			g_pFullFileSystem->AddSearchPath( bspPath, "MOD", PATH_ADD_TO_HEAD );
+		}
 		if ( verbose )
 		{
 			char searchPaths[4096];
@@ -1023,15 +1376,18 @@ bool CVRadRestirDLL::LoadSelectedBSP( const ReSTIROptions &options )
 		}
 	}
 
-	// VRAD never initializes the material system (VMTs are parsed with KeyValues, vradstaticprops.cpp:700).
-	m_bBSPLoaded = true;
+	if ( !LoadLightOverrides( options ) )
+	{
+		UnloadSelectedBSP();
+		return false;
+	}
 	return true;
 }
 
 // ParseEntities pushes onto each entity's existing epair list, so the entities of a load must be dropped with it.
 static void FreeEntities()
 {
-	for ( int i = 0; i < num_entities; ++i )
+	for ( int i = 0; i < ReSTIR_LightEntityCount(); ++i )
 	{
 		epair_t *pair = entities[i].epairs;
 		while ( pair )
@@ -1051,8 +1407,17 @@ void CVRadRestirDLL::UnloadSelectedBSP()
 {
 	if ( m_bBSPLoaded )
 	{
+		if ( m_bEditorMapAccess )
+		{
+			g_pFullFileSystem->EndMapAccess();
+			m_bEditorMapAccess = false;
+		}
 		UnloadBSPFile();
 		FreeEntities();
+		s_OriginalLightEpairs.Purge();
+		s_LightOverrideFlags.Purge();
+		s_EditedDirectionals.Purge();
+		s_LightOverrideText.Purge();
 		m_bBSPLoaded = false;
 		g_pFaces = NULL;
 	}
@@ -1081,6 +1446,7 @@ int CVRadRestirDLL::main( int argc, char **argv )
 		DeleteCmdLine( argc, argv );
 		return 1;
 	}
+	ReSTIR_EditorProgress( LightBake::Load );
 	if ( !LoadSelectedBSP( g_ReSTIROptions ) )
 	{
 		DeleteCmdLine( argc, argv );
@@ -1088,7 +1454,8 @@ int CVRadRestirDLL::main( int argc, char **argv )
 		m_bFileSystemInitialized = false;
 		return 1;
 	}
-	Msg( "VRAD ReSTIR: baking HDR lighting into %s\n", g_ReSTIROptions.shadowMaps ? "<map>.light (BSP unchanged)" : "the BSP" );
+	Msg( "VRAD ReSTIR: baking HDR lighting into %s\n", g_ReSTIROptions.editor ? "<map>.preview.light (BSP unchanged)" :
+		( g_ReSTIROptions.shadowMaps ? "<map>.light (BSP unchanged)" : "the BSP" ) );
 	const int exitCode = Bake();
 	UnloadSelectedBSP();
 	CmdLib_Cleanup();
@@ -1119,9 +1486,11 @@ int CVRadRestirDLL::Bake()
 	#define RESTIR_STAGE( name, expr ) \
 		if ( m_bInterrupted ) { pFailedStage = "interrupted"; goto cleanup; } \
 		if ( !( expr ) ) { pFailedStage = name; goto cleanup; }
+	ReSTIR_EditorProgress( LightBake::Props );
 	RESTIR_STAGE( "loading static props", g_ReSTIRStaticPropMgr.Init() );
 	staticPropsInitialized = true;
 	m_flProgress = 0.10f;
+	ReSTIR_EditorProgress( LightBake::Geometry );
 	RESTIR_STAGE( "rescaling lightmaps", ReSTIR_RescaleLightmaps( g_ReSTIROptions ) );
 	RESTIR_STAGE( "building scene", sceneBuilder.Build( g_ReSTIROptions, scene ) );
 	{
@@ -1145,12 +1514,14 @@ int CVRadRestirDLL::Bake()
 			materialEmitterCount, scene.emitterTriangles.Count(), scene.faces.Count(), scene.samples.Count(), scene.luxels.Count() );
 	}
 	// The probe grid is planned again when it is captured; only its budget is checked this early.
+	ReSTIR_EditorProgress( LightBake::Sky );
 	RESTIR_STAGE( "planning ambient probe grid", !g_ReSTIROptions.shadowMaps || ReSTIR_PlanAmbientProbeGrid( g_ReSTIROptions, scene ) );
 	m_flProgress = 0.25f;
 	ReSTIR_BuildSkyEnvironment( g_ReSTIROptions, scene );
 	ApplyBounceScale( g_ReSTIROptions, scene );
 	RESTIR_STAGE( "initializing Vulkan", device.Init( g_ReSTIROptions ) );
 	device.SetProgressCallback( ReSTIRPhaseCallback, &phase );
+	ReSTIR_EditorProgress( LightBake::Textures );
 	ReSTIRPhaseBegin( phase, "textures/albedo" );
 	RESTIR_STAGE( "uploading scene", device.UploadScene( scene ) );
 	RESTIR_STAGE( "resolving light styles", ReSTIR_ResolveFaceStyles( scene, device ) );
@@ -1160,6 +1531,7 @@ int CVRadRestirDLL::Bake()
 			"(%d runtime remainders, %d with baked lights)\n", scene.styleDropFaces,
 			scene.styleDropRuntime + scene.styleDropBaked, scene.styleDropRuntime, scene.styleDropBaked );
 	m_flProgress = 0.40f;
+	ReSTIR_EditorProgress( LightBake::Transport );
 	ReSTIRPhaseBegin( phase, "bake" );
 	RESTIR_STAGE( "baking lightmaps", device.BakeLightmaps( g_ReSTIROptions, result ) );
 	ReSTIRPhaseEnd( phase );
@@ -1179,6 +1551,7 @@ int CVRadRestirDLL::Bake()
 	}
 	else
 	{
+		ReSTIR_EditorProgress( LightBake::Denoise );
 		RESTIR_STAGE( "initializing denoiser", denoiser.Init( g_ReSTIROptions, device.GetDeviceInfo() ) );
 		RESTIR_STAGE( "denoising", denoiser.Denoise( scene, result ) );
 	}
@@ -1188,6 +1561,7 @@ int CVRadRestirDLL::Bake()
 
 	{
 		CReSTIRBSPOutput output;
+		ReSTIR_EditorProgress( LightBake::Probes );
 		ReSTIRPhaseBegin( phase, "static-prop/ambient/probe gathers" );
 		device.SetProgressCallback( ReSTIRPhaseCallback, &phase );
 		if ( g_ReSTIROptions.probeEnabled )
@@ -1207,12 +1581,15 @@ int CVRadRestirDLL::Bake()
 		ReSTIRPhaseEnd( phase );
 		device.SetProgressCallback( NULL, NULL );
 
+		ReSTIR_EditorProgress( LightBake::Encode );
 		ReSTIRPhaseBegin( phase, "write" );
 		if ( g_ReSTIROptions.shadowMaps )
 		{
 			RESTIR_STAGE( "capturing high-resolution lightmaps", output.CaptureHighres( g_ReSTIROptions, scene, result ) );
 			RESTIR_STAGE( "pairing fake spotlight beams", ReSTIR_CaptureSpotlightPairs( g_ReSTIROptions, scene, device ) );
-			RESTIR_STAGE( "writing the .light sidecar", ReSTIR_WriteLightSidecar( g_ReSTIROptions ) );
+			ReSTIR_EditorProgress( LightBake::Write );
+			RESTIR_STAGE( "writing the .light sidecar",
+				ReSTIR_WriteLightSidecar( g_ReSTIROptions, s_LightOverrideText, s_EditedDirectionals ) );
 		}
 		else
 		{
@@ -1227,6 +1604,7 @@ int CVRadRestirDLL::Bake()
 	}
 	#undef RESTIR_STAGE
 	m_flProgress = 1.0f;
+	ReSTIR_EditorProgress( LightBake::Ready );
 	m_bBakeComplete = true;
 	success = true;
 

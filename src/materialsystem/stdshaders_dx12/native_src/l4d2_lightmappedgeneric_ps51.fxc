@@ -3,6 +3,7 @@
 // ported to native input/output and constant buffers. Combo directives are the ps20b set.
 #define DX12_LEGACY_PS20B 1
 #define DX12_COMBO_FOLD 1
+#define DX12_SHADOWMAPS 1
 #if !ALPHATEST
 #define DX12_EARLY_DEPTH 1
 #endif
@@ -326,11 +327,12 @@ if ( !BASEALPHAENVMAPMASK && !SELFILLUM )
 		alpha *= base.a;
 }
 	float4 albedo = TextureCombine( base, detail, DETAIL_BLEND_MODE, g_DetailTintAndBlend.a );
+	const bool editorPreview = ShadowMap_EditorPreview();
 #if !SEAMLESS
 	albedo.rgb *= i.color.rgb;
 #endif
 	float3 lightmap = 1;
-if ( LIGHTING_PREVIEW == 0 )
+if ( !editorPreview && LIGHTING_PREVIEW == 0 )
 {
 		lightmap = LightmapSampler.tex.Sample( LightmapSampler.smp, i.lightmap12.xy ).rgb;
 	if ( BUMPMAP && DIFFUSEBUMPMAP )
@@ -381,6 +383,22 @@ if ( BUMPMAP == 2 )
 		normal.xyz = normal.x * g_L4D2BumpBasis[0] + normal.y * g_L4D2BumpBasis[1] + normal.z * g_L4D2BumpBasis[2];
 }
 	float3 worldNormal = float3( dot( normal.xyz, i.tangentX ), dot( normal.xyz, i.tangentY ), dot( normal.xyz, i.tangentZ ) );
+	[branch] if ( editorPreview )
+	{
+		const float3 P = i.world.xyz;
+		float3 N = float3( i.tangentX.z, i.tangentY.z, i.tangentZ.z );
+		if ( dot( N, N ) == 0.0 )
+		{
+			// Stock brush permutations without a tangent frame still have the actual world-space receiver plane.
+			N = normalize( cross( ddx( P ), ddy( P ) ) );
+			if ( dot( N, g_EyePos.xyz - P ) < 0.0 ) N = -N;
+		}
+		const float3 shadingNormal = dot( worldNormal, worldNormal ) > 0.0 ? normalize( worldNormal ) : N;
+		ShadowMapReceiver receiver = ShadowMap_BeginLightmappedReceiver( P, N, dx12In.position.xy, i.lightmap12.xy );
+		const float3 direct = ShadowMap_GatherDirect( receiver, ShadowMap_ShadeLambert( shadingNormal ) ).diffuse;
+		const float3 tint = g_TintTimesLightmapScale.rgb / max( g_TintTimesLightmapScale.a, 1e-6 );
+		lightmap = direct * ( BLENDTINTBYBASEALPHA ? lerp( 1.0, tint, base.a ) : tint );
+	}
 if ( LIGHTING_PREVIEW == 1 )
 {
 		return DX12FinishPixel( float4( albedo.rgb * (0.7 + 0.25 * dot( worldNormal, float3( 0.436435789, 0.872871578, -0.218217894 ) )), alpha ), dx12In.fog );
@@ -404,7 +422,7 @@ else
 		}
 	}
 		color = TextureCombinePostLighting( color, detail, DETAIL_BLEND_MODE, g_DetailTintAndBlend.a );
-	if ( CUBEMAP )
+	if ( CUBEMAP && !editorPreview )
 {
 			float3 eye = g_EyePos.xyz - i.world.xyz;
 			float3 reflection = 2 * worldNormal * dot( worldNormal, eye ) - eye * dot( worldNormal, worldNormal );

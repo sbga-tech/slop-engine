@@ -13,6 +13,8 @@
 #include "thirdparty/zstd/zstd.h"
 #undef ZSTD_STATIC_LINKING_ONLY
 #include "hprobe_bsp.h"
+#include "hlight_runtime_path.h"
+#include "cdll_int.h"
 #include "cubemap_lump_override.h"
 #include "eiface.h"
 #include "tier0/icommandline.h"
@@ -131,11 +133,11 @@ struct BspFile
 	FileHandle_t file = FILESYSTEM_INVALID_HANDLE;
 	uint64 bytes = 0;
 
-	BspFile( IFileSystem *f, const char *path ) : fs( f )
+	BspFile( IFileSystem *f, const char *path, const char *pathId = "MOD" ) : fs( f )
 	{
 		if ( fs )
 		{
-			file = fs->Open( path, "rb", "MOD" );
+			file = fs->Open( path, "rb", pathId );
 			if ( file != FILESYSTEM_INVALID_HANDLE )
 				bytes = fs->Size( file );
 		}
@@ -159,15 +161,63 @@ struct BspFile
 
 // The map's enhanced lighting file (maps/<name>.light, a BSP-format container of the rshd manifest and the
 // .hlight/.hprobe pak). The map's own lumps reach this renderer only through the native bridge identities.
-bool LightPath( const char *map, char path[260] )
+bool LightPath( IFileSystem *fs, const char *map, char ( &path )[260], bool *preview = nullptr )
 {
-	return hlight::SidecarPath( map, path, 260 );
+	const auto factory = g_pShaderDeviceMgrDX12 ? g_pShaderDeviceMgrDX12->HostFactory() : nullptr;
+	auto *engineClient = factory ? static_cast<IVEngineClient *>(
+		factory( VENGINE_CLIENT_INTERFACE_VERSION, nullptr ) ) : nullptr;
+	return hlight::RuntimeSidecarPath( fs, map, engineClient && engineClient->IsClientLocalToActiveServer(),
+		path, sizeof( path ), preview );
 }
 
 bool LightExists( IFileSystem *fs, const char *path )
 {
 	return fs && fs->FileExists( path, "MOD" );
 }
+
+// The renderer keeps the real selected IDs internally. If the map loaded without HDR data or a .light, the
+// preview may address its exact LDR bytes under the baker's established HDR stand-in labels.
+bool HasLdrStandIns( IFileSystem *fs, const HlightNativeDomain &domain )
+{
+	char path[260];
+	if ( domain.faceLump != LUMP_FACES || domain.lightingLump != LUMP_LIGHTING ||
+	    !hlight::SidecarPath( domain.mapName, path, sizeof( path ) ) )
+		return false;
+	V_SetExtension( path, ".bsp", sizeof( path ) );
+	BspFile bsp( fs, path, "GAME" );
+	BSPHeader_t header;
+	if ( !BspFile::Read( &bsp, 0, sizeof( header ), &header ) || header.ident != IDBSPHEADER ||
+	    header.m_nVersion < 19 || header.m_nVersion > 21 )
+		return false;
+	const auto length = [&]( int id )
+	{
+		const lump_t &lump = header.lumps[id];
+		return header.m_nVersion == 21 ? lump.filelen : lump.fileofs;
+	};
+	return length( LUMP_LIGHTING ) > 0 && !length( LUMP_LIGHTING_HDR ) && !length( LUMP_FACES_HDR );
+}
+
+// A material remap belongs to the live world, not the candidate lighting file. Remember the original identities
+// only when the whole startup override matches the effective data reported by the engine.
+cubemap_override::Directory LiveCubemapOverride( BspFile &bsp, const ShadowMapBspLumpInfo ( &lumps )[HEADER_LUMPS],
+    const HlightNativeDomain &domain )
+{
+	cubemap_override::Directory directory;
+	if ( !cubemap_override::ReadDirectory( BspFile::Read, &bsp, lumps, directory ) )
+		return {};
+	for ( uint32 i = 0; i < directory.count; ++i )
+	{
+		const auto &record = directory.lumps[i];
+		if ( ( record.id == LUMP_FACES || record.id == LUMP_FACES_HDR ) && record.id != domain.faceLump )
+			continue;
+		const auto &native = domain.identities[record.id];
+		if ( !domain.identityPresent[record.id] || native.version != record.version ||
+		    native.bytes != record.bytes || native.crc32 != record.crc32 )
+			return {};
+	}
+	return directory;
+}
+
 
 // One central-directory entry. Content identity is (method, CRC, sizes); dataOffset is absolute within the BSP and
 // follows the engine pack-file and CZipFile rule: local header + central-directory name/extra lengths.
@@ -413,6 +463,34 @@ struct DynamicFace
 	uint32 nextDirty = kNoPage;
 	bool queued = false;
 };
+
+struct HlightAtlasResources
+{
+	std::vector<NativePage> pages;
+	NativePage neutral; // Explicit native white/unlit standard textures; never a fabricated face.
+
+	struct SpecialPage
+	{
+		ShaderAPITextureHandle_t handle = 0;
+		uint64 serial = 0;
+	};
+
+	SpecialPage specialPages[2];
+	std::vector<HlightFaceGpuDX12> faces;
+	std::vector<HlightTileGpuDX12> tiles;
+	Texture groups[4];
+	Texture sunGroups[4];
+	uint32 separateSunRoute = 0;
+	DXGI_FORMAT groupFormats[4] = {};
+	Texture zeroDynamic; // Shared 1x1 exact zero; native pages materialize a companion only when needed.
+	std::vector<uint32> pageGroup, pageSlice;
+	ComPtr<ID3D12Resource> faceBuffer, tileBuffer, failureBuffer;
+	D3D12_RESOURCE_STATES faceState = D3D12_RESOURCE_STATE_COPY_DEST, tileState = D3D12_RESOURCE_STATE_COPY_DEST;
+	D3D12_RESOURCE_STATES failureState = D3D12_RESOURCE_STATE_COPY_DEST;
+	bool metadataUploaded = false, failureUsed = false;
+	std::vector<uint8> scratch;
+};
+
 
 struct ViewStyles
 {
@@ -683,14 +761,16 @@ struct HighresStateLock
 	HighresStateLock &operator=( const HighresStateLock & ) = delete;
 };
 
-struct CHighresLightmapsDX12::Impl
+struct CHighresLightmapsDX12::Impl : HlightAtlasResources
 {
 	HighresStateMutex mutex{ enhancedRequired, status };
 	CShaderDeviceDX12 *device = nullptr;
 	CShaderAPIDX12 *api = nullptr;
 	DX12HighresMapStatus status{};
-	char error[512] = {}, mapPath[260] = {};
+	char error[512] = {};
 	std::shared_ptr<const HlightNativeDomain> domain;
+	cubemap_override::Directory liveCubemaps{};
+	bool ldrStandIns = false;
 	std::shared_ptr<const HlightNativeAtlas> atlas;
 	// Validated pak assets of the admitted (or last admitted) map; retained across retire so a reload of identical pak
 	// content skips the decode. prefetch writes prefetched; both are touched by this thread only after JoinPrefetch.
@@ -709,38 +789,15 @@ struct CHighresLightmapsDX12::Impl
 	bool bridgeAttempted = false;
 	bool receiverSnapshots = false; // receiver state the precached materials were last refreshed under
 	std::vector<DynamicFace> dynamics;
-	std::vector<NativePage> pages;
-	NativePage neutral; // Explicit native white/unlit standard textures; never a fabricated face.
-
-	struct SpecialPage
-	{
-		ShaderAPITextureHandle_t handle = 0;
-		uint64 serial = 0;
-	};
-
-	SpecialPage specialPages[2];
-	std::vector<HlightFaceGpuDX12> faces;
-	std::vector<HlightTileGpuDX12> tiles;
-	Texture groups[4];
-	Texture sunGroups[4];
-	uint32 separateSunRoute = 0;
-	DXGI_FORMAT groupFormats[4] = {};
-	Texture zeroDynamic; // Shared 1x1 exact zero; native pages materialize a companion only when needed.
-	std::vector<uint32> pageGroup, pageSlice;
-	ComPtr<ID3D12Resource> faceBuffer, tileBuffer, failureBuffer;
-	D3D12_RESOURCE_STATES faceState = D3D12_RESOURCE_STATE_COPY_DEST, tileState = D3D12_RESOURCE_STATE_COPY_DEST;
-	D3D12_RESOURCE_STATES failureState = D3D12_RESOURCE_STATE_COPY_DEST;
-	bool metadataUploaded = false, failureUsed = false;
 
 	struct Readback
 	{
-		uint64 fence, generation, sourceAddress;
+		uint64 fence, generation, layoutGeneration;
 		ComPtr<ID3D12Resource> resource;
 	};
 
 	std::vector<Readback> readbacks;
 	ComPtr<ID3D12Resource> spareReadback;
-	std::vector<uint8> scratch;
 	std::vector<ViewStyles> views;
 	uint64 nextViewSerial = 1, commonRetainedFence = 0, polledFence = ~uint64( 0 );
 	// The current load's .light lump patch (SidecarLumpPatch), read once per map name.
@@ -852,6 +909,11 @@ struct CHighresLightmapsDX12::Impl
 		status.state = DX12_HIGHRES_ORDINARY;
 		status.layoutGeneration = 0;
 		status.pageCount = 0;
+		if ( domain )
+		{
+			status.faceLump = domain->faceLump;
+			status.lightingLump = domain->lightingLump;
+		}
 	}
 
 	void Detach()
@@ -895,9 +957,39 @@ struct CHighresLightmapsDX12::Impl
 		spareReadback.Reset();
 		metadataUploaded = failureUsed = failureLogged = false;
 		commonRetainedFence = 0;
+		drawCount = cleanFence = 0;
 		faceState = tileState = failureState = D3D12_RESOURCE_STATE_COPY_DEST;
 		status.gpuBytes = 0;
 	}
+
+	const char *BuildAtlas();
+	bool LoadAssets( IFileSystem *fs, const char *path, std::shared_ptr<const MapAssets> held,
+	    std::shared_ptr<const MapAssets> prefetchedAssets, HlightSidecarPatch *reloadPatch );
+
+	void PublishAtlas()
+	{
+		// Atlas resources and any recorded uploads are complete; only now replace associations on the live handles.
+		for ( uint32 p = 0; p < pages.size(); ++p )
+		{
+			auto *texture = api->FindTexture( pages[p].handle );
+			texture->highresPage = p;
+			texture->highresLayoutGeneration = atlas->layoutGeneration;
+		}
+		for ( uint32 f = 0; f < dynamics.size(); ++f )
+		{
+			auto &dynamic = dynamics[f];
+			const int32 page = atlas->placements[f].page;
+			if ( page < 0 || dynamic.rgb.empty() || !( mode->faces[f].flags & hlight::kFaceHasLighting ) )
+				continue;
+			dynamic.nextDirty = pages[page].dirtyHead;
+			dynamic.queued = true;
+			pages[page].dirtyHead = f; // Recreate GPU companions from the still-live CPU dynamic contributions.
+		}
+		status.layoutGeneration = atlas->layoutGeneration;
+		status.pageCount = uint32( pages.size() );
+		status.state = DX12_HIGHRES_READY;
+	}
+
 
 	static IVEngineServer *ProbeBsp()
 	{
@@ -1098,13 +1190,16 @@ struct CHighresLightmapsDX12::Impl
 		return SUCCEEDED( native->CreateGraphicsPipelineState( &desc, IID_PPV_ARGS( &debugPipeline ) ) );
 	}
 
-	void ClearProbeGpu()
+	void ClearProbeGpu( bool keepDebugPipeline = false )
 	{
 		debugInstances.Reset();
-		debugZ.Reset();
-		debugDsv.Reset();
-		debugRoot.Reset();
-		debugPipeline.Reset();
+		if ( !keepDebugPipeline )
+		{
+			debugZ.Reset();
+			debugDsv.Reset();
+			debugRoot.Reset();
+			debugPipeline.Reset();
+		}
 		debugCluster = -2;
 		for ( auto &texture : probeTextures )
 			texture = {};
@@ -1141,9 +1236,9 @@ struct CHighresLightmapsDX12::Impl
 			status.probeError[0] = 0; // a validated asset's only runtime failure is residency, retried on the next device
 	}
 
-	void ClearProbes()
+	void ClearProbes( bool keepDebugPipeline = false )
 	{
-		ClearProbeGpu();
+		ClearProbeGpu( keepDebugPipeline );
 		debugClusters.Purge();
 		debugPvs.Purge();
 		debugMissing = false;
@@ -1167,13 +1262,18 @@ struct CHighresLightmapsDX12::Impl
 				++i;
 				continue;
 			}
+			if ( !atlas || r.layoutGeneration != atlas->layoutGeneration )
+			{
+				readbacks.erase( readbacks.begin() + i );
+				continue;
+			}
 			uint32 *value = nullptr;
 			D3D12_RANGE read{ 0, kFailureBytes };
 			if ( FAILED( r.resource->Map( 0, &read, reinterpret_cast<void **>( &value ) ) ) )
 				Fail( "Highres lightmaps: GPU validation readback failed" );
 			else
 			{
-				if ( value[0] && domain && r.generation == domain->mapGeneration )
+				if ( value[0] )
 				{
 					if ( !failureLogged )
 					{
@@ -1191,7 +1291,7 @@ struct CHighresLightmapsDX12::Impl
 						BreakOnHighresFailure( reason, value, r.fence, cleanFence, r.generation, draws.data(), drawCount );
 					}
 				}
-				else if ( !value[0] )
+				else
 					cleanFence = r.fence;
 				D3D12_RANGE written{ 0, 0 };
 				r.resource->Unmap( 0, &written );
@@ -1212,9 +1312,9 @@ struct CHighresLightmapsDX12::Impl
 		Readback r{};
 		r.fence = fence;
 		r.generation = domain->mapGeneration;
-		r.sourceAddress = failureBuffer->GetGPUVirtualAddress();
+		r.layoutGeneration = atlas->layoutGeneration;
 		const bool reuse = !readbacks.empty() && readbacks.back().fence == fence &&
-		    readbacks.back().generation == r.generation && readbacks.back().sourceAddress == r.sourceAddress;
+		    readbacks.back().layoutGeneration == r.layoutGeneration;
 		if ( reuse )
 			r.resource = readbacks.back().resource;
 		else if ( spareReadback )
@@ -1370,7 +1470,7 @@ struct CHighresLightmapsDX12::Impl
 		if ( assets->probeValid )
 		{
 			probeFile = assets->probeFile;
-			if ( ( probeMode = hprobe::FindMode( probeFile, domain->faceLump, domain->lightingLump ) ) )
+			if ( ( probeMode = hprobe::FindMode( probeFile, mode->record->faceLump, mode->record->lightingLump ) ) )
 			{
 				status.probeBrickCount = probeMode->record->brickCount;
 				return;
@@ -2033,7 +2133,6 @@ void CHighresLightmapsDX12::Shutdown()
 	m_Impl->file = {};
 	m_Impl->status = {};
 	m_Impl->error[0] = 0;
-	m_Impl->mapPath[0] = 0;
 	m_Impl->device = nullptr;
 	m_Impl->api = nullptr;
 	m_Impl->enhancedRequired = false;
@@ -2045,12 +2144,12 @@ void CHighresLightmapsDX12::OnNativeMapLoad( const char *mapName )
 	Impl &s = *m_Impl;
 	HighresStateLock lock( s.mutex );
 	s.patchMap[0] = 0; // a rebaked .light of the same map is re-read
-	char path[260];
-	IFileSystem *fs = g_pShaderDeviceMgrDX12 ? g_pShaderDeviceMgrDX12->HostFileSystem() : nullptr;
-	if ( !LightPath( mapName, path ) || !LightExists( fs, path ) )
-		return;
 	s.JoinPrefetch();
 	s.prefetched.reset();
+	char path[260];
+	IFileSystem *fs = g_pShaderDeviceMgrDX12 ? g_pShaderDeviceMgrDX12->HostFileSystem() : nullptr;
+	if ( !LightPath( fs, mapName, path ) || !LightExists( fs, path ) )
+		return;
 	// Decoding and validating hundreds of MB overlaps the engine's collision/model loading on the main thread.
 	try
 	{
@@ -2075,7 +2174,7 @@ bool CHighresLightmapsDX12::SidecarLumpPatch( const char *mapName, HlightSidecar
 		s.patch = {};
 		IFileSystem *fs = g_pShaderDeviceMgrDX12 ? g_pShaderDeviceMgrDX12->HostFileSystem() : nullptr;
 		char path[260];
-		if ( mapName && LightPath( mapName, path ) && LightExists( fs, path ) )
+		if ( mapName && LightPath( fs, mapName, path ) && LightExists( fs, path ) )
 		{
 			BspFile light( fs, path );
 			ShadowMapBspLumpInfo lumps[HEADER_LUMPS];
@@ -2104,13 +2203,170 @@ bool CHighresLightmapsDX12::SidecarLumpPatch( const char *mapName, HlightSidecar
 	return s.patchValid;
 }
 
+bool CHighresLightmapsDX12::Impl::LoadAssets( IFileSystem *fs, const char *path,
+    std::shared_ptr<const MapAssets> held, std::shared_ptr<const MapAssets> prefetchedAssets,
+    HlightSidecarPatch *reloadPatch )
+{
+	const auto fail = [&]( const char *reason )
+	{
+		V_strncpy( error, reason, sizeof( error ) );
+		return false;
+	};
+	BspFile bsp( fs, path );
+	ShadowMapBspLumpInfo lumps[HEADER_LUMPS];
+	uint32 offset, bytes, version, flags;
+	bool compressed;
+	if ( !ShadowMap_ReadBspDirectory( BspFile::Read, &bsp, lumps, offset, bytes, version, compressed, flags ) || compressed )
+		return fail( "Highres lightmaps: unreadable .light directory" );
+	if ( !reloadPatch )
+		liveCubemaps = LiveCubemapOverride( bsp, lumps, *domain );
+	if ( version != hlight::kManifestVersion )
+		return fail( "Highres lightmaps: outdated .light; rebake with -restir_shadowmaps" );
+	if ( !bytes || bytes > hlight::kMaxFileBytes )
+		return fail( "Highres lightmaps: invalid manifest range" );
+	std::vector<uint8> manifest( bytes );
+	if ( !BspFile::Read( &bsp, offset, bytes, manifest.data() ) )
+		return fail( "Highres lightmaps: cannot read manifest" );
+	hlight::ManifestViewV7 manifestView{};
+	if ( !hlight::ValidateManifest( manifest.data(), bytes, flags, manifestView, error, sizeof( error ) ) )
+		return false;
+	// kManifestPreview means the offline no-GI mode, not the editor's .preview.light filename.
+	if ( reloadPatch && ( manifestView.header->reserved & hlight::kManifestPreview ) )
+		return fail( "Highres lightmaps: cannot load a no-GI bake as an editor preview" );
+	const bool ldrAliases = reloadPatch && ldrStandIns;
+	if ( !hlight::AssetPair( domain->faceLump, domain->lightingLump ) && !ldrAliases )
+		return fail( "Highres lightmaps: HDR asset cannot bind to the selected native lighting" );
+
+	const auto &manifestMode = manifestView.mode[SHADOWMAP_MODE_HDR];
+	const auto &record = *manifestMode.record;
+	const auto NativeLump = [&]( uint32 id ) { return ldrAliases ? ShadowMap_LdrStandInSource( id ) : id; };
+	const uint32 worldlights = NativeLump( record.worldlightsLump );
+	const auto &identity = domain->identities[worldlights];
+	if ( !domain->identityPresent[worldlights] || identity.crc32 != record.worldlightsCRC32 )
+		return fail( "Highres lightmaps: effective worldlight fingerprint missing or mismatched" );
+	if ( reloadPatch )
+	{
+		const size_t stride = identity.version == LUMP_WORLDLIGHTS_VERSION ? sizeof( dworldlight_t ) :
+		    sizeof( dworldlight_version0_t );
+		if ( ( identity.version != 0 && identity.version != LUMP_WORLDLIGHTS_VERSION ) || identity.bytes % stride ||
+		    ( manifestMode.removedWorldlightCount &&
+		        manifestMode.removedWorldlights[manifestMode.removedWorldlightCount - 1] >= identity.bytes / stride ) )
+			return fail( "Highres lightmaps: manifest worldlight removal exceeds the live source array" );
+	}
+	const auto &pak = lumps[LUMP_PAKFILE];
+	if ( pak.uncompressedSize || !pak.filelen || pak.filelen > hlight::kMaxFileBytes )
+		return fail( "Highres lightmaps: invalid .light pak range" );
+	PakMember members[2];
+	char probePath[260];
+	if ( !LocateAssets( bsp, pak, manifestView.header->assetPath, probePath, members ) )
+		return fail( "Highres lightmaps: unreadable .light pak directory" );
+	if ( !members[0].found )
+		return fail( "Highres lightmaps: manifest-named .light pak asset missing" );
+
+	// Preview reload validates the new bytes, not just the identity advertised by its pak directory.
+	if ( held && held->Matches( members ) )
+		assets = std::move( held );
+	else if ( prefetchedAssets && prefetchedAssets->Matches( members ) )
+		assets = std::move( prefetchedAssets );
+	else
+	{
+		held.reset();
+		prefetchedAssets.reset();
+		assets = BuildAssets( bsp, members, probePath );
+	}
+	if ( !assets->valid )
+		return fail( assets->error );
+	if ( !hlight::ValidateManifestAsset( assets->file, manifestView, error, sizeof( error ) ) )
+		return false;
+	const auto &selected = assets->file.mode[0];
+	if ( selected.record->faceCount != domain->faces.size() )
+		return fail( "Highres lightmaps: effective face/lighting domain mismatch" );
+	for ( uint32 i = 0; i < selected.record->identityCount; ++i )
+	{
+		const auto &id = selected.identities[i];
+		const uint32 lump = NativeLump( id.lump );
+		if ( !domain->identityPresent[lump] )
+		{
+			V_snprintf( error, sizeof( error ), "Highres lightmaps: effective lump %u identity missing", lump );
+			return false;
+		}
+		const auto &native = domain->identities[lump];
+		if ( native.version == id.version && native.bytes == id.bytes && native.crc32 == id.crc32 )
+			continue;
+		const auto *original = liveCubemaps.Find( lump );
+		if ( !original || original->version != id.version || original->originalBytes != id.bytes ||
+		    original->originalCRC32 != id.crc32 )
+		{
+			V_snprintf( error, sizeof( error ), "Highres lightmaps: effective lump %u fingerprint mismatch", lump );
+			return false;
+		}
+	}
+	for ( uint32 f = 0; f < domain->faces.size(); ++f )
+	{
+		const auto &native = domain->faces[f];
+		const auto &face = selected.faces[f];
+		bool matchingExtents = true, matchingMins = true;
+		for ( uint32 axis = 0; axis < 2; ++axis )
+		{
+			// The file canonicalizes the native -1 unlit sentinel to a one-sample
+			// zero-extent domain. Actual eligibility is checked against the atlas.
+			const uint32 extent = !face.styleCount && native.extents[axis] == hlight::kMissing ? 0 : native.extents[axis];
+			matchingExtents = matchingExtents && face.nativeExtents[axis] == extent;
+			// dface_t stores 32-bit luxel mins; the engine keeps them as int16, so a face whose
+			// lightmap vectors place it beyond +-32767 luxels arrives wrapped. Its native UVs
+			// come from that wrapped value, which is the one the replacement follows.
+			matchingMins = matchingMins && int16( face.nativeMins[axis] ) == native.mins[axis];
+		}
+		if ( face.faceOrdinal != f || !matchingMins || !matchingExtents ||
+		    ( face.styleCount && ( ( face.flags ^ native.flags ) & hlight::kFaceDisplacement ) ) )
+		{
+			V_snprintf( error, sizeof( error ), "Highres lightmaps: immutable metadata mismatch at face %u "
+			    "(.light ordinal %u mins %d,%d extents %u,%u styles %u flags 0x%x; map mins %d,%d extents %d,%d flags 0x%x)",
+			    f, face.faceOrdinal, face.nativeMins[0], face.nativeMins[1], face.nativeExtents[0],
+			    face.nativeExtents[1], face.styleCount, face.flags,
+			    native.mins[0], native.mins[1], int32( native.extents[0] ), int32( native.extents[1] ), native.flags );
+			return false;
+		}
+		// Every native style must be one of the asset's authored styles. Their order may differ: a .light can sit
+		// beside a BSP compiled by another VRAD, and only the asset's style list drives the high-resolution page.
+		for ( uint32 n = 0; face.styleCount && n < 4 && native.styles[n] != 255; ++n )
+		{
+			uint32 authored = 0;
+			while ( authored < face.styleCount && face.styles[authored] != native.styles[n] )
+				++authored;
+			if ( authored == face.styleCount )
+			{
+				return fail( "Highres lightmaps: native style missing from the asset" );
+			}
+		}
+	}
+	if ( reloadPatch )
+	{
+		if ( !assets->probeValid )
+			return fail( assets->probeReason );
+		if ( !hprobe::FindMode( assets->probeFile, record.faceLump, record.lightingLump ) )
+			return fail( "Highres lightmaps: preview probes lack the selected lighting mode" );
+		reloadPatch->worldlightsCRC32 = identity.crc32;
+		reloadPatch->removedWorldlights.assign( manifestMode.removedWorldlights,
+		    manifestMode.removedWorldlights + manifestMode.removedWorldlightCount );
+	}
+	file = assets->file;
+	mode = &file.mode[0];
+	status.density = file.header->density;
+	status.assetBytes = assets->members[0].uncompressedBytes;
+	status.faceCount = mode->record->faceCount;
+	// An admitted LDR stand-in feeds the exact HDR-authored runtime domain without changing the BSP or renderer HDR mode.
+	status.faceLump = record.faceLump;
+	status.lightingLump = record.lightingLump;
+	return true;
+}
+
 bool CHighresLightmapsDX12::OnNativeDomain( std::shared_ptr<const HlightNativeDomain> domain )
 {
 	Impl &s = *m_Impl;
 	HighresStateLock lock( s.mutex );
 	try
 	{
-		// A reload of identical pak content adopts the held bundle; any other outcome releases it.
 		std::shared_ptr<const MapAssets> held = std::move( s.assets );
 		s.ClearGpu();
 		s.ClearProbes();
@@ -2121,238 +2377,32 @@ bool CHighresLightmapsDX12::OnNativeDomain( std::shared_ptr<const HlightNativeDo
 		s.status = {};
 		s.error[0] = 0;
 		s.enhancedRequired = false;
+		s.liveCubemaps = {};
 		s.domain = std::move( domain );
-		if ( !s.domain || !s.domain->mapGeneration || !LightPath( s.domain->mapName, s.mapPath ) )
-		{
-			s.Fail( "Highres lightmaps: invalid native map domain" );
+		IFileSystem *fs = g_pShaderDeviceMgrDX12 ? g_pShaderDeviceMgrDX12->HostFileSystem() : nullptr;
+		char path[260];
+		if ( !s.domain || !s.domain->mapGeneration || !LightPath( fs, s.domain->mapName, path ) )
 			return false;
-		}
 		s.status.nativeMapGeneration = s.domain->mapGeneration;
 		s.status.faceLump = s.domain->faceLump;
 		s.status.lightingLump = s.domain->lightingLump;
-		IFileSystem *fs = g_pShaderDeviceMgrDX12 ? g_pShaderDeviceMgrDX12->HostFileSystem() : nullptr;
-		if ( !LightExists( fs, s.mapPath ) )
-			return false; // No .light: the map runs on its own lighting.
-		s.status.state = DX12_HIGHRES_PENDING;
-		s.enhancedRequired = true;
-		BspFile bsp( fs, s.mapPath );
-		ShadowMapBspLumpInfo lumps[HEADER_LUMPS];
-		uint32 offset, bytes, version, flags;
-		bool compressed;
-		if ( !ShadowMap_ReadBspDirectory( BspFile::Read, &bsp, lumps, offset, bytes, version, compressed, flags ) || compressed )
-		{
-			s.Fail( "Highres lightmaps: unreadable .light directory" );
-			return false;
-		}
-		if ( version != hlight::kManifestVersion )
-		{
-			s.Fail( "Highres lightmaps: outdated .light; rebake with -restir_shadowmaps" );
-			return false;
-		}
-		if ( !bytes || bytes > hlight::kMaxFileBytes )
-		{
-			s.Fail( "Highres lightmaps: invalid manifest range" );
-			return false;
-		}
-		std::vector<uint8> manifest( bytes );
-		if ( !BspFile::Read( &bsp, offset, bytes, manifest.data() ) )
-		{
-			s.Fail( "Highres lightmaps: cannot read manifest" );
-			return false;
-		}
-		hlight::ManifestViewV7 manifestView{};
-		if ( !hlight::ValidateManifest( manifest.data(), bytes, flags, manifestView, s.error, sizeof( s.error ) ) )
-		{
-			s.Fail( s.error );
-			return false;
-		}
-		const uint32 nativeMode = s.domain->lightingLump == LUMP_LIGHTING ? SHADOWMAP_MODE_LDR :
-		    s.domain->lightingLump == LUMP_LIGHTING_HDR                   ? SHADOWMAP_MODE_HDR :
-		                                                                    SHADOWMAP_MODE_COUNT;
-		if ( nativeMode == SHADOWMAP_MODE_COUNT )
-		{
-			s.Fail( "Highres lightmaps: unknown selected native lighting lump" );
-			return false;
-		}
-		if ( !manifestView.mode[nativeMode].runtime )
-		{
-			Warning( "Highres lightmaps: %s holds HDR lighting only; the engine selected LDR, so the map keeps its own lighting\n", s.mapPath );
-			s.enhancedRequired = false;
-			s.status.state = DX12_HIGHRES_ORDINARY;
-			return false;
-		}
-		if ( !HlightEngineBridge::Supported() )
-		{
-			s.Fail( HlightEngineBridge::CompatibilityError() );
-			return false;
-		}
-		const auto &pak = lumps[LUMP_PAKFILE];
-		if ( pak.uncompressedSize || !pak.filelen || pak.filelen > hlight::kMaxFileBytes )
-		{
-			s.Fail( "Highres lightmaps: invalid .light pak range" );
-			return false;
-		}
-		PakMember members[2];
-		char probePath[260];
-		if ( !LocateAssets( bsp, pak, manifestView.header->assetPath, probePath, members ) )
-		{
-			s.Fail( "Highres lightmaps: unreadable .light pak directory" );
-			return false;
-		}
-		if ( !members[0].found )
-		{
-			s.Fail( "Highres lightmaps: manifest-named .light pak asset missing" );
-			return false;
-		}
-		// The worker started at this load's first native lump normally finished during collision/model loading.
-		COM_TimestampedLog( "Highres lightmaps: assets - start" );
+		s.ldrStandIns = HasLdrStandIns( fs, *s.domain );
+		if ( !LightExists( fs, path ) )
+			return false; // Keep the native domain so a preview can later use it.
 		s.JoinPrefetch();
 		std::shared_ptr<const MapAssets> prefetched = std::move( s.prefetched );
-		if ( held && held->Matches( members ) )
-			s.assets = std::move( held );
-		else if ( prefetched && prefetched->Matches( members ) )
-			s.assets = std::move( prefetched );
-		else
+		s.enhancedRequired = true;
+		s.status.state = DX12_HIGHRES_PENDING;
+		COM_TimestampedLog( "Highres lightmaps: assets and native domain - start" );
+		if ( !s.LoadAssets( fs, path, std::move( held ), std::move( prefetched ), nullptr ) )
 		{
-			held.reset();
-			prefetched.reset();
-			s.assets = BuildAssets( bsp, members, probePath );
-		}
-		COM_TimestampedLog( "Highres lightmaps: assets - end" );
-		if ( !s.assets->valid )
-		{
-			V_strncpy( s.error, s.assets->error, sizeof( s.error ) );
 			s.assets.reset();
 			s.Fail( s.error );
 			return false;
 		}
-		s.file = s.assets->file;
-		if ( !hlight::ValidateManifestAsset( s.file, manifestView, s.error, sizeof( s.error ) ) )
-		{
-			s.Fail( s.error );
-			return false;
-		}
-		COM_TimestampedLog( "Highres lightmaps: native domain - start" );
-		s.mode = hlight::FindMode( s.file, s.domain->faceLump, s.domain->lightingLump );
-		if ( !s.mode || s.mode->record->faceCount != s.domain->faces.size() )
-		{
-			s.Fail( "Highres lightmaps: effective face/lighting domain mismatch" );
-			return false;
-		}
-		bool manifestMode = false;
-		for ( uint32 m = 0; m < SHADOWMAP_MODE_COUNT; ++m )
-		{
-			const auto *record = manifestView.mode[m].record;
-			if ( manifestView.mode[m].runtime && record->faceLump == s.domain->faceLump && record->lightingLump == s.domain->lightingLump &&
-			    record->assetMode == uint32( s.mode - s.file.mode ) && record->facesCRC32 == s.mode->record->facesCRC32 &&
-			    record->lightingCRC32 == s.mode->record->lightingCRC32 && record->lightingBytes == s.mode->record->lightingBytes )
-			{
-				const uint32 worldlights = record->worldlightsLump;
-				if ( worldlights >= HEADER_LUMPS || !s.domain->identityPresent[worldlights] ||
-				    s.domain->identities[worldlights].lump != worldlights ||
-				    s.domain->identities[worldlights].crc32 != record->worldlightsCRC32 )
-				{
-					s.Fail( "Highres lightmaps: effective worldlight fingerprint missing or mismatched" );
-					return false;
-				}
-				manifestMode = true;
-			}
-		}
-		if ( !manifestMode )
-		{
-			s.Fail( "Highres lightmaps: manifest asset-mode mismatch" );
-			return false;
-		}
-		cubemap_override::Directory cubemaps = {};
-		const bool haveCubemaps = cubemap_override::ReadDirectory( BspFile::Read, &bsp, lumps, cubemaps );
-		bool usingCubemaps = false;
-		for ( uint32 i = 0; i < s.mode->record->identityCount; ++i )
-		{
-			const auto &id = s.mode->identities[i];
-			if ( id.lump >= HEADER_LUMPS || !s.domain->identityPresent[id.lump] )
-			{
-				char message[128];
-				V_snprintf( message, sizeof( message ), "Highres lightmaps: effective lump %u identity missing", id.lump );
-				s.Fail( message );
-				return false;
-			}
-			const auto &native = s.domain->identities[id.lump];
-			if ( native.lump != id.lump || native.version != id.version || native.bytes != id.bytes || native.crc32 != id.crc32 )
-			{
-				// The sidecar's lighting identities still name the untouched BSP. Only the
-				// declared material remap may substitute a different effective fingerprint.
-				const auto *r = haveCubemaps ? cubemaps.Find( id.lump ) : nullptr;
-				if ( !r || native.lump != id.lump || r->version != id.version || native.version != r->version ||
-				    r->originalBytes != id.bytes || r->originalCRC32 != id.crc32 || native.bytes != r->bytes || native.crc32 != r->crc32 )
-				{
-					s.Fail( "Highres lightmaps: effective lump fingerprint mismatch" );
-					return false;
-				}
-				usingCubemaps = true;
-			}
-		}
-		if ( usingCubemaps )
-		{
-			for ( uint32 i = 0; i < cubemaps.count; ++i )
-			{
-				const auto &r = cubemaps.lumps[i];
-				if ( r.id == LUMP_FACES && s.domain->faceLump != LUMP_FACES )
-					continue;
-				const auto &native = s.domain->identities[r.id];
-				if ( !s.domain->identityPresent[r.id] || native.lump != r.id || native.version != r.version ||
-				    native.bytes != r.bytes || native.crc32 != r.crc32 )
-				{
-					s.Fail( "Highres lightmaps: incomplete cubemap lump override" );
-					return false;
-				}
-			}
-		}
 		s.dynamics.resize( s.domain->faces.size() );
-		for ( uint32 f = 0; f < s.domain->faces.size(); ++f )
-		{
-			const auto &native = s.domain->faces[f];
-			const auto &face = s.mode->faces[f];
-			bool matchingExtents = true, matchingMins = true;
-			for ( uint32 axis = 0; axis < 2; ++axis )
-			{
-				// The file canonicalizes the native -1 unlit sentinel to a one-sample
-				// zero-extent domain. Actual eligibility is checked against the atlas.
-				const uint32 extent = !face.styleCount && native.extents[axis] == hlight::kMissing ? 0 : native.extents[axis];
-				matchingExtents = matchingExtents && face.nativeExtents[axis] == extent;
-				// dface_t stores 32-bit luxel mins; the engine keeps them as int16, so a face whose
-				// lightmap vectors place it beyond +-32767 luxels arrives wrapped. Its native UVs
-				// come from that wrapped value, which is the one the replacement follows.
-				matchingMins = matchingMins && int16( face.nativeMins[axis] ) == native.mins[axis];
-			}
-			if ( face.faceOrdinal != f || !matchingMins || !matchingExtents ||
-			    ( face.styleCount && ( ( face.flags ^ native.flags ) & hlight::kFaceDisplacement ) ) )
-			{
-				char message[256];
-				V_snprintf( message, sizeof( message ), "Highres lightmaps: immutable face metadata mismatch at face %u (.light ordinal %u mins %d,%d extents %u,%u styles %u flags 0x%x; map mins %d,%d extents %d,%d flags 0x%x)",
-				    f, face.faceOrdinal, face.nativeMins[0], face.nativeMins[1], face.nativeExtents[0], face.nativeExtents[1], face.styleCount, face.flags,
-				    native.mins[0], native.mins[1], int32( native.extents[0] ), int32( native.extents[1] ), native.flags );
-				s.Fail( message );
-				return false;
-			}
-			// Every native style must be one of the asset's authored styles. Their order may differ: a .light can sit
-			// beside a BSP compiled by another VRAD, and only the asset's style list drives the high-resolution page.
-			for ( uint32 n = 0; face.styleCount && n < 4 && native.styles[n] != 255; ++n )
-			{
-				uint32 authored = 0;
-				while ( authored < face.styleCount && face.styles[authored] != native.styles[n] )
-					++authored;
-				if ( authored == face.styleCount )
-				{
-					s.Fail( "Highres lightmaps: native style missing from the asset" );
-					return false;
-				}
-			}
-		}
 		s.SelectProbes();
-		s.status.density = s.file.header->density;
-		s.status.assetBytes = s.assets->members[0].uncompressedBytes;
-		s.status.faceCount = s.mode->record->faceCount;
-		COM_TimestampedLog( "Highres lightmaps: native domain - end" );
+		COM_TimestampedLog( "Highres lightmaps: assets and native domain - end" );
 		return true;
 	}
 	catch ( const std::bad_alloc & )
@@ -2401,6 +2451,299 @@ void CHighresLightmapsDX12::OnNativeLevelInit( IMaterialSystem *pMaterials )
 		s.api->WarmLevelShaderCombos();
 }
 
+const char *CHighresLightmapsDX12::Impl::BuildAtlas()
+{
+	Impl &s = *this;
+	if ( !s.atlas || s.atlas->domain != s.domain || !s.atlas->layoutGeneration ||
+	    s.atlas->placements.size() != s.domain->faces.size() || s.atlas->models.size() != s.mode->record->modelCount )
+		return "Highres lightmaps: incomplete finalized native atlas";
+	ID3D12Device *d3d = s.device ? s.device->NativeDevice() : nullptr;
+	if ( !d3d || !s.api )
+	{
+		return "Highres lightmaps: DX12 device unavailable";
+	}
+	// Only the signed stock profile needs to bind a role to discover its handle.
+	IShaderUtil *stockUtil = !s.atlas->allocationGeneration && g_pShaderDeviceMgrDX12 ?
+	    g_pShaderDeviceMgrDX12->HostShaderUtil() :
+	    nullptr;
+	if ( !s.atlas->allocationGeneration && !stockUtil )
+	{
+		return "Highres lightmaps: stock standard texture resolver unavailable";
+	}
+	const StandardTextureId_t specialRoles[] = { TEXTURE_LIGHTMAP_FULLBRIGHT, TEXTURE_LIGHTMAP_BUMPED_FULLBRIGHT };
+	for ( uint32 role = 0; role < 2; ++role )
+	{
+		ShaderAPITextureHandle_t handle = s.atlas->white[role];
+		if ( stockUtil )
+		{
+			const ShaderAPITextureHandle_t saved = s.api->m_BoundTextures[SHADER_SAMPLER15];
+			s.api->BindTexture( SHADER_SAMPLER15, INVALID_SHADERAPI_TEXTURE_HANDLE );
+			stockUtil->BindStandardTexture( SHADER_SAMPLER15, specialRoles[role] );
+			handle = s.api->m_BoundTextures[SHADER_SAMPLER15];
+			s.api->BindTexture( SHADER_SAMPLER15, saved );
+		}
+		const auto *texture = s.api->FindTexture( handle );
+		if ( !texture || !texture->resource || !texture->allocationSerial )
+		{
+			return "Highres lightmaps: unresolved native fullbright role";
+		}
+		for ( const auto &page : s.atlas->pages )
+			if ( page.handle == handle )
+			{
+				return "Highres lightmaps: native fullbright role aliases an atlas page";
+			}
+		s.specialPages[role] = { handle, texture->allocationSerial };
+	}
+	s.pages.resize( s.atlas->pages.size() );
+	size_t scratchBytes = 512;
+	if ( !MakeTexture( d3d, s.zeroDynamic, 1, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT ) )
+	{
+		return "Highres lightmaps: zero companion residency failed";
+	}
+	for ( uint32 p = 0; p < s.pages.size(); ++p )
+	{
+		const auto &native = s.atlas->pages[p];
+		auto &page = s.pages[p];
+		auto *texture = s.api->FindTexture( native.handle );
+		if ( !texture || !texture->resource || !texture->allocationSerial || texture->width != int( native.width ) || texture->height != int( native.height ) || texture->depth != 1 || native.width > 16384 || native.height > 16384 || !native.width || !native.height )
+		{
+			return "Highres lightmaps: stale native lightmap allocation";
+		}
+		for ( uint32 previous = 0; previous < p; ++previous )
+			if ( s.pages[previous].handle == native.handle )
+			{
+				return "Highres lightmaps: duplicate native page handle";
+			}
+		// Owner lookup uses full native UV dimensions in cHlightRoute. Keep the R32 owner texture full-size;
+		// cropping it would let valid native coordinates read beyond the SRV and fail closed with sun=0.
+		const uint32 width = native.width, height = native.height;
+		page.handle = native.handle;
+		page.serial = texture->allocationSerial;
+		page.nativeWidth = native.width;
+		page.nativeHeight = native.height;
+		page.owners.assign( size_t( width ) * height, 0 );
+		if ( !MakeTexture( d3d, page.ids, width, height, 1, DXGI_FORMAT_R32_UINT ) || !Heap( d3d, page.descriptors, HIGHRES_ATLAS_SRV_COUNT ) )
+		{
+			return "Highres lightmaps: native companion residency failed";
+		}
+		scratchBytes = std::max( scratchBytes, size_t( width ) * 16 * 128 + 512 );
+	}
+	s.faces.resize( s.domain->faces.size() );
+	// Validate full padded bumped allocations, not merely the owner/base rectangle.
+	std::vector<std::vector<uint8>> occupied( s.pages.size() );
+	for ( uint32 p = 0; p < s.pages.size(); ++p )
+		occupied[p].assign( s.pages[p].owners.size(), 0 );
+	for ( uint32 f = 0; f < s.faces.size(); ++f )
+	{
+		const auto &face = s.mode->faces[f];
+		const auto &native = s.domain->faces[f];
+		const auto &place = s.atlas->placements[f];
+		auto &gpu = s.faces[f];
+		const auto &model = s.mode->models[face.modelIndex];
+		const auto &range = s.atlas->models[face.modelIndex];
+		if ( range.firstFace != model.firstFace || range.faceCount != model.faceCount )
+		{
+			return "Highres lightmaps: model face-range mismatch";
+		}
+		gpu.owner[0] = place.origin[0] | ( place.origin[1] << 16 );
+		gpu.owner[1] = ( native.extents[0] & 0xffffu ) | ( ( native.extents[1] & 0xffffu ) << 16 );
+		gpu.owner[2] = face.flags;
+		gpu.owner[3] = model.flags;
+		if ( !memcmp( model.bakedModelToWorld, kIdentityModel, sizeof( kIdentityModel ) ) )
+			gpu.owner[2] |= kGpuBakedIdentity;
+		gpu.styles = face.styles[0] | ( face.styles[1] << 8 ) | ( face.styles[2] << 16 ) | ( face.styles[3] << 24 );
+		memcpy( gpu.tiles, face.tiles, sizeof( gpu.tiles ) );
+		memcpy( gpu.bakedModelToWorld, model.bakedModelToWorld, sizeof( gpu.bakedModelToWorld ) );
+		if ( place.page < 0 )
+		{
+			if ( place.planeCount )
+			{
+				return "Highres lightmaps: native special page has an allocation";
+			}
+			continue;
+		}
+		const bool baked = ( face.flags & hlight::kFaceHasLighting ) != 0;
+		if ( uint32( place.page ) >= s.pages.size() || ( place.planeCount != 1 && place.planeCount != 4 ) )
+		{
+			return "Highres lightmaps: invalid native face placement";
+		}
+		if ( !baked && native.styles[0] != 255 )
+		{
+			return "Highres lightmaps: native lit face has no baked lightmap";
+		}
+		if ( baked && ( place.planeCount == 1 || !( face.flags & hlight::kFaceBumped ) ) )
+		{
+			// Flat native allocations use the base plane. For legacy assets with no baked
+			// directional tiles, a bumped allocation uses the same base irradiance in
+			// every direction. Sun and selected-light visibility always use their own data.
+			for ( uint32 style = 0; style < face.styleCount; ++style )
+				for ( uint32 plane = 1; plane < hlight::kPlaneSlots; ++plane )
+					gpu.tiles[style * hlight::kPlaneSlots + plane] = gpu.tiles[style * hlight::kPlaneSlots];
+		}
+		auto &page = s.pages[place.page];
+		// The engine packs the planes edge to edge with no border: the base plane is the face's owner.
+		const uint32 w = native.extents[0] + 1, h = native.extents[1] + 1, x = place.origin[0], y = place.origin[1];
+		if ( uint64( x ) + uint64( w ) * place.planeCount > page.ids.width || uint64( y ) + h > page.ids.height )
+		{
+			return "Highres lightmaps: native allocation out of bounds";
+		}
+		for ( uint32 row = y; row < y + h; ++row )
+			for ( uint32 column = x; column < x + w * place.planeCount; ++column )
+			{
+				const size_t cell = size_t( row ) * page.ids.width + column;
+				if ( occupied[place.page][cell] )
+				{
+					return "Highres lightmaps: overlapping native allocations";
+				}
+				occupied[place.page][cell] = 1;
+				if ( column < x + w )
+					page.owners[cell] = f + 1;
+			}
+	}
+	uint32 counts[4] = {}, widths[4] = {}, heights[4] = {}, kinds = 0;
+	auto &formats = s.groupFormats;
+	std::fill( std::begin( formats ), std::end( formats ), DXGI_FORMAT_R16G16B16A16_FLOAT );
+	std::vector<std::array<uint32, 2>> hdrUsed( s.mode->record->pageCount, { { 0, 0 } } );
+	s.pageGroup.assign( s.mode->record->pageCount, kNoPage );
+	s.pageSlice.resize( s.mode->record->pageCount );
+	for ( uint32 t = 0; t < s.mode->record->tileCount; ++t )
+	{
+		const auto &tile = s.mode->tiles[t];
+		auto &used = hdrUsed[tile.page];
+		// The compact shelf is only needed where the runtime material actually asks for directions.
+		if ( s.mode->pages[tile.page].format == hlight::kR11G11B10Float &&
+		    s.atlas->placements[tile.faceOrdinal].planeCount != 4 )
+			continue;
+		used[0] = std::max( used[0], tile.x + tile.width + 1 );
+		used[1] = std::max( used[1], tile.y + tile.height + 1 );
+	}
+	// v7 pages share one side and at most two formats, so the (format, extent) groups are at most two.
+	for ( uint32 p = 0; p < s.mode->record->pageCount; ++p )
+	{
+		auto &used = hdrUsed[p];
+		if ( !used[0] )
+			continue;
+		used[0] = PowerOfTwoExtent( used[0] );
+		used[1] = PowerOfTwoExtent( used[1] );
+		const DXGI_FORMAT format = DXGI_FORMAT( s.mode->pages[p].format );
+		uint32 group = 0;
+		while ( group < kinds && ( formats[group] != format || widths[group] != used[0] || heights[group] != used[1] ) )
+			++group;
+		if ( group == kinds )
+		{
+			if ( kinds == 4 )
+			{
+				return "Highres lightmaps: invalid atlas page group";
+			}
+			formats[group] = format;
+			widths[group] = used[0];
+			heights[group] = used[1];
+			++kinds;
+		}
+		s.pageGroup[p] = group;
+		s.pageSlice[p] = counts[group]++;
+		if ( counts[group] > D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION )
+		{
+			return "Highres lightmaps: invalid atlas page group";
+		}
+	}
+	const bool compactAtlas = s.device->PerformanceTier() == SHADERAPIDX12_ADAPTER_TIER_LOW &&
+	    !CommandLine()->FindParm( "-dx12novramfit" ) && !CommandLine()->FindParm( "-dx12vramfullatlas" ) &&
+	    SupportsAtlasSampling( d3d, DXGI_FORMAT_R11G11B10_FLOAT ) &&
+	    SupportsAtlasSampling( d3d, DXGI_FORMAT_R8_UNORM );
+	int64 atlasBytesSaved = 0;
+	uint32 widthLog[4] = {}, heightLog[4] = {};
+	for ( uint32 g = 0; g < 4; ++g )
+		if ( counts[g] )
+		{
+			if ( compactAtlas && formats[g] == DXGI_FORMAT_R16G16B16A16_FLOAT )
+			{
+				if ( !MakeTexture( d3d, s.sunGroups[g], widths[g], heights[g], counts[g], DXGI_FORMAT_R8_UNORM ) )
+				{
+					return "Highres lightmaps: sun atlas residency failed";
+				}
+				formats[g] = DXGI_FORMAT_R11G11B10_FLOAT;
+				s.separateSunRoute |= 16u << g;
+			}
+			if ( !MakeTexture( d3d, s.groups[g], widths[g], heights[g], counts[g], formats[g] ) )
+			{
+				return "Highres lightmaps: HDR atlas residency failed";
+			}
+			if ( s.sunGroups[g].resource )
+			{
+				D3D12_RESOURCE_DESC original = s.groups[g].resource->GetDesc();
+				original.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+				atlasBytesSaved += int64( d3d->GetResourceAllocationInfo( 0, 1, &original ).SizeInBytes );
+				atlasBytesSaved -= int64( CommittedBytes( d3d, s.groups[g].resource.Get() ) + CommittedBytes( d3d, s.sunGroups[g].resource.Get() ) );
+			}
+			widthLog[g] = ExtentLog2( widths[g] );
+			heightLog[g] = ExtentLog2( heights[g] );
+			const size_t rowPitch = ( size_t( widths[g] ) * hlight::PagePixelBytes( formats[g] ) + 255 ) & ~size_t( 255 );
+			scratchBytes = std::max( scratchBytes, rowPitch * 128 + 512 );
+		}
+	if ( s.separateSunRoute )
+		Msg( "Highres lightmaps: compact color + sun atlas, %.2f MiB saved\n", atlasBytesSaved / 1048576.0 );
+	s.tiles.resize( s.mode->record->tileCount );
+	for ( uint32 t = 0; t < s.tiles.size(); ++t )
+	{
+		const auto &tile = s.mode->tiles[t];
+		auto &gpu = s.tiles[t];
+		const uint32 group = s.pageGroup[tile.page];
+		if ( group == kNoPage )
+			continue; // No published GPU face references this optional tile.
+		gpu.address = group | ( s.pageSlice[tile.page] << 2 ) | ( widthLog[group] << 16 ) | ( heightLog[group] << 20 );
+		gpu.origin = tile.x | ( tile.y << 16 );
+		gpu.extent = tile.width | ( tile.height << 16 );
+	}
+	if ( !Buffer( d3d, s.faces.size() * sizeof( s.faces[0] ), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, s.faceBuffer ) ||
+	    !Buffer( d3d, s.tiles.size() * sizeof( s.tiles[0] ), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, s.tileBuffer ) ||
+	    !Buffer( d3d, 256, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST, s.failureBuffer ) )
+	{
+		return "Highres lightmaps: metadata residency failed";
+	}
+	s.scratch.resize( scratchBytes );
+	s.status.gpuBytes = CommittedBytes( d3d, s.faceBuffer.Get() ) + CommittedBytes( d3d, s.tileBuffer.Get() ) + CommittedBytes( d3d, s.failureBuffer.Get() );
+	s.status.gpuBytes += CommittedBytes( d3d, s.zeroDynamic.resource.Get() );
+	for ( const auto &page : s.pages )
+		s.status.gpuBytes += CommittedBytes( d3d, page.ids.resource.Get() ) + CommittedBytes( d3d, page.dynamic.resource.Get() );
+	for ( const auto &group : s.groups )
+		s.status.gpuBytes += CommittedBytes( d3d, group.resource.Get() );
+	for ( const auto &group : s.sunGroups )
+		s.status.gpuBytes += CommittedBytes( d3d, group.resource.Get() );
+	for ( uint32 p = 0; p < s.pages.size(); ++p )
+	{
+		auto &page = s.pages[p];
+		TextureView( d3d, page.ids.resource.Get(), DXGI_FORMAT_R32_UINT, false, 1, Slot( d3d, page.descriptors.Get(), 0 ) );
+		BufferView( d3d, s.faceBuffer.Get(), uint32( s.faces.size() ), sizeof( HlightFaceGpuDX12 ), Slot( d3d, page.descriptors.Get(), 1 ) );
+		BufferView( d3d, s.tileBuffer.Get(), uint32( s.tiles.size() ), sizeof( HlightTileGpuDX12 ), Slot( d3d, page.descriptors.Get(), 2 ) );
+		TextureView( d3d, s.zeroDynamic.resource.Get(), DXGI_FORMAT_R32G32B32A32_FLOAT, false, 1, Slot( d3d, page.descriptors.Get(), 3 ) );
+		for ( uint32 g = 0; g < 4; ++g )
+			TextureView( d3d, s.groups[g].resource.Get(), formats[g], true, s.groups[g].layers, Slot( d3d, page.descriptors.Get(), 4 + g ) );
+		for ( uint32 g = 0; g < 4; ++g )
+			TextureView( d3d, s.sunGroups[g].resource.Get(), DXGI_FORMAT_R8_UNORM, true, s.sunGroups[g].layers, Slot( d3d, page.descriptors.Get(), 8 + g ) );
+	}
+	if ( !Heap( d3d, s.neutral.descriptors, HIGHRES_ATLAS_SRV_COUNT ) )
+	{
+		return "Highres lightmaps: neutral descriptor allocation failed";
+	}
+	s.neutral.ids.width = s.neutral.ids.height = 1;
+	TextureView( d3d, nullptr, DXGI_FORMAT_R32_UINT, false, 1, Slot( d3d, s.neutral.descriptors.Get(), 0 ) );
+	BufferView( d3d, nullptr, 1, sizeof( HlightFaceGpuDX12 ), Slot( d3d, s.neutral.descriptors.Get(), 1 ) );
+	BufferView( d3d, nullptr, 1, sizeof( HlightTileGpuDX12 ), Slot( d3d, s.neutral.descriptors.Get(), 2 ) );
+	TextureView( d3d, nullptr, DXGI_FORMAT_R32G32B32A32_FLOAT, false, 1, Slot( d3d, s.neutral.descriptors.Get(), 3 ) );
+	for ( uint32 g = 0; g < 4; ++g )
+		TextureView( d3d, nullptr, DXGI_FORMAT_R16G16B16A16_FLOAT, true, 1, Slot( d3d, s.neutral.descriptors.Get(), 4 + g ) );
+	for ( uint32 g = 0; g < 4; ++g )
+		TextureView( d3d, nullptr, DXGI_FORMAT_R8_UNORM, true, 1, Slot( d3d, s.neutral.descriptors.Get(), 8 + g ) );
+	// The immutable atlas is complete. Queue its fence-owned copies in
+	// the loading transaction, not behind the first receiver's draw.
+	if ( s.device->IsRecordingOwner() && s.device->CommandList() && !s.InitializeUploads() )
+	{
+		return "Highres lightmaps: native upload failed";
+	}
+	return nullptr;
+}
+
 void CHighresLightmapsDX12::OnNativeAtlas( std::shared_ptr<const HlightNativeAtlas> atlas )
 {
 	Impl &s = *m_Impl;
@@ -2409,11 +2752,6 @@ void CHighresLightmapsDX12::OnNativeAtlas( std::shared_ptr<const HlightNativeAtl
 		return;
 	try
 	{
-		if ( !atlas || atlas->domain != s.domain || !atlas->layoutGeneration || atlas->placements.size() != s.domain->faces.size() || atlas->models.size() != s.mode->record->modelCount )
-		{
-			s.Fail( "Highres lightmaps: incomplete finalized native atlas" );
-			return;
-		}
 		if ( s.device && s.device->CommandList() && !s.CopyFailure() )
 		{
 			s.Fail( "Highres lightmaps: atlas replacement validation retirement failed" );
@@ -2423,334 +2761,78 @@ void CHighresLightmapsDX12::OnNativeAtlas( std::shared_ptr<const HlightNativeAtl
 		s.ClearGpu();
 		s.atlas = std::move( atlas );
 		s.status.state = DX12_HIGHRES_PENDING;
-		ID3D12Device *device = s.device ? s.device->NativeDevice() : nullptr;
-		if ( !device || !s.api )
+		if ( const char *reason = s.BuildAtlas() )
 		{
-			s.Fail( "Highres lightmaps: DX12 device unavailable" );
+			s.Fail( reason );
 			return;
 		}
-		// Only the signed stock profile needs to bind a role to discover its handle.
-		IShaderUtil *stockUtil = !s.atlas->allocationGeneration && g_pShaderDeviceMgrDX12 ?
-		    g_pShaderDeviceMgrDX12->HostShaderUtil() :
-		    nullptr;
-		if ( !s.atlas->allocationGeneration && !stockUtil )
-		{
-			s.Fail( "Highres lightmaps: stock standard texture resolver unavailable" );
-			return;
-		}
-		const StandardTextureId_t specialRoles[] = { TEXTURE_LIGHTMAP_FULLBRIGHT, TEXTURE_LIGHTMAP_BUMPED_FULLBRIGHT };
-		for ( uint32 role = 0; role < 2; ++role )
-		{
-			ShaderAPITextureHandle_t handle = s.atlas->white[role];
-			if ( stockUtil )
-			{
-				const ShaderAPITextureHandle_t saved = s.api->m_BoundTextures[SHADER_SAMPLER15];
-				s.api->BindTexture( SHADER_SAMPLER15, INVALID_SHADERAPI_TEXTURE_HANDLE );
-				stockUtil->BindStandardTexture( SHADER_SAMPLER15, specialRoles[role] );
-				handle = s.api->m_BoundTextures[SHADER_SAMPLER15];
-				s.api->BindTexture( SHADER_SAMPLER15, saved );
-			}
-			const auto *texture = s.api->FindTexture( handle );
-			if ( !texture || !texture->resource || !texture->allocationSerial )
-			{
-				s.Fail( "Highres lightmaps: unresolved native fullbright role" );
-				return;
-			}
-			for ( const auto &page : s.atlas->pages )
-				if ( page.handle == handle )
-				{
-					s.Fail( "Highres lightmaps: native fullbright role aliases an atlas page" );
-					return;
-				}
-			s.specialPages[role] = { handle, texture->allocationSerial };
-		}
-		s.pages.resize( s.atlas->pages.size() );
-		size_t scratchBytes = 512;
-		if ( !MakeTexture( device, s.zeroDynamic, 1, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT ) )
-		{
-			s.Fail( "Highres lightmaps: zero companion residency failed" );
-			return;
-		}
-		for ( uint32 p = 0; p < s.pages.size(); ++p )
-		{
-			const auto &native = s.atlas->pages[p];
-			auto &page = s.pages[p];
-			auto *texture = s.api->FindTexture( native.handle );
-			if ( !texture || !texture->resource || !texture->allocationSerial || texture->width != int( native.width ) || texture->height != int( native.height ) || texture->depth != 1 || native.width > 16384 || native.height > 16384 || !native.width || !native.height )
-			{
-				s.Fail( "Highres lightmaps: stale native lightmap allocation" );
-				return;
-			}
-			for ( uint32 previous = 0; previous < p; ++previous )
-				if ( s.pages[previous].handle == native.handle )
-				{
-					s.Fail( "Highres lightmaps: duplicate native page handle" );
-					return;
-				}
-			// Owner lookup uses full native UV dimensions in cHlightRoute. Keep the R32 owner texture full-size;
-			// cropping it would let valid native coordinates read beyond the SRV and fail closed with sun=0.
-			const uint32 width = native.width, height = native.height;
-			page.handle = native.handle;
-			page.serial = texture->allocationSerial;
-			page.nativeWidth = native.width;
-			page.nativeHeight = native.height;
-			page.owners.assign( size_t( width ) * height, 0 );
-			if ( !MakeTexture( device, page.ids, width, height, 1, DXGI_FORMAT_R32_UINT ) || !Heap( device, page.descriptors, HIGHRES_ATLAS_SRV_COUNT ) )
-			{
-				s.Fail( "Highres lightmaps: native companion residency failed" );
-				return;
-			}
-			scratchBytes = std::max( scratchBytes, size_t( width ) * 16 * 128 + 512 );
-		}
-		s.faces.resize( s.domain->faces.size() );
-		// Validate full padded bumped allocations, not merely the owner/base rectangle.
-		std::vector<std::vector<uint8>> occupied( s.pages.size() );
-		for ( uint32 p = 0; p < s.pages.size(); ++p )
-			occupied[p].assign( s.pages[p].owners.size(), 0 );
-		for ( uint32 f = 0; f < s.faces.size(); ++f )
-		{
-			const auto &face = s.mode->faces[f];
-			const auto &native = s.domain->faces[f];
-			const auto &place = s.atlas->placements[f];
-			auto &gpu = s.faces[f];
-			const auto &model = s.mode->models[face.modelIndex];
-			const auto &range = s.atlas->models[face.modelIndex];
-			if ( range.firstFace != model.firstFace || range.faceCount != model.faceCount )
-			{
-				s.Fail( "Highres lightmaps: model face-range mismatch" );
-				return;
-			}
-			gpu.owner[0] = place.origin[0] | ( place.origin[1] << 16 );
-			gpu.owner[1] = ( native.extents[0] & 0xffffu ) | ( ( native.extents[1] & 0xffffu ) << 16 );
-			gpu.owner[2] = face.flags;
-			gpu.owner[3] = model.flags;
-			if ( !memcmp( model.bakedModelToWorld, kIdentityModel, sizeof( kIdentityModel ) ) )
-				gpu.owner[2] |= kGpuBakedIdentity;
-			gpu.styles = face.styles[0] | ( face.styles[1] << 8 ) | ( face.styles[2] << 16 ) | ( face.styles[3] << 24 );
-			memcpy( gpu.tiles, face.tiles, sizeof( gpu.tiles ) );
-			memcpy( gpu.bakedModelToWorld, model.bakedModelToWorld, sizeof( gpu.bakedModelToWorld ) );
-			if ( place.page < 0 )
-			{
-				if ( place.planeCount )
-				{
-					s.Fail( "Highres lightmaps: native special page has an allocation" );
-					return;
-				}
-				continue;
-			}
-			const bool baked = ( face.flags & hlight::kFaceHasLighting ) != 0;
-			if ( uint32( place.page ) >= s.pages.size() || ( place.planeCount != 1 && place.planeCount != 4 ) )
-			{
-				s.Fail( "Highres lightmaps: invalid native face placement" );
-				return;
-			}
-			if ( !baked && native.styles[0] != 255 )
-			{
-				s.Disable( "Highres lightmaps: native lit face has no baked lightmap" );
-				return;
-			}
-			if ( baked && ( place.planeCount == 1 || !( face.flags & hlight::kFaceBumped ) ) )
-			{
-				// Flat native allocations use the base plane. For legacy assets with no baked
-				// directional tiles, a bumped allocation uses the same base irradiance in
-				// every direction. Sun and selected-light visibility always use their own data.
-				for ( uint32 style = 0; style < face.styleCount; ++style )
-					for ( uint32 plane = 1; plane < hlight::kPlaneSlots; ++plane )
-						gpu.tiles[style * hlight::kPlaneSlots + plane] = gpu.tiles[style * hlight::kPlaneSlots];
-			}
-			auto &page = s.pages[place.page];
-			// The engine packs the planes edge to edge with no border: the base plane is the face's owner.
-			const uint32 w = native.extents[0] + 1, h = native.extents[1] + 1, x = place.origin[0], y = place.origin[1];
-			if ( uint64( x ) + uint64( w ) * place.planeCount > page.ids.width || uint64( y ) + h > page.ids.height )
-			{
-				s.Fail( "Highres lightmaps: native allocation out of bounds" );
-				return;
-			}
-			for ( uint32 row = y; row < y + h; ++row )
-				for ( uint32 column = x; column < x + w * place.planeCount; ++column )
-				{
-					const size_t cell = size_t( row ) * page.ids.width + column;
-					if ( occupied[place.page][cell] )
-					{
-						s.Fail( "Highres lightmaps: overlapping native allocations" );
-						return;
-					}
-					occupied[place.page][cell] = 1;
-					if ( column < x + w )
-						page.owners[cell] = f + 1;
-				}
-			if ( baked && !s.dynamics[f].rgb.empty() )
-			{
-				s.dynamics[f].nextDirty = page.dirtyHead;
-				s.dynamics[f].queued = true;
-				page.dirtyHead = f; // Restore retains captured nonzero contributions and their subsequent whole-face zero.
-			}
-		}
-		uint32 counts[4] = {}, widths[4] = {}, heights[4] = {}, kinds = 0;
-		auto &formats = s.groupFormats;
-		std::fill( std::begin( formats ), std::end( formats ), DXGI_FORMAT_R16G16B16A16_FLOAT );
-		std::vector<std::array<uint32, 2>> hdrUsed( s.mode->record->pageCount, { { 0, 0 } } );
-		s.pageGroup.assign( s.mode->record->pageCount, kNoPage );
-		s.pageSlice.resize( s.mode->record->pageCount );
-		for ( uint32 t = 0; t < s.mode->record->tileCount; ++t )
-		{
-			const auto &tile = s.mode->tiles[t];
-			auto &used = hdrUsed[tile.page];
-			// The compact shelf is only needed where the runtime material actually asks for directions.
-			if ( s.mode->pages[tile.page].format == hlight::kR11G11B10Float &&
-			    s.atlas->placements[tile.faceOrdinal].planeCount != 4 )
-				continue;
-			used[0] = std::max( used[0], tile.x + tile.width + 1 );
-			used[1] = std::max( used[1], tile.y + tile.height + 1 );
-		}
-		// v7 pages share one side and at most two formats, so the (format, extent) groups are at most two.
-		for ( uint32 p = 0; p < s.mode->record->pageCount; ++p )
-		{
-			auto &used = hdrUsed[p];
-			if ( !used[0] )
-				continue;
-			used[0] = PowerOfTwoExtent( used[0] );
-			used[1] = PowerOfTwoExtent( used[1] );
-			const DXGI_FORMAT format = DXGI_FORMAT( s.mode->pages[p].format );
-			uint32 group = 0;
-			while ( group < kinds && ( formats[group] != format || widths[group] != used[0] || heights[group] != used[1] ) )
-				++group;
-			if ( group == kinds )
-			{
-				if ( kinds == 4 )
-				{
-					s.Fail( "Highres lightmaps: invalid atlas page group" );
-					return;
-				}
-				formats[group] = format;
-				widths[group] = used[0];
-				heights[group] = used[1];
-				++kinds;
-			}
-			s.pageGroup[p] = group;
-			s.pageSlice[p] = counts[group]++;
-			if ( counts[group] > D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION )
-			{
-				s.Fail( "Highres lightmaps: invalid atlas page group" );
-				return;
-			}
-		}
-		const bool compactAtlas = s.device->PerformanceTier() == SHADERAPIDX12_ADAPTER_TIER_LOW &&
-		    !CommandLine()->FindParm( "-dx12novramfit" ) && !CommandLine()->FindParm( "-dx12vramfullatlas" ) &&
-		    SupportsAtlasSampling( device, DXGI_FORMAT_R11G11B10_FLOAT ) &&
-		    SupportsAtlasSampling( device, DXGI_FORMAT_R8_UNORM );
-		int64 atlasBytesSaved = 0;
-		uint32 widthLog[4] = {}, heightLog[4] = {};
-		for ( uint32 g = 0; g < 4; ++g )
-			if ( counts[g] )
-			{
-				if ( compactAtlas && formats[g] == DXGI_FORMAT_R16G16B16A16_FLOAT )
-				{
-					if ( !MakeTexture( device, s.sunGroups[g], widths[g], heights[g], counts[g], DXGI_FORMAT_R8_UNORM ) )
-					{
-						s.Fail( "Highres lightmaps: sun atlas residency failed" );
-						return;
-					}
-					formats[g] = DXGI_FORMAT_R11G11B10_FLOAT;
-					s.separateSunRoute |= 16u << g;
-				}
-				if ( !MakeTexture( device, s.groups[g], widths[g], heights[g], counts[g], formats[g] ) )
-				{
-					s.Fail( "Highres lightmaps: HDR atlas residency failed" );
-					return;
-				}
-				if ( s.sunGroups[g].resource )
-				{
-					D3D12_RESOURCE_DESC original = s.groups[g].resource->GetDesc();
-					original.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-					atlasBytesSaved += int64( device->GetResourceAllocationInfo( 0, 1, &original ).SizeInBytes );
-					atlasBytesSaved -= int64( CommittedBytes( device, s.groups[g].resource.Get() ) + CommittedBytes( device, s.sunGroups[g].resource.Get() ) );
-				}
-				widthLog[g] = ExtentLog2( widths[g] );
-				heightLog[g] = ExtentLog2( heights[g] );
-				const size_t rowPitch = ( size_t( widths[g] ) * hlight::PagePixelBytes( formats[g] ) + 255 ) & ~size_t( 255 );
-				scratchBytes = std::max( scratchBytes, rowPitch * 128 + 512 );
-			}
-		if ( s.separateSunRoute )
-			Msg( "Highres lightmaps: compact color + sun atlas, %.2f MiB saved\n", atlasBytesSaved / 1048576.0 );
-		s.tiles.resize( s.mode->record->tileCount );
-		for ( uint32 t = 0; t < s.tiles.size(); ++t )
-		{
-			const auto &tile = s.mode->tiles[t];
-			auto &gpu = s.tiles[t];
-			const uint32 group = s.pageGroup[tile.page];
-			if ( group == kNoPage )
-				continue; // No published GPU face references this optional tile.
-			gpu.address = group | ( s.pageSlice[tile.page] << 2 ) | ( widthLog[group] << 16 ) | ( heightLog[group] << 20 );
-			gpu.origin = tile.x | ( tile.y << 16 );
-			gpu.extent = tile.width | ( tile.height << 16 );
-		}
-		if ( !Buffer( device, s.faces.size() * sizeof( s.faces[0] ), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, s.faceBuffer ) ||
-		    !Buffer( device, s.tiles.size() * sizeof( s.tiles[0] ), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, s.tileBuffer ) ||
-		    !Buffer( device, 256, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST, s.failureBuffer ) )
-		{
-			s.Fail( "Highres lightmaps: metadata residency failed" );
-			return;
-		}
-		s.scratch.resize( scratchBytes );
-		s.status.gpuBytes = CommittedBytes( device, s.faceBuffer.Get() ) + CommittedBytes( device, s.tileBuffer.Get() ) + CommittedBytes( device, s.failureBuffer.Get() );
-		s.status.gpuBytes += CommittedBytes( device, s.zeroDynamic.resource.Get() );
-		for ( const auto &page : s.pages )
-			s.status.gpuBytes += CommittedBytes( device, page.ids.resource.Get() ) + CommittedBytes( device, page.dynamic.resource.Get() );
-		for ( const auto &group : s.groups )
-			s.status.gpuBytes += CommittedBytes( device, group.resource.Get() );
-		for ( const auto &group : s.sunGroups )
-			s.status.gpuBytes += CommittedBytes( device, group.resource.Get() );
-		for ( uint32 p = 0; p < s.pages.size(); ++p )
-		{
-			auto &page = s.pages[p];
-			TextureView( device, page.ids.resource.Get(), DXGI_FORMAT_R32_UINT, false, 1, Slot( device, page.descriptors.Get(), 0 ) );
-			BufferView( device, s.faceBuffer.Get(), uint32( s.faces.size() ), sizeof( HlightFaceGpuDX12 ), Slot( device, page.descriptors.Get(), 1 ) );
-			BufferView( device, s.tileBuffer.Get(), uint32( s.tiles.size() ), sizeof( HlightTileGpuDX12 ), Slot( device, page.descriptors.Get(), 2 ) );
-			TextureView( device, s.zeroDynamic.resource.Get(), DXGI_FORMAT_R32G32B32A32_FLOAT, false, 1, Slot( device, page.descriptors.Get(), 3 ) );
-			for ( uint32 g = 0; g < 4; ++g )
-				TextureView( device, s.groups[g].resource.Get(), formats[g], true, s.groups[g].layers, Slot( device, page.descriptors.Get(), 4 + g ) );
-			for ( uint32 g = 0; g < 4; ++g )
-				TextureView( device, s.sunGroups[g].resource.Get(), DXGI_FORMAT_R8_UNORM, true, s.sunGroups[g].layers, Slot( device, page.descriptors.Get(), 8 + g ) );
-		}
-		if ( !Heap( device, s.neutral.descriptors, HIGHRES_ATLAS_SRV_COUNT ) )
-		{
-			s.Fail( "Highres lightmaps: neutral descriptor allocation failed" );
-			return;
-		}
-		s.neutral.ids.width = s.neutral.ids.height = 1;
-		TextureView( device, nullptr, DXGI_FORMAT_R32_UINT, false, 1, Slot( device, s.neutral.descriptors.Get(), 0 ) );
-		BufferView( device, nullptr, 1, sizeof( HlightFaceGpuDX12 ), Slot( device, s.neutral.descriptors.Get(), 1 ) );
-		BufferView( device, nullptr, 1, sizeof( HlightTileGpuDX12 ), Slot( device, s.neutral.descriptors.Get(), 2 ) );
-		TextureView( device, nullptr, DXGI_FORMAT_R32G32B32A32_FLOAT, false, 1, Slot( device, s.neutral.descriptors.Get(), 3 ) );
-		for ( uint32 g = 0; g < 4; ++g )
-			TextureView( device, nullptr, DXGI_FORMAT_R16G16B16A16_FLOAT, true, 1, Slot( device, s.neutral.descriptors.Get(), 4 + g ) );
-		for ( uint32 g = 0; g < 4; ++g )
-			TextureView( device, nullptr, DXGI_FORMAT_R8_UNORM, true, 1, Slot( device, s.neutral.descriptors.Get(), 8 + g ) );
-		// The immutable atlas is complete. Queue its fence-owned copies in
-		// the loading transaction, not behind the first receiver's draw.
-		if ( s.device->IsRecordingOwner() && s.device->CommandList() && !s.InitializeUploads() )
-		{
-			s.Fail( "Highres lightmaps: native upload failed" );
-			return;
-		}
-		// Publish only after every validation/allocation/descriptor succeeds.
-		for ( uint32 p = 0; p < s.pages.size(); ++p )
-		{
-			auto *texture = s.api->FindTexture( s.pages[p].handle );
-			texture->highresPage = p;
-			texture->highresLayoutGeneration = s.atlas->layoutGeneration;
-		}
-		s.status.layoutGeneration = s.atlas->layoutGeneration;
-		s.status.pageCount = uint32( s.pages.size() );
-		s.status.state = DX12_HIGHRES_READY;
+		s.PublishAtlas();
 		COM_TimestampedLog( "Highres lightmaps: native atlas - end" );
 	}
 	catch ( const std::bad_alloc & )
 	{
-		s.ClearGpu();
 		s.Fail( "Highres lightmaps: insufficient atlas CPU memory" );
 	}
+}
+
+bool CHighresLightmapsDX12::ReloadLighting( std::shared_ptr<const HlightNativeAtlas> atlas,
+    HlightSidecarPatch &patch, char *error, int errorBytes )
+{
+	Impl &s = *m_Impl;
+	HighresStateLock lock( s.mutex );
+	const auto fail = [&]( const char *reason )
+	{
+		if ( error && errorBytes > 0 )
+			V_strncpy( error, reason, errorBytes );
+		return false;
+	};
+	if ( !atlas || atlas->domain != s.domain || !s.device || !s.api || !s.views.empty() )
+		return fail( "Highres lightmaps: preview reload requires a live map between render views" );
+	IFileSystem *fs = g_pShaderDeviceMgrDX12 ? g_pShaderDeviceMgrDX12->HostFileSystem() : nullptr;
+	char path[260];
+	bool preview = false;
+	if ( !LightPath( fs, s.domain->mapName, path, &preview ) || !preview || !LightExists( fs, path ) )
+		return fail( "Highres lightmaps: cannot resolve the current map's editor preview .light" );
+
+	// Keep CPU light styles/dynamics and all live GPU bindings untouched until the new metadata and allocations pass.
+	auto candidate = std::make_unique<Impl>();
+	candidate->device = s.device;
+	candidate->api = s.api;
+	candidate->domain = s.domain;
+	candidate->atlas = std::move( atlas );
+	candidate->status.nativeMapGeneration = s.domain->mapGeneration;
+	candidate->liveCubemaps = s.liveCubemaps;
+	candidate->ldrStandIns = s.ldrStandIns;
+	if ( !candidate->LoadAssets( fs, path, nullptr, nullptr, &patch ) )
+		return fail( candidate->error );
+	if ( !s.device->Lighting().ValidateEnhancedShaders( error, errorBytes ) )
+		return false;
+	if ( s.dynamics.empty() )
+		candidate->dynamics.resize( s.domain->faces.size() );
+	if ( const char *reason = candidate->BuildAtlas() )
+		return fail( reason );
+
+	// Recorded copies and draws retain their resources through the submission fence, including failed candidate copies.
+	// Only the live map's CPU ownership and native page associations change here.
+	s.ClearGpu();
+	s.ClearProbes( true ); // Keep the unchanged debug root and pipeline alive across in-flight frames.
+	static_cast<HlightAtlasResources &>( s ) = std::move( static_cast<HlightAtlasResources &>( *candidate ) );
+	s.assets = std::move( candidate->assets );
+	s.atlas = std::move( candidate->atlas );
+	s.file = candidate->file;
+	s.mode = &s.file.mode[0];
+	s.status = candidate->status;
+	s.enhancedRequired = true;
+	s.error[0] = 0;
+	if ( s.dynamics.empty() )
+		s.dynamics = std::move( candidate->dynamics );
+	s.SelectProbes(); // Same first-consumer residency and streaming policy as an initially loaded .hprobe.
+	s.PublishAtlas();
+	s.receiverSnapshots = true; // The client re-snapshots first adoption before drawing resumes.
+	s.device->Lighting().AdoptHighresMap( s.domain->mapGeneration );
+	if ( error && errorBytes > 0 )
+		error[0] = 0;
+	return true;
 }
 
 void CHighresLightmapsDX12::OnNativeDynamic( uint64 generation, uint32 face, uint32 mask, uint32 width, uint32 height, const float *const rgb[4] )
@@ -2837,6 +2919,8 @@ void CHighresLightmapsDX12::OnNativeRetire( uint64 generation )
 	HighresStateLock lock( s.mutex );
 	if ( !s.domain || generation != s.domain->mapGeneration )
 		return;
+	s.JoinPrefetch();
+	s.prefetched.reset();
 	if ( s.api )
 		s.api->ReleaseLevelShaderPins();
 	if ( s.device && s.device->CommandList() && !s.CopyFailure() )
@@ -2850,7 +2934,6 @@ void CHighresLightmapsDX12::OnNativeRetire( uint64 generation )
 	s.file = {};
 	s.status = {};
 	s.error[0] = 0;
-	s.mapPath[0] = 0;
 	s.enhancedRequired = false;
 	s.views.clear();
 }
@@ -2914,13 +2997,16 @@ bool CHighresLightmapsDX12::RequireMap( const char *map, DX12HighresMapStatus &o
 {
 	Impl &s = *m_Impl;
 	HighresStateLock lock( s.mutex );
+	IFileSystem *fs = g_pShaderDeviceMgrDX12 ? g_pShaderDeviceMgrDX12->HostFileSystem() : nullptr;
 	char path[260];
-	if ( !LightPath( map, path ) )
+	char requested[260], loaded[260];
+	const bool sameMap = s.domain && hlight::SidecarPath( map, requested, sizeof( requested ) ) &&
+	    hlight::SidecarPath( s.domain->mapName, loaded, sizeof( loaded ) ) && !V_stricmp( requested, loaded );
+	if ( !LightPath( fs, map, path ) )
 		s.Fail( "Highres lightmaps: invalid requested map name" );
-	else if ( !s.domain || V_stricmp( path, s.mapPath ) )
+	else if ( !sameMap )
 	{
 		// Inspect only admission metadata. Never synthesize a domain or attach late.
-		IFileSystem *fs = g_pShaderDeviceMgrDX12 ? g_pShaderDeviceMgrDX12->HostFileSystem() : nullptr;
 		if ( LightExists( fs, path ) )
 		{
 			s.enhancedRequired = true;
@@ -2942,7 +3028,7 @@ bool CHighresLightmapsDX12::RequireMap( const char *map, DX12HighresMapStatus &o
 	}
 	GetStatus( out, error, bytes );
 	return out.state == DX12_HIGHRES_ORDINARY || out.state == DX12_HIGHRES_READY ||
-	    ( out.state == DX12_HIGHRES_PENDING && s.mode && s.domain && !V_stricmp( path, s.mapPath ) );
+	    ( out.state == DX12_HIGHRES_PENDING && s.mode && sameMap );
 }
 
 void CHighresLightmapsDX12::BeginClientLevelShutdown()

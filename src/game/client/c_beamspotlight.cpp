@@ -9,6 +9,7 @@
 #include "iefx.h"
 
 #include "beam_shared.h"
+#include "deferred/light_editor.h"
 #include "shadowmaps_dx12.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -56,6 +57,7 @@ public:
 	void ClientThink( void );
 	void OnDataChanged( DataUpdateType_t updateType );
 	void Release( void );
+	bool IsEditorDisabled() const;
 
 private:
 
@@ -70,6 +72,7 @@ private:
 
 	int		m_nHaloIndex;
 	int		m_nRotationAxis;
+	int		m_nSpotlightHammerId = 0;
 	float	m_flRotationSpeed;
 	
 
@@ -84,6 +87,10 @@ private:
 	Vector	m_vSpotlightTargetPos;
 	Vector	m_vSpotlightCurrentPos;
 	QAngle	m_vSpotlightAngles;
+
+	bool m_bHasAuthoredPose = false;
+	Vector m_AuthoredOrigin;
+	Vector m_AuthoredAxis;
 
 	CHandle<C_Beam>	m_hSpotlight;
 	
@@ -109,6 +116,7 @@ IMPLEMENT_CLIENTCLASS_DT( C_BeamSpotLight, DT_BeamSpotlight, CBeamSpotlight )
 	RecvPropFloat( RECVINFO(m_flHDRColorScale) ),
 	RecvPropInt(   RECVINFO(m_nRotationAxis) ),
 	RecvPropFloat( RECVINFO(m_flRotationSpeed) ),
+	RecvPropInt( RECVINFO( m_nSpotlightHammerId ) ),
 END_RECV_TABLE()
 
 //-----------------------------------------------------------------------------
@@ -139,6 +147,14 @@ bool C_BeamSpotLight::ShouldDraw()
 //-----------------------------------------------------------------------------
 void C_BeamSpotLight::ClientThink( void )
 {
+	if ( !m_bHasAuthoredPose )
+	{
+		// The child endpoints contain the animated rotation, not this map entity's authored direction.
+		m_AuthoredOrigin = GetAbsOrigin();
+		AngleVectors( GetAbsAngles(), &m_AuthoredAxis );
+		m_bHasAuthoredPose = true;
+	}
+
  	float dt = gpGlobals->curtime - m_lastTime;
  	if ( !m_lastTime )
  	{
@@ -228,6 +244,17 @@ void C_BeamSpotLight::Release()
 	BaseClass::Release();
 }
 
+bool C_BeamSpotLight::IsEditorDisabled() const
+{
+	return LightEditor::BeamDisabled( "beam_spotlight", m_nSpotlightHammerId, m_AuthoredOrigin, m_AuthoredAxis );
+}
+
+bool ShadowMapsDX12_BeamSpotlightDisabled( C_Beam *beam )
+{
+	const auto *source = static_cast<const C_BeamSpotLight *>( beam->GetSpotlightSource() );
+	return source && source->IsEditorDisabled();
+}
+
 //------------------------------------------------------------------------------
 void C_BeamSpotLight::SpotlightCreate(void)
 {
@@ -263,6 +290,7 @@ void C_BeamSpotLight::SpotlightCreate(void)
 	m_hSpotlight->SetGPULevels( GetMinGPULevel(), GetMaxGPULevel() );
 
 	m_hSpotlight->PointsInit( GetAbsOrigin(), m_vSpotlightTargetPos );
+	m_hSpotlight->SetSpotlightSource( this );
 
 	// Client-only beams never reach the networked beam registration in C_Beam::OnDataChanged.
 	ShadowMapsDX12_UpdateSpotlightBeam( m_hSpotlight.Get(), hspot::kBeamSpotlight );
@@ -353,6 +381,17 @@ void C_BeamSpotLight::ComputeRenderInfo()
 
 	if ( m_bHasDynamicLight )
 	{
+		if ( LightEditor::HasDisabledBeams() && IsEditorDisabled() )
+		{
+			if ( m_pDynamicLight && m_pDynamicLight->key == index )
+			{
+				m_pDynamicLight->die = -1.0f;
+				m_pDynamicLight->radius = 0.0f;
+			}
+			m_pDynamicLight = NULL;
+			return;
+		}
+
 		// <<TODO>> - magic number 1.8 depends on sprite size
 		m_flLightScale = 1.8*flNewWidth;
 

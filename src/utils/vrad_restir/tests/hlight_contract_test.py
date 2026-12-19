@@ -11,12 +11,14 @@ macro texture or entity _minlight.
 """
 from __future__ import annotations
 import argparse
+import io
 import json
 import math
 import re
 from pathlib import Path
 import struct
 import sys
+import zipfile
 from shadowmap_contract_test import BSP as LegacyBSP, require, unpack, crc, worldlight_record
 
 GEOMETRY = (1, 2, 3, 6, 12, 13, 14, 26, 33, 43, 44, 48)
@@ -170,12 +172,14 @@ def manifest(light, bsp):
         record.update(source=source, shadow_radius=radius, fade_start=start, fade_end=end, cap=cap, cull=cull,
                       shadowed=bool(flags & CASTS_SHADOWS))
         runtime.append(record)
-    # Every point and spot worldlight leaves the engine's lump, baked ones included; at most the runtime sun joins them.
+    # Every point and spot worldlight leaves the lump. With a snapshot, stale authored directional lights
+    # can also be replaced by their edited baked forms instead of joining the runtime manifest.
     locals_removed = [i for i, w in enumerate(worldlights) if w['type'] in (1, 2)]
     others = sorted(set(removed) - set(locals_removed))
     require(set(locals_removed) <= set(removed), 'a point or spot worldlight stays in the engine lump')
-    require(len(others) <= (sun >= 0) and all(worldlights[i]['type'] == 3 for i in others),
-            'removed worldlight is neither a point/spot light nor the runtime sun')
+    require(all(worldlights[i]['type'] == 3 for i in others), 'removed non-light worldlight')
+    if path[:-7].lower() + '.ledit' not in light.pak:
+        require(len(others) <= (sun >= 0), 'more than the runtime sun was removed without light edits')
     mode = dict(face=f, lighting=lighting, lighting_bytes=count, face_crc=face_crc, lighting_crc=lighting_crc,
                 sun=sun, lights=lights, asset=asset, removed=removed, preview=bool(reserved & PREVIEW), runtime=runtime,
                 shadowed=sum(r['shadowed'] for r in runtime), baked_locals=len(locals_removed)-(lights-(sun >= 0)))
@@ -384,6 +388,9 @@ def main():
     parser.add_argument('--require-sun', action='store_true')
     parser.add_argument('--require-unshadowed', action='store_true', help='require a `_shadowmap 2` runtime light')
     parser.add_argument('--require-preview', action='store_true', help='require the -restir_preview manifest bit')
+    parser.add_argument('--overrides', type=Path, help='require this exact override snapshot as stored .ledit text')
+    parser.add_argument('--exclude-manifest-source', type=int, action='append', default=[],
+                        help='require this BSP entity ID (e.g. a cookie projector) to be absent from the manifest')
     args = parser.parse_args()
     try:
         require(not (args.control_diagnostics or args.raw_radiance) or args.diagnostics, 'diagnostic checks need --diagnostics')
@@ -392,6 +399,15 @@ def main():
         if args.before:
             require(bsp.raw == BSP(args.before).raw, 'the bake modified the map BSP')
         path, mm = manifest(light, bsp)
+        if args.overrides:
+            with zipfile.ZipFile(io.BytesIO(light.lumps[40])) as pak:
+                member = pak.getinfo(path[:-7] + '.ledit')
+                require(member.compress_type == zipfile.ZIP_STORED, '.ledit is not a stored ZIP member')
+                require(pak.read(member) == args.overrides.read_bytes(), '.ledit differs from the bake input')
+        if args.exclude_manifest_source:
+            sources = {r['source'] for r in mm['runtime']}
+            for source in args.exclude_manifest_source:
+                require(source not in sources, f'BSP entity {source} unexpectedly appears in the manifest')
         data, density, mode = asset(light, bsp, path, mm, args.density)
         if args.require_displacement:
             require(any(f[9] and f[8] & 2 for f in mode['faces']), 'forward displacement sampling was not exercised')

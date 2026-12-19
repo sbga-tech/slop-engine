@@ -7,6 +7,7 @@
 
 #include "quakedef.h"
 #include "lightcache.h"
+#include "hlight_engine.h"
 #include "cmodel_engine.h"
 #include "istudiorender.h"
 #include "studio_internal.h"
@@ -2134,7 +2135,8 @@ static void BuildStaticLightingCacheLightStyleInfo( PropLightcache_t* pcache, co
 {
 	const byte *pVis = NULL;
 	Assert( pcache->m_LightStyleWorldLights.Count() == 0 );
-	pcache->m_LightingFlags &= ~( HACKLIGHTCACHEFLAGS_HASSWITCHABLELIGHTSTYLE | HACKLIGHTCACHEFLAGS_HASSWITCHABLELIGHTSTYLE );
+	pcache->m_LightingFlags &= ~( HACKLIGHTCACHEFLAGS_HASSWITCHABLELIGHTSTYLE |
+	    HACKLIGHTCACHEFLAGS_HASNONSWITCHABLELIGHTSTYLE );
 	// clear lightstyles
 	memset( pcache->m_pLightstyles, 0, MAX_LIGHTSTYLE_BYTES );
 	for ( short i = 0; i < host_state.worldbrush->numworldlights; ++i)
@@ -2323,6 +2325,18 @@ void InvalidateStaticLightingCache(void)
 		
 		LightcacheGetStatic( ( LightCacheHandle_t )pCur, NULL, LIGHTCACHEFLAGS_STATIC );
 	}
+}
+
+void hlight_engine::InvalidateWorldLightCaches()
+{
+	// Props retain their cache handles and cubemaps; only the worldlight indices and sampled lighting change.
+	for ( PropLightcache_t *pCache = s_pAllStaticProps; pCache; pCache = pCache->m_pNextPropLightcache )
+	{
+		pCache->m_LightStyleWorldLights.RemoveAll();
+		pCache->m_SwitchableLightFrame = -1;
+		BuildStaticLightingCacheLightStyleInfo( pCache, pCache->mins, pCache->maxs );
+	}
+	R_StudioInitLightingCache();
 }
 
 //-----------------------------------------------------------------------------

@@ -40,6 +40,7 @@ void ScreenSpaceDX12_DrawDeferredLighting( IMatRenderContext *context );
 void ScreenSpaceDX12_BeginVolumetrics( const CViewSetup &view );
 void ScreenSpaceDX12_DrawVolumetrics( IMatRenderContext *context );
 void ScreenSpaceDX12_EndVolumetrics();
+void ScreenSpaceDX12_InvalidateVolumetricHistory();
 const DX12VolumetricSettings *ScreenSpaceDX12_GetVolumetricSettings();
 
 #endif // SCREENSPACE_DX12_H

@@ -4,7 +4,7 @@
 // fetch also yields the baked-light highlight (PBR_BakedHighlight): one merged lobe from the dominant plane direction.
 //
 // Compiled three ways from this source, like every lightmap consumer:
-//   pbr_world_ps51          native lightmap, no selected direct (maps without an enhanced bake);
+//   pbr_world_ps51          native lightmap; editor preview still takes dynamic direct lighting on ordinary maps;
 //   pbr_world_highres_ps51  PBR_WORLD_HIGHRES: on enhanced maps the backend swaps the ordinary logical for this
 //                           twin (this file's HIGHLIGHT_SAMPLERS role + the *_highres_* name). The highres atlas
 //                           replaces the native RGB of owned faces (HighresLightmap_NativeScalePlane).
@@ -276,13 +276,14 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	// A plane with weight exactly zero contributes exactly zero (its RGB is finite), so its fetch is skipped;
 	// the remaining fetches stay independent and the weighted sum retains the stored plane order. The deferred writer
 	// also keeps the three plane irradiances: the baked-light highlight sums them per direction (PBR_BakedHighlight).
+	const bool editorPreview = ShadowMap_EditorPreview();
 	float3 lightmap = float3( 0.0, 0.0, 0.0 );
 	float2 lightmapUV = i.lightmapUV.xy;
 	float2 planeStep = i.lightmapUV.zw;
 #if defined( PBR_DEFERRED ) && !defined( PBR_LEAN )
 	float3 plane0 = 0.0, plane1 = 0.0, plane2 = 0.0;
 #endif
-	if ( hasBump && !flatDiffuse )
+	[branch] if ( !editorPreview && hasBump && !flatDiffuse )
 	{
 #if PBR_WORLD_HIGHRES
 		// Derivatives precede the owner-dependent branch. Highres RGB replaces the native samples completely;
@@ -321,7 +322,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #endif
 #endif
 	}
-	else
+	else if ( !editorPreview )
 		lightmap = LIGHTMAP_PLANE( 0, lightmapUV );
 	if ( g_Flags0.y == 2.0 )
 		lightmap *= g_L4D2Controls.z;
@@ -433,13 +434,13 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	// The sun's normal-map self shadow is the only light term the writer evaluates; the deferred pass shades the light.
 #if PBR_WORLD_HIGHRES
 	float sunNms = PBR_SunNMSVisibility( BumpTexture, BumpSampler, nmsInput, s.N, receiver.vertexNormalWS,
-		receiver.bakedSunDilated, s.angular != 0 || s.back != 0.0, -cSunTravel.xyz );
+		editorPreview ? 1.0 : receiver.bakedSunDilated, s.angular != 0 || s.back != 0.0, -cSunTravel.xyz );
 #else
 	float sunNms = 1.0;
 #endif
 #endif
 	// Environment: the forward variant adds the response to the scene; the writer exports the radiance and the mask.
-	const bool hasEnvmap = PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL && g_Flags1.x == 1.0;
+	const bool hasEnvmap = !editorPreview && PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL && g_Flags1.x == 1.0;
 	const bool ssrOnly = PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL && g_Flags1.x == 2.0;
 	// Legacy-replacement gloss masks replace the envmap mask with white, in the response as in the radiance.
 	const float3 responseMask = glossFromMask ? float3( 1.0, 1.0, 1.0 ) : envMask;
@@ -458,7 +459,8 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #endif
 #if PBR_WORLD_HIGHRES
 	float sunNms = PBR_SunNMSVisibility( BumpTexture, BumpSampler, nmsInput, s.N, i.worldNormal,
-		hlr.valid != 0 ? hlr.sunDilated : 0.0, s.angular != 0 || s.back != 0.0, -cSunTravel.xyz );
+		editorPreview ? 1.0 : ( hlr.valid != 0 ? hlr.sunDilated : 0.0 ),
+		s.angular != 0 || s.back != 0.0, -cSunTravel.xyz );
 #else
 	float sunNms = 1.0;
 #endif
@@ -506,7 +508,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	loop.tile = uint2( max( ( i.svPos.xy - cShadowViewport.xy ) * ( 1.0 / PBR_LIGHT_TILE_PIXELS ), 0.0 ) );
 	loop.sampling = 0u;
 #if PBR_WORLD_HIGHRES
-	[branch] if ( hlr.valid == 0 )
+	[branch] if ( !editorPreview && hlr.valid == 0 )
 	{
 		// Unknown/neutral owner: no selected direct light; the environment and projected lights still apply.
 		loop.shadow.bakedSunVisibility = 0.0;

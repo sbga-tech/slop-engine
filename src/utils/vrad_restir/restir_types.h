@@ -86,8 +86,8 @@ inline void ReSTIR_WorldLightToDisk( ShadowMapWorldLight_t &out, const dworldlig
 // Light flags (ReSTIRGpuLight::lightFlags)
 #define RESTIR_LIGHT_MATERIAL        0x1  // emit_surface built from an emissive material (UnlitGeneric / $selfillum):
                                           // style 0, not exported to LUMP_WORLDLIGHTS, folded into leaf ambient cubes
-#define RESTIR_LIGHT_RUNTIME_DIRECT  0x2  // runtime light (options.shadowMaps + entity _shadowmap, L4D2_LIGHTING_REDESIGN.md 4.1):
-                                          // carried in the 'rshd' manifest. The sun's direct term is left out of receiver RGB; a
+#define RESTIR_LIGHT_RUNTIME_DIRECT  0x2  // Direct light has a runtime receiver term, provided by the manifest or a cookie
+                                          // projector. The sun's direct term is left out of receiver RGB; a
                                           // point/spot light's direct term is left out inside its window and baked beyond it
                                           // (`cullRadius`, ShadowMap_RuntimeWindow). Every bounce keeps the full light.
 #define RESTIR_LIGHT_FIXTURE         0x4  // point/spot inside a no-shadow static prop: `fixture` holds the housing box;
@@ -132,6 +132,8 @@ struct ReSTIROptions
 	                                    // disables staticPropLighting; .hlight v7 + .hprobe v5 + rshd v7
 	bool		preview;				// -restir_preview: no-GI bake of a .light for iterating on light classes; a flat ambient
 										// term stands in for bounce light and the manifest carries hlight::kManifestPreview
+	bool		editor = false;			// -restir_editor: replay the live GAME mounts and write only a .preview.light
+	CUtlString	gameDir;				// absolute -game for the mounted editor bake
 	bool		runtimeAll;				// -restir_runtime_all: every point and spot light is a runtime light (reference arm)
 	float		runtimeCutoff;			// -restir_runtime_cutoff (1/32): a runtime light's cullRadius is the distance where its
 										// peak radiance (manifest units) falls to this value
@@ -265,11 +267,11 @@ struct ReSTIRGpuLight					// 128 bytes
 	int			styleSlot;				// index into ReSTIRScene::sceneStyles (0 == style 0)
 	int			emissionTexture;		// emit_surface: index into ReSTIRScene::textures (RGBA8 gamma), -1 = uniform intensity
 	int			lightFlags;				// RESTIR_LIGHT_*
-	int			sourceEntity;			// index of the originating entity in the entity lump (ShadowMapLightDiskV7::sourceEntity), -1 none.
+	int			sourceEntity;			// BSP entity ordinal or sidecar-only light ordinal; -1 means none.
 										// Set before insertion into ReSTIRScene::lights; whole records travel through FinishActiveLightOrder
 	int			fixture[3];				// RESTIR_LIGHT_FIXTURE: housing box x/y/z, each int16 min (low) / max (high) offset
 										// from origin in 1/8 units (ReSTIRLightFixture); receivers inside get no light
-	float		cullRadius;				// RESTIR_LIGHT_RUNTIME_DIRECT point/spot: ShadowMapLightDiskV7::cullRadius, else 0
+	float		cullRadius;				// runtime point/spot window; FLT_MAX for cookie-projector bounce sources
 	int			pad[3];
 };
 COMPILE_TIME_ASSERT( sizeof( ReSTIRGpuLight ) == 144 );
@@ -430,6 +432,7 @@ struct ReSTIRScene
 														// record (flags = 0), with resolved shadowSourceRadius / shadowSunAngularRadius,
 														// cullRadius, SHADOWMAP_LIGHT_* flags and sourceEntity provenance.
 	int									bakedLocalLights;	// point/spot lights that are not runtime lights
+	bool								hasCookieProjectors; // direct is supplied at runtime, outside shadowLights
 	int									styleDropFaces, styleDropRuntime, styleDropBaked;	// faces that could not hold every style
 														// reaching them, and the (face, style) pairs dropped: styles of runtime lights
 														// only (their remainder and bounce plane) and styles with a baked light
@@ -437,9 +440,14 @@ struct ReSTIRScene
 	{
 		return shadowLights.Count() && shadowLights[0].light.type == emit_skylight;
 	}
+	bool HasReceiverSplit() const
+	{
+		return hasCookieProjectors || shadowLights.Count() != 0;
+	}
 
 	ReSTIRScene() : worldMins( 0, 0, 0 ), worldMaxs( 0, 0, 0 ), skyAmbientLight( -1 ), skyLight( -1 ), bakedStyleMask( 0 ),
 		numOutputValues( 0 ), shadowSunAngularRadius( SHADOWMAP_DEFAULT_SUN_ANGULAR_RADIUS ), bakedLocalLights( 0 ),
+		hasCookieProjectors( false ),
 		styleDropFaces( 0 ), styleDropRuntime( 0 ), styleDropBaked( 0 ) {}
 };
 

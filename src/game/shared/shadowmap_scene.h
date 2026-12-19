@@ -25,6 +25,17 @@
 #include "bspfile.h"
 #include "shadowmap_bsp.h"
 #include "shaderapi/ishaderapidx12lighting.h"
+#include "tier1/interface.h"
+
+// Listen server only. Build the new caster volumes before committing the renderer's lighting.
+namespace hlight { struct ManifestViewV7; }
+#define SHADOWMAP_TRANSMIT_RELOAD_VERSION "ShadowMapTransmitReload001"
+abstract_class IShadowMapTransmitReload : public IBaseInterface
+{
+public:
+	virtual bool Stage( const hlight::ManifestViewV7 &manifest ) = 0;
+	virtual void Finish( bool commit ) = 0;
+};
 
 //-----------------------------------------------------------------------------
 // Guard policy: fit the nominal receiver coverage into the useful square U = S - 36 and render the full S.

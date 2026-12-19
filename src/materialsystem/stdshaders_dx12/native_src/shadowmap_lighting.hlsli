@@ -159,6 +159,7 @@ void ShadowMap_GatherRecords( ShadowMapReceiver r, ShadowMapShading s, bool proj
 {
 	// The runtime lights: the tile/bin cull, then the range, cone, window and angular tests, then the charts.
 	const uint tilesX = cShadowView1.x, tilesY = cShadowView1.y;
+	const bool editorPreview = ShadowMap_EditorPreview();
 	[branch] if ( tilesX > 0u && tilesY > 0u && cSunIdentity.z > 0u && cShadowView1.z > 0u )
 	{
 		const uint2 tile = uint2( max( ( r.screenPos - cShadowViewport.xy ) * ( 1.0 / DX12_SHADOW_TILE_PIXELS ), 0.0 ) );
@@ -186,7 +187,8 @@ void ShadowMap_GatherRecords( ShadowMapReceiver r, ShadowMapShading s, bool proj
 						// Row 1: the cone (a point light passes).
 						float4 axisOuter = g_LightRecords[index].axisOuter;
 						float coneDot;
-						if ( !PBR_LightInCone( axisOuter, offset * rsqrt( distanceSquared ), coneDot ) )
+						const float3 L = PBR_LightDirection( axisOuter, offset, distanceSquared );
+						if ( !PBR_LightInCone( axisOuter, L, coneDot ) )
 							continue;
 						uint slots = g_LightRecords[index].slots;
 						bool projected = ( slots & PBR_LIGHT_SLOT_PROJECTED ) != 0;
@@ -212,10 +214,9 @@ void ShadowMap_GatherRecords( ShadowMapReceiver r, ShadowMapShading s, bool proj
 							if ( !DX12_ProjectedIncident( spot, r.positionWS, uv, direction, distanceToLight, radiance ) ) continue;
 							shadowAtten = spot.attnShadow.z;
 						}
-						else radiance = PBR_LightRadiance( light, distanceSquared, coneDot );
+						else radiance = PBR_LightRadiance( light, distanceSquared, coneDot, editorPreview );
 						[branch] if ( any( radiance != 0.0 ) )
 						{
-							float3 L = offset * rsqrt( distanceSquared );
 							float angular = ShadowMap_Angular( s.mode, L, s.N, s.basis1, s.basis2, s.weights, s.E, s.exponent );
 							// The projected beam can enter the water body. Share its cookie and shadow with the glint.
 							if ( projected && s.projectedTransmissionEta != 0.0 )
@@ -249,6 +250,8 @@ ShadowMapDirect ShadowMap_GatherProjected( ShadowMapReceiver r, ShadowMapShading
 ShadowMapDirect ShadowMap_GatherDirect( ShadowMapReceiver r, ShadowMapShading s )
 {
 	ShadowMapDirect d = ShadowMap_NoDirect();
+	if ( ShadowMap_EditorPreview() )
+		r.bakedSunVisibility = r.bakedSunDilated = 1.0;
 	if ( ( cShadowView1.w & DX12_SHADOW_VIEW_HAS_SUN ) != 0 )
 	{
 		// Geometric surface backfaces skip the map (silhouette taps can read "lit").
@@ -302,7 +305,7 @@ float3 ShadowMap_DetailDirect( float3 lightingOriginWS, float3 orientationNormal
 	ShadowMapShading s = ShadowMap_ShadeLambert( orientationNormalWS );
 	s.mode = 4;
 	// The VRAD fallback already contains the static direct light, but never runtime projectors.
-	[branch] if ( !hasProbe ) return ShadowMap_GatherProjected( r, s ).diffuse;
+	[branch] if ( !hasProbe && !ShadowMap_EditorPreview() ) return ShadowMap_GatherProjected( r, s ).diffuse;
 	ShadowMapDirect d = ShadowMap_GatherDirect( r, s );
 	return d.diffuse;
 }

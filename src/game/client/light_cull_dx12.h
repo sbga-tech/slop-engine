@@ -15,7 +15,7 @@ struct DX12LightCullLight
 {
 	float origin[3];
 	float axis[3];
-	float cullRadius;			// ShadowMap_RuntimeWindow's zero point, > 0
+	float cullRadius;			// ShadowMap_RuntimeWindow's zero point; 0 for a directional light
 	float radiance[3];
 	float innerConeCos, outerConeCos;
 	float constantAttn, linearAttn, quadraticAttn, exponent;

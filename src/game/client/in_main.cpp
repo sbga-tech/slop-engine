@@ -13,6 +13,7 @@
 #include "usercmd.h"
 #include "in_buttons.h"
 #include "input.h"
+#include "deferred/light_editor.h"
 #include "iviewrender.h"
 #include "iclientmode.h"
 #include "prediction.h"
@@ -1087,6 +1088,11 @@ void CInput::ExtraMouseSample( float frametime, bool active )
 	CUserCmd *cmd = &dummy[ nSlot ];
 
 	cmd->Reset();
+	if ( LightEditor::Active() && nSlot == 0 )
+	{
+		if ( m_fMouseActive && !LightEditor::PanelVisible() ) MouseMove( nSlot, cmd );
+		return;
+	}
 
 	QAngle viewangles;
 
@@ -1156,6 +1162,19 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 
 	cmd->command_number = sequence_number;
 	cmd->tick_count = gpGlobals->tickcount;
+	if ( LightEditor::Active() && nSlot == 0 )
+	{
+		// Consume input without feeding movement, attacks or camera angles into player prediction.
+		if ( m_fMouseActive && !LightEditor::PanelVisible() ) MouseMove( nSlot, cmd );
+		GetButtonBits( 1 );
+		in_impulse[nSlot] = 0;
+		GetPerUser( nSlot ).m_hSelectedWeapon = NULL;
+		engine->GetViewAngles( cmd->viewangles );
+		cmd->random_seed = MD5_PseudoRandom( sequence_number ) & 0x7fffffff;
+		pVerified->m_cmd = *cmd;
+		pVerified->m_crc = cmd->GetChecksum();
+		return;
+	}
 
 	QAngle viewangles;
 

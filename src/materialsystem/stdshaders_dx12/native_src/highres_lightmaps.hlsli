@@ -234,6 +234,13 @@ HlightReceiver HighresLightmap_Begin(float2 baseUV, float2 vertexUV)
     r.sun = 1;
     r.sunDilated = 1;
     r.nativeUV = baseUV;
+#if defined(DX12_SHADOWMAPS)
+    if (ShadowMap_EditorPreview())
+    {
+        r.valid = 1;
+        return r;
+    }
+#endif
     if (cHlightRoute.x == 0) return r;
     r.sun = 0; // Rejected owners cannot appear unoccluded while GPU rejection is in flight.
     r.sunDilated = 0;
@@ -414,6 +421,13 @@ float3 HighresLightmap_BumpedRGB(HlightReceiver r, float3 weights)
 #endif
 float4 HighresLightmap_Plane(HlightReceiver r, uint plane, float4 original)
 {
+#if defined(DX12_SHADOWMAPS)
+    if (ShadowMap_EditorPreview())
+    {
+        original.rgb = 0;
+        return original;
+    }
+#endif
     if (cHlightRoute.x != 0 && r.nativeOnly == 0) original.rgb = HighresLightmap_RGB(r, plane);
     return original; // Native alpha is never replaced by the independent sun visibility.
 }
