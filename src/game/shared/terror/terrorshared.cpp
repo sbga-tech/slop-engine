@@ -6,6 +6,7 @@
 #include "terrorshared.h"
 #ifdef CLIENT_DLL
 	#include "clientterrorplayer.h"
+	#include "datacache/imdlcache.h"
 	#include <vgui/ilocalize.h>
 	#include "fmtstr.h"
 #else
@@ -1371,6 +1372,35 @@ public:
 		}
 #endif
 	}
+
+#ifdef CLIENT_DLL
+	void LevelInitPostEntity() override
+	{
+		if ( UTIL_IsLowViolence() || !z_infected_damage_cutouts.GetBool() )
+			return;
+
+		// The server precaches names. Build the client meshes once the model table is live, before a
+		// wound or gib can force a synchronous render-queue drain in the middle of a horde.
+		MDLCACHE_CRITICAL_SECTION();
+		auto prepare = []( const char *name )
+		{
+			const int index = modelinfo->GetModelIndex( name );
+			if ( index <= 0 )
+				return;
+			if ( const model_t *model = modelinfo->GetModel( index ) )
+				mdlcache->GetHardwareData( modelinfo->GetCacheHandle( model ) );
+		};
+		for ( gender_t gender : { GENDER_MALE, GENDER_FEMALE, GENDER_CEDA, GENDER_RIOT_CONTROL } )
+		{
+			for ( const auto &wound : GetDamageCutoutInfoArray( gender ) )
+			{
+				prepare( wound.m_pszModelname );
+				for ( int i = 0; i < wound.m_nGibs; ++i )
+					prepare( wound.m_GibModels[i] );
+			}
+		}
+	}
+#endif
 };
 
 static CDamageCutoutManager s_DamageCutoutManager;

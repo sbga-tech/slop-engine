@@ -14,6 +14,7 @@
 #include "filesystem.h"
 #include "filesystem_engine.h"
 #include "materialsystem/imaterial.h"
+#include "materialsystem/imaterialvar.h"
 #include "utldict.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -25,6 +26,7 @@ struct DecalEntry
 	char		*m_pDebugName;	// only used in debug builds
 #endif
 	IMaterial	*material;
+	IMaterial	*modelMaterial = nullptr;
 	int			index;
 };
 
@@ -104,6 +106,22 @@ void Draw_DecalSetName( int decal, char *name )
 #endif
 		// fully precache the decal
 		entry.material = GL_LoadMaterial( name, TEXTURE_GROUP_DECAL, true );
+		// Studio impacts use the authored model variant. Keep it resident with the world decal so the
+		// first hit does not have to drain the render queue to load a material.
+		if ( entry.material )
+		{
+			unsigned token = 0;
+			if ( IMaterialVar *variant = entry.material->FindVarFast( "$modelmaterial", &token ) )
+			{
+				IMaterial *model = materials->FindMaterial( variant->GetStringValue(), TEXTURE_GROUP_DECAL, false );
+				if ( !IsErrorMaterial( model ) )
+				{
+					entry.modelMaterial = model;
+					model->IncrementReferenceCount();
+					model->GetMappingWidth();
+				}
+			}
+		}
 		entry.index = decal;
 
 		lookup = g_DecalDictionary.Insert( fnHandle, entry );
@@ -168,11 +186,8 @@ void Decal_Shutdown( void )
 {
 	for ( int index = g_DecalDictionary.FirstInorder(); index != g_DecalDictionary.InvalidIndex(); index = g_DecalDictionary.NextInorder(index) )
 	{
-		IMaterial *mat = g_DecalDictionary[index].material;
-		if ( mat )
-		{
-			GL_UnloadMaterial( mat );
-		}
+		GL_UnloadMaterial( g_DecalDictionary[index].modelMaterial );
+		GL_UnloadMaterial( g_DecalDictionary[index].material );
 #ifdef _DEBUG
 		delete[] g_DecalDictionary[index].m_pDebugName;
 #endif
