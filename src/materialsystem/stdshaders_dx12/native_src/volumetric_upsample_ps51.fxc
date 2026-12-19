@@ -26,7 +26,6 @@ struct PS_INPUT
 #endif
 };
 
-static const float VOLUME_DEPTH_FAR = 1e30;   // volumetric_ps51's clear-footprint depth
 static const float VOLUME_WEIGHT_EPSILON = 1e-4;
 
 float4 main( PS_INPUT i ) : SV_Target0
@@ -43,7 +42,7 @@ float4 main( PS_INPUT i ) : SV_Target0
 	float2 scenePixel = float2( pixel ) + 0.5;
 	float depth = g_ScreenSceneDepth.Load( int3( pixel, 0 ) );
 #endif
-	float z = depth == cScreenDepth.x ? VOLUME_DEPTH_FAR : Screen_ViewDepth( Screen_PixelToWorld( scenePixel, depth ) );
+	float z = Volume_ViewDepth( scenePixel, depth );
 	float tolerance = 0.02 * z + 1.0;
 
 	// The filter profile also fixes the footprint, so both coordinate divisions can be folded.
@@ -53,7 +52,7 @@ float4 main( PS_INPUT i ) : SV_Target0
 	float3 color = float3( 0.0, 0.0, 0.0 );
 	float weightSum = 0.0;
 	float3 nearestColor = float3( 0.0, 0.0, 0.0 );
-	float nearestDifference = VOLUME_DEPTH_FAR;
+	float nearestDifference = VOLUME_DEPTH_FAR + 1.0;
 #if QUARTER
 	int2 first = int2( floor( halfPos - 0.5 ) );
 	float2 fraction = halfPos - 0.5 - float2( first );

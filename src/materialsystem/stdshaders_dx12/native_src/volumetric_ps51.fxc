@@ -36,8 +36,6 @@ struct PS_OUTPUT
 };
 
 static const float VOLUME_PI = 3.14159265358979323846;
-static const float VOLUME_UNBOUNDED = 3.402823466e+38;
-static const float VOLUME_DEPTH_FAR = 1e30;      // stored view depth of a clear-only footprint (volumetric_upsample_ps51 matches)
 static const float VOLUME_NOISE_FRAME = 5.588238; // texels of IGN offset per noise index
 
 // Henyey-Greenstein phase for anisotropy g and mu = dot( sampleToLight, eyeToSample ).
@@ -70,21 +68,6 @@ bool Volume_SphereSegment( float3 eye, float3 D, float3 center, float radius, in
 	return hit;
 }
 
-// Camera-forward distance is monotone in hardware depth for this perspective main view.
-// Quarter resolution reduces the entire footprint in hardware depth, then reconstructs only its representative.
-void Volume_GatherDepth( float2 scenePixel, float depth, inout float zMin, inout float zMax, inout bool covered )
-{
-	if ( depth == cScreenDepth.x )
-		return;
-#if QUARTER
-	float z = depth;
-#else
-	float z = Screen_ViewDepth( Screen_PixelToWorld( scenePixel, depth ) );
-#endif
-	zMin = min( zMin, z );
-	zMax = max( zMax, z );
-	covered = true;
-}
 // SunProjection builds every cascade and the static chart with BuildOrtho: clip.w is exactly 1, and the
 // published depth.z is one physical texel along cSunBasisX/Y. A zero-normal volume receiver never passes
 // the plane/PCSS preflight, so its four PCF taps have one reference and fixed texel offsets. Keep the
@@ -189,9 +172,9 @@ PS_OUTPUT main( PS_INPUT i )
 	int2 base = origin + texel * footprint;
 	float2 center = min( float2( base ) + 0.5 * float( footprint ), cScreenViewport.xy + cScreenViewport.zw - 0.5 );
 
-	// Every sample in the 2x2 or 4x4 footprint participates, retaining both sides of opaque depth edges.
-	float zMin = VOLUME_DEPTH_FAR, zMax = 0.0;
-	bool covered = false;
+	// Hardware depth is monotone in camera-forward distance. Include clear samples in the far
+	// half of the checkerboard so gaps in foliage retain rays through the whole light.
+	float zMin = cScreenDepth.x, zMax = 0.0;
 	[unroll] for ( int dy = 0; dy < footprint; ++dy )
 	{
 		[unroll] for ( int dx = 0; dx < footprint; ++dx )
@@ -201,17 +184,19 @@ PS_OUTPUT main( PS_INPUT i )
 				continue;
 #if MSAA
 			[loop] for ( uint s = 0; s < uint( cScreenForwardThickness.w ); ++s )
-				Volume_GatherDepth( float2( pixel ) + 0.5 + g_ScreenSceneDepthMS.GetSamplePosition( int( s ) ), g_ScreenSceneDepthMS.Load( pixel, int( s ) ), zMin, zMax, covered );
+			{
+				float depth = g_ScreenSceneDepthMS.Load( pixel, int( s ) );
+				zMin = min( zMin, depth );
+				zMax = max( zMax, depth );
+			}
 #else
-			Volume_GatherDepth( float2( pixel ) + 0.5, g_ScreenSceneDepth.Load( int3( pixel, 0 ) ), zMin, zMax, covered );
+			float depth = g_ScreenSceneDepth.Load( int3( pixel, 0 ) );
+			zMin = min( zMin, depth );
+			zMax = max( zMax, depth );
 #endif
 		}
 	}
-	float z = covered ? ( ( ( texel.x + texel.y ) & 1 ) ? zMax : zMin ) : VOLUME_DEPTH_FAR;
-#if QUARTER
-	if ( covered )
-		z = Screen_ViewDepth( Screen_PixelToWorld( center, z ) );
-#endif
+	float z = Volume_ViewDepth( center, ( ( texel.x + texel.y ) & 1 ) ? zMax : zMin );
 	o.depth = z;
 	if ( cVolumeControl.z == 0 )
 		return o;
@@ -227,7 +212,7 @@ PS_OUTPUT main( PS_INPUT i )
 	float cosForward = dot( D, cScreenForwardThickness.xyz );
 	if ( cosForward <= 0.0 )
 		return o;
-	float opaqueDistance = covered ? z / cosForward : VOLUME_UNBOUNDED;
+	float opaqueDistance = z / cosForward;
 	uint steps = max( cVolumeControl.x, 1u );
 	uint noiseFrame = cVolumeControl.w & 63u;
 	float3 delta = float3( 0.0, 0.0, 0.0 );

@@ -30,6 +30,10 @@ cbuffer VolumetricView : register( b1, space1 )
 Texture2D<float> g_ScreenSceneDepth : register( t4 );
 Texture2DMS<float> g_ScreenSceneDepthMS : register( t5 );
 
+// Beyond every march limit, representable in FP16 history, and small enough that subtracting
+// scene depths still orders the taps when a clear pixel has no clear neighbour.
+static const float VOLUME_DEPTH_FAR = 60000.0;
+
 float3 Screen_PixelToWorld( float2 scenePixel, float depth )
 {
 	float2 local = ( scenePixel - cScreenViewport.xy ) / cScreenViewport.zw;
@@ -41,5 +45,11 @@ float3 Screen_PixelToWorld( float2 scenePixel, float depth )
 float Screen_ViewDepth( float3 positionWS )
 {
 	return dot( positionWS - cScreenEyeLength.xyz, cScreenForwardThickness.xyz );
+}
+
+float Volume_ViewDepth( float2 scenePixel, float depth )
+{
+	return depth == cScreenDepth.x ? VOLUME_DEPTH_FAR :
+		min( Screen_ViewDepth( Screen_PixelToWorld( scenePixel, depth ) ), VOLUME_DEPTH_FAR );
 }
 #endif
