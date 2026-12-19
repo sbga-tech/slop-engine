@@ -4105,6 +4105,8 @@ model_t *CModelLoader::FindModel( const char *pName )
 		Assert( pModel );
 		memset( pModel, 0, sizeof( model_t ) );
 
+		// Zero is a valid server generation, including the first map in demo playback.
+		pModel->nServerCount = -1;
 		pModel->fnHandle = fnHandle;
 
 		// Mark that we should load from disk

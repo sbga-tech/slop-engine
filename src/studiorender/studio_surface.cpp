@@ -933,13 +933,15 @@ void DrawDepthGeometry( IMatRenderContext &ctx, const CStudioPacket &draw, const
 	const bool software = SoftwareSkin( draw, strip, depth );
 	const bool flex = FlexEnabled( draw, strip ) && scratch.m_FlexedMesh == strip.m_Mesh;
 	const auto &config = draw.m_State.m_Config;
-	if ( software || flex ? config.bNoSoftware : config.bNoHardware )
+	// DepthWrite consumes POSITION1 before skinning, just like the color pass. Keep the static
+	// vertex buffer and upload only deltas instead of rebuilding every vertex for each shadow.
+	const bool streamFlex = flex && strip.m_StreamFlex && !software;
+	if ( software || ( flex && !streamFlex ) ? config.bNoSoftware : config.bNoHardware )
 		return;
-	// Keep deformed positions in stream zero for shadow replay.
-	if ( flex )
+	if ( flex && !streamFlex )
 		FlexMesh( draw, strip.m_Mesh, scratch );
 	ctx.Bind( &depth );
-	DrawGeometry( ctx, draw, strip, scratch, nullptr, software, flex, SurfaceLight::Shader, false );
+	DrawGeometry( ctx, draw, strip, scratch, nullptr, software, flex, SurfaceLight::Shader, false, streamFlex );
 }
 
 void DrawSurface( IMatRenderContext &ctx, const CStudioPacket &draw, const CPreparedStrip &strip,
