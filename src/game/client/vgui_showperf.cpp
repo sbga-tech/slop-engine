@@ -32,38 +32,6 @@
 static ConVar cl_showperf( "cl_showperf", "0", FCVAR_ARCHIVE,
 	"Performance: 0 off, 1 map and FPS, 2 graphs, 3 texture streaming and GPU breakdown" );
 
-// Main-thread client CPU frame timing (FRAME_START / FRAME_RENDER_START through FRAME_RENDER_END,
-// excluding Present/GPU fence waits and fps_max sleep).
-static bool s_bCpuFrameOpen = false;
-static double s_flCpuFrameStart = 0.0;
-static float s_flLastCpuFrameMs = 0.0f;
-static bool s_bHaveCpuFrameMs = false;
-
-void ShowPerfPanel_OnFrameStage( int nStage )
-{
-	if ( nStage == FRAME_START || nStage == FRAME_RENDER_START )
-	{
-		if ( !s_bCpuFrameOpen )
-		{
-			s_flCpuFrameStart = Plat_FloatTime();
-			s_bCpuFrameOpen = true;
-		}
-	}
-	else if ( nStage == FRAME_RENDER_END )
-	{
-		if ( s_bCpuFrameOpen )
-		{
-			const double flElapsedMs = ( Plat_FloatTime() - s_flCpuFrameStart ) * 1000.0;
-			if ( flElapsedMs >= 0.0 && flElapsedMs < 1000.0 )
-			{
-				s_flLastCpuFrameMs = static_cast<float>( flElapsedMs );
-				s_bHaveCpuFrameMs = true;
-			}
-			s_bCpuFrameOpen = false;
-		}
-	}
-}
-
 static IShaderAPIDX12 *GetShaderAPIDX12ForPerf()
 {
 	static bool s_bResolved = false;
@@ -318,6 +286,7 @@ public:
 	virtual void	ApplySchemeSettings( vgui::IScheme *pScheme );
 	virtual void	Paint();
 	virtual void	OnTick( void );
+	void OnFrameStage( int nStage );
 
 	virtual bool	ShouldDraw( void );
 
@@ -377,7 +346,8 @@ private:
 	vgui::HFont		m_hInfoFont;
 	vgui::HFont		m_hSmallFont;
 	int				m_nFontScreenTall;
-	double			m_flLastPaintTime;
+	double			m_flLastFrameStart;
+	float			m_flLastCpuFrameMs;
 	double			m_flLastGraphSampleTime;
 	double			m_flLastCpuPollTime;
 	uint64			m_nPrevCpuIdle;
@@ -443,7 +413,8 @@ CShowPerfPanel::~CShowPerfPanel( void )
 
 void CShowPerfPanel::InitAverages()
 {
-	m_flLastPaintTime = -1.0;
+	m_flLastFrameStart = -1.0;
+	m_flLastCpuFrameMs = 0.0f;
 	m_flLastGraphSampleTime = -1.0;
 	m_flLastCpuPollTime = -1.0;
 	m_nPrevCpuIdle = 0;
@@ -643,6 +614,45 @@ float CShowPerfPanel::SampleSystemCpuPercent( double flNow )
 	return m_flLastCpuPct;
 }
 
+// FRAME_START is dispatched once per accepted engine frame. Paint can move by several milliseconds
+// relative to that boundary as simulation ticks and the material queue trade time.
+void CShowPerfPanel::OnFrameStage( int nStage )
+{
+	if ( nStage == FRAME_RENDER_END && m_flLastFrameStart >= 0.0 )
+	{
+		m_flLastCpuFrameMs = static_cast<float>( ( Plat_FloatTime() - m_flLastFrameStart ) * 1000.0 );
+		return;
+	}
+	if ( nStage != FRAME_START )
+		return;
+	const int mode = cl_showperf.GetInt();
+	if ( !mode )
+	{
+		m_flLastFrameStart = -1.0;
+		return;
+	}
+	const double now = Plat_FloatTime();
+	const double previous = m_flLastFrameStart;
+	m_flLastFrameStart = now;
+	if ( previous < 0.0 )
+		return;
+
+	IShaderAPIDX12 *api = mode >= 2 ? GetShaderAPIDX12ForPerf() : nullptr;
+	if ( api )
+	{
+		float gpuMs;
+		unsigned int sequence;
+		if ( api->GetLastGpuFrameMs( gpuMs, sequence ) && gpuMs > 0.0f )
+		{
+			m_flLastGpuMs = gpuMs;
+			m_nLastGpuSeq = sequence;
+			m_bHaveGpuTiming = true;
+		}
+	}
+	const float frameMs = static_cast<float>( ( now - previous ) * 1000.0 );
+	RecordFrameSample( now, frameMs, m_flLastCpuFrameMs, api && m_bHaveGpuTiming, m_flLastGpuMs );
+}
+
 void CShowPerfPanel::RecordFrameSample( double flNow, float flFrameMs, float flCpuMs, bool bHasGpu, float flGpuMs )
 {
 	FrameSample_t &slot = m_Window[m_nWindowHead];
@@ -829,39 +839,13 @@ void CShowPerfPanel::Paint()
 	int nY = ScalePx( 8 );
 	char szLine[256];
 
-	const double flNow = Plat_FloatTime();
 	IShaderAPIDX12 *pShaderAPIDX12 = GetShaderAPIDX12ForPerf();
 	const bool bIsDX12 = ( pShaderAPIDX12 != nullptr );
 
 	if ( nShowFpsMode > 0 )
 	{
-		if ( m_flLastPaintTime > 0.0 )
-		{
-			const double flDeltaMs = ( flNow - m_flLastPaintTime ) * 1000.0;
-			if ( flDeltaMs > 0.05 && flDeltaMs < 1000.0 )
-			{
-				const float flFrameMs = static_cast<float>( flDeltaMs );
-				const float flCpuMs = s_bHaveCpuFrameMs ? s_flLastCpuFrameMs : flFrameMs;
-
-				if ( bIsDX12 && nShowFpsMode >= 2 )
-				{
-					float flGpuMs = 0.0f;
-					unsigned int nGpuSeq = 0;
-					if ( pShaderAPIDX12->GetLastGpuFrameMs( flGpuMs, nGpuSeq ) && flGpuMs > 0.0f )
-					{
-						m_flLastGpuMs = flGpuMs;
-						m_nLastGpuSeq = nGpuSeq;
-						m_bHaveGpuTiming = true;
-					}
-				}
-
-				RecordFrameSample( flNow, flFrameMs, flCpuMs, bIsDX12 && m_bHaveGpuTiming, m_flLastGpuMs );
-			}
-		}
-		m_flLastPaintTime = flNow;
-
 		MetricStats_t frmStats, cpuStats, gpuStats;
-		ComputeWindowStats( flNow, frmStats, cpuStats, gpuStats );
+		ComputeWindowStats( m_flLastFrameStart, frmStats, cpuStats, gpuStats );
 
 		const float flDisplayFrameMs = frmStats.valid ? frmStats.avg : ( gpGlobals->absoluteframetime * 1000.0f );
 		const int nDisplayFps = flDisplayFrameMs > 0.01f ? static_cast<int>( 1000.0f / flDisplayFrameMs + 0.5f ) : 0;
@@ -1112,6 +1096,12 @@ void CShowPerfPanel::Paint()
 }
 
 static CShowPerfPanel *s_pShowPerfPanel = NULL;
+
+void ShowPerfPanel_OnFrameStage( int nStage )
+{
+	if ( s_pShowPerfPanel )
+		s_pShowPerfPanel->OnFrameStage( nStage );
+}
 
 void ShowPerfPanel_Create( vgui::VPANEL parent )
 {
