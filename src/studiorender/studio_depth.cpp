@@ -114,7 +114,7 @@ IMaterialVar *FindStudioLightmapVar( IMaterial &material )
 
 void InitStudioDepth()
 {
-	if ( const auto factory = Sys_GetFactory( "materialsystem_mod" ) )
+	if ( const auto factory = Sys_GetFactory( "materialsystem" ) )
 		if ( factory( MATERIAL_SYSTEM_INTERFACE_VERSION, nullptr ) == &Materials() )
 			s_pMaterialVars = static_cast<IStudioMaterialVarsDX12 *>(
 			    factory( kStudioMaterialVarsVersion, nullptr ) );

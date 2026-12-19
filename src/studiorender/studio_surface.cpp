@@ -556,11 +556,12 @@ CUtlVector<IMaterial *> s_WoundedMaterials;
 
 bool FindWoundVars( IMaterial &material, IMaterialVar **ppVars )
 {
+	// The recording owner shares validated slot hints across instances, not material variable pointers.
+	static unsigned tokens[WOUND_VAR_COUNT];
 	for ( int i = 0; i < WOUND_VAR_COUNT; ++i )
 	{
-		bool bFound = false;
-		ppVars[i] = material.FindVar( s_pWoundVarNames[i], &bFound, false );
-		if ( !bFound )
+		ppVars[i] = material.FindVarFast( s_pWoundVarNames[i], &tokens[i] );
+		if ( !ppVars[i] )
 			return false;
 	}
 	return true;
