@@ -14,7 +14,7 @@
 
 cbuffer depthwrite_ps2x : register( b1, space1 )
 {
-	float g_AlphaThreshold; // @legacy ps:c0
+	float2 g_AlphaThreshold; // @legacy ps:c0
 	float2 g_vNearFarPlanes; // @legacy ps:c1
 };
 
@@ -78,9 +78,10 @@ float4 main( DX12_PS_INPUT dx12In ) : SV_Target0
 	float4 color = float4( 1, 0, 0, 1 );	// opaque alpha....the color doesn't matter for this shader
 
 #if ALPHACLIP
-	color = BaseTextureSampler.tex.Sample( BaseTextureSampler.smp, i.texCoord0 );
-
-	clip( color.a - g_AlphaThreshold );
+	// The 4x4 temporal grid integrates subtexels, not sixteen copies of the whole-texel mip.
+	bool temporal = g_AlphaThreshold.y > 0;
+	color = BaseTextureSampler.tex.SampleBias( BaseTextureSampler.smp, i.texCoord0, temporal ? -2.0 : 0.0 );
+	clip( color.a - ( temporal ? g_AlphaThreshold.y : g_AlphaThreshold.x ) );
 
 #endif
 

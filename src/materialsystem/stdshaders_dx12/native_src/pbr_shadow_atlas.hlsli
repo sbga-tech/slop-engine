@@ -4,6 +4,6 @@
 // t0 cached static charts of the runtime lights, t1 per-frame charts of the overlay (top-N) lights.
 #ifndef PBR_SHADOW_ATLAS_HLSLI
 #define PBR_SHADOW_ATLAS_HLSLI
-Texture2D<float> g_PbrStaticAtlas : register( t0, space2 );
+Texture2D<float4> g_PbrStaticAtlas : register( t0, space2 );
 Texture2D<float> g_PbrWorkPage : register( t1, space2 );
 #endif

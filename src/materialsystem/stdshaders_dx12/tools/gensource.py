@@ -1317,6 +1317,14 @@ def caster_sky_clip(text):
                         + declaration + '\n#endif', 1)
     text = text.replace('#if ( COLOR_DEPTH == 1 )', '#if !PBR_RTV_MASK\n'
                         '\tDX12AlphaTest( COLOR_DEPTH ? 1.0f : color.a );\n#elif ( COLOR_DEPTH == 1 )', 1)
+    text = text.replace('float g_AlphaThreshold;', 'float2 g_AlphaThreshold;')
+    text = text.replace('color = BaseTextureSampler.tex.Sample( BaseTextureSampler.smp, i.texCoord0 );\n\n'
+                        '\tclip( color.a - g_AlphaThreshold );',
+                        '// The 4x4 temporal grid integrates subtexels, not sixteen copies of the whole-texel mip.\n'
+                        '\tbool temporal = g_AlphaThreshold.y > 0;\n'
+                        '\tcolor = BaseTextureSampler.tex.SampleBias( BaseTextureSampler.smp, i.texCoord0, '
+                        'temporal ? -2.0 : 0.0 );\n'
+                        '\tclip( color.a - ( temporal ? g_AlphaThreshold.y : g_AlphaThreshold.x ) );')
     return text
 
 

@@ -466,8 +466,10 @@ bool matchStructuredMembers(ID3D12ShaderReflectionType *elementType, const D3D12
 // Lighting ABI 7 (L4D2_LIGHTING_REDESIGN.md 6.3): one view block, the comparison sampler and the eight-entry
 // space-2 table of the new deferred pass (t0..t7). Optimized shaders retain only the resources they use.
 bool lightingV7Textures( ID3D12ShaderReflection *, const D3D12_SHADER_INPUT_BIND_DESC &binding ) {
+    const unsigned channels = binding.uFlags & D3D_SIF_TEXTURE_COMPONENTS;
+    const bool history = binding.BindPoint == DX12_LIGHTING_V7_T_STATIC_ATLAS && channels == D3D_SIF_TEXTURE_COMPONENTS;
     return binding.Type == D3D_SIT_TEXTURE && binding.Dimension == D3D_SRV_DIMENSION_TEXTURE2D &&
-        binding.ReturnType == D3D_RETURN_TYPE_FLOAT && !( binding.uFlags & D3D_SIF_TEXTURE_COMPONENTS );
+        binding.ReturnType == D3D_RETURN_TYPE_FLOAT && (!channels || history);
 }
 // ABI 7 structured buffers: PBRLightRecord at t4, PBRShadowSlot at t5 and single uint records at t6/t7.
 bool lightingStructuredType(ID3D12ShaderReflection *reflection, const D3D12_SHADER_INPUT_BIND_DESC &binding) {

@@ -128,10 +128,30 @@ BEGIN_VS_SHADER_FLAGS( DepthWrite, "Help for Depth Write", SHADER_NOT_EDITABLE )
 				{
 					BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
 
-					float vAlphaThreshold[4] = {0.7f, 0.7f, 0.7f, 0.7f};
+					float vAlphaThreshold[4] = { 0.7f, 0.f, 0.f, 0.f };
 					if ( ALPHATESTREFERENCE != -1 && ( params[ALPHATESTREFERENCE]->GetFloatValue() > 0.0f ) )
 					{
-						vAlphaThreshold[0] = vAlphaThreshold[1] = vAlphaThreshold[2] = vAlphaThreshold[3] = params[ALPHATESTREFERENCE]->GetFloatValue();
+						vAlphaThreshold[0] = params[ALPHATESTREFERENCE]->GetFloatValue();
+					}
+
+					// A refining chart offsets the perspective projection by one of sixteen subtexel positions.
+					// GetMatrix transposes it. Undo the clip-space scale without depending on a quality preset.
+					VMatrix projection;
+					pShaderAPI->GetMatrix( MATERIAL_PROJECTION, projection.m[0] );
+					if ( !nColorDepth && projection[2][3] == -1.f && projection[2][0] && projection[2][1] )
+					{
+						ShaderViewport_t viewport;
+						pShaderAPI->GetViewports( &viewport, 1 );
+						const float x = -projection[2][0] * viewport.m_nWidth * 0.5f;
+						const float y = projection[2][1] * viewport.m_nHeight * 0.5f;
+						if ( ( fabsf( x ) == 0.125f || fabsf( x ) == 0.375f ) &&
+							( fabsf( y ) == 0.125f || fabsf( y ) == 0.375f ) )
+						{
+							const int column = int( x * 4 + 2 ), row = int( y * 4 + 2 );
+							// A permutation of all sixteen strata, decorrelated from the spatial sample order.
+							const int phase = ( column * 5 + row * 12 ) & 15;
+							vAlphaThreshold[1] = ( phase + 0.5f ) / 16.f;
+						}
 					}
 
 					DX12SetPixelShaderConstant( 0, vAlphaThreshold, 1 );

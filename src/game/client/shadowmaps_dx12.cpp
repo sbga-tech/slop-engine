@@ -97,6 +97,8 @@ ConVar r_shadowmap_debug( "r_shadowmap_debug", "0", FCVAR_CHEAT, "Shadows: 0 nor
 ConVar r_shadowmap_instancing( "r_shadowmap_instancing", "1", FCVAR_ARCHIVE, "Draw matching prop shadows together", true, 0, true, 1 );
 ConVar r_shadowmap_sky_clip( "r_shadowmap_sky_clip", "1", FCVAR_ARCHIVE, "Skip sun shadows from beyond the sky", true, 0, true, 1 );
 ConVar r_shadowmap_dither( "r_shadowmap_dither", "1", FCVAR_ARCHIVE, "Dither shadow edges", true, 0, true, 1 );
+static ConVar r_shadowmap_temporal( "r_shadowmap_temporal", "1", FCVAR_ARCHIVE,
+	"Accumulate sub-texel local shadow coverage in light space" );
 ConVar r_shadowmap_viewmodel_self( "r_shadowmap_viewmodel_self", "1", FCVAR_ARCHIVE, "Let first-person models shadow themselves", true, 0, true, 1 );
 ConVar r_shadowmap_viewmodel_resolution( "r_shadowmap_viewmodel_resolution", "1024", FCVAR_ARCHIVE, "Local first-person shadow map size in texels", true, 256, true, 1024 );
 ConVar r_shadowmap_viewmodel_lights( "r_shadowmap_viewmodel_lights", "4", FCVAR_ARCHIVE, "Max local lights casting first-person shadows", true, 1, true, 16 );
@@ -126,11 +128,8 @@ static const ShadowMapResolution_t kShadowResolution[4] = {
 	{ 4096, 4060, 8192, 1024, 988, 4096, 4, 4096, 4060, 1024 },
 };
 ShadowMapResolution_t g_ShadowRes = kShadowResolution[2];
-// S3: one static shadow atlas (L4D2_LIGHTING_REDESIGN.md 4.3). 4096-square D32 rather than the design's 4096-square
-// D16: over shadowNear..far (16..1600 units) a D16 quantum is 0.15 units at 400 and 2.4 at the far plane, comparable to
-// the half-texel normal offset only near the far plane, so thin occluders leak there; the shadow depth PSOs are
-// D32-only (shaderapi_dx12.cpp:3457 `key.depth = DXGI_FORMAT_D32_FLOAT`) and the depth restore shader writes
-// SV_Depth, so D16 would add a second PSO family; the design's D32 fallback is 64 MiB at the same slot plan.
+// The same slots hold either scalar D32 depth or two depth layers and coverage in RGBA16. Rasterization
+// stays D32 in both modes: raw 16-bit perspective depth alone loses thin blockers near the far plane.
 const int kStaticAtlasWidth = DX12_SHADOW_STATIC_ATLAS_SIZE;			// 4096
 const int kStaticAtlasHeight = DX12_SHADOW_STATIC_ATLAS_SIZE;		// square: R2 validates staticAtlas/workPage as square PoT
 const int kStaticSlotMax = DX12_SHADOW_STATIC_SLOT_MAX;				// 1024
@@ -278,6 +277,7 @@ struct StaticChart_t
 		memset(matrix,0,sizeof(matrix));
 	}
 	bool valid, dirty;
+	int samples = 0;					// integrated positions of this exact light, face and static revision
 	int cell, level, x, y, size;			// atlas quadtree cell and its texel rect
 	int lastWantedFrame;				// last frame a view's wanted set contained this face
 	uint64 version;						// bumped by every commit; a work chart records the one it restored
@@ -436,7 +436,8 @@ int StaticSunHeight()
 IShaderAPIDX12LightingV2 *g_Lighting = NULL;
 IMatCasterDX12 *g_CasterDraw = nullptr;
 IMaterialSystemDX12 *g_PassMaterials = nullptr;
-CMaterialReference g_DepthRestore, g_DepthResample, g_SkyDepth;
+CMaterialReference g_DepthRestore, g_DepthResample, g_SkyDepth, g_ShadowHistory;
+IMaterialVar *g_HistoryClean, *g_HistoryPrevious, *g_HistoryChart;
 IMaterialVar *g_RestoreSource = nullptr, *g_RestoreOffset = nullptr;
 IMaterialVar *g_ResampleSource = nullptr, *g_ResampleTexel = nullptr, *g_ResampleRect = nullptr;
 IMaterialVar *g_ResampleBias = nullptr;
@@ -754,7 +755,7 @@ Vector g_LastSelectionOrigin;
 CUtlVector<ShadowLightRank_t> g_LightRanks;
 // S3 static atlas frame state: placement scratch, the render budget queue and the stats line (4.3 gates). All three
 // grow only at admission or when the editor light set changes; the per-frame paths never allocate.
-struct StaticChartPlace_t { int owner, face, level; float importance, distanceSquared; };
+struct StaticChartPlace_t { int owner, face, level; float importance, distanceSquared; bool refine = false; };
 CUtlVector<StaticChartPlace_t> g_StaticPlaces, g_StaticPending;
 uint32 g_StaticWanted=0, g_StaticPlaced=0, g_StaticPendingCharts=0, g_StaticUnplaced=0;
 uint32 g_FrameStaticInvalidations=0;
@@ -903,6 +904,9 @@ void RefreshDepthRestoreVars()
 	g_ResampleTexel = g_DepthResample->FindVar( "$sourcetexel", nullptr );
 	g_ResampleRect = g_DepthResample->FindVar( "$sourcerect", nullptr );
 	g_ResampleBias = g_DepthResample->FindVar( "$bias", nullptr );
+	g_HistoryClean = g_ShadowHistory->FindVar( "$cleandepth", nullptr );
+	g_HistoryPrevious = g_ShadowHistory->FindVar( "$history", nullptr );
+	g_HistoryChart = g_ShadowHistory->FindVar( "$chart", nullptr );
 	g_RestoreVarGeneration = g_PassMaterials->GetMaterialVarGeneration();
 }
 
@@ -1320,6 +1324,9 @@ void DestroyTarget( ShadowPage &target )
 			g_RestoreSource->SetTextureValue( nullptr );
 		if ( g_ResampleSource->IsTexture() && g_ResampleSource->GetTextureValue() == target )
 			g_ResampleSource->SetTextureValue( nullptr );
+		for ( IMaterialVar *var : { g_HistoryClean, g_HistoryPrevious } )
+			if ( var->IsTexture() && var->GetTextureValue() == target )
+				var->SetTextureValue( nullptr );
 	}
 	// Transfer ownership to the retire list unless shutdown has already drained the frame queue.
 	if ( g_ClientLevelShutdown )
@@ -1354,6 +1361,11 @@ struct StaticBase_t
 };
 StaticBase_t g_StaticBases[kStaticChartsPerFrame];
 ShadowPage g_StaticBaseDepth = nullptr;
+// Main-thread chart builder. The persistent history replaces the scalar atlas; all lights share one pair
+// of single-chart scratch surfaces. Their draws and copies are ordered on the material queue.
+ShadowPage g_StaticSample = nullptr, g_StaticResolve = nullptr;
+bool g_TemporalCharts = true;
+const int kChartSamples = 16;
 
 int StaticSlotSize( int level ) { return kStaticSlotMax >> level; }
 
@@ -1739,6 +1751,8 @@ void ResetStaticCharts()
 {
 	DestroyTarget(g_StaticAtlas.target);
 	DestroyTarget( g_StaticBaseDepth );
+	DestroyTarget( g_StaticSample );
+	DestroyTarget( g_StaticResolve );
 	memset( g_StaticBases, 0, sizeof( g_StaticBases ) );
 	ResetStaticAtlas();
 	for ( int l=0;l<g_Locals.Count();++l ) for ( int f=0;f<6;++f ) g_Locals[l].staticChart[f]=StaticChart_t();
@@ -2083,14 +2097,9 @@ bool AbortView( CShadowViewData &data )
 	if ( g_SlotView==&data ) g_SlotView=NULL;
 	return false;
 }
-void DrawDepthRestore( ITexture *dst, int dstX, int dstY, ITexture *src, int srcX, int srcY, int width, int height )
+void DrawShadowTriangle( IMatRenderContext *context, IMaterial *material )
 {
-	CMatRenderContextPtr context( materials );
-	PIXEVENT( context, "Shadow depth rect copy" );
-	context->PushRenderTargetAndViewport( dst, dst, dstX, dstY, width, height );
-	g_RestoreSource->SetTextureValue( src );
-	g_RestoreOffset->SetVecValue( float( srcX - dstX ), float( srcY - dstY ), 0.f, 0.f );
-	IMesh *mesh = context->GetDynamicMesh( true, nullptr, nullptr, g_DepthRestore );
+	IMesh *mesh = context->GetDynamicMesh( true, nullptr, nullptr, material );
 	CMeshBuilder builder;
 	builder.Begin( mesh, MATERIAL_TRIANGLES, 1 );
 	builder.Position3f( -1.f, 1.f, 0.f );
@@ -2101,6 +2110,15 @@ void DrawDepthRestore( ITexture *dst, int dstX, int dstY, ITexture *src, int src
 	builder.AdvanceVertex();
 	builder.End();
 	mesh->Draw();
+}
+void DrawDepthRestore( ITexture *dst, int dstX, int dstY, ITexture *src, int srcX, int srcY, int width, int height )
+{
+	CMatRenderContextPtr context( materials );
+	PIXEVENT( context, "Shadow depth rect copy" );
+	context->PushRenderTargetAndViewport( dst, dst, dstX, dstY, width, height );
+	g_RestoreSource->SetTextureValue( src );
+	g_RestoreOffset->SetVecValue( float( srcX - dstX ), float( srcY - dstY ), 0.f, 0.f );
+	DrawShadowTriangle( context, g_DepthRestore );
 	context->PopRenderTargetAndViewport();
 }
 // Fills the `size`-square destination rect at (dstX,dstY) from a source chart of texels whose first texel is
@@ -2117,17 +2135,7 @@ void DrawDepthResampleTo( ITexture *dst, int dstX, int dstY, int size, ITexture 
 	g_ResampleTexel->SetVecValue( texel.x, texel.y, origin.x-texel.x*dstX, origin.y-texel.y*dstY );
 	g_ResampleRect->SetVecValue( float( rect[0] ), float( rect[1] ), float( rect[0] + rect[2] - 1 ), float( rect[1] + rect[2] - 1 ) );
 	g_ResampleBias->SetVecValue( bias, slope, 0, 0 );
-	IMesh *mesh = context->GetDynamicMesh( true, nullptr, nullptr, g_DepthResample );
-	CMeshBuilder builder;
-	builder.Begin( mesh, MATERIAL_TRIANGLES, 1 );
-	builder.Position3f( -1.f, 1.f, 0.f );
-	builder.AdvanceVertex();
-	builder.Position3f( 3.f, 1.f, 0.f );
-	builder.AdvanceVertex();
-	builder.Position3f( -1.f, -3.f, 0.f );
-	builder.AdvanceVertex();
-	builder.End();
-	mesh->Draw();
+	DrawShadowTriangle( context, g_DepthResample );
 	context->PopRenderTargetAndViewport();
 }
 void DrawDepthResample( ITexture *dst, int size, ITexture *src, const Vector2D &texel, const Vector2D &origin, const uint32 rect[4] )
@@ -2660,6 +2668,7 @@ bool ShadowResolutionTargetsIdle()
 	if ( !TargetIdle(g_StaticSunWork) || !TargetIdle(g_StaticSunClean) || !TargetIdle(g_ViewModelSun) ) return false;
 	if ( !TargetIdle(g_StaticAtlas.target) ) return false;
 	if ( !TargetIdle( g_StaticBaseDepth ) ) return false;
+	if ( !TargetIdle( g_StaticSample ) || !TargetIdle( g_StaticResolve ) ) return false;
 	for ( int s=0;s<g_SunSpares.Count();++s ) if ( !TargetIdle(g_SunSpares[s].target) ) return false;
 	if ( !TargetIdle(g_SunSkyTarget) ) return false;
 	return true;
@@ -2718,7 +2727,9 @@ uint64 ShadowLevelBytes( int level )
 	const uint64 skyClipSide = MAX( r.csm, r.sun );
 	// Include the lazy rigid cascade, static billboard clean layer and separate sky clip depth target.
 	const uint64 sunTargets = 3 * atlas + viewModel + 2 * sun + sunSkyTile + skyClipSide * skyClipSide;
-	return 4 * ( sunTargets + workPage + staticAtlas + kStaticChartsPerFrame * local );
+	const uint64 localBytes = r_shadowmap_temporal.GetBool() ?
+		8 * staticAtlas + 12 * kStaticSlotMax * kStaticSlotMax : 4 * ( staticAtlas + kStaticChartsPerFrame * local );
+	return 4 * ( sunTargets + workPage ) + localBytes;
 }
 
 int AllowedShadowResolution( int requested )
@@ -2766,18 +2777,20 @@ void ApplyShadowResolution()
 {
 	int requested=r_shadowmap_resolution.GetInt();
 	if ( requested<0 || requested>3 ) requested=2;
-	if ( requested!=g_RequestedResLevel )
+	const bool temporal = r_shadowmap_temporal.GetBool();
+	if ( requested!=g_RequestedResLevel || temporal != g_TemporalCharts )
 	{
 		g_RequestedResLevel=requested;
 		g_AllowedResLevel=AllowedShadowResolution(requested);
 	}
 	const int level=g_AllowedResLevel;
-	if ( level==g_ShadowResLevel ) return;
+	if ( level==g_ShadowResLevel && temporal == g_TemporalCharts ) return;
 	if ( !ShadowResolutionTargetsIdle() ) return;
 	ResetWorkPage();
 	ResetSunTargets();
 	ResetStaticCharts();
 	DestroyTarget(g_SunSkyTarget);
+	g_TemporalCharts = temporal;
 	g_ShadowResLevel=level; g_ShadowRes=kShadowResolution[level];
 	InvalidateShadowDepthCaches();
 }
@@ -3793,21 +3806,37 @@ int StaticPlaceCompare( const StaticChartPlace_t *a, const StaticChartPlace_t *b
 }
 int StaticPendingCompare( const StaticChartPlace_t *a, const StaticChartPlace_t *b )
 {
+	// Never delay a missing or invalidated chart for refinement. Finish the most important lights first.
+	if ( a->refine != b->refine ) return a->refine ? 1 : -1;
+	if ( a->refine && a->importance != b->importance ) return a->importance > b->importance ? -1 : 1;
 	if ( a->distanceSquared!=b->distanceSquared ) return a->distanceSquared<b->distanceSquared ? -1 : 1;
 	if ( a->owner!=b->owner ) return a->owner<b->owner ? -1 : 1;
 	return a->face-b->face;
 }
 bool CreateStaticAtlasTarget()
 {
-	if ( g_StaticAtlas.target ) return true;
+	if ( g_StaticAtlas.target ) return !g_TemporalCharts || ( g_StaticSample && g_StaticResolve );
 	// Created on the first shadowed view of a map; the startup allocation phase is closed by then.
 	materials->ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly();
 	materials->BeginRenderTargetAllocation();
-	g_StaticAtlas.target=g_PassMaterials->CreateRenderTarget( { "shadow_static_atlas", kStaticAtlasWidth, kStaticAtlasHeight,
-		RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
-		0, RenderTargetDescDX12::ClearDepthZero } );
+	if ( g_TemporalCharts )
+	{
+		g_StaticAtlas.target = g_PassMaterials->CreateRenderTarget( { "shadow_static_history", kStaticAtlasWidth,
+			kStaticAtlasHeight, RT_SIZE_LITERAL, IMAGE_FORMAT_RGBA16161616, MATERIAL_RT_DEPTH_NONE, 0, 0 } );
+		g_StaticResolve = g_PassMaterials->CreateRenderTarget( { "shadow_static_resolve", kStaticSlotMax,
+			kStaticSlotMax, RT_SIZE_LITERAL, IMAGE_FORMAT_RGBA16161616, MATERIAL_RT_DEPTH_NONE, 0, 0 } );
+		g_StaticSample = g_PassMaterials->CreateRenderTarget( { "shadow_static_sample", kStaticSlotMax,
+			kStaticSlotMax, RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
+			0, RenderTargetDescDX12::ClearDepthZero } );
+		if ( g_StaticResolve ) g_StaticResolve->AddRef();
+		if ( g_StaticSample ) g_StaticSample->AddRef();
+	}
+	else
+		g_StaticAtlas.target = g_PassMaterials->CreateRenderTarget( { "shadow_static_atlas", kStaticAtlasWidth,
+			kStaticAtlasHeight, RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
+			0, RenderTargetDescDX12::ClearDepthZero } );
 	if ( g_StaticAtlas.target ) g_StaticAtlas.target->AddRef();
-	if ( g_StaticAtlas.target )
+	if ( !g_TemporalCharts && g_StaticAtlas.target )
 	{
 		g_StaticBaseDepth = g_PassMaterials->CreateRenderTarget( { "shadow_static_base",
 			kStaticChartsPerFrame * g_ShadowRes.local, g_ShadowRes.local, RT_SIZE_LITERAL, IMAGE_FORMAT_R32F,
@@ -3817,8 +3846,36 @@ bool CreateStaticAtlasTarget()
 	}
 	materials->EndRenderTargetAllocation();
 	materials->FinishRenderTargetAllocation();
-	return g_StaticAtlas.target!=NULL;
+	return g_StaticAtlas.target && ( !g_TemporalCharts || ( g_StaticSample && g_StaticResolve ) );
 }
+
+// A stratified 4x4 cycle. Jitter only the raster projection: culling and receiving use the stable chart.
+// Perspective clip.w is -view.z, so pixel offsets multiply the third column instead of the translation.
+void JitterLocalChart( CViewSetup &setup, int sample, int size )
+{
+	// Each prefix of four visits every quadrant and a different quartile of the alpha distribution.
+	static const int order[kChartSamples] = { 6, 4, 15, 13, 8, 10, 3, 1, 11, 9, 0, 2, 12, 14, 5, 7 };
+	const int tap = order[sample];
+	setup.m_matCustomProjMatrix[0][2] -= ( tap % 4 - 1.5f ) * 0.5f / size;
+	setup.m_matCustomProjMatrix[1][2] += ( tap / 4 - 1.5f ) * 0.5f / size;
+}
+
+void ResolveStaticChart( CShadowViewData &data, const StaticChart_t &chart, float tanHalfFov )
+{
+	CMatRenderContextPtr context( materials );
+	PIXEVENT( context, "Local shadow history" );
+	data.Lease( g_StaticResolve );
+	context->PushRenderTargetAndViewport( g_StaticResolve, nullptr, 0, 0, chart.size, chart.size );
+	g_HistoryClean->SetTextureValue( g_StaticSample );
+	g_HistoryPrevious->SetTextureValue( g_StaticAtlas.target );
+	g_HistoryChart->SetVecValue( float( chart.x ), float( chart.y ), float( chart.samples ),
+		8.f * tanHalfFov / chart.size );
+	DrawShadowTriangle( context, g_ShadowHistory );
+	Rect_t src = { 0, 0, chart.size, chart.size }, dst = { chart.x, chart.y, chart.size, chart.size };
+	context->CopyRenderTargetToTextureEx( g_StaticAtlas.target, 0, &src, &dst );
+	context->PopRenderTargetAndViewport();
+}
+
 // One chart's static layer: world, static props, the certified rigid (unanimated) casters and fixed detail.
 bool RenderStaticChart( CShadowViewData &data, int owner, int face, int slot )
 {
@@ -3828,9 +3885,9 @@ bool RenderStaticChart( CShadowViewData &data, int owner, int face, int slot )
 	if ( !CreateStaticAtlasTarget() ) return Fail(SHADOWMAP_ERR_RESIDENCY);
 	float nearDepth,farDepth,nominalTan;
 	if ( !LocalShadowRange(local,data.localShadowNear,nearDepth,farDepth,nominalTan) ) return true;
-	VMatrix clip; CViewSetup view; ShadowCasterVolume_t volume; float tanRendered;
+	VMatrix clip; CViewSetup lightView; ShadowCasterVolume_t volume; float tanRendered;
 	if ( !LocalFaceProjection(local,face,chart.size,chart.size-2*DX12_SHADOW_GUARD_TEXELS,nearDepth,farDepth,
-		clip,tanRendered,view,volume) ) return true;
+		clip,tanRendered,lightView,volume) ) return true;
 	AddReportVolume(data,(int)local.selected.lightId,volume);
 	data.cleanLight=&local.influence;
 	data.cleanLightOrigin=local.world.origin;
@@ -3841,6 +3898,15 @@ bool RenderStaticChart( CShadowViewData &data, int owner, int face, int slot )
 	for ( int c=0;c<data.casters.Count();++c )
 		data.casters[c].rigid=!data.casters[c].immutable && data.casterKeys[c].certified;
 	data.Lease( g_StaticAtlas.target );
+	ShadowPage target = g_TemporalCharts ? g_StaticSample : g_StaticAtlas.target;
+	const int x = g_TemporalCharts ? 0 : chart.x, y = g_TemporalCharts ? 0 : chart.y;
+	if ( g_TemporalCharts )
+	{
+		if ( !StaticChartSamplable( local, face, nearDepth, farDepth ) ||
+			memcmp( chart.matrix, &clip[0][0], sizeof( chart.matrix ) ) )
+			chart.samples = 0;
+		JitterLocalChart( lightView, chart.samples, chart.size );
+	}
 	// Only cache a refresh. Cold placements, budget overflow at prime time and larger charts draw directly.
 	// A version identifies the previous commit of this exact face. A placement change clears chart.valid.
 	const bool refresh = slot < kStaticChartsPerFrame && g_StaticBaseDepth && chart.size <= g_ShadowRes.local &&
@@ -3858,22 +3924,29 @@ bool RenderStaticChart( CShadowViewData &data, int owner, int face, int slot )
 	else
 	{
 		const bool fixedDetail = DetailObjectSystem()->HasShadowCasters( volume, false );
-		if ( !RenderDepth( data, g_StaticAtlas.target, chart.x, chart.y, chart.size, view, volume, true, true, true,
+		if ( !RenderDepth( data, target, x, y, chart.size, lightView, volume, true, true, true,
 			false, fixedDetail ) )
 			return false;
 		if ( refresh )
 			CopyDepthRectTo( data, g_StaticBaseDepth, baseX, 0, g_StaticAtlas.target, chart.x, chart.y,
 				chart.size, chart.size );
 	}
-	if ( !RenderDepth(data,g_StaticAtlas.target,chart.x,chart.y,chart.size,view,volume,false,false,false,true,
+	if ( !RenderDepth(data,target,x,y,chart.size,lightView,volume,false,false,false,true,
 		false,false,SHADOWMAP_DYNAMIC_RIGID,NULL,NULL,NULL) ) return false;
+	if ( g_TemporalCharts )
+	{
+		ResolveStaticChart( data, chart, tanRendered );
+		++chart.samples;
+	}
 	memcpy(chart.matrix,&clip[0][0],sizeof(chart.matrix));
 	chart.nearDepth=nearDepth; chart.farDepth=farDepth;
 	chart.planeToTexel=float(chart.size-2*DX12_SHADOW_GUARD_TEXELS)/(2*nominalTan);
-	chart.view=view; chart.volume=volume;
+	chart.view=lightView; chart.volume=volume;
 	chart.valid=true; chart.dirty=false; chart.mapGeneration=g_MapGeneration;
 	chart.staticGeneration=g_StaticGeneration; chart.registrationGeneration=g_StaticLayerGeneration;
-	if ( !++chart.version ) ++chart.version;
+	// A separated work tile never reads the static history. Only a new chart, not each refinement,
+	// invalidates its cache key.
+	if ( chart.samples <= 1 && !++chart.version ) ++chart.version;
 	if ( refresh )
 		g_StaticBases[slot] = { owner, face, chart.version };
 	++data.stats.staticChartRenders; ++g_StaticRendersTotal;
@@ -3954,9 +4027,11 @@ void PlanStaticCharts( CShadowViewData &data )
 			float nearDepth,farDepth,nominalTan;
 			if ( chart.valid && LocalShadowRange(local,data.localShadowNear,nearDepth,farDepth,nominalTan) &&
 				( chart.nearDepth!=nearDepth || chart.farDepth!=farDepth ) ) chart.dirty=true;
-			if ( !chart.dirty && chart.valid && chart.mapGeneration==g_MapGeneration &&
-				chart.staticGeneration==g_StaticGeneration && chart.registrationGeneration==g_StaticLayerGeneration ) continue;
+			const bool refine = !chart.dirty && chart.valid && chart.mapGeneration == g_MapGeneration &&
+				chart.staticGeneration == g_StaticGeneration && chart.registrationGeneration == g_StaticLayerGeneration;
+			if ( refine && ( !g_TemporalCharts || chart.samples == kChartSamples ) ) continue;
 			StaticChartPlace_t job; job.owner=owner; job.face=f; job.level=chart.level;
+			job.refine = refine;
 			job.importance=chart.importance; job.distanceSquared=chart.distanceSquared;
 			g_StaticPending.AddToTail(job);
 		}
@@ -4118,6 +4193,10 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 	// The cubic kernel and a seam tap reach two texels, the bias half of one.
 	data.casterCull.tanMargin=4.0f/local.planeToTexel;
 	AddReportVolume(data,(int)light.lightId,CasterVolume(local.influence));
+	// Cube slots publish atomically. Until every face is ready, each work face still needs the full caster set.
+	bool staticReady = !projected;
+	for ( int face = 0; face < local.faceCount && staticReady; ++face )
+		staticReady = StaticChartSamplable( local, face, local.shadowNear, local.shadowFar );
 	for ( int f=0;f<local.faceCount;++f )
 	{
 		if ( local.slot[f]<0 ) return Fail(SHADOWMAP_ERR_RESIDENCY);
@@ -4136,7 +4215,6 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 		const bool billboards=DetailObjectSystem()->HasShadowCasters(volume,true);
 		const uint32 detailGeneration=billboards ? data.detail.m_nGeneration : 0;
 		const StaticChart_t &chart=local.staticChart[f];
-		const bool staticReady=!projected && StaticChartSamplable(local,f,local.shadowNear,local.shadowFar);
 		// A muzzle flash creates non-casting particles. Key the immutable set by the leaf system's static
 		// revision and dynamic casters by the exact frame snapshot, not unrelated renderable registrations.
 		if ( projected && local.staticCasterRevision != ClientLeafSystem()->StaticCasterRevision() )
@@ -4173,7 +4251,18 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 			const ShadowPage workPage = g_WorkPage.target;
 			CMatRenderContextPtr pRenderContext( materials );
 			PIXEVENT( pRenderContext, projected ? "Projected light shadow chart" : "Local light shadow chart" );
-			if ( staticReady )
+			// Layered static visibility is compared independently. Restoring binary depth into the moving
+			// overlay would put the aliased shadow back via min(static, overlay) in PBR_LocalVisibility.
+			const bool separate = g_TemporalCharts && staticReady;
+			const bool drawOverlay = billboards || data.localFaceCasters.Count();
+			if ( separate && !drawOverlay )
+			{
+				auto *native = g_PassMaterials->QueryRenderContext( pRenderContext, MATRENDERCONTEXT_DX12_INTERFACE_VERSION );
+				pRenderContext->PushRenderTargetAndViewport( workPage, workPage, x, y, size, size );
+				native->ClearDepthRect( { x, y, size, size }, 1.f );
+				pRenderContext->PopRenderTargetAndViewport();
+			}
+			else if ( !separate && staticReady )
 			{
 				// S3: restore the light's static chart into its work slot, then draw the moving casters and billboards the
 				// static chart cannot hold. Both charts render the same nominal cone plus a guard, so their useful
@@ -4189,12 +4278,12 @@ bool BuildLocal( CShadowViewData &data, int index, int relevantIndex )
 					Vector2D(chart.x+origin,chart.y+origin),sourceRect);
 				++data.stats.depthCopies; data.stats.depthCopyPixels+=pixels; g_FrameDepthCopyPixels+=pixels;
 			}
-			else if ( !RenderDepth( data, workPage, x, y, size, lightView, volume, true, true, true, false,
+			else if ( !staticReady && !RenderDepth( data, workPage, x, y, size, lightView, volume, true, true, true, false,
 				DetailObjectSystem()->HasShadowCasters( volume, false ) ) ) return false;
 			// Work depth always includes the dynamic casters, even while its static chart is pending and no
 			// view-oriented detail intersects the light.
-			if ( ( billboards || data.localFaceCasters.Count() ) &&
-				!RenderDepth( data, workPage, x, y, size, lightView, volume, false, false, false, true,
+			if ( drawOverlay &&
+				!RenderDepth( data, workPage, x, y, size, lightView, volume, separate, false, false, true,
 					billboards, true, SHADOWMAP_DYNAMIC_RECEIVED ) ) return false;
 			if ( projected )
 			{
@@ -5227,6 +5316,7 @@ void ShadowMapsDX12_Shutdown()
 	g_ViewPool.Purge(); g_ViewStack.Purge(); g_SpotlightBeams.Purge(); g_SpotlightPairs.Purge();
 	g_DepthRestore.Shutdown();
 	g_DepthResample.Shutdown();
+	g_ShadowHistory.Shutdown();
 	g_SkyDepth.Shutdown();
 	g_RestoreSource = g_RestoreOffset = nullptr;
 	g_ResampleSource = g_ResampleTexel = g_ResampleRect = nullptr;
@@ -5477,9 +5567,11 @@ static bool AdmitMap( const char *mapName, char *error, int bytes )
 	{
 		g_DepthRestore.Init( "dx12/shadow_depth_restore", new KeyValues( "ShadowDepthRestore" ) );
 		g_DepthResample.Init( "dx12/shadow_depth_resample", new KeyValues( "ShadowDepthResample" ) );
+		g_ShadowHistory.Init( "dx12/shadow_history", new KeyValues( "ShadowHistory" ) );
 		g_SkyDepth.Init( "dx12/shadow_sky_depth", new KeyValues( "ShadowSkyDepth" ) );
 	}
-	if ( g_DepthRestore->IsErrorMaterial() || g_DepthResample->IsErrorMaterial() || g_SkyDepth->IsErrorMaterial() )
+	if ( g_DepthRestore->IsErrorMaterial() || g_DepthResample->IsErrorMaterial() ||
+		g_ShadowHistory->IsErrorMaterial() || g_SkyDepth->IsErrorMaterial() )
 		return Fail( SHADOWMAP_ERR_SHADER_UNAVAILABLE, error, bytes );
 	RefreshDepthRestoreVars();
 	if ( !g_State.featureMap ) return PrepareOrdinaryLightingMap(error,bytes);
@@ -6748,6 +6840,16 @@ void PrintStats( const ShadowStats_t &s )
 		s.selectedLights,s.relevantLights,s.pages,s.casters,s.staticRedraws,s.dynamicRedraws,s.depthCopies,s.residencyFailures);
 	Msg("Shadowmaps overlays: resident=%u transitioning=%u promotions=%u demotions=%u (top-N moving-caster overlays; sun excluded)\n",
 		s.overlayLights,s.transitioningOverlays,s.promotions,s.demotions);
+	if ( g_TemporalCharts )
+	{
+		for ( const LocalLight_t &light : g_Locals )
+		{
+			if ( !light.staticWanted || !light.faceCount ) continue;
+			const StaticChart_t &chart = light.staticChart[0];
+			Msg( "Shadowmaps history: light=%u xyz=%.2f %.2f %.2f side=%d samples=%d\n", light.selected.lightId,
+				light.world.origin.x, light.world.origin.y, light.world.origin.z, chart.size, chart.samples );
+		}
+	}
 	Msg("Shadowmaps depthWork: frame=%u renders=%u pageCopies=%u; lastView depthRenders=%u deferredCharts=%u initializingCharts=%u reusedCharts=%u pageCopies=%u crossFrameReusedCharts=%u crossFrameReusedSunCharts=%u uncertifiedCasters=%u rigidLayerRebuilds=%u overlayCasterDraws=%u\n",
 		g_DepthFrame,g_FrameDepthRenders,FramePageCopies(),s.depthRenders,s.deferredCharts,s.initializingCharts,s.reusedCharts,s.pageCopies,
 		s.crossFrameReusedCharts,s.crossFrameReusedSunCharts,s.uncertifiedCasters,s.rigidLayerRebuilds,s.overlayCasterDraws);
@@ -6769,8 +6871,9 @@ void PrintStats( const ShadowStats_t &s )
 	Msg("Shadowmaps workPage: side=%d slot=%d capacity=%d free=%d generation=%u\n",
 		g_WorkPage.target?g_WorkPage.columns*g_WorkPage.slotSize:0,g_WorkPage.slotSize,g_WorkPage.capacity,
 		g_WorkSlotsFree.Count(),g_WorkPage.generation);
-	Msg("Shadowmaps staticAtlas: size=%dx%d format=D32 bytes=%llu wanted=%u placed=%u pending=%u unplaced=%u texels=%llu chartsPerFrame=%d renders=%u invalidations=%u rendersTotal=%llu invalidationsTotal=%llu\n",
-		kStaticAtlasWidth,kStaticAtlasHeight,(unsigned long long)(uint64(kStaticAtlasWidth)*kStaticAtlasHeight*4),
+	Msg("Shadowmaps staticAtlas: size=%dx%d format=%s bytes=%llu wanted=%u placed=%u pending=%u unplaced=%u texels=%llu chartsPerFrame=%d renders=%u invalidations=%u rendersTotal=%llu invalidationsTotal=%llu\n",
+		kStaticAtlasWidth, kStaticAtlasHeight, g_TemporalCharts ? "RGBA16" : "D32",
+		uint64( kStaticAtlasWidth ) * kStaticAtlasHeight * ( g_TemporalCharts ? 8 : 4 ),
 		s.staticWanted,s.staticPlaced,s.staticPending,s.staticUnplaced,(unsigned long long)s.staticTexels,kStaticChartsPerFrame,
 		s.staticChartRenders,s.staticInvalidations,(unsigned long long)g_StaticRendersTotal,(unsigned long long)g_StaticInvalidationsTotal);
 	for ( int i=0;i<g_FrameRigidEvents.Count();++i )

@@ -323,12 +323,7 @@ PS_OUTPUT main( PS_INPUT i )
 								const uint slot = staticSlot + face;
 								float3 texelDepth;
 								[branch] if ( PBR_ShadowSlotProject( slot, P, texelDepth ) )
-								{
-									uint width, height;
-									g_PbrStaticAtlas.GetDimensions( width, height );
-									visibility = g_PbrStaticAtlas.SampleCmpLevelZero( g_ShadowCmpSampler,
-										texelDepth.xy / float2( width, height ), texelDepth.z );
-								}
+									visibility = PBR_StaticVisibility( texelDepth );
 							}
 							if ( visibility <= 0.0 ) continue;
 							// The volume receiver has no plane normal, but can compare directly against the

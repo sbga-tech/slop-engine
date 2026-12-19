@@ -307,9 +307,12 @@ bool ValidateLightingShaderDX12( const D3D12_SHADER_BYTECODE &bytecode, bool pix
 		{
 			// t0 static atlas, t1 work page, t2 cascade atlas, t3 static sun. The deferred/forward writers name
 			// them; the table only requires the register and the shape.
+			const unsigned channels = binding.uFlags & D3D_SIF_TEXTURE_COMPONENTS;
+			const bool history = binding.BindPoint == DX12_LIGHTING_V7_T_STATIC_ATLAS &&
+			    channels == D3D_SIF_TEXTURE_COMPONENTS;
 			valid = valid && binding.BindPoint <= DX12_LIGHTING_V7_T_STATIC_SUN && binding.BindCount == 1 &&
 			    binding.Dimension == D3D_SRV_DIMENSION_TEXTURE2D && binding.ReturnType == D3D_RETURN_TYPE_FLOAT &&
-			    !( binding.uFlags & D3D_SIF_TEXTURE_COMPONENTS );
+			    ( !channels || history );
 			slot = 1 + binding.BindPoint;
 		}
 		else

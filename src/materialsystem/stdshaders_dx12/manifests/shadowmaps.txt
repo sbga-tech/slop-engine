@@ -6,6 +6,8 @@ shadow_depth_restore_ps51.fxc ps shadow_depth_restore_ps51 native -
 # noparity shadow_depth_restore_ps51 - native-only
 shadow_depth_resample_ps51.fxc ps shadow_depth_resample_ps51 native -
 # noparity shadow_depth_resample_ps51 - native-only
+shadow_history_ps51.fxc ps shadow_history_ps51 native -
+# noparity shadow_history_ps51 - native-only
 depthwrite_instanced_vs51.fxc vs depthwrite_instanced_vs51 native -
 # noparity depthwrite_instanced_vs51 - native-only
 dx12_detailshadowlit_vs51.fxc vs dx12_detailshadowlit_vs51 native -

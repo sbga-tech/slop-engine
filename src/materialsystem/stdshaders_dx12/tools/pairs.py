@@ -198,6 +198,7 @@ NATIVE_ONLY = [
     native_only('shadowmaps', 'shadow_depth_restore_vs51.fxc', 'vs', 'shadow_depth_restore_vs51'),
     native_only('shadowmaps', 'shadow_depth_restore_ps51.fxc', 'ps', 'shadow_depth_restore_ps51'),
     native_only('shadowmaps', 'shadow_depth_resample_ps51.fxc', 'ps', 'shadow_depth_resample_ps51'),
+    native_only('shadowmaps', 'shadow_history_ps51.fxc', 'ps', 'shadow_history_ps51'),
     native_only('shadowmaps', 'depthwrite_instanced_vs51.fxc', 'vs', 'depthwrite_instanced_vs51'),
     native_only('shadowmaps', 'dx12_detailshadowlit_vs51.fxc', 'vs', 'dx12_detailshadowlit_vs51'),
     native_only('shadowmaps', 'dx12_detailshadowlit_ps51.fxc', 'ps', 'dx12_detailshadowlit_ps51'),

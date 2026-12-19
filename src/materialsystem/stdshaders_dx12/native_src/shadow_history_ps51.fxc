@@ -1,0 +1,39 @@
+// Integrate a stratified cycle into the static atlas. Separate conditional means keep a wire in front of
+// a wall from averaging into a fictitious surface in mid-air. Store sqrt(1-z) for perspective precision.
+#define DX12_NATIVE_PS 1
+#include "dx12_preamble.h"
+cbuffer ShadowHistoryConstants : register( b1, space1 )
+{
+	float4 chart; // @legacy ps:c0
+};
+Texture2D<float> g_Static : register( t0 );
+Texture2D<float4> g_Previous : register( t1 );
+
+float4 main( float4 position : SV_Position ) : SV_Target0
+{
+	int3 p = int3( position.xy, 0 );
+	float depth = g_Static.Load( p );
+	float count = chart.z;
+	[branch] if ( count == 0 ) return float4( sqrt( saturate( 1.0 - depth ) ).xx, 0, 0 );
+	float3 old = g_Previous.Load( p + int3( chart.xy, 0 ) ).xyz;
+	float2 z = 1.0 - old.xy * old.xy;
+	float back = round( old.z * count );
+	// A single slanted surface spans a few depth texels. A larger discontinuity starts a second layer.
+	float separation = chart.w * ( 1.0 - min( depth, z.x ) );
+	if ( back == 0 && abs( depth - z.x ) > separation )
+	{
+		back = depth < z.x ? count : 1;
+		z = float2( min( depth, z.x ), max( depth, z.x ) );
+	}
+	else if ( back > 0 && abs( depth - z.y ) < abs( depth - z.x ) )
+	{
+		back += 1;
+		z.y += ( depth - z.y ) / back;
+	}
+	else
+	{
+		z.x += ( depth - z.x ) / ( count + 1 - back );
+		if ( back == 0 ) z.y = z.x;
+	}
+	return float4( sqrt( saturate( 1.0 - z ) ), back / ( count + 1 ), 0 );
+}

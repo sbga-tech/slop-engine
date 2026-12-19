@@ -1,5 +1,5 @@
-// Chart sampling of the ABI 7 light table (L4D2_LIGHTING_REDESIGN.md 6.3): the one-comparison static chart of a
-// light's cached pixels, the cubic-filtered work chart of a top-N (overlay) light and the visibility the PBR and
+// Chart sampling of the ABI 7 light table: the cached local chart's light-space coverage,
+// the cubic-filtered work chart of a top-N (overlay) light and the visibility the PBR and
 // legacy receivers share. Stage-neutral; the caller owns the receiver position, plane normal and screen pixel.
 #ifndef PBR_LOCAL_SHADOW_HLSLI
 #define PBR_LOCAL_SHADOW_HLSLI
@@ -35,12 +35,37 @@ float PBR_ShadowSlotCompare( Texture2D<float> page, uint slot, float3 lightToRec
 	page.GetDimensions( width, height );
 	return page.SampleCmpLevelZero( g_ShadowCmpSampler, texelDepth.xy / float2( width, height ), texelDepth.z );
 }
+// A depth SRV returns (depth, 0, 0, 1). The accumulated chart instead holds two conditional depths
+// encoded as sqrt(1-z) to retain precision at distance, their mixing weight and a zero alpha.
+float PBR_StaticTexel( int2 address, float reference )
+{
+	float4 layers = g_PbrStaticAtlas.Load( int3( address, 0 ) );
+	float2 depths = 1.0 - layers.xy * layers.xy;
+	return layers.w ? float( reference <= layers.x ) :
+		lerp( float( reference <= depths.x ), float( reference <= depths.y ), layers.z );
+}
+float PBR_StaticVisibility( float3 texelDepth )
+{
+	float2 pixel = texelDepth.xy - 0.5;
+	int2 p = int2( floor( pixel ) );
+	float2 f = frac( pixel );
+	float a = PBR_StaticTexel( p, texelDepth.z );
+	float b = PBR_StaticTexel( p + int2( 1, 0 ), texelDepth.z );
+	float c = PBR_StaticTexel( p + int2( 0, 1 ), texelDepth.z );
+	float d = PBR_StaticTexel( p + int2( 1, 1 ), texelDepth.z );
+	return lerp( lerp( a, b, f.x ), lerp( c, d, f.x ), f.y );
+}
 // The cached static chart of a light. A cube light's chart is six consecutive slots: the face that holds the direction
 // light -> receiver is chosen here.
 float PBR_ShadowStaticCompare( uint slots, float3 lightToReceiver, float3 positionWS, float3 normal )
 {
-	return PBR_ShadowSlotCompare( g_PbrStaticAtlas, PBR_LightStaticSlot( slots ) + PBR_LightSlotFace( slots, lightToReceiver ),
-		lightToReceiver, positionWS, normal );
+	uint slot = PBR_LightStaticSlot( slots ) + PBR_LightSlotFace( slots, lightToReceiver );
+	float planeToTexel = g_LightShadowSlots[slot].depthPlaneWeight.z;
+	float3 texelDepth;
+	if ( !( planeToTexel > 0.0 ) ||
+		!PBR_ShadowSlotProject( slot, positionWS + normal * ( 1.5 * length( lightToReceiver ) / planeToTexel ), texelDepth ) )
+		return 1.0;
+	return PBR_StaticVisibility( texelDepth );
 }
 #if defined( PBR_LEAN )
 // The same comparison against a top-N light's work chart (its overlay slots), for the compact variant; the cubic
