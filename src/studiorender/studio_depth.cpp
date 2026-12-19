@@ -244,6 +244,8 @@ void DrawStudioDepth( IMatRenderContext &ctx, const CStudioPacket &draw, CStudio
 	}
 	if ( pushedModelMatrix )
 	{
+		// Dynamic casters can load a skinned strip. Don't add its weights to subsequent dynamic meshes.
+		ctx.SetNumBoneWeights( 0 );
 		ctx.MatrixMode( MATERIAL_MODEL );
 		ctx.PopMatrix();
 	}

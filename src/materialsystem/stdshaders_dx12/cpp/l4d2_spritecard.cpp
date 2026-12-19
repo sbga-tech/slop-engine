@@ -185,21 +185,12 @@ SHADER_DRAW
 			4,				// 6 = second sequence bounding uvs, frame1
 			4,				// 7 = second sequence frame blend, ?,?,?
 		};
-		static int s_TexCoordSizeSpline[]={4,				// 0 = sheet bounding uvs, frame0
-			4,				// 1 = sheet bounding uvs, frame 1
-			4,				// 2 = frame blend, rot, radius, ???
-			4,				// 3 = corner identifier ( 0/0,1/0,1/1, 1/0 )
-			4,				// 4 = texture 2 bounding uvs
-			4,				// 5 = second sequence bounding uvs, frame0
-			4,				// 6 = second sequence bounding uvs, frame1
-			4,				// 7 = second sequence frame blend, ?,?,?
-		};
+		// Packed ropes and trails write four control points, the UV rectangle and the endpoint colour.
+		static int s_TexCoordSizeSpline[] = { 4, 4, 4, 4, 4, 4 };
 
-		// the whole shebang - 2 sequences, with a possible multi-image sequence first
-		int numTexCoords = bSecondSequence ? 8 : ( bUseNormal && !nSplineType ? 6 : 5 );
-		pShaderShadow->VertexShaderVertexFormat( flags,
-			numTexCoords,
-			nSplineType? s_TexCoordSizeSpline : s_TexCoordSize, 0 );
+		const int numTexCoords = bSecondSequence ? 8 : ( bUseNormal ? 6 : 5 );
+		pShaderShadow->VertexShaderVertexFormat( flags, nSplineType ? ARRAYSIZE( s_TexCoordSizeSpline ) : numTexCoords,
+			nSplineType ? s_TexCoordSizeSpline : s_TexCoordSize, 0 );
 
 		if ( nSplineType )
 		{
