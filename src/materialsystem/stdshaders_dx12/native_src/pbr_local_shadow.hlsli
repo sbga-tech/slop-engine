@@ -44,6 +44,7 @@ float PBR_StaticTexel( int2 address, float reference )
 	return layers.w ? float( reference <= layers.x ) :
 		lerp( float( reference <= depths.x ), float( reference <= depths.y ), layers.z );
 }
+// Volume samples keep the compact bilinear kernel.
 float PBR_StaticVisibility( float3 texelDepth )
 {
 	float2 pixel = texelDepth.xy - 0.5;
@@ -55,6 +56,34 @@ float PBR_StaticVisibility( float3 texelDepth )
 	float d = PBR_StaticTexel( p + int2( 1, 1 ), texelDepth.z );
 	return lerp( lerp( a, b, f.x ), lerp( c, d, f.x ), f.y );
 }
+// Integrate bilinear PCF over one texel. The quadratic B-spline joins with continuous slope and
+// fits the existing 1.5-texel receiver offset. Compare both layers before weighting the samples.
+float PBR_StaticPCF( float3 texelDepth )
+{
+	int2 center = int2( floor( texelDepth.xy ) );
+	float2 f = frac( texelDepth.xy );
+	float2 hi = 0.5 * f * f;
+	float2 lo = 0.5 * ( 1.0 - f ) * ( 1.0 - f );
+	float2 mid = 1.0 - lo - hi;
+	float3 wx = float3( lo.x, mid.x, hi.x );
+	float3 wy = float3( lo.y, mid.y, hi.y );
+	float2 d = f - 0.5;
+	float3 tx = float3( max( -d.x, 0.0 ), 1.0 - abs( d.x ), max( d.x, 0.0 ) );
+	float3 ty = float3( max( -d.y, 0.0 ), 1.0 - abs( d.y ), max( d.y, 0.0 ) );
+	float mean = 0.0, square = 0.0, sharp = 0.0;
+	[unroll] for ( int y = -1; y <= 1; ++y )
+	{
+		float3 row;
+		[unroll] for ( int x = -1; x <= 1; ++x )
+			row[x + 1] = PBR_StaticTexel( center + int2( x, y ), texelDepth.z );
+		mean += wy[y + 1] * dot( wx, row );
+		square += wy[y + 1] * dot( wx, row * row );
+		sharp += ty[y + 1] * dot( tx, row );
+	}
+	// Keep the bilinear contrast of fine cutouts. Blend to the full kernel as the local standard
+	// deviation of visibility reaches a quarter of the lit-to-shadow range.
+	return lerp( sharp, mean, saturate( ( square - mean * mean ) * 16.0 ) );
+}
 // The cached static chart of a light. A cube light's chart is six consecutive slots: the face that holds the direction
 // light -> receiver is chosen here.
 float PBR_ShadowStaticCompare( uint slots, float3 lightToReceiver, float3 positionWS, float3 normal )
@@ -65,7 +94,7 @@ float PBR_ShadowStaticCompare( uint slots, float3 lightToReceiver, float3 positi
 	if ( !( planeToTexel > 0.0 ) ||
 		!PBR_ShadowSlotProject( slot, positionWS + normal * ( 1.5 * length( lightToReceiver ) / planeToTexel ), texelDepth ) )
 		return 1.0;
-	return PBR_StaticVisibility( texelDepth );
+	return PBR_StaticPCF( texelDepth );
 }
 #if defined( PBR_LEAN )
 // The same comparison against a top-N light's work chart (its overlay slots), for the compact variant; the cubic
@@ -236,7 +265,7 @@ float PBR_LocalVisibility( bool smoothReceiver, PBRLightRecord light, uint slots
 	[branch] if ( staticSlot != PBR_LIGHT_SLOT_NONE )
 	{
 		staticVisibility = PBR_ShadowStaticCompare( slots, positionWS - light.originRadius.xyz, positionWS, normal );
-		++samples;
+		samples += 9;
 	}
 	float visibility = staticVisibility;
 	uint overlaySlot = PBR_LightOverlaySlot( slots );
