@@ -261,6 +261,10 @@ struct CFrameGenDX12::XellApi
 	decltype( &xellSetLoggingCallback ) setLoggingCallback = nullptr;
 	decltype( &xellGetVersion ) getVersion = nullptr;
 	uint64_t sleepKey = ~0ull; // last xellSetSleepMode (interval | low latency << 32) on the live context
+	// Activation can happen mid-frame, with older presents still queued. The client publishes
+	// the first complete frame; the presenting thread latches it until the next idle reset.
+	CInterlockedUInt firstSimulation;
+	bool presenting = false;
 };
 
 CFrameGenDX12::CFrameGenDX12() = default;
@@ -397,9 +401,21 @@ bool CFrameGenDX12::EnsureXellContext()
 	}
 	m_hXell = hXell;
 	m_pXell->sleepKey = ~0ull;
+	m_pXell->firstSimulation = 0;
+	m_pXell->presenting = false;
 	if ( m_bVerbose )
 		m_pXell->setLoggingCallback( hXell, XELL_LOGGING_LEVEL_DEBUG, XellLog );
 	return true;
+}
+
+// Caller holds m_MarkerMutex and has drained presentation and the GPU.
+void CFrameGenDX12::DestroyXellContext()
+{
+	if ( m_hXell )
+	{
+		m_pXell->destroy( static_cast<xell_context_handle_t>( m_hXell ) );
+		m_hXell = nullptr;
+	}
 }
 
 // Brings up the vendor provider; m_LatencyReason says why it cannot run.
@@ -504,7 +520,14 @@ void CFrameGenDX12::ApplyLatency()
 		{
 			const xell_result_t result = m_pXell->setSleepMode( static_cast<xell_context_handle_t>( m_hXell ), &params );
 			if ( result == XELL_RESULT_SUCCESS )
+			{
+				if ( !params.bLowLatencyMode )
+				{
+					m_pXell->firstSimulation = 0;
+					m_pXell->presenting = false;
+				}
 				m_pXell->sleepKey = nKey;
+			}
 			else
 				Warning( "ShaderAPIDX12 framegen: xellSetSleepMode failed (%d)\n", static_cast<int>( result ) );
 		}
@@ -1166,19 +1189,11 @@ void CFrameGenDX12::LoadXefg()
 	m_Xefg.available = true;
 }
 
-bool CFrameGenDX12::SelectXefg()
-{
-	if ( !EnsureXellContext() )
-		return false;
-	m_Kind = FrameGenKindDX12::XeFG;
-	m_nGenerated = 1; // clamped to the swap chain's maxSupportedInterpolations at adoption
-	m_bXefgEnabled = false;
-	m_bXefgWarned = false;
-	return true;
-}
-
 bool CFrameGenDX12::CreateXefgContext()
 {
+	AUTO_LOCK( m_MarkerMutex );
+	if ( !EnsureXellContext() )
+		return false;
 	xefg_swapchain_handle_t hXefg = nullptr;
 	const xefg_swapchain_result_t result = m_pXefg->createContext( m_pDevice, &hXefg );
 	if ( result != XEFG_SWAPCHAIN_RESULT_SUCCESS || !hXefg )
@@ -1203,6 +1218,13 @@ void CFrameGenDX12::DestroyXefgContext()
 		if ( result != XEFG_SWAPCHAIN_RESULT_SUCCESS )
 			Warning( "ShaderAPIDX12 framegen: xefgSwapChainDestroy failed (%d)\n", static_cast<int>( result ) );
 		m_hXefg = nullptr;
+		// The cross-vendor XeLL context retains timestamp queries from the previous proxy. Reusing it
+		// resolves unwritten queries on the first present after a HUD mode or provider switch.
+		if ( m_nVendor != 0x8086 )
+		{
+			AUTO_LOCK( m_MarkerMutex );
+			DestroyXellContext();
+		}
 	}
 	m_bXefgEnabled = false;
 }
@@ -1253,9 +1275,12 @@ bool CFrameGenDX12::Select( FrameGenKindDX12 kind, uint32_t nMultiplier, bool bH
 		}
 		break;
 	case FrameGenKindDX12::XeFG:
-		bOk = m_Xefg.available && SelectXefg();
-		if ( !bOk )
-			DestroyXefgContext();
+		bOk = m_Xefg.available;
+		if ( bOk )
+		{
+			m_Kind = FrameGenKindDX12::XeFG;
+			m_bXefgWarned = false;
+		}
 		break;
 	default:
 		break;
@@ -1366,11 +1391,10 @@ bool CFrameGenDX12::AdoptSwapChain( Microsoft::WRL::ComPtr<IDXGISwapChain3> &swa
 		uint32_t nMax = 1;
 		if ( m_pXefg->getProperties( hXefg, nullptr, 0, 0, DXGI_FORMAT_UNKNOWN, &properties ) >= XEFG_SWAPCHAIN_RESULT_SUCCESS && properties.maxSupportedInterpolations )
 			nMax = properties.maxSupportedInterpolations;
-		const uint32_t nGenerated = MIN( m_nMultiplier - 1, nMax );
-		if ( nGenerated != m_nGenerated )
+		// The paired XeLL context is now attached. Configure it even at x2 (the initial multiplier).
 		{
 			AUTO_LOCK( m_MarkerMutex );
-			m_nGenerated = nGenerated;
+			m_nGenerated = MIN( m_nMultiplier - 1, nMax );
 			ApplyLatency();
 		}
 		result = m_pXefg->setNumInterpolatedFrames( hXefg, m_nGenerated );
@@ -1728,6 +1752,13 @@ void CFrameGenDX12::BeforePresent( uint32_t nFrameId, bool bActive )
 		// right before the FSR Present (Anti-Lag 2 SDK README, "FSR 3 Frame Generation Support").
 		AMD::AntiLag2DX12::MarkEndOfFrameRendering( m_pAntiLag2 );
 	}
+	else if ( sleeper == LatencyKindDX12::XeLL && !m_pXell->presenting )
+	{
+		// Don't send orphaned present markers for queued frames from before XeLL activation.
+		// Interpolation itself follows the resources already tagged for this frame.
+		const uint32_t first = m_pXell->firstSimulation;
+		m_pXell->presenting = first && ( ( ClampFrameId( nFrameId ) - first ) & kFrameIdMask ) <= kFrameIdMask / 2;
+	}
 	if ( m_Kind == FrameGenKindDX12::XeFG && m_hXefg )
 	{
 		xefg_swapchain_handle_t hXefg = static_cast<xefg_swapchain_handle_t>( m_hXefg );
@@ -1740,10 +1771,12 @@ void CFrameGenDX12::BeforePresent( uint32_t nFrameId, bool bActive )
 		}
 		m_pXefg->setPresentId( hXefg, ClampFrameId( nFrameId ) );
 	}
-	if ( sleeper == LatencyKindDX12::XeLL )
+	if ( sleeper == LatencyKindDX12::XeLL && m_pXell->presenting )
 	{
-		AUTO_LOCK( m_MarkerMutex );
-		m_pXell->addMarkerData( static_cast<xell_context_handle_t>( m_hXell ), ClampFrameId( nFrameId ), XELL_PRESENT_START );
+		// The next simulation may already be in xellSleep under m_MarkerMutex. It needs this
+		// present to finish, so neither present marker may wait on that mutex.
+		m_pXell->addMarkerData( static_cast<xell_context_handle_t>( m_hXell ), ClampFrameId( nFrameId ),
+		    XELL_PRESENT_START );
 	}
 }
 
@@ -1764,10 +1797,10 @@ void CFrameGenDX12::AfterPresent( uint32_t nFrameId )
 			}
 		}
 	}
-	else if ( sleeper == LatencyKindDX12::XeLL )
+	else if ( sleeper == LatencyKindDX12::XeLL && m_pXell->presenting )
 	{
-		AUTO_LOCK( m_MarkerMutex );
-		m_pXell->addMarkerData( static_cast<xell_context_handle_t>( m_hXell ), ClampFrameId( nFrameId ), XELL_PRESENT_END );
+		m_pXell->addMarkerData( static_cast<xell_context_handle_t>( m_hXell ), ClampFrameId( nFrameId ),
+		    XELL_PRESENT_END );
 	}
 	switch ( m_Kind )
 	{
@@ -1865,9 +1898,17 @@ void CFrameGenDX12::Marker( uint32_t nMarker, uint32_t nFrameId )
 		xell_context_handle_t hXell = static_cast<xell_context_handle_t>( m_hXell );
 		const uint32_t nId = ClampFrameId( nFrameId );
 		static const xell_latency_marker_type_t s_Markers[] = { XELL_SIMULATION_START, XELL_SIMULATION_END, XELL_RENDERSUBMIT_START, XELL_RENDERSUBMIT_END };
+		if ( m_pXell->sleepKey == ~0ull )
+			break; // The swap chain is still being initialized.
 		if ( nMarker == SHADERAPIDX12_MARKER_SIMULATION_START )
+		{
 			m_pXell->sleep( hXell, nId );
-		m_pXell->addMarkerData( hXell, nId, s_Markers[nMarker - 1] );
+			m_pXell->addMarkerData( hXell, nId, XELL_SIMULATION_START );
+			if ( !m_pXell->firstSimulation )
+				m_pXell->firstSimulation = nId;
+		}
+		else if ( m_pXell->firstSimulation )
+			m_pXell->addMarkerData( hXell, nId, s_Markers[nMarker - 1] );
 		break;
 	}
 	default:
@@ -1928,11 +1969,7 @@ void CFrameGenDX12::Shutdown()
 			m_pSl->shutdown();
 			m_bSlInitialized = false;
 		}
-		if ( m_hXell )
-		{
-			m_pXell->destroy( static_cast<xell_context_handle_t>( m_hXell ) );
-			m_hXell = nullptr;
-		}
+		DestroyXellContext();
 		if ( m_pAntiLag2 )
 		{
 			AMD::AntiLag2DX12::DeInitialize( m_pAntiLag2 );

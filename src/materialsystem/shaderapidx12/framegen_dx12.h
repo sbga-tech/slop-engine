@@ -15,6 +15,7 @@
 //          the recording owner at a GPU-idle boundary; PrepareFrame on the recording owner inside Present after
 //          the submission worker drained; BeforePresent/AfterPresent on whichever thread presents; Marker on any
 //          thread (serialised by a mutex, never touches D3D12); the recorded dispatch callback on the worker.
+//          XeLL present markers overlap the next simulation's sleep. The worker drains before context changes.
 //
 //=============================================================================//
 #ifndef FRAMEGEN_DX12_H
@@ -218,6 +219,7 @@ private:
 	void LoadXell();
 	void InitAntiLag2();
 	bool EnsureXellContext();
+	void DestroyXellContext();
 	bool EnsureLatencyProvider();
 	LatencyKindDX12 Sleeper() const;
 
@@ -227,7 +229,6 @@ private:
 	void LoadStreamline();
 	bool EnsureStreamline();
 	bool SelectDlssg( ID3D12CommandQueue *&pQueue );
-	bool SelectXefg();
 	void ReleaseDlssg( ID3D12CommandQueue *&pQueue );
 	bool CreateXefgContext();
 	void DestroyXefgContext();
@@ -293,7 +294,7 @@ private:
 	uint32_t m_nFfxWidth = 0, m_nFfxHeight = 0;
 	bool m_bFfxInverted = false, m_bFfxEnabled = false;
 
-	// XeFG + XeLL (the XeLL context also serves standalone XeLL and outlives XeFG selections)
+	// XeLL serves standalone low latency on Intel. Elsewhere its query history belongs to one XeFG chain.
 	void *m_hXefg = nullptr;
 	void *m_hXell = nullptr;
 	bool m_bXefgEnabled = false, m_bXefgWarned = false;
