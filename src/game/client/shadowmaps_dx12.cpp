@@ -85,7 +85,8 @@ ConVar r_pbr_nms_length( "r_pbr_nms_length", "4", FCVAR_ARCHIVE,
 	"Normal map shadow length in world units", true, 0, true, 32 );
 ConVar r_pbr_nms_steps( "r_pbr_nms_steps", "8", FCVAR_ARCHIVE,
 	"Max samples per normal map shadow", true, 1, true, 16 );
-ConVar r_shadowmap_resolution( "r_shadowmap_resolution", "1", FCVAR_ARCHIVE, "Shadow maps: 0 low, 1 medium, 2 high, 3 ultra", true, 0, true, 3 );
+ConVar r_shadowmap_resolution( "r_shadowmap_resolution", "1", FCVAR_ARCHIVE,
+	"Local shadow faces: 0 Low 512, 1 Medium 768, 2 High 1024, 3 Extra 2048", true, 0, true, 3 );
 ConVar r_shadowmap_filter( "r_shadowmap_filter", "1", FCVAR_ARCHIVE, "Sun shadows: 0 PCF, 1 soft", true, 0, true, 1 );
 ConVar r_shadowmap_local_filter( "r_shadowmap_local_filter", "1", FCVAR_ARCHIVE, "Local shadows: 0 filtered, 1 sharp", true, 0, true, 1 );
 ConVar r_shadowmap_vram_limit( "r_shadowmap_vram_limit", "0.9", FCVAR_ARCHIVE, "VRAM fraction allowed with shadow maps (0 unlimited)", true, 0.0f, true, 1.0f );
@@ -115,26 +116,21 @@ using ShadowPage = ITexture *;
 struct ShadowMapResolution_t
 {
 	int csm, csmUseful, atlas;
-	int local, localUseful, page, slots;
+	int local, page;
 	int sun, sunUseful;
-	int projected;
+	int projected, projectorCap;
 };
-// Logical pages stay 4096; physical targets contain only occupied slots and grow without moving charts.
-enum { kShadowPageSlots = 256 };
+// Local faces share the work page with projectors, whose own limits are independent of the local grid.
 static const ShadowMapResolution_t kShadowResolution[4] = {
-	{ 1024, 988, 2048, 256, 220, 4096, 16, 2048, 2012, 256 },
-	{ 1536, 1500, 3072, 256, 220, 4096, 16, 4096, 4060, 512 },
-	{ 2048, 2012, 4096, 512, 476, 4096, 8, 4096, 4060, 1024 },
-	{ 4096, 4060, 8192, 1024, 988, 4096, 4, 4096, 4060, 1024 },
+	{ 1024, 988, 2048, 512, DX12_SHADOW_STATIC_ATLAS_SIZE, 2048, 2012, 256, 256 },
+	{ 1536, 1500, 3072, DX12_SHADOW_MEDIUM_SLOT_SIZE, DX12_SHADOW_STATIC_ATLAS_SIZE, 4096, 4060, 512, 256 },
+	{ 2048, 2012, 4096, 1024, DX12_SHADOW_STATIC_ATLAS_SIZE, 4096, 4060, 1024, 512 },
+	{ 4096, 4060, 8192, DX12_SHADOW_STATIC_SLOT_MAX, DX12_SHADOW_MAX_ATLAS_SIZE, 4096, 4060, 1024, 1024 },
 };
 ShadowMapResolution_t g_ShadowRes = kShadowResolution[2];
 // The same slots hold either scalar D32 depth or two depth layers and coverage in RGBA16. Rasterization
 // stays D32 in both modes: raw 16-bit perspective depth alone loses thin blockers near the far plane.
-const int kStaticAtlasWidth = DX12_SHADOW_STATIC_ATLAS_SIZE;			// 4096
-const int kStaticAtlasHeight = DX12_SHADOW_STATIC_ATLAS_SIZE;		// square: R2 validates staticAtlas/workPage as square PoT
-const int kStaticSlotMax = DX12_SHADOW_STATIC_SLOT_MAX;				// 1024
-const int kStaticSlotMin = DX12_SHADOW_STATIC_SLOT_MIN;				// 64
-const int kStaticLevels = 5;										// 1024, 512, 256, 128, 64
+constexpr int kStaticLevels = 5; // Four roots across, down to 64 cells across, regardless of page size.
 const int kStaticChartsPerFrame = 2;								// render budget (4.3)
 const int kStaticPrimeCharts = 64;									// level load: the spawn view's wanted set
 const int kStaticIdleFrames = 300;									// a chart no view wanted this long returns its slot
@@ -335,13 +331,14 @@ struct LocalLight_t
 	uint64 staticCasterRevision = 0;
 };
 // R2/S3: lighting ABI 7 binds exactly two shadow textures per view, the static atlas and this work page. The page is a
-// square power-of-two D32 target; the top-N overlay charts occupy a square grid of g_ShadowRes.local-sized slots.
+// square power-of-two D32 target. A chart can use less than its full grid cell.
 struct WorkPage_t
 {
 	WorkPage_t() : target(0), slotSize(0), columns(0), rows(0), capacity(0), generation(1), ownershipChanged(false) {}
 	ShadowPage target;
 	int slotSize, columns, rows, capacity;
 	int bandSlot = 0, bandHeight = 0, bandPerRow = 0;
+	int side = 0; // The 768 grid leaves a strip at the edge of a power-of-two texture.
 	uint32 generation;
 	bool ownershipChanged;	// A detached slot may still be sampled by a queued packet: copy before reuse.
 };
@@ -356,6 +353,7 @@ struct ProjectedMirror_t
 ProjectedMirror_t g_ProjectedMirrors[DX12_PBR_MAX_PROJECTED_LIGHTS];
 uint32 g_ChartSerial = 0;
 const int kReservedWorkSlot = 0x4000;
+int g_WorkCellSize = 0; // Main-thread selection, shared by all receivers and projector mirrors this frame.
 // Pages a copy retired while queued views still sampled them. They are re-used for later copies (bounded by the
 // frames in flight), never dropped: a released page is only deleted at level shutdown, when every lease is gone.
 struct WorkPageSpare_t { ShadowPage page; int size; };
@@ -1335,7 +1333,7 @@ void DestroyTarget( ShadowPage &target )
 		g_RetiredPages.AddToTail( target );
 	target = nullptr;
 }
-// S3 static atlas: a quadtree of 1024..64 texel slots over one 4096x2048 D32 target. A level-L cell (cx,cy) covers
+// S3 static atlas: a quadtree of square slots. A level-L cell (cx,cy) covers
 // size-L texels at (cx*size, cy*size); splitting marks the parent and frees three sisters; freeing coalesces the four
 // free sisters back into their parent. Cells are dense per level, so the state and free lists are sized once.
 struct ShadowAtlas_t
@@ -1367,13 +1365,13 @@ ShadowPage g_StaticSample = nullptr, g_StaticResolve = nullptr;
 bool g_TemporalCharts = true;
 const int kChartSamples = 16;
 
-int StaticSlotSize( int level ) { return kStaticSlotMax >> level; }
+int StaticSlotSize( int level ) { return g_ShadowRes.page / ( 4 << level ); }
 
 void ResetStaticAtlas()
 {
 	g_StaticAtlas.texels=0;
 	int cells[kStaticLevels];
-	g_StaticAtlas.cellsX[0]=kStaticAtlasWidth/kStaticSlotMax; g_StaticAtlas.cellsY[0]=kStaticAtlasHeight/kStaticSlotMax;
+	g_StaticAtlas.cellsX[0] = g_StaticAtlas.cellsY[0] = g_ShadowRes.page / StaticSlotSize( 0 );
 	cells[0]=g_StaticAtlas.cellsX[0]*g_StaticAtlas.cellsY[0];
 	for ( int l=1;l<kStaticLevels;++l )
 	{
@@ -1851,20 +1849,12 @@ bool LocalEmitterFaced( const LocalLight_t &local, const ShadowCasterVolume_t *f
 		(local.selectionAimValid && BoxInVolume(*frustum,local.selectionAim,local.selectionAim));
 }
 
-// S3 level of detail (4.3): the wanted size is the projected diameter of the light's range sphere, rounded up to a slot
-// size and capped by r_shadowmap_resolution. A point light's six faces get one level less than a spot's single chart.
-int StaticLevelCapSize()
+// Select the smallest fitting cell up to the tier cap. Medium renders 768 inside a 1024 root.
+int StaticLevelForPixels( float pixels )
 {
-	const int level=clamp(r_shadowmap_resolution.GetInt(),0,3);
-	return MIN(kStaticSlotMax,MAX(kStaticSlotMin,kStaticSlotMin<<(level+1)));
-}
-int StaticLevelForPixels( int pixels )
-{
-	const int cap=StaticLevelCapSize();
-	int size=kStaticSlotMin;
-	while ( size<pixels && size<cap ) size*=2;
-	int level=0;
-	while ( level+1<kStaticLevels && StaticSlotSize(level)>size ) ++level;
+	int level = 0;
+	pixels = MIN( pixels, float( g_ShadowRes.local ) );
+	while ( level + 1 < kStaticLevels && StaticSlotSize( level + 1 ) >= pixels ) ++level;
 	return level;
 }
 float StaticProjectedDiameterPixels( const Vector &origin, float radius, const CViewSetup &setup )
@@ -1917,7 +1907,7 @@ void UpdateRealtimeSelection( const CViewSetup &setup )
 		const float diameter=StaticProjectedDiameterPixels(local.world.origin,chartRadius,setup);
 		local.staticWanted=eligible && diameter>=1.0f;
 		local.staticWantedLevel=local.staticWanted ?
-			StaticLevelForPixels((int)MIN(ceilf(local.faceCount==6 ? diameter*0.5f : diameter),(float)kStaticSlotMax)) : 0;
+			StaticLevelForPixels( local.faceCount == 6 ? diameter * 0.5f : diameter ) : 0;
 		local.staticImportance=styledRadiance*MAX(diameter,1.0f)*MAX(diameter,1.0f);
 		local.staticDistanceSquared=( local.world.origin - setup.origin ).LengthSqr();
 		ShadowLightRank_t &rank=g_LightRanks[i];
@@ -1940,7 +1930,7 @@ void UpdateRealtimeSelection( const CViewSetup &setup )
 		const float diameter=StaticProjectedDiameterPixels(light.world.origin,chartRadius,setup);
 		light.staticWanted=eligible && diameter>=1.0f && (!preview || styledRadiance>0.0f);
 		light.staticWantedLevel=light.staticWanted ?
-			StaticLevelForPixels((int)MIN(ceilf(light.faceCount==6 ? diameter*0.5f : diameter),(float)kStaticSlotMax)) : 0;
+			StaticLevelForPixels( light.faceCount == 6 ? diameter * 0.5f : diameter ) : 0;
 		light.staticImportance=styledRadiance*MAX(diameter,1.0f)*MAX(diameter,1.0f);
 		light.staticDistanceSquared=( light.world.origin - setup.origin ).LengthSqr();
 	}
@@ -2693,12 +2683,13 @@ void ResetSunTargets()
 // The flashlight band shares the work page with local lights.
 int BandSlotSize( const ShadowMapResolution_t &r )
 {
-	return r_flashlightdepthres.GetInt() < r.projected ? r.local : r.projected;
+	return r_flashlightdepthres.GetInt() < r.projected ? r.projectorCap : r.projected;
 }
 int WorkSlotSize( const LocalLight_t &local )
 {
-	if ( local.projectedRow < 0 ) return g_ShadowRes.local;
-	int size = local.reservedSlot >= 0 ? BandSlotSize( g_ShadowRes ) : g_ShadowRes.local;
+	if ( local.projectedRow < 0 ) return g_WorkCellSize;
+	int size = local.reservedSlot >= 0 ? BandSlotSize( g_ShadowRes ) : g_ShadowRes.projectorCap;
+	if ( local.reservedSlot < 0 && size > g_WorkCellSize ) size /= 2;
 	while ( size > local.requestedSide && size > DX12_SHADOW_STATIC_SLOT_MIN ) size /= 2;
 	return size;
 }
@@ -2707,11 +2698,14 @@ int BandHeight( int side, int bandSlot )
 	int perRow = side / bandSlot;
 	return ( ( DX12_PBR_RESERVED_FLASHLIGHTS + perRow - 1 ) / perRow ) * bandSlot;
 }
+int WorkCapacity( int side, int slot, int band )
+{
+	return ( side / slot ) * ( ( side - BandHeight( side, band ) ) / slot );
+}
 int WorkPageSide( int slotSize, int bandSlot, int needed )
 {
-	int side = 4 * slotSize;
-	while ( side < DX12_SHADOW_STATIC_ATLAS_SIZE &&
-		( side / slotSize ) * ( ( side - BandHeight( side, bandSlot ) ) / slotSize ) < needed ) side *= 2;
+	int side = 2048;
+	while ( side < g_ShadowRes.page && WorkCapacity( side, slotSize, bandSlot ) < needed ) side *= 2;
 	return side;
 }
 
@@ -2720,16 +2714,14 @@ uint64 ShadowLevelBytes( int level )
 	const ShadowMapResolution_t &r=kShadowResolution[level];
 	const uint64 atlas=uint64(r.atlas)*r.atlas, sun=uint64(r.sun)*r.sun, local=uint64(r.local)*r.local;
 	const uint64 viewModel=uint64(kViewModelSunSize)*kViewModelSunSize;
-	const uint64 workSide = WorkPageSide( r.local, BandSlotSize( r ), 48 );
-	const uint64 workPage=workSide*workSide;
-	const uint64 staticAtlas=uint64(kStaticAtlasWidth)*kStaticAtlasHeight;
+	const uint64 staticAtlas = uint64( r.page ) * r.page;
 	const uint64 sunSkyTile = uint64( r.sun ) * ( r.sun / 4 );
 	const uint64 skyClipSide = MAX( r.csm, r.sun );
 	// Include the lazy rigid cascade, static billboard clean layer and separate sky clip depth target.
 	const uint64 sunTargets = 3 * atlas + viewModel + 2 * sun + sunSkyTile + skyClipSide * skyClipSide;
 	const uint64 localBytes = r_shadowmap_temporal.GetBool() ?
-		8 * staticAtlas + 12 * kStaticSlotMax * kStaticSlotMax : 4 * ( staticAtlas + kStaticChartsPerFrame * local );
-	return 4 * ( sunTargets + workPage ) + localBytes;
+		8 * staticAtlas + 12 * local : 4 * ( staticAtlas + kStaticChartsPerFrame * local );
+	return 4 * ( sunTargets + staticAtlas ) + localBytes;
 }
 
 int AllowedShadowResolution( int requested )
@@ -2788,23 +2780,30 @@ void ApplyShadowResolution()
 	if ( !ShadowResolutionTargetsIdle() ) return;
 	ResetWorkPage();
 	ResetSunTargets();
-	ResetStaticCharts();
 	DestroyTarget(g_SunSkyTarget);
 	g_TemporalCharts = temporal;
 	g_ShadowResLevel=level; g_ShadowRes=kShadowResolution[level];
+	ResetStaticCharts();
 	InvalidateShadowDepthCaches();
 }
 // The band never participates in free-list allocation, even when all flashlights are off.
 bool ReconfigureWorkPage( int slotSize, int bandSlot, int neededSlots )
 {
-	const int side = WorkPageSide( slotSize, bandSlot, neededSlots );
+	int side = WorkPageSide( slotSize, bandSlot, neededSlots );
+	if ( g_WorkPage.target && g_WorkPage.bandSlot == bandSlot )
+		side = MAX( side, g_WorkPage.side );
 	const int columns = side / slotSize;
 	// Turning changes the visible face count. Keep the high-water size until the layout changes.
-	if ( g_WorkPage.target && g_WorkPage.slotSize == slotSize && g_WorkPage.columns >= columns &&
+	if ( g_WorkPage.target && g_WorkPage.slotSize == slotSize && g_WorkPage.side == side &&
 		g_WorkPage.bandSlot == bandSlot ) return true;
-	DestroyTarget(g_WorkPage.target);
-	for ( WorkPageSpare_t &spare : g_WorkPagePool ) DestroyTarget(spare.page);
-	g_WorkPagePool.RemoveAll();
+	// Switching grids on a crowded page changes ownership, not the texture.
+	const bool reuse = g_WorkPage.target && g_WorkPage.side == side;
+	if ( !reuse )
+	{
+		DestroyTarget( g_WorkPage.target );
+		for ( WorkPageSpare_t &spare : g_WorkPagePool ) DestroyTarget( spare.page );
+		g_WorkPagePool.RemoveAll();
+	}
 	++g_WorkPage.generation;
 	g_WorkPage.slotSize = slotSize;
 	g_WorkPage.columns = columns;
@@ -2813,12 +2812,13 @@ bool ReconfigureWorkPage( int slotSize, int bandSlot, int neededSlots )
 	g_WorkPage.bandHeight = BandHeight( side, bandSlot );
 	g_WorkPage.rows = ( side - g_WorkPage.bandHeight ) / slotSize;
 	g_WorkPage.capacity = columns * g_WorkPage.rows;
-	g_WorkPage.ownershipChanged = false;
-	g_WorkPage.target=CreateShadowDepthPage("shadow_work_page",side,side);
+	g_WorkPage.side = side;
+	g_WorkPage.ownershipChanged = reuse;
+	if ( !reuse ) g_WorkPage.target = CreateShadowDepthPage( "shadow_work_page", side, side );
 	if ( !g_WorkPage.target ) return false;
 	g_WorkSlotsFree.RemoveAll();
 	g_WorkSlotsFree.EnsureCapacity(g_WorkPage.capacity);
-	for ( int s=g_WorkPage.capacity-1;s>=0;--s ) g_WorkSlotsFree.AddToTail(s);
+	for ( int s = g_WorkPage.capacity - 1; s >= 0; --s ) g_WorkSlotsFree.AddToTail( s );
 	// The new free list contains every slot, including indices that fit both layouts.
 	for ( int l=0;l<g_Locals.Count();++l ) for ( int f=0;f<6;++f )
 	{
@@ -2914,7 +2914,7 @@ bool WritableWorkPage( CShadowViewData &data )
 	if ( !g_WorkPage.target ) return false;
 	const bool copy=( g_WorkPage.ownershipChanged && !TargetIdle(g_WorkPage.target) ) || ParentSamples(g_WorkPage.target);
 	if ( !copy ) { g_WorkPage.ownershipChanged=false; return true; }
-	const int size=g_WorkPage.columns*g_WorkPage.slotSize;
+	const int size = g_WorkPage.side;
 	ShadowPage previous=g_WorkPage.target, next=nullptr;
 	for ( int i = 0; i < g_WorkPagePool.Count(); ++i )
 		if ( g_WorkPagePool[i].size == size && TargetIdle( g_WorkPagePool[i].page ) )
@@ -3009,8 +3009,23 @@ bool LocalFaceProjection( const LocalLight_t &local, int face, int size, int use
 	{
 		ShadowMapScene_LocalFaceMatrices( local.world, face, nearDepth, farDepth, size, useful,
 			worldToView, projection, clip, tanRenderedHalfFov );
-		if ( local.faceCount == 6 ) ShadowMapScene_CubeFaceBasis( face, forward, up, right );
-		else { forward=local.world.normal; VectorNormalize(forward); ShadowMapScene_SunBasis(forward,right,up); }
+		forward.Init( worldToView[2][0], worldToView[2][1], worldToView[2][2] );
+		up.Init( worldToView[1][0], worldToView[1][1], worldToView[1][2] );
+		if ( local.faceCount == 1 )
+		{
+			// Roll the grid inside the circular cone. A vertical silhouette then crosses columns
+			// at a 1:2 slope instead of taking long, coherent single-texel steps. Keep the raster
+			// camera and receiver matrix in lockstep, including for static-to-work depth copies.
+			constexpr float sine = 0.4472135955f, cosine = 2.f * sine;
+			right.Init( worldToView[0][0], worldToView[0][1], worldToView[0][2] );
+			up = cosine * up + sine * right;
+			for ( int i = 0; i < 4; ++i )
+			{
+				const float x = clip[0][i], y = clip[1][i];
+				clip[0][i] = cosine * x - sine * y;
+				clip[1][i] = sine * x + cosine * y;
+			}
+		}
 	}
 	SetupLightView(view,local.world.origin,forward,up,projection,nearDepth,farDepth,size,false,0,tanRenderedHalfFov);
 	return ExtractVolume(clip,volume);
@@ -3819,21 +3834,23 @@ bool CreateStaticAtlasTarget()
 	// Created on the first shadowed view of a map; the startup allocation phase is closed by then.
 	materials->ReEnableRenderTargetAllocation_IRealizeIfICallThisAllTexturesWillBeUnloadedAndLoadTimeWillSufferHorribly();
 	materials->BeginRenderTargetAllocation();
+	const int side = g_ShadowRes.page;
+	const int local = g_ShadowRes.local;
 	if ( g_TemporalCharts )
 	{
-		g_StaticAtlas.target = g_PassMaterials->CreateRenderTarget( { "shadow_static_history", kStaticAtlasWidth,
-			kStaticAtlasHeight, RT_SIZE_LITERAL, IMAGE_FORMAT_RGBA16161616, MATERIAL_RT_DEPTH_NONE, 0, 0 } );
-		g_StaticResolve = g_PassMaterials->CreateRenderTarget( { "shadow_static_resolve", kStaticSlotMax,
-			kStaticSlotMax, RT_SIZE_LITERAL, IMAGE_FORMAT_RGBA16161616, MATERIAL_RT_DEPTH_NONE, 0, 0 } );
-		g_StaticSample = g_PassMaterials->CreateRenderTarget( { "shadow_static_sample", kStaticSlotMax,
-			kStaticSlotMax, RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
+		g_StaticAtlas.target = g_PassMaterials->CreateRenderTarget( { "shadow_static_history", side, side,
+			RT_SIZE_LITERAL, IMAGE_FORMAT_RGBA16161616, MATERIAL_RT_DEPTH_NONE, 0, 0 } );
+		g_StaticResolve = g_PassMaterials->CreateRenderTarget( { "shadow_static_resolve", local, local,
+			RT_SIZE_LITERAL, IMAGE_FORMAT_RGBA16161616, MATERIAL_RT_DEPTH_NONE, 0, 0 } );
+		g_StaticSample = g_PassMaterials->CreateRenderTarget( { "shadow_static_sample", local, local,
+			RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
 			0, RenderTargetDescDX12::ClearDepthZero } );
 		if ( g_StaticResolve ) g_StaticResolve->AddRef();
 		if ( g_StaticSample ) g_StaticSample->AddRef();
 	}
 	else
-		g_StaticAtlas.target = g_PassMaterials->CreateRenderTarget( { "shadow_static_atlas", kStaticAtlasWidth,
-			kStaticAtlasHeight, RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
+		g_StaticAtlas.target = g_PassMaterials->CreateRenderTarget( { "shadow_static_atlas", side, side,
+			RT_SIZE_LITERAL, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_ONLY, 0,
 			0, RenderTargetDescDX12::ClearDepthZero } );
 	if ( g_StaticAtlas.target ) g_StaticAtlas.target->AddRef();
 	if ( !g_TemporalCharts && g_StaticAtlas.target )
@@ -3952,6 +3969,20 @@ bool RenderStaticChart( CShadowViewData &data, int owner, int face, int slot )
 	++data.stats.staticChartRenders; ++g_StaticRendersTotal;
 	return true;
 }
+
+void PlaceStaticChart( StaticChart_t &chart, int level, int cell )
+{
+	chart.cell = cell;
+	chart.level = level;
+	const int stride = StaticSlotSize( level );
+	chart.size = MIN( stride, g_ShadowRes.local );
+	chart.x = ( cell % g_StaticAtlas.cellsX[level] ) * stride;
+	chart.y = ( cell / g_StaticAtlas.cellsX[level] ) * stride;
+	chart.valid = false;
+	chart.dirty = true;
+	chart.samples = 0;
+}
+
 void PlanStaticCharts( CShadowViewData &data )
 {
 	VPROF_BUDGET( "ShadowMapsDX12::PlanStaticCharts", "Shadowmaps" );
@@ -3975,6 +4006,9 @@ void PlanStaticCharts( CShadowViewData &data )
 			if ( chart.cell>=0 )
 			{
 				if ( chart.level==chart.wantedLevel ) continue;
+				// Keep a warm chart visible until its replacement gets a render slot.
+				if ( chart.valid && ( chart.level == 0 || chart.wantedLevel == 0 ) )
+					continue;
 				// A demoted chart retries its wanted size only once the atlas can hold it; otherwise the atlas could
 				// never fill and the chart would free and re-place every frame (4.3's level drop is sticky).
 				if ( chart.wantedLevel<chart.level && !StaticCanAllocate(chart.wantedLevel) ) continue;
@@ -3991,8 +4025,12 @@ void PlanStaticCharts( CShadowViewData &data )
 		const int owner=ownerIndex<g_Locals.Count() ? ownerIndex : (ownerIndex-g_Locals.Count())|kDynamicOwnerBit;
 		LocalLight_t &local=LightByOwner(owner);
 		for ( int f=0;f<6 && !local.staticWanted;++f )
-			if ( local.staticChart[f].cell>=0 && frame-local.staticChart[f].lastWantedFrame>kStaticIdleFrames )
-				ReleaseStaticChart(local,f);
+		{
+			const StaticChart_t &chart = local.staticChart[f];
+			// Don't strand four cells per promoted face for the idle period when the view turns.
+			if ( chart.cell >= 0 && ( frame - chart.lastWantedFrame > kStaticIdleFrames || chart.level == 0 ) )
+				ReleaseStaticChart( local, f );
+		}
 	}
 	g_StaticPlaces.Sort(StaticPlaceCompare);
 	for ( int i=0;i<g_StaticPlaces.Count();++i )
@@ -4001,17 +4039,15 @@ void PlanStaticCharts( CShadowViewData &data )
 		StaticChart_t &chart=local.staticChart[g_StaticPlaces[i].face];
 		int level=g_StaticPlaces[i].level, cell=-1;
 		// The atlas is full at this level: this is the least important placement that still lacks a slot, so it drops
-		// a level, and so on down to 64 texels (4.3).
+		// a level, and so on down to the smallest cell.
 		while ( level<kStaticLevels && !AllocateStaticSlot(level,cell) ) ++level;
 		if ( cell<0 )
 		{
-			// No slot even at 64 texels: the light has no static chart and is not lit this frame (4.3).
+			// No slot even at the lowest level: the light has no static chart this frame.
 			chart.cell=-1; chart.size=0; chart.valid=false;
 			continue;
 		}
-		chart.cell=cell; chart.level=level; chart.size=StaticSlotSize(level);
-		chart.x=(cell%g_StaticAtlas.cellsX[level])*chart.size; chart.y=(cell/g_StaticAtlas.cellsX[level])*chart.size;
-		chart.valid=false; chart.dirty=true;
+		PlaceStaticChart( chart, level, cell );
 	}
 	for ( int ownerIndex=0;ownerIndex<ownerCount;++ownerIndex )
 	{
@@ -4029,8 +4065,11 @@ void PlanStaticCharts( CShadowViewData &data )
 				( chart.nearDepth!=nearDepth || chart.farDepth!=farDepth ) ) chart.dirty=true;
 			const bool refine = !chart.dirty && chart.valid && chart.mapGeneration == g_MapGeneration &&
 				chart.staticGeneration == g_StaticGeneration && chart.registrationGeneration == g_StaticLayerGeneration;
-			if ( refine && ( !g_TemporalCharts || chart.samples == kChartSamples ) ) continue;
-			StaticChartPlace_t job; job.owner=owner; job.face=f; job.level=chart.level;
+			const bool resize = refine && chart.level != chart.wantedLevel &&
+				( chart.level == 0 || chart.wantedLevel == 0 ) &&
+				( chart.wantedLevel > chart.level || StaticCanAllocate( chart.wantedLevel ) );
+			if ( refine && !resize && ( !g_TemporalCharts || chart.samples == kChartSamples ) ) continue;
+			StaticChartPlace_t job; job.owner=owner; job.face=f; job.level=resize ? chart.wantedLevel : chart.level;
 			job.refine = refine;
 			job.importance=chart.importance; job.distanceSquared=chart.distanceSquared;
 			g_StaticPending.AddToTail(job);
@@ -4054,7 +4093,20 @@ bool RenderStaticCharts( CShadowViewData &data, bool prime )
 	const int budget=prime ? kStaticPrimeCharts : kStaticChartsPerFrame;
 	const int renderCount=MIN(g_StaticPending.Count(),budget);
 	for ( int i=0;i<renderCount;++i )
-		if ( !RenderStaticChart( data, g_StaticPending[i].owner, g_StaticPending[i].face, i ) ) return false;
+	{
+		const StaticChartPlace_t &job = g_StaticPending[i];
+		StaticChart_t &chart = LightByOwner( job.owner ).staticChart[job.face];
+		if ( chart.level != job.level )
+		{
+			// An earlier promotion may have taken the last large cell. Keep the current shadow in that case.
+			if ( job.level < chart.level && !StaticCanAllocate( job.level ) ) continue;
+			FreeStaticCell( chart.level, chart.cell );
+			int cell;
+			if ( !AllocateStaticSlot( job.level, cell ) ) return Fail( SHADOWMAP_ERR_RESIDENCY );
+			PlaceStaticChart( chart, job.level, cell );
+		}
+		if ( !RenderStaticChart( data, job.owner, job.face, i ) ) return false;
+	}
 	data.stats.staticPending=g_StaticPendingCharts-(uint32)renderCount;
 	data.stats.staticTexels=g_StaticAtlas.texels;
 	if ( prime ) g_StaticPrimed=true;
@@ -5216,11 +5268,51 @@ void UpdateDynamicShadowBudget( const Vector &eye )
 // same winners in both receiver views. An overlay with a complete static chart can yield to a projector;
 // all lights without that fallback compete at the normal priority, including the 25% residency hysteresis.
 int g_WorkCellsNeeded = 0;
+
+// Reserve half-sized cells first so a crowded view can't fill the atlas with a few full-size lights.
+// Keep temporal history independent of the moving-caster ranking.
+void SelectHighDetailStaticCharts( const Vector &eye, CUtlVector<ShadowLightRank_t> &ranks )
+{
+	int cells = g_StaticAtlas.cellsX[1] * g_StaticAtlas.cellsY[1];
+	for ( int i = 0; i < g_Locals.Count() + g_Dynamic.Count(); ++i )
+	{
+		const int owner = i < g_Locals.Count() ? i : ( i - g_Locals.Count() ) | kDynamicOwnerBit;
+		LocalLight_t &light = LightByOwner( owner );
+		if ( !light.staticWanted ) continue;
+		cells -= light.faceCount;
+		if ( light.staticWantedLevel != 0 ) continue;
+		light.staticWantedLevel = 1;
+		float distance = light.staticDistanceSquared;
+		if ( light.selectionAimValid )
+			distance = MIN( distance, ( light.selectionAim - eye ).LengthSqr() );
+		// Retain a warm face until a challenger is 25% closer in the proximity ranking.
+		const float weight = light.staticChart[0].size == g_ShadowRes.local ? 1.25f * 1.25f : 1.f;
+		ranks.AddToTail( ShadowLightRank_t{ owner, uint32( owner ), -distance / weight } );
+	}
+	// Leave space for every ordinary request before spending three additional cells per promoted face.
+	int faces = cells / 3;
+	if ( faces <= 0 ) return;
+	ranks.Sort( LightRankCompare );
+	for ( const ShadowLightRank_t &rank : ranks )
+	{
+		LocalLight_t &light = LightByOwner( rank.relevantIndex );
+		if ( light.faceCount > faces ) continue;
+		light.staticWantedLevel = 0;
+		faces -= light.faceCount;
+		if ( !faces ) break;
+	}
+}
+
 void SelectWorkCharts( const CViewSetup &setup )
 {
+	// Main-thread scratch, reused for static proximity and then overlay selection.
 	static CUtlVector<ShadowLightRank_t> ranks;
 	ranks.RemoveAll();
+	if ( g_ShadowRes.local > StaticSlotSize( 1 ) )
+		SelectHighDetailStaticCharts( setup.origin, ranks );
+	ranks.RemoveAll();
 	g_WorkCellsNeeded = 0;
+	g_WorkCellSize = g_ShadowRes.local;
 	bool projectors = false;
 	for ( int i = 0; i < g_Locals.Count() + g_Dynamic.Count(); ++i )
 	{
@@ -5232,9 +5324,15 @@ void SelectWorkCharts( const CViewSetup &setup )
 		g_WorkCellsNeeded += light.faceCount;
 		ranks.AddToTail( ShadowLightRank_t{ owner, uint32( owner ), light.score } );
 	}
-	const int slot = g_ShadowRes.local, band = BandSlotSize( g_ShadowRes );
-	int side = WorkPageSide( slot, band, g_WorkCellsNeeded );
-	int available = ( side / slot ) * ( ( side - BandHeight( side, band ) ) / slot );
+	// Use the selected tier for every moving caster. Prefer a denser grid over dropping lights
+	// when the requested faces (including six per point light) cannot fit the largest page.
+	const int band = BandSlotSize( g_ShadowRes );
+	int available = WorkCapacity( g_ShadowRes.page, g_WorkCellSize, band );
+	for ( int level = g_ShadowResLevel; g_WorkCellsNeeded > available && level > 0; )
+	{
+		g_WorkCellSize = kShadowResolution[--level].local;
+		available = WorkCapacity( g_ShadowRes.page, g_WorkCellSize, band );
+	}
 	if ( g_WorkCellsNeeded <= available ) return;
 	ShadowCasterVolume_t volume;
 	const ShadowCasterVolume_t *frustum = SelectionFrustumVolume( setup, volume ) ? &volume : nullptr;
@@ -6415,7 +6513,7 @@ static bool BuildReceiverView( const CViewSetup &setup, ShadowMapReceiverViewKin
 				ShadowMapScene_LocalInfluence(light.world,supportedMins,supportedMaxs,light.influence);
 		}
 		if ( ( g_WorkCellsNeeded || projectedWork ) &&
-			!ReconfigureWorkPage( g_ShadowRes.local, BandSlotSize( g_ShadowRes ), g_WorkCellsNeeded ) )
+			!ReconfigureWorkPage( g_WorkCellSize, BandSlotSize( g_ShadowRes ), g_WorkCellsNeeded ) )
 		{
 			++data->stats.residencyFailures; Fail(SHADOWMAP_ERR_RESIDENCY); return AbortView(*data);
 		}
@@ -6846,8 +6944,9 @@ void PrintStats( const ShadowStats_t &s )
 		{
 			if ( !light.staticWanted || !light.faceCount ) continue;
 			const StaticChart_t &chart = light.staticChart[0];
-			Msg( "Shadowmaps history: light=%u xyz=%.2f %.2f %.2f side=%d samples=%d\n", light.selected.lightId,
-				light.world.origin.x, light.world.origin.y, light.world.origin.z, chart.size, chart.samples );
+			Msg( "Shadowmaps history: light=%u xyz=%.2f %.2f %.2f side=%d samples=%d overlay=%d\n",
+				light.selected.lightId, light.world.origin.x, light.world.origin.y, light.world.origin.z,
+				chart.size, chart.samples, light.workSelected && light.slot[0] >= 0 ? WorkSlotSize( light ) : 0 );
 		}
 	}
 	Msg("Shadowmaps depthWork: frame=%u renders=%u pageCopies=%u; lastView depthRenders=%u deferredCharts=%u initializingCharts=%u reusedCharts=%u pageCopies=%u crossFrameReusedCharts=%u crossFrameReusedSunCharts=%u uncertifiedCasters=%u rigidLayerRebuilds=%u overlayCasterDraws=%u\n",
@@ -6869,11 +6968,11 @@ void PrintStats( const ShadowStats_t &s )
 		g_SunCascades.clean,g_SunCascades.work,g_SunCascades.rigid,g_ViewModelSun);
 	Msg("Shadowmaps staticSun: sharedClean=%llu sharedWork=%llu cowSpares=%d\n",g_StaticSunClean,g_StaticSunWork,g_SunSpares.Count());
 	Msg("Shadowmaps workPage: side=%d slot=%d capacity=%d free=%d generation=%u\n",
-		g_WorkPage.target?g_WorkPage.columns*g_WorkPage.slotSize:0,g_WorkPage.slotSize,g_WorkPage.capacity,
+		g_WorkPage.target ? g_WorkPage.side : 0, g_WorkPage.slotSize, g_WorkPage.capacity,
 		g_WorkSlotsFree.Count(),g_WorkPage.generation);
 	Msg("Shadowmaps staticAtlas: size=%dx%d format=%s bytes=%llu wanted=%u placed=%u pending=%u unplaced=%u texels=%llu chartsPerFrame=%d renders=%u invalidations=%u rendersTotal=%llu invalidationsTotal=%llu\n",
-		kStaticAtlasWidth, kStaticAtlasHeight, g_TemporalCharts ? "RGBA16" : "D32",
-		uint64( kStaticAtlasWidth ) * kStaticAtlasHeight * ( g_TemporalCharts ? 8 : 4 ),
+		g_ShadowRes.page, g_ShadowRes.page, g_TemporalCharts ? "RGBA16" : "D32",
+		uint64( g_ShadowRes.page ) * g_ShadowRes.page * ( g_TemporalCharts ? 8 : 4 ),
 		s.staticWanted,s.staticPlaced,s.staticPending,s.staticUnplaced,(unsigned long long)s.staticTexels,kStaticChartsPerFrame,
 		s.staticChartRenders,s.staticInvalidations,(unsigned long long)g_StaticRendersTotal,(unsigned long long)g_StaticInvalidationsTotal);
 	for ( int i=0;i<g_FrameRigidEvents.Count();++i )

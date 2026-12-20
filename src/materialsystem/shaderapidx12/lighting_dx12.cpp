@@ -882,7 +882,7 @@ void CLightingDX12::Execute( LightingPacketDX12 *packet )
 			if ( !target )
 				continue; // a record that points at it fails below
 			const int width = target->GetActualWidth(), height = target->GetActualHeight();
-			if ( width != height || !PowerOfTwo( uint32( width ) ) || width > DX12_SHADOW_STATIC_ATLAS_SIZE || height <= 0 )
+			if ( width != height || !PowerOfTwo( uint32( width ) ) || width > DX12_SHADOW_MAX_ATLAS_SIZE || height <= 0 )
 				failure = kPacketError;
 		}
 		if ( !failure )
@@ -976,15 +976,15 @@ void CLightingDX12::Execute( LightingPacketDX12 *packet )
 			for ( int f = 0; f < 16; ++f )
 				if ( !ShadowMap_IsFiniteFloat( floats[f] ) )
 					failure = kPacketError;
-			if ( failure || ShadowValuesZero( floats, 16 ) || !PowerOfTwo( slot.rect[2] ) || !slot.rect[2] || slot.rect[3] ||
+			const bool validSize = slot.rect[2] == DX12_SHADOW_MEDIUM_SLOT_SIZE || PowerOfTwo( slot.rect[2] );
+			if ( failure || ShadowValuesZero( floats, 16 ) || !validSize || !slot.rect[2] || slot.rect[3] ||
 			    !ShadowMap_IsFiniteFloat( slot.depthNear ) || !ShadowMap_IsFiniteFloat( slot.depthFar ) ||
 			    !( slot.depthFar > slot.depthNear ) || !( slot.planeToTexel > 0.f ) || slot.weight < 0.f || slot.weight > 1.f )
 			{
 				failure = kPacketError;
 				break;
 			}
-			// A slot is read from the texture its records point at: the static atlas (64..1024 texels) or the work
-			// page (any power-of-two slot its side holds).
+			// A chart must fit the texture its records point at, including non-power-of-two Medium tiles.
 			const uint8 targets = packet->slotTargets[i];
 			if ( !targets && ( slot.rect[2] < DX12_SHADOW_STATIC_SLOT_MIN || slot.rect[2] > DX12_SHADOW_STATIC_SLOT_MAX ) )
 				failure = kPacketError;

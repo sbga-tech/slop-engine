@@ -1124,10 +1124,10 @@ static const Choice_t kPerfOverlay[] =
 
 static const Choice_t kQuality4[] =
 {
-	{ "#GraphicsOptions_Low", { 0, 0, 0, 0, 0 } },
-	{ "#GraphicsOptions_Medium", { 1, 0, 0, 0, 0 } },
-	{ "#GraphicsOptions_High", { 2, 0, 0, 0, 0 } },
-	{ "#GraphicsOptions_Ultra", { 3, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_ShadowResLow", { 0, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_ShadowResMedium", { 1, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_ShadowResHigh", { 2, 0, 0, 0, 0 } },
+	{ "#GraphicsOptions_ShadowResExtra", { 3, 0, 0, 0, 0 } },
 };
 
 static const Choice_t kShadowFilter[] =

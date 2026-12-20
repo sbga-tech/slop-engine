@@ -212,6 +212,43 @@ float4 PBR_WorkPageFootprint( int2 first )
 		g_PbrWorkPage.Load( int3( first + int2( 0, 1 ), 0 ) ),
 		g_PbrWorkPage.Load( int3( first + int2( 1, 1 ), 0 ) ) );
 }
+// Split the local chart into four interleaved half-resolution grids. Reconstruct them separately,
+// then average their visibilities, not their depths. Projected cookies retain their original filter.
+// A quadratic spline on each grid has a continuous slope and needs just three taps per axis.
+float3 PBR_ShadowPhaseWeights( float f )
+{
+	float lo = 0.5 * ( 1.0 - f ) * ( 1.0 - f );
+	float hi = 0.5 * f * f;
+	return float3( lo, 1.0 - lo - hi, hi );
+}
+float PBR_ShadowOverlayCoverage( PBRShadowChart c )
+{
+	float2 base = floor( c.centerPixel );
+	float2 f = ( c.centerPixel - base ) * 0.5;
+	float3 evenX = PBR_ShadowPhaseWeights( f.x + 0.5 );
+	float3 oddX = PBR_ShadowPhaseWeights( f.x );
+	float3 evenY = PBR_ShadowPhaseWeights( f.y + 0.5 );
+	float3 oddY = PBR_ShadowPhaseWeights( f.y );
+	int2 origin = int2( base ) + int2( c.homeRect.xy ) - 2;
+	float reference = c.centerDepth - dot( c.homeDepthGradient, 2.0 + 2.0 * f );
+	float2 gradient = c.homeDepthGradient;
+	float4 plane = float4( 0, gradient.x, gradient.y, gradient.x + gradient.y );
+	float4 visibility = 0;
+	[unroll] for ( int y = 0; y < 3; ++y )
+	{
+		float4 row = 0;
+		[unroll] for ( int x = 0; x < 3; ++x )
+		{
+			int2 tap = 2 * int2( x, y );
+			float4 depths = PBR_WorkPageFootprint( origin + tap );
+			float4 receiver = reference + dot( gradient, float2( tap ) ) + plane;
+			row += float4( receiver <= depths ) * float2( evenX[x], oddX[x] ).xyxy;
+		}
+		visibility += row * float2( evenY[y], oddY[y] ).xxyy;
+	}
+	return saturate( dot( visibility, float4( 0.25, 0.25, 0.25, 0.25 ) ) );
+}
+
 // The full 4x4 footprint is already integrated. Rotating a half-texel offset moves the entire edge every
 // frame, especially on grazing receivers where one chart texel can cover many screen pixels. Keep the
 // B-spline centered and its transition intact; contrast expansion exposes the chart's texel staircase.
@@ -282,9 +319,21 @@ float PBR_LocalVisibility( bool smoothReceiver, PBRLightRecord light, uint slots
 		{
 			// The contact masks are keyed by the record's static chart slot (the frozen record carries no lightId).
 			float contactVisibility = contact ? DX12_LocalContactVisibility( screenPos, staticSlot ) : 1.0;
-			float dynamicVisibility = min( PBR_ShadowOverlayCubic( chart ) * contactVisibility, staticVisibility );
-			visibility = lerp( staticVisibility, dynamicVisibility, weight );
-			samples += 16;
+			// Only planar receivers can extrapolate the comparison depth over the larger footprint.
+			// Smooth models keep the narrower normal-biased kernel to avoid self-shadowing.
+			float overlay;
+			[branch] if ( ( slots & PBR_LIGHT_SLOT_PROJECTED ) == 0u && !smoothReceiver &&
+				( cShadowView1.w & DX12_SHADOW_VIEW_LOCAL_SMOOTH ) != 0 )
+			{
+				overlay = PBR_ShadowOverlayCoverage( chart );
+				samples += 36;
+			}
+			else
+			{
+				overlay = PBR_ShadowOverlayCubic( chart );
+				samples += 16;
+			}
+			visibility = lerp( staticVisibility, min( overlay * contactVisibility, staticVisibility ), weight );
 		}
 #endif
 	}

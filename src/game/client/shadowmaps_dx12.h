@@ -47,8 +47,7 @@ extern ConVar r_shadowmap_realtime_fade_seconds; // archived, default .5 real se
 										// normal reversals ramp from current weight; weights/membership frozen across receivers
 										// live cap reduction/enable0 forces excess weakest weights to zero immediately;
 										// old physical replay/GPU targets retire without blocking logical slot admission
-extern ConVar r_shadowmap_resolution;	// archived, default 1, clamped [0,3]: 0 low, 1 medium, 2 high, 3 ultra
-										// high is the original 2048 cascade / 512 local / 4096 static sun
+extern ConVar r_shadowmap_resolution;	// archived, default 1: Low 512, Medium 768, High 1024, Extra 2048 per local face
 										// applied live at the next main view; recreates atlases and drops cached depth
 extern ConVar r_shadowmap_filter;		// archived, default 1, clamped [0,1]: 0 PCF, 1 PCSS; snapshotted per view packet
 extern ConVar r_shadowmap_local_near;	// archived, default 16 Source units, clamped [.1,64]; snapshotted per receiver view

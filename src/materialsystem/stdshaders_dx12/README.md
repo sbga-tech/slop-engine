@@ -896,11 +896,18 @@ The PCSS kernel uses the map's sun angular radius (`light_environment` SunSpread
 Maps authoring 0 (c1m2, c1m3) made the PCSS path fall back to PCF, so `r_shadowmap_filter` did nothing there and thin
 casters showed texel stair-steps. `r_shadowmap_sun_angle` (client, archived, default 0.27 degrees, the real sun) is the
 minimum radius the realtime filter uses; the bake is unchanged.
-Local-light shadows (`r_shadowmap_local_filter`, client, archived, default 1) use a centered 4×4 filter on the
-moving-caster overlay. Sharp (1) uses cubic B-spline weights. Filtered (0) uses a bilinearly interpolated 3×3 box.
-Both compare against the receiver plane at each tap. Neither shifts the footprint with `r_shadowmap_dither`:
-on a grazing wall a half-texel shift can move the shadow several screen pixels. Static charts and compact
-lighting keep the single hardware-filtered comparison. The shadow quality row controls sun PCSS, not local taps.
+Shadow resolution (`r_shadowmap_resolution`) sets the local shadow face size: Low 512, Medium 768, High 1024,
+Extra 2048. Medium uses a 768 viewport in each full-size cached cell and packs five moving charts across a
+4096 page. Extra doubles the page limit to 8192. The static cache keeps 16 samples per face and gives nearby
+lights the largest cells. If the moving faces cannot fit, the renderer selects the next smaller grid before
+dropping lights. The Shadows row controls sun PCSS separately.
+
+For moving local shadows, Sharp (`r_shadowmap_local_filter 1`, default) reconstructs four interleaved grids
+on planar receivers, using a 3×3 quadratic filter per grid with a separate depth comparison for every sample.
+Smooth model receivers and projectors keep the 4×4 cubic B-spline. Filtered (0) uses a bilinearly interpolated
+3×3 box. Neither shifts the footprint with `r_shadowmap_dither`. Compact lighting uses hardware PCF.
+Circular spotlights roll the shadow grid by atan(1/2) so vertical silhouettes cross texel columns frequently
+instead of producing long stair steps. Cubemap faces and projected cookies retain their original orientation.
 Measured at the two d1_trainstation_02 spots (PCSS, dither, DLSS) before the Low/Medium contact skip: Low 2.89 / 4.11,
 Medium 2.84 / 4.03, High 3.11 / 4.35, Extra 3.57 / 5.12, Off 2.30 / 2.89 ms GPU. One bollards run after the skip (same
 machine state, Off 3.31 vs 3.29 ms) measured Low 4.41 and Medium 4.36 ms against Medium 4.55 ms before (about -0.2 ms).

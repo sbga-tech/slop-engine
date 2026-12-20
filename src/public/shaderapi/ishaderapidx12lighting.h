@@ -228,8 +228,10 @@ struct DX12LightingSunVisibilityStats
 #define DX12_LIGHTING_V7_T_TILE_WORDS			7		// StructuredBuffer<uint>, tile count * words per tile
 #define DX12_LIGHTING_V7_TABLE_COUNT			8
 
-#define DX12_SHADOW_STATIC_ATLAS_SIZE			4096	// quadtree of 1024, 512, 256, 128 and 64 texel slots
-#define DX12_SHADOW_STATIC_SLOT_MAX				1024
+#define DX12_SHADOW_STATIC_ATLAS_SIZE			4096	// Regular page; Extra doubles cell size and page side together.
+#define DX12_SHADOW_MAX_ATLAS_SIZE				8192
+#define DX12_SHADOW_STATIC_SLOT_MAX				2048
+#define DX12_SHADOW_MEDIUM_SLOT_SIZE			768
 #define DX12_SHADOW_STATIC_SLOT_MIN				64
 
 // Culling tables. Records are sorted by the view depth of their range sphere's nearest point, so the records that
