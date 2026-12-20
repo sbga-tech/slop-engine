@@ -601,11 +601,6 @@ const char *CFrameGenDX12::UnavailableReason( FrameGenKindDX12 kind ) const
 	}
 }
 
-DXGI_FORMAT CFrameGenDX12::PresentFormat() const
-{
-	return m_Kind == FrameGenKindDX12::DLSSG || m_Kind == FrameGenKindDX12::XeFG ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R16G16B16A16_FLOAT;
-}
-
 IDXGIFactory6 *CFrameGenDX12::SwapChainFactory() const
 {
 	return m_Kind == FrameGenKindDX12::DLSSG ? m_pSlFactory.Get() : nullptr;
@@ -867,10 +862,10 @@ bool CFrameGenDX12::DlssgSetOptions( bool bOn, uint32_t nWidth, uint32_t nHeight
 	options.numBackBuffers = m_nDlssgBackBuffers;
 	options.mvecDepthWidth = options.colorWidth = nWidth;
 	options.mvecDepthHeight = options.colorHeight = nHeight;
-	options.colorBufferFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+	options.colorBufferFormat = m_PresentFormat;
 	options.mvecBufferFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 	options.depthBufferFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
-	options.hudLessBufferFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+	options.hudLessBufferFormat = m_PresentFormat;
 	options.onErrorCallback = DlssgError;
 	const sl::Result result = m_pSl->dlssgSetOptions( sl::ViewportHandle( 0u ), options );
 	if ( result != sl::Result::eOk )
@@ -1050,7 +1045,7 @@ bool CFrameGenDX12::CreateFfxFgContext( uint32_t nWidth, uint32_t nHeight, bool 
 	override.versionId = m_pFfx->fgVersionId;
 	ffxCreateContextDescFrameGenerationHudless hudless{};
 	hudless.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_HUDLESS;
-	hudless.hudlessBackBufferFormat = FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT;
+	hudless.hudlessBackBufferFormat = ffxApiGetSurfaceFormatDX12( m_PresentFormat );
 	hudless.header.pNext = &override.header;
 	ffxCreateContextDescFrameGenerationVersion version{};
 	version.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_VERSION;
@@ -1063,11 +1058,13 @@ bool CFrameGenDX12::CreateFfxFgContext( uint32_t nWidth, uint32_t nHeight, bool 
 	ffxCreateContextDescFrameGeneration create{};
 	create.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
 	create.header.pNext = &backend.header;
-	create.flags = FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE | FFX_FRAMEGENERATION_ENABLE_DISPLAY_RESOLUTION_MOTION_VECTORS | ( bInverted ? FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED : 0 ) |
+	create.flags = FFX_FRAMEGENERATION_ENABLE_DISPLAY_RESOLUTION_MOTION_VECTORS |
+	    ( m_PresentFormat == DXGI_FORMAT_R16G16B16A16_FLOAT ? FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE : 0 ) |
+	    ( bInverted ? FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED : 0 ) |
 	    ( m_bVerbose ? FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING : 0 );
 	create.displaySize = { nWidth, nHeight };
 	create.maxRenderSize = { nWidth, nHeight };
-	create.backBufferFormat = FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT;
+	create.backBufferFormat = hudless.hudlessBackBufferFormat;
 	ffxContext context = nullptr;
 	const ffxReturnCode_t created = m_pFfx->createContext( &context, &create.header, nullptr );
 	if ( created != FFX_API_RETURN_OK || !context )
@@ -1290,7 +1287,12 @@ bool CFrameGenDX12::AdoptSwapChain( Microsoft::WRL::ComPtr<IDXGISwapChain3> &swa
 	if ( !swap )
 		return false;
 	DXGI_SWAP_CHAIN_DESC1 desc{};
-	swap->GetDesc1( &desc );
+	if ( FAILED( swap->GetDesc1( &desc ) ) )
+	{
+		Fail( "could not query the frame-generation swap chain" );
+		return false;
+	}
+	m_PresentFormat = desc.Format;
 	m_bInverted = bInvertedDepth;
 	switch ( m_Kind )
 	{
@@ -1332,8 +1334,6 @@ bool CFrameGenDX12::AdoptSwapChain( Microsoft::WRL::ComPtr<IDXGISwapChain3> &swa
 		}
 		m_pFfxSwapChainContext = context;
 		swap.Attach( pRaw );
-		// The wrapper derives its transfer function from this call (scRGB -> FP16 linear).
-		swap->SetColorSpace1( DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 );
 		return true;
 	}
 	case FrameGenKindDX12::XeFG:
@@ -1455,8 +1455,9 @@ void CFrameGenDX12::BeforeResize( IDXGISwapChain3 *pSwap )
 	m_pHudless.Reset();
 }
 
-bool CFrameGenDX12::AfterResize( uint32_t nWidth, uint32_t nHeight )
+bool CFrameGenDX12::AfterResize( uint32_t nWidth, uint32_t nHeight, DXGI_FORMAT format )
 {
+	m_PresentFormat = format;
 	m_bDlssgPresentCountValid = false;
 	switch ( m_Kind )
 	{
@@ -1476,7 +1477,7 @@ bool CFrameGenDX12::AfterResize( uint32_t nWidth, uint32_t nHeight )
 //-----------------------------------------------------------------------------
 bool CFrameGenDX12::EnsureHudless( uint32_t nWidth, uint32_t nHeight )
 {
-	const DXGI_FORMAT format = PresentFormat();
+	const DXGI_FORMAT format = m_PresentFormat;
 	if ( m_pHudless && m_nHudlessWidth == nWidth && m_nHudlessHeight == nHeight && m_HudlessFormat == format )
 		return true;
 	m_pHudless.Reset();

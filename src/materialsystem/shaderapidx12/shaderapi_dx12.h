@@ -560,9 +560,11 @@ public:
 		None,
 		Gamma,
 		HdrScale,
-		HDRCubemap
+		HDRCubemap,
+		Srgb,
+		GammaSrgb
 	};
-	// Presentation encode of the scene into a scene-sized FP16 or R8G8B8A8_UNORM texture (textures_dx12.cpp).
+	// Final scene transfer to the swap chain or the frame generator's matching HUD-less texture.
 	bool EncodeSceneTo( ID3D12Resource *pDestination, D3D12_RESOURCE_STATES &destinationState );
 	float PresentOutputScale() const;
 	bool EnsureComputeRootSignature();

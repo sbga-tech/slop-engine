@@ -132,8 +132,6 @@ public:
 	// LastError() says why.
 	bool Select( FrameGenKindDX12 kind, uint32_t nMultiplier, bool bHudless, ID3D12CommandQueue *&pQueue );
 
-	// Swap-chain format for the active kind: R8G8B8A8_UNORM for DLSS-G/XeFG, FP16 scRGB otherwise.
-	DXGI_FORMAT PresentFormat() const;
 	// Factory the device must create its swap chain on: the Streamline proxy for DLSS-G, else nullptr (native).
 	IDXGIFactory6 *SwapChainFactory() const;
 	// Takes over a freshly created chain that has no back-buffer references yet: FSR wraps it (the pointer is
@@ -144,7 +142,7 @@ public:
 	void ReleaseSwapChain( Microsoft::WRL::ComPtr<IDXGISwapChain3> &swap );
 	// Brackets ResizeBuffers on the adopted chain (FSR disables interpolation and drops its context first).
 	void BeforeResize( IDXGISwapChain3 *pSwap );
-	bool AfterResize( uint32_t nWidth, uint32_t nHeight );
+	bool AfterResize( uint32_t nWidth, uint32_t nHeight, DXGI_FORMAT format );
 
 	// FSR creates its frame-generation context lazily (display size and depth convention come from the first
 	// dispatch). NeedsContext says whether the next dispatch must first pass a GPU-idle boundary.
@@ -253,6 +251,7 @@ private:
 	FfxFgApi *m_pFfx = nullptr;
 	XefgApi *m_pXefg = nullptr;
 	FrameGenKindDX12 m_Kind = FrameGenKindDX12::None;
+	DXGI_FORMAT m_PresentFormat = DXGI_FORMAT_UNKNOWN;
 	uint32_t m_nMultiplier = 2, m_nGenerated = 1;
 	bool m_bHudless = true;
 	bool m_bInverted = false; // depth convention of the last dispatch / adopted chain

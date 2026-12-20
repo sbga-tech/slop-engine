@@ -1,5 +1,5 @@
 // Sample a rectangle, with optional presentation or cubemap color conversion.
-// STATIC: "ENCODE" "0..3"
+// STATIC: "ENCODE" "0..5"
 Texture2D<float4> gImage : register(t0);
 SamplerState gSampler : register(s0);
 cbuffer DX12TextureBlitLocal : register(b1, space1)
@@ -11,7 +11,7 @@ cbuffer DX12TextureBlitLocal : register(b1, space1)
 float4 main(float4 pos : SV_Position) : SV_Target
 {
     float4 color = gImage.SampleLevel(gSampler, pos.xy * gTextureBlitUV.xy + gTextureBlitUV.zw, 0);
-#if ENCODE == 1
+#if ENCODE == 1 || ENCODE == 5
     color.rgb = pow(saturate(color.rgb), gTextureBlitEncode.xxx);
     color.rgb = pow(saturate(color.rgb), gTextureBlitEncode.yyy);
     color.rgb = saturate(color.rgb * gTextureBlitEncode.z + gTextureBlitEncode.w);
@@ -19,6 +19,11 @@ float4 main(float4 pos : SV_Position) : SV_Target
     color.rgb *= gTextureBlitEncode.x;
 #elif ENCODE == 3
     color.rgb = pow(saturate(color.rgb), 1.0 / 2.2);
+#endif
+#if ENCODE == 4 || ENCODE == 5
+    // RGB10A2_UNORM has no sRGB RTV. Encode only RGB; alpha stays linear.
+    float3 linearRGB = saturate(color.rgb);
+    color.rgb = lerp(12.92 * linearRGB, 1.055 * pow(linearRGB, 1.0 / 2.4) - 0.055, step(0.0031308, linearRGB));
 #endif
     return color;
 }

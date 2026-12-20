@@ -1125,42 +1125,101 @@ static const char *ShaderApiDX12ColorSpaceName( DXGI_COLOR_SPACE_TYPE colorSpace
 static const char *ShaderApiDX12FormatName( DXGI_FORMAT format )
 {
 	return format == DXGI_FORMAT_R16G16B16A16_FLOAT ? "R16G16B16A16_FLOAT" :
+	    format == DXGI_FORMAT_R10G10B10A2_UNORM     ? "R10G10B10A2_UNORM" :
 	    format == DXGI_FORMAT_R8G8B8A8_UNORM        ? "R8G8B8A8_UNORM" :
 	                                                  "other";
 }
 
 //-----------------------------------------------------------------------------
-void CShaderDeviceDX12::QueryDisplayHdr( View &view )
+// DXGI snapshots outputs at factory creation. Refresh that snapshot on a desktop mode change without
+// replacing the device's factory (also borrowed by frame generation). The display may be on another GPU.
+DXGI_FORMAT CShaderDeviceDX12::QueryDisplayFormat( View &view )
 {
-	m_nHdrDisplayStatus = 0;
-	if ( !view.swap )
+	view.presentsSinceQuery = 0;
+	const HMONITOR monitor = MonitorFromWindow( view.hwnd, MONITOR_DEFAULTTONEAREST );
+	if ( !view.displayFactory )
+		view.displayFactory = m_pFactory;
+	if ( !view.displayFactory->IsCurrent() )
+	{
+		view.monitor = nullptr;
+		if ( FAILED( CreateDXGIFactory1( IID_PPV_ARGS( view.displayFactory.ReleaseAndGetAddressOf() ) ) ) )
+			return view.presentFormat;
+	}
+	if ( monitor != view.monitor )
+	{
+		view.hdrDisplayStatus = 0;
+		view.bitsPerColor = 0;
+		view.monitor = nullptr;
+		Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+		for ( UINT i = 0; !view.monitor && SUCCEEDED( view.displayFactory->EnumAdapters1( i, &adapter ) ); ++i )
+		{
+			Microsoft::WRL::ComPtr<IDXGIOutput> output;
+			for ( UINT j = 0; SUCCEEDED( adapter->EnumOutputs( j, &output ) ); ++j )
+			{
+				Microsoft::WRL::ComPtr<IDXGIOutput6> output6;
+				DXGI_OUTPUT_DESC1 desc{};
+				if ( FAILED( output.As( &output6 ) ) || FAILED( output6->GetDesc1( &desc ) ) ||
+				    !desc.AttachedToDesktop || desc.Monitor != monitor )
+					continue;
+				view.monitor = monitor;
+				view.bitsPerColor = desc.BitsPerColor;
+				const bool hdr = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
+				    desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
+				const int nits = clamp( static_cast<int>( desc.MaxLuminance + 0.5f ), 80, 10000 );
+				view.hdrDisplayStatus = ( hdr ? SHADERAPIDX12_HDR_DISPLAY_HDR : SHADERAPIDX12_HDR_DISPLAY_SDR ) |
+				    ( nits << 8 );
+				break;
+			}
+		}
+	}
+	// Bit depth alone does not imply HDR. Windows composites HDR in linear scRGB, which DLSS-G
+	// and XeFG cannot present. Keep their SDR fallback separate from native 10-bit SDR.
+	if ( SHADERAPIDX12_HDR_DISPLAY_TYPE( view.hdrDisplayStatus ) == SHADERAPIDX12_HDR_DISPLAY_HDR )
+	{
+		const auto kind = m_FrameGen.Kind();
+		return kind == FrameGenKindDX12::DLSSG || kind == FrameGenKindDX12::XeFG ?
+		    DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R16G16B16A16_FLOAT;
+	}
+	return view.bitsPerColor >= 10 ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
+}
+
+static DXGI_COLOR_SPACE_TYPE PresentColorSpace( DXGI_FORMAT format )
+{
+	return format == DXGI_FORMAT_R16G16B16A16_FLOAT ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 :
+	                                                 DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+}
+
+static void SetPresentColorSpace( IDXGISwapChain3 *swap, DXGI_FORMAT format )
+{
+	// Set this on the final chain: FSR derives its transfer function from the call on its wrapper.
+	const auto space = PresentColorSpace( format );
+	const HRESULT hr = swap->SetColorSpace1( space );
+	if ( FAILED( hr ) )
+		Warning( "ShaderAPIDX12: SetColorSpace1(%s) failed (0x%08x)\n",
+		    ShaderApiDX12ColorSpaceName( space ), static_cast<unsigned>( hr ) );
+}
+
+void CShaderDeviceDX12::PublishDisplay()
+{
+	const DXGI_FORMAT format = m_pCurrentView ? m_pCurrentView->presentFormat : DXGI_FORMAT_UNKNOWN;
+	const int status = m_pCurrentView ? m_pCurrentView->hdrDisplayStatus : 0;
+	m_nPresentFormat = static_cast<int>( format );
+	m_nHdrDisplayStatus = status;
+	if ( !status )
 		return;
-	Microsoft::WRL::ComPtr<IDXGIOutput> output;
-	Microsoft::WRL::ComPtr<IDXGIOutput6> output6;
-	if ( FAILED( view.swap->GetContainingOutput( &output ) ) || FAILED( output.As( &output6 ) ) )
-		return;
-	DXGI_OUTPUT_DESC1 desc{};
-	if ( FAILED( output6->GetDesc1( &desc ) ) )
-		return;
-	const bool bHdr = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-	const int nits = clamp( static_cast<int>( desc.MaxLuminance + 0.5f ), 80, 10000 );
-	m_nHdrDisplayStatus = ( bHdr ? SHADERAPIDX12_HDR_DISPLAY_HDR : SHADERAPIDX12_HDR_DISPLAY_SDR ) | ( nits << 8 );
-	DXGI_SWAP_CHAIN_DESC1 swapDesc{};
-	view.swap->GetDesc1( &swapDesc );
-	DXGI_COLOR_SPACE_TYPE swapColorSpace = swapDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ?
-	    DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 :
-	    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-	const int nStatus = bHdr ? SHADERAPIDX12_HDR_DISPLAY_HDR : SHADERAPIDX12_HDR_DISPLAY_SDR;
+	const auto swapColorSpace = PresentColorSpace( format );
+	const int nStatus = SHADERAPIDX12_HDR_DISPLAY_TYPE( status );
+	const int nits = SHADERAPIDX12_HDR_DISPLAY_MAX_NITS( status );
 	const float flPresentScale = g_pShaderAPIDX12 ? g_pShaderAPIDX12->PresentOutputScale() : 1.f;
-	if ( m_nHdrLogFormat != static_cast<int>( swapDesc.Format ) || m_nHdrLogColorSpace != static_cast<int>( swapColorSpace ) ||
+	if ( m_nHdrLogFormat != static_cast<int>( format ) || m_nHdrLogColorSpace != static_cast<int>( swapColorSpace ) ||
 	    m_nHdrLogStatus != nStatus || fabsf( m_flHdrLogPresentScale - flPresentScale ) > 0.0001f )
 	{
-		m_nHdrLogFormat = static_cast<int>( swapDesc.Format );
+		m_nHdrLogFormat = static_cast<int>( format );
 		m_nHdrLogColorSpace = static_cast<int>( swapColorSpace );
 		m_nHdrLogStatus = nStatus;
 		m_flHdrLogPresentScale = flPresentScale;
 		Msg( "ShaderAPIDX12: HDR chain format=%s colorSpace=%s display=%s maxNits=%d presentScale=%.4f\n",
-		    ShaderApiDX12FormatName( swapDesc.Format ), ShaderApiDX12ColorSpaceName( swapColorSpace ),
+		    ShaderApiDX12FormatName( format ), ShaderApiDX12ColorSpaceName( swapColorSpace ),
 		    nStatus == SHADERAPIDX12_HDR_DISPLAY_HDR ? "HDR" : "SDR", nits, flPresentScale );
 	}
 }
@@ -1183,7 +1242,7 @@ bool CShaderDeviceDX12::CreateView( View &view, HWND hWnd, int nWidth, int nHeig
 	DXGI_SWAP_CHAIN_DESC1 desc{};
 	desc.Width = nWidth;
 	desc.Height = nHeight;
-	desc.Format = m_PresentFormat;
+	desc.Format = QueryDisplayFormat( view );
 	desc.BufferCount = kBackBufferCount;
 	desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
 	desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
@@ -1207,20 +1266,6 @@ bool CShaderDeviceDX12::CreateView( View &view, HWND hWnd, int nWidth, int nHeig
 	if ( FAILED( swap.As( &view.swap ) ) )
 		return false;
 	swap.Reset();
-	// scRGB: linear Rec.709 primaries, values may exceed 1. Unsupported colour spaces keep the FP16 swap chain.
-	// An 8-bit chain is plain sRGB and takes no explicit colour space.
-	if ( m_PresentFormat == DXGI_FORMAT_R16G16B16A16_FLOAT )
-	{
-		UINT nColorSpaceSupport = 0;
-		if ( SUCCEEDED( view.swap->CheckColorSpaceSupport( DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, &nColorSpaceSupport ) ) && ( nColorSpaceSupport & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT ) )
-		{
-			const HRESULT hrColorSpace = view.swap->SetColorSpace1( DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 );
-			if ( FAILED( hrColorSpace ) )
-				Warning( "ShaderAPIDX12: SetColorSpace1(scRGB) failed (0x%08x); presenting FP16 without an explicit colour space\n", static_cast<unsigned>( hrColorSpace ) );
-		}
-		else
-			Warning( "ShaderAPIDX12: scRGB swap-chain colour space unsupported; presenting FP16 without an explicit colour space\n" );
-	}
 	m_pFactory->MakeWindowAssociation( hWnd, DXGI_MWA_NO_ALT_ENTER );
 	// The provider takes the chain over while it is the only reference and before any back buffer is acquired
 	// (FSR replaces it with its frame-interpolation chain, XeFG with its proxy). Frame generation never runs in
@@ -1232,12 +1277,17 @@ bool CShaderDeviceDX12::CreateView( View &view, HWND hWnd, int nWidth, int nHeig
 	}
 	// Flip-model chains must ResizeBuffers after every fullscreen transition before presenting; no back buffer
 	// has been acquired yet, so the chain is resized in place at its creation size.
-	if ( !m_bWindowed && ( !EnterFullscreen( view, nWidth, nHeight ) || !CheckDevice( "ResizeBuffers", view.swap->ResizeBuffers( kBackBufferCount, nWidth, nHeight, m_PresentFormat, desc.Flags ) ) ) )
+	if ( !m_bWindowed && ( !EnterFullscreen( view, nWidth, nHeight ) ||
+	         !CheckDevice( "ResizeBuffers", view.swap->ResizeBuffers(
+	             kBackBufferCount, nWidth, nHeight, desc.Format, desc.Flags ) ) ) )
 		return false;
-	const bool bTargetsCreated = CreateViewTargets( view );
-	if ( bTargetsCreated )
-		QueryDisplayHdr( view );
-	return bTargetsCreated;
+	view.presentFormat = desc.Format;
+	SetPresentColorSpace( view.swap.Get(), view.presentFormat );
+	if ( !CreateViewTargets( view ) )
+		return false;
+	if ( &view == m_pCurrentView )
+		PublishDisplay();
+	return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -1320,13 +1370,17 @@ bool CShaderDeviceDX12::ResizeView( View &view, int nWidth, int nHeight, bool bF
 		if ( !m_bWindowed && !EnterFullscreen( view, nWidth, nHeight ) )
 			return false;
 	}
-	HRESULT hr = view.swap->ResizeBuffers( kBackBufferCount, nWidth, nHeight, m_PresentFormat, old.Flags );
+	const DXGI_FORMAT format = QueryDisplayFormat( view );
+	HRESULT hr = view.swap->ResizeBuffers( kBackBufferCount, nWidth, nHeight, format, old.Flags );
 	if ( !CheckDevice( "ResizeBuffers", hr ) )
 		return false;
+	view.presentFormat = format;
+	SetPresentColorSpace( view.swap.Get(), format );
 	if ( !CreateViewTargets( view ) )
 		return false;
-	QueryDisplayHdr( view );
-	if ( !m_FrameGen.AfterResize( nWidth, nHeight ) )
+	if ( &view == m_pCurrentView )
+		PublishDisplay();
+	if ( !m_FrameGen.AfterResize( nWidth, nHeight, format ) )
 		Warning( "ShaderAPIDX12: frame generation could not follow the resize to %dx%d: %s\n", nWidth, nHeight, m_FrameGen.LastError() );
 	return true;
 }
@@ -1466,8 +1520,6 @@ bool CShaderDeviceDX12::SelectFrameGen( FrameGenKindDX12 kind, uint32_t nMultipl
 	const bool bOk = m_FrameGen.Select( kind, nMultiplier, bHudless, pQueue );
 	if ( pQueue != m_pQueue.Get() )
 		m_pQueue.Attach( pQueue ); // the provider created it with one reference for us
-	m_PresentFormat = m_FrameGen.PresentFormat();
-	m_nPresentFormat = static_cast<int>( m_PresentFormat );
 	return bOk;
 }
 
@@ -2631,8 +2683,7 @@ void CShaderDeviceDX12::ShutdownDevice()
 	m_PendingSelect.valid = false;
 	m_pQueue.Reset();
 	m_FrameGen.Shutdown();
-	m_PresentFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
-	m_nPresentFormat = static_cast<int>( m_PresentFormat );
+	PublishDisplay();
 	m_nLastPresentId = 0;
 	m_nPresentSerial = 0;
 	m_bSelectFailed = false;
@@ -3930,19 +3981,19 @@ void CShaderDeviceDX12::Present()
 		if ( bFrameGenActive )
 			TransitionSceneDepth( D3D12_RESOURCE_STATE_DEPTH_WRITE );
 	}
-	// Display HDR toggles arrive without a window message, so the output's colour space is polled every 60 presents.
-	static uint32_t s_nHdrQueryFrame = 0;
-	if ( ++s_nHdrQueryFrame >= 60 )
+	// A monitor move or HDR toggle need not change the window size. Finish this frame on its original
+	// chain before resizing: its HUD-less copy and frame-generation dispatch already use that format.
+	bool changeFormat = false;
+	if ( ++view.presentsSinceQuery >= 60 )
 	{
-		s_nHdrQueryFrame = 0;
-		QueryDisplayHdr( view );
+		changeFormat = QueryDisplayFormat( view ) != view.presentFormat;
+		if ( !changeFormat )
+			PublishDisplay();
 	}
+	// SDR gets one sRGB encode after the FP16 resolve, including UI and the optional gamma ramp.
 	float flGamma[4];
-	// The scene is drawn into the back buffer whenever it needs a gamma ramp, the HDR output scale or an 8-bit (sRGB)
-	// encode; otherwise it is resolved or copied. MSAA never meets an 8-bit chain: frame generation (the only 8-bit
-	// user) rejects MSAA.
-	const float flPresentScale = g_pShaderAPIDX12 ? g_pShaderAPIDX12->PresentOutputScale() : 1.f;
-	const bool bEncode = PresentGammaCoefficients( flGamma ) || flPresentScale != 1.f || m_PresentFormat != SceneColorFormat();
+	const bool bEncode = view.presentFormat != SceneColorFormat() || PresentGammaCoefficients( flGamma ) ||
+	    ( g_pShaderAPIDX12 && g_pShaderAPIDX12->PresentOutputScale() != 1.f );
 	ID3D12Resource *pBack = CurrentBackBuffer();
 	D3D12_RESOURCE_BARRIER barrier{};
 	barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -4016,6 +4067,11 @@ void CShaderDeviceDX12::Present()
 			CheckDevice( "Present", hr );
 	}
 	m_nLastPresentId = nFrameId;
+	if ( changeFormat && !m_PendingSelect.valid && !ResizeView( view, view.width, view.height, true ) )
+	{
+		FailDevice( "desktop format change", E_FAIL );
+		return;
+	}
 	// A kind switch requested this frame applies here: the frame's image is consumed and the recorder is empty (F5).
 	ApplyFrameGenSelect();
 #ifdef TRACY_ENABLE
@@ -4091,6 +4147,7 @@ bool CShaderDeviceDX12::AddView( void *hWnd )
 	if ( !m_pCurrentView )
 	{
 		m_pCurrentView = pView;
+		PublishDisplay();
 		m_nWidth = pView->width;
 		m_nHeight = pView->height;
 	}
@@ -4121,6 +4178,7 @@ void CShaderDeviceDX12::RemoveView( void *hWnd )
 			m_Views.Remove( i );
 			if ( !m_pCurrentView && !m_Views.IsEmpty() )
 				m_pCurrentView = m_Views[0];
+			PublishDisplay();
 			m_nWidth = m_pCurrentView ? m_pCurrentView->width : 0;
 			m_nHeight = m_pCurrentView ? m_pCurrentView->height : 0;
 			return;
@@ -4155,9 +4213,13 @@ void CShaderDeviceDX12::SetView( void *hWnd )
 	for ( View *pView : m_Views )
 		if ( pView->hwnd == hWnd )
 		{
-			if ( pView != m_pCurrentView && m_bRecording && !Submit( false ) )
-				return;
-			m_pCurrentView = pView;
+			if ( pView != m_pCurrentView )
+			{
+				if ( m_bRecording && !Submit( false ) )
+					return;
+				m_pCurrentView = pView;
+				PublishDisplay();
+			}
 			m_nWidth = pView->width;
 			m_nHeight = pView->height;
 			return;

@@ -383,7 +383,7 @@ public:
 	ID3D12Resource *SceneDepth() const;
 	D3D12_CPU_DESCRIPTOR_HANDLE SceneDSV( DepthAccessDX12 access = DepthAccessDX12::ReadWrite ) const;
 	D3D12_CPU_DESCRIPTOR_HANDLE SceneReadOnlyDSV() const;
-	// Scene colour, swap chain and full-frame targets are linear scRGB FP16; FLOAT has no sRGB view, so both
+	// Scene colour and full-frame targets are linear FP16; FLOAT has no sRGB view, so both
 	// SceneRTV(true) and SceneRTV(false) name identical FLOAT RTVs.
 	static constexpr ImageFormat kSceneImageFormat = IMAGE_FORMAT_RGBA16161616F;
 
@@ -391,10 +391,7 @@ public:
 
 	DXGI_FORMAT SceneDepthFormat() const { return DXGI_FORMAT_D24_UNORM_S8_UINT; }
 
-	// Swap-chain format: FP16 scRGB, or R8G8B8A8_UNORM while a frame generator that rejects FP16 owns the chain.
-	// Scene colour, GetBackBufferFormat() and every render target stay FP16; only the final encode changes.
-	DXGI_FORMAT PresentFormat() const { return m_PresentFormat; }
-
+	// Only the final transfer follows the desktop. GetBackBufferFormat() describes the internal scene.
 	bool PresentFormatIsFp16() const { return m_nPresentFormat == static_cast<int>( DXGI_FORMAT_R16G16B16A16_FLOAT ); }
 
 	int HdrDisplayStatus() const { return m_nHdrDisplayStatus; }
@@ -570,6 +567,12 @@ private:
 	{
 		HWND hwnd = nullptr;
 		Microsoft::WRL::ComPtr<IDXGISwapChain3> swap;
+		Microsoft::WRL::ComPtr<IDXGIFactory1> displayFactory;
+		HMONITOR monitor = nullptr;
+		int hdrDisplayStatus = 0;
+		UINT bitsPerColor = 0;
+		DXGI_FORMAT presentFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+		unsigned presentsSinceQuery = 0;
 		Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rtvHeap, sceneRTVHeap, sceneDSVHeap;
 		// Heap starts cached at creation; SceneRTV/SceneDSV run per draw.
 		D3D12_CPU_DESCRIPTOR_HANDLE sceneRTVStart{}, sceneDSVStart{};
@@ -818,7 +821,8 @@ private:
 	unsigned m_nSceneList = 0;
 	bool m_bSceneBoundaryPending = false;
 	bool CreateView( View &view, HWND hWnd, int nWidth, int nHeight );
-	void QueryDisplayHdr( View &view );
+	DXGI_FORMAT QueryDisplayFormat( View &view );
+	void PublishDisplay();
 	bool ResizeView( View &view, int nWidth, int nHeight, bool bForceBuffers = false );
 	bool SetExclusiveFullscreen( View &view );
 	bool EnterFullscreen( View &view, int nWidth, int nHeight );
@@ -889,8 +893,8 @@ private:
 	bool m_bGammaTV = false;
 	bool m_bWaitForVsync = true, m_bWindowed = true;
 	bool m_bAllowTearing = false;
-	DXGI_FORMAT m_PresentFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
-	CInterlockedInt m_nPresentFormat = static_cast<int>( DXGI_FORMAT_R16G16B16A16_FLOAT );
+	// Recording owner publishes the current view's presentation state to the client thread.
+	CInterlockedInt m_nPresentFormat = static_cast<int>( DXGI_FORMAT_R8G8B8A8_UNORM );
 	CInterlockedInt m_nHdrDisplayStatus;
 	int m_nHdrLogFormat = -1, m_nHdrLogColorSpace = -1, m_nHdrLogStatus = -1;
 	float m_flHdrLogPresentScale = -1.f;

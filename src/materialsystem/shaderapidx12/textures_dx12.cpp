@@ -3542,9 +3542,8 @@ bool CShaderAPIDX12::BlitTexture( ID3D12Resource *pSource, D3D12_RESOURCE_STATES
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Presentation encode: draws (or copies) the scene into `pDestination`, a scene-sized single-sample
-//          FP16 or R8G8B8A8_UNORM texture. 8-bit destinations get the hardware sRGB encode through an
-//          _SRGB render-target view; the windowed gamma/TV-range ramp is folded in when the device has one.
+// Purpose: Transfer the FP16 scene to a single-sample presentation target. RGBA8 gets a hardware
+//          sRGB view; RGB10A2 has no such view and encodes sRGB in the shader after the gamma ramp.
 //          `destinationState` is updated to the state the destination is left in.
 //-----------------------------------------------------------------------------
 bool CShaderAPIDX12::EncodeSceneTo( ID3D12Resource *pDestination, D3D12_RESOURCE_STATES &destinationState )
@@ -3553,17 +3552,22 @@ bool CShaderAPIDX12::EncodeSceneTo( ID3D12Resource *pDestination, D3D12_RESOURCE
 		return false;
 	const D3D12_RESOURCE_DESC sceneDesc = m_pDevice->SceneColor()->GetDesc(), destinationDesc = pDestination->GetDesc();
 	const bool bEightBit = destinationDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM;
-	if ( sceneDesc.Width != destinationDesc.Width || sceneDesc.Height != destinationDesc.Height || destinationDesc.SampleDesc.Count != 1 || ( !bEightBit && destinationDesc.Format != m_pDevice->SceneColorFormat() ) )
+	const bool bTenBit = destinationDesc.Format == DXGI_FORMAT_R10G10B10A2_UNORM;
+	if ( sceneDesc.Width != destinationDesc.Width || sceneDesc.Height != destinationDesc.Height ||
+	    destinationDesc.SampleDesc.Count != 1 ||
+	    ( !bEightBit && !bTenBit && destinationDesc.Format != m_pDevice->SceneColorFormat() ) )
 		return false;
 	float flGamma[4];
 	const float *pGamma = m_pDevice->PresentGammaCoefficients( flGamma ) ? flGamma : nullptr;
-	const float flScale = PresentOutputScale();
+	const float flScale = bEightBit || bTenBit ? 1.f : PresentOutputScale();
 	float flScaleCoefficients[4] = { flScale, 0.f, 0.f, 0.f };
-	const BlitEncodeDX12 encode =
-	    flScale != 1.f ? BlitEncodeDX12::HdrScale : pGamma ? BlitEncodeDX12::Gamma :
-	                                                         BlitEncodeDX12::None;
+	BlitEncodeDX12 encode = pGamma ? BlitEncodeDX12::Gamma : BlitEncodeDX12::None;
+	if ( bTenBit )
+		encode = pGamma ? BlitEncodeDX12::GammaSrgb : BlitEncodeDX12::Srgb;
+	else if ( flScale != 1.f )
+		encode = BlitEncodeDX12::HdrScale;
 	const float *pEncodeCoefficients = flScale != 1.f ? flScaleCoefficients : pGamma;
-	const ImageFormat destinationFormat = bEightBit ? IMAGE_FORMAT_RGBA8888 : CShaderDeviceDX12::kSceneImageFormat;
+	const ImageFormat destinationFormat = DXGI12ToImageFormat( destinationDesc.Format );
 	D3D12_RESOURCE_STATES sceneState = D3D12_RESOURCE_STATE_RENDER_TARGET;
 	const Rect_t area{ 0, 0, static_cast<int>( destinationDesc.Width ), static_cast<int>( destinationDesc.Height ) };
 	const bool bResult = BlitTexture( m_pDevice->SceneColor(), sceneState, true, CShaderDeviceDX12::kSceneImageFormat, pDestination, destinationState, false, destinationFormat, area, area, false, bEightBit, pEncodeCoefficients, encode );

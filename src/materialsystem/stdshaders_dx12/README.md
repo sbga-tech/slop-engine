@@ -193,8 +193,11 @@ Partial `genmat.py <slice>...` runs retain the first pair-table slice as the uni
   normalisation. Thus these display-referred effects do not clamp HDR highlights or treat HDR scRGB as 0..1.
   `nekotoon_model_ps51.fxc` uses the same AgX inverse for display-authored paint and matcaps. Normal 8-bit
   `ReadPixels` captures undo the peak/paper-white scale through `VECTOR_RENDERPARM_DX12_DISPLAY_TRANSFORM` before
-  the SDR sRGB blit; FP16 readback remains available for HDR diagnostics. DLSS-G and XeFG use 8-bit presentation
-  chains and therefore cannot carry this HDR output path; FSR frame generation retains FP16.
+  the SDR sRGB blit; FP16 readback remains available for HDR diagnostics. FSR supports scRGB on HDR desktops;
+  DLSS-G and XeFG fall back to 8-bit SDR there.
+- On SDR desktops, the game presents 10-bit RGB when Windows reports at least 10 bits per channel, otherwise
+  8-bit RGB. Both use sRGB, including with frame generation. For OBS Game Capture, leave **RGB10A2 Color Space**
+  at **sRGB**, not Rec. 2100 (PQ).
 
 - On enhanced maps the fast detail sprites are opaque, two-sided cutout cards. `DX12_DetailPBR` samples the
   map's sprite atlas and uses the scene's per-pixel lighting, shadow, probe and foliage backlight paths.
