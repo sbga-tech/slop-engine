@@ -43,8 +43,9 @@ devtools\bin\buildshaders_dx12.bat -game <gamedir>   :: or -stage <tempdir>
 collects the combo directives of each source and its quoted includes (ShaderCompile2 semantics: no include guards,
 case-insensitive names over the flattened `hlsl/` + `native_src/` tree), enumerates the combos its SKIP expressions
 leave, and compiles all logicals' combos on one thread pool with `dxcompiler.dll` in process (`dxil.dll` validates and
-signs). Each combo is preprocessed first; the compiled DXIL is cached under `%TEMP%\shadercompiler3-cache-<root>` by the
-hash of the expanded text, profile, flags and compiler version, so an edit rebuilds only the combos it reaches. It then
+signs). Each combo is preprocessed first. The compiler stores DXIL in one indexed `dxil-v1.sqlite` package per
+source tree under `%LOCALAPPDATA%\ShaderCompiler3\Cache\shadercompiler3-cache-<root>`. The key includes the expanded
+text, profile, flags and compiler version, so an edit rebuilds only the combos it reaches. It then
 writes the combo-index `.inc` (byte-identical to ShaderCompile2's) and the VCS v6 file of each logical, generates the
 DX9 combo-ABI reference includes from the legacy sources (no DX9 compile), and validates and publishes in the same
 process: DXIL reflection, VCS v6, cbuffer reflection/space-1 rules, combo ABI where a legacy reference exists. On the
@@ -55,6 +56,21 @@ VCS files; the list of files a destination owns is kept in the staging tree and 
 publish. Nothing is written under `shaders/fxc`. Then rebuild `stdshader_dx12` (it includes `generated/`). Its build
 refuses a `generated/` older than `manifests/`, `hlsl/`, `native_src/` or `legacy_reference/` and prints the command
 above, so a stale copy is never compiled in by accident.
+
+`ShaderCompiler3.exe -cache <dir>` puts the package directly in `<dir>`. Use a local directory outside `TEMP`
+and `TMP`: Windows can scan every file there at sign-in. The Windows SQLite library handles concurrent builds.
+Its `-wal` and `-shm` files normally disappear on last close; do not remove them independently.
+
+Old loose `.dxil` caches are not scanned, moved or deleted automatically. To reuse one, stop shader builds and
+run this in `cmd.exe` from `src\devtools\bin\x64`, replacing `<root>` with the old directory's hash:
+
+```bat
+ShaderCompiler3.exe -packcache "%TEMP%\shadercompiler3-cache-<root>" "%LOCALAPPDATA%\ShaderCompiler3\Cache\shadercompiler3-cache-<root>"
+```
+
+Import is incremental and safe to rerun. After confirming a cache hit, remove only the old `shadercompiler3-cache-<root>`
+directory from `TEMP`. Alternatively discard the loose cache and rebuild. Leave `shadercompiler3-<root>` alone:
+it holds staging data for `-only` and publication tracking.
 
 Partial `genmat.py <slice>...` runs retain the first pair-table slice as the unique manifest owner of shared ordinary VS/PS logicals, even when that owner is not regenerated. Other slices keep their parity pair references without redeclaring the shader; this prevents duplicate logicals at publication.
 

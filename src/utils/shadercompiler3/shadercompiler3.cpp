@@ -15,6 +15,7 @@
 #include <bcrypt.h>
 #include <dxcapi.h>
 #include <wrl/client.h>
+#include <winsqlite/winsqlite3.h>
 #include "thirdparty/zstd/zstd.h"
 #include "shader_vcs_dx12.h"
 #include "pbr_rtv_layouts_dx12.h"
@@ -40,6 +41,8 @@
 #include <unordered_set>
 #include <vector>
 
+#pragma comment( lib, "winsqlite3.lib" )
+
 namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
 
@@ -59,38 +62,126 @@ std::string ReadFile( const fs::path &path )
 	return text.str();
 }
 
-// Writes bytes to a temporary beside path. The name is unique per thread, so concurrent writers never share (and
-// truncate) one temporary file.
-fs::path WriteTemp( const fs::path &path, const std::string &bytes )
+// Write beside the destination so the final rename is atomic.
+void WriteFile( const fs::path &path, const std::string &bytes )
 {
 	fs::create_directories( path.parent_path() );
-	const fs::path temp = path.string() + "." + std::to_string( GetCurrentThreadId() ) + ".tmp";
+	fs::path temp = path;
+	temp += L"." + std::to_wstring( GetCurrentThreadId() ) + L".tmp";
 	std::ofstream out( temp, std::ios::binary | std::ios::trunc );
 	if ( !out ) throw std::runtime_error( "Cannot write " + temp.string() );
 	out.write( bytes.data(), std::streamsize( bytes.size() ) );
 	out.close();
 	if ( !out ) throw std::runtime_error( "Cannot write " + temp.string() );
-	return temp;
+	fs::rename( temp, path );
 }
 
-void WriteFile( const fs::path &path, const std::string &bytes )
+bool SignedDxil( const std::string &bytes )
 {
-	fs::rename( WriteTemp( path, bytes ), path );
+	// A signed container has a nonzero digest (bytes 4..19); the runtime rejects unsigned DXIL.
+	if ( bytes.size() < 32 || memcmp( bytes.data(), "DXBC", 4 ) ) return false;
+	uint32_t size;
+	memcpy( &size, bytes.data() + 24, sizeof( size ) );
+	return size == bytes.size() && std::any_of( bytes.begin() + 4, bytes.begin() + 20, []( char c ) { return c != 0; } );
 }
 
-// Cache entries are content-addressed: if another writer (another process sharing -cache, or a reader holding the
-// file open) wins the rename, the entry already holds the same bytes, so losing the race is not an error.
-void WriteCacheFile( const fs::path &path, const std::string &bytes )
+// One indexed package per cache directory. Serialize only the two prepared statements, never DXC work.
+// WAL lets processes sharing -cache read while another inserts; the last close folds it into the package.
+class DxilCache
 {
-	const fs::path temp = WriteTemp( path, bytes );
-	std::error_code error;
-	fs::rename( temp, path, error );
-	if ( error )
+public:
+	explicit DxilCache( const fs::path &directory ) : m_Path( ( directory / "dxil-v1.sqlite" ).u8string() )
 	{
-		fs::remove( temp, error );
-		if ( !fs::exists( path ) ) throw std::runtime_error( "Cannot store cache entry " + path.string() );
+		fs::create_directories( directory );
+		sqlite3 *db = nullptr;
+		const int result = sqlite3_open_v2( m_Path.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr );
+		m_Db.reset( db );
+		Check( result );
+		Check( sqlite3_busy_timeout( db, 30000 ) );
+		Exec( "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"
+		      "CREATE TABLE IF NOT EXISTS programs (key TEXT PRIMARY KEY, dxil BLOB NOT NULL)" );
+		Prepare( m_Read, "SELECT dxil FROM programs WHERE key=?1" );
+		Prepare( m_Write, "INSERT OR IGNORE INTO programs (key, dxil) VALUES (?1, ?2)" );
 	}
-}
+
+	bool Read( const std::string &key, std::string &bytes )
+	{
+		std::lock_guard<std::mutex> lock( m_Mutex );
+		sqlite3_stmt *stmt = m_Read.get();
+		const Reset reset{ stmt };
+		Check( sqlite3_bind_text( stmt, 1, key.data(), int( key.size() ), SQLITE_STATIC ) );
+		const int result = sqlite3_step( stmt );
+		if ( result == SQLITE_DONE ) return false;
+		if ( result != SQLITE_ROW ) Check( result );
+		const void *blob = sqlite3_column_blob( stmt, 0 );
+		if ( !blob ) throw std::runtime_error( "Invalid DXIL cache entry in " + m_Path );
+		bytes.assign( static_cast<const char *>( blob ), sqlite3_column_bytes( stmt, 0 ) );
+		return true;
+	}
+
+	void Write( const std::string &key, const std::string &bytes )
+	{
+		std::lock_guard<std::mutex> lock( m_Mutex );
+		sqlite3_stmt *stmt = m_Write.get();
+		const Reset reset{ stmt };
+		Check( sqlite3_bind_text( stmt, 1, key.data(), int( key.size() ), SQLITE_STATIC ) );
+		Check( sqlite3_bind_blob( stmt, 2, bytes.data(), int( bytes.size() ), SQLITE_STATIC ) );
+		const int result = sqlite3_step( stmt );
+		if ( result != SQLITE_DONE ) Check( result );
+	}
+
+	// Explicit, offline import only. Never probe TEMP or remove the caller's loose files.
+	void Pack( const fs::path &source )
+	{
+		size_t count = 0;
+		Exec( "BEGIN" );
+		for ( const auto &bucket : fs::directory_iterator( source ) )
+		{
+			if ( !bucket.is_directory() || bucket.path().filename().native().size() != 2 ) continue;
+			for ( const auto &file : fs::directory_iterator( bucket ) )
+			{
+				if ( file.path().extension() != ".dxil" || !file.is_regular_file() ) continue;
+				const std::string key = file.path().stem().string();
+				if ( key.size() != 64 || key.find_first_not_of( "0123456789abcdef" ) != std::string::npos ||
+				     key.substr( 0, 2 ) != bucket.path().filename() ) continue;
+				const std::string bytes = ReadFile( file.path() );
+				if ( !SignedDxil( bytes ) ) throw std::runtime_error( "Invalid DXIL: " + file.path().string() );
+				Write( key, bytes );
+				if ( ++count % 256 == 0 ) Exec( "COMMIT; BEGIN" );
+			}
+		}
+		Exec( "COMMIT" );
+		if ( !count ) throw std::runtime_error( "No loose DXIL entries found in " + source.string() );
+		std::cout << "ShaderCompiler3: packed " << count << " programs into " << m_Path << "\n";
+	}
+
+private:
+	using Statement = std::unique_ptr<sqlite3_stmt, decltype( &sqlite3_finalize )>;
+	// Release the read snapshot and all borrowed SQLITE_STATIC buffers, including on exceptions.
+	struct Reset
+	{
+		sqlite3_stmt *stmt;
+		~Reset() { sqlite3_reset( stmt ); sqlite3_clear_bindings( stmt ); }
+	};
+
+	void Check( int result ) const
+	{
+		if ( result != SQLITE_OK )
+			throw std::runtime_error( "DXIL cache " + m_Path + ": " + sqlite3_errmsg( m_Db.get() ) );
+	}
+	void Exec( const char *sql ) { Check( sqlite3_exec( m_Db.get(), sql, nullptr, nullptr, nullptr ) ); }
+	void Prepare( Statement &statement, const char *sql )
+	{
+		sqlite3_stmt *stmt = nullptr;
+		Check( sqlite3_prepare_v2( m_Db.get(), sql, -1, &stmt, nullptr ) );
+		statement.reset( stmt );
+	}
+
+	const std::string m_Path;
+	std::mutex m_Mutex;
+	std::unique_ptr<sqlite3, decltype( &sqlite3_close )> m_Db{ nullptr, sqlite3_close };
+	Statement m_Read{ nullptr, sqlite3_finalize }, m_Write{ nullptr, sqlite3_finalize };
+};
 
 std::string Lower( std::string text )
 {
@@ -891,7 +982,8 @@ struct Options
 class Compiler
 {
 public:
-	Compiler( const Options &options, const SourceTree &tree, const DxcApi &dxc ) : m_Options( options ), m_Tree( tree ), m_Dxc( dxc ) {}
+	Compiler( const Options &options, const SourceTree &tree, const DxcApi &dxc ) :
+		m_Options( options ), m_Tree( tree ), m_Dxc( dxc ), m_Cache( options.cache ) {}
 
 	void Run( std::vector<ShaderWork> &work )
 	{
@@ -990,10 +1082,10 @@ private:
 		if ( !program )
 		{
 			const ProgramClaim claim( *this, key );
-			const fs::path cached = m_Options.cache / key.substr( 0, 2 ) / ( key + ".dxil" );
-			if ( fs::exists( cached ) )
+			std::string bytes;
+			if ( m_Cache.Read( key, bytes ) )
 			{
-				program = Store( key, ReadFile( cached ) );
+				program = Store( key, std::move( bytes ) );
 				++m_CacheHits;
 			}
 			else
@@ -1012,16 +1104,13 @@ private:
 					Fail( shader, combo, "compile", compiled ? ResultErrors( compiled.Get() ) : std::string() );
 					return;
 				}
-				std::string bytes( static_cast<const char *>( object->GetBufferPointer() ), object->GetBufferSize() );
-				// A signed container has a nonzero digest (bytes 4..19); the runtime rejects unsigned DXIL.
-				bool signedContainer = false;
-				for ( size_t i = 4; i < 20 && i < bytes.size(); ++i ) signedContainer |= bytes[i] != 0;
-				if ( bytes.size() < 32 || memcmp( bytes.data(), "DXBC", 4 ) || !signedContainer )
+				bytes.assign( static_cast<const char *>( object->GetBufferPointer() ), object->GetBufferSize() );
+				if ( !SignedDxil( bytes ) )
 				{
 					Fail( shader, combo, "sign", "dxcompiler produced an unsigned or malformed container (is dxil.dll beside ShaderCompiler3.exe?)" );
 					return;
 				}
-				WriteCacheFile( cached, bytes );
+				m_Cache.Write( key, bytes );
 				program = Store( key, std::move( bytes ) );
 				++m_Compiled;
 			}
@@ -1070,6 +1159,7 @@ private:
 	const Options &m_Options;
 	const SourceTree &m_Tree;
 	const DxcApi &m_Dxc;
+	DxilCache m_Cache;
 	std::mutex m_Mutex;
 	std::unordered_map<std::string, std::unique_ptr<std::string>> m_Programs;
 	std::unordered_set<std::string> m_PendingPrograms;	// keys a thread is loading or compiling right now
@@ -1081,7 +1171,8 @@ private:
 void Usage()
 {
 	throw std::runtime_error( "Usage: ShaderCompiler3 (-game <gamedir> | -stage <dir>) [-root <stdshaders_dx12>] [-legacyroot <stdshaders>] "
-	                          "[-only <logical,logical,...>] [-jobs <n>] [-cache <dir>]" );
+	                          "[-only <logical,logical,...>] [-jobs <n>] [-cache <dir>]\n"
+	                          "       ShaderCompiler3 -packcache <loose-cache-dir> <package-dir>" );
 }
 
 Options ParseOptions( int argc, char **argv )
@@ -1118,9 +1209,16 @@ Options ParseOptions( int argc, char **argv )
 	options.legacyRoot = fs::canonical( options.legacyRoot );
 	// Per-tree staging and cache, keyed on the source root (several checkouts never share artifacts).
 	const std::string rootKey = Sha256( Lower( options.root.string() ) ).substr( 0, 16 );
-	const fs::path temp = fs::temp_directory_path();
-	options.staging = temp / ( "shadercompiler3-" + rootKey );
-	if ( options.cache.empty() ) options.cache = temp / ( "shadercompiler3-cache-" + rootKey );
+	options.staging = fs::temp_directory_path() / ( "shadercompiler3-" + rootKey );
+	if ( options.cache.empty() )
+	{
+		// Windows can scan every file under TEMP at sign-in. Keep persistent per-combo DXIL out of that tree.
+		wchar_t local[MAX_PATH];
+		const DWORD length = GetEnvironmentVariableW( L"LOCALAPPDATA", local, ARRAYSIZE( local ) );
+		if ( !length || length >= ARRAYSIZE( local ) || !fs::path( local ).is_absolute() )
+			throw std::runtime_error( "Cannot resolve LOCALAPPDATA; specify a cache directory with -cache <dir>" );
+		options.cache = fs::path( local ) / "ShaderCompiler3" / "Cache" / ( "shadercompiler3-cache-" + rootKey );
+	}
 	return options;
 }
 
@@ -1264,6 +1362,12 @@ int main( int argc, char **argv )
 {
 	try
 	{
+		if ( argc > 1 && Lower( argv[1] ) == "-packcache" )
+		{
+			if ( argc != 4 || !fs::is_directory( argv[2] ) ) Usage();
+			DxilCache( argv[3] ).Pack( argv[2] );
+			return 0;
+		}
 		Run( ParseOptions( argc, argv ) );
 		return 0;
 	}
