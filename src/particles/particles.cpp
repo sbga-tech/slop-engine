@@ -2839,24 +2839,17 @@ void CParticleCollection::BloatBoundsUsingControlPoint()
 	// so other particle systems had an extra point in their bounding box, that generally remained at the world origin
 	RecomputeBounds();
 
-	// Deal with children
-	// NOTE: Bounds have been recomputed for children prior to this call in Simulate
-	bool bIsValid = m_bBoundsValid;
-	Vector vecMins, vecMaxs;
+	// Children already include their descendants' bounds, even when the child
+	// itself emits no particles (e.g. the grenade launcher explosion).
 	for( CParticleCollection *i = m_Children.m_pHead; i; i = i->m_pNext )
 	{
-		// mdonofrio - skip screen space effects, they have CPs at the origin
-		if( (i->m_nActiveParticles > 0 ) &&
-			(!i->m_pDef->IsScreenSpaceEffect())  )
+		if ( i->m_bBoundsValid && !i->m_pDef->IsScreenSpaceEffect() )
 		{
-			i->GetBounds( &vecMins, &vecMaxs );
-			VectorMin( m_MinBounds, vecMins, m_MinBounds );
-			VectorMax( m_MaxBounds, vecMaxs, m_MaxBounds );
-			bIsValid = ( bIsValid || i->m_bBoundsValid );
+			VectorMin( m_MinBounds, i->m_MinBounds, m_MinBounds );
+			VectorMax( m_MaxBounds, i->m_MaxBounds, m_MaxBounds );
+			m_bBoundsValid = true;
 		}
 	}
-
-	m_bBoundsValid = bIsValid;
 }
 
 
