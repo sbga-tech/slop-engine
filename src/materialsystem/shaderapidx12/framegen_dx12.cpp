@@ -216,6 +216,18 @@ struct CFrameGenDX12::SlApi
 	wchar_t pluginPath[MAX_PATH] = {};
 	const wchar_t *pluginPaths[1] = {};
 	bool reflexReported = false;
+
+	// Keep the two 64-frame report arrays off the hot marker path.
+	__declspec( noinline ) void ReportReflexLatency()
+	{
+		sl::ReflexState state{};
+		if ( reflexGetState( state ) == sl::Result::eOk && state.latencyReportAvailable )
+		{
+			reflexReported = true;
+			Msg( "ShaderAPIDX12 framegen: Reflex latency report available; low latency %s\n",
+			    state.lowLatencyAvailable ? "available" : "unavailable" );
+		}
+	}
 };
 
 struct CFrameGenDX12::FfxFgApi
@@ -494,10 +506,10 @@ void CFrameGenDX12::ApplyLatency()
 		if ( sleeper == LatencyKindDX12::Reflex )
 		{
 			options.mode = EffectiveLatencyMode() == SHADERAPIDX12_REFLEX_LOW_LATENCY_BOOST ? sl::ReflexMode::eLowLatencyWithBoost : sl::ReflexMode::eLowLatency;
-			// With DLSS-G on, Reflex's limiter caps the displayed rate (measured: frameLimitUs = 1/fps_max halves
-			// the rendered rate to fps_max/2). fps_max caps rendered frames, so the displayed cap is fps_max x
-			// frames shown.
-			const float flDisplayLimit = m_Kind == FrameGenKindDX12::DLSSG ? m_flFpsLimit * float( 1 + m_nGenerated ) : m_flFpsLimit;
+			// Reflex limits displayed frames under both DLSS-G and FSR FG. fps_max limits rendered
+			// frames, so include the interpolated presents or x2 will halve the game's frame rate.
+			const float flDisplayLimit = m_Kind == FrameGenKindDX12::None ?
+			    m_flFpsLimit : m_flFpsLimit * float( 1 + m_nGenerated );
 			options.frameLimitUs = flDisplayLimit > 0.f ? static_cast<uint32_t>( 1000000.f / flDisplayLimit ) : 0u;
 		}
 		const sl::Result result = m_pSl->reflexSetOptions( options );
@@ -1739,13 +1751,11 @@ void CFrameGenDX12::PrepareFrame( bool bActive, uint32_t nFrameId, uint64_t nPre
 
 void CFrameGenDX12::BeforePresent( uint32_t nFrameId, bool bActive )
 {
-	// The sleeper and the provider contexts change only with the worker drained (recording owner).
+	// The worker drains before provider changes. Present markers must not wait on m_MarkerMutex:
+	// the next simulation can already be sleeping under it, waiting for this present to finish.
 	const LatencyKindDX12 sleeper = Sleeper();
 	if ( sleeper == LatencyKindDX12::Reflex )
-	{
-		AUTO_LOCK( m_MarkerMutex );
 		SlMarker( 5, nFrameId );
-	}
 	else if ( sleeper == LatencyKindDX12::AntiLag2 && m_Kind == FrameGenKindDX12::FSR )
 	{
 		// Every ExecuteCommandLists of this frame precedes its Present in the submission FIFO; the call belongs
@@ -1773,8 +1783,6 @@ void CFrameGenDX12::BeforePresent( uint32_t nFrameId, bool bActive )
 	}
 	if ( sleeper == LatencyKindDX12::XeLL && m_pXell->presenting )
 	{
-		// The next simulation may already be in xellSleep under m_MarkerMutex. It needs this
-		// present to finish, so neither present marker may wait on that mutex.
 		m_pXell->addMarkerData( static_cast<xell_context_handle_t>( m_hXell ), ClampFrameId( nFrameId ),
 		    XELL_PRESENT_START );
 	}
@@ -1785,16 +1793,13 @@ void CFrameGenDX12::AfterPresent( uint32_t nFrameId )
 	const LatencyKindDX12 sleeper = Sleeper();
 	if ( sleeper == LatencyKindDX12::Reflex )
 	{
-		AUTO_LOCK( m_MarkerMutex );
 		SlMarker( 6, nFrameId );
-		if ( m_pSl->reflexGetState && !m_pSl->reflexReported )
+		// Unlike tokens and PCL markers, slReflexGetState isn't thread safe. Defer this
+		// diagnostic if the simulation is sleeping. Option changes drain this worker.
+		if ( !m_pSl->reflexReported && m_pSl->reflexGetState && m_MarkerMutex.TryLock() )
 		{
-			sl::ReflexState reflex{};
-			if ( m_pSl->reflexGetState( reflex ) == sl::Result::eOk && reflex.latencyReportAvailable )
-			{
-				m_pSl->reflexReported = true;
-				Msg( "ShaderAPIDX12 framegen: Reflex latency report available; low latency %s\n", reflex.lowLatencyAvailable ? "available" : "unavailable" );
-			}
+			m_pSl->ReportReflexLatency();
+			m_MarkerMutex.Unlock();
 		}
 	}
 	else if ( sleeper == LatencyKindDX12::XeLL && m_pXell->presenting )
@@ -1876,7 +1881,7 @@ void CFrameGenDX12::AfterPresent( uint32_t nFrameId )
 }
 
 //-----------------------------------------------------------------------------
-// Purpose: Latency markers from any thread (the client's simulation thread, the presenting thread)
+// Purpose: Client simulation and render-submit markers. Present markers run independently on the worker.
 //-----------------------------------------------------------------------------
 void CFrameGenDX12::Marker( uint32_t nMarker, uint32_t nFrameId )
 {

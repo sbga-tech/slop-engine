@@ -15,7 +15,7 @@
 //          the recording owner at a GPU-idle boundary; PrepareFrame on the recording owner inside Present after
 //          the submission worker drained; BeforePresent/AfterPresent on whichever thread presents; Marker on any
 //          thread (serialised by a mutex, never touches D3D12); the recorded dispatch callback on the worker.
-//          XeLL present markers overlap the next simulation's sleep. The worker drains before context changes.
+//          Reflex and XeLL present markers overlap the next simulation's sleep. Context changes drain the worker.
 //
 //=============================================================================//
 #ifndef FRAMEGEN_DX12_H
