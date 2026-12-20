@@ -6346,7 +6346,7 @@ void CShaderAPIDX12::BeginFrame()
 		}
 		else if ( m_bFrameGenSelectFailed && ( m_nFrameGenFailedWidth != m_pDevice->SceneWidth() || m_nFrameGenFailedHeight != m_pDevice->SceneHeight() ) )
 			m_bFrameGenSelectFailed = false; // a size change retries the creation
-		m_nFramesShown = m_FrameGenKind != FrameGenKindDX12::None ? static_cast<int>( frameGen.TakePresentedCount() ) : 1;
+		m_nFramesShown = m_FrameGenKind != FrameGenKindDX12::None ? static_cast<int>( frameGen.LastPresentedCount() ) : 1;
 		if ( frameGen.RuntimeStatus() < 0 && m_nFrameGenStatus > 0 )
 		{
 			m_nFrameGenStatus = -6;

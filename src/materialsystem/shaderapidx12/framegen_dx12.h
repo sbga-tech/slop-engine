@@ -167,8 +167,8 @@ public:
 	void BeforePresent( uint32_t nFrameId, bool bActive );
 	void AfterPresent( uint32_t nFrameId );
 
-	// Frames shown by presents since the last call (rendered + generated); 0 while inactive.
-	uint32_t TakePresentedCount() { return static_cast<uint32_t>( ThreadInterlockedExchange( reinterpret_cast<int32 volatile *>( &m_nPresented ), 0 ) ); }
+	// Last completed present, not a sum: BeginFrame may run before or after the submission worker.
+	uint32_t LastPresentedCount() const { return m_nPresented; }
 
 	// 0, or -6 once a provider reported a runtime error (cleared when read).
 	int RuntimeStatus() { return ThreadInterlockedExchange( reinterpret_cast<int32 volatile *>( &m_nRuntimeError ), 0 ) ? -6 : 0; }
@@ -292,6 +292,7 @@ private:
 	void *m_pFfxSwapChainContext = nullptr; // ffxContext of the frame-interpolation swap chain
 	void *m_pFfxFgContext = nullptr;        // ffxContext of the frame-generation effect
 	uint32_t m_nFfxWidth = 0, m_nFfxHeight = 0;
+	uint32_t m_nFfxGenerated = 0; // written by the interpolation callback inside the proxy's Present
 	bool m_bFfxInverted = false, m_bFfxEnabled = false;
 
 	// XeLL serves standalone low latency on Intel. Elsewhere its query history belongs to one XeFG chain.

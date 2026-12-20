@@ -33,7 +33,7 @@ static float s_flLastFpsLimit = -1.f;
 // Frame id shared by the latency markers and the dispatch; opened after the previous FRAME_RENDER_END
 // (gpGlobals->framecount advances between the simulation and render stages, so it cannot tag one frame consistently).
 static unsigned int s_nFrameId = 0;
-// Smoothed frames shown per rendered frame (cl_showfps reads it next to the host frame rate).
+// Smoothed output frames per rendered frame for cl_showperf.
 static float s_flShownPerFrame = 1.f;
 
 static void OnFrameGenChanged( IConVar *pVar, const char *pOldValue, float flOldValue );
@@ -86,6 +86,7 @@ void FrameGenDX12_Init( IMaterialSystemHardwareConfig *pHardwareConfig )
 	const char *shaderDLL = pHardwareConfig ? pHardwareConfig->GetShaderDLLName() : nullptr;
 	s_pShaderAPIDX12 = nullptr;
 	s_bResetPending = true;
+	s_flShownPerFrame = 1.f;
 	s_bHaveLastOrigin = false;
 	s_flLastFpsLimit = -1.f;
 	s_nLastStatus = s_nLastReflexStatus = 0;
@@ -200,8 +201,15 @@ void FrameGenDX12_FrameStage( ClientFrameStage_t stage )
 		return;
 	if ( stage == FRAME_RENDER_END )
 	{
-		// Frames the back end showed for the last rendered frame: 1 without frame generation, 2..4 with it.
-		s_flShownPerFrame += ( float( MAX( s_pShaderAPIDX12->FramesShown(), 1 ) ) - s_flShownPerFrame ) * 0.1f;
+		// Use the provider's output count, not the requested multiplier. Pass-through frames count once.
+		if ( FrameGenDX12_Status() > 0 )
+		{
+			const int shown = s_pShaderAPIDX12->FramesShown();
+			if ( shown > 0 )
+				s_flShownPerFrame += ( static_cast<float>( shown ) - s_flShownPerFrame ) * 0.1f;
+		}
+		else
+			s_flShownPerFrame = 1.f;
 		const int nReflex = s_pShaderAPIDX12->ReflexStatus();
 		if ( nReflex != s_nLastReflexStatus )
 		{

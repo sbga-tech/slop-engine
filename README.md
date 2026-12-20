@@ -54,7 +54,11 @@ Set-Location game
 .\left4slop2_win64.exe -game left4slop2 -nomessagebox +map c1m1_hotel
 ```
 
-The loading bar follows map and connection stages, not bytes read. The label above it shows the current operation. In game, `cl_showperf 3` shows GPU timings grouped by render pass. Parent times include their nested passes.
+The loading bar follows map and connection stages, not bytes read. The label above it shows the current operation.
+
+In game, `cl_showperf 1` shows FPS including generated frames, with Engine FPS underneath when frame generation
+is active. `cl_showperf 2` adds graphs and timings per rendered frame. `cl_showperf 3` adds GPU timings grouped
+by render pass. Parent times include their nested passes.
 
 On multiplayer map changes, the client starts reading and checking the next installed map while the server loads it. The server still decides which map to use. Missing or mismatched maps follow the normal download and verification path. Set `cl_preload_next_map 0` to disable this read-ahead.
 

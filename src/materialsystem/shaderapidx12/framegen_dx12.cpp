@@ -1677,9 +1677,12 @@ bool CFrameGenDX12::ConfigureFfxFrame( IDXGISwapChain3 *pSwap, ID3D12Resource *p
 	config.swapChain = pSwap;
 	config.frameGenerationCallback = []( ffxDispatchDescFrameGeneration *pParams, void *pUserContext ) -> ffxReturnCode_t
 	{
-		const CFrameGenDX12 *pSelf = static_cast<const CFrameGenDX12 *>( pUserContext );
+		CFrameGenDX12 *pSelf = static_cast<CFrameGenDX12 *>( pUserContext );
 		ffxContext context = pSelf->m_pFfxFgContext;
-		return context ? pSelf->m_pFfx->dispatch( &context, &pParams->header ) : FFX_API_RETURN_ERROR;
+		const auto result = context ? pSelf->m_pFfx->dispatch( &context, &pParams->header ) : FFX_API_RETURN_ERROR;
+		if ( result == FFX_API_RETURN_OK )
+			pSelf->m_nFfxGenerated = pParams->numGeneratedFrames;
+		return result;
 	};
 	config.frameGenerationCallbackUserContext = this;
 	config.frameGenerationEnabled = active;
@@ -1729,17 +1732,14 @@ void CFrameGenDX12::PrepareFrame( bool bActive, uint32_t nFrameId, uint64_t nPre
 	}
 	case FrameGenKindDX12::FSR:
 	{
+		// FSR paces DXGI presents asynchronously. Count the interpolation actually dispatched by
+		// the proxy during Present instead of assuming every active frame produced an extra frame.
+		m_nFfxGenerated = 0;
 		if ( !m_pFfx || !pSwap )
-		{
-			m_nPresented += 1;
 			return;
-		}
 		if ( m_pAntiLag2 )
 			SetAntiLag2SwapData( pSwap );
-		// The frame-interpolation chain presents on its own pacing thread, so DXGI's present count lags
-		// unpredictably; the count reported is what this configure asks the chain to show.
 		const bool bInterpolate = bActive && m_pFfxFgContext;
-		m_nPresented += bInterpolate ? 1u + m_nGenerated : 1u;
 		if ( !bInterpolate && m_pFfxFgContext )
 			ConfigureFfxFrame( pSwap, nullptr, nPresentSerial, nWidth, nHeight, false );
 		break;
@@ -1807,6 +1807,7 @@ void CFrameGenDX12::AfterPresent( uint32_t nFrameId )
 		m_pXell->addMarkerData( static_cast<xell_context_handle_t>( m_hXell ), ClampFrameId( nFrameId ),
 		    XELL_PRESENT_END );
 	}
+	uint32_t shown = 1;
 	switch ( m_Kind )
 	{
 	case FrameGenKindDX12::DLSSG:
@@ -1814,11 +1815,11 @@ void CFrameGenDX12::AfterPresent( uint32_t nFrameId )
 		// slDLSSGGetState belongs on the presenting thread; the recording owner only touches Streamline with the
 		// worker drained, so the two never overlap.
 		if ( !m_bSlInitialized || !m_pSl->dlssgGetState )
-			return;
+			break;
 		sl::DLSSGState state{};
 		if ( m_pSl->dlssgGetState( sl::ViewportHandle( 0u ), state, nullptr ) != sl::Result::eOk )
-			return;
-		m_nPresented += state.numFramesActuallyPresented ? state.numFramesActuallyPresented : 1u;
+			break;
+		shown = state.numFramesActuallyPresented;
 		if ( m_bVerbose && m_pPresentSwap )
 		{
 			// Cross-check against DXGI's own count on the chain (the proxy forwards it to the native chain).
@@ -1853,14 +1854,17 @@ void CFrameGenDX12::AfterPresent( uint32_t nFrameId )
 			m_nDlssgMax = state.numFramesToGenerateMax;
 		break;
 	}
+	case FrameGenKindDX12::FSR:
+		shown += m_nFfxGenerated;
+		break;
 	case FrameGenKindDX12::XeFG:
 	{
 		if ( !m_hXefg )
-			return;
+			break;
 		xefg_swapchain_present_status_t status{};
 		if ( m_pXefg->getLastPresentStatus( static_cast<xefg_swapchain_handle_t>( m_hXefg ), &status ) >= XEFG_SWAPCHAIN_RESULT_SUCCESS )
 		{
-			m_nPresented += status.framesPresented ? status.framesPresented : 1u;
+			shown = status.framesPresented;
 			if ( status.frameGenResult < XEFG_SWAPCHAIN_RESULT_SUCCESS )
 			{
 				m_nRuntimeError = 1;
@@ -1876,8 +1880,9 @@ void CFrameGenDX12::AfterPresent( uint32_t nFrameId )
 		break;
 	}
 	default:
-		break;
+		return;
 	}
+	m_nPresented = MAX( 1u, shown );
 }
 
 //-----------------------------------------------------------------------------

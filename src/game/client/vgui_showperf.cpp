@@ -669,8 +669,9 @@ void CShowPerfPanel::RecordFrameSample( double flNow, float flFrameMs, float flC
 	if ( m_nGraphCount == 0 || ( flNow - m_flLastGraphSampleTime ) >= kGraphInterval )
 	{
 		GraphSample_t &g = m_Graph[m_nGraphHead];
-		g.frameMs = flFrameMs;
-		g.fps = flFrameMs > 0.01f ? ( 1000.0f / flFrameMs ) : 0.0f;
+		// The FPS graph follows output cadence. CPU/GPU utilization still uses rendered frame time.
+		g.frameMs = flFrameMs / FrameGenDX12_ShownPerFrame();
+		g.fps = g.frameMs > 0.01f ? ( 1000.0f / g.frameMs ) : 0.0f;
 		g.cpuPct = flCpuPct;
 		g.hasGpu = bHasGpu;
 		g.gpuPct = ( bHasGpu && flFrameMs > 0.01f ) ? clamp( ( flGpuMs / flFrameMs ) * 100.0f, 0.0f, 100.0f ) : 0.0f;
@@ -847,8 +848,11 @@ void CShowPerfPanel::Paint()
 		MetricStats_t frmStats, cpuStats, gpuStats;
 		ComputeWindowStats( m_flLastFrameStart, frmStats, cpuStats, gpuStats );
 
-		const float flDisplayFrameMs = frmStats.valid ? frmStats.avg : ( gpGlobals->absoluteframetime * 1000.0f );
-		const int nDisplayFps = flDisplayFrameMs > 0.01f ? static_cast<int>( 1000.0f / flDisplayFrameMs + 0.5f ) : 0;
+		const float renderMs = frmStats.valid ? frmStats.avg : gpGlobals->absoluteframetime * 1000.0f;
+		const float renderFps = renderMs > 0.01f ? 1000.0f / renderMs : 0.0f;
+		const int nFgStatus = FrameGenDX12_Status();
+		const float shown = nFgStatus > 0 ? FrameGenDX12_ShownPerFrame() : 1.0f;
+		const int nDisplayFps = static_cast<int>( renderFps * shown + 0.5f );
 
 		const Color clrWhite( 255, 255, 255, 255 );
 		const int nMapTall = vgui::surface()->GetFontTall( m_hMapFont );
@@ -871,13 +875,24 @@ void CShowPerfPanel::Paint()
 		DrawRightAlignedText( m_hFpsFont, nRight, nY, clrWhite, szLine, 1 );
 		nY += vgui::surface()->GetFontTall( m_hFpsFont ) - ScalePx( 2 );
 
-		if ( nShowFpsMode >= 2 )
+		if ( nFgStatus > 0 || nShowFpsMode >= 2 )
 		{
-			// Level 2: Frame time readout (16px at 720p)
-			V_snprintf( szLine, sizeof( szLine ), "%.2fms", flDisplayFrameMs );
+			if ( nFgStatus > 0 )
+			{
+				const int engineFps = static_cast<int>( renderFps + 0.5f );
+				if ( nShowFpsMode >= 2 )
+					V_snprintf( szLine, sizeof( szLine ), "%d Engine FPS  |  %.2f ms", engineFps, renderMs );
+				else
+					V_snprintf( szLine, sizeof( szLine ), "%d Engine FPS", engineFps );
+			}
+			else
+				V_snprintf( szLine, sizeof( szLine ), "%.2fms", renderMs );
 			DrawRightAlignedText( m_hFrameMsFont, nRight, nY, clrWhite, szLine, 1 );
 			nY += vgui::surface()->GetFontTall( m_hFrameMsFont ) + ScalePx( 4 );
+		}
 
+		if ( nShowFpsMode >= 2 )
+		{
 			// Level 2: avg / min / max / last table
 			const int nTableTall = vgui::surface()->GetFontTall( m_hTableFont );
 			const int nColW = MeasureTextWidth( m_hTableFont, "000.00" ) + ScalePx( 6 );
@@ -960,7 +975,6 @@ void CShowPerfPanel::Paint()
 				nY += nInfoStep;
 			}
 
-			const int nFgStatus = FrameGenDX12_Status();
 			if ( nFgStatus > 0 )
 			{
 				if ( const char *pszFgName = FrameGenDX12_ActiveName() )
