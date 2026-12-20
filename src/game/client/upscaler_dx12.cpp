@@ -6,7 +6,6 @@
 #include "cbase.h"
 #include "upscaler_dx12.h"
 #include "motionvectors_dx12.h"
-#include "framegen_dx12.h"
 #include "screenspace_dx12.h"
 #include "scene_passes_dx12.h"
 #include "postprocess_dx12.h"
@@ -773,8 +772,8 @@ ITexture *UpscalerDX12_TakeOutputTexture()
 
 float UpscalerDX12_RenderScale()
 {
-	// SMAA T2x is native-only; frame generation also needs scene-sized motion vectors and depth.
-	if ( !UpscalerDX12_Enabled() || r_upscaler.GetInt() == 5 || s_bScaleFailed || FrameGenDX12_Enabled() )
+	// SMAA T2x is native-only. Frame generation consumes the same guide rectangle as temporal SR.
+	if ( !UpscalerDX12_Enabled() || r_upscaler.GetInt() == 5 || s_bScaleFailed )
 		return 1.f;
 	// A known-unavailable explicit provider (or empty Auto) resolves to no AA.
 	// Render that fallback at native resolution without changing the saved cvar.

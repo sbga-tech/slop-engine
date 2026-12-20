@@ -2104,13 +2104,16 @@ void CShaderAPIDX12::DispatchFrameGen( int nFlags )
 	d.motionBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
 	d.width = nWidth;
 	d.height = nHeight;
+	// Postprocessing has restored the output viewport. Only this frame's temporal feature
+	// describes the valid depth and motion region; a disabled feature can linger for one frame.
+	const UpscalerFeatureDescDX12 &feature = m_Upscaler.Feature();
+	const bool scaled = m_nUpscalerQueuedFrame == m_nFrameCounter && feature.Scaled();
+	d.renderWidth = scaled ? feature.renderWidth : nWidth;
+	d.renderHeight = scaled ? feature.renderHeight : nHeight;
 	d.frameId = m_nFrameGenFrameIdFrame == m_nFrameCounter ? m_nFrameGenFrameId : m_pDevice->NextPresentId();
 	d.presentSerial = m_pDevice->NextPresentSerial();
 	d.jitter[0] = m_UpscalerFrameJitter[0];
 	d.jitter[1] = m_UpscalerFrameJitter[1];
-	// _rt_MotionVectors.xy = current - previous in UV; providers take previous - current in pixels.
-	d.motionScale[0] = -static_cast<float>( nWidth );
-	d.motionScale[1] = -static_cast<float>( nHeight );
 	const double flNow = Plat_FloatTime();
 	d.frameTimeMs = m_flFrameGenLastDispatchTime > 0.0 ? static_cast<float>( Clamp( ( flNow - m_flFrameGenLastDispatchTime ) * 1000.0, 1.0, 100.0 ) ) : 16.6667f;
 	d.reset = ( nFlags & DX12_FRAMEGEN_DISPATCH_RESET ) != 0 || m_bFrameGenHistoryGap || !m_FrameMotion.previousCameraValid;

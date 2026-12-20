@@ -1852,7 +1852,8 @@ switches to the unscaled viewport, so velocity blur, overlays, post-processing a
 rectangle at native and reduced scales. The model samples a de-jittered grid (`r_dlss_nr_resolution` percent per axis).
 The depth-aware blur radius on the full render grid is the rounded number of render pixels per model texel:
 4 pixels at 50% (default), 2 at 75%. At 100% both blur passes are skipped; the blend restores jitter directly.
-`r_dlss_nr_layers` scales the correction before temporal AA. Frame generation keeps the native render size.
+`r_dlss_nr_layers` scales the correction before temporal AA. Frame generation uses the selected render scale
+for depth and motion vectors, and the full output resolution for color and HUD composition.
 A scale whose provider feature fails is dropped (native) until
 `r_upscaler` or `r_upscaler_scale` changes.
 

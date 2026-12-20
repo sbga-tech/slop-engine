@@ -89,23 +89,6 @@ static const char *FpsUpscalerName( int nStatus )
 	}
 }
 
-static void FormatScalePercent( float flScale, char *pszOut, int nOutSize )
-{
-	const float flPct = clamp( flScale * 100.0f, 1.0f, 100.0f );
-	const float flRounded = floorf( flPct + 0.5f );
-	if ( flPct >= 99.95f )
-	{
-		V_strncpy( pszOut, "100%", nOutSize );
-	}
-	else if ( fabsf( flPct - flRounded ) < 0.05f )
-	{
-		V_snprintf( pszOut, nOutSize, "%d%%", static_cast<int>( flRounded ) );
-	}
-	else
-	{
-		V_snprintf( pszOut, nOutSize, "%.1f%%", flPct );
-	}
-}
 static void DrawTextWithShadow( vgui::HFont hFont, int nX, int nY, const Color &clr, const char *pszText, int nShadowOffset )
 {
 	wchar_t wszBuf[256];
@@ -965,12 +948,11 @@ void CShowPerfPanel::Paint()
 			{
 				int nOutW = 0, nOutH = 0;
 				vgui::surface()->GetScreenSize( nOutW, nOutH );
-				char szPct[16];
-				FormatScalePercent( UpscalerDX12_RenderScale(), szPct, sizeof( szPct ) );
+				const int scalePercent = static_cast<int>( UpscalerDX12_RenderScale() * 100.0f + 0.5f );
 				const char *pszUpscaler = FpsUpscalerName( UpscalerDX12_Status() );
 				char szPrefix[32], szInner[48];
 				V_snprintf( szPrefix, sizeof( szPrefix ), "%dx%d ", nOutW, nOutH );
-				V_snprintf( szInner, sizeof( szInner ), "%s %s", szPct, pszUpscaler );
+				V_snprintf( szInner, sizeof( szInner ), "%d%% %s", scalePercent, pszUpscaler );
 				DrawRightAlignedParenthesized( m_hInfoFont, nRight, nY, clrWhite, szPrefix, szInner, nBodyShadow );
 				nY += nInfoStep;
 			}

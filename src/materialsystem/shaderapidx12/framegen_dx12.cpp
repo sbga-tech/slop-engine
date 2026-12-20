@@ -895,8 +895,10 @@ bool CFrameGenDX12::DlssgSetOptions( bool bOn, uint32_t nWidth, uint32_t nHeight
 	options.numFramesToGenerate = MAX( 1u, m_nGenerated );
 	options.flags = sl::DLSSGFlags::eRetainResourcesWhenOff;
 	options.numBackBuffers = m_nDlssgBackBuffers;
-	options.mvecDepthWidth = options.colorWidth = nWidth;
-	options.mvecDepthHeight = options.colorHeight = nHeight;
+	options.colorWidth = nWidth;
+	options.colorHeight = nHeight;
+	options.mvecDepthWidth = bOn ? m_nGuideWidth : nWidth;
+	options.mvecDepthHeight = bOn ? m_nGuideHeight : nHeight;
 	options.colorBufferFormat = m_PresentFormat;
 	options.mvecBufferFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 	options.depthBufferFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
@@ -961,16 +963,18 @@ bool CFrameGenDX12::SubmitDlssgFrame( const FrameGenDispatchDX12 &d )
 		Warning( "ShaderAPIDX12 framegen: slSetConstants failed (sl::Result %d)\n", static_cast<int>( result ) );
 		return false;
 	}
-	sl::Extent extent{};
-	extent.width = d.width;
-	extent.height = d.height;
+	sl::Extent guides{}, color{};
+	guides.width = d.renderWidth;
+	guides.height = d.renderHeight;
+	color.width = d.width;
+	color.height = d.height;
 	sl::Resource depth( sl::ResourceType::eTex2d, d.depth, D3D12_RESOURCE_STATE_DEPTH_WRITE );
 	sl::Resource motion( sl::ResourceType::eTex2d, d.motion, D3D12_RESOURCE_STATE_RENDER_TARGET );
 	sl::Resource hudless( sl::ResourceType::eTex2d, d.hudless, kNpsr );
 	sl::ResourceTag tags[3] = {
-	    sl::ResourceTag( &depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &extent ),
-	    sl::ResourceTag( &motion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &extent ),
-	    sl::ResourceTag( &hudless, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &extent ),
+	    sl::ResourceTag( &depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &guides ),
+	    sl::ResourceTag( &motion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &guides ),
+	    sl::ResourceTag( &hudless, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &color ),
 	};
 	result = m_pSl->setTagForFrame( *pToken, viewport, tags, d.hudlessValid && d.hudless ? 3u : 2u, nullptr );
 	if ( result != sl::Result::eOk )
@@ -1093,7 +1097,8 @@ bool CFrameGenDX12::CreateFfxFgContext( uint32_t nWidth, uint32_t nHeight, bool 
 	ffxCreateContextDescFrameGeneration create{};
 	create.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
 	create.header.pNext = &backend.header;
-	create.flags = FFX_FRAMEGENERATION_ENABLE_DISPLAY_RESOLUTION_MOTION_VECTORS |
+	// Motion matches renderSize, including at 1:1. The output-sized allocation is only the upper bound.
+	create.flags =
 	    ( m_PresentFormat == DXGI_FORMAT_R16G16B16A16_FLOAT ? FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE : 0 ) |
 	    ( bInverted ? FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED : 0 ) |
 	    ( m_bVerbose ? FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING : 0 );
@@ -1546,10 +1551,13 @@ bool CFrameGenDX12::EnsureHudless( uint32_t nWidth, uint32_t nHeight )
 //-----------------------------------------------------------------------------
 bool CFrameGenDX12::RecordDispatch( CCommandRecorderDX12 &recorder, const FrameGenDispatchDX12 &dispatch )
 {
+	FrameGenReplayPayloadDX12 payload{ this, dispatch };
+	const bool resized = m_nGuideWidth != dispatch.renderWidth || m_nGuideHeight != dispatch.renderHeight;
+	payload.dispatch.reset |= resized;
 	switch ( m_Kind )
 	{
 	case FrameGenKindDX12::DLSSG:
-		if ( !SubmitDlssgFrame( dispatch ) )
+		if ( !SubmitDlssgFrame( payload.dispatch ) )
 			return false;
 		break;
 	case FrameGenKindDX12::FSR:
@@ -1563,7 +1571,12 @@ bool CFrameGenDX12::RecordDispatch( CCommandRecorderDX12 &recorder, const FrameG
 	default:
 		return false;
 	}
-	const FrameGenReplayPayloadDX12 payload{ this, dispatch };
+	if ( resized )
+	{
+		m_nGuideWidth = dispatch.renderWidth;
+		m_nGuideHeight = dispatch.renderHeight;
+		m_bDlssgOptionsValid = false;
+	}
 	recorder.ExternalCommand( &CFrameGenDX12::ReplayThunk, payload );
 	return true;
 }
@@ -1582,6 +1595,8 @@ void CFrameGenDX12::ReplayThunk( ID3D12GraphicsCommandList *pList, ID3D12Device 
 
 uint32_t CFrameGenDX12::Execute( ID3D12GraphicsCommandList *pList, const FrameGenDispatchDX12 &d ) noexcept
 {
+	// Motion is current - previous in UV. FSR and XeFG expect previous - current in render pixels.
+	const float motionX = -float( d.renderWidth ), motionY = -float( d.renderHeight );
 	switch ( m_Kind )
 	{
 	case FrameGenKindDX12::FSR:
@@ -1599,9 +1614,9 @@ uint32_t CFrameGenDX12::Execute( ID3D12GraphicsCommandList *pList, const FrameGe
 		prepare.frameID = d.presentSerial;
 		prepare.flags = 0;
 		prepare.commandList = pList;
-		prepare.renderSize = { d.width, d.height };
+		prepare.renderSize = { d.renderWidth, d.renderHeight };
 		prepare.jitterOffset = { d.jitter[0], d.jitter[1] };
-		prepare.motionVectorScale = { d.motionScale[0], d.motionScale[1] };
+		prepare.motionVectorScale = { motionX, motionY };
 		prepare.frameTimeDelta = d.frameTimeMs;
 		prepare.reset = d.reset;
 		prepare.cameraNear = d.camera.nearPlane;
@@ -1631,7 +1646,7 @@ uint32_t CFrameGenDX12::Execute( ID3D12GraphicsCommandList *pList, const FrameGe
 		xefg_swapchain_d3d12_resource_data_t resource{};
 		resource.validity = XEFG_SWAPCHAIN_RV_ONLY_NOW;
 		resource.resourceBase = { 0, 0 };
-		resource.resourceSize = { d.width, d.height };
+		resource.resourceSize = { d.renderWidth, d.renderHeight };
 		resource.incomingState = D3D12_RESOURCE_STATE_COPY_SOURCE;
 		resource.type = XEFG_SWAPCHAIN_RES_DEPTH;
 		resource.pResource = d.depth;
@@ -1643,6 +1658,7 @@ uint32_t CFrameGenDX12::Execute( ID3D12GraphicsCommandList *pList, const FrameGe
 		if ( d.hudlessValid && d.hudless )
 		{
 			resource.type = XEFG_SWAPCHAIN_RES_HUDLESS_COLOR;
+			resource.resourceSize = { d.width, d.height };
 			resource.validity = XEFG_SWAPCHAIN_RV_UNTIL_NEXT_PRESENT;
 			resource.incomingState = kNpsr;
 			resource.pResource = d.hudless;
@@ -1654,8 +1670,8 @@ uint32_t CFrameGenDX12::Execute( ID3D12GraphicsCommandList *pList, const FrameGe
 		memcpy( constants.projectionMatrix, d.camera.proj, sizeof( constants.projectionMatrix ) );
 		constants.jitterOffsetX = d.jitter[0];
 		constants.jitterOffsetY = d.jitter[1];
-		constants.motionVectorScaleX = d.motionScale[0];
-		constants.motionVectorScaleY = d.motionScale[1];
+		constants.motionVectorScaleX = motionX;
+		constants.motionVectorScaleY = motionY;
 		constants.resetHistory = d.reset ? 1u : 0u;
 		constants.frameRenderTime = d.frameTimeMs;
 		result = m_pXefg->tagFrameConstants( hXefg, nId, &constants );

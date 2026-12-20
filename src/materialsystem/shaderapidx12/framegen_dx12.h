@@ -90,10 +90,11 @@ struct FrameGenDispatchDX12
 	ID3D12Resource *depth = nullptr, *motion = nullptr, *hudless = nullptr;
 	IDXGISwapChain3 *swap = nullptr; // borrowed like the input textures; the device drains replay before release
 	D3D12_RESOURCE_STATES depthBefore = D3D12_RESOURCE_STATE_DEPTH_WRITE, motionBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
-	uint32_t width = 0, height = 0;
+	uint32_t width = 0, height = 0;             // output color and HUD-less copy
+	uint32_t renderWidth = 0, renderHeight = 0; // valid depth and motion rectangle at (0, 0)
 	uint32_t frameId = 0;       // client frame id (latency markers, XeFG present id, Streamline frame token)
 	uint64_t presentSerial = 0; // the serial PrepareFrame will use for the present that consumes this dispatch (FSR frameID)
-	float jitter[2] = {}, motionScale[2] = {}, frameTimeMs = 16.6667f;
+	float jitter[2] = {}, frameTimeMs = 16.6667f;
 	FrameGenCameraDX12 camera;
 	bool reset = false, hudlessValid = false;
 	uint64_t frame = 0, serial = 0;
@@ -255,6 +256,7 @@ private:
 	DXGI_FORMAT m_PresentFormat = DXGI_FORMAT_UNKNOWN;
 	uint32_t m_nMultiplier = 2, m_nGenerated = 1;
 	bool m_bHudless = true;
+	uint32_t m_nGuideWidth = 0, m_nGuideHeight = 0; // input extent of the last recorded dispatch
 	bool m_bInverted = false; // depth convention of the last dispatch / adopted chain
 	float m_flFpsLimit = 0.f;
 	CUtlString m_LastError;
