@@ -2595,6 +2595,14 @@ void KeyValues::RecursiveLoadFromBuffer( char const *resourceName, CKeyValuesTok
 		if ( *name == '}' && !wasQuoted )	// top level closed, stop reading
 			break;
 
+		// Some VMTs omit a proxy's name. Keep its body scoped so the material system
+		// can ignore just that proxy, not its siblings or the rest of the material.
+		if ( !wasQuoted && *name == '{' && tokenReader.IsMaterial() && !V_stricmp( GetName(), "Proxies" ) )
+		{
+			name = "";
+			tokenReader.SeekBackOneToken();
+		}
+
 		const bool bareMaterialToken = tokenReader.IsMaterial() && !wasQuoted && *name != '$';
 
 		// Always create the key; note that this could potentially

@@ -484,9 +484,9 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 
 	SHADER_FALLBACK
 	{
-		const bool legacyOnly = params[EMISSIVEBLENDENABLED]->GetIntValue() ||
-			params[CLOAKPASSENABLED]->GetIntValue() || params[FLESHINTERIORENABLED]->GetIntValue() ||
-			params[ENABLEWOUNDCUTOUT]->GetIntValue();
+		// Emissive blend is an independent additive pass; the base still receives PBR lighting.
+		const bool legacyOnly = params[CLOAKPASSENABLED]->GetIntValue() ||
+			params[FLESHINTERIORENABLED]->GetIntValue() || params[ENABLEWOUNDCUTOUT]->GetIntValue();
 		if ( !IsPbrAdapter() && !legacyOnly && DX12PbrOverride() && PBR_LegacySupported( params, PbrVars() ) )
 			return "PBR_VertexLitGeneric";
 		return nullptr;
@@ -615,8 +615,8 @@ BEGIN_VS_SHADER( VertexLitGeneric, "Help for VertexLitGeneric" )
 		// Emissive Scroll Pass
 		if ( params[EMISSIVEBLENDENABLED]->GetIntValue() )
 		{
-			// If ( snapshotting ) or ( we need to draw this frame )
-			if ( ( pShaderShadow != NULL ) || ( params[EMISSIVEBLENDSTRENGTH]->GetFloatValue() > 0.0f ) )
+			// Projected lights are already included in the base pass. Emit only once.
+			if ( pShaderShadow || ( !UsingFlashlight( params ) && params[EMISSIVEBLENDSTRENGTH]->GetFloatValue() > 0.0f ) )
 			{
 				EmissiveScrollBlendedPassVars_t info;
 				SetupVarsEmissiveScrollBlendedPass( info );

@@ -1241,9 +1241,10 @@ The L4D2 compatibility adapter preserves decals, `$vertexcolor`, `$ssbump` and `
 Phong tint/boost/Fresnel ranges, self-illumination masks, flashlight-no-Lambert, tree sway, linear-write and
 diffuse-modulation controls, `$diffuseexp`, and the authored detail blend modes (world 0..12, model 0..9).
 The original shader keeps ownership when the adapter cannot reproduce a feature: spherical envmaps, model `$lightmap`,
-distance alpha, a seamless model base, `$selfillumfresnel`, the VertexLitGeneric multi-pass effects (cloak, flesh
-interior, emissive blend, wound cutout), world lightwarp, world seamless mapping, outline/soft edges, world vertex fog, or
-an out-of-range detail mode. Other lit models use the PBR adapter. For legacy Phong materials the engine's draw-local
+distance alpha, a seamless model base, `$selfillumfresnel`, cloak, flesh interior, wound cutout, world lightwarp,
+world seamless mapping, outline/soft edges, world vertex fog, or an out-of-range detail mode. Other lit models use
+the PBR adapter. VertexLitGeneric keeps `$emissiveblendenabled` as an additive pass over the lit base.
+For legacy Phong materials the engine's draw-local
 lights keep `$diffuseexp`, `$lightwarptexture` (bit 16, t11), the Phong mask and three-point Fresnel. Enhanced lights
 use the physical lobes instead. The adapter skips `$phongwarptexture`, `$rimlight` and triplanar `$seamless_detail`.
 `$shinyblood` (the

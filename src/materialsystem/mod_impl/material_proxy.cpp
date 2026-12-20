@@ -25,7 +25,12 @@ void CMaterialProxies::Load( IMaterial &material, KeyValues *keys )
 	for ( KeyValues *key = keys->GetFirstTrueSubKey(); key; key = key->GetNextTrueSubKey() )
 	{
 		const char *name = key->GetName();
-		if ( !*name || *name == '%' )
+		if ( !*name )
+		{
+			WarnMaterialOnce( material.GetName(), "ignoring unnamed proxy" );
+			continue;
+		}
+		if ( *name == '%' )
 			continue;
 		IMaterialProxy *proxy = factory->CreateProxy( name );
 		if ( !proxy )
