@@ -178,7 +178,8 @@ BEGIN_VS_SHADER( Sky_HDR_DX9, "Help for Sky_HDR_DX9 shader" )
 			pShaderShadow->EnableAlphaWrites( true );
 
 			// The sky is never fogged, but Left 4 Dead 2 lerps it toward the fog colour (weather, fog volumes).
-			FogToFogColor();
+			// Set the mode directly: FogToFogColor honours the shader's own $nofog and would hide that colour.
+			pShaderShadow->FogMode( SHADER_FOGMODE_FOGCOLOR );
 		}
 
 		DYNAMIC_STATE

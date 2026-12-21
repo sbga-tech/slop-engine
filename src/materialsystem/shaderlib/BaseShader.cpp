@@ -757,34 +757,40 @@ void CBaseShader::SingleTextureLightmapBlendMode( )
 //-----------------------------------------------------------------------------
 // Helper methods for fog
 //-----------------------------------------------------------------------------
+// $nofog (also set by the sky and wireframe shaders) wins over the fog colour a shader asks for.
+static ShaderFogMode_t PassFogMode( int materialVarFlags, ShaderFogMode_t fogMode )
+{
+	return ( materialVarFlags & MATERIAL_VAR_NOFOG ) ? SHADER_FOGMODE_DISABLED : fogMode;
+}
+
 void CBaseShader::FogToOOOverbright( void )
 {
 	Assert( IsSnapshotting() );
-	s_pShaderShadow->FogMode( SHADER_FOGMODE_OO_OVERBRIGHT );
+	s_pShaderShadow->FogMode( PassFogMode( CurrentMaterialVarFlags(), SHADER_FOGMODE_OO_OVERBRIGHT ) );
 }
 
 void CBaseShader::FogToWhite( void )
 {
 	Assert( IsSnapshotting() );
-	s_pShaderShadow->FogMode( SHADER_FOGMODE_WHITE );
+	s_pShaderShadow->FogMode( PassFogMode( CurrentMaterialVarFlags(), SHADER_FOGMODE_WHITE ) );
 }
 
 void CBaseShader::FogToBlack( void )
 {
 	Assert( IsSnapshotting() );
-	s_pShaderShadow->FogMode( SHADER_FOGMODE_BLACK );
+	s_pShaderShadow->FogMode( PassFogMode( CurrentMaterialVarFlags(), SHADER_FOGMODE_BLACK ) );
 }
 
 void CBaseShader::FogToGrey( void )
 {
 	Assert( IsSnapshotting() );
-	s_pShaderShadow->FogMode( SHADER_FOGMODE_GREY );
+	s_pShaderShadow->FogMode( PassFogMode( CurrentMaterialVarFlags(), SHADER_FOGMODE_GREY ) );
 }
 
 void CBaseShader::FogToFogColor( void )
 {
 	Assert( IsSnapshotting() );
-	s_pShaderShadow->FogMode( SHADER_FOGMODE_FOGCOLOR );
+	s_pShaderShadow->FogMode( PassFogMode( CurrentMaterialVarFlags(), SHADER_FOGMODE_FOGCOLOR ) );
 }
 
 void CBaseShader::DisableFog( void )
