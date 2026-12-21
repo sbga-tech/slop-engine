@@ -135,6 +135,67 @@ static int SkipFile( char const * &pData )					// returns highest file index
 	return nHighestChunkIndex;
 }
 
+// Walks a directory the way BuildHashTables and SkipFile do, but never past its end: a VPK is content.
+static bool IsValidDirectory( const uint8 *pData, int nSize )
+{
+	const uint8 *const pEnd = pData + nSize;
+	// Depth 0 lists extensions, 1 the directories of an extension, 2 the files of a directory. An empty name
+	// closes the list at its depth; the one closing the extension list ends the directory.
+	for ( int nDepth = 0;; )
+	{
+		const uint8 *pNul = static_cast<const uint8 *>( memchr( pData, 0, pEnd - pData ) );
+		if ( !pNul )
+			return false;
+		const bool bEndOfList = pNul == pData;
+		pData = pNul + 1;
+		if ( bEndOfList )
+		{
+			if ( nDepth-- == 0 )
+				return true;
+			continue;
+		}
+		if ( nDepth < 2 )
+		{
+			++nDepth;
+			continue;
+		}
+
+		// A file: CRC, metadata size, part descriptors up to the end marker, then the metadata.
+		const size_t nFixed = sizeof( uint32 ) + sizeof( uint16 );
+		if ( size_t( pEnd - pData ) < nFixed )
+			return false;
+		const size_t nMetaDataSize = *reinterpret_cast<const uint16 *>( pData + sizeof( uint32 ) );
+		pData += nFixed;
+		for ( ;; )
+		{
+			if ( size_t( pEnd - pData ) < sizeof( PackFileIndex_t ) )
+				return false;
+			if ( *reinterpret_cast<const PackFileIndex_t *>( pData ) == PACKFILEINDEX_END )
+				break;
+			if ( size_t( pEnd - pData ) < sizeof( CFilePartDescr ) )
+				return false;
+			pData += sizeof( CFilePartDescr );
+		}
+		pData += sizeof( PackFileIndex_t );
+		if ( size_t( pEnd - pData ) < nMetaDataSize )
+			return false;
+		pData += nMetaDataSize;
+	}
+}
+
+// Add-on mounts repeat on every refresh; each damaged archive is reported once. s_DamagedLock guards the list.
+static CThreadFastMutex s_DamagedLock;
+static CUtlDict<bool, int> s_DamagedReported;
+
+static void WarnDamagedOnce( const char *pszFName )
+{
+	AUTO_LOCK( s_DamagedLock );
+	if ( s_DamagedReported.Find( pszFName ) != s_DamagedReported.InvalidIndex() )
+		return;
+	s_DamagedReported.Insert( pszFName, true );
+	Warning( "VPK %s has a damaged file directory; ignoring it\n", pszFName );
+}
+
 CFileHeaderFixedData *CPackedStore::FindFileEntry( const char *pDirname, const char *pBaseName,
 	const char *pExtension, uint8 **pNameBaseOut )
 {
@@ -312,8 +373,24 @@ CPackedStore::CPackedStore( char const *pFileBasename, char *pszFName, IBaseFile
 			// Flush out the existing allocation so that we allocate exactly the right size.
 			// This saves about 3 MB of address space currently (5.1 MB was rounded up to 8 MB).
 			m_DirectoryData.Purge();
-			m_DirectoryData.SetCount( nSize );
-			dirFile.MustRead( DirectoryData(), nSize );
+			// An empty directory, one larger than its file or one that does not parse leaves the store empty.
+			bool bValidDirectory = nSize > 0 && static_cast<uint32>( nSize ) <= dirFile.Size() - nSizeOfHeader;
+			if ( bValidDirectory )
+			{
+				m_DirectoryData.SetCount( nSize );
+				dirFile.MustRead( DirectoryData(), nSize );
+				bValidDirectory = IsValidDirectory( m_DirectoryData.Base(), nSize );
+			}
+			if ( !bValidDirectory )
+			{
+				// The vpk tool must not rewrite an archive it could not read.
+				if ( bOpenForWrite )
+					Error( "VPK %s has a damaged file directory", pszFName );
+				WarnDamagedOnce( pszFName );
+				m_DirectoryData.Purge();
+				m_DirectoryData.AddToTail( 0 );
+				dirHeader.m_nChunkHashesSize = dirHeader.m_nSelfHashesSize = dirHeader.m_nSignatureSize = 0;
+			}
 			// now, if we are opening for write, read the entire contents of the embedded data chunk in the dir into ram
 			if ( bOpenForWrite && bNewFileFormat )
 			{
