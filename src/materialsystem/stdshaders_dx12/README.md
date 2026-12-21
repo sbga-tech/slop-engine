@@ -593,11 +593,14 @@ Each draw renders one of them (`Draw( false )` skips the other):
   fullscreen draw on the lighting root: world position from depth (camera-relative), the sun with PCSS and its baked
   cap, the view's runtime light records through the depth-bin/tile cull with their chart comparisons and contact
   masks, and the projected lights, through the stored fog transmission. Its second target receives the direct specular and its light distance for SSR.
-- Stencil: G-buffer writers of a deferred pass set bits `0x80 | 0x20`; the lighting draw tests and clears `0x20`, so a
-  pixel is lit once. The material system runs the lighting draw before the first translucent material or
-  decal bound after opaque ones inside the pass (`IMaterialSystemDX12::SetDeferredLightingFlush`), so decals
-  and overlays blend over lit colour; the client draws it again after the pass for the rest.
-- A stays for decals (including opaque posters), translucent materials, the viewmodels, non-enhanced models, multisampled scenes, views without the G-buffer,
+- Deferred receivers set stencil bits `0x80 | 0x20`; forward PBR guides set only `0x80`. Lighting tests and
+  clears `0x20`, so an early material flush does not light a pixel twice.
+- On enhanced maps, compatible BSP decals and overlays blend their pigment into the baked colour and albedo
+  before lighting. A bump map also updates the shading normal; authored roughness updates the specular surface.
+  Depth, geometric normal, shadow visibility, diffuse share and reflection ownership stay with the receiver.
+  Pixels that are already lit or forward-only take the decal's ordinary shader instead.
+- A stays for modulation, additive and self-lit decals, translucent materials, viewmodels, non-enhanced models, MSAA,
+  views without the G-buffer,
   `r_shadowmap_debug` / contact debug views, and materials with no G-buffer carrier: anisotropy, subsurface, a tinted
   or world backlight, `$diffuseexp`, the EyeRefract eye.
 - Compact lighting (`r_pbr_lean_lighting`) is a separately compiled variant of each stage, chosen per draw by the
@@ -1400,9 +1403,10 @@ variant of a non-enhanced map also keeps the engine's per-draw lights (`PBR_Loca
 
 ### PBR G-buffer contract
 
-The opaque main view (`VIEW_MAIN`, mono, not cubemap capture; `INT_RENDERPARM_DX12_PBR_GBUFFER_PASS` BEGIN/END around
-`DrawWorld` + `DrawOpaqueRenderables`) keeps two scene-sized, scene-multisampled targets next to scene color.
-When bounce or DLSS Ray Reconstruction is enabled the opaque viewmodel colour pass reuses the base targets and albedo. The 3D sky,
+The opaque main view fills the material targets alongside scene color. Material decals blend into pending
+pixels before lighting; forward decals and overlays blend afterwards. A forward layer encountered earlier can flush pending
+pixels; stencil bit `0x20` prevents lighting them twice. MSAA and viewmodel guide passes leave the environment,
+reflection mask and receiver unbound. The 3D sky,
 water, monitors and cubemap captures do not participate. PBR pixel shaders (`PBR_Output`) write the targets. Consumers
 read sample 0 through `DX12MaterialPbrNormals()` / `DX12MaterialPbrSpecular()`, and validity through
 `DX12MaterialSceneStencil()`:
@@ -1411,19 +1415,21 @@ read sample 0 through `DX12MaterialPbrNormals()` / `DX12MaterialPbrSpecular()`, 
 |---|---|---|
 | normals | `R16G16_UNORM` | world-space shading normal, `PBR_PackNormal( N )` (octahedral coordinates in [0,1], `pbr_oct.hlsli`) |
 | specular | `R8G8B8A8_UNORM` | `F0.rgb`, roughness in alpha |
-| albedo (bounce / RR brackets only) | `R8G8B8A8_UNORM_SRGB` | tinted base RGB; zero alpha is invalid, 1..255 encodes the nonmetal diffuse share (255 for specular workflow). Bounce uses only RGB and the nonzero validity test. |
+| albedo | `R8G8B8A8_UNORM_SRGB` | tinted base RGB; zero alpha is invalid, 1..255 encodes the nonmetal diffuse share (255 for specular workflow). Bounce uses only RGB and the nonzero validity test. |
 | stencil | scene `D24S8`, bit `0x80` | set on a PBR depth write, cleared by any other depth-writing draw in the pass |
-| receiver | `R16G16B16A16_UNORM` | `PBR_PackReceiver`: fog transmission, baked sun scalar and dilated bound, sun normal-map self shadow, vertex normal, flags, backlight; zero = lit forward |
+| receiver | `R8G8B8A8_UNORM` | Oct8 geometric normal and baked sun bounds (models: backlight and sun self-shadow). |
 | environment | `R11G11B10_FLOAT` | Prefiltered cubemap radiance before the material response. |
-| reflection mask | `R8G8B8A8_UNORM` | RGB: packed mask. Alpha: remaining visibility under PBR overlays. |
-| direct specular (SSR only) | `R32G32B32A32_FLOAT` | `PBR_PackSsrHandover`: direct specular, distance, transmission. |
+| reflection mask | `R8G8B8A8_UNORM` | Neutral mask plus self-shadow or square-root RGB666 tint, material flags and independent overlay visibility. |
+| direct specular (SSR only) | `R16G16B16A16_UNORM` | Four unsigned 14-bit floating-point codes for direct specular and distance, plus 8-bit fog transmission. |
 
 - **A pixel holds PBR data only while stencil bit `0x80` is set.** The backend forces that bit on every depth-writing draw
   inside the pass. Consumers read the stencil plane (`X24_TYPELESS_G8_UINT`, plane 1) as `Texture2D<uint2>` /
   `Texture2DMS<uint2>` and test `.y & 0x80`, sample 0 under MSAA. A legacy draw does not write the colour targets, so a
   nearer legacy surface used to leave stale PBR data; it now clears the bit. Blended draws do not write depth and leave
   it. `pbr_gbuffer_debug_cs51` is the reference consumer.
-- The pass does not clear the colour targets, and `specular.a == 0` is not a validity test.
+- Only SSR needs the reflection word cleared. Clear albedo when its alpha is used for validity. Pending pixels
+  overwrite the receiver and direct specular before use. Tinted world reflections with active normal-map
+  self-shadow share 16 bits between the two sun bounds and self-shadow (5/5/6); the upper bound rounds up.
 - Forward PBR decals in the opaque pass leave the depth writer's attributes and stencil intact. An opaque decal
   clears reflection visibility; alpha-blended layers multiply it by `1 − alpha`. Additive layers leave it alone.
 
@@ -1504,20 +1510,31 @@ offset before rounding to their working grid. The shared default
 ### Screen-space reflections
 
 `game/client/ssr_dx12.cpp` runs stochastic SSR on single-sample scenes (MSAA scenes skip it) over the
-receivers above, every roughness included. Opaque PBR brush surfaces can receive SSR on both native and enhanced
+eligible receivers. Opaque PBR brush surfaces can receive SSR on both native and enhanced
 lightmap paths. With a named or BSP-patched cubemap, a miss keeps the environment term `E`; partial confidence
 interpolates between `E` and the reflected scene radiance. Opaque unbound legacy brushes instead use `E = 0`.
+
+`r_ssr_adaptive 1` (default) uses the full march budget up to perceptual roughness 0.25 and gradually
+halves it by 0.45. Ordinary surfaces fade back to their environment between 0.45 and 0.60.
+Grazing angles and strongly reflective metals extend that range. Weak responses fade out unless
+the cubemap term is significant; bright direct highlights retain their own occlusion correction.
+Skipped surfaces remain visible in other reflections. Viewmodels and translucent PBR materials
+use their own material values. Forward Phong keeps the full budget through 0.34 to cover the legacy
+exponent cap on polished glass. Water retains its full forward budget and Fresnel test.
+`r_ssr_adaptive 0` restores all roughness levels and the original step counts.
 
 `r_ssr_debug 1` (`sv_cheats 1`, SSR must be enabled) shows the resolved replacement confidence on both paths:
 black means no eligible PBR receiver, red is a miss, and green means full replacement. Later passes such as
 translucency, fog, volumetrics and tonemapping still run.
+`r_ssr_debug 2` shows march budgets instead: green full, blue reduced, black skipped.
 
 The kernels rebuild the material's response from the writer's attribute slots (`pbr_attributes.hlsli`):
 `K = mask * EnvBRDF( F0, roughness, N.V ) * T` (the mask alone for a legacy Phong envmap) and
 `E = environment * K * light scale`, the term the deferred pass added to the scene. While SSR captures, the deferred pass
-exports its direct specular `S`, that specular's light distance `D` and the fog transmission `T` in one RGBA32F target
-(`pbr_ssr_handover.hlsli`: exact integers in rgb, because the pass's blend keeps alpha and a third target is slow on
-the GTX 1050). The traced scene colour is already in scene units, so `K` carries no light scale.
+exports its direct specular `S`, that specular's light distance `D` and the fogged replacement share `T` in one RGBA16
+target (`pbr_ssr_handover.hlsli`, written without destination blending). Adaptive mode scales `T` and `S`
+independently. A zero record skips tracing, ray reuse and history filtering, not capture or scene depth.
+The traced scene colour is already in scene units, so `K` carries no light scale.
 Decals and overlays can cover the receiver between lighting and SSR. The kernels scale `K`, `E` and `S` by the
 remaining visibility in reflection-mask alpha, so the correction cannot remove a highlight already covered by a decal.
 `O` is the confidence-weighted occlusion of direct highlights by hits nearer than `D` minus twice the local shadow
@@ -1534,20 +1551,20 @@ The menu row "Screen-space reflections" has five levels, and `ssr_dx12.cpp` keep
 | Medium | 1 | 1 | 0.5 |
 | High (default) | 1 | 1 | 1 |
 
-Both qualities run the same kernels and the same BRDF; only the counts differ. A crossing found by the march is
+The counts above are maxima. Both qualities use the same kernels and BRDF. A crossing found by the march is
 bisected down to half a pixel at every level, so fewer steps skip thin geometry but never reject a surface the march
 found. The trace runs at half the viewport per
 axis times `r_ssr_resolution`: at 1080p 960x540, 480x270 and 240x135. Roughness/cone filtering and temporal
 history lengths do not change. The resolve and its auxiliary target scale to the full viewport times `r_ssr_resolution`; the
 composite and history remain full resolution. At reduced settings the composite selects among adjacent resolve texels using
-the receiver's full-resolution depth and normal, rejecting discontinuities before applying the temporal filter. The scene
-capture and colour mip chain remain full resolution so the reflected radiance cone and default path stay unchanged.
+the receiver's full-resolution depth and normal, rejecting discontinuities before applying the temporal filter. The
+reflected scene and colour mip chain retain full viewport resolution even at reduced trace settings.
 
 | Pass | Size | Output |
 |---|---|---|
 | `ssr_depth_cs51` | viewport | positive view depth; ping-ponged so the composite validates history against the previous frame |
-| `ssr_reduce_color_cs51` | mip chain | mean-colour mips of the scene copy |
-| `ssr_trace_cs51` | half viewport times `r_ssr_resolution` | one GGX visible-normal sample (Heitz 2018) per texel from a pixel rotating through its full-resolution cell each frame (legacy 2x2 rotation at scale 1); radiance + confidence, and the ray `( hit, +pdf )` / `( direction, -pdf )`. The colour mip is the sample's filtered-importance cone; the hit radiance is multiplied by the frame's GTAO term at the hit (`SetAmbientOcclusionTerm`), because the scene copy precedes the GTAO apply |
+| `ssr_reduce_color_cs51` | mip chain | mean-colour mips from the opaque scene; scaled or offset views use a local copy for edge clamping |
+| `ssr_trace_cs51` | half viewport times `r_ssr_resolution` | one GGX visible-normal sample (Heitz 2018) per texel from a pixel rotating through its full-resolution cell each frame (legacy 2x2 rotation at scale 1); radiance + confidence, and the ray `( hit, +pdf )` / `( direction, -pdf )`. The colour mip is the sample's filtered-importance cone; the hit radiance is multiplied by the frame's GTAO term at the hit, because tracing precedes the GTAO apply |
 | `ssr_resolve_cs51` | full viewport times `r_ssr_resolution` | reduced settings compute one receiver-centred GGX ray reuse result per resolve texel; full-resolution composite selects depth/normal-compatible neighbours; at 1 this is the original viewport dispatch and exact ray reuse |
 | `ssr_composite_cs51` | viewport | temporal filter: history reprojected through motion vectors (or the previous camera) for rough lobes and the reflected virtual point for glossy ones, depth-validated, clipped toward the mean of the resolve's 3x3 neighbourhood at trace spacing (mean +- 1..2 sigma, wider when rough); current weight `1 / n` with a per-pixel history length `n` capped at 8 (glossy) .. 32 (rough) frames; writes the next history `C`, `( O, n )` and `delta = C.rgb * K - C.a * E - O * S` |
 

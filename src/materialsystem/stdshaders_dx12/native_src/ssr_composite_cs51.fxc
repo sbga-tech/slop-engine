@@ -14,23 +14,22 @@
 // No static combos (index 0).
 // Inputs: t0 resolve C, t1 resolve aux ( O, mean hit distance ), t2 normal, t3 specular, t4 stencil, t5 environment
 // radiance, t6 native scene depth, t7 deferred handover ( S, D, T ), t8 history C, t9 history ( O, n ), t10 previous
-// view depth, t11 motion vectors (scene-sized, current - previous UV), t12 reflection mask, t13 receiver word;
+// view depth, t11 motion vectors (scene-sized, current - previous UV), t12 reflection mask;
 // s1 linear clamp.
 #define SSR_REFLECTION_REGISTER t5
 #define SSR_SCENE_DEPTH_REGISTER t6
 #define SSR_SPECULAR_REGISTER t7
-#define SSR_HAS_SPECULAR 1
 #include "ssr_common.hlsli"
 Texture2D<float4> gResolve : register( t0, space0 );
-Texture2D<float4> gResolveAux : register( t1, space0 );
+Texture2D<float2> gResolveAux : register( t1, space0 );
 Texture2D<float4> gHistory : register( t8, space0 );
-Texture2D<float4> gHistoryAux : register( t9, space0 );
+Texture2D<float2> gHistoryAux : register( t9, space0 );
 Texture2D<float> gPrevViewDepth : register( t10, space0 );
 Texture2D<float4> gMotion : register( t11, space0 );
 SamplerState gLinearClamp : register( s1, space0 );
 RWTexture2D<float4> gDeltaOut : register( u0, space0 );
 RWTexture2D<float4> gHistoryOut : register( u1, space0 );
-RWTexture2D<float4> gHistoryAuxOut : register( u2, space0 );
+RWTexture2D<float2> gHistoryAuxOut : register( u2, space0 );
 
 static const float SSR_GLOSSY_HISTORY = 8.0;
 
@@ -66,22 +65,21 @@ bool SSR_InsideViewport( float2 local )
 	return all( local >= 0.0 ) && all( local < gSSRViewport.zw );
 }
 
-void SSR_LoadResolveAtLocal( int2 local, out float4 result, out float2 aux )
+void SSR_LoadResolveAtLocal( SSRReceiver receiver, out float4 result, out float2 aux )
 {
+	int2 local = receiver.localPixel;
 	[branch] if ( SSR_FullResolve() )
 	{
 		result = gResolve.Load( int3( local, 0 ) );
-		aux = gResolveAux.Load( int3( local, 0 ) ).xy;
+		aux = gResolveAux.Load( int3( local, 0 ) );
 		return;
 	}
 	int2 resolveSize = SSR_ResolveSize();
 	float2 coord = ( float2( local ) + 0.5 ) * float2( resolveSize ) / gSSRViewport.zw - 0.5;
 	int2 base = int2( floor( coord ) );
 	float2 fraction = frac( coord );
-	float targetDepth = gSSRSceneDepth.Load( int3( local + int2( gSSRViewport.xy ), 0 ) );
-	float3 targetNormal = PBR_UnpackNormal( gSSRNormal.Load( int3( local + int2( gSSRViewport.xy ), 0 ) ) );
-	float3 targetP = SSR_LocalToWorld( float2( local ) + 0.5, targetDepth );
-	float targetViewDepth = SSR_ViewDepth( targetP );
+	float3 targetNormal = receiver.N;
+	float targetViewDepth = receiver.viewDepth;
 	float depthTolerance = max( gSSRTrace.y, 0.05 * targetViewDepth );
 	float bestScore = -1.0, fallbackScore = -1.0;
 	float4 fallback = 0.0;
@@ -95,7 +93,7 @@ void SSR_LoadResolveAtLocal( int2 local, out float4 result, out float2 aux )
 			int2 p = clamp( base + int2( x, y ), 0, resolveSize - 1 );
 			float bilinear = ( x == 0 ? 1.0 - fraction.x : fraction.x ) * ( y == 0 ? 1.0 - fraction.y : fraction.y );
 			float4 candidate = gResolve.Load( int3( p, 0 ) );
-			float2 candidateAux = gResolveAux.Load( int3( p, 0 ) ).xy;
+			float2 candidateAux = gResolveAux.Load( int3( p, 0 ) );
 			[branch] if ( bilinear > fallbackScore )
 			{
 				fallbackScore = bilinear;
@@ -124,22 +122,13 @@ void SSR_LoadResolveAtLocal( int2 local, out float4 result, out float2 aux )
 	}
 }
 
-void SSR_LoadResolveNeighbour( int2 local, int2 offset, out float4 result, out float occlusion )
+// Map the centre once per receiver, not once for each of the nine temporal clipping samples.
+void SSR_ResolveGrid( int2 local, out int2 center, out int2 stride )
 {
-	[branch] if ( SSR_FullResolve() )
-	{
-		int2 stride = SSR_TraceGroup();
-		int2 last = int2( gSSRViewport.zw ) - 1;
-		int2 p = clamp( local + offset * stride, 0, last );
-		result = gResolve.Load( int3( p, 0 ) );
-		occlusion = gResolveAux.Load( int3( p, 0 ) ).x;
-		return;
-	}
-	int2 resolveSize = SSR_ResolveSize();
-	int2 center = min( int2( float2( local ) * float2( resolveSize ) / gSSRViewport.zw ), resolveSize - 1 );
-	int2 p = clamp( center + offset, 0, resolveSize - 1 );
-	result = gResolve.Load( int3( p, 0 ) );
-	occlusion = gResolveAux.Load( int3( p, 0 ) ).x;
+	int2 size = SSR_ResolveSize();
+	bool full = SSR_FullResolve();
+	center = full ? local : min( int2( float2( local ) * float2( size ) / gSSRViewport.zw ), size - 1 );
+	stride = full ? SSR_TraceGroup() : int2( 1, 1 );
 }
 
 [numthreads( 8, 8, 1 )]
@@ -155,7 +144,7 @@ void main( uint3 id : SV_DispatchThreadID )
 	{
 		float4 current;
 		float2 currentAux;
-		SSR_LoadResolveAtLocal( local, current, currentAux );
+		SSR_LoadResolveAtLocal( r, current, currentAux );
 		color = current;
 		occlusion = currentAux.x;
 		[branch] if ( gSSRTemporal.x != 0.0 )
@@ -182,7 +171,7 @@ void main( uint3 id : SV_DispatchThreadID )
 			{
 				float2 viewportSize = gSSRViewport.zw;
 				float4 history = gHistory.SampleLevel( gLinearClamp, prevSurface / viewportSize, 0.0 );
-				float2 historyAux = gHistoryAux.SampleLevel( gLinearClamp, prevSurface / viewportSize, 0.0 ).xy;
+				float2 historyAux = gHistoryAux.SampleLevel( gLinearClamp, prevSurface / viewportSize, 0.0 );
 				// Glossy lobes follow the reflected image instead of the surface.
 				float surfaceShare = smoothstep( 0.15, 0.5, r.roughness );
 				float2 prevVirtual;
@@ -192,20 +181,22 @@ void main( uint3 id : SV_DispatchThreadID )
 				              SSR_InsideViewport( prevVirtual ) )
 				{
 					float4 virtualHistory = gHistory.SampleLevel( gLinearClamp, prevVirtual / viewportSize, 0.0 );
-					float2 virtualAux = gHistoryAux.SampleLevel( gLinearClamp, prevVirtual / viewportSize, 0.0 ).xy;
+					float2 virtualAux = gHistoryAux.SampleLevel( gLinearClamp, prevVirtual / viewportSize, 0.0 );
 					history = lerp( virtualHistory, history, surfaceShare );
 					historyAux = float2( lerp( virtualAux.x, historyAux.x, surfaceShare ), min( virtualAux.y, historyAux.y ) );
 				}
 				// Neighbourhood of the current resolve at the trace spacing: ( Y, Co, Cg, confidence ) and O.
 				float4 m1 = 0.0, m2 = 0.0;
 				float o1 = 0.0, o2 = 0.0;
+				int2 center, stride;
+				SSR_ResolveGrid( local, center, stride );
 				[unroll] for ( int y = -1; y <= 1; ++y )
 				{
 					[unroll] for ( int x = -1; x <= 1; ++x )
 					{
-						float4 s;
-						float o;
-						SSR_LoadResolveNeighbour( local, int2( x, y ), s, o );
+						int2 p = clamp( center + int2( x, y ) * stride, 0, SSR_ResolveSize() - 1 );
+						float4 s = gResolve.Load( int3( p, 0 ) );
+						float o = gResolveAux.Load( int3( p, 0 ) ).x;
 						float4 v = float4( SSR_ToYCoCg( s.rgb ), s.a );
 						m1 += v;
 						m2 += v * v;
@@ -232,8 +223,9 @@ void main( uint3 id : SV_DispatchThreadID )
 	}
 	// In debug mode the backend replaces RGB instead of adding the signed delta.
 	gDeltaOut[id.xy] = gSSRLimits.w != 0.0
-		? float4( r.valid ? float3( 1.0 - color.a, color.a, 0.0 ) : 0.0, 1.0 )
+		? float4( SSR_DebugColor( r, color.a ), 1.0 )
 		: float4( delta, 0.0 );
 	gHistoryOut[id.xy] = color;
-	gHistoryAuxOut[id.xy] = float4( occlusion, historyLength, 0.0, 0.0 );
+	// Re-entering an inactive pixel must start from this frame, not blend in a black sample.
+	gHistoryAuxOut[id.xy] = float2( occlusion, r.valid ? historyLength : 0.0 );
 }

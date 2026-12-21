@@ -20,6 +20,14 @@ Texture2D<float> g_PbrCascadeAtlas : register( t2, space2 );
 Texture2D<float> g_PbrStaticSun : register( t3, space2 );
 #endif
 SamplerComparisonState g_ShadowCmpSampler : register( s0, space2 );
+#if defined( PBR_DEFERRED_HLSLI )
+// Gather uses only addressing from the G-buffer normal sampler. All footprints are inside the chart guard.
+SamplerState g_ShadowGatherSampler : register( s0, space0 );
+#elif defined( DX12_WATER_SHADOW_GATHER )
+// Water's s0 is a material sampler. The lighting root already has a fixed clamp sampler for projectors.
+#include "projected_lighting.hlsli"
+#define g_ShadowGatherSampler g_CookieSampler
+#endif
 
 #ifndef DX12_SHADOW_CSM_CASCADES
 #define DX12_SHADOW_CSM_CASCADES 4
@@ -282,6 +290,15 @@ bool ShadowMap_SunPreflight( ShadowMapSunChart c, float footprint )
 	if ( result )
 	{
 		float planeAxialLimit = DX12_SUN_MAX_PLANE_SLOPE * max( footprint, 1.0 ) * c.depth.z;
+#if defined( PBR_DEFERRED_HLSLI ) || defined( DX12_WATER_SHADOW_GATHER )
+		// The chart is affine. The two corners parallel and antiparallel to the gradient
+		// bound all four depths, including the maximum departure from the centre.
+		float2 delta = abs( c.depthGradient ) * footprint;
+		float2 z = c.clipCenter.z + float2( -delta.x, delta.x ) + float2( -delta.y, delta.y );
+		float2 axial = c.depth.x + z * ( c.depth.y - c.depth.x );
+		result = axial.x > 0.0 && axial.x >= c.depth.x && axial.y <= c.depth.y &&
+			all( abs( axial - c.centerAxial ) <= planeAxialLimit );
+#else
 		// The full kernel runs faster with the corners unrolled, the compact variant with the loop kept (measured).
 #if defined( PBR_LEAN )
 		[loop]
@@ -298,6 +315,7 @@ bool ShadowMap_SunPreflight( ShadowMapSunChart c, float footprint )
 				break;
 			}
 		}
+#endif
 	}
 	return result;
 }
@@ -311,9 +329,17 @@ float ShadowMap_ComparePlaneTexels( float4 stored, float reference, float2 gradi
 // The four physical texel centers, ordered top-left, top-right, bottom-left, bottom-right.
 float4 ShadowMap_SunDepthFootprint( Texture2D<float> map, int2 first )
 {
+#if defined( PBR_DEFERRED_HLSLI ) || defined( DX12_WATER_SHADOW_GATHER )
+	uint width, height;
+	map.GetDimensions( width, height );
+	// Gather around the intersection of the four centres. D3D returns BL, BR, TR, TL.
+	float2 uv = ( float2( first ) + 1.0 ) / float2( width, height );
+	return map.GatherRed( g_ShadowGatherSampler, uv ).wzxy;
+#else
 	const int3 location = int3( first, 0 );
 	return float4( map.Load( location ), map.Load( location, int2( 1, 0 ) ), map.Load( location, int2( 0, 1 ) ),
 		map.Load( location, int2( 1, 1 ) ) );
+#endif
 }
 // The sun reaches a receiver only through an entry sky face of its sealed region, as in the vrad_restir bake. The
 // caster sky clip removes every caster on the sun side of the deepest entry sky of a light column, so a receiver in
@@ -427,7 +453,12 @@ ShadowMapSunBlockers ShadowMap_SunBlockers( ShadowMapSunChart c, Texture2D<float
 	const ShadowMapSunPass pass = ShadowMap_SunPass( c, searchRadius, 0.0 );
 	ShadowMapSunBlockers b = (ShadowMapSunBlockers)0;
 	const float2 centerPixel = pass.pixel;
-	[loop] for ( uint base = 0; base < DX12_SUN_PCSS_BLOCKER_TAPS; base += 4 )
+#if defined( PBR_DEFERRED_HLSLI ) && DX12_SUN_PCSS_BLOCKER_TAPS == 8
+	[unroll]
+#else
+	[loop]
+#endif
+	for ( uint base = 0; base < DX12_SUN_PCSS_BLOCKER_TAPS; base += 4 )
 	{
 		[unroll] for ( uint tap = 0; tap < 4; ++tap )
 		{
@@ -471,9 +502,15 @@ float ShadowMap_SunLayer( ShadowMapSunChart c, Texture2D<float> map, float endDe
 	diagnostics = max( diagnostics, float2( float( b.count ) / DX12_SUN_PCSS_BLOCKER_TAPS, radius / DX12_SHADOW_PCSS_MAX_TEXELS ) );
 	const ShadowMapSunPass pass = ShadowMap_SunPass( c, radius, 0.5 );
 	float visibility = 0.0;
-	[loop] for ( uint base = 0; base < DX12_SUN_PCSS_FILTER_TAPS; base += 2 )
+	// Issue independent gathers together. Avoid a fully unrolled 64-tap kernel on Extra.
+#if defined( PBR_DEFERRED_HLSLI ) || defined( DX12_WATER_SHADOW_GATHER )
+	const uint batch = 4;
+#else
+	const uint batch = 2;
+#endif
+	[loop] for ( uint base = 0; base < DX12_SUN_PCSS_FILTER_TAPS; base += batch )
 	{
-		[unroll] for ( uint tap = 0; tap < 2; ++tap )
+		[unroll] for ( uint tap = 0; tap < batch; ++tap )
 			visibility += ShadowMap_SunVisibilityTap( c, map, pass, g_ShadowFilterDisk[base + tap], endDepth );
 	}
 	return visibility / DX12_SUN_PCSS_FILTER_TAPS;
@@ -574,15 +611,10 @@ float ShadowMap_SunCascadeFade( float3 p )
 // Complete results (visibility, blocker fraction, filter radius) share selection and blending. Invalid CSM never
 // dilutes the static visibility with white: its share goes to the static sun map. charted reports whether any entry
 // sampled a valid chart (or the sun-sky tile hid the receiver); csmWeight is the summed weight of valid cascade entries.
-float3 ShadowMap_SunResultCharted( ShadowMapReceiver r, float invalidVisibility, out bool charted, out float csmWeight )
+float3 ShadowMap_SunResultAfterSky( ShadowMapReceiver r, float invalidVisibility, out bool charted, out float csmWeight )
 {
 	charted = false;
 	csmWeight = 0.0;
-	[branch] if ( ShadowMap_SunSkyHidden( r.positionWS ) )
-	{
-		charted = true;
-		return 0.0;
-	}
 	float keep;
 	const uint first = ShadowMap_SunCascade( r.positionWS, keep );
 	const bool cascaded = first < DX12_SHADOW_CSM_CASCADES;
@@ -619,6 +651,16 @@ float3 ShadowMap_SunResultCharted( ShadowMapReceiver r, float invalidVisibility,
 		result += weight * mapResult;
 	}
 	return result;
+}
+float3 ShadowMap_SunResultCharted( ShadowMapReceiver r, float invalidVisibility, out bool charted, out float csmWeight )
+{
+	[branch] if ( ShadowMap_SunSkyHidden( r.positionWS ) )
+	{
+		charted = true;
+		csmWeight = 0.0;
+		return 0.0;
+	}
+	return ShadowMap_SunResultAfterSky( r, invalidVisibility, charted, csmWeight );
 }
 // Inside valid CSM coverage the cascades already hold the static casters, so the baked mask only vetoes beyond about
 // a texel of any lit texel; elsewhere the interpolated scalar caps exactly.

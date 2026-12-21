@@ -81,6 +81,8 @@ enum class RenderPassDX12 : uint8
 	Color,
 	DepthOnly,
 	Motion,
+	ForwardDecals, // Lit surface underneath; forward overlays can still attenuate SSR visibility.
+	MaterialDecals, // Blend surface attributes over pending opaque receivers before lighting.
 };
 
 enum class RenderViewDX12 : uint8

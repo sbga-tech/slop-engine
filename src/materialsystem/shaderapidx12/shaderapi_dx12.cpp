@@ -1972,22 +1972,17 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 	const bool pbrPixel = psRecord && psRecord->gbuffer;
 	// A forward layer over a lit receiver retains its attributes and stencil. Export its coverage through the
 	// reflection mask's alpha so SSR can replace only the share of the receiver still visible through the layer.
-	const bool reflectionLayer = !m_ActiveSnapshot.depthWrite && m_PassState.deferredLighting &&
+	const bool reflectionLayer = !m_ActiveSnapshot.depthWrite &&
+	    ( m_PassState.deferredLighting || m_PassState.pass == RenderPassDX12::ForwardDecals ) &&
 	    ( !m_ActiveSnapshot.translucent || m_ActiveSnapshot.blendDestination == SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
 	const bool gbufferTargets = guideScope && pbrPixel &&
 	    ( ( m_ActiveSnapshot.depthWrite && !m_ActiveSnapshot.translucent ) || reflectionLayer );
-	// Slot 6 is unbound: the attributes writer publishes the environment and the reflection mask in slots 3 and 4, so
-	// every PBR draw carries one of the 0x00 / 0x01 / 0xbf signatures (pbr_outputs.hlsli).
+	// A guide-only pass binds null RTVs in the deferred slots. Their write masks are zero, so
+	// the full signature needs no additional shader permutations.
 	if ( pbrPixel )
 	{
-		unsigned mask = colorTargetZero ? 1u : 0u;
-		if ( gbufferTargets )
-		{
-			for ( int i = 1; i < guideCount; ++i )
-				if ( m_RenderTargets[i] != SHADER_RENDERTARGET_NONE )
-					mask |= 1u << i;
-		}
-		if ( mask != 0xbf && !( psRecord = ResolveRtvPixelVariant( psRecord, mask ) ) )
+		const unsigned mask = colorTargetZero ? 1u : 0u;
+		if ( !gbufferTargets && !( psRecord = ResolveRtvPixelVariant( psRecord, mask ) ) )
 			return;
 	}
 	else if ( psRecord && !colorTargetZero && ( depthPrepass || shadowPass ) && m_BoundNamedCombos[1] )
@@ -2424,6 +2419,7 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 		signature.stencilReadMask = nativeStencil ? m_NativeStencilOverride.testMask : m_nStencilReadMask;
 		signature.stencilWriteMask = nativeStencil ? m_NativeStencilOverride.writeMask : m_nStencilWriteMask;
 		signature.gbufferPass = gbufferStencil ? 1u : 0u;
+		signature.pbrDraw = static_cast<uint32_t>( m_PbrDraw );
 		signature.skyboxDraw = skyboxDraw ? 1u : 0u;
 		signature.alphaToCoverage = m_bAlphaToCoverage;
 		signature.colorWriteOverride = m_bColorWriteOverride;
@@ -3109,8 +3105,19 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 		    D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST + hullShader->inputControlPoints - 1u );
 	}
 	const UINT instanceCount = bindings[0].repetitions;
-	const int stencilReference = nativeStencil ? ( gbufferStencil && !gbufferTargets ? 0 : m_NativeStencilOverride.reference ) :
-	                                             ( m_bStencilEnabled ? m_nStencilRef : m_ActiveSnapshot.stencilReference );
+	int stencilReference = nativeStencil ? m_NativeStencilOverride.reference :
+	                                      ( m_bStencilEnabled ? m_nStencilRef : m_ActiveSnapshot.stencilReference );
+	if ( gbufferStencil )
+	{
+		// A forward PBR writer has valid guides but no deferred light to receive.
+		if ( !gbufferTargets )
+			stencilReference = 0;
+		else if ( m_PbrDraw != PbrDrawDX12::Receiver )
+			stencilReference &= ~kDeferredPendingStencilBit;
+	}
+	const bool decalDraw = m_PbrDraw >= PbrDrawDX12::DecalFallback;
+	if ( decalDraw )
+		stencilReference = kDeferredPendingStencilBit;
 	RecordedPipelineDX12 *drawPipeline = nullptr;
 	if ( memoHit )
 	{
@@ -3249,6 +3256,9 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 		key.lightingAbi = bindingInput.lightingAbi;
 		key.highresAbi = bindingInput.highresAbi;
 		key.gbuffer = gbufferTargets;
+		// Only the deferred fullscreen pass consumes the renderer-owned pending bit.
+		key.replaceAuxiliary = target.colorCount == 2 && nativeStencil &&
+		    m_NativeStencilOverride.writeMask == kDeferredPendingStencilBit;
 		key.vs = vs->identity;
 		key.ps = ps ? ps->identity : 0;
 		key.vsVariant = vs->activeVariantKey;
@@ -3403,6 +3413,23 @@ void CShaderAPIDX12::DrawBuffers( const VertexBindingDX12 ( &bindings )[16], CIn
 		if ( gbufferStencil )
 		{
 			key.gbufferPass = m_PassState.gbufferTargetCount != 0;
+		}
+		if ( decalDraw )
+		{
+			const bool fallback = m_PbrDraw == PbrDrawDX12::DecalFallback;
+			key.stencil = true;
+			key.stencilFunction = fallback ? D3D12_COMPARISON_FUNC_NOT_EQUAL : D3D12_COMPARISON_FUNC_EQUAL;
+			key.stencilReadMask = kDeferredPendingStencilBit;
+			key.stencilWriteMask = 0;
+			key.stencilPass = key.stencilFail = key.stencilDepthFail = D3D12_STENCIL_OP_KEEP;
+			key.depthWrite = key.alphaWrites = false;
+			if ( !fallback )
+			{
+				key.decalPigment = true;
+				key.decalNormal = m_PbrDraw == PbrDrawDX12::PigmentNormal || m_PbrDraw == PbrDrawDX12::PigmentNormalSurface;
+				key.decalSurface = m_PbrDraw == PbrDrawDX12::PigmentSurface || m_PbrDraw == PbrDrawDX12::PigmentNormalSurface;
+				key.decalRoughness = m_PbrDraw == PbrDrawDX12::Roughness;
+			}
 		}
 		if ( depthPrepass )
 		{

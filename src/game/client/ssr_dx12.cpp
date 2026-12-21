@@ -29,6 +29,8 @@ using namespace ssrdx12;
 void EnforceLevel( IConVar *, const char *, float );
 ConVar r_ssr( "r_ssr", "1", FCVAR_ARCHIVE,
 	"Reflect the scene on surfaces and water", true, 0, true, 1 );
+ConVar r_ssr_adaptive( "r_ssr_adaptive", "1", FCVAR_ARCHIVE,
+	"Scale reflection work by surface roughness and visible contribution", true, 0, true, 1 );
 ConVar r_ssr_quality( "r_ssr_quality", "1", FCVAR_CHEAT,
 	"Reflection quality: 0 low, 1 full",
 	true, 0, true, 1, EnforceLevel );
@@ -52,7 +54,7 @@ ConVar r_ssr_thickness( "r_ssr_thickness", "2", FCVAR_ARCHIVE,
 ConVar r_ssr_forward_steps( "r_ssr_forward_steps", "16", FCVAR_ARCHIVE,
 	"Reflection steps for water, glass and viewmodels (0 off)", true, 0, true, 32 );
 ConVar r_ssr_debug( "r_ssr_debug", "0", FCVAR_CHEAT,
-	"Reflections: black none, red miss, green full", true, 0, true, 1 );
+	"Reflections: 1 confidence, 2 ray budget (green full, blue reduced, black skipped)", true, 0, true, 2 );
 
 struct Profile
 {
@@ -62,6 +64,7 @@ constexpr Profile kProfiles[] = { { 24, 4 }, { 48, 6 } };
 constexpr int kIdleFrames = 120;
 constexpr float kDepthClear = 1.f, kNormalBias = 0.25f, kStartDistance = 0.5f, kEdgeFade = 8.f;
 constexpr uint32 kForwardSSR = 0x10000u, kForwardAO = 0x20000u, kAOPacked = 0x40000u, kForwardDebug = 0x80000u;
+constexpr uint32 kForwardAdaptive = 0x100000u, kForwardBudgetDebug = 0x200000u;
 constexpr auto kColorFormat = IMAGE_FORMAT_RGBA16161616F;
 
 // DX12SSRForward in pbr_forward_screenspace.hlsli.
@@ -156,6 +159,7 @@ float s_PreviousWorldToClip[16];
 int s_IdleFrames = kIdleFrames, s_Next, s_PreviousFrame = -1;
 uint64 s_MaterialVarGeneration;
 bool s_Ready, s_HasRaw, s_ForwardPublished, s_RestoreGraph;
+bool s_Adaptive;
 
 const CUtlStringToken kForwardBlock = MakeStringToken( "DX12SSRForward" );
 const CUtlStringToken kForwardColorToken = MakeStringToken( kForwardColor );
@@ -347,11 +351,11 @@ bool ResizeGraph( int w, int h, bool raw, GraphSize size )
 		( denseRaw || Resize( s_Ray, size.traceWidth, size.traceHeight, IMAGE_FORMAT_RGBA32323232F, "_rt_SSRRay" ) ) &&
 		( raw || ( Resize( s_Depth[1], w, h, IMAGE_FORMAT_R32F, "_rt_SSRDepth1" ) &&
 			Resize( s_Resolve, size.resolveWidth, size.resolveHeight, kColorFormat, "_rt_SSRResolve" ) &&
-			Resize( s_ResolveAux, size.resolveWidth, size.resolveHeight, kColorFormat, "_rt_SSRResolveAux" ) &&
+			Resize( s_ResolveAux, size.resolveWidth, size.resolveHeight, IMAGE_FORMAT_RG1616F, "_rt_SSRResolveAux" ) &&
 			Resize( s_History[0], w, h, kColorFormat, "_rt_SSRHistory0" ) &&
 			Resize( s_History[1], w, h, kColorFormat, "_rt_SSRHistory1" ) &&
-			Resize( s_HistoryAux[0], w, h, kColorFormat, "_rt_SSRHistoryAux0" ) &&
-			Resize( s_HistoryAux[1], w, h, kColorFormat, "_rt_SSRHistoryAux1" ) ) );
+			Resize( s_HistoryAux[0], w, h, IMAGE_FORMAT_RG1616F, "_rt_SSRHistoryAux0" ) &&
+			Resize( s_HistoryAux[1], w, h, IMAGE_FORMAT_RG1616F, "_rt_SSRHistoryAux1" ) ) );
 }
 
 ForwardConstants MakeForward( const Constants &c, bool debug )
@@ -370,6 +374,10 @@ ForwardConstants MakeForward( const Constants &c, bool debug )
 	f.control[0] = kForwardSSR | ( refinements << 8 ) | steps;
 	if ( debug )
 		f.control[0] |= kForwardDebug;
+	if ( c.control[1] )
+		f.control[0] |= kForwardAdaptive;
+	if ( c.limits[3] == 2.f )
+		f.control[0] |= kForwardBudgetDebug;
 	return f;
 }
 }
@@ -445,6 +453,11 @@ bool SSRDX12_Enabled()
 	return config.UseSpecular() && config.nFullbright != 1 && config.nFullbright != 2;
 }
 
+bool SSRDX12_Adaptive()
+{
+	return s_Adaptive;
+}
+
 bool SSRDX12_WaterEnabled()
 {
 	return SSRDX12_Enabled() && r_ssr_forward_steps.GetInt() != 0;
@@ -452,6 +465,12 @@ bool SSRDX12_WaterEnabled()
 
 void SSRDX12_BeginFrame( IMatRenderContextDX12 &native )
 {
+	// Latch once: all early lighting flushes and the later SSR dispatches must agree on the handoff.
+	if ( s_Adaptive != r_ssr_adaptive.GetBool() )
+	{
+		s_Adaptive = r_ssr_adaptive.GetBool();
+		InvalidateHistory();
+	}
 	if ( s_Ready && s_MaterialVarGeneration != s_System->GetMaterialVarGeneration() )
 		CacheMaterialVars();
 	if ( s_HasRaw )
@@ -534,7 +553,7 @@ void SSRDX12_Draw( IMatRenderContext *context, IMatRenderContextDX12 &native, bo
 	const auto &gbuffer = SceneDX12_GetGBufferTargets();
 	Rect_t rect;
 	Constants c{};
-	if ( !gbuffer.environment || !gbuffer.reflectionMask || !gbuffer.receiver || !Camera( context, scene, rect, c ) )
+	if ( !gbuffer.environment || !gbuffer.reflectionMask || !gbuffer.directSpecular || !Camera( context, scene, rect, c ) )
 		return;
 	PIXEVENT( context, "SSR" );
 	const bool forward = r_ssr_forward_steps.GetInt() > 0, debug = r_ssr_debug.GetBool();
@@ -582,11 +601,12 @@ void SSRDX12_Draw( IMatRenderContext *context, IMatRenderContextDX12 &native, bo
 	c.trace[2] = 3.f;
 	c.trace[3] = kStartDistance;
 	c.control[0] = profile.samples;
+	c.control[1] = s_Adaptive ? 1u : 0u;
 	c.control[2] = mips;
 	c.control[3] = static_cast<uint32>( frame );
 	c.limits[1] = kNormalBias;
 	c.limits[2] = kEdgeFade;
-	c.limits[3] = debug ? 1.f : 0.f;
+	c.limits[3] = float( r_ssr_debug.GetInt() );
 	c.temporal[0] = history ? 1.f : 0.f;
 	c.temporal[1] = 32.f;
 	c.temporal[2] = float( scene.width );
@@ -604,30 +624,37 @@ void SSRDX12_Draw( IMatRenderContext *context, IMatRenderContextDX12 &native, bo
 	}
 
 	Rect_t local{ 0, 0, w, h };
+	// Nothing writes scene color between the bounce pass and SSR apply. A full viewport can
+	// read it in place; scaled and offset views still need a local texture for edge clamping.
+	const bool wholeScene = !rect.x && !rect.y && w == scene.width && h == scene.height;
+	ITexture *baseColor = wholeScene ? scene.color : s_Color.texture;
 	{
 		PIXEVENT( context, "SSR capture" );
-		context->CopyRenderTargetToTextureEx( s_Color, 0, &rect, &local );
+		if ( !wholeScene )
+			context->CopyRenderTargetToTextureEx( s_Color, 0, &rect, &local );
 		ITexture *inputs[] = { scene.depth }, *outputs[] = { s_Depth[current] };
 		Dispatch( native, Depth, c, w, h, inputs, outputs );
 	}
 	if ( !raw || forward )
 	{
 		PIXEVENT( context, "SSR color mips" );
-		ITexture *color[] = { s_Color };
+		ITexture *outputs[] = { s_Color };
 		for ( uint32 mip = 1; mip < mips; ++mip )
 		{
 			c.mip[0] = mip - 1;
 			c.mip[1] = mip;
 			c.mip[2] = MAX( 1, w >> ( mip - 1 ) );
 			c.mip[3] = MAX( 1, h >> ( mip - 1 ) );
-			Dispatch( native, ReduceColor, c, MAX( 1, w >> mip ), MAX( 1, h >> mip ), color, color );
+			ITexture *inputs[] = { mip == 1 ? baseColor : s_Color.texture };
+			Dispatch( native, ReduceColor, c, MAX( 1, w >> mip ), MAX( 1, h >> mip ), inputs, outputs );
 		}
 	}
 	{
 		PIXEVENT( context, denseRaw ? "SSR debug full-resolution trace" : sparse ? "SSR sparse ray trace" : "SSR ray trace" );
-		ITexture *inputs[] = { s_Depth[current], s_Color, gbuffer.normal, gbuffer.specular, scene.stencil,
+		ITexture *filtered = raw || mips == 1 ? baseColor : s_Color.texture;
+		ITexture *inputs[] = { s_Depth[current], filtered, gbuffer.normal, gbuffer.specular, scene.stencil,
 		    gbuffer.environment, scene.depth, ambient ? s_AO.ambientOcclusion : nullptr, gbuffer.directSpecular,
-		    nullptr, nullptr, nullptr, gbuffer.reflectionMask, gbuffer.receiver };
+		    raw ? nullptr : baseColor, nullptr, nullptr, gbuffer.reflectionMask };
 		ITexture *outputs[] = { s_Trace, s_Ray };
 		Dispatch( native, denseRaw ? RawTrace : sparse ? SparseTrace : Trace, c, traceWidth, traceHeight, inputs, outputs );
 	}
@@ -635,7 +662,7 @@ void SSRDX12_Draw( IMatRenderContext *context, IMatRenderContextDX12 &native, bo
 	{
 		PIXEVENT( context, sparse ? "SSR sparse reconstruction" : "SSR spatial resolve" );
 		ITexture *inputs[] = { s_Trace, s_Ray, gbuffer.normal, gbuffer.specular, scene.stencil, gbuffer.environment,
-		    scene.depth, gbuffer.directSpecular, nullptr, nullptr, nullptr, nullptr, gbuffer.reflectionMask, gbuffer.receiver };
+		    scene.depth, gbuffer.directSpecular, nullptr, nullptr, nullptr, nullptr, gbuffer.reflectionMask };
 		ITexture *outputs[] = { sparse ? s_Color : s_Resolve, s_ResolveAux };
 		Dispatch( native, sparse ? Expand : Resolve, c, sparse ? w : resolveWidth, sparse ? h : resolveHeight,
 			inputs, outputs );
@@ -645,8 +672,8 @@ void SSRDX12_Draw( IMatRenderContext *context, IMatRenderContextDX12 &native, bo
 		PIXEVENT( context, "SSR temporal composite" );
 		ITexture *inputs[] = { s_Resolve, s_ResolveAux, gbuffer.normal, gbuffer.specular, scene.stencil,
 		    gbuffer.environment, scene.depth, gbuffer.directSpecular, s_History[previous], s_HistoryAux[previous],
-		    s_Depth[previous], velocity, gbuffer.reflectionMask, gbuffer.receiver };
-		// Trace was the last reader of mip zero. It now holds the delta; forward samples only mips 1 and up.
+		    s_Depth[previous], velocity, gbuffer.reflectionMask };
+		// Mip zero is scratch for the delta; forward samples only the immutable filtered mips.
 		ITexture *outputs[] = { s_Color, s_History[current], s_HistoryAux[current] };
 		Dispatch( native, Composite, c, w, h, inputs, outputs );
 	}

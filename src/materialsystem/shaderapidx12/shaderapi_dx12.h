@@ -195,6 +195,7 @@ public:
 	RenderPassStateDX12 GetPassState() const override { return m_PassState; }
 
 	void GetDiffuseModulation( Vector4D &modulation ) const override { modulation = m_DiffuseModulation; }
+	void SetPbrDraw( PbrDrawDX12 draw ) override { m_PbrDraw = draw; }
 
 	void OverrideDepthFunc( bool enable, ShaderDepthFunc_t func ) override;
 	void SetDepthAttachment( ShaderAPITextureHandle_t depth, DepthAccessDX12 access ) override;
@@ -795,6 +796,7 @@ public:
 		uint32_t rasterOverride, shadeMode, fogMode, pixelFog, cullMode;
 		uint32_t stencilEnabled, stencilCompare, stencilFail, stencilDepthFail, stencilPass, stencilReadMask, stencilWriteMask;
 		uint32_t gbufferPass, skyboxDraw;
+		uint32_t pbrDraw;
 		uint32_t alphaToCoverage, colorWriteOverride, colorWriteValue, alphaWriteOverride, alphaWriteValue, overrideDepthEnable, overrideDepthValue, forceDepthEquals, reverseDepth;
 		float shadowSlope, shadowDepth, slopeDecal, slopeNormal, depthDecal, depthNormal;
 	};
@@ -1575,6 +1577,7 @@ private:
 	// lighting pass, the pixels the deferred pass has not lit yet.
 	static constexpr uint8_t kGBufferStencilBit = 0x80;
 	static constexpr uint8_t kDeferredPendingStencilBit = 0x20;
+	PbrDrawDX12 m_PbrDraw = PbrDrawDX12::Forward;
 	// Bits the renderer owns (G-buffer validity, pending deferred light, skybox hidden-pixel mask). Engine/material
 	// stencil masks never see them, so game stencil tests (e.g. L4D2's glow composite, EQUAL 0 under mask 0xFA) and
 	// clears behave as on DX9.

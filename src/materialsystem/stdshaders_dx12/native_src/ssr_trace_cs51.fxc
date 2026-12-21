@@ -1,5 +1,5 @@
-// Native SM5.1 SSR trace: per trace texel, one GGX visible-normal sample of the receiver at SSR_TracePixel (any
-// roughness), marched as a perspective-correct screen-space DDA against the full-resolution view depth and
+// Native SM5.1 SSR trace: per trace texel, one GGX visible-normal sample of the eligible receiver at SSR_TracePixel,
+// marched as a perspective-correct screen-space DDA against the full-resolution view depth and
 // binary-refined at the first front-to-back crossing.
 // Outputs (trace size): u0 RGBA16F = hit radiance (HDR, no clamp; colour mip from the sample's filtered-importance
 // cone) and confidence, zero for a miss; u1 RGBA32F = the ray for the resolve's reuse: hit -> ( world hit, +pdf ),
@@ -7,22 +7,20 @@
 // RR 1: dense trace writes the final signed correction + hit distance directly. RR 2: the rotating sparse
 // grid publishes mip-zero radiance/confidence and a world hit for nearest-sample expansion (no ray reuse filter).
 // STATIC: "RAY_RECONSTRUCTION" "0..2"
-// Inputs: t0 view depth (ssr_depth), t1 scene color mips, t2 normal, t3 specular, t4 stencil, t5 environment
+// Inputs: t0 view depth (ssr_depth), t1 filtered scene mips (raw: base), t2 normal, t3 specular, t4 stencil, t5 environment
 // radiance, t6 native scene depth, t7 this frame's AO term (when gSSRAmbient.w), t8 deferred handover ( S, D, T )
-// (RR 1), t12 reflection mask, t13 receiver word; s1 linear clamp.
-// The scene copy precedes the GTAO apply, which later darkens every pixel by its AO; the hit radiance takes the AO
+// and adaptive eligibility, t9 full-resolution color, t12 reflection mask; s1 linear clamp.
+// Tracing precedes the GTAO apply, which later darkens every pixel by its AO; the hit radiance takes the AO
 // of the hit pixel so a reflection shows what the viewer sees there (the receiver's own AO arrives with the apply).
 #define SSR_REFLECTION_REGISTER t5
 #define SSR_SCENE_DEPTH_REGISTER t6
-#if RAY_RECONSTRUCTION == 1
-#define SSR_HAS_SPECULAR 1
 #define SSR_SPECULAR_REGISTER t8
-#else
-#define SSR_HAS_SPECULAR 0
-#endif
 #include "ssr_common.hlsli"
 Texture2D<float> gViewDepth : register( t0, space0 );
 Texture2D<float4> gSceneColor : register( t1, space0 );
+#if !RAY_RECONSTRUCTION
+Texture2D<float4> gBaseColor : register( t9, space0 );
+#endif
 Texture2D<float> gAmbient : register( t7, space0 );
 SamplerState gLinearClamp : register( s1, space0 );
 RWTexture2D<float4> gTraceOut : register( u0, space0 );
@@ -38,16 +36,23 @@ struct SSRRay
 	float2 pixel0, pixel1;        // continuous local pixels of the clipped endpoints
 	float invW0, invW1;
 	float3 worldOverW0, worldOverW1;
+	float depthOverW0, depthOverW1;
 };
 float3 SSR_RayWorld( SSRRay ray, float u )
 {
 	return lerp( ray.worldOverW0, ray.worldOverW1, u ) / lerp( ray.invW0, ray.invW1, u );
 }
+// Forward depth is affine in world position. Interpolate just depth/w during traversal;
+// only the winning hit needs a world-space reconstruction.
+float SSR_RayDepth( SSRRay ray, float u )
+{
+	return lerp( ray.depthOverW0, ray.depthOverW1, u ) / lerp( ray.invW0, ray.invW1, u );
+}
 // Ray-minus-scene camera-forward separation at u (negative: in front). Clear pixels read SSR_DEPTH_FAR.
 float SSR_Separation( SSRRay ray, float u, out int2 pixel )
 {
 	pixel = int2( floor( lerp( ray.pixel0, ray.pixel1, u ) ) );
-	return SSR_ViewDepth( SSR_RayWorld( ray, u ) ) - gViewDepth.Load( int3( pixel, 0 ) );
+	return SSR_RayDepth( ray, u ) - gViewDepth.Load( int3( pixel, 0 ) );
 }
 
 // Colour mip of one sample (filtered importance sampling): the sample stands for a cone of solid angle
@@ -113,11 +118,13 @@ void main( uint3 id : SV_DispatchThreadID )
 			ray.invW1 = 1.0 / q1.w;
 			ray.worldOverW0 = w0 * ray.invW0;
 			ray.worldOverW1 = w1 * ray.invW1;
+			ray.depthOverW0 = SSR_ViewDepth( w0 ) * ray.invW0;
+			ray.depthOverW1 = SSR_ViewDepth( w1 ) * ray.invW1;
 			float2 span = abs( ray.pixel1 - ray.pixel0 );
 			float majorSpan = max( span.x, span.y );
 			[branch] if ( majorSpan > 0.0 )
 			{
-				uint steps = max( gSSRControl.x, 1u );
+				uint steps = SSR_MarchSteps( gSSRControl.x, r.roughness, gSSRControl.y != 0u );
 				float stride = max( 1.0, majorSpan / float( steps ) );
 				uint count = uint( ceil( majorSpan / stride ) );
 				// Bisections that bring a crossing interval of one stride down to half a pixel: the thickness test below
@@ -134,7 +141,7 @@ void main( uint3 id : SV_DispatchThreadID )
 					int2 pixel = int2( floor( lerp( ray.pixel0, ray.pixel1, u ) ) );
 					if ( any( pixel < 0 ) || any( pixel >= size ) ) break;
 					if ( all( pixel == r.localPixel ) ) continue;
-					float separation = SSR_ViewDepth( SSR_RayWorld( ray, u ) ) - gViewDepth.Load( int3( pixel, 0 ) );
+					float separation = SSR_RayDepth( ray, u ) - gViewDepth.Load( int3( pixel, 0 ) );
 					[branch] if ( previousSeparation <= 0.0 && separation > 0.0 )
 					{
 						// Front-to-back crossing: refine the previous/current interval, keeping the behind-side end.
@@ -168,13 +175,10 @@ void main( uint3 id : SV_DispatchThreadID )
 				{
 					float3 hitWorld = SSR_RayWorld( ray, hitU );
 					int3 hitScenePixel = int3( hitPixel + int2( gSSRViewport.xy ), 0 );
-					// Only a fresh PBR writer (a deferred receiver word with a non-zero reflection mask) validates its
-					// stored normal; any other hit is depth-only.
+					// A forward writer exports zero reflection. Non-writers are masked by the validity stencil.
 					bool backface = false;
-					PBRReceiverAttributes hitAttributes = PBR_UnpackReceiverAttributes( gSSRReceiverWord.Load( hitScenePixel ) );
-					float3 hitMask = PBR_UnpackReflectionMask( gSSRReflectionMask.Load( hitScenePixel ) );
-					if ( ( gSSRStencil.Load( hitScenePixel ).y & 0x80u ) != 0 &&
-						( hitAttributes.flags & PBR_RECEIVER_DEFERRED ) != 0u && any( hitMask != 0.0 ) )
+					uint3 hitMask = PBR_ReflectionBytes( gSSRReflectionMask.Load( hitScenePixel ) );
+					if ( ( gSSRStencil.Load( hitScenePixel ).y & 0x80u ) != 0 && PBR_HasReflection( hitMask ) )
 						backface = dot( PBR_UnpackNormal( gSSRNormal.Load( hitScenePixel ) ), -R ) <= 0.0;
 					[branch] if ( !backface )
 					{
@@ -185,7 +189,11 @@ void main( uint3 id : SV_DispatchThreadID )
 						float3 color = gSceneColor.Load( int3( hitPixel, 0 ) ).rgb;
 #else
 						float mip = SSR_SampleMip( hitWorld, hitContinuous, hitDistance, pdf );
-						float3 color = gSceneColor.SampleLevel( gLinearClamp, hitContinuous / gSSRSizes.xy, mip ).rgb;
+						// The chain starts at mip one. Only the first trilinear interval spans both textures.
+						float2 uv = hitContinuous / gSSRSizes.xy;
+						float3 color = gSceneColor.SampleLevel( gLinearClamp, uv, max( mip - 1.0, 0.0 ) ).rgb;
+						[branch] if ( mip < 1.0 )
+							color = lerp( gBaseColor.SampleLevel( gLinearClamp, uv, 0 ).rgb, color, mip );
 #endif
 						[branch] if ( gSSRAmbient.w != 0.0 )
 							color *= saturate( gAmbient.SampleLevel( gLinearClamp, hitContinuous * gSSRAmbient.xy, 0.0 ) * gSSRAmbient.z );
@@ -208,7 +216,7 @@ void main( uint3 id : SV_DispatchThreadID )
 		}
 	}
 #if RAY_RECONSTRUCTION == 1
-	float3 rgb = gSSRLimits.w != 0.0 ? ( r.valid ? float3( 1.0 - result.a, result.a, 0 ) : 0 ) : result.rgb;
+	float3 rgb = gSSRLimits.w != 0.0 ? SSR_DebugColor( r, result.a ) : result.rgb;
 	gTraceOut[id.xy] = float4( rgb, distanceGuide );
 #else
 	gTraceOut[id.xy] = result;

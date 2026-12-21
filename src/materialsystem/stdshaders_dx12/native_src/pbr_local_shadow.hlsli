@@ -207,10 +207,14 @@ PBRShadowChart PBR_MakeShadowChart( bool smoothReceiver, PBRLightRecord light, u
 // bottom-right.
 float4 PBR_WorkPageFootprint( int2 first )
 {
+#if defined( PBR_DEFERRED_HLSLI )
+	return ShadowMap_SunDepthFootprint( g_PbrWorkPage, first );
+#else
 	return float4( g_PbrWorkPage.Load( int3( first, 0 ) ),
 		g_PbrWorkPage.Load( int3( first + int2( 1, 0 ), 0 ) ),
 		g_PbrWorkPage.Load( int3( first + int2( 0, 1 ), 0 ) ),
 		g_PbrWorkPage.Load( int3( first + int2( 1, 1 ), 0 ) ) );
+#endif
 }
 // Split the local chart into four interleaved half-resolution grids. Reconstruct them separately,
 // then average their visibilities, not their depths. Projected cookies retain their original filter.
@@ -303,6 +307,10 @@ float PBR_LocalVisibility( bool smoothReceiver, PBRLightRecord light, uint slots
 	{
 		staticVisibility = PBR_ShadowStaticCompare( slots, positionWS - light.originRadius.xyz, positionWS, normal );
 		samples += 9;
+#if defined( PBR_DEFERRED_HLSLI )
+		// The overlay only darkens the static visibility; it cannot revive an occluded light.
+		[branch] if ( staticVisibility == 0.0 ) return 0.0;
+#endif
 	}
 	float visibility = staticVisibility;
 	uint overlaySlot = PBR_LightOverlaySlot( slots );

@@ -151,6 +151,8 @@ public:
 	int m_nTreeSway = 0;
 	// The G-buffer carries the material's shading model (DeferredShading).
 	bool m_bDeferredShading = false;
+	bool m_bMaterialDecal = false;
+	bool m_bDecalSurface = false;
 	bool m_bFullyOpaque = false;
 	// PBR_Infected: static feature flags of g_PbrInfectedFeatures (yzw); x (burn strength) is per draw.
 	bool m_bInfected = false;
@@ -352,8 +354,7 @@ PBRState Evaluate( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_
 // the subsurface lobe and tint, a backlight tint, a world surface's backlight or the projected-light $diffuseexp.
 bool DeferredShading( IMaterialVar **params, const PBR_Vars_t &v, bool model )
 {
-	// SetInitialShadowState disables depth writes on decals. They cannot mark
-	// a pixel for deferred lighting, even if their texture is fully opaque.
+	// Decals never establish a receiver. Compatible world decals have separate blend snapshots below.
 	if ( params[FLAGS]->GetIntValue() & MATERIAL_VAR_DECAL )
 		return false;
 	// The eye's cornea normal and iris caustic have no carrier: it is lit forward, by the same lights.
@@ -801,6 +802,8 @@ void StageMaterial( CPBRContext &ctx, CBaseVSShaderDX12 *pShader, IMaterialVar *
 	ctx.m_bAllowDiffuseModulation = allowDiffuseModulation;
 	ctx.m_nTreeSway = s.model ? clamp( GetIntParam( v.treeSway, params ), 0, 2 ) : 0;
 	ctx.m_bDeferredShading = DeferredShading( params, v, s.model );
+	ctx.m_bMaterialDecal = IS_FLAG2_SET( MATERIAL_VAR2_USE_GBUFFER0 ) != 0;
+	ctx.m_bDecalSurface = IS_FLAG2_SET( MATERIAL_VAR2_USE_GBUFFER1 );
 	memcpy( ctx.m_TreeSwayParams, treeSway, sizeof( ctx.m_TreeSwayParams ) );
 
 	memcpy( ctx.m_StaticPixel, ps, sizeof( ctx.m_StaticPixel ) );
@@ -1204,6 +1207,25 @@ void InitPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, const PBR_Vars_
 	if ( v.model && !v.infected )
 		load( v.lightWarp );
 
+	// Projected pigment only. A decal with its own light/emission or nonstandard composition
+	// must blend against lit colour. Publish this once for the engine's material buckets.
+	CLEAR_FLAGS2( MATERIAL_VAR2_USE_GBUFFER0 );
+	CLEAR_FLAGS2( MATERIAL_VAR2_USE_GBUFFER1 );
+	const int forwardFlags = MATERIAL_VAR_ADDITIVE | MATERIAL_VAR_SELFILLUM | MATERIAL_VAR_IGNOREZ | MATERIAL_VAR_NOFOG;
+	if ( IS_FLAG_SET( MATERIAL_VAR_DECAL ) && !IsModel( params, v ) && !( params[FLAGS]->GetIntValue() & forwardFlags ) &&
+		!IsBoolSet( v.linearWrite, params ) && !IsTextureSet( v.emissionTexture, params ) &&
+		!IsTextureSet( v.base2, params ) && !IsTextureSet( v.bump2, params ) &&
+		GetIntParam( v.legacyEnvmapAuthored, params, 0 ) == 0 && IsTextureSet( v.base, params ) &&
+		GetFloatParam( v.anisotropy, params, 0.f ) == 0.f && GetFloatParam( v.subsurface, params, 0.f ) <= 0.f &&
+		GetFloatParam( v.backlight, params, 0.f ) <= 0.f && GetFloatParam( v.diffuseExponent, params, 0.f ) <= 0.f )
+	{
+		SET_FLAGS2( MATERIAL_VAR2_USE_GBUFFER0 );
+		// Keep pass count and batch ordering stable if a material proxy changes the scalars.
+		if ( v.standalone || IsTextureSet( v.mrao, params ) || params[v.roughness]->GetFloatValue() >= 0.f ||
+			( ( v.specularWorkflow || v.dynamicSpecularWorkflow ) && IsTextureSet( v.specularTexture, params ) ) )
+			SET_FLAGS2( MATERIAL_VAR2_USE_GBUFFER1 );
+	}
+
 	if ( !v.standalone )
 		return;
 
@@ -1284,6 +1306,14 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 				Snapshot( pShader, params, pShaderShadow, v, s, bEnhanced, true );
 				pShader->Draw();
 			}
+			else if ( IS_FLAG2_SET( MATERIAL_VAR2_USE_GBUFFER0 ) )
+			{
+				pShader->SetInitialShadowState();
+				Snapshot( pShader, params, pShaderShadow, v, s, false, true );
+				pShader->Draw();
+				if ( IS_FLAG2_SET( MATERIAL_VAR2_USE_GBUFFER1 ) )
+					pShader->Draw();
+			}
 			return;
 		}
 		if ( pShaderAPI && pContextData->m_bMaterialVarsChanged )
@@ -1295,6 +1325,9 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 	const bool blended = pShader->EvaluateBlendRequirements( pContextData->m_nBlendTexture, pContextData->m_bBlendIsBase ) != BT_NONE;
 	// The same condition DeferredEligible applied when this modulation's snapshot was recorded.
 	const bool deferredSnapshot = !blended && ( !pContextData->m_bModel || bEnhanced ) && pContextData->m_bDeferredShading;
+	auto *native = GetShaderDynamicDX12( pShaderAPI );
+	const bool materialDecal = pContextData->m_bMaterialDecal &&
+		native->GetPassState().pass == RenderPassDX12::MaterialDecals && DX12HighresMap();
 	// The G-buffer writer draws only inside the client's deferred opaque pass, and only receivers with lights to defer
 	// (the world's highres twin is chosen per map at draw time). The shadow-map debug views replace the forward colour.
 	const bool lean = r_pbr_lean_lighting.GetBool();
@@ -1303,7 +1336,7 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 	{
 		static ConVarRef r_shadowmap_debug( "r_shadowmap_debug" );
 		static ConVarRef r_contactshadows_debug( "r_contactshadows_debug" );
-		deferred = GetShaderDynamicDX12( pShaderAPI )->GetPassState().deferredLighting &&
+		deferred = native->GetPassState().deferredLighting &&
 		    !( r_shadowmap_debug.IsValid() && r_shadowmap_debug.GetInt() != 0 ) &&
 		    !( r_contactshadows_debug.IsValid() && r_contactshadows_debug.GetBool() );
 	}
@@ -1506,7 +1539,8 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 
 		// The L4D2 water frame buffer: an opaque surface writes its vertical depth below the water to dest alpha, which the
 		// water reads from its refraction copy (l4d2_lightmappedgeneric WRITEWATERFOGTODESTALPHA). c2.w is 1 / fog range.
-		if ( pContextData->m_bFullyOpaque && !blended && pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_L4D2_WRITE_WATER_FOG_TO_DESTALPHA ) )
+		if ( pContextData->m_bFullyOpaque && !blended && !pContextData->m_bMaterialDecal &&
+			pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_L4D2_WRITE_WATER_FOG_TO_DESTALPHA ) )
 		{
 			const Vector range = pShaderAPI->GetVectorRenderingParameter( VECTOR_RENDERPARM_L4D2_WATER_FOG_RANGE );
 			const float *staged = pContextData->m_StaticPixel[2];
@@ -1538,11 +1572,47 @@ void DrawPBR( CBaseVSShaderDX12 *pShader, IMaterialVar **params, IShaderDynamicA
 		if ( bEnhanced )
 			g_DX12Constants.shadowmapPassAdmitted = true;
 	}
+	if ( pContextData->m_bMaterialDecal )
+	{
+		const bool surface = pContextData->m_bDecalSurface;
+		if ( !materialDecal )
+		{
+			pShader->Draw();
+			pShader->Draw( false );
+			if ( surface )
+				pShader->Draw( false );
+			return;
+		}
+		// Depth can cross a forward-only receiver or an earlier lighting flush. The two snapshots
+		// have complementary stencil tests, so each covered pixel is shaded on exactly one path.
+		native->SetPbrDraw( PbrDrawDX12::DecalFallback );
+		pShader->Draw();
+		const auto drawLayer = [&]( PbrDrawDX12 draw, int variant )
+		{
+			native->SetPbrDraw( draw );
+			DECLARE_DYNAMIC_PIXEL_SHADER( pbr_world_ps51 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( SHADOWQUALITY, variant );
+			SET_DYNAMIC_PIXEL_SHADER( pbr_world_ps51 );
+			pShader->Draw();
+		};
+		const bool bump = pContextData->m_bBump;
+		drawLayer( surface ? ( bump ? PbrDrawDX12::PigmentNormalSurface : PbrDrawDX12::PigmentSurface ) :
+			( bump ? PbrDrawDX12::PigmentNormal : PbrDrawDX12::Pigment ), 1 );
+		if ( surface )
+			drawLayer( PbrDrawDX12::Roughness, 2 );
+		native->SetPbrDraw( PbrDrawDX12::Forward );
+		return;
+	}
 	if ( !deferredSnapshot )
 	{
 		pShader->Draw();
 		return;
 	}
 	pShader->Draw( !deferred );
+	if ( deferred )
+		native->SetPbrDraw( PbrDrawDX12::Receiver );
 	pShader->Draw( deferred );
+	if ( deferred )
+		native->SetPbrDraw( PbrDrawDX12::Forward );
 }

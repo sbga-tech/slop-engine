@@ -47,6 +47,9 @@ struct HlightReceiver
     uint4 nativeRect;
     uint styles;
     uint baseTile;
+#if PBR_WORLD_HIGHRES && defined(PBR_DEFERRED)
+	uint inlinePlanes;
+#endif
     float2 q;
     float2 nativeUV;
     uint valid;
@@ -92,13 +95,16 @@ float4 HighresLightmap_Finish(float4 color)
     HighresLightmap_Report();
     return color;
 }
-HlightTileGpuDX12 HighresLightmap_LoadTile(uint index)
+HlightTileGpuDX12 HighresLightmap_UnpackTile(uint3 packed)
 {
-    uint3 packed = HlightTiles[index];
     HlightTileGpuDX12 tile;
     tile.address = uint4(packed.x & 3, (packed.x >> 2) & 2047, packed.y & 65535, packed.y >> 16);
     tile.size = uint4(packed.z & 65535, packed.z >> 16, 1u << ((packed.x >> 16) & 15), 1u << ((packed.x >> 20) & 15));
     return tile;
+}
+HlightTileGpuDX12 HighresLightmap_LoadTile(uint index)
+{
+	return HighresLightmap_UnpackTile(HlightTiles[index]);
 }
 // Four bilinear taps of one tile page. The page kind is per tile (coherent), so one branch serves all four taps; a
 // branch per tap would replicate the four arrays' sample code sixteen times at every call site.
@@ -278,7 +284,18 @@ HlightReceiver HighresLightmap_Begin(float2 baseUV, float2 vertexUV)
     HlightTiles.GetDimensions(count, stride);
     if (r.baseTile >= count) { HighresLightmap_Reject(3, r.baseTile); r.valid = 0; return r; }
     // Reuse the base tile's unpacked address for its RGB/alpha and sun dilation.
-    HlightTileGpuDX12 baseTile = HighresLightmap_LoadTile(r.baseTile);
+	HlightTileGpuDX12 baseTile;
+#if PBR_WORLD_HIGHRES && defined(PBR_DEFERRED)
+	// The GPU-only face bit guarantees a single style zero and four equally sized planes.
+	r.inlinePlanes = ownerRecord.z & 64u;
+	[branch] if (r.inlinePlanes)
+	{
+		baseTile = HighresLightmap_UnpackTile(uint3(HlightFaces[r.faceId].tiles[1].x,
+			HlightFaces[r.faceId].tiles[2].x, HlightFaces[r.faceId].tiles[3].x));
+	}
+	else
+#endif
+		baseTile = HighresLightmap_LoadTile(r.baseTile);
 #if defined(HIGHRES_LIGHTMAP_BICUBIC)
     r.footprint = HighresLightmap_Footprint(float2(baseTile.size.xy), r.q);
     float4 base = HighresLightmap_Taps(baseTile, r.footprint, (ownerRecord.z & 8) != 0);
@@ -321,6 +338,12 @@ float3 HighresLightmap_RGB(HlightReceiver r, uint plane)
 {
     if (r.valid == 0) return 0; // rejected owner stays visibly dark; the UAV reports the actual failure.
     float3 rgb = 0;
+#if PBR_WORLD_HIGHRES && defined(PBR_DEFERRED)
+	// HighresLightmap_Begin already filtered this plane, including on compact atlas pages.
+	[branch] if (r.inlinePlanes && plane == 0)
+		rgb = r.style0BaseRGB * cHlightStyles[0].x;
+	else
+#endif
     // Read the four style bytes once; absent slots never load tile indices. Keep dynamically indexed tile reads
     // in the structured buffer, not an invocation-local array (which would become an indexable temp).
     [loop] for (uint styleSlot = 0; styleSlot < 4; ++styleSlot)
@@ -359,6 +382,38 @@ void HighresLightmap_BumpedRGB(HlightReceiver r, float3 weights, out float3 weig
 	HlightTiles.GetDimensions(count, stride);
 #if defined(HIGHRES_LIGHTMAP_BICUBIC)
 	HlightFootprint fp = r.footprint;
+#endif
+#if PBR_WORLD_HIGHRES && defined(PBR_DEFERRED)
+	[branch] if (r.inlinePlanes)
+	{
+		uint3 address = HlightFaces[r.faceId].tiles[1].yzw;
+		uint3 origin = HlightFaces[r.faceId].tiles[2].yzw;
+		uint extent = HlightFaces[r.faceId].tiles[3].x;
+		float3 planes[3];
+		[unroll] for (uint p = 0; p < 3; ++p)
+		{
+			planes[p] = 0;
+			[branch] if (weights[p] > 0.0)
+			{
+				HlightTileGpuDX12 tile = HighresLightmap_UnpackTile(uint3(address[p], origin[p], extent));
+				// A flat legacy allocation aliases the base in every direction.
+				[branch] if (HlightFaces[r.faceId].tiles[0][p + 1] == r.baseTile)
+					planes[p] = r.style0BaseRGB;
+				else
+#if defined(HIGHRES_LIGHTMAP_BICUBIC)
+					planes[p] = HighresLightmap_Taps(tile, fp, false).rgb;
+#else
+					planes[p] = HighresLightmap_TileLoaded(tile, r.q, false).rgb;
+#endif
+			}
+		}
+		float tint = cHlightStyles[0].x;
+		weighted = (weights.x * planes[0] + weights.y * planes[1] + weights.z * planes[2]) * tint;
+		rgb0 = planes[0] * tint;
+		rgb1 = planes[1] * tint;
+		rgb2 = planes[2] * tint;
+	}
+	else
 #endif
 	[loop] for (uint styleSlot = 0; styleSlot < 4; ++styleSlot)
 	{

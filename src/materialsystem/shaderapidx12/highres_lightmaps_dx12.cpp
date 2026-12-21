@@ -502,6 +502,7 @@ using DrawConstants = dx12native::DX12HighresDrawConstants;
 COMPILE_TIME_ASSERT( sizeof( DrawConstants ) == 320 );
 COMPILE_TIME_ASSERT( hlight::kModelBakedPoseKnown == 1 ); // owner.w reserves bit 0 for pose
 const uint32 kGpuBakedIdentity = 32;                      // GPU-only face bit: skips three redundant identity matrix loads.
+const uint32 kGpuInlinePlanes = 64; // Single-style faces can carry their atlas addresses in the unused style rows.
 const float kIdentityModel[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
 
 uint32 PowerOfTwoExtent( uint32 used )
@@ -2694,6 +2695,33 @@ const char *CHighresLightmapsDX12::Impl::BuildAtlas()
 		gpu.address = group | ( s.pageSlice[tile.page] << 2 ) | ( widthLog[group] << 16 ) | ( heightLog[group] << 20 );
 		gpu.origin = tile.x | ( tile.y << 16 );
 		gpu.extent = tile.width | ( tile.height << 16 );
+	}
+	// Avoid a second dependent buffer lookup per plane. Keep the original indices in row zero:
+	// legacy shaders and the general styled path both stop at the first 255 style byte.
+	for ( auto &face : s.faces )
+	{
+		if ( !( face.owner[2] & hlight::kFaceHasLighting ) || ( face.styles & 0xffffu ) != 0xff00u ||
+			face.tiles[0] >= s.tiles.size() )
+			continue;
+		const uint32 extent = s.tiles[face.tiles[0]].extent;
+		bool complete = true;
+		for ( uint32 plane = 0; plane < hlight::kPlaneSlots; ++plane )
+		{
+			const uint32 index = face.tiles[plane];
+			if ( index >= s.tiles.size() || s.tiles[index].extent != extent )
+			{
+				complete = false;
+				break;
+			}
+			const auto &tile = s.tiles[index];
+			face.tiles[4 + plane] = tile.address;
+			face.tiles[8 + plane] = tile.origin;
+		}
+		if ( complete )
+		{
+			face.tiles[12] = extent;
+			face.owner[2] |= kGpuInlinePlanes;
+		}
 	}
 	if ( !Buffer( d3d, s.faces.size() * sizeof( s.faces[0] ), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, s.faceBuffer ) ||
 	    !Buffer( d3d, s.tiles.size() * sizeof( s.tiles[0] ), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, s.tileBuffer ) ||

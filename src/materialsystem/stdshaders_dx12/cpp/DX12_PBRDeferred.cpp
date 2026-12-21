@@ -51,8 +51,7 @@ SHADER_DRAW
 		pShaderShadow->EnableDepthWrites( false );
 		pShaderShadow->EnableCulling( false );
 		// Colour: dst.rgb = light + dst.rgb * T (src factor ONE, dst factor SRC_ALPHA). Alpha: ZERO, ONE leaves the
-		// scene alpha untouched (the L4D2 water depth and soft-particle alpha). The direct specular target is cleared
-		// by the client and receives its light unscaled (src factor ONE, empty dst).
+		// scene alpha untouched (water depth and soft particles). The auxiliary target is replaced, not blended.
 		pShaderShadow->EnableBlending( true );
 		pShaderShadow->BlendFunc( SHADER_BLEND_ONE, SHADER_BLEND_SRC_ALPHA );
 		pShaderShadow->EnableBlendingSeparateAlpha( true );
@@ -83,7 +82,8 @@ SHADER_DRAW
 		DX12SetPixelShaderConstant( 6, params[CLIPTORELATIVE]->GetMatrixValue().Base(), 4 );
 		DX12SetPixelShaderConstant( 10, params[VIEWPORT]->GetVecValue() );
 		DX12SetPixelShaderConstant( 11, params[EYE]->GetVecValue() );
-		const float control[4] = { r_pbr_deferred_debug.GetBool() ? 1.0f : 0.0f,
+		const bool debug = r_pbr_deferred_debug.GetBool();
+		const float control[4] = { 0.0f,
 			r_pbr_deferred_sun_shadows.GetBool() ? 0.0f : 1.0f,
 			r_pbr_deferred_local_shadows.GetBool() ? 0.0f : 1.0f, DX12MaterialDebugMode() };
 		DX12SetPixelShaderConstant( 12, control );
@@ -93,6 +93,7 @@ SHADER_DRAW
 		DECLARE_DYNAMIC_VERTEX_SHADER( volumetric_vs51 );
 		SET_DYNAMIC_VERTEX_SHADER( volumetric_vs51 );
 		DECLARE_DYNAMIC_PIXEL_SHADER( pbr_deferred_ps51 );
+		SET_DYNAMIC_PIXEL_SHADER_COMBO( OUTPUT_MODE, debug ? 2 : ( pShaderAPI->GetRenderTargetEx( 1 ) ? 1 : 0 ) );
 		SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
 		// 4: the compact variant, matching the G-buffer writers of the same frame (pbr_helper.cpp).
 		SET_DYNAMIC_PIXEL_SHADER_COMBO( SHADOWQUALITY,

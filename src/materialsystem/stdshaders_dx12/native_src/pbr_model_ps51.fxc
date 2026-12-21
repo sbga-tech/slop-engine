@@ -574,10 +574,19 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	const bool useEngineAmbient = useEngineAmbientBase && !probeBrickResident;
 	[branch] if ( probeDecoded )
 	{
+#if defined( PBR_DEFERRED )
+		// The odd band changes sign at -N, the even bands do not. Clamp each side before blending.
+		float3 odd = Probe_L1( probe, ambientN );
+		float3 even = Probe_L2( probe, ambientN );
+		ambient = max( probe.dc + odd + even, 0.0 );
+		[branch] if ( s.back != 0.0 )
+			ambient = lerp( ambient, max( probe.dc - odd + even, 0.0 ), s.back );
+#else
 		ambient = Probe_Irradiance( probe, ambientN );
 		[branch] if ( s.sss != 0.0 || s.back != 0.0 )
 			ambient = lerp( ambient, Probe_IrradianceSoft( probe, ambientN ) * s.subsurfaceTint, s.sss ) *
 				( 1.0 - s.back ) + Probe_Irradiance( probe, -ambientN ) * s.backlightTint * s.back;
+#endif
 	}
 	else
 #else
@@ -620,7 +629,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		float highlightQ;
 		[branch] if ( PBR_DEBUG_MODE == MATERIAL_DEBUG_NORMAL && probeDecoded &&
 			PBR_BakedHighlightSHDirection( probe.dc, probe.band[2], probe.band[0], probe.band[1],
-			highlightL, highlightQ ) )
+			highlightL, highlightQ ) && dot( s.N, highlightL ) > 0.0 )
 			result += PBR_BakedHighlightLobe( s, highlightL, Probe_Irradiance( probe, highlightL ), highlightQ );
 	}
 #endif
@@ -649,11 +658,12 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	[branch] if ( hasEnvmap )
 	{
 		reflectionMask = PBR_ReflectionMask( s, responseMask );
-		environment = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, s, P );
+		[branch] if ( any( reflectionMask > 0.0 ) )
+			environment = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, s, P );
 	}
 #else
 #if defined( PBR_FORWARD_SCREENSPACE )
-	float forwardConfidence = 0.0;
+	float forwardConfidence = -1.0;
 #endif
 #if ENHANCED
 	float sunNms = PBR_SunNMSVisibility( BumpTexture, BumpSampler, nmsInput, s.N, receiver.vertexNormalWS,
@@ -680,14 +690,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		}
 		environment = environmentRadiance * environmentResponse;
 #if defined( PBR_FORWARD_SCREENSPACE )
-		// Translucent receivers (car glass) and the viewmodels are drawn after the opaque bracket's SSR: they trace its
-		// scene copy themselves (only they see it bound).
-		[branch] if ( PBR_ForwardSSREnabled() && any( environmentResponse > 0.0 ) )
-		{
-			const float4 hit = PBR_ForwardSSR( P, s.N, normalize( i.toEye ), s.roughness, i.svPos.xy );
-			result += hit.rgb * environmentResponse * ( hit.a / LINEAR_LIGHT_SCALE ) - hit.a * environment;
-			forwardConfidence = hit.a;
-		}
+		result += PBR_ForwardCorrection( s, P, i.svPos.xy, environmentResponse, environment, forwardConfidence );
 #endif
 	}
 #endif
@@ -767,8 +770,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	loopReceiver.flags = PBR_RECEIVER_IS_MODEL |
 		( s.angular != 0 ? PBR_RECEIVER_HALF_LAMBERT : 0u ) |
 		( g_L4D2Model.y != 0.0 ? PBR_RECEIVER_SPOT_NO_LAMBERT : 0u ) |
-		( g_Misc.z != 0.0 || maskedCube || EYE ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
-		( any( environmentRadiance * loop.reflectionMask > 0.0 ) ? PBR_RECEIVER_REFLECTIVE : 0u );
+		( g_Misc.z != 0.0 || maskedCube || EYE ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u );
 	loop.receiver = loopReceiver;
 	loop.receiverClass = PBR_RECEIVER_MODEL;
 	loop.noLambert = g_L4D2Model.y;
@@ -800,8 +802,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	attributes.vertexNormal = receiver.vertexNormalWS;
 	attributes.flags = PBR_RECEIVER_DEFERRED | PBR_RECEIVER_IS_MODEL | ( s.angular != 0 ? PBR_RECEIVER_HALF_LAMBERT : 0u ) |
 		( g_L4D2Model.y != 0.0 ? PBR_RECEIVER_SPOT_NO_LAMBERT : 0u ) |
-		( g_Misc.z != 0.0 ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
-		( any( reflectionMask > 0.0 ) ? PBR_RECEIVER_REFLECTIVE : 0u );
+		( g_Misc.z != 0.0 ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u );
 	attributes.back = s.back;
 	return PBR_Output( color, s, baseColor, environment, reflectionMask, attributes );
 #else
@@ -809,7 +810,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	float fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, cPixelFogParams, eyePosition, P, projPosZ );
 	float4 color = DX12FinishPixel( FinalOutput( float4( result, alpha ), fogFactor, PIXELFOGTYPE, TONEMAP_SCALE_LINEAR ), i.fog );
 #if defined( PBR_FORWARD_SCREENSPACE )
-	color.rgb = PBR_ForwardSSRDebug( color.rgb, environmentResponse, forwardConfidence );
+	color.rgb = PBR_ForwardSSRDebug( color.rgb, forwardConfidence, s.roughness );
 #endif
 	if ( Contact_DebugEnabled() )
 		color = Contact_DebugColor( color.a );

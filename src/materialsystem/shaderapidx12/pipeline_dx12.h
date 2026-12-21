@@ -68,6 +68,9 @@ struct PipelineKeyDX12
 	bool gbuffer = false;
 	// Depth-writing draw inside the G-buffer pass: forced stencil, a second PSO from the material's usual one.
 	bool gbufferPass = false;
+	// The lighting pass replaces its auxiliary output.
+	bool replaceAuxiliary = false;
+	bool decalPigment = false, decalNormal = false, decalSurface = false, decalRoughness = false;
 
 	bool operator==( const PipelineKeyDX12 &o ) const
 	{
@@ -87,7 +90,9 @@ struct PipelineKeyDX12
 		    stencil == o.stencil && frontCounterClockwise == o.frontCounterClockwise && wireframe == o.wireframe &&
 		    scissor == o.scissor && depthBias == o.depthBias && depthBiasValue == o.depthBiasValue &&
 		    slopeScaledDepthBias == o.slopeScaledDepthBias && lightingAbi == o.lightingAbi && highresAbi == o.highresAbi &&
-		    gbuffer == o.gbuffer && gbufferPass == o.gbufferPass;
+		    gbuffer == o.gbuffer && gbufferPass == o.gbufferPass &&
+		    replaceAuxiliary == o.replaceAuxiliary && decalPigment == o.decalPigment && decalNormal == o.decalNormal &&
+		    decalSurface == o.decalSurface && decalRoughness == o.decalRoughness;
 	}
 };
 

@@ -246,7 +246,10 @@ bool Probe_Cell( float3 grid, out ProbeCell cell )
 		return false;
 	const float3 local = Probe_Local( grid, brick, slot, cell.stepSize );
 	const uint3 atlasBricks = cProbeAtlasBricks.xyz;
-	const uint3 atlasBase = 5u * uint3( slot % atlasBricks.x, ( slot / atlasBricks.x ) % atlasBricks.y, slot / ( atlasBricks.x * atlasBricks.y ) );
+	// The slot is at most 20 bits. Bias to the centre of its unit interval so float division
+	// cannot cross a cell boundary. Two independent quotients replace integer divides and moduli.
+	const uint2 yz = uint2( ( float( slot ) + 0.5 ) / float2( atlasBricks.x, atlasBricks.x * atlasBricks.y ) );
+	const uint3 atlasBase = 5u * uint3( slot - yz.x * atlasBricks.x, yz.x - yz.y * atlasBricks.y, yz.y );
 	const uint3 base = uint3( min( floor( local ), 3.0 ) );
 	cell.texel = atlasBase + base;
 	cell.fraction = local - float3( base );
@@ -267,10 +270,10 @@ struct ProbeSums
 	float3 dc;
 	float4 low[3], high[3];
 };
-// Adds this lane's two corners of the cell with their weights, reduced over the quad.
-void Probe_QuadGather( ProbeCell cell, uint quadLane, float2 weights, inout ProbeSums sums )
+// Keep each lane's partial sum until the fallback has contributed too. Both sector samples
+// share a single reduction of the 27 SH components; the hardware-filtered path needs none.
+void Probe_GatherLane( ProbeCell cell, uint quadLane, float2 weights, inout ProbeSums lane )
 {
-	ProbeSums lane = (ProbeSums)0;
 	[loop] for ( uint k = 0; k < 2; ++k )
 	{
 		if ( weights[k] == 0.0 )
@@ -284,11 +287,14 @@ void Probe_QuadGather( ProbeCell cell, uint quadLane, float2 weights, inout Prob
 			lane.high[c] += ProbeBands[2 * c + 1].Load( coordinate ) * dc[c];
 		}
 	}
-	sums.dc += Probe_QuadSum( lane.dc );
+}
+void Probe_ReduceQuad( inout ProbeSums sums )
+{
+	sums.dc = Probe_QuadSum( sums.dc );
 	[unroll] for ( uint c = 0; c < 3; ++c )
 	{
-		sums.low[c] += Probe_QuadSum( lane.low[c] );
-		sums.high[c] += Probe_QuadSum( lane.high[c] );
+		sums.low[c] = Probe_QuadSum( sums.low[c] );
+		sums.high[c] = Probe_QuadSum( sums.high[c] );
 	}
 }
 // Hardware filtering can only multiply the two means. That is the blend of the probes where they agree: every corner
@@ -352,7 +358,7 @@ float Probe_GatherSectors( float3 origin, float3 normal, uint quadLane, inout Pr
 		{
 			const float nearSum = Probe_QuadSum( between );
 			support = min( nearSum > 1e-6 ? sum * Probe_QuadSum( seen ) / nearSum : sum, target );
-			Probe_QuadGather( cell, quadLane, weights * ( support / sum ), sums );
+			Probe_GatherLane( cell, quadLane, weights * ( support / sum ), sums );
 		}
 	}
 	[branch] if ( support < target )
@@ -377,12 +383,15 @@ float Probe_GatherSectors( float3 origin, float3 normal, uint quadLane, inout Pr
 			[branch] if ( total > 0.0 )
 			{
 				const float amount = min( Probe_QuadSum( admitted.x + admitted.y ), target - support );
-				Probe_QuadGather( cell, quadLane, biased * ( amount / total ), sums );
+				Probe_GatherLane( cell, quadLane, biased * ( amount / total ), sums );
 				support += amount;
 			}
 		}
 	}
-	return support > 0.0 ? target : 0.0;
+	if ( support == 0.0 )
+		return 0.0;
+	Probe_ReduceQuad( sums );
+	return target;
 }
 
 // Legacy axial data (v4/v5): six rays can miss a sloping surface, so it keeps the receiver-plane test and a single
@@ -422,7 +431,8 @@ float Probe_GatherAxial( float3 origin, float3 normal, float3 toEye, uint quadLa
 		const float sum = Probe_QuadSum( weights.x + weights.y );
 		[branch] if ( sum > 1e-4 )
 		{
-			Probe_QuadGather( cell, quadLane, weights, sums );
+			Probe_GatherLane( cell, quadLane, weights, sums );
+			Probe_ReduceQuad( sums );
 			return sum;
 		}
 		if ( advance >= eyeLimit )

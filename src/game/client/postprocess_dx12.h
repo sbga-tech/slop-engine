@@ -31,10 +31,10 @@ void PostProcessDX12_Shutdown();
 bool PostProcessDX12_Active();
 bool PostProcessDX12_BodycamActive();
 void PostProcessDX12_SubmitFrameConfig();
-void PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, int w, int h, float flBloomScale, bool bColorCorrection,
-	float flHorizontalFov, float flAspectRatio, ITexture *pUpscaled, ITexture *pOutput = nullptr,
-	const PostGradeDX12_t *pGrade = nullptr,
-	ITexture *pExposureCopy = nullptr );
+// True when the separate engine grade can read its input directly from the frame copy.
+bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, int w, int h, float flBloomScale,
+	bool bColorCorrection, float flHorizontalFov, float flAspectRatio, ITexture *pUpscaled,
+	const PostGradeDX12_t *pGrade, ITexture *pFrameCopy, bool bExposureValid, bool bDirectGrade );
 int PostProcessDX12_Status();
 
 #endif

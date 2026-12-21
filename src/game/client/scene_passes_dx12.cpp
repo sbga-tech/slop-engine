@@ -25,9 +25,7 @@ ConVar r_depth_prepass( "r_depth_prepass", "1", FCVAR_ARCHIVE,
 IMaterialSystemDX12 *s_pSceneSystem;
 IMaterial *s_pSkyDepth[2];
 CTextureReference s_Normal, s_Specular, s_Albedo, s_Environment, s_ReflectionMask, s_Receiver;
-// Bound only while SSR captures: the deferred pass's handover of its direct specular, light distance and fog
-// transmission (pbr_ssr_handover.hlsli; exact integers in a 32-bit float target). The writers' environment and
-// reflection mask replace the packed E/K target.
+// One packed 64-bit record per lit pixel, only while SSR captures.
 CTextureReference s_DirectSpecular;
 GBufferTargetsDX12 s_Guides;
 // The attachments of the open G-buffer pass, by RTV slot.
@@ -47,7 +45,7 @@ bool EnsureSSRTargets()
 
 	const MaterialLock_t lock = materials->Lock();
 	s_pSceneSystem->OverrideRenderTargetAllocation( true );
-	s_DirectSpecular.Init( CreateGuideTarget( "_rt_PbrSsrSpecular", IMAGE_FORMAT_RGBA32323232F, 0, true ) );
+	s_DirectSpecular.Init( CreateGuideTarget( "_rt_PbrSsrSpecular", IMAGE_FORMAT_RGBA16161616, 0, true ) );
 	s_pSceneSystem->OverrideRenderTargetAllocation( false );
 	materials->Unlock( lock );
 	return s_DirectSpecular.IsValid();
@@ -87,9 +85,10 @@ void SceneDX12_Init( IMaterialSystem *system )
 	s_Normal.Init( CreateGuideTarget( "_rt_PbrNormal", IMAGE_FORMAT_RG1616 ) );
 	s_Specular.Init( CreateGuideTarget( "_rt_PbrSpecular", IMAGE_FORMAT_RGBA8888 ) );
 	s_Albedo.Init( CreateGuideTarget( "_rt_PbrAlbedo", IMAGE_FORMAT_RGBA8888, RenderTargetDescDX12::SRGBWrite, true ) );
-	s_Environment.Init( CreateGuideTarget( "_rt_PbrEnvironment", IMAGE_FORMAT_R11G11B10F ) );
-	s_ReflectionMask.Init( CreateGuideTarget( "_rt_PbrReflectionMask", IMAGE_FORMAT_RGBA8888 ) );
-	s_Receiver.Init( CreateGuideTarget( "_rt_PbrReceiver", IMAGE_FORMAT_RGBA16161616 ) );
+	// Deferred lighting is single-sample only. Keep these targets unbacked for guide-only views and MSAA.
+	s_Environment.Init( CreateGuideTarget( "_rt_PbrEnvironment", IMAGE_FORMAT_R11G11B10F, 0, true ) );
+	s_ReflectionMask.Init( CreateGuideTarget( "_rt_PbrReflectionMask", IMAGE_FORMAT_RGBA8888, 0, true ) );
+	s_Receiver.Init( CreateGuideTarget( "_rt_PbrReceiver", IMAGE_FORMAT_RGBA8888, 0, true ) );
 	s_pSceneSystem->SetDeferredLightingFlush( FlushDeferredLighting );
 }
 
@@ -192,61 +191,70 @@ void SceneDX12_TakePendingLightStencil( IMatRenderContextDX12 *native, bool enab
 	native->OverrideStencil( enable ? &stencil : nullptr );
 }
 
-// Deferred lighting flush of the material system (IMaterialSystemDX12::SetDeferredLightingFlush): the pass detaches
-// the G-buffer the lighting draw reads, lights what has been drawn, and attaches it again.
-static void FlushDeferredLighting()
+// A material can require an early flush in the middle of opaque drawing. World
+// decals, in contrast, form a forward-only tail: nothing after them needs lighting.
+static void LightPending( IMatRenderContext *context, IMatRenderContextDX12 *native, bool forwardDecals )
 {
-	CMatRenderContextPtr context( materials );
-	IMatRenderContextDX12 *native = SceneDX12_Context( context );
 	auto pass = native->GetPassState();
 	const uint8 count = pass.gbufferTargetCount;
 	for ( int i = 1; i < count; ++i )
 		context->SetRenderTargetEx( i, nullptr );
 	pass.gbufferTargetCount = 0;
+	pass.deferredLighting = false;
 	native->SetPassState( pass );
 	ScreenSpaceDX12_DrawDeferredLighting( context );
 	for ( int i = 1; i < count; ++i )
 		context->SetRenderTargetEx( i, s_Slots[i] );
+	if ( forwardDecals )
+		pass.pass = RenderPassDX12::ForwardDecals;
+	pass.deferredLighting = !forwardDecals;
 	pass.gbufferTargetCount = count;
 	native->SetPassState( pass );
-	SceneDX12_SetGBufferStencil( native, true, true, true );
+	SceneDX12_SetGBufferStencil( native, true, true, !forwardDecals );
+}
+
+static void FlushDeferredLighting()
+{
+	CMatRenderContextPtr context( materials );
+	LightPending( context, SceneDX12_Context( context ), false );
+}
+
+void SceneDX12_BeginForwardDecals( IMatRenderContext *context, IMatRenderContextDX12 *native )
+{
+	LightPending( context, native, true );
 }
 
 bool SceneDX12_BeginGBuffer( IMatRenderContext *context, IMatRenderContextDX12 *native,
     bool ssr, bool deferred, bool clearAlbedo, bool viewModel )
 {
-	const auto &scene = native->GetSceneTargets();
-	ssr = ssr && scene.sampleCount == 1 && EnsureSSRTargets();
+	ssr = ssr && deferred && EnsureSSRTargets();
 	if ( !viewModel )
 		SceneDX12_ResetGBuffer();
-	if ( !s_Normal.IsValid() || !s_Specular.IsValid() || !s_Albedo.IsValid() || !s_Environment.IsValid() ||
-	    !s_ReflectionMask.IsValid() || !s_Receiver.IsValid() )
+	if ( !s_Normal.IsValid() || !s_Specular.IsValid() || !s_Albedo.IsValid() ||
+		( deferred && ( !s_Environment.IsValid() || !s_ReflectionMask.IsValid() || !s_Receiver.IsValid() ) ) )
 		return false;
 
-	// The slot order of PBR_PSOut (pbr_outputs.hlsli). Every PBR writer of the pass exports all of them, so stale
-	// lighting inputs never survive under a fresh validity bit.
+	// Forward-only views attach just the three guides. The depth writer owns the validity stencil.
 	ITexture **slots = s_Slots;
 	memset( s_Slots, 0, sizeof( s_Slots ) );
 	s_Guides.normal = slots[1] = s_Normal;
 	s_Guides.specular = slots[2] = s_Specular;
-	s_Guides.environment = slots[3] = s_Environment;
-	s_Guides.reflectionMask = slots[4] = s_ReflectionMask;
-	// Published only while the pass is deferred: it is what the deferred lighting draw keys on.
-	slots[5] = s_Receiver;
 	if ( deferred )
-		s_Guides.receiver = s_Receiver;
-	if ( ssr )
-		s_Guides.directSpecular = s_DirectSpecular;
+	{
+		s_Guides.environment = slots[3] = s_Environment;
+		s_Guides.reflectionMask = slots[4] = s_ReflectionMask;
+		s_Guides.receiver = slots[5] = s_Receiver;
+		if ( ssr )
+			s_Guides.directSpecular = s_DirectSpecular;
+	}
 	s_Guides.albedo = slots[7] = s_Albedo;
 
-	// The validity bit of a pixel nothing draws this frame (sky, the viewmodel's prepass depth) is last frame's: an
-	// empty receiver word keeps the deferred pass off it. The deferred pass adds its SSR handover into a cleared target.
-	ITexture *clear[4];
+	// The pending stencil guards lighting; SSR checks the reflection word after the stencil is consumed.
+	// Neither pass needs the vertex normal and sun payload cleared.
+	ITexture *clear[2];
 	int clearCount = 0;
-	if ( deferred )
-		clear[clearCount++] = s_Receiver;
 	if ( ssr )
-		clear[clearCount++] = s_DirectSpecular;
+		clear[clearCount++] = s_ReflectionMask;
 	if ( clearAlbedo )
 		clear[clearCount++] = s_Albedo;
 	if ( clearCount )
@@ -274,6 +282,8 @@ void SceneDX12_EndGBuffer( IMatRenderContext *context, IMatRenderContextDX12 *na
 	for ( int i = 1; i < pass.gbufferTargetCount; ++i )
 		context->SetRenderTargetEx( i, nullptr );
 	pass.gbufferTargetCount = 0;
+	if ( pass.pass == RenderPassDX12::ForwardDecals )
+		pass.pass = RenderPassDX12::Color;
 	pass.deferredLighting = false;
 	native->SetPassState( pass );
 	SceneDX12_SetGBufferStencil( native, false, false );

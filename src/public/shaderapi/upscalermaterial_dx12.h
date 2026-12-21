@@ -19,7 +19,7 @@ constexpr Layout kLayouts[Count] = {
 	{ "upscale_smaa_edges_cs51", 1, 1, 1 },
 	{ "upscale_smaa_weights_cs51", 3, 1, 3 },
 	{ "upscale_smaa_neighborhood_cs51", 2, 1, 1 },
-	{ "upscale_smaa_temporal_cs51", 3, 2, 3 },
+	{ "upscale_smaa_temporal_cs51", 3, 1, 3 },
 	{ "upscale_depth_cs51", 1, 1, 2 },
 	{ "upscale_motion_cs51", 1, 1, 2 },
 	{ "upscale_nr_encode_cs51", 1, 1, 1 },

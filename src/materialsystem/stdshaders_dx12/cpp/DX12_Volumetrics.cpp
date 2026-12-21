@@ -45,11 +45,12 @@ BEGIN_VS_SHADER( DX12_Volumetrics, "DX12 volumetric lighting" )
 			pShaderShadow->EnableDepthTest( false );
 			pShaderShadow->EnableDepthWrites( false );
 			pShaderShadow->EnableCulling( false );
+			// Scatter alpha carries the motion tap; history alpha carries its depth rejection guide.
+			pShaderShadow->EnableAlphaWrites( pass != Upsample );
 			if ( pass == Upsample )
 			{
 				pShaderShadow->EnableBlending( true );
 				pShaderShadow->BlendFunc( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
-				pShaderShadow->EnableAlphaWrites( false );
 			}
 			if ( pass == Temporal )
 				pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
@@ -77,8 +78,9 @@ BEGIN_VS_SHADER( DX12_Volumetrics, "DX12 volumetric lighting" )
 			static auto *const api = GetShaderDynamicDX12( pShaderAPI );
 			const int msaa = params[FORWARD]->GetVecValue()[3] > 1.0f;
 			const int quarter = params[QUARTER]->GetIntValue();
-			api->BindPixelTexture( 4 + msaa, 0, params[SCENEDEPTH]->GetTextureValue(),
-				{ 0, 1, DXGI_FORMAT_R24_UNORM_X8_TYPELESS } );
+			if ( pass != Temporal )
+				api->BindPixelTexture( 4 + msaa, 0, params[SCENEDEPTH]->GetTextureValue(),
+					{ 0, 1, DXGI_FORMAT_R24_UNORM_X8_TYPELESS } );
 			DX12SetPixelShaderConstant( 0, params[CLIPTOWORLD]->GetMatrixValue().Base(), 4 );
 			DX12SetPixelShaderConstant( 8, params[VIEWPORT]->GetVecValue() );
 			DX12SetPixelShaderConstant( 9, params[EYE]->GetVecValue() );

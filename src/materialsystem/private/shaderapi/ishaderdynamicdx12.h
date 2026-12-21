@@ -5,7 +5,19 @@
 #include "shaderapi/shaderpass_dx12.h"
 #include "tier1/interface.h"
 
-#define SHADERDYNAMICDX12_INTERFACE_VERSION "ShaderDynamicDX12_005"
+#define SHADERDYNAMICDX12_INTERFACE_VERSION "ShaderDynamicDX12_006"
+
+enum class PbrDrawDX12 : uint8
+{
+	Forward,
+	Receiver,
+	DecalFallback,
+	Pigment,
+	PigmentNormal,
+	PigmentSurface,
+	PigmentNormalSurface,
+	Roughness,
+};
 
 class IShaderDynamicDX12
 {
@@ -31,6 +43,8 @@ public:
 	// 2019's MeshInstanceData_t::m_DiffuseModulation of the draw in progress (meshdx8.cpp:2403-2412); identity
 	// outside IMesh::DrawModulated. Shaders multiply it into their modulation register.
 	virtual void GetDiffuseModulation( Vector4D &modulation ) const = 0;
+	// Scoped to the actual Draw() call. The same material can draw both sides of the pending stencil.
+	virtual void SetPbrDraw( PbrDrawDX12 draw ) = 0;
 };
 
 inline IShaderDynamicDX12 *GetShaderDynamicDX12( IShaderDynamicAPI *pShaderAPI )

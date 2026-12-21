@@ -6,7 +6,6 @@ Texture2D<float4> Input0 : register(t0);
 Texture2D<float4> Input1 : register(t1);
 Texture2D<float4> Input2 : register(t2);
 RWTexture2D<float4> Output : register(u0);
-RWTexture2D<float4> HistoryOutput : register(u1);
 
 groupshared float4 SpatialTile[100];
 // Filmic T2x resolve: the output is the equal average of this frame's SMAA 1x result and the previous phase
@@ -47,7 +46,5 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID,
         }
         result = 0.5 * (current.rgb + clamp(previous, low, high));
     }
-    // T2x history is the raw previous phase, never a recursive moving average.
-    HistoryOutput[id.xy] = current;
     Output[id.xy] = float4(max(result, 0), 1);
 }

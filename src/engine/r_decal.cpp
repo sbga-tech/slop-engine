@@ -2127,7 +2127,8 @@ void DrawDecalsOnSingleSurface( IMatRenderContext *pRenderContext, SurfaceHandle
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-void R_DrawDecalsAllImmediate( IMatRenderContext *pRenderContext, int iGroup, int iTreeType, const Vector &vModelOrg, int nCheckCount, float flFade )
+void R_DrawDecalsAllImmediate( IMatRenderContext *pRenderContext, int iGroup, int iTreeType, const Vector &vModelOrg,
+	int nCheckCount, float flFade, WorldDecalLayer layer )
 {
 	SurfaceHandle_t lastSurf = NULL;
 	decalcontext_t context(pRenderContext, vModelOrg);
@@ -2142,6 +2143,9 @@ void R_DrawDecalsAllImmediate( IMatRenderContext *pRenderContext, int iGroup, in
 				continue;
 			
 			intp iHead = g_aDecalSortTrees[iSortTree].m_aDecalSortBuckets[iGroup][iTreeType].Element( iBucket ).m_iHead;
+			if ( !g_aDecalSortPool.IsValidIndex( iHead ) ||
+				!DrawWorldDecalLayer( layer, g_aDecalSortPool.Element( iHead )->material, bWireframe ) )
+				continue;
 			
 			int nCount;
 			intp iElement = iHead;
@@ -2278,7 +2282,8 @@ inline void R_DrawDecalMeshList( DecalMeshList_t &meshList )
 	}
 }
 
-void R_DrawDecalsAll( IMatRenderContext *pRenderContext, int iGroup, int iTreeType, const Vector &vModelOrg, int nCheckCount, float flFade )
+void R_DrawDecalsAll( IMatRenderContext *pRenderContext, int iGroup, int iTreeType, const Vector &vModelOrg,
+	int nCheckCount, float flFade, WorldDecalLayer layer )
 {
 	int nSortTreeCount = g_aDecalSortTrees.Count();
 	if ( !nSortTreeCount )
@@ -2324,7 +2329,7 @@ void R_DrawDecalsAll( IMatRenderContext *pRenderContext, int iGroup, int iTreeTy
 
 			decal_t *pDecalHead = g_aDecalSortPool.Element( iHead );
 			Assert( pDecalHead->material );
-			if ( !pDecalHead->material )
+			if ( !pDecalHead->material || !DrawWorldDecalLayer( layer, pDecalHead->material, bWireframe ) )
 				continue;
 
 			// Vertex format.
@@ -2332,7 +2337,7 @@ void R_DrawDecalsAll( IMatRenderContext *pRenderContext, int iGroup, int iTreeTy
 			if ( vertexFormat == 0 )
 				continue;
 
-			// New bucket = new batch.
+			const bool ordered = layer == WorldDecalLayer::Material && WorldDecalNeedsOrderedBlend( pDecalHead->material );
 			DecalBatchList_t *pBatch = NULL;
 			bool bBatchInit = true;
 			
@@ -2382,7 +2387,8 @@ void R_DrawDecalsAll( IMatRenderContext *pRenderContext, int iGroup, int iTreeTy
 				}		
 
 				// Overflow - new mesh, batch.
-				if ( ( ( nVertCount + nCount ) > nDecalSortMaxVerts ) || ( nIndexCount + ( nCount - 2 ) > nDecalSortMaxIndices )
+				if ( ( nVertCount + nCount > nDecalSortMaxVerts ) || ( nIndexCount + ( nCount - 2 ) > nDecalSortMaxIndices )
+					|| ( ordered && !bMeshInit && meshList.m_aBatches.Count() >= meshList.m_aBatches.NumAllocated() )
 					|| ( !bMeshInit && ( pDecal->flags & FDECAL_PLAYERSPRAY ) && ( uint16( reinterpret_cast< uintp >( pDecal->userdata ) ) != unPlayerDecalStickerKitID ) ) )
 				{
 					// Finish this batch.
@@ -2520,6 +2526,12 @@ void R_DrawDecalsAll( IMatRenderContext *pRenderContext, int iGroup, int iTreeTy
 				// Update counters.
 				nVertCount += nCount;
 				nIndexCount += ( nTriCount * 3 );
+				if ( ordered )
+				{
+					pBatch->m_nIndexCount = nIndexCount - pBatch->m_iStartIndex;
+					pBatch = NULL;
+					bBatchInit = true;
+				}
 			}
 			
 			if ( pBatch )
@@ -2544,7 +2556,7 @@ void R_DrawDecalsAll( IMatRenderContext *pRenderContext, int iGroup, int iTreeTy
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
-void DecalSurfaceDraw( IMatRenderContext *pRenderContext, int renderGroup, float flFade )
+void DecalSurfaceDraw( IMatRenderContext *pRenderContext, int renderGroup, float flFade, WorldDecalLayer layer )
 {
 	//	VPROF_BUDGET( "Decals", "Decals" );
 	VPROF( "DecalsDraw" );
@@ -2564,24 +2576,26 @@ void DecalSurfaceDraw( IMatRenderContext *pRenderContext, int renderGroup, float
 	if ( r_drawbatchdecals.GetBool() )
 	{
 		// Draw world decals.
-		R_DrawDecalsAll( pRenderContext, renderGroup, PERMANENT_LIGHTMAP, modelorg, nCheckCount, flFade );
+		R_DrawDecalsAll( pRenderContext, renderGroup, PERMANENT_LIGHTMAP, modelorg, nCheckCount, flFade, layer );
 
 		// Draw lightmapped non-world decals.
-		R_DrawDecalsAll( pRenderContext, renderGroup, LIGHTMAP, modelorg, nCheckCount, flFade );
+		R_DrawDecalsAll( pRenderContext, renderGroup, LIGHTMAP, modelorg, nCheckCount, flFade, layer );
 
 		// Draw non-lit(mod2x) decals.
-		R_DrawDecalsAll( pRenderContext, renderGroup, NONLIGHTMAP, modelorg, nCheckCount, flFade );
+		if ( layer != WorldDecalLayer::Material )
+			R_DrawDecalsAll( pRenderContext, renderGroup, NONLIGHTMAP, modelorg, nCheckCount, flFade, layer );
 	}
 	else
 	{
 		// Draw world decals.
-		R_DrawDecalsAllImmediate( pRenderContext, renderGroup, PERMANENT_LIGHTMAP, modelorg, nCheckCount, flFade );
+		R_DrawDecalsAllImmediate( pRenderContext, renderGroup, PERMANENT_LIGHTMAP, modelorg, nCheckCount, flFade, layer );
 
 		// Draw lightmapped non-world decals.
-		R_DrawDecalsAllImmediate( pRenderContext, renderGroup, LIGHTMAP, modelorg, nCheckCount, flFade );
+		R_DrawDecalsAllImmediate( pRenderContext, renderGroup, LIGHTMAP, modelorg, nCheckCount, flFade, layer );
 
 		// Draw non-lit(mod2x) decals.
-		R_DrawDecalsAllImmediate( pRenderContext, renderGroup, NONLIGHTMAP, modelorg, nCheckCount, flFade );
+		if ( layer != WorldDecalLayer::Material )
+			R_DrawDecalsAllImmediate( pRenderContext, renderGroup, NONLIGHTMAP, modelorg, nCheckCount, flFade, layer );
 	}
 }
 

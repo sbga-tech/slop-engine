@@ -1,14 +1,15 @@
 // Deferred PBR lighting pass: one fullscreen draw after the main opaque pass, stencil-tested to its pending G-buffer
 // pixels (bit 0x20), on the lighting root signature. Target 0 adds the fogged light to the scene colour and scales the
 // scene by its fog transmission (src alpha): dst.rgb = src.rgb + dst.rgb * T, dst alpha untouched (ZERO, ONE).
-// Target 1 (SSR brackets, cleared by the client) receives the direct specular, its light distance and the pixel's fog
-// transmission, packed into rgb because the blend keeps every target's alpha (pbr_ssr_handover.hlsli). The kernel is
-// pbr_deferred.hlsli; the light loop and the fog are pbr_light_loop.hlsli / pbr_fog.hlsli.
+// Target 1 (SSR only) receives direct specular, its light distance and fog transmission.
+// The debug variant writes light counts instead. Normal variants carry no counter calculations.
+// The kernel is pbr_deferred.hlsli; the light loop and fog are pbr_light_loop.hlsli / pbr_fog.hlsli.
 // SHADOWQUALITY 4 is the compact lighting variant (r_pbr_lean_lighting): one comparison per shadow lookup and Lambert
 // diffuse. PIXELFOGTYPE is the pass's pixel fog type (GetPixelFogCombo1); vertex fog is detected from the raster fog
 // state inside the kernel.
 // DYNAMIC: "PIXELFOGTYPE" "0..2"
 // DYNAMIC: "SHADOWQUALITY" "0..4"
+// DYNAMIC: "OUTPUT_MODE" "0..2"
 #define DX12_NATIVE_PS 1
 #if SHADOWQUALITY == 4
 #define PBR_LEAN 1
@@ -23,9 +24,12 @@
 struct DeferredOutput
 {
 	float4 light : SV_Target0;
+#if OUTPUT_MODE != 0
 	float4 handover : SV_Target1;
+#endif
 };
 
+[earlydepthstencil]
 DeferredOutput main( float4 svPos : SV_Position )
 {
 	const PBRDeferredResult result = PBR_DeferredLighting( int2( svPos.xy ), svPos.xy );
@@ -35,17 +39,18 @@ DeferredOutput main( float4 svPos : SV_Position )
 	// over the finished frame after every tonemapping and post pass, and the screenshot's own sRGB readback turns it
 	// back into the count itself (255 means 255 or more). Alpha 0 lets the one/src-alpha blend replace the scene
 	// instead of adding to it (dst * 0).
-	if ( cDeferredControl.x == 1.0 )
-	{
-		const float3 display = float3( result.candidates, result.shaded, result.shadowSamples ) * ( 1.0 / 255.0 );
-		const float3 low = display * ( 1.0 / 12.92 );
-		const float3 high = pow( ( display + 0.055 ) * ( 1.0 / 1.055 ), 2.4 );
-		const float4 counts = float4( lerp( low, high, step( 0.04045, display ) ), 0.0 );
-		o.light = counts;
-		o.handover = counts;
-		return o;
-	}
+#if OUTPUT_MODE == 2
+	const float3 display = float3( result.candidates, result.shaded, result.shadowSamples ) * ( 1.0 / 255.0 );
+	const float3 low = display * ( 1.0 / 12.92 );
+	const float3 high = pow( ( display + 0.055 ) * ( 1.0 / 1.055 ), 2.4 );
+	const float4 counts = float4( lerp( low, high, step( 0.04045, display ) ), 0.0 );
+	o.light = counts;
+	o.handover = counts;
+#else
 	o.light = float4( result.light, result.transmission );
-	o.handover = float4( PBR_PackSsrHandover( result.specular, result.specularDistance, result.transmission ), 0.0 );
+#if OUTPUT_MODE == 1
+	o.handover = PBR_PackSsrHandover( result.specular, result.specularDistance, result.ssrTransmission );
+#endif
+#endif
 	return o;
 }

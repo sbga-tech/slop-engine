@@ -497,11 +497,12 @@ class CBaseWorldView : public CRendering3dView
 protected:
 	CBaseWorldView(CViewRender *pMainView) : CRendering3dView( pMainView ), m_flWaterFogFar( 0.0f ) {}
 	CShadowMapReceiverScope m_ShadowReceiverScope;
+	view_id_t m_WorldViewID = VIEW_ILLEGAL;
 
 	virtual bool	AdjustView( float waterHeight );
 
-	void			DrawSetup( float waterHeight, int flags, float waterZAdjust, int iForceViewLeaf = -1 );
-	void			DrawExecute( float waterHeight, view_id_t viewID, float waterZAdjust, float flWaterFogEnd, bool bCheapWaterView = false );
+	void DrawSetup( float waterHeight, view_id_t viewID, int iForceViewLeaf = -1 );
+	void DrawExecute( float waterHeight, float waterZAdjust, float flWaterFogEnd, bool bCheapWaterView = false );
 
 	virtual void	PushView( float waterHeight );
 	virtual void	PopView();
@@ -699,9 +700,9 @@ public:
 
 			float waterZ = TransformZFromWorldToSkyboxSpace( *m_pSky3dParams, GetOuter()->m_fogInfo.m_flWaterHeight );
 
-			DrawSetup( waterZ, m_DrawFlags, 0.0f, -1 ); //GetOuter()->m_fogInfo.m_nVisibleFogVolumeLeaf );
+			DrawSetup( waterZ, VIEW_REFLECTION );
 
-			DrawExecute( waterZ, VIEW_REFLECTION, 0.0f, 0.0f );
+			DrawExecute( waterZ, 0.0f, 0.0f );
 
 			r_visocclusion.SetValue( bVisOcclusion );
 
@@ -801,6 +802,9 @@ public:
 
 	void			Setup( const CViewSetup &view, int nClearFlags, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t& info, ViewCustomVisibility_t *pCustomVisibility = NULL );
 	void			Draw();
+
+protected:
+	void DrawSimpleWorld( view_id_t viewID );
 
 private: 
 	VisibleFogVolumeInfo_t m_fogInfo;
@@ -7239,8 +7243,11 @@ void CBaseWorldView::PopView()
 //-----------------------------------------------------------------------------
 // Draws the world + entities
 //-----------------------------------------------------------------------------
-void CBaseWorldView::DrawSetup( float waterHeight, int nSetupFlags, float waterZAdjust, int iForceViewLeaf )
+void CBaseWorldView::DrawSetup( float waterHeight, view_id_t viewID, int iForceViewLeaf )
 {
+	// The containing view is still current during setup. In particular, underwater refraction
+	// uses the backbuffer, so it has no DF_RENDER_REFRACTION target flag to identify it.
+	m_WorldViewID = viewID;
 	int savedViewID = g_CurrentViewID;
 	g_CurrentViewID = VIEW_ILLEGAL;
 
@@ -7254,19 +7261,19 @@ void CBaseWorldView::DrawSetup( float waterHeight, int nSetupFlags, float waterZ
 
 	// Build caster worlds before Shader_WorldBegin creates this receiver's decal/overlay lists. Keep the packet
 	// alive through DrawExecute; water, monitor and intro views have independent instances/scopes.
-	m_ShadowReceiverScope.Begin( *this, ShadowMapViewKind( (view_id_t)savedViewID, nSetupFlags ) );
+	m_ShadowReceiverScope.Begin( *this, ShadowMapViewKind( viewID, m_DrawFlags | m_pMainView->GetBaseDrawFlags() ) );
 
 	render->BeginUpdateLightmaps();
 
-	bool bDrawEntities = ( nSetupFlags & DF_DRAW_ENTITITES ) != 0;
-	bool bDrawReflection = ( nSetupFlags & DF_RENDER_REFLECTION ) != 0;
+	bool bDrawEntities = ( m_DrawFlags & DF_DRAW_ENTITITES ) != 0;
+	bool bDrawReflection = ( m_DrawFlags & DF_RENDER_REFLECTION ) != 0;
 	BuildWorldRenderLists( bDrawEntities, iForceViewLeaf, true, false, bDrawReflection ? &waterHeight : NULL );
 
 	PruneWorldListInfo();
 
 	if ( bDrawEntities )
 	{
-		BuildRenderableRenderLists( savedViewID );
+		BuildRenderableRenderLists( viewID );
 	}
 
 	render->EndUpdateLightmaps();
@@ -7403,10 +7410,10 @@ void CBaseWorldView::DrawDeferredSkybox( view_id_t viewID )
 	EnableWorldFog();
 }
 
-void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float waterZAdjust, float flWaterFogEnd, bool bCheapWaterView )
+void CBaseWorldView::DrawExecute( float waterHeight, float waterZAdjust, float flWaterFogEnd, bool bCheapWaterView )
 {
-	// Publish the classification before shadow preparation and restore the containing view on exit.
-	const int drawFlags = m_DrawFlags | m_pMainView->GetBaseDrawFlags();
+	const view_id_t viewID = m_WorldViewID;
+	// Match the receiver selected during setup without redirecting a backbuffer copy to a water target.
 	CMatRenderContextPtr pRenderContext( materials );
 	IMatRenderContextDX12 *nativeView = SceneDX12_Context( pRenderContext );
 	RenderPassStateDX12 savedPass = {};
@@ -7414,8 +7421,9 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 	{
 		savedPass = nativeView->GetPassState();
 		RenderPassStateDX12 pass = savedPass;
-		pass.view = ( drawFlags & DF_RENDER_REFLECTION ) ? RenderViewDX12::Reflection :
-			( drawFlags & DF_RENDER_REFRACTION ) ? RenderViewDX12::Refraction : RenderViewDX12::Main;
+		const auto kind = ShadowMapViewKind( viewID, m_DrawFlags | m_pMainView->GetBaseDrawFlags() );
+		pass.view = kind == SHADOWMAP_VIEW_REFLECTION ? RenderViewDX12::Reflection :
+			kind == SHADOWMAP_VIEW_REFRACTION ? RenderViewDX12::Refraction : RenderViewDX12::Main;
 		nativeView->SetPassState( pass );
 	}
 	pRenderContext.SafeRelease();
@@ -7479,7 +7487,12 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 		// Use the normal world/model submission, never the flashlight shadow list or shadow-LOD studio path.
 		// The backend changes only pixel coverage/color writes, so vertex transforms, skinning, flex and LOD match.
 		bool bDepthPrepass = false;
-		if ( bMainSceneView && nativeView && SceneDX12_DepthPrepassEnabled() )
+		// Underwater refraction shades the clipped above-water world forward at full resolution.
+		// It clears its own depth on the backbuffer; glass and waterline intersection views do not.
+		const bool bRefractPrepass = viewID == VIEW_REFRACTION && bDrawEntities && ( m_DrawFlags & DF_CLIP_BELOW ) &&
+			!( m_DrawFlags & ( DF_RENDER_REFLECTION | DF_RENDER_REFRACTION ) ) && !m_bDrawWorldNormal &&
+			!building_cubemaps.GetBool() && !g_pIntroData && nativeView && nativeView->GetSceneTargets().sampleCount == 1;
+		if ( ( bMainSceneView || bRefractPrepass ) && nativeView && SceneDX12_DepthPrepassEnabled() )
 		{
 			CMatRenderContextPtr pDepthContext( materials );
 			if ( pDepthContext->GetRenderTarget() == nullptr )
@@ -7490,7 +7503,8 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 				depth.pass = RenderPassDX12::DepthOnly;
 				nativeView->SetPassState( depth );
 				// Viewmodels first: neither the rest of this prepass nor the scene then shades under them.
-				m_pMainView->DrawViewModelDepthPrepass();
+				if ( bMainSceneView )
+					m_pMainView->DrawViewModelDepthPrepass();
 				if ( r_drawopaqueworld.GetBool() )
 				{
 					const unsigned long flags = BuildEngineDrawWorldListFlags( m_DrawFlags | DF_SKIP_WORLD_DECALS_AND_OVERLAYS ) &
@@ -7541,7 +7555,10 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 
 		Begin360ZPass();
 		m_DrawFlags |= DF_SKIP_WORLD_DECALS_AND_OVERLAYS;
-		DrawWorld( waterZAdjust );
+		{
+			PIXEVENT( pEffectContext, "Opaque world surfaces" );
+			DrawWorld( waterZAdjust );
+		}
 		m_DrawFlags &= ~DF_SKIP_WORLD_DECALS_AND_OVERLAYS;
 
 		bool bUnderWaterView = ( ( m_DrawFlags & DF_CLIP_Z ) && !( m_DrawFlags & DF_CLIP_BELOW ) );
@@ -7562,6 +7579,22 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 		}
 		End360ZPass();		// DrawOpaqueRenderables currently already calls End360ZPass. No harm in calling it again to make sure we're always ending it
 
+		if ( bGBuffer && bDeferred )
+		{
+			const auto opaque = pNativeScene->GetPassState();
+			auto decals = opaque;
+			decals.pass = RenderPassDX12::MaterialDecals;
+			pNativeScene->SetPassState( decals );
+			{
+				PIXEVENT( pEffectContext, "Material decals" );
+				m_DrawFlags |= DF_SKIP_WORLD;
+				DrawWorld( waterZAdjust );
+				m_DrawFlags &= ~DF_SKIP_WORLD;
+			}
+			pNativeScene->SetPassState( opaque );
+			SceneDX12_BeginForwardDecals( pEffectContext, pNativeScene );
+		}
+
 		// Only draw decals on opaque surfaces after now. Benefit is two-fold: Early Z benefits on PC, and
 		// we're pulling out stuff that uses the dynamic VB from the 360 Z pass
 		// (which can lead to rendering corruption if we overflow the dyn. VB ring buffer).
@@ -7573,9 +7606,6 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 			SceneDX12_EndGBuffer( pEffectContext, pNativeScene );
 		if ( bDepthPrepass )
 			nativeView->OverrideDepthFunc( false );
-		// Before anything reads the lit opaque scene: the water's refraction copy, SSR, the motion and post passes.
-		if ( bGBuffer && bDeferred )
-			ScreenSpaceDX12_DrawDeferredLighting( pEffectContext );
 		if ( bMotionVectors )
 			DrawMotionVectors( motionEntries );
 		DetailObjectSystem()->EndGpuView( previousCards );
@@ -7763,6 +7793,11 @@ void CSimpleWorldView::Setup( const CViewSetup &view, int nClearFlags, bool bDra
 //-----------------------------------------------------------------------------
 void CSimpleWorldView::Draw()
 {
+	DrawSimpleWorld( CurrentViewID() );
+}
+
+void CSimpleWorldView::DrawSimpleWorld( view_id_t viewID )
+{
 	VPROF( "CViewRender::ViewDrawScene_NoWater" );
 
 	CMatRenderContextPtr pRenderContext( materials );
@@ -7777,7 +7812,7 @@ void CSimpleWorldView::Draw()
 
 	pRenderContext.SafeRelease();
 
-	DrawSetup( 0, m_DrawFlags, 0 );
+	DrawSetup( 0, viewID );
 
 	if ( !m_fogInfo.m_bEyeInFogVolume )
 	{
@@ -7798,7 +7833,7 @@ void CSimpleWorldView::Draw()
 
 	pRenderContext.SafeRelease();
 
-	DrawExecute( 0, CurrentViewID(), 0, 0.0f, !m_fogInfo.m_bEyeInFogVolume );
+	DrawExecute( 0, 0, 0.0f, !m_fogInfo.m_bEyeInFogVolume );
 
 	pRenderContext.GetFrom( materials );
 	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
@@ -7861,8 +7896,8 @@ void CBaseWaterView::CSoftwareIntersectionView::Setup( bool bAboveWater )
 //-----------------------------------------------------------------------------
 void CBaseWaterView::CSoftwareIntersectionView::Draw()
 {
-	DrawSetup( GetOuter()->m_waterHeight, m_DrawFlags, GetOuter()->m_waterZAdjust );
-	DrawExecute( GetOuter()->m_waterHeight, CurrentViewID(), GetOuter()->m_waterZAdjust, GetOuter()->m_flWaterFogFar );
+	DrawSetup( GetOuter()->m_waterHeight, VIEW_REFRACTION );
+	DrawExecute( GetOuter()->m_waterHeight, GetOuter()->m_waterZAdjust, GetOuter()->m_flWaterFogFar );
 }
 
 //-----------------------------------------------------------------------------
@@ -7943,9 +7978,9 @@ void CAboveWaterView::Draw()
 	m_DrawFlags |= DF_ABOVEWATER_RENDERING_HACK;
 
 	// render the world without the water surface.
-	DrawSetup( m_waterHeight, m_DrawFlags, m_waterZAdjust );
+	DrawSetup( m_waterHeight, CurrentViewID() );
 	EnableWorldFog( m_fogInfo.m_nVisibleFogVolume );
-	DrawExecute( m_waterHeight, CurrentViewID(), m_waterZAdjust, 0.0f );
+	DrawExecute( m_waterHeight, m_waterZAdjust, 0.0f );
 	
 	m_DrawFlags &= ~DF_ABOVEWATER_RENDERING_HACK;
 }
@@ -8000,10 +8035,10 @@ void CAboveWaterView::CReflectionView::Draw()
 	bool bVisOcclusion = r_visocclusion.GetBool();
 	r_visocclusion.SetValue( 0 );
 
-	DrawSetup( GetOuter()->m_fogInfo.m_flWaterHeight, m_DrawFlags, 0.0f, GetOuter()->m_fogInfo.m_nVisibleFogVolumeLeaf );
+	DrawSetup( GetOuter()->m_fogInfo.m_flWaterHeight, VIEW_REFLECTION, GetOuter()->m_fogInfo.m_nVisibleFogVolumeLeaf );
 
 	EnableWorldFog();
-	DrawExecute( GetOuter()->m_fogInfo.m_flWaterHeight, VIEW_REFLECTION, 0.0f, 0.0f );
+	DrawExecute( GetOuter()->m_fogInfo.m_flWaterHeight, 0.0f, 0.0f );
 
 	r_visocclusion.SetValue( bVisOcclusion );
 	
@@ -8035,11 +8070,11 @@ void CAboveWaterView::CIntersectionView::Setup()
 //-----------------------------------------------------------------------------
 void CAboveWaterView::CIntersectionView::Draw()
 {
-	DrawSetup( GetOuter()->m_fogInfo.m_flWaterHeight, m_DrawFlags, 0 );
+	DrawSetup( GetOuter()->m_fogInfo.m_flWaterHeight, VIEW_NONE );
 
 	SetFogVolumeState( GetOuter()->m_fogInfo, true );
 	SetClearColorToFogColor( );
-	DrawExecute( GetOuter()->m_fogInfo.m_flWaterHeight, VIEW_NONE, 0, 0.0f );
+	DrawExecute( GetOuter()->m_fogInfo.m_flWaterHeight, 0, 0.0f );
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
 }
@@ -8059,8 +8094,8 @@ void CAboveWaterView::CWaterSurfaceView::Setup()
 void CAboveWaterView::CWaterSurfaceView::Draw()
 {
 	shadowmgr->PushSinglePassFlashlightStateEnabled( true );
-	DrawSetup( GetOuter()->m_fogInfo.m_flWaterHeight, m_DrawFlags, 0 );
-	DrawExecute( GetOuter()->m_fogInfo.m_flWaterHeight, VIEW_NONE, 0, 0.0f );
+	DrawSetup( GetOuter()->m_fogInfo.m_flWaterHeight, VIEW_NONE );
+	DrawExecute( GetOuter()->m_fogInfo.m_flWaterHeight, 0, 0.0f );
 	shadowmgr->PopSinglePassFlashlightStateEnabled();
 }
 
@@ -8137,7 +8172,7 @@ void CAboveWaterView::CTranslucentEntitiesAboveWaterView::DrawExecute( float wat
 //-----------------------------------------------------------------------------
 void CAboveWaterView::CTranslucentEntitiesAboveWaterView::Draw()
 {
-	DrawSetup( GetOuter()->m_fogInfo.m_flWaterHeight, m_DrawFlags, 0 );
+	DrawSetup( GetOuter()->m_fogInfo.m_flWaterHeight, VIEW_MAIN );
 	DrawExecute( GetOuter()->m_fogInfo.m_flWaterHeight, VIEW_MAIN, 0, 0.0f );
 }
 
@@ -8217,9 +8252,9 @@ void CUnderWaterView::Draw()
 		pRenderContext->ClearColor4ub( ucFogColor[0], ucFogColor[1], ucFogColor[2], 255 );
 	}
 
-	DrawSetup( m_waterHeight, m_DrawFlags, m_waterZAdjust );
+	DrawSetup( m_waterHeight, CurrentViewID() );
 	SetFogVolumeState( m_fogInfo, false );
-	DrawExecute( m_waterHeight, CurrentViewID(), m_waterZAdjust, m_waterInfo.m_flWaterFogFar );
+	DrawExecute( m_waterHeight, m_waterZAdjust, m_waterInfo.m_flWaterFogFar );
 	m_ClearFlags = 0;
 
 	if( m_waterZAdjust != 0.0f && m_bSoftwareUserClipPlane && m_waterInfo.m_bRefract )
@@ -8267,10 +8302,10 @@ void CUnderWaterView::CRefractionView::Draw()
 	pRenderContext->GetFogColor( ucFogColor );
 	pRenderContext->ClearColor4ub( ucFogColor[0], ucFogColor[1], ucFogColor[2], 255 );
 
-	DrawSetup( GetOuter()->m_waterHeight, m_DrawFlags, GetOuter()->m_waterZAdjust );
+	DrawSetup( GetOuter()->m_waterHeight, VIEW_REFRACTION );
 
 	EnableWorldFog();
-	DrawExecute( GetOuter()->m_waterHeight, VIEW_REFRACTION, GetOuter()->m_waterZAdjust, GetOuter()->m_flWaterFogFar );
+	DrawExecute( GetOuter()->m_waterHeight, GetOuter()->m_waterZAdjust, GetOuter()->m_flWaterFogFar );
 
 	Rect_t viewportRect;
 	pRenderContext->GetViewport( viewportRect.x, viewportRect.y, viewportRect.width, viewportRect.height );
@@ -8368,7 +8403,7 @@ void CReflectiveGlassView::Draw()
 	bool bVisOcclusion = r_visocclusion.GetBool();
 	r_visocclusion.SetValue( 0 );
 				   
-	BaseClass::Draw();
+	DrawSimpleWorld( VIEW_REFLECTION );
 
 	r_visocclusion.SetValue( bVisOcclusion );
 
@@ -8433,7 +8468,7 @@ void CRefractiveGlassView::Draw()
 	CMatRenderContextPtr pRenderContext( materials );
 	PIXEVENT( pRenderContext, "CRefractiveGlassView::Draw" );
 
-	BaseClass::Draw();
+	DrawSimpleWorld( VIEW_REFRACTION );
 
 	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
 	pRenderContext->Flush();

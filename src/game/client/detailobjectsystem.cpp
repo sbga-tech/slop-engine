@@ -2447,7 +2447,14 @@ uint32 CDetailObjectSystem::AddGpuCasterVolume( const ShadowCasterVolume_t &volu
 {
 	if ( !m_nGpuDensity || !r_DrawDetailProps.GetBool() || !GetClientMode()->ShouldDrawDetailObjects() )
 		return 0;
-	Assert( m_nGpuCasters < ARRAYSIZE( m_GpuCasters ) );
+	// The corresponding indirect draw records end at kFirstAuxView. An extra receiver must
+	// never index past the caster list or overwrite a reflection/refraction draw record.
+	static_assert( 1 + ARRAYSIZE( m_GpuCasters ) == kFirstAuxView );
+	if ( m_nGpuCasters >= ARRAYSIZE( m_GpuCasters ) )
+	{
+		AssertMsg( false, "Too many grass shadow volumes in one frame" );
+		return 0;
+	}
 	const Vector reach( kGpuCasterReach, kGpuCasterReach, kGpuCasterReach );
 	Vector mins, maxs;
 	VectorMax( volume.m_vecMins, eye - reach, mins );

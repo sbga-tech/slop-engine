@@ -438,7 +438,7 @@ void ScreenSpaceDX12_DrawDeferredLighting( IMatRenderContext *context )
 		    double( relativeToClip[row][2] ) * eye.z + relativeToClip[row][3] );
 	if ( !MatrixInverseGeneral( relativeToClip, clipToRelative ) )
 		return;
-	const float eyePosition[4] = { eye.x, eye.y, eye.z, 0.f };
+	const float eyePosition[4] = { eye.x, eye.y, eye.z, SSRDX12_Adaptive() ? 1.f : 0.f };
 	pass.Tex( DeferredNormals, gBuffer.normal );
 	pass.Tex( DeferredSpecular, gBuffer.specular );
 	pass.Tex( DeferredAlbedo, gBuffer.albedo );
@@ -465,7 +465,7 @@ void ScreenSpaceDX12_DrawDeferredLighting( IMatRenderContext *context )
 		context->ClearBuffers( true, false, false );
 		context->PopRenderTargetAndViewport();
 	}
-	// SSR's handover target was cleared with the G-buffer; the pass adds into it.
+	// The screen blend preserves scene alpha; target 1 is an independent replacement.
 	ITexture *target1 = countsTarget ? countsTarget : gBuffer.directSpecular;
 	if ( target1 )
 		context->SetRenderTargetEx( 1, target1 );
@@ -584,7 +584,6 @@ void ScreenSpaceDX12_DrawVolumetrics( IMatRenderContext *context )
 		static_cast<float>( settings.control[2] ), static_cast<float>( settings.control[3] ) };
 	for ( const auto &pass : s_VolumePass )
 	{
-		pass.Tex( VolumeSceneDepth, scene.depth );
 		pass.Mat( VolumeInverse, camera.clipToWorld );
 		pass.Vec( VolumeViewport, camera.viewport );
 		pass.Vec( VolumeEye, eye );
@@ -595,6 +594,8 @@ void ScreenSpaceDX12_DrawVolumetrics( IMatRenderContext *context )
 	auto &march = s_VolumePass[0];
 	auto &temporal = s_VolumePass[1];
 	auto &upsample = s_VolumePass[2];
+	march.Tex( VolumeSceneDepth, scene.depth );
+	upsample.Tex( VolumeSceneDepth, scene.depth );
 	march.Int( VolumeQuarter, quarter );
 	march.Vec( VolumeControl, control );
 	march.Vec( VolumeMedium, settings.medium );

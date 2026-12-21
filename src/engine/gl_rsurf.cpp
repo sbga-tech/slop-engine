@@ -46,6 +46,7 @@
 #include "materialsystem/materialsystem_config.h"
 #include "materialsystem/imaterialproxy.h"
 #include "materialsystem/imaterialvar.h"
+#include "../materialsystem/mod_impl/imatgpu_dx12.h"
 #include "coordsize.h"
 #include "mempool.h"
 #include "tier0/cache_hints.h"
@@ -1847,7 +1848,7 @@ void DrawDebugInformation( IMatRenderContext *pRenderContext, SurfaceHandle_t *p
 	}
 }
 
-static void AddProjectedTextureDecalsToList( CWorldRenderList *pRenderList, int nSortGroup )
+static void AddProjectedTextureDecalsToList( CWorldRenderList *pRenderList, int nSortGroup, WorldDecalLayer layer )
 {
 	const CMSurfaceSortList &sortList = pRenderList->m_SortList;
 	MSL_FOREACH_GROUP_BEGIN( sortList, nSortGroup, group )
@@ -1855,7 +1856,7 @@ static void AddProjectedTextureDecalsToList( CWorldRenderList *pRenderList, int 
 		MSL_FOREACH_SURFACE_IN_GROUP_BEGIN(sortList, group, surfID)
 		{
 			Assert( !SurfaceHasDispInfo( surfID ) );
-			if ( SHADOW_DECAL_HANDLE_INVALID != MSurf_ShadowDecals( surfID ) )
+			if ( layer != WorldDecalLayer::Material && SHADOW_DECAL_HANDLE_INVALID != MSurf_ShadowDecals( surfID ) )
 			{
 				// No shadows on water surfaces
 				if ((MSurf_Flags( surfID ) & SURFDRAW_NOSHADOWS) == 0)
@@ -1867,7 +1868,7 @@ static void AddProjectedTextureDecalsToList( CWorldRenderList *pRenderList, int 
 			// Add overlay fragments to list.
 			if ( OVERLAY_FRAGMENT_INVALID != MSurf_OverlayFragmentList( surfID ) )
 			{
-				OverlayMgr()->AddFragmentListToRenderList( nSortGroup, MSurf_OverlayFragmentList( surfID ), false );
+				OverlayMgr()->AddFragmentListToRenderList( nSortGroup, MSurf_OverlayFragmentList( surfID ), false, layer );
 			}
 		}
 		MSL_FOREACH_SURFACE_IN_GROUP_END();
@@ -3452,11 +3453,49 @@ static void Shader_WorldEnd( IMatRenderContext *pRenderContext, CWorldRenderList
 }
 
 
+static int WorldDecalFlags( IMaterial *material )
+{
+	// The render producer reads InitPBR's flags. FindVarFast resolves a subrect's parent.
+	static unsigned int flagsToken = 0;
+	IMaterialVar *flags = material ? material->FindVarFast( "$flags2", &flagsToken ) : nullptr;
+	return flags ? flags->GetIntValue() : 0;
+}
+
+bool WorldDecalNeedsOrderedBlend( IMaterial *material )
+{
+	// Both roughness blend operations must finish before the next overlapping polygon.
+	return ( WorldDecalFlags( material ) & MATERIAL_VAR2_USE_GBUFFER1 ) != 0;
+}
+
+bool DrawWorldDecalLayer( WorldDecalLayer layer, IMaterial *material, bool wireframe )
+{
+	if ( layer == WorldDecalLayer::All )
+		return true;
+	const bool pigment = !wireframe && ( WorldDecalFlags( material ) & MATERIAL_VAR2_USE_GBUFFER0 ) != 0;
+	return pigment == ( layer == WorldDecalLayer::Material );
+}
+
+static WorldDecalLayer CurrentWorldDecalLayer( IMatRenderContext *context )
+{
+	auto *system = static_cast<IMaterialSystemDX12 *>( materials->QueryInterface( MATERIALSYSTEM_DX12_INTERFACE_VERSION ) );
+	auto *native = system ? system->QueryRenderContext( context, MATRENDERCONTEXT_DX12_INTERFACE_VERSION ) : nullptr;
+	if ( native )
+	{
+		const auto pass = native->GetPassState().pass;
+		if ( pass == RenderPassDX12::MaterialDecals )
+			return WorldDecalLayer::Material;
+		if ( pass == RenderPassDX12::ForwardDecals )
+			return WorldDecalLayer::Forward;
+	}
+	return WorldDecalLayer::All;
+}
+
 //-----------------------------------------------------------------------------
 // Call this after lists of stuff to render are made; it renders opaque surfaces
 //-----------------------------------------------------------------------------
 static void Shader_DrawWorldDecalsAndOverlays( IMatRenderContext *pRenderContext, CWorldRenderList *pRenderList, unsigned long flags, float waterZAdjust )
 {
+	const WorldDecalLayer layer = CurrentWorldDecalLayer( pRenderContext );
 	// Gotta draw each sort group
 	// Draw the fog volume first, if there is one, because it turns out
 	// that we only draw fog volumes if we're in the fog volume, which
@@ -3467,6 +3506,20 @@ static void Shader_DrawWorldDecalsAndOverlays( IMatRenderContext *pRenderContext
 	{
 		if ( !( flags & ( 1 << i ) ) )
 			continue;
+		// Only the BSP surface lists are shared. Displacements, projected textures, RTT shadows and
+		// retiring dynamic decals remain single-submit operations in the ordinary tail.
+		if ( layer == WorldDecalLayer::Material )
+		{
+			const int group = s_DrawWorldListsToSortGroup[i];
+			if ( group != MAT_SORT_GROUP_WATERSURFACE )
+			{
+				AddProjectedTextureDecalsToList( pRenderList, group, layer );
+				OverlayMgr()->RenderOverlays( pRenderContext, group );
+				OverlayMgr()->ClearRenderLists( group );
+				DecalSurfaceDraw( pRenderContext, group, 1.0f, layer );
+			}
+			continue;
+		}
 
 		PIXEVENT( pRenderContext, s_pDecalSortGroupsString[ i ] );
 
@@ -3486,7 +3539,8 @@ static void Shader_DrawWorldDecalsAndOverlays( IMatRenderContext *pRenderContext
 		// Draws opaque displacement surfaces along with shadows, overlays, flashlights, etc.
 		Shader_DrawDispChainDecalsAndOverlays( pRenderContext, nSortGroup, pRenderList->m_DispSortList, flags );
 
-		AddProjectedTextureDecalsToList( pRenderList, nSortGroup );
+		const auto groupLayer = nSortGroup == MAT_SORT_GROUP_WATERSURFACE ? WorldDecalLayer::All : layer;
+		AddProjectedTextureDecalsToList( pRenderList, nSortGroup, groupLayer );
 
 		// Adds shadows to render lists
 		for ( int j = pRenderList->m_ShadowHandles[nSortGroup].Count()-1; j >= 0; --j )
@@ -3514,7 +3568,7 @@ static void Shader_DrawWorldDecalsAndOverlays( IMatRenderContext *pRenderContext
 		OverlayMgr()->ClearRenderLists( nSortGroup );
 
 		// Draws decals lying on opaque non-displacement surfaces
-		DecalSurfaceDraw( pRenderContext, nSortGroup );
+		DecalSurfaceDraw( pRenderContext, nSortGroup, 1.0f, groupLayer );
 
 		// Draw the flashlight lighting for the decals.
 		g_pShadowMgr->DrawFlashlightDecals( pRenderContext, nSortGroup, bFlashlightMask );

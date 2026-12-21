@@ -16,7 +16,8 @@ float4 main( float4 position : SV_Position ) : SV_Target0
 	uint width, height;
 	g_CurrentScatter.GetDimensions( width, height );
 	int2 pixel = int2( position.xy );
-	float3 current = g_CurrentScatter.Load( int3( pixel, 0 ) ).rgb;
+	float4 scatter = g_CurrentScatter.Load( int3( pixel, 0 ) );
+	float3 current = scatter.rgb;
 	float z = g_CurrentDepth.Load( int3( pixel, 0 ) );
 	if ( cVolumeOutputScale.y < 0.5 )
 		return float4( current, z );
@@ -35,17 +36,8 @@ float4 main( float4 position : SV_Position ) : SV_Target0
 
 	if ( cVolumeOutputScale.z > 0.5 )
 	{
-		float nearest = cScreenDepth.x;
-		int2 motionPixel = min( base + footprint / 2, end );
-		[loop] for ( int dy = 0; dy < footprint; ++dy )
-		{
-			[loop] for ( int dx = 0; dx < footprint; ++dx )
-			{
-				int2 tap = min( base + int2( dx, dy ), end );
-				float d = g_ScreenSceneDepth.Load( int3( tap, 0 ) );
-				if ( d < nearest ) { nearest = d; motionPixel = tap; }
-			}
-		}
+		int tap = int( scatter.a );
+		int2 motionPixel = min( base + int2( tap & 3, tap >> 2 ), end );
 		float2 motion = g_Motion.Load( int3( motionPixel, 0 ) ).xy;
 		previousUV = local - motion;
 	}

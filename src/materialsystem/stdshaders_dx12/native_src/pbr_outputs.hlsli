@@ -14,7 +14,11 @@ struct PBR_PSOut
 {
 	float4 color : SV_Target0;
 #if PBR_RTV_MASK & 0x02
+#if defined( PBR_MATERIAL_DECAL )
+	float4 normal : SV_Target1; // Alpha drives blending; the target itself stores only RG.
+#else
 	float2 normal : SV_Target1;
+#endif
 #endif
 #if PBR_RTV_MASK & 0x04
 	float4 spec : SV_Target2;
@@ -24,7 +28,7 @@ struct PBR_PSOut
 	float3 environment : SV_Target3;    // R11G11B10F: prefiltered cube radiance * ENV_MAP_SCALE, no response
 #endif
 #if PBR_RTV_MASK & 0x10
-	float4 reflectionMask : SV_Target4; // RGBA8: g_ReflectionTint * mask * ao * envFresnel / 4
+	float4 reflectionMask : SV_Target4; // Reflection, material flags and independently blended coverage
 #endif
 #if PBR_RTV_MASK & 0x20
 	float4 receiver : SV_Target5;

@@ -10,6 +10,7 @@
 #pragma once
 #endif
 
+#include "world_decal_layer.h"
 #include "decal_private.h"
 #include "decal_clip.h"
 #include "utllinkedlist.h"
@@ -155,7 +156,8 @@ struct DecalMeshList_t
 
 void DecalSurfacesInit( bool bBrushModel );
 void DecalSurfaceAdd( SurfaceHandle_t surfID, int renderGroup );
-void DecalSurfaceDraw( IMatRenderContext *pRenderContext, int renderGroup, float flFade = 1.0f );
+void DecalSurfaceDraw( IMatRenderContext *pRenderContext, int renderGroup, float flFade = 1.0f,
+	WorldDecalLayer layer = WorldDecalLayer::All );
 void DrawDecalsOnSingleSurface( IMatRenderContext *pRenderContext, SurfaceHandle_t surfID );
 
 void R_DecalReSortMaterials( void );

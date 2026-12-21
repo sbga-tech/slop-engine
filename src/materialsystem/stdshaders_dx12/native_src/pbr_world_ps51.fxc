@@ -52,8 +52,11 @@
 // STATIC: "DEFERRED" "0..1"
 // DYNAMIC: "PIXELFOGTYPE" "0..2"
 // DYNAMIC: "SHADOWQUALITY" "0..4"
-// The G-buffer writer samples no shadow map: it has the full (0) and the compact (4) variant only.
-// SKIP: $DEFERRED && $SHADOWQUALITY && ( $SHADOWQUALITY != 4 )
+// Deferred has no shadow budget. Use 1 and 2 for pigment coverage and premultiplied roughness.
+// SKIP: $DEFERRED && ( $SHADOWQUALITY == 3 || ( $LAYERED && ( $SHADOWQUALITY == 1 || $SHADOWQUALITY == 2 ) ) )
+#if defined( PBR_DEFERRED ) && ( SHADOWQUALITY == 1 || SHADOWQUALITY == 2 )
+#define PBR_MATERIAL_DECAL 1
+#endif
 #include "common_ps_fxc.h"
 #if defined( PBR_DEFERRED )
 // The writer knows no light: baked carriers, the environment and the sun's self shadow only.
@@ -330,7 +333,24 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	float3 vertexNormal = normalize( i.worldNormal );
 	float3 N = vertexNormal;
 	if ( hasBump )
+#if defined( PBR_MATERIAL_DECAL )
+	{
+		// Overlay meshes carry UVs and a normal but no tangents. The BSP tangent frame is not
+		// the projected decal frame either. Recover the signed axes from its actual UVs.
+		float3 dx = -ddx( i.toEye ), dy = -ddy( i.toEye );
+		float2 du = ddx( baseUV ), dv = ddy( baseUV );
+		float det = du.x * dv.y - du.y * dv.x;
+		float3 T = dx * dv.y - dy * du.y;
+		float3 B = dy * du.x - dx * dv.x;
+		if ( det != 0.0 && dot( T, T ) > 0.0 && dot( B, B ) > 0.0 )
+		{
+			float3 perturbation = tangentNormal.x * normalize( T ) + tangentNormal.y * normalize( B );
+			N = normalize( sign( det ) * perturbation + tangentNormal.z * vertexNormal );
+		}
+	}
+#else
 		N = normalize( tangentNormal.x * i.tangentS + tangentNormal.y * i.tangentT + tangentNormal.z * vertexNormal );
+#endif
 	float3 V = normalize( i.toEye );
 	// The NMS ray rises from the base surface plane; the bumped normal is what the trace integrates.
 	nmsInput.normal = vertexNormal;
@@ -414,6 +434,21 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	coverage.color.a = alpha;
 	return coverage;
 #else
+#if defined( PBR_MATERIAL_DECAL ) && ( PBR_RTV_MASK == 0xbf )
+	// Blend only authored attributes. The underlying surface still owns the lightmap visibility,
+	// geometric normal, diffuse share, environment and fog. No per-decal light or shadow loop.
+	PBR_PSOut decal = (PBR_PSOut)0;
+	float coverage = saturate( alpha );
+#if SHADOWQUALITY == 2
+	decal.spec.a = coverage * sBump.roughness;
+#else
+	decal.color = HighresLightmap_Finish( float4( s.diffuseColor * s.ao * lightmap * LINEAR_LIGHT_SCALE, coverage ) );
+	decal.normal = float4( PBR_PackNormal( sBump.N ), 0.0, coverage );
+	decal.spec = float4( sBump.F0, coverage );
+	decal.albedo = float4( baseColor, coverage );
+#endif
+	return decal;
+#endif
 #if !defined( PBR_DEFERRED )
 	[branch] if ( PBR_DEBUG_MODE == MATERIAL_DEBUG_UNLIT )
 		return PBR_Unlit( sBump, baseColor, alpha, P, i.toEye, i.worldPos_projPosZ.w, i.fog );
@@ -450,12 +485,12 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	[branch] if ( hasEnvmap || ssrOnly )
 	{
 		reflectionMask = PBR_ReflectionMask( sBump, ssrOnly ? float3( 1.0, 1.0, 1.0 ) : responseMask );
-		[branch] if ( hasEnvmap )
+		[branch] if ( hasEnvmap && any( reflectionMask > 0.0 ) )
 			environment = PBR_ReflectionRadiance( EnvmapTexture, EnvmapSampler, sBump, P );
 	}
 #else
 #if defined( PBR_FORWARD_SCREENSPACE )
-	float forwardConfidence = 0.0;
+	float forwardConfidence = -1.0;
 #endif
 #if PBR_WORLD_HIGHRES
 	float sunNms = PBR_SunNMSVisibility( BumpTexture, BumpSampler, nmsInput, s.N, i.worldNormal,
@@ -471,13 +506,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 		environmentResponse = PBR_EnvironmentResponse( sBump, responseMask );
 		environment = environmentRadiance * environmentResponse;
 #if defined( PBR_FORWARD_SCREENSPACE )
-		// Translucent receivers (windows) trace the opaque bracket's SSR scene themselves; only they see it bound.
-		[branch] if ( PBR_ForwardSSREnabled() && any( environmentResponse > 0.0 ) )
-		{
-			const float4 hit = PBR_ForwardSSR( P, sBump.N, V, sBump.roughness, i.svPos.xy );
-			result += hit.rgb * environmentResponse * ( hit.a / LINEAR_LIGHT_SCALE ) - hit.a * environment;
-			forwardConfidence = hit.a;
-		}
+		result += PBR_ForwardCorrection( sBump, P, i.svPos.xy, environmentResponse, environment, forwardConfidence );
 #endif
 	}
 	// The forward variant shares the deferred pass's ABI 7 loop: sun, runtime records, projected lights and environment.
@@ -500,8 +529,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 #endif
 	loop.reflectionMask = PBR_ReflectionMask( sBump, responseMask );
 	loopReceiver.flags = ( flatDiffuse ? PBR_RECEIVER_FLAT_DIFFUSE : 0u ) |
-		( g_Misc.z != 0.0 ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
-		( any( environmentRadiance * loop.reflectionMask > 0.0 ) ? PBR_RECEIVER_REFLECTIVE : 0u );
+		( g_Misc.z != 0.0 ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u );
 	loop.receiver = loopReceiver;
 	loop.receiverClass = PBR_RECEIVER_WORLD;
 	loop.environment = environmentRadiance;
@@ -543,8 +571,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	PBRReceiverAttributes attributes;
 	attributes.sunNms = sunNms;
 	attributes.flags = PBR_RECEIVER_DEFERRED | ( flatDiffuse ? PBR_RECEIVER_FLAT_DIFFUSE : 0u ) |
-		( g_Misc.z != 0.0 ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u ) |
-		( any( reflectionMask > 0.0 ) ? PBR_RECEIVER_REFLECTIVE : 0u );
+		( g_Misc.z != 0.0 ? PBR_RECEIVER_ENV_UNIT_RESPONSE : 0u );
 	attributes.back = 0.0;
 #if PBR_WORLD_HIGHRES
 	attributes.sunVisibility = hlr.valid != 0 ? receiver.bakedSunVisibility : 0.0;
@@ -561,7 +588,7 @@ PBR_PSOut main( DX12_PS_INPUT i )
 	float fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, cPixelFogParams, eyePosition, P, i.worldPos_projPosZ.w );
 	float4 color = DX12FinishPixel( FinalOutput( float4( result, alpha ), fogFactor, PIXELFOGTYPE, TONEMAP_SCALE_LINEAR ), i.fog );
 #if defined( PBR_FORWARD_SCREENSPACE )
-	color.rgb = PBR_ForwardSSRDebug( color.rgb, environmentResponse, forwardConfidence );
+	color.rgb = PBR_ForwardSSRDebug( color.rgb, forwardConfidence, sBump.roughness );
 #endif
 	if ( Contact_DebugEnabled() )
 		color = Contact_DebugColor( color.a );

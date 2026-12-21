@@ -26,8 +26,11 @@ TextureViewDX12 InputView( ssrdx12::Pass pass, int slot, const ssrdx12::Constant
 	view.mipCount = 1;
 	if ( pass == ssrdx12::ReduceColor )
 		view.firstMip = c.mip[0];
-	else if ( pass == ssrdx12::Trace && slot == 1 )
-		view.mipCount = c.control[2];
+	else if ( pass == ssrdx12::Trace && slot == 1 && c.control[2] > 1 )
+	{
+		view.firstMip = 1;
+		view.mipCount = c.control[2] - 1;
+	}
 	else if ( pass >= ssrdx12::Trace && slot == 4 )
 	{
 		view.format = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
@@ -54,7 +57,6 @@ BEGIN_VS_SHADER_FLAGS( DX12_SSRCompute, "Screen-space reflection compute pass", 
         SSR_INPUT( 0 )
         SSR_INPUT( 1 ) SSR_INPUT( 2 ) SSR_INPUT( 3 ) SSR_INPUT( 4 ) SSR_INPUT( 5 ) SSR_INPUT( 6 )
             SSR_INPUT( 7 ) SSR_INPUT( 8 ) SSR_INPUT( 9 ) SSR_INPUT( 10 ) SSR_INPUT( 11 ) SSR_INPUT( 12 )
-                SSR_INPUT( 13 )
 #undef SSR_INPUT
 #define SSR_OUTPUT( n ) SHADER_PARAM( OUTPUT##n, SHADER_PARAM_TYPE_TEXTURE, "", "Destination at u" #n )
                 SSR_OUTPUT( 0 ) SSR_OUTPUT( 1 ) SSR_OUTPUT( 2 )

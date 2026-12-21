@@ -170,7 +170,7 @@ struct MaterialPass
 
 enum Target
 {
-	Resolve, Edges, Weights, Spatial, History0, History1, DepthClone, VelocityClone,
+	Resolve, Edges, Weights, History0, History1, DepthClone, VelocityClone,
 	RrDiffuse, RrSpecular, RrNormal, RrHit, NrDepth, NrVelocity, NrDown, NrProxy, NrAnswer, NrDelta, NrCorrected, TargetCount
 };
 CTextureReference s_Targets[TargetCount], s_AreaLut, s_SearchLut;
@@ -200,7 +200,7 @@ void CreateTargets()
 	struct Desc { const char *name; ImageFormat format; RenderTargetSizeMode_t size; };
 	static constexpr Desc desc[TargetCount] = {
 		{ "_rt_Upscale", kHdr, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_SMAAEdges", IMAGE_FORMAT_RGBA8888, RT_SIZE_FULL_FRAME_BUFFER },
-		{ "_rt_SMAAWeights", IMAGE_FORMAT_RGBA8888, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_SMAASpatial", kHdr, RT_SIZE_FULL_FRAME_BUFFER },
+		{ "_rt_SMAAWeights", IMAGE_FORMAT_RGBA8888, RT_SIZE_FULL_FRAME_BUFFER },
 		{ "_rt_UpscaleHistory0", kHdr, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleHistory1", kHdr, RT_SIZE_FULL_FRAME_BUFFER },
 		{ "_rt_UpscaleDepth", IMAGE_FORMAT_R32F, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleRRVelocity", IMAGE_FORMAT_RG1616F, RT_SIZE_FULL_FRAME_BUFFER },
 		{ "_rt_UpscaleRRDiffuse", kHdr, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleRRSpecular", kHdr, RT_SIZE_FULL_FRAME_BUFFER }, { "_rt_UpscaleRRNormalRoughness", kHdr, RT_SIZE_FULL_FRAME_BUFFER },
@@ -343,11 +343,12 @@ bool RunNativeAA( IMatRenderContextDX12 &context, ITexture *color, ITexture *mot
 		{ float( frame.reset ), subsample, float( inverted ), float( frame.renderWidth ) },
 		{ float( frame.renderHeight ) }
 	};
+	// T2x keeps the raw spatial phase, not the temporal result. Write it once and read it in both frames.
 	ITexture *read = s_Targets[History0 + ( s_WriteHistory ^ 1u )], *write = s_Targets[History0 + s_WriteHistory];
 	return RunPass( context, Pass::SmaaEdges, w, h, { color }, { s_Targets[Edges] }, constants ) &&
 		RunPass( context, Pass::SmaaWeights, w, h, { s_Targets[Edges], s_AreaLut, s_SearchLut }, { s_Targets[Weights] }, constants ) &&
-		RunPass( context, Pass::SmaaNeighborhood, w, h, { color, s_Targets[Weights] }, { s_Targets[Spatial] }, constants ) &&
-		RunPass( context, Pass::SmaaTemporal, w, h, { s_Targets[Spatial], read, motion }, { output, write }, constants );
+		RunPass( context, Pass::SmaaNeighborhood, w, h, { color, s_Targets[Weights] }, { write }, constants ) &&
+		RunPass( context, Pass::SmaaTemporal, w, h, { write, read, motion }, { output }, constants );
 }
 
 bool RunAligned( IMatRenderContextDX12 &context, Pass::Pass pass, ITexture *source, ITexture *output,

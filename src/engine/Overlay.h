@@ -12,6 +12,7 @@
 #pragma once
 #endif
 
+#include "world_decal_layer.h"
 #include "materialsystem/imaterialsystemhlight_dx12.h"
 #include "tier1/utlvector.h"
 
@@ -52,7 +53,8 @@ public:
 	virtual void	ClearRenderLists() = 0;
 	// clears a particular sort group
 	virtual void	ClearRenderLists( int nSortGroup ) = 0;
-	virtual void	AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHandle_t iFragment, bool bDisp ) = 0;
+	virtual void AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHandle_t iFragment, bool bDisp,
+		WorldDecalLayer layer = WorldDecalLayer::All ) = 0;
 	virtual void	RenderOverlays( IMatRenderContext *pRenderContext, int nSortGroup ) = 0;
 
 	// Sets the client renderable for an overlay's material proxy to bind to

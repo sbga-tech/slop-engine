@@ -14,7 +14,7 @@ struct GBufferTargetsDX12
 	ITexture *normal, *specular, *albedo;
 	// Deferred lighting inputs: the environment radiance and reflection mask the writer sampled, and its receiver word.
 	ITexture *environment, *reflectionMask, *receiver;
-	// The SSR kernels reconstruct E and K from environment/reflectionMask/receiver (slots 3, 4 and 5).
+	// SSR reconstructs E and K from the environment and reflection word; it never reads the receiver texture.
 	// directSpecular: the deferred pass's handover of its direct specular, light distance and fog transmission
 	// (pbr_ssr_handover.hlsli), set only in frames that capture for SSR.
 	ITexture *directSpecular;
@@ -37,6 +37,8 @@ const GBufferTargetsDX12 &SceneDX12_GetGBufferTargets();
 // validity alpha outside the valid stencil (bounce, ray reconstruction).
 bool SceneDX12_BeginGBuffer( IMatRenderContext *context, IMatRenderContextDX12 *native,
     bool ssr, bool deferred, bool clearAlbedo, bool viewModel = false );
+// Consume the pending opaque pixels before world overlays, retaining the SSR visibility blend.
+void SceneDX12_BeginForwardDecals( IMatRenderContext *context, IMatRenderContextDX12 *native );
 void SceneDX12_EndGBuffer( IMatRenderContext *context, IMatRenderContextDX12 *native );
 // deferred: the forced stencil also carries the pending-light bit of a deferred pass.
 void SceneDX12_SetGBufferStencil( IMatRenderContextDX12 *native, bool enable, bool valid, bool deferred = false );

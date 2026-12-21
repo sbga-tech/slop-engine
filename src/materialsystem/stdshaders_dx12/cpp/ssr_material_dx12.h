@@ -22,21 +22,20 @@ struct PassDesc
 	int combo, inputs, outputs;
 };
 
-// Every receiver pass also binds the writer's reflection mask (input 12, t12) and receiver word (input 13, t13);
-// entries a pass does not declare stay null.
+// All receiver passes use the reflection word at t12; the sun/geometry payload stays in deferred lighting.
 constexpr PassDesc kPasses[] = {
     { "dx12/ssr_depth", "ssr_depth_cs51", 0, 1, 1 },
     { "dx12/ssr_reduce_color", "ssr_reduce_color_cs51", 0, 1, 1 },
-    { "dx12/ssr_trace", "ssr_trace_cs51", 0, 14, 2 },
-    { "dx12/ssr_trace_raw", "ssr_trace_cs51", 1, 14, 1 },
-    { "dx12/ssr_trace_sparse", "ssr_trace_cs51", 2, 14, 2 },
-    { "dx12/ssr_resolve", "ssr_resolve_cs51", 0, 14, 2 },
-    { "dx12/ssr_rr_expand", "ssr_rr_expand_cs51", 0, 14, 1 },
-    { "dx12/ssr_composite", "ssr_composite_cs51", 0, 14, 3 },
+    { "dx12/ssr_trace", "ssr_trace_cs51", 0, 13, 2 },
+    { "dx12/ssr_trace_raw", "ssr_trace_cs51", 1, 13, 1 },
+    { "dx12/ssr_trace_sparse", "ssr_trace_cs51", 2, 13, 2 },
+    { "dx12/ssr_resolve", "ssr_resolve_cs51", 0, 13, 2 },
+    { "dx12/ssr_rr_expand", "ssr_rr_expand_cs51", 0, 13, 1 },
+    { "dx12/ssr_composite", "ssr_composite_cs51", 0, 13, 3 },
 };
 static_assert( ARRAYSIZE( kPasses ) == PassCount, "SSR pass descriptors" );
 
-constexpr int kMaxInputs = 14, kMaxOutputs = 3;
+constexpr int kMaxInputs = 13, kMaxOutputs = 3;
 
 #define SSR_MATRIX_PARAMS( X ) \
 	X( WORLD_TO_CLIP, worldToClip ) \

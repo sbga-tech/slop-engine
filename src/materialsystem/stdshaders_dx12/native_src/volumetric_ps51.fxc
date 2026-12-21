@@ -175,6 +175,9 @@ PS_OUTPUT main( PS_INPUT i )
 	// Hardware depth is monotone in camera-forward distance. Include clear samples in the far
 	// half of the checkerboard so gaps in foliage retain rays through the whole light.
 	float zMin = cScreenDepth.x, zMax = 0.0;
+	// Store the nearest motion tap in scatter alpha. Two bits per axis are exact in FP16.
+	// Clear footprints keep the clamped center, and ties keep the first sample in raster order.
+	int motionTap = ( footprint / 2 ) * 5;
 	[unroll] for ( int dy = 0; dy < footprint; ++dy )
 	{
 		[unroll] for ( int dx = 0; dx < footprint; ++dx )
@@ -186,11 +189,13 @@ PS_OUTPUT main( PS_INPUT i )
 			[loop] for ( uint s = 0; s < uint( cScreenForwardThickness.w ); ++s )
 			{
 				float depth = g_ScreenSceneDepthMS.Load( pixel, int( s ) );
+				if ( depth < zMin ) motionTap = dy * 4 + dx;
 				zMin = min( zMin, depth );
 				zMax = max( zMax, depth );
 			}
 #else
 			float depth = g_ScreenSceneDepth.Load( int3( pixel, 0 ) );
+			if ( depth < zMin ) motionTap = dy * 4 + dx;
 			zMin = min( zMin, depth );
 			zMax = max( zMax, depth );
 #endif
@@ -198,6 +203,7 @@ PS_OUTPUT main( PS_INPUT i )
 	}
 	float z = Volume_ViewDepth( center, ( ( texel.x + texel.y ) & 1 ) ? zMax : zMin );
 	o.depth = z;
+	o.scatter.a = float( motionTap );
 	if ( cVolumeControl.z == 0 )
 		return o;
 
@@ -378,6 +384,6 @@ PS_OUTPUT main( PS_INPUT i )
 		}
 		delta += cSunRadiance.rgb * ( visibilitySum * phase * sunScatter * ds );
 	}
-	o.scatter = float4( delta * cVolumeOutputScale.x, 0.0 );
+	o.scatter.rgb = delta * cVolumeOutputScale.x;
 	return o;
 }

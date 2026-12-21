@@ -1408,6 +1408,8 @@ def convert(source, profile, logical, interp=None, centroid=(), engine_regs=None
         head = head.replace('#include "dx12_preamble.h"', '#define DX12_COMBO_FOLD 1\n#include "dx12_preamble.h"')
     if shadowmaps: head = '#define DX12_SHADOWMAPS 1\n' + head
     if highres: head = '#define DX12_HIGHRES_LIGHTMAPS 1\n#define DX12_SHADOWMAPS 1\n' + head
+    if highres and logical == 'l4d2_water_ps20b':
+        head = '#define DX12_WATER_SHADOW_GATHER 1\n' + head
     if logical in SKY_CLIP_CASTERS:
         head += ('#include "shadow_sky_clip.hlsli"\n// PBR_RTV_VARIANTS: depth\n'
                  '#ifndef PBR_RTV_MASK\n#define PBR_RTV_MASK 0x01\n#endif\n')

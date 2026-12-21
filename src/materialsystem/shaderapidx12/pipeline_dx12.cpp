@@ -1730,7 +1730,7 @@ void CPipelineCacheDX12::DescribePipeline( const PipelineKeyDX12 &key, const Gra
 		const bool nullRtv = key.colorFormats[i] == DXGI_FORMAT_UNKNOWN;
 		if ( nullRtv )
 			target.RenderTargetWriteMask = 0;
-		target.BlendEnable = key.blend != 0 && !gbufferTarget && !nullRtv;
+		target.BlendEnable = key.blend != 0 && !gbufferTarget && !nullRtv && !( i == 1 && key.replaceAuxiliary );
 		target.SrcBlend = BlendFactorDX12( key.blendSource );
 		target.DestBlend = BlendFactorDX12( key.blendDestination );
 		target.BlendOp = key.blendOperation < 5 ? blendOps[key.blendOperation] : D3D12_BLEND_OP_ADD;
@@ -1739,7 +1739,30 @@ void CPipelineCacheDX12::DescribePipeline( const PipelineKeyDX12 &key, const Gra
 		target.BlendOpAlpha = ( key.separateAlpha ? key.blendAlphaOperation : key.blendOperation ) < 5 ? blendOps[key.separateAlpha ? key.blendAlphaOperation : key.blendOperation] : D3D12_BLEND_OP_ADD;
 		// depthState is the material's depth-write intent, even when a prepass made the DSV read-only.
 		// Only the fraction of the receiver left in scene RGB survives in reflection-mask alpha.
-		if ( gbufferTarget && !key.depthState )
+		if ( key.decalPigment )
+		{
+			// Never alter the receiver word, reflection carrier, scene alpha or albedo's diffuse share.
+			constexpr UINT rgb = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+			target.RenderTargetWriteMask = 0;
+			if ( key.decalRoughness )
+			{
+				if ( i == 2 )
+					target.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALPHA;
+			}
+			else if ( i == 0 || i == 7 || ( i == 1 && key.decalNormal ) )
+				target.RenderTargetWriteMask = rgb;
+			else if ( i == 2 && key.decalSurface )
+				target.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+			target.BlendEnable = target.RenderTargetWriteMask != 0;
+			target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+			target.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+			// Slot 2.a is roughness, not opacity. Attenuate the old value with coverage, then add
+			// the premultiplied new roughness only for materials that actually author it.
+			target.SrcBlendAlpha = key.decalRoughness ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
+			target.DestBlendAlpha = key.decalRoughness ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA;
+			target.BlendOpAlpha = target.BlendOp = D3D12_BLEND_OP_ADD;
+		}
+		else if ( gbufferTarget && !key.depthState && !nullRtv )
 		{
 			target.RenderTargetWriteMask = i == 4 && key.colorWrites ? D3D12_COLOR_WRITE_ENABLE_ALPHA : 0;
 			target.BlendEnable = i == 4;

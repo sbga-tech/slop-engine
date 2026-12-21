@@ -21,7 +21,8 @@ float3 Water_SSRBlend( float3 fallback, float3 P, float3 N, float3 V, float3 fac
 	float4 hit;
 	float penetration;
 	// Use the same regular sample phase for neighbouring ripple rays, then refine the crossing.
-	[branch] if ( !SSR_TraceForward( start, R, float2( 0.0, 0.0 ), hit, penetration ) )
+	const uint steps = max( gForwardControl.x & 0xffu, 1u );
+	[branch] if ( !SSR_TraceForward( start, R, float2( 0.0, 0.0 ), hit, penetration, steps ) )
 		return fallback;
 	const float2 viewport = gForwardViewport.zw;
 	const float2 edge = min( hit.xy, viewport - hit.xy );

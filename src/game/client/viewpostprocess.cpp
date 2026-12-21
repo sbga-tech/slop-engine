@@ -186,6 +186,10 @@ public:
 	virtual bool Init() OVERRIDE
 	{
 		GetEnginePost();
+		m_Luminance.Init( "dev/lumcompare", TEXTURE_GROUP_OTHER );
+		m_Stencil.Init( "dev/no_pixel_write", TEXTURE_GROUP_OTHER );
+		for ( int i = 0; i < 3; ++i )
+			LuminanceVar( i );
 		return true;
 	}
 
@@ -210,6 +214,16 @@ public:
 			pBloomEnable->SetIntValue( enable && m_bEngineBloomAuthored );
 	}
 
+	// The histogram can execute on the replay thread, where loading a VMT or
+	// creating a material would mutate the producer's dictionary and variable bank.
+	IMaterial *LuminanceMaterial() { return m_Luminance; }
+	IMaterial *StencilMaterial() { return m_Stencil; }
+	IMaterialVar *LuminanceVar( int index )
+	{
+		static const char *const names[] = { "$C0_X", "$C0_Y", "$C0_Z" };
+		return m_Luminance->FindVarFast( names[index], &m_nLuminanceTokens[index] );
+	}
+
 	IMaterial *GetPrepare( int pass )
 	{
 		if ( !m_Prepare[pass].IsValid() )
@@ -228,13 +242,16 @@ public:
 	virtual void Shutdown() OVERRIDE
 	{
 		m_Engine.Shutdown();
+		m_Luminance.Shutdown();
+		m_Stencil.Shutdown();
 		for ( int i = 0; i < 5; ++i )
 			m_Prepare[i].Shutdown();
 		m_bGradeVarsValid = false;
 	}
 
 private:
-	CMaterialReference m_Engine;
+	CMaterialReference m_Engine, m_Luminance, m_Stencil;
+	unsigned int m_nLuminanceTokens[3]{};
 	CMaterialReference m_Prepare[5];
 	unsigned int m_nGradeVarTokens[GRADE_VAR_COUNT];
 	bool m_bEngineBloomAuthored;
@@ -302,17 +319,17 @@ void CHistogramBucket::IssueQuery( int nFrameNum )
 	float flTestRangeMax = ( m_flMaxLuminance == 1.0f ) ? 1e20f : m_flMaxLuminance; // Count all pixels >1.0 as 1.0
 
 	// Set stencil bits where the colors match
-	IMaterial *pLumCompareMaterial = materials->FindMaterial( "dev/lumcompare", TEXTURE_GROUP_OTHER, true );
+	IMaterial *pLumCompareMaterial = g_TerrorPostMaterials.LuminanceMaterial();
 
-	IMaterialVar *pMinVar = pLumCompareMaterial->FindVar( "$C0_X", NULL );
+	IMaterialVar *pMinVar = g_TerrorPostMaterials.LuminanceVar( 0 );
 	pMinVar->SetFloatValue( flTestRangeMin );
 
-	IMaterialVar *pMaxVar = pLumCompareMaterial->FindVar( "$C0_Y", NULL );
+	IMaterialVar *pMaxVar = g_TerrorPostMaterials.LuminanceVar( 1 );
 	pMaxVar->SetFloatValue( flTestRangeMax );
 
 	// The comparison shader scales the sampled colour by $C0_Z (L4D2's had no scale). The scene it samples is
 	// already exposed, so compare it unscaled.
-	IMaterialVar *pScaleVar = pLumCompareMaterial->FindVar( "$C0_Z", NULL );
+	IMaterialVar *pScaleVar = g_TerrorPostMaterials.LuminanceVar( 2 );
 	pScaleVar->SetFloatValue( 1.0f );
 
 	int nScreenMinX = FLerp( nViewportX, ( nViewportX + nViewportWidth - 1 ), 0, 1, m_flScreenMinX );
@@ -380,7 +397,7 @@ void CHistogramBucket::IssueQuery( int nFrameNum )
 		state.m_nReferenceValue = 1;
 		pRenderContext->SetStencilState( state );
 
-		IMaterial *pLumCompareStencilMaterial = materials->FindMaterial( "dev/no_pixel_write", TEXTURE_GROUP_OTHER, true);
+		IMaterial *pLumCompareStencilMaterial = g_TerrorPostMaterials.StencilMaterial();
 		pRenderContext->DrawScreenSpaceRectangle( pLumCompareStencilMaterial,
 												  nScreenMinX, nScreenMinY,
 												  1 + nScreenMaxX - nScreenMinX,
@@ -2116,6 +2133,9 @@ static bool Terror_GetCompactGrade( PostGradeDX12_t &grade, int nHeight )
 	return true;
 }
 
+// Render-side: don't route the final composite into the grade input until the first-frame guard has run.
+static bool s_bFirstEngineGrade = !IsX360();
+
 // The material path used whenever the composite cannot fuse the grade: the same L4D2 effects over the post stack's
 // result, or the whole engine post under -dx9 and mat_postfx_dx12 0.
 static void Terror_RenderEnginePost( IMatRenderContext *pRenderContext, int x, int y, int w, int h,
@@ -2157,8 +2177,7 @@ static void Terror_RenderEnginePost( IMatRenderContext *pRenderContext, int x, i
 	Vector2D destTexSize( nSrcWidth, nSrcHeight );
 
 	// 2019's Engine_Post crashed on the first frame when colour correction ran outside the debugger; retain that guard.
-	static bool bFirstFrame = !IsX360();
-	if ( !bFirstFrame || !bColorCorrection )
+	if ( !s_bFirstEngineGrade || !bColorCorrection )
 	{
 		CEnginePostMaterialProxy::SetupEnginePostMaterial( fullViewportBloomUVs, fullViewportFBUVs, destTexSize,
 			false, false, bColorCorrection, 0.0f, flBloomScale );
@@ -2167,7 +2186,7 @@ static void Terror_RenderEnginePost( IMatRenderContext *pRenderContext, int x, i
 			pSmall->GetActualWidth(), pSmall->GetActualHeight(),
 			GetClientWorldEntity()->GetClientRenderable(), mat_postprocess_x.GetInt(), mat_postprocess_y.GetInt() );
 	}
-	bFirstFrame = false;
+	s_bFirstEngineGrade = false;
 }
 
 static void RenderEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, bool bPostVGui,
@@ -2200,6 +2219,9 @@ static void RenderEnginePostProcessing( int x, int y, int w, int h, bool bFlashl
 		ICallQueue *pCallQueue = pRenderContext->GetCallQueue();
 		if ( pCallQueue )
 		{
+			// Prepare the three local-contrast passes before handing work to replay.
+			for ( int pass = 0; pass < 3; ++pass )
+				g_TerrorPostMaterials.GetPrepare( pass );
 			pCallQueue->QueueCall( RenderEnginePostProcessing, x, y, w, h, bFlashlightIsOn, bPostVGui, pUpscaled );
 			return;
 		}
@@ -2259,9 +2281,9 @@ static void RenderEnginePostProcessing( int x, int y, int w, int h, bool bFlashl
 		const bool bColorCorrection = bFuseGrade && g_pColorCorrectionMgr->HasNonZeroColorCorrectionWeights() &&
 			mat_colorcorrection.GetInt();
 		pRenderContext->SetRenderTarget( NULL );
-		PostProcessDX12_Render( pRenderContext, x, y, w, h, flBloomScale, bColorCorrection, flPostFov, flPostAspect,
-			pUpscaled, NULL, bFuseGrade ? &grade : NULL );
-		s_bScreenEffectTextureIsUpdated = false;
+		s_bScreenEffectTextureIsUpdated = PostProcessDX12_Render( pRenderContext, x, y, w, h, flBloomScale,
+			bColorCorrection, flPostFov, flPostAspect, pUpscaled, bFuseGrade ? &grade : NULL,
+			GetFullFrameFrameBufferTexture( 0 ), s_bScreenEffectTextureIsUpdated, !bFuseGrade && !s_bFirstEngineGrade );
 	}
 	if ( !bFuseGrade )
 	{

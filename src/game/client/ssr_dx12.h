@@ -12,6 +12,7 @@ void SSRDX12_Init( IMaterialSystem *materials, IMaterialSystemHardwareConfig *ha
 void SSRDX12_Shutdown();
 void SSRDX12_LevelShutdown();
 bool SSRDX12_Enabled();
+bool SSRDX12_Adaptive();
 bool SSRDX12_WaterEnabled();
 void SSRDX12_BeginFrame( IMatRenderContextDX12 &native );
 void SSRDX12_PrepareTargets( IMatRenderContextDX12 &native, const Rect_t &rect );

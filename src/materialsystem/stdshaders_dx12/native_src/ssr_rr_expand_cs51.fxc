@@ -3,7 +3,6 @@
 #define SSR_REFLECTION_REGISTER t5
 #define SSR_SCENE_DEPTH_REGISTER t6
 #define SSR_SPECULAR_REGISTER t7
-#define SSR_HAS_SPECULAR 1
 #include "ssr_common.hlsli"
 Texture2D<float4> gTrace : register( t0, space0 );
 Texture2D<float4> gRay : register( t1, space0 ); // w: <0 invalid receiver, 0 valid miss, >0 hit
@@ -65,6 +64,6 @@ void main( uint3 id : SV_DispatchThreadID )
 			delta = SSR_RawHitCorrection( r, sample.rgb, confidence, hitDistance );
 		}
 	}
-	float3 rgb = gSSRLimits.w != 0.0 ? ( r.valid ? float3( 1.0 - confidence, confidence, 0 ) : 0 ) : delta;
+	float3 rgb = gSSRLimits.w != 0.0 ? SSR_DebugColor( r, confidence ) : delta;
 	gRawDelta[id.xy] = float4( rgb, hitDistance );
 }

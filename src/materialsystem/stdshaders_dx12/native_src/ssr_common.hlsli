@@ -9,15 +9,15 @@
 //
 // Register slots of the G-buffer inputs shared by trace, resolve and composite: normal t2, specular t3, stencil t4.
 // The including pass defines SSR_REFLECTION_REGISTER (the writer's environment radiance, pbr_attributes.hlsli) and
-// SSR_SCENE_DEPTH_REGISTER and, when it needs the material response (SSR_HAS_SPECULAR 1), SSR_SPECULAR_REGISTER: the
-// deferred pass's handover of its direct specular S, that specular's light distance D and the fog transmission T
-// (pbr_ssr_handover.hlsli). The reflection mask (slot 4) and the receiver word (slot 5) of the same writer are bound
-// at SSR_MASK_REGISTER and SSR_RECEIVER_REGISTER. A non-writer's receiver word is invalid.
+// SSR_SCENE_DEPTH_REGISTER and SSR_SPECULAR_REGISTER: the deferred pass's handover of direct specular S,
+// that specular's light distance D and the fogged environment replacement share T
+// (pbr_ssr_handover.hlsli). The writer's reflection mask (slot 4) also carries SSR eligibility and response mode.
 #ifndef SSR_COMMON_HLSLI
 #define SSR_COMMON_HLSLI
 #include "pbr_attributes.hlsli"
 #include "pbr_envbrdf.hlsli"
 #include "pbr_ssr_handover.hlsli"
+#include "ssr_adaptive.hlsli"
 #include "viewmodel_depth.hlsli"
 
 // Byte-identical to ssrdx12::Constants in ssr_material_dx12.h (384 bytes).
@@ -31,9 +31,9 @@ cbuffer DX12SSR : register( b0, space1 )
 	float4 gSSRViewport;                    // scene offset x, y, local width, height
 	float4 gSSRSizes;                       // source (scene scratch) width, height, trace width, height
 	float4 gSSRTrace;                       // maxDistance, thickness, resolve radius (trace texels at roughness 1), startDistance
-	uint4 gSSRControl;                      // steps, unused, colorMipCount, frame index
+	uint4 gSSRControl;                      // steps, adaptive, colorMipCount, frame index
 	uint4 gSSRMip;                          // sourceMip, destinationMip, sourceWidth, sourceHeight (reduce pass)
-	float4 gSSRLimits;                      // depthClear, normalBias, edgeFade (pixels), confidence debug
+	float4 gSSRLimits;                      // depthClear, normalBias, edgeFade (pixels), debug mode
 	float4 gSSRTemporal;                    // history valid (0/1), max history frames (rough lobes), scene width, scene height
 	uint4 gSSRResolve;                      // resolve neighbour taps, motion vectors valid (0/1), reduced trace grid (0/1), resolution scale float bits
 	float4 gSSRAmbient;                     // AO term uv per local pixel x, y, value scale, valid (0/1) (trace)
@@ -51,15 +51,11 @@ Texture2D<float4> gSSRSpec : register( t3, space0 );
 Texture2D<uint2> gSSRStencil : register( t4, space0 );
 // Slot 3 of the writer (prefiltered cube radiance, no response).
 Texture2D<float4> gSSREnvironment : register( SSR_REFLECTION_REGISTER, space0 );
-// Slot 4 (PBR_PackReflectionMask) and slot 5 (PBR_PackReceiverAttributes) of the same writer.
+// Slot 4: packed reflection, flags and visibility. No receiver texture fetch is needed.
 #define SSR_MASK_REGISTER t12
-#define SSR_RECEIVER_REGISTER t13
 Texture2D<float4> gSSRReflectionMask : register( SSR_MASK_REGISTER, space0 );
-Texture2D<float4> gSSRReceiverWord : register( SSR_RECEIVER_REGISTER, space0 );
 Texture2D<float> gSSRSceneDepth : register( SSR_SCENE_DEPTH_REGISTER, space0 );
-#if SSR_HAS_SPECULAR
 Texture2D<float4> gSSRSpecular : register( SSR_SPECULAR_REGISTER, space0 );
-#endif
 #endif
 
 // Continuous viewport-local pixel + native depth -> world position through the native-aligned inverse camera.
@@ -253,8 +249,8 @@ float SSR_LobeWeight( float3 N, float3 V, float3 L, float roughness )
 }
 
 #if defined( SSR_REFLECTION_REGISTER )
-// The receiver of one full-resolution pixel. valid requires a fresh eligible PBR writer (stencil 0x80, a valid
-// reflection word, nonzero K, non-clear scene depth in front of the camera); every roughness is eligible.
+// A zero adaptive handover rejects the receiver before the other G-buffer reads. Ray hits test
+// the original material and depth instead, so rejected receivers can still appear in reflections.
 struct SSRReceiver
 {
 	bool valid;
@@ -274,47 +270,51 @@ SSRReceiver SSR_LoadReceiver( int2 localPixel )
 	SSRReceiver r = (SSRReceiver)0;
 	r.localPixel = localPixel;
 	int3 scenePixel = int3( localPixel + int2( gSSRViewport.xy ), 0 );
+	float4 handover = gSSRSpecular.Load( scenePixel );
+	[branch] if ( gSSRControl.y != 0u && !any( handover ) )
+		return r;
 	float depth = gSSRSceneDepth.Load( scenePixel );
 	uint stencil = gSSRStencil.Load( scenePixel ).y;
-	PBRReceiverAttributes attributes = PBR_UnpackReceiverAttributes( gSSRReceiverWord.Load( scenePixel ) );
 	float4 reflection = gSSRReflectionMask.Load( scenePixel );
-	float3 mask = PBR_UnpackReflectionMask( reflection );
+	uint3 word = PBR_ReflectionBytes( reflection );
 	[branch] if ( depth != gSSRLimits.x && depth >= DX12_VIEWMODEL_DEPTH_MAX && ( stencil & 0x80u ) != 0 &&
-		( attributes.flags & PBR_RECEIVER_DEFERRED ) != 0u && reflection.a > 0.0 && any( mask != 0.0 ) )
+		reflection.a > 0.0 && PBR_HasReflection( word ) )
 	{
 		r.P = SSR_LocalToWorld( float2( localPixel ) + 0.5, depth );
 		r.viewDepth = SSR_ViewDepth( r.P );
 		r.N = PBR_UnpackNormal( gSSRNormal.Load( scenePixel ) );
 		float4 spec = gSSRSpec.Load( scenePixel );
 		r.roughness = spec.a;
-#if SSR_HAS_SPECULAR
-		// The environment term as the deferred pass put it into the scene, E = radiance * response * light scale * T,
-		// and the response K a sampled scene radiance (already in scene units) is multiplied by to replace it:
-		// response * T. Legacy Phong takes the mask alone (ENV_UNIT_RESPONSE).
+		// S and T already contain their independent adaptive weights. Use the unmodified scene
+		// response so adding a hit and removing the corresponding cube term fade together.
 		float3 V = normalize( gSSREye.xyz - r.P );
 		float NdotV = max( dot( r.N, V ), 1e-4 );
-		float3 response = ( attributes.flags & PBR_RECEIVER_ENV_UNIT_RESPONSE ) != 0u ? mask :
+		float3 mask = PBR_UnpackReflectionMask( word );
+		float3 response = ( word.z & PBR_MASK_UNIT ) != 0u ? mask :
 			mask * PBR_EnvBRDF( spec.rgb, r.roughness, NdotV );
 		float transmission;
-		PBR_UnpackSsrHandover( gSSRSpecular.Load( scenePixel ).rgb, r.S, r.D, transmission );
+		PBR_UnpackSsrHandover( handover, r.S, r.D, transmission );
 		// Match the destination factor already applied to both kinds of specular in the captured scene.
 		r.S *= reflection.a;
 		r.K = response * ( transmission * reflection.a );
 		r.E = gSSREnvironment.Load( scenePixel ).rgb * r.K * gSSRScene.x;
-#endif
 		r.valid = r.viewDepth > 0.0;
 	}
 	return r;
 }
 
-#if SSR_HAS_SPECULAR
 float3 SSR_RawHitCorrection( SSRReceiver r, float3 color, float confidence, float hitDistance )
 {
 	float end = r.D - gSSRForward.w;
 	float occlusion = hitDistance < end ? 1.0 - smoothstep( 0.9 * end, end, hitDistance ) : 0.0;
 	return confidence * ( color * r.K - r.E - occlusion * r.S );
 }
-#endif
+float3 SSR_DebugColor( SSRReceiver r, float confidence )
+{
+	if ( gSSRLimits.w == 2.0 )
+		return SSR_BudgetColor( r.valid, r.roughness, gSSRControl.x, gSSRControl.y != 0u );
+	return r.valid ? float3( 1.0 - confidence, confidence, 0.0 ) : 0.0;
+}
 #endif
 
 #endif // SSR_COMMON_HLSLI

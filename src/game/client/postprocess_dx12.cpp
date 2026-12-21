@@ -600,25 +600,29 @@ bool PostProcessDX12_CanFuseGrade( int x, int y, int w, int h, float flBloomScal
 		x == 0 && y == 0 && w == s_PostScene->GetActualWidth() && h == s_PostScene->GetActualHeight();
 }
 
-void PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, int w, int h, float flBloomScale, bool bColorCorrection,
-	float flHorizontalFov, float flAspectRatio, ITexture *pUpscaled, ITexture *pOutput, const PostGradeDX12_t *pGrade,
-	ITexture *pExposureCopy )
+bool PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, int w, int h, float flBloomScale,
+	bool bColorCorrection, float flHorizontalFov, float flAspectRatio, ITexture *pUpscaled,
+	const PostGradeDX12_t *pGrade, ITexture *pFrameCopy, bool bExposureValid, bool bDirectGrade )
 {
 	if ( !PostProcessDX12_Active() || w <= 0 || h <= 0 )
-		return;
+		return false;
 	IMatRenderContextDX12 *native = PostComputeContext( pRenderContext );
 	if ( !native )
-		return;
+		return false;
 
-	// The ordinary histogram copy is reusable only for the direct compact draw.
+	// Only a full, single-sample frame can hand off the same linear HDR texels in both directions.
+	const bool fullFrame = x == 0 && y == 0 && w == s_PostScene->GetActualWidth() &&
+		h == s_PostScene->GetActualHeight() && native->GetSceneTargets().sampleCount == 1 &&
+		pFrameCopy && !pFrameCopy->IsError() && pFrameCopy->GetImageFormat() == s_PostScene->GetImageFormat() &&
+		pFrameCopy->GetActualWidth() == w && pFrameCopy->GetActualHeight() == h && !mat_postfx_bodycam.GetBool();
 	ITexture *pScene = s_PostScene;
 	const bool bUpscaled = pUpscaled && pUpscaled->GetActualWidth() == w && pUpscaled->GetActualHeight() == h;
-	if ( pGrade && pExposureCopy && !pOutput && !pExposureCopy->IsError() &&
-		pExposureCopy->GetImageFormat() == s_PostScene->GetImageFormat() &&
-		pExposureCopy->GetActualWidth() == w && pExposureCopy->GetActualHeight() == h )
-		pScene = pExposureCopy;
-	else if ( bUpscaled )
+	// A pending AA resolve supersedes the scene metered by exposure. Displaced particle UVs need
+	// the original point sampler rather than the frame copy's linear sampler.
+	if ( bUpscaled )
 		pScene = pUpscaled;
+	else if ( fullFrame && bExposureValid && !( pGrade && pGrade->pVomit ) )
+		pScene = pFrameCopy;
 	else
 	{
 		PIXEVENT( pRenderContext, "Post copy" );
@@ -873,7 +877,11 @@ void PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 	const int nTextureWidth = s_PostScene->GetActualWidth();
 	const int nTextureHeight = s_PostScene->GetActualHeight();
 	pRenderContext->EnableColorCorrection( bColorCorrection );
-	if ( ( bSharpen && !bCompactSharpen ) || bJpeg )
+	// RCAS reads the intermediate, so the histogram texture is dead by the time we overwrite it.
+	// A single-pass composite must never sample its own render target.
+	const bool separateSharpen = bSharpen && !bCompactSharpen;
+	ITexture *pOutput = fullFrame && bDirectGrade && ( separateSharpen || pScene != pFrameCopy ) ? pFrameCopy : nullptr;
+	if ( separateSharpen || bJpeg )
 	{
 		{
 			PIXEVENT( pRenderContext, "Post FX intermediate composite" );
@@ -906,6 +914,12 @@ void PostProcessDX12_Render( IMatRenderContext *pRenderContext, int x, int y, in
 		pRenderContext->SetRenderTarget( pOutput );
 		pRenderContext->DrawScreenSpaceRectangle( composite.m_Material, x, y, w, h, x, y, x + w - 1, y + h - 1, nTextureWidth, nTextureHeight );
 	}
+	if ( pOutput )
+	{
+		pRenderContext->SetRenderTarget( nullptr );
+		pRenderContext->SetFrameBufferCopyTexture( pOutput, 0 );
+	}
+	return pOutput != nullptr;
 }
 
 int PostProcessDX12_Status()

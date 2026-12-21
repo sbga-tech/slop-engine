@@ -141,11 +141,22 @@ PBRSurface PBR_MakeSurface( float3 N, float3 V, float3 T, float3 baseColor, floa
 	s.a2 = alpha * alpha;
 	s.NdotV = max( dot( N, V ), 1e-4 );
 	s.ao = ao;
+#if defined( PBR_DEFERRED )
+	// The snapshot gate excludes subsurface, tinted backlight and backlit world materials.
+	s.sss = 0.0;
+	s.subsurfaceTint = s.backlightTint = 1.0;
+#if PBR_WORLD_HIGHRES
+	s.back = 0.0;
+#else
+	s.back = saturate( g_Options.y * exp2( -4.0 * thickness ) );
+#endif
+#else
 	float falloff = exp2( -4.0 * thickness );
 	s.sss = saturate( g_Options.x * falloff );
 	s.back = saturate( g_Options.y * falloff );
 	s.subsurfaceTint = g_SubsurfaceTint.rgb;
 	s.backlightTint = g_BacklightTint.rgb;
+#endif
 	s.angular = angular;
 	s.T = float3( 1.0, 0.0, 0.0 );
 	s.B = float3( 0.0, 1.0, 0.0 );
@@ -197,6 +208,10 @@ float3 PBR_DiffuseAngular( PBRSurface s, float NdotL )
 	float soft = saturate( NdotL * 0.5 + 0.5 );
 	soft *= soft;
 	float front = s.angular != 0 ? soft : saturate( NdotL );
+#if defined( PBR_DEFERRED_HLSLI )
+	// Only the white backlight lobe can be stored by a deferred material.
+	return front * ( 1.0 - s.back ) + saturate( -NdotL ) * s.back;
+#else
 	float3 result = front;
 	[branch] if ( s.sss != 0.0 || s.back != 0.0 )
 	{
@@ -205,12 +220,13 @@ float3 PBR_DiffuseAngular( PBRSurface s, float NdotL )
 		result = value * ( 1.0 - s.back ) + saturate( -NdotL ) * s.backlightTint * s.back;
 	}
 	return result;
+#endif
 }
 float3 PBR_DiffuseLambert( PBRSurface s, float3 L )
 {
 	return s.diffuseColor * PBR_DiffuseAngular( s, dot( s.N, L ) );
 }
-float3 PBR_DiffuseBurley( PBRSurface s, float3 L )
+float3 PBR_DiffuseBurleyHalf( PBRSurface s, float3 L, float3 H )
 {
 #if defined( PBR_LEAN )
 	return PBR_DiffuseLambert( s, L );
@@ -221,7 +237,7 @@ float3 PBR_DiffuseBurley( PBRSurface s, float3 L )
 	// Zero angular factor (light behind the surface, no backlight): the Fresnel factors multiply nothing.
 	[branch] if ( PBR_Max3( angular ) > 0.0 )
 	{
-		float LdotH = saturate( dot( L, normalize( L + s.V ) ) );
+		float LdotH = saturate( dot( L, H ) );
 		float fd90 = 0.5 + 2.0 * s.roughness * LdotH * LdotH;
 		float fdV = 1.0 + ( fd90 - 1.0 ) * PBR_Pow5( 1.0 - s.NdotV );
 		float fdL = 1.0 + ( fd90 - 1.0 ) * PBR_Pow5( 1.0 - saturate( NdotL ) );
@@ -230,8 +246,12 @@ float3 PBR_DiffuseBurley( PBRSurface s, float3 L )
 	return result;
 #endif
 }
+float3 PBR_DiffuseBurley( PBRSurface s, float3 L )
+{
+	return PBR_DiffuseBurleyHalf( s, L, normalize( L + s.V ) );
+}
 // D * Vis * F * N.L, GGX with height-correlated Smith; Burley anisotropic D and Vis when anisotropy != 0.
-float3 PBR_Specular( PBRSurface s, float3 L )
+float3 PBR_SpecularHalf( PBRSurface s, float3 L, float3 H )
 {
 	// F0 = 0 alone would leave the grazing Fresnel lobe on every direct and baked light.
 	if ( PBR_DEBUG_MODE != MATERIAL_DEBUG_NORMAL )
@@ -240,7 +260,6 @@ float3 PBR_Specular( PBRSurface s, float3 L )
 	float3 result = 0.0;
 	[branch] if ( NdotL > 0.0 )
 	{
-		float3 H = normalize( L + s.V );
 		float NdotH = saturate( dot( s.N, H ) );
 		float VdotH = saturate( dot( s.V, H ) );
 		float D, Vis;
@@ -266,6 +285,10 @@ float3 PBR_Specular( PBRSurface s, float3 L )
 		// Phong boost is already encoded in the bounded legacy reflectance F0.
 	}
 	return result;
+}
+float3 PBR_Specular( PBRSurface s, float3 L )
+{
+	return PBR_SpecularHalf( s, L, normalize( L + s.V ) );
 }
 
 // One light: diffuse + specular. burley is chosen by the calling light loop (realtime-only lights use the
@@ -431,7 +454,11 @@ PBR_PSOut PBR_Output( float4 color, PBRSurface s, float3 baseColor, float3 envir
 	PBR_PSOut o;
 	o.color = color;
 #if PBR_RTV_MASK & 0x02
+#if defined( PBR_MATERIAL_DECAL )
+	o.normal = float4( PBR_PackNormal( s.N ), 0.0, color.a );
+#else
 	o.normal = PBR_PackNormal( s.N );
+#endif
 #endif
 #if PBR_RTV_MASK & 0x04
 	o.spec = float4( s.F0, s.roughness );
@@ -446,8 +473,7 @@ PBR_PSOut PBR_Output( float4 color, PBRSurface s, float3 baseColor, float3 envir
 	float4 receiverWord = 0.0;
 #if defined( PBR_DEFERRED )
 	environmentWord = environmentRadiance;
-	reflectionWord = PBR_PackReflectionMask( reflectionMask );
-	receiverWord = PBR_PackReceiverAttributes( receiver );
+	PBR_PackReceiverAttributes( receiver, reflectionMask, receiverWord, reflectionWord );
 #else
 	// Forward layers in the G-buffer pass write only the source alpha for the independent blend on slot 4.
 	reflectionWord.a = color.a;

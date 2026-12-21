@@ -1,4 +1,5 @@
 // HIGHLIGHT_SAMPLERS: 8
+#define DX12_WATER_SHADOW_GATHER 1
 #define DX12_HIGHRES_LIGHTMAPS 1
 #define DX12_SHADOWMAPS 1
 // Native SM5.1 rewrite of materialsystem/stdshaders/l4d2_water_ps20b.fxc for logical l4d2_water_ps20b (legacy profile ps20b);

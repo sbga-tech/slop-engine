@@ -35,17 +35,37 @@ static const uint PBR_FORWARD_AO = 0x20000u;
 static const uint PBR_FORWARD_AO_PACKED = 0x40000u; // the term is stored / 1.5 (gtao_main_cs51)
 static const uint PBR_FORWARD_SSR_DEBUG = 0x80000u;
 
+#ifndef SSR_WATER
+#include "ssr_adaptive.hlsli"
+static const uint PBR_FORWARD_ADAPTIVE = 0x100000u;
+static const uint PBR_FORWARD_BUDGET_DEBUG = 0x200000u;
+
+float SSR_ForwardBudgetRoughness( float roughness )
+{
+	// The legacy Phong adapter caps the exponent at 150, so even polished glass arrives at
+	// (2/152)^0.25 = 0.339. Remap only the step ramp, not the reflection lobe or its fade.
+	if ( g_Misc.z != 0.0 )
+		return 0.25 + 0.20 * saturate( ( roughness - 0.34 ) / ( 0.45 - 0.34 ) );
+	return roughness;
+}
+#endif
+
 bool PBR_ForwardSSREnabled()
 {
 	return ( gForwardControl.x & PBR_FORWARD_SSR ) != 0u;
 }
 
-float3 PBR_ForwardSSRDebug( float3 color, float3 response, float confidence )
+#ifndef SSR_WATER
+float3 PBR_ForwardSSRDebug( float3 color, float confidence, float roughness )
 {
-	return ( gForwardControl.x & PBR_FORWARD_SSR_DEBUG ) != 0u
-		? ( any( response > 0.0 ) ? float3( 1.0 - confidence, confidence, 0.0 ) : 0.0 )
-		: color;
+	if ( ( gForwardControl.x & PBR_FORWARD_SSR_DEBUG ) == 0u )
+		return color;
+	if ( gForwardControl.x & PBR_FORWARD_BUDGET_DEBUG )
+		return SSR_BudgetColor( confidence >= 0.0, SSR_ForwardBudgetRoughness( roughness ), gForwardControl.x & 0xffu,
+			( gForwardControl.x & PBR_FORWARD_ADAPTIVE ) != 0u );
+	return confidence >= 0.0 ? float3( 1.0 - confidence, confidence, 0.0 ) : 0.0;
 }
+#endif
 
 float SSR_ForwardSeparation( float2 local, float invW )
 {
@@ -67,12 +87,12 @@ float3 SSR_ForwardSceneBilinear( float2 local, uint mip, uint2 baseSize )
 }
 
 // Return viewport-local hit XY, normalized ray distance, inverse W, and penetration into the hit.
-bool SSR_TraceForward( float3 start, float3 R, float2 svPos, out float4 hit, out float penetration )
+bool SSR_TraceForward( float3 start, float3 R, float2 svPos, out float4 hit, out float penetration, uint steps )
 {
 	hit = 0.0;
 	penetration = 0.0;
-	const uint steps = max( gForwardControl.x & 0xffu, 1u );
-	const uint refinements = ( gForwardControl.x >> 8u ) & 0xffu;
+	// Halving the budget at most doubles the stride. Keep the half-pixel refinement guarantee.
+	const uint refinements = ( ( gForwardControl.x >> 8u ) & 0xffu ) + ( steps < ( gForwardControl.x & 0xffu ) ? 1u : 0u );
 	const float maxDistance = gForwardLimits.x, thickness = gForwardLimits.y;
 	// P and R are in world space, even for a viewmodel. Its raster FOV and compressed device depth are
 	// irrelevant here: trace with the opaque projection and compare to opaque linear view depth.
@@ -138,18 +158,30 @@ float SSR_ForwardEdgeFade( float2 hitLocal, float hitT )
 	return saturate( edge / max( gForwardFade.x, 1.0 ) ) * ( 1.0 - smoothstep( 0.8, 1.0, hitT ) );
 }
 
-// Scene radiance at the reflection hit (final scene units, rgb) and its confidence (a); a = 0 is a miss.
-float4 PBR_ForwardSSR( float3 P, float3 N, float3 V, float roughness, float2 svPos )
+#ifndef SSR_WATER
+// Forward receivers have no deferred handoff. Classify their own material, not the opaque pixel behind it.
+float3 PBR_ForwardCorrection( PBRSurface s, float3 P, float2 svPos, float3 response, float3 environment,
+	out float confidence )
 {
-	const float3 R = reflect( -V, N );
-	const float3 start = P + N * gForwardLimits.z + R * gForwardLimits.w;
+	confidence = -1.0;
+	[branch] if ( !PBR_ForwardSSREnabled() || !any( response > 0.0 ) )
+		return 0.0;
+	const bool adaptive = ( gForwardControl.x & PBR_FORWARD_ADAPTIVE ) != 0u;
+	float weight = adaptive ? SSR_ReplacementWeight( s.roughness, s.NdotV, s.F0, response,
+		environment * LINEAR_LIGHT_SCALE ) : 1.0;
+	[branch] if ( weight == 0.0 )
+		return 0.0;
+	confidence = 0.0;
+	const uint steps = SSR_MarchSteps( gForwardControl.x & 0xffu, SSR_ForwardBudgetRoughness( s.roughness ), adaptive );
+	const float3 R = reflect( -s.V, s.N );
+	const float3 start = P + s.N * gForwardLimits.z + R * gForwardLimits.w;
 	float4 hit;
 	float penetration;
-	[branch] if ( !SSR_TraceForward( start, R, svPos, hit, penetration ) )
+	[branch] if ( !SSR_TraceForward( start, R, svPos, hit, penetration, steps ) )
 		return 0.0;
 	// A wider lobe sees a larger footprint around the same mirror hit. t5 starts at scene mip 1;
 	// mip 0 of the underlying texture has already been reused for the opaque composite delta.
-	const float footprint = roughness * roughness * hit.z * gForwardLimits.x * hit.w * gForwardViewport.w;
+	const float footprint = s.roughness * s.roughness * hit.z * gForwardLimits.x * hit.w * gForwardViewport.w;
 	uint mipWidth, mipHeight, mipCount;
 	g_ScreenSSRScene.GetDimensions( 0, mipWidth, mipHeight, mipCount );
 	// Trilinear between the two mips around the footprint: one unfiltered texel of a coarse mip shows as a block.
@@ -158,8 +190,10 @@ float4 PBR_ForwardSSR( float3 P, float3 N, float3 V, float roughness, float2 svP
 	const uint2 baseSize = uint2( mipWidth, mipHeight );
 	const float3 radiance = lerp( SSR_ForwardSceneBilinear( hit.xy, mip0, baseSize ),
 		SSR_ForwardSceneBilinear( hit.xy, mip1, baseSize ), level - float( mip0 ) );
-	return float4( radiance, SSR_ForwardEdgeFade( hit.xy, hit.z ) );
+	confidence = weight * SSR_ForwardEdgeFade( hit.xy, hit.z );
+	return radiance * response * ( confidence / LINEAR_LIGHT_SCALE ) - confidence * environment;
 }
+#endif
 
 // The GTAO visibility at this pixel (1 when no term is bound).
 float PBR_ForwardAO( float2 svPos )

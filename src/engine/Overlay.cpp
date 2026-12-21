@@ -190,7 +190,8 @@ public:
 	virtual void	ReSortMaterials( void );
 	virtual void	ClearRenderLists();
 	virtual void	ClearRenderLists( int nSortGroup );
-	virtual void	AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHandle_t iFragment, bool bDisp );
+	void AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHandle_t iFragment, bool bDisp,
+		WorldDecalLayer layer = WorldDecalLayer::All ) override;
 	virtual void	RenderOverlays( IMatRenderContext *pRenderContext, int nSortGroup );
 	virtual void	RenderAllUnlitOverlays( IMatRenderContext *pRenderContext, int nSortGroup );
 
@@ -263,6 +264,7 @@ private:
 		unsigned short m_nNextRenderQueue;	// Index of next queue that has stuff to render
 		unsigned short m_nVertexCount;
 		unsigned short m_nIndexCount;
+		bool m_bOrderedDecal;
 	};
 
 	struct RenderQueueHead_t
@@ -589,7 +591,8 @@ bool COverlayMgr::FadeOverlayFragment( moverlay_t *pOverlay, moverlayfragment_t 
 //-----------------------------------------------------------------------------
 // Adds the fragment list to the list of fragments to render when RenderOverlays is called
 //-----------------------------------------------------------------------------
-void COverlayMgr::AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHandle_t iFragment, bool bDisp )
+void COverlayMgr::AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHandle_t iFragment, bool bDisp,
+	WorldDecalLayer layer )
 {
 	OverlayFragmentHandle_t i;
 	for ( i = iFragment; i != OVERLAY_FRAGMENT_INVALID; i = m_aFragments.Next(i) )
@@ -599,6 +602,10 @@ void COverlayMgr::AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHa
 		// which would cause all manner of nastiness.
 		moverlayfragment_t *pFragment = GetOverlayFragment(i);
 		if ( !bDisp && pFragment->m_nRenderFrameID == g_OverlayRenderFrameID )
+			continue;
+
+		if ( layer != WorldDecalLayer::All && !DrawWorldDecalLayer( layer,
+			m_RenderQueue[pFragment->m_nMaterialSortID].m_pMaterial, r_overlaywireframe.GetBool() ) )
 			continue;
 
 		moverlay_t *pOverlay = &m_aOverlays[ pFragment->m_iOverlay ];
@@ -641,6 +648,7 @@ void COverlayMgr::AddFragmentListToRenderList( int nSortGroup, OverlayFragmentHa
 
 		if ( info.m_hFirstFragment == OVERLAY_FRAGMENT_INVALID )
 		{
+			info.m_bOrderedDecal = layer == WorldDecalLayer::Material && WorldDecalNeedsOrderedBlend( renderQueue.m_pMaterial );
 			info.m_nNextRenderQueue = m_nFirstRenderQueue[nSortGroup];
 			m_nFirstRenderQueue[nSortGroup] = nMaterialSortID;
 		}
@@ -738,7 +746,7 @@ void COverlayMgr::DrawFadedFragments( IMatRenderContext *pRenderContext, int nSo
 
 		if ( pMesh )
 		{					  
-			bool bFlush = false;
+			bool bFlush = renderQueue.m_bOrderedDecal;
 
 			// Would this cause an overflow? Flush!
 			if ( ( ( nCurrVertexCount + nVertCount ) > nMaxVertices ) ||
@@ -919,7 +927,7 @@ void COverlayMgr::RenderOverlaysBatch( IMatRenderContext *pRenderContext, int nS
 					int nVertCount = pFragment->m_aPrimVerts.Count();
 					int nIndexCount = 3 * ( nVertCount - 2 );
 
-					if ( pFragment->m_iMesh != iCurrentMesh )
+					if ( renderQueue.m_bOrderedDecal || pFragment->m_iMesh != iCurrentMesh )
 					{
 						// Add batch
 						if ( currentBatch.m_nNumIndex )
@@ -1097,7 +1105,7 @@ void COverlayMgr::RenderOverlays( IMatRenderContext *pRenderContext, int nSortGr
 					if ( pMesh )
 					{					  
 						// Would this cause an overflow? Flush!
-						if ( ( ( nCurrVertexCount + nVertCount ) > nMaxVertices ) ||
+						if ( renderQueue.m_bOrderedDecal || ( ( nCurrVertexCount + nVertCount ) > nMaxVertices ) ||
 							 ( ( nCurrIndexCount + nIndexCount ) > nMaxIndices ) )
 						{
 							CIndexBuilder &indexBuilder = meshBuilder;

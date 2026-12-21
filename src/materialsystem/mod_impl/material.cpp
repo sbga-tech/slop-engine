@@ -1617,8 +1617,18 @@ void BindDeferredLighting( const RenderPassStateDX12 &pass, IMaterial &material 
 {
 	// Studio callbacks also bind on the replay thread, even to test a material they won't draw.
 	// They must not consume the producer's pending bit or flush with the next frame's client camera.
-	if ( !pass.deferredLighting || CMaterialVarBank::InReplay() || !s_DeferredLightingFlush || s_DeferredLightingFlushing )
+	if ( CMaterialVarBank::InReplay() || !s_DeferredLightingFlush || s_DeferredLightingFlushing )
 		return;
+	// The material layer modifies existing pending receivers; it never starts or consumes a light batch.
+	if ( pass.pass == RenderPassDX12::MaterialDecals )
+		return;
+	if ( !pass.deferredLighting )
+	{
+		// The explicit opaque lighting draw consumes the producer's pending work too.
+		if ( pass.pass == RenderPassDX12::ForwardDecals )
+			s_DeferredLightingPending = false;
+		return;
+	}
 	// An opaque decal also draws forward. Finish the surface underneath first,
 	// otherwise its pending lighting would be added over the decal.
 	if ( !material.IsTranslucent() && !material.GetMaterialVarFlag( MATERIAL_VAR_DECAL ) )
